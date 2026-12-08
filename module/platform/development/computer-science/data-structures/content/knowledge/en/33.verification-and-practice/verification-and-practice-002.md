@@ -1,31 +1,31 @@
-# Kiểm tra bất biến sau từng thao tác cập nhật
+# Checking Invariants After Every Mutating Operation
 
-Một cấu trúc dữ liệu có thể trả lời đúng một truy vấn ở thời điểm hiện tại nhưng đã chứa lỗi sẽ bộc lộ ở thao tác tiếp theo. Ví dụ, một hàng đợi vòng có thể trả đúng phần tử đầu dù biến head đã lệch một vị trí; lỗi chỉ xuất hiện khi buffer đầy và phải ghi đè hoặc mở rộng. Cách phát hiện sớm là xác định **bất biến (invariant)** của cấu trúc và kiểm tra lại sau mỗi thao tác làm thay đổi trạng thái.
+A data structure may answer a current query correctly yet already contain a bug that surfaces only on a subsequent operation. For example, a circular queue might return the right front element even when `head` is off by one; the bug only appears when the buffer fills up and must overwrite or expand. The way to catch this early is to define the structure's **invariants** and re-check them after every state-mutating operation.
 
-Bất biến là điều kiện phải đúng ở mọi trạng thái ổn định hợp lệ. Một thao tác cập nhật đúng cần bắt đầu từ trạng thái thỏa bất biến, đáp ứng tiền điều kiện, thực hiện thay đổi và kết thúc ở trạng thái tiếp tục thỏa bất biến. Bộ kiểm tra nên xác minh cấu trúc thực tế từ các liên kết, ô lưu trữ và metadata; không chỉ tin vào các bộ đếm mà chính thao tác cập nhật vừa thay đổi.
+An invariant is a condition that must hold in every valid steady state. A correct mutating operation must start from a state satisfying the invariants, meet its preconditions, perform its changes, and finish in a state that continues to satisfy the invariants. A checker should verify the actual structure from links, storage slots, and metadata rather than trusting counters that the mutating operation itself just updated.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Kiểm tra bất biến nối trực tiếp hai kỹ năng này: ta phải biết cấu trúc cần giữ điều gì, thao tác nào có thể phá vỡ điều kiện đó và chi phí xác minh có phù hợp với giai đoạn phát triển hay không.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and memory complexity to select suitable structures. Invariant checking directly connects these two skills: you must know what the structure must preserve, which operations can break those conditions, and whether verification cost fits the development stage.
 
-## 1. Bất biến, tiền điều kiện và hậu điều kiện
+## 1. Invariants, Preconditions, and Postconditions
 
-Hãy mô tả một thao tác cập nhật bằng ba phần:
+Describe a mutating operation using three parts:
 
-- **Tiền điều kiện (precondition):** điều kiện phải đúng trước khi gọi thao tác.
-- **Hậu điều kiện (postcondition):** kết quả mà thao tác phải bảo đảm sau khi hoàn tất.
-- **Bất biến (invariant):** điều kiện phải đúng với mọi trạng thái ổn định của cấu trúc.
+- **Precondition:** condition that must hold before calling the operation.
+- **Postcondition:** outcome the operation must guarantee upon completion.
+- **Invariant:** condition that must hold for every steady state of the structure.
 
-Ví dụ với stack:
+Stack example:
 
 ~~~text
 push(x):
-    precondition: stack đang ở trạng thái hợp lệ
-    postcondition: size mới = size cũ + 1
-                  top mới chứa x
+    precondition: stack is in a valid state
+    postcondition: new size = old size + 1
+                  new top contains x
     invariant: size >= 0
-               size = số node có thể đi từ top
+               size = number of nodes reachable from top
 ~~~
 
-Với một thao tác hợp lệ, ta muốn chứng minh:
+For a valid operation, we want to establish:
 
 ~~~text
 I(S) AND Pre(S, input)
@@ -34,70 +34,70 @@ I(S) AND Pre(S, input)
        AND Post(S, input, S')
 ~~~
 
-Trong đó I là vị từ bất biến, S là trạng thái trước và S' là trạng thái sau. Kiểm tra bất biến xác minh I(S'); kiểm tra hậu điều kiện xác minh thao tác có đúng ý nghĩa hay không. Hai việc liên quan nhưng không thay thế nhau.
+Where I is the invariant predicate, S is the pre-state, and S' is the post-state. Invariant checking verifies `I(S')`; postcondition checking verifies whether the operation has the intended meaning. The two are related, not interchangeable.
 
-### 1.1. Bất biến cấu trúc và bất biến ngữ nghĩa
+### 1.1. Structural vs. Semantic Invariants
 
-**Bất biến cấu trúc** mô tả cách dữ liệu được tổ chức:
+**Structural invariants** describe how data is organized:
 
-- Số phần tử hợp lệ không vượt capacity của mảng.
-- Trong danh sách liên kết đôi, next và prev phải trỏ ngược về nhau.
-- Trong min-heap, khóa cha không lớn hơn khóa con.
-- Trong cây tìm kiếm, khóa ở nhánh trái nhỏ hơn khóa nút theo quy tắc duplicate đã chọn.
+- Valid element count does not exceed array capacity.
+- In a doubly linked list, `next` and `prev` must point back to each other.
+- In a min-heap, parent keys are no greater than child keys.
+- In a search tree, left-branch keys are smaller than the node's key under the chosen duplicate rule.
 
-**Bất biến ngữ nghĩa** mô tả ý nghĩa dữ liệu:
+**Semantic invariants** describe the meaning of the data:
 
-- Một hàng đợi chứa đúng các phần tử đã enqueue nhưng chưa dequeue, theo FIFO.
-- Một bảng ánh xạ không có hai khóa logic trùng nhau.
-- Đồ thị vô hướng có cạnh đối xứng trong danh sách kề.
-- Một phiên bản persistent cũ không thay đổi sau khi tạo phiên bản mới.
+- A queue holds exactly the enqueued-but-not-yet-dequeued elements in FIFO order.
+- A map contains no two logically duplicate keys.
+- An undirected graph has symmetric edges in its adjacency lists.
+- An older persistent version remains unchanged after creating a new version.
 
-Một cấu trúc có thể vượt qua kiểm tra liên kết nhưng vẫn sai ngữ nghĩa. Ví dụ, danh sách đôi có mọi con trỏ nhất quán nhưng thứ tự phần tử bị đảo sau thao tác splice. Vì vậy cần kiểm tra cả hình dạng lẫn nội dung.
+A structure can pass link checks yet still be semantically wrong. For instance, a doubly linked list might have all pointers consistent while element order was reversed by a splice operation. Therefore, verify both shape and contents.
 
-### 1.2. Kiểm tra ở trạng thái ổn định
+### 1.2. Checking at Steady States
 
-Một thuật toán cập nhật nhiều bước có thể tạm thời phá vỡ bất biến trong lúc chạy. Ví dụ, khi tách một node khỏi danh sách rồi nối sang danh sách khác, một vài con trỏ có thể chưa được cập nhật đồng thời. Điều đó không nhất thiết là lỗi nếu trạng thái trung gian không thể bị quan sát và thao tác luôn khôi phục đầy đủ trước khi trả về.
+A multi-step update algorithm may temporarily break invariants while running. For example, when detaching a node from one list and linking it into another, some pointers may not update simultaneously. That is not necessarily a bug if intermediate states cannot be observed and the operation always restores invariants before returning.
 
-Quy tắc kiểm tra:
+Checking rules:
 
-1. Gọi checker trước thao tác để xác nhận trạng thái đầu vào.
-2. Thực hiện trọn thao tác cập nhật.
-3. Chỉ sau khi thao tác hoàn tất, gọi checker trên trạng thái mới.
-4. Nếu thao tác thất bại, xác minh cấu trúc vẫn hợp lệ theo chính sách lỗi đã định nghĩa.
+1. Call the checker before the operation to confirm the input state.
+2. Execute the full mutating operation.
+3. Only after the operation completes, call the checker on the new state.
+4. If the operation fails, verify the structure remains valid under the defined error policy.
 
-Trong cấu trúc đồng thời, checker không được duyệt một cấu trúc đang bị sửa dở nếu không có khóa hoặc snapshot nhất quán. Nếu không, chính checker có thể đọc trạng thái trung gian và báo lỗi giả.
+In concurrent structures, a checker must not traverse a structure mid-mutation without a lock or consistent snapshot. Otherwise, the checker itself may read an intermediate state and report false errors.
 
-## 2. Thiết kế một bộ invariant checker tốt
+## 2. Designing a Good Invariant Checker
 
-Một checker đáng tin cậy cần độc lập với logic cập nhật ở mức có thể. Nếu hàm insert và hàm validate cùng dùng một helper tính vị trí sai, cả hai có thể đồng ý với cùng một kết quả sai.
+A reliable checker should be as independent of the update logic as possible. If `insert` and `validate` share the same buggy position-calculation helper, both can agree on the same wrong result.
 
-### 2.1. Kiểm tra từ dữ liệu nền
+### 2.1. Checking from Underlying Data
 
-Ưu tiên tính lại thông tin từ cấu trúc cơ sở:
+Prefer recomputing facts from the base structure:
 
-- Đếm số node có thể đi tới rồi so với size.
-- Duyệt các ô đang chiếm dụng rồi so với count.
-- Tính lại quan hệ cha-con thay vì tin vào metadata chiều cao.
-- Kiểm tra mọi cạnh từ cả hai đầu thay vì chỉ tin vào degree.
-- Với aggregate của cây, tính lại từ các lá hoặc con để so với giá trị lưu tại node.
+- Count reachable nodes and compare with `size`.
+- Scan occupied slots and compare with `count`.
+- Recompute parent-child relationships instead of trusting height metadata.
+- Verify every edge from both endpoints instead of trusting `degree`.
+- For tree aggregates, recompute from leaves or children to compare against stored node values.
 
-Không nhất thiết checker phải dùng một thuật toán hoàn toàn khác, nhưng nên tránh phụ thuộc vào cùng trạng thái dẫn xuất có khả năng bị cập nhật sai.
+The checker does not necessarily need an entirely different algorithm, but it should avoid relying on the same derived state that may have been updated incorrectly.
 
-### 2.2. Kiểm tra phạm vi và tính duy nhất
+### 2.2. Checking Bounds and Uniqueness
 
-Checker cần phát hiện:
+A checker should detect:
 
-- Con trỏ hoặc chỉ số nằm ngoài vùng hợp lệ.
-- Node bị thăm lặp lại khi cấu trúc yêu cầu không có chu trình.
-- Hai vị trí logic cùng tham chiếu một node mà không cho phép chia sẻ.
-- Phần tử bị mất hoặc xuất hiện nhiều lần.
-- Metadata âm, vượt giới hạn hoặc không tương ứng với nội dung.
+- Out-of-bounds pointers or indices.
+- Revisited nodes when the structure must be acyclic.
+- Two logical positions referencing the same node when sharing is disallowed.
+- Missing or duplicated elements.
+- Negative, out-of-range, or content-mismatched metadata.
 
-Với cấu trúc có chia sẻ hợp lệ như persistent tree, việc một node có nhiều cha từ các phiên bản khác nhau không phải lỗi. Checker phải biết phạm vi kiểm tra là một phiên bản hay toàn bộ đồ thị phiên bản.
+In structures with valid sharing like persistent trees, a node having multiple parents across different versions is not an error. The checker must know whether its scope is a single version or the entire version graph.
 
-### 2.3. Báo lỗi có thể chẩn đoán
+### 2.3. Reporting Diagnosable Errors
 
-Một checker hữu ích nên báo điều kiện nào sai và vị trí liên quan:
+A useful checker should report which condition failed and where:
 
 ~~~text
 InvariantViolation:
@@ -107,36 +107,36 @@ InvariantViolation:
     observed = node.next.prev points to node 12
 ~~~
 
-Thông báo cụ thể giúp tìm thao tác đầu tiên làm hỏng cấu trúc. Chỉ trả về false thường chưa đủ khi lỗi xảy ra trong một chuỗi dài hàng nghìn thao tác.
+Concrete diagnostics help pinpoint the very first operation that corrupted the structure. Returning just `false` is rarely enough when a failure occurs inside a sequence of thousands of operations.
 
-## 3. Bất biến của mảng động
+## 3. Invariants of a Dynamic Array
 
-Mảng động lưu các phần tử logic trong một vùng liên tục và có thể giữ thêm capacity để append hiệu quả.
+A dynamic array stores logical elements in a contiguous region and may hold extra capacity for efficient appending.
 
-Gọi:
+Let:
 
-- **size:** số phần tử logic hiện có.
-- **capacity:** số ô đã cấp phát.
-- **data:** vùng nhớ chứa các ô.
+- **size:** number of current logical elements.
+- **capacity:** number of allocated slots.
+- **data:** memory region holding the slots.
 
-Bất biến cơ bản:
+Core invariants:
 
 1. 0 <= size <= capacity.
-2. Các vị trí từ 0 đến size - 1 chứa phần tử hợp lệ.
-3. Các thao tác đọc logic không truy cập vị trí từ size trở đi.
-4. Nếu capacity bằng 0 thì data phải ở trạng thái rỗng theo quy ước triển khai.
-5. Mọi phần tử logic xuất hiện đúng một lần và đúng thứ tự.
+2. Positions `0` through `size - 1` hold valid elements.
+3. Logical reads do not access positions from `size` onward.
+4. If capacity is 0, `data` must be in the empty state per implementation convention.
+5. Every logical element appears exactly once in the exact right order.
 
-### 3.1. Kiểm tra sau append
+### 3.1. Checks After Append
 
-Sau append(x):
+After `append(x)`:
 
-- size tăng đúng 1.
-- Phần tử ở vị trí size cũ bằng x.
-- Các phần tử trước đó giữ nguyên thứ tự và giá trị.
-- Nếu resize xảy ra, capacity mới không nhỏ hơn size và dữ liệu cũ được sao chép đầy đủ.
+- `size` increases by exactly 1.
+- The element at old `size` equals x.
+- Prior elements keep their order and values.
+- If a resize occurred, new capacity is at least `size` and old data was copied completely.
 
-Checker cấu trúc:
+Structural checker:
 
 ~~~text
 validate_dynamic_array(a):
@@ -152,40 +152,40 @@ validate_dynamic_array(a):
         assert slot_is_initialized(a.data, i)
 ~~~
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công, slot_is_initialized cần dựa vào metadata khởi tạo hợp lệ; không đọc trực tiếp một ô chưa khởi tạo chỉ để kiểm tra nó.
+In languages with manual memory management, `slot_is_initialized` must rely on valid initialization metadata; never read an uninitialized slot directly just to inspect it.
 
-### 3.2. Kiểm tra sau insert và delete
+### 3.2. Checks After Insert and Delete
 
-Với insert tại vị trí i, tiền điều kiện là 0 <= i <= size. Sau thao tác:
+For insert at index i, the precondition is `0 <= i <= size`. Afterward:
 
-- size tăng 1.
-- Phần tử mới nằm ở i.
-- Các phần tử cũ trước i không đổi vị trí.
-- Các phần tử cũ từ i trở đi dịch sang phải đúng một vị trí.
+- `size` increases by 1.
+- The new element resides at i.
+- Old elements before i keep their positions.
+- Old elements from i onward shift right by exactly one position.
 
-Với delete tại i, tiền điều kiện là 0 <= i < size. Sau thao tác:
+For delete at i, the precondition is `0 <= i < size`. Afterward:
 
-- size giảm 1.
-- Phần tử ở i cũ bị loại bỏ.
-- Các phần tử sau i dịch sang trái đúng một vị trí.
-- Không có phần tử logic bị mất ngoài phần tử được xóa.
+- `size` decreases by 1.
+- The element previously at i is removed.
+- Elements after i shift left by exactly one position.
+- No logical elements are lost other than the deleted one.
 
-Kiểm tra bất biến size <= capacity không đủ để chứng minh insert/delete đúng. Cần so sánh nội dung với mô hình tham chiếu hoặc xác minh hậu điều kiện về thứ tự.
+Checking `size <= capacity` alone does not prove insert/delete correctness. You must compare contents against a reference model or verify ordering postconditions.
 
-## 4. Bất biến của danh sách liên kết
+## 4. Invariants of a Linked List
 
-### 4.1. Danh sách liên kết đơn
+### 4.1. Singly Linked List
 
-Với danh sách đơn có head, tail và size:
+For a singly linked list with `head`, `tail`, and `size`:
 
-1. Nếu size bằng 0 thì head và tail đều rỗng.
-2. Nếu size lớn hơn 0 thì head và tail đều khác rỗng.
-3. tail là node cuối cùng có thể đi tới từ head.
-4. tail.next bằng rỗng.
-5. Số node đi từ head tới cuối đúng bằng size.
-6. Không có chu trình nếu cấu trúc được định nghĩa là danh sách tuyến tính.
+1. If `size == 0`, both `head` and `tail` are null.
+2. If `size > 0`, both `head` and `tail` are non-null.
+3. `tail` is the last node reachable from `head`.
+4. `tail.next` equals null.
+5. The number of nodes reachable from `head` to the end equals `size`.
+6. There are no cycles if the structure is defined as a linear list.
 
-Một checker cần phát hiện chu trình trước khi đếm vô hạn. Có thể dùng Floyd tortoise-hare hoặc một tập địa chỉ đã thăm.
+A checker should detect cycles before counting infinitely. You can use Floyd's tortoise-and-hare algorithm or a visited-address set.
 
 ~~~text
 validate_singly_list(list):
@@ -211,14 +211,14 @@ validate_singly_list(list):
     assert last == list.tail
 ~~~
 
-### 4.2. Danh sách liên kết đôi
+### 4.2. Doubly Linked List
 
-Ngoài các điều kiện trên, mỗi cặp liên kết phải đối xứng:
+In addition to the above, each link pair must be symmetric:
 
-- Nếu x.next = y thì y.prev = x.
-- Nếu x.prev = y thì y.next = x.
-- head.prev = null.
-- tail.next = null.
+- If `x.next = y`, then `y.prev = x`.
+- If `x.prev = y`, then `y.next = x`.
+- `head.prev = null`.
+- `tail.next = null`.
 
 ~~~text
 validate_doubly_list(list):
@@ -249,54 +249,54 @@ validate_doubly_list(list):
     assert count == list.size
 ~~~
 
-Checker duyệt từ head phát hiện lỗi ở chiều next/prev. Có thể kiểm tra thêm chiều ngược từ tail để phát hiện tail không thuộc cùng chuỗi hoặc liên kết ngược bị sai.
+A checker traversing from `head` detects `next`/`prev` errors. You can also traverse backward from `tail` to catch cases where `tail` is not on the same chain or reverse links are broken.
 
-### 4.3. Kiểm tra thao tác nối và tách
+### 4.3. Checking Splice and Split Operations
 
-Các thao tác splice, split và remove thường làm thay đổi nhiều con trỏ. Sau mỗi thao tác, kiểm tra:
+Splice, split, and remove operations mutate multiple pointers. After each operation, check:
 
-- Không còn node nào vừa thuộc hai danh sách độc lập, trừ khi cấu trúc cho phép chia sẻ.
-- size của mỗi danh sách bằng số node thực tế.
-- head/tail của từng danh sách đúng.
-- Các node được chuyển vẫn giữ nguyên thứ tự tương đối.
-- Node bị xóa không còn được tham chiếu từ danh sách.
+- No node belongs to two independent lists simultaneously, unless sharing is permitted.
+- Each list's `size` equals its actual node count.
+- Each list's `head`/`tail` are accurate.
+- Transferred nodes retain their relative order.
+- Removed nodes are no longer referenced by the list.
 
-Nếu thao tác chuyển node giữa hai danh sách, kiểm tra cả hai cấu trúc sau khi hoàn tất; chỉ kiểm tra danh sách nguồn có thể bỏ sót node bị rơi khỏi cả hai.
+If an operation moves nodes between two lists, check both structures afterward; checking only the source list can miss a node dropped from both.
 
-## 5. Bất biến của stack và queue
+## 5. Invariants of Stacks and Queues
 
 ### 5.1. Stack
 
-Với stack cài bằng danh sách liên kết:
+For a stack implemented with a linked list:
 
-- top là node đầu tiên.
-- size bằng số node đi được từ top.
-- pop chỉ bỏ node top.
-- push đặt node mới lên trước top cũ.
+- `top` is the first node.
+- `size` equals the number of nodes reachable from `top`.
+- `pop` removes only the `top` node.
+- `push` places the new node before the old `top`.
 
-Với stack cài bằng mảng:
+For a stack implemented with an array:
 
 - 0 <= size <= capacity.
-- Phần tử trên đỉnh ở vị trí size - 1 nếu stack không rỗng.
-- pop giảm size đúng một và trả về phần tử cũ ở đỉnh.
+- The top element sits at index `size - 1` when non-empty.
+- `pop` decrements `size` by exactly one and returns the former top element.
 
-Hậu điều kiện ngữ nghĩa quan trọng là LIFO. Một checker có thể so sánh chuỗi pop sau một chuỗi push với thứ tự đảo ngược của các giá trị đã push.
+The key semantic postcondition is LIFO. A checker can compare a sequence of pops after a sequence of pushes against the reversed order of pushed values.
 
-### 5.2. Queue vòng
+### 5.2. Circular Queue
 
-Queue vòng thường có:
+A circular queue typically has:
 
-- buffer: mảng dung lượng capacity.
-- head: vị trí phần tử đầu tiên.
-- size: số phần tử logic.
+- `buffer`: array of size `capacity`.
+- `head`: index of the first element.
+- `size`: number of logical elements.
 
-Với capacity lớn hơn 0:
+When `capacity > 0`:
 
 1. 0 <= head < capacity.
 2. 0 <= size <= capacity.
-3. Phần tử logic thứ k nằm ở (head + k) mod capacity với 0 <= k < size.
-4. Front là phần tử logic thứ 0.
-5. Back là phần tử logic thứ size - 1 khi queue không rỗng.
+3. The k-th logical element resides at `(head + k) mod capacity` for `0 <= k < size`.
+4. `front` is the 0-th logical element.
+5. `back` is the `(size - 1)`-th logical element when non-empty.
 
 ~~~text
 validate_ring_queue(q):
@@ -320,34 +320,34 @@ validate_ring_queue(q):
         assert q.back() == q.buffer[back_index]
 ~~~
 
-Nếu triển khai dùng hai chỉ số head/tail mà không có size, cần xác định rõ cách phân biệt rỗng và đầy: dành một ô trống, dùng bộ đếm, hoặc dùng cờ riêng. Checker phải phản ánh đúng quy ước đó.
+If an implementation uses two indices `head`/`tail` without `size`, clearly define how empty and full are distinguished: reserving one empty slot, using a counter, or using a separate flag. The checker must reflect that exact convention.
 
-Nhánh capacity bằng 0 trong ví dụ giả định queue chưa cấp phát dùng head = 0. Nếu triển khai dùng sentinel khác, hãy thay điều kiện bằng quy ước thực tế của nó.
+The `capacity == 0` branch in the example assumes an unallocated queue sets `head = 0`. If your implementation uses a different sentinel, adjust the condition to its actual convention.
 
-### 5.3. Kiểm tra FIFO
+### 5.3. Checking FIFO
 
-Kiểm tra head, size và index chưa đủ để chứng minh FIFO. Dùng mô hình tham chiếu đơn giản như một danh sách hoặc queue chuẩn:
+Checking `head`, `size`, and indices is not enough to prove FIFO. Use a simple reference model such as a standard list or queue:
 
-1. Sinh chuỗi enqueue/dequeue.
-2. Thực hiện cùng thao tác trên queue đang kiểm tra và mô hình.
-3. So sánh kết quả dequeue, front, size và trạng thái rỗng sau mỗi bước.
+1. Generate an enqueue/dequeue sequence.
+2. Execute the same operations on the queue under test and the model.
+3. Compare dequeue results, `front`, `size`, and emptiness after each step.
 
-Kiểm tra sau từng thao tác giúp xác định chính xác enqueue hoặc dequeue đầu tiên làm sai thứ tự.
+Checking after every operation pinpoints the exact enqueue or dequeue that first broke ordering.
 
-## 6. Bất biến của hash table
+## 6. Invariants of a Hash Table
 
-Hash table có nhiều cách xử lý va chạm. Checker phải phù hợp với cách triển khai.
+Hash tables handle collisions in different ways. The checker must match the implementation.
 
 ### 6.1. Chaining
 
-Với mỗi bucket:
+For every bucket:
 
-- Mọi khóa trong bucket phải được ánh xạ tới bucket đó theo hash function và capacity hiện tại.
-- Không có khóa trùng logic nếu map/set không cho phép duplicate.
-- Tổng số entry trong mọi bucket bằng count.
-- Mỗi entry chỉ xuất hiện một lần.
-- Nếu bucket dùng danh sách liên kết, chuỗi node trong bucket không có chu trình.
-- Hệ số tải được tính từ count và số bucket, không lấy từ giá trị cache chưa kiểm chứng.
+- Every key in the bucket must hash to that bucket under the hash function and current capacity.
+- No logically duplicate keys exist if the map/set disallows duplicates.
+- Total entries across all buckets equal `count`.
+- Each entry appears only once.
+- If buckets use linked lists, node chains have no cycles.
+- Load factor is computed from `count` and bucket count, not taken from an unverified cached value.
 
 ~~~text
 validate_chained_hash_table(t):
@@ -372,64 +372,64 @@ validate_chained_hash_table(t):
         assert abs(t.load_factor - total / t.bucket_count) <= EPSILON
 ~~~
 
-Nếu triển khai cho phép bảng rỗng có bucket_count bằng 0, checker xử lý riêng trường hợp đó trước phép chia. Load factor là số thực nên nếu được cache, hãy so sánh với sai số phù hợp hoặc so sánh tử/mẫu nguyên thay vì yêu cầu hai số thực bằng tuyệt đối. Nếu hash function có seed hoặc trạng thái, checker phải dùng đúng cấu hình đang áp dụng cho bảng. Khi resize, tất cả entry phải được phân phối lại theo capacity mới.
+If the implementation allows an empty table with `bucket_count == 0`, handle that case before division. Load factor is floating-point, so if cached, compare within an appropriate tolerance or compare integer numerators/denominators rather than demanding exact floating-point equality. If the hash function uses a seed or state, the checker must use the exact configuration applied to the table. On resize, all entries must be redistributed for the new capacity.
 
-### 6.2. Open addressing
+### 6.2. Open Addressing
 
-Open addressing thường có ba trạng thái slot:
+Open addressing typically has three slot states:
 
-- EMPTY: chưa từng có entry trong chuỗi dò hiện tại.
-- OCCUPIED: đang chứa entry.
-- DELETED: tombstone, entry đã bị xóa nhưng slot vẫn phải giữ dấu để tìm kiếm tiếp tục dò.
+- `EMPTY`: never held an entry in the current probe chain.
+- `OCCUPIED`: currently holds an entry.
+- `DELETED`: tombstone; entry was deleted, yet the slot must keep a marker so searches continue probing.
 
-Bất biến:
+Invariants:
 
-1. Count bằng số slot OCCUPIED.
-2. Mỗi khóa logic xuất hiện tối đa một lần.
-3. Mọi entry OCCUPIED có thể được tìm thấy bằng đúng probe sequence.
-4. Trên đường dò từ vị trí bắt đầu tới slot của entry, không có EMPTY chặn trước nó.
-5. DELETED không được xử lý như EMPTY khi tìm kiếm.
-6. Bộ đếm tombstone khớp số slot DELETED nếu triển khai lưu bộ đếm đó.
+1. `count` equals the number of `OCCUPIED` slots.
+2. Each logical key appears at most once.
+3. Every `OCCUPIED` entry can be found via its exact probe sequence.
+4. Along the probe path from the initial index to the entry's slot, no `EMPTY` slot blocks it.
+5. `DELETED` is not treated as `EMPTY` during search.
+6. The tombstone counter matches the number of `DELETED` slots if maintained.
 
-Một checker có thể với mỗi entry OCCUPIED chạy lại lookup theo probe sequence và xác minh nó tìm thấy đúng slot. Không nên chỉ kiểm tra hash(key) mod capacity == slot, vì open addressing cho phép entry nằm ở vị trí dò tiếp theo.
+A checker can re-run lookup along the probe sequence for every `OCCUPIED` entry and verify it lands on the exact slot. Do not check `hash(key) mod capacity == slot` alone, since open addressing allows entries to sit at subsequent probe positions.
 
-### 6.3. Kiểm tra sau insert, delete và resize
+### 6.3. Checks After Insert, Delete, and Resize
 
-Sau insert:
+After insert:
 
-- Count tăng đúng một nếu khóa chưa tồn tại.
-- Nếu khóa đã tồn tại trong map, giá trị được cập nhật nhưng count không tăng.
-- Lookup trả về đúng giá trị mới.
+- `count` increases by exactly one if the key did not exist.
+- If the key already existed in a map, the value updates without increasing `count`.
+- Lookup returns the new value accurately.
 
-Sau delete:
+After delete:
 
-- Count giảm đúng một nếu khóa tồn tại.
-- Lookup báo không tìm thấy khóa đã xóa.
-- Những khóa nằm sau tombstone trong cùng probe sequence vẫn tìm thấy được.
+- `count` decreases by exactly one if the key existed.
+- Lookup reports the deleted key is not found.
+- Keys located after the tombstone in the same probe sequence remain reachable.
 
-Sau resize/rehash:
+After resize/rehash:
 
-- Mọi khóa cũ vẫn truy cập được.
-- Không có khóa trùng hoặc mất.
-- Tất cả slot tuân theo probe sequence của capacity mới.
-- Count và tombstone count được tính lại chính xác.
+- All existing keys remain accessible.
+- No keys are duplicated or lost.
+- All slots follow the probe sequence for the new capacity.
+- `count` and tombstone count are recomputed accurately.
 
-## 7. Bất biến của cây tìm kiếm
+## 7. Invariants of Search Trees
 
-Với BST chứa khóa phân biệt và quy tắc trái nhỏ hơn, phải lớn hơn:
+For a BST with distinct keys and the rule left-smaller, right-larger:
 
-1. Mọi khóa trong cây con trái nhỏ hơn khóa node.
-2. Mọi khóa trong cây con phải lớn hơn khóa node.
-3. Không có chu trình.
-4. Mỗi node chỉ có một parent trong một cây thông thường.
-5. Nếu lưu parent pointer, quan hệ parent/child phải đối xứng.
-6. Nếu lưu size hoặc height, metadata phải khớp cây con thực tế.
+1. Every key in the left subtree is smaller than the node's key.
+2. Every key in the right subtree is larger than the node's key.
+3. No cycles exist.
+4. Each node has only one parent in a standard tree.
+5. If parent pointers are stored, parent/child links must be symmetric.
+6. If `size` or `height` is stored, metadata must match the actual subtrees.
 
-### 7.1. Kiểm tra thứ tự bằng khoảng giới hạn
+### 7.1. Checking Order with Bounded Intervals
 
-Chỉ so sánh node với hai con trực tiếp là chưa đủ. Một node sâu bên trong có thể vi phạm giới hạn của tổ tiên nhưng vẫn lớn hơn cha trực tiếp.
+Comparing a node only with its two direct children is insufficient. A deep node can violate an ancestor's bound while still respecting its direct parent.
 
-Ví dụ:
+Example:
 
 ~~~text
        10
@@ -439,9 +439,9 @@ Ví dụ:
         7
 ~~~
 
-Node 7 nhỏ hơn 20 nên thỏa quan hệ với cha, nhưng nó nằm trong cây con phải của 10 nên vi phạm BST.
+Node 7 is smaller than 20, satisfying its parent link, yet it sits in 10's right subtree and violates the BST property.
 
-Checker dùng khoảng giới hạn kế thừa và một tập visited để phát hiện chu trình hoặc một node bị gắn vào hai vị trí trong cùng một cây:
+The checker passes inherited bounds and a `visited` set to detect cycles or a node attached in two places within the same tree:
 
 ~~~text
 validate_bst(node, lower, upper, visited):
@@ -461,47 +461,47 @@ validate_bst(node, lower, upper, visited):
     return actual_count
 ~~~
 
-Nếu cho phép duplicate, phải định nghĩa nhất quán: duplicate luôn sang trái, luôn sang phải, hoặc lưu multiplicity tại node. Checker cần thay phép so sánh nghiêm ngặt bằng đúng quy tắc đó.
+If duplicates are allowed, define the rule consistently: duplicates always go left, always go right, or store multiplicity at the node. The checker must replace strict comparisons with that exact rule.
 
-Khi gọi checker từ root, khởi tạo visited là một tập rỗng. Với cây có thể suy biến rất sâu, dùng stack tường minh thay đệ quy để tránh tràn call stack; tập visited vẫn giúp phát hiện chu trình và node dùng chung ngoài quy tắc.
+When invoking the checker from the root, initialize `visited` as an empty set. For trees that can degenerate very deeply, use an explicit stack instead of recursion to avoid call-stack overflow; `visited` still catches cycles and invalidly shared nodes.
 
-### 7.2. AVL và Red-Black tree
+### 7.2. AVL and Red-Black Trees
 
-Với AVL:
+For AVL trees:
 
-- Height lưu tại mỗi node phải đúng theo chiều cao tính lại từ hai cây con.
-- abs(height(left) - height(right)) <= 1.
-- Thứ tự BST vẫn phải đúng.
+- Height stored at each node must match the height recomputed from its two subtrees.
+- `abs(height(left) - height(right)) <= 1`.
+- BST ordering must still hold.
 
-Với Red-Black tree:
+For Red-Black trees:
 
-- Root có màu đen.
-- Node đỏ không có con đỏ.
-- Mọi đường từ node tới lá NIL có cùng black height.
-- NIL sentinel tuân theo quy ước màu và liên kết của triển khai.
-- Thứ tự BST vẫn phải đúng.
+- The root is black.
+- A red node has no red children.
+- Every path from a node to NIL leaves has the same black height.
+- The NIL sentinel follows the implementation's color and link conventions.
+- BST ordering must still hold.
 
-Checker cần tính black height độc lập theo từng đường; chỉ kiểm tra không có hai node đỏ liên tiếp chưa đủ.
+The checker must compute black height independently per path; checking only for no consecutive red nodes is insufficient.
 
-### 7.3. Kiểm tra sau rotate
+### 7.3. Checks After Rotation
 
-Rotate thay đổi nhiều liên kết nhưng không được thay đổi thứ tự inorder. Sau mỗi thao tác rotate trong chế độ debug:
+Rotations change several links without altering inorder sequence. After each rotation in debug mode:
 
-- Kiểm tra parent/child.
-- Kiểm tra không có chu trình.
-- Kiểm tra inorder vẫn tăng theo quy tắc khóa.
-- Kiểm tra height, size hoặc màu theo loại cây.
+- Check parent/child links.
+- Check for absence of cycles.
+- Check that inorder traversal still increases per the key rule.
+- Check height, size, or color per tree type.
 
-Nếu chỉ kiểm tra sau insert/delete hoàn chỉnh, lỗi rotate có thể bị che bởi một bước tiếp theo. Trong giai đoạn phát triển thuật toán cân bằng, kiểm tra ngay sau từng primitive rotate giúp khoanh vùng tốt hơn.
+If you check only after a full insert/delete, a rotation bug may be masked by a subsequent step. While developing balancing algorithms, checking immediately after each primitive rotation isolates bugs much better.
 
-## 8. Bất biến của heap
+## 8. Invariants of a Heap
 
-Với min-heap dạng mảng:
+For an array-backed min-heap:
 
-- Các phần tử nằm trong đoạn [0, size).
-- Với mọi i lớn hơn 0, khóa cha tại (i - 1) // 2 không lớn hơn khóa tại i.
-- Size không vượt capacity.
-- Phần tử nhỏ nhất ở gốc nếu heap không rỗng.
+- Elements lie in `[0, size)`.
+- For every `i > 0`, the parent key at `(i - 1) // 2` is no greater than the key at `i`.
+- `size` does not exceed `capacity`.
+- The smallest element sits at the root when the heap is non-empty.
 
 ~~~text
 validate_min_heap(h):
@@ -512,83 +512,83 @@ validate_min_heap(h):
         assert h.data[parent] <= h.data[child]
 ~~~
 
-Sau insert, phần tử mới phải được sift-up tới vị trí hợp lệ. Sau extract-min, phần tử cuối được đưa lên gốc rồi sift-down. Checker heap-order sau thao tác xác minh quan hệ cha-con; kiểm tra hậu điều kiện cần xác minh giá trị trả về là minimum cũ.
+After insert, the new element must be sifted up to a valid spot. After extract-min, the last element moves to the root and sifts down. A post-operation heap-order checker verifies parent-child relations; postcondition checks must verify the returned value is the former minimum.
 
-Với heap có handle hoặc index map để cập nhật/xóa phần tử tùy ý, cần thêm bất biến giữa handle, vị trí mảng và map phụ. Một heap-order đúng vẫn có thể trả về sai handle nếu index map bị lệch.
+For heaps with handles or an index map to update/delete arbitrary elements, add invariants tying handles, array positions, and the auxiliary map together. Valid heap order can still return the wrong handle if the index map drifts out of sync.
 
-## 9. Bất biến của Union-Find
+## 9. Invariants of Union-Find
 
-Disjoint Set Union (Union-Find) dùng mảng parent và có thể dùng rank hoặc size:
+Disjoint Set Union (Union-Find) uses a `parent` array and optionally `rank` or `size`:
 
-1. Mỗi chỉ số có parent hợp lệ trong miền [0, n).
-2. Quan hệ parent tạo thành các cây có gốc, không có chu trình.
-3. Gốc là phần tử có parent[root] = root.
-4. Nếu lưu size ở gốc, size bằng số phần tử trong thành phần.
-5. Nếu lưu rank, rank tuân theo quy tắc tăng khi hợp hai cây cùng rank; không nhất thiết bằng chiều cao thực sau path compression.
-6. Mỗi phần tử có đúng một gốc đại diện.
+1. Every index has a valid parent in `[0, n)`.
+2. Parent links form rooted trees with no cycles.
+3. A root satisfies `parent[root] = root`.
+4. If `size` is stored at roots, it equals the element count in that component.
+5. If `rank` is stored, it follows the increment rule when merging two equal-rank trees; it need not equal actual height after path compression.
+6. Every element has a unique representative root.
 
-Checker có thể tìm gốc của mọi phần tử bằng thuật toán không nén đường đi, gom số lượng theo gốc rồi so với size lưu ở root. Không nên gọi find() có path compression trong checker nếu mục tiêu là quan sát trạng thái mà không làm thay đổi nó. Với union by rank, đường đi có độ dài O(log n), nên cách làm đơn giản tốn O(n log n); checker dùng memoization sau khi xác minh không có chu trình có thể tính root cho mọi phần tử trong O(n).
+A checker can find every element's root without path compression, tally counts per root, and compare against stored root sizes. Do not call a path-compressing `find()` inside a checker if the goal is observing state without mutating it. With union by rank, paths have length O(log n), so a naive check costs O(n log n); a checker using memoization after verifying acyclicity can compute all roots in O(n).
 
-Sau union(a, b):
+After `union(a, b)`:
 
-- Nếu hai phần tử khác thành phần, số thành phần giảm một.
-- Nếu đã cùng thành phần, số thành phần không đổi.
-- Mọi phần tử thuộc hai thành phần trước đó có cùng root sau union.
-- Kích thước thành phần mới bằng tổng hai kích thước cũ nếu có lưu size.
+- If the two elements were in different components, component count decreases by one.
+- If already in the same component, component count stays unchanged.
+- All elements from both prior components share the same root after union.
+- New component size equals the sum of the two old sizes if size is tracked.
 
-## 10. Bất biến của đồ thị
+## 10. Invariants of Graphs
 
-Đồ thị cần quy ước rõ có hướng hay vô hướng, có trọng số hay không, có cho phép self-loop và cạnh trùng hay không.
+Graphs must clearly specify directed vs. undirected, weighted vs. unweighted, and whether self-loops and parallel edges are permitted.
 
-### 10.1. Danh sách kề
+### 10.1. Adjacency List
 
-Với đồ thị có n đỉnh:
+For a graph with n vertices:
 
-- Mỗi đỉnh được định danh trong miền hợp lệ.
-- Mỗi đích cạnh phải là đỉnh tồn tại.
-- Nếu đồ thị vô hướng, cạnh u-v xuất hiện ở cả danh sách của u và v theo quy ước lưu trữ.
-- Nếu đồ thị đơn, không có cạnh trùng và không có self-loop nếu đặc tả cấm.
-- Nếu lưu degree, giá trị phải khớp số cạnh thực tế.
+- Each vertex is identified within a valid domain.
+- Every edge destination must be an existing vertex.
+- If undirected, edge u-v appears in both u's and v's lists per storage convention.
+- If simple, no duplicate edges and no self-loops if prohibited by spec.
+- If `degree` is stored, it must match actual incident edge count.
 
-Với đồ thị có hướng, không yêu cầu cạnh u-v phải có cạnh v-u. Checker phải tránh áp đặt tính đối xứng sai.
+For directed graphs, edge u-v does not require edge v-u. The checker must avoid enforcing symmetry erroneously.
 
-### 10.2. Ma trận kề
+### 10.2. Adjacency Matrix
 
-Với ma trận n × n:
+For an `n × n` matrix:
 
-- Số hàng và cột đều bằng n.
-- Mỗi ô biểu diễn đúng trạng thái cạnh theo quy ước.
-- Với đồ thị vô hướng, ma trận phải đối xứng.
-- Nếu không cho self-loop, đường chéo phải bằng 0 hoặc trạng thái không có cạnh.
-- Trọng số phải nằm trong miền hợp lệ; cần phân biệt không có cạnh với cạnh có trọng số 0.
+- Row and column counts both equal n.
+- Each cell accurately represents edge state per convention.
+- For undirected graphs, the matrix must be symmetric.
+- If self-loops are disallowed, the diagonal must equal 0 or the no-edge sentinel.
+- Weights must lie in the valid domain; distinguish no-edge from a weight-0 edge.
 
-### 10.3. Kiểm tra sau add/remove edge
+### 10.3. Checks After Add/Remove Edge
 
-Sau thêm cạnh:
+After adding an edge:
 
-- Số cạnh tăng theo đúng quy ước đếm một lần hay hai lần trong đồ thị vô hướng.
-- Cạnh có thể được tìm thấy từ đầu mút phù hợp.
-- Không tạo cạnh trùng nếu cấu trúc không cho phép.
-- Degree của các đỉnh liên quan được cập nhật đúng.
+- Edge count increases per the single-count or double-count convention in undirected graphs.
+- The edge is discoverable from the appropriate endpoint(s).
+- No duplicate edge is created if disallowed.
+- Degrees of involved vertices update accurately.
 
-Sau xóa cạnh:
+After removing an edge:
 
-- Cạnh không còn xuất hiện.
-- Các cạnh khác vẫn giữ nguyên.
-- Degree giảm đúng.
-- Với đồ thị vô hướng, cả hai bản ghi đối xứng đều bị xóa.
+- The edge no longer appears.
+- Other edges remain intact.
+- Degrees decrease appropriately.
+- For undirected graphs, both symmetric records are removed.
 
-## 11. Bất biến của cấu trúc persistent
+## 11. Invariants of Persistent Structures
 
-Persistent structure giữ nhiều phiên bản cùng tồn tại. Ngoài bất biến nội bộ của từng phiên bản, cần kiểm tra bất biến về chia sẻ:
+Persistent structures keep multiple versions coexisting. Beyond per-version internal invariants, verify sharing invariants:
 
-1. Mỗi phiên bản có gốc xác định.
-2. Node đã được công bố không bị sửa tại chỗ.
-3. Cập nhật tạo node mới cho vùng thay đổi và chia sẻ vùng không đổi theo quy tắc.
-4. Đọc phiên bản cũ sau cập nhật vẫn trả kết quả cũ.
-5. Thu hồi node chỉ xảy ra khi không còn phiên bản hoặc reader nào tham chiếu.
+1. Each version has a well-defined root.
+2. Published nodes are never mutated in place.
+3. Updates allocate new nodes along the modified region and share unchanged regions per rule.
+4. Reading an old version after an update still returns the old result.
+5. Node reclamation occurs only when no version or reader still references it.
 
-Một bài kiểm tra quan trọng:
+An important test pattern:
 
 ~~~text
 old_snapshot = structure.snapshot()
@@ -602,13 +602,13 @@ assert validate(old_snapshot)
 assert validate(new_version)
 ~~~
 
-Nếu giá trị lồng bên trong là mutable, cần xác định snapshot có bất biến sâu hay chỉ bất biến cấu trúc. Checker phải kiểm tra đúng hợp đồng đã chọn.
+If nested values are mutable, clarify whether snapshots guarantee deep immutability or only structural immutability. The checker must verify the exact chosen contract.
 
-## 12. Kiểm tra sau mỗi thao tác trong một chuỗi
+## 12. Checking After Every Operation in a Sequence
 
-Một lỗi thường khó tái hiện khi chỉ kiểm tra trạng thái cuối. Nếu chuỗi thao tác gồm 500 bước, thao tác 37 có thể làm sai metadata nhưng thao tác 120 mới khiến chương trình crash.
+A bug is often hard to reproduce if you only check the final state. In a 500-step sequence, step 37 might corrupt metadata while step 120 triggers a crash.
 
-Mẫu kiểm tra:
+Checking pattern:
 
 ~~~text
 assert_valid(structure)
@@ -622,11 +622,11 @@ for operation in operations:
     assert structure.logical_contents() == reference_model.contents()
 ~~~
 
-Checker sau mỗi thao tác xác định điểm sai đầu tiên. So sánh với reference model kiểm tra ý nghĩa thao tác, còn invariant checker kiểm tra cấu trúc bên trong.
+A checker after every operation identifies the first failing point. Comparing with a reference model verifies operation meaning, while the invariant checker verifies internal structure.
 
-### 12.1. Kiểm tra trước và sau
+### 12.1. Pre- and Post-Checks
 
-Trong debug/test, có thể dùng:
+In debug/test mode, you can use:
 
 ~~~text
 apply_checked(structure, operation):
@@ -644,27 +644,27 @@ apply_checked(structure, operation):
     return result
 ~~~
 
-Việc so sánh trạng thái trước sau khi có lỗi chỉ đúng nếu API hứa thao tác thất bại không làm thay đổi cấu trúc. Nếu API cho phép cập nhật một phần rồi trả lỗi, hợp đồng phải mô tả rõ trạng thái đó; tốt nhất là dùng giao dịch hoặc rollback để tránh trạng thái nửa chừng.
+Comparing against the pre-error state holds only if the API promises failed operations do not mutate the structure. If the API allows partial updates before raising an error, the contract must describe that state explicitly; ideally, use transactions or rollback to avoid half-finished states.
 
-### 12.2. Không chỉ kiểm tra thao tác thành công
+### 12.2. Do Not Test Only Successful Operations
 
-Hãy thử:
+Also test:
 
-- Pop trên stack rỗng.
-- Dequeue trên queue rỗng.
-- Xóa khóa không tồn tại.
-- Chèn vào chỉ số âm hoặc vượt size.
-- Tạo cạnh với đỉnh không hợp lệ.
-- Cập nhật node không thuộc cây.
-- Resize khi cấp phát thất bại nếu môi trường cho phép mô phỏng.
+- Popping an empty stack.
+- Dequeuing an empty queue.
+- Deleting a missing key.
+- Inserting at a negative index or past `size`.
+- Adding an edge with an invalid vertex.
+- Updating a node not belonging to the tree.
+- Resizing on allocation failure if the environment can simulate it.
 
-Sau lỗi, kiểm tra invariant và trạng thái theo hợp đồng. Một thao tác từ chối đầu vào sai vẫn phải để cấu trúc ở trạng thái hợp lệ.
+After errors, check invariants and state per contract. An operation rejecting invalid input must still leave the structure in a valid state.
 
-## 13. Property-based testing và sinh chuỗi thao tác
+## 13. Property-Based Testing and Operation Sequence Generation
 
-Property-based testing sinh nhiều đầu vào và chuỗi thao tác thay vì chỉ dùng một số ví dụ viết tay. Mỗi bước thực hiện một thao tác hợp lệ hoặc không hợp lệ có chủ đích, sau đó kiểm tra thuộc tính.
+Property-based testing generates many inputs and operation sequences instead of relying on a few hand-written examples. Each step executes an intentionally valid or invalid operation, then checks properties.
 
-Ví dụ với stack:
+Stack example:
 
 ~~~text
 generate sequence of:
@@ -677,27 +677,27 @@ after every operation:
     assert stack.contents == reference_stack.contents
 ~~~
 
-Với queue, sinh enqueue/dequeue; với hash table, sinh put/get/delete; với cây, sinh insert/search/delete; với heap, sinh push/pop-min.
+For queues, generate enqueue/dequeue; for hash tables, generate put/get/delete; for trees, generate insert/search/delete; for heaps, generate push/pop-min.
 
-### 13.1. Sinh dữ liệu biên
+### 13.1. Generating Boundary Data
 
-Phân bố ngẫu nhiên đồng đều có thể bỏ qua các trường hợp quan trọng. Hãy tăng xác suất cho:
+Uniform random distributions can miss critical cases. Increase the probability of:
 
-- Cấu trúc rỗng và cấu trúc có một phần tử.
-- Capacity đúng bằng size.
-- Chỉ số đầu và cuối.
-- Khóa trùng hoặc giá trị bằng nhau.
-- Nhiều va chạm hash.
-- Cây lệch nếu không có cân bằng.
-- Queue vòng wrap-around.
-- Chuỗi insert rồi delete xen kẽ.
-- Kích thước sát ngưỡng split, merge hoặc resize.
+- Empty structures and single-element structures.
+- Capacity exactly equal to `size`.
+- First and last indices.
+- Duplicate keys or equal values.
+- Heavy hash collisions.
+- Skewed trees when unbalanced.
+- Circular queue wrap-around.
+- Alternating insert and delete sequences.
+- Sizes near split, merge, or resize thresholds.
 
-### 13.2. Shrinking để tìm chuỗi ngắn nhất
+### 13.2. Shrinking to Find the Shortest Sequence
 
-Khi một chuỗi 1.000 thao tác làm invariant sai, framework property-based có thể thử loại bỏ thao tác và rút gọn giá trị để tìm chuỗi nhỏ hơn vẫn tái hiện lỗi.
+When a 1,000-operation sequence breaks an invariant, a property-based framework can remove operations and simplify values to find a smaller sequence that still reproduces the bug.
 
-Ví dụ lỗi queue chỉ xảy ra sau:
+For example, a queue bug occurs only after:
 
 ~~~text
 enqueue(A)
@@ -708,109 +708,109 @@ enqueue(D)
 dequeue()
 ~~~
 
-Một chuỗi tối giản dễ đọc và chuyển thành regression test hơn rất nhiều so với log dài. Khi tìm được lỗi, lưu seed và chuỗi thao tác để lỗi không biến mất sau lần chạy tiếp theo.
+A minimal sequence is far easier to read and turn into a regression test than a long log. Once a bug is found, save the seed and operation sequence so it does not vanish on future runs.
 
-## 14. Differential testing và mô hình tham chiếu
+## 14. Differential Testing and Reference Models
 
-Differential testing chạy cùng thao tác trên hai triển khai:
+Differential testing runs the same operations on two implementations:
 
-- Cấu trúc đang kiểm tra, có thể tối ưu và phức tạp.
-- Mô hình tham chiếu đơn giản, dễ tin cậy.
+- The structure under test, potentially optimized and complex.
+- A simple, trustworthy reference model.
 
-Ví dụ:
+Examples:
 
-| Cấu trúc cần kiểm tra | Mô hình tham chiếu đơn giản |
+| Structure Under Test | Simple Reference Model |
 |---|---|
-| Dynamic array | Danh sách chuẩn |
-| Stack | Danh sách với push/pop cuối |
-| Queue vòng | Danh sách với append/pop đầu |
-| Hash table | Map chuẩn |
-| BST / AVL | Set hoặc danh sách khóa đã sắp xếp |
-| Heap | Danh sách và phép lấy min bằng quét |
-| Union-Find | Nhãn thành phần tính lại bằng DFS/BFS trên đồ thị nhỏ |
-| Graph adjacency | Set cạnh chuẩn |
+| Dynamic array | Standard list |
+| Stack | List with push/pop at the end |
+| Circular queue | List with append/pop at the front |
+| Hash table | Standard map |
+| BST / AVL | Set or sorted list of keys |
+| Heap | List with scan-based min extraction |
+| Union-Find | Component labels recomputed via DFS/BFS on small graphs |
+| Graph adjacency | Standard edge set |
 
-Mô hình tham chiếu có thể chậm hơn nhưng dễ kiểm tra. Với dữ liệu nhỏ do test sinh ra, chi phí đó thường chấp nhận được.
+The reference model may be slower, yet easy to verify. For small test-generated data, that cost is usually acceptable.
 
-Không nên dùng cùng code path hoặc cùng helper nội bộ của cấu trúc đang kiểm tra để tạo kết quả tham chiếu; nếu cùng một lỗi xuất hiện ở cả hai, so sánh sẽ không phát hiện được.
+Never use the same code path or internal helpers of the structure under test to compute reference outcomes; if the same bug sits in both, comparison will miss it.
 
-## 15. Metamorphic testing
+## 15. Metamorphic Testing
 
-Đôi khi khó biết đáp án đúng cho một đầu vào lớn. Metamorphic testing kiểm tra quan hệ giữa kết quả của các lần chạy có liên hệ.
+Sometimes the exact output for a large input is hard to know. Metamorphic testing checks relationships between outcomes of related runs.
 
-Ví dụ:
+Examples:
 
-- Nếu x ban đầu chưa có trong set, chèn x rồi xóa x phải khôi phục tập ban đầu.
-- Nếu queue ban đầu rỗng, enqueue một chuỗi rồi dequeue hết phải trả đúng chuỗi đó.
-- Với BST có khóa duy nhất, nếu key ban đầu chưa tồn tại, insert rồi delete key phải khôi phục tập khóa.
-- Heap sau khi lấy min liên tục phải tạo dãy không giảm.
-- Nếu cạnh ban đầu chưa tồn tại và đồ thị không cho cạnh trùng, thêm rồi xóa cạnh đó phải khôi phục tập cạnh ban đầu.
-- Tạo snapshot rồi cập nhật phiên bản mới không được đổi kết quả truy vấn trên snapshot cũ.
-- Resize hash table không được làm thay đổi tập cặp khóa-giá trị.
+- If x was initially absent from a set, inserting x then deleting x must restore the original set.
+- If a queue was initially empty, enqueuing a sequence then dequeuing all must return that exact sequence.
+- In a unique-key BST, if a key was initially absent, inserting then deleting it must restore the key set.
+- Repeatedly extracting min from a heap must yield a non-decreasing sequence.
+- If an edge did not exist and parallel edges are disallowed, adding then removing that edge must restore the original edge set.
+- Creating a snapshot then updating a new version must not alter query results on the old snapshot.
+- Resizing a hash table must not alter the set of key-value pairs.
 
-Quan hệ cần tính đến duplicate, thứ tự và chính sách lỗi. Ví dụ, insert/delete một khóa trong multiset phải khôi phục multiplicity ban đầu, không chỉ membership.
+Relations must account for duplicates, ordering, and error policies. For instance, inserting/deleting a key in a multiset must restore its original multiplicity, not just membership.
 
-## 16. Checker nên chạy ở đâu?
+## 16. Where Should Checkers Run?
 
-Không phải mọi lần cập nhật trong production đều nên chạy checker O(n). Hãy chọn mức kiểm tra theo giai đoạn:
+Not every production update should run an O(n) checker. Choose checking intensity by environment:
 
-| Môi trường | Cách kiểm tra phù hợp | Mục tiêu |
+| Environment | Appropriate Checking | Goal |
 |---|---|---|
-| Phát triển cục bộ | Check trước/sau mọi mutation | Phát hiện lỗi ngay tại thao tác gây ra |
-| Unit test | Check mọi bước trong test và so với model | Bao phủ trường hợp biên |
-| Property-based test | Sinh chuỗi dài, check mỗi bước, shrink khi lỗi | Tìm tương tác thao tác khó dự đoán |
-| Integration test | Check invariant tại ranh giới module hoặc giao dịch | Phát hiện sai lệch giữa các thành phần |
-| Production debug build | Sampling hoặc kiểm tra theo ngưỡng | Thu thập dấu hiệu mà không làm chậm mọi request |
-| Production thường | Giám sát metric rẻ và kiểm tra định kỳ phù hợp | Phát hiện suy giảm, giới hạn overhead |
+| Local development | Check before/after every mutation | Catch bugs right at the offending operation |
+| Unit tests | Check every step in tests and compare with model | Cover edge cases |
+| Property-based tests | Generate long sequences, check every step, shrink on failure | Uncover unpredictable operation interactions |
+| Integration tests | Check invariants at module or transaction boundaries | Catch drift across components |
+| Production debug builds | Sampling or threshold-based checking | Gather signals without slowing every request |
+| Standard production | Monitor cheap metrics and run targeted periodic checks | Detect degradation while bounding overhead |
 
-Một số invariant rẻ có thể kiểm tra ở production sau mỗi thao tác, ví dụ size <= capacity. Checker duyệt toàn bộ cây hoặc hash table thường chỉ phù hợp với debug, test, tác vụ nền hoặc kiểm tra theo mẫu.
+Cheap invariants can run in production after every operation, such as `size <= capacity`. Checkers scanning entire trees or hash tables usually belong in debug, tests, background jobs, or sampled checks.
 
-Không nên loại bỏ mọi kiểm tra ở production. Các kiểm tra đầu vào, biên mảng, overflow, quyền sở hữu và lỗi có thể làm hỏng dữ liệu cần được giữ lại theo yêu cầu an toàn của hệ thống.
+Do not strip all checks in production. Input validation, array bounds, overflow checks, ownership checks, and guards against data corruption should stay according to system safety needs.
 
-## 17. Chi phí của invariant checker
+## 17. Cost of Invariant Checkers
 
-Gọi n là số phần tử:
+Let n be the number of elements:
 
-| Checker | Chi phí thường gặp | Ghi chú |
+| Checker | Typical Cost | Notes |
 |---|---:|---|
-| Mảng động: size/capacity | O(1) | Không xác minh toàn bộ nội dung |
-| Mảng động: mọi slot logic đã khởi tạo | O(n) | Cần metadata an toàn để kiểm tra |
-| Danh sách liên kết: đếm node và phát hiện chu trình | O(n) | Có thể dùng Floyd O(1) bộ nhớ phụ |
-| Danh sách đôi: kiểm tra hai chiều | O(n) | Kiểm tra liên kết ngược và head/tail |
-| Queue vòng: kiểm tra chỉ số và size | O(1) | Kiểm tra slot logic đầy đủ tốn O(size) |
-| Hash table: đếm slot và kiểm tra probe | O(capacity + n) | Có thể cần chạy lại lookup |
-| BST: thứ tự và metadata | O(n) | Duyệt toàn cây |
-| Heap: quan hệ cha-con | O(n) | Một lần quét các node |
-| Union-Find: parent/rank và size | O(n log n) nếu đi từng parent chain không nén; O(n) nếu memoize root sau khi kiểm tra chu trình | Có thể tính lại thành phần độc lập |
-| Đồ thị: kiểm tra mọi cạnh | O(V + E) | Với đồ thị vô hướng cần kiểm tra đối xứng |
+| Dynamic array: size/capacity | O(1) | Does not verify all contents |
+| Dynamic array: all logical slots initialized | O(n) | Requires safe metadata to inspect |
+| Linked list: node count and cycle detection | O(n) | Floyd's uses O(1) extra space |
+| Doubly linked list: bidirectional check | O(n) | Verifies back links and head/tail |
+| Circular queue: indices and size | O(1) | Full logical slot verification costs O(size) |
+| Hash table: slot count and probe verification | O(capacity + n) | May require re-running lookups |
+| BST: ordering and metadata | O(n) | Full tree traversal |
+| Heap: parent-child relation | O(n) | Single scan over nodes |
+| Union-Find: parent/rank and size | O(n log n) walking chains without compression; O(n) memoizing roots after cycle check | Can recompute components independently |
+| Graph: check all edges | O(V + E) | Undirected graphs require symmetry checks |
 
-Checker có thể dùng thêm bộ nhớ O(n) nếu giữ tập node đã thăm hoặc tập khóa. Floyd phát hiện chu trình danh sách với O(1) bộ nhớ phụ nhưng không cung cấp ngay node trùng đầu tiên. Chọn phương án theo thông tin chẩn đoán cần thiết.
+Checkers can take O(n) extra memory if storing visited nodes or keys. Floyd's algorithm detects list cycles in O(1) extra space without immediately naming the first repeated node. Choose based on required diagnostics.
 
-## 18. Kiểm tra invariant trong cấu trúc đồng thời
+## 18. Checking Invariants in Concurrent Structures
 
-Một checker chạy song song với mutation có thể đọc các trường ở những thời điểm khác nhau. Ví dụ, người ghi cập nhật next trước rồi cập nhật prev; checker đọc giữa hai thao tác sẽ thấy quan hệ không khớp dù người ghi chưa hoàn tất.
+A checker running concurrently with mutations can read fields at different points in time. For example, a writer updates `next` before updating `prev`; a checker reading between those steps sees a mismatch even though the writer has not finished.
 
-Các cách kiểm tra an toàn:
+Safe ways to check:
 
-- Giữ cùng khóa bảo vệ cấu trúc trong suốt lượt validate.
-- Validate một snapshot bất biến.
-- Dừng mutation trong môi trường test.
-- Dùng version counter/seqlock: đọc version trước và sau; nếu đang ghi hoặc version đổi, bỏ kết quả và thử lại theo giao thức an toàn.
+- Hold the same lock protecting the structure throughout validation.
+- Validate an immutable snapshot.
+- Pause mutations in a test harness to obtain a quiescent state.
+- Use a version counter/seqlock: read version before and after; if a write is in progress or version changed, discard and retry under a safe protocol.
 
-Version counter chỉ là một phần của giao thức. Trong ngôn ngữ có data race không được định nghĩa, đọc đồng thời trường không atomic vẫn có thể là hành vi không hợp lệ. Cần dùng primitive đồng bộ được ngôn ngữ hỗ trợ.
+A version counter is only part of a protocol. In languages where data races are undefined behavior, concurrently reading non-atomic fields remains invalid. Use language-supported synchronization primitives.
 
-Với lock-free structure, checker không được tùy tiện dereference node có thể bị thu hồi. Cần hazard pointer, epoch hoặc cơ chế bảo vệ vòng đời giống như reader thật.
+With lock-free structures, a checker must never arbitrarily dereference nodes that could be reclaimed. Use hazard pointers, epochs, or lifetime-protection mechanisms just like a real reader.
 
-## 19. Ví dụ quy trình: kiểm tra BST sau insert và delete
+## 19. Example Workflow: Checking a BST After Insert and Delete
 
-Giả sử BST lưu khóa duy nhất và có lưu subtree_size tại mỗi node. Ta duy trì hai thành phần:
+Assume a BST stores unique keys and maintains `subtree_size` at each node. We maintain two components:
 
-- validate_bst(root): kiểm tra thứ tự, không chu trình, parent nếu được lưu và subtree_size.
-- reference_set: tập chuẩn lưu các khóa logic.
+- `validate_bst(root)`: checks order, acyclicity, parent pointers if stored, and `subtree_size`.
+- `reference_set`: standard set holding logical keys.
 
-Khi gọi checker từ root, khởi tạo visited là một tập rỗng. Nếu BST không lưu subtree_size, bỏ phép so sánh metadata tương ứng.
+When calling the checker from the root, initialize `visited` as an empty set. If the BST does not store `subtree_size`, omit the corresponding metadata assertion.
 
-Ở ví dụ này, validate_bst(root) là hàm bao; nó gọi hàm đệ quy ở phần trước với lower/upper không giới hạn và visited rỗng.
+In this example, `validate_bst(root)` is a wrapper; it invokes the recursive function from earlier with unbounded lower/upper limits and an empty `visited` set.
 
 ~~~text
 insert_checked(tree, reference_set, key):
@@ -838,113 +838,113 @@ delete_checked(tree, reference_set, key):
     assert tree.size == reference_set.size
 ~~~
 
-Nếu insert hoặc delete dùng rotation, có thể gọi checker cục bộ sau mỗi rotation trong debug. Checker toàn cây sau thao tác vẫn cần thiết để xác minh metadata và thứ tự toàn cục.
+If insert or delete performs rotations, invoke a local checker after each rotation in debug mode. A full-tree check after the operation remains necessary to verify global metadata and ordering.
 
-Đối với cây lớn, validate O(n) sau từng thao tác làm test chậm. Có thể dùng cây nhỏ trong property test, kiểm tra cục bộ trong unit test rotation và chạy checker toàn cây theo chu kỳ ở test tích hợp.
+For large trees, O(n) validation after every operation slows down tests. Use small trees in property tests, local checks in rotation unit tests, and periodic full-tree checks in integration tests.
 
-## 20. Checklist thiết kế trước khi viết checker
+## 20. Design Checklist Before Writing a Checker
 
-Với mỗi cấu trúc, ghi lại:
+For each structure, document:
 
-1. Trạng thái logic được biểu diễn là gì?
-2. Các trường metadata nào được lưu và trường nào có thể tính lại?
-3. Điều kiện nào phải đúng ở mọi trạng thái ổn định?
-4. Điều kiện nào chỉ đúng sau khi thao tác hoàn tất?
-5. Tiền điều kiện của từng thao tác là gì?
-6. Khi thao tác lỗi, trạng thái có được giữ nguyên không?
-7. Có aliasing hoặc chia sẻ node giữa nhiều cấu trúc/phiên bản không?
-8. Checker có thể độc lập với code cập nhật đến mức nào?
-9. Chi phí thời gian và bộ nhớ của checker là bao nhiêu?
-10. Checker chạy ở debug, test, production hay nhiều môi trường với mức khác nhau?
+1. What is the logical state being represented?
+2. Which metadata fields are stored and which can be recomputed?
+3. What conditions must hold in every steady state?
+4. What conditions hold only after an operation completes?
+5. What are the preconditions of each operation?
+6. When an operation fails, is the state preserved?
+7. Is there aliasing or node sharing across multiple structures or versions?
+8. How independent can the checker be from the update code?
+9. What are the time and space costs of the checker?
+10. Does the checker run in debug, tests, production, or multiple environments at varying levels?
 
-Hãy viết invariant thành các câu có thể kiểm tra được. “Cây cân bằng” quá mơ hồ; cần nói chính xác chênh lệch chiều cao tối đa là bao nhiêu, metadata height được tính thế nào và quy tắc duplicate ra sao.
+Write invariants as testable statements. "Balanced tree" is too vague; state exact maximum height difference, how height metadata is computed, and the duplicate rule.
 
-## 21. Những lỗi thường gặp khi kiểm chứng
+## 21. Common Mistakes in Verification
 
-### Chỉ kiểm tra trạng thái cuối
+### Checking Only the Final State
 
-Một lỗi có thể được thao tác sau che lấp hoặc chỉ phát tác nhiều bước sau. Hãy kiểm tra sau từng mutation trong test để tìm bước sai đầu tiên.
+A bug can be masked by later operations or manifest many steps later. Check after every mutation in tests to pinpoint the first failing step.
 
-### Chỉ kiểm tra metadata
+### Checking Only Metadata
 
-Nếu size và count cùng bị cập nhật sai theo một cách, chúng có thể khớp nhau nhưng không khớp số node thực. Hãy tính lại từ dữ liệu nền.
+If `size` and `count` are both updated wrong in matching ways, they agree with each other while disagreeing with actual node count. Recompute from underlying data.
 
-### Kiểm tra cục bộ nhưng bỏ qua giới hạn toàn cục
+### Checking Locally While Ignoring Global Bounds
 
-BST có thể đúng với cha trực tiếp nhưng sai giới hạn từ tổ tiên. Checker cần truyền lower/upper bound hoặc dùng inorder.
+A BST node can satisfy its immediate parent yet violate an ancestor bound. Checkers must pass lower/upper bounds or verify inorder.
 
-### Checker dùng lại chính logic có lỗi
+### Reusing Buggy Update Logic Inside the Checker
 
-Nếu validator và updater cùng dùng hàm tính index sai, chúng có thể cùng xác nhận trạng thái hỏng. Hãy dùng mô hình tham chiếu hoặc cách tính độc lập.
+If validator and updater share a buggy index calculation, both approve a corrupted state. Use a reference model or independent computation.
 
-### Không kiểm tra trạng thái sau exception
+### Ignoring Post-Exception State
 
-Một thao tác thất bại do đầu vào không hợp lệ hoặc cấp phát lỗi vẫn có thể để lại node rơi rụng, count sai hoặc liên kết một nửa. Xác minh hợp đồng failure atomicity.
+An operation failing on invalid input or failed allocation may still leave orphaned nodes, wrong counts, or half-updated links. Verify failure-atomicity contracts.
 
-### Checker quan sát cấu trúc đang bị ghi
+### Observing a Structure While It Is Being Written
 
-Kết quả có thể là false positive hoặc gây data race. Dùng khóa, snapshot hoặc giao thức version an toàn.
+This yields false positives or causes data races. Use locks, snapshots, or safe versioning protocols.
 
-### Bỏ qua vòng đời con trỏ
+### Ignoring Pointer Lifetimes
 
-Checker duyệt node đã bị giải phóng có thể gây lỗi nghiêm trọng hơn lỗi đang tìm. Bảo vệ memory reclamation trước khi kiểm tra.
+A checker traversing freed nodes can cause worse crashes than the bug it seeks. Protect memory reclamation before inspecting nodes.
 
-### Dùng checker toàn phần ở đường nóng
+### Putting Full Checkers on Hot Paths
 
-Một lượt O(n) sau mỗi insert O(log n) có thể làm chi phí test hoặc production tăng thành O(n) cho mỗi thao tác. Hãy phân tầng kiểm tra và đo overhead.
+An O(n) scan after every O(log n) insert turns test or production cost into O(n) per operation. Tier your checks and measure overhead.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-### Bài 1
+### Exercise 1
 
-Một danh sách liên kết đôi có head, tail và size. Hãy nêu ít nhất năm invariant cần kiểm tra.
+A doubly linked list has `head`, `tail`, and `size`. List at least five invariants to check.
 
-**Đáp án:** Empty tương đương head/tail đều null; non-empty có cả hai; head.prev null; tail.next null; quan hệ next.prev và prev.next đối xứng; không có chu trình trong danh sách tuyến tính; số node duyệt được bằng size; node cuối khi duyệt từ head là tail.
+**Answer:** Empty iff `head`/`tail` are both null; non-empty has both non-null; `head.prev` is null; `tail.next` is null; `next.prev` and `prev.next` are symmetric; no cycles in a linear list; reachable node count equals `size`; last node traversed from `head` is `tail`.
 
-### Bài 2
+### Exercise 2
 
-Một BST có node 10, con phải 20 và con trái của 20 là 7. Vì sao kiểm tra từng cặp cha-con chưa đủ?
+A BST has node 10, right child 20, and 20's left child is 7. Why is checking parent-child pairs insufficient?
 
-**Đáp án:** 7 nhỏ hơn cha 20 nhưng vẫn nằm trong cây con phải của 10, nên vi phạm giới hạn toàn cục. Checker phải truyền lower/upper bound từ tổ tiên hoặc kiểm tra inorder tăng theo quy tắc duplicate.
+**Answer:** 7 is smaller than parent 20 yet lies in 10's right subtree, violating global bounds. The checker must pass ancestor lower/upper bounds or check that inorder increases under the duplicate rule.
 
-### Bài 3
+### Exercise 3
 
-Trong open-addressing hash table, vì sao không được xem tombstone như slot EMPTY?
+In an open-addressing hash table, why must a tombstone not be treated like an `EMPTY` slot?
 
-**Đáp án:** Một khóa có thể nằm sau tombstone trên probe sequence. Nếu lookup dừng ở tombstone như EMPTY, khóa đó trở nên không thể tìm thấy dù vẫn còn trong bảng.
+**Answer:** A key may lie past the tombstone along the probe sequence. If lookup stops at a tombstone as if it were `EMPTY`, that key becomes unreachable even though it is still in the table.
 
-### Bài 4
+### Exercise 4
 
-Queue vòng có capacity 8, head = 6, size = 4. Những slot nào đang chứa phần tử logic?
+A circular queue has capacity 8, `head = 6`, `size = 4`. Which slots hold logical elements?
 
-**Đáp án:** Các vị trí (6 + k) mod 8 với k = 0, 1, 2, 3, tức 6, 7, 0, 1 theo thứ tự FIFO.
+**Answer:** Positions `(6 + k) mod 8` for `k = 0, 1, 2, 3`, i.e., slots 6, 7, 0, 1 in FIFO order.
 
-### Bài 5
+### Exercise 5
 
-Một heap thỏa quan hệ cha nhỏ hơn hoặc bằng con sau insert. Điều đó đã đủ chứng minh insert trả về đúng trạng thái không?
+A heap satisfies parent <= child after insert. Does that alone prove insert produced the right state?
 
-**Đáp án:** Chưa. Cần kiểm tra size tăng đúng, phần tử mới được thêm đúng một lần, không mất phần tử cũ và cấu trúc sau thao tác biểu diễn đúng multiset đầu vào. Khi extract-min, cần kiểm tra giá trị trả về là minimum cũ.
+**Answer:** No. You must also check `size` increased properly, the new element was added once, no old elements were lost, and the post-operation structure represents the exact input multiset. On extract-min, verify the returned value is the prior minimum.
 
-### Bài 6
+### Exercise 6
 
-Vì sao checker cho đồ thị vô hướng phải kiểm tra cạnh xuất hiện ở cả hai danh sách kề?
+Why must an undirected-graph checker verify edges appear in both adjacency lists?
 
-**Đáp án:** Biểu diễn danh sách kề thường lưu mỗi cạnh u-v ở cả u và v. Nếu chỉ có một phía, cấu trúc mất tính đối xứng và thuật toán duyệt có thể cho kết quả sai.
+**Answer:** Adjacency lists typically store each edge u-v in both u and v. If present on only one side, the structure loses symmetry and traversals can return wrong results.
 
-### Bài 7
+### Exercise 7
 
-Một thao tác insert ném exception sau khi đã nối node mới nhưng trước khi tăng size. Nên kiểm tra điều gì?
+An insert operation throws an exception after linking a new node but before incrementing `size`. What should be checked?
 
-**Đáp án:** Kiểm tra invariant ngay sau lỗi: số node có khớp size không, head/tail và liên kết có đúng không, nội dung logic có thay đổi không. Nếu hợp đồng yêu cầu failure atomicity, trạng thái phải giống trước thao tác; nếu không, phải xác định và phục hồi trạng thái hợp lệ theo hợp đồng.
+**Answer:** Check invariants immediately after the error: does node count match `size`, are `head`/`tail` and links valid, did logical contents change? If the contract requires failure atomicity, state must match pre-operation state; otherwise, a valid contract state must be restored.
 
-### Bài 8
+### Exercise 8
 
-Tại sao một checker O(n) sau mỗi thao tác có thể không phù hợp trong production?
+Why can running an O(n) checker after every operation be unsuitable in production?
 
-**Đáp án:** Với m thao tác, chi phí có thể thành O(mn) nếu kích thước cấu trúc xấp xỉ n. Nên dùng kiểm tra O(1) rẻ trên đường nóng, checker toàn phần trong test/debug hoặc chạy định kỳ theo mẫu.
+**Answer:** Over m operations, cost can reach O(mn) if structure size is around n. Use cheap O(1) checks on hot paths, full checkers in tests/debug, or periodic/sampled checks.
 
-## 23. Ghi nhớ
+## 23. Takeaways
 
-Bất biến mô tả điều kiện phải đúng ở mọi trạng thái ổn định hợp lệ. Mỗi thao tác cập nhật cần giữ bất biến, thỏa hậu điều kiện và có chính sách rõ ràng khi thất bại. Checker tốt kiểm tra từ dữ liệu nền, phát hiện liên kết sai, chu trình, phần tử mất/trùng và metadata không khớp; nó độc lập đủ với logic cập nhật để tránh lặp lại cùng một lỗi.
+Invariants describe conditions that must hold in every valid steady state. Every mutating operation must preserve invariants, satisfy postconditions, and follow an explicit failure policy. A good checker verifies from underlying data, catches broken links, cycles, missing/duplicate elements, and mismatched metadata; it stays independent enough from update logic to avoid repeating the same bug.
 
-Hãy kiểm tra sau từng thao tác trong debug và test, kết hợp invariant checker với mô hình tham chiếu, property-based testing, differential testing và metamorphic testing. Xác định đúng invariant cho mảng, danh sách, stack, queue, hash table, cây, heap, Union-Find và đồ thị. Với cấu trúc đồng thời hoặc persistent, cần kiểm tra trên snapshot nhất quán và bảo vệ vòng đời node. Chọn mức kiểm tra theo chi phí O(1), O(n) hoặc O(V + E) để phát hiện lỗi sớm mà vẫn giữ hiệu năng phù hợp với môi trường chạy.
+Check after every operation in debug and tests, combining invariant checkers with reference models, property-based testing, differential testing, and metamorphic testing. Define precise invariants for arrays, lists, stacks, queues, hash tables, trees, heaps, Union-Find, and graphs. For concurrent or persistent structures, inspect consistent snapshots and protect node lifetimes. Choose checking levels by O(1), O(n), or O(V + E) cost to catch bugs early while keeping runtime overhead appropriate.

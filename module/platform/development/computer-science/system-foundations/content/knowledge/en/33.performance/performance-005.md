@@ -1,125 +1,125 @@
-# Hàng đợi, mức sử dụng và độ trễ tăng mạnh khi gần bão hòa
+# Queues, Utilization, and Sharp Latency Increases Near Saturation
 
-## Vì sao hệ thống chậm đi khi gần hết công suất?
+## Why Do Systems Slow Down Near Full Capacity?
 
-Một máy chủ có thể vẫn đang xử lý được yêu cầu, CPU chưa chạm 100% và không có lỗi phần cứng rõ ràng, nhưng người dùng vẫn thấy độ trễ tăng nhanh. Một nguyên nhân phổ biến là **hàng đợi (queue)** đã dài lên khi lượng công việc đến gần bằng khả năng xử lý của hệ thống.
+A server may still be processing requests, with CPU below 100% and no obvious hardware faults, yet users still experience rapidly increasing latency. A common cause is **queues** growing longer as incoming work approaches the system's processing capacity.
 
-Hãy hình dung một dịch vụ có thể xử lý trung bình 100 yêu cầu mỗi giây. Khi chỉ có 40 yêu cầu mỗi giây, phần lớn yêu cầu có thể được xử lý gần như ngay khi đến. Khi lượng yêu cầu tăng lên 90 mỗi giây, hệ thống chỉ còn ít khoảng trống để hấp thụ các đợt tăng đột biến. Một nhóm yêu cầu đến cùng lúc phải chờ các yêu cầu trước hoàn thành. Khi lượng yêu cầu tiếp tục tiến sát công suất tối đa, thời gian chờ có thể tăng theo cấp số rất nhanh dù thông lượng chỉ tăng thêm một phần nhỏ.
+Imagine a service capable of processing an average of 100 requests per second. When only 40 requests arrive per second, most requests can be handled almost immediately upon arrival. When traffic climbs to 90 requests per second, the system has little spare capacity left to absorb sudden spikes. A burst of concurrent arrivals must wait for earlier requests to finish. As incoming volume keeps approaching maximum capacity, wait times can grow exponentially even though throughput increases only slightly.
 
-**Bão hòa (saturation)** là trạng thái một tài nguyên hoặc một công đoạn đã sử dụng gần hết năng lực phục vụ. Khi đó, công việc mới phải chờ, bị từ chối hoặc bị mất. Hàng đợi là nơi lưu phần công việc chưa được xử lý; độ dài và thời gian chờ trong hàng đợi là tín hiệu quan trọng để nhận biết hệ thống đang tiến gần giới hạn.
+**Saturation** is the state in which a resource or processing stage is utilizing nearly all of its serving capacity. At that point, new work must wait, gets rejected, or is dropped. A queue is where unprocessed work is held; queue length and queue wait time are crucial signals that a system is approaching its limit.
 
-COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS xây dựng nền tảng từ biểu diễn nhị phân, logic số, CPU, bộ nhớ và biên dịch đến tiến trình, luồng và hệ điều hành; sau đó kết nối lưu trữ, mạng, ảo hóa, container và hệ phân tán để giải thích hiệu năng, đồng bộ và độ tin cậy. Bài học này áp dụng góc nhìn đó vào các hàng đợi: CPU có run queue; ổ đĩa có hàng đợi I/O; card mạng và socket có buffer; server có thread pool và connection pool; database có hàng đợi truy vấn. Các hàng đợi này có thể nối tiếp nhau, khiến một nút thắt cổ chai làm tăng độ trễ của toàn bộ yêu cầu.
+COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS builds a foundation from binary representation, digital logic, CPU, memory, and compilation up to processes, threads, and operating systems; it then connects storage, networking, virtualization, containers, and distributed systems to explain performance, synchronization, and reliability. This lesson applies that perspective to queues: CPUs have run queues; disks have I/O queues; network cards and sockets have buffers; servers have thread pools and connection pools; databases have query queues. These queues can sit in series, causing a single bottleneck to inflate latency for the entire request.
 
-## Những đại lượng cơ bản của lý thuyết hàng đợi
+## Fundamental Quantities of Queueing Theory
 
-Lý thuyết hàng đợi (*queueing theory*) mô tả công việc đến hệ thống, chờ được phục vụ và rời khỏi hệ thống. Một mô hình thường dùng các đại lượng sau:
+Queueing theory describes how work arrives at a system, waits to be served, and leaves the system. A model typically uses the following quantities:
 
-| Ký hiệu | Tên | Ý nghĩa |
+| Symbol | Name | Meaning |
 |---|---|---|
-| \(\lambda\) | Arrival rate | Tốc độ công việc đến, ví dụ yêu cầu/giây |
-| \(\mu\) | Service rate | Tốc độ một server phục vụ, ví dụ yêu cầu/giây |
-| \(S\) | Service time | Thời gian phục vụ trung bình cho một yêu cầu |
-| \(c\) | Số server | Số worker hoặc đơn vị phục vụ song song |
-| \(\rho\) | Utilization | Tỷ lệ năng lực phục vụ đang được sử dụng |
-| \(L\) | Number in system | Số công việc trung bình trong toàn hệ thống, gồm chờ và đang phục vụ |
-| \(L_q\) | Queue length | Số công việc trung bình đang chờ |
-| \(W\) | Time in system | Thời gian trung bình từ lúc đến đến khi hoàn tất |
-| \(W_q\) | Waiting time | Thời gian trung bình chỉ chờ trước khi được phục vụ |
+| \(\lambda\) | Arrival rate | Rate at which work arrives, e.g., requests/second |
+| \(\mu\) | Service rate | Rate at which one server serves work, e.g., requests/second |
+| \(S\) | Service time | Average service time for one request |
+| \(c\) | Number of servers | Number of parallel workers or service units |
+| \(\rho\) | Utilization | Fraction of serving capacity in use |
+| \(L\) | Number in system | Average work items in the entire system, both waiting and in service |
+| \(L_q\) | Queue length | Average work items waiting in the queue |
+| \(W\) | Time in system | Average time from arrival to completion |
+| \(W_q\) | Waiting time | Average time spent solely waiting before service |
 
-Với một server, nếu thời gian phục vụ trung bình là \(S\), tốc độ phục vụ trung bình là:
+For a single server, if the average service time is \(S\), the average service rate is:
 
 \[
 \mu = \frac{1}{S}
 \]
 
-Nếu một worker xử lý trung bình một yêu cầu trong 10 ms thì:
+If a worker handles one request in an average of 10 ms:
 
 \[
-\mu = \frac{1}{0.010} = 100 \text{ yêu cầu/giây}
+\mu = \frac{1}{0.010} = 100 \text{ requests/second}
 \]
 
-Với \(c\) server giống nhau, tổng công suất lý thuyết là \(c\mu\). Mức sử dụng tổng thể được ước lượng bằng:
+With \(c\) identical servers, theoretical total capacity is \(c\mu\). Overall utilization is estimated by:
 
 \[
 \rho = \frac{\lambda}{c\mu}
 \]
 
-Trong mô hình một server, công thức trở thành \(\rho=\lambda/\mu\). Nếu \(\rho=0.7\), hệ thống đang sử dụng khoảng 70% năng lực phục vụ trung bình. Nếu \(\rho\) tiến gần 1, phần năng lực dự phòng còn lại ngày càng nhỏ.
+In a single-server model, the formula becomes \(\rho=\lambda/\mu\). If \(\rho=0.7\), the system uses about 70% of its average serving capacity. As \(\rho\) approaches 1, remaining spare capacity shrinks steadily.
 
-Cần phân biệt **tải đến (offered load)** và **throughput thực tế**. Offered load là lượng công việc mà bên ngoài gửi tới. Throughput là lượng công việc hệ thống hoàn tất trong một đơn vị thời gian. Khi hệ thống quá tải, throughput có thể chững lại ở giới hạn năng lực trong khi hàng đợi tiếp tục dài lên hoặc yêu cầu bị từ chối. Với hàng đợi hữu hạn, throughput hoàn tất còn phụ thuộc tỷ lệ yêu cầu bị drop hoặc reject.
+Distinguish **offered load** from **actual throughput**. Offered load is the volume of work submitted externally. Throughput is the volume of work completed by the system per unit of time. When a system is overloaded, throughput may plateau at its capacity ceiling while queues keep lengthening or requests get rejected. With finite queues, completed throughput also depends on drop or rejection rates.
 
-### Điều kiện ổn định
+### Stability Condition
 
-Một hàng đợi cần có năng lực phục vụ trung bình lớn hơn tải đến trung bình để duy trì trạng thái ổn định lâu dài:
+A queue needs average serving capacity to exceed average arrival rate to sustain long-term stability:
 
-- Một server: \(\lambda < \mu\).
-- \(c\) server giống nhau: \(\lambda < c\mu\).
+- Single server: \(\lambda < \mu\).
+- \(c\) identical servers: \(\lambda < c\mu\).
 
-Nếu tốc độ đến lớn hơn tốc độ phục vụ trong một khoảng thời gian kéo dài, lượng công việc tồn đọng sẽ tăng. Hàng đợi vô hạn sẽ không có trạng thái ổn định; hàng đợi hữu hạn sẽ đầy và bắt đầu từ chối hoặc làm mất công việc.
+If arrival rate exceeds service rate over an extended period, backlog grows. An unbounded queue has no steady state; a finite queue fills up and starts rejecting or dropping work.
 
-Điều kiện \(\rho<1\) chỉ là điều kiện ổn định trong các mô hình cơ bản. Một hệ thống có \(\rho=0.99\) vẫn có thể ổn định về mặt toán học nhưng độ trễ trung bình và độ nhạy với burst có thể không chấp nhận được đối với ứng dụng thực tế.
+The condition \(\rho<1\) is only the stability condition in basic models. A system with \(\rho=0.99\) may be mathematically stable yet exhibit average latency and burst sensitivity unacceptable for real-world applications.
 
-## Định luật Little: số việc, tốc độ và thời gian liên hệ với nhau
+## Little's Law: How Count, Rate, and Time Relate
 
-**Định luật Little (Little's Law)** là một quan hệ nền tảng:
+**Little's Law** is a foundational relationship:
 
 \[
 L = \lambda W
 \]
 
-Trong đó \(L\) là số công việc trung bình trong hệ thống, \(\lambda\) là throughput của phạm vi đang đo và \(W\) là thời gian trung bình một công việc ở trong hệ thống. Với hệ thống ổn định không mất công việc, tốc độ đến và tốc độ hoàn tất bằng nhau. Nếu có drop hoặc reject, cần dùng tốc độ công việc thực sự được nhận vào hệ thống, không dùng offered load trước khi bị từ chối.
+Where \(L\) is the average number of items in the system, \(\lambda\) is the throughput within the measured scope, and \(W\) is the average time an item remains in the system. In a stable system without work loss, arrival rate and completion rate are equal. If drops or rejections occur, use the rate of work actually admitted into the system rather than offered load prior to rejection.
 
-Áp dụng riêng cho hàng đợi:
+Applied specifically to the queue:
 
 \[
 L_q = \lambda W_q
 \]
 
-Định luật này không yêu cầu một phân phối đến hay phân phối phục vụ cụ thể. Nó áp dụng khi đo cùng một ranh giới hệ thống trong thời gian đủ dài và hệ thống đạt trạng thái ổn định với các đại lượng trung bình hữu hạn.
+This law does not require a specific arrival or service distribution. It holds when measuring the same system boundary over a sufficiently long interval and when the system reaches steady state with finite averages.
 
-Ví dụ, một API hoàn tất trung bình 200 yêu cầu mỗi giây. Nếu mỗi yêu cầu ở trong hệ thống trung bình 50 ms, số yêu cầu trung bình đang tồn tại trong hệ thống là:
-
-\[
-L = 200 \times 0.050 = 10 \text{ yêu cầu}
-\]
-
-Nếu thời gian phản hồi tăng lên 250 ms trong khi throughput vẫn là 200 yêu cầu/giây:
+For example, an API completes an average of 200 requests per second. If each request stays in the system for an average of 50 ms, the average number of requests present in the system is:
 
 \[
-L = 200 \times 0.250 = 50 \text{ yêu cầu}
+L = 200 \times 0.050 = 10 \text{ requests}
 \]
 
-Hệ thống lúc này phải giữ trung bình 50 yêu cầu đang chờ hoặc được xử lý. Số yêu cầu đồng thời tăng lên có thể làm tăng áp lực bộ nhớ, số socket, số thread và lượng context switch.
+If response time climbs to 250 ms while throughput stays at 200 requests/s:
 
-Little's Law cũng hữu ích để kiểm tra tính nhất quán của số liệu. Nếu dashboard báo throughput, số request in-flight và latency trung bình nhưng ba đại lượng không gần thỏa \(L=\lambda W\), có thể các chỉ số đang đo các phạm vi khác nhau, dùng cửa sổ thời gian khác nhau hoặc bỏ qua yêu cầu bị drop.
+\[
+L = 200 \times 0.250 = 50 \text{ requests}
+\]
 
-## Mô hình M/M/1: vì sao độ trễ tăng phi tuyến gần 100% utilization?
+The system must now hold an average of 50 requests waiting or being processed. Higher concurrency can increase memory pressure, open sockets, thread count, and context switching.
 
-Mô hình **M/M/1** mô tả một hàng đợi có:
+Little's Law is also useful for sanity-checking metric consistency. If a dashboard reports throughput, in-flight requests, and mean latency, and those three numbers fail to roughly satisfy \(L=\lambda W\), the metrics may be measuring different scopes, using different time windows, or omitting dropped requests.
 
-- công việc đến theo quá trình Poisson;
-- thời gian phục vụ có phân phối mũ;
-- một server;
-- hàng đợi không giới hạn và phục vụ theo thứ tự đến trước, xử lý trước (FCFS);
-- tốc độ đến trung bình nhỏ hơn tốc độ phục vụ.
+## The M/M/1 Model: Why Does Latency Grow Nonlinearly Near 100% Utilization?
 
-Đây là mô hình đơn giản để thấy tác động của utilization. Hệ thống thật có thể không đáp ứng mọi giả định, nhưng quan hệ phi tuyến gần bão hòa vẫn là trực giác quan trọng.
+The **M/M/1** model describes a queue with:
 
-Với M/M/1, thời gian trung bình trong hệ thống là:
+- arrivals following a Poisson process;
+- exponentially distributed service times;
+- one server;
+- an infinite queue served First-Come, First-Served (FCFS);
+- average arrival rate lower than service rate.
+
+This is a simplified model to reveal the effect of utilization. Real systems may violate every assumption, yet the nonlinear behavior near saturation remains a vital intuition.
+
+Under M/M/1, average time in the system is:
 
 \[
 W = \frac{1}{\mu-\lambda}
   = \frac{S}{1-\rho}
 \]
 
-Thời gian chờ trung bình trước khi được phục vụ là:
+Average waiting time before service is:
 
 \[
 W_q = \frac{\rho}{\mu-\lambda}
     = \frac{\rho S}{1-\rho}
 \]
 
-Số công việc trung bình trong hệ thống và trong hàng đợi:
+Average items in the system and in the queue:
 
 \[
 L = \frac{\rho}{1-\rho}
@@ -129,27 +129,27 @@ L = \frac{\rho}{1-\rho}
 L_q = \frac{\rho^2}{1-\rho}
 \]
 
-Điểm cần chú ý là mẫu số \(1-\rho\). Khi utilization tăng từ 50% lên 90%, phần năng lực chưa dùng giảm từ 50% xuống 10%. Khi utilization tăng từ 90% lên 99%, phần năng lực chưa dùng chỉ còn 1%. Độ trễ vì thế tăng nhanh hơn nhiều so với mức tăng của tải.
+Notice the denominator \(1-\rho\). When utilization increases from 50% to 90%, spare capacity shrinks from 50% to 10%. When utilization increases from 90% to 99%, spare capacity drops to just 1%. Latency therefore climbs much faster than the increase in load.
 
-### Ví dụ tính toán
+### Calculation Example
 
-Giả sử một worker có service time trung bình 10 ms, tương ứng \(\mu=100\) yêu cầu/giây. Dùng mô hình M/M/1 để ước lượng:
+Suppose a worker has an average service time of 10 ms, corresponding to \(\mu=100\) requests/second. Using the M/M/1 model to estimate:
 
-| Utilization | Arrival rate | Response time trung bình \(W\) | Queue wait trung bình \(W_q\) |
+| Utilization | Arrival Rate | Average Response Time \(W\) | Average Queue Wait \(W_q\) |
 |---:|---:|---:|---:|
-| 50% | 50 yêu cầu/giây | 20 ms | 10 ms |
-| 80% | 80 yêu cầu/giây | 50 ms | 40 ms |
-| 90% | 90 yêu cầu/giây | 100 ms | 90 ms |
-| 95% | 95 yêu cầu/giây | 200 ms | 190 ms |
-| 99% | 99 yêu cầu/giây | 1.000 ms | 990 ms |
+| 50% | 50 requests/s | 20 ms | 10 ms |
+| 80% | 80 requests/s | 50 ms | 40 ms |
+| 90% | 90 requests/s | 100 ms | 90 ms |
+| 95% | 95 requests/s | 200 ms | 190 ms |
+| 99% | 99 requests/s | 1,000 ms | 990 ms |
 
-Ở mức 50%, worker còn nhiều khoảng trống và thời gian chờ trung bình chỉ bằng service time. Ở mức 90%, response time đã gấp 10 lần service time. Ở mức 99%, worker chỉ tăng tải thêm 9 điểm phần trăm so với mức 90%, nhưng response time trung bình tăng từ 100 ms lên 1 giây.
+At 50%, the worker has ample headroom and average wait time equals service time. At 90%, response time is already 10 times service time. At 99%, load rose only 9 percentage points above 90%, yet average response time jumped from 100 ms to 1 second.
 
-Các con số trên là kết quả của mô hình M/M/1, không phải dự báo chính xác cho mọi máy chủ. Chúng minh họa một đặc tính chung: khi tải tiến sát công suất phục vụ, thời gian chờ trở nên rất nhạy với biến động nhỏ của lượng công việc đến hoặc thời gian xử lý.
+These numbers come from the M/M/1 model, not exact predictions for every server. They illustrate a general property: as load approaches serving capacity, wait time becomes highly sensitive to small fluctuations in arrival volume or processing time.
 
-### Độ trễ không chỉ là thời gian CPU làm việc
+### Latency Is More Than CPU Work Time
 
-Response time thường bao gồm nhiều phần:
+Response time typically comprises multiple components:
 
 \[
 T_{\text{response}} =
@@ -158,62 +158,62 @@ T_{\text{service}} +
 T_{\text{other}}
 \]
 
-Trong đó \(T_{\text{other}}\) có thể gồm truyền mạng, chờ lock, chờ I/O hoặc thời gian ở các công đoạn khác. Nếu CPU chỉ thực sự chạy một request trong 8 ms nhưng request mất 120 ms từ lúc đến đến lúc hoàn tất, phần chênh lệch có thể nằm ở hàng đợi hoặc chờ tài nguyên.
+Here \(T_{\text{other}}\) can include network transit, lock waits, I/O waits, or time in other stages. If the CPU actually executes a request for only 8 ms yet the request takes 120 ms from arrival to completion, the gap may sit in queues or resource waits.
 
-Vì vậy, tăng tốc CPU hoặc tối ưu số lệnh có thể không cải thiện đáng kể latency nếu nút thắt nằm ở connection pool, database, storage hoặc mạng.
+Consequently, speeding up the CPU or trimming instruction counts may barely improve latency if the bottleneck lies in a connection pool, database, storage, or network.
 
-## Vì sao cùng utilization nhưng độ trễ vẫn khác nhau?
+## Why Does Latency Still Differ at the Same Utilization?
 
-M/M/1 giả định thời gian phục vụ có phân phối mũ và công việc đến theo Poisson. Hệ thống thực thường có request rất ngắn xen kẽ request rất dài, các đợt traffic burst, cache miss, GC pause hoặc truy vấn database có thời gian xử lý khác nhau. **Độ biến thiên (variability)** của thời gian phục vụ và luồng đến cũng ảnh hưởng mạnh đến thời gian chờ.
+M/M/1 assumes exponential service times and Poisson arrivals. Real systems mix very short requests with very long requests, traffic bursts, cache misses, GC pauses, or database queries with wildly varying execution times. **Variability** in service times and arrival streams also strongly drives wait times.
 
-### Mô hình M/G/1 và độ biến thiên service time
+### The M/G/1 Model and Service-Time Variability
 
-Mô hình **M/G/1** có arrival Poisson, một server và phân phối service time tổng quát. Mô hình cơ bản giả định phục vụ FCFS, hàng đợi đủ khả năng nhận công việc và \(\rho<1\). Trong điều kiện ổn định, thời gian chờ trung bình trong hàng đợi được mô tả bởi công thức Pollaczek–Khinchine:
+The **M/G/1** model has Poisson arrivals, one server, and a general service-time distribution. The basic model assumes FCFS service, sufficient queue capacity, and \(\rho<1\). Under steady-state conditions, average queue waiting time is given by the Pollaczek–Khinchine formula:
 
 \[
 W_q = \frac{\lambda E[S^2]}{2(1-\rho)}
 \]
 
-Trong đó \(E[S^2]\) là moment bậc hai của service time. Vì:
+Where \(E[S^2]\) is the second moment of service time. Since:
 
 \[
 E[S^2] = E[S]^2(1+C_s^2)
 \]
 
-nên có thể viết:
+it can be written as:
 
 \[
 W_q = \frac{\rho E[S](1+C_s^2)}{2(1-\rho)}
 \]
 
-\(C_s\) là hệ số biến thiên của service time, bằng độ lệch chuẩn chia cho giá trị trung bình.
+\(C_s\) is the coefficient of variation of service time, equal to the standard deviation divided by the mean.
 
-Khi cùng service time trung bình và cùng utilization, hệ thống có service time biến động lớn hơn thường có thời gian chờ trung bình cao hơn. Một request chạy 1 ms và một request chạy 99 ms tạo ra độ biến thiên lớn hơn hai request đều chạy 50 ms, dù thời gian trung bình bằng nhau. Request dài chiếm server lâu, khiến nhiều request ngắn đến trong khoảng đó phải xếp hàng.
+Given the same average service time and the same utilization, a system with greater service-time variability typically suffers higher average wait time. One 1 ms request and one 99 ms request produce far higher variability than two 50 ms requests, even though their average duration is identical. Long requests tie up the server, forcing many short requests arriving during that window to queue behind them.
 
-### Burstiness của luồng đến
+### Arrival Burstiness
 
-Hai hệ thống có cùng arrival rate trung bình vẫn có thể có độ trễ rất khác:
+Two systems with the same average arrival rate can still exhibit very different latencies:
 
-- Luồng đến đều đặn tạo tải tương đối dễ dự đoán.
-- Luồng đến theo burst có thể tạo hàng đợi lớn trong vài mili giây dù trung bình theo phút vẫn thấp.
-- Nhiều client đồng bộ retry cùng lúc có thể tạo một đợt tải mới ngay sau một sự cố.
-- Batch job có thể cạnh tranh tài nguyên với traffic tương tác vào một thời điểm cố định.
+- Steady arrivals generate relatively predictable load.
+- Bursty arrivals can build large queues within milliseconds even when per-minute averages look low.
+- Many clients retrying simultaneously can trigger a secondary load wave right after an incident.
+- Batch jobs can contend for resources with interactive traffic at scheduled times.
 
-Đo trung bình theo phút có thể che khuất burst theo mili giây hoặc giây. Hệ thống cần đủ headroom và chính sách hấp thụ burst phù hợp với thời gian burst, kích thước buffer và mục tiêu latency.
+Per-minute averages can obscure millisecond- or second-scale bursts. Systems need enough headroom and burst-absorption policies matched to burst duration, buffer size, and latency objectives.
 
-## Nhiều server: mô hình M/M/c
+## Multiple Servers: The M/M/c Model
 
-Một hệ thống thường có nhiều worker cùng phục vụ một hàng đợi. Mô hình **M/M/c** giả định arrival Poisson, service time mũ, \(c\) server giống nhau và một hàng đợi chung theo FCFS.
+Systems often have multiple workers serving a single queue. The **M/M/c** model assumes Poisson arrivals, exponential service times, \(c\) identical servers, and one shared FCFS queue.
 
-Utilization trung bình trên mỗi server là:
+Average utilization per server is:
 
 \[
 \rho = \frac{\lambda}{c\mu}
 \]
 
-Điều kiện ổn định là \(\rho<1\). Khi một worker rảnh, nó nhận công việc tiếp theo từ hàng đợi chung. Hàng đợi chung thường cân bằng tải tốt hơn nhiều hàng đợi độc lập khi thời gian phục vụ giữa các request khác nhau, vì worker rảnh có thể lấy công việc tiếp theo ngay.
+The stability condition is \(\rho<1\). Whenever a worker becomes free, it pulls the next job from the shared queue. A shared queue generally balances load better than separate queues when request service times vary, because an idle worker can immediately pick up the next task.
 
-Trong M/M/c, xác suất một request phải chờ được gọi là Erlang C. Đặt \(a=\lambda/\mu\), ta có:
+In M/M/c, the probability that a request must wait is given by Erlang C. Letting \(a=\lambda/\mu\):
 
 \[
 P_0 =
@@ -229,38 +229,38 @@ P(\text{wait}) =
 \frac{a^c}{c!(1-\rho)}P_0
 \]
 
-Thời gian chờ trung bình:
+Average waiting time:
 
 \[
 W_q = \frac{P(\text{wait})}{c\mu-\lambda}
 \]
 
-Sau đó:
+Then:
 
 \[
 W = W_q + \frac{1}{\mu}
 \]
 
-Các công thức này áp dụng cho mô hình M/M/c cơ bản. Hệ thống thật có thể có worker không đồng nhất, nhiều hàng đợi, giới hạn kết nối, priority hoặc service time không theo phân phối mũ.
+These formulas apply to the basic M/M/c model. Real systems may have heterogeneous workers, multiple queues, connection limits, priorities, or non-exponential service times.
 
-### Ví dụ với worker pool
+### Worker Pool Example
 
-Giả sử có 4 worker, mỗi worker phục vụ trung bình 50 yêu cầu/giây. Tổng công suất danh nghĩa là 200 yêu cầu/giây.
+Suppose there are 4 workers, each serving an average of 50 requests/second. Total nominal capacity is 200 requests/second.
 
-- Khi \(\lambda=150\), utilization mỗi worker theo mô hình là 75%. Erlang C ước lượng khoảng 51% yêu cầu phải chờ; thời gian chờ trung bình khoảng 10 ms.
-- Khi \(\lambda=190\), utilization tăng lên 95%. Xác suất phải chờ tăng lên khoảng 89%; thời gian chờ trung bình tăng lên khoảng 89 ms.
+- At \(\lambda=150\), modeled per-worker utilization is 75%. Erlang C estimates roughly 51% of requests wait, with an average wait time of around 10 ms.
+- At \(\lambda=190\), utilization reaches 95%. Wait probability climbs to roughly 89%, and average wait time jumps to around 89 ms.
 
-Chỉ tăng tải từ 150 lên 190 yêu cầu/giây, tức khoảng 27%, nhưng thời gian chờ trong mô hình tăng gần 9 lần. Điều này cho thấy thêm worker giúp tăng công suất, nhưng khi tổng tải lại tiến sát công suất mới, hàng đợi vẫn tăng nhanh.
+Increasing load from 150 to 190 requests/second—about 27%—multiplies modeled wait time nearly ninefold. Adding workers expands capacity, yet once total load approaches that new capacity, queues still spike rapidly.
 
-### Một hàng đợi chung hay nhiều hàng đợi riêng?
+### One Shared Queue or Multiple Separate Queues?
 
-Một hàng đợi chung cho phép worker rảnh lấy công việc tiếp theo, giảm tình trạng một worker rảnh trong khi worker khác còn backlog. Nhiều hàng đợi riêng có thể giảm tranh chấp lock hoặc cải thiện locality, nhưng có nguy cơ mất cân bằng nếu phân phối công việc không đều.
+One shared queue lets any idle worker pull the next task, avoiding the case where one worker sits idle while another has a backlog. Multiple separate queues can cut lock contention or improve locality, at the risk of imbalance if work distributes unevenly.
 
-Một số hệ thống dùng nhiều hàng đợi theo CPU core hoặc shard để tăng khả năng mở rộng. Khi đó cần cơ chế phân phối, stealing hoặc cân bằng tải phù hợp. Thiết kế tối ưu phụ thuộc chi phí đồng bộ, cache locality, thứ tự xử lý và mức độ đồng nhất của workload.
+Some systems use per-core or sharded queues to scale better. That design requires suitable distribution, work stealing, or load-balancing mechanisms. The optimal layout depends on synchronization cost, cache locality, ordering constraints, and workload uniformity.
 
-## Hàng đợi xuất hiện ở đâu trong hệ thống máy tính?
+## Where Do Queues Appear in Computer Systems?
 
-Một yêu cầu ứng dụng thường đi qua nhiều tầng. Mỗi tầng có thể có hàng đợi và giới hạn năng lực riêng.
+An application request typically traverses multiple layers. Each layer can maintain its own queues and capacity limits.
 
 ~~~mermaid
 flowchart LR
@@ -272,250 +272,250 @@ flowchart LR
     Q5 --> R["Response"]
 ~~~
 
-Một số ví dụ:
+Examples:
 
-| Thành phần | Công việc chờ | Dấu hiệu quá tải |
+| Component | Queued Work | Overload Symptoms |
 |---|---|---|
-| CPU scheduler | Runnable threads/processes | Run queue dài, thời gian chờ CPU tăng |
-| NIC và network stack | Packet chờ xử lý hoặc gửi | Buffer đầy, packet drop, retransmission |
-| Socket accept queue | Kết nối chờ ứng dụng accept | Kết nối mới bị trễ hoặc bị từ chối |
-| Thread/worker pool | Request chờ worker | Queue depth tăng, worker bận liên tục |
-| Database connection pool | Query chờ connection | Pool pending cao, acquisition timeout |
-| Database engine | Query chờ CPU, lock hoặc I/O | Lock wait, disk queue, query latency |
-| Storage device | Read/write request | I/O queue depth và await tăng |
-| Message broker | Message chưa được consumer xử lý | Consumer lag và backlog tăng |
+| CPU scheduler | Runnable threads/processes | Long run queue, rising CPU wait time |
+| NIC and network stack | Packets awaiting processing or transmission | Full buffers, packet drops, retransmissions |
+| Socket accept queue | Connections awaiting application `accept` | New connections delayed or refused |
+| Thread/worker pool | Requests awaiting a worker | Growing queue depth, workers continuously busy |
+| Database connection pool | Queries awaiting a connection | High pool pending count, acquisition timeouts |
+| Database engine | Queries waiting on CPU, locks, or I/O | Lock waits, disk queues, high query latency |
+| Storage device | Read/write requests | Rising I/O queue depth and `await` |
+| Message broker | Messages not yet processed by consumers | Rising consumer lag and backlog |
 
-### CPU run queue
+### CPU Run Queue
 
-Một thread có thể ở trạng thái runnable nhưng chưa được CPU cấp thời gian. Nó nằm trong run queue của scheduler. Khi số runnable thread vượt quá số CPU core có thể thực thi đồng thời, thread phải chờ lượt.
+A thread can be runnable without currently executing on a CPU. It sits in the scheduler's run queue. When runnable threads outnumber CPU cores available for simultaneous execution, threads wait their turn.
 
-Tăng số thread không tự động làm tăng năng lực CPU. Nếu công việc chủ yếu CPU-bound và số thread lớn hơn nhiều số core, hệ thống có thể tốn thêm context switch, tranh chấp cache và scheduler overhead. Nếu workload chủ yếu chờ I/O, nhiều thread hơn có thể giúp che thời gian chờ, nhưng vẫn cần giới hạn concurrency để không làm quá tải tài nguyên phía sau.
+Adding threads does not automatically add CPU capacity. If the work is mostly CPU-bound and thread count far exceeds core count, the system can waste cycles on context switches, cache contention, and scheduler overhead. If the workload mostly waits on I/O, more threads can help hide wait times, though concurrency still needs bounds to avoid overloading downstream resources.
 
-### Storage I/O queue
+### Storage I/O Queue
 
-Ổ đĩa hoặc thiết bị lưu trữ có thể xử lý một số I/O song song. Khi ứng dụng phát nhiều request hơn mức thiết bị hoàn tất, I/O queue tăng. Tăng queue depth đôi khi giúp SSD tận dụng song song nội bộ và tăng throughput, nhưng sau một mức nhất định nó có thể chỉ làm tăng thời gian chờ và tail latency.
+A disk or storage device can handle a number of I/Os in parallel. When an application issues requests faster than the device completes them, the I/O queue grows. Raising queue depth can sometimes help SSDs exploit internal parallelism and lift throughput, but beyond a point it merely increases wait time and tail latency.
 
-HDD thường nhạy với vị trí truy cập và seek; SSD có đặc tính song song khác. Vì vậy, queue depth tối ưu phụ thuộc thiết bị, kích thước I/O, tỷ lệ đọc/ghi, scheduler và mục tiêu độ trễ.
+HDDs are sensitive to seek positions; SSDs have different parallel characteristics. Optimal queue depth therefore depends on the device, I/O size, read/write mix, scheduler, and latency goals.
 
-### Network queue và bufferbloat
+### Network Queues and Bufferbloat
 
-Packet có thể chờ trong buffer của NIC, router, switch hoặc kernel. Buffer giúp hấp thụ burst ngắn và tránh mất packet, nhưng buffer quá lớn có thể giữ packet quá lâu trước khi gửi. Hiện tượng độ trễ tăng do hàng đợi mạng tích tụ thường được gọi là **bufferbloat**.
+Packets can wait in buffers across NICs, routers, switches, or the kernel. Buffers absorb short bursts and prevent drops, but oversized buffers can hold packets far too long before transmission. Latency inflation caused by persistent network queue buildup is known as **bufferbloat**.
 
-Buffer lớn không làm tăng tốc độ đường truyền. Khi link đã bão hòa, buffer chỉ trì hoãn thời điểm packet bị drop và có thể làm ứng dụng tương tác chậm rõ rệt. Active Queue Management và congestion control được thiết kế để kiểm soát hàng đợi và báo hiệu tắc nghẽn sớm hơn.
+Large buffers do not raise link speed. Once a link is saturated, buffers only postpone packet drops and can make interactive applications noticeably sluggish. Active Queue Management and congestion control are designed to bound queues and signal congestion earlier.
 
-## Hàng đợi nối tiếp và nút thắt cổ chai
+## Queues in Series and Bottlenecks
 
-Trong một hệ thống nhiều tầng, tổng thời gian phản hồi gần bằng tổng thời gian ở các công đoạn:
+In a multi-tier system, total response time roughly equals the sum of time across stages:
 
 \[
 T_{\text{end-to-end}} =
 \sum_i (W_{q,i}+S_i) + T_{\text{network}}
 \]
 
-Một yêu cầu có thể chờ trong worker pool, sau đó chờ connection pool, rồi chờ database I/O. Nếu chỉ đo CPU time của ứng dụng, ta có thể bỏ qua phần lớn thời gian chờ.
+A request might wait in a worker pool, then a connection pool, and then database I/O. Measuring only application CPU time can miss most of the waiting time.
 
-**Nút thắt cổ chai (bottleneck)** là công đoạn giới hạn throughput của toàn hệ thống. Nếu một tầng chỉ xử lý được 500 yêu cầu/giây trong khi các tầng khác có thể xử lý 1.000 yêu cầu/giây, throughput end-to-end không thể vượt quá năng lực của tầng đó trong điều kiện tương ứng.
+A **bottleneck** is the stage capping total system throughput. If one tier handles only 500 requests/second while all others can handle 1,000 requests/second, end-to-end throughput cannot exceed that tier's capacity under those conditions.
 
-Khi tầng sau chậm lại, hàng đợi tầng trước thường tăng. Ví dụ, database chậm khiến request giữ connection lâu hơn; connection pool nhanh chóng hết slot; worker của ứng dụng tiếp tục giữ request đang chờ; số request in-flight tăng và bộ nhớ bị chiếm dụng. Một sự cố ở một thành phần có thể lan thành quá tải ở các thành phần khác.
+When a downstream tier slows down, upstream queues usually grow. For instance, a slow database makes requests hold connections longer; the connection pool quickly runs out of slots; application workers remain tied up holding waiting requests; in-flight requests pile up and memory fills. A slowdown in one component can cascade into overload across others.
 
-### Head-of-line blocking
+### Head-of-Line Blocking
 
-Trong hàng đợi FCFS, một công việc dài ở đầu hàng có thể khiến nhiều công việc ngắn phía sau phải chờ. Đây là **head-of-line blocking**.
+In an FCFS queue, a long job at the head of the queue can stall many short jobs queued behind it. This is **head-of-line blocking**.
 
-Ví dụ, một request báo cáo mất 2 giây nằm trước các request đọc trạng thái chỉ mất 5 ms. Dù các request ngắn có thể xử lý nhanh, chúng vẫn phải đợi nếu cùng một hàng đợi và cùng worker. Tách workload theo lớp, dùng priority có kiểm soát hoặc giới hạn concurrency của tác vụ dài có thể giảm ảnh hưởng, nhưng cần tránh starvation cho lớp ưu tiên thấp.
+For example, a 2-second reporting request sits ahead of 5 ms status-read requests. Even though the short requests process quickly, they must wait if they share the same queue and workers. Separating workloads by class, using controlled priorities, or capping concurrency for long jobs can mitigate this, while guarding against starvation of lower-priority classes.
 
-### Retry làm hàng đợi tệ hơn
+### Retries Make Queues Worse
 
-Khi request timeout, client có thể gửi lại. Nếu request đầu vẫn đang được xử lý, retry tạo thêm công việc trùng lặp. Nhiều client cùng retry theo một lịch giống nhau có thể tạo retry storm ngay khi hệ thống đang quá tải.
+When a request times out, the client may retry. If the original request is still being processed, retries create duplicate work. Many clients retrying on similar schedules can unleash a retry storm right while the system is already overloaded.
 
-Một retry policy an toàn thường cần:
+A safe retry policy typically requires:
 
-- giới hạn số lần retry;
-- exponential backoff và jitter để tránh các client retry cùng thời điểm;
-- timeout phù hợp với thời gian còn lại của request;
-- phân biệt lỗi tạm thời với lỗi không thể phục hồi;
-- idempotency hoặc request deduplication khi thao tác có tác dụng phụ;
-- retry budget để giới hạn phần tải phát sinh do retry.
+- capping maximum retry attempts;
+- exponential backoff and jitter to avoid synchronized client retries;
+- timeouts aligned with the request's remaining budget;
+- distinguishing transient errors from non-recoverable errors;
+- idempotency or request deduplication when operations have side effects;
+- a retry budget to cap extra traffic generated by retries.
 
-Retry chỉ có ích khi nó giúp vượt qua lỗi tạm thời và hệ thống còn đủ năng lực xử lý. Khi queue đã quá dài, retry mù quáng có thể làm tình hình xấu hơn.
+Retries only help overcome transient faults when the system has spare capacity. Once queues are already backed up, blind retries worsen the problem.
 
-## Hàng đợi hữu hạn, drop và overload
+## Finite Queues, Drops, and Overload
 
-Không phải hệ thống nào cũng giữ hàng đợi vô hạn. Server thường giới hạn queue length, thread pool, số kết nối hoặc số request đang xử lý. Message broker có thể giới hạn dung lượng lưu trữ; network buffer có kích thước hữu hạn.
+Not every system maintains unbounded queues. Servers typically cap queue length, thread pools, connections, or concurrent requests. Message brokers may cap storage space; network buffers have finite sizes.
 
-Khi hàng đợi đầy, hệ thống có thể:
+When a queue fills up, the system can:
 
-- từ chối request mới ngay lập tức;
-- drop packet hoặc message;
-- áp dụng backpressure lên producer;
-- chặn producer cho đến khi có chỗ trống;
-- ghi dữ liệu xuống storage nếu cơ chế cho phép.
+- reject new requests immediately;
+- drop packets or messages;
+- apply backpressure to the producer;
+- block the producer until space opens;
+- spill data to storage if supported.
 
-Hàng đợi hữu hạn bảo vệ bộ nhớ và giới hạn thời gian chờ tối đa theo một mức nhất định, nhưng làm tăng xác suất reject/drop khi burst lớn. Hàng đợi vô hạn có thể giữ được nhiều công việc hơn trong ngắn hạn nhưng có nguy cơ dùng hết RAM, tăng latency không giới hạn và làm sụp đổ cả tiến trình.
+Finite queues protect memory and place an upper bound on queue wait time, at the cost of higher rejection/drop rates during large bursts. Unbounded queues hold more work short-term, but risk exhausting RAM, inflating latency without bound, and crashing the entire process.
 
-### Vì sao queue dài không nhất thiết tăng throughput?
+### Why Long Queues Do Not Necessarily Increase Throughput
 
-Giả sử một database chỉ hoàn tất 500 query/giây. Nếu ứng dụng đưa 1.000 query/giây vào queue, database vẫn chỉ xử lý được khoảng 500 query/giây trong điều kiện đó. Queue dài hơn chỉ làm số query chờ tăng và thời gian hoàn tất kéo dài.
+Suppose a database completes only 500 queries/second. If the application pushes 1,000 queries/second into a queue, the database still processes roughly 500 queries/second under those conditions. A longer queue simply piles up more waiting queries and stretches completion time.
 
-Nếu mỗi request chiếm một object 20 KiB và queue tăng lên 100.000 request, riêng phần object có thể tiêu thụ gần 2 GiB bộ nhớ, chưa tính buffer, stack, metadata và các bản sao dữ liệu. Khi memory pressure xuất hiện, garbage collection, paging hoặc allocation failure có thể làm hệ thống chậm thêm.
+If each queued request holds a 20 KiB object and the queue swells to 100,000 requests, those objects alone consume nearly 2 GiB of memory, excluding buffers, stacks, metadata, and copies. Once memory pressure hits, garbage collection, paging, or allocation failures slow the system even further.
 
-Vì vậy, queue length phải được xem cùng throughput, queue age, reject rate và memory footprint. Một queue sâu nhưng luôn được drain nhanh có thể hữu ích để hấp thụ burst ngắn; một queue liên tục tăng và có thời gian chờ dài là dấu hiệu quá tải.
+Therefore, inspect queue length alongside throughput, queue age, rejection rate, and memory footprint. A deep queue that drains rapidly can usefully absorb brief bursts; a persistently growing queue with high wait times signals overload.
 
-## Giữ hệ thống ổn định khi gần bão hòa
+## Keeping Systems Stable Near Saturation
 
-Mục tiêu vận hành không chỉ là đạt throughput cao nhất trong một benchmark. Hệ thống còn cần đáp ứng latency SLO, chịu burst, xử lý lỗi và giữ tài nguyên trong giới hạn.
+Operational goals are not limited to achieving peak benchmark throughput. Systems must also meet latency SLOs, absorb bursts, handle failures, and stay within resource bounds.
 
-### Headroom và operating point
+### Headroom and Operating Point
 
-**Headroom** là phần năng lực còn dự phòng để hấp thụ burst, request đột biến, một node bị lỗi hoặc service time tăng. Chạy sát 100% utilization liên tục khiến hệ thống ít khả năng thích nghi với biến động.
+**Headroom** is spare capacity reserved to absorb bursts, traffic spikes, node failures, or rising service times. Running continuously near 100% utilization leaves the system little ability to handle variance.
 
-Không có một ngưỡng utilization phù hợp cho mọi hệ thống. CPU-bound batch job có thể chấp nhận mức sử dụng cao hơn dịch vụ tương tác cần p99 thấp. Storage và network cũng có đặc tính khác CPU. Operating point cần được chọn dựa trên:
+No single utilization threshold fits every system. CPU-bound batch jobs can tolerate higher utilization than interactive services needing low p99. Storage and networks also behave differently from CPUs. Choose an operating point based on:
 
-- latency SLO, đặc biệt p95/p99;
-- phân phối arrival rate và burst duration;
+- latency SLOs, especially p95/p99;
+- arrival-rate distributions and burst durations;
 - service-time variability;
-- khả năng mở rộng và số failure domain;
-- queue capacity và thời gian chờ tối đa;
-- mức tải khi một node hoặc một dependency không sẵn sàng.
+- scaling speed and number of failure domains;
+- queue capacity and maximum acceptable wait time;
+- load level when a node or dependency is unavailable.
 
-Một hệ thống có thể đặt cảnh báo ở nhiều ngưỡng để phát hiện xu hướng, nhưng cần dùng số liệu thực tế để xác định mức vận hành an toàn.
+Systems can set multi-tier alerts to detect trends early, using real telemetry to establish safe operating points.
 
-### Bounded queue và admission control
+### Bounded Queues and Admission Control
 
-**Bounded queue** đặt giới hạn số công việc được phép chờ. Khi đạt giới hạn, hệ thống có thể từ chối hoặc áp dụng backpressure. Cách này bảo vệ bộ nhớ và ngăn latency tăng vô hạn.
+**Bounded queues** limit how many items may wait. Once full, the system rejects requests or applies backpressure. This protects memory and prevents unbounded latency growth.
 
-**Admission control** quyết định có nhận thêm công việc hay không dựa trên năng lực hiện tại, deadline, quota hoặc trạng thái queue. Ví dụ, API có thể trả HTTP 429 khi client vượt rate limit, hoặc HTTP 503 khi dịch vụ tạm thời không còn năng lực nhận thêm request.
+**Admission control** decides whether to accept incoming work based on current capacity, deadlines, quotas, or queue state. For instance, an API may return HTTP 429 when a client exceeds rate limits, or HTTP 503 when the service temporarily lacks capacity.
 
-Từ chối sớm thường giúp client nhận lỗi rõ ràng và thử lại theo chính sách phù hợp. Giữ request trong queue quá lâu rồi timeout có thể lãng phí tài nguyên của cả client và server.
+Rejecting early gives clients clear error signals so they can back off properly. Holding requests in queues until they time out wastes resources on both client and server.
 
 ### Backpressure
 
-**Backpressure** truyền tín hiệu từ thành phần đang quá tải về thành phần tạo công việc, yêu cầu producer giảm tốc độ hoặc tạm dừng gửi thêm dữ liệu.
+**Backpressure** propagates a signal from an overloaded component back to the work producer, telling it to slow down or pause sending.
 
-Ví dụ, một consumer message broker chỉ xử lý được 1.000 message/giây. Khi consumer lag tăng, broker hoặc consumer có thể giảm lượng message được giao đồng thời; producer có thể bị giới hạn tốc độ hoặc phải chờ xác nhận trước khi gửi thêm.
+For example, a message broker consumer processes only 1,000 messages/second. As consumer lag rises, the broker or consumer reduces concurrent deliveries; the producer may be rate-limited or forced to wait for acknowledgments before sending more.
 
-Backpressure giúp điều tiết toàn tuyến. Nếu producer không thể giảm tốc độ, hệ thống cần chọn chính sách khác như reject, drop có kiểm soát, lưu tạm hoặc tăng năng lực phục vụ.
+Backpressure regulates the whole pipeline. If producers cannot slow down, the system must choose another policy such as rejection, controlled shedding, temporary buffering, or scaling capacity.
 
-### Load shedding và ưu tiên
+### Load Shedding and Prioritization
 
-**Load shedding** loại bỏ một phần công việc khi hệ thống quá tải để bảo vệ phần quan trọng. Có thể bỏ request analytics không thiết yếu, tắt tính năng phụ, giảm chất lượng xử lý hoặc từ chối request có deadline đã hết.
+**Load shedding** drops a portion of work during overload to protect critical paths. This might drop non-essential analytics requests, disable secondary features, degrade processing fidelity, or reject requests whose deadlines have already expired.
 
-Priority queue cho phép xử lý công việc quan trọng trước. Tuy nhiên, nếu ưu tiên cao luôn có công việc, hàng đợi ưu tiên thấp có thể bị starvation. Có thể dùng weighted fair queueing, quota theo lớp hoặc aging để cân bằng.
+Priority queues handle critical work first. However, if high-priority work arrives continuously, low-priority queues can suffer starvation. Weighted fair queueing, per-class quotas, or aging can balance fairness.
 
-**Bulkhead** chia hệ thống thành các pool hoặc giới hạn tài nguyên độc lập để một workload không chiếm hết worker/connection của workload khác. Ví dụ, request báo cáo nặng dùng pool riêng để không làm cạn worker phục vụ API đọc trạng thái.
+**Bulkheads** isolate pools or resource limits so one workload cannot exhaust all workers/connections needed by another. For instance, heavy reporting requests use a separate pool so they cannot starve workers serving status-read APIs.
 
-### Giới hạn concurrency
+### Concurrency Limits
 
-Giới hạn concurrency đặt trần số request đang được xử lý đồng thời. Nó giúp ngăn quá nhiều request cùng giữ memory, connection hoặc lock. Giới hạn phù hợp có thể làm throughput ổn định hơn và giảm tail latency dù số request được nhận đồng thời ít hơn.
+Concurrency limits cap the number of requests actively processed simultaneously. They prevent too many requests from holding memory, connections, or locks at once. Proper limits can stabilize throughput and reduce tail latency even with fewer concurrent requests admitted.
 
-Một concurrency limit quá thấp làm tài nguyên nhàn rỗi; quá cao khiến queue chuyển vào tầng sau, database hoặc storage bị quá tải. Cần đo thời gian xử lý và queue tại từng tầng để chọn giới hạn.
+A limit set too low leaves resources idle; a limit set too high shifts queues downstream, overloading databases or storage. Measure processing times and queues at each layer to tune the limit.
 
-### Autoscaling không giải quyết mọi hàng đợi
+### Autoscaling Does Not Solve Every Queue
 
-Tăng số instance hoặc worker có thể tăng công suất nếu workload có thể phân chia và dependency phía sau còn headroom. Nhưng autoscaling có độ trễ: cần thời gian phát hiện tải, khởi động máy, warm cache và nhận traffic. Trong lúc scale-out, queue vẫn có thể tiếp tục tăng.
+Adding instances or workers raises capacity when work is partitionable and downstream dependencies have headroom. Yet autoscaling has lag: detecting load, provisioning machines, warming caches, and shifting traffic all take time. During scale-out, queues can keep growing.
 
-Nếu bottleneck nằm ở database dùng chung, tăng số application server có thể làm database nhận nhiều query đồng thời hơn và quá tải nặng hơn. Autoscaling cần kết hợp với admission control, concurrency limit và giới hạn tải cho dependency.
+If the bottleneck is a shared database, adding application servers sends more concurrent queries to the database and worsens overload. Pair autoscaling with admission control, concurrency limits, and downstream load limits.
 
-## Cải thiện hiệu năng bằng cách giảm công việc hoặc thời gian phục vụ
+## Improving Performance by Reducing Work or Service Time
 
-Khi một hàng đợi dài, có hai hướng cơ bản: tăng năng lực phục vụ hoặc giảm lượng công việc cần xử lý.
+When a queue backs up, there are two fundamental levers: add serving capacity or reduce the work per request.
 
-Một số cách tăng năng lực hoặc giảm service time:
+Ways to raise capacity or cut service time include:
 
-- **Caching:** tránh lặp lại truy vấn hoặc phép tính tốn kém; cần chú ý cache miss và invalidation.
-- **Batching:** gộp nhiều thao tác để giảm overhead cố định; batch quá lớn có thể tăng latency của từng phần tử.
-- **Indexing và query optimization:** giảm lượng dữ liệu database phải quét.
-- **I/O coalescing:** gộp truy cập nhỏ khi phù hợp để giảm chi phí thiết bị.
-- **Giảm lock contention:** giảm thời gian giữ lock và chia sẻ trạng thái ít hơn.
-- **Parallelism:** xử lý song song khi công việc độc lập và tài nguyên còn khả dụng.
-- **Giảm payload:** giảm thời gian truyền, sao chép và parse dữ liệu.
-- **Giảm số lần gọi dependency:** gom request hoặc dùng giao thức hiệu quả hơn.
+- **Caching:** avoid repeating expensive queries or computations; watch out for misses and invalidation.
+- **Batching:** combine operations to amortize fixed overhead; oversized batches can raise per-item latency.
+- **Indexing and query optimization:** reduce how much data the database scans.
+- **I/O coalescing:** merge small accesses where appropriate to lower device overhead.
+- **Reducing lock contention:** shorten lock hold times and share less mutable state.
+- **Parallelism:** execute independent work concurrently when resources allow.
+- **Trimming payloads:** reduce transmission, copying, and parsing time.
+- **Fewer dependency calls:** batch requests or adopt more efficient protocols.
 
-Tăng parallelism chỉ giúp đến một giới hạn. Nhiều worker hơn có thể làm tăng tranh chấp CPU, memory bandwidth, lock, connection pool và I/O queue. Cần tìm đúng công đoạn giới hạn throughput thay vì tăng concurrency một cách tùy tiện.
+Adding parallelism helps only up to a point. Extra workers can escalate CPU contention, memory bandwidth pressure, locks, connection pools, and I/O queues. Fix the stage actually capping throughput instead of blindly raising concurrency.
 
-## Tail latency: trung bình không kể hết câu chuyện
+## Tail Latency: Averages Do Not Tell the Whole Story
 
-Độ trễ trung bình có thể che khuất trải nghiệm của một nhóm request rất chậm. Vì vậy, hệ thống thường theo dõi các percentile:
+Average latency can hide the experience of a very slow subset of requests. Systems therefore track percentiles:
 
-- **p50:** 50% request hoàn tất trong thời gian này hoặc nhanh hơn; gần với median.
-- **p95:** 95% request hoàn tất trong thời gian này hoặc nhanh hơn.
-- **p99:** 99% request hoàn tất trong thời gian này hoặc nhanh hơn.
-- **p99.9:** tập trung vào phần đuôi rất chậm của phân phối.
+- **p50:** 50% of requests finish within this time or faster; close to the median.
+- **p95:** 95% of requests finish within this time or faster.
+- **p99:** 99% of requests finish within this time or faster.
+- **p99.9:** focuses on the slowest tail of the distribution.
 
-Ví dụ, p50 là 20 ms nhưng p99 là 900 ms có nghĩa phần lớn request nhanh, song một phần nhỏ phải chờ rất lâu. Queueing và service-time variability thường làm phần đuôi tăng trước khi trung bình trở nên quá xấu.
+For example, p50 = 20 ms with p99 = 900 ms means most requests are fast while a small fraction wait far longer. Queueing and service-time variability typically push the tail upward long before averages look alarming.
 
-### Fan-out khuếch đại tail latency
+### Fan-Out Amplifies Tail Latency
 
-Một request tổng hợp có thể gọi nhiều dịch vụ con song song. Nếu kết quả chỉ trả về khi tất cả dịch vụ con hoàn tất, latency end-to-end phụ thuộc vào dịch vụ con chậm nhất.
+A composite request may call many sub-services in parallel. If it returns only after all sub-services finish, end-to-end latency is governed by the slowest sub-service.
 
-Giả sử mỗi dịch vụ con có xác suất 99% hoàn tất trong 100 ms. Nếu request gọi 20 dịch vụ độc lập và cần tất cả hoàn tất, xác suất tất cả đều dưới 100 ms là:
+Suppose each sub-service has a 99% chance of finishing within 100 ms. If a request calls 20 independent services and needs all of them to finish, the probability all stay under 100 ms is:
 
 \[
 0.99^{20} \approx 0.818
 \]
 
-Như vậy chỉ khoảng 81,8% request tổng hợp hoàn tất trong 100 ms, dù từng dịch vụ con riêng lẻ đạt 99%. Fan-out khiến tail latency của các thành phần ảnh hưởng mạnh đến trải nghiệm toàn hệ thống.
+Only about 81.8% of composite requests finish within 100 ms, even though every individual sub-service meets 99%. Fan-out magnifies component tail latencies into overall system delays.
 
-### Coordinated omission trong đo tải
+### Coordinated Omission in Load Measurement
 
-Một công cụ benchmark gửi request tiếp theo chỉ sau khi request trước hoàn tất có thể vô tình giảm tốc độ gửi khi hệ thống chậm. Trong giai đoạn hệ thống bị nghẽn, chính công cụ tạo tải lại gửi ít request hơn, nên histogram latency có thể bỏ sót những request lẽ ra đã đến trong lúc hệ thống bận.
+A benchmark tool that sends the next request only after the prior request finishes can inadvertently throttle itself when the server slows down. Right when the system is congested, the load tool sends fewer requests, causing latency histograms to omit requests that should have arrived while the server was busy.
 
-Hiện tượng này thường được gọi là **coordinated omission**. Khi đo latency, cần phân biệt:
+This effect is known as **coordinated omission**. When measuring latency, distinguish:
 
-- thời điểm request được lên lịch gửi;
-- thời điểm request thực sự được gửi;
-- thời điểm server nhận request;
-- thời điểm request hoàn tất.
+- when the request was scheduled to be sent;
+- when the request was actually sent;
+- when the server received the request;
+- when the request completed.
 
-Open-loop load generator có thể giữ tốc độ gửi độc lập với tốc độ phản hồi, giúp quan sát overload rõ hơn. Cần giới hạn số request in-flight để bản thân công cụ không làm cạn tài nguyên hoặc tạo thêm nhiễu.
+An open-loop load generator keeps the send rate independent of response speed, exposing overload behavior clearly. Cap in-flight requests so the generator itself does not exhaust resources or introduce noise.
 
-## Đo lường và chẩn đoán hàng đợi
+## Measuring and Diagnosing Queues
 
-Một dashboard chỉ có CPU utilization thường không đủ để tìm nguyên nhân latency tăng. Cần đo cả lượng công việc đến, lượng công việc hoàn tất, thời gian phục vụ và thời gian chờ tại từng tầng.
+A dashboard showing only CPU utilization is rarely enough to diagnose rising latency. Measure arrival rates, completion rates, service times, and wait times at every tier.
 
-### Các chỉ số nên theo dõi
+### Metrics to Monitor
 
-| Chỉ số | Ý nghĩa | Cách diễn giải |
+| Metric | Meaning | Interpretation |
 |---|---|---|
-| Arrival rate | Số công việc đến mỗi giây | Cho biết offered load |
-| Completion rate / throughput | Số công việc hoàn tất mỗi giây | Cho biết năng lực thực tế đang phục vụ |
-| Queue depth | Số công việc đang chờ | Tăng liên tục cho thấy backlog đang tích tụ |
-| Queue age | Tuổi của công việc chờ lâu nhất hoặc một percentile của thời gian chờ | Phát hiện công việc bị kẹt dù queue depth không lớn |
-| In-flight requests | Số request đang chờ hoặc đang xử lý | Cho biết mức concurrency và tài nguyên bị giữ |
-| Service time | Thời gian thực sự xử lý tại công đoạn | Phân biệt server chậm với request chờ lâu |
-| Queue wait time | Thời gian chờ trước khi xử lý | Cho biết tác động trực tiếp của hàng đợi |
-| Utilization | Mức sử dụng CPU, worker, connection hoặc thiết bị | Cho biết tài nguyên có gần giới hạn không |
-| Reject/drop/timeout rate | Tỷ lệ công việc không được nhận hoặc không hoàn tất đúng hạn | Cho biết overload đã ảnh hưởng người dùng chưa |
-| Consumer lag | Số message hoặc thời gian consumer đang tụt lại | Hữu ích với hệ thống streaming và message broker |
+| Arrival rate | Items arriving per second | Indicates offered load |
+| Completion rate / throughput | Items completed per second | Indicates actual serving throughput |
+| Queue depth | Items currently waiting | Continuous growth signals accumulating backlog |
+| Queue age | Age of oldest waiting item or wait-time percentile | Spots stuck items even when queue depth is modest |
+| In-flight requests | Requests currently waiting or processing | Shows concurrency and held resources |
+| Service time | Time actively spent processing at a stage | Separates slow servers from long queues |
+| Queue wait time | Time spent waiting before processing | Shows direct queue impact |
+| Utilization | Usage of CPUs, workers, connections, or devices | Indicates proximity to resource limits |
+| Reject/drop/timeout rate | Share of work refused or unfinished on time | Shows whether overload is impacting users |
+| Consumer lag | Unprocessed message count or time lag | Useful for streaming systems and brokers |
 
-Một công thức đơn giản cho backlog trong một khoảng thời gian:
+A simple formula for backlog change over an interval:
 
 \[
 \Delta Q \approx A - C - D
 \]
 
-Trong đó \(A\) là số công việc được nhận, \(C\) là số công việc hoàn tất và \(D\) là số công việc bị drop/reject khỏi hàng đợi. Nếu \(A>C+D\), backlog tăng. Với hệ thống không drop, phần chênh lệch giữa arrival và completion tích lũy thành queue.
+Where \(A\) is accepted work, \(C\) is completed work, and \(D\) is work dropped/rejected from the queue. If \(A>C+D\), the backlog grows. Without drops, the difference between arrivals and completions accumulates in the queue.
 
-Cần dùng cùng ranh giới đo. Ví dụ, arrival rate ở API gateway không nhất thiết bằng arrival rate tại database vì một API có thể tạo nhiều query, retry hoặc cache hit.
+Always match measurement boundaries. For example, arrival rate at an API gateway need not equal arrival rate at the database, since one API call can generate multiple queries, retries, or cache hits.
 
-### Queue depth và queue age bổ sung cho nhau
+### Queue Depth and Queue Age Complement Each Other
 
-Queue depth là số công việc đang chờ tại một thời điểm. Queue age là thời gian công việc đã chờ. Một queue có 10 request nhưng request lâu nhất đã chờ 5 giây có thể đáng lo hơn queue có 1.000 request nhưng worker đang drain rất nhanh và request lâu nhất chỉ chờ 2 ms.
+Queue depth counts waiting items at an instant. Queue age measures how long items have waited. A queue of 10 items where the oldest has waited 5 seconds can be far more alarming than a queue of 1,000 items draining so fast that the oldest waits only 2 ms.
 
-Với message broker, consumer lag có thể biểu diễn bằng số message chưa xử lý hoặc thời gian ước tính để bắt kịp. Cần quan sát cả hai nếu tốc độ message không đồng nhất.
+For message brokers, consumer lag can be expressed as unconsumed message count or estimated time to catch up. Watch both if message rates vary.
 
-### Phân biệt thời gian chờ và thời gian phục vụ
+### Separating Wait Time from Service Time
 
-Đặt timestamp tại các ranh giới:
+Record timestamps at clear boundaries:
 
-1. request được nhận;
-2. request vào queue;
-3. worker lấy request;
-4. bắt đầu thao tác phụ thuộc;
-5. dependency trả kết quả;
-6. response được gửi.
+1. request received;
+2. request enqueued;
+3. worker picks up request;
+4. dependency operation starts;
+5. dependency returns result;
+6. response sent.
 
-Từ đó có thể tính:
+From these, compute:
 
 \[
 W_q = t_{\text{worker-start}} - t_{\text{queue-enter}}
@@ -529,107 +529,107 @@ S = t_{\text{service-end}} - t_{\text{worker-start}}
 W = t_{\text{response}} - t_{\text{arrival}}
 \]
 
-Nếu \(W_q\) tăng nhưng \(S\) ổn định, nguyên nhân thường nằm ở lượng công việc chờ hoặc thiếu worker. Nếu \(S\) tăng, cần kiểm tra CPU, lock, storage, network hoặc dependency. Nếu cả hai tăng, quá tải có thể đã lan qua nhiều tầng.
+If \(W_q\) rises while \(S\) remains steady, the cause usually lies in queued demand or too few workers. If \(S\) rises, inspect CPU, locks, storage, network, or dependencies. If both rise, overload may have cascaded across multiple tiers.
 
-### Đọc CPU utilization cùng run queue
+### Reading CPU Utilization Alongside the Run Queue
 
-CPU utilization cao đi kèm run queue dài và CPU pressure tăng thường cho thấy CPU đang là nút thắt. Nhưng CPU utilization thấp không có nghĩa hệ thống không bão hòa: worker có thể đang chờ database connection, lock hoặc I/O; connection pool có thể đầy trong khi CPU còn rảnh.
+High CPU utilization paired with a long run queue and rising CPU pressure usually points to CPU as the bottleneck. Yet low CPU utilization does not prove the system is unsaturated: workers may be waiting on database connections, locks, or I/O, and connection pools can be full while CPUs sit idle.
 
-Trên Linux, các công cụ như top, vmstat, pidstat, iostat, sar và /proc/pressure/ giúp xem CPU, runnable task, I/O và pressure stall. Tên và độ sẵn có của chỉ số phụ thuộc kernel, bản phân phối và cấu hình.
+On Linux, tools like `top`, `vmstat`, `pidstat`, `iostat`, `sar`, and `/proc/pressure/` expose CPU, runnable tasks, I/O, and pressure stalls. Exact metric names and availability depend on the kernel, distribution, and configuration.
 
-### Đo hàng đợi storage và mạng
+### Measuring Storage and Network Queues
 
-- Với storage, xem I/O throughput, IOPS, average request size, queue depth, await/latency và mức sử dụng thiết bị.
-- Với network, xem link utilization, packet drop, retransmission, socket backlog, buffer occupancy và RTT.
-- Với database, xem active query, lock wait, connection pool pending, query latency và số transaction đang chạy.
-- Với thread pool, xem active worker, idle worker, pending task, queue wait và task duration.
+- For storage, watch I/O throughput, IOPS, average request size, queue depth, `await`/latency, and device busy time.
+- For networking, watch link utilization, packet drops, retransmissions, socket backlogs, buffer occupancy, and RTT.
+- For databases, watch active queries, lock waits, pending pool acquisitions, query latency, and active transactions.
+- For thread pools, watch active workers, idle workers, pending tasks, queue wait times, and task durations.
 
-Không nên suy luận chỉ từ một chỉ số. Ví dụ, storage utilization cao có thể đi cùng throughput cao và latency thấp trên thiết bị song song tốt; queue depth lớn không tự nó chứng minh thiết bị lỗi. Cần so sánh với baseline của workload và mục tiêu latency.
+Do not diagnose from a single metric. For instance, high storage utilization can accompany high throughput and low latency on highly parallel devices; a large queue depth alone does not prove a failing disk. Compare against workload baselines and latency goals.
 
-## Quy trình kiểm tra khi latency tăng
+## Checklist When Latency Increases
 
-Một quy trình thực tế có thể đi theo thứ tự sau:
+A practical triage sequence can follow this order:
 
-1. **Xác định phạm vi ảnh hưởng:** một API, một nhóm người dùng, một vùng địa lý hay toàn bộ dịch vụ.
-2. **So sánh arrival rate và completion rate:** xem tải đến có tăng hay năng lực phục vụ có giảm.
-3. **Quan sát latency theo percentile:** so sánh p50, p95, p99 và error/timeout rate với baseline.
-4. **Tìm queue tăng đầu tiên:** kiểm tra queue depth, queue age và in-flight ở gateway, worker pool, database, storage và broker.
-5. **Tách wait time khỏi service time:** xác định request đang chờ worker hay worker đang mất nhiều thời gian xử lý.
-6. **Kiểm tra tài nguyên và dependency:** CPU run queue, memory pressure, lock wait, I/O queue, network drop và connection pool.
-7. **Thử một thay đổi có kiểm soát:** giảm concurrency, giới hạn admission, tách workload hoặc tăng capacity đúng bottleneck.
-8. **Đo lại:** xác minh queue age, throughput, latency percentile và error rate cùng cải thiện.
+1. **Scope the impact:** one API, one user group, one region, or the whole service?
+2. **Compare arrival rate and completion rate:** did incoming load rise or did serving capacity drop?
+3. **Inspect latency percentiles:** compare p50, p95, p99, and error/timeout rates against baseline.
+4. **Find the first growing queue:** check queue depth, queue age, and in-flight counts across gateway, worker pool, database, storage, and broker.
+5. **Separate wait time from service time:** determine whether requests wait for workers or workers take longer to execute.
+6. **Check resources and dependencies:** CPU run queue, memory pressure, lock waits, I/O queues, network drops, and connection pools.
+7. **Test one controlled change:** lower concurrency, add admission limits, isolate workloads, or scale the confirmed bottleneck.
+8. **Re-measure:** verify queue age, throughput, latency percentiles, and error rates all improve.
 
-Trong sự cố đang diễn ra, ưu tiên khôi phục dịch vụ và bảo vệ các request quan trọng. Phân tích tối ưu sâu nên diễn ra sau khi tải đã được kiểm soát để tránh thay đổi nhiều thông số cùng lúc và làm khó việc xác định nguyên nhân.
+During an active incident, prioritize restoring service and protecting critical traffic. Deep optimization should happen after load is stabilized so multiple simultaneous changes do not obscure root causes.
 
-## Load testing và xác định operating point
+## Load Testing and Identifying the Operating Point
 
-Một bài load test có ích cần mô phỏng đúng kiểu traffic và đo cả latency lẫn throughput.
+A useful load test must mimic realistic traffic patterns and measure both latency and throughput.
 
-### Các pha thử tải
+### Load Testing Phases
 
-- **Baseline:** chạy ở tải thấp để đo service time và chi phí cố định.
-- **Ramp-up:** tăng arrival rate theo từng bước để tìm điểm queue bắt đầu tăng nhanh.
-- **Steady state:** giữ tải ở mỗi mức đủ lâu để quan sát queue và latency ổn định.
-- **Burst:** tạo đợt tải ngắn cao hơn bình thường để kiểm tra headroom và khả năng drain queue.
-- **Overload:** vượt công suất có kiểm soát để xác minh reject, backpressure và phục hồi.
-- **Recovery:** giảm tải về mức bình thường và đo thời gian backlog trở lại mức an toàn.
+- **Baseline:** run at low load to measure service time and fixed overhead.
+- **Ramp-up:** increase arrival rate in steps to spot where queues begin growing steeply.
+- **Steady state:** hold each load level long enough to observe stabilized queues and latency.
+- **Burst:** inject brief spikes above normal load to test headroom and queue draining.
+- **Overload:** exceed capacity under control to verify rejections, backpressure, and recovery.
+- **Recovery:** drop load back to normal and measure how fast backlogs clear.
 
-Cần kiểm tra cả cold cache và warm cache nếu hành vi khác nhau; chạy nhiều lần và dùng cùng dữ liệu đầu vào để kết quả có thể so sánh.
+Test both cold caches and warm caches if behavior differs; run multiple repetitions with identical inputs so results remain comparable.
 
-### Open-loop và closed-loop load
+### Open-Loop vs. Closed-Loop Load
 
-**Closed-loop test** gửi request mới khi request trước hoàn tất. Khi server chậm, tốc độ gửi tự giảm. Cách này hữu ích để mô phỏng client có concurrency cố định, nhưng có thể che khuất coordinated omission.
+A **closed-loop test** sends a new request only when the previous one completes. When the server slows down, the send rate drops automatically. This helps model fixed-concurrency clients, but can mask overload via coordinated omission.
 
-**Open-loop test** lên lịch request theo tốc độ đến mục tiêu độc lập với tốc độ phản hồi. Nó phù hợp để mô phỏng offered load và quan sát hệ thống khi arrival rate vượt khả năng xử lý. Cần đặt giới hạn in-flight và tài nguyên cho load generator để tránh làm chính máy tạo tải thành bottleneck.
+An **open-loop test** schedules requests at a target arrival rate independent of response times. It suits modeling offered load and observing behavior when arrivals outpace processing. Cap in-flight requests and generator resources so the load generator itself does not become a bottleneck.
 
-### Throughput-latency curve
+### The Throughput-Latency Curve
 
-Khi tải tăng, throughput thường tăng gần tuyến tính ở vùng tải thấp. Gần giới hạn, throughput bắt đầu tăng chậm hoặc chững lại, trong khi latency và queue depth tăng mạnh. Vùng sau điểm gãy là vùng cần thận trọng.
+As load rises, throughput usually scales nearly linearly at low load. Near the limit, throughput flattens or plateaus while latency and queue depth surge. The region past the knee requires caution.
 
-Một operating point phù hợp thường nằm dưới điểm gãy, có đủ headroom cho burst và vẫn đáp ứng SLO. Không nên chọn điểm vận hành chỉ dựa trên throughput tối đa của một lần benchmark.
+A sound operating point sits below the knee, leaving enough headroom for bursts while still meeting SLOs. Never pick an operating point based solely on peak throughput from a single benchmark.
 
-## Ví dụ sự cố: worker pool bị nghẽn do database
+## Incident Example: Worker Pool Backed Up by Database
 
-Một API có 20 worker. Bình thường mỗi worker hoàn tất trung bình 10 request/giây, nên công suất lý thuyết của pool là 200 request/giây. Database là dependency dùng chung.
+An API has 20 workers. Normally each worker completes an average of 10 requests/second, giving a nominal pool capacity of 200 requests/second. The database is a shared dependency.
 
-Trong giờ cao điểm:
+During peak hours:
 
-- arrival rate tăng từ 120 lên 180 request/giây;
-- một truy vấn mới làm service time của thao tác database tăng;
-- mỗi request giữ worker và connection lâu hơn;
-- số connection đang dùng tăng đến giới hạn pool;
-- request mới phải chờ connection, làm queue của ứng dụng tăng;
-- p99 latency tăng và một số client timeout.
+- arrival rate rises from 120 to 180 requests/second;
+- a newly deployed query increases database service time;
+- each request holds its worker and connection longer;
+- active connections hit the pool limit;
+- new requests wait for connections, growing the application queue;
+- p99 latency spikes and some clients time out.
 
-Chỉ tăng worker từ 20 lên 40 có thể làm ứng dụng gửi nhiều query đồng thời hơn, khiến database chịu áp lực lớn hơn. Một cách xử lý có thứ tự:
+Simply raising workers from 20 to 40 would send even more concurrent queries to the database, intensifying database pressure. An orderly resolution:
 
-1. Tách thời gian chờ connection khỏi thời gian query thực thi.
-2. Xác định query nào tăng service time và kiểm tra execution plan, index, lock hoặc I/O.
-3. Giới hạn concurrency truy cập database để giữ số query đồng thời trong mức database xử lý ổn định.
-4. Dùng bounded queue và trả lỗi quá tải sớm khi không còn slot.
-5. Cache hoặc tối ưu query nếu dữ liệu và tính nhất quán cho phép.
-6. Đặt timeout và retry budget; không retry ngay các request đã timeout khi database đang nghẽn.
-7. Chỉ tăng worker hoặc connection limit sau khi xác nhận database có headroom.
+1. Separate connection wait time from query execution time.
+2. Identify which query increased service time and inspect execution plans, indexes, locks, or I/O.
+3. Cap database access concurrency to keep active queries within what the database handles steadily.
+4. Use a bounded queue and fail fast with overload errors when no slots remain.
+5. Cache or optimize the query if data and consistency rules allow.
+6. Set timeouts and a retry budget; do not immediately retry timed-out requests while the database is congested.
+7. Only raise worker or connection limits after verifying the database has headroom.
 
-Khi service time database trở lại bình thường, throughput có thể tăng và queue giảm. Đo queue age và p99 giúp xác nhận request mới không còn phải chờ quá lâu.
+Once database service time returns to normal, throughput recovers and queues shrink. Measuring queue age and p99 confirms new requests no longer stall excessively.
 
-## Các hiểu lầm thường gặp
+## Common Misconceptions
 
-- **“CPU dưới 100% nghĩa là hệ thống còn dư công suất.”** Một pool, lock, database connection hoặc thiết bị I/O có thể đã bão hòa trong khi CPU vẫn rảnh.
-- **“Utilization 90% luôn là an toàn.”** Độ trễ phụ thuộc mô hình đến, độ biến thiên, số server và SLO; không có ngưỡng chung cho mọi workload.
-- **“Queue càng dài càng hấp thụ burst tốt.”** Queue quá dài giữ tài nguyên và biến overload thành latency rất lớn.
-- **“Tăng worker luôn tăng throughput.”** Nếu bottleneck ở dependency dùng chung, nhiều worker có thể làm dependency quá tải hơn.
-- **“Throughput cao nghĩa là latency tốt.”** Throughput có thể chững lại trong khi queue và p99 tiếp tục tăng.
-- **“Latency trung bình đủ để đánh giá trải nghiệm.”** p95/p99 và queue age có thể xấu đi dù trung bình chưa tăng nhiều.
-- **“Timeout nghĩa là request đã dừng ở server.”** Client có thể đã timeout trong khi server vẫn đang xử lý; retry có thể tạo công việc trùng lặp.
-- **“Buffer lớn luôn tốt.”** Buffer hấp thụ burst nhưng có thể gây bufferbloat và giữ packet/request chờ quá lâu.
-- **“Autoscaling lập tức giải quyết overload.”** Scale-out cần thời gian và không giúp nếu bottleneck nằm ở dependency không thể mở rộng cùng cách.
-- **“Một queue depth snapshot đủ để kết luận.”** Cần xem xu hướng, queue age, arrival/completion rate và latency theo thời gian.
+- **"CPU below 100% means the system has spare capacity."** A pool, lock, database connection, or I/O device can be saturated while CPUs stay idle.
+- **"90% utilization is always safe."** Latency depends on arrival patterns, variability, server count, and SLOs; no universal threshold fits every workload.
+- **"Longer queues absorb bursts better."** Oversized queues tie up resources and convert overload into extreme latency.
+- **"Adding workers always increases throughput."** If the bottleneck is a shared dependency, more workers can overload that dependency further.
+- **"High throughput means good latency."** Throughput can plateau while queues and p99 keep climbing.
+- **"Average latency is enough to judge experience."** p95/p99 and queue age can deteriorate badly while averages barely budge.
+- **"A timeout means the server stopped processing the request."** The client may time out while the server keeps working; retries then create duplicate work.
+- **"Big buffers are always better."** Buffers absorb bursts but can cause bufferbloat and hold packets/requests far too long.
+- **"Autoscaling immediately fixes overload."** Scale-out takes time and cannot help if the bottleneck is a dependency that does not scale the same way.
+- **"One queue depth snapshot is enough to conclude."** Watch trends, queue age, arrival/completion rates, and latency over time.
 
-## Ghi nhớ
+## Key Takeaways
 
-Hàng đợi xuất hiện khi công việc đến nhanh hơn khả năng được phục vụ ngay. Utilization đo tỷ lệ năng lực đang dùng, nhưng khi tiến gần 100%, phần headroom còn lại nhỏ và thời gian chờ có thể tăng phi tuyến. Little's Law \(L=\lambda W\) liên hệ số công việc trung bình, throughput và thời gian trong hệ thống. Mô hình M/M/1 cho thấy \(W=S/(1-\rho)\); M/G/1 cho thấy độ biến thiên service time cũng làm tăng thời gian chờ; M/M/c mô tả một hàng đợi dùng chung nhiều worker.
+Queues form whenever work arrives faster than it can be served immediately. Utilization measures the share of capacity in use, yet near 100%, spare headroom shrinks and wait times can climb nonlinearly. Little's Law \(L=\lambda W\) links average items in the system, throughput, and residence time. M/M/1 shows \(W=S/(1-\rho)\); M/G/1 shows service-time variability also inflates wait times; M/M/c describes a shared queue served by multiple workers.
 
-Trong hệ thống thực, hàng đợi nằm ở CPU scheduler, socket, thread pool, database connection pool, storage và network buffer. Chúng có thể nối tiếp nhau và tạo nút thắt cổ chai, head-of-line blocking hoặc overload cascade. Retry storm và buffer quá lớn có thể làm tình trạng xấu thêm.
+In real systems, queues sit in CPU schedulers, sockets, thread pools, database connection pools, storage, and network buffers. They can chain in series to form bottlenecks, head-of-line blocking, or cascading overloads. Retry storms and oversized buffers can worsen congestion.
 
-Muốn giữ latency ổn định, cần theo dõi arrival/completion rate, queue depth, queue age, service time, wait time, utilization, p95/p99 và error rate. Bounded queue, admission control, backpressure, load shedding, concurrency limit, bulkhead và autoscaling có thể giúp kiểm soát tải nếu được áp dụng tại đúng bottleneck. Load test cần bao gồm ramp-up, burst, overload và recovery để chọn operating point có headroom và đáp ứng SLO.
+To keep latency stable, monitor arrival/completion rates, queue depth, queue age, service time, wait time, utilization, p95/p99, and error rates. Bounded queues, admission control, backpressure, load shedding, concurrency limits, bulkheads, and autoscaling help control load when applied at the right bottleneck. Load tests should cover ramp-up, burst, overload, and recovery to pick an operating point with headroom that satisfies SLOs.

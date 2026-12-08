@@ -1,26 +1,26 @@
-# Kết hợp đặc tả bằng AND, OR, NOT khi phù hợp với ngữ nghĩa
+# Combining Specifications with AND, OR, and NOT When Semantically Appropriate
 
-Trong Domain-Driven Design (DDD), **Specification** đóng gói một tiêu chí nghiệp vụ thành một đối tượng có thể diễn đạt, tái sử dụng và kiểm tra. Một đặc tả có thể trả lời câu hỏi như “đơn hàng có đủ điều kiện xác nhận không?”, “khách hàng có được hưởng ưu đãi không?” hoặc “sản phẩm có phù hợp với chính sách nhập kho không?”. Khi nhiều điều kiện cùng tham gia một quyết định, ta có thể kết hợp các Specification bằng các phép logic **AND**, **OR** và **NOT**.
+In Domain-Driven Design (DDD), a **Specification** encapsulates a business criterion into an expressible, reusable, and testable object. A specification can answer questions such as "is the order eligible for confirmation?", "does the customer qualify for a discount?", or "does the product meet the warehouse intake policy?". When multiple conditions participate in a decision, Specifications can be combined using logical **AND**, **OR**, and **NOT** operators.
 
-Kết hợp đúng giúp quy tắc phức tạp được diễn đạt từ những tiêu chí nhỏ, có tên và có thể kiểm thử riêng. Tuy nhiên, phép toán logic chỉ có ý nghĩa khi nhóm hiểu chính xác phạm vi, dữ liệu và cách diễn giải của từng điều kiện. Một biểu thức `A OR B` có thể mở rộng quyền lợi cho nhiều nhóm; `A AND B` có thể thu hẹp đối tượng; `NOT A` có thể bao gồm cả những trường hợp chưa đủ thông tin nếu định nghĩa không rõ.
+Proper composition allows complex rules to be expressed from smaller, named, independently testable criteria. However, logical operators are only meaningful when the team accurately understands the scope, data, and interpretation of each condition. An expression `A OR B` can broaden eligibility to multiple groups; `A AND B` can narrow candidates; `NOT A` can inadvertently include cases with missing information if definitions are imprecise.
 
-Bài học này trình bày ngữ nghĩa của AND, OR, NOT, cách kết hợp Specification trong Java, các lưu ý về null và dữ liệu chưa xác định, cách sử dụng trong domain model và truy vấn, cùng phương pháp kiểm thử để bảo đảm biểu thức phản ánh đúng chính sách nghiệp vụ.
+This lesson covers the semantics of AND, OR, and NOT, how to compose Specifications in Java, considerations around null and undetermined data, usage in domain models and queries, and testing strategies to ensure expressions match business policy.
 
-## 1. Specification biểu diễn một tiêu chí nghiệp vụ
+## 1. Specifications Express a Business Criterion
 
-Specification là một cách đóng gói điều kiện để xác định một đối tượng có thỏa mãn tiêu chí hay không. Thay vì rải một biểu thức điều kiện dài ở nhiều service hoặc controller, nhóm đặt tiêu chí vào một đơn vị có tên và trách nhiệm rõ.
+A Specification is a way to encapsulate a condition determining whether an object satisfies a criterion. Instead of duplicating a long conditional expression across services or controllers, the team places the criterion in a unit with a clear name and responsibility.
 
-Ví dụ trong hệ thống bán hàng:
+Examples in an e-commerce system:
 
-- `OrderIsSubmitted`: đơn đã được gửi.
-- `OrderHasValidPayment`: đơn có thông tin thanh toán hợp lệ.
-- `OrderIsNotCancelled`: đơn chưa bị hủy.
-- `CustomerIsEligibleForPromotion`: khách hàng đủ điều kiện nhận ưu đãi.
-- `OrderMeetsMinimumAmount`: đơn đạt giá trị tối thiểu.
+- `OrderIsSubmitted`: the order has been submitted.
+- `OrderHasValidPayment`: the order has valid payment details.
+- `OrderIsNotCancelled`: the order has not been cancelled.
+- `CustomerIsEligibleForPromotion`: the customer qualifies for a promotion.
+- `OrderMeetsMinimumAmount`: the order meets the minimum amount.
 
-Một Specification thường trả lời một câu hỏi boolean trên một đối tượng ứng viên. Trong DDD, Specification có thể được dùng để kiểm tra một đối tượng miền, chọn đối tượng phù hợp hoặc diễn đạt một chính sách. Cách triển khai có thể là một class, một lambda, một predicate hoặc một cây biểu thức tùy độ phức tạp và yêu cầu lưu trữ/truy vấn.
+A Specification typically answers a boolean question over a candidate object. In DDD, Specifications can check a domain object, select matching objects, or express a policy condition. Implementations may be classes, lambdas, predicates, or expression trees depending on complexity and storage/query requirements.
 
-### 1.1. Ví dụ tiêu chí đơn giản
+### 1.1. Simple Criterion Example
 
 ```java
 public interface Specification<T> {
@@ -28,7 +28,7 @@ public interface Specification<T> {
 }
 ```
 
-Một đặc tả kiểm tra đơn hàng đã được gửi:
+A specification checking whether an order has been submitted:
 
 ```java
 public final class OrderIsSubmitted implements Specification<Order> {
@@ -39,58 +39,58 @@ public final class OrderIsSubmitted implements Specification<Order> {
 }
 ```
 
-Đặc tả có tên giúp người đọc hiểu mục đích nghiệp vụ mà không cần giải mã một biểu thức boolean dài. Khi tiêu chí thay đổi, nhóm có một nơi rõ ràng để cập nhật và kiểm thử.
+Named specifications help readers understand business intent without decoding a long boolean expression. When a criterion changes, the team has a clear place to update and test.
 
-## 2. Ngữ nghĩa của AND, OR và NOT
+## 2. Semantics of AND, OR, and NOT
 
-Các phép toán logic kết hợp kết quả của những Specification thành một tiêu chí mới.
+Logical operators combine the results of Specifications into a new criterion.
 
-### 2.1. AND — tất cả điều kiện đều phải đúng
+### 2.1. AND — All Conditions Must Hold
 
-`A AND B` chỉ đúng khi cả A và B đều đúng. Trong nghiệp vụ, AND thường biểu diễn nhiều điều kiện bắt buộc phải đồng thời thỏa mãn.
+`A AND B` is true only when both A and B are true. In business rules, AND typically represents mandatory conditions that must hold simultaneously.
 
-Ví dụ: một đơn chỉ được tự động xác nhận khi:
+Example: an order is automatically confirmed only when:
 
-- Đơn đã được gửi.
-- Thanh toán đã được ghi nhận.
-- Đơn chưa bị hủy.
-- Địa chỉ giao hàng hợp lệ.
+- The order has been submitted.
+- Payment has been recorded.
+- The order has not been cancelled.
+- The shipping address is valid.
 
-Có thể diễn đạt:
+This can be expressed as:
 
 \[
 Eligible = Submitted \land Paid \land NotCancelled \land ValidAddress
 \]
 
-Nếu chỉ một điều kiện sai, kết quả tổng thể là sai. Khi một điều kiện chưa có đủ dữ liệu để kết luận, cần xác định rõ nó được xem là không thỏa, cần chờ bổ sung hay chuyển sang xử lý thủ công.
+If even one condition is false, the overall result is false. When a condition lacks sufficient data to conclude, define clearly whether it is treated as unsatisfied, pending further input, or routed to manual handling.
 
-### 2.2. OR — ít nhất một điều kiện đúng
+### 2.2. OR — At Least One Condition Holds
 
-`A OR B` đúng khi A hoặc B hoặc cả hai cùng đúng. OR thường diễn đạt các con đường thay thế để đạt một điều kiện nghiệp vụ.
+`A OR B` is true when A, B, or both are true. OR typically expresses alternative paths to satisfy a business condition.
 
-Ví dụ: khách hàng có thể đủ điều kiện nhận ưu đãi nếu là thành viên Gold **hoặc** là nhân viên công ty:
+Example: a customer may qualify for an offer if they are a Gold member **or** a company employee:
 
 \[
 EligibleCustomer = Gold \lor Employee
 \]
 
-Nếu cả hai cùng đúng, kết quả vẫn là đúng. Nhưng việc có được cộng dồn hai ưu đãi hay chỉ áp dụng một ưu đãi là một chính sách khác cần được mô tả riêng. OR chỉ trả lời điều kiện có thỏa mãn hay không; nó không tự quyết định cách tính quyền lợi khi nhiều nhánh cùng đúng.
+If both are true, the result is still true. However, whether both benefits stack or only one applies is a separate policy that must be modeled explicitly. OR only answers whether the eligibility criterion holds; it does not decide how benefits are calculated when multiple branches match.
 
-### 2.3. NOT — điều kiện phủ định
+### 2.3. NOT — Negating a Condition
 
-`NOT A` đúng khi A sai trong miền giá trị đang xét. Ví dụ:
+`NOT A` is true when A is false within the domain under consideration. Examples:
 
-- Đơn chưa bị hủy.
-- Sản phẩm không thuộc danh mục bị loại trừ.
-- Khách hàng không nằm trong danh sách bị hạn chế.
+- The order has not been cancelled.
+- The product does not belong to an excluded category.
+- The customer is not on a restricted list.
 
-NOT cần được dùng cẩn thận vì “không thỏa A” không phải lúc nào cũng đồng nghĩa với “đủ điều kiện”. Nếu dữ liệu bị thiếu hoặc trạng thái chưa xác định, phủ định một điều kiện có thể tạo ra kết quả ngoài mong muốn.
+NOT must be used carefully because "does not satisfy A" is not always equivalent to "is eligible." When data is missing or status is unknown, negating a condition can produce unintended results.
 
-Ví dụ, `NOT CustomerIsBlocked` không nên tự động trả về true nếu hệ thống chưa tra cứu được trạng thái khách hàng. “Không bị chặn” và “chưa biết có bị chặn hay không” là hai trạng thái nghiệp vụ khác nhau.
+For example, `NOT CustomerIsBlocked` should not automatically return true if the system failed to look up customer status. "Not blocked" and "unknown whether blocked" are two distinct business states.
 
-## 3. Bảng chân trị và quy tắc kết hợp
+## 3. Truth Table and Composition Rules
 
-Với logic hai giá trị (`true`/`false`), các phép toán có bảng chân trị:
+Under two-valued logic (`true`/`false`), the operators follow this truth table:
 
 | A | B | A AND B | A OR B | NOT A |
 |---|---|---|---|---|
@@ -99,29 +99,29 @@ Với logic hai giá trị (`true`/`false`), các phép toán có bảng chân t
 | false | true | false | true | true |
 | false | false | false | false | true |
 
-Các quy tắc này có vẻ đơn giản, nhưng khi áp dụng vào chính sách thực tế, cần hiểu phạm vi ứng viên, dữ liệu đầu vào và ý nghĩa của từng nhánh.
+These rules appear simple, yet applying them to real policies requires understanding candidate scope, input data, and the meaning of each branch.
 
-### 3.1. Thứ tự ưu tiên và dấu ngoặc
+### 3.1. Operator Precedence and Grouping
 
-Trong toán học và nhiều ngôn ngữ lập trình, NOT được xử lý trước AND, rồi đến OR. Tuy nhiên, không nên dựa vào thứ tự ưu tiên ngầm trong một chính sách quan trọng. Hãy nhóm điều kiện bằng dấu ngoặc hoặc bằng cách kết hợp Specification thành các biến có tên.
+In mathematics and many programming languages, NOT binds tighter than AND, which binds tighter than OR. However, never rely on implicit precedence in an important policy. Group conditions with parentheses or by composing Specifications into named variables.
 
-Ví dụ, yêu cầu “khách hàng Gold hoặc nhân viên, và đơn đạt giá trị tối thiểu” là:
+For example, the requirement "Gold customer or employee, and the order meets the minimum value" is:
 
 \[
 (Gold \lor Employee) \land MinimumAmount
 \]
 
-Nó khác với:
+This differs from:
 
 \[
 Gold \lor (Employee \land MinimumAmount)
 \]
 
-Ở biểu thức thứ hai, khách hàng Gold được chấp nhận dù đơn không đạt giá trị tối thiểu. Nếu chính sách yêu cầu mọi khách hàng đều phải đạt ngưỡng, thiếu dấu ngoặc có thể tạo ra lỗ hổng quyền lợi.
+In the second expression, a Gold customer is accepted even if the order fails the minimum value requirement. If policy requires every customer to meet the threshold, missing parentheses create a benefit loophole.
 
-### 3.2. Luật De Morgan
+### 3.2. De Morgan's Laws
 
-Hai luật De Morgan giúp chuyển đổi giữa AND, OR và NOT:
+De Morgan's two laws convert between AND, OR, and NOT:
 
 \[
 \neg(A \land B) = (\neg A) \lor (\neg B)
@@ -131,13 +131,13 @@ Hai luật De Morgan giúp chuyển đổi giữa AND, OR và NOT:
 \neg(A \lor B) = (\neg A) \land (\neg B)
 \]
 
-Ví dụ, “không phải cả hai điều kiện đều đúng” tương đương “ít nhất một điều kiện sai”. “Không thuộc bất kỳ nhóm bị loại trừ nào” có thể được diễn đạt thành “không thuộc nhóm A và cũng không thuộc nhóm B”.
+For instance, "not both conditions are true" is equivalent to "at least one condition is false." "Does not belong to any excluded group" can be expressed as "not in group A and also not in group B."
 
-Các luật này đúng với logic hai giá trị. Nếu hệ thống có trạng thái chưa biết, null hoặc dữ liệu không thể xác minh, cần xác định ngữ nghĩa riêng trước khi biến đổi biểu thức.
+These laws hold in two-valued logic. If the system has unknown states, nulls, or unverifiable data, define their semantics explicitly before transforming expressions.
 
-## 4. Thiết kế Specification có thể kết hợp trong Java
+## 4. Designing Composable Specifications in Java
 
-Một interface có thể cung cấp các phương thức mặc định `and`, `or` và `not`. Mỗi phương thức trả về một Specification mới, kết hợp hành vi của các đặc tả thành phần.
+An interface can provide default methods `and`, `or`, and `not`. Each method returns a new Specification combining the behavior of its component specifications.
 
 ```java
 import java.util.Objects;
@@ -166,17 +166,17 @@ public interface Specification<T> {
 }
 ```
 
-Các phương thức dùng `&&` và `||` của Java nên có short-circuit evaluation:
+Methods using Java's `&&` and `||` perform short-circuit evaluation:
 
-- Với AND, nếu vế trái là false thì vế phải không được gọi.
-- Với OR, nếu vế trái là true thì vế phải không được gọi.
-- Với NOT, kết quả của một đặc tả được đảo lại.
+- For AND, if the left-hand side is false, the right-hand side is not invoked.
+- For OR, if the left-hand side is true, the right-hand side is not invoked.
+- For NOT, the result of a specification is inverted.
 
-Short-circuit giúp tránh thực hiện các phép kiểm tra không cần thiết. Tuy nhiên, Specification nên thuần (pure) và không có side effect. Không nên dựa vào việc một nhánh được hoặc không được gọi để ghi dữ liệu, gửi message hay thực hiện một hành động nghiệp vụ.
+Short-circuiting avoids unnecessary checks. However, Specifications should be pure and free of side effects. Never rely on whether a branch is invoked to write data, send messages, or trigger business actions.
 
-### 4.1. Tạo các Specification có tên
+### 4.1. Creating Named Specifications
 
-Giả sử mô hình có `Order` với trạng thái, tổng tiền, hạng khách hàng và cờ kiểm tra thủ công. Ta có thể tạo các đặc tả:
+Suppose the model has an `Order` with status, total amount, customer tier, and a manual-review flag. We can define specifications:
 
 ```java
 public final class OrderIsSubmitted implements Specification<Order> {
@@ -202,18 +202,18 @@ public final class OrderDoesNotRequireManualReview
 }
 ```
 
-Những lớp này có thể được thay bằng lambda khi tiêu chí rất đơn giản. Nên ưu tiên tên thể hiện ý nghĩa nghiệp vụ và giữ các điều kiện quan trọng có thể kiểm thử độc lập.
+These classes can be replaced by lambdas when criteria are very simple. Prefer names that express business meaning and keep critical conditions independently testable.
 
-## 5. Ví dụ kết hợp AND: tất cả điều kiện bắt buộc
+## 5. AND Composition Example: All Mandatory Conditions
 
-Giả sử đơn hàng chỉ được xác nhận tự động khi:
+Suppose an order is automatically confirmed only when:
 
-1. Đơn đã được gửi.
-2. Thanh toán đã được ghi nhận.
-3. Đơn chưa bị hủy.
-4. Đơn không cần kiểm tra thủ công.
+1. The order is submitted.
+2. Payment has been recorded.
+3. The order is not cancelled.
+4. The order does not require manual review.
 
-Ta có thể kết hợp:
+We can compose them:
 
 ```java
 Specification<Order> eligibleForAutomaticConfirmation =
@@ -223,11 +223,11 @@ Specification<Order> eligibleForAutomaticConfirmation =
                 .and(new OrderDoesNotRequireManualReview());
 ```
 
-Đặc tả tổng hợp chỉ đúng khi tất cả điều kiện thành phần đều đúng. Khi một điều kiện thay đổi, nhóm có thể kiểm thử riêng tiêu chí đó và kiểm thử lại kết quả tổng hợp.
+The composite specification returns true only when all component conditions hold. When one condition changes, the team can test that criterion individually and re-verify the composite result.
 
-### 5.1. Đặt tên cho nhóm điều kiện
+### 5.1. Naming Condition Groups
 
-Nếu một nhóm tiêu chí được dùng ở nhiều nơi, hãy đặt tên cho nó:
+If a group of criteria is reused in multiple places, give it a name:
 
 ```java
 Specification<Order> paymentAndOrderStateAreValid =
@@ -240,11 +240,11 @@ Specification<Order> eligibleForAutomaticConfirmation =
                 .and(new OrderDoesNotRequireManualReview());
 ```
 
-Tên trung gian giúp người đọc nhận ra nhóm quy tắc và giảm độ dài biểu thức. Nhưng không nên tạo quá nhiều tên trừu tượng khiến người đọc phải nhảy qua nhiều file mới hiểu điều kiện.
+Intermediate names help readers recognize rule groups and shorten expressions. However, avoid introducing too many abstract names that force readers to jump across multiple files just to understand a condition.
 
-## 6. Ví dụ kết hợp OR: nhiều con đường thay thế
+## 6. OR Composition Example: Alternative Paths
 
-Giả sử một chương trình ưu đãi dành cho khách hàng Gold hoặc nhân viên, với điều kiện đơn đạt mức tối thiểu. Có thể xây dựng:
+Suppose a promotion targets Gold customers or employees, provided the order meets a minimum amount. You might construct:
 
 ```java
 Specification<Customer> isGold = new CustomerHasTier(CustomerTier.GOLD);
@@ -257,7 +257,7 @@ Specification<Order> meetsMinimumAmount = new OrderMeetsMinimumAmount(
                   java.util.Currency.getInstance("VND")));
 ```
 
-Vì Specification ở đây nhận các kiểu khác nhau (`Customer` và `Order`), không thể kết hợp trực tiếp bằng `and` trong interface generic. Application hoặc một domain policy cần nhận cả đối tượng và phối hợp hai tiêu chí:
+Because these Specifications accept different types (`Customer` and `Order`), they cannot be combined directly using `and` on the generic interface. An application service or domain policy must accept both objects and coordinate the two criteria:
 
 ```java
 public final class PromotionEligibility {
@@ -278,22 +278,22 @@ public final class PromotionEligibility {
 }
 ```
 
-Điểm quan trọng là AND/OR chỉ kết hợp trực tiếp các đặc tả có cùng kiểu ứng viên. Nếu tiêu chí liên quan nhiều đối tượng hoặc nhiều nguồn dữ liệu, cần một policy hoặc specification cấp cao hơn có đầu vào phù hợp, không ép kiểu tùy tiện.
+The key point is that AND/OR only combine specifications sharing the same candidate type directly. If a criterion spans multiple objects or data sources, introduce a policy or higher-level specification with an appropriate input type rather than forcing awkward casts.
 
-### 6.1. OR không đồng nghĩa cộng dồn quyền lợi
+### 6.1. OR Does Not Imply Benefit Stacking
 
-Nếu khách hàng vừa là Gold vừa là nhân viên, biểu thức `isGold.or(isEmployee)` chỉ kết luận khách hàng thuộc nhóm đủ điều kiện. Nó không quyết định:
+If a customer is both Gold and an employee, `isGold.or(isEmployee)` only concludes that the customer belongs to the eligible audience. It does not decide:
 
-- Khách hàng được nhận một ưu đãi hay hai ưu đãi.
-- Ưu đãi nào được ưu tiên.
-- Có được cộng dồn với mã giảm giá khác không.
-- Mức giảm được tính trên giá trước hay sau thuế.
+- Whether the customer receives one benefit or two.
+- Which benefit takes precedence.
+- Whether it stacks with another coupon code.
+- Whether the discount is applied before or after tax.
 
-Những câu hỏi đó thuộc chính sách tính quyền lợi và cần được mô hình hóa riêng. Specification xác định điều kiện; policy quyết định hành động hoặc kết quả khi điều kiện thỏa.
+Those questions belong to the benefit-calculation policy and must be modeled separately. A Specification determines condition satisfaction; a Policy decides the action or outcome when conditions hold.
 
-## 7. Ví dụ kết hợp NOT: loại trừ một nhóm
+## 7. NOT Composition Example: Excluding a Group
 
-Giả sử một chương trình không áp dụng cho sản phẩm thuộc danh mục bị loại trừ. Ta có thể định nghĩa:
+Suppose a campaign does not apply to products in an excluded category. You can define:
 
 ```java
 Specification<Product> isInExcludedCategory =
@@ -302,7 +302,7 @@ Specification<Product> isInExcludedCategory =
 Specification<Product> isEligibleProduct = isInExcludedCategory.not();
 ```
 
-Hoặc đặt tên trực tiếp cho tiêu chí dương:
+Or name the positive criterion directly:
 
 ```java
 public final class ProductIsPromotionEligible
@@ -314,36 +314,36 @@ public final class ProductIsPromotionEligible
 }
 ```
 
-Tên dương thường dễ đọc ở nơi gọi. Phương thức `not()` hữu ích khi cần tái sử dụng tiêu chí gốc hoặc kết hợp động, nhưng không bắt buộc phải phủ định mọi điều kiện bằng toán tử NOT.
+Positive names are often easier to read at call sites. `not()` is useful when reusing an existing criterion or composing dynamically, though there is no requirement to negate every condition via NOT.
 
-### 7.1. Phủ định một điều kiện có thể quá rộng
+### 7.1. Negating a Condition Can Be Overly Broad
 
-Giả sử `CustomerHasVerifiedEmail` trả về false nếu email chưa xác minh, nhưng cũng trả false nếu dữ liệu khách hàng chưa tải được. Khi dùng `.not()`, cả hai trường hợp đều trở thành true. Điều này có thể vô tình cho phép khách hàng chưa được kiểm tra.
+Suppose `CustomerHasVerifiedEmail` returns false when the email is unverified, and also returns false when customer data has not yet loaded. Calling `.not()` turns both cases into true, which may accidentally accept unverified customers.
 
-Hãy phân biệt ít nhất ba trạng thái khi nghiệp vụ cần:
+Distinguish at least three states when the domain requires it:
 
-- Đã xác minh.
-- Chưa xác minh.
-- Chưa biết hoặc không thể kiểm tra.
+- Verified.
+- Unverified.
+- Unknown or unable to check.
 
-Nếu chưa biết phải dẫn đến từ chối hoặc chờ xác minh, Specification boolean cần được thiết kế sao cho không biến trạng thái chưa biết thành kết quả phủ định được chấp nhận.
+If an unknown state must lead to rejection or pending verification, design boolean Specifications so unknown states never become accepted through negation.
 
-## 8. Kết hợp biểu thức phức hợp
+## 8. Combining Complex Expressions
 
-Một chính sách thực tế thường có nhiều nhánh. Ví dụ, một đơn được phép chuyển sang giao hàng khi:
+Real-world policies often have multiple branches. For instance, an order may move to fulfillment when:
 
-- Đã thanh toán và tồn kho đã được xác nhận.
-- Hoặc đơn thuộc hình thức thanh toán khi nhận hàng và tồn kho đã được xác nhận.
-- Đồng thời đơn chưa bị hủy và không bị giữ để kiểm tra gian lận.
+- Paid and stock is confirmed.
+- Or cash-on-delivery and stock is confirmed.
+- While the order is not cancelled and not on fraud hold.
 
-Có thể biểu diễn:
+This can be expressed as:
 
 \[
 CanFulfill = ((Paid \land StockConfirmed) \lor (CashOnDelivery \land StockConfirmed))
 \land \neg Cancelled \land \neg FraudHold
 \]
 
-Trong Java:
+In Java:
 
 ```java
 Specification<Order> paidAndStockConfirmed =
@@ -361,11 +361,11 @@ Specification<Order> fulfillmentEligible =
                 .and(new OrderIsNotOnFraudHold());
 ```
 
-Do `and` và `or` được gọi theo chuỗi, biểu thức trên được nhóm theo thứ tự gọi: kết quả OR được tạo trước, sau đó AND với các điều kiện còn lại. Nếu cách nhóm có thể gây tranh luận, hãy dùng biến trung gian hoặc factory method để thể hiện dấu ngoặc nghiệp vụ rõ hơn.
+Because `and` and `or` are chained sequentially, the expression above groups left-to-right in call order: the OR is formed first, then ANDed with the remaining conditions. If grouping could be ambiguous to readers, use intermediate variables or factory methods to make business grouping explicit.
 
-### 8.1. Tránh biểu thức boolean khó đọc
+### 8.1. Avoid Hard-to-Read Boolean Expressions
 
-Không nên viết một điều kiện dài với nhiều `&&`, `||` và `!` ngay trong application service. Hãy chia thành những Specification có tên và có ý nghĩa:
+Do not write a long condition with many `&&`, `||`, and `!` operators directly inside an application service. Break it into named, meaningful Specifications:
 
 ```java
 Specification<Order> paymentPath =
@@ -379,13 +379,13 @@ Specification<Order> readyToFulfill =
                 .and(new OrderIsNotOnFraudHold());
 ```
 
-Tên `paymentPath` làm rõ hai cách thanh toán thay thế nhau; `readyToFulfill` diễn đạt quyết định cuối cùng. Cần bảo đảm cấu trúc code phản ánh chính xác dấu ngoặc của chính sách.
+The name `paymentPath` clarifies the two alternative payment mechanisms; `readyToFulfill` expresses the final decision. Ensure the code structure accurately mirrors the policy's parentheses.
 
-## 9. Những luật đại số hữu ích khi kết hợp Specification
+## 9. Useful Algebraic Laws When Combining Specifications
 
-Với các Specification thuần, cùng kiểu đầu vào và logic hai giá trị, một số luật giúp đơn giản hóa biểu thức.
+For pure Specifications with the same input type under two-valued logic, several laws help simplify expressions.
 
-### 9.1. Tính kết hợp
+### 9.1. Associativity
 
 \[
 (A \land B) \land C = A \land (B \land C)
@@ -395,9 +395,9 @@ Với các Specification thuần, cùng kiểu đầu vào và logic hai giá tr
 (A \lor B) \lor C = A \lor (B \lor C)
 \]
 
-Có thể nhóm các điều kiện AND hoặc OR theo từng phần mà không đổi kết quả logic.
+AND or OR conditions can be regrouped without changing the logical outcome.
 
-### 9.2. Tính giao hoán
+### 9.2. Commutativity
 
 \[
 A \land B = B \land A
@@ -407,9 +407,9 @@ A \land B = B \land A
 A \lor B = B \lor A
 \]
 
-Về mặt logic, đổi thứ tự không đổi kết quả. Nhưng nếu Specification có side effect, truy cập mạng hoặc có thể ném lỗi khác nhau, thứ tự thực thi có thể tạo khác biệt. Vì vậy, Specification nên là phép kiểm tra thuần, không tạo tác động phụ.
+Logically, reordering does not change the result. However, if a Specification has side effects, makes network calls, or can throw different exceptions, execution order can produce differences. Keep Specifications pure checks with no side effects.
 
-### 9.3. Tính phân phối
+### 9.3. Distributivity
 
 \[
 A \land (B \lor C) = (A \land B) \lor (A \land C)
@@ -419,9 +419,9 @@ A \land (B \lor C) = (A \land B) \lor (A \land C)
 A \lor (B \land C) = (A \lor B) \land (A \lor C)
 \]
 
-Các phép biến đổi này có thể giúp tổ chức hoặc tối ưu biểu thức, nhưng không nên làm mất cấu trúc dễ hiểu của chính sách. Hãy ưu tiên cách diễn đạt mà chuyên gia nghiệp vụ có thể xác nhận.
+These transformations can help organize or optimize expressions, though they should never obscure the readable structure of the policy. Prefer phrasing that domain experts can readily verify.
 
-### 9.4. Idempotence và phần bù
+### 9.4. Idempotence and Complements
 
 \[
 A \land A = A
@@ -439,28 +439,28 @@ A \land \neg A = False
 A \lor \neg A = True
 \]
 
-Hai luật cuối chỉ đúng khi A có kết quả xác định trong logic hai giá trị và NOT được tính trên cùng một miền ứng viên. Nếu có unknown/null, cần định nghĩa logic khác.
+The last two laws hold only when A produces a definite result in two-valued logic and NOT operates over the same candidate domain. When unknown/null values exist, different semantics must be defined.
 
-## 10. Xử lý null và dữ liệu chưa xác định
+## 10. Handling Null and Undetermined Data
 
-Một Specification boolean thường chỉ trả về `true` hoặc `false`. Nhưng dữ liệu nghiệp vụ có thể thiếu, chưa đồng bộ hoặc chưa được xác minh. Cần quyết định rõ cách xử lý thay vì để null gây lỗi hoặc bị phủ định thành true.
+A boolean Specification normally returns only `true` or `false`. Yet business data may be missing, unsynchronized, or unverified. Decide explicitly how to handle this instead of letting nulls throw exceptions or negate into true.
 
-### 10.1. Fail closed cho điều kiện bắt buộc
+### 10.1. Fail Closed for Mandatory Conditions
 
-Với điều kiện an toàn hoặc quyền lợi cần xác minh, một lựa chọn là xem dữ liệu thiếu như không đủ điều kiện:
+For safety or benefit eligibility conditions requiring verification, one option is to treat missing data as ineligible:
 
 ```java
 Specification<Customer> hasVerifiedEmail = customer ->
         customer.emailVerificationStatus() == VerificationStatus.VERIFIED;
 ```
 
-Nếu `emailVerificationStatus()` có thể null, phép so sánh enum `==` trả false khi giá trị null. Tuy nhiên, cần chắc rằng đây là chính sách mong muốn. Có thể tốt hơn nếu mô hình dùng một kiểu trạng thái không null như `UNKNOWN`, `PENDING`, `VERIFIED`, `REJECTED`.
+If `emailVerificationStatus()` can be null, enum `==` comparison returns false on null. Confirm that this matches the intended policy. Modeling with a non-null status such as `UNKNOWN`, `PENDING`, `VERIFIED`, `REJECTED` is often clearer.
 
-### 10.2. Không dùng NOT để suy ra điều chưa biết
+### 10.2. Do Not Use NOT to Infer Unknowns
 
-Nếu một truy vấn thất bại hoặc không tải được dữ liệu, không nên trả `false` rồi phủ định thành `true`. Hãy để lỗi kỹ thuật được thể hiện riêng hoặc dùng một kết quả ba trạng thái nếu nghiệp vụ cần phân biệt.
+If a query fails or data cannot be loaded, do not return `false` and negate it into `true`. Represent technical failures separately or use a three-state result when the business needs the distinction.
 
-Ví dụ một kiểu kết quả:
+Example result type:
 
 ```java
 public enum EvaluationResult {
@@ -470,26 +470,26 @@ public enum EvaluationResult {
 }
 ```
 
-Khi dùng kết quả ba trạng thái, phải định nghĩa bảng kết hợp AND/OR/NOT phù hợp. Không nên tự động áp dụng bảng chân trị hai giá trị cho `UNDETERMINED`.
+When using a three-state result, define the corresponding truth tables for AND/OR/NOT. Do not blindly apply two-valued truth tables to `UNDETERMINED`.
 
-### 10.3. Khác biệt với SQL NULL
+### 10.3. Differences with SQL NULL
 
-SQL sử dụng logic ba giá trị trong nhiều biểu thức: `TRUE`, `FALSE` và `UNKNOWN`. Ví dụ, `NULL = 5` cho kết quả UNKNOWN; `NOT UNKNOWN` vẫn là UNKNOWN. Vì vậy, điều kiện trong Java và điều kiện trong SQL có thể không tương đương nếu field nullable.
+SQL uses three-valued logic in many expressions: `TRUE`, `FALSE`, and `UNKNOWN`. For example, `NULL = 5` evaluates to `UNKNOWN`; `NOT UNKNOWN` remains `UNKNOWN`. Consequently, Java conditions and SQL conditions can diverge on nullable fields.
 
-Khi chuyển Specification sang truy vấn database, cần kiểm tra rõ:
+When translating a Specification into a database query, verify:
 
-- Field có thể null hay không.
-- Null được xem là không thỏa, chưa biết hay một giá trị đặc biệt.
-- Phủ định có bao gồm bản ghi null không.
-- Truy vấn có cần `IS NULL` hoặc `IS NOT NULL` rõ ràng không.
+- Whether the field is nullable.
+- Whether null means unsatisfied, unknown, or a special value.
+- Whether negation should include null records.
+- Whether the query needs explicit `IS NULL` or `IS NOT NULL`.
 
-Không nên giả định `NOT predicate` trong Java tự động tương đương `NOT (...)` trong SQL.
+Never assume `NOT predicate` in Java is automatically equivalent to `NOT (...)` in SQL.
 
-## 11. Specification nên thuần và không chứa side effect
+## 11. Specifications Should Be Pure and Side-Effect-Free
 
-Specification nên trả lời “đối tượng có thỏa điều kiện không?” chứ không nên thực hiện hành động khi đánh giá.
+A Specification should answer "does the object satisfy the criterion?" rather than performing actions during evaluation.
 
-Tránh viết:
+Avoid writing:
 
 ```java
 Specification<Order> sendsNotification = order -> {
@@ -498,9 +498,9 @@ Specification<Order> sendsNotification = order -> {
 };
 ```
 
-Đoạn code này nguy hiểm khi được kết hợp bằng AND/OR vì short-circuit có thể khiến notification được gửi hoặc không gửi tùy thứ tự và kết quả của nhánh trước. Việc đánh giá lặp lại cũng có thể gửi nhiều thông báo.
+This code is hazardous when combined with AND/OR because short-circuiting may cause notifications to be sent or skipped depending on branch order and prior results. Repeated evaluation can also send duplicate notifications.
 
-Thay vào đó:
+Instead:
 
 ```java
 Specification<Order> hasPositiveTotal =
@@ -511,19 +511,19 @@ if (hasPositiveTotal.isSatisfiedBy(order)) {
 }
 ```
 
-Specification quyết định điều kiện; application service hoặc policy handler thực hiện side effect sau khi quyết định được đưa ra. Nếu hành động cần transaction hoặc event, hãy xử lý bằng cơ chế phù hợp.
+The Specification evaluates the condition; the application service or policy handler executes side effects once the decision is made. If an action requires a transaction or event, handle it through the appropriate mechanism.
 
-## 12. Kết hợp Specification trên cùng một kiểu ứng viên
+## 12. Combining Specifications Over the Same Candidate Type
 
-Interface generic `Specification<T>` cho phép kết hợp các đặc tả cùng nhận kiểu `T`. Ví dụ, `Specification<Order>` có thể kết hợp với `Specification<Order>`. Không thể trực tiếp AND `Specification<Customer>` với `Specification<Order>` vì chúng mô tả hai miền ứng viên khác nhau.
+The generic interface `Specification<T>` lets you combine specifications that accept the same type `T`. For instance, `Specification<Order>` combines with `Specification<Order>`. You cannot directly AND `Specification<Customer>` with `Specification<Order>` because they describe different candidate domains.
 
-Khi cần quyết định dựa trên nhiều đối tượng, có một số cách:
+When a decision depends on multiple objects, options include:
 
-- Tạo một policy nhận cả hai đối tượng và gọi từng Specification thành phần.
-- Tạo một kiểu ứng viên chứa các tham chiếu cần thiết, ví dụ `PromotionCandidate(customer, order)`.
-- Dùng một domain service để phối hợp dữ liệu và đánh giá chính sách.
+- Creating a policy accepting both objects and invoking each component Specification.
+- Introducing a candidate type holding the needed references, such as `PromotionCandidate(customer, order)`.
+- Using a domain service to coordinate data and evaluate the policy.
 
-Ví dụ kiểu ứng viên:
+Candidate type example:
 
 ```java
 public record PromotionCandidate(Customer customer, Order order) {}
@@ -533,13 +533,13 @@ Specification<PromotionCandidate> eligibleForPromotion = candidate ->
         && minimumOrderAmount.isSatisfiedBy(candidate.order());
 ```
 
-Cách này hữu ích khi nhiều quy tắc thường xuyên được kết hợp trên cùng một tập dữ liệu nghiệp vụ. Nếu chỉ có một quyết định đơn giản, một policy method có thể dễ đọc hơn việc tạo thêm abstraction.
+This is useful when multiple rules regularly combine over the same business dataset. For a single simple decision, a policy method can be more readable than adding an extra abstraction.
 
-## 13. Dùng Specification cho truy vấn và lựa chọn đối tượng
+## 13. Using Specifications for Querying and Object Selection
 
-Specification không chỉ dùng để quyết định một hành động. Nó còn có thể diễn đạt tiêu chí tìm kiếm, chẳng hạn tìm các đơn đã thanh toán, chưa bị hủy và có giá trị trên một ngưỡng.
+Specifications are not limited to authorizing actions. They can also express search criteria, such as finding orders that are paid, not cancelled, and above a monetary threshold.
 
-Với một danh sách đã ở trong bộ nhớ:
+For an in-memory collection:
 
 ```java
 Specification<Order> reportableOrder =
@@ -552,61 +552,61 @@ List<Order> selected = orders.stream()
         .toList();
 ```
 
-Đây là cách dễ hiểu khi tập dữ liệu nhỏ và đã được nạp. Với dữ liệu lớn, không nên tải tất cả rồi lọc trong bộ nhớ.
+This is straightforward when the dataset is small and already loaded. For large datasets, do not load everything into memory just to filter it.
 
-### 13.1. Phân biệt Domain Specification và Query Specification
+### 13.1. Distinguishing Domain Specification and Query Specification
 
-Một Specification kiểm tra domain object có thể chạy trong bộ nhớ. Một query specification có thể chuyển tiêu chí thành SQL, JPA Criteria hoặc truy vấn của kho dữ liệu. Hai mục tiêu liên quan nhưng không nhất thiết dùng cùng implementation.
+A Specification checking domain objects can execute in memory. A query specification can translate criteria into SQL, JPA Criteria, or a repository query. The two goals are related but do not have to share the same implementation.
 
-Ví dụ:
+Examples:
 
-- Domain Specification: `OrderCanBeCancelled` kiểm tra điều kiện nghiệp vụ trên một Order đã nạp.
-- Query Specification: `OrdersWaitingForPayment` tạo truy vấn để tìm các đơn đang chờ thanh toán.
+- Domain Specification: `OrderCanBeCancelled` checks business conditions on a loaded `Order`.
+- Query Specification: `OrdersWaitingForPayment` constructs a query to find orders awaiting payment.
 
-Không nên đưa `CriteriaBuilder`, `EntityManager` hoặc SQL vào domain model chỉ để tái sử dụng một interface. Có thể dùng chung ý nghĩa và tên tiêu chí, nhưng adapter truy vấn nên nằm ở application/infrastructure.
+Avoid putting `CriteriaBuilder`, `EntityManager`, or SQL into the domain model merely to reuse one interface. They can share criterion names and semantics, while query adapters belong in application/infrastructure.
 
-### 13.2. Không phải mọi Specification đều chuyển được sang SQL
+### 13.2. Not Every Specification Translates to SQL
 
-Một điều kiện có thể gọi dịch vụ ngoài, dùng thuật toán phức tạp hoặc phụ thuộc vào dữ liệu chưa lưu trong database. Nó có thể phù hợp để kiểm tra trong bộ nhớ nhưng không thể dịch trực tiếp thành SQL.
+A condition might call an external service, run a complex algorithm, or depend on data not stored in the database. It may suit in-memory evaluation yet cannot be directly translated to SQL.
 
-Nếu cần hỗ trợ cả hai cách đánh giá, hãy định nghĩa phần tiêu chí có thể biểu diễn trong truy vấn và phần cần đánh giá sau khi nạp dữ liệu. Đừng giả định rằng mọi cây biểu thức Java đều có thể tự động chuyển thành truy vấn hiệu quả.
+If both evaluation modes are needed, separate the portion expressible as a query from the portion evaluated after loading data. Do not assume every Java expression tree can be automatically translated into an efficient query.
 
-## 14. Empty Specification và ý nghĩa của tập điều kiện rỗng
+## 14. Empty Specifications and Empty Condition Sets
 
-Khi kết hợp một danh sách Specification động, trường hợp danh sách rỗng cần có ngữ nghĩa rõ.
+When combining a dynamic list of Specifications, the empty list case requires clear semantics.
 
-Trong toán học:
+Mathematically:
 
-- AND của tập rỗng thường được xem là `true` (đúng một cách hiển nhiên).
-- OR của tập rỗng thường được xem là `false`.
+- AND of an empty set is usually `true` (vacuously true).
+- OR of an empty set is usually `false`.
 
-Điều này phù hợp với một số trường hợp:
+This fits some scenarios:
 
-- Không có điều kiện bắt buộc nào bổ sung thì không loại đối tượng chỉ vì danh sách rỗng.
-- Không có nhánh thay thế nào thì không có con đường nào thỏa.
+- If no extra mandatory conditions exist, do not reject an object merely because the list is empty.
+- If no alternative branches exist, no path can succeed.
 
-Nhưng trong nghiệp vụ, danh sách rỗng có thể là lỗi cấu hình hoặc thiếu chính sách. Ví dụ, một chương trình khuyến mãi không có nhóm khách hàng được phép có thể cần bị vô hiệu hóa thay vì mặc định cho tất cả hoặc không ai. Hãy quyết định rõ ở cấp policy/configuration thay vì dựa ngầm vào identity của phép toán.
+In business rules, however, an empty list might indicate misconfiguration or a missing policy. For example, a promotion with zero allowed customer groups may need to be disabled rather than defaulting to everyone or no one. Decide this explicitly at the policy/configuration level rather than relying implicitly on operator identity values.
 
-Nếu cài đặt `allOf` và `anyOf`, nên ghi rõ hành vi với danh sách rỗng trong tài liệu và test.
+If you implement `allOf` and `anyOf`, document and test their behavior for empty lists.
 
-## 15. Kiểm thử Specification đơn lẻ và tổ hợp
+## 15. Testing Single and Composite Specifications
 
-Kiểm thử cần xác nhận cả từng tiêu chí thành phần lẫn ý nghĩa của biểu thức tổng hợp.
+Tests should verify both individual component criteria and the semantics of the composed expression.
 
-### 15.1. Kiểm thử từng Specification
+### 15.1. Testing Individual Specifications
 
-Với mỗi tiêu chí, tạo ít nhất:
+For each criterion, create at least:
 
-- Một đối tượng thỏa mãn.
-- Một đối tượng không thỏa mãn.
-- Giá trị biên nếu có ngưỡng.
-- Trường hợp thiếu dữ liệu hoặc trạng thái chưa xác định.
+- A satisfying candidate.
+- A non-satisfying candidate.
+- Boundary values if thresholds apply.
+- Missing-data or undetermined-state cases.
 
-Ví dụ, `OrderMeetsMinimumAmount` cần kiểm tra giá trị thấp hơn ngưỡng, bằng ngưỡng và cao hơn ngưỡng. Cần xác nhận “tối thiểu 500.000” có bao gồm đúng 500.000 hay không.
+For example, `OrderMeetsMinimumAmount` should test below threshold, at threshold, and above threshold. Confirm whether "minimum 500,000" includes exactly 500,000.
 
-### 15.2. Kiểm thử bảng chân trị
+### 15.2. Truth-Table Testing
 
-Với hai đặc tả A và B, kiểm tra đủ bốn tổ hợp true/false để bảo đảm AND và OR đúng. Kiểm tra NOT đảo kết quả theo logic đã chọn.
+For two specifications A and B, test all four true/false combinations to verify AND and OR. Test that NOT inverts results according to the chosen logic.
 
 ```java
 @Test
@@ -644,113 +644,113 @@ void notInvertsTheSpecificationResult() {
 }
 ```
 
-### 15.3. Kiểm thử chính sách tổng hợp bằng ví dụ nghiệp vụ
+### 15.3. Testing Composite Policies with Business Examples
 
-Không chỉ kiểm tra toán tử. Hãy tạo các ví dụ mà chuyên gia nghiệp vụ có thể đọc:
+Do not test operators alone. Create examples domain experts can read:
 
-| Khách hàng | Giá trị đơn | Bị loại trừ | Kết quả kỳ vọng |
+| Customer | Order Value | Excluded | Expected Result |
 |---|---:|---|---|
-| Gold | 600.000 | Không | Đủ điều kiện |
-| Employee | 600.000 | Không | Đủ điều kiện |
-| Regular | 600.000 | Không | Không đủ điều kiện |
-| Gold | 400.000 | Không | Không đủ điều kiện |
-| Employee | 600.000 | Có | Không đủ điều kiện |
+| Gold | 600,000 | No | Eligible |
+| Employee | 600,000 | No | Eligible |
+| Regular | 600,000 | No | Not eligible |
+| Gold | 400,000 | No | Not eligible |
+| Employee | 600,000 | Yes | Not eligible |
 
-Ví dụ này kiểm tra biểu thức `(Gold OR Employee) AND MinimumAmount AND NOT Excluded`. Nếu chuyên gia không đồng ý một dòng, cần sửa định nghĩa chính sách trước khi sửa code.
+This table checks `(Gold OR Employee) AND MinimumAmount AND NOT Excluded`. If an expert disagrees with any row, update the policy definition before editing code.
 
-### 15.4. Kiểm thử short-circuit và tính thuần
+### 15.4. Testing Short-Circuiting and Purity
 
-Nếu Specification có nguy cơ gọi logic đắt tiền, có thể kiểm tra rằng AND không gọi vế phải khi vế trái false và OR không gọi vế phải khi vế trái true. Tuy nhiên, không nên viết kiểm thử để khuyến khích side effect trong predicate. Tốt hơn là giữ Specification thuần và đo hiệu năng bằng benchmark phù hợp khi cần.
+If a Specification risks invoking expensive logic, you can verify that AND does not invoke the right side when the left is false and OR does not invoke the right side when the left is true. Still, avoid writing tests that encourage side effects inside predicates. It is better to keep Specifications pure and measure performance with appropriate benchmarks when needed.
 
-## 16. Tối ưu thứ tự đánh giá
+## 16. Optimizing Evaluation Order
 
-Với AND, đặt điều kiện rẻ và thường loại được nhiều ứng viên ở trước có thể giảm số lần đánh giá các điều kiện sau. Với OR, đặt điều kiện rẻ và thường đúng ở trước có thể giúp short-circuit sớm.
+With AND, placing cheap conditions that reject many candidates first reduces evaluations of later conditions. With OR, placing cheap conditions that frequently succeed first enables early short-circuiting.
 
-Ví dụ:
+Example:
 
 ```java
 Specification<Order> eligible =
-        new OrderIsNotCancelled()       // kiểm tra trạng thái trong bộ nhớ
+        new OrderIsNotCancelled()       // in-memory status check
                 .and(new OrderHasValidPayment())
                 .and(new OrderHasCreditApproval());
 ```
 
-Nếu kiểm tra credit approval đắt hơn, có thể đánh giá trạng thái đơn trước. Nhưng tối ưu thứ tự chỉ nên thực hiện khi:
+If credit approval is expensive, order status can be evaluated first. However, reorder only when:
 
-- Các Specification thuần, không có side effect.
-- Kết quả của chúng không thay đổi trong cùng lần đánh giá.
-- Việc đổi thứ tự không làm mất thông tin lỗi cần trả cho người dùng.
-- Đã có bằng chứng hiệu năng cho thấy thứ tự hiện tại là vấn đề.
+- The Specifications are pure with no side effects.
+- Their results do not change during the same evaluation.
+- Reordering does not suppress failure reasons needed by the user.
+- Performance evidence shows current ordering is an issue.
 
-Nếu một tiêu chí cần gọi hệ thống ngoài hoặc truy vấn dữ liệu, hãy cân nhắc tải dữ liệu trước và truyền vào một candidate đầy đủ. Không nên để Specification tự thực hiện nhiều lời gọi mạng trong lúc đánh giá.
+If a criterion must call external systems or query data, consider loading data upfront and passing in a complete candidate instead of letting Specifications perform network calls during evaluation.
 
-## 17. Specification, Policy và Validation có vai trò khác nhau
+## 17. Specification, Policy, and Validation Have Different Roles
 
-Các thuật ngữ này thường bị dùng thay thế nhau, nhưng nên phân biệt trách nhiệm:
+These terms are often used interchangeably, so their responsibilities should be separated:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question Answered | Example |
 |---|---|---|
-| Specification | Đối tượng có thỏa một tiêu chí không? | Đơn có đủ điều kiện hủy không? |
-| Policy | Khi một điều kiện hoặc sự kiện xảy ra, nên quyết định/hành động gì? | Khi thanh toán được ghi nhận, xác nhận đơn nếu đơn còn hiệu lực |
-| Validation | Dữ liệu hoặc yêu cầu có hợp lệ theo cấu trúc và quy tắc không? | Số lượng phải lớn hơn 0; email đúng định dạng |
-| Authorization | Chủ thể có quyền thực hiện hành động không? | Nhân viên có quyền hoàn tiền đơn này không? |
-| Invariant | Điều kiện nào phải luôn được bảo vệ trong ranh giới nhất quán? | Tổng lượng giữ không vượt tồn khả dụng |
+| Specification | Does the object satisfy a criterion? | Is the order eligible for cancellation? |
+| Policy | When a condition or event occurs, what decision/action applies? | When payment is recorded, confirm order if still valid |
+| Validation | Is the data or request structurally and syntactically valid? | Quantity must be > 0; email format is valid |
+| Authorization | Is the principal permitted to perform the action? | Is the staff member allowed to refund this order? |
+| Invariant | Which condition must always be protected within the consistency boundary? | Total reserved quantity cannot exceed available stock |
 
-Một Policy có thể sử dụng nhiều Specification bằng AND/OR/NOT để đưa ra quyết định. Nhưng Specification không nhất thiết phải thực hiện hành động, còn Policy có thể điều phối quyết định và kết quả tiếp theo.
+A Policy can combine multiple Specifications with AND/OR/NOT to reach a decision. Yet a Specification does not need to execute actions, whereas a Policy orchestrates decisions and resulting outcomes.
 
-Ví dụ, `OrderCanBeCancelled` có thể là Specification. `CancellationPolicy` có thể dùng đặc tả này để quyết định có chấp nhận yêu cầu, tính phí hủy hoặc chuyển sang quy trình phê duyệt. Aggregate Root vẫn phải bảo vệ invariant khi trạng thái thực sự thay đổi.
+For example, `OrderCanBeCancelled` can be a Specification. `CancellationPolicy` can use that specification to decide whether to accept the request, compute a cancellation fee, or route to an approval workflow. The Aggregate Root must still protect invariants when state actually changes.
 
-## 18. Các lỗi thường gặp khi kết hợp AND, OR, NOT
+## 18. Common Mistakes When Combining AND, OR, and NOT
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 |---|---|---|
-| Thiếu dấu ngoặc hoặc nhóm điều kiện | Nhánh OR có thể bỏ qua điều kiện bắt buộc | Dùng biến trung gian và diễn đạt lại chính sách bằng lời |
-| Dùng OR nhưng tưởng chỉ một nhánh được chọn | Không xử lý trường hợp nhiều nhánh cùng đúng | Tách điều kiện đủ tư cách khỏi quy tắc ưu tiên/cộng dồn |
-| Dùng NOT trên dữ liệu chưa biết | Trường hợp chưa xác minh có thể bị chấp nhận | Phân biệt false với unknown và xác định fail-closed khi cần |
-| Kết hợp Specification khác kiểu ứng viên | Ép kiểu hoặc trộn trách nhiệm | Dùng policy hoặc candidate object chung |
-| Specification có side effect | Short-circuit hoặc đánh giá lặp gây hành động khó đoán | Giữ predicate thuần, chuyển side effect sang application/policy handler |
-| Dùng một biểu thức boolean quá dài | Khó review và khó xác định quy tắc nào sai | Tách thành các Specification có tên |
-| Dùng domain Specification trực tiếp cho SQL | Domain phụ thuộc persistence và ngữ nghĩa có thể lệch | Tách query specification/adapter phù hợp |
-| Bỏ qua SQL NULL semantics | Kết quả query khác với kiểm tra Java | Định nghĩa null rõ và kiểm thử truy vấn |
-| Không xác định semantics của danh sách rỗng | Chính sách có thể mặc định quá rộng hoặc quá hẹp | Quy định rõ `allOf`/`anyOf` khi không có phần tử |
-| Tối ưu thứ tự trước khi đo | Tăng độ phức tạp mà không có lợi ích | Đo workload và chỉ tối ưu điều kiện thuần |
+| Missing parentheses or grouping | An OR branch may bypass a mandatory condition | Use intermediate variables and restate the policy in plain words |
+| Using OR assuming only one branch matches | Overlapping true branches go unhandled | Separate eligibility criteria from priority/stacking rules |
+| Using NOT on unknown data | Unverified cases may get accepted | Distinguish false from unknown and fail closed when needed |
+| Combining Specifications of different candidate types | Awkward casts or mixed responsibilities | Use a policy or shared candidate object |
+| Specifications with side effects | Short-circuiting or re-evaluation causes erratic actions | Keep predicates pure; move side effects to application/policy handlers |
+| Writing overly long boolean expressions | Hard to review and pinpoint failing rules | Split into named Specifications |
+| Using domain Specifications directly for SQL | Domain couples to persistence and semantics may diverge | Separate appropriate query specifications/adapters |
+| Ignoring SQL NULL semantics | Query results differ from Java checks | Define null handling clearly and test queries |
+| Leaving empty-list semantics undefined | Policy may default too broadly or too narrowly | Define `allOf`/`anyOf` behavior for empty sets |
+| Reordering for performance prematurely | Adds complexity without real benefit | Measure workload and only optimize pure conditions |
 
-## 19. Quy trình xây dựng một chính sách từ Specification
+## 19. Process for Building a Policy from Specifications
 
-Một quy trình thực tế có thể gồm:
+A practical workflow includes:
 
-1. **Mô tả quyết định bằng ngôn ngữ nghiệp vụ:** viết câu mà chuyên gia có thể xác nhận.
-2. **Tách các tiêu chí nguyên tử:** xác định điều kiện bắt buộc, điều kiện thay thế và điều kiện loại trừ.
-3. **Xác định kiểu ứng viên:** một Aggregate, một entity hay một candidate gồm nhiều đối tượng.
-4. **Làm rõ dữ liệu chưa biết:** null, pending, unavailable và trạng thái không thể xác minh.
-5. **Chọn phép kết hợp:** dùng AND, OR, NOT với dấu ngoặc thể hiện đúng ngữ nghĩa.
-6. **Đặt tên:** chọn tên Specification phản ánh ý nghĩa nghiệp vụ, không chỉ tên field kỹ thuật.
-7. **Kiểm thử riêng và tổng hợp:** dùng bảng chân trị, ví dụ, phản ví dụ và giá trị biên.
-8. **Đặt đúng nơi sử dụng:** domain model, policy, application hoặc query adapter tùy trách nhiệm.
-9. **Review với chuyên gia:** xác nhận từng nhánh và trường hợp nhiều điều kiện cùng đúng.
-10. **Theo dõi thay đổi:** cập nhật ví dụ và kiểm thử khi chính sách thay đổi.
+1. **Describe the decision in domain language:** write a statement a domain expert can confirm.
+2. **Decompose atomic criteria:** identify mandatory conditions, alternative paths, and exclusions.
+3. **Determine the candidate type:** an Aggregate, an entity, or a multi-object candidate.
+4. **Clarify unknown data:** null, pending, unavailable, and unverifiable states.
+5. **Choose combinators:** apply AND, OR, and NOT with grouping reflecting exact semantics.
+6. **Name clearly:** choose Specification names reflecting business meaning rather than technical field names.
+7. **Test individually and composed:** use truth tables, examples, counterexamples, and boundary values.
+8. **Place appropriately:** domain model, policy, application, or query adapter by responsibility.
+9. **Review with domain experts:** verify each branch and overlapping-condition scenarios.
+10. **Track changes:** update examples and tests as policy evolves.
 
-## 20. Checklist trước khi đưa Specification tổng hợp vào sử dụng
+## 20. Pre-Production Checklist for Composite Specifications
 
-- [ ] Mỗi Specification thành phần có tên và định nghĩa rõ.
-- [ ] Các Specification được kết hợp có cùng kiểu ứng viên hoặc có policy phối hợp phù hợp.
-- [ ] AND thể hiện đúng các điều kiện bắt buộc.
-- [ ] OR thể hiện đúng các con đường thay thế.
-- [ ] NOT không vô tình chấp nhận dữ liệu chưa xác định.
-- [ ] Dấu ngoặc và thứ tự nhóm điều kiện được thể hiện rõ.
-- [ ] Trường hợp nhiều nhánh OR cùng đúng đã được xử lý ở cấp policy nếu cần.
-- [ ] Specification không có side effect và không gọi hệ thống ngoài tùy tiện.
-- [ ] Semantics của null và unknown đã được xác định.
-- [ ] Domain evaluation và database query không bị nhầm lẫn.
-- [ ] Empty specification/list có hành vi được định nghĩa.
-- [ ] Có test cho từng điều kiện, tổ hợp, giá trị biên và trường hợp chưa biết.
-- [ ] Quyết định cuối cùng vẫn được Aggregate Root bảo vệ nếu nó thay đổi invariant.
-- [ ] Chuyên gia nghiệp vụ đã xác nhận ví dụ và kết quả mong đợi.
+- [ ] Each component Specification has a clear name and definition.
+- [ ] Combined Specifications share the same candidate type or are coordinated via an appropriate policy.
+- [ ] AND accurately captures mandatory conditions.
+- [ ] OR accurately captures alternative paths.
+- [ ] NOT does not inadvertently accept undetermined data.
+- [ ] Parentheses and condition grouping are explicit.
+- [ ] Cases where multiple OR branches hold simultaneously are handled at the policy level if needed.
+- [ ] Specifications have no side effects and make no arbitrary external calls.
+- [ ] Semantics of null and unknown are defined.
+- [ ] Domain evaluation and database querying are not conflated.
+- [ ] Empty specification/list behavior is defined.
+- [ ] Tests cover individual conditions, combinations, boundaries, and unknown states.
+- [ ] Final decisions remain protected by the Aggregate Root if invariants are affected.
+- [ ] Domain experts have verified examples and expected outcomes.
 
-## 21. Kết nối với các khái niệm DDD khác
+## 21. Connecting with Other DDD Concepts
 
-Specification giúp diễn đạt tiêu chí nghiệp vụ có thể được tái sử dụng và kết hợp. Entity hoặc Aggregate cung cấp đối tượng ứng viên; Value Object có thể cung cấp các giá trị đã được kiểm tra; Policy dùng một hoặc nhiều Specification để đưa ra quyết định; Application Service điều phối use case và gọi hành vi miền.
+Specifications help express reusable, composable business criteria. Entities or Aggregates supply candidate objects; Value Objects provide validated values; Policies consume one or more Specifications to make decisions; Application Services orchestrate use cases and invoke domain behaviors.
 
-Trong một số trường hợp, Specification hỗ trợ truy vấn Repository để tìm đối tượng phù hợp. Khi tiêu chí cần chạy trong database, cần một query adapter hoặc query specification có thể chuyển thành truy vấn hiệu quả. Domain Specification không nên phụ thuộc vào ORM chỉ để phục vụ tìm kiếm.
+In some cases, Specifications assist Repository queries in finding matching objects. When criteria must execute inside a database, use a query adapter or query specification capable of generating efficient queries. Domain Specifications should not depend on an ORM solely to support search.
 
-AND, OR và NOT là công cụ biểu đạt logic, không thay thế việc hiểu chính sách. Trước khi kết hợp, nhóm cần biết điều kiện nào bắt buộc, điều kiện nào là lựa chọn thay thế, điều gì bị loại trừ và cách xử lý dữ liệu chưa xác định. Khi ngữ nghĩa đã rõ, các Specification nhỏ có thể kết hợp thành chính sách dễ đọc, dễ kiểm thử và phù hợp với ngôn ngữ chung của miền nghiệp vụ.
+AND, OR, and NOT are tools for expressing logic, not a substitute for understanding the policy. Before combining, the team must know which conditions are mandatory, which are alternatives, what is excluded, and how undetermined data is handled. Once semantics are clear, small Specifications compose into policies that are readable, testable, and aligned with the domain's Ubiquitous Language.

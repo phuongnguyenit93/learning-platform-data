@@ -1,40 +1,40 @@
-# Quản lý cấu hình môi trường và tài nguyên View
+# Managing Environment Configuration and View Resources
 
-## 1. Vì sao cấu hình môi trường và tài nguyên View cần được quản lý riêng?
+## 1. Why Must Environment Configuration and View Resources Be Managed Separately?
 
-Ứng dụng Model–View–Controller thường chạy ở nhiều môi trường như máy lập trình, kiểm thử, staging và production. Cùng một chức năng có thể cần địa chỉ database khác nhau, URL dịch vụ đối tác khác nhau, mức log khác nhau hoặc chính sách cache khác nhau. Nếu những giá trị này được viết cứng trong Controller, Service hay template, mỗi lần triển khai sẽ dễ phải sửa mã nguồn và tạo ra sai lệch giữa các môi trường.
+A Model–View–Controller application typically runs in multiple environments such as developer machines, testing, staging, and production. The same feature may require different database addresses, different partner service URLs, different log levels, or different cache policies. If these values are hardcoded in Controllers, Services, or templates, every deployment easily requires modifying source code and creates drift across environments.
 
-View cũng sử dụng nhiều tài nguyên: template HTML, CSS, JavaScript, hình ảnh, font, biểu tượng và thông điệp đa ngôn ngữ. Những tài nguyên này có vòng đời và cách phân phối khác nhau. Template thường được đóng gói cùng ứng dụng; tài nguyên tĩnh có thể được cache dài hạn hoặc phân phối qua CDN; nội dung do người dùng tải lên cần lưu trữ và kiểm soát truy cập riêng.
+Views also use many resources: HTML templates, CSS, JavaScript, images, fonts, icons, and multilingual messages. These resources have different lifecycles and distribution methods. Templates are usually packaged with the application; static resources can be cached long-term or distributed via a CDN; user-uploaded content requires separate storage and access control.
 
-Quản lý tốt hai nhóm này giúp ứng dụng:
+Managing these two groups well helps the application:
 
-- Chuyển môi trường bằng cấu hình triển khai mà không sửa mã nguồn.
-- Giữ bí mật như mật khẩu, token và khóa API khỏi repository, log và response.
-- Kiểm tra cấu hình ngay khi khởi động để phát hiện thiếu hoặc sai giá trị.
-- Tổ chức template và static resources theo quy ước dễ tìm, dễ kiểm thử.
-- Cache tài nguyên tĩnh hiệu quả mà không làm người dùng nhận nội dung cũ.
-- Phân biệt tài nguyên công khai với dữ liệu cá nhân hoặc tệp cần phân quyền.
+- Switch environments via deployment configuration without modifying source code.
+- Keep secrets such as passwords, tokens, and API keys out of repositories, logs, and responses.
+- Validate configuration at startup to catch missing or invalid values.
+- Organize templates and static resources by easy-to-find, easy-to-test conventions.
+- Cache static resources effectively without serving stale content to users.
+- Separate public resources from personal data or files requiring authorization.
 
-Trong MVC, Controller không nên biết đường dẫn ổ đĩa hoặc URL CDN cụ thể. Controller trả tên View logic và dữ liệu trình bày; cơ chế cấu hình, View Resolver và Resource Handler chịu trách nhiệm tìm tài nguyên tương ứng.
+In MVC, the Controller should not know disk paths or specific CDN URLs. The Controller returns a logical View name and presentation data; configuration mechanisms, View Resolvers, and Resource Handlers are responsible for locating the corresponding resources.
 
-## 2. Phân biệt cấu hình ứng dụng và tài nguyên View
+## 2. Distinguishing Application Configuration and View Resources
 
-Hai khái niệm có liên quan đến triển khai nhưng có mục đích khác nhau:
+Both concepts relate to deployment, yet serve different purposes:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Examples |
 |---|---|---|
-| Application configuration | Điều khiển hành vi và kết nối của ứng dụng | Database URL, page size, API endpoint, timeout, feature flag |
-| Secret | Giá trị xác thực hoặc dữ liệu bí mật | Database password, API key, signing key |
-| View template | Mẫu cấu trúc để render response | `books/detail.html`, `errors/404.html` |
-| Static resource | Tệp được trình duyệt tải riêng | CSS, JavaScript, ảnh, font |
-| Message resource | Thông điệp theo ngôn ngữ hoặc locale | `messages_vi.properties`, `messages_en.properties` |
-| User-generated content | Nội dung được tạo hoặc tải lên khi ứng dụng chạy | Ảnh bìa, tệp đính kèm, tài liệu riêng tư |
+| Application configuration | Controls application behavior and connections | Database URL, page size, API endpoint, timeout, feature flag |
+| Secret | Authentication credentials or secret data | Database password, API key, signing key |
+| View template | Structural template for rendering responses | `books/detail.html`, `errors/404.html` |
+| Static resource | Files fetched separately by the browser | CSS, JavaScript, images, fonts |
+| Message resource | Messages by language or locale | `messages_vi.properties`, `messages_en.properties` |
+| User-generated content | Content created or uploaded while the application runs | Cover images, attachments, private documents |
 
-Không nên coi mọi tệp nằm trong thư mục `resources` là có cùng chính sách. Template được xử lý bởi template engine; static resource được gửi nguyên dạng cho client; message bundle được dùng để tra cứu chuỗi; tệp người dùng tạo ra thường phải nằm ở vùng lưu trữ riêng.
+Do not treat every file inside the `resources` directory as having the same policy. Templates are processed by the template engine; static resources are sent as-is to clients; message bundles are used for string lookups; user-generated files usually belong in separate storage.
 
-## 3. Cấu hình không nên viết cứng trong mã nguồn
+## 3. Configuration Should Not Be Hardcoded in Source Code
 
-Ví dụ không nên đặt trực tiếp thông tin môi trường trong Service:
+Example of environment details that should not be placed directly in a Service:
 
 ~~~java
 public class PartnerClient {
@@ -44,9 +44,9 @@ public class PartnerClient {
 }
 ~~~
 
-Cách viết này làm mã nguồn gắn với production, khiến secret có thể bị commit vào Git và buộc phải biên dịch lại khi thay endpoint.
+This style ties source code to production, risks committing secrets to Git, and forces recompilation when changing endpoints.
 
-Thay vào đó, mã nguồn đọc cấu hình từ bên ngoài:
+Instead, source code reads configuration from outside:
 
 ~~~yaml
 app:
@@ -56,24 +56,24 @@ app:
     read-timeout: 5s
 ~~~
 
-Đây là cấu hình mặc định không chứa bí mật. Môi trường triển khai có thể ghi đè URL hoặc timeout bằng environment variable, file cấu hình ngoài hoặc hệ thống quản lý cấu hình. API key được cấp từ secret store hoặc môi trường runtime riêng.
+This is default configuration containing no secrets. The deployment environment can override URLs or timeouts via environment variables, external configuration files, or configuration management systems. API keys are supplied from a secret store or dedicated runtime environment.
 
-Nguyên tắc là mã nguồn chứa giá trị mặc định an toàn và quy tắc đọc cấu hình; môi trường triển khai cung cấp giá trị cụ thể. Không để template hoặc Controller tự đọc biến môi trường ở nhiều nơi.
+The principle is that source code holds safe defaults and configuration-reading rules; the deployment environment supplies concrete values. Do not let templates or Controllers read environment variables directly in scattered places.
 
-## 4. Externalized Configuration trong Spring Boot
+## 4. Externalized Configuration in Spring Boot
 
-Spring Boot hỗ trợ externalized configuration: cùng một artifact có thể nhận cấu hình từ nhiều nguồn. Các nguồn thường dùng gồm:
+Spring Boot supports externalized configuration: the same artifact can receive configuration from multiple sources. Common sources include:
 
-- `application.yml` hoặc `application.properties` được đóng gói trong ứng dụng.
-- File cấu hình bên ngoài thư mục chạy hoặc được chỉ định khi khởi động.
-- Profile-specific configuration như `application-prod.yml`.
-- Environment variables của container hoặc máy chủ.
-- Java system properties và command-line arguments.
-- Config tree, secret manager hoặc hệ thống cấu hình được tích hợp.
+- `application.yml` or `application.properties` packaged inside the application.
+- External configuration files outside the working directory or specified at startup.
+- Profile-specific configuration such as `application-prod.yml`.
+- Container or host environment variables.
+- Java system properties and command-line arguments.
+- Config trees, secret managers, or integrated configuration servers.
 
-Giá trị ở nguồn có độ ưu tiên cao hơn có thể ghi đè giá trị ở nguồn thấp hơn. Thứ tự chính xác còn phụ thuộc loại nguồn và cách khởi chạy Spring Boot; khi điều tra một giá trị bất ngờ, hãy xem cấu hình thực tế và property source đang cung cấp nó thay vì đoán.
+Values in higher-precedence sources override values in lower-precedence sources. Exact precedence also depends on source type and how Spring Boot is launched; when investigating an unexpected value, inspect the actual resolved configuration and which property source provides it instead of guessing.
 
-Ví dụ, `application.yml` đặt mặc định:
+For example, `application.yml` sets defaults:
 
 ~~~yaml
 app:
@@ -82,30 +82,30 @@ app:
     cache-ttl: 60s
 ~~~
 
-Môi trường production có thể đặt biến:
+Production can set environment variables:
 
 ~~~text
 APP_CATALOG_PAGESIZE=50
 APP_CATALOG_CACHETTL=120s
 ~~~
 
-Spring Boot relaxed binding ánh xạ tên biến môi trường sang property tương ứng. Quy tắc là thay dấu chấm bằng dấu gạch dưới, bỏ dấu gạch nối và chuyển thành chữ hoa; vì vậy `app.catalog.page-size` ánh xạ thành `APP_CATALOG_PAGESIZE`, còn `app.catalog.cache-ttl` thành `APP_CATALOG_CACHETTL`.
+Spring Boot relaxed binding maps environment variable names to the corresponding properties. The rule replaces dots with underscores, drops hyphens, and converts to uppercase; thus `app.catalog.page-size` maps to `APP_CATALOG_PAGESIZE`, and `app.catalog.cache-ttl` maps to `APP_CATALOG_CACHETTL`.
 
-### File cấu hình bên ngoài
+### External Configuration Files
 
-Ứng dụng có thể nhận file cấu hình bên ngoài khi khởi chạy, ví dụ:
+The application can accept external configuration files at startup, for example:
 
 ~~~bash
 java -jar app.jar --spring.config.additional-location=optional:file:./config/
 ~~~
 
-Đường dẫn cụ thể phụ thuộc cấu trúc triển khai. `additional-location` bổ sung vị trí tìm cấu hình; `spring.config.location` có thể thay thế các vị trí mặc định. Hãy kiểm tra tài liệu phiên bản Spring Boot đang dùng trước khi thay đổi vị trí cấu hình, vì lựa chọn này có thể khiến file cấu hình đóng gói không còn được nạp như mong đợi.
+Specific paths depend on deployment layout. `additional-location` adds configuration search locations; `spring.config.location` can replace default locations. Check your Spring Boot version's documentation before changing configuration locations, as this choice can prevent packaged configuration files from loading as expected.
 
-Không đặt file cấu hình ngoài ở thư mục static public hoặc trong thư mục được web server phục vụ trực tiếp.
+Do not place external configuration files in a public static directory or inside a directory served directly by the web server.
 
-## 5. Dùng Profiles cho từng môi trường
+## 5. Using Profiles per Environment
 
-Spring Profile cho phép kích hoạt một nhóm cấu hình theo môi trường. Ví dụ:
+Spring Profiles allow activating a group of settings per environment. For example:
 
 ~~~text
 src/main/resources/
@@ -115,7 +115,7 @@ src/main/resources/
   application-prod.yml
 ~~~
 
-Cấu hình chung trong `application.yml`:
+Common configuration in `application.yml`:
 
 ~~~yaml
 spring:
@@ -130,7 +130,7 @@ app:
     cache-ttl: 60s
 ~~~
 
-Cấu hình phát triển `application-dev.yml`:
+Development configuration `application-dev.yml`:
 
 ~~~yaml
 spring:
@@ -147,7 +147,7 @@ app:
     page-size: 10
 ~~~
 
-Cấu hình production `application-prod.yml`:
+Production configuration `application-prod.yml`:
 
 ~~~yaml
 spring:
@@ -165,19 +165,19 @@ app:
     page-size: 50
 ~~~
 
-Kích hoạt profile qua biến môi trường hoặc tham số khởi chạy, ví dụ `SPRING_PROFILES_ACTIVE=prod`. Không nên mặc định kích hoạt production profile trong mã nguồn dùng chung.
+Activate a profile via environment variable or startup flag, e.g., `SPRING_PROFILES_ACTIVE=prod`. Do not activate the production profile by default in shared source code.
 
-Profile chỉ chọn cấu hình; nó không phải cơ chế bảo mật. Không dựa vào `prod` profile để quyết định người dùng có quyền truy cập endpoint hay không. Phân quyền phải được thực thi bằng security policy ở mọi môi trường.
+Profiles only select configuration; they are not a security mechanism. Do not rely on the `prod` profile to decide whether a user has permission to access an endpoint. Authorization must be enforced by security policies in every environment.
 
-### Profile-specific documents
+### Profile-Specific Documents
 
-Spring Boot cũng hỗ trợ nhiều YAML document trong một file, phân tách bằng `---` và điều kiện `spring.config.activate.on-profile`. Cách này hữu ích khi cấu hình liên quan cần được đặt cạnh nhau, nhưng các file riêng thường dễ đọc hơn khi mỗi môi trường có nhiều thiết lập.
+Spring Boot also supports multiple YAML documents in a single file, separated by `---` and conditioned with `spring.config.activate.on-profile`. This is handy when related settings need to sit side by side, though separate files are often easier to read when each environment has many settings.
 
-Không đặt `spring.profiles.active` trong một document chỉ được kích hoạt bởi profile; giá trị kích hoạt profile cần đến từ nguồn cấu hình bên ngoài hoặc document không bị điều kiện hóa.
+Do not put `spring.profiles.active` inside a document that is itself conditionally activated by a profile; the profile-activating value must come from an external configuration source or an unconditional document.
 
-## 6. Bind cấu hình có kiểu bằng @ConfigurationProperties
+## 6. Binding Typed Configuration with @ConfigurationProperties
 
-Với một nhóm cấu hình có nhiều thuộc tính, `@ConfigurationProperties` thường dễ kiểm soát hơn việc gọi `@Value` rải rác. Nó gom các giá trị theo một prefix, hỗ trợ kiểu dữ liệu phù hợp và có thể xác thực khi khởi động.
+For a configuration group with multiple properties, `@ConfigurationProperties` is usually easier to govern than scattered `@Value` annotations. It groups values under a prefix, supports strong types, and can validate at startup.
 
 ~~~java
 import java.time.Duration;
@@ -195,7 +195,7 @@ public record CatalogProperties(
 ) {}
 ~~~
 
-Đăng ký properties bằng `@ConfigurationPropertiesScan` trên lớp ứng dụng hoặc `@EnableConfigurationProperties(CatalogProperties.class)` trong cấu hình. Ví dụ dùng record với constructor binding trong các phiên bản Spring Boot hiện đại; không cần tự tạo setter nếu dùng kiểu immutable. Để các annotation Bean Validation như `@Min`, `@Max` và `@NotNull` được thực thi, ứng dụng cần có validation provider tương ứng trên classpath, thường qua `spring-boot-starter-validation`.
+Register properties with `@ConfigurationPropertiesScan` on the application class or `@EnableConfigurationProperties(CatalogProperties.class)` in a configuration class. The example uses a record with constructor binding in modern Spring Boot versions; no setters are needed for immutable types. For Bean Validation annotations like `@Min`, `@Max`, and `@NotNull` to run, the application must have a validation provider on the classpath, typically via `spring-boot-starter-validation`.
 
 ~~~java
 @SpringBootApplication
@@ -207,7 +207,7 @@ public class LibraryApplication {
 }
 ~~~
 
-Service có thể nhận cấu hình qua constructor:
+Services can receive configuration via constructor injection:
 
 ~~~java
 @Service
@@ -224,40 +224,40 @@ public class BookCatalogService {
 }
 ~~~
 
-Việc bind và validate khi khởi động giúp ứng dụng thất bại sớm nếu `page-size` bằng 0 hoặc `cache-ttl` không hợp lệ. Đây là cách tốt hơn để phát hiện lỗi cấu hình khi triển khai thay vì để request đầu tiên mới gặp lỗi.
+Binding and validating at startup lets the application fail fast if `page-size` is 0 or `cache-ttl` is invalid. This is a much better way to catch configuration errors at deploy time rather than waiting for the first request to hit an error.
 
-### Khi nào dùng @Value?
+### When to Use @Value?
 
-`@Value` phù hợp với một vài giá trị đơn giản:
+`@Value` is suitable for a few simple values:
 
 ~~~java
-@Value("${app.brand-name:Thư viện}")
+@Value("${app.brand-name:Library}")
 private String brandName;
 ~~~
 
-Với nhóm cấu hình có quan hệ, kiểu dữ liệu, validation hoặc cần tái sử dụng, ưu tiên `@ConfigurationProperties`. Tránh gọi `Environment.getProperty()` ở nhiều lớp vì làm nguồn cấu hình và giá trị mặc định khó theo dõi.
+For related groups of properties, typed values, validation, or reuse, prefer `@ConfigurationProperties`. Avoid calling `Environment.getProperty()` across many classes, as it makes configuration sources and defaults hard to trace.
 
-## 7. Quản lý secret và dữ liệu nhạy cảm
+## 7. Managing Secrets and Sensitive Data
 
-Secret gồm mật khẩu database, API key, token, private key, khóa ký cookie hoặc khóa mã hóa. Các giá trị này cần được quản lý riêng với cấu hình thông thường.
+Secrets include database passwords, API keys, tokens, private keys, cookie signing keys, and encryption keys. These values must be managed separately from ordinary configuration.
 
-Không:
+Do not:
 
-- Commit secret vào Git, kể cả trong file profile production.
-- Đưa secret vào Docker image, frontend JavaScript, HTML hoặc static resource.
-- Ghi secret vào log, exception message hoặc metrics tag.
-- Đưa secret vào command line nếu môi trường có thể ghi lại process arguments.
-- Trả secret qua Actuator endpoint hoặc API cấu hình.
+- Commit secrets to Git, even in production profile files.
+- Bake secrets into Docker images, frontend JavaScript, HTML, or static resources.
+- Log secrets into logs, exception messages, or metric tags.
+- Pass secrets on the command line if the environment records process arguments.
+- Expose secrets via Actuator endpoints or configuration APIs.
 
-Nên:
+Do:
 
-- Dùng secret manager hoặc kho bí mật của nền tảng triển khai.
-- Cấp secret vào process bằng cơ chế runtime được kiểm soát.
-- Giới hạn quyền đọc secret theo service identity và môi trường.
-- Luân chuyển khóa/token theo quy trình và có khả năng thu hồi.
-- Dùng giá trị mặc định không chứa secret; ứng dụng production nên fail fast nếu secret bắt buộc bị thiếu.
+- Use a secret manager or the deployment platform's secret vault.
+- Inject secrets into processes through a controlled runtime mechanism.
+- Restrict secret read permissions by service identity and environment.
+- Rotate keys/tokens procedurally with revocation capability.
+- Use non-secret defaults; production applications should fail fast if required secrets are missing.
 
-### Ví dụ inject secret bằng environment variable
+### Example: Injecting a Secret via Environment Variable
 
 ~~~yaml
 app:
@@ -265,9 +265,9 @@ app:
     api-key: ${APP_PARTNER_API_KEY}
 ~~~
 
-Placeholder `${APP_PARTNER_API_KEY}` tra cứu biến môi trường có đúng tên `APP_PARTNER_API_KEY`; đây là tên được tham chiếu tường minh trong placeholder. Nếu bind trực tiếp property `app.partner.api-key` từ environment variable theo relaxed binding, tên tương ứng là `APP_PARTNER_APIKEY`. Spring sẽ báo lỗi nếu placeholder bắt buộc không có giá trị và không có nguồn khác cung cấp. Không nên thêm giá trị giả như `changeme` cho production vì ứng dụng có thể khởi động với cấu hình sai mà không báo lỗi.
+The placeholder `${APP_PARTNER_API_KEY}` looks up an environment variable with the exact name `APP_PARTNER_API_KEY`; this is the name explicitly referenced in the placeholder. When binding `app.partner.api-key` directly from an environment variable via relaxed binding, the corresponding name is `APP_PARTNER_APIKEY`. Spring fails startup if a required placeholder has no value and no other source provides it. Do not add dummy defaults like `changeme` for production, as the application could start misconfigured without error.
 
-Trong môi trường hỗ trợ mounted secret files, Spring Boot có thể nạp config tree. Ví dụ cấu hình import:
+In environments supporting mounted secret files, Spring Boot can load a config tree. Example import configuration:
 
 ~~~yaml
 spring:
@@ -275,27 +275,27 @@ spring:
     import: optional:configtree:/run/secrets/
 ~~~
 
-Nếu thư mục có file `app.partner.api-key`, nội dung file được đưa vào property `app.partner.api-key`. Bỏ `optional:` nếu secret bắt buộc và việc thiếu nó phải ngăn ứng dụng khởi động. Đường dẫn mount và quyền file do nền tảng triển khai quản lý.
+If the directory contains a file named `app.partner.api-key`, its content populates the `app.partner.api-key` property. Remove `optional:` if the secret is mandatory and missing it must prevent the application from starting. Mount paths and file permissions are managed by the deployment platform.
 
-Không đưa secret vào `BookDetailView`, Form DTO hoặc bất kỳ View Model nào. Một giá trị cấu hình server-side không trở thành an toàn chỉ vì template không hiển thị nó.
+Do not place secrets into `BookDetailView`, Form DTOs, or any View Model. A server-side configuration value does not become safe merely because the template does not render it.
 
-## 8. Cấu hình có thể thay đổi và thời điểm áp dụng
+## 8. Mutable Configuration and When Changes Take Effect
 
-Đa số cấu hình Spring Boot được bind khi ApplicationContext khởi tạo. Thay đổi environment variable hoặc file cấu hình trên máy đang chạy không tự động làm mọi bean cập nhật giá trị.
+Most Spring Boot configuration is bound when `ApplicationContext` initializes. Changing an environment variable or configuration file on a running host does not automatically update every bean's values.
 
-Nếu cần đổi cấu hình, có thể triển khai theo một trong các cách:
+When configuration changes are needed, deploy using one of these approaches:
 
-- Thay cấu hình rồi restart/redeploy instance.
-- Dùng nền tảng cấu hình động có cơ chế refresh được thiết kế và kiểm soát rõ.
-- Đọc một giá trị động từ nguồn chuyên dụng tại thời điểm cần, nếu yêu cầu nghiệp vụ thực sự cần thay đổi tức thời.
+- Update configuration and restart/redeploy instances.
+- Use a dynamic configuration platform with a clearly designed and controlled refresh mechanism.
+- Read a dynamic value from a dedicated source at the point of use if business requirements truly demand immediate runtime updates.
 
-Không giả định `@ConfigurationProperties` tự refresh sau khi file thay đổi. Cơ chế refresh động phụ thuộc thư viện và kiến trúc được dùng; cần xem xét tính nhất quán khi nhiều instance nhận cấu hình ở thời điểm khác nhau.
+Do not assume `@ConfigurationProperties` refreshes automatically after a file changes. Dynamic refresh mechanisms depend on the libraries and architecture used; consistency must be considered when multiple instances pick up configuration at different times.
 
-Với các giá trị nhạy cảm như key ký token, việc luân chuyển cần có chiến lược tương thích khóa cũ/mới và thời gian chuyển tiếp. Chỉ thay chuỗi trong cấu hình có thể làm session hoặc token đang hoạt động mất hiệu lực.
+For sensitive values like token signing keys, rotation requires a strategy supporting both old and new keys over a transition window. Simply swapping the string in configuration can invalidate active sessions or tokens.
 
-## 9. Cấu trúc tài nguyên View trong Spring MVC
+## 9. View Resource Structure in Spring MVC
 
-Với Spring Boot và Thymeleaf, cấu trúc phổ biến:
+With Spring Boot and Thymeleaf, a common structure is:
 
 ~~~text
 src/main/resources/
@@ -321,11 +321,11 @@ src/main/resources/
   messages_en.properties
 ~~~
 
-`templates/` chứa file được template engine xử lý. `static/` chứa tài nguyên có thể được gửi trực tiếp đến trình duyệt. Message bundles chứa chuỗi theo locale. Không đặt mật khẩu, file cấu hình nội bộ hoặc dữ liệu người dùng trong `static/`.
+`templates/` holds files processed by the template engine. `static/` holds resources that can be served directly to the browser. Message bundles contain localized strings. Do not place passwords, internal configuration files, or user data inside `static/`.
 
-### Tên View logic và template resolver
+### Logical View Names and Template Resolvers
 
-Controller trả tên View logic:
+The Controller returns a logical View name:
 
 ~~~java
 @GetMapping("/books")
@@ -335,20 +335,20 @@ public String list(Model model) {
 }
 ~~~
 
-Với cấu hình Thymeleaf mặc định của Spring Boot, `books/list` thường được ánh xạ đến `classpath:/templates/books/list.html`. Prefix và suffix có thể được cấu hình bằng `spring.thymeleaf.prefix` và `spring.thymeleaf.suffix`.
+With Spring Boot's default Thymeleaf configuration, `books/list` typically resolves to `classpath:/templates/books/list.html`. Prefix and suffix can be configured via `spring.thymeleaf.prefix` and `spring.thymeleaf.suffix`.
 
-Không trả trực tiếp đường dẫn file do client gửi lên:
+Do not return a file path supplied directly by the client:
 
 ~~~java
-// Không dùng tên template từ request parameter.
+// Do not use a template name from a request parameter.
 return request.getParameter("view");
 ~~~
 
-Tên View logic phải được ứng dụng chọn từ một tập tên cố định hoặc từ nhánh điều phối đã kiểm tra. Điều này ngăn truy cập template ngoài ý muốn và giữ cho Controller không phụ thuộc đường dẫn vật lý.
+Logical View names must be chosen by the application from a fixed set of names or validated dispatch branches. This prevents unintended template access and keeps the Controller decoupled from physical paths.
 
-## 10. Template cache theo môi trường
+## 10. Template Caching by Environment
 
-Template engine thường cache template đã phân tích để giảm chi phí đọc và parse. Trong môi trường phát triển, tắt cache giúp thay đổi template dễ quan sát; trong production, bật cache để tránh parse lại mỗi request.
+Template engines typically cache parsed templates to reduce read and parsing overhead. In development, disabling the cache makes template edits easy to see; in production, enabling the cache avoids re-parsing on every request.
 
 ~~~yaml
 # application-dev.yml
@@ -364,27 +364,27 @@ spring:
     cache: true
 ~~~
 
-Đây là cấu hình dành cho Thymeleaf. Nếu dùng FreeMarker, Mustache hoặc một View technology khác, thuộc tính và cơ chế cache sẽ khác. Không nên áp dụng thuộc tính Thymeleaf cho mọi View Resolver.
+This configuration is specific to Thymeleaf. If using FreeMarker, Mustache, or another View technology, cache properties and mechanisms differ. Do not apply Thymeleaf properties indiscriminately to every View Resolver.
 
-Template được đóng gói trong executable JAR thường là tài nguyên chỉ đọc. Không thiết kế tính năng sửa template bằng cách ghi đè file trong classpath của ứng dụng đang chạy. Nếu cần tùy biến giao diện runtime, hãy thiết kế một kho template có version, quyền sửa, kiểm duyệt và cơ chế reload an toàn riêng.
+Templates packaged inside an executable JAR are typically read-only resources. Do not design a runtime template-editing feature by overwriting files on the running application's classpath. If runtime UI customization is required, design a dedicated template store with versioning, edit permissions, review workflow, and a safe reload mechanism.
 
-## 11. Quản lý static resources
+## 11. Managing Static Resources
 
-Static resources gồm CSS, JavaScript, hình ảnh và font. Spring Boot thường phục vụ tài nguyên từ các vị trí classpath như `/static`, `/public`, `/resources` hoặc `/META-INF/resources` theo cấu hình mặc định.
+Static resources include CSS, JavaScript, images, and fonts. Spring Boot typically serves resources from classpath locations such as `/static`, `/public`, `/resources`, or `/META-INF/resources` by default.
 
-Trong template Thymeleaf, dùng URL được xử lý theo context path:
+In Thymeleaf templates, use context-path-aware URLs:
 
 ~~~html
 <link rel="stylesheet" th:href="@{/css/app.css}" />
 <script th:src="@{/js/app.js}" defer></script>
-<img th:src="@{/images/logo.svg}" alt="Logo thư viện" />
+<img th:src="@{/images/logo.svg}" alt="Library logo" />
 ~~~
 
-Không ghép URL bằng cách nối chuỗi với context path trong nhiều template. URL expression giúp framework xử lý context path và các cơ chế resource URL được cấu hình.
+Do not build URLs by concatenating strings with the context path across many templates. URL expressions let the framework handle context paths and configured resource URL mechanisms.
 
-### Thêm Resource Handler tùy chỉnh
+### Adding Custom Resource Handlers
 
-Nếu cần phục vụ một thư mục classpath riêng, có thể đăng ký `ResourceHandler`:
+If you need to serve a separate classpath folder, register a `ResourceHandler`:
 
 ~~~java
 @Configuration
@@ -399,19 +399,19 @@ public class StaticResourceConfiguration implements WebMvcConfigurer {
 }
 ~~~
 
-Ví dụ cần import `CacheControl`, `TimeUnit`, `Configuration`, `ResourceHandlerRegistry` và `WebMvcConfigurer`. `classpath:/assets/` là vị trí tài nguyên được đóng gói cùng ứng dụng. Không dùng `file:` trỏ đến một đường dẫn tùy ý do request cung cấp.
+The example requires importing `CacheControl`, `TimeUnit`, `Configuration`, `ResourceHandlerRegistry`, and `WebMvcConfigurer`. `classpath:/assets/` is a resource location packaged with the application. Do not use `file:` pointing to an arbitrary path supplied by a request.
 
-Khi thêm handler, cần kiểm tra các đường dẫn mặc định vẫn được phục vụ đúng và handler không vô tình ánh xạ URL nhạy cảm. Không tạo resource handler cho thư mục chứa cấu hình, secret, log hoặc dữ liệu riêng tư.
+When adding handlers, verify default paths continue to be served properly and the handler does not accidentally map sensitive URLs. Do not create resource handlers for directories containing configuration, secrets, logs, or private data.
 
-## 12. Cache-Control, ETag và versioning
+## 12. Cache-Control, ETag, and Versioning
 
-Trình duyệt và CDN có thể cache static resource để giảm số request và thời gian tải. Chính sách cache phải phù hợp với cách phát hành tài nguyên.
+Browsers and CDNs can cache static resources to reduce request counts and load times. Cache policies must align with how resources are released.
 
-**Tên file ổn định** như `app.css` có thể bị giữ trong cache sau khi nội dung đã thay đổi. Nếu đặt `max-age` dài, người dùng có thể tiếp tục nhận bản cũ.
+**Stable filenames** like `app.css` can stay in caches after content changes. With a long `max-age`, users may continue receiving stale versions.
 
-**Tên file có fingerprint/hash nội dung** như `app.8f3a1c.css` thay đổi khi nội dung thay đổi. Khi URL mới xuất hiện, trình duyệt tải bản mới; URL cũ có thể được cache dài hạn.
+**Content-fingerprinted/hashed filenames** like `app.8f3a1c.css` change when content changes. When a new URL appears, the browser fetches the new version; old URLs can remain cached long-term.
 
-Ví dụ cấu hình resource chain theo content hash trong Spring Boot:
+Example Spring Boot resource chain configuration using content hashing:
 
 ~~~yaml
 spring:
@@ -428,35 +428,35 @@ spring:
           cache-public: true
 ~~~
 
-Resource chain và URL versioning cần được cấu hình, tích hợp đúng với template URL generation và cách triển khai. Một lựa chọn khác là dùng build tool tạo file có hash trong tên ngay khi build frontend. Không giả định chỉ bật cache-control là tự đổi URL khi nội dung thay đổi.
+Resource chains and URL versioning must be configured and integrated properly with template URL generation and deployment. Another option is using frontend build tools to emit hashed filenames during the frontend build. Do not assume enabling `cache-control` alone automatically updates URLs when content changes.
 
-Với nội dung có hash trong URL, có thể dùng cache dài hạn và `immutable` nếu hệ thống hỗ trợ header phù hợp. Với tên file ổn định, dùng thời gian cache ngắn hơn hoặc revalidation qua ETag/Last-Modified.
+For content with hashes in the URL, long-term caching and `immutable` can be used if the system supports the appropriate headers. For stable filenames, use shorter cache durations or revalidation via `ETag`/`Last-Modified`.
 
-### Không cache response cá nhân như static resource
+### Do Not Cache Personalized Responses Like Static Resources
 
-Trang tài khoản, hóa đơn hoặc response chứa dữ liệu theo người dùng cần chính sách cache riêng, thường là `private` hoặc `no-store` tùy độ nhạy cảm. Không đặt `cache-public` chung cho mọi endpoint chỉ vì static asset cần cache dài hạn.
+Account pages, invoices, or responses containing per-user data need separate cache policies, usually `private` or `no-store` depending on sensitivity. Do not set `cache-public` globally across all endpoints simply because static assets need long-term caching.
 
-Static asset công khai và response HTML/JSON cá nhân phải có ranh giới URL, handler và header rõ ràng. CDN không được cache chéo dữ liệu giữa người dùng hoặc tenant.
+Public static assets and personalized HTML/JSON responses must have clear URL, handler, and header boundaries. CDNs must never cross-cache data between users or tenants.
 
-## 13. Tách user-generated content khỏi static assets
+## 13. Separating User-Generated Content from Static Assets
 
-Ảnh bìa do quản trị viên tải lên, tài liệu cá nhân hoặc file đính kèm không giống logo và CSS được phát hành cùng ứng dụng.
+Admin-uploaded book covers, personal documents, or attachments are not like logos and CSS shipped with the application.
 
-Không lưu file upload vào `src/main/resources/static` hoặc thư mục classpath của JAR. Những vị trí này thường chỉ đọc trong production, không phù hợp cho dữ liệu phát sinh khi ứng dụng chạy và có thể khiến nội dung được phục vụ công khai ngoài ý muốn.
+Do not store uploaded files in `src/main/resources/static` or inside the JAR classpath directory. Those locations are usually read-only in production, unsuitable for runtime-generated data, and can expose content publicly by accident.
 
-Thay vào đó, lưu file trong object storage hoặc volume riêng, kèm metadata như owner, tenant, content type đã xác minh, kích thước, checksum và trạng thái kiểm duyệt. Khi người dùng tải file, Controller/Service kiểm tra quyền rồi trả stream hoặc URL có thời hạn theo chính sách.
+Instead, store files in object storage or a dedicated volume, alongside metadata such as owner, tenant, verified content type, size, checksum, and moderation status. When a user downloads a file, Controller/Service checks permissions and then returns a stream or a short-lived URL per policy.
 
-Không tạo URL công khai cho file riêng tư chỉ bằng cách đoán tên file khó đoán. ID khó đoán không thay thế authorization. Cần kiểm tra quyền đọc ở mỗi request hoặc dùng signed URL có thời hạn ngắn và phạm vi đối tượng rõ ràng.
+Do not make private files publicly accessible merely by guessing hard-to-predict filenames. Unpredictable IDs do not replace authorization. Check read permissions on every request or use short-lived signed URLs scoped clearly to the target object.
 
-Với file được phục vụ trực tiếp, kiểm tra loại nội dung thực tế, giới hạn kích thước, tạo tên lưu trữ do server kiểm soát và tránh thực thi nội dung tải lên. Không tin phần mở rộng hoặc `Content-Type` do client tự khai báo.
+For directly served files, verify actual content type, enforce size limits, generate server-controlled storage names, and avoid executing uploaded content. Do not trust extensions or `Content-Type` headers declared by clients.
 
-## 14. Đa ngôn ngữ và Message Resources
+## 14. Internationalization and Message Resources
 
-View thường chứa nhãn, thông báo validation và nội dung điều hướng. Không nên viết cứng mọi chuỗi trong template nếu ứng dụng cần nhiều ngôn ngữ.
+Views often contain labels, validation messages, and navigation text. Do not hardcode all strings in templates if the application supports multiple languages.
 
-Spring dùng `MessageSource` để tra cứu message theo code và locale. Với Spring Boot, file mặc định có thể là `messages.properties`, kèm các file như `messages_vi.properties` và `messages_en.properties`.
+Spring uses `MessageSource` to resolve messages by code and locale. In Spring Boot, the default file may be `messages.properties`, accompanied by files like `messages_vi.properties` and `messages_en.properties`.
 
-Ví dụ `messages_vi.properties`:
+Example `messages_vi.properties`:
 
 ~~~properties
 book.title=Tiêu đề sách
@@ -464,7 +464,7 @@ book.create.success=Đã tạo sách thành công.
 validation.title.required=Tiêu đề không được để trống.
 ~~~
 
-Ví dụ `messages_en.properties`:
+Example `messages_en.properties`:
 
 ~~~properties
 book.title=Book title
@@ -472,86 +472,86 @@ book.create.success=Book created successfully.
 validation.title.required=Title is required.
 ~~~
 
-Trong Thymeleaf:
+In Thymeleaf:
 
 ~~~html
 <label for="title" th:text="#{book.title}">Tiêu đề sách</label>
 <p th:text="#{book.create.success}">Đã tạo sách thành công.</p>
 ~~~
 
-Locale có thể được xác định từ `Accept-Language`, cookie, session hoặc tùy chọn người dùng theo chính sách ứng dụng. Với ứng dụng web, cần cấu hình `LocaleResolver` và nếu cho phép đổi ngôn ngữ qua URL hoặc cookie thì xác minh giá trị locale thuộc danh sách hỗ trợ.
+Locale can be determined from `Accept-Language`, cookies, sessions, or user preferences per application policy. In web applications, configure a `LocaleResolver`, and if switching languages via URL or cookie is allowed, verify the locale value belongs to the supported list.
 
-Không ghép thông điệp bằng cách nối chuỗi tùy tiện nếu có tham số. Dùng message format có placeholder để giữ ngữ pháp phù hợp từng ngôn ngữ. Thông báo validation cũng nên dùng message code để có thể dịch.
+Do not assemble messages by arbitrary string concatenation when parameters are involved. Use parameterized message formats with placeholders to preserve natural grammar per language. Validation messages should also use message codes so they can be localized.
 
-## 15. Cấu hình View theo tenant hoặc thương hiệu
+## 15. Configuring Views by Tenant or Brand
 
-Một số ứng dụng cần giao diện khác nhau theo tenant, thương hiệu hoặc gói dịch vụ. Có thể biểu diễn các khác biệt an toàn bằng View Model hoặc theme configuration, chẳng hạn logo URL, tên hiển thị và màu thương hiệu.
+Some applications require different UI appearances by tenant, brand, or service plan. Safe variations can be represented using a View Model or theme configuration, such as logo URL, display name, and brand colors.
 
-Không dùng dữ liệu tenant từ request để ghép đường dẫn template tùy ý. Nếu có nhiều theme template, ánh xạ theme đã xác thực vào danh sách template cố định do ứng dụng quản lý. Quyền chọn theme và quyền sửa nội dung theme cần được kiểm tra ở server.
+Do not use tenant data from the request to assemble arbitrary template paths. If multiple template themes exist, map validated themes onto a fixed, application-managed template list. Permissions to select themes and edit theme content must be checked on the server.
 
-Với khác biệt chỉ về màu sắc hoặc logo, CSS variables và metadata trong View Model thường đủ; không cần nhân bản toàn bộ template. Nếu cần template khác nhau theo tenant, cần quản lý version, fallback và kiểm thử để một tenant không thể truy cập template của tenant khác.
+When differences involve only colors or logos, CSS variables and metadata in the View Model are usually enough; duplicating entire templates is unnecessary. If templates must differ per tenant, manage versions, fallbacks, and tests so one tenant cannot access another tenant's templates.
 
-## 16. Kiểm tra cấu hình và tài nguyên khi triển khai
+## 16. Verifying Configuration and Resources at Deployment
 
-Cấu hình sai có thể khiến ứng dụng khởi động nhưng chỉ thất bại khi người dùng truy cập một chức năng. Nên xác minh các thuộc tính bắt buộc ở startup bằng type binding và validation.
+Misconfiguration can allow an application to start and only fail when a user hits a feature. Verify required properties at startup using typed binding and validation.
 
-Một số kiểm tra vận hành hữu ích:
+Useful operational checks:
 
-- Profile đang hoạt động đúng với môi trường triển khai.
-- Database URL, endpoint đối tác và timeout trỏ đúng môi trường.
-- Secret bắt buộc có mặt và không dùng giá trị mẫu.
-- Template cần thiết được đóng gói trong artifact.
-- Static assets được phục vụ dưới đúng context path.
-- Resource URL versioning hoạt động sau mỗi lần build.
-- Cache-Control phù hợp với static asset và response cá nhân.
-- Message bundle có đủ key cho các locale được hỗ trợ.
-- CDN hoặc reverse proxy không cache nhầm response có dữ liệu người dùng.
-- Thư mục lưu file upload không nằm trong vùng public ngoài ý muốn.
+- Active profile matches the deployment environment.
+- Database URL, partner endpoints, and timeouts point to the right environment.
+- Required secrets are present and not using sample values.
+- Required templates are packaged in the artifact.
+- Static assets are served under the right context path.
+- Resource URL versioning works after every build.
+- `Cache-Control` fits both static assets and personalized responses.
+- Message bundles contain complete keys for all supported locales.
+- CDNs or reverse proxies do not accidentally cache responses with user data.
+- Upload directories are not exposed in unintended public areas.
 
-Actuator có thể cung cấp endpoint quan sát cấu hình như `env` hoặc `configprops` tùy cách cấu hình và phiên bản. Các endpoint này có thể tiết lộ tên property, cấu trúc hệ thống hoặc giá trị nhạy cảm nếu cấu hình không đúng. Chỉ mở cho quản trị nội bộ, giới hạn quyền truy cập, che giá trị nhạy cảm và không public chúng trên Internet.
+Actuator can expose configuration inspection endpoints such as `env` or `configprops` depending on configuration and version. These endpoints can reveal property names, system structure, or sensitive values if misconfigured. Expose them only to internal administration, restrict access permissions, sanitize sensitive values, and never make them public on the Internet.
 
-Không cần expose toàn bộ environment để debug production. Hãy ưu tiên log tên profile, phiên bản ứng dụng và các trạng thái cấu hình không nhạy cảm; không log giá trị secret.
+There is no need to expose the entire environment to debug production. Prefer logging the active profile name, application version, and non-sensitive configuration states; never log secret values.
 
-## 17. Kiểm thử cấu hình và tài nguyên View
+## 17. Testing Configuration and View Resources
 
-Kiểm thử nên xác minh cả việc bind cấu hình lẫn việc framework tìm đúng tài nguyên:
+Tests should verify both configuration binding and that the framework resolves the right resources:
 
-| Loại kiểm thử | Nội dung |
+| Test Type | What It Covers |
 |---|---|
-| Configuration binding test | Giá trị mặc định, environment override, kiểu Duration/URI và validation |
-| Profile test | Cấu hình dev/test/prod được kích hoạt đúng |
-| Context startup test | Thiếu secret hoặc property bắt buộc làm ứng dụng fail fast |
-| Controller/View test | Controller trả đúng tên View và Model attribute |
-| Template integration test | Template tồn tại, message key và biểu thức được resolve |
-| Static resource test | URL asset trả đúng content type, body và cache header |
-| Cache/version test | URL thay đổi khi nội dung có hash thay đổi; cache policy đúng |
-| Security test | File riêng tư không thể tải bởi người dùng không có quyền |
+| Configuration binding test | Default values, environment overrides, `Duration`/`URI` types, and validation |
+| Profile test | dev/test/prod profiles activate properly |
+| Context startup test | Missing secrets or required properties cause fast startup failure |
+| Controller/View test | Controller returns the right View name and Model attributes |
+| Template integration test | Template exists, message keys and expressions resolve |
+| Static resource test | Asset URLs return correct content type, body, and cache headers |
+| Cache/version test | URLs change when hashed content changes; cache policy is correct |
+| Security test | Private files cannot be downloaded by unauthorized users |
 
-Ví dụ kiểm tra binding với Spring Boot có thể dùng `ApplicationContextRunner` hoặc test context nhỏ, truyền property trực tiếp để xác minh giá trị và lỗi validation. Với test theo profile, đặt profile rõ trong test thay vì dựa vào biến môi trường của máy phát triển.
+For example, configuration binding tests in Spring Boot can use `ApplicationContextRunner` or small test contexts, passing properties directly to verify bound values and validation errors. For profile tests, set the profile explicitly in the test instead of relying on developer machine environment variables.
 
-Với `MockMvc`, có thể kiểm tra Controller trả View logic đúng và Model có dữ liệu mong đợi; test này chưa chắc render template thật. Để phát hiện thiếu file hoặc lỗi cú pháp template, cần integration test có template engine thực sự được cấu hình hoặc test chạy ứng dụng trong context phù hợp.
+With `MockMvc`, you can verify that a Controller returns the right logical View and expected Model data; that test does not necessarily render the actual template. To catch missing files or template syntax errors, run integration tests with the real template engine configured or run tests within an appropriate application context.
 
-Static resource có thể được kiểm tra qua request GET bằng MockMvc hoặc integration test HTTP, xác minh `Content-Type`, `Cache-Control`, ETag và body. Với CDN, cần kiểm tra cấu hình ở tầng CDN/reverse proxy vì MockMvc không mô phỏng cache bên ngoài.
+Static resources can be tested via GET requests using `MockMvc` or HTTP integration tests, checking `Content-Type`, `Cache-Control`, `ETag`, and body. For CDNs, verify settings at the CDN/reverse proxy layer because `MockMvc` does not simulate external caches.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-- **Hardcode URL hoặc secret trong Java:** làm ứng dụng gắn với một môi trường và tăng nguy cơ lộ bí mật.
-- **Dùng profile như cơ chế phân quyền:** profile chỉ chọn cấu hình, không bảo vệ endpoint.
-- **Đặt secret trong application-prod.yml đã commit:** file profile không phải secret store.
-- **Đọc environment variable rải rác trong Controller:** làm cấu hình khó kiểm soát và khó test.
-- **Không validate cấu hình khi khởi động:** lỗi chỉ xuất hiện khi request đi vào nhánh hiếm.
-- **Ghi template vào classpath lúc runtime:** executable JAR thường không phải vùng lưu trữ ghi được.
-- **Phục vụ file upload từ static public:** có thể làm lộ tài liệu hoặc nội dung chưa kiểm duyệt.
-- **Lấy tên template từ request:** có nguy cơ truy cập template ngoài dự kiến.
-- **Cache dài cho URL asset ổn định:** người dùng có thể nhận CSS/JavaScript cũ.
-- **Cache public cho response cá nhân:** có thể làm lộ dữ liệu giữa người dùng hoặc tenant.
-- **Bật cache template ở môi trường phát triển mà không có quy trình reload:** thay đổi template khó được phản ánh.
-- **Mở Actuator env/configprops công khai:** có thể lộ thông tin vận hành hoặc cấu hình.
+- **Hardcoding URLs or secrets in Java:** ties the application to one environment and increases secret-leakage risk.
+- **Using profiles as an authorization mechanism:** profiles only select configuration, not protect endpoints.
+- **Putting secrets in a committed `application-prod.yml`:** profile files are not a secret store.
+- **Reading environment variables scattered across Controllers:** makes configuration hard to govern and hard to test.
+- **Not validating configuration at startup:** errors surface only when requests hit rare branches.
+- **Writing templates into the classpath at runtime:** executable JARs are usually not writable storage.
+- **Serving uploaded files from public `static`:** risks exposing private documents or unmoderated content.
+- **Taking template names from requests:** risks unintended template access.
+- **Long caching on stable asset URLs:** users may receive outdated CSS/JavaScript.
+- **Public caching on personalized responses:** risks leaking data between users or tenants.
+- **Enabling template caching in development without a reload workflow:** template edits are hard to observe.
+- **Exposing Actuator `env`/`configprops` publicly:** can reveal operational details or configuration.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Quản lý cấu hình môi trường giúp cùng một ứng dụng chạy ở dev, test, staging và production mà không cần sửa mã nguồn. Spring Boot cung cấp externalized configuration, profiles, environment variables, config tree và `@ConfigurationProperties` để bind, validate và quản lý cấu hình theo nhóm. Secret cần được cấp qua nguồn bảo mật và không xuất hiện trong repository, View hoặc log.
+Environment configuration management lets the same application run in dev, test, staging, and production without editing source code. Spring Boot provides externalized configuration, profiles, environment variables, config trees, and `@ConfigurationProperties` to bind, validate, and manage configuration in groups. Secrets must come from secure sources and never appear in repositories, Views, or logs.
 
-Tài nguyên View cần được phân loại theo cách sử dụng: template được View Resolver tìm theo tên logic; static resources được Resource Handler phục vụ; message bundles cung cấp nội dung theo locale; user-generated content cần lưu trữ và authorization riêng. Kết hợp cache, versioning, kiểm thử và chính sách truy cập phù hợp giúp giao diện được phân phối hiệu quả mà vẫn bảo vệ dữ liệu.
+View resources must be categorized by usage: templates are located by View Resolvers via logical names; static resources are served by Resource Handlers; message bundles provide localized content; user-generated content needs dedicated storage and authorization. Combining proper caching, versioning, testing, and access policies delivers UI assets efficiently while protecting data.
 
-Khi triển khai MVC, hãy xác định nguồn và độ ưu tiên cấu hình, kiểm tra giá trị bắt buộc ngay lúc khởi động, tổ chức tài nguyên View theo đúng vai trò và áp dụng cache theo tính chất của từng response. Những ranh giới rõ ràng này giúp ứng dụng dễ chuyển môi trường, dễ vận hành và ít gặp lỗi do cấu hình hoặc tài nguyên.
+When deploying MVC, identify configuration sources and precedence, validate required values at startup, organize View resources by their roles, and apply caching according to each response's characteristics. These clear boundaries make the application easier to promote across environments, easier to operate, and less prone to configuration or resource errors.

@@ -1,16 +1,16 @@
-# Giữ nghiệp vụ có thể kiểm thử và tái sử dụng ngoài container
+# Keeping Business Logic Testable and Reusable Outside the Container
 
-## 1. Mục tiêu: framework hỗ trợ lắp ghép, không sở hữu quy tắc nghiệp vụ
+## 1. Goal: The Framework Assists Wiring, Not Own Business Rules
 
-Trong module **DEPENDENCY_INJECTION**, ta học cách sử dụng **Dependency Injection (DI)** và **Inversion of Control (IoC)** để tách *nơi sử dụng phụ thuộc* khỏi *nơi tạo, cấu hình và lắp ghép đối tượng*. Tư duy này vẫn đúng khi ứng dụng bắt đầu dùng Spring, Jakarta CDI hoặc một DI container khác.
+In the **DEPENDENCY_INJECTION** module, we learn to use **Dependency Injection (DI)** and **Inversion of Control (IoC)** to separate *where dependencies are used* from *where objects are created, configured, and assembled*. This mindset remains valid when an application begins using Spring, Jakarta CDI, or another DI container.
 
-Một DI container có thể hỗ trợ tạo object graph, giải quyết phụ thuộc theo type/qualifier và quản lý scope. Nhưng **nghiệp vụ không nhất thiết phải biết container nào đang chạy**, và cũng không nên buộc phải khởi động toàn bộ framework mới có thể kiểm thử một quy tắc tính toán hoặc một use case.
+A DI container can help build object graphs, resolve dependencies by type/qualifier, and manage scopes. Yet **business logic does not need to know which container is running**, nor should it force booting the entire framework just to test a calculation rule or a use case.
 
-Mục tiêu thiết kế của bài là:
+The design goal of this lesson is:
 
-> **Có thể tạo lớp nghiệp vụ bằng `new` với các phụ thuộc do bên gọi cung cấp, chạy và kiểm thử bằng Java thuần; còn framework chỉ chịu trách nhiệm lắp ghép và tích hợp với môi trường thực thi.**
+> **Be able to instantiate business classes with `new` using caller-supplied dependencies, run and test them in plain Java; while the framework is solely responsible for wiring and integrating with the execution environment.**
 
-Ví dụ một lớp `CheckoutService` nhận `PaymentGateway` qua constructor:
+For example, a `CheckoutService` class receiving `PaymentGateway` through its constructor:
 
 ~~~java
 final class CheckoutService {
@@ -22,71 +22,71 @@ final class CheckoutService {
 }
 ~~~
 
-Đây là constructor injection dù không có annotation nào. Một ứng dụng CLI có thể dùng `new CheckoutService(fakeGateway)`; một ứng dụng web có thể để container cấp `payments`. **Hợp đồng constructor và hành vi nghiệp vụ không cần thay đổi.**
+This is constructor injection even without any annotations. A CLI application can use `new CheckoutService(fakeGateway)`; a web application can let the container supply `payments`. **The constructor contract and business behavior do not need to change.**
 
-Cần phân biệt: “không phụ thuộc container” không có nghĩa “không dùng thư viện ngoài” trong mọi tình huống. Ranh giới nên được chọn theo mục tiêu tái sử dụng và chi phí duy trì. Ở bài này, ta chủ ý xây lõi bằng Java thuần để thấy rõ cơ chế trước khi đưa DI container vào.
+A distinction is needed: "container-independent" does not mean "never use external libraries" in every situation. Boundaries should be chosen based on reuse goals and maintenance cost. In this lesson, we deliberately build the core in plain Java to see the mechanics clearly before introducing a DI container.
 
-## 2. Những dấu hiệu nghiệp vụ đang bị gắn chặt với framework
+## 2. Signs Business Logic Is Tightly Coupled to a Framework
 
-Không phải mọi việc dùng annotation đều sai. Vấn đề nằm ở chỗ **để chi tiết của container hoặc giao thức vận chuyển quyết định cấu trúc logic nghiệp vụ**.
+Not every use of annotations is wrong. The problem is **letting container or transport protocol details dictate the structure of business logic**.
 
-| Dấu hiệu trong lớp nghiệp vụ | Rủi ro | Hướng thay thế |
+| Symptom in a business class | Risk | Alternative approach |
 | --- | --- | --- |
-| Inject cả `ApplicationContext` rồi gọi `getBean()` | Phụ thuộc thật bị ẩn, lỗi chọn bean xuất hiện muộn | Khai báo dependency qua constructor; tiêm factory chuyên biệt nếu cần |
-| Lớp nghiệp vụ gọi `new HttpClient(...)`, mở DB hoặc đọc biến môi trường | Trộn quy tắc nghiệp vụ với tạo hạ tầng, khó dùng fake | Composition root hoặc adapter chịu trách nhiệm tạo client |
-| Phương thức nghiệp vụ nhận `HttpServletRequest` hay trả `ResponseEntity` | Khó tái sử dụng trong CLI, batch, message consumer | Controller chuyển đổi HTTP thành lệnh/dữ liệu của use case |
-| Core import `@Autowired` hoặc API container chỉ để nhận dependency | Unit test và module core bị phụ thuộc framework không cần thiết | Constructor Java thuần, container gọi constructor qua cấu hình |
-| Domain dùng trực tiếp bean repository cụ thể có API riêng của ORM | Dính chi tiết persistence, khó test và thay adapter | Port theo nhu cầu của bên sử dụng và adapter làm ánh xạ |
-| Dùng `@Value` trong domain để lấy chính sách cấu hình | Khó nhìn giá trị đầu vào và khó tạo đối tượng trong test | Tiêm một value object cấu hình đã kiểm tra |
-| Test quy tắc đơn giản luôn khởi động toàn bộ application context | Chậm, nhiều điều kiện môi trường và khó chẩn đoán lỗi | Unit test trực tiếp lớp nghiệp vụ; test container ở lớp tích hợp |
+| Injects the whole `ApplicationContext` and calls `getBean()` | Real dependencies are hidden; bean selection errors appear late | Declare dependencies via constructor; inject a dedicated factory if needed |
+| Business class calls `new HttpClient(...)`, opens DB, or reads env vars | Mixes business rules with infrastructure creation; hard to supply fakes | Composition root or adapter owns client creation |
+| Business method accepts `HttpServletRequest` or returns `ResponseEntity` | Hard to reuse in CLI, batch, or message consumers | Controller converts HTTP into use-case commands/data |
+| Core imports `@Autowired` or container APIs just to receive dependencies | Unit tests and core module depend on the framework unnecessarily | Plain-Java constructor; container invokes constructor via configuration |
+| Domain directly uses a concrete repository bean with ORM-specific APIs | Coupled to persistence details; hard to test and swap adapters | Port shaped around consumer needs with an adapter doing the mapping |
+| Uses `@Value` in domain to pull configuration policies | Hard to see inputs and hard to instantiate objects in tests | Inject a validated configuration value object |
+| Tests for simple rules always boot the whole application context | Slow, sensitive to environment conditions, hard to diagnose | Unit-test business classes directly; test the container at integration level |
 
-Một service có thể được quản lý bởi container mà vẫn **không import framework**. Container sẽ tạo nó bằng constructor, tương tự code trong `main()`. Chỉ những lớp thực sự làm nhiệm vụ giao tiếp HTTP, persistence, messaging hoặc lifecycle framework mới cần biết các API tương ứng.
+A service can be managed by a container while still **importing no framework types**. The container will instantiate it via its constructor, just like code in `main()`. Only classes genuinely responsible for HTTP communication, persistence, messaging, or framework lifecycles need to know the corresponding APIs.
 
-### Phân biệt IoC và Dependency Inversion Principle
+### Distinguishing IoC from the Dependency Inversion Principle
 
-- **IoC** là việc chuyển quyền điều khiển/lắp ghép ra khỏi lớp đang sử dụng.
-- **DI** là một kỹ thuật thực hiện sự tách biệt đó bằng cách cung cấp phụ thuộc từ bên ngoài.
-- **Dependency Inversion Principle (DIP)** hướng các chính sách cấp cao tránh phụ thuộc trực tiếp vào chi tiết cấp thấp; hợp đồng phù hợp được đặt ở ranh giới cần ổn định.
+- **IoC** is moving control/assembly out of the consuming class.
+- **DI** is a technique for achieving that separation by supplying dependencies from outside.
+- **Dependency Inversion Principle (DIP)** guides high-level policies away from depending directly on low-level details; suitable contracts sit at boundaries that need stability.
 
-Có DI container **không tự động bảo đảm DIP**. Nếu `CheckoutService` nhận trực tiếp một repository HTTP hoặc object JPA được định nghĩa trong module hạ tầng, nó vẫn có thể bị ràng buộc vào chi tiết. Ngược lại, một formatter thuần túy, ổn định, cùng module có thể được tiêm bằng lớp cụ thể mà không cần interface chỉ để “đúng DI”.
+Having a DI container **does not automatically guarantee DIP**. If `CheckoutService` directly receives an HTTP repository or a JPA object defined in an infrastructure module, it can still be coupled to details. Conversely, a pure, stable formatter in the same module can be injected via concrete class without creating an interface solely to "follow DI."
 
-## 3. Chia trách nhiệm: core, ports, adapters và composition root
+## 3. Dividing Responsibilities: Core, Ports, Adapters, and Composition Root
 
-Một cấu trúc dễ kiểm soát gồm bốn vai trò:
+A manageable structure consists of four roles:
 
-1. **Nghiệp vụ (core/use case):** quy tắc hợp lệ, điều kiện bất biến, thứ tự các bước nghiệp vụ, ý nghĩa kết quả.
-2. **Hợp đồng phụ thuộc (ports):** những khả năng core cần ở bên ngoài, ví dụ `PaymentGateway.charge` hoặc `ReceiptJournal.save`.
-3. **Adapter:** hiện thực port bằng API cụ thể như HTTP, JDBC, ORM, queue, file hoặc bộ nhớ.
-4. **Composition root:** nơi chọn adapter, tạo/configure instance, gắn lifecycle và đưa chúng vào constructor của core.
+1. **Business logic (core/use cases):** validation rules, invariants, ordering of business steps, meaning of outcomes.
+2. **Dependency contracts (ports):** capabilities the core needs from outside, such as `PaymentGateway.charge` or `ReceiptJournal.save`.
+3. **Adapters:** implement ports using concrete APIs such as HTTP, JDBC, ORM, queues, files, or in-memory storage.
+4. **Composition root:** selects adapters, creates/configures instances, attaches lifecycles, and passes them into core constructors.
 
 ~~~mermaid
 flowchart TB
     App["Application startup / DI container"]
-    HTTP["HTTP Controller (adapter đầu vào)"]
-    CLI["CLI command (adapter đầu vào)"]
+    HTTP["HTTP Controller (inbound adapter)"]
+    CLI["CLI command (inbound adapter)"]
     Core["CheckoutService (core)"]
     Port1["PaymentGateway (port)"]
     Port2["ReceiptJournal (port)"]
     HTTPGateway["HTTP payment adapter"]
     DbJournal["Database receipt adapter"]
-    App -->|"lắp ghép"| Core
-    App -->|"tạo"| HTTPGateway
-    App -->|"tạo"| DbJournal
-    HTTP -->|"gọi use case"| Core
-    CLI -->|"gọi cùng use case"| Core
-    Core -->|"phụ thuộc"| Port1
-    Core -->|"phụ thuộc"| Port2
+    App -->|"wires"| Core
+    App -->|"creates"| HTTPGateway
+    App -->|"creates"| DbJournal
+    HTTP -->|"invokes use case"| Core
+    CLI -->|"invokes same use case"| Core
+    Core -->|"depends on"| Port1
+    Core -->|"depends on"| Port2
     HTTPGateway -.->|"implements"| Port1
     DbJournal -.->|"implements"| Port2
 ~~~
 
-Theo hướng phụ thuộc **ở cấp mã nguồn**, core biết port, adapter biết port để hiện thực. Core không cần import adapter HTTP, database hoặc lớp cấu hình bean.
+Along the **source-code** dependency direction, the core knows ports, and adapters know ports to implement them. The core does not need to import HTTP adapters, databases, or bean configuration classes.
 
-Sơ đồ không có nghĩa mỗi dự án phải tạo đủ bốn module vật lý hoặc một interface cho mọi class. Với ứng dụng nhỏ, những vai trò có thể nằm trong cùng module nhưng vẫn được phân biệt về **trách nhiệm và phụ thuộc**. Tách thành module vật lý sẽ hữu ích khi cần kiểm soát việc import framework vào lõi bằng build hoặc quy ước kiến trúc.
+The diagram does not mean every project must create four physical modules or an interface for every class. In small applications, these roles can live in the same module while staying distinct in **responsibilities and dependencies**. Splitting into physical modules becomes useful when you need build rules or architectural checks to prevent framework imports in the core.
 
-### Ai nên sở hữu port?
+### Who should own ports?
 
-Nếu `CheckoutService` chỉ cần “thu tiền theo mã đơn và số tiền”, port nên diễn đạt đúng nhu cầu đó. Không nên buộc core nhận một client thư viện ngoài với hàng chục phương thức cấu hình, retry, tracing mà use case không sử dụng.
+If `CheckoutService` only needs "charge by order ID and amount," the port should express exactly that need. Do not force the core to accept an external library client with dozens of configuration, retry, and tracing methods that the use case never uses.
 
 ~~~java
 interface PaymentGateway {
@@ -94,19 +94,19 @@ interface PaymentGateway {
 }
 ~~~
 
-Một adapter có thể chuyển lời gọi thành request API cụ thể. Khi thay đổi nhà cung cấp thanh toán, core không phải biết DTO, header, token hay response code của nhà cung cấp mới.
+An adapter can translate that call into a concrete API request. When switching payment providers, the core never has to know the new provider's DTOs, headers, tokens, or response codes.
 
-## 4. Ví dụ Java thuần đầy đủ: cùng một use case chạy ngoài container
+## 4. Complete Plain-Java Example: The Same Use Case Running Outside a Container
 
-Ví dụ xây dựng chức năng thanh toán và lưu dấu vết biên nhận với các đặc điểm:
+The example builds payment processing and receipt journaling with these traits:
 
-- `CheckoutService` nhận hai port và `Clock` qua constructor injection.
-- Cấu hình số tiền tối thiểu/tối đa được kiểm tra ngay khi tạo service.
-- Dữ liệu của từng thao tác được kiểm tra tại phương thức `checkout`.
-- Adapter console và in-memory dùng cho chương trình nhỏ; về sau có thể đổi sang adapter thật mà không đổi core.
-- Không sử dụng annotation Spring, CDI, hoặc mock framework.
+- `CheckoutService` receives two ports and `Clock` via constructor injection.
+- Minimum/maximum amount configuration is validated right when creating the service.
+- Per-operation data is validated inside the `checkout` method.
+- Console and in-memory adapters serve the small program; later they can be swapped for real adapters without modifying the core.
+- Uses no Spring, CDI, or mocking-framework annotations.
 
-Lưu toàn bộ thành **`FrameworkFreeCheckoutDemo.java`** (Java 11 trở lên):
+Save everything into **`FrameworkFreeCheckoutDemo.java`** (Java 11 or later):
 
 ~~~java
 import java.time.Clock;
@@ -117,7 +117,7 @@ import java.util.Objects;
 
 public final class FrameworkFreeCheckoutDemo {
 
-    // Ports theo nhu cầu nghiệp vụ.
+    // Ports shaped around business needs.
     public interface PaymentGateway {
         void charge(String orderId, long amountVnd);
     }
@@ -126,7 +126,7 @@ public final class FrameworkFreeCheckoutDemo {
         void save(Receipt receipt);
     }
 
-    // Kết quả nghiệp vụ, không phải HTTP response hay entity của ORM.
+    // Business result, not an HTTP response or ORM entity.
     public static final class Receipt {
         private final String orderId;
         private final long amountVnd;
@@ -134,10 +134,10 @@ public final class FrameworkFreeCheckoutDemo {
 
         public Receipt(String orderId, long amountVnd, Instant createdAt) {
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
             if (amountVnd <= 0) {
-                throw new IllegalArgumentException("amountVnd phải dương");
+                throw new IllegalArgumentException("amountVnd must be positive");
             }
             this.orderId = orderId;
             this.amountVnd = amountVnd;
@@ -158,7 +158,7 @@ public final class FrameworkFreeCheckoutDemo {
         }
     }
 
-    // Use case thuần Java; không biết container, HTTP hoặc database.
+    // Plain-Java use case; unaware of container, HTTP, or database.
     public static final class CheckoutService {
         private final PaymentGateway gateway;
         private final ReceiptJournal journal;
@@ -177,7 +177,7 @@ public final class FrameworkFreeCheckoutDemo {
             this.clock = Objects.requireNonNull(clock, "clock");
 
             if (minAmountVnd <= 0 || maxAmountVnd < minAmountVnd) {
-                throw new IllegalArgumentException("Hạn mức không hợp lệ");
+                throw new IllegalArgumentException("Invalid amount limits");
             }
 
             this.minAmountVnd = minAmountVnd;
@@ -186,13 +186,13 @@ public final class FrameworkFreeCheckoutDemo {
 
         public Receipt checkout(String orderId, long amountVnd) {
             if (orderId == null || !orderId.matches("[A-Z0-9-]+")) {
-                throw new IllegalArgumentException("orderId không hợp lệ");
+                throw new IllegalArgumentException("Invalid orderId");
             }
             if (amountVnd < minAmountVnd || amountVnd > maxAmountVnd) {
-                throw new IllegalArgumentException("Số tiền ngoài hạn mức");
+                throw new IllegalArgumentException("Amount out of limits");
             }
 
-            // Đọc thời gian qua dependency để kết quả dễ kiểm thử.
+            // Read time via dependency so results are deterministic in tests.
             Receipt receipt = new Receipt(orderId, amountVnd, clock.instant());
 
             gateway.charge(orderId, amountVnd);
@@ -202,7 +202,7 @@ public final class FrameworkFreeCheckoutDemo {
         }
     }
 
-    // Adapter đơn giản cho CLI/demo.
+    // Simple adapters for CLI/demo.
     public static final class ConsolePaymentGateway
             implements PaymentGateway {
         @Override
@@ -226,7 +226,7 @@ public final class FrameworkFreeCheckoutDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root thủ công: nơi quyết định hiện thực, scope và config.
+        // Manual composition root: decides implementations, scope, and config.
         PaymentGateway payments = new ConsolePaymentGateway();
         InMemoryReceiptJournal journal = new InMemoryReceiptJournal();
         Clock clock = Clock.systemUTC();
@@ -242,14 +242,14 @@ public final class FrameworkFreeCheckoutDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FrameworkFreeCheckoutDemo.java
 java FrameworkFreeCheckoutDemo
 ~~~
 
-Đầu ra có dạng:
+Sample output:
 
 ~~~text
 CHARGE ORDER-001: 150000
@@ -257,25 +257,25 @@ RECEIPT ORDER-001: 150000 VND
 JOURNAL SIZE 1
 ~~~
 
-**Lõi không biết container:** `CheckoutService` chỉ cần `PaymentGateway`, `ReceiptJournal`, `Clock` và hạn mức. `main()` có thể thay `ConsolePaymentGateway` bằng một adapter khác hoặc cho container thực hiện việc tạo graph.
+**The core is unaware of any container:** `CheckoutService` only needs `PaymentGateway`, `ReceiptJournal`, `Clock`, and the limits. `main()` can swap `ConsolePaymentGateway` for another adapter or hand graph construction over to a container.
 
-**Lõi không biết transport:** không có `HttpServletRequest` hay `ResponseEntity`. CLI, HTTP controller và message consumer đều có thể gọi cùng phương thức `checkout(...)` nếu dùng đúng dữ liệu nghiệp vụ.
+**The core is unaware of transport:** there is no `HttpServletRequest` or `ResponseEntity`. CLI, HTTP controllers, and message consumers can all call the same `checkout(...)` method when passing proper business data.
 
-**Lõi không biết persistence:** `Receipt` là đối tượng kết quả Java thuần. Khi dùng JPA hoặc JDBC, adapter phía ngoài có thể ánh xạ `Receipt` sang bảng dữ liệu hoặc entity tương ứng.
+**The core is unaware of persistence:** `Receipt` is a plain Java result object. When using JPA or JDBC, outer adapters can map `Receipt` to database tables or entities.
 
-**Lõi vẫn có quy tắc nghiệp vụ:** việc kiểm tra hạn mức, mã đơn và trình tự gọi hai port vẫn nằm trong `CheckoutService`. “Không phụ thuộc framework” không có nghĩa đẩy hết logic vào controller hay composition root.
+**The core still holds business rules:** validating limits, order IDs, and the sequence of calling both ports remains inside `CheckoutService`. "Framework-independent" does not mean pushing all logic into controllers or the composition root.
 
-### Lưu ý quan trọng về giao dịch và tác dụng phụ
+### Important note on transactions and side effects
 
-Ví dụ thực hiện `gateway.charge(...)` rồi mới `journal.save(...)`. Nếu thanh toán thành công nhưng lưu journal thất bại, **không có transaction nguyên tử giữa hai hệ thống**. DI, constructor injection và việc dùng một bean transaction manager đều không tự tạo tính nguyên tử cho lời gọi mạng bên ngoài.
+The example calls `gateway.charge(...)` and then `journal.save(...)`. If payment succeeds yet saving the journal fails, **there is no atomic transaction across the two systems**. DI, constructor injection, and using a transaction manager bean do not automatically make external network calls atomic.
 
-Ứng dụng thật cần chọn chính sách nhất quán phù hợp: idempotency key, trạng thái thanh toán, retry có kiểm soát, outbox, saga hoặc bù trừ khi thích hợp. Bài này tập trung vào **ranh giới phụ thuộc và khả năng kiểm thử**, không mô tả một hệ thống thanh toán production hoàn chỉnh.
+Real applications must choose an appropriate consistency policy: idempotency keys, payment statuses, controlled retries, outbox, sagas, or compensation when needed. This lesson focuses on **dependency boundaries and testability**, not describing a complete production payment system.
 
-## 5. Unit test không khởi động Spring hay bất kỳ container nào
+## 5. Unit Testing Without Booting Spring or Any Container
 
-Để chứng minh core có thể kiểm thử độc lập, ta dựng `CheckoutService` trực tiếp bằng constructor, cấp fake để quan sát tác dụng phụ và dùng `Clock.fixed` để kiểm soát thời gian.
+To prove the core is independently testable, we construct `CheckoutService` directly via its constructor, pass fakes to observe side effects, and use `Clock.fixed` to control time.
 
-Tạo **`FrameworkFreeCheckoutDemoTest.java`** cạnh file ví dụ:
+Create **`FrameworkFreeCheckoutDemoTest.java`** next to the example file:
 
 ~~~java
 import java.time.Clock;
@@ -299,7 +299,7 @@ public final class FrameworkFreeCheckoutDemoTest {
             lastOrderId = orderId;
             lastAmountVnd = amountVnd;
             if (fail) {
-                throw new IllegalStateException("Thanh toán thất bại");
+                throw new IllegalStateException("Payment failed");
             }
         }
     }
@@ -330,9 +330,9 @@ public final class FrameworkFreeCheckoutDemoTest {
             if (type.isInstance(failure)) {
                 return;
             }
-            throw new AssertionError("Sai loại ngoại lệ", failure);
+            throw new AssertionError("Wrong exception type", failure);
         }
-        throw new AssertionError("Thiếu ngoại lệ: " + type.getSimpleName());
+        throw new AssertionError("Missing exception: " + type.getSimpleName());
     }
 
     public static void main(String[] args) {
@@ -350,54 +350,54 @@ public final class FrameworkFreeCheckoutDemoTest {
         FrameworkFreeCheckoutDemo.Receipt receipt =
                 checkout.checkout("ORDER-100", 150_000);
 
-        check(gateway.calls == 1, "Phải thu tiền đúng một lần");
-        check("ORDER-100".equals(gateway.lastOrderId), "Sai mã đơn");
-        check(gateway.lastAmountVnd == 150_000, "Sai số tiền");
-        check(journal.saved.size() == 1, "Phải lưu một biên nhận");
-        check(journal.saved.get(0) == receipt, "Phải lưu kết quả trả về");
+        check(gateway.calls == 1, "Must charge exactly once");
+        check("ORDER-100".equals(gateway.lastOrderId), "Wrong order ID");
+        check(gateway.lastAmountVnd == 150_000, "Wrong amount");
+        check(journal.saved.size() == 1, "Must save one receipt");
+        check(journal.saved.get(0) == receipt, "Must save returned result");
         check(receipt.createdAt().equals(
                 Instant.parse("2026-01-01T00:00:00Z")),
-                "Thời gian phải lấy từ clock được tiêm");
+                "Timestamp must come from injected clock");
 
         expect(IllegalArgumentException.class,
                 () -> checkout.checkout("bad id", 100_000));
         expect(IllegalArgumentException.class,
                 () -> checkout.checkout("ORDER-101", 500));
-        check(gateway.calls == 1, "Dữ liệu sai không được gọi gateway");
-        check(journal.saved.size() == 1, "Dữ liệu sai không được ghi");
+        check(gateway.calls == 1, "Invalid input must not call gateway");
+        check(journal.saved.size() == 1, "Invalid input must not save");
 
         gateway.fail = true;
         expect(IllegalStateException.class,
                 () -> checkout.checkout("ORDER-102", 200_000));
-        check(gateway.calls == 2, "Lần lỗi vẫn thử gọi gateway");
+        check(gateway.calls == 2, "Failed attempt still calls gateway");
         check(journal.saved.size() == 1,
-                "Thanh toán thất bại không được ghi biên nhận");
+                "Failed payment must not record receipt");
 
         expect(NullPointerException.class,
                 () -> new FrameworkFreeCheckoutDemo.CheckoutService(
                         null, journal, fixed, 1_000, 1_000_000));
 
-        System.out.println("Tất cả kiểm thử đều đạt.");
+        System.out.println("All tests passed.");
     }
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac FrameworkFreeCheckoutDemo.java FrameworkFreeCheckoutDemoTest.java
 java FrameworkFreeCheckoutDemoTest
 ~~~
 
-Bài kiểm thử thực hiện được mà không cần context, profile, annotation, database hay mạng. Nó kiểm tra cả kết quả nghiệp vụ, điều kiện đầu vào, số lần gọi port và đường lỗi khi adapter từ chối thanh toán.
+These checks execute without any context, profile, annotation, database, or network. They verify business outcomes, input preconditions, port call counts, and failure paths when the adapter declines payment.
 
-Các test này **không chứng minh adapter HTTP hoặc JDBC thật hoạt động đúng**. Chúng chứng minh phần core có hành vi dự kiến với các hợp đồng đã công bố. Những hợp đồng đó cần được kiểm tra ở các tầng test khác để tránh fake và adapter thật hiểu khác nhau.
+These tests **do not prove real HTTP or JDBC adapters work properly**. They prove the core behaves as expected against published contracts. Those contracts still need verification at other test layers so fakes and real adapters do not diverge in understanding.
 
-## 6. Đưa cùng core vào Spring mà không sửa code nghiệp vụ
+## 6. Bringing the Same Core into Spring Without Editing Business Code
 
-Một DI container như Spring có thể tạo cùng object graph đã được lắp bằng `main()`. Nếu áp dụng Spring vào ứng dụng, hãy đặt cấu hình lắp ghép tại **phần ứng dụng/tích hợp** và giữ các kiểu core không import framework.
+A DI container like Spring can construct the exact same object graph wired in `main()`. When adopting Spring in an application, put wiring configuration in the **application/integration layer** and keep core types free of framework imports.
 
-Ví dụ cấu hình dưới đây là **mã minh họa Spring**, cần dependency và một application context Spring tương ứng; **không thuộc hai tệp Java thuần** đã chạy ở phần trước.
+The configuration example below is **Spring illustrative code**, requiring Spring dependencies and a matching Spring application context; it **does not belong to the two plain-Java files** run in the previous section.
 
 ~~~java
 import java.time.Clock;
@@ -410,13 +410,13 @@ class CheckoutWiring {
 
     @Bean
     FrameworkFreeCheckoutDemo.PaymentGateway paymentGateway() {
-        // Trong production có thể là HTTP adapter được cấu hình.
+        // In production this can be a configured HTTP adapter.
         return new FrameworkFreeCheckoutDemo.ConsolePaymentGateway();
     }
 
     @Bean
     FrameworkFreeCheckoutDemo.ReceiptJournal receiptJournal() {
-        // Trong production có thể là JDBC/JPA adapter.
+        // In production this can be a JDBC/JPA adapter.
         return new FrameworkFreeCheckoutDemo.InMemoryReceiptJournal();
     }
 
@@ -436,18 +436,18 @@ class CheckoutWiring {
 }
 ~~~
 
-Tại đây, `CheckoutWiring` là một dạng **composition root được thể hiện bằng cấu hình bean**. Spring gọi factory method để tạo bean và kết nối chúng theo các tham số. `CheckoutService` không thay đổi một dòng mã nào.
+Here, `CheckoutWiring` is a form of **composition root expressed as bean configuration**. Spring calls the factory methods to create beans and wires them according to their parameters. `CheckoutService` does not change a single line of code.
 
-Trong hệ thống thực, thay adapter demo bằng adapter production; giữ phần tạo HTTP client, cấu hình credentials, kết nối DB và giới hạn tài nguyên tại phía tích hợp. Khi có nhiều bean cùng type, cần cấu hình lựa chọn rõ ràng bằng qualifier hoặc cách giải quyết ứng viên phù hợp với framework. Đừng dựa vào tên biến tình cờ để quyết định một quy tắc nghiệp vụ quan trọng.
+In real systems, replace demo adapters with production adapters; keep HTTP client creation, credential configuration, DB connections, and resource limits on the integration side. When multiple beans share a type, explicitly configure selection via qualifiers or framework-appropriate candidate resolution. Never rely on accidental variable names to decide an important business rule.
 
-**Lưu ý vòng đời:** Spring có thể quản lý callback khởi tạo/hủy của bean do context sở hữu, nhưng việc tạo bean thành công **không có nghĩa** tài nguyên ngoài luôn hoạt động, và cũng không tự tạo transaction xuyên qua nhiều hệ thống. Cần xác định rõ scope, owner, shutdown và health/readiness theo ứng dụng.
+**Lifecycle note:** Spring can manage init/destroy callbacks for context-owned beans, yet successful bean creation **does not mean** external resources are healthy, nor does it automatically create transactions spanning multiple systems. Clarify scopes, owners, shutdown, and health/readiness per application.
 
-### Còn controller thì sao?
+### What about controllers?
 
-Một lớp controller phụ thuộc Spring là chuyện bình thường, vì trách nhiệm của nó chính là **điểm vào HTTP**. Nó nhận dữ liệu transport, thực hiện những kiểm tra ranh giới phù hợp, trích xuất danh tính đã xác thực từ cơ chế tin cậy, chuyển đổi dữ liệu sang đối số use case và ánh xạ kết quả/lỗi thành HTTP response.
+It is completely normal for a controller class to depend on Spring, because its responsibility is precisely the **HTTP entry point**. It receives transport data, runs appropriate boundary validations, extracts trusted authenticated identity, converts data into use-case arguments, and maps outcomes/errors to HTTP responses.
 
 ~~~java
-// Phác họa ranh giới, không phải chương trình độc lập.
+// Boundary sketch, not a standalone program.
 final class CheckoutHttpController {
     private final FrameworkFreeCheckoutDemo.CheckoutService checkout;
 
@@ -464,59 +464,59 @@ final class CheckoutHttpController {
 }
 ~~~
 
-Các kiểu `CheckoutRequest` và `ReceiptResponse` ở đoạn phác họa là DTO thuộc adapter HTTP, cần định nghĩa trong dự án thực. Mục tiêu của ví dụ là **hướng chuyển đổi**: controller biết use case, còn use case không biết controller.
+`CheckoutRequest` and `ReceiptResponse` in the sketch are DTOs belonging to the HTTP adapter, to be defined in a real project. The point of the example is **the direction of translation**: the controller knows the use case, while the use case does not know the controller.
 
-Cùng một `CheckoutService` có thể được dùng ở command-line, consumer xử lý message hoặc job chạy theo lịch bằng cách thay **adapter đầu vào**, không phải sao chép quy tắc nghiệp vụ vào từng entry point.
+The same `CheckoutService` can be used from a command-line tool, a message consumer, or a scheduled job by swapping the **inbound adapter**, rather than duplicating business rules into every entry point.
 
-## 7. Nên đặt annotation và metadata của framework ở đâu?
+## 7. Where Should Framework Annotations and Metadata Live?
 
-Không cần cấm tuyệt đối mọi annotation trong lõi. Nhưng nếu mục tiêu là tái sử dụng ngoài container, hãy đánh giá mỗi phụ thuộc vào framework: **nó phục vụ quy tắc nghiệp vụ hay chỉ phục vụ cách chạy ứng dụng?**
+There is no need to strictly ban every annotation in the core. However, if the goal is reusability outside the container, evaluate each framework dependency: **does it serve business rules or merely how the application is hosted?**
 
-| Thành phần | Có nên biết framework? | Vì sao |
+| Component | Should it know the framework? | Why |
 | --- | --- | --- |
-| Domain value object, tính toán, policy | Thường không | Có thể tạo và chạy bằng Java thuần |
-| Application use case/service | Tốt nhất tránh phụ thuộc DI container | API constructor rõ, dễ test và dùng lại |
-| Adapter JPA/JDBC/HTTP/messaging | Có, khi cần | Chức năng của nó là tích hợp với môi trường ngoài |
-| REST controller | Có, khi cần | Chịu trách nhiệm giao thức HTTP và chuyển đổi DTO |
-| Bean configuration/composition root | Có | Chịu trách nhiệm đăng ký, chọn bean, scope và lifecycle |
-| Validation của HTTP DTO | Có thể dùng validation framework | Đầu vào transport cần ràng buộc và thông báo lỗi riêng |
-| Invariant miền nghiệp vụ | Phải tồn tại trong core | Không được chỉ dựa vào annotation ở controller |
+| Domain value objects, calculations, policies | Usually no | Can be instantiated and run in plain Java |
+| Application use cases/services | Best to avoid DI container dependencies | Clean constructor API, easy to test and reuse |
+| JPA/JDBC/HTTP/messaging adapters | Yes, when needed | Their job is integrating with the external environment |
+| REST controllers | Yes, when needed | Responsible for HTTP protocol and DTO conversion |
+| Bean configuration/composition root | Yes | Responsible for registration, bean selection, scopes, and lifecycle |
+| HTTP DTO validation | Can use validation frameworks | Transport inputs need their own constraints and error messages |
+| Domain invariants | Must live in the core | Must not rely solely on annotations on controllers |
 
-Ví dụ, `@NotBlank` ở một HTTP DTO có thể giúp phát hiện request sai định dạng, nhưng **không thay thế** kiểm tra invariant nếu cùng use case còn được gọi từ CLI hoặc message consumer. Nếu loại bỏ adapter HTTP, core vẫn phải từ chối những đầu vào vi phạm quy tắc của nó.
+For example, `@NotBlank` on an HTTP DTO can help catch malformed requests, yet **does not replace** invariant checks if the same use case is also invoked from a CLI or message consumer. Even if the HTTP adapter is removed, the core must still reject inputs violating its rules.
 
-Tương tự, `@Transactional` có thể là cơ chế rất hữu ích cho một tác vụ ghi database khi được đặt ở **ranh giới transaction thích hợp**. Nhưng khi use case cũng gọi gateway bên ngoài, cần thiết kế consistency trên nhiều hệ thống; annotation transaction ở một class không tự biến hai tác dụng phụ thành một giao dịch nguyên tử.
+Likewise, `@Transactional` can be a very useful mechanism for database writes when placed at the **right transaction boundary**. Yet when a use case also calls an external gateway, consistency across multiple systems must be designed; a transaction annotation on a class does not turn two side effects into one atomic transaction.
 
-### Khi core thật sự cần một khả năng do framework cung cấp
+### When the core genuinely needs a framework-provided capability
 
-Đôi khi một use case cần gửi sự kiện, quản lý đơn vị công việc hoặc chạy chính sách retry. Hãy hỏi nó cần **khả năng** gì trước khi cho phép nó biết API framework.
+Sometimes a use case needs to emit events, manage a unit of work, or run retry policies. Ask what **capability** it needs before letting it know framework APIs.
 
-Ví dụ, thay vì để core trực tiếp gọi event bus của framework, có thể cung cấp một port `OrderEventPublisher` nếu đó là ranh giới đáng bảo vệ. Adapter sẽ quyết định dùng Kafka, message broker, event bus trong bộ nhớ hay cơ chế khác.
+For example, instead of letting the core call the framework's event bus directly, provide an `OrderEventPublisher` port if that is a boundary worth protecting. Adapters will decide whether to use Kafka, a message broker, an in-memory event bus, or another mechanism.
 
-Không nên tạo interface cho từng lời gọi `String`, `List` hoặc mỗi helper thuần túy. Chỉ thêm abstraction khi có một **điểm biến động/ranh giới trách nhiệm** thực sự.
+Do not create interfaces for every `String`, `List`, or pure helper. Only add abstractions where a genuine **point of variation/responsibility boundary** exists.
 
-## 8. Test theo các tầng: mỗi tầng trả lời câu hỏi khác nhau
+## 8. Layered Testing: Each Layer Answers a Different Question
 
-Giữ core độc lập không có nghĩa bỏ integration test. Một chiến lược kiểm thử tốt xác định rõ **điều gì phải được bảo đảm ở mỗi tầng**:
+Keeping the core independent does not mean skipping integration tests. A solid testing strategy defines clearly **what must be guaranteed at each layer**:
 
-| Tầng kiểm thử | Cách thực hiện | Điều được xác minh |
+| Testing layer | How performed | What is verified |
 | --- | --- | --- |
-| **Unit test core** | `new CheckoutService(fakeGateway, fakeJournal, fixedClock, ...)` | Quy tắc, thứ tự lời gọi, trường hợp lỗi, bất biến |
-| **Contract test port/adapter** | Cùng bộ tình huống đối với fake và adapter thật khi khả thi | Adapter hiểu đúng hợp đồng, dữ liệu/ngoại lệ tương thích |
-| **Integration test adapter** | Gọi HTTP sandbox, test database hoặc môi trường tích hợp cô lập | Mapping DTO, persistence, giao thức, cấu hình và kết nối |
-| **DI wiring/context test** | Khởi động container với cấu hình đại diện | Bean đủ, qualifier đúng, graph dựng được, scope/hook hợp lệ |
-| **End-to-end test** | Đi qua adapter đầu vào và hệ thống liên quan | Hành vi của luồng ứng dụng ở mức người dùng hoặc tác vụ |
+| **Core unit tests** | `new CheckoutService(fakeGateway, fakeJournal, fixedClock, ...)` | Rules, call ordering, error cases, invariants |
+| **Port/adapter contract tests** | Same scenario suite run against fakes and real adapters when feasible | Adapters understand contracts identically; compatible data/exceptions |
+| **Adapter integration tests** | Call HTTP sandbox, test database, or isolated integration environment | DTO mapping, persistence, protocols, config, and connectivity |
+| **DI wiring/context tests** | Boot container with representative config | Beans present, qualifiers right, graph builds, scopes/hooks valid |
+| **End-to-end tests** | Go through inbound adapters and involved systems | Application flow behavior at user or job level |
 
-Nếu tất cả test đều khởi động Spring context, lỗi nghiệp vụ nhỏ có thể bị che bởi cấu hình profile, database hoặc điều kiện mạng. Ngược lại, nếu **chỉ có** unit test dùng fake, một adapter production bị ánh xạ sai hoặc bean thiếu binding vẫn có thể làm ứng dụng hỏng.
+If every test boots the Spring context, small business bugs can be obscured by profile, database, or network conditions. Conversely, if **only** unit tests with fakes exist, a mismapped production adapter or missing bean binding can still break the application.
 
-Đề xuất thực hành là **nhiều unit test nhanh và độc lập, ít nhưng đủ integration/wiring test có mục đích**, cùng các test hệ thống cho hành vi quan trọng. Số lượng cụ thể phụ thuộc rủi ro và quy mô dự án; không cần một tỷ lệ cố định.
+A practical guideline is **many fast, isolated unit tests, fewer yet targeted integration/wiring tests**, plus system tests for critical flows. Exact counts depend on project risk and scale; no fixed ratio is required.
 
-### Kiểm thử một lỗi wiring không phải kiểm thử nghiệp vụ
+### Testing a wiring bug is not testing business logic
 
-Ví dụ, `CheckoutService` hoạt động với fake không bảo đảm `PaymentGateway` production đã được container đăng ký. Một test context riêng nên xác nhận ứng dụng có đúng adapter cho môi trường đích, không có hai bean không phân biệt được, không giữ sai request scope, và có callback đóng tài nguyên. Đó là trách nhiệm của **bản lắp ghép**, không nên ép unit test core gánh.
+For example, `CheckoutService` working with fakes does not guarantee the production `PaymentGateway` is registered with the container. A dedicated context test should confirm the application has the right adapter for the target environment, no two indistinguishable beans, no improper request-scope retention, and proper resource-closing callbacks. That is the responsibility of the **wiring layer**, not something core unit tests should carry.
 
-## 9. Tái sử dụng ở CLI, batch và worker mà không tạo lại nghiệp vụ
+## 9. Reusing Across CLI, Batch, and Workers Without Rewriting Business Logic
 
-Một kiến trúc tách core khỏi container cho phép tái sử dụng cùng class trong nhiều hình thức thực thi:
+An architecture separating core from container allows reusing the same classes across multiple execution forms:
 
 ~~~mermaid
 flowchart LR
@@ -531,88 +531,88 @@ flowchart LR
     Database["DatabaseJournal"] -.-> Journal
 ~~~
 
-Điều được tái sử dụng là **quy tắc và API use case**. Mỗi ứng dụng có thể tạo một object graph khác nhau:
+What is reused are the **rules and use-case APIs**. Each application can build a different object graph:
 
-- **CLI:** tạo adapter cục bộ, gọi use case một lần rồi kết thúc.
-- **Web:** container tạo và chia sẻ các bean cần thiết, controller gọi use case khi có request.
-- **Worker:** composition root riêng tạo các adapter phù hợp cho queue, transaction và job.
+- **CLI:** constructs local adapters, invokes the use case once, and exits.
+- **Web:** container constructs and shares needed beans; controllers invoke the use case on incoming requests.
+- **Worker:** its own composition root constructs adapters suited to queues, transactions, and jobs.
 
-Không nhất thiết cả ba entry point phải sử dụng **cùng instance**, cùng config hoặc cùng scope. Việc dùng lại mã không đồng nghĩa dùng lại tài nguyên vật lý hay quyền truy cập; mỗi môi trường phải cấu hình xác thực, phân quyền, timeout và ownership theo nhu cầu của nó.
+All three entry points do not necessarily share **the same instances**, configurations, or scopes. Code reuse does not mean sharing physical resources or permissions; each environment must configure authentication, authorization, timeouts, and ownership according to its needs.
 
-Một thư viện core độc lập giúp nhiều ứng dụng dùng chung quy tắc, nhưng cần giữ API ổn định, xử lý lỗi rõ ràng và tránh để đối tượng vận chuyển của từng framework rò rỉ vào hợp đồng public.
+An independent core library lets multiple applications share rules, yet must keep APIs stable, handle errors clearly, and avoid leaking transport objects from individual frameworks into public contracts.
 
-## 10. Những ranh giới đặc biệt: scope, transaction, thời gian và tác vụ nền
+## 10. Special Boundaries: Scopes, Transactions, Time, and Background Tasks
 
-### 10.1. Scope và captive dependency
+### 10.1. Scopes and captive dependencies
 
-Một `CheckoutService` dùng chung có thể giữ `PaymentGateway` và `ReceiptJournal` dùng chung nếu chúng hỗ trợ việc đó. Nhưng nó **không nên giữ trực tiếp request context, session hoặc transaction chỉ sống trong một yêu cầu**, dù container cho phép tiêm tham chiếu nào đó qua cơ chế đặc biệt.
+A shared `CheckoutService` can hold shared `PaymentGateway` and `ReceiptJournal` instances if they support sharing. However, it **should not directly retain a request context, session, or transaction living only for a single request**, even if the container allows injecting some reference via special mechanisms.
 
-Trong Java thuần, có thể truyền dữ liệu request hợp lệ qua tham số phương thức hoặc tạo một use case request-scoped bằng factory. Trong container, scoped proxy/provider có thể giúp resolve đối tượng trong scope hiện hành, nhưng **không kéo dài thời gian sống của request**.
+In plain Java, valid request data can be passed via method parameters or a request-scoped use case can be created via a factory. In containers, scoped proxies/providers can help resolve the current scope's object, yet **do not extend the request's lifetime**.
 
-### 10.2. Transaction và consistency
+### 10.2. Transactions and consistency
 
-Một use case cần transaction database có thể được thực thi bên trong một wrapper/orchestrator tại phía ứng dụng tích hợp, hoặc dùng một abstraction đơn vị công việc nếu có lợi ích kiến trúc thật. Điều quan trọng là **chọn đúng phạm vi transaction và tránh gọi tác dụng phụ ngoài hệ quản trị như thể chúng cùng một transaction**.
+A use case needing a database transaction can be executed inside a wrapper/orchestrator on the integration application side, or use a unit-of-work abstraction if it brings real architectural value. What matters is **choosing the right transaction boundary and avoiding treating external side effects as if they shared the same transaction**.
 
-Không phải cứ chuyển `@Transactional` ra khỏi core là hệ thống tự đúng; phải đảm bảo cơ chế transaction thực sự bao trùm những truy cập dữ liệu cần bao trùm. Nếu dùng proxy-based transaction framework, việc gọi qua proxy, method visibility và quy tắc framework cũng ảnh hưởng đến hiệu lực của annotation.
+Simply moving `@Transactional` out of the core does not automatically make the system right; you must ensure the transaction mechanism actually wraps the data accesses it needs to cover. When using a proxy-based transaction framework, calling through the proxy, method visibility, and framework rules also affect whether the annotation takes effect.
 
-### 10.3. Thời gian, ngẫu nhiên và cấu hình
+### 10.3. Time, randomness, and configuration
 
-Tránh gọi `Instant.now()` hoặc đọc biến môi trường rải rác trong logic cần kiểm thử tất định. Tiêm `Clock` hoặc value object cấu hình qua constructor giúp test cố định thời gian và thay chính sách mà không cần thay môi trường toàn tiến trình.
+Avoid scattering `Instant.now()` calls or environment-variable reads inside logic requiring deterministic tests. Injecting `Clock` or configuration value objects via the constructor lets tests fix time and swap policies without mutating process-wide environment state.
 
-Không nhất thiết phải tạo interface tự chế thay cho mọi API JDK. `Clock` là một abstract class do Java cung cấp, đã đủ làm seam cho nhiều bài toán thời gian.
+You do not need to invent custom interfaces for every JDK API. `Clock` is an abstract class supplied by Java that already serves as a clean seam for many time-related problems.
 
-### 10.4. Async và request context
+### 10.4. Async and request contexts
 
-Khi việc xử lý được đẩy sang executor/queue, đừng giữ lại `HttpServletRequest` hay request-scoped object trong lambda chạy sau khi HTTP request kết thúc. Hãy chuyển thành **command/job data phù hợp và có vòng đời độc lập**, đồng thời áp dụng kiểm tra quyền và chính sách bảo vệ dữ liệu khi thực thi.
+When work is handed off to an executor/queue, do not retain `HttpServletRequest` or request-scoped objects in a lambda running after the HTTP request finishes. Convert them into **appropriate command/job data with an independent lifecycle**, and apply authorization checks and data-protection policies during execution.
 
-Một DI container có thể quản lý bean của worker nhưng không tự đảm bảo context của HTTP request tồn tại ở một thread khác, hoặc đảm bảo retry/idempotency đúng nghiệp vụ.
+A DI container can manage worker beans yet does not automatically guarantee an HTTP request's context exists on another thread, nor ensure business-correct retries/idempotency.
 
-## 11. Checklist review: core có thực sự độc lập với container không?
+## 11. Review Checklist: Is the Core Truly Container-Independent?
 
-Khi xem một lớp use case, thử trả lời những câu sau:
+When reviewing a use-case class, try answering these questions:
 
-1. Tôi có thể tạo lớp bằng `new` với các dependency cần thiết mà không cần `ApplicationContext` không?
-2. Constructor có nêu rõ dependency bắt buộc, các tham số cấu hình và invariant không?
-3. Core có import `HttpServletRequest`, `ResponseEntity`, client SDK, entity của ORM hoặc API container chỉ để chạy nghiệp vụ không?
-4. Port có mô tả khả năng bên sử dụng cần, thay vì sao chép toàn bộ API của adapter ngoài không?
-5. Tôi có thể thay adapter thật bằng fake và cố định thời gian trong unit test không?
-6. Những thông tin chỉ có ở request/job có được truyền và sử dụng trong đúng scope không?
-7. Ai tạo, dùng và đóng pool, connection, file hoặc client dùng chung?
-8. Logic xác thực và dữ liệu nhạy cảm có được xử lý tại ranh giới tin cậy, không dựa vào tên bean/qualifier không?
-9. Khi thay Spring bằng một entry point CLI, phần mã nào phải thay: **wiring/adapter** hay cả thuật toán nghiệp vụ?
-10. Có một test lắp ghép kiểm tra cấu hình bean quan trọng và lifecycle, ngoài unit test core hay chưa?
+1. Can I instantiate the class with `new` and its required dependencies without needing `ApplicationContext`?
+2. Does the constructor clearly declare required dependencies, configuration parameters, and invariants?
+3. Does the core import `HttpServletRequest`, `ResponseEntity`, client SDKs, ORM entities, or container APIs just to run business logic?
+4. Do ports describe capabilities the consumer needs rather than copying the entire API of an external adapter?
+5. Can I replace real adapters with fakes and freeze time in unit tests?
+6. Is information available only per request/job passed and used within the right scope?
+7. Who creates, uses, and closes shared pools, connections, files, or clients?
+8. Are authorization logic and sensitive data handled at trusted boundaries, rather than relying on bean names/qualifiers?
+9. When replacing Spring with a CLI entry point, which code has to change: **wiring/adapters** or business algorithms too?
+10. Is there a wiring test verifying critical bean configuration and lifecycles in addition to core unit tests?
 
-Nếu phần lớn câu trả lời cho thấy **chỉ adapter và composition root phụ thuộc framework**, kiến trúc đang có cơ sở tốt cho kiểm thử nhanh và tái sử dụng.
+If most answers show that **only adapters and the composition root depend on the framework**, the architecture has a strong foundation for fast testing and reuse.
 
-### Những sai lầm cần tránh
+### Mistakes to avoid
 
-| Cách làm | Vì sao gây vấn đề | Cách tiếp cận tốt hơn |
+| Practice | Why it causes problems | Better approach |
 | --- | --- | --- |
-| Core tự gọi `context.getBean(...)` | Ẩn dependency, làm core phụ thuộc container | Constructor injection hoặc factory chuyên biệt |
-| Đưa hết nghiệp vụ vào controller | Không tái sử dụng ở CLI/worker; test HTTP phải gánh logic | Controller mỏng, use case rõ |
-| Chuyển mọi thứ sang interface | Phức tạp không cần thiết cho helper/value object ổn định | Abstraction ở ranh giới biến động thực |
-| Chỉ kiểm tra HTTP DTO mà không bảo vệ invariant core | Entry point khác có thể tạo trạng thái sai | Validate ranh giới và bảo vệ invariant tại core |
-| Dùng bean singleton giữ dữ liệu request trong field | Sai scope, lẫn dữ liệu giữa request | Method injection, request factory hoặc scoped provider đúng |
-| Test tất cả bằng `@SpringBootTest` | Chậm và dễ phụ thuộc môi trường | Unit test trực tiếp + integration test có mục đích |
-| Chỉ test bằng fake, không test adapter/wiring | Không thấy lỗi mapping, thiếu bean và vấn đề lifecycle | Test port contract, adapter và context |
-| Dùng `@Transactional` để “bảo đảm” cả thanh toán mạng và DB | Transaction DB không bao trùm hệ ngoài | Thiết kế consistency, retry/idempotency phù hợp |
-| Service tự đóng dependency dùng chung | Các consumer khác có thể dùng resource đã đóng | Composition root/lifecycle manager sở hữu resource |
-| Đẩy mọi lựa chọn adapter vào domain | Core biết môi trường, vendor, profile | Chọn adapter tại wiring, truyền hợp đồng vào core |
+| Core calls `context.getBean(...)` itself | Hides dependencies, couples core to container | Constructor injection or dedicated factory |
+| Putting all business logic into controllers | Cannot reuse in CLI/workers; HTTP tests bear business logic | Thin controllers, clear use cases |
+| Turning everything into interfaces | Unnecessary complexity for stable helpers/value objects | Abstractions at real points of variation |
+| Validating only HTTP DTOs without protecting core invariants | Other entry points can create invalid state | Validate at boundaries and protect invariants in core |
+| Using singleton beans to hold request data in fields | Wrong scope, mixes data across requests | Method injection, request factories, or proper scoped providers |
+| Testing everything with `@SpringBootTest` | Slow and prone to environment dependencies | Direct unit tests + targeted integration tests |
+| Testing only with fakes, skipping adapter/wiring tests | Misses mapping bugs, missing beans, and lifecycle issues | Test port contracts, adapters, and context |
+| Using `@Transactional` to "guarantee" both network payment and DB | DB transactions do not span external systems | Design consistency, retries/idempotency properly |
+| Service closes shared dependencies itself | Other consumers may use an already-closed resource | Composition root/lifecycle manager owns resources |
+| Pushing all adapter selection into the domain | Core becomes aware of environment, vendors, profiles | Select adapters in wiring; pass contracts into core |
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Tách framework khỏi use case.** Một `InvoiceService` đang nhận `HttpServletRequest`, gọi `getBean("invoiceRepository")`, sau đó trả `ResponseEntity`. Hãy thiết kế lại constructor, input/output của use case, một port repository và controller chuyển đổi HTTP. Giải thích lớp nào được phép import framework.
+**Exercise 1 — Decoupling a framework from a use case.** An `InvoiceService` currently accepts `HttpServletRequest`, calls `getBean("invoiceRepository")`, and returns `ResponseEntity`. Redesign the constructor, use-case input/output, a repository port, and an HTTP translation controller. Explain which classes are allowed to import the framework.
 
-**Bài 2 — Test không có container.** Dùng `FrameworkFreeCheckoutDemo`, bổ sung một `DiscountPolicy` thuần Java vào constructor. Tạo fake gateway/journal và `Clock.fixed` để kiểm tra tổng tiền sau giảm giá, đầu vào không hợp lệ và đúng số lần gọi các port.
+**Exercise 2 — Container-free testing.** Using `FrameworkFreeCheckoutDemo`, add a plain-Java `DiscountPolicy` to the constructor. Create fake gateway/journal implementations and `Clock.fixed` to verify discounted totals, invalid inputs, and exact port call counts.
 
-**Bài 3 — Thay adapter.** Viết `LoggingPaymentGateway` hoặc `SandboxPaymentGateway` khác. Giữ nguyên `CheckoutService` và thay chỉ một dòng cấu hình tại composition root. Sau đó phác họa một `@Bean` tương ứng ở lớp Spring wiring.
+**Exercise 3 — Swapping adapters.** Write another `LoggingPaymentGateway` or `SandboxPaymentGateway`. Leave `CheckoutService` unchanged and change only one configuration line at the composition root. Then sketch a corresponding `@Bean` in the Spring wiring class.
 
-**Bài 4 — Tái sử dụng trong hai entry point.** Thiết kế một CLI command và một HTTP controller cùng gọi `CheckoutService`. So sánh loại input, nơi lấy danh tính đáng tin cậy, cách chuyển lỗi sang exit code/HTTP response và những quy tắc nghiệp vụ chung.
+**Exercise 4 — Reusing across two entry points.** Design a CLI command and an HTTP controller that both call `CheckoutService`. Compare input types, where trusted identity comes from, how errors map to exit codes/HTTP responses, and which business rules are shared.
 
-**Bài 5 — Scope và vòng đời.** Cho một bean dùng chung giữ `RequestContext` thật trong field. Hãy viết test hai request khác nhau làm lộ lỗi, sửa bằng tham số phương thức hoặc factory theo request và chỉ ra trách nhiệm đóng resource.
+**Exercise 5 — Scope and lifecycle.** Given a shared bean holding a real `RequestContext` in a field, write a test with two different requests that exposes the bug, fix it using method parameters or a per-request factory, and clarify resource-closing responsibility.
 
-**Bài 6 — Phân ranh giới kiểm thử.** Lập bảng test cho một adapter lưu receipt bằng JDBC: những gì unit test của core có thể xác minh; những gì cần test với database; và những gì chỉ có test khởi động Spring context mới phát hiện.
+**Exercise 6 — Partitioning test boundaries.** Create a test matrix for a JDBC-backed receipt-saving adapter: what core unit tests can verify; what must be tested against a database; and what only a Spring context startup test catches.
 
-**Bài 7 — Xử lý nhất quán nghiệp vụ.** Nếu `gateway.charge` thành công nhưng `journal.save` lỗi, hãy mô tả trạng thái thực tế có thể xảy ra. Đề xuất một cơ chế khôi phục có tính idempotent và giải thích vì sao DI container không phải cơ chế transaction xuyên hệ thống.
+**Exercise 7 — Handling business consistency.** If `gateway.charge` succeeds yet `journal.save` fails, describe the real-world state that can occur. Propose an idempotent recovery mechanism and explain why a DI container is not a cross-system transaction mechanism.
 
-Điểm cốt lõi: **framework có thể tạo và quản lý object graph, nhưng hành vi nghiệp vụ nên được mô tả bằng các hợp đồng Java rõ ràng**. Khi giữ controller/adapter ở rìa, lắp ghép tại composition root, quản lý scope/vòng đời có chủ đích và kiểm thử core trực tiếp, bạn có thể chuyển từ DI thủ công sang DI container mà không đánh mất khả năng kiểm thử và tái sử dụng ở môi trường khác.
+Key takeaway: **a framework can construct and manage the object graph, while business behavior should be expressed through clear Java contracts**. By keeping controllers/adapters at the edges, wiring at the composition root, managing scopes/lifecycles deliberately, and testing the core directly, you can move from manual DI to a DI container without losing testability or reusability in other environments.

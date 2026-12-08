@@ -1,308 +1,308 @@
-# Lưu mật khẩu bằng hàm dẫn xuất khóa có salt và chi phí thích hợp
+# Storing Passwords Using Salted, Cost-Tuned Key Derivation Functions
 
-## 1. Vì sao không lưu mật khẩu trực tiếp?
+## 1. Why Not Store Passwords Directly?
 
-Hệ thống xác thực cần kiểm tra người dùng có biết mật khẩu đã đăng ký hay không. Máy chủ không cần khôi phục mật khẩu gốc để làm việc đó. Thay vào đó, máy chủ lưu một **bản xác minh mật khẩu (password verifier)** được tạo từ mật khẩu bằng một hàm dẫn xuất khóa chuyên dụng.
+An authentication system needs to verify whether a user knows their registered password. A server does not need to recover the original password to do so. Instead, the server stores a **password verifier** generated from the password using a dedicated key derivation function.
 
-Nếu cơ sở dữ liệu bị lộ, kẻ tấn công có thể lấy các verifier và thử đoán mật khẩu ngoại tuyến. Mục tiêu của thiết kế lưu trữ là làm cho mỗi lần đoán tốn tài nguyên đáng kể, đồng thời khiến việc dùng chung kết quả tính trước giữa các tài khoản trở nên khó khăn.
+If the database is compromised, an attacker can obtain these verifiers and attempt offline password guessing. The goal of storage design is to make each guess consume substantial resources while making it difficult to share precomputed results across accounts.
 
-Quy trình cơ bản:
+Basic workflow:
 
-1. Nhận mật khẩu dưới dạng byte theo một quy ước encoding thống nhất.
-2. Tạo salt ngẫu nhiên, duy nhất cho thông tin xác thực đó.
-3. Chạy password-based key derivation function (password KDF) với salt và tham số chi phí.
-4. Lưu thuật toán, phiên bản, tham số, salt và kết quả dẫn xuất.
-5. Khi đăng nhập, lấy verifier đã lưu, chạy lại cùng KDF với mật khẩu người dùng nhập và so sánh kết quả bằng cơ chế phù hợp.
+1. Accept the password as bytes according to a consistent encoding convention.
+2. Generate a unique, random salt for that credential.
+3. Run a password-based key derivation function (password KDF) with the salt and cost parameters.
+4. Store the algorithm, version, parameters, salt, and derived output.
+5. Upon login, retrieve the stored verifier, re-run the same KDF on the user-entered password, and compare the result using an appropriate mechanism.
 
-Mô hình khái quát:
+General model:
 
 \[
 verifier = KDF(password, salt, parameters)
 \]
 
-Salt và parameters thường được lưu cùng verifier. Chúng không cần giữ bí mật. Một số hệ thống bổ sung **pepper**, là bí mật phía máy chủ được quản lý riêng và không lưu cùng cơ sở dữ liệu tài khoản.
+The salt and parameters are typically stored alongside the verifier. They do not need to be kept secret. Some systems add a **pepper**, which is a server-side secret managed separately and not stored in the account database.
 
-## 2. Hash nhanh không phù hợp để lưu mật khẩu
+## 2. Fast Hashes Are Unsuitable for Storing Passwords
 
-### 2.1. Hash mật mã thông thường
+### 2.1. General-Purpose Cryptographic Hashes
 
-Các hàm như MD5, SHA-1, SHA-256 hoặc SHA-512 được thiết kế để tính nhanh trên dữ liệu tùy ý. Tốc độ cao hữu ích cho checksum và nhiều ứng dụng mật mã, nhưng lại bất lợi khi lưu password verifier: kẻ tấn công có thể thử số lượng rất lớn mật khẩu dự đoán trong thời gian ngắn, đặc biệt khi dùng GPU hoặc phần cứng chuyên dụng.
+Functions such as MD5, SHA-1, SHA-256, or SHA-512 are designed to compute quickly over arbitrary data. High speed is beneficial for checksums and many cryptographic applications, yet detrimental when storing password verifiers: an attacker can test massive numbers of candidate passwords in a short time, especially using GPUs or specialized hardware.
 
-Không nên lưu trực tiếp:
+Never store directly:
 
 \[
 SHA256(password)
 \]
 
-Cũng không nên tự ghép salt rồi hash một lần:
+Nor should you manually concatenate a salt and hash once:
 
 \[
 SHA256(salt \parallel password)
 \]
 
-Việc thêm salt không biến một hash nhanh thành password KDF. Salt chống việc dùng chung bảng tra cứu và khiến mỗi tài khoản cần được đoán riêng, nhưng tốc độ thử đoán vẫn quá cao nếu hàm nền chỉ là hash nhanh.
+Adding a salt does not turn a fast hash into a password KDF. A salt defeats shared lookup tables and forces each account to be guessed individually, yet guessing speed remains far too high if the underlying function is merely a fast hash.
 
-### 2.2. Password KDF có chủ đích tốn tài nguyên
+### 2.2. Intentionally Resource-Intensive Password KDFs
 
-Password KDF được thiết kế để mỗi lần tính verifier có chi phí đáng kể. Các thuật toán phổ biến:
+Password KDFs are designed so that computing each verifier incurs significant cost. Common algorithms:
 
-- **Argon2id:** lựa chọn hiện đại thường được ưu tiên khi thư viện và nền tảng hỗ trợ. Thuật toán có thể tiêu thụ nhiều bộ nhớ và thời gian, giúp tăng chi phí tấn công song song.
-- **scrypt:** KDF memory-hard, dùng bộ nhớ đáng kể để làm tăng chi phí cho phần cứng chuyên dụng.
-- **bcrypt:** thuật toán password hashing có cost factor điều chỉnh được, đã được dùng rộng rãi trong thời gian dài.
-- **PBKDF2:** KDF dựa trên HMAC và số vòng lặp; hữu ích trong môi trường cần tương thích hoặc tuân thủ yêu cầu chuẩn hóa cụ thể, nhưng không có đặc tính memory-hard như Argon2id/scrypt.
+- **Argon2id:** a modern choice generally preferred when supported by libraries and platforms. It can consume substantial memory and time, raising the cost of parallel attacks.
+- **scrypt:** a memory-hard KDF that uses significant memory to raise the cost for specialized hardware.
+- **bcrypt:** a password hashing algorithm with an adjustable cost factor that has seen widespread long-term use.
+- **PBKDF2:** an HMAC-based KDF using an iteration count; useful in environments requiring compatibility or compliance with specific standards, yet lacking the memory-hard properties of Argon2id/scrypt.
 
-Không nên tự thiết kế thuật toán password hashing bằng cách lặp SHA-256 hoặc ghép nhiều hash theo cách riêng. Hãy dùng thư viện mật mã đã được kiểm chứng, có API tạo salt, encode tham số và verify.
+Do not design your own password hashing algorithm by iterating SHA-256 or combining multiple hashes in an ad-hoc manner. Use a vetted cryptographic library providing APIs for salt generation, parameter encoding, and verification.
 
-### 2.3. Phân biệt hash, encryption và KDF
+### 2.3. Distinguishing Hashes, Encryption, and KDFs
 
-| Cơ chế | Có thể khôi phục dữ liệu gốc? | Mục đích chính | Dùng để lưu verifier mật khẩu? |
+| Mechanism | Can Recover Original Data? | Primary Purpose | Use for Storing Password Verifiers? |
 |---|---|---|---|
-| Hash mật mã nhanh | Không | Tạo digest, kiểm tra toàn vẹn | Không dùng trực tiếp |
-| Mã hóa đối xứng | Có, nếu có khóa giải mã | Giữ bí mật dữ liệu có thể cần đọc lại | Không |
-| Password KDF | Không có phép đảo thực tế; phải thử mật khẩu ứng viên | Tạo verifier/khóa với chi phí điều chỉnh | Có |
-| Password KDF memory-hard | Không có phép đảo thực tế; phải thử mật khẩu ứng viên | Làm tăng chi phí đoán mật khẩu bằng tài nguyên tính toán và bộ nhớ | Thường là lựa chọn tốt |
+| Fast cryptographic hash | No | Produce digests, check integrity | Do not use directly |
+| Symmetric encryption | Yes, with decryption key | Keep data confidential that may need to be read back | No |
+| Password KDF | No practical inverse; must test candidate passwords | Generate verifiers/keys with tunable cost | Yes |
+| Memory-hard password KDF | No practical inverse; must test candidate passwords | Raise password-guessing cost using compute and memory resources | Often the preferred choice |
 
-Mật khẩu đăng nhập không cần được giải mã lại. Nếu ứng dụng cần gửi mật khẩu gốc cho hệ thống khác, cần xem lại thiết kế xác thực và ranh giới tin cậy.
+Login passwords never need to be decrypted back. If an application needs to forward raw passwords to another system, revisit the authentication design and trust boundaries.
 
-## 3. Salt: giá trị ngẫu nhiên riêng cho từng mật khẩu
+## 3. Salt: A Unique Random Value per Password
 
-### 3.1. Salt là gì?
+### 3.1. What Is a Salt?
 
-**Salt** là chuỗi byte ngẫu nhiên được tạo riêng cho mỗi lần thiết lập hoặc thay đổi mật khẩu. KDF nhận cả mật khẩu và salt:
+A **salt** is a random byte sequence generated specifically for each password creation or change. The KDF takes both the password and the salt:
 
 \[
 verifier = KDF(password, salt, parameters)
 \]
 
-Hai tài khoản dùng cùng mật khẩu nhưng salt khác nhau sẽ có verifier khác nhau. Điều này ngăn kẻ tấn công tính một hash cho một mật khẩu rồi dùng kết quả đó để kiểm tra hàng loạt tài khoản.
+Two accounts using the same password with different salts produce different verifiers. This prevents an attacker from computing one hash for a password and using that result to test large numbers of accounts simultaneously.
 
-Salt không phải mật khẩu thứ hai và không cần giữ bí mật. Salt thường được lưu công khai cùng verifier để hệ thống có thể tính lại khi đăng nhập.
+A salt is not a second password and does not need to be kept secret. Salts are typically stored publicly alongside the verifier so the system can recompute on login.
 
-### 3.2. Salt cần ngẫu nhiên và duy nhất
+### 3.2. Salts Must Be Random and Unique
 
-Salt nên được tạo từ **cryptographically secure random number generator (CSPRNG)** của hệ điều hành hoặc thư viện mật mã. Không dùng:
+Salts should be generated from the OS or cryptographic library's **cryptographically secure random number generator (CSPRNG)**. Never use:
 
-- Username hoặc email làm salt.
-- Thời gian hiện tại hoặc số thứ tự tài khoản.
-- Hàm rand hoặc PRNG không dành cho mục đích mật mã.
-- Một salt cố định dùng chung cho mọi tài khoản.
-- Salt ngắn hoặc có thể đoán được.
+- Usernames or email addresses as salts.
+- Current timestamps or account sequence numbers.
+- `rand` functions or non-cryptographic PRNGs.
+- A fixed salt shared across all accounts.
+- Short or predictable salts.
 
-Một độ dài thường dùng là ít nhất 16 byte ngẫu nhiên cho mỗi verifier mới, trừ khi chuẩn hoặc thư viện được chọn quy định khác. Điều quan trọng là dùng API tạo salt của thư viện password KDF khi có sẵn và tuân thủ yêu cầu của thư viện.
+A common length is at least 16 random bytes per new verifier, unless the chosen standard or library specifies otherwise. Critically, use the password KDF library's built-in salt generation API when available and follow library guidelines.
 
-### 3.3. Salt có chống đoán mật khẩu yếu không?
+### 3.3. Does a Salt Prevent Guessing Weak Passwords?
 
-Salt không làm mật khẩu yếu trở nên mạnh. Nếu người dùng chọn một mật khẩu phổ biến, kẻ tấn công vẫn có thể đoán mật khẩu đó cho từng tài khoản bằng cách chạy KDF với salt tương ứng.
+A salt does not make a weak password strong. If a user chooses a common password, an attacker can still guess that password for each account individually by running the KDF with that account's salt.
 
-Salt giúp:
+A salt helps:
 
-- Ngăn một bảng rainbow table dùng chung cho nhiều salt.
-- Ngăn phát hiện nhanh các tài khoản có cùng mật khẩu chỉ bằng cách so sánh verifier.
-- Buộc kẻ tấn công tính riêng từng ứng viên cho từng salt.
+- Prevent a single rainbow table from working across multiple salts.
+- Prevent quick detection of accounts sharing the same password merely by comparing verifiers.
+- Force an attacker to evaluate every candidate separately per salt.
 
-Salt không giúp:
+A salt does not:
 
-- Tăng entropy của mật khẩu.
-- Ngăn thử đoán ngoại tuyến nếu cơ sở dữ liệu verifier bị lộ.
-- Thay thế KDF chậm hoặc memory-hard.
-- Thay thế MFA, giới hạn đăng nhập hoặc chính sách mật khẩu tốt.
+- Increase password entropy.
+- Prevent offline guessing if the verifier database leaks.
+- Replace a slow or memory-hard KDF.
+- Replace MFA, login rate limiting, or sound password policies.
 
-## 4. Chi phí KDF và cách chọn tham số
+## 4. KDF Cost and Parameter Selection
 
-### 4.1. Chi phí cần điều chỉnh được
+### 4.1. Costs Must Be Tunable
 
-Password KDF thường có các tham số ảnh hưởng tới tài nguyên cần dùng:
+Password KDFs typically expose parameters affecting required resources:
 
-- **Memory cost:** lượng bộ nhớ thuật toán sử dụng.
-- **Time cost / iterations:** số vòng hoặc số lần xử lý.
-- **Parallelism:** mức song song hoặc số lane/worker được dùng.
-- **Output length:** độ dài kết quả dẫn xuất.
-- **Salt length:** độ dài salt.
+- **Memory cost:** amount of memory consumed by the algorithm.
+- **Time cost / iterations:** number of rounds or passes.
+- **Parallelism:** concurrency level or number of lanes/workers used.
+- **Output length:** length of the derived output.
+- **Salt length:** length of the salt.
 
-Ý nghĩa và cách kết hợp các tham số phụ thuộc thuật toán. Ví dụ, Argon2id có memory cost, time cost và parallelism; PBKDF2 chủ yếu điều chỉnh số vòng lặp; bcrypt dùng cost factor làm tăng số vòng xử lý theo cấp số nhân.
+Parameter semantics and interactions depend on the algorithm. For instance, Argon2id has memory cost, time cost, and parallelism; PBKDF2 primarily tunes iteration count; bcrypt uses a cost factor that scales processing time exponentially.
 
-### 4.2. Tăng cost có hai mặt
+### 4.2. Increasing Cost Has Two Sides
 
-Cost cao làm mỗi lần đoán ngoại tuyến tốn kém hơn, nhưng cũng làm máy chủ tiêu thụ nhiều CPU và RAM hơn cho mỗi lần đăng nhập hợp lệ.
+Higher cost makes each offline guess more expensive, yet also makes the server consume more CPU and RAM for every legitimate login.
 
-Nếu cấu hình quá thấp, verifier dễ bị đoán hơn. Nếu cấu hình quá cao, nhiều đăng nhập đồng thời có thể làm cạn RAM, tăng latency hoặc tạo điều kiện từ chối dịch vụ.
+If configured too low, verifiers are easier to guess. If configured too high, concurrent logins can exhaust RAM, spike latency, or create denial-of-service conditions.
 
-Do đó, lựa chọn tham số là bài toán cân bằng giữa:
+Therefore, selecting parameters is a trade-off among:
 
-- Mức bảo vệ trước tấn công ngoại tuyến.
-- Phần cứng và giới hạn tài nguyên của hệ thống.
-- Số lần đăng nhập đồng thời dự kiến.
-- Ngân sách latency cho một lần xác thực.
-- Yêu cầu triển khai trên nhiều vùng hoặc loại máy chủ.
+- Protection level against offline attacks.
+- System hardware and resource constraints.
+- Expected concurrent login rate.
+- Latency budget per authentication attempt.
+- Deployment requirements across different regions or server tiers.
 
-### 4.3. Benchmark trên môi trường triển khai
+### 4.3. Benchmark on the Deployment Environment
 
-Không sao chép tham số từ một máy khác mà không đo. Hãy benchmark trên phần cứng và cấu hình gần production:
+Do not copy parameters from another machine without measuring. Benchmark on hardware and configurations close to production:
 
-1. Chọn thuật toán được thư viện hỗ trợ và phù hợp yêu cầu triển khai.
-2. Bắt đầu từ mức tham số được khuyến nghị trong tài liệu bảo mật hiện hành của thuật toán/thư viện.
-3. Đo thời gian xác minh và mức RAM thực tế cho một request.
-4. Kiểm tra tải đồng thời, không chỉ đo một lần chạy đơn lẻ.
-5. Chọn latency mục tiêu mà hệ thống có thể chịu được.
-6. Đặt giới hạn số KDF chạy đồng thời và áp dụng rate limit.
-7. Ghi nhận tham số để có thể tăng cost trong các lần triển khai sau.
+1. Choose an algorithm supported by your library and suitable for deployment requirements.
+2. Start from parameters recommended in current security documentation for the algorithm/library.
+3. Measure actual verification time and RAM usage for a single request.
+4. Test under concurrent load, not only a single isolated run.
+5. Select a target latency the system can tolerate.
+6. Bound concurrent KDF executions and apply rate limits.
+7. Record parameters so cost can be increased in future deployments.
 
-Một lần benchmark đơn lẻ không đủ. Phải đo tail latency và tổng mức RAM khi nhiều người dùng đăng nhập cùng lúc.
+A single isolated benchmark is insufficient. Measure tail latency and total RAM consumption when many users log in simultaneously.
 
-### 4.4. Ví dụ ước lượng bộ nhớ đồng thời
+### 4.4. Example Concurrent Memory Estimation
 
-Giả sử cấu hình KDF dùng khoảng 64 MiB cho mỗi lần xác minh. Nếu cho phép 100 lần xác minh chạy đồng thời, lượng bộ nhớ riêng cho các lần KDF có thể xấp xỉ:
+Suppose a KDF configuration uses roughly 64 MiB per verification. If 100 verifications are allowed to run concurrently, the memory used by KDF calls alone is approximately:
 
 \[
 64 \text{ MiB} \times 100 = 6400 \text{ MiB}
 \]
 
-Con số này chưa tính bộ nhớ của ứng dụng, runtime, cache, hệ điều hành và các tiến trình khác. Vì vậy, một tham số phù hợp cho một request có thể không phù hợp khi server nhận burst đăng nhập lớn.
+This figure excludes memory used by the application, runtime, caches, operating system, and other processes. Thus, parameters fine for one request may fail when the server hits a large login burst.
 
-Giải pháp vận hành gồm giới hạn concurrency, hàng đợi có capacity, rate limiting và theo dõi latency/RAM. Không nên giảm cost quá mức chỉ để che một vấn đề thiết kế capacity.
+Operational mitigations include concurrency limits, bounded queues, rate limiting, and monitoring latency/RAM. Do not drop cost excessively merely to mask a capacity design issue.
 
-## 5. Các thuật toán password KDF phổ biến
+## 5. Common Password KDF Algorithms
 
 ### 5.1. Argon2id
 
-Argon2 là password hashing/KDF được thiết kế cho việc chống đoán mật khẩu. Argon2id kết hợp cách truy cập bộ nhớ của Argon2i và Argon2d nhằm cân bằng khả năng chống một số kênh rò rỉ bên kênh với hiệu quả chống tấn công phần cứng.
+Argon2 is a password hashing/KDF algorithm designed to resist password guessing. Argon2id combines the memory access patterns of Argon2i and Argon2d to balance resistance against side-channel leaks with efficiency against hardware attacks.
 
-Các tham số chính:
+Key parameters:
 
-- **m:** memory cost, thường được biểu diễn theo KiB trong chuỗi PHC.
-- **t:** time cost, số vòng xử lý.
-- **p:** parallelism, số lane song song.
-- **salt:** salt riêng của verifier.
-- **hash_len:** độ dài kết quả.
+- **m:** memory cost, typically expressed in KiB in PHC strings.
+- **t:** time cost, number of iterations.
+- **p:** parallelism, number of parallel lanes.
+- **salt:** per-verifier salt.
+- **hash_len:** output length.
 
-Argon2id thường là lựa chọn mặc định tốt cho ứng dụng mới nếu thư viện đáng tin cậy và môi trường triển khai hỗ trợ. Phải lưu cả tham số và phiên bản trong định dạng verifier để sau này có thể xác minh và nâng cấp.
+Argon2id is generally a strong default choice for new applications when reliable libraries and deployment environments support it. Both parameters and version must be stored in the verifier format so verification and future upgrades remain possible.
 
 ### 5.2. scrypt
 
-scrypt được thiết kế để tiêu thụ nhiều bộ nhớ, khiến việc tăng số lượng phép đoán song song tốn tài nguyên hơn. Các tham số quan trọng gồm:
+scrypt is designed to consume substantial memory, making parallel guessing sweeps far costlier. Key parameters include:
 
-- **N:** hệ số chi phí chính, thường phải là lũy thừa của 2 theo yêu cầu API.
-- **r:** kích thước block.
-- **p:** mức song song.
-- Salt và độ dài output.
+- **N:** primary cost factor, typically required to be a power of 2 by APIs.
+- **r:** block size.
+- **p:** parallelism factor.
+- Salt and output length.
 
-Cần dùng tham số phù hợp với thư viện và kiểm tra giới hạn bộ nhớ. Các giá trị tham số không hợp lệ hoặc quá cao có thể khiến request xác minh thất bại hoặc làm máy chủ cạn tài nguyên.
+Use parameters appropriate for the library and check memory limits. Invalid or excessively high parameter values can cause verification requests to fail or exhaust server resources.
 
 ### 5.3. bcrypt
 
-bcrypt dựa trên Blowfish key setup và có cost factor điều chỉnh. Cost tăng làm thời gian tính tăng theo cấp số nhân. bcrypt được hỗ trợ rộng rãi và có thể hữu ích khi phải tương thích với hệ thống hiện có.
+bcrypt is based on Blowfish key setup and has an adjustable cost factor. Increasing cost increases computation time exponentially. bcrypt is widely supported and useful when compatibility with existing systems is required.
 
-Cần chú ý giới hạn độ dài input của bcrypt truyền thống, thường được mô tả là 72 byte. Nếu ứng dụng chấp nhận mật khẩu dài hơn, phải hiểu chính xác hành vi của thư viện và có chiến lược chuyển đổi được thiết kế rõ; không tự cắt chuỗi hoặc thêm một bước hash tùy tiện.
+Be mindful of traditional bcrypt's input length limit, commonly described as 72 bytes. If an application accepts longer passwords, understand the exact library behavior and maintain a clearly designed transition strategy; never silently truncate strings or insert an arbitrary pre-hashing step.
 
-bcrypt không có memory cost điều chỉnh như Argon2id/scrypt, nên khả năng chống phần cứng song song khác với KDF memory-hard.
+bcrypt lacks an independently tunable memory cost like Argon2id/scrypt, so its resistance to parallel hardware differs from memory-hard KDFs.
 
 ### 5.4. PBKDF2
 
-PBKDF2 dùng một PRF, thường là HMAC với SHA-256 hoặc SHA-512, lặp qua số vòng được cấu hình. Các tham số gồm:
+PBKDF2 applies a PRF, typically HMAC with SHA-256 or SHA-512, iterated over a configured count. Parameters include:
 
 - PRF/hash function.
 - Iteration count.
 - Salt.
-- Độ dài kết quả.
+- Output length.
 
-PBKDF2 được hỗ trợ rộng và có thể phù hợp trong môi trường cần một lựa chọn đã được chuẩn hóa hoặc có yêu cầu tương thích/FIPS cụ thể. Tuy nhiên, PBKDF2 chủ yếu làm tăng chi phí CPU và không tiêu thụ bộ nhớ theo cách memory-hard như Argon2id/scrypt.
+PBKDF2 is broadly supported and may suit environments needing a widely standardized option or specific compatibility/FIPS compliance. However, PBKDF2 mainly increases CPU cost and does not consume memory in a memory-hard manner like Argon2id/scrypt.
 
-### 5.5. So sánh lựa chọn
+### 5.5. Choice Comparison
 
-| Thuật toán | Cách tăng chi phí | Điểm mạnh | Lưu ý |
+| Algorithm | How Cost Increases | Strengths | Notes |
 |---|---|---|---|
-| Argon2id | Memory, time, parallelism | Lựa chọn hiện đại, memory-hard | Cần benchmark RAM và concurrency |
-| scrypt | N, r, p; dùng nhiều bộ nhớ | Memory-hard, có lịch sử sử dụng rộng | Tham số có thể làm RAM tăng mạnh |
-| bcrypt | Cost factor | Tương thích rộng, adaptive | Giới hạn input truyền thống 72 byte; không có memory cost |
-| PBKDF2 | Iteration count và PRF | Chuẩn hóa rộng, dễ tích hợp trong một số môi trường | CPU-hard, không memory-hard |
+| Argon2id | Memory, time, parallelism | Modern choice, memory-hard | Must benchmark RAM and concurrency |
+| scrypt | N, r, p; high memory usage | Memory-hard, long track record | Parameters can cause steep RAM growth |
+| bcrypt | Cost factor | Broad compatibility, adaptive | Traditional 72-byte input limit; no tunable memory cost |
+| PBKDF2 | Iteration count and PRF | Broadly standardized, easy to integrate in some environments | CPU-hard, not memory-hard |
 
-Không có một bộ tham số tối ưu cho mọi hệ thống. Ưu tiên thuật toán được duy trì, thư viện được kiểm chứng và tham số có thể nâng cấp.
+No single parameter set is optimal for every system. Prefer maintained algorithms, vetted libraries, and upgradeable parameters.
 
-## 6. Định dạng verifier cần lưu
+## 6. Verifier Format to Store
 
-### 6.1. Không chỉ lưu một chuỗi hash rời rạc
+### 6.1. Do Not Store Only a Bare Hash String
 
-Để xác minh trong tương lai, hệ thống cần biết thuật toán, phiên bản và tham số đã dùng. Một bản ghi nên chứa:
+To verify in the future, the system needs to know the algorithm, version, and parameters used. A record should contain:
 
-- Định danh thuật toán.
-- Phiên bản thuật toán hoặc định dạng.
-- Các tham số cost.
+- Algorithm identifier.
+- Algorithm or format version.
+- Cost parameters.
 - Salt.
-- Kết quả dẫn xuất (hash output).
-- Phiên bản pepper/key identifier nếu có.
-- Thời điểm cập nhật hoặc thông tin phục vụ migration nếu cần.
+- Derived output (hash output).
+- Pepper/key identifier version if used.
+- Update timestamp or migration metadata if needed.
 
-Không cần lưu mật khẩu gốc. Không cần mã hóa verifier bằng một khóa có thể giải mã thành mật khẩu; verifier được thiết kế để không thể đảo ngược thực tế.
+Never store the original password. Never encrypt verifiers with a key that can decrypt back to passwords; verifiers are designed to be practically irreversible.
 
-### 6.2. PHC string format
+### 6.2. PHC String Format
 
-Nhiều thư viện hỗ trợ định dạng PHC string, chứa tên thuật toán, phiên bản, tham số, salt và output trong một chuỗi.
+Many libraries support the PHC string format, encoding algorithm name, version, parameters, salt, and output in a single string.
 
-Ví dụ minh họa hình thức Argon2id:
+Illustrative Argon2id format example:
 
 `$argon2id$v=19$m=65536,t=3,p=2$<salt-base64>$<hash-base64>`
 
-Chuỗi thực tế được thư viện tạo ra; không tự nối chuỗi theo ví dụ. Định dạng tự mô tả giúp hệ thống biết cần dùng thuật toán và tham số nào khi verify, đồng thời hỗ trợ kiểm tra có cần rehash hay không.
+Actual strings are generated by the library; do not manually construct strings from this example. Self-describing formats tell the system which algorithm and parameters to use during verification and support checking whether a rehash is needed.
 
-### 6.3. Thiết kế schema
+### 6.3. Schema Design
 
-Một schema quan hệ có thể lưu:
+A relational schema might store:
 
-| Field | Nội dung | Ghi chú |
+| Field | Content | Notes |
 |---|---|---|
-| user_id | Khóa người dùng | Không dùng làm salt |
-| password_verifier | Chuỗi PHC hoặc encoding tương đương | Chứa thuật toán, tham số, salt và output |
-| pepper_key_id | Phiên bản khóa pepper nếu dùng | Không lưu giá trị pepper |
-| password_changed_at | Thời điểm đổi mật khẩu | Phục vụ vận hành và audit |
-| credential_version | Phiên bản credential | Có thể dùng vô hiệu hóa session/token |
+| user_id | User key | Never use as salt |
+| password_verifier | PHC string or equivalent encoding | Holds algorithm, parameters, salt, and output |
+| pepper_key_id | Pepper key version if used | Never store the pepper value |
+| password_changed_at | Password change timestamp | For operations and auditing |
+| credential_version | Credential version | Can be used to invalidate sessions/tokens |
 
-Có thể lưu các trường thuật toán/salt/parameters riêng thay vì PHC string, miễn là định dạng không mơ hồ, có version và được kiểm tra chặt. Tránh schema chỉ có một cột tên password mà không định nghĩa encoding hoặc thuật toán.
+Algorithm/salt/parameter fields can be stored separately instead of a PHC string, provided the format is unambiguous, versioned, and strictly validated. Avoid schemas with just a column named `password` lacking encoding or algorithm definitions.
 
-## 7. Quy trình đăng ký và xác minh
+## 7. Registration and Verification Workflows
 
-### 7.1. Khi đăng ký hoặc đổi mật khẩu
+### 7.1. On Registration or Password Change
 
-Quy trình:
+Workflow:
 
-1. Kiểm tra chính sách mật khẩu và giới hạn kích thước đầu vào.
-2. Chuẩn hóa encoding theo quy ước thống nhất.
-3. Gọi thư viện password KDF để tạo salt mới và verifier.
-4. Lưu verifier và metadata trong một transaction.
-5. Không ghi mật khẩu vào log, trace, analytics hoặc thông báo lỗi.
-6. Sau khi cập nhật thành công, vô hiệu hóa session/token cũ theo chính sách.
+1. Validate password policy and input size limits.
+2. Normalize encoding according to a consistent convention.
+3. Call the password KDF library to generate a fresh salt and verifier.
+4. Save the verifier and metadata in a transaction.
+5. Never write passwords into logs, traces, analytics, or error messages.
+6. After a successful update, invalidate old sessions/tokens according to policy.
 
-Không dùng lại salt cũ khi người dùng đặt mật khẩu mới. Mỗi verifier mới phải có salt mới.
+Never reuse an old salt when a user sets a new password. Every new verifier must receive a fresh salt.
 
-### 7.2. Khi đăng nhập
+### 7.2. On Login
 
-Quy trình:
+Workflow:
 
-1. Tra cứu verifier theo tài khoản.
-2. Nếu tài khoản tồn tại, đọc thuật toán, salt và tham số từ verifier.
-3. Kiểm tra verifier có định dạng hợp lệ và tham số nằm trong giới hạn hệ thống cho phép.
-4. Chạy cùng KDF với mật khẩu người dùng gửi.
-5. So sánh output theo cách an toàn, thường do hàm verify của thư viện đảm nhiệm.
-6. Nếu hợp lệ, kiểm tra có cần rehash bằng tham số mới hay không.
-7. Nếu rehash, lưu verifier mới bằng transaction.
-8. Cấp session/token sau khi xác thực và các kiểm tra bổ sung thành công.
+1. Look up the verifier by account.
+2. If the account exists, read the algorithm, salt, and parameters from the verifier.
+3. Validate that the verifier format is valid and parameters lie within system-allowed bounds.
+4. Run the same KDF with the submitted password.
+5. Compare output securely, typically handled by the library's verify function.
+6. If valid, check whether a rehash is needed with updated parameters.
+7. If rehashing, persist the new verifier in a transaction.
+8. Issue session/tokens after authentication and additional checks succeed.
 
-Không tự parse một chuỗi verifier không tin cậy rồi cho phép tham số cost tùy ý. Nếu cơ sở dữ liệu bị sửa, attacker có thể đặt tham số cực lớn để làm mỗi lần đăng nhập tiêu thụ quá nhiều CPU/RAM. Hãy giới hạn algorithm/version/cost mà server chấp nhận.
+Never parse an untrusted verifier string and allow arbitrary cost parameters. If the database is tampered with, an attacker could set enormous parameters to make every login consume excessive CPU/RAM. Bound accepted algorithms/versions/costs on the server.
 
-### 7.3. So sánh constant-time
+### 7.3. Constant-Time Comparison
 
-Sau khi tính output, không nên dùng phép so sánh chuỗi dừng ngay tại byte đầu tiên khác nhau nếu thư viện cung cấp hàm verify chuyên dụng. So sánh constant-time giúp giảm rò rỉ thời gian về vị trí byte khác nhau.
+After computing the output, avoid string comparisons that short-circuit at the first differing byte when the library provides a dedicated verify function. Constant-time comparison reduces timing leaks regarding differing byte positions.
 
-Trong thực tế, nên dùng API verify của thư viện password KDF. API này thường giải mã định dạng verifier, chạy KDF và thực hiện so sánh theo cách thư viện thiết kế. Không tự viết lại phần xác minh nếu không có lý do kỹ thuật rõ.
+In practice, use the password KDF library's verify API. This API typically decodes the verifier format, executes the KDF, and performs the comparison as designed by the library. Do not reimplement verification logic without a clear technical reason.
 
-### 7.4. Thông báo lỗi và chống dò tài khoản
+### 7.4. Error Messages and Account Enumeration Prevention
 
-Đối với client, phản hồi đăng nhập nên tránh tiết lộ tài khoản có tồn tại hay không. Ví dụ, dùng thông báo chung “thông tin đăng nhập không hợp lệ” thay vì phân biệt “không có user” và “sai mật khẩu”.
+For clients, login responses should avoid revealing whether an account exists. For instance, use a generic message like “invalid credentials” rather than distinguishing “unknown user” from “wrong password”.
 
-Hệ thống cũng cần rate limit theo tài khoản, địa chỉ nguồn và tín hiệu rủi ro phù hợp. Rate limit online làm giảm tốc độ thử mật khẩu qua giao diện đăng nhập; password KDF làm tăng chi phí đoán ngoại tuyến khi verifier bị đánh cắp. Hai biện pháp giải quyết hai bề mặt tấn công khác nhau.
+Systems also need rate limiting per account, source address, and appropriate risk signals. Online rate limits slow password guessing through the login interface; password KDFs raise offline guessing costs if verifiers are stolen. The two measures address different attack surfaces.
 
-## 8. Ví dụ với Argon2id trong Python
+## 8. Python Example with Argon2id
 
-Ví dụ sau dùng package argon2-cffi. Các tham số minh họa cần được benchmark và điều chỉnh theo phần cứng, latency và tải đồng thời của môi trường thực tế.
+The following example uses the `argon2-cffi` package. Illustrative parameters must be benchmarked and tuned for your actual environment's hardware, latency, and concurrency.
 
 ~~~python
 from argon2 import PasswordHasher, Type
@@ -314,7 +314,7 @@ from argon2.exceptions import (
 
 password_hasher = PasswordHasher(
     time_cost=3,
-    memory_cost=65536,  # KiB, ví dụ 64 MiB
+    memory_cost=65536,  # KiB, e.g., 64 MiB
     parallelism=2,
     hash_len=32,
     salt_len=16,
@@ -325,7 +325,7 @@ def create_password_verifier(password: str) -> str:
     if not isinstance(password, str):
         raise TypeError("password must be text")
 
-    # PasswordHasher tự tạo salt ngẫu nhiên và trả PHC string.
+    # PasswordHasher generates a random salt automatically and returns a PHC string.
     return password_hasher.hash(password)
 
 def verify_password(password: str, stored_verifier: str):
@@ -344,143 +344,143 @@ def verify_password(password: str, stored_verifier: str):
     return True, upgraded_verifier
 ~~~
 
-Ứng dụng gọi create_password_verifier() khi đăng ký hoặc đổi mật khẩu. Khi đăng nhập, gọi verify_password(); nếu trả về verifier mới, cập nhật bản ghi trong database sau khi xác thực thành công.
+Applications call `create_password_verifier()` on registration or password change. On login, call `verify_password()`; if a new verifier is returned, update the database record after successful authentication.
 
-Ví dụ này không bao gồm rate limiting, transaction database, pepper, kiểm tra policy hoặc quản lý session. Không ghi đối số password hoặc PHC string vào log. Trong production, pin phiên bản thư viện, theo dõi advisory bảo mật và đặt giới hạn tài nguyên cho các lần KDF đồng thời.
+This example omits rate limiting, database transactions, pepper, policy checks, and session management. Never log the `password` argument or PHC string. In production, pin library versions, monitor security advisories, and enforce resource limits on concurrent KDF runs.
 
-## 9. Pepper: bí mật bổ sung ngoài cơ sở dữ liệu
+## 9. Pepper: An Additional Secret Outside the Database
 
-### 9.1. Pepper khác salt
+### 9.1. How Pepper Differs from Salt
 
-**Pepper** là bí mật phía máy chủ được dùng bổ sung trong quá trình tạo hoặc xác minh verifier. Khác với salt, pepper không được lưu trong cùng cơ sở dữ liệu tài khoản.
+A **pepper** is a server-side secret used additionally during verifier creation or verification. Unlike a salt, a pepper is not stored in the account database.
 
-| Thuộc tính | Salt | Pepper |
+| Property | Salt | Pepper |
 |---|---|---|
-| Có cần ngẫu nhiên? | Có, riêng cho mỗi verifier | Là secret key do hệ thống quản lý |
-| Lưu ở đâu? | Cùng verifier | Secret manager, HSM hoặc cấu hình bí mật tách biệt |
-| Có cần giữ bí mật? | Không | Có |
-| Dùng chung giữa nhiều tài khoản? | Không | Có thể dùng chung theo phạm vi/key version |
-| Vai trò | Chống precomputation và liên kết verifier giữa tài khoản | Thêm lớp bảo vệ nếu database bị lộ riêng lẻ |
+| Needs to be random? | Yes, unique per verifier | A system-managed secret key |
+| Where is it stored? | Alongside the verifier | Secret manager, HSM, or isolated secret config |
+| Needs to be kept secret? | No | Yes |
+| Shared across accounts? | No | May be shared per scope/key version |
+| Role | Prevents precomputation and linking verifiers across accounts | Adds a layer of protection if the database leaks alone |
 
-### 9.2. Quản lý pepper
+### 9.2. Managing Pepper
 
-Pepper cần được quản lý như khóa bí mật:
+A pepper must be managed like a secret key:
 
-- Không commit vào source code hoặc image.
-- Không lưu cùng bảng người dùng.
-- Hạn chế quyền truy cập qua secret manager/KMS/HSM.
-- Có key identifier/version để hỗ trợ rotation.
-- Không ghi pepper hoặc dữ liệu dẫn xuất nhạy cảm vào log.
-- Có quy trình backup, phục hồi và thay khóa.
+- Never commit it into source code or images.
+- Never store it in the users table.
+- Restrict read access via secret manager/KMS/HSM.
+- Maintain a key identifier/version to support rotation.
+- Never write the pepper or sensitive derived material to logs.
+- Maintain backup, recovery, and key-replacement procedures.
 
-Không tự ghép pepper vào mật khẩu bằng một chuỗi tùy tiện rồi gọi KDF. Hãy dùng cơ chế pepper được tài liệu của thư viện hoặc thiết kế bảo mật đã được review hỗ trợ. Một cách xây dựng phổ biến là dùng HMAC với khóa pepper tách biệt trên kết quả KDF, nhưng phải thống nhất chính xác thứ tự, encoding, version và phép so sánh; không tự tạo biến thể riêng khi thư viện có giải pháp chuẩn.
+Do not concatenate a pepper onto a password with an ad-hoc string before calling a KDF. Use a pepper mechanism supported by library documentation or a security-reviewed design. A common construction applies HMAC with an isolated pepper key over the KDF output, provided exact order, encoding, versioning, and comparison are consistent; avoid custom variants when standard library solutions exist.
 
-### 9.3. Rotation và mất pepper
+### 9.3. Rotation and Losing the Pepper
 
-Nếu pepper được thay đổi, hệ thống phải còn khả năng xác minh verifier cũ trong thời gian chuyển tiếp. Có thể lưu key identifier và giữ key cũ trong secret manager cho tới khi các tài khoản được rehash sau lần đăng nhập thành công.
+If a pepper is rotated, the system must remain able to verify legacy verifiers during a transition period. Store a key identifier and keep the old key in the secret manager until accounts are rehashed on subsequent successful logins.
 
-Nếu pepper bị mất mà không còn bản sao an toàn, hệ thống có thể không xác minh được các verifier phụ thuộc key đó. Khi pepper bị lộ, cần đánh giá phạm vi, xoay khóa theo kế hoạch và có thể buộc người dùng đặt lại mật khẩu. Pepper không thay thế salt hoặc password KDF.
+If a pepper is lost with no secure backup, the system may be unable to verify verifiers depending on that key. When a pepper leaks, assess impact, rotate keys per plan, and potentially force password resets. A pepper does not replace salts or password KDFs.
 
-## 10. Rehash khi tham số hoặc thuật toán thay đổi
+## 10. Rehashing When Parameters or Algorithms Change
 
-### 10.1. Vì sao cần rehash?
+### 10.1. Why Rehash?
 
-Phần cứng nhanh hơn theo thời gian và hướng dẫn bảo mật có thể thay đổi. Một verifier tạo nhiều năm trước có thể dùng cost thấp hoặc thuật toán không còn được khuyến nghị.
+Hardware grows faster over time and security guidance evolves. A verifier created years ago may use low cost or a no-longer-recommended algorithm.
 
-Nếu thư viện cung cấp check_needs_rehash(), needsRehash() hoặc API tương đương, hãy dùng để xác định verifier cần nâng cấp.
+If the library provides `check_needs_rehash()`, `needsRehash()`, or an equivalent API, use it to detect verifiers needing an upgrade.
 
-### 10.2. Rehash khi đăng nhập thành công
+### 10.2. Rehashing on Successful Login
 
-Trong lần đăng nhập hợp lệ, máy chủ có mật khẩu người dùng vừa nhập ở dạng cần thiết để tính verifier mới. Có thể:
+During a valid login, the server has the user-submitted password in the form required to compute a new verifier. It can:
 
-1. Xác minh bằng thuật toán và tham số cũ.
-2. Nếu thành công, tạo salt mới và verifier bằng thuật toán/chi phí hiện hành.
-3. Cập nhật verifier trong transaction.
-4. Chỉ hoàn tất đăng nhập khi chính sách cập nhật credential đã được xử lý nhất quán.
+1. Verify using the legacy algorithm and parameters.
+2. On success, generate a fresh salt and verifier using the current algorithm/cost.
+3. Update the verifier in a transaction.
+4. Complete login only when the credential update policy has been handled consistently.
 
-Không thể chuyển một hash cũ sang Argon2id chỉ bằng cách lấy hash cũ làm đầu vào rồi gọi Argon2id nếu mục tiêu là xác minh mật khẩu gốc theo đúng semantics. Cách đúng là dùng mật khẩu vừa được xác minh để tạo verifier mới.
+You cannot migrate a legacy hash to Argon2id simply by feeding the old hash as input into Argon2id if your goal is verifying original passwords with proper semantics. The proper method uses the freshly verified password to build the new verifier.
 
-### 10.3. Migration từ hash nhanh
+### 10.3. Migrating from Fast Hashes
 
-Nếu hệ thống cũ lưu SHA256(password) hoặc một hash nhanh có salt, không thể khôi phục mật khẩu gốc từ verifier để chuyển đổi hàng loạt. Các lựa chọn:
+If a legacy system stored `SHA256(password)` or a salted fast hash, original passwords cannot be recovered for bulk migration. Options:
 
-- Rehash mật khẩu gốc bằng KDF mới khi người dùng đăng nhập thành công.
-- Buộc đặt lại mật khẩu cho các tài khoản không thể tiếp tục xác minh an toàn.
-- Dùng giai đoạn chuyển tiếp có thời hạn, theo dõi số tài khoản còn dùng định dạng cũ và ngừng hỗ trợ sau deadline.
+- Rehash the original password with the new KDF upon successful user login.
+- Force password resets for accounts that can no longer be verified safely.
+- Use a time-boxed transition window, track remaining legacy accounts, and retire legacy support after the deadline.
 
-Không nên âm thầm coi hash cũ là mật khẩu mới để tạo verifier bọc bên ngoài, vì khi database mới bị lộ, hash cũ vẫn có thể trở thành một bí mật có thể bị đoán ngoại tuyến độc lập.
+Never silently wrap legacy hashes as “new passwords” inside another verifier, because if the new database leaks, the legacy hash remains an independent secret vulnerable to fast offline guessing.
 
-## 11. Password encoding, độ dài và Unicode
+## 11. Password Encoding, Length, and Unicode
 
-### 11.1. Xác định byte đầu vào
+### 11.1. Defining Input Bytes
 
-Password KDF nhận byte, còn giao diện người dùng thường cung cấp chuỗi Unicode. Ứng dụng cần quy định rõ:
+Password KDFs operate on bytes, whereas UIs typically supply Unicode strings. Applications must explicitly specify:
 
-- Chuỗi được encode thành UTF-8 hay encoding nào khác.
-- Có chuẩn hóa Unicode hay không.
-- Có phân biệt hoa/thường và khoảng trắng hay không.
-- Giới hạn tối đa tính theo byte hay ký tự.
-- Các client cũ được xử lý ra sao khi quy tắc thay đổi.
+- Whether strings are encoded as UTF-8 or another encoding.
+- Whether Unicode normalization is applied.
+- Whether case and whitespace are preserved.
+- Whether maximum limits count bytes or characters.
+- How legacy clients are handled when rules change.
 
-Nếu hai lần đăng nhập biến cùng một chuỗi hiển thị thành byte khác nhau, verifier sẽ khác. Không nên tự ý trim khoảng trắng, đổi chữ hoa/thường hoặc chuẩn hóa theo cách khác với lúc tạo verifier.
+If two logins turn the same displayed string into different bytes, verifiers will not match. Never silently trim whitespace, alter casing, or normalize differently than when the verifier was created.
 
-### 11.2. Unicode normalization
+### 11.2. Unicode Normalization
 
-Hai chuỗi Unicode có thể hiển thị giống nhau nhưng dùng chuỗi code point khác nhau. Nếu sản phẩm chọn chuẩn hóa, phải dùng cùng một dạng chuẩn hóa trước khi KDF ở cả đăng ký, đăng nhập và đổi mật khẩu.
+Two Unicode strings can look identical yet use different code point sequences. If a product chooses normalization, it must apply the exact same normalization form prior to the KDF across registration, login, and password changes.
 
-Thay đổi normalization sau khi đã có tài khoản có thể làm người dùng không đăng nhập được. Nếu cần đổi quy tắc, phải thiết kế migration/version rõ ràng và không áp dụng normalization mới chỉ ở một đường đi.
+Changing normalization after accounts exist can lock users out. If rules must change, design an explicit migration/version strategy rather than changing normalization on only one code path.
 
-### 11.3. Giới hạn kích thước đầu vào
+### 11.3. Input Size Limits
 
-Giới hạn tối đa giúp tránh request khổng lồ tiêu tốn bộ nhớ hoặc thời gian. Nhưng giới hạn phải đủ lớn để hỗ trợ passphrase dài và password manager. Cần phân biệt giới hạn byte với giới hạn ký tự, xử lý UTF-8 hợp lệ và từ chối đầu vào quá dài một cách nhất quán.
+Maximum limits prevent oversized requests from exhausting memory or time. Yet limits must be generous enough to support long passphrases and password managers. Distinguish byte limits from character limits, handle valid UTF-8, and reject overly long inputs consistently.
 
-Không cắt mật khẩu một cách âm thầm. Việc cắt có thể làm nhiều mật khẩu khác nhau trở thành cùng một chuỗi đầu vào và tạo lỗi tương thích.
+Never silently truncate passwords. Truncation can collapse distinct passwords into the same input and cause compatibility bugs.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-**Dùng SHA-256 một lần.** Hash nhanh cho phép thử đoán rất nhiều mật khẩu mỗi giây; hãy dùng password KDF chuyên dụng.
+**Using single-pass SHA-256.** Fast hashes allow testing huge numbers of passwords per second; use a dedicated password KDF.
 
-**Dùng cùng một salt cho mọi tài khoản.** Điều này cho phép chia sẻ kết quả tính trước giữa các tài khoản có cùng mật khẩu. Tạo salt ngẫu nhiên riêng cho từng verifier.
+**Using the same salt for all accounts.** Allows precomputation to be shared across accounts with identical passwords. Generate a unique random salt per verifier.
 
-**Dùng username làm salt.** Username thường công khai, có thể thay đổi và không đảm bảo ngẫu nhiên. Salt cần được tạo bằng CSPRNG.
+**Using the username as salt.** Usernames are typically public, mutable, and not guaranteed random. Salts must be generated via CSPRNG.
 
-**Giữ salt bí mật thay cho pepper.** Salt được thiết kế để lưu cùng verifier. Nếu cần bí mật bổ sung, quản lý pepper riêng.
+**Keeping the salt secret instead of a pepper.** Salts are designed to be stored alongside verifiers. If an extra secret is needed, manage a pepper separately.
 
-**Chọn cost quá thấp để đăng nhập nhanh.** Điều này làm giảm chi phí tấn công ngoại tuyến. Benchmark và cân bằng latency với bảo vệ.
+**Setting cost too low for fast logins.** Lowers offline attack costs. Benchmark and balance latency with protection.
 
-**Chọn cost quá cao mà không đo concurrency.** Nhiều KDF chạy đồng thời có thể làm cạn RAM/CPU và tạo DoS.
+**Setting cost too high without measuring concurrency.** Multiple concurrent KDFs can exhaust RAM/CPU and cause DoS.
 
-**Tự viết thuật toán password hashing.** Sai sót trong thiết kế, encoding hoặc tham số có thể phá vỡ bảo đảm. Dùng thư viện chuyên dụng được duy trì.
+**Writing custom password hashing algorithms.** Flaws in design, encoding, or parameters can break guarantees. Use maintained, dedicated libraries.
 
-**So sánh output bằng phép so sánh dừng sớm.** Dùng API verify hoặc constant-time comparison phù hợp.
+**Comparing outputs with early-exit comparison.** Use dedicated verify APIs or appropriate constant-time comparison.
 
-**Không nâng cấp verifier cũ.** Lưu metadata và kiểm tra rehash sau lần đăng nhập thành công.
+**Never upgrading old verifiers.** Store metadata and check for rehashing after successful logins.
 
-**Ghi mật khẩu vào log để debug.** Log, trace, crash report và analytics có thể tồn tại lâu và được nhiều hệ thống truy cập. Không ghi password, pepper hoặc secret.
+**Logging passwords for debugging.** Logs, traces, crash reports, and analytics persist long-term and are accessed by many systems. Never log passwords, peppers, or secrets.
 
-**Cho phép tham số verifier tùy ý.** Giới hạn thuật toán, phiên bản và cost được chấp nhận để tránh dữ liệu bị sửa gây tiêu thụ tài nguyên bất thường.
+**Accepting arbitrary verifier parameters.** Bound accepted algorithms, versions, and costs to prevent tampered database records from triggering abnormal resource consumption.
 
-## 13. Vận hành an toàn cho hệ thống xác thực
+## 13. Secure Operations for Authentication Systems
 
-Một thiết kế lưu mật khẩu tốt cần kết hợp nhiều lớp:
+Good password storage combines multiple layers:
 
-- Dùng password KDF hiện đại và thư viện đã được kiểm chứng.
-- Tạo salt ngẫu nhiên mới cho mỗi verifier.
-- Chọn cost bằng benchmark trên môi trường triển khai.
-- Giới hạn concurrency và rate limit để bảo vệ tài nguyên.
-- Dùng MFA hoặc passkey khi phù hợp với yêu cầu sản phẩm.
-- Trả lỗi đăng nhập chung để giảm dò tài khoản.
-- Theo dõi tỷ lệ xác thực thất bại, latency KDF và tải RAM/CPU.
-- Rehash dần verifier cũ và có kế hoạch loại bỏ thuật toán lỗi thời.
-- Bảo vệ database, secret manager và quyền đọc verifier.
-- Không log password, pepper hoặc token xác thực.
-- Có quy trình reset mật khẩu, thu hồi session và phản ứng khi database/pepper bị lộ.
+- Use modern password KDFs and vetted libraries.
+- Generate a fresh random salt for every verifier.
+- Select cost via benchmarks on the deployment environment.
+- Bound concurrency and enforce rate limits to protect resources.
+- Use MFA or passkeys where aligned with product requirements.
+- Return generic login errors to reduce account enumeration.
+- Monitor authentication failure rates, KDF latency, and RAM/CPU load.
+- Gradually rehash legacy verifiers and plan retirement of obsolete algorithms.
+- Protect databases, secret managers, and read permissions on verifiers.
+- Never log passwords, peppers, or authentication tokens.
+- Maintain password reset, session revocation, and database/pepper compromise response procedures.
 
-Password KDF chủ yếu bảo vệ verifier khi dữ liệu lưu trữ bị đánh cắp. Nó không bảo vệ người dùng khỏi phishing, malware trên thiết bị, keylogger, session theft hoặc endpoint bị kiểm soát. Vì vậy, xác thực cần được xem là một hệ thống gồm nhiều thành phần.
+Password KDFs primarily protect verifiers when stored data is stolen. They do not protect users from phishing, device malware, keyloggers, session theft, or compromised endpoints. Thus, authentication must be treated as a multi-component system.
 
-## 14. Ví dụ luồng dữ liệu từ đăng ký đến đăng nhập
+## 14. Example Data Flow from Registration to Login
 
-    Đăng ký
+    Registration
     Password (UTF-8)
           |
           v
@@ -495,7 +495,7 @@ Password KDF chủ yếu bảo vệ verifier khi dữ liệu lưu trữ bị đ�
           v
     Store in credential database
 
-    Đăng nhập
+    Login
     Password (UTF-8) -----> Load stored verifier
           |                         |
           +------------+------------+
@@ -521,19 +521,18 @@ Password KDF chủ yếu bảo vệ verifier khi dữ liệu lưu trữ bị đ�
                        Continue login
                        and session policy
 
-Sơ đồ thể hiện hai thao tác khác nhau: tạo verifier mới khi đăng ký/đổi mật khẩu và xác minh verifier đã lưu khi đăng nhập. Tham số được lưu cùng verifier giúp máy chủ biết cách xác minh bản ghi cũ và quyết định có cần nâng cấp hay không.
+The diagram shows two distinct operations: creating a new verifier on registration/password change and verifying a stored verifier on login. Parameters stored with the verifier tell the server how to verify legacy records and decide whether an upgrade is needed.
 
-## 15. Kết nối với nền tảng hệ thống máy tính
+## 15. Connection to Computer Systems Foundations
 
-Lưu mật khẩu bằng password KDF kết nối nhiều lớp của hệ thống:
+Storing passwords with password KDFs connects multiple system layers:
 
-- **Biểu diễn dữ liệu:** mật khẩu Unicode cần encoding nhất quán thành byte; salt và output có định dạng lưu trữ rõ.
-- **CPU và bộ nhớ:** Argon2id/scrypt dùng tài nguyên tính toán và bộ nhớ để tăng chi phí đoán mật khẩu.
-- **Hệ điều hành:** CSPRNG của hệ điều hành cung cấp salt ngẫu nhiên; scheduler và giới hạn tài nguyên ảnh hưởng xử lý đăng nhập đồng thời.
-- **Bộ nhớ và lưu trữ:** verifier nằm trong database; pepper cần ở secret manager/HSM tách biệt.
-- **Mạng:** rate limit, TLS và chống dò tài khoản bảo vệ đường đăng nhập trực tuyến.
-- **Bảo mật hệ thống:** MFA, quản lý session, reset mật khẩu, audit và quy trình ứng phó sự cố bổ sung cho password KDF.
-- **Vòng đời phần mềm:** metadata thuật toán và tham số cho phép rehash dần khi tiêu chuẩn hoặc phần cứng thay đổi.
+- **Data representation:** Unicode passwords need consistent byte encoding; salts and outputs require explicit storage formats.
+- **CPU and memory:** Argon2id/scrypt use compute and memory resources to raise password-guessing cost.
+- **Operating systems:** OS CSPRNG supplies random salts; schedulers and resource limits affect concurrent login processing.
+- **Memory and storage:** verifiers reside in databases; peppers belong in isolated secret managers/HSMs.
+- **Networking:** rate limiting, TLS, and anti-enumeration protect online login paths.
+- **System security:** MFA, session management, password resets, auditing, and incident response complement password KDFs.
+- **Software lifecycle:** algorithm and parameter metadata enable gradual rehashing as standards or hardware evolve.
 
-Khi thiết kế lưu mật khẩu, hãy xác định thuật toán và thư viện, cách tạo salt, tham số cost, encoding đầu vào, định dạng verifier, giới hạn tài nguyên, cách verify và kế hoạch rehash. Mật khẩu gốc không cần được lưu hoặc giải mã; hệ thống chỉ cần một verifier đủ mạnh để việc đoán ngoại tuyến trở nên tốn kém.
-
+When designing password storage, specify the algorithm and library, salt generation, cost parameters, input encoding, verifier format, resource limits, verification method, and rehash plan. Original passwords never need to be stored or decrypted; the system only needs a verifier strong enough to make offline guessing expensive.

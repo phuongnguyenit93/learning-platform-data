@@ -1,64 +1,64 @@
-# Copy-on-write và mối quan hệ với tạo tiến trình
+# Copy-on-Write and Its Relationship to Process Creation
 
-## 1. Vì sao tạo tiến trình liên quan đến bộ nhớ ảo?
+## 1. Why does process creation relate to virtual memory?
 
-Khi một chương trình cần tạo tiến trình con, hệ điều hành phải cung cấp cho tiến trình mới một môi trường thực thi: trạng thái CPU, không gian địa chỉ, bảng ánh xạ bộ nhớ, thông tin lập lịch và các tài nguyên liên quan. Nếu sao chép ngay toàn bộ nội dung bộ nhớ của tiến trình cha, thao tác tạo tiến trình có thể rất tốn kém, nhất là khi tiến trình đang giữ một heap lớn nhưng tiến trình con chỉ cần gọi một chương trình khác rồi thay thế ảnh bộ nhớ của mình.
+When a program needs to create a child process, the operating system must give the new process an execution environment: CPU state, an address space, memory mapping tables, scheduling metadata, and related resources. Copying the entire memory contents of the parent process immediately could make process creation very expensive, especially when the parent holds a large heap while the child only needs to invoke another program and replace its memory image.
 
-**Copy-on-write (CoW, sao chép khi ghi)** giải quyết vấn đề này bằng cách trì hoãn việc sao chép dữ liệu cho đến khi một bên thực sự ghi vào vùng nhớ cần có bản riêng. Sau khi tạo tiến trình, cha và con có thể cùng tham chiếu các trang vật lý ban đầu. Khi một bên ghi vào trang riêng tư đang được chia sẻ, hệ điều hành tạo một bản sao cho bên ghi rồi cập nhật ánh xạ bộ nhớ.
+**Copy-on-write (CoW)** solves this problem by deferring data copying until one side actually writes to a region that needs a private copy. After process creation, parent and child can initially reference the same physical pages. When one side writes to a shared private page, the operating system creates a copy for the writer and updates its memory mapping.
 
-Cơ chế này đặc biệt quan trọng với mô hình tạo tiến trình kiểu Unix, nơi lời gọi **fork()** tạo tiến trình con từ trạng thái của tiến trình cha. Nó cũng được dùng trong các tình huống khác như ánh xạ bộ nhớ riêng tư, snapshot bộ nhớ và một số cơ chế nhân bản dữ liệu.
+This mechanism is especially important in the Unix-style process creation model, where the **`fork()`** call creates a child process from the parent's state. It is also used in other scenarios such as private memory mappings, memory snapshots, and certain data cloning mechanisms.
 
-Trong môn **Computer Science System Foundations**, CoW kết nối bộ nhớ ảo, bảng trang, page fault, tiến trình, system call, cache và hiệu năng. Hiểu CoW giúp giải thích vì sao fork() có thể nhanh hơn nhiều so với sao chép toàn bộ RAM, đồng thời cho thấy vì sao thao tác ghi sau đó vẫn có chi phí.
+In **Computer Science System Foundations**, CoW connects virtual memory, page tables, page faults, processes, system calls, caches, and performance. Understanding CoW explains why `fork()` can be much faster than copying all of RAM, while also showing why subsequent writes still carry a cost.
 
-## 2. fork() tạo tiến trình con như thế nào?
+## 2. How does fork() create a child process?
 
-Trên các hệ điều hành kiểu Unix, fork() tạo một tiến trình con gần như là bản sao logic của tiến trình gọi. Sau khi fork() thành công, hai tiến trình tiếp tục thực thi từ vị trí ngay sau lời gọi, nhưng có PID và luồng điều khiển riêng.
+On Unix-like operating systems, `fork()` creates a child process that is almost a logical duplicate of the calling process. After `fork()` succeeds, both processes continue executing from the point right after the call, each with its own PID and control flow.
 
-Giá trị trả về giúp phân biệt hai phía:
+The return value distinguishes the two sides:
 
-- Trong tiến trình cha, fork() trả về PID của tiến trình con.
-- Trong tiến trình con, fork() trả về 0.
-- Nếu tạo tiến trình thất bại, tiến trình cha nhận giá trị -1 và errno mô tả lỗi.
+- In the parent process, `fork()` returns the child's PID.
+- In the child process, `fork()` returns 0.
+- If process creation fails, the parent receives -1 and `errno` describes the error.
 
-Ví dụ:
+Example:
 
 ~~~c
 pid_t pid = fork();
 
 if (pid < 0) {
-    /* Tạo tiến trình thất bại. */
+    /* Process creation failed. */
 } else if (pid == 0) {
-    /* Nhánh tiến trình con. */
+    /* Child process branch. */
 } else {
-    /* Nhánh tiến trình cha; pid là PID của con. */
+    /* Parent process branch; pid is the child's PID. */
 }
 ~~~
 
-Cha và con có không gian địa chỉ ảo riêng theo ngữ nghĩa tiến trình. Nếu cha gán một biến toàn cục sau fork(), con không tự động nhìn thấy thay đổi đó; nếu con ghi biến của nó, cha cũng không nhìn thấy thay đổi. CoW là cơ chế giúp hiện thực sự độc lập này mà không cần sao chép mọi trang dữ liệu ngay tại thời điểm fork().
+Parent and child have separate virtual address spaces under process semantics. If the parent assigns a global variable after `fork()`, the child does not automatically see that change; if the child writes its own variable, the parent does not see that change either. CoW is the mechanism that realizes this independence without copying every data page at `fork()` time.
 
-Thứ tự chạy của cha và con không được bảo đảm chỉ bởi fork(). Bộ lập lịch có thể cho cha chạy trước, con chạy trước hoặc luân phiên. Nếu cần thứ tự cụ thể, chương trình phải dùng wait(), waitpid(), pipe, signal hoặc cơ chế đồng bộ phù hợp.
+The execution order of parent and child is not guaranteed by `fork()` alone. The scheduler may run the parent first, the child first, or alternate between them. If a specific order is required, the program must use `wait()`, `waitpid()`, pipes, signals, or an appropriate synchronization mechanism.
 
-## 3. Cách hiểu sai phổ biến: fork() sao chép toàn bộ RAM ngay lập tức
+## 3. Common misconception: fork() immediately copies all of RAM
 
-Có thể hình dung đơn giản rằng fork() tạo một bản sao đầy đủ của tiến trình cha. Tuy nhiên, nếu hiểu điều đó là hệ điều hành lập tức sao chép từng byte trong heap, stack và mọi vùng dữ liệu sang vùng RAM mới thì không đúng với cách triển khai CoW phổ biến.
+One might naively imagine that `fork()` creates a complete physical duplicate of the parent process. However, interpreting that as the operating system immediately copying every byte in the heap, stack, and all data regions to new RAM does not match common CoW implementations.
 
-Thay vào đó, hệ điều hành thường:
+Instead, the operating system typically:
 
-1. Tạo cấu trúc quản lý tiến trình con.
-2. Tạo không gian địa chỉ và các bảng trang riêng cho con.
-3. Sao chép hoặc thiết lập các mục ánh xạ trang cần thiết.
-4. Cho cha và con cùng tham chiếu các trang vật lý hiện có ở những vùng có thể chia sẻ theo CoW.
-5. Đánh dấu các ánh xạ riêng tư có thể ghi theo cách khiến thao tác ghi tiếp theo phát sinh page fault.
-6. Chỉ sao chép nội dung trang khi một bên thực sự ghi và trang vẫn đang được chia sẻ.
+1. Creates child process management structures.
+2. Creates a separate address space and page tables for the child.
+3. Copies or sets up the necessary page mapping entries.
+4. Lets parent and child reference existing physical pages for regions eligible for CoW sharing.
+5. Marks private writable mappings so that subsequent writes raise a page fault.
+6. Copies page contents only when one side actually writes while the page is still shared.
 
-Như vậy, CoW trì hoãn việc sao chép **nội dung trang dữ liệu**. Nó không có nghĩa fork() hoàn toàn miễn phí hoặc không tạo bất kỳ cấu trúc nào mới. Bảng trang, thông tin tiến trình, trạng thái kernel và các cấu trúc quản lý khác vẫn cần được thiết lập.
+Thus, CoW defers copying **page data contents**. It does not mean `fork()` is completely free or creates no new structures. Page tables, process metadata, kernel state, and other management structures still must be set up.
 
-## 4. Trang vật lý được chia sẻ sau fork()
+## 4. Physical pages shared after fork()
 
-Giả sử tiến trình cha có ba trang dữ liệu ảo:
+Suppose the parent process has three virtual data pages:
 
 ~~~text
-Không gian địa chỉ của tiến trình cha
+Parent process address space
 Virtual page       Physical page
 +-----------+      +-------------+
 |    V0     | ---->|     P0      |
@@ -69,112 +69,112 @@ Virtual page       Physical page
 +-----------+      +-------------+
 ~~~
 
-Sau fork(), tiến trình con có không gian địa chỉ riêng. Các ánh xạ tương ứng ban đầu có thể cùng trỏ đến những trang vật lý đó:
+After `fork()`, the child process has its own address space. Its corresponding mappings may initially point to the same physical pages:
 
 ~~~text
-Tiến trình cha                 Tiến trình con
+Parent process                 Child process
 Virtual -> Physical            Virtual -> Physical
 V0 ---------> P0               V0 ---------> P0
 V1 ---------> P1               V1 ---------> P1
 V2 ---------> P2               V2 ---------> P2
 
-P0, P1, P2 đang được hai tiến trình cùng tham chiếu.
-Các trang riêng tư có thể ghi được quản lý theo CoW.
+P0, P1, P2 are referenced by both processes.
+Private writable pages are managed via CoW.
 ~~~
 
-Hai tiến trình có địa chỉ ảo giống nhau không có nghĩa chúng có cùng không gian địa chỉ. Mỗi tiến trình có bảng trang riêng; hai bảng trang chỉ đang ánh xạ các địa chỉ ảo tương ứng tới cùng trang vật lý.
+Two processes having identical virtual addresses does not mean they share the same address space. Each process has its own page table; the two page tables merely map corresponding virtual addresses to the same physical pages.
 
-Đối với trang mã chỉ đọc, chia sẻ trang vật lý là điều bình thường và không cần sao chép khi thực thi. Đối với vùng dữ liệu riêng tư có quyền ghi, hệ điều hành có thể dùng CoW để bảo đảm thay đổi của một tiến trình không ảnh hưởng tiến trình còn lại.
+For read-only code pages, sharing physical pages is normal and requires no copying during execution. For private writable data regions, the operating system can use CoW to ensure one process's modifications do not affect the other.
 
-## 5. Bảng trang và quyền ghi trong cơ chế CoW
+## 5. Page tables and write permissions in CoW
 
-CPU dịch địa chỉ ảo qua TLB và bảng trang. Một mục bảng trang (page-table entry, PTE) mô tả trang ảo ánh xạ tới frame vật lý nào cùng các quyền như đọc, ghi và thực thi.
+The CPU translates virtual addresses through the TLB and page tables. A page-table entry (PTE) describes which physical frame a virtual page maps to along with permissions such as read, write, and execute.
 
-Khi cha và con cùng tham chiếu một trang riêng tư có thể ghi, hệ điều hành thường thiết lập ánh xạ theo cách không cho phép ghi trực tiếp vào trang đang chia sẻ. Tùy kiến trúc và hệ điều hành, trạng thái CoW có thể được biểu diễn qua quyền PTE và metadata quản lý trang.
+When parent and child share a private writable page, the operating system typically sets up mappings so direct writes to the shared page are disallowed. Depending on the architecture and operating system, CoW state can be represented via PTE permissions and page management metadata.
 
-Nếu một tiến trình thử ghi, CPU phát sinh page fault do vi phạm quyền ghi. Kernel kiểm tra nguyên nhân. Nếu đó là lỗi ghi vào trang CoW hợp lệ, kernel xử lý bằng cách cấp trang mới hoặc tối ưu nếu trang đã chỉ còn một người tham chiếu.
+If a process attempts to write, the CPU raises a page fault due to a write permission violation. The kernel checks the cause. If it is a valid write to a CoW page, the kernel handles it by allocating a new page or optimizing if only one reference remains.
 
-Điểm quan trọng: page fault không luôn là lỗi chương trình. Page fault là cơ chế phần cứng thông báo cho kernel rằng cần xử lý một truy cập bộ nhớ; nó có thể là một phần bình thường của demand paging hoặc CoW.
+Key point: a page fault is not always a program bug. A page fault is a hardware mechanism notifying the kernel that a memory access needs handling; it can be a normal part of demand paging or CoW.
 
-## 6. Điều gì xảy ra khi một bên ghi vào trang CoW?
+## 6. What happens when one side writes to a CoW page?
 
-Giả sử cha và con cùng tham chiếu trang P1. Tiến trình con ghi vào một biến nằm trong trang đó.
+Suppose parent and child both reference page P1. The child process writes to a variable residing in that page.
 
-Quy trình khái quát:
+High-level flow:
 
-1. Lệnh ghi của con truy cập địa chỉ ảo nằm trong P1.
-2. PTE hiện tại không cho phép ghi trực tiếp vì trang đang được chia sẻ theo CoW.
-3. CPU phát sinh page fault và chuyển quyền điều khiển vào kernel.
-4. Kernel xác minh đây là một ghi hợp lệ vào vùng nhớ riêng tư CoW.
-5. Kernel cấp một frame vật lý mới.
-6. Kernel sao chép nội dung trang cũ sang frame mới.
-7. Kernel cập nhật PTE của tiến trình con để trỏ tới frame mới và cho phép ghi.
-8. Tham chiếu của con tới trang cũ được giảm; cha vẫn trỏ tới trang cũ.
-9. Kernel xử lý các yêu cầu nhất quán TLB cần thiết rồi tiếp tục lệnh ghi.
+1. The child's write instruction accesses a virtual address within P1.
+2. The current PTE does not allow direct writes because the page is shared under CoW.
+3. The CPU raises a page fault and transfers control to the kernel.
+4. The kernel verifies this is a valid write to a CoW private memory region.
+5. The kernel allocates a new physical frame.
+6. The kernel copies the contents of the old page to the new frame.
+7. The kernel updates the child's PTE to point to the new frame and enable writes.
+8. The child's reference to the old page is decremented; the parent still points to the old page.
+9. The kernel handles necessary TLB consistency requirements and resumes the write instruction.
 
 ~~~mermaid
 flowchart TD
-    A["Cha và con cùng ánh xạ trang P1"]
-    B["Con thực hiện lệnh ghi"]
-    C["Page fault do trang CoW chưa cho ghi"]
-    D["Kernel kiểm tra ánh xạ riêng tư"]
-    E["Cấp frame mới và sao chép nội dung P1"]
-    F["Cập nhật PTE của con sang P1-copy"]
-    G["Con ghi vào bản riêng"]
-    H["Cha tiếp tục dùng P1 cũ"]
+    A["Parent and child both map page P1"]
+    B["Child executes write instruction"]
+    C["Page fault because CoW page is not writable"]
+    D["Kernel checks private mapping"]
+    E["Allocate new frame and copy contents of P1"]
+    F["Update child PTE to P1-copy"]
+    G["Child writes to private copy"]
+    H["Parent continues using original P1"]
     A --> B --> C --> D --> E --> F --> G
     F --> H
 ~~~
 
-Sau thao tác này:
+After this operation:
 
 ~~~text
-Tiến trình cha                 Tiến trình con
+Parent process                 Child process
 V1 ---------> P1               V1 ---------> P1-copy
 
-P1       : dữ liệu cũ           P1-copy : bản sao được sửa
+P1       : old data            P1-copy : modified copy
 ~~~
 
-Cha và con nhìn thấy các giá trị riêng của mình. Trang vật lý cũ vẫn được giữ cho đến khi không còn mapping hoặc tham chiếu nào cần nó.
+Parent and child observe their own values. The old physical page is retained until no mappings or references still need it.
 
-## 7. Nếu chỉ còn một tiến trình tham chiếu trang thì sao?
+## 7. What if only one process references the page?
 
-Không phải mọi page fault ghi CoW đều cần sao chép dữ liệu. Trong khoảng thời gian sau fork(), một tiến trình có thể kết thúc hoặc bỏ mapping, khiến trang chỉ còn một tham chiếu thích hợp.
+Not every CoW write page fault requires copying data. In the time following `fork()`, one process might exit or unmap the region, leaving the page with only one relevant reference.
 
-Nếu kernel xác định trang không còn được chia sẻ với một mapping cần bảo toàn, nó có thể chỉ cập nhật quyền ghi và tiếp tục mà không copy toàn bộ nội dung trang. Đây là một tối ưu quan trọng.
+If the kernel determines the page is no longer shared with any mapping needing preservation, it can simply restore write permission and continue without copying the entire page contents. This is an important optimization.
 
-Quyết định cụ thể phụ thuộc metadata quản lý trang, loại mapping và quy tắc của kernel. Không nên giả định mọi page fault CoW luôn tạo một frame mới.
+The exact decision depends on page management metadata, mapping type, and kernel rules. Do not assume every CoW page fault always allocates a new frame.
 
-## 8. Độ hạt sao chép: thường là một trang, không phải một byte
+## 8. Copy granularity: typically a page, not a byte
 
-CoW bộ nhớ ảo thường hoạt động ở đơn vị trang (page). Kích thước trang phổ biến có thể là 4 KiB trên nhiều cấu hình, nhưng hệ thống có thể hỗ trợ kích thước khác, kể cả huge pages.
+Virtual memory CoW typically operates at page granularity. A common page size may be 4 KiB on many configurations, though systems can support other sizes, including huge pages.
 
-Giả sử một trang 4 KiB chứa nhiều biến. Nếu tiến trình chỉ thay đổi một byte trong trang đang chia sẻ, kernel thường phải tách quyền sở hữu ở mức cả trang: cấp một trang mới rồi sao chép nội dung trang cũ trước khi thực hiện ghi.
+Suppose a 4 KiB page holds multiple variables. If a process modifies only one byte in a shared page, the kernel generally must split ownership at the whole-page level: allocate a new page and copy the old page's contents before performing the write.
 
-Vì vậy:
+Therefore:
 
-- Ghi một byte có thể gây chi phí copy cả trang.
-- Nhiều lần ghi vào cùng trang sau lần tách đầu tiên thường không cần copy lại cho cùng mapping.
-- Ghi vào nhiều trang khác nhau có thể tạo nhiều page fault và nhiều lần copy.
-- Một vùng dữ liệu lớn nhưng chỉ đọc sau fork() có thể tiếp tục được chia sẻ.
+- Writing one byte can incur the cost of copying an entire page.
+- Subsequent writes to the same page after the first split usually do not require re-copying for that mapping.
+- Writing across many different pages can generate many page faults and many copies.
+- A large data region that remains read-only after `fork()` can continue to be shared.
 
-Điều này giải thích tại sao workload chỉ đọc sau fork() thường tận dụng CoW tốt, còn workload ghi rải rác trên phần lớn bộ nhớ có thể nhanh chóng phát sinh nhiều bản sao.
+This explains why read-mostly workloads after `fork()` utilize CoW well, whereas workloads writing scatteredly across most of memory can quickly trigger many copies.
 
-## 9. Cha ghi trước hay con ghi trước đều tuân theo nguyên tắc giống nhau
+## 9. Whether parent or child writes first follows the same rule
 
-CoW không dành riêng cho tiến trình con. Sau fork(), cả cha và con đều có thể là bên đầu tiên ghi vào một trang đang được chia sẻ.
+CoW is not exclusive to the child process. After `fork()`, either parent or child can be the first to write to a shared page.
 
-Ví dụ:
+For example:
 
-- Nếu con ghi trước, kernel tạo bản riêng cho con; cha giữ trang cũ.
-- Nếu cha ghi trước, kernel tạo bản riêng cho cha; con giữ trang cũ.
-- Nếu cả hai lần lượt ghi cùng trang, mỗi bên có thể nhận một bản vật lý riêng.
+- If the child writes first, the kernel creates a private copy for the child; the parent keeps the old page.
+- If the parent writes first, the kernel creates a private copy for the parent; the child keeps the old page.
+- If both sequentially write to the same page, each can end up with its own physical copy.
 
-Ngữ nghĩa mà ứng dụng quan sát là hai không gian bộ nhớ riêng. Thứ tự xảy ra page fault chỉ quyết định trang vật lý nào tiếp tục được dùng chung và bên nào nhận bản sao ở thời điểm đó.
+The semantics observed by the application are two private memory spaces. The order in which page faults occur only decides which physical page remains shared and which side receives a copy at that moment.
 
-## 10. Ví dụ C: thay đổi biến ở cha và con
+## 10. C example: modifying a variable in parent and child
 
-Chương trình sau minh họa biến thông thường có giá trị riêng ở mỗi tiến trình sau fork(). Lời gọi fflush trước fork() tránh để dữ liệu còn nằm trong buffer stdout bị nhân đôi khi cả hai tiến trình tiếp tục.
+The following program illustrates that ordinary variables have independent values in each process after `fork()`. Calling `fflush` before `fork()` avoids having buffered `stdout` data duplicated when both processes proceed.
 
 ~~~c
 #include <sys/types.h>
@@ -215,269 +215,268 @@ int main(void) {
 }
 ~~~
 
-Kết quả có dạng:
+Output takes the form:
 
 ~~~text
 child: value = 20
 parent: value = 30
 ~~~
 
-Tiến trình con thay biến thành 20. Tiến trình cha vẫn có bản giá trị riêng và sau đó đặt thành 30. waitpid() khiến cha chờ con kết thúc trước khi in, nên thứ tự hai dòng trong ví dụ được xác định.
+The child changes its variable to 20. The parent retains its own value and later sets it to 30. `waitpid()` makes the parent wait for the child to finish before printing, so the order of the two lines in this example is deterministic.
 
-Ví dụ minh họa ngữ nghĩa bộ nhớ riêng. Nó không chứng minh toàn bộ biến nằm trên một trang vật lý riêng ngay từ đầu; chính hệ điều hành quyết định ánh xạ và chỉ tách trang khi cần.
+The example illustrates private memory semantics. It does not prove that every variable starts on its own separate physical page; the operating system decides the mappings and splits pages only when needed.
 
-## 11. Vì sao fork() thường đi cùng exec()?
+## 11. Why does fork() often pair with exec()?
 
-Một mẫu sử dụng phổ biến trong shell là:
+A common pattern in shells is:
 
-1. Shell gọi fork() để tạo tiến trình con.
-2. Con gọi execve() hoặc một hàm exec* để nạp chương trình mới.
-3. Cha tiếp tục quản lý shell và thường gọi waitpid() nếu cần chờ lệnh hoàn tất.
+1. The shell calls `fork()` to create a child process.
+2. The child calls `execve()` or an `exec*` function to load a new program.
+3. The parent continues managing the shell and usually calls `waitpid()` if it needs to wait for the command to finish.
 
-exec() thay thế ảnh bộ nhớ của tiến trình hiện tại bằng chương trình mới: các mapping cũ của tiến trình bị thay thế theo quy tắc exec, stack, heap và vùng mã mới được thiết lập. PID của tiến trình vẫn giữ nguyên.
+`exec()` replaces the memory image of the current process with a new program: old mappings are replaced per `exec` rules, and a new stack, heap, and code region are set up. The process's PID remains unchanged.
 
 ~~~mermaid
 sequenceDiagram
-    participant S as Shell (cha)
-    participant C as Tiến trình con
+    participant S as Shell (parent)
+    participant C as Child process
     participant K as Kernel
 
     S->>K: fork()
-    K-->>S: PID của con
-    K-->>C: Con bắt đầu sau fork()
+    K-->>S: Child PID
+    K-->>C: Child starts after fork()
     C->>K: execve(program, argv, envp)
-    K->>K: Thay ảnh bộ nhớ của con
-    K-->>C: Bắt đầu chương trình mới
-    S->>K: waitpid() (nếu cần chờ)
+    K->>K: Replace child memory image
+    K-->>C: Start new program
+    S->>K: waitpid() (if waiting)
     C-->>K: exit()
-    K-->>S: Trạng thái kết thúc của con
+    K-->>S: Child exit status
 ~~~
 
-CoW làm mẫu fork-then-exec hiệu quả hơn: nếu con không sửa các trang dữ liệu được kế thừa trước khi exec, phần lớn nội dung bộ nhớ cũ không cần sao chép. Khi exec thành công, các mapping cũ được thay thế. Dù vậy, fork vẫn có chi phí tạo tiến trình và thiết lập bảng trang.
+CoW makes the fork-then-exec pattern more efficient: if the child does not modify inherited data pages before `exec`, most old memory contents do not need copying. When `exec` succeeds, old mappings are replaced. Still, `fork` carries the cost of process creation and page table setup.
 
-## 12. CoW không có nghĩa fork() sao chép mọi loại trạng thái theo cùng một cách
+## 12. CoW does not mean fork() copies every kind of state the same way
 
-fork() tạo một tiến trình con với ngữ nghĩa được quy định cho từng loại tài nguyên. Không phải mọi thứ đều là trang bộ nhớ riêng được xử lý giống heap.
+`fork()` creates a child process with defined semantics for each resource type. Not everything is a private memory page handled like the heap.
 
-Một số ví dụ:
+Examples:
 
-- **Không gian địa chỉ:** cha và con có mapping riêng theo ngữ nghĩa tiến trình; trang riêng tư có thể dùng CoW.
-- **PID:** con có PID khác.
-- **File descriptor:** bảng descriptor của con được tạo từ trạng thái của cha, nhưng descriptor tương ứng thường tham chiếu cùng open file description.
-- **Current working directory:** trạng thái thư mục làm việc được kế thừa theo quy tắc hệ điều hành.
-- **Signal disposition và trạng thái khác:** được kế thừa hoặc điều chỉnh theo quy tắc fork của nền tảng.
-- **Luồng:** trong mô hình POSIX, chỉ luồng gọi fork() tồn tại trong tiến trình con.
+- **Address space:** parent and child have separate mappings under process semantics; private pages may use CoW.
+- **PID:** the child gets a different PID.
+- **File descriptors:** the child's descriptor table is created from the parent's state, yet corresponding descriptors usually refer to the same open file description.
+- **Current working directory:** working directory state is inherited per OS rules.
+- **Signal dispositions and other state:** inherited or adjusted per platform `fork` rules.
+- **Threads:** in the POSIX model, only the thread calling `fork()` exists in the child process.
 
-Vì vậy, không nên diễn đạt rằng fork() chỉ chia sẻ RAM hoặc rằng mọi tài nguyên đều được copy-on-write. CoW chủ yếu nói về cách quản lý các trang bộ nhớ riêng tư.
+Therefore, you should not claim `fork()` simply shares RAM or that all resources are copy-on-write. CoW mainly describes how private memory pages are managed.
 
-## 13. File descriptor: bảng được nhân bản nhưng open file description có thể được chia sẻ
+## 13. File descriptors: tables are duplicated, but open file descriptions can be shared
 
-Đây là điểm quan trọng khi hiểu ngữ nghĩa fork().
+This is an important point when understanding `fork()` semantics.
 
-Sau fork(), tiến trình con có các descriptor tương ứng với descriptor của cha. Tuy nhiên, hai descriptor có thể cùng tham chiếu một **open file description** trong kernel. Trạng thái như file offset và một số file status flags được chia sẻ qua open file description.
+After `fork()`, the child has descriptors matching those of the parent. However, two descriptors can refer to the same **open file description** in the kernel. State such as file offset and certain file status flags is shared through the open file description.
 
-Ví dụ, nếu cha và con cùng đọc từ một file descriptor kế thừa, thao tác đọc của một bên có thể làm thay đổi file offset mà bên kia sẽ quan sát. Điều này khác với biến C thông thường trong heap hoặc stack, vốn được bảo vệ bằng ngữ nghĩa không gian địa chỉ riêng và CoW.
+For example, if parent and child both read from an inherited file descriptor, one side's read can advance the file offset observed by the other. This differs from ordinary C variables on the heap or stack, which are isolated by private address space semantics and CoW.
 
-Nếu cần hai tiến trình đọc độc lập, chương trình có thể mở file riêng cho từng tiến trình hoặc dùng API đọc theo offset tường minh như pread() khi phù hợp.
+If two processes need to read independently, the program can open the file separately in each process or use explicit-offset read APIs such as `pread()` when appropriate.
 
-## 14. mmap(), MAP_PRIVATE và MAP_SHARED
+## 14. mmap(), MAP_PRIVATE, and MAP_SHARED
 
-CoW không chỉ xuất hiện khi fork(). Ánh xạ tệp vào bộ nhớ qua mmap() cũng có thể dùng cơ chế tương tự.
+CoW does not appear only with `fork()`. Mapping files into memory via `mmap()` can use the same mechanism.
 
-- **MAP_PRIVATE:** thay đổi trong mapping là riêng tư đối với tiến trình; ghi vào trang có thể kích hoạt CoW và thay đổi không được các mapping khác nhìn thấy. Trên Linux, thay đổi qua mapping này không được ghi ngược vào tệp gốc; POSIX không quy định chắc chắn việc thay đổi có được truyền tới tệp nền hay không.
-- **MAP_SHARED:** các tiến trình cùng ánh xạ vùng chia sẻ có thể quan sát thay đổi theo quy tắc đồng bộ của mapping. Đây là cách dùng bộ nhớ ánh xạ để chia sẻ dữ liệu, không phải CoW riêng tư.
+- **`MAP_PRIVATE`:** changes in the mapping are private to the process; writing to a page can trigger CoW and changes are not visible to other mappings. On Linux, changes through this mapping are not written back to the underlying file; POSIX leaves unspecified whether modifications propagate to the underlying file.
+- **`MAP_SHARED`:** processes mapping the shared region can observe changes per mapping synchronization rules. This is how mapped memory shares data rather than private CoW.
 
-Nếu tiến trình có một vùng MAP_PRIVATE rồi fork(), các mapping riêng tư đó tiếp tục tuân theo ngữ nghĩa riêng tư. Vùng MAP_SHARED vẫn là vùng chia sẻ; ghi vào đó có thể được tiến trình khác nhìn thấy.
+If a process has a `MAP_PRIVATE` region and calls `fork()`, those private mappings continue with private semantics. `MAP_SHARED` regions remain shared; writes to them can be seen by other processes.
 
-Không nên dùng MAP_PRIVATE như cơ chế đồng bộ giữa các tiến trình. Nếu cần chia sẻ trạng thái, hãy chọn MAP_SHARED và thiết kế primitive đồng bộ phù hợp như process-shared mutex hoặc cơ chế atomic mà nền tảng bảo đảm hoạt động liên tiến trình.
+Do not use `MAP_PRIVATE` as a synchronization mechanism between processes. If shared state is needed, choose `MAP_SHARED` and design appropriate synchronization primitives such as process-shared mutexes or atomics guaranteed by the platform to work across processes.
 
-## 15. COW và shared memory khác nhau thế nào?
+## 15. How do COW and shared memory differ?
 
-Hai khái niệm có thể cùng dùng trang vật lý chung ban đầu, nhưng mục đích và ngữ nghĩa khác nhau.
+Both concepts can initially use shared physical pages, yet their goals and semantics differ.
 
-| Đặc điểm | Copy-on-write | Shared memory |
+| Characteristic | Copy-on-write | Shared memory |
 |---|---|---|
-| Mục tiêu | Duy trì nội dung riêng khi một bên ghi | Cho nhiều bên cùng truy cập vùng dữ liệu |
-| Khi đọc | Có thể cùng đọc một trang vật lý | Các bên cùng đọc vùng chia sẻ |
-| Khi ghi | Trang riêng tư có thể được tách và sao chép | Ghi thay đổi vùng dùng chung |
-| Khả năng quan sát | Bên kia không thấy thay đổi riêng tư | Bên kia có thể thấy thay đổi |
-| Đồng bộ | Không cần đồng bộ chỉ để tách bản riêng, nhưng vẫn cần cho tài nguyên khác | Cần đồng bộ khi truy cập đồng thời và có phụ thuộc |
+| Goal | Maintain private contents when one side writes | Let multiple parties access a shared data region |
+| On read | Can read the same physical page | Parties read the shared region |
+| On write | Private page can be split and copied | Write modifies the shared region |
+| Visibility | The other side does not see private changes | The other side can see changes |
+| Synchronization | No sync needed merely to split private copies, though still needed for other resources | Synchronization required for concurrent accesses with dependencies |
 
-CoW tối ưu việc tạo bản riêng từ dữ liệu ban đầu. Shared memory tối ưu việc trao đổi dữ liệu qua cùng một vùng nhớ. Chọn sai mô hình có thể dẫn đến lỗi logic: ứng dụng mong chia sẻ trạng thái nhưng lại dùng mapping riêng tư, hoặc mong dữ liệu độc lập nhưng lại dùng vùng shared.
+CoW optimizes creating private copies from initial data. Shared memory optimizes exchanging data through a common memory region. Choosing the wrong model can cause logic bugs: an application expecting shared state using private mappings, or expecting isolated data using shared regions.
 
-## 16. fork() trong chương trình đa luồng
+## 16. fork() in multi-threaded programs
 
-Trong tiến trình đa luồng, fork() có một giới hạn quan trọng theo POSIX: tiến trình con chỉ chứa luồng đã gọi fork(). Các luồng khác không tồn tại trong con, nhưng trạng thái bộ nhớ có thể chứa mutex hoặc cấu trúc đồng bộ đang ở trạng thái dở dang tại thời điểm fork.
+In a multi-threaded process, `fork()` has an important POSIX limitation: the child process contains only the thread that called `fork()`. Other threads do not exist in the child, yet memory state may contain mutexes or synchronization structures left in an inconsistent or locked state at the moment of `fork()`.
 
-Ví dụ, một luồng khác đang giữ mutex của allocator. Sau fork(), luồng giữ mutex không tồn tại trong con, nhưng mutex có thể vẫn mang trạng thái locked. Nếu con gọi malloc() trước exec(), nó có thể bị deadlock.
+For instance, another thread might hold an allocator mutex. After `fork()`, the thread holding that mutex does not exist in the child, yet the mutex may still be locked. If the child calls `malloc()` before `exec()`, it can deadlock.
 
-Vì vậy, trong tiến trình đa luồng, POSIX giới hạn các thao tác an toàn trong child sau fork() cho đến khi exec thành công: về nguyên tắc chỉ nên gọi các hàm async-signal-safe rồi nhanh chóng exec hoặc _exit. Không nên gọi tùy tiện malloc(), printf(), logging hoặc các hàm thư viện có thể dùng lock nội bộ.
+Therefore, in a multi-threaded process, POSIX restricts safe operations in the child after `fork()` until `exec` succeeds: in principle, only async-signal-safe functions should be called before quickly calling `exec` or `_exit`. Avoid arbitrarily calling `malloc()`, `printf()`, logging, or library functions that may acquire internal locks.
 
-Nếu mục tiêu là tạo tiến trình mới để chạy chương trình khác, posix_spawn() thường là lựa chọn thuận tiện hơn vì API này gộp thao tác tạo và nạp chương trình, đồng thời implementation có thể tối ưu theo nền tảng.
+If the goal is to spawn a new process to run another program, `posix_spawn()` is often a more convenient choice because it combines process creation and program loading, and implementations can optimize it per platform.
 
-## 17. vfork() và vì sao cần thận trọng
+## 17. vfork() and why caution is needed
 
-Một số hệ thống cung cấp vfork() như một biến thể tạo tiến trình phục vụ trường hợp con sẽ gọi exec() hoặc _exit() ngay sau đó. Trong khoảng thời gian trước khi con kết thúc hoặc exec, cha có thể bị tạm dừng và con dùng chung không gian địa chỉ với cha theo hợp đồng đặc thù của vfork().
+Some systems provide `vfork()` as a process creation variant intended for cases where the child immediately calls `exec()` or `_exit()`. During the interval before the child exits or execs, the parent may be suspended and the child shares an address space with the parent under `vfork()`'s specific contract.
 
-Do ngữ nghĩa này rất hạn chế, con không được tùy ý sửa dữ liệu của cha, trả về khỏi hàm chứa lời gọi vfork() hoặc gọi các thao tác không được phép. Dùng sai có thể gây hành vi không xác định theo đặc tả liên quan.
+Because of these tight semantics, the child must not arbitrarily modify the parent's data, return from the function containing the `vfork()` call, or perform disallowed operations. Misuse can cause undefined behavior under the relevant specification.
 
-Không nên xem vfork() là cách tổng quát để tạo tiến trình nhanh hơn. Hãy dùng fork() hoặc posix_spawn() theo yêu cầu và tài liệu của nền tảng.
+Do not treat `vfork()` as a general way to create processes faster. Use `fork()` or `posix_spawn()` according to requirements and platform documentation.
 
-## 18. Chi phí của fork() dù có CoW
+## 18. Costs of fork() despite CoW
 
-CoW giảm lượng dữ liệu phải sao chép ngay lúc fork(), nhưng thao tác vẫn có chi phí:
+CoW reduces how much data must be copied immediately during `fork()`, yet the operation still has costs:
 
-- Tạo cấu trúc quản lý tiến trình và trạng thái kernel.
-- Tạo hoặc nhân bản các cấu trúc bảng trang.
-- Duyệt và thiết lập mapping cho không gian địa chỉ.
-- Cập nhật quyền PTE để quản lý CoW.
-- Quản lý bộ đếm tham chiếu của trang.
-- Đồng bộ TLB hoặc cấu trúc liên quan khi cần.
-- Tạo bản sao trang khi có ghi.
-- Quản lý tài nguyên file descriptor và trạng thái tiến trình.
+- Creating process management structures and kernel state.
+- Creating or duplicating page table structures.
+- Traversing and setting up mappings for the address space.
+- Updating PTE permissions to manage CoW.
+- Managing page reference counts.
+- Synchronizing TLBs or related structures as needed.
+- Copying pages when writes occur.
+- Managing file descriptor resources and process state.
 
-Với tiến trình có không gian địa chỉ rất lớn hoặc nhiều mapping, chi phí tạo và duyệt bảng trang vẫn có thể đáng kể dù gần như không có trang dữ liệu nào bị copy. Chi phí cụ thể phụ thuộc kernel, kiến trúc, số mapping, số trang và workload.
+For a process with a very large address space or many mappings, page table creation and traversal costs can still be significant even if almost no data pages are copied. Exact costs depend on the kernel, architecture, mapping count, page count, and workload.
 
-## 19. Khi nào CoW tiết kiệm bộ nhớ và khi nào không?
+## 19. When does CoW save memory and when does it not?
 
-CoW có lợi khi nhiều bên đọc cùng dữ liệu và chỉ một phần nhỏ dữ liệu bị sửa. Ví dụ:
+CoW helps when multiple parties read the same data and only a small portion is modified. For example:
 
-- Một tiến trình cha tạo nhiều worker; worker đọc phần lớn dữ liệu khởi tạo chung.
-- Một chương trình phân tích có dữ liệu lớn, sau fork() các tiến trình con chỉ đọc.
-- Một tiến trình con gọi exec() sớm, thay thế không gian địa chỉ cũ trước khi ghi nhiều.
-- Một snapshot bộ nhớ giữ trạng thái ban đầu trong khi một bên tiếp tục cập nhật.
+- A parent process spawns multiple workers; workers mostly read shared initialization data.
+- An analysis program has large data, and after `fork()` child processes only read.
+- A child process calls `exec()` early, replacing the old address space before writing much.
+- A memory snapshot preserves initial state while one side continues updating.
 
-CoW kém lợi khi hầu hết trang được ghi bởi nhiều tiến trình. Khi đó, các trang dần được sao chép, bộ nhớ dùng thực tế có thể tiến gần mức của nhiều bản riêng, cộng thêm chi phí page fault và copy.
+CoW helps less when most pages are written by multiple processes. Pages are gradually copied, actual memory usage can approach that of multiple private copies, plus page fault and copying costs.
 
-Ví dụ, nếu cha và con cùng ghi vào 90% số trang kế thừa, hệ thống có thể phải tạo nhiều bản sao. CoW đã trì hoãn chi phí chứ không loại bỏ chi phí cần thiết để duy trì hai bản dữ liệu độc lập.
+For example, if both parent and child write to 90% of inherited pages, the system may have to create many copies. CoW deferred the cost rather than eliminating the memory needed to maintain two independent datasets.
 
-## 20. Page fault CoW và hiệu năng
+## 20. CoW page faults and performance
 
-Một page fault CoW thường cần kernel xử lý trước khi lệnh ghi được tiếp tục. Nếu trang đang ở RAM, đây thường là một minor fault: không cần đọc nội dung trang từ thiết bị lưu trữ, nhưng vẫn có chi phí chuyển vào kernel, cấp phát hoặc cập nhật mapping và có thể copy một trang.
+A CoW page fault requires kernel handling before the write instruction resumes. If the page is in RAM, this is usually a minor fault: no storage read is needed, yet there is still kernel trap overhead, allocating or updating mappings, and potentially copying a page.
 
-Chi phí có thể tăng do:
+Costs can rise due to:
 
-- Nhiều trang bị ghi lần đầu sau fork().
-- Copy page phải tranh chấp băng thông bộ nhớ.
-- Áp lực bộ nhớ khiến cấp phát trang khó khăn.
-- Nhiều tiến trình cùng làm phát sinh fault trong một thời gian ngắn.
-- Cấu trúc huge page cần được xử lý hoặc tách theo chính sách kernel.
-- Cập nhật mapping và TLB có chi phí trên hệ thống nhiều lõi.
+- Many pages being written for the first time after `fork()`.
+- Page copies contending for memory bandwidth.
+- Memory pressure making page allocation difficult.
+- Many processes triggering faults in a short period.
+- Huge page structures requiring handling or splitting per kernel policy.
+- Mapping and TLB updates incurring overhead on multi-core systems.
 
-Không phải mọi page fault đều là CoW fault. Demand paging, truy cập vùng chưa nạp, lỗi quyền hoặc truy cập địa chỉ không hợp lệ có nguyên nhân và cách xử lý khác nhau.
+Not every page fault is a CoW fault. Demand paging, accessing unloaded regions, permission errors, or invalid address accesses have different causes and handling.
 
-## 21. Huge pages, NUMA và các chi tiết triển khai
+## 21. Huge pages, NUMA, and implementation details
 
-Khi hệ thống dùng huge pages hoặc Transparent Huge Pages (THP), đơn vị ánh xạ có thể lớn hơn trang cơ sở. Nếu một vùng huge page bị ghi theo CoW, kernel có thể cần sao chép cả huge page hoặc tách nó thành các trang nhỏ hơn tùy kiến trúc, cấu hình và tình huống.
+When a system uses huge pages or Transparent Huge Pages (THP), the mapping unit can be larger than a base page. If a huge page region is written under CoW, the kernel may need to copy the entire huge page or split it into smaller pages depending on the architecture, configuration, and situation.
 
-Trong hệ thống NUMA, trang mới được cấp phát có thể nằm ở node bộ nhớ khác với nơi tiến trình chạy. Điều đó ảnh hưởng locality và băng thông truy cập. Vì thế, một ứng dụng tạo nhiều tiến trình rồi ghi rải rác trên vùng nhớ lớn có thể chịu cả chi phí CoW lẫn chi phí truy cập NUMA.
+On NUMA systems, a newly allocated page may reside on a different memory node from where the process runs. That affects locality and access bandwidth. Thus, an application spawning many processes and writing scatteredly across large memory can suffer both CoW overhead and remote NUMA access costs.
 
-Đây là chi tiết triển khai, không phải bảo đảm của API fork(). Khi tối ưu, cần đo trên kernel, phần cứng và workload thực tế.
+These are implementation details, not guarantees of the `fork()` API. When optimizing, measure on the target kernel, hardware, and workload.
 
-## 22. COW và overcommit bộ nhớ
+## 22. COW and memory overcommit
 
-Một số hệ điều hành cho phép cấp phát không gian địa chỉ ảo lớn hơn lượng RAM vật lý đang có, dựa trên giả định không phải mọi trang đều được sử dụng cùng lúc. fork() với CoW có thể làm việc này hiệu quả hơn vì nhiều trang chỉ được chia sẻ thay vì sao chép ngay.
+Some operating systems allow allocating virtual address space larger than available physical RAM, assuming not every page will be used at once. `fork()` with CoW can make this more efficient because many pages are shared instead of immediately copied.
 
-Nhưng nếu cha và nhiều con cùng ghi vào phần lớn các trang, nhu cầu RAM thực tế có thể tăng nhanh. Hệ thống có thể gặp áp lực bộ nhớ, reclaim, swap hoặc không cấp phát được trang mới. Trên Linux, hành vi overcommit phụ thuộc cấu hình và chính sách kernel; không nên suy ra rằng fork() thành công đồng nghĩa mọi trang CoW trong tương lai chắc chắn có đủ RAM để tách.
+However, if a parent and many children write to most pages, actual RAM demand can climb quickly. The system may encounter memory pressure, reclamation, swapping, or allocation failures. On Linux, overcommit behavior depends on kernel configuration and policy; you should not infer that `fork()` succeeding guarantees enough RAM will exist to split every future CoW page.
 
-Ứng dụng cần xử lý lỗi tài nguyên, giới hạn số tiến trình và kiểm soát mức ghi trên dữ liệu được kế thừa.
+Applications should handle resource errors, limit process counts, and control writes to inherited data.
 
-## 23. Phân biệt CoW bộ nhớ với reflink của hệ thống tệp
+## 23. Distinguishing memory CoW from filesystem reflinks
 
-CoW là một ý tưởng rộng: chia sẻ dữ liệu ban đầu và tạo bản riêng khi có thay đổi. Trong bộ nhớ ảo, đơn vị thường là trang và kernel cập nhật page table sau page fault.
+CoW is a broad idea: share data initially and create private copies on modification. In virtual memory, the unit is usually a page and the kernel updates page tables after a page fault.
 
-Một số hệ thống tệp hỗ trợ reflink hoặc copy-on-write clone. Khi sao chép tệp bằng reflink, hai tệp có thể chia sẻ các extent dữ liệu trên thiết bị lưu trữ; khi một tệp được sửa, filesystem tạo extent riêng cho vùng thay đổi theo cơ chế của nó.
+Some filesystems support reflinks or copy-on-write clones. When copying a file with a reflink, two files can share data extents on storage; when one file is modified, the filesystem allocates private extents for the changed region according to its own mechanism.
 
-Hai cơ chế cùng ý tưởng nhưng khác tầng:
+The two mechanisms share the concept yet operate at different layers:
 
-- CoW bộ nhớ ảo làm việc với page, PTE, frame vật lý và page fault.
-- CoW/reflink của filesystem làm việc với block/extent, metadata và thao tác I/O.
-- Cả hai đều cần quản lý tham chiếu và xử lý ghi để bảo toàn nội dung riêng.
-- Chi phí và độ hạt sao chép khác nhau.
+- Virtual memory CoW operates on pages, PTEs, physical frames, and page faults.
+- Filesystem CoW/reflinks operate on blocks/extents, metadata, and I/O operations.
+- Both must manage reference counts and handle writes to preserve private contents.
+- Costs and copy granularity differ.
 
-Không nên nhầm reflink với hard link. Hard link là một tên thư mục khác trỏ tới cùng inode; reflink tạo một tệp riêng có thể chia sẻ extent dữ liệu ban đầu.
+Do not confuse a reflink with a hard link. A hard link is another directory entry pointing to the same inode; a reflink creates a separate file that can initially share data extents.
 
-## 24. Cách quan sát CoW trên Linux
+## 24. How to observe CoW on Linux
 
-Có thể dùng một số công cụ để quan sát tác động của fork() và bộ nhớ:
+Several tools can observe the effects of `fork()` and memory usage:
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| ps -o pid,ppid,rss,vsz,stat,comm | Xem PID, quan hệ cha-con và một số số liệu bộ nhớ |
-| /proc/PID/smaps | Xem mapping, RSS, PSS và thông tin trang theo từng vùng |
-| /proc/PID/status | Xem VmSize, VmRSS và thông tin tiến trình |
-| time hoặc perf stat | Đo thời gian và một số bộ đếm hiệu năng |
-| strace -f | Quan sát fork/clone, execve, wait và các system call liên quan |
+| `ps -o pid,ppid,rss,vsz,stat,comm` | View PID, parent-child relationship, and basic memory figures |
+| `/proc/PID/smaps` | View mappings, RSS, PSS, and per-region page statistics |
+| `/proc/PID/status` | View `VmSize`, `VmRSS`, and process info |
+| `time` or `perf stat` | Measure runtime and performance counters |
+| `strace -f` | Observe `fork`/`clone`, `execve`, `wait`, and related system calls |
 
-RSS của cha và con có thể cùng tính phần trang vật lý đang được chia sẻ, nên cộng RSS của hai tiến trình có thể đếm trùng. PSS phân bổ phần trang chia sẻ theo tỷ lệ tham chiếu, hữu ích hơn khi ước lượng phần bộ nhớ thực sự quy cho mỗi tiến trình.
+Parent and child RSS can both include shared physical pages, so summing RSS across two processes can double-count shared memory. PSS divides shared pages proportionally by reference count, making it more useful when estimating memory attributable to each process.
 
-Các số liệu trong /proc và perf phụ thuộc kernel, quyền truy cập và cấu hình. Chúng hỗ trợ quan sát, không phải giao diện để ứng dụng dựa vào nhằm suy luận chính xác mọi mapping nội bộ.
+Metrics in `/proc` and `perf` depend on kernel version, permissions, and configuration. They aid observation rather than serving as a guaranteed interface for applications to infer every internal mapping.
 
-## 25. Thí nghiệm: so sánh đọc và ghi sau fork()
+## 25. Experiment: comparing reads and writes after fork()
 
-Có thể thiết kế thí nghiệm để thấy CoW:
+You can design an experiment to observe CoW:
 
-1. Cấp phát một vùng nhớ lớn và ghi dữ liệu để các trang thực sự được chạm tới.
-2. Gọi fork().
-3. Ở thí nghiệm A, cha và con chỉ đọc vùng dữ liệu.
-4. Ở thí nghiệm B, con ghi vào mọi trang trong vùng dữ liệu.
-5. Ở thí nghiệm C, cả cha và con ghi vào các trang tương ứng.
-6. Đo thời gian, page fault và PSS/RSS trước và sau từng pha.
+1. Allocate a large memory region and write data so pages are genuinely touched.
+2. Call `fork()`.
+3. In Experiment A, parent and child only read the data region.
+4. In Experiment B, the child writes to every page in the data region.
+5. In Experiment C, both parent and child write to corresponding pages.
+6. Measure runtime, page faults, and PSS/RSS before and after each phase.
 
-Dự đoán:
+Predictions:
 
-- Thí nghiệm A có thể tiếp tục chia sẻ phần lớn trang vật lý.
-- Thí nghiệm B tạo bản riêng cho các trang con ghi.
-- Thí nghiệm C có thể tạo bản riêng ở cả hai phía cho những trang bị cả hai cùng ghi.
-- Chi phí phụ thuộc kích thước trang, số trang được chạm tới, bộ nhớ sẵn có và chính sách kernel.
+- Experiment A can continue sharing most physical pages.
+- Experiment B creates private copies for pages written by the child.
+- Experiment C can create private copies on both sides for pages written by both.
+- Costs depend on page size, touched page count, available memory, and kernel policies.
 
-Khi đo, cần loại bỏ nhiễu do page cache, swap, compiler optimization và các tiến trình khác. Nên lặp lại nhiều lần, giữ nguyên cấu hình và so sánh cùng workload.
+When measuring, eliminate noise from page cache, swap, compiler optimizations, and other processes. Repeat multiple times with consistent configuration and compare identical workloads.
 
-## 26. Lỗi thường gặp khi dùng fork() và CoW
+## 26. Common mistakes when using fork() and CoW
 
-- **Cho rằng fork() sao chép ngay toàn bộ heap:** nội dung trang riêng tư thường được chia sẻ ban đầu theo CoW.
-- **Cho rằng fork() không tốn chi phí:** bảng trang và cấu trúc tiến trình vẫn cần thiết lập.
-- **Cho rằng cha và con chia sẻ biến thông thường:** chúng có không gian địa chỉ riêng; thay đổi riêng tư không tự truyền sang bên kia.
-- **Cho rằng page fault luôn là lỗi nghiêm trọng:** CoW fault có thể là hoạt động bình thường.
-- **Cho rằng mọi lần ghi CoW đều copy:** nếu trang chỉ còn một tham chiếu phù hợp, kernel có thể chỉ đổi quyền.
-- **Nhầm CoW với shared memory:** CoW tạo bản riêng khi ghi; shared memory cho phép các bên quan sát cùng trạng thái.
-- **Nhầm file descriptor với nội dung bộ nhớ:** descriptor được nhân bản nhưng có thể cùng tham chiếu open file description và chia sẻ file offset.
-- **Gọi hàm thư viện tùy ý trong child của fork() đa luồng:** lock nội bộ có thể bị giữ bởi luồng không tồn tại trong child.
-- **Cho rằng exec() tạo PID mới:** exec thay ảnh chương trình trong cùng tiến trình.
-- **Cho rằng vfork() tương đương fork():** vfork có ràng buộc rất chặt về hành vi của child.
-- **Bỏ qua áp lực RAM:** nhiều tiến trình cùng ghi có thể làm CoW tạo nhiều bản sao và tăng bộ nhớ thực tế.
+- **Assuming `fork()` immediately copies the entire heap:** private page contents are usually shared initially via CoW.
+- **Assuming `fork()` has zero cost:** page tables and process structures still need setup.
+- **Assuming parent and child share ordinary variables:** they have separate address spaces; private changes do not propagate to the other side.
+- **Assuming a page fault is always a fatal error:** CoW faults can be normal operation.
+- **Assuming every CoW write copies:** if a page has only one relevant reference left, the kernel may simply change permissions.
+- **Confusing CoW with shared memory:** CoW creates private copies on write; shared memory lets parties observe the same state.
+- **Confusing file descriptors with memory contents:** descriptors are duplicated yet can refer to the same open file description and share file offsets.
+- **Calling arbitrary library functions in the child of a multi-threaded `fork()`:** internal locks may be held by threads that do not exist in the child.
+- **Assuming `exec()` creates a new PID:** `exec` replaces the program image within the same process.
+- **Assuming `vfork()` is equivalent to `fork()`:** `vfork` imposes very strict constraints on child behavior.
+- **Ignoring RAM pressure:** multiple processes writing can cause CoW to create many copies and raise real memory usage.
 
-## 27. Quy trình lựa chọn và sử dụng cơ chế tạo tiến trình
+## 27. Workflow for choosing and using process creation mechanisms
 
-Khi chương trình cần tạo tiến trình, hãy xác định:
+When a program needs to create a process, determine:
 
-1. Cần một bản sao trạng thái để tiếp tục xử lý hay chỉ cần chạy một chương trình mới?
-2. Tiến trình cha có nhiều luồng hay không?
-3. Con có cần đọc dữ liệu khởi tạo lớn từ cha không?
-4. Con có ghi nhiều vào vùng nhớ được kế thừa không?
-5. Các file descriptor kế thừa có thể cùng dùng open file description không?
-6. Có cần chia sẻ dữ liệu qua MAP_SHARED hoặc IPC không?
-7. Có thể dùng posix_spawn() để đơn giản hóa fork-then-exec không?
-8. Có giới hạn số tiến trình và bộ nhớ để tránh áp lực CoW không?
-9. Có cần waitpid() để thu hồi trạng thái tiến trình con không?
-10. Đã đo page fault, PSS, thời gian tạo tiến trình và chi phí ghi sau fork() chưa?
+1. Do you need a copy of current state to continue processing, or just to run a new program?
+2. Is the parent process multi-threaded?
+3. Does the child need to read large initialization data from the parent?
+4. Will the child write heavily to inherited memory regions?
+5. Can inherited file descriptors share open file descriptions?
+6. Is data sharing needed via `MAP_SHARED` or IPC?
+7. Can `posix_spawn()` simplify fork-then-exec?
+8. Are process counts and memory limits set to avoid CoW pressure?
+9. Is `waitpid()` needed to reap child process status?
+10. Have page faults, PSS, process creation time, and post-`fork()` write costs been measured?
 
-Dùng fork() khi ngữ nghĩa tạo tiến trình con từ trạng thái hiện tại phù hợp. Dùng exec() khi cần thay ảnh chương trình. Dùng shared memory hoặc IPC khi cần trao đổi dữ liệu có chủ đích. Dùng posix_spawn() khi mục tiêu chính là khởi chạy chương trình khác và API này đáp ứng yêu cầu.
+Use `fork()` when creating a child from current state fits semantics. Use `exec()` when replacing the program image. Use shared memory or IPC when intentional data exchange is needed. Use `posix_spawn()` when the primary goal is launching another program and that API meets requirements.
 
-## 28. Ghi nhớ
+## 28. Key takeaways
 
-- fork() tạo tiến trình con với PID và không gian địa chỉ riêng theo ngữ nghĩa tiến trình.
-- CoW cho phép cha và con ban đầu cùng tham chiếu các trang vật lý của vùng nhớ riêng tư.
-- Bảng trang của mỗi tiến trình vẫn riêng; địa chỉ ảo giống nhau không có nghĩa là chung một không gian địa chỉ.
-- Ghi vào trang CoW gây page fault để kernel tách trang khi cần.
-- Việc sao chép thường diễn ra theo đơn vị trang, không phải byte.
-- Nếu trang chỉ còn một tham chiếu phù hợp, kernel có thể tránh copy và chỉ khôi phục quyền ghi.
-- CoW trì hoãn chi phí sao chép dữ liệu, không loại bỏ chi phí tạo tiến trình và bảng trang.
-- fork() thường đi cùng exec(); exec thay ảnh bộ nhớ nhưng giữ PID của tiến trình.
-- File descriptor của cha và con có thể cùng tham chiếu open file description, vì vậy file offset có thể được chia sẻ.
-- MAP_PRIVATE có ngữ nghĩa riêng tư và có thể dùng CoW; MAP_SHARED dùng để chia sẻ thay đổi.
-- Sau fork() trong tiến trình đa luồng, child chỉ có luồng gọi fork(); cần tuân thủ giới hạn async-signal-safe cho đến exec hoặc _exit.
-- CoW có lợi với dữ liệu đọc nhiều, ghi ít; workload ghi rộng có thể phát sinh nhiều bản sao.
-- RSS có thể đếm trùng trang chia sẻ; PSS giúp phân bổ phần bộ nhớ dùng chung.
-- CoW bộ nhớ ảo và reflink filesystem cùng ý tưởng nhưng khác tầng, đơn vị dữ liệu và cơ chế triển khai.
-
+- `fork()` creates a child process with its own PID and separate address space under process semantics.
+- CoW allows parent and child to initially reference the same physical pages for private memory regions.
+- Each process still has its own page tables; identical virtual addresses do not mean a shared address space.
+- Writing to a CoW page triggers a page fault so the kernel can split the page when needed.
+- Copying typically occurs at page granularity, not byte granularity.
+- If a page has only one relevant reference remaining, the kernel can avoid copying and simply restore write permission.
+- CoW defers data copying cost; it does not eliminate process creation and page table setup costs.
+- `fork()` often pairs with `exec()`; `exec` replaces the memory image while keeping the process's PID.
+- Parent and child file descriptors can reference the same open file description, so file offsets may be shared.
+- `MAP_PRIVATE` has private semantics and can use CoW; `MAP_SHARED` is used to share modifications.
+- After `fork()` in a multi-threaded process, the child only has the calling thread; adhere to async-signal-safe limits until `exec` or `_exit`.
+- CoW benefits read-heavy, write-light data; write-heavy workloads can generate many copies.
+- RSS can double-count shared pages; PSS allocates shared memory proportionally.
+- Virtual memory CoW and filesystem reflinks share the same concept yet differ in layer, data unit, and implementation mechanism.

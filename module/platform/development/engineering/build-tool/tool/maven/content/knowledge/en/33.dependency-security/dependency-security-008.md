@@ -1,139 +1,139 @@
-# Giới hạn quyền đọc, xuất bản và ký artifact trong Maven
+# Restricting Read, Publish, and Signing Permissions for Artifacts in Maven
 
-> **Build Tool Maven · An toàn phụ thuộc**  
-> Bài học dùng Maven 3.9.x, Java 17 và các thành phần phổ biến của quy trình CI/CD. Trọng tâm là **phân quyền tối thiểu** cho ba hành động rất khác nhau: **đọc/tải dependency**, **xuất bản artifact** và **ký artifact**. Ví dụ có POM Java 17 tự chạy, hai JUnit tests, cấu hình `settings.xml` dành cho read-only và publisher, Maven Deploy Plugin 3.1.4, Maven GPG Plugin 3.2.8, quy trình xác minh SHA-256/chữ ký và checklist ứng phó sự cố.
+> **Maven Build Tool · Dependency Security**  
+> This lesson uses Maven 3.9.x, Java 17, and common CI/CD components. The focus is **least privilege** across three very different actions: **reading/downloading dependencies**, **publishing artifacts**, and **signing artifacts**. Examples include a self-contained Java 17 POM, two JUnit tests, `settings.xml` configurations for read-only and publisher roles, Maven Deploy Plugin 3.1.4, Maven GPG Plugin 3.2.8, a SHA-256/signature verification workflow, and an incident response checklist.
 
-## 1. Bài toán: cùng là Maven repository, nhưng không phải cùng một quyền
+## 1. The problem: the same Maven repository, yet very different privileges
 
-Một developer mở dự án và chạy:
+A developer opens a project and runs:
 
 ```bash
 mvn -B clean verify
 ```
 
-thường chỉ cần **đọc** Maven dependencies, parent POM, plugins và metadata từ các repositories hợp lệ. Build thành công không đòi tài khoản được phép upload binary mới lên repository.
+normally needing only to **read** Maven dependencies, parent POMs, plugins, and metadata from valid repositories. Building successfully does not require an account permitted to upload new binaries to the repository.
 
-Ngược lại, release pipeline chạy:
+Conversely, a release pipeline running:
 
 ```bash
 mvn -B clean deploy
 ```
 
-có thể cần **quyền ghi** vào một repository đích. Nếu artifact phải được ký, bước ký còn cần **quyền sử dụng một khóa ký đáng tin cậy**. Quyền ký là quyền sử dụng cryptographic identity, không phải một quyền upload thông thường.
+may need **write permission** to a target repository. If artifacts must be signed, the signing step also requires **permission to use a trusted signing key**. Signing authority is permission to wield a cryptographic identity, not an ordinary upload permission.
 
-Ba năng lực khác nhau:
+Three distinct capabilities:
 
 ```text
-ĐỌC (consume)
+READ (consume)
   Maven Resolver -> GET metadata/POM/JAR/plugin
                 |
                 v
-      tải dependencies có kiểm soát
+      controlled dependency download
 
-XUẤT BẢN (publish)
-  Maven Deploy Plugin -> ghi POM/JAR/metadata
-                       vào release/snapshot repository
+PUBLISH
+  Maven Deploy Plugin -> write POM/JAR/metadata
+                       to release/snapshot repository
 
-KÝ (sign)
-  Maven GPG Plugin hoặc signing service
-     -> dùng private key tạo detached signature
-     -> consumer dùng public key để verify
+SIGN
+  Maven GPG Plugin or signing service
+     -> use private key to produce detached signature
+     -> consumer uses public key to verify
 ```
 
-**Nguyên tắc an toàn:** tài khoản chỉ cần đọc không được quyền publish; tài khoản được publish không tự được sử dụng khóa ký; người quản lý repository không mặc định được dùng khóa ký phát hành. Trong triển khai thực tế, authorization được áp **tại repository server, IAM và signing service**, không chỉ qua POM.
+**Security principle:** an account that only needs to read must not have publish rights; an account allowed to publish must not automatically hold the signing key; a repository administrator should not by default hold the release signing key. In real deployments, authorization is enforced **at the repository server, IAM, and signing service**, not merely via the POM.
 
-### 1.1. Tại sao vấn đề này thuộc “an toàn phụ thuộc”?
+### 1.1. Why does this belong to "dependency security"?
 
-Nếu tài khoản build đọc dependency bị lộ mà cũng có quyền publish, kẻ tấn công có thể thử **thay thế một artifact** hoặc upload phiên bản độc hại vào namespace mà các dự án khác tiêu thụ. Nếu khóa ký bị lộ, kẻ tấn công có thể ký artifact giả dưới một identity đáng tin.
+If a read-only dependency-downloading account is leaked while also holding publish permissions, an attacker could attempt to **replace an artifact** or upload a malicious version into a namespace consumed by other projects. If a signing key is leaked, an attacker could sign forged artifacts under a trusted identity.
 
-Chỉ cần nhầm một quyền là **vùng ảnh hưởng** có thể mở rộng từ một dự án sang nhiều consumers:
+Confusing just one privilege can expand the **blast radius** from a single project to many consumers:
 
 ```text
-Một CI job bị chiếm quyền
+A compromised CI job
           |
-          +-- chỉ đọc --------> rò rỉ private artifacts/metadata
+          +-- read-only --------> leaks private artifacts/metadata
           |
-          +-- có publish -----> upload artifact độc hại/ghi đè release
+          +-- publish rights ---> uploads malicious artifact / overwrites release
           |
-          +-- có private key -> tạo chữ ký mang identity đáng tin
+          +-- private key ------> creates signatures with trusted identity
           |
-          +-- admin ----------> sửa policy, tài khoản, delete, retention
+          +-- admin ------------> alters policies, accounts, deletes, retention
 ```
 
-Rủi ro thực tế tùy repository manager, permission model, khả năng ghi đè và consumer verification. Không suy rằng mọi hệ thống đều cho overwrite release; **cần chủ động cấm và kiểm thử điều đó**.
+Actual risk depends on the repository manager, permission model, overwrite rules, and consumer verification. Never assume every system prevents release overwrites by default; **explicitly disable and test that protection**.
 
-## 2. Phân biệt authentication, authorization và integrity
+## 2. Distinguishing authentication, authorization, and integrity
 
-- **Authentication (xác thực):** hệ thống biết principal là ai, ví dụ một service account/token/job identity.
-- **Authorization (phân quyền):** principal được làm gì tại repository/namespace/channel nào.
-- **Integrity (toàn vẹn):** file tải có đúng bytes mong đợi, ví dụ so SHA-256.
-- **Authenticity (tính xác thực):** nguồn tạo/ký có đúng trusted identity hay không.
-- **Provenance (nguồn gốc build):** artifact digest liên hệ tới source commit, builder và build process.
-- **Approval (phê duyệt):** tổ chức cho phép phát hành artifact nào, tới môi trường nào.
+- **Authentication:** the system knows who the principal is—such as a service account, token, or job identity.
+- **Authorization:** what the principal is permitted to do on which repository/namespace/channel.
+- **Integrity:** downloaded files match expected bytes, e.g., via SHA-256 comparison.
+- **Authenticity:** the creator/signer genuinely matches a trusted identity.
+- **Provenance:** tying an artifact digest to a source commit, builder, and build process.
+- **Approval:** organizational sign-off permitting an artifact to release to a target environment.
 
-Một `<server>` trong Maven `settings.xml` **chỉ cung cấp thông tin xác thực**, không tự tạo ACL ở repository. Một `gpg --verify` có thể cho biết signature đúng với một public key, nhưng nếu public key chưa được xác minh theo trust policy thì chưa kết luận artifact an toàn.
+A `<server>` entry in Maven `settings.xml` **only supplies authentication credentials**; it does not create an ACL on the repository. A `gpg --verify` check can confirm a signature matches a public key, yet without verifying that public key under a trust policy, the artifact is not established as safe.
 
-### 2.1. Ma trận vai trò tham khảo
+### 2.1. Reference role matrix
 
-Đây là **thiết kế chính sách gợi ý**, không phải những tên role Maven tự tạo:
+This is a **suggested policy design**, not built-in Maven roles:
 
-| Principal | Đọc artifact | Publish SNAPSHOT | Publish RELEASE | Ký release | Sửa ACL/xóa artifact |
+| Principal | Read artifact | Publish SNAPSHOT | Publish RELEASE | Sign release | Edit ACL / delete artifact |
 | --- | --- | --- | --- | --- | --- |
-| Developer / local build | Có, chỉ repos cần thiết | Không mặc định | Không | Không | Không |
-| PR CI / test job | Có, read-only | Không | Không | Không | Không |
-| Snapshot publisher | Có | Có, đúng namespace SNAPSHOT | Không | Không | Không |
-| Release publisher | Có | Không, trừ nhu cầu riêng | Có, đúng namespace version | Không mặc định | Không |
-| Signing identity/job | Đọc chính artifact đã duyệt | Không | Không | Có, đúng key và policy | Không |
-| Release approver | Đọc evidence | Không | Quyền phê duyệt, không phải token upload | Không mặc định | Không |
-| Repository administrator | Theo vận hành | Theo quyền quản trị | Theo quyền quản trị | **Không mặc định** | Có, audit và kiểm soát |
-| Consumer production | Có, đúng artifacts | Không | Không | Không | Không |
+| Developer / local build | Yes, only needed repos | Not by default | No | No | No |
+| PR CI / test job | Yes, read-only | No | No | No | No |
+| Snapshot publisher | Yes | Yes, exact SNAPSHOT namespace | No | No | No |
+| Release publisher | Yes | No, unless specifically needed | Yes, exact version namespace | Not by default | No |
+| Signing identity/job | Reads exact approved artifact | No | No | Yes, exact key and policy | No |
+| Release approver | Reads evidence | No | Approval right, not upload token | Not by default | No |
+| Repository administrator | Per operations | Per admin scope | Per admin scope | **Not by default** | Yes, audited and controlled |
+| Production consumer | Yes, exact artifacts | No | No | No | No |
 
-**Cách ly nhiệm vụ** không yêu cầu mỗi tổ chức phải có chính xác tám role. Điều cốt lõi là **người, token hoặc job nào được cấp quyền gì**, theo tài nguyên nào, thời gian bao lâu và có thể lạm dụng như thế nào.
+**Separation of duties** does not require every organization to create exactly eight roles. The core principle is knowing **which person, token, or job holds which permission**, over which resources, for how long, and how it could be abused.
 
-### 2.2. Những chiều scope cần xét
+### 2.2. Scoping dimensions to consider
 
-Không chỉ giới hạn theo thao tác `read/write`:
+Do not restrict solely by `read/write`:
 
-- **Repository:** releases, snapshots, staging, mirror, hosted hoặc proxy.
-- **Namespace:** `groupId`, package prefix hoặc project/tenant được sở hữu.
-- **Version:** SNAPSHOT hay release; có cho overwrite cùng GAV không.
-- **Action:** read, list, upload, overwrite, delete, change metadata, promote, sign.
-- **Identity:** cá nhân, bot, GitHub/GitLab/Jenkins workflow, workload identity.
+- **Repository:** releases, snapshots, staging, mirror, hosted, or proxy.
+- **Namespace:** `groupId`, package prefix, or owned project/tenant.
+- **Version:** SNAPSHOT vs. release; whether overwriting the same GAV is allowed.
+- **Action:** read, list, upload, overwrite, delete, update metadata, promote, sign.
+- **Identity:** individual user, bot, GitHub/GitLab/Jenkins workflow, workload identity.
 - **Environment:** development, test, protected release, production.
-- **Time:** token có TTL, khả năng rotate/revoke, lịch sử audit.
-- **Network:** runner được phép nối tới những hosts nào.
-- **Approval:** signed tag, review, release manager hoặc protected environment.
+- **Time:** token TTL, rotation/revocation capability, audit history.
+- **Network:** which hosts the runner is permitted to reach.
+- **Approval:** signed tag, review, release manager, or protected environment.
 
-Quyền ghi vào một repository **không** nên đồng nghĩa quyền xóa mọi bản release hoặc thay đổi toàn bộ ACL. Server nào không hỗ trợ granular ACL theo namespace/action thì phải dùng **repository tách biệt, proxy/promotion hoặc tài khoản giới hạn hơn** để đạt cùng mục tiêu.
+Write access to a repository should **not** imply permission to delete existing releases or alter all ACLs. Where a server lacks granular namespace/action ACLs, use **separate repositories, proxy/promotion flows, or more restricted accounts** to achieve the same goal.
 
-## 3. Maven lấy dependencies bằng quyền nào?
+## 3. With what permissions does Maven fetch dependencies?
 
-Khi build, Maven Resolver tải những đầu vào như:
+During a build, Maven Resolver downloads inputs such as:
 
 ```text
 Parent POM
 Imported BOM
 Project dependency POM/JAR
 Transitive dependency POM/JAR
-Maven plugins và plugin dependencies
+Maven plugins and plugin dependencies
 Build extensions
 maven-metadata.xml / checksums
 ```
 
-Đầu vào có thể đến từ Maven Central, private repository, mirror do `settings.xml` cấu hình hoặc local cache.
+Inputs can come from Maven Central, private repositories, mirrors configured in `settings.xml`, or the local cache.
 
-- Public artifacts thường **không cần credentials**.
-- Private artifacts có thể cần **read-only token**.
-- Nếu cần credentials, Maven dùng `<servers>` trong `settings.xml` và matching repository/mirror IDs.
-- Local repository cache là dữ liệu trên máy, **không phải quyền truy cập server**. Có cache không có nghĩa principal có quyền đọc remote lúc này.
+- Public artifacts usually **require no credentials**.
+- Private artifacts may require a **read-only token**.
+- When credentials are needed, Maven uses `<servers>` in `settings.xml` matching repository or mirror IDs.
+- The local repository cache is local machine state, **not server access authorization**. Having a cached copy does not mean the principal currently holds remote read permission.
 
-### 3.1. Vì sao không đặt token vào `pom.xml`?
+### 3.1. Why never put tokens in `pom.xml`?
 
-`pom.xml` thường được commit vào Git và có thể được publish cùng artifact. Đưa token vào POM khiến secrets dễ lộ qua source, published POM, build logs, effective POM hoặc files được gửi cho consumer.
+`pom.xml` is usually committed to Git and can be published alongside artifacts. Placing tokens in the POM exposes secrets through source code, published POMs, build logs, effective POMs, or files shipped to consumers.
 
-**Thông lệ đúng:** POM khai báo GAV và repository location cần thiết, còn credentials do **`settings.xml` bên ngoài source** hoặc credential helper/provider được platform hỗ trợ cung cấp; CI inject secrets từ secret manager ở đúng job.
+**Proper practice:** the POM declares required GAVs and repository locations, while credentials live in an **external `settings.xml`** or platform-supported credential helper/provider; CI injects secrets from a secret manager into the exact job needing them.
 
-### 3.2. `repositories` khác `pluginRepositories`
+### 3.2. `repositories` differs from `pluginRepositories`
 
 ```xml
 <repositories>
@@ -144,11 +144,11 @@ maven-metadata.xml / checksums
 </repositories>
 ```
 
-`<repositories>` phục vụ dependency resolution; `<pluginRepositories>` phục vụ Maven plugin resolution. Hai loại đều có thể cần read credentials tùy môi trường.
+`<repositories>` handles dependency resolution; `<pluginRepositories>` handles Maven plugin resolution. Either may require read credentials depending on the environment.
 
-Đoạn trên là **fragment minh họa**, `example.invalid` cố ý không hoạt động, không xuất hiện trong POM runnable bên dưới. Với một build chỉ dùng Maven Central, không cần thêm private URL.
+The snippet above is an **illustrative fragment**; `example.invalid` is intentionally non-functional and does not appear in the runnable POM below. Builds using only Maven Central do not need private URLs.
 
-### 3.3. Mirror có thể thay đổi endpoint thực được xác thực
+### 3.3. Mirrors can change the actual authenticated endpoint
 
 ```xml
 <mirrors>
@@ -160,13 +160,13 @@ maven-metadata.xml / checksums
 </mirrors>
 ```
 
-Nếu mirror được áp dụng, endpoint thực là mirror và Maven có thể tra credentials theo **mirror ID**. Server entry phải khớp ID phù hợp với endpoint được dùng; không chỉ nhìn `<repository><id>` trong POM rồi đoán.
+When a mirror applies, the mirror becomes the actual endpoint and Maven can look up credentials by **mirror ID**. The server entry must match the ID of the endpoint actually contacted; do not look only at `<repository><id>` in the POM and guess.
 
-`mirrorOf=*` là một **định tuyến rộng**, không tự giới hạn namespace hay cấp quyền nào. Cần áp **server-side ACL** ở repository manager, bảo vệ network và xem xét nguồn upstream được proxy.
+`mirrorOf=*` is a **broad routing rule**; it does not isolate namespaces or grant permissions. Enforce **server-side ACLs** on the repository manager, secure the network, and vet proxied upstreams.
 
-## 4. `settings.xml` cho consumer: chỉ đọc và không có khóa ký
+## 4. Consumer `settings.xml`: read-only and without signing keys
 
-Một **mẫu dành cho private company mirror**, không chạy được cho tới khi thay URL, account/token và scope thật:
+A **template for a private company mirror**, non-runnable until real URLs, accounts/tokens, and scopes are supplied:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -191,37 +191,37 @@ Một **mẫu dành cho private company mirror**, không chạy được cho t�
 </settings>
 ```
 
-Maven Settings Reference cho phép nội suy **environment variables** bằng `${env.VAR_NAME}`. Trong ví dụ, `MVN_READ_USER` và `MVN_READ_TOKEN` phải được CI cung cấp **từ secret manager**, không được copy một token thật vào repo.
+Maven Settings Reference supports **environment variable** interpolation via `${env.VAR_NAME}`. Here, `MVN_READ_USER` and `MVN_READ_TOKEN` must be supplied by CI **from a secret manager**; never copy a real token into the repository.
 
-**Quan trọng:** việc đưa `MVN_READ_TOKEN` vào settings **không biến token thành read-only**. Quản trị viên phải tạo credential có **ACL read-only tại repository manager**. Nếu credential thật có quyền publish, Maven vẫn có thể upload bằng nó trong trường hợp job hoặc plugin gọi thao tác ghi.
+**Important:** placing `MVN_READ_TOKEN` in settings **does not make the token read-only**. Administrators must issue a credential with a **read-only ACL on the repository manager**. If the underlying credential actually has publish rights, Maven can still upload with it if a job or plugin invokes a write action.
 
-### 4.1. Xác minh read-only theo phương pháp không phá hoại
+### 4.1. Verifying read-only permissions non-destructively
 
-Trước khi cấp cho PR CI:
+Before granting to PR CI:
 
-1. Kiểm tra quyền principal theo dashboard/IAM/repository manager.
-2. Thử tải artifact private được phép bằng một **test account read-only**.
-3. Thử truy cập namespace không được phép; kỳ vọng bị từ chối.
-4. Với **repository kiểm thử riêng**, thực hiện negative test publish một canary version và kỳ vọng bị **403/unauthorized**; không thử ghi bừa vào release production.
-5. Xem audit log server để bảo đảm action và principal đúng.
-6. Không cấp quyền `delete`, `overwrite`, `role management` cho read-only token.
+1. Inspect the principal's permissions in the dashboard/IAM/repository manager.
+2. Attempt to download an authorized private artifact using a **read-only test account**.
+3. Attempt to access an unauthorized namespace; expect denial.
+4. Against a **dedicated test repository**, perform a negative publish test with a canary version and expect **403/unauthorized**; never test writes blindly against a production release repository.
+5. Check server audit logs to confirm action and principal match.
+6. Ensure `delete`, `overwrite`, and `role management` are not granted to read-only tokens.
 
-Một HTTP 401 thường báo chưa được xác thực/credential sai; HTTP 403 thường báo đã xác thực nhưng bị cấm theo policy. Nhà cung cấp repository có thể xử lý cụ thể khác; hãy xem server logs và cơ chế ẩn thông tin repository.
+HTTP 401 typically indicates missing/invalid authentication; HTTP 403 typically indicates authenticated yet forbidden by policy. Repository providers may vary in exact responses; consult server logs and repository-hiding behavior.
 
-### 4.2. Các job nào có thể dùng read-only token?
+### 4.2. Which jobs can use a read-only token?
 
-- Local developer đã được cấp quyền đọc library nội bộ.
-- CI build/test trên protected branches, theo rule tổ chức.
-- Runtime dependency downloader/production deployment nếu cần đọc artifact đã duyệt.
-- Scanner SBOM/license/vulnerability chỉ cần tải artifacts.
+- Local developers authorized to read internal libraries.
+- CI build/test jobs on protected branches per organizational rules.
+- Runtime dependency downloaders/production deployments if reading approved artifacts.
+- SBOM/license/vulnerability scanners needing only to fetch artifacts.
 
-Với **untrusted fork pull request**, tránh đưa private credentials vào job. Nếu build cần private dependencies nhưng source từ fork không tin cậy, hãy dùng isolation/caching/proxy hoặc chính sách review phù hợp; không tự nâng quyền cho PR job chỉ để làm build xanh.
+For **untrusted fork pull requests**, avoid supplying private credentials to the job. If a build requires private dependencies while source comes from an untrusted fork, use isolation, caching/proxying, or review policies instead of elevating PR job privileges just to turn builds green.
 
-## 5. Xuất bản artifact: `distributionManagement` khác `<repositories>`
+## 5. Publishing artifacts: `distributionManagement` differs from `<repositories>`
 
-Maven Deploy Plugin dùng **`distributionManagement`** để quyết định nơi upload artifacts ở phase `deploy`. Read dependency repositories được khai báo bởi `<repositories>`/`pluginRepositories` và settings, không phải `distributionManagement`.
+Maven Deploy Plugin uses **`distributionManagement`** to decide where to upload artifacts during the `deploy` phase. Read dependency repositories are declared via `<repositories>`/`pluginRepositories` and settings, not `distributionManagement`.
 
-Ví dụ release/snapshot destinations:
+Example release/snapshot destinations:
 
 ```xml
 <distributionManagement>
@@ -236,11 +236,11 @@ Ví dụ release/snapshot destinations:
 </distributionManagement>
 ```
 
-Đây là **fragment minh họa**; `.invalid` là địa chỉ cố ý không thể deploy, dùng để tránh gây ra thao tác phát hành thật trong bài.
+This is an **illustrative fragment**; `.invalid` is intentionally undeployable to avoid triggering real publishing actions in the lesson.
 
-### 5.1. `id` là khóa tra credentials, không phải quyền
+### 5.1. `id` is a credential lookup key, not a permission
 
-Ví dụ một publisher job có `settings.xml`:
+Example publisher job `settings.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -255,40 +255,40 @@ Ví dụ một publisher job có `settings.xml`:
 </settings>
 ```
 
-`release-write` **phải khớp** `<distributionManagement><repository><id>` nếu Maven Deploy Plugin cần dùng credential đó.
+`release-write` **must match** `<distributionManagement><repository><id>` if Maven Deploy Plugin needs that credential.
 
-**Nhưng:** ID là **tên cấu hình local**, không phải một role được Maven tạo và không buộc server chỉ cho release-write. Quyền đúng phải được cấp ở repository manager:
+**However:** the ID is a **local configuration label**, not a Maven-enforced role, and it does not restrict the server to release-write only. Real permissions must be enforced on the repository manager:
 
 ```text
 identity:  release-publisher
 actions:   read + upload ONLY
 scope:     approved release repository / approved groupId
-deny:      snapshots nếu không cần; delete; overwrite; manage permissions
+deny:      snapshots unless needed; delete; overwrite; manage permissions
 ```
 
-Tên các `actions` trên là **mô hình policy**, không phải cú pháp ACL áp dụng chung cho Nexus/Artifactory/Central Portal. Mỗi nền tảng có UI/API quyền riêng.
+The `actions` names above are a **policy model**, not universal ACL syntax across Nexus/Artifactory/Central Portal. Each platform has its own permission UI/APIs.
 
-### 5.2. Khác biệt giữa `mvn install` và `mvn deploy`
+### 5.2. Difference between `mvn install` and `mvn deploy`
 
 ```bash
 mvn -B clean install
 ```
 
-thường build/test và chép artifacts vào **local Maven repository**. Điều đó không cần remote publisher token.
+typically builds, tests, and copies artifacts into the **local Maven repository**. This needs no remote publisher token.
 
 ```bash
 mvn -B clean deploy
 ```
 
-đi qua default lifecycle tới phase deploy, rồi Maven Deploy Plugin có thể upload artifact/POM/attached artifacts và metadata đến **remote repository**.
+runs the default lifecycle through `deploy`, where Maven Deploy Plugin uploads the artifact, POM, attached artifacts, and metadata to the **remote repository**.
 
-`mvn deploy` **không mặc định** làm phát hành Maven Central; nó đi tới **đích được cấu hình** và chỉ khi credentials/quyền/network chính xác. Đối với Central Portal hiện đại, cách publish có thể cần **plugin/API riêng của provider** thay vì tin mọi repository hỗ trợ Maven Deploy Plugin truyền thống. Kiểm tra tài liệu publisher đang dùng trước khi thiết kế job.
+`mvn deploy` **does not publish to Maven Central by default**; it pushes to the **configured destination** and only when credentials/permissions/network allow. For the modern Central Portal, publishing may require a **provider-specific plugin/API** instead of assuming every repository uses classic Maven Deploy Plugin. Check your publisher's documentation before designing the job.
 
-### 5.3. Vì sao publisher job không nên có quyền ký?
+### 5.3. Why shouldn't the publisher job hold signing authority?
 
-Nếu publisher token bị lộ, kẻ tấn công có thể thử upload artifacts không được phép. Nếu cùng job còn giữ private signing key, kẻ đó có thể ký artifact giả dưới trusted identity, khiến sự cố nặng hơn.
+If a publisher token is leaked, an attacker can attempt unauthorized artifact uploads. If that same job also holds the private signing key, the attacker can sign forged artifacts under a trusted identity, magnifying the incident.
 
-Khi tổ chức có mức bảo đảm cao, thiết kế:
+For higher assurance, design:
 
 ```text
 Build/test job  --artifact SHA-256-->  Signer job/service
@@ -302,66 +302,66 @@ Build/test job  --artifact SHA-256-->  Signer job/service
                                    publish-only token + approval
 ```
 
-Mỗi job cần xác minh **cùng artifact digest** khi nhận artifact từ bước trước. Không chạy lại `mvn package` để vô tình tạo JAR bytes khác rồi ký hoặc publish bản mới.
+Each job must verify **the exact same artifact digest** passed from the preceding step. Never re-run `mvn package`, which could inadvertently produce different JAR bytes before signing or publishing.
 
-## 6. Ký artifact: chữ ký không phải mật khẩu deploy
+## 6. Signing artifacts: a signature is not a deploy password
 
-Với Maven artifacts, một cách truyền thống là **Maven GPG Plugin** tạo OpenPGP **detached signatures** (thường có phần mở rộng `.asc`) cho JAR, POM và attached artifacts. Consumer dùng trusted public key để xác minh.
+For Maven artifacts, a traditional mechanism is **Maven GPG Plugin**, creating OpenPGP **detached signatures** (typically `.asc` files) for the JAR, POM, and attached artifacts. Consumers verify using a trusted public key.
 
-- **Public key** có thể chia sẻ để verify.
-- **Private signing key** phải được giữ bí mật.
-- **Passphrase** bảo vệ private key khi được lưu/nhập, nhưng passphrase không phải repository upload password.
-- **Signing authority** quyết định key nào được phép ký release nào.
-- **Publishing authority** quyết định principal nào được upload artifact tới repository nào.
+- **Public keys** can be shared for verification.
+- **Private signing keys** must remain secret.
+- **Passphrases** protect stored/entered private keys, yet a passphrase is not a repository upload password.
+- **Signing authority** governs which key is allowed to sign which release.
+- **Publishing authority** governs which principal can upload artifacts to which repository.
 
-`GPG Plugin:sign` không cấp quyền `mvn deploy`; `mvn deploy` không tự tạo chữ ký nếu plugin ký chưa được cấu hình/chạy.
+`GPG Plugin:sign` does not grant `mvn deploy` permission; `mvn deploy` does not automatically create signatures if signing is unconfigured or skipped.
 
-### 6.1. Chữ ký GPG và SHA-256 có trách nhiệm khác nhau
+### 6.1. GPG signatures and SHA-256 have distinct responsibilities
 
-| Cơ chế | Trả lời | Không tự trả lời |
+| Mechanism | Answers | Does not answer on its own |
 | --- | --- | --- |
-| SHA-256 của JAR | Bytes file có khớp expected digest không? | Ai tạo, ai ký, trusted hay không |
-| OpenPGP signature `.asc` | Signature có hợp lệ với public key tương ứng không? | Public key có đúng trusted release key không |
-| Maven GAV/version | Artifact được đặt tên ở repository thế nào? | Artifact bytes có đúng release approved không |
-| Git signed tag | Tag object được ký bởi Git signing key nào? | Artifact JAR có được tạo đúng từ tag không |
-| Provenance/attestation | Artifact digest gắn source/build/builder nào? | Chính sách trust được thỏa nếu chưa verify signer |
-| Repository ACL | Ai có thể upload/đọc theo server policy | Artifact có an toàn khi runtime hay không |
+| JAR SHA-256 | Do file bytes match the expected digest? | Who created, signed, or whether it is trusted |
+| OpenPGP `.asc` signature | Is the signature valid for the matching public key? | Whether that public key is the trusted release key |
+| Maven GAV/version | How the artifact is named in the repository | Whether the bytes match the approved release |
+| Git signed tag | Which Git signing key signed the tag object | Whether the JAR artifact was built faithfully from that tag |
+| Provenance/attestation | Ties artifact digest to source/build/builder | Trust policy is only satisfied once signers are verified |
+| Repository ACL | Who can upload/read per server policy | Whether the artifact is safe at runtime |
 
-Một signature **valid** với một public key **không đồng nghĩa key đó đáng tin**. Cần so fingerprint/identity với danh sách trusted release keys và kiểm tra hết hạn, thu hồi, rotation và policy.
+A signature **valid** under a public key **does not mean that key is trusted**. Check the fingerprint/identity against a list of trusted release keys, and check expiration, revocation, rotation, and policy.
 
-### 6.2. GPG detached signatures không giống `jarsigner`
+### 6.2. GPG detached signatures differ from `jarsigner`
 
-Maven GPG Plugin thường tạo **file chữ ký bên ngoài artifact**. `jarsigner` có thể ký theo cơ chế Java JAR signatures với entries bên trong ZIP/JAR. Hai cách có packaging, tool verify và chính sách trust khác nhau.
+Maven GPG Plugin typically creates **detached signature files alongside the artifact**. `jarsigner` embeds Java JAR signatures as entries inside the ZIP/JAR itself. The two approaches differ in packaging, verification tools, and trust policies.
 
-Trong bài này, **ký artifact** nghĩa là detached OpenPGP signatures cho artifacts/POM, **không** đồng nghĩa JAR đã được `jarsigner` theo cơ chế runtime Java.
+In this lesson, **signing artifacts** refers to detached OpenPGP signatures for artifacts/POMs, **not** JARs signed with `jarsigner` for Java runtime verification.
 
-### 6.3. Ai được sử dụng khóa ký?
+### 6.3. Who may use the signing key?
 
-Một mô hình tốt:
+A sound model:
 
 ```text
 Release signing key
     |
-    +-- chỉ được dùng bởi protected signer job/service
-    +-- chỉ sau khi kiểm tra artifact digest và approval
-    +-- không xuất private key cho PR/test jobs
-    +-- audit mỗi lần ký và identity caller
-    +-- rotate/revoke theo policy
+    +-- usable only by a protected signer job/service
+    +-- only after verifying artifact digest and approval
+    +-- private key never exposed to PR/test jobs
+    +-- audits every signing operation and caller identity
+    +-- rotated/revoked per policy
 ```
 
-Nếu có HSM/KMS hoặc signing service hỗ trợ định dạng cần dùng, nên cho CI **gọi thao tác ký** thay vì tải private key ra runner. **Không giả định mọi HSM/KMS tạo được OpenPGP `.asc` theo GPG Plugin**; phải kiểm tra tích hợp của provider. Nếu dùng GPG software key, giảm thời gian lộ bằng isolated runner, secret injection và xóa ephemeral key material sau job theo quy trình kiểm soát.
+Where an HSM/KMS or signing service supports your required format, have CI **invoke a signing operation** instead of pulling the private key onto the runner. **Do not assume every HSM/KMS generates OpenPGP `.asc` signatures compatible with GPG Plugin**; verify provider integration. If using a software GPG key, minimize exposure via isolated runners, secret injection, and controlled cleanup of ephemeral key material after the job.
 
-## 7. `Maven GPG Plugin 3.2.8`: cấu hình và thực hành an toàn
+## 7. `Maven GPG Plugin 3.2.8`: configuration and safe usage
 
-Maven GPG Plugin có goal:
+Maven GPG Plugin provides the goal:
 
 ```text
 org.apache.maven.plugins:maven-gpg-plugin:3.2.8:sign
 ```
 
-Tài liệu chính thức mô tả goal `gpg:sign` ký project artifact, POM và attached artifacts; thường bind vào phase `verify`.
+Official docs describe `gpg:sign` as signing the project artifact, POM, and attached artifacts, typically bound to `verify`.
 
-Ví dụ **chỉ trong release-sign profile**, không ép mọi người build local phải có khóa:
+Example **strictly inside a `release-sign` profile**, avoiding forcing local developers to hold keys:
 
 ```xml
 <profiles>
@@ -392,74 +392,74 @@ Ví dụ **chỉ trong release-sign profile**, không ép mọi người build l
 </profiles>
 ```
 
-Đây là **POM fragment**; trong lab hoàn chỉnh bên dưới nó nằm trong `<project>`.
+This is a **POM fragment**; in the complete lab below it sits inside `<project>`.
 
-`bestPractices=true` yêu cầu plugin chặn các cách đưa passphrase không an toàn mà plugin nhận diện (từ 3.2.0). Với workstation, dùng **GPG agent** để nhập/cached passphrase. Với CI non-interactive, dùng đường truyền bí mật được plugin hỗ trợ, ví dụ **`MAVEN_GPG_PASSPHRASE` do secret manager inject**, không tự ghi thẳng vào POM hoặc command.
+`bestPractices=true` instructs the plugin to reject insecure passphrase-passing patterns it recognizes (since 3.2.0). On workstations, use **GPG agent** to prompt/cache passphrases. In non-interactive CI, use plugin-supported secret delivery such as **`MAVEN_GPG_PASSPHRASE` injected by a secret manager**, never hardcoded in the POM or CLI command.
 
-### 7.1. Những cách không nên làm
+### 7.1. Practices to avoid
 
-**Không** dùng:
+**Never** run:
 
 ```bash
 mvn deploy -Dgpg.passphrase=actual-secret
 ```
 
-Vì command-line arguments có thể lộ qua shell history, process table và logs. Maven GPG Plugin hiện cảnh báo/deprecate tham số này; với `bestPractices=true`, các pattern không an toàn có thể làm job fail.
+Command-line arguments can leak via shell history, process tables, and logs. Maven GPG Plugin now warns/deprecates this parameter; with `bestPractices=true`, unsafe patterns can fail the job.
 
-**Không** đưa private key hoặc passphrase vào:
+**Never** place private keys or passphrases in:
 
 ```text
 pom.xml
 src/main/resources
 src/test/resources
-.gitignore-đã-bỏ-quên-file-bí-mật
-CI log/artifact bundle
-container image layer
-cached home directory dùng chung
+forgotten-.gitignore-secret-file
+CI logs/artifact bundles
+container image layers
+shared cached home directories
 ```
 
-`.gitignore` không cứu được một secret đã từng commit; cần revoke/rotate và dọn lịch sử theo quy trình. Một bí mật được “mã hóa” sơ sài nhưng được lưu chung với khóa giải mã cũng không còn là bí mật an toàn.
+`.gitignore` cannot rescue a secret once committed; revoke/rotate it and scrub history per policy. A weakly "encrypted" secret stored right beside its decryption key is no longer secure either.
 
-### 7.2. Verify detached signature
+### 7.2. Verifying a detached signature
 
-Giả sử người phát hành cung cấp:
+Suppose a publisher provides:
 
 ```text
 artifact-privilege-lab-1.0.0.jar
 artifact-privilege-lab-1.0.0.jar.asc
 ```
 
-Và bạn đã nhập **public key đúng** vào keyring theo quy trình xác thực fingerprint riêng:
+and you have imported the **right public key** into your keyring after independently verifying its fingerprint:
 
 ```bash
 gpg --verify artifact-privilege-lab-1.0.0.jar.asc artifact-privilege-lab-1.0.0.jar
 ```
 
-`gpg --verify` cần trả exit code thành công với cryptographic signature hợp lệ. Sau đó **xem fingerprint** và so với trusted signer identity qua kênh đáng tin:
+`gpg --verify` should exit cleanly for a valid cryptographic signature. Then **inspect the fingerprint** and compare it against the trusted signer identity through a reliable channel:
 
 ```bash
 gpg --list-keys --fingerprint
 ```
 
-Nếu chữ ký hợp lệ nhưng key lạ/không được ủy quyền, **không** đánh dấu release đáng tin. Nếu `.asc` của Maven GPG Plugin ở vị trí khác, lấy đúng signatures từ `target/`, build artifacts hay repository publish output; **không suy đoán path cố định**.
+If the signature is cryptographically valid yet belongs to an unfamiliar or unauthorized key, **do not** mark the release trustworthy. If `.asc` files from Maven GPG Plugin reside elsewhere, pick up the exact signatures from `target/`, build outputs, or repository publish outputs without guessing fixed paths.
 
-### 7.3. So digest trước và sau ký
+### 7.3. Comparing digests before and after signing
 
-Một detached signature không cần thay đổi bytes JAR được ký. Bạn có thể tính:
+A detached signature does not alter the signed JAR bytes. You can compute:
 
 ```bash
 sha256sum target/artifact-privilege-lab-1.0.0.jar
 ```
 
-trước và sau khi ký, kiểm tra **JAR hash không đổi**. Signature file có hash riêng nếu muốn lưu record.
+before and after signing to confirm **the JAR hash stays unchanged**. The signature file has its own hash if recorded.
 
-Nếu có bước repack/shade/transform artifacts **sau khi ký**, chữ ký có thể không còn khớp final JAR. Quy trình đúng là **chốt final bytes rồi mới ký**, hoặc ký lại chính bytes đã transform và phê duyệt.
+If any repacking, shading, or artifact transformation happens **after signing**, the signature will no longer match the final JAR. The proper order is **finalize bytes first, then sign**, or re-sign the exact transformed and approved bytes.
 
-## 8. POM Java 17 hoàn chỉnh: chạy bình thường không cần publish/sign
+## 8. Complete Java 17 POM: runs normally without needing publish/sign
 
-Dự án lab sử dụng plugin versions cụ thể. Đường dẫn release repository trong `distributionManagement` dùng `.invalid` để **không vô tình publish ra đích thật**. Build và tests hoạt động bình thường qua Maven Central hoặc approved mirror; chỉ **`deploy`** mới cố dùng URL minh họa.
+The lab project pins exact plugin versions. The release repository URL in `distributionManagement` uses `.invalid` to **prevent accidentally publishing to a real destination**. Builds and tests work normally via Maven Central or an approved mirror; only **`deploy`** attempts the illustrative URL.
 
-### 8.1. Cây thư mục
+### 8.1. Directory tree
 
 ```text
 artifact-privilege-lab/
@@ -469,7 +469,7 @@ artifact-privilege-lab/
     └── test/java/org/example/security/ReleaseAppTest.java
 ```
 
-Dùng **Maven 3.9.x**, **JDK 17+**, network/mirror đủ để resolve public test dependency và plugins. Không cần có GPG private key hoặc remote publisher token để chạy `mvn clean verify`.
+Requires **Maven 3.9.x**, **JDK 17+**, and network/mirror access sufficient to resolve public test dependencies and plugins. No GPG private key or remote publisher token is needed to run `mvn clean verify`.
 
 ### 8.2. `pom.xml`
 
@@ -574,13 +574,13 @@ Dùng **Maven 3.9.x**, **JDK 17+**, network/mirror đủ để resolve public te
 </project>
 ```
 
-**Ba hành vi khác nhau từ cùng POM:**
+**Three distinct behaviors from the same POM:**
 
-1. `mvn clean verify`: build và test **không có signing job**, không chạm remote deployment.
-2. `mvn -Prelease-sign clean verify`: build/test, sau đó **ký** ở `verify` nếu một GPG signer/key đã được cấu hình hợp lệ.
-3. `mvn -Prelease-sign clean deploy`: build/test/ký rồi **thử publish** tới URL ở `distributionManagement` với credentials và quyền server phù hợp.
+1. `mvn clean verify`: builds and tests **without signing**, never touching remote deployment.
+2. `mvn -Prelease-sign clean verify`: builds/tests, then **signs** at `verify` when a valid GPG signer/key is configured.
+3. `mvn -Prelease-sign clean deploy`: builds/tests/signs, then **attempts to publish** to the `distributionManagement` URL with matching credentials and server permissions.
 
-**Điểm an toàn được thiết kế:** profile ký **không active by default**; repository URLs cố ý giả. **Không chạy ví dụ `deploy` nguyên văn** để mong nó thành công. Muốn phát hành thật cần thay destinations, cấp ACL, chuẩn bị signing identity, CI approvals và verify artifact sau upload.
+**Designed-in safety:** the signing profile is **inactive by default**; repository URLs are intentionally fake. **Do not run the `deploy` example verbatim expecting success.** Real publishing requires replacing destinations, configuring ACLs, provisioning signing identities, CI approvals, and verifying uploaded artifacts.
 
 ### 8.3. `src/main/java/org/example/security/ReleaseApp.java`
 
@@ -601,7 +601,7 @@ public final class ReleaseApp {
 }
 ```
 
-Không có dependency runtime bên ngoài JDK, nên JAR có thể chạy bằng `java -jar` nhờ manifest `Main-Class` được cấu hình ở Maven JAR Plugin.
+With no runtime dependencies outside the JDK, the JAR runs via `java -jar` thanks to the `Main-Class` manifest entry configured in Maven JAR Plugin.
 
 ### 8.4. `src/test/java/org/example/security/ReleaseAppTest.java`
 
@@ -627,11 +627,11 @@ class ReleaseAppTest {
 }
 ```
 
-JUnit Jupiter 5 cho phép package-private test classes/methods; tên `ReleaseAppTest` theo convention Surefire, do đó Surefire Plugin 3.6.1 có thể chạy hai tests khi dependencies đã được resolve.
+JUnit Jupiter 5 supports package-private test classes/methods; `ReleaseAppTest` matches Surefire conventions, so Surefire Plugin 3.6.1 runs both tests once dependencies resolve.
 
-### 8.5. Chạy ở local hoặc PR CI bằng read-only
+### 8.5. Running locally or in read-only PR CI
 
-Từ thư mục gốc:
+From the root directory:
 
 ```bash
 java -version
@@ -640,7 +640,7 @@ mvn -version
 mvn -B clean verify
 ```
 
-Các outputs mong đợi:
+Expected outputs:
 
 ```text
 target/classes/org/example/security/ReleaseApp.class
@@ -649,98 +649,98 @@ target/surefire-reports/TEST-org.example.security.ReleaseAppTest.xml
 target/artifact-privilege-lab-1.0.0.jar
 ```
 
-**Dòng tóm tắt dự kiến** của hai tests:
+**Expected summary line** for the two tests:
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Còn khi chạy JAR:
+Running the JAR:
 
 ```bash
 java -jar target/artifact-privilege-lab-1.0.0.jar
 ```
 
-**Stdout chính xác của chương trình**:
+**Exact program stdout**:
 
 ```text
 ARTIFACT PRIVILEGES: SEPARATE
 ```
 
-Đây là **một chương trình runnable hoàn chỉnh**: class đúng package, method `main` đúng chữ ký, JAR có Main-Class, JUnit tests phù hợp Java 17.
+This is a **complete runnable program**: proper package, proper `main` signature, `Main-Class` in the JAR, and Java 17-compatible JUnit tests.
 
-**Không có nghĩa** build trên public Central cần `settings.xml` chứa secrets. Nếu chỉ đọc public dependencies/plugins, Maven mặc định có thể resolve qua Central mà không cần token.
+It **does not mean** building against public Central needs a `settings.xml` containing secrets. When only reading public dependencies/plugins, Maven resolves through Central by default without a token.
 
-### 8.6. Thực hiện dry-run an toàn không cần kho thật
+### 8.6. Performing a safe dry-run without a real repository
 
-Bạn có thể kiểm tra POM, tests, JAR và artifact digest bằng:
+You can inspect the POM, tests, JAR, and artifact digest with:
 
 ```bash
 mvn -B clean verify
 jar tf target/artifact-privilege-lab-1.0.0.jar
 ```
 
-Đọc manifest:
+Read the manifest:
 
 ```bash
 unzip -p target/artifact-privilege-lab-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Lệnh `unzip -p` cần công cụ `unzip` được cài đặt; trên Windows có thể mở JAR bằng một ZIP tool. Không cần chạy `deploy` để kiểm thử compile/test code. Nếu không có công cụ `unzip`, `jar tf` vẫn dùng được để xem entry names nhưng không tự in nội dung manifest.
+`unzip -p` requires `unzip` to be installed; on Windows, inspect the JAR with a ZIP tool. You do not need to run `deploy` to test compilation and unit tests. If `unzip` is absent, `jar tf` still lists entry names without printing manifest contents.
 
-Tính hash bằng Linux/macOS:
+Compute the hash on Linux/macOS:
 
 ```bash
 sha256sum target/artifact-privilege-lab-1.0.0.jar
 ```
 
-hoặc Windows PowerShell:
+or Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\target\artifact-privilege-lab-1.0.0.jar
 ```
 
-Hash **không có giá trị cố định để chép vào README**, vì nó phụ thuộc bytes JAR thật. Dùng output trên chính file đã build và lưu vào release record nếu cần phát hành.
+The hash has **no fixed value to copy into a README**, since it depends on actual JAR bytes. Use the output from your built file and record it in release records when publishing.
 
-### 8.7. Profile ký cần khóa thật nhưng không được xuất bản lẫn trong nguồn
+### 8.7. Signing profile needs a real key, never committed with source
 
-Khi đã chuẩn bị một signer được ủy quyền:
+Once an authorized signer is configured:
 
 ```bash
 mvn -B -Prelease-sign clean verify
 ```
 
-có thể tạo signatures của project artifacts/POM. Đây là **lệnh chỉ dành cho signing environment đã cấu hình**, không có key thì job sẽ báo lỗi, và đó là **đúng chính sách** thay vì tự ký bằng key không rõ nguồn.
+generates signatures for the project artifacts and POM. This command is **strictly for configured signing environments**; without a key, the job fails, which is **the intended policy** rather than signing with an unverified key.
 
-`bestPractices=true` không tự tạo GPG key, không phân quyền người dùng; nó kiểm tra các cách dùng secrets mà plugin có thể nhận diện. Quyền dùng private key phải được **signing service/GPG home/runner policy** thực thi.
+`bestPractices=true` does not generate GPG keys or enforce user ACLs; it checks secret-handling patterns recognized by the plugin. Private key access must be enforced by **the signing service, GPG home, and runner policy**.
 
-## 9. Ranh giới giữa build, sign và publish trong CI
+## 9. Boundaries between build, sign, and publish in CI
 
-Có hai mức thiết kế khác nhau.
+There are two distinct design levels.
 
-### 9.1. Mức cơ bản: một release job dùng Maven profile ký
+### 9.1. Basic level: a release job using a Maven signing profile
 
 ```text
 Protected release tag + approval
          |
-Maven clean verify với profile release-sign
+Maven clean verify with release-sign profile
          |
 Signature files + JAR + POM
          |
-Maven deploy tới release repository
+Maven deploy to release repository
 ```
 
-Ưu điểm: triển khai quen thuộc, đơn giản với Maven GPG Plugin. Nhược điểm: **nếu private key được inject từ đầu job**, build plugins, test code hoặc scripts cùng job có thể chạm được secret. Do đó level này **không đạt cách ly signer tuyệt đối**.
+Pros: familiar and simple with Maven GPG Plugin. Cons: **if the private key is injected from the start of the job**, build plugins, test code, or scripts in that job could access the secret. Thus this level **does not achieve complete signer isolation**.
 
-**Cần thêm:** protected runners/branches, approvals, plugin/dependency trust, runner isolation, không chạy untrusted PR code với secrets, token ngắn hạn, audit.
+**Also required:** protected runners/branches, approvals, plugin/dependency trust, runner isolation, never running untrusted PR code with secrets, short-lived tokens, and auditing.
 
-### 9.2. Mức cách ly cao: signer độc lập với builder
+### 9.2. High-isolation level: signer separated from builder
 
 ```text
 Untrusted/ordinary build job
-    - chỉ read dependencies
+    - reads dependencies only
     - compile + tests
-    - không có signing key/publisher token
+    - no signing key / publisher token
              |
              v
 Immutable build artifact + SHA-256 + tests
@@ -750,19 +750,19 @@ Release approval/verify source and digest
              |
              v
 Isolated signer
-    - chỉ tải file đã được kiểm tra
-    - không thực thi Maven project/scripts từ source
-    - signing key ở HSM/KMS/agent được bảo vệ
-    - xuất detached .asc
+    - fetches only vetted files
+    - does not execute Maven project/scripts from source
+    - signing key held in protected HSM/KMS/agent
+    - outputs detached .asc
              |
              v
 Publisher
-    - chỉ upload exact approved bytes/signatures/POM
-    - có token write giới hạn namespace
-    - không cầm signing key
+    - uploads only exact approved bytes/signatures/POM
+    - namespace-scoped write token
+    - holds no signing key
 ```
 
-Ở mô hình này, có thể dùng signing service hoặc GPG CLI trên **file JAR được truyền an toàn**, không tái thực thi Maven goals từ POM có thể bị chỉnh. Nếu dùng công cụ `gpg` trực tiếp với key được cấu hình sẵn:
+In this model, a signing service or GPG CLI operates on the **securely transferred JAR file**, without re-executing Maven goals from a potentially modifiable POM. When calling `gpg` directly with a pre-configured key:
 
 ```bash
 gpg --armor --detach-sign \
@@ -770,517 +770,517 @@ gpg --armor --detach-sign \
     artifact-privilege-lab-1.0.0.jar
 ```
 
-Lệnh minh họa thao tác ký **trong signer environment**, không phát hành tự động. Signer job cần nhận **expected SHA-256 từ approval record** và so trước khi ký. Với POM và các attached artifacts phải có chữ ký riêng theo release policy; ký **một JAR** chưa đồng nghĩa đã ký tất cả Maven publication files.
+This illustrates signing **inside the signer environment**, not automated publishing. The signer job must receive the **expected SHA-256 from the approval record** and verify it before signing. POMs and attached artifacts require separate signatures per release policy; signing **just one JAR** does not sign all Maven publication files.
 
-### 9.3. Tại sao promotion tốt hơn rebuild ở job publish?
+### 9.3. Why is artifact promotion better than rebuilding in the publish job?
 
-Giả sử:
+Suppose:
 
 ```text
 Job A: mvn clean verify -> JAR A -> tests PASS -> hash A
 Job B: mvn clean deploy -> Maven rebuilds -> JAR B
 ```
 
-Nếu job B tạo JAR bytes khác, artifact phát hành **không phải** artifact A từng được kiểm thử. Đúng hơn là **promote exact approved bytes** từ immutable staging artifact store, hoặc chứng minh hash A = hash B.
+If Job B produces different JAR bytes, the released artifact **is not** artifact A that was tested. Better practice is to **promote exact approved bytes** from an immutable staging artifact store, or prove `hash A = hash B`.
 
-Các nguyên nhân làm JAR khác có thể là timestamp, SNAPSHOT dependency, plugin/JDK version, build ID nhúng trong resources, code generation, hoặc files khác. Điều này liên quan trực tiếp tới **an toàn phụ thuộc và supply-chain integrity**.
+Differences between JARs can arise from timestamps, SNAPSHOT dependencies, plugin/JDK versions, embedded build IDs in resources, code generation, or other files. This ties directly into **dependency security and supply-chain integrity**.
 
-## 10. Access boundary trong CI: nơi secrets được phép xuất hiện
+## 10. Access boundaries in CI: where secrets are permitted
 
-CI thường có ít nhất bốn ngữ cảnh:
+CI typically spans at least four contexts:
 
-| Job | Source trust | Network/data access | Bí mật được cấp |
+| Job | Source trust | Network/data access | Secrets granted |
 | --- | --- | --- | --- |
-| PR build | Có thể không tin cậy | Public/approved read-only deps | Không có publisher token/GPG private key |
-| Protected branch build | Được kiểm soát hơn | Private read-only nếu cần | Read-only token tối thiểu |
-| Release signer | Trusted approval/artifact | Artifact store + signing service | Quyền ký cụ thể, không có admin repo token |
-| Release publisher | Trusted release gate | Repository release endpoint | Scoped publisher credential, không có GPG private key |
+| PR build | Potentially untrusted | Public/approved read-only deps | No publisher token or GPG private key |
+| Protected branch build | Better controlled | Private read-only if needed | Minimal read-only token |
+| Release signer | Trusted approval/artifact | Artifact store + signing service | Specific signing right; no admin repo token |
+| Release publisher | Trusted release gate | Repository release endpoint | Scoped publisher credential; no GPG private key |
 
-**Quyền cấp cho job phải phụ thuộc trust level của trigger**, không chỉ tên workflow. Một PR từ fork, event do user input điều khiển, hay workflow có thể bị chỉnh bởi contributor không nên được quyền dùng release secrets.
+**Job privileges must depend on the trigger's trust level**, not merely the workflow name. A PR from a fork, a user-input-driven event, or a workflow modifiable by contributors must never access release secrets.
 
-### 10.1. Protected tags và environment approvals
+### 10.1. Protected tags and environment approvals
 
-Chỉ build release từ **đúng commit/tag đã được phê duyệt**:
+Build releases strictly from **the exact approved commit or tag**:
 
 ```bash
 git rev-parse --verify HEAD
 git rev-parse --verify "refs/tags/v1.0.0^{commit}"
 ```
 
-Hai commit IDs phải khớp theo release policy. `refs/tags/v1.0.0^{commit}` peel annotated tag về commit. Nếu tổ chức yêu cầu **signed tags**, dùng `git tag -v` cùng trusted signing key policy. Ký Git tag vẫn **khác** ký Maven artifacts.
+Both commit IDs must match per release policy. `refs/tags/v1.0.0^{commit}` peels an annotated tag to its commit. If the organization requires **signed tags**, verify with `git tag -v` against a trusted signing key policy. Signing a Git tag is still **distinct** from signing Maven artifacts.
 
-Release job nên chỉ chạy từ protected refs và protected environment có approvals. Không tự quyết định cấp token bằng một biến môi trường do người gửi PR tùy ý điền.
+Release jobs should run exclusively from protected refs and protected environments with required approvals. Never decide token issuance using an environment variable freely set by a PR author.
 
-### 10.2. Token ngắn hạn, scope nhỏ, một job dùng một credential
+### 10.2. Short-lived, narrowly scoped tokens—one credential per job
 
-Theo OWASP Secrets Management guidance, ưu tiên secrets có **TTL ngắn**, hỗ trợ rotation/revocation, giới hạn quyền và attribution. Nếu repository provider hỗ trợ OIDC/workload identity hoặc token exchange, có thể giảm long-lived credentials; **không suy rằng mọi Maven repository hỗ trợ OIDC trực tiếp**.
+Per OWASP Secrets Management guidance, prefer secrets with **short TTLs**, rotation/revocation support, restricted scope, and attribution. Where repository providers support OIDC/workload identity or token exchange, long-lived credentials can be minimized; **do not assume every Maven repository supports OIDC directly**.
 
-Nếu provider chỉ dùng user token/API key, vẫn nên:
+Where a provider uses user tokens or API keys, still enforce:
 
-- Tạo publisher identity riêng cho CI.
-- Giới hạn repository/namespace và quyền upload.
-- Đặt token ở protected environment secrets/secret manager.
-- Tránh reuse personal admin token.
-- Đổi token khi role/job/chính sách thay đổi hoặc nghi ngờ lộ.
-- Không cấp token cho PR/test/reusable workflows không tin cậy.
-- Thu hồi token và xem audit logs ngay khi có sự cố.
+- Dedicated publisher identity for CI.
+- Scoped to specific repositories/namespaces and upload rights.
+- Stored in protected environment secrets or a secret manager.
+- Never reuse personal admin tokens.
+- Rotate tokens when roles/jobs/policies change or exposure is suspected.
+- Never issue tokens to untrusted PRs, test jobs, or untrusted reusable workflows.
+- Revoke tokens and inspect audit logs immediately during an incident.
 
-### 10.3. Không tin `masking` là biện pháp duy nhất
+### 10.3. Do not treat `masking` as the sole protection
 
-CI secret masking có giới hạn; token có thể bị biến đổi, encode, tách nhỏ, in qua exception hoặc gửi qua network. Một job có quyền đọc environment variables thường có khả năng dùng chính token đó.
+CI secret masking has limits; tokens can be transformed, encoded, split, printed in exceptions, or exfiltrated over the network. A job able to read environment variables can typically wield that token directly.
 
-**Không dựa vào giả định “log đã che token thì code độc hại không lấy được token”.** Hạn chế job access, network egress, token scope/TTL và hành động từ code không tin cậy.
+**Never rely on the assumption "since logs mask the token, malicious code cannot steal it".** Restrict job access, network egress, token scope/TTL, and execution of untrusted code.
 
-## 11. Bảo vệ `settings.xml` và GPG credentials
+## 11. Protecting `settings.xml` and GPG credentials
 
-### 11.1. Các vị trí thông dụng
+### 11.1. Common locations
 
-Maven có user settings:
+Maven uses user settings:
 
 ```text
 ~/.m2/settings.xml
 ```
 
-và global settings:
+and global settings:
 
 ```text
 ${maven.home}/conf/settings.xml
 ```
 
-Người dùng có thể chỉ định settings khác bằng:
+Users can specify alternate settings via:
 
 ```bash
 mvn -s path/to/settings.xml clean verify
 ```
 
-Điều đó **không** tự bảo đảm path chứa bí mật được bảo vệ. CI nên tạo settings theo job, đặt file permissions thích hợp, xóa khi kết thúc theo chính sách và không upload nó như build artifact.
+This **does not** automatically secure the file path holding secrets. CI should generate per-job settings, apply restrictive file permissions, wipe them upon completion per policy, and never upload them as build artifacts.
 
-### 11.2. Secret injection với environment variables
+### 11.2. Secret injection with environment variables
 
-Maven Settings Reference hỗ trợ interpolation của `${env.MVN_READ_TOKEN}` và các biến khác. Điều này tránh phải commit token literal, nhưng **environment variable vẫn có thể bị đọc bởi process trong cùng job**.
+Maven Settings Reference supports interpolating `${env.MVN_READ_TOKEN}` and similar variables. This avoids committing literal tokens, yet **environment variables remain readable by processes inside the same job**.
 
-Một job **read-only** chỉ nên nhận env vars `MVN_READ_*` cần thiết. Một job **publish-only** mới nhận `MVN_PUBLISH_*`. Bước **signer** mới có quyền dùng key/passphrase hoặc signing service; không trộn các secrets vào global variables cho toàn workflow.
+A **read-only** job should receive only required `MVN_READ_*` env vars. Only a **publish-only** job receives `MVN_PUBLISH_*`. Only the **signer** step holds access to keys/passphrases or the signing service; never inject all secrets as workflow-wide global variables.
 
-### 11.3. Maven 3 password encryption không phải secret vault
+### 11.3. Maven 3 password encryption is not a secret vault
 
-Apache Maven 3.x có cơ chế mã hóa password với `settings-security.xml`, nhưng tài liệu Maven nêu rõ tính bảo vệ ở mức **obfuscation-grade**, không chống lại kẻ tấn công có quyền đọc ciphertext và master material.
+Apache Maven 3.x includes password encryption using `settings-security.xml`, yet Maven docs explicitly describe its protection as **obfuscation-grade**, not resilient against an attacker who can read both ciphertext and master material.
 
-Do đó:
+Therefore:
 
-- Không coi password đã được Maven 3 encrypt là an toàn khi commit vào Git.
-- Không lưu `settings.xml` và `settings-security.xml` công khai trong cùng workspace.
-- Dùng file permissions hạn chế, secure secret manager/CI secrets.
-- Kiểm soát quyền người dùng và vòng đời credentials.
-- Maven 4 có cơ chế encryption khác; không áp giả định Maven 4 cho Maven 3.
+- Never treat a Maven 3-encrypted password as safe to commit to Git.
+- Never store `settings.xml` and `settings-security.xml` together in a shared workspace.
+- Enforce restrictive file permissions and use a proper secret manager/CI secrets.
+- Govern user permissions and credential lifecycles.
+- Maven 4 uses a different encryption mechanism; do not apply Maven 4 assumptions to Maven 3.
 
-### 11.4. Không dùng secrets làm Maven properties
+### 11.4. Do not pass secrets as Maven properties
 
-Các lệnh kiểu:
+Commands such as:
 
 ```bash
 mvn -Drepository.password=actual-secret deploy
 ```
 
-có thể lộ qua process args/logs/history. Trong CI, dùng secure settings injection/credential providers hỗ trợ; không để credentials trong `.mvn/maven.config` hoặc `pom.xml`.
+can leak via process arguments, logs, and history. In CI, use secure settings injection or supported credential providers; never put credentials in `.mvn/maven.config` or `pom.xml`.
 
-Tương tự với GPG passphrase: **không** dùng `-Dgpg.passphrase=...`. Dùng gpg-agent hoặc biến môi trường được CI inject an toàn theo Maven GPG Plugin docs, và bảo đảm key material không bị ghi vào logs/artifacts.
+Likewise for GPG passphrases: **never** use `-Dgpg.passphrase=...`. Use `gpg-agent` or securely injected CI environment variables per Maven GPG Plugin docs, and ensure key material is never written to logs or artifacts.
 
-## 12. Phân quyền qua repository manager: policy phải được thử bằng server
+## 12. Repository manager permissions: policies must be tested server-side
 
-Một repository manager có thể phục vụ:
+A repository manager may serve:
 
 ```text
-maven-public-group    đọc dependencies
-maven-snapshots       upload SNAPSHOT
+maven-public-group    read dependencies
+maven-snapshots       upload SNAPSHOTs
 maven-releases        upload immutable releases
-quarantine           kiểm tra artifacts nguồn ngoài
-staging              nơi xét duyệt trước khi promote
+quarantine            vet external artifacts
+staging               review before promotion
 ```
 
-Tên trong sơ đồ là **ví dụ tổ chức**, không phải Maven tự khởi tạo các repositories này.
+Names in this diagram are **organizational examples**; Maven does not create these repositories itself.
 
-### 12.1. Policy read-only
+### 12.1. Read-only policy
 
-- Cho phép đọc POM/JAR/metadata trong những namespaces cần thiết.
-- Không được upload, overwrite, delete hoặc thay ACL.
-- Giới hạn việc xem artifact private/mã nguồn nếu cần.
-- Audit hành vi truy cập bất thường.
-- Dùng TLS và hạn chế repository URLs/egress.
+- Permits reading POMs/JARs/metadata within required namespaces.
+- Disallows upload, overwrite, delete, or ACL modifications.
+- Restricts access to private artifacts/sources where required.
+- Audits anomalous access behavior.
+- Enforces TLS and restricts repository URLs/egress.
 
-### 12.2. Policy snapshot publisher
+### 12.2. Snapshot publisher policy
 
-- Chỉ cho upload tới SNAPSHOT repository.
-- Chỉ những namespaces do project/team sở hữu.
-- Nếu cho nhiều snapshots cùng version, có retention/quota/audit.
-- Không được upload release hoặc xóa release.
-- Không có signing key phát hành.
+- Allows uploads solely to the SNAPSHOT repository.
+- Restricted to namespaces owned by the project/team.
+- Where multiple snapshots share a version, enforce retention, quotas, and auditing.
+- Disallows uploading or deleting releases.
+- Holds no release signing key.
 
-### 12.3. Policy release publisher
+### 12.3. Release publisher policy
 
-- Chỉ upload release coordinates đã được phê duyệt.
-- Cấm overwrite release GAV đã tồn tại.
-- Không có quyền delete/modify ACL theo mặc định.
-- Gắn CI identity, source commit, artifact digest và approval record.
-- Phải verify signatures/provenance theo policy nếu repository hỗ trợ; nếu không, một gate riêng phải thực thi.
-- Dùng short-lived token nếu provider có hỗ trợ.
+- Uploads only approved release coordinates.
+- Prohibits overwriting an existing release GAV.
+- No delete or ACL-modification permissions by default.
+- Ties CI identity, source commit, artifact digest, and approval record together.
+- Verifies signatures/provenance per policy if the repository supports it; otherwise a separate gate enforces it.
+- Uses short-lived tokens where supported by the provider.
 
-### 12.4. Policy signer
+### 12.4. Signer policy
 
-- Chỉ được ký artifacts thuộc project/version/commit đã duyệt.
-- Private key không xuất ra worker nếu có thể dùng signing service.
-- Không có quyền publish tùy ý tới repository.
-- Tạo audit record gắn artifact digest, key ID/fingerprint, caller và time.
-- Có quy trình revoke/rotate, xử lý key compromised.
+- Permitted to sign only artifacts belonging to approved projects/versions/commits.
+- Private key never leaves to worker nodes if a signing service can be used.
+- Holds no arbitrary repository publish permissions.
+- Creates audit records linking artifact digest, key ID/fingerprint, caller, and timestamp.
+- Maintains revocation/rotation procedures and compromise response.
 
-### 12.5. Admin không phải signer
+### 12.5. Admin is not signer
 
-Repo admin có thể quản lý users/ACLs, repository config, retention, staging. Nhưng **không nên tự được cấp private release signing key**. Nếu một tài khoản có cả server admin, publisher và signer, vùng ảnh hưởng khi bị chiếm quyền rất lớn.
+A repository admin manages users/ACLs, repository configs, retention, and staging. Yet **an admin should not automatically be granted the private release signing key**. If one account holds server admin, publisher, and signer simultaneously, the blast radius of compromise is massive.
 
-## 13. Những đường vòng phải xem khi thiết kế quyền publish
+## 13. Bypasses to watch for when designing publish permissions
 
 ### 13.1. `deploy:deploy-file`
 
-Maven Deploy Plugin ngoài `deploy:deploy` còn có:
+Besides `deploy:deploy`, Maven Deploy Plugin offers:
 
 ```text
 deploy:deploy-file
 ```
 
-Goal này có thể publish **một file do caller chỉ định**, không nhất thiết tạo từ project Maven hiện tại. Vì vậy chỉ giới hạn pipeline script vào `mvn deploy` **không phải security boundary** nếu credential vẫn cho upload tùy ý.
+This goal can publish **any caller-specified file**, not necessarily built from the current Maven project. Consequently, restricting a pipeline script to `mvn deploy` **is not a security boundary** if the credential permits arbitrary uploads.
 
-**Đường phòng vệ thật:** server-side ACL theo namespace, release immutability, approval và audit mọi upload.
+**Real defense:** server-side namespace ACLs, release immutability, approvals, and auditing of all uploads.
 
 ### 13.2. `-DaltDeploymentRepository`
 
-Maven Deploy Plugin có các tham số cho deployment target khác POM khi dùng goal/version phù hợp. Một người điều khiển command line có thể cố chỉ sang repository khác.
+Maven Deploy Plugin provides parameters to target a different deployment repository than the POM when supported by the goal/version. Someone controlling the command line can try redirecting uploads elsewhere.
 
-Nếu credential bị cấp quá rộng, thay URL có thể mở khả năng publish trái phép. **Không** xem `distributionManagement` cố định trong POM là hàng rào đủ mạnh; bảo vệ destination/identity tại repository và CI policy.
+If a credential is overly broad, swapping the URL enables unauthorized publishing. **Never** treat a fixed `distributionManagement` in the POM as a strong barrier; protect destinations and identities at the repository and CI policy layers.
 
-### 13.3. Plugin/build extension tùy ý
+### 13.3. Arbitrary plugins and build extensions
 
-Một POM có thể chứa Maven plugins hoặc extensions thực thi code trong build. Nếu CI runner có secrets, plugin scripts hoặc test code có thể đọc chúng trong cùng process/job.
+A POM can declare Maven plugins or extensions that execute code during the build. If the CI runner holds secrets, plugin scripts or test code in the same process/job can read them.
 
-Do đó build/test phải chạy **trước khi** cấp release secrets trong một môi trường bị cô lập. Không trộn untrusted plugin goals và signing key trong cùng job nếu policy đòi cách ly cao. Chỉ allow-approved plugins/repositories, pin versions và theo dõi dependency provenance.
+Therefore, build and tests must run **before** release secrets are provisioned in an isolated environment. Never mix untrusted plugin goals with signing keys in the same job when high isolation is required. Allow only approved plugins/repositories, pin versions, and track dependency provenance.
 
 ### 13.4. Repository proxy/namespace confusion
 
-Nếu một dependency private có `groupId:artifactId` trùng artifact trong public repository, resolver có thể tải nhầm nguồn nếu mirror/repo policy yếu hoặc internal artifact chưa được quản lý đúng. Đây là một hình thức supply-chain risk thường gọi **dependency confusion**.
+If a private dependency shares a `groupId:artifactId` with an artifact in a public repository, the resolver can download from the wrong source when mirror/repo policies are weak or internal artifacts are mismanaged. This supply-chain risk is known as **dependency confusion**.
 
-Giải pháp gồm: thống nhất repository manager, kiểm soát nguồn upstream, ưu tiên internal namespace đúng policy, khóa versions/digests, cấm publish trái phép vào groupId của tổ chức. **Read-only client credential không tự loại rủi ro dependency confusion**.
+Mitigations include: unifying behind a repository manager, controlling upstreams, prioritizing and isolating internal namespaces per policy, locking versions/digests, and blocking unauthorized publishing into organizational `groupId`s. **Read-only client credentials do not eliminate dependency confusion.**
 
-### 13.5. SNAPSHOT overwrite
+### 13.5. SNAPSHOT overwrites
 
-Trong nhiều repository managers, SNAPSHOT artifacts có thể được cập nhật thường xuyên. Vì thế snapshot publisher token **không nên dùng cho release publication**. Consumer release không nên phụ thuộc SNAPSHOT không được khóa/attest.
+In many repository managers, SNAPSHOT artifacts can be updated frequently. Hence snapshot publisher tokens **must never be used for release publication**. Release consumers must not depend on unlocked/unattested SNAPSHOTs.
 
-Quyền upload SNAPSHOT nên nằm ở project sandbox hoặc repository riêng, có audit và retention. Release immutable repository cần chính sách riêng.
+SNAPSHOT upload rights should stay within project sandboxes or dedicated repositories with auditing and retention. Immutable release repositories require separate policies.
 
-## 14. Xác minh artifact đã ký trước khi consumer sử dụng
+## 14. Verifying signed artifacts before consumer use
 
-Một consumer có thể thực hiện:
+A consumer can perform:
 
-1. Resolve **đúng GAV**, classifier và repository đã được phê duyệt.
-2. Tải **JAR/POM** và signatures tương ứng từ kênh đã kiểm soát.
-3. Tính SHA-256 của file JAR thật.
-4. So SHA-256 với release record hoặc attestation đáng tin.
-5. Chạy `gpg --verify` cho chữ ký JAR và POM nếu policy yêu cầu.
-6. So signer fingerprint với trust list, kiểm tra trạng thái key.
-7. Đọc provenance gắn source commit, builder và artifact digest.
-8. Kiểm tra vulnerability/license policy của dependencies.
-9. Chỉ promote/deploy **đúng bytes** đã được kiểm thử/ký/duyệt.
+1. Resolve **the exact approved GAV**, classifier, and repository.
+2. Download the **JAR/POM** and corresponding signatures via a controlled channel.
+3. Compute the SHA-256 of the actual JAR file.
+4. Compare the SHA-256 against a trusted release record or attestation.
+5. Run `gpg --verify` on both the JAR and POM signatures per policy.
+6. Match the signer fingerprint against a trust list and check key status.
+7. Inspect provenance linking source commit, builder, and artifact digest.
+8. Check vulnerability and license policies for dependencies.
+9. Promote/deploy **only the exact bytes** that were tested, signed, and approved.
 
-**Đừng đánh đồng signature valid với software vô hại**. Ký chỉ gắn một key identity với bytes, không tự chạy malware scanning hoặc chứng minh code không có lỗ hổng.
+**Never equate a valid signature with harmless software.** Signing binds a key identity to bytes; it does not scan for malware or prove code is vulnerability-free.
 
-### 14.1. Ví dụ các bản ghi cần lưu
+### 14.1. Example fields to record
 
 ```text
 groupId=org.example
 artifactId=artifact-privilege-lab
 version=1.0.0
 packaging=jar
-sourceCommit=<full Git object ID của run đã duyệt>
-ciRunId=<ID do CI cấp>
-artifactSha256=<hash thật của final JAR>
-signerFingerprint=<fingerprint đã xác minh>
-testResult=<CI test summary đã kiểm chứng>
+sourceCommit=<full Git object ID of approved run>
+ciRunId=<CI-assigned ID>
+artifactSha256=<actual hash of final JAR>
+signerFingerprint=<verified fingerprint>
+testResult=<verified CI test summary>
 repository=<verified destination URL>
 approval=<release approval record>
 ```
 
-Đây là **mẫu schema minh họa**, không phải file có giá trị thật; các chuỗi trong dấu góc phải được thay bằng **dữ liệu thực do hệ thống kiểm chứng**. Không dùng chúng làm “bằng chứng” nếu chưa nối với file digest và CI run.
+This is an **illustrative schema template**, not a real data file; placeholder values in angle brackets must be replaced with **real system-verified data**. Never treat these as "evidence" unless linked to actual file digests and CI runs.
 
-### 14.2. Test negative: quyền sai phải bị từ chối
+### 14.2. Negative tests: wrong permissions must be denied
 
-Một kế hoạch kiểm tra ACL trên **test/staging repository riêng**:
+An ACL test plan on a **dedicated test/staging repository**:
 
-| Test | Dùng identity | Hành động | Kỳ vọng |
+| Test | Identity used | Action | Expected |
 | --- | --- | --- | --- |
-| 1 | Reader | GET permitted artifact | Thành công |
-| 2 | Reader | Upload canary artifact | Bị từ chối |
-| 3 | Reader | Delete canary artifact | Bị từ chối |
-| 4 | Snapshot publisher | Upload vào SNAPSHOT sandbox | Thành công |
-| 5 | Snapshot publisher | Upload vào release sandbox | Bị từ chối |
-| 6 | Release publisher | Upload release version mới được duyệt | Thành công |
-| 7 | Release publisher | Overwrite same release GAV | Bị từ chối |
-| 8 | Release publisher | Delete/modify ACL | Bị từ chối |
-| 9 | Signer | Ký digest đã duyệt | Thành công |
-| 10 | Signer | Dùng key ký digest ngoài policy | Bị từ chối |
-| 11 | PR/test job | Đọc publisher/signing secrets | Không được cấp |
-| 12 | Consumer | Verify signature đúng key | PASS |
-| 13 | Consumer | Verify artifact bị sửa một byte | FAIL |
+| 1 | Reader | GET permitted artifact | Succeeds |
+| 2 | Reader | Upload canary artifact | Denied |
+| 3 | Reader | Delete canary artifact | Denied |
+| 4 | Snapshot publisher | Upload to SNAPSHOT sandbox | Succeeds |
+| 5 | Snapshot publisher | Upload to release sandbox | Denied |
+| 6 | Release publisher | Upload new approved release version | Succeeds |
+| 7 | Release publisher | Overwrite same release GAV | Denied |
+| 8 | Release publisher | Delete/modify ACL | Denied |
+| 9 | Signer | Sign approved digest | Succeeds |
+| 10 | Signer | Use key to sign out-of-policy digest | Denied |
+| 11 | PR/test job | Read publisher/signing secrets | Not provisioned |
+| 12 | Consumer | Verify signature with right key | PASS |
+| 13 | Consumer | Verify artifact altered by one byte | FAIL |
 
-Điều kiện: test trên **môi trường có quyền kiểm thử rõ ràng**. Không sử dụng canary upload/delete vào repository release production hoặc secrets thật khi chưa có cơ chế rollback/approval.
+Prerequisite: test in an **explicitly authorized test environment**. Never run canary uploads or deletions against a production release repository or real secrets without rollback and approval controls.
 
-## 15. Chính sách signing key lifecycle
+## 15. Signing key lifecycle policy
 
-### 15.1. Khởi tạo
+### 15.1. Initialization
 
-- Chọn thuật toán/kích thước/expiry phù hợp chính sách.
-- Tạo key trong môi trường tin cậy, ưu tiên hardware-backed nếu phù hợp.
-- Tách signing identities theo dự án/tổ chức hoặc mức độ nhạy cảm.
-- Ghi public key fingerprint và xác minh qua kênh độc lập.
-- Định nghĩa ai được yêu cầu ký và artifact/digest nào hợp lệ.
+- Select algorithm, key size, and expiration per policy.
+- Generate the key in a trusted environment, preferring hardware-backed keys where suitable.
+- Separate signing identities by project, organization, or sensitivity tier.
+- Record the public key fingerprint and verify it via an independent channel.
+- Define who may request signing and which artifacts/digests qualify.
 
-### 15.2. Lưu giữ và sử dụng
+### 15.2. Storage and usage
 
-- Private key không nằm trong Git repository hoặc artifact registry public.
-- Không gửi private key qua chat, issue tracker hay email thường.
-- Dùng gpg-agent hoặc signing service để hạn chế đọc raw key.
-- Cấp quyền ký ngay trong protected signer job sau approval.
-- Không chạy untrusted source scripts trong key-access environment.
-- Audit từng lần ký và alert signing volume bất thường.
+- Private keys never belong in Git repositories or public artifact registries.
+- Never send private keys via chat, issue trackers, or plain email.
+- Use `gpg-agent` or a signing service to avoid exposing raw keys.
+- Grant signing access strictly inside a protected signer job post-approval.
+- Never execute untrusted source scripts inside a key-access environment.
+- Audit every signature operation and alert on unusual signing volumes.
 
 ### 15.3. Rotate, revoke, recover
 
-- Đặt rotation schedule theo risk/policy.
-- Ghi nhận old/new fingerprint và giai đoạn chuyển tiếp.
-- Khi key lộ: dừng phát hành, revoke/disable key, rotate credentials, thông báo consumers, đánh giá artifacts đã ký trong thời gian nghi ngờ.
-- Không cho phép một private key bị thu hồi tiếp tục ký các releases mới.
-- Tách cơ chế **revocation** khỏi **deletion**: consumers có thể vẫn cần verify artifact lịch sử theo policy và thời điểm ký, dù khóa đã ngừng sử dụng.
+- Establish a rotation schedule aligned with risk/policy.
+- Record old/new fingerprints and transition windows.
+- Upon key compromise: halt releases, revoke/disable the key, rotate credentials, notify consumers, and assess artifacts signed during the suspected window.
+- Never allow a revoked private key to continue signing new releases.
+- Separate **revocation** from **deletion**: consumers may still need to verify historical artifacts against policy and signing timestamps even after a key is retired.
 
-### 15.4. Phân biệt ba thứ tự bị lộ
+### 15.4. Distinguishing three compromise levels
 
-| Bị lộ | Hậu quả tiềm năng | Ưu tiên xử lý |
+| Compromised | Potential impact | Response priority |
 | --- | --- | --- |
-| Read token | Truy cập trái phép private dependency/metadata | Revoke token, điều tra downloads, rà data exposure |
-| Publish token | Upload artifact trái phép/ghi đè nếu ACL yếu | Revoke, freeze repository, audit uploads, verify digests |
-| Private signing key | Ký binaries giả dưới trusted identity | Stop signing, revoke/rotate key, đánh giá signatures/publications |
+| Read token | Unauthorized access to private dependencies/metadata | Revoke token, investigate downloads, review data exposure |
+| Publish token | Unauthorized uploads/overwrites if ACLs are weak | Revoke, freeze repository, audit uploads, verify digests |
+| Private signing key | Signing forged binaries under trusted identity | Halt signing, revoke/rotate key, audit signatures/publications |
 
-Không xử lý lộ private signing key chỉ bằng cách đổi publisher password; hai authority độc lập.
+Never respond to a compromised private signing key merely by changing a publisher password; those are two independent authorities.
 
-## 16. Các lỗi và ngộ nhận thường gặp
+## 16. Common errors and misconceptions
 
-| Hiện tượng/ngộ nhận | Nguyên nhân hoặc giới hạn | Cách xử lý |
+| Symptom / misconception | Cause or limitation | Resolution |
 | --- | --- | --- |
-| Reader token vẫn upload được | Token cấp quyền server quá rộng | Sửa repository ACL, cấp token mới |
-| POM có `<server>` mà nghĩ tạo permission | `<server>` chỉ tra credentials | Thiết lập ACL ở server/IAM |
-| `mvn verify` thất bại với GPG key | Profile signing bị active ngoài ý muốn | Chỉ kích hoạt profile trên trusted release job |
-| Deploy báo 401 | Credential thiếu/sai/hết hạn | Kiểm tra server ID/secret injection |
-| Deploy báo 403 | Principal không có quyền action/repo | Kiểm tra ACL, không tăng quyền bừa |
-| Deploy được snapshot nhưng không release | Tài khoản bị scope theo repo | Dùng publisher identity đúng release, qua approval |
-| Deploy sang repository khác | `altDeploymentRepository`/cấu hình job khác | Khóa target và server-side namespace scope |
-| GPG “Good signature” với key lạ | Cryptographic validity ≠ trust | So fingerprint với allowlist |
-| JAR `.asc` không verify | File bị thay, sai signature/file/key | So đúng bytes và signing key |
-| `-Dgpg.passphrase` bị từ chối | `bestPractices` chặn cách xử lý secret yếu | Dùng agent/env secrets do platform cấp |
-| `settings.xml` mã hóa nhưng vẫn rò secret | Maven 3 encryption chỉ mức obfuscation | Secret manager và quyền file |
-| CI PR có quyền dùng publisher token | Secret được cấp sai trust boundary | Protected environment, job isolation |
-| GPG private key nằm trong container image | Layer/image/cache có thể bị trích xuất | Không đóng key vào image |
-| GPG key có trên runner dùng chung | Runner bị chiếm quyền/đọc chéo | Ephemeral signer runner/service |
-| Snapshot token ghi đè release được | ACL quá rộng | Phân tách repos/permissions |
-| Release repository cho overwrite same GAV | Immutability chưa bật | Disable overwrite, audit changes |
-| Tests PASS nhưng artifact deploy khác hash | Rebuild giữa sign/publish jobs | Promote exact approved bytes |
-| Signed JAR nhưng POM unsigned | Signing workflow chỉ xử lý JAR | Ký POM/attached artifacts theo policy |
-| Signature tồn tại nhưng version không đúng | Thiếu approval GAV/commit gate | So source tag, version, digest |
-| `mvn deploy` gửi credential vào sai host | Mirror/server/URL bị chỉnh | Allowlist endpoint, config review, hạn chế egress |
-| Consumer tin checksum cùng kênh bị thay | Artifact và hash cùng bị sửa | Trusted digest/attestation |
-| Một service account dùng chung 5 teams | Không scope namespace | Tách service accounts theo repo/team |
-| Admin token được đặt trong mọi build | Quyền quá rộng và phát tán | Dùng role tối thiểu, secret broker |
-| `gpg --verify` PASS ⇒ phần mềm sạch | Signature không scan vulnerabilities | Scan/QA source, binary, provenance |
-| Central Portal publish không dùng `mvn deploy` trực tiếp | Provider flow/API/plugin khác truyền thống | Đọc docs provider; đừng suy khả năng của repo |
-| Mở private repo rộng cho public PR | Untrusted workflow cần secrets | Dùng review, isolate và least privilege |
+| Reader token can still upload | Server-side token permissions too broad | Fix repository ACL; issue new token |
+| POM/settings `<server>` creates permissions | `<server>` only supplies credentials | Configure ACLs on server/IAM |
+| `mvn verify` fails expecting a GPG key | Signing profile unintentionally active | Activate profile only on trusted release jobs |
+| Deploy returns 401 | Missing/wrong/expired credential | Check server ID and secret injection |
+| Deploy returns 403 | Principal lacks action/repo permission | Check ACL; do not widen permissions blindly |
+| Can deploy snapshots but not releases | Account scoped per repository | Use proper release publisher identity post-approval |
+| Deploys to a different repository | `altDeploymentRepository` or altered job config | Lock targets and server-side namespace scopes |
+| GPG "Good signature" with unfamiliar key | Cryptographic validity ≠ trust | Compare fingerprint against allowlist |
+| JAR `.asc` fails verification | Altered file or mismatched signature/file/key | Verify exact bytes and signing key |
+| `-Dgpg.passphrase` rejected | `bestPractices` blocks weak secret handling | Use agent or platform-injected env secrets |
+| Encrypted `settings.xml` still leaks secrets | Maven 3 encryption is only obfuscation | Use secret manager and file permissions |
+| CI PR can use publisher token | Secret provisioned across wrong trust boundary | Protected environments and job isolation |
+| GPG private key baked into container image | Layers/images/caches can be extracted | Never embed keys in images |
+| GPG key sits on shared runner | Compromised runner or cross-job read | Ephemeral signer runner/service |
+| Snapshot token can overwrite releases | Overly broad ACL | Separate repositories and permissions |
+| Release repository allows overwriting same GAV | Immutability disabled | Disable overwrites; audit changes |
+| Tests PASS yet deployed artifact hash differs | Rebuilt between sign and publish jobs | Promote exact approved bytes |
+| Signed JAR yet unsigned POM | Signing workflow processed only the JAR | Sign POM and attached artifacts per policy |
+| Valid signature yet wrong version | Missing GAV/commit approval gate | Match source tag, version, and digest |
+| `mvn deploy` sends credentials to wrong host | Modified mirror/server/URL | Allowlist endpoints, review config, restrict egress |
+| Consumer trusts checksum from tampered channel | Both artifact and hash were modified | Use trusted digests/attestations |
+| One service account shared across 5 teams | No namespace scoping | Separate service accounts per repo/team |
+| Admin token injected into every build | Excessive privilege and blast radius | Least-privilege roles and secret broker |
+| `gpg --verify` PASS ⇒ clean software | Signatures do not scan vulnerabilities | Scan/QA source, binaries, and provenance |
+| Central Portal publish rejects direct `mvn deploy` | Provider flow/API/plugin differs from legacy | Read provider docs; do not guess repo capabilities |
+| Opening private repo broadly to public PRs | Untrusted workflows requesting secrets | Use review, isolation, and least privilege |
 
-### 16.1. Runbook khi nghi ngờ bị lộ credentials
+### 16.1. Runbook when credential exposure is suspected
 
-1. **Dừng jobs có quyền sign/publish**, thu hồi token/key bị nghi ngờ lộ.
-2. Bảo toàn audit logs, CI run IDs, repository upload history.
-3. Xác định loại credential bị lộ: read, publish, sign hay admin.
-4. Xem phạm vi repo/namespace, token TTL và workflow nào từng được cấp.
-5. So SHA-256/signatures của artifacts mới được publish với approved release records.
-6. Với key ký: xác minh thời điểm signing bất thường, thu hồi/rotate theo policy.
-7. Khôi phục releases bằng artifact bytes đáng tin, không chỉ đổi version text.
-8. Rotate các secrets liên quan và điều chỉnh server ACL/protected environment.
-9. Rà lại CI untrusted triggers, `settings.xml`, POM plugins, runner egress.
-10. Viết post-incident review, bổ sung kiểm thử negative permissions.
+1. **Halt jobs holding sign/publish permissions** and revoke suspected compromised tokens/keys.
+2. Preserve audit logs, CI run IDs, and repository upload histories.
+3. Identify the compromised credential type: read, publish, sign, or admin.
+4. Determine repo/namespace scope, token TTL, and which workflows received it.
+5. Compare SHA-256/signatures of recently published artifacts against approved release records.
+6. For signing keys: identify anomalous signing timestamps and revoke/rotate per policy.
+7. Restore releases from trustworthy artifact bytes rather than merely bumping version text.
+8. Rotate related secrets and tighten server ACLs and protected environments.
+9. Audit untrusted CI triggers, `settings.xml`, POM plugins, and runner egress.
+10. Write a post-incident review and add negative permission tests.
 
-**Không giải quyết sự cố bằng cách xóa ngay logs hoặc overwrite lại JAR**: điều đó có thể làm mất bằng chứng và làm consumers không biết bản nào từng bị ảnh hưởng.
+**Never respond to an incident by immediately deleting logs or overwriting JARs**: that destroys forensic evidence and prevents consumers from knowing which builds were affected.
 
-## 17. Thiết kế policy cho các tổ chức quy mô khác nhau
+## 17. Designing policies for organizations of different sizes
 
-### 17.1. Nhóm nhỏ, một repository manager
+### 17.1. Small team, single repository manager
 
-Mô hình tối thiểu:
+Minimum model:
 
-- `read-only` token cho developers/CI tests.
-- `snapshot-publisher` token cho development pipeline, chỉ SNAPSHOT namespace.
-- `release-publisher` token cho protected release workflow.
-- Signing key dùng trong protected release environment, không ở PR workflow.
-- Release repository immutable; có approval và audit.
-- CI build trước, upload đúng artifact đã pass tests.
+- `read-only` token for developers and CI tests.
+- `snapshot-publisher` token for development pipelines, restricted to SNAPSHOT namespaces.
+- `release-publisher` token for protected release workflows.
+- Signing key used only in a protected release environment, never in PR workflows.
+- Immutable release repository with approvals and auditing.
+- CI builds first, uploading the exact artifact that passed tests.
 
-Nếu chưa đủ nguồn lực cho signer job độc lập, ít nhất dùng protected runner và chỉ inject key sau khi trust gates đã đạt; **ghi nhận đây là mức cách ly thấp hơn**.
+If resources do not yet permit a completely separate signer job, at minimum use a protected runner and inject the key only after trust gates pass—**documenting this as a lower isolation tier**.
 
-### 17.2. Tổ chức nhiều teams/tenants
+### 17.2. Multi-team / multi-tenant organization
 
-- ACL theo team namespace và repository.
-- Không dùng publisher token “toàn công ty”.
-- Separations of duties giữa owner source, release approver và registry admin.
-- HSM/signing service với policy theo artifact digest/project.
-- Repository manager whitelist upstreams, quarantine unknown artifacts.
-- Audit phát hành gắn Git commit, CI run, GAV, SHA-256 và signer fingerprint.
-- Controlled promotion staging → release thay vì rebuild không đối chiếu.
+- ACLs scoped by team namespace and repository.
+- No "company-wide" publisher tokens.
+- Separation of duties across source owners, release approvers, and registry admins.
+- HSM/signing service enforcing policies by artifact digest and project.
+- Repository manager allowlisting upstreams and quarantining unknown artifacts.
+- Release audits linking Git commit, CI run, GAV, SHA-256, and signer fingerprint.
+- Controlled promotion from staging to release instead of unverified rebuilds.
 
-### 17.3. Dự án open-source phát hành ra Maven Central
+### 17.3. Open-source project publishing to Maven Central
 
-Ngoài nguyên tắc chung:
+Beyond general principles:
 
-- Đăng ký/kiểm soát namespace của tổ chức.
-- Dùng **credential/token có quyền đúng namespace**, scope theo khả năng provider.
-- Ký theo định dạng/quy trình hiện tại của publisher.
-- Không coi Maven `<distributionManagement>` + `mvn deploy` là cách publish duy nhất cho mọi hạ tầng mới.
-- Xác minh **Sonatype Central Portal** hoặc provider docs mới nhất về token, bundle/upload, publishing plugin và yêu cầu signature.
-- Giữ secret ở CI protected environment, không publish từ untrusted PR.
+- Register and govern the organization's namespace.
+- Use **credentials/tokens scoped to that exact namespace** per provider capabilities.
+- Sign according to current publisher format/workflow requirements.
+- Do not assume Maven `<distributionManagement>` + `mvn deploy` is the only publishing mechanism for newer infrastructure.
+- Verify the latest **Sonatype Central Portal** or provider docs regarding tokens, bundle/upload flows, publishing plugins, and signature requirements.
+- Store secrets in a CI protected environment; never publish from untrusted PRs.
 
-**Không chép một ví dụ Central Portal token thật vào bài** vì tokens gắn tài khoản/namespace riêng; phương thức phát hành có thể thay đổi theo provider.
+**Never paste a real Central Portal token example into docs** because tokens bind to specific accounts/namespaces and publishing mechanisms evolve per provider.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-**1.** `settings.xml` `<server><id>release-write</id>` có tạo quyền upload không?  
-**Đáp án:** Không. ID là khóa tra credential; quyền nằm ở repository/IAM.
+**1.** Does `<server><id>release-write</id>` in `settings.xml` grant upload permission?  
+**Answer:** No. The ID is a credential lookup key; permissions live in the repository/IAM.
 
-**2.** Developer chạy `mvn verify` có cần token release publisher không?  
-**Đáp án:** Không nếu chỉ đọc dependencies cần thiết.
+**2.** Does a developer running `mvn verify` need a release publisher token?  
+**Answer:** No, if only reading needed dependencies.
 
-**3.** Publisher token có nên ký artifacts không?  
-**Đáp án:** Không mặc định; signing identity là quyền riêng.
+**3.** Should a publisher token also sign artifacts?  
+**Answer:** Not by default; signing identity is a separate authority.
 
-**4.** `distributionManagement` khác `repositories` thế nào?  
-**Đáp án:** Một bên mô tả đích upload, bên kia các nguồn đọc dependencies.
+**4.** How does `distributionManagement` differ from `repositories`?  
+**Answer:** One defines upload destinations; the other defines read sources for dependencies.
 
-**5.** Vì sao publisher token nên scope theo namespace?  
-**Đáp án:** Giảm khả năng upload packages giả sang dự án/team khác.
+**5.** Why scope publisher tokens by namespace?  
+**Answer:** Reduces the risk of uploading forged packages into another project or team's namespace.
 
-**6.** Read-only token có thể bị lộ thông tin không?  
-**Đáp án:** Có; nó có thể tải private artifacts/metadata trong phạm vi được cấp.
+**6.** Can a leaked read-only token still expose sensitive information?  
+**Answer:** Yes; it can download private artifacts and metadata within its granted scope.
 
-**7.** Public key có cần bí mật không?  
-**Đáp án:** Không, nó dùng verify; cần kiểm chứng fingerprint và nguồn tin cậy.
+**7.** Must a public key stay secret?  
+**Answer:** No, it is used for verification; however, its fingerprint and trusted origin must be verified.
 
-**8.** Private signing key có nên có trên PR runner không?  
-**Đáp án:** Không.
+**8.** Should a private signing key ever be present on a PR runner?  
+**Answer:** No.
 
-**9.** Maven GPG Plugin `sign` chạy vào phase nào thường gặp?  
-**Đáp án:** Có thể bind `verify` để ký artifacts/POM trước deploy.
+**9.** To which phase is Maven GPG Plugin `sign` commonly bound?  
+**Answer:** Often `verify`, signing artifacts/POMs prior to `deploy`.
 
-**10.** `bestPractices=true` có thay role ACL không?  
-**Đáp án:** Không; nó kiểm soát cách dùng secrets do plugin nhận diện.
+**10.** Does `bestPractices=true` replace role ACLs?  
+**Answer:** No; it checks secret-handling patterns recognized by the plugin.
 
-**11.** `mvn deploy` có ký JAR tự động không?  
-**Đáp án:** Không nếu không có signing configuration/goal tương ứng.
+**11.** Does `mvn deploy` sign JARs automatically?  
+**Answer:** No, unless signing configuration/goals are present and executed.
 
-**12.** Một `.asc` valid có chứng minh key đáng tin không?  
-**Đáp án:** Không; so fingerprint và trust policy.
+**12.** Does a valid `.asc` prove the key is trustworthy?  
+**Answer:** No; verify the fingerprint against your trust policy.
 
-**13.** Tại sao Maven 3 password encryption không phải vault?  
-**Đáp án:** Cơ chế bảo vệ ở mức obfuscation, cần secret manager và quyền file.
+**13.** Why isn't Maven 3 password encryption a secret vault?  
+**Answer:** Its protection is obfuscation-grade; a secret manager and file permissions are still required.
 
-**14.** Vì sao tránh `-Dgpg.passphrase`?  
-**Đáp án:** Có thể lộ qua process arguments, history/logs.
+**14.** Why avoid `-Dgpg.passphrase`?  
+**Answer:** It can leak through process arguments, shell history, and logs.
 
-**15.** Dùng một release job có cả Maven build và signing key có rủi ro gì?  
-**Đáp án:** Plugins/test code trong cùng job có thể truy cập secret.
+**15.** What is the risk of one release job holding both the Maven build and the signing key?  
+**Answer:** Plugins or test code in the same job can access the secret.
 
-**16.** Cách ly signing job tốt hơn như thế nào?  
-**Đáp án:** Chỉ nhận final artifacts đã kiểm tra và không chạy untrusted Maven POM/scripts.
+**16.** How is an isolated signing job better?  
+**Answer:** It receives only verified final artifacts without running untrusted Maven POMs or scripts.
 
-**17.** `mvn install` có upload remote artifacts không?  
-**Đáp án:** Không; nó ghi vào local repository theo mặc định.
+**17.** Does `mvn install` upload remote artifacts?  
+**Answer:** No; it installs into the local repository by default.
 
-**18.** `deploy:deploy-file` có thể publish file không do project build không?  
-**Đáp án:** Có; vì vậy bảo vệ ở server-side ACL.
+**18.** Can `deploy:deploy-file` publish a file not built by the project?  
+**Answer:** Yes; therefore enforce protection via server-side ACLs.
 
-**19.** Vì sao cần cấm overwrite release GAV?  
-**Đáp án:** Ngăn binary thay bytes trong khi version/coordinates giữ nguyên.
+**19.** Why prohibit overwriting release GAVs?  
+**Answer:** Prevents swapping binary bytes while keeping version/coordinates unchanged.
 
-**20.** SHA-256 và chữ ký có thay thế test/security scanning không?  
-**Đáp án:** Không; chúng kiểm tra identity/integrity, không đánh giá code có lỗ hổng.
+**20.** Do SHA-256 and signatures replace testing and security scanning?  
+**Answer:** No; they verify integrity/identity, not whether code has vulnerabilities.
 
-**21.** Read job được gắn mirror read token nhưng có thật read-only chưa?  
-**Đáp án:** Chỉ khi token bị giới hạn ở server và đã kiểm thử quyền.
+**21.** A read job uses a mirror read token—is it guaranteed read-only?  
+**Answer:** Only when the token is restricted server-side and verified with permission tests.
 
-**22.** Nếu private key lộ, chỉ đổi repository password đủ chưa?  
-**Đáp án:** Không; cần revoke/rotate key và rà artifact/signature history.
+**22.** If a private key leaks, is changing the repository password enough?  
+**Answer:** No; revoke/rotate the key and audit artifact/signature history.
 
-**23.** `gpg --verify` trên artifact đã đổi một byte nên thế nào?  
-**Đáp án:** Detached signature phải fail nếu nội dung đã ký bị đổi.
+**23.** What should `gpg --verify` do on an artifact altered by one byte?  
+**Answer:** Detached signature verification must fail if the signed content changed.
 
-**24.** Lệnh `mvn -Prelease-sign clean deploy` của lab có publish thật được không?  
-**Đáp án:** Không nguyên văn: URL dùng `.invalid`, và cần trusted signing/publisher setup đúng.
+**24.** Can the lab's `mvn -Prelease-sign clean deploy` command actually publish as-is?  
+**Answer:** Not verbatim: the URL uses `.invalid`, and real publishing requires a trusted signing/publisher setup.
 
-**25.** Ai nên có quyền sửa repository ACL?  
-**Đáp án:** Principal quản trị chuyên trách, không phải read/publish/sign job thông thường.
+**25.** Who should have permission to modify repository ACLs?  
+**Answer:** Dedicated administrative principals, never routine read, publish, or sign jobs.
 
-**26.** Vì sao provider-specific publishing docs quan trọng?  
-**Đáp án:** Có nơi dùng Central Portal/API/plugin workflow khác Maven Deploy Plugin cơ bản.
+**26.** Why do provider-specific publishing docs matter?  
+**Answer:** Some registries use Central Portal/API/plugin workflows differing from basic Maven Deploy Plugin.
 
-**27.** Một signed tag Git có đồng nghĩa JAR được GPG ký?  
-**Đáp án:** Không; đó là hai đối tượng và quy trình khác nhau.
+**27.** Does a signed Git tag mean the JAR is GPG-signed?  
+**Answer:** No; those are two separate objects and workflows.
 
-**28.** Quy tắc an toàn cốt lõi khi phân quyền Maven artifacts?  
-**Đáp án:** **Đọc, publish và ký phải được giới hạn như ba năng lực riêng**, gắn repo/namespace/job/time/approval.
+**28.** What is the core principle when governing Maven artifact privileges?  
+**Answer:** **Reading, publishing, and signing must be restricted as three separate capabilities**, scoped by repo, namespace, job, time, and approval.
 
-## 19. Checklist review quyền trước phát hành
+## 19. Pre-release privilege review checklist
 
-- [ ] Các read-only principals chỉ có quyền cần thiết trên các repos phù hợp.
-- [ ] Không có publisher token/secret signing key trong PR build.
-- [ ] Snapshot publisher không ghi release repository.
-- [ ] Release publisher chỉ ghi namespace/version theo policy và không xóa/overwrite.
-- [ ] Repository ACL được kiểm tra **phía server**, không chỉ đọc Maven POM.
-- [ ] Credentials không nằm trong Git, POM, `.mvn/maven.config`, logs hoặc artifacts.
-- [ ] `settings.xml` dùng IDs phù hợp; mirror IDs không bị bỏ sót.
-- [ ] Environment variables và secret manager được scope theo từng job.
-- [ ] Token có TTL/rotation/revocation và audit đủ.
-- [ ] Có approval cho protected release tags/environments.
-- [ ] Chỉ build từ commit/tag được kiểm chứng.
-- [ ] GPG private key không nằm trên builder untrusted.
-- [ ] GPG `bestPractices=true` hoặc cơ chế bảo vệ tương đương được áp theo môi trường.
-- [ ] Không truyền passphrase bằng CLI arguments.
-- [ ] Signer fingerprint/trust list/rotation policy được quản lý.
-- [ ] Ký **final JAR/POM/attached artifacts** theo policy.
-- [ ] Verify `.asc`, SHA-256 và provenance trên chính file sẽ publish.
-- [ ] Không rebuild sau QA mà không so artifact digest.
-- [ ] Không cho release GAV overwrite; có retention/rollback.
-- [ ] Negative tests chứng minh reader cannot upload và publisher cannot delete.
-- [ ] Kiểm soát `deploy-file`/alt destination ở repository policy.
-- [ ] Public dependency origin, private namespace và mirrors đã được xét.
-- [ ] Không coi Maven 3 settings encryption là nơi lưu trữ bí mật an toàn.
-- [ ] Có audit logs cho upload, signing, ACL changes, token issuance.
-- [ ] Khi nghi lộ key/token, có quy trình freeze/revoke/rotate và thông báo consumers.
-- [ ] Quy trình Central Portal/provider-specific được kiểm chứng nếu dùng registry đó.
+- [ ] Read-only principals hold only required access on appropriate repositories.
+- [ ] No publisher tokens or secret signing keys exist in PR builds.
+- [ ] Snapshot publishers cannot write to release repositories.
+- [ ] Release publishers write only to approved namespaces/versions and cannot delete or overwrite.
+- [ ] Repository ACLs verified **server-side**, not merely assumed from the Maven POM.
+- [ ] No credentials in Git, POMs, `.mvn/maven.config`, logs, or artifacts.
+- [ ] `settings.xml` uses proper IDs; mirror IDs are not overlooked.
+- [ ] Environment variables and secret managers scoped per job.
+- [ ] Tokens have TTLs, rotation/revocation, and sufficient auditing.
+- [ ] Protected release tags and environments require approvals.
+- [ ] Releases build strictly from verified commits/tags.
+- [ ] GPG private keys never reside on untrusted builders.
+- [ ] GPG `bestPractices=true` or equivalent secret protections applied per environment.
+- [ ] Passphrases never passed via CLI arguments.
+- [ ] Signer fingerprints, trust lists, and rotation policies maintained.
+- [ ] **Final JAR/POM/attached artifacts** signed per policy.
+- [ ] `.asc`, SHA-256, and provenance verified on the exact bytes being published.
+- [ ] No unverified rebuilds after QA without comparing artifact digests.
+- [ ] Release GAV overwrites blocked; retention and rollback defined.
+- [ ] Negative tests verify readers cannot upload and publishers cannot delete.
+- [ ] `deploy-file`/alternate destinations governed by repository policy.
+- [ ] Public dependency origins, private namespaces, and mirrors reviewed.
+- [ ] Maven 3 settings encryption not treated as secure secret storage.
+- [ ] Audit logs cover uploads, signing, ACL changes, and token issuance.
+- [ ] Freeze/revoke/rotate and consumer notification runbook ready for key/token leaks.
+- [ ] Central Portal or provider-specific publishing workflows verified where applicable.
 
-## 20. Tài liệu tham khảo chính thức
+## 20. Official references
 
-1. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — `servers`, `mirrors`, môi trường, credentials.
-2. [Apache Maven — Security and Deployment Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html) — server IDs, nơi đặt credentials.
+1. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — `servers`, `mirrors`, environment interpolation, credentials.
+2. [Apache Maven — Security and Deployment Settings](https://maven.apache.org/guides/mini/guide-deployment-security-settings.html) — server IDs, credential placement.
 3. [Apache Maven Deploy Plugin — Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html) — `distributionManagement`, `deploy`, `deploy-file`.
-4. [Apache Maven Deploy Plugin — Plugin Details](https://maven.apache.org/plugins/maven-deploy-plugin/plugin-info.html) — requirements và plugin goals.
-5. [Apache Maven GPG Plugin — Usage](https://maven.apache.org/plugins/maven-gpg-plugin/usage.html) — signing project artifacts và POM.
+4. [Apache Maven Deploy Plugin — Plugin Details](https://maven.apache.org/plugins/maven-deploy-plugin/plugin-info.html) — requirements and plugin goals.
+5. [Apache Maven GPG Plugin — Usage](https://maven.apache.org/plugins/maven-gpg-plugin/usage.html) — signing project artifacts and POMs.
 6. [Apache Maven GPG Plugin — gpg:sign](https://maven.apache.org/plugins/maven-gpg-plugin/sign-mojo.html) — goal, `bestPractices`, GPG signer.
 7. [Apache Maven GPG Plugin — Deploy Signed Artifacts](https://maven.apache.org/plugins/maven-gpg-plugin/examples/deploy-signed-artifacts.html) — release signing workflow, agent/env.
-8. [Apache Maven — Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html) — giới hạn bảo vệ mật khẩu trong settings.
-9. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `distributionManagement`, repositories và profiles.
-10. [Sonatype Central — Publish Portal API](https://central.sonatype.org/publish/publish-portal-api/) — provider-specific authentication và publishing.
+8. [Apache Maven — Password Encryption (Maven 3)](https://maven.apache.org/guides/mini/guide-encryption.html) — limits of password protection in settings.
+9. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — `distributionManagement`, repositories, and profiles.
+10. [Sonatype Central — Publish Portal API](https://central.sonatype.org/publish/publish-portal-api/) — provider-specific authentication and publishing.
 11. [OWASP — Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html) — least privilege, lifetime, rotation, CI secrets.
-12. [GitHub Actions — Using Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) — job/environment secrets, fork PR và OIDC khi provider hỗ trợ.
+12. [GitHub Actions — Using Secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets) — job/environment secrets, fork PRs, and OIDC where supported.
 13. [Git — git-tag](https://git-scm.com/docs/git-tag) — protected/signed release tag concepts.
-14. [GnuPG — Documentation](https://gnupg.org/documentation/) — detached signing, verify, key management.
+14. [GnuPG — Documentation](https://gnupg.org/documentation/) — detached signing, verification, key management.
 
-**Kết luận:** Trong Maven, **đọc** nghĩa là resolve/tải dependencies từ các nguồn đã duyệt; **publish** nghĩa là upload artifacts/POM/metadata vào repository đúng namespace; **ký** nghĩa là sử dụng một private signing identity để tạo bằng chứng cryptographic cho final bytes. Tách ba năng lực theo **identity, job, repository, namespace, thời điểm và approval**. `settings.xml` chỉ chuyển credentials, POM chỉ mô tả nơi deploy và GPG Plugin chỉ thực hiện signing; **authorization thực sự phải được enforced ở repository server, CI secret boundary và signing service**.
+**Conclusion:** In Maven, **reading** means resolving/downloading dependencies from approved sources; **publishing** means uploading artifacts/POMs/metadata into repositories within the right namespace; **signing** means wielding a private signing identity to produce cryptographic evidence for the final bytes. Separate these three capabilities across **identity, job, repository, namespace, timing, and approval**. `settings.xml` merely supplies credentials, the POM merely describes deployment targets, and GPG Plugin merely performs signing; **actual authorization must be enforced at the repository server, CI secret boundary, and signing service**.

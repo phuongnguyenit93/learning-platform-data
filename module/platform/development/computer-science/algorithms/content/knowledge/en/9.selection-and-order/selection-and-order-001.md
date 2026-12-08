@@ -1,39 +1,39 @@
-# Tìm nhỏ nhất, lớn nhất và đồng thời cả hai
+# Finding Minimum, Maximum, and Both Simultaneously
 
-Trong nhóm thuật toán **chọn và thứ tự**, ba yêu cầu cơ bản là tìm phần tử **nhỏ nhất** (minimum), tìm phần tử **lớn nhất** (maximum), hoặc tìm **đồng thời cả hai** trên cùng một tập dữ liệu. Chúng thường xuất hiện khi tìm giá thấp nhất và cao nhất, điểm thấp nhất và cao nhất, thời gian sớm nhất và muộn nhất hoặc các mốc biên của dữ liệu.
+In the **selection and order** algorithm group, three basic requirements are finding the **minimum** element, finding the **maximum** element, or finding **both simultaneously** on the same dataset. They commonly appear when finding the lowest and highest prices, lowest and highest scores, earliest and latest times, or boundary values of data.
 
-Một cách trực giác là sắp xếp toàn bộ dữ liệu rồi lấy hai đầu. Tuy nhiên, nếu chỉ cần min/max, việc sắp xếp là không cần thiết: **một lượt quét O(n)** đủ để tìm một cực trị; còn **so sánh các phần tử theo cặp** giúp tìm cả hai với ít phép so sánh hơn so với hai lượt quét độc lập, dù độ phức tạp tiệm cận vẫn là O(n).
+An intuitive approach is to sort the entire dataset and take both ends. However, if only min/max is needed, sorting is unnecessary: **a single O(n) scan** suffices to find one extremum; while **comparing elements in pairs** finds both with fewer comparisons than two independent scans, even though the asymptotic complexity remains O(n).
 
-## 1. Định nghĩa bài toán và hợp đồng đầu ra
+## 1. Problem Definition and Output Contract
 
-Cho dãy **a[0..n−1]** gồm n phần tử có thể so sánh theo một quan hệ thứ tự.
+Given a sequence **a[0..n−1]** of n elements comparable under an ordering relation.
 
-- **Minimum:** tìm m sao cho m ≤ a[i] với mọi i hợp lệ.
-- **Maximum:** tìm M sao cho M ≥ a[i] với mọi i hợp lệ.
-- **Min–max đồng thời:** trả cặp (m, M) sau khi xét dữ liệu.
-- **Argmin/argmax:** thay vì chỉ trả giá trị, trả **vị trí** mà cực trị xuất hiện.
-- **Tập vị trí đạt cực trị:** nếu giá trị cực trị xuất hiện nhiều lần, trả tất cả vị trí thỏa điều kiện.
+- **Minimum:** find m such that m ≤ a[i] for all valid i.
+- **Maximum:** find M such that M ≥ a[i] for all valid i.
+- **Simultaneous min–max:** return the pair (m, M) after examining the data.
+- **Argmin/argmax:** instead of returning only the value, return the **index** where the extremum appears.
+- **Set of extremum positions:** if the extremum value appears multiple times, return all positions satisfying the condition.
 
-Ví dụ với **[8, 3, 5, 2, 7, 4, 6, 1]**:
+Example with **[8, 3, 5, 2, 7, 4, 6, 1]**:
 
-- Giá trị nhỏ nhất: **1**, tại chỉ số **7**.
-- Giá trị lớn nhất: **8**, tại chỉ số **0**.
-- Nếu cần cả hai, kết quả: **(1, 8)**.
+- Minimum value: **1**, at index **7**.
+- Maximum value: **8**, at index **0**.
+- If both are needed, result: **(1, 8)**.
 
-**“Nhỏ nhất” và “lớn nhất” phải dựa trên cùng quy tắc so sánh**. Với số nguyên, thứ tự tự nhiên là thứ tự số học; với bản ghi, có thể phải so theo giá, điểm, thời gian hoặc khóa do bài toán quy định.
+**"Minimum" and "maximum" must be based on the same comparison rule**. For integers, the natural order is arithmetic order; for records, comparison may need to be by price, score, time, or key specified by the problem.
 
-### Dãy rỗng, một phần tử và giá trị trùng lặp
+### Empty Sequence, Single Element, and Duplicate Values
 
-- Nếu **n = 0**, min và max **không xác định** nếu chưa có giá trị mặc định hoặc quy ước đặc biệt. API có thể ném ngoại lệ hoặc trả Optional rỗng; không được mặc định truy cập a[0].
-- Nếu **n = 1**, phần tử duy nhất đồng thời là min và max, **không cần phép so sánh giữa các phần tử**.
-- Nếu có **nhiều phần tử bằng cực trị**, bài toán phải quy định lấy vị trí **đầu tiên**, **cuối cùng** hay tất cả vị trí. Giá trị min/max vẫn không đổi.
-- Nếu dãy toàn phần tử bằng nhau, **min = max**; đây không phải hai bản ghi nhất thiết khác nhau.
+- If **n = 0**, min and max are **undefined** unless a default value or special convention exists. The API may throw an exception or return an empty Optional; one must not access a[0] by default.
+- If **n = 1**, the single element is simultaneously both min and max, **requiring no comparisons between elements**.
+- If there are **multiple elements equal to the extremum**, the problem must specify whether to take the **first**, **last**, or all positions. The min/max value itself remains unchanged.
+- If all elements in the sequence are equal, **min = max**; these do not necessarily represent two distinct records.
 
-Trong ví dụ Java bên dưới, chỉ số bắt đầu từ **0** và khi có nhiều giá trị bằng nhau, ta ưu tiên **chỉ số nhỏ nhất** cho cả argmin và argmax.
+In the Java example below, indices start at **0**, and when multiple values are equal, we prefer the **smallest index** for both argmin and argmax.
 
-## 2. Tìm nhỏ nhất bằng một lượt quét
+## 2. Finding the Minimum with a Single Scan
 
-Khởi tạo ứng viên min bằng phần tử đầu tiên. Với mỗi phần tử tiếp theo, so sánh với min hiện tại và cập nhật nếu nhỏ hơn:
+Initialize the min candidate with the first element. For each subsequent element, compare it with the current min and update if smaller:
 
 ~~~text
 minIndex = 0
@@ -43,23 +43,23 @@ for i = 1 .. n-1:
 return minIndex
 ~~~
 
-**Bất biến vòng lặp:** trước khi xét a[i], a[minIndex] là giá trị nhỏ nhất trong đoạn đã xét **a[0..i−1]**. Sau khi so a[i] với giá trị đó, minIndex là vị trí nhỏ nhất trong đoạn **a[0..i]**. Khi xét hết, đây chính là min của toàn dãy.
+**Loop invariant:** before examining a[i], a[minIndex] is the smallest value in the examined segment **a[0..i−1]**. After comparing a[i] with that value, minIndex is the smallest position in **a[0..i]**. When finished, this is the min of the entire sequence.
 
-Với n ≥ 1, nếu kiểm tra từng phần tử còn lại đúng một lần:
+For n ≥ 1, if each remaining element is checked exactly once:
 
-- Số phép so sánh giá trị: **n − 1**.
-- Thời gian: **Θ(n)**.
-- Bộ nhớ phụ: **O(1)** nếu chỉ giữ giá trị hoặc chỉ số cực trị.
+- Number of value comparisons: **n − 1**.
+- Time: **Θ(n)**.
+- Auxiliary space: **O(1)** if keeping only the extremum value or index.
 
-Khi dùng điều kiện **a[i] < a[minIndex]** (không có dấu bằng), lần xuất hiện đầu tiên của cực tiểu được giữ lại. Nếu dùng **≤**, việc cập nhật ở các phần tử bằng nhau sẽ đưa chỉ số về **lần xuất hiện cuối cùng**.
+When using the condition **a[i] < a[minIndex]** (without equality), the first occurrence of the minimum is preserved. If **≤** is used, updating on equal elements shifts the index to the **last occurrence**.
 
-### Vì sao không thể bảo đảm tìm min với ít hơn n−1 phép so sánh?
+### Why can't finding the minimum be guaranteed with fewer than n−1 comparisons?
 
-Trong mô hình chỉ được suy luận quan hệ thứ tự từ **phép so sánh cặp phần tử**, để khẳng định một ứng viên là nhỏ nhất, mỗi phần tử khác nó phải từng bị chứng minh **không thể nhỏ nhất**, tức phải “thua” ít nhất một so sánh. Một phép so sánh giữa hai phần tử chỉ trực tiếp loại được tối đa một ứng viên min. Vì vậy cần ít nhất **n−1** phép so sánh trong trường hợp xấu nhất. Một lượt quét đạt đúng mức này, nên tối ưu về số phép so sánh trong mô hình đó.
+In a model where ordering relationships can only be inferred from **pairwise element comparisons**, to confirm a candidate is the minimum, every other element must have been proven **unable to be the minimum**, meaning it must have "lost" at least one comparison. A comparison between two elements can directly eliminate at most one min candidate. Therefore, at least **n−1** comparisons are required in the worst case. A single scan achieves this exact bound, so it is optimal in comparison count under that model.
 
-## 3. Tìm lớn nhất bằng một lượt quét
+## 3. Finding the Maximum with a Single Scan
 
-Đổi chiều so sánh:
+Reverse the comparison direction:
 
 ~~~text
 maxIndex = 0
@@ -69,117 +69,117 @@ for i = 1 .. n-1:
 return maxIndex
 ~~~
 
-Bất biến: sau khi xét i, a[maxIndex] là lớn nhất trong toàn bộ đoạn đã đọc. Tương tự min, tìm max cần **n−1** phép so sánh trong trường hợp xấu nhất và dùng **O(1)** bộ nhớ phụ.
+Invariant: after examining i, a[maxIndex] is the largest in the entire segment read so far. Like min, finding max requires **n−1** comparisons in the worst case and uses **O(1)** auxiliary space.
 
-Điều kiện **>** giữ vị trí xuất hiện đầu tiên của max nếu có phần tử bằng nhau; điều kiện **≥** sẽ chọn phần tử bằng nhau xuất hiện về sau.
+The condition **>** keeps the first occurrence position of max when equal elements exist; the condition **≥** selects the later equal element.
 
-### Hai lượt quét độc lập để lấy cả min và max
+### Two Independent Scans to Get Both Min and Max
 
-Một cách đơn giản là:
+A simple approach is:
 
-1. Quét để tìm min: **n−1** phép so sánh.
-2. Quét lại để tìm max: **n−1** phép so sánh.
+1. Scan to find min: **n−1** comparisons.
+2. Scan again to find max: **n−1** comparisons.
 
-Tổng cộng với n ≥ 1 là:
+In total for n ≥ 1:
 
-**C₂scan(n) = 2(n−1) = 2n−2** phép so sánh giá trị.
+**C₂scan(n) = 2(n−1) = 2n−2** value comparisons.
 
-Cả hai vẫn chạy **Θ(n)** thời gian, bộ nhớ phụ **O(1)**, nhưng khi n lớn ta có thể tiết kiệm thêm phép so sánh bằng cách **xử lý hai phần tử một lần**.
+Both still run in **Θ(n)** time and **O(1)** auxiliary space, but when n is large we can save additional comparisons by **processing two elements at a time**.
 
-Cũng có thể viết một vòng lặp duy nhất, nhưng nếu mỗi phần tử đều được so với cả min lẫn max thì tổng số phép so sánh vẫn là **2n−2**. Điểm cải tiến của phương pháp theo cặp nằm ở **giảm số lần so sánh**, không chỉ ở giảm số vòng for.
+It is also possible to write a single loop, but if each element is compared against both min and max, the total number of comparisons is still **2n−2**. The improvement of the pairwise method lies in **reducing the number of comparisons**, not merely reducing the number of for-loops.
 
-## 4. Tìm min và max đồng thời theo từng cặp
+## 4. Finding Min and Max Simultaneously in Pairs
 
-**Ý tưởng:** lấy hai phần tử chưa xử lý, so sánh chúng với **nhau trước**. Sau đó:
+**Idea:** take two unprocessed elements and compare them with **each other first**. Then:
 
-- Phần tử nhỏ hơn (hoặc bằng) của cặp chỉ cần so với **min toàn cục**.
-- Phần tử lớn hơn (hoặc bằng) của cặp chỉ cần so với **max toàn cục**.
+- The smaller (or equal) element of the pair only needs to be compared against the **global min**.
+- The larger (or equal) element of the pair only needs to be compared against the **global max**.
 
-Do đã biết thứ tự trong cặp, **không cần** đem cả hai phần tử so với cả min và max.
+Because the order within the pair is already known, there is **no need** to compare both elements against both min and max.
 
-Với mỗi cặp đầy đủ, ta dùng **3 phép so sánh giá trị**:
+For each full pair, we use **3 value comparisons**:
 
-1. So hai phần tử trong cặp: xác định ứng viên min cục bộ và max cục bộ.
-2. So ứng viên min cục bộ với min toàn cục.
-3. So ứng viên max cục bộ với max toàn cục.
+1. Compare the two elements in the pair: determine the local min candidate and local max candidate.
+2. Compare the local min candidate with the global min.
+3. Compare the local max candidate with the global max.
 
-Nếu xử lý độc lập từng phần tử, mỗi cặp sẽ cần tới **4 phép so sánh** (mỗi phần tử so với cả min và max). Nhờ phân vai trong cặp, tiết kiệm một phép so sánh cho mỗi cặp sau bước khởi tạo.
+If each element were processed independently, each pair would take **4 comparisons** (each element compared against both min and max). By assigning roles within the pair, one comparison is saved per pair after initialization.
 
-### Khởi tạo khi n chẵn
+### Initialization When n Is Even
 
-Nếu n = 2k:
+If n = 2k:
 
-1. So **a[0]** và **a[1]** đúng **một lần** để khởi tạo min và max.
-2. Còn n−2 phần tử, tức **(n−2)/2** cặp.
-3. Mỗi cặp thêm 3 phép so sánh.
+1. Compare **a[0]** and **a[1]** exactly **once** to initialize min and max.
+2. There are n−2 elements remaining, i.e. **(n−2)/2** pairs.
+3. Each pair adds 3 comparisons.
 
-Vậy:
+Thus:
 
-**Cpair(n) = 1 + 3(n−2)/2 = 3n/2 − 2** khi n chẵn và n ≥ 2.
+**Cpair(n) = 1 + 3(n−2)/2 = 3n/2 − 2** when n is even and n ≥ 2.
 
-Ví dụ n = 8: quét hai lần cần **14** so sánh; theo cặp cần **10**.
+For example, n = 8: two scans need **14** comparisons; pairwise needs **10**.
 
-### Khởi tạo khi n lẻ
+### Initialization When n Is Odd
 
-Nếu n = 2k + 1:
+If n = 2k + 1:
 
-1. Cho **a[0]** đồng thời là min và max, không cần so sánh.
-2. Còn n−1 phần tử, tức **(n−1)/2** cặp.
-3. Mỗi cặp dùng 3 phép so sánh.
+1. Set **a[0]** to be both min and max, requiring no comparison.
+2. There are n−1 elements remaining, i.e. **(n−1)/2** pairs.
+3. Each pair uses 3 comparisons.
 
-Vậy:
+Thus:
 
-**Cpair(n) = 3(n−1)/2** khi n lẻ.
+**Cpair(n) = 3(n−1)/2** when n is odd.
 
-Ví dụ n = 7: quét hai lần cần **12** so sánh; theo cặp cần **9**. Khi n = 1, công thức cho ra **0**.
+For example, n = 7: two scans need **12** comparisons; pairwise needs **9**. When n = 1, the formula yields **0**.
 
-Gộp cho mọi n ≥ 1, số phép so sánh của phương pháp theo cặp là:
+Combined for all n ≥ 1, the number of comparisons of the pairwise method is:
 
 **Cpair(n) = ⌈3n/2⌉ − 2.**
 
-Giá trị này nhỏ hơn **2n−2** khi dữ liệu đủ lớn và tiết kiệm khoảng **25% số phép so sánh giá trị** khi n tăng. Cả hai vẫn thuộc **Θ(n)** thời gian.
+This value is smaller than **2n−2** when data is sufficiently large and saves about **25% of value comparisons** as n grows. Both still belong to **Θ(n)** time.
 
-## 5. Truy vết phương pháp theo cặp
+## 5. Tracing the Pairwise Method
 
-Dãy ban đầu:
+Initial sequence:
 
 ~~~text
 a = [8, 3, 5, 2, 7, 4, 6, 1]
 index 0  1  2  3  4  5  6  7
 ~~~
 
-Có n = 8 chẵn nên so a[0] = 8 với a[1] = 3 để khởi tạo:
+With n = 8 even, compare a[0] = 8 with a[1] = 3 to initialize:
 
-**min = 3**, **max = 8**, đã dùng **1 so sánh**.
+**min = 3**, **max = 8**, using **1 comparison**.
 
-| Cặp đang xét | So trong cặp | So với min hiện tại | So với max hiện tại | Min mới | Max mới | Tổng so sánh |
+| Pair under consideration | In-pair comparison | Compare with current min | Compare with current max | New min | New max | Total comparisons |
 | --- | --- | --- | --- | ---: | ---: | ---: |
-| (5, 2) | 2 nhỏ hơn 5 | 2 < 3 | 5 > 8 là sai | 2 | 8 | 4 |
-| (7, 4) | 4 nhỏ hơn 7 | 4 < 2 là sai | 7 > 8 là sai | 2 | 8 | 7 |
-| (6, 1) | 1 nhỏ hơn 6 | 1 < 2 | 6 > 8 là sai | 1 | 8 | 10 |
+| (5, 2) | 2 is smaller than 5 | 2 < 3 | 5 > 8 is false | 2 | 8 | 4 |
+| (7, 4) | 4 is smaller than 7 | 4 < 2 is false | 7 > 8 is false | 2 | 8 | 7 |
+| (6, 1) | 1 is smaller than 6 | 1 < 2 | 6 > 8 is false | 1 | 8 | 10 |
 
-Kết quả min = 1 tại chỉ số 7, max = 8 tại chỉ số 0, tổng **10 phép so sánh giá trị**.
+Result: min = 1 at index 7, max = 8 at index 0, total **10 value comparisons**.
 
-### Bất biến và chứng minh đúng
+### Invariant and Proof of Correctness
 
-Sau khi xử lý một số cặp đầu tiên, giữ:
+After processing the first several pairs, maintain:
 
-- **minIndex** chỉ phần tử nhỏ nhất trong tất cả phần tử đã xử lý.
-- **maxIndex** chỉ phần tử lớn nhất trong tất cả phần tử đã xử lý.
-- Các phần tử chưa xử lý không ảnh hưởng đến tính đúng đắn của cực trị trên phần đã xét.
+- **minIndex** points to the smallest element among all processed elements.
+- **maxIndex** points to the largest element among all processed elements.
+- Unprocessed elements do not affect the correctness of the extrema over the examined portion.
 
-Khi thêm cặp (x, y), gọi small là phần tử nhỏ hơn và large là phần tử lớn hơn:
+When adding a pair (x, y), let small be the smaller element and large be the larger element:
 
-- Vì **small ≤ large**, nếu phần tử nào trong cặp có thể làm giảm min thì **small** đã đủ là ứng viên; chỉ cần so small với min hiện có.
-- Vì **large ≥ small**, nếu phần tử nào trong cặp có thể làm tăng max thì **large** đã đủ là ứng viên; chỉ cần so large với max hiện có.
+- Since **small ≤ large**, if any element in the pair can reduce min, **small** suffices as the candidate; only small needs to be compared with the current min.
+- Since **large ≥ small**, if any element in the pair can increase max, **large** suffices as the candidate; only large needs to be compared with the current max.
 
-Sau hai lần cập nhật, bất biến tiếp tục đúng cho toàn bộ các phần tử vừa xét. Đến cuối mảng, min/max toàn cục là chính xác.
+After both updates, the invariant continues to hold for all elements examined so far. At the end of the array, the global min/max are exact.
 
-Với giá trị trùng nhau, cặp vẫn có một small và một large **theo vai trò**, chúng có thể chính là cùng một vị trí được chọn làm đại diện. Nếu yêu cầu giữ vị trí đầu tiên, phải xử lý cả trường hợp **bằng nhau** cho đúng.
+With duplicate values, a pair still has a small and a large **by role**; they may actually be the same position chosen as representative. If preserving the first occurrence position is required, the **equality** case must also be handled properly.
 
-## 6. Java 17+: chương trình đầy đủ, đếm phép so sánh
+## 6. Java 17+: Complete Program Counting Comparisons
 
-Chương trình dưới đây triển khai cả **hai lượt quét** và **phương pháp theo cặp**. Cả hai đều trả giá trị min/max, chỉ số xuất hiện **đầu tiên** và số phép so sánh **giữa giá trị dữ liệu**. Việc so sánh **chỉ số** để phân xử hòa không được tính là so sánh khóa dữ liệu.
+The program below implements both **two scans** and the **pairwise method**. Both return the min/max values, their **first** occurrence indices, and the number of comparisons **between data values**. Comparing **indices** to break ties is not counted as a data-key comparison.
 
 ~~~java
 import java.util.Arrays;
@@ -195,7 +195,7 @@ public class MinMaxSelectionDemo {
         }
     }
 
-    // Quét độc lập để tìm min và max.
+    // Independent scans to find min and max.
     static Result twoScans(int[] a) {
         requireNonEmpty(a);
         int minIndex = 0;
@@ -220,7 +220,7 @@ public class MinMaxSelectionDemo {
                           maxIndex, comparisons);
     }
 
-    // Min + max đồng thời: 3 so sánh cho mỗi cặp còn lại.
+    // Simultaneous min + max: 3 comparisons per remaining pair.
     static Result pairwiseMinMax(int[] a) {
         requireNonEmpty(a);
         int minIndex;
@@ -229,27 +229,27 @@ public class MinMaxSelectionDemo {
         int comparisons = 0;
 
         if (a.length % 2 == 0) {
-            // n chẵn: khởi tạo từ cặp đầu bằng đúng 1 so sánh.
+            // Even n: initialize from the first pair with 1 comparison.
             int c = Integer.compare(a[0], a[1]);
             comparisons++;
             minIndex = (c <= 0) ? 0 : 1;
             maxIndex = (c >= 0) ? 0 : 1;
             next = 2;
         } else {
-            // n lẻ: phần tử đầu tiên vừa là min vừa là max.
+            // Odd n: first element is both min and max.
             minIndex = 0;
             maxIndex = 0;
             next = 1;
         }
 
         for (int i = next; i + 1 < a.length; i += 2) {
-            // 1) Chọn ứng viên nhỏ/lớn của cặp.
+            // 1) Pick small/large candidate of the pair.
             int c = Integer.compare(a[i], a[i + 1]);
             comparisons++;
             int smallIndex = (c <= 0) ? i : i + 1;
             int largeIndex = (c >= 0) ? i : i + 1;
 
-            // 2) Cập nhật min; nếu cùng giá trị, ưu tiên chỉ số sớm.
+            // 2) Update min; on equal values, prefer earlier index.
             int minCmp = Integer.compare(a[smallIndex], a[minIndex]);
             comparisons++;
             if (minCmp < 0
@@ -257,7 +257,7 @@ public class MinMaxSelectionDemo {
                 minIndex = smallIndex;
             }
 
-            // 3) Cập nhật max; nếu cùng giá trị, ưu tiên chỉ số sớm.
+            // 3) Update max; on equal values, prefer earlier index.
             int maxCmp = Integer.compare(a[largeIndex], a[maxIndex]);
             comparisons++;
             if (maxCmp > 0
@@ -294,14 +294,14 @@ public class MinMaxSelectionDemo {
 }
 ~~~
 
-Lưu thành **MinMaxSelectionDemo.java** và chạy bằng JDK 17 trở lên:
+Save as **MinMaxSelectionDemo.java** and run with JDK 17 or higher:
 
 ~~~bash
 javac MinMaxSelectionDemo.java
 java MinMaxSelectionDemo
 ~~~
 
-**Đầu ra chính xác:**
+**Exact output:**
 
 ~~~text
 Array: [8, 3, 5, 2, 7, 4, 6, 1]
@@ -318,133 +318,133 @@ Two scans: min=42@0, max=42@0, comparisons=0
 Pairwise: min=42@0, max=42@0, comparisons=0
 ~~~
 
-**Giải thích chi tiết:**
+**Detailed explanation:**
 
-- **Result** là một record Java, lưu min, minIndex, max, maxIndex và comparisons; Java tự sinh các accessor như **min()**, **maxIndex()**.
-- **requireNonEmpty** quy định rõ trường hợp null hoặc mảng rỗng: ném **IllegalArgumentException**, thay vì truy cập a[0] và gặp lỗi ngoài ý muốn.
-- **twoScans** mỗi vòng so đúng n−1 lần, nên đếm được **2n−2** so sánh.
-- **pairwiseMinMax** xét n chẵn/lẻ để không bỏ sót phần tử. Mỗi cặp sau khởi tạo dùng đúng **3 lần gọi Integer.compare**.
-- Khi hai phần tử trong một cặp bằng nhau, các biểu thức **c <= 0** và **c >= 0** đều chọn phần tử đầu cặp cho hai vai trò; do đó không ưu tiên phần tử thứ hai chỉ vì bằng khóa.
-- Khi ứng viên cực trị mới có cùng giá trị với cực trị cũ, điều kiện **smallIndex < minIndex** hoặc **largeIndex < maxIndex** bảo đảm trả **chỉ số xuất hiện đầu tiên toàn dãy**.
-- Trong dãy toàn 5, min và max đều là 5 và chỉ số được chọn đều là 0.
-- **Integer.compare** an toàn hơn trừ hai số để so sánh, vì phép trừ có thể tràn với giá trị int rất lớn trái dấu.
+- **Result** is a Java record storing min, minIndex, max, maxIndex, and comparisons; Java automatically generates accessors such as **min()** and **maxIndex()**.
+- **requireNonEmpty** explicitly defines the null or empty array case: throws **IllegalArgumentException**, instead of accessing a[0] and hitting an unintended error.
+- **twoScans** compares n−1 times in each loop, counting **2n−2** comparisons.
+- **pairwiseMinMax** handles even/odd n so no element is missed. Each pair after initialization uses exactly **3 calls to Integer.compare**.
+- When two elements in a pair are equal, the expressions **c <= 0** and **c >= 0** both choose the first element of the pair for both roles; thus the second element is not preferred merely for having an equal key.
+- When a new extremum candidate has the same value as the old extremum, the condition **smallIndex < minIndex** or **largeIndex < maxIndex** ensures returning the **first occurrence index across the whole sequence**.
+- In the sequence of all 5s, min and max are both 5 and the selected index is 0 for both.
+- **Integer.compare** is safer than subtracting two numbers for comparison, because subtraction can overflow with very large opposite-sign int values.
 
-Chương trình **không sắp xếp hoặc thay đổi mảng đầu vào**. Hai thuật toán đều giữ một số lượng hằng các biến, vì vậy bộ nhớ phụ **O(1)**, không tính dữ liệu đầu vào hay đối tượng kết quả nhỏ.
+The program **does not sort or modify the input array**. Both algorithms keep a constant number of variables, so auxiliary space is **O(1)**, excluding the input data or the small result object.
 
-## 7. So sánh về hiệu năng
+## 7. Performance Comparison
 
-| Bài toán / phương pháp | So sánh trong trường hợp xấu nhất | Thời gian | Bộ nhớ phụ |
+| Problem / method | Worst-case comparisons | Time | Auxiliary space |
 | --- | --- | --- | --- |
-| Chỉ tìm min, quét | n−1 | Θ(n) | O(1) |
-| Chỉ tìm max, quét | n−1 | Θ(n) | O(1) |
-| Min và max, hai quét độc lập | 2n−2 | Θ(n) | O(1) |
-| Min và max, xử lý theo cặp | ⌈3n/2⌉−2 | Θ(n) | O(1) |
-| Sắp xếp rồi lấy hai đầu bằng thuật toán so sánh thông thường | Thường Θ(n log n) để sắp toàn bộ | Thường O(n log n) | Tùy thuật toán |
+| Find min only, scan | n−1 | Θ(n) | O(1) |
+| Find max only, scan | n−1 | Θ(n) | O(1) |
+| Min and max, two independent scans | 2n−2 | Θ(n) | O(1) |
+| Min and max, pairwise processing | ⌈3n/2⌉−2 | Θ(n) | O(1) |
+| Sort then take both ends with standard comparison sort | Usually Θ(n log n) to sort all | Usually O(n log n) | Depends on algorithm |
 
-Các công thức tính phép so sánh trong bảng giả sử **n ≥ 1**, phần tử có thứ tự và áp dụng chính xác khuôn cài đặt tương ứng.
+The comparison count formulas in the table assume **n ≥ 1**, ordered elements, and exact application of the corresponding implementation pattern.
 
-**Nhiều ít phép so sánh không đồng nghĩa với khác bậc Big-O.** Cả quét độc lập và theo cặp đều Θ(n), nhưng phương pháp theo cặp tiết kiệm một phần chi phí hằng số. Trong các hệ thống thực tế, chi phí truy cập bộ nhớ, nhánh rẽ, gọi comparator và tối ưu của trình biên dịch cũng có thể ảnh hưởng; nên đo benchmark khi hiệu năng tuyệt đối quan trọng.
+**Fewer comparisons do not imply a different Big-O order.** Both independent scanning and pairwise processing are Θ(n), though the pairwise method saves a constant-factor cost. In real systems, memory access cost, branching, comparator calls, and compiler optimizations can also matter; benchmark when absolute performance is critical.
 
-### Phương pháp theo cặp có tối ưu về số phép so sánh không?
+### Is the pairwise method optimal in comparison count?
 
-Trong **mô hình so sánh tổng quát** và xét trường hợp xấu nhất với các phần tử có thể phân biệt, việc tìm đồng thời min và max cần ít nhất **⌈3n/2⌉−2** phép so sánh khi n ≥ 2; với n = 1 cần 0. Phương pháp theo cặp đạt đúng mức này nên là **tối ưu theo số phép so sánh trường hợp xấu nhất**, chứ không chỉ nhanh hơn hai quét một chút.
+In the **general comparison model** and in the worst case with distinguishable elements, finding min and max simultaneously requires at least **⌈3n/2⌉−2** comparisons when n ≥ 2; for n = 1 it requires 0. The pairwise method matches this bound exactly, making it **optimal in worst-case comparison count**, rather than merely slightly faster than two scans.
 
-Trực giác của cận dưới: so sánh ban đầu giúp phân loại ứng viên “có thể lớn nhất” và “có thể nhỏ nhất”; muốn xác nhận min phải loại tất cả đối thủ min, muốn xác nhận max phải loại tất cả đối thủ max. Một so sánh giữa hai phần tử chưa từng được đối chiếu có thể cùng góp phần phân loại cả hai, nên ta nên ghép chúng thành cặp ngay từ đầu. Sau đó vẫn cần đủ các phép so sánh để tìm phần tử tốt nhất trong từng nhóm ứng viên. Một lập luận đối kháng trong mô hình so sánh cho cận dưới nêu trên.
+Intuition behind the lower bound: initial comparisons classify candidates into "possibly maximum" and "possibly minimum"; confirming min requires eliminating all min contenders, and confirming max requires eliminating all max contenders. A comparison between two never-compared elements can contribute to classifying both simultaneously, so pairing them from the start is advantageous. Afterward, enough comparisons are still needed to find the best element in each candidate group. An adversary argument in the comparison model establishes the lower bound above.
 
-Không sử dụng cận dưới này như lời khẳng định trong mọi mô hình tính toán: nếu dữ liệu có miền giá trị và thông tin đặc biệt, có phép toán mạnh hơn phép so sánh cặp hoặc biết trước các giới hạn, có thể tận dụng giả thiết riêng.
+Do not apply this lower bound as a claim across all computational models: if the data has special value domains and information, stronger operations than pairwise comparison exist, or bounds are known in advance, specific assumptions may be exploited.
 
-## 8. Nếu cần chỉ số đầu/cuối hoặc tất cả cực trị
+## 8. When First/Last Indices or All Extrema Are Needed
 
-**Giá trị min/max** và **vị trí argmin/argmax** là hai kiểu kết quả khác nhau.
+**Min/max values** and **argmin/argmax positions** are two different output types.
 
-Với **[4, 2, 9, 2, 9, 7, 1]**:
+With **[4, 2, 9, 2, 9, 7, 1]**:
 
-- min = 1 tại chỉ số **6**;
-- max = 9 tại các chỉ số **2 và 4**;
-- theo quy tắc vị trí đầu tiên, argmax = **2**.
+- min = 1 at index **6**;
+- max = 9 at indices **2 and 4**;
+- under the first-position rule, argmax = **2**.
 
-Để trả **vị trí cuối cùng**, khi hai giá trị bằng nhau hãy chọn chỉ số **lớn hơn** theo quy tắc nhất quán, kể cả khi phân vai phần tử trong cặp. Không chỉ đổi dấu cập nhật toàn cục mà quên xử lý hai phần tử bằng nhau trong cùng cặp.
+To return the **last position**, when two values are equal choose the **larger** index consistently, including when assigning roles within a pair. Do not merely flip the global update inequality while forgetting to handle equal elements within the same pair.
 
-Để trả **mọi vị trí cực trị**, một cách đơn giản và đáng tin là:
+To return **all extremum positions**, a simple and reliable approach is:
 
-1. Tìm giá trị min và max bằng một trong các phương pháp trên.
-2. Quét dãy thêm một lần để thu thập tất cả i sao cho a[i] bằng min hoặc max.
+1. Find the min and max values using one of the methods above.
+2. Scan the sequence one more time to collect all i such that a[i] equals min or max.
 
-Chi phí vẫn **O(n + k)** với k vị trí thực sự được xuất, thường viết O(n) khi chỉ đếm các phần tử đầu vào; bộ nhớ đầu ra phụ thuộc k. Nếu min = max, phải xác định xem mỗi vị trí được liệt kê trong cả hai tập hay chỉ một lần trong kết quả gộp.
+The cost remains **O(n + k)** for the k actually output positions, often written as O(n) when counting only input elements; output memory depends on k. If min = max, one must define whether each position is listed in both sets or only once in a combined result.
 
-### Min/max trên đoạn con
+### Min/max on a Subarray
 
-Nếu chỉ hỏi cực trị trên một đoạn **[L,R]** của mảng một lần, có thể quét đoạn đó trong O(R−L+1). Nếu có **rất nhiều truy vấn** trên nhiều đoạn, việc quét từng đoạn lại nhiều lần có thể không tối ưu:
+If asked for the extremum on a subarray **[L,R]** once, that segment can be scanned in O(R−L+1). If there are **many queries** over multiple ranges, rescanning each segment repeatedly may be suboptimal:
 
-- **Sparse table** hỗ trợ truy vấn min/max trên đoạn tĩnh sau tiền xử lý, thường O(1) mỗi truy vấn cho các phép toán idempotent như min/max, nhưng cập nhật không thuận tiện.
-- **Segment tree** hỗ trợ truy vấn min/max theo đoạn và cập nhật điểm thường O(log n) sau khi xây cây.
-- **Monotonic deque** hỗ trợ min/max của mọi cửa sổ trượt độ dài k trong O(n) tổng thời gian.
+- **Sparse table** supports static range min/max queries after preprocessing, typically O(1) per query for idempotent operations like min/max, but updates are inconvenient.
+- **Segment tree** supports range min/max queries and point updates, typically O(log n) after building the tree.
+- **Monotonic deque** supports min/max of all sliding windows of length k in O(n) total time.
 
-Các cấu trúc này giải **bài toán truy vấn cực trị theo đoạn**, khác với yêu cầu duy nhất “tìm min và max của toàn bộ mảng một lần”.
+These data structures solve the **range extremum query problem**, which differs from the single request "find the min and max of the entire array once."
 
-## 9. Dữ liệu đến theo luồng và xử lý song song
+## 9. Streaming Data and Parallel Processing
 
-### Luồng dữ liệu (streaming)
+### Data Streams (Streaming)
 
-Khi các phần tử đến liên tiếp và không cần lưu lại toàn bộ, có thể duy trì:
+When elements arrive sequentially and storing all of them is unnecessary, one can maintain:
 
-- **currentMin**: min của tất cả dữ liệu đã nhận.
-- **currentMax**: max của tất cả dữ liệu đã nhận.
-- **count** hoặc chỉ số thứ tự để xác định vị trí đầu/cuối khi cần.
+- **currentMin**: the min of all data received so far.
+- **currentMax**: the max of all data received so far.
+- **count** or sequence index to determine the first/last position if needed.
 
-Mỗi phần tử mới được so với min và max hiện tại, chi phí cập nhật **O(1)** và bộ nhớ **O(1)** nếu chỉ giữ hai cực trị. Với luồng dài không biết trước n, phương pháp này đơn giản hơn việc đợi đủ cặp; việc giữ chờ một phần tử để so theo cặp cũng khả thi nhưng phải xử lý phần tử cuối nếu luồng dừng ở số lượng lẻ.
+Each new element is compared against current min and max, with **O(1)** update cost and **O(1)** space if keeping only the two extrema. For long streams where n is unknown beforehand, this approach is simpler than waiting for pairs; holding one element to compare pairwise is also possible, provided the final element is handled if the stream stops at an odd count.
 
-### Xử lý song song và phân tán
+### Parallel and Distributed Processing
 
-Chia dữ liệu thành các khối. Mỗi worker tính **localMin, localMax** của khối mình; sau đó gộp các cặp kết quả:
+Partition the data into chunks. Each worker computes **localMin, localMax** for its chunk; then merge the result pairs:
 
 **merge((m₁, M₁), (m₂, M₂)) = (min(m₁,m₂), max(M₁,M₂)).**
 
-Phép gộp có tính **kết hợp** theo giá trị, nên phù hợp với reduce song song. Nếu cần chỉ số đầu tiên khi có nhiều phần tử bằng nhau, phải gộp theo quy tắc “giá trị nhỏ/lớn hơn thắng; nếu bằng thì **chỉ số toàn cục nhỏ hơn thắng**”. Các khối phải mang theo chỉ số gốc hoặc một định danh vị trí thống nhất.
+The merge operation is **associative** by value, making it suitable for parallel reduction. If the first index is needed when multiple elements are equal, merge using the rule "smaller/larger value wins; on ties, **smaller global index wins**." Chunks must carry original indices or a consistent position identifier.
 
-Cần phân biệt **tổng công việc** (work) với **thời gian chạy song song** (span). Chia khối không làm bài toán ngừng phải đọc tất cả phần tử; nó chỉ cho phép nhiều phần được kiểm tra đồng thời khi có tài nguyên phù hợp.
+Distinguish **total work** from **parallel runtime (span)**. Chunking does not eliminate the need to read all elements; it only allows multiple parts to be inspected concurrently when appropriate resources are available.
 
-## 10. So sánh đối tượng và những trường hợp dễ lỗi
+## 10. Comparing Objects and Error-Prone Cases
 
-### Giá trị số nguyên cực trị
+### Extreme Integer Values
 
-Đừng viết **a − b** để so hai số int, vì có thể tràn số. Ví dụ một số gần Integer.MIN_VALUE và một số gần Integer.MAX_VALUE có thể cho hiệu không biểu diễn được bằng int. Dùng **Integer.compare(a,b)**, **Long.compare** hoặc Comparator phù hợp.
+Do not write **a − b** to compare two int values, as overflow can occur. For example, a number near Integer.MIN_VALUE and one near Integer.MAX_VALUE can produce a difference not representable as an int. Use **Integer.compare(a,b)**, **Long.compare**, or an appropriate Comparator.
 
-Không khởi tạo min bằng 0 hoặc max bằng 0 nếu chưa có bảo đảm về miền dữ liệu:
+Do not initialize min to 0 or max to 0 without guarantees on the data domain:
 
-- Với toàn số dương, min khởi tạo 0 sẽ sai.
-- Với toàn số âm, max khởi tạo 0 sẽ sai.
+- With all positive numbers, initializing min to 0 is wrong.
+- With all negative numbers, initializing max to 0 is wrong.
 
-Hãy khởi tạo từ **phần tử đầu tiên có thật** hoặc dùng một sentinel được chứng minh phù hợp và được xử lý đúng.
+Initialize from the **first actual element** or use a sentinel proven appropriate and handled correctly.
 
-### So sánh số thực và NaN
+### Comparing Floating-Point Numbers and NaN
 
-Với float/double, cần đặc tả cách xử lý **NaN**, **+0.0/−0.0**, **+∞/−∞**. Phép so sánh số học bằng toán tử < hoặc > với NaN thường trả false, nên không thể mặc định một vòng quét đơn giản sẽ có thứ tự tổng quát nhất quán. Nếu yêu cầu thứ tự của Java, hãy dùng **Double.compare** hoặc **Comparator.comparingDouble** và hiểu quy ước sắp xếp của kiểu dữ liệu đó.
+For float/double, specify how **NaN**, **+0.0/−0.0**, and **+∞/−∞** are handled. Arithmetic comparisons using < or > with NaN usually return false, so a simple scan cannot be assumed to induce a consistent total order. If Java's ordering is required, use **Double.compare** or **Comparator.comparingDouble** and understand that data type's ordering conventions.
 
-### Bản ghi nhiều trường
+### Multi-Field Records
 
-Giả sử muốn tìm người có **điểm thấp nhất**, nếu bằng điểm chọn mã ID nhỏ nhất: tiêu chí so sánh phải là (score ASC, id ASC). Muốn người có điểm cao nhất nhưng cùng điểm chọn ID nhỏ nhất thì tiêu chí max **không nhất thiết là phép đảo hoàn toàn** tiêu chí min, vì chiều của tie-breaker ID có thể giữ nguyên. Cần định nghĩa rõ hai quan hệ thứ tự hoặc chọn một quy tắc thống nhất theo yêu cầu.
+Suppose we want the person with the **lowest score**, breaking ties by smallest ID: the comparison criterion must be (score ASC, id ASC). If we want the person with the highest score, also breaking ties by smallest ID, the max criterion is **not necessarily the complete reversal** of the min criterion, because the ID tie-breaker direction may stay the same. Define the two ordering relations clearly or choose a unified rule per requirements.
 
-### Không cần sắp xếp
+### No Need to Sort
 
-Nếu đề chỉ hỏi min/max, **sorting** thêm chi phí mà không cung cấp kết quả cần thiết khác. Thuật toán sắp xếp so sánh thường mất Θ(n log n) với các phương pháp tối ưu phổ biến, trong khi min/max được chọn trực tiếp bằng Θ(n). Tuy nhiên, nếu dãy **đã sắp xếp sẵn** theo thứ tự tăng và có truy cập ngẫu nhiên, min = phần tử đầu, max = phần tử cuối, chỉ mất O(1) để đọc hai giá trị; đây là việc tận dụng **thứ tự đã biết**, không phải tìm cực trị từ dữ liệu chưa biết.
+If the problem only asks for min/max, **sorting** adds overhead without providing other needed results. Comparison-based sorting algorithms typically take Θ(n log n) with common optimal methods, whereas min/max is selected directly in Θ(n). However, if the sequence is **already sorted** in ascending order and supports random access, min = first element and max = last element, taking only O(1) to read both values; this exploits **already-known order**, rather than finding extrema from unknown data.
 
-## 11. Lỗi thường gặp và kiểm thử biên
+## 11. Common Mistakes and Edge-Case Testing
 
-1. **Quên kiểm tra mảng rỗng.** Truy cập a[0] trên n = 0 gây lỗi; phải có hợp đồng trả kết quả rõ ràng.
-2. **Khởi tạo min/max bằng 0.** Sai khi mọi phần tử cùng dấu hoặc miền dữ liệu không chứa 0.
-3. **Tìm cả hai bằng cách sắp xếp.** Không cần O(n log n) nếu chỉ muốn hai cực trị.
-4. **Nhầm số lượt duyệt với số phép so sánh.** Một vòng for so với cả min và max vẫn có thể dùng 2n−2 so sánh.
-5. **Với n chẵn, quên khởi tạo từ hai phần tử đầu.** Sẽ làm thiếu một phần tử hoặc đếm sai phép so sánh.
-6. **Với n lẻ, xử lý cặp từ chỉ số 0 mà không giải quyết phần tử dư.** Có thể vượt biên hoặc bỏ sót phần tử.
-7. **Dùng ≤ / ≥ mà không xác định quy ước hòa.** Chỉ số xuất hiện đầu/cuối có thể bị đảo khi có giá trị trùng.
-8. **Chỉ cập nhật một cực trị cho mỗi cặp.** Cần cập nhật cả min và max từ hai ứng viên đã phân vai.
-9. **Đếm nhầm số phép so sánh vì xét thêm chỉ số.** Khi phân tích mô hình so sánh khóa, các điều kiện kiểm tra chỉ số/tie khác với phép so sánh giá trị.
-10. **Dùng phép trừ để so int.** Có thể tràn số; dùng Integer.compare.
-11. **Lẫn thuật toán min/max của toàn mảng với truy vấn range min/max.** Nhiều truy vấn đoạn cần cấu trúc hỗ trợ riêng.
-12. **Khẳng định mọi cách tìm min/max đều sử dụng đúng ⌈3n/2⌉−2 phép so sánh.** Đó là phương pháp theo cặp phù hợp và cận tối ưu trong mô hình so sánh, không phải công thức cho mọi cài đặt.
+1. **Forgetting to check for an empty array.** Accessing a[0] at n = 0 causes an error; a clear return contract is required.
+2. **Initializing min/max to 0.** Fails when all elements share the same sign or the domain does not contain 0.
+3. **Finding both by sorting.** O(n log n) is unnecessary if only the two extrema are needed.
+4. **Confusing number of passes with number of comparisons.** A single for-loop comparing against both min and max can still use 2n−2 comparisons.
+5. **For even n, forgetting to initialize from the first two elements.** Causes missing an element or miscounting comparisons.
+6. **For odd n, processing pairs from index 0 without handling the leftover element.** Can go out of bounds or skip an element.
+7. **Using ≤ / ≥ without defining tie-breaking conventions.** First/last occurrence indices can flip when duplicates exist.
+8. **Updating only one extremum per pair.** Both min and max must be updated from the two role-assigned candidates.
+9. **Miscounting comparisons by including index checks.** When analyzing the key-comparison model, index/tie conditions differ from value comparisons.
+10. **Using subtraction to compare ints.** Can overflow; use Integer.compare.
+11. **Confusing whole-array min/max algorithms with range min/max queries.** Multiple range queries require dedicated data structures.
+12. **Claiming every min/max method uses exactly ⌈3n/2⌉−2 comparisons.** That applies to the proper pairwise method and is the optimal bound in the comparison model, not a formula for every implementation.
 
-| Dãy đầu vào | Min | Max | Hai quét | Theo cặp |
+| Input sequence | Min | Max | Two scans | Pairwise |
 | --- | ---: | ---: | ---: | ---: |
 | [42] | 42 | 42 | 0 | 0 |
 | [2,1] | 1 | 2 | 2 | 1 |
@@ -453,34 +453,34 @@ Nếu đề chỉ hỏi min/max, **sorting** thêm chi phí mà không cung cấ
 | [-3,-8,-1,-5] | −8 | −1 | 6 | 4 |
 | [8,3,5,2,7,4,6,1] | 1 | 8 | 14 | 10 |
 
-Hãy kiểm thử cả: mảng rỗng, n = 1, n = 2, n chẵn/lẻ, đã tăng, đã giảm, toàn phần tử bằng nhau, cực trị ở đầu/cuối, số âm, Integer.MIN_VALUE, Integer.MAX_VALUE và nhiều vị trí cùng cực trị. Đồng thời so kết quả của phương pháp theo cặp với phương pháp quét độc lập trên nhiều dãy nhỏ để phát hiện lỗi biên.
+Test all of the following: empty array, n = 1, n = 2, even/odd n, ascending, descending, all equal elements, extrema at start/end, negative numbers, Integer.MIN_VALUE, Integer.MAX_VALUE, and multiple positions sharing the extremum. Also compare the pairwise method's results against independent scanning across many small arrays to catch boundary bugs.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** Với n = 10, hai lượt quét và phương pháp theo cặp lần lượt dùng bao nhiêu phép so sánh?  
-**Đáp án:** Hai quét dùng 2(10−1) = **18**; theo cặp dùng 3×10/2−2 = **13**.
+**Question 1.** For n = 10, how many comparisons do two scans and the pairwise method use respectively?  
+**Answer:** Two scans use 2(10−1) = **18**; pairwise uses 3×10/2−2 = **13**.
 
-**Câu 2.** Với n = 9, phương pháp theo cặp dùng bao nhiêu phép so sánh?  
-**Đáp án:** 3(9−1)/2 = **12**.
+**Question 2.** For n = 9, how many comparisons does the pairwise method use?  
+**Answer:** 3(9−1)/2 = **12**.
 
-**Câu 3.** Vì sao xử lý một cặp cần ba thay vì bốn phép so sánh?  
-**Đáp án:** So hai phần tử trong cặp trước để biết phần tử nào có khả năng giảm min và phần tử nào có khả năng tăng max; sau đó chỉ so mỗi ứng viên với cực trị tương ứng.
+**Question 3.** Why does processing a pair take three instead of four comparisons?  
+**Answer:** Compare the two elements in the pair first to see which one can decrease min and which one can increase max; then compare each candidate only with its corresponding extremum.
 
-**Câu 4.** Với a = [5,1,5,1], nếu yêu cầu chỉ số đầu tiên của min và max thì kết quả là gì?  
-**Đáp án:** min = 1 tại chỉ số **1**, max = 5 tại chỉ số **0**.
+**Question 4.** For a = [5,1,5,1], if the first index of min and max is required, what is the result?  
+**Answer:** min = 1 at index **1**, max = 5 at index **0**.
 
-**Câu 5.** Vì sao cả hai cách tìm min/max đều có độ phức tạp Θ(n)?  
-**Đáp án:** Đều phải xem tất cả n phần tử trong trường hợp tổng quát; phương pháp theo cặp chỉ giảm **hệ số của số phép so sánh**, không đổi bậc tuyến tính.
+**Question 5.** Why do both ways of finding min/max have Θ(n) complexity?  
+**Answer:** Both must inspect all n elements in the general case; the pairwise method only reduces the **constant factor of comparisons**, not the linear order.
 
-**Câu 6.** Nếu dữ liệu đã được sắp tăng và được bảo đảm không thay đổi, min/max của toàn mảng nằm ở đâu?  
-**Đáp án:** Min ở phần tử đầu, max ở phần tử cuối; đọc hai phần tử mất O(1) với mảng có truy cập ngẫu nhiên.
+**Question 6.** If data is already sorted ascending and guaranteed unchanged, where are the min and max of the whole array?  
+**Answer:** Min is at the first element, max is at the last element; reading both elements takes O(1) on a random-access array.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Một cực trị:** quét một lần, **n−1 phép so sánh**, Θ(n) thời gian, O(1) bộ nhớ phụ.
-- **Hai cực trị, làm độc lập:** **2n−2 phép so sánh**.
-- **Hai cực trị, theo cặp:** **⌈3n/2⌉−2 phép so sánh** với n ≥ 1; đạt cận tối ưu trường hợp xấu nhất trong mô hình so sánh.
-- **Bản chất tiết kiệm:** mỗi cặp cần một phép so nội bộ, sau đó chỉ đưa **ứng viên min** so với min và **ứng viên max** so với max.
-- **Chọn chỉ số đúng:** thống nhất cách xử lý phần tử bằng nhau, trường hợp rỗng và quan hệ so sánh của bài toán.
+- **One extremum:** single scan, **n−1 comparisons**, Θ(n) time, O(1) auxiliary space.
+- **Two extrema, independently:** **2n−2 comparisons**.
+- **Two extrema, pairwise:** **⌈3n/2⌉−2 comparisons** for n ≥ 1; achieves the worst-case optimal bound in the comparison model.
+- **Essence of the savings:** each pair requires one internal comparison, then only the **min candidate** is compared against min and the **max candidate** against max.
+- **Choosing indices correctly:** keep handling consistent for equal elements, empty cases, and the problem's comparison relation.
 
-Không cần sắp xếp khi chỉ chọn min/max. Hãy ưu tiên một lượt quét khi muốn cài đặt đơn giản; dùng phương pháp theo cặp khi cần giảm số phép so sánh và vẫn giữ O(1) bộ nhớ phụ.
+Do not sort when only selecting min/max. Prefer a single scan when simplicity is desired; use the pairwise method when reducing comparisons matters while keeping O(1) auxiliary space.

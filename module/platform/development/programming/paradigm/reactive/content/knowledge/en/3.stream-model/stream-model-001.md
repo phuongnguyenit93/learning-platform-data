@@ -1,48 +1,48 @@
-# Biểu diễn một chuỗi giá trị theo thời gian
+# Representing a Sequence of Values Over Time
 
-Trong lập trình reactive, dữ liệu thường đến dần theo thời gian: một cảm biến gửi số đo, một dịch vụ nhận thông báo đơn hàng, hoặc một ứng dụng nhận từng phần kết quả từ một nguồn bên ngoài. Thay vì đợi gom tất cả giá trị thành một tập hợp rồi mới xử lý, ta có thể biểu diễn chúng thành một **luồng (stream)** và xử lý mỗi giá trị khi nó được phát ra.
+In reactive programming, data often arrives gradually over time: a sensor sends measurements, a service receives order notifications, or an application receives partial results from an external source. Instead of waiting to collect all values into a collection before processing, we can represent them as a **stream** and process each value as it is emitted.
 
-Đây là nền tảng của mô hình luồng trong REACTIVE_PROGRAMMING. Module này học cách làm việc với các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, sau đó thực hành Mono, Flux, các toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong Java. Để hiểu những cơ chế đó, trước tiên cần xác định một luồng biểu diễn điều gì, các giá trị xuất hiện theo thứ tự nào và thời gian được gắn với chúng ra sao.
+This is the foundation of the stream model in REACTIVE_PROGRAMMING. This module covers working with asynchronous event streams, the Publisher–Subscriber contract and backpressure of Reactive Streams, and then practicing `Mono`, `Flux`, operators, schedulers, error handling, and pipeline testing in Java. To understand those mechanisms, we must first define what a stream represents, in what order values appear, and how time is associated with them.
 
-## Luồng là một chuỗi giá trị có thứ tự theo thời gian
+## A stream is a time-ordered sequence of values
 
-Một luồng có thể được hình dung là một dãy các lần phát giá trị:
+A stream can be visualized as a sequence of value emissions:
 
 ```text
-Thời gian:   t0       t1       t2       t3       --- tiếp tục ---
+Time:        t0       t1       t2       t3       --- continues ---
               |        |        |        |
-Giá trị:     v0       v1       v2       v3       ...
+Value:       v0       v1       v2       v3       ...
 ```
 
-Mỗi lần phát thường được gọi là một phần tử hoặc một sự kiện. Ta có thể mô hình hóa một luồng quan sát được như các cặp `(thời điểm, giá trị)`: `(t0, v0)`, `(t1, v1)`, `(t2, v2)`. Cách biểu diễn này nhấn mạnh hai thành phần:
+Each emission is commonly called an element or an event. We can model an observable stream as pairs `(timestamp, value)`: `(t0, v0)`, `(t1, v1)`, `(t2, v2)`. This representation highlights two components:
 
-- **Giá trị** cho biết điều gì đã được phát, chẳng hạn nhiệt độ `25.4`, trạng thái đơn hàng `SHIPPED` hoặc một thông điệp.
-- **Thời điểm** cho biết giá trị gắn với lúc nào. Đây có thể là thời điểm sự kiện xảy ra, thời điểm hệ thống nhận sự kiện hoặc thời điểm pipeline xử lý nó.
+- **Value** indicates what was emitted, such as a temperature `25.4`, an order status `SHIPPED`, or a message.
+- **Timestamp** indicates when the value is associated with. This may be the time the event occurred, the time the system received the event, or the time the pipeline processed it.
 
-Luồng thường có thứ tự quan sát: Subscriber nhận các tín hiệu theo một trình tự. Tuy nhiên, thứ tự nhận không tự động chứng minh thứ tự xảy ra trong nghiệp vụ. Ví dụ, một thông điệp có thể đến muộn do mạng, nên sự kiện xảy ra lúc 10:02 có thể được nhận sau sự kiện xảy ra lúc 10:03. Ta cần giữ lại timestamp nghiệp vụ nếu thứ tự theo thời gian sự kiện có ý nghĩa.
+A stream usually has an observation order: the Subscriber receives signals in a sequence. However, reception order does not automatically prove business occurrence order. For example, a message may arrive late due to the network, so an event that occurred at 10:02 might be received after an event that occurred at 10:03. We need to preserve the business timestamp if event-time ordering matters.
 
-Luồng cũng không nhất thiết phải chứa toàn bộ dữ liệu trong bộ nhớ. Nó có thể phát từng phần tử khi dữ liệu sẵn sàng, tiếp tục trong thời gian dài, hoặc không có điểm kết thúc tự nhiên. Vì vậy, nên xem luồng là một quá trình phát dữ liệu theo thời gian thay vì mặc định xem nó như một `List` đã có sẵn.
+A stream also does not necessarily hold all data in memory. It can emit each element as data becomes ready, continue over a long period, or have no natural ending point. Therefore, a stream should be viewed as a process of emitting data over time rather than assuming it is a pre-populated `List`.
 
-## Các đặc điểm quan trọng của một luồng
+## Important characteristics of a stream
 
-Khi mô tả một nguồn dữ liệu, hãy xác định những đặc điểm sau:
+When describing a data source, identify the following characteristics:
 
-| Đặc điểm | Câu hỏi cần trả lời | Ví dụ |
+| Characteristic | Question to answer | Example |
 |---|---|---|
-| Kiểu giá trị | Mỗi phần tử có kiểu và ý nghĩa gì? | `Reading`, `OrderEvent`, `Long` |
-| Thứ tự | Thứ tự nào có ý nghĩa với người tiêu thụ? | Thứ tự phát, số thứ tự sự kiện hoặc timestamp nghiệp vụ |
-| Nhịp phát | Giá trị xuất hiện đều đặn hay theo sự kiện? | Mỗi giây một số đo hoặc khi trạng thái đơn hàng thay đổi |
-| Số lượng | Luồng hữu hạn hay có thể kéo dài vô hạn? | Kết quả của một truy vấn hoặc dữ liệu cảm biến liên tục |
-| Kết thúc | Điều gì khiến nguồn hoàn tất hoặc thất bại? | Đọc hết tệp, thiết bị ngắt kết nối, lỗi truy cập |
-| Nhu cầu tiêu thụ | Người nhận có thể xử lý bao nhiêu phần tử? | Tối đa 20 phần tử đang được yêu cầu hoặc xử lý |
+| Value type | What type and meaning does each element have? | `Reading`, `OrderEvent`, `Long` |
+| Order | Which order matters to the consumer? | Emission order, event sequence number, or business timestamp |
+| Emission cadence | Do values appear regularly or event-driven? | One measurement per second or when order status changes |
+| Cardinality | Is the stream finite or potentially infinite? | Results of a query or continuous sensor data |
+| Termination | What causes the source to complete or fail? | End of file reached, device disconnected, access error |
+| Consumption demand | How many elements can the receiver handle? | At most 20 elements currently requested or in flight |
 
-Các đặc điểm này ảnh hưởng trực tiếp đến cách xây dựng pipeline. Một luồng hữu hạn có thể hoàn tất bình thường; một luồng liên tục cần chính sách dừng, hủy hoặc giới hạn thời gian. Một nguồn phát nhanh hơn khả năng xử lý của Subscriber cần cơ chế điều tiết phù hợp. Thứ tự nghiệp vụ quan trọng có thể yêu cầu lưu sequence number hoặc sắp xếp theo event time.
+These characteristics directly affect how a pipeline is built. A finite stream can complete normally; a continuous stream requires a stop, cancellation, or time-limit policy. A source emitting faster than the Subscriber can process needs appropriate throttling mechanisms. Important business ordering may require storing a sequence number or sorting by event time.
 
-## Luồng hữu hạn, luồng liên tục và luồng rỗng
+## Finite streams, continuous streams, and empty streams
 
-Một luồng **hữu hạn** phát một số lượng phần tử rồi hoàn tất. Ví dụ, danh sách ba mã đơn hàng hoặc kết quả của một truy vấn có giới hạn. Một luồng **liên tục** có thể phát dữ liệu trong thời gian dài mà không có thời điểm hoàn tất được xác định trước, như số đo cảm biến hoặc sự kiện từ hệ thống giao dịch.
+A **finite** stream emits a certain number of elements and then completes. For example, a list of three order IDs or the results of a bounded query. A **continuous** stream can emit data over a long period without a predetermined completion time, such as sensor measurements or events from a trading system.
 
-Project Reactor cung cấp `Flux<T>` để biểu diễn một Publisher có thể phát từ không đến nhiều phần tử. `Mono<T>` biểu diễn một Publisher có thể phát không hoặc một phần tử. Cả hai đều có thể kết thúc bằng tín hiệu hoàn tất hoặc lỗi; chúng không phải các collection chứa sẵn dữ liệu.
+Project Reactor provides `Flux<T>` to represent a Publisher that can emit from zero to many elements. `Mono<T>` represents a Publisher that can emit zero or one element. Both can terminate with a completion or error signal; they are not collections holding pre-existing data.
 
 ```java
 import reactor.core.publisher.Flux;
@@ -54,7 +54,7 @@ Flux<String> empty = Flux.empty();
 Flux<Long> ongoing = Flux.interval(java.time.Duration.ofSeconds(1));
 ```
 
-`finite` phát ba giá trị rồi hoàn tất. `empty` không phát giá trị nào và hoàn tất bình thường. `ongoing` phát các số đếm theo nhịp thời gian cho đến khi bị hủy hoặc gặp điều kiện kết thúc do ứng dụng áp dụng. Để biến một nguồn liên tục thành một luồng hữu hạn, có thể giới hạn số phần tử:
+`finite` emits three values and completes. `empty` emits no values and completes normally. `ongoing` emits counts on a timed cadence until cancelled or meeting an application-imposed termination condition. To turn a continuous source into a finite stream, we can limit the number of elements:
 
 ```java
 Flux<Long> firstThreeTicks = Flux
@@ -62,31 +62,31 @@ Flux<Long> firstThreeTicks = Flux
     .take(3);
 ```
 
-Không nên giả định mọi luồng đều hoàn tất. Với nguồn sự kiện dài hạn, Subscriber có thể đăng ký trong suốt vòng đời của một thành phần; khi thành phần dừng, subscription cần được hủy để ngừng nhận thêm dữ liệu và giải phóng tài nguyên liên quan.
+One should not assume every stream completes. For long-lived event sources, a Subscriber may remain subscribed for the lifetime of a component; when the component stops, the subscription needs to be cancelled to stop receiving further data and release associated resources.
 
-## Giá trị dữ liệu và tín hiệu điều khiển vòng đời
+## Data values and lifecycle control signals
 
-Trong Reactive Streams, Publisher giao tiếp với Subscriber thông qua các tín hiệu. Những tín hiệu quan trọng gồm:
+In Reactive Streams, a Publisher communicates with a Subscriber through signals. The key signals include:
 
-1. `onSubscribe(subscription)`: Publisher cung cấp Subscription để Subscriber yêu cầu dữ liệu hoặc hủy đăng ký.
-2. `onNext(value)`: phát một phần tử dữ liệu.
-3. `onError(error)`: kết thúc luồng do lỗi.
-4. `onComplete()`: kết thúc luồng bình thường.
+1. `onSubscribe(subscription)`: the Publisher provides a Subscription so the Subscriber can request data or unsubscribe.
+2. `onNext(value)`: emits a data element.
+3. `onError(error)`: terminates the stream due to an error.
+4. `onComplete()`: terminates the stream normally.
 
-`onNext` mang dữ liệu của luồng. `onError` và `onComplete` mô tả trạng thái kết thúc. Một luồng có thể phát không có `onNext` nào rồi hoàn tất, hoặc kết thúc bằng lỗi. Sau một tín hiệu kết thúc, Publisher không tiếp tục phát các phần tử cho subscription đó. Subscriber còn có thể gọi `cancel()` thông qua Subscription để báo rằng nó không muốn nhận thêm tín hiệu.
+`onNext` carries the stream's data. `onError` and `onComplete` describe the terminal state. A stream can emit zero `onNext` signals and complete, or terminate with an error. After a terminal signal, the Publisher does not continue emitting elements for that subscription. The Subscriber can also call `cancel()` through the Subscription to indicate it no longer wants to receive signals.
 
-Reactive Streams cũng định nghĩa cơ chế yêu cầu dữ liệu: Subscriber gọi `request(n)` để báo số phần tử nó sẵn sàng tiếp nhận. Đây là cơ sở của backpressure. Nhịp phát theo thời gian và nhu cầu tiêu thụ có liên quan nhưng không giống nhau: nguồn có thể tạo sự kiện theo đồng hồ hoặc theo hoạt động bên ngoài, trong khi Subscriber điều tiết số phần tử nó yêu cầu. Khi thiết kế hệ thống, cần hiểu nguồn và các toán tử trung gian xử lý tình huống tốc độ phát vượt tốc độ tiêu thụ như thế nào.
+Reactive Streams also defines a data request mechanism: the Subscriber calls `request(n)` to signal the number of elements it is ready to accept. This is the basis of backpressure. Emission cadence over time and consumption demand are related but not identical: the source can generate events by clock or external activity, while the Subscriber throttles the number of elements it requests. When designing a system, it is necessary to understand how the source and intermediate operators handle situations where emission rate exceeds consumption rate.
 
-## Thời điểm sự kiện và thời điểm xử lý
+## Event time and processing time
 
-Trong hệ thống phân tán, một sự kiện thường có nhiều mốc thời gian. Hai mốc phổ biến nhất là:
+In distributed systems, an event often has multiple timestamps. The two most common are:
 
-- **Event time (thời điểm sự kiện):** lúc sự việc thực tế xảy ra theo đồng hồ của nguồn nghiệp vụ. Ví dụ, thiết bị đo nhiệt độ lúc 10:00:05.
-- **Processing time (thời điểm xử lý):** lúc ứng dụng xử lý phần tử. Ví dụ, dịch vụ nhận và xử lý số đo đó lúc 10:00:08.
+- **Event time:** when the event actually occurred according to the business source's clock. For example, a device measured temperature at 10:00:05.
+- **Processing time:** when the application processes the element. For example, the service received and processed that measurement at 10:00:08.
 
-Có thể có thêm **ingestion time (thời điểm tiếp nhận)**, tức lúc hệ thống trung gian ghi nhận sự kiện. Ba mốc có thể khác nhau do độ trễ mạng, hàng đợi, đồng hồ thiết bị lệch hoặc tải xử lý. Nếu cần tính toán theo thời gian xảy ra sự kiện, hãy mang event time trong payload thay vì chỉ gắn thời gian hiện tại khi xử lý.
+There may also be **ingestion time**, which is when an intermediate system records the event. The three timestamps can differ due to network latency, queues, skewed device clocks, or processing load. If calculations need to be based on when events occurred, carry the event time in the payload rather than only attaching the current time during processing.
 
-Ví dụ, một bản ghi cảm biến có thể được mô hình hóa như sau:
+For example, a sensor record can be modeled as follows:
 
 ```java
 import java.time.Instant;
@@ -98,13 +98,13 @@ record SensorReading(
 ) {}
 ```
 
-`sequence` giúp nhận diện thứ tự do nguồn gán; `occurredAt` ghi thời điểm phép đo xảy ra; `temperature` là giá trị đo. Nếu ứng dụng muốn quan sát thời điểm tiếp nhận, có thể thêm trường `receivedAt` khi nhận thông điệp. Việc lưu cả hai giúp phân biệt dữ liệu đến muộn với dữ liệu thực sự được tạo muộn.
+`sequence` helps identify the order assigned by the source; `occurredAt` records when the measurement occurred; `temperature` is the measured value. If the application wants to observe the ingestion time, a `receivedAt` field can be added when the message is received. Storing both helps distinguish late-arriving data from data that was actually generated late.
 
-Không nên dùng đồng hồ lịch như `Instant.now()` để đo chính xác khoảng thời gian chạy. Đồng hồ hệ thống có thể được điều chỉnh. Với phép đo thời lượng trong một tiến trình, hãy dùng đồng hồ đơn điệu như `System.nanoTime()` hoặc toán tử đo khoảng cách thời gian phù hợp. Timestamp nghiệp vụ vẫn cần kiểu thời gian có thể diễn giải như `Instant`.
+Do not use a wall clock such as `Instant.now()` to accurately measure execution durations. The system clock can be adjusted. For measuring durations within a process, use a monotonic clock such as `System.nanoTime()` or an appropriate elapsed-time operator. Business timestamps still require an interpretable time type such as `Instant`.
 
-## Biểu diễn một nguồn phát theo thời gian bằng Flux
+## Representing a time-based source with Flux
 
-Ví dụ sau tạo ba số đo cách nhau theo nhịp một giây:
+The following example generates three measurements spaced at a one-second cadence:
 
 ```java
 import java.time.Duration;
@@ -130,13 +130,13 @@ class SensorStream {
 }
 ```
 
-`Flux.interval` tạo các tick theo thời gian; `take(3)` giới hạn nguồn còn ba phần tử; `map` chuyển mỗi tick thành một đối tượng số đo. `receivedAt` trong ví dụ được tạo tại lúc pipeline xử lý tick, nên nó là thời điểm ghi nhận trong ứng dụng. Trong hệ thống thật, `occurredAt` nên lấy từ payload của thiết bị nếu thiết bị cung cấp thời gian xảy ra phép đo.
+`Flux.interval` generates ticks over time; `take(3)` limits the source to three elements; `map` transforms each tick into a reading object. `receivedAt` in the example is created when the pipeline processes the tick, so it is the recording time in the application. In a real system, `occurredAt` should come from the device payload if the device provides the time the measurement occurred.
 
-Ví dụ này cũng cho thấy một đặc điểm quan trọng: `Flux` mô tả cách phát dữ liệu khi có subscription. Chỉ khai báo biến `readings` hoặc gọi phương thức trả về Flux chưa có nghĩa các giá trị đã được thu thập. Khi gọi `subscribe`, quá trình tiêu thụ mới bắt đầu. Với nguồn theo thời gian, mỗi subscription có thể khởi tạo một lịch phát riêng tùy loại Publisher.
+This example also illustrates an important characteristic: `Flux` describes how data is emitted when subscribed. Merely declaring the `readings` variable or calling a method that returns a `Flux` does not mean values have already been collected. Only when `subscribe` is called does consumption begin. With a time-based source, each subscription may initialize a separate emission schedule depending on the type of Publisher.
 
-## Quan sát khoảng cách giữa các giá trị
+## Observing intervals between values
 
-Để hiểu nhịp phát thực tế, có thể quan sát thời gian trôi qua giữa các phần tử. Reactor có toán tử `elapsed()` để phát kèm khoảng thời gian tính bằng mili giây kể từ lần phát trước; với phần tử đầu tiên, khoảng thời gian được tính từ lúc subscription bắt đầu.
+To understand the actual emission cadence, we can observe the elapsed time between elements. Reactor has the `elapsed()` operator to emit the time interval in milliseconds since the previous emission; for the first element, the interval is measured from when the subscription started.
 
 ```java
 import java.time.Duration;
@@ -152,36 +152,36 @@ Flux.just("A", "B", "C")
     ));
 ```
 
-`delayElements` làm chậm việc phát từng phần tử trong ví dụ; `elapsed` giúp quan sát khoảng thời gian giữa các lần phát. Các con số thực tế có thể lớn hơn giá trị cấu hình do bộ lập lịch, tải CPU và độ trễ của môi trường. Vì vậy, đây là cách quan sát nhịp phát chứ không phải cơ chế bảo đảm thời gian thực chính xác.
+`delayElements` slows down the emission of each element in the example; `elapsed` helps observe the intervals between emissions. Actual numbers may be larger than the configured value due to the scheduler, CPU load, and environment latency. Therefore, this is a way to observe emission cadence rather than a mechanism guaranteeing exact real-time timing.
 
-## Thứ tự phát và thứ tự thời gian nghiệp vụ
+## Emission order and business-time order
 
-Đối với một subscription, các tín hiệu của Reactive Streams phải được phát tuần tự, không chồng lấn theo cách vi phạm hợp đồng. Tuy vậy, khi kết hợp nhiều Publisher độc lập, các phần tử có thể xen kẽ tùy thời điểm mỗi nguồn phát dữ liệu. Thứ tự đó phản ánh thời điểm các tín hiệu đến pipeline, không nhất thiết là thứ tự nghiệp vụ giữa các nguồn.
+For a single subscription, Reactive Streams signals must be emitted sequentially, without overlapping in a way that violates the contract. However, when combining multiple independent Publishers, elements may interleave depending on when each source emits data. That order reflects when signals arrive at the pipeline, not necessarily the business order across sources.
 
-Ví dụ, hệ thống nhận sự kiện thanh toán và sự kiện kho từ hai dịch vụ. Sự kiện kho có thể đến trước sự kiện thanh toán dù nghiệp vụ yêu cầu thanh toán được xác nhận trước khi xuất kho. Nếu cần áp dụng quy tắc nghiệp vụ, ứng dụng phải dựa trên mã tương quan, sequence number, timestamp hoặc trạng thái được xác thực; không nên suy ra quan hệ nhân quả chỉ từ thứ tự callback.
+For example, a system receives payment events and inventory events from two services. The inventory event might arrive before the payment event even though business rules require payment confirmation before shipping inventory. If business rules must be enforced, the application must rely on correlation IDs, sequence numbers, timestamps, or validated state; causality should not be inferred solely from callback order.
 
-Khi cần giữ thứ tự nguồn, hãy chọn cách kết hợp và xử lý phù hợp. Trong Reactor, `concat` đăng ký và tiêu thụ các nguồn lần lượt; `merge` cho phép các nguồn phát xen kẽ theo thời điểm tín hiệu đến. Dù dùng toán tử nào, thứ tự nghiệp vụ xuyên nhiều nguồn vẫn cần được biểu diễn rõ trong dữ liệu hoặc quy tắc xử lý.
+When source order must be preserved, choose an appropriate combination and processing approach. In Reactor, `concat` subscribes to and consumes sources sequentially; `merge` allows sources to interleave based on signal arrival time. Whichever operator is used, business order across multiple sources still needs to be explicitly represented in the data or processing rules.
 
-## Những nhầm lẫn thường gặp
+## Common misconceptions
 
-**Coi luồng như một danh sách.** Danh sách thường đã chứa các phần tử; luồng có thể chưa phát phần tử nào, có thể phát vô hạn và có thể thay đổi theo thời gian. Không nên thu thập một nguồn vô hạn vào bộ nhớ.
+**Treating a stream like a list.** A list usually already holds its elements; a stream may not have emitted any elements yet, may emit infinitely, and can change over time. Do not collect an infinite source into memory.
 
-**Cho rằng mọi luồng đều bất đồng bộ.** Một `Flux.just(1, 2, 3)` có thể phát đồng bộ ngay trên luồng gọi `subscribe`. Việc dùng kiểu Publisher không tự động tạo luồng nền hoặc chạy song song. Scheduler và đặc tính của nguồn quyết định nơi thực thi.
+**Assuming every stream is asynchronous.** A `Flux.just(1, 2, 3)` can emit synchronously directly on the thread calling `subscribe`. Using a Publisher type does not automatically create background threads or run in parallel. The scheduler and source characteristics determine where execution happens.
 
-**Đồng nhất thứ tự nhận với thứ tự xảy ra.** Sự kiện đến muộn có thể mang event time cũ hơn sự kiện đã nhận trước đó. Giữ timestamp và sequence number nếu logic phụ thuộc thứ tự nghiệp vụ.
+**Equating reception order with occurrence order.** Late-arriving events may carry an older event time than previously received events. Preserve timestamps and sequence numbers if logic depends on business order.
 
-**Dùng thời điểm xử lý thay cho thời điểm sự kiện.** Gắn `Instant.now()` lúc xử lý chỉ cho biết lúc ứng dụng chạm đến dữ liệu. Nếu cần phân tích theo thời điểm sự kiện, hãy lấy timestamp từ nguồn và lưu riêng thời điểm tiếp nhận.
+**Using processing time instead of event time.** Attaching `Instant.now()` during processing only tells when the application touched the data. If analysis by event occurrence time is needed, take the timestamp from the source and store the ingestion time separately.
 
-**Quên vòng đời subscription.** Nguồn liên tục có thể tiếp tục phát cho đến khi bị hủy hoặc gặp lỗi. Ứng dụng cần quản lý Subscription và hủy khi thành phần không còn cần dữ liệu.
+**Forgetting the subscription lifecycle.** A continuous source can keep emitting until cancelled or an error occurs. The application must manage the Subscription and cancel when the component no longer needs data.
 
-**Bỏ qua tốc độ tiêu thụ.** Một luồng phát nhanh có thể tạo áp lực lên các bước sau. Cần hiểu `request(n)`, backpressure, buffering và giới hạn concurrency ở các ranh giới liên quan; không giả định mọi nguồn đều tự điều tiết theo nhu cầu của Subscriber.
+**Ignoring consumption rate.** A fast-emitting stream can put pressure on downstream steps. It is necessary to understand `request(n)`, backpressure, buffering, and concurrency limits at relevant boundaries; do not assume every source automatically throttles to match the Subscriber's demand.
 
-## Tự kiểm tra
+## Self-check
 
-1. Một `Flux` phát ba trạng thái đơn hàng rồi hoàn tất có đặc điểm nào của luồng hữu hạn?
-2. Một cảm biến tạo sự kiện lúc 10:00:05 nhưng dịch vụ chỉ xử lý lúc 10:00:08. Hai timestamp này đại diện cho điều gì?
-3. Vì sao `Flux.just("A", "B", "C")` không chứng minh rằng pipeline đang chạy bất đồng bộ?
-4. Một nguồn sự kiện liên tục cần được dừng khi ứng dụng đóng. Thành phần nào của hợp đồng Reactive Streams cho phép Subscriber ngừng nhận dữ liệu?
-5. Khi kết hợp hai Publisher độc lập bằng `merge`, vì sao thứ tự tín hiệu không thể thay thế quy tắc thứ tự nghiệp vụ?
+1. What characteristics of a finite stream does a `Flux` that emits three order statuses and then completes exhibit?
+2. A sensor generates an event at 10:00:05, but the service only processes it at 10:00:08. What do these two timestamps represent?
+3. Why does `Flux.just("A", "B", "C")` not prove that the pipeline is running asynchronously?
+4. A continuous event source needs to be stopped when the application shuts down. Which part of the Reactive Streams contract allows the Subscriber to stop receiving data?
+5. When combining two independent Publishers with `merge`, why can signal order not replace business ordering rules?
 
-Khi mô tả được kiểu giá trị, thứ tự, nhịp phát, thời gian sự kiện và vòng đời của nguồn, bạn đã có mô hình đủ rõ để chọn `Flux` hoặc `Mono`, xây dựng pipeline và xử lý dữ liệu đến dần theo thời gian trong hệ sinh thái reactive của Java.
+Once you can describe the value type, ordering, emission cadence, event time, and lifecycle of a source, you have a sufficiently clear model to choose `Flux` or `Mono`, build pipelines, and process data arriving gradually over time in Java's reactive ecosystem.

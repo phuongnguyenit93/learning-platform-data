@@ -1,78 +1,78 @@
-# Tương thích mã nguồn, tương thích nhị phân và chi phí bảo trì
+# Source Compatibility, Binary Compatibility, and Maintenance Cost
 
-## 1. Vì sao thay đổi cấu trúc bằng aspect là vấn đề tương thích?
+## 1. Why are structural changes via aspects a compatibility issue?
 
-Trong **Aspect-Oriented Programming (AOP)**, pointcut chọn *join point* còn advice bổ sung hành vi khi điểm ấy xảy ra. Một số mô hình AOP còn hỗ trợ **cắt ngang cấu trúc (structural crosscutting)** bằng *introduction/inter-type declaration*: một nhóm type có thể nhận thêm interface, method, field hoặc quan hệ khai báo. Điều này giúp tránh sửa lặp lại nhiều class, nhưng đồng thời làm thay đổi **hợp đồng mà mã nguồn, bytecode, trình liên kết, reflection và các module phụ thuộc nhìn thấy**.
+In **Aspect-Oriented Programming (AOP)**, pointcuts select *join points* and advice adds behavior when those points occur. Some AOP models also support **structural crosscutting** via *introduction/inter-type declarations*: a group of types can receive additional interfaces, methods, fields, or declarative relationships. This avoids editing many classes repetitively, while simultaneously changing **the contract seen by source code, bytecode, linkers, reflection, and dependent modules**.
 
-Ví dụ, một introduction áp dụng cho `Order`, `Invoice` và `Shipment`:
+For example, an introduction applied to `Order`, `Invoice`, and `Shipment`:
 
 ~~~text
-TRƯỚC:
+BEFORE:
   Order                 Invoice               Shipment
-  (không có Trackable)   (không có Trackable)   (không có Trackable)
+  (no Trackable)        (no Trackable)        (no Trackable)
 
-STRUCTURAL ASPECT, nếu công cụ hỗ trợ:
+STRUCTURAL ASPECT, if supported by tool:
   introduce Trackable
   introduce trackingId(): String
 
-SAU KHI WEAVE ĐÚNG:
+AFTER PROPER WEAVING:
   Order implements Trackable
   Invoice implements Trackable
   Shipment implements Trackable
 ~~~
 
-Các dòng mô tả trên là **pseudocode khái niệm**, không phải một cú pháp được mọi công cụ AOP hỗ trợ. Nếu cơ chế chỉ tạo **wrapper/proxy triển khai interface mới** thì class gốc không tự thay đổi. Đó là một đối tượng proxy có contract rộng hơn, khác với introduction dệt trực tiếp vào class.
+The descriptive lines above are **conceptual pseudocode**, not syntax supported by every AOP tool. If the mechanism only creates a **wrapper/proxy implementing the new interface**, the original class itself does not change. That is a proxy object with a broader contract, different from an introduction woven directly into the class.
 
-Khi phát hành thay đổi, phải trả lời bốn câu hỏi độc lập:
+When releasing changes, four independent questions must be answered:
 
-1. **Tương thích mã nguồn (source compatibility):** client source cũ có biên dịch lại được với API mới mà không sửa không?
-2. **Tương thích nhị phân (binary compatibility):** client `.class` cũ có tiếp tục liên kết và gọi được API mới không?
-3. **Tương thích hành vi (semantic compatibility):** result, exceptions, side effects, method selection và pointcut/advice order có giữ hợp đồng không?
-4. **Tương thích công cụ và vận hành:** đúng woven artifact, classloader, compiler, reflection, serializer và lifecycle triển khai không?
+1. **Source compatibility:** does old client source recompile against the new API without edits?
+2. **Binary compatibility:** do old client `.class` files continue to link and call the new API?
+3. **Behavioral (semantic) compatibility:** do results, exceptions, side effects, method selection, and pointcut/advice order preserve the contract?
+4. **Tooling and operational compatibility:** are the right woven artifact, classloader, compiler, reflection, serializer, and deployment lifecycle in place?
 
-Một bản cập nhật có thể **source-compatible, binary-compatible nhưng vẫn behavior-breaking**. Một thay đổi khác có thể **source-breaking và binary-breaking**. Vì vậy “build xanh” hoặc “không sửa source” chưa đủ kết luận an toàn.
+An update can be **source-compatible, binary-compatible, yet still behavior-breaking**. Another change can be **source-breaking and binary-breaking**. Therefore, a "green build" or "no source edits" is not enough to conclude safety.
 
-## 2. Behavioral crosscutting khác structural crosscutting
+## 2. Behavioral crosscutting differs from structural crosscutting
 
-**Behavioral crosscutting** bổ sung hành vi tại một join point:
+**Behavioral crosscutting** adds behavior at a join point:
 
 ~~~text
-BEFORE execution(pay): ghi trace
+BEFORE execution(pay): record trace
 AROUND execution(pay): authorize -> proceed -> metrics
-AFTER THROWING: quan sát ngoại lệ
+AFTER THROWING: observe exception
 ~~~
 
-Đó là mã mô tả ý niệm. Cơ chế thực có thể dùng proxy hoặc bytecode weaving. Một behavioral weaver sửa instructions bên trong classfile nhưng **không nhất thiết bổ sung public API/member**.
+This is conceptual code. The actual mechanism may use proxies or bytecode weaving. A behavioral weaver modifies instructions inside the classfile yet **does not necessarily add public APIs/members**.
 
-**Structural crosscutting** biểu đạt sự thay đổi về kiểu hoặc khai báo:
+**Structural crosscutting** expresses changes to a type or declarations:
 
 ~~~text
-INTRODUCE interface Trackable vào những type được chọn
-INTRODUCE method trackingId() với signature và implementation
+INTRODUCE interface Trackable into selected types
+INTRODUCE method trackingId() with signature and implementation
 ~~~
 
-Điểm phân biệt không phải “file `.class` có bị sửa hay không”. Cả hai kiểu can thiệp có thể sửa bytecode. Điểm phân biệt là **hợp đồng thực thi tại join point** hay **hình dạng/quan hệ của type**.
+The distinguishing line is not "whether the `.class` file was modified." Both kinds of intervention can modify bytecode. The distinction is **execution contract at a join point** versus **shape/relationships of a type**.
 
-Một advice có field đếm `invocations` nằm trên object advice không có nghĩa target class nhận một introduced field. Một dynamic proxy triển khai `Tagged` cũng không biến raw target thành `Tagged`; cần kiểm **đúng object**.
+An advice having a counter field `invocations` on the advice object does not mean the target class gained an introduced field. A dynamic proxy implementing `Tagged` likewise does not turn the raw target into `Tagged`; you must check **the right object**.
 
-## 3. Bảng khái niệm compatibility
+## 3. Compatibility concepts table
 
-| Cấp độ | Điều phải kiểm | Dạng lỗi hoặc thay đổi |
+| Level | What to check | Failure mode or change |
 | --- | --- | --- |
-| Source | Client source cũ compile lại với library/aspect mới | `cannot find symbol`, ambiguous overload |
-| Binary | Client `.class` cũ resolve owner/method/field descriptors | `NoSuchMethodError`, `NoSuchFieldError` |
-| Type/linkage | Runtime kind, hierarchy, access, loaders phù hợp | `IncompatibleClassChangeError`, `IllegalAccessError`, `ClassCastException` |
-| Semantic | Caller nhận đúng value/exception, target đúng số lần | Overload khác, advice retry, result transformation |
-| Reflection | Methods, fields, interface set, annotations đúng | Serializer/ORM khám phá property mới |
-| Serialization | Dữ liệu cũ/mới tương tác theo contract | Schema drift, `serialVersionUID` |
-| Build | Compiler/weaver/IDE nhất quán | Compile với woven, chạy với raw |
-| Deployment | Runtime nạp đúng version và defining classloader | Bản JAR khác, agent cài muộn |
+| Source | Old client source recompiles against new library/aspect | `cannot find symbol`, ambiguous overload |
+| Binary | Old client `.class` resolves owner/method/field descriptors | `NoSuchMethodError`, `NoSuchFieldError` |
+| Type/linkage | Runtime kind, hierarchy, access, loaders match | `IncompatibleClassChangeError`, `IllegalAccessError`, `ClassCastException` |
+| Semantic | Caller receives right value/exception, target runs right count | Different overload, advice retry, result transformation |
+| Reflection | Methods, fields, interface set, annotations are right | Serializer/ORM discovers new property |
+| Serialization | Old/new data interact per contract | Schema drift, `serialVersionUID` |
+| Build | Compiler/weaver/IDE are consistent | Compiled against woven, run against raw |
+| Deployment | Runtime loads right version and defining classloader | Different JAR version, late-installed agent |
 
-Tính tương thích luôn được phát biểu **so với client nào và trong ngữ cảnh nào**. “Version mới tương thích” là phát biểu thiếu thông tin nếu không nói đang giữ mã nguồn, binary, dữ liệu hay hành vi.
+Compatibility is always stated **relative to which client and in what context**. "The new version is compatible" is an underspecified claim without saying whether source, binary, data, or behavior is preserved.
 
-## 4. Source compatibility: cùng nguồn có còn biên dịch được?
+## 4. Source compatibility: does the same source still compile?
 
-Xét một thư viện v1:
+Consider a v1 library:
 
 ~~~java
 public final class PublicApi {
@@ -89,7 +89,7 @@ api.id();
 api.render(null);
 ~~~
 
-Ở v1, `render(null)` chọn `render(Object)` vì chỉ có overload đó. V2 thêm:
+In v1, `render(null)` selects `render(Object)` because only that overload exists. V2 adds:
 
 ~~~java
 public String render(String input) {
@@ -97,23 +97,23 @@ public String render(String input) {
 }
 ~~~
 
-Khi biên dịch **cùng source client** với v2, compiler biết `String` cụ thể hơn `Object` và có thể chọn `render(String)`. Client không phải sửa source, nhưng đường thực thi và kết quả thay đổi.
+When compiling the **same client source** against v2, the compiler knows `String` is more specific than `Object` and may choose `render(String)`. The client did not edit source, yet execution path and result changed.
 
-**Source compatibility không hứa giữ nguyên overload binding và semantics sau recompilation.** Nếu hai overload không có một lựa chọn cụ thể hơn rõ ràng — chẳng hạn `render(String)` và `render(Integer)` với một lời gọi `null` phù hợp cả hai — có thể xuất hiện ambiguity.
+**Source compatibility does not promise preserving overload binding and semantics after recompilation.** If two overloads have no clear most-specific choice — for instance `render(String)` and `render(Integer)` with a `null` call matching both — ambiguity can arise.
 
-Introduction thêm method hàng loạt vào nhiều classes có thể gây cùng hiện tượng này mà developer chưa hề sửa những call sites.
+An introduction adding methods en masse across many classes can cause this exact phenomenon without developers editing any call sites.
 
-### 4.1. Thêm interface không luôn vô hại
+### 4.1. Adding an interface is not always harmless
 
-Nếu một structural aspect giới thiệu interface có abstract methods cho nhiều classes, một compiler xử lý contract đó phải đảm bảo implementation phù hợp. Nếu thêm default methods vào các interfaces khác nhau mà chúng xung đột, một type có thể cần cách resolution rõ ràng. Giới thiệu một method trùng erasure của generic method cũng có thể tạo name clash.
+If a structural aspect introduces an interface with abstract methods onto many classes, a compiler handling that contract must ensure suitable implementations. If adding default methods to different interfaces causes collisions, a type may require explicit resolution. Introducing a method matching the erasure of a generic method can also cause a name clash.
 
-Không áp quy tắc máy móc “cứ thêm là source-compatible”. Luôn test **client source** và **implementors** thực tế.
+Do not apply a mechanical rule "adding is always source-compatible." Always test actual **client sources** and **implementors**.
 
-## 5. Binary compatibility: cùng `.class` có liên kết được không?
+## 5. Binary compatibility: do the same `.class` files still link?
 
-Khi biên dịch Java, client tạo symbolic references trong bytecode. Method không chỉ được nhận biết bằng tên; JVM còn dùng **owner, name và descriptor**.
+When compiling Java, the client emits symbolic references in bytecode. Methods are not identified solely by name; the JVM also uses **owner, name, and descriptor**.
 
-Các descriptors mẫu:
+Sample descriptors:
 
 ~~~text
 id():String        -> ()Ljava/lang/String;
@@ -121,32 +121,32 @@ render(Object)     -> (Ljava/lang/Object;)Ljava/lang/String;
 render(String)     -> (Ljava/lang/String;)Ljava/lang/String;
 ~~~
 
-**JVM method descriptor bao gồm return type.** Vì vậy đổi return type hoặc parameter types có thể làm mất descriptor mà binary cũ cần, ngay cả khi tên method giữ nguyên. Java source overload resolution diễn ra lúc compile; binary cũ không tự chọn overload mới khi library update.
+**JVM method descriptors include the return type.** Thus changing return type or parameter types can invalidate the descriptor that old binaries need, even if the method name stays the same. Java source overload resolution occurs at compile time; old binaries do not automatically pick a new overload upon library updates.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Runtime lỗi | Nguyên nhân gợi ý |
+| Runtime error | Suggested cause |
 | --- | --- |
-| `NoSuchMethodError` | Binary tham chiếu method/descriptor không còn được resolve |
-| `NoSuchFieldError` | Field symbolic reference không còn |
-| `IncompatibleClassChangeError` | Thay đổi class/interface hoặc instance/static expectation không tương thích |
-| `IllegalAccessError` | Access sau cập nhật không còn hợp lệ cho binary |
-| `AbstractMethodError` | Invocation cần concrete implementation nhưng runtime thiếu |
-| `NoClassDefFoundError` | Required class không thể tìm/định nghĩa ở runtime |
-| `ClassCastException` | Runtime object không đáp ứng type mà caller cast, có thể do wrapper/loader |
+| `NoSuchMethodError` | Binary references a method/descriptor that no longer resolves |
+| `NoSuchFieldError` | Field symbolic reference no longer exists |
+| `IncompatibleClassChangeError` | Incompatible change to class/interface or instance/static expectation |
+| `IllegalAccessError` | Access after update is no longer legal for the binary |
+| `AbstractMethodError` | Invocation needs concrete implementation yet runtime lacks it |
+| `NoClassDefFoundError` | Required class cannot be found/defined at runtime |
+| `ClassCastException` | Runtime object does not satisfy type cast by caller, possibly due to wrapper/loader |
 
-Đó là **ví dụ các failure modes**, không phải bảng ánh xạ một lỗi sang đúng một thay đổi duy nhất. Cần kiểm descriptor, class hierarchy, classpath và classloader trước khi quy kết.
+These are **examples of failure modes**, not a 1-to-1 mapping from one error to one exact change. Inspect descriptors, class hierarchy, classpath, and classloaders before attributing cause.
 
-**Một binary có thể load thành công nhưng chỉ lỗi khi chạm vào method cũ**. Vì vậy test chỉ khởi động chương trình mà không gọi các public methods quan trọng là chưa đủ.
+**A binary can load successfully and only fail when touching the old method**. Thus tests that merely start the program without invoking critical public methods are insufficient.
 
-## 6. Thực nghiệm Java 17: cùng một client, ba phiên bản thư viện
+## 6. Java 17 experiment: one client, three library versions
 
-Thí nghiệm thực hiện đúng hai chiều:
+The experiment tests both directions:
 
-- Giữ **Client.class đã compile với v1** và chạy trên libraries v1/v2/v3.
-- Giữ **Client.java không sửa** nhưng compile lại với v2 và thử compile với v3.
+- Keep **`Client.class` compiled against v1** and run against libraries v1/v2/v3.
+- Keep **`Client.java` unedited** while recompiling against v2 and attempting compilation against v3.
 
-Kết quả cho thấy **source, binary và behavior không tương đương**. Đây là thử nghiệm Java thuần về ABI; nó không giả lập rằng `javac` có một structural weaver. Tuy nhiên, introductions trong một AOP engine phải tôn trọng các nguyên lý liên kết này nếu client đã được compile chống hợp đồng được weave.
+Results show **source, binary, and behavior are not equivalent**. This is a pure Java ABI experiment; it does not pretend `javac` has a structural weaver. However, introductions in an AOP engine must respect these linkage principles if clients were compiled against the woven contract.
 
 ### 6.1. Library v1 — `PublicApi.java`
 
@@ -157,7 +157,7 @@ public final class PublicApi {
 }
 ~~~
 
-### 6.2. Library v2 — cùng binary name, thêm overload
+### 6.2. Library v2 — same binary name, added overload
 
 ~~~java
 public final class PublicApi {
@@ -167,7 +167,7 @@ public final class PublicApi {
 }
 ~~~
 
-### 6.3. Library v3 — bỏ method `id()`
+### 6.3. Library v3 — removed `id()` method
 
 ~~~java
 public final class PublicApi {
@@ -176,7 +176,7 @@ public final class PublicApi {
 }
 ~~~
 
-### 6.4. Client dùng ở cả ba giai đoạn
+### 6.4. Client used across all three stages
 
 ~~~java
 public final class Client {
@@ -192,11 +192,11 @@ public final class Client {
 }
 ~~~
 
-Đây là **mã chạy thật** sau khi compile trong thư mục phù hợp. Catch `NoSuchMethodError` chỉ nhằm làm rõ thí nghiệm, **không phải mẫu xử lý production**. Nếu production gặp linkage error, cần sửa dependency/artifact/ABI thay vì im lặng bỏ lỗi.
+This is **real runnable code** when compiled in an appropriate directory. Catching `NoSuchMethodError` is solely to make the experiment clear, **not a production handling pattern**. If production hits a linkage error, fix the dependency/artifact/ABI rather than silently swallowing errors.
 
-### 6.5. Script PowerShell tái hiện toàn bộ và tự dọn dữ liệu tạm
+### 6.5. PowerShell script reproducing everything and cleaning up temp data
 
-Yêu cầu Windows PowerShell 5.1+ và JDK 17+ có `javac`/`java` trên PATH. Script viết 4 source files vào thư mục tạm, xây 3 library versions và 2 client versions, chạy và kiểm trường hợp compilation thất bại. Các lệnh đều dùng đường dẫn tạm; không chỉnh sửa project.
+Requires Windows PowerShell 5.1+ and JDK 17+ with `javac`/`java` on PATH. The script writes 4 source files to a temp directory, builds 3 library versions and 2 client versions, runs them, and verifies the expected compilation failure. All commands use temp paths; nothing in the project is modified.
 
 ~~~powershell
 $ErrorActionPreference='Stop'
@@ -274,7 +274,7 @@ finally {
 }
 ~~~
 
-Đầu ra **đã kiểm chứng bằng biên dịch và chạy thực với JDK 17**:
+Output **verified by compiling and running with JDK 17**:
 
 ~~~text
 RUN existing client + v1
@@ -293,18 +293,18 @@ RECOMPILE original source + v3 FAILED (expected)
 ALL COMPATIBILITY CHECKS PASSED
 ~~~
 
-### 6.6. Đọc bốn trường hợp
+### 6.6. Reading the four cases
 
-1. **V1 binary + V1 library:** `id()` tồn tại; `render(null)` đã compile thành `render(Object)`, kết quả `Object-v1`.
-2. **V1 binary + V2 library:** symbolic reference của lời `render(null)` trong binary cũ vẫn là `render(Object)`, kết quả `Object-v2`; overload String mới không thay bytecode cũ.
-3. **Client source rebuild + V2 library:** javac thấy thêm `render(String)` và chọn overload cụ thể hơn, kết quả `String-v2`. Source vẫn compile, **behavior thay đổi**.
-4. **V1 binary + V3 library:** binary gọi `id()` đã bị xóa nên phát sinh `NoSuchMethodError`; phần catch của bài học in tên lỗi. Compile lại Client source với v3 thất bại do thiếu `id()`.
+1. **V1 binary + V1 library:** `id()` exists; `render(null)` compiled to `render(Object)`, yielding `Object-v1`.
+2. **V1 binary + V2 library:** the symbolic reference for the `render(null)` call in the old binary remains `render(Object)`, yielding `Object-v2`; the new `String` overload does not alter old bytecode.
+3. **Rebuilt client source + V2 library:** `javac` sees the added `render(String)` and chooses the more specific overload, yielding `String-v2`. Source still compiles, **behavior changed**.
+4. **V1 binary + V3 library:** the binary calls `id()` which was removed, raising `NoSuchMethodError`; the lesson's catch block prints the error name. Recompiling client source against v3 fails due to missing `id()`.
 
-Thử nghiệm làm rõ một vấn đề cốt lõi khi version một structural aspect: **một introduction bổ sung overloaded member có thể không phá binary cũ nhưng thay đổi behavior của client khi rebuild**. Ngược lại, xóa một member đã được client compile phụ thuộc có thể phá cả hai.
+The experiment clarifies a core issue when versioning a structural aspect: **an introduction adding an overloaded member might not break old binaries yet alter client behavior upon rebuild**. Conversely, removing a member that compiled clients depend on can break both.
 
-## 7. Một introduction interface/method ảnh hưởng compile-time và runtime ra sao?
+## 7. How an interface/method introduction affects compile time and runtime
 
-Giả sử `Order` ban đầu không implements `Trackable`.
+Suppose `Order` initially does not implement `Trackable`.
 
 ~~~text
 RAW:
@@ -312,66 +312,66 @@ RAW:
 
 WRAPPER:
   OrderProxy implements BusinessEntity, Trackable
-  Order raw class giữ nguyên
+  Raw Order class stays unchanged
 
-WOVEN (nếu công cụ hỗ trợ):
+WOVEN (if supported by tool):
   Order implements BusinessEntity, Trackable
-  method trackingId() nằm trong woven class
+  method trackingId() lives in the woven class
 ~~~
 
-**Đừng đánh đồng wrapper với woven target class**. Nếu caller giữ raw `Order` thì cast `Trackable` không tự thành công chỉ vì một proxy khác có interface ấy. Nếu source compiler không được cung cấp introduced type contract, nó cũng không tự cho phép `new Order().trackingId()`.
+**Do not equate a wrapper with a woven target class.** If a caller holds raw `Order`, casting to `Trackable` does not succeed merely because another proxy has that interface. If the source compiler is not given the introduced type contract, it also will not allow `new Order().trackingId()`.
 
-### 7.1. Mã nguồn downstream phải nhìn thấy hợp đồng
+### 7.1. Downstream source code must see the contract
 
-Cần xác định:
+Determine:
 
-- Introduction được áp dụng ở compile-time, binary weaving hay load-time?
-- Compiler của client nhìn **raw source**, **woven classfile**, **generated declarations** hay một interface API rõ?
-- IDE, incremental build, language server có hiểu thông tin mới không?
-- Module chạy dùng cùng artifact đã compile không?
-- Một module khác có thể dùng raw JAR và tạo type identity khác không?
+- Is the introduction applied at compile time, binary weaving, or load time?
+- Does the client's compiler see **raw source**, **woven classfile**, **generated declarations**, or an explicit interface API?
+- Do IDEs, incremental builds, and language servers understand the new information?
+- Does the running module use the exact artifact it compiled against?
+- Can another module use a raw JAR and produce a different type identity?
 
-**Client compile với woven API nhưng chạy raw JAR** là một kiểu mismatch dễ gây lỗi linkage/runtime; không thể khắc phục chỉ bằng unit test advice logic.
+**Client compiling against the woven API yet running the raw JAR** is a mismatch prone to linkage/runtime errors; it cannot be solved by unit testing advice logic alone.
 
-### 7.2. Khi binary cũ chạy trên woven class mới
+### 7.2. When an old binary runs on a new woven class
 
-Nếu member mà binary cũ cần vẫn giữ nguyên, lời gọi có thể chạy. Nhưng introduced interface có thể đổi behavior ngoài ý định: `instanceof Trackable` bắt đầu true; reflective serializer thấy getter mới; behavioral pointcut có thể match những methods mới.
+If members needed by the old binary remain intact, calls may run. However, the introduced interface can alter behavior unintentionally: `instanceof Trackable` starts returning true; reflective serializers see new getters; behavioral pointcuts may match new methods.
 
-### 7.3. Khi binary mới chạy trên raw class cũ
+### 7.3. When a new binary runs on an old raw class
 
-Một client mới compile gọi `Order.trackingId()` có thể gặp lỗi nếu runtime nạp `Order` raw chưa có method. Đây là **lỗi artifact compatibility**, không nhất thiết do business code sai. Phải test cả **new-client + expected woven artifact** và **old-client + new woven artifact**.
+A newly compiled client calling `Order.trackingId()` can error if runtime loads raw `Order` lacking the method. This is an **artifact compatibility bug**, not necessarily wrong business code. Test both **new-client + expected woven artifact** and **old-client + new woven artifact**.
 
-## 8. Ma trận thay đổi cấu trúc và mức rủi ro
+## 8. Structural change matrix and risk levels
 
-Bảng chỉ là **định hướng kiểm thử**; quy tắc chi tiết còn phụ thuộc JLS, JVM và mô hình AOP.
+The table is **testing guidance**; exact rules also depend on JLS, JVM, and the AOP model.
 
-| Thay đổi | Nguy cơ source | Nguy cơ binary | Vấn đề bổ sung |
+| Change | Source risk | Binary risk | Additional issues |
 | --- | --- | --- | --- |
-| Thêm method tên mới | Thường ít nếu không conflict | Thường giữ old references | API discovery/reflection đổi |
-| Thêm overload | Có thể source vẫn compile nhưng binding khác hoặc ambiguous | Old descriptors thường còn | Semantic drift khi recompile |
-| Xóa/đổi tên member cũ | Client cũ có thể không compile | Có thể `NoSuchMethodError`/`NoSuchFieldError` | Migration |
-| Đổi return/parameter types | Source call hoặc assignments có thể fail | Descriptors thay | Bridge/generics |
-| Đổi instance↔static | Cách invocation thay | Có thể `IncompatibleClassChangeError` | Inheritance semantics |
-| Thu hẹp visibility | Compilation access lỗi | Có thể `IllegalAccessError` | Module boundaries |
-| Thêm interface | Type checking/method conflicts | Tùy resolution/hierarchy | `instanceof`, overload, reflection |
-| Thêm abstract method vào interface | Implementors mới có thể phải bổ sung | Có thể lỗi khi invocation trên old implementor | Default/abstract semantics |
-| Thêm default method | Một số cases compile lại không đúng | Có thể đổi method resolution | Diamond conflicts |
-| Thêm field | Thường ít ảnh hưởng source references cũ | Old field descriptors thường còn | Serialization, ORM |
-| Thêm interface trên proxy | Raw target source không đổi | Caller phải có wrapper đúng | Object identity, alias |
-| Dệt before/after giữ method descriptors | Source API thường không đổi | Linkage có thể giữ | Exceptions/performance/side effects |
-| Thay class hierarchy | Có thể đổi casts/overloads | Có thể lỗi method/class resolution | Dispatch và binary identity |
+| Add method with new name | Usually low if no conflict | Usually preserves old references | API discovery/reflection changes |
+| Add overload | Source may compile yet binding shifts or becomes ambiguous | Old descriptors usually stay | Semantic drift on recompile |
+| Remove/rename old member | Old clients may fail to compile | Possible `NoSuchMethodError`/`NoSuchFieldError` | Migration |
+| Change return/parameter types | Source calls or assignments may fail | Descriptors change | Bridges/generics |
+| Flip instance <-> static | Invocation style changes | Possible `IncompatibleClassChangeError` | Inheritance semantics |
+| Narrow visibility | Compilation access errors | Possible `IllegalAccessError` | Module boundaries |
+| Add interface | Type checking/method conflicts | Depends on resolution/hierarchy | `instanceof`, overloads, reflection |
+| Add abstract method to interface | New implementors may need updates | Possible error when calling on old implementors | Default/abstract semantics |
+| Add default method | Some cases fail recompilation | Can change method resolution | Diamond conflicts |
+| Add field | Usually minor effect on old source references | Old field descriptors usually stay | Serialization, ORM |
+| Add interface on proxy | Raw target source unchanged | Callers must hold right wrapper | Object identity, aliasing |
+| Weave before/after keeping method descriptors | Source API usually unchanged | Linkage can remain | Exceptions/performance/side effects |
+| Change class hierarchy | Can alter casts/overloads | Possible method/class resolution errors | Dispatch and binary identity |
 
-Không suy từ “đều là additive change” rằng một migration an toàn với **mọi** clients. Cần biết overloads, inheritance graph, raw/woven artifacts và điểm quan sát.
+Do not infer from "they are all additive changes" that a migration is safe for **all** clients. Know overloads, inheritance graphs, raw/woven artifacts, and observation points.
 
-## 9. Cơ chế weaving và giới hạn của JVM class schema
+## 9. Weaving mechanisms and JVM class schema limits
 
-Một structural declaration có thể được áp dụng trước khi JVM định nghĩa class:
+A structural declaration can be applied before the JVM defines the class:
 
 ~~~text
 Source or existing binary
          |
          +-> compile-time / binary weaving
-         +-> load-time transform (trước defineClass)
+         +-> load-time transform (before defineClass)
          |
          v
       JVM class definition + verification
@@ -380,119 +380,119 @@ Source or existing binary
       Class objects / instances
 ~~~
 
-Một Java agent có thể biến đổi bytecode, nhưng **redefinition/retransformation một class đã được định nghĩa** qua Instrumentation API thông thường có giới hạn về **schema changes**: không tự do thêm/bớt methods/fields, đổi signatures hay inheritance. Không suy từ khả năng đổi method body lúc chạy rằng có thể hot-add interface vào bất kỳ loaded class nào.
+A Java agent can transform bytecode, yet **redefining/retransforming an already-defined class** via the standard Instrumentation API has limits on **schema changes**: you cannot freely add/remove methods/fields, change signatures, or alter inheritance. Do not infer from the ability to change method bodies at runtime that an interface can be hot-added to any loaded class.
 
-### 9.1. Build-time và load-time có rủi ro khác nhau
+### 9.1. Build-time and load-time carry different risks
 
-- **Build-time weaving:** dễ xác định woven artifact trước khi publish, nhưng phải quản lý compiler, cache và artifact provenance.
-- **Load-time weaving:** linh hoạt hơn khi nạp class, nhưng phụ thuộc transformer/agent startup, classloader, thứ tự định nghĩa class và chính sách runtime.
-- **Runtime proxy:** không đổi target class schema, nhưng chỉ các lời gọi qua proxy và contract của proxy được can thiệp.
-- **Existing loaded class:** structural schema đổi trực tiếp có thể không hỗ trợ, nên restart/redeploy có thể cần.
+- **Build-time weaving:** easier to verify the woven artifact before publishing, yet requires managing compilers, caches, and artifact provenance.
+- **Load-time weaving:** more flexible at class load, yet depends on transformer/agent startup, classloaders, class definition order, and runtime policies.
+- **Runtime proxy:** does not alter target class schema, yet only calls through the proxy and the proxy's contract are intercepted.
+- **Existing loaded class:** direct structural schema changes may be unsupported, so restart/redeploy may be needed.
 
-**Class definition**, **class initialization**, **aspect instantiation** và **advice invocation** là bốn mốc riêng; không đồng nhất chúng.
+**Class definition**, **class initialization**, **aspect instantiation**, and **advice invocation** are four distinct milestones; do not conflate them.
 
-### 9.2. Defining classloader là một phần của type identity
+### 9.2. Defining classloader is part of type identity
 
-Cùng binary class name nhưng do hai defining classloaders khác nhau tạo ra có thể là hai runtime types khác nhau. Trong plugin systems, module A có woven `Order` còn module B có raw `Order`; casting hoặc reflective matching có thể không hoạt động như mong muốn.
+The same binary class name created by two different defining classloaders can be two distinct runtime types. In plugin systems, module A might have woven `Order` while module B has raw `Order`; casting or reflective matching may behave unexpectedly.
 
-Khi debug, ghi **binary name + defining classloader + artifact hash/version**, không chỉ tên class.
+When debugging, log **binary name + defining classloader + artifact hash/version**, not just the class name.
 
-## 10. Reflection và API discovery có thể đổi hành vi ngầm
+## 10. Reflection and API discovery can silently change behavior
 
-Một structural introduction thêm `getAuditId()` hoặc field `auditId` có thể được các công cụ reflection khám phá:
+A structural introduction adding `getAuditId()` or field `auditId` can be discovered by reflection tools:
 
-- JSON serializer nhận property mới theo convention.
-- ORM mapping scan field/getter mới.
-- Plugin registry dò interface vừa được thêm.
-- Schema generator tìm methods/annotations mới.
-- RPC endpoint scanner có thể xem interface mới.
-- Observability tool có thể đếm methods/annotations khác đi.
+- JSON serializers pick up the new property by convention.
+- ORM mappings scan the new field/getter.
+- Plugin registries detect the newly added interface.
+- Schema generators pick up new methods/annotations.
+- RPC endpoint scanners may treat the new interface as endpoints.
+- Observability tools may count methods/annotations differently.
 
-Không phải mọi framework sẽ tự phản ứng như nhau; điều đó tùy cấu hình. Nhưng **reflective surface** là một dạng hợp đồng quan trọng ngoài source/binary compatibility.
+Not every framework reacts identically; that depends on configuration. However, **reflective surface** is an important contract alongside source/binary compatibility.
 
-### 10.1. Kiểm đúng lớp
+### 10.1. Check the exact class
 
-- `Core.class` raw: các members class raw thực sự khai báo.
-- `proxy.getClass()`: các interfaces/methods của proxy.
-- Woven `Core.class`: type đã được engine thay đổi nếu có.
-- Static type client được compile dựa vào: có thể không biết một introduced method.
+- Raw `Core.class`: members actually declared by the raw class.
+- `proxy.getClass()`: interfaces/methods of the proxy.
+- Woven `Core.class`: the type modified by the engine, if any.
+- Static type against which the client compiled: may not know an introduced method.
 
-`getMethods()` liệt kê public methods theo reflection rules, gồm inherited public methods; `getDeclaredMethods()` liệt kê methods **được khai báo trực tiếp** trong class. Không đếm đơn giản methods và cho đó là bằng chứng weaving đúng; còn synthetic/bridge methods do compiler sinh.
+`getMethods()` lists public methods per reflection rules, including inherited public methods; `getDeclaredMethods()` lists methods **declared directly** in the class. Do not merely count methods and treat it as proof of right weaving; compilers also emit synthetic/bridge methods.
 
-### 10.2. Bridge và synthetic methods
+### 10.2. Bridge and synthetic methods
 
-Với generic overrides, compiler có thể tạo bridge methods để duy trì method dispatch sau erasure. Một weaver cũng có thể bổ sung helpers synthetic. Khi so public ABI, kiểm method descriptor và flags, không suy “hai methods cùng tên tức introduction bị chạy trùng”.
+With generic overrides, the compiler can emit bridge methods to preserve method dispatch after erasure. A weaver can also add synthetic helpers. When comparing public ABIs, inspect method descriptors and flags rather than assuming "two methods with the same name means the introduction ran twice."
 
-## 11. Serialization compatibility và data schema
+## 11. Serialization compatibility and data schemas
 
-Một introduced field/property có thể làm dữ liệu được serialize thay đổi dù binary caller vẫn chạy. Đối với Java native serialization, nếu class dùng `serialVersionUID` tính mặc định thì thay đổi class shape có thể ảnh hưởng version UID; ngay cả `serialVersionUID` cố định cũng **không biến mọi data schema change thành an toàn**.
+An introduced field/property can alter serialized data even while binary callers still run. For Java native serialization, if a class uses a default-computed `serialVersionUID`, changing class shape can alter the version UID; even a fixed `serialVersionUID` **does not make every data schema change safe**.
 
-Những tình huống cần test:
+Cases to test:
 
-- Serialized data từ bản cũ đọc bằng bản mới.
-- Dữ liệu mới đọc bởi bản cũ nếu rollback/older clients là yêu cầu.
-- Property vừa được introduce có default/backfill thích hợp không.
-- Getter mới có lộ secrets hoặc tạo cycles trong object graph không.
-- ORM có map field mới ngoài dự kiến không.
-- Binary class name/type hierarchy đã thay có ảnh hưởng serializer không.
-- JSON schema/protocol compatibility của hệ thống bên ngoài có chính sách riêng không.
+- Serialized data from an old version read by the new version.
+- New data read by the old version if rollback/older clients are required.
+- Whether the newly introduced property has appropriate defaults/backfill.
+- Whether a new getter leaks secrets or creates cycles in the object graph.
+- Whether an ORM maps the new field unexpectedly.
+- Whether changed binary class names/type hierarchies affect the serializer.
+- Whether external JSON schemas/protocol compatibility have separate policies.
 
-**Compatibility của persisted data khác compatibility của method invocation.** Chỉ test `javac` và `java` chưa chứng minh schema migration đúng.
+**Compatibility of persisted data differs from compatibility of method invocations.** Simply testing `javac` and `java` does not prove schema migration is right.
 
-## 12. Introduced member và xung đột với cấu trúc đang có
+## 12. Introduced members and collisions with existing structure
 
 ### 12.1. Name collision
 
-Nếu một target đã khai báo `trackingId()` với ý nghĩa riêng, còn aspect giới thiệu `trackingId()` khác, không thể để hai implementations tranh cùng contract mà không có rule cụ thể. Một số công cụ báo conflict, một số có precedence hoặc visibility riêng.
+If a target already declared `trackingId()` with its own meaning, while an aspect introduces a different `trackingId()`, two implementations cannot fight over the same contract without a specific rule. Some tools report a conflict; some have specific precedence or visibility rules.
 
-**Thiết kế tốt:** giới hạn type selectors, đặt tên member có ý nghĩa domain, xây positive/negative tests và fail build khi xung đột chưa được quyết định.
+**Good design:** narrow type selectors, give members domain-meaningful names, write positive/negative tests, and fail builds on unresolved collisions.
 
 ### 12.2. Generic erasure
 
-`List<String>` và `List<Integer>` có cùng erased raw type `List`. Không mặc định hai introduced methods chỉ khác generic type arguments đều tạo overload hợp lệ. Kiểm cả generic signature metadata lẫn JVM descriptors.
+`List<String>` and `List<Integer>` share the same erased raw type `List`. Never assume two introduced methods differing only in generic type arguments create valid overloads. Inspect both generic signature metadata and JVM descriptors.
 
 ### 12.3. Interface default methods
 
-Thêm interface mới có thể làm object đáp ứng một capability mà các thư viện khác tự khám phá. Nếu hai defaults cùng signature cạnh tranh theo hierarchy, compiler/runtime phải có resolution phù hợp. Từng engine có thể giới hạn introductions; không tuyên bố khả năng thêm interface là không điều kiện.
+Adding a new interface can make an object satisfy a capability that other libraries discover automatically. If two defaults with the same signature compete along the hierarchy, compiler/runtime must have valid resolution. Individual engines may restrict introductions; never claim adding interfaces is unconditional.
 
-### 12.4. Visibility, modules và `final`
+### 12.4. Visibility, modules, and `final`
 
-Một subclass proxy không thể subclass Java `final` class bình thường, nhưng bytecode weaving vào một method body và thay type relationship là những cơ chế khác. Java modules, package accessibility, private members, verifier và classloader constraints đều cần xét.
+A subclass proxy cannot subclass a normal Java `final` class, whereas bytecode weaving into a method body and altering type relationships are different mechanisms. Java modules, package accessibility, private members, verifier, and classloader constraints all require evaluation.
 
-Không suy từ một hạn chế của proxy rằng mọi kiểu weaving đều bị giới hạn y hệt.
+Do not generalize a limitation of proxies into assuming every form of weaving shares the exact same limit.
 
-## 13. Binary surface khi structural weaving đổi hoặc rút đi
+## 13. Binary surface when structural weaving changes or is withdrawn
 
-Khi một introduced API đã được client compile sử dụng, nó trở thành **API thật** đối với client ấy, dù source `Order.java` không khai báo rõ.
+Once an introduced API has been used by compiled clients, it becomes a **real API** for those clients, even if `Order.java` source does not explicitly declare it.
 
-Nếu version mới:
-- Xóa introduction `trackingId()`;
-- Chỉ để method ở một proxy thay vì woven target;
-- Đổi return type hoặc field type;
-- Thay target selector nên một số classes không còn được introduce;
+If a new version:
+- Removes the `trackingId()` introduction;
+- Leaves the method only on a proxy instead of the woven target;
+- Changes return type or field type;
+- Alters target selectors so some classes no longer receive the introduction;
 
-thì **client binaries cũ có thể tham chiếu API biến mất**. Lỗi có thể chỉ xuất hiện ở một đường gọi hiếm, khi production thật gọi method đó.
+then **old client binaries may reference a vanished API**. Errors might surface only on a rare call path in real production.
 
-Nguyên tắc: **các public introductions phải được quản lý version như public source methods**. Chúng không “riêng tư” chỉ vì nằm trong file aspect.
+Principle: **public introductions must be versioned just like public source methods**. They are not "private" merely because they live in an aspect file.
 
-## 14. Bảo trì: giảm boilerplate không đồng nghĩa giảm tổng chi phí
+## 14. Maintenance: fewer lines of boilerplate do not mean lower total cost
 
-Một structural aspect có thể thay hàng trăm lần chỉnh source, nhưng mang thêm chi phí:
+A structural aspect can replace hundreds of source edits, yet carries additional costs:
 
-1. **Discoverability:** mở `Order.java` không thấy method đang hiện diện trong woven class.
-2. **Tooling:** IDE/compiler/static analysis phải hiểu introduction.
-3. **Build:** bước weaving, source generation, incremental cache và dependency graph phải chính xác.
-4. **Testing:** thêm các tests source/binary/reflective và woven/raw artifact.
-5. **Debugging:** stacktrace có proxy, synthetic methods hoặc classloader mismatch.
-6. **Deployment:** agent/load ordering và artifact version cần kiểm.
-7. **Versioning:** clients có thể compile dựa trên methods được introduced mà thư viện không nhìn thấy trực tiếp.
-8. **Onboarding:** developer mới cần hiểu crosscutting type contract và join point behavior.
-9. **Migration:** thay engine AOP hoặc rút introduction phải có compatibility shim.
-10. **Security/data contracts:** interface mới có thể mở capabilities và serializer properties.
+1. **Discoverability:** opening `Order.java` does not show methods present in the woven class.
+2. **Tooling:** IDEs/compilers/static analysis must understand introductions.
+3. **Build:** weaving steps, source generation, incremental caches, and dependency graphs must be exact.
+4. **Testing:** extra source/binary/reflective and woven/raw artifact tests.
+5. **Debugging:** stack traces involve proxies, synthetic methods, or classloader mismatches.
+6. **Deployment:** agent/load ordering and artifact versions must be verified.
+7. **Versioning:** clients can compile against introduced methods not directly visible in the library source.
+8. **Onboarding:** new developers must understand crosscutting type contracts and join-point behavior.
+9. **Migration:** switching AOP engines or withdrawing an introduction requires compatibility shims.
+10. **Security/data contracts:** new interfaces can expose capabilities and serializer properties.
 
-Ngược lại, lợi ích có thật khi nhiều types cần **một contract nhất quán**, quy tắc nằm ở một nơi, compiler/weaver đáng tin và test suite có kiểm soát.
+Conversely, benefits are real when many types need **one consistent contract**, rules sit in one place, compilers/weavers are reliable, and the test suite is controlled.
 
-### 14.1. Khung đánh giá chi phí định tính
+### 14.1. Qualitative cost evaluation framework
 
 ~~~text
 Total maintenance cost ≈
@@ -506,19 +506,19 @@ Total maintenance cost ≈
 − consistency errors prevented
 ~~~
 
-Đây chỉ là **mô hình suy nghĩ**, không phải công thức định lượng chung. Điểm cần xem là **blast radius** của một introduction: chọn tất cả types trong package rộng có thể tự mở rộng khi class mới xuất hiện.
+This is merely a **mental model**, not a universal quantitative formula. The key factor is the **blast radius** of an introduction: selecting all types in a broad package can automatically expand as new classes appear.
 
-### 14.2. Cùng một concern có thể dùng adapter thay vì introduction
+### 14.2. The same concern may use an adapter instead of an introduction
 
-Nếu chỉ một API boundary cần `Tagged`, wrapper implementation của `Tagged` có thể dễ bảo trì. Nếu toàn bộ codebase thực sự yêu cầu `Order` ở type-level phải đáp ứng `Trackable` và compiler/tooling hỗ trợ tốt, structural introduction có thể có lợi.
+If only one API boundary needs `Tagged`, a wrapper implementation of `Tagged` can be easier to maintain. If the entire codebase genuinely requires `Order` at the type level to satisfy `Trackable` and compiler/tooling support is solid, structural introduction can pay off.
 
-Không nên chọn weaving khi sửa source trực tiếp hoặc composition đơn giản hơn, nhưng cũng không nên phủ nhận lợi ích của một contract cắt ngang được kiểm soát.
+Do not choose weaving when direct source edits or composition are simpler, yet do not dismiss the benefits of a well-controlled crosscutting contract.
 
-## 15. Thiết kế migration cho API được introduce
+## 15. Designing migration for an introduced API
 
-Nếu muốn đổi `trackingId()` sang `traceId()`, **xóa ngay** method cũ là rủi ro đối với client source và binaries.
+To rename `trackingId()` to `traceId()`, **immediately removing** the old method risks breaking client source and binaries.
 
-Một chiến lược chuyển tiếp có thể là giữ method cũ và forward:
+A transition strategy can keep the old method and forward:
 
 ~~~java
 interface Trackable {
@@ -531,57 +531,57 @@ interface Trackable {
 }
 ~~~
 
-Đây là fragment Java hợp lệ minh họa **API deprecation**, không phải đảm bảo mọi client đã compile với introduced `Order.trackingId()` sẽ link. Cần kiểm **binary owner/descriptor cũ**: một default method trên interface có thể hoặc không thỏa call site cũ, tùy method resolution và nơi method từng được giới thiệu. Đôi khi phải giữ một delegating method đúng contract cũ ngay trên woven class.
+This is a valid Java fragment illustrating **API deprecation**, not a guarantee that every client compiled against introduced `Order.trackingId()` will link. Check the **old binary owner/descriptor**: a default method on an interface may or may not satisfy old call sites depending on method resolution and where the method was originally introduced. Sometimes a delegating method matching the old contract must remain directly on the woven class.
 
-Các bước chuyển tiếp:
+Transition steps:
 
-1. Công bố contract mới.
-2. Giữ compatibility shim của member cũ nếu feasible.
-3. Build old clients và chạy trên new artifact.
-4. Cập nhật clients theo từng release.
-5. Giám sát usage của API deprecated.
-6. Chỉ xóa khi consumers đã di trú hoặc version policy cho phép breaking change.
-7. Ghi hướng rollback cho cả code và serialized data.
-8. Nếu bỏ weaving, chuyển sang explicit interface/adapter hoặc source declaration có khả năng giữ ABI.
+1. Publish the new contract.
+2. Retain a compatibility shim of the old member if feasible.
+3. Build old clients and run against the new artifact.
+4. Update clients across releases.
+5. Monitor usage of the deprecated API.
+6. Remove only after consumers migrate or version policy permits a breaking change.
+7. Document rollback steps for both code and serialized data.
+8. If dropping weaving, migrate to explicit interfaces/adapters or source declarations capable of preserving the ABI.
 
-## 16. Ma trận test cần có
+## 16. Required testing matrix
 
-| Nhóm | Test cụ thể |
+| Group | Specific tests |
 | --- | --- |
-| Source | Compile lại client source cũ với woven API mới |
-| Binary | Chạy client `.class` cũ với library mới |
-| Overload | `null`, generic/primitive overload selection và ambiguity |
+| Source | Recompile old client source against new woven API |
+| Binary | Run old client `.class` against new library |
+| Overload | `null`, generic/primitive overload selection and ambiguity |
 | Introduction | `instanceof`, method/field signatures, visibility |
-| Negative coverage | Classes không được chọn không nhận interface/member |
+| Negative coverage | Unselected classes do not receive interface/members |
 | Reflection | `getMethods`, `getDeclaredMethods`, `isAssignableFrom` |
-| Serialization | Old data → new version, new data → old version nếu yêu cầu |
-| Behavioral | Advice order, exceptions, retry, cached results, side effects |
-| Proxy | Client đi qua proxy vs raw target; self-invocation |
-| Weaving | Đúng classfile đã weave, agent/classloader đúng thời điểm |
-| Deployment | Không nhầm raw/woven JAR, version mismatch |
-| Rollback | Woven→raw, API removed, data schema compatibility |
-| Concurrency | Introduced state có thread-safe và lifecycle đúng |
-| Build | IDE/CLI cùng nhìn API, incremental build không dùng stale output |
+| Serialization | Old data -> new version, new data -> old version if required |
+| Behavioral | Advice ordering, exceptions, retries, cached results, side effects |
+| Proxy | Clients going through proxy vs raw target; self-invocation |
+| Weaving | Right woven classfile, agent/classloader at right phase |
+| Deployment | No mixing raw/woven JARs, version mismatches |
+| Rollback | Woven -> raw, removed APIs, data schema compatibility |
+| Concurrency | Introduced state is thread-safe with proper lifecycle |
+| Build | IDE/CLI see the same API; incremental builds avoid stale outputs |
 
-**Bắt buộc kiểm cả positive lẫn negative coverage.** Chỉ assert `Order` có `Trackable` chưa đủ; có thể `SecretToken` hoặc type không liên quan cũng vô tình được introduce bởi pattern quá rộng.
+**Both positive and negative coverage are mandatory.** Asserting `Order` has `Trackable` is insufficient; `SecretToken` or unrelated types might accidentally receive it from an overly broad pattern.
 
-### 16.1. Không mock mất điều đang cần test
+### 16.1. Do not mock away what needs testing
 
-Unit test một behavioral advice khi gọi trực tiếp method handler không chứng minh structural weaver đã chạy. Tương tự, test một proxy implements interface mới không chứng minh raw target class thực sự bị thay cấu trúc.
+Unit testing behavioral advice by calling the handler method directly does not prove the structural weaver ran. Similarly, testing a proxy implementing a new interface does not prove the raw target class itself was structurally altered.
 
-Integration test phải dùng **artifact/runtime mechanism thực** trong phạm vi khả thi.
+Integration tests must exercise the **real artifact/runtime mechanism** as far as practical.
 
-## 17. Dùng `javap` và ABI snapshots để thấy khác biệt
+## 17. Using `javap` and ABI snapshots to spot differences
 
-JDK có công cụ `javap` cho phép kiểm method signatures/descriptors:
+The JDK provides `javap` to inspect method signatures/descriptors:
 
 ~~~bash
 javap -p -s PublicApi
 ~~~
 
-Để so ba thư viện của ví dụ, đặt classpath tới thư mục library tương ứng; kiểm `id()Ljava/lang/String;` và hai overload `render(...)Ljava/lang/String;`.
+To compare the three libraries in the example, set classpath to each library directory; inspect `id()Ljava/lang/String;` and the two overloads `render(...)Ljava/lang/String;`.
 
-Một ABI baseline có thể ghi:
+An ABI baseline can record:
 
 ~~~text
 PublicApi:
@@ -589,147 +589,147 @@ PublicApi:
   render(Ljava/lang/Object;)Ljava/lang/String;
 ~~~
 
-Phiên bản mới thêm:
+The new version adds:
 
 ~~~text
   render(Ljava/lang/String;)Ljava/lang/String;
 ~~~
 
-Xóa `id()` ở phiên bản sau là một ABI diff có nguy cơ breaking. Nếu dùng structural weaving, **chụp ABI của woven classfiles**, không chỉ raw source. Có thể thêm automated compatibility checks trong CI nhưng vẫn phải test hành vi.
+Removing `id()` in a later version is a breaking ABI diff. If using structural weaving, **snapshot the ABI of woven classfiles**, not just raw source. Automated compatibility checks can be added to CI, yet behavior must still be tested.
 
 ### 17.1. Build provenance
 
-Khi `NoSuchMethodError` xuất hiện, cần xác định:
+When `NoSuchMethodError` appears, determine:
 
-- Method owner/name/descriptor được client yêu cầu.
-- Client compile với library version nào.
-- Runtime đã nạp classfile nào.
-- Woven hay raw artifact?
-- Defining classloader nào?
-- Weaver/agent có chạy trước defineClass không?
-- Module/classpath có cả hai versions không?
-- Aspect type selectors có loại class khỏi introduction không?
+- Method owner/name/descriptor requested by the client.
+- Which library version the client compiled against.
+- Which classfile runtime loaded.
+- Woven or raw artifact?
+- Which defining classloader?
+- Did the weaver/agent run before `defineClass`?
+- Does the module/classpath contain both versions?
+- Did aspect type selectors exclude the class from introduction?
 
-Không vội sửa bằng cách “thêm try/catch” hoặc tăng timeout; đây là lỗi compatibility hoặc deployment cần giải quyết ở nguồn.
+Do not rush to "add a try/catch" or bump timeouts; this is a compatibility or deployment bug that must be fixed at the source.
 
-## 18. Behavioral compatibility cũng chịu tác động của structural change
+## 18. Behavioral compatibility is also affected by structural changes
 
-Khi giới thiệu method/interface mới, các behavioral aspects có thể:
+When introducing new methods/interfaces, behavioral aspects may:
 
-- Match vào method mới do pointcut quá rộng.
-- Ghi event audit mới cho một lời gọi mà trước đây không tồn tại.
-- Làm metrics count tăng do thêm synthetic/bridge methods.
-- Thay advice precedence nếu introduce method kéo thêm một layer.
-- Khiến serializer/reflection gọi introduced getters và kích hoạt code có side effects.
-- Làm một branch `instanceof` bắt đầu chạy.
-- Cho phép caller mới dùng một capability có rủi ro bảo mật.
+- Match the new method due to overly broad pointcuts.
+- Record new audit events for a call that previously did not exist.
+- Increase metrics counts from added synthetic/bridge methods.
+- Alter advice precedence if the introduced method adds a layer.
+- Cause serializers/reflection to invoke introduced getters and trigger side-effecting code.
+- Cause an `instanceof` branch to start executing.
+- Allow callers to invoke a capability carrying security risks.
 
-Do đó kiểm structural ABI xong **chưa đủ**. Test behavioral side effects, exception propagation, timing và những đối tượng không được chọn.
+Hence checking structural ABI alone **is not enough**. Test behavioral side effects, exception propagation, timing, and unselected objects.
 
-### 18.1. Binary compatibility có thể vẫn giữ mà hành vi đổi
+### 18.1. Binary compatibility can hold while behavior changes
 
-Trong thử nghiệm v1/v2, `Client.class` cũ vẫn chạy với v2; method `render(Object)` tồn tại, nên ABI call không bị mất. Nhưng implementation của nó đã đổi từ `Object-v1` sang `Object-v2` dù signature không đổi. Một advice chèn thêm retry thậm chí có thể làm target execute hai lần và tạo side effect trùng.
+In the v1/v2 experiment, old `Client.class` still runs with v2; `render(Object)` exists, so the ABI call is not lost. Yet its implementation changed from `Object-v1` to `Object-v2` even with an unchanged signature. An advice inserting retries could even execute the target twice and produce duplicate side effects.
 
-**Một thư viện tương thích nhị phân không phải thư viện giữ nguyên nghĩa vụ nghiệp vụ.**
+**A binary-compatible library is not necessarily a library preserving business obligations.**
 
-## 19. Những hiểu lầm thường gặp
+## 19. Common misconceptions
 
-1. **“Compile source xanh tức binary cũ chắc chạy.”** Không; phải chạy old binaries.
-2. **“Binary cũ chạy tức source rebuild chọn cùng overload.”** Không; overload resolution diễn ra khi compile.
-3. **“Thêm method luôn an toàn.”** Có thể có overload ambiguity và semantic drift.
-4. **“Giảm số dòng code luôn giảm maintenance cost.”** Weaving/build/compatibility có chi phí riêng.
-5. **“Một introduction chỉ là advice before.”** Không; nó thay đổi contract của type nếu engine thực hỗ trợ.
-6. **“Bytecode weaving nào cũng sửa type hierarchy.”** Không; behavioral weaving có thể chỉ sửa instructions.
-7. **“Proxy implements Tagged nghĩa target implements Tagged.”** Không.
-8. **“Client compiler tự thấy method sẽ weave sau.”** Không nếu không có type information/tooling.
-9. **“NoSuchMethodError có thể catch như lỗi validation.”** Đây là lỗi linkage, không phải policy xử lý nghiệp vụ bình thường.
-10. **“Chỉ so tên method là đủ.”** JVM dùng owner/descriptors/access/kind.
-11. **“Return type không có trong JVM descriptor.”** Sai.
-12. **“Một class name luôn chỉ một runtime type.”** Còn defining loader.
-13. **“Hot reload có thể thêm mọi field/interface ở loaded class.”** Instrumentation schema có giới hạn.
-14. **“Raw artifact test đủ cho woven production.”** Không.
-15. **“Giới thiệu getter không ảnh hưởng serializer.”** Có thể làm thay property discovery.
-16. **“Một default method mới không thể gây conflict.”** Sai trong các hierarchy phù hợp.
-17. **“Giữ serialVersionUID nghĩa mọi schema change an toàn.”** Không.
-18. **“ABI pass nghĩa advice behavior pass.”** Không.
-19. **“Thay method trong aspect không phải public API change.”** Nếu clients gọi introduced member, nó là API thực.
-20. **“Đổi loader không ảnh hưởng casting.”** Runtime identity phụ thuộc loader.
-21. **“Module compile woven, module khác compile raw chắc tương đương.”** Không.
-22. **“Một structural rule match rộng sẽ không ảnh hưởng classes mới.”** Nó có thể tự match classes được thêm.
-23. **“Bỏ structural weaver chỉ xóa dependency.”** Client APIs, artifact và reflection còn phụ thuộc nó.
-24. **“Add interface không đổi behavior.”** `instanceof`, dispatch và reflection có thể đổi.
-25. **“Chỉ test client mới với library mới là đủ.”** Old-client/new-library bắt lỗi binary compatibility.
-26. **“Xóa method cũ ngay vì đã deprecated.”** Old binaries có thể vẫn cần nó.
-27. **“Wrapper và woven target có cùng identity.”** Chúng thường là hai objects hoặc types khác nhau.
-28. **“Source compatibility bảo đảm serializer schema.”** Không.
-29. **“Chạy không lỗi lúc startup là ABI an toàn.”** Một missing method có thể chỉ bị resolve khi gọi.
-30. **“Một test `instanceof` duy nhất chứng minh structural introduction đúng.”** Cần cả chính xác types được/không được chọn, descriptors và toolchain.
+1. **"Green source compilation means old binaries will definitely run."** No; run old binaries.
+2. **"Old binaries running means rebuilt source picks the same overload."** No; overload resolution happens at compile time.
+3. **"Adding methods is always safe."** Overload ambiguity and semantic drift can happen.
+4. **"Fewer lines of code always lowers maintenance cost."** Weaving/build/compatibility carry their own costs.
+5. **"An introduction is just a before advice."** No; it alters the type's contract if the engine truly supports it.
+6. **"Every bytecode weaving tool alters type hierarchies."** No; behavioral weaving may only modify instructions.
+7. **"Proxy implements `Tagged` means target implements `Tagged`."** No.
+8. **"The client compiler automatically sees methods woven later."** Not without type information/tooling.
+9. **"`NoSuchMethodError` can be caught like a validation error."** It is a linkage error, not normal business policy handling.
+10. **"Matching method name alone suffices."** The JVM uses owner/descriptors/access/kind.
+11. **"Return types are not in JVM descriptors."** False.
+12. **"One class name always means one runtime type."** There is also the defining loader.
+13. **"Hot reload can add any field/interface to loaded classes."** Instrumentation schemas have limits.
+14. **"Testing raw artifacts suffices for woven production."** No.
+15. **"Introducing getters does not affect serializers."** It can alter property discovery.
+16. **"A new default method cannot cause conflicts."** False in matching hierarchies.
+17. **"Keeping `serialVersionUID` makes every schema change safe."** No.
+18. **"ABI passing means advice behavior passes."** No.
+19. **"Changing a method in an aspect is not a public API change."** If clients call introduced members, they are real APIs.
+20. **"Changing loaders does not affect casting."** Runtime identity depends on loaders.
+21. **"A module compiled woven and another compiled raw are equivalent."** No.
+22. **"A broad structural rule won't affect new classes."** It can automatically match added classes.
+23. **"Removing a structural weaver just removes a dependency."** Client APIs, artifacts, and reflection still depend on it.
+24. **"Adding an interface does not change behavior."** `instanceof`, dispatch, and reflection can change.
+25. **"Testing only new clients against the new library suffices."** Old-client/new-library catches binary compatibility bugs.
+26. **"Delete old methods right away once deprecated."** Old binaries may still need them.
+27. **"Wrapper and woven target have the same identity."** They are usually different objects or types.
+28. **"Source compatibility guarantees serializer schemas."** No.
+29. **"Running error-free at startup means ABI is safe."** A missing method may only resolve when called.
+30. **"A single `instanceof` test proves structural introduction works."** You also need accuracy of selected/unselected types, descriptors, and toolchain.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-**Câu 1.** Source compatibility khác binary compatibility thế nào?  
-**Đáp án:** Source hỏi có thể compile lại source cũ không; binary hỏi compiled client cũ có resolve/run với library mới không.
+**Question 1.** How does source compatibility differ from binary compatibility?  
+**Answer:** Source asks whether old source can recompile; binary asks whether old compiled clients resolve/run against the new library.
 
-**Câu 2.** V2 thêm `render(String)`, binary client compile với v1 có tự gọi overload mới không?  
-**Đáp án:** Không, descriptor của call cũ vẫn là `render(Object)`.
+**Question 2.** V2 adds `render(String)`; does a client binary compiled against v1 automatically call the new overload?  
+**Answer:** No, the old call's descriptor remains `render(Object)`.
 
-**Câu 3.** Vì sao rebuild client source cũ với v2 lại in `String-v2`?  
-**Đáp án:** `javac` chọn overload `String` cụ thể hơn khi truyền `null`.
+**Question 3.** Why does rebuilding old client source against v2 print `String-v2`?  
+**Answer:** `javac` selects the more specific `String` overload when passing `null`.
 
-**Câu 4.** V3 bỏ `id()`, binary client cũ có thể gặp lỗi gì?  
-**Đáp án:** `NoSuchMethodError` khi lời gọi cần method cũ.
+**Question 4.** V3 removes `id()`; what error can old client binaries hit?  
+**Answer:** `NoSuchMethodError` when the call needs the old method.
 
-**Câu 5.** Thêm interface cho proxy có thêm interface vào raw target class không?  
-**Đáp án:** Không, chỉ proxy object mang contract đó.
+**Question 5.** Does adding an interface to a proxy add that interface to the raw target class?  
+**Answer:** No, only the proxy object carries that contract.
 
-**Câu 6.** Tại sao source compiler chưa thấy introduction thì không thể gọi method mới trực tiếp?  
-**Đáp án:** Compiler cần type information ở thời điểm compile, không tự biết method sẽ được weave về sau.
+**Question 6.** Why can a source compiler not directly call a new method if it hasn't seen the introduction yet?  
+**Answer:** The compiler needs type information at compile time, and does not automatically know methods woven later.
 
-**Câu 7.** Có cần kiểm reflection khi structural introduction thêm field/getter không?  
-**Đáp án:** Có, vì serializer/ORM/schema scanner có thể quan sát sự thay đổi.
+**Question 7.** Should reflection be checked when structural introduction adds fields/getters?  
+**Answer:** Yes, because serializers/ORMs/schema scanners can observe the change.
 
-**Câu 8.** `serialVersionUID` cố định có bảo đảm dữ liệu cũ và mới luôn tương thích?  
-**Đáp án:** Không; còn type/field/schema và custom serialization contracts.
+**Question 8.** Does a fixed `serialVersionUID` guarantee old and new data are always compatible?  
+**Answer:** No; there are still type/field/schema and custom serialization contracts.
 
-**Câu 9.** Một class đã load có chắc hot-add field qua Java Instrumentation API thông thường không?  
-**Đáp án:** Không; schema changes của redefinition/retransformation có giới hạn.
+**Question 9.** Can an already-loaded class reliably hot-add fields via the standard Java Instrumentation API?  
+**Answer:** No; schema changes in redefinition/retransformation are restricted.
 
-**Câu 10.** Vì sao cùng tên class có thể không cast được giữa hai plugins?  
-**Đáp án:** Defining classloader khác tạo runtime type identity khác.
+**Question 10.** Why might two classes with the same name fail to cast between two plugins?  
+**Answer:** Different defining classloaders create distinct runtime type identities.
 
-**Câu 11.** Có thể giữ ABI nhưng vẫn phá behavioral contract không?  
-**Đáp án:** Có, ví dụ đổi implementation, thêm advice retry hoặc overload được chọn khác sau recompilation.
+**Question 11.** Can an ABI be preserved while still breaking behavioral contracts?  
+**Answer:** Yes, e.g., changing implementations, adding retry advice, or selecting a different overload upon recompilation.
 
-**Câu 12.** Trước khi xóa introduced `trackingId()` cần làm gì?  
-**Đáp án:** Kiểm consumers, giữ compatibility shim nếu khả thi, test binaries cũ và lập migration/rollback.
+**Question 12.** Before removing an introduced `trackingId()`, what must be done?  
+**Answer:** Check consumers, keep a compatibility shim if feasible, test old binaries, and plan migration/rollback.
 
-## 21. Checklist trước khi phát hành một structural aspect
+## 21. Checklist before releasing a structural aspect
 
-- [ ] Xác định type được chọn và type **không** được chọn.
-- [ ] Ghi rõ member/interface/field mới cùng descriptor, visibility và lifecycle.
-- [ ] Kiểm xung đột name, generics erasure, defaults, inheritance và access.
-- [ ] Xác định compiler/source processing thấy introduction ở giai đoạn nào.
-- [ ] Build consumer source cũ chống woven artifact mới.
-- [ ] Chạy compiled client cũ chống woven artifact mới.
-- [ ] Test overload selection sau khi biên dịch lại.
-- [ ] So public ABI của woven artifacts, không chỉ raw source.
-- [ ] Test `instanceof`/reflection trên đúng proxy hoặc target class.
-- [ ] Test serializer/ORM và dữ liệu phát hành cũ.
-- [ ] Kiểm aspect mới có làm behavioral pointcut match thêm methods không.
-- [ ] Kiểm exception/result/side effect của những lời gọi đã tồn tại.
-- [ ] Đảm bảo CI artifact giống artifact phát hành.
-- [ ] Không trộn raw/woven JAR sai version trong classpath/module path.
-- [ ] Kiểm load-time transformer/agent trước class definition nếu cần.
-- [ ] Kiểm classloader/module boundaries của ứng dụng.
-- [ ] Xem xét concurrency nếu introduced field có trạng thái mutable.
-- [ ] Ghi deprecation/migration path cho API public bị đổi.
-- [ ] Có rollback plan cho cả code và data schema.
-- [ ] Theo dõi linkage errors/serializer changes sau triển khai.
+- [ ] Identify selected types and types **not** selected.
+- [ ] Document new members/interfaces/fields with descriptors, visibility, and lifecycle.
+- [ ] Check collisions in names, generics erasure, defaults, inheritance, and access.
+- [ ] Identify at what stage compilers/source processing see the introduction.
+- [ ] Build old consumer source against the new woven artifact.
+- [ ] Run old compiled clients against the new woven artifact.
+- [ ] Test overload selection after recompilation.
+- [ ] Diff the public ABI of woven artifacts, not just raw source.
+- [ ] Test `instanceof`/reflection on the exact proxy or target class.
+- [ ] Test serializers/ORMs and previously released data.
+- [ ] Check whether the new aspect causes behavioral pointcuts to match extra methods.
+- [ ] Check exceptions/results/side effects of existing calls.
+- [ ] Ensure the CI artifact matches the release artifact.
+- [ ] Do not mix mismatched raw/woven JAR versions in classpath/module path.
+- [ ] Verify load-time transformers/agents run before class definition if needed.
+- [ ] Check application classloader/module boundaries.
+- [ ] Review concurrency if introduced fields hold mutable state.
+- [ ] Document deprecation/migration paths for altered public APIs.
+- [ ] Have a rollback plan for both code and data schemas.
+- [ ] Monitor linkage errors/serializer changes after deployment.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Tương thích mã nguồn, tương thích nhị phân, tương thích hành vi và chi phí bảo trì** là các trục đánh giá riêng khi AOP thay đổi cấu trúc. Một introduction có thể bổ sung contract cho nhiều types, nhưng cũng tạo rủi ro xung đột method, lệch raw/woven artifact, lỗi JVM linkage, thay overload selection và làm reflection/serialization công bố API mới. Một proxy mở rộng interface chỉ cho **proxy** không đồng nghĩa class target đã được biến đổi.
+**Source compatibility, binary compatibility, behavioral compatibility, and maintenance cost** are distinct evaluation axes when AOP alters structure. An introduction can supply contracts across many types, yet also introduces risks of method collisions, raw/woven artifact drift, JVM linkage errors, shifted overload selection, and reflection/serialization exposing new APIs. A proxy extending interfaces only for the **proxy** does not mean the target class was transformed.
 
-Thử nghiệm Java 17 cho thấy: client binary cũ **giữ nguyên descriptor** khi library thêm overload; cùng source compile lại có thể chọn overload khác; xóa method cũ dẫn đến `NoSuchMethodError` và source compilation failure. Vì vậy khi quản lý structural AOP như một public API, cần **test client cũ ở cả dạng source và binary trên artifact mới**, đồng thời kiểm behavioral regressions, classloaders, reflective surface và khả năng rollback.
+The Java 17 experiment demonstrates: old client binaries **preserve descriptors** when a library adds overloads; recompiling the same source can pick a different overload; removing old methods causes `NoSuchMethodError` and source compilation failure. Therefore, when managing structural AOP as a public API, **test old clients in both source and binary forms against the new artifact**, while checking behavioral regressions, classloaders, reflective surfaces, and rollback capability.
 
-Giá trị của aspect nằm ở khả năng mô-đun hóa concern một cách có chủ đích, không phải biến đổi chương trình mà không cần chịu trách nhiệm về compatibility. **Thiết kế tốt làm rõ ai thấy type contract mới, khi nào nó tồn tại và chi phí vận hành của nó trong suốt vòng đời phiên bản.**
+An aspect's value lies in intentionally modularizing concerns, not altering the program without taking responsibility for compatibility. **Good design makes clear who sees the new type contract, when it exists, and its operational cost across release lifecycles.**

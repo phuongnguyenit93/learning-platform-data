@@ -1,54 +1,54 @@
-# Thiết kế interface riêng cho từng loại sản phẩm theo hành vi người dùng cần
+# Designing Separate Interfaces for Each Product Type Based on Required User Behavior
 
-Trong **Abstract Factory**, một ứng dụng thường cần nhiều **loại sản phẩm** phối hợp với nhau, chẳng hạn `Button` và `Checkbox` của cùng một bộ giao diện. Mỗi loại sản phẩm có hành vi riêng, trong khi mỗi **họ sản phẩm** cung cấp các cách triển khai tương ứng (ví dụ Windows và macOS).
+In **Abstract Factory**, an application typically needs multiple **product types** working together, such as a `Button` and a `Checkbox` from the same UI suite. Each product type has its own behavior, while each **product family** provides the corresponding implementations (for example, Windows and macOS).
 
-Bài học thuộc chương **Thiết kế interface** của chủ đề **Học về abstract factory trong design pattern**. Trọng tâm là xác định người dùng của hệ thống cần làm gì với từng loại sản phẩm, rồi biến những nhu cầu đó thành các hợp đồng rõ ràng để mã nghiệp vụ không phụ thuộc vào lớp cụ thể.
+This lesson belongs to the **Interface Design** chapter of the **Learning Abstract Factory in Design Patterns** topic. The focus is on identifying what users of the system need to do with each product type, then turning those needs into clear contracts so business code does not depend on concrete classes.
 
-## 1. Phân biệt loại sản phẩm, họ sản phẩm và hành vi
+## 1. Distinguishing Product Types, Product Families, and Behavior
 
-Giả sử một ứng dụng cài đặt có hai thành phần:
+Suppose a settings application has two components:
 
-- Nút **Lưu**: cần hiển thị, nhận một hành động khi được nhấn và phát sinh sự kiện nhấn.
-- Ô **Nhận thông báo**: cần hiển thị, cho phép chuyển trạng thái chọn/bỏ chọn và đọc trạng thái hiện tại.
+- A **Save** button: needs to be displayed, accept an action when clicked, and trigger a click event.
+- A **Receive notifications** checkbox: needs to be displayed, allow toggling the checked/unchecked state, and expose its current state.
 
-Ứng dụng chạy trên Windows hoặc macOS; mỗi hệ điều hành có cách thể hiện hai thành phần khác nhau nhưng vẫn phải đáp ứng cùng những thao tác mà màn hình cài đặt sử dụng.
+The application runs on Windows or macOS; each operating system renders the two components differently, yet still must fulfill the same operations used by the settings screen.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Loại sản phẩm (product type) | `Button`, `Checkbox` | Xác định **hành vi** mà mã sử dụng sản phẩm được phép gọi. |
-| Họ sản phẩm (product family) | Windows, macOS | Nhóm các sản phẩm cụ thể được thiết kế để hoạt động nhất quán với nhau. |
-| Sản phẩm cụ thể (concrete product) | `WindowsButton`, `MacCheckbox` | Cài đặt hợp đồng của một loại sản phẩm theo một họ. |
-| Abstract Factory | `WidgetFactory` | Khai báo cách tạo **từng loại** sản phẩm qua kiểu trả về là interface. |
-| Concrete Factory | `WindowsWidgetFactory`, `MacWidgetFactory` | Tạo các sản phẩm cụ thể cùng một họ. |
-| Client | `SettingsScreen` | Sử dụng `Button` và `Checkbox` qua hợp đồng, không cần biết nền tảng. |
+| Product type | `Button`, `Checkbox` | Defines the **behavior** that product-consuming code is allowed to invoke. |
+| Product family | Windows, macOS | Groups concrete products designed to work consistently together. |
+| Concrete product | `WindowsButton`, `MacCheckbox` | Implements the contract of a product type for a specific family. |
+| Abstract Factory | `WidgetFactory` | Declares how to create **each product type** with interface return types. |
+| Concrete Factory | `WindowsWidgetFactory`, `MacWidgetFactory` | Creates concrete products belonging to the same family. |
+| Client | `SettingsScreen` | Uses `Button` and `Checkbox` through their contracts, without needing to know the platform. |
 
-**Điểm mấu chốt:** tạo một interface cho `Button` và một interface cho `Checkbox`, **không** tạo `WindowsProduct` để chứa mọi thao tác của tất cả thành phần, và cũng không tạo interface `WindowsButton` chỉ vì có thêm một hệ điều hành.
+**Key point:** create one interface for `Button` and one interface for `Checkbox`—do **not** create a `WindowsProduct` containing every operation of all components, and do not create a `WindowsButton` interface just because another operating system is added.
 
-## 2. Bắt đầu từ hành vi cần dùng, không bắt đầu từ lớp triển khai
+## 2. Start from Required Behavior, Not from Implementation Classes
 
-Khi thiết kế một loại sản phẩm, hãy phân tích **luồng sử dụng** trước:
+When designing a product type, analyze the **usage flow** first:
 
-1. **Ai sử dụng sản phẩm?** Người dùng cuối thao tác với UI; `SettingsScreen` là client gọi các phương thức của sản phẩm.
-2. **Client cần làm gì?** Hiển thị nút, gán xử lý sự kiện, nhận cú nhấn; hoặc hiển thị checkbox, thay đổi và đọc trạng thái chọn.
-3. **Hành vi nào có ý nghĩa với tất cả biến thể?** Cả nút Windows lẫn nút macOS đều có thể được hiển thị và được nhấn. Cách vẽ, âm thanh hoặc hiệu ứng là chi tiết từng nền tảng.
-4. **Hành vi nào chỉ thuộc một loại sản phẩm?** Việc đọc trạng thái chọn thuộc `Checkbox`, không nên bắt buộc `Button` cài đặt.
-5. **Giá trị trả về và tác dụng phụ là gì?** `isChecked()` trả về trạng thái; `toggle()` đảo trạng thái; `click()` kích hoạt callback đã đăng ký.
+1. **Who uses the product?** End users interact with the UI; `SettingsScreen` is the client calling the product's methods.
+2. **What does the client need to do?** Display a button, attach an event handler, receive clicks; or display a checkbox, change, and read its checked state.
+3. **Which behaviors make sense for all variants?** Both a Windows button and a macOS button can be displayed and clicked. How they are drawn, sounds, or animations are per-platform details.
+4. **Which behaviors belong to only one product type?** Reading the checked state belongs to `Checkbox`; `Button` should not be forced to implement it.
+5. **What are the return values and side effects?** `isChecked()` returns the state; `toggle()` flips the state; `click()` triggers the registered callback.
 
-Ánh xạ từ nhu cầu đến hợp đồng có thể lập như sau:
+The mapping from requirements to contracts can be laid out as follows:
 
-| Nhu cầu của màn hình | Interface chịu trách nhiệm | Phương thức đề xuất | Cam kết chung |
+| Screen requirement | Responsible interface | Proposed method | Shared guarantee |
 | --- | --- | --- | --- |
-| Hiển thị nút Lưu | `Button` | `render()` | Mọi biến thể đều hiển thị được nút. |
-| Xử lý hành động Lưu | `Button` | `setOnClick(Runnable)` và `click()` | Khi có sự kiện nhấn, thực thi hành động đã đăng ký. |
-| Hiển thị tùy chọn thông báo | `Checkbox` | `render()` | Mọi biến thể đều thể hiện trạng thái chọn. |
-| Thay đổi tùy chọn | `Checkbox` | `toggle()` | Mỗi lần gọi đảo trạng thái đúng một lần. |
-| Lưu trạng thái tùy chọn | `Checkbox` | `isChecked()` | Trả về trạng thái hiện tại, không làm thay đổi nó. |
+| Display the Save button | `Button` | `render()` | Every variant can display the button. |
+| Handle the Save action | `Button` | `setOnClick(Runnable)` and `click()` | When a click event occurs, execute the registered action. |
+| Display the notification option | `Checkbox` | `render()` | Every variant represents its checked state. |
+| Change the option | `Checkbox` | `toggle()` | Each call flips the state exactly once. |
+| Save the option state | `Checkbox` | `isChecked()` | Returns the current state without modifying it. |
 
-Trong framework UI thực tế, sự kiện nhấn được hệ thống giao diện phát tới handler. Phương thức `click()` trong ví dụ bên dưới mô phỏng sự kiện đó để minh họa hợp đồng và cho phép chạy ví dụ bằng Java thuần, không phải quy tắc mọi framework đều cần có `click()`.
+In a real UI framework, click events are dispatched by the UI system to the handler. The `click()` method in the example below simulates that event to illustrate the contract and let the example run in plain Java; it is not a rule that every framework must have a `click()` method.
 
-## 3. Khai báo hợp đồng theo loại sản phẩm
+## 3. Declaring Contracts by Product Type
 
-Hai interface sản phẩm chỉ chứa những hành vi thực sự chung cho mọi biến thể của **chính loại sản phẩm đó**:
+The two product interfaces contain only the behaviors truly common to every variant of **that specific product type**:
 
 ```java
 interface Button {
@@ -64,13 +64,13 @@ interface Checkbox {
 }
 ```
 
-Lựa chọn này có ba hệ quả quan trọng:
+This choice has three important consequences:
 
-- **Tách biệt trách nhiệm:** `Button` không cần `isChecked()`; `Checkbox` không cần `setOnClick(...)` nếu màn hình chưa dùng đến sự kiện thay đổi của nó. Nếu sau này xuất hiện yêu cầu theo dõi thay đổi checkbox, có thể cân nhắc bổ sung `setOnChange(...)` cùng quy ước rõ ràng.
-- **Cùng ngữ nghĩa giữa các biến thể:** `WindowsCheckbox.toggle()` và `MacCheckbox.toggle()` phải cùng đảo trạng thái. Khác biệt hình thức không được làm thay đổi ý nghĩa của hành vi.
-- **Giấu chi tiết nền tảng:** interface không chứa `drawWindowsBorder()`, `useMacAnimation()` hay kiểu dữ liệu chỉ một hệ điều hành hiểu.
+- **Separation of responsibilities:** `Button` does not need `isChecked()`; `Checkbox` does not need `setOnClick(...)` if the screen does not yet use its change event. If tracking checkbox changes is needed later, adding `setOnChange(...)` with a clear convention can be considered.
+- **Same semantics across variants:** `WindowsCheckbox.toggle()` and `MacCheckbox.toggle()` must both flip the state. Visual differences must not alter the meaning of the behavior.
+- **Hiding platform details:** interfaces do not contain `drawWindowsBorder()`, `useMacAnimation()`, or types understood by only one operating system.
 
-Sau khi có các loại sản phẩm, Abstract Factory định nghĩa cách tạo ra một bộ tương thích:
+Once the product types exist, the Abstract Factory defines how to create a compatible suite:
 
 ```java
 interface WidgetFactory {
@@ -79,9 +79,9 @@ interface WidgetFactory {
 }
 ```
 
-Kiểu trả về là interface sản phẩm, vì vậy client không cần ép kiểu sang `WindowsButton` hay `MacCheckbox`. Factory chỉ chịu trách nhiệm **khởi tạo sản phẩm**; hành vi của sản phẩm vẫn nằm trong `Button` và `Checkbox`.
+The return types are product interfaces, so the client does not need to cast to `WindowsButton` or `MacCheckbox`. The factory is responsible only for **instantiating products**; product behavior still lives in `Button` and `Checkbox`.
 
-## 4. Sơ đồ quan hệ
+## 4. Relationship Diagram
 
 ```mermaid
 classDiagram
@@ -126,16 +126,16 @@ classDiagram
     SettingsScreen ..> Checkbox : uses
 ```
 
-Nhìn theo hàng ngang, `Button` và `Checkbox` phân chia **hành vi**. Nhìn theo họ Windows/macOS, mỗi concrete factory chọn một **bộ triển khai nhất quán**. Hai chiều phân chia này là cơ sở của Abstract Factory.
+Viewed horizontally, `Button` and `Checkbox` separate **behavior**. Viewed by the Windows/macOS families, each concrete factory selects a **consistent implementation suite**. These two axes of separation form the foundation of Abstract Factory.
 
-## 5. Ví dụ Java hoàn chỉnh
+## 5. Complete Java Example
 
-Ví dụ tạo giao diện cài đặt chạy trên hai nền tảng. Để giữ ví dụ độc lập với thư viện GUI, `render()` ghi thông tin ra console; trong ứng dụng thực, các lớp cụ thể sẽ kết nối với API của nền tảng.
+This example builds a settings UI that runs on two platforms. To keep the example independent of any GUI library, `render()` prints information to the console; in a real application, concrete classes connect to the platform's API.
 
-Lưu toàn bộ mã sau thành `Demo.java`:
+Save all of the following code as `Demo.java`:
 
 ```java
-// 1. Hợp đồng theo từng loại sản phẩm
+// 1. Contracts per product type
 interface Button {
     void render();
     void setOnClick(Runnable action);
@@ -148,13 +148,13 @@ interface Checkbox {
     boolean isChecked();
 }
 
-// 2. Hợp đồng tạo ra một họ sản phẩm
+// 2. Contract for creating a product family
 interface WidgetFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// 3. Các sản phẩm của họ Windows
+// 3. Products of the Windows family
 final class WindowsButton implements Button {
     private Runnable action = () -> {};
 
@@ -194,7 +194,7 @@ final class WindowsCheckbox implements Checkbox {
     }
 }
 
-// 4. Các sản phẩm của họ macOS
+// 4. Products of the macOS family
 final class MacButton implements Button {
     private Runnable action = () -> {};
 
@@ -234,7 +234,7 @@ final class MacCheckbox implements Checkbox {
     }
 }
 
-// 5. Mỗi factory trả về các sản phẩm thuộc cùng họ
+// 5. Each factory returns products belonging to the same family
 final class WindowsWidgetFactory implements WidgetFactory {
     @Override
     public Button createButton() {
@@ -259,7 +259,7 @@ final class MacWidgetFactory implements WidgetFactory {
     }
 }
 
-// 6. Client chỉ làm việc với các interface
+// 6. Client works only with interfaces
 final class SettingsScreen {
     private final Button saveButton;
     private final Checkbox notificationCheckbox;
@@ -279,12 +279,12 @@ final class SettingsScreen {
     }
 
     void simulateUserFlow() {
-        notificationCheckbox.toggle(); // Nguoi dung bat thong bao
-        saveButton.click();             // Nguoi dung nhan Luu
+        notificationCheckbox.toggle(); // User enables notifications
+        saveButton.click();             // User clicks Save
     }
 }
 
-// 7. Composition root chon ho san pham mot lan
+// 7. Composition root selects the product family once
 public class Demo {
     public static void main(String[] args) {
         WidgetFactory factory =
@@ -299,7 +299,7 @@ public class Demo {
 }
 ```
 
-Chạy từ thư mục chứa `Demo.java`:
+Run from the directory containing `Demo.java`:
 
 ```bash
 javac Demo.java
@@ -307,7 +307,7 @@ java Demo windows
 java Demo mac
 ```
 
-Khi chạy `java Demo mac`, kết quả minh họa là:
+When running `java Demo mac`, the sample output is:
 
 ```text
 [macOS] Checkbox thong bao = false
@@ -316,21 +316,21 @@ Khi chạy `java Demo mac`, kết quả minh họa là:
 Da luu: nhan thong bao = true
 ```
 
-Chạy bản Windows cho kết quả tương ứng với tiền tố `[Windows]`, trong khi dòng lưu cài đặt vẫn có cùng ý nghĩa. `SettingsScreen` không hề chứa `if (platform == "mac")`, không khởi tạo `new MacButton()` và không gọi API riêng của macOS.
+Running the Windows variant produces corresponding output with the `[Windows]` prefix, while the saved settings line preserves the exact same meaning. `SettingsScreen` contains no `if (platform == "mac")`, does not instantiate `new MacButton()`, and does not call any macOS-specific API.
 
-Việc ứng dụng chọn concrete factory ở `main` gọi là **composition root**: nơi quyết định triển khai cụ thể và truyền phụ thuộc cho các phần còn lại. Đổi họ sản phẩm chỉ cần thay factory cung cấp cho màn hình.
+Having the application choose the concrete factory in `main` is called the **composition root**: the place where concrete implementations are decided and dependencies are passed to the rest of the system. Switching product families only requires swapping the factory supplied to the screen.
 
-## 6. Những tiêu chí để một interface sản phẩm tốt
+## 6. Criteria for a Good Product Interface
 
-### 6.1. Tên và phương thức mô tả ý nghĩa trong miền bài toán
+### 6.1. Names and Methods Describe Domain Meaning
 
-Ưu tiên các hành vi như `click()`, `toggle()`, `isChecked()`, `show()`, `close()` tùy từng loại sản phẩm. Những tên như `doAction(int mode)` buộc client biết các mã tùy chọn, khó đọc và khó kiểm tra.
+Prefer behaviors such as `click()`, `toggle()`, `isChecked()`, `show()`, and `close()` depending on each product type. Names like `doAction(int mode)` force the client to know option codes, making code harder to read and test.
 
-**Hợp đồng cần nói rõ tính chất hành vi:** `isChecked()` chỉ đọc; `toggle()` đổi trạng thái; `setOnClick(...)` thay callback; `click()` gọi callback hiện tại. Các concrete product phải tuân thủ cùng quy ước, kể cả khi cách thể hiện khác nhau.
+**The contract must clearly specify behavioral semantics:** `isChecked()` only reads; `toggle()` flips the state; `setOnClick(...)` replaces the callback; `click()` invokes the current callback. Concrete products must obey the same rules even when their visual presentation differs.
 
-### 6.2. Không buộc sản phẩm cài đặt hành vi vô nghĩa
+### 6.2. Do Not Force Products to Implement Meaningless Behaviors
 
-Thiết kế sau gom mọi loại sản phẩm vào một interface:
+The following design lumps every product type into one interface:
 
 ```java
 interface Widget {
@@ -340,65 +340,65 @@ interface Widget {
 }
 ```
 
-Một `Button` có thể không có trạng thái chọn để `toggle()`; một `Checkbox` không nhất thiết hỗ trợ `getText()`. Nếu các lớp cài đặt bằng cách ném `UnsupportedOperationException`, client dễ gặp lỗi dù đã lập trình theo interface.
+A `Button` might not have a selection state to `toggle()`; a `Checkbox` does not necessarily support `getText()`. If classes implement these by throwing `UnsupportedOperationException`, clients can easily fail even though they coded against an interface.
 
-Cách khắc phục là **tách interface theo khả năng mà client thực sự sử dụng**, chẳng hạn `Button`, `Checkbox` và `TextField`; tránh gom chúng lại chỉ vì chúng đều là UI component. Đây là cách áp dụng *Interface Segregation Principle*.
+The fix is to **split interfaces by the capabilities the client actually uses**, such as `Button`, `Checkbox`, and `TextField`; avoid merging them merely because they are all UI components. This is how the *Interface Segregation Principle* is applied.
 
-### 6.3. Không rò rỉ chi tiết của một họ vào hợp đồng chung
+### 6.3. Do Not Leak One Family's Details into the Shared Contract
 
-Ví dụ `Button` có `setWindowsAccentColor(...)` sẽ khiến nút macOS phải giả lập API Windows. Hãy đặt thiết lập đặc thù trong adapter, cấu hình factory hoặc lớp triển khai phù hợp. Nếu client thật sự cần một khả năng xuyên nền tảng như `setThemeColor(Color)`, định nghĩa một kiểu `Color` và ngữ nghĩa trung lập với nền tảng, rồi yêu cầu tất cả biến thể hỗ trợ nhất quán.
+For example, giving `Button` a `setWindowsAccentColor(...)` forces macOS buttons to fake a Windows API. Put platform-specific settings in an adapter, factory configuration, or appropriate implementation class. If the client truly needs a cross-platform capability such as `setThemeColor(Color)`, define a platform-neutral `Color` type and semantics, then require all variants to support it consistently.
 
-### 6.4. Tôn trọng khả năng thay thế
+### 6.4. Respect Substitutability
 
-Nếu thay `WindowsCheckbox` bằng `MacCheckbox` mà `toggle()` đột nhiên xóa trạng thái hoặc `isChecked()` có tác dụng phụ, interface không còn đáng tin cậy. Trong Abstract Factory, **khả năng thay thế ở mức hành vi** là điều kiện để đổi cả họ sản phẩm một cách an toàn; đây cũng là tinh thần của *Liskov Substitution Principle*.
+If replacing `WindowsCheckbox` with `MacCheckbox` suddenly causes `toggle()` to clear the state or `isChecked()` to have side effects, the interface is no longer trustworthy. In Abstract Factory, **behavioral substitutability** is the condition for swapping an entire product family safely; this is also the spirit of the *Liskov Substitution Principle*.
 
-### 6.5. Đặt sự nhất quán của cả họ ở factory
+### 6.5. Keep Family Consistency in the Factory
 
-`WindowsWidgetFactory` phải tạo `WindowsButton` cùng `WindowsCheckbox`; `MacWidgetFactory` tương tự. Đừng cho client gọi `createButton("windows")` rồi `createCheckbox("mac")` vì như vậy client tự phối hợp biến thể và factory mất trách nhiệm duy trì một họ nhất quán.
+`WindowsWidgetFactory` must create `WindowsButton` together with `WindowsCheckbox`; `MacWidgetFactory` must do the same. Do not let the client call `createButton("windows")` and then `createCheckbox("mac")`, because then the client coordinates variants itself and the factory loses its responsibility for maintaining a consistent family.
 
-## 7. Mở rộng hệ thống: thêm họ và thêm loại sản phẩm khác nhau thế nào?
+## 7. Extending the System: How Adding a Family Differs from Adding a Product Type
 
-**Thêm một họ sản phẩm** (ví dụ Linux) thường là:
+**Adding a product family** (for example, Linux) typically involves:
 
-1. Cài đặt `LinuxButton implements Button`.
-2. Cài đặt `LinuxCheckbox implements Checkbox`.
-3. Viết `LinuxWidgetFactory implements WidgetFactory`.
-4. Cập nhật nơi chọn factory để có thể chọn Linux.
+1. Implementing `LinuxButton implements Button`.
+2. Implementing `LinuxCheckbox implements Checkbox`.
+3. Writing `LinuxWidgetFactory implements WidgetFactory`.
+4. Updating the factory selection point so Linux can be chosen.
 
-Hợp đồng sản phẩm và màn hình cài đặt không cần đổi **nếu nhu cầu hành vi giữ nguyên**. Đây là thế mạnh của Abstract Factory khi có nhiều biến thể của một bộ sản phẩm ổn định.
+Product contracts and the settings screen do not need to change **if behavioral requirements remain the same**. This is the strength of Abstract Factory when there are many variants of a stable product suite.
 
-**Thêm một loại sản phẩm** (ví dụ `TextField`) thường là:
+**Adding a product type** (for example, `TextField`) typically involves:
 
-1. Phân tích luồng người dùng: nhập, sửa và đọc văn bản; từ đó khai báo `TextField` với các hành vi tương ứng.
-2. Thêm `TextField createTextField()` vào `WidgetFactory`.
-3. Bổ sung triển khai `WindowsTextField`, `MacTextField` và phương thức tạo ở **mọi** concrete factory.
-4. Chỉ cập nhật những client thực sự cần nhập văn bản.
+1. Analyzing the user flow: entering, editing, and reading text; then declaring `TextField` with the corresponding behaviors.
+2. Adding `TextField createTextField()` to `WidgetFactory`.
+3. Adding `WindowsTextField`, `MacTextField`, and the creation method in **every** concrete factory.
+4. Updating only the clients that actually need text input.
 
-Việc thêm loại sản phẩm buộc mọi factory thay đổi là **đánh đổi có chủ ý** của Abstract Factory: mẫu này thuận lợi hơn cho việc thêm *họ mới* so với thường xuyên thêm *loại sản phẩm mới*. Nếu tập loại sản phẩm thay đổi liên tục, cần cân nhắc lại ranh giới factory hoặc cách tổ chức đối tượng.
+Having to modify every factory when adding a product type is an **intentional trade-off** of Abstract Factory: the pattern favors adding *new families* over frequently adding *new product types*. If the set of product types changes constantly, reconsider factory boundaries or object organization.
 
-## 8. Những lỗi thiết kế thường gặp
+## 8. Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách cải thiện |
+| Practice | Problem | Improvement |
 | --- | --- | --- |
-| Một `Widget` chứa tất cả `click()`, `toggle()`, `typeText()` | Nhiều sản phẩm buộc cài đặt phương thức không có ý nghĩa. | Tạo hợp đồng theo loại sản phẩm và nhu cầu tương tác. |
-| `WidgetFactory.create(String type)` trả về `Object` | Client phải truyền chuỗi, ép kiểu và tự kiểm tra lỗi. | Khai báo phương thức có kiểu rõ ràng: `createButton()`, `createCheckbox()`. |
-| `Button` chứa `setWindowsBorder(...)` | Phơi lộ chi tiết nền tảng trong hợp đồng chung. | Giữ chi tiết nền tảng trong concrete product. |
-| Màn hình tự `new WindowsButton()` | Client bị khóa vào một triển khai, khó đổi cả họ. | Inject `WidgetFactory`; làm việc qua `Button`, `Checkbox`. |
-| Factory tạo nút Windows và checkbox macOS | Bộ sản phẩm có thể thiếu nhất quán về cách thể hiện hoặc tương tác. | Concrete factory chọn sản phẩm cùng họ. |
-| `toggle()` ở một nền tảng không đảo trạng thái | Vi phạm hợp đồng hành vi; thay factory làm hỏng logic. | Kiểm tra các quy tắc chung trên mọi triển khai. |
+| A single `Widget` containing `click()`, `toggle()`, `typeText()` | Many products are forced to implement meaningless methods. | Create contracts by product type and interaction needs. |
+| `WidgetFactory.create(String type)` returning `Object` | Client must pass strings, cast, and handle type errors itself. | Declare strongly typed methods: `createButton()`, `createCheckbox()`. |
+| `Button` containing `setWindowsBorder(...)` | Exposes platform details in the shared contract. | Keep platform details inside concrete products. |
+| Screen calling `new WindowsButton()` directly | Client is locked to one implementation, hard to swap families. | Inject `WidgetFactory`; work through `Button` and `Checkbox`. |
+| Factory creating a Windows button and a macOS checkbox | Product suite may lack visual or behavioral consistency. | Concrete factory selects products from the same family. |
+| `toggle()` on one platform not flipping state | Violates the behavioral contract; swapping factories breaks logic. | Verify shared rules across all implementations. |
 
-## 9. Tự kiểm tra thiết kế qua kịch bản
+## 9. Self-Checking the Design Through Scenarios
 
-Trước khi chấp nhận thiết kế interface, có thể tự hỏi:
+Before accepting an interface design, ask yourself:
 
-- **Thử thay thế:** dùng `SettingsScreen` với `WindowsWidgetFactory` và `MacWidgetFactory`. Luồng `toggle() → isChecked() → click()` có cùng ý nghĩa không?
-- **Thử bỏ một phương thức:** nếu xóa phương thức khỏi interface, client nào thực sự bị ảnh hưởng? Nếu không có client nào cần, phương thức có thể đang thừa.
-- **Thử thêm biến thể:** có phải sửa `SettingsScreen` khi hỗ trợ thêm Linux không? Nếu có, kiểm tra xem chi tiết nền tảng đã lọt vào client ở đâu.
-- **Thử thêm loại sản phẩm:** một loại như `TextField` có hợp đồng riêng theo hành vi nhập liệu không? Các factory có cung cấp đủ biến thể không?
-- **Thử lỗi hợp đồng:** nếu callback chưa được gán, nhấn nút sẽ ra sao? Ví dụ chọn hành vi mặc định an toàn là không làm gì; nếu hệ thống yêu cầu bắt buộc phải gán callback, phải quy định và kiểm tra rõ.
+- **Substitutability test:** use `SettingsScreen` with both `WindowsWidgetFactory` and `MacWidgetFactory`. Does the `toggle() → isChecked() → click()` flow have the exact same meaning?
+- **Method-removal test:** if a method is removed from the interface, which client is actually affected? If no client needs it, the method may be redundant.
+- **Add-variant test:** must `SettingsScreen` be modified to support Linux? If so, check where platform details leaked into the client.
+- **Add-product-type test:** does a type like `TextField` have its own contract matching input behavior? Do factories provide all variants?
+- **Contract-failure test:** if no callback is assigned, what happens when the button is clicked? For example, choose a safe no-op default; if the system requires a callback to be assigned, specify and validate it explicitly.
 
-### Bài tập vận dụng
+### Practice Exercise
 
-Mở rộng màn hình cài đặt bằng sản phẩm `Dialog` để xác nhận trước khi lưu. Bắt đầu từ hành vi cần dùng: `show()`, `confirm()`, `cancel()` (có thể thiết kế callback hoặc kết quả phù hợp với luồng ứng dụng). Sau đó tạo `WindowsDialog`, `MacDialog`, bổ sung `createDialog()` vào factory và sửa màn hình chỉ sử dụng interface `Dialog`. Cuối cùng kiểm tra rằng cả hai họ đều thực hiện cùng quy tắc: chỉ lưu khi người dùng xác nhận.
+Extend the settings screen with a `Dialog` product to confirm before saving. Start from the required behaviors: `show()`, `confirm()`, and `cancel()` (you can design callbacks or return values suitable for the application flow). Next, create `WindowsDialog` and `MacDialog`, add `createDialog()` to the factory, and update the screen to use only the `Dialog` interface. Finally, verify that both families enforce the same rule: save only when the user confirms.
 
-**Điểm cần ghi nhớ:** trong Abstract Factory, interface của **mỗi loại sản phẩm** là hợp đồng về hành vi client cần; concrete product quyết định cách thực hiện theo từng họ; còn abstract factory bảo đảm client nhận được các sản phẩm thuộc một họ phù hợp. Khi ranh giới này rõ ràng, hệ thống dễ thay đổi nền tảng mà vẫn giữ ổn định luồng nghiệp vụ.
+**Key takeaway:** in Abstract Factory, the interface of **each product type** is the behavioral contract the client needs; concrete products decide how to fulfill it per family; and the abstract factory ensures the client receives products from a compatible family. When these boundaries are clear, the system can easily switch platforms while keeping business flows stable.

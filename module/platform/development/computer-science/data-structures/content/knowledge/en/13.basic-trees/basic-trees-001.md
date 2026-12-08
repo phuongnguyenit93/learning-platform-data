@@ -1,17 +1,17 @@
-# Cây như quan hệ phân cấp và cây như đồ thị liên thông không chu trình
+# Trees as Hierarchies and Trees as Connected Acyclic Graphs
 
-Một sơ đồ tổ chức, cây thư mục hay cấu trúc phân tích cú pháp thường được vẽ theo kiểu **một nút ở trên, các nút con ở dưới**. Đó là góc nhìn **cây như một quan hệ phân cấp có gốc** (*rooted tree*). Trong lý thuyết đồ thị, cây lại được định nghĩa rất gọn: **một đồ thị vô hướng, liên thông và không có chu trình**. Hai cách nhìn không mâu thuẫn: từ một cây vô hướng, ta có thể **chọn bất kỳ đỉnh nào làm gốc** để tạo quan hệ cha–con; từ một phân cấp hợp lệ, ta có thể **bỏ hướng các liên kết cha–con** để thu được một cây vô hướng.
+An organization chart, a directory tree, or a parse tree is often drawn with **one node on top and child nodes below**. That is the view of **a tree as a rooted hierarchy** (*rooted tree*). In graph theory, however, a tree is defined very concisely: **an undirected, connected, acyclic graph**. These two perspectives do not contradict each other: from an undirected tree, we can **pick any vertex as the root** to establish parent–child relationships; from a valid hierarchy, we can **drop the direction of parent–child links** to obtain an undirected tree.
 
-Bài thuộc chương **Cây cơ bản** trong học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Vì vậy, bài không chỉ giới thiệu thuật ngữ mà còn làm rõ **điều kiện để một cấu trúc thực sự là cây**, những tính chất suy ra từ đó, cách biểu diễn và kiểm tra tính đúng đắn khi lập trình.
+This lesson belongs to the **Basic Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data structure foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. Therefore, the lesson does not just introduce terminology, but also clarifies **the conditions for a structure to actually be a tree**, the properties that follow from them, how to represent trees, and how to validate correctness when programming.
 
-## 1. Hai góc nhìn của cùng một cấu trúc
+## 1. Two Perspectives on the Same Structure
 
-### 1.1. Góc nhìn phân cấp: ai là cha, ai là con?
+### 1.1. The Hierarchy Perspective: Who Is the Parent, Who Is the Child?
 
-Một cây có gốc tổ chức các nút theo quan hệ **cha–con**:
+A rooted tree organizes nodes according to **parent–child** relationships:
 
 ```text
-                 A (gốc)
+                 A (root)
                 / \
                B   C
               / \   \
@@ -20,91 +20,91 @@ Một cây có gốc tổ chức các nút theo quan hệ **cha–con**:
                G
 ```
 
-Ta đọc sơ đồ từ gốc `A`:
+We read the diagram from root `A`:
 
-- `A` là **gốc** (*root*), không có cha.
-- `B` và `C` là **con** của `A`.
-- `B` là **cha** của `D` và `E`.
-- `G` là **con** của `E`.
-- Mỗi nút khác `A` có **đúng một cha**.
-- Mỗi nút được đi tới từ gốc bằng **một chuỗi quan hệ cha–con duy nhất**.
+- `A` is the **root**, having no parent.
+- `B` and `C` are **children** of `A`.
+- `B` is the **parent** of `D` and `E`.
+- `G` is a **child** of `E`.
+- Every node other than `A` has **exactly one parent**.
+- Every node is reached from the root by **a unique chain of parent–child relationships**.
 
-Cách nhìn này hữu ích cho thư mục, DOM, cây biểu thức, phần phân chia công việc hoặc một tổ chức chỉ có một quản lý trực tiếp cho mỗi thành viên. **Thứ tự trái–phải giữa các con** không tự động là một phần của khái niệm cây: chỉ khi bài toán quy định **cây có thứ tự** (*ordered tree*) thì danh sách các con mới có thứ tự mang ý nghĩa.
+This perspective is useful for directories, the DOM, expression trees, work breakdown structures, or an organization with a single direct manager per member. **Left-to-right ordering among children** is not automatically part of the tree concept: only when a problem specifies an **ordered tree** does the list of children carry a meaningful order.
 
-### 1.2. Góc nhìn đồ thị: liên thông và không chu trình
+### 1.2. The Graph Perspective: Connected and Acyclic
 
-Thay vì nói “cha” và “con”, ta xem mỗi nút là một **đỉnh** và mỗi liên kết là một **cạnh vô hướng**:
+Instead of saying "parent" and "child", we treat each node as a **vertex** and each link as an **undirected edge**:
 
 ```text
-    Đỉnh: V = {A, B, C, D, E, F, G}
-    Cạnh: E = {AB, AC, BD, BE, CF, EG}
+    Vertices: V = {A, B, C, D, E, F, G}
+    Edges:    E = {AB, AC, BD, BE, CF, EG}
 ```
 
-Đồ thị này:
+This graph is:
 
-1. **Liên thông** (*connected*): với hai đỉnh bất kỳ, luôn có đường đi giữa chúng.
-2. **Không chu trình** (*acyclic*): không có chu trình vô hướng đơn, tức không thể đi theo các cạnh phân biệt qua một vòng rồi trở lại đỉnh xuất phát mà không chỉ quay ngược ngay trên cạnh vừa đi.
+1. **Connected**: between any two vertices, there is always a path connecting them.
+2. **Acyclic**: there is no simple undirected cycle—that is, you cannot traverse distinct edges around a loop back to the starting vertex without simply retracing the edge you just crossed.
 
-Đây là định nghĩa **cây vô hướng** trên một đồ thị đơn hữu hạn không rỗng:
+This is the definition of an **undirected tree** on a finite, non-empty simple graph:
 
 \[
-T=(V,E)\text{ là cây}\iff T\text{ liên thông và không có chu trình}.
+T=(V,E)\text{ is a tree}\iff T\text{ is connected and acyclic}.
 \]
 
-Không cần chỉ định một gốc để xác định cấu trúc này có phải cây về mặt đồ thị hay không. **Gốc là lựa chọn thêm vào để diễn giải cây như phân cấp.**
+There is no need to designate a root to determine whether this structure is a tree graph-theoretically. **A root is an additional choice made to interpret the tree as a hierarchy.**
 
-### 1.3. Phạm vi giả định
+### 1.3. Scope of Assumptions
 
-Trong bài, khi nói **cây vô hướng**, ta xét **đồ thị đơn hữu hạn**: không có cạnh khuyên `(v,v)`, không có nhiều cạnh song song cùng nối một cặp đỉnh và có ít nhất một đỉnh. Một số giáo trình cho phép “cây rỗng” như một trường hợp quy ước trong lập trình; khi đó cần nêu riêng vì các định lý `|E|=|V|-1` ở đây áp dụng trực tiếp cho **`|V| >= 1`**.
+In this lesson, when referring to an **undirected tree**, we consider a **finite simple graph**: no self-loops `(v,v)`, no parallel multiple edges connecting the same pair of vertices, and at least one vertex. Some textbooks allow an "empty tree" as a programming convention; in such cases, it must be stated separately because the `|E|=|V|-1` theorems here apply directly to **`|V| >= 1`**.
 
-Khi nói **cây có gốc**, ta định hướng mỗi cạnh **từ cha tới con**. Với hướng này, gốc đi tới được mọi nút; mỗi nút khác gốc có đúng một cạnh đi vào từ cha. Một đồ thị có hướng tùy ý **không** trở thành cây chỉ nhờ việc có một đỉnh gọi là “root”.
+When referring to a **rooted tree**, we orient each edge **from parent to child**. With this orientation, the root reaches every node; every node other than the root has exactly one incoming edge from its parent. An arbitrary directed graph does **not** become a tree merely by having a vertex called "root".
 
-## 2. Thuật ngữ: gốc, cha, con, anh chị em và lá
+## 2. Terminology: Root, Parent, Child, Siblings, and Leaf
 
-Quay lại sơ đồ `A, B, C, D, E, F, G`.
+Returning to the `A, B, C, D, E, F, G` diagram.
 
-| Thuật ngữ | Định nghĩa trong cây có gốc | Ví dụ |
+| Term | Definition in a rooted tree | Example |
 | --- | --- | --- |
-| Gốc (*root*) | Nút không có cha | `A` |
-| Cha (*parent*) | Nút đứng ngay trước trên đường từ gốc tới nút đó | Cha của `G` là `E` |
-| Con (*child*) | Nút có cha là nút đang xét | `D`, `E` là con của `B` |
-| Anh chị em (*siblings*) | Các nút có chung cha | `D` và `E` |
-| Tổ tiên (*ancestor*) | Nút nằm trên đường từ gốc đến nút đang xét | `A`, `B`, `E` là tổ tiên của `G` |
-| Hậu duệ (*descendant*) | Nút nằm bên dưới một nút theo quan hệ cha–con | `G` là hậu duệ của `B` |
-| Lá (*leaf*) | Nút không có con | `D`, `F`, `G` |
-| Nút trong (*internal node*) | Nút có ít nhất một con | `A`, `B`, `C`, `E` |
-| Cây con (*subtree*) | Một nút cùng mọi hậu duệ của nó | Cây con tại `B`: `B,D,E,G` |
+| Root | Node with no parent | `A` |
+| Parent | Node immediately preceding on the path from the root to the given node | Parent of `G` is `E` |
+| Child | Node whose parent is the node under consideration | `D`, `E` are children of `B` |
+| Siblings | Nodes sharing the same parent | `D` and `E` |
+| Ancestor | Node lying on the path from the root to the given node | `A`, `B`, `E` are ancestors of `G` |
+| Descendant | Node lying below a node along parent–child relationships | `G` is a descendant of `B` |
+| Leaf | Node with no children | `D`, `F`, `G` |
+| Internal node | Node with at least one child | `A`, `B`, `C`, `E` |
+| Subtree | A node together with all of its descendants | Subtree at `B`: `B,D,E,G` |
 
-**Lưu ý về quy ước:** đôi khi “ancestor” bao gồm cả chính nút đang xét, đôi khi không; thuật ngữ **strict ancestor** luôn loại trừ chính nó. Trong bài này, khi liệt kê tổ tiên của `G`, ta **không** tính `G` là tổ tiên của chính nó.
+**Note on convention:** sometimes "ancestor" includes the node itself, and sometimes it does not; the term **strict ancestor** always excludes the node itself. In this lesson, when listing ancestors of `G`, we do **not** count `G` as an ancestor of itself.
 
-### 2.1. Hai loại “bậc” dễ nhầm
+### 2.1. Two Easily Confused Types of "Degree"
 
-Trong **đồ thị vô hướng**, bậc `degree(v)` là **số cạnh kề** với đỉnh `v`. Trong **cây có gốc**, người ta còn dùng “bậc nút” để chỉ **số con**.
+In an **undirected graph**, the degree `degree(v)` is the **number of edges incident** to vertex `v`. In a **rooted tree**, "node degree" is also used to mean the **number of children**.
 
-Với cách định hướng cha–con:
+With the parent–child orientation:
 
 \[
-\deg_{\text{vô hướng}}(v)=
+\deg_{\text{undirected}}(v)=
 \begin{cases}
-\#\text{con}(v), & v=\text{root},\\
-\#\text{con}(v)+1, & v\ne\text{root}.
+\#\text{children}(v), & v=\text{root},\\
+\#\text{children}(v)+1, & v\ne\text{root}.
 \end{cases}
 \]
 
-Ví dụ `B` có hai con `D`, `E`, nên **số con bằng 2**, nhưng trong đồ thị vô hướng `B` có ba hàng xóm `A,D,E`, nên **bậc vô hướng bằng 3**. Một **lá của cây có gốc** là nút có **0 con**, thường có bậc vô hướng bằng 1 nếu nó không phải gốc.
+For example, `B` has two children `D`, `E`, so its **child count is 2**, whereas in the undirected graph `B` has three neighbors `A,D,E`, so its **undirected degree is 3**. A **leaf of a rooted tree** is a node with **0 children**, which usually has undirected degree 1 if it is not the root.
 
-Riêng cây **chỉ có một đỉnh**, gốc vừa là lá (không có con) vừa có bậc vô hướng **0**. Vì vậy không nên định nghĩa mọi lá là “đỉnh có bậc vô hướng 1” mà không nói rõ trường hợp `n=1` và cách chọn gốc.
+For a tree with **only one vertex**, however, the root is both a leaf (no children) and has undirected degree **0**. Therefore, one should not define every leaf as a "vertex of undirected degree 1" without specifying the `n=1` case and how the root is chosen.
 
-## 3. Độ sâu, mức, chiều cao và đường đi
+## 3. Depth, Level, Height, and Paths
 
-Để đo “xa gốc bao nhiêu”, bài dùng đơn vị **số cạnh**, không phải số đỉnh:
+To measure "how far from the root", this lesson uses **edge count**, not vertex count:
 
-- **Độ sâu** (*depth*) của nút `v`: số cạnh từ gốc tới `v`.
-- **Mức** (*level*): trong bài chọn `level(v) = depth(v)`, nên gốc ở mức 0. Một số tài liệu đánh số mức từ 1; phải kiểm tra quy ước.
-- **Chiều cao** (*height*) của nút `v`: số cạnh trên đường đi dài nhất từ `v` xuống một lá trong cây con của nó.
-- **Chiều cao của cây**: `height(root)`, bằng độ sâu lớn nhất của các nút.
+- **Depth** of node `v`: number of edges from the root to `v`.
+- **Level**: this lesson chooses `level(v) = depth(v)`, so the root is at level 0. Some references number levels starting at 1; always check the convention.
+- **Height** of node `v`: number of edges on the longest path from `v` down to a leaf in its subtree.
+- **Height of the tree**: `height(root)`, equal to the maximum depth among all nodes.
 
-Với cây ví dụ:
+For the example tree:
 
 ```text
                  A           depth=0
@@ -116,53 +116,53 @@ Với cây ví dụ:
                G             depth=3
 ```
 
-| Nút | Depth | Height | Lý do |
+| Node | Depth | Height | Reason |
 | --- | ---: | ---: | --- |
-| `A` | 0 | 3 | Đường dài nhất xuống `G` có 3 cạnh |
-| `B` | 1 | 2 | `B → E → G` dài 2 cạnh |
-| `C` | 1 | 1 | `C → F` dài 1 cạnh |
-| `D` | 2 | 0 | Lá |
+| `A` | 0 | 3 | Longest path down to `G` has 3 edges |
+| `B` | 1 | 2 | `B → E → G` is 2 edges long |
+| `C` | 1 | 1 | `C → F` is 1 edge long |
+| `D` | 2 | 0 | Leaf |
 | `E` | 2 | 1 | `E → G` |
-| `F` | 2 | 0 | Lá |
-| `G` | 3 | 0 | Lá |
+| `F` | 2 | 0 | Leaf |
+| `G` | 3 | 0 | Leaf |
 
-Với nút lá, chiều cao bằng **0** theo đơn vị cạnh. Nếu tài liệu khác tính số **nút** trên đường đi, giá trị chiều cao sẽ lớn hơn 1. Không trộn hai quy ước trong cùng thuật toán hoặc bảng so sánh.
+For a leaf node, the height is **0** in edge units. If another source counts the number of **nodes** on the path, the height value will be larger by 1. Do not mix the two conventions in the same algorithm or comparison table.
 
-### 3.1. Công thức truy hồi chiều cao
+### 3.1. Height Recurrence Formula
 
 \[
 height(v)=
 \begin{cases}
-0, & v\text{ không có con},\\
-1+\max_{c\text{ là con của }v} height(c), & \text{ngược lại}.
+0, & v\text{ has no children},\\
+1+\max_{c\text{ is a child of }v} height(c), & \text{otherwise}.
 \end{cases}
 \]
 
-Trong cây có `n` nút, chiều cao theo số cạnh nằm giữa **0** và **`n-1`**. **Cây nhị phân** không tự bảo đảm chiều cao `O(log n)`: nếu mọi nút chỉ có một con, chiều cao có thể `n-1`. Cần tính cân bằng hoặc ràng buộc hình dạng để đạt chiều cao logarit.
+In a tree with `n` nodes, the height in edges lies between **0** and **`n-1`**. A **binary tree** does not automatically guarantee `O(log n)` height: if every node has only one child, the height can be `n-1`. Balancing or shape constraints are needed to achieve logarithmic height.
 
-### 3.2. Đường đi giữa hai nút
+### 3.2. Path Between Two Nodes
 
-Trong cây vô hướng, giữa `u` và `v` có **chính xác một đường đi đơn**. Ví dụ giữa `D` và `F` là:
+In an undirected tree, between `u` and `v` there is **exactly one simple path**. For example, between `D` and `F` it is:
 
 ```text
 D → B → A → C → F
 ```
 
-Đường đi này dài **4 cạnh**. Với cây có gốc, có thể mô tả nó bằng **tổ tiên chung gần nhất** (*Lowest Common Ancestor – LCA*): từ `u` đi lên `LCA(u,v)`, rồi đi xuống `v`.
+This path is **4 edges** long. In a rooted tree, it can be described using the **Lowest Common Ancestor (LCA)**: go up from `u` to `LCA(u,v)`, then down to `v`.
 
-Nếu `w=LCA(u,v)`, số cạnh của đường đi là:
+If `w=LCA(u,v)`, the number of edges on the path is:
 
 \[
 dist(u,v)=depth(u)+depth(v)-2\,depth(w).
 \]
 
-Ví dụ `LCA(D,F)=A`, nên `dist(D,F)=2+2-2(0)=4`.
+For example, `LCA(D,F)=A`, so `dist(D,F)=2+2-2(0)=4`.
 
-## 4. Biến một cây vô hướng thành phân cấp bằng cách chọn gốc
+## 4. Turning an Undirected Tree into a Hierarchy by Choosing a Root
 
-Xét đồ thị vô hướng có cạnh `AB, AC, BD, BE, CF, EG`. **Không có cạnh nào vốn mang nhãn “cha” hay “con”**. Ta tự chọn gốc.
+Consider the undirected graph with edges `AB, AC, BD, BE, CF, EG`. **No edge inherently carries a "parent" or "child" label**. We choose the root ourselves.
 
-### 4.1. Chọn `A` làm gốc
+### 4.1. Choosing `A` as the Root
 
 ```text
 A
@@ -174,9 +174,9 @@ A
     └── F
 ```
 
-Các liên kết được hiểu theo chiều đi **xa gốc `A`**. Đường từ `A` đến `G` là `A→B→E→G`, nên cha của `G` là `E`.
+The links are interpreted in the direction **away from root `A`**. The path from `A` to `G` is `A→B→E→G`, so the parent of `G` is `E`.
 
-### 4.2. Chọn `B` làm gốc
+### 4.2. Choosing `B` as the Root
 
 ```text
 B
@@ -188,130 +188,130 @@ B
     └── G
 ```
 
-Lúc này `A` là **con** của `B`; `C` là **cháu** của `B`; `D` là **lá**. Dù quan hệ cha–con, độ sâu và chiều cao thay đổi, **tập đỉnh và tập cạnh vô hướng vẫn giữ nguyên**.
+Now `A` is a **child** of `B`; `C` is a **grandchild** of `B`; `D` is a **leaf**. Although parent–child relationships, depths, and heights change, **the vertex set and undirected edge set remain unchanged**.
 
-**Kết luận:** một cây vô hướng có thể được “root” theo nhiều cách. Việc chọn gốc không thêm/xóa cạnh mà tạo **hướng diễn giải** và các thuộc tính phụ thuộc gốc.
+**Conclusion:** an undirected tree can be "rooted" in multiple ways. Choosing a root does not add or remove edges, but rather establishes a **direction of interpretation** and root-dependent attributes.
 
-### 4.3. Vì sao mỗi nút có cha duy nhất sau khi chọn gốc?
+### 4.3. Why Does Every Node Have a Unique Parent After Choosing a Root?
 
-Với một nút `v ≠ root`, tính liên thông bảo đảm có **ít nhất một đường đi** từ gốc đến `v`. Tính không chu trình bảo đảm chỉ có **một đường đi đơn**. Nút đứng ngay trước `v` trên đường ấy vì thế xác định duy nhất: đó là `parent(v)`. Nếu `v` có hai cha khác nhau, sẽ tồn tại hai đường đi đơn khác nhau từ gốc đến `v`, mâu thuẫn tính chất cây.
+For a node `v ≠ root`, connectivity guarantees **at least one path** from the root to `v`. Acyclicity guarantees there is only **one simple path**. The node immediately preceding `v` on that path is therefore uniquely determined: that is `parent(v)`. If `v` had two distinct parents, there would be two different simple paths from the root to `v`, contradicting the tree property.
 
-Định hướng các cạnh ra xa gốc tạo một **cây có hướng ra từ gốc** (*out-arborescence*). Đây là một trường hợp đặc biệt của đồ thị có hướng không chu trình (*DAG*) có thêm ràng buộc **mỗi nút khác gốc chỉ có một cha và mọi nút tới được từ gốc**.
+Orienting edges away from the root creates an **out-arborescence**. This is a special case of a directed acyclic graph (*DAG*) with the extra constraint that **every non-root node has only one parent and every node is reachable from the root**.
 
-## 5. Định lý đặc trưng của cây vô hướng
+## 5. Characterization Theorem of Undirected Trees
 
-Với đồ thị vô hướng đơn hữu hạn có **`n≥1` đỉnh** và **`m` cạnh**, các phát biểu sau là tương đương:
+For a finite simple undirected graph with **`n≥1` vertices** and **`m` edges**, the following statements are equivalent:
 
-1. Đồ thị **liên thông và không có chu trình**.
-2. Giữa **mọi cặp đỉnh phân biệt** có **chính xác một đường đi đơn**.
-3. Đồ thị **liên thông** và **`m=n-1`**.
-4. Đồ thị **không có chu trình** và **`m=n-1`**.
-5. Đồ thị là liên thông và nếu **bỏ bất kỳ một cạnh**, nó trở thành **không liên thông** (*minimal connected*).
-6. Đồ thị là không chu trình và nếu **thêm một cạnh mới nối hai đỉnh chưa kề**, nó sẽ tạo **một chu trình** (*maximal acyclic*, đối với một tập đỉnh cố định). Với `n=1` hoặc cây có hai đỉnh, điều kiện “cạnh chưa có” có thể không có trường hợp thử, nhưng các đặc trưng chính vẫn đúng.
+1. The graph is **connected and acyclic**.
+2. Between **every pair of distinct vertices** there is **exactly one simple path**.
+3. The graph is **connected** and **`m=n-1`**.
+4. The graph is **acyclic** and **`m=n-1`**.
+5. The graph is connected and if **any single edge is removed**, it becomes **disconnected** (*minimal connected*).
+6. The graph is acyclic and if **a new edge is added connecting two non-adjacent vertices**, it creates **a cycle** (*maximal acyclic*, for a fixed vertex set). For `n=1` or a two-vertex tree, the "non-existent edge" condition may have no test case, but the main characterizations still hold.
 
-Điểm cần ghi nhớ:
+Key takeaway:
 
 \[
-\boxed{\text{Cây với }n\ge1\text{ đỉnh có đúng }n-1\text{ cạnh.}}
+\boxed{\text{A tree with }n\ge1\text{ vertices has exactly }n-1\text{ edges.}}
 \]
 
-Tuy nhiên, **chỉ thấy `m=n-1` chưa đủ để kết luận đó là cây**. Cần thêm kiểm tra **liên thông** hoặc **không chu trình**.
+However, **merely seeing `m=n-1` is not enough to conclude it is a tree**. You still need to verify **connectivity** or **acyclicity**.
 
-### 5.1. Phác chứng minh liên thông + không chu trình ⇒ đường đi duy nhất
+### 5.1. Proof Sketch: Connected + Acyclic ⇒ Unique Path
 
-Tính liên thông bảo đảm có ít nhất một đường đi từ `u` đến `v`. Nếu có **hai đường đi đơn khác nhau**, chúng phải tách nhau ở một đỉnh rồi gặp lại ở một đỉnh sau đó; ghép hai đoạn khác nhau tạo ra **một chu trình**. Điều này mâu thuẫn giả thiết không chu trình. Vậy đường đi là duy nhất.
+Connectivity guarantees at least one path from `u` to `v`. If there were **two distinct simple paths**, they would have to diverge at some vertex and meet again at a later vertex; combining the two distinct segments creates **a cycle**. This contradicts the acyclic assumption. Thus the path is unique.
 
-### 5.2. Phác chứng minh cây có `n-1` cạnh
+### 5.2. Proof Sketch: A Tree Has `n-1` Edges
 
-Một cây hữu hạn có ít nhất hai đỉnh luôn có **ít nhất hai đỉnh lá theo nghĩa đồ thị vô hướng** (bậc 1). Lấy một đường đi đơn dài nhất, hai đầu mút của nó không thể có thêm hàng xóm ngoài đường đi, nếu không đường đi chưa dài nhất hoặc tạo chu trình. Vì vậy hai đầu có bậc 1.
+A finite tree with at least two vertices always has **at least two leaf vertices in the undirected graph sense** (degree 1). Take a longest simple path; its two endpoints cannot have any additional neighbors outside the path, otherwise either the path would not be longest or a cycle would be formed. Thus both endpoints have degree 1.
 
-Xóa một lá và cạnh duy nhất kề với nó không làm mất kết nối giữa các đỉnh còn lại và không tạo chu trình. Lặp lại đến khi còn một đỉnh:
+Removing a leaf and its single incident edge neither disconnects the remaining vertices nor creates a cycle. Repeating until one vertex remains:
 
 ```text
-n đỉnh → n-1 đỉnh → ... → 2 đỉnh → 1 đỉnh
-  xóa 1 cạnh mỗi bước, tổng cộng n-1 cạnh
+n vertices → n-1 vertices → ... → 2 vertices → 1 vertex
+  remove 1 edge per step, total n-1 edges
 ```
 
-Do đó cây có `n-1` cạnh. Trường hợp `n=1` có `0` cạnh, cũng khớp công thức.
+Hence the tree has `n-1` edges. The `n=1` case has `0` edges, which also matches the formula.
 
-### 5.3. Vì sao liên thông + `n-1` cạnh ⇒ không chu trình?
+### 5.3. Why Does Connected + `n-1` Edges ⇒ Acyclic?
 
-Một đồ thị liên thông luôn chứa một **cây khung** (*spanning tree*) gồm tất cả `n` đỉnh và đúng `n-1` cạnh, có thể dựng bằng BFS hoặc DFS. Nếu đồ thị ban đầu đã có đúng `n-1` cạnh thì **mọi cạnh của nó** phải là cạnh của cây khung ấy. Vậy đồ thị ban đầu chính là cây khung và không có chu trình.
+A connected graph always contains a **spanning tree** consisting of all `n` vertices and exactly `n-1` edges, which can be constructed via BFS or DFS. If the original graph already has exactly `n-1` edges, then **all of its edges** must be edges of that spanning tree. Hence the original graph is the spanning tree itself and has no cycles.
 
-Ngược lại, một đồ thị **không chu trình** nhưng có `n-1` cạnh cũng phải liên thông: nếu có `c` thành phần liên thông thì nó là một **rừng** (*forest*) với:
+Conversely, an **acyclic** graph with `n-1` edges must also be connected: if it has `c` connected components, it is a **forest** with:
 
 \[
 m=n-c.
 \]
 
-Từ `m=n-1` suy ra `c=1`, tức liên thông.
+From `m=n-1` it follows that `c=1`, i.e., connected.
 
-### 5.4. Cạnh nào của cây cũng là cầu
+### 5.4. Every Edge of a Tree Is a Bridge
 
-Trong cây, xóa một cạnh `(u,v)` sẽ tách cây thành **hai thành phần liên thông**. Nếu sau xóa vẫn còn đường đi từ `u` đến `v`, thêm cạnh đã xóa trở lại sẽ tạo một chu trình trong cây ban đầu, điều không thể xảy ra.
+In a tree, deleting an edge `(u,v)` splits the tree into **two connected components**. If a path from `u` to `v` still remained after deletion, adding the removed edge back would create a cycle in the original tree, which is impossible.
 
-Theo ngôn ngữ đồ thị, mọi cạnh của cây là **cầu** (*bridge*). Điều này giải thích vì sao đường đi giữa mọi cặp đỉnh là duy nhất và vì sao việc thay đổi quan hệ cha–con có thể làm phân cấp bị tách rời.
+In graph terminology, every edge of a tree is a **bridge**. This explains why the path between every pair of vertices is unique and why changing parent–child relationships can disconnect a hierarchy.
 
-### 5.5. Thêm một cạnh mới sẽ tạo chu trình duy nhất
+### 5.5. Adding a New Edge Creates a Unique Cycle
 
-Giả sử hai đỉnh `u` và `v` trong cây **chưa có cạnh nối trực tiếp**. Chúng đã có đúng một đường đi đơn `P(u,v)`. Khi thêm cạnh `(u,v)`, đường `P(u,v)` và cạnh mới ghép thành một chu trình. Vì trước đó cây không có chu trình và chỉ thêm một cạnh, đó là **chu trình mới duy nhất**.
+Suppose two vertices `u` and `v` in a tree **do not yet have a direct edge**. They already have a unique simple path `P(u,v)`. When edge `(u,v)` is added, path `P(u,v)` and the new edge combine to form a cycle. Since the tree was previously acyclic and only one edge was added, this is the **unique new cycle**.
 
-Ví dụ thêm `D—F` vào cây ở mục 1 tạo chu trình:
+For example, adding `D—F` to the tree in Section 1 creates the cycle:
 
 ```text
 D — B — A — C — F — D
 ```
 
-Đây là cơ sở của nhiều thuật toán trên đồ thị, gồm xây dựng cây khung và phát hiện chu trình khi thêm cạnh.
+This is the basis of many graph algorithms, including spanning tree construction and cycle detection when adding edges.
 
-## 6. Đếm cạnh, tổng số con và tổng bậc
+## 6. Counting Edges, Total Children, and Total Degree
 
-Với cây `n` đỉnh, `n-1` cạnh vô hướng, định lý bắt tay trong đồ thị cho:
+For a tree with `n` vertices and `n-1` undirected edges, the handshaking lemma in graph theory gives:
 
 \[
 \sum_{v\in V} \deg(v)=2|E|=2(n-1).
 \]
 
-Trong cây có gốc, mỗi cạnh nối **một cha với một con**; mỗi nút trừ gốc có đúng một cha. Do đó:
+In a rooted tree, each edge connects **one parent to one child**; every node except the root has exactly one parent. Therefore:
 
 \[
 \sum_{v\in V} \#children(v)=n-1.
 \]
 
-Ví dụ cây `A,B,C,D,E,F,G` có 7 nút và 6 cạnh. Số con lần lượt là:
+For example, the tree `A,B,C,D,E,F,G` has 7 nodes and 6 edges. The child counts are:
 
 ```text
 A:2, B:2, C:1, D:0, E:1, F:0, G:0
-Tổng số con = 2+2+1+0+1+0+0 = 6 = n-1
+Total children = 2+2+1+0+1+0+0 = 6 = n-1
 ```
 
-Số bậc vô hướng của các đỉnh:
+The undirected degrees of the vertices are:
 
 ```text
 deg(A)=2, deg(B)=3, deg(C)=2,
 deg(D)=1, deg(E)=2, deg(F)=1, deg(G)=1
-Tổng bậc = 12 = 2*6
+Total degree = 12 = 2*6
 ```
 
-**Hai phép kiểm tra này hữu ích để phát hiện dữ liệu sai**, nhưng riêng tổng cạnh đúng vẫn không chứng minh rằng cấu trúc liên thông. Cần kiểm tra cả điều kiện kết nối hoặc không chu trình.
+**These two checks are useful for catching invalid data**, but a correct edge total alone still does not prove that the structure is connected. You must also check connectivity or acyclicity.
 
-### 6.1. Rừng và số thành phần
+### 6.1. Forests and Component Counts
 
-Một **rừng** là đồ thị vô hướng không có chu trình, có thể gồm nhiều cây rời nhau. Nếu có `c` thành phần liên thông và tổng cộng `n` đỉnh:
+A **forest** is an acyclic undirected graph, which may consist of multiple disjoint trees. If there are `c` connected components and `n` total vertices:
 
 \[
 |E|=n-c.
 \]
 
-Với rừng gồm ba thành phần có lần lượt `4, 2, 1` đỉnh, tổng `n=7`, số cạnh là `(4-1)+(2-1)+(1-1)=4=7-3`.
+For a forest of three components having `4, 2, 1` vertices respectively, total `n=7`, the edge count is `(4-1)+(2-1)+(1-1)=4=7-3`.
 
-Một tập nhiều cây gốc độc lập, ví dụ một danh sách các thư mục cấp cao nhất, thường được gọi là **rừng có gốc**. Có thể thêm một **gốc ảo** nối với tất cả gốc hiện có nếu bài toán muốn biểu diễn bằng một cây duy nhất, nhưng việc này **thay đổi tập đỉnh và tập cạnh** nên cần nói rõ.
+A collection of multiple independent rooted trees, such as a list of top-level directories, is often called a **rooted forest**. A **virtual root** connected to all existing roots can be added if a problem wants to represent it as a single tree, though doing so **changes the vertex set and edge set** and must be stated explicitly.
 
-## 7. Những cấu trúc trông giống cây nhưng không phải cây
+## 7. Structures That Look Like Trees but Are Not Trees
 
-Không phải sơ đồ phân cấp nào vẽ bằng các hộp và mũi tên cũng thỏa định nghĩa cây.
+Not every hierarchical diagram drawn with boxes and arrows satisfies the definition of a tree.
 
-### 7.1. Có chu trình
+### 7.1. Contains a Cycle
 
 ```text
 A ── B
@@ -319,27 +319,27 @@ A ── B
   C
 ```
 
-Ba cạnh `AB, BC, CA` tạo tam giác. Ta có thể đi `A→B→C→A` rồi trở lại điểm xuất phát, nên **không phải cây**.
+The three edges `AB, BC, CA` form a triangle. You can walk `A→B→C→A` and return to the starting point, so it is **not a tree**.
 
-### 7.2. Không liên thông
+### 7.2. Disconnected
 
 ```text
 A ── B      C ── D
 ```
 
-Có hai thành phần liên thông, mỗi thành phần là một cây; toàn bộ cấu trúc là **rừng**, không phải một cây.
+There are two connected components, each of which is a tree; the whole structure is a **forest**, not a single tree.
 
-### 7.3. Có đúng `n-1` cạnh nhưng vẫn không phải cây
+### 7.3. Has Exactly `n-1` Edges but Is Still Not a Tree
 
 ```text
-A ── B        D (cô lập)
+A ── B        D (isolated)
  \  /
   C
 ```
 
-Có `n=4` đỉnh và `m=3=n-1` cạnh, nhưng tam giác `A,B,C` có chu trình và `D` không kết nối với chúng. **Đếm cạnh không đủ**: cần kiểm tra liên thông hoặc không chu trình.
+There are `n=4` vertices and `m=3=n-1` edges, but the triangle `A,B,C` has a cycle and `D` is disconnected from them. **Counting edges is not enough**: you must verify connectivity or acyclicity.
 
-### 7.4. Một nút có hai cha: DAG nhưng không phải cây phân cấp thông thường
+### 7.4. A Node Has Two Parents: A DAG, Not an Ordinary Hierarchical Tree
 
 ```text
         A
@@ -349,21 +349,21 @@ Có `n=4` đỉnh và `m=3=n-1` cạnh, nhưng tam giác `A,B,C` có chu trình 
         D
 ```
 
-Nếu mũi tên hướng từ trên xuống, `D` có **hai cha** là `B` và `C`. Đồ thị có hướng này có thể **không có chu trình có hướng**, tức là một **DAG**, nhưng **không phải cây có gốc** với quy tắc mỗi nút khác gốc chỉ có một cha. Bỏ hướng các cạnh cho ta chu trình vô hướng `A—B—D—C—A`.
+If arrows point downward, `D` has **two parents**, `B` and `C`. This directed graph may have **no directed cycles**—making it a **DAG**—but it is **not a rooted tree** under the rule that every non-root node has only one parent. Dropping edge directions yields the undirected cycle `A—B—D—C—A`.
 
-Điều này xuất hiện trong công việc có **nhiều người quản lý**, khóa học có **nhiều điều kiện tiên quyết**, hệ thống phụ thuộc gói phần mềm và taxonomy cho phép **nhiều danh mục cha**. Khi đó nên dùng **DAG hoặc đồ thị**, không ép dữ liệu vào cây nếu điều đó làm mất thông tin.
+This arises in tasks with **multiple managers**, courses with **multiple prerequisites**, software package dependency systems, and taxonomies allowing **multiple parent categories**. In those cases, use a **DAG or graph**, rather than forcing the data into a tree if doing so loses information.
 
-### 7.5. Chỉ có “mỗi nút một cha” vẫn chưa đủ
+### 7.5. "One Parent per Node" Alone Is Still Not Enough
 
-Xét 4 nút với thông tin `parent(A)=null`, `parent(B)=C`, `parent(C)=B`, `parent(D)=A`. Mỗi nút khác `A` đều có đúng một cha, nhưng `B` và `C` tạo **chu trình cha**, không đi tới được `A`. Đây **không phải** cây có gốc hợp lệ.
+Consider 4 nodes with `parent(A)=null`, `parent(B)=C`, `parent(C)=B`, `parent(D)=A`. Every node other than `A` has exactly one parent, yet `B` and `C` form a **parent cycle** and cannot reach `A`. This is **not** a valid rooted tree.
 
-Để kiểm tra phân cấp đúng, cần bảo đảm **một gốc duy nhất**, **mọi nút tới được từ gốc** và **không có chu trình** (hoặc một bộ điều kiện tương đương).
+To validate a hierarchy properly, ensure there is **a single root**, **every node is reachable from the root**, and there are **no cycles** (or an equivalent set of conditions).
 
-## 8. Biểu diễn cây trong bộ nhớ
+## 8. Representing Trees in Memory
 
-Một cây có thể được biểu diễn bằng nhiều cách. Mỗi cách làm một loại thao tác thuận tiện hơn.
+A tree can be represented in several ways. Each representation makes certain operations more convenient.
 
-### 8.1. Nút có danh sách con
+### 8.1. Node with a Children List
 
 ```python
 class Node:
@@ -378,94 +378,94 @@ c = Node("C")
 a.children = [b, c]
 ```
 
-Ưu điểm: biểu diễn trực tiếp phân cấp; đi từ cha xuống con dễ dàng. Nhược điểm: muốn tìm **cha** của một nút cần thêm con trỏ `parent` hoặc phải tìm từ gốc. Nếu muốn cây **không có thứ tự**, bản thân thứ tự phần tử trong `children` chỉ là chi tiết lưu trữ, không nhất thiết là ngữ nghĩa.
+Pros: directly represents the hierarchy; traversing from parent down to children is straightforward. Cons: finding a node's **parent** requires adding a `parent` pointer or searching from the root. If an **unordered** tree is desired, the element order inside `children` is merely a storage detail, not necessarily semantic.
 
-### 8.2. Mảng cha (*parent array*)
+### 8.2. Parent Array
 
-Đánh số đỉnh từ `0` đến `n-1`, giữ `parent[v]`:
+Number vertices from `0` to `n-1` and maintain `parent[v]`:
 
 ```text
-Đỉnh:    0    1    2    3    4    5    6
-Tên:     A    B    C    D    E    F    G
-Cha:    None  0    0    1    1    2    4
+Vertex:  0    1    2    3    4    5    6
+Name:    A    B    C    D    E    F    G
+Parent: None  0    0    1    1    2    4
 ```
 
-**Ưu điểm:** tìm cha **`O(1)`**, thuận tiện đi ngược lên gốc và mô tả mỗi nút đúng một cha. **Nhược điểm:** nếu chỉ có mảng cha, muốn liệt kê mọi con của một nút có thể phải quét tất cả `n` entry, tức **`O(n)`**. Có thể dựng kèm **danh sách con** để liệt kê con trực tiếp nhanh hơn.
+**Pros:** **`O(1)`** parent lookup, convenient for walking up to the root and expressing that each node has exactly one parent. **Cons:** with only a parent array, listing all children of a node may require scanning all `n` entries, i.e., **`O(n)`**. A **children list** can be built alongside it to list direct children faster.
 
-Một mảng cha **không tự bảo đảm hợp lệ**: có thể có chỉ số ngoài miền, nhiều gốc, vòng cha hoặc thành phần không đi tới gốc.
+A parent array **does not guarantee validity on its own**: it may contain out-of-range indices, multiple roots, parent cycles, or components unreachable from the root.
 
-### 8.3. Danh sách kề của đồ thị vô hướng
+### 8.3. Adjacency List of an Undirected Graph
 
 ```python
 adjacency = [
-    [1, 2],       # A = 0, kề B và C
-    [0, 3, 4],    # B = 1, kề A, D, E
-    [0, 5],       # C = 2, kề A, F
+    [1, 2],       # A = 0, adjacent to B and C
+    [0, 3, 4],    # B = 1, adjacent to A, D, E
+    [0, 5],       # C = 2, adjacent to A, F
     [1],          # D = 3
-    [1, 6],       # E = 4, kề B, G
+    [1, 6],       # E = 4, adjacent to B, G
     [2],          # F = 5
     [4],          # G = 6
 ]
 ```
 
-Mỗi cạnh vô hướng `u—v` xuất hiện **hai lần** trong danh sách kề: `v` trong `adjacency[u]` và `u` trong `adjacency[v]`. Vì cây có `n-1` cạnh, tổng số phần tử của các danh sách kề là **`2(n-1)`**.
+Each undirected edge `u—v` appears **twice** in the adjacency list: `v` in `adjacency[u]` and `u` in `adjacency[v]`. Because a tree has `n-1` edges, the total number of entries across all adjacency lists is **`2(n-1)`**.
 
-**Ưu điểm:** biểu diễn trung lập với gốc, duyệt BFS/DFS dễ, chọn gốc khác chỉ cần chạy lại phép duyệt. **Nhược điểm:** nếu chưa có metadata `parent`, chưa biết cạnh nào là cha–con.
+**Pros:** root-neutral representation, easy BFS/DFS traversal, changing the root only requires re-running a traversal. **Cons:** without `parent` metadata, you do not yet know which edges are parent–child.
 
-### 8.4. So sánh các cách biểu diễn
+### 8.4. Comparison of Representations
 
-| Biểu diễn | Tìm cha | Liệt kê con | Đổi gốc | Bộ nhớ cơ bản |
+| Representation | Find parent | List children | Re-root | Basic memory |
 | --- | --- | --- | --- | --- |
-| Nút + `children` | Không trực tiếp nếu thiếu `parent` | Trực tiếp, theo số con | Cần xây lại hướng liên kết | `O(n)` tham chiếu/nút |
-| Mảng `parent` | `O(1)` | `O(n)` nếu không có chỉ mục con | Phải tính lại `parent` | `O(n)` |
-| Mảng `parent` + danh sách con | `O(1)` | `O(k)` với `k` con | Phải cập nhật cả hai cấu trúc | `O(n)` |
-| Danh sách kề vô hướng | Cần chọn gốc/chạy duyệt | Cần định hướng theo gốc | Dễ chọn gốc rồi duyệt lại | `O(n+m)=O(n)` với cây |
-| Ma trận kề `n×n` | Không trực tiếp | Quét một hàng `O(n)` | Không đổi ma trận, nhưng phải định hướng lại | `O(n^2)` |
+| Node + `children` | Not direct without `parent` | Direct, by child count | Must rebuild link directions | `O(n)` references/nodes |
+| `parent` array | `O(1)` | `O(n)` without child index | Must recompute `parent` | `O(n)` |
+| `parent` array + children list | `O(1)` | `O(k)` for `k` children | Must update both structures | `O(n)` |
+| Undirected adjacency list | Requires choosing root/traversing | Requires orienting from root | Easy to pick root and re-traverse | `O(n+m)=O(n)` for trees |
+| `n×n` adjacency matrix | Not direct | Scan one row `O(n)` | Matrix unchanged, must re-orient | `O(n^2)` |
 
-Với cây thưa (`m=n-1`), **danh sách kề thường tiết kiệm hơn ma trận kề**. Tuy nhiên, ma trận kề vẫn hữu ích khi bài toán cần kiểm tra một cạnh bất kỳ theo ô `[u][v]` trong **`O(1)`** và `n` nhỏ.
+For sparse trees (`m=n-1`), **an adjacency list is usually more space-efficient than an adjacency matrix**. However, an adjacency matrix remains useful when a problem needs **`O(1)`** edge checks at cell `[u][v]` and `n` is small.
 
-## 9. Từ danh sách kề tới cây có gốc bằng BFS
+## 9. From Adjacency List to Rooted Tree via BFS
 
-Từ một cây vô hướng, ta chọn gốc `r`, rồi dùng **BFS** (*Breadth-First Search*) để tính cha và độ sâu:
+From an undirected tree, choose root `r`, then use **BFS** (*Breadth-First Search*) to compute parents and depths:
 
 ```text
 root_tree(G, r):
     parent[r] = None
     depth[r] = 0
     queue = [r]
-    đánh dấu r đã thăm
+    mark r as visited
 
-    while queue không rỗng:
-        u = lấy đầu queue
-        for v kề u:
-            if v chưa thăm:
-                đánh dấu v đã thăm
+    while queue is not empty:
+        u = pop front of queue
+        for v adjacent to u:
+            if v is not visited:
+                mark v as visited
                 parent[v] = u
                 depth[v] = depth[u] + 1
-                thêm v vào cuối queue
+                append v to back of queue
 ```
 
-Vì cây không có chu trình, mỗi nút khác gốc được phát hiện qua **cạnh duy nhất trên đường từ gốc**. Do đó `parent[v]` là cha đúng. BFS duyệt theo khoảng cách từ gốc, nên `depth[v]` cũng đúng theo số cạnh.
+Because a tree is acyclic, every non-root node is discovered through **the unique edge on the path from the root**. Thus `parent[v]` is the true parent. BFS traverses by distance from the root, so `depth[v]` is also accurate in edge count.
 
-Trong **đồ thị vô hướng bất kỳ** có chu trình, BFS vẫn có thể tạo ra **một cây BFS** gồm các cạnh dùng để phát hiện đỉnh, nhưng **không phải mọi cạnh của đồ thị gốc đều thuộc cây BFS**. Điều này rất quan trọng: **cây duyệt sinh từ đồ thị không chứng minh đồ thị ban đầu là cây**.
+In an **arbitrary undirected graph** with cycles, BFS can still produce a **BFS tree** consisting of the discovery edges, but **not every edge of the original graph belongs to the BFS tree**. This distinction is critical: **producing a traversal tree from a graph does not prove the original graph is a tree**.
 
-### 9.1. DFS cũng có thể chọn cha, nhưng phải kiểm tra giả thiết
+### 9.1. DFS Can Also Assign Parents, but Assumptions Must Be Checked
 
-**DFS** (*Depth-First Search*) cũng xây được cha và chiều sâu. Trên **cây thật**, đường từ gốc tới mỗi đỉnh là duy nhất nên BFS và DFS xác định **cùng quan hệ cha–con** (bỏ qua thứ tự duyệt các anh chị em). Trên đồ thị có nhiều đường đi, các cây duyệt BFS và DFS có thể **khác nhau**, còn độ sâu trong cây DFS không nhất thiết bằng khoảng cách ngắn nhất của đồ thị gốc.
+**DFS** (*Depth-First Search*) can also build parents and depths. On a **true tree**, the path from the root to each vertex is unique, so BFS and DFS determine **the same parent–child relationships** (ignoring sibling visit order). On graphs with multiple paths, BFS and DFS traversal trees may **differ**, and depth in a DFS tree does not necessarily equal the shortest-path distance in the original graph.
 
-Với danh sách kề, cả BFS và DFS duyệt mọi đỉnh và cạnh trong **`O(n+m)`**, tức **`O(n)`** khi đầu vào đã được xác nhận là một cây. BFS cần hàng đợi; DFS có thể dùng stack hoặc đệ quy. Đệ quy trên một cây dạng chuỗi rất sâu có thể **vượt giới hạn call stack**; dùng stack/hàng đợi tường minh sẽ giúp kiểm soát tài nguyên hơn.
+With adjacency lists, both BFS and DFS visit all vertices and edges in **`O(n+m)`**, which is **`O(n)`** when the input is confirmed to be a tree. BFS requires a queue; DFS can use a stack or recursion. Recursion on a very deep chain-like tree can **exceed the call stack limit**; using an explicit stack or queue gives better resource control.
 
-## 10. Cài đặt Python: xác minh đồ thị là cây và dựng phân cấp
+## 10. Python Implementation: Verifying a Graph Is a Tree and Building the Hierarchy
 
-Đoạn mã dưới đây nhận **đồ thị vô hướng đơn** biểu diễn bằng danh sách kề, với đỉnh `0..n-1`. Nó kiểm tra:
+The code below takes a **simple undirected graph** represented as an adjacency list with vertices `0..n-1`. It checks:
 
-1. Đồ thị không rỗng, gốc hợp lệ.
-2. Các hàng xóm có chỉ số hợp lệ; không có **self-loop** và cạnh lặp.
-3. Danh sách kề **đối xứng**: `v` kề `u` thì `u` phải kề `v`.
-4. Số cạnh **`n-1`**.
-5. Tất cả đỉnh **tới được từ gốc**.
+1. Non-empty graph, valid root.
+2. Neighbor indices are valid; no **self-loops** and no duplicate edges.
+3. **Symmetric** adjacency list: if `v` is adjacent to `u`, then `u` must be adjacent to `v`.
+4. Edge count equals **`n-1`**.
+5. All vertices are **reachable from the root**.
 
-Nhờ định lý ở mục 5, điều kiện **liên thông + `n-1` cạnh** đủ chứng minh không có chu trình. Sau khi xác nhận, mã dựng `parent`, `depth`, `children` và `height`.
+By the theorem in Section 5, **connected + `n-1` edges** suffices to prove acyclicity. After verification, the code constructs `parent`, `depth`, `children`, and `height`.
 
 ```python
 from collections import deque
@@ -474,35 +474,35 @@ from collections import deque
 def describe_tree(adjacency: list[list[int]], root: int = 0) -> dict:
     n = len(adjacency)
     if n == 0:
-        raise ValueError("Ví dụ này yêu cầu cây có ít nhất một đỉnh")
+        raise ValueError("This example requires a tree with at least one vertex")
     if type(root) is not int or not (0 <= root < n):
-        raise ValueError("root không hợp lệ")
+        raise ValueError("Invalid root")
 
-    # 1. Xây tập hàng xóm; kiểm tra self-loop và cạnh lặp.
+    # 1. Build neighbor sets; check for self-loops and duplicate edges.
     neighbor_sets = []
     for u, neighbors in enumerate(adjacency):
         seen = set()
         for v in neighbors:
             if type(v) is not int or not (0 <= v < n):
-                raise ValueError("Đỉnh kề nằm ngoài 0..n-1")
+                raise ValueError("Adjacent vertex out of 0..n-1 range")
             if u == v:
-                raise ValueError("Không cho phép self-loop")
+                raise ValueError("Self-loops are not allowed")
             if v in seen:
-                raise ValueError("Cạnh lặp trong danh sách kề")
+                raise ValueError("Duplicate edge in adjacency list")
             seen.add(v)
         neighbor_sets.append(seen)
 
-    # 2. Mỗi cạnh vô hướng phải xuất hiện ở cả hai phía.
+    # 2. Every undirected edge must appear on both sides.
     for u, neighbors in enumerate(neighbor_sets):
         for v in neighbors:
             if u not in neighbor_sets[v]:
-                raise ValueError("Danh sách kề không đối xứng")
+                raise ValueError("Adjacency list is not symmetric")
 
     twice_edges = sum(len(neighbors) for neighbors in neighbor_sets)
     if twice_edges != 2 * (n - 1):
-        raise ValueError("Số cạnh không bằng n-1")
+        raise ValueError("Edge count does not equal n-1")
 
-    # 3. BFS kiểm tra liên thông và dựng parent/depth.
+    # 3. BFS to verify connectivity and build parent/depth.
     parent = [None] * n
     depth = [-1] * n
     depth[root] = 0
@@ -520,15 +520,15 @@ def describe_tree(adjacency: list[list[int]], root: int = 0) -> dict:
             queue.append(v)
 
     if len(order) != n:
-        raise ValueError("Đồ thị không liên thông")
+        raise ValueError("Graph is not connected")
 
-    # 4. Biểu diễn cây có gốc bằng danh sách con.
+    # 4. Represent the rooted tree with children lists.
     children = [[] for _ in range(n)]
     for v in range(n):
         if v != root:
             children[parent[v]].append(v)
 
-    # 5. Duyệt ngược thứ tự BFS: con luôn được tính trước cha.
+    # 5. Iterate in reverse BFS order: children are always computed before parents.
     height = [0] * n
     for u in reversed(order):
         if children[u]:
@@ -545,7 +545,7 @@ def describe_tree(adjacency: list[list[int]], root: int = 0) -> dict:
     }
 ```
 
-### 10.1. Ví dụ thành công
+### 10.1. Successful Example
 
 ```python
 adj = [
@@ -568,25 +568,25 @@ assert t["tree_height"] == 3
 assert t["children"][1] == [3, 4]
 ```
 
-### 10.2. Phản ví dụ: đủ `n-1` cạnh nhưng không liên thông
+### 10.2. Counterexample: `n-1` Edges Present but Disconnected
 
 ```python
 bad = [
-    [1, 2],  # 0 nối 1 và 2
-    [0, 2],  # tam giác 0-1-2
+    [1, 2],  # 0 connects to 1 and 2
+    [0, 2],  # triangle 0-1-2
     [0, 1],
-    [],      # đỉnh 3 cô lập
+    [],      # vertex 3 is isolated
 ]
 
 try:
     describe_tree(bad)
 except ValueError as error:
-    print(error)  # "Đồ thị không liên thông"
+    print(error)  # "Graph is not connected"
 ```
 
-Đồ thị `bad` có `n=4`, đúng `3=n-1` cạnh, nhưng không phải cây. Phép kiểm tra BFS là bước quyết định để phát hiện lỗi này.
+Graph `bad` has `n=4` and exactly `3=n-1` edges, yet it is not a tree. The BFS check is the decisive step to catch this error.
 
-### 10.3. Trường hợp chỉ một nút
+### 10.3. Single-Node Case
 
 ```python
 single = describe_tree([[]], root=0)
@@ -597,157 +597,157 @@ assert single["height"] == [0]
 assert single["children"] == [[]]
 ```
 
-Đây là cây hợp lệ với một đỉnh, không cạnh và một gốc đồng thời là lá.
+This is a valid tree with one vertex, zero edges, and one root that is simultaneously a leaf.
 
-### 10.4. Độ phức tạp của mã minh họa
+### 10.4. Complexity of the Example Code
 
-Gọi `n` là số đỉnh và `m` là số cạnh:
+Let `n` be the number of vertices and `m` the number of edges:
 
-- Xây tập hàng xóm và kiểm tra đối xứng: **`O(n+m)` kỳ vọng** với phép tra cứu set hash cho số nguyên.
-- Đếm số cạnh, BFS, tạo danh sách con và tính chiều cao: **`O(n+m)`**.
-- Tổng thời gian: **`O(n+m)` kỳ vọng**; riêng khi đầu vào là cây, `m=n-1`, nên **`O(n)`**.
-- Bộ nhớ phụ cho `neighbor_sets`, `parent`, `depth`, `queue`, `order`, `children`, `height`: **`O(n+m)`**, bằng **`O(n)`** với cây.
+- Building neighbor sets and checking symmetry: **`O(n+m)` expected** using hash set lookups for integers.
+- Counting edges, BFS, building children lists, and computing heights: **`O(n+m)`**.
+- Total time: **`O(n+m)` expected**; specifically when the input is a tree, `m=n-1`, so **`O(n)`**.
+- Auxiliary space for `neighbor_sets`, `parent`, `depth`, `queue`, `order`, `children`, `height`: **`O(n+m)`**, which equals **`O(n)`** for a tree.
 
-Phần `height` được tính bằng **thứ tự BFS đảo ngược**: mỗi cha luôn xuất hiện trước con khi BFS bắt đầu từ gốc, nên trong danh sách đảo ngược, chiều cao của các con đã có trước khi tính cha. Đây là ví dụ một **thứ tự xử lý phụ thuộc** giúp tính một thuộc tính phân cấp mà không cần đệ quy.
+`height` is computed using **reverse BFS order**: every parent always appears before its children when BFS starts from the root, so in the reversed list, the heights of all children are already computed before evaluating the parent. This is an example of a **dependency-driven processing order** that computes a hierarchical property without recursion.
 
-**Lưu ý:** mã phục vụ học thuật với dữ liệu đọc tuần tự, không có sửa cạnh đồng thời. Nó không thực hiện kiểm thử bằng cách chạy script trong tài liệu này.
+**Note:** the code is for educational purposes with sequential input data and no concurrent edge modifications. It is not executed as a live script test within this document.
 
-## 11. Kiểm tra cây khi chỉ có mảng cha
+## 11. Validating a Tree with Only a Parent Array
 
-Nhiều hệ thống lưu phân cấp bằng `parent[v]` mà không có danh sách cạnh vô hướng. Ví dụ:
+Many systems store a hierarchy using `parent[v]` without an undirected edge list. For example:
 
 ```text
 parent = [None, 0, 0, 1, 1, 2, 4]
 root = 0
 ```
 
-Để kiểm tra cây có gốc:
+To validate a rooted tree:
 
-1. Đúng **một** nút có `parent=None` (gốc); các nút khác có đúng một cha hợp lệ.
-2. Không có `parent[v]=v` với nút khác gốc.
-3. Đi theo quan hệ cha từ **mọi** nút cuối cùng đều tới **cùng gốc**, không rơi vào vòng.
-4. Nếu biểu diễn có thêm danh sách con, các liên kết cha–con ở hai phía phải **nhất quán**.
+1. Exactly **one** node has `parent=None` (the root); all other nodes have exactly one valid parent.
+2. No non-root node has `parent[v]=v`.
+3. Following parent links from **every** node eventually reaches the **same root**, without falling into a loop.
+4. If the representation also stores children lists, parent–child links on both sides must be **consistent**.
 
-Một cách kiểm tra là dựng danh sách `children` từ `parent`, rồi BFS/DFS từ gốc. Nếu **tất cả `n` đỉnh đều tới được**, và mỗi nút khác gốc có đúng một cha, cấu trúc có đúng `n-1` cạnh định hướng cha–con; nó là cây có gốc hợp lệ.
+One validation approach is to build `children` lists from `parent`, then run BFS/DFS from the root. If **all `n` vertices are reachable**, and every non-root node has exactly one parent, the structure has exactly `n-1` directed parent–child edges; it is a valid rooted tree.
 
-**Sai lầm phổ biến:** chỉ kiểm tra “mọi nút khác root đều có một parent” mà bỏ qua việc tới được root. Một chu trình tách riêng `B↔C` vẫn có thể vượt qua phép kiểm tra đó.
+**Common mistake:** checking only that "every non-root node has a parent" while ignoring reachability from the root. A separate cycle `B↔C` can still pass that check.
 
-### 11.1. Cây có gốc không bắt buộc là cây nhị phân
+### 11.1. A Rooted Tree Need Not Be a Binary Tree
 
-Trong ví dụ, `A` có hai con; nhưng cây tổng quát có thể cho phép **0, 1, 2 hoặc nhiều con**. Một **cây nhị phân** giới hạn mỗi nút có tối đa hai vị trí con thường được phân biệt **trái/phải**. Một **cây tìm kiếm nhị phân (BST)** còn thêm bất biến **thứ tự khóa**; **heap** thêm bất biến ưu tiên cha–con cùng ràng buộc hình dạng.
+In the example, `A` has two children; however, a general tree may allow **0, 1, 2, or more children**. A **binary tree** restricts each node to at most two child slots, usually distinguished as **left/right**. A **binary search tree (BST)** further adds a **key-ordering** invariant; a **heap** adds a parent–child priority invariant along with a shape constraint.
 
-Vì vậy, chỉ nghe từ “tree” không đủ để suy ra:
+Therefore, simply hearing the word "tree" is not enough to infer:
 
-- Mỗi nút có tối đa hai con.
-- Các khóa đã được sắp xếp.
-- Chiều cao `O(log n)`.
-- Phần tử nhỏ nhất hoặc lớn nhất nằm ở gốc.
+- Each node has at most two children.
+- Keys are sorted.
+- Height is `O(log n)`.
+- The minimum or maximum element sits at the root.
 
-Mọi tính chất bổ sung phải xuất phát từ **loại cây cụ thể và bất biến của nó**.
+Any additional property must come from the **specific tree variant and its invariants**.
 
-## 12. Duyệt cây: từ quan hệ phân cấp tới thuật toán
+## 12. Tree Traversal: From Hierarchy to Algorithms
 
-Biết cây có gốc giúp tổ chức các phép duyệt theo ý nghĩa cha–con.
+Knowing a tree is rooted helps organize traversals around parent–child semantics.
 
-### 12.1. Duyệt trước (*preorder DFS*)
+### 12.1. Preorder DFS
 
-Xử lý nút **trước** các cây con. Với thứ tự con trong sơ đồ `B` trước `C`, `D` trước `E`, kết quả:
+Process the node **before** its subtrees. With the diagram's child order (`B` before `C`, `D` before `E`), the output is:
 
 ```text
 A, B, D, E, G, C, F
 ```
 
-Thích hợp khi muốn **tạo cha trước con**, in cấu trúc phân cấp có thụt dòng hoặc xây dựng biểu diễn sao chép.
+Suitable when you want to **create parents before children**, print an indented hierarchy, or construct a copy representation.
 
-### 12.2. Duyệt sau (*postorder DFS*)
+### 12.2. Postorder DFS
 
-Xử lý các cây con **trước** rồi mới xử lý cha:
+Process the subtrees **first**, then process the parent:
 
 ```text
 D, G, E, B, F, C, A
 ```
 
-Thích hợp tính **chiều cao**, kích thước cây con hoặc giải phóng/xóa toàn bộ một cây con khi quyền sở hữu cho phép.
+Suitable for computing **height**, subtree sizes, or freeing/deleting an entire subtree when ownership permits.
 
-### 12.3. Duyệt theo mức (*BFS/level order*)
+### 12.3. Level-Order Traversal (BFS)
 
-Xử lý gốc rồi tới các nút độ sâu 1, 2, 3, ...:
+Process the root, then nodes at depth 1, 2, 3, ...:
 
 ```text
 A, B, C, D, E, F, G
 ```
 
-Thích hợp tính depth hoặc tìm nút gần gốc nhất thỏa một điều kiện. Kết quả ở **cùng một mức** có thể phụ thuộc thứ tự con trong biểu diễn. Nếu cây không có thứ tự, đừng coi thứ tự giữa anh chị em là bất biến.
+Suitable for computing depth or finding the node closest to the root satisfying a condition. Output within the **same level** may depend on child order in the representation. If the tree is unordered, do not treat sibling order as an invariant.
 
-### 12.4. Bảng chi phí
+### 12.4. Cost Table
 
-| Thao tác | Chi phí điển hình | Ghi chú |
+| Operation | Typical cost | Notes |
 | --- | --- | --- |
-| Duyệt toàn bộ cây `n` nút | `O(n)` | Mỗi nút/cạnh được xét số lần hằng số |
-| Tính depth của mọi nút | `O(n)` | BFS/DFS từ gốc |
-| Tính height của mọi nút | `O(n)` | Duyệt từ con về cha |
-| Đi từ một nút lên gốc | `O(depth)` | Nếu có con trỏ cha |
-| Liệt kê `k` con trực tiếp | `O(k)` | Nếu có danh sách con |
-| Duyệt cây con có `s` nút | `O(s)` | Nếu biểu diễn cho phép đi xuống |
-| Kiểm tra khóa/giá trị tùy ý | Có thể `O(n)` | Cây tổng quát không tự là BST/hash map |
+| Traverse entire `n`-node tree | `O(n)` | Each node/edge inspected a constant number of times |
+| Compute depth of all nodes | `O(n)` | BFS/DFS from root |
+| Compute height of all nodes | `O(n)` | Traverse from children toward parent |
+| Walk from a node up to root | `O(depth)` | If parent pointers exist |
+| List `k` direct children | `O(k)` | If children list exists |
+| Traverse a subtree of `s` nodes | `O(s)` | If representation allows descending |
+| Check for an arbitrary key/value | Potentially `O(n)` | A general tree is not automatically a BST/hash map |
 
-**Bộ nhớ duyệt:** BFS có thể phải giữ **một mức rất rộng** trong queue; DFS đệ quy dùng call stack theo **chiều cao `h`**. Với DFS lặp bằng stack tường minh, số mục chờ cũng phụ thuộc cách xếp các con và có thể tới `O(n)` ở cây phân nhánh rất rộng. Vì thế không nên tự động coi mọi cách cài DFS chỉ tốn `O(h)` bộ nhớ.
+**Traversal memory:** BFS may have to hold a **very wide level** in the queue; recursive DFS uses call stack proportional to **height `h`**. With iterative DFS using an explicit stack, the number of pending items also depends on how children are pushed and can reach `O(n)` in a very wide-branching tree. Hence, one should not automatically assume every DFS implementation uses only `O(h)` memory.
 
-## 13. Thao tác cấu trúc: thêm con, cắt cây con và đổi cha
+## 13. Structural Operations: Adding a Child, Cutting a Subtree, and Reparenting
 
-Với một cây có gốc, thao tác cần bảo toàn **không chu trình**, **đường từ gốc tới mọi nút**, và **mỗi nút khác gốc đúng một cha**.
+On a rooted tree, operations must preserve **acyclicity**, **paths from the root to all nodes**, and **a single parent per non-root node**.
 
-### 13.1. Thêm một nút mới làm con
+### 13.1. Adding a New Node as a Child
 
-Nếu `x` là một nút **mới, chưa thuộc cây** và `p` là nút đang có, ta có thể thêm cạnh `p→x`:
+If `x` is a **new node not yet in the tree** and `p` is an existing node, we can add edge `p→x`:
 
 ```text
-Trước:  p             Sau:  p
-                          /
-                         x
+Before:  p             After:  p
+                              /
+                             x
 ```
 
-Thao tác tăng số đỉnh `n` thêm 1, tăng số cạnh `m` thêm 1, nên vẫn có `m=n-1`. Nút mới chỉ nối vào cây qua một cạnh và không thể tạo chu trình vì trước đó chưa thuộc cây. Nếu `x` đã thuộc cây, thao tác thêm cạnh có thể tạo **chu trình**, cần xử lý như **di chuyển cây con** thay vì thêm nút mới.
+This increases vertex count `n` by 1 and edge count `m` by 1, preserving `m=n-1`. The new node connects to the tree via a single edge and cannot create a cycle because it was not previously in the tree. If `x` is already in the tree, adding an edge can create a **cycle**, and must be handled as **moving a subtree** rather than adding a new node.
 
-### 13.2. Cắt một cạnh cha–con
+### 13.2. Cutting a Parent–Child Edge
 
-Nếu cắt cạnh `p→x`, toàn bộ cây con tại `x` tách thành một thành phần riêng. Kết quả là **rừng hai cây**:
+If edge `p→x` is cut, the entire subtree at `x` splits off into a separate component. The result is a **two-tree forest**:
 
 ```text
-Cây gốc còn lại        Cây con tách ra
+Remaining root tree    Detached subtree
         ...                   x
         p                    / \
                              ... ...
 ```
 
-Không thể giữ một cây liên thông duy nhất nếu chỉ xóa cạnh mà không xóa cả cây con hoặc gắn nó trở lại nơi khác. Việc “xóa một nút” vì vậy phải quy định rõ: **xóa cả cây con**, **chỉ xóa nút và nối lại con**, hay **tách cây con khỏi hệ thống**; mỗi lựa chọn có ngữ nghĩa khác nhau.
+A single connected tree cannot be maintained if an edge is simply deleted without deleting the entire subtree or reattaching it elsewhere. "Deleting a node" must therefore be clearly specified: **delete the entire subtree**, **delete only the node and reconnect its children**, or **detach the subtree from the system**; each choice has different semantics.
 
-### 13.3. Chuyển cây con sang cha mới
+### 13.3. Moving a Subtree to a New Parent
 
-Muốn chuyển cây con tại `x` sang dưới nút `q`:
+To move the subtree at `x` under node `q`:
 
-1. `x` không được là gốc nếu vẫn muốn giữ gốc cũ.
-2. `q` phải là nút đang thuộc cây.
-3. **`q` không được nằm trong cây con tại `x`**, kể cả `q=x`.
-4. Tháo cạnh từ cha cũ của `x`, rồi nối `q→x`; cập nhật metadata, độ sâu/chiều cao và các chỉ mục phụ liên quan.
+1. `x` must not be the root if the old root is to be kept.
+2. `q` must be a node currently in the tree.
+3. **`q` must not lie inside the subtree at `x`**, including `q=x`.
+4. Detach the edge from `x`'s old parent, then attach `q→x`; update metadata, depth/height, and any related secondary indices.
 
-Nếu `q` là hậu duệ của `x`, nối `q→x` sẽ tạo vòng cha–con. Đây là một lỗi rất nguy hiểm trong trình quản lý thư mục, UI cây danh mục hoặc hệ thống công việc. Cần **kiểm tra khả năng tới được/cây con** trước khi đổi cha, và nếu dữ liệu có thể bị sửa đồng thời thì thao tác kiểm tra–chuyển phải được đồng bộ.
+If `q` is a descendant of `x`, attaching `q→x` creates a parent–child cycle. This is a dangerous bug in file managers, category tree UIs, or task systems. Always **check reachability/subtree membership** before reparenting, and if data can be modified concurrently, the check-and-move operation must be synchronized.
 
-## 14. Các ứng dụng: lúc nào mô hình cây là đúng?
+## 14. Applications: When Is a Tree Model Right?
 
-### 14.1. Cây thư mục
+### 14.1. Directory Trees
 
-Mỗi thư mục hoặc mục có thể có một **thư mục chứa trực tiếp** trong mô hình phân cấp đơn giản. Đi từ thư mục gốc tới một mục tạo đường đi duy nhất, nên `parent`, `children`, depth và cây con đều có ý nghĩa.
+Each folder or item can have one **direct containing folder** in a simple hierarchy model. Walking from the root directory to an item forms a unique path, so `parent`, `children`, depth, and subtree are all meaningful.
 
-**Giới hạn:** hệ thống tệp thực có thể hỗ trợ **hard link, symbolic link, mount point** hoặc cơ chế tham chiếu khác. Nếu tính cả các liên kết tham chiếu này như cạnh cấu trúc, toàn bộ mạng quan hệ **không còn nhất thiết là một cây**. Khi xây cây thư mục, phải nêu rõ đang xét **quan hệ chứa thư mục chính** hay mọi loại liên kết.
+**Limitation:** real file systems may support **hard links, symbolic links, mount points**, or other reference mechanisms. If these reference links are counted as structural edges, the overall link network is **no longer necessarily a tree**. When building a directory tree, clarify whether you are modeling **primary containment** or all link types.
 
-### 14.2. Sơ đồ tổ chức
+### 14.2. Organization Charts
 
-Một tổ chức **mỗi người có một cấp quản lý trực tiếp**, tất cả báo cáo lên một lãnh đạo cao nhất, có thể mô hình hóa bằng cây có gốc. Nếu một thành viên có hai quản lý trong mô hình **matrix organization**, quan hệ quản lý có thể là **DAG** và không còn phù hợp với cây đơn nhất.
+An organization where **each person has one direct manager**, all reporting up to a single top executive, can be modeled as a rooted tree. If a member has two managers in a **matrix organization**, reporting relationships may form a **DAG** and no longer fit a single-parent tree.
 
-### 14.3. Cây cú pháp và DOM
+### 14.3. Syntax Trees and the DOM
 
-Một cây phân tích biểu thức mô tả các toán tử và toán hạng dưới quan hệ cha–con. Ví dụ:
+An expression parse tree describes operators and operands under parent–child relationships. For example:
 
 ```text
       (+)
@@ -757,31 +757,31 @@ Một cây phân tích biểu thức mô tả các toán tử và toán hạng d
   2     3
 ```
 
-Ở đây mỗi toán hạng có vị trí trong cấu trúc biểu thức; **thứ tự con trái/phải có ý nghĩa** cho nhiều phép toán (đặc biệt `-` hoặc `/`). DOM của tài liệu cũng được tổ chức theo cây nút cha–con trong mô hình cấu trúc, dù các liên kết tham chiếu, sự kiện và quan hệ ngoài DOM có thể không phải cạnh của chính cây ấy.
+Here each operand holds a position in the expression structure; **left/right child order matters** for many operations (especially `-` or `/`). A document's DOM is likewise organized as a parent–child node tree in its structural model, even though reference links, events, and non-DOM relationships may not be edges of that tree itself.
 
-### 14.4. Cây khung trong đồ thị
+### 14.4. Spanning Trees in Graphs
 
-Một mạng đường đi có chu trình không phải cây, nhưng ta có thể chọn **một tập cạnh nối được tất cả đỉnh mà không tạo chu trình**. Tập cạnh đó là **cây khung** (*spanning tree*) nếu đồ thị liên thông.
+A road network with cycles is not a tree, but we can select **a subset of edges that connects all vertices without creating a cycle**. That edge set is a **spanning tree** if the graph is connected.
 
 ```text
-Đồ thị gốc có nhiều tuyến thay thế
-      ↓ chọn n-1 cạnh bảo đảm kết nối
-Cây khung: đường đi giữa hai đỉnh là duy nhất
+Original graph with multiple alternate routes
+      ↓ select n-1 edges ensuring connectivity
+Spanning tree: the path between any two vertices is unique
 ```
 
-Thuật toán **BFS** tạo cây khung theo thứ tự mức từ gốc; trên đồ thị vô hướng không trọng số, đường từ gốc tới mỗi đỉnh trong cây BFS là **đường ngắn nhất theo số cạnh của đồ thị gốc**. **DFS** cũng tạo cây khung, nhưng không bảo đảm đường trong cây DFS là ngắn nhất. Nếu đồ thị có trọng số và cần tổng trọng số nhỏ nhất, bài toán là **minimum spanning tree (MST)** với thuật toán phù hợp.
+**BFS** builds a spanning tree in level order from the root; on an unweighted undirected graph, the path from the root to each vertex in the BFS tree is a **shortest path by edge count in the original graph**. **DFS** also produces a spanning tree, though paths in a DFS tree are not guaranteed to be shortest. If the graph is weighted and minimal total weight is needed, the problem is a **minimum spanning tree (MST)** using an appropriate algorithm.
 
-**Không nhầm cây khung với đồ thị gốc:** những cạnh không chọn vẫn tồn tại trong đồ thị gốc; cây khung chỉ là một **cấu trúc con**.
+**Do not confuse a spanning tree with the original graph:** unselected edges still exist in the original graph; the spanning tree is just a **substructure**.
 
-## 15. Tính chất đường đi duy nhất và bài toán tổ tiên chung
+## 15. The Unique-Path Property and the Lowest Common Ancestor Problem
 
-Một lợi thế đặc biệt của cây là đường đi giữa hai nút duy nhất, không cần lựa chọn giữa nhiều tuyến.
+A special advantage of trees is that the path between any two nodes is unique, requiring no choice among multiple routes.
 
-Giả sử đã có `parent` và `depth`, muốn tìm `LCA(u,v)`:
+Assuming `parent` and `depth` are already available, to find `LCA(u,v)`:
 
-1. Nếu `u` sâu hơn `v`, đi từ `u` lên cha cho đến khi hai nút có cùng độ sâu; làm tương tự cho `v` nếu cần.
-2. Khi cùng độ sâu, đi **cả hai lên một bước** đến khi chúng trùng nhau.
-3. Nút gặp nhau đầu tiên là LCA.
+1. If `u` is deeper than `v`, walk up from `u` to its parent until both nodes are at the same depth; do the same for `v` if needed.
+2. Once at the same depth, move **both up one step at a time** until they meet.
+3. The first node where they meet is the LCA.
 
 ```python
 def lca_with_parents(u, v, parent, depth):
@@ -802,142 +802,142 @@ assert lca_with_parents(3, 5, parents, depths) == 0  # D, F
 assert lca_with_parents(3, 6, parents, depths) == 1  # D, G
 ```
 
-Thuật toán dùng **`O(h)` thời gian** trong cây cao `h` và **`O(1)` bộ nhớ phụ** khi đã có mảng cha/độ sâu. Với nhiều truy vấn LCA, có thể tiền xử lý **binary lifting** trong `O(n log n)` thời gian/bộ nhớ rồi trả lời khoảng **`O(log n)`** mỗi truy vấn. Những kỹ thuật này dựa trên bất biến **cha duy nhất và đường đi duy nhất**; chúng không áp dụng trực tiếp như thế cho một đồ thị có nhiều đường đi.
+The algorithm takes **`O(h)` time** in a tree of height `h` and **`O(1)` auxiliary space** once parent/depth arrays exist. For many LCA queries, **binary lifting** can preprocess in `O(n log n)` time/space and answer in roughly **`O(log n)`** per query. These techniques rely on the **unique parent and unique path** invariant; they do not apply directly in the same way to a graph with multiple paths.
 
-## 16. Kiểm thử các bất biến của cây
+## 16. Testing Tree Invariants
 
-Một bộ kiểm thử tốt phải phân biệt **cây hợp lệ** với cấu trúc vi phạm một điều kiện, kể cả khi phép đếm cạnh vẫn đúng.
+A good test suite must distinguish a **valid tree** from structures violating a condition, even when edge counts happen to match.
 
-| Trường hợp | Liên thông? | Có chu trình? | Có phải cây? |
+| Case | Connected? | Has cycle? | Is a tree? |
 | --- | --- | --- | --- |
-| Một đỉnh, không cạnh | Có (quy ước chuẩn cho 1 đỉnh) | Không | **Có** |
-| Hai đỉnh nối một cạnh | Có | Không | **Có** |
-| Một đường thẳng `A—B—C—D` | Có | Không | **Có** |
-| Một ngôi sao, một tâm nối mọi lá | Có | Không | **Có** |
-| Tam giác `A—B—C—A` | Có | **Có** | Không |
-| Hai thành phần `A—B`, `C—D` | **Không** | Không | Không (rừng) |
-| Tam giác cộng một đỉnh cô lập | **Không** | **Có** | Không, dù `m=n-1` |
-| Hai nút có hai cạnh song song | Không hợp lệ theo mô hình đơn | Không xét | Không thuộc phạm vi cây đơn |
-| Một nút có cạnh `A—A` | Không hợp lệ theo mô hình đơn | Cạnh khuyên | Không |
+| Single vertex, no edges | Yes (standard convention for 1 vertex) | No | **Yes** |
+| Two vertices joined by one edge | Yes | No | **Yes** |
+| A straight line `A—B—C—D` | Yes | No | **Yes** |
+| A star, one center joined to all leaves | Yes | No | **Yes** |
+| Triangle `A—B—C—A` | Yes | **Yes** | No |
+| Two components `A—B`, `C—D` | **No** | No | No (forest) |
+| Triangle plus an isolated vertex | **No** | **Yes** | No, despite `m=n-1` |
+| Two nodes with two parallel edges | Invalid under simple model | Not considered | Outside simple-tree scope |
+| One node with edge `A—A` | Invalid under simple model | Self-loop | No |
 
-### 16.1. Các ca biên nên thử trong code
+### 16.1. Edge Cases to Test in Code
 
 ```python
-# Một đỉnh
+# Single vertex
 assert describe_tree([[]])["tree_height"] == 0
 
-# Chuỗi 4 đỉnh: chiều cao 3 nếu gốc là một đầu
+# 4-vertex chain: height 3 if root is an endpoint
 path = [[1], [0, 2], [1, 3], [2]]
 assert describe_tree(path, root=0)["tree_height"] == 3
 
-# Ngôi sao: chiều cao 1 nếu gốc là tâm
+# Star: height 1 if root is the center
 star = [[1, 2, 3], [0], [0], [0]]
 assert describe_tree(star, root=0)["tree_height"] == 1
 
-# Chọn gốc tại lá làm chiều cao thay đổi
+# Choosing a leaf as root changes the height
 assert describe_tree(star, root=1)["tree_height"] == 2
 
-# Tam giác: n=3, m=3, không phải cây
+# Triangle: n=3, m=3, not a tree
 triangle = [[1, 2], [0, 2], [0, 1]]
 try:
     describe_tree(triangle)
-    assert False, "Phải từ chối tam giác"
+    assert False, "Must reject triangle"
 except ValueError:
     pass
 
-# Danh sách kề không đối xứng: từ chối đầu vào sai
+# Asymmetric adjacency list: reject malformed input
 try:
     describe_tree([[1], []])
-    assert False, "Phải từ chối cạnh một chiều"
+    assert False, "Must reject one-way edge"
 except ValueError:
     pass
 ```
 
-Ngoài các ví dụ cố định, có thể tạo ngẫu nhiên cây bằng cách **thêm một đỉnh mới với một cạnh nối tới một đỉnh đang có**, rồi xác minh `n-1` cạnh, tính liên thông và quan hệ cha–con sau khi root. Để kiểm thử phản ví dụ, thử thêm một cạnh **giữa hai đỉnh đã có** nhằm tạo chu trình hoặc xóa một cạnh nhằm làm đồ thị không liên thông.
+Beyond fixed examples, you can randomly generate trees by **adding a new vertex with one edge connecting to an existing vertex**, then verifying `n-1` edges, connectivity, and parent–child relationships after rooting. To test counterexamples, try adding an edge **between two existing vertices** to create a cycle or deleting an edge to disconnect the graph.
 
-**Kiểm thử không thay thế chứng minh**: lý do công thức `n-1` đủ khi đi cùng tính liên thông phải được dựa vào định lý; chạy nhiều trường hợp chỉ hỗ trợ phát hiện lỗi cài đặt.
+**Testing does not replace proof**: why `n-1` edges suffices alongside connectivity must rest on the theorem; running many cases only helps catch implementation bugs.
 
-## 17. Những nhầm lẫn thường gặp
+## 17. Common Misconceptions
 
-1. **“Cây bắt buộc có gốc.”** Cây vô hướng được định nghĩa không cần gốc; gốc chỉ cần cho diễn giải phân cấp.
-2. **“Cây là đồ thị có `n-1` cạnh.”** Chỉ đếm cạnh chưa đủ; tam giác cộng đỉnh cô lập là phản ví dụ.
-3. **“Đồ thị liên thông là cây.”** Một tam giác liên thông nhưng có chu trình.
-4. **“Đồ thị không chu trình là cây.”** Một rừng nhiều thành phần không chu trình nhưng không phải một cây.
-5. **“Mỗi nút ngoài gốc có một cha là đủ.”** Một vòng cha nằm ngoài thành phần gốc vẫn vi phạm cây.
-6. **“Đỉnh có bậc vô hướng 1 luôn là lá của cây có gốc.”** Gốc có một con có thể bậc 1 nhưng không phải lá theo nghĩa không có con.
-7. **“Depth và height là cùng đại lượng.”** Depth đo từ gốc xuống nút; height đo từ nút xuống lá xa nhất.
-8. **“Mọi cây có chiều cao `O(log n)`.”** Cây chuỗi có chiều cao `n-1`; kể cả cây nhị phân cũng có thể lệch.
-9. **“Cây tổng quát là cây nhị phân.”** Cây tổng quát không giới hạn mỗi nút hai con.
-10. **“Mọi DAG là cây.”** DAG có thể cho một nút nhiều cha; underlying undirected graph có thể có chu trình.
-11. **“Tìm thấy một cây BFS nghĩa là đồ thị ban đầu không có chu trình.”** BFS/DFS tạo cây duyệt trên cả đồ thị có chu trình.
-12. **“Một cạnh xuất hiện hai lần trong danh sách kề là hai cạnh khác nhau.”** Với đồ thị vô hướng, hai entry đối xứng thường biểu diễn **một** cạnh.
-13. **“Thay gốc làm thay đổi đồ thị vô hướng.”** Thay gốc đổi parent/depth/height chứ không đổi tập cạnh vô hướng.
-14. **“Cắt một cạnh không ảnh hưởng các nút khác.”** Trong cây, mọi cạnh là cầu; cắt sẽ tách thành hai thành phần.
-15. **“Có thể gắn một cây con vào bất kỳ hậu duệ nào của nó.”** Làm vậy tạo chu trình cha–con.
-16. **“Đi từ một giá trị tới nút trong cây luôn `O(log n)`.”** Một cây tổng quát không tự duy trì thứ tự tìm kiếm; tìm giá trị có thể phải duyệt `O(n)`.
-17. **“DFS dùng đệ quy không có rủi ro.”** Cây cao lớn có thể vượt giới hạn call stack.
-18. **“Thứ tự các con luôn có ý nghĩa.”** Chỉ cây có thứ tự hoặc bài toán cụ thể mới yêu cầu điều ấy.
+1. **"A tree must have a root."** An undirected tree is defined without needing a root; a root is only needed for a hierarchical interpretation.
+2. **"A tree is a graph with `n-1` edges."** Counting edges alone is not enough; a triangle plus an isolated vertex is a counterexample.
+3. **"A connected graph is a tree."** A triangle is connected but contains a cycle.
+4. **"An acyclic graph is a tree."** A multi-component forest is acyclic but is not a single tree.
+5. **"Every non-root node having one parent is enough."** A parent cycle outside the root's component still violates the tree definition.
+6. **"A vertex of undirected degree 1 is always a leaf of a rooted tree."** A root with one child has degree 1, yet is not a leaf in the no-children sense.
+7. **"Depth and height are the same quantity."** Depth measures from the root down to a node; height measures from a node down to its farthest leaf.
+8. **"Every tree has height `O(log n)`."** A chain tree has height `n-1`; even a binary tree can be skewed.
+9. **"A general tree is a binary tree."** A general tree does not limit each node to two children.
+10. **"Every DAG is a tree."** A DAG can give a node multiple parents; its underlying undirected graph can have cycles.
+11. **"Finding a BFS tree means the original graph is acyclic."** BFS/DFS produces a traversal tree even on graphs with cycles.
+12. **"An edge appearing twice in an adjacency list is two different edges."** For undirected graphs, two symmetric entries normally represent **one** edge.
+13. **"Re-rooting changes the undirected graph."** Re-rooting changes parent/depth/height without altering the undirected edge set.
+14. **"Cutting one edge does not affect other nodes."** In a tree, every edge is a bridge; cutting one splits it into two components.
+15. **"You can attach a subtree under any of its descendants."** Doing so creates a parent–child cycle.
+16. **"Going from a value to a node in a tree is always `O(log n)`."** A general tree does not maintain search order; finding a value can require `O(n)` traversal.
+17. **"Recursive DFS carries no risk."** A tall tree can exceed the call stack limit.
+18. **"Child order always matters."** Only ordered trees or specific problems require it.
 
-## 18. Bài tập tự luyện và gợi ý
+## 18. Practice Exercises and Hints
 
-**Bài 1.** Đồ thị vô hướng có `n=9` đỉnh và được khẳng định là cây. Nó phải có bao nhiêu cạnh? Nếu số cạnh là 9, kết luận gì?
+**Exercise 1.** An undirected graph has `n=9` vertices and is claimed to be a tree. How many edges must it have? If the edge count is 9, what can you conclude?
 
-*Gợi ý:* Cây phải có `8` cạnh. Với 9 cạnh, đồ thị **không thể là cây** theo mô hình đơn; nếu liên thông thì chứa ít nhất một chu trình.
+*Hint:* A tree must have `8` edges. With 9 edges, the graph **cannot be a tree** under the simple-graph model; if connected, it contains at least one cycle.
 
-**Bài 2.** Một đồ thị có `n=5` đỉnh, `m=4` cạnh. Có chắc là cây không? Hãy xây một phản ví dụ.
+**Exercise 2.** A graph has `n=5` vertices and `m=4` edges. Is it guaranteed to be a tree? Construct a counterexample.
 
-*Gợi ý:* Không. Một tam giác (`3` cạnh) cộng một đoạn nối hai đỉnh còn lại (`1` cạnh) tạo `2` thành phần, tổng `5` đỉnh, `4` cạnh.
+*Hint:* No. A triangle (`3` edges) plus a segment joining the remaining two vertices (`1` edge) forms `2` components, totaling `5` vertices and `4` edges.
 
-**Bài 3.** Dùng cây `A,B,C,D,E,F,G` ở đầu bài. Khi chọn gốc `A`, hãy ghi cha, depth, height của `E` và `G`. Sau đó chọn `B` làm gốc và so sánh depth của `A`, `F`.
+**Exercise 3.** Using the tree `A,B,C,D,E,F,G` from the start of the lesson, when `A` is chosen as root, write the parent, depth, and height of `E` and `G`. Then choose `B` as root and compare the depths of `A` and `F`.
 
-*Gợi ý:* Với gốc `A`, `parent(E)=B`, `depth(E)=2`, `height(E)=1`; `parent(G)=E`, `depth(G)=3`, `height(G)=0`. Với gốc `B`, `depth(A)=1`, `depth(F)=3`.
+*Hint:* With root `A`, `parent(E)=B`, `depth(E)=2`, `height(E)=1`; `parent(G)=E`, `depth(G)=3`, `height(G)=0`. With root `B`, `depth(A)=1`, `depth(F)=3`.
 
-**Bài 4.** Vì sao trong một cây vô hướng có đúng một đường đi đơn giữa hai đỉnh? Điều gì xảy ra khi thêm một cạnh nối hai đỉnh trước đó không kề nhau?
+**Exercise 4.** Why is there a unique simple path between any two vertices in an undirected tree? What happens when a new edge is added joining two previously non-adjacent vertices?
 
-*Gợi ý:* Hai đường khác nhau sẽ tạo chu trình. Cạnh mới ghép với đường cũ duy nhất để tạo đúng một chu trình.
+*Hint:* Two distinct paths would form a cycle. The new edge combines with the unique existing path to create exactly one cycle.
 
-**Bài 5.** Mảng cha `[None, 2, 1, 0]` có đúng một gốc `0`; ba nút khác gốc đều có cha. Nó có biểu diễn cây hợp lệ không?
+**Exercise 5.** The parent array `[None, 2, 1, 0]` has a single root `0`, and all three non-root nodes have a parent. Does it represent a valid tree?
 
-*Gợi ý:* Không. Nút `1` và `2` tạo vòng `1↔2`, không đi tới gốc `0`; tính “một cha” chưa đủ.
+*Hint:* No. Nodes `1` and `2` form a loop `1↔2` and cannot reach root `0`; the "one parent" property alone is not enough.
 
-**Bài 6.** Một rừng có `n=12` đỉnh, `c=3` thành phần liên thông. Rừng có bao nhiêu cạnh? Nếu muốn nối thành một cây bằng cách thêm cạnh giữa các thành phần, cần thêm tối thiểu bao nhiêu cạnh?
+**Exercise 6.** A forest has `n=12` vertices and `c=3` connected components. How many edges does the forest have? If you want to connect it into a single tree by adding edges between components, what is the minimum number of edges needed?
 
-*Gợi ý:* `m=n-c=9`; cần thêm `c-1=2` cạnh, mỗi cạnh nối hai thành phần trước đó khác nhau.
+*Hint:* `m=n-c=9`; `c-1=2` edges must be added, each connecting two previously distinct components.
 
-**Bài 7.** Một cây có `n=6` đỉnh. Tổng bậc vô hướng là bao nhiêu? Tổng số con trên tất cả nút sau khi chọn gốc là bao nhiêu?
+**Exercise 7.** A tree has `n=6` vertices. What is the sum of undirected degrees? What is the total number of children across all nodes after choosing a root?
 
-*Gợi ý:* Tổng bậc là `2(n-1)=10`; tổng số con bằng `n-1=5`.
+*Hint:* Total degree is `2(n-1)=10`; total child count equals `n-1=5`.
 
-**Bài 8.** Với danh sách kề `[[1,2],[0,3],[0],[1]]`, chọn gốc `0`. Hãy tính `parent`, `depth` và `height`.
+**Exercise 8.** Given adjacency list `[[1,2],[0,3],[0],[1]]`, choose root `0`. Compute `parent`, `depth`, and `height`.
 
-*Gợi ý:* `parent=[None,0,0,1]`, `depth=[0,1,1,2]`, `height=[2,1,0,0]`.
+*Hint:* `parent=[None,0,0,1]`, `depth=[0,1,1,2]`, `height=[2,1,0,0]`.
 
-**Bài 9.** Một cây thư mục cho phép tạo **symlink** tới thư mục tổ tiên. Nếu đưa symlink vào quan hệ cạnh cấu trúc như cạnh cha–con, còn bảo đảm cây không chu trình không?
+**Exercise 9.** A directory tree allows creating a **symlink** to an ancestor directory. If symlinks are included as structural parent–child edges, is the tree still guaranteed to be acyclic?
 
-*Gợi ý:* Không. Phải tách quan hệ **chứa trực tiếp** khỏi quan hệ **tham chiếu**, hoặc xử lý bằng mô hình đồ thị.
+*Hint:* No. You must separate **direct containment** relationships from **reference** relationships, or handle them with a graph model.
 
-**Bài 10.** Trong một ứng dụng quản lý danh mục, muốn chuyển cây con tại `x` sang cha mới `q`. Những điều kiện tối thiểu phải kiểm tra để không tạo chu trình hoặc tách hệ thống?
+**Exercise 10.** In a category management application, you want to move the subtree at `x` to a new parent `q`. What minimum checks must be performed to avoid creating a cycle or splitting the system?
 
-*Gợi ý:* `x` và `q` phải là nút hợp lệ; `q` không nằm trong cây con của `x`; thao tác tháo–nối cần nhất quán và được đồng bộ nếu có sửa đồng thời.
+*Hint:* `x` and `q` must be valid nodes; `q` must not lie inside `x`'s subtree; the detach-and-attach operation must be consistent and synchronized if concurrent edits exist.
 
-**Bài 11.** Cho cây gốc `A` ở đầu bài. Tìm `LCA(D,G)`, `LCA(E,F)` và tính khoảng cách giữa `D` với `G` theo số cạnh.
+**Exercise 11.** Given the tree rooted at `A` at the start of the lesson, find `LCA(D,G)`, `LCA(E,F)`, and compute the distance between `D` and `G` in edges.
 
-*Gợi ý:* `LCA(D,G)=B`, `LCA(E,F)=A`; `dist(D,G)=depth(D)+depth(G)-2depth(B)=2+3-2=3`.
+*Hint:* `LCA(D,G)=B`, `LCA(E,F)=A`; `dist(D,G)=depth(D)+depth(G)-2depth(B)=2+3-2=3`.
 
-**Bài 12.** Giải thích vì sao một **BFS tree** của đồ thị có chu trình vẫn là cây, nhưng đồ thị gốc không phải cây.
+**Exercise 12.** Explain why a **BFS tree** of a cyclic graph is still a tree, even though the original graph is not a tree.
 
-*Gợi ý:* BFS chọn **một cạnh phát hiện** cho mỗi đỉnh khác gốc, nên có `n-1` cạnh nếu đồ thị liên thông và không tạo vòng trong cây duyệt. Các cạnh không chọn vẫn thuộc đồ thị gốc và có thể tạo chu trình.
+*Hint:* BFS selects **one discovery edge** for each non-root vertex, so there are `n-1` edges if the graph is connected and no loops are formed within the traversal tree. The unselected edges still belong to the original graph and can form cycles.
 
-## 19. Ghi nhớ trọng tâm
+## 19. Key Takeaways
 
-- **Cây vô hướng** là đồ thị đơn hữu hạn **liên thông, không chu trình**; không cần định nghĩa gốc từ đầu.
-- **Chọn gốc** biến cây vô hướng thành **cây phân cấp**: mỗi nút khác gốc có **một cha duy nhất**, mọi nút tới được từ gốc, hướng cha–con không chứa chu trình.
-- Với `n≥1` đỉnh, cây có **`n-1` cạnh**, tổng bậc vô hướng **`2(n-1)`**, tổng số con sau khi chọn gốc **`n-1`**.
-- Giữa **hai đỉnh bất kỳ có đúng một đường đi đơn**. Xóa bất kỳ cạnh nào sẽ làm mất liên thông; thêm cạnh mới giữa hai đỉnh chưa kề sẽ tạo chu trình.
-- **`n-1` cạnh một mình không đủ** để chứng minh một đồ thị là cây: phải kiểm tra thêm liên thông hoặc không chu trình.
-- **Depth** đo từ gốc xuống nút; **height** đo từ nút xuống lá xa nhất; cả hai phụ thuộc cách chọn gốc, trong khi tập cạnh vô hướng không đổi.
-- **Mảng cha, danh sách con và danh sách kề** là ba cách biểu diễn khác nhau; chọn theo thao tác cần làm. BFS/DFS từ gốc tính quan hệ cha–con trong **`O(n)`** với một cây.
-- **Rừng** là tập các cây rời nhau; **DAG** có thể có nhiều cha; **BST, heap, cây nhị phân** bổ sung những bất biến riêng chứ không đồng nghĩa với mọi cây.
-- Khi **thêm, xóa hoặc chuyển cây con**, cần bảo toàn đường tới gốc, cha duy nhất và không chu trình; nếu nhiều cấu trúc chỉ mục cùng mô tả cây, chúng phải được cập nhật nhất quán.
+- An **undirected tree** is a finite simple graph that is **connected and acyclic**; no root needs to be defined upfront.
+- **Choosing a root** turns an undirected tree into a **hierarchical tree**: every non-root node has a **unique parent**, every node is reachable from the root, and parent–child directions contain no cycles.
+- For `n≥1` vertices, a tree has **`n-1` edges**, total undirected degree **`2(n-1)`**, and total child count after rooting **`n-1`**.
+- Between **any two vertices there is a unique simple path**. Deleting any edge disconnects the tree; adding a new edge between two non-adjacent vertices creates a cycle.
+- **`n-1` edges alone are not enough** to prove a graph is a tree: you must also verify connectivity or acyclicity.
+- **Depth** measures from the root down to a node; **height** measures from a node down to its farthest leaf; both depend on how the root is chosen, whereas the undirected edge set stays fixed.
+- **Parent array, children list, and adjacency list** are three different representations; choose based on the operations needed. BFS/DFS from the root computes parent–child relationships in **`O(n)`** on a tree.
+- A **forest** is a collection of disjoint trees; a **DAG** can have multiple parents; **BSTs, heaps, and binary trees** add their own invariants rather than characterizing all trees.
+- When **adding, deleting, or moving subtrees**, preserve reachability from the root, unique parents, and acyclicity; if multiple index structures describe the tree together, they must be updated consistently.
 
-Điểm mấu chốt là hai góc nhìn bổ sung lẫn nhau: **“phân cấp”** giải thích ý nghĩa của gốc, cha, con và cây con; **“đồ thị liên thông không chu trình”** giải thích vì sao đường đi là duy nhất, vì sao có đúng `n-1` cạnh và điều gì xảy ra khi thêm hoặc cắt cạnh. Khi nắm vững cả hai, bạn có thể lựa chọn và cài đặt cây một cách chính xác, thay vì chỉ nhận ra chúng qua hình vẽ giống sơ đồ tổ chức.
+The key insight is that the two views complement each other: **"hierarchy"** explains the meaning of root, parent, child, and subtree; **"connected acyclic graph"** explains why paths are unique, why there are exactly `n-1` edges, and what happens when an edge is added or cut. Mastering both lets you choose and implement trees accurately, rather than recognizing them merely by org-chart-like drawings.

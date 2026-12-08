@@ -1,32 +1,32 @@
-# Cancellation affordance: Khả năng nhận biết và thực hiện hành động hủy
+# Cancellation affordance
 
-Trong chương **User Experience**, cancellation affordance là cách sản phẩm giúp người dùng nhận biết rằng có thể hủy một thao tác, hiểu điều gì sẽ bị hủy và thực hiện hành động đó với phản hồi rõ ràng. Nó bao gồm nhãn nút, vị trí, trạng thái khả dụng, thông tin hậu quả và cách theo dõi kết quả; không chỉ là việc đặt một nút “Hủy” trên màn hình.
+In the **User Experience** chapter, cancellation affordance is how a product helps users recognize that an operation can be cancelled, understand what will be cancelled, and perform that action with clear feedback. It covers button labels, placement, availability status, consequence information, and how outcomes are tracked; it is not merely placing a "Cancel" button on the screen.
 
-Trong bảo mật logic nghiệp vụ, hủy là một chuyển tiếp có quyền và điều kiện riêng. Nếu giao diện nói đã hủy trong khi máy chủ vẫn xử lý, người dùng có thể gửi thêm lệnh hoặc hiểu sai việc hoàn tiền. Nếu API cho hủy tùy ý, kẻ tấn công có thể lấy lại tồn kho, tiền, điểm thưởng hoặc hạn mức nhiều lần.
+In business logic security, cancellation is a transition with its own permissions and conditions. If the interface says cancelled while the server is still processing, users might send additional commands or misunderstand refunds. If the API allows arbitrary cancellation, attackers can reclaim inventory, funds, reward points, or quotas multiple times.
 
-Bài học tập trung vào cách kết nối trải nghiệm hủy với invariant, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử cạnh tranh. Ví dụ xuyên suốt là hủy đơn hàng; các quy tắc trạng thái trong bài là giả định thiết kế để học, không phải chính sách áp dụng cho mọi sản phẩm.
+This lesson focuses on connecting the cancellation experience with invariants, the state machine, object-level authorization, transactions, idempotency, and concurrency testing. The running example is order cancellation; the state rules in the lesson are design assumptions for learning, not policies applicable to every product.
 
-## 1. “Hủy” có thể mang nhiều ý nghĩa khác nhau
+## 1. "Cancel" can mean many different things
 
-Trước khi thiết kế nút, cần xác định người dùng đang muốn dừng điều gì.
+Before designing a button, determine what the user wants to stop.
 
-| Hành động | Ý nghĩa thực tế | Điều không được tự suy ra |
-| --- | --- | --- |
-| Đóng hộp thoại | Rời một vùng giao diện | Operation ở máy chủ đã bị hủy |
-| Bỏ thay đổi chưa gửi | Xóa bản nháp cục bộ | Một lệnh đã gửi trước đó cũng bị thu hồi |
-| Quay lại màn hình trước | Đổi vị trí điều hướng | Đơn hàng hoặc thanh toán không còn tồn tại |
-| Dừng chờ response | Client không tiếp tục chờ tại chỗ | Server đã rollback hoặc dừng tác động |
-| Yêu cầu hủy | Gửi một lệnh nghiệp vụ tới máy chủ | Việc hủy đã thành công ngay lập tức |
-| Hủy đã xác nhận | Máy chủ xác nhận chuyển tiếp hủy theo hợp đồng | Mọi tác động ngoài hệ thống đều đã được đảo ngược |
-| Hoàn tiền hoặc bù trừ | Thực hiện một quy trình khắc phục tác động đã có | Tác động ban đầu chưa từng xảy ra |
+| Action | Actual meaning | What must not be inferred |
+|---|---|---|
+| Close dialog | Leave a UI region | Server operation has been cancelled |
+| Discard unsent changes | Clear local draft | A previously submitted command is also revoked |
+| Go back to previous screen | Change navigation location | Order or payment no longer exists |
+| Stop waiting for response | Client stops waiting locally | Server rolled back or halted effects |
+| Request cancellation | Send a business command to server | Cancellation succeeded immediately |
+| Confirmed cancellation | Server confirms cancel transition per contract | All external effects have been reversed |
+| Refund or compensation | Execute a remediation workflow for existing effects | Original effect never occurred |
 
-Ví dụ người dùng đóng cửa sổ khi một thanh toán đang chạy. Việc đóng cửa sổ không hủy khoản thanh toán. Giao diện cần có đường xem lại trạng thái thay vì hiển thị “Đã hủy” chỉ vì người dùng không còn chờ.
+For example, a user closes the window while a payment is running. Closing the window does not cancel the payment. The interface needs a way to review status instead of displaying "Cancelled" just because the user stopped waiting.
 
-Một bản nháp đã lưu trên máy chủ cũng khác với bản nháp chỉ nằm trong form. Xóa bản nháp đã lưu vẫn cần quyền theo đối tượng và quy tắc riêng, không thể xem như việc dọn biến trong trình duyệt.
+A draft saved on the server also differs from a draft residing only in a form. Deleting a saved draft still requires object-level permissions and separate rules; it cannot be treated like clearing browser variables.
 
-## 2. Định nghĩa khả năng hủy trước khi thiết kế giao diện
+## 2. Define cancellability before designing the interface
 
-Giả sử sản phẩm có các trạng thái đơn hàng:
+Suppose the product has the following order states:
 
 ```text
 CONFIRMED
@@ -36,100 +36,100 @@ SHIPPED
 CANCELLED
 ```
 
-Trong mô hình minh họa:
+In this illustrative model:
 
-- Có thể hủy trực tiếp ở `CONFIRMED` hoặc `RESERVED` nếu đủ quyền và điều kiện.
-- `DISPATCH_COMMITTED` là mốc hệ thống đã commit quyền thực hiện bước giao hàng theo quy trình này.
-- Sau mốc đó, chức năng hủy trực tiếp không còn được bảo đảm; sản phẩm có thể cung cấp quy trình hỗ trợ, thu hồi hoặc trả hàng riêng nếu có.
-- `CANCELLED` là trạng thái hủy đã được xác nhận cho đơn, không tự đồng nghĩa tiền đã về tài khoản người dùng.
+- Direct cancellation is allowed in `CONFIRMED` or `RESERVED` if permissions and conditions are met.
+- `DISPATCH_COMMITTED` is the point where the system has committed authority to execute the delivery step under this workflow.
+- Past that point, direct cancellation is no longer guaranteed; the product may provide separate support, recall, or return workflows if available.
+- `CANCELLED` is the confirmed cancelled state for the order; it does not automatically mean funds have returned to the user's account.
 
 ```mermaid
 stateDiagram-v2
     [*] --> CONFIRMED
-    CONFIRMED --> RESERVED: Giữ hàng
-    CONFIRMED --> CANCELLED: Hủy hợp lệ
-    RESERVED --> CANCELLED: Hủy hợp lệ
-    RESERVED --> DISPATCH_COMMITTED: Commit quyền thực hiện giao hàng
-    DISPATCH_COMMITTED --> SHIPPED: Xác nhận giao cho bước vận chuyển
+    CONFIRMED --> RESERVED: Reserve inventory
+    CONFIRMED --> CANCELLED: Valid cancellation
+    RESERVED --> CANCELLED: Valid cancellation
+    RESERVED --> DISPATCH_COMMITTED: Commit delivery execution authority
+    DISPATCH_COMMITTED --> SHIPPED: Confirm handoff to shipping
 ```
 
-Mốc không còn hủy trực tiếp cần có nghĩa bền vững trong hệ thống. Không lấy việc worker “có vẻ sắp chạy” hoặc spinner đã quay đủ lâu làm căn cứ.
+The point after which direct cancellation is no longer possible must have durable meaning in the system. Do not use "the worker looks like it is about to run" or "the spinner has spun long enough" as criteria.
 
-Điều kiện hủy có thể được mô tả:
+Cancellation conditions can be described as:
 
 ```text
 canCancel(actor, order, now) =
-    actor có quyền hủy đúng order
-    AND order thuộc tenant được phép
-    AND order.state nằm trong tập được hủy
-    AND điều kiện thời hạn còn hợp lệ
-    AND không có cam kết xử lý xung đột đã được áp dụng
-    AND các điều kiện nghiệp vụ bổ sung được đáp ứng
+    actor has permission to cancel this specific order
+    AND order belongs to permitted tenant
+    AND order.state is in cancellable set
+    AND deadline condition is still valid
+    AND no conflicting processing commitment has been applied
+    AND additional business conditions are met
 ```
 
-`now`, quyền, trạng thái và chính sách phải đến từ nguồn được máy chủ kiểm soát. Nút còn sáng trên một trang mở từ lâu không chứng minh điều kiện này vẫn đúng khi người dùng bấm.
+`now`, permissions, state, and policy must come from server-controlled sources. An active button on a long-open page does not prove these conditions still hold when the user clicks.
 
-## 3. Các bất biến cần bảo vệ
+## 3. Invariants to protect
 
-| Bất biến | Kiểu lạm dụng hoặc hiểu sai cần ngăn |
-| --- | --- |
-| Chỉ người đủ quyền được hủy đúng đối tượng | Đổi order ID để hủy đơn của người khác |
-| Hủy giữ đúng ranh giới tenant | Gửi tenant khác trong body hoặc header |
-| Một lần hủy hợp lệ không bị thực hiện nhiều lần | Retry làm giải phóng tồn kho hoặc tạo hoàn tiền lặp |
-| Hủy và commit giao hàng không cùng thắng từ một điều kiện cạnh tranh | Hai worker đưa ra hai kết luận mâu thuẫn |
-| Hủy không tự bỏ qua kiểm soát hoàn tiền | Dùng nút hủy để nhận tiền vượt số được phép |
-| Giải phóng tài nguyên chỉ áp dụng cho phần đã giữ tương ứng | Hủy nhiều lần làm tăng tồn kho hoặc hạn mức giả |
-| Trạng thái trên giao diện phản ánh mức xác nhận thực tế | Vừa gửi yêu cầu đã hiện “Đã hủy” |
-| Kết quả hủy đơn và kết quả hoàn tiền được phân biệt | Đơn đã hủy bị trình bày như tiền đã hoàn xong |
-| Sự kiện và thông báo cuối chỉ công bố từ trạng thái đã commit | Email báo hủy thành công nhưng transaction rollback |
-| Đổi key không vượt qua invariant nghiệp vụ | Tạo nhiều cancellation request để lấy lại ưu đãi nhiều lần |
+| Invariant | Abuse or misunderstanding to prevent |
+|---|---|
+| Only authorized users may cancel the specific object | Swapping `order ID` to cancel someone else's order |
+| Cancellation respects tenant boundaries | Sending another tenant in body or header |
+| A valid cancellation is not applied multiple times | Retries releasing inventory or creating refunds repeatedly |
+| Cancellation and dispatch commit do not both win from one race | Two workers producing contradictory conclusions |
+| Cancellation does not bypass refund controls | Using the cancel button to receive more funds than permitted |
+| Resource release applies only to corresponding reserved portions | Cancelling multiple times inflating inventory or quotas |
+| UI status reflects actual confirmation level | Showing "Cancelled" right after submitting the request |
+| Order cancel outcome and refund outcome are distinct | Cancelled order presented as refund completed |
+| Final events and notifications publish only from committed state | Email reports cancellation success while transaction rolled back |
+| Rotating keys does not bypass business invariants | Creating multiple cancellation requests to reclaim promos repeatedly |
 
-Hủy cũng không được trở thành đường vòng để thay đổi giá, xóa quyết định phê duyệt hoặc che dấu vết đã thực hiện. Nếu cần hiệu chỉnh hay bù trừ, phải có loại hành động, quyền và lịch sử phù hợp.
+Cancellation must also not become a backdoor to alter prices, erase approval decisions, or hide trails of completed actions. If adjustments or compensations are needed, they must have appropriate action types, permissions, and history.
 
-## 4. Thiết kế affordance theo trạng thái và hậu quả
+## 4. Designing affordance by state and consequences
 
-### 4.1. Nhãn hành động phải nói đúng điều sẽ xảy ra
+### 4.1. Action labels must state what will happen
 
-Nên dùng nhãn cụ thể theo ngữ cảnh:
+Use context-specific labels:
 
-- “Bỏ thay đổi” cho bản nháp chưa gửi.
-- “Đóng” cho việc đóng một hộp thoại.
-- “Yêu cầu hủy đơn” khi phải chờ máy chủ xử lý yêu cầu hủy.
-- “Hủy đơn hàng” khi người dùng đang bắt đầu luồng hủy đơn được hỗ trợ.
-- “Kiểm tra trạng thái hủy” khi đã có một operation cần theo dõi.
+- "Discard changes" for an unsent draft.
+- "Close" for closing a dialog.
+- "Request order cancellation" when the server must process the cancel request.
+- "Cancel order" when the user is initiating a supported order cancellation flow.
+- "Check cancellation status" when an operation already exists to track.
 
-Tránh dùng một chữ “Hủy” cho cả đóng màn hình xác nhận và gửi lệnh hủy nghiệp vụ. Trong hộp thoại xác nhận hủy đơn, hai lựa chọn có thể là “Xác nhận hủy đơn” và “Giữ đơn hàng”. Nút đóng hộp thoại chỉ đóng bước xem lại, không gửi lệnh hủy.
+Avoid using the single word "Cancel" for both closing a confirmation screen and sending a business cancellation command. In an order cancellation confirmation dialog, the two options could be "Confirm order cancellation" and "Keep order." The dialog close button only closes the review step; it does not send a cancel command.
 
-Liên kết trong email hoặc thông báo nên mở trang phù hợp để người dùng xem lại và thực hiện hành động. Không để việc xem trước hoặc mở một liên kết tự thay đổi trạng thái đơn. Lệnh hủy cần một đường ghi có xác thực và các cơ chế bảo vệ request phù hợp.
+Links in emails or notifications should open the appropriate page for the user to review and take action. Never let previewing or opening a link automatically change order state. Cancel commands require an authenticated write path and appropriate request protections.
 
-### 4.2. Vị trí và trạng thái khả dụng phải dễ nhận biết
+### 4.2. Placement and availability must be easy to recognize
 
-Đặt hành động hủy trong ngữ cảnh của đúng đơn hoặc operation. Người dùng cần biết mình đang hủy đối tượng nào, thay vì bấm một nút chung không có dấu hiệu liên kết.
+Place the cancel action within the context of the specific order or operation. Users need to know which object they are cancelling, rather than clicking a generic button with no clear association.
 
-Nếu chưa được hủy hoặc đã qua mốc hỗ trợ, có thể ẩn hành động hoặc hiển thị trạng thái không khả dụng kèm giải thích trong phạm vi được phép. Cần chọn cách nhất quán với sản phẩm và tránh một nút bị vô hiệu hóa không có lý do nào để người dùng hiểu.
+If not yet cancellable or past the supported cutoff, hide the action or show an unavailable status with a permitted explanation. Choose an approach consistent with the product and avoid a disabled button with no explanation for the user to understand.
 
-Không trình bày `DISPATCH_COMMITTED` thành “đã giao hàng” nếu đó mới là mốc cam kết xử lý. Có thể giải thích đúng mức: “Đơn đã chuyển sang bước xử lý không hỗ trợ hủy trực tiếp.” Chỉ giới thiệu phương án hỗ trợ hoặc trả hàng khi sản phẩm thực sự có luồng đó.
+Do not present `DISPATCH_COMMITTED` as "shipped" if it is only the processing commitment milestone. Explain accurately: "The order has moved to a processing step that does not support direct cancellation." Only introduce support or return options when the product actually has those flows.
 
-### 4.3. Xem lại hậu quả trước một hành động quan trọng
+### 4.3. Review consequences before a significant action
 
-Với hủy có ảnh hưởng đáng kể, màn hình xem lại nên thể hiện các thông tin cần thiết và được phép:
+For cancellations with significant impact, the review screen should display necessary and permitted information:
 
-| Thông tin | Mục đích |
-| --- | --- |
-| Đơn hoặc phạm vi bị hủy | Tránh chọn nhầm đối tượng |
-| Những hạng mục bị ảnh hưởng | Phân biệt hủy toàn bộ và hủy một phần |
-| Phí hoặc điều chỉnh theo chính sách nếu có | Giúp xác nhận hậu quả thực tế |
-| Khoản hoàn dự kiến và cách theo dõi | Không nhầm dự kiến với tiền đã hoàn tất |
-| Ảnh hưởng đến ưu đãi, điểm hoặc tài nguyên liên quan | Tránh hiểu sai điều sẽ được khôi phục |
-| Khả năng khôi phục đơn sau khi hủy | Không hứa “hoàn tác” nếu không có cơ chế |
+| Information | Purpose |
+|---|---|
+| Order or scope being cancelled | Avoid selecting the wrong object |
+| Affected line items | Distinguish full from partial cancellation |
+| Policy fees or adjustments, if any | Help confirm actual consequences |
+| Expected refund and how to track it | Do not confuse expected with refunded |
+| Impact on promos, points, or related resources | Avoid misunderstanding what will be restored |
+| Recoverability of order after cancellation | Do not promise "undo" if no mechanism exists |
 
-Các giá trị cần lấy từ máy chủ, không do client tự tính rồi coi là cam kết. Nếu chính sách hoặc số tiền thay đổi trước lúc xác nhận, cần yêu cầu xem lại phần thay đổi theo quy tắc sản phẩm, thay vì áp dụng một hậu quả khác một cách âm thầm.
+Values must come from the server, not be calculated by the client and treated as a commitment. If policy or amounts change before confirmation, require reviewing the changes per product rules instead of silently applying a different consequence.
 
-Không cần thêm hộp xác nhận cho mọi lần đóng một bản nháp trống. Mức xác nhận nên tương ứng hậu quả, trong khi bảo vệ quyền và invariant vẫn luôn nằm ở máy chủ.
+There is no need to add a confirmation dialog for every dismissal of an empty draft. Confirmation level should match consequences, while permission and invariant protection always stay on the server.
 
-## 5. API cung cấp khả năng hiển thị nhưng vẫn kiểm tra khi thực thi
+## 5. API provides display capability while still checking at execution
 
-Một snapshot minh họa cho người được phép xem đơn:
+An illustrative snapshot for someone permitted to view the order:
 
 ```json
 {
@@ -147,151 +147,151 @@ Một snapshot minh họa cho người được phép xem đơn:
 }
 ```
 
-`availableActions` giúp giao diện hiển thị đúng vào thời điểm snapshot được tạo. Nó không phải một giấy phép dùng mãi. Người dùng có thể mất quyền, đơn chuyển trạng thái hoặc thời hạn kết thúc trước khi lệnh đến.
+`availableActions` helps the interface render accurately at the time the snapshot is created. It is not a permanent license. The user may lose permission, the order may transition state, or the deadline may expire before the command arrives.
 
-Lệnh hủy có thể chứa:
+The cancel command may contain:
 
 ```text
 Target: order-85
 Idempotency key: cancel-intent-62
 Expected version: 12
 Reason code: USER_CHANGED_MIND
-Policy acknowledgement: cancel-policy-3 nếu hợp đồng yêu cầu
+Policy acknowledgement: cancel-policy-3 if contract requires
 ```
 
-Máy chủ phân giải tenant và tác nhân từ ngữ cảnh tin cậy, xác minh order, reason code và mọi thông tin được gửi. Reason mô tả lý do không tự cấp quyền hủy. Một trường `force = true` do client thêm không được mở đường bỏ qua chính sách.
+The server resolves tenant and actor from trusted context, verifying order, reason code, and all submitted fields. Reason describes motive and does not grant cancellation permission. A `force = true` field added by the client must not open a path to bypass policy.
 
-Nếu có quyền quản trị đặc biệt, cần một hành động và chính sách riêng. Quyền quản trị cũng không khiến một tác động bên ngoài tự biến mất; response vẫn phải mô tả đúng mức thực thi và quy trình bù trừ nếu có.
+If special administrative privileges exist, they require a separate action and policy. Administrative privileges also do not make an external effect vanish; the response must still accurately describe execution level and compensation workflows if any.
 
-Nếu giao diện hiển thị thời hạn hủy, đồng hồ đếm ngược chỉ là thông tin hỗ trợ. Máy chủ quyết định điều kiện thời gian tại ranh giới áp dụng. Client không được kéo dài khả năng hủy bằng cách đổi đồng hồ hoặc sửa thời điểm trong request.
+If the interface shows a cancellation deadline, the countdown clock is merely assistive information. The server decides time conditions at the application boundary. The client cannot extend cancellability by altering the clock or tampering with timestamps in the request.
 
-## 6. Hủy và xử lý tiếp phải có chung ranh giới quyết định
+## 6. Cancellation and further processing must share a decision boundary
 
-### 6.1. Cạnh tranh giữa hủy và giao hàng
+### 6.1. Race between cancellation and delivery
 
-Giả sử hai request cùng đọc trạng thái `RESERVED`:
+Suppose two requests both read the `RESERVED` state:
 
 ```text
-Request A: người dùng hủy đơn.
-Request B: worker commit quyền thực hiện giao hàng.
+Request A: user cancels order.
+Request B: worker commits delivery execution authority.
 ```
 
-Nếu cả hai kiểm tra trước rồi ghi sau mà không có điều phối, A có thể trả đã hủy trong khi B vẫn tạo lệnh giao hàng.
+If both check first and write later without coordination, A might return cancelled while B still creates a delivery command.
 
-Trong mô hình minh họa, cả hai đường ghi phải khóa cùng bản ghi hoặc dùng cơ chế version có hiệu lực tương đương:
+In the illustrative model, both write paths must lock the same record or use an equivalently effective version mechanism:
 
 ```text
 Cancellation transaction:
     lock order
     require order.state in {CONFIRMED, RESERVED}
-    require quyền và các điều kiện hủy còn hợp lệ
+    require cancellation permissions and conditions still valid
     order.state = CANCELLED
-    ghi sự kiện, receipt và outbox cần thiết
+    write required events, receipt, and outbox
     commit
 
 Dispatch transaction:
     lock order
     require order.state == RESERVED
-    require không có yêu cầu hủy đang chặn xử lý
+    require no blocking cancellation request exists
     order.state = DISPATCH_COMMITTED
-    tạo dispatch intent duy nhất và outbox
+    create unique dispatch intent and outbox
     commit
 ```
 
-Nếu hủy thắng trước, đường dispatch không còn đủ điều kiện tạo cam kết giao hàng mới. Nếu dispatch thắng trước, hủy trực tiếp theo mô hình này phải bị từ chối hoặc chuyển sang một luồng khác được định nghĩa rõ.
+If cancellation wins first, the dispatch path is no longer eligible to create a new delivery commitment. If dispatch wins first, direct cancellation under this model must be rejected or routed to another clearly defined flow.
 
-Mốc `DISPATCH_COMMITTED` là một quy tắc được chọn để có ranh giới bền vững. Nó không chứng minh hàng đã thực sự rời kho. Giao diện phải giải thích theo ý nghĩa thật của mốc đó.
+The `DISPATCH_COMMITTED` milestone is a chosen rule to establish a durable boundary. It does not prove goods have actually left the warehouse. The interface must explain according to the true meaning of that milestone.
 
-Tính đúng phụ thuộc mọi đường ghi cùng tuân thủ ranh giới: worker, công cụ hỗ trợ, job sửa dữ liệu và API nội bộ. Chỉ khóa ở endpoint hủy còn worker ghi trực tiếp không bảo vệ được invariant.
+Correctness depends on all write paths honoring the boundary: workers, support tools, data-fix jobs, and internal APIs. Locking only at the cancel endpoint while a worker writes directly fails to protect the invariant.
 
-### 6.2. Kiểm tra rồi gọi hệ thống ngoài vẫn có cửa sổ cạnh tranh
+### 6.2. Checking before calling external systems still has a race window
 
-Một worker đọc “chưa hủy” rồi gọi bên ngoài không tự được bảo vệ khỏi một lần hủy xảy ra giữa hai bước. Cần giao thức cam kết xử lý phù hợp: chẳng hạn dispatch intent đã được cấp quyền bền vững dưới cùng ranh giới khóa, sau đó hủy không còn được công bố là đã dừng bước đó.
+A worker that reads "not cancelled" and then calls an external system is not automatically protected from a cancellation occurring between the two steps. An appropriate processing commitment protocol is needed: for instance, the dispatch intent receives durable authorization under the same lock boundary, after which cancellation is no longer reported as having stopped that step.
 
-Nếu dùng token phiên bản hoặc fencing, thành phần tạo tác động phải thực sự thực thi kiểm tra tương ứng. Chỉ gắn version vào message không tự ngăn worker cũ hoặc bên ngoài xử lý lệnh đã phát.
+If using version tokens or fencing, the component creating the effect must actually enforce the corresponding check. Merely attaching a version to a message does not stop a stale worker or external party from processing an already-emitted command.
 
-Với tác động đã được bên ngoài chấp nhận, phải xác định còn dừng được hay cần bù trừ. Không trả “đã hủy hoàn toàn” chỉ vì database nội bộ đổi trạng thái.
+For effects already accepted externally, determine whether they can still be halted or require compensation. Do not return "fully cancelled" merely because the internal database changed state.
 
-## 7. Transaction hủy và chống tác động lặp
+## 7. Cancellation transaction and preventing duplicate effects
 
-Một thuật toán hủy cục bộ có thể được thiết kế như sau:
+A local cancellation algorithm can be designed as follows:
 
 ```text
 cancelOrder(command, trustedContext):
-    resolve và kiểm tra phạm vi truy cập tin cậy
-    normalize command và tính fingerprint phía máy chủ
+    resolve and verify trusted access scope
+    normalize command and compute server-side fingerprint
 
     begin transaction
-        claim idempotency key bằng ràng buộc duy nhất
+        claim idempotency key via unique constraint
 
-        nếu đã có receipt tương ứng:
-            kiểm tra fingerprint và quyền đọc kết quả hiện tại
-            trả kết quả cũ mà không hủy lại
+        if corresponding receipt already exists:
+            verify fingerprint and current read permission for outcome
+            return old outcome without cancelling again
 
-        order = lock order trong đúng tenant
-        kiểm tra quyền hủy hiện tại trên order
-        kiểm tra expected version
-        kiểm tra trạng thái, thời hạn và chính sách
-        bảo vệ định danh hủy nghiệp vụ không bị áp dụng lặp
+        order = lock order within right tenant
+        verify current cancel permission on order
+        verify expected version
+        verify state, deadline, and policy
+        protect business cancellation identity from duplicate application
 
         order.state = CANCELLED
-        tăng version
-        giải phóng reservation cục bộ đúng một lần
-        tạo refund intent duy nhất nếu cần hoàn tiền
-        ghi sự kiện hủy
-        lưu receipt kết quả
-        ghi outbox cho các bước ngoài transaction
+        increment version
+        release local reservation exactly once
+        create unique refund intent if refund needed
+        write cancellation event
+        store outcome receipt
+        write outbox for out-of-transaction steps
     commit transaction
 
-    trả kết quả sau khi commit đã được xác nhận
+    return outcome after commit is confirmed
 ```
 
-Đây là mã giả, không phải mã Java hoàn chỉnh. Việc giải phóng reservation chỉ nằm trong cùng transaction nếu tài nguyên đó thực sự ở cùng phạm vi transaction. Với kho hàng hoặc dịch vụ khác, cần trạng thái và giao thức phối hợp riêng, không giả định rollback database sẽ đảo ngược tất cả.
+This is pseudocode, not complete Java code. Releasing the reservation only belongs in the same transaction if that resource truly resides within the same transaction scope. For separate inventory or external services, dedicated states and coordination protocols are needed; do not assume a database rollback reverses everything.
 
-Receipt của cùng key phải được nhận diện trước khi áp lại các điều kiện chỉ dành cho một lần thực thi mới. Sau khi hủy thành công, expected version cũ đương nhiên không còn là version hiện tại; điều đó không nên làm mất khả năng trả lại kết quả của chính lệnh cũ.
+The receipt for the same key must be recognized before reapplying conditions meant only for a new execution. Once cancelled successfully, the old expected version is naturally no longer the current version; that should not break the ability to return the outcome of the original command.
 
-Quyền hiện tại vẫn phải được kiểm tra khi replay. Biết key hoặc operation ID không cho phép xem thông tin đơn của người khác.
+Current permissions must still be checked on replay. Knowing a key or operation ID does not authorize viewing someone else's order details.
 
-### 7.1. Đổi key không được tạo thêm lợi ích
+### 7.1. Changing keys must not yield extra benefits
 
-Idempotency key chặn phát lại cùng định danh. Kẻ tấn công có thể đổi key, nên còn cần ràng buộc ở cấp nghiệp vụ:
+An idempotency key blocks replaying the same identifier. Attackers can rotate keys, so business-level constraints are also needed:
 
-- Một đơn đã hủy không bị giải phóng cùng reservation lần nữa.
-- Một cancellation intent không tạo nhiều refund intent tương đương.
-- Tổng tiền đã hoàn không vượt số được phép sau khi tính những lần hoàn trước.
-- Điểm, ưu đãi và hạn mức được khôi phục theo đúng phần đã sử dụng và chính sách, không tăng vô hạn qua vòng hủy.
+- An already-cancelled order does not have the same reservation released again.
+- One cancellation intent does not create multiple equivalent refund intents.
+- Total refunded amount does not exceed the permitted amount after accounting for prior refunds.
+- Points, promos, and quotas are restored strictly according to usage and policy, not inflated indefinitely through cancellation loops.
 
-Nếu đơn đã hủy và người gọi có quyền xem, hệ thống có thể trả trạng thái đã hủy hoặc kết quả liên quan, không thực hiện lại cleanup. Nếu cùng key nhưng nội dung có ý nghĩa khác, trả xung đột theo hợp đồng thay vì áp dụng payload mới.
+If the order is already cancelled and the caller has view permission, the system can return the cancelled state or related outcome without re-running cleanup. If the same key has a meaningfully different payload, return a conflict per contract rather than applying the new payload.
 
-### 7.2. Không gửi thông báo cuối trước commit
+### 7.2. Do not send final notifications before commit
 
-Email, push hoặc UI success phải dựa trên trạng thái đã commit theo thiết kế. Ghi sự kiện và outbox cùng transaction giúp không mất ý định thông báo sau khi database thành công.
+Emails, push notifications, or UI success must be based on committed state per design. Writing events and outbox in the same transaction prevents losing notification intent after database success.
 
-Publisher có thể phát lặp, nên phía nhận cần xử lý phù hợp. Việc nhận một message hủy trùng không được tạo hoàn tiền hoặc cập nhật tồn kho thêm lần nữa.
+Publishers can deliver duplicates, so consumers must handle them appropriately. Receiving a duplicate cancellation message must not create another refund or update inventory again.
 
-## 8. Yêu cầu hủy bất đồng bộ có vòng đời riêng
+## 8. Asynchronous cancellation requests have their own lifecycle
 
-Một số thao tác cần hỏi bên xử lý hoặc chờ dừng tại checkpoint. Trong trường hợp đó, nên tách trạng thái yêu cầu hủy khỏi trạng thái đơn.
+Some operations require querying a processor or waiting to stop at a checkpoint. In such cases, separate the cancellation request state from the order state.
 
 ```mermaid
 stateDiagram-v2
     [*] --> REQUESTED
-    REQUESTED --> CONFIRMED: Xác nhận hủy theo hợp đồng
-    REQUESTED --> REJECTED: Không còn đủ điều kiện hủy
-    REQUESTED --> RECONCILING: Chưa xác định được tác động
-    RECONCILING --> CONFIRMED: Đối soát xác nhận hủy
-    RECONCILING --> REJECTED: Đối soát xác nhận không hủy được
+    REQUESTED --> CONFIRMED: Confirm cancellation per contract
+    REQUESTED --> REJECTED: No longer eligible for cancellation
+    REQUESTED --> RECONCILING: Effect undetermined
+    RECONCILING --> CONFIRMED: Reconciliation confirms cancellation
+    RECONCILING --> REJECTED: Reconciliation confirms cannot cancel
 ```
 
-Mô hình này không nói rằng mọi tác động ngoài đã được hoàn lại khi request được tiếp nhận. Nếu đã có tác động và cần bù trừ, phải biểu diễn phần bù trừ riêng.
+This model does not claim all external effects were reverted upon request acceptance. If effects already occurred and require compensation, represent the compensation part separately.
 
-Nếu sản phẩm cam kết ngừng cấp quyền xử lý mới ngay khi tiếp nhận yêu cầu hủy, trạng thái chặn đó phải được lưu dưới cùng cơ chế điều phối mà worker kiểm tra. Chỉ ghi một message “người dùng muốn hủy” vào hàng đợi không tự bảo đảm worker chưa tạo tác động mới.
+If the product commits to halting new processing authorizations immediately upon accepting a cancel request, that blocking state must be stored under the same coordination mechanism checked by workers. Merely pushing a "user wants to cancel" message onto a queue does not guarantee a worker has not already created new effects.
 
-Đối với batch hoặc tác vụ có nhiều phần, hủy có thể chỉ dừng phần chưa bắt đầu. Giao diện cần phân biệt phần đã hoàn thành, phần đã dừng và phần chưa rõ kết quả. Không mô tả cả batch là chưa từng thực hiện.
+For batches or multi-part jobs, cancellation might only stop parts not yet started. The UI needs to distinguish completed parts, stopped parts, and parts with undetermined outcomes. Do not describe the entire batch as never executed.
 
-### Response tiếp nhận khác response hoàn tất
+### Acceptance response differs from completion response
 
-Một response tiếp nhận có thể gồm:
+An acceptance response may include:
 
 ```json
 {
@@ -305,13 +305,13 @@ Một response tiếp nhận có thể gồm:
 }
 ```
 
-Giao diện phù hợp là “Đã nhận yêu cầu hủy. Đang kiểm tra khả năng dừng xử lý.” Không đổi thành “Đơn đã hủy” chỉ vì response có mã tiếp nhận thành công.
+An appropriate UI message is "Cancellation request received. Checking if processing can be stopped." Do not switch to "Order cancelled" solely because the response has a successful acceptance code.
 
-Nếu mất response, cần tra cứu hoặc gửi lại cùng key theo hợp đồng idempotency. Timeout không chứng minh lệnh hủy thất bại; tạo key mới rồi chạy cleanup lần nữa không phải cách phục hồi an toàn.
+If the response is lost, look up or resend the same key per the idempotency contract. A timeout does not prove the cancel command failed; creating a new key and running cleanup again is not safe recovery.
 
-## 9. Hủy đơn không đồng nghĩa hoàn tiền xong
+## 9. Order cancelled does not mean refund completed
 
-Một kết quả cục bộ đã commit có thể là:
+A locally committed outcome may be:
 
 ```json
 {
@@ -325,100 +325,100 @@ Một kết quả cục bộ đã commit có thể là:
 }
 ```
 
-Trạng thái này cho phép thông báo: “Đơn đã hủy. Hoàn tiền đang được xử lý.” Không được dùng thông báo “Đã hoàn tiền” khi mới tạo refund intent.
+This state allows the message: "Order cancelled. Refund is being processed." Do not use the message "Refunded" when only a refund intent has been created.
 
-Cần xác định riêng:
+Each dimension needs to be tracked distinctly:
 
-| Chiều trạng thái | Câu hỏi |
-| --- | --- |
-| Đơn hàng | Đơn còn được thực hiện tiếp không? |
-| Yêu cầu hủy | Yêu cầu đã được tiếp nhận, xác nhận hay từ chối? |
-| Giữ hàng hoặc tài nguyên | Reservation đã được giải phóng ở phạm vi nào? |
-| Thanh toán hoặc hoàn tiền | Tiền đang chờ xử lý, đã hoàn hay cần đối soát? |
+| State dimension | Question |
+|---|---|
+| Order | Will the order still be fulfilled? |
+| Cancellation request | Has the request been accepted, confirmed, or rejected? |
+| Inventory or resource hold | To what scope has the reservation been released? |
+| Payment or refund | Is money pending processing, refunded, or needing reconciliation? |
 
-Không bắt một cột trạng thái chung gánh mọi ý nghĩa rồi khiến thông báo mâu thuẫn. Đồng thời cũng không cần hiển thị mọi trạng thái kỹ thuật cho người dùng; giao diện có thể tổng hợp bằng câu chữ, miễn không khẳng định vượt quá điều đã biết.
+Do not force one generic status column to carry every meaning and cause contradictory messages. At the same time, there is no need to expose every technical state to users; the UI can summarize in text, provided it does not assert more than is known.
 
-Nếu hoàn tiền lỗi sau khi đơn đã hủy, không tự chuyển đơn về đang xử lý chỉ để làm các cột giống nhau. Cần xử lý và theo dõi phần hoàn tiền theo state machine riêng. Điều tra phải giữ được mối liên kết giữa order, cancellation operation và refund intent.
+If the refund fails after the order is cancelled, do not revert the order back to processing just to make columns align. Handle and track the refund under its own state machine. Investigations must preserve linkage between the order, cancellation operation, and refund intent.
 
-## 10. Cạnh tranh, nhiều tab và phản hồi đến muộn
+## 10. Concurrency, multiple tabs, and late responses
 
-Một màn hình có thể hiển thị nút hủy trong khi tab khác vừa xác nhận một bước xử lý. Khi người dùng bấm, API cần trả xung đột hoặc trạng thái mới trong phạm vi được phép. Giao diện nên tải lại và giải thích, không tự gửi `forceCancel` để biến nút cũ thành quyền hiện tại.
+One screen may display a cancel button while another tab has just confirmed a processing step. When the user clicks, the API must return a conflict or the new state within permitted scope. The UI should reload and explain, not automatically send `forceCancel` to turn a stale button into current authority.
 
-Nếu người dùng bấm nhiều lần, giao diện có thể khóa gửi cùng lệnh đang chờ và giữ một đường xem trạng thái. Cơ chế đó giảm nhầm lẫn nhưng không thay thế ràng buộc máy chủ khi nhiều thiết bị cùng gửi.
+If the user clicks multiple times, the UI can lock submission of the same pending command and provide a status-check path. That mechanism reduces confusion but does not replace server constraints when multiple devices send concurrently.
 
-Response cần được gắn với đúng order, cancellation operation và ngữ cảnh tài khoản. Không để response của tài khoản trước ghi dữ liệu vào màn hình sau khi đổi tài khoản hoặc tenant.
+Responses must be bound to the right order, cancellation operation, and account context. Do not let a response from a previous account write data to the screen after switching accounts or tenants.
 
-Với response đến lệch thứ tự:
+For out-of-order responses:
 
-- Không hạ một kết quả hủy đã xác nhận thành chưa rõ chỉ vì một timeout cũ đến muộn.
-- Nếu server cung cấp version trạng thái, áp dụng theo bảo đảm thứ tự đã công bố.
-- Phân biệt kết quả cancellation operation với snapshot hiện tại của đơn và trạng thái hoàn tiền.
-- Không áp dụng một callback giao hàng cũ để âm thầm ghi đè `CANCELLED` ngoài state machine.
+- Do not downgrade a confirmed cancellation outcome to undetermined merely because an old timeout arrived late.
+- If the server provides a state version, apply it according to published ordering guarantees.
+- Distinguish the cancellation operation outcome from the current order snapshot and refund status.
+- Do not apply a stale delivery callback to silently overwrite `CANCELLED` outside the state machine.
 
-Nếu dữ liệu bên ngoài mâu thuẫn với trạng thái đã công bố, cần đưa vào đường đối soát và xử lý sự cố thích hợp. Không che mâu thuẫn bằng cách chỉ đổi câu chữ trên giao diện.
+If external data contradicts the published state, route it into appropriate reconciliation and incident handling. Do not mask contradictions merely by changing UI wording.
 
-## 11. Thông báo, khả năng tiếp cận và đường hỗ trợ
+## 11. Messages, accessibility, and support paths
 
-| Tình huống | Thông báo minh họa | Hành động phù hợp |
-| --- | --- | --- |
-| Bản nháp chưa gửi | “Bỏ các thay đổi chưa lưu?” | Bỏ thay đổi hoặc tiếp tục chỉnh sửa |
-| Đã nhận yêu cầu hủy | “Yêu cầu hủy đã được tiếp nhận.” | Xem trạng thái hủy |
-| Chưa biết kết quả hủy | “Chưa xác định được kết quả. Hãy kiểm tra trạng thái trước khi gửi yêu cầu khác.” | Kiểm tra trạng thái |
-| Hủy đơn thành công, hoàn tiền còn chờ | “Đơn đã hủy. Hoàn tiền đang được xử lý.” | Xem tiến độ hoàn tiền |
-| Qua mốc hủy trực tiếp | “Đơn đã chuyển sang bước không hỗ trợ hủy trực tiếp.” | Xem phương án thực sự được sản phẩm hỗ trợ |
-| Mất quyền truy cập | “Bạn hiện không thể tiếp tục thao tác này.” | Hướng hỗ trợ trong phạm vi phù hợp |
+| Scenario | Illustrative message | Appropriate action |
+|---|---|---|
+| Unsent draft | "Discard unsaved changes?" | Discard changes or continue editing |
+| Cancellation request received | "Cancellation request has been received." | View cancellation status |
+| Cancellation outcome unknown | "Outcome could not be determined. Please check status before sending another request." | Check status |
+| Order cancelled, refund pending | "Order cancelled. Refund is being processed." | View refund progress |
+| Past direct cancellation cutoff | "Order has moved to a step that does not support direct cancellation." | View options actually supported by product |
+| Access permission lost | "You cannot continue this action right now." | Support guidance within appropriate scope |
 
-Không nêu tên người duyệt, số tiền hoặc trạng thái nội bộ của tài nguyên mà người gọi không có quyền biết. Lý do chi tiết có thể nằm trong log được phân quyền, còn thông báo công khai giữ mức phù hợp.
+Do not reveal approver names, amounts, or internal states of resources that the caller is not permitted to know. Detailed reasons can stay in access-controlled logs, while public messages remain at an appropriate level.
 
-Nhãn nút, trạng thái và kết quả cần hiểu được bằng văn bản, không chỉ màu sắc. Hỗ trợ thao tác bằng bàn phím, focus hợp lý và thông báo thay đổi trạng thái có ý nghĩa. Khi đang poll, tránh liên tục giật focus hoặc đọc lại cùng một thông báo không đổi.
+Button labels, statuses, and outcomes must be understandable via text, not color alone. Support keyboard navigation, sensible focus, and meaningful status change announcements. While polling, avoid repeatedly stealing focus or re-reading the exact same unchanged message.
 
-Không làm người dùng phải đóng nhiều hộp thoại không liên quan để tìm hành động hủy được hỗ trợ. Đồng thời tránh đặt nút hủy nghiệp vụ ở vị trí dễ nhầm với nút điều hướng thường dùng.
+Do not force users to dismiss multiple unrelated dialogs to find a supported cancel action. Also avoid placing a business cancel button where it is easily confused with everyday navigation buttons.
 
-Nếu không thể tự đối soát, cung cấp tham chiếu hỗ trợ phù hợp. Không yêu cầu người dùng gửi token, cookie hoặc mật khẩu. Mã operation là tham chiếu để người được cấp quyền điều tra, không phải giấy phép xem dữ liệu.
+If self-reconciliation is impossible, provide an appropriate support reference. Do not ask users to send tokens, cookies, or passwords. Operation IDs are references for authorized staff to investigate, not licenses to view data.
 
-Người dùng rời trang khi còn pending không có nghĩa đã hủy hoặc thất bại. Hệ thống quan sát cần giữ sự khác biệt này. Có thể đo hành trình bắt đầu hủy, hủy đã xác nhận, từ chối do trạng thái và thời gian đối soát, với label hữu hạn; thông tin định danh nằm ở dấu vết có kiểm soát quyền.
+A user leaving the page while pending does not mean cancelled or failed. Observability must preserve this distinction. Funnel metrics for cancellation started, confirmed cancellation, state-based rejections, and reconciliation duration can be measured with bounded labels; identifying details belong in access-controlled traces.
 
-## 12. Kiểm thử trải nghiệm cùng kịch bản lạm dụng
+## 12. Testing UX alongside abuse scenarios
 
-| Kịch bản | Kỳ vọng giao diện | Điều phải chứng minh ở hệ thống |
-| --- | --- | --- |
-| Đóng hộp thoại trước khi gửi | Chỉ đóng bước xem lại | Không tạo lệnh hủy |
-| Đóng trang khi lệnh đang chạy | Không khẳng định đã hủy nghiệp vụ | Operation có thể tiếp tục và còn đường tra cứu |
-| Xem trước liên kết thông báo | Không tự hủy đơn | Lượt đọc không tạo thay đổi trạng thái |
-| Đổi order ID sang đơn người khác | Thông báo không lộ dữ liệu ngoài quyền | Kiểm tra quyền theo đối tượng và tenant |
-| Thêm cờ force hoặc actor giả | Không mở thêm hành động ngoài quyền | Máy chủ không tin trường nâng quyền của client |
-| Trang cũ vẫn còn nút hủy | Tải trạng thái mới và giải thích xung đột | Không dùng snapshot cũ làm quyền thực thi |
-| Client đổi đồng hồ hoặc thời hạn | Không kéo dài khả năng hủy thật | Máy chủ đánh giá điều kiện thời gian |
-| Hủy và dispatch chạy đồng thời | Một kết luận hợp lệ theo mốc đã định nghĩa | Không vừa công bố đã chặn giao vừa cấp cam kết giao mới |
-| Double-click hoặc nhiều tab hủy | Theo dõi cùng ý định thích hợp | Không giải phóng tồn kho hoặc tạo hoàn tiền lặp |
-| Cùng key nhưng đổi payload | Hiển thị xung đột, không đổi key tự động | Không thực hiện nội dung mới dưới key đã ràng buộc |
-| Đổi key để hủy lại | Hiển thị trạng thái đã có theo quyền | Invariant ngăn khôi phục lợi ích nhiều lần |
-| Có lần hoàn tiền trước đó | Thể hiện khoản còn được xử lý theo chính sách | Tổng hoàn không vượt số được phép |
-| Chính sách hoặc phí đổi trước xác nhận | Cho xem lại thay đổi cần xác nhận | Không áp dụng hậu quả khác âm thầm |
-| Commit hủy xong nhưng response mất | Chưa rõ rồi replay hoặc đối soát | Không tạo tác động hủy lần hai |
-| Ngoài hệ thống chưa xác nhận dừng | Chỉ hiện yêu cầu đang xử lý hoặc đối soát | Không tuyên bố hủy hoàn toàn thiếu căn cứ |
-| Đơn đã hủy nhưng hoàn tiền chưa xong | Hiển thị hai trạng thái đúng nghĩa | Không đánh dấu hoàn tiền thành công giả |
-| Notification được tạo lúc transaction rollback | Không có thông báo hủy cuối sai | Sự kiện cuối và outbox khớp commit |
-| Callback cũ đến sau hủy | Không ghi đè trạng thái tùy ý | Chuyển tiếp được kiểm soát và có đối soát khi mâu thuẫn |
-| Đổi tài khoản lúc đang poll | Không lộ kết quả vào ngữ cảnh mới | Endpoint tra cứu kiểm tra quyền hiện tại |
-| Dùng bàn phím hoặc công cụ hỗ trợ | Nhận biết đúng nút và trạng thái | Không có hành động hủy ngoài ý muốn do focus hoặc nhãn mơ hồ |
+| Scenario | UI expectation | What the system must prove |
+|---|---|---|
+| Close dialog before submitting | Only closes review step | Creates no cancel command |
+| Close page while command running | Does not assert business cancellation | Operation can continue and lookup path remains |
+| Preview notification link | Does not auto-cancel order | Read request causes no state change |
+| Swap `order ID` to someone else's order | Message leaks no unauthorized data | Object-level and tenant permission checks hold |
+| Add `force` flag or fake actor | Opens no unauthorized actions | Server distrusts client privilege fields |
+| Stale page still shows cancel button | Loads new state and explains conflict | Does not treat stale snapshot as execution authority |
+| Client alters clock or deadline | Does not extend actual cancellability | Server evaluates time conditions |
+| Cancellation and dispatch run concurrently | One valid conclusion per defined milestone | Does not both claim delivery blocked and issue new delivery commit |
+| Double-click or multi-tab cancellation | Tracks same intent appropriately | Does not release inventory or create refunds repeatedly |
+| Same key with altered payload | Shows conflict, does not auto-rotate key | Does not execute new payload under bound key |
+| Rotate key to cancel again | Shows existing state per permission | Invariant prevents reclaiming benefits multiple times |
+| Prior partial refund exists | Reflects remaining processable amount per policy | Total refunded does not exceed permitted amount |
+| Policy or fee changes before confirmation | Prompts review of required changes | Does not silently apply different consequences |
+| Cancellation commits but response lost | Undetermined then replay or reconcile | Does not create second cancellation effect |
+| External system has not confirmed halt | Shows request processing or reconciling | Does not declare full cancellation without basis |
+| Order cancelled but refund incomplete | Displays both states accurately | Does not mark fake refund success |
+| Notification generated during transaction rollback | No false final cancellation notice | Final events and outbox match commit |
+| Stale callback arrives after cancellation | Does not overwrite state arbitrarily | Transitions controlled and reconciled on contradiction |
+| Switch account while polling | Leaks no outcomes into new context | Lookup endpoint checks current permission |
+| Using keyboard or assistive tech | Accurately identifies buttons and states | No unintended cancellation from ambiguous focus or labels |
 
-Kiểm thử race cần cho hai đường thực thi thật sự tranh cùng điều kiện ban đầu, rồi đối chiếu order, version, reservation, refund intent, receipt và outbox. Chỉ kiểm tra một message “Đã hủy” không chứng minh invariant được giữ.
+Race tests must make two execution paths genuinely contend on the same initial condition, then verify order, version, reservation, refund intent, receipt, and outbox. Checking only for a "Cancelled" message does not prove invariants held.
 
-Với fault injection, kiểm tra trước commit, lúc kết quả commit chưa rõ, sau commit trước response và sau khi bên ngoài tiếp nhận. Những ranh giới này cần thông báo và hành vi phục hồi khác nhau.
+With fault injection, test before commit, when commit outcome is unclear, after commit before response, and after external acceptance. These boundaries require different messages and recovery behaviors.
 
-Đối với quy trình bất đồng bộ, kiểm thử nhận message trùng, worker cũ tiếp tục sau lease và sự kiện lệch thứ tự. Mọi cơ chế chống lặp hoặc fencing cần được kiểm chứng tại đúng nơi tạo tác động, không chỉ ở lớp hiển thị.
+For asynchronous workflows, test duplicate message delivery, stale workers resuming after lease expiration, and out-of-order events. Any deduplication or fencing mechanism must be verified at the exact place effects are created, not just in the presentation layer.
 
-## 13. Tiêu chí hoàn thành thiết kế
+## 13. Design completion criteria
 
-Một cancellation affordance an toàn cần trả lời rõ:
+A safe cancellation affordance must clearly answer:
 
-- Người dùng đang đóng giao diện, bỏ bản nháp, yêu cầu hủy hay theo dõi hủy đã xác nhận?
-- Hành động áp dụng cho đối tượng nào, còn khả dụng ở trạng thái nào và qua mốc nào thì không còn bảo đảm?
-- Những hậu quả về hàng, tiền, ưu đãi và dữ liệu đã được giải thích đúng mức chưa?
-- Quyền và trạng thái có được kiểm tra lại khi lệnh thực sự áp dụng không?
-- Hủy, xử lý tiếp và retry có giữ cùng invariant dưới concurrency không?
-- Kết quả đơn hàng, cancellation operation và hoàn tiền có được phân biệt khi cần không?
-- Thông báo cuối, receipt và sự kiện có khớp với ranh giới commit và tác động ngoài thực tế không?
+- Is the user closing a UI, discarding a draft, requesting cancellation, or tracking a confirmed cancellation?
+- Which object does the action apply to, in which states is it available, and past which milestone is it no longer guaranteed?
+- Have consequences regarding inventory, funds, promos, and data been explained accurately?
+- Are permissions and state re-verified when the command actually applies?
+- Do cancellation, further processing, and retries preserve the same invariants under concurrency?
+- Are order, cancellation operation, and refund outcomes separated when needed?
+- Do final messages, receipts, and events align with commit boundaries and actual external effects?
 
-Một nút hủy đáng tin giúp người dùng hiểu khả năng kiểm soát của mình, thực hiện đúng ý định và theo dõi kết quả không mơ hồ. Cam kết trên giao diện cần được bảo đảm bằng chính state machine, quyền theo đối tượng và transaction đang điều khiển nghiệp vụ.
+A trustworthy cancel button helps users understand their control, execute the right intent, and track outcomes unambiguously. Promises on the interface must be backed by the very state machine, object-level permissions, and transactions governing the business logic.

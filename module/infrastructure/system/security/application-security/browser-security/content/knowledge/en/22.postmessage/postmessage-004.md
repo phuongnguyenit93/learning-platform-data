@@ -1,65 +1,65 @@
-# Structured clone: sao chép dữ liệu giữa các context trình duyệt
+# Structured Clone: Copying Data Between Browser Contexts
 
-Khi một cửa sổ gửi dữ liệu cho iframe, worker hoặc một cửa sổ khác bằng postMessage(), trình duyệt không chuyển nguyên object JavaScript đang nằm trong bộ nhớ của bên gửi. Nó dùng **structured clone algorithm** để tuần tự hóa cấu trúc dữ liệu thành một biểu diễn có thể truyền, rồi tạo một bản sao tương ứng ở phía nhận. Cơ chế này cũng được dùng bởi các API như structuredClone(), Worker.postMessage(), BroadcastChannel và IndexedDB.
+When a window sends data to an iframe, a worker, or another window using `postMessage()`, the browser does not pass the raw JavaScript object residing in the sender's memory. It uses the **structured clone algorithm** to serialize the data structure into a transferable representation and then creates a corresponding copy on the receiving side. This mechanism is also used by APIs such as `structuredClone()`, `Worker.postMessage()`, `BroadcastChannel`, and `IndexedDB`.
 
-Structured clone hỗ trợ nhiều kiểu dữ liệu JavaScript và đối tượng nền tảng hơn JSON, có thể giữ quan hệ tham chiếu và xử lý cấu trúc vòng. Tuy vậy, không phải mọi giá trị JavaScript đều clone được; prototype tùy chỉnh, descriptor và hành vi của object không được giữ nguyên. Khi truyền dữ liệu giữa các origin, bản clone cũng không trở thành dữ liệu đáng tin chỉ vì trình duyệt đã tạo nó.
+Structured clone supports more JavaScript data types and platform objects than JSON, can preserve reference relationships, and handles cyclic structures. However, not every JavaScript value can be cloned; custom prototypes, descriptors, and object behaviors are not preserved. When passing data across origins, a clone does not become trustworthy data merely because the browser created it.
 
-Bài học thuộc chương **postMessage**, trong phạm vi **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web; hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+This lesson belongs to the **postMessage** chapter within **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**: analyzing security boundaries between the browser, origins, cookies, and web applications; understanding the Same-Origin Policy, CORS, and isolation mechanisms; and practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and empirical behavior verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Mô tả hai giai đoạn serialize/deserialize của structured clone.
-2. Giải thích vì sao object được clone thành một graph mới, kể cả khi có vòng tham chiếu.
-3. Nhận diện các kiểu dữ liệu clone được và các giá trị gây DataCloneError.
-4. Phân biệt clone với transfer, đặc biệt với ArrayBuffer và MessagePort.
-5. Giải thích hành vi của prototype, property descriptor, getter và RegExp.lastIndex.
-6. Sử dụng structuredClone() và postMessage() đúng mục đích.
-7. Kiểm tra schema, origin, source và quyền của message trước khi xử lý.
-8. Nhận diện rủi ro khi dùng SharedArrayBuffer, transferable và dữ liệu không tin cậy.
+1. Describe the two serialize/deserialize phases of structured clone.
+2. Explain why objects are cloned into a new graph, even with circular references.
+3. Identify cloneable data types and values that cause `DataCloneError`.
+4. Distinguish cloning from transferring, especially with `ArrayBuffer` and `MessagePort`.
+5. Explain the behavior of prototypes, property descriptors, getters, and `RegExp.lastIndex`.
+6. Use `structuredClone()` and `postMessage()` appropriately.
+7. Verify message schema, origin, source, and permissions before processing.
+8. Identify risks when using `SharedArrayBuffer`, transferables, and untrusted data.
 
-## 2. Structured clone giải quyết vấn đề gì?
+## 2. What Problem Does Structured Clone Solve?
 
-JavaScript object là cấu trúc trong bộ nhớ của một realm. Một object có thể chứa tham chiếu tới object khác, nhiều thuộc tính cùng trỏ tới một object, hoặc vòng tham chiếu quay về chính nó. Một cửa sổ khác hay worker không thể nhận trực tiếp cùng object reference như thể hai context dùng chung một heap JavaScript.
+A JavaScript object is an in-memory structure within a realm. An object can hold references to other objects, multiple properties pointing to the same object, or circular references back to itself. Another window or worker cannot directly receive the same object reference as if two contexts shared a single JavaScript heap.
 
-Structured clone tạo một bản sao dữ liệu có thể tái dựng ở phía nhận:
+Structured clone creates a copy of data that can be reconstructed on the receiving side:
 
-1. Trình duyệt duyệt object graph và serialize những kiểu được hỗ trợ.
-2. Khi có yêu cầu transfer, trình duyệt chuyển quyền sở hữu các transferable được chỉ định.
-3. Message được xếp hàng để xử lý bất đồng bộ ở phía nhận.
-4. Trình duyệt deserialize dữ liệu thành object mới trong realm nhận.
+1. The browser traverses the object graph and serializes supported types.
+2. When a transfer is requested, the browser transfers ownership of the specified transferables.
+3. The message is queued for asynchronous processing on the receiving side.
+4. The browser deserializes the data into new objects in the receiving realm.
 
 ```mermaid
 flowchart LR
-    A["Context gửi<br/>JavaScript object graph"] --> B["Structured serialize"]
+    A["Sending context<br/>JavaScript object graph"] --> B["Structured serialize"]
     B --> C["Message queue / transfer"]
     C --> D["Structured deserialize"]
-    D --> E["Context nhận<br/>Object graph mới"]
-    A -. "Clone: dữ liệu độc lập" .-> E
+    D --> E["Receiving context<br/>New object graph"]
+    A -. "Clone: independent data" .-> E
 ```
 
-Với clone thông thường, object phía nhận có identity riêng. Thay đổi object clone không làm thay đổi object gốc. Ngoại lệ quan trọng là SharedArrayBuffer: các context có thể cùng nhìn vào một vùng nhớ được chia sẻ, nếu môi trường đáp ứng điều kiện bảo mật.
+With ordinary cloning, the object on the receiving side has its own identity. Mutating the cloned object does not mutate the original object. An important exception is `SharedArrayBuffer`: contexts can view the same shared memory region if the environment meets security requirements.
 
-### Structured clone được dùng ở đâu?
+### Where Is Structured Clone Used?
 
-| API | Cách dùng structured clone |
+| API | How structured clone is used |
 | --- | --- |
-| window.postMessage() | Gửi dữ liệu giữa cửa sổ, iframe hoặc popup. |
-| Worker.postMessage() / MessagePort.postMessage() | Gửi dữ liệu tới worker hoặc qua message port. |
-| BroadcastChannel.postMessage() | Phát dữ liệu tới các context cùng tham gia channel. |
-| structuredClone(value) | Tạo bản sao sâu của giá trị trong cùng context. |
-| IndexedDB | Lưu và khôi phục các giá trị thuộc nhóm structured-cloneable. |
+| window.postMessage() | Sends data between windows, iframes, or popups. |
+| Worker.postMessage() / MessagePort.postMessage() | Sends data to a worker or over a message port. |
+| BroadcastChannel.postMessage() | Broadcasts data to contexts participating in the same channel. |
+| structuredClone(value) | Creates a deep copy of a value within the same context. |
+| IndexedDB | Stores and retrieves values belonging to the structured-cloneable group. |
 
-Chi tiết kiểu dữ liệu và transferable được hỗ trợ có thể phụ thuộc browser engine và loại API. Khi xây dựng tính năng cần hỗ trợ nhiều trình duyệt, hãy kiểm tra ma trận browser mục tiêu.
+Details on supported data types and transferables can depend on the browser engine and API type. When building features requiring cross-browser support, check the target browser matrix.
 
-## 3. Clone object graph, không chỉ copy từng thuộc tính độc lập
+## 3. Cloning Object Graphs, Not Just Copying Independent Properties
 
-Structured clone theo dõi những object đã gặp trong quá trình serialize. Nhờ vậy, nó giữ được quan hệ tham chiếu và xử lý được cấu trúc có chu kỳ.
+Structured clone tracks objects already visited during serialization. As a result, it preserves reference relationships and handles cyclic structures.
 
-### Vòng tham chiếu
+### Circular References
 
-Ví dụ object tự tham chiếu:
+Example self-referencing object:
 
 ```js
 const original = {
@@ -73,9 +73,9 @@ console.log(copy !== original); // true
 console.log(copy.self === copy); // true
 ```
 
-Object mới khác identity với object gốc, nhưng quan hệ vòng bên trong bản sao vẫn được giữ.
+The new object has a different identity from the original object, but the circular relationship inside the copy is preserved.
 
-### Hai thuộc tính cùng trỏ tới một object
+### Two Properties Pointing to the Same Object
 
 ```js
 const shared = { id: 7 };
@@ -90,11 +90,11 @@ console.log(copy.first === copy.second); // true
 console.log(copy.first === shared); // false
 ```
 
-Bản sao vẫn có một object dùng chung cho cả first và second; nó không tạo hai bản sao độc lập cho cùng một object nguồn.
+The copy still has one shared object for both `first` and `second`; it does not create two independent copies for the same source object.
 
-### Quan hệ giữa typed array và ArrayBuffer
+### Relationship Between Typed Arrays and ArrayBuffer
 
-Nếu nhiều view cùng tham chiếu một ArrayBuffer, quá trình clone giữ quan hệ dùng chung buffer trong graph đã clone:
+If multiple views reference the same `ArrayBuffer`, cloning preserves the buffer-sharing relationship within the cloned graph:
 
 ```js
 const buffer = new ArrayBuffer(16);
@@ -108,27 +108,27 @@ console.log(copy.words.buffer === copy.buffer); // true
 console.log(copy.buffer !== buffer); // true
 ```
 
-Đây là một lý do structured clone hữu ích cho dữ liệu nhị phân phức tạp: nó giữ quan hệ giữa các view trong object graph.
+This is one reason structured clone is useful for complex binary data: it preserves relationships among views within the object graph.
 
-## 4. Những kiểu dữ liệu thường clone được
+## 4. Commonly Cloneable Data Types
 
-Structured clone hỗ trợ các primitive và nhiều built-in/platform object. Các nhóm thường gặp:
+Structured clone supports primitives and many built-in/platform objects. Common categories:
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 | --- | --- |
 | Primitive | null, undefined, boolean, number, string, bigint. |
-| Object và collection | Plain object, array, Map, Set. |
-| Ngày và biểu thức | Date, RegExp. |
-| Bộ nhớ nhị phân | ArrayBuffer, DataView, typed arrays như Uint8Array, Float32Array. |
-| Bộ nhớ chia sẻ | SharedArrayBuffer trong môi trường đáp ứng điều kiện bảo mật và hỗ trợ. |
-| File và media | Blob, File, ImageData, ImageBitmap và một số đối tượng media khác. |
-| Đối tượng nền tảng | Một số loại DOMException, Error và platform object có bước serialize được định nghĩa. |
+| Objects and collections | Plain objects, arrays, Map, Set. |
+| Dates and expressions | Date, RegExp. |
+| Binary memory | ArrayBuffer, DataView, typed arrays such as Uint8Array, Float32Array. |
+| Shared memory | SharedArrayBuffer in environments meeting security requirements and support. |
+| Files and media | Blob, File, ImageData, ImageBitmap, and certain other media objects. |
+| Platform objects | Certain DOMException, Error types, and platform objects with defined serialization steps. |
 
-Danh sách không phải cam kết rằng mọi browser hoặc mọi API đều hỗ trợ giống nhau. Một platform object chỉ clone được nếu chuẩn web định nghĩa serialization steps cho kiểu đó và browser triển khai chúng.
+This list is not a guarantee that every browser or every API has identical support. A platform object is cloneable only if the web standard defines serialization steps for that type and the browser implements them.
 
-### Map và Set
+### Map and Set
 
-Map và Set giữ kiểu dữ liệu và các phần tử:
+`Map` and `Set` preserve their types and elements:
 
 ```js
 const original = {
@@ -146,9 +146,9 @@ console.log(copy.labels instanceof Map); // true
 console.log(copy.labels.get('vi')); // Xin chào
 ```
 
-Đây là khác biệt đáng kể so với JSON serialization, vốn không biểu diễn trực tiếp Map và Set theo cách giữ nguyên kiểu.
+This is a notable difference from JSON serialization, which does not directly represent `Map` and `Set` in a type-preserving way.
 
-### Date và RegExp
+### Date and RegExp
 
 ```js
 const original = {
@@ -163,22 +163,22 @@ console.log(copy.createdAt.toISOString());
 console.log(copy.pattern instanceof RegExp); // true
 ```
 
-Lưu ý: RegExp.lastIndex không được bảo toàn như trạng thái thực thi của biểu thức chính quy. Nếu ứng dụng phụ thuộc vào vị trí match hiện tại, hãy truyền giá trị đó riêng và khôi phục có chủ đích.
+Note: `RegExp.lastIndex` is not preserved as the execution state of the regular expression. If the application depends on the current match index, pass that value separately and restore it intentionally.
 
-## 5. Những giá trị không clone được
+## 5. Non-Cloneable Values
 
-Không phải mọi giá trị JavaScript đều có dạng biểu diễn phù hợp cho structured clone. Những ví dụ thường gặp:
+Not every JavaScript value has a suitable representation for structured clone. Common examples:
 
-| Giá trị | Clone được? | Lý do/ghi chú |
+| Value | Cloneable? | Reason/Note |
 | --- | --- | --- |
-| Function | Không | Mã thực thi và lexical closure không được serialize. |
-| Symbol | Không | Symbol value không thuộc nhóm structured-cloneable. |
-| DOM Node | Không | Node gắn với document và trạng thái DOM cụ thể. |
-| WeakMap, WeakSet | Không | Ngữ nghĩa tham chiếu yếu không thể tái dựng như collection thông thường. |
-| Proxy | Không | Proxy có trap và hành vi tùy chỉnh không được serialize. |
-| Một số platform object | Tùy loại | Chỉ hỗ trợ nếu chuẩn định nghĩa cách serialize. |
+| Function | No | Executable code and lexical closures are not serialized. |
+| Symbol | No | Symbol values are not structured-cloneable. |
+| DOM Node | No | Nodes are bound to a specific document and DOM state. |
+| WeakMap, WeakSet | No | Weak reference semantics cannot be reconstructed like regular collections. |
+| Proxy | No | Proxies have traps and custom behaviors that are not serialized. |
+| Certain platform objects | Depends on type | Supported only if the standard defines how to serialize them. |
 
-Ví dụ:
+Example:
 
 ```js
 const value = {
@@ -195,11 +195,11 @@ try {
 }
 ```
 
-Khi một giá trị không hỗ trợ xuất hiện trong graph cần serialize, thao tác có thể thất bại với DataCloneError. Không nên dựa vào việc browser tự bỏ qua field không clone được.
+When an unsupported value appears in the graph to be serialized, the operation can fail with `DataCloneError`. Do not rely on the browser silently skipping non-cloneable fields.
 
-### Không gửi function để yêu cầu context khác thực thi
+### Do Not Send Functions to Ask Another Context to Execute Them
 
-Thay vì gửi callback:
+Instead of sending a callback:
 
 ```js
 worker.postMessage({
@@ -207,7 +207,7 @@ worker.postMessage({
 });
 ```
 
-hệ thống nên gửi một message data-only:
+the system should send a data-only message:
 
 ```js
 worker.postMessage({
@@ -218,13 +218,13 @@ worker.postMessage({
 });
 ```
 
-Worker nhận message, kiểm tra type và schema, sau đó gọi function đã được định nghĩa sẵn trong mã của worker. Message chọn một thao tác có allowlist; nó không mang mã tùy ý để thực thi.
+The worker receives the message, checks type and schema, and then calls a function already defined in the worker's own code. The message selects an allowlisted operation; it does not carry arbitrary code to execute.
 
-## 6. Prototype và property descriptor không được giữ nguyên
+## 6. Prototypes and Property Descriptors Are Not Preserved
 
-Structured clone tập trung vào dữ liệu, không tái tạo đầy đủ hành vi object JavaScript.
+Structured clone focuses on data; it does not fully recreate JavaScript object behavior.
 
-### Custom class không giữ prototype
+### Custom Classes Do Not Keep Their Prototype
 
 ```js
 class Account {
@@ -246,9 +246,9 @@ console.log(copy instanceof Account); // false
 console.log(typeof copy.display); // undefined
 ```
 
-Các thuộc tính dữ liệu có thể được clone, nhưng prototype chain tùy chỉnh và method của class không được tái tạo. Đối tượng nhận không phải một instance Account theo nghĩa ban đầu.
+Data properties can be cloned, but custom prototype chains and class methods are not recreated. The received object is not an `Account` instance in the original sense.
 
-Nếu cần khôi phục domain object, gửi DTO (Data Transfer Object) có schema rõ ràng rồi gọi constructor/factory phía nhận sau khi validate:
+If a domain object needs to be reconstructed, send a DTO (Data Transfer Object) with a clear schema and call a constructor/factory on the receiving side after validation:
 
 ```js
 function accountFromMessage(data) {
@@ -257,18 +257,18 @@ function accountFromMessage(data) {
     !Number.isInteger(data.id) ||
     typeof data.label !== 'string'
   ) {
-    throw new TypeError('Account payload không hợp lệ');
+    throw new TypeError('Invalid Account payload');
   }
 
   return new Account(data.id, data.label);
 }
 ```
 
-### Descriptor và accessor không được bảo toàn
+### Descriptors and Accessors Are Not Preserved
 
-Structured clone không giữ nguyên writable/configurable/enumerable flags, getter/setter hay property descriptor tùy chỉnh. Với các thuộc tính enumerable của object thông thường, giá trị được đọc để serialize rồi dựng lại thành thuộc tính dữ liệu thông thường.
+Structured clone does not preserve `writable`/`configurable`/`enumerable` flags, getters/setters, or custom property descriptors. For enumerable properties of ordinary objects, the values are read for serialization and reconstructed as ordinary data properties.
 
-Ví dụ:
+Example:
 
 ```js
 const original = {};
@@ -287,24 +287,24 @@ console.log(descriptor.writable); // true
 console.log(descriptor.configurable); // true
 ```
 
-Getter có thể được gọi khi giá trị thuộc tính được đọc trong lúc serialize. Vì vậy, tránh gửi object tùy ý có getter với side effect hoặc Proxy không tin cậy; hãy tạo plain data object mới chỉ chứa những field cần thiết.
+Getters can be invoked when property values are read during serialization. Therefore, avoid passing arbitrary objects with side-effecting getters or untrusted Proxies; create a new plain data object containing only the required fields.
 
-### Các trạng thái đặc biệt không nhất thiết được giữ
+### Special States Are Not Necessarily Preserved
 
-Ngoài prototype và descriptor:
+Beyond prototypes and descriptors:
 
-- RegExp.lastIndex không được bảo toàn.
-- Method và private field của class không được tái tạo.
-- Các thuộc tính không enumerable hoặc symbol-keyed không nên được dùng làm dữ liệu giao tiếp.
-- Một số built-in có trạng thái nội bộ riêng được serialize theo quy tắc đặc thù của kiểu đó.
+- `RegExp.lastIndex` is not preserved.
+- Class methods and private fields are not recreated.
+- Non-enumerable or symbol-keyed properties should not be used as communication data.
+- Certain built-ins have internal states serialized according to type-specific rules.
 
-Thiết kế message như một schema dữ liệu ổn định, không dựa vào việc clone sẽ giữ nguyên object behavior.
+Design messages as a stable data schema rather than relying on cloning to preserve object behavior.
 
-## 7. DataCloneError và xử lý lỗi
+## 7. DataCloneError and Error Handling
 
-DataCloneError thường xuất hiện khi graph chứa giá trị không thể serialize, transfer list không hợp lệ hoặc có transferable không được phép chuyển trong ngữ cảnh hiện tại.
+`DataCloneError` typically occurs when the graph contains an unserializable value, the transfer list is invalid, or a transferable is not permitted to be transferred in the current context.
 
-Ví dụ lỗi do function:
+Example error caused by a function:
 
 ```js
 try {
@@ -314,41 +314,41 @@ try {
   );
 } catch (error) {
   if (error.name === 'DataCloneError') {
-    console.error('Message chứa dữ liệu không clone được');
+    console.error('Message contains non-cloneable data');
   } else {
     throw error;
   }
 }
 ```
 
-Trong postMessage, serialization xảy ra trong lúc gọi API; lỗi serialize có thể được ném đồng bộ ngay tại nơi gọi. Việc message được nhận và xử lý lại diễn ra bất đồng bộ qua message event.
+In `postMessage`, serialization happens during the API call; serialization errors can be thrown synchronously right at the call site. Receiving and processing the message happens asynchronously via the `message` event.
 
-Không bắt mọi lỗi rồi bỏ qua. Cần phân biệt:
+Do not catch all errors and ignore them. Distinguish among:
 
-- Payload có field không được hỗ trợ.
-- Transfer list chứa object không transferable.
-- Transferable đã được chuyển hoặc detached.
-- Lỗi lập trình do schema/message không đúng.
+- Payload containing an unsupported field.
+- Transfer list containing a non-transferable object.
+- Transferable already transferred or detached.
+- Programming bug due to incorrect schema/message.
 
-Không log nguyên message nếu nó có thể chứa token, dữ liệu cá nhân hoặc bí mật.
+Do not log the entire message if it might contain tokens, personal data, or secrets.
 
-## 8. Clone và transfer là hai cách truyền khác nhau
+## 8. Clone and Transfer Are Two Different Delivery Mechanisms
 
-Structured clone thường tạo bản sao độc lập. Với một số loại dữ liệu lớn hoặc tài nguyên có quyền sở hữu, browser cho phép **transfer** thay vì copy. Transfer chuyển quyền sở hữu tài nguyên sang context nhận; phía gửi không tiếp tục sử dụng tài nguyên theo cách cũ.
+Structured clone normally creates an independent copy. For certain large data types or owned resources, the browser allows **transfer** instead of copying. Transfer moves ownership of the resource to the receiving context; the sender can no longer use the resource in the same way.
 
-| Đặc điểm | Clone | Transfer |
+| Characteristic | Clone | Transfer |
 | --- | --- | --- |
-| Kết quả | Bản sao dữ liệu ở phía nhận | Quyền sở hữu transferable chuyển sang phía nhận |
-| Dữ liệu gốc | Thường vẫn dùng được | Có thể bị detached/neutered ở phía gửi |
-| Chi phí | Có thể phải copy dữ liệu | Thường tránh copy vùng dữ liệu lớn |
-| Ví dụ | Object, Date, Map, ArrayBuffer được clone | ArrayBuffer, MessagePort, ImageBitmap và transferable được hỗ trợ |
-| Dùng khi | Cần hai bên giữ bản dữ liệu riêng | Cần chuyển tài nguyên hoặc bộ nhớ cho context khác |
+| Result | Copy of data on the receiving side | Ownership of the transferable moves to the receiving side |
+| Original data | Usually remains usable | May become detached/neutered on the sending side |
+| Cost | May require copying data | Usually avoids copying large memory regions |
+| Examples | Objects, Date, Map, cloned ArrayBuffer | ArrayBuffer, MessagePort, ImageBitmap, and supported transferables |
+| Use when | Both sides need separate copies of data | Transferring a resource or memory to another context |
 
-Transfer list được truyền riêng với message. Việc một object có thể clone không đồng nghĩa nó tự động được transfer; chỉ những loại được định nghĩa là transferable mới được đưa vào transfer list.
+The transfer list is passed separately from the message. Being cloneable does not mean an object is automatically transferred; only types defined as transferable can be included in the transfer list.
 
-## 9. Transfer ArrayBuffer
+## 9. Transferring ArrayBuffer
 
-Với buffer lớn, transfer có thể hiệu quả hơn clone vì không cần sao chép toàn bộ bytes.
+For large buffers, transferring can be more efficient than cloning because all bytes do not have to be copied.
 
 ```js
 const buffer = new ArrayBuffer(1024 * 1024);
@@ -360,10 +360,10 @@ worker.postMessage(
   [buffer]
 );
 
-console.log(buffer.byteLength); // 0: buffer phía gửi đã detached
+console.log(buffer.byteLength); // 0: sender-side buffer is detached
 ```
 
-Worker nhận buffer:
+Worker receiving the buffer:
 
 ```js
 self.addEventListener('message', (event) => {
@@ -381,29 +381,29 @@ self.addEventListener('message', (event) => {
 });
 ```
 
-Sau transfer, ArrayBuffer phía gửi bị detached; không thể tiếp tục đọc/ghi vùng nhớ như trước. Hãy xác định rõ context nào sở hữu buffer ở mỗi giai đoạn.
+After transfer, the sender's `ArrayBuffer` is detached; that memory region can no longer be read/written as before. Clearly track which context owns the buffer at each stage.
 
-### Transfer list không phải danh sách field cần clone
+### The Transfer List Is Not a List of Fields to Clone
 
-Trong ví dụ:
+In the example:
 
 ```js
 worker.postMessage({ buffer }, [buffer]);
 ```
 
-Object message vẫn được serialize theo structured clone. Danh sách [buffer] chỉ định transferable cần chuyển quyền sở hữu. Nếu bỏ transfer list, ArrayBuffer được clone và cả hai phía có bản dữ liệu riêng.
+The message object is still serialized via structured clone. The `[buffer]` list specifies the transferables whose ownership should be moved. If the transfer list is omitted, the `ArrayBuffer` is cloned and both sides have separate copies.
 
-Không thêm cùng một transferable nhiều lần hoặc chuyển một tài nguyên đã bị detached. Trường hợp transfer không hợp lệ có thể gây DataCloneError.
+Do not include the same transferable multiple times or transfer a resource that is already detached. Invalid transfers can throw `DataCloneError`.
 
-## 10. Transfer MessagePort để tạo kênh giao tiếp
+## 10. Transferring MessagePort to Create a Communication Channel
 
-MessageChannel tạo hai cổng liên lạc có thể gửi cho context khác bằng transfer:
+`MessageChannel` creates two communication ports that can be sent to another context via transfer:
 
 ```js
 const channel = new MessageChannel();
 
 channel.port1.addEventListener('message', (event) => {
-  console.log('Phản hồi từ worker:', event.data);
+  console.log('Reply from worker:', event.data);
 });
 channel.port1.start();
 
@@ -413,7 +413,7 @@ worker.postMessage(
 );
 ```
 
-Phía worker:
+Worker side:
 
 ```js
 self.addEventListener('message', (event) => {
@@ -429,41 +429,41 @@ self.addEventListener('message', (event) => {
 });
 ```
 
-MessagePort là capability: bên nhận có một kênh có thể gửi message tới bên kia. Chỉ transfer port cho context đã được xác thực và có quyền sử dụng; sau khi thiết lập, vẫn validate schema của từng message trên port. Đóng port khi không còn cần.
+`MessagePort` is a capability: the recipient gets a channel that can send messages to the other side. Only transfer a port to an authenticated context authorized to use it; once established, still validate the schema of every message on the port. Close the port when no longer needed.
 
-## 11. SharedArrayBuffer: chia sẻ vùng nhớ thay vì clone độc lập
+## 11. SharedArrayBuffer: Sharing Memory Instead of Independent Cloning
 
-SharedArrayBuffer khác ArrayBuffer thông thường. Khi được hỗ trợ và cho phép, structured clone tạo tham chiếu ở context nhận tới cùng vùng nhớ chia sẻ; hai bên có thể đọc/ghi cùng dữ liệu. Nó không được chuyển theo cơ chế ownership transfer như ArrayBuffer.
+`SharedArrayBuffer` differs from an ordinary `ArrayBuffer`. When supported and permitted, structured clone creates a reference in the receiving context to the same shared memory region; both sides can read/write the same data. It is not moved via ownership transfer like `ArrayBuffer`.
 
-Việc chia sẻ bộ nhớ làm phát sinh vấn đề đồng bộ:
+Sharing memory introduces synchronization issues:
 
-- Một context có thể đọc khi context khác đang ghi.
-- Thứ tự thao tác có thể không như ứng dụng giả định.
-- Cần dùng Atomics cho các thao tác đồng bộ phù hợp trên shared memory.
-- Tránh dùng shared state cho dữ liệu nhạy cảm nếu không có mô hình quyền và đồng bộ rõ.
+- One context may read while another context is writing.
+- Operation ordering may not match what the application assumes.
+- `Atomics` must be used for appropriate synchronized operations on shared memory.
+- Avoid using shared state for sensitive data without clear permission and synchronization models.
 
-### Cross-origin isolation
+### Cross-Origin Isolation
 
-Trong các trình duyệt hiện đại, khả năng sử dụng SharedArrayBuffer trên web thường yêu cầu document ở trạng thái cross-origin isolated. Cấu hình thường liên quan tới các response header:
+In modern browsers, the ability to use `SharedArrayBuffer` on the web typically requires the document to be in a cross-origin isolated state. Configuration usually involves these response headers:
 
 ```http
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
 
-Cross-Origin-Embedder-Policy: credentialless có thể là lựa chọn khác trong những trường hợp phù hợp và được trình duyệt hỗ trợ. Ứng dụng cần xử lý tài nguyên cross-origin theo yêu cầu COEP; việc bật isolation có thể ảnh hưởng popup, embed và dependency bên thứ ba.
+`Cross-Origin-Embedder-Policy: credentialless` can be another option in suitable cases where supported by the browser. The application must handle cross-origin resources according to COEP requirements; enabling isolation can affect popups, embeds, and third-party dependencies.
 
-Có thể kiểm tra trạng thái:
+State can be checked via:
 
 ```js
 console.log(window.crossOriginIsolated);
 ```
 
-Đây là điều kiện môi trường, không phải kiểm tra authorization. Đừng giả định mọi trình duyệt, webview hoặc môi trường nhúng đều cho phép SharedArrayBuffer.
+This is an environmental condition, not an authorization check. Do not assume every browser, webview, or embedded environment permits `SharedArrayBuffer`.
 
-## 12. structuredClone() trong cùng context
+## 12. structuredClone() Within the Same Context
 
-structuredClone(value) dùng cùng structured clone algorithm để tạo deep clone:
+`structuredClone(value)` uses the same structured clone algorithm to create a deep clone:
 
 ```js
 const original = {
@@ -483,7 +483,7 @@ console.log(original.profile.name); // Lan
 console.log(original.tags.has('web')); // false
 ```
 
-Có thể transfer transferable trong lần clone:
+Transferables can be transferred during the clone:
 
 ```js
 const buffer = new ArrayBuffer(32);
@@ -496,41 +496,41 @@ console.log(buffer.byteLength); // 0
 console.log(copy.buffer.byteLength); // 32
 ```
 
-structuredClone() không phải giải pháp cho mọi deep clone. Nó không clone function, không giữ custom prototype/descriptor và có thể ném DataCloneError. Nếu cần clone domain object, hãy định nghĩa DTO hoặc factory rõ ràng.
+`structuredClone()` is not a solution for every deep clone. It does not clone functions, does not preserve custom prototypes/descriptors, and can throw `DataCloneError`. If domain objects need cloning, define an explicit DTO or factory.
 
-### So sánh structured clone và JSON stringify/parse
+### Comparing Structured Clone and JSON stringify/parse
 
-| Khả năng | Structured clone | JSON stringify/parse |
+| Capability | Structured clone | JSON stringify/parse |
 | --- | --- | --- |
-| Circular reference | Hỗ trợ | JSON.stringify() ném lỗi |
-| Map/Set | Giữ kiểu | Không giữ trực tiếp kiểu |
-| Date | Giữ Date | Thường thành chuỗi ISO qua toJSON() |
-| BigInt | Hỗ trợ | JSON.stringify() mặc định ném lỗi |
-| undefined trong object | Có thể giữ | Bị bỏ qua |
-| Function/Symbol | Không clone | Function/symbol thường bị bỏ qua hoặc chuyển thành null trong array tùy vị trí |
-| Custom prototype/method | Không giữ | Không giữ |
-| Transferable | Có thể transfer | Không có cơ chế transfer |
+| Circular references | Supported | `JSON.stringify()` throws an error |
+| Map/Set | Preserves type | Does not directly preserve type |
+| Date | Preserves Date | Usually becomes an ISO string via `toJSON()` |
+| BigInt | Supported | `JSON.stringify()` throws by default |
+| `undefined` in objects | Can be preserved | Omitted |
+| Function/Symbol | Not cloned | Functions/symbols are usually omitted or converted to null in arrays depending on position |
+| Custom prototype/method | Not preserved | Not preserved |
+| Transferable | Can be transferred | No transfer mechanism |
 
-JSON vẫn phù hợp cho trao đổi dữ liệu qua API và định dạng lưu trữ cần tương thích rộng. Structured clone phù hợp với các API browser cần truyền object graph giữa context hoặc clone dữ liệu có kiểu phức tạp.
+JSON remains suitable for API data exchange and storage formats needing broad compatibility. Structured clone is suitable for browser APIs that pass object graphs between contexts or clone data with complex types.
 
-## 13. Structured clone không phải validation hay sanitizer
+## 13. Structured Clone Is Neither Validation Nor a Sanitizer
 
-Đây là điểm bảo mật quan trọng nhất: structured clone chỉ bảo đảm dữ liệu được chuyển theo quy tắc serialization của trình duyệt. Nó không xác nhận dữ liệu có hợp lệ, đáng tin hay được phép dùng cho hành động nào.
+This is the most critical security point: structured clone only ensures data is transferred according to the browser's serialization rules. It does not confirm that data is valid, trustworthy, or permitted for any action.
 
-Ví dụ:
+Example:
 
 ```js
 window.addEventListener('message', (event) => {
-  // Không an toàn: clone thành công không có nghĩa payload đáng tin.
+  // Insecure: successful cloning does not mean the payload is trustworthy.
   document.querySelector('#output').innerHTML = event.data.html;
 });
 ```
 
-Nếu bên gửi kiểm soát html, nội dung vẫn có thể chứa markup hoặc thuộc tính nguy hiểm. Việc structured clone tạo object mới không loại bỏ XSS.
+If the sender controls `html`, the content can still contain dangerous markup or attributes. Creating a new object via structured clone does not remove XSS.
 
-### Kiểm tra origin và source
+### Checking Origin and Source
 
-Với message từ window/iframe, xác minh origin gửi và browsing context dự kiến:
+For messages from a window/iframe, verify the sending origin and expected browsing context:
 
 ```js
 const expectedOrigin = 'https://widget.example.net';
@@ -540,22 +540,22 @@ window.addEventListener('message', (event) => {
   if (event.origin !== expectedOrigin) return;
   if (event.source !== expectedFrame.contentWindow) return;
 
-  // Chỉ sau các bước kiểm tra mới xử lý event.data.
+  // Only process event.data after these checks.
 });
 ```
 
-Origin check không thay thế schema validation. Một origin được phép vẫn có thể gửi message sai định dạng do lỗi, compromise hoặc version mismatch.
+Origin checks do not replace schema validation. An allowed origin can still send malformed messages due to bugs, compromise, or version mismatch.
 
-### Validate schema và allowlist field
+### Validate Schema and Allowlist Fields
 
 ```js
 function parseWidgetMessage(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
-    throw new TypeError('Message phải là object');
+    throw new TypeError('Message must be an object');
   }
 
   if (data.type !== 'widget:resize') {
-    throw new TypeError('Message type không hợp lệ');
+    throw new TypeError('Invalid message type');
   }
 
   if (
@@ -563,7 +563,7 @@ function parseWidgetMessage(data) {
     data.payload.width < 200 ||
     data.payload.width > 1600
   ) {
-    throw new TypeError('Width không hợp lệ');
+    throw new TypeError('Invalid width');
   }
 
   return {
@@ -587,29 +587,29 @@ window.addEventListener('message', (event) => {
 });
 ```
 
-Tạo object mới chỉ chứa field đã kiểm tra thay vì chuyển nguyên payload sâu vào logic ứng dụng. Cách này giúp giảm dữ liệu thừa và tránh vô tình dùng field không được dự kiến.
+Create a new object containing only the validated fields rather than passing the raw deep payload into application logic. This reduces extraneous data and avoids accidentally using unexpected fields.
 
-### Tránh merge object không tin cậy vào cấu hình đặc quyền
+### Avoid Merging Untrusted Objects into Privileged Configuration
 
-Không đưa message trực tiếp vào các thao tác merge đệ quy tùy biến hoặc object cấu hình nhạy cảm. Những key đặc biệt như __proto__, constructor hoặc prototype có thể gây vấn đề nếu thư viện merge xử lý không an toàn. Dùng schema allowlist, map field tường minh và thư viện merge đã được review.
+Do not feed messages directly into custom recursive merge operations or sensitive configuration objects. Special keys like `__proto__`, `constructor`, or `prototype` can cause issues if the merge library handles them unsafely. Use schema allowlists, explicit field mapping, and reviewed merge libraries.
 
-### Giới hạn kích thước và tần suất
+### Limit Size and Rate
 
-Structured clone có thể tốn CPU và bộ nhớ với object graph lớn, sâu hoặc nhiều phần tử. Ứng dụng nên:
+Structured clone can consume significant CPU and memory with large, deep, or high-element-count object graphs. Applications should:
 
-- Giới hạn số phần tử, độ sâu và kích thước payload theo use case.
-- Không gửi ảnh/array lớn lặp lại nếu có thể transfer buffer hoặc dùng kênh chuyên dụng.
-- Rate limit message từ frame/worker không đáng tin.
-- Xử lý lỗi clone và lỗi schema có kiểm soát.
-- Không log token, cookie, PII hoặc toàn bộ payload nhạy cảm.
+- Limit element count, depth, and payload size according to the use case.
+- Avoid repeatedly sending large images/arrays if transferring a buffer or using a dedicated channel is possible.
+- Rate-limit messages from untrusted frames/workers.
+- Handle clone errors and schema errors cleanly.
+- Never log tokens, cookies, PII, or full sensitive payloads.
 
-## 14. Thực hành: kiểm chứng structured clone và postMessage
+## 14. Hands-On Practice: Verifying Structured Clone and postMessage
 
-Thực hành trong trang local hoặc môi trường staging do người học kiểm soát. Dùng dữ liệu giả; không gửi token hoặc thông tin cá nhân thật.
+Practice in a local page or staging environment you control. Use mock data; do not send real tokens or personal information.
 
-### 14.1. Clone một object graph
+### 14.1. Clone an Object Graph
 
-Mở DevTools Console và chạy:
+Open DevTools Console and run:
 
 ```js
 const shared = { label: 'shared-node' };
@@ -629,9 +629,9 @@ console.log(cloned.self === cloned);
 console.log(cloned.createdAt instanceof Date);
 ```
 
-Kết quả mong đợi: object gốc và clone khác nhau; hai nhánh clone vẫn trỏ cùng node; vòng tham chiếu được giữ; Date vẫn là Date.
+Expected results: original and clone objects differ; both cloned branches point to the same node; circular reference is preserved; `Date` remains a `Date`.
 
-### 14.2. Kiểm tra giá trị không clone được
+### 14.2. Test Non-Cloneable Values
 
 ```js
 try {
@@ -644,9 +644,9 @@ try {
 }
 ```
 
-Kết quả mong đợi: DataCloneError. Thử gửi function trong payload postMessage() và xác nhận lỗi xảy ra tại phía gọi.
+Expected result: `DataCloneError`. Try sending a function in a `postMessage()` payload and confirm the error occurs at the caller.
 
-### 14.3. So sánh clone với transfer
+### 14.3. Compare Clone with Transfer
 
 ```js
 const originalBuffer = new ArrayBuffer(64);
@@ -663,11 +663,11 @@ console.log(transferredBuffer.byteLength); // 0
 console.log(received.buffer.byteLength); // 64
 ```
 
-Kết quả mong đợi: clone giữ buffer gốc dùng được; transfer làm buffer phía gửi detached.
+Expected results: clone keeps the original buffer usable; transfer causes the sender's buffer to become detached.
 
-### 14.4. Truyền message tới iframe
+### 14.4. Send Messages to an Iframe
 
-Tạo parent và child trên hai origin local khác nhau. Parent gửi message:
+Create parent and child on two different local origins. Parent sends a message:
 
 ```js
 const frame = document.querySelector('#child-frame');
@@ -685,7 +685,7 @@ frame.contentWindow.postMessage(
 );
 ```
 
-Child nhận:
+Child receives:
 
 ```js
 window.addEventListener('message', (event) => {
@@ -714,51 +714,51 @@ window.addEventListener('message', (event) => {
 });
 ```
 
-Thay port và origin theo server local thực tế. Mở Network/Console và quan sát event ở cả hai context. event.data là object được structured clone; nó không phải cùng object reference với bên gửi.
+Adjust ports and origins according to your actual local servers. Open Network/Console and observe the events in both contexts. `event.data` is a structured-cloned object; it is not the same object reference as on the sending side.
 
-### 14.5. Quan sát prototype và descriptor
+### 14.5. Observe Prototypes and Descriptors
 
-Clone một instance class và một thuộc tính non-writable như các ví dụ trước. So sánh instanceof, method và Object.getOwnPropertyDescriptor(). Xác nhận clone giữ dữ liệu cần thiết nhưng không tái tạo đầy đủ hành vi object.
+Clone a class instance and a non-writable property as in the previous examples. Compare `instanceof`, methods, and `Object.getOwnPropertyDescriptor()`. Confirm that cloning preserves the needed data but does not recreate full object behavior.
 
-### 14.6. Bằng chứng cần lưu
+### 14.6. Evidence to Save
 
-| Bằng chứng | Điều cần xác nhận |
+| Evidence | What to Confirm |
 | --- | --- |
-| Object graph clone | Vòng tham chiếu và shared reference được giữ trong bản clone. |
-| DataCloneError | Function hoặc giá trị không hỗ trợ làm thao tác thất bại. |
-| Prototype/descriptor | Custom prototype và descriptor không được giữ nguyên. |
-| ArrayBuffer clone | Buffer gốc và clone đều dùng được, dữ liệu độc lập. |
-| ArrayBuffer transfer | Buffer phía gửi bị detached sau transfer. |
-| postMessage | Hai context nhận dữ liệu clone, xác minh origin/source và schema trước xử lý. |
+| Object graph clone | Circular references and shared references are preserved in the clone. |
+| DataCloneError | Functions or unsupported values cause the operation to fail. |
+| Prototype/descriptor | Custom prototypes and descriptors are not preserved. |
+| ArrayBuffer clone | Both original and cloned buffers are usable with independent data. |
+| ArrayBuffer transfer | Sender's buffer is detached after transfer. |
+| postMessage | Both contexts receive cloned data, verifying origin/source and schema before processing. |
 
-## 15. Checklist thiết kế message
+## 15. Message Design Checklist
 
-| Hạng mục | Câu hỏi rà soát | Kết quả mong đợi |
+| Item | Review Question | Expected Outcome |
 | --- | --- | --- |
-| Data contract | Message có schema và version rõ ràng không? | Chỉ gửi DTO/data-only object. |
-| Cloneability | Payload có function, symbol, DOM node hoặc Proxy không? | Loại bỏ giá trị không clone được. |
-| Object behavior | Có phụ thuộc custom prototype, getter/setter hoặc descriptor không? | Tạo plain object và khôi phục domain object sau validation. |
-| Graph size | Payload có thể quá lớn hoặc quá sâu không? | Giới hạn kích thước, độ sâu và số phần tử. |
-| Target origin | Có dùng targetOrigin cụ thể không? | Không dùng wildcard cho dữ liệu nhạy cảm. |
-| Sender validation | Có kiểm tra event.origin và event.source không? | Chỉ nhận từ origin và browsing context dự kiến. |
-| Schema validation | Có kiểm tra type, field, kiểu và miền giá trị không? | Từ chối message sai cấu trúc; chỉ dùng field allowlist. |
-| DOM sinks | Có đưa message vào innerHTML, eval hoặc URL không validate không? | Dùng DOM API an toàn và validation theo ngữ cảnh. |
-| Transfer | Có cần chuyển quyền sở hữu ArrayBuffer/MessagePort không? | Transfer đúng loại; xử lý trạng thái detached/port ownership. |
-| Shared memory | Có dùng SharedArrayBuffer không? | Xác minh cross-origin isolation và đồng bộ bằng Atomics khi cần. |
-| Capability | MessagePort có được gửi cho đúng context không? | Xác thực bên nhận và đóng port khi hoàn tất. |
-| Observability | Có log toàn bộ payload nhạy cảm không? | Log metadata tối thiểu, không ghi credential/PII. |
+| Data contract | Does the message have an explicit schema and version? | Send only DTO/data-only objects. |
+| Cloneability | Does the payload contain functions, symbols, DOM nodes, or Proxies? | Remove non-cloneable values. |
+| Object behavior | Does it rely on custom prototypes, getters/setters, or descriptors? | Create plain objects and reconstruct domain objects after validation. |
+| Graph size | Could the payload be overly large or deep? | Limit size, depth, and element count. |
+| Target origin | Is a specific `targetOrigin` used? | Never use wildcard for sensitive data. |
+| Sender validation | Are `event.origin` and `event.source` checked? | Accept only from expected origins and browsing contexts. |
+| Schema validation | Are type, fields, data types, and value ranges checked? | Reject malformed messages; use only allowlisted fields. |
+| DOM sinks | Is the message placed into `innerHTML`, `eval`, or unvalidated URLs? | Use safe DOM APIs and context-aware validation. |
+| Transfer | Does `ArrayBuffer`/`MessagePort` ownership need to be transferred? | Transfer the right types; handle detached state/port ownership. |
+| Shared memory | Is `SharedArrayBuffer` used? | Verify cross-origin isolation and synchronize with `Atomics` when needed. |
+| Capability | Is `MessagePort` sent to the right context? | Authenticate the recipient and close the port when finished. |
+| Observability | Are full sensitive payloads logged? | Log minimal metadata; do not record credentials/PII. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Structured clone khác việc truyền cùng object reference giữa hai context như thế nào?
-2. Vì sao structured clone có thể giữ circular reference và quan hệ hai field cùng trỏ tới một object?
-3. Những kiểu dữ liệu nào thường clone được và những kiểu nào gây DataCloneError?
-4. Vì sao function không thể được clone dù nó có thể được gọi trong context gửi?
-5. Custom class instance sau clone còn là instance của class gốc không? Method và private field có được giữ không?
-6. Getter và property descriptor được xử lý như thế nào trong quá trình clone?
-7. Clone ArrayBuffer khác transfer ArrayBuffer ở trạng thái phía gửi như thế nào?
-8. Vì sao MessagePort được xem là capability và cần kiểm soát việc transfer?
-9. SharedArrayBuffer khác ArrayBuffer ra sao và điều kiện cross-origin isolation có vai trò gì?
-10. Vì sao structured clone không thay thế kiểm tra event.origin, event.source, schema và validation trước khi dùng message?
+1. How does structured clone differ from passing the same object reference between two contexts?
+2. Why can structured clone preserve circular references and the relationship of two fields pointing to the same object?
+3. Which data types are commonly cloneable and which cause `DataCloneError`?
+4. Why can't a function be cloned even though it is callable in the sending context?
+5. Is a cloned custom class instance still an instance of the original class? Are methods and private fields preserved?
+6. How are getters and property descriptors handled during cloning?
+7. How does cloning an `ArrayBuffer` differ from transferring an `ArrayBuffer` in terms of sender-side state?
+8. Why is `MessagePort` considered a capability and why must its transfer be controlled?
+9. How does `SharedArrayBuffer` differ from `ArrayBuffer`, and what role does cross-origin isolation play?
+10. Why does structured clone not replace checking `event.origin`, `event.source`, schema, and validation before using a message?
 
-**Tiêu chí hoàn thành:** người học có thể giải thích structured clone theo object graph, nhận diện giá trị cloneable và uncloneable, chọn clone hay transfer phù hợp, xử lý DataCloneError, và xây dựng luồng postMessage dùng DTO có schema, kiểm tra origin/source và không đưa dữ liệu không tin cậy vào DOM hoặc execution sink.
+**Completion Criteria:** learners can explain structured clone in terms of object graphs, distinguish cloneable and uncloneable values, choose clone or transfer appropriately, handle `DataCloneError`, and build `postMessage` flows using schema-validated DTOs, origin/source checks, and without passing untrusted data into DOM or execution sinks.

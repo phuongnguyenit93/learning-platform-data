@@ -1,179 +1,179 @@
-# Quy tắc đếm, hoán vị, chỉnh hợp và tổ hợp
+# Counting Principles, Permutations, Arrangements, and Combinations
 
-## 1. Vì sao cần đếm mà không liệt kê tất cả?
+## 1. Why Count Without Enumerating Everything?
 
-Một hệ thống học tập có 20 câu hỏi và muốn chọn 5 câu cho một đề kiểm tra. Có bao nhiêu đề khác nhau? Nếu người học có thể sắp xếp 5 câu đã chọn theo thứ tự bất kỳ, số đề sẽ thay đổi ra sao? Nếu câu hỏi được phép lặp lại thì sao?
+A learning system has 20 questions and wants to pick 5 questions for a quiz. How many different quizzes are possible? If learners can arrange the 5 chosen questions in any order, how does the count change? What if questions are allowed to repeat?
 
-Đây là những bài toán **đếm (counting)**. Ta muốn xác định số phương án hợp lệ mà không phải tạo từng phương án rồi đếm thủ công. Những nguyên lý này nằm trong **tổ hợp học (combinatorics)**, một nhánh của toán học rời rạc và là nền tảng cho thuật toán, cấu trúc dữ liệu, xác suất, kiểm thử, mã hóa thông tin, truy vấn cơ sở dữ liệu và phân tích độ phức tạp.
+These are **counting** problems. We want to determine the number of valid options without generating every option and counting manually. These principles belong to **combinatorics**, a branch of discrete mathematics that underpins algorithms, data structures, probability, software testing, information encoding, database queries, and complexity analysis.
 
-Ví dụ, với 20 câu hỏi, số cách **chọn 5 câu khác nhau mà không xét thứ tự** là:
+For example, with 20 questions, the number of ways to **choose 5 distinct questions without regard to order** is:
 
 \[
 \binom{20}{5}=15\,504.
 \]
 
-Nếu 5 vị trí trong đề **có thứ tự** và không lặp câu, số cách là:
+If the 5 positions in the quiz are **ordered** and no question repeats, the count is:
 
 \[
 20\times19\times18\times17\times16=1\,860\,480.
 \]
 
-Hai kết quả khác xa nhau vì chúng đang đếm **hai tập kết quả khác nhau**. Trước khi áp dụng công thức, điều quan trọng nhất là xác định chính xác “hai phương án được coi là khác nhau khi nào?”.
+The two numbers differ greatly because they count **two different sets of outcomes**. Before applying any formula, the most important step is defining precisely: "When are two outcomes considered different?".
 
-Sau bài này, người học có thể:
+After this lesson, the learner will be able to:
 
-1. Dùng quy tắc cộng và nhân để phân rã bài toán đếm.
-2. Phân biệt **hoán vị, chỉnh hợp, tổ hợp** dựa trên thứ tự, số lượng phần tử và việc được phép lặp.
-3. Xử lý các trường hợp có phần tử giống nhau, sắp xếp vòng tròn, chọn có lặp và các ràng buộc.
-4. Biết khi nào dùng phương pháp phần bù, bao hàm – loại trừ, truy hồi hoặc quy hoạch động.
-5. Kiểm tra kết quả bằng lập luận, ví dụ nhỏ và mã Python; phân biệt số phương án với chi phí liệt kê chúng.
+1. Use the sum rule and product rule to decompose counting problems.
+2. Distinguish **permutations, k-permutations (arrangements), and combinations** based on order, subset size, and repetition.
+3. Handle cases with identical items, circular seating, selection with repetition, and constraints.
+4. Know when to apply complements, inclusion–exclusion, recurrences, or dynamic programming.
+5. Verify answers via reasoning, small examples, and Python code; distinguish counting outcomes from enumerating them.
 
-## 2. Mô hình hóa bài toán: xác định đúng đối tượng cần đếm
+## 2. Modeling the Problem: Identifying Exactly What to Count
 
-Trước khi tính, cần trả lời các câu hỏi:
+Before computing, answer these questions:
 
-- **Đối tượng gốc:** có bao nhiêu đối tượng phân biệt? Các đối tượng có nhãn hay có những phần tử giống nhau?
-- **Kết quả cần tạo:** chọn một tập, một danh sách có thứ tự, một chuỗi ký hiệu hay một cách phân chia?
-- **Kích thước:** sử dụng tất cả `n` phần tử hay chỉ `k` phần tử?
-- **Thứ tự:** đổi chỗ hai phần tử có tạo phương án mới không?
-- **Lặp lại:** một phần tử có được dùng nhiều lần không?
-- **Ràng buộc:** có điều kiện cấm, điều kiện ít nhất, đúng một, nằm cạnh nhau, vị trí cố định... không?
-- **Khi nào hai kết quả tương đương:** xoay vòng, đổi tên nhóm, hoặc đổi vị trí có còn được coi là phương án mới không?
+- **Source objects:** how many distinct objects exist? Are objects labeled, or are some identical?
+- **Target outcome:** are we choosing a set, an ordered list, a symbol string, or a partition?
+- **Size:** do we use all `n` items or only `k` items?
+- **Order:** does swapping two items create a new outcome?
+- **Repetition:** can an item be chosen multiple times?
+- **Constraints:** are there forbidden items, "at least", "exactly one", adjacency, or fixed-position rules?
+- **When are two outcomes equivalent:** do rotations, group renaming, or position swaps count as the same outcome?
 
-Ví dụ chọn An và Bình làm **hai thành viên của một nhóm**: `{An, Bình}` và `{Bình, An}` chỉ là một nhóm. Nhưng chọn An làm trưởng nhóm, Bình làm thư ký khác với việc đổi hai vai trò; lúc này thứ tự hoặc **vai trò** làm cho hai phương án phân biệt.
+For example, picking An and Binh as **two members of a committee**: `{An, Binh}` and `{Binh, An}` are the same group. However, picking An as team lead and Binh as secretary differs from swapping those two roles; here order or **role** distinguishes the two outcomes.
 
-### 2.1. Không nhầm “số cách đếm” với “số cách làm”
+### 2.1. Do Not Confuse "Ways to Count" with "Ways to Construct"
 
-Một phương án có thể được mô tả nhiều lần nếu quá trình đếm không phân biệt rõ. Ví dụ, chọn 3 người vào một nhóm, lần lượt chọn người thứ nhất, thứ hai, thứ ba: một nhóm cố định bị đếm `3! = 6` lần theo các thứ tự chọn. Muốn đếm nhóm **không có vai trò**, phải loại bỏ sự trùng đếm đó.
+One outcome can be generated multiple times if the counting process fails to distinguish carefully. For example, picking a 3-person committee by picking first, second, and third members counts each fixed committee `3! = 6` times across selection orders. To count **roleless** committees, that overcounting must be divided out.
 
-Ngược lại, nếu có vai trò trưởng – phó – thư ký, sáu cách gán vai trò cho cùng bộ ba là sáu kết quả khác nhau và không được chia đi.
+Conversely, if there are roles lead – deputy – secretary, those six role assignments for the same trio are six distinct outcomes and must not be divided out.
 
-### 2.2. Mỗi công thức gắn với những giả định
+### 2.2. Every Formula Rests on Assumptions
 
-| Câu hỏi | Ví dụ | Điều cần xác định |
+| Question | Example | What must be specified |
 | --- | --- | --- |
-| Có bao nhiêu lựa chọn từ các nhóm? | Chọn một môn Toán hoặc một môn Tin | Hai nhóm có giao nhau không? |
-| Có bao nhiêu chuỗi quyết định? | Chọn áo rồi chọn quần | Số lựa chọn ở bước sau có phụ thuộc bước trước không? |
-| Sắp xếp toàn bộ? | Xếp 5 cuốn sách khác nhau lên kệ | Các sách có phân biệt được không? |
-| Chọn `k`, thứ tự quan trọng? | Gán huy chương vàng, bạc, đồng | Có được gán hai giải cho cùng một người không? |
-| Chọn `k`, thứ tự không quan trọng? | Chọn 3 người vào ban kiểm tra | Có vai trò riêng hay chỉ là một nhóm? |
-| Cho phép chọn lại? | Mật mã 4 ký tự | Các vị trí có độc lập lựa chọn không? |
+| How many choices from groups? | Pick one Math topic or one CS topic | Do the two groups overlap? |
+| How many sequences of decisions? | Pick a shirt then pick trousers | Does the number of later choices depend on earlier choices? |
+| Arranging everything? | Place 5 distinct books on a shelf | Are all books distinguishable? |
+| Pick `k`, order matters? | Award gold, silver, bronze medals | Can one person win two medals? |
+| Pick `k`, order does not matter? | Pick 3 people for an audit panel | Are there distinct roles or just a group? |
+| Repetition allowed? | 4-character PIN | Are positions independent in choice? |
 
-Một kết quả chỉ đáng tin nếu các giả định khớp với bài toán thật.
+A result is trustworthy only when its assumptions match the real problem.
 
-## 3. Quy tắc cộng: chọn một trong các trường hợp loại trừ nhau
+## 3. Sum Rule: Choosing One of Mutually Exclusive Cases
 
-**Quy tắc cộng (sum rule):** nếu một kết quả hợp lệ thuộc **chính xác một** trong các nhóm phương án đôi một không giao nhau, với số cách lần lượt là `a₁, a₂, ..., aₘ`, thì tổng số cách là:
+**Sum rule:** if a valid outcome belongs to **exactly one** of pairwise disjoint groups of options with counts `a₁, a₂, ..., aₘ`, the total number of outcomes is:
 
 \[
 N=a_1+a_2+\cdots+a_m.
 \]
 
-Ví dụ: một người được chọn đúng **một** chuyên đề để trình bày, trong đó có 4 chuyên đề thuật toán và 3 chuyên đề mạng, tất cả đều khác nhau. Số lựa chọn là:
+Example: a person must pick exactly **one** presentation topic from 4 algorithm topics and 3 networking topics, all distinct. The number of choices is:
 
 \[
 4+3=7.
 \]
 
-Điểm mấu chốt là **một lựa chọn không được xuất hiện trong hai nhóm cùng lúc**.
+The key condition is that **no option can appear in two groups at once**.
 
-### 3.1. Khi các nhóm có giao nhau
+### 3.1. When Groups Overlap
 
-Giả sử lớp có:
+Suppose a class has:
 
-- 18 học viên biết Python;
-- 12 học viên biết Java;
-- 5 học viên biết cả hai.
+- 18 learners who know Python;
+- 12 learners who know Java;
+- 5 learners who know both.
 
-Số học viên biết **Python hoặc Java hoặc cả hai** là:
+The number of learners who know **Python or Java or both** is:
 
 \[
 |P\cup J|=|P|+|J|-|P\cap J|
 =18+12-5=25.
 \]
 
-Nếu cộng 18 + 12, năm học viên biết cả hai bị đếm hai lần. Đây là trường hợp đơn giản nhất của **nguyên lý bao hàm – loại trừ**; phần sau sẽ phát triển kỹ hơn.
+Adding 18 + 12 counts the 5 learners knowing both twice. This is the simplest case of the **inclusion–exclusion principle**; a later section expands on it.
 
-### 3.2. Chia trường hợp phải đủ và không chồng lấn
+### 3.2. Case Splits Must Be Exhaustive and Non-Overlapping
 
-Bài toán chọn một nhóm 3 người có **ít nhất hai nữ**, từ 5 nữ và 4 nam, có thể chia thành:
+Selecting a 3-person group with **at least two women** from 5 women and 4 men splits into:
 
-- Chính xác 2 nữ và 1 nam.
-- Chính xác 3 nữ.
+- Exactly 2 women and 1 man.
+- Exactly 3 women.
 
-Hai trường hợp rời nhau, đồng thời bao quát mọi kết quả hợp lệ, nên có thể cộng kết quả của chúng. Nếu chia thành “có hai nữ” và “có ba nữ” nhưng nhóm “có hai nữ” được hiểu là **ít nhất hai**, các trường hợp sẽ chồng lấn.
+These two cases are disjoint and cover all valid outcomes, so their counts add. Splitting into "has two women" and "has three women" where "has two women" meant **at least two** would overlap.
 
-## 4. Quy tắc nhân: thực hiện nhiều bước lựa chọn
+## 4. Product Rule: Performing Sequential Choices
 
-**Quy tắc nhân (product rule):** một kết quả được tạo qua nhiều bước. Nếu bước 1 có `a` lựa chọn và **với mỗi** lựa chọn ở bước 1, bước 2 có đúng `b` lựa chọn, thì có:
+**Product rule:** an outcome is built across multiple steps. If step 1 has `a` choices and **for every** choice in step 1, step 2 has exactly `b` choices, there are:
 
 \[
 N=a\times b
 \]
 
-cách tạo kết quả.
+ways to construct the outcome.
 
-Với `m` bước có số lựa chọn cố định lần lượt `a₁, a₂, ..., aₘ`:
+For `m` steps with fixed choice counts `a₁, a₂, ..., aₘ`:
 
 \[
 N=\prod_{i=1}^{m}a_i.
 \]
 
-**Ví dụ:** một tài khoản được chọn một trong 3 ảnh đại diện và một trong 4 chủ đề giao diện, mỗi ảnh dùng được với mọi chủ đề. Có:
+**Example:** an account selects one of 3 avatars and one of 4 UI themes, with every avatar compatible with every theme. There are:
 
 \[
 3\times4=12
 \]
 
-cấu hình.
+configurations.
 
-**Ví dụ có phụ thuộc:** chọn 2 người **khác nhau** làm trưởng nhóm và phó nhóm trong 6 người. Có 6 cách chọn trưởng nhóm; khi đã chọn xong, còn 5 cách chọn phó nhóm:
+**Example with value dependence:** choose 2 **distinct** people as team lead and deputy out of 6 people. There are 6 choices for lead; once chosen, 5 choices remain for deputy:
 
 \[
 6\times5=30.
 \]
 
-Số lựa chọn ở bước sau **phụ thuộc vào việc đã chọn ai**, nhưng vẫn luôn bằng 5. Do đó quy tắc nhân áp dụng. Không nên nhầm khái niệm đếm này với **tính độc lập xác suất**: ở đây các lựa chọn có thể phụ thuộc về mặt giá trị.
+Which choices remain at step 2 **depends on who was chosen**, yet the *count* of choices is always 5. Thus the product rule applies. Do not confuse this counting condition with **probabilistic independence**: choices here are dependent in value.
 
-### 4.1. Khi số nhánh sau không cố định
+### 4.1. When Downstream Branch Counts Vary
 
-Giả sử bước đầu có hai lựa chọn `A` và `B`. Sau `A` có 2 cách hoàn tất, còn sau `B` có 5 cách. Tổng là:
+Suppose step 1 has two choices `A` and `B`. After `A`, there are 2 ways to finish; after `B`, there are 5 ways. The total is:
 
 \[
 2+5=7,
 \]
 
-không thể lấy `2 × 5` hoặc `2 × 2`. Nếu số nhánh phụ thuộc vào lựa chọn trước đó, ta **đếm theo từng nhánh rồi cộng**.
+not `2 × 5` or `2 × 2`. When branch counts vary with earlier choices, **count each branch and add**.
 
-Sơ đồ cây:
+Tree diagram:
 
 ~~~text
-Bước 1
+Step 1
   |
-  +-- A --> a1, a2                  (2 kết quả)
+  +-- A --> a1, a2                  (2 outcomes)
   |
-  +-- B --> b1, b2, b3, b4, b5      (5 kết quả)
+  +-- B --> b1, b2, b3, b4, b5      (5 outcomes)
 
-Tổng = 2 + 5 = 7
+Total = 2 + 5 = 7
 ~~~
 
-Quy tắc nhân và cộng thường được dùng **kết hợp**: nhân dọc theo các bước của một trường hợp; cộng giữa những trường hợp loại trừ nhau.
+The product rule and sum rule are routinely **combined**: multiply along steps within a case, and add across mutually exclusive cases.
 
-## 5. Giai thừa: công cụ đếm các thứ tự
+## 5. Factorial: Counting Full Orderings
 
-Với số nguyên `n ≥ 1`, **giai thừa** của `n` được định nghĩa:
+For an integer `n ≥ 1`, the **factorial** of `n` is defined as:
 
 \[
 n!=n(n-1)(n-2)\cdots2\cdot1.
 \]
 
-Theo quy ước toán học:
+By mathematical convention:
 
 \[
 0!=1.
 \]
 
-Ví dụ:
+Examples:
 
 | n | n! |
 | ---: | ---: |
@@ -184,186 +184,186 @@ Ví dụ:
 | 4 | 24 |
 | 5 | 120 |
 | 6 | 720 |
-| 10 | 3.628.800 |
+| 10 | 3,628,800 |
 
-`0! = 1` không có nghĩa “không có cách nào”; nó phù hợp với thực tế có **một cách sắp xếp tập rỗng**, là thứ tự rỗng, và làm các công thức tổ hợp thống nhất.
+`0! = 1` does not mean "zero ways"; it reflects that there is **one ordering of the empty set**, the empty sequence, and keeps combinatorial formulas uniform.
 
-Giai thừa tăng rất nhanh:
+Factorials grow extremely fast:
 
 \[
 10!=3\,628\,800,\qquad
 20!=2\,432\,902\,008\,176\,640\,000.
 \]
 
-Do đó việc **tính số lượng** có thể vẫn dễ, trong khi việc **liệt kê từng phương án** trở nên không khả thi.
+Hence **computing the count** can remain easy even when **enumerating every outcome** is infeasible.
 
-## 6. Hoán vị: sắp xếp toàn bộ các phần tử phân biệt
+## 6. Permutations: Ordering All Distinct Items
 
-**Hoán vị (permutation)** của `n` phần tử **đôi một phân biệt** là một cách sắp xếp toàn bộ `n` phần tử thành một thứ tự.
+A **permutation** of `n` **pairwise distinct** items is an ordering of all `n` items in a sequence.
 
-Có `n` cách chọn phần tử đầu, sau đó `n−1` cách chọn phần tử thứ hai, tiếp tục cho đến 1:
+There are `n` choices for the first item, `n−1` for the second, down to 1:
 
 \[
 P_n=n!.
 \]
 
-### 6.1. Ví dụ xếp sách
+### 6.1. Book-Arranging Example
 
-Có 5 cuốn sách khác nhau, xếp tất cả thành một hàng. Số thứ tự là:
+With 5 distinct books arranged in a row, the number of orderings is:
 
 \[
 5!=120.
 \]
 
-Mỗi cuốn xuất hiện **đúng một lần** và đổi vị trí hai cuốn tạo ra một hoán vị mới.
+Each book appears **exactly once**, and swapping two books yields a new permutation.
 
-### 6.2. Ví dụ có vị trí cố định
+### 6.2. Example with Fixed or Adjacent Positions
 
-Có 6 học viên xếp thành một hàng; An phải đứng đầu. Cố định An, còn 5 người khác có:
+Six learners stand in a line; An must stand first. Fixing An leaves 5 other people with:
 
 \[
 5!=120
 \]
 
-cách xếp.
+arrangements.
 
-Nếu **An và Bình phải đứng cạnh nhau**, xem hai người như một **khối**, cùng với 4 người còn lại tạo thành 5 đối tượng. Có `5!` cách xếp khối và 4 người; bên trong khối có 2 thứ tự An–Bình hoặc Bình–An:
+If **An and Binh must stand next to each other**, treat them as one **block**, forming 5 objects with the remaining 4 people. There are `5!` ways to order the block and the 4 others; inside the block there are 2 orders (An–Binh or Binh–An):
 
 \[
 5!\times2!=240.
 \]
 
-Lập luận “gộp khối” chỉ áp dụng khi yêu cầu chính xác là hai người **liền kề** và các đối tượng khác phân biệt.
+This "grouping block" argument only applies when the requirement is specifically **adjacent** and the other objects are distinct.
 
-### 6.3. Hoán vị với phần tử giống nhau
+### 6.3. Permutations with Identical Items (Multiset Permutations)
 
-Nếu có `n` đối tượng, trong đó một số đối tượng **không phân biệt được** và các loại có số lượng lần lượt `n₁, n₂, ..., nₜ` với:
+If there are `n` objects where some are **indistinguishable**, with type counts `n₁, n₂, ..., nₜ` such that:
 
 \[
 n_1+n_2+\cdots+n_t=n,
 \]
 
-số thứ tự **phân biệt** là:
+the number of **distinct** orderings is:
 
 \[
 \frac{n!}{n_1!n_2!\cdots n_t!}.
 \]
 
-Lý do: đếm như mọi đối tượng đều được gắn nhãn tạo `n!` hoán vị, nhưng hoán đổi giữa `nᵢ` đối tượng giống nhau không làm thay đổi kết quả quan sát được; do đó phải chia cho `nᵢ!` của từng loại.
+Reason: treating every object as labeled produces `n!` permutations, yet permuting the `nᵢ` identical items of type `i` produces no observable change; hence we divide by `nᵢ!` for each type.
 
-**Ví dụ:** các chữ cái trong `BANANA` gồm 6 ký tự: `A` lặp 3 lần, `N` lặp 2 lần và `B` một lần. Số cách xếp thành chuỗi khác nhau là:
+**Example:** the letters in `BANANA` consist of 6 characters: `A` appears 3 times, `N` twice, and `B` once. The number of distinct strings is:
 
 \[
 \frac{6!}{3!\,2!\,1!}=\frac{720}{12}=60.
 \]
 
-Không thể lấy `6!` vì các chữ `A`, `N` giống nhau bị đếm lặp.
+One cannot use `6!` because swapping identical `A`s or `N`s is overcounted.
 
-### 6.4. Hoán vị vòng tròn
+### 6.4. Circular Permutations
 
-Nếu `n≥1` người phân biệt ngồi quanh **một bàn tròn**, hai cách chỉ khác nhau do **xoay cả bàn** được coi là giống nhau, nhưng đảo chiều thứ tự **vẫn được coi là khác** (với `n≥3`), số cách là:
+If `n≥1` distinct people sit around a **round table**, where arrangements differing only by **rotating the whole table** are considered identical while reversing direction **remains distinct** (for `n≥3`), the count is:
 
 \[
 (n-1)!.
 \]
 
-Có thể cố định một người làm mốc, rồi xếp `n−1` người còn lại. Ví dụ 5 người quanh bàn tròn có `4! = 24` cách.
+Fix one person as a reference point and arrange the remaining `n−1` people. For example, 5 people around a round table have `4! = 24` arrangements.
 
-Nếu bài toán còn coi **ảnh gương** như nhau (đảo chiều cũng không phân biệt) thì cách đếm có thể khác. Do đó cần nêu rõ ý nghĩa của “hai cách xếp giống nhau” trước khi áp dụng công thức.
+If **mirror reflections** are also considered identical (direction reversal is not distinguished), the count can differ. Always clarify what makes "two arrangements identical" before applying a formula.
 
-## 7. Chỉnh hợp không lặp: chọn k phần tử và sắp thứ tự
+## 7. k-Permutations (Arrangements Without Repetition): Picking k Items and Ordering Them
 
-**Chỉnh hợp chập `k` của `n` phần tử** (không lặp) là một dãy `k` vị trí có thứ tự lấy từ `n` phần tử phân biệt, mỗi phần tử được sử dụng **tối đa một lần**.
+A **k-permutation of n items** (without repetition; often called *chỉnh hợp* in Vietnamese texts) is an ordered sequence of `k` positions chosen from `n` distinct items, each used **at most once**.
 
-Ký hiệu phổ biến trong nhiều tài liệu Việt Nam: \(A_n^k\), với `0 ≤ k ≤ n`.
+A common notation in many Vietnamese references is \(A_n^k\), for `0 ≤ k ≤ n` (internationally also written \(P(n,k)\)):
 
 \[
 A_n^k=n(n-1)\cdots(n-k+1)
 =\frac{n!}{(n-k)!}.
 \]
 
-Với `k = 0`, có một dãy rỗng và \(A_n^0=1\). Với `k = n`:
+For `k = 0`, there is one empty sequence and \(A_n^0=1\). For `k = n`:
 
 \[
 A_n^n=n!,
 \]
 
-tức chỉnh hợp toàn bộ chính là hoán vị.
+so a full k-permutation is simply a permutation.
 
-**Ví dụ:** từ 8 học viên, chọn lần lượt một trưởng nhóm, một phó nhóm và một thư ký; không ai kiêm nhiệm. Ba vai trò khác nhau nên:
+**Example:** from 8 learners, pick a team lead, a deputy, and a secretary, with no one holding two roles. The three roles are distinct, so:
 
 \[
 A_8^3=8\times7\times6=336.
 \]
 
-Nếu chỉ chọn **ba người làm một nhóm không phân vai**, cách đếm này sẽ tính một nhóm 6 lần; ta cần **tổ hợp**.
+If we only picked **three people for a roleless committee**, this count would count every committee 6 times; we would need **combinations**.
 
-### 7.1. Chỉnh hợp và xếp hạng
+### 7.1. k-Permutations and Rankings
 
-Một cuộc thi có 10 người, trao giải nhất, nhì, ba cho 3 người khác nhau. Số kết quả trao giải là:
+A contest has 10 participants, awarding first, second, and third prizes to 3 distinct people. The number of prize outcomes is:
 
 \[
 A_{10}^3=10\times9\times8=720.
 \]
 
-Đổi người nhận giải nhất và nhì tạo kết quả khác, vì **vị trí/giải thưởng mang ý nghĩa**.
+Swapping first and second place changes the outcome because **position/award carries meaning**.
 
-### 7.2. Từ hoán vị đến chỉnh hợp
+### 7.2. From Full Permutations to k-Permutations
 
-Có `n!` cách xếp toàn bộ `n` phần tử. Nếu chỉ quan tâm `k` vị trí đầu tiên, `n−k` phần tử ở cuối có thể hoán đổi `(n−k)!` cách mà không thay đổi `k` phần tử đầu. Vì vậy:
+There are `n!` ways to order all `n` items. Caring only about the first `k` positions, the last `n−k` items can be permuted in `(n−k)!` ways without altering the first `k` items. Thus:
 
 \[
 A_n^k=\frac{n!}{(n-k)!}.
 \]
 
-Đây là một cách **đếm rồi loại trùng**; lập luận này chỉ đúng nếu các phần tử là phân biệt và không được lặp.
+This is another **count-then-deduplicate** argument; it holds only when items are distinct and cannot repeat.
 
-## 8. Chỉnh hợp có lặp: chọn cho k vị trí, mỗi vị trí có thể dùng lại
+## 8. k-Tuples with Repetition: Picking for k Positions, Allowing Reuse
 
-Nếu có `n` giá trị được phép và cần tạo **một dãy dài `k` có thứ tự**, cho phép lặp lại giá trị, mỗi vị trí có `n` lựa chọn:
+If there are `n` allowed values and we build an **ordered sequence of length `k`** allowing repeated values, each position has `n` choices:
 
 \[
 N=n^k.
 \]
 
-Trong một số giáo trình đây được gọi là **chỉnh hợp lặp** hoặc **dãy có lặp**.
+Some textbooks call this a **permutation with repetition** or **sequence with replacement**.
 
-**Ví dụ:** mã PIN dài đúng 4 chữ số, từ 0 đến 9, cho phép chữ số lặp và cho phép bắt đầu bằng 0:
+**Example:** a 4-digit PIN using digits 0 through 9, allowing repeated digits and leading zeros:
 
 \[
 10^4=10\,000.
 \]
 
-Nếu mã PIN **không cho phép lặp**, số cách là:
+If the PIN **forbids repeated digits**, the count is:
 
 \[
 A_{10}^4=10\times9\times8\times7=5\,040.
 \]
 
-Nhưng nếu đề bài là “**số tự nhiên có đúng bốn chữ số**”, thì chữ số đầu **không được là 0**. Khi cho phép lặp, có:
+However, if the problem asks for "**a 4-digit natural number**", the first digit **cannot be 0**. Allowing repetition, there are:
 
 \[
 9\times10^3=9\,000
 \]
 
-số bốn chữ số. Bài toán về **mã ký tự** và bài toán về **số có bốn chữ số** có giả định khác nhau.
+four-digit numbers. **Character-code** problems and **four-digit-number** problems carry different assumptions.
 
-### 8.1. Không gian trạng thái và bit
+### 8.1. State Space and Bits
 
-Một dãy dài `k` từ bảng chữ cái có `n` ký hiệu có `n^k` giá trị khả dĩ nếu mọi ký hiệu được chọn độc lập về khả năng và đều hợp lệ. Số bit tối thiểu để gán cho mỗi dãy một mã nhị phân độ dài cố định là:
+A sequence of length `k` over an alphabet of `n` symbols has `n^k` possible strings if every symbol choice is independent and valid. The minimum bits to assign each string a fixed-length binary code is:
 
 \[
 b_{\min}=\left\lceil\log_2(n^k)\right\rceil
 =\left\lceil k\log_2 n\right\rceil.
 \]
 
-Đây là **dung lượng phân biệt trạng thái**, chưa phải dung lượng lưu trữ thực tế của chuỗi trong runtime, tệp hoặc cơ sở dữ liệu. Nếu các ký hiệu được tạo theo phân bố không đều, độ khó đoán hoặc entropy của chúng cũng có thể thấp hơn kích thước không gian `n^k` gợi ý.
+This measures **state-distinguishing capacity**, not actual string storage size in a runtime, file, or database. If symbols occur with unequal probabilities, unpredictability or entropy can also be lower than `n^k` suggests.
 
-## 9. Tổ hợp: chọn k phần tử, không xét thứ tự
+## 9. Combinations: Picking k Items Without Regard to Order
 
-**Tổ hợp chập `k` của `n` phần tử phân biệt** là một tập con `k` phần tử, **không xét thứ tự**, không chọn một phần tử hai lần.
+A **k-combination of n distinct items** is a `k`-element subset, **unordered**, with no element chosen twice.
 
-Ký hiệu:
+Notation:
 
 \[
 C_n^k=\binom{n}{k}
@@ -371,43 +371,43 @@ C_n^k=\binom{n}{k}
 \quad 0\le k\le n.
 \]
 
-Một số tài liệu dùng ký hiệu `C(n,k)` hoặc `\binom{n}{k}`. Đọc là “`n` chọn `k`”.
+Some texts write `C(n,k)` or `\binom{n}{k}`. Read as "`n` choose `k`".
 
-### 9.1. Vì sao phải chia k!?
+### 9.1. Why Divide by k!?
 
-Nếu chọn `k` phần tử rồi sắp chúng vào `k` vị trí, mỗi tập con bị đếm `k!` lần: mỗi thứ tự đều dùng đúng bộ `k` phần tử đó. Vì vậy:
+Picking `k` items and arranging them in `k` positions counts every subset `k!` times: each ordering uses the exact same `k` items. Therefore:
 
 \[
 \binom{n}{k}=\frac{A_n^k}{k!}.
 \]
 
-Ví dụ từ 6 người, chọn nhóm 2 người:
+For example, choosing a 2-person group from 6 people:
 
 \[
 \binom{6}{2}=\frac{6\times5}{2}=15.
 \]
 
-Nếu chọn trưởng nhóm và phó nhóm, ta có `6×5 = 30` cách. Sự khác biệt không nằm ở số người được chọn mà ở việc **đổi vị trí có tạo phương án mới hay không**.
+Choosing a team lead and deputy gives `6×5 = 30` ways. The difference lies not in how many people are picked, but in whether **swapping positions creates a new outcome**.
 
-### 9.2. Hai tính chất căn bản
+### 9.2. Two Basic Identities
 
-Chọn `k` phần tử tương đương với chọn `n−k` phần tử để **loại ra**:
+Choosing `k` items is equivalent to choosing `n−k` items to **leave out**:
 
 \[
 \binom{n}{k}=\binom{n}{n-k}.
 \]
 
-Với `n≥0`:
+For `n≥0`:
 
 \[
 \binom{n}{0}=\binom{n}{n}=1.
 \]
 
-Có một tập con rỗng và một cách chọn toàn bộ tập.
+There is one empty subset and one way to choose the whole set.
 
-### 9.3. Ví dụ tổ chức thi
+### 9.3. Exam Creation Example
 
-Có 20 câu hỏi khác nhau, chọn 5 câu làm một đề, không xét thứ tự:
+With 20 distinct questions, choosing 5 for an exam without regard to order gives:
 
 \[
 \binom{20}{5}
@@ -415,117 +415,117 @@ Có 20 câu hỏi khác nhau, chọn 5 câu làm một đề, không xét thứ 
 =15\,504.
 \]
 
-Nếu cần xếp 5 câu vào 5 vị trí có thứ tự, nhân thêm `5!`:
+If the 5 questions must be placed in 5 ordered slots, multiply by `5!`:
 
 \[
 15\,504\times120=1\,860\,480.
 \]
 
-Đây là cùng một tập dữ liệu gốc nhưng hai mô hình kết quả khác nhau.
+Same source data, two different outcome models.
 
-## 10. Bảng quyết định: công thức nào phù hợp?
+## 10. Decision Table: Which Formula Applies?
 
-Trước khi tính, hãy hỏi hai điều: **thứ tự có quan trọng không?** và **có cho phép lặp phần tử không?**
+Before calculating, ask two questions: **does order matter?** and **is repetition allowed?**
 
-| Bài toán | Thứ tự? | Lặp phần tử? | Số cách cơ bản |
+| Problem | Order matters? | Repetition? | Basic count |
 | --- | --- | --- | --- |
-| Sắp xếp hết `n` phần tử phân biệt | Có | Không | `n!` |
-| Chọn `k` từ `n` và sắp thứ tự | Có | Không | `A_n^k=n!/(n-k)!` |
-| Tạo dãy dài `k` từ `n` loại ký hiệu | Có | Có | `n^k` |
-| Chọn nhóm `k` phần tử từ `n` phân biệt | Không | Không | `C_n^k=n!/[k!(n-k)!]` |
-| Chọn `k` phần tử từ `n` loại, được chọn nhiều phần tử mỗi loại | Không | Có | `C_{n+k-1}^k`, với `n≥1` |
-| Sắp xếp `n` phần tử có những nhóm giống nhau | Có | Đang dùng toàn bộ đa tập | `n!/(n_1!\cdots n_t!)` |
+| Arrange all `n` distinct items | Yes | No | `n!` |
+| Pick `k` from `n` and order them | Yes | No | `A_n^k=n!/(n-k)!` |
+| Build length-`k` sequence from `n` symbols | Yes | Yes | `n^k` |
+| Pick group of `k` from `n` distinct items | No | No | `C_n^k=n!/[k!(n-k)!]` |
+| Pick `k` items from `n` types, multiple per type allowed | No | Yes | `C_{n+k-1}^k`, for `n≥1` |
+| Arrange `n` items with groups of identical items | Yes | Uses full multiset | `n!/(n_1!\cdots n_t!)` |
 
-Điều kiện ở bảng chỉ là **mô hình cơ bản, chưa xét ràng buộc đặc biệt** như bắt đầu bằng số 0 bị cấm, hai người không được ngồi cạnh nhau, số lượng tối đa của một loại hoặc quan hệ giữa các lựa chọn.
+Table conditions represent **basic models without extra constraints** such as forbidding leading zeros, forbidding two people from sitting together, per-type caps, or cross-choice couplings.
 
-### 10.1. Minh họa với 4 đối tượng A, B, C, D
+### 10.1. Illustration with 4 Objects A, B, C, D
 
-Lấy đúng 2 đối tượng:
+Selecting 2 objects:
 
-- **Chỉnh hợp không lặp:** `AB` và `BA` khác nhau. Có `4×3=12` dãy.
-- **Tổ hợp không lặp:** `{A,B}` và `{B,A}` là một. Có `C(4,2)=6` nhóm.
-- **Dãy có thứ tự và lặp:** thêm `AA`, `BB`, ... Có `4²=16` dãy.
-- **Chọn không thứ tự và có lặp:** có thể chọn `{A,A}`; `{A,B}` và `{B,A}` là một. Có `C(4+2−1,2)=C(5,2)=10` đa tập.
+- **k-Permutations without repetition:** `AB` and `BA` differ. `4×3=12` sequences.
+- **Combinations without repetition:** `{A,B}` and `{B,A}` are the same. `C(4,2)=6` groups.
+- **Ordered sequences with repetition:** includes `AA`, `BB`, ... `4²=16` sequences.
+- **Unordered selection with repetition:** `{A,A}` allowed; `{A,B}` and `{B,A}` are the same. `C(4+2−1,2)=C(5,2)=10` multisets.
 
-Hai thuật ngữ **“phân biệt”** và **“lặp”** cần tách bạch: phân biệt nói về **danh tính các phần tử nguồn**; cho phép lặp nói về **một phần tử nguồn có thể được dùng bao nhiêu lần**.
+Keep **"distinct"** and **"repetition"** separate: distinct refers to **identity of source items**; allowing repetition refers to **how many times a source item can be chosen**.
 
-## 11. Tổ hợp có lặp: chia k món vào n loại
+## 11. Combinations with Repetition: Distributing k Items Across n Types
 
-Giả sử có `n` **loại** vật phẩm, mỗi loại luôn có đủ số lượng và cần chọn tổng cộng `k` vật phẩm. Ta chỉ quan tâm **mỗi loại được lấy bao nhiêu**, không quan tâm thứ tự chọn.
+Suppose there are `n` **types** of items, with unlimited supply of each type, and we pick `k` items total. We care only about **how many of each type are taken**, not selection order.
 
-Đặt `x_i` là số lượng lấy từ loại thứ `i`. Bài toán là đếm nghiệm nguyên không âm của:
+Let `x_i` be the quantity chosen from type `i`. The problem counts non-negative integer solutions to:
 
 \[
 x_1+x_2+\cdots+x_n=k,
 \qquad x_i\ge0.
 \]
 
-Với `n≥1, k≥0`, số cách là:
+For `n≥1, k≥0`, the count is:
 
 \[
 \binom{n+k-1}{k}=\binom{n+k-1}{n-1}.
 \]
 
-Đây là công thức **tổ hợp có lặp** hoặc **phương pháp sao và vạch ngăn (stars and bars)**.
+This is the **combinations with repetition** formula, also known as the **stars and bars** method.
 
-### 11.1. Giải thích “sao và vạch”
+### 11.1. Explaining "Stars and Bars"
 
-Chọn 5 chiếc bánh từ 3 loại A, B, C, mỗi loại có đủ, không xét thứ tự. Mỗi phương án là bộ `(x_A,x_B,x_C)` với tổng bằng 5.
+Pick 5 pastries from 3 types A, B, C, each in unlimited supply, ignoring order. Each choice is a tuple `(x_A,x_B,x_C)` summing to 5.
 
-Biểu diễn 5 món bằng 5 dấu sao `*` và dùng 2 dấu `|` chia thành 3 nhóm. Chẳng hạn:
+Represent 5 items by 5 stars `*` and use 2 bars `|` to divide them into 3 groups. For example:
 
 ~~~text
 **|***|
 ~~~
 
-tương ứng `x_A=2, x_B=3, x_C=0`.
+corresponds to `x_A=2, x_B=3, x_C=0`.
 
-Ta có tổng `5+2=7` vị trí, chọn 2 vị trí cho vạch ngăn (hoặc 5 vị trí cho sao):
+There are `5+2=7` positions total, and we choose 2 positions for bars (or 5 for stars):
 
 \[
 \binom{7}{2}=\binom{7}{5}=21.
 \]
 
-Vì mỗi cách đặt vạch tương ứng duy nhất với một nghiệm không âm, phương pháp đếm không bỏ sót và không trùng lặp.
+Because every bar placement maps uniquely to a non-negative solution, this counts without omissions or duplicates.
 
-### 11.2. Mỗi loại phải có ít nhất một
+### 11.2. Each Type Must Have at Least One
 
-Nếu yêu cầu `x_i≥1`, đặt `y_i=x_i−1≥0`. Khi đó:
+If we require `x_i≥1`, substitute `y_i=x_i−1≥0`. Then:
 
 \[
 y_1+\cdots+y_n=k-n.
 \]
 
-Với `k≥n≥1`, số nghiệm nguyên dương của phương trình ban đầu là:
+For `k≥n≥1`, the number of positive integer solutions to the original equation is:
 
 \[
 \binom{k-1}{n-1}.
 \]
 
-Ví dụ chia 7 phần thưởng giống nhau cho 3 học viên, ai cũng phải nhận ít nhất 1 phần:
+For example, distributing 7 identical prizes to 3 distinct learners so everyone receives at least 1:
 
 \[
 \binom{7-1}{3-1}=\binom{6}{2}=15.
 \]
 
-Nếu `k<n` thì không có cách nào để mỗi người nhận ít nhất một phần.
+If `k<n`, there is no way for every person to receive at least one prize.
 
-### 11.3. Ranh giới của công thức
+### 11.3. Boundaries of the Formula
 
-Công thức sao-vạch dùng khi:
+Stars and bars applies when:
 
-- Các loại là **phân biệt** (A khác B).
-- Các đơn vị của cùng một loại **không phân biệt**.
-- Tổng số đơn vị cố định.
-- Không có giới hạn trên theo từng loại, trừ khi đã xử lý giới hạn ấy bằng lập luận bổ sung.
+- Types are **distinct** (A differs from B).
+- Units of the same type are **indistinguishable**.
+- Total number of units is fixed.
+- There are no per-type upper bounds, unless handled by extra reasoning.
 
-Nếu loại A chỉ có 2 món nhưng loại B, C không giới hạn, không được áp dụng trực tiếp `C(n+k−1,k)` rồi xem mọi nghiệm đều hợp lệ.
+If type A only has 2 pastries in stock while B and C are unlimited, you cannot apply `C(n+k−1,k)` directly and treat every solution as valid.
 
-## 12. Những ràng buộc thường gặp và cách phân rã
+## 12. Common Constraints and Decomposition
 
-### 12.1. Điều kiện “ít nhất” và “không được”
+### 12.1. "At Least" and "Not Allowed" Conditions
 
-Ví dụ chọn nhóm 3 người từ 5 nữ và 4 nam, yêu cầu **ít nhất 2 nữ**:
+Example: pick a 3-person group from 5 women and 4 men with **at least 2 women**:
 
 \[
 \binom{5}{2}\binom{4}{1}
@@ -533,96 +533,96 @@ Ví dụ chọn nhóm 3 người từ 5 nữ và 4 nam, yêu cầu **ít nhất 
 =10\times4+10=50.
 \]
 
-Ta chia trường hợp theo số nữ chính xác: 2 hoặc 3. Trong mỗi trường hợp, áp dụng quy tắc nhân vì chọn nữ và chọn nam cùng xác định một nhóm; sau đó cộng các trường hợp loại trừ nhau.
+We split by exact woman count: 2 or 3. Within each case, apply the product rule since choosing women and choosing men jointly determine a group; then add the mutually exclusive cases.
 
-Có thể kiểm tra bằng **phần bù**. Tổng số nhóm bất kỳ là:
+We can double-check by **complement**. Total arbitrary groups:
 
 \[
 \binom{9}{3}=84.
 \]
 
-Số nhóm không thỏa yêu cầu gồm 0 nữ hoặc 1 nữ:
+Invalid groups have 0 women or 1 woman:
 
 \[
 \binom{4}{3}+\binom{5}{1}\binom{4}{2}
 =4+30=34.
 \]
 
-Số nhóm hợp lệ là `84−34=50`, trùng kết quả đầu.
+Valid groups equal `84−34=50`, matching the first answer.
 
-### 12.2. Hai người không được ngồi cạnh nhau
+### 12.2. Two People Cannot Sit Next to Each Other
 
-Có 6 người phân biệt đứng thành một hàng. Đếm số cách mà An và Bình **không đứng cạnh nhau**:
+Six distinct people stand in a line. Count how many arrangements have An and Binh **not adjacent**:
 
-- Tổng tất cả thứ tự: `6!=720`.
-- Hai người đứng cạnh: gộp làm một khối, có `5!×2!=240`.
-- Không đứng cạnh: `720−240=480`.
+- Total arrangements: `6!=720`.
+- Adjacent: merge into one block, `5!×2!=240`.
+- Not adjacent: `720−240=480`.
 
-Phương pháp phần bù thường dễ hơn liệt kê trực tiếp mọi kiểu đặt khoảng trống.
+The complement method is often simpler than enumerating gap placements directly.
 
-### 12.3. Phương pháp khoảng trống
+### 12.3. Gap Method
 
-Xếp 4 người nhóm A và 2 người nhóm B thành một hàng, mọi người phân biệt, yêu cầu **hai người B không đứng cạnh nhau**.
+Arrange 4 people from group A and 2 people from group B in a line (all distinct), requiring **the two B people not be adjacent**.
 
-1. Xếp 4 người A trước: `4!` cách.
-2. Tạo 5 khoảng trống quanh và giữa người A:
+1. Arrange the 4 A people first: `4!` ways.
+2. This creates 5 gaps around and between the A people:
 
 ~~~text
 _ A _ A _ A _ A _
 ~~~
 
-3. Chọn 2 **khoảng khác nhau** cho hai người B: `C(5,2)` cách.
-4. Xếp hai người B phân biệt vào hai khoảng đã chọn: `2!` cách.
+3. Pick 2 **distinct gaps** for the two B people: `C(5,2)` ways.
+4. Arrange the two distinct B people in those two chosen gaps: `2!` ways.
 
-Kết quả:
+Result:
 
 \[
 4!\binom{5}{2}2!=24\times10\times2=480.
 \]
 
-Nếu hai người B được coi là **giống nhau**, bước nhân `2!` không còn phù hợp.
+If the two B people were **identical**, the `2!` factor would disappear.
 
-### 12.4. Giới hạn trên khi chia số lượng
+### 12.4. Upper Bounds When Distributing Quantities
 
-Đếm nghiệm:
+Count solutions to:
 
 \[
 x_1+x_2+x_3=4,\quad 0\le x_i\le2.
 \]
 
-Bỏ qua giới hạn trên, sao-vạch cho:
+Ignoring upper bounds, stars and bars gives:
 
 \[
 \binom{4+3-1}{3-1}=\binom{6}{2}=15.
 \]
 
-Các nghiệm vi phạm `x_1≤2` có `x_1≥3`. Đặt `y_1=x_1−3`, khi đó:
+Solutions violating `x_1≤2` have `x_1≥3`. Setting `y_1=x_1−3` gives:
 
 \[
 y_1+x_2+x_3=1,
 \]
 
-cho `C(3,2)=3` nghiệm. Có 3 biến nên có `3×3=9` nghiệm vi phạm, và không thể đồng thời có hai biến ≥3 vì tổng bằng 4. Kết quả:
+yielding `C(3,2)=3` solutions. By symmetry across 3 variables there are `3×3=9` violating solutions, and two variables cannot simultaneously be ≥3 since the sum is 4. Result:
 
 \[
 15-9=6.
 \]
 
-Kiểm tra trực tiếp: các bộ hợp lệ là các hoán vị của `(2,2,0)` và `(2,1,1)`, mỗi loại có 3 cách, tổng 6.
+Direct check: valid tuples are permutations of `(2,2,0)` and `(2,1,1)`, 3 each, totaling 6.
 
-Nếu tổng lớn hơn và có nhiều sự kiện vi phạm có thể giao nhau, phải dùng **bao hàm – loại trừ**, không được chỉ trừ từng nhóm một lần.
+If the total were larger so multiple upper-bound violations could overlap, **inclusion–exclusion** would be required instead of simply subtracting each group once.
 
-## 13. Nguyên lý bao hàm – loại trừ
+## 13. Inclusion–Exclusion Principle
 
-Khi các nhóm đối tượng **có thể giao nhau**, quy tắc cộng đơn thuần làm một số kết quả bị đếm nhiều lần.
+When groups **can overlap**, naive addition counts some outcomes multiple times.
 
-Với hai tập hữu hạn `A` và `B`:
+For two finite sets `A` and `B`:
 
 \[
 |A\cup B|=|A|+|B|-|A\cap B|.
 \]
 
-Với ba tập:
+For three sets:
 
 \[
 \begin{aligned}
@@ -633,87 +633,87 @@ Với ba tập:
 \end{aligned}
 \]
 
-Quy luật chung là **cộng** kích thước các giao của một tập, **trừ** giao của hai tập, **cộng** giao của ba tập, ... theo dấu luân phiên.
+The general pattern alternates signs: **add** single-set sizes, **subtract** pairwise intersections, **add** triple intersections, and so on.
 
-### 13.1. Ví dụ chuỗi ký hiệu chứa cả 0 và 1
+### 13.1. Example: Symbol Strings Containing Both 0 and 1
 
-Có bao nhiêu dãy dài 3 trên bảng chữ cái `{0,1,2}` mà **ít nhất một lần xuất hiện 0 và ít nhất một lần xuất hiện 1**?
+How many length-3 strings over `{0,1,2}` contain **at least one 0 and at least one 1**?
 
-Tổng số dãy:
+Total strings:
 
 \[
 3^3=27.
 \]
 
-Đặt:
+Let:
 
-- `A`: dãy không chứa số 0; có `2³=8` dãy.
-- `B`: dãy không chứa số 1; có `2³=8` dãy.
-- `A∩B`: không chứa cả 0 lẫn 1, tức chỉ gồm số 2; có `1³=1` dãy.
+- `A`: strings containing no 0; `2³=8` strings.
+- `B`: strings containing no 1; `2³=8` strings.
+- `A∩B`: strings containing neither 0 nor 1, i.e., only 2s; `1³=1` string.
 
-Dãy hợp lệ là phần bù của `A∪B`:
+Valid strings are the complement of `A∪B`:
 
 \[
 27-(8+8-1)=12.
 \]
 
-Nếu chỉ trừ `8+8`, dãy `222` sẽ bị loại hai lần dù cần loại đúng một lần.
+Merely subtracting `8+8` would subtract `222` twice instead of once.
 
-### 13.2. Ví dụ hoán vị không phần tử nào đứng đúng chỗ
+### 13.2. Example: Permutations with No Fixed Points (Derangements)
 
-Có `n` người nhận `n` món quà được đánh nhãn theo người. Đếm cách phát quà sao cho **không ai nhận quà của chính mình**.
+`n` people receive `n` gifts labeled with their names. Count ways to hand out gifts so **nobody gets their own gift**.
 
-Đây là bài toán **hoán vị không điểm cố định (derangement)**. Gọi `D_n` là số cách. Từ nguyên lý bao hàm – loại trừ:
+This is the **derangement** problem. Let `D_n` be the count. By inclusion–exclusion:
 
 \[
 D_n=n!\sum_{j=0}^{n}\frac{(-1)^j}{j!}.
 \]
 
-Ví dụ với `n=4`:
+For `n=4`:
 
 \[
 D_4=4!\left(1-1+\frac1{2!}-\frac1{3!}+\frac1{4!}\right)=9.
 \]
 
-Công thức không phải một quy tắc mới thay thế hoán vị: nó xuất phát từ việc lấy tổng `n!` rồi loại các hoán vị có ít nhất một người nhận đúng quà, đồng thời sửa phần bị trừ lặp.
+This formula is not a brand-new rule replacing permutations: it comes from taking all `n!`, removing permutations where at least one person gets their own gift, and correcting for overlaps.
 
-## 14. Nguyên lý ngăn kéo: đếm để chứng minh chắc chắn tồn tại
+## 14. Pigeonhole Principle: Counting to Prove Guaranteed Existence
 
-**Nguyên lý ngăn kéo (pigeonhole principle)** nói rằng nếu đặt `N` đối tượng vào `m≥1` nhóm, sẽ có ít nhất một nhóm chứa **ít nhất**:
+The **pigeonhole principle** states that if `N` items are placed into `m≥1` containers, at least one container holds **at least**:
 
 \[
 \left\lceil\frac{N}{m}\right\rceil
 \]
 
-đối tượng.
+items.
 
-Ví dụ có 13 người và 12 tháng sinh. Dù phân bố ngày sinh thế nào, **chắc chắn có ít nhất hai người sinh cùng tháng**, vì:
+For example, among 13 people and 12 birth months, no matter how birthdays are distributed, **at least two people share a birth month**, because:
 
 \[
 \left\lceil\frac{13}{12}\right\rceil=2.
 \]
 
-Đây là công cụ để **chứng minh một điều phải xảy ra**, không nhất thiết tính chính xác có bao nhiêu cách xảy ra.
+This tool **proves something must happen**, without necessarily computing how many ways it can happen.
 
-Ví dụ khác: một bảng băm có 10 ô và chứa 31 khóa. Bất kể cách phân bố khóa vào ô, có ít nhất một ô chứa:
+Another example: a hash table has 10 buckets and holds 31 keys. Regardless of how keys hash into buckets, at least one bucket contains at least:
 
 \[
 \left\lceil\frac{31}{10}\right\rceil=4
 \]
 
-khóa. Điều đó không cho biết có bao nhiêu ô chứa 4 khóa, hay bảng băm xử lý va chạm ra sao.
+keys. That does not tell how many buckets hold 4 keys or how the hash table resolves collisions.
 
-### 14.1. Lập luận phản chứng
+### 14.1. Proof by Contradiction
 
-Nếu mọi ô đều chứa ít hơn `q` đối tượng, mỗi ô chứa nhiều nhất `q−1`, thì tổng tối đa là `m(q−1)`. Khi `N>m(q−1)`, giả định dẫn đến mâu thuẫn. Cách nhìn này rất hữu ích trong chứng minh tính đúng đắn và giới hạn của thuật toán.
+If every bucket held fewer than `q` items, each would hold at most `q−1`, for a maximum total of `m(q−1)`. When `N>m(q−1)`, this contradicts having `N` items. This perspective is very useful in proving algorithm correctness and lower bounds.
 
-## 15. Hệ thức Pascal, nhị thức Newton và số tập con
+## 15. Pascal's Identity, Binomial Theorem, and Subset Counts
 
-Các công thức tổ hợp không đứng riêng lẻ; chúng liên kết với nhau qua nhiều đẳng thức có thể giải thích bằng **hai cách đếm cùng một tập kết quả**.
+Combinatorial formulas do not stand in isolation; they connect through identities explainable by **counting the same set in two ways**.
 
-### 15.1. Hệ thức Pascal
+### 15.1. Pascal's Identity
 
-Với `1≤k≤n−1`:
+For `1≤k≤n−1`:
 
 \[
 \binom{n}{k}
@@ -723,14 +723,14 @@ Với `1≤k≤n−1`:
 \binom{n-1}{k}.
 \]
 
-**Chứng minh theo trường hợp:** cố định một người `An` trong nhóm `n` người, cần chọn nhóm `k` người:
+**Case-split proof:** fix one person `An` among `n` people, and pick a committee of `k` people:
 
-- Nếu **chọn An**, cần chọn thêm `k−1` người trong `n−1` người còn lại: `C(n−1,k−1)` cách.
-- Nếu **không chọn An**, chọn cả `k` từ `n−1` người còn lại: `C(n−1,k)` cách.
+- If **An is chosen**, pick `k−1` more from the remaining `n−1` people: `C(n−1,k−1)` ways.
+- If **An is not chosen**, pick all `k` from the remaining `n−1` people: `C(n−1,k)` ways.
 
-Hai trường hợp loại trừ nhau và bao quát tất cả nhóm, nên cộng được.
+The two cases are mutually exclusive and exhaustive, so they add.
 
-Hệ thức tạo **tam giác Pascal**:
+This recurrence builds **Pascal's triangle**:
 
 ~~~text
 n=0                 1
@@ -741,31 +741,31 @@ n=4         1   4   6   4   1
 n=5       1   5  10  10   5   1
 ~~~
 
-Mỗi số ở bên trong bằng tổng hai số ngay trên nó.
+Each interior entry equals the sum of the two entries directly above it.
 
-### 15.2. Số tập con của tập n phần tử
+### 15.2. Number of Subsets of an n-Element Set
 
-Một tập `n` phần tử có:
+An `n`-element set has:
 
 \[
 2^n
 \]
 
-tập con, **bao gồm tập rỗng và chính tập ban đầu**.
+subsets, **including the empty set and the set itself**.
 
-Lý do: với mỗi phần tử, ta quyết định **chọn** hay **không chọn**, tạo 2 lựa chọn cho mỗi trong `n` phần tử. Dùng quy tắc nhân cho `n` quyết định nhận được `2^n`.
+Reason: for each element we choose **include** or **exclude**, giving 2 choices for each of `n` elements. The product rule over `n` decisions gives `2^n`.
 
-Mặt khác, tập con có thể có kích thước từ 0 đến `n`, nên cũng có:
+On the other hand, subsets can have size 0 through `n`, giving:
 
 \[
 \sum_{k=0}^{n}\binom{n}{k}=2^n.
 \]
 
-Đây là một đẳng thức quan trọng giúp liên hệ **tổ hợp, nhị phân và không gian trạng thái**. Trong lập trình, một tập con có thể biểu diễn bằng **bitmask `n` bit**, mỗi bit cho biết có chọn phần tử tương ứng hay không.
+This key identity links **combinatorics, binary numbers, and state spaces**. In programming, a subset can be encoded as an **`n`-bit bitmask**, where bit `i` indicates whether element `i` is selected.
 
-### 15.3. Nhị thức Newton
+### 15.3. Binomial Theorem
 
-Với `n≥0`:
+For `n≥0`:
 
 \[
 (a+b)^n
@@ -773,64 +773,64 @@ Với `n≥0`:
 \sum_{k=0}^{n}\binom{n}{k}a^{n-k}b^k.
 \]
 
-Vì sao hệ số là `C(n,k)`? Khi khai triển `n` thừa số `(a+b)`, để nhận một hạng tử `a^{n-k}b^k`, ta phải chọn `b` từ **đúng `k` thừa số**, và chọn `a` từ các thừa số còn lại. Có `C(n,k)` cách chọn vị trí cho `b`.
+Why is the coefficient `C(n,k)`? When expanding `n` factors of `(a+b)`, obtaining an `a^{n-k}b^k` term requires picking `b` from **exactly `k` factors** and `a` from the remaining ones. There are `C(n,k)` ways to choose which factors contribute `b`.
 
-Ví dụ:
+Example:
 
 \[
 (a+b)^3=a^3+3a^2b+3ab^2+b^3.
 \]
 
-Khi đặt `a=b=1`, nhận lại đẳng thức tổng các hệ số bằng `2^n`.
+Setting `a=b=1` recovers the identity that the coefficients sum to `2^n`.
 
-## 16. Đếm đường đi trên lưới: từ tổ hợp đến quy hoạch động
+## 16. Counting Grid Paths: From Combinatorics to Dynamic Programming
 
-Giả sử một robot xuất phát tại `(0,0)` và muốn đến `(r,d)` trên lưới ô vuông. Robot **chỉ được đi sang phải (R)** hoặc **đi lên (U)** một đơn vị mỗi bước.
+Suppose a robot starts at `(0,0)` and wants to reach `(r,d)` on a grid. It may **only move right (R)** or **up (U)** one unit per step.
 
-Mỗi đường đi phải có đúng `r` bước R và `d` bước U, tổng `r+d` bước. Chọn `r` vị trí trong chuỗi bước để đặt R, còn lại là U:
+Every path must contain exactly `r` R-steps and `d` U-steps, totaling `r+d` steps. Choosing `r` positions in the step sequence for R leaves the rest as U:
 
 \[
 N=\binom{r+d}{r}=\binom{r+d}{d}.
 \]
 
-**Ví dụ:** cần 3 bước sang phải và 2 bước lên. Số đường:
+**Example:** 3 right steps and 2 up steps. Path count:
 
 \[
 \binom{5}{3}=\binom{5}{2}=10.
 \]
 
-Công thức áp dụng vì không có chướng ngại và mọi thứ tự của 3 bước R, 2 bước U đều tạo đường đi hợp lệ.
+The formula applies because there are no obstacles and every ordering of 3 R-steps and 2 U-steps forms a valid path.
 
-### 16.1. Có một điểm bị chặn
+### 16.1. One Blocked Cell
 
-Giả sử chặn điểm `(1,1)` trong ví dụ đường đi đến `(3,2)`.
+Suppose cell `(1,1)` is blocked in the path problem to `(3,2)`.
 
-- Tổng số đường: `C(5,2)=10`.
-- Số đường **đi qua `(1,1)`**: từ `(0,0)` đến `(1,1)` có `C(2,1)=2` cách; từ `(1,1)` đến `(3,2)` còn 2 bước R và 1 bước U, có `C(3,1)=3` cách.
-- Quy tắc nhân cho số đường đi qua điểm chặn: `2×3=6`.
-- Số đường tránh điểm chặn: `10−6=4`.
+- Total paths: `C(5,2)=10`.
+- Paths **passing through `(1,1)`**: from `(0,0)` to `(1,1)` there are `C(2,1)=2` paths; from `(1,1)` to `(3,2)` there remain 2 R-steps and 1 U-step, giving `C(3,1)=3` paths.
+- Product rule for paths hitting the obstacle: `2×3=6`.
+- Paths avoiding the obstacle: `10−6=4`.
 
-Ở đây mỗi đường đi qua điểm `(1,1)` có **một cách phân tách duy nhất** thành tiền tố và hậu tố, nên phép nhân không đếm trùng.
+Here each path through `(1,1)` splits **uniquely** into prefix and suffix, so multiplication does not overcount.
 
-### 16.2. Nhiều vật cản: dùng truy hồi
+### 16.2. Multiple Obstacles: Using Recurrence (DP)
 
-Khi có nhiều điểm bị chặn hoặc hình dạng lưới phức tạp, việc trừ từng trường hợp đi qua vật cản có thể làm các trường hợp giao nhau phức tạp. Một cách tổng quát là **quy hoạch động**.
+When multiple cells are blocked or the grid shape is irregular, subtracting paths through individual obstacles creates messy overlaps. A general approach is **dynamic programming**.
 
-Đặt `dp[i][j]` là số đường hợp lệ từ `(0,0)` tới `(i,j)`. Nếu ô `(i,j)` không bị chặn và không phải điểm bắt đầu:
+Let `dp[i][j]` be the number of valid paths from `(0,0)` to `(i,j)`. If `(i,j)` is unblocked and not the start:
 
 \[
 dp[i][j]=dp[i-1][j]+dp[i][j-1],
 \]
 
-coi các chỉ số ngoài lưới đóng góp 0. Nếu ô bị chặn thì `dp[i][j]=0`; tại điểm xuất phát không bị chặn đặt `dp[0][0]=1`.
+treating out-of-bounds indices as 0. If `(i,j)` is blocked, `dp[i][j]=0`; at an unblocked start, `dp[0][0]=1`.
 
-Bởi đường tới ô này phải đến từ **bên trái hoặc bên dưới**, và hai trường hợp có bước cuối khác nhau, quy tắc cộng áp dụng chính xác.
+Because paths entering `(i,j)` must arrive from **the left or below**, and those two cases differ in their last step, the sum rule applies cleanly.
 
 ~~~python
 def dem_duong_di(r: int, d: int, chan: set[tuple[int, int]]) -> int:
-    """Đếm đường từ (0, 0) đến (r, d), chỉ đi phải hoặc lên."""
+    """Count paths from (0, 0) to (r, d), moving only right or up."""
     if r < 0 or d < 0:
-        raise ValueError("Toa do dich phai khong am")
+        raise ValueError("Target coordinates must be non-negative")
 
     dp = [[0] * (d + 1) for _ in range(r + 1)]
 
@@ -850,26 +850,26 @@ def dem_duong_di(r: int, d: int, chan: set[tuple[int, int]]) -> int:
 print(dem_duong_di(3, 2, {(1, 1)}))  # 4
 ~~~
 
-Thuật toán dùng `O((r+1)(d+1))` ô nhớ và thời gian, giả định tra cứu phần tử trong tập `chan` có chi phí trung bình `O(1)`. Có thể tối ưu bộ nhớ còn `O(d+1)` khi chỉ cần kết quả và xử lý trạng thái theo thứ tự phù hợp.
+This algorithm uses `O((r+1)(d+1))` memory and time, assuming membership lookup in `chan` takes `O(1)` average time. Memory can be optimized to `O(d+1)` when only the final count is needed and states are updated in order.
 
-## 17. Tính số cách bằng Python: công thức và sinh phương án
+## 17. Counting in Python: Formulas and Enumeration
 
-Python có các công cụ giúp triển khai những phép đếm cơ bản:
+Python provides tools for basic counting formulas:
 
 ~~~python
 from math import factorial, perm, comb
 
 print(factorial(5))  # 120
-print(perm(8, 3))    # 336: chỉnh hợp không lặp
-print(comb(6, 2))    # 15: tổ hợp không lặp
+print(perm(8, 3))    # 336: k-permutations without repetition
+print(comb(6, 2))    # 15: combinations without repetition
 print(comb(20, 5))   # 15504
 ~~~
 
-Với các phiên bản Python có hỗ trợ, `math.perm(n,k)` tính chỉnh hợp và `math.comb(n,k)` tính tổ hợp theo số nguyên chính xác. Python cho phép số nguyên có độ chính xác tùy ý nhưng bộ nhớ và thời gian tính vẫn có giới hạn thực tế.
+In supported Python versions, `math.perm(n,k)` computes k-permutations and `math.comb(n,k)` computes combinations as exact integers. Python supports arbitrary-precision integers, though memory and computation time still have practical limits.
 
-### 17.1. Phân biệt đếm với sinh tất cả
+### 17.1. Distinguish Counting from Generating All Outcomes
 
-Thư viện `itertools` có thể **sinh** các bộ chọn:
+The `itertools` module can **generate** selections:
 
 ~~~python
 from itertools import permutations, combinations, product
@@ -885,18 +885,18 @@ print(list(combinations(ds, 2)))
 # [('A', 'B'), ('A', 'C'), ('B', 'C')]
 
 print(list(product(ds, repeat=2)))
-# 9 bộ có thứ tự, cho phép lặp
+# 9 ordered tuples, allowing repetition
 
 print(list(combinations_with_replacement(ds, 2)))
 # [('A', 'A'), ('A', 'B'), ('A', 'C'),
 #  ('B', 'B'), ('B', 'C'), ('C', 'C')]
 ~~~
 
-Các hàm này tạo bộ kết quả dựa trên **vị trí phần tử trong đầu vào**. Nếu đầu vào có hai giá trị bằng nhau, chẳng hạn `["A", "A", "B"]`, `permutations` hoặc `combinations` có thể tạo các bộ **có giá trị giống nhau** từ những vị trí khác nhau. Muốn đếm các kết quả khác nhau **theo giá trị**, cần xử lý phần tử trùng và mô hình hóa rõ xem các bản sao có phân biệt hay không.
+These functions generate tuples based on **element positions in the input**. If the input has duplicate values like `["A", "A", "B"]`, `permutations` or `combinations` can emit **tuples with identical values** from different positions. To count outcomes distinct **by value**, deduplicate or model explicitly whether copies are distinguishable.
 
-**Chú ý:** dùng `list(...)` để chứa mọi phương án chỉ phù hợp tập nhỏ. Với `n` lớn, `n!`, `A_n^k` hay `n^k` tăng cực nhanh. Nếu mục tiêu chỉ cần **số lượng**, nên tính bằng công thức hoặc quy hoạch động mà không tạo các phương án.
+**Note:** calling `list(...)` to hold every outcome works only for small inputs. For large `n`, `n!`, `A_n^k`, or `n^k` explodes. If you only need **the count**, compute it via formula or dynamic programming without generating the outcomes.
 
-### 17.2. Một ví dụ kiểm tra bằng sinh phương án nhỏ
+### 17.2. Verifying with Small Enumeration
 
 ~~~python
 from itertools import combinations
@@ -909,33 +909,33 @@ print(nhom)
 #  ('Binh', 'Chi'), ('Binh', 'Dung'), ('Chi', 'Dung')]
 ~~~
 
-Ví dụ nhỏ giúp phát hiện lỗi mô hình như thiếu trường hợp hoặc đếm trùng. Tuy nhiên, nó **không thay thế chứng minh tổng quát** cho mọi `n, k`.
+Small examples catch modeling errors like missing cases or overcounting. However, they **do not replace a general proof** for all `n, k`.
 
-## 18. Quy hoạch động khi không có công thức đóng đơn giản
+## 18. Dynamic Programming When No Simple Closed Formula Exists
 
-Không phải bài toán đếm nào cũng quy về một công thức giai thừa. Một cách tổng quát là định nghĩa số cách cho **bài toán con**, sau đó kết hợp các trường hợp bằng quy tắc cộng hoặc nhân.
+Not every counting problem reduces to a neat factorial formula. A general strategy defines the count for **subproblems** and combines cases using the sum or product rule.
 
-### 18.1. Đếm cách đổi tiền không xét thứ tự
+### 18.1. Counting Unordered Coin-Change Ways
 
-Giả sử có các mệnh giá 1, 2 và 5, mỗi mệnh giá có thể dùng **không giới hạn**. Có bao nhiêu cách trả đúng 5 đơn vị tiền nếu **chỉ xét số tờ mỗi loại**, không xét thứ tự đưa tiền?
+Suppose coins have denominations 1, 2, and 5, with **unlimited supply** of each. How many ways can we make total 5 if **only coin counts per denomination matter**, not the order in which coins are given?
 
-Các cách:
+Ways:
 
 - `5`.
 - `2+2+1`.
 - `2+1+1+1`.
 - `1+1+1+1+1`.
 
-Có **4 cách**.
+There are **4 ways**.
 
-Có thể dùng mảng `dp[s]` lưu số cách tạo tổng `s` bằng các mệnh giá **đã xử lý**:
+We can maintain `dp[s]`, the number of ways to form sum `s` using the denominations **processed so far**:
 
 ~~~python
 def dem_cach_doi_tien(kinds: list[int], target: int) -> int:
     if target < 0:
         return 0
     if any(c <= 0 for c in kinds) or len(set(kinds)) != len(kinds):
-        raise ValueError("Menh gia phai duong va khong trung")
+        raise ValueError("Denominations must be positive and distinct")
 
     dp = [0] * (target + 1)
     dp[0] = 1
@@ -949,16 +949,16 @@ def dem_cach_doi_tien(kinds: list[int], target: int) -> int:
 print(dem_cach_doi_tien([1, 2, 5], 5))  # 4
 ~~~
 
-**Vì sao thứ tự vòng lặp quan trọng?** Ta xử lý **từng mệnh giá** ở vòng ngoài; vì vậy một phương án với hai tờ mệnh giá 2 và một tờ mệnh giá 1 chỉ được tính **một lần theo số lượng từng loại**. Vòng tổng tiền đi tăng dần cho phép dùng một mệnh giá nhiều lần.
+**Why does loop order matter?** By iterating **one denomination at a time** in the outer loop, a combination of two 2-coins and one 1-coin is counted **once by multiset count**. Iterating `s` upward allows reusing the same denomination multiple times.
 
-Nếu yêu cầu đếm **các chuỗi sử dụng tiền có thứ tự**, đặt vòng tổng tiền ở ngoài, mệnh giá ở trong:
+To count **ordered coin sequences**, place the sum loop outside and the denomination loop inside:
 
 ~~~python
 def dem_chuoi_tien(kinds: list[int], target: int) -> int:
     if target < 0:
         return 0
     if any(c <= 0 for c in kinds) or len(set(kinds)) != len(kinds):
-        raise ValueError("Menh gia phai duong va khong trung")
+        raise ValueError("Denominations must be positive and distinct")
 
     dp = [0] * (target + 1)
     dp[0] = 1
@@ -973,16 +973,16 @@ def dem_chuoi_tien(kinds: list[int], target: int) -> int:
 print(dem_chuoi_tien([1, 2, 5], 5))  # 9
 ~~~
 
-Kết quả tăng từ **4 lên 9** vì các chuỗi `2,1,2` và `1,2,2` được coi là **khác nhau**. Đây là minh họa rõ rằng **thứ tự có quan trọng hay không** không chỉ quyết định công thức tổ hợp, mà còn quyết định **trạng thái và thứ tự duyệt của thuật toán**.
+The count jumps from **4 to 9** because sequences `2,1,2` and `1,2,2` are treated as **distinct**. This clearly shows that **whether order matters** determines not only the combinatorial formula, but also **the DP state and loop traversal order**.
 
-### 18.2. Chọn mỗi vật phẩm tối đa một lần
+### 18.2. Picking Each Item at Most Once
 
-Nếu mỗi vật phẩm có một giá trị và được dùng tối đa một lần, có thể dùng quy hoạch động theo tổng. Trong vòng xử lý **mỗi vật phẩm**, duyệt tổng tiền **giảm dần** để không dùng vật phẩm đó nhiều hơn một lần.
+If each item has a value and can be used at most once, iterate over **each item** and sweep the target sum **downward** so no item is reused in the same step.
 
 ~~~python
 def dem_tap_con_co_tong(values: list[int], target: int) -> int:
     if target < 0 or any(v <= 0 for v in values):
-        raise ValueError("Yeu cau so duong va target khong am")
+        raise ValueError("Require positive values and non-negative target")
 
     dp = [0] * (target + 1)
     dp[0] = 1
@@ -996,49 +996,49 @@ def dem_tap_con_co_tong(values: list[int], target: int) -> int:
 print(dem_tap_con_co_tong([1, 2, 2], 3))  # 2
 ~~~
 
-Trong ví dụ, hai vật phẩm giá trị 2 **được coi là hai vật phẩm phân biệt theo vị trí trong danh sách**, nên có hai cách chọn “vật phẩm 1” cùng với một trong hai vật phẩm giá trị 2. Nếu hai vật phẩm 2 **không phân biệt**, cần mô hình đếm khác.
+In this example, the two items of value 2 are **distinguished by their positions in the list**, so there are two ways to pick "item 1" together with one of the two value-2 items. If the two value-2 items are **indistinguishable**, a different counting model is needed.
 
-### 18.3. Chi phí của quy hoạch động
+### 18.3. Cost of Dynamic Programming
 
-Với `m` mệnh giá và tổng mục tiêu `T`, các cách tiếp cận trên thường dùng `O(mT)` phép cập nhật và `O(T)` bộ nhớ. Đây là **độ phức tạp giả đa thức (pseudo-polynomial)** theo giá trị số `T`: nếu `T` được mã hóa bằng hệ nhị phân, độ dài đầu vào để viết `T` chỉ khoảng `O(log T)` bit. Không nên nhầm `O(mT)` với một thuật toán đa thức theo **số bit của đầu vào**.
+With `m` denominations and target sum `T`, these DP approaches typically perform `O(mT)` updates and use `O(T)` memory. This is **pseudo-polynomial** complexity in the numeric value `T`: in binary, writing `T` takes only `O(log T)` bits. Do not mistake `O(mT)` for an algorithm polynomial in **input bit length**.
 
-## 19. Độ phức tạp tính toán và vấn đề số nguyên lớn
+## 19. Computational Complexity and Large Integers
 
-### 19.1. Đếm được không có nghĩa liệt kê được
+### 19.1. Being Able to Count Does Not Mean Being Able to Enumerate
 
-Ví dụ có 30 phần tử phân biệt:
+Suppose there are 30 distinct items:
 
 \[
-30!\approx 2{,}65\times10^{32}.
+30!\approx 2.65\times10^{32}.
 \]
 
-Chương trình có thể **tính số `30!`** nhanh bằng nhiều phép nhân trên số nguyên lớn. Nhưng việc **liệt kê** từng hoán vị sẽ tạo khoảng `2,65×10³²` kết quả. Không gian đầu ra quá lớn để xử lý thực tế.
+A program can **compute the number `30!`** quickly using big-integer multiplications. Yet **enumerating** every permutation produces roughly `2.65×10³²` results—an output space far too vast to process in practice.
 
-Tương tự, việc tính `C(n,k)` có thể hiệu quả, trong khi liệt kê mọi tập con `k` phần tử phải tạo ít nhất `C(n,k)` kết quả.
+Similarly, computing `C(n,k)` can be fast, whereas listing all `k`-element subsets must output at least `C(n,k)` items.
 
-Với mỗi kết quả là một bộ `k` phần tử, riêng việc xuất đầy đủ các bộ đã tốn tối thiểu cỡ `Ω(k C(n,k))` thao tác nếu ghi ra từng phần tử và bỏ qua chi phí mã hóa khác. **Kích thước đầu ra** chính là giới hạn của bất cứ thuật toán liệt kê đầy đủ nào.
+Since each output is a `k`-element tuple, merely emitting every item takes at least `Ω(k C(n,k))` operations ignoring encoding overhead. **Output size** itself limits any exhaustive enumeration algorithm.
 
-### 19.2. Tính tổ hợp mà không tạo ba giai thừa lớn
+### 19.2. Computing Combinations Without Three Huge Factorials
 
-Có thể dùng tính đối xứng:
+Use symmetry:
 
 \[
 \binom{n}{k}=\binom{n}{n-k}.
 \]
 
-Đặt `r = min(k,n−k)` rồi dùng công thức:
+Set `r = min(k,n−k)` and use:
 
 \[
 \binom{n}{r}
 =\prod_{i=1}^{r}\frac{n-r+i}{i}.
 \]
 
-Có thể tính dần bằng các số nguyên; ở mỗi bước trung gian, kết quả `C(n−r+i,i)` vẫn là số nguyên:
+This can be computed incrementally in integers; at every intermediate step, `C(n−r+i,i)` is already an exact integer:
 
 ~~~python
 def to_hop(n: int, k: int) -> int:
     if n < 0 or k < 0 or k > n:
-        raise ValueError("Can 0 <= k <= n")
+        raise ValueError("Require 0 <= k <= n")
     k = min(k, n - k)
     value = 1
     for i in range(1, k + 1):
@@ -1048,326 +1048,328 @@ def to_hop(n: int, k: int) -> int:
 print(to_hop(20, 5))  # 15504
 ~~~
 
-Cách tính có `O(min(k,n−k))` vòng lặp; chi phí thực của phép nhân/chia số nguyên lớn phụ thuộc độ dài bit, không nên mặc định các phép toán này luôn có chi phí hằng số với mọi kích thước.
+This takes `O(min(k,n−k))` loop iterations; the actual cost of big-integer multiplication/division depends on bit length, so do not assume constant-time arithmetic for arbitrary sizes.
 
-Trong Python, `math.comb` là lựa chọn thư viện chuẩn khi chỉ cần kết quả chính xác.
+In Python, `math.comb` is the standard library choice when an exact integer result is needed.
 
-### 19.3. Tràn số trong ngôn ngữ dùng số nguyên cố định
+### 19.3. Overflow in Fixed-Width Integer Languages
 
-Một biến số nguyên 32 bit có dấu không thể biểu diễn `13! = 6.227.020.800` vì vượt giới hạn `2.147.483.647`. Trong ngôn ngữ như C/C++ hay Java, cần chú ý độ rộng kiểu và quy tắc tràn số; với số lớn có thể dùng thư viện số nguyên tùy ý hoặc phương pháp tính phù hợp.
+A signed 32-bit integer cannot represent `13! = 6,227,020,800` because it exceeds `2,147,483,647`. In languages like C/C++ or Java, pay attention to integer widths and overflow rules; for large numbers, use arbitrary-precision libraries or overflow-safe computation strategies.
 
-Không thể suy ra kết quả tổ hợp chính xác bằng cách tính các giai thừa rồi chia nếu **các giai thừa đã bị tràn**.
+You cannot recover exact combinations by computing factorials and dividing if **the factorials themselves overflowed**.
 
-### 19.4. Tính theo modulo
+### 19.4. Modular Arithmetic
 
-Trong lập trình thi đấu, đôi khi yêu cầu trả kết quả theo modulo `m`, chẳng hạn `1.000.000.007`, để giữ kích thước kết quả nhỏ.
+In competitive programming, answers are often requested modulo `m`, such as `1,000,000,007`, to keep values small.
 
-Nếu `m` là **số nguyên tố** và các mẫu số không chia hết cho `m`, có thể dùng **nghịch đảo modulo** để xử lý phép chia khi tính tổ hợp. Nhưng không được thay phép chia số nguyên bằng “chia bình thường sau khi lấy modulo”:
+If `m` is **prime** and denominators are not divisible by `m`, you can use **modular inverses** to handle division in combinations. Never replace integer division by "ordinary division after taking modulo":
 
 \[
 \frac{a\bmod m}{b\bmod m}
 \]
 
-không tự động bằng `(a/b) mod m`. Phép chia modulo cần điều kiện về **phần tử khả nghịch**; khi `b` và `m` không nguyên tố cùng nhau, nghịch đảo của `b` có thể không tồn tại.
+does not automatically equal `(a/b) mod m`. Modular division requires an **invertible element**; when `b` and `m` are not coprime, no inverse of `b` exists.
 
-Với `m` nguyên tố và `n<m`, có thể dùng bảng giai thừa và nghịch đảo giai thừa để tính nhiều truy vấn `C(n,k)` nhanh. Nếu `n≥m`, giai thừa `n!` bằng 0 modulo `m`, nên cách dùng nghịch đảo trực tiếp cần thay đổi, ví dụ áp dụng định lý Lucas hoặc thuật toán chuyên biệt nếu phù hợp.
+For prime `m` and `n<m`, precomputed factorials and inverse factorials answer many `C(n,k)` queries quickly. If `n≥m`, `n! ≡ 0 (mod m)`, so direct inverse tables break and methods such as Lucas's theorem or specialized algorithms are needed.
 
-## 20. Kết nối với xác suất và không gian mẫu
+## 20. Connection to Probability and Sample Spaces
 
-Đếm số phương án giúp tính xác suất khi các kết quả sơ cấp **đồng khả năng**.
+Counting outcomes lets us compute probabilities when elementary outcomes are **equally likely**.
 
-Nếu không gian mẫu hữu hạn là `Ω` và mọi kết quả sơ cấp có xác suất như nhau, với biến cố `E⊆Ω`:
+If a finite sample space is `Ω` and all elementary outcomes are equiprobable, then for event `E⊆Ω`:
 
 \[
 \Pr(E)=\frac{|E|}{|\Omega|}.
 \]
 
-**Ví dụ:** gieo hai xúc xắc công bằng, phân biệt được xúc xắc thứ nhất và thứ hai. Mỗi xúc xắc có 6 mặt nên có:
+**Example:** roll two fair dice, distinguishing the first die from the second. Each has 6 faces, giving:
 
 \[
 6\times6=36
 \]
 
-cặp kết quả **có thứ tự**, đều khả năng.
+**ordered**, equally likely pairs.
 
-Số cặp có tổng bằng 7 là:
+Pairs summing to 7 are:
 
 ~~~text
 (1,6), (2,5), (3,4), (4,3), (5,2), (6,1)
 ~~~
 
-Có 6 cặp nên:
+There are 6 pairs, so:
 
 \[
-\Pr(\text{tổng bằng 7})=\frac6{36}=\frac16.
+\Pr(\text{sum is 7})=\frac6{36}=\frac16.
 \]
 
-**Vì sao phải xem thứ tự?** Nếu gộp `(1,6)` và `(6,1)` thành một cặp **không có thứ tự**, các nhóm gộp không còn đồng xác suất như nhau: nhóm `{1,6}` có hai kết quả sơ cấp, còn nhóm `{3,3}` chỉ có một. Không được lấy “số nhóm thuận lợi chia số nhóm tổng” nếu các nhóm không đồng khả năng.
+**Why preserve order?** If `(1,6)` and `(6,1)` were collapsed into one **unordered** pair, groups would no longer be equally likely: `{1,6}` corresponds to two elementary outcomes whereas `{3,3}` corresponds to one. Never divide favorable group count by total group count unless groups are equiprobable.
 
-### 20.1. Chọn ngẫu nhiên nhóm k người
+### 20.1. Uniformly Sampling a Group of k People
 
-Nếu chọn ngẫu nhiên **đều** một nhóm 3 người từ 5 nữ và 4 nam, xác suất nhóm có ít nhất 2 nữ là:
+If a group of 3 is chosen **uniformly at random** from 5 women and 4 men, the probability of at least 2 women is:
 
 \[
-\Pr(\text{ít nhất 2 nữ})
+\Pr(\text{at least 2 women})
 =\frac{\binom{5}{2}\binom{4}{1}+\binom{5}{3}}
 {\binom{9}{3}}
 =\frac{50}{84}
 =\frac{25}{42}.
 \]
 
-Điều kiện “chọn nhóm đồng xác suất” là điều cần nêu rõ. Nếu cách chọn ưu tiên một số người, chỉ lấy số nhóm thuận lợi chia số nhóm tổng sẽ không đúng.
+The assumption "each group is equally likely" must be stated explicitly. If the selection favors certain individuals, favorable-over-total group counts will be wrong.
 
-## 21. Các ví dụ ứng dụng trong khoa học máy tính
+## 21. Applications in Computer Science
 
-### 21.1. Sinh bộ kiểm thử
+### 21.1. Generating Test Suites
 
-Một API nhận ba tham số độc lập theo mô hình kiểm thử:
+An API takes three independent parameters in a test model:
 
-- `format` có 3 giá trị.
-- `language` có 4 giá trị.
-- `mode` có 2 giá trị.
+- `format` has 3 values.
+- `language` has 4 values.
+- `mode` has 2 values.
 
-Nếu mọi tổ hợp đều hợp lệ, số bộ kiểm thử đầy đủ là:
+If every combination is valid, an exhaustive suite has:
 
 \[
-3\times4\times2=24.
+3\times4\times2=24
 \]
 
-Nếu một số tổ hợp không hợp lệ, không thể lấy tích rồi khẳng định có 24 **bộ hợp lệ**. Cần xác định ràng buộc và trừ hoặc đếm lại. Khi số tham số tăng mạnh, kiểm thử toàn bộ có thể trở nên đắt đỏ; kỹ thuật chọn mẫu hay kiểm thử theo cặp là một **phương án thiết kế kiểm thử**, không làm thay đổi con số của không gian kết hợp đầy đủ.
+test cases.
 
-### 21.2. Không gian trạng thái và bitmask
+If some combinations are invalid, you cannot multiply and claim 24 **valid** test cases; constraints must be modeled and invalid ones excluded. When parameter counts grow large, exhaustive testing becomes costly; sampling or pairwise testing is a **test-design strategy** that does not shrink the full combination space itself.
 
-Có 12 tùy chọn bật/tắt độc lập, số trạng thái là:
+### 21.2. State Spaces and Bitmasks
+
+With 12 independent on/off toggles, the number of states is:
 
 \[
 2^{12}=4\,096.
 \]
 
-Một bitmask 12 bit có thể mã hóa từng tổ hợp theo quy tắc **bit `i` = 1 nếu chọn tùy chọn `i`**. Nếu cần thử mọi cấu hình, số trường hợp tăng theo hàm mũ, có thể làm tìm kiếm vét cạn khó mở rộng.
+A 12-bit bitmask can encode each configuration via **bit `i` = 1 iff option `i` is enabled**. Trying every configuration scales exponentially, which can make brute-force search fail to scale.
 
-### 21.3. Cặp quan hệ trong đồ thị
+### 21.3. Edge Pairs in Graphs
 
-Một đồ thị vô hướng đơn có `n` đỉnh phân biệt, không có vòng tự nối, mỗi cặp đỉnh có **tối đa một cạnh**. Số cặp đỉnh có thể tạo cạnh là:
+A simple undirected graph on `n` distinct vertices with no self-loops has **at most one edge** per vertex pair. The maximum number of edges is:
 
 \[
 \binom{n}{2}=\frac{n(n-1)}{2}.
 \]
 
-Với `n=10`, có tối đa 45 cạnh.
+For `n=10`, there are at most 45 edges.
 
-Nếu là đồ thị **có hướng** không có vòng tự nối, mỗi cạnh `u→v` khác với `v→u`, nên số cặp có thứ tự khả dĩ là:
+In a **directed** graph without self-loops, `u→v` differs from `v→u`, so the maximum number of directed edges is:
 
 \[
 A_n^2=n(n-1).
 \]
 
-Với `n=10` có 90 cung khả dĩ. Đây là khác biệt giữa **tổ hợp** và **chỉnh hợp** ngay trong một mô hình cấu trúc dữ liệu.
+For `n=10`, there are 90 possible directed edges. That is the difference between **combinations** and **k-permutations** right inside a data structure model.
 
-### 21.4. Số cặp cần so sánh
+### 21.4. Pairwise Comparisons
 
-Nếu cần so sánh từng **cặp không thứ tự** trong `n` hồ sơ, có `C(n,2)` cặp. Một thuật toán so sánh mọi cặp có số cặp tăng theo `Θ(n²)`, dù thời gian thực còn phụ thuộc chi phí mỗi phép so sánh.
+Comparing every **unordered pair** among `n` records yields `C(n,2)` pairs. An all-pairs algorithm has a pair count growing as `Θ(n²)`, though total runtime also depends on the cost of each comparison.
 
-Nếu so sánh hai chiều có ý nghĩa riêng, số cặp có thứ tự có thể lên `n(n−1)`.
+If both directional comparisons matter, ordered pairs rise to `n(n−1)`.
 
-### 21.5. Cơ sở dữ liệu và ràng buộc tính duy nhất
+### 21.5. Databases and Uniqueness Constraints
 
-Giả sử bảng có `n` tài khoản phân biệt; có `C(n,2)` cặp tài khoản cần kiểm tra nếu thuật toán ngây thơ so sánh **từng cặp** để tìm tên trùng. Dùng tập băm hoặc chỉ mục phù hợp có thể phát hiện giá trị trùng hiệu quả hơn mà không liệt kê mọi cặp.
+Suppose a table has `n` distinct accounts; a naive algorithm comparing **every pair** for duplicate names checks `C(n,2)` pairs. Using a hash set or proper index detects duplicates far more efficiently without inspecting every pair.
 
-Các quy tắc đếm giúp nhận ra kích thước không gian cặp tiềm năng, từ đó đánh giá vì sao một hướng thuật toán có thể tốn `O(n²)` thay vì `O(n)` trung bình trong những giả định thích hợp.
+Counting rules reveal the size of the potential pair space, explaining why one algorithmic approach scales as `O(n²)` instead of `O(n)` average under appropriate assumptions.
 
-## 22. Những lỗi lập luận thường gặp
+## 22. Common Reasoning Errors
 
-| Sai lầm | Ví dụ sai | Cách sửa |
+| Mistake | Wrong example | Fix |
 | --- | --- | --- |
-| Quên xét thứ tự | Chọn 3 vai trò bằng `C(n,3)` | Nếu vai trò khác nhau, dùng `A_n^3` |
-| Đếm trùng thứ tự | Chọn một nhóm bằng `A_n^k` | Mỗi nhóm bị tính `k!` lần; dùng `C_n^k` |
-| Quên lặp | PIN cho lặp nhưng dùng `A_{10}^4` | Dùng `10^4` khi mọi vị trí đều có 10 khả năng |
-| Cho phép số bắt đầu bằng 0 khi không được | “Số 4 chữ số” dùng `10^4` | Chữ số đầu có 9 lựa chọn |
-| Cộng các nhóm có giao nhau | `|A∪B|=|A|+|B|` | Trừ `|A∩B|` |
-| Nhân khi số nhánh không đều | Nhân một số cố định cho mọi nhánh | Đếm từng nhánh rồi cộng |
-| Xem phần tử giống nhau là khác nhau | Xếp `BANANA` bằng `6!` | Chia `3!2!` |
-| Dùng sao-vạch khi có giới hạn trên | Chia số lượng với `x_i≤M` nhưng bỏ điều kiện | Dùng chia trường hợp, bao hàm – loại trừ hoặc DP |
-| Chỉ đếm giá trị kết quả mà quên cách phân biệt đối tượng | Hai món cùng giá trị nhưng gắn nhãn riêng | Xác định số vật phẩm phân biệt theo danh tính |
-| Tin rằng số cách nhỏ thì liệt kê sẽ rẻ | `C(n,k)` có thể rất lớn | Ước lượng kích thước đầu ra trước |
-| Đếm để tính xác suất nhưng quên đồng khả năng | Gộp cặp xúc xắc thành nhóm không thứ tự | Dùng không gian mẫu đúng và xác suất từng kết quả |
-| Lấy modulo rồi chia thông thường | `(a mod m)/(b mod m)` | Cần nghịch đảo modulo hợp lệ hoặc thuật toán khác |
+| Ignoring order | Choosing 3 distinct roles with `C(n,3)` | When roles differ, use `A_n^3` |
+| Overcounting order | Choosing a group with `A_n^k` | Each group is counted `k!` times; use `C_n^k` |
+| Forgetting repetition | PIN allows repeats yet using `A_{10}^4` | Use `10^4` when all positions have 10 options |
+| Allowing leading 0 when forbidden | "4-digit number" using `10^4` | First digit has 9 choices |
+| Adding overlapping groups | `|A∪B|=|A|+|B|` | Subtract `|A∩B|` |
+| Multiplying when branches differ | Multiplying a fixed count across unequal branches | Count each branch and add |
+| Treating identical items as distinct | Arranging `BANANA` as `6!` | Divide by `3!2!` |
+| Using stars and bars with upper bounds | Distributing with `x_i≤M` while ignoring the cap | Use case splits, inclusion–exclusion, or DP |
+| Counting only value outcomes while ignoring item identity | Two same-valued items labeled separately | Identify distinctness by item identity |
+| Assuming small counts mean cheap enumeration | `C(n,k)` can still be huge | Estimate output size first |
+| Counting for probability without equiprobability | Grouping dice pairs into unordered sets | Use proper ordered sample space and outcome probabilities |
+| Dividing normally after modulo | `(a mod m)/(b mod m)` | Use valid modular inverses or another algorithm |
 
-## 23. Bài tập tự luyện kèm lời giải
+## 23. Practice Exercises with Solutions
 
-### Bài 1. Ba vị trí khác nhau
+### Exercise 1. Three Distinct Roles
 
-**Đề:** Từ 7 ứng viên, chọn trưởng nhóm, phó nhóm và thủ quỹ; không ai giữ hai chức vụ. Có bao nhiêu cách?
+**Problem:** From 7 candidates, choose a team lead, deputy, and treasurer; nobody holds two roles. How many ways?
 
-**Giải:** Có thứ tự vai trò và không lặp:
+**Solution:** Ordered roles, no repetition:
 
 \[
 A_7^3=7\times6\times5=210.
 \]
 
-### Bài 2. Chọn nhóm không vai trò
+### Exercise 2. Roleless Committee
 
-**Đề:** Chọn 4 học viên từ 9 học viên phân biệt để tham dự một buổi đào tạo, không phân vai.
+**Problem:** Choose 4 learners from 9 distinct learners to attend a workshop, with no roles assigned.
 
-**Giải:**
+**Solution:**
 
 \[
 \binom94=\frac{9!}{4!5!}=126.
 \]
 
-### Bài 3. Mã có lặp
+### Exercise 3. Codes with Repetition
 
-**Đề:** Mã gồm 5 ký tự, mỗi ký tự là A, B hoặc C; cho phép lặp, thứ tự quan trọng. Có bao nhiêu mã?
+**Problem:** A 5-character code uses letters A, B, or C; repetition allowed, order matters. How many codes?
 
-**Giải:**
+**Solution:**
 
 \[
 3^5=243.
 \]
 
-### Bài 4. Hoán vị chữ lặp
+### Exercise 4. Permutations with Repeated Letters
 
-**Đề:** Có bao nhiêu chuỗi khác nhau tạo từ các chữ cái `LEVEL`?
+**Problem:** How many distinct strings can be formed from the letters of `LEVEL`?
 
-**Giải:** Có 5 ký tự, `L` lặp 2 lần, `E` lặp 2 lần, `V` xuất hiện 1 lần:
+**Solution:** 5 characters total: `L` appears twice, `E` twice, `V` once:
 
 \[
 \frac{5!}{2!2!}=30.
 \]
 
-### Bài 5. Chọn bánh có lặp
+### Exercise 5. Selecting Pastries with Repetition
 
-**Đề:** Chọn 4 chiếc bánh từ 3 loại, mỗi loại có đủ, không quan tâm thứ tự chọn. Có bao nhiêu cách?
+**Problem:** Pick 4 pastries from 3 types with unlimited supply, order irrelevant. How many ways?
 
-**Giải:** Tổ hợp có lặp:
+**Solution:** Combinations with repetition:
 
 \[
 \binom{3+4-1}{4}=\binom64=15.
 \]
 
-### Bài 6. Chia phần thưởng
+### Exercise 6. Distributing Prizes
 
-**Đề:** Chia 8 phần thưởng giống nhau cho 3 học viên phân biệt, mỗi người nhận **ít nhất một** phần. Có bao nhiêu cách?
+**Problem:** Distribute 8 identical prizes among 3 distinct learners so each receives **at least one**. How many ways?
 
-**Giải:** Số nghiệm nguyên dương của `x₁+x₂+x₃=8`:
+**Solution:** Positive integer solutions to `x₁+x₂+x₃=8`:
 
 \[
 \binom{8-1}{3-1}=\binom72=21.
 \]
 
-### Bài 7. Chọn nhóm có điều kiện
+### Exercise 7. Constrained Group Selection
 
-**Đề:** Từ 6 nữ và 5 nam, chọn nhóm 4 người có **đúng 2 nữ và 2 nam**.
+**Problem:** From 6 women and 5 men, choose a 4-person group with **exactly 2 women and 2 men**.
 
-**Giải:**
+**Solution:**
 
 \[
 \binom62\binom52=15\times10=150.
 \]
 
-Đây là một trường hợp xác định nên dùng quy tắc nhân giữa chọn nữ và nam.
+This is one specific case, so apply the product rule across picking women and picking men.
 
-### Bài 8. Phần bù trong sắp xếp
+### Exercise 8. Complement in Ordering
 
-**Đề:** Có 5 người phân biệt xếp một hàng. Hai người An và Bình không được đứng cạnh nhau.
+**Problem:** Five distinct people stand in a line. An and Binh must not stand next to each other.
 
-**Giải:** Tổng `5!=120`; đứng cạnh `2!4!=48`. Số hợp lệ:
+**Solution:** Total `5!=120`; adjacent `2!4!=48`. Valid count:
 
 \[
 120-48=72.
 \]
 
-### Bài 9. Chọn các cạnh
+### Exercise 9. Selecting Edges
 
-**Đề:** Có 8 máy tính phân biệt. Nếu nối tối đa một đường truyền vô hướng giữa mỗi cặp máy tính, có bao nhiêu đường truyền tiềm năng?
+**Problem:** Eight distinct computers. With at most one undirected link between any pair, how many potential links exist?
 
-**Giải:**
+**Solution:**
 
 \[
 \binom82=28.
 \]
 
-### Bài 10. Đếm đường đi
+### Exercise 10. Counting Grid Paths
 
-**Đề:** Robot đi từ `(0,0)` tới `(4,3)`, chỉ được sang phải hoặc lên, không có chướng ngại.
+**Problem:** A robot walks from `(0,0)` to `(4,3)`, moving only right or up, with no obstacles.
 
-**Giải:** Cần 4 bước phải và 3 bước lên:
+**Solution:** Requires 4 right steps and 3 up steps:
 
 \[
 \binom74=\binom73=35.
 \]
 
-### Bài 11. Bao hàm – loại trừ
+### Exercise 11. Inclusion–Exclusion
 
-**Đề:** Trong 30 học viên, 17 người biết Java, 14 người biết Python và 6 người biết cả hai. Có bao nhiêu người biết ít nhất một trong hai ngôn ngữ? Có bao nhiêu người không biết ngôn ngữ nào trong hai ngôn ngữ?
+**Problem:** Among 30 learners, 17 know Java, 14 know Python, and 6 know both. How many know at least one of the two languages? How many know neither?
 
-**Giải:**
+**Solution:**
 
 \[
 |J\cup P|=17+14-6=25.
 \]
 
-Số người không thuộc hợp của hai nhóm:
+Learners in neither group:
 
 \[
 30-25=5.
 \]
 
-### Bài 12. Chọn ít nhất một
+### Exercise 12. At Least One Enabled
 
-**Đề:** Từ 8 tính năng bật/tắt độc lập, chọn **ít nhất một** tính năng để kích hoạt. Có bao nhiêu cấu hình?
+**Problem:** From 8 independent on/off features, choose **at least one** feature to enable. How many configurations?
 
-**Giải:** Tổng `2^8=256` cấu hình; loại cấu hình không bật tính năng nào:
+**Solution:** Total `2^8=256` configurations; exclude the all-off configuration:
 
 \[
 2^8-1=255.
 \]
 
-### Bài 13. Hai cách đếm cùng một số
+### Exercise 13. Counting One Number Two Ways
 
-**Đề:** Chứng minh `C(n,k)=C(n,n−k)`.
+**Problem:** Prove `C(n,k)=C(n,n−k)`.
 
-**Giải:** Mỗi tập con `k` phần tử của một tập `n` phần tử tương ứng duy nhất với tập bù gồm `n−k` phần tử. Ánh xạ lấy tập bù là song ánh (một-một và phủ), nên số lượng hai loại tập con bằng nhau.
+**Solution:** Every `k`-element subset of an `n`-element set corresponds uniquely to its `(n−k)`-element complement. Taking the complement is a bijection (one-to-one and onto), so the two subset counts are equal.
 
-### Bài 14. Chọn chính xác k bit bật
+### Exercise 14. Exactly k Bits Set
 
-**Đề:** Một dãy 12 bit phải có đúng 4 bit bằng 1. Có bao nhiêu dãy hợp lệ?
+**Problem:** A 12-bit string must have exactly 4 bits equal to 1. How many valid strings?
 
-**Giải:** Chọn 4 vị trí trong 12 vị trí để đặt 1:
+**Solution:** Choose 4 positions out of 12 to place 1s:
 
 \[
 \binom{12}{4}=495.
 \]
 
-Thứ tự vị trí được cố định, nên mỗi tập 4 vị trí xác định chính xác một dãy bit.
+Bit positions are fixed, so each subset of 4 positions uniquely defines a bit string.
 
-### Bài 15. Phân biệt đếm và liệt kê
+### Exercise 15. Distinguishing Counting vs. Enumeration
 
-**Đề:** Một người muốn sinh tất cả hoán vị của 12 phần tử khác nhau. Có bao nhiêu kết quả? Vì sao chỉ biết thuật toán tạo một hoán vị nhanh chưa đủ để xử lý toàn bộ tập?
+**Problem:** Someone wants to generate all permutations of 12 distinct elements. How many outcomes exist? Why is having a fast algorithm for generating a single permutation insufficient to handle the whole set?
 
-**Giải:**
+**Solution:**
 
 \[
 12!=479\,001\,600.
 \]
 
-Để xuất đủ tất cả hoán vị, ít nhất phải tạo hoặc phát ra gần 479 triệu kết quả, mỗi kết quả gồm 12 phần tử. Chi phí đầu ra và lưu trữ có thể vượt giới hạn, bất kể việc tính riêng giá trị `12!` rất nhanh.
+Emitting every permutation requires producing nearly 479 million outcomes of 12 items each. Output and storage costs can exceed limits, even though computing the integer `12!` itself is very fast.
 
-## 24. Quy trình chọn phương pháp đếm trong thực hành
+## 24. Practical Workflow for Choosing a Counting Method
 
-Khi gặp một đề toán hoặc một yêu cầu phần mềm có câu hỏi “có bao nhiêu cách?”, hãy áp dụng trình tự sau:
+When facing a math problem or software requirement asking "how many ways?", follow this sequence:
 
-1. **Nêu rõ một kết quả là gì:** nhóm, dãy, thứ tự, tập con, cấu hình, phân phối số lượng hay đường đi.
-2. **Xác định phân biệt và lặp:** các đối tượng có danh tính riêng? Một đối tượng được dùng bao nhiêu lần?
-3. **Kiểm tra thứ tự:** hoán đổi vị trí, vai trò hoặc thời gian có tạo phương án mới không?
-4. **Vẽ cây hoặc liệt kê ví dụ cực nhỏ:** với `n=2` hoặc `n=3`, thử xác minh thế nào là trùng kết quả.
-5. **Tách trường hợp:** trường hợp loại trừ nhau thì cộng; các bước nối tiếp với số lựa chọn phù hợp thì nhân.
-6. **Chọn công thức cơ bản:** `n!`, `A_n^k`, `C_n^k`, `n^k`, tổ hợp có lặp hoặc hoán vị có phần tử giống nhau.
-7. **Xử lý ràng buộc:** gộp khối, dùng khoảng trống, phần bù, bao hàm – loại trừ hoặc quy hoạch động.
-8. **Kiểm tra bằng cách đếm khác nếu có thể:** ví dụ chia trường hợp và phần bù phải cho cùng kết quả.
-9. **Phân biệt chỉ cần số cách với cần xuất từng cách:** nếu chỉ cần số lượng, tránh liệt kê một không gian kết quả rất lớn.
-10. **Liên hệ mô hình triển khai:** trong chương trình, cơ sở dữ liệu hay mạng, các quy tắc dữ liệu có cho phép những kết quả đã đếm không?
+1. **Clarify what a single outcome is:** a group, sequence, ordering, subset, configuration, quantity allocation, or path.
+2. **Determine distinguishability and repetition:** do source items have individual identities? How many times can one item be used?
+3. **Check whether order matters:** does swapping positions, roles, or timestamps create a new outcome?
+4. **Draw a tree or list a tiny case:** for `n=2` or `n=3`, verify what counts as identical.
+5. **Split cases:** mutually exclusive cases add; sequential steps with consistent choice counts multiply.
+6. **Pick the basic formula:** `n!`, `A_n^k`, `C_n^k`, `n^k`, combinations with repetition, or multiset permutations.
+7. **Handle constraints:** block grouping, gaps, complements, inclusion–exclusion, or dynamic programming.
+8. **Cross-check with another counting method if possible:** e.g., direct case split and complement must agree.
+9. **Separate needing the count from emitting every outcome:** if only the count is needed, avoid enumerating huge outcome spaces.
+10. **Connect to the implementation model:** in code, databases, or networks, do data rules allow all counted outcomes?
 
-Một kiểm tra cuối rất hiệu quả là tự hỏi: **“Liệu cùng một kết quả có bị tôi đếm hai lần hay có kết quả hợp lệ nào chưa được đếm?”**. Hai lỗi **đếm trùng** và **bỏ sót** là nguồn gốc của phần lớn sai lầm trong quy tắc đếm và tổ hợp.
+A very effective final sanity check is asking: **"Could the same outcome have been counted twice, or was any valid outcome missed?"** **Double-counting** and **omission** cause the vast majority of mistakes in counting and combinatorics.
 
-Hoán vị, chỉnh hợp và tổ hợp không chỉ là những công thức giai thừa để ghi nhớ. Chúng là kết quả của **quy tắc cộng, quy tắc nhân và cách xác định sự khác nhau giữa các kết quả**. Từ việc chọn nhóm học tập đến xây dựng không gian kiểm thử, từ đếm đường đi đến đánh giá số trạng thái của thuật toán, khả năng mô hình hóa chính xác giúp người học chuyển một câu hỏi thực tế thành một phép tính có thể giải thích, kiểm tra và sử dụng trong thiết kế phần mềm.
+Permutations, k-permutations, and combinations are not merely factorial formulas to memorize. They flow from **the sum rule, the product rule, and clearly defining when two outcomes differ**. From forming study groups to designing test suites, from counting grid paths to sizing algorithm state spaces, accurate modeling turns a practical question into a calculation you can explain, verify, and apply in software design.

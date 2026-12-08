@@ -1,105 +1,105 @@
-# Thiết lập DataSource JNDI và quan sát cạn connection pool trên Tomcat
+# Configuring a JNDI DataSource and Observing Connection Pool Exhaustion on Tomcat
 
-Ứng dụng web Java thường cần kết nối đến database trong khi xử lý request. Nếu mỗi request tự tạo kết nối mới, chi phí mở kết nối, xác thực và đóng kết nối sẽ tăng nhanh khi tải cao. Connection pool giữ một nhóm kết nối có thể tái sử dụng; ứng dụng mượn một kết nối khi cần và trả nó về pool bằng cách đóng đối tượng Connection. Apache Tomcat có thể quản lý pool này và công bố nó qua JNDI để ứng dụng tra cứu dưới tên ổn định.
+Java web applications frequently need database connections while handling requests. Opening a new physical connection, authenticating, and closing it on every request grows expensive under load. A connection pool maintains a reusable group of connections; the application borrows one when needed and returns it to the pool by closing the `Connection` object. Apache Tomcat can manage this pool and publish it via JNDI so applications look it up under a stable name.
 
-Bài thực hành này thiết lập một DataSource JNDI bằng Tomcat JDBC Connection Pool, sử dụng nó từ ứng dụng Servlet, bật số liệu JMX và tái hiện tình trạng cạn pool trong môi trường thử nghiệm. Qua đó, bạn sẽ phân biệt được pool hết kết nối với database ngừng hoạt động, connection bị rò rỉ hoặc query chạy quá lâu. Các cấu hình dưới đây dùng Tomcat JDBC pool được đóng gói cùng Tomcat; thuộc tính của pool khác như Commons DBCP2 có tên và ý nghĩa khác nhau.
+This lab sets up a JNDI `DataSource` using the Tomcat JDBC Connection Pool, accesses it from a Servlet application, enables JMX metrics, and reproduces pool exhaustion in a test environment. Through this, you will distinguish pool exhaustion from database downtime, connection leaks, and slow queries. The configurations below use the Tomcat JDBC pool bundled with Tomcat; other pools such as Commons DBCP2 use different attribute names and semantics.
 
-## Mục tiêu
+## Objectives
 
-Sau bài thực hành, bạn có thể:
+After this lab, you will be able to:
 
-- Khai báo DataSource trong Context của Tomcat và tra cứu qua tên JNDI.
-- Đặt JDBC driver đúng classloader để Tomcat khởi tạo DataSource.
-- Cấu hình giới hạn kết nối, thời gian chờ, kiểm tra kết nối và chính sách idle.
-- Dùng try-with-resources để trả connection về pool đúng lúc.
-- Theo dõi active, idle, wait count và các chỉ số pool qua JMX.
-- Tái hiện pool exhaustion trong môi trường thử nghiệm và tìm nguyên nhân từ số liệu.
-- Chọn kích thước pool dựa trên giới hạn database và số instance ứng dụng.
+- Declare a `DataSource` inside a Tomcat Context and look it up via its JNDI name.
+- Place the JDBC driver in the right classloader location so Tomcat can initialize the `DataSource`.
+- Configure connection limits, wait timeouts, validation checks, and idle eviction policies.
+- Use try-with-resources to return connections to the pool promptly.
+- Monitor active, idle, wait count, and related pool metrics via JMX.
+- Reproduce pool exhaustion in a test environment and diagnose the cause from metrics.
+- Size a pool based on database capacity limits and application instance counts.
 
-## 1. Hiểu DataSource JNDI và connection pool
+## 1. Understanding JNDI DataSources and Connection Pools
 
-DataSource là abstraction chuẩn của JDBC để ứng dụng lấy kết nối. Khi DataSource được quản lý bởi Tomcat, container khởi tạo pool, giữ cấu hình kết nối và đăng ký tài nguyên dưới một tên JNDI. Ứng dụng tra cứu tài nguyên qua môi trường riêng của web application, thường dùng tên đầy đủ:
+`DataSource` is the standard JDBC abstraction for obtaining database connections. When Tomcat manages the `DataSource`, the container initializes the pool, holds connection settings, and binds the resource under a JNDI name. The application looks up the resource through its web application component environment, typically using the full name:
 
 ~~~text
 java:comp/env/jdbc/AppDB
 ~~~
 
-Luồng hoạt động:
+Operational flow:
 
 ~~~mermaid
 flowchart TD
     A[Servlet / Service] --> B[JNDI lookup]
     B --> C[DataSource]
     C --> D[Tomcat JDBC Pool]
-    D --> E{Có connection idle?}
-    E -->|Có| F[Mượn connection]
-    E -->|Không, chưa đạt giới hạn| G[Tạo connection mới]
-    E -->|Đã đạt maxActive| H[Chờ tối đa maxWait]
+    D --> E{Idle connection available?}
+    E -->|Yes| F[Borrow connection]
+    E -->|No, below limit| G[Create new connection]
+    E -->|At maxActive| H[Wait up to maxWait]
     G --> F
-    H -->|Có connection được trả| F
-    H -->|Hết thời gian chờ| I[SQLException]
-    F --> J[Thực hiện SQL]
+    H -->|Connection returned| F
+    H -->|Wait timeout| I[SQLException]
+    F --> J[Execute SQL]
     J --> K[close Connection]
-    K --> L[Connection trở về pool]
+    K --> L[Connection returns to pool]
     L --> D
 ~~~
 
-Khi gọi close() trên connection do pool cấp, ứng dụng thường chỉ trả connection về pool. Tomcat có thể tái sử dụng kết nối đó cho request khác. Vì vậy, đóng connection vẫn là việc bắt buộc; bỏ qua close() sẽ khiến pool nghĩ rằng connection vẫn đang được ứng dụng mượn.
+Calling `close()` on a pooled connection normally just returns it to the pool so Tomcat can reuse it for subsequent requests. Therefore, closing connections remains mandatory; omitting `close()` leaves the pool believing the connection is still borrowed by the application.
 
-### 1.1. Các thành phần tham gia
+### 1.1. Participating Components
 
-- **JNDI name:** tên ứng dụng dùng để tra cứu tài nguyên, ví dụ jdbc/AppDB.
-- **DataSource:** đối tượng JDBC cung cấp phương thức getConnection().
-- **Connection pool:** quản lý các kết nối vật lý đến database, cấp phát và thu hồi kết nối logic.
-- **JDBC driver:** thư viện triển khai giao thức của database, ví dụ PostgreSQL hoặc MySQL driver.
-- **Tomcat Context:** phạm vi web application nơi khai báo tài nguyên JNDI.
-- **JMX:** giao diện quản trị để quan sát số liệu pool và trạng thái runtime.
+- **JNDI name:** the name used by the application to look up the resource, e.g., `jdbc/AppDB`.
+- **DataSource:** the JDBC object providing `getConnection()`.
+- **Connection pool:** manages physical database connections, issuing and reclaiming logical handles.
+- **JDBC driver:** library implementing the database protocol, e.g., PostgreSQL or MySQL driver.
+- **Tomcat Context:** web application scope where the JNDI resource is declared.
+- **JMX:** management interface used to inspect pool metrics and runtime state.
 
-JNDI không tự tạo ra pool. Nó là cơ chế đặt tên và tra cứu tài nguyên; pool thực tế được tạo bởi factory được khai báo trong Resource.
+JNDI itself does not create a pool. It is a naming and lookup mechanism; the actual pool is created by the factory declared on the `Resource`.
 
-## 2. Chuẩn bị môi trường thực hành
+## 2. Preparing the Lab Environment
 
-Bạn cần:
+You will need:
 
-- Một Tomcat instance đang chạy và một ứng dụng web có thể deploy.
-- JDK tương thích với phiên bản Tomcat.
-- Database thử nghiệm, ví dụ PostgreSQL hoặc MySQL.
-- JDBC driver tương ứng với database.
-- Công cụ kiểm tra HTTP như curl và công cụ quan sát JMX như JConsole hoặc VisualVM có hỗ trợ JMX.
+- A running Tomcat instance and a deployable web application.
+- A JDK compatible with your Tomcat version.
+- A test database, such as PostgreSQL or MySQL.
+- The matching JDBC driver for that database.
+- An HTTP testing tool such as `curl` and a JMX inspection tool such as JConsole or VisualVM with JMX support.
 
-Trong bài này, ví dụ dùng PostgreSQL với database appdb, user app_user và context path /orders. Hãy thay URL, tên database, user và driver theo môi trường của bạn.
+In this lab, examples use PostgreSQL with database `appdb`, user `app_user`, and context path `/orders`. Replace the URL, database name, user, and driver to match your environment.
 
-### 2.1. Đặt JDBC driver ở đúng vị trí
+### 2.1. Placing the JDBC Driver in the Right Location
 
-DataSource do Tomcat quản lý được khởi tạo bởi classloader của container. Vì vậy, JDBC driver phải nằm trong vùng thư viện mà Tomcat nhìn thấy, thường là:
+Container-managed `DataSource` instances are instantiated by Tomcat's container classloader. Accordingly, the JDBC driver must reside in a library directory visible to Tomcat, typically:
 
 ~~~text
 CATALINA_BASE/lib/
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 CATALINA_HOME/lib/
 ~~~
 
-Ví dụ với PostgreSQL, file driver có thể là postgresql-42.x.x.jar. Với MySQL Connector/J, tên driver class thường là com.mysql.cj.jdbc.Driver. Không chỉ đặt driver trong WEB-INF/lib của WAR rồi mong Tomcat JDBC pool tự tìm thấy nó: Webapp ClassLoader là classloader con, trong khi factory của pool được khởi tạo ở phía container. Sau khi thêm hoặc thay driver ở thư mục lib, khởi động lại Tomcat để classloader nạp lại thư viện.
+For PostgreSQL, the driver file might be `postgresql-42.x.x.jar`. For MySQL Connector/J, the driver class name is typically `com.mysql.cj.jdbc.Driver`. Do not place the driver solely inside the WAR's `WEB-INF/lib` and expect Tomcat's JDBC pool to find it: `WebappClassLoader` is a child classloader, whereas the pool factory is instantiated by the container. After adding or replacing a driver in `lib`, restart Tomcat so the classloader reloads libraries.
 
-Chọn phiên bản driver tương thích với JDK và database server. Không đưa nhiều phiên bản driver khác nhau vào thư mục lib cùng lúc; việc đó có thể khiến classloader nạp phiên bản ngoài dự kiến.
+Pick a driver version compatible with both your JDK and database server. Never place multiple versions of the same driver inside `lib` simultaneously; doing so can cause the classloader to load an unexpected version.
 
-### 2.2. Xác định đúng CATALINA_BASE
+### 2.2. Identifying the Right CATALINA_BASE
 
-Một máy có thể chạy nhiều Tomcat instance dùng chung CATALINA_HOME nhưng có CATALINA_BASE riêng. Context descriptor, thư mục lib, log và cấu hình của instance thường nằm dưới CATALINA_BASE. Trước khi sửa file, xác nhận service đang chạy instance nào và đọc log khởi động của đúng instance đó.
+One host may run multiple Tomcat instances sharing `CATALINA_HOME` while keeping separate `CATALINA_BASE` directories. An instance's context descriptors, `lib`, logs, and configuration live under `CATALINA_BASE`. Before editing files, verify which instance the service runs and inspect that instance's startup logs.
 
-## 3. Khai báo DataSource JNDI
+## 3. Declaring the JNDI DataSource
 
-Có thể khai báo Resource trong Context descriptor riêng cho ứng dụng. Với context path /orders, tạo file:
+You can declare the `Resource` in an application-specific Context descriptor. For context path `/orders`, create:
 
 ~~~text
 CATALINA_BASE/conf/Catalina/localhost/orders.xml
 ~~~
 
-Ví dụ cấu hình dùng Tomcat JDBC Connection Pool:
+Example configuration using the Tomcat JDBC Connection Pool:
 
 ~~~xml
 <Context>
@@ -127,40 +127,40 @@ Ví dụ cấu hình dùng Tomcat JDBC Connection Pool:
 </Context>
 ~~~
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa | Giá trị minh họa |
+| Attribute | Meaning | Illustrative Value |
 |---|---|---:|
-| name | Tên resource trong môi trường JNDI của ứng dụng. | jdbc/AppDB |
-| auth | Thành phần quản lý xác thực tài nguyên. | Container |
-| type | Kiểu tài nguyên công bố cho ứng dụng. | javax.sql.DataSource |
-| factory | Factory tạo DataSource. | Tomcat JDBC DataSourceFactory |
-| driverClassName | Tên lớp JDBC driver. | org.postgresql.Driver |
-| url | JDBC URL kết nối database. | jdbc:postgresql://... |
-| initialSize | Số connection tạo khi pool khởi tạo. | 2 |
-| maxActive | Số connection tối đa được cấp đồng thời. | 20 |
-| maxIdle | Số connection idle tối đa được giữ lại. | 10 |
-| minIdle | Số connection idle tối thiểu pool cố gắng duy trì. | 2 |
-| maxWait | Thời gian chờ mượn connection, tính bằng mili giây. | 5000 |
-| testOnBorrow | Kiểm tra connection khi cấp cho ứng dụng. | true |
-| validationQuery | Câu SQL kiểm tra connection. | SELECT 1 |
-| validationQueryTimeout | Timeout của câu lệnh kiểm tra, tính bằng giây. | 3 |
-| testWhileIdle | Kiểm tra connection idle trong chu kỳ bảo trì. | true |
-| timeBetweenEvictionRunsMillis | Khoảng thời gian giữa các lần chạy tác vụ kiểm tra idle. | 30000 |
-| minEvictableIdleTimeMillis | Thời gian idle tối thiểu trước khi connection đủ điều kiện bị loại bỏ. | 60000 |
-| jmxEnabled | Bật đăng ký số liệu pool qua JMX. | true |
+| name | Resource name in the application's JNDI environment. | jdbc/AppDB |
+| auth | Entity managing resource authentication. | Container |
+| type | Resource type exposed to the application. | javax.sql.DataSource |
+| factory | Factory creating the DataSource. | Tomcat JDBC DataSourceFactory |
+| driverClassName | JDBC driver class name. | org.postgresql.Driver |
+| url | JDBC connection URL to the database. | jdbc:postgresql://... |
+| initialSize | Connections created when the pool initializes. | 2 |
+| maxActive | Maximum concurrent active connections leased at once. | 20 |
+| maxIdle | Maximum idle connections retained in the pool. | 10 |
+| minIdle | Minimum idle connections the pool tries to maintain. | 2 |
+| maxWait | Maximum wait time to borrow a connection, in milliseconds. | 5000 |
+| testOnBorrow | Validate connections before handing them to the application. | true |
+| validationQuery | SQL statement used to test connection health. | SELECT 1 |
+| validationQueryTimeout | Timeout for the validation query, in seconds. | 3 |
+| testWhileIdle | Validate idle connections during maintenance sweeps. | true |
+| timeBetweenEvictionRunsMillis | Interval between idle eviction/validation sweeps. | 30000 |
+| minEvictableIdleTimeMillis | Minimum idle duration before a connection is eligible for eviction. | 60000 |
+| jmxEnabled | Enable JMX MBean registration for pool metrics. | true |
 
-Đây là cấu hình khởi đầu để thực hành, không phải con số tối ưu cho mọi hệ thống. maxActive=20 có nghĩa một instance có thể giữ tối đa 20 connection đồng thời; nếu có nhiều instance, tổng số connection có thể lớn hơn nhiều. Hãy tính tổng tải lên database trước khi áp dụng giá trị production.
+This is a starter configuration for practice, not an optimal production baseline for every workload. `maxActive=20` means one instance can hold up to 20 concurrent connections; across multiple instances, total database connections multiply accordingly. Always compute aggregate database load before applying production values.
 
-### 3.1. Bảo vệ thông tin xác thực
+### 3.1. Protecting Credentials
 
-Giá trị password trong ví dụ chỉ là placeholder. Không commit mật khẩu thật vào repository, WAR hoặc file cấu hình được chia sẻ. Trong môi trường thật, cấp secret qua cơ chế quản lý cấu hình an toàn của nền tảng, giới hạn quyền đọc Context descriptor và log, luân chuyển credential định kỳ, và dùng tài khoản database có quyền tối thiểu cần thiết.
+The `password` value above is a placeholder only. Never commit real passwords into repositories, WARs, or shared config files. In live environments, inject secrets via your platform's secure configuration mechanism, lock down read permissions on Context descriptors and logs, rotate credentials periodically, and use least-privilege database accounts.
 
-Không ghi JDBC URL có thông tin nhạy cảm, username/password hoặc chuỗi kết nối đầy đủ vào log. Khi báo lỗi, ghi tên resource và mã lỗi đã được làm sạch để hỗ trợ điều tra.
+Never log JDBC URLs containing credentials, usernames/passwords, or raw connection strings. When logging failures, record only the resource name and sanitized error details for diagnostics.
 
-### 3.2. Khai báo resource-ref trong web.xml
+### 3.2. Declaring resource-ref in web.xml
 
-Trong WEB-INF/web.xml của ứng dụng, khai báo tài nguyên mà ứng dụng cần:
+In the application's `WEB-INF/web.xml`, declare the resource required by the application:
 
 ~~~xml
 <resource-ref>
@@ -171,15 +171,15 @@ Trong WEB-INF/web.xml của ứng dụng, khai báo tài nguyên mà ứng dụn
 </resource-ref>
 ~~~
 
-res-ref-name là tên tương đối trong môi trường component. Tomcat liên kết tên này với Resource đã khai báo trong Context. Ứng dụng tra cứu bằng java:comp/env/jdbc/AppDB. Kiểu javax.sql.DataSource vẫn thuộc Java SE và được dùng cả khi ứng dụng chạy trên Tomcat dùng Jakarta Servlet API.
+`res-ref-name` is a relative name within the component environment. Tomcat links this name to the `Resource` declared in the Context. The application looks it up via `java:comp/env/jdbc/AppDB`. `javax.sql.DataSource` remains part of Java SE and continues to be used even on Tomcat versions running the Jakarta Servlet API.
 
-Nếu ứng dụng dùng annotation, có thể inject tài nguyên bằng @Resource theo tên JNDI. Dù dùng injection hay InitialContext, hãy bảo đảm tên trong ứng dụng khớp với res-ref-name và Resource trong Context.
+If using annotations, you can inject the resource with `@Resource` by JNDI name. Whether using injection or `InitialContext`, ensure the name in code matches `res-ref-name` and the Context `Resource`.
 
-### 3.3. Tài nguyên dùng chung qua GlobalNamingResources
+### 3.3. Shared Resources via GlobalNamingResources
 
-Khi nhiều ứng dụng thực sự cần dùng chung một DataSource, có thể khai báo Resource trong GlobalNamingResources của server.xml rồi liên kết vào từng Context bằng ResourceLink. Cách này tạo phạm vi chia sẻ ở cấp container và cần kiểm soát quyền truy cập, vòng đời và tải tổng hợp của các ứng dụng.
+When multiple applications genuinely need to share a single `DataSource`, you can declare the `Resource` inside `GlobalNamingResources` in `server.xml` and link it into each Context using `ResourceLink`. This creates container-wide sharing and requires careful control over access, lifecycle, and combined load across applications.
 
-Ví dụ rút gọn:
+Condensed example:
 
 ~~~xml
 <Server>
@@ -199,7 +199,7 @@ Ví dụ rút gọn:
 </Server>
 ~~~
 
-Trong Context của ứng dụng:
+Inside the application Context:
 
 ~~~xml
 <Context>
@@ -210,13 +210,13 @@ Trong Context của ứng dụng:
 </Context>
 ~~~
 
-Đây là hai phần cấu hình minh họa, cần đặt đúng vị trí trong cấu trúc server.xml và Context descriptor thực tế. Chỉ dùng GlobalNamingResources khi có yêu cầu chia sẻ rõ ràng; nếu mỗi WAR có nhu cầu phiên bản hoặc thông số kết nối khác nhau, DataSource riêng theo Context thường dễ quản lý hơn.
+These are illustrative snippets that must be placed properly inside your real `server.xml` and Context descriptor. Use `GlobalNamingResources` only when sharing is explicitly required; if different WARs need distinct versions or connection settings, per-Context `DataSource` resources are usually easier to manage.
 
-## 4. Tra cứu và sử dụng DataSource trong Java
+## 4. Looking Up and Using the DataSource in Java
 
-Ứng dụng không nên tự tạo pool hoặc tự đọc credential khi Tomcat đã quản lý DataSource. Hãy tra cứu tài nguyên JNDI và lấy connection khi bắt đầu thao tác database.
+Applications should not instantiate their own pools or read credentials directly when Tomcat manages the `DataSource`. Look up the JNDI resource and obtain a connection when starting database work.
 
-Ví dụ một lớp tiện ích tra cứu DataSource:
+Example utility class for looking up the `DataSource`:
 
 ~~~java
 import javax.naming.InitialContext;
@@ -243,9 +243,9 @@ public final class DataSources {
 }
 ~~~
 
-Đối tượng DataSource có thể được lưu ở phạm vi ứng dụng sau khi tra cứu thành công. Không đóng DataSource sau mỗi request; pool thuộc vòng đời của Tomcat Context.
+Once looked up successfully, the `DataSource` reference can be cached at application scope. Never close the `DataSource` after individual requests; the pool belongs to the Tomcat Context lifecycle.
 
-Ví dụ truy vấn dùng try-with-resources:
+Example query using try-with-resources:
 
 ~~~java
 import javax.sql.DataSource;
@@ -279,11 +279,11 @@ public final class OrderRepository {
 }
 ~~~
 
-Khi khối try kết thúc, ResultSet, PreparedStatement và Connection được đóng theo thứ tự ngược. Với Connection do pool cấp, close() trả kết nối về pool để tái sử dụng. Không giữ Connection trong field static, session HTTP hoặc object sống lâu qua nhiều request.
+When the `try` blocks exit, `ResultSet`, `PreparedStatement`, and `Connection` close in reverse order. On a pooled `Connection`, `close()` returns the connection to the pool for reuse. Never retain a `Connection` in static fields, HTTP sessions, or long-lived objects spanning multiple requests.
 
-### 4.1. Quản lý transaction
+### 4.1. Transaction Management
 
-Với transaction gồm nhiều câu SQL, đặt ranh giới transaction ngắn và rõ ràng:
+For transactions spanning multiple SQL statements, keep transaction boundaries short and explicit:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -303,65 +303,65 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ~~~
 
-Không gọi API ngoài, gửi email hoặc chờ người dùng trong lúc đang giữ transaction và connection nếu không cần thiết. Thời gian giữ connection càng dài thì số connection đồng thời cần thiết càng lớn. Nếu transaction bị treo hoặc chờ lock, pool có thể cạn dù số request không tăng.
+Never call external APIs, send emails, or wait on user input while holding an open transaction and connection unnecessarily. The longer connections are held, the more concurrent connections are required. If a transaction stalls or waits on database locks, the pool can exhaust even without traffic rising.
 
-### 4.2. Đóng connection trong mọi nhánh
+### 4.2. Closing Connections on Every Code Path
 
-Các lỗi thường gặp:
+Common mistakes:
 
-- Chỉ đóng connection ở nhánh thành công, còn nhánh exception bị bỏ quên.
-- Trả connection về pool trước khi đọc xong ResultSet.
-- Lưu Connection trong biến dùng chung giữa nhiều thread.
-- Mượn connection rồi gọi dịch vụ ngoài trong thời gian dài.
-- Mở transaction nhưng không commit hoặc rollback khi lỗi.
+- Closing the connection only on the success path while forgetting exception paths.
+- Returning a connection to the pool before finishing reading a `ResultSet`.
+- Storing a `Connection` in a field shared across multiple threads.
+- Borrowing a connection and then making lengthy outbound service calls.
+- Starting a transaction without committing or rolling back on failure.
 
-Ưu tiên try-with-resources. Nếu dùng finally thủ công, phải bảo đảm close được gọi trong mọi đường đi và xử lý lỗi close phù hợp. Không gọi close() trên DataSource do Tomcat quản lý trong từng request.
+Prefer try-with-resources. When using manual `finally` blocks, ensure `close` runs on all paths and handle close exceptions cleanly. Never call `close()` on the Tomcat-managed `DataSource` inside individual requests.
 
-## 5. Cấu hình và hiểu giới hạn pool
+## 5. Configuring and Understanding Pool Limits
 
-Tomcat JDBC pool cung cấp các tham số để giới hạn tài nguyên và kiểm soát thời gian chờ.
+Tomcat JDBC pool exposes parameters to bound resource usage and control waits.
 
-### 5.1. Phân biệt các tham số
+### 5.1. Distinguishing Key Parameters
 
-- **maxActive:** số connection tối đa có thể đang được ứng dụng mượn cùng lúc. Đây là giới hạn quan trọng nhất để kiểm soát tải lên database.
-- **maxIdle:** số connection nhàn rỗi tối đa được giữ lại. Khi số idle vượt mức này, pool có thể đóng bớt kết nối.
-- **minIdle:** số connection nhàn rỗi tối thiểu pool cố gắng duy trì.
-- **initialSize:** số connection tạo khi pool khởi tạo.
-- **maxWait:** thời gian tối đa chờ connection trước khi báo lỗi, tính bằng mili giây.
-- **validationQuery:** SQL dùng kiểm tra kết nối có còn hoạt động không.
-- **testOnBorrow:** kiểm tra connection trước khi cấp cho ứng dụng.
-- **testWhileIdle:** kiểm tra connection nhàn rỗi trong tác vụ bảo trì.
-- **removeAbandoned:** tùy chọn thu hồi connection bị mượn quá lâu theo ngưỡng cấu hình.
+- **maxActive:** maximum connections that can be leased concurrently. This is the primary knob for bounding load placed on the database.
+- **maxIdle:** maximum idle connections kept in the pool. When idle count exceeds this, the pool can close excess connections.
+- **minIdle:** minimum idle connections the pool strives to maintain.
+- **initialSize:** connections created at pool startup.
+- **maxWait:** maximum time to wait for a connection before throwing an error, in milliseconds.
+- **validationQuery:** SQL statement used to verify connection health.
+- **testOnBorrow:** validates a connection before leasing it to the application.
+- **testWhileIdle:** validates idle connections during background maintenance sweeps.
+- **removeAbandoned:** optional policy to reclaim connections held longer than a configured threshold.
 
-Nếu maxWait quá lớn, request có thể bị treo lâu và chiếm worker thread trong khi chờ connection. Nếu maxWait quá nhỏ, request có thể thất bại sớm khi hệ thống chỉ có một đợt tải ngắn. Chọn timeout dựa trên latency mục tiêu và timeout của các tầng khác; không dùng thời gian chờ vô hạn.
+If `maxWait` is too large, requests hang for long periods while tying up worker threads waiting on connections. If `maxWait` is too small, requests fail prematurely during brief load spikes. Choose timeouts aligned with target latency and outer-layer timeouts; never use infinite wait times.
 
-### 5.2. Tính maxActive từ giới hạn database
+### 5.2. Calculating maxActive from Database Limits
 
-Không chọn maxActive chỉ dựa trên số thread của Tomcat. Tổng connection từ mọi nguồn phải nằm trong giới hạn database:
+Never pick `maxActive` solely based on Tomcat's thread count. Aggregate connections across all clients must fit within database limits:
 
 ~~~text
-Tổng connection tối đa
-  = số instance Tomcat × maxActive mỗi instance
-  + connection từ worker/batch
-  + connection từ dịch vụ khác
-  + connection dành cho quản trị và giám sát
+Maximum total connections
+  = Tomcat instances × maxActive per instance
+  + worker/batch connections
+  + connections from other services
+  + admin and monitoring connections
 ~~~
 
-Ví dụ có 3 instance Tomcat, mỗi instance maxActive=20 thì riêng ứng dụng web có thể mở tối đa 60 connection. Nếu database cho phép 100 connection, còn phải trừ phần dành cho batch, ứng dụng khác, migration và quản trị. Con số còn lại mới là ngân sách có thể phân bổ cho pool này.
+For example, with 3 Tomcat instances at `maxActive=20`, the web tier alone can open up to 60 connections. If the database permits 100 connections, you must still subtract budgets for batch jobs, other apps, migrations, and administration. Only the remaining budget can be allocated to this pool.
 
-Nhiều connection hơn không đồng nghĩa throughput cao hơn. Database có thể chậm lại khi có quá nhiều query chạy đồng thời do tranh chấp CPU, I/O, lock hoặc buffer. Hãy đo thời gian query và tải database trước khi tăng maxActive.
+More connections do not automatically mean higher throughput. Databases often slow down under excessive concurrent queries due to CPU, I/O, lock, and buffer contention. Measure query times and database load before increasing `maxActive`.
 
-### 5.3. Chọn chiến lược validation
+### 5.3. Choosing a Validation Strategy
 
-testOnBorrow kiểm tra connection ngay trước khi ứng dụng dùng. Cách này phát hiện connection chết sớm nhưng thêm một lượt kiểm tra vào đường cấp phát. testWhileIdle giúp loại bỏ connection lỗi trong chu kỳ bảo trì. validationQuery phải phù hợp với database và driver.
+`testOnBorrow` tests connections immediately before application use. This catches dead connections early at the cost of an extra check on the borrow path. `testWhileIdle` removes broken idle connections during maintenance sweeps. `validationQuery` must suit the target database and driver.
 
-Không bật mọi phép kiểm tra với tần suất cao mà không đo chi phí. Đối với database hỗ trợ JDBC isValid() và driver tương thích, có thể cân nhắc cấu hình validation phù hợp với pool. Nếu dùng validationQuery, đặt validationQueryTimeout để câu kiểm tra không chờ quá lâu.
+Avoid running every validation check aggressively without measuring overhead. For databases and drivers supporting JDBC `isValid()`, consider matching pool validation settings. When using `validationQuery`, configure `validationQueryTimeout` so validation queries do not block indefinitely.
 
-### 5.4. Thu hồi connection bị bỏ quên
+### 5.4. Reclaiming Abandoned Connections
 
-Tomcat JDBC pool có thể phát hiện connection bị mượn vượt thời gian qua removeAbandoned và removeAbandonedTimeout. logAbandoned có thể ghi stack trace nơi connection được mượn để hỗ trợ tìm code không đóng connection.
+Tomcat JDBC pool can detect overdue borrowed connections via `removeAbandoned` and `removeAbandonedTimeout`. `logAbandoned` logs stack traces showing where connections were borrowed to help hunt down leaks.
 
-Ví dụ các thuộc tính chỉ nên bật tạm trong môi trường điều tra:
+Example attributes for temporary diagnostic use only:
 
 ~~~xml
 removeAbandoned="true"
@@ -369,50 +369,50 @@ removeAbandonedTimeout="120"
 logAbandoned="true"
 ~~~
 
-Chỉ bật cơ chế thu hồi sau khi hiểu thời gian giữ connection hợp lệ của ứng dụng. Một transaction hoặc báo cáo chạy lâu có thể bị coi nhầm là abandoned nếu timeout đặt quá ngắn. logAbandoned tạo thêm chi phí ghi log; chỉ bật trong giai đoạn chẩn đoán hoặc theo chính sách vận hành đã đánh giá. Không dùng removeAbandoned như biện pháp thay thế việc đóng connection đúng cách.
+Enable abandonment recovery only after understanding your application's legitimate connection hold times. Long-running reports or transactions can be falsely flagged as abandoned if the timeout is too short. `logAbandoned` adds logging overhead; enable it only during diagnostics or per reviewed operations policy. Never treat `removeAbandoned` as a substitute for closing connections properly.
 
-## 6. Quan sát connection pool bằng JMX
+## 6. Monitoring the Connection Pool via JMX
 
-Khi bật jmxEnabled=true, Tomcat JDBC pool có thể đăng ký MBean để công cụ JMX quan sát trạng thái. Kết nối JConsole hoặc VisualVM đến đúng tiến trình Tomcat, tìm MBean của pool và kiểm tra các thuộc tính/counter mà phiên bản pool đang cung cấp. Tên ObjectName và danh sách thuộc tính có thể thay đổi theo phiên bản, tên resource và cách khởi tạo pool; hãy khám phá MBean thực tế thay vì hard-code tên từ một máy khác.
+With `jmxEnabled=true`, Tomcat JDBC pool registers an MBean so JMX tools can inspect pool state. Attach JConsole or VisualVM to the right Tomcat process, locate the pool's MBean, and inspect attributes/counters exposed by your pool version. Exact ObjectNames and attribute lists vary by version, resource name, and initialization mode; browse live MBeans rather than hardcoding names from another host.
 
-Các chỉ số cần theo dõi:
+Metrics to monitor:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần chú ý |
+| Metric | Meaning | Warning Signal |
 |---|---|---|
-| Active | Số connection đang được ứng dụng mượn. | Tăng liên tục và chạm maxActive. |
-| Idle | Số connection sẵn sàng cho lần mượn tiếp theo. | Bằng 0 trong khi request tiếp tục cần connection. |
-| Size | Tổng số connection hiện có trong pool. | Thường tiến đến maxActive trong đợt tải cao. |
-| WaitCount | Số lần hoặc số lượt chờ connection theo cách pool báo cáo. | Tăng nhanh khi pool không cấp connection kịp. |
-| BorrowedCount | Số lượt connection đã được mượn. | Đối chiếu với ReturnedCount để tìm xu hướng mất cân bằng. |
-| ReturnedCount | Số lượt connection đã được trả. | Tăng chậm bất thường so với BorrowedCount có thể gợi ý leak hoặc request còn giữ connection. |
-| Abandon count / thông tin abandoned | Connection bị phát hiện hoặc thu hồi theo chính sách pool. | Tăng đột ngột cần kiểm tra code giữ connection. |
+| Active | Connections currently leased to the application. | Rises steadily and hits `maxActive`. |
+| Idle | Connections ready for the next borrow. | Drops to 0 while requests keep asking for connections. |
+| Size | Total connections currently held in the pool. | Consistently hits `maxActive` under high load. |
+| WaitCount | Number of waiters or wait events as reported by the pool. | Climbs rapidly when the pool cannot keep up. |
+| BorrowedCount | Total connection borrow operations. | Compare with `ReturnedCount` for divergence trends. |
+| ReturnedCount | Total connection return operations. | Lags unusually behind `BorrowedCount`, suggesting leaks or slow holds. |
+| Abandon count / abandoned info | Connections detected or reclaimed under abandonment policy. | Sudden increases warrant checking code that holds connections. |
 
-Tên counter và ngữ nghĩa chính xác phụ thuộc bản Tomcat JDBC pool. Khi xây dashboard, đọc mô tả MBean và xác minh đơn vị đo. Phân biệt gauge hiện tại như Active/Idle với counter tích lũy như BorrowedCount/ReturnedCount.
+Exact counter names and semantics depend on the Tomcat JDBC pool version. Read MBean descriptions and verify units when building dashboards. Distinguish instantaneous gauges such as `Active`/`Idle` from cumulative counters such as `BorrowedCount`/`ReturnedCount`.
 
-### 6.1. Bảo vệ JMX
+### 6.1. Securing JMX
 
-Không mở cổng JMX không xác thực ra Internet hoặc mạng người dùng. JMX có thể cung cấp quyền đọc trạng thái và, tùy cấu hình, quyền thay đổi hành vi runtime. Giới hạn truy cập theo mạng quản trị, bật xác thực và TLS khi dùng remote JMX, cấp quyền tối thiểu và ghi nhận hoạt động quản trị. Nếu dùng JConsole cục bộ trên máy chạy Tomcat, ưu tiên kết nối local trong môi trường được kiểm soát.
+Never expose unauthenticated JMX ports to the Internet or user networks. JMX can permit reading runtime state and, depending on configuration, modifying runtime behavior. Restrict access to management networks, enable authentication and TLS for remote JMX, apply least privilege, and audit administrative actions. When using JConsole locally on the Tomcat host, prefer controlled local attachment.
 
-### 6.2. Kết hợp số liệu pool với log và metric ứng dụng
+### 6.2. Combining Pool Metrics with Application Logs and Metrics
 
-JMX cho biết trạng thái pool, còn log và metric request cho biết người dùng đang chịu ảnh hưởng thế nào. Kết hợp:
+JMX shows pool state while request logs and metrics show user impact. Combine:
 
-- Tỷ lệ HTTP 500 và 503.
-- Thời gian chờ lấy connection.
-- Thời gian thực thi query và thời gian giữ connection.
-- Số request đồng thời, số thread đang bận và queue của executor.
-- Active/Idle/WaitCount của pool.
-- CPU, memory, database connection count, lock wait và query latency.
+- HTTP 500 and 503 error rates.
+- Connection acquisition wait times.
+- Query execution durations and connection hold times.
+- Concurrent requests, busy threads, and executor queue depth.
+- Pool `Active`/`Idle`/`WaitCount`.
+- CPU, memory, database connection counts, lock waits, and query latency.
 
-Nếu Active chạm maxActive, Idle bằng 0 và WaitCount tăng cùng lúc latency request tăng, có bằng chứng mạnh rằng pool đang là điểm nghẽn. Nếu Active thấp nhưng database vẫn timeout, điều tra network, database, DNS, TLS hoặc lỗi driver trước khi tăng pool.
+If `Active` hits `maxActive`, `Idle` hits 0, and `WaitCount` climbs alongside request latency, there is strong evidence the pool is a bottleneck. If `Active` stays low while database calls still time out, investigate network, database health, DNS, TLS, or driver issues before enlarging the pool.
 
-## 7. Tái hiện tình trạng cạn connection pool
+## 7. Reproducing Connection Pool Exhaustion
 
-Thực hành trong môi trường local hoặc staging với database thử nghiệm. Không chạy thử tải có chủ đích trên production vì có thể làm cạn connection của ứng dụng khác dùng chung database.
+Practice in a local or staging environment against a test database. Never run intentional exhaustion tests in production where you could starve other applications sharing the database.
 
-### Bước 1: Giới hạn pool nhỏ
+### Step 1: Restrict the Pool to a Small Size
 
-Đặt tạm:
+Temporarily set:
 
 ~~~xml
 initialSize="1"
@@ -423,11 +423,11 @@ maxWait="2000"
 jmxEnabled="true"
 ~~~
 
-Giữ các thuộc tính driver, URL và validationQuery như phần cấu hình trước. Khởi động hoặc redeploy Context để Tomcat tạo pool mới.
+Keep the driver, URL, and `validationQuery` settings from the earlier configuration. Restart or redeploy the Context so Tomcat creates the updated pool.
 
-### Bước 2: Tạo endpoint thử nghiệm giữ connection
+### Step 2: Create a Lab Endpoint That Holds a Connection
 
-Trong ứng dụng demo, tạo một endpoint chỉ bật ở profile thử nghiệm. Endpoint mượn connection, thực hiện query đơn giản rồi giữ connection trong vài giây để mô phỏng thao tác chậm:
+In the demo app, create an endpoint enabled only under a test profile. It borrows a connection, runs a simple query, and holds the connection for several seconds to simulate a slow operation:
 
 ~~~java
 try (Connection connection = dataSource.getConnection()) {
@@ -436,91 +436,91 @@ try (Connection connection = dataSource.getConnection()) {
         statement.execute();
     }
 
-    // Chỉ dùng trong lab để mô phỏng thời gian giữ connection dài.
+    // Used only in the lab to simulate a long connection hold time.
     Thread.sleep(5000);
 }
 ~~~
 
-Đoạn mã này là phần thân minh họa; endpoint hoàn chỉnh cần xử lý InterruptedException, giới hạn thời gian và xác thực quyền truy cập. Không đưa sleep vào code nghiệp vụ production. Mục tiêu của bài tập là giữ một số connection có kiểm soát để quan sát cơ chế chờ.
+This snippet is an illustrative method body; a full endpoint needs `InterruptedException` handling, duration bounds, and access control. Never put `sleep` in production business logic. The goal here is holding a controlled number of connections to observe queuing.
 
-### Bước 3: Gửi nhiều request đồng thời
+### Step 3: Send Concurrent Requests
 
-Mở nhiều request đồng thời đến endpoint thử nghiệm, ví dụ bằng công cụ load test như JMeter, k6 hoặc hey. Với maxActive=3, nếu có nhiều hơn ba request cùng giữ connection, các request tiếp theo sẽ phải chờ connection được trả về. Nếu thời gian chờ vượt maxWait, pool phát sinh lỗi cấp phát connection.
+Send concurrent requests to the test endpoint using a load generator such as JMeter, k6, or `hey`. With `maxActive=3`, when more than three requests hold connections concurrently, extra requests must wait for a connection to return. When waits exceed `maxWait`, the pool throws a connection acquisition error.
 
-Không tăng số request đến mức làm quá tải máy chạy Tomcat hoặc database. Dừng bài test ngay khi đã quan sát được Active, Idle và WaitCount theo mục tiêu.
+Do not ramp requests high enough to overload the Tomcat machine or database. Stop the test once you have observed `Active`, `Idle`, and `WaitCount` as planned.
 
-### Bước 4: Quan sát JMX
+### Step 4: Observe via JMX
 
-Trong lúc tải chạy, mở MBean của pool và ghi lại:
+While load is running, open the pool MBean and record:
 
-1. Active có tăng đến 3 hay không.
-2. Idle có giảm về 0 hay không.
-3. WaitCount có tăng khi request thứ tư trở đi đến hay không.
-4. Sau khoảng 5 giây, connection có được trả về và request đang chờ có tiếp tục không.
-5. Nếu maxWait=2000 ms, request chờ quá 2 giây có nhận SQLException hay không.
+1. Does `Active` climb to 3?
+2. Does `Idle` drop to 0?
+3. Does `WaitCount` rise starting with the fourth concurrent request?
+4. After roughly 5 seconds, are connections returned so waiting requests proceed?
+5. With `maxWait=2000` ms, do requests waiting longer than 2 seconds receive a `SQLException`?
 
-Sau khi dừng tải, Active phải trở về 0 và Idle có thể tăng lại theo cấu hình minIdle/maxIdle. Nếu Active vẫn không giảm, kiểm tra endpoint có nhánh không đóng connection, thread còn chạy hay transaction chưa kết thúc.
+After load stops, `Active` should return to 0 and `Idle` should recover per `minIdle`/`maxIdle`. If `Active` fails to drop, inspect the endpoint for unclosed branches, running threads, or open transactions.
 
-### Bước 5: Khôi phục cấu hình
+### Step 5: Restore Configuration
 
-Gỡ endpoint thử nghiệm hoặc giới hạn quyền truy cập của nó, trả pool về giá trị phù hợp với tải thật, redeploy và xác nhận các metric trở lại trạng thái bình thường. Không để maxActive nhỏ của bài lab tồn tại trong môi trường dùng chung.
+Remove or lock down the test endpoint, restore pool sizing appropriate for real traffic, redeploy, and verify metrics normalize. Never leave lab-sized `maxActive` limits in a shared environment.
 
-## 8. Phân biệt pool exhaustion với các lỗi gần giống
+## 8. Distinguishing Pool Exhaustion from Similar Failures
 
-| Quan sát | Pool exhaustion | Database/network lỗi | Connection leak |
+| Observation | Pool Exhaustion | Database/Network Error | Connection Leak |
 |---|---|---|---|
-| Active | Thường bằng maxActive | Có thể thấp hoặc tăng tùy tải | Tăng dần và khó giảm |
-| Idle | Thường bằng 0 khi có hàng chờ | Có thể vẫn có connection nhưng chúng không dùng được | Thường giảm dần về 0 |
-| WaitCount | Tăng khi request phải chờ | Có thể không tăng nếu lỗi xảy ra sau khi đã mượn connection | Tăng khi leak làm pool cạn |
-| Lỗi điển hình | Timeout chờ lấy connection từ pool | Connect timeout, socket timeout, validation failure hoặc SQL exception | Pool timeout sau thời gian hoạt động, có thể kèm log abandoned |
-| Hướng điều tra | Thời gian giữ connection, maxActive và concurrency | DB health, DNS, route, firewall, TLS, driver và validation | Tìm code mượn nhưng không trả connection |
+| Active | Often equals `maxActive` | May stay low or rise with load | Climbs steadily and rarely drops |
+| Idle | Often 0 when waiters exist | Connections may sit idle yet unusable | Trends steadily down to 0 |
+| WaitCount | Climbs as requests wait | May not climb if errors happen after borrowing | Climbs as leaks drain the pool |
+| Typical error | Pool wait timeout borrowing connection | Connect timeout, socket timeout, validation failure, or SQL exception | Pool timeouts after uptime, possibly with abandoned logs |
+| Investigation path | Hold times, `maxActive`, and concurrency | DB health, DNS, routing, firewall, TLS, driver, and validation | Find code that borrows without closing connections |
 
-Các dấu hiệu này là hướng khoanh vùng, không phải kết luận tuyệt đối. Database chậm có thể làm connection được giữ lâu, từ đó dẫn đến pool exhaustion. Một pool exhaustion có thể là hậu quả của query chậm hoặc leak; hãy kiểm tra cả nguyên nhân ban đầu và điểm nghẽn trực tiếp.
+These indicators narrow the search rather than offering absolute proof. A slow database causes connections to be held longer, which in turn exhausts the pool. Pool exhaustion can be a symptom of slow queries or leaks; verify both root cause and immediate bottleneck.
 
-### 8.1. Active luôn cao nhưng không có abandoned log
+### 8.1. Active Stays High Without Abandoned Logs
 
-Connection có thể được đóng đúng cách nhưng giữ quá lâu trong transaction, query hoặc lời gọi bên ngoài. Đo thời gian từ getConnection() đến close(), xem query đang chạy và transaction đang chờ lock. Không dựa vào abandoned timeout để phát hiện mọi trường hợp giữ connection lâu.
+Connections may be closed properly yet held too long inside slow transactions, slow queries, or external calls. Measure duration from `getConnection()` to `close()`, and inspect running queries and lock waits. Do not rely solely on `removeAbandonedTimeout` to catch long connection holds.
 
-### 8.2. BorrowedCount tăng nhanh hơn ReturnedCount
+### 8.2. BorrowedCount Climbs Faster Than ReturnedCount
 
-Counter tích lũy có thể cho thấy số lượt mượn và trả khác nhau trong một khoảng thời gian. Lấy delta theo cùng một cửa sổ đo và so sánh với số request đang hoạt động. Một độ lệch tạm thời là bình thường khi request còn chạy; độ lệch tăng liên tục sau khi tải đã kết thúc gợi ý connection chưa được trả về hoặc metric có semantics khác cần xác minh.
+Cumulative counters can show divergence between borrows and returns over a window. Compute deltas over the same interval and compare against in-flight requests. Brief divergence is normal while requests are executing; persistent divergence after load stops points to unreturned connections or counter semantics requiring verification.
 
-### 8.3. Active thấp nhưng request vẫn chờ lâu
+### 8.3. Active Stays Low While Requests Still Hang
 
-Nếu pool không bận, tìm thời gian chậm ở bước khác: DNS, tạo connection vật lý, TLS handshake, database authentication, query, lock hoặc dịch vụ ngoài. Đo riêng thời gian lấy connection và thời gian thực thi SQL để biết request chậm trước hay sau khi nhận connection.
+If the pool is idle, look for latency elsewhere: DNS, physical TCP connection setup, TLS handshake, database authentication, query execution, locks, or external services. Measure connection acquisition time separately from SQL execution time to determine whether delays happen before or after receiving a connection.
 
-## 9. Khắc phục và tối ưu khi pool cạn
+## 9. Fixing and Optimizing Exhausted Pools
 
-Thứ tự xử lý nên dựa trên bằng chứng:
+Follow an evidence-based order:
 
-1. Sửa mọi nhánh không đóng connection và bảo đảm transaction luôn commit hoặc rollback.
-2. Rút ngắn thời gian giữ connection; không gọi API ngoài trong transaction nếu không cần.
-3. Tối ưu query, index, lock và transaction isolation dựa trên kế hoạch thực thi và metric database.
-4. Kiểm tra database còn khả năng nhận connection và network có ổn định không.
-5. Đặt maxWait hữu hạn để request không chờ vô hạn, đồng thời căn chỉnh với timeout của proxy và client.
-6. Tính lại maxActive tổng thể cho tất cả instance và ứng dụng trước khi tăng giới hạn.
-7. Điều chỉnh minIdle/maxIdle để cân bằng thời gian tạo kết nối và tài nguyên database.
-8. Bổ sung cảnh báo khi Active gần maxActive kéo dài, Idle về 0 và WaitCount tăng.
+1. Fix every branch that fails to close connections and ensure transactions always commit or roll back.
+2. Shorten connection hold times; avoid external API calls inside transactions whenever possible.
+3. Optimize queries, indexes, locking, and transaction isolation using execution plans and database metrics.
+4. Confirm the database can accept connections and network paths are healthy.
+5. Configure finite `maxWait` so requests do not hang indefinitely, aligned with proxy and client timeouts.
+6. Recalculate aggregate `maxActive` across all instances and apps before raising limits.
+7. Tune `minIdle`/`maxIdle` to balance connection creation cost against database resources.
+8. Add alerts for sustained `Active` near `maxActive`, `Idle` at 0, and rising `WaitCount`.
 
-Không tăng maxActive chỉ để làm biến mất lỗi timeout. Nếu database đã bão hòa, tăng pool có thể làm query chậm hơn và khiến nhiều request cùng thất bại. Khi database tạm thời không sẵn sàng, có thể ánh xạ lỗi dependency sang HTTP 503 theo hợp đồng ứng dụng và áp dụng retry có giới hạn ở client phù hợp.
+Never raise `maxActive` merely to hide timeout errors. When a database is already saturated, enlarging the pool slows queries down further and causes more requests to fail together. When the database is temporarily unavailable, map dependency failures to HTTP 503 per application contract and apply bounded client retries where appropriate.
 
-## 10. Checklist hoàn thành bài thực hành
+## 10. Lab Completion Checklist
 
-- [ ] JDBC driver nằm trong thư mục lib mà Tomcat instance nhìn thấy và tương thích với JDK/database.
-- [ ] Resource được khai báo đúng Context và tên JNDI.
-- [ ] web.xml có resource-ref phù hợp với tên resource.
-- [ ] Ứng dụng lookup được java:comp/env/jdbc/AppDB.
-- [ ] Connection, Statement và ResultSet được đóng trong mọi nhánh.
-- [ ] maxActive, maxWait, maxIdle và minIdle được đặt theo ngân sách database.
-- [ ] Validation query và timeout phù hợp với database/driver.
-- [ ] JMX được bật và truy cập trong mạng quản trị được kiểm soát.
-- [ ] Đã quan sát Active, Idle và WaitCount trong một bài load test có giới hạn.
-- [ ] Đã tái hiện pool exhaustion ở môi trường thử nghiệm và giải thích được nguyên nhân.
-- [ ] Đã khôi phục cấu hình sau lab và xác nhận pool trở lại trạng thái bình thường.
-- [ ] Credential không bị commit vào repository, WAR hoặc log.
+- [ ] JDBC driver resides in a `lib` directory visible to the Tomcat instance and matches JDK/database versions.
+- [ ] `Resource` is declared in the right Context under the right JNDI name.
+- [ ] `web.xml` declares `resource-ref` matching the resource name.
+- [ ] Application successfully looks up `java:comp/env/jdbc/AppDB`.
+- [ ] `Connection`, `Statement`, and `ResultSet` are closed on every execution path.
+- [ ] `maxActive`, `maxWait`, `maxIdle`, and `minIdle` fit within the database connection budget.
+- [ ] `validationQuery` and timeout suit the database and driver.
+- [ ] JMX is enabled and restricted to controlled management networks.
+- [ ] Observed `Active`, `Idle`, and `WaitCount` during a bounded load test.
+- [ ] Reproduced pool exhaustion in a test environment and explained the root cause.
+- [ ] Restored configuration after the lab and confirmed the pool normalized.
+- [ ] Credentials are never committed to source control, WARs, or logs.
 
-## 11. Nguyên tắc vận hành lâu dài
+## 11. Long-Term Operational Principles
 
-DataSource JNDI tách cấu hình kết nối khỏi code ứng dụng và cho phép Tomcat quản lý vòng đời pool. Hiệu quả của pool phụ thuộc vào cách ứng dụng mượn/trả connection, thời gian transaction, chất lượng query và khả năng chịu tải của database. Một pool lớn không thể bù cho query chậm hoặc connection leak.
+A JNDI `DataSource` decouples connection configuration from application code and lets Tomcat manage pool lifecycle. Pool effectiveness depends on how the application borrows and returns connections, transaction durations, query efficiency, and database capacity. A large pool cannot compensate for slow queries or connection leaks.
 
-Khi pool cạn, hãy đọc đồng thời Active, Idle, WaitCount, thời gian lấy connection, thời gian giữ connection và metric database. Dựa trên các số liệu đó để xác định connection bị giữ lâu, query chậm, database không phản hồi hay giới hạn pool chưa phù hợp. Sau khi khắc phục, chạy lại bài test có kiểm soát và xác nhận request, log, JMX cùng database đều trở về trạng thái ổn định.
+When a pool runs dry, examine `Active`, `Idle`, `WaitCount`, borrow wait time, connection hold duration, and database metrics together. Use that evidence to determine whether connections are held too long, queries are slow, the database is unresponsive, or pool limits are mis-sized. After applying a fix, re-run a controlled test and confirm requests, logs, JMX, and the database all return to steady state.

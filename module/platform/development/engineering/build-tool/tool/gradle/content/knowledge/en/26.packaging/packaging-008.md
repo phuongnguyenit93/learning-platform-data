@@ -1,90 +1,90 @@
-# Kiểm tra artifact tạo ra trước khi phát hành trong Gradle
+# Verifying Built Artifacts Before Release in Gradle
 
-## 1. Vấn đề: build thành công không đồng nghĩa artifact sẵn sàng phát hành
+## 1. The Problem: A Successful Build Does Not Mean the Artifact Is Ready to Release
 
-Bạn chạy `gradle build` và thấy `BUILD SUCCESSFUL`, nhưng khi tải JAR lên repository hoặc đưa vào container, ứng dụng không khởi động. Một số nguyên nhân phổ biến:
+You run `gradle build` and see `BUILD SUCCESSFUL`, yet when you upload the JAR to a repository or copy it into a container, the application refuses to start. Common causes include:
 
-- File được upload là `build/libs/app-old.jar` chứ không phải JAR vừa được build.
-- Manifest thiếu `Main-Class` hoặc trỏ đến class sai.
-- Class chính có mặt nhưng `release.properties`/template/resource quan trọng lại bị loại khỏi JAR.
-- Bytecode biên dịch cho Java 21 trong khi khách hàng chỉ chạy Java 17.
-- Một thư viện **thin JAR** chạy tốt bằng `gradle run` nhưng không chạy một mình bằng `java -jar` vì thiếu runtime dependencies.
-- ZIP/JAR có entries trùng, file bí mật, metadata version sai, đường dẫn entry không an toàn, hoặc file đã bị thay sau khi kiểm tra.
-- Maven POM, Gradle Module Metadata, sources/Javadoc artifacts, license/NOTICE hoặc chữ ký phát hành bị thiếu.
-- JAR chứa timestamp hoặc dữ liệu môi trường biến động làm SHA-256 khác nhau giữa các lần build.
+- The uploaded file is a stale `build/libs/app-old.jar` rather than the newly built JAR.
+- The manifest lacks `Main-Class` or points to the wrong class.
+- The main class is present, yet a critical `release.properties`, template, or resource was excluded from the JAR.
+- Bytecode was compiled for Java 21 while customers run only Java 17.
+- A **thin JAR** runs fine with `gradle run` yet fails standalone via `java -jar` due to missing runtime dependencies.
+- The ZIP/JAR contains duplicate entries, secret files, wrong version metadata, unsafe entry paths, or was altered after verification.
+- Maven POM, Gradle Module Metadata, sources/Javadoc artifacts, license/`NOTICE` files, or release signatures are missing.
+- The JAR embeds timestamps or volatile environment data, making SHA-256 hashes differ across builds.
 
-**Kiểm tra artifact trước khi phát hành** là kiểm tra chính **file sẽ được người dùng tải hoặc chương trình deploy sử dụng**, ở giai đoạn sau khi package và trước khi publish/deploy. Đây là một **release quality gate**, không chỉ là một loạt unit tests.
+**Pre-release artifact verification** means inspecting **the exact file that end users download or deployment pipelines consume**, after packaging and before publishing/deploying. It is a **release quality gate**, not just a suite of unit tests.
 
-Bài thuộc chủ đề **Đóng gói** của module **Build Tool Gradle**. Trọng tâm là Java JAR, ZIP/distribution, Gradle task wiring, kiểm tra cấu trúc/nội dung/metadata, smoke test, checksum và tự động hóa chất lượng phát hành.
+This lesson belongs to the **Packaging** topic of the **Build Tool Gradle** module. It focuses on Java JARs, ZIPs/distributions, Gradle task wiring, inspecting structure/contents/metadata, smoke tests, checksums, and automating release quality.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Tìm artifact đúng từ `Jar.archiveFile`/task output thay vì đoán tên.
-2. Liệt kê archive entries, đọc manifest và resources bằng JDK/ZIP tools.
-3. Kiểm tra tên class, Java bytecode version, Java 17 runtime compatibility.
-4. Phân biệt thin JAR, fat JAR, Spring Boot executable JAR, WAR và application distribution.
-5. Xác minh runtime dependencies, metadata, licenses, secrets và khả năng chạy trên môi trường đích.
-6. Tự viết Gradle `verifyReleaseJar` task với `@InputFile`/`@Input` và nối vào `check`.
-7. Tạo project Java 17 runnable và chạy smoke test trên chính JAR.
-8. Tính SHA-256, so hai clean builds, kiểm checksum trước và sau upload.
-9. Kiểm tra Maven publication POM/Gradle Module Metadata và ký artifact khi chính sách yêu cầu.
-10. Thiết kế CI chặn upload khi artifact không đáp ứng điều kiện.
+1. Locate the exact artifact via `Jar.archiveFile`/task outputs instead of guessing filenames.
+2. List archive entries and inspect manifests and resources using JDK/ZIP tools.
+3. Verify class names, Java bytecode versions, and Java 17 runtime compatibility.
+4. Distinguish thin JARs, fat JARs, Spring Boot executable JARs, WARs, and application distributions.
+5. Verify runtime dependencies, metadata, licenses, secrets, and execution in the target environment.
+6. Write a custom Gradle `verifyReleaseJar` task with `@InputFile`/`@Input` and wire it into `check`.
+7. Create a runnable Java 17 project and run a smoke test against the JAR itself.
+8. Compute SHA-256 hashes, compare two clean builds, and verify checksums before and after upload.
+9. Inspect Maven publication POM/Gradle Module Metadata and sign artifacts when policy requires.
+10. Design CI gates to block uploads whenever an artifact fails requirements.
 
-## 2. Thế nào là một artifact hợp lệ?
+## 2. What Makes an Artifact Valid?
 
-Các nhóm kiểm tra độc lập nhau:
+Independent verification dimensions:
 
-| Nhóm | Câu hỏi cần trả lời |
+| Dimension | Question to answer |
 | --- | --- |
-| **Đúng identity** | Đúng project, version, classifier, extension, commit, target platform và repository? |
-| **Đúng định dạng** | JAR/ZIP/WAR/TAR có đọc được, không hỏng, không có entry paths nguy hiểm? |
-| **Đủ nội dung** | Classes, resources, manifest, scripts, dependencies cần thiết đã có? |
-| **Khả năng tương thích** | Bytecode, public API và dependencies phù hợp JVM/container/consumer? |
-| **Hành vi thực tế** | Artifact có chạy/được consume thành công ở môi trường mục tiêu? |
-| **Tính toàn vẹn** | Bytes có khớp hash đã kiểm và không đổi trong lúc upload? |
-| **Tính tái lập** | Cùng input có thể tạo artifact byte-for-byte tương đương? |
-| **Chính sách phát hành** | Licenses, NOTICE, SBOM, signatures, provenance, security scan có đạt? |
+| **Right identity** | Right project, version, classifier, extension, commit, target platform, and repository? |
+| **Valid format** | Is the JAR/ZIP/WAR/TAR readable, uncorrupted, and free of dangerous entry paths? |
+| **Complete contents** | Are required classes, resources, manifest, scripts, and dependencies included? |
+| **Compatibility** | Do bytecode, public APIs, and dependencies match the target JVM/container/consumers? |
+| **Actual behavior** | Does the artifact run / get consumed cleanly in the target environment? |
+| **Integrity** | Do bytes match the verified hash and remain unchanged through upload? |
+| **Reproducibility** | Do identical inputs yield a byte-for-byte equivalent artifact? |
+| **Release policy** | Do licenses, `NOTICE`, SBOM, signatures, provenance, and security scans pass? |
 
-**Không một kiểm tra đơn lẻ thay thế toàn bộ các nhóm trên.** `jar --list` chứng minh phần nào archive đọc được nhưng không chứng minh app chạy. Một SHA-256 khớp chứng minh bytes khớp giá trị tham chiếu, không chứng minh software không có lỗ hổng.
+**No single check replaces all dimensions above.** `jar --list` proves the archive is somewhat readable without proving the app runs. A matching SHA-256 proves bytes match a reference value without proving the software has no vulnerabilities.
 
-### 2.1. Phân loại output theo plugin
+### 2.1. Output Types by Plugin
 
-| Artifact | Plugin/task | Hướng kiểm tra |
+| Artifact | Plugin / task | What to verify |
 | --- | --- | --- |
-| Java library JAR | `java-library`/`java` → `jar` | API classes, resources, Java target, metadata dependencies |
-| Executable JAR | `application` + manifest trong `jar` | Main-Class, class, resource, smoke `java -jar` |
-| Application distribution | `application` → `installDist`, `distZip` | Startup scripts, `lib/` và runtime deps |
+| Java library JAR | `java-library`/`java` → `jar` | API classes, resources, Java target, dependency metadata |
+| Executable JAR | `application` + manifest on `jar` | `Main-Class`, classes, resources, `java -jar` smoke test |
+| Application distribution | `application` → `installDist`, `distZip` | Startup scripts, `lib/`, and runtime deps |
 | WAR | `war` → `war` | `WEB-INF/classes`, `WEB-INF/lib`, servlet container |
-| Fat/uber JAR | Shadow hoặc plugin khác → `shadowJar` | Gộp class/resources, service files, conflicts/relocations |
+| Fat/uber JAR | Shadow or other plugin → `shadowJar` | Merged classes/resources, service files, conflicts/relocations |
 | Spring Boot JAR | Spring Boot plugin → `bootJar` | `BOOT-INF/classes`, `BOOT-INF/lib`, launcher, smoke test |
-| Sources/Javadoc JAR | `withSourcesJar()`, `withJavadocJar()` | Nguồn/docs, classifier và publication policy |
-| Maven publication | `maven-publish` | POM, Gradle Module Metadata, coordinates và published artifact |
-| Signed artifacts | Signing/CI | Signature trên đúng bytes, trusted identity/key |
+| Sources/Javadoc JAR | `withSourcesJar()`, `withJavadocJar()` | Sources/docs, classifier, and publication policy |
+| Maven publication | `maven-publish` | POM, Gradle Module Metadata, coordinates, and published artifacts |
+| Signed artifacts | Signing/CI | Signatures over exact bytes, trusted identity/key |
 
-Thư viện không có `Main-Class` vẫn hoàn toàn hợp lệ nếu mục đích là consumer import API. Ngược lại, JAR dự kiến chạy bằng `java -jar` mà thiếu entry point phải bị chặn.
+A library lacking `Main-Class` is completely valid when meant for consumers importing its API. Conversely, a JAR intended to run via `java -jar` without an entry point must be blocked.
 
-## 3. Chọn đúng artifact từ Gradle task output
+## 3. Selecting the Exact Artifact from Gradle Task Outputs
 
-### 3.1. Tên JAR thường có version
+### 3.1. JAR Names Typically Include Versions
 
-Thông thường Java plugin tạo `jar` output dưới `build/libs`. Tên dựa trên `archiveBaseName`, `archiveVersion`, `archiveClassifier` và `archiveExtension`:
+Normally the Java plugin places `jar` output under `build/libs`. The filename derives from `archiveBaseName`, `archiveVersion`, `archiveClassifier`, and `archiveExtension`:
 
 ~~~text
 build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Đây là ví dụ, không phải đường cố định của mọi build. Khi team đổi version/classifier hoặc dùng `shadowJar`/`bootJar`, việc hard-code `build/libs/app.jar` dễ kiểm sai file.
+This is an example, not a fixed path for every build. When teams change versions/classifiers or use `shadowJar`/`bootJar`, hardcoding `build/libs/app.jar` easily inspects the wrong file.
 
-Với Kotlin DSL:
+In Kotlin DSL:
 
 ~~~kotlin
 val jarProducer = tasks.named<Jar>("jar")
 val actualJar = jarProducer.flatMap { it.archiveFile }
 ~~~
 
-`archiveFile` là `Provider<RegularFile>`, trỏ output của chính task producer. Nếu được nối vào property `@InputFile` của verification task, Gradle cũng suy ra quan hệ task dependency. Đây là cách **kiểm tra đúng output** thay vì đoán filename.
+`archiveFile` is a `Provider<RegularFile>` pointing to the producer task's output. When wired to an `@InputFile` property on a verification task, Gradle also infers the task dependency. This is how you **verify the exact output** instead of guessing filenames.
 
-### 3.2. Chọn đúng project trong multi-project build
+### 3.2. Selecting the Right Project in a Multi-Project Build
 
 ~~~bash
 ./gradlew :library:jar
@@ -92,11 +92,11 @@ val actualJar = jarProducer.flatMap { it.archiveFile }
 ./gradlew :library:tasks --all
 ~~~
 
-`:library:jar` và `:app:jar` là hai outputs khác nhau. Nếu publication dùng `shadowJar` thì verify `jar` mặc định có thể **không liên quan** đến file sẽ upload. Hãy kiểm tra plugin và publication artifact thực tế.
+`:library:jar` and `:app:jar` are two distinct outputs. If a publication uses `shadowJar`, verifying the default `jar` may be **unrelated** to the uploaded file. Always inspect the actual plugin and publication artifacts.
 
-### 3.3. Đọc task model, không đoán
+### 3.3. Reading the Task Model, Not Guessing
 
-Ví dụ snippet dùng để khai báo dependency đến JAR producer:
+Example snippet declaring a dependency on the JAR producer:
 
 ~~~kotlin
 val jarTask = tasks.named<Jar>("jar")
@@ -110,25 +110,25 @@ tasks.register("explainArtifact") {
 }
 ~~~
 
-Đây là fragment, yêu cầu plugin Java tạo task `jar`. Nó chỉ in đường dẫn, không kiểm tra toàn bộ artifact. Đối với quality gate, dùng typed `VerifyReleaseJar` ở mục 10 để thực sự fail nếu archive sai.
+This is a fragment requiring a project with the Java plugin creating `jar`. It only prints the path without validating the entire artifact. For a quality gate, use the typed `VerifyReleaseJar` task in section 10 so invalid archives actually fail the build.
 
-**Lưu ý:** Provider có thể biết output path ngay từ configuration; **không chứng minh file đã tồn tại**. Phải chạy producer task hoặc nối input task dependency trước khi kiểm tra.
+**Note:** a `Provider` knows the output path during configuration; **it does not prove the file already exists**. You must run the producer task or wire the input task dependency before inspecting.
 
-## 4. Kiểm tra archive bằng công cụ JDK/ZIP
+## 4. Inspecting Archives with JDK/ZIP Tools
 
-### 4.1. jar --list hoặc jar tf
+### 4.1. `jar --list` or `jar tf`
 
 ~~~bash
 jar --list --file build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Viết ngắn:
+Short form:
 
 ~~~bash
 jar tf build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Với ví dụ Java 17 ở phần sau, những entries quan trọng là:
+For the Java 17 example later in this lesson, the key entries are:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -136,9 +136,9 @@ demo/release/Main.class
 release.properties
 ~~~
 
-Có thể còn directory entries `META-INF/`, `demo/`... Thứ tự/định dạng output thay theo JDK/Gradle; ba entry trên là **thứ cần tìm**, không phải stdout hoàn chỉnh cố định.
+Directory entries like `META-INF/` and `demo/` may also appear. Output order/formatting varies by JDK/Gradle; those three entries are **what to look for**, not a fixed full stdout listing.
 
-### 4.2. Kiểm tra đúng đường package
+### 4.2. Verifying the Exact Package Path
 
 Source:
 
@@ -152,23 +152,23 @@ public final class Main {
 }
 ~~~
 
-Class đã compile phải có dạng path:
+The compiled class must have the entry path:
 
 ~~~text
 demo/release/Main.class
 ~~~
 
-Nếu manifest viết `Main-Class: demo.release.Main` mà archive chỉ chứa `Main.class` ở root, JVM sẽ không tìm đúng class. Tên Java package khác tên Gradle project: đừng suy ra entry path từ tên JAR.
+If the manifest declares `Main-Class: demo.release.Main` while the archive holds only `Main.class` at the root, the JVM will fail to find the class. Java package names differ from Gradle project names: never infer entry paths from the JAR filename.
 
-### 4.3. Đọc manifest
+### 4.3. Reading the Manifest
 
-Với `unzip` trên Linux/macOS:
+With `unzip` on Linux/macOS:
 
 ~~~bash
 unzip -p build/libs/release-artifact-lab-1.0.0.jar META-INF/MANIFEST.MF
 ~~~
 
-Các dòng cần xem trong bài lab:
+Lines to verify in the lab:
 
 ~~~text
 Manifest-Version: 1.0
@@ -177,9 +177,9 @@ Implementation-Title: release-artifact-lab
 Implementation-Version: 1.0.0
 ~~~
 
-Không nhầm `Manifest-Version: 1.0` (version của format) với release version `1.0.0`. Manifest có thể có CRLF và folding cho dòng dài, nên validator nên parse bằng `java.util.jar.Manifest` thay vì tìm chuỗi thô qua newline.
+Do not confuse `Manifest-Version: 1.0` (the format version) with release version `1.0.0`. Manifests can use CRLF and line folding for long lines, so validators should parse with `java.util.jar.Manifest` instead of raw text searches across newlines.
 
-Với Windows, có thể extract **chỉ một entry** vào thư mục kiểm tra riêng:
+On Windows, extract **only one entry** into a separate inspection directory:
 
 ~~~powershell
 New-Item -ItemType Directory -Force inspect | Out-Null
@@ -189,38 +189,38 @@ Get-Content .\META-INF\MANIFEST.MF
 Set-Location ..
 ~~~
 
-Không extract archive lạ trực tiếp vào source workspace: entry names như `../path` có thể gây rủi ro ghi đè khi dùng công cụ giải nén không an toàn.
+Never extract unfamiliar archives directly into the source workspace: entry names like `../path` risk overwriting files when using unsafe extractors.
 
-### 4.4. Đọc resource trong JAR
+### 4.4. Reading Resources Inside the JAR
 
 ~~~bash
 unzip -p build/libs/release-artifact-lab-1.0.0.jar release.properties
 ~~~
 
-Với project lab, nội dung phải là:
+In the lab project, its contents must be:
 
 ~~~text
 release.channel=stable
 release.version=1.0.0
 ~~~
 
-Nếu file bị thiếu, kiểm tra `src/main/resources`, `processResources`, `Jar.from`, `CopySpec.include/exclude` và `into`. Một class có thể compile thành công dù resource chỉ được truy cập khi chạy.
+If the file is missing, inspect `src/main/resources`, `processResources`, `Jar.from`, `CopySpec.include`/`exclude`, and `into`. A class can compile cleanly even if a resource is only accessed at runtime.
 
-### 4.5. Kiểm tra ZIP integrity
+### 4.5. Checking ZIP Integrity
 
 ~~~bash
 unzip -t build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Trên hệ có `unzip`, exit code 0 khi archive integrity check pass. Lệnh này khác với `jar --list`, thường phải đọc dữ liệu entries để kiểm tra CRC. Không suy luận rằng ZIP integrity pass thì class/API/runtime dependencies đã đúng.
+On systems with `unzip`, exit code 0 indicates the archive integrity check passed. Unlike `jar --list`, this reads entry data to verify CRCs. Do not conclude that passing ZIP integrity means classes, APIs, or runtime dependencies are valid.
 
-Windows không luôn có `unzip`; ví dụ Gradle validator sau dùng Java `ZipFile` để đọc các entries cần thiết. Nếu yêu cầu integrity đầy đủ mọi entry, thêm bước đọc/CRC cho toàn bộ archive bằng tool phù hợp.
+Windows does not always have `unzip`; the Gradle validator below uses Java `ZipFile` to read required entries. If full CRC verification across every entry is required, add a step reading/verifying all entries with an appropriate tool.
 
-## 5. Kiểm tra bytecode và JVM mục tiêu
+## 5. Checking Bytecode and Target JVM
 
-### 5.1. Java 17 class major version 61
+### 5.1. Java 17 Class Major Version 61
 
-JVM class files có header `CAFEBABE`, tiếp theo là minor và major version. Bảng phổ biến:
+JVM class files start with the `CAFEBABE` header, followed by minor and major version numbers. Common table:
 
 | Java | Major |
 | --- | ---: |
@@ -230,22 +230,22 @@ JVM class files có header `CAFEBABE`, tiếp theo là minor và major version. 
 | 21 | 65 |
 | 25 | 69 |
 
-Để đọc class từ một JAR:
+To inspect a class inside a JAR:
 
 ~~~bash
 javap -verbose -classpath build/libs/release-artifact-lab-1.0.0.jar demo.release.Main
 ~~~
 
-Đầu ra dài; tìm:
+The output is verbose; look for:
 
 ~~~text
 minor version: 0
 major version: 61
 ~~~
 
-Với Java 17 runtime, class major65 là không tương thích. Đừng “sửa” class header từ65 xuống61 bằng trình hex editor: bytecode/constant pool/API có thể dùng tính năng runtime cũ không hiểu.
+On a Java 17 runtime, major version 65 is incompatible. Never "patch" a class header from 65 down to 61 with a hex editor: the bytecode, constant pool, or APIs may rely on features an older runtime cannot understand.
 
-### 5.2. Java toolchain và --release
+### 5.2. Java Toolchain and `--release`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -261,41 +261,41 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-Toolchain chọn JDK compiler thích hợp; `--release 17` kiểm soát Java language/API target và tạo bytecode tương thích Java 17. Khác với JVM chạy Gradle daemon. Nếu project phụ thuộc một third-party library chứa class major65, chỉ đặt `options.release=17` cho project source **không** tự làm dependency tương thích.
+The toolchain selects the appropriate JDK compiler; `--release 17` enforces the Java language/API target and emits Java 17-compatible bytecode. This is distinct from the JVM running the Gradle daemon. If the project depends on a third-party library containing major 65 classes, setting `options.release=17` on your own sources **does not** make that dependency compatible.
 
-### 5.3. Đừng chỉ kiểm tra một class ở artifact lớn
+### 5.3. Do Not Check Only One Class in a Large Artifact
 
-Kiểm tra main class major61 trong bài lab đủ để minh họa; với release thật:
+Checking `Main.class` for major 61 suffices to demonstrate the concept in this lab; for real releases:
 
-- Xét tất cả `*.class` trong JAR.
-- Xét toàn bộ runtime dependency JARs của distribution.
-- Với multi-release JAR, đọc manifest `Multi-Release: true` và entries `META-INF/versions/` theo đúng runtime policy.
-- Xét Kotlin/Scala/Groovy bytecode nếu build đa ngôn ngữ.
-- Smoke test thực tế trên **JDK thấp nhất** mà sản phẩm cam kết hỗ trợ.
-- Đừng quảng cáo `org.gradle.jvm.version=17` khi file thực tế chứa classes chỉ Java21 có thể đọc.
+- Check every `*.class` inside the JAR.
+- Check all runtime dependency JARs in a distribution.
+- For multi-release JARs, inspect manifest `Multi-Release: true` and `META-INF/versions/` entries against runtime policy.
+- Account for Kotlin/Scala/Groovy bytecode in polyglot builds.
+- Run an actual smoke test on the **lowest JDK** the product promises to support.
+- Never advertise `org.gradle.jvm.version=17` when the archive actually contains classes only Java 21 can load.
 
-### 5.4. Kiểm tra public ABI của thư viện
+### 5.4. Checking a Library's Public ABI
 
 ~~~bash
 javap -public -classpath build/libs/my-library-1.0.0.jar my.package.PublicApi
 ~~~
 
-Đây là lệnh minh họa, phải thay class và JAR thật. Nó giúp phát hiện public methods/fields types ngoài ý định, nhưng không thay thế binary compatibility analyzer hoặc consumer compile test khi nâng version library.
+This is an illustrative command; substitute your real class and JAR. It helps catch unintended public methods or field types, though it does not replace a binary compatibility analyzer or consumer compile test when bumping library versions.
 
-## 6. Duplicate entries, resource conflicts và đường dẫn nguy hiểm
+## 6. Duplicate Entries, Resource Conflicts, and Dangerous Paths
 
-### 6.1. Vì sao phải kiểm tra duplicate entries?
+### 6.1. Why Check for Duplicate Entries?
 
-Ví dụ hai nguồn cùng tạo entry:
+Suppose two sources produce the same entry:
 
 ~~~text
 META-INF/services/com.example.Service
 META-INF/services/com.example.Service
 ~~~
 
-Một ZIP có thể chứa hai entries cùng tên. Tooling khác nhau có thể đọc entry đầu/cuối hoặc phản ứng khác nhau. Trong JAR ứng dụng, duplicate class hoặc descriptor có thể gây runtime lỗi rất khó debug.
+A ZIP archive can contain two entries with the exact same name. Different tools may read either the first or last entry or react unpredictably. In application JARs, duplicate classes or descriptors cause hard-to-debug runtime bugs.
 
-Với một JAR do project tự đóng gói mà **không cần merge**, có thể dùng:
+For a JAR packaged solely by the project **without merging**, you can set:
 
 ~~~kotlin
 import org.gradle.api.file.DuplicatesStrategy
@@ -305,11 +305,11 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Đây là **mẫu chọn policy**, không phải lúc nào cũng cần với mọi plugin. Với fat JAR, file service descriptors thường phải được **merge có chủ đích**; `EXCLUDE` ngẫu nhiên có thể làm mất providers.
+This is a **policy selection snippet**, not always appropriate for every plugin. For fat JARs, service descriptor files must usually be **merged intentionally**; blind `EXCLUDE` can drop providers.
 
-### 6.2. Zip slip/path traversal
+### 6.2. Zip Slip / Path Traversal
 
-Archive từ nguồn lạ có thể chứa:
+Archives from untrusted sources can contain:
 
 ~~~text
 ../secret.txt
@@ -317,32 +317,32 @@ Archive từ nguồn lạ có thể chứa:
 folder\..\outside.txt
 ~~~
 
-Chỉ extract khi đã kiểm path entry, vào thư mục scratch và giới hạn quyền. Release validator nên **fail khi xuất hiện entry path không được phép**, không rename lặng lẽ. Với archive thật sự không tin cậy còn cần kiểm Windows drive names, symlinks, Unicode normalization và size/entry limits.
+Extract only after validating entry paths, into a scratch directory, with restricted permissions. A release validator should **fail when an illegal entry path appears** instead of silently renaming it. For truly untrusted archives, also check Windows drive prefixes, symlinks, Unicode normalization, and size/entry limits.
 
-### 6.3. ZIP bomb, quá nhiều entries
+### 6.3. ZIP Bombs and Excessive Entry Counts
 
-Một archive có nén quá mạnh có thể gây quá tải khi extract. Việc list names hoặc đọc một số entries không chứng minh không có ZIP bomb. Với file bên ngoài, kiểm số entries, uncompressed sizes và resource limits; tránh extract toàn bộ khi chưa cần.
+A heavily compressed archive can exhaust resources during extraction. Listing names or reading a few entries does not rule out a ZIP bomb. For external files, enforce entry counts, uncompressed size caps, and resource limits, avoiding full extraction unless needed.
 
-### 6.4. Class/resource không thuộc release
+### 6.4. Classes and Resources That Do Not Belong in a Release
 
-Liệt kê entries để tìm:
+Scan entry listings for:
 
 - `.env`, credential files, keystores, private keys.
-- `application-dev.properties` chứa secrets.
-- Test fixtures/samples nhạy cảm.
-- Internal notes, absolute workspace paths, username.
-- License/NOTICE files bị thiếu hoặc bị merge sai.
-- Dependencies JAR nằm ngoài layout được artifact type hỗ trợ.
+- `application-dev.properties` containing secrets.
+- Sensitive test fixtures or samples.
+- Internal notes, absolute workspace paths, usernames.
+- Missing or mismerged `LICENSE`/`NOTICE` files.
+- Dependency JARs outside layouts supported by that artifact type.
 
-Không upload artifact nội bộ lên công cụ quét công khai nếu nội dung nhạy cảm; dùng CI/security tooling được tổ chức cho phép.
+Do not upload proprietary internal artifacts to public scanners if contents are sensitive; use CI/security tooling approved by your organization.
 
-## 7. Thin JAR khác executable distribution
+## 7. Thin JAR vs. Executable Distribution
 
-### 7.1. Java plugin thường tạo thin JAR
+### 7.1. The Java Plugin Normally Builds a Thin JAR
 
-`jar` của plugin Java đóng compiled classes/resources của project, **không tự chèn** mọi dependency JAR từ `runtimeClasspath`.
+The Java plugin's `jar` task packages the project's compiled classes and resources; **it does not automatically insert** dependency JARs from `runtimeClasspath`.
 
-Một application có external dependency:
+An application with an external dependency:
 
 ~~~kotlin
 plugins {
@@ -354,16 +354,16 @@ dependencies {
 }
 ~~~
 
-`org.example:codec:1.0` ở đây là dependency **giả để minh họa cú pháp**, không có trong project runnable. Nếu code cần codec ở runtime, `gradle run` thường hoạt động vì plugin Application tạo classpath có dependency, trong khi `java -jar` với thin JAR có thể lỗi `NoClassDefFoundError`.
+`org.example:codec:1.0` here is a **fictional dependency to illustrate syntax**, absent from the runnable project. If code uses `codec` at runtime, `gradle run` succeeds because the Application plugin builds a classpath with that dependency, whereas `java -jar` on the thin JAR throws `NoClassDefFoundError`.
 
-### 7.2. Distribution của Application plugin
+### 7.2. Application Plugin Distributions
 
 ~~~bash
 ./gradlew installDist
 ./gradlew distZip
 ~~~
 
-Layout tiêu biểu:
+Typical layout:
 
 ~~~text
 build/install/app-name/
@@ -375,38 +375,38 @@ build/install/app-name/
     └── runtime-library.jar
 ~~~
 
-Startup scripts dựng runtime classpath tới `lib/`. Để QA distribution:
+Startup scripts build a runtime classpath pointing to `lib/`. To QA a distribution:
 
-1. Build `distZip`, tìm đúng ZIP output.
-2. Liệt kê entries và scripts executable.
-3. Kiểm đủ runtime JARs và không có test-only deps.
-4. Extract vào thư mục sạch, giữ permissions khi cần.
-5. Chạy startup script **bên trong distribution**, không chỉ `gradle run`.
-6. Test trên target OS/JDK/container.
+1. Build `distZip` and locate the exact ZIP output.
+2. List entries and verify executable scripts.
+3. Confirm all runtime JARs are present and test-only deps are absent.
+4. Extract into a clean directory, preserving permissions where needed.
+5. Execute the startup script **inside the distribution**, not just `gradle run`.
+6. Test on the target OS/JDK/container.
 
-### 7.3. Fat JAR, Shadow và Spring Boot
+### 7.3. Fat JAR, Shadow, and Spring Boot
 
-- Shadow JAR có thể gộp class/resources, relocations và service file transformers.
-- Spring Boot executable JAR thường chứa `BOOT-INF/classes`, `BOOT-INF/lib`, launcher phù hợp.
-- WAR có `WEB-INF/classes`, `WEB-INF/lib` và cần servlet container.
-- Android APK/AAB có quy trình tooling khác, không là plain JAR.
+- Shadow JARs can merge classes/resources, apply relocations, and run service-file transformers.
+- Spring Boot executable JARs normally contain `BOOT-INF/classes`, `BOOT-INF/lib`, and a custom launcher.
+- WARs contain `WEB-INF/classes` and `WEB-INF/lib` and require a servlet container.
+- Android APKs/AABs follow mobile build tooling, not plain JAR layouts.
 
-**Không sử dụng validator thin JAR ở mục 10 nguyên xi cho Boot JAR**. Chẳng hạn việc phát hiện nested JAR phải được coi là bình thường ở `BOOT-INF/lib`, trong khi bài lab quy định thin JAR không có nested dependencies.
+**Do not apply the thin-JAR validator from section 10 verbatim to a Boot JAR**. For instance, nested JARs are expected under `BOOT-INF/lib`, whereas the lab validator enforces a thin-JAR policy forbidding nested dependencies.
 
-### 7.4. Dependency report không chứng minh packaging
+### 7.4. Dependency Reports Do Not Prove Packaging
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency some-module --configuration runtimeClasspath
 ~~~
 
-Hai lệnh mô tả resolved dependency graph. Muốn biết những JARs thật sự **đã nằm trong ZIP/Boot JAR/distribution**, phải inspect chính artifact và chạy thử. Nếu release phụ thuộc classpath, test một consumer thực tế.
+These two commands display the resolved dependency graph. To know which JARs are **actually inside the ZIP, Boot JAR, or distribution**, inspect the artifact itself and run it. If a release relies on classpath publishing, test a real consumer.
 
-## 8. Project Java 17 chạy được: artifact có manifest, resource và smoke test
+## 8. Runnable Java 17 Project: Artifact with Manifest, Resource, and Smoke Test
 
-Ví dụ không có external dependency, cần một JDK 17 và Gradle tương thích. Dùng `application` plugin, Gradle Kotlin DSL.
+This example has no external dependencies and requires JDK 17 and a compatible Gradle installation. It uses the `application` plugin and Gradle Kotlin DSL.
 
-### 8.1. Cấu trúc đầy đủ
+### 8.1. Complete Structure
 
 ~~~text
 release-artifact-lab/
@@ -422,13 +422,13 @@ release-artifact-lab/
             └── release.properties
 ~~~
 
-### 8.2. settings.gradle.kts
+### 8.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "release-artifact-lab"
 ~~~
 
-### 8.3. src/main/java/demo/release/Main.java
+### 8.3. `src/main/java/demo/release/Main.java`
 
 ~~~java
 package demo.release;
@@ -465,18 +465,18 @@ public final class Main {
 }
 ~~~
 
-Java 17 hợp lệ. Chương trình chủ động fail nếu resource không được đóng gói; nhờ vậy smoke test có giá trị phát hiện lỗi packaging.
+Valid Java 17. The program intentionally fails if the resource was omitted during packaging, making the smoke test effective at catching packaging defects.
 
-### 8.4. src/main/resources/release.properties
+### 8.4. `src/main/resources/release.properties`
 
 ~~~properties
 release.channel=stable
 release.version=1.0.0
 ~~~
 
-Dùng ASCII nên `Properties.load(InputStream)` đọc đúng. Nếu real properties dùng Unicode, cần xác định encoding/escaping phù hợp.
+Uses ASCII so `Properties.load(InputStream)` reads it reliably. If real properties contain Unicode, define explicit encoding or escaping.
 
-### 8.5. build.gradle.kts tối thiểu tạo JAR
+### 8.5. Minimal `build.gradle.kts` to Build the JAR
 
 ~~~kotlin
 import org.gradle.api.tasks.bundling.Jar
@@ -514,18 +514,18 @@ tasks.named<Jar>("jar") {
 }
 ~~~
 
-Đây là bản **tối thiểu để build và chạy**. Mục 10 trình bày **toàn bộ build.gradle.kts thay thế** có typed validator; **không nối hai bản thành một file**, tránh lặp `plugins`.
+This is the **minimal version to build and run**. Section 10 shows **a complete replacement `build.gradle.kts`** with a typed validator; **do not append both together** into one file to avoid duplicate `plugins` blocks.
 
-### 8.6. Build và chạy JAR
+### 8.6. Building and Running the JAR
 
-Trong project mới, nếu chưa có Wrapper, dùng bản Gradle cài sẵn:
+In a fresh project without a Wrapper yet, use an installed Gradle:
 
 ~~~bash
 gradle clean jar
 java -jar build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Stdout **chính xác của Java program**:
+**Exact stdout of the Java program**:
 
 ~~~text
 Artifact smoke test OK
@@ -533,15 +533,15 @@ channel=stable
 version=1.0.0
 ~~~
 
-Nếu đã có Wrapper được tạo/commit, dùng `./gradlew clean jar` hoặc `gradlew.bat clean jar`.
+If a Wrapper has already been generated/committed, use `./gradlew clean jar` or `gradlew.bat clean jar`.
 
-### 8.7. Kết quả jar list
+### 8.7. `jar --list` Output
 
 ~~~bash
 jar --list --file build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Tìm các entries:
+Look for entries:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -549,9 +549,9 @@ demo/release/Main.class
 release.properties
 ~~~
 
-Các directory entries hoặc dòng khác có thể xuất hiện; đây không phải stdout đầy đủ.
+Directory entries or other lines may also appear; this is not an exact full stdout dump.
 
-### 8.8. Kiểm tra Java source bằng javac/java độc lập
+### 8.8. Verifying Java Source Standalone with `javac`/`java`
 
 Linux/macOS:
 
@@ -571,34 +571,34 @@ Copy-Item src\main\resources\release.properties out\release.properties
 java -cp out demo.release.Main
 ~~~
 
-Stdout giống mục 8.6. Đây chỉ là kiểm tra code Java/resource classpath; **không chứng minh manifest hoặc ZIP của Gradle đã đúng**.
+Stdout matches section 8.6. This checks only Java code and resource classpath handling; **it does not prove Gradle's manifest or ZIP is right**.
 
-## 9. Vì sao phải có một Gradle verification task?
+## 9. Why Write a Gradle Verification Task?
 
-Thủ công `jar tf`/`javap`/`java -jar` rất hữu ích lúc debug, nhưng release gate cần **tự động chặn** khi:
+Manual `jar tf`/`javap`/`java -jar` checks are great while debugging, yet a release gate needs **automated blocking** when:
 
-- Sai Main-Class hay version.
-- Thiếu class/resource.
-- Bytecode target vượt policy.
-- Artifact hỏng/không có.
-- Duplicate ZIP entries.
-- Có entry name không an toàn.
-- Chứa nested dependency JAR ngoài policy thin JAR của lab.
+- `Main-Class` or version is wrong.
+- Classes or resources are missing.
+- Bytecode target exceeds policy.
+- The artifact is corrupted or missing.
+- Duplicate ZIP entries exist.
+- Unsafe entry names appear.
+- Nested dependency JARs violate the lab's thin-JAR policy.
 
-Một task verification tốt nên:
+A well-designed verification task should:
 
-1. Có inputs rõ, đặc biệt **`@InputFile` từ artifact producer**.
-2. Không đoán đường dẫn file.
-3. Không sửa artifact đang kiểm.
-4. Fail bằng exception hoặc exit nonzero khi policy không đạt.
-5. Không silently ignore mismatch.
-6. Được nối vào `check` và publish/CI gate có chủ đích.
-7. Sử dụng APIs tách biệt với Gradle Project trong `@TaskAction` để thuận lợi cho Configuration Cache.
-8. Không tuyên bố một check giới hạn là full security scanner.
+1. Declare explicit inputs, especially **`@InputFile` from the artifact producer**.
+2. Never guess file paths.
+3. Never mutate the artifact under inspection.
+4. Fail via exception or non-zero exit when policy checks fail.
+5. Never silently ignore mismatches.
+6. Wire intentionally into `check` and publish/CI gates.
+7. Use APIs decoupled from Gradle `Project` inside `@TaskAction` for Configuration Cache compatibility.
+8. Never claim a narrow structural check acts as a full security scanner.
 
-## 10. build.gradle.kts hoàn chỉnh có verifyReleaseJar
+## 10. Complete `build.gradle.kts` with `verifyReleaseJar`
 
-Thay **toàn bộ** nội dung `build.gradle.kts` của mục 8.5 bằng bản sau. Hai file Java/resource và `settings.gradle.kts` giữ nguyên.
+Replace **the entire** `build.gradle.kts` from section 8.5 with the following. Keep both the Java/resource files and `settings.gradle.kts` unchanged.
 
 ~~~kotlin
 import java.io.DataInputStream
@@ -773,7 +773,7 @@ tasks.named("check") {
 }
 ~~~
 
-### 10.1. Tại sao code này nối đúng jar task?
+### 10.1. Why Does This Properly Wire the `jar` Task?
 
 ~~~kotlin
 artifactFile.set(
@@ -781,20 +781,20 @@ artifactFile.set(
 )
 ~~~
 
-`jar` là producer; `artifactFile` là input Gradle theo dõi. Provider mang theo thông tin task dependency nên Gradle lập lịch build JAR trước validator. Không cần `dependsOn("jar")` thủ công nếu Gradle đã suy ra dependency từ task output provider đúng cách.
+`jar` is the producer; `artifactFile` is the tracked Gradle input. The `Provider` carries task dependency metadata, so Gradle schedules building the JAR before the validator. Manual `dependsOn("jar")` is unnecessary when Gradle infers the dependency from the task output provider.
 
-### 10.2. Tại sao có @InputFile và @Input?
+### 10.2. Why `@InputFile` and `@Input`?
 
-- `@get:InputFile`: file JAR cần kiểm.
-- `@get:PathSensitive(PathSensitivity.NONE)`: validation theo nội dung, không phụ thuộc đường tuyệt đối của file.
-- `@get:Input expectedMainClass`: đổi contract Main-Class phải được đánh giá lại.
-- `@get:Input expectedVersion`: đổi release version không bị bỏ qua.
-- `@get:Input expectedChannel`: policy `stable` trở thành input rõ ràng.
-- `@TaskAction`: đọc data từ task properties, không truy cập Project API trực tiếp trong execution.
+- `@get:InputFile`: the JAR file to inspect.
+- `@get:PathSensitive(PathSensitivity.NONE)`: content-based validation independent of absolute file path.
+- `@get:Input expectedMainClass`: changing the `Main-Class` contract triggers re-evaluation.
+- `@get:Input expectedVersion`: changing the release version is not skipped.
+- `@get:Input expectedChannel`: makes the `stable` policy an explicit input.
+- `@TaskAction`: reads data strictly from task properties without accessing the `Project` API at execution time.
 
-Task không khai báo `@OutputFile` vì mục đích **read-only verification**, không sinh artifact khác. Nó được yêu cầu chạy khi `check` chạy, phù hợp release quality gate.
+The task declares no `@OutputFile` because it performs **read-only verification** without emitting another artifact. It is wired to run during `check`, fitting a release quality gate.
 
-### 10.3. Kiểm tra duplicates và Zip Slip
+### 10.3. Checking Duplicates and Zip Slip
 
 ~~~kotlin
 val names = zip.entries().asSequence().map { it.name }.toList()
@@ -803,34 +803,34 @@ if (names.size != names.toSet().size) {
 }
 ~~~
 
-Không chỉ gọi `zip.getEntry("release.properties")`; nếu archive có hai entries cùng tên, `getEntry` có thể chỉ phản ánh một entry được chọn bởi thư viện đọc. Cần scan danh sách để biết duplicates tồn tại.
+Do not rely solely on `zip.getEntry("release.properties")`; if an archive holds two entries with the same name, `getEntry` reflects whichever one the reader picks. Scan the full entry list to detect duplicates.
 
-Check đường dẫn `/`, backslash và `..` segment là **policy cơ bản của lab**; artifact untrusted ở môi trường thực cần thêm protections (Windows drive paths, symlinks, Unicode path normalization, uncompressed size limits). Validator không phải một full archive security scanner.
+Checking `/`, backslashes, and `..` segments is a **basic lab policy**; untrusted artifacts in real environments need additional defenses (Windows drive paths, symlinks, Unicode path normalization, uncompressed size caps). This validator is not a complete archive security scanner.
 
-### 10.4. Kiểm tra manifest và bytecode
+### 10.4. Checking Manifest and Bytecode
 
-`java.util.jar.Manifest` parse metadata đúng chuẩn; so `Main-Class` và `Implementation-Version` với expected values. `DataInputStream` đọc 8 bytes đầu của class file:
+`java.util.jar.Manifest` parses metadata per specification, comparing `Main-Class` and `Implementation-Version` against expected values. `DataInputStream` reads the first 8 bytes of the class file:
 
 ~~~text
 CA FE BA BE | minor version (2 bytes) | major version (2 bytes)
 ~~~
 
-`0xCAFEBABE.toInt()` so đúng 32-bit pattern. `major=61, minor=0` là expected Java 17 bytecode thường trong lab.
+`0xCAFEBABE.toInt()` matches the exact 32-bit magic number. `major=61, minor=0` is the standard Java 17 bytecode header expected in this lab.
 
-**Giới hạn rõ ràng:** Validator kiểm một Main.class. Với production JAR chứa nhiều classes/dependency JARs, phải mở rộng để kiểm **mọi class** và xét multi-release rules, không tuyên bố rằng kiểm Main.class bảo đảm toàn bộ dependency graph Java17-compatible.
+**Clear limitation:** the validator inspects only `Main.class`. For production JARs with many classes and dependency JARs, extend it to scan **every class** and handle multi-release rules—never claim checking `Main.class` proves the entire dependency graph is Java 17-compatible.
 
-### 10.5. Kiểm tra resource values và version
+### 10.5. Checking Resource Values and Version
 
-`release.properties` nằm đúng root JAR; validator parse bằng `Properties`, so:
+`release.properties` sits at the JAR root; the validator parses it with `Properties` and asserts:
 
 ~~~text
 release.channel=stable
 release.version=1.0.0
 ~~~
 
-Nếu project.version đổi mà resource không đổi, validator fail. Chính sách tốt hơn cho production là có **một nguồn version chuẩn** và task sinh metadata từ input được khai báo, thay vì nhập cùng version thủ công ở nhiều nơi.
+If `project.version` changes without updating the resource, the validator fails. A cleaner production practice uses a **single authoritative version source** and generates metadata from declared inputs rather than manually duplicating the same version in multiple files.
 
-### 10.6. Check task và fail-fast cho release
+### 10.6. `check` Task and Fail-Fast Release Gates
 
 ~~~kotlin
 tasks.named("check") {
@@ -838,36 +838,36 @@ tasks.named("check") {
 }
 ~~~
 
-Với Java/Application plugin, `check` là lifecycle task thuộc nhóm verification. Sau đó:
+With the Java/Application plugin, `check` is the verification lifecycle task. Consequently:
 
 ~~~bash
 gradle clean check
 ~~~
 
-sẽ buộc artifact validation nằm trong graph. Nếu archive thiếu Main/resource hoặc sai version, `GradleException` làm task fail và build không được phép coi là `check passed`.
+forces artifact validation into the task graph. If the archive lacks `Main`, a resource, or has the wrong version, `GradleException` fails the task and prevents `check` from passing.
 
-Chạy riêng:
+Running it directly:
 
 ~~~bash
 gradle clean verifyReleaseJar
 ~~~
 
-Một dòng do task tạo ra khi dùng lifecycle logging:
+One line printed by lifecycle logging:
 
 ~~~text
 RELEASE JAR VERIFIED: release-artifact-lab-1.0.0.jar
 ~~~
 
-Đây **không phải stdout đầy đủ của Gradle**; còn có task outcomes và log tùy Gradle version. Khi bật `-q`, lifecycle log này có thể bị lọc, không có nghĩa task chưa chạy.
+This **is not full Gradle stdout**; task outcomes and logs vary by Gradle version. Passing `-q` suppresses lifecycle logs, which does not mean the task failed to run.
 
-### 10.7. Smoke test trên chính JAR
+### 10.7. Smoke Test on the JAR Itself
 
 ~~~bash
 gradle clean check
 java -jar build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Stdout Java **chính xác**:
+**Exact** Java stdout:
 
 ~~~text
 Artifact smoke test OK
@@ -875,57 +875,57 @@ channel=stable
 version=1.0.0
 ~~~
 
-Lý do cần `java -jar`: `gradle run` dùng source set runtime classpath; nó không chắc đã kiểm manifest và archive đúng. Vì project lab không có dependency ngoài, JAR có thể chạy trực tiếp; với thin JAR của ứng dụng có external libs, phải test distribution/packaging contract thay thế.
+Why run `java -jar`? `gradle run` uses the source set's runtime classpath and does not verify the JAR manifest or packaged archive. Because this lab project has no external dependencies, the JAR runs directly; for thin JARs of apps with external libraries, test the distribution or packaging contract instead.
 
-## 11. Thử nghiệm cố ý làm release gate thất bại
+## 11. Experiments Intentionally Failing the Release Gate
 
-Các ví dụ dưới đây **cố ý gây lỗi** để kiểm tra gate. Khôi phục file/build script về trạng thái mục 8–10 sau mỗi thí nghiệm.
+The scenarios below **deliberately trigger errors** to test the gate. Restore files and build scripts to the section 8–10 state after each experiment.
 
-### 11.1. Manifest sai Main-Class
+### 11.1. Wrong `Main-Class` in Manifest
 
-Đổi:
+Change:
 
 ~~~kotlin
 attributes["Main-Class"] = "demo.release.WrongMain"
 ~~~
 
-giữ `expectedMainClass="demo.release.Main"`. Chạy:
+while keeping `expectedMainClass="demo.release.Main"`. Run:
 
 ~~~bash
 gradle clean verifyReleaseJar
 ~~~
 
-Validator phải fail với `Main-Class mismatch`. Nếu bỏ validator rồi chạy `java -jar`, JVM có thể không tìm thấy main class.
+The validator must fail with `Main-Class mismatch`. Without the validator, running `java -jar` fails to find the main class.
 
-### 11.2. Resource thiếu
+### 11.2. Missing Resource
 
-Đổi tên `src/main/resources/release.properties` thành `release.properties.bak` (hoặc loại nó khỏi source set). `compileJava` vẫn có thể pass, nhưng `verifyReleaseJar` fail `Missing release.properties`. Điều này chứng minh **compile thành công không đảm bảo resources đã vào artifact**.
+Rename `src/main/resources/release.properties` to `release.properties.bak` (or exclude it from the source set). `compileJava` still succeeds, yet `verifyReleaseJar` fails with `Missing release.properties`. This proves **successful compilation does not guarantee resources made it into the artifact**.
 
-### 11.3. Release version sai
+### 11.3. Mismatched Release Version
 
-Đổi:
+Change:
 
 ~~~kotlin
 version = "1.0.1"
 ~~~
 
-nhưng file resource vẫn chứa `release.version=1.0.0`. Expected version lấy từ project là 1.0.1; validator sẽ fail. Đó là lỗi cần bắt vì artifact tự mâu thuẫn identity.
+while the resource still holds `release.version=1.0.0`. The expected version derived from the project is `1.0.1`, so the validator fails. This catches artifacts contradicting their own identity.
 
-### 11.4. Bytecode target sai
+### 11.4. Wrong Bytecode Target
 
-Nếu có JDK 21 compiler và Gradle tương thích, đặt Java toolchain/release21 để tạo class major65. Validator của lab quy định major61, nên fail. Nếu vẫn chạy javac17 với `--release 21`, build fail sớm vì compiler không hỗ trợ target tương lai. **Hai failure khác nhau** và đều cần chẩn đoán đúng.
+With a JDK 21 compiler and compatible Gradle, set Java toolchain/release to 21 to emit major 65 class files. The lab validator requires major 61, so it fails. Conversely, running `javac` 17 with `--release 21` fails earlier because the compiler cannot target a future version. These are **two distinct failures** and both need accurate diagnosis.
 
-### 11.5. Duplicate entry
+### 11.5. Duplicate Entries
 
-Nếu copy specs tạo hai entries cùng tên, Gradle có thể từ chối sớm theo `DuplicatesStrategy.FAIL`, hoặc JAR có duplicate nếu plugin cho phép. Validator sẽ kiểm names và fail. Đừng dùng `EXCLUDE` vô điều kiện với service files của fat JAR: có thể cần merge transform.
+If `CopySpec`s produce two entries with the same name, Gradle may reject them early under `DuplicatesStrategy.FAIL`, or the JAR may contain duplicates if permitted by a plugin. The validator checks entry names and fails. Do not blindly apply `EXCLUDE` to fat-JAR service files: merge transformations may be required.
 
-### 11.6. Sai artifact type
+### 11.6. Wrong Artifact Type
 
-Áp validator thin JAR vào Spring Boot JAR có nested `BOOT-INF/lib/*.jar` sẽ bị từ chối do nested jar policy. **Đó là validator sai loại artifact**, không có nghĩa Spring Boot packaging sai. Cần thiết kế riêng cho Boot JAR.
+Running the thin-JAR validator against a Spring Boot JAR containing nested `BOOT-INF/lib/*.jar` will reject it due to the nested-JAR rule. **That is the validator targeting the wrong artifact type**, not a bug in Spring Boot packaging. Design checks tailored to Boot JARs instead.
 
-## 12. Groovy DSL tương đương
+## 12. Equivalent Groovy DSL
 
-Phần build + manifest của project mẫu khi dùng `build.gradle` thay cho `build.gradle.kts`:
+The build and manifest portion of the sample project using `build.gradle` instead of `build.gradle.kts`:
 
 ~~~groovy
 plugins {
@@ -962,15 +962,15 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-`settings.gradle` tương ứng:
+Corresponding `settings.gradle`:
 
 ~~~groovy
 rootProject.name = 'release-artifact-lab'
 ~~~
 
-Giữ nguyên `Main.java` và `release.properties`. Groovy example này tạo **cùng loại JAR**, nhưng **chưa có full typed `verifyReleaseJar`** như bản Kotlin DSL của mục 10.
+Keep `Main.java` and `release.properties` unchanged. This Groovy example produces **the same kind of JAR**, though it **does not yet include the full typed `verifyReleaseJar`** from the Kotlin DSL version in section 10.
 
-Để kiểm tra một subset điều kiện bằng Groovy DSL:
+To check a subset of conditions in Groovy DSL:
 
 ~~~groovy
 import java.util.jar.Manifest
@@ -1009,31 +1009,31 @@ tasks.named('check') {
 }
 ~~~
 
-**Giới hạn:** Snippet Groovy chỉ kiểm manifest, class và resource; **không** so duplicates/path traversal/bytecode/version/resource values như full Kotlin task. Trong build lớn, nên trích validator thành convention plugin/task type tái sử dụng để hai DSL dùng chung một logic release.
+**Limitation:** this Groovy snippet checks only the manifest, main class, and resource existence; it **does not** verify duplicates, path traversal, bytecode version, or property values like the full Kotlin task. In larger builds, extract the validator into a reusable convention plugin/task class so both DSLs share identical release logic.
 
-## 13. Kiểm tra distribution và runtime dependencies
+## 13. Verifying Distributions and Runtime Dependencies
 
-### 13.1. Install distribution
+### 13.1. Install Distribution
 
-Trong project lab có Application plugin:
+In the lab project with the Application plugin:
 
 ~~~bash
 gradle installDist
 ~~~
 
-Trên Linux/macOS, với tên project mẫu:
+On Linux/macOS, with the sample project name:
 
 ~~~bash
 ./build/install/release-artifact-lab/bin/release-artifact-lab
 ~~~
 
-Trên Windows:
+On Windows:
 
 ~~~bat
 build\install\release-artifact-lab\bin\release-artifact-lab.bat
 ~~~
 
-Dạng output Java giống smoke test:
+Java output matches the smoke test:
 
 ~~~text
 Artifact smoke test OK
@@ -1041,25 +1041,25 @@ channel=stable
 version=1.0.0
 ~~~
 
-Đây là **layout dự kiến** theo Application plugin conventions. Nếu project đổi application/distribution name hoặc script path, phải kiểm tra output thực thay vì sao chép đường dẫn cứng.
+This is the **expected layout** per Application plugin conventions. If a project renames the application, distribution, or script path, inspect actual outputs instead of hardcoding paths.
 
-### 13.2. distZip phải đóng đủ lib và scripts
+### 13.2. `distZip` Must Package Both `lib` and `scripts`
 
 ~~~bash
 gradle distZip
 ~~~
 
-Kiểm tra đúng ZIP dưới `build/distributions`, ví dụ:
+Check the exact ZIP under `build/distributions`, for example:
 
 ~~~text
 build/distributions/release-artifact-lab-1.0.0.zip
 ~~~
 
-Liệt kê và xem `bin/`, `lib/`; extract vào clean directory, chạy startup script. Một ZIP distribution có thể khác JAR `build/libs`, nên cần gate riêng. Đừng chỉ verify `jar` rồi khẳng định toàn distribution đã pass.
+List entries, check `bin/` and `lib/`, extract to a clean directory, and execute the startup script. A ZIP distribution differs from a JAR under `build/libs`, so it needs its own gate. Never verify only `jar` and declare the whole distribution verified.
 
-### 13.3. Multi-project build
+### 13.3. Multi-Project Builds
 
-Với project `:library` và `:app`, có thể cần:
+With `:library` and `:app`, you may need:
 
 ~~~bash
 ./gradlew :library:jar
@@ -1067,48 +1067,48 @@ Với project `:library` và `:app`, có thể cần:
 ./gradlew :app:distZip
 ~~~
 
-Mỗi artifact type/project có contract khác nhau. `tasks.withType<Jar>().configureEach` cấu hình JARs trong **project hiện tại**, không tự sửa mọi subproject. Dùng convention plugin để chia sẻ release policies.
+Each artifact type and subproject has its own contract. `tasks.withType<Jar>().configureEach` configures JARs only in **the current project**, without automatically altering subprojects. Use convention plugins to share release policies.
 
-### 13.4. Missing runtime dependencies
+### 13.4. Missing Runtime Dependencies
 
-Dùng:
+Run:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :app:dependencyInsight --dependency lib-name --configuration runtimeClasspath
 ~~~
 
-Sau đó kiểm chứng các runtime libraries **thực sự có** trong distribution hoặc fat JAR. Dependency report phản ánh resolution graph, không tự chứng minh output ZIP/Boot JAR đã chứa đủ.
+Then confirm the runtime libraries **are actually inside** the distribution or fat JAR. Dependency reports show the resolved graph, not proof that the output ZIP or Boot JAR contains everything.
 
-### 13.5. Container image
+### 13.5. Container Images
 
-Nếu artifact deploy trong container, cần kiểm:
+If the artifact deploys in a container, verify:
 
-- Container JRE version so với class major.
-- Working directory và file/resource paths.
-- Runtime libraries bên trong image.
-- Env variables, permissions, filesystem read-only behavior.
-- Entry point/startup flags và health check.
+- Container JRE version against class major version.
+- Working directory and file/resource paths.
+- Runtime libraries inside the image.
+- Environment variables, permissions, and read-only filesystem behavior.
+- Entry point, startup flags, and health checks.
 
-`java -jar` trên laptop không thay thế việc smoke test trong image nếu image có runtime/OS khác.
+`java -jar` on a laptop does not replace smoke testing inside the image when the image uses a different runtime or OS.
 
-## 14. Maven Publish: kiểm artifact và metadata đã tạo
+## 14. Maven Publish: Checking Generated Artifacts and Metadata
 
-### 14.1. Library publication không chỉ có JAR
+### 14.1. Library Publications Are Not Just a JAR
 
-Gradle Maven publication thường gồm:
+A Gradle Maven publication typically includes:
 
 - Primary JAR.
-- Maven POM với groupId/artifactId/version/dependencies.
-- Gradle Module Metadata cho variant-aware consumers.
-- Sources/Javadoc JAR nếu bật.
-- Checksums/signatures tùy Gradle và repository configuration.
+- Maven POM with `groupId`, `artifactId`, `version`, and dependencies.
+- Gradle Module Metadata for variant-aware consumers.
+- Sources/Javadoc JARs if enabled.
+- Checksums/signatures depending on Gradle and repository settings.
 
-Một library có thể chạy tốt khi project khác dùng `project(":library")` nhưng fail khi người tiêu thụ tải module Maven từ repository, do metadata `api`/`implementation` khác mong đợi.
+A library can work cleanly when consumed via `project(":library")` yet fail when consumers download the Maven module from a repository because `api`/`implementation` metadata differs from expectations.
 
-### 14.2. Mẫu publication riêng cho library
+### 14.2. Separate Publication Example for a Library
 
-Đây là **snippet ở project library khác**, không ghép vào Application project lab:
+This is a **snippet for a separate library project**; do not merge it into the Application lab project:
 
 ~~~kotlin
 import org.gradle.api.publish.maven.MavenPublication
@@ -1135,43 +1135,43 @@ publishing {
 }
 ~~~
 
-Cấu hình này chưa chỉ định repository đích hoặc credentials; không tự publish lên Internet.
+This configuration specifies no target repository or credentials and will not publish to the Internet on its own.
 
-### 14.3. Generate metadata để đọc trước publish
+### 14.3. Generating Metadata to Inspect Before Publishing
 
 ~~~bash
 ./gradlew generatePomFileForMavenJavaPublication
 ./gradlew generateMetadataFileForMavenJavaPublication
 ~~~
 
-Tùy plugin/version, output nằm dưới:
+Depending on plugin/version, outputs appear under:
 
 ~~~text
 build/publications/mavenJava/pom-default.xml
 build/publications/mavenJava/module.json
 ~~~
 
-Cần kiểm coordinates, compile/runtime dependency scopes, capabilities/attributes, version constraints và artifacts đúng. Không chỉnh generated file rồi coi là fix bền vững; sửa publication configuration.
+Verify coordinates, compile/runtime dependency scopes, capabilities/attributes, version constraints, and artifacts. Never hand-edit generated files as a "fix"; fix the publication configuration instead.
 
-### 14.4. Staging + consumer test
+### 14.4. Staging + Consumer Test
 
-Quy trình đáng tin cậy:
+A reliable workflow:
 
-1. Tạo primary JAR và metadata.
-2. Chạy unit/integration/ABI tests và archive validation.
-3. Publish vào một **staging repository/test directory**.
-4. Đọc files ở staging, xác nhận JAR, POM, module.json, sources/Javadoc, checksums.
-5. Tạo consumer project độc lập phụ thuộc artifact từ staging.
-6. Compile/run consumer trên JDK mục tiêu.
-7. Chỉ promote lên repository chính thức khi stage pass.
+1. Build the primary JAR and metadata.
+2. Run unit, integration, ABI tests, and archive validation.
+3. Publish to a **staging repository or test directory**.
+4. Inspect staged files: JAR, POM, `module.json`, sources/Javadoc, checksums.
+5. Create an independent consumer project depending on the staged artifact.
+6. Compile and run the consumer on the target JDK.
+7. Promote to the official repository only after staging passes.
 
-Đừng upload lại cùng một immutable release coordinate với bytes khác nếu policy repository cấm overwrite. Nó phá tính truy nguyên và có thể gây downstream cache inconsistency.
+Never re-upload an immutable release coordinate with different bytes if repository policy forbids overwrites; that breaks traceability and causes downstream cache inconsistencies.
 
-## 15. License, NOTICE, SBOM và secrets
+## 15. Licenses, `NOTICE`, SBOM, and Secrets
 
-### 15.1. Rà soát nội dung không được phát hành
+### 15.1. Auditing for Unpublishable Files
 
-Một số files nên bị chặn nếu xuất hiện trong artifact:
+Files that should be blocked if found inside an artifact:
 
 ~~~text
 .env
@@ -1182,32 +1182,32 @@ application-local.properties
 test-database-dump.sql
 ~~~
 
-Đây là ví dụ danh mục; chính sách thực tế phải phân biệt dữ liệu test công khai với credentials thật. Nếu một secret đã bị phát hành, việc xóa JAR sau đó **không đủ**: cần rotate/revoke secret theo quy trình.
+This is an illustrative list; real policies must distinguish public test fixtures from actual credentials. If a secret is published, deleting the JAR afterward **is insufficient**: rotate/revoke the secret per incident procedures.
 
-### 15.2. Licenses và NOTICE
+### 15.2. Licenses and `NOTICE`
 
-Khi gộp third-party components vào fat JAR/distribution, kiểm tra obligations của licenses và NOTICE files. Một file `META-INF/LICENSE` trùng tên không nhất thiết được phép bỏ; có thể cần merge/rename để giữ các notices khác nhau.
+When bundling third-party components into a fat JAR or distribution, verify license obligations and `NOTICE` files. A colliding `META-INF/LICENSE` must not simply be dropped; you may need to merge or rename files to preserve distinct notices.
 
-SBOM (Software Bill of Materials) có thể dùng CycloneDX/SPDX để mô tả thành phần, versions, identifiers và hashes. Gradle không tự tạo một SBOM đầy đủ chỉ bằng plugin Java; cần tooling phù hợp và verify SBOM phản ánh **release packaging thực tế**.
+An SBOM (Software Bill of Materials) in CycloneDX or SPDX format documents components, versions, identifiers, and hashes. Gradle does not generate a complete SBOM using only the Java plugin; use appropriate tooling and verify the SBOM matches **actual release packaging**.
 
-### 15.3. Dependency verification khác release artifact verification
+### 15.3. Dependency Verification Differs from Release Artifact Verification
 
-`gradle/verification-metadata.xml` kiểm external dependencies được Gradle download theo metadata trust; nó không chứng minh `Main-Class` của JAR bạn vừa build đúng. Cần cả hai:
+`gradle/verification-metadata.xml` verifies external dependencies downloaded by Gradle against trusted metadata; it does not verify that `Main-Class` in the JAR you just built is right. Both layers are required:
 
-| Lớp | Mục tiêu |
+| Layer | Purpose |
 | --- | --- |
-| Dependency locking | Selected dependency versions được kiểm soát |
-| Dependency verification | Downloaded artifacts có bytes/chữ ký đúng giá trị tin cậy |
-| Artifact validator | JAR/ZIP do project build có nội dung/contract đúng |
-| Smoke/integration tests | Artifact thực tế được consumer/runtime sử dụng đúng |
-| Release checksum/signing | Bytes cuối và provenance được xác minh |
-| SBOM/compliance | Thành phần/giấy phép phù hợp policy |
+| Dependency locking | Controls selected dependency versions |
+| Dependency verification | Ensures downloaded artifacts match trusted bytes/signatures |
+| Artifact validator | Ensures project-built JAR/ZIP meets content/contract rules |
+| Smoke/integration tests | Verifies the actual artifact works for consumers/runtime |
+| Release checksums/signing | Verifies final bytes and provenance |
+| SBOM/compliance | Ensures components and licenses comply with policy |
 
-Checksum **không chứng minh source sạch**, và sự hiện diện của chữ ký **không đủ** nếu chưa xác minh trusted signer/key.
+Checksums **do not prove clean source**, and a signature's presence **is insufficient** until verified against a trusted signer/key.
 
-## 16. SHA-256, signing và “đúng bytes” sau khi upload
+## 16. SHA-256, Signing, and "Exact Bytes" After Upload
 
-### 16.1. Tính SHA-256
+### 16.1. Computing SHA-256
 
 Linux:
 
@@ -1227,26 +1227,26 @@ Windows PowerShell:
 (Get-FileHash .\build\libs\release-artifact-lab-1.0.0.jar -Algorithm SHA256).Hash
 ~~~
 
-Kết quả hash phụ thuộc **bytes thực tế**. Không đặt một hash hex giả làm expected output trong tài liệu.
+The hash depends on **actual bytes**. Never place a fabricated hex string as expected output in documentation.
 
-### 16.2. Ghi checksum file
+### 16.2. Recording Checksum Files
 
 ~~~bash
 sha256sum build/libs/release-artifact-lab-1.0.0.jar \
   > release-artifact-lab-1.0.0.jar.sha256
 ~~~
 
-Và có thể kiểm tra từ đúng working directory:
+And verify from the matching working directory:
 
 ~~~bash
 sha256sum --check release-artifact-lab-1.0.0.jar.sha256
 ~~~
 
-Checksum record chứa đường tương đối của file; nếu di chuyển JAR, phải điều chỉnh path tương ứng hoặc tính/check hash trực tiếp. Cần lưu record từ bytes **sau cùng**, không trước một task transform khác.
+The checksum record stores the file's relative path; if the JAR is moved, update the path or compute/compare hashes directly. Record the checksum from the **final** bytes, never before another transform task runs.
 
-### 16.3. Signatures và provenance
+### 16.3. Signatures and Provenance
 
-Một release có thể được kèm:
+A release may include:
 
 ~~~text
 release-artifact-lab-1.0.0.jar
@@ -1256,21 +1256,21 @@ sbom.json
 provenance.json
 ~~~
 
-Đây là **cấu trúc minh họa**, không phải yêu cầu mặc định của Gradle. `.asc` cần xác minh bằng trusted public key/identity, không chỉ kiểm file tồn tại.
+This is an **illustrative layout**, not a default Gradle requirement. Verify `.asc` signatures using a trusted public key/identity, rather than merely checking the file exists.
 
-Không ghi signing private key/passphrase vào repo hoặc build logs. Có thể dùng Gradle Signing plugin hoặc hệ signing/attestation của CI theo policy.
+Never commit signing private keys or passphrases to the repo or print them in build logs. Use Gradle's `Signing` plugin or your CI system's signing/attestation workflow per policy.
 
-### 16.4. Time-of-check/time-of-use
+### 16.4. Time-of-Check / Time-of-Use
 
-Nên tránh quy trình:
+Avoid this workflow:
 
 ~~~text
 Build jar A -> Verify jar A -> Rebuild jar B -> Upload jar B
 ~~~
 
-Nếu jar B khác jar A, QA không còn áp dụng cho bytes được upload.
+If jar B differs from jar A, QA no longer applies to the uploaded bytes.
 
-Quy trình tốt:
+Better workflow:
 
 ~~~text
 Build once -> Verify exact artifact -> SHA-256 -> Store immutable pipeline artifact
@@ -1279,13 +1279,13 @@ Build once -> Verify exact artifact -> SHA-256 -> Store immutable pipeline artif
                                 Check hash -> Upload -> Verify remote hash
 ~~~
 
-Release stage nên sử dụng **đúng file** đã qua QA, không rebuild âm thầm. Nếu Gradle publication task tạo output dựa trên task khác, nối gate với producer của **publication artifact** đó.
+The release stage should publish **the exact file** that passed QA without silently rebuilding. If a Gradle publication task builds output from another task, wire the gate directly to the **publication artifact's** producer.
 
-## 17. Reproducible archives: so sánh hai clean builds
+## 17. Reproducible Archives: Comparing Two Clean Builds
 
-### 17.1. Gradle 9 có mặc định mới
+### 17.1. Gradle 9 Has New Defaults
 
-Theo tài liệu Gradle, **từ Gradle 9.0.0**, `AbstractArchiveTask` như `Jar`/`Zip` tạo archives reproducible theo mặc định: file order deterministic, timestamps cố định, permissions chuẩn hóa. Với Gradle cũ hoặc để nêu rõ policy, đặt:
+Per Gradle documentation, **starting in Gradle 9.0.0**, `AbstractArchiveTask` tasks such as `Jar` and `Zip` create reproducible archives by default: deterministic file ordering, fixed timestamps, and normalized permissions. For older Gradle versions or explicit policy declaration, configure:
 
 ~~~kotlin
 tasks.withType<Jar>().configureEach {
@@ -1294,11 +1294,11 @@ tasks.withType<Jar>().configureEach {
 }
 ~~~
 
-Nhưng nếu một generated resource có `Instant.now()`/UUID/absolute path, JAR vẫn có thể khác SHA-256 vì **nội dung entry** thay.
+Still, if a generated resource embeds `Instant.now()`, a UUID, or an absolute path, the JAR's SHA-256 will still differ because **entry contents** changed.
 
-### 17.2. Kiểm repeatability ở một máy
+### 17.2. Testing Repeatability on One Machine
 
-Linux/macOS có `sha256sum`:
+Linux/macOS with `sha256sum`:
 
 ~~~bash
 gradle --no-build-cache clean jar
@@ -1312,7 +1312,7 @@ sha256sum build/libs/release-artifact-lab-1.0.0.jar \
 cmp first.sha second.sha
 ~~~
 
-Nếu `cmp` exit code 0, hai hashes trùng. `--no-build-cache` tránh việc chỉ so một cached output; `clean` buộc tạo JAR lại từ inputs.
+If `cmp` exits with 0, both hashes match. `--no-build-cache` prevents comparing a cached output; `clean` forces rebuilding the JAR from inputs.
 
 Windows PowerShell:
 
@@ -1328,24 +1328,24 @@ if ($first -ne $second) {
 }
 ~~~
 
-### 17.3. Kiểm reproducibility mạnh hơn
+### 17.3. Stronger Reproducibility Checks
 
-Hai lần chạy trong cùng folder chỉ chứng minh repeatability tại môi trường ấy. Muốn kiểm qua máy/CI:
+Two runs in the same folder prove only local repeatability in that environment. To test across machines/CI:
 
-1. Checkout cùng commit vào **hai workspaces độc lập**.
-2. Dùng cùng Gradle Wrapper, toolchain JDK và compiler flags.
-3. Pin plugins, dependencies, lockfiles và repository integrity.
-4. Kiểm soát environment, locale/timezone, generated inputs.
-5. Chạy clean builds không dùng build cache.
-6. So SHA-256 của cùng artifact type và target platform.
-7. Nếu khác, diff ZIP entries, manifest, classes, resources, timestamps/order và permissions.
-8. Khi sửa xong, giữ regression job trong CI.
+1. Check out the same commit into **two independent workspaces**.
+2. Use the exact same Gradle Wrapper, JDK toolchain, and compiler flags.
+3. Pin plugins, dependencies, lockfiles, and repository integrity.
+4. Control environment variables, locale/timezone, and generated inputs.
+5. Run clean builds with the build cache disabled.
+6. Compare SHA-256 hashes for the same artifact type and target platform.
+7. If they differ, diff ZIP entries, manifests, classes, resources, timestamps/order, and permissions.
+8. Once fixed, keep a regression job in CI.
 
-Nếu **input thật sự đổi** (release version, channel, platform), hash đổi là đúng. Reproducibility không yêu cầu mọi input khác nhau tạo cùng bytes.
+If **inputs genuinely changed** (release version, channel, platform), the hash should change. Reproducibility does not mean different inputs produce identical bytes.
 
-## 18. CI pipeline: đưa artifact QA thành gate bắt buộc
+## 18. CI Pipelines: Making Artifact QA a Mandatory Gate
 
-Một pipeline release có thể gồm:
+A release pipeline can consist of:
 
 ~~~text
 Checkout source / lockfiles / Wrapper
@@ -1375,7 +1375,7 @@ Checkout source / lockfiles / Wrapper
        Publish / promote
 ~~~
 
-### 18.1. Shell pipeline tối thiểu cho lab
+### 18.1. Minimal Shell Pipeline for the Lab
 
 ~~~bash
 set -e
@@ -1384,141 +1384,141 @@ java -jar build/libs/release-artifact-lab-1.0.0.jar
 sha256sum build/libs/release-artifact-lab-1.0.0.jar
 ~~~
 
-Đây là Bash snippet cho lab, **không phải full CI config**; PowerShell có cú pháp kiểm lỗi riêng. `check` đã phụ thuộc `verifyReleaseJar` nên archive sai khiến CI dừng trước bước publish.
+This is a Bash snippet for the lab, **not a complete CI config**; PowerShell uses its own error-handling syntax. Because `check` depends on `verifyReleaseJar`, a broken archive stops CI before publishing.
 
-### 18.2. Fail phải là exit code khác 0
+### 18.2. Failure Must Return a Non-Zero Exit Code
 
-Đừng viết validator chỉ in:
+Never write a validator that merely prints:
 
 ~~~text
 WARNING: Missing release.properties
 ~~~
 
-rồi để task thành công. CI quality gate cần **năng lực chặn**; `GradleException` trong `@TaskAction` làm build fail. Cũng không dùng `ignoreFailures=true` hoặc tiếp tục publish sau lỗi policy mà chưa có quyết định cho phép rõ ràng.
+and lets the task succeed. A CI quality gate needs **blocking power**; throwing `GradleException` inside `@TaskAction` fails the build. Also avoid `ignoreFailures=true` or continuing to publish after a policy failure without an explicit approved exception.
 
-### 18.3. Khi có nhiều artifacts
+### 18.3. Multiple Artifacts
 
-Nếu project phát hành cả `jar`, `sourcesJar`, `javadocJar`, `distZip`, mỗi loại có contract khác nhau. Có thể dùng convention plugin tạo các validation tasks có inputs từ đúng producer, chứ không hard-code một class/path áp dụng cho tất cả.
+If a project publishes `jar`, `sourcesJar`, `javadocJar`, and `distZip`, each type has its own contract. Use a convention plugin to register validation tasks wired to their exact producers instead of hardcoding one class/path across all artifacts.
 
-### 18.4. Staging consumer test
+### 18.4. Staging Consumer Test
 
-Với library Maven, test thêm một consumer độc lập từ staging repository. Nó có thể phát hiện lỗi metadata `api`/`implementation` hoặc artifact version mà unit tests nội bộ không thấy.
+For Maven libraries, test an independent consumer resolving from a staging repository. It catches `api`/`implementation` metadata bugs or artifact version mismatches that internal unit tests miss.
 
-### 18.5. Kiểm tra trước và sau upload
+### 18.5. Verifying Before and After Upload
 
-Tính hash artifact sau build/QA, lưu checksum, kiểm lại ngay trước upload, rồi nếu có thể download artifact công khai để so hash. Điều này bảo vệ against upload nhầm file hoặc overwrite.
+Compute the artifact hash right after build/QA, store the checksum, re-verify immediately before upload, and—where possible—download the published artifact to compare hashes. This guards against uploading the wrong file or silent overwrites.
 
-## 19. Troubleshooting: nguyên nhân và cách xử lý
+## 19. Troubleshooting: Causes and Remedies
 
-| Triệu chứng | Nguyên nhân hay gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `jar tf` báo không đọc file | File hỏng, sai path, chưa build | Xác định producer `archiveFile`, chạy task, kiểm ZIP integrity |
-| `no main manifest attribute` | Executable JAR thiếu Main-Class | Thêm manifest hoặc test đúng artifact type |
-| `Could not find or load main class` | Manifest sai tên/package hoặc class thiếu | So `Main-Class` với JAR entries |
-| `Missing release.properties` | `processResources`/CopySpec sai | Kiểm resources root/path và excludes |
-| `UnsupportedClassVersionError` | Bytecode cao hơn runtime | Toolchain/`--release`, test JDK thấp nhất |
-| `NoClassDefFoundError` khi `java -jar` | Thin JAR thiếu runtime dependencies | Distribution/fat JAR hoặc classpath phù hợp |
-| Duplicate class/services | Merge/copy conflicts | Fail duplicate hoặc merge đúng service files |
-| Version trong manifest khác filename | Hai nguồn version không đồng bộ | Một nguồn version + automatic validation |
-| JAR có token/secret | Resource/include quá rộng | Chặn upload, loại file, rotate leaked token |
-| SHA khác giữa clean builds | Generated time/paths/JDK/archive metadata | Kiểm reproducibility inputs/entries |
-| POM đúng nhưng consumers fail | Module Metadata/variants/deps khác | Consumer test từ staging |
-| Upload đúng tên nhưng hash khác | Rebuild sau QA, artifact khác, overwrite | Immutable artifact + before/after hash |
-| Gradle run pass nhưng distribution fail | Startup scripts/lib contents sai | Extract và chạy distribution thật |
-| `bootJar` fail thin JAR policy | Validator áp nhầm artifact type | Dùng Boot-specific layout/runtime checks |
-| `verifyReleaseJar` bị skip khi chỉ chạy publish | Publish không phụ thuộc QA gate | Nối dependency CI/publish tới gate |
-| Sources/Javadoc JAR thiếu | Không bật hoặc chưa publish đúng variants | `withSourcesJar()`/`withJavadocJar()` và inspect publication |
-| Checksum hợp lệ nhưng signer lạ | Trust model chưa xác minh | Xác minh PGP/sigstore identity đáng tin |
+| `jar tf` fails to read file | Corrupted file, wrong path, not built yet | Locate producer `archiveFile`, run task, verify ZIP integrity |
+| `no main manifest attribute` | Executable JAR missing `Main-Class` | Add manifest attribute or test the right artifact type |
+| `Could not find or load main class` | Manifest has wrong name/package or class missing | Compare `Main-Class` against JAR entries |
+| `Missing release.properties` | Wrong `processResources` / `CopySpec` | Check resources root, paths, and excludes |
+| `UnsupportedClassVersionError` | Bytecode higher than runtime | Adjust toolchain/`--release`; test on lowest supported JDK |
+| `NoClassDefFoundError` on `java -jar` | Thin JAR lacks runtime dependencies | Use distribution/fat JAR or proper classpath |
+| Duplicate classes/services | Merge/copy conflicts | Fail duplicates or merge service files properly |
+| Manifest version differs from filename | Two unsynchronized version sources | Centralize version + automated validation |
+| JAR contains token/secret | Overly broad resource/include rule | Block upload, exclude file, rotate leaked token |
+| SHA differs across clean builds | Generated times/paths/JDK/archive metadata | Inspect reproducibility inputs and entries |
+| POM looks right yet consumers fail | Module Metadata, variants, or deps differ | Run consumer test from staging |
+| Upload filename matches yet hash differs | Rebuilt after QA, wrong file, overwrite | Use immutable artifacts + before/after hashing |
+| Gradle `run` passes yet distribution fails | Startup scripts or `lib` contents broken | Extract and run the real distribution |
+| `bootJar` fails thin-JAR policy | Validator applied to wrong artifact type | Use Boot-specific layout/runtime checks |
+| `verifyReleaseJar` skipped when running `publish` | Publish task lacks dependency on QA gate | Wire CI/publish dependency to the gate |
+| Missing sources/Javadoc JARs | Not enabled or wrong variants published | Enable `withSourcesJar()`/`withJavadocJar()` and inspect publication |
+| Valid checksum yet unknown signer | Unverified trust model | Verify trusted PGP/Sigstore identity |
 
-### 19.1. Không sửa bằng cách xóa mọi cache
+### 19.1. Do Not Try to Fix Issues by Wiping Every Cache
 
-Nếu manifest thiếu `Main-Class` hay resource bị exclude, xóa `~/.gradle` không thay đổi build logic. Bắt đầu từ artifact hiện tại và task producer, dùng clean build/stacktrace khi cần.
+If a manifest lacks `Main-Class` or a resource was excluded, deleting `~/.gradle` will not change build logic. Start from the current artifact and its producer task, using clean builds and stack traces when needed.
 
-### 19.2. Không “chữa” bằng đổi đúng tên file
+### 19.2. Do Not "Fix" by Renaming the File
 
-Đổi filename trên disk từ `app-0.9.jar` thành `app-1.0.jar` không làm nội dung/version/metadata của JAR đổi. Phải rebuild từ đúng inputs và publication version, verify rồi mới publish.
+Renaming a file on disk from `app-0.9.jar` to `app-1.0.jar` does not change the JAR's contents, manifest, or metadata. Rebuild from the right inputs and publication version, verify, and then publish.
 
-### 19.3. Không lờ một lỗi để ra mắt cho kịp
+### 19.3. Do Not Ignore a Failure to Meet a Deadline
 
-Một JAR được ký hay có SBOM không tự chữa runtime dependency thiếu. Mỗi failed quality gate cần được xử lý theo policy hoặc chấp thuận ngoại lệ rõ, không chỉ thay warning severity.
+A signed JAR or an SBOM does not cure a missing runtime dependency. Every failed quality gate must be resolved per policy or granted a documented exception—never merely downgraded in warning severity.
 
-## 20. Hai mươi bài tập có đáp án
+## 20. Twenty Exercises with Answers
 
-### Bài 1. Artifact nào được publish?
+### Exercise 1. Which Artifact Is Published?
 
-Build có cả `jar` và `shadowJar`; publication trỏ tới `shadowJar`. Nên verify file nào?
+A build produces both `jar` and `shadowJar`; the publication points to `shadowJar`. Which file should be verified?
 
-**Đáp án:** Output của `shadowJar` và publication metadata tương ứng, không chỉ `jar`.
+**Answer:** The output of `shadowJar` and its publication metadata, not just `jar`.
 
-### Bài 2. Library không có Main-Class
+### Exercise 2. Library Without `Main-Class`
 
-`library.jar` không có `Main-Class`. Có bị lỗi?
+`library.jar` has no `Main-Class`. Is that an error?
 
-**Đáp án:** Không nếu library không cần executable entry point. Check contract library thay vì application.
+**Answer:** No, if the library does not need an executable entry point. Validate the library contract instead of the application contract.
 
-### Bài 3. Main class path
+### Exercise 3. Main Class Path
 
-`package demo.release; public class Main` có đường entry nào?
+What entry path does `package demo.release; public class Main` produce?
 
-**Đáp án:** `demo/release/Main.class`.
+**Answer:** `demo/release/Main.class`.
 
-### Bài 4. Resource thiếu
+### Exercise 4. Missing Resource
 
-`Main.class` có mặt nhưng `release.properties` không nằm trong archive.
+`Main.class` is present, yet `release.properties` is absent from the archive.
 
-**Đáp án:** Kiểm `processResources`, source set resources, includes/excludes và packaging. Validator phải fail.
+**Answer:** Inspect `processResources`, source-set resources, includes/excludes, and packaging. The validator must fail.
 
-### Bài 5. Bytecode target
+### Exercise 5. Bytecode Target
 
-`javap` ghi `major version: 65`, runtime tối thiểu Java17.
+`javap` reports `major version: 65`, while minimum runtime is Java 17.
 
-**Đáp án:** Không đáp ứng contract; Java17 tối đa hiểu major61. Recompile target17 nếu hợp lệ hoặc thay yêu cầu runtime có chủ đích.
+**Answer:** Fails contract; Java 17 supports up to major 61. Recompile targeting 17 if valid, or intentionally update runtime requirements.
 
-### Bài 6. Thin JAR
+### Exercise 6. Thin JAR
 
-`gradle run` pass, `java -jar` lỗi thiếu external class.
+`gradle run` passes, yet `java -jar` fails due to a missing external class.
 
-**Đáp án:** Thin JAR không tự chứa runtime dependencies. Test/publish distribution, fat JAR hoặc cung cấp classpath theo thiết kế.
+**Answer:** A thin JAR does not automatically bundle runtime dependencies. Test/publish a distribution, fat JAR, or provide the classpath per design.
 
-### Bài 7. Manifest-Version
+### Exercise 7. `Manifest-Version`
 
-`Manifest-Version: 1.0` có chứng minh app release version 1.0.0?
+Does `Manifest-Version: 1.0` prove the app release version is `1.0.0`?
 
-**Đáp án:** Không. Đây là version định dạng manifest, cần kiểm `Implementation-Version`/publication version.
+**Answer:** No. That is the manifest format version; check `Implementation-Version` and publication version.
 
-### Bài 8. Duplicate services
+### Exercise 8. Duplicate Services
 
-Fat JAR có hai `META-INF/services` entries cùng tên.
+A fat JAR contains two `META-INF/services` entries with the same name.
 
-**Đáp án:** Không exclude một file ngẫu nhiên; dùng merge transformer thích hợp và test `ServiceLoader`.
+**Answer:** Never exclude one arbitrarily; use a proper merge transformer and test `ServiceLoader`.
 
-### Bài 9. Đúng source nhưng SHA khác
+### Exercise 9. Identical Source Yet Differing SHA
 
-Hai clean builds cùng commit tạo khác SHA.
+Two clean builds from the same commit produce different SHAs.
 
-**Đáp án:** Kiểm timestamps/order, generated files, JDK, plugins/dependencies, env/locale/paths và archive entries. Không mặc định Gradle bug.
+**Answer:** Check timestamps/ordering, generated files, JDK, plugins/dependencies, env/locale/paths, and archive entries. Do not assume a Gradle bug.
 
-### Bài 10. Hash trước upload khác sau download
+### Exercise 10. Pre-Upload Hash Differs from Post-Download Hash
 
-**Đáp án:** Dừng release, điều tra sai file/overwrite/transform/proxy. Checksum phải bảo vệ đúng artifact bytes.
+**Answer:** Halt the release and investigate wrong file, overwrite, transformation, or proxy issues. Checksums must protect exact artifact bytes.
 
-### Bài 11. Thực hiện verifyReleaseJar
+### Exercise 11. Implementing `verifyReleaseJar`
 
-Có typed task nối `artifactFile.set(jar.flatMap { it.archiveFile })`. Ưu điểm?
+A typed task binds `artifactFile.set(jar.flatMap { it.archiveFile })`. What is the benefit?
 
-**Đáp án:** Gradle xác định file producer thật và suy ra task dependency; ít hard-code path.
+**Answer:** Gradle resolves the exact producer file and infers task dependencies without hardcoding paths.
 
-### Bài 12. Version sai
+### Exercise 12. Wrong Version
 
-Project.version=1.0.1, resource=1.0.0.
+`project.version=1.0.1`, resource=`1.0.0`.
 
-**Đáp án:** Gate fail; đồng bộ version từ một nguồn tin cậy, build lại và verify.
+**Answer:** The gate fails; align version from one authoritative source, rebuild, and re-verify.
 
-### Bài 13. App stdout của lab
+### Exercise 13. Lab App Stdout
 
-Chạy `java -jar build/libs/release-artifact-lab-1.0.0.jar` với project đúng.
+Running `java -jar build/libs/release-artifact-lab-1.0.0.jar` on the valid project.
 
-**Đáp án:**
+**Answer:**
 
 ~~~text
 Artifact smoke test OK
@@ -1526,82 +1526,82 @@ channel=stable
 version=1.0.0
 ~~~
 
-### Bài 14. Code Java chạy trực tiếp
+### Exercise 14. Running Java Code Directly
 
-Dùng `javac --release 17`, copy resource vào out và `java -cp out demo.release.Main`. Có kiểm manifest của JAR không?
+Using `javac --release 17`, copying the resource into `out`, and running `java -cp out demo.release.Main`. Does this check the JAR manifest?
 
-**Đáp án:** Không. Chỉ kiểm Java source + runtime resource ở classpath; vẫn phải kiểm JAR Gradle thực.
+**Answer:** No. It only tests Java sources and runtime classpath resources; you must still test the real Gradle JAR.
 
-### Bài 15. Test `gradle run`
+### Exercise 15. Testing with `gradle run`
 
-`gradle run` có tự kiểm JAR manifest không?
+Does `gradle run` automatically verify the JAR manifest?
 
-**Đáp án:** Không nhất thiết; Application plugin có thể chạy từ runtimeClasspath, không phải chính JAR.
+**Answer:** Not necessarily; the Application plugin can run from `runtimeClasspath` rather than the packaged JAR itself.
 
-### Bài 16. Boot JAR bị từ chối vì nested JAR
+### Exercise 16. Boot JAR Rejected for Nested JARs
 
-**Đáp án:** Validator thin JAR không phù hợp. Spring Boot JAR thường cần nested JARs theo layout.
+**Answer:** The thin-JAR validator is inappropriate here. Spring Boot JARs normally require nested JARs in their layout.
 
-### Bài 17. Dependency verification
+### Exercise 17. Dependency Verification
 
-`verification-metadata.xml` có bảo đảm Main-Class đúng?
+Does `verification-metadata.xml` guarantee `Main-Class` is accurate?
 
-**Đáp án:** Không. Nó bảo vệ downloaded artifacts của Gradle; release JAR cần validator riêng.
+**Answer:** No. It protects Gradle-downloaded dependencies; the release JAR requires its own validator.
 
-### Bài 18. POM/Gradle Module Metadata
+### Exercise 18. POM / Gradle Module Metadata
 
-Maven consumer fail dù multi-project dependency chạy được.
+A Maven consumer fails even though a multi-project dependency works.
 
-**Đáp án:** Kiểm publication POM/runtime scopes/variants và thử consumer từ staging repository.
+**Answer:** Inspect publication POM, runtime scopes, and variants, and test a consumer from a staging repository.
 
-### Bài 19. Chỉ có file .asc
+### Exercise 19. Only an `.asc` File Exists
 
-Có file chữ ký nhưng chưa xác minh key/trust.
+A signature file exists without verifying the key or trust.
 
-**Đáp án:** Chưa đủ. Xác minh signature trên chính artifact và trusted identity.
+**Answer:** Insufficient. Verify the signature against the exact artifact and a trusted identity.
 
-### Bài 20. Release pipeline rebuild sau QA
+### Exercise 20. Release Pipeline Rebuilds After QA
 
-`artifact A` đã pass, publish stage build lại thành `artifact B`.
+`artifact A` passed QA, and the publish stage rebuilds it into `artifact B`.
 
-**Đáp án:** QA áp dụng cho A, không tự áp dụng cho B. Dùng immutable artifact đã kiểm và so SHA-256 trước/sau upload.
+**Answer:** QA applied to A, not automatically to B. Use the immutable verified artifact and compare SHA-256 before and after upload.
 
-## 21. Checklist cuối cùng
+## 21. Final Checklist
 
-| Hạng mục | Tiêu chí phát hành |
+| Item | Release criterion |
 | --- | --- |
-| Artifact path | Đúng output task/publication |
-| Archive format | Đọc được, không hỏng/duplicate/path traversal |
-| Identity | group/name/version/classifier/extension đúng |
-| Manifest | Main-Class/Implementation-Version đúng khi cần |
-| Contents | Class/resource/config/template bắt buộc đầy đủ |
-| Bytecode | Phù hợp JVM target và các dependencies |
-| Packaging | Thin/fat/Boot/WAR/distribution đúng contract |
-| Smoke test | Chạy **file đã package** ở runtime thực tế |
-| Dependency graph | Không thiếu runtime libs, publication metadata đúng |
-| Licenses/SBOM | Chính sách third-party components đạt |
-| Secrets | Không chứa credentials/private keys/test data nhạy cảm |
-| Reproducibility | Timestamps/order và inputs được kiểm soát |
-| Integrity | SHA-256 của bytes cuối được lưu và xác minh |
-| Signing | Chữ ký/trusted identity đúng khi yêu cầu |
-| Provenance | Commit/build workflow/artifact liên kết rõ |
-| CI gate | QA fail phải ngăn publish |
+| Artifact path | Exact task/publication output |
+| Archive format | Readable, uncorrupted, no duplicates or path traversal |
+| Identity | Accurate group/name/version/classifier/extension |
+| Manifest | Valid `Main-Class`/`Implementation-Version` when needed |
+| Contents | All required classes, resources, configs, and templates present |
+| Bytecode | Compatible with target JVM and dependencies |
+| Packaging | Thin/fat/Boot/WAR/distribution matches contract |
+| Smoke test | Executes **the packaged file** in a real runtime |
+| Dependency graph | No missing runtime libs; accurate publication metadata |
+| Licenses/SBOM | Third-party component policies satisfied |
+| Secrets | Free of credentials, private keys, or sensitive test data |
+| Reproducibility | Timestamps/order and inputs controlled |
+| Integrity | SHA-256 of final bytes recorded and verified |
+| Signing | Valid signature and trusted identity when required |
+| Provenance | Clear link across commit, build workflow, and artifact |
+| CI gate | QA failure blocks publishing |
 
-**Kết luận:** Để phát hành Java/Gradle đáng tin cậy, kiểm tra **artifact thực tế**, không chỉ log `BUILD SUCCESSFUL`. Kết hợp kiểm tra archive entries, manifest, bytecode, resources, runtime dependencies, Maven metadata và smoke test trên đúng JAR/ZIP. Tạo Gradle verification task với input từ `archiveFile`, chặn release khi sai và giữ **cùng bytes từ QA tới publish** bằng SHA-256/signature/provenance theo chính sách.
+**Conclusion:** To release Java/Gradle artifacts reliably, verify **the actual artifact**, not just `BUILD SUCCESSFUL` logs. Combine checks on archive entries, manifests, bytecode, resources, runtime dependencies, Maven metadata, and smoke tests on the exact JAR/ZIP. Build a Gradle verification task taking its input from `archiveFile`, block releases on failure, and preserve **the exact same bytes from QA through publishing** with SHA-256/signatures/provenance per policy.
 
-## 22. Tài liệu chính thức
+## 22. Official Documentation
 
-- [Gradle — Working with Files: Creating and Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html) — Jar/Zip, archive metadata và tính tái lập.
-- [Gradle — Jar Task DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html) — `archiveFile`, manifest và duplicates policy.
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — `jar`, `processResources`, `check` và Java source sets.
-- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run`, `installDist`, `distZip` và scripts.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html) — typed task inputs và `@TaskAction`.
-- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html) — Provider APIs và implicit task dependencies.
-- [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html) — publications, POM và Gradle Module Metadata.
+- [Gradle — Working with Files: Creating and Reproducible Archives](https://docs.gradle.org/current/userguide/working_with_files.html) — Jar/Zip, archive metadata, and reproducibility.
+- [Gradle — Jar Task DSL](https://docs.gradle.org/current/dsl/org.gradle.jvm.tasks.Jar.html) — `archiveFile`, manifest, and duplicates policy.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html) — `jar`, `processResources`, `check`, and Java source sets.
+- [Gradle — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html) — `run`, `installDist`, `distZip`, and scripts.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html) — typed task inputs and `@TaskAction`.
+- [Gradle — Lazy Configuration](https://docs.gradle.org/current/userguide/lazy_configuration.html) — Provider APIs and implicit task dependencies.
+- [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html) — publications, POM, and Gradle Module Metadata.
 - [Gradle — Publishing Setup](https://docs.gradle.org/current/userguide/publishing_setup.html) — artifacts/metadata/repositories.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html) — checksum/signature của downloaded dependencies.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html) — checksums/signatures of downloaded dependencies.
 - [Gradle — Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html) — signing publications.
-- [Oracle JDK 17 — jar Tool](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html) — list/extract và manifest.
-- [Oracle JDK 17 — javap Tool](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javap.html) — kiểm bytecode major và public signatures.
-- [JVM Specification — Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html) — `CAFEBABE`, minor và major.
+- [Oracle JDK 17 — `jar` Tool](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jar.html) — list/extract and manifest.
+- [Oracle JDK 17 — `javap` Tool](https://docs.oracle.org/en/java/javase/17/docs/specs/man/javap.html) — checking bytecode major versions and public signatures.
+- [JVM Specification — Class File Format](https://docs.oracle.com/javase/specs/jvms/se17/html/jvms-4.html) — `CAFEBABE`, minor, and major.
 - [Reproducible Builds](https://reproducible-builds.org/) — byte-for-byte reproducibility.

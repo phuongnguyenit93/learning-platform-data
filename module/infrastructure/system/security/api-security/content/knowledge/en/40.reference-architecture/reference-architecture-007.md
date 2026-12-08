@@ -1,18 +1,18 @@
-# Versioning, inventory và incident response
+# Versioning, inventory, and incident response
 
-API security không dừng ở việc xác thực request hay bật HTTPS. Một hệ thống có nhiều endpoint, nhiều phiên bản contract, nhiều consumer và nhiều dependency cần biết chính xác API nào đang tồn tại, ai sở hữu, dữ liệu nào được xử lý, policy nào áp dụng và cách ứng cứu khi một endpoint hoặc credential bị khai thác. Nếu inventory không đầy đủ, đội vận hành có thể bỏ sót API cũ, route shadow hoặc consumer chưa được nâng cấp. Nếu versioning không gắn với security policy, một phiên bản mới có thể vô tình mở rộng quyền hoặc làm mất validation. Nếu incident response không có bản đồ endpoint và dependency, việc khoanh vùng có thể chậm và bỏ sót dữ liệu đã bị truy cập.
+API security does not stop at authenticating requests or enabling HTTPS. A system with many endpoints, contract versions, consumers, and dependencies needs to know precisely which APIs exist, who owns them, what data they process, which policies apply, and how to respond when an endpoint or credential is exploited. If the inventory is incomplete, operations teams can miss legacy APIs, shadow routes, or un-upgraded consumers. If versioning is disconnected from security policy, a new version can accidentally widen permissions or drop validation. If incident response lacks an endpoint and dependency map, containment can be slow and miss accessed data.
 
-Kiến trúc tham chiếu nên nối ba năng lực thành một vòng đời:
+A reference architecture should link these three capabilities into a single lifecycle:
 
-- **Inventory:** ghi nhận API, endpoint, owner, consumer, dữ liệu, quyền, dependency và trạng thái vòng đời.
-- **Versioning:** quản lý phiên bản contract, schema, security policy, implementation và dependency; kiểm soát tương thích, deprecation và migration.
-- **Incident response:** dùng inventory và version history để phát hiện, khoanh vùng, bảo toàn evidence, containment, khôi phục và xác minh sau sự cố.
+- **Inventory:** records APIs, endpoints, owners, consumers, data, permissions, dependencies, and lifecycle states.
+- **Versioning:** manages versions of contracts, schemas, security policies, implementations, and dependencies; governs compatibility, deprecation, and migration.
+- **Incident response:** uses inventory and version history to detect, scope, preserve evidence, contain, recover, and verify after an incident.
 
-Thiết kế bảo mật phải đi theo từng endpoint, object và business flow. Một API version mới không được xem là an toàn chỉ vì route đã đổi từ /v1 sang /v2; cần kiểm tra authentication, function/object authorization, tenant isolation, validation, rate limit, dữ liệu trả về và side effect của từng operation.
+Security design must follow each endpoint, object, and business flow. A new API version cannot be considered secure merely because the route changed from `/v1` to `/v2`; authentication, function/object authorization, tenant isolation, validation, rate limits, returned data, and side effects must be verified for every operation.
 
-## 1. Mô hình kiến trúc tham chiếu
+## 1. Reference architecture model
 
-Một API platform nên có data plane xử lý request và control plane quản lý catalog, policy, version, rollout và incident metadata. Hai phần cần liên kết bằng identifier và version rõ ràng.
+An API platform should have a data plane handling requests and a control plane managing catalogs, policies, versions, rollouts, and incident metadata. Both planes must be linked via clear identifiers and versions.
 
 ~~~mermaid
 flowchart TB
@@ -44,211 +44,211 @@ flowchart TB
     IR --> OWN
 ~~~
 
-Control plane không cần nằm trong cùng một sản phẩm. API catalog có thể là service catalog, developer portal hoặc CMDB được mở rộng; contract có thể lưu trong repository; policy có thể quản lý bằng code; incident runbook có thể nằm trong hệ thống vận hành. Điều quan trọng là chúng liên kết được với nhau và có owner rõ ràng.
+The control plane does not need to live inside one product. The API catalog may be a service catalog, developer portal, or extended CMDB; contracts may reside in repositories; policies may be managed as code; incident runbooks may live in an operations system. What matters is that they link cleanly and have clear owners.
 
-### 1.1. Nguyên tắc thiết kế
+### 1.1. Design principles
 
-1. Mỗi API và endpoint có owner chịu trách nhiệm.
-2. Mỗi endpoint có contract và security requirements có thể kiểm tra.
-3. Mỗi version đang phục vụ có consumer, dữ liệu và dependency được nhận diện.
-4. Security policy được version hóa và có thể xác định theo thời điểm request.
-5. API cũ, shadow API và route không còn owner phải được phát hiện.
-6. Incident runbook dùng cùng identifier với inventory và telemetry.
-7. Thay đổi contract/security có review, test và audit.
-8. Deprecation có thông báo, thời hạn, migration path và bằng chứng consumer đã chuyển.
+1. Every API and endpoint has an accountable owner.
+2. Every endpoint has testable contracts and security requirements.
+3. Every active version has identified consumers, data, and dependencies.
+4. Security policies are versioned and traceable to request time.
+5. Legacy APIs, shadow APIs, and ownerless routes are detected.
+6. Incident runbooks share the same identifiers as the inventory and telemetry.
+7. Contract/security changes undergo review, testing, and auditing.
+8. Deprecations have notices, deadlines, migration paths, and proof that consumers migrated.
 
-## 2. Inventory API là gì?
+## 2. What is an API inventory?
 
-API inventory là danh mục có cấu trúc về các API đang được phát triển, triển khai, công bố hoặc vẫn có thể truy cập. Nó không chỉ là danh sách URL. Một inventory hữu ích cần mô tả ai dùng API, dữ liệu nào đi qua, endpoint nào thay đổi trạng thái, cơ chế xác thực và phân quyền nào áp dụng, cùng dependency nào có thể bị ảnh hưởng.
+An API inventory is a structured catalog of APIs being developed, deployed, published, or still reachable. It is more than a list of URLs. A useful inventory describes who calls the API, what data passes through, which endpoints mutate state, which authentication and authorization mechanisms apply, and which dependencies can be impacted.
 
-### 2.1. Phân biệt API, service, endpoint và operation
+### 2.1. Distinguishing API, service, endpoint, and operation
 
-| Đối tượng | Ý nghĩa | Ví dụ |
+| Entity | Meaning | Example |
 |---|---|---|
-| Product/API | Nhóm contract phục vụ một năng lực | Billing API |
-| Service | Thành phần triển khai xử lý logic | billing-service |
-| API version | Phiên bản contract công bố | v1, v2 |
-| Endpoint | Route và HTTP method cụ thể | GET /invoices/{id} |
-| Operation | Hành động nghiệp vụ được thực hiện | Read invoice, issue refund |
-| Consumer | Client hoặc service gọi API | Web app, mobile app, partner |
-| Dependency | Thành phần API phụ thuộc | Database, payment provider, queue |
+| Product/API | Group of contracts serving a capability | Billing API |
+| Service | Deployable component executing logic | billing-service |
+| API version | Published contract version | v1, v2 |
+| Endpoint | Specific route and HTTP method | GET /invoices/{id} |
+| Operation | Business action performed | Read invoice, issue refund |
+| Consumer | Client or service calling the API | Web app, mobile app, partner |
+| Dependency | Component the API relies on | Database, payment provider, queue |
 
-Không gộp tất cả thành một bản ghi “Billing API”. Một API có thể có nhiều endpoint với rủi ro và quyền khác nhau. Ví dụ GET /invoices/{id} có thể chỉ đọc dữ liệu; POST /invoices/{id}/refund có thể tạo side effect tài chính và cần permission, idempotency, approval và audit riêng.
+Do not collapse everything into a single "Billing API" record. One API can have multiple endpoints with different risks and permissions. For example, `GET /invoices/{id}` may be read-only; `POST /invoices/{id}/refund` creates financial side effects and requires dedicated permissions, idempotency, approvals, and audits.
 
-### 2.2. Trường thông tin tối thiểu
+### 2.2. Minimum information fields
 
-Một API catalog nên có ít nhất:
+An API catalog should include at least:
 
-| Nhóm | Trường |
+| Category | Fields |
 |---|---|
-| Identity | API ID, tên, domain, service, environment |
+| Identity | API ID, name, domain, service, environment |
 | Ownership | Business owner, technical owner, security contact, support channel |
 | Contract | OpenAPI/AsyncAPI reference, schema version, API version |
 | Exposure | Public, partner, internal, private; hostname/gateway |
 | Lifecycle | Draft, active, deprecated, sunset, retired |
-| Consumer | Client ID, partner, calling service, contact và version đang dùng |
+| Consumer | Client ID, partner, calling service, contact, and active version |
 | Endpoint | Method, route template, operation ID, sensitivity |
 | Data | Classification, PII/financial/secrets, read/write/export behavior |
 | Authentication | Scheme, issuer, audience, client/workload identity |
 | Authorization | Function permission, scope, object policy, tenant boundary |
 | Abuse controls | Rate limit, quota, payload size, concurrency, idempotency |
 | Dependencies | Database, queue, provider, identity, secret manager |
-| Operations | SLO, dashboards, logs, traces, alerts, runbook |
+| Operations | SLOs, dashboards, logs, traces, alerts, runbooks |
 | Version history | Contract/policy/release versions, change ID, effective time |
 | Incident | Incident contact, evidence source, containment action, recovery dependency |
 
-Không phải mọi trường đều cần hiển thị công khai trong developer portal. Catalog có thể có metadata public và metadata nội bộ; access control cần theo độ nhạy cảm của thông tin.
+Not all fields need public visibility in a developer portal. Catalogs can separate public metadata from internal metadata; access control must match information sensitivity.
 
-## 3. Inventory theo endpoint, object và business flow
+## 3. Inventory by endpoint, object, and business flow
 
-Inventory ở cấp API tổng thể chưa đủ để kiểm soát BOLA, function authorization hoặc lạm dụng nghiệp vụ. Với mỗi endpoint, ghi rõ operation, resource và security boundary.
+An API-level inventory is insufficient to control BOLA, function authorization, or business logic abuse. For each endpoint, document the operation, resources, and security boundaries.
 
 ### 3.1. Endpoint inventory
 
-Ví dụ một phần inventory:
+Illustrative inventory excerpt:
 
-| Method/route | Operation | Data access | Permission | Rủi ro cần kiểm soát |
+| Method/route | Operation | Data access | Permission | Risks to control |
 |---|---|---|---|---|
-| GET /v1/invoices | List invoices | Read theo tenant | invoice:read | Pagination, filter abuse, tenant scope |
-| GET /v1/invoices/{id} | Read invoice | Read object | invoice:read + object policy | BOLA/IDOR, data minimization |
-| POST /v1/invoices | Create invoice | Write | invoice:create | Validation, quota, idempotency |
-| POST /v1/invoices/{id}/refund | Refund invoice | Financial side effect | invoice:refund + workflow approval | Replay, fraud, state transition, audit |
-| GET /v1/reports/export | Export report | Bulk read | report:export | Data exfiltration, async job, quota |
+| GET /v1/invoices | List invoices | Tenant-scoped read | invoice:read | Pagination, filter abuse, tenant scope |
+| GET /v1/invoices/{id} | Read invoice | Object read | invoice:read + object policy | BOLA/IDOR, data minimization |
+| POST /v1/invoices | Create invoice | Write | invoice:create | Validation, quotas, idempotency |
+| POST /v1/invoices/{id}/refund | Refund invoice | Financial side effect | invoice:refund + workflow approval | Replay, fraud, state transitions, audit |
+| GET /v1/reports/export | Export report | Bulk read | report:export | Data exfiltration, async jobs, quotas |
 
-Đây là ví dụ minh họa. Permission name và concealment policy phải được định nghĩa trong hệ thống thực tế. Không dùng inventory như bằng chứng duy nhất rằng code đã enforce permission; cần test và telemetry xác minh.
+This is an illustrative example. Permission names and concealment policies must be defined in the real system. Never use the inventory as sole proof that code enforces permissions; verify through tests and telemetry.
 
-### 3.2. Object inventory và tenant boundary
+### 3.2. Object inventory and tenant boundaries
 
-Với resource có dữ liệu nhạy cảm, cần xác định:
+For sensitive resources, establish:
 
-- Object ID và nơi sinh ID.
-- Owner/tenant relationship.
-- Các role có thể đọc, sửa, xóa, export hoặc chuyển quyền sở hữu.
-- Quan hệ parent-child và object lồng nhau.
-- Field-level visibility và mass assignment restrictions.
-- Soft delete, archive và retention behavior.
-- Các endpoint khác có thể truy cập cùng object.
+- Object ID and where IDs are generated.
+- Owner/tenant relationships.
+- Roles allowed to read, modify, delete, export, or transfer ownership.
+- Parent-child and nested object relationships.
+- Field-level visibility and mass assignment restrictions.
+- Soft-delete, archival, and retention behavior.
+- Other endpoints able to access the same object.
 
-Một invoice có thể được đọc qua endpoint detail, list, export, search, webhook status hoặc admin endpoint. Inventory phải liên kết các đường truy cập này để kiểm tra nhất quán object authorization và data exposure.
+An invoice might be read via a detail endpoint, list, export, search, webhook status, or admin endpoint. The inventory must link these access paths to verify consistent object authorization and data exposure.
 
 ### 3.3. Business flow inventory
 
-Một workflow có thể đi qua nhiều endpoint và service. Ví dụ tạo payment:
+A workflow can span multiple endpoints and services. Example payment flow:
 
-1. Client tạo payment intent.
-2. API xác thực principal và kiểm tra tenant.
-3. Service validate amount, currency và merchant configuration.
-4. Payment service gọi provider.
-5. Provider gửi webhook.
-6. Webhook verification xác minh signature và event.
-7. Queue/worker xử lý event theo idempotency.
-8. Payment state chuyển sang succeeded hoặc failed.
-9. API trả trạng thái cho client.
+1. Client creates a payment intent.
+2. API authenticates the principal and checks tenant scope.
+3. Service validates amount, currency, and merchant configuration.
+4. Payment service calls the provider.
+5. Provider sends a webhook.
+6. Webhook verification validates signature and event.
+7. Queue/worker processes the event idempotently.
+8. Payment state transitions to succeeded or failed.
+9. API returns status to the client.
 
-Inventory cần ghi operation ID, state machine, endpoint liên quan, provider account, webhook endpoint, queue/topic, permission và evidence source. Khi xảy ra sự cố, đội ứng cứu có thể xác định toàn bộ flow bị ảnh hưởng thay vì chỉ nhìn endpoint đầu tiên.
+The inventory should record operation IDs, state machines, involved endpoints, provider accounts, webhook endpoints, queues/topics, permissions, and evidence sources. During an incident, responders can trace the entire affected flow rather than looking only at the initial endpoint.
 
-## 4. Phát hiện API và duy trì inventory chính xác
+## 4. Discovering APIs and keeping the inventory accurate
 
-Catalog do con người nhập thủ công dễ lỗi thời. Nên kết hợp metadata từ source repository, OpenAPI, gateway, service mesh, cloud discovery, DNS, deployment platform và telemetry.
+Manually maintained catalogs go stale quickly. Combine metadata from source repositories, OpenAPI specs, gateways, service meshes, cloud discovery, DNS, deployment platforms, and telemetry.
 
-### 4.1. Nguồn discovery
+### 4.1. Discovery sources
 
-- OpenAPI/AsyncAPI trong repository.
-- Gateway route/config và deployed API products.
-- Service registry, Kubernetes ingress/service và service mesh.
-- DNS record, load balancer và public certificate inventory.
-- Cloud API gateway, function, load balancer và serverless endpoint.
-- Runtime access log và distributed trace.
+- OpenAPI/AsyncAPI specs in repositories.
+- Gateway routes/configs and deployed API products.
+- Service registries, Kubernetes ingresses/services, and service meshes.
+- DNS records, load balancers, and public certificate inventories.
+- Cloud API gateways, functions, load balancers, and serverless endpoints.
+- Runtime access logs and distributed traces.
 - CI/CD release/deployment metadata.
-- Identity provider client registration và OAuth audience/scope.
-- Partner integration records và contract owner.
+- Identity provider client registrations and OAuth audiences/scopes.
+- Partner integration records and contract owners.
 
-Mỗi nguồn có thể thiếu thông tin. OpenAPI cho biết contract dự định; gateway cho biết route đã publish; telemetry cho biết route thực sự được gọi. So sánh các nguồn để phát hiện drift.
+Every source can be incomplete. OpenAPI reflects intended contracts; the gateway shows published routes; telemetry shows actually invoked routes. Compare sources to detect drift.
 
-### 4.2. Shadow, zombie và undocumented API
+### 4.2. Shadow, zombie, and undocumented APIs
 
-- **Shadow API:** endpoint đang chạy nhưng không có trong catalog hoặc chưa qua quy trình review.
-- **Zombie API:** endpoint cũ vẫn truy cập được dù đã tuyên bố retired hoặc không còn owner.
-- **Undocumented API:** endpoint có người dùng nhưng contract/owner/security requirement không rõ.
-- **Orphan consumer:** client hoặc partner vẫn gọi API nhưng không còn contact/owner hợp lệ.
+- **Shadow API:** a running endpoint missing from the catalog or bypassing review processes.
+- **Zombie API:** an old endpoint still reachable despite being declared retired or losing its owner.
+- **Undocumented API:** an endpoint with active consumers whose contract, owner, or security requirements are unclear.
+- **Orphan consumer:** a client or partner still calling an API without a valid contact/owner.
 
-Không tự động xóa route chỉ vì catalog không có bản ghi; có thể đó là endpoint cần điều tra. Đưa vào quarantine/review, xác định owner và consumer, đánh giá dữ liệu/traffic rồi mới decommission theo change process.
+Do not automatically delete a route simply because the catalog lacks a record; it may be an endpoint requiring investigation. Place it under quarantine/review, identify owners and consumers, assess data/traffic, and decommission via change management.
 
-### 4.3. Phát hiện drift
+### 4.3. Detecting drift
 
-Định kỳ so sánh:
+Periodically compare:
 
-- Contract trong repository với contract được deploy.
-- API catalog với gateway route.
-- Gateway route với endpoint runtime.
-- Permission catalog với policy thực tế.
-- Consumer inventory với access telemetry.
-- Dependency catalog với outbound network/trace.
-- Lifecycle status với traffic thực tế.
+- Repository contracts against deployed contracts.
+- API catalog against gateway routes.
+- Gateway routes against runtime endpoints.
+- Permission catalogs against active policies.
+- Consumer inventories against access telemetry.
+- Dependency catalogs against outbound network/trace data.
+- Lifecycle states against live traffic.
 
-Drift cần tạo finding có owner, mức rủi ro và deadline. Ví dụ endpoint mới xuất hiện nhưng không có authentication requirement là finding ưu tiên cao.
+Drift should produce findings with owners, risk ratings, and deadlines. For example, a newly exposed endpoint lacking an authentication requirement is a high-priority finding.
 
-## 5. Versioning: không chỉ là đổi URL
+## 5. Versioning: more than changing a URL
 
-Versioning có thể áp dụng cho nhiều lớp khác nhau. Cần ghi rõ loại version đang nói đến.
+Versioning applies across multiple layers. Always specify which version type is meant.
 
-| Loại version | Ví dụ | Ý nghĩa |
+| Version type | Example | Meaning |
 |---|---|---|
-| API contract | /v1, /v2 hoặc media type version | Cấu trúc request/response và semantics công bố |
-| Schema/event | invoice.created.v2 | Cấu trúc message/event |
-| Security policy | authz-policy-42 | Quy tắc authentication/authorization |
-| Implementation | service release 2026.11.18.3 | Code đang chạy |
-| Dependency | payment-provider API v3 | Contract của upstream |
-| Key/certificate | signing-key-2026-04 | Key version được dùng để ký/xác minh |
-| Configuration | gateway-config-128 | Route, WAF, rate limit và TLS config |
+| API contract | /v1, /v2 or media type version | Published request/response structure and semantics |
+| Schema/event | invoice.created.v2 | Message/event structure |
+| Security policy | authz-policy-42 | Authentication/authorization rules |
+| Implementation | service release 2026.11.18.3 | Running code |
+| Dependency | payment-provider API v3 | Upstream contract |
+| Key/certificate | signing-key-2026-04 | Key version used for signing/verification |
+| Configuration | gateway-config-128 | Route, WAF, rate limit, and TLS config |
 
-Không giả định API contract v2 đồng nghĩa security policy v2 hoặc implementation version v2. Một route /v1 có thể chạy implementation mới; một security policy có thể được cập nhật độc lập. Incident response cần truy ra đúng tổ hợp version đã có hiệu lực tại thời điểm request.
+Never assume API contract v2 implies security policy v2 or implementation version v2. A `/v1` route may run a newer implementation; a security policy may update independently. Incident response must trace the exact combination of versions active at request time.
 
-### 5.1. Các chiến lược API versioning
+### 5.1. API versioning strategies
 
-| Chiến lược | Ví dụ | Ưu điểm | Lưu ý bảo mật |
+| Strategy | Example | Advantages | Security notes |
 |---|---|---|---|
-| URI path | /api/v2/invoices | Dễ quan sát và routing | Tránh để v1 cũ thiếu patch vẫn public |
-| Header | API-Version: 2 | URL ổn định | Gateway/log/cache phải giữ và phân loại header |
-| Media type | Accept: application/vnd.example.v2+json | Version gắn representation | Content negotiation cần test rõ |
-| Query parameter | ?version=2 | Dễ thử nghiệm | Dễ bị bỏ qua ở cache/proxy và thường khó quản trị hơn |
+| URI path | /api/v2/invoices | Easy observability and routing | Avoid leaving unpatched v1 public |
+| Header | API-Version: 2 | Stable URLs | Gateways/logs/caches must preserve and partition by header |
+| Media type | Accept: application/vnd.example.v2+json | Version bound to representation | Content negotiation requires thorough testing |
+| Query parameter | ?version=2 | Easy to test | Easily missed by caches/proxies and harder to govern |
 
-Chọn một chiến lược nhất quán cho product. Không để version có thể được chọn đồng thời từ nhiều vị trí với precedence không rõ. Nếu client gửi path v1 nhưng header v2, server phải có quy tắc rõ ràng hoặc từ chối request mơ hồ.
+Pick one consistent strategy per product. Never allow version selection simultaneously from multiple locations with unclear precedence. If a client sends path v1 alongside header v2, the server must follow explicit rules or reject ambiguous requests.
 
-### 5.2. Quy tắc tương thích
+### 5.2. Compatibility rules
 
-Thay đổi thường được xem là tương thích khi consumer cũ vẫn hoạt động theo contract đã công bố. Ví dụ:
+A change is generally considered compatible when existing consumers continue working within the published contract. Examples:
 
-- Thêm field response optional mà client cũ bỏ qua được.
-- Thêm endpoint mới không làm thay đổi behavior endpoint cũ.
-- Mở rộng enum có thể không tương thích với client dùng exhaustive switch.
-- Thay đổi default value có thể làm thay đổi behavior dù schema không đổi.
-- Siết validation có thể từ chối request trước đây được chấp nhận.
-- Thay permission hoặc scope có thể làm client mất quyền.
+- Adding optional response fields that older clients can ignore.
+- Adding new endpoints without altering existing endpoint behavior.
+- Expanding enums may break clients using exhaustive switches.
+- Changing default values can alter behavior even without schema changes.
+- Tightening validation can reject previously accepted requests.
+- Changing permissions or scopes can revoke client access.
 
-Không chỉ dùng schema diff để kết luận compatibility. Cần đánh giá semantics, authorization, data visibility, error status, rate limit và side effect.
+Never judge compatibility by schema diffs alone. Evaluate semantics, authorization, data visibility, error statuses, rate limits, and side effects.
 
-### 5.3. Breaking change và security change
+### 5.3. Breaking changes and security changes
 
-Một thay đổi có thể cần major version hoặc migration riêng nếu:
+A change may require a major version or dedicated migration if it:
 
-- Xóa/đổi field hoặc endpoint.
-- Đổi kiểu dữ liệu hoặc meaning của field.
-- Đổi authentication scheme hoặc issuer/audience.
-- Siết scope/permission hoặc object policy.
-- Thay đổi tenant resolution.
-- Đổi error semantics mà SDK dựa vào.
-- Thay đổi idempotency hoặc retry behavior.
-- Thay đổi validation khiến request hợp lệ trước đây bị từ chối.
-- Thu hẹp data exposure hoặc xóa field nhạy cảm.
+- Removes/renames fields or endpoints.
+- Changes field data types or meanings.
+- Changes authentication schemes or issuers/audiences.
+- Tightens scopes/permissions or object policies.
+- Alters tenant resolution.
+- Changes error semantics relied upon by SDKs.
+- Alters idempotency or retry behavior.
+- Changes validation such that previously valid requests fail.
+- Narrows data exposure or removes sensitive fields.
 
-Security fix có thể cần triển khai khẩn cấp ngay cả khi gây breaking behavior. Không trì hoãn việc chặn BOLA hoặc credential compromise chỉ để giữ backward compatibility. Cần đánh giá consumer, truyền thông và migration path, nhưng security invariant được ưu tiên.
+Security fixes may need urgent rollout even when introducing breaking behavior. Never delay blocking BOLA or credential compromise merely to preserve backward compatibility. Assess consumers, communicate, and provide migration paths, while prioritizing security invariants.
 
-## 6. Version contract và OpenAPI
+## 6. Versioned contracts and OpenAPI
 
-OpenAPI là một phần quan trọng của inventory vì mô tả path, method, schema, security scheme, response và operation ID. Contract nên được review như code.
+OpenAPI is a vital part of the inventory because it defines paths, methods, schemas, security schemes, responses, and operation IDs. Contracts should be reviewed like code.
 
-### 6.1. Ví dụ contract có security requirement
+### 6.1. Example contract with security requirements
 
 ~~~yaml
 openapi: 3.1.0
@@ -286,65 +286,65 @@ components:
       bearerFormat: JWT
 ~~~
 
-Đây là ví dụ contract rút gọn. OpenAPI security requirement mô tả authentication scheme, không thể thay thế kiểm tra object-level authorization trong code. Cần bổ sung mô tả scope, data classification, rate limit, idempotency và policy reference bằng convention/extension được tổ chức quản lý nếu cần.
+This is an abbreviated contract example. OpenAPI security requirements specify the authentication scheme, not object-level authorization checks in code. Document scopes, data classifications, rate limits, idempotency, and policy references using organization-governed conventions/extensions where needed.
 
-### 6.2. Contract test và security test
+### 6.2. Contract tests and security tests
 
-CI có thể kiểm tra:
+CI can verify:
 
-- OpenAPI parse và schema validation.
-- Operation ID duy nhất.
-- Endpoint mới có security requirement hoặc lý do public được phê duyệt.
-- Request/response schema không vô tình lộ field nhạy cảm.
-- Error response theo contract.
-- Breaking change được phát hiện và có approval.
-- Security policy reference có version.
-- Deprecated endpoint có sunset metadata.
-- Consumer contract test với các client quan trọng.
+- OpenAPI parsing and schema validation.
+- Unique operation IDs.
+- New endpoints specify security requirements or an approved public exception.
+- Request/response schemas do not accidentally expose sensitive fields.
+- Error responses match the contract.
+- Breaking changes are detected and approved.
+- Security policy references carry versions.
+- Deprecated endpoints include sunset metadata.
+- Consumer contract tests against critical clients.
 
-Contract test chứng minh request/response phù hợp schema; nó không chứng minh caller không thể truy cập object của tenant khác. Cần test authorization riêng.
+Contract tests prove requests/responses fit schemas; they do not prove callers cannot access another tenant's objects. Dedicated authorization tests are still required.
 
-## 7. Version hóa security policy
+## 7. Versioning security policies
 
-Authentication và authorization policy cần có version hoặc hash để xác định quyết định tại thời điểm request. Nếu policy thay đổi nhưng log chỉ lưu endpoint version, điều tra sẽ không biết rule nào đã cho phép request.
+Authentication and authorization policies need versions or hashes to establish the decision in effect at request time. If policies change while logs record only endpoint versions, investigations cannot determine which rule permitted a request.
 
-Một policy record có thể bao gồm:
+A policy record can include:
 
-- Policy ID và version.
-- API/operation ID áp dụng.
-- Authentication scheme và issuer/audience.
-- Required scope/function permission.
+- Policy ID and version.
+- Applicable API/operation ID.
+- Authentication scheme and issuer/audience.
+- Required scopes/function permissions.
 - Object/tenant authorization rule reference.
 - Field-level data visibility.
 - Rate limit/quota profile.
 - Validation profile.
-- Effective-from/effective-to.
-- Owner, reviewer và change ticket.
+- Effective-from/effective-to timestamps.
+- Owner, reviewer, and change ticket.
 
-### 7.1. Policy rollout
+### 7.1. Policy rollouts
 
-Triển khai policy theo giai đoạn:
+Deploy policies in phases:
 
-1. Review thay đổi và threat model.
-2. Chạy unit/integration/security tests.
-3. Kiểm tra consumer impact và exception được phê duyệt.
-4. Deploy canary hoặc một nhóm instance.
-5. Theo dõi deny rate, error rate và business outcome.
-6. Mở rộng rollout.
-7. Ghi policy version và effective time vào audit.
-8. Có rollback plan nếu policy gây lỗi vận hành.
+1. Review changes and threat models.
+2. Run unit/integration/security tests.
+3. Assess consumer impact and approved exceptions.
+4. Deploy to a canary or subset of instances.
+5. Monitor deny rates, error rates, and business outcomes.
+6. Expand rollout.
+7. Record policy version and effective time in audits.
+8. Maintain a rollback plan if the policy causes operational failures.
 
-Rollback không được khôi phục một lỗ hổng đã biết. Nếu policy mới là security fix, phương án rollback phải giữ security invariant bằng một biện pháp khác.
+Rollbacks must never reintroduce a known vulnerability. If the new policy is a security fix, the rollback plan must preserve the security invariant through an alternate mitigation.
 
-### 7.2. Policy drift và emergency change
+### 7.2. Policy drift and emergency changes
 
-Emergency policy có thể cần áp dụng nhanh để chặn abuse hoặc lộ dữ liệu. Vẫn phải ghi actor, incident ID, reason, scope, effective time, expiry/review time và version. Sau incident, chuyển thay đổi khẩn cấp thành cấu hình được quản lý và review lại.
+Emergency policies may need rapid deployment to halt abuse or data leaks. Still record actor, incident ID, reason, scope, effective time, expiry/review time, and version. Post-incident, convert emergency changes into managed configuration and re-review.
 
-## 8. Deprecation, sunset và migration
+## 8. Deprecation, sunset, and migration
 
-Một API version cũ không nên tồn tại vô thời hạn. Mỗi version cần lifecycle state và ngày đánh giá/deprecation/sunset.
+Old API versions should not live forever. Every version needs lifecycle states and review/deprecation/sunset dates.
 
-Lifecycle tham khảo:
+Reference lifecycle:
 
 ~~~mermaid
 stateDiagram-v2
@@ -362,23 +362,23 @@ stateDiagram-v2
 
 ### 8.1. Deprecation plan
 
-Kế hoạch deprecation cần nêu:
+A deprecation plan should state:
 
-- Version/endpoint bị deprecate.
-- Replacement version và migration guide.
-- Consumer/partner bị ảnh hưởng.
-- Ngày bắt đầu deprecation và sunset.
-- Hỗ trợ song song trong bao lâu.
-- Cách đo traffic còn lại.
-- Owner chịu trách nhiệm liên hệ consumer.
-- Quy trình exception và ngày hết hạn.
-- Security fix hoặc compatibility issue có thể rút ngắn thời hạn.
+- Deprecated version/endpoint.
+- Replacement version and migration guide.
+- Impacted consumers/partners.
+- Deprecation start and sunset dates.
+- Parallel support duration.
+- How remaining traffic is measured.
+- Owner responsible for contacting consumers.
+- Exception workflow and expiry dates.
+- Security fixes or compatibility issues that can shorten timelines.
 
 ### 8.2. HTTP deprecation metadata
 
-Có thể dùng header Deprecation và Sunset theo quy ước phù hợp, cùng link tới migration documentation. Header chỉ là thông báo; catalog và consumer communication vẫn cần cập nhật. Gateway có thể thêm warning nhưng không nên làm sai response contract.
+Use `Deprecation` and `Sunset` headers according to applicable conventions, along with links to migration documentation. Headers are only notifications; catalogs and consumer outreach must still be updated. Gateways can inject warnings without breaking response contracts.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -387,214 +387,214 @@ Sunset: Thu, 31 Dec 2026 00:00:00 GMT
 Link: <https://developer.example.test/migrations/invoices-v2>; rel="deprecation"
 ~~~
 
-Giá trị ngày trong ví dụ chỉ minh họa format; production phải dùng ngày thực tế và kiểm tra cú pháp theo chuẩn đang áp dụng.
+Date values in this example illustrate formatting only; production must use actual dates and validate syntax against the applicable standard.
 
-### 8.3. Quyết định tắt version cũ
+### 8.3. Turning off legacy versions
 
-Trước khi tắt:
+Before disabling:
 
-1. Xác định consumer còn traffic.
-2. Phân biệt health check, scanner và request nghiệp vụ.
-3. Liên hệ owner/partner.
-4. Xác nhận consumer đã chuyển hoặc có exception.
-5. Kiểm tra data migration và workflow đang chạy.
-6. Thông báo sunset và hỗ trợ.
-7. Tắt canary trước, theo dõi lỗi.
-8. Thu hồi credential/route/certificate không còn cần.
-9. Xóa DNS, gateway route và backend khi đã xác minh không còn dependency.
-10. Cập nhật catalog thành retired và giữ version history.
+1. Identify consumers still sending traffic.
+2. Separate health checks, scanners, and real business requests.
+3. Contact owners/partners.
+4. Confirm consumers migrated or hold active exceptions.
+5. Check data migrations and in-flight workflows.
+6. Announce sunset and provide support.
+7. Disable via canary first while monitoring errors.
+8. Revoke unneeded credentials/routes/certificates.
+9. Remove DNS, gateway routes, and backends once zero dependencies are confirmed.
+10. Mark the catalog entry retired while retaining version history.
 
-Nếu version cũ có lỗ hổng nghiêm trọng, có thể phải suspend ngay. Ghi nhận tác động và cung cấp workaround/migration khẩn cấp.
+If an older version has a severe vulnerability, immediate suspension may be necessary. Document impact and provide emergency workarounds/migrations.
 
-## 9. Liên kết inventory với consumer và dependency
+## 9. Linking inventory with consumers and dependencies
 
-Biết endpoint tồn tại chưa đủ; cần biết ai đang gọi và endpoint phụ thuộc vào gì. Consumer inventory giúp xác định blast radius khi thay đổi hoặc incident.
+Knowing an endpoint exists is not enough; you must know who calls it and what it depends on. Consumer inventories quantify blast radius during changes or incidents.
 
 ### 9.1. Consumer registry
 
-Mỗi consumer nên có:
+Each consumer should record:
 
-- Client/service ID và owner.
-- Loại consumer: browser, mobile app, backend, partner, batch job.
-- API version và operation được sử dụng.
-- Environment và region.
-- Authentication method, issuer và credential reference.
-- Contact và support escalation.
-- Last seen và traffic baseline.
-- Data classification được phép nhận.
-- Migration status và exception expiry.
+- Client/service ID and owner.
+- Consumer type: browser, mobile app, backend, partner, batch job.
+- API versions and operations used.
+- Environment and region.
+- Authentication method, issuer, and credential reference.
+- Contact and support escalation path.
+- Last seen timestamp and traffic baseline.
+- Permitted data classification.
+- Migration status and exception expiry.
 
-Không lưu secret value trong consumer registry. Chỉ lưu secret reference/version hoặc credential identifier có thể truy vết.
+Never store secret values in the consumer registry. Store only traceable secret references/versions or credential identifiers.
 
 ### 9.2. Dependency map
 
-Ghi quan hệ giữa endpoint và:
+Record relationships between endpoints and:
 
-- Database/table/domain service.
-- Queue/topic/event schema.
-- Payment, identity, email hoặc storage provider.
-- DNS hostname, egress route và TLS trust.
-- Secret path/key version reference.
-- JWKS/issuer/introspection endpoint.
-- KMS/HSM operation.
+- Databases/tables/domain services.
+- Queues/topics/event schemas.
+- Payment, identity, email, or storage providers.
+- DNS hostnames, egress routes, and TLS trust anchors.
+- Secret paths/key version references.
+- JWKS/issuer/introspection endpoints.
+- KMS/HSM operations.
 
-Dependency map giúp trả lời: nếu payment provider bị lỗi hoặc secret version bị lộ, endpoint nào và tenant nào bị ảnh hưởng?
+A dependency map answers: if a payment provider fails or a secret version leaks, which endpoints and tenants are impacted?
 
 ### 9.3. Blast radius
 
-Đánh giá blast radius theo:
+Assess blast radius by:
 
-- Số API/endpoint dùng chung credential.
-- Số consumer và tenant.
-- Loại dữ liệu được đọc hoặc ghi.
-- Mức quyền của workload.
-- Số region/cluster có cùng policy hoặc key.
-- Side effect tài chính hoặc workflow.
-- Khả năng truy cập lateral sang service khác.
+- Number of APIs/endpoints sharing a credential.
+- Number of consumers and tenants.
+- Types of data read or written.
+- Workload privilege levels.
+- Number of regions/clusters sharing a policy or key.
+- Financial or workflow side effects.
+- Lateral reach to other services.
 
-Dùng credential dùng chung cho nhiều API làm blast radius lớn và khó quy trách nhiệm. Tách workload identity, secret và permission theo service giúp containment có mục tiêu hơn.
+Sharing one credential across many APIs enlarges blast radius and obscures accountability. Separating workload identities, secrets, and permissions per service enables targeted containment.
 
-## 10. Incident response gắn với API inventory
+## 10. Incident response tied to the API inventory
 
-Incident response là quy trình có thể kích hoạt khi phát hiện dấu hiệu compromise, abuse, data exposure, authentication failure bất thường hoặc dependency bị xâm nhập.
+Incident response triggers upon detecting signs of compromise, abuse, data exposure, anomalous authentication failures, or dependency compromise.
 
-Catalog giúp nhóm ứng cứu biết:
+The catalog tells responders:
 
-- Endpoint nào đang public hoặc partner-facing.
-- Owner và người có quyền thay đổi route/policy.
-- Consumer và tenant bị ảnh hưởng.
-- Dữ liệu được xử lý và retention.
-- Authentication/key version nào có hiệu lực.
-- Dependency nào cần kiểm tra hoặc liên hệ.
-- Dashboard, log, audit và runbook ở đâu.
+- Which endpoints are public or partner-facing.
+- Owners and individuals authorized to modify routes/policies.
+- Impacted consumers and tenants.
+- Processed data and retention policies.
+- Active authentication/key versions.
+- Dependencies to inspect or contact.
+- Where dashboards, logs, audits, and runbooks live.
 
-### 10.1. Phân loại incident API
+### 10.1. Classifying API incidents
 
-| Loại sự cố | Ví dụ | Ưu tiên ứng cứu |
+| Incident type | Example | Response priority |
 |---|---|---|
-| Authentication compromise | JWT signing key hoặc API key bị lộ | Revoke/rotate, xác minh token/traffic |
-| Authorization failure | BOLA, tenant isolation bypass | Chặn endpoint/action, xác định dữ liệu bị truy cập |
-| Data exposure | Response trả thừa PII hoặc export trái phép | Giới hạn truy cập, bảo toàn request/response evidence |
-| API abuse | Credential stuffing, scraping, resource exhaustion | Rate limit, challenge, quota và bảo vệ dependency |
-| SSRF/outbound abuse | API gọi URL nội bộ hoặc metadata endpoint | Chặn egress, preserve DNS/network evidence |
-| Webhook compromise | Signature bypass, replay, queue poisoning | Tắt ingress/consumer có kiểm soát, xác minh event |
-| Gateway/config compromise | Route public ngoài dự kiến hoặc WAF bị đổi | Khôi phục config, xác minh origin và traffic |
-| Dependency compromise | Provider, database, broker hoặc KMS bị xâm nhập | Cô lập integration và phối hợp owner/provider |
+| Authentication compromise | Leaked JWT signing key or API key | Revoke/rotate, inspect tokens/traffic |
+| Authorization failure | BOLA, tenant isolation bypass | Block endpoint/action, identify accessed data |
+| Data exposure | Responses leaking excess PII or unauthorized exports | Restrict access, preserve request/response evidence |
+| API abuse | Credential stuffing, scraping, resource exhaustion | Rate-limit, challenge, enforce quotas, protect dependencies |
+| SSRF/outbound abuse | API calling internal URLs or metadata endpoints | Block egress, preserve DNS/network evidence |
+| Webhook compromise | Signature bypass, replay, queue poisoning | Controlled ingress/consumer shutdown, verify events |
+| Gateway/config compromise | Unexpected public route or altered WAF | Restore config, verify origins and traffic |
+| Dependency compromise | Compromised provider, database, broker, or KMS | Isolate integration and coordinate with owner/provider |
 
 ### 10.2. Incident severity
 
-Severity nên xét:
+Severity should weigh:
 
-- Dữ liệu nhạy cảm đã bị đọc hoặc xuất ra ngoài chưa.
-- Có thay đổi dữ liệu hoặc giao dịch không thể đảo ngược không.
-- Credential có quyền rộng hay chỉ giới hạn một operation.
-- Có bao nhiêu tenant/consumer/region bị ảnh hưởng.
-- Hành vi còn đang diễn ra không.
-- Có dấu hiệu persistence hoặc lateral movement không.
-- Có yêu cầu thông báo theo hợp đồng/quy định không.
+- Whether sensitive data was read or exfiltrated.
+- Whether irreversible data changes or transactions occurred.
+- Whether credentials held broad privileges or single-operation scope.
+- How many tenants/consumers/regions are impacted.
+- Whether activity is ongoing.
+- Signs of persistence or lateral movement.
+- Contractual/regulatory notification requirements.
 
-Không chỉ dựa vào số lượng request. Một request thành công đọc dữ liệu tài chính của tenant khác có thể nghiêm trọng hơn hàng nghìn request bị WAF chặn.
+Do not judge solely by request volume. One successful request reading another tenant's financial data can be far more severe than thousands of requests blocked by the WAF.
 
 ## 11. Incident workflow: detect, triage, contain, recover
 
-### 11.1. Detect và triage
+### 11.1. Detect and triage
 
-Nguồn phát hiện:
+Detection sources:
 
-- Tỷ lệ 401/403/404/429 bất thường.
-- Access pattern vượt baseline.
-- Cross-tenant authorization denial hoặc success bất thường.
-- Token/key/certificate bị sử dụng từ môi trường/network lạ.
-- WAF, gateway, service mesh hoặc egress alert.
-- Queue backlog, duplicate event, DLQ tăng đột biến.
-- Secret manager/KMS access bất thường.
-- Provider báo abuse hoặc credential compromise.
+- Anomalous 401/403/404/429 rates.
+- Access patterns exceeding baseline.
+- Unusual cross-tenant authorization denials or successes.
+- Tokens/keys/certificates used from unfamiliar environments/networks.
+- WAF, gateway, service mesh, or egress alerts.
+- Spikes in queue backlog, duplicate events, or DLQ volume.
+- Unusual secret manager/KMS access.
+- Provider reports of abuse or credential compromise.
 
 Triage:
 
-1. Mở incident ID và chỉ định incident commander.
-2. Ghi thời điểm phát hiện, alert source và phạm vi ban đầu.
-3. Tra inventory theo API ID, endpoint, owner và consumer.
-4. Xác định version contract, implementation, policy và key đang chạy.
-5. Xác định tenant/object/data class liên quan.
-6. Kiểm tra traffic đang diễn ra và dependency bị ảnh hưởng.
-7. Chọn severity và quyết định containment.
+1. Open an incident ID and assign an incident commander.
+2. Record detection time, alert source, and initial scope.
+3. Look up API ID, endpoint, owner, and consumers in the inventory.
+4. Identify running contract, implementation, policy, and key versions.
+5. Identify affected tenants/objects/data classes.
+6. Inspect ongoing traffic and impacted dependencies.
+7. Set severity and choose containment actions.
 
 ### 11.2. Preserve evidence
 
-Thu thập trước khi retention hoặc runtime thay đổi làm mất dữ liệu:
+Collect before retention expiration or runtime changes destroy data:
 
-- Gateway/WAF access log, route và rule version.
-- Application log, trace, audit và request/operation ID.
-- Authentication/authorization decision, issuer, kid, policy version.
-- Database transaction/audit và queue offset/retry/DLQ metadata.
-- Secret manager/KMS access event và secret/key version reference.
-- DNS, TLS, network flow và upstream provider request ID.
-- Deployment/image digest, config và feature flag version.
+- Gateway/WAF access logs, routes, and rule versions.
+- Application logs, traces, audits, and request/operation IDs.
+- Authentication/authorization decisions, issuer, `kid`, policy version.
+- Database transactions/audits and queue offset/retry/DLQ metadata.
+- Secret manager/KMS access events and secret/key version references.
+- DNS, TLS, network flows, and upstream provider request IDs.
+- Deployment/image digests, configs, and feature flag versions.
 
-Ghi source, query/filter, time range, collector, timestamp, hash và nơi lưu. Giữ bản gốc read-only; phân tích trên working copy. Redact PII/secret trong bản làm việc nhưng không sửa bản gốc restricted nếu cần giữ tính chứng cứ.
+Record source, query/filter, time range, collector, timestamp, hash, and storage location. Keep originals read-only; analyze working copies. Redact PII/secrets in working copies without altering restricted originals when evidentiary integrity is required.
 
 ### 11.3. Contain
 
-Chọn biện pháp theo loại sự cố và blast radius:
+Choose actions matching the incident type and blast radius:
 
-- Tắt route hoặc method bị khai thác.
-- Siết WAF/gateway policy hoặc rate limit.
-- Revoke API key, token, certificate hoặc signing key.
-- Thu hồi session/refresh-token family.
-- Chặn egress destination hoặc cô lập workload.
-- Tạm dừng consumer/queue subscription có thể tạo side effect.
-- Giới hạn tenant hoặc operation bị ảnh hưởng.
-- Chặn origin direct access nếu gateway là trust boundary.
+- Disable the exploited route or method.
+- Tighten WAF/gateway policies or rate limits.
+- Revoke API keys, tokens, certificates, or signing keys.
+- Revoke sessions/refresh-token families.
+- Block egress destinations or isolate workloads.
+- Pause consumers/queue subscriptions capable of producing side effects.
+- Restrict affected tenants or operations.
+- Block direct origin access if the gateway is the trust boundary.
 
-Containment phải ghi actor, thời điểm, incident ID, change ID, policy/config version và kết quả. Không replay queue hoặc retry thao tác tài chính trước khi xác minh operation state.
+Containment actions must log actor, timestamp, incident ID, change ID, policy/config version, and outcome. Never replay queues or retry financial operations before verifying operation states.
 
-### 11.4. Eradicate và recover
+### 11.4. Eradicate and recover
 
-- Vá nguyên nhân gốc và thêm regression test.
-- Xoay credential/key bị ảnh hưởng tại issuer/provider.
-- Xác minh mọi instance/region nhận key/policy mới.
-- Khôi phục route theo canary.
-- Đối soát database, queue, provider và business state.
-- Xác minh tenant isolation, authorization và validation.
-- Theo dõi traffic, error rate, abuse signal và dependency health.
-- Mở lại endpoint khi owner/security approve theo severity.
+- Patch the root cause and add regression tests.
+- Rotate impacted credentials/keys at the issuer/provider.
+- Verify every instance/region received new keys/policies.
+- Restore routes via canary rollout.
+- Reconcile databases, queues, providers, and business states.
+- Verify tenant isolation, authorization, and validation.
+- Monitor traffic, error rates, abuse signals, and dependency health.
+- Reopen endpoints upon owner/security approval per severity.
 
 ### 11.5. Post-incident
 
-- Dựng timeline từ nguồn độc lập.
-- Xác định consumer, tenant, object và dữ liệu bị ảnh hưởng.
-- Phân biệt điều đã xác minh với giả thuyết.
-- Đánh giá credential, key và policy exposure.
-- Ghi evidence gap và giới hạn retention.
-- Tạo action item có owner/deadline.
-- Cập nhật catalog, runbook, threat model và version history.
-- Kiểm tra deprecation hoặc retire API cũ nếu đó là nguồn rủi ro.
+- Reconstruct timelines from independent sources.
+- Determine affected consumers, tenants, objects, and data.
+- Separate verified facts from hypotheses.
+- Assess credential, key, and policy exposure.
+- Document evidence gaps and retention limits.
+- Create action items with owners and deadlines.
+- Update catalogs, runbooks, threat models, and version histories.
+- Evaluate deprecating or retiring legacy APIs if they contributed to risk.
 
-## 12. Evidence cần liên kết với version và inventory
+## 12. Linking evidence to versions and inventory
 
-Khi điều tra, chỉ có request ID chưa đủ. Cần biết request đã đi qua contract, implementation, policy và dependency version nào.
+During an investigation, a request ID alone is insufficient. You must know which contract, implementation, policy, and dependency versions handled the request.
 
-| Evidence field | Dùng để xác định |
+| Evidence field | Used to identify |
 |---|---|
-| API ID và operation ID | API/endpoint bị gọi |
-| Contract version | Schema và semantics được công bố |
-| Implementation release/image digest | Code thực tế đang chạy |
-| Gateway route/config version | Routing, TLS và edge policy |
-| Authorization policy version | Quy tắc allow/deny |
-| Issuer, audience, kid | Trust source và key xác minh |
-| Secret/key version reference | Credential/key metadata đã được dùng |
-| Schema/event version | Message được publish/consume |
+| API ID and operation ID | Called API/endpoint |
+| Contract version | Published schema and semantics |
+| Implementation release/image digest | Actual running code |
+| Gateway route/config version | Routing, TLS, and edge policies |
+| Authorization policy version | Allow/deny rules |
+| Issuer, audience, `kid` | Trust source and verification key |
+| Secret/key version reference | Credential/key metadata used |
+| Schema/event version | Published/consumed messages |
 | Dependency/provider API version | Upstream contract |
-| Consumer/client ID | Caller hoặc nhóm client |
-| Tenant/object reference | Phạm vi dữ liệu và đối tượng |
-| Deployment/config change ID | Thay đổi có thể liên quan |
+| Consumer/client ID | Caller or client group |
+| Tenant/object reference | Data and object scope |
+| Deployment/config change ID | Potentially related changes |
 
-Version phải được ghi tại thời điểm request hoặc có cách tái dựng chính xác. Chỉ biết version hiện tại sau incident không đủ nếu deployment/policy đã thay đổi.
+Versions must be recorded at request time or be deterministically reconstructible. Knowing only the current version post-incident is insufficient if deployments or policies changed in between.
 
-## 13. Mẫu API inventory record
+## 13. Sample API inventory record
 
-Ví dụ YAML rút gọn cho một endpoint:
+Abbreviated YAML example for an endpoint:
 
 ~~~yaml
 api:
@@ -640,9 +640,9 @@ api:
         runbook: billing-api-incident
 ~~~
 
-Đây là cấu trúc minh họa, không phải schema chuẩn bắt buộc. Tránh đưa secret value vào catalog; issuer, audience, policy và dependency reference phải trỏ đến cấu hình được quản lý. Catalog cần validation và owner review để tránh trở thành tài liệu lỗi thời.
+This is an illustrative structure, not a mandatory standard schema. Never put secret values in the catalog; issuer, audience, policy, and dependency references must point to managed configuration. Catalogs require validation and owner reviews to avoid becoming stale documentation.
 
-## 14. Mẫu version lifecycle record
+## 14. Sample version lifecycle record
 
 ~~~yaml
 apiId: billing-invoices
@@ -668,146 +668,146 @@ security:
     - legacy-scope-model
 ~~~
 
-Ví dụ cho thấy version contract và policy version là hai metadata riêng. Nếu v1 có security limitation, catalog phải ghi rõ và có kế hoạch xử lý; không dùng deprecation như lý do để bỏ giám sát endpoint cũ.
+This example shows that contract version and policy version are distinct metadata fields. If v1 has security limitations, the catalog must document them alongside a remediation plan; never use deprecation as an excuse to stop monitoring legacy endpoints.
 
-## 15. CI/CD và governance
+## 15. CI/CD and governance
 
-Versioning và inventory cần được kiểm tra trong quy trình phát triển, không chỉ cập nhật sau khi release.
+Versioning and inventory must be enforced within the development workflow, not updated only as an afterthought post-release.
 
 ### 15.1. Pull request checks
 
-- OpenAPI/AsyncAPI lint và schema validation.
-- Contract diff và breaking-change detection.
-- Endpoint mới có owner và API ID.
-- Endpoint có authentication requirement hoặc public exception được phê duyệt.
-- Function/object authorization reference có mặt.
-- Data classification và retention được khai báo.
-- Rate limit, payload size và idempotency được định nghĩa cho operation phù hợp.
-- Dependency và consumer được cập nhật.
-- Security test cho BOLA, tenant isolation, mass assignment và error behavior.
-- Version/deprecation metadata đúng.
+- OpenAPI/AsyncAPI linting and schema validation.
+- Contract diffs and breaking-change detection.
+- New endpoints declare an owner and API ID.
+- Endpoints declare authentication requirements or an approved public exception.
+- Function/object authorization references are present.
+- Data classification and retention are declared.
+- Rate limits, payload sizes, and idempotency are defined for relevant operations.
+- Dependencies and consumers are updated.
+- Security tests cover BOLA, tenant isolation, mass assignment, and error behavior.
+- Version/deprecation metadata is valid.
 
 ### 15.2. Release gates
 
-Trước production:
+Before production:
 
-1. Security review cho endpoint/action mới hoặc thay đổi quyền.
-2. Contract compatibility test với consumer quan trọng.
-3. Integration test qua gateway và application.
-4. Authorization test ở function và object level.
-5. Abuse/resource limit test.
-6. Logging/audit/trace field được kiểm tra redaction.
-7. Runbook, dashboard và on-call owner tồn tại.
-8. API inventory được cập nhật và gắn release/config version.
+1. Security review for new endpoints/actions or permission changes.
+2. Contract compatibility tests with critical consumers.
+3. Integration tests across gateway and application.
+4. Authorization tests at function and object levels.
+5. Abuse/resource limit tests.
+6. Redaction verification on logging/audit/trace fields.
+7. Runbooks, dashboards, and on-call owners exist.
+8. API inventory is updated and linked to release/config versions.
 
 ### 15.3. Runtime governance
 
-Sau release:
+Post-release:
 
-- So sánh route thực tế với catalog.
-- Phát hiện endpoint không có owner.
-- Phát hiện version retired vẫn có traffic.
-- Phát hiện security policy drift.
-- Theo dõi consumer migration.
-- Đánh giá credential/key rotation và dependency health.
-- Cảnh báo khi audit/telemetry bị gián đoạn.
+- Compare live routes against the catalog.
+- Detect ownerless endpoints.
+- Detect traffic on retired versions.
+- Detect security policy drift.
+- Track consumer migrations.
+- Review credential/key rotations and dependency health.
+- Alert when audit/telemetry pipelines are disrupted.
 
-## 16. Kiểm thử kiến trúc tham chiếu
+## 16. Testing the reference architecture
 
-| Nhóm test | Tình huống | Kết quả mong đợi |
+| Test category | Scenario | Expected outcome |
 |---|---|---|
-| Inventory completeness | Gateway có route không có catalog entry | Finding có owner xử lý |
-| Ownership | API active không có technical/security owner | Release gate từ chối hoặc exception có hạn |
-| Endpoint security | Endpoint mới thiếu auth policy | Không được publish ngoài public exception đã duyệt |
-| Object authorization | Thay object ID sang tenant khác | Không đọc/sửa được dữ liệu ngoài tenant |
-| Version compatibility | Xóa field đang được consumer dùng | Breaking change được phát hiện |
-| Security compatibility | v2 vô tình bỏ scope hoặc object policy | Security test thất bại |
-| Deprecation | Version deprecated vẫn có traffic | Consumer/owner được xác định và cảnh báo |
-| Zombie API | Route retired còn truy cập | Phát hiện và xử lý theo decommission plan |
-| Policy version | Policy thay đổi giữa incident | Có thể xác định version tại thời điểm request |
-| Incident evidence | Request đi qua gateway/app/DB/queue | Correlation và evidence liên kết được |
-| Containment | Revoke key hoặc disable route | Propagation được xác minh mọi instance/region |
-| Recovery | Mở lại endpoint sau remediation | Regression/security tests pass |
-| Dependency failure | Provider/broker/KMS lỗi | Degraded behavior đúng policy, không fail open ngoài chủ đích |
-| Audit integrity | Workload cố xóa audit | Bị chặn hoặc có bản sao độc lập |
+| Inventory completeness | Gateway exposes a route missing from catalog | Finding created with assigned owner |
+| Ownership | Active API lacks technical/security owner | Release gate rejects or requires time-bound exception |
+| Endpoint security | New endpoint lacks auth policy | Blocked from publishing absent approved public exception |
+| Object authorization | Swapping object ID to another tenant | Cannot read/modify out-of-tenant data |
+| Version compatibility | Removing a field in active consumer use | Breaking change detected |
+| Security compatibility | v2 accidentally drops scope or object policy | Security tests fail |
+| Deprecation | Deprecated version still receives traffic | Consumer/owner identified and alerted |
+| Zombie API | Retired route still reachable | Detected and handled per decommission plan |
+| Policy version | Policy changed between incident and investigation | Exact version at request time reconstructible |
+| Incident evidence | Request traverses gateway/app/DB/queue | Correlation and evidence link cleanly |
+| Containment | Key revoked or route disabled | Propagation verified across all instances/regions |
+| Recovery | Endpoint reopened after remediation | Regression/security tests pass |
+| Dependency failure | Provider/broker/KMS fails | Degraded behavior matches policy, no unintended fail-open |
+| Audit integrity | Workload attempts to delete audits | Blocked or independent copy preserved |
 
-### 16.1. Diễn tập deprecation
+### 16.1. Deprecation drill
 
-Chọn một API version có nhiều consumer. Xác định traffic, liên hệ owner, phát hành warning, đo migration và tắt theo canary. Kiểm tra consumer chưa chuyển có được nhận diện và exception có expiry không. Xác minh route đã tắt thực sự ở edge và origin, không chỉ đổi trạng thái catalog.
+Pick an API version with multiple consumers. Measure traffic, contact owners, emit deprecation warnings, track migration, and disable via canary. Verify unmigrated consumers are identified and exceptions carry expiries. Confirm the route is actually disabled at both edge and origin, not merely marked in the catalog.
 
-### 16.2. Diễn tập incident
+### 16.2. Incident drill
 
-Kịch bản: một partner dùng API key cũ gọi endpoint export; key xuất hiện trong log của một job; endpoint v1 vẫn public và có quyền rộng.
+Scenario: a partner uses an old API key to call an export endpoint; the key appears in a job log; endpoint v1 remains public with overly broad permissions.
 
-Nhóm cần:
+The team must:
 
-1. Tra API inventory để xác định owner, consumer, data class và dependency.
-2. Xác định key ID, scope, version và endpoint/tenant đã sử dụng.
-3. Bảo toàn gateway, app, audit và provider evidence.
-4. Revoke key ở hệ thống cấp phát và kiểm tra propagation.
-5. Giới hạn endpoint export hoặc chuyển sang policy chặt hơn.
-6. Đánh giá dữ liệu đã export và tenant bị ảnh hưởng.
-7. Cập nhật consumer sang version mới với permission tối thiểu.
-8. Decommission v1 sau khi xác minh không còn consumer hợp lệ.
-9. Thêm regression test và cập nhật inventory/runbook.
+1. Query the API inventory to identify owner, consumer, data class, and dependencies.
+2. Identify key ID, scopes, version, and endpoints/tenants used.
+3. Preserve gateway, app, audit, and provider evidence.
+4. Revoke the key at the issuing system and verify propagation.
+5. Restrict the export endpoint or switch to a tighter policy.
+6. Assess exported data and impacted tenants.
+7. Migrate the consumer to the newer version with least-privilege permissions.
+8. Decommission v1 after confirming zero valid consumers remain.
+9. Add regression tests and update inventory/runbooks.
 
-## 17. Chỉ số vận hành và security posture
+## 17. Operational metrics and security posture
 
-Theo dõi chỉ số giúp biết inventory và version lifecycle có thực sự được duy trì:
+Tracking metrics shows whether the inventory and version lifecycle are genuinely maintained:
 
-- Tỷ lệ API/endpoint có owner và security contact.
-- Tỷ lệ endpoint có contract và data classification.
-- Số shadow/zombie API được phát hiện.
-- Số version deprecated còn traffic.
-- Số consumer chưa migration và số exception quá hạn.
-- Tỷ lệ endpoint có function/object authorization test.
-- Tỷ lệ request có correlation ID và audit cho action nhạy cảm.
-- Thời gian phát hiện route/policy drift.
-- Thời gian revoke credential và propagation đến mọi region.
-- Thời gian xác định blast radius sau incident.
-- Tỷ lệ incident có evidence manifest và timeline.
-- Số dependency không có owner hoặc runbook.
+- Percentage of APIs/endpoints with owners and security contacts.
+- Percentage of endpoints with contracts and data classifications.
+- Count of shadow/zombie APIs discovered.
+- Count of deprecated versions still receiving traffic.
+- Count of unmigrated consumers and expired exceptions.
+- Percentage of endpoints with function/object authorization tests.
+- Percentage of requests with correlation IDs and audits on sensitive actions.
+- Time to detect route/policy drift.
+- Time to revoke credentials and propagate to all regions.
+- Time to determine blast radius after an incident.
+- Percentage of incidents with evidence manifests and timelines.
+- Count of dependencies lacking owners or runbooks.
 
-Không tối ưu metric bằng cách làm đẹp con số. Ví dụ, đánh dấu mọi endpoint là retired không làm giảm rủi ro nếu route vẫn phục vụ traffic. Kết hợp catalog với runtime discovery và kiểm tra thực tế.
+Do not game metrics to make numbers look good. For instance, marking every endpoint retired does not reduce risk if routes still serve traffic. Pair catalogs with runtime discovery and real checks.
 
-## 18. Những sai lầm thường gặp
+## 18. Common mistakes
 
-- **Inventory chỉ liệt kê base URL:** không biết method, operation, data, permission và consumer.
-- **Chỉ dựa vào OpenAPI:** contract có thể khác route đang deploy.
-- **Không có owner:** incident không biết ai có quyền và trách nhiệm xử lý.
-- **Không inventory consumer:** deprecation hoặc security change gây outage bất ngờ.
-- **Gộp contract version với policy version:** không tái dựng được rule đã áp dụng.
-- **Chỉ version hóa path:** schema, event, key, config và dependency không được quản lý.
-- **Coi mọi schema change là tương thích:** semantic hoặc security behavior có thể đã thay đổi.
-- **Giữ API cũ vô thời hạn:** endpoint không còn owner vẫn là attack surface.
-- **Tắt route chỉ trong catalog:** gateway hoặc origin vẫn phục vụ endpoint.
-- **Không phát hiện shadow API:** endpoint ngoài quy trình review vẫn truy cập được.
-- **Không ghi version vào audit:** không biết code/policy nào đã xử lý request.
-- **Containment không kiểm tra propagation:** một region vẫn chấp nhận key hoặc policy cũ.
-- **Replay queue khi điều tra:** tạo thêm side effect và làm sai evidence.
-- **Dựa vào metric tổng hợp để kết luận:** thiếu request-level evidence.
-- **Không cập nhật inventory sau incident:** cùng một điểm yếu có thể tái xuất hiện.
+- **Inventory lists only base URLs:** lacks methods, operations, data, permissions, and consumers.
+- **Relying solely on OpenAPI:** contracts can diverge from deployed routes.
+- **Missing owners:** during an incident, no one knows who has authority and responsibility to act.
+- **Missing consumer inventory:** deprecations or security changes cause unexpected outages.
+- **Conflating contract version with policy version:** impossible to reconstruct which rules applied.
+- **Versioning only paths:** schemas, events, keys, configs, and dependencies go unmanaged.
+- **Assuming all schema changes are compatible:** semantics or security behavior may have shifted.
+- **Keeping legacy APIs indefinitely:** unowned endpoints remain active attack surface.
+- **Disabling routes only in the catalog:** gateways or origins continue serving endpoints.
+- **Not detecting shadow APIs:** unreviewed endpoints remain reachable.
+- **Not recording versions in audits:** unable to determine which code/policy processed a request.
+- **Containment without verifying propagation:** one region still accepts old keys or policies.
+- **Replaying queues during investigation:** creates extra side effects and corrupts evidence.
+- **Relying on aggregate metrics for conclusions:** lacks request-level evidence.
+- **Failing to update inventory post-incident:** the same weakness can reappear.
 
-## 19. Checklist trước khi phát hành
+## 19. Pre-release checklist
 
-- [ ] API, service, endpoint và operation có ID ổn định.
-- [ ] Mỗi API có business owner, technical owner và security contact.
-- [ ] Inventory mô tả consumer, environment, exposure và lifecycle.
-- [ ] Endpoint ghi data classification, read/write/export và tenant boundary.
-- [ ] Authentication, function permission và object policy được khai báo riêng.
-- [ ] Dependency map có database, queue, provider, identity, secret manager và KMS liên quan.
-- [ ] Contract, schema, policy, implementation, config và key version được phân biệt.
-- [ ] OpenAPI/AsyncAPI được lint, review và contract-test trong CI.
-- [ ] Breaking change và security change có đánh giá consumer impact.
-- [ ] Deprecation có replacement, migration guide, deadline và owner.
-- [ ] Shadow/zombie/undocumented API được phát hiện từ runtime discovery.
-- [ ] Route retired được tắt ở gateway và origin, không chỉ cập nhật catalog.
-- [ ] Request/audit record có API ID, operation ID và version tại thời điểm xử lý.
-- [ ] Incident runbook liên kết endpoint, owner, consumer, dependency và evidence source.
-- [ ] Có quy trình preserve evidence, containment, revoke, recovery và post-incident.
-- [ ] Revoke key/policy được xác minh trên mọi instance/region.
-- [ ] CI có security test cho authentication, BOLA, tenant isolation, abuse và error behavior.
-- [ ] Dashboard/alert theo dõi version drift, consumer migration và dependency health.
-- [ ] Inventory được cập nhật sau release, incident và decommission.
+- [ ] APIs, services, endpoints, and operations have stable IDs.
+- [ ] Every API has a business owner, technical owner, and security contact.
+- [ ] Inventory documents consumers, environments, exposure, and lifecycle states.
+- [ ] Endpoints record data classification, read/write/export behavior, and tenant boundaries.
+- [ ] Authentication, function permissions, and object policies are declared separately.
+- [ ] Dependency map covers relevant databases, queues, providers, identity, secret managers, and KMS.
+- [ ] Contract, schema, policy, implementation, config, and key versions are distinguished.
+- [ ] OpenAPI/AsyncAPI specs are linted, reviewed, and contract-tested in CI.
+- [ ] Breaking changes and security changes undergo consumer impact assessment.
+- [ ] Deprecations include replacements, migration guides, deadlines, and owners.
+- [ ] Shadow/zombie/undocumented APIs are detected via runtime discovery.
+- [ ] Retired routes are disabled at gateway and origin, not only updated in the catalog.
+- [ ] Request/audit records capture API ID, operation ID, and active versions at processing time.
+- [ ] Incident runbooks link endpoints, owners, consumers, dependencies, and evidence sources.
+- [ ] Procedures cover evidence preservation, containment, revocation, recovery, and post-incident review.
+- [ ] Key/policy revocations are verified across all instances/regions.
+- [ ] CI includes security tests for authentication, BOLA, tenant isolation, abuse, and error behavior.
+- [ ] Dashboards/alerts monitor version drift, consumer migration, and dependency health.
+- [ ] Inventory is updated after releases, incidents, and decommissions.
 
-Versioning, inventory và incident response tạo thành một hệ thống quản trị API liên tục. Inventory cho biết bề mặt tấn công và người chịu trách nhiệm; versioning cho biết contract, policy và implementation nào đang có hiệu lực; incident response dùng các dữ liệu đó để khoanh vùng và khôi phục có kiểm chứng. Khi ba năng lực được liên kết ở cấp endpoint, object và business flow, tổ chức có thể thay đổi API an toàn hơn và xử lý sự cố nhanh, chính xác hơn.
+Versioning, inventory, and incident response form a continuous API governance system. Inventory exposes the attack surface and accountable owners; versioning tracks which contracts, policies, and implementations are in force; incident response uses that data to contain and recover verifiably. When all three capabilities are linked at the endpoint, object, and business-flow levels, organizations can evolve APIs more safely and respond to incidents faster and more accurately.

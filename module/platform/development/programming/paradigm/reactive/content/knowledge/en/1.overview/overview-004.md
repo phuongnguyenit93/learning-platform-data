@@ -1,60 +1,60 @@
-# Một ví dụ xuyên suốt: tìm kiếm gợi ý khi người dùng nhập
+# A running example: typeahead search suggestions as the user types
 
-Hãy hình dung một ô tìm kiếm sản phẩm. Người dùng gõ `c`, rồi `ca`, `cat` và tiếp tục sửa từ khóa. Ứng dụng cần hiển thị gợi ý nhanh, tránh gửi một truy vấn cho từng phím bấm, không để kết quả của từ khóa cũ ghi đè kết quả mới, và vẫn hoạt động khi dịch vụ tìm kiếm chậm hoặc gặp lỗi.
+Imagine a product search box. The user types `c`, then `ca`, `cat`, and continues editing the keyword. The application needs to display suggestions quickly, avoid sending a query on every single keystroke, prevent results from an older keyword from overwriting newer results, and continue functioning when the search service is slow or encounters an error.
 
-Đây là một ví dụ phù hợp để học lập trình phản ứng trong Java. Ta xem mỗi thay đổi của ô nhập là một sự kiện, đưa các sự kiện vào một luồng, rồi mô tả cách chuẩn hóa, trì hoãn, loại bỏ truy vấn trùng, gọi dịch vụ tìm kiếm và phát kết quả. Ví dụ cũng cho thấy vai trò riêng của `Mono`, `Flux`, các toán tử Reactor, scheduler, Reactive Streams và kiểm thử.
+This is a fitting example for learning reactive programming in Java. We treat each change in the input box as an event, feed the events into a stream, and describe how to normalize, delay, deduplicate, call the search service, and emit results. The example also illustrates the distinct roles of `Mono`, `Flux`, Reactor operators, schedulers, Reactive Streams, and testing.
 
-## 1. Bài toán và luồng sự kiện
+## 1. The problem and event stream
 
-Một cách xử lý tuần tự đơn giản là gọi tìm kiếm ngay sau mỗi lần người dùng nhập. Cách này có hai vấn đề thường gặp:
+A simple sequential approach calls search immediately after each user input. This approach has two common issues:
 
-- Nhiều truy vấn gần giống nhau được gửi liên tiếp trong lúc người dùng vẫn đang gõ.
-- Truy vấn cũ có thể hoàn tất sau truy vấn mới. Nếu ứng dụng hiển thị mọi kết quả ngay khi nhận được, gợi ý của từ khóa cũ có thể xuất hiện sau gợi ý mới.
+- Multiple nearly identical queries are sent consecutively while the user is still typing.
+- An older query may finish after a newer query. If the application displays every result as soon as it arrives, suggestions for an outdated keyword may appear after newer suggestions.
 
-Ta muốn hành vi sau:
+We want the following behavior:
 
-1. Nhận sự kiện thay đổi nội dung ô tìm kiếm.
-2. Chuẩn hóa chuỗi, chẳng hạn bỏ khoảng trắng ở hai đầu.
-3. Chờ một khoảng ngắn sau lần nhập gần nhất, ví dụ 250 ms.
-4. Bỏ qua từ khóa trùng với từ khóa đã xử lý.
-5. Nếu từ khóa quá ngắn, phát trạng thái rỗng và dừng truy vấn đang chạy.
-6. Nếu từ khóa hợp lệ, tìm tối đa 10 gợi ý.
-7. Chỉ hiển thị trạng thái và kết quả của từ khóa hiện hành.
-8. Chuyển lỗi dịch vụ đã biết thành trạng thái có thể hiển thị cho người dùng.
+1. Receive input box content-change events.
+2. Normalize the string, such as trimming leading and trailing whitespace.
+3. Wait for a short interval after the latest input, for example 250 ms.
+4. Skip keywords identical to the previously processed keyword.
+5. If the keyword is too short, emit an empty state and stop any running query.
+6. If the keyword is valid, fetch at most 10 suggestions.
+7. Display only the status and results for the current keyword.
+8. Convert known service errors into a state that can be displayed to the user.
 
-Sơ đồ tổng quát:
+High-level diagram:
 
 ~~~mermaid
 flowchart LR
-    A["Sự kiện nhập"] --> B["Flux<String>"]
-    B --> C["Chuẩn hóa"]
+    A["Input events"] --> B["Flux<String>"]
+    B --> C["Normalize"]
     C --> D["debounce 250 ms"]
     D --> E["distinctUntilChanged"]
     E --> F["switchMap"]
-    F --> G{"Từ khóa đủ dài?"}
-    G -- "Chưa" --> H["Trạng thái rỗng"]
-    G -- "Đủ" --> I["Flux<Suggestion>"]
+    F --> G{"Keyword long enough?"}
+    G -- "No" --> H["Empty state"]
+    G -- "Yes" --> I["Flux<Suggestion>"]
     I --> J["take(10), collectList"]
     J --> K["Mono<List<Suggestion>>"]
     K --> L["SearchView"]
-    H --> M["Subscriber / giao diện"]
+    H --> M["Subscriber / UI"]
     L --> M
 ~~~
 
-Trong ví dụ này, `Flux<String>` đại diện cho chuỗi sự kiện từ ô nhập. Nguồn sự kiện có thể là một kênh WebSocket hoặc RSocket mà adapter chuyển thành Publisher. Nếu ứng dụng chỉ dùng REST thông thường, mỗi HTTP request thường mang một từ khóa riêng; trình duyệt cần debounce hoặc hủy request ở phía client để tạo hành vi tương tự. Một endpoint REST đơn lẻ không tự nhìn thấy toàn bộ lịch sử phím bấm.
+In this example, `Flux<String>` represents the sequence of events from the input box. The event source might be a WebSocket or RSocket channel whose adapter converts inputs into a Publisher. If the application only uses standard REST, each HTTP request usually carries a single keyword; the browser needs to debounce or cancel requests on the client side to achieve similar behavior. A standalone REST endpoint cannot observe the entire keystroke history on its own.
 
-Publisher tuân theo Reactive Streams không phát `null`. Khi người dùng xóa ô tìm kiếm, adapter gửi chuỗi rỗng để biểu diễn thay đổi đó.
+A Reactive Streams compliant Publisher does not emit `null`. When the user clears the search box, the adapter sends an empty string to represent that change.
 
-## 2. Chọn Mono và Flux cho từng loại dữ liệu
+## 2. Choosing Mono and Flux for each data type
 
-Trong Project Reactor:
+In Project Reactor:
 
-- `Flux<T>` biểu diễn một Publisher có thể phát không, một hoặc nhiều phần tử. Chuỗi sự kiện nhập là `Flux<String>`; kết quả tìm kiếm cũng có thể là `Flux<Suggestion>`.
-- `Mono<T>` biểu diễn một Publisher có thể phát không hoặc một phần tử. Khi cần trả một danh sách gợi ý đã gom lại, `Mono<List<Suggestion>>` là kiểu phù hợp.
+- `Flux<T>` represents a Publisher that can emit zero, one, or many elements. The input event sequence is `Flux<String>`; search results can also be `Flux<Suggestion>`.
+- `Mono<T>` represents a Publisher that can emit zero or one element. When returning an aggregated list of suggestions, `Mono<List<Suggestion>>` is the appropriate type.
 
-Hai kiểu này đều tuân theo hợp đồng Publisher của Reactive Streams. Chúng mô tả dữ liệu sẽ được phát khi có subscriber đăng ký; việc tạo pipeline thường chưa thực hiện truy vấn ngay lập tức.
+Both types follow the Reactive Streams Publisher contract. They describe data to be emitted when a subscriber subscribes; constructing the pipeline typically does not execute queries immediately.
 
-Ta dùng các kiểu dữ liệu nhỏ để biểu diễn kết quả:
+We use small data types to represent results:
 
 ~~~java
 record Suggestion(String id, String title) {}
@@ -86,7 +86,7 @@ record SearchView(
 }
 ~~~
 
-Hợp đồng của dịch vụ tìm kiếm trả về một luồng gợi ý:
+The search service contract returns a stream of suggestions:
 
 ~~~java
 interface CatalogSearch {
@@ -94,11 +94,11 @@ interface CatalogSearch {
 }
 ~~~
 
-Nguồn tìm kiếm có thể là repository reactive, một HTTP client reactive hoặc một dịch vụ khác có khả năng phát kết quả theo luồng. Nếu tầng dữ liệu chỉ có API đồng bộ, cần xử lý riêng việc gọi mã chặn; phần scheduler ở dưới sẽ giải thích cách đó.
+The search source can be a reactive repository, a reactive HTTP client, or another service capable of streaming results. If the data layer only provides a synchronous API, blocking calls must be handled separately; the scheduler section below explains how.
 
-## 3. Xây dựng pipeline tìm kiếm
+## 3. Building the search pipeline
 
-Đây là phần chính của ví dụ. Ta nhận một `Flux<String>` các thay đổi của ô nhập và trả về `Flux<SearchView>` gồm trạng thái đang tìm, kết quả hoặc trạng thái lỗi có thể xử lý.
+This is the core of the example. We accept a `Flux<String>` of input box changes and return a `Flux<SearchView>` containing loading status, results, or a handleable error state.
 
 ~~~java
 import java.time.Duration;
@@ -144,45 +144,45 @@ final class SuggestionService {
 }
 ~~~
 
-`SearchUnavailableException` là ngoại lệ nghiệp vụ do tầng tìm kiếm định nghĩa khi dịch vụ không thể phục vụ truy vấn. Trong dự án thực tế, cần thay bằng kiểu lỗi và quy tắc xử lý phù hợp với hệ thống.
+`SearchUnavailableException` is a business exception defined by the search layer when the service cannot serve the query. In a real project, replace it with the error types and handling rules appropriate to the system.
 
-Pipeline được ghép từ các bước có trách nhiệm riêng:
+The pipeline is assembled from steps with distinct responsibilities:
 
-**`map` — chuẩn hóa đầu vào.** Adapter biểu diễn thao tác xóa ô bằng chuỗi rỗng; `trim()` bỏ khoảng trắng ở hai đầu. Việc chuẩn hóa trước khi so sánh giúp các giá trị như `"cat"` và `" cat "` được xem là cùng một từ khóa.
+**`map` — normalize input.** The adapter represents clearing the box with an empty string; `trim()` strips leading and trailing whitespace. Normalizing before comparing ensures values like `"cat"` and `" cat "` are treated as the same keyword.
 
-**`debounce` — chờ người dùng tạm ngừng nhập.** Với khoảng 250 ms, toán tử chỉ phát giá trị mới nhất sau khi không có sự kiện tiếp theo trong khoảng thời gian đó. Khi người dùng gõ nhanh, nhiều giá trị trung gian được gộp lại thành một truy vấn. Thời gian này là lựa chọn trải nghiệm người dùng; có thể điều chỉnh theo độ trễ mạng và đặc điểm tìm kiếm.
+**`debounce` — wait for the user to pause typing.** With a 250 ms window, the operator emits only the latest value after no subsequent event arrives within that duration. When the user types rapidly, multiple intermediate values collapse into a single query. This duration is a UX choice and can be tuned according to network latency and search characteristics.
 
-**`distinctUntilChanged` — bỏ từ khóa liên tiếp bị lặp.** Nếu nội dung sau chuẩn hóa giống hệt giá trị vừa xử lý, pipeline không phát lại truy vấn. Toán tử mặc định so sánh bằng `equals`; với kiểu dữ liệu phức tạp, có thể cần cung cấp cách so sánh riêng.
+**`distinctUntilChanged` — skip consecutive duplicate keywords.** If the normalized content is identical to the previously processed value, the pipeline does not re-issue the query. By default, the operator compares using `equals`; for complex data types, a custom comparison may be needed.
 
-**`switchMap` — chuyển sang truy vấn mới nhất.** Khi từ khóa mới đã qua debounce, `switchMap` hủy subscription của luồng tìm kiếm trước đó và đăng ký luồng mới. Nhờ vậy, kết quả phát muộn từ truy vấn cũ không tiếp tục đi ra downstream. Đây là lựa chọn phù hợp với tìm kiếm gợi ý vì giá trị mới nhất thường thay thế giá trị cũ.
+**`switchMap` — switch to the latest query.** When a new keyword passes debounce, `switchMap` cancels the subscription to the previous search stream and subscribes to the new stream. Consequently, late results from an old query no longer flow downstream. This is the right fit for typeahead search because the newest value supersedes older ones.
 
-**Kiểm tra độ dài bên trong `search`.** Nếu chuỗi ngắn hơn hai ký tự, hàm trả trạng thái rỗng. Bước này được đặt bên trong hàm mà `switchMap` gọi. Vì thế, khi người dùng xóa bớt ký tự và từ khóa mới quá ngắn, subscription tìm kiếm trước đó cũng bị hủy. Nếu dùng `filter` để loại từ khóa ngắn trước `switchMap`, sự kiện bị lọc sẽ không đến được `switchMap`; truy vấn cũ có thể tiếp tục chạy.
+**Length check inside `search`.** If the string is shorter than two characters, the method returns an empty state. This step is placed inside the function called by `switchMap`. Thus, when the user deletes characters and the new keyword becomes too short, any previous search subscription is also canceled. If `filter` were used to discard short keywords before `switchMap`, filtered events would never reach `switchMap`, allowing the old query to keep running.
 
-**`take(10)` và `collectList`.** `take(10)` giới hạn tối đa mười gợi ý cho một truy vấn và hủy upstream khi đã nhận đủ mười phần tử. `collectList()` gom các phần tử thành một `Mono<List<Suggestion>>`; nếu không có gợi ý, nó vẫn phát một danh sách rỗng khi upstream hoàn tất.
+**`take(10)` and `collectList`.** `take(10)` limits suggestions to at most ten per query and cancels upstream once ten elements are received. `collectList()` collects elements into a `Mono<List<Suggestion>>`; if there are no suggestions, it still emits an empty list when upstream completes.
 
-**`Flux.concat` — phát trạng thái theo thứ tự.** Giao diện nhận `LOADING` trước, rồi nhận `READY` hoặc `UNAVAILABLE` sau khi truy vấn kết thúc. Cả hai trạng thái đều gắn với cùng từ khóa để giao diện biết kết quả thuộc truy vấn nào.
+**`Flux.concat` — emit states in order.** The UI receives `LOADING` first, followed by `READY` or `UNAVAILABLE` after the query finishes. Both states carry the same keyword so the UI knows which query the result belongs to.
 
-## 4. Vì sao cần switchMap để tránh kết quả cũ?
+## 4. Why is switchMap needed to avoid stale results?
 
-Giả sử người dùng nhập `"ca"` rồi nhanh chóng nhập `"cat"`. Truy vấn `"ca"` có thể mất 600 ms, còn truy vấn `"cat"` chỉ mất 120 ms. Nếu dùng `flatMap`, cả hai truy vấn có thể chạy đồng thời và kết quả của `"ca"` có thể đến sau `"cat"`.
+Suppose the user types `"ca"` and then quickly types `"cat"`. The `"ca"` query might take 600 ms, while the `"cat"` query takes only 120 ms. If `flatMap` were used, both queries could run concurrently and the `"ca"` results might arrive after `"cat"`.
 
-Với `switchMap`, khi sự kiện `"cat"` vượt qua debounce, subscription của truy vấn `"ca"` bị hủy. Luồng kết quả mới được theo dõi. Như vậy, pipeline ưu tiên kết quả thuộc từ khóa mới nhất.
+With `switchMap`, once `"cat"` passes debounce, the subscription for the `"ca"` query is canceled. The new result stream is observed instead. Thus, the pipeline prioritizes results belonging to the latest keyword.
 
-Các toán tử kết hợp luồng có ngữ nghĩa khác nhau:
+Stream-combining operators have different semantics:
 
-| Toán tử | Hành vi | Khi nào phù hợp |
+| Operator | Behavior | When suitable |
 |---|---|---|
-| `flatMap` | Đăng ký nhiều Publisher con; kết quả có thể xen kẽ theo thời điểm hoàn tất. | Cần xử lý nhiều yêu cầu độc lập cùng lúc. |
-| `concatMap` | Chờ Publisher con trước hoàn tất rồi mới xử lý phần tử tiếp theo. | Cần giữ thứ tự xử lý tuần tự. |
-| `switchMap` | Hủy Publisher con cũ khi có phần tử mới. | Kết quả cũ mất giá trị khi đầu vào thay đổi, như tìm kiếm gợi ý. |
+| `flatMap` | Subscribes to multiple inner Publishers; results may interleave based on completion timing. | Processing multiple independent requests concurrently. |
+| `concatMap` | Waits for the previous inner Publisher to complete before processing the next element. | Preserving sequential processing order. |
+| `switchMap` | Cancels the old inner Publisher when a new element arrives. | Stale results lose value when input changes, such as typeahead search. |
 
-Hủy subscription là tín hiệu hợp tác. Một HTTP client hoặc driver reactive có thể dừng request đang chạy khi nhận cancel. Nếu tầng bên dưới không hỗ trợ hủy, công việc tốn tài nguyên có thể vẫn tiếp tục ở đó; tuy vậy, `switchMap` vẫn ngăn kết quả cũ được phát tiếp qua nhánh đã bị thay thế. Vì vậy, nên chọn client và driver có hỗ trợ cancellation khi có thể.
+Subscription cancellation is a cooperative signal. A reactive HTTP client or driver can abort an in-flight request when receiving cancel. If the underlying layer does not support cancellation, expensive work might still continue there; nonetheless, `switchMap` still prevents stale results from propagating through the replaced branch. Therefore, choose clients and drivers that support cancellation whenever possible.
 
-## 5. Publisher, Subscriber và backpressure trong ví dụ
+## 5. Publisher, Subscriber, and backpressure in this example
 
-Một pipeline Reactor là một Publisher. Khi adapter của giao diện hoặc một thành phần khác đăng ký, nó trở thành Subscriber của Publisher đó. Publisher gửi Subscription qua `onSubscribe`; Subscriber dùng Subscription để báo nhu cầu bằng `request(n)` hoặc hủy bằng `cancel()`.
+A Reactor pipeline is a Publisher. When the UI adapter or another component subscribes, it becomes a Subscriber of that Publisher. The Publisher delivers a Subscription via `onSubscribe`; the Subscriber uses the Subscription to signal demand with `request(n)` or cancel with `cancel()`.
 
-Có thể hình dung quan hệ như sau:
+The relationship can be visualized as follows:
 
 ~~~mermaid
 sequenceDiagram
@@ -199,10 +199,10 @@ sequenceDiagram
     C-->>P: onComplete()
     P-->>UI: onNext(READY)
     UI->>P: request(1)
-    UI->>P: cancel() khi đóng kênh
+    UI->>P: cancel() when channel closes
 ~~~
 
-Nếu cần điều khiển demand thủ công trong một adapter, Reactor cung cấp `BaseSubscriber`. Ví dụ dưới đây yêu cầu một trạng thái mỗi lần và chỉ yêu cầu phần tử kế tiếp sau khi xử lý phần tử hiện tại:
+If manual demand control is needed in an adapter, Reactor provides `BaseSubscriber`. The example below requests one state at a time and only requests the next element after processing the current one:
 
 ~~~java
 import org.reactivestreams.Subscription;
@@ -222,21 +222,21 @@ output.subscribe(new BaseSubscriber<SearchView>() {
 });
 ~~~
 
-`output` là `Flux<SearchView>` do `SuggestionService` trả về; `render` là thao tác cập nhật giao diện nhanh, không chặn. Khi kênh giao tiếp đóng, adapter cần hủy subscription. Trong ứng dụng WebFlux hoặc RSocket thông thường, framework thường quản lý demand và cancellation thay cho mã `BaseSubscriber` tự viết.
+`output` is the `Flux<SearchView>` returned by `SuggestionService`; `render` is a fast, non-blocking UI update operation. When the communication channel closes, the adapter must cancel the subscription. In typical WebFlux or RSocket applications, the framework manages demand and cancellation instead of hand-written `BaseSubscriber` code.
 
-Cần phân biệt ba cơ chế trong pipeline:
+Three mechanisms in the pipeline should be distinguished:
 
-- **Backpressure** là giao thức để Subscriber báo lượng phần tử mình sẵn sàng nhận. Publisher phải tôn trọng nhu cầu đã được yêu cầu.
-- **Debounce** giảm số truy vấn bằng cách bỏ qua những thay đổi nhập quá sát nhau.
-- **SwitchMap** hủy công việc cũ khi đã có từ khóa mới.
+- **Backpressure** is the protocol by which a Subscriber declares how many elements it is ready to receive. The Publisher must honor the requested demand.
+- **Debounce** reduces query count by ignoring rapid consecutive input changes.
+- **SwitchMap** cancels old work once a new keyword arrives.
 
-Ba cơ chế hỗ trợ các mục tiêu khác nhau. Debounce không thay thế backpressure; backpressure cũng không tự quyết định truy vấn nào đã lỗi thời. `take(10)` là giới hạn số gợi ý của một truy vấn và còn hủy Publisher con khi đủ số lượng.
+These three mechanisms serve different goals. Debounce does not replace backpressure; nor does backpressure automatically determine which query is obsolete. `take(10)` caps the suggestion count for a query and also cancels the inner Publisher once that limit is reached.
 
-## 6. Điều khiển scheduler khi tầng tìm kiếm có thao tác chặn
+## 6. Controlling schedulers when the search layer has blocking operations
 
-Một pipeline reactive không tự động chạy trên nhiều thread. Reactor thường thực thi các toán tử theo thread phát tín hiệu, trừ khi có scheduler hoặc nguồn dữ liệu tạo ranh giới thực thi khác.
+A reactive pipeline does not automatically execute across multiple threads. Reactor typically executes operators on the thread emitting signals unless a scheduler or data source introduces a different execution boundary.
 
-Nếu tầng tìm kiếm dùng driver reactive, hãy giữ luồng xử lý không chặn và không chuyển scheduler chỉ vì thấy mã reactive. Nếu phải gọi thư viện cũ có phương thức chặn, có thể bọc lời gọi đó bằng `Mono.fromCallable` và chuyển sang `boundedElastic`:
+If the search layer uses a reactive driver, keep the processing flow non-blocking and do not switch schedulers merely because the code is reactive. If a legacy library with blocking methods must be called, wrap the call in `Mono.fromCallable` and offload it to `boundedElastic`:
 
 ~~~java
 import reactor.core.scheduler.Schedulers;
@@ -247,9 +247,9 @@ Mono<List<Suggestion>> findWithLegacyClient(String query) {
 }
 ~~~
 
-`subscribeOn` chỉ định scheduler cho quá trình subscription và nguồn của Publisher. `boundedElastic` phù hợp để cô lập các tác vụ có khả năng chặn, với số lượng thread được quản lý theo giới hạn của scheduler.
+`subscribeOn` specifies the scheduler for the subscription process and the Publisher's source. `boundedElastic` is suitable for isolating potentially blocking tasks, with thread counts managed within the scheduler's bounds.
 
-`publishOn` chuyển việc thực thi của các toán tử phía sau nó sang scheduler đã chọn. Ví dụ, nếu bước xếp hạng kết quả tiêu tốn CPU, có thể đặt ranh giới phù hợp:
+`publishOn` switches execution of operators downstream of it to the chosen scheduler. For example, if a result-ranking step is CPU-intensive, an appropriate boundary can be placed:
 
 ~~~java
 return catalog.find(query)
@@ -257,11 +257,11 @@ return catalog.find(query)
     .map(this::calculateScore);
 ~~~
 
-`parallel` phù hợp cho công việc tính toán ngắn và không chặn. Không dùng nó để chạy mã I/O chặn. Cũng không gọi `block()` bên trong request handler hoặc event loop của WebFlux; việc đó có thể chiếm thread cần phục vụ nhiều request khác.
+`parallel` is suited for short, non-blocking computational work. Do not use it to run blocking I/O code. Also never call `block()` inside a WebFlux request handler or event loop; doing so can tie up threads needed to serve many other requests.
 
-## 7. Xử lý lỗi để luồng nhập vẫn tiếp tục
+## 7. Error handling so the input stream continues
 
-Trong ví dụ, lỗi `SearchUnavailableException` được xử lý bên trong Publisher con của từng từ khóa:
+In the example, `SearchUnavailableException` is handled inside the inner Publisher for each keyword:
 
 ~~~java
 .onErrorResume(
@@ -270,11 +270,11 @@ Trong ví dụ, lỗi `SearchUnavailableException` được xử lý bên trong 
 )
 ~~~
 
-Vị trí xử lý này quan trọng. Một truy vấn gặp lỗi được chuyển thành trạng thái `UNAVAILABLE`, còn Publisher của chuỗi sự kiện nhập vẫn có thể nhận từ khóa tiếp theo. Nếu lỗi thoát khỏi toàn bộ pipeline và kết thúc luồng ngoài, các lần nhập sau có thể không còn được xử lý.
+This placement matters. A failing query is converted into an `UNAVAILABLE` state, while the outer input-event Publisher can still receive subsequent keywords. If the error escapes the entire pipeline and terminates the outer stream, future inputs may no longer be processed.
 
-Không nên biến mọi lỗi thành danh sách rỗng. Trạng thái không có kết quả (`READY` với danh sách rỗng) khác với dịch vụ không khả dụng (`UNAVAILABLE`). Việc phân biệt giúp giao diện thông báo đúng và giúp hệ thống quan sát lỗi chính xác hơn.
+Do not turn every error into an empty list. An empty-result state (`READY` with an empty list) differs from an unavailable service (`UNAVAILABLE`). Distinguishing them helps the UI display accurate feedback and helps the system observe errors properly.
 
-Với lỗi tạm thời, có thể thêm timeout và retry có giới hạn ở ranh giới gọi dịch vụ, trước khi ánh xạ lỗi cuối cùng thành trạng thái giao diện:
+For transient errors, bounded timeouts and retries can be added at the service call boundary before mapping the final error into a UI state:
 
 ~~~java
 import reactor.util.retry.Retry;
@@ -287,15 +287,15 @@ catalog.find(query)
     .collectList();
 ~~~
 
-`isTransient` là chính sách do ứng dụng định nghĩa. Chỉ retry các lỗi có khả năng hồi phục; không retry lỗi xác thực, lỗi dữ liệu đầu vào hoặc mọi lỗi một cách vô điều kiện. Retry cũng làm tăng số lần gọi, vì vậy cần giới hạn số lần thử và thời gian chờ.
+`isTransient` is an application-defined policy. Retry only recoverable errors; do not retry validation errors, invalid input errors, or all errors unconditionally. Retries also increase call volume, so cap the retry count and wait duration.
 
-Cancellation do `switchMap` phát ra khi có truy vấn mới là một phần bình thường của luồng, không nên xem đó là lỗi nghiệp vụ để retry.
+Cancellation emitted by `switchMap` when a new keyword arrives is a normal part of the stream and should not be treated as a business error to retry.
 
-## 8. Kiểm thử pipeline bằng StepVerifier
+## 8. Testing the pipeline with StepVerifier
 
-Không cần dựa vào thao tác bàn phím thật để kiểm thử logic. Ta có thể tạo Publisher đầu vào bằng `Flux.just`, `Flux.concat` hoặc các Publisher giả lập, sau đó dùng `StepVerifier` để xác minh thứ tự và nội dung tín hiệu.
+Logic does not need to be tested via real keyboard input. You can construct input Publishers using `Flux.just`, `Flux.concat`, or mock Publishers, and then use `StepVerifier` to verify signal order and contents.
 
-Ví dụ, khi nguồn phát nhanh hai từ khóa rồi hoàn tất, debounce chỉ phát từ khóa cuối cùng. Publisher kết quả vì vậy chỉ có trạng thái của `"cat"`:
+For example, when the source emits two keywords rapidly and completes, debounce emits only the final keyword. Consequently, the result Publisher only contains states for `"cat"`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -320,7 +320,7 @@ void chiTimKiemTuKhoaCuoiCung() {
 }
 ~~~
 
-Có thể dùng virtual time để kiểm tra khoảng debounce mà không phải chờ thật 250 ms. Nguồn dưới đây phát `"ca"` ngay, phát `"cat"` sau 100 ms rồi giữ luồng mở. `"ca"` không được phát sau 250 ms vì đã có sự kiện mới; `"cat"` xuất hiện khi đủ 250 ms yên lặng tính từ lần nhập thứ hai:
+Virtual time can be used to test the debounce window without waiting a real 250 ms. The source below emits `"ca"` immediately, emits `"cat"` after 100 ms, and keeps the stream open. `"ca"` is not emitted after 250 ms because a new event arrived; `"cat"` appears once 250 ms of silence has elapsed after the second input:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -348,29 +348,28 @@ void debounceChiPhatGiaTriSauCung() {
 }
 ~~~
 
-Supplier truyền vào `withVirtualTime` giúp pipeline được tạo sau khi virtual scheduler được cài đặt. Các toán tử thời gian trong pipeline vì thế dùng đồng hồ ảo của StepVerifier. `thenCancel()` kết thúc phép thử vì Publisher đầu vào vẫn mở.
+Passing a Supplier to `withVirtualTime` ensures the pipeline is created after the virtual scheduler is installed. Time-based operators in the pipeline therefore use StepVerifier's virtual clock. `thenCancel()` ends the test because the input Publisher remains open.
 
-Ngoài hai trường hợp trên, nên kiểm thử riêng:
+Beyond these two cases, separately test:
 
-- Từ khóa ngắn hơn hai ký tự phát `EMPTY` và hủy truy vấn đang chạy.
-- Từ khóa sau chuẩn hóa giống từ khóa trước không gọi dịch vụ lần nữa.
-- Publisher tìm kiếm phát lỗi đã biết thì trả `UNAVAILABLE`, và một từ khóa tiếp theo vẫn được xử lý.
-- Publisher tìm kiếm phát hơn mười phần tử thì đầu ra chỉ chứa tối đa mười gợi ý.
-- Subscriber hủy subscription thì pipeline ngừng phát dữ liệu cho subscriber đó.
+- Keywords shorter than two characters emit `EMPTY` and cancel any running query.
+- A normalized keyword matching the previous one does not call the service again.
+- When the search Publisher emits a known error, `UNAVAILABLE` is returned and subsequent keywords are still processed.
+- When the search Publisher emits more than ten elements, output contains at most ten suggestions.
+- When a Subscriber cancels its subscription, the pipeline stops emitting data to that subscriber.
 
-Với trường hợp hủy truy vấn cũ, có thể dùng `TestPublisher` hoặc Publisher không hoàn tất để giữ request cũ đang hoạt động, phát từ khóa mới rồi xác minh request cũ đã nhận cancellation. Đây là kiểm thử có giá trị vì nó xác nhận hành vi của `switchMap`, thay vì chỉ kiểm tra kết quả cuối cùng.
+For verifying cancellation of old queries, `TestPublisher` or a non-completing Publisher can keep the old request active, emit a new keyword, and then verify that the old request received cancellation. This is a valuable test because it confirms `switchMap` behavior rather than checking only the final result.
 
-## 9. Đưa ví dụ vào ứng dụng thực tế
+## 9. Bringing the example into a real application
 
-Khi triển khai, cần xác định ranh giới giữa giao diện, kênh truyền và dịch vụ tìm kiếm:
+When implementing, define clear boundaries between the UI, transport channel, and search service:
 
-- Giao diện chuyển các lần thay đổi nội dung thành sự kiện và hiển thị `SearchView`.
-- Adapter WebSocket hoặc RSocket chuyển thông điệp đầu vào thành Publisher. Nó cũng chịu trách nhiệm hủy subscription khi phiên kết nối đóng.
-- `SuggestionService` chứa logic chuẩn hóa, debounce, loại truy vấn trùng và chuyển sang Publisher tìm kiếm mới nhất.
-- `CatalogSearch` truy cập repository hoặc dịch vụ bên ngoài bằng API reactive nếu có thể.
-- Các lỗi nghiệp vụ được chuyển thành trạng thái phù hợp; lỗi không dự kiến cần được ghi log và xử lý ở ranh giới của ứng dụng.
+- The UI converts content changes into events and renders `SearchView`.
+- A WebSocket or RSocket adapter turns incoming messages into a Publisher. It is also responsible for canceling the subscription when the session closes.
+- `SuggestionService` holds normalization, debounce, deduplication, and switching to the latest search Publisher.
+- `CatalogSearch` accesses repositories or external services via reactive APIs when possible.
+- Business errors are mapped to appropriate states; unexpected errors must be logged and handled at application boundaries.
 
-Một ứng dụng dùng REST vẫn có thể áp dụng cùng nguyên tắc. Trình duyệt debounce các lần gõ, gửi request với từ khóa mới nhất và hủy request cũ khi có thể; endpoint Java nhận một từ khóa và trả `Mono<List<Suggestion>>`. Khi cần truyền liên tục cả chuỗi sự kiện qua một kết nối, WebSocket hoặc RSocket có thể cung cấp ranh giới Publisher phù hợp hơn.
+A REST-based application can still apply the same principles. The browser debounces keystrokes, sends requests with the latest keyword, and aborts previous requests when possible; the Java endpoint receives a single keyword and returns `Mono<List<Suggestion>>`. When an entire sequence of events must flow continuously over a single connection, WebSocket or RSocket can provide a better-fitting Publisher boundary.
 
-Ví dụ tìm kiếm gợi ý cho thấy cách các phần của hệ sinh thái Java phối hợp: `Flux` biểu diễn các sự kiện nhập và luồng gợi ý, `Mono` biểu diễn một kết quả gom lại, toán tử mô tả biến đổi và thay thế truy vấn, scheduler cô lập mã chặn, cơ chế lỗi giữ cho luồng có thể tiếp tục, còn Reactive Streams cung cấp hợp đồng demand và cancellation giữa Publisher với Subscriber. Kiểm thử bằng StepVerifier giúp xác nhận pipeline theo thời gian và theo từng tín hiệu.
-
+The typeahead search example shows how parts of the Java ecosystem cooperate: `Flux` represents input events and suggestion streams, `Mono` represents a collected result, operators describe transformations and query replacement, schedulers isolate blocking code, error handling keeps the stream alive, and Reactive Streams provides the demand and cancellation contract between Publisher and Subscriber. Testing with StepVerifier validates the pipeline across time and individual signals.

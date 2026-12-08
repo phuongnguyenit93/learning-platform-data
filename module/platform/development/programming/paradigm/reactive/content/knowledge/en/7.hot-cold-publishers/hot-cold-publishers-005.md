@@ -1,17 +1,17 @@
-# Kết nối thủ công, tự kết nối và đếm số bên đăng ký
+# Manual Connection, Auto-Connection, and Subscriber Counting
 
-Một nguồn dữ liệu lạnh thường bắt đầu công việc riêng cho mỗi Subscriber. Điều này phù hợp khi mỗi người nhận cần một lần thực thi độc lập, nhưng có thể gây lặp I/O hoặc tính toán nếu nhiều người cần cùng một luồng sự kiện. Với nguồn nóng hoặc luồng được chia sẻ, nhiều Subscriber có thể quan sát cùng một lần phát dữ liệu. Trong Project Reactor, `ConnectableFlux` cho phép tách thời điểm đăng ký khỏi thời điểm kết nối nguồn; các toán tử `autoConnect` và `refCount` giúp quyết định khi nào kết nối được mở và khi nào được đóng.
+A cold data source typically starts separate work for each Subscriber. This fits when each recipient needs an independent execution, but can cause duplicated I/O or computation when multiple recipients need the same event stream. With a hot source or a shared stream, multiple Subscribers can observe the same data emission. In Project Reactor, `ConnectableFlux` separates subscription time from source connection time; the `autoConnect` and `refCount` operators help decide when the connection opens and when it closes.
 
-Chủ đề này thuộc chương **Nguồn nóng và lạnh** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams, sau đó thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi chia sẻ nguồn, ta cần hiểu rõ ai kích hoạt nguồn, số Subscriber tối thiểu là bao nhiêu, và vòng đời kết nối phụ thuộc vào việc Subscriber đăng ký hoặc hủy như thế nào.
+This topic belongs to the **Hot and Cold Publishers** chapter of REACTIVE_PROGRAMMING. The module teaches reactive thinking through asynchronous event streams, the Reactive Streams Publisher–Subscriber contract, and backpressure, followed by practicing Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When sharing a source, we need to understand clearly who activates the source, what the minimum Subscriber count is, and how connection lifecycle depends on Subscribers subscribing or cancelling.
 
-## Vì sao cần điều khiển kết nối?
+## Why Control Connection Timing?
 
-Giả sử một dịch vụ đọc luồng giá thị trường từ một kết nối mạng. Ba thành phần cùng cần dữ liệu: bộ ghi lịch sử, bộ tính chỉ báo và màn hình giám sát. Nếu mỗi Subscriber tạo một subscription độc lập tới một nguồn lạnh đại diện cho kết nối mạng, ứng dụng có thể mở ba kết nối và thực hiện ba lần đọc giống nhau. Nếu mục tiêu là chia sẻ cùng một lần đọc, ta cần một Publisher có khả năng multicast.
+Suppose a service reads a market price stream from a network connection. Three components all need the data: a history logger, an indicator calculator, and a monitoring screen. If each Subscriber creates an independent subscription to a cold source representing the network connection, the application might open three connections and perform three identical reads. If the goal is to share the same read, we need a Publisher capable of multicasting.
 
-Trong Reactor, `publish()` chuyển một `Flux` thành `ConnectableFlux<T>`. Các Subscriber có thể đăng ký trước; nguồn chỉ bắt đầu phát khi ứng dụng gọi `connect()` hoặc dùng một chính sách kết nối tự động. Điều này tạo ra hai giai đoạn:
+In Reactor, `publish()` converts a `Flux` into a `ConnectableFlux<T>`. Subscribers can subscribe first; the source begins emitting only when the application invokes `connect()` or uses an auto-connection policy. This introduces two phases:
 
-1. **Đăng ký (subscribe):** Subscriber tham gia luồng được chia sẻ và chuẩn bị nhận tín hiệu.
-2. **Kết nối (connect):** nguồn upstream được kích hoạt để bắt đầu phát dữ liệu.
+1. **Subscribe:** Subscribers join the shared stream and prepare to receive signals.
+2. **Connect:** the upstream source is activated to start emitting data.
 
 ```text
 Subscriber A ── subscribe ──┐
@@ -19,11 +19,11 @@ Subscriber A ── subscribe ──┐
 Subscriber B ── subscribe ──┘
 ```
 
-Khi nguồn bắt đầu, các Subscriber đang tham gia cùng quan sát lần phát đó. Vì đây là chia sẻ một subscription upstream, dữ liệu không được tạo lại riêng cho từng Subscriber như với nguồn lạnh chưa chia sẻ.
+When the source starts, participating Subscribers observe that emission run together. Because this shares a single upstream subscription, data is not regenerated separately per Subscriber as it would be with an unshared cold source.
 
-## Kết nối thủ công bằng `publish()` và `connect()`
+## Manual Connection with `publish()` and `connect()`
 
-`publish()` tạo một `ConnectableFlux`, nhưng chưa tự kích hoạt nguồn. Ứng dụng gọi `connect()` sau khi đã đăng ký các bên nhận cần thiết:
+`publish()` creates a `ConnectableFlux`, but does not activate the source on its own. The application calls `connect()` after subscribing the required recipients:
 
 ```java
 import reactor.core.publisher.ConnectableFlux;
@@ -48,28 +48,28 @@ sharedEvents.subscribe(event ->
 Disposable connection = sharedEvents.connect();
 ```
 
-Hai Subscriber được đăng ký trước khi gọi `connect()`. Khi kết nối được mở, nguồn phát một lần và cả hai bên nhận các sự kiện tương ứng. `connect()` trả về `Disposable` đại diện cho kết nối upstream; ứng dụng có thể gọi `connection.dispose()` để ngắt kết nối trước khi nguồn tự kết thúc.
+Both Subscribers are subscribed before `connect()` is called. When the connection opens, the source emits once and both sides receive the corresponding events. `connect()` returns a `Disposable` representing the upstream connection; the application can call `connection.dispose()` to disconnect before the source completes on its own.
 
-Thứ tự gọi rất quan trọng. Nếu nguồn là đồng bộ và ứng dụng gọi `connect()` trước khi đăng ký Subscriber, nguồn có thể phát và hoàn tất ngay lập tức. Các Subscriber đăng ký sau đó sẽ bỏ lỡ những phần tử đã phát:
+Call order matters greatly. If the source is synchronous and the application calls `connect()` before subscribing Subscribers, the source can emit and complete immediately. Subscribers that subscribe afterward will miss the emitted elements:
 
 ```java
 ConnectableFlux<Integer> numbers = Flux.range(1, 3).publish();
 
-numbers.connect();                 // Nguồn đồng bộ có thể phát hết ngay tại đây
-numbers.subscribe(System.out::println); // Có thể không nhận được phần tử nào
+numbers.connect();                 // Synchronous source may emit everything right here
+numbers.subscribe(System.out::println); // May receive no elements at all
 ```
 
-Với nguồn bất đồng bộ hoặc nguồn kéo dài, Subscriber đăng ký sau khi đã kết nối có thể nhận các phần tử được phát về sau, nhưng không nhận lại những phần tử đã phát trước lúc đăng ký. `ConnectableFlux` không mặc định lưu toàn bộ lịch sử để phát lại. Nếu cần Subscriber đến muộn nhận các giá trị trước đó, hãy xem xét `replay()` với giới hạn bộ nhớ hoặc thời gian phù hợp.
+With asynchronous or long-running sources, a Subscriber that subscribes after connection can receive subsequent elements, but does not receive elements emitted before subscription time. `ConnectableFlux` does not retain full history for replay by default. If late Subscribers need earlier values, consider `replay()` with appropriate memory or time bounds.
 
-### Khi nào nên tự gọi `connect()`?
+### When Should You Call `connect()` Manually?
 
-Kết nối thủ công hữu ích khi ứng dụng có một thời điểm khởi động rõ ràng, chẳng hạn chỉ kết nối sau khi tất cả thành phần giám sát đã sẵn sàng. Nó cũng hữu ích khi vòng đời nguồn được điều khiển bởi một thành phần quản lý cấp cao.
+Manual connection is useful when an application has an explicit startup moment, such as connecting only after all monitoring components are ready. It is also useful when the source lifecycle is controlled by a higher-level lifecycle manager.
 
-Điểm cần quản lý là vòng đời `Disposable` trả về từ `connect()`. Nếu không giữ tham chiếu tới nó, ứng dụng có thể mất khả năng chủ động ngắt một nguồn vô hạn. Với nguồn hữu hạn, nguồn có thể tự hoàn tất; với nguồn liên tục, cần xác định sự kiện nào sẽ đóng kết nối, ví dụ khi ứng dụng dừng hoặc không còn thành phần nào cần dữ liệu.
+What must be managed is the lifecycle of the `Disposable` returned from `connect()`. If you do not keep a reference to it, the application may lose the ability to proactively stop an infinite source. Finite sources can complete on their own; for continuous sources, determine which event will close the connection—for instance, when the application shuts down or no component needs the data anymore.
 
-## Tự kết nối sau một số Subscriber bằng `autoConnect`
+## Auto-Connecting After a Number of Subscribers with `autoConnect`
 
-Nếu không muốn gọi `connect()` thủ công, có thể chuyển `ConnectableFlux` thành `Flux` tự kết nối bằng `autoConnect(n)`. Nguồn được kết nối khi có ít nhất `n` Subscriber đăng ký:
+If you do not want to call `connect()` manually, you can turn a `ConnectableFlux` into an auto-connecting `Flux` with `autoConnect(n)`. The source connects once at least `n` Subscribers have subscribed:
 
 ```java
 import java.time.Duration;
@@ -89,11 +89,11 @@ sharedTicks.subscribe(tick ->
 );
 ```
 
-Subscriber đầu tiên đăng ký nhưng chưa đủ ngưỡng hai bên, vì vậy nguồn chưa bắt đầu. Khi Subscriber thứ hai đăng ký, Reactor tự kết nối upstream. Cả hai cùng nhận các tick phát sau thời điểm kết nối.
+The first Subscriber subscribes, but the threshold of two parties is not met yet, so the source does not start. When the second Subscriber subscribes, Reactor automatically connects upstream. Both receive the ticks emitted after connection time.
 
-`autoConnect(1)` phù hợp khi muốn bắt đầu ngay khi Subscriber đầu tiên xuất hiện. Ngưỡng lớn hơn một hữu ích khi cần chờ một nhóm thành phần tham gia trước khi kích hoạt nguồn. Tuy nhiên, `autoConnect` không phải chính sách tự ngắt khi các Subscriber rời đi. Khi ngưỡng đã đạt và nguồn đã kết nối, việc tất cả Subscriber hủy đăng ký không tự động làm kết nối upstream bị dispose. Nguồn tiếp tục cho đến khi kết thúc hoặc kết nối được quản lý và ngắt bằng cách phù hợp.
+`autoConnect(1)` works well when you want to start immediately as soon as the first Subscriber appears. Thresholds greater than one are useful when waiting for a group of components to attach before activating the source. However, `autoConnect` is not an auto-disconnect policy when Subscribers leave. Once the threshold is reached and the source has connected, all Subscribers unsubscribing does not automatically dispose the upstream connection. The source continues until completion or until the connection is explicitly managed and cancelled.
 
-Có thể truyền callback cho `autoConnect` để nhận `Disposable` của kết nối:
+You can pass a callback to `autoConnect` to receive the connection's `Disposable`:
 
 ```java
 ConnectableFlux<Long> connectable = Flux.interval(Duration.ofSeconds(1))
@@ -104,11 +104,11 @@ Flux<Long> automatic = connectable.autoConnect(2, connection ->
 );
 ```
 
-Callback này hữu ích để quan sát hoặc lưu lại handle kết nối trong một thành phần quản lý vòng đời. Không nên bỏ qua việc quản lý nguồn vô hạn chỉ vì kết nối đã được tự động tạo.
+This callback is useful for observing or storing the connection handle inside a lifecycle manager. Do not neglect managing infinite sources merely because the connection was created automatically.
 
-## Kết nối theo nhóm Subscriber đang hoạt động bằng `refCount`
+## Connecting Based on Active Subscriber Group with `refCount`
 
-`refCount(n)` cũng đợi ít nhất `n` Subscriber trước khi kết nối. Khác biệt quan trọng là nó theo dõi vòng đời các Subscriber: khi tất cả Subscriber hiện tại đã hủy hoặc kết thúc, kết nối upstream được ngắt. Một nhóm Subscriber mới có thể kích hoạt một kết nối mới tới nguồn:
+`refCount(n)` also waits for at least `n` Subscribers before connecting. The key difference is that it tracks Subscriber lifecycles: once all current Subscribers have cancelled or terminated, the upstream connection is cancelled. A new group of Subscribers can trigger a fresh connection to the source:
 
 ```java
 import java.time.Duration;
@@ -119,13 +119,13 @@ Flux<Long> sharedTicks = Flux.interval(Duration.ofMillis(500))
     .refCount(2);
 ```
 
-Với `refCount(2)`, Subscriber đầu tiên chưa kích hoạt nguồn. Khi Subscriber thứ hai tham gia, nguồn được kết nối. Nếu một trong hai hủy nhưng Subscriber còn lại vẫn hoạt động, kết nối vẫn được giữ. Khi không còn Subscriber nào trong nhóm, Reactor ngắt kết nối upstream. Đây là điểm khác với `autoConnect(2)`, vốn tiếp tục giữ kết nối sau khi đã đạt ngưỡng.
+With `refCount(2)`, the first Subscriber does not activate the source yet. When the second Subscriber joins, the source connects. If one cancels while the other remains active, the connection stays open. Once no Subscribers remain in the group (or below threshold), Reactor cancels the upstream connection. This differs from `autoConnect(2)`, which keeps the connection alive after the threshold was once reached.
 
-`refCount` phù hợp với nguồn có thể mở lại, chẳng hạn một Publisher lạnh tạo kết nối mới khi được subscribe lại. Với nguồn bên ngoài không thể khởi động lại hoặc có side effect không lặp an toàn, cần xem xét kỹ hành vi khi nhóm Subscriber rời đi rồi đăng ký lại.
+`refCount` suits sources that can be reopened, such as a cold Publisher that creates a fresh connection upon resubscription. For external sources that cannot restart or have non-idempotent side effects, carefully analyze what happens when a group of Subscribers leaves and later resubscribes.
 
-### Chờ một khoảng grace period trước khi ngắt
+### Waiting a Grace Period Before Disconnecting
 
-Một số ứng dụng có Subscriber đến và đi trong thời gian ngắn. Nếu ngắt nguồn ngay khi Subscriber cuối cùng rời đi, rồi kết nối lại ngay khi Subscriber mới xuất hiện, hệ thống có thể tạo nhiều lần kết nối mạng không cần thiết. Có thể dùng `refCount(n, gracePeriod)` để chờ một khoảng thời gian trước khi ngắt:
+Some applications have Subscribers coming and going over brief intervals. Disconnecting the source the instant the last Subscriber leaves and immediately reconnecting when a new Subscriber appears can cause unnecessary network churn. You can use `refCount(n, gracePeriod)` to wait a duration before disconnecting:
 
 ```java
 Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
@@ -133,23 +133,23 @@ Flux<Long> sharedTicks = Flux.interval(Duration.ofSeconds(1))
     .refCount(1, Duration.ofSeconds(5));
 ```
 
-Với chính sách này, khi Subscriber cuối cùng rời đi, Reactor bắt đầu thời gian chờ năm giây. Nếu Subscriber mới xuất hiện trong khoảng chờ, kết nối có thể tiếp tục được duy trì; nếu không, upstream được ngắt. Grace period có thể giảm churn kết nối, nhưng cũng có nghĩa nguồn tiếp tục tiêu thụ tài nguyên trong lúc tạm thời không có người nhận.
+With this policy, when the last Subscriber leaves, Reactor starts a five-second wait timer. If a new Subscriber arrives during that window, the existing connection can be maintained; otherwise, upstream is cancelled. A grace period can reduce connection churn, though it also means the source continues consuming resources while temporarily having no consumers.
 
-## So sánh `connect`, `autoConnect`, `refCount` và `share`
+## Comparing `connect`, `autoConnect`, `refCount`, and `share`
 
-| Cách kết nối | Thời điểm mở nguồn | Khi Subscriber rời đi | Trường hợp thường dùng |
+| Connection Mode | When Source Opens | When Subscribers Leave | Common Use Case |
 |---|---|---|---|
-| `publish()` + `connect()` | Khi ứng dụng gọi `connect()` | Ứng dụng quản lý `Disposable`; kết nối không tự đóng chỉ vì không còn Subscriber | Điều khiển thời điểm và vòng đời một cách tường minh |
-| `autoConnect(n)` | Khi số Subscriber đạt ngưỡng `n` | Không tự ngắt khi tất cả Subscriber hủy; kết nối tiếp tục đến khi nguồn kết thúc hoặc được quản lý riêng | Chờ đủ thành phần rồi chạy một lần |
-| `refCount(n)` | Khi số Subscriber đạt ngưỡng `n` | Ngắt upstream khi tất cả Subscriber của nhóm hiện tại rời đi | Chia sẻ trong lúc có người tiêu thụ |
-| `refCount(n, gracePeriod)` | Khi số Subscriber đạt ngưỡng `n` | Chờ grace period rồi mới ngắt nếu không có Subscriber quay lại | Tránh mở/đóng nguồn liên tục khi Subscriber dao động |
-| `share()` | Khi Subscriber đầu tiên đăng ký | Chia sẻ trong khi có Subscriber; ngắt khi không còn Subscriber | Cách viết gọn cho chia sẻ với ngưỡng một |
+| `publish()` + `connect()` | When the application calls `connect()` | Application manages `Disposable`; connection does not auto-close just because Subscribers leave | Explicit control over timing and lifecycle |
+| `autoConnect(n)` | When Subscriber count reaches `n` | Does not auto-disconnect when all Subscribers cancel; connection continues until source ends or is managed separately | Wait for a group of components, then run once |
+| `refCount(n)` | When Subscriber count reaches `n` | Disconnects upstream when all Subscribers in current group leave (count drops below threshold) | Share while consumers are present |
+| `refCount(n, gracePeriod)` | When Subscriber count reaches `n` | Waits grace period before disconnecting if no Subscriber returns | Avoid rapid open/close cycling when Subscribers fluctuate |
+| `share()` | When the first Subscriber subscribes | Shares while Subscribers exist; disconnects when none remain | Concise form for sharing with threshold 1 |
 
-Trong cách dùng thông thường, `share()` tương đương mô hình `publish().refCount(1)`. Các phiên bản Reactor có thể bổ sung chi tiết xử lý race ở thời điểm subscribe/cancel; khi phụ thuộc vào hành vi biên, hãy kiểm tra tài liệu của phiên bản đang dùng. Dù chọn cách nào, cần nhớ rằng chia sẻ một luồng không đồng nghĩa với phát lại lịch sử cho Subscriber đến muộn.
+In typical usage, `share()` corresponds to the `publish().refCount(1)` model. Reactor versions may refine race handling at subscribe/cancel boundaries; when relying on edge behavior, check the documentation of the version in use. Regardless of choice, remember that sharing a stream is not equivalent to replaying history for late Subscribers.
 
-## Đếm số Subscriber đang hoạt động
+## Counting Active Subscribers
 
-Để quan sát số bên nhận đang tham gia, có thể dùng `doOnSubscribe` để tăng bộ đếm và `doFinally` để giảm bộ đếm khi subscription kết thúc, lỗi hoặc bị hủy. Dùng `AtomicInteger` vì các callback có thể chạy trên nhiều thread:
+To observe how many recipients are currently participating, you can use `doOnSubscribe` to increment a counter and `doFinally` to decrement it when a subscription completes, errors, or is cancelled. Use `AtomicInteger` because callbacks may run across multiple threads:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -175,18 +175,18 @@ observed.subscribe(value -> System.out.println("A: " + value));
 observed.subscribe(value -> System.out.println("B: " + value));
 ```
 
-Hai hook được đặt **sau** `publish().refCount(2)`, tại phía downstream mà mỗi Subscriber đi qua. Vì vậy mỗi lần đăng ký của A hoặc B đều làm bộ đếm tăng; khi subscription đó hoàn tất, lỗi hoặc bị hủy, `doFinally` giảm bộ đếm. Với nguồn `Flux.range` hữu hạn, hai subscription có thể hoàn tất nhanh và bộ đếm trở về không.
+Both hooks are placed **after** `publish().refCount(2)`, on the downstream path through which each Subscriber passes. Thus, each subscription by A or B increments the counter; when that subscription completes, errors, or is cancelled, `doFinally` decrements it. With a finite `Flux.range` source, the two subscriptions can complete quickly and the counter returns to zero.
 
-Vị trí đặt hook quyết định ý nghĩa của số đếm. Nếu đặt `doOnSubscribe` trước `publish()`, hook nằm ở upstream và thường chỉ quan sát subscription kết nối nguồn, không đếm từng Subscriber downstream. Muốn đo số bên nhận đang hoạt động, hãy đặt hook ở phía sau ranh giới chia sẻ.
+Hook placement determines what the count means. Placing `doOnSubscribe` before `publish()` puts the hook upstream and usually observes only the source connection subscription, rather than counting individual downstream Subscribers. To measure active recipients, place hooks after the sharing boundary.
 
-### Đếm tổng lượt đăng ký và số đang hoạt động
+### Counting Total Subscriptions vs. Active Count
 
-Hai số liệu này trả lời hai câu hỏi khác nhau:
+These two metrics answer different questions:
 
-- **Tổng lượt đăng ký:** có bao nhiêu lần subscribe đã xảy ra trong một khoảng thời gian. Chỉ cần tăng bộ đếm trong `doOnSubscribe` và không giảm.
-- **Số Subscriber đang hoạt động:** hiện có bao nhiêu subscription chưa kết thúc. Tăng trong `doOnSubscribe`, giảm trong `doFinally`.
+- **Total subscriptions:** how many subscribe events occurred over time. Simply increment a counter in `doOnSubscribe` without decrementing.
+- **Active Subscribers:** how many subscriptions have not yet terminated. Increment in `doOnSubscribe`, decrement in `doFinally`.
 
-Ví dụ dùng hai bộ đếm:
+Example using two counters:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -208,29 +208,29 @@ Flux<Integer> monitored = shared
     .doFinally(signal -> activeSubscriptions.decrementAndGet());
 ```
 
-`totalSubscriptions` là số lượt đăng ký đã quan sát tại vị trí hook; `activeSubscriptions` là số subscription hiện chưa kết thúc. Nếu có retry, resubscribe hoặc subscriber đăng ký lại sau khi cancel, mỗi subscription mới sẽ được tính như một lượt mới. Vì vậy, hãy đặt tên metric phản ánh đúng phạm vi đo, chẳng hạn `downstream_active_subscriptions` thay vì gọi chung là “số kết nối”.
+`totalSubscriptions` is the total number of subscribe events observed at the hook location; `activeSubscriptions` is the number of currently open subscriptions. If retries, resubscribes, or re-subscriptions after cancel occur, each new subscription is counted as a new entry. Name metrics to reflect the exact measurement scope—such as `downstream_active_subscriptions` instead of calling it generically "connection count."
 
-### Không nhầm số Subscriber với ngưỡng kết nối
+### Do Not Confuse Subscriber Count with Connection Threshold
 
-Tham số `n` trong `autoConnect(n)` hoặc `refCount(n)` là ngưỡng tối thiểu để kích hoạt kết nối. Nó không phải API truy vấn số Subscriber hiện tại và không thay thế metric quan sát. Muốn hiển thị số người đang nghe, hãy đo tại ranh giới downstream như ví dụ trên hoặc dùng cơ chế instrumentation/metrics của ứng dụng.
+The parameter `n` in `autoConnect(n)` or `refCount(n)` is the minimum threshold to trigger connection. It is not an API to query the current Subscriber count and does not replace observability metrics. To display the number of current listeners, measure at the downstream boundary as shown above or use the application's instrumentation/metrics mechanism.
 
-Số subscription cũng không nhất thiết bằng số người dùng, số HTTP request hay số kết nối mạng. Một thành phần có thể tạo nhiều subscription; một subscription có thể phục vụ một phiên nghiệp vụ; và một kết nối upstream có thể được chia sẻ cho nhiều Subscriber. Cần xác định rõ đơn vị muốn đếm trước khi đặt tên metric.
+Subscription count also does not necessarily equal user count, HTTP request count, or network connection count. One component may create multiple subscriptions; one subscription may serve a business session; and one upstream connection may be shared across many Subscribers. Define clearly what unit is being counted before naming metrics.
 
-## Những lưu ý về dữ liệu và vòng đời
+## Data and Lifecycle Considerations
 
-**Subscriber đến muộn có thể bỏ lỡ dữ liệu đã phát.** `publish()` chia sẻ các tín hiệu từ lúc kết nối. Nếu cần replay một số phần tử cũ, hãy cân nhắc `replay()` và đặt giới hạn kích thước hoặc thời gian để tránh giữ lịch sử không giới hạn.
+**Late Subscribers may miss already emitted data.** `publish()` shares signals from connection time onward. If some older elements must be replayed, consider `replay()` with size or time bounds to avoid retaining unbounded history.
 
-**Một Subscriber chậm có thể ảnh hưởng đến luồng chia sẻ.** `publish()` phối hợp nhu cầu của các Subscriber và có thể tạm dừng phát khi nhu cầu của nhóm không cho phép tiến lên. Điều này khác với việc mỗi Subscriber có một bản sao độc lập. Cần thiết kế buffer, prefetch và chính sách xử lý chậm theo đặc tính dữ liệu.
+**One slow Subscriber can affect the shared stream.** `publish()` coordinates Subscriber demand and may pause emitting when group demand prevents advancing. This differs from each Subscriber having an independent copy. Design buffers, prefetch, and slow-consumer handling according to data characteristics.
 
-**`autoConnect` không tự giải phóng nguồn vô hạn.** Nếu nguồn không kết thúc, hãy lưu và quản lý handle kết nối hoặc chọn `refCount` nếu vòng đời nguồn nên gắn với nhóm Subscriber.
+**`autoConnect` does not auto-release infinite sources.** If a source does not terminate, store and manage the connection handle or choose `refCount` if the source lifecycle should follow the Subscriber group.
 
-**`refCount` có thể khởi động lại nguồn.** Khi nhóm cũ rời đi và nhóm mới đăng ký, nguồn lạnh có thể được subscribe lại và thực thi lại side effect. Không dùng mô hình này cho thao tác không thể lặp lại nếu chưa có idempotency hoặc cơ chế quản lý tương ứng.
+**`refCount` can restart the source.** When the old group leaves and a new group subscribes, a cold source may be resubscribed and re-execute side effects. Do not use this pattern for non-repeatable operations without idempotency or appropriate management.
 
-**Hủy một Subscriber không đồng nghĩa hủy toàn bộ luồng chia sẻ.** Với `refCount`, upstream chỉ ngắt khi không còn Subscriber trong nhóm. Với `autoConnect`, kết nối vẫn tiếp tục sau khi ngưỡng đã đạt. Hiểu đúng điều này giúp tránh dừng dữ liệu của các thành phần vẫn còn cần nguồn.
+**Cancelling one Subscriber does not cancel the whole shared stream.** With `refCount`, upstream disconnects only when no Subscribers remain (or count drops below threshold). With `autoConnect`, the connection continues after the threshold is met. Understanding this prevents inadvertently stopping data for components that still need the source.
 
-## Kiểm thử chính sách kết nối
+## Testing Connection Policies
 
-Có thể dùng `StepVerifier` để xác nhận dữ liệu được chia sẻ và nguồn chỉ bắt đầu sau khi đủ Subscriber. Ví dụ sau kiểm tra `publish().autoConnect(2)`:
+You can use `StepVerifier` to verify that data is shared and the source starts only after enough Subscribers attach. The following example tests `publish().autoConnect(2)`:
 
 ```java
 import java.util.List;
@@ -259,26 +259,26 @@ class SharedPublisherTest {
 }
 ```
 
-Với ngưỡng lớn hơn một, test cần tạo và đăng ký đủ Subscriber trước khi chờ terminal signal của từng bên. Có thể dùng hai `StepVerifier` được điều phối bằng `then(...)`, `TestPublisher` hoặc một Subscriber kiểm thử có latch. Không nên viết test chỉ đăng ký một verifier rồi đợi hoàn tất, bởi nguồn `autoConnect(2)` sẽ chưa kết nối và verifier có thể chờ mãi.
+With thresholds greater than one, tests must create and subscribe enough Subscribers before awaiting terminal signals on each side. You can coordinate two `StepVerifier` instances using `then(...)`, `TestPublisher`, or a test Subscriber with a latch. Never write a test that subscribes only one verifier and waits for completion, because an `autoConnect(2)` source will not connect yet and the verifier may hang indefinitely.
 
-Các hành vi nên được kiểm thử riêng:
+Behaviors that should be tested explicitly:
 
-- `connect()`: nguồn không phát trước khi kết nối; các Subscriber đã đăng ký cùng nhận lần phát sau khi kết nối.
-- `autoConnect(n)`: nguồn chưa chạy khi số Subscriber nhỏ hơn `n`; kết nối bắt đầu khi đủ ngưỡng và không tự ngắt chỉ vì các Subscriber hủy.
-- `refCount(n)`: nguồn kết nối khi đủ ngưỡng; khi tất cả Subscriber hủy, upstream được dispose; một nhóm mới có thể tạo kết nối mới.
-- Grace period: Subscriber quay lại trong khoảng chờ thì kết nối được duy trì theo chính sách; hết thời gian chờ mà không có ai quay lại thì upstream được ngắt.
-- Đếm Subscriber: mỗi subscribe tăng đúng một lần và mỗi terminal/cancel giảm đúng một lần; bộ đếm không âm sau khi tất cả subscription kết thúc.
+- `connect()`: source does not emit before connecting; already subscribed Subscribers receive the emission together after connection.
+- `autoConnect(n)`: source does not run when Subscribers are fewer than `n`; connection starts when the threshold is reached and does not auto-disconnect merely because Subscribers cancel.
+- `refCount(n)`: source connects at threshold; when all Subscribers cancel, upstream is disposed; a new group can establish a fresh connection.
+- Grace period: a Subscriber returning within the wait window preserves the connection per policy; once the timeout elapses with no one returning, upstream disconnects.
+- Subscriber counting: every subscribe increments exactly once and every terminal/cancel decrements exactly once; counter is non-negative after all subscriptions end.
 
-Với các test liên quan đến thời gian, ưu tiên virtual time hoặc scheduler kiểm thử để kết quả ổn định. Nếu cần xác nhận nguồn thật sự được subscribe lại, hãy gắn bộ đếm subscription vào nguồn lạnh bằng `Flux.defer` và kiểm tra số lần khởi tạo thay vì suy luận từ số dòng log.
+For time-dependent tests, prefer virtual time or test schedulers for deterministic results. To verify the source is genuinely resubscribed, attach a subscription counter to the cold source using `Flux.defer` and assert initialization count rather than inferring from log lines.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao `publish()` chưa làm nguồn bắt đầu phát? Vai trò của `connect()` là gì?
-2. Với `autoConnect(2)`, điều gì xảy ra sau khi Subscriber đầu tiên đăng ký? Điều gì xảy ra khi Subscriber thứ hai tham gia?
-3. Khi nào `refCount(2)` ngắt kết nối upstream? Nếu chỉ một trong hai Subscriber hủy thì sao?
-4. Điểm khác nhau quan trọng nhất giữa `autoConnect` và `refCount` là gì khi tất cả Subscriber rời đi?
-5. Vì sao hook đếm Subscriber nên được đặt sau `publish()` hoặc `refCount()`?
-6. Phân biệt tổng lượt đăng ký với số Subscriber đang hoạt động. Hook nào phù hợp để cập nhật từng chỉ số?
-7. Một Subscriber đăng ký sau khi nguồn nóng đã phát ba phần tử. Vì sao Subscriber đó không tự nhận lại ba phần tử cũ?
+1. Why does `publish()` not start emitting yet? What is the role of `connect()`?
+2. With `autoConnect(2)`, what happens after the first Subscriber subscribes? What happens when the second Subscriber joins?
+3. When does `refCount(2)` disconnect upstream? What happens if only one of the two Subscribers cancels?
+4. What is the most important difference between `autoConnect` and `refCount` when all Subscribers leave?
+5. Why should Subscriber-counting hooks be placed after `publish()` or `refCount()`?
+6. Distinguish total subscriptions from active Subscribers. Which hooks are suitable for updating each metric?
+7. A Subscriber subscribes after a hot source has already emitted three elements. Why does that Subscriber not automatically receive the three older elements?
 
-Khi điều khiển được thời điểm kết nối, ngưỡng Subscriber và vòng đời ngắt nguồn, bạn có thể chia sẻ một lần phát dữ liệu cho nhiều thành phần, tránh tạo công việc trùng lặp và đo chính xác số subscription đang hoạt động trong pipeline Reactor.
+By controlling connection timing, Subscriber thresholds, and disconnection lifecycles, you can share a single data emission across multiple components, avoid duplicate work, and accurately measure active subscriptions in a Reactor pipeline.

@@ -1,40 +1,40 @@
-# Đồ thị, đỉnh, cạnh, đường đi và quan hệ kết nối
+# Graphs, Vertices, Edges, Paths, and Connectivity
 
-Hãy tưởng tượng một nền tảng học tập có các bài “Logic”, “Thuật toán”, “Cấu trúc dữ liệu”, “Cơ sở dữ liệu”. Một số bài phải học trước các bài khác. Cùng lúc, hệ thống cần tìm những học viên kết nối với nhau trong nhóm học tập, hoặc xác định máy chủ nào còn liên lạc được khi một đường truyền bị ngắt. Các bài toán này trông khác nhau, nhưng đều có thể mô hình hóa bằng **đồ thị**: tập các đối tượng và tập các mối quan hệ giữa chúng.
+Imagine a learning platform with lessons "Logic", "Algorithms", "Data Structures", and "Databases". Some lessons must be taken before others. At the same time, the system needs to find learners connected within study groups, or determine which servers can still communicate when a link fails. These problems look different on the surface, yet all can be modeled using **graphs**: a set of objects and a set of relationships between them.
 
-Đồ thị (*graph*) xuất hiện trong toán học rời rạc, thuật toán tìm kiếm, định tuyến mạng, hệ điều hành, cơ sở dữ liệu, quản lý phụ thuộc và nhiều bài toán thực tế. Bài học thuộc chương **Toán học cốt lõi** của **COMPUTER_SCIENCE_FUNDAMENTALS**, nơi xây dựng nền tảng khoa học máy tính thông qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp.
+**Graphs** appear across discrete mathematics, search algorithms, network routing, operating systems, databases, dependency management, and many practical problems. This lesson belongs to the **Core Mathematics** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity.
 
-Điểm quan trọng nhất: **có cạnh nối hai đối tượng** là một thông tin cục bộ; **có đường đi giữa hai đối tượng** là kết luận về một chuỗi quan hệ. Phân biệt hai điều này là nền tảng để suy luận về khả năng kết nối của cả hệ thống.
+The single most important takeaway: **having an edge between two objects** is local information; **having a path between two objects** is a conclusion about a chain of relationships. Distinguishing the two is the foundation for reasoning about system-wide connectivity.
 
-## 1. Sau bài học, bạn làm được gì?
+## 1. After This Lesson, What Can You Do?
 
-1. Phát biểu đồ thị bằng đỉnh, cạnh và mô tả rõ **ý nghĩa** của mỗi cạnh trong bài toán.
-2. Phân biệt đồ thị **vô hướng**, **có hướng**, **có trọng số**, đồ thị đơn và đa đồ thị.
-3. Xác định đỉnh kề, bậc đỉnh, đường đi, đường đi đơn, chu trình, tính đạt tới và khoảng cách.
-4. Nhận diện thành phần liên thông, tính liên thông của đồ thị vô hướng, **liên thông mạnh/yếu** của đồ thị có hướng.
-5. Biểu diễn đồ thị bằng danh sách cạnh, danh sách kề hoặc ma trận kề và so sánh chi phí.
-6. Giải thích nguyên tắc BFS, DFS, tìm đường ngắn nhất theo số cạnh và phát hiện thành phần liên thông.
-7. Lập mô hình đồ thị cho một bài toán thực tế và chỉ ra các giả định ảnh hưởng đến kết quả.
+1. Express a graph using vertices and edges, and state the **meaning** of every edge in the problem clearly.
+2. Distinguish **undirected**, **directed**, and **weighted** graphs, as well as simple graphs and multigraphs.
+3. Identify adjacent vertices, vertex degree, walks, simple paths, cycles, reachability, and distance.
+4. Recognize connected components, undirected connectivity, and **strong/weak connectivity** in directed graphs.
+5. Represent graphs using edge lists, adjacency lists, or adjacency matrices and compare their costs.
+6. Explain the principles of BFS, DFS, unweighted shortest paths, and finding connected components.
+7. Model a real-world problem as a graph and identify assumptions that affect results.
 
-## 2. Định nghĩa hình thức: đồ thị gồm những gì?
+## 2. Formal Definition: What Makes Up a Graph?
 
-Một đồ thị ký hiệu là **`G = (V, E)`** với:
+A graph is denoted **`G = (V, E)`** where:
 
-- **`V`** (*vertices*): tập các **đỉnh**, mỗi đỉnh đại diện cho một đối tượng, trạng thái hoặc thực thể.
-- **`E`** (*edges*): tập các **cạnh**, mỗi cạnh thể hiện một quan hệ hoặc liên kết giữa các đỉnh.
+- **`V`** (*vertices*): set of **vertices** (or nodes), each representing an object, state, or entity.
+- **`E`** (*edges*): set of **edges**, each representing a relation or link between vertices.
 
-Ví dụ, đối với mạng học viên, một đỉnh có thể là một mã học viên, một cạnh thể hiện “hai học viên cùng nhóm học”. Trong đồ thị môn học, một đỉnh có thể là một bài học, còn một cạnh có hướng thể hiện “bài trước là điều kiện tiên quyết của bài sau”.
+For example, in a learner network, a vertex may be a learner ID and an edge may mean "two learners are in the same study group". In a course graph, a vertex may be a lesson and a directed edge may mean "the earlier lesson is a prerequisite of the next".
 
-### 2.1. Ví dụ xuyên suốt: mạng kết nối bảy máy
+### 2.1. Running Example: A Seven-Device Network
 
-Xét mạng có bảy thiết bị ký hiệu `A, B, C, D, E, F, G`. Quan hệ “có liên kết trực tiếp” là **hai chiều**. Ta có:
+Consider a network of seven devices labeled `A, B, C, D, E, F, G`. The "has a direct link" relation is **bidirectional**. We have:
 
 ```text
 V = {A, B, C, D, E, F, G}
 E = {{A,B}, {A,C}, {B,C}, {C,D}, {D,E}, {E,F}}
 ```
 
-Vì đồ thị **vô hướng**, cạnh `{A,B}` giống `{B,A}`. Mỗi cạnh chỉ được tính một lần.
+Because the graph is **undirected**, edge `{A,B}` is identical to `{B,A}`. Each edge is counted once.
 
 ```mermaid
 graph LR
@@ -47,77 +47,77 @@ graph LR
     G((G))
 ```
 
-Hình có bảy đỉnh và sáu cạnh. Đỉnh `G` không có liên kết trực tiếp nào, nhưng vẫn **là một đỉnh của đồ thị**. Nếu chỉ lưu các cạnh và quên khai báo tập đỉnh, ta dễ làm mất những đỉnh cô lập.
+The diagram has seven vertices and six edges. Vertex `G` has no direct links at all, yet it **remains a vertex of the graph**. Storing only edges while forgetting to declare the vertex set easily loses isolated vertices.
 
-Một số điều có thể đọc ngay:
+Several facts can be read directly:
 
-- `A` và `B` là hai đỉnh **kề nhau** (*adjacent*) vì có cạnh trực tiếp.
-- `A` và `D` không có cạnh trực tiếp, nhưng có **đường đi** `A → C → D`.
-- `A` và `F` có đường đi `A → C → D → E → F`.
-- `G` không có đường đi tới một đỉnh khác trong ví dụ này.
-- `A, B, C` tạo thành một **chu trình**: `A → B → C → A`.
+- `A` and `B` are **adjacent** because a direct edge connects them.
+- `A` and `D` have no direct edge, yet there is a **path** `A → C → D`.
+- `A` and `F` have path `A → C → D → E → F`.
+- `G` has no path to any other vertex in this example.
+- `A, B, C` form a **cycle**: `A → B → C → A`.
 
-### 2.2. Đỉnh và cạnh không tự có ý nghĩa nghiệp vụ
+### 2.2. Vertices and Edges Have No Built-In Business Meaning
 
-Đặt tên “A” hay “B” không khiến chúng trở thành máy chủ, người dùng hoặc bài học. Ý nghĩa chỉ xuất hiện khi **người thiết kế gán cách diễn giải**:
+Naming nodes "A" or "B" does not make them servers, users, or lessons. Meaning arises only when **the designer assigns an interpretation**:
 
-| Bài toán | Đỉnh đại diện | Cạnh đại diện | Hướng của cạnh |
+| Problem | Vertex represents | Edge represents | Edge direction |
 | --- | --- | --- | --- |
-| Nhóm bạn học | Một học viên | Hai người là bạn với nhau | Thường vô hướng nếu tình bạn là quan hệ hai chiều |
-| Theo dõi tài khoản | Một tài khoản | A theo dõi B | Có hướng: A → B |
-| Đường giao thông | Một nút giao | Có đoạn đường nối hai nút | Một hoặc hai chiều tùy quy định |
-| Tiên quyết bài học | Một bài học | Học A trước khi được học B | Có hướng: A → B |
-| Mạng máy tính | Một thiết bị định tuyến | Có liên kết giao tiếp | Phụ thuộc mô hình; đôi khi các chiều có chi phí khác nhau |
-| Phụ thuộc phần mềm | Một gói thư viện | Gói A cần gói B | Có hướng; phải ghi rõ quy ước hướng |
+| Study friend group | A learner | Two people are friends | Usually undirected if friendship is mutual |
+| Account following | An account | A follows B | Directed: A → B |
+| Road network | An intersection | A road segment joining two intersections | One-way or two-way by traffic rules |
+| Lesson prerequisites | A lesson | Must take A before taking B | Directed: A → B |
+| Computer network | A router | Communication link | Depends on model; directions may have different costs |
+| Software dependencies | A library package | Package A requires package B | Directed; orientation convention must be stated |
 
-**Mô hình sai thì thuật toán đúng vẫn cho quyết định sai.** Trước khi chạy thuật toán, phải xác định quan hệ cạnh có đối xứng hay không, có thể bị trùng không và có thay đổi theo thời gian không.
+**A wrong model causes even a right algorithm to make wrong decisions.** Before running algorithms, check whether the edge relation is symmetric, whether duplicates can occur, and whether links change over time.
 
-## 3. Đồ thị vô hướng và có hướng
+## 3. Undirected and Directed Graphs
 
-### 3.1. Đồ thị vô hướng (*undirected graph*)
+### 3.1. Undirected Graphs
 
-Mỗi cạnh nối hai đỉnh mà không có chiều đi riêng. Cạnh được viết như một cặp **không xét thứ tự** `{u,v}`. Nếu `{A,B} ∈ E` thì A kề B và B cũng kề A.
+Each edge joins two vertices with no specific direction. Edges are written as **unordered** pairs `{u,v}`. If `{A,B} ∈ E`, then `A` is adjacent to `B` and `B` is adjacent to `A`.
 
-Ví dụ mạng trên là đồ thị vô hướng. Đường đi `A → C → D` cũng có thể đi ngược thành `D → C → A` nếu không có ràng buộc khác. Tính kề **không** đồng nghĩa mọi thiết bị thực tế đều giao tiếp thành công: kết nối vật lý có thể bị chặn bởi chính sách hoặc lỗi tạm thời. Mô hình chỉ phản ánh những quan hệ ta đã cho vào E.
+The network example above is an undirected graph. Path `A → C → D` can also be traversed backward as `D → C → A` unless other constraints apply. Adjacency **does not** guarantee real devices successfully communicate: physical links may be blocked by firewalls or transient faults. A model reflects only the relations placed into `E`.
 
-### 3.2. Đồ thị có hướng (*directed graph / digraph*)
+### 3.2. Directed Graphs (Digraphs)
 
-Mỗi cạnh là một **cặp có thứ tự** `(u,v)`, thường vẽ `u → v`. Khi có cạnh `A → B`, **không** tự suy ra cạnh `B → A`.
+Each edge is an **ordered pair** `(u,v)`, usually drawn `u → v`. Having edge `A → B` does **not** imply edge `B → A`.
 
-Ví dụ đồ thị tiên quyết:
+Example prerequisite graph:
 
 ```mermaid
 flowchart LR
-    Logic["Logic"] --> Algorithms["Thuật toán"]
-    Programming["Lập trình"] --> Algorithms
-    Algorithms --> DataStructures["Cấu trúc dữ liệu"]
-    DataStructures --> Databases["Ứng dụng dữ liệu"]
+    Logic["Logic"] --> Algorithms["Algorithms"]
+    Programming["Programming"] --> Algorithms
+    Algorithms --> DataStructures["Data Structures"]
+    DataStructures --> Databases["Data Applications"]
 ```
 
-Ta quy ước `X → Y` nghĩa là **phải hoàn thành X trước khi bắt đầu Y**. Theo quy ước này, “Logic” và “Lập trình” đều là các điều kiện tiên quyết cho “Thuật toán”, còn “Ứng dụng dữ liệu” phụ thuộc gián tiếp vào chúng qua những cạnh khác.
+By convention, `X → Y` means **X must be completed before starting Y**. Under this convention, both "Logic" and "Programming" are prerequisites for "Algorithms", while "Data Applications" depends indirectly on them through intermediate edges.
 
-Nếu chọn quy ước cạnh “Y phụ thuộc vào X”, chiều có thể được viết ngược lại trong một hệ thống khác. **Luôn mô tả hướng cạnh bằng một câu** trước khi dùng thuật toán.
+Another system might adopt the opposite convention "Y depends on X", reversing all arrows. **Always state edge orientation in one clear sentence** before applying algorithms.
 
-### 3.3. Đồ thị hỗn hợp, vòng khuyên và đa cạnh
+### 3.3. Simple Graphs, Self-Loops, and Multigraphs
 
-Cách định nghĩa `E` còn phụ thuộc loại đồ thị:
+How `E` is defined also depends on the graph variant:
 
-- **Đồ thị đơn vô hướng** (*simple undirected graph*): không có cạnh từ đỉnh về chính nó và không có hai cạnh trùng nối cùng một cặp đỉnh.
-- **Vòng khuyên** (*self-loop*): cạnh từ một đỉnh tới chính nó, chẳng hạn `(A,A)`. Nó có thể được cho phép trong một số mô hình.
-- **Đa đồ thị** (*multigraph*): cho phép nhiều cạnh nối cùng một cặp đỉnh, ví dụ hai tuyến xe buýt độc lập cùng nối hai trạm.
-- **Đồ thị có hướng** có thể chứa cạnh `A → B` và `B → A` như **hai cạnh riêng**.
+- **Simple undirected graph:** no edge from a vertex to itself and no duplicate edges joining the same pair of vertices.
+- **Self-loop:** an edge from a vertex to itself, e.g., `(A,A)`, permitted in some models.
+- **Multigraph:** permits multiple edges between the same pair of vertices, e.g., two independent bus lines connecting the same two stops.
+- **Directed graph:** can contain both `A → B` and `B → A` as **two distinct edges**.
 
-Trong phần ví dụ mạng bảy thiết bị, ta dùng **đồ thị đơn vô hướng**. Điều này giúp định nghĩa bậc, số cạnh, danh sách kề và BFS nhất quán. Nếu bài toán có nhiều tuyến đường giữa hai điểm, một `set` chỉ lưu cặp đỉnh có thể **làm mất thông tin** về từng tuyến; khi đó cần cấu trúc lưu mã cạnh và thuộc tính riêng.
+In the seven-device network example, we use a **simple undirected graph**. This keeps degree, edge count, adjacency lists, and BFS definitions consistent. If a problem has multiple parallel routes between two points, a `set` storing only vertex pairs **discards** per-route details; in that case, store edge IDs and attributes separately.
 
-## 4. Các khái niệm cục bộ: kề, cạnh tới và bậc đỉnh
+## 4. Local Concepts: Adjacency, Incidence, and Vertex Degree
 
-Với đồ thị vô hướng, hai đỉnh `u` và `v` là **kề nhau** nếu có cạnh `{u,v}`. Cạnh đó gọi là cạnh **liên thuộc** (*incident*) với cả hai đỉnh.
+In an undirected graph, vertices `u` and `v` are **adjacent** if edge `{u,v}` exists. That edge is **incident** to both vertices.
 
-**Bậc đỉnh** (*degree*), ký hiệu `deg(v)`, là số cạnh liên thuộc với đỉnh v. Với một vòng khuyên trong đồ thị vô hướng, vòng khuyên đóng góp **2** vào bậc theo quy ước chuẩn.
+**Degree**, denoted `deg(v)`, is the number of edges incident to vertex `v`. By standard convention in undirected graphs, a self-loop contributes **2** to a vertex's degree.
 
-Đối với ví dụ mạng bảy thiết bị:
+For the seven-device network:
 
-| Đỉnh | Các đỉnh kề | Bậc |
+| Vertex | Neighbors | Degree |
 | --- | --- | --- |
 | A | B, C | 2 |
 | B | A, C | 2 |
@@ -125,157 +125,157 @@ Với đồ thị vô hướng, hai đỉnh `u` và `v` là **kề nhau** nếu 
 | D | C, E | 2 |
 | E | D, F | 2 |
 | F | E | 1 |
-| G | Không có | 0 |
+| G | None | 0 |
 
-**Đỉnh cô lập** (*isolated vertex*) có bậc 0, như G. **Đỉnh lá** hay **đỉnh treo** trong đồ thị đơn vô hướng có bậc 1, như F.
+An **isolated vertex** has degree 0, like `G`. A **leaf** or **pendant vertex** in a simple undirected graph has degree 1, like `F`.
 
-### 4.1. Định lý bắt tay (*handshaking lemma*)
+### 4.1. Handshaking Lemma
 
-Trong một đồ thị vô hướng hữu hạn, **tổng bậc các đỉnh bằng hai lần số cạnh**:
+In any finite undirected graph, **the sum of all vertex degrees equals twice the number of edges**:
 
 ```text
-Σ deg(v) = 2m, với m là số cạnh và v duyệt qua các đỉnh.
+Σ deg(v) = 2m, where m is the number of edges and v ranges over all vertices.
 ```
 
-Giải thích: mỗi cạnh vô hướng có hai đầu; khi cộng bậc tại tất cả đỉnh, mỗi cạnh được tính hai lần. Với đồ thị ví dụ:
+Explanation: each undirected edge has two endpoints; summing degrees across all vertices counts every edge twice. For our example graph:
 
 ```text
 2 + 2 + 3 + 2 + 2 + 1 + 0 = 12 = 2 × 6
 ```
 
-Một hệ quả: **số đỉnh có bậc lẻ trong đồ thị vô hướng hữu hạn luôn chẵn**. Ở ví dụ, C có bậc 3 và F có bậc 1, đúng là hai đỉnh bậc lẻ.
+Corollary: **the number of odd-degree vertices in any finite undirected graph is always even**. Here `C` (degree 3) and `F` (degree 1) are the two odd-degree vertices.
 
-### 4.2. Bán bậc trong và bán bậc ngoài
+### 4.2. In-Degree and Out-Degree
 
-Trong đồ thị có hướng:
+In a directed graph:
 
-- **Bán bậc ra** `outdeg(v)`: số cạnh đi **ra** từ v.
-- **Bán bậc vào** `indeg(v)`: số cạnh đi **vào** v.
+- **Out-degree** `outdeg(v)`: number of edges leaving `v`.
+- **In-degree** `indeg(v)`: number of edges entering `v`.
 
-Nếu đồ thị có các cạnh `A → B`, `A → C`, `C → B` thì:
+If a graph has edges `A → B`, `A → C`, `C → B`, then:
 
-| Đỉnh | Bán bậc ra | Bán bậc vào |
+| Vertex | Out-degree | In-degree |
 | --- | --- | --- |
 | A | 2 | 0 |
 | B | 0 | 2 |
 | C | 1 | 1 |
 
-Tổng mọi bán bậc ra bằng tổng mọi bán bậc vào, và đều bằng **số cạnh có hướng**:
+The sum of all out-degrees equals the sum of all in-degrees, and both equal **the number of directed edges**:
 
 ```text
 Σ outdeg(v) = Σ indeg(v) = m
 ```
 
-Quan hệ này hữu ích khi kiểm tra dữ liệu đồ thị được nhập từ tệp hoặc cơ sở dữ liệu: nếu số cạnh đếm theo đầu vào không khớp tổng đầu ra thì có thể đã ghi thiếu hoặc ghi trùng.
+This identity helps validate graph data loaded from files or databases: if incoming-edge counts fail to match outgoing-edge counts, entries may be missing or duplicated.
 
-## 5. Đường đi: từ quan hệ trực tiếp đến khả năng kết nối
+## 5. Paths: From Direct Relations to Connectivity
 
-**Bước đi** (*walk*) trong đồ thị là một dãy đỉnh mà mỗi cặp đỉnh liên tiếp có cạnh phù hợp. Với đồ thị có hướng, cạnh phải đi **đúng chiều**.
+A **walk** in a graph is a sequence of vertices where every consecutive pair has a valid edge. In a directed graph, edges must follow **arrow direction**.
 
-Ví dụ:
+Example:
 
 ```text
 A → B → C → D
 ```
 
-Trong đồ thị vô hướng ở phần 2, dãy này hợp lệ vì các cạnh A–B, B–C và C–D đều tồn tại.
+In the undirected graph from Section 2, this sequence is valid because edges A–B, B–C, and C–D all exist.
 
-Các thuật ngữ có khác biệt:
+Terminology distinctions:
 
-| Khái niệm | Quy tắc | Ví dụ từ đồ thị mạng |
+| Concept | Rule | Example from the network graph |
 | --- | --- | --- |
-| **Walk** (bước đi) | Đỉnh và cạnh có thể lặp, miễn các bước hợp lệ. | `A → B → A → C` |
-| **Trail** (đường đi không lặp cạnh) | Không sử dụng một cạnh quá một lần; có thể lặp đỉnh. | `A → B → C → A` |
-| **Simple path** (đường đi đơn) | Không lặp đỉnh; ngoại lệ tên gọi chu trình được xét riêng. | `A → C → D → E → F` |
-| **Cycle** (chu trình) | Bắt đầu và kết thúc ở cùng đỉnh; không lặp các đỉnh ở giữa trong chu trình đơn. | `A → B → C → A` |
+| **Walk** | Vertices and edges may repeat as long as steps are valid. | `A → B → A → C` |
+| **Trail** | No edge used more than once; vertices may repeat. | `A → B → C → A` |
+| **Simple path** | No repeated vertices (cycle naming treated separately). | `A → C → D → E → F` |
+| **Cycle** | Starts and ends at the same vertex; no repeated intermediate vertices in a simple cycle. | `A → B → C → A` |
 
-Trong tài liệu thuật toán, từ “path” đôi khi được dùng cho *walk*, đôi khi hàm ý *simple path*. Để tránh hiểu khác nhau, bài này nói rõ **đường đi đơn** khi yêu cầu không lặp đỉnh. Một số tài liệu dùng “đường đi” cho trail; điều quan trọng là nhất quán về điều kiện lặp cạnh và lặp đỉnh.
+In algorithm texts, "path" sometimes means *walk* and sometimes implies *simple path*. To avoid ambiguity, this lesson says **simple path** when repeated vertices are forbidden. Always keep edge-repetition and vertex-repetition rules consistent.
 
-### 5.1. Độ dài đường đi
+### 5.1. Path Length
 
-Trong **đồ thị không trọng số**, độ dài một đường đi thường là **số cạnh** đã đi qua:
+In an **unweighted graph**, the length of a path is normally the **number of edges** traversed:
 
 ```text
 A → C → D → E → F
 ```
 
-Đường này gồm **4 cạnh** và **5 đỉnh**. Không được nhầm “số đỉnh trên đường” với “số cạnh của đường”.
+This path has **4 edges** and **5 vertices**. Do not confuse "number of vertices on a path" with "edge length of a path".
 
-Đường đi từ một đỉnh đến **chính nó** có thể có độ dài 0 (đường đi tầm thường gồm một đỉnh). Điều này khác với một chu trình độ dài dương trở về chính đỉnh đó.
+A path from a vertex to **itself** can have length 0 (the trivial single-vertex path). That differs from a positive-length cycle returning to the same vertex.
 
-Trong đồ thị có trọng số, **chi phí đường đi** thường bằng tổng trọng số các cạnh; nó không nhất thiết bằng số cạnh. Chẳng hạn, một tuyến đi qua hai đoạn đường có tổng thời gian nhỏ hơn tuyến chỉ qua một đoạn nhưng rất tắc.
+In weighted graphs, **path cost** usually sums edge weights; it need not match edge count. For example, a two-hop route can have lower total travel time than a heavily congested one-hop route.
 
-### 5.2. Tính đạt tới (*reachability*)
+### 5.2. Reachability
 
-Đỉnh `v` được gọi là **đạt tới được từ `u`** nếu tồn tại một đường đi hợp lệ từ u đến v.
+Vertex `v` is **reachable from `u`** if a valid path exists from `u` to `v`.
 
-Trong đồ thị mạng vô hướng:
+In the undirected network graph:
 
-- F đạt tới được từ A, vì `A → C → D → E → F`.
-- G không đạt tới được từ A, vì không tồn tại chuỗi cạnh nối từ A sang G.
+- `F` is reachable from `A`, via `A → C → D → E → F`.
+- `G` is not reachable from `A`, because no edge chain connects `A` to `G`.
 
-Trong đồ thị **có hướng**, “u đạt tới được v” không nhất thiết suy ra “v đạt tới được u”. Đây là một khác biệt quan trọng với đồ thị vô hướng.
+In a **directed** graph, "`u` can reach `v`" does not necessarily imply "`v` can reach `u`". This is a key difference from undirected graphs.
 
-### 5.3. Khoảng cách và đường đi ngắn nhất
+### 5.3. Distance and Shortest Paths
 
-**Khoảng cách** `d(u,v)` trong đồ thị không trọng số thường được định nghĩa là **số cạnh ít nhất** của một đường đi từ u tới v. Nếu không có đường đi, quy ước toán học thường lấy `d(u,v)=∞`; trong lập trình có thể trả `None` hoặc một trạng thái “không đạt tới”.
+The **distance** `d(u,v)` in an unweighted graph is normally defined as the **minimum number of edges** in a path from `u` to `v`. If no path exists, mathematical convention uses `d(u,v)=∞`; programs may return `None` or an "unreachable" status.
 
-Với đồ thị mạng:
+For the network graph:
 
 ```text
 d(A, A) = 0
 d(A, B) = 1
-d(A, D) = 2       qua A → C → D
-d(A, F) = 4       qua A → C → D → E → F
-d(A, G) = ∞       không có đường đi
+d(A, D) = 2       via A → C → D
+d(A, F) = 4       via A → C → D → E → F
+d(A, G) = ∞       no path exists
 ```
 
-Có thể có **nhiều đường ngắn nhất** cùng độ dài. Đề bài phải nói rõ cần *một* đường bất kỳ hay *tất cả* các đường ngắn nhất; liệt kê tất cả có thể tốn nhiều tài nguyên hơn đáng kể so với tìm một đường.
+There can be **multiple shortest paths** of equal length. Problem specifications must clarify whether *any one* shortest path or *all* shortest paths are required; listing all of them can consume dramatically more resources than finding one.
 
-## 6. Liên thông của đồ thị vô hướng
+## 6. Connectivity in Undirected Graphs
 
-Một đồ thị vô hướng là **liên thông** (*connected*) nếu **mọi cặp đỉnh** đều có đường đi nối với nhau. Nếu tồn tại hai đỉnh không có đường đi, đồ thị **không liên thông**.
+An undirected graph is **connected** if **every pair of vertices** has a path between them. If two vertices lack a path, the graph is **disconnected**.
 
-Ví dụ mạng gồm bảy đỉnh không liên thông vì G cô lập. Ta có hai **thành phần liên thông** (*connected components*):
+The seven-vertex network example is disconnected because `G` is isolated. It has two **connected components**:
 
 ```text
-Thành phần 1: {A, B, C, D, E, F}
-Thành phần 2: {G}
+Component 1: {A, B, C, D, E, F}
+Component 2: {G}
 ```
 
-Mỗi thành phần là một nhóm đỉnh **liên thông cực đại**: mọi cặp đỉnh trong nhóm có đường đi; không thể thêm một đỉnh bên ngoài mà vẫn giữ tính liên thông đó. Các thành phần **không giao nhau**, và hợp của chúng là toàn bộ tập đỉnh.
+Each component is a **maximal connected** group of vertices: every pair inside has a path, and no outside vertex can be added while preserving connectivity. Components are **disjoint**, and their union is the entire vertex set.
 
-### 6.1. Khi gỡ một cạnh
+### 6.1. Removing an Edge
 
-Trong ví dụ, cạnh C–D là một **cầu** (*bridge*): nếu xóa cạnh đó, thành phần {A,B,C,D,E,F} tách thành {A,B,C} và {D,E,F}. Toàn bộ đồ thị khi đó có **ba** thành phần:
+In the example, edge `C–D` is a **bridge**: removing it splits `{A,B,C,D,E,F}` into `{A,B,C}` and `{D,E,F}`. The graph then has **three** components:
 
 ```text
 {A, B, C}   {D, E, F}   {G}
 ```
 
-Cạnh A–B **không** là cầu vì sau khi xóa nó vẫn có đường đi A–C–B. Kết nối dự phòng làm giảm khả năng một lỗi đơn lẻ chia tách mạng.
+Edge `A–B` is **not** a bridge because after removing it, `A–C–B` still connects them. Redundant links reduce the chance of a single fault partitioning the network.
 
-**Đỉnh khớp** (*articulation point*) là đỉnh mà việc xóa nó **cùng các cạnh liên thuộc** làm tăng số thành phần liên thông. Trong ví dụ, C là đỉnh khớp: xóa C sẽ tách {A,B} khỏi {D,E,F}, trong khi G vốn đã cô lập. Khái niệm cầu và đỉnh khớp thường dùng khi đánh giá điểm dễ bị gián đoạn trong mạng.
+An **articulation point** (cut vertex) is a vertex whose removal **along with its incident edges** increases the number of connected components. Here `C` is an articulation point: removing `C` separates `{A,B}` from `{D,E,F}`, while `G` was already isolated. Bridges and articulation points help analyze single points of failure in networks.
 
-### 6.2. Cây và rừng
+### 6.2. Trees and Forests
 
-**Cây vô hướng** (*tree*) là đồ thị vô hướng **liên thông và không có chu trình**. Nếu một cây có `n ≥ 1` đỉnh, nó có đúng **`n - 1` cạnh**, và giữa mọi hai đỉnh tồn tại đúng một đường đi đơn.
+An undirected **tree** is an undirected graph that is **connected and acyclic**. A tree with `n ≥ 1` vertices has exactly **`n - 1` edges**, and a unique simple path between every pair of vertices.
 
-**Rừng** (*forest*) là đồ thị vô hướng **không có chu trình**, mỗi thành phần liên thông của nó là một cây.
+A **forest** is an **acyclic** undirected graph; each of its connected components is a tree.
 
-Đồ thị mạng ban đầu **không phải cây** vì có chu trình A–B–C–A và có đỉnh cô lập G. Nếu chỉ xét thành phần A–F và xóa cạnh A–B, phần còn lại liên thông, không còn chu trình và có 6 đỉnh, 5 cạnh: đó là một cây.
+The original network graph is **not a tree** because it contains cycle `A–B–C–A` and isolated vertex `G`. Taking only component `A–F` and removing edge `A–B` leaves it connected, acyclic, with 6 vertices and 5 edges: a tree.
 
-Một **cây khung** (*spanning tree*) của một đồ thị vô hướng liên thông là cây chứa **toàn bộ đỉnh** của đồ thị đó và chỉ dùng các cạnh vốn có. Một đồ thị không liên thông không có cây khung cho tất cả đỉnh; nó có thể có **rừng khung** (*spanning forest*).
+A **spanning tree** of a connected undirected graph is a tree containing **all vertices** of the graph using only existing edges. A disconnected graph has no single spanning tree covering all vertices; it can have a **spanning forest**.
 
-## 7. Liên thông yếu, liên thông mạnh trong đồ thị có hướng
+## 7. Weak and Strong Connectivity in Directed Graphs
 
-Không nên áp dụng nguyên xi khái niệm “liên thông” của đồ thị vô hướng cho đồ thị có hướng.
+Do not carry undirected "connectedness" over blindly to directed graphs.
 
-- **Đạt tới có hướng:** v đạt tới được từ u nếu có đường đi theo chiều mũi tên từ u đến v.
-- **Liên thông mạnh** (*strongly connected*): với **mọi** cặp đỉnh u, v, có cả đường u → v **và** v → u.
-- **Liên thông yếu** (*weakly connected*): nếu bỏ hướng của tất cả cạnh thì đồ thị thu được là liên thông.
+- **Directed reachability:** `v` is reachable from `u` if a directed path following arrows exists from `u` to `v`.
+- **Strongly connected:** for **every** pair `u, v`, both directed paths `u → v` **and** `v → u` exist.
+- **Weakly connected:** ignoring edge directions turns the graph into a connected undirected graph.
 
-Xét đồ thị:
+Consider:
 
 ```mermaid
 flowchart LR
@@ -287,29 +287,29 @@ flowchart LR
     E --> D
 ```
 
-Ta có thể đi từ A tới E theo A→B→C→D→E, nhưng **không thể** đi từ E về A vì không có cạnh hướng từ nhóm D,E về nhóm A,B,C.
+We can travel from `A` to `E` via `A→B→C→D→E`, yet **cannot** return from `E` to `A` because no edge points from `{D,E}` back to `{A,B,C}`.
 
-Các **thành phần liên thông mạnh** (*strongly connected components*, SCC) là:
+The **strongly connected components (SCCs)** are:
 
 ```text
 {A, B, C}
 {D, E}
 ```
 
-Nếu bỏ hướng, cả năm đỉnh liên thông: đây là một thành phần liên thông yếu. Một SCC là nhóm đỉnh cực đại mà mọi cặp đỉnh trong nhóm đều đạt tới được **theo cả hai chiều**.
+Ignoring directions connects all five vertices: this is one weakly connected component. An SCC is a maximal group of vertices where every pair in the group is reachable **in both directions**.
 
-Khi nói “mọi máy có thể liên lạc”, phải xác định yêu cầu là **có đường đi một chiều**, **đường đi hai chiều**, hay chỉ **có liên kết nếu bỏ hướng**. Trong hệ thống thực, các hướng có thể khác nhau do phân quyền hoặc cấu hình mạng.
+When claiming "all machines can communicate", specify whether the requirement is **one-way reachability**, **two-way reachability**, or **undirected link presence**. In real systems, directions can differ due to firewall rules or routing configurations.
 
-## 8. Mô hình đồ thị có trọng số
+## 8. Weighted Graph Models
 
-Đồ thị có trọng số (*weighted graph*) gán cho mỗi cạnh một giá trị, chẳng hạn **độ dài**, **chi phí**, **thời gian**, **băng thông** hoặc **độ rủi ro**. Ký hiệu tổng quát:
+A **weighted graph** assigns a value to each edge, such as **distance**, **cost**, **latency**, **bandwidth**, or **risk**. General notation:
 
 ```text
 G = (V, E, w)
-w: E → một miền giá trị
+w: E → a value domain
 ```
 
-Chẳng hạn đường có trọng số:
+For example, a weighted graph:
 
 ```mermaid
 graph LR
@@ -320,38 +320,38 @@ graph LR
     C ---|2| D
 ```
 
-Từ A đến D có một số đường:
+From `A` to `D` there are several paths:
 
-| Đường | Tổng trọng số | Số cạnh |
+| Path | Total weight | Edge count |
 | --- | --- | --- |
 | A → B → D | 2 + 6 = 8 | 2 |
 | A → C → D | 5 + 2 = 7 | 2 |
 | A → B → C → D | 2 + 1 + 2 = **5** | 3 |
 
-Nếu mục tiêu là **ít cạnh nhất**, đường hai cạnh có thể tối ưu. Nếu mục tiêu là **trọng số nhỏ nhất**, đường ba cạnh A→B→C→D là tối ưu trong đồ thị này.
+If the goal is **fewest edges**, the 2-edge paths win. If the goal is **minimum total weight**, the 3-edge path `A→B→C→D` is optimal here.
 
-**Không phải mọi trọng số đều cộng được**: một đường truyền có băng thông tổng thể thường bị giới hạn bởi **nút thắt** (cạnh nhỏ nhất trên đường), không phải tổng băng thông. Phải xác định hàm chi phí cần tối ưu trước khi chọn thuật toán.
+**Not all weights add up:** overall bandwidth along a path is limited by its **bottleneck** (minimum-capacity edge on the path), not the sum of bandwidths. Define the objective cost function before picking an algorithm.
 
-### 8.1. Chọn thuật toán đường đi theo đặc điểm bài toán
+### 8.1. Choosing Path Algorithms by Problem Features
 
-| Bài toán | Công cụ phổ biến | Điều kiện hoặc lưu ý |
+| Problem | Common tool | Conditions or caveats |
 | --- | --- | --- |
-| Ngắn nhất theo **số cạnh**, mọi cạnh cùng chi phí | **BFS** | Đồ thị không trọng số hoặc coi mọi cạnh có chi phí bằng 1. |
-| Ngắn nhất theo **tổng trọng số không âm** | **Dijkstra** | Không dùng Dijkstra tiêu chuẩn khi có trọng số âm. |
-| Ngắn nhất với **trọng số âm** | **Bellman–Ford** | Có thể phát hiện chu trình âm đạt tới được làm bài toán không có độ dài tối ưu hữu hạn cho các đích bị ảnh hưởng. |
-| Liên thông hoặc đạt tới | **BFS / DFS** | Tuân thủ hướng cạnh; không đòi hỏi trọng số. |
-| Liên thông mạnh trong đồ thị có hướng | **Tarjan / Kosaraju** | Dùng chiều cạnh; không thể chỉ đếm thành phần vô hướng. |
-| Đường đi tối thiểu để kết nối tất cả đỉnh trong đồ thị vô hướng có trọng số | **Cây khung nhỏ nhất** (Prim/Kruskal) | Mục tiêu khác với tìm đường ngắn nhất giữa hai đỉnh. |
+| Shortest by **edge count**, equal edge costs | **BFS** | Unweighted graph or unit cost per edge. |
+| Shortest by **non-negative total weight** | **Dijkstra** | Do not use standard Dijkstra with negative edge weights. |
+| Shortest with **negative weights** | **Bellman–Ford** | Can detect reachable negative cycles that leave optimal distances unbounded below for affected targets. |
+| Connectivity or reachability | **BFS / DFS** | Respects edge orientation; does not require weights. |
+| Strong connectivity in directed graphs | **Tarjan / Kosaraju** | Uses directed edges; cannot merely count undirected components. |
+| Minimum total edge cost connecting all vertices in weighted undirected graph | **Minimum spanning tree** (Prim/Kruskal) | Different objective from shortest path between two vertices. |
 
-Chọn thuật toán dựa vào **mục tiêu và giả định**. Tìm đường ngắn nhất trên bản đồ còn cần xét đường một chiều, tốc độ thay đổi theo thời gian và điều kiện giao thông; đồ thị tĩnh có trọng số cố định chỉ là một mô hình đơn giản hóa.
+Choose algorithms based on **objective and assumptions**. Map routing also involves one-way streets, time-varying speeds, and traffic rules; static graphs with fixed weights are simplified models.
 
-## 9. Ba cách lưu đồ thị trong chương trình
+## 9. Three Ways to Store Graphs in Code
 
-Các thuật toán cần một **cấu trúc dữ liệu** để lưu `G = (V,E)`. Ba cách thông dụng:
+Algorithms need a **data structure** to store `G = (V,E)`. Three common representations:
 
-### 9.1. Danh sách cạnh (*edge list*)
+### 9.1. Edge List
 
-Lưu mỗi cạnh một lần:
+Store each edge once:
 
 ```text
 Vertices: A, B, C, D, E, F, G
@@ -364,11 +364,11 @@ Edges:
 (E,F)
 ```
 
-**Ưu:** đơn giản, thích hợp nhập/xuất dữ liệu hoặc thuật toán cần duyệt toàn bộ cạnh. **Nhược:** tìm tất cả hàng xóm của một đỉnh có thể phải quét danh sách cạnh. Cần lưu **tập đỉnh riêng** để không mất G.
+**Pros:** simple, convenient for serialization or algorithms scanning all edges. **Cons:** finding all neighbors of one vertex may require scanning the entire edge list. Must store the **vertex set separately** so isolated vertices like `G` are not lost.
 
-### 9.2. Danh sách kề (*adjacency list*)
+### 9.2. Adjacency List
 
-Với mỗi đỉnh, lưu danh sách những đỉnh kề:
+For each vertex, store a list of its neighbors:
 
 ```text
 A: B, C
@@ -377,18 +377,18 @@ C: A, B, D
 D: C, E
 E: D, F
 F: E
-G: (rỗng)
+G: (empty)
 ```
 
-Trong đồ thị vô hướng, cạnh A–B được nhắc ở **cả hai danh sách kề**, nhưng vẫn chỉ tính là **một cạnh**. Tổng số phần tử hàng xóm là `2m` nếu không có vòng khuyên và dùng quy ước đơn vô hướng.
+In an undirected graph, edge `A–B` appears in **both neighbor lists**, yet still counts as **one edge**. Total neighbor-list entries equal `2m` when there are no self-loops and simple undirected conventions apply.
 
-Danh sách kề thường hiệu quả khi đồ thị **thưa**, tức số cạnh tương đối nhỏ so với số cặp đỉnh có thể nối.
+Adjacency lists are usually efficient for **sparse** graphs, where edges are few relative to all possible vertex pairs.
 
-### 9.3. Ma trận kề (*adjacency matrix*)
+### 9.3. Adjacency Matrix
 
-Với `n` đỉnh được đánh chỉ số, tạo ma trận `n × n`. Ô `M[i][j] = 1` nếu có cạnh từ đỉnh i đến j, ngược lại bằng 0. Ở đồ thị vô hướng, `M` đối xứng.
+With `n` indexed vertices, build an `n × n` matrix. Entry `M[i][j] = 1` if an edge goes from `i` to `j`, else 0. For undirected graphs, `M` is symmetric.
 
-Với thứ tự `A,B,C,D,E,F,G`:
+Using order `A,B,C,D,E,F,G`:
 
 ```text
        A B C D E F G
@@ -401,85 +401,85 @@ Với thứ tự `A,B,C,D,E,F,G`:
     G  0 0 0 0 0 0 0
 ```
 
-Ma trận cho phép kiểm tra có cạnh giữa hai đỉnh trong **`O(1)`** bằng một phép truy cập ô (giả định lập chỉ số trực tiếp). Đổi lại, cần `O(n²)` ô dù phần lớn bằng 0.
+A matrix checks whether an edge exists between two vertices in **`O(1)`** with a direct array lookup (assuming direct indexing). In return, it uses `O(n²)` entries even when mostly zeros.
 
-### 9.4. So sánh chi phí
+### 9.4. Cost Comparison
 
-Đặt `n = |V|`, `m = |E|`. Bảng là các ước lượng thông thường:
+Let `n = |V|` and `m = |E|`. Typical estimates:
 
-| Phép / đặc điểm | Danh sách cạnh | Danh sách kề | Ma trận kề |
+| Operation / property | Edge list | Adjacency list | Adjacency matrix |
 | --- | --- | --- | --- |
-| Dung lượng | `O(n+m)` nếu lưu cả tập đỉnh | `O(n+m)` | `O(n²)` |
-| Liệt kê hàng xóm của u | `O(m)` | `O(deg(u))` | `O(n)` |
-| Kiểm tra cạnh (u,v) | `O(m)` nếu quét | `O(deg(u))` nếu dùng danh sách; trung bình gần `O(1)` nếu dùng tập băm | `O(1)` |
-| Phù hợp | Nhập/xuất cạnh, một số thuật toán theo cạnh | Đồ thị thưa, BFS/DFS | Đồ thị dày, cần kiểm tra cạnh nhiều lần |
+| Space | `O(n+m)` if vertices stored too | `O(n+m)` | `O(n²)` |
+| List neighbors of `u` | `O(m)` | `O(deg(u))` | `O(n)` |
+| Check edge `(u,v)` | `O(m)` if scanned | `O(deg(u))` with list; ~`O(1)` average with hash set | `O(1)` |
+| Best suited for | Edge I/O, edge-centric algorithms | Sparse graphs, BFS/DFS | Dense graphs, frequent edge checks |
 
-Ma trận trọng số có thể lưu giá trị trọng số tại ô `M[i][j]` và dùng một ký hiệu riêng cho “không có cạnh”; **không thể luôn dùng 0 làm ký hiệu vắng cạnh** nếu trọng số 0 là hợp lệ.
+A weight matrix can store edge weights in `M[i][j]` with a sentinel value for "no edge"; **you cannot always use 0 as the missing-edge sentinel** if 0 is a valid edge weight.
 
-Ngoài ra, cần xác định có cho phép vòng khuyên, nhiều cạnh, đỉnh cô lập hay không. Một ma trận Boolean chỉ cho biết **có ít nhất một cạnh**, nên không lưu được từng cạnh song song nếu bài toán yêu cầu thông tin chi tiết.
+Also clarify whether self-loops, parallel edges, and isolated vertices are allowed. A Boolean matrix records only **whether at least one edge exists**, so it cannot track individual parallel edges when required.
 
-## 10. BFS: duyệt đồ thị theo từng lớp khoảng cách
+## 10. BFS: Traversing a Graph Layer by Layer
 
-**BFS — Breadth-First Search** (*tìm kiếm theo chiều rộng*) xuất phát từ một đỉnh, thăm các đỉnh **cách 1 cạnh**, sau đó **cách 2 cạnh**, rồi tiếp tục. Cấu trúc dữ liệu chủ yếu là **hàng đợi FIFO** (*first in, first out*).
+**BFS — Breadth-First Search** starts from a source vertex, visits vertices **1 edge away**, then **2 edges away**, and so on. Its primary data structure is a **FIFO queue** (*first in, first out*).
 
-Với đồ thị A–G và đỉnh bắt đầu A:
+For graph `A–G` starting at `A`:
 
-| Khoảng cách từ A | Các đỉnh |
+| Distance from A | Vertices |
 | --- | --- |
 | 0 | A |
 | 1 | B, C |
 | 2 | D |
 | 3 | E |
 | 4 | F |
-| Không đạt tới | G |
+| Unreachable | G |
 
-### 10.1. Trình tự BFS
+### 10.1. BFS Procedure
 
-1. Đánh dấu A đã biết, đặt khoảng cách `distance[A] = 0`, đưa A vào hàng đợi.
-2. Lấy một đỉnh u ra khỏi đầu hàng đợi.
-3. Với mỗi đỉnh kề v chưa thấy, ghi `distance[v] = distance[u] + 1`, ghi **cha** của v là u, đánh dấu v và đưa v vào cuối hàng đợi.
-4. Lặp cho đến khi hàng đợi rỗng.
+1. Mark `A` visited, set `distance[A] = 0`, and enqueue `A`.
+2. Pop vertex `u` from the front of the queue.
+3. For each unseen neighbor `v`, set `distance[v] = distance[u] + 1`, record `parent[v] = u`, mark `v` visited, and enqueue `v`.
+4. Repeat until the queue is empty.
 
-**Đánh dấu khi đưa vào hàng đợi** để một đỉnh không bị thêm đi thêm lại bởi nhiều cạnh. Các cạnh tạo chu trình không làm BFS lặp vô hạn vì đỉnh đã thăm sẽ bị bỏ qua.
+**Mark visited when enqueuing** so a vertex is not pushed repeatedly via multiple edges. Cycles do not trap BFS in an infinite loop because already-visited vertices are skipped.
 
-### 10.2. Vì sao BFS tìm được đường ngắn nhất theo số cạnh?
+### 10.2. Why Does BFS Find the Shortest Path by Edge Count?
 
-Hàng đợi FIFO bảo đảm các đỉnh ở lớp khoảng cách `k` được xử lý trước khi có thể xử lý đỉnh ở lớp `k+1`. Khi v được phát hiện lần đầu qua u, đường đi qua u có `distance[u] + 1` cạnh; nếu tồn tại đường ít cạnh hơn, BFS đã phải phát hiện v ở một lớp trước đó. Vì vậy, lần khám phá đầu tiên cho khoảng cách tối thiểu **khi mọi cạnh có cùng chi phí đơn vị**.
+The FIFO queue ensures all vertices at distance layer `k` are processed before any vertex at layer `k+1` is popped. When `v` is first discovered from `u`, the path through `u` uses `distance[u] + 1` edges; if a shorter path existed, BFS would already have discovered `v` in an earlier layer. Thus first discovery gives the minimum distance **when all edges have equal unit cost**.
 
-Lập luận này **không** chứng minh BFS tìm đường có **tổng trọng số thấp nhất** khi trọng số khác nhau.
+This argument does **not** prove BFS finds the **minimum total weight** path when edge weights differ.
 
-## 11. DFS: đi sâu theo một nhánh rồi quay lui
+## 11. DFS: Diving Deep Along a Branch Then Backtracking
 
-**DFS — Depth-First Search** (*tìm kiếm theo chiều sâu*) đi tiếp theo một nhánh chưa thăm tới khi không còn mở rộng được, rồi **quay lui** để thử nhánh khác. DFS có thể dùng:
+**DFS — Depth-First Search** follows an unvisited branch until it can go no further, then **backtracks** to explore remaining branches. DFS can use:
 
-- **Ngăn xếp** (*stack*) để triển khai lặp.
-- **Đệ quy** với ngăn xếp gọi hàm, nếu độ sâu phù hợp giới hạn chương trình.
+- An explicit **stack** for an iterative implementation.
+- **Recursion** on the call stack, if depth fits within program limits.
 
-DFS hữu ích cho:
+DFS is useful for:
 
-- Xét đỉnh nào **đạt tới** từ nguồn.
-- Phát hiện chu trình khi có trạng thái thăm phù hợp.
-- Tìm thành phần liên thông của đồ thị vô hướng.
-- Phục vụ sắp xếp topo và tính SCC trên đồ thị có hướng.
+- Testing **reachability** from a source.
+- Detecting cycles with appropriate visitation states.
+- Finding connected components in undirected graphs.
+- Supporting topological sorting and SCC computation on directed graphs.
 
-DFS **không bảo đảm** đường đi đầu tiên tìm thấy là đường ít cạnh nhất. Với đồ thị mạng, nếu đi A→B→C→D→E→F trước, DFS có thể trả đường A–B–C–D–E–F dài **5 cạnh**, trong khi đường ngắn hơn A–C–D–E–F chỉ có **4 cạnh**.
+DFS **does not guarantee** that the first path found has the fewest edges. In the network graph, exploring `A→B→C→D→E→F` first finds a **5-edge** path `A–B–C–D–E–F`, whereas `A–C–D–E–F` has only **4 edges**.
 
-### 11.1. BFS và DFS chọn theo nhiệm vụ
+### 11.1. Choosing Between BFS and DFS
 
-| Nhiệm vụ | BFS | DFS |
+| Task | BFS | DFS |
 | --- | --- | --- |
-| Kiểm tra có đường đi từ u đến v | Có | Có |
-| Tìm đường ngắn nhất theo số cạnh | **Có** (đồ thị không trọng số) | Không bảo đảm |
-| Duyệt toàn bộ một thành phần | Có | Có |
-| Tính thành phần liên thông vô hướng | Có | Có |
-| Phân tích chu trình, thứ tự hoàn tất | Có thể dùng biến thể | Thường thuận tiện |
-| Bộ nhớ tại một thời điểm | Hàng đợi các đỉnh phía trước | Ngăn xếp các đỉnh theo nhánh |
+| Check if path from `u` to `v` exists | Yes | Yes |
+| Shortest path by edge count | **Yes** (unweighted graphs) | Not guaranteed |
+| Traverse an entire component | Yes | Yes |
+| Compute undirected components | Yes | Yes |
+| Cycle analysis, finish times | Variants possible | Usually convenient |
+| Memory at a given moment | Frontier queue of vertices | Current branch stack |
 
-Cả hai thường có thời gian **`O(n+m)`** trên danh sách kề khi duyệt đủ các đỉnh/cạnh liên quan. Bộ nhớ phụ có thể tới **`O(n)`** cho trạng thái đã thăm và hàng đợi/ngăn xếp. Lựa chọn còn phụ thuộc độ rộng/độ sâu và cách lưu dữ liệu cụ thể.
+Both generally run in **`O(n+m)`** time on adjacency lists when traversing relevant vertices and edges. Auxiliary space can reach **`O(n)`** for visited state and queue/stack. Choice also depends on graph breadth/depth and storage layout.
 
-## 12. Python: từ danh sách kề đến đường đi và thành phần liên thông
+## 12. Python: From Adjacency Lists to Paths and Connected Components
 
-Các ví dụ sau dùng **Python 3.10+** và mô hình đồ thị đơn vô hướng. Mỗi đỉnh được khai báo trong từ điển, kể cả G cô lập; các danh sách kề hai chiều được lưu đối xứng.
+The examples below target **Python 3.10+** and model a simple undirected graph. Every vertex is a dictionary key, including isolated `G`; undirected adjacency lists are stored symmetrically.
 
 ```python
 from collections import deque
@@ -500,9 +500,9 @@ GRAPH: Graph = {
 def bfs(graph: Graph, source: str) -> tuple[
     dict[str, int], dict[str, str | None]
 ]:
-    """Khoảng cách theo số cạnh và cha trong cây BFS từ source."""
+    """Edge-count distances and BFS-tree parents from source."""
     if source not in graph:
-        raise ValueError("Đỉnh xuất phát không tồn tại")
+        raise ValueError("Source vertex does not exist")
 
     distance = {source: 0}
     parent: dict[str, str | None] = {source: None}
@@ -523,9 +523,9 @@ def bfs(graph: Graph, source: str) -> tuple[
 def shortest_path(
     graph: Graph, source: str, target: str
 ) -> list[str] | None:
-    """Một đường ít cạnh nhất, hoặc None nếu không đạt tới."""
+    """A fewest-edge path, or None if unreachable."""
     if target not in graph:
-        raise ValueError("Đỉnh đích không tồn tại")
+        raise ValueError("Target vertex does not exist")
     distance, parent = bfs(graph, source)
     if target not in distance:
         return None
@@ -549,15 +549,15 @@ assert shortest_path(GRAPH, "A", "G") is None
 assert shortest_path(GRAPH, "G", "G") == ["G"]
 ```
 
-Hàm `bfs` lưu thông tin cha tại thời điểm khám phá đỉnh. Bằng cách đi ngược từ đích qua các `parent`, `shortest_path` dựng lại đường đi tới nguồn. Trong ví dụ, có thể có thứ tự khám phá khác nếu thứ tự danh sách kề khác, nhưng **độ dài ngắn nhất** vẫn đúng. Nếu có nhiều đường ngắn nhất, muốn trả đường cụ thể ổn định phải quy định thứ tự duyệt.
+`bfs` records parent pointers when vertices are first discovered. Stepping backward from `target` through `parent`, `shortest_path` reconstructs a path back to `source`. Different neighbor list orders can yield a different tie-breaking path, yet **the minimum edge length** stays the same. If a deterministic tie-break is needed among shortest paths, define the neighbor traversal order.
 
-### 12.1. Tính các thành phần liên thông
+### 12.1. Computing Connected Components
 
-Ta có thể chạy BFS từ từng đỉnh chưa xuất hiện trong thành phần đã tìm:
+Run BFS from each vertex not yet assigned to a discovered component:
 
 ```python
 def connected_components(graph: Graph) -> list[set[str]]:
-    """Các thành phần liên thông của đồ thị vô hướng hợp lệ."""
+    """Connected components of a valid undirected graph."""
     visited: set[str] = set()
     components: list[set[str]] = []
 
@@ -578,31 +578,31 @@ assert connected_components(GRAPH) == [
 ]
 ```
 
-Hàm trên đúng cho **đồ thị vô hướng được mô tả nhất quán**. Với đồ thị có hướng, nếu chỉ chạy một BFS từ mỗi nguồn rồi gom các đỉnh đạt tới, kết quả có thể **không** là thành phần liên thông mạnh hoặc yếu. Khi đó phải dùng đúng định nghĩa và thuật toán tương ứng.
+This works for **consistently represented undirected graphs**. On a directed graph, running one BFS per vertex and collecting reachable nodes generally produces **neither** strongly nor weakly connected components. Use the exact definition and algorithm for directed graphs instead.
 
-### 12.2. Tự kiểm dữ liệu biểu diễn
+### 12.2. Validating Representation Invariants
 
-Trong đồ thị đơn vô hướng, dữ liệu phải giữ ít nhất các bất biến:
+In a simple undirected graph, data should maintain at least these invariants:
 
-1. Mọi đỉnh được nhắc trong danh sách kề phải có mặt trong tập `V`.
-2. Không có đỉnh lặp trong cùng một danh sách hàng xóm.
-3. Nếu v thuộc danh sách kề của u, thì u phải thuộc danh sách kề của v.
-4. Không có self-loop nếu mô hình đã quyết định dùng đồ thị **đơn**.
+1. Every vertex referenced in any neighbor list belongs to `V`.
+2. No vertex repeats within a single neighbor list.
+3. If `v` is in `u`'s neighbor list, `u` must be in `v`'s neighbor list.
+4. No self-loops if the model specifies a **simple** graph.
 
-Một hàm kiểm tra có thể giúp phát hiện lỗi ngay khi nhập:
+A validator catches input corruption early:
 
 ```python
 def validate_simple_undirected(graph: Graph) -> None:
     for u, neighbors in graph.items():
         if len(neighbors) != len(set(neighbors)):
-            raise ValueError(f"Hàng xóm của {u} bị lặp")
+            raise ValueError(f"Duplicate neighbor for {u}")
         if u in neighbors:
-            raise ValueError(f"Không cho phép vòng khuyên tại {u}")
+            raise ValueError(f"Self-loop not allowed at {u}")
         for v in neighbors:
             if v not in graph:
-                raise ValueError(f"Đỉnh {v} chưa được khai báo")
+                raise ValueError(f"Undeclared vertex {v}")
             if u not in graph[v]:
-                raise ValueError(f"Cạnh {u}-{v} không đối xứng")
+                raise ValueError(f"Edge {u}-{v} is not symmetric")
 
 
 validate_simple_undirected(GRAPH)
@@ -610,118 +610,118 @@ assert sum(len(neighbors) for neighbors in GRAPH.values()) == 12
 assert sum(len(neighbors) for neighbors in GRAPH.values()) // 2 == 6
 ```
 
-Với mô hình có hướng, **không được** yêu cầu đối xứng; với đa đồ thị, không thể tự động loại mọi cạnh song song. Kiểm tra đúng sai phụ thuộc vào loại đồ thị đã được đặc tả.
+For directed graphs, **do not** enforce symmetry; for multigraphs, do not automatically reject parallel edges. Validation checks depend on the specified graph model.
 
-## 13. Độ phức tạp: khi nào đồ thị trở nên lớn?
+## 13. Complexity: When Do Graphs Become Large?
 
-Đặt:
+Let:
 
-- `n`: số đỉnh.
-- `m`: số cạnh.
-- `deg(u)`: bậc đỉnh u trong đồ thị vô hướng.
+- `n`: number of vertices.
+- `m`: number of edges.
+- `deg(u)`: degree of `u` in an undirected graph.
 
-Khi lưu bằng danh sách kề, BFS và DFS thông thường duyệt mỗi đỉnh nhiều nhất một lần và xét từng cạnh số lần hằng số. Do đó:
+Stored as adjacency lists, standard BFS and DFS visit each vertex at most once and inspect each edge a constant number of times. Thus:
 
-**Thời gian: `O(n + m)`; bộ nhớ phụ để đánh dấu và hàng đợi/ngăn xếp: `O(n)`.**
+**Time: `O(n + m)`; auxiliary space for visited marks and queue/stack: `O(n)`.**
 
-Lưu ý các phát biểu có phạm vi:
+Scoped notes:
 
-- Nếu chỉ chạy từ một nguồn, thuật toán chỉ khám phá **thành phần đạt tới từ nguồn**. Độ phức tạp có thể được diễn đạt theo số đỉnh/cạnh của phần được thăm; `O(n+m)` là chặn trên cho toàn đồ thị.
-- Nếu dùng **ma trận kề** và phải quét `n` cột để tìm hàng xóm cho mỗi đỉnh đã thăm, một lượt BFS/DFS toàn đồ thị có thể tốn `O(n²)`.
-- Nếu mã nguồn **sắp xếp hàng xóm ở mỗi bước**, còn phát sinh chi phí sắp xếp; không nên gán `O(n+m)` cho mọi biến thể mà không xét các thao tác bổ sung.
-- Với DFS **đệ quy**, độ sâu có thể đạt `O(n)`, gây vượt giới hạn ngăn xếp lời gọi của ngôn ngữ/runtime ở đồ thị rất sâu.
+- Running from a single source explores only **the reachable component**. Complexity can be stated in terms of visited vertices/edges; `O(n+m)` is a graph-wide upper bound.
+- Using an **adjacency matrix** that scans all `n` columns for each visited vertex makes full-graph BFS/DFS cost `O(n²)`.
+- If code **sorts neighbor lists at each step**, extra sorting cost is incurred; do not claim `O(n+m)` without accounting for extra steps.
+- **Recursive** DFS can reach depth `O(n)`, risking call-stack overflow in the language runtime on very deep graphs.
 
-### 13.1. Số cạnh tối đa và tính thưa/dày
+### 13.1. Maximum Edges and Sparsity vs. Density
 
-Trong đồ thị **đơn vô hướng** có `n` đỉnh và không có vòng khuyên, mỗi cặp đỉnh phân biệt có tối đa một cạnh. Số cạnh tối đa là:
+In a **simple undirected** graph on `n` vertices without self-loops, each distinct vertex pair has at most one edge. Maximum edge count is:
 
 ```text
 m_max = n(n - 1) / 2
 ```
 
-Trong đồ thị **đơn có hướng**, nếu không có vòng khuyên, số cạnh tối đa là:
+In a **simple directed** graph without self-loops, maximum edge count is:
 
 ```text
 m_max = n(n - 1)
 ```
 
-Vì vậy, `m` có thể tăng theo `n²`. Với đồ thị thưa (m gần n), danh sách kề thường tiết kiệm bộ nhớ hơn ma trận. Với đồ thị dày, ma trận kề có thể hợp lý khi thường xuyên kiểm tra cạnh giữa các cặp đỉnh.
+Hence `m` can grow as `n²`. For sparse graphs (`m` near `n`), adjacency lists save substantial memory over matrices. For dense graphs, an adjacency matrix can make sense when frequent edge existence queries occur.
 
-### 13.2. Tại sao không liệt kê mọi đường đi?
+### 13.2. Why Not Enumerate All Paths?
 
-Trong đồ thị có chu trình, số **walk** từ u đến v có thể vô hạn nếu cho phép lặp cạnh và đỉnh không giới hạn. Ngay cả nếu chỉ xét **đường đi đơn**, số lượng đường trong một đồ thị dày cũng có thể tăng rất nhanh. Vì vậy, các bài toán như “có đường đi không?” hoặc “đường ít cạnh nhất?” thường nên dùng BFS/DFS thay vì sinh tất cả đường đi rồi lọc.
+In a graph with cycles, there can be infinitely many **walks** from `u` to `v` if edges and vertices repeat without bound. Even restricting to **simple paths**, path counts in dense graphs can grow explosively. Therefore, questions like "does a path exist?" or "what is a fewest-edge path?" should use BFS/DFS rather than generating all paths and filtering.
 
-Phân biệt rõ mục tiêu:
+Clarify the exact objective:
 
-| Câu hỏi | Điều cần tìm | Ví dụ công cụ |
+| Question | What to find | Example tool |
 | --- | --- | --- |
-| Có đi từ u đến v được không? | Một giá trị đúng/sai hoặc một đường | BFS/DFS |
-| Ít cạnh nhất? | Khoảng cách và một đường | BFS |
-| Tổng chi phí nhỏ nhất? | Đường theo trọng số | Dijkstra nếu trọng số không âm |
-| Đồ thị chia mấy nhóm kết nối? | Thành phần liên thông | BFS/DFS nhiều nguồn |
-| Nếu hỏng một liên kết, mạng còn thông không? | Cầu / phân tích kết nối | DFS với thời điểm thăm, hoặc thử xóa cạnh ở đồ thị nhỏ |
+| Can we reach `v` from `u`? | Boolean or one path | BFS/DFS |
+| Fewest edges? | Distance and one path | BFS |
+| Minimum total cost? | Weighted path | Dijkstra (if non-negative weights) |
+| How many connected groups? | Connected components | Multi-source BFS/DFS |
+| If one link fails, does connectivity hold? | Bridges / connectivity analysis | DFS discovery times, or edge-removal checks on tiny graphs |
 
-## 14. Đồ thị phụ thuộc và thứ tự thực hiện
+## 14. Dependency Graphs and Execution Order
 
-Trong phát triển phần mềm và học tập, đồ thị có hướng thường mô tả phụ thuộc:
+In software engineering and curricula, directed graphs often capture dependencies:
 
 ```text
-X → Y: phải hoàn thành X trước khi có thể bắt đầu Y
+X → Y: X must be completed before Y can begin
 ```
 
-Một **chu trình** trong quan hệ “phải hoàn thành trước” có thể tạo mâu thuẫn:
+A **cycle** in a "must precede" relation creates a contradiction:
 
 ```text
 A → B → C → A
 ```
 
-Muốn học A phải hoàn thành C; muốn hoàn thành C phải học B; muốn học B phải hoàn thành A. Nếu không có ngoại lệ đặc biệt, không thể có trình tự học tuyến tính thỏa cả ba yêu cầu.
+Starting `A` requires finishing `C`; finishing `C` requires `B`; finishing `B` requires `A`. Without special exceptions, no linear order satisfies all three constraints.
 
-**DAG** (*directed acyclic graph*) là **đồ thị có hướng không có chu trình**. Trong DAG có thể tìm **thứ tự topo** (*topological ordering*): một thứ tự các đỉnh sao cho với mọi cạnh `u → v`, u đứng trước v.
+A **DAG** (*directed acyclic graph*) is a **directed graph with no cycles**. In a DAG, we can find a **topological ordering**: an ordering of vertices such that for every directed edge `u → v`, `u` appears before `v`.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
-    L["Logic"] --> A["Thuật toán"]
-    P["Lập trình"] --> A
-    A --> D["Cấu trúc dữ liệu"]
-    D --> B["Bài toán ứng dụng"]
+    L["Logic"] --> A["Algorithms"]
+    P["Programming"] --> A
+    A --> D["Data Structures"]
+    D --> B["Applied Problems"]
 ```
 
-Thứ tự “Logic, Lập trình, Thuật toán, Cấu trúc dữ liệu, Bài toán ứng dụng” là một thứ tự topo hợp lệ. “Lập trình, Logic, Thuật toán, ...” cũng hợp lệ vì không có cạnh yêu cầu Logic đứng trước Lập trình.
+"Logic, Programming, Algorithms, Data Structures, Applied Problems" is one valid topological order. "Programming, Logic, Algorithms, ..." is also valid because no edge forces Logic before Programming.
 
-### 14.1. Sắp xếp topo khác BFS
+### 14.1. Topological Sorting Differs from BFS
 
-BFS sắp thứ tự theo **khoảng cách từ một đỉnh nguồn**, còn thứ tự topo chỉ bảo đảm **mọi cạnh hướng từ trước tới sau**. Không thể dùng thứ tự BFS thay thế vô điều kiện cho topo, đặc biệt khi có nhiều điểm bắt đầu hoặc cạnh nối giữa các lớp.
+BFS orders vertices by **distance from one source**, whereas topological order only requires **every edge to point forward**. You cannot substitute BFS order unconditionally for topological order, especially with multiple entry points or cross-layer edges.
 
-Một cách tìm thứ tự topo là **thuật toán Kahn**:
+One way to find a topological order is **Kahn's algorithm**:
 
-1. Tính bán bậc vào của từng đỉnh.
-2. Đưa các đỉnh có bán bậc vào 0 vào hàng đợi.
-3. Lần lượt lấy một đỉnh ra, ghi vào thứ tự; với mỗi cạnh đi ra, giảm bán bậc vào của đỉnh đích.
-4. Khi một đỉnh mới có bán bậc vào 0, đưa vào hàng đợi.
-5. Nếu thứ tự gồm đủ `n` đỉnh thì có một thứ tự topo; nếu còn đỉnh chưa lấy thì đồ thị có chu trình.
+1. Compute the in-degree of every vertex.
+2. Enqueue all vertices with in-degree 0.
+3. Pop a vertex, append it to the output order; for each outgoing edge, decrement the target's in-degree.
+4. Whenever a target's in-degree reaches 0, enqueue it.
+5. If the output contains all `n` vertices, it is a valid topological order; if vertices remain, the graph has a cycle.
 
-Với danh sách kề, Kahn thường chạy `O(n+m)`. Đây là công cụ quan trọng cho lịch build, môn tiên quyết và lập lịch nhiệm vụ phụ thuộc.
+With adjacency lists, Kahn's algorithm typically runs in `O(n+m)`. It is foundational for build pipelines, course prerequisites, and dependent task scheduling.
 
-## 15. Đồ thị trong mạng, hệ điều hành và cơ sở dữ liệu
+## 15. Graphs in Networks, Operating Systems, and Databases
 
-### 15.1. Mạng máy tính
+### 15.1. Computer Networks
 
-Các bộ định tuyến có thể là đỉnh; liên kết là cạnh. Kiểm tra **đạt tới** giúp trả lời “có chuỗi kết nối nào tới đích?”. Thuật toán đường ngắn nhất có thể hỗ trợ tìm tuyến theo số chặng hoặc một trọng số định tuyến.
+Routers can be vertices; links are edges. Checking **reachability** answers "is there a connection chain to the destination?". Shortest-path algorithms support routing by hop count or routing metrics.
 
-Tuy vậy, kết nối mạng thật không chỉ là cạnh tồn tại. Các chính sách định tuyến, băng thông, độ trễ, hỏng liên kết, thay đổi theo thời gian và đường đi một chiều có thể khiến mô hình đơn giản không phản ánh đầy đủ. Đặc tả phải cho biết **thời điểm chụp trạng thái** và **ý nghĩa của trọng số**.
+Still, real networking involves more than link existence. Routing policies, bandwidth, latency, link failures, dynamic changes, and asymmetric paths mean simplified models can miss constraints. Specifications must state **snapshot timestamp** and **weight semantics**.
 
-### 15.2. Hệ điều hành và phụ thuộc tài nguyên
+### 15.2. Operating Systems and Resource Dependencies
 
-Đồ thị có thể mô tả các tiến trình và tài nguyên. Trong một **wait-for graph**, cạnh `P_i → P_j` có thể biểu diễn “tiến trình i đang chờ tài nguyên do tiến trình j giữ”. Một chu trình có thể báo hiệu **nguy cơ hoặc tình trạng deadlock**, nhưng suy luận chính xác phụ thuộc mô hình cấp phát tài nguyên, số lượng phiên bản tài nguyên và loại cạnh.
+Graphs can represent processes and resources. In a **wait-for graph**, edge `P_i → P_j` can indicate "process `i` is waiting for a resource held by process `j`". A cycle can signal a **deadlock risk or state**, though exact inference depends on the resource allocation model, instance counts per resource, and edge types.
 
-Với mô hình wait-for phù hợp, khi mỗi loại tài nguyên có một phiên bản và không có cơ chế phá chu trình, chu trình thường đặc trưng cho deadlock. Không thể áp dụng kết luận đó bừa bãi cho mọi hệ thống cấp phát tài nguyên. Việc mô hình hóa đúng là điều kiện tiên quyết trước khi kiểm tra chu trình.
+In an appropriate single-instance wait-for model without preemption, a cycle typically characterizes deadlock. Never apply that conclusion blindly to multi-instance resource systems. Modeling accurately is a prerequisite before running cycle checks.
 
-### 15.3. Cơ sở dữ liệu quan hệ
+### 15.3. Relational Databases
 
-Một bảng cạnh có thể lưu các cặp nguồn/đích:
+An edge table can store source/target pairs:
 
 ```sql
 CREATE TABLE links (
@@ -731,150 +731,150 @@ CREATE TABLE links (
 );
 ```
 
-Ví dụ này lưu **đồ thị có hướng đơn** theo cặp `(source_id,target_id)`. Khóa chính ngăn ghi trùng chính xác cùng một cạnh có hướng, nhưng **không tự ngăn vòng khuyên** hay bảo đảm các ID đã tồn tại trong bảng đỉnh. Để quản lý đầy đủ, cần bảng đỉnh, khóa ngoại và quy tắc kiểm tra phù hợp.
+This stores a **simple directed graph** of `(source_id,target_id)` pairs. The primary key prevents duplicate identical directed edges, yet **does not automatically forbid self-loops** or guarantee IDs exist in a vertex table. Complete management requires a vertex table, foreign keys, and appropriate check constraints.
 
-Trong các hệ quản trị hỗ trợ **truy vấn đệ quy** (*recursive CTE*), có thể khám phá các đỉnh đạt tới theo nhiều bước. Với tập dữ liệu lớn, cách lưu, chỉ mục và chiến lược truy vấn sẽ ảnh hưởng đáng kể đến hiệu năng.
+In DBMSs supporting **recursive queries** (*recursive CTEs*), multi-hop reachability can be explored directly. On large datasets, storage layout, indexing, and query strategy heavily impact performance.
 
-**Đồ thị trong bộ nhớ không đồng nghĩa với đồ thị của toàn hệ thống.** Nếu dữ liệu thay đổi đồng thời, BFS chạy trên một bản chụp nhất quán có thể cho kết luận khác với BFS chạy khi từng cạnh bị chỉnh sửa trong lúc duyệt. Khi báo cáo “A kết nối được với F”, nên xác định kết quả áp dụng tại phiên bản/trạng thái nào.
+**An in-memory graph is not automatically the entire system's graph.** Under concurrent edits, BFS on a consistent snapshot can differ from BFS observing live mutations mid-traversal. When reporting "A is connected to F", clarify which version/state the result reflects.
 
-## 16. Quy trình mô hình hóa một bài toán thành đồ thị
+## 16. Workflow for Modeling a Problem as a Graph
 
-Trước khi chọn BFS, DFS hay Dijkstra, hãy đi qua các bước:
+Before picking BFS, DFS, or Dijkstra, step through:
 
-1. **Xác định mục tiêu:** cần tìm tính đạt tới, đường ngắn nhất, thành phần kết nối, chu trình hay thứ tự phụ thuộc?
-2. **Chọn đỉnh:** đối tượng nào cần quan tâm? Có đỉnh cô lập phải lưu riêng không?
-3. **Định nghĩa cạnh bằng một câu chính xác:** “có đường nối”, “theo dõi”, “phải hoàn thành trước”, “đang chờ”, v.v.
-4. **Xác định hướng và trọng số:** cạnh một chiều hay hai chiều? Trọng số nghĩa là gì và có cộng được không?
-5. **Nêu giới hạn mô hình:** có vòng khuyên, đa cạnh, dữ liệu thiếu, giới hạn thời điểm, thay đổi đồng thời?
-6. **Chọn cấu trúc dữ liệu:** danh sách cạnh, danh sách kề, ma trận kề hoặc cơ chế lưu trữ ngoài bộ nhớ.
-7. **Chọn thuật toán theo mục tiêu và giả định:** BFS nếu số cạnh; Dijkstra nếu tổng trọng số không âm; DFS nếu duyệt/liên thông; topo nếu phụ thuộc DAG.
-8. **Kiểm thử trường hợp biên:** một đỉnh, không có cạnh, đỉnh cô lập, chu trình, hai chiều, không đạt tới, nhiều đường cùng độ dài.
+1. **Identify the goal:** reachability, shortest path, connected components, cycles, or dependency order?
+2. **Choose vertices:** what are the objects? Must isolated vertices be retained separately?
+3. **Define edges in one exact sentence:** "has link", "follows", "must precede", "waits for", etc.
+4. **Determine direction and weights:** one-way or two-way? What do weights mean, and do they add?
+5. **State model boundaries:** self-loops, parallel edges, missing data, snapshot timing, concurrent updates?
+6. **Pick a data structure:** edge list, adjacency list, adjacency matrix, or out-of-memory storage.
+7. **Select an algorithm matching goal and assumptions:** BFS for hop count; Dijkstra for non-negative total weight; DFS for traversal/connectivity; topological sort for DAG dependencies.
+8. **Test edge cases:** single vertex, no edges, isolated vertices, cycles, bidirectional links, unreachable targets, multiple tied shortest paths.
 
-Có thể ghi hợp đồng bài toán như sau:
+You can write the problem contract like this:
 
 ```text
-Đồ thị G:
-  - Đỉnh V: tập ID thiết bị duy nhất
-  - Cạnh E: liên kết hai chiều đang hoạt động
-  - Không có self-loop, không có cạnh trùng
-  - Các đỉnh cô lập vẫn có mặt trong V
+Graph G:
+  - Vertices V: unique device IDs
+  - Edges E: active bidirectional links
+  - No self-loops, no duplicate edges
+  - Isolated vertices remain present in V
 
-Yêu cầu:
-  - Nhận hai ID nguồn và đích
-  - Nếu ID không tồn tại: báo lỗi dữ liệu
-  - Nếu có đường đi: trả một đường ít cạnh nhất
-  - Nếu không có: trả trạng thái "không đạt tới"
-  - Nếu nguồn bằng đích: đường gồm một đỉnh, độ dài 0
+Requirements:
+  - Accept source ID and target ID
+  - If an ID does not exist: report data error
+  - If a path exists: return a fewest-edge path
+  - If none exists: return "unreachable" status
+  - If source equals target: single-vertex path of length 0
 
-Giả định:
-  - Đồ thị không đổi trong suốt lượt tính toán
-  - Mỗi cạnh có chi phí 1
+Assumptions:
+  - Graph does not mutate during computation
+  - Each edge has unit cost 1
 ```
 
-Khi có hợp đồng này, BFS là lựa chọn phù hợp và việc kiểm thử có kết quả dự kiến rõ ràng.
+With this contract in place, BFS is the natural choice and test expectations are crystal clear.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Ngộ nhận | Vì sao sai | Cách kiểm tra |
+| Misconception | Why it is wrong | How to check |
 | --- | --- | --- |
-| Có đường đi A→B thì A và B phải có cạnh trực tiếp. | Đường đi có thể qua các đỉnh trung gian. | Tách “kề” khỏi “đạt tới”. |
-| Đồ thị có hướng có cạnh A→B thì luôn đi ngược được. | Chiều cạnh có ý nghĩa. | Tìm riêng đường B→A. |
-| BFS luôn cho đường có tổng trọng số nhỏ nhất. | BFS tối ưu số cạnh nếu các cạnh cùng chi phí; không tối ưu tổng trọng số tùy ý. | So sánh một đường hai cạnh đắt với đường ba cạnh rẻ. |
-| DFS không lặp vô hạn dù không có tập đã thăm. | Có chu trình, DFS thiếu đánh dấu có thể lặp vô hạn. | Đánh dấu ngay khi phát hiện/đi vào đỉnh. |
-| Mọi đồ thị không liên thông đều có đỉnh cô lập. | Có thể có hai nhóm, mỗi nhóm nhiều đỉnh, nhưng không có cạnh nối giữa hai nhóm. | Tính thành phần liên thông. |
-| Có đường từ u tới v trong digraph thì thuộc cùng SCC. | SCC đòi hỏi cả chiều ngược. | Kiểm tra u→v và v→u. |
-| Cạnh được lưu hai lần trong danh sách kề vô hướng nên đồ thị có gấp đôi số cạnh. | Mỗi cạnh xuất hiện ở hai danh sách nhưng là một cạnh toán học. | Tổng bậc chia đôi trong đồ thị đơn vô hướng. |
-| Đồ thị chỉ chứa các đỉnh xuất hiện trong cạnh. | Đỉnh cô lập có thể có bậc 0. | Duy trì tập V riêng hoặc khóa rỗng. |
-| Cây bất kỳ có n đỉnh thì có n−1 cạnh. | Chỉ đúng với cây liên thông không chu trình. | Kiểm tra **cả** liên thông lẫn vô chu trình. |
-| Một thứ tự BFS cũng là thứ tự topo. | Mục tiêu và quy tắc sắp khác nhau. | Kiểm tra mọi cạnh u→v đều đi từ trước tới sau. |
-| Ma trận kề luôn tốt hơn vì kiểm tra cạnh O(1). | Có chi phí bộ nhớ O(n²) và quét hàng xóm O(n). | Xét n, m và dạng truy vấn thường gặp. |
+| "Path A→B implies direct edge between A and B." | Paths can pass through intermediate vertices. | Separate "adjacent" from "reachable". |
+| "Directed graph edge A→B allows traversing backward." | Edge direction carries meaning. | Search separately for a B→A path. |
+| "BFS always gives the lowest total-weight path." | BFS minimizes edge count under equal costs, not arbitrary weights. | Compare an expensive 2-edge path with a cheap 3-edge path. |
+| "DFS won't loop forever even without a visited set." | On cycles, unmarked DFS can loop infinitely. | Mark vertices upon discovery/entry. |
+| "Every disconnected graph has an isolated vertex." | A graph can have two multi-vertex components with no cross-edges. | Compute connected components. |
+| "Path from u to v in a digraph puts them in the same SCC." | SCC requires mutual reachability both ways. | Check both u→v and v→u. |
+| "Edges appear twice in undirected adjacency lists, so there are twice as many edges." | Each edge sits in two neighbor lists yet is one mathematical edge. | Halve total degree in simple undirected graphs. |
+| "A graph contains only vertices appearing in edges." | Isolated vertices have degree 0. | Maintain a separate V set or empty entries. |
+| "Any graph with n vertices and n−1 edges is a tree." | Holds only when both connected and acyclic. | Verify **both** connectivity and acyclicity. |
+| "A BFS order is also a topological order." | Objectives and ordering rules differ. | Verify every edge u→v places u before v. |
+| "Adjacency matrix is always better because edge checks are O(1)." | Costs O(n²) space and O(n) neighbor scans. | Weigh n, m, and dominant query patterns. |
 
-## 18. Bài tập vận dụng có đáp án tham khảo
+## 18. Practice Exercises with Reference Answers
 
-### Bài 1 — Đếm đỉnh, cạnh và bậc
+### Exercise 1 — Counting Vertices, Edges, and Degrees
 
-**Đề:** Với đồ thị mạng ở phần 2, hãy nêu `|V|`, `|E|`, `deg(C)`, `deg(G)`, tổng bậc và số đỉnh bậc lẻ.
+**Problem:** For the network graph in Section 2, find `|V|`, `|E|`, `deg(C)`, `deg(G)`, sum of degrees, and the odd-degree vertices.
 
-**Đáp án:** `|V|=7`, `|E|=6`, `deg(C)=3`, `deg(G)=0`, tổng bậc `12=2×6`. Hai đỉnh bậc lẻ là C (bậc 3) và F (bậc 1).
+**Answer:** `|V|=7`, `|E|=6`, `deg(C)=3`, `deg(G)=0`, degree sum `12=2×6`. Odd-degree vertices are `C` (degree 3) and `F` (degree 1).
 
-### Bài 2 — Phân biệt cạnh và đường đi
+### Exercise 2 — Distinguishing Edges and Paths
 
-**Đề:** Trong đồ thị mạng, giữa A và F có cạnh trực tiếp không? Có đường đi không? Độ dài ngắn nhất là bao nhiêu?
+**Problem:** In the network graph, is there a direct edge between `A` and `F`? Is there a path? What is the shortest length?
 
-**Đáp án:** Không có cạnh A–F. Có đường `A → C → D → E → F` gồm 4 cạnh, và đây là đường ít cạnh nhất.
+**Answer:** No edge `A–F`. Path `A → C → D → E → F` has 4 edges, and is the fewest-edge path.
 
-### Bài 3 — Phân tích thay đổi kết nối
+### Exercise 3 — Analyzing Connectivity Changes
 
-**Đề:** Xóa cạnh C–D. Đồ thị có bao nhiêu thành phần liên thông? G có thay đổi kết nối không?
+**Problem:** Remove edge `C–D`. How many connected components remain? Does `G`'s connectivity change?
 
-**Đáp án:** Có ba thành phần: `{A,B,C}`, `{D,E,F}` và `{G}`. G vẫn là đỉnh cô lập. C–D là cầu của đồ thị ban đầu.
+**Answer:** Three components: `{A,B,C}`, `{D,E,F}`, and `{G}`. `G` remains isolated. `C–D` was a bridge in the original graph.
 
-### Bài 4 — Có hướng và liên thông mạnh
+### Exercise 4 — Directed Graphs and Strong Connectivity
 
-**Đề:** Cho `E={(A,B),(B,C),(C,A),(C,D),(D,E),(E,D)}`. A có đạt tới E không? E có đạt tới A không? Liệt kê các SCC.
+**Problem:** Given `E={(A,B),(B,C),(C,A),(C,D),(D,E),(E,D)}`. Can `A` reach `E`? Can `E` reach `A`? List the SCCs.
 
-**Đáp án:** A đạt tới E qua A→B→C→D→E. E không đạt tới A. Hai SCC là `{A,B,C}` và `{D,E}`.
+**Answer:** `A` reaches `E` via `A→B→C→D→E`. `E` cannot reach `A`. The two SCCs are `{A,B,C}` and `{D,E}`.
 
-### Bài 5 — Đường ngắn nhất có trọng số
+### Exercise 5 — Weighted Shortest Path
 
-**Đề:** Trong đồ thị có các cạnh vô hướng A–B (2), A–C (5), B–C (1), C–D (2), B–D (6), tìm đường tổng trọng số nhỏ nhất từ A tới D.
+**Problem:** In a graph with undirected edges A–B (2), A–C (5), B–C (1), C–D (2), B–D (6), find the minimum-weight path from `A` to `D`.
 
-**Đáp án:** `A → B → C → D`, tổng `2+1+2=5`. Đường này có 3 cạnh, nhiều hơn một số đường khác nhưng chi phí thấp hơn.
+**Answer:** `A → B → C → D`, total `2+1+2=5`. It has 3 edges, more than some alternatives, yet lower total weight.
 
-### Bài 6 — Chọn cách lưu trữ
+### Exercise 6 — Choosing Storage
 
-**Đề:** Mạng gồm 100.000 đỉnh và 150.000 cạnh vô hướng. Nên ưu tiên danh sách kề hay ma trận kề khi cần chạy BFS từ nhiều nguồn?
+**Problem:** A network has 100,000 vertices and 150,000 undirected edges. Should we prefer an adjacency list or an adjacency matrix for running BFS from multiple sources?
 
-**Đáp án tham khảo:** Thường ưu tiên **danh sách kề**, vì đồ thị thưa và lưu `O(n+m)` thông tin, trong khi ma trận cần khoảng `n² = 10^10` ô, chưa tính cách mã hóa và chi phí hệ thống. BFS dùng danh sách kề có thời gian `O(n+m)` cho một lượt duyệt toàn bộ phần liên quan.
+**Reference answer:** Prefer an **adjacency list**, since the graph is sparse and uses `O(n+m)` storage, whereas a matrix needs `n² = 10^10` cells before encoding and runtime overhead. Adjacency-list BFS takes `O(n+m)` per full-component traversal.
 
-### Bài 7 — Đồ thị tiên quyết
+### Exercise 7 — Prerequisite Graph
 
-**Đề:** Có các quan hệ L→A, P→A, A→D, D→B. Nêu một thứ tự topo và trả lời vì sao B không thể đứng trước D.
+**Problem:** Given relations L→A, P→A, A→D, D→B. Give a valid topological order and explain why `B` cannot appear before `D`.
 
-**Đáp án:** `L, P, A, D, B` là một thứ tự topo hợp lệ. B phải đứng sau D vì có cạnh D→B biểu thị D là điều kiện tiên quyết của B. `P, L, A, D, B` cũng hợp lệ.
+**Answer:** `L, P, A, D, B` is a valid topological order. `B` must follow `D` because edge `D→B` means `D` is a prerequisite of `B`. `P, L, A, D, B` is also valid.
 
-### Bài 8 — Phát hiện mô hình sai
+### Exercise 8 — Spotting a Modeling Error
 
-**Đề:** Hệ thống mạng xã hội lưu “A theo dõi B” dưới dạng cạnh vô hướng. Khi tìm người có thể nhận bài đăng của A, hệ thống coi B và A có quan hệ ngược nhau. Mô hình đã mất thông tin gì?
+**Problem:** A social network stores "A follows B" as an undirected edge. When finding who receives `A`'s posts, the system treats `B` and `A` symmetrically. What information did the model lose?
 
-**Đáp án:** Quan hệ **có hướng**; “A theo dõi B” không tự cho biết “B theo dõi A”. Cần cạnh có hướng với quy ước rõ, và thuật toán đạt tới phải tuân theo chiều.
+**Answer:** The relation is **directed**; "A follows B" does not imply "B follows A". Directed edges with a clear convention are needed, and reachability traversal must follow edge direction.
 
-### Bài 9 — Phân biệt đường đi và chu trình
+### Exercise 9 — Distinguishing Paths and Cycles
 
-**Đề:** Dãy A→B→C→A có phải đường đi đơn không? Có phải chu trình không? Nếu cho phép đi lặp cạnh, có thể tạo walk dài bao nhiêu?
+**Problem:** Is `A→B→C→A` a simple path? Is it a cycle? If repeated edges are permitted, how long can a walk be?
 
-**Đáp án:** Dãy là **chu trình đơn** dài 3, không gọi là đường đi đơn có các đỉnh phân biệt vì đỉnh A lặp ở hai đầu. Nếu có thể lặp cạnh và đi quanh chu trình nhiều lần, số walk hữu hạn theo từng độ dài nhưng có thể tạo walk **dài tùy ý**, không có giới hạn độ dài trên nếu không đặt ràng buộc.
+**Answer:** It is a **simple cycle** of length 3, not a simple path of distinct vertices because `A` repeats at both ends. Allowing repeated edges and looping around the cycle yields finitely many walks of each fixed length, yet **arbitrarily long** walks with no upper length limit unless constrained.
 
-### Bài 10 — Trường hợp biên
+### Exercise 10 — Edge Case
 
-**Đề:** Một đồ thị vô hướng có một đỉnh X và không có cạnh. Nó có liên thông không? Có phải cây không? Đường từ X tới X dài bao nhiêu?
+**Problem:** An undirected graph has one vertex `X` and zero edges. Is it connected? Is it a tree? How long is the path from `X` to `X`?
 
-**Đáp án:** Theo quy ước đồ thị hữu hạn thông dụng, đồ thị **liên thông** vì mọi cặp đỉnh đều có đường đi (cặp duy nhất là X với chính nó), **là một cây** với 1 đỉnh và 0 cạnh, và đường tầm thường X→X có độ dài 0.
+**Answer:** Under standard finite-graph conventions, it is **connected** (the only vertex pair is `X` with itself), **is a tree** with 1 vertex and 0 edges, and the trivial path `X→X` has length 0.
 
-## 19. Ghi nhớ và bảng tra cứu
+## 19. Quick Reference and Summary Table
 
-| Khái niệm | Ý nghĩa cần nhớ |
+| Concept | Key takeaway |
 | --- | --- |
-| `G=(V,E)` | V là tập đỉnh; E là tập cạnh. |
-| Kề nhau | Có **cạnh trực tiếp** giữa hai đỉnh. |
-| Đạt tới | Có **chuỗi cạnh tạo đường đi** theo đúng hướng. |
-| Bậc vô hướng | Số cạnh liên thuộc; tổng bậc bằng `2m`. |
-| Bán bậc vào / ra | Số cạnh đi vào / đi ra của đỉnh có hướng. |
-| Đường đi đơn | Không lặp đỉnh. |
-| Khoảng cách không trọng số | Số cạnh ít nhất của một đường đi. |
-| Liên thông vô hướng | Mọi cặp đỉnh có đường đi. |
-| Thành phần liên thông | Nhóm liên thông cực đại. |
-| Liên thông mạnh | Mọi cặp có đường theo **cả hai chiều**. |
-| Liên thông yếu | Bỏ hướng thì liên thông. |
-| BFS | Duyệt theo lớp, tìm đường ít cạnh nhất. |
-| DFS | Đi sâu rồi quay lui, phục vụ đạt tới và cấu trúc đồ thị. |
-| DAG | Đồ thị có hướng không chu trình; cho phép thứ tự topo. |
-| Cây | Vô hướng, liên thông, không chu trình; có `n−1` cạnh khi `n≥1`. |
+| `G=(V,E)` | `V` is the vertex set; `E` is the edge set. |
+| Adjacent | Joined by a **direct edge**. |
+| Reachable | Joined by a **chain of edges forming a path** in valid directions. |
+| Undirected degree | Incident edges; sum of degrees equals `2m`. |
+| In-degree / out-degree | Incoming / outgoing edges of a directed vertex. |
+| Simple path | No repeated vertices. |
+| Unweighted distance | Minimum number of edges in a path. |
+| Undirected connected | Every vertex pair has a path. |
+| Connected component | Maximal connected vertex group. |
+| Strongly connected | Every pair has paths in **both directions**. |
+| Weakly connected | Connected when edge directions are ignored. |
+| BFS | Layer-by-layer traversal, finds fewest-edge paths. |
+| DFS | Depth-first with backtracking, supports reachability and structural analysis. |
+| DAG | Directed acyclic graph; admits topological ordering. |
+| Tree | Undirected, connected, acyclic; has `n−1` edges when `n≥1`. |
 
-Trước khi xử lý một đồ thị, hãy kiểm tra bốn câu hỏi: **Đỉnh là gì? Cạnh có ý nghĩa gì? Có hướng/trọng số không? Kết quả muốn tìm là kết nối, khoảng cách hay thứ tự?** Trả lời đúng bốn câu này sẽ tránh được nhiều lỗi trước khi viết thuật toán.
+Before processing any graph, check four questions: **What are the vertices? What do the edges mean? Is it directed or weighted? Are we looking for connectivity, distance, or ordering?** Answering those four questions prevents many bugs before writing any algorithm.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Đồ thị biến những mối quan hệ rời rạc thành một mô hình có thể phân tích: **đỉnh** mô tả đối tượng, **cạnh** mô tả liên kết trực tiếp, còn **đường đi** giúp suy luận về khả năng đạt tới và kết nối gián tiếp. Từ đó, ta xác định bậc đỉnh, thành phần liên thông, chu trình, cầu, cây và khoảng cách.
+Graphs turn discrete relationships into an analyzable model: **vertices** represent objects, **edges** represent direct links, and **paths** support reasoning about reachability and indirect connectivity. From there we determine vertex degrees, connected components, cycles, bridges, trees, and distances.
 
-Trong chương trình, **BFS** thường thích hợp để tìm đường ngắn nhất theo số cạnh, **DFS** thuận tiện cho duyệt và phân tích cấu trúc; dữ liệu có trọng số hoặc có hướng có thể cần thuật toán khác. Sự lựa chọn đúng bắt đầu từ **đặc tả mô hình và mục tiêu**, tiếp tục bằng **cấu trúc lưu trữ và phân tích độ phức tạp**, rồi mới đến cài đặt và kiểm thử. Đây là nền tảng để giải các bài toán học tập, mạng, hệ điều hành, cơ sở dữ liệu và những hệ thống kết nối phức tạp hơn.
+In programs, **BFS** suits fewest-edge shortest paths, while **DFS** suits traversal and structural analysis; weighted or directed data may call for other algorithms. Sound choices start from **specifying the model and goal**, proceed through **storage representation and complexity analysis**, and finish with implementation and testing. This provides the foundation for tackling curricula, networks, operating systems, databases, and complex connected systems.

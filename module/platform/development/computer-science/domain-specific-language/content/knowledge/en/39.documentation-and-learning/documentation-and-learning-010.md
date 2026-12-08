@@ -1,70 +1,70 @@
-# Lộ trình onboarding
+# Onboarding Roadmap
 
-## 1. Onboarding trong một dự án DSL là gì?
+## 1. What Is Onboarding in a DSL Project?
 
-**Onboarding** là quá trình giúp một người mới hiểu mục tiêu, kiến trúc, công cụ, quy trình làm việc và cách đóng góp vào một dự án. Với một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), onboarding cần kết hợp kiến thức ngôn ngữ, kỹ thuật compiler, runtime, tích hợp ứng dụng, kiểm thử và quy tắc nghiệp vụ của miền.
+**Onboarding** is the process of helping a newcomer understand the goals, architecture, tooling, workflows, and contribution practices of a project. For a Domain-Specific Language (DSL), onboarding combines language knowledge, compiler engineering, runtime behavior, application integration, testing, and domain business rules.
 
-Một người mới có thể đã biết lập trình nhưng vẫn chưa hiểu:
+A newcomer may already know how to program yet still not understand:
 
-- DSL được tạo ra để giải quyết vấn đề nào.
-- Ai viết DSL và ai chịu trách nhiệm vận hành chương trình DSL.
-- Source đi qua lexer, parser, semantic analysis, compiler và runtime ra sao.
-- Cách thêm cú pháp, kiểu, function hoặc host integration.
-- Cách chạy test và xác định regression.
-- Cách review, phát hành và hỗ trợ người dùng.
-- Những dữ liệu và capability nào cần được bảo vệ.
+- What problem the DSL was created to solve.
+- Who writes DSL programs and who operates them.
+- How source flows through the lexer, parser, semantic analysis, compiler, and runtime.
+- How to add syntax, types, functions, or host integrations.
+- How to run tests and detect regressions.
+- How changes are reviewed, released, and supported for users.
+- Which data and capabilities must be protected.
 
-Một lộ trình onboarding tốt giúp người mới đi từ hiểu bối cảnh đến thực hiện một thay đổi nhỏ, sau đó tự xử lý một nhiệm vụ có phạm vi rõ. Lộ trình cần có mục tiêu, tài liệu, bài tập thực hành, người hỗ trợ và tiêu chí hoàn thành.
+A good onboarding roadmap moves newcomers from understanding context to making a small change, and eventually owning a well-scoped task independently. The roadmap needs clear goals, documentation, hands-on exercises, mentors, and completion criteria.
 
-Onboarding không chỉ là đọc tài liệu hoặc cài công cụ. Người học cần tạo được một kết quả có thể kiểm chứng trong môi trường dự án.
+Onboarding is not merely reading documentation or installing tools. Learners must produce verifiable results in the project environment.
 
-## 2. Kết quả cần đạt
+## 2. Target Outcomes
 
-Kết thúc onboarding cơ bản, thành viên nên có khả năng:
+By the end of basic onboarding, a team member should be able to:
 
-1. Giải thích DSL phục vụ người dùng và nghiệp vụ nào.
-2. Chạy được project và các lệnh phát triển cơ bản.
-3. Tìm đúng nơi định nghĩa grammar, AST, semantic model và runtime.
-4. Theo dõi một source DSL qua pipeline xử lý.
-5. Viết hoặc cập nhật test cho một behavior nhỏ.
-6. Đọc diagnostic, log và failure output.
-7. Thực hiện một thay đổi nhỏ theo quy trình review của nhóm.
-8. Nhận biết ranh giới bảo mật và quyền của host API.
-9. Biết tìm tài liệu, hỏi đúng người và báo blocker có đủ thông tin.
-10. Hiểu cách một thay đổi đi từ local development đến release.
+1. Explain which users and business domains the DSL serves.
+2. Run the project and core development commands.
+3. Locate definitions for the grammar, AST, semantic model, and runtime.
+4. Trace a DSL source file through the processing pipeline.
+5. Write or update a test for a small behavior.
+6. Read diagnostics, logs, and failure outputs.
+7. Deliver a small change following the team's review process.
+8. Identify security boundaries and host API permissions.
+9. Find documentation, ask the right people, and report blockers with sufficient context.
+10. Understand how a change progresses from local development to release.
 
-Các mục tiêu này là năng lực quan sát được. Chẳng hạn, thay vì chỉ nói người học đã hiểu parser, yêu cầu họ tìm parser entry point, chạy một test parser và giải thích AST được tạo từ một fixture.
+These goals are observable capabilities. For example, instead of merely saying a learner understands the parser, ask them to locate the parser entry point, run a parser test, and explain the AST produced from a fixture.
 
-## 3. Xác định đối tượng và lộ trình phù hợp
+## 3. Identifying Audiences and Tailoring Paths
 
-Không phải ai tham gia dự án cũng cần học mọi phần ở cùng độ sâu.
+Not everyone joining the project needs to learn every area at the same depth.
 
-| Vai trò | Trọng tâm onboarding |
+| Role | Onboarding Focus |
 |---|---|
-| DSL author / domain expert | Cú pháp, semantics, ví dụ, validation và cách đọc diagnostic |
-| Application developer | Host API, data contract, integration và error handling |
-| Compiler engineer | Lexer, parser, AST, type checking, IR và code generation |
-| Runtime engineer | Evaluation, execution context, state, scheduling và isolation |
-| Plugin developer | Extension API, lifecycle, capability và compatibility |
-| QA / test engineer | Test strategy, fixtures, golden tests, regression và reproducibility |
-| DevOps / platform engineer | Build, CI/CD, artifact, observability và incident response |
-| Technical writer / trainer | Learning objectives, examples, glossary và documentation workflow |
+| DSL author / domain expert | Syntax, semantics, examples, validation, and reading diagnostics |
+| Application developer | Host APIs, data contracts, integration, and error handling |
+| Compiler engineer | Lexer, parser, AST, type checking, IR, and code generation |
+| Runtime engineer | Evaluation, execution context, state, scheduling, and isolation |
+| Plugin developer | Extension APIs, lifecycles, capabilities, and compatibility |
+| QA / test engineer | Test strategies, fixtures, golden tests, regressions, and reproducibility |
+| DevOps / platform engineer | Builds, CI/CD, artifacts, observability, and incident response |
+| Technical writer / trainer | Learning objectives, examples, glossary, and documentation workflows |
 
-### 3.1 Common core
+### 3.1 Common Core
 
-Mọi vai trò nên hiểu mục tiêu DSL, cách lấy source và tài liệu, cách chạy môi trường cần thiết, cách báo lỗi, cách tìm owner và các quy tắc bảo mật cơ bản.
+Every role should understand the DSL's purpose, how to access source and documentation, how to run the required environment, how to report bugs, how to find owners, and basic security rules.
 
-### 3.2 Role-specific depth
+### 3.2 Role-Specific Depth
 
-Sau common core, người học đi sâu vào các module liên quan đến công việc. Một domain expert không cần tự sửa parser để sử dụng DSL tốt; compiler engineer cần hiểu sâu grammar và AST hơn người viết policy.
+After the common core, learners dive deeper into modules relevant to their work. A domain expert does not need to modify the parser to use the DSL well; a compiler engineer needs deeper knowledge of grammar and ASTs than a policy author.
 
-### 3.3 Không giả định mọi người có cùng nền tảng
+### 3.3 Do Not Assume Identical Backgrounds
 
-Trước khi bắt đầu, xác định kiến thức đã có về ngôn ngữ lập trình, Git, build tool, testing, domain nghiệp vụ và hệ thống phân tán. Dùng thông tin đó để chọn bài học bổ trợ, không dùng để loại bỏ những bước kiểm tra thực hành quan trọng.
+Before starting, assess existing familiarity with programming languages, Git, build tools, testing, business domains, and distributed systems. Use that to select supplemental lessons rather than skipping essential hands-on verification steps.
 
-## 4. Lộ trình onboarding theo giai đoạn
+## 4. Phased Onboarding Roadmap
 
-Một lộ trình tham khảo có thể chia thành sáu giai đoạn:
+A reference roadmap can be divided into six phases:
 
 ~~~text
 1. Orientation
@@ -85,76 +85,76 @@ Một lộ trình tham khảo có thể chia thành sáu giai đoạn:
 6. Independent ownership
 ~~~
 
-| Giai đoạn | Mục tiêu | Bằng chứng hoàn thành |
+| Phase | Goal | Evidence of Completion |
 |---|---|---|
-| Orientation | Hiểu mục tiêu, người dùng và quy trình | Giải thích được use case và tìm đúng owner |
-| Environment | Cài đặt và chạy project | Chạy được một command hoặc test cơ bản |
-| DSL fundamentals | Viết và đọc chương trình DSL | Hoàn thành bài tập nhỏ |
-| Architecture | Hiểu pipeline và module | Theo dấu một feature qua các lớp |
-| First contribution | Sửa một vấn đề có phạm vi nhỏ | Pull request được review |
-| Ownership | Tự xử lý nhiệm vụ thông thường | Hoàn thành task với mức hỗ trợ phù hợp |
+| Orientation | Understand goals, users, and workflows | Can explain use cases and locate owners |
+| Environment | Install and run the project | Runs a basic command or test |
+| DSL fundamentals | Read and write DSL programs | Completes small exercises |
+| Architecture | Understand pipeline and modules | Traces a feature across layers |
+| First contribution | Fix a narrowly scoped issue | Pull request reviewed |
+| Ownership | Handle routine tasks independently | Completes tasks with appropriate support |
 
-Thời gian thực tế phụ thuộc độ phức tạp của DSL, quy mô repository, nền tảng của người học và mức độ sẵn có của mentor.
+Actual duration depends on DSL complexity, repository size, learner background, and mentor availability.
 
-## 5. Giai đoạn 1: Orientation và bối cảnh nghiệp vụ
+## 5. Phase 1: Orientation and Business Context
 
-Trước khi đọc source code, người mới cần hiểu vì sao DSL tồn tại.
+Before reading source code, newcomers need to understand why the DSL exists.
 
-### 5.1 Tìm hiểu bài toán
+### 5.1 Understand the Problem
 
-Trả lời các câu hỏi:
+Answer:
 
-- DSL mô hình hóa domain nào?
-- Vấn đề nào khiến một DSL phù hợp hơn cấu hình thông thường hoặc code tổng quát?
-- Người dùng chính là ai?
-- Ai tạo, review, triển khai và vận hành chương trình DSL?
-- Chương trình DSL chạy ở đâu và có tác động gì?
-- Những use case nào được hỗ trợ và những use case nào nằm ngoài phạm vi?
+- Which domain does the DSL model?
+- What problem makes a DSL better suited than plain configuration or general-purpose code?
+- Who are the primary users?
+- Who authors, reviews, deploys, and operates DSL programs?
+- Where do DSL programs execute and what effects do they have?
+- Which use cases are supported and which are out of scope?
 
-### 5.2 Tìm hiểu thuật ngữ miền
+### 5.2 Learn Domain Terminology
 
-Thu thập glossary gồm tên entity, relationship, trạng thái, command, event, rule và thuật ngữ nghiệp vụ. Ví dụ trong DSL đơn hàng có thể gồm Order, LineItem, Payment, Shipment, Refund và OrderStatus.
+Collect a glossary covering entity names, relationships, states, commands, events, rules, and business terms. For example, an order DSL might include Order, LineItem, Payment, Shipment, Refund, and OrderStatus.
 
-Thuật ngữ nghiệp vụ cần được dùng nhất quán trong tài liệu, grammar, API và diagnostic.
+Business terms must be used consistently across documentation, grammar, APIs, and diagnostics.
 
-### 5.3 Đọc ví dụ thực tế
+### 5.3 Read Realistic Examples
 
-Bắt đầu bằng một chương trình DSL hợp lệ và một chương trình không hợp lệ. Người học nên xác định:
+Start with one valid DSL program and one invalid program. Learners should identify:
 
-- Cấu trúc chính.
-- Input và output.
-- Các rule hoặc step.
-- Những validation được áp dụng.
-- Kết quả mong đợi.
-- Cách người dùng phát hiện lỗi.
+- Main structure.
+- Inputs and outputs.
+- Rules or steps.
+- Applied validations.
+- Expected results.
+- How users discover errors.
 
-### 5.4 Hiểu giới hạn và rủi ro
+### 5.4 Understand Limits and Risks
 
-Xác định dữ liệu nào nhạy cảm, thao tác nào tạo side effect, ai có quyền chạy chương trình và điều gì xảy ra khi chương trình lỗi.
+Identify sensitive data, operations causing side effects, who is authorized to run programs, and what happens when programs fail.
 
-**Mốc hoàn thành:** người học giải thích được một use case từ nhu cầu nghiệp vụ đến kết quả khi chạy DSL.
+**Milestone:** the learner can explain one use case end-to-end from business need to DSL execution outcome.
 
-## 6. Giai đoạn 2: Thiết lập môi trường phát triển
+## 6. Phase 2: Setting Up the Development Environment
 
-Mục tiêu là có thể lấy source, build, chạy test và quan sát kết quả.
+The goal is to fetch source, build, run tests, and observe results.
 
-### 6.1 Kiểm tra prerequisites
+### 6.1 Check Prerequisites
 
-Tùy project, prerequisites có thể gồm:
+Depending on the project, prerequisites may include:
 
-- Git và quyền truy cập repository.
-- JDK hoặc runtime tương ứng.
-- Build tool và wrapper.
-- IDE/editor và extension cần thiết.
-- Database hoặc service local nếu integration test yêu cầu.
-- Container runtime hoặc công cụ phát triển phụ trợ.
-- Quyền truy cập package registry và artifact repository.
+- Git and repository access.
+- Matching JDK or runtime.
+- Build tools and wrappers.
+- Necessary IDE/editor and extensions.
+- Local databases or services if required by integration tests.
+- Container runtime or auxiliary dev tools.
+- Access to package registries and artifact repositories.
 
-Dùng đúng version được project hỗ trợ. Không tự nâng cấp toolchain khi chưa hiểu tác động đến build và generated output.
+Use exact project-supported versions. Never upgrade toolchains independently without understanding impacts on builds and generated output.
 
-### 6.2 Lấy source code
+### 6.2 Fetch Source Code
 
-Người mới cần biết repository chính, branch strategy, cách cập nhật branch và cách kiểm tra working tree.
+Newcomers must know the main repository, branching strategy, how to update branches, and how to inspect the working tree.
 
 ~~~bash
 git clone <repository>
@@ -163,97 +163,97 @@ git status
 git branch --show-current
 ~~~
 
-Các lệnh trên minh họa quy trình; URL và branch cần lấy từ hướng dẫn chính thức của dự án.
+These commands illustrate the flow; retrieve actual URLs and branches from official project guides.
 
-### 6.3 Build lần đầu
+### 6.3 First Build
 
-Chạy build wrapper hoặc command được project tài liệu hóa. Ghi nhận:
+Run the documented build wrapper or command. Record:
 
-- Command đã chạy.
-- Tool version.
-- Kết quả và thời gian.
-- Những dependency cần tải.
-- Cách xử lý lỗi môi trường phổ biến.
+- Command executed.
+- Tool versions.
+- Outcome and duration.
+- Dependencies downloaded.
+- Fixes for common environment errors.
 
-Không cần chạy toàn bộ pipeline phát hành để chứng minh môi trường local hoạt động.
+There is no need to run the entire release pipeline just to confirm the local environment works.
 
-### 6.4 Chạy test cơ bản
+### 6.4 Run Basic Tests
 
-Bắt đầu với một test nhỏ hoặc một module độc lập. Người học cần biết cách chạy test đơn lẻ, xem failure output và tìm test report.
+Start with a small test or single module. Learners must know how to run an isolated test, read failure output, and locate test reports.
 
-### 6.5 Cấu hình local
+### 6.5 Local Configuration
 
-Phân biệt configuration mẫu với secret thật. Không commit token, password hoặc file cấu hình chứa credential. Nếu cần service local, dùng dữ liệu giả và tài khoản phát triển được cấp.
+Distinguish sample configurations from real secrets. Never commit tokens, passwords, or credential files. Use synthetic data and provisioned dev accounts for local services.
 
-### 6.6 Troubleshooting môi trường
+### 6.6 Environment Troubleshooting
 
-Các lỗi phổ biến:
+Common issues:
 
-- JDK không đúng version.
-- Build wrapper không có quyền thực thi.
-- Dependency registry không truy cập được.
-- Port local đã được sử dụng.
-- Environment variable bị thiếu.
-- Database hoặc service local chưa chạy.
-- IDE dùng JDK khác với terminal.
+- Wrong JDK version.
+- Build wrapper lacks execute permission.
+- Dependency registry unreachable.
+- Local port already in use.
+- Missing environment variables.
+- Local database or service not started.
+- IDE using a different JDK than the terminal.
 
-Ghi rõ command, error message và môi trường trước khi nhờ hỗ trợ.
+Record the exact command, error message, and environment before asking for help.
 
-**Mốc hoàn thành:** người học build được module liên quan và chạy được ít nhất một test thành công.
+**Milestone:** the learner builds relevant modules and runs at least one test successfully.
 
-## 7. Giai đoạn 3: Học cách sử dụng DSL
+## 7. Phase 3: Learning to Use the DSL
 
-Trước khi đọc compiler implementation, người mới nên sử dụng DSL như một người dùng.
+Before reading compiler implementation code, newcomers should use the DSL as a user.
 
-### 7.1 Cú pháp căn bản
+### 7.1 Fundamental Syntax
 
-Học:
+Learn:
 
-- Identifier, literal và type.
-- Expression và operator.
-- Declaration và block.
-- Function hoặc rule.
-- Scope và reference.
-- Import/module nếu có.
-- Comment và formatting.
+- Identifiers, literals, and types.
+- Expressions and operators.
+- Declarations and blocks.
+- Functions or rules.
+- Scopes and references.
+- Imports/modules if present.
+- Comments and formatting.
 
 ### 7.2 Semantics
 
-Hiểu cú pháp viết ra có ý nghĩa gì. Ví dụ, hai biểu thức có thể parse thành AST hợp lệ nhưng có ý nghĩa khác do precedence, type conversion hoặc scope.
+Understand what written syntax means. For instance, two expressions might parse into valid ASTs yet mean different things due to precedence, type conversion, or scope.
 
 ### 7.3 Diagnostics
 
-Tạo một số lỗi có chủ ý:
+Intentionally trigger several errors:
 
-- Thiếu dấu phân cách.
-- Dùng identifier chưa khai báo.
-- Truyền sai kiểu.
-- Thiếu field bắt buộc.
-- Gọi function không được phép.
+- Missing delimiter.
+- Undeclared identifier.
+- Type mismatch.
+- Missing required field.
+- Disallowed function call.
 
-Quan sát diagnostic code, message, severity và source location.
+Observe diagnostic codes, messages, severities, and source locations.
 
-### 7.4 Bài tập tăng dần
+### 7.4 Progressive Exercises
 
-1. Đọc một ví dụ có sẵn và mô tả từng phần.
-2. Thay đổi literal hoặc identifier.
-3. Thêm một rule đơn giản.
-4. Tạo input sai và đọc diagnostic.
-5. Chạy chương trình và so sánh kết quả với mong đợi.
+1. Read an existing example and describe each part.
+2. Modify literals or identifiers.
+3. Add a simple rule.
+4. Create invalid input and inspect diagnostics.
+5. Run the program and compare results with expectations.
 
-### 7.5 Đọc tài liệu tham chiếu
+### 7.5 Reading Reference Documentation
 
-Biết tìm grammar reference, built-in functions, type reference, examples, migration guide và troubleshooting. Tài liệu tutorial giúp bắt đầu; reference là nguồn tra cứu khi viết chương trình thật.
+Know where to locate the grammar reference, built-in functions, type reference, examples, migration guides, and troubleshooting. Tutorials help you start; references serve as lookup dictionaries when writing real programs.
 
-**Mốc hoàn thành:** người học có thể viết một chương trình nhỏ, chạy được và giải thích kết quả.
+**Milestone:** the learner can write a small program, execute it, and explain the output.
 
-## 8. Giai đoạn 4: Hiểu kiến trúc DSL
+## 8. Phase 4: Understanding DSL Architecture
 
-Sau khi sử dụng DSL, người mới bắt đầu tìm hiểu cách triển khai.
+After using the DSL, newcomers explore how it is implemented.
 
-### 8.1 Bản đồ kiến trúc
+### 8.1 Architecture Map
 
-Một pipeline phổ biến:
+A common pipeline:
 
 ~~~text
 Source text
@@ -284,67 +284,67 @@ Typed AST / IR
 Diagnostics and result
 ~~~
 
-Không phải DSL nào cũng có đủ các thành phần hoặc đúng thứ tự trên. Dùng sơ đồ thực tế của repository làm bản đồ chính.
+Not every DSL has all components or follows this exact order. Use the repository's actual diagram as the primary map.
 
 ### 8.2 Lexer
 
-Tìm nơi định nghĩa token, keyword, literal, comment và source position. Thử truy vết một token từ source đến token stream.
+Locate where tokens, keywords, literals, comments, and source positions are defined. Trace a token from source text into the token stream.
 
 ### 8.3 Parser
 
-Tìm grammar, parser entry point và AST node. Học cách một production rule tạo ra node hoặc diagnostic.
+Locate the grammar, parser entry point, and AST nodes. Learn how a production rule builds a node or emits a diagnostic.
 
-### 8.4 Semantic analysis
+### 8.4 Semantic Analysis
 
-Tìm symbol table, scope resolution, type checking, validation và diagnostic model. Hiểu parser thành công không có nghĩa chương trình hợp lệ về nghiệp vụ.
+Locate the symbol table, scope resolution, type checking, validation, and diagnostic model. Understand that parser success does not guarantee business validity.
 
-### 8.5 Intermediate representation
+### 8.5 Intermediate Representation
 
-Nếu có IR, tìm cách compiler chuyển AST sang IR, cách biểu diễn dependency và những pass biến đổi.
+If IR exists, see how the compiler lowers AST to IR, how dependencies are represented, and what transformation passes run.
 
-### 8.6 Generator hoặc runtime
+### 8.6 Generator or Runtime
 
-Nếu DSL generate code, tìm template, backend và artifact writer. Nếu DSL được interpret, tìm evaluator, execution context, host function registry và error boundary.
+If the DSL generates code, inspect templates, backends, and artifact writers. If the DSL is interpreted, inspect evaluators, execution contexts, host function registries, and error boundaries.
 
-### 8.7 Editor integration
+### 8.7 Editor Integration
 
-Nếu có Language Server, tìm document lifecycle, diagnostics, completion, hover, navigation và cách source range được chuyển sang protocol của editor.
+If a Language Server exists, examine document lifecycles, diagnostics, completions, hover, navigation, and how source ranges map to editor protocols.
 
-### 8.8 Theo dấu một feature
+### 8.8 Tracing One Feature
 
-Chọn một cú pháp nhỏ, ví dụ declaration hoặc function call, rồi lần theo:
+Pick a small syntax construct, such as a declaration or function call, and trace:
 
-1. Token được lexer tạo ra.
-2. Parser nhận diện production.
-3. AST node được tạo.
-4. Semantic analyzer resolve symbol và type.
-5. Generator/runtime xử lý node.
-6. Diagnostics hoặc result được trả về.
+1. Tokens produced by the lexer.
+2. Production matched by the parser.
+3. AST node constructed.
+4. Symbol and type resolved by the semantic analyzer.
+5. Node handled by the generator/runtime.
+6. Diagnostics or results returned.
 
-**Mốc hoàn thành:** người học có thể tìm các module chính và giải thích đường đi của một feature.
+**Milestone:** the learner can locate core modules and explain how a feature flows through the pipeline.
 
-## 9. Giai đoạn 5: Đọc repository và quy tắc dự án
+## 9. Phase 5: Reading the Repository and Project Conventions
 
-Không nên bắt đầu bằng việc đọc mọi file. Hãy hiểu cấu trúc và tìm đúng điểm vào.
+Do not start by reading every file. Understand the structure and locate the right entry points.
 
-### 9.1 Bản đồ thư mục
+### 9.1 Directory Map
 
-Tạo ghi chú ngắn cho:
+Take brief notes for:
 
-- Module compiler.
-- Module runtime.
-- Module API/model.
-- Plugin hoặc extension.
+- Compiler module.
+- Runtime module.
+- API/model module.
+- Plugins or extensions.
 - Editor/Language Server.
-- Test và fixture.
+- Tests and fixtures.
 - Documentation.
-- Build và deployment configuration.
+- Build and deployment configuration.
 
-Tên module thực tế tùy repository.
+Actual module names depend on the repository.
 
-### 9.2 Điểm vào quan trọng
+### 9.2 Key Entry Points
 
-Tìm:
+Locate:
 
 - Application entry point.
 - Compiler facade.
@@ -354,540 +354,540 @@ Tìm:
 - Test suite entry point.
 - Configuration loader.
 
-### 9.3 Hướng dẫn repository
+### 9.3 Repository Guidelines
 
-Đọc hướng dẫn đóng góp, coding conventions, branch policy, pull request template và quy tắc xử lý issue. Nếu có file hướng dẫn theo thư mục, tuân theo hướng dẫn áp dụng cho phần code đang sửa.
+Read contributing guides, coding conventions, branch policies, pull request templates, and issue workflows. Where directory-level guides exist, follow instructions applicable to the code being edited.
 
-### 9.4 Lịch sử thay đổi
+### 9.4 Change History
 
-Dùng Git history để hiểu vì sao một abstraction được tạo ra hoặc vì sao một behavior đã thay đổi. Lịch sử giúp bổ sung ngữ cảnh nhưng code và tài liệu hiện tại vẫn là nguồn mô tả implementation đang chạy.
+Use Git history to understand why an abstraction was introduced or why behavior changed. History adds context, while current code and docs remain authoritative for running behavior.
 
-### 9.5 Hỏi người phụ trách
+### 9.5 Consulting Owners
 
-Hỏi owner của module về điểm mở rộng được hỗ trợ, API ổn định, test phù hợp và các phần đang được thay đổi. Tránh suy đoán rằng một class public trong repository là extension contract được bảo đảm.
+Ask module owners about supported extension points, stable APIs, appropriate tests, and areas under active change. Never assume a public class in the repository is a guaranteed extension contract.
 
-**Mốc hoàn thành:** người học có thể tìm nơi cần sửa cho một loại task và biết ai review phần đó.
+**Milestone:** the learner knows where to make edits for a given task type and who reviews that area.
 
-## 10. Giai đoạn 6: Thực hành kiểm thử
+## 10. Phase 6: Practicing Testing
 
-Test là cách an toàn để học behavior hiện tại và chứng minh thay đổi.
+Tests provide a safe way to learn current behavior and validate changes.
 
-### 10.1 Các lớp test
+### 10.1 Test Layers
 
-| Loại test | Ví dụ trong DSL |
+| Test Type | DSL Example |
 |---|---|
 | Unit test | Lexer tokenization, type rule |
-| Parser test | AST cho một grammar case |
+| Parser test | AST for a grammar case |
 | Semantic test | Scope resolution, type mismatch |
-| Golden test | AST dump, diagnostics, generated code |
-| Integration test | Compiler kết hợp host API |
-| Runtime test | Execution result và side effect |
-| Property test | Formatter idempotence, parser invariant |
-| Fuzz test | Input bất thường cho parser/runtime |
+| Golden test | AST dumps, diagnostics, generated code |
+| Integration test | Compiler combined with host APIs |
+| Runtime test | Execution results and side effects |
+| Property test | Formatter idempotence, parser invariants |
+| Fuzz test | Unusual inputs for parser/runtime |
 
-### 10.2 Chạy test hiện có trước khi sửa
+### 10.2 Run Existing Tests Before Editing
 
-Một test baseline giúp xác định lỗi có sẵn hay do thay đổi mới. Ghi lại command và kết quả. Nếu test không chạy vì môi trường, nêu rõ blocker thay vì kết luận code sai.
+A baseline test run separates pre-existing failures from newly introduced bugs. Record commands and outcomes. If tests fail due to environment issues, report the blocker rather than assuming the code is broken.
 
-### 10.3 Golden test
+### 10.3 Golden Tests
 
-Golden test so sánh output thực tế với baseline đã duyệt. Khi diff xuất hiện, xác định đó là regression hay thay đổi có chủ ý trước khi cập nhật expected file.
+Golden tests compare actual output against approved baselines. When diffs appear, determine whether they are regressions or intentional changes before updating expected files.
 
-### 10.4 Regression fixture
+### 10.4 Regression Fixtures
 
-Khi sửa bug, tạo test tái hiện tình huống và giữ test đó trong suite để ngăn lỗi quay lại.
+When fixing a bug, add a test reproducing the scenario and keep it in the suite to prevent regressions.
 
-### 10.5 Chất lượng test
+### 10.5 Test Quality
 
-Một test tốt có input rõ, mục tiêu cụ thể, expected result có lý do và failure message giúp khoanh vùng vấn đề.
+A good test has clear inputs, a focused assertion goal, justified expected outputs, and failure messages that help isolate issues.
 
-**Mốc hoàn thành:** người học có thể thêm một test cho behavior nhỏ và giải thích test đang bảo vệ điều gì.
+**Milestone:** the learner can add a test for a small behavior and explain what the test protects.
 
-## 11. Thực hiện đóng góp đầu tiên
+## 11. Making the First Contribution
 
-Nhiệm vụ đầu tiên nên có phạm vi nhỏ, kết quả quan sát được và ít phụ thuộc vào nhiều module.
+The first task should be narrowly scoped, produce observable outcomes, and touch few modules.
 
-### 11.1 Chọn loại task phù hợp
+### 11.1 Selecting a Suitable Task
 
-Ví dụ:
+Examples:
 
-- Sửa lỗi diagnostic message.
-- Bổ sung một parser fixture.
-- Cập nhật tài liệu một function.
-- Thêm một validation case.
-- Sửa một edge case trong formatter.
-- Bổ sung một test cho bug đã biết.
+- Improve an unclear diagnostic message.
+- Add a parser fixture.
+- Update documentation for a function.
+- Add a validation test case.
+- Fix an edge case in the formatter.
+- Add a test for a known bug.
 
-Tránh giao ngay một thay đổi grammar lớn, migration API hoặc refactor xuyên nhiều module cho người mới.
+Avoid assigning major grammar changes, API migrations, or cross-module refactors to newcomers right away.
 
-### 11.2 Hiểu acceptance criteria
+### 11.2 Understanding Acceptance Criteria
 
-Trước khi sửa, làm rõ:
+Before editing, clarify:
 
-- Hành vi hiện tại là gì?
-- Hành vi mong muốn là gì?
-- Input nào tái hiện vấn đề?
-- Module nào sở hữu behavior?
-- Test nào chứng minh hoàn thành?
-- Có ảnh hưởng tương thích hoặc security không?
+- What is current behavior?
+- What is desired behavior?
+- Which input reproduces the issue?
+- Which module owns the behavior?
+- Which tests prove completion?
+- Are there compatibility or security impacts?
 
-### 11.3 Tạo branch và thay đổi nhỏ
+### 11.3 Creating a Branch and Small Changes
 
 ~~~bash
 git switch -c fix/clear-diagnostic
 ~~~
 
-Tách thay đổi thành một mục tiêu. Không trộn format toàn repository hoặc refactor không liên quan vào task onboarding.
+Keep changes focused on a single goal. Do not mix repository-wide formatting or unrelated refactors into an onboarding task.
 
-### 11.4 Viết test trước hoặc cùng thay đổi
+### 11.4 Writing Tests Before or Alongside Changes
 
-Tạo fixture tái hiện behavior. Khi sửa implementation, chạy test liên quan và xác nhận diff.
+Create a fixture reproducing the behavior. After updating the implementation, run relevant tests and verify diffs.
 
-### 11.5 Review diff
+### 11.5 Reviewing the Diff
 
-Kiểm tra:
+Check:
 
-- Chỉ file cần thiết bị thay đổi.
-- Không có secret hoặc file build sinh ra ngoài ý muốn.
-- Test thể hiện acceptance criteria.
-- Diagnostic và documentation phù hợp.
-- Không thay đổi public contract ngoài dự kiến.
+- Only necessary files were modified.
+- No secrets or unintended generated build files are included.
+- Tests demonstrate acceptance criteria.
+- Diagnostics and documentation are aligned.
+- No unintended public contract changes occurred.
 
-### 11.6 Pull request
+### 11.6 Pull Request
 
-Mô tả vấn đề, behavior trước/sau, cách kiểm tra và giới hạn còn lại. Yêu cầu reviewer phù hợp với module.
+Describe the problem, before/after behavior, verification steps, and any remaining limitations. Request reviewers appropriate for the module.
 
-### 11.7 Tiếp nhận review
+### 11.7 Responding to Review
 
-Phản hồi review bằng cách làm rõ ý định, sửa theo góp ý phù hợp và chạy lại kiểm tra sau khi thay đổi. Không coi review là đánh giá cá nhân.
+Respond to reviews by clarifying intent, applying valid suggestions, and re-running checks after edits. Do not treat code review as personal criticism.
 
-**Mốc hoàn thành:** một thay đổi nhỏ được review và tích hợp theo quy trình của nhóm.
+**Milestone:** a small change is reviewed and merged through the team's workflow.
 
-## 12. Học cách debug
+## 12. Learning to Debug
 
-Người mới cần biết cách đi từ triệu chứng đến lớp gây lỗi.
+Newcomers must learn how to move from symptoms to the faulty layer.
 
-### 12.1 Bắt đầu từ reproduction
+### 12.1 Start from a Reproduction
 
-Tạo input nhỏ nhất có thể tái hiện vấn đề. Ghi command, version, configuration và actual result.
+Create the smallest input reproducing the issue. Record commands, versions, configuration, and actual results.
 
-### 12.2 Xác định phase
+### 12.2 Identify the Phase
 
-Phân biệt lỗi lexer, parser, semantic analysis, code generation, runtime hoặc host integration. Diagnostic và stack trace thường giúp khoanh vùng.
+Distinguish lexer, parser, semantic analysis, code generation, runtime, or host integration errors. Diagnostics and stack traces usually help narrow this down.
 
-### 12.3 Dùng debugger
+### 12.3 Using a Debugger
 
-Đặt breakpoint ở entry point phù hợp, xem input/output và theo dõi call stack. Không đặt breakpoint ngẫu nhiên ở quá nhiều nơi trước khi hiểu luồng xử lý.
+Set breakpoints at appropriate entry points, inspect inputs/outputs, and trace call stacks. Avoid sprinkling random breakpoints everywhere before understanding the processing flow.
 
-### 12.4 Đọc structured log
+### 12.4 Reading Structured Logs
 
-Tìm execution ID, source URI, function ID, correlation ID và error code. Không đưa secret vào log khi thêm instrumentation.
+Look for execution IDs, source URIs, function IDs, correlation IDs, and error codes. Never log secrets when adding temporary instrumentation.
 
-### 12.5 Giảm thiểu input
+### 12.5 Minimizing Inputs
 
-Loại bỏ phần source không liên quan cho đến khi còn một case nhỏ. Input tối thiểu giúp hiểu grammar và viết regression test tốt hơn.
+Strip unrelated source until only a minimal case remains. Minimal inputs clarify grammar interactions and make better regression tests.
 
-### 12.6 Phân biệt lỗi code và lỗi môi trường
+### 12.6 Separating Code Bugs from Environment Issues
 
-Kiểm tra version, path, environment variable, dependency và service local. Báo cáo phải nêu bằng chứng để người hỗ trợ không phải tái tạo từ đầu.
+Verify versions, paths, environment variables, dependencies, and local services. Reports must include evidence so helpers do not have to reproduce from scratch.
 
-## 13. Làm việc với tài liệu kỹ thuật
+## 13. Working with Technical Documentation
 
-Tài liệu là một phần của sản phẩm DSL.
+Documentation is part of the DSL product.
 
-### 13.1 Các loại tài liệu cần biết
+### 13.1 Essential Documentation Types
 
 - Getting started.
-- Language tutorial.
-- Syntax/grammar reference.
-- Type và function reference.
-- Architecture overview.
-- API/extension reference.
-- Configuration guide.
-- Testing guide.
+- Language tutorials.
+- Syntax/grammar references.
+- Type and function references.
+- Architecture overviews.
+- API/extension references.
+- Configuration guides.
+- Testing guides.
 - Troubleshooting.
 - Security guidance.
-- Release notes và migration guide.
+- Release notes and migration guides.
 
-### 13.2 Đọc theo mục tiêu
+### 13.2 Purposeful Reading
 
-Khi cần viết một rule, đọc tutorial và syntax reference. Khi cần thêm host function, đọc API contract và extension guide. Khi cần điều tra production issue, đọc operations và incident playbook.
+When writing a rule, read tutorials and syntax references. When adding a host function, read API contracts and extension guides. When investigating production issues, read operations and incident playbooks.
 
-### 13.3 Ghi chú có thể tái sử dụng
+### 13.3 Reusable Notes
 
-Ghi đường dẫn file, command, module owner, test liên quan và những khái niệm mới. Không chép credential, dữ liệu khách hàng hoặc nội dung nội bộ nhạy cảm vào ghi chú cá nhân không được bảo vệ.
+Record file paths, commands, module owners, related tests, and newly learned concepts. Never store credentials, customer data, or sensitive internal details in unprotected personal notes.
 
-### 13.4 Cập nhật tài liệu cùng code
+### 13.4 Updating Docs Alongside Code
 
-Nếu thay đổi syntax, API hoặc behavior người dùng nhìn thấy, xem xét cập nhật tutorial/reference và ví dụ. Tài liệu cũ có thể gây lỗi sử dụng dù code đúng.
+When modifying user-visible syntax, APIs, or behavior, update tutorials, references, and examples. Outdated docs cause misuse even when code is right.
 
-## 14. Tìm kiếm trợ giúp và giao tiếp trong nhóm
+## 14. Seeking Help and Team Communication
 
-Onboarding hiệu quả cần một kênh hỗ trợ rõ ràng.
+Effective onboarding relies on clear support channels.
 
-### 14.1 Người hướng dẫn
+### 14.1 Mentors
 
-Mentor giúp người mới:
+Mentors help newcomers:
 
-- Hiểu bối cảnh và architecture.
-- Chọn task đầu tiên.
-- Tìm test và module owner.
-- Đọc diff và diagnostic.
-- Hiểu tiêu chuẩn review.
-- Nhận biết khi nào cần escalation.
+- Understand context and architecture.
+- Pick a first task.
+- Locate tests and module owners.
+- Interpret diffs and diagnostics.
+- Understand review standards.
+- Recognize when to escalate.
 
-### 14.2 Cách đặt câu hỏi hữu ích
+### 14.2 Asking Useful Questions
 
-Một câu hỏi kỹ thuật nên có:
+A technical question should include:
 
-1. Mục tiêu đang cố đạt.
-2. Bước đã thực hiện.
-3. Command hoặc input đã dùng.
-4. Kết quả thực tế.
-5. Kết quả mong đợi.
-6. Error message hoặc log đã loại bỏ dữ liệu nhạy cảm.
-7. Những giả thuyết đã kiểm tra.
+1. Goal being pursued.
+2. Steps already tried.
+3. Commands or inputs used.
+4. Actual outcome.
+5. Expected outcome.
+6. Error messages or logs stripped of sensitive data.
+7. Hypotheses already tested.
 
-### 14.3 Khi nào cần báo blocker?
+### 14.3 When to Report Blockers
 
-Báo sớm khi thiếu quyền, thiếu dependency, không thể tái tạo, acceptance criteria mơ hồ hoặc thay đổi có thể ảnh hưởng dữ liệu/production.
+Escalate early when missing permissions, missing dependencies, unable to reproduce, acceptance criteria are ambiguous, or changes risk affecting data/production.
 
-### 14.4 Không che giấu sự không chắc chắn
+### 14.4 Be Transparent About Uncertainty
 
-Phân biệt điều đã xác minh, điều đang suy đoán và điều cần người khác xác nhận. Cách này giúp nhóm ra quyết định chính xác hơn.
+Distinguish verified facts, hypotheses, and items needing confirmation from others. This helps the team make better decisions.
 
-## 15. Bảo mật trong onboarding
+## 15. Security in Onboarding
 
-Người mới cần hiểu các quy tắc an toàn trước khi được giao quyền chạy hoặc phát hành DSL.
+Newcomers must understand safety rules before receiving permissions to run or ship DSL code.
 
-### 15.1 Source không tin cậy
+### 15.1 Untrusted Source
 
-DSL source có thể đến từ user hoặc tenant. Không giả định source hợp lệ hoặc vô hại chỉ vì parser chấp nhận.
+DSL source may come from users or tenants. Never assume source is valid or harmless merely because the parser accepts it.
 
-### 15.2 Host API capability
+### 15.2 Host API Capabilities
 
-Chỉ cấp function và resource cần thiết. Runtime cần kiểm tra authorization khi thực thi, kể cả khi compiler đã kiểm tra trước đó.
+Grant only needed functions and resources. The runtime must enforce authorization at execution time, even if the compiler checked earlier.
 
-### 15.3 Secret
+### 15.3 Secrets
 
-Không commit secret, in token ra log hoặc đặt credential trong DSL source. Dùng secret manager hoặc cơ chế cấp credential được tổ chức hỗ trợ.
+Never commit secrets, print tokens to logs, or embed credentials in DSL source. Use secret managers or organization-approved credential injection.
 
-### 15.4 Tenant isolation
+### 15.4 Tenant Isolation
 
-Hiểu cách tenant context được truyền qua compiler, runtime, worker và host service. Không dùng global mutable state cho dữ liệu tenant.
+Understand how tenant context flows across the compiler, runtime, workers, and host services. Never store tenant data in global mutable state.
 
-### 15.5 Dependency và plugin
+### 15.5 Dependencies and Plugins
 
-Dùng dependency có nguồn gốc rõ, kiểm tra version và signature theo policy. Không cài plugin tùy ý vào môi trường có dữ liệu thật.
+Use dependencies from verified sources and verify versions and signatures per policy. Never install arbitrary plugins in environments holding real data.
 
-### 15.6 Production access
+### 15.6 Production Access
 
-Quyền production cần được cấp theo vai trò và thời hạn. Người mới nên bắt đầu bằng local/test environment và chỉ nhận quyền cần thiết cho nhiệm vụ.
+Production permissions must be role-based and time-bound. Newcomers should start in local/test environments and receive only permissions required for their duties.
 
-### 15.7 Incident reporting
+### 15.7 Incident Reporting
 
-Biết kênh báo cáo nếu phát hiện secret bị lộ, truy cập trái phép, plugin đáng ngờ hoặc dữ liệu sai lệch. Không tự xóa bằng chứng.
+Know the reporting channel if exposed secrets, unauthorized access, suspicious plugins, or corrupted data are discovered. Never delete evidence.
 
-## 16. Release và vận hành
+## 16. Releases and Operations
 
-Ngay cả người chỉ phát triển compiler cũng cần hiểu thay đổi được phát hành và vận hành như thế nào.
+Even compiler-focused contributors need to understand how changes ship and operate.
 
-### 16.1 Build artifact
+### 16.1 Build Artifacts
 
-Biết artifact nào được phát hành: compiler library, CLI, runtime, plugin, language server, container hoặc package.
+Know which artifacts are shipped: compiler libraries, CLI, runtime, plugins, language server, containers, or packages.
 
 ### 16.2 Versioning
 
-Hiểu cách version hóa public API, schema, plugin contract và DSL language version. Breaking change cần migration guide và support policy.
+Understand versioning across public APIs, schemas, plugin contracts, and DSL language versions. Breaking changes require migration guides and support policies.
 
 ### 16.3 CI/CD
 
-Nắm pipeline build, test, package, signing và deploy. Biết nơi xem kết quả và ai có quyền phê duyệt release.
+Understand build, test, packaging, signing, and deployment pipelines. Know where to view results and who approves releases.
 
 ### 16.4 Observability
 
-Hiểu log, metrics, traces, diagnostics và audit. Biết cách liên kết một DSL execution với host API calls bằng execution/correlation ID.
+Understand logs, metrics, traces, diagnostics, and audits. Know how to correlate a DSL execution with host API calls via execution/correlation IDs.
 
 ### 16.5 Rollback
 
-Rollback binary không nhất thiết khôi phục dữ liệu đã migrate hoặc side effect đã phát sinh. Thay đổi schema và workflow cần kế hoạch phục hồi riêng.
+Rolling back binaries does not necessarily undo migrated data or already-triggered side effects. Schema and workflow changes need dedicated recovery plans.
 
-### 16.6 Incident response
+### 16.6 Incident Response
 
-Biết cách dừng execution, disable capability/plugin, revoke credential và báo incident theo playbook. Không tự xử lý sự cố production ngoài quyền được giao.
+Know how to halt executions, disable capabilities/plugins, revoke credentials, and report incidents per playbook. Never perform unauthorized production interventions.
 
-## 17. Lộ trình theo tuần: ví dụ 30 ngày
+## 17. Weekly Roadmap: 30-Day Example
 
-Một kế hoạch 30 ngày minh họa giúp chia onboarding thành các mốc nhỏ. Đây không phải thời hạn bắt buộc; mentor và người học có thể điều chỉnh theo vai trò.
+An illustrative 30-day plan breaks onboarding into small milestones. This is not a rigid deadline; mentors and learners can adapt it to the role.
 
-| Thời gian | Trọng tâm | Hoạt động | Kết quả |
+| Timeframe | Focus | Activities | Outcome |
 |---|---|---|---|
-| Ngày 1–3 | Orientation | Tìm hiểu domain, người dùng, glossary, quy trình | Mô tả được use case |
-| Ngày 4–5 | Environment | Clone, build, chạy test, cấu hình local | Môi trường hoạt động |
-| Ngày 6–10 | DSL basics | Đọc và viết chương trình, tạo diagnostics | Hoàn thành bài tập DSL |
-| Ngày 11–15 | Architecture | Theo dấu lexer, parser, AST và runtime | Sơ đồ một feature |
-| Ngày 16–20 | Testing/debugging | Chạy fixture, golden test, tái hiện bug | Thêm một regression test |
-| Ngày 21–25 | First contribution | Chọn task nhỏ, sửa, viết test, mở PR | PR được review |
-| Ngày 26–30 | Ownership | Xử lý task có phạm vi rõ, trình bày kết quả | Hoàn thành với hỗ trợ giảm dần |
+| Days 1–3 | Orientation | Learn domain, users, glossary, workflows | Can describe use cases |
+| Days 4–5 | Environment | Clone, build, run tests, local config | Working environment |
+| Days 6–10 | DSL basics | Read/write programs, trigger diagnostics | Complete DSL exercises |
+| Days 11–15 | Architecture | Trace lexer, parser, AST, and runtime | Feature flow diagram |
+| Days 16–20 | Testing/debugging | Run fixtures, golden tests, reproduce bug | Add a regression test |
+| Days 21–25 | First contribution | Pick small task, fix, test, open PR | PR reviewed |
+| Days 26–30 | Ownership | Handle scoped task, present results | Complete with tapering support |
 
-### 17.1 Checkpoint cuối tuần
+### 17.1 Weekly Checkpoints
 
-Cuối mỗi tuần, mentor và người học trao đổi:
+At the end of each week, mentor and learner review:
 
-- Điều gì đã hoàn thành?
-- Khái niệm nào còn chưa rõ?
-- Blocker nào lặp lại?
-- Có thể giao nhiệm vụ nào độc lập hơn?
-- Tài liệu hoặc môi trường nào cần cải thiện?
+- What was completed?
+- Which concepts remain unclear?
+- Which blockers recurred?
+- Which tasks can be handled more independently?
+- What docs or environment setup need improvement?
 
-### 17.2 Điều chỉnh thời gian
+### 17.2 Adjusting Pacing
 
-Người đã có kinh nghiệm compiler có thể đi nhanh qua phần lexer/parser cơ bản và dành nhiều thời gian cho domain semantics hoặc host integration. Người mới với Git/build tool có thể cần thêm thời gian ở environment setup.
+People experienced with compilers can move quickly through basic lexer/parser topics and spend more time on domain semantics or host integration. Newcomers unfamiliar with Git or build tools may need extra time on environment setup.
 
-## 18. Checklist hoàn thành onboarding
+## 18. Onboarding Completion Checklist
 
-Checklist giúp cả người học và mentor nhìn thấy bằng chứng cụ thể.
+Checklists help both learners and mentors see concrete evidence.
 
-### Bối cảnh
+### Context
 
-- [ ] Giải thích được DSL giải quyết bài toán nào.
-- [ ] Biết nhóm người dùng và owner của các module.
-- [ ] Hiểu các thuật ngữ domain cơ bản.
+- [ ] Can explain what problem the DSL solves.
+- [ ] Knows user groups and module owners.
+- [ ] Understands basic domain terminology.
 
-### Môi trường
+### Environment
 
-- [ ] Lấy được source từ repository chính.
-- [ ] Build được module liên quan.
-- [ ] Chạy được test cơ bản.
-- [ ] Biết nơi xem log và test report.
+- [ ] Cloned source from the main repository.
+- [ ] Built relevant modules.
+- [ ] Executed basic tests.
+- [ ] Knows where to view logs and test reports.
 
-### Ngôn ngữ
+### Language
 
-- [ ] Viết được chương trình DSL nhỏ.
-- [ ] Đọc được diagnostic và source location.
-- [ ] Hiểu syntax và semantics cơ bản.
+- [ ] Wrote a small DSL program.
+- [ ] Read diagnostics and source locations.
+- [ ] Understands basic syntax and semantics.
 
-### Kiến trúc
+### Architecture
 
-- [ ] Tìm được lexer/parser entry point.
-- [ ] Tìm được AST và semantic model.
-- [ ] Biết runtime hoặc generator entry point.
-- [ ] Theo dấu được một feature qua pipeline.
+- [ ] Located lexer/parser entry points.
+- [ ] Located AST and semantic model.
+- [ ] Knows runtime or generator entry points.
+- [ ] Traced a feature through the pipeline.
 
-### Đóng góp
+### Contributions
 
-- [ ] Tạo được branch theo quy trình.
-- [ ] Thêm hoặc sửa test phù hợp.
-- [ ] Đọc và giải thích được diff.
-- [ ] Mở pull request có mô tả và validation.
-- [ ] Tiếp nhận và xử lý review.
+- [ ] Created a branch following conventions.
+- [ ] Added or updated appropriate tests.
+- [ ] Read and explained a diff.
+- [ ] Opened a pull request with description and validation.
+- [ ] Addressed review feedback.
 
-### Bảo mật và vận hành
+### Security and Operations
 
-- [ ] Biết quy tắc xử lý secret.
-- [ ] Hiểu capability và tenant boundary.
-- [ ] Biết kênh báo incident.
-- [ ] Biết quy trình release/rollback liên quan vai trò.
+- [ ] Knows secret handling rules.
+- [ ] Understands capabilities and tenant boundaries.
+- [ ] Knows incident reporting channels.
+- [ ] Knows release/rollback processes relevant to the role.
 
-Không nên đánh dấu hoàn thành chỉ dựa trên việc đã đọc tài liệu. Mỗi mục cần có bằng chứng phù hợp.
+Do not check off items solely because documentation was read. Each item needs appropriate evidence.
 
-## 19. Đánh giá năng lực mà không biến onboarding thành kỳ thi
+## 19. Assessing Readiness Without Turning Onboarding into an Exam
 
-Đánh giá nên phục vụ việc xác định hỗ trợ tiếp theo.
+Assessment should guide what support is needed next.
 
-### 19.1 Quan sát qua nhiệm vụ
+### 19.1 Observation Through Tasks
 
-Quan sát người học thực hiện một task thật có phạm vi nhỏ. Ghi nhận khả năng tìm module, chọn test, giải thích diff và giao tiếp blocker.
+Observe the learner performing a real, small-scoped task. Note their ability to locate modules, choose tests, explain diffs, and communicate blockers.
 
-### 19.2 Mức độ hỗ trợ
+### 19.2 Support Levels
 
-Có thể dùng các mức:
+Levels can be described as:
 
-- **Guided:** cần mentor hướng dẫn từng bước.
-- **Supported:** tự làm phần lớn, cần trao đổi ở quyết định quan trọng.
-- **Independent:** tự xử lý nhiệm vụ thông thường và báo cáo rõ.
-- **Owner:** có thể hướng dẫn người khác hoặc chịu trách nhiệm một khu vực.
+- **Guided:** needs step-by-step mentor guidance.
+- **Supported:** works mostly independently, consults on key decisions.
+- **Independent:** handles routine tasks autonomously and reports clearly.
+- **Owner:** can guide others or own a subsystem.
 
-Đây là mô tả mức hỗ trợ, không phải đánh giá giá trị cá nhân.
+These describe support levels, not personal worth judgments.
 
-### 19.3 Không đánh giá chỉ bằng tốc độ
+### 19.3 Do Not Evaluate on Speed Alone
 
-Một người hoàn thành nhanh nhưng bỏ qua test, security hoặc review chưa chắc đã sẵn sàng làm độc lập. Chất lượng giải thích, khả năng tái lập và judgment quan trọng không kém thời gian.
+Someone finishing quickly while skipping tests, security, or reviews is not ready for independent work. Explanation quality, reproducibility, and judgment matter as much as speed.
 
-### 19.4 Phản hồi hai chiều
+### 19.4 Two-Way Feedback
 
-Người học cũng nên đánh giá tài liệu, setup và mức độ rõ của task. Onboarding là quy trình của tổ chức cần được cải tiến liên tục.
+Learners should also evaluate documentation, setup, and task clarity. Onboarding is an organizational process requiring continuous improvement.
 
-## 20. Vai trò của mentor và team
+## 20. Role of Mentors and the Team
 
-Mentor không chỉ trả lời câu hỏi; họ giúp người mới tiếp cận đúng kiến thức theo đúng thời điểm.
+Mentors do more than answer questions; they connect newcomers to the right knowledge at the right time.
 
-### 20.1 Trước ngày bắt đầu
+### 20.1 Before Day One
 
-- Chuẩn bị quyền repository và công cụ.
-- Chọn tài liệu bắt đầu.
-- Chọn một task nhỏ.
-- Xác định mentor và kênh hỗ trợ.
-- Kiểm tra môi trường phát triển.
+- Provision repository and tool access.
+- Curate starter documentation.
+- Select a small starter task.
+- Assign a mentor and support channel.
+- Verify dev environment instructions.
 
-### 20.2 Trong tuần đầu
+### 20.2 During Week One
 
-- Giới thiệu domain và architecture.
-- Hỗ trợ build/test lần đầu.
-- Cùng chạy một ví dụ DSL.
-- Giải thích quy trình Git/review.
-- Giúp xử lý blocker môi trường.
+- Introduce domain and architecture.
+- Assist with first build/test run.
+- Run a DSL example together.
+- Explain Git and review workflows.
+- Help resolve environment blockers.
 
-### 20.3 Trong các tuần tiếp theo
+### 20.3 In Subsequent Weeks
 
-- Chuyển dần từ demo sang nhiệm vụ thật.
-- Review thay đổi sớm.
-- Giải thích lý do của góp ý.
-- Giảm hỗ trợ khi người học đã tự tin.
-- Ghi nhận tài liệu còn thiếu.
+- Transition from demos to real tasks.
+- Review changes early.
+- Explain the reasoning behind review feedback.
+- Taper support as confidence grows.
+- Document missing knowledge gaps.
 
-### 20.4 Hạn chế phụ thuộc vào một người
+### 20.4 Avoid Single-Person Bottlenecks
 
-Tài liệu và ownership cần đủ rõ để người học có thể nhận hỗ trợ từ nhiều thành viên. Không để kiến thức thiết yếu chỉ nằm trong trí nhớ của một mentor.
+Documentation and ownership must be clear enough that learners can get help from multiple teammates. Never let essential knowledge live only in one mentor's head.
 
-## 21. Tùy biến lộ trình theo vai trò
+## 21. Customizing Roadmaps by Role
 
-### 21.1 Domain expert hoặc DSL author
+### 21.1 Domain Expert or DSL Author
 
-Ưu tiên:
+Priorities:
 
-1. Domain glossary và business rules.
-2. Syntax tutorial và language reference.
-3. Cách viết, chạy và debug DSL.
-4. Validation và diagnostic.
-5. Review thay đổi rule và migration.
-6. Security boundary của các function được phép.
+1. Domain glossary and business rules.
+2. Syntax tutorials and language reference.
+3. Writing, running, and debugging DSL programs.
+4. Validation and diagnostics.
+5. Reviewing rule changes and migrations.
+6. Security boundaries of permitted functions.
 
-Bài thực hành phù hợp là viết một rule nghiệp vụ, tạo một trường hợp sai và giải thích kết quả.
+A good exercise is writing a business rule, creating an invalid case, and explaining the diagnostic output.
 
-### 21.2 Compiler engineer
+### 21.2 Compiler Engineer
 
-Ưu tiên:
+Priorities:
 
-1. Grammar và token model.
-2. Parser và AST.
-3. Scope, symbol và type system.
-4. IR và compiler passes.
-5. Diagnostics và source mapping.
-6. Golden/regression test.
-7. Generator hoặc backend.
+1. Grammar and token model.
+2. Parser and AST.
+3. Scopes, symbols, and type system.
+4. IR and compiler passes.
+5. Diagnostics and source mapping.
+6. Golden/regression tests.
+7. Generators or backends.
 
-Bài thực hành phù hợp là thêm một parser/semantic test cho cú pháp hoặc type rule đã có.
+A good exercise is adding a parser/semantic test for an existing syntax or type rule.
 
-### 21.3 Runtime/application developer
+### 21.3 Runtime/Application Developer
 
-Ưu tiên:
+Priorities:
 
 1. Execution model.
-2. Host API và function registry.
-3. Context, permission và tenant isolation.
-4. Transaction, retry và idempotency.
-5. Async, cancellation và timeout.
-6. Observability và incident response.
+2. Host APIs and function registry.
+3. Context, permissions, and tenant isolation.
+4. Transactions, retries, and idempotency.
+5. Async, cancellation, and timeouts.
+6. Observability and incident response.
 
-Bài thực hành phù hợp là tích hợp một host function read-only với contract và test rõ.
+A good exercise is integrating a read-only host function with clear contracts and tests.
 
-### 21.4 Plugin developer
+### 21.4 Plugin Developer
 
-Ưu tiên:
+Priorities:
 
-1. Extension descriptor.
-2. Plugin API và version.
-3. Registration và lifecycle.
-4. Capability và permission.
-5. Class loading/dependency.
-6. Compatibility test.
+1. Extension descriptors.
+2. Plugin APIs and versions.
+3. Registration and lifecycles.
+4. Capabilities and permissions.
+5. Class loading/dependencies.
+6. Compatibility testing.
 
-Bài thực hành phù hợp là viết một plugin nhỏ đăng ký capability an toàn và dispose đúng cách.
+A good exercise is building a small plugin that registers a safe capability and disposes properly.
 
-### 21.5 QA/test engineer
+### 21.5 QA/Test Engineer
 
-Ưu tiên:
+Priorities:
 
-1. Language behavior và acceptance criteria.
+1. Language behavior and acceptance criteria.
 2. Fixture organization.
-3. Golden test và approval flow.
-4. Property/fuzz test.
-5. Integration và runtime test.
+3. Golden tests and approval flows.
+4. Property/fuzz tests.
+5. Integration and runtime tests.
 6. CI failure triage.
 
-Bài thực hành phù hợp là thêm fixture cho một edge case và giải thích vì sao baseline mong đợi đúng.
+A good exercise is adding a fixture for an edge case and explaining why the expected baseline is right.
 
-## 22. Các blocker thường gặp trong onboarding
+## 22. Common Onboarding Blockers
 
-### Không biết bắt đầu từ đâu
+### Not Knowing Where to Start
 
-**Cách xử lý:** đưa một bản đồ repository, một ví dụ DSL chạy được và một task đầu tiên có acceptance criteria rõ.
+**Solution:** provide a repository map, a runnable DSL example, and a first task with clear acceptance criteria.
 
-### Build không chạy
+### Build Fails to Run
 
-**Cách xử lý:** xác nhận JDK, build wrapper, dependency access và environment variable; thu thập output đầy đủ của command.
+**Solution:** check JDK, build wrapper, dependency access, and environment variables; collect full command output.
 
-### Không hiểu diagnostic
+### Not Understanding Diagnostics
 
-**Cách xử lý:** liên kết diagnostic code với grammar/type rule và cho người học xem input tối thiểu tái hiện.
+**Solution:** map diagnostic codes to grammar/type rules and show the learner a minimal reproducing input.
 
-### Test fail nhưng không biết thuộc phase nào
+### Tests Fail Without Knowing Which Phase Failed
 
-**Cách xử lý:** chạy test theo module, xác định actual output và lần theo pipeline.
+**Solution:** run module-level tests, inspect actual output, and trace along the pipeline.
 
-### Không rõ API nào được hỗ trợ
+### Unclear Which APIs Are Supported
 
-**Cách xử lý:** hỏi module owner, xem public contract và extension documentation; không dựa vào implementation detail chưa được bảo đảm.
+**Solution:** ask module owners, consult public contracts and extension docs; never rely on unguaranteed internal details.
 
-### Không có quyền cần thiết
+### Missing Permissions
 
-**Cách xử lý:** yêu cầu quyền theo quy trình, ghi rõ resource và mục đích. Không chia sẻ credential của người khác.
+**Solution:** request access through official channels, stating resources and purpose. Never share someone else's credentials.
 
-### Task quá lớn
+### Task Is Too Large
 
-**Cách xử lý:** chia thành bước tìm hiểu, reproduction, test, implementation và review. Mentor điều chỉnh scope.
+**Solution:** break into investigation, reproduction, tests, implementation, and review. The mentor adjusts scope.
 
-### Tài liệu không khớp code
+### Documentation Does Not Match Code
 
-**Cách xử lý:** ghi version và ví dụ không còn đúng, hỏi owner xác nhận rồi cập nhật tài liệu theo quy trình.
+**Solution:** record versions and broken examples, confirm with owners, and update documentation per workflow.
 
-## 23. Duy trì và cải tiến chương trình onboarding
+## 23. Maintaining and Improving Onboarding
 
-Onboarding cần được xem như một phần của sản phẩm kỹ thuật.
+Onboarding should be treated as part of the engineering product.
 
-### 23.1 Đo lường
+### 23.1 Measurements
 
-Có thể theo dõi:
+Track:
 
-- Thời gian đến lần build/test thành công đầu tiên.
-- Thời gian đến đóng góp đầu tiên được review.
-- Số blocker môi trường lặp lại.
-- Tỷ lệ hoàn thành các learning milestone.
-- Số lần phải sửa lại vì thiếu hướng dẫn.
-- Mức độ hữu ích của tài liệu theo phản hồi.
+- Time to first successful build/test.
+- Time to first reviewed contribution.
+- Recurring environment blockers.
+- Learning milestone completion rates.
+- Rework caused by missing instructions.
+- Documentation helpfulness feedback.
 
-Không dùng metrics để tạo áp lực hoặc so sánh cá nhân thiếu ngữ cảnh.
+Never use metrics to create pressure or compare individuals out of context.
 
-### 23.2 Cập nhật khi kiến trúc thay đổi
+### 23.2 Update When Architecture Changes
 
-Khi compiler, runtime, API hoặc build process thay đổi, cập nhật sơ đồ, command và ví dụ onboarding.
+Whenever the compiler, runtime, APIs, or build processes change, update onboarding diagrams, commands, and examples.
 
-### 23.3 Dùng lỗi thật làm bài học
+### 23.3 Turn Real Bugs into Lessons
 
-Các bug đã được giải quyết có thể trở thành bài tập regression hoặc troubleshooting, sau khi loại bỏ dữ liệu nhạy cảm.
+Resolved bugs can become regression or troubleshooting exercises once sensitive data is stripped.
 
-### 23.4 Giữ ví dụ chạy được
+### 23.4 Keep Examples Runnable
 
-Ví dụ DSL và code snippet cần được kiểm tra theo version phù hợp. Tài liệu có code lỗi thời sẽ làm mất thời gian của người mới.
+DSL examples and code snippets must be checked against matching versions. Outdated code wastes newcomers' time.
 
-### 23.5 Thu thập phản hồi
+### 23.5 Collect Feedback
 
-Sau mỗi đợt onboarding, hỏi phần nào khó hiểu, bước nào bị chặn, tài liệu nào thiếu và task đầu tiên có phù hợp không. Chuyển phản hồi thành action có owner.
+After each onboarding cohort, ask what was confusing, where steps blocked, what documentation was missing, and whether the starter task fit. Turn feedback into owned action items.
 
-## 24. Mẫu kế hoạch onboarding cá nhân
+## 24. Personal Onboarding Plan Template
 
-Một kế hoạch ngắn có thể ghi:
+A concise plan may look like:
 
 ~~~text
 Learner:
@@ -929,61 +929,61 @@ Open questions / blockers:
 Next check-in:
 ~~~
 
-Đây là mẫu để mentor và người học cùng điền. Không cần tạo thêm tài liệu hành chính nếu nhóm đã có công cụ onboarding phù hợp.
+This template is meant for mentors and learners to fill out together. Avoid creating extra administrative paperwork if the team already uses dedicated onboarding tools.
 
-## 25. Ví dụ tổng hợp: onboarding một developer vào dự án DSL
+## 25. Comprehensive Example: Onboarding a Developer to a DSL Project
 
-Giả sử một developer mới tham gia nhóm xây dựng DSL cho quy trình phê duyệt đơn hàng.
+Suppose a new developer joins a team building a DSL for order approval workflows.
 
-### Ngày đầu: hiểu bài toán
+### Day 1: Understanding the Problem
 
-Mentor giải thích người dùng viết policy, runtime đánh giá policy khi đơn hàng được gửi và host API cung cấp dữ liệu đơn hàng cùng lệnh phê duyệt. Developer đọc một ví dụ hợp lệ và một ví dụ có type error.
+The mentor explains that users write policies, the runtime evaluates them when orders are submitted, and host APIs supply order data plus approval actions. The developer reads one valid example and one example with a type error.
 
-### Ngày 2–3: thiết lập môi trường
+### Days 2–3: Setting Up the Environment
 
-Developer lấy repository, cài toolchain theo hướng dẫn, build module compiler và chạy một parser test. Nếu build fail, ghi lại command và lỗi để mentor hỗ trợ.
+The developer clones the repository, installs the toolchain per instructions, builds the compiler module, and runs a parser test. If the build fails, they record commands and errors for mentor assistance.
 
-### Ngày 4–7: sử dụng DSL
+### Days 4–7: Using the DSL
 
-Developer viết policy kiểm tra giá trị đơn hàng, thêm một điều kiện và tạo trường hợp tham chiếu field không tồn tại. Họ đọc diagnostic và xác định source range.
+The developer writes a policy checking order value, adds a condition, and introduces a reference to a nonexistent field. They read the diagnostic and inspect the source range.
 
-### Tuần 2: theo dấu kiến trúc
+### Week 2: Tracing Architecture
 
-Developer tìm token cho keyword, parser rule, AST node, semantic validation và runtime evaluator. Họ vẽ sơ đồ ngắn cho một function call.
+The developer locates keyword tokens, parser rules, AST nodes, semantic validation, and the runtime evaluator. They draw a short diagram for a function call.
 
-### Tuần 3: đóng góp đầu tiên
+### Week 3: First Contribution
 
-Một diagnostic có message chưa rõ. Developer tạo fixture, xác nhận output hiện tại, sửa message hoặc mapping, cập nhật golden file nếu behavior text là contract và mở pull request.
+A diagnostic has an unclear message. The developer creates a fixture, confirms current output, improves the message or mapping, updates golden files if diagnostic text is contractual, and opens a pull request.
 
-### Tuần 4: làm nhiệm vụ độc lập
+### Week 4: Independent Task
 
-Developer nhận một task nhỏ về validation, xác định acceptance criteria, thêm test, sửa implementation, mô tả kết quả và xử lý review.
+The developer takes a small validation task, clarifies acceptance criteria, adds tests, updates the implementation, summarizes results, and addresses review feedback.
 
-### Kết quả
+### Outcome
 
-Developer có thể tự tìm module, chạy test, tạo reproduction, thực hiện thay đổi nhỏ và biết khi nào cần hỏi owner. Mentor tiếp tục hỗ trợ các phần chuyên sâu như host API hoặc release khi công việc yêu cầu.
+The developer can locate modules, run tests, build reproductions, ship small changes, and know when to consult owners. The mentor continues advising on advanced topics such as host APIs or releases as needed.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. Onboarding trong một dự án DSL cần đạt những kết quả quan sát được nào?
-2. Vì sao cần hiểu domain trước khi đọc compiler source?
-3. Common core và role-specific learning khác nhau như thế nào?
-4. Một môi trường phát triển DSL cần những thành phần nào?
-5. Người mới nên học syntax và semantics theo thứ tự nào?
-6. Làm sao theo dấu một feature từ source đến runtime?
-7. Những module nào cần có trong bản đồ repository?
-8. Vì sao nên chạy test hiện có trước khi sửa code?
-9. Golden test giúp người mới hiểu regression như thế nào?
-10. Một task đầu tiên tốt cần những đặc điểm nào?
-11. Acceptance criteria giúp giới hạn scope ra sao?
-12. Một báo cáo blocker hữu ích cần thông tin gì?
-13. Vì sao source DSL cần được xem là input không tin cậy?
-14. Host API capability và tenant isolation liên quan onboarding thế nào?
-15. Mentor nên hỗ trợ trong tuần đầu và giảm hỗ trợ ra sao?
-16. Lộ trình của compiler engineer khác domain expert ở điểm nào?
-17. Cần quan sát những gì trước khi giao một task độc lập?
-18. Vì sao onboarding cần cập nhật khi architecture thay đổi?
-19. Những metrics nào có thể giúp cải tiến onboarding mà không tạo áp lực sai lệch?
-20. Một kế hoạch onboarding cá nhân nên ghi những milestone nào?
+1. What observable outcomes should onboarding in a DSL project achieve?
+2. Why is understanding the domain necessary before reading compiler source?
+3. How do common-core and role-specific learning differ?
+4. Which components does a DSL development environment require?
+5. In what order should newcomers learn syntax and semantics?
+6. How do you trace a feature from source to runtime?
+7. Which modules belong in a repository map?
+8. Why run existing tests before editing code?
+9. How do golden tests help newcomers recognize regressions?
+10. What characteristics make a good starter task?
+11. How do acceptance criteria bound task scope?
+12. What information should a helpful blocker report include?
+13. Why must DSL source be treated as untrusted input?
+14. How do host API capabilities and tenant isolation relate to onboarding?
+15. How should mentors support week one and gradually taper assistance?
+16. How does a compiler engineer's roadmap differ from a domain expert's?
+17. What should be observed before assigning an independent task?
+18. Why must onboarding be updated when architecture changes?
+19. Which metrics improve onboarding without creating misaligned pressure?
+20. Which milestones should a personal onboarding plan record?
 
-Lộ trình onboarding giúp người mới chuyển từ hiểu bối cảnh sang sử dụng DSL, khám phá kiến trúc, kiểm thử và đóng góp vào dự án. Khi mục tiêu rõ, môi trường tái lập được, nhiệm vụ tăng dần theo vai trò và có mentor cùng tài liệu hỗ trợ, thành viên mới có thể làm việc độc lập với hiểu biết đúng về chất lượng, bảo mật và quy trình phát hành.
+An onboarding roadmap guides newcomers from understanding context to using the DSL, exploring architecture, testing, and contributing to the project. With clear goals, reproducible environments, role-tailored progressive tasks, mentors, and documentation, new members become autonomous with a solid grasp of quality, security, and release practices.

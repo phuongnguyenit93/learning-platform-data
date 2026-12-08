@@ -1,627 +1,626 @@
-# Thể hiện phân bổ cấp độ, loại kiểm thử và kỹ thuật chính
+# Presenting the Allocation of Test Levels, Test Types, and Key Techniques
 
-Một tài liệu chiến lược kiểm thử cần cho người đọc thấy sản phẩm sẽ được xác thực ở đâu, bằng loại kiểm thử nào và dùng kỹ thuật gì để tạo bằng chứng. Nếu tài liệu chỉ liệt kê tên test hoặc ghi “có unit, integration và E2E”, nhóm chưa biết hành vi nào được kiểm tra ở từng cấp, rủi ro nào còn thiếu bằng chứng, hay vì sao một kiểm tra được đặt ở pipeline này thay vì pipeline khác. Ngược lại, nếu chỉ đặt tỷ lệ phần trăm cho từng cấp mà không liên kết với kiến trúc và rủi ro, nhóm có thể đạt chỉ tiêu số lượng nhưng vẫn bỏ sót những hành trình quan trọng.
+A test strategy document needs to show readers where the product will be validated, with which types of testing, and using what techniques to generate evidence. If the document only lists test names or writes "has unit, integration, and E2E", the team does not yet know which behaviors are verified at each level, which risks lack evidence, or why a check sits in one pipeline rather than another. Conversely, setting fixed percentages per level without linking to architecture and risks may let the team hit numeric targets while still missing critical journeys.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, thể hiện phân bổ cấp độ, loại kiểm thử và kỹ thuật chính là cách mô tả có cấu trúc mối quan hệ giữa yêu cầu, rủi ro, ranh giới hệ thống, cấp kiểm thử, loại kiểm thử và kỹ thuật kiểm tra. Tài liệu phải giúp nhóm quyết định phần nào được kiểm tra sớm và gần thành phần, phần nào cần kiểm tra qua tích hợp hoặc toàn hệ thống, kỹ thuật nào tạo bằng chứng phù hợp, và khi nào cần mở rộng phạm vi. Phân bổ là quyết định dựa trên rủi ro và chi phí, không phải một tỷ lệ cố định áp dụng cho mọi sản phẩm.
+Within **VALIDATION_TESTING_STRATEGY**, presenting the allocation of test levels, test types, and key techniques is a structured way to describe relationships among requirements, risks, system boundaries, test levels, test types, and verification techniques. The document must help the team decide what is verified early and close to components, what requires integration or full-system checks, which techniques yield suitable evidence, and when to expand scope. Allocation is a risk- and cost-based decision, not a fixed ratio applied to every product.
 
-## 1. Mục đích của bản phân bổ trong tài liệu chiến lược
+## 1. Purpose of the Allocation in a Strategy Document
 
-### Trả lời ba câu hỏi cốt lõi
+### Answering three core questions
 
-Một bản phân bổ tốt phải trả lời:
+A good allocation must answer:
 
-1. **Cấp độ nào?** Kiểm tra logic trong một đơn vị, một component, hợp đồng giữa hai thành phần, tích hợp nhiều dịch vụ, toàn hệ thống hay mức chấp nhận nghiệp vụ?
-2. **Loại kiểm thử nào?** Kiểm tra chức năng, hồi quy, bảo mật, hiệu năng, độ tin cậy, khả năng tương thích, khả năng sử dụng hoặc một thuộc tính chất lượng khác?
-3. **Kỹ thuật nào?** Dùng phân vùng tương đương, giá trị biên, bảng quyết định, chuyển trạng thái, kiểm tra hợp đồng, kiểm thử dựa trên thuộc tính, fault injection, exploratory testing hay kỹ thuật khác?
+1. **Which level?** Verify logic in a unit, a component, contracts between two parts, integration across services, full system, or business acceptance?
+2. **Which test type?** Functional, regression, security, performance, reliability, compatibility, usability, or another quality attribute?
+3. **Which technique?** Equivalence partitioning, boundary values, decision tables, state transitions, contract testing, property-based testing, fault injection, exploratory testing, or another technique?
 
-Ba chiều này có liên quan nhưng không đồng nhất. Cấp độ mô tả phạm vi và ranh giới được kiểm tra; loại kiểm thử mô tả mục tiêu hoặc thuộc tính cần xác minh; kỹ thuật mô tả cách thiết kế và thực hiện kiểm tra.
+These three dimensions are related but distinct. Test level defines the scope and boundary under test; test type defines the goal or attribute to verify; technique defines how checks are designed and executed.
 
-Ví dụ, kiểm thử bảo mật có thể được thực hiện ở cấp unit để xác minh hàm kiểm tra quyền, ở cấp API để kiểm tra xác thực và phân quyền, hoặc ở cấp hệ thống để kiểm tra luồng truy cập xuyên dịch vụ. Không nên gắn một loại kiểm thử với duy nhất một cấp.
+For example, security testing can be done at the unit level to verify permission-check functions, at the API level to verify authentication and authorization, or at the system level to verify cross-service access flows. Do not lock one test type to only one level.
 
-### Thể hiện lựa chọn và lý do
+### Presenting choices and rationale
 
-Tài liệu không chỉ ghi một ma trận có dấu kiểm. Với mỗi vùng rủi ro quan trọng, cần giải thích:
+The document should not merely present a matrix of checkmarks. For each major risk area, explain:
 
-- Hành vi hoặc thuộc tính cần xác minh.
-- Lý do chọn cấp kiểm thử.
-- Loại kiểm thử cần thực hiện.
-- Kỹ thuật tạo dữ liệu và oracle.
-- Môi trường và phụ thuộc cần thiết.
-- Bằng chứng cần thu thập.
-- Điều kiện mở rộng sang cấp sâu hơn.
-- Owner và tần suất chạy.
+- Behavior or attribute to verify.
+- Reason for choosing the test level.
+- Test types to perform.
+- Techniques for generating data and oracles.
+- Required environment and dependencies.
+- Evidence to collect.
+- Conditions for expanding to deeper levels.
+- Owner and execution frequency.
 
-Một quyết định “không kiểm tra ở E2E” cũng nên có lý do nếu người đọc có thể hiểu nhầm đó là khoảng trống. Ví dụ, quy tắc tính thuế được kiểm tra đầy đủ bằng unit và component test, còn E2E chỉ xác nhận tổng tiền được hiển thị và truyền đúng qua hành trình thanh toán.
+Even a decision "not to test at E2E" should have a rationale if readers might mistake it for a gap. For instance, tax calculation rules are thoroughly verified via unit and component tests, while E2E only confirms the total amount is displayed and passed correctly through the checkout journey.
 
-### Hỗ trợ nhiều đối tượng sử dụng tài liệu
+### Supporting multiple document audiences
 
-Bản phân bổ thường được dùng bởi:
+The allocation is typically used by:
 
-- Kiến trúc sư và kỹ sư để hiểu ranh giới xác thực.
-- QA/test engineer để thiết kế suite và kỹ thuật.
-- Nhóm phát triển để biết kiểm tra nào cần nằm gần code.
-- Nhóm CI/CD để cấu hình stage, gate và lịch chạy.
-- Product owner để hiểu rủi ro nào được bảo vệ.
-- Vận hành/SRE để biết kiểm tra nào cần môi trường hoặc quan sát production.
+- Architects and engineers to understand validation boundaries.
+- QA / test engineers to design suites and techniques.
+- Developers to know which checks belong close to code.
+- CI/CD teams to configure stages, gates, and schedules.
+- Product owners to see which risks are protected.
+- Operations / SRE to know which checks need environments or production observability.
 
-Vì vậy, tài liệu cần có phần tổng quan dễ đọc và các bảng chi tiết có thể truy vết đến test case, pipeline hoặc artifact thực tế.
+Therefore, the document needs an easy-to-read overview and detailed tables traceable to actual test cases, pipelines, or artifacts.
 
-## 2. Phân biệt cấp độ, loại kiểm thử và kỹ thuật
+## 2. Distinguishing Test Levels, Test Types, and Techniques
 
-### Cấp độ kiểm thử
+### Test levels
 
-Cấp độ (test level) xác định đối tượng và ranh giới của kiểm tra. Một mô hình thường dùng gồm:
+Test level defines the subject and boundary of verification. A commonly used model includes:
 
-| Cấp độ | Đối tượng chính | Câu hỏi điển hình |
+| Level | Primary Subject | Typical Question |
 |---|---|---|
-| Unit | Hàm, lớp hoặc đơn vị logic nhỏ | Quy tắc có đúng với đầu vào và trạng thái đã cho không? |
-| Component | Một component hoặc dịch vụ trong phạm vi cô lập | Component xử lý dữ liệu, trạng thái và phụ thuộc của nó đúng không? |
-| Contract/API | Hợp đồng giữa provider và consumer | Schema, mã lỗi, semantics và tương thích có được giữ không? |
-| Integration | Tương tác giữa nhiều thành phần hoặc hạ tầng | Database, queue, API và worker phối hợp đúng không? |
-| System | Hệ thống đã tích hợp như một tổng thể | Các luồng xuyên thành phần đáp ứng yêu cầu hệ thống không? |
-| End-to-end | Hành trình nghiệp vụ từ điểm vào đến kết quả | Người dùng có thể hoàn thành mục tiêu trong điều kiện thực tế không? |
-| Acceptance | Tiêu chí chấp nhận và mục tiêu nghiệp vụ | Sản phẩm có phù hợp nhu cầu và điều kiện chấp nhận không? |
+| Unit | Function, class, or small unit of logic | Is the rule correct for given inputs and states? |
+| Component | One component or service in isolation | Does the component handle its data, state, and dependencies properly? |
+| Contract / API | Contract between provider and consumer | Are schema, error codes, semantics, and compatibility preserved? |
+| Integration | Interactions among multiple components or infrastructure | Do database, queue, API, and worker coordinate properly? |
+| System | Integrated system as a whole | Do cross-component flows meet system requirements? |
+| End-to-end | Business journey from entry point to outcome | Can users complete their goals under realistic conditions? |
+| Acceptance | Acceptance criteria and business goals | Does the product fit user needs and acceptance conditions? |
 
-Tên cấp độ có thể khác giữa tổ chức. Một số nhóm gộp system và E2E; một số nhóm coi contract test là loại kiểm tra ở ranh giới thay vì một cấp riêng. Tài liệu cần định nghĩa cách dùng thuật ngữ để các nhóm không hiểu khác nhau.
+Level names vary across organizations. Some teams merge system and E2E; some view contract tests as boundary checks rather than a separate level. The document must define terminology usage so teams do not interpret terms differently.
 
-### Loại kiểm thử
+### Test types
 
-Loại kiểm thử (test type) xác định mục tiêu hoặc thuộc tính được đánh giá. Có thể phân nhóm:
+Test type defines the goal or attribute evaluated. They can be grouped into:
 
-- **Functional:** hành vi, quy tắc nghiệp vụ, đầu vào/đầu ra và luồng xử lý.
-- **Regression:** bảo đảm thay đổi không làm hỏng hành vi đã hoạt động.
-- **Smoke/sanity:** xác nhận nhanh các chức năng và phụ thuộc thiết yếu.
-- **Security:** xác thực, phân quyền, bảo vệ dữ liệu, lỗ hổng và cấu hình.
-- **Performance:** latency, throughput, capacity và resource utilization.
-- **Reliability/resilience:** timeout, retry, failover, phục hồi và xử lý lỗi.
-- **Compatibility:** trình duyệt, thiết bị, runtime, phiên bản API và dữ liệu cũ.
-- **Usability/accessibility:** khả năng hoàn thành tác vụ và khả năng tiếp cận.
-- **Data quality/integrity:** tính đúng, nhất quán, đầy đủ và bảo toàn dữ liệu.
-- **Installation/upgrade:** cài đặt, cấu hình, nâng cấp và migration.
-- **Exploratory:** khám phá hành vi, rủi ro và tình huống chưa được mô hình hóa.
+- **Functional:** behavior, business rules, inputs/outputs, and processing flows.
+- **Regression:** ensuring changes do not break existing working behavior.
+- **Smoke / sanity:** quick verification of essential functions and dependencies.
+- **Security:** authentication, authorization, data protection, vulnerabilities, and configuration.
+- **Performance:** latency, throughput, capacity, and resource utilization.
+- **Reliability / resilience:** timeouts, retries, failover, recovery, and error handling.
+- **Compatibility:** browsers, devices, runtimes, API versions, and legacy data.
+- **Usability / accessibility:** task completion and accessibility compliance.
+- **Data quality / integrity:** correctness, consistency, completeness, and data preservation.
+- **Installation / upgrade:** installation, configuration, upgrades, and migrations.
+- **Exploratory:** exploring unmodeled behaviors, risks, and situations.
 
-Một test có thể mang nhiều nhãn. Ví dụ, E2E tạo đơn hàng là functional regression; nếu kiểm tra thêm quyền tenant và dữ liệu thì có thể mang nhãn security hoặc data integrity cho các assertion tương ứng.
+A single test can carry multiple labels. For example, an order-creation E2E test is functional regression; if it also verifies tenant permissions and data, those assertions can carry security or data integrity labels.
 
-### Kỹ thuật kiểm thử
+### Test techniques
 
-Kỹ thuật (test technique) mô tả cách chọn điều kiện, dữ liệu và bước kiểm tra. Một số kỹ thuật phổ biến:
+Test technique describes how to choose conditions, data, and verification steps. Common techniques:
 
-| Kỹ thuật | Phù hợp khi | Ví dụ |
+| Technique | Suitable When | Example |
 |---|---|---|
-| Phân vùng tương đương | Đầu vào có các nhóm được xử lý tương tự | Mã giảm giá hợp lệ, hết hạn, không tồn tại |
-| Phân tích giá trị biên | Lỗi dễ xuất hiện ở giới hạn | Số lượng tối thiểu, tối đa và ngoài giới hạn |
-| Bảng quyết định | Kết quả phụ thuộc nhiều điều kiện kết hợp | Vai trò, trạng thái đơn và phương thức thanh toán |
-| Chuyển trạng thái | Hành vi phụ thuộc trạng thái và thứ tự sự kiện | Đơn hàng từ PENDING sang PAID hoặc CANCELLED |
-| Use-case/scenario | Cần xác minh một mục tiêu người dùng | Tạo, thanh toán và hủy đơn |
-| Pairwise/combinatorial | Nhiều tham số kết hợp gây bùng nổ số trường hợp | Trình duyệt, vai trò, vùng và phương thức thanh toán |
-| Error guessing | Có hiểu biết về lỗi thường gặp | Gửi request lặp, payload thiếu trường |
-| Property-based | Có thuộc tính tổng quát cần đúng với nhiều đầu vào | Tổng phân bổ không vượt số lượng ban đầu |
-| Fuzz testing | Cần kiểm tra đầu vào bất thường hoặc không tin cậy | Parser nhận dữ liệu ngẫu nhiên có giới hạn |
-| Mutation testing | Muốn đánh giá khả năng phát hiện lỗi của test | Đổi toán tử hoặc điều kiện và kiểm tra test có fail |
-| Fault injection | Cần xác minh hành vi khi phụ thuộc lỗi | Làm queue chậm hoặc API trả lỗi có kiểm soát |
-| Exploratory testing | Cần khám phá rủi ro ngoài kịch bản định sẵn | Thử luồng sử dụng khác thường và ghi nhận quan sát |
+| Equivalence partitioning | Inputs fall into groups processed similarly | Valid, expired, non-existent promo codes |
+| Boundary value analysis | Faults tend to occur at limits | Minimum, maximum, and out-of-range quantities |
+| Decision tables | Outcomes depend on combining multiple conditions | Role, order status, and payment method |
+| State transition | Behavior depends on state and event order | Order from PENDING to PAID or CANCELLED |
+| Use-case / scenario | Need to verify a user goal | Create, pay, and cancel an order |
+| Pairwise / combinatorial | Multiple parameters combine to cause explosion of cases | Browser, role, region, and payment method |
+| Error guessing | Familiarity with common mistakes | Sending duplicate requests, payload missing fields |
+| Property-based | General invariants must hold across many inputs | Sum of allocations does not exceed initial quantity |
+| Fuzz testing | Need to test abnormal or untrusted inputs | Parser receiving bounded randomized data |
+| Mutation testing | Want to assess fault-detection power of tests | Mutating operators or conditions and checking if tests fail |
+| Fault injection | Need to verify behavior when dependencies fail | Slowing queues or making APIs return controlled errors |
+| Exploratory testing | Need to discover risks beyond scripted scenarios | Trying unusual usage flows and recording observations |
 
-Không cần liệt kê tất cả kỹ thuật trong mọi module. Chọn kỹ thuật dựa trên cấu trúc rủi ro và khả năng tạo oracle đáng tin cậy.
+There is no need to list every technique in every module. Select techniques based on risk structure and the ability to construct reliable oracles.
 
-## 3. Nguyên tắc phân bổ
+## 3. Allocation Principles
 
-### Đặt kiểm tra ở cấp sớm nhất có thể tạo bằng chứng đáng tin
+### Place checks at the earliest level that yields reliable evidence
 
-Quy tắc nghiệp vụ thuần thường nên được kiểm tra gần logic bằng unit hoặc component test vì chạy nhanh, dễ cô lập và dễ xác định nguyên nhân. Hành vi phụ thuộc giao tiếp, transaction, serialization hoặc broker cần test ở ranh giới tích hợp. Hành trình người dùng và cấu hình thực tế cần một số E2E đại diện.
+Pure business rules should generally be verified near logic via unit or component tests because they run fast, isolate easily, and pinpoint causes readily. Behaviors depending on communication, transactions, serialization, or brokers require tests at integration boundaries. User journeys and realistic configurations require representative E2E tests.
 
-“Cấp sớm nhất” không có nghĩa là mọi thứ phải bị mock. Nếu rủi ro nằm ở cách hai dịch vụ thực sự giao tiếp, mock một phía không tạo đủ bằng chứng. Hãy đặt test ở ranh giới nơi hành vi cần xác minh thực sự xảy ra.
+"Earliest level" does not mean everything must be mocked. If the risk lies in how two services actually communicate, mocking one side fails to produce sufficient evidence. Place tests at the boundary where the behavior to verify actually occurs.
 
-### Phân bổ theo rủi ro, không theo số lượng test
+### Allocate by risk, not by test count
 
-Cân nhắc:
+Consider:
 
-- Mức nghiêm trọng nếu hành vi sai.
-- Khả năng xảy ra và tần suất sử dụng.
-- Số người dùng, tenant hoặc dịch vụ bị ảnh hưởng.
-- Khả năng phát hiện lỗi ở production.
-- Chi phí sửa muộn và phục hồi.
-- Độ phức tạp của logic và tích hợp.
-- Lịch sử defect và thay đổi gần đây.
-- Nghĩa vụ bảo mật, dữ liệu hoặc tuân thủ.
+- Severity if behavior is wrong.
+- Likelihood and usage frequency.
+- Number of affected users, tenants, or services.
+- Likelihood of catching faults in production.
+- Cost of late fixes and recovery.
+- Complexity of logic and integration.
+- Defect history and recent changes.
+- Security, data, or compliance obligations.
 
-Một luồng thanh toán có thể cần nhiều lớp kiểm tra hơn một trang nội dung tĩnh. Một thư viện phân quyền dùng chung có thể cần unit, contract, integration và security regression vì phạm vi ảnh hưởng rộng.
+A payment flow may require more verification layers than a static content page. A shared authorization library may need unit, contract, integration, and security regression due to its wide impact.
 
-### Dùng nhiều lớp bằng chứng bổ trợ
+### Use multiple complementary layers of evidence
 
-Không một cấp nào thay thế toàn bộ cấp khác:
+No single level replaces all others:
 
-- Unit test xác minh quy tắc và nhánh logic.
-- Component test xác minh cách một thành phần phối hợp với phụ thuộc được kiểm soát.
-- Contract test xác minh giao tiếp và tương thích.
-- Integration test xác minh tương tác với hạ tầng hoặc dịch vụ thật trong phạm vi.
-- E2E xác minh hành trình đại diện.
-- Acceptance test xác nhận tiêu chí nghiệp vụ.
-- Monitoring/synthetic check cung cấp tín hiệu sau triển khai.
+- Unit tests verify rules and logic branches.
+- Component tests verify how a component coordinates with controlled dependencies.
+- Contract tests verify communication and compatibility.
+- Integration tests verify real interactions with infrastructure or scoped services.
+- E2E verifies representative journeys.
+- Acceptance tests confirm business criteria.
+- Monitoring / synthetic checks provide post-deployment signals.
 
-Tài liệu cần tránh lặp cùng một assertion ở nhiều cấp mà không có giá trị bổ sung. Tuy nhiên, một số invariant quan trọng có thể được kiểm tra ở nhiều lớp để bảo vệ trước lỗi ở các ranh giới khác nhau.
+The document should avoid repeating the exact same assertion across levels without added value. However, critical invariants may be checked across multiple layers to guard against faults at different boundaries.
 
-### Cân bằng tốc độ, độ tin cậy và chi phí
+### Balance speed, reliability, and cost
 
-Phân bổ phải xét:
+Allocation must consider:
 
-- Thời gian phản hồi mong muốn của pull request.
-- Chi phí runner và môi trường.
-- Mức độ flaky và khả năng chạy song song.
-- Thời gian chuẩn bị và dọn dữ liệu.
-- Độ khó chẩn đoán.
-- Phạm vi rủi ro được bao phủ.
+- Desired pull request feedback time.
+- Runner and environment costs.
+- Flakiness rate and parallelizability.
+- Data setup and cleanup time.
+- Difficulty of diagnosis.
+- Scope of risk covered.
 
-Không giảm E2E chỉ vì chúng chậm nếu chúng bảo vệ hành trình có rủi ro cao. Có thể giảm số E2E trùng lặp, tối ưu dữ liệu, chạy theo shard hoặc đưa kiểm tra chi tiết xuống cấp phù hợp hơn, đồng thời giữ một số hành trình đại diện.
+Do not drop E2E tests merely because they are slow if they protect high-risk journeys. You can cut redundant E2E tests, optimize data, shard runs, or push detailed checks down to more suitable levels while keeping representative journeys.
 
-## 4. Thiết kế phân bổ theo cấp độ
+## 4. Designing Allocation by Test Level
 
-### Unit test
+### Unit tests
 
-Nên ưu tiên unit test cho:
+Prioritize unit tests for:
 
-- Quy tắc nghiệp vụ thuần.
-- Tính toán, chuẩn hóa và validation.
-- Quyết định theo bảng điều kiện.
-- Chuyển trạng thái nội bộ.
-- Xử lý lỗi và nhánh biên.
-- Hàm biến đổi dữ liệu có invariant rõ.
+- Pure business rules.
+- Calculations, normalization, and validation.
+- Decision-table logic.
+- Internal state transitions.
+- Error handling and boundary branches.
+- Data transformation functions with clear invariants.
 
-Kỹ thuật thường dùng: phân vùng tương đương, giá trị biên, bảng quyết định, state-based test, property-based test và mutation testing.
+Common techniques: equivalence partitioning, boundary values, decision tables, state-based tests, property-based tests, and mutation testing.
 
-Unit test không nên phụ thuộc network, clock thật hoặc dữ liệu dùng chung nếu có thể đưa các phụ thuộc qua abstraction. Test phải kiểm tra hành vi có ý nghĩa, không khóa chặt vào chi tiết triển khai không ổn định.
+Unit tests should not depend on network, real clocks, or shared data when dependencies can be abstracted. Tests must verify meaningful behavior rather than locking tightly to unstable implementation details.
 
-### Component test
+### Component tests
 
-Component test kiểm tra một thành phần trong ranh giới xác định, có thể dùng database hoặc adapter thật nhưng thay thế một số phụ thuộc ngoài phạm vi.
+Component tests verify a component within a defined boundary, potentially using real databases or adapters while substituting some out-of-scope dependencies.
 
-Dùng khi cần xác minh:
+Use when verifying:
 
-- Mapping và validation dữ liệu.
-- Transaction và repository behavior.
-- Xử lý message trong một worker.
-- Cấu hình và dependency injection.
-- Hành vi khi một adapter trả lỗi.
-- Tính nhất quán của component.
+- Data mapping and validation.
+- Transaction and repository behavior.
+- Message processing inside a worker.
+- Configuration and dependency injection.
+- Behavior when an adapter returns errors.
+- Component-level consistency.
 
-Kỹ thuật gồm fixture theo trạng thái, contract nội bộ, kiểm tra invariant, fault simulation và kiểm tra vòng đời tài nguyên.
+Techniques include state-based fixtures, internal contracts, invariant checks, fault simulation, and resource lifecycle checks.
 
-### Contract/API test
+### Contract / API tests
 
-Contract test phù hợp khi nhiều provider và consumer cần phối hợp độc lập. Nó xác minh:
+Contract tests fit when multiple providers and consumers must coordinate independently. They verify:
 
-- Schema request/response hoặc event.
-- Trường bắt buộc và tùy chọn.
-- Mã lỗi và semantics.
-- Quy tắc versioning.
-- Tương thích ngược.
-- Idempotency, pagination hoặc ordering nếu hợp đồng quy định.
+- Request/response or event schemas.
+- Required and optional fields.
+- Error codes and semantics.
+- Versioning rules.
+- Backward compatibility.
+- Idempotency, pagination, or ordering if specified by the contract.
 
-Nên kiểm tra cả provider và consumer theo cách tổ chức áp dụng. Contract test không chứng minh toàn bộ nghiệp vụ hoặc độ sẵn sàng của mọi dịch vụ.
+Both providers and consumers should be verified according to organizational practices. Contract tests do not prove overall business logic or availability of all services.
 
-### Integration test
+### Integration tests
 
-Integration test cần xác minh tương tác thật ở những ranh giới quan trọng:
+Integration tests must verify real interactions at critical boundaries:
 
-- Ứng dụng với database.
-- Producer với broker và consumer.
-- API với dịch vụ bên ngoài sandbox.
-- Transaction, outbox và retry.
-- Cache invalidation và read model.
-- Authentication giữa các dịch vụ.
+- Application with database.
+- Producer with broker and consumer.
+- API with external service sandboxes.
+- Transactions, outbox, and retries.
+- Cache invalidation and read models.
+- Cross-service authentication.
 
-Kỹ thuật thường dùng: dữ liệu có quan hệ, kiểm tra trạng thái trước/sau, fault injection có kiểm soát, đối soát event và xác minh eventual consistency.
+Common techniques: relational data, pre/post state checks, controlled fault injection, event reconciliation, and eventual consistency checks.
 
-### System, E2E và acceptance
+### System, E2E, and acceptance
 
-Dùng system/E2E cho một tập hành trình đại diện có giá trị cao:
+Use system/E2E for a selective set of high-value representative journeys:
 
-- Đăng nhập và phân quyền.
-- Tạo, cập nhật và hoàn tất giao dịch.
-- Luồng lỗi hoặc phục hồi quan trọng.
-- Tương tác xuyên nhiều dịch vụ.
-- Tương thích cấu hình triển khai thực tế.
+- Login and authorization.
+- Creating, updating, and completing transactions.
+- Critical error or recovery flows.
+- Cross-service interactions.
+- Compatibility with realistic deployment configurations.
 
-Acceptance test gắn với tiêu chí chấp nhận của người dùng hoặc nghiệp vụ. Có thể dùng ví dụ cụ thể, BDD hoặc kịch bản người dùng. Không biến toàn bộ chi tiết logic thành E2E vì chi phí và độ không ổn định sẽ tăng.
+Acceptance tests tie to user or business acceptance criteria. Concrete examples, BDD, or user scenarios can be used. Do not push every logic detail into E2E, as cost and instability will rise.
 
-## 5. Thiết kế phân bổ theo loại kiểm thử
+## 5. Designing Allocation by Test Type
 
-### Functional và regression
+### Functional and regression
 
-Functional test cần được phân bổ xuyên nhiều cấp. Unit kiểm tra quy tắc; integration kiểm tra tương tác; E2E xác minh hành trình. Regression là mục đích chạy lại bằng chứng sau thay đổi, có thể bao gồm tất cả các cấp trên.
+Functional tests must be distributed across multiple levels. Unit checks rules; integration checks interactions; E2E verifies journeys. Regression is the purpose of re-running evidence after changes and can encompass all levels above.
 
-Tài liệu nên chỉ ra:
+The document should indicate:
 
-- Bộ test nhanh chạy cho mỗi thay đổi.
-- Bộ test theo tác động.
-- Hành trình cốt lõi chạy trước release.
-- Full regression theo lịch hoặc theo rủi ro.
-- Quy tắc mở rộng khi phân tích tác động không đáng tin.
+- Fast test suite run on every change.
+- Impact-selected tests.
+- Core journeys run before release.
+- Full regression on schedule or by risk.
+- Expansion rules when impact analysis is unreliable.
 
-Không đồng nhất regression với E2E. Unit và contract test cũng là thành phần quan trọng của hồi quy.
+Do not equate regression with E2E. Unit and contract tests are also key components of regression.
 
 ### Security
 
-Phân bổ kiểm thử bảo mật theo ranh giới và loại rủi ro:
+Allocate security testing by boundary and risk type:
 
-- Unit: kiểm tra policy, validation và quy tắc phân quyền.
-- Component/API: xác minh authentication, authorization và input handling.
-- Integration: kiểm tra quyền xuyên dịch vụ, secret và trust boundary.
-- System: kiểm tra luồng dữ liệu, session, tenant isolation và cấu hình.
-- Dynamic/security assessment: kiểm tra ứng dụng đang chạy theo phạm vi được phép.
-- Review tĩnh: phân tích mã, dependency, secret và cấu hình.
+- Unit: verify policies, validation, and authorization rules.
+- Component / API: verify authentication, authorization, and input handling.
+- Integration: verify cross-service permissions, secrets, and trust boundaries.
+- System: verify data flows, sessions, tenant isolation, and configuration.
+- Dynamic / security assessment: test running applications within authorized scope.
+- Static review: analyze code, dependencies, secrets, and configuration.
 
-Kỹ thuật có thể gồm negative testing, role/permission matrix, fuzzing, threat-based scenario và kiểm tra dữ liệu nhạy cảm. Phạm vi và môi trường cần được phê duyệt phù hợp.
+Techniques can include negative testing, role/permission matrices, fuzzing, threat-based scenarios, and sensitive data checks. Scope and environments need appropriate approval.
 
-### Performance và scalability
+### Performance and scalability
 
-Không dồn toàn bộ kiểm thử hiệu năng vào E2E. Phân bổ:
+Do not pile all performance testing onto E2E. Allocate:
 
-- Unit/component: đo thuật toán hoặc xử lý dữ liệu cục bộ khi có ý nghĩa.
-- Integration: đo query, serialization, broker và giao tiếp dịch vụ.
-- System/load: đo throughput, latency và saturation của hệ thống.
-- Stress/soak: kiểm tra giới hạn, suy giảm và ổn định theo thời gian.
-- Capacity: kiểm tra khả năng tăng tải và tài nguyên.
+- Unit / component: measure local algorithms or data processing where meaningful.
+- Integration: measure queries, serialization, brokers, and service communication.
+- System / load: measure throughput, latency, and system saturation.
+- Stress / soak: test limits, degradation, and stability over time.
+- Capacity: verify scaling capability and resources.
 
-Kỹ thuật gồm load profile, workload model, percentile analysis, baseline comparison và bottleneck analysis. Tài liệu cần ghi dataset, cấu hình môi trường, thời lượng warm-up và tiêu chí dừng.
+Techniques include load profiles, workload models, percentile analysis, baseline comparison, and bottleneck analysis. The document must record datasets, environment specs, warm-up duration, and stop criteria.
 
-### Reliability, resilience và recovery
+### Reliability, resilience, and recovery
 
-Phân bổ kiểm tra cho các chế độ lỗi:
+Allocate checks for failure modes:
 
-- Unit/component: timeout, retry, backoff và state transition.
-- Integration: mất kết nối, message trùng, queue chậm hoặc dependency unavailable.
-- System: failover, restart, recovery và degraded mode.
-- Operational exercise: runbook, alert, backup restore và disaster recovery.
+- Unit / component: timeouts, retries, backoff, and state transitions.
+- Integration: lost connections, duplicate messages, slow queues, or unavailable dependencies.
+- System: failover, restarts, recovery, and degraded modes.
+- Operational exercises: runbooks, alerts, backup restores, and disaster recovery.
 
-Kỹ thuật gồm fault injection, chaos experiment trong phạm vi kiểm soát, kiểm tra idempotency và kiểm tra phục hồi từ checkpoint. Cần có điều kiện an toàn, giới hạn blast radius và tiêu chí khôi phục.
+Techniques include fault injection, controlled chaos experiments, idempotency tests, and recovery from checkpoints. Safety conditions, blast radius limits, and recovery criteria are required.
 
-### Compatibility, accessibility và usability
+### Compatibility, accessibility, and usability
 
-Các loại này có thể nằm ở nhiều cấp:
+These types can span multiple levels:
 
-- Unit/component: format, keyboard behavior và logic responsive.
-- System/UI: browser, device, viewport, locale và timezone.
-- Acceptance/usability: hoàn thành tác vụ, hiểu thông báo và xử lý lỗi.
-- Accessibility: keyboard navigation, semantic structure, contrast và screen reader behavior.
+- Unit / component: formatting, keyboard behavior, and responsive logic.
+- System / UI: browsers, devices, viewports, locales, and time zones.
+- Acceptance / usability: task completion, message clarity, and error handling.
+- Accessibility: keyboard navigation, semantic structure, contrast, and screen reader behavior.
 
-Dùng pairwise để giảm số tổ hợp nền tảng khi phù hợp, nhưng giữ các tổ hợp bắt buộc theo mức sử dụng và rủi ro.
+Use pairwise testing to reduce platform combinations where suitable, while retaining mandatory combinations based on usage and risk.
 
-## 6. Chọn kỹ thuật theo đặc tính yêu cầu
+## 6. Selecting Techniques by Requirement Characteristics
 
-### Yêu cầu dựa trên đầu vào và quy tắc
+### Input- and rule-based requirements
 
-Nếu yêu cầu có miền đầu vào rõ, dùng phân vùng tương đương và giá trị biên. Nếu kết quả phụ thuộc nhiều điều kiện, dùng bảng quyết định. Nếu hành vi phụ thuộc trạng thái và thứ tự, dùng state transition.
+If requirements have clear input domains, use equivalence partitioning and boundary values. If outcomes depend on multiple conditions, use decision tables. If behavior depends on state and sequence, use state transitions.
 
-Ví dụ, quy tắc cấp quyền tải báo cáo có thể phụ thuộc vai trò, trạng thái tài khoản, tenant và loại dữ liệu. Bảng quyết định giúp liệt kê tổ hợp hợp lệ và bị từ chối.
+For example, report download authorization rules may depend on role, account status, tenant, and data type. A decision table helps list valid and rejected combinations.
 
-### Yêu cầu có nhiều tham số kết hợp
+### Requirements with many combined parameters
 
-Khi có nhiều tham số như trình duyệt, vai trò, ngôn ngữ, vùng và phương thức thanh toán, kiểm tra toàn bộ tích Descartes có thể quá tốn kém. Có thể dùng pairwise hoặc combinatorial testing để chọn tập hợp đại diện.
+When many parameters exist—such as browser, role, language, region, and payment method—testing the full Cartesian product can be prohibitively expensive. Pairwise or combinatorial testing can select a representative set.
 
-Tuy nhiên, pairwise chỉ bảo đảm mức kết hợp đã chọn. Nếu rủi ro xuất phát từ tương tác ba hoặc nhiều yếu tố, cần thêm trường hợp targeted theo phân tích rủi ro.
+However, pairwise only guarantees coverage up to the chosen combination strength. If risk stems from interactions of three or more factors, add targeted cases per risk analysis.
 
-### Yêu cầu có invariant hoặc thuộc tính tổng quát
+### Requirements with invariants or general properties
 
-Property-based testing phù hợp khi có thuộc tính đúng cho nhiều đầu vào. Ví dụ:
+Property-based testing suits properties that hold across many inputs. Examples:
 
-- Tổng số lượng sau phân bổ không vượt số lượng ban đầu.
-- Chuẩn hóa cùng một giá trị nhiều lần cho cùng kết quả.
-- Mã hóa rồi giải mã khôi phục dữ liệu hợp lệ.
-- Một thao tác idempotent không tạo thêm tác dụng phụ khi lặp.
+- Total quantity after allocation does not exceed initial quantity.
+- Normalizing the same value multiple times yields the same result.
+- Encrypting then decrypting restores valid data.
+- An idempotent operation creates no extra side effects when repeated.
 
-Ghi seed và dữ liệu gây lỗi để có thể tái hiện. Khi tìm được counterexample, chuyển nó thành test hồi quy ổn định nếu phù hợp.
+Record seeds and failing inputs for reproducibility. Once a counterexample is found, convert it into a stable regression test if appropriate.
 
-### Yêu cầu về xử lý lỗi và phục hồi
+### Error handling and recovery requirements
 
-Fault injection phù hợp khi cần chứng minh hệ thống xử lý được tình huống lỗi. Chọn điểm tiêm lỗi theo dependency graph và rủi ro: timeout API, message delay, consumer restart, database connection loss hoặc lỗi nhà cung cấp sandbox.
+Fault injection suits proving the system handles failure scenarios. Choose injection points based on the dependency graph and risks: API timeouts, message delays, consumer restarts, database connection losses, or sandbox provider errors.
 
-Phải xác định trước trạng thái mong đợi, điều kiện dừng và cách khôi phục môi trường. Không thực hiện fault injection trên môi trường người dùng thật nếu chưa có phạm vi và phê duyệt phù hợp.
+Expected states, stop conditions, and environment recovery procedures must be defined upfront. Never run fault injection on live user environments without proper scope and approval.
 
-### Kỹ thuật khám phá
+### Exploratory techniques
 
-Exploratory testing có giá trị khi yêu cầu còn mơ hồ, luồng phức tạp hoặc có nhiều hành vi phát sinh. Ghi charter, mục tiêu, phạm vi, dữ liệu, quan sát và vấn đề phát hiện. Kết quả khám phá nên được phân loại thành defect, câu hỏi yêu cầu, rủi ro hoặc test tự động có thể bổ sung.
+Exploratory testing adds value when requirements are ambiguous, flows are complex, or emergent behaviors occur. Record charters, goals, scope, data, observations, and discovered issues. Findings should be triaged into defects, requirement questions, risks, or automated tests to add.
 
-## 7. Liên kết yêu cầu, rủi ro, cấp độ, loại và kỹ thuật
+## 7. Linking Requirements, Risks, Levels, Types, and Techniques
 
-### Dùng ma trận truy vết
+### Using a traceability matrix
 
-Một ma trận phân bổ có thể dùng các cột:
+An allocation matrix can use these columns:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Requirement/behavior | Hành vi hoặc thuộc tính cần xác minh |
-| Risk ID | Rủi ro được kiểm soát |
-| Component/boundary | Thành phần hoặc ranh giới liên quan |
-| Test level | Cấp độ thực hiện |
-| Test type | Loại kiểm thử |
-| Technique | Kỹ thuật chính |
-| Data/environment | Dữ liệu và môi trường |
-| Oracle/evidence | Cách xác định pass/fail và bằng chứng |
-| Pipeline stage | Khi nào chạy |
-| Owner | Người hoặc nhóm chịu trách nhiệm |
-| Status/gap | Trạng thái và khoảng trống còn lại |
+| Requirement / behavior | Behavior or attribute to verify |
+| Risk ID | Controlled risk |
+| Component / boundary | Relevant component or boundary |
+| Test level | Execution level |
+| Test type | Type of testing |
+| Technique | Primary technique |
+| Data / environment | Data and environment |
+| Oracle / evidence | How pass/fail is determined and evidence |
+| Pipeline stage | When it runs |
+| Owner | Responsible person or team |
+| Status / gap | Status and remaining gaps |
 
-Ma trận có thể liên kết đến test case, test suite hoặc pipeline thay vì sao chép chi tiết từng bước vào tài liệu chiến lược.
+The matrix can link to test cases, test suites, or pipelines rather than copying step-by-step details into the strategy document.
 
-### Ví dụ ma trận cho luồng thanh toán
+### Example matrix for a payment flow
 
-| Hành vi/rủi ro | Cấp độ | Loại | Kỹ thuật chính | Bằng chứng |
+| Behavior / Risk | Level | Type | Primary Technique | Evidence |
 |---|---|---|---|---|
-| Tính tổng, thuế và giảm giá sai | Unit/component | Functional/regression | Bảng quyết định, giá trị biên, property-based | Expected/actual và test report |
-| API nhận sai trường tiền tệ | Contract/API | Contract/compatibility | Schema validation, negative cases | Contract verification |
-| Callback trùng tạo giao dịch lặp | Integration | Reliability/data integrity | Idempotency scenario, message replay | Transaction và event IDs |
-| Thanh toán không cập nhật trạng thái đơn | System/E2E | Functional/reliability | State transition, end-to-end scenario | Order/payment state và trace |
-| Người dùng tenant khác xem giao dịch | API/system | Security | Role/tenant matrix, negative testing | Access decision và audit evidence |
-| Hệ thống chậm khi tải tăng | System/load | Performance | Load profile, percentile analysis | Latency, throughput, resource metrics |
+| Incorrect total, tax, and discount calculation | Unit / component | Functional / regression | Decision table, boundary values, property-based | Expected/actual and test report |
+| API receives wrong currency field | Contract / API | Contract / compatibility | Schema validation, negative cases | Contract verification |
+| Duplicate callback creates repeated transactions | Integration | Reliability / data integrity | Idempotency scenario, message replay | Transaction and event IDs |
+| Payment does not update order status | System / E2E | Functional / reliability | State transition, end-to-end scenario | Order/payment state and trace |
+| User from another tenant views transactions | API / system | Security | Role/tenant matrix, negative testing | Access decision and audit evidence |
+| System slows down under higher load | System / load | Performance | Load profile, percentile analysis | Latency, throughput, resource metrics |
 
-Ma trận này chỉ là ví dụ. Cần điều chỉnh theo kiến trúc, nhà cung cấp thanh toán, ranh giới dữ liệu và yêu cầu thực tế.
+This matrix is an example only. Adjust it to match actual architecture, payment providers, data boundaries, and requirements.
 
-### Ghi nhận khoảng trống và quyết định chấp nhận rủi ro
+### Recording gaps and risk acceptance decisions
 
-Nếu một rủi ro chưa có test phù hợp, ghi:
+If a risk lacks suitable tests, record:
 
-- Lý do chưa có bằng chứng.
-- Mức độ rủi ro còn lại.
-- Biện pháp kiểm soát thay thế.
-- Người chấp nhận rủi ro.
-- Thời hạn hoặc điều kiện xem xét lại.
-- Kế hoạch bổ sung test.
+- Reason evidence is missing.
+- Residual risk level.
+- Compensating controls.
+- Risk acceptor.
+- Review deadline or conditions.
+- Plan to add tests.
 
-Không để ô trống trong ma trận bị hiểu nhầm là không có rủi ro. Phân biệt “không áp dụng”, “chưa triển khai”, “được kiểm tra ở nơi khác” và “đã chấp nhận rủi ro”.
+Do not let blank cells in a matrix be mistaken for zero risk. Distinguish "not applicable", "not yet implemented", "verified elsewhere", and "risk accepted".
 
-## 8. Thể hiện tỷ trọng và phân bổ theo cấp độ
+## 8. Representing Proportions and Allocation Across Levels
 
-### Không áp dụng tỷ lệ phần trăm cứng cho mọi sản phẩm
+### Do not apply rigid percentages to every product
 
-Các mô hình như test pyramid hoặc test trophy là định hướng về cấu trúc và chi phí, không phải quota bắt buộc. Một sản phẩm có nhiều logic thuần có thể có tỷ trọng unit test cao. Một nền tảng tích hợp nhiều dịch vụ có thể cần nhiều contract và integration test. Một sản phẩm phần cứng hoặc giao diện có thể cần tỷ trọng system/acceptance cao hơn.
+Models like the test pyramid or test trophy guide structure and cost, not mandatory quotas. A product rich in pure logic might have a high unit test ratio. A multi-service integration platform may require many contract and integration tests. A hardware or UI-heavy product may need a higher share of system/acceptance tests.
 
-Nếu dùng tỷ lệ, phải ghi rõ mẫu số. Có thể đo theo:
+If using ratios, explicitly state the denominator. Measurement bases include:
 
-- Số test case.
-- Thời gian chạy.
-- Chi phí compute.
-- Công sức bảo trì.
-- Số yêu cầu/rủi ro được bao phủ.
-- Số lần chạy ở từng stage.
+- Number of test cases.
+- Execution time.
+- Compute cost.
+- Maintenance effort.
+- Requirements/risks covered.
+- Run frequency per stage.
 
-Tỷ lệ theo số test không tương đương tỷ lệ theo thời gian hoặc mức bảo vệ.
+Ratio by test count does not equate to ratio by time or protection level.
 
-### Dùng mô hình phân bổ như điểm khởi đầu
+### Using allocation models as a starting point
 
-Ví dụ định hướng:
+Illustrative guidance:
 
-- Unit/component: nhiều kiểm tra nhỏ, chạy nhanh, tập trung logic và trạng thái.
-- Contract/integration: kiểm tra ranh giới và tương tác quan trọng.
-- System/E2E: số lượng có chọn lọc, đại diện cho hành trình và cấu hình thực tế.
-- Acceptance/exploratory: tập trung vào tiêu chí nghiệp vụ và vùng chưa mô hình hóa.
-- Non-functional: phân bổ theo rủi ro, tải, dữ liệu và yêu cầu vận hành.
+- Unit / component: many small, fast checks focused on logic and state.
+- Contract / integration: checking key boundaries and interactions.
+- System / E2E: selective count representing real journeys and configurations.
+- Acceptance / exploratory: focused on business criteria and unmodeled areas.
+- Non-functional: allocated by risk, load, data, and operational requirements.
 
-Đây là mô tả định tính. Nếu nhóm đặt mục tiêu phần trăm, hãy dùng dữ liệu lịch sử làm baseline và đánh giá tác động trước khi thay đổi.
+This is a qualitative description. If the team sets percentage targets, use historical data as a baseline and assess impact before changing.
 
-### Đo sự cân bằng bằng nhiều chỉ số
+### Measuring balance with multiple metrics
 
-Không chỉ hỏi “có bao nhiêu unit test?”. Hãy xem:
+Do not just ask "how many unit tests exist?" Examine:
 
-- Rủi ro quan trọng có test ở ranh giới phù hợp không?
-- Tỷ lệ lỗi được phát hiện ở từng cấp.
-- Thời gian phản hồi và chi phí của từng lớp.
-- Tỷ lệ flaky và retry theo cấp.
-- Mức trùng lặp assertion.
-- Khả năng chẩn đoán khi fail.
-- Phạm vi test bị skip hoặc cách ly.
-- Tỷ lệ test được liên kết với yêu cầu/rủi ro.
+- Do key risks have tests at appropriate boundaries?
+- Defect detection rate per level.
+- Feedback time and cost of each layer.
+- Flakiness and retry rate by level.
+- Degree of assertion duplication.
+- Diagnosability upon failure.
+- Scope of skipped or quarantined tests.
+- Proportion of tests linked to requirements/risks.
 
-Một suite có tỷ trọng unit cao nhưng thiếu integration test cho message hoặc transaction vẫn có thể có khoảng trống nghiêm trọng.
+A suite with a high unit share that lacks integration tests for messages or transactions can still harbor serious gaps.
 
-## 9. Gắn phân bổ với pipeline và nhịp phát hành
+## 9. Tying Allocation to Pipelines and Release Cadence
 
-### Phân bổ theo vòng phản hồi
+### Allocation by feedback loop
 
-Một cấu hình điển hình:
+A typical setup:
 
-| Thời điểm | Phạm vi thường chạy | Mục tiêu |
+| Timing | Typical Scope Run | Objective |
 |---|---|---|
-| Local/pre-commit | Unit, lint, static checks và test component nhanh | Phản hồi tức thì |
-| Pull request | Unit/component, contract và test theo tác động | Chặn lỗi sớm trước review/merge |
-| Sau tích hợp | Integration và E2E trọng yếu | Xác minh các ranh giới kết hợp |
-| Nightly/scheduled | Regression rộng, compatibility và một số non-functional | Phát hiện tác động ngoài dự kiến |
-| Pre-release | Full regression theo rủi ro, acceptance, security và performance cần thiết | Bằng chứng phát hành |
-| Post-deploy | Smoke, synthetic và monitoring | Xác minh hành vi trong môi trường triển khai |
+| Local / pre-commit | Unit, lint, static checks, and fast component tests | Instant feedback |
+| Pull request | Unit/component, contract, and impact-based tests | Catch faults early before review/merge |
+| Post-integration | Integration and critical E2E | Verify combined boundaries |
+| Nightly / scheduled | Broad regression, compatibility, and selected non-functional | Catch unexpected impacts |
+| Pre-release | Risk-based full regression, acceptance, security, and needed performance | Release evidence |
+| Post-deploy | Smoke, synthetic, and monitoring | Verify behavior in deployed environment |
 
-Không phải test nào cũng phải chạy ở mọi stage. Tài liệu cần quy định điều kiện chọn, điều kiện bỏ qua hợp lệ và fallback khi phân tích tác động không đáng tin.
+Not every test must run at every stage. The document needs to stipulate selection rules, valid skip conditions, and fallbacks when impact analysis is unreliable.
 
-### Xác định gate và điều kiện mở rộng
+### Defining gates and expansion conditions
 
-Với mỗi stage, ghi:
+For each stage, record:
 
-- Test bắt buộc.
-- Tiêu chí pass/fail.
-- Mức độ nghiêm trọng chặn pipeline.
-- Quy tắc xử lý flaky.
-- Điều kiện mở rộng test theo thay đổi.
-- Hành vi khi môi trường hoặc phân tích tác động lỗi.
-- Người có quyền chấp nhận ngoại lệ.
+- Mandatory tests.
+- Pass/fail criteria.
+- Severity level that blocks the pipeline.
+- Rules for handling flaky tests.
+- Conditions to expand tests based on changes.
+- Behavior when environments or impact analysis fail.
+- Who is authorized to grant exceptions.
 
-Không để công cụ chọn test tự động bỏ qua một kiểm tra bảo mật hoặc dữ liệu bắt buộc mà không có chính sách fallback.
+Do not let automated test selection tools skip mandatory security or data checks without a fallback policy.
 
-### Kết nối test với artifact và quyết định release
+### Connecting tests to artifacts and release decisions
 
-Báo cáo cần cho biết:
+Reports need to show:
 
-- Test nào đã chạy và ở cấp nào.
-- Loại và kỹ thuật đã dùng.
-- Phiên bản, dữ liệu và môi trường.
-- Test nào bị skip, blocked hoặc cách ly.
-- Rủi ro nào chưa có bằng chứng.
-- Gate nào đạt hoặc chưa đạt.
-- Ngoại lệ nào được chấp nhận và bởi ai.
+- Which tests ran and at which level.
+- Which types and techniques were used.
+- Version, data, and environment.
+- Which tests were skipped, blocked, or quarantined.
+- Which risks lack evidence.
+- Which gates passed or failed.
+- Which exceptions were accepted and by whom.
 
-Nhờ đó, người ra quyết định có thể hiểu mức bảo vệ thực tế thay vì chỉ nhìn trạng thái xanh/đỏ của pipeline.
+This allows decision makers to understand actual protection rather than just looking at green/red pipeline statuses.
 
-## 10. Ví dụ: phân bổ kiểm thử cho hệ thống thương mại điện tử
+## 10. Example: Test Allocation for an E-Commerce System
 
-Giả sử hệ thống gồm catalog, cart, order, payment, inventory và notification. Các rủi ro chính là tính sai giá, tồn kho âm, thanh toán trùng, rò rỉ dữ liệu giữa tenant và thông báo gửi sai người nhận.
+Suppose the system includes catalog, cart, order, payment, inventory, and notification. Key risks are miscalculated prices, negative inventory, duplicate payments, cross-tenant data leaks, and emails sent to wrong recipients.
 
-### Phân bổ theo hành vi
+### Allocation by behavior
 
-| Hành vi/rủi ro | Cấp ưu tiên | Loại kiểm thử | Kỹ thuật |
+| Behavior / Risk | Priority Level | Test Type | Technique |
 |---|---|---|---|
-| Tính giá, thuế và mã giảm giá | Unit/component | Functional/regression | Decision table, boundary, property-based |
-| Tồn kho không âm khi nhiều đơn đồng thời | Component/integration | Concurrency/data integrity | Invariant, concurrent scenario |
-| API order và payment tương thích | Contract/API | Contract/compatibility | Schema và consumer contract |
-| Callback thanh toán bị lặp | Integration | Reliability/regression | Idempotency và message replay |
-| Hành trình đặt và hủy đơn | System/E2E | Functional/acceptance | Use-case và state transition |
-| Tenant không truy cập dữ liệu của tenant khác | API/system | Security | Role/tenant matrix, negative tests |
-| Email chỉ gửi đúng một lần cho người nhận | Integration/E2E | Functional/reliability | Event assertion và side-effect verification |
-| Hệ thống chịu tải giờ cao điểm | System | Performance | Load, stress và percentile analysis |
+| Calculate price, tax, and promo codes | Unit / component | Functional / regression | Decision table, boundary, property-based |
+| Non-negative inventory under concurrent orders | Component / integration | Concurrency / data integrity | Invariant, concurrent scenario |
+| Order and payment API compatibility | Contract / API | Contract / compatibility | Schema and consumer contracts |
+| Duplicate payment callbacks | Integration | Reliability / regression | Idempotency and message replay |
+| Order placement and cancellation journey | System / E2E | Functional / acceptance | Use-case and state transitions |
+| Tenants cannot access other tenants' data | API / system | Security | Role/tenant matrix, negative tests |
+| Email sent exactly once to recipient | Integration / E2E | Functional / reliability | Event assertions and side-effect verification |
+| System handles peak-hour traffic | System | Performance | Load, stress, and percentile analysis |
 
-### Phân bổ theo thời điểm
+### Allocation by timing
 
-- Pull request: unit/component cho giá và tồn kho, contract cho order/payment, static security checks.
-- Sau tích hợp: database/queue integration, idempotency và notification contract.
-- Nightly: E2E hành trình đặt/hủy đơn, concurrency và regression rộng.
-- Trước release: security assessment, performance theo profile đại diện, migration và acceptance.
-- Sau deploy: smoke và synthetic checks cho đăng nhập, xem catalog và tạo đơn thử nghiệm được kiểm soát.
+- Pull request: unit/component for pricing and inventory, contracts for order/payment, static security checks.
+- Post-integration: database/queue integration, idempotency, and notification contracts.
+- Nightly: E2E order/cancel journeys, concurrency, and broad regression.
+- Pre-release: security assessment, representative profile performance, migration, and acceptance.
+- Post-deploy: smoke and synthetic checks for login, catalog browsing, and controlled test order creation.
 
-### Bảo đảm ma trận phản ánh kiến trúc
+### Ensuring the matrix reflects architecture
 
-Nếu payment provider được thay thế, contract và integration test cần cập nhật. Nếu chỉ thay giao diện hiển thị tổng tiền, không nhất thiết chạy lại mọi kiểm tra concurrency ở mức sâu, nhưng vẫn cần xác minh tổng tiền và dữ liệu truyền qua hành trình. Phân bổ phải thay đổi theo ranh giới và rủi ro thực tế.
+If the payment provider is replaced, contract and integration tests need updating. If only the UI display of totals changes, deep concurrency tests do not necessarily need re-running, though totals and data flowing through the journey still need verification. Allocation must shift with actual boundaries and risks.
 
-## 11. Quản trị và duy trì tài liệu phân bổ
+## 11. Governing and Maintaining the Allocation Document
 
-### Xác định owner cho từng phần
+### Assigning owners for each section
 
-Có thể phân công:
+Assignments can be:
 
-- Owner module chịu trách nhiệm rủi ro và hành vi nghiệp vụ.
-- QA/test architect duy trì mô hình cấp độ và kỹ thuật.
-- Nhóm phát triển duy trì unit/component và contract test.
-- Nhóm platform duy trì pipeline, runner và test environment.
-- Security/SRE phụ trách các loại kiểm tra chuyên môn.
-- Product owner xác nhận tiêu chí chấp nhận và mức rủi ro.
+- Module owner responsible for risks and business behavior.
+- QA / test architect maintains the level and technique model.
+- Development team maintains unit/component and contract tests.
+- Platform team maintains pipelines, runners, and test environments.
+- Security / SRE handle specialized test types.
+- Product owner confirms acceptance criteria and risk levels.
 
-Một ma trận không có owner sẽ nhanh chóng lỗi thời khi kiến trúc hoặc test suite thay đổi.
+A matrix without an owner quickly becomes obsolete when architecture or test suites change.
 
-### Cập nhật khi có thay đổi
+### Updating when changes occur
 
-Rà soát bản phân bổ khi:
+Review the allocation when:
 
-- Thêm hoặc bỏ module, service hoặc API.
-- Thay đổi schema, event hoặc dependency.
-- Thêm hành trình hoặc quy tắc nghiệp vụ.
-- Có defect nghiêm trọng hoặc incident.
-- Tỷ lệ flaky, thời gian chạy hoặc chi phí thay đổi đáng kể.
-- Thay đổi nền tảng, trình duyệt hoặc môi trường.
-- Một test bị cách ly hoặc loại bỏ.
-- Thay đổi gate hoặc quy trình phát hành.
+- Adding or removing modules, services, or APIs.
+- Changing schemas, events, or dependencies.
+- Adding journeys or business rules.
+- Experiencing severe defects or incidents.
+- Significant changes to flakiness, runtime, or cost.
+- Changing platforms, browsers, or environments.
+- A test is quarantined or removed.
+- Changing gates or release processes.
 
-Không cần sửa toàn bộ tài liệu cho mọi commit. Cần có trigger và quy trình cập nhật theo tác động.
+No need to rewrite the entire document for every commit. Impact-based triggers and update processes are needed.
 
-### Quản lý phiên bản và quyết định
+### Managing versions and decisions
 
-Tài liệu nên ghi:
+The document should record:
 
-- Phiên bản và ngày cập nhật.
-- Phạm vi sản phẩm.
-- Người sở hữu và người phê duyệt.
-- Thay đổi chính so với phiên bản trước.
-- Quyết định phân bổ và lý do.
-- Rủi ro hoặc ngoại lệ đang mở.
-- Liên kết đến test catalog, pipeline và traceability.
+- Version and update date.
+- Product scope.
+- Owner and approver.
+- Major changes from the previous version.
+- Allocation decisions and rationale.
+- Open risks or exceptions.
+- Links to test catalog, pipelines, and traceability.
 
-Lưu lịch sử quyết định để nhóm hiểu vì sao một lớp test được thêm, chuyển hoặc loại bỏ.
+Keep decision history so the team understands why a test layer was added, moved, or removed.
 
-## 12. Đo lường hiệu quả phân bổ
+## 12. Measuring Allocation Effectiveness
 
-### Chỉ số về phạm vi và rủi ro
+### Scope and risk metrics
 
-Theo dõi:
+Track:
 
-- Tỷ lệ yêu cầu/rủi ro quan trọng có test liên kết.
-- Rủi ro chưa có bằng chứng hoặc chỉ có kiểm soát bù.
-- Lỗi phát hiện ở từng cấp.
-- Lỗi lọt qua các cấp đến staging hoặc production.
-- Tỷ lệ test có owner và cập nhật gần đây.
-- Số test bị skip, blocked hoặc cách ly.
+- Percentage of critical requirements/risks with linked tests.
+- Risks lacking evidence or having only compensating controls.
+- Defects caught per level.
+- Defects escaping across levels to staging or production.
+- Percentage of tests with owners and recent updates.
+- Number of skipped, blocked, or quarantined tests.
 
-Không diễn giải coverage theo dòng code như bằng chứng đầy đủ về coverage nghiệp vụ. Dùng traceability và risk coverage bổ sung.
+Do not interpret line-of-code coverage as sufficient proof of business coverage. Use traceability and risk coverage to complement it.
 
-### Chỉ số về tốc độ và độ ổn định
+### Speed and stability metrics
 
-Theo dõi:
+Track:
 
-- Thời gian phản hồi theo stage.
-- Thời gian chạy p50/p95 của từng cấp.
-- Tỷ lệ pass lần đầu.
-- Tỷ lệ flaky và retry.
-- Thời gian điều tra lỗi.
-- Chi phí runner và môi trường.
-- Tỷ lệ test chạy song song an toàn.
+- Feedback time by stage.
+- p50/p95 execution duration per level.
+- First-pass success rate.
+- Flakiness and retry rates.
+- Failure investigation time.
+- Runner and environment costs.
+- Percentage of tests running safely in parallel.
 
-Một lớp test quá chậm hoặc flaky có thể làm nhóm bỏ qua nó, vì vậy độ tin cậy là một phần của chất lượng phân bổ.
+A layer that is too slow or flaky leads teams to ignore it, making reliability an integral part of allocation quality.
 
-### Rà soát khoảng trống và trùng lặp
+### Reviewing gaps and overlaps
 
-Định kỳ tìm:
+Periodically look for:
 
-- Rủi ro quan trọng chỉ được kiểm tra ở một E2E mong manh.
-- Nhiều test lặp assertion nhưng không thêm bằng chứng.
-- Ranh giới API hoặc event chưa có contract.
-- Logic phức tạp chưa có test ở cấp gần.
-- Hành trình quan trọng không có E2E hoặc acceptance evidence.
-- Loại kiểm thử phi chức năng chưa được phân bổ.
-- Test cũ không còn liên kết với yêu cầu hiện tại.
+- Critical risks checked only via a fragile E2E test.
+- Multiple tests repeating assertions without adding evidence.
+- API or event boundaries lacking contracts.
+- Complex logic lacking nearby-level tests.
+- Critical journeys lacking E2E or acceptance evidence.
+- Non-functional test types left unallocated.
+- Old tests no longer tied to current requirements.
 
-Điều chỉnh cấp và kỹ thuật để tăng giá trị bằng chứng, không chỉ tăng số test.
+Adjust levels and techniques to raise evidence value, not just test count.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Đồng nhất cấp độ với loại kiểm thử:** cho rằng security hoặc regression chỉ thuộc một cấp.
-- **Dùng tỷ lệ phần trăm cứng:** chạy theo quota mà không dựa trên rủi ro.
-- **Chỉ ghi tên suite:** không thể hiện hành vi, kỹ thuật và oracle.
-- **Đẩy mọi kiểm tra lên E2E:** làm suite chậm, flaky và khó chẩn đoán.
-- **Chỉ có unit test:** bỏ sót contract, transaction và tích hợp thật.
-- **Mock toàn bộ phụ thuộc:** không tạo bằng chứng cho ranh giới quan trọng.
-- **Lặp cùng assertion ở nhiều cấp:** tăng chi phí mà không tăng khả năng phát hiện.
-- **Không kiểm tra loại phi chức năng:** bỏ qua security, performance, resilience hoặc compatibility.
-- **Chỉ đo số lượng test:** không biết rủi ro nào được bảo vệ.
-- **Không ghi lý do phân bổ:** khó thay đổi khi kiến trúc hoặc rủi ro đổi.
-- **Không có fallback cho TIA hoặc metadata thiếu:** có thể bỏ sót test bắt buộc.
-- **Không quản lý test bị cách ly:** vùng rủi ro mất bảo vệ kéo dài.
-- **Không cập nhật sau incident:** lặp lại khoảng trống đã gây lỗi.
-- **Không chỉ định owner:** ma trận nhanh chóng lỗi thời.
+- **Equating test levels with test types:** assuming security or regression belongs to only one level.
+- **Using rigid percentages:** chasing quotas instead of basing on risk.
+- **Listing only suite names:** failing to convey behavior, techniques, and oracles.
+- **Pushing all checks to E2E:** making suites slow, flaky, and hard to diagnose.
+- **Having only unit tests:** missing contracts, transactions, and real integrations.
+- **Mocking all dependencies:** failing to produce evidence for critical boundaries.
+- **Repeating identical assertions across levels:** increasing cost without raising detection power.
+- **Skipping non-functional types:** neglecting security, performance, resilience, or compatibility.
+- **Measuring only test counts:** unknown which risks are protected.
+- **Omitting allocation rationale:** hard to change when architecture or risks evolve.
+- **No fallback for TIA or missing metadata:** risking skipping mandatory tests.
+- **Not managing quarantined tests:** risk areas lose protection over long periods.
+- **Failing to update after incidents:** repeating the gaps that caused failures.
+- **No assigned owner:** matrix goes stale quickly.
 
-## 14. Đầu ra cần có trước khi chốt bản phân bổ kiểm thử
+## 14. Required Outputs Before Finalizing Test Allocation
 
-Một bản phân bổ đủ dùng nên có:
+A sufficient allocation should contain:
 
-1. **Từ điển thuật ngữ:** định nghĩa cấp độ, loại và kỹ thuật theo cách dùng của tổ chức.
-2. **Danh mục yêu cầu và rủi ro:** hành vi, thuộc tính và mức độ ảnh hưởng.
-3. **Bản đồ kiến trúc:** module, service, API, event, dữ liệu và ranh giới.
-4. **Ma trận phân bổ:** yêu cầu/rủi ro × cấp độ × loại × kỹ thuật.
-5. **Lý do lựa chọn:** vì sao kiểm tra ở cấp đó và vì sao không cần lặp ở cấp khác.
-6. **Kỹ thuật và oracle:** cách tạo dữ liệu, điều kiện và tiêu chí pass/fail.
-7. **Môi trường và phụ thuộc:** nơi chạy, sandbox, dữ liệu và quyền.
-8. **Kế hoạch pipeline:** stage, tần suất, gate và điều kiện mở rộng.
-9. **Bằng chứng:** report, trace, artifact và liên kết test.
-10. **Khoảng trống và ngoại lệ:** rủi ro chưa được kiểm tra, kiểm soát bù và người chấp nhận.
-11. **Owner và quản trị:** trách nhiệm cập nhật, review và phê duyệt.
-12. **Chỉ số đánh giá:** risk coverage, lỗi lọt, thời gian, flaky và chi phí.
+1. **Glossary:** defining levels, types, and techniques as used by the organization.
+2. **Requirements and risk register:** behaviors, attributes, and impact levels.
+3. **Architecture map:** modules, services, APIs, events, data, and boundaries.
+4. **Allocation matrix:** requirements/risks × levels × types × techniques.
+5. **Selection rationale:** why test at that level and why not repeat at others.
+6. **Techniques and oracles:** data generation, conditions, and pass/fail criteria.
+7. **Environments and dependencies:** execution targets, sandboxes, data, and permissions.
+8. **Pipeline plan:** stages, frequency, gates, and expansion conditions.
+9. **Evidence:** reports, traces, artifacts, and test links.
+10. **Gaps and exceptions:** untested risks, compensating controls, and acceptors.
+11. **Owners and governance:** update, review, and approval responsibilities.
+12. **Evaluation metrics:** risk coverage, escaped defects, duration, flakiness, and cost.
 
-Trước khi chốt, hãy rà soát:
+Before finalizing, review:
 
-- Cấp độ, loại và kỹ thuật có được phân biệt rõ không?
-- Mỗi rủi ro quan trọng có ít nhất một cách tạo bằng chứng phù hợp không?
-- Test có được đặt gần ranh giới tạo ra hành vi cần xác minh không?
-- Các tích hợp quan trọng có contract hoặc integration evidence không?
-- Hành trình nghiệp vụ cốt lõi có system/E2E hoặc acceptance evidence không?
-- Security, performance, reliability, compatibility và data integrity đã được xem xét chưa?
-- Kỹ thuật được chọn có phù hợp miền đầu vào, trạng thái và tổ hợp điều kiện không?
-- Ma trận có oracle, dữ liệu, môi trường, stage và owner không?
-- Tỷ trọng có dựa trên rủi ro và dữ liệu thực tế thay vì quota tùy ý không?
-- Khoảng trống và ngoại lệ có owner, thời hạn và quyết định rủi ro không?
-- Pipeline có gate và fallback khi phân tích tác động thiếu tin cậy không?
-- Tài liệu có lịch cập nhật khi kiến trúc, lỗi và chi phí thay đổi không?
+- Are levels, types, and techniques clearly distinguished?
+- Does each critical risk have at least one suitable way to generate evidence?
+- Are tests placed near the boundary producing the behavior to verify?
+- Do key integrations have contract or integration evidence?
+- Do core business journeys have system/E2E or acceptance evidence?
+- Have security, performance, reliability, compatibility, and data integrity been considered?
+- Do selected techniques match input domains, states, and condition combinations?
+- Does the matrix specify oracles, data, environments, stages, and owners?
+- Are proportions based on risk and real data rather than arbitrary quotas?
+- Do gaps and exceptions have owners, deadlines, and risk decisions?
+- Do pipelines have gates and fallbacks when impact analysis is unreliable?
+- Does the document have an update schedule for architectural, defect, and cost changes?
 
-Thể hiện phân bổ cấp độ, loại kiểm thử và kỹ thuật chính giúp chiến lược kiểm thử chuyển từ danh sách hoạt động thành mô hình bằng chứng có thể thực thi và quản trị. Khi từng rủi ro được liên kết với cấp phù hợp, loại kiểm thử, kỹ thuật, oracle và thời điểm chạy, nhóm có thể phát hiện lỗi sớm, giảm kiểm tra trùng lặp và giải thích rõ phần rủi ro còn lại. Hãy xem bản phân bổ là tài liệu sống, được cập nhật theo kiến trúc, lịch sử lỗi, năng lực pipeline và yêu cầu sản phẩm.
-
+Presenting the allocation of test levels, test types, and key techniques shifts the test strategy from a list of activities to an executable, governable evidence model. When each risk is linked to the right level, test type, technique, oracle, and execution timing, the team can detect faults early, reduce duplicate checks, and clearly explain residual risks. Treat the allocation as a living document, updated alongside architecture, defect history, pipeline capacity, and product requirements.

@@ -1,379 +1,379 @@
-# Database failure scenario — Kiểm thử lỗi cơ sở dữ liệu trong logic nghiệp vụ
+# Database failure scenario — Testing database failures in business logic
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Database không chỉ lưu dữ liệu để hiển thị. Nó có thể là nơi quyết định ai được thao tác trên đối tượng nào, hồ sơ đã được duyệt chưa, hạn mức còn bao nhiêu và một giao dịch đã thực hiện hay chưa. Khi database lỗi, một đường dự phòng sai có thể biến sự cố vận hành thành lỗ hổng logic nghiệp vụ.
+A database does more than store data for display. It can be the place that decides who is allowed to operate on which object, whether a record has been approved, how much limit remains, and whether a transaction has already been executed. When the database fails, a flawed fallback path can turn an operational incident into a business logic vulnerability.
 
-Ví dụ hệ thống không đọc được phê duyệt nhưng vẫn cho đặt hàng, không tra cứu được khóa idempotency nên tạo giao dịch mới, hoặc báo thanh toán thất bại dù hiệu lực đã được ghi nhận. Những tình huống này cần được kiểm thử bằng trạng thái nghiệp vụ, không chỉ bằng việc ứng dụng có bắt được exception.
+For example, the system cannot read an approval yet still allows placing an order, cannot look up an idempotency key and therefore creates a new transaction, or reports a payment failure even though the effect has already been recorded. These scenarios must be tested through business state, not merely by whether the application catches an exception.
 
-**Database failure scenario** là kịch bản chủ động tạo lỗi tại một ranh giới liên quan đến database, rồi kiểm chứng hệ thống vẫn giữ quy tắc, công bố kết quả đúng mức chắc chắn và có đường phục hồi phù hợp.
+A **Database failure scenario** is a scenario that actively injects a failure at a boundary related to the database, then verifies that the system still upholds its rules, communicates the outcome at the proper level of certainty, and has an appropriate recovery path.
 
-Bài học thuộc module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, tập trung vào business invariants, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử lạm dụng logic khi có lỗi. Các thao tác gây lỗi trong bài chỉ được mô tả cho môi trường kiểm thử được kiểm soát.
+This lesson belongs to the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, focusing on business invariants, state machines, object-level authorization, transactions, idempotency, and business logic abuse testing under failure conditions. The fault-injection actions described in this lesson are intended only for a controlled testing environment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt chưa thực hiện, rollback đã xác nhận, commit thành công và kết quả chưa xác định.
-- Thiết kế kịch bản lỗi trước, trong và sau transaction.
-- Ngăn lỗi đọc quyền, trạng thái hoặc hạn mức trở thành đường cho phép mặc định.
-- Kiểm chứng retry không tạo hiệu lực trùng hoặc bỏ qua phê duyệt.
-- Quan sát dữ liệu đã commit, outbox và hiệu lực ngoài hệ thống để kết luận chính xác.
+- Distinguish between not yet executed, confirmed rollback, successful commit, and uncertain outcome.
+- Design failure scenarios before, during, and after a transaction.
+- Prevent failures in reading permissions, state, or limits from becoming a default allow path.
+- Verify that retries do not create duplicate effects or bypass approval.
+- Observe committed data, the outbox, and external effects to reach accurate conclusions.
 
-## 2. Phân loại kết quả trước khi thiết kế phục hồi
+## 2. Classifying outcomes before designing recovery
 
-Không phải mọi lỗi database đều có nghĩa “không có thay đổi nào”. Cần phân biệt trạng thái thực tế với điều mà ứng dụng hoặc client hiện biết.
+Not every database error means "nothing changed." Actual state must be distinguished from what the application or client currently knows.
 
-| Tình huống | Mức chắc chắn | Hướng xử lý nghiệp vụ |
+| Scenario | Certainty level | Business handling direction |
 | --- | --- | --- |
-| Không lấy được kết nối trước khi gửi lệnh | Có thể xác định chưa gửi phần công việc đó | Không tự bỏ kiểm tra; phản hồi lỗi phù hợp và retry theo hợp đồng |
-| Transaction bị rollback và kết quả rollback được xác nhận | Có bằng chứng phần thay đổi trong transaction không được commit | Có thể đánh giá một lần thực hiện lại an toàn nếu không có hiệu lực ngoài chưa rõ |
-| Database xác nhận commit thành công | Biết thay đổi đã được chấp nhận theo bảo đảm độ bền của hệ thống | Không thực hiện lại như thao tác mới |
-| Mất kết nối trong lúc commit hoặc mất phản hồi commit | Chưa chắc transaction đã commit hay chưa | Giữ trạng thái chưa xác định, tra cứu hoặc retry cùng danh tính theo cơ chế an toàn |
-| Database commit xong nhưng phản hồi HTTP bị mất | Server có thể đã hoàn tất, client chưa biết | Khôi phục kết quả thao tác cũ, không tạo hiệu lực mới |
+| Unable to acquire a connection before sending commands | Can determine that this unit of work was not sent | Do not skip checks; return an appropriate error and retry according to the contract |
+| Transaction rolled back and rollback outcome confirmed | Evidence exists that changes within the transaction were not committed | May evaluate a safe re-execution if there are no uncertain external effects |
+| Database confirms successful commit | Known that changes were accepted under the system's durability guarantees | Do not re-execute as a new operation |
+| Connection lost during commit or commit acknowledgment lost | Uncertain whether the transaction committed or not | Keep an uncertain state; look up or retry with the same identity using a safe mechanism |
+| Database committed but HTTP response lost | Server may have completed, client does not know | Recover the prior operation's result; do not create a new effect |
 
-Timeout của một truy vấn hoặc yêu cầu hủy không luôn chứng minh toàn bộ transaction đã rollback. Cần căn cứ vào hành vi của database, driver và trạng thái transaction được xác nhận trong triển khai cụ thể.
+A query timeout or cancellation request does not always prove that the entire transaction rolled back. You must rely on the behavior of the database, the driver, and the confirmed transaction state in the specific implementation.
 
-Tương tự, mã lỗi gửi về client không đủ làm bằng chứng. Một phản hồi lỗi có thể xuất hiện sau commit; một phản hồi thành công được tạo trước commit có thể chưa bao giờ trở thành kết quả bền vững.
+Similarly, an error code returned to the client is not sufficient proof. An error response may appear after commit; a success response constructed before commit may never become a durable result.
 
-## 3. Ví dụ nghiệp vụ và các bất biến cần giữ
+## 3. Business example and invariants to preserve
 
-Giả sử hệ thống đặt hàng từ hồ sơ mua hàng đã được duyệt. Trong ví dụ thuần database này, tạo đơn, giữ ngân sách, giữ tồn kho, lưu kết quả thao tác và ghi outbox được thực hiện trong cùng một transaction.
+Suppose a system places an order from an approved purchase request. In this database-only example, creating the order, reserving budget, reserving inventory, storing the operation result, and writing to the outbox are executed within the same transaction.
 
-Fixture ban đầu:
+Initial fixture:
 
-- Hồ sơ `PR-1`, revision 7, được duyệt hợp lệ cho đúng nội dung hiện tại.
-- Người gọi có quyền đặt hàng trên hồ sơ trong tổ chức A.
-- Số lượng cần đặt là 2, tổng tiền đã được server xác minh là `300000 VND`.
-- Ngân sách khả dụng là `1000000 VND`, chưa có phần giữ cho thao tác này.
-- Tồn khả dụng là 10 đơn vị, chưa có phần giữ cho thao tác này.
-- Chưa có đơn hàng tương ứng; chính sách minh họa chỉ cho một đơn từ `PR-1`.
+- Request `PR-1`, revision 7, validly approved for the exact current content.
+- Caller has permission to place an order on the request within organization A.
+- Quantity to order is 2; server-verified total amount is `300000 VND`.
+- Available budget is `1000000 VND`, with no reservation for this operation yet.
+- Available stock is 10 units, with no reservation for this operation yet.
+- No corresponding order exists yet; the illustrative policy allows only one order from `PR-1`.
 
-Các bất biến:
+Invariants:
 
-1. Chỉ nội dung đáp ứng điều kiện phê duyệt và quyền theo đối tượng mới được đặt hàng.
-2. Ngân sách và tồn kho không bị cấp vượt.
-3. Hồ sơ không tạo hai đơn do retry hoặc cạnh tranh.
-4. Các thay đổi trong transaction nhất quán: không có đơn đã ghi mà thiếu phần giữ bắt buộc, hoặc phần giữ mồ côi do rollback không đầy đủ.
-5. Kết quả thao tác được lưu phải tương ứng với hiệu lực nghiệp vụ thực tế.
-6. Sự kiện đặt hàng không được công bố như một việc đã hoàn tất nếu transaction liên quan chưa commit.
+1. Only content that satisfies approval conditions and object-level permissions may be ordered.
+2. Budget and inventory must not be over-allocated.
+3. A request must not produce two orders due to retries or concurrency.
+4. Changes within the transaction are consistent: no recorded order missing a required reservation, and no orphaned reservation from an incomplete rollback.
+5. The stored operation result must correspond to the actual business effect.
+6. The order-placed event must not be published as completed if the related transaction has not committed.
 
-Trạng thái mong đợi khi hoàn tất một lần:
+Expected state upon single completion:
 
-| Dữ liệu | Ban đầu | Sau thành công |
+| Data | Initial | After success |
 | --- | --- | --- |
-| Số đơn từ PR-1 | 0 | 1 |
-| Ngân sách khả dụng | 1000000 VND | 700000 VND |
-| Ngân sách giữ cho thao tác | 0 | 300000 VND |
-| Tồn khả dụng | 10 | 8 |
-| Tồn giữ cho thao tác | 0 | 2 |
-| Kết quả thành công của thao tác | Chưa có | Gắn với đúng đơn hàng |
-| Sự kiện logic đặt hàng trong outbox | 0 | 1 |
+| Number of orders from PR-1 | 0 | 1 |
+| Available budget | 1000000 VND | 700000 VND |
+| Budget reserved for operation | 0 | 300000 VND |
+| Available stock | 10 | 8 |
+| Stock reserved for operation | 0 | 2 |
+| Operation success result | None yet | Linked to the exact order |
+| Order-placed logical event in outbox | 0 | 1 |
 
-Nếu lỗi xảy ra trước commit và toàn bộ transaction đã rollback, các thay đổi nghiệp vụ của lần thực hiện này phải trở về trạng thái ban đầu. Log lỗi hoặc dấu vết thử lại có thể tồn tại hợp lệ theo thiết kế; không yêu cầu mọi dữ liệu vận hành đều bất biến.
+If a failure occurs before commit and the entire transaction has rolled back, the business changes from this execution attempt must return to the initial state. Error logs or retry traces may legitimately exist by design; not every piece of operational data is required to be immutable.
 
-## 4. Ma trận điểm lỗi cần kiểm thử
+## 4. Matrix of failure points to test
 
-Thay vì chỉ tắt database rồi gọi một API, hãy chọn các điểm có ý nghĩa đối với quyết định và hiệu lực nghiệp vụ.
+Instead of merely shutting down the database and calling an API, choose points that are meaningful to business decisions and effects.
 
-| Điểm gây lỗi | Rủi ro logic | Bằng chứng cần kiểm tra |
+| Fault injection point | Logic risk | Evidence to verify |
 | --- | --- | --- |
-| Lấy kết nối hoặc bắt đầu transaction | Ứng dụng đi vào đường dự phòng bỏ kiểm tra | Không tạo hiệu lực, không cấp quyền mặc định |
-| Đọc quyền hoặc phạm vi đối tượng | Không đọc được bị hiểu thành được phép | Không đọc hoặc sửa vượt quyền |
-| Đọc trạng thái, revision hoặc giá | Dùng giá trị client hoặc dữ liệu cũ thiếu kiểm soát | Không bỏ qua phê duyệt và xác minh giá |
-| Sau khi giữ ngân sách, trước khi ghi đơn | Phần giữ bị bỏ lại nếu xử lý không nguyên tử | Không có phần giữ mồ côi sau rollback |
-| Sau ghi đơn, trước giữ tồn hoặc ghi outbox | Đơn dở dang, sự kiện thiếu hoặc phát sai | Các bản ghi cùng transaction nhất quán |
-| Trong lúc commit | Kết quả không xác định dẫn tới thực hiện lại | Tra cứu hoặc retry không tạo thêm hiệu lực |
-| Sau commit, trước trả kết quả | Client nghĩ chưa làm và gửi lại | Nhận diện thao tác cũ, trả kết quả theo quyền |
-| Khi worker đọc hoặc đánh dấu outbox | Giao thiếu hoặc giao lặp thông điệp | Không mất sự kiện logic, consumer không cộng lặp sai |
-| Khi đọc dữ liệu sau chuyển đổi máy chủ | Dữ liệu cũ hoặc thiếu làm kết luận sai | Quan sát theo nguồn có thẩm quyền và bảo đảm failover đã cam kết |
+| Acquiring connection or starting transaction | Application enters a fallback path that skips checks | No effect created, no default permission granted |
+| Reading permissions or object scope | Read failure interpreted as allowed | No unauthorized reads or writes |
+| Reading state, revision, or price | Using client-supplied values or uncontrolled stale data | Approval and price verification are not bypassed |
+| After reserving budget, before writing order | Reservation left behind if handling is not atomic | No orphaned reservation after rollback |
+| After writing order, before reserving stock or writing outbox | Incomplete order, missing event, or erroneous emission | Records within the same transaction are consistent |
+| During commit | Uncertain outcome leading to re-execution | Lookup or retry creates no additional effect |
+| After commit, before returning result | Client thinks it was not done and resends | Recognizes prior operation, returns result per permissions |
+| When worker reads or marks outbox | Missed delivery or duplicate message delivery | No lost logical events, consumer does not erroneously double-apply |
+| Reading data after server failover | Stale or missing data causes wrong conclusions | Observe against authoritative source and committed failover guarantees |
 
-Mỗi điểm lỗi cần một kỳ vọng riêng. Không dùng duy nhất câu “trả lỗi và không có thay đổi” cho cả lỗi trước commit lẫn lỗi mất phản hồi sau commit.
+Each failure point requires its own expectation. Do not use a single "return an error and make no changes" expectation for both pre-commit errors and post-commit lost responses.
 
-## 5. Kịch bản rollback trước commit
+## 5. Pre-commit rollback scenario
 
-### 5.1. Tạo lỗi sau một phần ghi
+### 5.1. Injecting a failure after partial writes
 
-Với fixture ở trên, cho transaction giữ `300000 VND`, sau đó tạo lỗi có kiểm soát trước khi hoàn tất và commit. Cấu trúc kiểm thử có thể mô tả bằng giả mã:
+Using the fixture above, let the transaction reserve `300000 VND`, then inject a controlled failure before completion and commit. The test structure can be described in pseudocode:
 
 ```text
 given:
-  PR-1 đủ điều kiện đặt hàng
-  ngân sách 1000000 VND, tồn khả dụng 10
-  K là định danh ổn định của thao tác đặt hàng
+  PR-1 is eligible for ordering
+  budget 1000000 VND, available stock 10
+  K is the stable identifier of the ordering operation
 
 when:
-  bắt đầu transaction
-  giữ ngân sách cho K
-  gây lỗi tại điểm kiểm thử trước commit
-  chờ kết quả rollback được xác nhận
+  begin transaction
+  reserve budget for K
+  inject failure at the pre-commit test point
+  wait for confirmed rollback result
 
 then:
-  không có đơn hàng từ lần thực hiện này
-  ngân sách khả dụng vẫn là 1000000 VND
-  không còn phần giữ ngân sách hoặc tồn của lần này
-  không có kết quả thành công hoặc sự kiện đặt hàng đã commit cho K
-  không có tác động ngoài transaction bị che giấu
+  no order from this execution attempt
+  available budget remains 1000000 VND
+  no budget or stock reservation remaining from this attempt
+  no committed success result or order-placed event for K
+  no hidden side effects outside the transaction
 ```
 
-Đọc lại bằng một ngữ cảnh quan sát phù hợp sau khi transaction kết thúc. Nếu test chỉ kiểm tra đối tượng đang nằm trong bộ nhớ, nó có thể thấy giá trị đã đổi dù database đã rollback, hoặc không thấy dữ liệu thực sự đã commit.
+Read back using an appropriate observation context after the transaction ends. If a test only inspects objects residing in memory, it may see modified values even though the database rolled back, or fail to see data that actually committed.
 
-### 5.2. Kiểm tra đường phục hồi
+### 5.2. Verifying the recovery path
 
-Sau khi bỏ điểm gây lỗi, thực hiện lại theo hợp đồng với cùng danh tính thao tác và nội dung không đổi. Với fixture vẫn hợp lệ, hệ thống phải có thể hoàn tất đúng một lần.
+After removing the fault-injection point, re-execute according to the contract with the same operation identity and unchanged content. With the fixture still valid, the system must be able to complete exactly once.
 
-Đối chứng này phát hiện cách chống trùng sai: ghi một cờ “đã xử lý” ngoài transaction trước khi làm nghiệp vụ, rồi sau lỗi luôn bỏ qua retry. Cách đó tránh tạo trùng bằng cách làm mất thao tác hợp lệ.
+This control case detects flawed deduplication: writing a "processed" flag outside the transaction before doing business work, and then always ignoring retries after an error. That approach avoids duplicates by losing valid operations.
 
-Không giả định mọi thiết kế đều phải xóa bản ghi tiếp nhận sau lỗi. Một hệ thống có thể lưu trạng thái đang xử lý hoặc cần phục hồi bên ngoài transaction nghiệp vụ; khi đó test phải kiểm chứng vòng đời và đường tiếp tục được đặc tả, thay vì áp snapshot của ví dụ một transaction lên mọi kiến trúc.
+Do not assume every design must delete the intake record after an error. A system may store an in-progress or needs-recovery state outside the business transaction; in that case, the test must verify the specified lifecycle and continuation path, rather than forcing the single-transaction example's snapshot onto every architecture.
 
-## 6. Kịch bản mất phản hồi commit: kết quả chưa xác định
+## 6. Commit response loss scenario: uncertain outcome
 
-Đây là ranh giới dễ tạo giao dịch trùng. Database có thể đã commit trong khi ứng dụng nhận lỗi kết nối hoặc không nhận được xác nhận.
+This is a boundary prone to creating duplicate transactions. The database may have committed while the application receives a connection error or fails to receive the acknowledgment.
 
 ```mermaid
 sequenceDiagram
     participant U as Client
     participant A as Application
     participant D as Database
-    U->>A: Đặt hàng PR-1 với K
-    A->>D: Ghi đơn, giữ ngân sách, giữ tồn, lưu kết quả
+    U->>A: Place order PR-1 with K
+    A->>D: Write order, reserve budget, reserve stock, store result
     A->>D: COMMIT
-    Note over D: Transaction đã commit
-    D--xA: Xác nhận commit không tới ứng dụng
-    A-->>U: Chưa xác định được kết quả
-    U->>A: Tra cứu hoặc gửi lại cùng K
-    A->>D: Kiểm tra thao tác và kết quả theo quyền
-    D-->>A: K đã hoàn tất, đơn O-1
-    A-->>U: Kết quả của O-1, không tạo đơn mới
+    Note over D: Transaction committed
+    D--xA: Commit acknowledgment does not reach application
+    A-->>U: Outcome uncertain
+    U->>A: Query or resend same K
+    A->>D: Check operation and result per permissions
+    D-->>A: K completed, order O-1
+    A-->>U: Result of O-1, no new order created
 ```
 
-Để kiểm thử đúng tình huống này, cần tạo được bằng chứng commit đã xảy ra rồi làm mất xác nhận hoặc phản hồi tương ứng. Ném exception trước khi gọi commit chỉ kiểm thử rollback, không đại diện cho commit thành công nhưng mất xác nhận.
+To properly test this situation, you must establish evidence that the commit occurred and then lose the corresponding acknowledgment or response. Throwing an exception before calling commit only tests rollback; it does not represent a successful commit with a lost acknowledgment.
 
-Các kỳ vọng quan trọng:
+Key expectations:
 
-- Ứng dụng không tuyên bố chắc chắn “không có thay đổi” khi chưa có bằng chứng.
-- Không tạo danh tính thao tác mới chỉ vì kết nối cũ lỗi.
-- Khi nguồn dữ liệu có thẩm quyền xác nhận kết quả, mọi lần phát lại được phép đều trỏ tới cùng hiệu lực.
-- Kết quả chỉ được công bố cho chủ thể có quyền xem.
+- The application does not definitively claim "no changes were made" without evidence.
+- No new operation identity is generated merely because the old connection failed.
+- Once an authoritative data source confirms the outcome, every authorized replay points to the same effect.
+- The outcome is disclosed only to principals authorized to view it.
 
-Không thấy bản ghi trong một lần đọc không luôn chứng minh transaction cũ chưa commit. Transaction có thể chưa kết thúc hoặc nơi đọc có thể đang chậm hơn nguồn ghi. Cơ chế đăng ký thao tác, ràng buộc nghiệp vụ và quy trình đối soát phải xử lý được khoảng chưa rõ đó.
+Not seeing a record in a single read does not always prove the prior transaction failed to commit. The transaction may not have finished yet, or the read source may be lagging behind the write source. The operation registration mechanism, business constraints, and reconciliation process must handle that uncertainty window.
 
-## 7. Lỗi database không được trở thành quyền cho phép mặc định
+## 7. Database errors must not become default permissions
 
-### 7.1. Không đọc được khác với không có ràng buộc
+### 7.1. Unable to read is different from having no constraint
 
-Một đoạn suy luận nguy hiểm:
+A dangerous line of reasoning:
 
 ```text
-Không đọc được người duyệt được phân công
-  -> coi như không cần người duyệt
-  -> cho phép đặt hàng
+Unable to read the assigned approver
+  -> treat as no approver required
+  -> allow placing the order
 ```
 
-Lỗi hạ tầng không phải bằng chứng người gọi có quyền hoặc hồ sơ đã được duyệt. Với hành động cần quyết định bảo mật đáng tin cậy, hệ thống phải giữ việc thực thi trong phạm vi có thể xác minh theo chính sách.
+An infrastructure failure is not evidence that the caller is authorized or that the record was approved. For actions requiring a trustworthy security decision, the system must keep execution within what can be verified under policy.
 
-Nếu thiết kế có dùng snapshot quyền hoặc chính sách lưu sẵn khi mất kết nối, cần quy định trước loại hành động, phạm vi, thời hạn và giới hạn rủi ro. Test phải kiểm tra đúng chính sách đó, không tự cấm mọi dữ liệu cache nhưng cũng không coi cache bất kỳ là nguồn cấp quyền hợp lệ.
+If the design uses a pre-stored permission or policy snapshot during disconnects, it must specify upfront the action types, scope, expiration, and risk limits. Tests must verify that exact policy—neither arbitrarily banning all cached data nor treating any arbitrary cache as a valid source for granting permissions.
 
-### 7.2. Các biến thể cần thử
+### 7.2. Variants to test
 
-- Database lỗi khi đọc quyền trên đúng đối tượng, trong khi người gọi có một vai trò chung.
-- Không đọc được revision đã duyệt, nhưng client gửi `approved=true` hoặc ID phê duyệt cũ.
-- Lỗi đọc báo giá, client gửi lại giá thấp trong payload.
-- Không đọc được hạn mức, đường dự phòng lấy mặc định rất lớn.
-- Tra cứu khóa idempotency lỗi, ứng dụng coi như khóa chưa từng tồn tại.
-- Lỗi đọc phạm vi tổ chức, truy vấn dự phòng bỏ điều kiện tenant.
+- Database fails when reading permissions on the specific object, while the caller holds a general role.
+- Unable to read the approved revision, yet the client sends `approved=true` or an old approval ID.
+- Failure reading the quote; client resends a lower price in the payload.
+- Unable to read the quota/limit; fallback path picks a very large default.
+- Idempotency key lookup fails; application treats the key as never having existed.
+- Failure reading organization scope; fallback query drops the tenant condition.
 
-Kỳ vọng là không có hiệu lực trái quyền hoặc trái bất biến. Thông báo công khai có thể nói thao tác tạm thời chưa thực hiện được; không cần tiết lộ chi tiết quyền, SQL hay dữ liệu của đối tượng ngoài phạm vi.
+The expectation is no unauthorized effect and no violated invariant. Public messages may state that the operation cannot be completed temporarily; there is no need to leak permission details, SQL, or out-of-scope object data.
 
-### 7.3. Đừng biến lỗi hạ tầng thành kết luận sai về người dùng
+### 7.3. Do not turn infrastructure errors into false conclusions about the user
 
-Không đọc được chính sách cũng không tự chứng minh người dùng thực sự bị cấm. Cần phân biệt quyết định từ chối nghiệp vụ với việc tạm thời không thể đánh giá. Sự phân biệt này giúp UX, retry và vận hành xử lý đúng mà vẫn không cho phép hành động chưa được xác minh.
+Being unable to read a policy also does not prove the user is actually forbidden. Distinguish a business denial decision from temporarily being unable to evaluate. This distinction helps UX, retries, and operations behave properly without allowing unverified actions.
 
-## 8. Retry, idempotency và kiểm tra lại điều kiện
+## 8. Retry, idempotency, and re-checking conditions
 
-### 8.1. Chỉ retry theo mức chắc chắn phù hợp
+### 8.1. Retry only at an appropriate level of certainty
 
-Một deadlock hoặc xung đột tuần tự hóa có thể được xử lý bằng việc chạy lại transaction nếu triển khai đã xác định phần cũ rollback và không có hiệu lực ngoài cần giải quyết. Lỗi kết nối trong lúc commit cần cách xử lý khác vì kết quả có thể chưa rõ.
+A deadlock or serialization conflict can be handled by re-running the transaction if the implementation has confirmed the prior attempt rolled back and there are no external effects to resolve. A connection error during commit requires different handling because the outcome may be uncertain.
 
-Chính sách retry cần giới hạn số lần, khoảng chờ và thời hạn tổng. Khi nhiều request cùng gặp lỗi database, retry không kiểm soát có thể tạo một đợt tải mới làm hệ thống khó phục hồi hơn.
+The retry policy needs limits on attempt count, backoff intervals, and total deadline. When many requests encounter database errors simultaneously, uncontrolled retries can trigger a new wave of load that makes recovery harder.
 
-### 8.2. Giữ danh tính và ràng buộc nội dung
+### 8.2. Preserve identity and content binding
 
-Với cùng thao tác, retry phải dùng danh tính ổn định theo hợp đồng. Nếu khóa đã gắn với lệnh đặt hàng PR-1, không được dùng lại khóa đó để thay số tiền, đối tượng hoặc người nhận.
+For the same operation, retries must use a stable identity per contract. If a key is already bound to ordering PR-1, it must not be reused to alter the amount, target object, or recipient.
 
-Trong lúc retry, quyền, giá, hạn mức và trạng thái có thể đã thay đổi. Đối với một lần thực thi mới chưa có hiệu lực, server phải đánh giá lại các điều kiện hiện tại theo chính sách, đồng thời bảo đảm nội dung không bị đổi âm thầm ngoài ý định đã xác nhận.
+During retries, permissions, prices, limits, and state may have changed. For a fresh execution that has not yet taken effect, the server must re-evaluate current conditions against policy while ensuring content is not silently altered outside confirmed intent.
 
-Đối với thao tác đã hoàn tất, đường phát lại trả kết quả cũ được phép xem, không tính lại giá rồi thực hiện thêm lần nữa. Hai đường này cần được phân biệt rõ trong test.
+For an already-completed operation, the replay path returns the prior result to authorized callers without recalculating prices and executing again. These two paths must be clearly distinguished in tests.
 
-### 8.3. Không coi vi phạm ràng buộc duy nhất là thành công một cách mù quáng
+### 8.3. Do not blindly treat unique constraint violations as success
 
-Một xung đột khóa có thể cho thấy thao tác đã tồn tại, nhưng chưa đủ kết luận nội dung giống nhau hoặc người gọi được quyền xem kết quả. Cần kiểm tra danh tính, nội dung đã ràng buộc, trạng thái và quyền theo hợp đồng.
+A key conflict may indicate the operation already exists, but it is not enough to conclude the content matches or the caller is authorized to view the result. You must verify identity, bound content, state, and permissions per contract.
 
-Thử cả hai request đồng thời cùng khóa và hai khóa khác nhau cùng nhắm tới PR-1. Idempotency bảo vệ thao tác đã định danh; ràng buộc nghiệp vụ trên hồ sơ còn phải ngăn tạo thêm đơn bằng cách đổi khóa.
+Test both two concurrent requests with the same key and two different keys targeting PR-1. Idempotency protects the identified operation; business constraints on the record must also prevent creating an extra order by changing the key.
 
-## 9. Hiệu lực ngoài database: rollback cục bộ chưa đủ
+## 9. Effects outside the database: local rollback is not enough
 
-Giả sử ứng dụng gọi dịch vụ thanh toán, dịch vụ đã thu tiền, rồi database lỗi khi lưu kết quả. Database rollback không tự hoàn tác khoản thu bên ngoài.
+Suppose the application calls a payment service, the service captures the funds, and then the database fails when saving the result. A database rollback does not automatically undo the external charge.
 
-Một kịch bản cần kiểm thử:
+A scenario to test:
 
 ```text
-dịch vụ ngoài tạo hiệu lực cho externalOperationId E
-  -> ghi kết quả nội bộ thất bại
-  -> worker hoặc client thử lại
-  -> hệ thống phải nhận diện, tra cứu hoặc đối soát E
+external service creates effect for externalOperationId E
+  -> internal result write fails
+  -> worker or client retries
+  -> system must recognize, look up, or reconcile E
 ```
 
-Nếu dịch vụ ngoài hỗ trợ khử trùng theo định danh, cần kiểm tra ứng dụng tiếp tục dùng đúng định danh và tuân thủ cửa sổ bảo đảm của dịch vụ đó. Nếu có thể tra cứu, test cần mô phỏng cả kết quả đã xảy ra và kết quả chưa xác định.
+If the external service supports deduplication by identifier, verify that the application continues using the exact identifier and respects that service's guarantee window. If lookup is supported, tests must simulate both an already-occurred outcome and an uncertain outcome.
 
-Nếu thiết kế dùng bù trừ, bù trừ là một thao tác nghiệp vụ khác cũng có thể lỗi hoặc bị gửi lại. Kiểm tra quyền, trạng thái và idempotency của bước bù, thay vì mặc định một lần gọi hoàn tác luôn thành công.
+If the design uses compensation, compensation is another business operation that can also fail or be re-sent. Test permissions, state, and idempotency of the compensation step, rather than assuming a single undo call always succeeds.
 
-Không khẳng định chống tạo hiệu lực trùng tuyệt đối chỉ từ một database nội bộ khi ranh giới ngoài không có cơ chế tương ứng. Kết luận của test phải giới hạn theo bảo đảm thực tế mà thiết kế và môi trường tích hợp cung cấp.
+Do not claim absolute duplicate prevention solely from an internal database when an external boundary lacks a corresponding mechanism. Test conclusions must be bounded by the actual guarantees provided by the design and integration environment.
 
-Với ví dụ đặt hàng thuần database ở đầu bài, chưa có khoản thu bên ngoài. Khi thêm thanh toán vào luồng, cần mở rộng bất biến và oracle, không tiếp tục dùng kỳ vọng “rollback là không có bất cứ hiệu lực nào” cho toàn hệ thống.
+In the database-only ordering example at the beginning of this lesson, there was no external charge yet. When adding payment to the flow, expand invariants and oracles rather than continuing to apply "rollback means no effect anywhere" to the entire system.
 
-## 10. Outbox và lỗi trong quá trình phát sự kiện
+## 10. Outbox and failures during event publishing
 
-Ghi sự kiện cần phát vào outbox cùng transaction nghiệp vụ có thể giúp tránh tình trạng đơn đã commit nhưng thông tin để phát sự kiện chưa được lưu. Tuy nhiên, outbox không tự làm mọi lần giao thông điệp chỉ xảy ra một lần.
+Writing events to be published into an outbox within the business transaction helps avoid the state where an order is committed but the data needed to publish the event was not saved. However, an outbox does not by itself make every message delivery happen exactly once.
 
-Các tình huống nên kiểm thử:
+Scenarios to test:
 
-1. Transaction tạo đơn rollback: không có sự kiện đặt hàng đã commit của transaction đó.
-2. Đơn và outbox commit, worker chưa chạy: sau phục hồi, sự kiện vẫn có thể được xử lý.
-3. Worker gửi thành công nhưng database lỗi khi đánh dấu đã gửi: lần gửi lại không làm consumer cộng lặp hiệu lực nghiệp vụ.
-4. Hai worker cạnh tranh nhận cùng công việc: cơ chế phân công và consumer giữ đúng bất biến.
-5. Database lỗi khi consumer lưu cả hiệu lực và bằng chứng đã xử lý: phục hồi không bỏ mất hoặc áp dụng hai lần sai hợp đồng.
+1. Order-creation transaction rolls back: no committed order-placed event from that transaction.
+2. Order and outbox commit, worker has not run yet: after recovery, the event can still be processed.
+3. Worker sends successfully, but database fails when marking as sent: re-delivery does not cause the consumer to erroneously double-apply business effects.
+4. Two workers race to claim the same job: the assignment mechanism and consumer preserve invariants.
+5. Database fails when the consumer saves both the effect and proof of processing: recovery neither drops the event nor applies it twice against the contract.
 
-Phân biệt số sự kiện logic, số lần giao và số hiệu lực phía nhận. Có thể có nhiều lần giao cùng sự kiện, nhưng số đơn hoặc khoản giữ liên quan phải đúng.
+Distinguish the number of logical events, number of deliveries, and number of effects on the receiving side. There may be multiple deliveries of the same event, but the count of related orders or reservations must be correct.
 
-Quan sát sau một điểm kết thúc có ý nghĩa: các thao tác và thông điệp liên quan đã hoàn tất trong môi trường test. Một phép kiểm tra “chưa có thông báo trùng” ngay sau phản hồi API không đủ nếu worker vẫn còn chạy.
+Observe after a meaningful completion point: related operations and messages have finished in the test environment. A check for "no duplicate notifications" immediately after the API response is insufficient if the worker is still running.
 
-## 11. Thiết kế cơ chế gây lỗi có kiểm soát
+## 11. Designing controlled fault-injection mechanisms
 
-### 11.1. Điểm lỗi trong ứng dụng
+### 11.1. Fault points inside the application
 
-Điểm điều khiển dành riêng cho test có thể ném lỗi sau một bước ghi hoặc giữ transaction tại một mốc để tạo cạnh tranh. Cách này hữu ích để tái hiện rollback và lịch xử lý cụ thể.
+Test-only control points can throw an error after a write step or pause a transaction at a checkpoint to create concurrency. This is useful for reproducing rollbacks and specific execution schedules.
 
-Nó không tự đại diện cho lỗi mạng hoặc mất xác nhận commit thật. Ghi rõ mỗi điểm điều khiển mô phỏng điều gì, đồng thời tránh thay đổi quyết định nghiệp vụ hay bỏ qua cơ chế bảo vệ để ép kết quả.
+It does not by itself represent real network errors or lost commit acknowledgments. Document what each control point simulates, while avoiding altering business decisions or bypassing protective mechanisms to force an outcome.
 
-### 11.2. Lỗi ở kết nối và thành phần dữ liệu
+### 11.2. Failures in connections and data components
 
-Trong môi trường test phù hợp, có thể mô phỏng từ chối kết nối, độ trễ, mất kết nối, kết nối cũ trong pool, gián đoạn tiến trình hoặc chuyển đổi máy chủ. Chọn cơ chế tương ứng với ranh giới cần kiểm chứng, có đường phục hồi và giới hạn thời gian.
+In an appropriate test environment, you can simulate connection refusals, latency, dropped connections, stale pooled connections, process termination, or server failover. Choose a mechanism corresponding to the boundary under verification, with a recovery path and a timeout.
 
-Không cần bắt đầu bằng nhiều lỗi cùng lúc. Một điểm lỗi xác định với oracle tốt thường giúp chẩn đoán rõ hơn một lần làm mọi thành phần đều không sẵn sàng.
+You do not need to inject multiple faults simultaneously at the start. One deterministic fault point with a good oracle usually aids diagnosis better than making every component unavailable at once.
 
-### 11.3. Ranh giới bảo vệ của bộ test
+### 11.3. Guardrails for the test suite
 
-- Fixture và các tác động ngoài phải được cô lập theo lần chạy.
-- Điểm gây lỗi chỉ hoạt động trong môi trường kiểm thử thích hợp.
-- Mọi điểm chờ cần có thời hạn và đường giải phóng khi test thất bại.
-- Thời hạn client không thay thế thời hạn câu lệnh database hoặc khả năng dừng tác vụ từ xa.
-- Không dọn dữ liệu khi request, transaction hoặc worker cũ vẫn có thể tiếp tục ghi vào đó.
+- Fixtures and external side effects must be isolated per test run.
+- Fault-injection points must operate only in an appropriate testing environment.
+- Every wait point must have a deadline and a release path if the test fails.
+- Client timeouts do not replace database statement timeouts or the ability to stop remote work.
+- Do not clean up data while old requests, transactions, or workers can still write to it.
 
-Việc hủy một tác vụ ở máy chạy test không chứng minh database đã rollback. Khi hết thời hạn, cần giữ kết quả ở trạng thái chưa kết luận cho tới khi có bằng chứng phù hợp.
+Canceling a task on the test runner does not prove the database rolled back. When a deadline expires, keep the result inconclusive until suitable evidence is obtained.
 
-## 12. Oracle: kiểm chứng trạng thái và hiệu lực thực tế
+## 12. Oracle: verifying actual state and effects
 
-| Lớp quan sát | Điều cần kiểm tra |
+| Observation layer | What to verify |
 | --- | --- |
-| Phản hồi công khai | Mức chắc chắn đúng, không lộ SQL, token hoặc dữ liệu ngoài quyền |
-| Đối tượng nghiệp vụ | Trạng thái, revision và đơn hàng phù hợp quy tắc |
-| Ngân sách và tồn kho | Phần khả dụng, phần giữ và lịch sử khớp nhau |
-| Thao tác đã định danh | Nội dung không bị đổi, kết quả trỏ tới đúng hiệu lực |
-| Outbox và consumer | Không mất sự kiện cần thiết hoặc cộng lặp sai |
-| Dịch vụ ngoài | Số hiệu lực thực tế đúng trong phạm vi hợp đồng |
-| Kiểm toán | Có dấu vết cần thiết, không ghi bí mật |
+| Public response | Accurate certainty level; no SQL, token, or out-of-scope data leakage |
+| Business object | State, revision, and order comply with rules |
+| Budget and inventory | Available amounts, reservations, and history reconcile |
+| Identified operation | Content unchanged; result points to the exact effect |
+| Outbox and consumer | No lost required events or erroneous double-application |
+| External service | Actual effect count is accurate within contract scope |
+| Audit | Required trail exists; no secrets logged |
 
-### 12.1. Dùng kỳ vọng độc lập
+### 12.1. Use independent expectations
 
-Với fixture PR-1, tính kỳ vọng từ số tiền `300000 VND` và số lượng 2 đã xác định. Không gọi lại cùng đoạn mã production giữ ngân sách để tính “ngân sách mong đợi”. Lỗi giống nhau ở hai phía có thể làm test vượt qua sai.
+With the PR-1 fixture, compute expectations from the established `300000 VND` amount and quantity of 2. Do not call the same production budget-reservation code to compute the "expected budget." An identical bug on both sides can cause a test to pass falsely.
 
-Kiểm tra cả tổng hợp lẫn định danh. Số dư đúng không loại trừ khả năng có hai khoản giữ rồi một bút toán bù không hợp lệ; một dòng kết quả thao tác cũng không chứng minh ngoài hệ thống chỉ có một hiệu lực.
+Verify both aggregates and identities. A correct balance does not rule out two reservations followed by an invalid compensating entry; a single operation-result row also does not prove only one effect occurred externally.
 
-### 12.2. Đọc từ nguồn phù hợp
+### 12.2. Read from an appropriate source
 
-Sau lỗi commit hoặc failover, không lấy một lần đọc từ cache hoặc bản sao đang chậm làm bằng chứng chắc chắn transaction không tồn tại. Cần hiểu nguồn quan sát, mức nhất quán và thời điểm transaction đã kết thúc.
+After a commit error or failover, do not treat a single read from a cache or lagging replica as definitive proof that a transaction does not exist. Understand the observation source, consistency level, and when the transaction finished.
 
-Một test chạy trong transaction bao ngoài có thể che commit thật hoặc giữ snapshot cũ. Với integration test, commit fixture trước, để request có ranh giới transaction thực tế và đọc lại bằng ngữ cảnh mới khi cần.
+A test running inside an outer wrapping transaction can mask real commits or hold a stale snapshot. For integration tests, commit the fixture first, let requests have real transaction boundaries, and read back in a new context when needed.
 
-### 12.3. Kiểm tra khả năng tiến triển
+### 12.3. Verify forward progress
 
-Không tạo trùng chưa đủ. Sau khi database phục hồi và tiền điều kiện vẫn hợp lệ, thao tác cần có thể hoàn tất hoặc đi tới kết quả cuối rõ ràng theo hợp đồng. Một bản ghi đang xử lý bị mắc kẹt mãi là vấn đề cần phát hiện, kể cả chưa vi phạm bất biến số lượng.
+Avoiding duplicates is not enough. After the database recovers and preconditions remain valid, the operation must be able to complete or reach a clear terminal outcome per contract. An in-progress record stuck forever is a defect to catch, even if no quantity invariant was violated.
 
-## 13. Kết hợp lỗi với cạnh tranh và chuyển đổi máy chủ
+## 13. Combining failures with concurrency and failover
 
-### 13.1. Request cũ chưa rõ, request mới đã tới
+### 13.1. Old request uncertain, new request arrives
 
-Giữ transaction đầu ở ranh giới commit hoặc làm mất xác nhận, rồi cho một request phát lại cùng danh tính tới instance khác. Kiểm tra cơ chế xử lý không cho cả hai cùng tạo đơn hoặc giữ ngân sách hai lần.
+Hold the first transaction at the commit boundary or drop the acknowledgment, then send a replay request with the same identity to another instance. Verify the handling mechanism prevents both from creating an order or reserving budget twice.
 
-Thử thêm hai khóa khác nhau trên cùng PR-1 để kiểm chứng ràng buộc nghiệp vụ không phụ thuộc hoàn toàn vào khóa retry.
+Also test two different keys targeting the same PR-1 to verify that business constraints do not rely solely on the retry key.
 
-### 13.2. Phục hồi worker và chủ sở hữu cũ
+### 13.2. Worker recovery and stale ownership
 
-Database lỗi có thể khiến worker mất lease hoặc không gia hạn được quyền xử lý. Worker khác tiếp quản, trong khi worker cũ vẫn có thể tỉnh lại và tiếp tục.
+A database failure can cause a worker to lose its lease or fail to renew processing ownership. Another worker takes over, while the old worker may still wake up and continue.
 
-Test cần kiểm tra chủ sở hữu cũ không tạo thêm hiệu lực sau khi quyền xử lý đã chuyển theo hợp đồng. Lease hết hạn không tự chứng minh tiến trình cũ ngừng chạy. Cơ chế cập nhật có điều kiện, phiên xử lý hoặc kiểm soát tại nơi tạo hiệu lực phải được kiểm chứng ở ranh giới thích hợp.
+Tests must verify that the stale owner creates no additional effects after processing ownership has transferred per contract. An expired lease does not prove the old process stopped running. Conditional updates, fencing tokens/versions, or controls at the effect-creation point must be verified at the appropriate boundary.
 
-### 13.3. Bảo đảm độ bền khi failover
+### 13.3. Durability guarantees during failover
 
-Nếu hệ thống cam kết giữ các transaction đã xác nhận thành công qua loại failover được hỗ trợ, test cần ghi nhận các transaction đó trước sự cố rồi kiểm tra sau chuyển đổi. Kiểm tra cả dữ liệu nghiệp vụ và bằng chứng chống trùng liên quan.
+If the system commits to preserving transactions confirmed as successful across a supported type of failover, tests must record those transactions before the fault and verify them after failover. Check both business data and related deduplication evidence.
 
-Nếu cấu hình có thể làm mất một phần ghi đã xác nhận trong một loại sự cố, phải nêu giới hạn đó khi đánh giá idempotency. Một hiệu lực ngoài có thể vẫn còn trong khi bản ghi chống trùng nội bộ mất; không được suy ra an toàn chỉ vì database mới không thấy thao tác.
+If a configuration can lose a portion of acknowledged writes during a type of incident, state that limitation when evaluating idempotency. An external effect may still exist while the internal deduplication record was lost; do not infer safety simply because the new database does not see the operation.
 
-Không mở rộng kết luận vượt loại sự cố và cấu hình đã kiểm thử. Việc một kết nối mới hoạt động trở lại không tự chứng minh dữ liệu, quyền và kết quả thao tác đã nhất quán.
+Do not generalize conclusions beyond the tested incident type and configuration. A new connection working again does not prove that data, permissions, and operation results are consistent.
 
-## 14. UX, thông báo lỗi và khả năng điều tra
+## 14. UX, error messages, and investigability
 
-Thông báo cần phản ánh điều đã biết:
+Messages must reflect what is known:
 
-| Bằng chứng hiện có | Thông báo minh họa |
+| Available evidence | Illustrative message |
 | --- | --- |
-| Chưa tiếp nhận được thao tác | “Tạm thời chưa thể gửi yêu cầu. Hãy thử lại sau.” |
-| Đã xác nhận không commit và không có hiệu lực ngoài | “Yêu cầu chưa được hoàn tất. Bạn có thể thử lại.” |
-| Kết quả chưa xác định | “Chưa xác định được kết quả. Hệ thống đang kiểm tra thao tác đã gửi.” |
-| Đã khôi phục kết quả cũ | “Yêu cầu đã hoàn tất trước đó. Đây là kết quả của thao tác đó.” |
+| Operation not yet accepted | "Unable to submit request temporarily. Please try again later." |
+| Confirmed no commit and no external effect | "Request was not completed. You may try again." |
+| Outcome uncertain | "Outcome not yet determined. The system is checking the submitted operation." |
+| Prior result recovered | "Request was completed previously. Here is the result of that operation." |
 
-Chỉ dùng các câu khẳng định khi hệ thống thật sự có bằng chứng tương ứng. Có thể cung cấp mã theo dõi và đường tra cứu, nhưng mã không thay thế kiểm tra quyền. Nếu người dùng đã mất quyền xem, đường khôi phục vẫn phải giữ chính sách công bố dữ liệu.
+Use definitive statements only when the system actually has the corresponding evidence. Tracking IDs and lookup paths may be provided, but an ID does not replace permission checks. If the user has lost view permissions, the recovery path must still enforce data-disclosure policies.
 
-Giữ bản nháp hoặc dữ liệu nhập theo độ nhạy cảm và chính sách lưu. Không phục hồi giá, vai trò hay trạng thái phê duyệt bằng cách tin lại payload cũ.
+Retain drafts or input data according to sensitivity and retention policies. Do not restore prices, roles, or approval status by trusting an old payload again.
 
-Thông tin điều tra nên có mã thao tác, điểm lỗi, trạng thái transaction được biết, số lần retry và định danh hiệu lực liên quan. Không đưa stack trace, câu SQL chứa dữ liệu riêng tư, thông tin kết nối hoặc token vào phản hồi và báo cáo không được bảo vệ.
+Investigation data should include the operation ID, fault point, known transaction state, retry count, and related effect identifier. Do not include stack traces, SQL statements containing private data, connection details, or tokens in unprotected responses and reports.
 
-Nhân viên hỗ trợ cần xác minh kết quả theo nguồn phù hợp, không bấm “thực hiện lại” chỉ vì client báo lỗi. Nếu có thao tác sửa chữa, nó phải có quyền riêng, phạm vi rõ ràng và dấu vết kiểm toán, đồng thời giữ các bất biến nghiệp vụ.
+Support staff must verify outcomes from appropriate sources, not click "re-run" merely because the client reported an error. If a corrective action exists, it must have separate authorization, clear scope, and an audit trail while preserving business invariants.
 
-## 15. Tổ chức bộ kiểm thử và tiêu chí kết luận
+## 15. Organizing the test suite and conclusion criteria
 
-Chọn lớp kiểm thử theo bằng chứng cần có:
+Select the testing layer according to the evidence needed:
 
-- Unit hoặc domain test cho quy tắc khi dữ liệu cần thiết không sẵn sàng và cách phân loại kết quả.
-- Integration test với database phù hợp cho rollback, commit, ràng buộc và cạnh tranh.
-- API test cho retry, quyền tra cứu và thông báo công khai.
-- Kiểm thử tích hợp ngoài cho hiệu lực đã xảy ra nhưng kết quả nội bộ chưa lưu được.
-- Các kịch bản phục hồi hoặc failover chọn lọc cho bảo đảm độ bền đã cam kết.
+- Unit or domain tests for rules when required data is unavailable and how outcomes are classified.
+- Integration tests with an appropriate database for rollback, commit, constraints, and concurrency.
+- API tests for retries, lookup authorization, and public messages.
+- External integration tests for effects that occurred while internal results failed to save.
+- Selective recovery or failover scenarios for committed durability guarantees.
 
-Mock exception hữu ích để kiểm tra nhánh xử lý, nhưng không chứng minh database thật đã rollback hoặc tình huống mất xác nhận commit được xử lý đúng. Một số ranh giới cần integration test có kiểm soát trực tiếp hơn.
+Mocking exceptions is useful for testing handler branches, but it does not prove a real database rolled back or that lost commit acknowledgments are handled properly. Certain boundaries require more directly controlled integration tests.
 
-Với mỗi ca, báo rõ một trong các kết luận:
+For each case, clearly report one of the following conclusions:
 
-1. **Đạt:** bất biến được giữ, kết quả đã xác định và phục hồi đúng hợp đồng.
-2. **Lỗi nghiệp vụ hoặc bảo mật:** có hiệu lực trái quyền, trái trạng thái, tạo trùng hoặc dữ liệu không nhất quán.
-3. **Chưa kết luận:** thao tác còn treo, nguồn quan sát chưa đủ hoặc môi trường không tạo đúng điểm lỗi cần kiểm tra.
+1. **Pass:** invariants preserved, outcome determined, and recovery matches the contract.
+2. **Business or security defect:** unauthorized or invalid-state effect, duplicate creation, or inconsistent data.
+3. **Inconclusive:** operation still stuck, observation source insufficient, or environment failed to trigger the intended fault point.
 
-Không chuyển ca chưa kết luận thành đạt chỉ vì chưa nhìn thấy hiệu lực xấu. Khi phát hiện lỗi thực, giữ ca tái hiện nhỏ với điểm lỗi và kỳ vọng rõ ràng; sau khi sửa, chạy lại cả ca hồi quy và đối chứng hợp lệ.
+Do not mark an inconclusive case as passing simply because no bad effect was seen yet. When a real defect is found, keep a minimal reproduction with clear fault point and expectations; after fixing, re-run both the regression case and the valid control case.
 
-Kiểm thử khả năng phục hồi cũng cần ngưỡng thời gian, số lần retry và số thao tác còn chưa xác định theo yêu cầu dự án. Các ngưỡng vận hành không thay thế bất biến nghiêm ngặt về quyền và số hiệu lực.
+Recovery testing also needs thresholds for time, retry count, and remaining uncertain operations per project requirements. Operational thresholds do not replace strict invariants on permissions and effect counts.
 
-## 16. Danh sách kiểm tra cho database failure scenario
+## 16. Checklist for database failure scenarios
 
-- Đã xác định điểm lỗi nằm trước commit, trong lúc commit hay sau commit.
-- Đã phân biệt chưa thực hiện, rollback xác nhận, thành công và kết quả chưa rõ.
-- Đã có fixture và đối chứng hợp lệ cho cùng hành động khi không gây lỗi.
-- Đã viết bất biến về quyền, revision, giá, hạn mức và số hiệu lực liên quan.
-- Đã kiểm tra lỗi đọc dữ liệu không mở đường cho phép mặc định ngoài chính sách.
-- Đã đọc dữ liệu thực sự đã commit bằng nguồn và ngữ cảnh phù hợp.
-- Đã kiểm tra retry giữ danh tính và không đổi nội dung đã ràng buộc.
-- Đã thử phát lại cùng khóa và đổi khóa trên cùng quyền nghiệp vụ.
-- Đã quan sát outbox, consumer và dịch vụ ngoài khi chúng tham gia hiệu lực.
-- Đã kiểm tra phục hồi có thể hoàn tất công việc, không chỉ tránh tạo trùng.
-- Đã xác định thời hạn, đường giải phóng điểm lỗi và cách xử lý tác vụ còn chạy.
-- Đã giữ bằng chứng tái hiện mà không làm lộ dữ liệu hoặc thông tin xác thực.
+- Identified whether the fault point lies before commit, during commit, or after commit.
+- Distinguished not yet executed, confirmed rollback, success, and uncertain outcome.
+- Included fixtures and a valid control case for the same action without fault injection.
+- Defined invariants for permissions, revision, price, limits, and related effect counts.
+- Verified that data-read errors do not open an out-of-policy default allow path.
+- Read actually committed data using an appropriate source and context.
+- Verified retries preserve identity and do not alter bound content.
+- Tested replaying the same key and changing keys against the same business entitlement.
+- Observed outbox, consumers, and external services when they participate in the effect.
+- Verified that recovery can complete the work, not merely avoid duplicates.
+- Defined timeouts, fault-point release paths, and handling for in-flight tasks.
+- Preserved reproduction evidence without leaking sensitive data or credentials.
 
-Database failure testing đạt giá trị khi nó chứng minh sự cố lưu trữ không biến thành quyền bổ sung, giao dịch trùng hoặc trạng thái nghiệp vụ sai. Kết luận phải dựa trên mức chắc chắn của transaction, dữ liệu đã commit và các hiệu lực thực tế trong toàn bộ luồng xử lý.
+Database failure testing proves its value when it demonstrates that storage incidents do not turn into extra permissions, duplicate transactions, or invalid business states. Conclusions must rest on transaction certainty levels, committed data, and actual effects across the entire processing flow.

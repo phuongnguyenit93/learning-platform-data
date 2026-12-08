@@ -1,102 +1,102 @@
-# Export field allowlist: danh sách field được phép xuất dữ liệu
+# Export field allowlist: list of fields permitted for export
 
-## 1. Quyền xem danh sách không tự cho phép xuất mọi thuộc tính
+## 1. Permission to view a list does not automatically allow exporting all attributes
 
-Một API danh sách chỉ trả mã hồ sơ, số tiền và trạng thái. Chức năng export lại dùng reflection để ghi mọi thuộc tính của entity ra file. Kết quả có thêm email, tài khoản người nhận, ghi chú nội bộ hoặc quan hệ role mà giao diện chưa từng công bố.
+A list API returns only the record code, amount, and state. The export feature, however, uses reflection to write every entity attribute to a file. The result ends up containing emails, recipient bank accounts, internal notes, or role relationships that the UI never exposed.
 
-Một phiên bản khác xóa các cột nhạy cảm khỏi sheet đang hiển thị nhưng vẫn giữ chúng trong sheet ẩn hoặc metadata của template. Người dùng không nhìn thấy ngay không có nghĩa dữ liệu đã được loại khỏi artifact.
+Another version deletes sensitive columns from the visible sheet while keeping them in a hidden sheet or template metadata. Just because a user does not see them immediately does not mean the data was removed from the artifact.
 
-**Export field allowlist** là danh mục những field và cách biểu diễn mà server cho phép đưa vào một loại export trong một ngữ cảnh có thẩm quyền cụ thể.
+**Export field allowlist** is the catalog of fields and representations that the server permits to be included in an export type within a specific authoritative context.
 
-Mục tiêu là để dữ liệu không được cấp phép không đi vào file hoặc các bề mặt liên quan, thay vì xuất rộng rồi cố che ở cuối.
+The goal is to prevent unauthorized data from entering the file or related surfaces, rather than exporting broadly and trying to hide it at the end.
 
-Trong bảo vệ logic nghiệp vụ, export thường gom nhiều dữ liệu thành một artifact dễ lưu và chuyển tiếp. Vì vậy, ranh giới cần bao phủ cả row scope, field, quyền tạo job, quyền xử lý và quyền nhận kết quả.
+In business logic security, exports often aggregate large amounts of data into an artifact that is easy to store and forward. Therefore, boundaries must cover row scope, fields, job creation permission, execution permission, and result retrieval permission.
 
-## 2. Allowlist field nằm trong một chính sách nhiều chiều
+## 2. Field allowlists live inside a multi-dimensional policy
 
-### 2.1. Một field có thể được phép ở ngữ cảnh này nhưng không ở ngữ cảnh khác
+### 2.1. A field may be permitted in one context but not in another
 
-Những yếu tố có thể ảnh hưởng gồm:
+Influencing factors can include:
 
-- Loại báo cáo/export và mục đích nghiệp vụ được hệ thống chấp nhận.
-- Tenant, actor và phạm vi đối tượng được phép đọc/xuất.
-- Field, representation và điều kiện theo từng dòng.
-- Định dạng và template/renderer được hỗ trợ.
-- Thời điểm tạo, thực thi và tải artifact theo hợp đồng.
+- Report/export type and system-accepted business purpose.
+- Tenant, actor, and permitted object scope for reading/exporting.
+- Field, representation, and row-level conditions.
+- Supported format and template/renderer.
+- Creation, execution, and artifact download times under contract.
 
-Một giá trị `purpose = audit` do client tự gửi không tự tạo quyền kiểm toán. Nó chỉ là đầu vào cần được kiểm tra trong policy nếu sản phẩm hỗ trợ mục đích đó.
+A client-submitted `purpose = audit` value does not create audit authorization on its own. It is only an input to be validated against policy if the product supports that purpose.
 
-### 2.2. Tách quyền row, field và action export
+### 2.2. Separate row, field, and export action permissions
 
-| Lớp kiểm soát | Câu hỏi |
+| Control layer | Question |
 |---|---|
-| Quyền yêu cầu export | Actor có được tạo loại công việc này không? |
-| Row scope | Những hồ sơ nào được đưa vào? |
-| Field/representation | Mỗi dòng được xuất những giá trị nào, ở mức chi tiết nào? |
-| Quyền xử lý | Worker được thực hiện kế hoạch nào và theo căn cứ nào? |
-| Quyền nhận kết quả | Ai được xem status, metadata và tải file? |
+| Export request permission | Is the actor allowed to create this type of job? |
+| Row scope | Which records are included? |
+| Field/representation | For each row, which values and at what level of detail may be exported? |
+| Execution permission | Which plan is the worker allowed to execute, and on what basis? |
+| Result retrieval permission | Who may view status, metadata, and download the file? |
 
-Có field đúng nhưng row sai vẫn rò rỉ. Row đúng nhưng cột tài khoản ngân hàng không được phép vẫn rò rỉ. Biết job ID cũng không tự tạo quyền tải.
+Correct fields on wrong rows still leak data. Correct rows with an unauthorized bank account column still leak data. Knowing a job ID does not create download permission either.
 
-### 2.3. Không dùng nhãn admin như một allowlist vô hạn
+### 2.3. Do not treat an admin label as an unlimited allowlist
 
-Tenant admin có thể không được đọc mọi dữ liệu cá nhân hoặc dữ liệu nền tảng. Nhân viên hỗ trợ có thể xem trạng thái nhưng không được export chi tiết tài chính.
+A tenant admin might not be allowed to read all personal or platform data. Support staff might view status without being allowed to export financial details.
 
-Định nghĩa quyền theo khả năng và scope thực sự. Các bí mật như credential, token phiên, mã khôi phục hay dữ liệu xác thực không nên xuất hiện trong cơ chế export báo cáo tổng quát chỉ vì actor có một role rộng.
+Define permissions according to actual capabilities and scope. Secrets such as credentials, session tokens, recovery codes, or authentication data should not appear in general reporting exports merely because an actor holds a broad role.
 
-## 3. Thiết kế field catalog tường minh
+## 3. Design an explicit field catalog
 
-### 3.1. Public field ID khác tên cột hoặc property path
+### 3.1. Public field IDs differ from column names or property paths
 
-Một catalog minh họa cho báo cáo chi phí:
+An illustrative catalog for an expense report:
 
-| Field ID công khai | Giá trị xuất | Điều kiện đáng chú ý |
+| Public field ID | Exported value | Notable conditions |
 |---|---|---|
-| `reference` | Mã hồ sơ | Trong row scope được phép |
-| `submittedAt` | Thời điểm gửi theo hợp đồng | Format/time zone rõ |
-| `amount` | Số tiền theo căn cứ báo cáo | Có loại tiền/đơn vị đi kèm phù hợp |
-| `currency` | Loại tiền | Không ngầm gộp các loại tiền khác nhau |
-| `state` | Trạng thái nghiệp vụ được chọn | Nêu rõ snapshot/độ mới |
-| `requesterDisplayName` | Tên hiển thị được phép | Không serialize cả object requester |
-| `requesterEmail` | Email | Cần quyền và điều kiện row tương ứng |
-| `payeeAccountLast4` | Biểu diễn đã hạn chế | Không tương đương quyền xuất tài khoản đầy đủ |
+| `reference` | Record code | Within permitted row scope |
+| `submittedAt` | Submission timestamp per contract | Clear format/time zone |
+| `amount` | Amount per report basis | Accompanied by appropriate currency/unit |
+| `currency` | Currency | Do not implicitly mix different currencies |
+| `state` | Selected business state | Clearly indicate snapshot/freshness |
+| `requesterDisplayName` | Permitted display name | Do not serialize the entire requester object |
+| `requesterEmail` | Email | Requires corresponding permission and row condition |
+| `payeeAccountLast4` | Restricted representation | Not equivalent to permission to export the full account |
 
-Catalog thật chỉ nên có những khả năng sản phẩm chủ ý hỗ trợ. Không cho client gửi SQL expression, tên cột DB, JSON path hoặc tên getter tùy ý.
+A real catalog should only contain capabilities intentionally supported by the product. Do not let clients submit SQL expressions, DB column names, JSON paths, or arbitrary getter names.
 
-### 3.2. Mỗi field cần định nghĩa nguồn và renderer
+### 3.2. Each field must define its source and renderer
 
-Một field definition có thể mô tả:
+A field definition may describe:
 
 ```text
-fieldId ổn định
-nhãn hiển thị theo locale được hỗ trợ
-loại dữ liệu và ngữ nghĩa
-nguồn/projection do server quản lý
-representation được hỗ trợ
-điều kiện permission và row
-phụ thuộc field khác nếu có
+stable fieldId
+display label per supported locale
+data type and semantics
+server-managed source/projection
+supported representations
+permission and row conditions
+dependencies on other fields if any
 format/renderer version
 ```
 
-Một field tổng tiền có thể cần currency. Một field tên người không được trả cả entity chứa email/role qua `toString` hoặc JSON fallback.
+An amount field might require currency. A person's name field must not return the entire entity containing email/roles via `toString` or a JSON fallback.
 
-Các phụ thuộc cần được giải quyết trong kế hoạch có kiểm tra quyền; không tự thêm một cột riêng tư chỉ để renderer chạy được.
+Dependencies must be resolved within an authorization-checked plan; do not automatically add a private column just so a renderer can run.
 
-### 3.3. Field mới trong domain không tự được xuất
+### 3.3. New domain fields are not exported automatically
 
-Không lấy `entity.getProperties()`, `SELECT *` hoặc toàn bộ enum để tạo danh sách mặc định. Khi domain có thêm thuộc tính bảo mật, export cũ phải tiếp tục không xuất nó nếu chưa có quyết định mở khả năng đó.
+Do not use `entity.getProperties()`, `SELECT *`, or all enum values to build a default list. When a secure attribute is added to the domain, existing exports must continue omitting it unless an explicit decision opens that capability.
 
-Allowlist giúp mặc định từ chối field mới. Denylist như “xuất mọi thứ trừ password và bankAccount” dễ bỏ sót thuộc tính nhạy cảm mới hoặc một đường nested khác.
+An allowlist denies new fields by default. A denylist such as "export everything except password and bankAccount" easily misses new sensitive attributes or another nested path.
 
-### 3.4. Masking là một representation có policy
+### 3.4. Masking is a policy-governed representation
 
-`payeeAccountLast4` nên được xem như một field/representation xác định, không phải `bankAccountNumber` cộng cờ `mask=false` mà client có thể đổi.
+`payeeAccountLast4` should be treated as a distinct field/representation, not `bankAccountNumber` plus a `mask=false` flag that the client can toggle.
 
-Hash, token hóa hoặc che một phần không tự làm dữ liệu thành công khai. Vẫn cần xem thông tin còn lại cho phép liên kết hoặc suy ra gì, và ai được nhận representation đó.
+Hashing, tokenizing, or partially masking does not automatically make data public. You still need to assess what the remaining information allows linking or inferring, and who is allowed to receive that representation.
 
-## 4. Hợp đồng request và lựa chọn field
+## 4. Request contract and field selection
 
-### 4.1. Ví dụ yêu cầu export
+### 4.1. Export request example
 
 ```http
 POST /tenants/{tenantId}/expense-exports
@@ -113,37 +113,37 @@ Idempotency-Key: client-export-request-key
 }
 ```
 
-Tenant mục tiêu được xác minh với actor. Filter chỉ thu hẹp row scope, không cấp quyền xem toàn bộ tenant. Field và format chỉ là lựa chọn được đề nghị, phải được server xét.
+The target tenant is verified against the actor. Filters only narrow row scope; they do not grant permission to view the entire tenant. Fields and format are only proposed choices and must be evaluated by the server.
 
-### 4.2. Quy tắc đầu vào cần rõ
+### 4.2. Input rules must be clear
 
-Một hợp đồng có thể chọn:
+A contract may choose:
 
-1. Nếu vắng `fields`, dùng tập mặc định tối thiểu đã được định nghĩa rõ cho export type.
-2. Nếu có `fields`, danh sách phải không rỗng, nằm trong giới hạn số phần tử và dùng ID được hỗ trợ.
-3. Field lặp hoặc không dùng được trong ngữ cảnh bị từ chối theo hợp đồng.
-4. Không có wildcard `*`, field path tùy ý hoặc cờ bypass nhạy cảm.
-5. Thứ tự field là thứ tự cột được yêu cầu nếu sản phẩm hỗ trợ lựa chọn đó.
+1. If `fields` is absent, use an explicitly defined minimal default set for the export type.
+2. If `fields` is present, the list must be non-empty, within element count limits, and use supported IDs.
+3. Duplicate fields or fields unusable in the context are rejected per contract.
+4. No wildcard `*`, arbitrary field paths, or sensitivity bypass flags.
+5. Field order is the requested column order if the product supports that option.
 
-Đây là chính sách mẫu. Nếu một dự án bỏ qua field không hỗ trợ, phải nói rõ field hiệu lực và không tạo file trông như đã đáp ứng đầy đủ yêu cầu. Không âm thầm xuất toàn bộ khi input rỗng hoặc lỗi parse.
+This is a sample policy. If a project ignores unsupported fields, it must clearly state the effective fields and not generate a file that looks as though the full request was fulfilled. Do not silently export everything on empty input or parse errors.
 
-### 4.3. Đừng công bố field bí mật qua lỗi
+### 4.3. Do not disclose secret fields through errors
 
-Có thể dùng mã như `FIELD_NOT_EXPORTABLE` cho field không được chấp nhận trong ngữ cảnh, theo cách tiết lộ được phép. Không cần trả schema DB hoặc toàn bộ catalog đặc quyền của hệ thống.
+Codes like `FIELD_NOT_EXPORTABLE` can be used for fields not accepted in the context, according to permitted disclosure rules. Do not return DB schemas or the system's full privileged catalog.
 
-Danh sách field khả dụng nếu có endpoint khám phá cũng phải được lọc theo loại export và policy phù hợp. Biết field ID không tạo quyền sử dụng.
+Available field lists, if exposed via a discovery endpoint, must also be filtered by export type and appropriate policy. Knowing a field ID does not grant permission to use it.
 
-### 4.4. Quyền field theo từng dòng
+### 4.4. Per-row field permissions
 
-Một actor có thể được xuất email của mình nhưng không phải email mọi thành viên. Không lấy việc actor được phép field trên một dòng làm quyền cho tất cả dòng.
+An actor might be allowed to export their own email, but not every member's email. Do not treat an actor's permission for a field on one row as permission for all rows.
 
-Có thể chọn chỉ chấp nhận field nếu nó có representation được phép cho toàn row scope, hoặc dùng policy theo từng dòng với mask/omission được mô tả rõ. Cần biết các giá trị trống là không có dữ liệu, bị hạn chế hay lỗi; không làm báo cáo gây hiểu sai.
+You may choose to accept a field only if it has a permitted representation across the entire row scope, or use a per-row policy with clearly documented masking/omission. Ensure empty values clearly distinguish absent data, restricted data, or errors; do not produce misleading reports.
 
-Ví dụ chính dưới đây chọn kiểm tra representation hợp lệ cho scope dự kiến. Các trường hợp phụ thuộc từng dòng cần một kế hoạch và writer thực thi điều kiện tương ứng.
+The main example below checks for a valid representation over the intended scope. Row-dependent cases require a plan and writer that enforce the corresponding condition.
 
-## 5. Minh họa Java: resolve field plan phía server
+## 5. Java illustration: resolving the field plan server-side
 
-Các dependency sau là hợp đồng của ứng dụng. Kế hoạch được xây phía server, không deserialize từ một object client đặt tên là “approved plan”.
+The following dependencies represent the application contract. The plan is built server-side, not deserialized from a client object named "approved plan".
 
 ```java
 ResolvedExportPlan resolvePlan(
@@ -183,36 +183,36 @@ ResolvedExportPlan resolvePlan(
 }
 ```
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- Độ dài field ID, số field, cấu trúc filter và format được giới hạn trước công việc đắt.
-- `explicitDefaultFieldIds` là danh sách có chủ ý, không phải mọi property/enum mới có trong code.
-- `requirePublicField` ánh xạ ID sang definition tĩnh/có quản trị; không reflection từ chuỗi client.
-- `requireExportableForScope` xét field và representation trong row scope thực sự, không chỉ role chung.
-- `compile` chọn extractor/renderer được server hỗ trợ và không giữ một đường đọc raw field tùy ý.
-- Kế hoạch cố định thứ tự cột, representation và phiên bản định nghĩa để tránh template thay đổi tự mở thêm field.
-- Việc resolve không tự bảo đảm quyền còn nguyên lúc job chạy hoặc file được tải; cần vòng đời kiểm tra ở các phần sau.
+- Field ID length, field count, filter structure, and format are bounded before expensive work.
+- `explicitDefaultFieldIds` is an intentional list, not every property/enum added in code.
+- `requirePublicField` maps IDs to static/managed definitions; no reflection from client strings.
+- `requireExportableForScope` evaluates the field and representation within the actual row scope, not just a generic role.
+- `compile` selects server-supported extractors/renderers and leaves no arbitrary raw field read path.
+- The plan fixes column order, representation, and definition version so template changes cannot automatically open additional fields.
+- Resolving the plan does not guarantee permissions remain intact at job runtime or file download; lifecycle checks are needed in subsequent stages.
 
-Nếu không đủ căn cứ để xác lập một field grant bắt buộc, không dùng một grant rỗng như nghĩa “không hạn chế”. Từ chối hoặc báo lỗi phù hợp theo nguyên nhân.
+If there is insufficient basis to establish a mandatory field grant, do not use an empty grant to mean "unrestricted". Reject or report an error matching the cause.
 
-## 6. Projection và writer phải thực thi cùng allowlist
+## 6. Projections and writers must enforce the same allowlist
 
-### 6.1. Không xuất toàn bộ rồi xóa cột cấm
+### 6.1. Do not export everything and then delete prohibited columns
 
-Luồng dễ sai:
+Error-prone flow:
 
 ```text
-nạp toàn bộ entity/graph
-→ chuyển mọi property sang map hoặc workbook
-→ xóa một vài cột trên sheet chính
-→ trả artifact
+load entire entity/graph
+→ convert all properties to a map or workbook
+→ delete a few columns from the main sheet
+→ return artifact
 ```
 
-Dữ liệu có thể còn ở các field nested, sheet ẩn, metadata, log hoặc một renderer khác. Danh sách cấm cũng dễ trôi khi model thay đổi.
+Data can remain in nested fields, hidden sheets, metadata, logs, or another renderer. Denylists also easily drift as models evolve.
 
-Hướng rõ hơn là query/projection cần thiết cho plan, rồi writer chỉ ghi đúng cột đã resolve.
+A cleaner approach is querying/projecting only what the plan requires, then having the writer output only the resolved columns.
 
-### 6.2. Minh họa writer giới hạn cột
+### 6.2. Writer illustration restricting columns
 
 ```java
 for (ExportRow row : source.readAuthorizedChunks(plan)) {
@@ -226,202 +226,202 @@ for (ExportRow row : source.readAuthorizedChunks(plan)) {
 }
 ```
 
-Đoạn mã chỉ thể hiện hợp đồng. `readAuthorizedChunks` phải thực sự giữ row scope; `extractPermittedValue` phải dùng renderer và điều kiện đã được cấp, không fallback serialize cả object khi gặp kiểu lạ.
+This snippet only expresses the contract. `readAuthorizedChunks` must genuinely enforce row scope; `extractPermittedValue` must use the granted renderer and conditions, without falling back to serializing the whole object on an unexpected type.
 
-Không thêm `map.putAll(entity)` sau vòng lặp, hoặc cho một hook/template bổ sung property ngoài plan.
+Do not add `map.putAll(entity)` after the loop, or let a hook/template append properties outside the plan.
 
-### 6.3. Giảm dữ liệu lấy từ nguồn khi có thể
+### 6.3. Minimize data fetched from the source when possible
 
-Chỉ lấy những dữ kiện cần thiết để tạo các representation được phép. Nếu phải đọc dữ liệu gốc để biến đổi có thẩm quyền, giới hạn nó trong đường xử lý phù hợp, không đưa vào row debug, log hay artifact phụ.
+Fetch only the data needed to produce permitted representations. If raw data must be read for an authoritative transformation, confine it to the appropriate processing path—do not include it in debug rows, logs, or secondary artifacts.
 
-Một field hiển thị tên không cần tải và serialize toàn bộ quan hệ tài khoản. Một representation hạn chế không tự cho mọi downstream truy cập source đầy đủ.
+A display-name field does not need to load and serialize the entire account relationship. A restricted representation does not grant every downstream component access to the full source.
 
-### 6.4. Sort, filter và aggregate cũng có quyền riêng
+### 6.4. Sorting, filtering, and aggregation also have separate permissions
 
-Không xuất cột nhạy cảm nhưng cho người gọi lọc, sort hoặc group theo mọi giá trị của nó có thể tạo kênh suy đoán qua các dòng/số lượng được trả.
+Omitting a sensitive column from output while allowing callers to filter, sort, or group by all of its values can create an inference channel through returned rows/counts.
 
-Allowlist field đầu ra cần đi cùng tiêu chí query được phép. Row scope phải áp dụng trước count/tổng hợp và không bị filter client ghi đè.
+Output field allowlists must pair with permitted query criteria. Row scope must be applied before counts/aggregations and must not be overridden by client filters.
 
-Với field tổng hợp, chỉ dùng tập dữ liệu được phép và công thức đúng domain. Không tạo một cột tưởng như vô hại nhưng bao gồm giá trị của những dòng bí mật.
+For aggregated fields, use only the permitted dataset and domain-accurate formulas. Do not create a seemingly harmless column that incorporates values from restricted rows.
 
-## 7. Định dạng có những bề mặt rò rỉ khác nhau
+## 7. Formats have different leakage surfaces
 
-### 7.1. CSV và dữ liệu dạng bảng tính
+### 7.1. CSV and spreadsheet data
 
-Allowlist quyết định field nào được xuất, không tự làm nội dung cell an toàn khi mở bằng một ứng dụng bảng tính.
+An allowlist decides which fields are exported, not whether cell contents are safe when opened in a spreadsheet application.
 
-Một giá trị text có thể bị consumer diễn giải thành công thức theo hành vi của nó. Quote đúng cú pháp CSV không tự biến mọi chuỗi thành text vô hại trong bảng tính.
+A text value can be interpreted as a formula by a consumer depending on its behavior. Syntactically correct CSV quoting does not automatically make every string harmless text in spreadsheets.
 
-Cần chính sách serialization theo consumer/hợp đồng, như biểu diễn cell text rõ khi định dạng hỗ trợ hoặc cách xử lý text có thể bị diễn giải ngoài ý định. Không coi đây là lý do bỏ qua allowlist; hai lớp xử lý những rủi ro khác nhau.
+You need serialization policies tailored to the consumer/contract, such as explicit text cell representation where the format supports it, or handling text that could be interpreted unintentionally. Do not treat this as a reason to skip the allowlist; the two layers address different risks.
 
-### 7.2. Workbook có thể chứa dữ liệu ngoài vùng đang nhìn thấy
+### 7.2. Workbooks can contain data outside the visible area
 
-Kiểm soát sheet ẩn, cột ẩn, comment, công thức, named range, pivot/cache dữ liệu và các phần phụ mà template hoặc writer có thể mang theo.
+Control hidden sheets, hidden columns, comments, formulas, named ranges, pivot/data caches, and auxiliary parts that templates or writers might carry along.
 
-Không dùng việc ẩn hoặc thu gọn làm cơ chế loại bỏ field. Nếu dùng lại template, phải biết nó có dữ liệu cũ hoặc liên kết nào, không chỉ kiểm tra header của sheet chính.
+Do not use hiding or collapsing as a mechanism to remove fields. When reusing templates, verify what stale data or links they might hold, rather than inspecting only the main sheet's headers.
 
-### 7.3. JSON, tài liệu và báo cáo có cấu trúc
+### 7.3. JSON, documents, and structured reports
 
-Một exporter JSON có thể vô tình chứa object con đầy đủ; một báo cáo có thể giữ thông tin trong metadata hoặc nội dung không được hiển thị ở view chính.
+A JSON exporter can accidentally include full nested objects; a report can retain data in metadata or content not rendered in the main view.
 
-Không dựa vào CSS, layout hoặc một lớp hiển thị để bảo đảm dữ liệu không có trong artifact. Các renderer phải dùng cùng projection/allowlist và không nhúng source object không cần thiết.
+Do not rely on CSS, layout, or a presentation layer to guarantee data is absent from the artifact. Renderers must use the same projection/allowlist and avoid embedding unnecessary source objects.
 
-### 7.4. Header và tên file cũng là dữ liệu đầu ra
+### 7.4. Headers and filenames are also output data
 
-Dùng nhãn cột có kiểm soát, locale/format được hỗ trợ và tên file được tạo/xử lý phù hợp. Không để người gọi dùng tên field như một đường dẫn tài nguyên hoặc một biểu thức renderer.
+Use controlled column labels, supported locales/formats, and properly generated/sanitized filenames. Do not let callers use a field name as a resource path or a renderer expression.
 
-Không đưa email, tài khoản nhận tiền hoặc thông tin bí mật vào tên file/URL chỉ để tiện tìm kiếm nếu không có nhu cầu và quyền phù hợp.
+Do not put emails, payout accounts, or confidential data into filenames/URLs merely for search convenience without appropriate need and authorization.
 
-## 8. Job bất đồng bộ và thay đổi quyền trong lúc export
+## 8. Asynchronous jobs and permission changes during export
 
-### 8.1. Ghi lại một đặc tả xác định
+### 8.1. Record a deterministic specification
 
-Job cần tham chiếu tenant, requester thực tế, export type, row scope/selection, filter, thứ tự field, representation, format và phiên bản definition/renderer liên quan.
+The job must reference the tenant, actual requester, export type, row scope/selection, filters, field order, representations, format, and relevant definition/renderer versions.
 
-Nếu dùng idempotency, fingerprint phải phản ánh những lựa chọn có ý nghĩa. Cùng key nhưng đổi từ field hạn chế sang field đầy đủ không được nhận một artifact mới ngoài hợp đồng.
+If using idempotency, the fingerprint must reflect meaningful choices. Reusing a key while switching from a restricted field to a full field must not produce a new artifact outside contract.
 
-Không cho một worker tự đọc entity hiện hành rồi dùng mọi field vì plan cũ không có một thuộc tính mới.
+Do not let a worker read the current entity and include all fields just because an older plan lacks a new attribute.
 
-### 8.2. Worker không dùng quyền rộng của mình để mở dữ liệu
+### 8.2. Workers must not use their broad privileges to open up data
 
-Service có thể truy cập nhiều tenant vì nhiệm vụ kỹ thuật, nhưng từng job vẫn phải gắn với kế hoạch được chấp nhận và thẩm quyền cụ thể.
+A service may access multiple tenants for technical reasons, but each job must remain bound to an accepted plan and specific authority.
 
-Consumer cần kiểm tra nguồn job/message, tenant và artifact/operation tương ứng. Một `actorId`, field list hoặc scope tự khai trong message không tự là grant hợp lệ.
+The consumer must verify the job/message origin, tenant, and corresponding artifact/operation. A self-declared `actorId`, field list, or scope in a message is not a valid grant on its own.
 
-### 8.3. Mẫu chọn kiểm tra lại quyền hiện hành bắt buộc
+### 8.3. Pattern requiring re-checking current permissions
 
-Trong mô hình của bài, lúc job chạy cần xác lập lại quyền request export, row/field grant và các điều kiện hiện hành theo contract. Nếu một field không còn được phép, job không xuất field đó bằng quyền service.
+In this lesson's model, at job execution time the worker must re-establish export request permissions, row/field grants, and current conditions per contract. If a field is no longer allowed, the job must not export that field using service privileges.
 
-Có thể chọn thất bại toàn job hoặc tạo representation hạn chế nếu hợp đồng chủ động hỗ trợ. Mẫu strict chọn không công bố artifact nếu plan yêu cầu không còn được phép; không âm thầm tạo báo cáo thiếu mà vẫn báo đã đáp ứng đầy đủ.
+You may choose to fail the entire job or produce a restricted representation if the contract explicitly supports it. The strict pattern chooses not to publish an artifact if the requested plan is no longer permitted; do not silently produce a partial report while claiming it is complete.
 
-Nếu sản phẩm dùng một ủy nhiệm có thời hạn đã chốt lúc nhận job, phải mô tả rõ những điều kiện nào được bảo lưu và giới hạn của nó. Không mặc định mọi export job là quyền đọc vô thời hạn.
+If the product uses a time-bounded delegation fixed at job intake, clearly document which conditions are preserved and its limits. Do not assume every export job is an indefinite read right.
 
-### 8.4. Chunking không tự giải quyết thu hồi giữa chừng
+### 8.4. Chunking does not automatically solve mid-flight revocation
 
-Job dài có thể gặp thay đổi membership, ownership hoặc field policy giữa các chunk. Cần biết đang dùng snapshot dữ liệu nào và quyền được kiểm tra theo điểm/thời gian nào.
+Long-running jobs can encounter membership, ownership, or field policy changes between chunks. Know which data snapshot is used and at which point/time permissions are checked.
 
-Có thể kiểm tra các version/epoch liên quan ở ranh giới theo thiết kế, nhưng một lần recheck cuối không tự tạo bảo đảm thu hồi tức thời toàn cục. Nếu cần cam kết chặt, đường thu hồi và bước công bố/phát dữ liệu phải có giao thức đồng bộ đủ mạnh.
+You can check relevant versions/epochs at boundaries per design, but a single final recheck does not automatically provide global immediate revocation guarantees. If strict guarantees are needed, revocation paths and publish/delivery steps need sufficiently strong synchronization protocols.
 
-Không khóa một transaction lớn vô hạn chỉ để tránh phải định nghĩa semantics cho export dài.
+Do not hold an arbitrarily long large transaction open just to avoid defining semantics for long exports.
 
-### 8.5. Artifact tạm không được công khai trước khi hoàn tất
+### 8.5. Temporary artifacts must not be exposed before completion
 
-Ghi vào vùng staging có quyền phù hợp, không phát URL công khai cho file đang viết. Nếu job bị chặn hoặc thất bại, không để người gọi tải một phần dữ liệu đã được ghi trước đó ngoài contract.
+Write to a staging area with appropriate permissions, and do not issue public URLs for files still being written. If a job is blocked or fails, do not let callers download partially written data outside contract.
 
-Metadata job/artifact cần thể hiện chính xác field plan và trạng thái. Cơ sở dữ liệu và object storage thường là hai ranh giới; xử lý publish, orphan và cleanup theo giao thức thực tế, không giả định một transaction cục bộ rollback được mọi byte đã lưu.
+Job/artifact metadata must accurately reflect the field plan and state. Databases and object storage are typically two separate boundaries; handle publication, orphans, and cleanup according to actual protocols, without assuming a local transaction rolls back all stored bytes.
 
-## 9. Quyền tải, cache và vòng đời artifact
+## 9. Download permissions, caching, and artifact lifecycle
 
-### 9.1. Kiểm tra quyền nhận file, không chỉ người tạo job
+### 9.1. Check permission to receive the file, not just who created the job
 
-Status, metadata và download đều cần quyền phù hợp. Job ID hoặc đường dẫn khó đoán không thay authorization.
+Status, metadata, and download all require appropriate permissions. Unpredictable job IDs or paths do not replace authorization.
 
-Theo chính sách, có thể cần quyền hiện hành đủ với field/row scope đã đóng gói hoặc một capability/ủy nhiệm còn hiệu lực. Chỉ kiểm tra `requesterId` có thể chưa đủ khi chia sẻ hồ sơ đã bị thu hồi hoặc role dữ liệu thay đổi.
+Depending on policy, sufficient current permissions covering the packaged field/row scope or a still-valid capability/delegation may be required. Checking `requesterId` alone can be insufficient when record sharing has been revoked or data roles have changed.
 
-Với artifact lớn, một lựa chọn là làm mất hiệu lực khi các căn cứ quyền/scope liên quan thay đổi rồi yêu cầu tạo lại. Cách khác cần có mô hình kiểm chứng phù hợp. Không khẳng định kiểm tra một role chung luôn chứng minh được quyền trên mọi dòng lịch sử trong file.
+For large artifacts, one option is invalidating them when relevant permission/scope bases change and requiring regeneration. Another approach requires an appropriate verification model. Do not claim that checking a generic role always proves permission over every historical row in the file.
 
-### 9.2. URL có thời hạn là một capability có giới hạn thực tế
+### 9.2. Time-limited URLs are capabilities with practical limits
 
-Nếu phát URL mà chỉ cần nắm giữ là tải được, phải biết phạm vi và thời hạn của nó. Người mất quyền có thể còn dùng URL cũ đến hạn nếu cơ chế không kiểm tra/thu hồi lại.
+If issuing a URL where possession alone enables downloading, understand its scope and expiration. Someone who loses permission can still use an old URL until it expires if the mechanism does not re-check/revoke it.
 
-Không hứa thu hồi tức thời chỉ vì endpoint cấp URL đã kiểm tra quyền tại lúc phát. Muốn kiểm soát khác cần cơ chế phân phối và thu hồi tương ứng.
+Do not promise immediate revocation just because the URL-issuing endpoint checked permissions at issuance time. Achieving different controls requires corresponding distribution and revocation mechanisms.
 
-Không dùng bucket công khai hoặc tên file chứa secret làm hàng rào chính.
+Do not use public buckets or secret filenames as the primary barrier.
 
-### 9.3. Cache/reuse artifact theo đúng plan
+### 9.3. Cache/reuse artifacts strictly by plan
 
-Hai người dùng cùng filter không tự được chia sẻ cùng artifact nếu field grant hoặc row scope khác nhau. Key/cache binding phải phản ánh ngữ cảnh và projection được phép.
+Two users with identical filters must not automatically share an artifact if their field grants or row scopes differ. Cache keys/bindings must reflect the authorized context and projection.
 
-Role được mở rộng sau đó cũng không tự thêm cột vào một artifact đã đóng. Role bị thu hẹp cần xử lý khả năng nhận artifact theo policy, không chỉ dựa vào việc file đã từng tạo hợp lệ.
+Subsequently expanding a role does not automatically add columns to a finalized artifact. Narrowing a role must handle artifact retrieval according to policy, not merely rely on the file having been validly created earlier.
 
-### 9.4. Retention và cleanup không làm mất dấu vết cần thiết
+### 9.4. Retention and cleanup without losing necessary trails
 
-Quy định thời hạn lưu job/file, quyền truy cập vùng tạm và cách dọn artifact lỗi/mồ côi. Audit có thể giữ tham chiếu/digest/field manifest theo nhu cầu mà không giữ toàn bộ dữ liệu xuất vô hạn.
+Define job/file retention periods, staging access permissions, and cleanup for failed/orphaned artifacts. Audits can retain necessary references/digests/field manifests without keeping all exported data indefinitely.
 
-Server không thể thu hồi mọi byte người dùng đã tải hợp lệ trước đó. Cần nói đúng giới hạn, đồng thời chặn các lần tải hoặc chia sẻ mới ngoài hợp đồng.
+The server cannot recall every byte a user previously downloaded validly. State the limits accurately while blocking unauthorized new downloads or sharing.
 
-## 10. Hành vi lỗi, manifest và audit
+## 10. Error behavior, manifests, and auditing
 
-### 10.1. Không fallback sang xuất rộng khi plan lỗi
+### 10.1. Do not fall back to broad exports when a plan fails
 
-Field không được hỗ trợ, renderer không tương thích hoặc không tải được field policy phải không dẫn tới `exportAllProperties` hay `SELECT *` làm phương án dự phòng.
+Unsupported fields, incompatible renderers, or failures to load field policies must not trigger `exportAllProperties` or `SELECT *` as a fallback.
 
-Không đánh dấu hoàn tất một file có field bị bỏ/đổi representation trái contract. Nếu có chế độ best effort, cần định nghĩa rõ và vẫn tuyệt đối không mở rộng quyền dữ liệu.
+Do not mark a file complete if fields were dropped or had their representation changed against contract. If a best-effort mode exists, define it clearly and still never expand data permissions.
 
-### 10.2. Manifest giúp kiểm tra điều gì đã được xuất
+### 10.2. Manifests help verify what was actually exported
 
-Có thể giữ field ID, thứ tự, representation, definition/renderer version, format và các tham chiếu snapshot/scope cần thiết. Số dòng/tổng hợp trong manifest cũng có thể nhạy cảm và cần quyền xem.
+A manifest may record field IDs, order, representations, definition/renderer versions, format, and necessary snapshot/scope references. Row counts or aggregations in a manifest can also be sensitive and require read authorization.
 
-Không lưu nguyên dữ liệu gốc, token hoặc credential vào manifest chỉ để phục vụ truy vết. Digest có thể hỗ trợ kiểm chứng tính toàn vẹn nhưng không tự chứng minh dữ liệu ban đầu được phép xuất.
+Do not store raw source data, tokens, or credentials in a manifest merely for traceability. A digest can help verify integrity, but does not by itself prove the underlying data was authorized for export.
 
-### 10.3. Audit theo cả vòng đời
+### 10.3. Audit across the entire lifecycle
 
-Ghi ai yêu cầu, ai hoặc service nào thực thi, tenant, export type, plan đã được chấp nhận, các thay đổi quyền cần xử lý và việc công bố/tải theo chính sách.
+Record who requested, which user or service executed, the tenant, export type, accepted plan, permission changes handled, and publication/downloads per policy.
 
-Không chỉ log `export success`. Cần phân biệt đã nhận job, đang tạo, artifact sẵn sàng, bị từ chối, hết hạn và đã tải khi có yêu cầu ghi nhận đó.
+Do not just log `export success`. Distinguish job accepted, generating, artifact ready, denied, expired, and downloaded when recording those events is required.
 
-Audit từ chối cần cơ chế không mất theo rollback nghiệp vụ. Lỗi log không được làm field trái quyền đi vào file.
+Denial audits need a mechanism that is not lost when a business transaction rolls back. Logging errors must not cause unauthorized fields to enter the file.
 
-### 10.4. Giới hạn tài nguyên bổ sung
+### 10.4. Additional resource limits
 
-Giới hạn số field, row/range, kích thước artifact, độ sâu quan hệ và số job đồng thời theo nhu cầu. Allowlist không tự làm một export hàng triệu dòng trở nên rẻ.
+Cap field counts, rows/ranges, artifact sizes, relationship depths, and concurrent jobs as needed. An allowlist alone does not make a multi-million-row export cheap.
 
-Không dùng áp lực tải làm lý do bỏ kiểm tra field hoặc chuyển sang renderer tổng quát ít kiểm soát hơn.
+Do not use load pressure as an excuse to skip field checks or switch to a less controlled generic renderer.
 
-## 11. Kiểm thử export field allowlist
+## 11. Testing the export field allowlist
 
-| Tình huống | Kỳ vọng |
+| Situation | Expectation |
 |---|---|
-| Field hợp lệ, đúng quyền và scope | Chỉ xuất representation được cấp |
-| Field ngoài catalog, wildcard hoặc property path | Không reflection/đọc tùy ý; outcome đúng contract |
-| Field tồn tại nhưng actor không được xuất | Không có giá trị nhạy cảm trong artifact hoặc phần phụ |
-| Không có fields | Dùng default explicit, không toàn bộ entity |
-| fields rỗng hoặc lặp | Đúng hợp đồng, không fallback mở rộng |
-| Model/enum có thêm thuộc tính nhạy cảm | Export cũ không tự có cột mới |
-| Masked field và raw field bị tráo | Không dùng grant cho masked để xuất đầy đủ |
-| Quyền field chỉ đúng trên một phần row | Không áp quyền của dòng này cho mọi dòng |
-| Chọn object requester/quan hệ nested | Không serialize toàn bộ entity qua fallback |
-| Filter/sort/group theo field không được phép suy ra | Không tạo kênh rò rỉ ngoài policy |
-| Worker có credential rộng hơn requester | Vẫn chỉ thực thi plan và thẩm quyền được chấp nhận |
-| Mất quyền trước hoặc trong job | Không công bố artifact trái semantics đã chọn |
-| Mất quyền sau tạo, trước tải | Quyền nhận artifact được kiểm tra theo contract |
-| Cùng key nhưng đổi field/order/representation có ý nghĩa | Phát hiện xung đột hoặc xử lý đúng định nghĩa fingerprint |
-| Reuse cache với actor/row scope khác | Không trả file của ngữ cảnh khác |
-| Template có sheet/cột ẩn, comment hoặc dữ liệu cũ | Không mang field ngoài allowlist vào file đầu ra |
-| Giá trị text có thể bị consumer hiểu thành công thức | Được xử lý theo chính sách serialization, không chỉ quote cú pháp |
-| Job lỗi giữa chừng | File tạm không thành đường tải dữ liệu một phần ngoài quyền |
+| Valid field, proper permissions and scope | Only the granted representation is exported |
+| Field outside catalog, wildcard, or property path | No arbitrary reflection/reading; outcome matches contract |
+| Field exists, but actor is not allowed to export it | No sensitive values in the artifact or auxiliary parts |
+| No fields provided | Explicit defaults used, not the entire entity |
+| Empty or duplicate fields | Per contract, no broad fallback |
+| Model/enum adds a new sensitive attribute | Old exports do not automatically include the new column |
+| Masked field and raw field swapped | Grant for masked field cannot be used to export full value |
+| Field permission only valid on some rows | Permission on one row is not applied to all rows |
+| Selecting requester object / nested relation | Does not serialize the full entity via fallback |
+| Filtering/sorting/grouping by disallowed fields | Does not create an inference leak outside policy |
+| Worker has broader credentials than requester | Still executes only the accepted plan and authority |
+| Permission lost before or during job | Does not publish artifact violating chosen semantics |
+| Permission lost after creation, before download | Artifact retrieval permission checked per contract |
+| Same key, but meaningful field/order/representation changed | Conflict detected or handled per fingerprint definition |
+| Reusing cache across different actor/row scope | Does not return a file from another context |
+| Template has hidden sheets/columns, comments, or stale data | Does not carry out-of-allowlist fields into output file |
+| Text values consumers may treat as formulas | Handled per serialization policy, not just syntactic quoting |
+| Job fails mid-way | Temporary files do not become an unauthorized partial download path |
 
-### 11.1. Kiểm tra artifact thực tế, không chỉ header
+### 11.1. Inspect actual artifacts, not just headers
 
-Với mỗi format được hỗ trợ, kiểm tra dữ liệu và các phần phụ liên quan. Một header đúng không chứng minh không có cột ẩn, object nested hoặc metadata thừa.
+For every supported format, inspect data and related auxiliary parts. A correct header does not prove there are no hidden columns, nested objects, or extra metadata.
 
-Kiểm tra cả source field nhạy cảm không xuất hiện dưới alias, trong note, tên file, log hoặc lỗi renderer. Không chỉ tìm một tên cột đã biết.
+Also check that sensitive source fields do not appear under aliases, in notes, filenames, logs, or renderer errors. Do not search only for one known column name.
 
-### 11.2. Fixture cần có dữ liệu được và không được phép
+### 11.2. Fixtures need both permitted and prohibited data
 
-Tạo nhiều tenant/owner, field nhạy cảm riêng biệt và trường hợp quyền theo dòng. Nếu mọi row đều cùng quyền và mọi field đều công khai, writer xuất quá rộng có thể vẫn trông đúng.
+Create multiple tenants/owners, distinct sensitive fields, and row-dependent permission cases. If all rows share the same permissions and all fields are public, an overly broad writer may still appear correct.
 
-Cần positive case cho export hợp lệ, bao gồm representation hạn chế được cấp. Một hệ thống từ chối mọi field không đáp ứng nghiệp vụ.
+Include positive cases for valid exports, including granted restricted representations. A system that rejects every field does not meet business needs.
 
-### 11.3. Kiểm thử vòng đời và version
+### 11.3. Lifecycle and version testing
 
-Điều khiển thời điểm thu hồi quyền, đổi owner hoặc thay catalog/template giữa enqueue, chạy chunk, publish và download. Xác nhận không mở rộng field khi retry hoặc phục hồi job.
+Control the timing of permission revocation, owner changes, or catalog/template updates across enqueue, chunk execution, publication, and download. Confirm that retries or job recovery do not expand fields.
 
-Kiểm tra cơ sở dữ liệu, worker và storage integration phù hợp với kiến trúc. Unit test một danh sách field không chứng minh renderer/template thực sự không chứa dữ liệu khác.
+Test database, worker, and storage integrations matching the architecture. Unit testing a field list alone does not prove the renderer/template truly excludes other data.
 
-## 12. Tự rà soát thiết kế
+## 12. Design self-review
 
-Trước khi cho một loại export hoạt động, hãy trả lời:
+Before enabling an export type, answer:
 
-1. Field catalog có explicit ID, nguồn và representation hay đang lấy mọi property?
-2. Quyền export, row scope và field/row condition có được xét độc lập, đầy đủ không?
-3. Default, danh sách rỗng, unknown field, wildcard và nested path được xử lý thế nào?
-4. Masked representation có bị mở lại thành raw bằng một cờ input không?
-5. Query và writer có chỉ lấy/ghi dữ liệu cần thiết cho plan không?
-6. Format/template có bề mặt ẩn hoặc dữ liệu cũ ngoài sheet/view chính không?
-7. Worker, retry và thay đổi quyền có giữ nguyên giới hạn dữ liệu được cấp không?
-8. Artifact tạm, publish, cache và download có hợp đồng quyền rõ không?
-9. Manifest/audit có nói được những field nào thực sự đã xuất mà không chứa bí mật thừa không?
-10. Test có kiểm tra nội dung artifact thật qua toàn bộ vòng đời, thay vì chỉ kiểm tra header hoặc DTO không?
+1. Does the field catalog have explicit IDs, sources, and representations, or is it pulling all properties?
+2. Are export permission, row scope, and field/row conditions evaluated independently and thoroughly?
+3. How are defaults, empty lists, unknown fields, wildcards, and nested paths handled?
+4. Can a masked representation be reopened to raw via an input flag?
+5. Do queries and writers fetch/write only the data needed for the plan?
+6. Do formats/templates have hidden surfaces or stale data outside the main sheet/view?
+7. Do workers, retries, and permission changes preserve the granted data boundaries?
+8. Do temporary artifacts, publication, caching, and downloads have clear permission contracts?
+9. Do manifests/audits tell which fields were actually exported without leaking extra secrets?
+10. Do tests inspect actual artifact contents across the entire lifecycle, rather than checking only headers or DTOs?
 
-Export field allowlist có giá trị khi giới hạn được giữ từ yêu cầu, projection và renderer tới artifact cuối cùng và người nhận. Cột không được cấp phép phải không trở thành dữ liệu có thể lấy ra, kể cả qua nested object, template, cache hoặc một worker có quyền rộng hơn.
+An export field allowlist is valuable when limits are preserved from the request, projection, and renderer through to the final artifact and recipient. Ungranted columns must not become extractable data, whether through nested objects, templates, caches, or a worker with broader permissions.

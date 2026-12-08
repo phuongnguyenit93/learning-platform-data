@@ -1,294 +1,294 @@
-# Credit expiration: Bảo vệ quy tắc hết hạn credit
+# Credit expiration: Protecting credit expiration rules
 
-## 1. Hết hạn credit là một quy tắc nghiệp vụ
+## 1. Credit expiration is a business rule
 
-Trong chương **Credit Rules**, credit expiration xác định thời điểm một khoản credit không còn được sử dụng. Credit trong bài là đơn vị nội bộ của sản phẩm, chẳng hạn điểm thưởng, lượt dùng API hoặc số dư khuyến mại. Những chính sách dưới đây là giả định thiết kế cho ví dụ; từng sản phẩm phải xác định chính sách của mình trước khi triển khai.
+In the **Credit Rules** chapter, credit expiration determines when a credit grant can no longer be used. Credits in this lesson are internal product units, such as reward points, API usage calls, or promotional balances. The policies below are design assumptions for the example; each product must define its own policy before implementation.
 
-Bài thuộc phạm vi **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**: bảo vệ quy tắc nghiệp vụ khỏi việc bỏ qua bước xử lý, sửa dữ liệu, dùng sai quyền hoặc gửi yêu cầu trùng. Với credit expiration, lỗi bảo mật có thể xuất hiện dù request có JSON hợp lệ và người gọi đã đăng nhập.
+This lesson falls under **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**: protecting business rules against step skipping, data tampering, improper permissions, or duplicate requests. With credit expiration, security flaws can appear even when the request has valid JSON and an authenticated caller.
 
-Ví dụ: một ví còn 100 credit có hạn đến 10:00. Giao diện ẩn số dư lúc 10:00 nhưng API thanh toán vẫn chấp nhận vì tác vụ hết hạn chạy lúc 10:05. Người dùng gọi thẳng API trong khoảng này đã sử dụng được credit ngoài chính sách. Lỗi nằm ở quyết định nghiệp vụ trên máy chủ.
+Example: a wallet has 100 credits expiring at 10:00. The UI hides the balance at 10:00, yet the payment API still accepts it because the expiration job runs at 10:05. A user calling the API directly during that window spends credits outside policy. The bug lies in server-side business decision logic.
 
-Sau bài này, bạn cần có khả năng:
+After this lesson, you should be able to:
 
-- Viết bất biến về thời gian, số lượng và quyền sở hữu của credit.
-- Mô hình hóa vòng đời credit và giữ chỗ bằng state machine.
-- Đặt kiểm tra hết hạn cùng thay đổi số dư trong một transaction.
-- Ngăn chi tiêu đồng thời, xử lý lặp và hoàn tiền làm sống lại credit.
-- Thiết kế kiểm thử cho thời điểm biên, job trễ và các chuỗi thao tác có chủ đích.
+- Write invariants for credit timing, quantities, and ownership.
+- Model credit and reservation lifecycles using state machines.
+- Place expiration checks together with balance updates inside a single transaction.
+- Prevent concurrent spending, duplicate processing, and refunds from resurrecting expired credits.
+- Design tests for boundary timestamps, delayed jobs, and deliberate operation sequences.
 
-## 2. Ví dụ xuyên suốt: một ví có nhiều lô credit
+## 2. Running example: a wallet with multiple credit lots
 
-Một lần cấp credit tạo một **lô** riêng, gọi là credit lot. Không gộp các lô có hạn khác nhau thành một số dư duy nhất rồi làm mất nguồn gốc.
+Each credit grant creates a separate **lot**, called a credit lot. Do not merge lots with different expirations into a single balance and lose provenance.
 
-Ví `W1` của khách hàng `U1`, trong tenant `T1`, có:
+Wallet `W1` of customer `U1`, in tenant `T1`, holds:
 
-| Lô | Credit chưa tiêu thụ | Bắt đầu có hiệu lực | Hết hạn |
+| Lot | Unconsumed credits | Effective start | Expires at |
 | --- | ---: | --- | --- |
 | A | 70 | 2026-11-01T00:00:00Z | 2026-11-22T10:00:00Z |
 | B | 50 | 2026-11-01T00:00:00Z | 2026-12-01T00:00:00Z |
 
-Tại `2026-11-22T09:00:00Z`, ví có thể dùng 120 credit nếu không có giữ chỗ. Nếu chi 80 theo quy tắc **FEFO — First Expiring, First Out**, hệ thống lấy 70 từ A và 10 từ B. B còn 40.
+At `2026-11-22T09:00:00Z`, the wallet can use 120 credits if there are no reservations. When spending 80 under **FEFO — First Expiring, First Out**, the system takes 70 from A and 10 from B. B has 40 remaining.
 
-Nếu chưa có giao dịch nào, tại đúng `2026-11-22T10:00:00Z`, A không còn dùng được và số dư khả dụng chỉ còn 50. Kết quả phải đúng ngay cả khi chưa có job nào cập nhật trạng thái A.
+If no transactions occur, at exact `2026-11-22T10:00:00Z`, A is no longer usable and the available balance drops to 50. This outcome must be accurate even before any job updates A's status.
 
-FEFO là chính sách phân bổ được chọn trong ví dụ, không phải yêu cầu bắt buộc cho mọi sản phẩm. Nó giúp dùng lô sắp hết hạn trước và giữ được dấu vết lô nào tài trợ cho từng giao dịch.
+FEFO is the allocation policy chosen for this example, not a mandatory requirement for all products. It consumes soon-to-expire lots first and preserves traceability of which lots funded each transaction.
 
-## 3. Chốt hợp đồng thời gian trước khi viết code
+## 3. Lock down the time contract before writing code
 
-### 3.1. Khoảng hiệu lực có điểm cuối loại trừ
+### 3.1. Validity interval with an exclusive endpoint
 
-Trong bài, mỗi lô có hai mốc bắt buộc:
+In this lesson, each lot has two mandatory bounds:
 
 ~~~text
 valid_from <= decision_at < expires_at
 ~~~
 
-`decision_at` là thời điểm máy chủ ra quyết định nghiệp vụ theo quy trình transaction ở phần sau. Tại đúng `expires_at`, credit đã hết hạn.
+`decision_at` is the timestamp when the server makes the business decision per the transaction flow below. At exact `expires_at`, the credits have expired.
 
-| Thời điểm xét | Kết quả với lô hết hạn lúc 10:00:00Z |
+| Evaluated time | Outcome for a lot expiring at 10:00:00Z |
 | --- | --- |
-| 09:59:59.999999Z | Có thể dùng nếu các điều kiện khác hợp lệ |
-| 10:00:00.000000Z | Hết hạn |
-| 10:00:00.000001Z | Hết hạn |
+| 09:59:59.999999Z | Usable if other conditions are valid |
+| 10:00:00.000000Z | Expired |
+| 10:00:00.000001Z | Expired |
 
-Thống nhất độ chính xác thời gian giữa DB, ứng dụng và kiểm thử. Nếu cột lưu đến microsecond, dùng các mốc biên biểu diễn được ở độ chính xác đó; không xây kỳ vọng trên phần nanosecond đã bị làm tròn khi ghi dữ liệu.
+Standardize timestamp precision across the DB, application, and tests. If a column stores up to microseconds, use boundary values representable at that precision; do not build expectations on nanoseconds truncated when persisted.
 
-### 3.2. “Đến hết ngày” cần múi giờ nghiệp vụ
+### 3.2. "End of day" requires a business timezone
 
-Nếu chính sách ghi “dùng đến hết ngày 22/11/2026 theo giờ Việt Nam”, có thể biểu diễn hạn là:
+If a policy states "valid through the end of 22/11/2026 Vietnam time", the deadline can be represented as:
 
 ~~~text
 2026-11-23T00:00:00+07:00
 = 2026-11-22T17:00:00Z
 ~~~
 
-Dùng đầu ngày kế tiếp làm cận loại trừ giúp tránh tự ghép chuỗi `23:59:59.999`. Khi cấp lô, chuyển quy tắc ngày và múi giờ thành một instant cụ thể, đồng thời lưu phiên bản chính sách để giải thích cách tính.
+Using the start of the next day as an exclusive upper bound avoids manually concatenating `23:59:59.999`. When issuing a lot, convert the date and timezone rule into a concrete instant and store the policy version to explain the calculation.
 
-“30 ngày” cũng cần được phân biệt: thời lượng cố định hay số ngày lịch trong một múi giờ xác định. Không lấy múi giờ trình duyệt, cấu hình mặc định của từng máy hoặc việc đổi múi giờ hồ sơ để tính lại hạn của lô đã cấp.
+"30 days" must also be clarified: fixed duration or calendar days in a specific timezone. Never use the browser's timezone, per-host default configs, or profile timezone changes to recompute the expiration of an already-granted lot.
 
-### 3.3. Chính sách được dùng trong bài
+### 3.3. Policy choices used in this lesson
 
-| Câu hỏi | Quyết định |
+| Question | Decision |
 | --- | --- |
-| Nguồn thời gian có thẩm quyền? | DB chính; lấy sau khi đã có các khóa nghiệp vụ cần thiết |
-| Request đến trước hạn nhưng chờ khóa qua hạn? | Xét theo thời điểm sau khi có khóa |
-| Transaction được chấp nhận trước hạn nhưng commit sau hạn? | Chấp nhận nếu transaction commit; điểm xét là `decision_at` |
-| Giữ chỗ có kéo dài hạn lô không? | Không; deadline không vượt hạn của bất kỳ lô nguồn nào |
-| Hoàn tiền có tạo thời hạn mới không? | Không; giữ nguồn gốc và hạn ban đầu |
-| Job hết hạn trễ? | Quyết định chi tiêu vẫn kiểm tra thời gian tại máy chủ |
-| Người dùng được gửi `expires_at` để sửa lô? | Không; hạn do chính sách máy chủ xác định |
-| Lô không hết hạn? | Ngoài mô hình ví dụ; nếu có phải biểu diễn bằng chính sách riêng |
+| Authoritative time source? | Primary DB; read after acquiring necessary business locks |
+| Request arrives before expiry but waits on a lock past expiry? | Evaluated at the post-lock acquisition timestamp |
+| Transaction accepted before expiry but commits after expiry? | Accepted if transaction commits; decision point is `decision_at` |
+| Does reserving extend lot expiry? | No; deadline never exceeds the expiration of any source lot |
+| Does a refund grant a new expiration? | No; preserves original source and expiration |
+| Expiration job runs late? | Spending decisions still verify server time |
+| May users submit `expires_at` to modify a lot? | No; expiration is determined by server policy |
+| Non-expiring lots? | Outside this example model; if needed, model with a distinct policy |
 
-Sản phẩm có thể chọn giữ chỗ trước hạn và cho phép thanh toán sau hạn. Khi đó, đây là một quyền nghiệp vụ riêng: cần giới hạn thời gian giữ, mục đích sử dụng và điều kiện capture. Không để hành vi đó hình thành ngẫu nhiên từ việc thiếu kiểm tra.
+A product may choose to allow reserving before expiry and settling after expiry. If so, that is a separate business entitlement: cap hold duration, purpose, and capture conditions. Never let that behavior arise accidentally from missing checks.
 
-## 4. Các business invariant cần bảo vệ
+## 4. Business invariants to protect
 
-### 4.1. Thời gian và quyền theo đối tượng
+### 4.1. Timing and object-level permissions
 
-Một khoản credit chỉ được đưa vào phân bổ mới khi đồng thời thỏa mãn:
+Credits may be included in a new allocation only when all hold simultaneously:
 
-1. Lô thuộc đúng ví, tenant và chủ thể được phép sử dụng.
-2. Lô đã có hiệu lực và chưa hết hạn tại `decision_at`.
-3. Lô chưa bị thu hồi hoặc bị khóa theo chính sách.
-4. Phần được chọn chưa bị tiêu thụ hoặc giữ cho giao dịch khác.
-5. Loại credit phù hợp với sản phẩm, đơn hàng và mục đích sử dụng.
+1. The lot belongs to the right wallet, tenant, and authorized principal.
+2. The lot is effective and not expired at `decision_at`.
+3. The lot has not been revoked or frozen per policy.
+4. The selected portion is not already consumed or held for another transaction.
+5. The credit type matches the product, order, and intended purpose.
 
-Đăng nhập thành công không chứng minh người gọi có quyền dùng `wallet_id`, `lot_id`, `reservation_id` hoặc `order_id` do họ gửi. Mỗi đối tượng phải được kiểm tra trong ngữ cảnh quyền của thao tác hiện tại.
+Successful login does not prove the caller has permission to use a `wallet_id`, `lot_id`, `reservation_id`, or `order_id` they send. Every object must be verified within the authorization context of the current operation.
 
-### 4.2. Số lượng
+### 4.2. Quantities
 
-Với mỗi lô:
+For each lot:
 
 ~~~text
 0 <= held_amount <= remaining_amount
 ~~~
 
-Trong đó:
+Where:
 
-- `remaining_amount` là lượng chưa bị tiêu thụ hoặc ghi giảm vì hết hạn; nó bao gồm phần đang giữ chỗ.
-- `held_amount` là tổng phân bổ của các reservation còn được lưu ở trạng thái `HELD`.
-- Giữ chỗ tăng `held_amount`, không trừ `remaining_amount`.
-- Capture giảm cả hai lượng bằng phần giữ chỗ được tiêu thụ.
-- Release chỉ giảm phần giữ chỗ; không cộng thêm `remaining_amount`.
+- `remaining_amount` is the amount not yet consumed or written off as expired; it includes the reserved portion.
+- `held_amount` is the sum of allocations from reservations still stored in the `HELD` state.
+- Reserving increases `held_amount` without subtracting `remaining_amount`.
+- Capturing reduces both quantities by the consumed reservation amount.
+- Releasing reduces only `held_amount`; it never adds to `remaining_amount`.
 
-Dùng đơn vị nguyên nhỏ nhất phù hợp với sản phẩm. Nếu cho phép phần lẻ, dùng biểu diễn thập phân cố định và quy tắc làm tròn rõ ràng. Kiểm tra số dương và tràn số; không để số âm biến một thao tác chi thành thao tác cộng credit.
+Use the smallest integer unit appropriate for the product. If fractions are allowed, use fixed decimal representation and explicit rounding rules. Check positivity and overflow; never let negative numbers turn a spend into a credit top-up.
 
-### 4.3. Số dư khả dụng có thời điểm
+### 4.3. Time-dependent available balance
 
-Có thể định nghĩa:
+This can be defined as:
 
 ~~~text
 eligible(lot, t) =
     lot.valid_from <= t
     AND t < lot.expires_at
-    AND lot được phép sử dụng theo chính sách
+    AND lot is permitted by policy
 
 live_held(lot, t) =
-    tổng phân bổ trên lot của reservation lưu là HELD
-    và t < reservation.deadline
+    sum of allocations on lot for reservations stored as HELD
+    where t < reservation.deadline
 
 available(wallet, t) =
     SUM(remaining_amount(lot) - live_held(lot, t))
-    trên các lot eligible tại t
+    over lots eligible at t
 ~~~
 
-Reservation trong ví dụ có `deadline` không vượt hạn của các lô nguồn. Một reservation có thể vẫn được lưu là `HELD` sau deadline nếu chưa được dọn; khi đó nó không còn hiệu lực nghiệp vụ.
+Reservations in this example have a `deadline` no later than their source lots' expirations. A reservation may remain stored as `HELD` past its deadline until cleaned up; at that point it no longer has business effect.
 
-Vì vậy, cột tổng hợp `held_amount` có thể tạm chứa giữ chỗ đã quá hạn. Trước khi dùng cột này để cấp phát hoặc capture, transaction phải giải phóng giữ chỗ quá hạn trong ví. API chỉ đọc có thể tính `live_held` trực tiếp. Hai cách phải cho cùng kết quả tại cùng thời điểm và cùng trạng thái dữ liệu.
+Consequently, the aggregate `held_amount` column may temporarily include overdue holds. Before using this column to allocate or capture, the transaction must release overdue holds in the wallet. Read-only APIs can compute `live_held` directly. Both methods must yield the same result for the same timestamp and data state.
 
-Số dư cache giúp hiển thị nhanh nhưng không phải bằng chứng đủ điều kiện thanh toán.
+Cached balances speed up display but are never proof of payment eligibility.
 
-### 4.4. Ghi nhận và xử lý lặp
+### 4.4. Recording and duplicate handling
 
-- Một command thành công chỉ tạo một hiệu ứng nghiệp vụ.
-- Cùng một phần credit không được vừa chi tiêu vừa ghi giảm hết hạn.
-- Một reservation chỉ được đi đến một kết quả cuối cùng.
-- Tổng hoàn cho từng phân bổ không vượt phần đã chi trừ các lần hoàn trước.
-- Mỗi bút toán truy được về ví, lô, thao tác và chính sách liên quan.
-- Thay đổi số dư, ledger, trạng thái command và ý định phát sự kiện được commit hoặc rollback cùng nhau.
+- One successful command produces only one business effect.
+- The exact same portion of credit cannot be both spent and written off as expired.
+- A reservation reaches at most one terminal outcome.
+- Total refunds per allocation never exceed spent minus prior refunds.
+- Every entry traces back to the wallet, lot, operation, and relevant policy.
+- Balance updates, ledger entries, command state, and event intents commit or roll back together.
 
-## 5. Mô hình dữ liệu và state machine
+## 5. Data model and state machines
 
-### 5.1. Các đối tượng tối thiểu
+### 5.1. Minimal objects
 
-| Đối tượng | Trường hoặc quan hệ đáng chú ý | Vai trò |
+| Object | Notable fields or relationships | Role |
 | --- | --- | --- |
-| `wallet` | `id`, `tenant_id`, `owner_id`, trạng thái | Ranh giới quyền và điểm khóa chung |
-| `credit_lot` | Ví, lượng cấp, lượng còn lại, lượng giữ, `valid_from`, `expires_at`, `policy_version` | Giữ nguồn gốc và hạn từng lô |
-| `credit_reservation` | Ví, đơn hàng, trạng thái, `deadline` | Giữ credit cho một mục đích |
-| `credit_allocation` | Reservation hoặc spend, lô nguồn, lượng phân bổ, phần đã hoàn | Gắn giao dịch với các lô |
-| `credit_ledger` | Loại nghiệp vụ, lượng, lô, command, thời điểm xét | Giải thích thay đổi số dư |
-| `credit_command` | Ví, loại thao tác, idempotency key, hash nội dung, kết quả | Nhận diện retry |
-| `outbox_event` | Mã sự kiện, command, payload | Ghi ý định phát sự kiện cùng transaction |
+| `wallet` | `id`, `tenant_id`, `owner_id`, status | Authorization boundary and shared lock point |
+| `credit_lot` | Wallet, granted amount, remaining, held, `valid_from`, `expires_at`, `policy_version` | Preserves provenance and expiration per lot |
+| `credit_reservation` | Wallet, order, status, `deadline` | Holds credits for one purpose |
+| `credit_allocation` | Reservation or spend, source lot, allocated amount, refunded amount | Links transactions to lots |
+| `credit_ledger` | Operation type, amount, lot, command, decision timestamp | Explains balance changes |
+| `credit_command` | Wallet, operation type, idempotency key, content hash, result | Identifies retries |
+| `outbox_event` | Event ID, command, payload | Records event emission intent inside transaction |
 
-Khóa ngoại và ràng buộc tenant/ví phải ngăn liên kết chéo, chẳng hạn reservation của ví A tham chiếu lô của ví B. Ràng buộc số học và unique key ở DB bổ sung cho kiểm tra tại tầng dịch vụ.
+Foreign keys and tenant/wallet constraints must prevent cross-links, such as wallet A's reservation referencing wallet B's lot. Database arithmetic constraints and unique keys complement service-layer checks.
 
-Không gắn `HELD` làm trạng thái duy nhất của cả lô: một lô có thể vừa có 20 credit giữ chỗ vừa có 50 credit khả dụng. Trạng thái reservation và lượng giữ chỗ mô tả phần này chính xác hơn.
+Never use `HELD` as the sole status of an entire lot: a lot can simultaneously have 20 reserved credits and 50 available credits. Reservation status and held quantities describe this accurately.
 
-### 5.2. Trạng thái suy ra khác trạng thái lưu sẵn
+### 5.2. Derived state versus persisted state
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Scheduled
-    Scheduled --> Active: Đến valid_from
-    Active --> Depleted: Phần còn lại bằng 0
-    Active --> Expired: Đến expires_at
-    Scheduled --> Revoked: Thu hồi hợp lệ
-    Active --> Revoked: Thu hồi hợp lệ
+    Scheduled --> Active: Reaches valid_from
+    Active --> Depleted: Remaining reaches 0
+    Active --> Expired: Reaches expires_at
+    Scheduled --> Revoked: Valid revocation
+    Active --> Revoked: Valid revocation
 ~~~
 
-Sơ đồ thể hiện trạng thái nghiệp vụ suy ra. Không bắt buộc job cập nhật cột `status` đúng ngay từng thời điểm. Nếu cột vẫn ghi `ACTIVE` nhưng `decision_at >= expires_at`, lô vẫn hết hạn.
+The diagram illustrates derived business state. A job is not required to update the `status` column at every instant. If the column still reads `ACTIVE` while `decision_at >= expires_at`, the lot is still expired.
 
-`Depleted` nghĩa là không còn lượng để sử dụng ở thời điểm xét. Nếu cho phép hoàn tiền trước hạn, một bút toán hoàn hợp lệ có thể làm lô có lượng trở lại. Việc đó phải qua luồng hoàn tiền, không phải sửa trực tiếp trạng thái.
+`Depleted` means no usable amount remains at evaluation time. If refunds are allowed prior to expiration, a valid refund entry can restore usable amount to the lot. That must go through the refund workflow, not a direct status edit.
 
-### 5.3. Vòng đời giữ chỗ
+### 5.3. Reservation lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Held
-    Held --> Captured: Xác nhận khi còn hiệu lực
-    Held --> Released: Hủy giữ chỗ hợp lệ
-    Held --> TimedOut: Đạt deadline
+    Held --> Captured: Confirmed while valid
+    Held --> Released: Valid reservation cancellation
+    Held --> TimedOut: Reached deadline
     Captured --> [*]
     Released --> [*]
     TimedOut --> [*]
 ~~~
 
-Máy chủ tính:
+The server calculates:
 
 ~~~text
 deadline = min(
-    decision_at + thời_gian_giữ_tối_đa,
-    expires_at của tất cả lô đã phân bổ
+    decision_at + max_hold_duration,
+    expires_at across all allocated lots
 )
 ~~~
 
-Nếu dùng nhiều lô, ví dụ chọn một deadline chung theo lô hết hạn sớm nhất. Mô hình cho phép từng phần có deadline riêng cần thêm quy tắc capture một phần và tính lại lượng còn thiếu.
+When spanning multiple lots, for example pick one shared deadline from the earliest-expiring lot. Models allowing per-portion deadlines need additional partial-capture rules and shortfall recalculation.
 
-Tại deadline, reservation không còn được capture, dù bản ghi chưa được job đổi sang `TIMED_OUT`. Chuyển trạng thái cuối cùng phải kiểm tra điều kiện trong transaction.
+At the deadline, a reservation can no longer be captured even if a job has not yet transitioned the row to `TIMED_OUT`. Terminal state transitions must check conditions inside the transaction.
 
-## 6. Những chuỗi lạm dụng cần nhận diện
+## 6. Abuse sequences to recognize
 
-| Chuỗi thao tác | Mục đích lạm dụng | Điểm bảo vệ |
+| Operation sequence | Abuse goal | Defense point |
 | --- | --- | --- |
-| Gửi `expires_at` xa hơn, `status=ACTIVE` hoặc thời gian máy khách | Tự gia hạn | DTO cho phép rõ từng trường; máy chủ tự xác định hạn |
-| Mở trang trước hạn, gọi API sau hạn | Dùng kết quả kiểm tra cũ | Kiểm tra lại trong transaction ghi |
-| Gửi hai request chi tiêu song song | Tiêu cùng credit hai lần | Khóa ví và cập nhật có điều kiện |
-| Giữ chỗ sát hạn, capture sau hạn | Kéo dài quyền sử dụng | Deadline bị chặn bởi hạn lô; kiểm tra khi capture |
-| Hủy giữ chỗ sau hạn | Cộng lại credit hết hạn | Release không tạo lô mới hoặc tăng lượng khả dụng |
-| Mua trước hạn rồi hoàn sau hạn | Đổi credit sắp hết hạn thành credit mới | Truy nguồn phân bổ và giữ hạn ban đầu |
-| Retry spend hoặc callback nhiều lần | Nhân hiệu ứng | Idempotency và unique theo nghiệp vụ gốc |
-| Chạy lại job hết hạn | Ghi giảm hai lần | Cập nhật lượng và ledger nguyên tử |
-| Đổi ví hoặc reservation trong request | Dùng credit của người khác | Kiểm tra quyền theo đối tượng và tenant |
-| Gọi gia hạn trực tiếp hoặc tự phê duyệt | Bỏ qua kiểm soát quản trị | Quyền riêng, phê duyệt, kiểm tra phiên bản |
-| Gửi `occurred_at` cũ trong callback | Giả giao dịch trước hạn | Không dùng timestamp bên gọi tự khai làm thời gian xét |
+| Send later `expires_at`, `status=ACTIVE`, or client time | Self-extend expiration | Explicit DTO allowlist; server determines expiration |
+| Open page before expiry, call API after expiry | Use stale check result | Re-check inside the write transaction |
+| Send two parallel spend requests | Spend same credits twice | Lock wallet and conditionally update |
+| Reserve near expiry, capture after expiry | Extend usage window | Deadline capped by lot expiry; checked on capture |
+| Cancel reservation after expiry | Re-credit expired funds | Release does not create a new lot or raise available funds |
+| Buy before expiry then refund after expiry | Exchange expiring credits for fresh ones | Trace allocation provenance and preserve original expiry |
+| Retry spend or callbacks repeatedly | Multiply effects | Idempotency and uniqueness on original business entity |
+| Re-run expiration job | Write off twice | Atomic quantity updates and ledger |
+| Substitute wallet or reservation in request | Use someone else's credits | Object-level and tenant authorization |
+| Call extend directly or self-approve | Bypass governance controls | Separate permissions, approval, version checks |
+| Send backdated `occurred_at` in callback | Fake pre-expiry transaction | Never use caller-asserted timestamps as evaluation time |
 
-Tái hiện những tình huống này trong môi trường kiểm thử do nhóm phát triển kiểm soát, bằng tài khoản và dữ liệu thử nghiệm.
+Reproduce these scenarios in a developer-controlled test environment using test accounts and test data.
 
-## 7. Transaction để chi tiêu an toàn
+## 7. Transactions for safe spending
 
-### 7.1. Một giao thức khóa nhất quán
+### 7.1. A consistent locking protocol
 
-Ví dụ dùng một DB chính và khóa hàng `wallet` để tuần tự hóa các thay đổi credit của cùng ví. Cấp credit, spend, reserve, capture, release, refund, expire và extend đều phải đi qua cùng giao thức.
+The example uses a primary DB and locks the `wallet` row to serialize credit changes on the same wallet. Grant, spend, reserve, capture, release, refund, expire, and extend must all pass through the same protocol.
 
-Trong PostgreSQL, `SELECT ... FOR UPDATE` khóa các hàng được chọn, khiến thao tác ghi hoặc khóa xung đột phải chờ. Trong luồng thông thường, khóa được giữ tới khi transaction kết thúc. Xem [tài liệu khóa hàng PostgreSQL 18](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
+In PostgreSQL, `SELECT ... FOR UPDATE` locks selected rows, causing conflicting writes or locks to wait. Under normal flow, locks are held until the transaction ends. See [PostgreSQL 18 row locking docs](https://www.postgresql.org/docs/18/explicit-locking.html#LOCKING-ROWS).
 
-Khóa ví có tác dụng vì mọi writer cùng tuân thủ giao thức; khóa hàng cha không tự động khóa toàn bộ lô con. Một job bỏ qua khóa ví có thể phá vỡ thiết kế.
+Wallet locking works because all writers follow the protocol; locking a parent row does not automatically lock all child lots. A single job bypassing the wallet lock can break the design.
 
-Quy định thứ tự khóa: ví trước, reservation/command theo thứ tự thống nhất, rồi lô theo ID ổn định. Nếu một nghiệp vụ thật sự cần nhiều ví, khóa các ví theo ID ổn định trước khi khóa đối tượng con. Không giữ khóa DB khi chờ dịch vụ mạng.
+Lock ordering rule: wallet first, reservation/command in a uniform order, then lots in stable ID order. If an operation genuinely spans multiple wallets, lock wallets by stable ID order before locking child objects. Do not hold DB locks while waiting on network services.
 
-### 7.2. Lấy thời gian sau khi đã chờ khóa
+### 7.2. Reading time after waiting for locks
 
-PostgreSQL phân biệt `CURRENT_TIMESTAMP`/`now()` theo thời điểm bắt đầu transaction và `clock_timestamp()` theo thời gian thực tại lúc gọi. Transaction chờ lâu có thể nhận một mốc cũ nếu dùng `now()` để xét hạn. Xem [tài liệu thời gian PostgreSQL 18](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
+PostgreSQL distinguishes `CURRENT_TIMESTAMP`/`now()` at transaction start from `clock_timestamp()` at invocation time. A transaction waiting long for a lock could read a stale timestamp if using `now()` for expiry checks. See [PostgreSQL 18 date/time docs](https://www.postgresql.org/docs/18/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT).
 
-Ví dụ chọn lấy một `clock_timestamp()` sau khi có các khóa cần thiết, rồi dùng cùng giá trị `decision_at` cho toàn bộ quyết định. Không gọi đồng hồ riêng cho từng lô trong cùng phép phân bổ.
+The example reads `clock_timestamp()` once after acquiring required locks, then uses that single `decision_at` across the entire decision. Do not invoke the clock separately per lot within the same allocation.
 
-Việc chọn mốc đó làm điểm phân xử là chính sách ứng dụng. Nó không bảo đảm thời gian vật lý lúc commit hoặc lúc giao hàng còn trước hạn. Cần giới hạn thời gian transaction và tránh công việc chậm trong khoảng giữ khóa.
+Choosing that instant as the arbitration point is an application policy. It does not guarantee physical commit or delivery time remains before expiry. Keep transactions short and avoid slow work while holding locks.
 
-### 7.3. Luồng chi tiêu trực tiếp
+### 7.3. Direct spend flow
 
-Đây là giả mã điều phối, không phải một hàm có thể sao chép và chạy ngay:
+This is orchestration pseudocode, not a copy-pasteable runnable function:
 
 ~~~text
-BEGIN transaction trên DB chính
+BEGIN transaction on primary DB
 
-1. Khóa wallet theo (tenant_id, wallet_id).
-   Kiểm tra quyền dùng ví và quan hệ với đơn hàng.
-   Không để kết quả làm lộ ví thuộc người khác.
+1. Lock wallet by (tenant_id, wallet_id).
+   Verify wallet usage permission and order relationship.
+   Do not let errors leak wallets belonging to others.
 
-2. Tìm credit_command theo (tenant_id, wallet_id, operation, idempotency_key).
-   Nếu đã có:
-       khác hash nội dung -> từ chối xung đột;
-       cùng nội dung -> trả kết quả đã lưu, không chi tiêu lần nữa.
+2. Look up credit_command by (tenant_id, wallet_id, operation, idempotency_key).
+   If found:
+       different content hash -> reject conflict;
+       same content -> return stored result, do not spend again.
 
-3. Khóa đối tượng liên quan theo thứ tự quy định.
-   Đọc decision_at từ DB sau khi đã có khóa.
-   Giải phóng reservation đã quá deadline.
-   Vật chất hóa phần hết hạn cần thiết trong ví.
+3. Lock related objects in defined order.
+   Read decision_at from DB after acquiring locks.
+   Release reservations past deadline.
+   Materialize necessary expirations in the wallet.
 
-4. Xác định amount từ dữ liệu đơn hàng đáng tin cậy.
-   Kiểm tra amount > 0, loại credit và mục đích sử dụng.
-   Chọn lô hợp lệ tại decision_at theo FEFO.
-   Không đủ -> lưu kết quả từ chối theo hợp đồng command.
+4. Determine amount from trusted order data.
+   Verify amount > 0, credit type, and intended purpose.
+   Select eligible lots at decision_at using FEFO.
+   Insufficient -> save decline outcome per command contract.
 
-5. Phân bổ amount vào các lô.
-   Giảm remaining_amount từng lô bằng cập nhật có điều kiện.
-   Sai số hàng cập nhật mong đợi -> rollback toàn bộ.
-   Không để lại phân bổ hoặc ghi giảm một phần.
+5. Allocate amount across lots.
+   Decrease remaining_amount per lot via conditional update.
+   Unexpected affected row count -> roll back completely.
+   Never leave partial allocations or partial write-downs.
 
-6. Ghi allocation, ledger, kết quả command và outbox_event.
-   Unique theo đơn hàng/loại thanh toán ngăn chi trùng
-   ngay cả khi bên gọi đổi idempotency key.
+6. Write allocation, ledger, command result, and outbox_event.
+   Uniqueness by order/payment type prevents double spend
+   even if caller changes idempotency key.
 
 COMMIT
-Chỉ trả thành công sau khi commit thành công.
+Return success only after commit succeeds.
 ~~~
 
-Ví dụ coi kết quả từ chối được lưu là kết quả cuối của command đó. Nếu số dư thay đổi và người dùng muốn thử lại như thao tác mới, cần command mới theo hợp đồng API. Lỗi hạ tầng làm rollback không được biến thành kết quả nghiệp vụ đã hoàn tất.
+The example treats a stored decline as that command's final result. If balances change and the user wants to retry as a new operation, a new command is needed per API contract. Infrastructure errors causing rollback must not turn into completed business outcomes.
 
-### 7.4. SQL minh họa bước giảm một lô
+### 7.4. Illustrative SQL for decrementing one lot
 
-Placeholder có tên dưới đây cần được bind theo driver. Đây chỉ là phần giữa transaction, sau khóa, kiểm tra quyền, cleanup và phân bổ:
+Named placeholders below must be bound via driver. This is only the middle of the transaction, after locking, authorization, cleanup, and allocation planning:
 
 ~~~sql
 UPDATE credit_lot
@@ -304,122 +304,122 @@ WHERE tenant_id = :tenant_id
 RETURNING id, remaining_amount;
 ~~~
 
-Mỗi lần cập nhật phải trả đúng một hàng. Nếu phân bổ trải qua nhiều lô và một lô không cập nhật được, rollback toàn bộ giao dịch.
+Each update must return exactly one row. If allocation spans multiple lots and one lot fails to update, roll back the entire transaction.
 
-SQL giả định có cột `revoked_at` và đã xử lý reservation quá hạn tại `decision_at`, nên `held_amount` phản ánh giữ chỗ có hiệu lực ở thời điểm đó. Nó không thay thế kiểm tra quyền hoặc toàn bộ transaction.
+The SQL assumes a `revoked_at` column and prior cleanup of overdue reservations as of `decision_at`, so `held_amount` reflects active holds at that moment. It does not replace authorization checks or the full transaction.
 
-Có thể dùng optimistic locking với cột phiên bản thay giao thức trên. Khi xung đột phải đọc lại, lấy thời điểm mới và tính lại phân bổ; không lặp một quyết định được tính trước khi credit hết hạn.
+Optimistic locking with a version column can replace this protocol. On conflict, re-read, fetch a fresh timestamp, and recompute allocation; never replay a decision computed before credits expired.
 
-## 8. Job hết hạn: trễ, chạy trùng và chạy đồng thời
+## 8. Expiration jobs: delayed, duplicate, and concurrent runs
 
-Job hết hạn phục vụ ghi nhận và vận hành: tạo ledger, cập nhật lượng còn lại, phát sự kiện và hỗ trợ báo cáo. Quyền chi tiêu đã bị chặn bằng điều kiện thời gian, nên job trễ không tạo thêm thời gian sử dụng.
+Expiration jobs serve accounting and operations: generating ledger entries, updating remaining balances, emitting events, and supporting reporting. Spending privileges are already blocked by time predicates, so a delayed job grants no extra usage time.
 
-Quy trình cho một ví:
+Workflow for one wallet:
 
-1. Tìm ứng viên bằng truy vấn có chỉ mục; danh sách ứng viên chỉ là gợi ý.
-2. Mở transaction, khóa ví và đối tượng con theo giao thức.
-3. Lấy `decision_at`, kiểm tra lại dữ liệu hiện tại.
-4. Chuyển giữ chỗ quá hạn từ `HELD` sang `TIMED_OUT`, giảm `held_amount` trên các lô liên quan.
-5. Với lô hết hạn, lấy `remaining_amount` hiện tại làm lượng hết hạn, ghi ledger và đưa phần còn lại về 0.
-6. Ghi outbox rồi commit.
+1. Find candidates via an indexed query; the candidate list is only a hint.
+2. Open transaction, lock wallet and child objects per protocol.
+3. Read `decision_at`, re-verify current data.
+4. Transition overdue reservations from `HELD` to `TIMED_OUT`, reducing `held_amount` on associated lots.
+5. For expired lots, take current `remaining_amount` as the expired quantity, write ledger, and zero out remaining.
+6. Write outbox, then commit.
 
-Deadline reservation không vượt hạn lô nguồn, nên tại lúc vật chất hóa một lô hết hạn, giữ chỗ trên lô đó đều đã đến hạn theo mô hình ví dụ. Xử lý chúng trước để tránh `held_amount > remaining_amount`.
+Reservation deadlines never exceed source lot expirations, so when materializing an expired lot, holds on that lot are already past deadline in the example model. Clean them up first to avoid `held_amount > remaining_amount`.
 
-A còn 70 credit, trong đó giữ chỗ 20. Khi A hết hạn, lượng hết hạn là **70**, không phải 90. Phần giữ chỗ nằm bên trong phần còn lại; nó không phải số dư riêng để trừ thêm.
+Lot A has 70 credits, of which 20 are held. When A expires, the expired amount is **70**, not 90. The held portion sits inside the remaining amount; it is not a separate balance to subtract additionally.
 
-Nếu spend và job chạy đồng thời:
+If spend and job run concurrently:
 
-- Bên có khóa trước hoàn tất trên trạng thái hiện tại theo mốc xét của mình.
-- Bên có khóa sau đọc lại lượng đã commit và lấy thời điểm mới.
-- Spend được xét sau hạn không dùng được lô, kể cả job chưa chạy.
-- Job chạy lại khi phần còn lại đã bằng 0 không tạo bút toán ghi giảm dương lần nữa.
+- Whichever acquires locks first completes against current state using its own evaluation time.
+- The later one reads committed quantities and gets a fresh timestamp.
+- A spend evaluated after expiry cannot use the lot, even if the job has not run.
+- Re-running the job when remaining is already 0 produces no positive write-off entry again.
 
-Unique key như `EXPIRE:{lot_id}` phù hợp khi mỗi lô chỉ có một lần ghi nhận hết hạn. Nếu cho phép nhiều chu kỳ gia hạn, khóa sự kiện cần định danh chu kỳ/phiên bản; không dùng một khóa làm lần hết hạn hợp lệ sau này bị bỏ qua.
+A unique key like `EXPIRE:{lot_id}` fits when each lot has at most one expiration write-off. If multiple extension cycles are permitted, the event key needs cycle/version identity; never let one key cause a later valid expiration to be skipped.
 
-Consumer của sự kiện hoặc thông báo có thể nhận bản phát lại, nên phải nhận diện `event_id` đã xử lý. Dấu “đã gửi thông báo” không quyết định credit đã hết hạn hay chưa.
+Event or notification consumers may receive redeliveries, so they must recognize processed `event_id` values. A "notification sent" marker does not determine whether credits have expired.
 
-## 9. Giữ chỗ, capture và hủy
+## 9. Reserving, capturing, and canceling
 
-A có 70 credit, hết hạn lúc 10:00. Người dùng giữ chỗ 20 lúc 09:58; thời gian giữ tối đa là 15 phút.
+A has 70 credits expiring at 10:00. A user reserves 20 at 09:58; maximum hold duration is 15 minutes.
 
 ~~~text
-deadline = min(09:58 + 15 phút, 10:00) = 10:00
+deadline = min(09:58 + 15 minutes, 10:00) = 10:00
 ~~~
 
-| Thao tác | Thời điểm xét | Kết quả |
+| Operation | Evaluated time | Result |
 | --- | --- | --- |
-| Capture 20 | 09:59 | Có thể thành công; giảm remaining và held cùng 20 |
-| Capture 20 | 10:00 | Từ chối theo deadline |
-| Hủy giữ chỗ | 09:59 | Bỏ giữ 20; lượng đó khả dụng nếu lô vẫn đủ điều kiện |
-| Hủy hoặc timeout | 10:01 | Bỏ giữ; không tạo 20 credit mới còn hiệu lực |
-| Capture lần hai sau lần đầu thành công | Bất kỳ | Không tiêu thụ thêm; trả lịch sử hoặc trạng thái đã kết thúc theo API |
-| Hủy sau capture | Bất kỳ | Không xử lý như release; nếu hợp lệ phải đi qua hoàn tiền |
+| Capture 20 | 09:59 | May succeed; reduces both remaining and held by 20 |
+| Capture 20 | 10:00 | Rejected per deadline |
+| Release reservation | 09:59 | Drops 20 hold; amount is available if lot remains eligible |
+| Release or timeout | 10:01 | Drops hold; creates no 20 valid new credits |
+| Second capture after first succeeds | Any | No extra consumption; returns history or terminal status per API |
+| Cancel after capture | Any | Not handled as release; if eligible, must go through refund |
 
-Capture kiểm tra quyền trên reservation, quan hệ với ví/đơn hàng, trạng thái, deadline và lô nguồn trong cùng transaction. Client không được đổi mục đích reservation sang đơn hàng khác.
+Capture verifies reservation permissions, wallet/order links, status, deadline, and source lots in one transaction. Clients must not reassign a reservation's purpose to another order.
 
-Nếu reservation quá hạn nhưng vẫn lưu `HELD`, chuỗi trạng thái đó không đủ cho capture. Điều kiện `decision_at < deadline` vẫn bắt buộc.
+If an overdue reservation is still stored as `HELD`, that status string alone does not authorize capture. The condition `decision_at < deadline` remains mandatory.
 
-## 10. Hoàn tiền và gia hạn
+## 10. Refunds and extensions
 
-### 10.1. Hoàn tiền phải truy nguồn
+### 10.1. Refunds must trace provenance
 
-Giao dịch chi 80 đã dùng 70 từ A và 10 từ B. Nếu hoàn sau khi A hết hạn nhưng B chưa hết hạn:
+A spend of 80 took 70 from A and 10 from B. If refunded after A expired while B is still valid:
 
-- Phần 70 từ A được ghi nhận đã hoàn theo nguồn gốc nhưng không thành credit khả dụng.
-- Phần 10 từ B có thể dùng lại tới hạn ban đầu của B.
-- Không tạo một lô 80 credit có hạn mới chỉ vì hoàn tiền hôm nay.
+- The 70 from A is recorded as refunded against its origin but does not become available credits.
+- The 10 from B becomes usable again until B's original expiration.
+- Never create an 80-credit lot with a new expiration just because the refund occurred today.
 
-Với hoàn một phần, cần chính sách phân bổ xác định được, ví dụ thứ tự đảo của phân bổ chi hoặc theo dòng hàng. Không cho bên gọi tự chọn lô còn hạn nhằm tối đa hóa lượng được khôi phục.
+For partial refunds, define a deterministic allocation policy, such as reverse order of spend allocation or by line item. Never let the caller pick unexpired lots to maximize restored credits.
 
-Nếu ledger hoàn lượng vào lô đã hết hạn, phải ghi phần hoàn và phần hết hạn tương ứng trong cùng transaction, tránh cửa sổ có thể chi tiêu. Có thể dùng kết quả `REFUND_EXPIRED` riêng; yêu cầu là đối soát được việc đã hoàn và không tăng lượng khả dụng.
+If the ledger refunds into an expired lot, record both the refund and the corresponding expiration in the same transaction to avoid any spendable window. A dedicated `REFUND_EXPIRED` outcome can be used; the requirement is reconciling the refund without inflating available credits.
 
-Tổng phần hoàn không vượt phần đã chi phải được kiểm tra dưới khóa hoặc cập nhật nguyên tử. Idempotency riêng cho mỗi request không ngăn hai request khác key hoàn vượt cùng giao dịch gốc.
+Total refunds not exceeding spent amounts must be checked under locks or atomic updates. Per-request idempotency alone does not prevent two requests with different keys from over-refunding the same original transaction.
 
-### 10.2. Gia hạn là command quản trị có quyền riêng
+### 10.2. Extension is an admin command with separate permissions
 
-API cập nhật hồ sơ thông thường không nhận `expires_at`, `policy_version` hoặc `remaining_amount` để thay đổi credit.
+Regular profile-update APIs must not accept `expires_at`, `policy_version`, or `remaining_amount` to alter credits.
 
-Luồng gia hạn có thể yêu cầu:
+An extension flow may require:
 
-- Quyền theo tenant và chương trình credit.
-- Lý do, phiếu yêu cầu và phạm vi lô.
-- Phê duyệt độc lập nếu chính sách yêu cầu; người tạo không tự bỏ qua bước này.
-- Kiểm tra phiên bản lô khi thực thi, tránh áp dụng phê duyệt cũ lên dữ liệu đã đổi.
-- Audit hạn cũ, hạn mới, người yêu cầu, người phê duyệt và command.
-- Idempotency để retry không gia hạn thêm lần nữa.
+- Tenant and credit-program permissions.
+- Reason, ticket reference, and lot scope.
+- Independent approval if policy requires; the requester cannot bypass this step.
+- Lot version checks at execution time to avoid applying old approvals to changed data.
+- Auditing of old expiry, new expiry, requester, approver, and command.
+- Idempotency so retries do not extend again.
 
-Trong chính sách ví dụ, chỉ gia hạn lô chưa hết hạn. Nếu muốn bù credit đã hết hạn, dùng nghiệp vụ cấp bù được phê duyệt, có liên kết lô nguồn và lý do. Chỉ sửa hạn sau khi job đã đưa lượng còn lại về 0 không xác định rõ lượng cần khôi phục.
+In the example policy, only unexpired lots may be extended. To compensate for expired credits, use an approved compensatory grant linked to the source lot and reason. Merely editing the expiration date after a job zeroed remaining balance fails to clarify how much should be restored.
 
-Không xóa hoặc sửa ledger cũ để lịch sử trông như chưa từng hết hạn.
+Never delete or alter old ledger rows to make history look as though credits never expired.
 
-## 11. Idempotency và thứ tự kiểm tra
+## 11. Idempotency and check ordering
 
-Một phạm vi idempotency có thể là:
+An idempotency scope can be:
 
 ~~~text
 (tenant_id, wallet_id, operation_type, idempotency_key)
 ~~~
 
-Command lưu hash các trường nghiệp vụ đã chuẩn hóa: đơn hàng, lượng, loại credit và reservation. Cùng key nhưng đổi payload phải báo xung đột, không thực hiện nội dung mới.
+The command stores a hash of canonicalized business fields: order, amount, credit type, and reservation. Same key with a changed payload must report a conflict without executing new content.
 
-Ví dụ:
+Example:
 
-1. Spend thành công lúc 09:59:59 nhưng response bị mất.
-2. Client retry cùng command lúc 10:00:02, sau hạn lô nguồn.
-3. Sau khi kiểm tra danh tính và quyền xem đối tượng, máy chủ trả kết quả thành công đã lưu.
-4. Không chạy lại spend và không từ chối lịch sử thành công chỉ vì credit hiện đã hết hạn.
+1. Spend succeeds at 09:59:59, but the response is lost.
+2. Client retries the same command at 10:00:02, after the source lot expired.
+3. After verifying identity and object read permissions, the server returns the stored success outcome.
+4. Do not re-run the spend and do not reject the successful history merely because credits have now expired.
 
-Đây là trả kết quả thao tác cũ. Command mới được xét sau hạn vẫn không có quyền dùng lô hết hạn.
+This returns the prior operation's result. A new command evaluated after expiry still lacks permission to use the expired lot.
 
-Unique idempotency key ngăn lặp cùng command. Unique theo nghiệp vụ gốc, chẳng hạn một lần capture cho reservation hoặc một khoản chi credit của đơn hàng, ngăn hiệu ứng trùng khi người gọi đổi key.
+Unique idempotency keys prevent repeating the same command. Business-entity uniqueness—such as one capture per reservation or one credit charge per order—prevents duplicate effects when the caller changes keys.
 
-Nếu lịch sử command bị xóa theo thời hạn lưu trữ, cần bảo đảm ràng buộc nghiệp vụ còn đủ chặn retry cũ tạo hiệu ứng mới. Không hứa “đúng một lần” chỉ bằng cache key tồn tại vài phút.
+If command history is purged per retention policies, ensure business constraints still suffice to block old retries from causing new effects. Never promise "exactly once" solely via a key cache lasting a few minutes.
 
-## 12. Minh họa kiểm tra thời gian bằng Java
+## 12. Illustrating time checks in Java
 
-`Instant` biểu diễn một điểm trên trục thời gian. `Clock` cho phép truyền nguồn thời gian và thay bằng đồng hồ cố định khi kiểm thử. Xem [Java Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html) và [Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html).
+`Instant` represents a point on the timeline. `Clock` allows injecting a time source and substituting a fixed clock in tests. See [Java Instant](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Instant.html) and [Java Clock](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/time/Clock.html).
 
-Mã sau chỉ minh họa predicate thời gian; không xử lý transaction, quyền hoặc số dư:
+The code below illustrates only the time predicate; it does not handle transactions, permissions, or balances:
 
 ~~~java
 import java.time.Instant;
@@ -445,7 +445,7 @@ public final class CreditWindow {
 }
 ~~~
 
-Trong unit test, truyền thời điểm cố định để kiểm tra biên:
+In unit tests, pass a fixed instant to test boundaries:
 
 ~~~java
 import java.time.Clock;
@@ -458,82 +458,82 @@ CreditWindow window = new CreditWindow(from, end);
 
 Clock atEnd = Clock.fixed(end, ZoneOffset.UTC);
 boolean usable = window.isUsableAt(atEnd.instant());
-// Mong đợi: false.
+// Expected: false.
 ~~~
 
-Luồng transaction dùng DB làm nguồn thời gian có thẩm quyền phải truyền `decision_at` từ DB vào predicate. Không lấy thêm `Instant.now()` trên máy ứng dụng để tạo một thời điểm cạnh tranh khác.
+Transaction flows using the DB as authoritative clock must pass `decision_at` from the DB into the predicate. Do not also call `Instant.now()` on the application host to create a competing timestamp.
 
-Đồng hồ có thể lệch hoặc bị điều chỉnh. Theo dõi đồng bộ thời gian của DB và máy chủ; quy tắc timestamp phụ thuộc nguồn thời gian. Một lần đồng hồ lùi không được tự khôi phục lượng đã ghi giảm hết hạn.
+Clocks can drift or be adjusted. Monitor time synchronization between the DB and application servers; timestamp rules depend on the time source. Clock rollback must never automatically restore quantities already written off as expired.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Testing logic-attack scenarios
 
-Không chỉ kiểm tra mã HTTP. Mỗi tình huống cần kiểm tra lượng từng lô, giữ chỗ, ledger, command và sự kiện sau commit hoặc rollback.
+Do not check only HTTP codes. Every test must inspect per-lot quantities, holds, ledger, commands, and events after commit or rollback.
 
-### 13.1. Ma trận theo quy tắc
+### 13.1. Rule-based matrix
 
-| Nhóm | Kịch bản | Kết quả cần chứng minh |
+| Category | Scenario | Result to prove |
 | --- | --- | --- |
-| Thời điểm biên | Trước, đúng và sau `expires_at` | Chỉ trước hạn mới có thể dùng |
-| Chưa hiệu lực | Spend trước `valid_from` | Không phân bổ từ lô |
-| Độ chính xác | Lưu rồi đọc mốc có phần lẻ | So sánh theo độ chính xác DB |
-| Múi giờ | Cùng instant với offset khác | Kết quả không đổi |
-| Job trễ | Chặn job, spend sau hạn | Không dùng lô hết hạn |
-| Chờ khóa | Đến trước hạn, có khóa sau hạn | Dùng mốc sau chờ |
-| Phân bổ | Nhiều lô, một lô hết hạn | FEFO chỉ chọn lô đủ điều kiện |
-| Số lượng | Amount 0, âm, rất lớn | Từ chối; không cộng credit hoặc tràn số |
-| Capture | Tạo hold trước hạn, capture đúng deadline | Từ chối |
-| Release | Hủy hold sau hạn lô | Không tăng lượng khả dụng |
-| Refund | Hoàn trước/sau hạn từng lô nguồn | Giữ hạn, không hoàn vượt |
-| Phát lại | Lặp spend, callback, expire event | Không có hiệu ứng trùng |
-| Đổi key | Cùng đơn hàng, nhiều key | Ràng buộc nghiệp vụ ngăn chi trùng |
-| Xung đột key | Cùng key, đổi amount/order | Báo xung đột, giữ kết quả cũ |
-| Sai quyền | Đổi tenant, ví, lô, reservation | Không đọc hoặc sửa ngoài quyền |
-| Mass assignment | Chèn `expires_at` vào request thường | Không đổi hạn |
-| Gia hạn | Tự phê duyệt hoặc dùng phê duyệt cũ | Không vượt quy trình/phiên bản |
-| Rollback | Lỗi sau khi giảm lô đầu | Không có chi tiêu một phần |
-| Retry sau hạn | Thành công trước hạn, retry sau hạn | Trả lịch sử, không ghi giảm mới |
-| Hạ tầng | Mất response sau commit | Retry xác định kết quả từ command |
+| Boundary time | Before, at, and after `expires_at` | Usable only before expiration |
+| Not yet effective | Spend before `valid_from` | Does not allocate from lot |
+| Precision | Save and read timestamps with fractions | Compares at DB precision |
+| Timezone | Same instant with different offsets | Outcome unchanged |
+| Delayed job | Block job, spend after expiry | Does not use expired lot |
+| Lock wait | Arrives before expiry, acquires lock after expiry | Uses post-wait timestamp |
+| Allocation | Multiple lots, one expired | FEFO picks only eligible lots |
+| Quantity | Amount 0, negative, huge | Rejected; no credit gain or overflow |
+| Capture | Create hold before expiry, capture at deadline | Rejected |
+| Release | Cancel hold after lot expiry | Does not raise available amount |
+| Refund | Refund before/after source lot expiry | Preserves expiry, no over-refund |
+| Replay | Repeat spend, callback, expire event | No duplicate effects |
+| Key swap | Same order, multiple keys | Business constraint blocks double spend |
+| Key conflict | Same key, changed amount/order | Conflict reported, old result preserved |
+| Wrong permission | Swap tenant, wallet, lot, reservation | No unauthorized read or write |
+| Mass assignment | Inject `expires_at` into normal request | Does not change expiry |
+| Extension | Self-approve or use stale approval | Cannot bypass workflow/version |
+| Rollback | Error after deducting first lot | No partial spend remains |
+| Post-expiry retry | Succeeds before expiry, retries after expiry | Returns history, no new write-down |
+| Infrastructure | Response lost after commit | Retry resolves outcome from command |
 
-### 13.2. Kiểm thử đồng thời có điểm đồng bộ
+### 13.2. Concurrency tests with synchronization points
 
-Dùng hai kết nối DB thật và cơ chế phối hợp trong bộ kiểm thử, không trông chờ hai luồng ngẫu nhiên chạy đúng lúc:
+Use two real DB connections and test coordination mechanisms rather than hoping two random threads collide at the right moment:
 
-1. Transaction A giữ khóa ví trước khi hết hạn.
-2. B bắt đầu spend khi còn trước hạn, bị chặn tại khóa ví.
-3. Điều phối dữ liệu/mốc thử để B nhận khóa khi đã qua hạn.
-4. Xác nhận B không phân bổ lô hết hạn và `decision_at` phản ánh thời điểm sau khi nhận khóa.
+1. Transaction A holds the wallet lock before expiration.
+2. B starts spending while still before expiry and blocks on the wallet lock.
+3. Coordinate test data/time bounds so B acquires the lock once past expiry.
+4. Confirm B does not allocate the expired lot and `decision_at` reflects post-lock time.
 
-Với DB thật làm nguồn thời gian, `Clock.fixed` ở unit test không điều khiển `clock_timestamp()`. Integration test cần cách dựng dữ liệu/mốc thời gian và quan sát khóa phù hợp môi trường thử nghiệm. Không mở tham số thời gian tùy ý cho API production chỉ để kiểm thử.
+When using a real DB as the time source, `Clock.fixed` in unit tests does not control `clock_timestamp()`. Integration tests need test-appropriate data/time setup and lock observation. Never expose arbitrary time parameters on production APIs just for testing.
 
-Kiểm tra thêm các cặp spend/spend, spend/expire, capture/timeout, capture/release và refund/refund. Chỉ các kết quả được state machine cho phép được tồn tại; không có số dư âm, phân bổ trùng hoặc hoàn vượt mức.
+Also test pairs of spend/spend, spend/expire, capture/timeout, capture/release, and refund/refund. Only outcomes permitted by the state machine may exist; no negative balances, duplicate allocations, or over-refunds.
 
-### 13.3. Kiểm thử chuỗi thao tác và đối soát
+### 13.3. Sequence and reconciliation testing
 
-Sinh chuỗi `grant → reserve → capture/release → refund → expire` với nhiều thời điểm và request lặp. Sau mỗi bước, kiểm tra các invariant đã nêu.
+Generate sequences `grant → reserve → capture/release → refund → expire` across varied timestamps and repeated requests. After each step, check the stated invariants.
 
-Trong kịch bản không có hoàn tiền, thu hồi hoặc điều chỉnh, dùng phương trình đơn giản:
+In scenarios without refunds, revocations, or adjustments, use the simplified equation:
 
 ~~~text
-tổng đã cấp
-= tổng đã tiêu thụ + tổng đã hết hạn + tổng remaining_amount
+total granted
+= total consumed + total expired + total remaining_amount
 ~~~
 
-`held_amount` nằm trong `remaining_amount` nên không cộng thêm vào vế phải. Khi thêm refund, thu hồi hoặc cấp bù, mở rộng phương trình theo các loại bút toán; không áp nguyên phương trình đơn giản cho toàn hệ thống.
+`held_amount` is inside `remaining_amount`, so do not add it separately to the right-hand side. When adding refunds, revocations, or compensatory grants, expand the equation by entry type; do not apply the simplified equation verbatim across the whole system.
 
-## 14. Vận hành và giải thích quyết định
+## 14. Operations and decision explainability
 
-Log nghiệp vụ cần đủ để trả lời “vì sao request được chấp nhận hoặc từ chối?”:
+Business logs should contain enough to answer "why was this request accepted or rejected?":
 
-- `command_id`, `correlation_id`, tenant, ví và đối tượng nghiệp vụ liên quan.
-- `decision_at`, hạn lô, deadline reservation và phiên bản chính sách.
-- Kết quả như `INSUFFICIENT_ELIGIBLE_CREDIT`, `RESERVATION_TIMED_OUT`, `IDEMPOTENCY_CONFLICT`.
-- Lô được phân bổ, lượng thay đổi và tham chiếu ledger.
-- Với gia hạn/cấp bù: người yêu cầu, người phê duyệt và căn cứ.
+- `command_id`, `correlation_id`, tenant, wallet, and relevant business objects.
+- `decision_at`, lot expiration, reservation deadline, and policy version.
+- Outcomes such as `INSUFFICIENT_ELIGIBLE_CREDIT`, `RESERVATION_TIMED_OUT`, `IDEMPOTENCY_CONFLICT`.
+- Allocated lots, quantity deltas, and ledger references.
+- For extensions/compensatory grants: requester, approver, and justification.
 
-Không ghi token truy cập hoặc toàn bộ dữ liệu nhạy cảm vào log. Lỗi trả về không làm lộ chi tiết ví ngoài quyền của người gọi.
+Do not log access tokens or full sensitive payloads. Returned errors must not leak wallet details outside the caller's permissions.
 
-Chỉ số hữu ích gồm độ trễ job hết hạn, reservation quá hạn chưa dọn, lỗi đối soát ledger, xung đột idempotency, thời gian chờ khóa và capture bị từ chối do deadline. Job trễ có thể không ảnh hưởng quyền chi tiêu khi kiểm tra thời gian vẫn đúng, nhưng vẫn cần theo dõi để hiển thị và báo cáo không chậm quá cam kết.
+Useful metrics include expiration job lag, uncleaned overdue reservations, ledger reconciliation errors, idempotency conflicts, lock wait durations, and captures rejected due to deadline. A delayed job may not affect spending enforcement when time checks remain sound, yet it still needs monitoring so UI display and reporting stay within SLAs.
 
-Cache số dư nên kèm `calculated_at` và `next_change_at` nếu xác định được. Cache có thể sai chỉ vì thời gian trôi qua dù không phát sinh sự kiện ghi. API chi tiêu phải quyết định lại trên nguồn dữ liệu có thẩm quyền.
+Balance caches should include `calculated_at` and `next_change_at` where determinable. A cache can become stale simply as time passes without any write events. Spending APIs must always re-decide against authoritative data.
 
-Credit expiration được bảo vệ khi thời gian, trạng thái, quyền sở hữu và lượng credit cùng tham gia vào một quyết định nguyên tử; retry, job trễ và chuỗi hoàn/hủy không tạo quyền sử dụng mới ngoài chính sách.
+Credit expiration is protected when time, state, ownership, and credit quantities participate together in an atomic decision; retries, delayed jobs, and refund/cancel sequences will not create unauthorized usage entitlements outside policy.

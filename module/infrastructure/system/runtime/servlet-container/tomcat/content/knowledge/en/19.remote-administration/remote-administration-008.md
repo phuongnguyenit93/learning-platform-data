@@ -1,43 +1,43 @@
-# Bảo vệ JMX từ xa bằng xác thực, mã hóa và giới hạn mạng
+# Securing Remote JMX with Authentication, Encryption, and Network Restrictions
 
-Apache Tomcat chạy trong một tiến trình Java, vì vậy người vận hành có thể quan sát nhiều trạng thái của Tomcat và JVM qua **Java Management Extensions (JMX)**: số kết nối HTTP, số request, thread pool, session, datasource, heap, garbage collection và những MBean do ứng dụng đăng ký. JMX hữu ích cho giám sát và xử lý sự cố từ xa, nhưng cũng mở ra **bề mặt quản trị nhạy cảm**. Một kết nối JMX có đủ quyền có thể đọc thuộc tính nội bộ, thay đổi cấu hình qua MBean được phép ghi, gọi operation hoặc tác động đến hoạt động của tiến trình.
+Apache Tomcat runs inside a Java process, allowing operators to observe extensive Tomcat and JVM state via **Java Management Extensions (JMX)**: HTTP connection counts, request counts, thread pools, sessions, datasources, heap, garbage collection, and application-registered MBeans. JMX is useful for remote monitoring and troubleshooting, yet it also opens a **sensitive administrative surface**. A sufficiently privileged JMX connection can read internal properties, alter configuration through writable MBeans, invoke operations, or affect process behavior.
 
-Mục tiêu của bài này là bảo vệ **JMX từ xa** bằng ba lớp không thể thay thế cho nhau: **xác thực và phân quyền**, **mã hóa đường truyền**, và **giới hạn mạng**. Việc bật JMX chỉ để kết nối được từ JConsole rồi để cổng quản trị truy cập công khai là một sai lầm bảo mật nghiêm trọng.
+This lesson aims to secure **remote JMX** through three mutually irreplaceable layers: **authentication and authorization**, **transport encryption**, and **network restrictions**. Enabling JMX just to connect from JConsole and leaving the management port publicly reachable is a severe security mistake.
 
-Bài thuộc chương **Quản trị từ xa** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**, đặt trong bối cảnh vận hành Tomcat production: có reverse proxy, nhiều instance, file cấu hình nằm dưới CATALINA_BASE, và hệ thống giám sát cần thu thập metrics mà không được mặc nhiên có quyền điều khiển toàn bộ server. Các cấu hình dưới đây là ví dụ minh họa, phải kiểm tra theo **JDK/JVM vendor, phiên bản Tomcat, nền tảng và topology mạng đang chạy**.
+This lesson belongs to the **Remote Administration** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module, framed in production Tomcat operations: behind reverse proxies, across multiple instances, with configs under `CATALINA_BASE`, and monitoring systems collecting metrics without implicitly holding full server control. Configurations below are illustrative examples and must be verified against **the running JDK/JVM vendor, Tomcat version, platform, and network topology**.
 
-## 1. JMX là gì và vì sao nhạy cảm?
+## 1. What Is JMX and Why Is It Sensitive?
 
-JMX định nghĩa mô hình quản trị dựa trên **MBean (Managed Bean)**. MBean có thể cung cấp thuộc tính đọc được, thuộc tính có thể ghi, operation và notification. Tomcat xuất bản các MBean cho những thành phần như Connector, ThreadPool, GlobalRequestProcessor, Context, Manager và DataSource; JVM cũng có MBean liên quan đến memory, garbage collection, threads và operating system.
+JMX defines a management model built around **MBeans (Managed Beans)**. MBeans expose readable attributes, writable attributes, operations, and notifications. Tomcat publishes MBeans for components such as Connector, ThreadPool, GlobalRequestProcessor, Context, Manager, and DataSource; the JVM also exposes MBeans for memory, garbage collection, threads, and the operating system.
 
-Khả năng có thể gặp:
+Capabilities you may encounter:
 
-- Đọc số request, error, byte được xử lý và thời gian xử lý.
-- Quan sát thread pool, heap, GC, class loading và session.
-- Xem một số cấu hình và trạng thái của Tomcat.
-- Gọi operation hoặc ghi thuộc tính nếu MBean cung cấp và principal có quyền.
-- Đọc MBean do ứng dụng/framework tạo; những MBean này có thể mang thông tin nội bộ hoặc cho phép thao tác nghiệp vụ.
+- Reading request counts, errors, bytes processed, and processing times.
+- Inspecting thread pools, heap, GC, class loading, and sessions.
+- Viewing certain Tomcat configurations and states.
+- Invoking operations or writing attributes if exposed by an MBean and permitted to the principal.
+- Reading application/framework MBeans, which may contain internal data or expose business operations.
 
-**Không phải mọi MBean đều chỉ đọc.** Đặc biệt, một tài khoản có quyền JMX readwrite có thể có khả năng tác động mạnh hơn việc xem dashboard. Ngay cả một tài khoản readonly cũng có thể đọc dữ liệu nhạy cảm nếu MBean công bố thuộc tính không phù hợp. Vì vậy JMX phải được coi là **management plane** riêng, không phải API công khai cho khách hàng.
+**Not every MBean is read-only.** Specifically, an account with JMX `readwrite` access can exert far greater impact than viewing a dashboard. Even a `readonly` account can read sensitive data if an MBean exposes improper attributes. Therefore, JMX must be treated as a dedicated **management plane**, never a public customer-facing API.
 
-### JMX local và JMX remote
+### Local JMX vs. Remote JMX
 
-JDK thường cung cấp cơ chế quản trị cục bộ cho công cụ chạy trên cùng máy/đúng quyền hệ điều hành. Cơ chế remote management agent là phần cần cấu hình riêng để công cụ từ máy khác kết nối qua mạng.
+The JDK typically provides local management mechanisms for tools running on the same host with matching OS privileges. The remote management agent is configured separately so tools on other machines can connect over the network.
 
-Đừng đánh đồng những khả năng sau:
+Do not conflate these mechanisms:
 
-| Cơ chế | Kết nối điển hình | Kiểm soát truy cập |
+| Mechanism | Typical Connection | Access Control |
 |---|---|---|
-| JMX cục bộ qua attach/local transport | Công cụ quản trị trên cùng host | Quyền hệ điều hành và khả năng attach/JVM |
-| JMX từ xa qua RMI của JDK | JConsole, VisualVM hoặc monitoring agent tới JMX/RMI port | JMX authentication, access file, TLS, firewall |
-| Tomcat Manager JMX Proxy Servlet | HTTP(S) endpoint trong ứng dụng Manager, nếu được cài/bật | Tomcat Manager roles, HTTPS, mạng và policy của ứng dụng |
-| Java Flight Recorder hoặc công cụ chẩn đoán khác | JDK tooling, file hoặc agent | Cơ chế và quyền riêng của công cụ |
+| Local JMX via attach/local transport | Admin tool on the same host | OS permissions and JVM attach capability |
+| Remote JMX via JDK RMI | JConsole, VisualVM, or monitoring agent to JMX/RMI ports | JMX authentication, access file, TLS, firewall |
+| Tomcat Manager JMX Proxy Servlet | HTTP(S) endpoint in Manager app, if installed/enabled | Tomcat Manager roles, HTTPS, network, and app policies |
+| Java Flight Recorder or other diagnostics | JDK tooling, files, or agents | Tool-specific mechanisms and permissions |
 
-Bài này chủ yếu nói về **remote JMX/RMI management agent của JVM**. Tomcat Manager JMX Proxy Servlet là một bề mặt quản trị **khác**, không tự an toàn chỉ vì đã bảo vệ cổng RMI.
+This lesson focuses primarily on the **JVM's remote JMX/RMI management agent**. Tomcat Manager JMX Proxy Servlet is a **different** management surface that is not automatically secured merely by protecting RMI ports.
 
-## 2. Kiến trúc remote JMX dùng RMI
+## 2. Remote JMX Architecture Using RMI
 
-Remote JMX mặc định của JDK thường dùng **Java RMI**. Client không nhất thiết thực hiện toàn bộ giao tiếp chỉ qua cổng mà người vận hành tưởng là cổng JMX.
+The JDK's default remote JMX relies on **Java RMI**. Clients do not necessarily conduct all communication over the single port an operator assumes is "the JMX port."
 
 ~~~mermaid
 sequenceDiagram
@@ -45,92 +45,92 @@ sequenceDiagram
     participant FW as Firewall / Network ACL
     participant R as RMI Registry :9010
     participant S as JMX RMI Server :9011
-    C->>FW: Kết nối host:9010
-    FW->>R: Tra cứu tên jmxrmi
-    R-->>C: Stub chứa endpoint RMI của server
-    C->>FW: Kết nối endpoint trong stub
-    FW->>S: Giao tiếp quản trị qua TLS/RMI
+    C->>FW: Connect host:9010
+    FW->>R: Look up name jmxrmi
+    R-->>C: Stub containing server's RMI endpoint
+    C->>FW: Connect to endpoint in stub
+    FW->>S: Admin traffic over TLS/RMI
     S-->>C: MBean data / operation result
 ~~~
 
-Trong ví dụ minh họa, registry dùng cổng 9010 và RMI connector dùng cổng 9011. Mặc định khi chỉ cấu hình cổng registry, endpoint RMI phía sau **có thể dùng cổng động**, gây lỗi kết nối sau khi bước tra cứu thành công và gây khó khăn cho firewall.
+In this illustrative example, the registry uses port 9010 and the RMI connector uses port 9011. By default, when only the registry port is configured, the backend RMI endpoint **may pick a dynamic port**, breaking connections after lookup succeeds and complicating firewall rules.
 
-Các thuộc tính thường gặp của JDK management agent:
+Common JDK management agent properties:
 
-| Thuộc tính JVM | Mục đích |
+| JVM Property | Purpose |
 |---|---|
-| com.sun.management.jmxremote | Kích hoạt cơ chế quản trị của JDK theo ngữ cảnh cấu hình |
-| com.sun.management.jmxremote.port | Cổng remote JMX/RMI registry |
-| com.sun.management.jmxremote.rmi.port | Cố định cổng RMI connector server, tránh cổng ngẫu nhiên |
-| java.rmi.server.hostname | Hostname/IP được quảng bá trong RMI stub cho client |
-| com.sun.management.jmxremote.authenticate | Bật yêu cầu xác thực JMX |
-| com.sun.management.jmxremote.password.file | File chứa thông tin xác thực theo mô hình password-file của JDK |
-| com.sun.management.jmxremote.access.file | File chỉ định quyền đọc/ghi của role |
-| com.sun.management.jmxremote.ssl | Bật TLS cho kết nối JMX remote theo hỗ trợ của JDK |
-| com.sun.management.jmxremote.ssl.need.client.auth | Yêu cầu chứng chỉ client khi dùng cơ chế TLS hỗ trợ mTLS |
-| com.sun.management.jmxremote.registry.ssl | Bảo vệ cả RMI registry bằng TLS khi được JDK/client hỗ trợ |
+| `com.sun.management.jmxremote` | Enables the JDK management mechanism per configuration context |
+| `com.sun.management.jmxremote.port` | Remote JMX/RMI registry port |
+| `com.sun.management.jmxremote.rmi.port` | Pins the RMI connector server port, avoiding random ports |
+| `java.rmi.server.hostname` | Hostname/IP advertised inside the RMI stub to clients |
+| `com.sun.management.jmxremote.authenticate` | Enables JMX authentication requirement |
+| `com.sun.management.jmxremote.password.file` | File containing credentials per JDK password-file model |
+| `com.sun.management.jmxremote.access.file` | File specifying read/write permissions per role |
+| `com.sun.management.jmxremote.ssl` | Enables TLS for remote JMX connections per JDK support |
+| `com.sun.management.jmxremote.ssl.need.client.auth` | Requires client certificates when using mTLS-capable TLS |
+| `com.sun.management.jmxremote.registry.ssl` | Protects the RMI registry itself with TLS where supported by JDK/client |
 
-Đây là các thuộc tính của **JVM management agent**, không phải thuộc tính Connector HTTP/AJP trong server.xml của Tomcat. Giá trị, mặc định và phạm vi chính xác cần đối chiếu tài liệu JDK đang chạy.
+These are **JVM management agent** properties, not HTTP/AJP Connector attributes in Tomcat's `server.xml`. Exact values, defaults, and behaviors must be verified against the running JDK documentation.
 
-### Cổng cố định và RMI stub
+### Pinned Ports and the RMI Stub
 
-Hai lỗi vận hành phổ biến:
+Two common operational failures:
 
-1. Firewall chỉ cho phép 9010 nên client tìm thấy registry nhưng không kết nối được tới RMI server ở cổng khác.
-2. Registry trả stub mang hostname/IP mà client không route hoặc resolve được, ví dụ hostname nội bộ của container, IP sau NAT hoặc localhost của máy server.
+1. The firewall allows only 9010, so clients find the registry yet fail connecting to the RMI server on another port.
+2. The registry returns a stub containing a hostname/IP the client cannot route or resolve—such as an internal container hostname, post-NAT IP, or the server's localhost.
 
-Giải pháp là cố định RMI port, chọn địa chỉ quảng bá đúng theo đường client sẽ kết nối và kiểm thử thực tế qua mạng/tunnel. **Không mở mọi cổng firewall** chỉ vì JMX bị lỗi.
+The fix is pinning the RMI port, advertising an address routable along the client's path, and testing across the real network/tunnel. **Never open all firewall ports** just because JMX fails.
 
-Khi có NAT, Kubernetes, SSH tunnel hoặc load balancer, cần đảm bảo địa chỉ được quảng bá trong stub vẫn hợp lệ với client. Một kết nối TCP tới 9010 thành công **chưa chứng minh remote JMX đã hoạt động**.
+With NAT, Kubernetes, SSH tunnels, or load balancers, ensure the stub's advertised address remains valid for clients. A successful TCP connect to 9010 **does not prove remote JMX works**.
 
-## 3. Mô hình rủi ro của JMX remote
+## 3. Remote JMX Risk Model
 
-| Rủi ro | Nguyên nhân | Tác hại |
+| Risk | Cause | Impact |
 |---|---|---|
-| Cổng JMX lộ Internet | Bind mọi interface, security group mở rộng | Quét cổng, dò thông tin dịch vụ và thử xác thực |
-| Tắt authentication | authenticate=false | Client tới được endpoint có thể truy cập nhiều MBean mà không chứng minh danh tính |
-| Không mã hóa | ssl=false trên đường mạng không đáng tin | Credential và dữ liệu quản trị có nguy cơ bị nghe lén/chỉnh sửa |
-| Password yếu hoặc lộ file | File password có ACL sai, secret bị commit | Chiếm tài khoản giám sát/quản trị |
-| Quyền readwrite cấp quá rộng | Một tài khoản monitoring có quyền thay đổi MBean | Thay đổi vận hành ngoài ý muốn hoặc bị lạm dụng |
-| Registry/RMI port cấu hình thiếu | RMI port động, stub sai host | Phải mở firewall bừa bãi hoặc kết nối không ổn định |
-| Certificate không kiểm tra | Client bỏ trust/hostname checks | Nguy cơ kết nối tới endpoint giả mạo |
-| JMX trên nhiều Tomcat instance trùng port | Nhiều JVM cùng host dùng cùng port | Startup lỗi hoặc giám sát nhầm JVM |
-| MBean tiết lộ dữ liệu | Application đăng ký MBean nhạy cảm | Rò rỉ secret/config dù tài khoản readonly |
-| JMX Proxy HTTP không được kiểm soát | Manager có role mạnh, mở public | Tấn công management plane qua đường HTTP |
+| JMX port exposed to Internet | Bound to all interfaces, broad security group | Port scanning, service enumeration, auth brute-forcing |
+| Authentication disabled | `authenticate=false` | Any network-reachable client accesses MBeans without proving identity |
+| Unencrypted transport | `ssl=false` on untrusted networks | Credentials and management traffic exposed to eavesdropping/tampering |
+| Weak password or leaked file | Misconfigured file ACLs, committed secrets | Takeover of monitoring/admin accounts |
+| Over-broad `readwrite` rights | Monitoring account holds MBean mutation rights | Unintended operational changes or abuse |
+| Incomplete registry/RMI port config | Dynamic RMI port, bad stub host | Temptation to open firewalls broadly or flaky connections |
+| Unverified certificates | Client skips trust/hostname checks | Risk of connecting to spoofed endpoints |
+| Port collision across Tomcat instances | Multiple JVMs on one host share ports | Startup failures or monitoring the wrong JVM |
+| MBean leaks sensitive data | Application registers sensitive MBeans | Secret/config leakage even via `readonly` accounts |
+| Uncontrolled HTTP JMX Proxy | Manager holds strong roles, exposed publicly | Management plane attacks over HTTP |
 
-**Ba lớp phòng vệ độc lập**:
+**Three independent defense layers**:
 
-- *Authentication/authorization:* ai được phép đọc hay thao tác MBean?
-- *Encryption/identity:* dữ liệu có được bảo mật trên đường truyền và client có xác minh đúng server?
-- *Network isolation:* từ những host/tài khoản/mạng nào có thể mở connection đến endpoint?
+- *Authentication/authorization:* who is permitted to read or manipulate MBeans?
+- *Encryption/identity:* is traffic protected in transit and does the client verify the server?
+- *Network isolation:* which hosts/accounts/networks can open connections to the endpoint?
 
-Một lớp bị thiếu làm rủi ro tăng lên đáng kể. Firewall không thay mật khẩu; TLS không chứng minh người dùng được phép ghi MBean; authentication không ngăn nghe lén nếu truyền không mã hóa.
+Missing any layer substantially increases risk. Firewalls do not replace passwords; TLS does not prove write authorization; authentication does not stop sniffing over unencrypted links.
 
-## 4. Nguyên tắc lựa chọn cách truy cập an toàn
+## 4. Principles for Choosing Safe Access Patterns
 
-Trước khi bật JMX remote, hãy xác nhận hệ thống thật sự cần **truy cập MBean từ bên ngoài JVM** hay chỉ cần metrics. Với nhu cầu monitoring thông thường, một exporter/agent đã được kiểm soát chạy cục bộ và đẩy metrics qua kênh bảo mật có thể giảm số lượng client cần quyền JMX trực tiếp.
+Before enabling remote JMX, confirm whether the system genuinely needs **external MBean access** or only metrics. For routine monitoring, a controlled local exporter/agent pushing metrics over a secure channel reduces how many clients need direct JMX access.
 
-Các lựa chọn triển khai:
+Implementation options:
 
-1. **Ưu tiên mạng quản trị riêng:** JMX chỉ cho phép từ collector/bastion được phê duyệt, không public.
-2. **Bật JMX authentication và hạn chế role:** tài khoản monitor chỉ có quyền readonly; thao tác readwrite tách riêng và có quy trình phê duyệt.
-3. **Bật TLS cho luồng JMX/RMI:** cung cấp certificate, keystore/truststore và xác minh hostname/chain; nếu registry chưa mã hóa cần đánh giá rủi ro và kiểm soát đường registry.
-4. **Cố định cả các cổng cần thiết:** cấu hình registry port và RMI server port để firewall có chính sách tối thiểu.
-5. **Áp dụng firewall/ACL hai chiều:** chỉ nguồn quản trị được phép, theo từng destination/port và môi trường.
-6. **Đối với truy cập ad hoc:** ưu tiên VPN, bastion hoặc SSH tunnel phù hợp, nhưng vẫn cần hiểu các endpoint RMI trong stub.
-7. **Giám sát và audit:** ai kết nối, từ đâu, có thất bại xác thực hay invocation bất thường không; hạn chế log secret.
+1. **Prefer private management networks:** allow JMX only from approved collectors/bastions, never public.
+2. **Enable JMX authentication and restrict roles:** monitoring accounts hold `readonly` only; `readwrite` is separate and approval-gated.
+3. **Enable TLS for JMX/RMI:** provision certificates, keystores/truststores, and hostname/chain checks; if the registry is unencrypted, evaluate risk and protect the registry path.
+4. **Pin all required ports:** configure both registry and RMI server ports for minimal firewall rules.
+5. **Apply bidirectional firewalls/ACLs:** allow only required management sources per destination/port and environment.
+6. **For ad hoc access:** use VPN, bastion, or appropriate SSH tunnels while still accounting for RMI stub endpoints.
+7. **Monitor and audit:** track who connects, from where, failed logins, or anomalous invocations; avoid logging secrets.
 
-Không đưa JMX vào Kubernetes Ingress HTTP hoặc reverse proxy HTTP thông thường chỉ vì nó dùng port TCP: JMX/RMI **không phải HTTP** và có cơ chế registry/stub riêng.
+Do not place JMX behind a Kubernetes HTTP Ingress or ordinary HTTP reverse proxy simply because it uses TCP: JMX/RMI **is not HTTP** and uses its own registry/stub mechanics.
 
-## 5. Bật JMX remote trong tiến trình Tomcat: cấu hình minh họa
+## 5. Enabling Remote JMX in Tomcat: Illustrative Configuration
 
-Đối với Tomcat chạy bằng catalina.sh trên Linux, JVM options thường được đặt trong **CATALINA_OPTS** thông qua setenv.sh của đúng CATALINA_BASE. Không nhét mọi tùy chọn vào JAVA_OPTS một cách tùy tiện: JAVA_OPTS có thể áp dụng cho cả các lệnh stop hoặc công cụ phụ, dẫn đến mở port management ngoài ý định hoặc xung đột cổng giữa các JVM. Với Tomcat chạy dưới systemd, Windows Service hoặc container, điểm cấu hình tùy thuộc service wrapper hoặc entrypoint thực tế.
+When Tomcat runs via `catalina.sh` on Linux, JVM options typically belong in **`CATALINA_OPTS`** inside the specific `CATALINA_BASE`'s `setenv.sh`. Never dump every flag into `JAVA_OPTS` indiscriminately: `JAVA_OPTS` also applies to stop commands and helper tools, which can accidentally open management ports or cause port conflicts between JVMs. Under systemd, Windows Services, or containers, configuration placement depends on the service wrapper or entrypoint.
 
-Ví dụ một instance được phép lắng nghe trên **mạng quản trị nội bộ**; địa chỉ, cổng và đường dẫn chỉ là placeholder:
+Example allowing an instance to listen on an **internal management network**; addresses, ports, and paths are placeholders:
 
 ~~~bash
-# CATALINA_BASE/bin/setenv.sh, dùng cho tiến trình Tomcat này
-# Yêu cầu chuẩn bị trước keystore TLS và file xác thực hợp lệ.
+# CATALINA_BASE/bin/setenv.sh, dedicated to this Tomcat process
+# Requires preparing valid TLS keystores and auth files beforehand.
 CATALINA_OPTS="$CATALINA_OPTS \
   -Dcom.sun.management.jmxremote \
   -Dcom.sun.management.jmxremote.port=9010 \
@@ -145,29 +145,29 @@ CATALINA_OPTS="$CATALINA_OPTS \
 export CATALINA_OPTS
 ~~~
 
-**Đây chưa phải cấu hình chạy được độc lập.** Người vận hành còn phải tạo server certificate và private key hợp lệ trong keystore, cung cấp **keystore password** bằng phương thức quản lý secret được JDK/vendor và cơ chế khởi động hỗ trợ, chuẩn bị file account/ACL và áp dụng firewall. Không đưa mật khẩu keystore trực tiếp vào ví dụ, command line, ticket, Git hoặc file có quyền đọc rộng. Nếu keystore không tải được hoặc chứng chỉ không hợp lệ, JMX có thể không khởi tạo được hoặc client không thể bắt tay TLS.
+**This is not a standalone runnable configuration.** Operators must also provision a valid server certificate and private key inside the keystore, supply the **keystore password** through a secret mechanism supported by the JDK/vendor and startup tooling, prepare account/ACL files, and enforce firewalls. Never place keystore passwords directly into examples, command lines, tickets, Git, or world-readable files. If the keystore fails to load or the certificate is invalid, JMX may fail to initialize or clients will fail TLS handshakes.
 
-Để **giới hạn bind address** tại JVM, một số phiên bản JDK hỗ trợ thuộc tính com.sun.management.jmxremote.host; cần kiểm tra nó áp dụng lên endpoint nào và có được vendor hỗ trợ hay không. **java.rmi.server.hostname chỉ quyết định địa chỉ quảng bá trong RMI stub, không phải firewall hoặc cam kết socket chỉ bind vào interface đó.** Vì vậy vẫn phải có network policy/firewall và xác minh bằng công cụ quan sát socket trên host.
+To **restrict the JVM bind address**, some JDK versions support `com.sun.management.jmxremote.host`; verify which endpoints it governs and vendor support. **`java.rmi.server.hostname` sets only the address advertised in the RMI stub, not a firewall or guarantee that the socket binds solely to that interface.** Always maintain network policies/firewalls and verify actual sockets on the host.
 
-### Tránh sai instance và port
+### Avoiding Instance and Port Mix-Ups
 
-Khi một máy chủ có nhiều Tomcat instance:
+When a host runs multiple Tomcat instances:
 
-- Mỗi JVM phải có cặp registry/RMI port riêng nếu cùng sử dụng một network namespace.
-- Cấu hình đúng CATALINA_BASE của instance, không nhầm với CATALINA_HOME dùng chung.
-- Các MBean thuộc instance nào phải được gắn vào dashboard đúng instance đó.
-- Cần xem exit/startup log nếu tiến trình không khởi động do port trùng hoặc file credential sai permission.
+- Each JVM needs its own registry/RMI port pair if sharing a network namespace.
+- Edit the exact instance's `CATALINA_BASE`, not the shared `CATALINA_HOME`.
+- MBeans from each instance must map to the right instance in dashboards.
+- Inspect exit/startup logs if processes fail to boot due to port collisions or bad credential file permissions.
 
-JMX được kích hoạt từ lúc JVM khởi động theo cơ chế management agent; chỉnh file setenv.sh rồi reload web application **không tự bảo đảm** rằng agent đã nhận các tùy chọn mới. Với thay đổi thuộc tính JVM, thường phải restart instance theo quy trình vận hành an toàn và xác minh lại socket/TLS.
+JMX activates at JVM startup via the management agent; editing `setenv.sh` and reloading a web application **does not reload** agent options. JVM flag changes normally require restarting the instance safely and re-verifying sockets/TLS.
 
-## 6. Xác thực: password file và access file
+## 6. Authentication: Password File and Access File
 
-JDK management agent có thể dùng cơ chế **file-based authentication** với hai file riêng:
+The JDK management agent supports **file-based authentication** using two separate files:
 
-1. Password file ánh xạ tên role sang password, ví dụ monitorRole và controlRole.
-2. Access file cho biết mỗi role có quyền readonly hay readwrite.
+1. A password file mapping role names to passwords, e.g., `monitorRole` and `controlRole`.
+2. An access file specifying `readonly` or `readwrite` for each role.
 
-Nội dung **minh họa, không được sử dụng mật khẩu trong ví dụ**:
+**Illustrative contents—never use these placeholders as passwords:**
 
 ~~~text
 # /etc/tomcat/jmx/jmxremote.password
@@ -181,24 +181,24 @@ monitorRole readonly
 controlRole readwrite
 ~~~
 
-Phải thay placeholder bằng giá trị bí mật được cấp qua quy trình an toàn. Không bao giờ commit file password vào Git, gửi qua chat/ticket, đóng gói trong WAR hoặc sao chép công khai từ hệ thống production.
+Replace placeholders with secrets provisioned via a secure process. Never commit password files to Git, share them in chat/tickets, bundle them in WARs, or copy real values out of production.
 
-Quy tắc phân quyền:
+Authorization rules:
 
-- Tài khoản giám sát thông thường chỉ cần **readonly**.
-- Tài khoản readwrite chỉ cấp cho người hoặc công cụ cần thực sự gọi operation thay đổi trạng thái.
-- Dùng account khác nhau cho các hệ thống giám sát nếu cần truy vết và rotation độc lập.
-- Không chia sẻ credential của JMX với tài khoản đăng nhập ứng dụng hoặc Tomcat Manager.
-- Audit các MBean nhạy cảm; readonly không bảo đảm mọi attribute đều không chứa secret.
+- Routine monitoring accounts need **`readonly`** only.
+- `readwrite` accounts belong strictly to humans or tools genuinely invoking state-changing operations.
+- Separate accounts across monitoring systems when independent traceability and rotation are needed.
+- Never share JMX credentials with application logins or Tomcat Manager accounts.
+- Audit sensitive MBeans; `readonly` does not guarantee every attribute is secret-free.
 
-### Quyền filesystem là một phần của xác thực
+### Filesystem Permissions Are Part of Authentication
 
-Với JDK management agent, password file có quy tắc permission chặt chẽ: trên nhiều JDK/Unix, agent có thể từ chối khởi động nếu file có thể được đọc bởi group/others. Người dùng chạy JVM cần đọc được file, còn các user không liên quan thì không.
+The JDK management agent enforces strict permissions on the password file: on many JDK/Unix setups, the agent refuses to start if group/others can read it. The JVM runtime user must be able to read it, while unrelated users must not.
 
-Ví dụ trên máy Linux nơi Tomcat chạy bằng OS account tomcat:
+Example on Linux where Tomcat runs under OS account `tomcat`:
 
 ~~~bash
-# Thực hiện bởi người quản trị được ủy quyền, sau khi file đã được tạo an toàn.
+# Run by an authorized administrator after files are safely created.
 chown tomcat:tomcat /etc/tomcat/jmx/jmxremote.password
 chmod 600 /etc/tomcat/jmx/jmxremote.password
 
@@ -208,118 +208,118 @@ chmod 600 /etc/tomcat/jmx/jmxremote.access
 chmod 700 /etc/tomcat/jmx
 ~~~
 
-Đường dẫn, owner và group thay theo hệ thống thật. Nếu thư mục còn chứa keystore, cần bảo đảm account Tomcat đọc được server key nhưng account khác không đọc được. Trên Windows dùng NTFS ACL và chính sách của JDK/vendor thay vì chmod.
+Adapt paths, owner, and group to your environment. If the directory also holds keystores, ensure the Tomcat account can read the server key while other accounts cannot. On Windows, apply NTFS ACLs per JDK/vendor policy instead of `chmod`.
 
-Một câu hỏi kiểm toán cần trả lời: **ai có thể đọc file chứa mật khẩu JMX và server TLS private key?** Nếu nhiều user có shell trên host, việc mở port chỉ cho mạng quản trị vẫn không đủ để bảo vệ các secret bị lộ từ filesystem.
+An audit question to answer: **who can read the JMX password file and server TLS private key?** If multiple users have shell access on the host, restricting ports to the management network alone will not prevent secrets from leaking off the filesystem.
 
-### Nếu dùng xác thực ngoài file
+### When Using Non-File Authentication
 
-JMX connector có cơ chế mở rộng bằng authenticator, JAAS hoặc tích hợp của công cụ quản trị tùy JVM/agent. Khi dùng provider ngoài, phải xác định cách mapping principal đến quyền MBean, chính sách rotation, khóa account và audit. Đừng chỉ thêm tên JAAS vào cấu hình rồi giả định vẫn dùng nguyên file-based access semantics nếu cơ chế xác thực đã thay đổi.
+JMX connectors support extensibility via authenticators, JAAS, or vendor integrations depending on the JVM/agent. When using external providers, verify how principals map to MBean privileges, rotation, account locking, and auditing. Never simply drop a JAAS name into config assuming file-based access semantics remain unchanged once the auth mechanism changes.
 
-## 7. Mã hóa: TLS, truststore và chứng chỉ
+## 7. Encryption: TLS, Truststores, and Certificates
 
-Mục tiêu của TLS là bảo vệ **tính bí mật và toàn vẹn** của giao tiếp quản trị qua mạng, đồng thời cho phép client xác minh đang kết nối tới đúng server. Bật SSL/TLS ở một reverse proxy HTTP thông thường **không tự mã hóa được remote JMX/RMI** vì đây là giao thức khác.
+TLS protects the **confidentiality and integrity** of management traffic over the network while letting clients verify they reached the intended server. Enabling SSL/TLS on a regular HTTP reverse proxy **does not encrypt remote JMX/RMI** because it uses a different protocol.
 
-Trong JDK management agent, com.sun.management.jmxremote.ssl=true yêu cầu TLS cho kết nối JMX remote mà agent cấu hình. Để vận hành đúng phải chuẩn bị:
+In the JDK management agent, `com.sun.management.jmxremote.ssl=true` enforces TLS on the configured remote JMX connection. Proper operation requires:
 
-- **Server keystore** có private key và certificate của endpoint quản trị.
-- **Certificate SAN/hostname** khớp với endpoint mà client dùng kết nối và có chain tin cậy.
-- **Client truststore** hoặc nguồn CA được client tin tưởng.
-- **Keystore password/secret** được quản lý qua công cụ cấp phát an toàn của môi trường.
-- **Giao thức và cipher suites** không dùng phiên bản yếu theo chính sách JDK và tổ chức.
-- **Kiểm tra hết hạn và rotation** trước khi chứng chỉ hết hiệu lực.
+- **Server keystore** containing the management endpoint's private key and certificate.
+- **Certificate SAN/hostname** matching the endpoint clients connect to, backed by a trusted chain.
+- **Client truststore** or CA trust source recognized by clients.
+- **Keystore password/secret** managed via the environment's secure provisioning tooling.
+- **Protocols and cipher suites** excluding weak versions per JDK and organizational policy.
+- **Expiration monitoring and rotation** before certificates lapse.
 
-Khi muốn áp dụng **mutual TLS (mTLS)**, cần cấu hình agent yêu cầu chứng chỉ client, đồng thời thiết lập truststore ở server để xác minh CA/client certificate. Ví dụ thuộc tính thường được dùng:
+To enforce **mutual TLS (mTLS)**, configure the agent to require client certificates alongside a server truststore verifying client CAs/certs. Commonly used properties:
 
 ~~~text
 com.sun.management.jmxremote.ssl=true
 com.sun.management.jmxremote.ssl.need.client.auth=true
 ~~~
 
-Yêu cầu chứng chỉ client **không mặc nhiên thay thế** username/password authentication và JMX access file. Hãy xác định rõ mô hình danh tính: mTLS cấp lớp xác minh client ở transport, còn quyền đọc/ghi MBean do JMX authorization quyết định theo cấu hình agent. Không vô hiệu hóa authenticate=true chỉ vì đã có mTLS mà chưa có mô hình quyền thay thế được thẩm định.
+Requiring client certificates **does not automatically replace** username/password authentication and the JMX access file. Clarify the identity model: mTLS provides transport-level client verification, while MBean read/write rights follow the agent's JMX authorization configuration. Do not disable `authenticate=true` solely because mTLS is enabled without an audited replacement authorization model.
 
-### RMI registry có được mã hóa không?
+### Is the RMI Registry Encrypted?
 
-Đây là chi tiết dễ bị bỏ quên: JMX RMI có **registry lookup** và **kết nối tới RMI server**. Một cấu hình có TLS trên kết nối JMX connector không nhất thiết có TLS cho bước lookup registry nếu không cấu hình riêng.
+This detail is often overlooked: JMX RMI involves both **registry lookup** and **connecting to the RMI server**. Enabling TLS on the JMX connector does not automatically encrypt registry lookups unless configured explicitly.
 
-Một số JDK hỗ trợ:
+Some JDKs support:
 
 ~~~text
 com.sun.management.jmxremote.registry.ssl=true
 ~~~
 
-Tùy chọn này yêu cầu client hỗ trợ kết nối tới RMI registry sử dụng TLS; các công cụ JConsole/VisualVM và phiên bản JDK có thể cần cấu hình riêng hoặc client socket factory tương thích. **Không bật một thuộc tính rồi suy ra toàn bộ đường kết nối đã mã hóa mà chưa thử thực tế.** Nếu môi trường chưa hỗ trợ TLS registry, giới hạn registry port ở mạng private và/hoặc đặt cả tuyến trong VPN/SSH tunnel đã được mã hóa, đồng thời đánh giá rủi ro theo chính sách bảo mật.
+This option requires clients to support TLS connections to the RMI registry; JConsole/VisualVM and JDK versions may need extra flags or compatible client socket factories. **Never flip one property and assume the entire connection path is encrypted without real testing.** If the environment lacks registry TLS support, confine the registry port to a private network and/or wrap the entire path inside an encrypted VPN/SSH tunnel while assessing risk per security policy.
 
-### Không bỏ kiểm tra chứng chỉ để chữa lỗi kết nối
+### Never Disable Certificate Verification to Fix Connection Errors
 
-Các lỗi như certificate_unknown, PKIX path building failed, hostname mismatch hoặc handshake failure thường liên quan CA, SAN, truststore hoặc policy TLS. Cần sửa trust chain, tên host hoặc certificate đã cấp, không dùng cơ chế chấp nhận mọi certificate như một giải pháp lâu dài.
+Errors like `certificate_unknown`, `PKIX path building failed`, hostname mismatches, or handshake failures usually stem from CA, SAN, truststore, or TLS policy issues. Fix the trust chain, hostname, or issued certificate—never deploy trust-all mechanisms as a permanent workaround.
 
-Nếu monitoring agent tự cấu hình truststore, kiểm tra kỹ **truststore của tiến trình client** và **keystore của Tomcat JVM**: hai phía có vai trò khác nhau. Trong mTLS, cả hai bên có thể vừa cần key material của mình vừa phải tin CA của bên còn lại.
+If a monitoring agent configures its own truststore, verify both **the client process's truststore** and **the Tomcat JVM's keystore**: both sides play distinct roles. Under mTLS, each side may need its own key material and trust in the peer's CA.
 
-## 8. Giới hạn mạng: chỉ mở cho hệ thống quản trị được phép
+## 8. Network Restrictions: Open Only to Authorized Management Systems
 
-Ngay cả khi xác thực và TLS đã hoạt động, cổng JMX/RMI vẫn nên ở **mạng riêng**, không có địa chỉ public hoặc đường ingress tự do từ Internet. Kẻ tấn công không cần đăng nhập để quét phiên bản dịch vụ, gây quá tải kết nối hoặc thử khai thác các lỗi triển khai.
+Even with authentication and TLS enabled, JMX/RMI ports should remain on a **private network**, with no public IP or open Internet ingress. Attackers need no login to scan service versions, exhaust connections, or probe implementation bugs.
 
-Mô hình đề xuất:
+Recommended topology:
 
 ~~~text
-Internet / Client công khai
+Internet / Public clients
         |
         v
 CDN / Reverse Proxy -- HTTPS --> Tomcat HTTP Connector :8080
         |
-        X  Không được route tới cổng JMX
+        X  No route to JMX ports
 
 Monitoring/VPN/Bastion (10.20.0.50)
         |
         |  TCP 9010 (registry), 9011 (RMI server)
         |  + TLS, JMX authentication
         v
-Tomcat JVM trên mạng quản trị (10.20.0.11)
+Tomcat JVM on management network (10.20.0.11)
 ~~~
 
-Ví dụ chính sách firewall:
+Example firewall policy:
 
-| Nguồn | Đích | Port/protocol | Chính sách |
+| Source | Destination | Port/Protocol | Policy |
 |---|---|---|---|
-| Monitoring collector 10.20.0.50/32 | Tomcat management IP | TCP 9010 | ALLOW |
-| Monitoring collector 10.20.0.50/32 | Tomcat management IP | TCP 9011 | ALLOW |
-| Bastion hoặc VPN subnet được phê duyệt | Tomcat management IP | TCP 9010, 9011 | ALLOW theo nhu cầu |
-| Mạng ứng dụng khác | Tomcat management IP | TCP 9010, 9011 | DENY |
+| Monitoring collector `10.20.0.50/32` | Tomcat management IP | TCP 9010 | ALLOW |
+| Monitoring collector `10.20.0.50/32` | Tomcat management IP | TCP 9011 | ALLOW |
+| Approved bastion or VPN subnet | Tomcat management IP | TCP 9010, 9011 | ALLOW as needed |
+| Other application networks | Tomcat management IP | TCP 9010, 9011 | DENY |
 | Internet / public subnets | Tomcat management IP | TCP 9010, 9011 | DENY |
 
-Địa chỉ trong bảng chỉ là ví dụ mạng nội bộ. Khi thiết kế thực tế:
+Addresses in the table are internal network examples. In practice:
 
-- Áp dụng **default deny** cho các port JMX cả IPv4 lẫn IPv6 nếu cả hai stack được bật.
-- Xác nhận rule tại host firewall, security group/cloud firewall, network policy container và tuyến VPN/bastion.
-- Không tin hoàn toàn bind address; network policy là lớp bảo vệ độc lập.
-- Mỗi Tomcat instance chỉ chấp nhận đúng các source quản trị cần thiết.
-- Nếu monitoring collector có IP động, dùng nhóm mạng/định danh được quản lý thay vì mở cả subnet rất rộng.
-- Giới hạn SSH/bastion ở user được phép, MFA, audit và thời gian session phù hợp.
+- Apply **default deny** to JMX ports across both IPv4 and IPv6 if dual-stacked.
+- Verify rules across host firewalls, cloud security groups, container network policies, and VPN/bastion paths.
+- Never rely solely on bind address; network policy is an independent defense layer.
+- Each Tomcat instance should accept connections only from its required management sources.
+- If collectors have dynamic IPs, use managed network groups/identities instead of opening wide subnets.
+- Restrict SSH/bastion to authorized users with MFA, auditing, and bounded session lifetimes.
 
-Nếu một service khác trên cùng host có thể kết nối tới localhost, **bind loopback không có nghĩa cách ly giữa các process cùng máy**. Quyền hệ điều hành và trust giữa những workload cùng network namespace vẫn quan trọng.
+If another service on the same host can connect to localhost, **binding to loopback does not isolate co-located processes**. OS permissions and trust among workloads sharing a network namespace remain critical.
 
-### Quy tắc riêng khi triển khai container/Kubernetes
+### Specific Rules for Containers and Kubernetes
 
-Trong Kubernetes, Service hoặc Pod IP và advertised RMI hostname có thể thay đổi sau reschedule. Một JMX endpoint đặt trong Pod:
+In Kubernetes, Service/Pod IPs and advertised RMI hostnames can change on rescheduling. A JMX endpoint inside a Pod:
 
-1. Không nên được expose ra public LoadBalancer/Ingress mặc định.
-2. Nên được monitor bằng agent sidecar/local exporter được kiểm soát hoặc đường quản trị riêng.
-3. Cần network policy để chỉ collector/bastion truy cập.
-4. Phải xử lý mapping RMI stub tới địa chỉ/port có thể kết nối trong topology thực tế.
-5. Phải phân biệt **port của JVM**, containerPort, Service port và địa chỉ mà client nhận từ RMI registry.
+1. Must never be exposed via a public LoadBalancer/Ingress by default.
+2. Should be monitored by a controlled sidecar/local exporter or dedicated management path.
+3. Requires network policies permitting only collectors/bastions.
+4. Must map the RMI stub to an address/port reachable in the real topology.
+5. Must distinguish **JVM port**, `containerPort`, Service port, and the address returned by the RMI registry.
 
-Kubernetes Ingress HTTP thường không hiểu Java RMI; nếu cần L4 proxy, vẫn phải đảm bảo cặp endpoint và địa chỉ trong stub được xử lý chính xác. Nhiều hệ thống chọn local exporter để tránh việc quản lý remote JMX trực tiếp xuyên qua NAT/overlay network.
+Kubernetes HTTP Ingresses generally do not understand Java RMI; even with L4 proxies, both endpoints and stub addresses must be handled cleanly. Many teams prefer local exporters to avoid traversing NAT/overlay networks with raw remote JMX.
 
-## 9. Truy cập qua VPN hoặc SSH tunnel
+## 9. Access via VPN or SSH Tunnel
 
-Đối với kiểm tra ad hoc từ laptop của người vận hành, không nên mở JMX ra Internet chỉ để dùng JConsole. Một giải pháp là đi qua **VPN/bastion** hoặc SSH tunnel, đồng thời vẫn áp dụng authentication và TLS end-to-end nếu chính sách yêu cầu.
+For ad hoc checks from an operator's laptop, never open JMX to the Internet just to run JConsole. Use a **VPN/bastion** or SSH tunnel, while keeping authentication and end-to-end TLS active per policy.
 
-### Vì sao tunnel JMX khó hơn tunnel HTTP?
+### Why Is Tunneling JMX Harder Than Tunneling HTTP?
 
-Với HTTP, chuyển tiếp một port thường đủ. Với JMX/RMI, client kết nối tới registry rồi nhận stub trỏ tới RMI server. Nếu stub quảng bá 10.20.0.11:9011 nhưng laptop chỉ tunnel 127.0.0.1:9010, client có thể cố kết nối thẳng đến 10.20.0.11:9011 và thất bại.
+For HTTP, forwarding one port usually suffices. For JMX/RMI, the client queries the registry and receives a stub pointing to the RMI server. If the stub advertises `10.20.0.11:9011` while the laptop tunnels only `127.0.0.1:9010`, the client may try connecting directly to `10.20.0.11:9011` and fail.
 
-Trong một **mô hình chỉ local-access trên chính host Tomcat**, có thể cấu hình (khi JDK hỗ trợ):
+In a **strictly local-access model on the Tomcat host itself**, you can configure (where JDK-supported):
 
 ~~~text
 com.sun.management.jmxremote.port=9010
@@ -328,7 +328,7 @@ com.sun.management.jmxremote.host=127.0.0.1
 java.rmi.server.hostname=127.0.0.1
 ~~~
 
-Khi cả registry và RMI server thực sự chỉ bind vào loopback và RMI stub cũng quảng bá loopback, từ laptop có thể chuyển tiếp cả hai port:
+Once both registry and RMI server bind exclusively to loopback and the stub advertises loopback, the laptop can forward both ports:
 
 ~~~bash
 ssh -N \
@@ -337,313 +337,313 @@ ssh -N \
   ops@tomcat-management-host
 ~~~
 
-Sau đó công cụ JMX ở laptop thử kết nối tới **localhost:9010**. Ví dụ JMX service URL:
+The laptop's JMX client then connects to **`localhost:9010`**. Example JMX service URL:
 
 ~~~text
 service:jmx:rmi:///jndi/rmi://127.0.0.1:9010/jmxrmi
 ~~~
 
-Đây là mô hình tối giản: SSH server nằm trên đúng host chạy Tomcat, local port chưa bị chiếm và mạng/ACL cho phép thiết lập tunnel. Nếu SSH chỉ kết nối đến một bastion khác, phần destination của -L, advertised address và tuyến từ bastion tới Tomcat phải được thiết kế lại.
+This is the minimal model: the SSH server runs on the same host as Tomcat, local ports are free, and network/ACLs permit tunneling. If SSH terminates at a separate bastion, redesign `-L` destinations, advertised addresses, and bastion-to-Tomcat paths accordingly.
 
-**Quan trọng:** phải xác nhận com.sun.management.jmxremote.host được hỗ trợ và thực sự ràng buộc endpoint trong JDK đang sử dụng; không chỉ đặt java.rmi.server.hostname rồi cho rằng port không lắng nghe trên interface khác. Kiểm tra socket thực tế và firewall. Nếu các client trong mạng quản trị phải truy cập trực tiếp, cấu hình advertised address phù hợp với mạng đó thay vì 127.0.0.1.
+**Important:** verify `com.sun.management.jmxremote.host` is supported and actually constrains listening interfaces in your JDK; never set `java.rmi.server.hostname` alone assuming other interfaces are closed. Verify actual sockets and firewalls. If clients on the management network must connect directly, advertise an address routable on that network instead of `127.0.0.1`.
 
-### SSH tunnel có thay TLS không?
+### Does an SSH Tunnel Replace TLS?
 
-SSH mã hóa đoạn đường đi **bên trong tunnel**. Nhưng nếu một đầu tunnel kết nối tới host khác qua mạng không được tin cậy, có thể còn đoạn không mã hóa. TLS end-to-end trên JMX cho phép kiểm tra danh tính server độc lập với tunnel. Vì vậy lựa chọn an toàn ưu tiên là **TLS + JMX authentication + network restriction**, còn VPN/SSH bổ sung một đường truy cập được kiểm soát.
+SSH encrypts traffic **inside the tunnel**. However, if the far end of the tunnel hops across an untrusted network to another host, unencrypted segments may remain. End-to-end TLS on JMX verifies server identity independently of the tunnel. The preferred safe design is **TLS + JMX authentication + network restrictions**, with VPN/SSH adding a controlled access path.
 
-Trong test lab cô lập, đôi khi người vận hành dùng SSL disabled bên trong một SSH tunnel đã được bảo vệ; không nên biến ngoại lệ đó thành mặc định production hoặc dùng khi có đường truy cập trực tiếp chưa được chặn.
+In isolated test labs, operators sometimes disable SSL inside a secured SSH tunnel; never turn that exception into a production default or use it where direct access paths are not blocked.
 
-## 10. Kiểm chứng cấu hình từ phía server
+## 10. Server-Side Configuration Verification
 
-Sau khi thay đổi JVM options, cần xác nhận **giá trị thực của tiến trình đang chạy** thay vì chỉ đọc file setenv.sh hoặc manifest. Phương pháp:
+After changing JVM options, verify **the live process's effective values** rather than just reading `setenv.sh` or manifests. Method:
 
-1. Xác định PID của đúng Tomcat instance và CATALINA_BASE.
-2. Kiểm tra startup log có lỗi password file, permission, keystore/TLS hoặc port binding không.
-3. Xem các port JMX/RMI thực sự đang LISTEN trên IP nào.
-4. Đối chiếu process command line/JVM properties với cấu hình dự kiến, nhưng giữ kín mọi secret trong output.
-5. Test từ host được allow và host bị deny.
-6. Thử xác thực và phân quyền MBean bằng hai role riêng.
-7. Xác minh TLS/certificate từ JMX client tin cậy.
+1. Identify the PID of the target Tomcat instance and its `CATALINA_BASE`.
+2. Inspect startup logs for password-file, permission, keystore/TLS, or port-binding errors.
+3. Check which IPs the JMX/RMI ports are actually LISTENing on.
+4. Compare process command lines/JVM properties against intended config, while keeping any secrets out of outputs.
+5. Test from both an allowed host and a denied host.
+6. Test authentication and MBean authorization using two separate roles.
+7. Verify TLS/certificates from a trusted JMX client.
 
-Trên Linux, các lệnh chỉ đọc tham khảo:
+On Linux, read-only reference commands:
 
 ~~~bash
 ps -efww | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ss -lntp
 ~~~
 
-Nếu có quyền với JVM:
+With JVM permissions:
 
 ~~~bash
 jcmd <pid> VM.command_line
 jcmd <pid> VM.system_properties
 ~~~
 
-Thay phần <pid> bằng PID thật; hai lệnh jcmd có thể để lộ **system properties nhạy cảm** nếu môi trường lỡ truyền secret qua command line. Chỉ chạy ở kênh quản trị có quyền, không dán output thô lên ticket hoặc chat. Khi thống kê kết quả, chỉ báo thuộc tính cần thiết như cổng, SSL/auth on/off và bind address, không hiện keystore password.
+Replace `<pid>` with the actual PID; both `jcmd` commands can expose **sensitive system properties** if secrets were mistakenly passed on the command line. Run only over authorized admin channels and never paste raw output into tickets or chat. When summarizing results, report only necessary fields such as ports, SSL/auth on/off, and bind addresses—never keystore passwords.
 
-### Phân biệt LISTEN với quyền truy cập thực
+### Distinguishing LISTEN from Actual Reachability and Auth
 
-Nhìn thấy TCP 9010/9011 ở trạng thái LISTEN **chỉ chứng minh JVM/tiến trình đang lắng nghe**. Điều đó chưa đủ để xác định:
+Seeing TCP 9010/9011 in `LISTEN` state **only proves the JVM/process is listening**. It does not verify:
 
-- Firewall có chặn Internet hay không.
-- TLS handshake có thành công và certificate có được client tin hay không.
-- Tài khoản JMX có xác thực hợp lệ hay không.
-- Client có đi tiếp từ RMI registry tới JMX RMI server được không.
-- User readonly có thực sự bị chặn trước những write operations hay không.
+- Whether firewalls block the Internet.
+- Whether TLS handshakes succeed and clients trust the certificate.
+- Whether JMX accounts authenticate properly.
+- Whether clients can follow the RMI registry to the JMX RMI server.
+- Whether `readonly` users are actually blocked from write operations.
 
-Một kiểm thử nghiệm thu phải đi **từ client thực tế**, qua đúng network path và hoàn tất authentication, read, authorization-negative test; không dừng ở kết quả port scan thành công.
+Acceptance testing must run **from a real client** across the real network path, completing authentication, reads, and negative authorization tests—never stopping at a successful port scan.
 
-## 11. Kiểm chứng bằng JConsole hoặc monitoring client
+## 11. Verifying with JConsole or a Monitoring Client
 
-Với JConsole do JDK cung cấp, người quản trị có thể kết nối qua địa chỉ RMI service URL hoặc theo dạng host:port tùy công cụ. Khi cần thử service URL, dùng:
+With the JDK's JConsole, administrators can connect via an RMI service URL or `host:port` depending on the tool. To test via service URL:
 
 ~~~text
 service:jmx:rmi:///jndi/rmi://jmx-tomcat-01.mgmt.example:9010/jmxrmi
 ~~~
 
-Trong môi trường dùng SSH tunnel với advertised address 127.0.0.1, service URL tương ứng sẽ dùng 127.0.0.1:9010. Cung cấp username/password qua giao diện hoặc một secret provider được kiểm soát; **không đặt mật khẩu trong URL, shell history hoặc command-line argument**.
+Over an SSH tunnel with advertised address `127.0.0.1`, the service URL uses `127.0.0.1:9010`. Supply username/password via the UI or a controlled secret provider; **never put passwords in URLs, shell history, or command-line arguments**.
 
-Đối với TLS:
+For TLS:
 
-- Công cụ client phải có truststore chứa CA cấp certificate của JMX server.
-- Hostname dùng kết nối và hostname được server quảng bá phải phù hợp với đường đi mạng và cách xác minh danh tính.
-- Nếu server yêu cầu mTLS, client phải có certificate/private key phù hợp và server phải tin CA của client.
-- Nếu RMI registry cũng yêu cầu TLS, công cụ phải hỗ trợ SSL registry hoặc cấu hình socket factory tương thích.
+- The client tool must have a truststore containing the CA that issued the JMX server's certificate.
+- Both the connection hostname and server-advertised hostname must match the network path and identity validation rules.
+- If the server requires mTLS, the client needs a matching certificate/private key and the server must trust the client's CA.
+- If the RMI registry also requires TLS, the client must support registry SSL or compatible socket factory settings.
 
-Một số phiên bản JConsole/VisualVM/plugin không có trải nghiệm cấu hình giống nhau. Chẳng hạn, client có thể kết nối khi registry không dùng TLS nhưng không tra cứu registry SSL nếu không được cấu hình bổ sung. Đó là lỗi tương thích client, **không phải lý do cho phép JMX không xác thực hoặc mở port công khai**.
+Different JConsole/VisualVM/plugin versions behave differently. For instance, a client might connect when the registry skips TLS yet fail secure-registry lookup without extra config. That is a client compatibility issue, **not a reason to disable JMX auth or open ports publicly**.
 
-### Bài kiểm thử có và không có quyền
+### Positive and Negative Test Scenarios
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Client từ máy monitoring được allow, certificate hợp lệ và role readonly đúng | Kết nối và đọc những MBean được phép |
-| Password sai | Authentication thất bại; không xem được MBean |
-| Role readonly cố ghi attribute/gọi operation yêu cầu quyền write | Bị từ chối theo policy của JMX agent |
-| Role readwrite được phê duyệt thực hiện operation không phá hoại trong môi trường test | Chỉ thành công theo policy và quyền MBean thực tế |
-| Client không tin CA hoặc certificate sai tên/đã hết hạn | TLS/identity verification thất bại |
-| Client không có certificate khi server bắt buộc mTLS | Không hoàn tất mutual TLS handshake |
-| Client ở mạng không nằm trong allowlist | Không kết nối được đến management ports |
-| Registry port tới được nhưng RMI port bị chặn | Lookup có thể thành công, kết nối MBean thất bại |
-| Client tới đúng port nhưng stub quảng bá địa chỉ không route được | Kết nối registry được, bước RMI tiếp theo thất bại |
+| Client from allowed monitor host, valid cert, valid `readonly` role | Connects and reads permitted MBeans |
+| Wrong password | Authentication fails; no MBeans visible |
+| `readonly` role tries writing attribute/invoking write op | Denied per JMX agent policy |
+| Approved `readwrite` role executes harmless op in test env | Succeeds strictly per policy and MBean rights |
+| Client untrusts CA or cert has wrong name/expired | TLS/identity verification fails |
+| Client lacks certificate when server enforces mTLS | Mutual TLS handshake fails |
+| Client outside network allowlist | Cannot connect to management ports |
+| Registry port reachable yet RMI port blocked | Lookup may succeed; MBean connection fails |
+| Client reaches port yet stub advertises unroutable address | Registry connects; subsequent RMI step fails |
 
-**Không thực hiện write operation nguy hiểm trên Tomcat production chỉ để thử readwrite.** Trong môi trường test, chọn một MBean không gây tác động hoặc dùng một MBean thử nghiệm được phép. Với production, có thể kiểm tra policy file, test negative readonly và audit trong môi trường staging tương đương.
+**Never run risky write operations on production Tomcat just to test `readwrite`.** In test environments, pick a non-destructive MBean or an approved test MBean. In production, verify policy files, run negative `readonly` checks, and audit in an equivalent staging environment.
 
-### Không dùng curl để thử JMX/RMI
+### Do Not Use `curl` to Test JMX/RMI
 
-JMX/RMI không phải HTTP, nên lệnh curl đến cổng 9010 không chứng minh protocol hoạt động. Công cụ kiểm tra TCP chỉ cho biết socket reachable; cần một **JMX client thật** để thực hiện registry lookup, TLS handshake, authentication và thao tác MBean.
+JMX/RMI is not HTTP, so running `curl` against port 9010 does not verify protocol operation. TCP checks prove socket reachability only; a **real JMX client** is needed to perform registry lookup, TLS handshake, authentication, and MBean operations.
 
-## 12. Tách vai trò monitoring và vận hành thay đổi
+## 12. Separating Monitoring from Change Operations
 
-Một hệ thống thu thập metrics định kỳ hiếm khi cần quyền write. Nếu cấp role readwrite cho toàn bộ collector, một lỗi cấu hình hoặc compromise của collector có thể tác động lên nhiều JVM.
+Periodic metrics collection rarely requires write privileges. Granting `readwrite` to every collector means a collector misconfiguration or compromise can impact many JVMs.
 
-Mô hình quyền tham khảo:
+Reference privilege model:
 
-| Đối tượng | Quyền JMX | Đường mạng | Kiểm soát bổ sung |
+| Subject | JMX Privilege | Network Path | Additional Controls |
 |---|---|---|---|
-| Monitoring collector | readonly | Chỉ IP/namespace collector đến cổng JMX | Credential riêng, rotation, dashboard hạn chế |
-| SRE điều tra sự cố | readonly theo phiên/bastion | VPN hoặc SSH tunnel có audit | MFA, thời gian truy cập giới hạn |
-| Nhóm thay đổi cấu hình | readwrite khi thực sự cần | Mạng quản trị phân quyền | Phê duyệt, ghi nhận thao tác, rollback |
-| Ứng dụng web công khai | Không cần quyền JMX | Không route tới JMX | Tách management plane |
-| Đối tác ngoài | Không cấp theo mặc định | Không mở JMX | Cân nhắc xuất metrics đã lọc thay thế |
+| Monitoring collector | `readonly` | Only collector IP/namespace to JMX ports | Dedicated credentials, rotation, restricted dashboards |
+| On-call SRE investigating incidents | `readonly` per session/bastion | Audited VPN or SSH tunnel | MFA, time-bounded access |
+| Configuration change team | `readwrite` only when truly required | Role-restricted management network | Approval, action logging, rollback |
+| Public web apps | No JMX access | No route to JMX | Separate management plane |
+| External partners | None by default | No JMX access | Consider exporting filtered metrics instead |
 
-Những MBean được đọc cũng cần được review. Một MBean của ứng dụng có thể vô tình công bố JDBC URL chứa credential, environment variables hoặc thông tin tenant. File access của JDK thường phân quyền **theo role read/write tổng quát** chứ không phải thay thế mọi chính sách phân quyền mức thuộc tính ứng dụng. Nếu cần giới hạn chi tiết MBean/attribute, hãy chọn connector, exporter hoặc proxy quản trị có khả năng lọc dữ liệu phù hợp, và kiểm toán schema MBean.
+Readable MBeans also require review. An application MBean might inadvertently expose JDBC URLs containing credentials, environment variables, or tenant data. JDK access files generally enforce **coarse global read/write roles** rather than fine-grained per-attribute app policies. When attribute/MBean filtering is required, choose connectors, exporters, or management proxies capable of filtering data, and audit MBean schemas.
 
-### Dùng exporter cục bộ khi chỉ cần số liệu
+### Using a Local Exporter When Only Metrics Are Needed
 
-Với yêu cầu Prometheus/Grafana, một JMX exporter chạy như Java agent hoặc process cục bộ có thể thu thập MBean rồi công bố tập metrics đã lọc. Cách này có thể giúp giảm nhu cầu mở cổng remote JMX rộng cho mọi dashboard.
+For Prometheus/Grafana setups, a JMX exporter running as a Java agent or local process can scrape MBeans and expose a filtered metric set. This eliminates opening remote JMX ports broadly to every dashboard.
 
-Tuy nhiên exporter HTTP **tự nó cũng là endpoint** cần bảo vệ nếu mang thông tin nội bộ: phải giới hạn bind/source, TLS/auth ở lớp thích hợp và chỉ export các metric cần thiết. Không đưa mọi attribute JMX thành metric công khai.
+However, the exporter's HTTP endpoint **is itself an endpoint** needing protection if carrying internal data: restrict bind/sources, apply TLS/auth at the appropriate layer, and export only needed metrics. Never turn every JMX attribute into a public metric.
 
-## 13. Tomcat Manager JMX Proxy và JmxRemoteLifecycleListener
+## 13. Tomcat Manager JMX Proxy and `JmxRemoteLifecycleListener`
 
-Một số tài liệu Tomcat mô tả **JMX Proxy Servlet** ở ứng dụng Manager và tùy chọn **JMX Remote Lifecycle Listener** trong bộ extras hoặc cơ chế khác theo từng phiên bản.
+Tomcat documentation covers **JMX Proxy Servlet** inside the Manager app and an optional **JMX Remote Lifecycle Listener** in extras or version-specific mechanisms.
 
-### JMX Proxy Servlet của Tomcat Manager
+### Tomcat Manager's JMX Proxy Servlet
 
-Manager application có thể cung cấp HTTP interface để tra cứu MBean, đọc attribute hoặc gọi operation thông qua JMX Proxy Servlet, với role Tomcat Manager phù hợp (thường là manager-jmx). Đây **không phải cùng endpoint** với JDK RMI registry/JMX connector.
+The Manager application can expose an HTTP interface to look up MBeans, read attributes, or invoke operations via JMX Proxy Servlet under the appropriate Manager role (typically `manager-jmx`). This **is not the same endpoint** as the JDK RMI registry/JMX connector.
 
-Hệ quả vận hành:
+Operational consequences:
 
-- Tắt hoặc firewall cổng JMX/RMI **không tự khóa đường HTTP Manager** nếu Manager vẫn được cài và mở.
-- Bảo vệ Manager bằng HTTPS, authentication/role đúng mức, giới hạn mạng và audit riêng.
-- Không cấp quyền manager-jmx rộng rãi chỉ để một hệ thống giám sát lấy vài chỉ số.
-- Đừng đưa các URL manager/jmxproxy ra Internet hoặc sử dụng password trong URL/query string.
+- Disabling or firewalling JMX/RMI ports **does not close the Manager HTTP path** if Manager stays installed and open.
+- Protect Manager separately with HTTPS, proper auth/roles, network limits, and auditing.
+- Never grant `manager-jmx` broadly just so a monitoring tool can read a few counters.
+- Never expose `/manager/jmxproxy` URLs to the Internet or put passwords in URLs/query strings.
 
-Nếu không cần Manager/JMX Proxy Servlet trong production, hãy vô hiệu hóa hoặc loại bỏ bề mặt quản trị không sử dụng theo quy trình triển khai Tomcat.
+If Manager/JMX Proxy Servlet is unneeded in production, disable or omit unused management surfaces per Tomcat deployment procedures.
 
-### JmxRemoteLifecycleListener
+### `JmxRemoteLifecycleListener`
 
-Một số cấu hình Tomcat sử dụng listener hỗ trợ remote JMX với cơ chế cổng/bind riêng. Khả năng có mặt, package/class, thuộc tính và cách cài đặt phụ thuộc bản Tomcat/extras. Không chép cấu hình listener từ bản Tomcat cũ rồi cho rằng nó đang được cài trong mọi instance.
+Some Tomcat setups use a listener supporting remote JMX with custom port/bind controls. Availability, package/class names, attributes, and installation depend on the Tomcat version/extras. Never copy an old listener snippet expecting it to exist in every Tomcat build.
 
-Nếu dùng listener hoặc một JMX connector tùy biến:
+When using a listener or custom JMX connector:
 
-1. Xác định listener/agent nào thực sự mở cổng.
-2. Kiểm tra nó có áp dụng authentication và SSL giống các thuộc tính của JDK management agent hay không.
-3. Xác nhận cổng thực, advertised endpoint, RMI registry và firewall.
-4. Không bật đồng thời nhiều remote JMX connector ngoài ý muốn.
-5. Kiểm thử positive/negative auth và TLS trên connector **đang chạy**.
+1. Identify which listener/agent actually opens ports.
+2. Verify whether it enforces authentication and SSL identically to JDK management agent properties.
+3. Confirm actual ports, advertised endpoints, RMI registry, and firewalls.
+4. Avoid unintentionally enabling multiple remote JMX connectors simultaneously.
+5. Run positive/negative auth and TLS tests against the **running** connector.
 
-**Bảo mật JMX phải được đánh giá cho từng endpoint quản trị thực tế**, không chỉ theo tên một thuộc tính trong tài liệu.
+**JMX security must be evaluated per actual management endpoint**, not merely by checking a property name in documentation.
 
-## 14. Chẩn đoán lỗi kết nối theo tầng
+## 14. Layered Connection Error Diagnosis
 
-| Triệu chứng | Giả thuyết chính | Kiểm tra ưu tiên |
+| Symptom | Primary Hypothesis | Priority Check |
 |---|---|---|
-| JConsole không thấy cổng 9010 mở | Agent chưa bật, sai JVM/CATALINA_BASE, port conflict | Startup log, JVM properties, ss/netstat |
-| Kết nối tới 9010 được nhưng timeout sau registry lookup | RMI server port động hoặc 9011 bị firewall chặn | com.sun.management.jmxremote.rmi.port, ACL hai port |
-| Client cố tới IP/host không thể truy cập | RMI stub quảng bá sai địa chỉ | java.rmi.server.hostname, DNS/NAT/tunnel |
-| Username/password đúng trong file nhưng bị reject | Sai file đang load, lỗi encoding/permission, credential chưa áp dụng | Đường dẫn file, service user, startup log, rotation |
-| Readonly đọc được nhưng không invoke được write | Quyền được giới hạn đúng hoặc operation đòi write | Access file, phân loại operation; đừng tăng quyền vô cớ |
-| SSL handshake failure | Certificate/CA/truststore/cipher/TLS version không khớp | JDK TLS logs có kiểm soát, certificate validity và SAN |
-| Client không tra cứu được registry sau khi bật registry SSL | Client không hỗ trợ secure registry hoặc socket factory sai | Client JDK/plugin và cấu hình SSL registry |
-| Lúc được lúc không trên nhiều node | Firewall/config/port/credential khác nhau, sai node | Đối chiếu inventory và từng instance |
-| Bật JMX làm Tomcat không khởi động | Password file permission, port trùng, TLS keystore lỗi | Startup exception và JVM stderr |
-| Monitoring thấy một instance khác | Sai cổng, NAT/Service routing, label dashboard | PID, instance ID, CATALINA_BASE, MBeans |
-| Metrics vẫn hiển thị sau khi đóng JMX | Metrics cache hoặc exporter lấy nguồn khác | Timestamps và pipeline scrape thực tế |
+| JConsole sees port 9010 closed | Agent disabled, wrong JVM/`CATALINA_BASE`, port conflict | Startup logs, JVM properties, `ss`/`netstat` |
+| Connects to 9010 yet times out after registry lookup | Dynamic RMI server port or 9011 blocked by firewall | `com.sun.management.jmxremote.rmi.port`, ACLs on both ports |
+| Client tries unreachable IP/host | RMI stub advertises wrong address | `java.rmi.server.hostname`, DNS/NAT/tunnel |
+| Valid username/password in file yet rejected | Wrong file loaded, encoding/perm error, credentials not reloaded | File path, service user, startup logs, rotation |
+| `readonly` reads yet `invoke` write fails | Properly restricted permissions or operation needs write | Access file, operation type; do not blindly escalate |
+| SSL handshake failure | Cert/CA/truststore/cipher/TLS version mismatch | Controlled JDK TLS logs, cert validity and SAN |
+| Client fails registry lookup after enabling registry SSL | Client lacks secure registry support or wrong socket factory | Client JDK/plugin and SSL registry config |
+| Intermittent success across nodes | Differing firewalls/configs/ports/credentials, wrong node | Cross-check inventory and each instance |
+| Enabling JMX prevents Tomcat startup | Password file permissions, port collision, bad TLS keystore | Startup exceptions and JVM stderr |
+| Monitoring shows wrong instance | Wrong port, NAT/Service routing, dashboard labels | PID, instance ID, `CATALINA_BASE`, MBeans |
+| Metrics persist after closing JMX | Cached metrics or exporter reading another source | Timestamps and actual scrape pipeline |
 
-### Phân biệt từng loại lỗi
+### Distinguishing Error Types
 
-**Connection refused** thường gợi ý không có process listen trên địa chỉ/cổng, nhưng cũng có thể do firewall phản hồi reject. **Timeout** thường gợi ý packet bị drop, route không đến đích hoặc một bước RMI không phản hồi. **Authentication failed** chứng tỏ đã đi sâu hơn vào protocol, nhưng cần xem TLS/client certificate có vượt qua hay chưa. **Access denied** sau login có thể là quyền readonly đang hoạt động đúng.
+**Connection refused** usually suggests no process is listening on that IP/port, though a firewall `REJECT` can look identical. **Timeout** usually indicates dropped packets, broken routing, or an unresponsive RMI step. **Authentication failed** means the protocol progressed deeper, though TLS/client-cert validity must still be confirmed. **Access denied** after login can mean `readonly` authorization is working as intended.
 
-Đừng sửa đồng thời firewall, SSL, credential và hostname rồi không biết thay đổi nào giải quyết vấn đề. Thử từng lớp từ socket → registry → RMI server → TLS → authentication → authorization → MBean operation.
+Never change firewalls, SSL, credentials, and hostnames all at once and lose track of what fixed it. Test layer by layer: socket → registry → RMI server → TLS → authentication → authorization → MBean operation.
 
-## 15. Tình huống thực tế 1: registry port mở nhưng JConsole vẫn timeout
+## 15. Case Study 1: Registry Port Open Yet JConsole Times Out
 
-**Bối cảnh:** SRE mở VPN và có thể kết nối TCP tới port 9010 của máy Tomcat. JConsole vẫn báo không thể kết nối. Bộ phận mạng đề nghị mở toàn bộ TCP port đến host.
+**Context:** an SRE opens VPN and reaches Tomcat port 9010 via TCP. JConsole still reports unable to connect. Networking suggests opening all TCP ports to the host.
 
-**Quan sát:**
+**Observations:**
 
-- Port 9010 đang LISTEN và registry lookup có phản hồi.
-- Firewall chỉ cho phép port 9010.
-- JVM chưa cấu hình cố định com.sun.management.jmxremote.rmi.port.
-- RMI stub trỏ tới cổng ngẫu nhiên được JVM sử dụng.
+- Port 9010 is LISTENing and registry lookup responds.
+- Firewall allows only port 9010.
+- JVM has not pinned `com.sun.management.jmxremote.rmi.port`.
+- RMI stub points to a random JVM-assigned port.
 
-**Nguyên nhân:** Remote JMX/RMI có ít nhất hai bước. Registry trả một endpoint khác mà client không tới được; port scan registry không chứng minh quyền kết nối vào RMI server.
+**Root cause:** remote JMX/RMI is at least two steps. The registry returns a second endpoint unreachable by the client; port-scanning the registry does not prove RMI server reachability.
 
-**Cách khắc phục:**
+**Remediation:**
 
-1. Chọn RMI server port cố định, ví dụ 9011, phù hợp với JDK/protocol handler.
-2. Chỉ mở TCP 9010 và 9011 từ subnet/collector được phép, không mở tất cả TCP port.
-3. Kiểm tra java.rmi.server.hostname để endpoint quảng bá là tên/IP client route được.
-4. Khởi động lại đúng Tomcat instance theo runbook; xác nhận port đang listen và TLS/auth vẫn bật.
-5. Dùng JMX client thật để kiểm tra read-only MBean, không chỉ TCP reachability.
-6. Xác minh từ nguồn không được phép vẫn bị chặn.
+1. Pick a fixed RMI server port, e.g., 9011, compatible with the JDK/protocol handler.
+2. Open only TCP 9010 and 9011 from approved collector/admin subnets, never all TCP ports.
+3. Verify `java.rmi.server.hostname` advertises a name/IP routable by clients.
+4. Restart the target Tomcat instance per runbook; verify listening ports and active TLS/auth.
+5. Use a real JMX client to read a `readonly` MBean rather than checking TCP reachability alone.
+6. Confirm unauthorized sources remain blocked.
 
-**Bài học:** lỗi JMX sau registry lookup thường là **bài toán topology RMI**, không phải một lý do hợp lệ để nới firewall diện rộng.
+**Lesson:** JMX failures after registry lookup are typically an **RMI topology problem**, never a valid excuse to open wide firewall rules.
 
-## 16. Tình huống thực tế 2: collector cần metrics nhưng bị cấp readwrite
+## 16. Case Study 2: Collector Needs Metrics Yet Holds `readwrite`
 
-**Bối cảnh:** Một hệ thống giám sát cũ dùng tài khoản controlRole vì khi triển khai ban đầu SRE cấp quyền cao để kết nối nhanh. Tài khoản này được lưu trong cấu hình collector, nhiều người có thể xem được.
+**Context:** a legacy monitoring setup uses `controlRole` because during initial setup an SRE granted high privileges to connect quickly. The account sits in collector config readable by many staff.
 
-**Rủi ro:** Nếu credential hoặc collector bị compromise, attacker có thể gọi operation hoặc thay đổi thuộc tính thông qua các MBean cho phép. Dù đường truyền có TLS và firewall chỉ mở đến collector, quyền quá rộng vẫn là lỗ hổng tại principal được tin cậy.
+**Risk:** if the credentials or collector are compromised, an attacker can invoke operations or mutate attributes across exposed MBeans. Even with TLS and firewalls restricted to the collector, over-privilege creates a vulnerability inside a trusted principal.
 
-**Cách khắc phục:**
+**Remediation:**
 
-1. Kiểm kê MBean/attribute thực sự cần cho dashboard.
-2. Tạo credential monitorRole riêng và chuyển collector sang readonly.
-3. Đặt password file, access file và secret của collector trong vùng được bảo vệ.
-4. Thử đọc metrics thành công, rồi thử operation cần quyền write trong môi trường test và xác minh bị từ chối.
-5. Thu hồi credential readwrite cũ, rotate secrets, hạn chế quyền con người theo quy trình break-glass.
-6. Theo dõi sự kiện xác thực thất bại sau rotation và xử lý collector còn dùng credential cũ.
+1. Inventory the exact MBeans/attributes needed by dashboards.
+2. Provision a dedicated `monitorRole` credential and switch the collector to `readonly`.
+3. Secure password files, access files, and collector secrets in protected storage.
+4. Confirm metric reads succeed, then verify write operations are denied in a test environment.
+5. Revoke the old `readwrite` credential, rotate secrets, and restrict human access to break-glass workflows.
+6. Watch for failed auth events after rotation to catch collectors still using old credentials.
 
-**Bài học:** encryption và network ACL không giải quyết quyền quá mức. **Least privilege** là lớp kiểm soát độc lập.
+**Lesson:** encryption and network ACLs do not fix over-privilege. **Least privilege** is an independent control layer.
 
-## 17. Tình huống thực tế 3: mở cổng JMX nhầm ra public Internet
+## 17. Case Study 3: JMX Port Accidentally Opened to Public Internet
 
-**Bối cảnh:** Một deployment thay đổi security group, khiến TCP 9010/9011 có thể được kết nối từ Internet dù JMX đã bật TLS và xác thực.
+**Context:** a deployment alters a security group, making TCP 9010/9011 reachable from the Internet even though JMX has TLS and authentication enabled.
 
-### Các việc cần làm ngay
+### Immediate Actions
 
-1. **Khép đường mạng ngoài ý định** ở security group/firewall và xác minh từ vị trí ngoài mạng quản trị.
-2. Xác định thời gian cửa sổ phơi lộ, danh sách instance/port bị ảnh hưởng và version của JVM/agent.
-3. Kiểm tra log ở firewall/VPC flow, bastion, agent và hệ thống giám sát để tìm hoạt động bất thường; nhận biết giới hạn của log JMX nếu chưa có audit.
-4. Nếu nghi ngờ credential lộ hoặc đã bị dùng, rotate JMX passwords và các secret liên quan, đồng thời xem khả năng thay đổi MBean hoặc cấu hình.
-5. Kiểm tra JVM và ứng dụng có biểu hiện bất thường: thread, MBean state, tiến trình phụ, kết nối outbound, file sửa đổi hoặc thay đổi cấu hình.
-6. Khôi phục chính sách least privilege và đặt cảnh báo khi management port bị public trở lại.
-7. Ghi nhận incident và kiểm thử lại cả ba lớp: auth, TLS và network ACL.
+1. **Close the unintended network exposure** in the security group/firewall and verify from outside the management network.
+2. Determine the exposure window, affected instances/ports, and JVM/agent versions.
+3. Inspect firewall/VPC flow logs, bastions, agents, and monitoring for anomalies; recognize JMX logging gaps if auditing was absent.
+4. If credential leak or unauthorized usage is suspected, rotate JMX passwords and related secrets, and check for altered MBeans or configs.
+5. Check the JVM and apps for anomalies: threads, MBean state, child processes, outbound connections, modified files, or config changes.
+6. Restore least-privilege policies and add alerts if management ports ever become public again.
+7. Document the incident and re-test all three layers: auth, TLS, and network ACLs.
 
-Không coi sự kiện là vô hại chỉ vì JMX đang yêu cầu mật khẩu. Cần đánh giá cả khả năng khai thác lỗ hổng runtime, brute force, credential reuse, DoS hoặc cấu hình TLS lỗi. Mức độ ứng cứu phải theo chính sách của tổ chức và các bằng chứng thu thập được.
+Never dismiss the event as harmless simply because JMX requires a password. Evaluate runtime vulnerabilities, brute force, credential reuse, DoS, and TLS misconfigurations. Escalate response proportionally to organizational policy and evidence gathered.
 
-## 18. Vận hành lâu dài: cấp phát, xoay vòng và thu hồi quyền
+## 18. Long-Term Operations: Provisioning, Rotation, and Revocation
 
-Bảo mật JMX là quy trình vận hành, không phải một lần thêm thuộc tính JVM:
+JMX security is an ongoing operational lifecycle, not a one-time JVM flag addition:
 
-### Cấp phát mới
+### Provisioning New Instances
 
-- Xác định tên instance, CATALINA_BASE, JDK vendor/version, port registry/RMI, bind address và advertised hostname.
-- Chọn mạng quản trị và đúng host monitoring được phép.
-- Cấp credential riêng theo role; file chỉ đọc được bởi account Tomcat.
-- Cấp TLS server certificate có SAN phù hợp; chuẩn bị chain/truststore của client.
-- Áp dụng firewall default deny và giới hạn IPv4/IPv6.
-- Chạy acceptance matrix với client được phép và client bị chặn.
-- Ghi inventory management endpoint và owner, nhưng không lưu password trong inventory.
+- Record instance name, `CATALINA_BASE`, JDK vendor/version, registry/RMI ports, bind address, and advertised hostname.
+- Identify the management network and exact authorized monitoring hosts.
+- Provision role-specific credentials; files readable only by the Tomcat account.
+- Issue TLS server certificates with matching SANs; prepare client chains/truststores.
+- Enforce default-deny firewalls across IPv4/IPv6.
+- Run an acceptance matrix with both permitted and blocked clients.
+- Record the endpoint and owner in inventory without storing passwords there.
 
-### Rotation secret và certificate
+### Secret and Certificate Rotation
 
-- Theo dõi certificate expiration bằng hệ thống quản lý bí mật/chứng chỉ thay vì chờ JConsole lỗi.
-- Lập lịch rotation của JMX credential và keystore, phối hợp thay đổi client để tránh khoảng gián đoạn giám sát.
-- Kiểm tra xem JDK management agent có nạp lại credential/certificate động hay phải restart tiến trình; không giả định ghi lại file là có hiệu lực ngay.
-- Sau rotation, xác minh credential mới hoạt động, credential cũ bị từ chối và monitoring vẫn lấy số liệu.
-- Có rollback được kiểm soát nhưng không giữ credential cũ hoạt động vô thời hạn.
+- Track certificate expiration via secret/certificate management rather than waiting for JConsole errors.
+- Schedule JMX credential and keystore rotations, coordinating client updates to avoid monitoring blind spots.
+- Verify whether the JDK management agent reloads credentials/certificates dynamically or requires a process restart; never assume overwriting a file takes effect immediately.
+- Post-rotation, verify new credentials work, old credentials fail, and metrics still flow.
+- Keep a controlled rollback plan without leaving old credentials active indefinitely.
 
-### Thu hồi quyền
+### Revoking Access
 
-Khi nhân viên/collector không còn nhu cầu:
+When staff or collectors no longer require access:
 
-1. Thu hồi VPN/bastion/network identity hoặc allowlist nguồn.
-2. Xóa/đổi JMX credential và cập nhật access file theo cơ chế áp dụng thực tế.
-3. Xác minh phiên truy cập đã đóng hoặc quyền mới đã có hiệu lực.
-4. Kiểm tra log truy cập bất thường và cập nhật inventory.
+1. Revoke VPN/bastion/network identities or source allowlists.
+2. Remove/rotate JMX credentials and update access files per active enforcement mechanism.
+3. Verify existing sessions are closed or new rights have taken effect.
+4. Check logs for anomalous access and update inventory.
 
-Nếu các thay đổi yêu cầu JVM restart, hãy lên kế hoạch tránh làm gián đoạn ứng dụng production; quản lý JMX không nên trở thành lý do restart không kiểm soát trong giờ cao điểm.
+If changes require a JVM restart, schedule it to avoid disrupting production traffic; JMX maintenance must never cause uncontrolled peak-hour restarts.
 
-### Khi vô hiệu hóa JMX remote
+### When Disabling Remote JMX
 
-Nếu hệ thống không còn dùng remote JMX:
+If remote JMX is no longer needed:
 
-- Gỡ các thuộc tính management agent remote khỏi cấu hình khởi động đúng instance.
-- Restart theo runbook khi cần và xác minh port không còn LISTEN.
-- Đóng các rule firewall cho registry/RMI ports.
-- Thu hồi credential/certificate chỉ dùng cho JMX.
-- Kiểm tra xem một listener, agent hoặc Manager JMX Proxy khác vẫn còn mở management endpoint hay không.
+- Remove remote management agent properties from startup configs for the target instance.
+- Restart per runbook when needed and verify ports are no longer LISTENing.
+- Close firewall rules for registry/RMI ports.
+- Revoke JMX-only credentials/certificates.
+- Verify no other listener, agent, or Manager JMX Proxy remains open.
 
-Không ngừng giám sát quan trọng trước khi có phương án thay thế; có thể chuyển sang local exporter hoặc telemetry đã được bảo mật.
+Never turn off critical monitoring before an alternative is ready; migrate to a secured local exporter or telemetry pipeline.
 
-## 19. Checklist hardening trước khi bật remote JMX
+## 19. Hardening Checklist Before Enabling Remote JMX
 
-1. Xác minh remote JMX có thực sự cần thiết; nếu chỉ cần metrics, cân nhắc exporter cục bộ.
-2. Xác định đúng JVM/Tomcat instance, CATALINA_BASE và nguồn JVM options.
-3. Không mở JMX/RMI ra public; sử dụng management subnet, VPN hoặc bastion.
-4. Cố định cả registry port và RMI server port theo thuộc tính JDK hỗ trợ.
-5. Chọn advertised hostname/IP route được; không nhầm java.rmi.server.hostname với bind/firewall.
-6. Kiểm tra process thực sự LISTEN trên interface nào và các đường mạng được phép.
-7. Bật authenticate=true, dùng password file/JAAS được bảo vệ và mật khẩu mạnh, khác nhau theo role.
-8. Cấp readonly cho collector; tách readwrite và hạn chế quyền MBean.
-9. Bật TLS cho JMX connector, cấu hình server certificate/truststore hợp lệ.
-10. Xác định RMI registry có dùng TLS hay không và client có hỗ trợ secure registry.
-11. Khi cần mTLS, xác minh cả client certificate và trust chain hai chiều.
-12. Giữ key/password ngoài WAR, Git, command-line output công khai và log không được bảo vệ.
-13. Kiểm tra file owner/permissions và ACL hệ điều hành, gồm quyền của thư mục chứa secret.
-14. Kiểm thử positive: client hợp lệ truy cập được MBean chỉ đọc dự kiến.
-15. Kiểm thử negative: sai credential, certificate không tin cậy, role readonly viết bị chặn, nguồn ngoài allowlist bị chặn.
-16. Kiểm chứng client hoàn tất cả registry lookup và RMI server connection, không chỉ port scan.
-17. Kiểm tra riêng Manager JMX Proxy Servlet hoặc các JMX listener bổ sung nếu được cài.
-18. Theo dõi hoạt động auth bất thường, certificate expiration, cổng quản trị mới bị public và việc collector mất kết nối.
-19. Có runbook rotation, thu hồi quyền, restart, rollback và xử lý incident.
-20. Rà soát sau mỗi lần nâng cấp JDK, Tomcat, service wrapper, monitoring client hoặc thay đổi network topology.
+1. Confirm remote JMX is truly needed; if only metrics are needed, consider a local exporter.
+2. Identify the exact JVM/Tomcat instance, `CATALINA_BASE`, and source of JVM options.
+3. Never open JMX/RMI publicly; use a management subnet, VPN, or bastion.
+4. Pin both registry port and RMI server port using JDK-supported properties.
+5. Set a routable advertised hostname/IP; never confuse `java.rmi.server.hostname` with bind/firewalls.
+6. Verify which interfaces the process actually LISTENs on and permitted network paths.
+7. Enable `authenticate=true`, use protected password/JAAS configs, and strong role-unique passwords.
+8. Grant `readonly` to collectors; isolate `readwrite` and restrict MBean access.
+9. Enable TLS on the JMX connector with valid server certificates/truststores.
+10. Decide whether the RMI registry uses TLS and verify clients support secure registries.
+11. For mTLS, verify both client certificates and bidirectional trust chains.
+12. Keep keys/passwords out of WARs, Git, public CLI outputs, and unprotected logs.
+13. Check file owners/permissions and OS ACLs, including directories containing secrets.
+14. Positive test: valid clients can read expected read-only MBeans.
+15. Negative tests: bad credentials, untrusted certs, `readonly` write attempts blocked, off-allowlist sources blocked.
+16. Verify clients complete both registry lookup and RMI server connection, not just port scans.
+17. Separately audit Manager JMX Proxy Servlet or extra JMX listeners if installed.
+18. Monitor anomalous auth activity, cert expiration, newly exposed ports, and collector disconnects.
+19. Maintain runbooks for rotation, revocation, restarts, rollback, and incident response.
+20. Re-review after JDK, Tomcat, service wrapper, monitoring client, or network topology upgrades.
 
-## 20. Tài liệu tham khảo
+## 20. References
 
 - Oracle Java Management Extensions (JMX) Technology: https://docs.oracle.com/javase/8/docs/technotes/guides/jmx/
 - Oracle Java Management and Monitoring (JMX remote management agent): https://docs.oracle.com/javase/8/docs/technotes/guides/management/agent.html
-- OpenJDK/JDK documentation về monitoring và management của đúng nhánh JDK đang chạy: https://docs.oracle.com/en/java/javase/21/management/
+- OpenJDK/JDK monitoring and management docs for your exact JDK branch: https://docs.oracle.com/en/java/javase/21/management/
 - Apache Tomcat 10.1 Monitoring and Management: https://tomcat.apache.org/tomcat-10.1-doc/monitoring.html
-- Apache Tomcat 10.1 Manager App How-To (JMX Proxy Servlet và các role): https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html
+- Apache Tomcat 10.1 Manager App How-To (JMX Proxy Servlet and roles): https://tomcat.apache.org/tomcat-10.1-doc/manager-howto.html
 - Apache Tomcat 10.1 Security Considerations: https://tomcat.apache.org/tomcat-10.1-doc/security-howto.html
 - Apache Tomcat SSL/TLS Configuration: https://tomcat.apache.org/tomcat-10.1-doc/ssl-howto.html
 
-Những đường dẫn trên giúp tra cứu mô hình JMX/JDK và các bề mặt quản trị Tomcat. Với remote JMX, cần ưu tiên **tài liệu của JVM/JDK vendor đang sử dụng** vì các thuộc tính com.sun.management.* thuộc cơ chế management agent của JVM, không phải toàn bộ là API ổn định chung cho mọi JVM. Đồng thời kiểm tra phiên bản, cập nhật bảo mật và cơ chế khởi động Tomcat của môi trường hiện tại trước khi triển khai.
+These links help reference the JMX/JDK model and Tomcat management surfaces. For remote JMX, prioritize **documentation from your active JVM/JDK vendor**, since `com.sun.management.*` properties belong to the JVM management agent and are not universally standardized APIs across all JVMs. Also verify your environment's Tomcat version, security updates, and startup mechanism before deploying.
 
-## Kết luận
+## Conclusion
 
-**Remote JMX là quyền truy cập vào management plane của Tomcat/JVM, không phải một cổng metrics vô hại.** Một thiết kế an toàn phải kết hợp: **xác thực JMX và phân quyền tối thiểu**, **TLS với certificate và truststore được xác minh**, và **giới hạn network đến những client quản trị được phê duyệt**. Do remote JMX thường dùng RMI registry cộng với RMI server, cần hiểu cả hai port, địa chỉ quảng bá trong stub và đường đi qua firewall/VPN/tunnel. Cuối cùng, hãy kiểm thử từ client thực tế cả ca được phép và bị từ chối, theo dõi chứng chỉ/credential trong suốt vòng đời và kiểm toán riêng những endpoint quản trị khác như Tomcat Manager JMX Proxy. Chỉ xem JMX là đã bảo vệ khi các bằng chứng vận hành xác nhận **không ai ngoài phạm vi được phê duyệt có thể kết nối và thực hiện thao tác vượt quyền**.
+**Remote JMX is access to Tomcat/JVM's management plane, not a harmless metrics port.** A secure design combines **JMX authentication and least-privilege authorization**, **TLS with verified certificates and truststores**, and **network restrictions limiting access to approved management clients**. Because remote JMX typically uses an RMI registry plus an RMI server, understand both ports, the stub's advertised address, and traversal across firewalls/VPNs/tunnels. Finally, test both allowed and denied paths from real clients, manage certificates/credentials throughout their lifecycle, and separately audit other administrative endpoints like Tomcat Manager JMX Proxy. Consider JMX protected only when operational evidence confirms **no one outside the approved scope can connect or perform unauthorized operations**.

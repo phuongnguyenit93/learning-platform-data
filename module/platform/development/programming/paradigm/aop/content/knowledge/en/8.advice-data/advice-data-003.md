@@ -1,39 +1,39 @@
-# Phân biệt dữ liệu ràng buộc trực tiếp với tra cứu bằng phản chiếu trong AOP
+# Distinguishing Directly Bound Data from Reflection Lookups in AOP
 
-## 1. Vấn đề cốt lõi: Advice lấy dữ liệu từ đâu?
+## 1. Core Question: Where Does Advice Get Its Data?
 
-Khi lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một **advice** cần dữ liệu về sự kiện đang được can thiệp để quyết định ghi log, kiểm tra, đo đạc, đổi tham số hoặc xử lý kết quả. Hai cách lấy thông tin rất dễ bị đánh đồng:
+In **Aspect-Oriented Programming (AOP)**, an **advice** needs data about the intercepted event to decide how to log, validate, measure, modify arguments, or process results. Two approaches to obtaining information are very easily conflated:
 
-1. **Ràng buộc trực tiếp (direct binding):** thông qua **pointcut** và hệ thống tham số của advice, công cụ AOP truyền thẳng các giá trị ngữ cảnh được lựa chọn vào các biến có kiểu được khai báo. Ví dụ ràng buộc đối số String, đối tượng target hoặc exception được ném.
-2. **Tra cứu qua metadata hoặc phản chiếu (reflection/introspection):** advice hoặc interceptor có một đối tượng mô tả join point, chữ ký hay Method/Class/Annotation, sau đó chủ động xem thông tin của phần tử chương trình, ví dụ tên method, kiểu tham số, annotation, nơi khai báo hoặc cấu trúc class.
+1. **Direct binding:** through the **pointcut** and the advice's parameter list, the AOP tool passes selected context values directly into variables with declared types—for example, binding a `String` argument, the `target` object, or a thrown exception.
+2. **Metadata or reflection lookup (introspection):** the advice or interceptor holds a join point descriptor, signature, or `Method`/`Class`/`Annotation`, and actively inspects information about the program element—such as method name, parameter types, annotations, declaration site, or class structure.
 
-Hai cách **không đối lập tuyệt đối**. Một advice có thể bind trực tiếp giá trị đối số và đồng thời đọc metadata của phương thức bằng reflection. Một cơ chế AOP cũng có thể **dùng reflection nội bộ để hiện thực việc binding**; điều quan trọng là **hợp đồng của code advice với dữ liệu** chứ không phải phỏng đoán công cụ đã sinh những instruction nào.
+The two approaches are **not mutually exclusive**. An advice can directly bind argument values while also reading method metadata via reflection. An AOP mechanism may also **use reflection internally to implement binding**; what matters is the **contract between the advice code and its data**, rather than guessing which instructions the tool generated.
 
-Cần phân biệt ba lớp dữ liệu:
+Three layers of data must be distinguished:
 
-- **Giá trị runtime:** object nào đang nhận lời gọi, String hiện tại là gì, exception nào vừa phát sinh, return value nào vừa được trả.
-- **Join point metadata:** điểm đó là call hay execution, chữ ký được hệ thống AOP mô tả, vị trí mã hoặc ngữ cảnh thực thi được cung cấp.
-- **Java reflection metadata:** Method, Constructor, Field, Class, parameter types, annotation có retention phù hợp, access modifiers...
+- **Runtime values:** which object is receiving the call, what the current `String` is, which exception just occurred, which return value was just returned.
+- **Join point metadata:** whether the point is `call` or `execution`, the signature described by the AOP system, source location, or provided execution context.
+- **Java reflection metadata:** `Method`, `Constructor`, `Field`, `Class`, parameter types, annotations with appropriate retention, access modifiers, and so forth.
 
-Một object **Method** mô tả khai báo phương thức; nó **không chứa** giá trị đối số của một lần gọi cụ thể. Ngược lại, một String được bind từ **args** là giá trị tham số của **lần gọi hiện tại**, không tự nói method đó có annotation nào.
+A **`Method`** object describes a method declaration; it **does not contain** the argument values of a specific invocation. Conversely, a `String` bound from **`args`** is the parameter value of the **current call**, and does not by itself tell you which annotations the method carries.
 
-## 2. Nền tảng: Join point, pointcut, advice, binding
+## 2. Foundations: Join Point, Pointcut, Advice, Binding
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| **Join point** | Điểm thực thi mà mô hình AOP hỗ trợ nhận diện, ví dụ method call, method execution, constructor, field access. |
-| **Pointcut** | Quy tắc chọn join point theo chữ ký, kiểu, vị trí, annotation, runtime context hoặc kết hợp của chúng. |
-| **Advice** | Hành vi được áp dụng tại các join point khớp, có thể chạy trước/sau/bao quanh. |
-| **Binding** | Truyền những giá trị liên quan đến join point vào tham số được khai báo trong advice. |
-| **Join point descriptor** | Đối tượng/API mô tả join point, có thể cung cấp signature, args, this, target hay source location. |
-| **Reflection** | API để tra cứu hoặc tương tác với khai báo class/method/field/constructor và metadata runtime. |
+| **Join point** | An execution point that the AOP model supports identifying, such as method call, method execution, constructor, or field access. |
+| **Pointcut** | Rules for selecting join points by signature, type, location, annotation, runtime context, or combinations thereof. |
+| **Advice** | Behavior applied at matching join points, able to run before, after, or around. |
+| **Binding** | Passing values associated with a join point into parameters declared on the advice. |
+| **Join point descriptor** | Object/API describing the join point, potentially providing signature, `args`, `this`, `target`, or source location. |
+| **Reflection** | API for querying or interacting with class/method/field/constructor declarations and runtime metadata. |
 
-Trong mô hình AOP có ràng buộc dữ liệu, pointcut vừa **chọn điểm**, vừa có thể **cung cấp reference** hoặc **giá trị** cho advice. Ví dụ một selector chọn method execution có argument **String orderId**, rồi bind đúng **orderId của lượt thực thi hiện tại**.
+In an AOP model with data binding, a pointcut both **selects points** and can **provide references** or **values** to the advice. For example, a selector matches method execution having a **`String orderId`** argument, and then binds the exact **`orderId` of the current execution**.
 
-Mô hình:
+Model:
 
 ~~~text
-Caller -> join point khớp pointcut
+Caller -> join point matches pointcut
                   |
                   +-- Runtime value: orderId = "A42"
                   |         |
@@ -41,7 +41,7 @@ Caller -> join point khớp pointcut
                   |   Direct binding:
                   |   advice(String orderId)
                   |
-                  +-- Metadata: chữ ký và nơi khai báo
+                  +-- Metadata: signature and declaration site
                             |
                             v
                       Join point descriptor
@@ -51,15 +51,15 @@ Caller -> join point khớp pointcut
                        reflection lookup
 ~~~
 
-Đừng đặt đồng nhất “có đối tượng join point” với “đang dùng Java reflection”. Ví dụ API kiểu **getArgs()** do một join point descriptor cung cấp là cách lấy **giá trị runtime**; còn **Method.getParameterTypes()** là cách lấy **kiểu được khai báo**. Chúng trả lời hai câu hỏi khác nhau.
+Do not equate "having a join point object" with "using Java reflection". For example, an API like **`getArgs()`** provided by a join point descriptor retrieves **runtime values**; whereas **`Method.getParameterTypes()`** retrieves **declared types**. They answer two different questions.
 
-## 3. Binding trực tiếp hoạt động như thế nào?
+## 3. How Does Direct Binding Work?
 
-### 3.1. Ràng buộc giá trị đối số
+### 3.1. Binding Argument Values
 
-Một mô hình AOP có pointcut designator dạng **args(...)** có thể cho advice nhận trực tiếp đối số theo **tên biến formal** và **kiểu khai báo**.
+An AOP model with a pointcut designator like **`args(...)`** can let advice receive arguments directly via **formal variable names** and **declared types**.
 
-Ví dụ cú pháp minh họa theo ngôn ngữ AspectJ, không phải file Java độc lập cho javac:
+Illustrative syntax in the style of the AspectJ language, not a standalone Java file for `javac`:
 
 ~~~java
 before(String orderId, int quantity):
@@ -69,18 +69,18 @@ before(String orderId, int quantity):
 }
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- Pointcut chọn **execution** của phương thức phù hợp chữ ký.
-- **args(orderId, quantity)** bind hai đối số tại join point vào formal parameters.
-- Thân advice sử dụng các biến có tên và kiểu rõ ràng: **orderId** là String, **quantity** là int.
-- Không cần gọi **getMethod(...)**, duyệt parameter array, cast thủ công hoặc suy luận đối số thứ hai thuộc kiểu nào.
+- The pointcut selects the **execution** of the method matching the signature.
+- **`args(orderId, quantity)`** binds the two arguments at the join point into the formal parameters.
+- The advice body uses named, explicitly typed variables: **`orderId`** is `String`, **`quantity`** is `int`.
+- There is no need to call **`getMethod(...)`**, iterate a parameter array, cast manually, or deduce the type of the second argument.
 
-Chính xác cú pháp binding, primitive boxing, phạm vi join point và khả năng kiểu tương thích phải theo quy tắc của ngôn ngữ AOP cụ thể. Ví dụ này chỉ diễn giải khả năng binding trong một ngôn ngữ có nó.
+Exact binding syntax, primitive boxing, join point scope, and type compatibility rules must follow the rules of the specific AOP language. This example merely illustrates binding capability in a language that supports it.
 
-### 3.2. Ràng buộc đối tượng đang thực thi và target
+### 3.2. Binding the Executing Object and Target
 
-Trong những mô hình có designator **this(Type)** và **target(Type)**, có thể bind reference đến đối tượng tương ứng:
+In models with **`this(Type)`** and **`target(Type)`** designators, references to the corresponding objects can be bound:
 
 ~~~text
 pointcut selected(current, receiver):
@@ -89,17 +89,17 @@ pointcut selected(current, receiver):
     AND target(receiver)
 ~~~
 
-Đây là giả mã, không phải cú pháp chung của tất cả compiler.
+This is pseudocode, not a universal syntax across all compilers.
 
-- Ở **method call**, đối tượng đang thực thi mã tại điểm gọi và đối tượng target nhận lời gọi có thể khác nhau.
-- Ở **method execution** của instance method, hai vai trò đó thường cùng là receiver theo mô hình AspectJ.
-- Ở static context, không được giả định có một instance this/target như khi gọi method instance.
+- At a **method call**, the object executing code at the call site and the target object receiving the call can be different.
+- At a **method execution** of an instance method, both roles normally refer to the receiver under the AspectJ model.
+- In a static context, you must not assume there is a `this`/`target` instance as in an instance method call.
 
-Nếu advice nhận object đã bind, nó có thể dùng API công khai của object đó mà không cần reflection. Nhưng việc bind một reference **không biến object chưa hoàn tất initialization thành an toàn để sử dụng**.
+If an advice receives a bound object, it can use that object's public API without reflection. However, binding a reference **does not make an object whose initialization is incomplete safe to use**.
 
-### 3.3. Ràng buộc return value và exception
+### 3.3. Binding Return Values and Exceptions
 
-Một số loại advice hỗ trợ bind giá trị từ giai đoạn hoàn tất:
+Some advice kinds support binding values from the completion phase:
 
 ~~~text
 after-returning(result):
@@ -109,35 +109,35 @@ after-throwing(error):
     examine exception raised by the selected join point
 ~~~
 
-Đây là giả mã trung lập công cụ. Return value chỉ có sau khi join point hoàn tất bình thường; Throwable tương ứng chỉ có ở đường ngoại lệ. **Before advice** không thể bind trước giá trị trả về tương lai như thể target đã chạy.
+This is tool-neutral pseudocode. A return value exists only after the join point completes normally; the corresponding `Throwable` exists only on the exception path. **Before advice** cannot pre-bind a future return value as if the target had already run.
 
-Đây là khác biệt quan trọng so với Method reflection: **Method.getReturnType()** có thể cho biết kiểu trả về được khai báo bất cứ lúc nào metadata truy cập được; nó **không biết giá trị trả về của một lần invocation**. Để lấy giá trị cụ thể, cần join point context ở thời điểm thích hợp.
+This is a major difference from `Method` reflection: **`Method.getReturnType()`** can tell you the declared return type whenever metadata is accessible; it **does not know the return value of a specific invocation**. To obtain the concrete value, you need the join point context at the appropriate moment.
 
-### 3.4. Ràng buộc annotation
+### 3.4. Binding Annotations
 
-Một số pointcut cho bind **annotation instance** gắn với phần tử chương trình đang được chọn, chẳng hạn annotation tại method execution. Advice có thể đọc thuộc tính annotation trực tiếp qua reference được bind.
+Some pointcuts allow binding an **annotation instance** attached to the selected program element, such as an annotation at method execution. Advice can read annotation attributes directly through the bound reference.
 
-Tuy nhiên, cần phân biệt:
+However, distinguish between:
 
-- Annotation trên **method khai báo ở interface**.
-- Annotation trên **method implementation**.
-- Annotation trên **method override**.
-- Annotation trên **class** hoặc đối tượng target.
-- Annotation nhìn thấy được theo **RetentionPolicy.RUNTIME** khi dùng Java reflection ở runtime.
+- Annotation on the **method declared in an interface**.
+- Annotation on the **implementation method**.
+- Annotation on an **overriding method**.
+- Annotation on the **class** or target object.
+- Annotation visible via **`RetentionPolicy.RUNTIME`** when using Java reflection at runtime.
 
-Method annotation trong Java **không tự động được kế thừa qua overriding**. Một engine có thể chủ động tra cứu khai báo ở superclass/interface theo chính sách riêng, nhưng không được suy đó là hành vi của Java reflection trên chính Method override.
+Method annotations in Java **are not automatically inherited through overriding**. An engine may proactively look up declarations on superclasses/interfaces according to its own policy, but you must not assume that is the behavior of Java reflection on the overriding `Method` itself.
 
-## 4. Reflection: tra cứu thông tin về khai báo
+## 4. Reflection: Looking Up Declaration Information
 
-**Java reflection** cung cấp các lớp như:
+**Java reflection** provides classes such as:
 
-- **Class<?>:** kiểu runtime, superclass, interfaces, fields, methods, annotations và các thành viên khác.
-- **java.lang.reflect.Method:** tên, declaring class, parameter types, return type, modifiers, annotations; có thể gọi method bằng **invoke**.
-- **Constructor<?>:** thông tin về constructor và khả năng tạo object bằng reflection.
-- **Field:** thông tin về trường dữ liệu và khả năng đọc/ghi theo quyền truy cập.
-- **java.lang.reflect.Parameter:** metadata của formal parameter, bao gồm tên khi metadata phù hợp được lưu.
+- **`Class<?>`:** runtime type, superclass, interfaces, fields, methods, annotations, and other members.
+- **`java.lang.reflect.Method`:** name, declaring class, parameter types, return type, modifiers, annotations; can invoke the method via **`invoke`**.
+- **`Constructor<?>`:** information about a constructor and the ability to instantiate objects via reflection.
+- **`Field`:** information about a field and the ability to read/write subject to access rules.
+- **`java.lang.reflect.Parameter`:** formal parameter metadata, including names when suitable metadata is stored.
 
-Ví dụ:
+Example:
 
 ~~~java
 Method method = SomeService.class.getMethod("process", String.class, int.class);
@@ -145,60 +145,60 @@ System.out.println(method.getName());
 System.out.println(method.getReturnType());
 ~~~
 
-Đây là đoạn minh họa Java, cần import **java.lang.reflect.Method** và định nghĩa SomeService cùng process để chạy. Nó tra cứu **khai báo method** theo tên và **chính xác các parameter Class**, không tra cứu giá trị String/int của invocation nào.
+This is a Java illustrative snippet; it requires importing **`java.lang.reflect.Method`** and defining `SomeService` with `process` to run. It looks up the **method declaration** by name and **exact parameter `Class` objects**, not the `String`/`int` values of any invocation.
 
-**Reflection không tự giúp biết caller đã truyền nội dung gì trong một lần gọi thật.** Muốn lấy giá trị invocation cần code đang có argument values, API interceptor cung cấp chúng hoặc join point context tương ứng. Method object không giữ lịch sử những lần invoke.
+**Reflection alone does not tell you what content the caller passed in a real invocation.** Obtaining invocation values requires code that already holds the argument values, an interceptor API providing them, or the corresponding join point context. A `Method` object does not store a history of invocations.
 
-### 4.1. getMethod và getDeclaredMethod khác nhau
+### 4.1. `getMethod` and `getDeclaredMethod` Differ
 
-- **getMethod(name, parameterTypes...)** tìm **public** method theo quy tắc API, có thể bao gồm method public được kế thừa.
-- **getDeclaredMethod(name, parameterTypes...)** tìm method được **khai báo trực tiếp trong Class** được gọi, không tìm method kế thừa và không yêu cầu nó public.
-- Với overload, phải truyền đúng **parameter types**, không chỉ tên method.
-- Với bridge/synthetic methods do compiler sinh, một số kết quả phản chiếu có thể khiến việc lựa chọn method cần xử lý cẩn thận.
+- **`getMethod(name, parameterTypes...)`** searches for **public** methods according to API rules, potentially including inherited public methods.
+- **`getDeclaredMethod(name, parameterTypes...)`** searches for a method **declared directly in the `Class`** being queried; it does not search inherited methods and does not require the method to be public.
+- With overloads, you must pass the exact **`parameterTypes`**, not just the method name.
+- With compiler-generated bridge/synthetic methods, some reflection results may require careful method selection handling.
 
-Nếu subclass không override một method public của Base, **Child.class.getMethod(...)** có thể trả một Method mà **getDeclaringClass()** là Base. Nếu Child override method đó, Method khai báo tại Child có thể khác metadata so với Method ở Base.
+If a subclass does not override a public method of `Base`, **`Child.class.getMethod(...)`** may return a `Method` whose **`getDeclaringClass()`** is `Base`. If `Child` overrides that method, the `Method` declared on `Child` may have different metadata from the `Method` on `Base`.
 
-### 4.2. Reflection tìm được method nhưng không đồng nghĩa được phép gọi
+### 4.2. Finding a Method via Reflection Does Not Mean Permission to Invoke It
 
-Java có các quy tắc kiểm soát truy cập; mô-đun trong hệ thống Java hiện đại cũng có ràng buộc **module boundaries**. Có thể lấy metadata của một member nhưng vẫn không có quyền tùy ý truy cập nó. Việc gọi **setAccessible(true)** không bảo đảm sẽ thành công qua mọi module; có thể gặp **InaccessibleObjectException** hoặc lỗi truy cập.
+Java enforces access-control rules; modules in modern Java systems also enforce **module boundaries**. You may be able to retrieve metadata of a member yet still lack permission to access it arbitrarily. Calling **`setAccessible(true)`** is not guaranteed to succeed across every module; it can encounter **`InaccessibleObjectException`** or access errors.
 
-Một advice chỉ cần metadata của public API thường không nên cố phá encapsulation bằng deep reflection. Nếu tính năng cần truy cập member không public, hãy xem xét API chính thức, module openness và giới hạn được quản lý rõ ràng.
+An advice that only needs metadata of a public API should generally avoid breaking encapsulation with deep reflection. If a feature requires accessing non-public members, review official APIs, module openness, and explicitly managed boundaries.
 
-### 4.3. Reflection cần metadata tồn tại tại runtime
+### 4.3. Reflection Requires Metadata to Exist at Runtime
 
-Annotation muốn lấy bằng **Method.getAnnotation(...)** thường cần được giữ ở runtime bằng **RetentionPolicy.RUNTIME**. Không phải annotation nào xuất hiện ở mã nguồn cũng được Java reflection đọc thấy.
+Annotations meant to be retrieved with **`Method.getAnnotation(...)`** normally need to be retained at runtime via **`RetentionPolicy.RUNTIME`**. Not every annotation appearing in source code is readable by Java reflection.
 
-Tên tham số source của Method không luôn được giữ mặc định trong class file theo cách reflection đọc như tên gốc. Khi cần tên tham số, một trong những yếu tố liên quan là cách biên dịch, chẳng hạn flag **-parameters**. Trong AOP, đôi khi có hệ thống binding dựa tên formal parameters hoặc cần metadata riêng; phải phân biệt điều đó với kiểu được biết nhờ chữ ký bytecode.
+Source parameter names of a `Method` are not always preserved by default in class files in a way reflection can read as the original names. When parameter names are needed, one relevant factor is compilation options, such as the **`-parameters`** flag. In AOP, there are sometimes binding systems based on formal parameter names or requiring separate metadata; distinguish those from types known via bytecode signatures.
 
-## 5. Bảng so sánh: binding trực tiếp và reflection
+## 5. Comparison Table: Direct Binding vs. Reflection
 
-| Tiêu chí | Binding trực tiếp vào advice | Tra cứu qua reflection/metadata |
+| Criterion | Direct Binding into Advice | Lookup via Reflection/Metadata |
 |---|---|---|
-| **Đối tượng dữ liệu chính** | Giá trị hoặc object của một join point đang chạy | Thông tin về method/class/field/annotation; có thể kết hợp với args runtime |
-| **Hình thức truy cập** | Formal parameter có tên và type | Method, Class, Annotation, Signature, Object[] và API tra cứu |
-| **Phân biệt lượt gọi** | Giá trị được bind theo mỗi invocation | Metadata Method thường dùng lại giữa nhiều invocations; args runtime phải lấy riêng |
-| **Độ an toàn kiểu** | Có thể được kiểm tra ở mức ngôn ngữ AOP/compile, tùy binder | Thường cần cast, kiểm tra kiểu và xử lý lỗi runtime |
-| **Phù hợp với** | Đã biết chính xác giá trị cần lấy | Logging tổng quát, kiểm tra metadata, dispatch động nhiều signature |
-| **Chi phí** | Có thể được tối ưu bằng weaving | Lookup/annotation traversal/invoke có overhead riêng; cần đo thực tế |
-| **Phạm vi áp dụng** | Phụ thuộc pointcut và kiểu formal tương thích | Phụ thuộc đối tượng metadata sẵn có, quyền truy cập và engine |
-| **Độ linh hoạt** | Tốt cho nhu cầu cố định, tường minh | Tốt khi cần khám phá cấu trúc nhiều method khác nhau |
-| **Ảnh hưởng refactor** | Đổi type/signature có thể gây lỗi biên dịch hoặc làm pointcut không khớp | String tên method, lookup và cast có thể lỗi runtime hoặc trả metadata khác |
-| **Kết quả của method** | Có thể bind trong after-returning/around phù hợp | Method object chỉ biết return type; giá trị thực phải lấy từ invocation |
-| **Ngoại lệ target** | Có thể bind tại after-throwing phù hợp | Method.invoke có thể bọc exception trong InvocationTargetException |
-| **Bảo mật** | Không tự có quyền truy cập mọi field của object | Reflection bị giới hạn bởi access control và module boundaries |
+| **Primary data subject** | Values or objects of a running join point | Information about method/class/field/annotation; can combine with runtime args |
+| **Access form** | Named and typed formal parameters | `Method`, `Class`, `Annotation`, `Signature`, `Object[]`, and lookup APIs |
+| **Distinguishing invocations** | Values are bound per invocation | `Method` metadata is usually reused across invocations; runtime args must be fetched per call |
+| **Type safety** | May be checked at AOP-language/compile level, depending on binder | Often requires casts, type checks, and runtime error handling |
+| **Best suited for** | When exact values needed are already known | General-purpose logging, metadata inspection, dynamic dispatch across many signatures |
+| **Cost** | Can be optimized by weaving | Lookup/annotation traversal/`invoke` have their own overhead; must be measured |
+| **Scope of applicability** | Depends on pointcut and compatible formal types | Depends on available metadata objects, access rights, and engine |
+| **Flexibility** | Good for fixed, explicit requirements | Good when discovering structure of many different methods |
+| **Refactoring impact** | Changing types/signatures may cause compile errors or pointcut mismatches | String method names, lookups, and casts may fail at runtime or return different metadata |
+| **Method result** | Can be bound in suitable after-returning/around advice | A `Method` object only knows return type; actual value must come from the invocation |
+| **Target exception** | Can be bound in suitable after-throwing advice | `Method.invoke` can wrap exceptions in `InvocationTargetException` |
+| **Security** | Does not automatically grant access to every object field | Reflection is constrained by access control and module boundaries |
 
-**Không kết luận binding luôn nhanh hơn reflection một số lần cố định.** Những chương trình khác nhau có weaving strategy, chi phí dispatch, caching, hot path và workload khác nhau. Sự khác biệt an toàn nhất khi thiết kế là **mô hình dữ liệu và độ tường minh của hợp đồng**, rồi mới benchmark hiệu năng.
+**Do not conclude that binding is always faster than reflection by some fixed factor.** Different programs have different weaving strategies, dispatch costs, caching, hot paths, and workloads. The safest design distinction is **data model and explicitness of contract**, followed by performance benchmarking.
 
-## 6. Ví dụ Java 17 chạy được: dữ liệu có kiểu và metadata qua Method
+## 6. Runnable Java 17 Example: Typed Data vs. Metadata via `Method`
 
-Ví dụ sau mô phỏng hai cách xử lý tại một biên lời gọi:
+The following example simulates two ways of handling a call boundary:
 
-1. **TypedBoundary:** method có signature được biết trước; lấy trực tiếp **String text**, **int count** và **target** bằng các tham số Java có kiểu.
-2. **ReflectiveBoundary:** dùng **JDK dynamic proxy**; handler nhận **Method** và **Object[] args**, tra method implementation và annotation bằng reflection, rồi gọi target.
+1. **`TypedBoundary`:** the method has a known signature; it directly receives **`String text`**, **`int count`**, and **`target`** via typed Java parameters.
+2. **`ReflectiveBoundary`:** uses a **JDK dynamic proxy**; the handler receives **`Method`** and **`Object[] args`**, looks up the implementation method and annotation via reflection, and invokes the target.
 
-Đây là **chương trình Java độc lập để hiểu sự khác biệt dữ liệu**, không phải một aspect được dệt bằng compiler AOP. Đường TypedBoundary giống về **giao diện dữ liệu tường minh** với direct binding nhưng là decorator Java viết tay; đường proxy biểu diễn introspection runtime.
+This is a **standalone Java program to understand data differences**, not an aspect woven by an AOP compiler. The `TypedBoundary` path resembles direct binding in its **explicit data interface**, though it is a hand-written Java decorator; the proxy path represents runtime introspection.
 
-Tạo file **AdviceDataDemo.java**:
+Create file **`AdviceDataDemo.java`**:
 
 ~~~java
 import java.lang.annotation.ElementType;
@@ -278,14 +278,14 @@ public class AdviceDataDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac --release 17 AdviceDataDemo.java
 java AdviceDataDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 bound: text=ha, count=2, target=FormatterImpl
@@ -297,150 +297,150 @@ core: format
 reflect result=gogogo
 ~~~
 
-### 6.1. Nhánh typed đang nhận dữ liệu gì?
+### 6.1. What Data Is the Typed Branch Receiving?
 
-- Tham số **text** là String ngay trong signature của method **format**.
-- Tham số **count** là int, không cần cast từ **Object[]**.
-- **target** là reference kiểu Formatter được truyền vào constructor TypedBoundary.
-- Sau khi ghi nhận, code gọi **target.format(text, count)** qua interface có kiểu.
+- Parameter **`text`** is a `String` right in the signature of method **`format`**.
+- Parameter **`count`** is an `int`, without needing a cast from **`Object[]`**.
+- **`target`** is a `Formatter`-typed reference passed into the `TypedBoundary` constructor.
+- After logging, the code calls **`target.format(text, count)`** through the typed interface.
 
-Trong một advice AOP thực, code có thể đạt mức rõ ràng tương tự bằng pointcut **args(text,count)** và **target(...)** được bind. Nhưng ví dụ dùng **decorator viết tay** để chạy chỉ với JDK, chứ không khẳng định đó là direct binding do một weaver tạo tự động.
+In a real AOP advice, code can achieve similar clarity via bound **`args(text,count)`** and **`target(...)`** pointcuts. However, the example uses a **hand-written decorator** to run with only the JDK, and does not claim to be direct binding generated automatically by a weaver.
 
-### 6.2. Nhánh reflection đang thấy những đối tượng nào?
+### 6.2. Which Objects Does the Reflection Branch See?
 
-InvocationHandler nhận **Method method** là phương thức giao diện Formatter mà proxy đang thực hiện. Vì vậy:
+The `InvocationHandler` receives **`Method method`**, which is the `Formatter` interface method the proxy is executing. Hence:
 
 ~~~text
 reflect: declaring=Formatter
 ~~~
 
-Nó không tự nói method được khai báo trực tiếp tại implementation, dù target runtime là FormatterImpl. Để đọc annotation đã được đặt lên method triển khai, handler cố ý tìm:
+It does not automatically state that the method is declared directly on the implementation, even though the runtime target is `FormatterImpl`. To read the annotation placed on the implementation method, the handler deliberately looks up:
 
 ~~~java
 Method implementationMethod = target.getClass()
         .getMethod(method.getName(), method.getParameterTypes());
 ~~~
 
-Sau đó lấy annotation **Tracked** có runtime retention. Khi phương thức triển khai có **@Tracked("format-impl")**, log là:
+Then it retrieves the **`Tracked`** annotation with runtime retention. Because the implementation method has **`@Tracked("format-impl")`**, the log prints:
 
 ~~~text
 reflect: marker=format-impl
 ~~~
 
-Nếu chỉ tìm annotation trên Method đại diện cho interface, có thể không thấy annotation được đặt **chỉ ở implementation**. Đây là ví dụ về sự khác nhau giữa **Method ở biên proxy** và **Method chứa metadata nghiệp vụ**.
+If you only searched for the annotation on the `Method` representing the interface, you might not see an annotation placed **only on the implementation**. This illustrates the difference between a **`Method` at the proxy boundary** and the **`Method` holding business metadata**.
 
-### 6.3. Nhánh reflective gọi target như thế nào?
+### 6.3. How Does the Reflective Branch Invoke the Target?
 
-Handler dùng **method.invoke(target,args)** và truyền những đối số runtime mà proxy nhận được. Nếu phương thức gốc ném exception, Java reflection có thể bọc nó trong **InvocationTargetException**; code bắt và ném lại **getCause()** để tránh chuyển một exception bọc thành lỗi mới ngoài ý định.
+The handler uses **`method.invoke(target,args)`** and passes the runtime arguments received by the proxy. If the original method throws an exception, Java reflection wraps it in **`InvocationTargetException`**; the code catches it and rethrows **`getCause()`** to avoid turning a wrapped exception into an unintended new error.
 
-Ví dụ hiện tại thành công, nên cả nhánh typed và reflective đều trả về String từ Core. Chúng không chứng minh công cụ AOP bất kỳ luôn dùng reflection invocation; bytecode weaving có thể tạo mã thực thi khác mà vẫn cung cấp metadata tương đương cho advice.
+In this example both succeed, so both the typed and reflective branches return the `String` from `core`. They do not prove that every AOP tool uses reflection invocation; bytecode weaving can generate different execution code while still supplying equivalent metadata to advice.
 
-### 6.4. Hai đường không tương đương về bao phủ
+### 6.4. The Two Paths Are Not Equivalent in Coverage
 
-TypedBoundary và ReflectiveBoundary được đưa vào biến **typed** và **reflected**. Nếu caller giữ reference **core** rồi gọi trực tiếp, cả hai lớp bao ngoài đều bị bỏ qua. Một bytecode weaver gắn advice trực tiếp vào execution của implementation có thể quan sát những đường khác, tùy phạm vi weave và loại join point.
+`TypedBoundary` and `ReflectiveBoundary` are assigned to variables **`typed`** and **`reflected`**. If a caller holds a reference to **`core`** and calls it directly, both wrappers are bypassed. A bytecode weaver attaching advice directly to the implementation's execution may observe different paths, depending on weaving scope and join point kinds.
 
-Đừng dùng việc example handler nhận Method để kết luận AOP là “Java reflection tự động”. AOP mô tả **pointcut và lời khuyên tại join point**; reflection chỉ là một kỹ thuật lấy metadata hoặc dispatch trong số các kỹ thuật có thể dùng.
+Do not use the fact that an example handler receives `Method` to conclude that AOP is "automatic Java reflection". AOP describes **pointcuts and advice at join points**; reflection is merely one metadata-retrieval or dispatch technique among several possible techniques.
 
-## 7. Khi nào đọc thông tin từ join point descriptor?
+## 7. When Should You Read Information from a Join Point Descriptor?
 
-Một số mô hình AOP cung cấp đối tượng mô tả join point. Ví dụ các API phổ biến về mặt khái niệm:
+Some AOP models provide an object describing the join point. Conceptually common APIs include:
 
 ~~~text
-joinPoint.getKind()          -> loại join point
-joinPoint.getSignature()     -> mô tả chữ ký
-joinPoint.getArgs()          -> Object[] đối số runtime nếu được hỗ trợ
-joinPoint.getThis()          -> đối tượng đang thực thi nếu có
-joinPoint.getTarget()        -> đối tượng đích nếu có
-joinPoint.getSourceLocation()-> vị trí source nếu metadata sẵn có
+joinPoint.getKind()           -> join point kind
+joinPoint.getSignature()      -> signature description
+joinPoint.getArgs()           -> Object[] runtime arguments if supported
+joinPoint.getThis()           -> executing object if available
+joinPoint.getTarget()         -> target object if available
+joinPoint.getSourceLocation() -> source location if metadata is available
 ~~~
 
-Đây là **minh họa dạng API**, không phải một interface Java độc lập được khai báo trong bài. Tên method trên một công cụ cụ thể có thể khác và metadata có thể thiếu ở một số loại join point.
+This is an **API-style illustration**, not a standalone Java interface declared in this lesson. Method names in a concrete tool may differ, and metadata may be missing for some join point kinds.
 
-Với một API như AspectJ **thisJoinPoint**, thông tin được cung cấp không đồng nhất với Java reflection:
+With an API such as AspectJ's **`thisJoinPoint`**, the provided information is not identical to Java reflection:
 
-- **getArgs()** trả **giá trị đối số runtime** của join point được mô tả. Đây là thông tin invocation.
-- **getSignature()** trả **mô tả chữ ký join point**, không phải lúc nào cũng là Method reflection object.
-- Một cơ chế lấy **Method** từ chữ ký có thể chỉ dùng được cho đúng loại join point và đúng kiểu signature được hỗ trợ.
-- **getThis()** và **getTarget()** biểu thị vai trò runtime ở join point; không phải truy vấn tất cả instance của một class.
+- **`getArgs()`** returns the **runtime argument values** of the described join point. This is invocation information.
+- **`getSignature()`** returns the **join point signature descriptor**, not always a reflection `Method` object.
+- A mechanism to obtain a **`Method`** from a signature may work only for the right join point kind and supported signature type.
+- **`getThis()`** and **`getTarget()`** represent runtime roles at the join point; they are not queries over all instances of a class.
 
-Chỉ cần tên method và argument count cho logging tổng quát? Descriptor có thể đủ, chưa cần thực hiện Java reflection để tìm lại Method. Cần đọc annotation trên một implementation method? Có thể phải kết hợp metadata do engine cung cấp với Java reflection hoặc API annotation binding tương ứng.
+Only need the method name and argument count for general logging? A descriptor may be sufficient without performing Java reflection to look up the `Method` again. Need to read an annotation on an implementation method? You may need to combine engine-provided metadata with Java reflection or a corresponding annotation-binding API.
 
-### 7.1. Static information và dynamic information
+### 7.1. Static Information vs. Dynamic Information
 
-| Dữ liệu | Thường có thể tách khỏi từng invocation? |
+| Data | Can Usually Be Separated from Each Invocation? |
 |---|---|
-| Tên method, parameter types được khai báo | Có thể ổn định trên nhiều lượt của cùng điểm |
-| Declaring class/chữ ký join point | Thường ổn định theo loại điểm đã được weave |
-| Giá trị String/number trong argument | Không; thay đổi theo lượt gọi |
-| Target runtime subtype | Có thể thay đổi theo lượt gọi |
-| Return value | Chỉ có tại đường hoàn tất thích hợp |
-| Exception object | Chỉ có khi join point thất bại |
-| Annotation trên Method được chọn | Metadata tương đối ổn định theo khai báo nhưng phương thức được chọn phải chính xác |
+| Method name, declared parameter types | Can be stable across multiple runs of the same point |
+| Declaring class / join point signature | Usually stable per woven point kind |
+| String/number value in an argument | No; changes per invocation |
+| Target runtime subtype | May change per invocation |
+| Return value | Available only on the appropriate completion path |
+| Exception object | Available only when the join point fails |
+| Annotation on selected `Method` | Relatively stable metadata by declaration, but the selected method must be accurate |
 
-Nhiều API AOP cho khả năng lấy một **static part** của join point để tái sử dụng thông tin không đổi giữa invocations. Điều này hữu ích cho ghi trace nhẹ hoặc caching metadata. Nhưng không được cache **args runtime** như thể chúng là static metadata.
+Many AOP APIs allow obtaining a **static part** of the join point to reuse unchanging information across invocations. This is useful for lightweight tracing or metadata caching. However, you must never cache **runtime `args`** as if they were static metadata.
 
-## 8. Chọn binding hay reflection theo nhu cầu
+## 8. Choosing Binding or Reflection Based on Need
 
-### 8.1. Chọn binding khi giá trị cần lấy đã biết
+### 8.1. Choose Binding When Needed Values Are Already Known
 
-Ví dụ advice chỉ cần **orderId** và **quantity** của đúng một method hoặc họ method có hợp đồng tương ứng.
+For example, an advice only needs **`orderId`** and **`quantity`** of one specific method or a family of methods with a matching contract.
 
-Ưu điểm:
+Advantages:
 
-- Biến có tên, type và mục đích rõ.
-- Ít Object[] access, cast và lookup động trong thân advice.
-- Dễ gắn vào test vì dữ liệu cần dùng là input tường minh.
-- Compiler hoặc AOP compiler có thể phát hiện một số mismatch về signature và binding.
+- Variables have clear names, types, and purposes.
+- Fewer `Object[]` accesses, casts, and dynamic lookups inside the advice body.
+- Easy to unit test because required data consists of explicit inputs.
+- Compilers or AOP compilers can catch certain signature and binding mismatches.
 
-Bất lợi:
+Disadvantages:
 
-- Advice gắn tương đối chặt với chữ ký hoặc pointcut cụ thể.
-- Refactor thay danh sách/thứ tự tham số có thể cần cập nhật pointcut.
-- Một advice phải hỗ trợ rất nhiều signature khác nhau có thể trở nên khó khai báo formal parameters chung.
+- Advice is relatively tightly coupled to a specific signature or pointcut.
+- Refactoring that changes parameter lists/orders may require updating pointcuts.
+- An advice that must support many disparate signatures becomes difficult to declare with shared formal parameters.
 
-### 8.2. Chọn metadata/reflection khi cần khám phá tổng quát
+### 8.2. Choose Metadata/Reflection When General-Purpose Discovery Is Needed
 
-Ví dụ một aspect logging chung cho hàng trăm method có chữ ký khác nhau muốn ghi:
+For example, a generic logging aspect across hundreds of methods with different signatures wants to record:
 
-- Tên method và declaring type.
-- Những annotation được gắn tại method implementation.
-- Kiểu tham số được khai báo.
-- Một dấu nhận diện cho nhóm operation dựa trên metadata.
-- Thông tin về một số argument theo policy mà không cần biết trước signature.
+- Method name and declaring type.
+- Annotations attached to the implementation method.
+- Declared parameter types.
+- An operation-group identifier based on metadata.
+- Information about certain arguments according to policy without knowing the signature beforehand.
 
-Ưu điểm:
+Advantages:
 
-- Một cơ chế chung có thể áp dụng nhiều method với signature khác nhau.
-- Phù hợp hạ tầng logging, tracing, metric, kiểm tra cấu hình hoặc kiểm toán metadata.
-- Cho phép xử lý annotation-driven behavior khi không thể bind một formal type chung cho mọi method.
+- A single general mechanism can apply to many methods with different signatures.
+- Fits infrastructure for logging, tracing, metrics, configuration checks, or metadata auditing.
+- Enables annotation-driven behavior when a single common formal type cannot be bound across all methods.
 
-Bất lợi:
+Disadvantages:
 
-- Có thể phải cast và xử lý type errors ở runtime.
-- Lookup string-based dễ nhầm overload, declaring class, bridge/synthetic method.
-- Reflection có vấn đề quyền truy cập và module boundaries.
-- Nếu dùng Method.invoke, phải xử lý exception wrapper, return type, primitive boxing.
-- Quá rộng dễ thu thập dữ liệu nhạy cảm ngoài phạm vi dự kiến.
+- May require casts and runtime type error handling.
+- String-based lookups easily misidentify overloads, declaring classes, or bridge/synthetic methods.
+- Reflection has access-permission and module-boundary issues.
+- If using `Method.invoke`, exception wrappers, return types, and primitive boxing must be handled.
+- Being too broad easily collects sensitive data beyond the intended scope.
 
-### 8.3. Kết hợp khi có hai nhu cầu
+### 8.3. Combining Both When Both Needs Exist
 
-Một thiết kế cân bằng:
+A balanced design:
 
 ~~~text
-Pointcut chọn đúng các method có @Tracked
+Pointcut selects exact methods carrying @Tracked
      |
-     +--> Bind target và argument quan trọng có type
+     +--> Bind target and key typed arguments
      |
-     +--> Đọc annotation/metadata chỉ khi cần
+     +--> Read annotation/metadata only when needed
      |
-     +--> Advice thực hiện logging đã giới hạn dữ liệu
+     +--> Advice performs data-restricted logging
 ~~~
 
-Có thể tận dụng annotation binding nếu công cụ hỗ trợ để tránh tự lookup Method ở mỗi lần. Ngược lại, với một handler thực sự tổng quát không có formal signature ổn định, nhận Method và Object[] là lựa chọn hợp lý nếu code kiểm tra kiểu chặt và thực sự cần.
+You can leverage annotation binding if the tool supports it to avoid looking up `Method` every time. Conversely, for a truly generic handler without a stable formal signature, receiving `Method` and `Object[]` is a reasonable choice provided the code checks types strictly and truly needs it.
 
-## 9. Rủi ro: Method ở interface khác Method ở implementation
+## 9. Risk: Interface `Method` Differs from Implementation `Method`
 
-Giả sử có:
+Suppose we have:
 
 ~~~java
 interface Operation {
@@ -451,137 +451,137 @@ class OperationImpl implements Operation {
     @Override
     @Audited
     public void execute() {
-        // Nghiệp vụ
+        // Business logic
     }
 }
 ~~~
 
-Đây là **mã minh họa**, annotation Audited cần được định nghĩa để biên dịch. Một proxy chặn qua interface có thể nhận Method của **Operation**, còn annotation chỉ gắn với **OperationImpl.execute()**. Nếu gọi **method.getAnnotation(Audited.class)** trên Method của interface, kết quả có thể là null.
+This is **illustrative code**; the `Audited` annotation must be defined to compile. A proxy intercepting through the interface may receive the `Method` of **`Operation`**, while the annotation is attached only to **`OperationImpl.execute()`**. If you call **`method.getAnnotation(Audited.class)`** on the interface `Method`, the result may be `null`.
 
-Cách xử lý tùy chính sách:
+How to handle this depends on policy:
 
-1. Nếu annotation trên interface chính là **hợp đồng**, tìm tại interface.
-2. Nếu annotation trên implementation chính là **hợp đồng**, tìm method implementation tương ứng.
-3. Nếu cần tìm theo cả interface và superclass, phải đặc tả **thứ tự ưu tiên khi metadata xung đột**.
-4. Nếu subclass override method, method annotation không tự gắn vào override; policy có muốn nhận annotation từ superclass không?
-5. Nếu method được tạo bridge bởi compiler, cần xét cách engine/lookup liên kết bridge với implementation.
+1. If the interface annotation is the **contract**, look on the interface.
+2. If the implementation annotation is the **contract**, look up the corresponding implementation method.
+3. If searching both interfaces and superclasses is needed, specify the **precedence order when metadata conflicts**.
+4. If a subclass overrides a method, method annotations are not automatically attached to the override; does the policy want to inherit annotations from the superclass?
+5. If a method is a compiler-generated bridge, consider how the engine/lookup links the bridge to the implementation.
 
-Không có quy tắc chung “annotation sẽ tự được thừa kế” khi chỉ gọi Java Method.getAnnotation. Những giải pháp duyệt hierarchy thủ công hoặc metadata resolver riêng là **cơ chế bổ sung**, không phải mặc định của Java reflection.
+There is no general rule that "annotations are automatically inherited" when simply calling Java's `Method.getAnnotation`. Manual hierarchy traversal or custom metadata resolvers are **supplementary mechanisms**, not defaults of Java reflection.
 
-## 10. Bridge methods, overload và generic type erasure
+## 10. Bridge Methods, Overloads, and Generic Type Erasure
 
-### 10.1. Overload có cùng tên
+### 10.1. Overloads with the Same Name
 
 ~~~java
 void save(String value);
 void save(String value, int version);
 ~~~
 
-Đây là khai báo minh họa. **getMethod("save", String.class)** chọn overload thứ nhất, còn **getMethod("save", String.class, int.class)** chọn overload thứ hai. Chỉ log method name rồi chọn theo tên không đủ phân biệt.
+These are illustrative declarations. **`getMethod("save", String.class)`** selects the first overload, while **`getMethod("save", String.class, int.class)`** selects the second. Logging only the method name and looking up by name is insufficient to distinguish them.
 
-Khi bind argument cho advice, pointcut cũng phải biết đang chọn overload nào nếu chúng có semantics khác. Một rule ghi log mọi method tên save có thể khớp cả hai nhưng không chắc mọi method có chung danh sách formal parameters để bind.
+When binding arguments for advice, the pointcut must also know which overload it selects if they have different semantics. A rule logging every method named `save` may match both, yet not all methods share the same formal parameter list for binding.
 
-### 10.2. Generics và bridge
+### 10.2. Generics and Bridges
 
-Java generics sử dụng **type erasure** ở bytecode. Khi triển khai hoặc override generic method, compiler có thể sinh **bridge method** (synthetic) để duy trì dispatch và tương thích. Reflection có API như **isBridge()** và **isSynthetic()** để nhận diện một số method như vậy.
+Java generics use **type erasure** in bytecode. When implementing or overriding a generic method, the compiler may generate a **bridge method** (synthetic) to preserve dispatch and compatibility. Reflection provides APIs such as **`isBridge()`** and **`isSynthetic()`** to identify some of these methods.
 
-Một công cụ AOP cấp cao có thể tránh những duplicate events theo cách riêng; một công cụ instrument bytecode ở mức thấp có thể nhìn nhiều method mà Java source chỉ hiển thị một. Khi pointcut và reflection cùng tham gia, cần test:
+A high-level AOP tool may avoid duplicate events in its own way; a low-level bytecode instrumentation tool may see multiple methods where Java source shows only one. When pointcuts and reflection work together, test:
 
-- Advice có chạy đúng một lần cho một thao tác nghiệp vụ không?
-- Method object nào được dùng để tìm annotation?
-- Metadata đang lấy từ bridge hay method implementation?
-- Generic signature được diễn giải theo source type hay erased type?
+- Does the advice run exactly once for one business operation?
+- Which `Method` object is used to look up annotations?
+- Is metadata being read from the bridge or the implementation method?
+- Are generic signatures interpreted by source type or erased type?
 
-Nếu reflection lookup trả Method không đúng khai báo mong muốn, bạn có thể đọc sai annotation hoặc kiểm tra kiểu không đúng. Đừng dựa vào tên method và số parameter làm khóa duy nhất khi có overload/bridge.
+If a reflection lookup returns a `Method` from the wrong declaration, you may read the wrong annotation or check the wrong type. Do not rely on method name and parameter count as a unique key when overloads or bridges exist.
 
-## 11. Null, primitive và mảng đối số
+## 11. Nulls, Primitives, and Argument Arrays
 
-Binding trực tiếp với **int count** khác với đọc phần tử **args[1]** là Object rồi cast thành int:
+Direct binding to **`int count`** differs from reading **`args[1]`** as an `Object` and casting it to `int`:
 
 ~~~java
 int count = (int) args[1];
 ~~~
 
-Đoạn Java minh họa trên chỉ đúng nếu phần tử là wrapper tương thích để unbox, ví dụ Integer, và không phải null. Nếu null, có thể gặp NullPointerException; sai kiểu có thể gây ClassCastException.
+The illustrative Java snippet above works only if the element is a compatible wrapper for unboxing—such as `Integer`—and is not `null`. If `null`, you can hit a `NullPointerException`; wrong type causes `ClassCastException`.
 
-Một số điểm cần kiểm tra:
+Several points to verify:
 
-- **Object[]** trong InvocationHandler có thể **null** nếu method không có đối số; không được luôn giả định **args.length** hợp lệ.
-- Với method có đối số primitive, reflection/proxy dùng boxed values theo quy tắc API.
-- Với varargs, tham số cuối có thể là array theo representation runtime, không tự là nhiều vị trí riêng.
-- Giá trị object trong mảng có thể là subtype so với type được khai báo.
-- Nếu mảng chỉ để quan sát, sửa phần tử của mảng không tự đồng nghĩa công cụ đã thay đối số được truyền tiếp cho target; khả năng thay argument phụ thuộc API proceed/invoke.
+- **`Object[]`** in an `InvocationHandler` can be **`null`** if the method takes no arguments; never assume **`args.length`** is always valid.
+- For methods with primitive parameters, reflection/proxies use boxed values according to API rules.
+- With varargs, the last parameter may be an array in runtime representation, not automatically multiple separate slots.
+- Object values in the array may be subtypes of the declared type.
+- If the array is only for observation, modifying an array element does not automatically mean the tool changes the argument forwarded to the target; argument replacement capability depends on the `proceed`/`invoke` API.
 
-Binding có kiểu giảm nhu cầu cast thủ công nhưng **không tự thay thế kiểm tra null và domain invariants**. Một String được bind vẫn có thể null nếu method contract cho phép.
+Typed binding reduces manual casting, yet **does not replace null checks and domain invariants**. A bound `String` can still be `null` if the method contract allows it.
 
-## 12. Hiệu năng: tránh giả định tuyệt đối
+## 12. Performance: Avoid Absolute Assumptions
 
-Một lời khuyên thường thấy là “binding luôn nhanh, reflection luôn chậm”. Điều này đơn giản hóa quá mức:
+Common advice claims "binding is always fast, reflection is always slow." This oversimplifies:
 
-- **Direct binding** có thể được dệt thành đường truy cập ngắn đến argument/object.
-- **Join point introspection** có thể tạo Object[] hoặc đối tượng mô tả, nhưng một số dữ liệu có thể được tối ưu hoặc tái sử dụng.
-- **Reflection lookup** có thể tốn chi phí khi liên tục tìm Method/annotation, nhưng lookup được cache có thể giảm overhead.
-- **Method.invoke** có chi phí và semantics khác gọi trực tiếp; JVM và phiên bản runtime có thể tối ưu ở mức khác nhau.
-- **Advice làm network I/O hoặc ghi log đồng bộ** có thể chiếm áp đảo mọi chênh lệch binding/reflection.
+- **Direct binding** may be woven into short access paths to arguments/objects.
+- **Join point introspection** may allocate an `Object[]` or descriptor object, though some data may be optimized or reused.
+- **Reflection lookup** can be costly if repeatedly searching for `Method`/annotations, yet cached lookups can reduce overhead.
+- **`Method.invoke`** has different costs and semantics from direct calls; the JVM and runtime versions optimize it to varying degrees.
+- **Advice performing network I/O or synchronous logging** can completely dominate any difference between binding and reflection.
 
-Định hướng thiết kế:
+Design guidelines:
 
-1. Khi chỉ cần một vài argument đã biết, ưu tiên **binding có kiểu** nếu engine hỗ trợ.
-2. Khi chỉ cần method name, dùng **metadata join point** sẵn có thay vì tìm lại Method theo tên nếu thông tin đã đủ.
-3. Chỉ dùng Java reflection khi cần API thông tin hoặc invocation không được binding/descriptor cung cấp.
-4. Nếu metadata là bất biến theo method, cân nhắc cache có vòng đời phù hợp. Không cache một giá trị argument của lượt gọi trước rồi tái sử dụng ở lượt sau.
-5. Benchmark trên workload và cấu hình weaving/proxy thực tế; kiểm tra cả allocation, lock contention, GC, I/O và p95/p99 latency.
+1. When only a few known arguments are needed, prefer **typed binding** if the engine supports it.
+2. When only the method name is needed, use existing **join point metadata** instead of looking up the `Method` again by name if the info suffices.
+3. Use Java reflection only when you need metadata or invocation capabilities not supplied by binding or descriptors.
+4. If metadata is immutable per method, consider a lifecycle-appropriate cache. Never cache an argument value from a previous invocation and reuse it in a subsequent call.
+5. Benchmark on realistic workloads and weaving/proxy configurations; inspect allocation, lock contention, GC, I/O, and p95/p99 latency.
 
-Không cache Method/metadata ở một static map không giới hạn trong hệ thống có class loader được tạo/xóa động mà chưa đánh giá rủi ro giữ reference khiến loader không giải phóng được.
+Do not cache `Method`/metadata in an unbounded static map in a system where class loaders are dynamically created and destroyed without evaluating the risk of retaining references that prevent loaders from being reclaimed.
 
-## 13. Bảo mật và quyền truy cập metadata
+## 13. Security and Metadata Access Permissions
 
-Reflection có thể làm code nhìn thấy rất nhiều chi tiết về class. Binding cũng có thể làm advice nắm reference đến object và argument nhạy cảm. Hai cơ chế không cấp giấy phép thu thập toàn bộ dữ liệu.
+Reflection can expose many internal details of a class. Binding can also give advice references to sensitive objects and arguments. Neither mechanism grants license to collect all data.
 
-Các rủi ro:
+Risks:
 
-- Log **toString()** của một object có thể lộ token, mật khẩu, khóa hoặc thông tin cá nhân.
-- Dùng reflection đọc tất cả field có thể vượt quá mục đích kiểm toán.
-- Khi cố truy cập member không public, quy tắc encapsulation của Java và module system có thể chặn hành động.
-- Annotation chứa cấu hình có thể cũng là thông tin cần bảo vệ.
-- Advice lưu target trong collection sống lâu có thể tạo memory leak và giữ dữ liệu nhạy cảm ngoài vòng đời dự kiến.
+- Logging **`toString()`** of an object can leak tokens, passwords, keys, or personal data.
+- Using reflection to read all fields can exceed auditing purposes.
+- Attempting to access non-public members can be blocked by Java encapsulation rules and the module system.
+- Annotations containing configuration may themselves be sensitive information needing protection.
+- Advice retaining targets in long-lived collections can create memory leaks and hold sensitive data beyond its intended lifetime.
 
-Thực hành phù hợp là **data minimization**: chỉ bind hoặc tra cứu đúng giá trị cần cho chính sách, redaction các trường nhạy cảm, nêu rõ nơi và thời gian giữ dữ liệu, và kiểm thử trên đường thành công/lỗi.
+Good practice is **data minimization**: bind or look up only the exact values required by policy, redact sensitive fields, specify where and how long data is retained, and test on both success and error paths.
 
-## 14. Điều kiện kiểu và thời điểm binding
+## 14. Type Conditions and Binding Timing
 
-### 14.1. Type pattern không phải kiểm tra object runtime
+### 14.1. Type Patterns Are Not Runtime Object Checks
 
-Một biểu thức chọn **execution** theo chữ ký có thể match dựa type khai báo; còn điều kiện dạng **target(Type)** ở mô hình hỗ trợ có thể phụ thuộc **runtime receiver**. Hai điều kiện không luôn tương đương khi có kế thừa và override.
+An expression selecting **execution** by signature may match based on declared type; whereas a condition like **`target(Type)`** in a supporting model may depend on the **runtime receiver**. The two conditions are not always equivalent when inheritance and overriding exist.
 
-Ví dụ:
+Example:
 
 ~~~java
 Formatter service = new FormatterImpl();
 service.format("x", 2);
 ~~~
 
-Kiểu tĩnh của biến là Formatter; runtime target là FormatterImpl. Một advice bind object target có thể dùng interface Formatter hoặc kiểu rộng hơn; một đoạn reflection tìm implementation method qua target.getClass() có thể trả metadata thuộc FormatterImpl. Nhưng ở một call join point, signature được engine mô tả có thể phản ánh góc nhìn của caller/interface.
+The static type of the variable is `Formatter`; the runtime target is `FormatterImpl`. An advice binding the target object may use the `Formatter` interface or a broader type; a reflection snippet finding the implementation method via `target.getClass()` may return metadata belonging to `FormatterImpl`. However, at a call join point, the signature described by the engine may reflect the caller/interface view.
 
-Đừng đoán declaring class dựa duy nhất vào runtime getClass() hoặc ngược lại. Hãy xác định **loại join point** và **đối tượng metadata** được engine cung cấp.
+Do not guess the declaring class solely from runtime `getClass()`, or vice versa. Identify the **join point kind** and the **metadata object** supplied by the engine.
 
-### 14.2. Binding diễn ra theo invocation
+### 14.2. Binding Occurs per Invocation
 
-Giá trị được bind từ args/this/target tương ứng với **lượt thực thi cụ thể**. Nếu cùng một method gọi hai lần với argument khác nhau, binding sẽ nhận giá trị khác nhau.
+Values bound from `args`/`this`/`target` correspond to a **specific execution occurrence**. If the same method is called twice with different arguments, binding receives different values.
 
-Ngược lại, Method reflection object có thể được dùng cho nhiều lần gọi cùng method với các argument khác nhau. Nó không chứa “argument trước đó” hay “result của lần cuối”. Cố dùng Method metadata để suy ra giá trị runtime là sai mô hình.
+Conversely, a `Method` reflection object can be used across many calls to the same method with different arguments. It does not contain "the previous argument" or "the last result." Trying to use `Method` metadata to infer runtime values is a broken mental model.
 
-### 14.3. Không có target ở mọi loại join point
+### 14.3. Target Does Not Exist at Every Join Point Kind
 
-Static method execution, static initialization và các điểm đặc thù có thể không có receiver instance. Một advice bind target cho những join point đó có thể không khớp hoặc không hợp lệ tùy ngôn ngữ.
+Static method execution, static initialization, and specialized points may have no receiver instance. An advice binding `target` for such join points may fail to match or be invalid depending on the language.
 
-Tương tự, constructor hoặc initialization join point có thể có đối tượng đang được xây dựng nhưng trạng thái chưa hoàn thiện; reflection để đọc tất cả field lúc đó đặc biệt nguy hiểm. Luôn đánh giá khả năng tồn tại của this/target và invariant trước khi dereference.
+Similarly, constructor or initialization join points may have an object under construction whose state is incomplete; using reflection to read all fields at that moment is especially dangerous. Always evaluate the existence of `this`/`target` and invariants before dereferencing.
 
-## 15. Exception: binding lỗi gốc so với InvocationTargetException
+## 15. Exceptions: Binding the Original Error vs. `InvocationTargetException`
 
-Giả sử target ném **IllegalArgumentException**. Nếu dùng một **after throwing advice** và engine hỗ trợ **throwing(exception)** binding, advice có thể nhận Throwable do join point báo cáo theo semantics của engine.
+Suppose the target throws **`IllegalArgumentException`**. If using an **after-throwing advice** and the engine supports **`throwing(exception)`** binding, the advice can receive the `Throwable` reported by the join point per engine semantics.
 
-Nếu dùng Java Method.invoke:
+If using Java's `Method.invoke`:
 
 ~~~java
 try {
@@ -591,45 +591,45 @@ try {
 }
 ~~~
 
-Đoạn minh họa thuộc thân phương thức có return type tương thích, không phải một chương trình độc lập. Reflection bọc lỗi do target ném trong InvocationTargetException; nếu không tách cause, exception mà interceptor/caller thấy có thể khác với lỗi nghiệp vụ ban đầu.
+This illustrative snippet belongs inside a method body with a compatible return type, not a standalone program. Reflection wraps errors thrown by the target in `InvocationTargetException`; without unwrapping the cause, the exception seen by the interceptor/caller can differ from the original business error.
 
-Hai cơ chế có **ranh giới exception** khác nhau. Không nên so sánh chỉ dựa tên Throwable mà không xác định exception đến từ advice, target, reflection invocation hay proxy wrapping.
+The two mechanisms have different **exception boundaries**. Do not compare solely by `Throwable` name without determining whether the exception came from the advice, target, reflection invocation, or proxy wrapping.
 
-Với JDK dynamic proxy, nếu handler ném checked exception không phù hợp với những loại exception method interface khai báo, caller có thể nhận một wrapper như **UndeclaredThrowableException**. Test exception contract quan trọng không kém test return value.
+With JDK dynamic proxies, if a handler throws a checked exception incompatible with the exception types declared on the interface method, the caller may receive a wrapper such as **`UndeclaredThrowableException`**. Testing the exception contract is just as important as testing return values.
 
-## 16. Annotation binding và reflection: chọn đúng nguồn sự thật
+## 16. Annotation Binding vs. Reflection: Choosing the Right Source of Truth
 
-Giả sử có chính sách quan sát bằng annotation:
+Suppose there is an observation policy using annotations:
 
 ~~~text
 @Tracked(level = "INFO")
 public void execute()
 ~~~
 
-Điều này chỉ là ví dụ metadata, chưa định nghĩa đầy đủ một chương trình Java.
+This is only a metadata example and does not define a complete Java program.
 
-Bạn có hai cách nhìn:
+You have two perspectives:
 
-**Cách A — Bind trực tiếp annotation từ pointcut:** nếu engine có designator và binding phù hợp, dùng annotation gắn với **join point được chọn**. Ưu tiên cách này khi semantics annotation của engine trùng chính xác policy muốn áp dụng.
+**Approach A — Bind annotation directly from the pointcut:** if the engine has suitable designators and bindings, use the annotation attached to the **selected join point**. Prefer this approach when the engine's annotation semantics match the desired policy exactly.
 
-**Cách B — Tìm annotation bằng Java reflection:** lấy Method phù hợp, gọi getAnnotation hoặc các API liên quan. Cần tự trả lời Method đó thuộc interface, implementation, superclass hay bridge. Nếu cần tìm nhiều cấp, phải chủ động thiết kế resolver cùng precedence.
+**Approach B — Find annotations via Java reflection:** obtain the appropriate `Method` and call `getAnnotation` or related APIs. You must answer whether that `Method` belongs to an interface, implementation, superclass, or bridge. If multi-level lookup is required, proactively design a resolver with clear precedence.
 
-Không nên trộn hai cách mà không kiểm tra sự tương đồng. Một engine có thể định nghĩa annotation pointcut theo execution declaration, trong khi code reflection lại đọc interface Method; kết quả khác nhau là có thể dự đoán, không mặc định do một trong hai bị lỗi.
+Do not mix the two approaches without verifying equivalence. An engine might define annotation pointcuts by execution declaration, while reflection code reads the interface `Method`; differing results are predictable, not necessarily a bug in either side.
 
-Khi policy muốn đọc annotation ở implementation, test ít nhất các ca:
+When policy requires reading annotations on implementations, test at least these cases:
 
-| Trường hợp | Điều cần kiểm tra |
+| Case | What to Verify |
 |---|---|
-| Annotation chỉ ở interface | Reflection trên implementation Method có nhìn thấy không? |
-| Annotation chỉ ở implementation | Method tại proxy handler thuộc loại nào? |
-| Subclass override không lặp annotation | Policy có muốn áp dụng metadata ở base không? |
-| Subclass kế thừa method không override | getDeclaringClass() là ai? |
-| Bridge method từ generics | Method nào thực sự mang annotation? |
-| Annotation có SOURCE/CLASS retention | Java runtime reflection có đọc thấy không? |
+| Annotation only on interface | Does reflection on implementation `Method` see it? |
+| Annotation only on implementation | Which kind of `Method` does the proxy handler receive? |
+| Subclass overrides without repeating annotation | Should policy apply metadata from base? |
+| Subclass inherits method without overriding | Who is `getDeclaringClass()`? |
+| Bridge method from generics | Which `Method` actually carries the annotation? |
+| Annotation with `SOURCE`/`CLASS` retention | Can Java runtime reflection read it? |
 
-## 17. Tương tác với around advice
+## 17. Interaction with Around Advice
 
-Around advice có thể cần cả **argument values** lẫn **return value**. Với engine có hỗ trợ thay argument khi proceed:
+Around advice may need both **argument values** and the **return value**. In an engine supporting argument replacement on `proceed`:
 
 ~~~text
 around join point:
@@ -639,145 +639,145 @@ around join point:
     return transformResult(raw)
 ~~~
 
-Đây là giả mã. Nếu API proceed yêu cầu truyền argument mới, việc chỉ sửa một biến local của advice không tự đổi input của target. Nếu code mutate object truyền theo reference, target có thể nhìn thấy side effect nhưng đó vẫn khác “thay reference argument”.
+This is pseudocode. If the `proceed` API requires passing new arguments, merely reassigning a local variable in the advice does not change the target's input. If code mutates an object passed by reference, the target may see side effects, yet that still differs from "replacing the argument reference".
 
-Reflection-based interceptor có thể thực hiện một việc tương tự bằng Method.invoke(target, newArgs), như ví dụ Java ở phần 6 dùng method.invoke(target,args). Nhưng nghĩa của **proceed** trong một woven join point không phải luôn bằng **Method.invoke**, đặc biệt khi quanh nó còn nhiều advice và thứ tự precedence.
+A reflection-based interceptor can perform something similar via `Method.invoke(target, newArgs)`, as the Java example in Section 6 uses `method.invoke(target,args)`. However, the meaning of **`proceed`** at a woven join point is not always identical to **`Method.invoke`**, especially when multiple advice surround it with precedence ordering.
 
-Với before advice đơn thuần, chưa có return value của target để bind; với after returning có giá trị return nhưng không tự có quyền replay target; với around, việc gọi tiếp và thay output phụ thuộc contract cụ thể.
+With plain before advice, there is no target return value yet to bind; with after-returning, there is a return value without permission to replay the target; with around, proceeding and replacing output depend on the specific contract.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Lỗi 1 — Nghĩ Method object chứa giá trị của invocation.** Method mô tả khai báo; đối số runtime phải lấy ở join point/interceptor đang xử lý lượt gọi.
+**Mistake 1 — Thinking a `Method` object holds invocation values.** `Method` describes the declaration; runtime arguments must be obtained from the join point/interceptor handling the call.
 
-**Lỗi 2 — Tưởng mọi introspection đều là Java reflection.** Join point descriptor có thể cung cấp signature và args; không cần Method reflection cho mọi câu hỏi.
+**Mistake 2 — Thinking all introspection is Java reflection.** A join point descriptor can provide signature and `args`; `Method` reflection is not needed for every question.
 
-**Lỗi 3 — Dùng Object[] quá nhiều dù formal binding đủ.** Cast, index và lookup thủ công làm advice khó đọc và dễ hỏng khi signature đổi.
+**Mistake 3 — Overusing `Object[]` when formal binding suffices.** Manual casts, indexing, and lookups make advice harder to read and brittle when signatures change.
 
-**Lỗi 4 — Cho rằng typed binding tự động thay đổi tham số target.** Binding cung cấp giá trị cho advice; muốn thay argument được chuyển tiếp phải có API và hợp đồng hỗ trợ.
+**Mistake 4 — Assuming typed binding automatically modifies target parameters.** Binding gives the advice values; changing forwarded arguments requires an appropriate API and contract.
 
-**Lỗi 5 — Dùng Method của interface để tìm annotation chỉ gắn ở implementation.** Có thể nhận null dù implementation đã được đánh dấu.
+**Mistake 5 — Using an interface `Method` to search for annotations attached only to the implementation.** You may get `null` even though the implementation is annotated.
 
-**Lỗi 6 — Cho rằng method annotation truyền tự động sang override.** Java không áp dụng @Inherited cho method overriding theo cách đó; phải xác định policy tra cứu hierarchy nếu cần.
+**Mistake 6 — Assuming method annotations automatically propagate to overrides.** Java does not apply `@Inherited` to method overriding that way; you must define a hierarchy lookup policy if needed.
 
-**Lỗi 7 — Tra Method chỉ theo tên.** Overload, primitive types, arrays, bridges và generics có thể làm tra cứu sai.
+**Mistake 7 — Looking up `Method` solely by name.** Overloads, primitive types, arrays, bridges, and generics can make the lookup wrong.
 
-**Lỗi 8 — Không unwrap InvocationTargetException.** Caller nhận wrapper thay vì lỗi gốc, khiến xử lý exception sai.
+**Mistake 8 — Failing to unwrap `InvocationTargetException`.** Callers receive the wrapper instead of the original error, breaking exception handling.
 
-**Lỗi 9 — Dùng deep reflection bừa bãi.** JPMS/access control có thể chặn, đồng thời vượt quá yêu cầu bảo mật.
+**Mistake 9 — Using deep reflection indiscriminately.** JPMS/access control can block it, while exceeding security requirements.
 
-**Lỗi 10 — Cache cả Object[] args của invocation.** Giá trị runtime thay đổi theo lượt; cache nhầm có thể làm rò dữ liệu request hoặc báo sai.
+**Mistake 10 — Caching an invocation's `Object[] args`.** Runtime values change per call; accidental caching can leak request data or report wrong info.
 
-**Lỗi 11 — Cho rằng getArgs() cung cấp tên tham số source.** Nó cung cấp giá trị; tên source phụ thuộc loại metadata/compiler/engine.
+**Mistake 11 — Thinking `getArgs()` provides source parameter names.** It provides values; source names depend on metadata, compiler flags, and engine support.
 
-**Lỗi 12 — Benchmark mà bỏ qua I/O.** So sánh chỉ chi phí lookup nhưng advice thực tế làm network/log có thể dẫn đến kết luận hiệu năng vô nghĩa.
+**Mistake 12 — Benchmarking while ignoring I/O.** Comparing only lookup cost when real advice performs network/log operations can lead to meaningless performance conclusions.
 
-**Lỗi 13 — Tưởng dynamic proxy bao phủ mọi method.** Caller đi thẳng target, self-invocation hoặc static/private/constructor có thể không đi qua interceptor; khả năng khác nếu dùng bytecode weaving.
+**Mistake 13 — Thinking a dynamic proxy covers every method.** Callers hitting the target directly, self-invocations, or static/private/constructor points may bypass the interceptor; capabilities differ with bytecode weaving.
 
-## 19. Quy trình lựa chọn và kiểm chứng
+## 19. Selection and Verification Workflow
 
-### Bước 1 — Phân loại dữ liệu cần lấy
+### Step 1 — Classify the Data Needed
 
-Hãy viết ra các trường thật sự cần:
+Write down the fields actually required:
 
-- **Giá trị của một argument cụ thể:** ưu tiên bind trực tiếp nếu chữ ký đã biết.
-- **Đối tượng target hoặc this:** dùng binding hoặc context do engine hỗ trợ.
-- **Tên method/chữ ký:** thử metadata từ join point descriptor.
-- **Annotation trên implementation:** kiểm tra engine có binding phù hợp không; nếu không, dùng reflection với resolver chính xác.
-- **Return value/Throwable:** dùng advice loại thích hợp, không tra Method để tìm giá trị invocation.
+- **Value of a specific argument:** prefer direct binding if the signature is known.
+- **Target or `this` object:** use engine-supported binding or context.
+- **Method name / signature:** try metadata from the join point descriptor.
+- **Annotation on implementation:** check if the engine has suitable binding; otherwise use reflection with a well-defined resolver.
+- **Return value / `Throwable`:** use the appropriate advice kind; do not inspect `Method` for invocation values.
 
-### Bước 2 — Xác định join point kind
+### Step 2 — Identify the Join Point Kind
 
-Call và execution có thể cung cấp chữ ký từ những góc nhìn khác nhau. Trong đa hình, call site giữ kiểu tĩnh còn execution chọn triển khai thật; reflection ở proxy có thể là Method của interface. Đây là tiền đề chọn đúng declaring class.
+`call` and `execution` can provide signatures from different perspectives. With polymorphism, the call site holds the static type while execution selects the real implementation; proxy reflection may receive the interface `Method`. This is the premise for picking the right declaring class.
 
-### Bước 3 — Kiểm tra kiểu và null
+### Step 3 — Check Types and Nulls
 
-Với binding trực tiếp, xác minh formal type tương thích; với Object[] và reflection, kiểm tra array null/length, index, primitive wrapper, varargs, nullable reference.
+With direct binding, verify formal type compatibility; with `Object[]` and reflection, check array null/length, indices, primitive wrappers, varargs, and nullable references.
 
-### Bước 4 — Kiểm tra nguồn metadata
+### Step 4 — Verify Metadata Sources
 
-Khai báo ở interface hay implementation? Annotation retention? Superclass hoặc override? Bridge method? Có đủ quyền truy cập trong module không?
+Declared on interface or implementation? Annotation retention? Superclass or override? Bridge method? Are module access permissions sufficient?
 
-### Bước 5 — Kiểm tra cơ chế áp dụng
+### Step 5 — Verify Application Mechanism
 
-Code gốc có nằm trong phạm vi weaving không? Caller có đi qua proxy không? Một pointcut chọn execution có được engine hỗ trợ không? Binding chỉ tồn tại nếu join point thật được chọn.
+Is the target code within weaving scope? Do callers go through the proxy? Is an `execution` pointcut supported by the engine? Binding only exists if the join point is actually selected.
 
-### Bước 6 — Thử đường thành công và thất bại
+### Step 6 — Test Success and Failure Paths
 
-Test dữ liệu đầu vào đúng kiểu, sai kiểu (nếu API cho phép), null, method không có args, overload, target throw, annotation thiếu, không tìm được Method và lỗi access.
+Test valid-type inputs, invalid-type inputs (if the API permits), `null`, zero-argument methods, overloads, target throws, missing annotations, unresolvable `Method`, and access errors.
 
-### Bước 7 — Kiểm tra nonfunctional
+### Step 7 — Verify Non-Functional Properties
 
-Đo allocation, lookup cost, số lần advice được kích hoạt, memory retention, khả năng lộ dữ liệu và tác động concurrency. Tối ưu sau khi biết thực tế workload.
+Measure allocations, lookup cost, advice activation counts, memory retention, data-leak potential, and concurrency impact. Optimize after knowing real workload behavior.
 
-## 20. Ma trận kiểm thử ngắn
+## 20. Short Test Matrix
 
-| Trường hợp | Kỳ vọng cần xác minh |
+| Case | Expected Verification |
 |---|---|
-| Advice bind String và int | Lấy đúng giá trị từng invocation, không lệch index |
-| Method có 0 tham số trong proxy | Handler không dereference Object[] null |
-| Method overload cùng tên | Lookup chọn đúng parameter Class[] |
-| Annotation chỉ ở implementation | Resolver đọc đúng Method chứa annotation |
-| Override method | Không giả định method annotation được kế thừa |
-| Method kế thừa | Declaring class có thể là superclass |
-| Generics tạo bridge | Không gây event trùng hoặc đọc annotation sai |
-| Target throw | Lỗi gốc được quan sát/lan truyền đúng |
-| Primitive argument/result | Boxing/unboxing hợp lệ |
-| Lời gọi không qua proxy | Không kỳ vọng proxy handler chạy |
-| Static call hoặc constructor | Không bind this/target khi mô hình không hỗ trợ |
-| Concurrent invocations | Không cache nhầm args/result giữa các thread |
-| Hot path có reflection | Đo bằng benchmark và workload thích hợp |
-| Dữ liệu nhạy cảm | Chỉ log những trường được phép |
+| Advice binds `String` and `int` | Receives exact values per invocation, no index skew |
+| Method with 0 parameters in proxy | Handler does not dereference null `Object[]` |
+| Overloaded methods with same name | Lookup selects exact parameter `Class[]` |
+| Annotation only on implementation | Resolver reads exact `Method` carrying annotation |
+| Overridden method | Does not assume method annotations are inherited |
+| Inherited method | Declaring class may be superclass |
+| Generics creating bridge | No duplicate events or wrong annotation reads |
+| Target throws | Original error observed and propagated properly |
+| Primitive argument/result | Valid boxing/unboxing |
+| Call bypassing proxy | Proxy handler not expected to run |
+| Static call or constructor | Does not bind `this`/`target` when unsupported by model |
+| Concurrent invocations | Does not cross-contaminate cached `args`/results across threads |
+| Hot path with reflection | Measured with appropriate benchmarks and workload |
+| Sensitive data | Logs only approved fields |
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**Câu 1.** Advice đã bind biến String orderId từ args. Có cần dùng Method.getParameterTypes để biết nội dung String orderId không?
+**Question 1.** An advice already binds `String orderId` from `args`. Do you need `Method.getParameterTypes` to know the content of `String orderId`?
 
-**Trả lời:** Không. Giá trị được bind trực tiếp; parameter types chỉ mô tả kiểu khai báo.
+**Answer:** No. The value is directly bound; parameter types only describe the declared types.
 
-**Câu 2.** Method.getReturnType trả int. Có biết lần gọi trước đã trả 42 không?
+**Question 2.** `Method.getReturnType` returns `int`. Does it know that the previous call returned 42?
 
-**Trả lời:** Không. Return type là metadata tĩnh; giá trị của lần gọi là dữ liệu động cần được thu ở return boundary.
+**Answer:** No. Return type is static metadata; the invocation's value is dynamic data that must be captured at the return boundary.
 
-**Câu 3.** JDK proxy handler nhận Method của Formatter interface nhưng annotation chỉ ở FormatterImpl.format. Tại sao handler có thể không thấy annotation nếu đọc Method trực tiếp?
+**Question 3.** A JDK proxy handler receives the `Method` of the `Formatter` interface while the annotation is only on `FormatterImpl.format`. Why might the handler miss the annotation if it reads `Method` directly?
 
-**Trả lời:** Vì đó là hai khai báo method khác nhau; annotation ở implementation không tự xuất hiện trên interface Method.
+**Answer:** Because those are two distinct method declarations; annotations on the implementation do not automatically appear on the interface `Method`.
 
-**Câu 4.** Chỉ cần method name và kind cho trace, có nhất thiết phải dùng Java reflection?
+**Question 4.** If you only need the method name and kind for tracing, must you use Java reflection?
 
-**Trả lời:** Không. Join point descriptor của một số mô hình AOP đã có thể cung cấp thông tin cần.
+**Answer:** No. Join point descriptors in some AOP models already provide the required information.
 
-**Câu 5.** Có thể dùng Object[] args từ lượt A làm thông tin cho lượt B trên cùng Method object không?
+**Question 5.** Can you use `Object[] args` from call A as the information for call B on the same `Method` object?
 
-**Trả lời:** Không. Args thuộc từng invocation, có thể khác nhau ở mỗi lần gọi và cần được xử lý/cất giữ an toàn.
+**Answer:** No. `args` belong to each invocation, can vary per call, and must be handled/stored safely.
 
-**Câu 6.** Direct binding có bảo đảm target luôn nhận tham số mới nếu advice gán lại biến không?
+**Question 6.** Does direct binding guarantee the target always receives a new parameter if the advice reassigns the bound variable?
 
-**Trả lời:** Không. Binding cho advice thấy giá trị; việc thay argument khi tiếp tục đòi hỏi cơ chế tương ứng và có thể không được hỗ trợ.
+**Answer:** No. Binding shows the value to the advice; changing arguments upon proceeding requires a corresponding mechanism and may not be supported.
 
-**Câu 7.** Một method reflection có thể được tìm thấy nhưng invoke không thành công không?
+**Question 7.** Can a reflection method be found yet fail to invoke?
 
-**Trả lời:** Có. Access control, module boundary, target/arguments không tương thích hoặc lỗi trong target đều có thể làm invocation thất bại.
+**Answer:** Yes. Access control, module boundaries, incompatible target/arguments, or errors inside the target can all cause invocation failure.
 
-**Câu 8.** Advice chỉ cần annotation của join point được chọn. Có thể ưu tiên binding annotation không?
+**Question 8.** An advice only needs the annotation of the selected join point. Should annotation binding be preferred?
 
-**Trả lời:** Có nếu engine hỗ trợ và semantics của annotation pointcut khớp chính sách. Nếu phải tìm theo interface, implementation hoặc override hierarchy khác với engine, cần resolver được xác định rõ.
+**Answer:** Yes, if the engine supports it and the annotation pointcut semantics match the policy. If lookup across interface, implementation, or override hierarchies differs from the engine, an explicit resolver is needed.
 
-## 22. Tóm tắt mô hình dữ liệu
+## 22. Data Model Summary
 
 ~~~text
-                  JOIN POINT THỰC THI
+                  EXECUTION JOIN POINT
                           │
             ┌─────────────┴──────────────┐
             │                            │
             ▼                            ▼
-    DỮ LIỆU RUNTIME               METADATA VỀ ĐIỂM
+      RUNTIME DATA                POINT METADATA
     args / this / target           signature / kind / class
     return / exception            annotation / declaring method
             │                            │
             ▼                            ▼
      DIRECT BINDING                INTROSPECTION API
      formal parameters             join point descriptor
-     được khai báo kiểu             hoặc Java reflection
+     with declared types           or Java reflection
             │                            │
             └─────────────┬──────────────┘
                           │
@@ -785,19 +785,19 @@ Test dữ liệu đầu vào đúng kiểu, sai kiểu (nếu API cho phép), nu
                        ADVICE
                           │
                           ▼
-            HÀNH VI XUYÊN CẮT CÓ KIỂM SOÁT
+             CONTROLLED CROSS-CUTTING BEHAVIOR
 ~~~
 
-**Ghi nhớ:**
+**Takeaways:**
 
-1. Binding trực tiếp dùng **giá trị thật của lượt join point hiện tại** qua formal parameters mà pointcut/advice hỗ trợ; ưu tiên khi biết rõ dữ liệu nào cần dùng.
-2. Reflection khám phá **cấu trúc và metadata của chương trình**, và có thể invoke method, nhưng không tự biết giá trị argument/return của một lượt thực thi nếu không có ngữ cảnh invocation.
-3. API mô tả join point nằm **giữa hai khái niệm**: nó có thể cung cấp cả metadata lẫn dữ liệu invocation, không nhất thiết đồng nghĩa với Java reflection.
-4. Chọn đúng declaring Method, loại join point, thứ tự exception, quyền truy cập và phạm vi weaving/proxy quan trọng hơn việc quyết định công cụ nào “tốt hơn” một cách tuyệt đối.
+1. Direct binding uses the **actual values of the current join point execution** via formal parameters supported by pointcut/advice; prefer it when you know exactly which data is needed.
+2. Reflection explores **program structure and metadata**, and can invoke methods, but does not automatically know argument/return values of an execution without invocation context.
+3. A join point descriptor API sits **between the two concepts**: it can provide both metadata and invocation data, and is not synonymous with Java reflection.
+4. Selecting the right declaring `Method`, join point kind, exception ordering, access permissions, and weaving/proxy scope matters far more than declaring one tool "absolutely better."
 
-## Tài liệu đối chiếu
+## Reference Materials
 
-- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): pointcut, advice binding, this/target/args, annotation pointcuts và join point context trong một ngôn ngữ AOP cụ thể.
-- [Java SE 17 — java.lang.reflect.Method](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): introspection method, getParameterTypes, getAnnotation, invoke và exception wrapper.
-- [Java SE 17 — java.lang.reflect.InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): object Method và Object[] args được chuyển vào JDK dynamic proxy handler.
-- [Java Language Specification, Java SE 17 — Annotations](https://docs.oracle.com/javase/specs/jls/se17/html/jls-9.html): metadata annotation, retention và các giới hạn kế thừa theo ngữ nghĩa Java.
+- [AspectJ Programming Guide](https://eclipse.dev/aspectj/doc/latest/progguide/progguide.html): pointcuts, advice binding, `this`/`target`/`args`, annotation pointcuts, and join point context in a concrete AOP language.
+- [Java SE 17 — java.lang.reflect.Method](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/Method.html): method introspection, `getParameterTypes`, `getAnnotation`, `invoke`, and exception wrappers.
+- [Java SE 17 — java.lang.reflect.InvocationHandler](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/reflect/InvocationHandler.html): `Method` and `Object[] args` passed into a JDK dynamic proxy handler.
+- [Java Language Specification, Java SE 17 — Annotations](https://docs.oracle.com/en/java/specs/jls/se17/html/jls-9.html): annotation metadata, retention, and inheritance limits under Java semantics.

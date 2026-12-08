@@ -1,20 +1,20 @@
-# Content-Type, Accept và content negotiation
+# Content-Type, Accept, and Content Negotiation
 
-HTTP truyền dữ liệu giữa client và server dưới dạng message. Với API REST, dữ liệu thường là JSON, nhưng cũng có thể là XML, form data, văn bản, ảnh hoặc tệp nhị phân. Hai header `Content-Type` và `Accept` giúp hai phía thống nhất cách hiểu dữ liệu: `Content-Type` mô tả định dạng của phần body đang gửi; `Accept` nêu những định dạng response mà client có thể nhận. Quá trình server chọn một representation phù hợp được gọi là *content negotiation*.
+HTTP transfers data between client and server as messages. In REST APIs, data is commonly JSON, though it can also be XML, form data, plain text, images, or binary files. Two headers, `Content-Type` and `Accept`, allow both sides to agree on how data is interpreted: `Content-Type` describes the format of the body being sent; `Accept` lists the response formats the client can receive. The process by which the server selects an appropriate representation is called *content negotiation*.
 
-Đây là kiến thức giao thức cơ bản nhưng có tác động trực tiếp đến bảo mật API. Server chọn sai parser có thể diễn giải dữ liệu không như dự kiến; parser quá dễ dãi có thể chấp nhận payload ngoài hợp đồng; response sai media type có thể khiến client hoặc trình duyệt xử lý nội dung theo cách nguy hiểm. Mỗi endpoint cần xác định rõ định dạng đầu vào, định dạng đầu ra, cách xử lý định dạng không hỗ trợ và giới hạn tài nguyên khi parse.
+While this is fundamental protocol knowledge, it directly impacts API security. Choosing the wrong parser can cause the server to interpret data unexpectedly; overly permissive parsers can accept out-of-contract payloads; and responses with incorrect media types can cause clients or browsers to handle content in dangerous ways. Every endpoint must explicitly define accepted input formats, supported output formats, how unsupported formats are handled, and parsing resource limits.
 
-## 1. Representation và media type trong HTTP
+## 1. Representations and Media Types in HTTP
 
-HTTP phân biệt tài nguyên (resource) với cách biểu diễn tài nguyên (representation). Một tài nguyên `/users/42` có thể được biểu diễn thành JSON, XML hoặc một định dạng khác. Các representation có thể mang cùng thông tin nghiệp vụ nhưng khác cấu trúc, cách mã hóa hoặc mức độ chi tiết.
+HTTP distinguishes between a resource and its representation. A resource `/users/42` can be represented as JSON, XML, or another format. Different representations may carry the same business data while differing in structure, encoding, or level of detail.
 
-**Media type** cho biết kiểu dữ liệu và định dạng của representation. Cấu trúc tổng quát là:
+A **media type** identifies the data type and format of a representation. Its general syntax is:
 
 ```text
 type/subtype; parameter=value
 ```
 
-Ví dụ:
+Examples:
 
 ```http
 Content-Type: text/plain; charset=utf-8
@@ -24,32 +24,32 @@ Content-Type: application/xml
 Content-Type: multipart/form-data; boundary=----FormBoundary7MA4YWxk
 ```
 
-- `type` là nhóm tổng quát, ví dụ `application`, `text`, `image`, `audio`, `video` hoặc `multipart`.
-- `subtype` xác định định dạng cụ thể, ví dụ `json`, `xml`, `plain`, `jpeg` hoặc `form-data`.
-- `parameter` bổ sung thông tin cho media type. `charset` thường gặp với văn bản; `boundary` xác định ranh giới các phần trong multipart.
+- `type` is the top-level group, such as `application`, `text`, `image`, `audio`, `video`, or `multipart`.
+- `subtype` specifies the exact format, such as `json`, `xml`, `plain`, `jpeg`, or `form-data`.
+- `parameter` provides additional attributes for the media type. `charset` is common for text; `boundary` delimits parts in multipart messages.
 
-Với JSON trao đổi giữa các hệ thống mở, encoding phải là UTF-8. Media type `application/json` không định nghĩa parameter `charset` để chọn encoding; vì vậy nên dùng `Content-Type: application/json` và thống nhất UTF-8 theo chuẩn JSON, thay vì dựa vào `charset` để đổi cách giải mã.
+For JSON exchanged between open systems, the encoding must be UTF-8. The `application/json` media type does not define a `charset` parameter for selecting encoding; therefore, use `Content-Type: application/json` and standardize on UTF-8 per the JSON specification instead of relying on `charset` to switch decoders.
 
-Một số media type thường dùng trong API:
+Common media types in APIs:
 
-| Media type | Ý nghĩa thường gặp | Ví dụ sử dụng |
+| Media Type | Common Meaning | Example Usage |
 |---|---|---|
-| `application/json` | Dữ liệu JSON | Request/response API thông thường |
-| `application/problem+json` | Nội dung lỗi theo Problem Details dạng JSON | Mô tả lỗi HTTP có cấu trúc |
-| `application/xml` | Dữ liệu XML | Tích hợp với hệ thống dùng XML |
-| `application/x-www-form-urlencoded` | Các trường form được mã hóa theo dạng key-value | Form đăng nhập hoặc form HTML đơn giản |
-| `multipart/form-data` | Body gồm nhiều phần, mỗi phần có header riêng | Upload file cùng metadata |
-| `text/plain` | Văn bản thuần | Webhook hoặc endpoint nhận nội dung văn bản |
-| `application/octet-stream` | Dữ liệu byte không gắn với định dạng ứng dụng cụ thể | Upload/download dữ liệu nhị phân |
-| `image/png` | Ảnh PNG | Endpoint trả ảnh hoặc tải lên ảnh |
+| `application/json` | JSON data | Typical API requests and responses |
+| `application/problem+json` | Error payload per Problem Details in JSON | Structured HTTP error descriptions |
+| `application/xml` | XML data | Integrations with XML-based systems |
+| `application/x-www-form-urlencoded` | Form fields encoded as key-value pairs | Login forms or simple HTML forms |
+| `multipart/form-data` | Multi-part body where each part has its own headers | Uploading files alongside metadata |
+| `text/plain` | Plain text | Webhooks or endpoints accepting raw text |
+| `application/octet-stream` | Raw byte stream with no application-specific format | Binary file uploads/downloads |
+| `image/png` | PNG image | Endpoints serving or accepting images |
 
-Hậu tố có cấu trúc như `+json` cho biết định dạng dựa trên cú pháp JSON. Ví dụ `application/problem+json` là một media type riêng nhưng nội dung có cú pháp JSON. Server vẫn nên cho phép chính xác các media type mà endpoint hỗ trợ; không nên mặc định rằng mọi giá trị kết thúc bằng `+json` đều có cùng schema hoặc cùng ý nghĩa nghiệp vụ.
+Structured syntax suffixes such as `+json` indicate a format built on JSON syntax. For example, `application/problem+json` is a distinct media type whose content uses JSON syntax. The server should still allowlist the exact media types supported by each endpoint rather than assuming every value ending in `+json` shares the same schema or business semantics.
 
-Tên media type không phân biệt chữ hoa/chữ thường theo quy tắc HTTP, nhưng nên dùng cách viết chữ thường nhất quán. Việc so sánh cần xử lý đúng token và parameter, không dùng phép so khớp chuỗi tùy tiện như `contains("json")`.
+Media type names are case-insensitive under HTTP rules, though lowercase should be used consistently. Comparisons must handle tokens and parameters properly rather than using naive string matching like `contains("json")`.
 
-## 2. Content-Type: body đang được gửi theo định dạng nào?
+## 2. Content-Type: In What Format Is the Body Sent?
 
-`Content-Type` mô tả kiểu media của nội dung trong message body. Khi client gửi JSON, client khai báo:
+`Content-Type` describes the media type of the message body. When a client sends JSON, it declares:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -62,11 +62,11 @@ Content-Type: application/json
 }
 ```
 
-Server đọc header để chọn bộ giải mã/parser tương ứng, sau đó kiểm tra cấu trúc và dữ liệu theo hợp đồng endpoint. Header này không chứng minh payload là an toàn, hợp lệ hoặc đáng tin. Client có thể khai báo `application/json` nhưng gửi XML, văn bản tùy ý hoặc dữ liệu nhị phân. Server phải kiểm tra nội dung thực tế bằng parser phù hợp và từ chối payload sai định dạng.
+The server reads this header to select the corresponding decoder/parser, then validates structure and data against the endpoint contract. This header does not prove the payload is safe, valid, or trustworthy. A client can declare `application/json` while sending XML, arbitrary text, or binary bytes. The server must inspect the actual content with the appropriate parser and reject malformed payloads.
 
-### 2.1. Content-Type của request và response
+### 2.1. Content-Type in Requests and Responses
 
-Header này có thể xuất hiện trong cả request lẫn response:
+This header can appear in both requests and responses:
 
 ```http
 HTTP/1.1 201 Created
@@ -79,13 +79,13 @@ Content-Type: application/json
 }
 ```
 
-Trong request, `Content-Type` nói cho server biết cách parse body. Trong response, nó nói cho client biết cách diễn giải body được trả về. Hai phía không nhất thiết phải dùng cùng media type: client có thể gửi JSON nhưng yêu cầu server trả XML nếu endpoint hỗ trợ cả hai.
+In a request, `Content-Type` tells the server how to parse the body. In a response, it tells the client how to interpret the returned body. Both sides do not have to use the same media type: a client can send JSON while requesting XML in return if the endpoint supports both.
 
-### 2.2. Content-Type không phải Content-Encoding
+### 2.2. Content-Type Is Not Content-Encoding
 
-`Content-Type` mô tả định dạng dữ liệu sau khi giải mã content coding. `Content-Encoding` mô tả cách body được mã hóa/trình bày ở tầng truyền tải, thường để nén.
+`Content-Type` describes the data format after content coding is decoded. `Content-Encoding` describes how the body is encoded or transformed at the transport/representation layer, typically for compression.
 
-Ví dụ một response có body là JSON được nén gzip:
+Example of a response whose JSON body is gzip-compressed:
 
 ```http
 HTTP/1.1 200 OK
@@ -96,19 +96,19 @@ Vary: Accept-Encoding
 <gzip-compressed bytes>
 ```
 
-Sau khi giải nén, client nhận JSON. `application/gzip` sẽ mang ý nghĩa khác: bản thân representation là một tệp gzip. Không nhầm lẫn hai trường hợp này.
+After decompression, the client obtains JSON. `application/gzip` means something different: the representation itself is a gzip archive file. Do not confuse the two cases.
 
-`Accept-Encoding` cũng là header riêng để client nêu các content coding có thể nhận. Vì vậy:
+`Accept-Encoding` is likewise a separate header for the client to state which content codings it accepts. Therefore:
 
-- `Content-Type`: dữ liệu là JSON, XML, ảnh hay loại nào?
-- `Content-Encoding`: dữ liệu được nén/mã hóa truyền tải theo cách nào?
-- `Accept-Encoding`: client chấp nhận những content coding nào?
+- `Content-Type`: Is the data JSON, XML, an image, or another format?
+- `Content-Encoding`: How is the payload compressed or encoded for transfer?
+- `Accept-Encoding`: Which content codings does the client accept?
 
-Giới hạn kích thước phải được áp dụng phù hợp ở cả dữ liệu sau giải nén và trước giải nén. Nếu chỉ giới hạn số byte nén, payload có thể nở thành kích thước rất lớn và gây cạn bộ nhớ hoặc CPU.
+Size limits must be applied appropriately to both compressed and decompressed data. If you only limit compressed byte count, a payload can expand to huge sizes and exhaust memory or CPU.
 
-### 2.3. Khi nào server trả 415 Unsupported Media Type?
+### 2.3. When Does the Server Return 415 Unsupported Media Type?
 
-Server thường trả `415 Unsupported Media Type` khi định dạng body hoặc content coding của request không được endpoint hỗ trợ. Ví dụ endpoint chỉ nhận JSON nhưng client gửi XML:
+The server typically returns `415 Unsupported Media Type` when the request body format or content coding is not supported by the endpoint. For example, an endpoint only accepts JSON, but the client sends XML:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -117,7 +117,7 @@ Content-Type: application/xml
 <order><quantity>2</quantity></order>
 ```
 
-Response có thể là:
+The response can be:
 
 ```http
 HTTP/1.1 415 Unsupported Media Type
@@ -127,21 +127,21 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/unsupported-media-type",
   "title": "Unsupported Media Type",
   "status": 415,
-  "detail": "Endpoint này chỉ hỗ trợ application/json."
+  "detail": "This endpoint only supports application/json."
 }
 ```
 
-`415` phản ánh định dạng request không được chấp nhận, không phải lỗi nghiệp vụ bên trong JSON. Cần phân biệt với:
+`415` indicates an unacceptable request format, not a business error inside the JSON. Distinguish it from:
 
-- `400 Bad Request`: cú pháp HTTP hoặc nội dung request không thể parse theo hợp đồng, chẳng hạn JSON sai cú pháp.
-- `413 Content Too Large`: body vượt giới hạn kích thước.
-- `422 Unprocessable Content`: nội dung đúng cú pháp và media type được hỗ trợ nhưng không thể xử lý về mặt ngữ nghĩa/validation theo quy ước API.
+- `400 Bad Request`: HTTP syntax or request content cannot be parsed per the contract, such as malformed JSON.
+- `413 Content Too Large`: body exceeds size limits.
+- `422 Unprocessable Content`: syntactically valid content in a supported media type that fails semantic/validation rules per the API convention.
 
-Một API có thể chọn quy ước lỗi khác nhau trong một số trường hợp, nhưng phải nhất quán và mô tả rõ trong tài liệu.
+An API may adopt different error conventions in certain cases, but it must remain consistent and clearly documented.
 
-## 3. Accept: client muốn nhận representation nào?
+## 3. Accept: Which Representation Does the Client Want?
 
-`Accept` là request header cho biết client muốn nhận những media type nào trong response. Ví dụ:
+`Accept` is a request header indicating which media types the client wants in the response. Example:
 
 ```http
 GET /api/reports/2026 HTTP/1.1
@@ -149,50 +149,50 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Client đang ưu tiên response dạng JSON. Nếu API hỗ trợ cả JSON và XML, server có thể chọn JSON. Client có thể nêu nhiều lựa chọn:
+The client prefers a JSON response. If the API supports both JSON and XML, the server can select JSON. Clients can list multiple options:
 
 ```http
 Accept: application/json, application/xml;q=0.8, text/plain;q=0.5
 ```
 
-Trong ví dụ này, client ưu tiên JSON, chấp nhận XML với mức ưu tiên thấp hơn và có thể nhận văn bản thuần với mức ưu tiên thấp hơn nữa.
+In this example, the client prefers JSON, accepts XML at a lower preference, and can accept plain text at an even lower preference.
 
-### 3.1. Wildcard và quality value
+### 3.1. Wildcards and Quality Values
 
-`Accept` hỗ trợ wildcard:
+`Accept` supports wildcards:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `application/json` | Chấp nhận JSON thuộc nhóm application |
-| `application/*` | Chấp nhận các subtype thuộc nhóm application |
-| `*/*` | Chấp nhận mọi media type |
+| `application/json` | Accepts JSON under the application group |
+| `application/*` | Accepts subtypes under the application group |
+| `*/*` | Accepts any media type |
 
-Tham số `q` (quality value) biểu diễn mức ưu tiên, có giá trị từ `0` đến `1`. Giá trị mặc định là `1` nếu không ghi. `q=0` có nghĩa là client không chấp nhận lựa chọn đó.
+The `q` (quality value) parameter expresses preference weight, ranging from `0` to `1`. The default value is `1` if omitted. `q=0` means the client does not accept that option.
 
 ```http
 Accept: application/json;q=1.0, application/xml;q=0.7, text/csv;q=0
 ```
 
-Server cần xét cả độ cụ thể của media range. Một media type cụ thể thường có độ ưu tiên xác định cao hơn wildcard bao phủ nó. Ví dụ:
+The server must also account for media range specificity. A specific media type normally takes precedence over a wildcard covering it. Example:
 
 ```http
 Accept: application/*;q=0.8, application/json;q=0.5
 ```
 
-JSON khớp cả hai range; range cụ thể `application/json` xác định mức chấp nhận dành cho JSON. Khi xây dựng thuật toán lựa chọn, cần tuân theo quy tắc so khớp và precedence của HTTP thay vì chỉ lấy `q` lớn nhất trong mọi chuỗi có chứa từ `json`.
+JSON matches both ranges; the more specific range `application/json` determines the acceptability for JSON. When implementing selection logic, follow HTTP matching and precedence rules rather than simply picking the highest `q` value across any string containing `json`.
 
-Nếu request không có `Accept`, server thường có thể chọn representation mặc định mà endpoint hỗ trợ. Nếu `Accept: */*`, client không giới hạn loại media type ở tầng này. Điều đó không buộc server phải trả mọi định dạng; server vẫn chọn trong danh sách được triển khai và được phép.
+If a request omits `Accept`, the server can typically choose the endpoint's default supported representation. If `Accept: */*`, the client places no media type restriction at this layer. That does not obligate the server to return every format; the server still picks from its implemented and permitted list.
 
-### 3.2. Khi nào server trả 406 Not Acceptable?
+### 3.2. When Does the Server Return 406 Not Acceptable?
 
-Nếu client chỉ chấp nhận các media type mà endpoint không thể tạo ra, server có thể trả `406 Not Acceptable`.
+If the client only accepts media types the endpoint cannot produce, the server may return `406 Not Acceptable`.
 
 ```http
 GET /api/orders/ORD-9001 HTTP/1.1
 Accept: application/xml
 ```
 
-Nếu endpoint chỉ hỗ trợ JSON:
+If the endpoint only supports JSON:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -202,63 +202,63 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/not-acceptable",
   "title": "Not Acceptable",
   "status": 406,
-  "detail": "Endpoint này chỉ trả về application/json."
+  "detail": "This endpoint only returns application/json."
 }
 ```
 
-Theo HTTP, server có thể chọn một representation mặc định thay vì trả `406` trong một số thiết kế. Vì thế, API cần công bố chính sách rõ ràng: luôn trả JSON, thương lượng theo `Accept`, hay trả `406` khi không có lựa chọn phù hợp. Dù chọn chính sách nào, không nên âm thầm trả body XML/HTML khi client chỉ chấp nhận JSON mà không có quy ước tương thích.
+Under HTTP, a server may choose a default representation instead of returning `406` in some designs. Therefore, the API must publish a clear policy: always return JSON, negotiate via `Accept`, or return `406` when no match exists. Regardless of the policy chosen, never silently return an XML/HTML body when the client only accepts JSON without a documented compatibility contract.
 
-### 3.3. Accept-Language và Accept-Encoding
+### 3.3. Accept-Language and Accept-Encoding
 
-Content negotiation có thể xét nhiều chiều, không chỉ media type:
+Content negotiation can operate across multiple dimensions, not just media type:
 
-- `Accept-Language` nêu ngôn ngữ nội dung client ưu tiên, ví dụ `vi`, `en` hoặc `en-US`.
-- `Accept-Encoding` nêu content coding client chấp nhận, ví dụ `gzip` hoặc `br`.
-- `Accept` nêu media type client chấp nhận, ví dụ JSON hoặc XML.
+- `Accept-Language` specifies preferred content languages, such as `vi`, `en`, or `en-US`.
+- `Accept-Encoding` specifies accepted content codings, such as `gzip` or `br`.
+- `Accept` specifies accepted media types, such as JSON or XML.
 
-Các header này có mục đích khác nhau và không thay thế lẫn nhau. Nếu response thay đổi theo một header request, cache có thể cần `Vary` tương ứng để không dùng nhầm representation cho client khác.
+These headers serve different purposes and do not replace one another. If a response varies by a request header, caches may need corresponding `Vary` headers to avoid serving the wrong representation to another client.
 
-## 4. Content negotiation diễn ra như thế nào?
+## 4. How Does Content Negotiation Work?
 
-Một endpoint có thể hỗ trợ nhiều representation. Khi nhận request, server cần xác định request body có được phép hay không, sau đó chọn định dạng response phù hợp với khả năng của server và mong muốn của client.
+An endpoint may support multiple representations. Upon receiving a request, the server must determine whether a request body is allowed and then select a response format matching both server capabilities and client preferences.
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B{Endpoint có body?}
-    B -->|Có| C[Đọc Content-Type và Content-Encoding]
-    C --> D{Media type và coding có được hỗ trợ?}
-    D -->|Không| E[415 Unsupported Media Type]
-    D -->|Có| F[Giải mã và parse theo parser đã chọn]
-    F --> G{Body hợp cú pháp và giới hạn?}
-    G -->|Không| H[400 hoặc 413]
-    G -->|Có| I[Validate và xử lý nghiệp vụ]
-    B -->|Không| I
-    I --> J[Liệt kê representation response được hỗ trợ]
-    J --> K[Đọc Accept và chọn representation]
-    K --> L{Có lựa chọn phù hợp?}
-    L -->|Không| M[406 hoặc chính sách mặc định đã công bố]
-    L -->|Có| N[Tuần tự hóa response]
-    N --> O[Đặt Content-Type và Vary phù hợp]
-    O --> P[Trả HTTP response]
+    A[Receive HTTP request] --> B{Does endpoint accept a body?}
+    B -->|Yes| C[Read Content-Type and Content-Encoding]
+    C --> D{Media type and coding supported?}
+    D -->|No| E[415 Unsupported Media Type]
+    D -->|Yes| F[Decode and parse with selected parser]
+    F --> G{Valid syntax and within limits?}
+    G -->|No| H[400 or 413]
+    G -->|Yes| I[Validate and execute business logic]
+    B -->|No| I
+    I --> J[List supported response representations]
+    J --> K[Read Accept and select representation]
+    K --> L{Compatible choice found?}
+    L -->|No| M[406 or published default policy]
+    L -->|Yes| N[Serialize response]
+    N --> O[Set appropriate Content-Type and Vary]
+    O --> P[Return HTTP response]
 ```
 
-Một quy trình lựa chọn thực tế nên có các bước:
+A practical selection pipeline should include these steps:
 
-1. Xác định endpoint có nhận body không và những media type nào được phép.
-2. Kiểm tra `Content-Type` và `Content-Encoding` trước khi parse; từ chối loại không hỗ trợ.
-3. Giải mã/parse bằng parser đã cấu hình, áp giới hạn byte, thời gian, độ sâu và kích thước cấu trúc.
-4. Validate schema và quy tắc nghiệp vụ; không xem parse thành công là dữ liệu hợp lệ.
-5. Xác định danh sách representation response endpoint có thể tạo.
-6. Phân tích `Accept` và chọn representation theo chính sách, bao gồm wildcard, quality value và trường hợp header vắng mặt.
-7. Serialize response, đặt `Content-Type` chính xác và thêm `Vary` nếu nội dung thay đổi theo header dùng để thương lượng.
+1. Determine whether the endpoint accepts a body and which media types are allowed.
+2. Check `Content-Type` and `Content-Encoding` before parsing; reject unsupported types.
+3. Decode/parse using the configured parser while enforcing byte, time, depth, and structural size limits.
+4. Validate schema and business rules; do not treat successful parsing as valid data.
+5. Determine the list of response representations the endpoint can produce.
+6. Parse `Accept` and select a representation per policy, covering wildcards, quality values, and missing headers.
+7. Serialize the response, set the exact `Content-Type`, and add `Vary` if the content varies based on negotiation headers.
 
-Việc lựa chọn media type phải dựa trên danh sách allowlist của endpoint. Không nạp class hoặc chọn parser tùy ý chỉ vì client gửi một chuỗi media type lạ.
+Media type selection must rely on an endpoint allowlist. Never dynamically load classes or pick arbitrary parsers simply because the client sent an unexpected media type string.
 
-## 5. Ví dụ request/response từ đầu đến cuối
+## 5. End-to-End Request/Response Examples
 
-Giả sử API tạo đơn hàng nhận JSON và có thể trả JSON hoặc XML.
+Suppose an order-creation API accepts JSON and can return either JSON or XML.
 
-Client gửi JSON và ưu tiên JSON:
+The client sends JSON and prefers JSON:
 
 ```http
 POST /api/orders HTTP/1.1
@@ -272,7 +272,7 @@ Accept: application/json, application/xml;q=0.8
 }
 ```
 
-Server xác nhận request media type là JSON, parse và validate payload. Sau khi xử lý, server chọn JSON:
+The server confirms the request media type is JSON, parses, and validates the payload. After processing, it selects JSON:
 
 ```http
 HTTP/1.1 201 Created
@@ -288,7 +288,7 @@ Vary: Accept
 }
 ```
 
-Nếu cùng request được gửi với `Accept: application/xml`, server có thể trả XML nếu endpoint hỗ trợ:
+If the same request is sent with `Accept: application/xml`, the server can return XML if supported by the endpoint:
 
 ```http
 HTTP/1.1 201 Created
@@ -304,33 +304,33 @@ Vary: Accept
 </order>
 ```
 
-Nếu request gửi `Content-Type: text/plain`, server không nên cố đoán body có phải JSON hay không rồi tự chuyển parser. Nếu hợp đồng chỉ nhận JSON, trả `415`. Nếu client yêu cầu `Accept: image/png` trong khi endpoint chỉ trả JSON/XML, áp dụng chính sách `406` đã công bố.
+If a request sends `Content-Type: text/plain`, the server must not try to guess whether the body is JSON and switch parsers automatically. If the contract only accepts JSON, return `415`. If the client requests `Accept: image/png` while the endpoint only returns JSON/XML, apply the published `406` policy.
 
-Có thể thử nhanh bằng curl:
+You can test quickly with curl:
 
 ```bash
-# Gửi JSON và yêu cầu JSON
+# Send JSON and request JSON
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json' \
   --data '{"productId":"P-100","quantity":2}'
 
-# Gửi JSON nhưng yêu cầu XML
+# Send JSON but request XML
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/xml' \
   --data '{"productId":"P-100","quantity":2}'
 
-# Gửi media type không được hỗ trợ
+# Send an unsupported media type
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: text/plain' \
   -H 'Accept: application/json' \
   --data 'hello'
 ```
 
-## 6. Triển khai với Spring MVC
+## 6. Implementation with Spring MVC
 
-Spring MVC cho phép khai báo media type endpoint nhận bằng `consumes` và media type endpoint trả bằng `produces`. Các converter sẽ thực hiện đọc/ghi body theo loại dữ liệu đã cấu hình.
+Spring MVC lets you declare accepted request media types using `consumes` and produced response media types using `produces`. Message converters read and write bodies according to the configured data types.
 
 ```java
 @RestController
@@ -352,15 +352,15 @@ class OrderController {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `consumes` giới hạn request body ở `application/json`; media type không khớp thường dẫn đến `415`.
-- `produces` mô tả response representation endpoint tạo ra; nếu `Accept` không tương thích, framework có thể trả `406`.
-- `@RequestBody` yêu cầu message converter đọc body.
-- `@Valid` chạy bean validation sau khi parse thành công; lỗi validation cần được ánh xạ nhất quán sang response lỗi.
-- `Content-Type` của response được đặt rõ ràng để client nhận biết representation.
+- `consumes` restricts the request body to `application/json`; mismatched media types typically yield `415`.
+- `produces` describes the response representation created by the endpoint; if `Accept` is incompatible, the framework can return `406`.
+- `@RequestBody` instructs a message converter to read the body.
+- `@Valid` runs bean validation after successful parsing; validation failures should map consistently to error responses.
+- Response `Content-Type` is set explicitly so the client knows the representation.
 
-DTO đầu vào nên mô tả đúng hợp đồng và có validation:
+The input DTO should reflect the exact contract and enforce validation:
 
 ```java
 public record CreateOrderRequest(
@@ -375,9 +375,9 @@ public record CreateOrderRequest(
 }
 ```
 
-Không nên dùng trực tiếp entity persistence làm request DTO. DTO giúp giới hạn field được phép ghi, giảm nguy cơ mass assignment và tách hợp đồng HTTP khỏi mô hình dữ liệu nội bộ.
+Do not use persistence entities directly as request DTOs. DTOs restrict writable fields, reduce mass assignment risk, and decouple the HTTP contract from internal data models.
 
-Nếu cần hỗ trợ nhiều response media type, có thể khai báo nhiều giá trị trong `produces` và cung cấp converter/serializer tương ứng:
+If multiple response media types must be supported, list them in `produces` and register the corresponding converters/serializers:
 
 ```java
 @GetMapping(
@@ -391,11 +391,11 @@ OrderResponse getById(@PathVariable UUID id) {
 }
 ```
 
-Chỉ khai báo XML nếu ứng dụng đã cấu hình converter XML phù hợp và thực sự cần hỗ trợ định dạng đó. Khai báo `produces` không tự bảo đảm rằng mọi serializer đều an toàn hoặc schema của hai representation tương đương.
+Only declare XML if the application has configured a secure XML converter and genuinely needs to support that format. Declaring `produces` does not automatically ensure every serializer is secure or that both representations expose equivalent schemas.
 
-### 6.1. Xử lý lỗi nhất quán
+### 6.1. Consistent Error Handling
 
-Có thể dùng `@RestControllerAdvice` để ánh xạ lỗi parse, validation và nghiệp vụ thành Problem Details. Ví dụ minh họa:
+`@RestControllerAdvice` can be used to map parsing, validation, and business errors to Problem Details. Illustrative example:
 
 ```java
 @RestControllerAdvice
@@ -407,7 +407,7 @@ class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.UNPROCESSABLE_ENTITY,
-                "Request body không thỏa mãn quy tắc validation.");
+                "Request body failed validation rules.");
         problem.setTitle("Unprocessable Content");
 
         return ResponseEntity
@@ -418,40 +418,40 @@ class ApiExceptionHandler {
 }
 ```
 
-Đây chỉ là ví dụ ánh xạ lỗi validation; cần xử lý riêng lỗi đọc message converter, media type không hỗ trợ, body quá lớn và lỗi nghiệp vụ theo phiên bản Spring đang dùng. Không trả stack trace, tên class nội bộ, câu SQL hoặc nội dung secret trong Problem Details.
+This example only shows validation error mapping; message converter read errors, unsupported media types, oversized bodies, and business errors must also be handled according to your Spring version. Never return stack traces, internal class names, SQL queries, or secrets in Problem Details.
 
-## 7. Những rủi ro bảo mật liên quan đến media type và parser
+## 7. Security Risks Related to Media Types and Parsers
 
-`Content-Type` do client gửi là dữ liệu đầu vào không đáng tin. Nếu server tin header một cách mù quáng hoặc cho phép quá nhiều định dạng, kẻ tấn công có thể lợi dụng khác biệt giữa parser, validator, gateway và ứng dụng để đưa dữ liệu ngoài dự kiến vào hệ thống.
+Client-supplied `Content-Type` is untrusted input. If the server blindly trusts the header or enables too many formats, attackers can exploit discrepancies between parsers, validators, gateways, and applications to inject unexpected data into the system.
 
-### 7.1. Giả mạo Content-Type và parser confusion
+### 7.1. Content-Type Spoofing and Parser Confusion
 
-Client có thể gửi body không phải JSON nhưng khai báo `application/json`, hoặc khai báo một media type hợp lệ nhưng chứa cấu trúc sai. Server cần dùng parser tương ứng, giới hạn định dạng được phép và từ chối dữ liệu parse thất bại. Không tự động thử lần lượt nhiều parser cho đến khi một parser chấp nhận payload; hành vi này làm hợp đồng mơ hồ và mở rộng bề mặt tấn công.
+A client might send a non-JSON body while declaring `application/json`, or declare a valid media type containing malformed structure. The server must apply the matching parser, restrict allowed formats, and reject payloads that fail parsing. Never try multiple parsers sequentially until one accepts the payload; doing so makes the contract ambiguous and expands the attack surface.
 
-Nếu API gateway, WAF và ứng dụng diễn giải header hoặc body khác nhau, một lớp có thể kiểm tra nội dung theo cách khác với lớp thực thi. Hãy chuẩn hóa quy tắc media type ở gateway và application, từ chối header mơ hồ/không hợp lệ và kiểm thử đường đi qua toàn bộ proxy chain. Request smuggling chủ yếu liên quan đến bất đồng về framing như `Content-Length` và `Transfer-Encoding`; không nên đánh đồng nó với lỗi `Content-Type`, dù bất đồng parser ở nhiều tầng đều cần được kiểm tra.
+If an API gateway, WAF, and application interpret headers or bodies differently, one layer may inspect content differently from the layer executing it. Standardize media type rules across gateway and application, reject ambiguous or malformed headers, and test traffic through the full proxy chain. Request smuggling primarily involves disagreements over framing such as `Content-Length` and `Transfer-Encoding`; do not conflate it with `Content-Type` bugs, though parser discrepancies across tiers must always be tested.
 
-### 7.2. XML và XXE
+### 7.2. XML and XXE
 
-Nếu endpoint hỗ trợ XML, parser phải được cấu hình an toàn. XML External Entity (XXE) có thể khiến parser đọc file cục bộ hoặc truy cập tài nguyên mạng thông qua external entity nếu tính năng này được bật không cần thiết.
+If an endpoint supports XML, the parser must be configured securely. XML External Entity (XXE) flaws can allow parsers to read local files or access network resources via external entities when unnecessary features are left enabled.
 
-Với XML không cần DTD hoặc external entity, hãy tắt DTD, external general entities, external parameter entities và truy cập external schema; bật chế độ secure processing theo thư viện. Không dựa vào việc chỉ chặn chuỗi `DOCTYPE` ở tầng ứng dụng. Cần kiểm tra cấu hình thực tế của XML parser và converter đang sử dụng.
+For XML that does not require DTDs or external entities, disable DTDs, external general entities, external parameter entities, and external schema access, and enable secure processing modes in the library. Do not rely solely on blocking the string `DOCTYPE` at the application layer. Verify the actual configuration of the XML parser and converter in use.
 
-### 7.3. JSON deserialization và dữ liệu ngoài hợp đồng
+### 7.3. JSON Deserialization and Out-of-Contract Data
 
-JSON không có external entity như XML, nhưng việc deserialize vẫn có rủi ro:
+While JSON lacks external entities like XML, deserialization still carries risks:
 
-- Bật polymorphic/default typing quá rộng có thể cho phép payload điều khiển kiểu class được khởi tạo.
-- JSON lồng nhau quá sâu, mảng quá lớn hoặc chuỗi rất dài có thể tiêu hao CPU/bộ nhớ.
-- Field dư thừa hoặc field nhạy cảm ngoài DTO có thể bị bind vào entity nếu cấu hình quá dễ dãi.
-- Các parser có thể xử lý key trùng lặp khác nhau; điều này tạo ra cách hiểu không nhất quán giữa gateway, validator và ứng dụng.
+- Enabling overly broad polymorphic/default typing can allow payloads to control which classes are instantiated.
+- Deeply nested JSON, huge arrays, or extremely long strings can exhaust CPU or memory.
+- Extra fields or sensitive properties outside the DTO can bind into entities if configured too permissively.
+- Different parsers may handle duplicate keys differently, creating inconsistent interpretations across gateway, validator, and application.
 
-Chỉ bind vào DTO có field allowlist, tránh polymorphic deserialization không cần thiết, đặt giới hạn độ sâu/kích thước và quyết định rõ cách xử lý field không biết hoặc key trùng lặp. Không cho client gửi trực tiếp `role`, `ownerId`, `tenantId`, `approved`, `price` hoặc các thuộc tính nội bộ nếu họ không có quyền thay đổi chúng.
+Bind only to DTOs with field allowlists, avoid unnecessary polymorphic deserialization, enforce depth and size bounds, and explicitly define how unknown fields or duplicate keys are handled. Never let clients directly send `role`, `ownerId`, `tenantId`, `approved`, `price`, or internal attributes if they lack permission to modify them.
 
-### 7.4. Multipart upload và file giả mạo
+### 7.4. Multipart Uploads and Spoofed Files
 
-`multipart/form-data` thường dùng để gửi file cùng metadata. Mỗi part có thể có `Content-Disposition` và `Content-Type`, nhưng các giá trị này do client cung cấp nên không chứng minh loại file thật.
+`multipart/form-data` is commonly used to upload files alongside metadata. Each part can carry `Content-Disposition` and `Content-Type`, but these client-provided values do not prove the true file type.
 
-Ví dụ:
+Example:
 
 ```http
 POST /api/documents HTTP/1.1
@@ -460,7 +460,7 @@ Content-Type: multipart/form-data; boundary=----UploadBoundary
 ------UploadBoundary
 Content-Disposition: form-data; name="description"
 
-Invoice tháng 10
+October invoice
 ------UploadBoundary
 Content-Disposition: form-data; name="file"; filename="invoice.pdf"
 Content-Type: application/pdf
@@ -469,37 +469,37 @@ Content-Type: application/pdf
 ------UploadBoundary--
 ```
 
-Server cần:
+The server must:
 
-- Allowlist loại file và mục đích upload; kiểm tra chữ ký/magic bytes và cấu trúc file bằng thư viện phù hợp, không chỉ tin phần mở rộng hoặc part `Content-Type`.
-- Giới hạn tổng kích thước request, kích thước từng part, số lượng part, thời gian upload và dung lượng lưu trữ.
-- Đổi tên file ở server, chuẩn hóa tên, tránh path traversal và lưu file ngoài web root hoặc trong object storage có quyền truy cập riêng.
-- Quét malware hoặc xử lý file trong môi trường cô lập nếu nghiệp vụ yêu cầu.
-- Không phục vụ file do người dùng tải lên dưới origin tin cậy với MIME type tùy tiện. Khi download, đặt `Content-Type` phù hợp, `Content-Disposition` an toàn và `X-Content-Type-Options: nosniff`.
+- Allowlist file types and upload purposes; validate magic bytes/signatures and file structure using appropriate libraries rather than trusting extensions or part `Content-Type`.
+- Limit total request size, per-part size, part count, upload duration, and storage quota.
+- Rename files server-side, sanitize names, prevent path traversal, and store files outside the web root or in object storage with isolated access controls.
+- Scan for malware or process files in an isolated sandbox if business requirements demand it.
+- Never serve user-uploaded files from a trusted origin with arbitrary MIME types. On download, set accurate `Content-Type`, safe `Content-Disposition`, and `X-Content-Type-Options: nosniff`.
 
-Không tự tách multipart body bằng cách tìm chuỗi boundary thủ công; dùng thư viện HTTP/framework đã được cập nhật và cấu hình giới hạn phù hợp.
+Do not split multipart bodies manually by searching for boundary strings; use an updated HTTP/framework library configured with proper bounds.
 
-### 7.5. MIME sniffing và response sai Content-Type
+### 7.5. MIME Sniffing and Incorrect Response Content-Type
 
-Một số client hoặc trình duyệt có thể cố đoán loại nội dung dựa trên byte thay vì chỉ tin header. Hành vi sniffing có thể làm nội dung bị xử lý như HTML/script dù server dự định coi nó là văn bản hoặc tệp tải xuống.
+Some clients or browsers attempt to guess content types by inspecting bytes rather than strictly trusting headers. MIME sniffing can cause content to be interpreted as HTML/script even when the server intended it as plain text or a file download.
 
-Server phải đặt `Content-Type` chính xác với response. Với nội dung không nên được trình duyệt suy đoán, đặc biệt file upload hoặc nội dung do người dùng kiểm soát, cân nhắc `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` và tách nội dung người dùng sang origin riêng. Header `nosniff` là một lớp bảo vệ của trình duyệt, không thay thế kiểm tra file hoặc output encoding.
+The server must set an accurate `Content-Type` on every response. For content that browsers must not guess—especially uploaded files or user-controlled data—consider `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment`, and isolating user content on a separate origin. The `nosniff` header is a browser defense layer and does not replace file validation or output encoding.
 
-### 7.6. Content-Encoding và decompression bomb
+### 7.6. Content-Encoding and Decompression Bombs
 
-Nếu API chấp nhận `gzip` hoặc coding khác, một body nhỏ sau nén có thể giải nén thành dữ liệu khổng lồ. Giới hạn kích thước sau giải nén, tỷ lệ nén, thời gian xử lý và số lớp giải nén. Chỉ hỗ trợ content coding thực sự cần thiết; từ chối coding không được hỗ trợ bằng phản hồi phù hợp. Tránh tự giải nén lặp lại hoặc không giới hạn.
+If an API accepts `gzip` or other codings, a tiny compressed body can expand into massive amounts of data upon decompression. Enforce limits on decompressed size, compression ratio, processing time, and nested decompression layers. Only support content codings that are genuinely needed; reject unsupported codings with an appropriate error response. Avoid recursive or unbounded automatic decompression.
 
-### 7.7. Accept không phải cơ chế phân quyền
+### 7.7. Accept Is Not an Authorization Mechanism
 
-`Accept` chỉ mô tả representation client muốn nhận. Không dùng `Accept: application/admin+json` hoặc một media type tùy ý làm bằng chứng rằng người gọi là admin. Kẻ tấn công có thể tự đặt header này. Quyền truy cập phải dựa trên principal đã xác thực và policy ở endpoint/object.
+`Accept` only describes the representation the client wants to receive. Never treat `Accept: application/admin+json` or any custom media type as proof that the caller is an administrator. Attackers can set this header arbitrarily. Access permissions must be based on the authenticated principal and endpoint/object policies.
 
-Tương tự, không dựa vào `Content-Type` để quyết định người dùng có quyền gửi một loại dữ liệu hay không. Header chỉ giúp xác định parser; authorization phải kiểm tra độc lập.
+Similarly, do not rely on `Content-Type` to decide whether a user is allowed to submit a given type of data. The header only selects the parser; authorization must be checked independently.
 
-## 8. Content negotiation, cache và tính nhất quán
+## 8. Content Negotiation, Caching, and Consistency
 
-Nếu server trả JSON khi client gửi `Accept: application/json` và XML khi client gửi `Accept: application/xml`, cùng một URL có nhiều representation. Cache trung gian cần biết response thay đổi theo header nào.
+If the server returns JSON when a client sends `Accept: application/json` and XML when a client sends `Accept: application/xml`, the same URL has multiple representations. Intermediate caches need to know which headers cause the response to vary.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -508,94 +508,94 @@ Vary: Accept
 Cache-Control: public, max-age=60
 ```
 
-`Vary: Accept` báo cho cache rằng representation có thể khác theo giá trị `Accept`. Nếu nội dung còn thay đổi theo `Accept-Language` hoặc `Accept-Encoding`, cần khai báo các chiều tương ứng, ví dụ:
+`Vary: Accept` tells caches that the representation may differ depending on the `Accept` header. If the content also varies by `Accept-Language` or `Accept-Encoding`, declare the corresponding dimensions as well, for example:
 
 ```http
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Thiếu `Vary` có thể khiến cache dùng response JSON cho client yêu cầu XML, hoặc dùng nội dung ngôn ngữ của người dùng này cho người dùng khác. Trong tình huống xấu, cache key không đầy đủ kết hợp với response nhạy cảm có thể làm rò rỉ dữ liệu giữa các client. Cần kiểm tra cấu hình cache/CDN/API gateway và tránh cache response riêng tư nếu không có policy phù hợp.
+Omitting `Vary` can cause a cache to serve a JSON response to a client requesting XML, or serve one user's language content to another user. In worse cases, an incomplete cache key combined with sensitive responses can leak data across clients. Verify CDN/cache/API gateway configurations and avoid caching private responses unless an appropriate policy is in place.
 
-Không phản chiếu nguyên văn header `Accept` vào response hoặc dùng chuỗi header chưa chuẩn hóa làm cache key tùy tiện. Hãy để framework/cache xử lý theo quy tắc HTTP đã được kiểm chứng; nếu tự triển khai, cần canonicalize và kiểm thử các biến thể khoảng trắng, thứ tự, wildcard và q-value.
+Do not echo the raw `Accept` header into responses or use unnormalized header strings as arbitrary cache keys. Let the framework or cache handle this according to proven HTTP rules; if implementing custom logic, canonicalize and test variations in whitespace, ordering, wildcards, and q-values.
 
-## 9. Quy ước thiết kế endpoint
+## 9. Endpoint Design Conventions
 
-Mỗi endpoint nên công bố rõ:
+Every endpoint should clearly specify:
 
-| Thuộc tính | Câu hỏi cần trả lời |
+| Property | Questions to Answer |
 |---|---|
-| Request media type | Endpoint nhận `application/json`, XML, multipart hay loại nào? |
-| Request content coding | Có hỗ trợ gzip hoặc coding nào khác không? Giới hạn giải nén là bao nhiêu? |
-| Response media type | Endpoint trả JSON, XML, file hay nhiều representation? |
-| Negotiation policy | Nếu thiếu `Accept`, có mặc định không? Nếu không phù hợp thì trả `406` hay dùng representation mặc định? |
-| Validation | Schema, field allowlist, encoding, độ sâu và giới hạn kích thước nào được áp dụng? |
-| Authorization | Ai được gọi endpoint và được truy cập object/tenant nào? |
-| Error format | Lỗi `400`, `406`, `413`, `415`, `422` có cấu trúc thống nhất nào? |
-| Cache | Response có được cache không? Có cần `Vary` theo header nào? |
-| Logging | Có loại bỏ credential, cookie và dữ liệu nhạy cảm khỏi log/trace không? |
+| Request media type | Does the endpoint accept `application/json`, XML, multipart, or something else? |
+| Request content coding | Are gzip or other codings supported? What are the decompression limits? |
+| Response media type | Does the endpoint return JSON, XML, a file, or multiple representations? |
+| Negotiation policy | If `Accept` is missing, is there a default? If incompatible, does it return `406` or a default representation? |
+| Validation | Which schema, field allowlist, encoding, nesting depth, and size limits apply? |
+| Authorization | Who may call the endpoint and which objects/tenants may they access? |
+| Error format | What consistent structure is used for `400`, `406`, `413`, `415`, and `422` errors? |
+| Cache | Should responses be cached? Which headers must appear in `Vary`? |
+| Logging | Are credentials, cookies, and sensitive data scrubbed from logs and traces? |
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-1. Chỉ hỗ trợ các media type có nhu cầu nghiệp vụ rõ ràng; mỗi định dạng bổ sung làm tăng chi phí kiểm thử và bề mặt parser.
-2. Đặt `consumes` và `produces` rõ ràng trong framework thay vì để mọi endpoint nhận/trả mọi loại.
-3. Dùng DTO và schema validation; giới hạn field, độ dài, số phần tử, độ sâu và kích thước body.
-4. Parse theo một quy tắc thống nhất giữa gateway và application; từ chối header trùng lặp hoặc mơ hồ theo chính sách của stack.
-5. Trả `Content-Type` chính xác; dùng Problem Details hoặc định dạng lỗi thống nhất.
-6. Không dùng media type, `Accept` hoặc tên file để thay thế authentication/authorization.
-7. Thêm `Vary` khi representation phụ thuộc request header; kiểm tra cache với nhiều client và nhiều ngôn ngữ/định dạng.
-8. Giám sát tỷ lệ `400`, `406`, `413`, `415`, kích thước body, thời gian parse và lỗi parser để phát hiện lạm dụng.
+1. Only support media types with a clear business need; each extra format increases testing cost and parser attack surface.
+2. Explicitly declare `consumes` and `produces` in your framework rather than letting every endpoint accept or return everything.
+3. Use DTOs and schema validation; bound fields, lengths, element counts, nesting depth, and body size.
+4. Parse using consistent rules across gateway and application; reject duplicate or ambiguous headers per stack policy.
+5. Return accurate `Content-Type` headers; use Problem Details or a unified error format.
+6. Never use media types, `Accept`, or filenames in place of authentication/authorization.
+7. Add `Vary` whenever representations depend on request headers; test caches across multiple clients, languages, and formats.
+8. Monitor rates of `400`, `406`, `413`, `415`, body sizes, parse durations, and parser errors to detect abuse.
 
-## 10. Kiểm thử Content-Type, Accept và parser
+## 10. Testing Content-Type, Accept, and Parsers
 
-Kiểm thử không chỉ xác minh response đúng định dạng mà còn phải chứng minh server từ chối dữ liệu không được phép và giữ giới hạn tài nguyên.
+Testing must verify not only properly formatted responses, but also that the server rejects disallowed inputs and enforces resource bounds.
 
-| Nhóm | Request/điều kiện kiểm thử | Kết quả mong đợi |
+| Category | Test Request/Condition | Expected Result |
 |---|---|---|
-| Content-Type hợp lệ | Gửi JSON đúng schema với `application/json` | Parse và xử lý thành công |
-| Content-Type không hỗ trợ | Gửi XML hoặc `text/plain` tới endpoint chỉ nhận JSON | `415`, không tự đoán parser |
-| Header thiếu | Gửi body tới endpoint yêu cầu media type nhưng bỏ `Content-Type` | Từ chối theo hợp đồng đã công bố |
-| Body sai cú pháp | Khai báo JSON nhưng gửi JSON hỏng | `400`, không lộ stack trace |
-| Accept cụ thể | Gửi `Accept: application/json` | Trả JSON với `Content-Type` đúng |
-| Accept wildcard | Gửi `Accept: application/*` hoặc `*/*` | Chọn representation server hỗ trợ theo policy |
-| Quality value | Gửi nhiều media range với q-value khác nhau | Chọn đúng theo precedence và chất lượng |
-| Accept không phù hợp | Chỉ chấp nhận media type endpoint không hỗ trợ | `406` hoặc default behavior đã công bố |
-| Field ngoài schema | Gửi `role`, `tenantId` hoặc field nội bộ không được phép | Không bind/cập nhật trái phép |
-| JSON quá sâu/quá lớn | Gửi nested object hoặc array vượt giới hạn | Từ chối có kiểm soát, không cạn tài nguyên |
-| XML độc hại | Gửi payload thử XXE/DTD | External entity không được resolve |
-| Multipart giả mạo | Đổi extension và part `Content-Type` nhưng giữ byte không đúng định dạng | Server phát hiện hoặc cách ly file |
-| Nén quá mức | Body gzip nhỏ nhưng giải nén vượt giới hạn | Từ chối trước khi cạn bộ nhớ/CPU |
-| Cache variation | Cùng URL, thay `Accept` hoặc `Accept-Language` | Cache không trả nhầm representation/ngôn ngữ |
-| Response MIME | Kiểm tra header response và file download | `Content-Type` chính xác, có `nosniff` khi phù hợp |
+| Valid Content-Type | Send schema-valid JSON with `application/json` | Parsed and processed successfully |
+| Unsupported Content-Type | Send XML or `text/plain` to a JSON-only endpoint | `415`, no parser guessing |
+| Missing header | Send a body to an endpoint requiring a media type without `Content-Type` | Rejected per published contract |
+| Malformed body | Declare JSON but send broken JSON | `400`, no stack trace leaked |
+| Specific Accept | Send `Accept: application/json` | Returns JSON with exact `Content-Type` |
+| Wildcard Accept | Send `Accept: application/*` or `*/*` | Selects a server-supported representation per policy |
+| Quality values | Send multiple media ranges with different q-values | Selects according to precedence and quality |
+| Incompatible Accept | Accept only media types unsupported by the endpoint | `406` or published default behavior |
+| Out-of-schema fields | Send `role`, `tenantId`, or disallowed internal fields | Not bound or updated improperly |
+| Deep/oversized JSON | Send nested objects or arrays exceeding limits | Controlled rejection, no resource exhaustion |
+| Malicious XML | Send XXE/DTD probe payloads | External entities are not resolved |
+| Spoofed multipart | Change extension and part `Content-Type` while keeping mismatched bytes | Server detects mismatch or quarantines file |
+| Excessive compression | Small gzip body expanding beyond limits | Rejected before exhausting memory/CPU |
+| Cache variation | Same URL, varying `Accept` or `Accept-Language` | Cache does not serve mismatched representation/language |
+| Response MIME | Inspect response headers and file downloads | Accurate `Content-Type`, with `nosniff` where appropriate |
 
-Ví dụ kiểm thử bằng curl cho `415` và `406`:
+Example curl tests for `415` and `406`:
 
 ```bash
-# Kỳ vọng 415 nếu endpoint chỉ nhận JSON
+# Expect 415 if the endpoint only accepts JSON
 curl -i https://api.example.test/api/orders \
   -H 'Content-Type: text/plain' \
   -H 'Accept: application/json' \
   --data 'not-json'
 
-# Kỳ vọng 406 nếu endpoint chỉ trả JSON
+# Expect 406 if the endpoint only returns JSON
 curl -i https://api.example.test/api/orders/ORD-9001 \
   -H 'Accept: application/xml'
 ```
 
-Trong kiểm thử tích hợp, nên đi qua cùng API gateway, reverse proxy và cache như production. Kiểm tra cả header ở request tới application và response cuối cùng tới client, vì tầng trung gian có thể sửa hoặc loại bỏ header.
+In integration tests, route requests through the same API gateway, reverse proxy, and caches used in production. Verify both the request headers arriving at the application and the final response delivered to the client, as intermediary layers may modify or strip headers.
 
-## 11. Checklist nhanh trước khi phát hành
+## 11. Pre-Release Quick Checklist
 
-- [ ] Endpoint đã liệt kê request media type và response media type được hỗ trợ.
-- [ ] `Content-Type` và `Content-Encoding` được kiểm tra trước khi parse.
-- [ ] Parser được chọn từ allowlist, không dựa trên đoán nội dung hoặc class name do client gửi.
-- [ ] Body có giới hạn kích thước, thời gian parse, độ sâu và số phần tử.
-- [ ] DTO/schema validation giới hạn field có thể đọc/ghi; không bind trực tiếp entity nhạy cảm.
-- [ ] XML, JSON, multipart và content coding được cấu hình theo yêu cầu bảo mật của từng parser.
-- [ ] Response luôn có `Content-Type` đúng; file do người dùng cung cấp được phục vụ với chính sách an toàn.
-- [ ] `Accept` được xử lý theo policy đã công bố; không được dùng để cấp quyền.
-- [ ] `406`, `415`, `413` và lỗi parse/validation có response nhất quán, không lộ chi tiết nội bộ.
-- [ ] Cache có `Vary` đúng với các header làm thay đổi representation.
-- [ ] Log/trace không lưu credential hoặc body nhạy cảm; có giám sát lỗi parser và lạm dụng tài nguyên.
-- [ ] Kiểm thử negative cases qua toàn bộ proxy chain.
+- [ ] Endpoint explicitly lists supported request and response media types.
+- [ ] `Content-Type` and `Content-Encoding` are validated before parsing.
+- [ ] Parsers are selected from an allowlist, never via content sniffing or client-supplied class names.
+- [ ] Bodies enforce limits on size, parse time, nesting depth, and element counts.
+- [ ] DTOs and schema validation restrict readable/writable fields; sensitive entities are never bound directly.
+- [ ] XML, JSON, multipart, and content codings are configured to meet each parser's security requirements.
+- [ ] Responses always set the proper `Content-Type`; user-supplied files are served under safe policies.
+- [ ] `Accept` is handled per published policy and never used to grant privileges.
+- [ ] `406`, `415`, `413`, and parse/validation errors return consistent responses without leaking internal details.
+- [ ] Caches declare accurate `Vary` headers matching every header that alters the representation.
+- [ ] Logs and traces omit credentials or sensitive bodies; parser errors and resource abuse are monitored.
+- [ ] Negative cases are tested through the full proxy chain.
 
-`Content-Type` giúp server hiểu body cần được parse như thế nào; `Accept` giúp server chọn representation response mà client có thể xử lý; content negotiation kết nối hai quyết định này trong một cuộc trao đổi HTTP. Với API bảo mật, hợp đồng media type phải rõ ràng, parser phải được giới hạn và cấu hình an toàn, dữ liệu phải qua validation, response phải có MIME type chính xác, còn authorization và giới hạn tài nguyên luôn được thực thi độc lập với các header thương lượng nội dung.
+`Content-Type` tells the server how a body must be parsed; `Accept` tells the server which response representation the client can handle; content negotiation connects both decisions in an HTTP exchange. In a secure API, media type contracts must be explicit, parsers must be bounded and securely configured, data must pass validation, responses must carry accurate MIME types, and authorization and resource limits must always be enforced independently of content-negotiation headers.

@@ -1,33 +1,33 @@
-# Lỗi khởi tạo muộn chỉ xuất hiện khi xử lý yêu cầu đầu tiên
+# Late Initialization Failures Appearing Only on the First Request
 
-Trong chương **Chẩn đoán DI** của module **Dependency Injection**, có một sự cố rất dễ gây bất ngờ: **ứng dụng báo khởi động thành công, nhưng yêu cầu đầu tiên tới một chức năng lại thất bại**. Log có thể chứa lỗi thiếu dependency, cấu hình sai, exception từ constructor, connection timeout hoặc thông báo rằng không có scope đang hoạt động. Vì sao lỗi không xuất hiện ngay ở startup?
+In the **DI Diagnostics** chapter of the **Dependency Injection** module, there is a surprising failure mode: **the application reports starting up successfully, yet the very first request to a feature fails**. Logs might contain a missing dependency error, invalid configuration, constructor exception, connection timeout, or a message that no scope is active. Why didn't the error appear at startup?
 
-Câu trả lời thường nằm ở **thời điểm thành phần được tạo hoặc tài nguyên thực sự được sử dụng**. Khi dùng **Dependency Injection (DI)** và **Inversion of Control (IoC)**, phần cấu hình lắp ghép có thể đăng ký cách tạo dependency trước; object thực tế có thể chỉ được phân giải tại một lần gọi `Provider.get()`, một request scope hoặc một nhánh xử lý ít gặp. Ngay cả khi object đã được tạo ở startup, một JDBC/HTTP client đôi khi **chưa kết nối tới hệ thống bên ngoài** cho đến lệnh đầu tiên.
+The answer usually lies in **when a component is created or when a resource is actually used**. With **Dependency Injection (DI)** and **Inversion of Control (IoC)**, wiring configuration may register how to build a dependency up front; the actual object may only be resolved during a `Provider.get()` call, inside a request scope, or along an infrequently hit execution branch. Even when an object is constructed at startup, a JDBC/HTTP client sometimes **does not connect to the external system** until the first command.
 
-Bài học này hướng dẫn truy tìm ranh giới phát sinh lỗi, phân biệt *lỗi khởi tạo muộn* với *lỗi I/O lần đầu*, bổ sung kiểm tra ở thời điểm thích hợp và thực hành bằng **Java thuần**. Mục tiêu không phải chỉ ép mọi dependency trở thành eager singleton. Chẩn đoán đúng cần giữ được **constructor injection, composition root, scope, vòng đời và quyền sở hữu tài nguyên**, trước khi cân nhắc cơ chế DI container của framework.
+This lesson walks through pinpointing the failure boundary, distinguishing *late initialization errors* from *first-use I/O errors*, adding checks at the right time, and practicing in **plain Java**. The goal is not merely forcing every dependency to become an eager singleton. Sound diagnostics must preserve **constructor injection, composition root, scope, lifecycle, and resource ownership**, before considering framework DI container mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện vì sao một dependency không được tạo/kiểm tra khi ứng dụng khởi động.
-- Phân biệt **đăng ký binding**, **phân giải dependency**, **gọi constructor**, **khởi tạo tài nguyên** và **thực hiện I/O thật**.
-- Xác định đường đi từ request đầu tiên qua provider, factory, proxy và adapter tới lỗi gốc.
-- Chọn biện pháp phát hiện sớm phù hợp: kiểm tra cấu hình, validate graph, khởi tạo dependency quan trọng, readiness probe và smoke test.
-- Không làm sai request scope hoặc vô tình gọi dịch vụ ngoài có tác dụng phụ chỉ để “warm up”.
-- Viết test Java thuần chứng minh lỗi xảy ra muộn, cách chuyển lỗi về startup khi cần, và cách consumer độc lập với container.
+- Identify why a dependency is not created/checked when the application starts.
+- Distinguish **binding registration**, **dependency resolution**, **constructor invocation**, **resource initialization**, and **actual I/O execution**.
+- Trace the path from the first request through providers, factories, proxies, and adapters to the root error.
+- Choose appropriate early-detection measures: configuration validation, graph validation, critical dependency initialization, readiness probes, and smoke tests.
+- Avoid breaking request scopes or accidentally triggering external services with side effects just to "warm up."
+- Write plain Java tests demonstrating late failures, shifting errors to startup when needed, and keeping consumers container-independent.
 
-## 1. “Startup thành công” thực sự xác nhận điều gì?
+## 1. What Does "Startup Succeeded" Actually Confirm?
 
-Một ứng dụng có thể thực hiện các bước khác nhau khi khởi động:
+An application may perform various steps during startup:
 
-1. Đọc các biến cấu hình hoặc file cấu hình.
-2. Tạo registry/binding của container.
-3. Tạo một số singleton eager.
-4. Đăng ký handler, route và scheduler.
-5. Mở cổng HTTP và bắt đầu nhận request.
+1. Read configuration variables or config files.
+2. Build the container's registry/bindings.
+3. Instantiate some eager singletons.
+4. Register handlers, routes, and schedulers.
+5. Open the HTTP port and begin accepting requests.
 
-Tùy ứng dụng, **không bước nào trong danh sách này bắt buộc đã tạo tất cả các adapter**, phân giải tất cả request-scoped object, mở mọi connection hay kiểm tra toàn bộ đường đi nghiệp vụ.
+Depending on the application, **none of these steps necessarily creates all adapters**, resolves all request-scoped objects, opens every connection, or exercises every business path.
 
-Ví dụ một hệ thống đặt xe có:
+Consider a vehicle booking system:
 
 ```text
 GET /quotes/{vehicleId}?days=3
@@ -37,23 +37,23 @@ GET /quotes/{vehicleId}?days=3
                 -> ExternalFareClient
 ```
 
-Nếu `QuoteService` chỉ giữ `Supplier<FareGateway>` và chỉ gọi `get()` khi có yêu cầu báo giá, thì container/root có thể tạo `QuoteHandler` và `QuoteService` thành công **dù cấu hình tạo `FareGateway` đang sai**. Lỗi sẽ lộ ra lúc yêu cầu đầu tiên kích hoạt đúng nhánh.
+If `QuoteService` only holds a `Supplier<FareGateway>` and calls `get()` only when a quote is requested, the container/root can instantiate `QuoteHandler` and `QuoteService` successfully **even if the `FareGateway` configuration is broken**. The error surfaces when the first request activates that branch.
 
-Ba trạng thái cần kiểm tra riêng:
+Three states must be checked separately:
 
-| Trạng thái | Điều đã biết | Điều **chưa** được bảo đảm |
+| State | What Is Known | What Is **Not** Yet Guaranteed |
 | --- | --- | --- |
-| **Container/registry đã có binding** | Có quy tắc cung cấp một dependency | Constructor/factory đã chạy thành công |
-| **Object graph đã được phân giải** | Những dependency cần cho graph đó đã được cấp | Client đã kết nối thật, thông tin xác thực còn hợp lệ, schema bên ngoài đã sẵn sàng |
-| **Một phép gọi I/O đã thành công** | Một đường đi tích hợp hoạt động tại thời điểm đó | Mọi endpoint, mọi request, mọi credential và mọi lần gọi sau đều thành công |
+| **Container/registry has binding** | There is a rule for supplying a dependency | Constructor/factory ran successfully |
+| **Object graph resolved** | Dependencies needed for that graph were provided | Client actually connected, credentials are still valid, external schema is ready |
+| **One I/O call succeeded** | One integration path worked at that moment | Every endpoint, every request, every credential, and future calls will succeed |
 
-**Chú ý:** lỗi “đầu tiên” có thể là **yêu cầu đầu tiên của một endpoint**, **request đầu tiên sau deploy**, **lần đầu của một nhánh feature flag**, hoặc **lần đầu sau khi một request-scoped instance được tạo**. Không nhất thiết toàn bộ HTTP server đều thất bại ở request số 1.
+**Note:** the "first" failure can be **the first request to one endpoint**, **the first request after deploy**, **the first hit of a feature-flag branch**, or **the first use after a request-scoped instance is created**. The entire HTTP server does not necessarily fail on request #1.
 
-## 2. Hai nguyên nhân khác nhau thường bị gộp thành một
+## 2. Two Distinct Causes Often Lumped Together
 
-### 2.1. Thành phần được tạo trễ (*deferred construction*)
+### 2.1. Deferred Construction
 
-Trong mô hình lazy:
+In a lazy model:
 
 ```java
 final class QuoteService {
@@ -69,20 +69,20 @@ final class QuoteService {
 }
 ```
 
-`QuoteService` đã tồn tại, nhưng `FareGateway` có thể chưa tồn tại. Nếu factory bên trong supplier ném lỗi do endpoint rỗng hoặc thiếu dependency, exception xuất hiện **khi gọi `gateway.get()`**, tức là sau startup.
+`QuoteService` already exists, while `FareGateway` may not exist yet. If the factory inside the supplier throws due to an empty endpoint or missing dependency, the exception occurs **when calling `gateway.get()`**, i.e., after startup.
 
-Những dạng tạo trễ khác gồm:
+Other forms of deferred creation include:
 
-- Lazy singleton/bean chỉ được tạo khi lần đầu resolve.
-- Prototype/transient được tạo ở mỗi lần yêu cầu.
-- Request/job-scoped bean được cấp khi bắt đầu request/job.
-- Factory chỉ tạo resource tại thời điểm use case gọi `open()`.
-- Một nhánh điều kiện chỉ truy cập dependency khi feature flag bật.
-- Proxy trì hoãn truy cập target hoặc provider lấy target theo scope hiện hành.
+- Lazy singletons/beans created only upon first resolution.
+- Prototypes/transients created on each request.
+- Request/job-scoped beans supplied when the request/job starts.
+- Factories opening resources only when a use case calls `open()`.
+- Conditional branches accessing a dependency only when a feature flag is enabled.
+- Proxies deferring target access or providers fetching targets for the current scope.
 
-### 2.2. Object đã tạo, nhưng I/O mới xảy ra ở lần gọi đầu
+### 2.2. Object Created, Yet I/O Happens Only on First Call
 
-Một client HTTP có thể được khởi tạo ở startup mà **không gửi request nào**. Một pool có thể mở kết nối theo nhu cầu. Một adapter có thể chỉ parse URI hoặc lưu credentials, rồi đến lần gọi đầu mới có lỗi:
+An HTTP client may be constructed at startup without **sending any request**. A pool may open connections on demand. An adapter may merely parse a URI or store credentials, failing only on the first call:
 
 ```text
 Startup:
@@ -93,32 +93,32 @@ First quote:
   remoteClient.fetchPrice(...)            -> timeout / 401 / DNS / TLS error
 ```
 
-Đây là **lỗi I/O lúc sử dụng lần đầu**, không nhất thiết là lỗi tạo object. Giải pháp “resolve toàn bộ bean ở startup” **không đủ** nếu client chỉ kết nối khi thực hiện `fetchPrice`.
+This is a **first-use I/O error**, not necessarily an object construction error. A fix like "resolve every bean at startup" is **insufficient** if the client only connects during `fetchPrice`.
 
-| Tín hiệu quan sát | Khả năng nguyên nhân | Câu hỏi phân biệt |
+| Observed Signal | Likely Cause | Distinguishing Question |
 | --- | --- | --- |
-| Stack trace dừng trong constructor/factory | Khởi tạo dependency trễ thất bại | Factory/constructor đã từng chạy ở startup chưa? |
-| Stack trace dừng tại `Provider.get()` / resolve proxy | Binding, scope, qualifier hoặc constructor được truy cập muộn | Provider đang resolve khóa nào, trong scope nào? |
-| Object tạo thành công, lỗi tại `execute` / `send` | Kết nối hoặc giao thức ngoài chỉ được dùng lúc chạy | Có phép I/O nào được thực hiện trước khi nhận request không? |
-| Lỗi chỉ ở một route | Graph của route đó hoặc nhánh có điều kiện | Các route khác có dùng đúng dependency này không? |
-| Lỗi sau lần đầu, lần sau hết | Warm-up/cache, race, resource tạm thời hoặc retry | Có trạng thái initialization/concurrency nào cần quan sát không? |
-| Lỗi chỉ khi có hai request đầu đồng thời | Khởi tạo lazy thiếu đồng bộ hoặc đóng/mở tài nguyên cạnh tranh | Factory có tạo hai singleton hoặc publish object chưa hoàn chỉnh không? |
+| Stack trace stops in constructor/factory | Deferred dependency initialization failed | Had the factory/constructor ever run at startup? |
+| Stack trace stops at `Provider.get()` / proxy resolve | Binding, scope, qualifier, or constructor accessed late | Which key and which scope is the provider resolving? |
+| Object constructed fine, error at `execute` / `send` | External connection or protocol used only at runtime | Was any I/O performed before accepting requests? |
+| Error only on one route | That route's graph or conditional branch | Do other routes use the exact same dependency? |
+| Error on first call, subsequent calls succeed | Warm-up/cache, race, transient resource, or retry | Is there initialization/concurrency state to observe? |
+| Error only when two initial requests arrive concurrently | Unsynchronized lazy init or competing resource open/close | Does the factory create two singletons or publish a half-built object? |
 
-## 3. Ví dụ đường đi lỗi qua composition root
+## 3. Example Error Path Through the Composition Root
 
-Ta hình dung một root đăng ký một factory mà **chưa gọi factory**:
+Imagine a root registering a factory without **calling the factory yet**:
 
 ```java
-// Mã minh họa cấu trúc:
+// Structural illustration code:
 Supplier<FareGateway> fareGateway = () ->
-        new RemoteFareGateway(settings); // Chưa chạy constructor.
+        new RemoteFareGateway(settings); // Constructor has not run yet.
 
 QuoteService service = new QuoteService(fareGateway);
 QuoteHandler handler = new QuoteHandler(service);
-// Startup vẫn có thể báo OK.
+// Startup can still report OK.
 ```
 
-Khi request đến:
+When a request arrives:
 
 ```mermaid
 sequenceDiagram
@@ -127,34 +127,34 @@ sequenceDiagram
     participant Service as QuoteService
     participant Provider as Supplier / Provider
     participant Client as RemoteFareGateway
-    Host->>Provider: Đăng ký cách tạo
+    Host->>Provider: Register creation recipe
     Host->>Service: new QuoteService(provider)
     Host->>Handler: new QuoteHandler(service)
-    Note over Host,Handler: Startup có thể thành công
-    Handler->>Service: handle request quote
+    Note over Host,Handler: Startup may succeed
+    Handler->>Service: handle quote request
     Service->>Provider: get()
     Provider->>Client: new RemoteFareGateway(settings)
     Client--xProvider: Exception: invalid endpoint
     Provider--xService: Propagate failure
-    Service--xHandler: Request thất bại
+    Service--xHandler: Request fails
 ```
 
-**Điểm chẩn đoán quan trọng:** Hỏi chính xác **thành phần nào chưa từng được dựng/resolve** trước request đó. Nếu service giữ supplier, việc handler/service tồn tại không chứng minh target của supplier đã tạo được.
+**Key diagnostic question:** Ask precisely **which component had never been constructed/resolved** before that request. If the service holds a supplier, the existence of handler/service does not prove the supplier's target can be constructed.
 
-Nếu ứng dụng sử dụng DI container, các từ *registration*, *singleton*, *lazy*, *request scope*, *provider* và *proxy* có ngữ nghĩa chi tiết tùy framework. Đừng suy ra mọi container tạo tất cả singleton ở startup hoặc tất cả prototype đều được validate trước khi phục vụ. Cách tiếp cận an toàn là kiểm tra **cấu hình thực tế và đường phân giải cụ thể**.
+If the application uses a DI container, terms like *registration*, *singleton*, *lazy*, *request scope*, *provider*, and *proxy* have framework-specific semantics. Do not assume every container instantiates all singletons at startup or validates all prototypes before serving. The safe approach is inspecting **the actual configuration and concrete resolution path**.
 
-## 4. Cách thu thập bằng chứng thay vì đoán từ một lỗi HTTP 500
+## 4. Collecting Evidence Instead of Guessing from an HTTP 500
 
-Khi lỗi xảy ra ở yêu cầu đầu tiên, nên ghi nhận một chuỗi sự kiện ngắn, có thứ tự:
+When an error happens on the first request, record a short, ordered sequence of events:
 
-1. **Thời điểm ứng dụng nhận traffic:** log bootstrap/ready và thời điểm request đến.
-2. **Route và nhánh nghiệp vụ:** endpoint nào, feature flag/tenant nào đã kích hoạt factory?
-3. **Chuỗi phân giải dependency:** handler -> service -> provider/factory -> adapter/client.
-4. **Điểm lỗi đầu tiên trong stack trace:** constructor, provider lookup, callback init hay phương thức I/O?
-5. **Nguyên nhân gốc (root cause):** cấu hình sai, thiếu registration, scope không hợp lệ, timeout hay lỗi hạ tầng bên ngoài?
-6. **Tình trạng sau lỗi:** request tiếp theo còn thất bại không, factory có retry, resource đã tạo dở có được cleanup không?
+1. **When the app began taking traffic:** bootstrap/ready logs and request arrival time.
+2. **Route and business branch:** which endpoint, feature flag, or tenant triggered the factory?
+3. **Dependency resolution chain:** handler -> service -> provider/factory -> adapter/client.
+4. **First failure point in the stack trace:** constructor, provider lookup, init callback, or I/O method?
+5. **Root cause:** misconfiguration, missing registration, invalid scope, timeout, or external infrastructure failure?
+6. **Post-failure state:** do subsequent requests keep failing, does the factory retry, and were partially created resources cleaned up?
 
-Ví dụ một log chẩn đoán **mô phỏng**:
+Example **simulated** diagnostic log:
 
 ```text
 INFO  app.start       graph=quote-api ready=true
@@ -165,7 +165,7 @@ ERROR di.create      component=RemoteFareGateway
 ERROR http.response   path=/quotes/CAR-07 status=500
 ```
 
-Log này cho thấy **quá trình tạo gateway xảy ra khi request chạy**. Nó khác log:
+This log shows **gateway creation happened while handling the request**. Contrast that with:
 
 ```text
 INFO  app.start       component=RemoteFareGateway constructed=true
@@ -173,26 +173,26 @@ ERROR external.call   operation=fetchFare error=ConnectionTimeout
 ERROR http.response   path=/quotes/CAR-07 status=503
 ```
 
-Ở trường hợp thứ hai, tạo object đã xong; lỗi là **không liên lạc được với hệ thống ngoài** trong khi phục vụ request.
+In the second case, object creation already finished; the error is **failing to reach the external system** while serving the request.
 
-**Không ghi API key, access token, password, header Authorization hoặc payload nhạy cảm** vào log chẩn đoán. Nên log **tên cấu hình, trạng thái hợp lệ, revision đã kiểm tra, tên dependency và mã correlation ID** thay vì giá trị bí mật. Phải phân biệt thông điệp HTTP trả khách hàng với log nội bộ: lỗi chi tiết về graph và secret không nên lộ qua response.
+**Never write API keys, access tokens, passwords, Authorization headers, or sensitive payloads** into diagnostic logs. Log **configuration key names, validation states, checked revisions, dependency names, and correlation IDs** instead of secret values. Distinguish HTTP responses returned to clients from internal logs: detailed graph errors and secrets must not leak in responses.
 
-## 5. Ví dụ hoàn chỉnh Java 17: lỗi muộn và kiểm tra sớm
+## 5. Complete Java 17 Example: Late Errors and Early Checks
 
-Ví dụ sau là **chương trình Java thuần**, không có framework hoặc gọi mạng thật. `RemoteFareGateway` mô phỏng một adapter cần cấu hình endpoint/token. Constructor của nó validate cấu hình; `Lazy<T>` chỉ tạo và cache object **khi `get()` lần đầu thành công**.
+The following example is a **plain Java program**, with no framework or real network calls. `RemoteFareGateway` simulates an adapter needing endpoint/token config. Its constructor validates configuration; `Lazy<T>` creates and caches an object **only when `get()` first succeeds**.
 
-Ta có:
+We have:
 
-- `GatewaySettings`: dữ liệu cấu hình bootstrap, có thể chứa giá trị sai để tái hiện lỗi.
-- `FareGateway`: port mà mã nghiệp vụ cần.
-- `RemoteFareGateway`: implementation hạ tầng mô phỏng.
-- `QuoteService`: nhận `Supplier<? extends FareGateway>` qua **constructor injection**, không biết cách tạo adapter.
-- `ApplicationGraph`: composition root tạo supplier và service; có phương thức `verifyCriticalDependencies()` để chủ động kiểm tra một dependency quan trọng.
-- Các test bằng Java thuần: lỗi muộn, lỗi sớm, đường thành công, một nhánh không cần gateway và behavior của lazy sau khi factory thất bại.
+- `GatewaySettings`: bootstrap configuration data, which can carry invalid values to reproduce bugs.
+- `FareGateway`: port required by business code.
+- `RemoteFareGateway`: simulated infrastructure implementation.
+- `QuoteService`: receives `Supplier<? extends FareGateway>` via **constructor injection**, unaware of how the adapter is created.
+- `ApplicationGraph`: composition root creating the supplier and service; provides `verifyCriticalDependencies()` to actively check an essential dependency.
+- Plain Java tests: late failure, early failure, happy path, a branch not needing the gateway, and lazy behavior after factory failure.
 
-### 5.1. Mã nguồn
+### 5.1. Source Code
 
-Lưu toàn bộ vào `LateInitializationDiagnosticsDemo.java`, dùng JDK 17 trở lên:
+Save everything in `LateInitializationDiagnosticsDemo.java`, using JDK 17 or later:
 
 ```java
 import java.util.Objects;
@@ -427,98 +427,98 @@ public class LateInitializationDiagnosticsDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac LateInitializationDiagnosticsDemo.java
 java LateInitializationDiagnosticsDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: 6 late-initialization checks
 ```
 
-### 5.2. Ý nghĩa từng bài kiểm tra
+### 5.2. Meaning of Each Test
 
-| Test | Trạng thái trước lời gọi | Điều được chứng minh |
+| Test | State Before Call | What Is Proven |
 | --- | --- | --- |
-| `testFailureAppearsOnFirstValidRequest` | `ApplicationGraph` và `QuoteService` đã được tạo | Sai endpoint chỉ phát sinh exception khi supplier tạo gateway lần đầu |
-| `testPreflightFindsBadSettings` | Root được dựng nhưng chưa phục vụ traffic | Một bước kiểm tra **có chủ đích** có thể đưa lỗi cấu hình lên startup |
-| `testSuccessfulGraphReusesGateway` | Config hợp lệ, root gọi preflight | Lazy cache một instance đã tạo thành công; consumer sử dụng đúng port |
-| `testInvalidRequestDoesNotResolveGateway` | Factory luôn ném lỗi nếu chạy | Nhánh validation của request có thể **không kích hoạt** dependency; lỗi chỉ lộ khi request đi đúng nhánh |
-| `testFailedConstructionCanBeRetried` | Factory giả lập một lần lỗi | Trong implementation **cụ thể của demo**, lần tạo lỗi không được cache, lần thành công được cache |
-| `testQuoteServiceWithFakePort` | Không có SDK hoặc DI container | Consumer có thể kiểm thử trực tiếp bằng fake qua constructor injection |
+| `testFailureAppearsOnFirstValidRequest` | `ApplicationGraph` and `QuoteService` created | Bad endpoint throws only when supplier first constructs gateway |
+| `testPreflightFindsBadSettings` | Root assembled, not yet serving traffic | An **intentional** check can surface config errors at startup |
+| `testSuccessfulGraphReusesGateway` | Valid config, root calls preflight | Lazy caches one successfully created instance; consumer uses right port |
+| `testInvalidRequestDoesNotResolveGateway` | Factory always throws if invoked | Request validation branch may **not trigger** dependency; error only surfaces on the right branch |
+| `testFailedConstructionCanBeRetried` | Factory simulates one failure | In the **specific demo implementation**, failed attempts are not cached, successful ones are |
+| `testQuoteServiceWithFakePort` | No SDK or DI container | Consumer can be tested directly with a fake via constructor injection |
 
-**Không khái quát hóa hành vi của `Lazy` trong demo thành quy tắc chung:** từng container/framework có thể cache thành công, cache lỗi, retry hoặc thay thế target theo scope theo cách khác. Một số công cụ chỉ trì hoãn factory mà không cache object; `Supplier.get()` không mặc định có ngữ nghĩa singleton.
+**Do not generalize `Lazy`'s behavior in the demo into a universal rule:** containers/frameworks may cache success, cache failures, retry, or swap targets by scope differently. Some tools defer factories without caching objects; `Supplier.get()` does not inherently have singleton semantics.
 
-Mã `RemoteFareGateway` chỉ **validate cấu hình rồi tính giá giả lập**, không mở kết nối. Do đó, gọi `verifyCriticalDependencies()` trong demo kiểm tra chính xác **khả năng tạo adapter theo cấu hình**, **không** chứng minh endpoint thực tế đang hoạt động. Trong production, cần một bước probe kết nối riêng nếu yêu cầu readiness bao gồm khả năng liên lạc tới dịch vụ ngoài.
+`RemoteFareGateway` only **validates config and computes a simulated price**, opening no connections. Hence, calling `verifyCriticalDependencies()` in the demo verifies **the ability to construct the adapter from config**, **not** that the actual endpoint is up. In production, a separate connectivity probe is required if readiness requires reaching external services.
 
-## 6. Phân biệt “kiểm tra cấu hình”, “validate graph” và “kiểm tra sẵn sàng”
+## 6. Distinguishing "Config Validation", "Graph Validation", and "Readiness Check"
 
-Không phải cứ gọi `resolve` hoặc bật eager initialization là giải quyết mọi sự cố lần đầu. Có ít nhất bốn tầng kiểm tra, với phạm vi và chi phí khác nhau:
+Calling `resolve` or enabling eager initialization does not solve every first-use failure. There are at least four validation layers with different scopes and costs:
 
-| Tầng | Làm gì? | Phát hiện được | Không bảo đảm |
+| Layer | What Does It Do? | What It Catches | What It Does Not Guarantee |
 | --- | --- | --- | --- |
-| **Kiểm tra cú pháp và quy tắc cấu hình** | Parse endpoint, cổng, timeout, giới hạn; kiểm tra cấu hình bắt buộc | Giá trị thiếu, kiểu sai, URI không phù hợp | DNS, credential còn hạn, dịch vụ đang sẵn sàng |
-| **Validate registration/object graph** | Xác định các binding/qualifier cần thiết và phát hiện chu trình theo khả năng container | Missing binding, ambiguous key, cycle constructor, một số cấu hình sai | Mọi nhánh lazy/request scope được tạo, network I/O hoạt động |
-| **Khởi tạo dependency quan trọng** | Thực sự chạy constructor/factory của những object cần thiết | Lỗi constructor, validation nội bộ, resource mở ngay khi tạo | Resource tạo lazy bên dưới hoặc network chỉ được dùng sau đó |
-| **Readiness/integration probe** | Kiểm tra hạn định một đường kết nối/khả năng phục vụ thiết yếu | Một số lỗi DNS/TLS/auth/schema/availability đang có | Mọi request tương lai hoặc giao dịch có side effect đều thành công |
+| **Syntax and config rule checks** | Parse endpoints, ports, timeouts, bounds; check mandatory fields | Missing values, wrong types, malformed URIs | DNS, unexpired credentials, service availability |
+| **Registration/object graph validation** | Check required bindings/qualifiers and detect cycles within container capabilities | Missing bindings, ambiguous keys, constructor cycles, some misconfigs | Lazy/request-scoped branches constructed, network I/O working |
+| **Critical dependency initialization** | Actually run constructors/factories of needed objects | Constructor errors, internal validation, resources opened on construction | Sub-resources created lazily or network used later |
+| **Readiness/integration probe** | Bounded check of an essential connection/service path | Current DNS/TLS/auth/schema/availability issues | Future requests or side-effecting transactions will all succeed |
 
-Với ứng dụng thực, nên chọn lớp kiểm tra theo **mức độ cần thiết**:
+In real applications, pick validation layers by **necessity**:
 
-- Cấu hình sai về kiểu hoặc thiếu trường bắt buộc có thể phát hiện **ngay ở bootstrap**, không chờ request.
-- Missing binding hoặc constructor cycle nên được phát hiện **trước khi nhận traffic**, nếu framework có cơ chế validation phù hợp.
-- Những client quan trọng có thể được **khởi tạo hoặc health-check có timeout** trước khi báo ready.
-- Những integration không bắt buộc có thể **degrade** theo thiết kế thay vì làm toàn ứng dụng không sẵn sàng.
+- Type errors or missing mandatory config fields can be caught **right at bootstrap**, without waiting for requests.
+- Missing bindings or constructor cycles should be detected **before accepting traffic**, if the framework has suitable validation.
+- Critical clients can be **initialized or health-checked with timeouts** before reporting ready.
+- Non-critical integrations can **degrade** by design rather than marking the entire app unready.
 
-**Không đồng nhất liveness với readiness:** một tiến trình vẫn sống nhưng chưa đủ khả năng phục vụ tính năng trọng yếu. Liveness thường trả lời “tiến trình có cần khởi động lại không?”, còn readiness trả lời “có nên đưa lưu lượng tới instance này không?”. Hệ thống vận hành có thể định nghĩa probe cụ thể khác nhau; cần tuân theo kiến trúc triển khai.
+**Do not equate liveness with readiness:** a process can be alive yet unable to serve critical features. Liveness typically answers "does the process need restarting?", while readiness answers "should traffic be routed to this instance?". Operational environments may define probes differently; follow deployment architecture.
 
-## 7. Vì sao không nên ép mọi thứ khởi tạo eager?
+## 7. Why Shouldn't Everything Be Forced to Initialize Eagerly?
 
-Một cách phản ứng vội là chuyển mọi bean sang singleton eager hoặc chạy một lệnh resolve cho mọi kiểu ở startup. Điều này có thể:
+A hasty reaction is switching every bean to an eager singleton or running a resolve loop for all types at startup. That can:
 
-- **Kéo dài thời gian bootstrap** vì khởi tạo những integration hiếm khi dùng.
-- **Chạm tài nguyên không cần thiết** khi chỉ một tính năng tùy chọn được triển khai.
-- **Sai scope:** request-scoped object cần request context; tạo nó bên ngoài request có thể thất bại hoặc khiến dữ liệu request sai.
-- **Gây side effect:** gọi API tạo đơn hàng/gửi email/thanh toán để “warm up” có thể gây nghiệp vụ thật.
-- **Tạo lỗi cạnh tranh** nếu nhiều node cùng khởi tạo/cập nhật resource hoặc chạy migration không có điều phối.
-- **Che sự cố khác:** constructor thành công không chứng minh connection mở được khi I/O diễn ra.
+- **Prolong bootstrap time** by initializing rarely used integrations.
+- **Touch unnecessary resources** when only an optional feature is deployed.
+- **Violate scope:** request-scoped objects need a request context; creating them outside a request may fail or corrupt request data.
+- **Cause side effects:** calling order-creation/email/payment APIs to "warm up" can trigger real business actions.
+- **Cause contention** if multiple nodes simultaneously initialize/update resources or run uncoordinated migrations.
+- **Mask other failures:** a succeeding constructor does not prove connections open when I/O runs.
 
-Cách hợp lý là **liệt kê dependency thiết yếu**, biết chúng được tạo lúc nào, rồi chọn preflight **an toàn, có deadline và có ý nghĩa**. Nếu cần test một đường request-scoped, dùng một request/scope kiểm thử được tạo và đóng đúng cách hoặc một smoke test qua entry point; đừng tự tạo scope giả rồi giữ instance request lại trong singleton.
+The sensible approach is **listing critical dependencies**, knowing when they are created, and choosing **safe, bounded, meaningful** preflights. To test a request-scoped path, use a properly created and closed synthetic request/scope or a smoke test through the entry point; never fabricate a fake scope and store request instances in singletons.
 
-### Test “đọc” khác với test có tác dụng phụ
+### "Read" Tests Differ from Side-Effecting Tests
 
-| Probe | Ví dụ | Lưu ý |
+| Probe | Example | Caveats |
 | --- | --- | --- |
-| Validate local | Parse config và dựng object giá trị | Thường nhanh, không chạm hệ thống ngoài |
-| Connect/read-only | Ping DB, kiểm tra một endpoint health/read-only | Có timeout, quota, quyền truy cập và xử lý lỗi |
-| Resolve request scope | Chạy synthetic request đúng scope | Phải cleanup context, không rò state sau probe |
-| Business write | Tạo booking thật, thu tiền, phát event | **Không** dùng làm readiness mặc định nếu không có môi trường/test key riêng và cleanup được bảo đảm |
+| Local validation | Parse config and build value objects | Usually fast, touches no external systems |
+| Connect/read-only | Ping DB, check a health/read-only endpoint | Needs timeouts, quotas, access permissions, error handling |
+| Request-scope resolve | Run synthetic request in proper scope | Must clean up context, leak no state post-probe |
+| Business write | Create real booking, charge money, emit events | **Never** use as default readiness without isolated test keys and guaranteed cleanup |
 
-Với read-only probe vẫn phải cân nhắc **quyền truy cập, độ trễ, quota và độ tin cậy của endpoint kiểm tra**. Probe quá nặng có thể tự tạo tải làm dịch vụ bất ổn.
+Even read-only probes must account for **access permissions, latency, quotas, and reliability of the probed endpoint**. Heavy probes can generate load that destabilizes services.
 
-## 8. Chẩn đoán theo loại dependency và scope
+## 8. Diagnosing by Dependency Kind and Scope
 
-| Dependency | Vì sao lỗi có thể xuất hiện muộn? | Hướng điều tra |
+| Dependency | Why Errors May Appear Late | Investigation Path |
 | --- | --- | --- |
-| **Lazy singleton** | Chỉ tạo khi đường đi sử dụng đầu tiên xảy ra | Kiểm tra factory/constructor, log thời điểm lần đầu resolve, thứ tự cache |
-| **Prototype/transient** | Mỗi lần yêu cầu tạo object mới | Factory có đọc config sai, có side effect hoặc nguồn cấp cạn không? |
-| **Request-scoped bean** | Chỉ có ngữ cảnh trong request | Provider có bị gọi ngoài request hoặc cache nhầm target vào singleton không? |
-| **Job-scoped dependency** | Chỉ tạo khi job đầu tiên chạy | Job boundary có mở scope và đóng đúng khi lỗi không? |
-| **Scoped proxy** | Proxy tạo sớm, target chỉ lấy khi gọi | Cần phân biệt proxy instance với target thực và scope hiện hành |
-| **Factory/provider tự viết** | Code trong `open()`/`get()` chỉ chạy lúc cần | Ai sở hữu instance được trả về, ai cleanup khi lỗi khởi tạo? |
-| **JDBC connection/pool** | Kết nối vật lý mở theo nhu cầu hoặc lần giao dịch đầu | Validate credential/schema/connectivity và hợp đồng trả connection |
-| **HTTP/SDK client** | Constructor chỉ lưu cấu hình, request đầu mới thực hiện DNS/TLS/auth | Xác định timeout, URL, quyền truy cập và cách chuyển exception |
-| **Feature-flagged component** | Đường code hiếm hoặc chỉ được bật về sau | Test từng chế độ hợp lệ, có rule về rollback/degrade |
-| **Lazy circular dependency** | Chu trình bị trì hoãn qua provider/proxy | Vẽ đầy đủ back-edge và refactor trách nhiệm, đừng chỉ thêm lazy |
+| **Lazy singleton** | Created only on first usage path | Inspect factory/constructor, log first-resolution timing, check caching order |
+| **Prototype/transient** | New object created on every request | Does factory read bad config, cause side effects, or exhaust pools? |
+| **Request-scoped bean** | Context exists only inside a request | Is provider called outside request or target cached into a singleton? |
+| **Job-scoped dependency** | Created only when first job runs | Does job boundary open scope and close properly on error? |
+| **Scoped proxy** | Proxy created early, target fetched on call | Distinguish proxy instance from actual target and active scope |
+| **Custom factory/provider** | Code in `open()`/`get()` runs only when needed | Who owns returned instance, who cleans up on init failure? |
+| **JDBC connection/pool** | Physical connection opens on demand or first transaction | Validate credentials/schema/connectivity and connection-return contract |
+| **HTTP/SDK client** | Constructor only saves config; first request runs DNS/TLS/auth | Check timeouts, URLs, permissions, and exception translation |
+| **Feature-flagged component** | Rare code path or toggled on later | Test every valid mode, define rollback/degrade rules |
+| **Lazy circular dependency** | Cycle deferred via provider/proxy | Draw complete back-edges and refactor responsibilities, don't just add lazy |
 
-**Lưu ý về singleton:** nếu một singleton chỉ cần được tạo một lần nhưng factory **không an toàn đa luồng**, hai request đầu đến đồng thời có thể tạo hai instance hoặc quan sát object chưa khởi tạo xong. Ví dụ `Lazy<T>` dùng `volatile` và `synchronized` để ngăn tạo thành công nhiều lần trong cùng wrapper; đó là lựa chọn kỹ thuật của demo, không phải bảo đảm của mọi `Supplier` hoặc factory.
+**Note on singletons:** if a singleton must be created only once yet its factory is **not thread-safe**, two concurrent initial requests can create two instances or observe a partially initialized object. The `Lazy<T>` example uses `volatile` and `synchronized` to prevent multiple successful creations inside the wrapper; that is a technical choice of the demo, not a guarantee of every `Supplier` or factory.
 
-## 9. Khi lỗi nằm trong constructor hay trong một nhánh khởi tạo?
+## 9. When the Error Lies Inside a Constructor or Initialization Branch
 
-Thông tin hữu ích nhất thường là **đường dependency từ entry point tới lỗi gốc**:
+The most useful artifact is usually the **dependency path from entry point to root error**:
 
 ```text
 QuoteHandler
@@ -529,173 +529,173 @@ QuoteHandler
                   -> Invalid gateway endpoint
 ```
 
-Hãy đọc stack trace theo hai lớp:
+Read the stack trace in two layers:
 
-- **Lớp wrapper:** container có thể báo “cannot create bean”, “resolution failed” hoặc “invocation exception”. Đây là vị trí lỗi được trình bày lại.
-- **Root cause:** exception gốc như `IllegalArgumentException` về endpoint, `UnknownHostException`, lỗi kết nối, scope không hoạt động hoặc thiếu registration mới gợi ý nguyên nhân cần sửa.
+- **Wrapper layer:** the container may report "cannot create bean", "resolution failed", or "invocation exception". This is where the error is re-presented.
+- **Root cause:** the underlying exception such as `IllegalArgumentException` on endpoint, `UnknownHostException`, connection error, inactive scope, or missing registration reveals what actually needs fixing.
 
-Đừng sửa biểu hiện như “không có bean QuoteHandler” nếu nguyên nhân thật nằm sâu ở việc factory của `FareGateway` thất bại. Cũng đừng đổ lỗi cho mạng nếu stack trace chỉ rõ lỗi parse endpoint xảy ra **trước bất kỳ lệnh I/O nào**.
+Do not treat symptoms like "no QuoteHandler bean" when the real cause lies deep in a failing `FareGateway` factory. Also do not blame the network when the stack trace clearly shows an endpoint parsing error occurring **before any I/O**.
 
-### Một chuỗi câu hỏi chẩn đoán có thứ tự
+### An Ordered Sequence of Diagnostic Questions
 
-1. **Có registration cho khóa được yêu cầu không?** Nếu thiếu, lỗi nằm ở cấu hình graph.
-2. **Registration chọn implementation nào?** Nếu qualifier sai, ứng dụng có thể chọn sai adapter/profile.
-3. **Đã gọi factory/constructor chưa?** Nếu chưa, ứng dụng mới validate binding chứ chưa tạo instance.
-4. **Factory có đọc cấu hình runtime khác startup không?** Nếu có, chụp revision và kiểm tra nguồn.
-5. **Resource thật đã mở chưa?** Nếu chưa, một client “đã tạo” vẫn có thể lỗi ở lần kết nối đầu.
-6. **Đang ở scope nào?** Request/job/prototype có được resolve đúng ranh giới không?
-7. **Có nhiều request đầu chạy đồng thời không?** Kiểm tra race khi init, deadlock và cách cache lỗi.
-8. **Khi thất bại, có resource tạo dở nào bị bỏ quên không?** Cleanup thuộc owner/factory.
+1. **Is there a registration for the requested key?** If missing, the bug is in graph configuration.
+2. **Which implementation does the registration select?** If the qualifier is wrong, the app may pick the wrong adapter/profile.
+3. **Has the factory/constructor run yet?** If not, the app only validated bindings rather than constructing instances.
+4. **Does the factory read runtime config different from startup?** If yes, capture revision and check source.
+5. **Has the real resource been opened?** If not, an "already constructed" client can still fail on first connect.
+6. **Which scope is active?** Are request/job/prototype dependencies resolved at valid boundaries?
+7. **Are multiple first requests running concurrently?** Check init races, deadlocks, and failure caching.
+8. **On failure, were any half-created resources left behind?** Cleanup belongs to the owner/factory.
 
-Các câu hỏi trên nhằm **khoanh vùng**. Không nên chuyển sang chỉnh profile, thêm retry hoặc sửa global configuration khi chưa xác định điểm thất bại.
+These questions aim to **isolate the fault**. Avoid jumping into tweaking profiles, adding retries, or altering global configuration before identifying the failure point.
 
-## 10. Fail fast hay degrade: quyết định theo tính thiết yếu
+## 10. Fail Fast or Degrade: Decide by Criticality
 
-Hai ứng dụng có thể xử lý cùng một lỗi khác nhau:
+Two applications may handle the same error differently:
 
-**Dependency bắt buộc cho chức năng chính.** Nếu không có kết nối DB thì không thể nhận booking mà vẫn bảo đảm tính đúng đắn, ứng dụng có thể cần **không báo ready** cho đến khi kết nối, migration và schema cần thiết được kiểm tra.
+**Dependency mandatory for core functionality.** If bookings cannot be accepted reliably without a DB connection, the app may need to **stay unready** until connections, migrations, and required schemas are verified.
 
-**Dependency tùy chọn.** Nếu dịch vụ đề xuất xe tương tự đang lỗi nhưng ứng dụng vẫn có thể trả kết quả đặt xe chính, có thể cô lập phần đề xuất và tiếp tục phục vụ theo chính sách degrade.
+**Optional dependency.** If a similar-vehicle recommendation service fails while the app can still complete core bookings, recommendations can be isolated and degraded cleanly per policy.
 
-| Câu hỏi | Nếu “có” | Hướng thiết kế |
+| Question | If "Yes" | Design Direction |
 | --- | --- | --- |
-| Không có dependency thì tính năng chính không thể làm đúng? | Có | Kiểm tra sớm và tránh nhận traffic cho chức năng đó khi chưa sẵn sàng |
-| Dependency chỉ phục vụ tính năng tùy chọn? | Có | Có thể lazy và degrade có chủ đích, giữ giám sát lỗi |
-| Thao tác có side effect không thể rollback dễ? | Có | Không dùng lệnh đó làm warm-up mặc định |
-| Dependency chỉ hợp lệ trong request scope? | Có | Validate qua đúng scope/synthetic request an toàn |
-| Có thể thay cấu hình lúc chạy? | Có | Validate candidate trước publish, quan sát revision và xử lý thay resource |
+| Without the dependency, can the core feature work correctly? | Yes (cannot) | Check early and avoid accepting traffic for that feature when unready |
+| Does the dependency serve only an optional feature? | Yes | Can be lazy and degrade intentionally, keeping error monitoring |
+| Does the operation have non-reversible side effects? | Yes | Do not use that command as a default warm-up |
+| Is the dependency valid only inside request scope? | Yes | Validate via proper scope/safe synthetic request |
+| Can configuration change at runtime? | Yes | Validate candidate before publishing, track revision, manage resource replacement |
 
-**Không biến mọi lỗi khởi tạo thành retry vô hạn.** Endpoint sai hoặc thiếu registration là lỗi cấu hình thường không tự hồi phục. Timeout do dịch vụ ngoài có thể là tạm thời, nhưng retry cần giới hạn số lần, timeout, backoff và idempotency. Nếu giữ lại error mãi trong cache, cũng phải có chính sách phục hồi hoặc restart rõ ràng.
+**Do not turn every initialization failure into infinite retries.** Bad endpoints or missing registrations are configuration bugs that rarely self-heal. External service timeouts may be transient, yet retries require bounded attempts, timeouts, backoff, and idempotency. If caching errors permanently, define explicit recovery or restart policies.
 
-## 11. Kiểm thử tối thiểu để lỗi không quay lại production
+## 11. Minimal Testing So Bugs Do Not Return to Production
 
-Để chẩn đoán và bảo vệ bản sửa, nên có nhiều lớp test, mỗi lớp trả lời một câu hỏi riêng:
+To diagnose and guard fixes, maintain multiple test layers, each answering a distinct question:
 
-| Test | Mục tiêu | Có cần container/nguồn ngoài? |
+| Test | Goal | Needs Container / External Source? |
 | --- | --- | --- |
-| **Unit test cấu hình** | Thiếu URL/token, định dạng sai, giá trị ngoài miền bị từ chối | Không |
-| **Unit test consumer** | `QuoteService` chạy đúng với fake `FareGateway` | Không |
-| **Unit test lazy/factory** | Khi nào gọi factory, cache success/failure ra sao, có race không | Không; đa luồng nếu yêu cầu |
-| **Composition test** | Root/container chọn đúng implementation và resolve được dependency thiết yếu | Có thể Java thuần hoặc container |
-| **Request-scope test** | Target được tạo/dọn trong đúng scope, không bị singleton giữ sai | Thường cần môi trường framework hoặc scope test phù hợp |
-| **Readiness/integration test** | Các kết nối thiết yếu có thể thực hiện check an toàn | Có thể cần sandbox/nguồn test |
-| **First-request smoke test** | Request đầu tới từng đường trọng yếu hoạt động sau startup | Cần entry point/hệ thống kiểm thử có kiểm soát |
+| **Config unit test** | Missing URL/token, bad format, out-of-range values rejected | No |
+| **Consumer unit test** | `QuoteService` behaves properly with fake `FareGateway` | No |
+| **Lazy/factory unit test** | When factory runs, how success/failure caches, any races | No; multithreaded if required |
+| **Composition test** | Root/container picks right implementation and resolves critical dependencies | Can be plain Java or container |
+| **Request-scope test** | Target created/cleaned in right scope, not retained improperly by singleton | Usually needs framework environment or suitable scope test |
+| **Readiness/integration test** | Critical connections can perform safe checks | May need sandbox/test source |
+| **First-request smoke test** | First request to each key path works after startup | Needs controlled entry point/test harness |
 
-**Không nhầm “test với fake xanh” là “credential bên ngoài đúng”.** Ngược lại, một integration test xanh cũng không thay thế unit test nhánh lỗi, validation và quy tắc nghiệp vụ trong consumer.
+**Do not mistake "fake tests are green" for "external credentials are valid."** Conversely, a green integration test does not replace unit tests for error branches, validation, and consumer business rules.
 
-### Cách tái hiện lỗi theo kịch bản
+### Scripted Bug Reproduction
 
-1. Dựng root với cấu hình không hợp lệ.
-2. Xác minh **bootstrap vẫn dựng được wrapper** nếu đang thử delayed resolution.
-3. Gửi request đi qua nhánh thực sự gọi provider; ghi nhận nguyên nhân exception.
-4. Bật preflight cho dependency thiết yếu; xác minh lỗi chuyển về startup.
-5. Dựng root với cấu hình hợp lệ; kiểm tra request thành công.
-6. Kiểm tra route không sử dụng dependency: nó không nên tạo gateway một cách ngoài ý muốn.
-7. Tách test client thực: connection, TLS, auth và response thuộc phạm vi integration.
+1. Assemble root with invalid config.
+2. Verify **bootstrap still constructs the wrapper** if testing delayed resolution.
+3. Send a request traversing the branch that calls the provider; record the exception cause.
+4. Enable preflight for critical dependencies; verify the error shifts to startup.
+5. Assemble root with valid config; verify the request succeeds.
+6. Test a route that does not use the dependency: it should not unintentionally instantiate the gateway.
+7. Separate real-client tests: connection, TLS, auth, and responses belong to integration scope.
 
-Ví dụ ở phần 5 thực hiện sáu kiểm tra đầu bằng **Java thuần** và cố ý không giả vờ đã xác nhận network.
+The example in section 5 implements the first six checks in **plain Java** and intentionally avoids pretending to verify networking.
 
-## 12. Vòng đời và quyền sở hữu khi cố khởi tạo sớm
+## 12. Lifecycle and Ownership When Attempting Early Initialization
 
-Một preflight có thể tạo resource tồn tại lâu hơn bước kiểm tra. Nếu `gateway.get()` mở client có socket hoặc thread pool, cần chỉ rõ **ai sở hữu** instance đã tạo:
+A preflight can create resources outliving the check itself. If `gateway.get()` opens a client holding sockets or thread pools, specify **who owns** the created instance:
 
 ```text
 Application root (owner)
     -> Lazy/FareGateway  (application scope)
-        -> HTTP client   (resource dùng chung)
-            -> request I/O theo từng lời gọi
+        -> HTTP client   (shared resource)
+            -> per-call request I/O
 ```
 
-Khi startup thành công, root/container cần giữ tài nguyên cho tới shutdown. Khi startup thất bại **giữa chừng**, factory/root cần cleanup những resource đã mở. Khi dừng, nên ngừng nhận request, xử lý in-flight rồi đóng client/pool theo hợp đồng.
+When startup succeeds, the root/container must keep resources alive until shutdown. When startup fails **midway**, the factory/root must clean up already-opened resources. On stop, stop accepting requests, drain in-flight work, and then close clients/pools per contract.
 
-Các lỗi dễ phát sinh nếu khắc phục vội:
+Common bugs from hasty fixes:
 
-- Gọi `try (FareGateway gateway = factory.open())` trong preflight rồi **đóng nó**, nhưng lại inject chính instance đã đóng vào consumer.
-- Tạo một client riêng để thử, sau đó quên đóng client thử hoặc tạo client khác với cấu hình không giống bản production.
-- Giữ request-scoped session trong singleton root sau một synthetic request.
-- Đóng một pooled connection theo cách làm mất pool hoặc không trả lease đúng thời điểm.
-- Dùng hai luồng startup tạo cùng resource mà implementation không hỗ trợ khởi tạo đồng thời.
+- Calling `try (FareGateway gateway = factory.open())` during preflight and **closing it**, while injecting that exact closed instance into the consumer.
+- Creating a separate test client to probe, then forgetting to close the test client or creating it with config different from production.
+- Retaining a request-scoped session in the singleton root after a synthetic request.
+- Closing a pooled connection in a way that breaks the pool or fails to return the lease on time.
+- Letting two startup threads instantiate the same resource when the implementation does not support concurrent init.
 
-**Quy tắc:** Preflight không được âm thầm chuyển ownership của dependency. Với tài nguyên có `AutoCloseable`, cần hợp đồng rõ rằng resource được root/container sở hữu, hoặc mỗi probe sở hữu và đóng **một resource thử riêng** của nó. Đừng suy quyền sở hữu chỉ từ việc đối tượng được inject.
+**Rule:** Preflight must never silently transfer dependency ownership. For `AutoCloseable` resources, state clearly whether the resource is owned by the root/container, or whether each probe owns and closes **its own separate test resource**. Never infer ownership merely from an object being injected.
 
-## 13. Những cách sửa sai thường gặp
+## 13. Common Wrong Fixes
 
-| Biện pháp vội | Vì sao chưa giải quyết đúng | Hướng khắc phục |
+| Hasty Measure | Why It Fails to Solve Properly | Proper Fix |
 | --- | --- | --- |
-| “Bật eager cho mọi bean” | Có thể sai scope, tốn tài nguyên, tạo side effect | Chỉ validate/khởi tạo dependency thiết yếu theo scope phù hợp |
-| “Resolve bean là đã thử DB” | Connection có thể chỉ mở ở câu lệnh SQL đầu | Dùng readiness/integration probe có giới hạn và an toàn |
-| “Không thấy lỗi startup nghĩa là cấu hình đúng” | Provider/lazy có thể chưa gọi factory | Kiểm tra thời điểm tạo và đường resolve của dependency |
-| “Lỗi request đầu chắc do mạng” | Constructor cũng có thể thất bại vì config hoặc binding | Đọc root cause của stack trace |
-| “Retry mọi lỗi tới khi được” | Sai cấu hình không tự hồi phục; dễ tăng tải hoặc trùng side effect | Phân loại lỗi; retry có deadline/idempotency khi phù hợp |
-| “Thay `Provider.get()` bằng singleton field là xong” | Có thể tạo sai scope hoặc giữ instance request quá lâu | Thiết kế lại scope, factory và thời điểm sử dụng |
-| “Dùng lazy để giấu vòng constructor” | Cycle trách nhiệm vẫn còn, lỗi chỉ dời sang runtime | Vẽ graph và bỏ back-edge bằng port/dữ liệu/orchestrator |
-| “Smoke test tạo booking thật ở startup” | Có thể gây giao dịch ngoài ý muốn | Dùng read-only/check-only probe hoặc test sandbox tách biệt |
-| “Log toàn bộ env để dễ debug” | Rò credential và thông tin nhạy cảm | Log tên khóa, revision, tình trạng validate; mask secret |
-| “Factory lỗi một lần thì giữ nguyên instance dở” | Resource chưa hoàn chỉnh hoặc bị rò | Chỉ publish instance sau khi tạo thành công, cleanup khi thất bại |
+| "Enable eager on every bean" | Can violate scope, waste resources, cause side effects | Validate/initialize only critical dependencies in suitable scopes |
+| "Resolving bean already tested DB" | Connection may open only on the first SQL statement | Use bounded, safe readiness/integration probes |
+| "No startup error means config is right" | Provider/lazy may not have invoked factory | Inspect creation timing and dependency resolution paths |
+| "First-request error must be network" | Constructor can also fail due to config or binding | Read the stack trace root cause |
+| "Retry all errors until it works" | Bad config never self-heals; spikes load or duplicates side effects | Classify errors; bounded retries with deadlines/idempotency where right |
+| "Replace `Provider.get()` with singleton field" | Can create wrong scope or hold request instance too long | Redesign scope, factory, and usage timing |
+| "Use lazy to hide constructor cycles" | Responsibility cycle remains, error just shifts to runtime | Draw graph and break back-edges via ports/data/orchestrators |
+| "Smoke test creates real booking at startup" | Can trigger unintended business transactions | Use read-only/check-only probes or isolated test sandboxes |
+| "Log full env for easy debugging" | Leaks credentials and sensitive info | Log key names, revisions, validation status; mask secrets |
+| "Factory fails once so keep partial instance" | Incomplete or leaked resource | Publish instance only after creation succeeds; clean up on failure |
 
-## 14. Checklist điều tra một sự cố ngoài thực tế
+## 14. Checklist for Investigating a Production Incident
 
-Khi có báo cáo “vừa deploy xong, request đầu của endpoint X lỗi”, bạn có thể kiểm tra theo checklist:
+When receiving a report "just deployed, first request to endpoint X fails", check along this checklist:
 
-- [ ] Xác định **route, thời điểm, bản deploy, revision cấu hình và phạm vi ảnh hưởng**.
-- [ ] Thu thập stack trace đầy đủ từ request đầu, có `cause`/suppressed exceptions nhưng **không lộ secret**.
-- [ ] Vẽ đường entry point -> service -> provider/factory/proxy -> adapter/client.
-- [ ] Xác định binding đã tồn tại, đã resolve hay chỉ mới đăng ký.
-- [ ] Xác định lỗi xảy ra **trong constructor/factory** hay **lúc I/O đầu tiên**.
-- [ ] Kiểm tra scope hiện hành và khả năng hai request đầu tạo target đồng thời.
-- [ ] Đối chiếu cấu hình được dùng ở startup và lần resolve; tránh đọc runtime config ngoài ý muốn.
-- [ ] Kiểm tra việc cleanup khi constructor/factory chỉ thành công một phần.
-- [ ] Quyết định dependency là **bắt buộc hay tùy chọn**, có cần chặn readiness không.
-- [ ] Thêm test tái hiện lỗi và test bản sửa ở lớp thích hợp.
-- [ ] Xác minh khả năng restart/rollout, quyền sở hữu tài nguyên và hành vi shutdown.
+- [ ] Identify **route, timestamp, deploy version, config revision, and blast radius**.
+- [ ] Collect the full stack trace from the first request, including `cause`/suppressed exceptions, **without leaking secrets**.
+- [ ] Trace entry point -> service -> provider/factory/proxy -> adapter/client.
+- [ ] Determine whether the binding existed, was resolved, or was merely registered.
+- [ ] Determine whether failure happened **in constructor/factory** or **during first I/O**.
+- [ ] Check active scope and whether two initial requests instantiated the target concurrently.
+- [ ] Compare config used at startup vs. resolution time; avoid unintended runtime config reads.
+- [ ] Check cleanup when constructor/factory partially succeeds.
+- [ ] Decide if dependency is **mandatory or optional**, and whether it should block readiness.
+- [ ] Add tests reproducing the bug and verifying the fix at the right layer.
+- [ ] Verify restart/rollout capability, resource ownership, and shutdown behavior.
 
-Chỉ khi đã biết lỗi nằm ở tầng nào mới nên chọn phương án: validate cấu hình, sửa registration, tách vòng phụ thuộc, điều chỉnh scope, làm preflight, cập nhật retry policy hay khắc phục dịch vụ bên ngoài.
+Only after knowing which layer failed should you select an action: validate config, fix registration, break dependency cycles, adjust scope, add preflight, update retry policy, or remediate external services.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-### Bài tập 1 — Nhận diện ranh giới phát sinh lỗi
+### Exercise 1 — Identifying the Failure Boundary
 
-Cho log startup báo OK nhưng request `/quotes` đầu tiên ném `IllegalArgumentException: Invalid gateway endpoint` tại `RemoteFareGateway.<init>`. Hãy vẽ chuỗi phân giải, chỉ ra đối tượng được tạo lúc bootstrap và đối tượng chỉ được tạo khi request gọi `Provider.get()`. Giải thích vì sao lỗi này chưa có bằng chứng là lỗi DNS.
+Given startup logs showing OK while the first `/quotes` request throws `IllegalArgumentException: Invalid gateway endpoint` in `RemoteFareGateway.<init>`. Draw the resolution chain, indicate objects constructed at bootstrap vs. objects created only when the request calls `Provider.get()`. Explain why this error is not yet evidence of a DNS failure.
 
-### Bài tập 2 — Tạo fail-fast có chọn lọc
+### Exercise 2 — Selective Fail-Fast
 
-Trong `LateInitializationDiagnosticsDemo.java`, gọi `verifyCriticalDependencies()` ngay sau `ApplicationGraph.assemble(...)` trong một hàm bootstrap riêng. Với cấu hình sai, xác minh bootstrap từ chối bắt đầu phục vụ request. Với cấu hình hợp lệ, xác minh hai lần `get()` cùng trả một gateway theo chính sách cache của demo.
+In `LateInitializationDiagnosticsDemo.java`, call `verifyCriticalDependencies()` right after `ApplicationGraph.assemble(...)` inside a separate bootstrap method. With invalid config, verify bootstrap refuses to begin serving requests. With valid config, verify two `get()` calls return the same gateway per the demo's cache policy.
 
-### Bài tập 3 — Phân biệt nhánh validation và nhánh lazy
+### Exercise 3 — Distinguishing Validation Branches from Lazy Branches
 
-Chạy `testInvalidRequestDoesNotResolveGateway`. Giải thích vì sao `quote(0)` không gọi factory, còn `quote(1)` thì có. Nếu chỉ chạy test validation, bạn có phát hiện lỗi gateway không?
+Run `testInvalidRequestDoesNotResolveGateway`. Explain why `quote(0)` does not call the factory while `quote(1)` does. If you ran only validation tests, would you detect the broken gateway?
 
-### Bài tập 4 — Không nhầm resolve với network readiness
+### Exercise 4 — Not Confusing Resolution with Network Readiness
 
-Giả sử thay `RemoteFareGateway` bằng client thật mà constructor **không kết nối**. Hãy thiết kế một `checkConnectivity()` hoặc readiness probe an toàn có timeout, không tạo booking thật. Ghi rõ việc khởi tạo bean được chứng minh và việc kết nối được chứng minh là hai kết quả khác nhau.
+Suppose `RemoteFareGateway` is replaced with a real client whose constructor **does not connect**. Design a safe `checkConnectivity()` or readiness probe with a timeout that creates no real bookings. Note clearly that proving bean initialization and proving connectivity are two distinct outcomes.
 
-### Bài tập 5 — Kiểm tra first-request concurrency
+### Exercise 5 — Testing First-Request Concurrency
 
-Tạo nhiều thread cùng gọi `Lazy.get()` với factory tăng `AtomicInteger` và trả cùng một kiểu object hợp lệ. Kiểm tra theo thiết kế của `Lazy` rằng factory chỉ tạo thành công một lần. Sau đó thử một factory ném lỗi lần đầu: các thread có thể quan sát exception khác nhau theo thứ tự gọi; nêu vì sao cần chính sách retry và quan sát lỗi rõ ràng.
+Have multiple threads concurrently call `Lazy.get()` with a factory incrementing an `AtomicInteger` and returning a valid object type. Verify under `Lazy`'s design that the factory succeeds only once. Next, test a factory throwing on the first call: threads may observe different exceptions depending on call order; explain why an explicit retry policy and error observability are needed.
 
-### Bài tập 6 — Kiểm tra request scope
+### Exercise 6 — Checking Request Scope
 
-Giả sử `QuoteService` dùng chung qua nhiều request nhưng provider trả một `RequestContext`. Hãy lý giải vì sao gọi provider ở startup ngoài HTTP request có thể thất bại. Thiết kế một smoke test ở **scope request đúng nghĩa** và bảo đảm không giữ lại context trong singleton.
+Suppose `QuoteService` is shared across requests while a provider supplies a `RequestContext`. Explain why calling the provider at startup outside an HTTP request can fail. Design a smoke test inside a **true request scope** and guarantee the context is not retained in a singleton.
 
-### Bài tập 7 — Lỗi resource tạo dở
+### Exercise 7 — Partial Resource Creation Failure
 
-Một factory mở connection pool rồi khởi tạo client, nhưng constructor client ném exception. Hãy đề xuất `try/catch` cleanup các tài nguyên đã mở, giữ nguyên exception gốc và thêm lỗi đóng vào suppressed exceptions. Ai là owner khi graph thành công?
+A factory opens a connection pool and then initializes a client, yet the client constructor throws an exception. Propose a `try/catch` cleaning up opened resources, preserving the original exception, and adding close failures as suppressed exceptions. Who is the owner when the graph succeeds?
 
-### Bài tập 8 — Chính sách vận hành
+### Exercise 8 — Operational Policy
 
-Một chức năng xem gợi ý xe dùng API bên thứ ba không bắt buộc; chức năng thanh toán lại phụ thuộc DB và cổng thanh toán. Hãy phân loại dependency nào cần chặn readiness, dependency nào có thể lazy và degrade; giải thích rủi ro khi dùng một “cờ startup success” chung cho mọi chức năng.
+A vehicle recommendation feature uses an optional third-party API; payment processing depends on the DB and payment gateway. Classify which dependencies must block readiness and which can be lazy and degrade; explain the risk of using one single "startup success flag" for every feature.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao đăng ký một dependency trong container không chứng minh constructor đã chạy?
-2. Sự khác biệt giữa lỗi tạo bean muộn và lỗi network lần đầu là gì?
-3. Một provider hoặc proxy lazy có thể chuyển lỗi từ startup sang request như thế nào?
-4. Tại sao request đầu tới route A có thể thành công trong khi request đầu tới route B thất bại?
-5. Khi nào nên dùng fail-fast thay vì degrade?
-6. Vì sao không nên resolve request-scoped bean ngoài request chỉ để kiểm tra startup?
-7. Một health/readiness probe có thể gây side effect gì nếu được thiết kế sai?
-8. Vì sao `Supplier.get()` không mặc định tạo mới hoặc cache singleton?
-9. Làm sao đọc root cause mà không làm lộ thông tin nhạy cảm vào log hoặc HTTP response?
-10. Những kiểm thử Java thuần nào chứng minh lỗi xuất hiện muộn và phương án sửa phát hiện sớm?
+1. Why does registering a dependency in a container not prove its constructor has run?
+2. What is the difference between a late bean-creation failure and a first-use network failure?
+3. How can a provider or lazy proxy shift an error from startup to request time?
+4. Why can the first request to route A succeed while the first request to route B fails?
+5. When should you prefer fail-fast over graceful degradation?
+6. Why shouldn't you resolve request-scoped beans outside requests just to check startup?
+7. What side effects can a poorly designed health/readiness probe cause?
+8. Why does `Supplier.get()` not automatically create new instances or cache singletons?
+9. How do you read root causes without exposing sensitive data in logs or HTTP responses?
+10. Which plain Java tests prove an error appears late and a fix detects it early?
 
-**Kết luận:** “Ứng dụng khởi động thành công” không có nghĩa **mọi dependency đã được tạo, mọi scope đã được kích hoạt và mọi tài nguyên bên ngoài đã sẵn sàng**. Khi lỗi chỉ xuất hiện ở request đầu tiên, hãy truy vết chính xác **thời điểm resolve, constructor, provider/proxy và I/O đầu tiên**, rồi áp dụng kiểm tra cấu hình, graph validation hoặc readiness probe theo mức độ thiết yếu. Giữ consumer độc lập với cách lắp ghép bằng constructor injection; quản lý scope, ownership và shutdown ở composition root/container; dùng **Java thuần** để tạo test tái hiện lỗi trước khi mang giải pháp vào framework.
+**Conclusion:** "Application started successfully" does not mean **every dependency has been created, every scope is active, and every external resource is ready**. When an error appears only on the first request, trace exact **resolution timing, constructors, providers/proxies, and first I/O**, then apply configuration checks, graph validation, or readiness probes according to criticality. Keep consumers decoupled from assembly using constructor injection; manage scope, ownership, and shutdown at the composition root/container; use **plain Java** to write error-reproducing tests before bringing solutions into a framework.

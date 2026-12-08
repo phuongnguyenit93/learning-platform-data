@@ -1,20 +1,20 @@
-# Chi phí đồng bộ, truyền dữ liệu và tạo tác vụ
+# Synchronization, Communication, and Task Creation Overhead
 
-**Thuật toán song song** không tự động chạy nhanh khi tăng số lõi hoặc chia một vòng lặp thành nhiều công việc. Thời gian thực tế còn chịu chi phí **tạo và quản lý tác vụ**, **chờ đồng bộ**, **truyền/di chuyển dữ liệu**, **tranh chấp bộ nhớ** và **mất cân bằng tải**. Các chi phí này có thể lớn hơn lượng tính toán tiết kiệm được, đặc biệt khi chia việc quá nhỏ, dùng quá nhiều tác vụ, trao đổi thông điệp liên tục hoặc bắt các luồng chờ nhau tại nhiều barrier.
+**Parallel algorithms** do not automatically run faster as core counts rise or when a loop is broken into multiple jobs. Actual execution time also pays for **creating and managing tasks**, **synchronization waits**, **data transfer/movement**, **memory contention**, and **load imbalance**. These overheads can easily exceed the compute savings, particularly when splitting too finely, spawning too many tasks, sending frequent small messages, or forcing threads to wait at repeated barriers.
 
-Bài thuộc chủ đề **Thuật toán song song**. Mục tiêu là biết cách mô hình hóa, phân tích và thiết kế giảm **overhead** mà vẫn đảm bảo **tính đúng của chương trình có nhiều luồng hoặc tiến trình**. Ta sẽ phân biệt các đại lượng `work W`, `span S`, thời gian `T_P`, lượng dữ liệu trao đổi, số thông điệp, số tác vụ, số lượt đồng bộ; giải thích **Amdahl**, **work–span**, mô hình truyền thông `α+βn`, các nguồn tranh chấp và kỹ thuật chọn độ hạt tác vụ (*task granularity*).
+This lesson belongs to **Parallel Algorithms**. Its goal is to model, analyze, and design ways to cut **overhead** while preserving **correctness in multithreaded or multiprocess programs**. We distinguish `work W`, `span S`, execution time `T_P`, data volume exchanged, message count, task count, and synchronization rounds; explain **Amdahl's law**, **work–span**, the `α+βn` communication model, contention sources, and **task granularity** selection.
 
-Bài có chương trình **Java 17+ độc lập** dùng `ExecutorService`, `Future`, `CountDownLatch`, `CyclicBarrier` để cộng dãy số theo chunk và theo pha. Chương trình cũng có một **mô hình chi phí minh họa hoàn toàn xác định**: nó không đo nanosecond thực mà chỉ tính các tham số giả định, giúp thấy tại sao `grain=1` và `grain=N` đều có điểm yếu. Kết quả tổng được kiểm tra với oracle tuần tự trên các dữ liệu xác định/ngẫu nhiên.
+The lesson includes a standalone **Java 17+ program** using `ExecutorService`, `Future`, `CountDownLatch`, and `CyclicBarrier` to sum arrays across chunks and phases. It also provides a **fully deterministic illustrative cost model**: instead of measuring real nanoseconds, it evaluates modeled parameters to show why both `grain=1` and `grain=N` are flawed. Sums are verified against a sequential oracle across deterministic and randomized inputs.
 
-## 1. Điều gì được tính là chi phí song song?
+## 1. What Counts as Parallel Overhead?
 
-Giả sử ta có `N` công việc độc lập, `P` worker xử lý. Một phép tính lý tưởng có thể chia đều tải:
+Suppose we have `N` independent work items and `P` workers. Ideal computation might divide load evenly:
 
 ```text
 useful computation ≈ total useful work / P.
 ```
 
-Nhưng khi triển khai, thời gian còn gồm:
+In real execution, total time also includes:
 
 ```text
 T_parallel ≈ useful computation on critical path
@@ -25,39 +25,39 @@ T_parallel ≈ useful computation on critical path
            + any remaining serial processing.
 ```
 
-Đây là **sơ đồ phân loại**, không phải đẳng thức cộng chính xác cho mọi chương trình: các phần có thể **chồng lấp** (ví dụ truyền dữ liệu bất đồng bộ cùng tính toán), và một số overhead đã khiến span tăng, nên cộng lại thiếu cẩn thận có thể **đếm trùng**.
+This is a **taxonomic breakdown**, not an exact additive equality for every program: terms can **overlap** (e.g., asynchronous communication overlapping computation), and some overheads increase the critical path itself, so careless addition risks **double-counting**.
 
-Ví dụ, khi một worker bị chậm:
+For instance, when one worker lags:
 
-- Các worker khác có thể không có việc để làm (*idle*).
-- Barrier khiến mọi worker đợi worker cuối.
-- Worker tạo quá nhiều task làm nghẽn hàng đợi.
-- Nhiều worker cùng cập nhật một counter gây tranh chấp lock.
-- Dữ liệu bị chuyển qua NUMA nodes hoặc qua mạng.
+- Other workers may sit *idle*.
+- Barriers force every worker to wait for the slowest one.
+- Creating too many tasks congests queues.
+- Multiple workers updating one counter contend on locks.
+- Data crosses NUMA nodes or the network.
 
-**Tăng số worker chỉ cải thiện thời gian nếu phần việc song song đủ lớn và chi phí ngoài tính toán được kiểm soát.**
+**Adding workers improves runtime only when the parallelizable work is substantial enough and non-compute overheads are kept in check.**
 
-### 1.1. Cần tách thuật toán và hệ thống thực thi
+### 1.1. Separate the Algorithm from the Execution System
 
-Một thuật toán có thể có work/span tốt nhưng vẫn triển khai chậm vì runtime hoặc bố trí dữ liệu. Ngược lại, một phép đo nhanh không tự chứng minh độ phức tạp lý thuyết tốt hơn: cache state, CPU turbo, JIT, JVM warm-up, hệ điều hành, kích thước input và compiler đều ảnh hưởng.
+An algorithm can have clean work/span bounds yet still run slowly due to runtime or data layout choices. Conversely, a fast measurement does not automatically prove superior asymptotic complexity: cache state, CPU turbo boost, JIT, JVM warm-up, OS scheduling, input size, and compiler optimizations all intervene.
 
-Để học đúng, hãy ghi hai lớp:
+To reason rigorously, track two layers:
 
-1. **Mô hình thuật toán:** số phép toán, đường găng, số task, số lượt đồng bộ, số message và byte.
-2. **Phép đo hệ thống:** thời gian wall-clock, CPU usage, throughput, queue wait, cache miss, network bandwidth, contention, allocation/GC.
+1. **Algorithmic model:** operation counts, critical path, task counts, synchronization rounds, message counts, and bytes transferred.
+2. **System measurements:** wall-clock time, CPU usage, throughput, queue wait, cache misses, network bandwidth, contention, and allocation/GC.
 
-Chương trình Java ở cuối chứng minh tính đúng của chia việc và **đếm mô hình**. Nó **không** cố giả vờ rằng một công thức “toyCostNs” là benchmark CPU thật.
+The Java program at the end verifies chunking correctness and **evaluates model counts**. It does **not** pretend a formula named `toyCostNs` is a real CPU benchmark.
 
-## 2. Work `W`, span `S` và thời gian dùng P worker
+## 2. Work `W`, Span `S`, and Time on `P` Workers
 
-Trong mô hình **computation DAG** (*directed acyclic graph*, đồ thị phụ thuộc tác vụ):
+In the **computation DAG** (*directed acyclic graph* of task dependencies):
 
-- `W` (*work* hay `T_1`) là **tổng lượng tính toán** nếu thực hiện tuần tự toàn bộ các nút DAG, thường đo bằng đơn vị thao tác.
-- `S` (*span*, *critical-path length*, `T_∞`) là **tổng chi phí trên đường phụ thuộc dài nhất**; ngay cả vô hạn processor cũng không rút ngắn đường này.
-- `P` là số processor/worker được dùng.
-- `T_P` là thời gian chạy với P worker trong mô hình hoặc trên hệ thống cụ thể.
+- `W` (*work*, or `T_1`) is the **total computation** across all DAG nodes when executed sequentially, typically measured in operation units.
+- `S` (*span*, *critical-path length*, `T_∞`) is the **total cost along the longest dependency path**; even infinitely many processors cannot shorten this path.
+- `P` is the number of processors/workers.
+- `T_P` is execution time on P workers in the model or on a target system.
 
-Hai cận dưới cơ bản của lịch thực thi không trùng chồng một công việc là:
+Two fundamental lower bounds for non-duplicated work schedules are:
 
 ```text
 T_P >= W/P
@@ -66,43 +66,43 @@ T_P >= S
 => T_P >= max(W/P, S).
 ```
 
-Đầu tiên vì P worker trong thời gian T không thể làm quá P*T đơn vị công việc. Thứ hai vì một chuỗi phụ thuộc dài S phải thực hiện theo thứ tự. Đây là **cận dưới**, không phải công thức luôn cho thời gian thực tế.
+First, P workers in time T can execute at most `P*T` work units. Second, a dependency chain of length S must execute sequentially. These are **lower bounds**, not formulas guaranteed to equal real execution time.
 
-### 2.1. Parallelism vốn có
+### 2.1. Inherent Parallelism
 
-Đại lượng:
+The ratio:
 
 ```text
 parallelism = W/S
 ```
 
-là mức song song trung bình lý tưởng. Nếu `W/S=8`, dùng 64 worker không thể kỳ vọng speedup 64 chỉ nhờ chia lịch, vì đường găng giới hạn speedup theo cận này.
+is the ideal average parallelism. If `W/S=8`, using 64 workers cannot deliver a 64× speedup through scheduling alone, because the critical path caps speedup under this bound.
 
-Ví dụ cây cộng 8 số bằng 7 phép cộng:
+For example, summing 8 numbers in a tree takes 7 additions:
 
 ```text
-level 1: 4 phép cộng độc lập
-level 2: 2 phép cộng độc lập
-level 3: 1 phép cộng
+level 1: 4 independent additions
+level 2: 2 independent additions
+level 3: 1 addition
 
-work = 7 phép cộng.
-span = 3 vòng cộng.
+work = 7 additions.
+span = 3 addition rounds.
 ```
 
-Nếu mỗi phép cộng có cùng chi phí và truyền dữ liệu bỏ qua, cây này có thể thực hiện trong 3 vòng với đủ worker. So với cộng tuần tự cần 7 phép cộng liên tiếp, nó giảm đường găng, nhưng phải sắp xếp/đồng bộ những vòng phụ thuộc.
+If each addition has equal cost and communication is ignored, the tree executes in 3 rounds with enough workers. Compared with 7 sequential additions, it cuts the critical path, at the cost of coordinating and synchronizing those dependent rounds.
 
-### 2.2. Công việc không song song hóa được
+### 2.2. Non-Parallelizable Work
 
-Nếu 10% thời gian tuần tự bắt buộc thực hiện theo chuỗi, phần còn lại có thể chia đều hoàn hảo cho P worker và **bỏ qua overhead**, định luật Amdahl cho:
+If 10% of sequential time must run serially while the rest splits ideally across P workers with **zero overhead**, Amdahl's law gives:
 
 ```text
 speedup_ideal(P)
    = 1 / (s + (1-s)/P),
 
-s = phần thời gian không song song hóa.
+s = non-parallelizable fraction.
 ```
 
-Với `s=0.10`, `P=4`:
+With `s=0.10`, `P=4`:
 
 ```text
 speedup = 1 / (0.10 + 0.90/4)
@@ -110,92 +110,92 @@ speedup = 1 / (0.10 + 0.90/4)
         ≈ 3.076923.
 ```
 
-Khi P tiến tới vô hạn, speedup có cận trên `1/s=10`, dù hệ thống có hàng nghìn lõi. Thực tế overhead còn làm speedup thấp hơn (hoặc có những hiệu ứng cache đặc biệt khiến phép so thực nghiệm khác giả định của Amdahl).
+As P approaches infinity, speedup is capped at `1/s=10`, even on thousands of cores. In reality, overhead lowers speedup further (though cache effects can occasionally alter empirical comparisons relative to Amdahl's assumptions).
 
-### 2.3. Amdahl và Gustafson không mâu thuẫn
+### 2.3. Amdahl and Gustafson Do Not Contradict
 
-**Amdahl** thường xét **kích thước bài toán cố định** và tỷ lệ công việc tuần tự cố định. **Gustafson** xét kịch bản tăng lượng công việc song song hóa khi tăng P, nhằm giữ thời gian giải ở một mức hữu ích. Một dạng scaled speedup với phần tuần tự đo trong thời gian song song là:
+**Amdahl** fixes **problem size** and the sequential fraction of baseline work. **Gustafson** scales parallelizable work alongside P to keep runtime near a useful target. One form of scaled speedup using the serial fraction measured within the parallel run is:
 
 ```text
 S_scaled(P) = P - s*(P-1).
 ```
 
-Không hoán đổi hai công thức nếu chưa xác định `s` được đo theo thời gian nào và có giữ input size không. Cả hai đều bỏ qua một số hiệu ứng hệ thống nếu chỉ sử dụng công thức lý tưởng.
+Never swap the two formulas without specifying how `s` was measured and whether input size stayed fixed. Both omit various hardware overheads when applied strictly in their ideal forms.
 
-## 3. Chi phí tạo, gửi và hoàn tất tác vụ
+## 3. Task Creation, Submission, and Completion Overhead
 
-**Tác vụ** (*task*) là một đơn vị công việc có thể lập lịch. Nó khác với **luồng hệ điều hành** (*OS thread*).
+A **task** is a schedulable unit of work, distinct from an **OS thread**.
 
-Trong Java:
+In Java:
 
 ```text
 Executors.newFixedThreadPool(4)
 ```
 
-tạo một pool có tối đa bốn worker threads; mỗi lần:
+creates a pool of up to four worker threads; each call to:
 
 ```text
 pool.submit(callable)
 ```
 
-**gửi một tác vụ** tới pool. Gửi 4096 tác vụ **không đồng nghĩa** tạo 4096 thread. Tuy nhiên, mỗi task thường vẫn phải trả phí cho object/closure, queueing, dispatch, future/result và bookkeeping.
+**submits a task** to the pool. Submitting 4,096 tasks does **not** create 4,096 threads. Yet every task still pays costs for object/closure allocation, queueing, dispatch, `Future`/result tracking, and bookkeeping.
 
-### 3.1. Mô hình chi phí task đơn giản
+### 3.1. Simple Task Cost Model
 
-Đặt:
+Let:
 
 ```text
-K   = số task.
-tau = thời gian chi phí trung bình cho mỗi lần tạo/gửi task.
-C   = chi phí tính toán hữu ích tổng cộng.
-P   = số worker.
+K   = number of tasks.
+tau = average overhead per task creation/submission.
+C   = total useful computation cost.
+P   = number of workers.
 ```
 
-Một mô hình sơ lược:
+A rough model:
 
 ```text
 T ≈ C/P + K*tau + overhead_other.
 ```
 
-Ở đây `K*tau` giả định chi phí gửi/điều phối có một phần **tuần tự đáng kể**. Nếu scheduling được phân tán hoặc chồng lấp, không nên đếm toàn bộ `K*tau` như một đoạn tuần tự chắc chắn. Ngược lại, nếu một thread duy nhất tạo mọi task vào một queue nóng, hệ số này có thể gây nghẽn thật.
+Here `K*tau` assumes a **substantial serial** component in task submission/dispatch. If task spawning is distributed or overlapped, do not treat all of `K*tau` as strictly sequential. Conversely, if a single coordinator submits every task into one contended queue, that term becomes a real bottleneck.
 
-**Điểm quan trọng:** Một bài toán có `N` phép cộng đơn giản nhưng tạo `N` task một phép cộng có thể tốn tiền scheduling nhiều hơn chính phép cộng.
+**Key takeaway:** A problem with `N` tiny additions that spawns `N` single-addition tasks can spend far more time scheduling than adding.
 
-### 3.2. Độ hạt tác vụ (*grain size*)
+### 3.2. Task Granularity (*Grain Size*)
 
-`grain` là số đơn vị xử lý mỗi task. Với N phần tử và mỗi chunk tối đa g phần tử:
+`grain` is the number of items processed per task. With N items and up to g items per chunk:
 
 ```text
 K = ceil(N/g).
 ```
 
-Hai cực đoan:
+Two extremes:
 
-- **g quá nhỏ**: K rất lớn, nhiều enqueue/dequeue/Future, nhiều kết quả phải tổng hợp; overhead chiếm ưu thế.
-- **g quá lớn**: K quá nhỏ so với P, nhiều worker nhàn rỗi, độ cân bằng tải kém và không dùng được tài nguyên.
+- **g too small**: K explodes, driving up enqueues, dequeues, `Future`s, and result aggregation; overhead dominates.
+- **g too large**: K is too small relative to P, leaving workers idle with poor load balance and underutilized resources.
 
-Một quy tắc thực dụng là **mỗi task phải có lượng tính toán hữu ích đủ lớn để amortize chi phí task**, đồng thời nên có đủ số task để cân bằng tải (thường nhiều hơn P nếu thời lượng task biến động). Không có một g tối ưu duy nhất cho mọi CPU, JVM, loại công việc và dữ liệu.
+A practical guideline: **each task must contain enough useful work to amortize task overhead**, while keeping enough tasks to balance load (typically more than P if task durations vary). No single g is optimal across all CPUs, JVMs, workloads, and data sizes.
 
-### 3.3. Task count, thread count và task queue khác nhau
+### 3.3. Task Count, Thread Count, and Task Queue Differ
 
-| Đại lượng | Vai trò | Sai lầm hay gặp |
+| Quantity | Role | Common misconception |
 | --- | --- | --- |
-| Số thread pool P | Worker thực sự có thể chạy đồng thời | Coi nó bằng số task |
-| Số task K | Số đơn vị scheduling được gửi | Coi task luôn miễn phí |
-| Grain g | Khối lượng công việc mỗi task | Coi g=1 luôn nhiều song song hơn |
-| Queue length | Số task đang chờ | Coi queue dài là CPU đang làm tốt |
-| Pending `Future` | Kết quả chưa được thu | Coi `get()` luôn trả ngay |
-| Thread creation | Tạo worker OS/JVM | Coi `submit()` luôn tạo thread mới |
+| Thread pool size P | Workers able to run concurrently | Treating it as equal to task count |
+| Task count K | Schedulable work units submitted | Treating tasks as free |
+| Grain g | Work volume per task | Assuming g=1 always increases parallelism |
+| Queue length | Tasks waiting to run | Assuming a long queue means high CPU efficiency |
+| Pending `Future` | Uncollected task results | Assuming `get()` always returns immediately |
+| Thread creation | Creating OS/JVM workers | Assuming `submit()` spawns a new thread |
 
-Thực hành tốt: **tái sử dụng thread pool**, hạn chế số task quá nhỏ, dùng bounded work queues khi backpressure quan trọng và đo độ dài/độ trễ hàng đợi trên tải thật.
+Good practice: **reuse thread pools**, avoid overly tiny tasks, use bounded work queues when backpressure matters, and measure queue length and queue wait under realistic load.
 
-## 4. Chi phí đồng bộ: locks, atomics, barriers, futures
+## 4. Synchronization Overhead: Locks, Atomics, Barriers, Futures
 
-**Đồng bộ** đảm bảo các thread nhìn thấy dữ liệu/đi qua các pha theo một thứ tự cần thiết. Nó có vai trò bảo đảm **correctness** và **memory visibility**, nhưng cũng tạo chi phí.
+**Synchronization** ensures threads observe memory updates and pass through execution phases in a valid order. It provides **correctness** and **memory visibility**, at a cost.
 
-### 4.1. Tranh chấp khóa (*lock contention*)
+### 4.1. Lock Contention
 
-Ví dụ không tốt:
+Bad pattern:
 
 ```java
 synchronized (lock) {
@@ -203,95 +203,95 @@ synchronized (lock) {
 }
 ```
 
-nếu mọi worker khóa lại **cho từng phần tử**. Một triệu phần tử có thể tạo một triệu lượt lock/unlock và các worker tranh quyền vào đoạn critical section. Nếu lock giữ quá lâu, phần này gần như bị tuần tự hóa.
+when every worker acquires the lock **per element**. One million elements incur one million lock/unlock cycles, serializing threads through the critical section.
 
-Thiết kế tốt hơn cho phép cộng:
+Better design for summation:
 
 ```text
-Mỗi worker tính localSum trong biến riêng.
-Cuối cùng chỉ hợp nhất P partial sums.
+Each worker accumulates localSum in a private variable.
+Finally merge only the P partial sums.
 ```
 
-Lúc đó số thao tác cần đồng bộ/gộp giảm từ N lần cập nhật chia sẻ xuống cỡ P kết quả. Tuy nhiên phải lưu ý **tràn số**, **thứ tự tính toán dấu phẩy động** và tính kết hợp của toán tử.
+Synchronization drops from N shared updates to roughly P merges. Still keep track of **overflow**, **floating-point evaluation order**, and operator associativity.
 
-### 4.2. Atomic không có nghĩa miễn phí
+### 4.2. Atomics Are Not Free
 
-`AtomicLong.incrementAndGet()` tránh một số vấn đề dữ liệu race, nhưng nhiều worker cập nhật **cùng một vị trí atomic** vẫn có thể gây tranh chấp cache line và serialization do thao tác atomic/read-modify-write. Với tần suất cao, dùng **local aggregation**, `LongAdder` trong những tình huống phù hợp, hoặc sharding counters có thể giảm tranh chấp.
+`AtomicLong.incrementAndGet()` prevents lost-update data races, yet many workers hammering **the same atomic variable** still trigger cache-line contention and hardware serialization on atomic read-modify-write instructions. Under high frequency, **local aggregation**, `LongAdder` where appropriate, or sharded counters reduce contention.
 
-**Không đổi AtomicLong thành long thường** trên dữ liệu chia sẻ có nhiều writer rồi hy vọng xác suất race thấp. Điều đó làm sai tính đúng. Thay đổi kỹ thuật đồng bộ phải đi kèm một lý do memory-safety/happens-before cụ thể.
+**Never replace `AtomicLong` with a plain `long`** across concurrent writers hoping races are rare. That breaks correctness. Any synchronization change requires an explicit memory-safety and happens-before justification.
 
-### 4.3. Barrier — mọi worker đợi worker chậm nhất
+### 4.3. Barriers — Every Worker Waits for the Slowest
 
-Một **barrier** giữa các pha yêu cầu tất cả P worker **đến điểm hẹn** trước khi bất kỳ worker nào tiếp tục sang pha sau. Nếu thời gian công việc của worker j trong pha t là `C_{t,j}`, thì kể cả overhead barrier bằng 0:
+A **barrier** between phases requires all P workers to **reach the rendezvous point** before any worker advances. If worker j's work in phase t takes `C_{t,j}`, even with zero barrier overhead:
 
 ```text
 duration of phase t >= max_j C_{t,j}.
 ```
 
-Các worker hoàn thành sớm phải chờ. Cộng nhiều pha:
+Early-finishing workers sit idle waiting. Summing across phases:
 
 ```text
 T >= SUM_t max_j C_{t,j}
 ```
 
-trong mô hình các pha tuần tự. Nếu có q barrier thực tế, thêm chi phí đồng bộ, thức dậy và scheduling tùy runtime. Có thể hình dung:
+in a phase-sequential model. With q actual barriers, runtime adds wake-up, synchronization, and scheduling costs:
 
 ```text
 T_phase ≈ max_j(C_j) + T_barrier(P).
 ```
 
-Đây là mô hình mô tả, không phải hằng số bảo đảm. Dữ liệu lệch và work imbalance làm `max_j` lớn hơn trung bình, tăng thời gian chờ của những worker khác.
+This is a descriptive model, not a constant guarantee. Skewed data and load imbalance push `max_j` well above the mean, inflating idle waiting.
 
-### 4.4. Barrier trong Java
+### 4.4. Barriers in Java
 
-`CyclicBarrier(P)` cho P worker gọi `await()` để chuyển qua pha kế tiếp. Nó khác:
+`CyclicBarrier(P)` lets P workers call `await()` to step through phases together. Compare with:
 
-- `CountDownLatch`: cổng **một lần**; các thread chờ cho đến khi số đếm giảm về 0, không reset tự động.
-- `Future.get()`: đợi **một tác vụ cụ thể** hoàn tất và lấy kết quả (hoặc ngoại lệ).
-- `Phaser`: đồng bộ pha linh hoạt hơn khi số bên tham gia có thể thay đổi theo cơ chế đăng ký/hủy đăng ký.
+- `CountDownLatch`: a **one-shot** gate; threads wait until count hits zero without auto-resetting.
+- `Future.get()`: waits for **one specific task** to complete and fetches its result (or exception).
+- `Phaser`: flexible multi-phase barrier supporting dynamic registration and deregistration.
 
-Trong mã mẫu:
+In the sample code:
 
 ```text
 4 workers
 4 phases
-=> 16 lần worker đến barrier
+=> 16 worker arrivals at the barrier
 => 4 barrier completions.
 ```
 
-Đây là số sự kiện **logic** đã kiểm tra bằng `AtomicInteger`, không phải số nanosecond chờ.
+These are **logical** event counts tracked via `AtomicInteger`, not wait durations in nanoseconds.
 
-### 4.5. Đồng bộ bảo đảm thứ tự, không bảo đảm nhanh
+### 4.5. Synchronization Enforces Ordering, Not Speed
 
-Barrier có thể cần thiết để đảm bảo mọi worker hoàn thành pha tính trước khi dùng kết quả pha ấy. Bỏ barrier mà không thay bằng dependency management phù hợp có thể làm thuật toán đọc dữ liệu chưa sẵn sàng.
+Barriers ensure phase computations finish before their outputs are consumed. Removing a needed barrier without replacing it with proper dependency tracking causes stale/partial reads.
 
-Ngược lại, thêm barrier vào mỗi phép cộng sẽ đồng bộ quá mức. Hãy đặt barrier ở **ranh giới phụ thuộc thực sự**, không dùng nó làm cách “an toàn tuyệt đối” cho mọi đoạn code.
+Conversely, inserting a barrier after every addition over-synchronizes. Place barriers strictly at **true dependency boundaries**, not as a blanket safety crutch.
 
-## 5. Chi phí truyền dữ liệu: mô hình `alpha–beta`
+## 5. Communication Overhead: The `alpha–beta` Model
 
-Trong hệ phân tán hoặc parallel computing có truyền thông điệp, một mô hình cổ điển cho một thông điệp chứa b byte:
+In distributed or message-passing systems, a classic cost model for a message carrying b bytes is:
 
 ```text
 T_message(b) ≈ alpha + beta*b.
 ```
 
-Trong đó:
+Where:
 
-- `alpha` là **latency khởi động** một thông điệp (*message startup/latency*).
-- `beta` là **thời gian truyền trên một byte**, liên quan nghịch đảo băng thông hiệu dụng.
-- `b` là số byte payload trong thông điệp.
+- `alpha` is **message startup latency**.
+- `beta` is **transfer time per byte**, inversely related to effective bandwidth.
+- `b` is payload size in bytes.
 
-Nếu có q thông điệp với tổng payload D byte và không có chồng lấp:
+For q non-overlapping messages totaling D bytes:
 
 ```text
 T_comm ≈ q*alpha + D*beta.
 ```
 
-**Nhiều thông điệp nhỏ** có thể đắt vì phải trả `alpha` nhiều lần. **Gộp thông điệp** thường giảm số lần startup, nhưng phải cân bằng thêm độ trễ chờ gom và mức độ song song truyền tải.
+**Many tiny messages** pay `alpha` repeatedly. **Batching messages** cuts startup penalties, traded against batching delay and reduced transmission parallelism.
 
-### 5.1. Ví dụ số học minh họa
+### 5.1. Numerical Illustration
 
-Giả sử **chỉ để làm ví dụ**, không phải đo mạng thật:
+Suppose—**purely as an example**, not a real network measurement:
 
 ```text
 q = 6 messages.
@@ -300,7 +300,7 @@ alpha = 1500 ns/message.
 beta  = 2 ns/byte.
 ```
 
-Khi đó:
+Then:
 
 ```text
 startup = 6 * 1500 = 9000 ns.
@@ -309,128 +309,128 @@ payload = 4096 * 2 = 8192 ns.
 T_comm_model = 17192 ns.
 ```
 
-**Cảnh báo:** `alpha=1500 ns`, `beta=2 ns/byte` là giả định do người thiết kế mô hình chọn. Một JVM ứng dụng, mạng Ethernet, InfiniBand, NVLink hoặc bộ nhớ NUMA không thể tự nhận các con số này là giá trị thật. Để dự báo thời gian phải hiệu chuẩn bằng đo đạc theo kích thước message và topology.
+**Warning:** `alpha=1500 ns` and `beta=2 ns/byte` are illustrative parameters chosen by the modeler. No application JVM, Ethernet, InfiniBand, NVLink, or NUMA fabric guarantees those numbers. Predicting real latency requires empirical calibration across message sizes and topologies.
 
-### 5.2. Gộp message có ích khi nào?
+### 5.2. When Does Batching Messages Help?
 
-Giả sử cần gửi 1000 bản ghi tới cùng một máy. Gửi từng record thành message riêng sẽ phát sinh khoảng 1000 lần `alpha`. Nếu gom thành 10 message mỗi message 100 record, startup chỉ còn 10 lần. Tuy nhiên, nếu chờ gom đủ một batch làm tăng latency xử lý từng record, cách gom quá lớn có thể không phù hợp với hệ thống thời gian thực.
+Suppose 1,000 records must be sent to the same node. Sending one message per record incurs `alpha` 1,000 times. Grouping into 10 messages of 100 records cuts startup penalties to 10. However, waiting to fill large batches raises per-record latency, which can violate real-time latency targets.
 
-**Tối ưu thông điệp** cần xét cùng lúc: tổng byte, số message, latency nhạy cảm, throughput, backpressure và khả năng chồng lấp transmission/computation.
+**Message optimization** balances total bytes, message count, latency sensitivity, throughput, backpressure, and communication/computation overlap.
 
-### 5.3. Shared memory khác distributed memory
+### 5.3. Shared Memory Differs from Distributed Memory
 
-Trong `ExecutorService` trên **một JVM**, các task có thể đọc chung một `int[]` mà không có thông điệp mạng và không cần sao chép toàn bộ mảng cho mỗi task. Tuy vậy:
+Inside an `ExecutorService` on **one JVM**, tasks can read the same `int[]` with no network messages and no full-array copying per task. Even so:
 
-- Dữ liệu vẫn phải được đưa qua **cache hierarchy**.
-- Các worker ở NUMA nodes khác nhau có thể chịu chi phí truy cập bộ nhớ không đồng nhất.
-- Nhiều writer có thể tạo **cache-coherence traffic**.
-- Cache line bị ping-pong khi các core sửa cùng vùng nhớ.
-- Sao chép mảng hoặc serialize data vẫn tạo CPU/memory bandwidth overhead.
+- Data still travels through the **cache hierarchy**.
+- Workers on different NUMA nodes pay non-uniform memory access penalties.
+- Multiple writers trigger **cache-coherence traffic**.
+- Cache lines ping-pong when cores write nearby slots.
+- Copying arrays or serializing data still consumes CPU and memory bandwidth.
 
-Vì thế `alpha–beta` mô hình message **không tự thay thế** phân tích memory bandwidth/cache trong shared-memory parallelism. Cần nói rõ hệ thống đang là threads cùng bộ nhớ, tiến trình khác bộ nhớ, hay cluster nhiều máy.
+Hence the message-based `alpha–beta` model **does not replace** cache/bandwidth analysis in shared-memory parallelism. Always state whether workers are threads in shared RAM, isolated processes, or cluster nodes.
 
-## 6. False sharing, cache coherence và locality
+## 6. False Sharing, Cache Coherence, and Locality
 
-**False sharing** xảy ra khi hai thread sửa **những biến khác nhau** nhưng chúng cùng nằm trong **một cache line**. Dù không có data race logic trên cùng biến, cache-coherence protocol có thể buộc cache line liên tục chuyển quyền sở hữu giữa cores, khiến chương trình chậm.
+**False sharing** occurs when two threads update **distinct variables** residing on the **same cache line**. Even without a logical data race on a single variable, cache-coherence protocols bounce cache-line ownership between cores, slowing execution.
 
-Ví dụ:
+Example:
 
 ```text
-Worker A ghi counters[0].
-Worker B ghi counters[1].
+Worker A writes counters[0].
+Worker B writes counters[1].
 
-Nếu hai phần tử thuộc cùng cache line,
-có thể xảy ra false sharing.
+If both slots sit on the same cache line,
+false sharing can occur.
 ```
 
-Đây là **rủi ro hiệu năng**, không tự làm kết quả sai. Còn **true sharing** là nhiều thread thực sự truy cập/cập nhật cùng một vị trí dữ liệu, có thể đòi lock/atomic.
+This is a **performance hazard**, not a correctness bug. By contrast, **true sharing** is when multiple threads access/modify the exact same variable, often needing locks or atomics.
 
-Biện pháp thường dùng:
+Common mitigations:
 
-- Dùng **thread-local partial counters** rồi reduction ở cuối.
-- Phân tách hot writable data theo cache lines nếu profiling xác nhận false sharing.
-- Giảm số lần ghi chia sẻ, dùng immutable input và kết quả theo worker.
-- Cân nhắc padding/alignment khi dữ liệu lớn và hotspot rõ ràng.
-- Đo performance counters/cache misses trên runtime thực.
+- Accumulate in **thread-local partial counters** and reduce at the end.
+- Separate hot writable fields across cache lines if profiling confirms false sharing.
+- Minimize shared writes; keep inputs immutable and outputs partitioned per worker.
+- Consider padding/alignment for hot arrays in high-contention kernels.
+- Measure hardware performance counters and cache misses on the target machine.
 
-**Không tự khẳng định** Java object/array luôn có alignment nhất định hoặc mọi cặp `long[]` liền nhau chắc chắn cùng cache line. Bố trí vật lý do JVM/CPU quyết định; cần đo để xác nhận.
+**Never assert blindly** that Java objects or adjacent `long[]` slots always share or avoid a cache line; physical layout depends on JVM and hardware—measure to verify.
 
-### 6.1. Truyền dữ liệu có thể lớn hơn lượng tính toán
+### 6.1. Data Transfer Can Exceed Arithmetic Work
 
-Nhân ma trận hoặc phép biến đổi tensor có thể có lượng tính toán rất lớn và dùng blocking/tiling để tăng reuse, trong khi phép cộng đơn giản một mảng thường bị giới hạn bởi băng thông bộ nhớ sau một số lõi. Khi tăng P vượt **memory bandwidth saturation**, tổng throughput không còn tăng tuyến tính, dù các phép tính độc lập.
+Matrix multiplication and tensor transforms have high arithmetic intensity and exploit blocking/tiling for cache reuse, whereas simple array summation quickly saturates memory bandwidth after a few cores. Adding workers past **memory bandwidth saturation** stops scaling throughput even when operations are independent.
 
-Định lý work–span dựa trên **đơn vị cost được mô hình hóa**; nếu không tính bandwidth/cache thì cận work/span vẫn là khung lý thuyết nhưng không dự đoán đầy đủ thời gian phần cứng.
+Work–span theorems operate on **modeled operation costs**; without incorporating bandwidth and cache effects, they remain structural bounds rather than full hardware predictors.
 
-## 7. Cây reduction và số lượt đồng bộ
+## 7. Reduction Trees and Synchronization Rounds
 
-Cộng P giá trị từ P worker có ít nhất P−1 phép cộng để tạo một tổng (với toán tử cộng hai ngôi), nhưng **đường găng** có thể được rút ngắn bằng cây:
+Summing P worker values requires at least P−1 binary additions to produce one total, yet the **critical path** can be shortened with a tree:
 
 ```text
 P=8 partial sums:
 
 Round 1:
   (0+1), (2+3), (4+5), (6+7)
-  => 4 kết quả.
+  => 4 results.
 
 Round 2:
   sum01 + sum23
   sum45 + sum67
-  => 2 kết quả.
+  => 2 results.
 
 Round 3:
   sum0123 + sum4567
-  => 1 tổng cuối.
+  => 1 final sum.
 ```
 
-Một cây nhị phân cân bằng trên P=8 đầu vào có:
+A balanced binary tree over P=8 inputs has:
 
 ```text
 combine operations = 7.
 dependency rounds  = log2(8) = 3.
 ```
 
-Nếu thực hiện trên nhiều tiến trình có message, một tree gather đơn giản có thể truyền tổng **P−1 messages**, còn số vòng trên **critical path** chỉ cỡ `ceil(log2 P)`. Tổng messages và số vòng **khác đại lượng**, không được coi đều bằng P−1.
+Across message-passing processes, a simple tree gather sends **P−1 messages** total while its **critical-path rounds** number only `ceil(log2 P)`. Total messages and critical-path rounds are **different quantities**; do not claim both equal P−1.
 
-### 7.1. Thông tin truyền có thể nhỏ
+### 7.1. Transferred Payloads Can Be Small
 
-Nếu mỗi worker giữ local sum kiểu `long`, ta chỉ cần gửi **một số 8 byte** cho mỗi bước gộp, thay vì gửi toàn bộ phần dữ liệu mà worker đã xử lý. Local aggregation giảm khối lượng truyền thông.
+If each worker keeps a `long` local sum, each merge step sends **a single 8-byte integer** instead of shipping the worker's entire input partition. Local aggregation slashes communication volume.
 
-Tuy nhiên, đối với `GROUP BY` trên khóa rất đa dạng, partial result có thể là một bảng lớn chứ không chỉ một long. Khi đó chi phí serialize, hash-map merge và network bytes cần được tính riêng.
+For high-cardinality `GROUP BY` keys, however, a partial result can be a huge hash table rather than one `long`. Serialization, hash-map merging, and network bytes must then be accounted for explicitly.
 
-### 7.2. Cây giảm span nhưng vẫn cần dependency
+### 7.2. Trees Cut Span While Preserving Dependencies
 
-Không thể cộng level 3 trước khi các tổng của level 2 hoàn thành. Nếu thực thi đa luồng, phải quản lý đúng mối phụ thuộc, ví dụ barrier theo level hoặc futures phụ thuộc. Một cây tính **tuần tự** trong Java chỉ mô phỏng reduction DAG; số “3 vòng” của cây **không có nghĩa** bản thân hàm mô phỏng đang dùng 8 threads.
+Level 3 cannot add until level 2 finishes. In multithreaded execution, dependencies must be enforced via level barriers or dependent `Future`s. A **sequential** simulation of the tree in Java merely demonstrates the reduction DAG; "3 rounds" **does not mean** that simulation method spawned 8 threads.
 
-## 8. Mất cân bằng tải và work stealing
+## 8. Load Imbalance and Work Stealing
 
-Cho P worker với lượng việc hữu ích `C_1,...,C_P`. Nếu không thể chuyển việc giữa workers:
+Given P workers with useful work `C_1,...,C_P`, if work cannot migrate between workers:
 
 ```text
 T_compute ≈ max_j C_j
 ```
 
-và tổng mức sử dụng hữu ích có thể rất kém khi một worker xử lý gần như toàn bộ dữ liệu. Cân bằng bằng cách chia nhiều chunk cho scheduler có thể giảm imbalance, nhưng lại tăng **K*tau**.
+and utilization suffers badly when one worker receives almost all the work. Dividing into finer chunks for dynamic scheduling improves balance while increasing **`K*tau`**.
 
-Một số runtime dùng **work stealing**: worker hết việc có thể lấy task từ hàng đợi của worker khác. Nó giúp giải quyết work imbalance trong nhiều DAG nhưng:
+Some runtimes use **work stealing**: idle workers steal tasks from peers' deques. This mitigates load imbalance across many DAGs, yet:
 
-- Steal có chi phí queue/synchronization.
-- Task quá nhỏ vẫn làm scheduling overhead lớn.
-- Dữ liệu đi theo task có thể mất locality.
-- Một nhánh phụ thuộc dài vẫn giới hạn span.
+- Stealing incurs queue and synchronization costs.
+- Tiny tasks still suffer high scheduling overhead.
+- Migrating tasks away from their data can lose cache locality.
+- One long dependency chain still bounds span.
 
-Không nên nói “work stealing luôn đạt cân bằng hoàn hảo” hoặc “cứ tạo hàng triệu task nhỏ là scheduler sẽ tự giải quyết”.
+Never claim "work stealing always balances perfectly" or "just spawn millions of tiny tasks and the scheduler handles everything."
 
-### 8.1. Phân chia tĩnh vs động
+### 8.1. Static vs. Dynamic Scheduling
 
-**Static scheduling** thường phù hợp nếu chi phí mỗi phần tử gần giống nhau và dữ liệu được phân bố đều; có lợi cho locality, ít overhead.
+**Static scheduling** works well when per-item cost is uniform and data is evenly distributed, offering good locality and minimal overhead.
 
-**Dynamic scheduling** thường phù hợp nếu thời lượng task biến động mạnh; mỗi worker lấy công việc tiếp theo khi rảnh, giúp cân bằng tốt hơn nhưng cần scheduler/queue.
+**Dynamic scheduling** works well when task durations fluctuate widely; workers pull tasks as they become free, improving balance at the cost of queue/scheduler overhead.
 
-Trong Java demo, mỗi task xử lý một chunk số nguyên; chi phí mỗi phần tử gần đồng đều. Việc tăng số task đến 4096 là để quan sát mô hình overhead, **không phải vì dữ liệu này cần cân bằng động phức tạp**.
+In the Java demo, each task sums an integer chunk with nearly uniform cost. Varying task count up to 4,096 demonstrates overhead behavior in the model, **not because this uniform workload needs dynamic balancing**.
 
-## 9. Chọn grain theo ngân sách và mô hình đơn giản
+## 9. Budget-Based Grain Selection and a Simple Model
 
-Giả sử:
+Suppose:
 
 ```text
 N = 4096 integers.
@@ -442,13 +442,13 @@ b   = 1000 ns / barrier (toy overhead).
 q   = 2 barriers.
 ```
 
-Với chunk g, số task K:
+With chunk size g, task count K is:
 
 ```text
 K = ceil(N/g).
 ```
 
-Mô hình minh họa **có tính bi quan**:
+A **pessimistic** illustrative model:
 
 ```text
 T_toy(g) =
@@ -457,58 +457,58 @@ T_toy(g) =
     + q*b.
 ```
 
-Giải thích điều kiện:
+Model assumptions:
 
-1. `ceil(K/P)*g*c` tính **cận trên thô** cho thời gian tính nếu các task gần như đầy g record và được chia theo từng wave P task.
-2. `K*tau` giả định toàn bộ overhead gửi task bị **tuần tự hóa** ở một nguồn gửi.
-3. `q*b` gộp chi phí hai barrier lý thuyết, không cộng chênh lệch chờ vì load imbalance riêng.
-4. Bỏ qua cache, JIT, GC, CPU turbo, I/O và truyền dữ liệu khác.
+1. `ceil(K/P)*g*c` approximates a **coarse upper bound** on compute time assuming waves of P nearly full g-record tasks.
+2. `K*tau` assumes all task submission overhead is **serialized** at one submitter.
+3. `q*b` totals two theoretical barriers without adding separate load-imbalance wait.
+4. Ignores cache, JIT, GC, CPU turbo, I/O, and other data movement.
 
-Vì vậy kết quả **không được** gọi là thời gian chạy thật hoặc benchmark. Nó là một ví dụ số học cho việc tồn tại **điểm cân bằng grain**.
+Therefore never present its output as real execution time or a benchmark. It is an arithmetic illustration showing why an **interior grain sweet spot** exists.
 
-| Grain g | Task K | Khối lượng tính trên đường găng theo mô hình | Phí gửi task | Barrier | Tổng toy ns |
+| Grain g | Tasks K | Modeled critical-path compute | Task submission cost | Barriers | Total toy ns |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 4096 | 10.240 | 819.200 | 2.000 | 831.440 |
-| 64 | 64 | 10.240 | 12.800 | 2.000 | 25.040 |
-| 512 | 8 | 10.240 | 1.600 | 2.000 | 13.840 |
-| 4096 | 1 | 40.960 | 200 | 2.000 | 43.160 |
+| 1 | 4096 | 10,240 | 819,200 | 2,000 | 831,440 |
+| 64 | 64 | 10,240 | 12,800 | 2,000 | 25,040 |
+| 512 | 8 | 10,240 | 1,600 | 2,000 | 13,840 |
+| 4096 | 1 | 40,960 | 200 | 2,000 | 43,160 |
 
-**Đọc bảng:** g=1 chia cực nhỏ nhưng phải trả 4096 lần phí gửi; g=4096 chỉ có một task nên **ba worker còn lại không thể chia phần việc đó**; g=512 cho tám task, đủ hai wave cho bốn worker và phí gửi thấp trong **mô hình giả định này**.
+**Reading the table:** `g=1` splits maximally but pays 4,096 submission overheads; `g=4096` creates only one task so **three workers cannot share the work**; `g=512` creates eight tasks (two waves for four workers) with low submission cost in **this toy model**.
 
-Đừng tự suy “g=512 luôn tối ưu” từ bảng. Trên workload có cache miss, độ lệch task, CPU load, `ForkJoinPool` hoặc GPU, grain tốt nhất có thể khác. Cần đo bằng benchmark nghiêm túc.
+Do not generalize "g=512 is always optimal" from this table. With cache misses, task skew, system load, `ForkJoinPool`, or GPUs, the best grain differs and must be measured via rigorous benchmarks.
 
-### 9.1. Tại sao grain tốt phụ thuộc chi phí mỗi phần tử?
+### 9.1. Why Optimal Grain Depends on Per-Item Cost
 
-Nếu mỗi record tốn nhiều phép xử lý (ví dụ giải mã nén, xử lý ảnh), `g*c` lớn nên phí `tau` dễ amortize ngay cả khi grain tương đối nhỏ. Nếu record chỉ là một phép cộng, tạo một task mỗi record gần như luôn không hợp lý trên JVM thông thường.
+If each record does heavy work (decompression, image filtering), `g*c` is large, amortizing `tau` even at relatively small grains. If each record is a single addition, spawning a task per record is almost always counterproductive on a JVM.
 
-Một nguyên tắc ban đầu:
+A starting heuristic:
 
 ```text
 useful work per task >> typical scheduling cost
 ```
 
-nhưng tỷ lệ “>>” cần chọn theo latency, tính biến động và mục tiêu throughput. Không có công thức kì diệu chỉ từ N, P mà bỏ qua c, tau và locality.
+where the ">>" margin depends on latency targets, variance, and throughput goals. No universal closed-form formula works from N and P alone while ignoring c, tau, and locality.
 
-## 10. Ví dụ thực: 4096 số nguyên và bốn luồng
+## 10. Concrete Example: 4,096 Integers and Four Threads
 
-Dữ liệu minh họa:
+Illustrative data:
 
 ```text
 data[i] = (i mod 17) - 8
 for i=0..4095.
 ```
 
-Các giá trị chạy từ −8 tới 8. Cứ đủ 17 phần tử, tổng bằng 0; 4096 = 17×240 +16 nên 16 phần tử cuối có tổng −8. Do đó:
+Values span −8 through 8. Every 17 consecutive entries sum to 0; `4096 = 17×240 + 16`, so the remaining 16 entries sum to −8. Hence:
 
 ```text
 sequentialSum(data) = -8.
 ```
 
-Đây là kết quả **có thể chứng minh bằng tay**, không phụ thuộc thứ tự thread.
+This result is **verifiable by hand** and independent of thread scheduling.
 
-### 10.1. Chia chunk và dùng `Future`
+### 10.1. Chunking with `Future`
 
-Giả sử `grain=64`:
+With `grain=64`:
 
 ```text
 Task 0: data[0..63]
@@ -517,46 +517,46 @@ Task 1: data[64..127]
 Task 63: data[4032..4095]
 ```
 
-Có đúng:
+Task count:
 
 ```text
 K=ceil(4096/64)=64 tasks.
 ```
 
-Mỗi task tính `long localSum` trong phạm vi riêng. `Future<Long>` giữ kết quả của task đó. Thread gửi task duyệt danh sách future và cộng các kết quả theo thứ tự vào một biến `sum` cục bộ.
+Each task computes `long localSum` over its slice, returning a `Future<Long>`. The submitter iterates the futures list in order and adds results into a local `sum` variable.
 
-**Không có nhiều worker cùng ghi một `globalSum`**, nên không cần lock theo từng phần tử. `Future.get()` đợi hoàn thành và truyền kết quả, có quan hệ *happens-before* phục vụ visibility theo hợp đồng Java Concurrency.
+**No multiple workers ever write to a shared `globalSum`**, eliminating per-element locking. `Future.get()` waits for completion and provides the Java Concurrency *happens-before* guarantee for result visibility.
 
-### 10.2. Một `CountDownLatch` không phải 64 barriers
+### 10.2. One `CountDownLatch` Is Not 64 Barriers
 
-Trong demo có:
+The demo uses:
 
 ```java
 CountDownLatch start = new CountDownLatch(1);
 ```
 
-Các task đợi latch trước khi xử lý chunk. Sau khi submit, thread chính gọi `start.countDown()` để mở cổng cho tất cả. Đây là một **one-shot start gate**, không phải barrier cuối mỗi chunk. Nhiều task có thể hoàn thành trong bất kỳ thứ tự nào; thread chính lấy `Future.get()` khi thu kết quả.
+Tasks wait on the latch before summing their chunk. Once all tasks are submitted, the main thread calls `start.countDown()` to open the gate. This is a **one-shot start gate**, not a barrier after each chunk. Tasks may complete in any order; the main thread collects results via `Future.get()`.
 
-Lưu ý: một latch này **không bảo đảm mọi task cùng bắt đầu đúng một nanosecond**; pool có bốn worker, nên các task còn lại chỉ được chạy khi worker rảnh. Nó cũng không biến chương trình thành benchmark đo đồng bộ chuẩn.
+Note: this latch **does not force all tasks to start at the exact same nanosecond**; the pool has four workers, so remaining tasks start only as workers finish earlier ones. Nor does it make the demo a formal synchronization microbenchmark.
 
-### 10.3. Barrier cho nhiều pha
+### 10.3. Barriers Across Multiple Phases
 
-Một ví dụ thứ hai có:
+A second example has:
 
 ```text
 4 workers.
 4 phases.
-Mỗi worker xử lý một chunk độc lập trong mỗi phase.
-Mỗi phase kết thúc bằng barrier.await().
+Each worker processes an independent chunk per phase.
+Each phase ends with barrier.await().
 ```
 
-Sau 4 pha có 16 lượt worker đi tới barrier và 4 barrier completions. Mỗi worker cộng vào `partials[id]` riêng của mình; cuối cùng thread chính lấy kết quả từ futures và cộng bốn partials. Không có tình huống hai worker cố ý ghi cùng một ô partial.
+Across 4 phases there are 16 barrier arrivals and 4 barrier completions. Each worker adds into its own `partials[id]`; afterward the main thread reads the futures and sums the four partials. Two workers never write to the same partial slot.
 
-**Điều kiện cực quan trọng:** Nếu tạo pool chỉ có **2 threads** nhưng barrier cần **4 parties** và bốn task dài hạn cùng nằm trong pool đó, hai task chạy có thể chờ hai task chưa được scheduled — tạo nguy cơ deadlock/starvation. Demo dùng đúng `workers` thread pool cho đúng `workers` long-lived task tham gia barrier.
+**Critical requirement:** Creating a pool with only **2 threads** while the barrier expects **4 parties** across four long-lived tasks in that pool causes the two running tasks to wait forever for the two unscheduled tasks—a **starvation deadlock**. The demo creates a pool sized to match the `workers` long-lived tasks participating in the barrier.
 
-## 11. Bài toán có giao tiếp: giảm dữ liệu trước khi truyền
+## 11. Communication-Bound Problems: Reduce Before Sending
 
-Trong hệ có nhiều máy, đưa toàn bộ dữ liệu về một coordinator để cộng có thể gây **communication bottleneck**. Một thiết kế tốt hơn:
+Across multiple machines, shipping raw records to a single coordinator to sum creates a **communication bottleneck**. A better design:
 
 ```text
 Map / local process:
@@ -568,162 +568,162 @@ Reduction:
     combine partial sums in a tree
 ```
 
-Nếu mỗi worker có N/P số nguyên 8 byte, gửi toàn bộ dữ liệu về coordinator có thể truyền cỡ `8N` byte. Gửi một số `long` từ mỗi worker có payload chỉ `8P` byte, giảm lượng dữ liệu khi `N>>P`. Đổi lại phải đảm bảo dữ liệu đã được đặt tại worker hợp lý và phép cộng/aggregation có nghĩa.
+If each worker holds N/P 8-byte integers, shipping raw data to the coordinator transfers roughly `8N` bytes. Sending one `long` per worker transfers just `8P` bytes, yielding huge savings when `N>>P`, assuming data is already placed near workers and the aggregation is valid.
 
-### 11.1. Cây truyền không đồng nghĩa 0 overhead
+### 11.1. A Reduction Tree Still Has Overhead
 
-Một reduction tree vẫn có:
+A reduction tree still incurs:
 
-- Serialization hoặc encoding partials.
-- Message startup.
-- Truyền payload qua các link.
-- Đồng bộ phụ thuộc giữa các vòng gộp.
-- Phần kết quả cuối có thể cần **broadcast** ngược lại mọi worker.
-- Cân bằng node và lỗi mạng nếu hệ phân tán thực.
+- Serialization/encoding of partial results.
+- Message startup latency.
+- Link payload transmission.
+- Inter-round dependency synchronization.
+- Possible **broadcast** of the final result back to all workers.
+- Node balancing and network faults in real distributed runs.
 
-Đối với mô hình đơn giản, `P=8` có 7 lần combine, đường găng 3 round. Nếu mỗi round truyền một long 8 byte và alpha/beta cố định, một cận minh họa cho **critical-path communication** là `3*(alpha + 8*beta)` khi không overlap. Tổng payload toàn cây khác số byte trên một đường găng; cần tránh nhầm hai loại chỉ số.
+In the simple model, `P=8` does 7 combines across a 3-round critical path. If each round sends one 8-byte `long` with fixed alpha/beta and no overlap, an illustrative **critical-path communication** bound is `3*(alpha + 8*beta)`. Total bytes across the whole tree differ from bytes along a critical path; keep the two metrics distinct.
 
-### 11.2. Broadcast và all-reduce
+### 11.2. Broadcast and All-Reduce
 
-**Reduce:** thu partials về một root hoặc một nơi sở hữu kết quả.
+**Reduce:** gather and combine partials to one root or owner.
 
-**Broadcast:** phát một giá trị từ root cho các tiến trình khác.
+**Broadcast:** distribute one value from root to all other processes.
 
-**All-reduce:** mọi tiến trình cần kết quả gộp cuối. Nó thường đòi trao đổi nhiều hơn reduce một chiều, tùy thuật toán/tree/ring và topology. Không thể chỉ dùng công thức một-way reduction rồi tuyên bố đã đo all-reduce.
+**All-reduce:** every process receives the final reduced result. It generally requires more communication than one-way reduce depending on tree/ring topology. Never plug numbers from a one-way reduction formula into an all-reduce claim.
 
-Trong môi trường MPI/NCCL/RPC, các collective có thuật toán nội bộ khác nhau; phải đo hoặc mô hình đúng primitive đang sử dụng.
+In MPI, NCCL, or RPC runtimes, collectives use specialized internal algorithms; model or measure the exact primitive in use.
 
-## 12. Overhead của di chuyển dữ liệu và cache
+## 12. Data Movement and Cache Overhead
 
-Ngay cả khi chia task lý tưởng, dữ liệu có thể không ở nơi worker xử lý:
+Even with ideal task splits, data may not live where a worker runs:
 
-- Dữ liệu cache trước đó thuộc lõi khác.
-- Thread di chuyển giữa CPUs, làm mất warm cache.
-- NUMA node remote tốn thêm latency/bandwidth.
-- Cấu trúc dữ liệu theo con trỏ gây nhiều cache misses.
-- Nhiều worker cạnh tranh memory controller.
-- Mỗi task sao chép input lớn vào mảng riêng.
-- Output được ghi vào một shared structure dẫn tới coherence traffic.
+- Data previously cached on another core.
+- Thread migration across CPUs losing warm caches.
+- Remote NUMA node access adding latency and cutting bandwidth.
+- Pointer-chasing data structures causing cache misses.
+- Multiple workers saturating the memory controller.
+- Tasks copying large inputs into private buffers.
+- Outputs written to shared structures generating coherence traffic.
 
-**Giảm task overhead không giải quyết tất cả vấn đề**: một task quá lớn có thể không dùng được P cores; task nhỏ nhưng có locality tốt có thể chạy hiệu quả trong runtime với batching; task vừa cỡ nhưng gửi qua mạng toàn bộ dữ liệu cũng có thể thua xử lý tại nơi dữ liệu đang lưu.
+**Reducing task overhead alone does not fix everything**: overly large tasks underutilize P cores; fine tasks with good locality run well under batching; medium tasks that ship huge payloads over the network can lose to local processing where data already resides.
 
-### 12.1. Tính toán gần dữ liệu
+### 12.1. Compute Near the Data
 
-Một nguyên tắc quan trọng của data locality:
+A foundational data-locality principle:
 
 ```text
 Move computation toward data
 instead of moving huge data toward computation
 ```
 
-Ví dụ trong phân tán, nếu các shard đã chứa dữ liệu, hãy tính partial aggregates tại shard rồi gửi kết quả nhỏ. Trong shared memory, chia mảng theo các đoạn liên tục giúp cache/prefetch tốt hơn so với truy cập vòng quanh các phần tử phân tán.
+In distributed clusters, compute partial aggregates on the shard holding the data and send compact results. In shared memory, assign contiguous slices so hardware prefetchers and caches work efficiently rather than striding randomly across scattered elements.
 
-### 12.2. Không tự nghĩ network là “miễn phí” vì async
+### 12.2. Async Does Not Make Network Transfer Free
 
-Một API gửi bất đồng bộ cho phép **overlap** nhưng không làm mất băng thông hữu hạn hoặc startup latency. Nếu thuật toán chờ `Future.get()` ngay sau mỗi send, nó gần như biến thông điệp async thành synchronous. Để overlap thật, cần có **công việc độc lập** thực thi trong lúc message đang di chuyển.
+Asynchronous send APIs allow **overlap** without eliminating finite bandwidth or startup latency. Calling `Future.get()` immediately after every send turns async messaging back into synchronous stalls. Real overlap requires **independent computation** running while messages are in flight.
 
-## 13. Synchronization correctness: data race, visibility, deadlock
+## 13. Synchronization Correctness: Data Races, Visibility, Deadlock
 
-Hiệu năng chỉ có ý nghĩa nếu kết quả đúng. Ba loại lỗi quan trọng:
+Speed matters only when outputs are correct. Three key failure classes:
 
-### 13.1. Data race
+### 13.1. Data Race
 
-Nếu nhiều worker làm:
+If multiple workers execute:
 
 ```java
 counter++;
 ```
 
-trên cùng biến thường, phép đọc–cộng–ghi không nguyên tử. Có thể mất cập nhật (*lost update*). Nếu không có quan hệ đồng bộ phù hợp, mã còn có vấn đề visibility theo Java Memory Model. **Không sửa bằng cách chạy test nhiều lần và thấy số đúng**.
+on a plain shared variable, read–add–write is non-atomic, causing *lost updates* and visibility errors under the Java Memory Model. **Never "fix" this by running tests repeatedly until the number looks right.**
 
-Giải pháp: lock/atomic phù hợp, hoặc tốt nhất với phép cộng là **worker-local partials rồi reduce**.
+Solutions: proper locks/atomics, or best for summation, **worker-local partials followed by reduction**.
 
-### 13.2. Thiếu happens-before
+### 13.2. Missing Happens-Before
 
-Một worker sửa shared array rồi worker khác đọc mà không có đồng bộ hoặc publication phù hợp có thể đọc trạng thái không như dự tính. `Future.get()`, latch, barrier, lock và volatile/atomic có các cơ chế memory ordering cụ thể. Hãy dùng đúng primitive cho dependency.
+If one worker writes a shared array and another reads it without proper synchronization or safe publication, the reader can observe stale or torn state. `Future.get()`, latches, barriers, locks, and `volatile`/atomics enforce documented memory ordering; choose the right primitive for each dependency.
 
-Không nói barrier “đẩy mọi cache line về RAM vật lý”. Java Memory Model nêu **thứ tự nhìn thấy thao tác**, không hứa một kiến trúc cache vật lý cố định.
+Do not claim a barrier "flushes every cache line to physical RAM." The Java Memory Model specifies **action visibility ordering**, not specific physical cache hardware operations.
 
-### 13.3. Deadlock hoặc thread-pool starvation
+### 13.3. Deadlock or Thread-Pool Starvation
 
-Một task chạy trên pool kích thước 1 rồi submit task thứ hai vào **cùng pool** và gọi `get()` để đợi task thứ hai; task thứ hai không được scheduled vì thread duy nhất đang bị chiếm. Đây là **thread-pool starvation deadlock**.
+If a task running on a size-1 pool submits a child task to **the same pool** and calls `get()` waiting for it, the child can never be scheduled because the lone thread is blocked—a **thread-pool starvation deadlock**.
 
-Tương tự, barrier yêu cầu nhiều parties hơn số task có thể đang chạy là nguy hiểm nếu các task không thể thoát khỏi await. Cần thiết kế pool, dependency và barrier parties nhất quán, hoặc dùng framework fork/join hỗ trợ blocking/dependencies đúng cách.
+Similarly, a barrier requiring more parties than can run concurrently in the pool stalls indefinitely. Keep pool sizing, dependency graphs, and barrier party counts consistent, or use fork/join frameworks designed for nested task dependencies.
 
-### 13.4. Exception trong task không nên bị mất
+### 13.4. Never Drop Task Exceptions
 
-`ExecutorService.submit()` có thể lưu exception của task trong `Future`. Nếu bỏ qua `get()`, chương trình có thể chỉ thấy “chưa có kết quả” mà không biết task đã thất bại. Trong ví dụ, tất cả futures đều được `get()` nên lỗi/exception được báo ra, thay vì âm thầm coi tổng thiếu là kết quả đúng.
+`ExecutorService.submit()` captures exceptions inside the returned `Future`. Ignoring `get()` can mask task failures, leaving incomplete totals looking valid. In the examples, every `Future` is awaited with `get()` so errors surface instead of silently dropping contributions.
 
-## 14. Đo performance song song đúng cách
+## 14. Measuring Parallel Performance Properly
 
-Một mô hình chi phí minh họa khác với một benchmark. Nếu muốn benchmark chính xác trên JVM:
+An illustrative cost model is not a benchmark. For accurate JVM benchmarking:
 
-1. Chọn input đại diện và đủ lớn để không bị startup/JIT chi phối hoàn toàn.
-2. Khởi động/warm-up trước khi đo, phân biệt setup/thread-pool creation và phần việc muốn so.
-3. Dùng công cụ benchmark phù hợp như **JMH** cho microbenchmark khi có thể.
-4. Đảm bảo kết quả được tiêu thụ/kiểm chứng để tránh compiler tối ưu bỏ việc.
-5. Đo nhiều lần, nhiều kích thước và báo phân bố (median/percentiles), không chỉ một số nhỏ nhất.
-6. Giữ nguyên số cores, CPU governor/turbo/thermal, heap, GC, container limits và tải nền.
-7. Đo **T1**, **TP**, speedup, throughput, CPU usage, context switches, task queue và memory/cache traffic nếu có công cụ.
-8. Với mạng, đo alpha/beta thực tế theo message size, concurrency, topology, serialization.
-9. Báo rõ warm/cold cache và placement của dữ liệu.
-10. So sánh **bản tuần tự tốt** với bản song song, không cố làm bản tuần tự kém để có speedup đẹp.
+1. Use representative inputs large enough not to be dominated by startup/JIT.
+2. Warm up before measuring, separating pool creation/setup from steady-state computation.
+3. Use an appropriate harness such as **JMH** for microbenchmarks whenever possible.
+4. Consume or verify outputs so the JIT cannot optimize away dead code.
+5. Run multiple trials across multiple sizes and report distributions (medians/percentiles), not a single minimum.
+6. Hold core counts, CPU governor/turbo/thermals, heap, GC, container limits, and background load constant.
+7. Measure **T1**, **TP**, speedup, throughput, CPU usage, context switches, queue wait, and cache/memory traffic with proper tools.
+8. For networking, measure real alpha/beta across message sizes, concurrency, topology, and serialization.
+9. Report warm vs. cold cache state and data placement.
+10. Compare against a **well-written sequential baseline**, never artificially crippling sequential code to inflate speedup.
 
-### 14.1. Speedup và efficiency
+### 14.1. Speedup and Efficiency
 
-Với cùng công việc đầu vào:
+For the same input workload:
 
 ```text
 speedup(P)    = T1 / TP
 efficiency(P) = speedup(P) / P.
 ```
 
-Nếu `T1=100 ms`, `TP=40 ms` với P=4:
+If `T1=100 ms` and `TP=40 ms` with P=4:
 
 ```text
 speedup = 2.5
 efficiency = 2.5/4 = 0.625 = 62.5%.
 ```
 
-Hiệu quả dưới 100% không tự cho biết **nguồn** chi phí: có thể do serial fraction, sync, memory bandwidth, queueing hoặc workload imbalance. Cần profiling/measurement cụ thể.
+Efficiency below 100% does not pinpoint the **cause**: it could be serial fractions, synchronization, memory bandwidth, queueing, or load skew. Profile and measure directly to identify the bottleneck.
 
-### 14.2. Có thể thấy superlinear speedup?
+### 14.2. Can Superlinear Speedup Happen?
 
-Trong một số phép đo, `speedup(P)>P` xảy ra do input cache fit tốt hơn khi chia, paging khác đi hoặc so bản tuần tự/bản song song có hiệu ứng bộ nhớ khác. Điều đó **không mâu thuẫn** một cận lý tưởng `W/P` nếu mô hình W và đơn vị cost của phép đo đã thay đổi do memory behavior. Trước khi tuyên bố cải tiến thuật toán, cần kiểm tra tính công bằng và thiết kế phép đo.
+Occasionally `speedup(P)>P` appears because smaller partitions fit better in cache, paging changes, or memory behavior shifts between runs. This **does not violate** ideal `W/P` bounds—the effective per-operation cost changed due to memory effects. Audit fairness and measurement design before claiming an algorithmic breakthrough.
 
-### 14.3. Không đo ns thật bằng `toyCostNs`
+### 14.3. Do Not Measure Real Nanoseconds with `toyCostNs`
 
-Trong chương trình minh họa:
+In the demo:
 
 ```text
-toyCostNs = giả định c, tau, b
+toyCostNs = assumed c, tau, b
 ```
 
-Không có lời gọi `System.nanoTime()` để đo hiệu năng. Kết quả luôn giống nhau ở mọi máy vì **chỉ tính mô hình số học**, không phải vì Java chạy với tốc độ không đổi. Dùng các giá trị ấy để **lý giải trade-off**, rồi đo thật riêng nếu cần chọn cấu hình production.
+There are zero `System.nanoTime()` timing measurements. Outputs stay identical on every machine because they **compute an arithmetic formula**, not because Java runs at uniform speed everywhere. Use those values to **reason about trade-offs**, then benchmark separately on production targets.
 
-## 15. Java 17+ độc lập: chia chunk, barrier và mô hình chi phí
+## 15. Standalone Java 17+: Chunking, Barriers, and Cost Model
 
-Tên tệp **`ParallelOverheadDemo.java`**. Mã chỉ dùng Java standard library, không cần Maven hoặc thư viện bên ngoài.
+Filename: **`ParallelOverheadDemo.java`**. Uses only the Java standard library with no Maven or external dependencies.
 
-### 15.1. Những thành phần quan trọng
+### 15.1. Key Components
 
-- `sequentialSum`: oracle tuần tự dùng `long`, phép cộng `Math.addExact`, không làm tràn âm thầm.
-- `parallelChunkSum`: chia mảng thành những chunk liên tục, gửi vào `Executors.newFixedThreadPool(workers)`, dùng `CountDownLatch` làm start gate, cộng `Future<Long>` sau khi task hoàn thành, giải phóng pool.
-- `parallelPhases`: dùng đúng `workers` long-lived tasks trong đúng số thread của pool. Mỗi task xử lý phần việc riêng ở từng pha, đến `CyclicBarrier.await()`; barrier action tăng số lượt complete trong `AtomicInteger`.
-- `modelNanoseconds`: **mô hình chi phí toy**, không phải profiler. Phân biệt số task, wave, phí submit và barrier.
-- `communicationNs`: tính `q*alpha + bytes*beta` với số nguyên kiểm tra overflow.
-- `treeReduce`: mô phỏng tuần tự **DAG reduction hình cây**; không giả vờ đã chạy 8 thread.
-- `randomOracleTests`: 180 mảng ngẫu nhiên, số worker/grain khác nhau, so với oracle; 200 cây reduction trên mảng độ dài lũy thừa của hai, so với tổng tuần tự.
+- `sequentialSum`: sequential oracle using `long` and `Math.addExact` to prevent silent overflow.
+- `parallelChunkSum`: slices the array into contiguous chunks, submits to `Executors.newFixedThreadPool(workers)`, uses `CountDownLatch` as a start gate, aggregates `Future<Long>` results, and shuts down the pool.
+- `parallelPhases`: runs `workers` long-lived tasks on matching pool threads; each task processes its slice per phase, hits `CyclicBarrier.await()`, and a barrier action counts completions in `AtomicInteger`.
+- `modelNanoseconds`: **toy cost model**, not a profiler; distinguishes task counts, waves, submission costs, and barriers.
+- `communicationNs`: computes `q*alpha + bytes*beta` with overflow-checked integers.
+- `treeReduce`: sequential simulation of a **binary tree reduction DAG**; does not pretend to spawn 8 threads.
+- `randomOracleTests`: 180 random arrays across varying workers and grains checked against the oracle, plus 200 power-of-two reduction trees checked against linear summation.
 
-**Hợp đồng của demo:**
+**Demo contracts:**
 
 - `workers>=1`, `grain>=1`.
-- Phép cộng dùng `long`; các giá trị trong ví dụ được chọn để không overflow, và `Math.addExact` phát hiện nếu có.
-- Với `parallelPhases`, kích thước mảng phải chia hết `workers*phases` cho ví dụ căn chỉnh đơn giản này; phiên bản production có thể xử lý chunk cuối không đầy.
-- Bộ dữ liệu được đọc chung, không bị worker sửa, nên không cần copy cả mảng cho mỗi task.
-- Các kết quả in deterministic. **Không in thời gian thực/CPU benchmark**, vì thứ tự scheduling và hiệu năng phụ thuộc môi trường.
+- Addition uses `long`; sample inputs avoid overflow, and `Math.addExact` catches any overflow explicitly.
+- For `parallelPhases`, array length must be divisible by `workers*phases` for clean alignment in this simple example; production code handles ragged final chunks.
+- Input data is shared read-only with no mutations by workers, avoiding per-task array copies.
+- Printed outputs are deterministic. **No real wall-clock/CPU timings are printed**, as scheduling order and hardware speeds vary by environment.
 
-### 15.2. Mã Java chạy đầy đủ
+### 15.2. Complete Runnable Java Code
 
 ```java
 import java.util.*;
@@ -962,16 +962,16 @@ public class ParallelOverheadDemo {
 }
 ```
 
-### 15.3. Biên dịch và chạy
+### 15.3. Compile and Run
 
-Lưu toàn bộ mã thành `ParallelOverheadDemo.java`. Dùng JDK 17 hoặc mới hơn:
+Save the source code as `ParallelOverheadDemo.java`. Use JDK 17 or later:
 
 ```bash
 javac ParallelOverheadDemo.java
 java ParallelOverheadDemo
 ```
 
-**Stdout chính xác trong lần thử với seed đã định:**
+**Exact stdout with the configured seed:**
 
 ```text
 Reference sum: -8, records=4096, workers=4
@@ -986,408 +986,408 @@ Amdahl: serialFraction=0.10, workers=4, idealSpeedup=3.076923
 Random oracle QA: PASS (180 parallel arrays, 200 reduction trees)
 ```
 
-### 15.4. Cách hiểu kết quả
+### 15.4. Interpreting the Output
 
-**Reference sum:** Dãy 4096 phần tử có tổng −8 xác định được bằng phép cộng tuần tự. Dùng cùng một input bất biến để đối chiếu các cách chia task.
+**Reference sum:** The 4,096-element sequence sums deterministically to −8 via sequential addition, serving as an immutable baseline across task splits.
 
-**Grain lines:** Tất cả cách chia đều tạo cùng tổng −8. Số task tương ứng là 4096, 64, 8 và 1. `toyCostNs` là **giá trị từ công thức c=10, tau=200, hai barrier mỗi cái 1000**, không phải thời gian JIT/JVM thực. Đó là thí nghiệm **mô hình lý thuyết**, không phải phép đo tốc độ máy.
+**Grain lines:** All four splits compute the exact same sum −8 across 4,096, 64, 8, and 1 tasks. `toyCostNs` evaluates the **assumed model (`c=10, tau=200`, two barriers of `1000` each)**—not actual JIT/JVM execution time. It is a **theoretical model experiment**, not a hardware speed measurement.
 
-**Four barrier phases:** Đúng 4 worker x 4 pha, 16 lượt worker đến điểm đồng bộ. `completedBarriers=4` được tính bởi action của `CyclicBarrier` và kiểm tra. Tổng vẫn là −8.
+**Four barrier phases:** 4 workers × 4 phases equals 16 synchronization arrivals. `completedBarriers=4` is incremented and checked by `CyclicBarrier`'s barrier action. The sum remains −8.
 
-**Tree reduction:** Hàm `treeReduce` **thực thi tuần tự một mô phỏng cây** với 8 số, kết quả 36. Dòng này ghi **cấu trúc logic** 3 round và 7 combine operations; không có 8 OS threads trong hàm ấy và không phát 7 network messages thật.
+**Tree reduction:** `treeReduce` **sequentially simulates a reduction tree** on 8 numbers, yielding 36. This line summarizes the **logical structure** of 3 rounds and 7 combine operations; the method neither creates 8 OS threads nor sends 7 real network messages.
 
-**Communication:** 17192 ns là **công thức toy** từ 6 startup giả định cùng 4096 bytes payload, không đo đường truyền vật lý. Giá trị 9000+8192 cho phép học cách phân biệt message startup với payload size.
+**Communication:** 17,192 ns is a **toy formula** combining 6 assumed startups and 4,096 payload bytes, measuring no physical wire. The split `9000 + 8192` illustrates separating message startup overhead from payload transfer cost.
 
-**Amdahl:** Speedup lý tưởng 3.076923 với s=10% và 4 workers, chưa tính overhead thực. Không dùng nó để khẳng định chương trình Java đã chạy nhanh hơn 3.076923 lần.
+**Amdahl:** Ideal speedup is 3.076923 for `s=10%` and 4 workers, ignoring real overhead. Never claim this proves the Java program ran 3.076923× faster.
 
-**Random oracle QA:** 180 mảng random, độ dài 0..300, nhiều grain và số worker, mọi kết quả cộng song song đúng oracle tuần tự. Thêm 200 phép giảm cây với số phần tử là lũy thừa của hai, đều khớp phép cộng tuyến tính. Các kiểm thử này chứng minh cài đặt trong mẫu **đúng trên các trường hợp đã thử**, không chứng minh mọi lời gọi trên mọi hệ thống tự động nhanh hơn tuần tự.
+**Random oracle QA:** 180 random arrays of length 0..300 across varied grains and worker counts match the sequential oracle, plus 200 power-of-two tree reductions match linear summation. These tests confirm **correctness on tested cases**, not that every parallel call runs faster than sequential execution on all machines.
 
-## 16. Phân tích độ phức tạp của mã Java
+## 16. Complexity Analysis of the Java Code
 
-Gọi N là số phần tử, g là grain, K=`ceil(N/g)`, P là số worker.
+Let N be element count, g grain size, `K = ceil(N/g)`, and P worker count.
 
 ### 16.1. `parallelChunkSum`
 
-Phần tính toán thực sự:
+Useful computation:
 
 ```text
-O(N) tổng số phép đọc/cộng hữu ích.
+O(N) total useful reads/additions.
 ```
 
-Số task được tạo và số future:
+Tasks and `Future`s created:
 
 ```text
 K = ceil(N/g).
 ```
 
-Một mô hình bậc lớn cho overhead tạo task và thu kết quả:
+Asymptotic model for task creation and result collection overhead:
 
 ```text
-O(K) tác vụ và Future objects.
+O(K) tasks and Future objects.
 ```
 
-Bộ nhớ phụ bên ngoài mảng đầu vào:
+Auxiliary space beyond input array:
 
 ```text
-O(K + P) cho futures, task metadata và worker state,
+O(K + P) for futures, task metadata, and worker state,
 ```
 
-bỏ qua chi phí stack/pool, runtime/GC thực. Vì tất cả partial được cộng vào một biến thread chính, không tạo một array kết quả kích thước N trừ khi K gần N. Với g=1, K=N nên memory task metadata có thể đáng kể.
+ignoring JVM thread stacks and GC internals. Because partials accumulate into one main-thread scalar, no length-N output array is needed unless K approaches N. When `g=1`, `K=N`, making task metadata substantial.
 
-**Thời gian lý tưởng** khi chia đều N phép cộng:
+**Ideal time** when N additions divide evenly:
 
 ```text
 O(N/P + K)
 ```
 
-nếu coi tạo/thu K task là công việc tuần tự O(K) và đồng bộ bỏ qua các hằng số. Trong thực tế scheduler, memory bandwidth, contention và khác biệt task durations làm thời gian khác; **không tuyên bố Big-O này là thời gian wall-clock chính xác**. Mã tạo lại pool cho từng lần gọi (để dễ chạy độc lập), vì vậy thời gian thật còn có **pool startup/shutdown overhead**; hệ production thường tái sử dụng pool.
+treating submitting/collecting K tasks as O(K) sequential overhead and omitting barrier constants. In reality, scheduler overhead, memory bandwidth, contention, and uneven runtimes alter actual time; **never present this big-O as exact wall-clock runtime**. The demo also creates a fresh pool per call for standalone clarity, incurring **pool startup/shutdown overhead** that production systems amortize by reusing pools.
 
 ### 16.2. `parallelPhases`
 
-Có `P` long-lived task, mỗi task thực hiện `phases` đoạn với tổng N record. Các worker ghi phần riêng. Số lượt barrier arrival:
+Creates `P` long-lived tasks, each running `phases` segments covering N records total, writing to private slots. Barrier arrivals:
 
 ```text
 P * phases
 ```
 
-và số barrier completion:
+and barrier completions:
 
 ```text
 phases.
 ```
 
-Tổng công việc tính vẫn O(N); số pha tăng có thể tạo overhead đồng bộ `O(phases)` lần trên mỗi worker, nhưng nếu mỗi pha có rất ít work thì overhead sẽ trội hơn.
+Total compute remains O(N); increasing phases incurs `O(phases)` synchronization overhead per worker, which dominates if per-phase work is tiny.
 
 ### 16.3. `treeReduce`
 
-Với n là lũy thừa hai:
+For power-of-two n:
 
 ```text
-work: n-1 phép cộng.
-span của DAG: log2(n) rounds.
+work: n-1 additions.
+DAG span: log2(n) rounds.
 ```
 
-Cài đặt `treeReduce` trong Java là **sequential simulation** của cây:
+The Java `treeReduce` implementation is a **sequential simulation** of that tree:
 
 ```text
 time executed by this method: O(n),
-space: O(n) do clone array.
+space: O(n) due to cloning the array.
 ```
 
-Không được lấy span `O(log n)` của DAG rồi báo rằng hàm Java này tự chạy trong `O(log n)` thời gian trên **một thread**.
+Never take the DAG's `O(log n)` span and claim this single-threaded Java simulation runs in `O(log n)` time.
 
-### 16.4. `modelNanoseconds` và `communicationNs`
+### 16.4. `modelNanoseconds` and `communicationNs`
 
-Hai hàm tính công thức số học, nên O(1) về số phép toán (trong mô hình số nguyên long 64-bit cố định). Chúng dùng `Math.multiplyExact` và `Math.addExact` để phát hiện overflow thay vì âm thầm trả chi phí âm. Đầu ra **số học của mô hình**, không đo hardware.
+Both evaluate closed-form arithmetic formulas in O(1) operations (within 64-bit `long`). They use `Math.multiplyExact` and `Math.addExact` to catch overflow rather than silently returning negative costs. Their outputs are **modeled arithmetic**, not hardware measurements.
 
-## 17. Chứng minh tính đúng của chia chunk và reduction
+## 17. Proof of Correctness for Chunking and Reduction
 
-### 17.1. Phủ hết đúng một lần
+### 17.1. Exact Once-Per-Element Coverage
 
-Với `grain=g>0`, các chunk có dạng:
+For `grain=g>0`, chunks have the form:
 
 ```text
 [0,g), [g,2g), [2g,3g), ...
 ```
 
-với biên cuối được giới hạn bởi N:
+with the final endpoint clamped at N:
 
 ```text
-[lo,min(lo+g,N)).
+[lo, min(lo+g, N)).
 ```
 
-Các chunk **không chồng lấn**, và hợp tất cả chunk bằng `[0,N)`. Vì vậy mỗi phần tử được xử lý **đúng một lần** trong một task.
+Chunks are **non-overlapping**, and their union covers `[0,N)`. Every element is therefore processed **exactly once** by one task.
 
-### 17.2. Tính đúng của tổng
+### 17.2. Sum Correctness
 
-Mỗi task tính tổng giá trị trong chunk của mình bằng `long`. Tổng các kết quả chunk bằng tổng toàn dãy do tính kết hợp của phép cộng số nguyên toán học, với điều kiện không xảy ra overflow. Mã dùng `Math.addExact` để **phát hiện và báo lỗi** nếu phạm vi long không chứa tổng trung gian. Trong dữ liệu test, các giá trị nhỏ nên không có overflow.
+Each task sums its chunk in `long`. Summing chunk totals equals the overall sum by mathematical associativity of integer addition, provided no overflow occurs. `Math.addExact` **detects and rejects** overflow if intermediate sums exceed `long` bounds. In the test datasets, values are small enough that no overflow occurs.
 
-Các future được duyệt theo thứ tự gửi task để tạo output deterministic, nhưng các task **có thể hoàn thành khác thứ tự**. Tính đúng của kết quả không dựa vào thứ tự hoàn thành.
+Futures are summed in submission order for deterministic output, though tasks **may finish out of order**. Correctness never depends on completion order.
 
-### 17.3. Đồng bộ visibility
+### 17.3. Synchronization Visibility
 
-Các task trong `parallelChunkSum` chỉ đọc `data` bất biến và tạo kết quả local, nên không tranh ghi vào cùng vị trí. Kết quả từ `Callable` được lấy qua `Future.get()` sau khi task hoàn tất; dữ liệu công bố theo hợp đồng Future có quan hệ visibility phù hợp. Trong `parallelPhases`, mỗi `partials[id]` chỉ được ghi bởi worker id tương ứng; thread chính đọc sau khi mọi future đã hoàn thành.
+Tasks in `parallelChunkSum` only read immutable `data` and build private `local` sums, avoiding write conflicts. `Callable` results flow through `Future.get()` after task completion, providing documented visibility guarantees. In `parallelPhases`, each `partials[id]` is written solely by worker `id`; the main thread reads `partials` only after all futures complete.
 
-**Điều kiện ngoại lệ:** Nếu có thread bên ngoài sửa `data` đồng thời mà không đồng bộ, lập luận “input bất biến” không còn đúng. Cần snapshot hoặc cơ chế publication/lock phù hợp.
+**Exception condition:** If an external thread mutates `data` concurrently without synchronization, the "immutable input" premise fails. Use an immutable snapshot, publication protocol, or locking.
 
-### 17.4. Tính đúng của cây reduction
+### 17.4. Reduction Tree Correctness
 
-Ở mức `stride=s`, mỗi vị trí đầu nhóm `i` giữ tổng của các phần tử trong đoạn độ dài s đã gộp từ các mức trước. Gộp `work[i]` với `work[i+s]` tạo tổng đoạn độ dài 2s. Quy nạp theo s=1,2,4,... tới n/2 chứng minh `work[0]` cuối là tổng n phần tử. Số phép gộp n−1 và số mức log2 n khi n là lũy thừa hai.
+At `stride=s`, each group-head index `i` holds the sum of s elements merged in prior levels. Combining `work[i]` and `work[i+s]` yields the sum of a 2s-length segment. Induction over `s=1,2,4,...,n/2` proves `work[0]` finishes as the sum of all n elements, using `n−1` additions across `log2 n` levels when n is a power of two.
 
-## 18. Thiết kế chiến lược giảm overhead
+## 18. Overhead Reduction Strategies
 
-### 18.1. Giảm số task và tái sử dụng worker
+### 18.1. Cut Task Count and Reuse Workers
 
-Thay vì tạo một task cho mỗi record:
+Instead of one task per record:
 
 ```text
 task per chunk.
 ```
 
-Chọn grain đủ lớn để task chạy nhiều phép hữu ích. Dùng thread pool/ForkJoinPool phù hợp, tránh tạo và hủy thread trên mỗi thao tác. Nếu cần chia load động, để K nhiều hơn P nhưng không khổng lồ so với work hữu ích.
+Pick a grain large enough for substantial useful work per task. Reuse an appropriately sized thread pool or `ForkJoinPool` rather than creating and tearing down threads per call. When dynamic load balancing is required, keep K larger than P without exploding relative to useful work.
 
-### 18.2. Giảm chờ đồng bộ
+### 18.2. Reduce Synchronization Waits
 
-Dùng local partial results, giảm critical sections, chỉ đặt barrier ở ranh giới dependency. Nếu phụ thuộc có thể biểu diễn bằng futures/dag task dependencies thì tránh global barrier buộc worker không liên quan cũng phải chờ.
+Use worker-local partial results, shrink critical sections, and place barriers strictly at dependency boundaries. When dependencies can be expressed via futures or DAG tasks, avoid global barriers that stall unrelated workers.
 
-### 18.3. Giảm data movement
+### 18.3. Minimize Data Movement
 
-Tính toán tại nơi dữ liệu đã có, dùng contiguous chunks, hạn chế copy, gom message nhỏ, local aggregation trước khi gửi. Nếu cần truyền nhiều dữ liệu, có thể gửi theo batch và xử lý pipeline để overlap nhưng phải kiểm soát backpressure.
+Compute near where data lives, access contiguous chunks, reduce array copies, batch small messages, and aggregate locally before transmitting. For large transfers, batching and pipelining can overlap transfer with compute while controlling backpressure.
 
-### 18.4. Chống load imbalance
+### 18.4. Mitigate Load Imbalance
 
-Dùng dynamic scheduling/work stealing khi duration của công việc khó dự đoán. Với lượng việc đều và dữ liệu liên tục, static partitions có thể đơn giản và hiệu quả hơn. Đừng chỉ xem số task đã hoàn thành; đo thời gian worker idle và phase max.
+Use dynamic scheduling or work stealing when task durations vary unpredictably. When per-item costs are uniform and memory is contiguous, static partitions are simpler and faster. Do not look only at completed task count; inspect worker idle time and slowest-worker phase duration.
 
-### 18.5. Tránh oversubscription
+### 18.5. Avoid Oversubscription
 
-Nếu máy chỉ có 8 logical CPU cores mà tạo hàng trăm CPU-bound threads đồng thời, context switching và cache contention có thể làm chậm. Có thể nhiều thread vẫn phù hợp cho I/O-bound workloads, nhưng với CPU-bound hãy chọn P theo tài nguyên thực và workload, không dùng một hằng số áp dụng mọi hệ.
+If a machine has 8 logical CPU cores and you launch hundreds of CPU-bound threads concurrently, context switching and cache thrashing slow throughput. Higher thread counts can fit I/O-bound workloads, whereas CPU-bound tasks should size P to real cores and resource limits rather than a magic constant.
 
-## 19. Các lỗi phổ biến
+## 19. Common Mistakes
 
-1. Cho rằng chia một vòng lặp thành P task thì thời gian chắc chắn giảm đúng P lần.
-2. Nhầm số task với số OS thread.
-3. Coi `pool.submit()` hoàn toàn miễn phí.
-4. Tạo một task cho mỗi phép cộng đơn giản mà không tính scheduling overhead.
-5. Tạo một task khổng lồ rồi mong nhiều worker cùng xử lý nó.
-6. Quên số task K=`ceil(N/g)` và chunk cuối có thể ngắn hơn g.
-7. Đếm dữ liệu trùng/thiếu ở ranh giới chunk.
-8. Quên join hoặc lấy `Future.get()` trước khi đọc kết quả task.
-9. Bỏ exception trong task rồi dùng tổng chưa hoàn chỉnh.
-10. Dùng `globalCounter++` từ nhiều thread không đồng bộ.
-11. Thay lock/atomic bằng biến thường mà không có quan hệ happens-before đúng.
-12. Dùng lock cho từng record dù có thể local aggregate rồi reduce.
-13. Cho rằng atomic contended sẽ scale tuyến tính.
-14. Coi barrier là miễn phí khi P tăng.
-15. Thêm barrier sau mọi thao tác nhỏ, làm thời gian đợi chiếm phần lớn.
-16. Tính thời gian một pha bằng trung bình worker thay vì worker chậm nhất.
-17. Tạo barrier đợi P parties nhưng pool không thể cho đủ P task chạy.
-18. Submit task con vào fixed pool đang bị chiếm hết rồi block đợi task con.
-19. Không có chính sách xử lý interruption/broken barrier.
-20. Coi cache-coherence traffic bằng 0 vì các thread ở cùng máy.
-21. Không phân biệt true sharing với false sharing.
-22. Nói false sharing làm sai kết quả thay vì làm xấu performance.
-23. Tuyên bố một array layout JVM chắc chắn cùng cache line mà không đo.
-24. Bỏ giới hạn memory bandwidth khi tăng số worker.
-25. Coi `alpha` và `beta` là hằng số chung cho mọi network/hardware.
-26. Đánh đồng số thông điệp với tổng byte đã truyền.
-27. Bỏ chi phí startup của hàng nghìn message nhỏ.
-28. Gộp mọi message thành một batch cực lớn mà bỏ latency deadline.
-29. Dùng công thức truyền thông nối tiếp khi network và compute thực sự overlap mà không điều chỉnh.
-30. Coi shared-memory array access như một RPC trên mạng.
-31. Coi all-reduce có chi phí y hệt reduce một chiều.
-32. Quên output serialization và truyền dữ liệu result.
-33. Nhầm P−1 tổng combine operations với log2 P vòng trên đường găng.
-34. Gọi sequential tree simulation là chương trình dùng P threads thật.
-35. Báo `T_P=W/P` như đẳng thức mà bỏ span.
-36. Không phân biệt Amdahl fixed-size với Gustafson scaled-size.
-37. Bỏ serial fraction khi dự đoán speedup với P rất lớn.
-38. Coi work stealing luôn giải quyết mọi imbalance miễn phí.
-39. Không xét locality khi task bị đưa tới worker/NUMA node khác.
-40. Coi kết quả toy `modelNanoseconds` là số nanosecond JVM đã đo.
-41. Đo microbenchmark một lần với input quá nhỏ rồi chốt grain tối ưu.
-42. Không kiểm soát JIT warm-up, GC, CPU frequency và tải nền.
-43. Dùng một bản tuần tự cố tình kém để báo speedup “ấn tượng”.
-44. Bỏ qua pool creation/shutdown overhead khi so các hàm demo.
-45. Coi speedup >P đo trên máy thật là chứng minh phá cận W/P trong cùng mô hình.
-46. Không thử N=0, chunk cuối, số task ít hơn worker và nhiều worker/grain.
-47. Dùng `int` cho tổng lớn và để overflow.
-48. Không đối chiếu kết quả song song với oracle tuần tự độc lập.
-49. Không kiểm tra exception/task cancellation khi có timeout.
-50. Tuyên bố chương trình song song đúng chỉ vì một lần chạy cho kết quả kỳ vọng.
+1. Assuming splitting a loop into P tasks guarantees an exact P× speedup.
+2. Confusing task count with OS thread count.
+3. Treating `pool.submit()` as completely free.
+4. Spawning one task per tiny addition while ignoring scheduling overhead.
+5. Spawning one giant monolithic task and expecting multiple workers to split it automatically.
+6. Forgetting `K = ceil(N/g)` and that the final chunk can be shorter than g.
+7. Double-counting or dropping elements at chunk boundaries.
+8. Forgetting `join()` or `Future.get()` before reading task outputs.
+9. Swallowing task exceptions and returning an incomplete sum.
+10. Running `globalCounter++` across threads without synchronization.
+11. Replacing locks/atomics with plain variables lacking happens-before edges.
+12. Locking per record when local aggregation followed by reduction works.
+13. Assuming contended atomics scale linearly.
+14. Treating barriers as free as P grows.
+15. Placing barriers after every tiny operation, turning wait time into the dominant cost.
+16. Estimating phase duration by average worker time instead of the slowest worker.
+17. Creating a P-party barrier inside a pool unable to schedule P concurrent tasks.
+18. Submitting child tasks into a saturated fixed pool and blocking on them (starvation deadlock).
+19. Lacking handling for thread interruption or `BrokenBarrierException`.
+20. Assuming cache-coherence traffic is zero because threads share a machine.
+21. Confusing true sharing with false sharing.
+22. Claiming false sharing corrupts data rather than hurting performance.
+23. Asserting JVM array layouts share/avoid cache lines without empirical evidence.
+24. Ignoring memory bandwidth saturation as worker counts climb.
+25. Treating `alpha` and `beta` as universal hardware constants.
+26. Equating message count with total bytes transferred.
+27. Ignoring startup latency across thousands of small messages.
+28. Batching everything into one huge message while violating latency SLAs.
+29. Using serial communication formulas unchanged when network and compute genuinely overlap.
+30. Treating shared-memory array reads like network RPCs.
+31. Assuming all-reduce costs the exact same as one-way reduce.
+32. Forgetting output serialization and result-return traffic.
+33. Confusing `P−1` total combines with `log2 P` critical-path rounds.
+34. Calling a sequential tree simulation a real P-thread program.
+35. Presenting `T_P=W/P` as an equality while ignoring span.
+36. Conflating Amdahl's fixed-size scaling with Gustafson's scaled-size model.
+37. Omitting the serial fraction when projecting speedup at huge P.
+38. Assuming work stealing fixes all imbalance at zero cost.
+39. Ignoring cache/NUMA locality losses when migrating tasks.
+40. Treating toy `modelNanoseconds` outputs as measured JVM nanoseconds.
+41. Running a single tiny microbenchmark to pick an "optimal" grain.
+42. Failing to control JIT warm-up, GC, CPU frequency scaling, and background load.
+43. Comparing against an artificially slow sequential baseline to inflate speedup.
+44. Ignoring pool creation/shutdown overhead across demo comparisons.
+45. Claiming measured `speedup > P` refutes `W/P` in the same fixed-cost model.
+46. Skipping tests for `N=0`, ragged final chunks, fewer tasks than workers, and varied worker/grain pairs.
+47. Using `int` for large sums and overflowing silently.
+48. Failing to validate parallel outputs against an independent sequential oracle.
+49. Failing to test exception propagation or cancellation on timeouts.
+50. Declaring a parallel program correct because one run printed the right answer.
 
-## 20. Bài tập tự luyện có đáp án
+## 20. Self-Practice Exercises with Answers
 
-**Bài 1.** Work W là gì?
+**Exercise 1.** What is work W?
 
-**Đáp án:** Tổng lượng công việc (tổng cost các nút DAG); thường đồng nhất với chi phí một lịch thực thi tuần tự tương đương.
+**Answer:** Total computation (sum of DAG node costs), typically matching the cost of an equivalent sequential schedule.
 
-**Bài 2.** Span S là gì?
+**Exercise 2.** What is span S?
 
-**Đáp án:** Chi phí của đường phụ thuộc dài nhất trong DAG, còn gọi critical path.
+**Answer:** Cost of the longest dependency path in the DAG, also called the critical path.
 
-**Bài 3.** Với W=120 đơn vị, P=4, cận dưới thời gian do work là bao nhiêu?
+**Exercise 3.** With W=120 units and P=4, what is the work-based time lower bound?
 
-**Đáp án:** `W/P=30`.
+**Answer:** `W/P=30`.
 
-**Bài 4.** Nếu W=120, S=50, P=4, cận dưới nào mạnh nhất?
+**Exercise 4.** If W=120, S=50, P=4, what is the tightest lower bound?
 
-**Đáp án:** `max(120/4,50)=50`.
+**Answer:** `max(120/4,50)=50`.
 
-**Bài 5.** Work/span parallelism khi W=1000, S=100?
+**Exercise 5.** Work/span parallelism when W=1000, S=100?
 
-**Đáp án:** `W/S=10`.
+**Answer:** `W/S=10`.
 
-**Bài 6.** Nếu s=0.10 và P=4, speedup Amdahl lý tưởng?
+**Exercise 6.** If s=0.10 and P=4, what is ideal Amdahl speedup?
 
-**Đáp án:** `1/(0.1+0.9/4)≈3.076923`.
+**Answer:** `1/(0.1+0.9/4)≈3.076923`.
 
-**Bài 7.** Với s=0.10, speedup Amdahl khi P vô hạn có cận bao nhiêu?
+**Exercise 7.** With s=0.10, what is Amdahl's limit as P→∞?
 
-**Đáp án:** `1/s=10`.
+**Answer:** `1/s=10`.
 
-**Bài 8.** Định luật Gustafson thường xét thay đổi gì so với Amdahl?
+**Exercise 8.** What changes in Gustafson's law compared with Amdahl's law?
 
-**Đáp án:** Bài toán có thể được scale lớn hơn khi tăng P, thay vì giữ workload cố định.
+**Answer:** Problem size scales up with P rather than holding total workload fixed.
 
-**Bài 9.** N=4096, grain=64, số task?
+**Exercise 9.** N=4096, grain=64: how many tasks?
 
-**Đáp án:** `ceil(4096/64)=64`.
+**Answer:** `ceil(4096/64)=64`.
 
-**Bài 10.** N=4096, grain=1, số task?
+**Exercise 10.** N=4096, grain=1: how many tasks?
 
-**Đáp án:** 4096.
+**Answer:** 4,096.
 
-**Bài 11.** N=4096, grain=4096, có thể chia task cho 4 worker chạy cùng lúc không?
+**Exercise 11.** N=4096, grain=4096: can 4 workers run this task simultaneously?
 
-**Đáp án:** Chỉ có một task, nên trong mô hình task không bị chia nhỏ chỉ một worker có hữu ích; ba worker còn lại không xử lý cùng task ấy.
+**Answer:** There is only one task, so in an indivisible-task model only one worker does useful work while the other three stay idle.
 
-**Bài 12.** Tại sao grain quá nhỏ có thể làm chậm?
+**Exercise 12.** Why can too small a grain slow execution down?
 
-**Đáp án:** Có nhiều task, queue/future/scheduling overhead có thể lớn hơn tính toán hữu ích.
+**Answer:** Too many tasks inflate queue, `Future`, and scheduling overhead beyond useful computation.
 
-**Bài 13.** Grain quá lớn gây nguy cơ nào?
+**Exercise 13.** What hazard does too large a grain pose?
 
-**Đáp án:** Ít task, load imbalance và giảm khả năng dùng nhiều worker.
+**Answer:** Too few tasks cause load imbalance and fail to utilize available workers.
 
-**Bài 14.** `Executors.newFixedThreadPool(4)` và `submit()` 1000 lần tạo 1000 thread không?
+**Exercise 14.** Do `Executors.newFixedThreadPool(4)` and 1,000 `submit()` calls spawn 1,000 threads?
 
-**Đáp án:** Không; gửi 1000 task vào pool tối đa bốn worker threads.
+**Answer:** No; 1,000 tasks are queued onto a pool of at most four worker threads.
 
-**Bài 15.** Nếu lock được lấy cho từng phần tử trong một vòng 1 triệu record, có thể tối ưu thế nào?
+**Exercise 15.** If a lock is acquired per record in a 1-million-record sum loop, how can it be improved?
 
-**Đáp án:** Cộng local theo worker rồi hợp nhất partial sums, giảm số lần tranh lock.
+**Answer:** Accumulate locally per worker and merge partial sums at the end, slashing lock contention.
 
-**Bài 16.** `counter++` trên biến thường shared giữa các workers có an toàn không?
+**Exercise 16.** Is `counter++` on a plain shared variable safe across workers?
 
-**Đáp án:** Không, vì read-modify-write không atomic và có data race/visibility issues.
+**Answer:** No, because read-modify-write is non-atomic and suffers data races and visibility bugs.
 
-**Bài 17.** Atomic contended có luôn scale tuyến tính?
+**Exercise 17.** Do contended atomics always scale linearly?
 
-**Đáp án:** Không; nhiều workers cập nhật cùng một cache line có thể tranh chấp và serialize.
+**Answer:** No; multiple workers updating one cache line contend and serialize.
 
-**Bài 18.** Nếu một pha có worker times [3,5,12,4], chưa tính barrier, duration tối thiểu?
+**Exercise 18.** If a phase has worker times `[3,5,12,4]`, excluding barrier overhead, what is its minimum duration?
 
-**Đáp án:** 12 đơn vị vì tất cả phải đợi worker chậm nhất.
+**Answer:** 12 units, since everyone waits for the slowest worker.
 
-**Bài 19.** Bốn workers qua bốn phases, tổng barrier arrivals?
+**Exercise 19.** Four workers across four phases: total barrier arrivals?
 
-**Đáp án:** 16 arrivals, và 4 barrier completions nếu mọi phase thành công.
+**Answer:** 16 arrivals, and 4 barrier completions if every phase succeeds.
 
-**Bài 20.** `CountDownLatch` khác `CyclicBarrier` thế nào?
+**Exercise 20.** How does `CountDownLatch` differ from `CyclicBarrier`?
 
-**Đáp án:** Latch là cổng đếm xuống một lần; barrier là điểm hẹn cho số parties cố định, có thể tái sử dụng theo nhiều pha.
+**Answer:** A latch is a one-shot countdown gate; a barrier is a reusable multi-phase rendezvous for a fixed party count.
 
-**Bài 21.** Hai task ghi hai biến khác nhau cùng cache line gây hiện tượng gì?
+**Exercise 21.** Two tasks writing two distinct variables on the same cache line cause what?
 
-**Đáp án:** Có thể gây false sharing (chi phí coherence), không nhất thiết gây data race logic.
+**Answer:** Potential false sharing (coherence traffic overhead), without necessarily creating a logical data race.
 
-**Bài 22.** Một thông điệp 1000 byte có chi phí theo alpha–beta?
+**Exercise 22.** What is the alpha–beta cost of a 1,000-byte message?
 
-**Đáp án:** `alpha + 1000*beta`.
+**Answer:** `alpha + 1000*beta`.
 
-**Bài 23.** q thông điệp tổng D byte không overlap có tổng communication toy time?
+**Exercise 23.** Non-overlapping communication toy time for q messages totaling D bytes?
 
-**Đáp án:** `q*alpha + D*beta`.
+**Answer:** `q*alpha + D*beta`.
 
-**Bài 24.** q=6, D=4096, alpha=1500ns, beta=2ns/byte, tính kết quả?
+**Exercise 24.** q=6, D=4096, alpha=1500 ns, beta=2 ns/byte: compute the total.
 
-**Đáp án:** `9000+8192=17192 ns` theo mô hình đã đặt.
+**Answer:** `9000+8192=17192 ns` in that model.
 
-**Bài 25.** Vì sao gửi 1000 message 8 byte có thể đắt hơn 10 message 800 byte?
+**Exercise 25.** Why can 1,000 8-byte messages cost far more than 10 800-byte messages?
 
-**Đáp án:** Tổng payload bằng nhau nhưng số startup alpha lớn hơn rất nhiều ở phương án 1000 message.
+**Answer:** Total payload bytes match, yet the 1,000-message plan pays startup latency `alpha` 100× more often.
 
-**Bài 26.** Gộp message có thể gây mặt trái gì?
+**Exercise 26.** What downside can message batching introduce?
 
-**Đáp án:** Tăng độ trễ chờ đủ batch, memory buffering và giảm tính phản hồi.
+**Answer:** Higher delay waiting for batches to fill, extra buffering memory, and worse tail responsiveness.
 
-**Bài 27.** Shared-memory threads có nhất thiết truyền message RPC khi đọc cùng một mảng không?
+**Exercise 27.** Must shared-memory threads send RPC messages to read the same array?
 
-**Đáp án:** Không; chúng cùng address space, nhưng vẫn chịu cache/coherence/memory bandwidth costs.
+**Answer:** No; they share an address space, though they still incur cache, coherence, and memory-bandwidth costs.
 
-**Bài 28.** Cây reduction tám phần tử có bao nhiêu phép combine?
+**Exercise 28.** How many combines are in an eight-element reduction tree?
 
-**Đáp án:** 7.
+**Answer:** 7.
 
-**Bài 29.** Span logic của cây reduction tám phần tử cân bằng?
+**Exercise 29.** Logical span of a balanced eight-element reduction tree?
 
-**Đáp án:** `log2(8)=3` vòng cộng.
+**Answer:** `log2(8)=3` addition rounds.
 
-**Bài 30.** Cây reduction trên P tiến trình có P−1 message tổng nhưng path log P. Có mâu thuẫn không?
+**Exercise 30.** A reduction tree on P processes sends P−1 messages total yet has a log P path. Any contradiction?
 
-**Đáp án:** Không; tổng công việc/messages khác critical-path rounds.
+**Answer:** No; total message/operation work differs from critical-path rounds.
 
-**Bài 31.** Mỗi worker gửi một `long` thay vì toàn bộ dữ liệu có lợi gì?
+**Exercise 31.** Why send one `long` per worker instead of all raw records?
 
-**Đáp án:** Có thể giảm payload từ cỡ O(N) record xuống O(P) partial values khi phép tổng hợp phù hợp.
+**Answer:** Reduces payload from O(N) records to O(P) partial sums when the aggregation allows local reduction.
 
-**Bài 32.** Speedup và efficiency được định nghĩa thế nào?
+**Exercise 32.** How are speedup and efficiency defined?
 
-**Đáp án:** `speedup=T1/TP`, `efficiency=speedup/P` cùng workload.
+**Answer:** `speedup=T1/TP`, `efficiency=speedup/P` on identical workload.
 
-**Bài 33.** T1=100ms, T4=40ms thì speedup/efficiency?
+**Exercise 33.** T1=100 ms, T4=40 ms: what are speedup and efficiency?
 
-**Đáp án:** 2.5 và 62.5%.
+**Answer:** 2.5 and 62.5%.
 
-**Bài 34.** Toy grain=1 cho 831440ns, grain=512 cho 13840ns có chứng minh wall-clock Java nhanh đúng tỷ lệ này không?
+**Exercise 34.** Does toy `grain=1` giving 831,440 ns vs. `grain=512` giving 13,840 ns prove real Java wall-clock scales by that exact ratio?
 
-**Đáp án:** Không; đó là kết quả mô hình với các hằng số giả định, không phải benchmark.
+**Answer:** No; those are modeled outputs from assumed constants, not real benchmarks.
 
-**Bài 35.** Tại sao `Future.get()` quan trọng trong bài cộng song song?
+**Exercise 35.** Why is `Future.get()` essential in parallel summation?
 
-**Đáp án:** Đợi task hoàn thành, lấy giá trị/exceptions và cung cấp quan hệ visibility/happens-before phù hợp.
+**Answer:** Waits for task completion, retrieves results/exceptions, and provides happens-before visibility.
 
-**Bài 36.** Nếu input có độ dài 0, `parallelChunkSum` trả tổng gì?
+**Exercise 36.** If input length is 0, what does `parallelChunkSum` return?
 
-**Đáp án:** Tổng rỗng bằng 0, số task 0 (pool được tạo nhưng không có task).
+**Answer:** Sum 0 with 0 tasks (pool created and shut down with no tasks submitted).
 
-**Bài 37.** Nếu N=10, g=4, các chunk giới hạn nào?
+**Exercise 37.** For N=10, g=4, what are the chunk boundaries?
 
-**Đáp án:** `[0,4)`, `[4,8)`, `[8,10)`.
+**Answer:** `[0,4)`, `[4,8)`, `[8,10)`.
 
-**Bài 38.** Tại sao một `CyclicBarrier(4)` trong pool 2 threads có thể nguy hiểm khi cả bốn task cần chờ barrier?
+**Exercise 38.** Why is `CyclicBarrier(4)` inside a 2-thread pool dangerous when four tasks await the barrier?
 
-**Đáp án:** Hai task đang chạy chờ hai task chưa được scheduled vì pool không có thêm threads, gây starvation deadlock.
+**Answer:** Two running tasks block waiting for two unscheduled tasks that have no free threads, causing starvation deadlock.
 
-**Bài 39.** Work stealing có thể làm giảm chi phí gì và thêm chi phí gì?
+**Exercise 39.** What cost can work stealing reduce, and what cost does it add?
 
-**Đáp án:** Giảm load imbalance/idle time, nhưng thêm overhead lấy task, contention và có thể giảm locality.
+**Answer:** Reduces load imbalance and idle time, while adding steal/deque overhead, contention, and potential locality loss.
 
-**Bài 40.** Nêu ba điều kiện để khẳng định một cấu hình song song hữu ích trong production.
+**Exercise 40.** State three requirements for claiming a parallel configuration helps in production.
 
-**Đáp án:** Kết quả đúng so oracle, speedup đo công bằng trên workload đại diện, và overhead (queue/barrier/communication/bandwidth) được theo dõi để biết nguyên nhân.
+**Answer:** Verified correctness against an oracle, fair speedup measurements on representative workloads, and monitored overhead (queues, barriers, communication, bandwidth) confirming where gains come from.
 
-## 21. Checklist trước khi tối ưu thuật toán song song
+## 21. Pre-Optimization Parallel Algorithm Checklist
 
-- [ ] Có DAG phụ thuộc đúng và phân biệt work W, span S?
-- [ ] Có cận `T_P>=max(W/P,S)` và xác định serial fraction?
-- [ ] Tính đúng N, P, grain g và số task `ceil(N/g)`?
-- [ ] Task có đủ lượng tính toán hữu ích để amortize scheduling?
-- [ ] Có đủ task để cân bằng tải nhưng không tạo hàng triệu task cực nhỏ?
-- [ ] Thread pool được tái sử dụng phù hợp; không nhầm task với thread?
-- [ ] Input được chia không chồng lấn và không bỏ rơi chunk cuối?
-- [ ] Shared writable state có lock/atomic hoặc worker-local reduction đúng?
-- [ ] Barriers chỉ đặt tại dependency boundaries cần thiết?
-- [ ] Số barrier parties khớp số worker task có thể chạy, tránh starvation?
-- [ ] Có xử lý exception, cancellation và interruption khi cần?
-- [ ] Có tính load imbalance theo worker chậm nhất tại mỗi pha?
-- [ ] Có đo queue wait, worker idle, lock contention khi chậm?
-- [ ] Có phân biệt shared-memory với message passing?
-- [ ] Mô hình alpha–beta có tách số message và tổng bytes?
-- [ ] Có xem xét batch size, data locality và overlap?
-- [ ] Có giảm dữ liệu trước khi truyền bằng local aggregation nếu phù hợp?
-- [ ] Có xét cache line sharing, NUMA và memory bandwidth saturation?
-- [ ] Có phân biệt tree work (P−1) với span (log P)?
-- [ ] Có đối chiếu kết quả song song với tuần tự trên cả input cạnh biên?
-- [ ] Các mô hình toy có nhãn **giả định**, không trình bày thành benchmark?
-- [ ] Benchmark thật có kiểm soát JIT, GC, cache, input size và tải nền?
-- [ ] Mọi thay đổi grain/scheduler vẫn bảo toàn tính đúng?
+- [ ] Is the dependency DAG accurate, distinguishing work W and span S?
+- [ ] Are `T_P>=max(W/P,S)` and the serial fraction identified?
+- [ ] Are N, P, grain g, and task count `ceil(N/g)` calculated properly?
+- [ ] Does each task carry enough useful computation to amortize scheduling?
+- [ ] Are there enough tasks for load balance without spawning millions of tiny tasks?
+- [ ] Are thread pools reused cleanly without confusing tasks with threads?
+- [ ] Is input partitioned without overlap and without dropping the tail chunk?
+- [ ] Does shared writable state use proper locks/atomics or worker-local reduction?
+- [ ] Are barriers placed strictly at necessary dependency boundaries?
+- [ ] Do barrier party counts fit concurrent worker capacity, avoiding starvation?
+- [ ] Are exceptions, cancellation, and interruption handled properly?
+- [ ] Is load imbalance analyzed via the slowest worker per phase?
+- [ ] Are queue wait, worker idle time, and lock contention measured when slow?
+- [ ] Are shared-memory costs distinguished from message-passing costs?
+- [ ] Does the alpha–beta model separate message count from total bytes?
+- [ ] Are batch size, data locality, and overlap considered?
+- [ ] Is data reduced locally before transmission where appropriate?
+- [ ] Are cache-line sharing, NUMA, and memory bandwidth saturation evaluated?
+- [ ] Is tree work (P−1) distinguished from span (log P)?
+- [ ] Are parallel results checked against sequential oracles including edge cases?
+- [ ] Are toy models explicitly labeled **illustrative**, never presented as benchmarks?
+- [ ] Do real benchmarks control JIT, GC, caches, input size, and background load?
+- [ ] Do all grain/scheduler tweaks preserve exact correctness?
 
-## Kết luận
+## Conclusion
 
-Hiệu quả của một thuật toán song song phụ thuộc không chỉ vào `P`, mà còn vào **đường găng S**, **số task K**, **độ hạt g**, **số điểm đồng bộ**, **số thông điệp** và **lượng dữ liệu truyền**.
+A parallel algorithm's real efficiency depends not only on `P`, but on **critical path S**, **task count K**, **granularity g**, **synchronization points**, **message count**, and **bytes transferred**.
 
-Những công thức cần nhớ:
+Key formulas to remember:
 
 ```text
 Work–span lower bound:
@@ -1407,6 +1407,6 @@ Simple balanced reduction tree:
     span = ceil(log2 P) levels.
 ```
 
-Khi **g quá nhỏ**, phí tạo/gửi/thu task có thể áp đảo tính toán. Khi **g quá lớn**, số task không đủ dùng hết worker. Barrier buộc các worker chờ người chậm nhất; locks và atomics hot có thể làm đoạn cập nhật bị tuần tự hóa; message quá nhỏ làm tăng startup, còn copy/NUMA/cache-coherence có thể khiến memory-bound tasks không scale.
+When **g is too small**, creating, submitting, and collecting tasks swamps computation. When **g is too large**, too few tasks starve workers. Barriers force everyone to wait for the slowest worker; contended locks and atomics serialize updates; tiny messages multiply startup latency; and copying, NUMA hops, and cache-coherence traffic stall memory-bound workloads.
 
-Kỹ thuật thực hành quan trọng nhất là **đo và tối ưu đúng nguồn overhead**, với chương trình vẫn đúng: dùng local partials và reduction, tăng locality, chia chunk có chủ đích, giảm barriers không cần thiết, gộp messages khi hợp lý, và kiểm thử bằng oracle. Chương trình Java minh họa tất cả số đếm chính xác và cho thấy một **mô hình chi phí** có thể giải thích trade-off; muốn lựa chọn cấu hình chạy thật cần đo trên dữ liệu và hardware mục tiêu.
+The essential engineering discipline is to **measure and eliminate the real bottleneck** while preserving correctness: use local partials and reductions, maximize locality, size chunks deliberately, trim unneeded barriers, batch messages sensibly, and test against independent oracles. The Java program illustrates exact event counts and a **cost model** explaining these trade-offs; choosing production parameters requires measuring on real data and target hardware.

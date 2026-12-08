@@ -1,48 +1,48 @@
-# Alias đọc, alias ghi, is_write_index và chuyển alias nguyên tử
+# Read Aliases, Write Aliases, `is_write_index`, and Atomic Alias Switching
 
-Trong Elasticsearch, **index** là nơi lưu document và những cấu trúc phục vụ tìm kiếm; **alias** là một tên logic trỏ tới một hoặc nhiều index (hoặc trong trường hợp tương ứng, data stream). Ứng dụng gọi alias để tìm kiếm và ghi dữ liệu, còn hệ thống có thể thay đổi index vật lý phía sau. Cơ chế này quan trọng khi đổi mapping/analyzer, tái lập chỉ mục, đưa phiên bản mới vào sử dụng, rollover dữ liệu theo thời gian hoặc thay đổi topology mà không muốn sửa endpoint của ứng dụng.
+In Elasticsearch, an **index** is where documents and search structures are stored; an **alias** is a logical name pointing to one or more indices (or, where applicable, data streams). Applications call the alias to search and write data, while the system can swap the physical index behind it. This mechanism is essential when changing mappings/analyzers, reindexing, rolling out a new version, rolling over time-based data, or changing topology without modifying application endpoints.
 
-Bài thuộc chương **Index và alias** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Trọng tâm là phân biệt **alias đọc**, **alias ghi**, thiết lập **`is_write_index`**, và thực hiện **chuyển alias nguyên tử** an toàn. Các ví dụ dùng REST API; nguyên tắc áp dụng tương tự khi làm việc qua Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Đây cũng là nền tảng cho các chủ đề mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search và quản trị dữ liệu.
+This lesson belongs to the **Indexes and Aliases** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The focus is on distinguishing **read aliases**, **write aliases**, setting **`is_write_index`**, and safely performing **atomic alias switching**. Examples use the REST API; the same principles apply when working via the Elasticsearch Java API Client or Spring Data Elasticsearch. This also forms the foundation for mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, and data governance.
 
-## 1. Index vật lý và alias logic
+## 1. Physical Index and Logical Alias
 
-Giả sử ứng dụng bán hàng đang truy cập index `products-v1`. Một ngày cần đổi kiểu trường hoặc analyzer và tạo index `products-v2`. Nếu client dùng trực tiếp tên `products-v1`, việc chuyển sang index mới buộc ứng dụng thay cấu hình, deploy lại hoặc điều phối nhiều client.
+Suppose a retail application accesses index `products-v1`. One day you need to change a field type or analyzer and create index `products-v2`. If clients reference `products-v1` directly, switching to the new index forces applications to change configurations, redeploy, or coordinate multiple clients.
 
-Thay vì vậy, dùng hai alias ổn định:
+Instead, use two stable aliases:
 
-- **`products-read`**: đích truy vấn `_search` của ứng dụng.
-- **`products-write`**: đích ghi, cập nhật hoặc xóa document.
+- **`products-read`**: the application's `_search` query target.
+- **`products-write`**: the target for indexing, updating, or deleting documents.
 
 ~~~mermaid
 flowchart LR
-    App["Ứng dụng / Java / Spring"] -->|"Search qua products-read"| RA["Alias đọc"]
-    App -->|"Index qua products-write"| WA["Alias ghi"]
-    RA --> V1["products-v1 (index vật lý)"]
+    App["Application / Java / Spring"] -->|"Search via products-read"| RA["Read alias"]
+    App -->|"Index via products-write"| WA["Write alias"]
+    RA --> V1["products-v1 (physical index)"]
     WA --> V1
-    V2["products-v2 (index mới chuẩn bị)"]
-    Switch["Chuyển alias trong một yêu cầu"] -.-> RA
+    V2["products-v2 (new prepared index)"]
+    Switch["Switch aliases in one request"] -.-> RA
     Switch -.-> WA
-    RA -. "Sau cutover" .-> V2
-    WA -. "Sau cutover" .-> V2
+    RA -. "After cutover" .-> V2
+    WA -. "After cutover" .-> V2
 ~~~
 
-**Alias không sao chép document và không tự đồng bộ dữ liệu giữa các index.** Nó là metadata quản lý tên đích. Thay đổi alias rất nhanh so với việc di chuyển hàng triệu document, nhưng chính ứng dụng hoặc quy trình migration vẫn phải bảo đảm dữ liệu ở index mới là đầy đủ.
+**Aliases do not copy documents and do not automatically synchronize data between indices.** An alias is metadata managing target names. Changing an alias is very fast compared to migrating millions of documents, yet the application or migration workflow must still ensure data in the new index is complete.
 
-| Thuộc tính | Index vật lý | Alias |
+| Property | Physical Index | Alias |
 | --- | --- | --- |
-| Chứa shard, mapping, dữ liệu | Có | Không trực tiếp |
-| Có thể dùng trong đường dẫn REST API | Có | Có, với API và cách dùng được hỗ trợ |
-| Một tên có thể bao phủ nhiều index | Không | Có |
-| Thích hợp cho định danh phiên bản | `products-v1`, `products-v2` | `products-read`, `products-write` |
-| Tác dụng khi đổi tên đích | Phải điều chỉnh client nếu gọi trực tiếp | Client giữ alias, admin cập nhật metadata |
+| Contains shards, mappings, data | Yes | Not directly |
+| Can be used in REST API paths | Yes | Yes, with supported APIs and usage |
+| One name can cover multiple indices | No | Yes |
+| Suitable for version identifiers | `products-v1`, `products-v2` | `products-read`, `products-write` |
+| Effect when renaming target | Must update clients if called directly | Clients keep the alias; admin updates metadata |
 
-Để rõ ràng, bài dùng **index alias** (alias trỏ tới index thông thường). Data stream alias có quy tắc ghi riêng, được lưu ý ở phần sau.
+For clarity, this lesson uses **index aliases** (aliases pointing to regular indices). Data stream aliases have separate write rules, noted later.
 
-## 2. Tạo index và hai alias ngay từ đầu
+## 2. Creating an Index and Two Aliases from the Start
 
-Ví dụ dưới đây giả định cluster Elasticsearch đã chạy và REST API được bảo vệ bằng cơ chế xác thực/TLS phù hợp. Gửi các request trong Kibana Dev Tools hoặc một HTTP client được cấp quyền.
+The examples below assume an Elasticsearch cluster is running and the REST API is protected by appropriate authentication/TLS. Send requests in Kibana Dev Tools or an authorized HTTP client.
 
-### 2.1. Tạo index `products-v1`
+### 2.1. Creating Index `products-v1`
 
 ~~~http
 PUT /products-v1
@@ -69,15 +69,15 @@ Content-Type: application/json
 }
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-1. **`products-v1`** là index có mapping và shard thực tế.
-2. **`products-read`** được đặt `is_write_index: false` để tránh vô tình dùng nó làm đích ghi khi đang trỏ vào một index.
-3. **`products-write`** được đặt `is_write_index: true` để xác định tường minh index đang nhận thao tác ghi.
+1. **`products-v1`** is the index holding the actual mapping and shards.
+2. **`products-read`** is set to `is_write_index: false` to prevent accidentally using it as a write target while pointing to an index.
+3. **`products-write`** is set to `is_write_index: true` to explicitly designate the index receiving write operations.
 
-Hai alias hiện cùng trỏ đến `products-v1`, nhưng có mục đích và quy tắc ghi khác nhau. Elasticsearch **không có hai loại đối tượng alias tách biệt tên là “read alias” và “write alias”**; đây là cách đặt tên, phân quyền và cấu hình nghiệp vụ. `is_write_index` là thuộc tính xác định đích ghi khi alias có khả năng tham chiếu nhiều index.
+Both aliases currently point to `products-v1`, yet they have distinct purposes and write rules. Elasticsearch **does not have two separate object types called "read alias" and "write alias"**; this is a naming, authorization, and business configuration pattern. `is_write_index` is the property that identifies the write target when an alias can reference multiple indices.
 
-### 2.2. Ghi qua alias ghi
+### 2.2. Writing via the Write Alias
 
 ~~~http
 PUT /products-write/_doc/p-1001?require_alias=true&refresh=wait_for
@@ -92,11 +92,11 @@ Content-Type: application/json
 }
 ~~~
 
-Elasticsearch nhận đích `products-write`, xác định **write index** là `products-v1` rồi gửi thao tác tới shard phù hợp. Document thực sự nằm trong `products-v1`; alias chỉ đóng vai trò tên đích.
+Elasticsearch receives target `products-write`, resolves the **write index** as `products-v1`, and routes the operation to the appropriate shard. The document actually resides in `products-v1`; the alias acts only as the target name.
 
-Tham số **`require_alias=true`** yêu cầu đích ghi là alias thay vì cho phép dùng trực tiếp một tên index ở những API hỗ trợ tham số này. Nó giúp phát hiện trường hợp client nhập sai alias hoặc vô tình ghi vào index vật lý. Tham số **`refresh=wait_for`** được dùng cho bài lab để chờ dữ liệu xuất hiện trong search; trong tải ghi lớn, nên chọn chiến lược refresh theo yêu cầu hiệu năng và độ trễ.
+The **`require_alias=true`** parameter requires the write target to be an alias rather than allowing a physical index name directly on APIs supporting this parameter. It helps catch cases where a client mistypes an alias or accidentally writes to a physical index. **`refresh=wait_for`** is used in the lab to wait until data becomes visible in search; under heavy write loads, choose a refresh strategy based on performance and latency requirements.
 
-### 2.3. Tìm qua alias đọc
+### 2.3. Searching via the Read Alias
 
 ~~~http
 GET /products-read/_search
@@ -117,11 +117,11 @@ Content-Type: application/json
 }
 ~~~
 
-Kết quả có thể chứa hit với trường `_index: "products-v1"`, vì Elasticsearch vẫn lưu document tại index vật lý. Client có thể tiếp tục dùng `products-read` ngay cả sau khi index nền đổi sang `products-v2`.
+Results can contain hits with `_index: "products-v1"`, because Elasticsearch still stores documents in the physical index. Clients can keep using `products-read` even after the underlying index switches to `products-v2`.
 
-## 3. Alias đọc có thể trỏ tới nhiều index
+## 3. A Read Alias Can Point to Multiple Indices
 
-**Index alias dùng cho search có thể trỏ tới một hoặc nhiều index.** Ví dụ, hệ thống log có các index thời gian `events-2026-10` và `events-2026-11`; một alias `events-read` bao phủ cả hai. Các index vật lý phải tồn tại trước khi thêm alias.
+**An index alias used for search can point to one or more indices.** For example, a logging system has time-based indices `events-2026-10` and `events-2026-11`; an alias `events-read` covers both. Physical indices must exist before adding the alias.
 
 ~~~http
 POST /_aliases
@@ -145,7 +145,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~http
 GET /events-read/_search
@@ -158,16 +158,16 @@ Content-Type: application/json
 }
 ~~~
 
-Elasticsearch tìm kiếm trên những shard liên quan của **cả hai index** rồi phối hợp kết quả. Điểm cần kiểm tra khi alias bao phủ nhiều index:
+Elasticsearch searches across the relevant shards of **both indices** and coordinates the results. Things to verify when an alias spans multiple indices:
 
-- Mapping và analyzer của các trường được truy vấn có **tương thích** hay không; cùng tên field nhưng kiểu khác nhau có thể dẫn tới lỗi hoặc kết quả khó so sánh.
-- Kết quả đến từ nhiều index, nên **`_id` có thể trùng nhau giữa các index**. Khi cần định danh duy nhất một hit, phải xét cả `_index` và `_id`.
-- Truy vấn quá nhiều index/shard có thể tăng fan-out, CPU, bộ nhớ và độ trễ. Alias không loại bỏ chi phí tìm kiếm phân tán.
-- Các API không phục vụ search hoặc ghi có thể có quy tắc riêng khi alias trỏ nhiều index; không mặc định mọi API đều chấp nhận tập đích nhiều index.
+- Whether mappings and analyzers for queried fields are **compatible**; the same field name with different types can cause errors or incomparable scores/results.
+- Results come from multiple indices, so **`_id` values can collide across indices**. When uniquely identifying a hit, consider both `_index` and `_id`.
+- Querying too many indices/shards can increase fan-out, CPU, memory, and latency. Aliases do not eliminate distributed search costs.
+- Non-search or write APIs may have special rules when an alias points to multiple indices; do not assume every API accepts a multi-index target.
 
-### 3.1. Alias có filter
+### 3.1. Filtered Aliases
 
-Index alias có thể kèm **filter** để hạn chế document khi thực hiện các truy vấn thuộc Query DSL. Ví dụ chỉ hiển thị sản phẩm đang hoạt động:
+An index alias can include a **filter** to restrict documents when running Query DSL queries. For example, exposing only active products:
 
 ~~~http
 POST /_aliases
@@ -190,11 +190,11 @@ Content-Type: application/json
 }
 ~~~
 
-Lúc này `GET /products-active/_search` sẽ kết hợp filter của alias với truy vấn của người dùng. Nhưng **alias filter không phải cơ chế phân quyền**: filter alias được áp dụng cho Query DSL và **không được áp dụng như một lớp bảo vệ tương đương cho thao tác lấy document bằng ID**. Không dựa vào filtered alias để cô lập dữ liệu giữa khách hàng; cần thiết kế role/privilege, document-level security hoặc lớp ứng dụng có kiểm soát quyền phù hợp.
+Now `GET /products-active/_search` combines the alias filter with the user's query. However, **an alias filter is not an authorization mechanism**: alias filters apply to Query DSL and **are not enforced as an equivalent protection layer for fetching a document by ID**. Do not rely on filtered aliases to isolate customer data; design appropriate roles/privileges, document-level security, or an authorized application layer.
 
-### 3.2. Alias routing
+### 3.2. Alias Routing
 
-Alias còn hỗ trợ **`routing`**, **`search_routing`** và **`index_routing`** để hướng yêu cầu đến shard theo routing value phù hợp:
+Aliases also support **`routing`**, **`search_routing`**, and **`index_routing`** to direct requests to shards matching the appropriate routing value:
 
 ~~~http
 POST /_aliases
@@ -217,26 +217,26 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ giả định `tenant-orders-v1` đã tồn tại và các document của tenant này được ghi theo routing value tương ứng. **Routing chỉ chính xác khi toàn bộ cách lập chỉ mục và tra cứu thống nhất**, không chỉ vì thêm alias mới. Nó giúp hạn chế shard cần tìm, nhưng không thay thế kiểm soát quyền truy cập. Khi alias có nhiều routing value, cần hiểu cách Elasticsearch diễn giải chúng cho search/index ở phiên bản đang dùng.
+This example assumes `tenant-orders-v1` already exists and documents for this tenant were written with the corresponding routing value. **Routing is only accurate when all indexing and lookup paths are consistent**, not merely from adding a new alias. It helps limit the shards searched, but does not replace access control. When an alias has multiple routing values, understand how your Elasticsearch version interprets them for search/index operations.
 
-## 4. Alias ghi và quy tắc is_write_index
+## 4. Write Aliases and the `is_write_index` Rule
 
-Điểm cốt lõi: một alias có thể đọc từ **nhiều index**, nhưng thao tác ghi qua index alias phải xác định được **duy nhất một write index**.
+Core rule: an alias can read from **multiple indices**, but writing through an index alias must resolve to **a single unambiguous write index**.
 
-| Tình trạng của alias index | `is_write_index` | Ghi qua alias? | Giải thích |
+| Alias Target State | `is_write_index` | Write via Alias? | Explanation |
 | --- | --- | --- | --- |
-| Trỏ đúng **một index** | Không khai báo | **Có** | Elasticsearch có thể coi index duy nhất là write index |
-| Trỏ đúng **một index** | `true` | **Có** | Đích ghi được chỉ định tường minh |
-| Trỏ đúng **một index** | `false` | **Không** | Đã tắt khả năng ghi qua alias |
-| Trỏ **nhiều index** | Không index nào là `true` | **Không** | Không có write index duy nhất để chọn |
-| Trỏ **nhiều index** | Đúng một index là `true` | **Có** | Chỉ ghi vào index được chỉ định |
-| Trỏ **nhiều index** | Cố khai báo nhiều write index | **Cấu hình không hợp lệ** | Không thể có hai write index cho cùng một alias |
+| Points to **one index** | Omitted | **Yes** | Elasticsearch can treat the sole index as the write index |
+| Points to **one index** | `true` | **Yes** | Write target is explicitly designated |
+| Points to **one index** | `false` | **No** | Writing through this alias is disabled |
+| Points to **multiple indices** | None is `true` | **No** | No unique write index to select |
+| Points to **multiple indices** | Exactly one is `true` | **Yes** | Writes go only to the designated index |
+| Points to **multiple indices** | Attempting multiple write indices | **Invalid configuration** | Cannot have two write indices for the same alias |
 
-Khuyến nghị cho ứng dụng: **đặt `is_write_index: true` tường minh cho alias ghi**, kể cả khi alias hiện chỉ trỏ một index. Cách này làm hành vi rõ ràng và tránh lỗi bất ngờ khi alias sau này được mở rộng.
+Recommendation for applications: **explicitly set `is_write_index: true` on the write alias**, even when the alias currently points to one index. This keeps behavior clear and avoids surprises when the alias is later expanded.
 
-### 4.1. Ví dụ nhiều index nhưng chỉ một nơi nhận ghi
+### 4.1. Example: Multiple Indices with One Write Target
 
-Giả sử `logs-000001` và `logs-000002` đã tồn tại:
+Suppose `logs-000001` and `logs-000002` already exist:
 
 ~~~http
 POST /_aliases
@@ -262,17 +262,17 @@ Content-Type: application/json
 }
 ~~~
 
-Khi đó `PUT /logs-write/_doc/log-100` ghi vào `logs-000002`, còn search qua `logs-write` có thể bao gồm dữ liệu của **cả hai** index. Tên alias chứa chữ “write” **không có nghĩa chỉ đọc được index ghi hiện tại**.
+Here `PUT /logs-write/_doc/log-100` writes to `logs-000002`, while searching via `logs-write` can still include data from **both** indices. Having "write" in an alias name **does not mean searches only read the current write index**.
 
-Nếu muốn tập search khác tập index nhận ghi, dùng **hai alias**: `logs-read` cho các index cần tìm kiếm và `logs-write` cho write index. Sự tách biệt này giúp ứng dụng tránh phụ thuộc vào danh sách index vật lý.
+If the search set should differ from the write-receiving index, use **two aliases**: `logs-read` for the indices to search and `logs-write` for the write index. This separation keeps applications decoupled from the physical index list.
 
-### 4.2. Lưu ý với data stream alias
+### 4.2. Note on Data Stream Aliases
 
-Data stream alias cũng có write target, nhưng **không tự suy ra write data stream chỉ vì alias trỏ một data stream**. Cần đặt `is_write_index` phù hợp. Ngoài ra, data stream yêu cầu mô hình append-oriented với các quy tắc ghi riêng, như dùng thao tác `create` khi thêm document vào data stream. Đừng áp dụng máy móc các lệnh cập nhật index alias của bài này cho data stream.
+Data stream aliases also have a write target, yet **they do not infer a write data stream merely because the alias points to one data stream**. You must set `is_write_index` appropriately. Furthermore, data streams follow an append-oriented model with dedicated write rules, such as using the `create` action when adding documents to a data stream. Do not mechanically apply this lesson's index alias update commands to data streams.
 
-## 5. Chuyển alias nguyên tử là gì?
+## 5. What Is an Atomic Alias Switch?
 
-Để đổi `products-read` và `products-write` từ `products-v1` sang `products-v2`, Elasticsearch hỗ trợ **Update aliases API**:
+To switch `products-read` and `products-write` from `products-v1` to `products-v2`, Elasticsearch provides the **Update aliases API**:
 
 ~~~http
 POST /_aliases
@@ -288,47 +288,47 @@ Content-Type: application/json
 }
 ~~~
 
-Các thao tác alias hợp lệ được áp dụng trong **một cập nhật metadata nguyên tử** của cluster. Nghĩa là không tạo một bước trung gian có chủ đích kiểu “xóa alias bằng request thứ nhất, đợi, rồi thêm bằng request thứ hai” khiến client không biết alias trỏ đâu. Cần kiểm tra kết quả `acknowledged`/`errors` và trạng thái alias sau khi gọi; một số trường hợp lỗi trong danh sách actions có thể trả thông tin kết quả theo từng action, nên **không kết luận thành công chỉ vì HTTP status thuận lợi**.
+Valid alias actions are applied in **a single atomic cluster metadata update**. This avoids an intentional intermediate step like "delete alias in request 1, wait, then add in request 2" where clients wouldn't know where the alias points. Inspect `acknowledged`/`errors` and the alias state afterward; in some failure cases within an action list, the response can report per-action results, so **do not conclude success solely from a favorable HTTP status**.
 
-**Nguyên tử của alias metadata không phải giao dịch dữ liệu.** Lệnh trên:
+**Atomicity of alias metadata is not a data transaction.** The command above:
 
-- Không copy document từ v1 sang v2.
-- Không tự chờ công việc `_reindex` hoàn tất.
-- Không khóa tất cả request đang thực thi hoặc đồng bộ mọi client tức thời theo đồng hồ chung.
-- Không tự giải quyết document vừa được ghi vào v1 trong lúc chuyển.
-- Không tự bảo đảm v2 có mapping, analyzer, dữ liệu hoặc replica đúng yêu cầu.
+- Does not copy documents from v1 to v2.
+- Does not wait for any `_reindex` task to finish.
+- Does not lock all in-flight requests or synchronize all clients instantaneously against a shared clock.
+- Does not resolve documents written to v1 mid-switch.
+- Does not guarantee v2 has the right mappings, analyzers, data, or replicas.
 
-Vì vậy, “chuyển alias không dừng dịch vụ” cần cả **kế hoạch đồng bộ dữ liệu** chứ không chỉ một lệnh `POST /_aliases`.
+Therefore, a "zero-downtime alias switch" requires a **data synchronization plan**, not just a `POST /_aliases` call.
 
-## 6. Quy trình chuyển index v1 → v2 có kiểm soát
+## 6. Controlled Index Transition Workflow: v1 → v2
 
-Giả sử cần đổi cấu trúc index sản phẩm để cải thiện tìm kiếm tiếng Việt. Một số thay đổi mapping/analyzer không thể áp dụng trực tiếp lên dữ liệu đã index; phương án phổ biến là tạo index mới, reindex rồi đổi alias.
+Suppose you need to change a product index structure to improve Vietnamese search. Some mapping/analyzer changes cannot be applied directly to already-indexed data; the common pattern is creating a new index, reindexing, and switching aliases.
 
 ~~~mermaid
 flowchart TD
-    A["products-v1 đang phục vụ qua alias"] --> B["Tạo products-v2 với mapping/analyzer mới"]
-    B --> C["Reindex dữ liệu từ v1 sang v2"]
-    C --> D["Đối soát số lượng và chất lượng dữ liệu"]
-    D --> E["Tạm dừng ghi hoặc đồng bộ delta cuối"]
-    E --> F["POST /_aliases: chuyển read + write nguyên tử"]
-    F --> G["Kiểm tra read/write; khôi phục dòng ghi"]
-    G --> H["Theo dõi, giữ v1 đủ lâu để dự phòng"]
+    A["products-v1 serving via aliases"] --> B["Create products-v2 with new mapping/analyzer"]
+    B --> C["Reindex data from v1 to v2"]
+    C --> D["Reconcile document counts and data quality"]
+    D --> E["Pause writes or sync final delta"]
+    E --> F["POST /_aliases: atomic read + write switch"]
+    F --> G["Verify read/write; resume write stream"]
+    G --> H["Monitor, retain v1 long enough as fallback"]
 ~~~
 
-### Bước 1. Index v1 đang phục vụ
+### Step 1. Index v1 Is Serving Traffic
 
-Từ phần 2, hệ thống đã có `products-v1` với:
+From Section 2, the system has `products-v1` with:
 
 ~~~text
 products-read  -> products-v1 (is_write_index=false)
 products-write -> products-v1 (is_write_index=true)
 ~~~
 
-Ứng dụng dùng các tên logic này trong cấu hình. Nếu một bộ phận vẫn ghi trực tiếp vào `products-v1`, quy trình chuyển alias sẽ không kiểm soát được toàn bộ đường ghi; cần nhận diện và sửa trước khi cutover.
+Applications use these logical names in configuration. If some component still writes directly to `products-v1`, the alias switch will not control every write path; identify and fix this before cutover.
 
-### Bước 2. Tạo index v2 với mapping mới
+### Step 2. Create Index v2 with the New Mapping
 
-Ví dụ đổi trường `name` sang cấu hình có **multi-field**:
+For example, updating `name` to a **multi-field** configuration:
 
 ~~~http
 PUT /products-v2
@@ -352,9 +352,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ chỉ dùng multi-field để minh họa. Nếu đổi analyzer thật, cần thiết kế tokenizer, filter, normalizer và kiểm thử với bộ dữ liệu tiếng Việt phù hợp **trước khi** lập chỉ mục hàng loạt. Kiểm tra số primary shard/replica, refresh, lifecycle và bảo mật của index mới trước khi đưa vào sử dụng.
+This example uses a multi-field solely for illustration. For a real analyzer change, design the tokenizer, filters, and normalizers and test on a representative Vietnamese dataset **before** bulk indexing. Verify primary/replica shard counts, refresh, lifecycle, and security on the new index before putting it into service.
 
-### Bước 3. Reindex document
+### Step 3. Reindex Documents
 
 ~~~http
 POST /_reindex
@@ -370,43 +370,43 @@ Content-Type: application/json
 }
 ~~~
 
-Lệnh `_reindex` sao chép document theo phép đọc nguồn và ghi đích; **không tự sao chép toàn bộ cấu hình, settings, mapping, alias hay index template**. Do đó bước tạo v2 phải được làm trước. Kết quả reindex cần được kiểm tra `created`, `updated`, `failures`, số document và những bất thường về dữ liệu.
+`_reindex` copies documents by reading from the source and writing to the destination; **it does not automatically copy configurations, settings, mappings, aliases, or index templates**. Hence v2 must be created beforehand. Check `created`, `updated`, `failures`, document counts, and data anomalies in the reindex output.
 
-Ở chế độ thực thi bất đồng bộ, đợi task hoàn tất và kiểm tra kết quả task trước khi thực hiện cutover. Không cho rằng request được chấp nhận đồng nghĩa toàn bộ dữ liệu đã chuyển xong.
+When executed asynchronously, wait for the task to finish and inspect task results before cutover. Do not assume an accepted request means all data has finished migrating.
 
-### Bước 4. Xử lý các thay đổi phát sinh trong lúc reindex
+### Step 4. Handle Changes Occurring During Reindex
 
-Đây là bước quan trọng nhất về **tính đúng đắn của dữ liệu**. Trong lúc v1 đang nhận ghi, reindex có thể không mang theo các thay đổi đến sau thời điểm chụp trạng thái nguồn. Ví dụ:
+This is the most critical step for **data correctness**. While v1 is still accepting writes, reindex may miss changes arriving after the source snapshot point. Example:
 
 ~~~text
-09:00  Bắt đầu reindex, đọc sản phẩm p-100 có giá 1.000.000
-09:01  Ứng dụng cập nhật p-100 trong v1 thành 900.000
-09:02  Reindex hoàn tất; v2 vẫn có thể chứa giá cũ
-09:03  Chuyển alias nếu không đối soát -> ứng dụng thấy dữ liệu lỗi thời
+09:00  Reindex starts, reads product p-100 at price 1,000,000
+09:01  Application updates p-100 in v1 to 900,000
+09:02  Reindex finishes; v2 may still hold the old price
+09:03  Switch alias without reconciliation -> app sees stale data
 ~~~
 
-Cần chọn một phương án nhất quán với nghiệp vụ:
+Choose an approach aligned with business needs:
 
-1. **Cửa sổ tạm dừng ghi ngắn:** tạm ngừng các thao tác thay đổi dữ liệu, đồng bộ nốt phần thay đổi còn thiếu hoặc reindex lại phần cần thiết, kiểm tra rồi chuyển alias trước khi mở ghi trở lại.
-2. **CDC/outbox/event replay:** lưu sự kiện thay đổi và phát lại tất cả thao tác create/update/delete sang v2 theo thứ tự được kiểm soát; đồng bộ đến một mốc nhất quán rồi cutover.
-3. **Dual-write có kiểm soát:** ghi vào cả v1 và v2 trong giai đoạn chuyển tiếp, có retry, idempotency và đối soát; phải xử lý ghi một nơi thành công, một nơi thất bại hoặc sự kiện đến sai thứ tự.
+1. **Brief write-pause window:** pause data-mutating operations, sync remaining changes or reindex the necessary delta, verify, and switch aliases before resuming writes.
+2. **CDC/outbox/event replay:** capture change events and replay all creates/updates/deletes to v2 in controlled order; catch up to a consistent checkpoint and cut over.
+3. **Controlled dual-write:** write to both v1 and v2 during the transition period with retries, idempotency, and reconciliation; handle partial failures (one succeeds, one fails) and out-of-order events.
 
-Không chỉ so sánh **`_count`**: số lượng bằng nhau chưa chứng minh nội dung giống nhau, đặc biệt với document được cập nhật hoặc xóa trong quá trình chuyển. Nên đối soát theo ID/phiên bản/timestamp có tính đến semantics update và các phép xóa; kiểm tra vài truy vấn điển hình sau khi reindex.
+Do not compare **`_count`** alone: identical counts do not prove identical contents, especially for documents updated or deleted mid-migration. Reconcile by ID/version/timestamp accounting for update semantics and deletes, and run representative queries after reindexing.
 
-### Bước 5. Chuyển hai alias trong một yêu cầu
+### Step 5. Switch Both Aliases in a Single Request
 
-Sau khi v2 đã đạt tính nhất quán mong muốn và luồng ghi được kiểm soát, thực hiện **đúng một request** `POST /_aliases` như ở phần 5. Đó là thời điểm tên logic chuyển từ v1 sang v2.
+Once v2 reaches the required consistency and the write stream is controlled, send **exactly one** `POST /_aliases` request as in Section 5. That is when logical names switch from v1 to v2.
 
-Nếu có hệ thống tìm kiếm và ghi tách rời, chuyển hai alias trong cùng request giúp tránh trạng thái được thiết kế sai như “read đã ở v2 nhưng write vẫn ghi v1” trong một khoảng chuyển đổi có chủ ý. Tuy nhiên các request **đang chạy** vẫn cần được tính đến trong phương án đồng bộ và đối soát.
+When search and write paths are separate, switching both aliases in the same request avoids an intentionally inconsistent state like "read is already on v2 while write still goes to v1" during transition. However, **in-flight** requests must still be accounted for in your sync and reconciliation plan.
 
-### Bước 6. Kiểm tra sau chuyển và mở ghi
+### Step 6. Verify After Switching and Resume Writes
 
 ~~~http
-# Xem đích của từng alias
+# Check targets of each alias
 GET /_alias/products-read
 GET /_alias/products-write
 
-# Thử truy vấn qua alias đọc
+# Test querying via read alias
 GET /products-read/_search
 Content-Type: application/json
 
@@ -416,7 +416,7 @@ Content-Type: application/json
   }
 }
 
-# Thử ghi qua alias ghi
+# Test writing via write alias
 PUT /products-write/_doc/p-verify?require_alias=true&refresh=wait_for
 Content-Type: application/json
 
@@ -428,31 +428,31 @@ Content-Type: application/json
   "updated_at": "2026-11-29T09:00:00Z"
 }
 
-# Xác nhận kết quả ghi đã đến index mới
+# Confirm write reached the new index
 GET /products-read/_doc/p-verify
 ~~~
 
-Ví dụ ghi document `p-verify` là thao tác **thay đổi dữ liệu** và chỉ thích hợp trong index thử nghiệm hoặc khi có quy trình tạo dữ liệu test đã được cho phép. Với production, thường kiểm tra bằng lệnh đọc, telemetry và request nghiệp vụ đã được lên kế hoạch.
+Writing `p-verify` is a **data-mutating** operation and is only appropriate in test indices or with an approved test-data procedure. In production, verify via read commands, telemetry, and planned business requests.
 
-Sau khi cutover, kiểm tra `_index` trong kết quả khi phù hợp và xác nhận nó là `products-v2`. Theo dõi lỗi ghi, lỗi tìm kiếm, độ trễ refresh, tài nguyên shard, query latency và các sự kiện đồng bộ. Chỉ xóa `products-v1` khi đã qua thời gian quan sát và có phương án khôi phục phù hợp.
+After cutover, inspect `_index` in results where appropriate and confirm it is `products-v2`. Monitor write errors, search errors, refresh latency, shard resources, query latency, and sync events. Only delete `products-v1` after an observation window and with a proper recovery plan.
 
-## 7. Rollback: alias đảo ngược không có nghĩa dữ liệu tự quay lại
+## 7. Rollback: Reversing an Alias Does Not Move Data Back
 
-Về mặt metadata, có thể dùng một yêu cầu `POST /_aliases` để đổi từ v2 về v1. Nhưng nếu v2 đã nhận ghi mới sau cutover, **v1 không tự chứa những thay đổi đó**. Rollback alias ngay lập tức có thể làm mất khả năng nhìn thấy các thao tác mới hoặc khiến dữ liệu cũ xuất hiện trở lại.
+At the metadata level, a `POST /_aliases` request can switch back from v2 to v1. However, if v2 has already accepted new writes after cutover, **v1 does not automatically contain those changes**. Immediate alias rollback can hide recent operations or bring stale data back.
 
-Trước rollback cần:
+Before rolling back:
 
-- Xác định lý do, phạm vi và ảnh hưởng của lỗi.
-- Đóng băng hoặc kiểm soát đường ghi theo kế hoạch.
-- Đồng bộ/phát lại các thay đổi trên v2 về v1 nếu thực sự muốn phục vụ lại v1.
-- Đối soát dữ liệu, schema và các yêu cầu tìm kiếm sau khôi phục.
-- Chuyển alias trong một request và giám sát kết quả.
+- Identify the cause, scope, and impact of the issue.
+- Freeze or control the write path according to plan.
+- Sync/replay v2 changes back to v1 if you genuinely intend to serve from v1 again.
+- Reconcile data, schema, and search requests after recovery.
+- Switch aliases in one request and monitor results.
 
-**Snapshot/restore** là cơ chế dự phòng khi dữ liệu bị xóa nhầm/hỏng hoặc cần phục hồi theo điểm thời gian, còn alias là công cụ điều phối tên đích. Replica và alias không thay thế snapshot.
+**Snapshot/restore** is the safety net when data is accidentally deleted/corrupted or needs point-in-time recovery, whereas aliases coordinate target names. Replicas and aliases do not replace snapshots.
 
-## 8. Rollover alias: quan hệ với is_write_index
+## 8. Rollover Aliases: Relationship with `is_write_index`
 
-Ngoài migration phiên bản, `is_write_index` rất hữu ích cho dữ liệu tăng liên tục, chẳng hạn log hoặc sự kiện. Ví dụ khởi tạo index:
+Beyond schema version migrations, `is_write_index` is very useful for continuously growing data such as logs or events. Example index initialization:
 
 ~~~http
 PUT /events-000001
@@ -467,7 +467,7 @@ Content-Type: application/json
 }
 ~~~
 
-Sau đó có thể yêu cầu rollover trên alias:
+Then you can request rollover on the alias:
 
 ~~~http
 POST /events-write/_rollover
@@ -480,63 +480,63 @@ Content-Type: application/json
 }
 ~~~
 
-Khi điều kiện được đáp ứng, Elasticsearch có thể tạo index mới theo tên tăng dần, chẳng hạn `events-000002`, và cập nhật **write index** của `events-write` sang index mới. Index cũ vẫn có thể tiếp tục nằm dưới alias để phục vụ tìm kiếm, nhưng không còn là đích ghi.
+When conditions are met, Elasticsearch can create a new incrementing index such as `events-000002` and update the **write index** of `events-write` to the new index. The old index can remain under the alias for search, while no longer being the write target.
 
-Lưu ý rằng rollover **không phải reindex**: nó mở một nơi ghi mới, không di chuyển các document cũ. Chính sách lifecycle có thể tự động hóa rollover trong những cách triển khai phù hợp. Nếu dùng **alias đọc riêng** như `events-read`, cần cấu hình index template/chính sách để các index mới cũng được gắn alias đọc theo thiết kế; không mặc định rollover một alias sẽ tự cập nhật mọi alias khác.
+Note that rollover **is not reindexing**: it opens a new write destination without moving older documents. Lifecycle policies can automate rollover in suitable deployments. If using a **separate read alias** such as `events-read`, configure index templates/policies so new indices also receive the read alias as designed; do not assume rolling over one alias automatically updates all other aliases.
 
-## 9. Kiểm tra và quan sát alias
+## 9. Inspecting and Monitoring Aliases
 
-Các API hữu ích:
+Useful APIs:
 
 ~~~http
-# Xem tất cả alias
+# View all aliases
 GET /_cat/aliases?v
 
-# Xem alias theo tên
+# View alias by name
 GET /_alias/products-read
 GET /_alias/products-write
 
-# Xem các alias gắn với một index
+# View aliases attached to an index
 GET /products-v2/_alias
 
-# Xem thông tin index và số document của index vật lý
+# View index info and document counts of physical indices
 GET /products-v1/_count
 GET /products-v2/_count
 
-# Kiểm tra tình trạng shard của index mới
+# Check shard status of the new index
 GET /_cat/shards/products-v2?v
 GET /_cluster/health/products-v2
 ~~~
 
-Trong kết quả `GET /_alias/products-write`, kiểm tra alias được gắn với index nào và giá trị `is_write_index`. **CAT API** tiện cho người vận hành đọc nhanh; chương trình tự động nên ưu tiên JSON API để có cấu trúc dữ liệu ổn định.
+In the `GET /_alias/products-write` output, verify which index the alias is attached to and its `is_write_index` value. **CAT APIs** are convenient for human operators; automated programs should prefer JSON APIs for stable data structures.
 
-Kiểm tra thêm:
+Additional checks:
 
-1. **Đích alias:** alias đọc và ghi có đúng index dự kiến không; alias ghi có đúng một write index không.
-2. **Mapping:** các field được Query DSL, filter, aggregation và sort sử dụng có đúng kiểu dữ liệu không.
-3. **Dữ liệu:** các document cần thiết đã chuyển đủ; cập nhật/xóa đồng thời đã được xử lý.
-4. **Sức khỏe cluster:** shard, replica, phân bổ tài nguyên và độ trễ truy vấn có đáp ứng yêu cầu không.
-5. **Quyền:** tài khoản ứng dụng có quyền tối thiểu để search qua alias đọc và ghi qua alias ghi; admin có quyền quản lý alias/index.
+1. **Alias targets:** do read and write aliases point to the intended indices, and does the write alias have exactly one write index?
+2. **Mappings:** do fields used by Query DSL, filters, aggregations, and sorting have the right data types?
+3. **Data:** were all required documents migrated, and were concurrent updates/deletes handled?
+4. **Cluster health:** do shards, replicas, resource allocation, and query latency meet requirements?
+5. **Permissions:** does the application account have least-privilege access to search via the read alias and write via the write alias, while admins hold alias/index management privileges?
 
-## 10. Những lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng giải quyết |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Ghi qua alias bị lỗi vì không có write index | Alias trỏ nhiều index nhưng không index nào được đặt `is_write_index: true` | Chỉ định đúng một write index |
-| Ghi qua alias đọc bị từ chối | Alias được cấu hình `is_write_index: false` | Dùng alias ghi được chỉ định |
-| `_search` trả dữ liệu cũ sau cutover | v2 chưa được đồng bộ delta, client dùng index vật lý, cache hoặc request đang chạy | Kiểm tra target alias, luồng đồng bộ, request path và refresh |
-| Alias trỏ index mới nhưng tìm kiếm lỗi | Mapping/analyzer giữa các phiên bản khác nhau, truy vấn chưa tương thích | Kiểm tra mapping v2 và chạy query regression trước cutover |
-| Ghi vào index tên gần giống alias ngoài ý muốn | Typo và cơ chế tự tạo index | Dùng `require_alias=true`, kiểm soát auto-create và quyền ứng dụng |
-| `_reindex` hoàn tất nhưng dữ liệu thiếu | Dữ liệu thay đổi trong lúc reindex hoặc task có failures | Đối soát, phát lại delta và kiểm tra log/task |
-| Rollback làm mất cập nhật mới | V1 không nhận những ghi sau khi chuyển sang v2 | Đồng bộ dữ liệu ngược/khôi phục có kế hoạch trước khi đảo alias |
-| Filter alias không ngăn lấy document theo ID | Alias filter không phải cơ chế bảo mật | Áp dụng phân quyền phù hợp, không dùng filter làm ranh giới tenant |
-| Rollover không có document mới trên alias đọc riêng | Alias đọc chưa được gắn cho index vừa tạo | Kiểm tra index template và thao tác thêm alias |
+| Writing via alias fails due to missing write index | Alias points to multiple indices and none has `is_write_index: true` | Designate exactly one write index |
+| Writing via read alias is rejected | Alias is configured with `is_write_index: false` | Use the designated write alias |
+| `_search` returns stale data after cutover | v2 missing delta sync, client using physical index, caching, or in-flight requests | Check alias targets, sync stream, request paths, and refresh |
+| Alias points to new index, but search fails | Mappings/analyzers differ across versions; incompatible queries | Inspect v2 mappings and run query regression tests before cutover |
+| Accidental writes to an index named similarly to the alias | Typo combined with auto-create index | Use `require_alias=true`, control auto-create, and restrict app privileges |
+| `_reindex` completes, but data is missing | Data changed during reindex or task had failures | Reconcile, replay delta, and inspect logs/task output |
+| Rollback loses recent updates | v1 did not receive writes after switching to v2 | Back-sync/recover data as planned before flipping aliases |
+| Filtered alias does not block fetching document by ID | Alias filter is not a security mechanism | Apply proper authorization; do not use filters as tenant boundaries |
+| Rollover lacks new documents on separate read alias | Read alias was not attached to the newly created index | Check index templates and alias attachment actions |
 
-**Tuyệt đối phân biệt** action `remove` trong API `/_aliases` (gỡ tên alias khỏi index) với action **`remove_index`** (xóa index). Trong kế hoạch cutover, dùng `remove` để giữ lại v1 cho việc đối soát hoặc rollback; chỉ xóa index khi đã có quyết định và phương án phục hồi phù hợp.
+**Strictly distinguish** the `remove` action in `/_aliases` (detaching an alias from an index) from the **`remove_index`** action (deleting an index). In a cutover plan, use `remove` to keep v1 around for reconciliation or rollback; delete an index only with an explicit decision and recovery plan.
 
-## 11. Ứng dụng Java và Spring Data Elasticsearch nên sử dụng alias thế nào?
+## 11. How Should Java and Spring Data Elasticsearch Applications Use Aliases?
 
-Đối với ứng dụng Java/Spring, có thể giữ tên đích ở cấu hình:
+For Java/Spring applications, keep target names in configuration:
 
 ~~~yaml
 search:
@@ -545,19 +545,19 @@ search:
     write-alias: products-write
 ~~~
 
-Dịch vụ tìm kiếm thực hiện `GET /products-read/_search`, dịch vụ tạo/cập nhật document dùng `products-write`. Nhờ đó, thay đổi `products-v1` → `products-v2` được xử lý trong cluster mà không phải đổi index name ở nhiều service.
+The search service calls `GET /products-read/_search`, while the document creation/update service uses `products-write`. That way, switching `products-v1` → `products-v2` is handled inside the cluster without changing index names across multiple services.
 
-Ví dụ hướng dùng **Elasticsearch Java API Client** (minh họa với một class DTO `ProductDoc` đã được khai báo):
+Illustrative usage with the **Elasticsearch Java API Client** (assuming a declared `ProductDoc` DTO class):
 
 ~~~java
-// Ghi vào write alias; ProductDoc là DTO của ứng dụng
+// Write to write alias; ProductDoc is the application DTO
 client.index(i -> i
     .index("products-write")
     .id("p-1001")
     .document(productDoc)
 );
 
-// Tìm qua read alias
+// Search via read alias
 var results = client.search(s -> s
     .index("products-read")
     .query(q -> q.match(m -> m
@@ -568,25 +568,25 @@ var results = client.search(s -> s
 );
 ~~~
 
-Trong **Spring Data Elasticsearch**, có thể truyền `IndexCoordinates.of("products-read")` cho thao tác tìm kiếm và `IndexCoordinates.of("products-write")` cho thao tác lưu/ghi qua `ElasticsearchOperations`. Nếu dùng repository với tên index cố định, hãy cân nhắc cấu hình/thiết kế sao cho đường đọc và ghi dùng đúng alias; mặc định repository không tự biết hai alias có mục đích khác nhau.
+In **Spring Data Elasticsearch**, you can pass `IndexCoordinates.of("products-read")` for search operations and `IndexCoordinates.of("products-write")` for save/write operations via `ElasticsearchOperations`. If using repositories with a fixed index name, design/configure them so read and write paths target the proper aliases; by default, a repository does not automatically know two aliases serve different roles.
 
-Các client vẫn phải quản lý timeout, retry và nhận diện lỗi khi alias đang thay đổi hoặc cluster không khả dụng. Một retry ghi cùng `_id` có thể là thao tác thay thế document, còn ghi tạo ID tự động có thể phát sinh trùng bản ghi; cần thiết kế idempotency phù hợp với nghiệp vụ. Alias giúp ổn định tên đích, **không giải quyết ngữ nghĩa retry hay tính nhất quán giao dịch giữa hệ thống nguồn và index tìm kiếm**.
+Clients must still handle timeouts, retries, and errors when aliases are changing or the cluster is unavailable. Retrying a write with the same `_id` may overwrite the document, whereas auto-generated IDs can create duplicates; design idempotency to match business needs. Aliases stabilize target names—**they do not solve retry semantics or transactional consistency between the source system and the search index**.
 
-## 12. Bài thực hành tự kiểm tra
+## 12. Self-Check Practice Lab
 
-Thực hiện trên **index thử nghiệm**:
+Run on **test indices**:
 
-1. Tạo `products-v1` cùng `products-read` (`is_write_index: false`) và `products-write` (`is_write_index: true`). Ghi ba sản phẩm qua alias ghi, sau đó truy vấn qua alias đọc.
-2. Thử ghi một document vào `products-read`. Giải thích vì sao yêu cầu bị từ chối khi read alias được đặt `is_write_index: false`.
-3. Tạo `products-v2` với mapping mới, reindex từ v1 sang v2. So sánh số lượng, ID, nội dung và các truy vấn quan trọng.
-4. Tạm dừng ghi trong lab và gửi **một** request `POST /_aliases` để chuyển cả hai alias. Dùng `GET /_alias/products-read` và `GET /_alias/products-write` kiểm tra kết quả.
-5. Ghi `p-verify` qua `products-write`, rồi tìm qua `products-read`. Xác nhận trường `_index` của kết quả là `products-v2`.
-6. Tạo alias `events-read` trỏ hai index hiện có. Quan sát search trả dữ liệu từ nhiều index; nêu rủi ro nếu hai index có mapping không tương thích.
-7. Giải thích ba tình huống: alias có một index không khai báo `is_write_index`; alias có hai index không khai báo write index; alias có hai index nhưng một index đặt `is_write_index: true`.
-8. Một hệ thống cập nhật sản phẩm trong lúc `_reindex` chạy. Chỉ ra vì sao số document v1 và v2 bằng nhau vẫn chưa đủ để kết luận có thể cutover; thiết kế phương án catch-up hoặc tạm dừng ghi.
+1. Create `products-v1` along with `products-read` (`is_write_index: false`) and `products-write` (`is_write_index: true`). Write three products via the write alias, then query via the read alias.
+2. Try writing a document to `products-read`. Explain why the request is rejected when the read alias has `is_write_index: false`.
+3. Create `products-v2` with a new mapping, reindex from v1 to v2. Compare counts, IDs, contents, and key queries.
+4. Pause writes in the lab and send **one** `POST /_aliases` request to switch both aliases. Use `GET /_alias/products-read` and `GET /_alias/products-write` to verify.
+5. Write `p-verify` via `products-write`, then retrieve it via `products-read`. Confirm the `_index` field in the response is `products-v2`.
+6. Create alias `events-read` pointing to two existing indices. Observe search returning data from multiple indices; state the risk if the two indices have incompatible mappings.
+7. Explain three cases: an alias with one index and no `is_write_index` specified; an alias with two indices and no write index specified; an alias with two indices where one has `is_write_index: true`.
+8. A system updates products while `_reindex` is running. Explain why matching document counts between v1 and v2 are insufficient to approve cutover; design a catch-up or write-pause plan.
 
-## 13. Tổng kết
+## 13. Summary
 
-**Alias đọc** cho phép ứng dụng tìm trên một hoặc nhiều index mà không phụ thuộc tên index vật lý. **Alias ghi** xác định đường ghi ổn định; khi alias tham chiếu nhiều index, phải có **duy nhất một write index** bằng `is_write_index: true`. Trong cùng một request `POST /_aliases`, Elasticsearch có thể **thay đổi metadata alias nguyên tử**, giúp chuyển cả đường đọc và ghi sang phiên bản index mới.
+**Read aliases** let applications search across one or more indices without depending on physical index names. **Write aliases** establish a stable write path; when an alias references multiple indices, there must be **exactly one write index** marked with `is_write_index: true`. Within a single `POST /_aliases` request, Elasticsearch can **update alias metadata atomically**, switching both read and write paths to a new index version.
 
-Điều kiện quyết định một lần chuyển đổi có an toàn hay không nằm ở **tính đầy đủ của dữ liệu và kiểm soát đường ghi**: mapping v2 đã được thử nghiệm, reindex và delta đã hoàn tất, thao tác đồng thời được xử lý, alias được kiểm tra sau cutover, và có kế hoạch rollback/snapshot. Những nguyên tắc đó giúp triển khai thay đổi mapping/analyzer, tối ưu search và quản lý vòng đời index mà vẫn giữ một API ổn định cho hệ thống ứng dụng.
+What determines whether a transition is safe is **data completeness and write-path control**: v2 mappings tested, reindex and deltas completed, concurrent operations handled, aliases verified post-cutover, and a rollback/snapshot plan ready. These principles allow rolling out mapping/analyzer updates, search optimizations, and index lifecycle management while keeping a stable API for application systems.

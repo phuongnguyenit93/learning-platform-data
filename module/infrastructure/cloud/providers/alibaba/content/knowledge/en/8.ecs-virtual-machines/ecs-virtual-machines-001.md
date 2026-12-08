@@ -1,41 +1,41 @@
-# Kiến trúc ECS và vòng đời một instance trên Alibaba Cloud
+# ECS Architecture and Instance Lifecycle on Alibaba Cloud
 
-**Elastic Compute Service (ECS)** cung cấp máy chủ ảo có CPU, bộ nhớ, hệ điều hành, đĩa và giao diện mạng để triển khai ứng dụng trên Alibaba Cloud. Một ECS instance có thể chạy API Spring Boot, máy chủ web, tác vụ nền, công cụ vận hành hoặc phần mềm cần quyền kiểm soát hệ điều hành. Tuy nhiên, tạo được một máy ảo mới chỉ là bước đầu: người vận hành còn phải hiểu nó được ghép từ tài nguyên nào, thay đổi trạng thái ra sao, điều gì xảy ra với dữ liệu khi dừng/xóa và khi nào vẫn phát sinh chi phí.
+**Elastic Compute Service (ECS)** provides virtual servers with CPU, memory, operating system, disks, and network interfaces for deploying applications on Alibaba Cloud. An ECS instance can run a Spring Boot API, a web server, background jobs, operational tools, or software requiring operating system control. However, creating a virtual machine is only the first step: operators must also understand which resources compose it, how its state transitions, what happens to data when it is stopped or deleted, and when charges continue to accrue.
 
-Bài học nằm trong chương **Máy chủ ảo ECS** của mô-đun **CLOUD_PROVIDERS_ALIBABA**. Các kiến thức về instance, RAM, VPC, EIP, OSS, RDS, container, serverless, giám sát và chi phí liên kết với nhau trong kiến trúc ứng dụng an toàn, có khả năng mở rộng. Bài tập sử dụng tình huống dịch vụ **orders-api** tại region Singapore.
+This lesson belongs to the **ECS Virtual Machines** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Knowledge of instances, RAM, VPC, EIP, OSS, RDS, containers, serverless, monitoring, and cost connects together into a secure, scalable application architecture. The exercises use the **orders-api** service scenario in the Singapore region.
 
-> **Phạm vi:** bài học mô tả ECS và các hành vi vòng đời được tài liệu Alibaba Cloud công bố đến tháng 11/2026. Tên nút giao diện, tính năng, instance family, khả năng cung ứng và cơ chế thanh toán phụ thuộc region, billing method, image, instance type và cấu hình thực tế. Các ID, CIDR, tên ứng dụng trong ví dụ là dữ liệu giả định để học.
+> **Scope:** This lesson describes ECS and lifecycle behaviors published in Alibaba Cloud documentation up to November 2026. Console button names, features, instance families, availability, and billing mechanisms depend on the region, billing method, image, instance type, and actual configuration. The IDs, CIDRs, and application names in the examples are hypothetical data for learning purposes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Chỉ ra bốn thành phần cốt lõi của ECS instance: **instance type, image, storage và network**.
-2. Giải thích quan hệ giữa **region/zone, VPC, vSwitch, ENI, security group, system disk, data disk, image** và **instance ID**.
-3. Phân biệt **trạng thái vòng đời** của ECS với **tình trạng hệ điều hành** và **readiness của ứng dụng**.
-4. Trình bày chuỗi **Create → Start → Run → Stop/Restart → Start → Release**, cùng tác động lên kết nối, IP, dữ liệu và phí.
-5. Phân biệt **Stop Standard Mode**, **Stop Economical Mode**, **Release** và các mô hình **Subscription, Pay-as-you-go, Spot**.
-6. Thiết kế cấu hình khởi tạo an toàn, quan sát instance và phương án sao lưu, nhân bản hoặc thay thế khi xảy ra lỗi.
+1. Identify the four core components of an ECS instance: **instance type, image, storage, and network**.
+2. Explain the relationship between **region/zone, VPC, vSwitch, ENI, security group, system disk, data disk, image**, and **instance ID**.
+3. Distinguish ECS **lifecycle state** from **operating system health** and **application readiness**.
+4. Describe the **Create → Start → Run → Stop/Restart → Start → Release** sequence, along with its impact on connections, IP addresses, data, and charges.
+5. Distinguish **Stop Standard Mode**, **Stop Economical Mode**, **Release**, and the **Subscription, Pay-as-you-go, and Spot** billing models.
+6. Design a secure initialization configuration, observe instances, and prepare backup, cloning, or replacement plans when failures occur.
 
-## 2. Kiến trúc một ECS instance
+## 2. Architecture of an ECS Instance
 
-Alibaba Cloud mô tả cấu hình cơ bản của ECS instance gồm **bốn thành phần**:
+Alibaba Cloud describes the basic configuration of an ECS instance as consisting of **four components**:
 
-| Thành phần | Bản chất | Ví dụ cho orders-api | Điều cần quyết định |
+| Component | Nature | Example for orders-api | Decisions to Make |
 | --- | --- | --- | --- |
-| **Instance type** | Cấu hình tài nguyên tính toán và hiệu năng | 2 vCPU, 4 GiB RAM, instance family phù hợp | CPU/memory, network bandwidth, PPS, disk IOPS, kiến trúc CPU, giới hạn region/zone |
-| **Image** | Hệ điều hành cùng dữ liệu khởi tạo | Ubuntu LTS hoặc Alibaba Cloud Linux | Hệ điều hành, kiến trúc CPU, bản vá, agent, image license, nguồn tin cậy |
-| **Storage** | Đĩa hệ thống và tùy chọn dữ liệu | 40 GiB system disk; data disk nếu cần | Dung lượng, ESSD/cloud disk hoặc local disk, IOPS/throughput, backup, encryption |
-| **Network** | Kết nối IP và tuyến đi/về qua VPC | VPC 10.40.0.0/16, vSwitch 10.40.1.0/24 | Region/zone, private IP, ENI, security group, EIP/public access, route |
+| **Instance type** | Compute resource and performance specification | 2 vCPU, 4 GiB RAM, appropriate instance family | CPU/memory, network bandwidth, PPS, disk IOPS, CPU architecture, region/zone limits |
+| **Image** | Operating system and initialization data | Ubuntu LTS or Alibaba Cloud Linux | Operating system, CPU architecture, patches, agents, image license, trusted source |
+| **Storage** | System disk and optional data disks | 40 GiB system disk; data disk if needed | Capacity, ESSD/cloud disk or local disk, IOPS/throughput, backup, encryption |
+| **Network** | IP connectivity and inbound/outbound routing through VPC | VPC 10.40.0.0/16, vSwitch 10.40.1.0/24 | Region/zone, private IP, ENI, security group, EIP/public access, route |
 
-Những cấu hình mở rộng như **instance RAM role**, tags, resource group, key pair, cloud-init/user data, metadata access mode và giám sát không thay thế bốn thành phần cơ bản nhưng ảnh hưởng trực tiếp đến khả năng vận hành.
+Extended configurations such as **instance RAM role**, tags, resource group, key pair, cloud-init/user data, metadata access mode, and monitoring do not replace the four basic components, but they directly affect operability.
 
 ~~~mermaid
 flowchart TB
     CP["Console / OpenAPI / Terraform (control plane)"]
     CP --> ECS["ECS instance: orders-api-01"]
     subgraph Location["Alibaba Cloud: Region ap-southeast-1"]
-        subgraph AZ["Availability Zone đã chọn"]
+        subgraph AZ["Selected Availability Zone"]
             subgraph VPC["VPC: 10.40.0.0/16"]
                 SW["vSwitch: 10.40.1.0/24"]
                 ENI["Primary ENI + private IP"]
@@ -46,129 +46,129 @@ flowchart TB
             end
             IMG["Image: Linux/Windows"] --> SYS["System Disk"]
             SYS --> ECS
-            DATA["Data Disk (nếu có)"] --> ECS
+            DATA["Data Disk (if any)"] --> ECS
         end
         ROLE["Instance RAM Role + STS"]
-        ROLE -. "Quyền gọi API" .-> ECS
+        ROLE -. "API call permissions" .-> ECS
     end
-    USER["Client / ALB"] -->|"Đường mạng hợp lệ"| ENI
+    USER["Client / ALB"] -->|"Valid network path"| ENI
     ECS -->|"Private connection"| RDS["RDS / OSS internal endpoint"]
 ~~~
 
-Sơ đồ minh họa **quan hệ logic**: Alibaba Cloud quản lý phần hạ tầng nền; người dùng quản trị hệ điều hành, tài khoản trong máy, phần mềm, dữ liệu và cấu hình bảo mật của ứng dụng theo mô hình trách nhiệm chia sẻ.
+The diagram illustrates **logical relationships**: Alibaba Cloud manages the underlying infrastructure; the user administers the operating system, in-guest accounts, software, data, and application security configuration under the shared responsibility model.
 
-### 2.1 Compute: instance family và instance type
+### 2.1 Compute: Instance Family and Instance Type
 
-**Instance family** nhóm các kiểu cấu hình theo mục tiêu hiệu năng, ví dụ general-purpose, compute-optimized, memory-optimized, GPU, burstable hoặc một số dòng có local storage. **Instance type** là cấu hình cụ thể bên trong family.
+An **instance family** groups specification types by performance target, such as general-purpose, compute-optimized, memory-optimized, GPU, burstable, or certain families with local storage. An **instance type** is a specific specification within a family.
 
-Không chọn type chỉ dựa trên vCPU/RAM:
+Do not choose a type based solely on vCPU/RAM:
 
-- **CPU:** kiến trúc x86/Arm, mức hiệu năng, khả năng chạy binary và image/container.
-- **Memory:** nhu cầu JVM heap, native memory, cache, database connection pool và OS.
-- **Network:** băng thông baseline/burst, packet forwarding rate (PPS), số ENI, giới hạn kết nối.
-- **Block storage:** số disk hỗ trợ, IOPS/throughput và giới hạn gắn theo instance type.
-- **Availability:** không phải type nào cũng có thể mua tại mọi zone; việc yêu cầu type đã hết hàng có thể làm tạo/start thất bại.
-- **Billing:** cùng lượng vCPU/RAM nhưng instance family và phương thức thanh toán khác nhau có chi phí khác nhau.
+- **CPU:** x86/Arm architecture, performance level, ability to run binaries and images/containers.
+- **Memory:** JVM heap, native memory, cache, database connection pool, and OS requirements.
+- **Network:** baseline/burst bandwidth, packet forwarding rate (PPS), number of ENIs, connection limits.
+- **Block storage:** number of supported disks, IOPS/throughput, and attachment limits per instance type.
+- **Availability:** not every type is available for purchase in every zone; requesting an out-of-stock type can cause creation or startup to fail.
+- **Billing:** the same vCPU/RAM capacity across different instance families and billing methods has different costs.
 
-Ví dụ Spring Boot dùng 2 vCPU/4 GiB để học là **giả định khởi đầu**, cần kiểm thử bằng CPU usage, heap, p95 latency, traffic và khả năng mở rộng trước production.
+The Spring Boot example using 2 vCPU/4 GiB for learning is an **initial assumption**, which must be validated against CPU usage, heap, p95 latency, traffic, and scalability before production.
 
-### 2.2 Image: khuôn mẫu cho ổ đĩa hệ thống
+### 2.2 Image: Template for the System Disk
 
-**Image** chứa hệ điều hành và dữ liệu phục vụ khởi tạo. Các nhóm image thường gặp:
+An **image** contains the operating system and data used for initialization. Common image categories include:
 
-- **Public image:** Linux/Windows do Alibaba Cloud cung cấp; nên dùng phiên bản được hỗ trợ và cập nhật bảo mật.
-- **Custom image:** tự tạo từ một ECS hoặc import để nhất quán cấu hình; cần kiểm soát secrets và tài khoản còn sót trong image.
-- **Shared image:** image được tài khoản khác chia sẻ, phải xác minh nguồn.
-- **Marketplace image:** image có phần mềm đóng gói sẵn; kiểm tra giấy phép và chi phí.
+- **Public image:** Linux/Windows provided by Alibaba Cloud; use supported versions with security updates.
+- **Custom image:** self-created from an ECS or imported for configuration consistency; secrets and residual accounts in the image must be controlled.
+- **Shared image:** an image shared by another account; its source must be verified.
+- **Marketplace image:** an image with prepackaged software; check licensing and costs.
 
-Khi instance được tạo, image được triển khai lên **system disk** để boot. Image không phải một chương trình tự động đồng bộ mọi thay đổi sau này: khi OS cập nhật hoặc ứng dụng được triển khai lại, phải có chiến lược quản lý phiên bản image và cấu hình.
+When an instance is created, the image is deployed onto the **system disk** for booting. An image is not a program that automatically synchronizes all subsequent changes: when the OS is updated or the application is redeployed, an image version and configuration management strategy is required.
 
-### 2.3 Storage: system disk, data disk và local disk
+### 2.3 Storage: System Disk, Data Disk, and Local Disk
 
-| Loại | Chức năng | Vòng đời / rủi ro |
+| Type | Function | Lifecycle / Risks |
 | --- | --- | --- |
-| **System disk (cloud disk)** | OS, cấu hình boot và thường cả dữ liệu mặc định trên phân vùng hệ điều hành | Gắn với instance; chính sách giữ/xóa khi release cần xác minh |
-| **Data disk (cloud disk)** | Database files, dữ liệu tác vụ, thư mục ứng dụng có nhu cầu lưu riêng | Có thể gắn/tháo ở các điều kiện hỗ trợ; thuộc tính **Release Disk with Instance** quyết định giữ hay xóa khi release |
-| **Local disk** | Lưu trữ vật lý gần host, hiệu năng/độ trễ cao cho một số instance family | Phụ thuộc máy chủ vật lý; **không coi là nơi lưu dữ liệu duy nhất**, không dùng snapshot cloud disk trực tiếp cho local disk |
-| **Snapshot** | Bản sao dữ liệu cloud disk tại một thời điểm | Phục vụ backup/rollback, thường có phí lưu trữ và chính sách giữ riêng |
-| **Custom image** | Khuôn mẫu tái tạo instance | Phục vụ chuẩn hóa cấu hình, không thay thế backup transaction/application |
+| **System disk (cloud disk)** | OS, boot configuration, and typically default data on the OS partition | Bound to the instance; retention/deletion policy upon release must be verified |
+| **Data disk (cloud disk)** | Database files, job data, application directories requiring separate storage | Can be attached/detached under supported conditions; the **Release Disk with Instance** attribute determines whether it is kept or deleted upon release |
+| **Local disk** | Physical storage close to the host, providing high performance/low latency for certain instance families | Dependent on the physical host; **do not treat as the sole data store**, and cloud disk snapshots cannot be taken directly for local disks |
+| **Snapshot** | Point-in-time copy of cloud disk data | Used for backup/rollback; typically incurs separate storage fees and retention policies |
+| **Custom image** | Template for recreating instances | Used for configuration standardization; does not replace transaction/application backups |
 
-**Cloud disk dùng cơ chế lưu trữ phân tán có nhiều bản sao** để giảm rủi ro lỗi phần cứng. Cơ chế này **không thay thế backup** khi người dùng xóa nhầm file, ransomware, phần mềm ghi sai dữ liệu hoặc release nhầm disk. ECS **không tự bật backup cho mọi cloud disk**: phải thiết lập snapshot policy hoặc giải pháp backup phù hợp.
+**Cloud disks use distributed storage with multiple replicas** to reduce the risk of hardware failure. This mechanism **does not replace backups** against accidental file deletion, ransomware, software writing corrupted data, or accidental disk release. ECS **does not automatically enable backups for every cloud disk**: an appropriate snapshot policy or backup solution must be configured.
 
-### 2.4 Network: VPC, vSwitch, ENI và security group
+### 2.4 Network: VPC, vSwitch, ENI, and Security Group
 
-Mỗi ECS instance trong VPC có **primary elastic network interface (ENI)** với private IP. VPC là ranh giới mạng logic trong **region**; vSwitch thuộc **một availability zone**. Instance được đặt vào vSwitch để có kết nối nội bộ, và security group kiểm soát lưu lượng ingress/egress.
+Each ECS instance in a VPC has a **primary elastic network interface (ENI)** with a private IP. A VPC is a logical network boundary within a **region**; a vSwitch belongs to **one availability zone**. An instance is placed in a vSwitch for internal connectivity, and a security group controls ingress/egress traffic.
 
-- **Private IP:** dùng giao tiếp ECS ↔ RDS, OSS internal endpoint, ALB nội bộ và các tài nguyên trong mạng có route. Vẫn cần mở đúng security group/ACL.
-- **System-assigned public IP:** có thể được cấp khi bật public bandwidth. Địa chỉ này có thể thay đổi sau stop Economical Mode.
-- **Elastic IP Address (EIP):** địa chỉ public là tài nguyên riêng có thể gắn với ECS trong trường hợp hỗ trợ; thường được giữ độc lập khi ECS dừng/xóa và có dòng chi phí riêng.
-- **Secondary ENI/private IP:** chỉ dùng khi instance type và trường hợp sử dụng hỗ trợ; không mặc định gắn nhiều ENI để giải quyết mọi yêu cầu HA.
-- **Security group:** một firewall logic điều khiển cổng/giao thức/địa chỉ nguồn đích. Có public IP **không đồng nghĩa** SSH/HTTP được phép từ Internet.
+- **Private IP:** used for communication such as ECS ↔ RDS, OSS internal endpoints, internal ALB, and resources within routed networks. Proper security group/ACL rules are still required.
+- **System-assigned public IP:** can be assigned when public bandwidth is enabled. This address may change after stopping in Economical Mode.
+- **Elastic IP Address (EIP):** a standalone public address resource that can be bound to an ECS in supported cases; typically retained independently when the ECS is stopped/deleted and billed separately.
+- **Secondary ENI/private IP:** used only when supported by the instance type and use case; do not attach multiple ENIs by default to solve every HA requirement.
+- **Security group:** a logical firewall controlling ports, protocols, and source/destination addresses. Having a public IP **does not mean** SSH/HTTP is allowed from the Internet.
 
-**Region và zone không phải thuộc tính trang trí.** ECS thuộc một zone tại thời điểm tạo; RDS, vSwitch, cloud disk hoặc ENI có thể có ràng buộc zone. Mô hình nhiều zone giúp giảm một số miền lỗi nhưng cần triển khai nhiều instance/đường vào và xử lý dữ liệu phù hợp.
+**Region and zone are not decorative attributes.** An ECS belongs to a zone at creation time; RDS, vSwitch, cloud disk, or ENI may have zone constraints. A multi-zone model helps reduce certain failure domains but requires deploying multiple instances/entry points and handling data appropriately.
 
-### 2.5 Danh tính vận hành và danh tính ứng dụng
+### 2.5 Operational Identity and Application Identity
 
-Phân biệt **hai lớp truy cập**:
+Distinguish **two access layers**:
 
-1. **Người vận hành gọi ECS OpenAPI/console:** được RAM kiểm soát bởi user/role và action như DescribeInstances, StartInstance, StopInstance, DeleteInstance.
-2. **Ứng dụng chạy *bên trong* ECS gọi OSS/RDS hoặc OpenAPI khác:** nên dùng **instance RAM role + STS temporary credentials**; không hardcode AccessKey dài hạn vào image, file cấu hình hoặc script khởi tạo.
+1. **Operators calling ECS OpenAPI/console:** controlled by RAM through users/roles and actions such as DescribeInstances, StartInstance, StopInstance, and DeleteInstance.
+2. **Applications running *inside* ECS calling OSS/RDS or other OpenAPIs:** should use an **instance RAM role + STS temporary credentials**; do not hardcode long-term AccessKeys into images, configuration files, or initialization scripts.
 
-Một ECS instance chỉ được gắn **một instance RAM role** cùng lúc; role đó có thể được gắn các permission policy tối thiểu cho nhu cầu ứng dụng. Khi dùng instance metadata service, ưu tiên **Security Hardening Mode** yêu cầu token (IMDSv2) và bảo đảm SDK/cloud-init hỗ trợ; cấu hình này giúp giảm rủi ro đọc metadata trái phép qua SSRF.
+An ECS instance can only have **one instance RAM role** attached at a time; that role can be granted the least-privilege permission policies required by the application. When using the instance metadata service, prefer **Security Hardening Mode** requiring a token (IMDSv2) and ensure the SDK/cloud-init supports it; this configuration helps reduce the risk of unauthorized metadata reading via SSRF.
 
-## 3. ECS khác container, serverless và Managed Database thế nào?
+## 3. How Does ECS Differ from Containers, Serverless, and Managed Databases?
 
-| Dịch vụ | Bên vận hành phải quản lý | Trường hợp nên dùng |
+| Service | What the Operator Must Manage | When to Use |
 | --- | --- | --- |
-| **ECS** | OS, runtime, patch, ứng dụng, phần lớn agent và dữ liệu trong guest | Ứng dụng cần SSH/admin, software đặc thù, cấu hình tùy biến |
-| **ACK (Kubernetes)** | Cluster/workload, container, cấu hình node theo chế độ cụ thể | Nhiều ứng dụng container cần scheduling và rollout có hệ thống |
-| **Function Compute** | Code/function, event bindings và cấu hình tài nguyên | Xử lý sự kiện, chạy ngắn hoặc theo nhu cầu mà không quản trị VM trực tiếp |
-| **ApsaraDB RDS/PolarDB** | Schema, dữ liệu, truy vấn và các chính sách được người dùng quản lý | Database cần dịch vụ vận hành engine/backup/HA ở mức managed theo gói |
+| **ECS** | OS, runtime, patches, application, most agents, and in-guest data | Applications needing SSH/admin access, specialized software, custom configurations |
+| **ACK (Kubernetes)** | Cluster/workloads, containers, node configuration depending on mode | Many containerized applications needing systematic scheduling and rollouts |
+| **Function Compute** | Code/functions, event bindings, and resource configuration | Event-driven processing, short-lived or on-demand execution without direct VM administration |
+| **ApsaraDB RDS/PolarDB** | Schema, data, queries, and user-managed policies | Databases needing managed engine/backup/HA operations according to the service tier |
 
-**ECS là một máy chủ có trạng thái riêng**. Đưa nhiều ECS cùng image sau ALB và Auto Scaling có thể tăng tính sẵn sàng, nhưng một ECS duy nhất có trạng thái Running không tạo nên kiến trúc HA. Nếu lưu session hoặc dữ liệu trong RAM/local disk của một máy, việc thay instance có thể làm mất trạng thái đó.
+**ECS is a server with its own state.** Placing multiple ECS instances built from the same image behind an ALB and Auto Scaling can increase availability, but a single ECS in the Running state does not constitute an HA architecture. If sessions or data are stored in one machine's RAM or local disk, replacing the instance can lose that state.
 
-## 4. Quy hoạch trước khi tạo instance
+## 4. Planning Before Creating an Instance
 
-Thiết kế một instance điển hình cần chốt các thông số theo bảng:
+Designing a typical instance requires finalizing the parameters in the following table:
 
-| Quyết định | Ví dụ lab | Kiểm tra trước khi tạo |
+| Decision | Lab Example | Pre-Creation Checks |
 | --- | --- | --- |
-| Account và region | Account lab; **ap-southeast-1** (Singapore) | Quyền RAM, quota, pricing và vùng dữ liệu |
-| Availability zone | Một zone có instance type hợp lệ | vSwitch, instance inventory, disk/ENI constraints |
-| Image | Ubuntu LTS public image | Kiến trúc CPU, cập nhật bảo mật, image availability |
-| Instance type | 2 vCPU/4 GiB (giả định) | Dung lượng JVM, network/IOPS, giá theo giờ |
-| Network | VPC **10.40.0.0/16**, vSwitch **10.40.1.0/24** | Không trùng CIDR, route và quyền security group |
-| Security group | SSH chỉ từ IP quản trị; 8080 chỉ từ ALB/nguồn lab | Không mở 0.0.0.0/0 cho SSH/RDP nếu không cần |
-| Disk | System disk cloud disk, tùy chọn data disk | Dung lượng, mã hóa, mount và chính sách release |
-| Access | SSH key hoặc Session Manager | Bảo vệ private key, không lưu password trong repository |
-| RAM role | **OrdersOssReadOnlyRole** | Chỉ cấp quyền đọc bucket/prefix thật sự cần |
-| Metadata | Token-required nếu tương thích | SDK/agent hỗ trợ IMDSv2 |
-| Tags | **environment=lab**, **project=orders**, **owner_team=platform** | Chuẩn tag để lọc cost và inventory |
-| Billing | Pay-as-you-go cho lab ngắn | Quota, hạn mức chi phí, lịch stop/release |
+| Account and region | Lab account; **ap-southeast-1** (Singapore) | RAM permissions, quotas, pricing, and data residency |
+| Availability zone | A zone with valid instance type availability | vSwitch, instance inventory, disk/ENI constraints |
+| Image | Ubuntu LTS public image | CPU architecture, security updates, image availability |
+| Instance type | 2 vCPU/4 GiB (assumed) | JVM capacity, network/IOPS, hourly pricing |
+| Network | VPC **10.40.0.0/16**, vSwitch **10.40.1.0/24** | Non-overlapping CIDR, routes, and security group permissions |
+| Security group | SSH only from admin IP; 8080 only from ALB/lab source | Do not open 0.0.0.0/0 for SSH/RDP unless necessary |
+| Disk | Cloud system disk, optional data disk | Capacity, encryption, mount, and release policy |
+| Access | SSH key or Session Manager | Protect private key; do not store passwords in repositories |
+| RAM role | **OrdersOssReadOnlyRole** | Grant only read permissions for the strictly required bucket/prefix |
+| Metadata | Token-required if compatible | SDK/agent supports IMDSv2 |
+| Tags | **environment=lab**, **project=orders**, **owner_team=platform** | Tagging standard for filtering cost and inventory |
+| Billing | Pay-as-you-go for short labs | Quotas, spending limits, stop/release schedule |
 
-Tài nguyên ECS tạo ra có **InstanceId** do hệ thống cấp, thường bắt đầu bằng **i-**. **InstanceName** do người dùng đặt chỉ giúp nhận biết. Khi gọi API quản trị, dùng đúng InstanceId và RegionId; không đoán ID từ tên máy.
+A created ECS resource receives a system-assigned **InstanceId**, typically starting with **i-**. The user-defined **InstanceName** is only for identification. When calling management APIs, use the exact InstanceId and RegionId; do not guess the ID from the machine name.
 
-## 5. Vòng đời instance: trạng thái nào có ý nghĩa gì?
+## 5. Instance Lifecycle: What Does Each State Mean?
 
-Theo tài liệu ECS cập nhật ngày **29/10/2026**, trạng thái **API-based** và **console-based** có thể không ánh xạ một-một. Một số cảnh báo hết hạn/khóa hiển thị thành trạng thái riêng trong console nhưng API vẫn trả **Running** hoặc **Stopped**.
+According to ECS documentation updated on **October 29, 2026**, **API-based** and **console-based** states may not map one-to-one. Certain expiration or lock warnings appear as separate states in the console while the API still returns **Running** or **Stopped**.
 
-### 5.1 Trạng thái thường thấy
+### 5.1 Common States
 
-| Console state | API state | Chuyển tiếp hay ổn định? | Ý nghĩa vận hành |
+| Console State | API State | Transitional or Stable? | Operational Meaning |
 | --- | --- | --- | --- |
-| **Pending** | Pending | Chuyển tiếp | Instance đã được tạo ở control plane nhưng chưa sẵn sàng chạy |
-| **Starting** | Starting | Chuyển tiếp | Đang khởi tạo hoặc bật lại instance |
-| **Running** | Running | Ổn định | Compute đã hoạt động; **OS/app vẫn cần kiểm tra health** |
-| **Stopping** | Stopping | Chuyển tiếp | Đang shutdown hoặc đưa instance sang trạng thái dừng |
-| **Stopped** | Stopped | Ổn định | Instance ngừng phục vụ; có thể bật lại nếu đủ điều kiện |
-| **Expiring** | Running | Ổn định kèm cảnh báo | Subscription sắp hết hạn nhưng vẫn đang chạy |
-| **Expired** | Stopped | Ổn định kèm cảnh báo | Subscription hết hạn hoặc pay-as-you-go bị dừng do quá hạn thanh toán |
-| **Locked** | Stopped | Ổn định kèm cảnh báo | Bị khóa theo chính sách/an ninh, cần quy trình mở khóa |
-| **To Be Released** | Stopped | Ổn định kèm cảnh báo | Instance subscription đã được yêu cầu hoàn tiền/chờ giải phóng |
+| **Pending** | Pending | Transitional | Instance has been created in the control plane but is not ready to run |
+| **Starting** | Starting | Transitional | Instance is initializing or powering back on |
+| **Running** | Running | Stable | Compute is active; **OS/app health still needs verification** |
+| **Stopping** | Stopping | Transitional | Shutting down or transitioning the instance to stopped state |
+| **Stopped** | Stopped | Stable | Instance has stopped serving; can be restarted if eligible |
+| **Expiring** | Running | Stable with warning | Subscription is about to expire while still running |
+| **Expired** | Stopped | Stable with warning | Subscription expired or pay-as-you-go stopped due to overdue payment |
+| **Locked** | Stopped | Stable with warning | Locked due to policy/security, requiring an unlock procedure |
+| **To Be Released** | Stopped | Stable with warning | Subscription instance has a refund request or is awaiting release |
 
-**Released/Deleted** là tình trạng tài nguyên đã bị xóa khỏi danh sách có thể quản lý, **không phải một instance Running/Stopped còn tồn tại để StartInstance**. Có thể còn các bản ghi lịch sử/sự kiện phục vụ kiểm toán; không coi đó là khả năng phục hồi instance đã release.
+**Released/Deleted** means the resource has been removed from the manageable list; it is **not an existing Running/Stopped instance that can be started with StartInstance**. Historical or event records may remain for auditing; do not treat them as the ability to recover a released instance.
 
-### 5.2 Sơ đồ vòng đời cơ bản
+### 5.2 Basic Lifecycle Diagram
 
 ~~~mermaid
 stateDiagram-v2
@@ -185,9 +185,9 @@ stateDiagram-v2
     Released --> [*]
 ~~~
 
-Sơ đồ **lược giản** cho học tập. Các hoạt động **reboot** được tài liệu mô tả qua **Stopping → Starting → Running**, nhưng chi tiết chuyển trạng thái/điều kiện release còn tùy API và billing method. Tài nguyên đã release không thể phục hồi như một instance cũ.
+This diagram is **simplified** for learning. **Reboot** operations are documented as transitioning through **Stopping → Starting → Running**, while exact state transition details and release conditions depend on the API and billing method. A released resource cannot be recovered as the original instance.
 
-### 5.3 Running khác Healthy khác Ready
+### 5.3 Running vs. Healthy vs. Ready
 
 ~~~text
 ECS Lifecycle Status = Running
@@ -196,51 +196,51 @@ ECS Lifecycle Status = Running
 Instance Health Status = OK?   <-- OS, host, network/storage indicators
     |
     v
-Ứng dụng có readiness = 200?  <-- Java runtime, DB, dependencies
+App readiness = 200?           <-- Java runtime, DB, dependencies
     |
     v
-ALB health check = healthy?    <-- Backend đang nhận được traffic đúng cách
+ALB health check = healthy?    <-- Backend is receiving traffic properly
     |
     v
-Synthetic transaction OK?      <-- Người dùng thật làm được việc
+Synthetic transaction OK?      <-- Real users can complete work
 ~~~
 
-Không lấy **Running** làm dấu hiệu duy nhất để đưa instance vào cân bằng tải. API có thể trả Running ngay khi cloud VM đã khởi động, trong khi cloud-init còn cài package, Java process chưa chạy hoặc database chưa kết nối được.
+Do not use **Running** as the sole indicator to add an instance to a load balancer. The API may return Running as soon as the cloud VM starts, while cloud-init is still installing packages, the Java process has not started yet, or the database is not reachable.
 
-ECS có **health status** tách biệt với lifecycle: ví dụ **Initializing**, **Impaired**, **OK**, **InsufficientData**. Một instance Running với health **Impaired** có thể gặp lỗi ở OS, host, storage hoặc network. Ứng dụng cũng có thể trả HTTP 500 dù instance health **OK**, nên phải giám sát cả các lớp.
+ECS has a **health status** separate from lifecycle: for example, **Initializing**, **Impaired**, **OK**, and **InsufficientData**. A Running instance with **Impaired** health may have OS, host, storage, or network issues. The application may also return HTTP 500 even when instance health is **OK**, so all layers must be monitored.
 
-## 6. Tạo instance và chuỗi khởi tạo
+## 6. Instance Creation and Initialization Sequence
 
-### 6.1 Quy trình từ console hoặc OpenAPI
+### 6.1 Procedure from Console or OpenAPI
 
-1. Chọn **region, zone**, VPC/vSwitch và xác minh inventory/quota instance type.
-2. Chọn **billing method** và instance type thích hợp.
-3. Chọn image, dung lượng/loại **system disk** và data disk nếu cần.
-4. Gán security group, network mode, EIP/public bandwidth nếu thực sự cần, SSH key và RAM role.
-5. Gắn tags, chọn metadata security mode, cấu hình user data/cloud-init và kiểm tra dự toán.
-6. Tạo instance; hệ thống cấp InstanceId và provisioning các tài nguyên liên quan.
-7. Theo dõi **Pending → Starting → Running** và sau đó kiểm tra **instance health + ứng dụng**, không chỉ status.
-8. Truy cập qua **Session Manager/SSH/RDP** theo OS và chính sách mạng; cập nhật hệ điều hành, xác minh log khởi tạo.
+1. Choose the **region, zone**, VPC/vSwitch, and verify instance type inventory/quota.
+2. Choose the **billing method** and an appropriate instance type.
+3. Choose the image, **system disk** size/type, and data disks if needed.
+4. Assign the security group, network mode, EIP/public bandwidth if genuinely needed, SSH key, and RAM role.
+5. Attach tags, choose the metadata security mode, configure user data/cloud-init, and review the cost estimate.
+6. Create the instance; the system assigns an InstanceId and provisions the associated resources.
+7. Monitor **Pending → Starting → Running** and then check **instance health + application**, not just status.
+8. Access via **Session Manager/SSH/RDP** according to OS and network policy; update the operating system and verify initialization logs.
 
-**RunInstances** (API tạo hàng loạt) thường tạo và **tự khởi động** instance; **CreateInstance** có thể tạo instance ban đầu ở trạng thái **Stopped** và cần lệnh StartInstance tùy API/workflow. Tạo qua console thông thường cũng tự khởi động. Các thao tác tạo là **bất đồng bộ**: nhận được InstanceId trong API response chưa có nghĩa VM đã Running; phải poll trạng thái với khoảng chờ hợp lý, đặt timeout và xử lý sự kiện tạo thất bại.
+**RunInstances** (batch creation API) typically creates and **automatically starts** instances; **CreateInstance** may initially create an instance in the **Stopped** state and require a StartInstance call depending on the API/workflow. Creation through the console usually auto-starts as well. Creation operations are **asynchronous**: receiving an InstanceId in the API response does not mean the VM is already Running; you must poll the status with reasonable intervals, set a timeout, and handle creation failure events.
 
-### 6.2 Quá trình boot bên trong VM
+### 6.2 Boot Process Inside the VM
 
 ~~~mermaid
 flowchart LR
-    A["API chấp nhận yêu cầu"] --> B["Cấp instance type, disk, ENI"]
-    B --> C["Image trên system disk"]
+    A["API accepts request"] --> B["Provision instance type, disk, ENI"]
+    B --> C["Image on system disk"]
     C --> D["Firmware / kernel / OS boot"]
     D --> E["cloud-init / user data"]
     E --> F["systemd / service startup"]
     F --> G["Readiness, ALB health OK"]
 ~~~
 
-Các lớp này có thể hoàn tất ở những thời điểm khác nhau. Đối với automation, kiểm tra **API lifecycle state**, sau đó dùng **health check riêng** hoặc công cụ quản lý cấu hình để xác nhận ứng dụng đã sẵn sàng.
+These layers may complete at different times. For automation, check the **API lifecycle state**, then use a **dedicated health check** or configuration management tool to confirm the application is ready.
 
-### 6.3 Ví dụ cloud-init dành cho lab Ubuntu
+### 6.3 Cloud-init Example for an Ubuntu Lab
 
-Đoạn sau là **ví dụ cấu hình user data** dùng cú pháp cloud-init. Image phải hỗ trợ cloud-init và có package manager apt; khi thực tế còn phải cân nhắc repository và chính sách egress. Không nhúng credentials.
+The following snippet is a **user data configuration example** using cloud-init syntax. The image must support cloud-init and have the apt package manager; in practice, repository access and egress policies must also be considered. Do not embed credentials.
 
 ~~~yaml
 #cloud-config
@@ -252,7 +252,7 @@ runcmd:
 final_message: "nginx installation requested by cloud-init"
 ~~~
 
-Sau khi instance Running, kiểm tra qua console/SSH vào lab:
+After the instance is Running, verify via console/SSH into the lab:
 
 ~~~bash
 sudo systemctl status nginx --no-pager
@@ -260,63 +260,63 @@ curl -I http://127.0.0.1/
 sudo cloud-init status --long
 ~~~
 
-Nếu Nginx đã chạy nội bộ nhưng client ngoài không truy cập, kiểm tra security group, VPC route, public ingress và firewall hệ điều hành; không cần tắt firewall để xử lý nhanh. Với ứng dụng Spring Boot, thay Nginx bằng quy trình cài Java, đẩy artifact, tạo service systemd và kiểm tra **/actuator/health/readiness** theo cơ chế cấu hình ứng dụng.
+If Nginx is running locally but external clients cannot connect, check the security group, VPC routes, public ingress, and OS firewall; do not disable the firewall as a quick workaround. For a Spring Boot application, replace Nginx with installing Java, deploying the artifact, creating a systemd service, and checking **/actuator/health/readiness** according to the application's configuration mechanism.
 
-## 7. Các thao tác vòng đời thường gặp
+## 7. Common Lifecycle Operations
 
-| Thao tác | Trạng thái trước phù hợp | Chuyển trạng thái kỳ vọng | Tác động cần lưu ý |
+| Operation | Appropriate Prior State | Expected State Transition | Impacts to Note |
 | --- | --- | --- | --- |
-| **CreateInstance / RunInstances** | Chưa có instance | Pending → Starting → Running, hoặc Pending/Stopped tùy API | Tạo VM, disk, ENI, tính phí theo billing method |
-| **StartInstance** | Stopped, hoặc trạng thái cho phép tái kích hoạt | Starting → Running | Bắt đầu chạy OS/app, có thể đổi system-assigned public IP sau Economical Mode |
-| **StopInstance** | Running | Stopping → Stopped | Ngắt dịch vụ; Standard/Economical khác nhau về giữ tài nguyên và phí |
-| **RebootInstance** | Running | Stopping → Starting → Running | Dừng rồi khởi động lại OS; có thể gián đoạn kết nối |
-| **Thay instance type** | Tùy điều kiện type/billing; thường cần dừng | Stopped → thao tác cấu hình → Starting | Cần kiểm tra tính tương thích, stock và phí mới |
-| **Reset password / Reinitialize disk** | Tùy tác vụ | Có thể cần restart/stop | Cần hiểu tác động tới user, OS và dữ liệu; reinitialize có thể xóa dữ liệu OS |
-| **Release / DeleteInstance** | Theo điều kiện billing và bảo vệ release | Tài nguyên không còn tồn tại | Không thể khôi phục instance cũ; disk/EIP có thể giữ hoặc xóa theo thuộc tính |
+| **CreateInstance / RunInstances** | No instance yet | Pending → Starting → Running, or Pending/Stopped depending on API | Creates VM, disk, ENI; billed according to billing method |
+| **StartInstance** | Stopped, or a state eligible for reactivation | Starting → Running | Starts OS/app; system-assigned public IP may change after Economical Mode |
+| **StopInstance** | Running | Stopping → Stopped | Interrupts service; Standard/Economical differ in resource retention and charges |
+| **RebootInstance** | Running | Stopping → Starting → Running | Stops then restarts OS; may interrupt connections |
+| **Change instance type** | Depends on type/billing conditions; usually requires stopping | Stopped → configuration operation → Starting | Must check compatibility, stock, and new pricing |
+| **Reset password / Reinitialize disk** | Depends on task | May require restart/stop | Understand impact on users, OS, and data; reinitialize can wipe OS data |
+| **Release / DeleteInstance** | Subject to billing conditions and release protection | Resource no longer exists | Old instance cannot be recovered; disks/EIP may be kept or deleted depending on attributes |
 
-### 7.1 Restart ở control plane khác reboot trong guest OS
+### 7.1 Control-Plane Restart vs. Guest OS Reboot
 
-- **RebootInstance** qua ECS console/API là thao tác quản lý instance; phù hợp khi cần áp dụng thay đổi hạ tầng/cấu hình yêu cầu restart ở lớp ECS.
-- **sudo reboot** trong Linux chỉ khởi động lại OS; một số thay đổi như instance type hoặc cấu hình liên quan ở lớp ECS có thể cần dùng **ECS console/API restart**.
-- **Force reboot/force stop** tương đương mất điện đối với guest: dữ liệu chưa flush vào disk có thể bị mất và filesystem/database có nguy cơ hỏng.
+- **RebootInstance** via the ECS console/API is an instance management operation; appropriate when applying infrastructure/configuration changes that require a restart at the ECS layer.
+- **sudo reboot** inside Linux only restarts the OS; certain changes such as instance type or related ECS-layer configurations may require an **ECS console/API restart**.
+- **Force reboot/force stop** is equivalent to a power outage for the guest: data not yet flushed to disk can be lost, and the filesystem/database risks corruption.
 
-Trước restart production, đặt ALB backend ở trạng thái drain/quiesce nếu có, hoàn tất request đang chạy, backup khi cần và kiểm tra khả năng tự khởi động dịch vụ sau reboot. Trong nhóm nhiều instance, cập nhật tuần tự để giữ năng lực phục vụ.
+Before restarting production, put the ALB backend into drain/quiesce state if applicable, complete in-flight requests, back up as needed, and verify that services auto-start after reboot. In a multi-instance group, update sequentially to preserve serving capacity.
 
 ### 7.2 Stop Standard Mode
 
-Ở **Standard Mode**, compute resources và network resources được **giữ lại** khi dừng. Instance thường start lại nhanh hơn và không bị rủi ro xin lại vCPU/RAM do release tài nguyên ở Economical Mode.
+In **Standard Mode**, compute resources and network resources are **retained** when stopped. The instance typically starts faster and avoids the risk of re-requesting vCPU/RAM caused by releasing resources in Economical Mode.
 
-**Phí vẫn có thể tiếp tục**:
+**Charges may still continue:**
 
-- Subscription: phí subscription đã thanh toán không được hoàn chỉ vì Stop.
-- Pay-as-you-go Standard Mode: phí compute/type và các tài nguyên gắn vẫn tiếp tục cho đến khi release hoặc đổi phương án hợp lệ.
-- Cloud disk, EIP, snapshot và các dịch vụ liên quan vẫn có thể thu phí theo cấu hình riêng.
+- Subscription: paid subscription fees are not refunded simply because of Stop.
+- Pay-as-you-go Standard Mode: compute/instance type fees and attached resources continue until release or switching to a valid alternative.
+- Cloud disks, EIPs, snapshots, and related services may continue incurring fees according to their own configurations.
 
-Standard Mode phù hợp hơn khi cần **bật lại nhanh**, giữ tài nguyên đã có và duy trì kế hoạch công suất trong lab/production.
+Standard Mode is better suited when **fast restart** is needed, keeping existing resources and maintaining capacity planning in lab/production.
 
 ### 7.3 Stop Economical Mode
 
-**Economical Mode** (trước đây gọi là *No Fees for Stopped Instances*) được hỗ trợ cho **pay-as-you-go/spot instance đáp ứng điều kiện**, trong **VPC**, không có local disk hoặc persistent memory thuộc nhóm không hỗ trợ. Phải chọn chế độ này qua **ECS console/API**; chạy lệnh shutdown từ bên trong Linux/Windows **không tự kích hoạt Economical Mode**.
+**Economical Mode** (formerly called *No Fees for Stopped Instances*) is supported for **eligible pay-as-you-go/spot instances**, inside a **VPC**, without unsupported local disks or persistent memory. This mode must be selected via the **ECS console/API**; running a shutdown command inside Linux/Windows **does not automatically trigger Economical Mode**.
 
-| Thành phần | Khi stop Economical Mode | Tác động |
+| Component | Upon Economical Mode Stop | Impact |
 | --- | --- | --- |
-| vCPU, memory và tài nguyên tính toán tương ứng | Được giải phóng | Dừng phí compute theo phạm vi hỗ trợ |
-| System-assigned public IP | Được giải phóng | Khi start lại có thể được cấp IP khác |
-| Private IP của ENI | Được giữ | Cấu hình private network tiếp tục gắn với instance |
-| System disk và cloud data disks | Được giữ | Dữ liệu còn, **phí disk tiếp tục** |
-| EIP đã gắn | Tồn tại độc lập | IP EIP có thể giữ, **phí EIP vẫn áp dụng** |
-| Snapshots | Được giữ theo lifecycle riêng | Vẫn có phí snapshot theo chính sách |
-| Compute capacity lúc Start | Phải xin lại | Có thể **không start được vì hết stock**, nhất là region/zone đông tải |
+| vCPU, memory, and corresponding compute resources | Released | Stops compute charges within supported scope |
+| System-assigned public IP | Released | A different IP may be assigned upon Start |
+| ENI private IP | Retained | Private network configuration stays bound to the instance |
+| System disk and cloud data disks | Retained | Data remains; **disk charges continue** |
+| Attached EIP | Exists independently | EIP address can be retained; **EIP charges still apply** |
+| Snapshots | Retained under their own lifecycle | Snapshot charges still apply per policy |
+| Compute capacity at Start | Must be reallocated | May **fail to start due to insufficient stock**, especially in busy regions/zones |
 
-Với workload production cần luôn sẵn sàng, **không coi Economical Mode là cách miễn phí giữ nóng một máy dự phòng**. Khi instance đã giải phóng tài nguyên tính toán, việc start lại không có bảo đảm luôn đủ inventory. Dùng Economical Mode cho lab, dev/test hoặc các tác vụ có thể chờ; nếu dùng cho workload quan trọng phải có kế hoạch thay thế.
+For production workloads that must always be available, **do not treat Economical Mode as a free way to keep a warm standby machine**. Once an instance has released its compute resources, there is no guarantee of sufficient inventory when starting again. Use Economical Mode for labs, dev/test, or tasks that can wait; if used for critical workloads, have a fallback plan.
 
-Ví dụ thao tác API (mã minh họa, **không chạy vào tài khoản thật khi chưa chọn instance lab**):
+Example API call (illustrative code, **do not run against a real account without selecting a lab instance**):
 
 ~~~text
 API: StopInstance
 RegionId    = ap-southeast-1
 InstanceId  = <instance-id-lab>
-StoppedMode = StopCharging   # Economical Mode, nếu đủ điều kiện
+StoppedMode = StopCharging   # Economical Mode, if eligible
 ForceStop   = false          # Graceful stop
 
 API: StartInstance
@@ -324,105 +324,105 @@ RegionId   = ap-southeast-1
 InstanceId = <instance-id-lab>
 ~~~
 
-Lưu ý: yêu cầu **StopCharging** đối với instance không đủ điều kiện có thể kết thúc bằng **Standard Mode** mà không báo lỗi tương ứng. Sau thao tác phải xác minh **mode thực tế** và dòng billing, không kết luận chỉ từ request đã gửi.
+Note: requesting **StopCharging** for an ineligible instance may result in **Standard Mode** without throwing a corresponding error. After the operation, verify the **actual mode** and billing line items rather than concluding solely from the submitted request.
 
-## 8. Mô hình thanh toán liên quan trực tiếp đến vòng đời
+## 8. Billing Models Directly Related to Lifecycle
 
-| Billing method | Đặc điểm | Stop | Release/expiry |
+| Billing Method | Characteristics | Stop | Release/Expiry |
 | --- | --- | --- | --- |
-| **Subscription** | Thanh toán trước theo kỳ | Không tự được hoàn tiền khi dừng | Phải gia hạn/hủy theo quy tắc; hết hạn có thời hạn giữ tài nguyên và ngày release theo chính sách |
-| **Pay-as-you-go** | Trả theo usage của tài nguyên | Standard vẫn tính compute; Economical giảm phí compute nếu đủ điều kiện | Release chấm dứt phí compute/type, còn tài nguyên tách rời có thể tiếp tục bị tính |
-| **Spot Instance** | Giá biến động, có nguy cơ bị reclaim | Có điều kiện Economical tùy loại; không bảo đảm start thành công | Có thể bị thu hồi theo chính sách spot; tránh lưu dữ liệu không có backup |
+| **Subscription** | Paid upfront per term | Not automatically refunded when stopped | Must renew/cancel per rules; expiration has a retention grace period and release date per policy |
+| **Pay-as-you-go** | Pay per resource usage | Standard still charges compute; Economical reduces compute fees if eligible | Release stops compute/type fees, while detached resources may continue accruing charges |
+| **Spot Instance** | Variable pricing, risk of reclamation | Economical eligibility depends on type; start success is not guaranteed | Can be reclaimed under spot policy; avoid storing unbacked-up data |
 
-**Không có quy tắc “Stopped = không mất tiền”.** Để dự toán đúng, tách phí instance type, system/data disk, snapshot, EIP/public bandwidth, image license, network traffic và các sản phẩm như ALB, NAT, CloudMonitor/SLS nếu có.
+**There is no rule stating "Stopped = zero cost."** To estimate accurately, separate instance type, system/data disk, snapshot, EIP/public bandwidth, image license, network traffic, and products such as ALB, NAT, and CloudMonitor/SLS if present.
 
-### Ví dụ tính chi phí giả định
+### Hypothetical Cost Calculation Example
 
-Giả sử một máy dev **pay-as-you-go** chỉ chạy 8 giờ/ngày, 20 ngày/tháng:
+Suppose a **pay-as-you-go** dev machine runs only 8 hours/day, 20 days/month:
 
 ~~~text
-Giờ chạy:             8 × 20 = 160 giờ/tháng
-Giờ dừng:             24 × 30 - 160 = 560 giờ/tháng
-Đơn giá compute giả định = 0,08 USD/giờ
-Giá disk giả định       = 10 USD/tháng
+Running hours:             8 × 20 = 160 hours/month
+Stopped hours:             24 × 30 - 160 = 560 hours/month
+Hypothetical compute rate  = 0.08 USD/hour
+Hypothetical disk price    = 10 USD/month
 
-Nếu stop Standard Mode:
-  Compute: 720 × 0,08 = 57,60 USD
-  Disk:                  10,00 USD
-  Tổng minh họa:         67,60 USD
+If stopped in Standard Mode:
+  Compute: 720 × 0.08 = 57.60 USD
+  Disk:                 10.00 USD
+  Illustrative total:   67.60 USD
 
-Nếu stop Economical Mode đủ điều kiện:
-  Compute: 160 × 0,08 = 12,80 USD
-  Disk:                  10,00 USD
-  Tổng minh họa:         22,80 USD
+If stopped in eligible Economical Mode:
+  Compute: 160 × 0.08 = 12.80 USD
+  Disk:                 10.00 USD
+  Illustrative total:   22.80 USD
 
-Chênh lệch giả định:     44,80 USD/tháng
+Hypothetical difference: 44.80 USD/month
 ~~~
 
-Đây là **bài tính giả định**, bỏ qua image license, snapshot, network, EIP, số giờ billable thực và thuế/ưu đãi. Giá thật lấy từ **ECS Pricing/Cost Management** tại region đã chọn. Ngoài tiết kiệm phí, hãy tính cả **rủi ro không start lại do thiếu stock**, thời gian boot và thời gian app warm-up.
+This is a **hypothetical calculation**, omitting image licenses, snapshots, network, EIP, actual billable hours, and taxes/discounts. Obtain real prices from **ECS Pricing/Cost Management** in the chosen region. Beyond cost savings, also factor in the **risk of failing to start due to stock shortage**, boot time, and application warm-up time.
 
-## 9. Release: phân biệt xóa VM với giữ/xóa dữ liệu
+## 9. Release: Distinguishing Deleting a VM from Keeping/Deleting Data
 
-**Release/DeleteInstance là thao tác phá hủy tài nguyên**, khác hoàn toàn Stop. Alibaba Cloud không hỗ trợ khôi phục trực tiếp một instance đã release chỉ bằng InstanceId cũ. Cần chủ động backup và có kế hoạch dựng lại instance.
+**Release/DeleteInstance is a resource-destroying operation**, completely different from Stop. Alibaba Cloud does not support directly recovering a released instance solely by its old InstanceId. You must proactively back up and have a plan to rebuild the instance.
 
-| Tài nguyên | Khi release ECS | Việc phải xác minh |
+| Resource | Upon Releasing ECS | What Must Be Verified |
 | --- | --- | --- |
-| **Instance ID và VM compute** | Bị giải phóng | Không thể StartInstance bằng ID cũ |
-| **System-assigned public IP** | Bị giải phóng | Không dùng lại địa chỉ này như một cam kết |
-| **System disk** | Thường release cùng instance; có chế độ cấu hình giữ lại dưới dạng disk | Kiểm tra thuộc tính **Release Disk with Instance** |
-| **Cloud data disk** | Nếu bật **Release Disk with Instance** thì bị xóa; nếu tắt sẽ tách/giữ lại | Kiểm tra từng disk, mount, mã hóa, snapshot và hóa đơn |
-| **Local disk** | Dữ liệu không còn an toàn khi instance/host mất | Phải có backup/replication từ trước |
-| **EIP** | Thường được tự tách khỏi instance và **giữ lại** | Xem có cần gán lại hoặc chủ động release EIP để tránh phí |
-| **Snapshot** | Có lifecycle/retention riêng | Kiểm tra snapshot policy, retention, billing |
-| **Custom image** | Có lifecycle riêng, không tự biến mất theo VM gốc | Kiểm tra phí snapshot/image và quyền chia sẻ |
-| **Các dịch vụ khác** | ALB, NAT, OSS, RDS không bị xóa chỉ do release ECS | Kiểm kê tài nguyên phụ thuộc theo tags/cost center |
+| **Instance ID and VM compute** | Released | Cannot call StartInstance with the old ID |
+| **System-assigned public IP** | Released | Do not rely on this address permanently |
+| **System disk** | Typically released with the instance; configuration option exists to retain as a disk | Check the **Release Disk with Instance** attribute |
+| **Cloud data disk** | Deleted if **Release Disk with Instance** is enabled; detached/retained if disabled | Check each disk, mount, encryption, snapshot, and billing |
+| **Local disk** | Data is no longer safe when the instance/host is lost | Must have prior backup/replication |
+| **EIP** | Typically automatically detached from the instance and **retained** | Check whether to rebind or proactively release the EIP to avoid charges |
+| **Snapshot** | Has its own lifecycle/retention | Check snapshot policy, retention, and billing |
+| **Custom image** | Has its own lifecycle; does not automatically disappear with the source VM | Check snapshot/image costs and sharing permissions |
+| **Other services** | ALB, NAT, OSS, and RDS are not deleted solely by releasing ECS | Inventory dependent resources by tags/cost center |
 
-**Release protection** giúp giảm nguy cơ vô tình xóa instance, nhưng không thay thế backup, RAM least privilege hay quy trình phê duyệt. Với production, chỉ release sau khi hoàn thành kế hoạch chuyển tải, lưu backup, kiểm tra tài nguyên liên quan và khả năng rollback bằng hạ tầng mới.
+**Release protection** helps reduce the risk of accidental instance deletion, but it does not replace backups, RAM least privilege, or approval workflows. For production, release only after completing the traffic cutover plan, saving backups, checking related resources, and verifying rollback capability with new infrastructure.
 
-### Stop, Reboot, Reinitialize và Replace khác nhau
+### Differences Between Stop, Reboot, Reinitialize, and Replace
 
-- **Stop:** giữ instance tồn tại nhưng tạm không chạy.
-- **Reboot:** giữ instance, khởi động lại OS/quy trình.
-- **Reinitialize system disk:** cài đặt lại hệ điều hành từ image hoặc thao tác tương đương; dữ liệu trên system disk chịu rủi ro **bị xóa**.
-- **Replace instance:** tạo VM mới từ image/template để thay VM lỗi hoặc triển khai phiên bản mới; sẽ có **InstanceId mới**.
-- **Release:** hủy bỏ instance cũ; chỉ có thể dựng tài nguyên khác từ image/snapshot/backup nếu đã chuẩn bị.
+- **Stop:** keeps the instance existing but temporarily not running.
+- **Reboot:** keeps the instance, restarting the OS/processes.
+- **Reinitialize system disk:** reinstalls the operating system from an image or equivalent operation; data on the system disk risks **being deleted**.
+- **Replace instance:** creates a new VM from an image/template to replace a faulty VM or deploy a new version; it will have a **new InstanceId**.
+- **Release:** destroys the old instance; another resource can only be built from prepared images/snapshots/backups.
 
-## 10. Theo dõi và quản lý ECS an toàn
+## 10. Monitoring and Safely Managing ECS
 
-### 10.1 Các lớp quan sát cần có
+### 10.1 Observability Layers Needed
 
-| Nguồn | Quan sát | Ý nghĩa |
+| Source | Observation | Meaning |
 | --- | --- | --- |
-| **ECS DescribeInstances / Console** | InstanceId, region/zone, status, type, disk, IP, billing method | Xác định đối tượng đúng và trạng thái |
-| **ECS Health Status** | Initializing, OK, Impaired, InsufficientData | Phát hiện vấn đề OS/hạ tầng |
-| **CloudMonitor** | CPU%, network in/out, disk IOPS, disk utilization và metrics hỗ trợ | Tìm thiếu tài nguyên và xu hướng lỗi |
-| **Cloud Assistant / Session Manager** | Lệnh quản trị và khả năng kết nối theo quyền | Khắc phục sự cố mà không cần mở SSH public khi phù hợp |
-| **ActionTrail** | Ai thay instance, security group, disk, EIP hoặc start/stop/release | Kiểm toán control-plane changes |
-| **OS logs** | systemd/journal, kernel log, disk mount, cloud-init | Chẩn đoán boot và dịch vụ trong guest |
-| **ALB health + app metrics** | Readiness, RPS, p95/p99 latency, error rate | Xác định ứng dụng có phục vụ yêu cầu thật không |
-| **Cost Management** | Giá compute, disk, EIP, snapshot theo tags/project | Kiểm soát ngân sách và instance không dùng |
+| **ECS DescribeInstances / Console** | InstanceId, region/zone, status, type, disk, IP, billing method | Identify the exact target and state |
+| **ECS Health Status** | Initializing, OK, Impaired, InsufficientData | Detect OS/infrastructure issues |
+| **CloudMonitor** | CPU%, network in/out, disk IOPS, disk utilization, and supported metrics | Find resource exhaustion and error trends |
+| **Cloud Assistant / Session Manager** | Administrative commands and permission-based connectivity | Troubleshoot without opening public SSH when appropriate |
+| **ActionTrail** | Who modified instance, security group, disk, EIP, or start/stop/release | Audit control-plane changes |
+| **OS logs** | systemd/journal, kernel log, disk mount, cloud-init | Diagnose boot and in-guest services |
+| **ALB health + app metrics** | Readiness, RPS, p95/p99 latency, error rate | Determine whether the app is serving real requests |
+| **Cost Management** | Compute, disk, EIP, snapshot costs by tags/project | Control budgets and unused instances |
 
-Sử dụng tags nhất quán như **project=orders**, **environment=prod**, **owner_team=platform**, **managed_by=terraform** để lọc inventory và chi phí. Không dùng instance name làm khóa duy nhất của hệ thống CMDB; lưu cả **account, region, InstanceId**.
+Use consistent tags such as **project=orders**, **environment=prod**, **owner_team=platform**, **managed_by=terraform** to filter inventory and costs. Do not use instance name as the sole key in a CMDB; store **account, region, and InstanceId**.
 
-### 10.2 Các thực hành bảo mật căn bản
+### 10.2 Fundamental Security Practices
 
-1. Chọn image đáng tin cậy, cập nhật OS, runtime và agent theo quy trình thay đổi.
-2. Dùng **SSH key/Session Manager** cho vận hành; không để RDP/SSH mở Internet rộng nếu không cần.
-3. Giới hạn security group theo nguồn, port và mục đích; ALB frontend được mở công cộng khi ứng dụng cần, nhưng backend ECS chỉ cần mở tới nguồn phù hợp.
-4. Gắn **instance RAM role** cấp quyền tối thiểu để ứng dụng gọi OSS/Alibaba API; không đưa AccessKey vào user data, image, AMI-like template hoặc biến môi trường public.
-5. Ưu tiên **token-required metadata access**; kiểm tra tương thích SDK/cloud-init trước khi chỉ bật chế độ bảo mật cứng.
-6. Mã hóa cloud disk/snapshot khi yêu cầu bảo mật; quản lý KMS key, backup và quyền restore.
-7. Bật release protection với máy quan trọng và có chính sách snapshot/backup định kỳ; **thử restore** thay vì chỉ nhìn báo cáo backup thành công.
-8. Đặt cảnh báo CPU, RAM (nếu có agent), filesystem gần đầy, disk I/O, health Impaired, network errors và thay đổi trạng thái bất thường.
+1. Choose trusted images and update the OS, runtime, and agents according to change management processes.
+2. Use **SSH keys/Session Manager** for operations; do not leave RDP/SSH broadly open to the Internet unless necessary.
+3. Restrict security groups by source, port, and purpose; the ALB frontend can be publicly open when required by the app, while backend ECS should only allow traffic from appropriate sources.
+4. Attach a least-privilege **instance RAM role** so the app calls OSS/Alibaba APIs; do not place AccessKeys in user data, images, AMI-like templates, or public environment variables.
+5. Prefer **token-required metadata access**; verify SDK/cloud-init compatibility before enforcing hardened-only mode.
+6. Encrypt cloud disks/snapshots when security requires it; manage KMS keys, backups, and restore permissions.
+7. Enable release protection on critical machines and maintain periodic snapshot/backup policies; **test restores** rather than relying solely on backup success reports.
+8. Set alerts for CPU, RAM (if agent is present), nearly full filesystems, disk I/O, Impaired health, network errors, and unexpected state changes.
 
-## 11. Kiến trúc ECS có tính sẵn sàng cao
+## 11. High-Availability ECS Architecture
 
-Một ECS instance **không tự trở thành HA** nhờ cloud provider. Nếu instance hỏng, zone gặp sự cố hoặc phải dừng để nâng cấp, ứng dụng trên một máy sẽ bị gián đoạn. Kiến trúc tối thiểu cho web/API có thể dùng:
+A single ECS instance **does not automatically become HA** just because it runs on a cloud provider. If the instance fails, the zone experiences an outage, or it must be stopped for upgrades, an application on a single machine will experience downtime. A minimal architecture for web/API workloads can use:
 
 ~~~mermaid
 flowchart TB
-    USER["Khách hàng"] --> ALB["Public ALB"]
-    subgraph VPC["VPC trong một region"]
+    USER["Clients"] --> ALB["Public ALB"]
+    subgraph VPC["VPC within one region"]
       ALB --> A["ECS-A: Zone 1"]
       ALB --> B["ECS-B: Zone 2"]
       A --> DATA["RDS managed HA / data service"]
@@ -433,25 +433,25 @@ flowchart TB
     MON["CloudMonitor + ALB health"] -.-> ALB
 ~~~
 
-Các điểm cần kiểm tra:
+Points to verify:
 
-- **Hai zone:** giảm rủi ro khi một zone lỗi, nhưng vẫn dùng chung một region.
-- **ALB:** chỉ route tới backend khỏe; health check ứng dụng phải phản ánh readiness.
-- **Auto Scaling:** tạo/thu hồi instance theo template, metric và chính sách; không tự động bảo vệ dữ liệu nếu ứng dụng lưu trên local disk.
-- **Externalized state:** session, file upload và dữ liệu nghiệp vụ nên lưu trên RDS/Redis/OSS/NAS hoặc dịch vụ thích hợp theo yêu cầu consistency.
-- **Image / launch template:** nên cho phép tái tạo node nhanh bằng cấu hình nhất quán, nhưng cần chiến lược cập nhật OS và phiên bản ứng dụng.
-- **Backup/DR:** snapshot hoặc backup và kiểm thử restore cho dữ liệu; nhiều instance không thay thế kế hoạch disaster recovery.
+- **Two zones:** reduces risk when one zone fails, though still within the same region.
+- **ALB:** routes only to healthy backends; application health checks must reflect readiness.
+- **Auto Scaling:** creates/terminates instances based on templates, metrics, and policies; does not automatically protect data if the application stores it on local disks.
+- **Externalized state:** sessions, uploaded files, and business data should be stored on RDS/Redis/OSS/NAS or an appropriate service according to consistency requirements.
+- **Image / launch template:** should enable rapid node recreation with consistent configuration, while requiring an OS and application version update strategy.
+- **Backup/DR:** snapshots or backups and restore testing for data; multiple instances do not replace a disaster recovery plan.
 
-Khi kết hợp container ACK, ECS có thể là node compute của cluster; nhưng quy trình quản lý node cần tuân theo công cụ/quyền của ACK thay vì coi node là VM thủ công không có owner.
+When combined with ACK containers, ECS can serve as compute nodes of a cluster; however, node management procedures must follow ACK's tools and permissions rather than treating nodes as manual unowned VMs.
 
-## 12. Ví dụ thực hành: dựng và vận hành orders-api lab
+## 12. Hands-on Example: Building and Operating the orders-api Lab
 
-**Yêu cầu:** tạo một ECS Ubuntu trong VPC Singapore để chạy ứng dụng thử, kiểm tra vòng đời mà không để lộ credential hoặc vô tình mất dữ liệu.
+**Requirement:** Create an Ubuntu ECS in the Singapore VPC to run a test application and verify its lifecycle without exposing credentials or accidentally losing data.
 
-### 12.1 Lập cấu hình và tiêu chí
+### 12.1 Configuration Plan and Criteria
 
 ~~~yaml
-# Bản mô tả thiết kế lab, KHÔNG phải payload API chính thức.
+# Lab design specification, NOT an official API payload.
 module: CLOUD_PROVIDERS_ALIBABA
 region: ap-southeast-1
 environment: lab
@@ -478,94 +478,94 @@ tags:
   managed_by: manual-lab
 ~~~
 
-**Đây là tài liệu thiết kế**, người học cần chọn instance type, image ID, zone và các tài nguyên có thật trong console. Không có tên type nào được bảo đảm luôn còn hàng ở mọi zone.
+**This is a design document**; learners must select an actual available instance type, image ID, zone, and resources in the console. No type name is guaranteed to always be in stock in every zone.
 
-### 12.2 Các bước thực hành
+### 12.2 Practice Steps
 
-1. Tạo/chọn VPC, vSwitch, security group; kiểm tra route public nếu cần truy cập từ ngoài.
-2. Tạo ECS pay-as-you-go bằng **Custom Launch**, chọn cấu hình như mô tả; hạn chế public SSH bằng nguồn IP quản trị.
-3. Ghi lại **InstanceId**, region, zone, trạng thái **Pending/Starting/Running**, IP private/public, system disk ID và billing method.
-4. Chờ **Running**, kiểm tra health **OK** rồi đăng nhập an toàn, xem log cloud-init và chạy thử Nginx hoặc ứng dụng lab.
-5. Dùng **graceful Reboot** và xác minh các dịch vụ tự lên; đo thời gian app sẵn sàng sau khi lifecycle quay về Running.
-6. Thực hiện **Stop Standard Mode** khi được cho phép; xác minh Stopping → Stopped, disk/private IP giữ nguyên và phí compute vẫn tiếp tục.
-7. Nếu instance đủ điều kiện, thử **Stop Economical Mode**; xác minh những thành phần được giải phóng, biến động public IP, sau đó thử Start và kiểm tra ứng dụng.
-8. Tạo snapshot/backup, kiểm tra data disk release policy và khả năng phục hồi ở môi trường lab trước khi dọn dẹp.
-9. Thực hiện release chỉ trong **môi trường lab được ủy quyền**, kiểm tra tài nguyên tách rời còn phát sinh chi phí như EIP, snapshot, disk.
+1. Create/select a VPC, vSwitch, and security group; check public routing if external access is needed.
+2. Create a pay-as-you-go ECS using **Custom Launch**, selecting the described configuration; restrict public SSH to the admin source IP.
+3. Record the **InstanceId**, region, zone, **Pending/Starting/Running** transitions, private/public IP, system disk ID, and billing method.
+4. Wait for **Running**, verify **OK** health, then log in securely, inspect cloud-init logs, and run a test Nginx or lab application.
+5. Perform a **graceful Reboot** and verify services auto-start; measure how long the app takes to become ready after lifecycle returns to Running.
+6. Perform **Stop Standard Mode** when permitted; verify Stopping → Stopped, that disk/private IP remain intact, and that compute charges continue.
+7. If the instance is eligible, try **Stop Economical Mode**; verify which components are released, public IP changes, then try Start and verify the application.
+8. Create a snapshot/backup, verify the data disk release policy and recovery capability in the lab environment before cleanup.
+9. Perform release only in an **authorized lab environment**, and check detached resources that still incur charges such as EIPs, snapshots, and disks.
 
-Không cần bật public IP nếu có Session Manager hoặc đường kết nối nội bộ phù hợp. Nếu phải mở cổng cho demo, giới hạn nguồn và gỡ sau khi hoàn thành.
+You do not need to enable a public IP if Session Manager or an appropriate internal connection path is available. If a port must be opened for a demo, restrict the source and remove the rule afterward.
 
-### 12.3 Dữ liệu quan sát mẫu
+### 12.3 Sample Observation Data
 
-| Mốc | Kết quả mong đợi | Bằng chứng |
+| Milestone | Expected Result | Evidence |
 | --- | --- | --- |
-| Tạo instance | InstanceId được cấp | Console/API response |
-| Bật instance | Pending/Starting → Running | ECS status/Activity |
-| OS sẵn sàng | Health OK | ECS health status |
-| App sẵn sàng | HTTP readiness thành công | Curl hoặc ALB health |
-| Reboot | Gián đoạn ngắn rồi Running, app tự lên | OS log + synthetic check |
-| Stop Standard | Stopped, dữ liệu cloud disk còn | ECS state, disk attachment |
-| Stop Economical | Stopped, compute được giải phóng nếu đủ điều kiện | Stop mode, IP/billing status |
-| Start lại | Running, ứng dụng khởi tạo lại | Status + readiness |
-| Release lab | Instance không còn quản lý được | Console và billing resource inventory |
+| Create instance | InstanceId assigned | Console/API response |
+| Start instance | Pending/Starting → Running | ECS status/Activity |
+| OS ready | Health OK | ECS health status |
+| App ready | HTTP readiness succeeds | Curl or ALB health |
+| Reboot | Brief interruption then Running, app auto-starts | OS log + synthetic check |
+| Stop Standard | Stopped, cloud disk data intact | ECS state, disk attachment |
+| Stop Economical | Stopped, compute released if eligible | Stop mode, IP/billing status |
+| Restart (Start again) | Running, application reinitializes | Status + readiness |
+| Release lab | Instance is no longer manageable | Console and billing resource inventory |
 
-## 13. Các lỗi điển hình và cách xử lý
+## 13. Typical Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 | --- | --- | --- |
-| Không thể tạo ECS | Hết stock/quota, image không đúng type/zone, thiếu quyền RAM | Chọn region/zone, kiểm tra tồn kho/type, quota và mã lỗi API |
-| API Create/Run trả InstanceId nhưng không thấy Running | Provisioning bất đồng bộ hoặc sự kiện tạo lỗi | Poll DescribeInstances, xem instance history events |
-| Status Running nhưng không SSH được | OS chưa boot xong, security group/ACL/route, sai private key | ECS health, VNC/Session Manager, public/private IP và security group |
-| Running, SSH được nhưng app 502/503 | Ứng dụng chưa ready, port/listener sai, ALB backend chưa healthy | systemd/journal, app logs, curl localhost, ALB health |
-| Instance Health Impaired | OS treo/OOM hoặc host/network/storage suy giảm | Health details, screenshots, OS metrics, support nếu cần |
-| Stop xong vẫn bị tính phí | Subscription/Standard Mode, disk/EIP/snapshot còn phí | Xem Stop Mode và billable items trong Cost Management |
-| Start sau Economical Mode lỗi NoStock | Compute bị release, zone thiếu instance type | Kiểm tra quota/inventory và phương án type khác |
-| Public IP thay đổi sau stop/start | System-assigned IP bị giải phóng trong Economical Mode | Kiểm tra EIP hay public IP tĩnh của instance, cập nhật DNS |
-| Dữ liệu trên disk biến mất sau reboot | Data disk chưa mount qua fstab hoặc path app sai | Kiểm tra lsblk, df, /etc/fstab và disk ID; không format khi chưa xác minh |
-| Instance reboot xong nhưng type mới chưa có hiệu lực | Dùng reboot trong OS thay vì ECS console/API | Dùng quy trình restart theo tài liệu thao tác cụ thể |
-| Release rồi không tìm thấy VM | Tài nguyên đã bị xóa | Dựng mới từ image/snapshot/backup có sẵn; không cố Start ID cũ |
-| Hóa đơn vẫn tăng sau release | EIP, disk giữ lại, snapshot, ALB/NAT hoặc dịch vụ khác chưa dọn | Kiểm kê theo resource group/tags và billable item |
+| Unable to create ECS | Out of stock/quota, image incompatible with type/zone, missing RAM permissions | Check region/zone, type inventory, quotas, and API error codes |
+| Create/Run API returns InstanceId but Running not seen | Asynchronous provisioning or creation failure event | Poll DescribeInstances, view instance history events |
+| Status Running but unable to SSH | OS still booting, security group/ACL/route, wrong private key | ECS health, VNC/Session Manager, public/private IP, and security group |
+| Running and SSH works, but app returns 502/503 | App not ready, wrong port/listener, ALB backend unhealthy | systemd/journal, app logs, curl localhost, ALB health |
+| Instance Health Impaired | OS hang/OOM or host/network/storage degradation | Health details, screenshots, OS metrics, support if needed |
+| Still charged after Stop | Subscription/Standard Mode, remaining disk/EIP/snapshot fees | Inspect Stop Mode and billable items in Cost Management |
+| Start after Economical Mode fails with NoStock | Compute released, zone lacks instance type capacity | Check quotas/inventory and alternative type options |
+| Public IP changes after stop/start | System-assigned IP released during Economical Mode | Check whether EIP or static instance public IP is used; update DNS |
+| Data on disk disappears after reboot | Data disk not mounted via fstab or wrong app path | Check lsblk, df, /etc/fstab, and disk ID; do not format before verifying |
+| Instance rebooted but new type not effective | Rebooted inside OS instead of ECS console/API | Follow the restart procedure in the specific operation guide |
+| VM not found after release | Resource has been deleted | Rebuild from existing image/snapshot/backup; do not try to Start the old ID |
+| Bill still increases after release | EIP, retained disks, snapshots, ALB/NAT, or other services not cleaned up | Inventory by resource group/tags and billable items |
 
-**Trình tự chẩn đoán ngắn:** xác định **account/region/InstanceId** → **lifecycle status** → **ECS health status** → **OS boot/cloud-init** → **ENI/route/security group** → **ứng dụng và dependency** → **billing / tài nguyên còn tồn tại**. Nhiều lỗi “instance Running nhưng không dùng được” thuộc phần OS, networking hoặc application; không giải quyết bằng cách xóa máy rồi tạo lại khi chưa có backup.
+**Short diagnostic sequence:** identify **account/region/InstanceId** → **lifecycle status** → **ECS health status** → **OS boot/cloud-init** → **ENI/route/security group** → **application and dependencies** → **billing / remaining resources**. Many "instance Running but unusable" errors belong to OS, networking, or application layers; do not resolve them by deleting and recreating the machine without a backup.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-**Tình huống A — vận hành lab:** nhóm đào tạo cần 10 ECS máy học chỉ dùng từ 9:00 đến 18:00, thứ Hai–thứ Sáu. Yêu cầu tiết kiệm chi phí, chấp nhận phải chờ start và không đặt dữ liệu quan trọng trong local disk.
+**Scenario A — Lab Operations:** A training team needs 10 learning ECS machines used only from 9:00 to 18:00, Monday–Friday. Cost savings are required, waiting for startup is acceptable, and no critical data is stored on local disks.
 
-1. Chọn Standard hay Economical Mode khi stop ngoài giờ? Nêu **điều kiện** để Economical Mode hoạt động.
-2. Tính số giờ compute theo lịch trong tháng giả định 4 tuần (5 ngày/tuần, 9 giờ/ngày). Những phí nào vẫn phát sinh khi instance đã stop Economical?
-3. Mô tả rủi ro khi start 10 instance đồng thời và cách giảm rủi ro không đủ inventory.
-4. Thiết kế bộ tag để OOS chọn đúng **lab** thay vì vô tình stop **production**.
-5. Giải thích vì sao shutdown từ bên trong Ubuntu không giống StopInstance với StoppedMode=StopCharging.
+1. Choose Standard or Economical Mode when stopping outside working hours? State the **conditions** for Economical Mode to work.
+2. Calculate scheduled compute hours in a hypothetical 4-week month (5 days/week, 9 hours/day). Which charges still apply when instances are stopped in Economical Mode?
+3. Describe the risk when starting 10 instances simultaneously and how to reduce the risk of insufficient inventory.
+4. Design a tag set so OOS selects only **lab** instead of accidentally stopping **production**.
+5. Explain why shutting down from inside Ubuntu is not the same as StopInstance with StoppedMode=StopCharging.
 
-**Tình huống B — ứng dụng production:** một API Spring Boot trên một ECS duy nhất tại Singapore, có system disk 40 GiB, data disk 100 GiB và một system-assigned public IP. Nhóm muốn tăng instance type, cập nhật OS, không làm mất dữ liệu và sẵn sàng chịu lỗi một zone.
+**Scenario B — Production Application:** A Spring Boot API runs on a single ECS in Singapore, with a 40 GiB system disk, a 100 GiB data disk, and a system-assigned public IP. The team wants to upgrade the instance type, update the OS, avoid data loss, and tolerate a single-zone failure.
 
-1. Vẽ các thành phần ECS: instance type, image, system/data disk, primary ENI, private/public IP, vSwitch, security group, RAM role.
-2. Đề xuất quy trình backup/snapshot và một phép thử restore trước khi thay instance type hoặc hệ điều hành.
-3. Giải thích vì sao chỉ Stop rồi Start **không giải quyết** single point of failure.
-4. Đề xuất kiến trúc ít nhất **hai ECS khác zone + ALB**, tách session/dữ liệu khỏi máy và dùng kiểm tra ứng dụng.
-5. Nếu buộc phải release instance cũ, lập bảng dự đoán điều gì xảy ra với **InstanceId, IP, system disk, data disk, EIP (nếu có)** và snapshot.
-6. Nêu cách xác nhận toàn bộ traffic đã chuyển sang cụm mới trước khi release.
+1. Draw the ECS components: instance type, image, system/data disk, primary ENI, private/public IP, vSwitch, security group, RAM role.
+2. Propose a backup/snapshot procedure and a restore test before changing the instance type or operating system.
+3. Explain why simply Stopping and Starting **does not solve** a single point of failure.
+4. Propose an architecture with at least **two ECS instances across different zones + ALB**, decoupling sessions/data from the machine and using application health checks.
+5. If releasing the old instance is mandatory, build a table predicting what happens to the **InstanceId, IP, system disk, data disk, EIP (if any)**, and snapshots.
+6. State how to confirm all traffic has shifted to the new cluster before releasing.
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- Tình huống A có **20 ngày × 9 giờ/ngày = 180 giờ tính toán cho mỗi máy**, nếu mỗi lần start thành công và phần còn lại ở Economical Mode. Disk/EIP/snapshot vẫn có chi phí tùy tài nguyên.
-- Trong Economical Mode, không bảo đảm tài nguyên compute còn sẵn để start; system-assigned public IP có thể thay đổi.
-- Tình huống B cần đánh giá **dữ liệu/OS, ứng dụng, route/network và tài nguyên ràng buộc** như một thể thống nhất. Snapshot chỉ bảo vệ cloud disk tại điểm thời gian, không tự động biến một VM thành multi-zone HA.
-- Với một ECS duy nhất, lifecycle **Running** không đảm bảo application health **OK**. Production cần health check ở cấp ứng dụng và phương án chịu lỗi của tầng dữ liệu.
+- Scenario A has **20 days × 9 hours/day = 180 compute hours per machine**, assuming every start succeeds and the remaining time is in Economical Mode. Disks/EIPs/snapshots still incur charges depending on resources.
+- In Economical Mode, compute capacity is not guaranteed to be available on start; system-assigned public IPs may change.
+- Scenario B requires evaluating **data/OS, application, routes/network, and dependent resources** as a unified whole. Snapshots only protect cloud disks at a point in time and do not automatically turn a single VM into multi-zone HA.
+- For a single ECS, lifecycle **Running** does not guarantee application health **OK**. Production requires application-level health checks and fault tolerance at the data layer.
 
-## 15. Tài liệu Alibaba Cloud chính thức
+## 15. Official Alibaba Cloud Documentation
 
-Các liên kết dưới đây được đối chiếu theo nội dung công bố đến **11/2026**. Khi thực hành hãy dùng tài liệu đúng region, billing method và phiên bản API:
+The links below are cross-checked against content published up to **November 2026**. When practicing, refer to documentation matching your actual region, billing method, and API version:
 
-- [ECS — Instance overview and lifecycle](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-52) — bốn thành phần cấu hình, trạng thái API/console và chuyển tiếp vòng đời.
-- [ECS — Create an instance by using the wizard](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-instance-by-using-the-wizard) — thứ tự lựa chọn image/type/VPC/SG/disk.
-- [ECS API — RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances) — tạo VM bất đồng bộ và theo dõi trạng thái.
-- [ECS — Start an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/start-an-instance) — điều kiện bật và trạng thái Starting → Running.
-- [ECS — Stop an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance) — graceful/force stop, Standard và Economical Mode.
-- [ECS — Restart an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/restart-instances) — restart ECS so với reboot trong OS, xử lý ứng dụng.
-- [ECS — Economical mode](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode) — điều kiện, lợi ích, tài nguyên giữ lại và rủi ro NoStock.
-- [ECS — Release an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance) — mất dữ liệu và giữ lại EIP/cloud disks theo thuộc tính.
-- [ECS — View instance health status](https://www.alibabacloud.com/help/en/ecs/user-guide/view-the-health-status-of-an-instance) — phân biệt Running và OK/Impaired.
-- [ECS — Instance RAM roles](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) và [Instance metadata security hardening](https://www.alibabacloud.com/help/en/ecs/user-guide/access-instance-metadata-using-hardened-only-mode) — credentials tạm thời và IMDS token.
-- [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview) và [Backup and restore ECS data](https://www.alibabacloud.com/help/en/ecs/user-guide/disaster-recovery-solutions) — chính sách backup/restore.
-- [ECS — Local disks](https://www.alibabacloud.com/help/en/ecs/user-guide/local-disks) — đặc điểm và rủi ro lưu trữ tại host.
+- [ECS — Instance overview and lifecycle](https://www.alibabacloud.com/help/en/ecs/user-guide/overview-52) — four configuration components, API/console states, and lifecycle transitions.
+- [ECS — Create an instance by using the wizard](https://www.alibabacloud.com/help/en/ecs/user-guide/create-an-instance-by-using-the-wizard) — selection order for image/type/VPC/SG/disk.
+- [ECS API — RunInstances](https://www.alibabacloud.com/help/en/ecs/developer-reference/api-ecs-2014-05-26-runinstances) — asynchronous VM creation and status tracking.
+- [ECS — Start an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/start-an-instance) — startup conditions and Starting → Running states.
+- [ECS — Stop an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/stop-an-instance) — graceful/force stop, Standard and Economical Mode.
+- [ECS — Restart an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/restart-instances) — ECS restart versus in-OS reboot, application handling.
+- [ECS — Economical mode](https://www.alibabacloud.com/help/en/ecs/user-guide/economical-mode) — eligibility, benefits, retained resources, and NoStock risk.
+- [ECS — Release an instance](https://www.alibabacloud.com/help/en/ecs/user-guide/release-an-instance) — data loss and retaining EIP/cloud disks according to attributes.
+- [ECS — View instance health status](https://www.alibabacloud.com/help/en/ecs/user-guide/view-the-health-status-of-an-instance) — distinguishing Running from OK/Impaired.
+- [ECS — Instance RAM roles](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance) and [Instance metadata security hardening](https://www.alibabacloud.com/help/en/ecs/user-guide/access-instance-metadata-using-hardened-only-mode) — temporary credentials and IMDS tokens.
+- [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview) and [Backup and restore ECS data](https://www.alibabacloud.com/help/en/ecs/user-guide/disaster-recovery-solutions) — backup/restore policies.
+- [ECS — Local disks](https://www.alibabacloud.com/help/en/ecs/user-guide/local-disks) — characteristics and host storage risks.

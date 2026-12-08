@@ -1,129 +1,129 @@
-# Thu hồi coupon (Coupon revocation)
+# Coupon revocation
 
-Thu hồi coupon là hành động làm mất quyền sử dụng một coupon hoặc một nhóm coupon theo chính sách đã xác định. Hành động này có thể cần khi phát hành sai đối tượng, lộ mã cá nhân, phát hiện điều kiện nghiệp vụ bị cấu hình sai hoặc phải dừng một chiến dịch.
+Coupon revocation is the act of removing the right to use a coupon or group of coupons according to a defined policy. It may be necessary when issued to the wrong audience, when personal codes leak, when misconfigured business conditions are discovered, or when a campaign must be halted.
 
-Trong bảo mật logic nghiệp vụ, thu hồi không chỉ là đổi một cờ trên màn hình quản trị. Hệ thống phải bảo đảm mọi đường xác nhận sử dụng coupon đều tôn trọng quyết định đó, kể cả request chạy đồng thời, báo giá cũ, thông báo thanh toán đến muộn và thao tác được gửi lại.
+In business logic security, revocation is more than toggling a flag in an admin UI. The system must ensure every coupon redemption confirmation path respects that decision, including concurrent requests, stale quotes, late payment notifications, and retried operations.
 
-## 1. Thu hồi khác hết hạn, tạm dừng và đảo giao dịch
+## 1. Revocation differs from expiration, pausing, and transaction reversal
 
-| Khái niệm | Ý nghĩa | Có tự thay đổi giao dịch đã hoàn tất không? |
+| Concept | Meaning | Does it automatically alter completed transactions? |
 | --- | --- | --- |
-| Hết hạn | Quyền không còn sử dụng được sau mốc thời gian của chính sách | Không |
-| Tạm dừng | Ngừng một số thao tác trong một khoảng hoặc cho đến khi mở lại | Không |
-| Thu hồi | Rút quyền sử dụng trong phạm vi được chỉ định | Không mặc nhiên |
-| Giải phóng giữ chỗ | Trả tài nguyên của reservation chưa tiêu dùng | Không |
-| Hủy hoặc hoàn giao dịch | Điều chỉnh đơn, thanh toán hoặc quyền lợi đã phát sinh | Là quy trình nghiệp vụ riêng |
-| Phát hành lại | Cấp một quyền mới theo một quyết định mới | Không xóa lịch sử quyền cũ |
+| Expiration | Right is no longer usable after the policy timestamp | No |
+| Pause | Temporarily halt certain actions for a period or until resumed | No |
+| Revocation | Withdraw usage rights within the specified scope | Not implicitly |
+| Hold release | Return resources from an unconsumed reservation | No |
+| Cancel or refund | Adjust orders, payments, or benefits already incurred | Separate business workflow |
+| Reissuance | Grant a new entitlement under a new decision | Does not erase old entitlement history |
 
-Ví dụ, một coupon đã giảm 50.000 VND cho đơn được xác nhận trước lúc thu hồi không tự làm đơn đó tăng thêm 50.000 VND. Nếu doanh nghiệp muốn điều chỉnh giao dịch cũ, cần căn cứ, quyền xử lý và quy trình riêng.
+For example, a coupon that already discounted 50,000 VND on an order confirmed prior to revocation does not automatically increase that order's total by 50,000 VND. If the business wants to adjust historical transactions, separate grounds, permissions, and workflows are required.
 
-Ngược lại, coupon chưa từng được dùng nhưng đã bị thu hồi không được chấp nhận chỉ vì mã vẫn đúng định dạng hoặc chữ ký vẫn hợp lệ.
+Conversely, an unused coupon that has been revoked must never be accepted merely because its format or signature remains valid.
 
-### Chính sách ví dụ dùng trong bài
+### Example policy used in this lesson
 
-Giả sử chiến dịch giả lập `GIFT50`:
+Suppose a simulated campaign `GIFT50`:
 
-- Cấp coupon cá nhân giảm 50.000 VND cho tài khoản đủ điều kiện.
-- Mỗi grant được dùng một lần, đồng thời chịu giới hạn của chiến dịch.
-- Checkout có thể giữ quyền trong mười phút.
-- Thu hồi ở chế độ tức thời sẽ chặn mọi lần xác nhận mới chưa được ghi nhận thành công, kể cả đang có reservation.
-- Quyền đã được sử dụng không bị tự động đảo; việc giải quyết giao dịch liên quan được thực hiện riêng.
+- Issues personal 50,000 VND discount coupons to eligible accounts.
+- Each grant is single-use and subject to campaign limits.
+- Checkout may hold an entitlement for ten minutes.
+- Immediate-mode revocation blocks all new confirmations not yet successfully recorded, including active reservations.
+- Already-redeemed entitlements are not automatically reversed; resolving associated transactions happens separately.
 
-Đây là giả định học tập. Một hệ thống khác có thể tôn trọng các quyền đã giữ trước lúc thu hồi, nhưng cần mô hình hóa ngoại lệ đó rõ ràng.
+These are learning assumptions. Another system might honor holds created prior to revocation, but that exception must be modeled explicitly.
 
-## 2. Xác định đúng đối tượng và phạm vi thu hồi
+## 2. Identifying the exact revocation target and scope
 
-Một mã người dùng nhập không nhất thiết là một quyền sử dụng duy nhất. Cần phân biệt chiến dịch, mã, grant cá nhân, reservation và redemption.
+A user-entered code is not necessarily a single usage entitlement. Distinguish campaigns, codes, personal grants, reservations, and redemptions.
 
-| Phạm vi | Ví dụ | Điều cần tránh |
+| Scope | Example | What to avoid |
 | --- | --- | --- |
-| Một grant cá nhân | Quyền được cấp nhầm cho một tài khoản | Thu hồi mọi người chỉ vì họ dùng cùng mẫu mã |
-| Một lô phát hành | Một nhóm grant được tạo từ cấu hình sai | Bỏ sót các grant đã được phát dưới bí danh khác |
-| Một mã dùng chung | Ngừng nhận thêm lượt qua một mã công khai | Coi mã công khai là grant cá nhân |
-| Một chiến dịch | Dừng toàn bộ quyền mới trong GIFT50 | Chỉ chặn giao diện nhưng để API khác xác nhận |
-| Quyền của một chủ thể trong chiến dịch | Chặn một quyền hưởng theo quyết định hợp lệ | Tác động nhầm tài khoản hoặc vượt tenant |
-| Một thế hệ phát hành | Thu hồi token thuộc một lần phát hành cụ thể | Để token cũ có hiệu lực trở lại sau khi phát hành lại |
+| One personal grant | Entitlement mistakenly issued to one account | Revoking everyone merely because they share a code pattern |
+| One issuance batch | Group of grants created from a bad config | Missing grants distributed under aliases |
+| One shared code | Stop accepting further uses via a public code | Treating a public code as a personal grant |
+| One campaign | Halt all new entitlements in GIFT50 | Blocking only in the UI while letting another API confirm |
+| One subject's rights in a campaign | Block an entitlement following a valid decision | Affecting the wrong account or crossing tenants |
+| One issuance generation | Revoke tokens from a specific issuance event | Letting old tokens reactivate after reissuance |
 
-Mọi phạm vi phải gắn với tenant và định danh nghiệp vụ có thẩm quyền. Không dùng tìm kiếm chuỗi mã gần giống để suy ra một lệnh thu hồi hàng loạt.
+Every scope must bind to the tenant and authoritative business identifiers. Never use fuzzy code-string matching to infer a bulk revocation command.
 
-Nếu một coupon có nhiều mã thay thế hoặc đường nhập khác nhau, tất cả cần quy về cùng định danh quyền gốc. Thu hồi một chuỗi hiển thị nhưng để một alias khác sử dụng cùng quyền là một lỗ hổng logic.
+If a coupon has multiple alternate codes or entry paths, all must normalize to the same underlying entitlement ID. Revoking one display string while letting an alias use the same entitlement is a logic flaw.
 
-### Mã có chữ ký vẫn cần cơ chế thu hồi
+### Signed codes still require a revocation mechanism
 
-Chữ ký chứng minh dữ liệu được ký không bị sửa và đến từ nguồn có khóa phù hợp. Nó không chứng minh quyền chưa bị thu hồi sau khi ký.
+A signature proves signed data was untampered and came from a key holder. It does not prove the entitlement was not revoked after signing.
 
-Một token chứa `grant_id` và `generation` vẫn cần được đối chiếu với trạng thái hoặc phiên bản có thẩm quyền nếu hệ thống cam kết thu hồi trước hạn. Đợi token tự hết hạn chỉ đáp ứng một chính sách thu hồi có độ trễ tương ứng, không phải thu hồi tức thời.
+A token carrying `grant_id` and `generation` must still be checked against authoritative state or versions if the system promises pre-expiration revocation. Waiting for tokens to expire naturally only satisfies delayed revocation, not immediate revocation.
 
-## 3. Định nghĩa chính xác thời điểm có hiệu lực
+## 3. Precisely defining when revocation takes effect
 
-Cần phân biệt ít nhất ba mốc:
+Distinguish at least three milestones:
 
-1. **Đã nhận yêu cầu:** API hoặc hàng đợi đã nhận lệnh.
-2. **Đã phê duyệt:** Người hoặc cơ chế có thẩm quyền cho phép áp dụng.
-3. **Đã áp dụng:** Trạng thái có thẩm quyền đã được cập nhật và commit.
+1. **Request received:** The API or queue accepted the command.
+2. **Approved:** An authorized actor or mechanism permitted application.
+3. **Applied:** Authoritative state was updated and committed.
 
-Chỉ mốc thứ ba mới có thể là căn cứ để báo lệnh đã có hiệu lực theo mô hình của bài. Một phản hồi “đã tiếp nhận” không có nghĩa các request đang chạy đã bị chặn.
+Only the third milestone justifies reporting that the command has taken effect under this lesson's model. An “accepted” acknowledgment does not mean in-flight requests are already blocked.
 
-### Bất biến cho chế độ thu hồi tức thời
+### Invariant for immediate revocation mode
 
-Trong phạm vi bị thu hồi:
+Within the revoked scope:
 
 ```text
-Sau khi quyết định thu hồi đã được commit tại điểm có thẩm quyền,
-không được có một lần tiêu dùng mới được xác nhận sau nó
-mà bỏ qua trạng thái thu hồi đó.
+Once the revocation decision has committed at the authoritative point,
+no new consumption may be confirmed after it
+while ignoring that revoked state.
 ```
 
-“Sau” ở đây là thứ tự xử lý được bảo vệ tại điểm quyết định nghiệp vụ, không chỉ là thời điểm request HTTP đến hoặc thời điểm log xuất hiện.
+“After” here means protected processing order at the business decision point, not merely HTTP arrival time or log emission order.
 
-Nếu một transaction tiêu dùng đã thắng quyền xử lý và commit trước transaction thu hồi, đó là một lần sử dụng trước thu hồi. Nếu thu hồi commit trước, lần xác nhận sau phải thấy trạng thái không còn cho phép.
+If a consumption transaction won processing ownership and committed before the revocation transaction, it is a pre-revocation usage. If revocation committed first, subsequent confirmations must observe the disallowed state.
 
-Không thể bảo đảm điều này chỉ bằng việc so hai timestamp do các máy khác nhau tự ghi.
+This cannot be guaranteed merely by comparing two timestamps recorded independently by different machines.
 
-### Hai chính sách cho reservation đang hoạt động
+### Two policies for active reservations
 
-| Chính sách | Giữ chỗ mới | Xác nhận reservation đã có |
+| Policy | New reservations | Confirming existing reservations |
 | --- | --- | --- |
-| Thu hồi tức thời | Không cho phép | Bị chặn nếu chưa tiêu dùng thành công |
-| Tôn trọng quyền đã giữ hợp lệ | Không cho phép | Chỉ cho phép các reservation được chính sách bảo đảm, trong hạn và đúng điều kiện |
+| Immediate revocation | Disallowed | Blocked if not yet successfully consumed |
+| Honor valid held entitlements | Disallowed | Allowed only for policy-protected reservations, unexpired and meeting conditions |
 
-Với chính sách thứ hai, cần lưu bằng chứng bất biến về reservation được bảo đảm: phạm vi, phiên bản hoặc epoch khi được cấp, thời hạn và quyền lợi cụ thể. Không chấp nhận thời điểm giữ chỗ do client khai báo.
+Under the second policy, persist immutable proof of the protected reservation: scope, version or epoch at allocation, deadline, and specific benefit. Never trust client-declared hold timestamps.
 
-Một preview hoặc quote không chiếm quyền không tự trở thành reservation được bảo đảm. Request dùng lại quote cũ sau khi thu hồi vẫn phải chịu chính sách hiện hành.
+A non-reserving preview or quote does not become a protected reservation. Requests replaying an old quote after revocation remain subject to current policy.
 
-Không nên dùng một cờ `active=false` với ý nghĩa khác nhau ở mỗi API. Chính sách dừng nhận mới và chính sách xử lý quyền đã giữ cần có dữ liệu và quy tắc riêng.
+Avoid overloading an `active=false` flag with different meanings across APIs. Stopping new intake and handling existing holds need dedicated data and rules.
 
-## 4. Mô hình trạng thái và lịch sử thu hồi
+## 4. State model and revocation history
 
-Có thể tách trạng thái grant khỏi trạng thái reservation:
+Grant state can be separated from reservation state:
 
 ```mermaid
 stateDiagram-v2
     state "Grant" as G {
         [*] --> ACTIVE
-        ACTIVE --> REDEEMED: su dung thanh cong
-        ACTIVE --> REVOKED: thu hoi
+        ACTIVE --> REDEEMED: successfully used
+        ACTIVE --> REVOKED: revoked
     }
 
     state "Reservation" as R {
         [*] --> HELD
-        HELD --> COMMITTED: xac nhan duoc phep
-        HELD --> RELEASED: huy hoac giai phong do thu hoi
-        HELD --> EXPIRED: het han giu
+        HELD --> COMMITTED: permitted confirmation
+        HELD --> RELEASED: canceled or released due to revocation
+        HELD --> EXPIRED: hold expired
     }
 ```
 
-Đây là mô hình minh họa cho grant dùng một lần. Trạng thái chiến dịch hoặc lô phát hành là một lớp kiểm tra bổ sung; một grant còn `ACTIVE` vẫn có thể không được sử dụng nếu chiến dịch đã bị thu hồi.
+This is an illustrative model for a single-use grant. Campaign or batch state acts as an additional check layer; an `ACTIVE` grant can still be unusable if its campaign was revoked.
 
-Các nguyên tắc:
+Principles:
 
-- Không đổi `REDEEMED` thành `REVOKED` rồi coi quyền chưa từng được sử dụng.
-- Không xóa redemption để sửa số lượt sau một lệnh thu hồi.
-- Không giải phóng phần quota đã tiêu dùng bằng đường xử lý reservation đang giữ.
-- Không tự chuyển `REVOKED` về `ACTIVE` bằng một thao tác hỗ trợ không có quy trình.
-- Mọi lần cấp lại, điều chỉnh hoặc xử lý ngoại lệ cần tham chiếu lịch sử gốc.
+- Never change `REDEEMED` to `REVOKED` and act as if the entitlement was never used.
+- Never delete redemptions to adjust counts after a revocation command.
+- Never release consumed quota via the active-reservation release path.
+- Never flip `REVOKED` back to `ACTIVE` via an ungoverned support action.
+- Any reissuance, adjustment, or exception must reference the original history.
 
-Có thể có các trường như:
+Useful fields include:
 
 ```text
 scope_id
@@ -139,123 +139,123 @@ actor_id
 approval_id
 ```
 
-`config_version` giúp ngăn ghi đè cấu hình bằng một quyết định cũ. `revocation_epoch` giúp nhận diện thế hệ quyết định thu hồi. Chúng không nhất thiết là một trường và không thay thế nhau.
+`config_version` prevents overwriting configuration with stale decisions. `revocation_epoch` identifies the revocation decision generation. They are not necessarily the same field and do not replace each other.
 
-Thời điểm ghi nhận phục vụ truy vết, nhưng thứ tự transaction hoặc một cơ chế phối hợp tương đương mới bảo vệ tranh chấp với xác nhận sử dụng.
+Recorded timestamps aid traceability, while transaction ordering or an equivalent coordination mechanism protects against races with redemption confirmation.
 
-## 5. Bảo vệ quyền quản trị và quy trình phê duyệt
+## 5. Protecting admin permissions and approval workflows
 
-Thu hồi là một thao tác có thể làm nhiều khách hàng mất quyền lợi. Cần kiểm tra quyền theo đúng đối tượng và phạm vi, không chỉ vai trò “đã đăng nhập vào trang quản trị”.
+Revocation can strip benefits from many customers. Verify permissions per target object and scope, not merely “logged into the admin portal.”
 
-Ví dụ chính sách quyền có thể cho phép:
+An example permission policy might allow:
 
-- Nhân viên hỗ trợ thu hồi một grant thuộc phạm vi được phân công.
-- Nhóm vận hành chiến dịch tạo yêu cầu thu hồi một lô.
-- Một người có thẩm quyền khác phê duyệt thu hồi toàn chiến dịch.
-- Dịch vụ áp dụng lệnh chỉ thực hiện các quyết định đã được phê duyệt hợp lệ.
+- Support staff to revoke a single grant within an assigned scope.
+- Campaign operations to draft a batch revocation request.
+- Another authorized approver to approve revoking an entire campaign.
+- The execution service to apply only validly approved decisions.
 
-Đây là lựa chọn chính sách minh họa. Không phải mọi lệnh đơn lẻ đều cần hai người, nhưng nếu hệ thống đã yêu cầu phê duyệt thì không được có đường API bỏ qua bước đó.
+This is an illustrative policy choice. Not every single-item command requires dual control, but if the system mandates approval, no API path may bypass it.
 
-### Gắn phê duyệt với nội dung cụ thể
+### Binding approval to exact contents
 
-Quyết định phê duyệt cần gắn với:
+An approval decision must bind to:
 
 ```text
 tenant + target_scope + target_id + revocation_mode
-+ expected_version + lý do và các tham số quan trọng
++ expected_version + reason and critical parameters
 ```
 
-Không phê duyệt “thu hồi một grant” rồi cho người yêu cầu đổi target thành toàn chiến dịch trước khi áp dụng.
+Never approve “revoke one grant” and allow the requester to swap the target to the entire campaign before execution.
 
-Nếu nội dung quan trọng thay đổi, phê duyệt cũ không còn đủ căn cứ. Tương tự, một approval ID hợp lệ ở tenant khác không cấp quyền xử lý tài nguyên hiện tại.
+If critical parameters change, prior approval is no longer valid grounds. Likewise, a valid `approvalId` from another tenant confers no authority over the current tenant's resources.
 
-Người thực hiện và người phê duyệt lấy từ danh tính đã xác thực. Các trường client gửi như `approved=true`, `approverId` hoặc `isAdmin` không phải bằng chứng.
+Actor and approver come from authenticated identities. Client-sent fields like `approved=true`, `approverId`, or `isAdmin` are not evidence.
 
-### Trạng thái của lệnh khác trạng thái coupon
+### Command state vs. coupon state
 
-Một lệnh quản trị có thể đi qua:
+An admin command might traverse:
 
 ```text
 DRAFT -> PENDING_APPROVAL -> APPROVED -> APPLIED
                         -> REJECTED
 ```
 
-Coupon chỉ bị tác động khi lệnh được áp dụng thành công. UI cần hiển thị rõ “đang chờ áp dụng” thay vì báo đã thu hồi từ lúc mới gửi yêu cầu.
+Coupons are affected only when the command is applied successfully. UI should clearly show “pending application” rather than reporting revoked as soon as the request is submitted.
 
-Với lệnh không cần phê duyệt theo chính sách, vẫn phải kiểm tra quyền thực thi, phạm vi, phiên bản và ghi lịch sử tác động.
+Even for commands not requiring dual approval per policy, verify execution permissions, scope, version, and audit logging.
 
-## 6. Xử lý tranh chấp giữa thu hồi và sử dụng
+## 6. Handling races between revocation and redemption
 
-Một lỗi điển hình:
+A typical flaw:
 
 ```text
-A đọc campaign = ACTIVE
-B thu hồi campaign và commit
-A cập nhật grant thành REDEEMED rồi commit
+A reads campaign = ACTIVE
+B revokes campaign and commits
+A updates grant to REDEEMED and commits
 ```
 
-Nếu A không bảo vệ điều kiện đã đọc, grant vẫn được sử dụng sau quyết định thu hồi. Đặt hai câu lệnh của A trong một transaction chưa chắc tự loại bỏ lỗi này; cần cơ chế kiểm soát đồng thời phù hợp.
+If A does not protect the condition it read, the grant is still consumed after the revocation decision. Placing A's two statements in a single transaction does not automatically eliminate this bug; appropriate concurrency control is required.
 
-Một UPDATE có điều kiện trên grant chỉ bảo vệ trạng thái grant. Nó không tự bảo vệ trạng thái chiến dịch nằm ở một bản ghi khác.
+A conditional `UPDATE` on the grant only protects grant state. It does not automatically protect campaign state residing in another record.
 
-### Cùng đi qua một điểm kiểm tra có thẩm quyền
+### Passing through a single authoritative checkpoint
 
-Một thiết kế đơn giản là mọi luồng tiêu dùng và thu hồi đều khóa cùng bản ghi phạm vi trước khi quyết định.
+A straightforward design has both consumption and revocation flows lock the same scope record before deciding.
 
-Ví dụ với dữ liệu trong cùng cơ sở dữ liệu:
+Example within the same database:
 
 ```text
-Xác nhận coupon:
-  khóa campaign
-  kiểm tra campaign còn cho phép xác nhận
-  khóa grant và kiểm tra quyền, trạng thái
-  kiểm tra reservation, đơn và điều kiện liên quan
-  cập nhật tiêu dùng, quyền lợi và hạn mức
+Confirm coupon:
+  lock campaign
+  verify campaign still permits confirmation
+  lock grant and verify authorization, state
+  verify reservation, order, and related conditions
+  update consumption, benefit, and limits
   commit
 
-Thu hồi campaign:
-  khóa campaign
-  kiểm tra quyền, phê duyệt và phiên bản
-  ghi trạng thái thu hồi, lịch sử và outbox
+Revoke campaign:
+  lock campaign
+  verify permissions, approval, and version
+  persist revoked status, history, and outbox
   commit
 
-Thu hồi grant:
-  khóa campaign
-  khóa grant
-  kiểm tra quyền, phê duyệt và trạng thái
-  thu hồi grant, xử lý phần giữ theo chính sách
+Revoke grant:
+  lock campaign
+  lock grant
+  verify permissions, approval, and state
+  revoke grant; resolve holds per policy
   commit
 ```
 
-Thứ tự khóa cần nhất quán trên toàn bộ các luồng có thể chạm cùng tài nguyên, gồm cả reservation và bucket hạn mức. Không chỉ quy định thứ tự cho hai API rồi bỏ qua worker hoặc luồng hỗ trợ.
+Lock ordering must stay consistent across all flows touching the same resources, including reservations and quota buckets. Do not define lock order only for two APIs while ignoring workers or support flows.
 
-Thiết kế khóa campaign cho mỗi lần tiêu dùng có thể tạo điểm tranh chấp. Nó được dùng ở đây để minh họa ranh giới đúng; khi tối ưu phải giữ được cùng bất biến, không thay bằng đọc cache rồi bỏ cơ chế phối hợp.
+Locking the campaign on every redemption can create contention. It is used here to illustrate correct boundaries; any optimization must preserve the same invariants rather than swapping in cached reads without coordination.
 
-### Hai kết quả hợp lệ khi chạy đồng thời
+### Two valid concurrent outcomes
 
-**Xác nhận thắng trước:**
-
-```text
-A khóa phạm vi và xác nhận quyền sử dụng
-A commit
-B giành khóa, thu hồi và commit
-```
-
-Redemption của A thuộc phần đã sử dụng trước thu hồi. B không tự xóa nó.
-
-**Thu hồi thắng trước:**
+**Confirmation wins first:**
 
 ```text
-B khóa phạm vi, thu hồi và commit
-A giành khóa và đọc trạng thái không còn cho phép
-A không tạo redemption mới
+A locks scope and confirms usage entitlement
+A commits
+B acquires lock, revokes, and commits
 ```
 
-Nếu cơ sở dữ liệu trả lỗi serialization hoặc deadlock trong quá trình phối hợp, phải retry đơn vị transaction thích hợp. Không được xử lý bằng cách bỏ kiểm tra trạng thái để “cho giao dịch đi tiếp”.
+A's redemption belongs to pre-revocation usage. B does not automatically erase it.
 
-### Ví dụ cập nhật trạng thái campaign
+**Revocation wins first:**
 
-Đoạn SQL dùng cú pháp PostgreSQL, giả sử campaign có khóa duy nhất theo `(tenant_id, campaign_id)`. Nó minh họa phần transaction cho lần áp dụng đầu tiên, không thay thế toàn bộ kiểm tra quyền và phê duyệt của ứng dụng.
+```text
+B locks scope, revokes, and commits
+A acquires lock and reads disallowed state
+A creates no new redemption
+```
+
+If the database returns serialization or deadlock errors during coordination, retry the appropriate transaction unit. Never handle them by dropping state checks to “let the transaction through.”
+
+### Example campaign state update
+
+The SQL snippet uses PostgreSQL syntax, assuming campaign has a unique key on `(tenant_id, campaign_id)`. It illustrates the transaction portion for first-time application, not replacing full application permission and approval checks.
 
 ```sql
 BEGIN;
@@ -266,8 +266,8 @@ WHERE tenant_id = :authenticated_tenant_id
   AND campaign_id = :campaign_id
 FOR UPDATE;
 
--- Ứng dụng kiểm tra phạm vi, phê duyệt và phiên bản dưới khóa.
--- Nếu không đạt, ROLLBACK và không thực hiện phần bên dưới.
+-- Application checks scope, approval, and version under lock.
+-- If any fail, ROLLBACK and do not run the update below.
 
 UPDATE coupon_campaign
 SET status = 'REVOKED',
@@ -282,83 +282,83 @@ WHERE tenant_id = :authenticated_tenant_id
   AND config_version = :expected_version
 RETURNING campaign_id, config_version, revocation_epoch;
 
--- Chỉ ghi APPLIED khi UPDATE trả đúng một dòng.
--- Ghi kết quả operation, audit và outbox trong cùng transaction.
--- Nếu bước bắt buộc nào thất bại, ROLLBACK toàn bộ.
+-- Record APPLIED only when UPDATE returns exactly one row.
+-- Persist operation result, audit, and outbox in the same transaction.
+-- If any mandatory step fails, ROLLBACK everything.
 
 COMMIT;
 ```
 
-Các tham số được bind. Tenant lấy từ ngữ cảnh có thẩm quyền, không chỉ từ body. Thời điểm ghi trong dữ liệu giúp điều tra; việc đồng bộ với luồng xác nhận vẫn dựa vào cơ chế khóa chung và transaction đã commit.
+Parameters are bound. Tenant comes from authoritative context, not solely the body. Recorded timestamps assist investigations; synchronization with confirmation still relies on shared locking and committed transactions.
 
-Nếu UPDATE không trả dòng, cần xử lý trường hợp không tồn tại, phiên bản cũ, đã thu hồi hoặc trạng thái không phù hợp. Không ghi audit là đã áp dụng một thay đổi thực tế khi không có thay đổi đó.
+If `UPDATE` returns zero rows, handle missing record, stale version, already revoked, or invalid state. Never write an audit log claiming a change took effect when none did.
 
-Luồng xác nhận phải đọc và kiểm tra trạng thái dưới cơ chế bảo vệ tương ứng. Chỉ bổ sung khóa vào API thu hồi trong khi API sử dụng vẫn đọc không được bảo vệ thì chưa đủ.
+The confirmation flow must read and verify state under matching protection. Adding locks only to the revocation API while the redemption API performs unprotected reads is insufficient.
 
-## 7. Thu hồi hàng loạt và giải phóng reservation
+## 7. Bulk revocation and releasing reservations
 
-Thu hồi một chiến dịch có thể ảnh hưởng hàng trăm nghìn grant. Không nhất thiết phải cập nhật từng grant trước khi chặn được việc sử dụng.
+Revoking a campaign can affect hundreds of thousands of grants. It is not always necessary to update every grant before blocking usage.
 
-Có thể tách:
+You can separate:
 
-1. **Chặn có thẩm quyền:** Commit trạng thái thu hồi ở campaign hoặc lô phát hành; mọi lần xác nhận phải kiểm tra lớp này.
-2. **Dọn tài nguyên:** Worker tìm các reservation chịu ảnh hưởng, chuyển trạng thái và giải phóng phần đang giữ.
-3. **Cập nhật trải nghiệm và dữ liệu phụ:** Làm mới cache, danh sách coupon và thông tin hiển thị.
+1. **Authoritative block:** Commit revoked status at the campaign or batch level; all confirmations must check this layer.
+2. **Resource cleanup:** Workers locate affected reservations, transition states, and release held capacity.
+3. **UX and secondary data updates:** Refresh caches, coupon lists, and display info.
 
-Theo thiết kế này, một grant còn trạng thái riêng là ACTIVE không có nghĩa được phép sử dụng; trạng thái phạm vi cấp trên có quyền chặn nó.
+Under this design, a grant still having its own `ACTIVE` status does not mean it can be used; the parent scope status has authority to block it.
 
-### Dọn tài nguyên không phải điểm quyết định thu hồi
+### Resource cleanup is not the revocation decision point
 
-Worker dọn chậm có thể làm quota bị giữ lâu, giảm khả dụng tạm thời. Nhưng không được để grant tiếp tục được xác nhận chỉ vì worker chưa đến lượt cập nhật.
+A slow cleanup worker may keep quota held longer, temporarily reducing availability. However, grants must never remain redeemable just because the worker has not reached them yet.
 
-Ngược lại, không giảm bộ đếm giữ chỗ hàng loạt rồi để worker giảm thêm lần nữa. Hiệu ứng giải phóng phải gắn với chuyển trạng thái duy nhất:
+Conversely, never bulk-decrement hold counters and then let the worker decrement them again. Release effects must bind to a unique state transition:
 
 ```text
-HELD -> RELEASED do thu hồi
+HELD -> RELEASED due to revocation
 ```
 
-Trong cùng đơn vị transaction:
+Within one transaction unit:
 
-- Giành quyền chuyển từ HELD.
-- Giảm lượng reserved đúng theo allocation.
-- Lưu trạng thái cuối và nguyên nhân.
-- Ghi sự kiện nếu cần.
+- Win transition from `HELD`.
+- Decrement reserved quantity per the exact allocation.
+- Persist final status and reason.
+- Emit event if needed.
 - Commit.
 
-Nếu reservation đã COMMITTED, đường xử lý giải phóng không được giảm phần đã tiêu dùng. Nếu đã RELEASED hoặc EXPIRED, chạy lại không tạo thêm hiệu ứng.
+If a reservation is already `COMMITTED`, the release path must not decrement consumed capacity. If already `RELEASED` or `EXPIRED`, rerunning produces no extra effect.
 
-### Chia lô công việc nhưng giữ phạm vi ổn định
+### Batching work while preserving stable scope
 
-Worker có thể xử lý theo lô, lưu tiến độ và retry. Dữ liệu phải cho biết reservation thuộc tenant, phạm vi, thế hệ và chính sách thu hồi nào.
+Workers can process in batches, checkpoint progress, and retry. Data must show which tenant, scope, generation, and revocation policy a reservation belongs to.
 
-Đừng chỉ dùng điều kiện “mọi reservation có created_at trước thời điểm X” nếu nó không gắn đúng phạm vi và quyết định có thẩm quyền. Quy tắc tôn trọng quyền đã giữ cũng phải được áp dụng nhất quán với bộ lọc dọn.
+Do not rely merely on “all reservations with `created_at` before time X” if it is not bound to the exact scope and authoritative decision. Rules honoring held entitlements must also align consistently with cleanup filters.
 
-Một lệnh cũ không được giải phóng reservation của quyền mới được cấp lại sau đó chỉ vì chúng dùng lại cùng chuỗi mã.
+An old command must never release reservations of a newly reissued entitlement merely because they share the same display code.
 
-## 8. Idempotency, phiên bản và kết quả quản trị
+## 8. Idempotency, versioning, and admin operation outcomes
 
-Request thu hồi có thể được gửi lại vì người dùng bấm nhiều lần, mạng lỗi hoặc worker chạy lại. Cần bảo đảm lặp lại không làm tăng epoch, giải phóng quota hoặc tạo hiệu ứng bù nhiều lần.
+Revocation requests may be retried due to double-clicks, network failures, or worker restarts. Ensure retries do not keep incrementing epochs, releasing quota, or triggering duplicate compensations.
 
-Khóa idempotency có thể gắn với:
+Idempotency keys can bind to:
 
 ```text
 tenant + authenticated_actor + operation_type + idempotency_key
 ```
 
-Nội dung được đối chiếu gồm target, phạm vi, chế độ, phiên bản dự kiến và thông tin phê duyệt quan trọng.
+Compared contents include target, scope, mode, expected version, and key approval details.
 
-| Tình huống | Cách xử lý |
+| Situation | Handling |
 | --- | --- |
-| Cùng khóa, cùng nội dung, đã commit | Trả kết quả operation cũ |
-| Cùng khóa nhưng đổi target hoặc chế độ | Từ chối xung đột |
-| Khóa khác nhưng cùng đối tượng đã thu hồi | Trả trạng thái đã thu hồi, không lặp hiệu ứng |
-| Request dùng expected_version cũ | Từ chối hoặc yêu cầu đánh giá lại, không ghi đè |
-| Grant đã REDEEMED trước khi lệnh được áp dụng | Ghi kết quả không thay đổi do đã tiêu dùng, không giả vờ đã đảo giao dịch |
-| Mất phản hồi sau commit | Tra operation để biết kết quả, không áp dụng lại vô điều kiện |
+| Same key, same content, committed | Return prior operation result |
+| Same key, changed target or mode | Reject conflict |
+| Different key, already revoked target | Return revoked status without repeating effects |
+| Request with stale `expected_version` | Reject or require re-evaluation; do not overwrite |
+| Grant already `REDEEMED` before command applied | Record unchanged due to prior consumption; do not pretend transaction was reversed |
+| Lost response after commit | Look up operation for outcome; do not blindly reapply |
 
-Có thể ghi nhiều bản ghi audit cho nhiều lần thử nếu cần, nhưng phải phân biệt **lần thử gửi lệnh** với **sự kiện thay đổi nghiệp vụ đã có hiệu lực**.
+Multiple audit entries can log retry attempts if needed, but clearly separate **command submission attempts** from **effective business state changes**.
 
-### Một API quản trị minh họa
+### An illustrative admin API
 
 ```http
 POST /admin/coupon-revocations
@@ -375,158 +375,158 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ vẫn phải xác minh actor, tenant, phạm vi approval và nội dung đã được phê duyệt. Việc các trường có mặt trong body không chứng minh chúng hợp lệ.
+The server must still verify actor, tenant, approval scope, and approved contents. Presence of fields in the body does not prove validity.
 
-Nếu xử lý bất đồng bộ, phản hồi cần cho biết operation đang được tiếp nhận hoặc chờ áp dụng và cung cấp cách tra trạng thái. Chỉ trả kết quả đã có hiệu lực sau khi điểm quyết định có thẩm quyền thực sự được cập nhật.
+If processed asynchronously, the response should indicate the operation was accepted or is pending application and provide a status lookup path. Report effective completion only after the authoritative decision point has truly updated.
 
-## 9. Cache, token và các dịch vụ khác
+## 9. Caches, tokens, and external services
 
-### Cache trạng thái ACTIVE có thể làm vô hiệu việc thu hồi
+### Caching ACTIVE status can defeat revocation
 
-Một dịch vụ đọc ACTIVE từ cache trong năm phút có thể tiếp tục cấp quyền trong năm phút sau thu hồi. Nếu đây là đường xác nhận chính thức, hệ thống không thể gọi đó là thu hồi tức thời.
+A service reading `ACTIVE` from a five-minute cache can keep granting benefits for five minutes post-revocation. If that is the official confirmation path, the system cannot claim immediate revocation.
 
-Có thể dùng sự kiện để làm mới giao diện và giảm truy vấn, nhưng sự kiện bất đồng bộ có thể chậm, trùng hoặc mất trước khi được khôi phục. Nó không thay thế cơ chế kiểm tra ở điểm tiêu dùng khi yêu cầu là bảo đảm chặt.
+Events can refresh UIs and reduce queries, yet async events can lag, duplicate, or drop before recovery. They do not replace decision-point checks when strict guarantees are required.
 
-Một số lựa chọn kiến trúc:
+Architectural options:
 
-- Gửi mọi quyết định tiêu dùng qua một nguồn có thẩm quyền.
-- Dùng cơ chế phối hợp nhất quán giữa các nơi có quyền xác nhận.
-- Chấp nhận độ trễ thu hồi có giới hạn và công bố đúng mức bảo đảm đó trong chính sách.
+- Route all consumption decisions through a single authoritative source.
+- Use consistent coordination across all confirming nodes.
+- Accept bounded revocation propagation delay and publish that exact guarantee in policy.
 
-Nếu nguồn quyết định không sẵn sàng, không mặc định coupon còn được dùng đối với chính sách yêu cầu chặn tức thời.
+If the decision source is unavailable, never default to allowing coupon usage when policy demands immediate blocking.
 
-### Epoch chỉ hữu ích khi đối chiếu với dữ liệu đủ mới
+### Epochs only help when checked against fresh data
 
-Token hoặc quote chứa epoch 4 có thể bị từ chối khi nguồn có thẩm quyền đã lên epoch 5. Nhưng nếu cả token lẫn cache đều giữ epoch 4, phép so sánh bằng nhau không chứng minh chưa có thu hồi.
+A token or quote carrying epoch 4 can be rejected once the authoritative source reaches epoch 5. Yet if both the token and a stale cache hold epoch 4, equality comparison proves no absence of revocation.
 
-Không dùng sự hiện diện của một trường version như bằng chứng rằng hệ thống đã giải quyết nhất quán phân tán.
+Never cite the presence of a version field as proof of distributed consistency.
 
-Với nhiều vùng triển khai có quyền xác nhận, phải có cơ chế ngăn writer cũ tiếp tục cấp quyền sau mốc báo đã áp dụng. Chỉ đợi một vài cache nhận sự kiện chưa chứng minh mọi nơi xác nhận đã bị chặn.
+Across multiple confirmation-capable regions, enforce mechanisms preventing stale writers from granting entitlements after the reported effective milestone. Waiting for a few caches to process events does not prove every confirmation node is blocked.
 
-### Không để dữ liệu thu hồi biến mất rồi quyền sống lại
+### Do not let revocation data vanish and revive rights
 
-Nếu trạng thái REVOKED bị xóa khỏi cache hoặc một danh sách chặn, nguồn dữ liệu chính vẫn phải chứng minh quyền không được sử dụng. “Không thấy trong danh sách chặn” không tương đương “được phép”.
+If `REVOKED` state is evicted from a cache or blocklist, the primary data source must still prove the entitlement cannot be used. “Not found in blocklist” does not equal “permitted.”
 
-Thông tin thu hồi hoặc trạng thái cuối cần được giữ đủ lâu để xử lý các token, quote, reservation và retry còn khả năng quay lại. Dữ liệu bị dọn phải có chính sách vòng đời an toàn; một grant không tìm thấy không được mặc định là grant mới còn hiệu lực.
+Revocation records or terminal states must be retained long enough to handle returning tokens, quotes, reservations, and retries. Purged data requires safe lifecycle policies; a missing grant must never default to a fresh valid grant.
 
-Định danh quyền và thế hệ phát hành không nên bị tái sử dụng làm mất khả năng phân biệt quyền cũ với quyền mới.
+Entitlement identifiers and issuance generations should never be reused in a way that blurs old and new entitlements.
 
-## 10. Mọi đường hoàn tất đều phải tôn trọng thu hồi
+## 10. Every completion path must respect revocation
 
-Một ứng dụng có thể có nhiều đường tiêu dùng coupon:
+An application may have multiple coupon consumption paths:
 
-- API checkout trên web hoặc ứng dụng di động.
-- API xác nhận sau khi đã giữ chỗ.
-- Thông báo từ hệ thống thanh toán.
-- Worker khôi phục đơn bị gián đoạn.
-- Luồng xử lý đơn của nhân viên hỗ trợ.
-- Công việc nhập hoặc đồng bộ giao dịch từ hệ thống khác.
+- Web or mobile checkout APIs.
+- Post-hold confirmation APIs.
+- Notifications from payment systems.
+- Abandoned-order recovery workers.
+- Customer support order workflows.
+- Transaction import or sync jobs from other systems.
 
-Nếu một đường chỉ tin kết quả eligibility cũ hoặc trực tiếp ghi quyền lợi, thu hồi có thể bị bỏ qua dù checkout chính đã làm đúng.
+If any path trusts stale eligibility results or writes benefits directly, revocation can be bypassed even when primary checkout behaves properly.
 
-Nên dùng chung điểm quyết định hoặc cùng quy tắc và cơ chế bảo vệ tại tất cả nơi có quyền ghi nhận tiêu dùng. Không coi endpoint nội bộ là an toàn chỉ vì người dùng bình thường không thấy nó.
+Share a common decision point or enforce the exact same rules and protections everywhere consumption can be recorded. Never treat an internal endpoint as safe merely because ordinary users cannot see it.
 
-### Thanh toán và tiêu dùng coupon không nhất thiết cùng transaction
+### Payment and coupon consumption do not always share one transaction
 
-Giả sử:
+Suppose:
 
 ```text
-giữ coupon
-bắt đầu thanh toán
-thu hồi có hiệu lực
-nhận thông báo thanh toán thành công
+hold coupon
+start payment
+revocation takes effect
+receive payment success notification
 ```
 
-Với chính sách thu hồi tức thời của ví dụ, một reservation chưa tiêu dùng không được tự chuyển thành redemption sau thu hồi. Nhưng tiền có thể đã được xử lý ở bên ngoài, nên hệ thống phải có quy trình giải quyết sự không khớp.
+Under the example's immediate revocation policy, an unconsumed reservation must not automatically convert into a redemption post-revocation. Yet money may have been captured externally, requiring a workflow to resolve the mismatch.
 
-Tùy thiết kế có thể cần:
+Depending on design, you may need to:
 
-- Trì hoãn một bước thanh toán đến khi quyền lợi được xác nhận.
-- Dùng chính sách tôn trọng quyền đã giữ nếu đó là cam kết phù hợp.
-- Chuyển giao dịch sang trạng thái cần xử lý và thực hiện bù hoặc hoàn theo quy trình.
+- Delay a payment capture step until benefit confirmation.
+- Use a policy honoring valid holds if that is the right commitment.
+- Route the transaction into exception handling and compensate or refund per workflow.
 
-Không tự thu thêm phần giảm giá, không tự làm mất dấu thanh toán và không giả vờ transaction cơ sở dữ liệu đã rollback được hiệu ứng ở nhà cung cấp bên ngoài.
+Never silently collect the discount difference, lose track of the payment, or pretend a database rollback undid external provider effects.
 
-Thông báo thanh toán cần xác minh nguồn, liên kết đúng đơn và thao tác gốc. Retry hoặc callback giả từ client không được trở thành cách vượt trạng thái thu hồi.
+Payment notifications must verify origin and link to the exact order and original operation. Retries or forged client callbacks must never bypass revoked states.
 
-### Phân biệt hai mốc để tránh xử lý nhầm
+### Distinguishing two milestones to avoid mishandling
 
-“Đã thanh toán” và “coupon đã tiêu dùng” có thể là hai mốc khác nhau. Quy trình checkout phải quy định rõ lúc nào quyền lợi được cam kết, lúc nào còn có thể bị thu hồi và điều gì xảy ra nếu thứ tự thông báo thay đổi.
+“Paid” and “coupon consumed” can be distinct milestones. Checkout workflows must specify when benefits commit, when they remain revocable, and what happens if notification order reverses.
 
-Một redemption đã commit trước thu hồi không trở thành vi phạm chỉ vì phản hồi HTTP hoặc sự kiện báo cáo của nó đến sau. Điều tra cần dùng bằng chứng thứ tự nghiệp vụ, không chỉ thứ tự thấy log.
+A redemption committed before revocation does not become a violation merely because its HTTP response or reporting event arrives afterward. Investigations must use business-ordering evidence rather than log arrival timestamps alone.
 
-## 11. Mở lại chiến dịch và cấp lại quyền
+## 11. Reopening campaigns and reissuing entitlements
 
-Tạm dừng và thu hồi nên có ý nghĩa khác nhau. Nếu doanh nghiệp cần một thao tác có thể bật lại dễ dàng, hãy mô hình hóa nó như tạm dừng với quy tắc riêng, thay vì âm thầm đảo một quyết định thu hồi.
+Pausing and revoking should carry distinct semantics. If the business needs a reversible toggle, model it as pausing with its own rules rather than silently undoing a revocation decision.
 
-Với quyền đã thu hồi, một thiết kế dễ truy vết là phát hành quyền mới có grant ID hoặc generation mới:
+For revoked entitlements, a traceable design issues a new entitlement with a new grant ID or generation:
 
 ```text
 grant_old: REVOKED
-grant_new: được cấp từ một quyết định mới
+grant_new: issued from a new decision
 grant_new.replaces = grant_old
 ```
 
-Việc cấp lại phải kiểm tra:
+Reissuance must verify:
 
-- Ai có quyền quyết định và có cần phê duyệt không.
-- Tài khoản còn đủ điều kiện hay không.
-- Hạn mức và quyền hưởng chiến dịch có cho phép cấp mới không.
-- Có redemption nào đã tiêu dùng quyền gốc không.
-- Tác vụ thu hồi hoặc dọn reservation cũ có thể chạm nhầm quyền mới không.
+- Who holds decision authority and whether approval is needed.
+- Whether the account remains eligible.
+- Whether limits and campaign entitlements permit reissuance.
+- Whether any redemption already consumed the original right.
+- Whether old revocation or reservation-cleanup jobs could touch the new entitlement.
 
-Nếu mỗi tài khoản chỉ được hưởng một lần trong chiến dịch, cấp grant mới không tự xóa dấu mốc đã hưởng. Một ngoại lệ phải là quyết định nghiệp vụ có căn cứ, không phải cách lách ràng buộc bằng một ID khác.
+If each account is limited to one usage in the campaign, issuing a new grant does not erase prior consumption history. Exceptions must be justified business decisions, not bypassing constraints via another ID.
 
-Quote, reservation và idempotency result của quyền cũ vẫn gắn với quyền cũ. Không diễn giải một request cũ thành thao tác trên grant mới chỉ vì chúng dùng cùng mã hiển thị.
+Old quotes, reservations, and idempotency results remain bound to the old entitlement. Never interpret an old request as operating on the new grant merely because they share a display code.
 
-## 12. Kiểm thử thu hồi như một quy trình có trạng thái
+## 12. Testing revocation as a stateful workflow
 
-Kiểm thử cần bao phủ quyền quản trị, tranh chấp, đường xử lý phụ và hiệu ứng tài nguyên.
+Tests must cover admin permissions, concurrency races, secondary paths, and resource effects.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Người không có quyền gửi lệnh thu hồi | Không đổi trạng thái hoặc tài nguyên |
-| Người có quyền ở tenant A nhắm tài nguyên tenant B | Bị từ chối theo phạm vi |
-| Client gửi approved=true nhưng không có phê duyệt hợp lệ | Không vượt bước phê duyệt |
-| Approval cho một grant được dùng để thu hồi campaign | Bị từ chối do nội dung không khớp |
-| Phiên bản đối tượng thay đổi sau phê duyệt | Không ghi đè bằng lệnh cũ trái chính sách |
-| Thu hồi commit trước khi xác nhận giành quyền xử lý | Không có redemption mới trong chế độ tức thời |
-| Xác nhận commit trước khi thu hồi được áp dụng | Redemption được giữ, không tự đảo |
-| Quote cũ còn hạn sau thu hồi tức thời | Không đủ để sử dụng |
-| Token có chữ ký đúng nhưng grant đã bị thu hồi | Bị từ chối ở điểm quyết định |
-| Grant còn ACTIVE nhưng campaign đã bị thu hồi | Không được dùng qua API khác |
-| Cache ACTIVE chưa nhận sự kiện thu hồi | Không được vượt nguồn quyết định có thẩm quyền |
-| Worker dọn reservation nhận sự kiện hai lần | Chỉ một lần giảm phần quota đang giữ |
-| Worker dọn gặp reservation đã COMMITTED | Không giảm phần đã tiêu dùng |
-| Cùng lệnh idempotent chạy lại sau mất phản hồi | Trả kết quả cũ, không tăng epoch thêm |
-| Cùng khóa nhưng đổi target hoặc mode | Báo xung đột, không áp dụng nội dung mới |
-| Thu hồi grant đã REDEEMED | Ghi kết quả phù hợp, không xóa redemption |
-| Chính sách tôn trọng quyền đã giữ | Chỉ reservation được bảo đảm rõ ràng mới có ngoại lệ |
-| Reservation được bảo đảm nhưng đã hết hạn | Không tiếp tục dùng ngoại lệ vô hạn |
-| Thanh toán thành công đến sau thu hồi | Đi qua quy trình xử lý đã định, không hồi sinh quyền trái phép |
-| Grant mới được cấp lại trong khi worker cũ còn chạy | Không bị tác động chỉ vì trùng mã hiển thị |
-| Dữ liệu thu hồi bị mất khỏi cache | Trạng thái nguồn chính vẫn chặn quyền cũ |
-| Gọi thẳng API hoàn tất, bỏ qua trang áp dụng mã | Vẫn kiểm tra trạng thái và phạm vi thu hồi |
-| Sự kiện thanh toán hoặc thu hồi bị phát lại | Không tạo thêm redemption, giải phóng hay điều chỉnh tiền |
+| Unauthorized user sends revocation command | No state or resource changes |
+| Tenant A admin targets tenant B resource | Rejected by scope |
+| Client sends `approved=true` without valid approval | Does not bypass approval step |
+| Approval for one grant used to revoke campaign | Rejected due to content mismatch |
+| Target object version changed post-approval | Stale command cannot overwrite outside policy |
+| Revocation commits before confirmation acquires lock | No new redemption under immediate mode |
+| Confirmation commits before revocation applies | Redemption preserved; not auto-reversed |
+| Unexpired old quote after immediate revocation | Insufficient to redeem |
+| Validly signed token for a revoked grant | Rejected at decision point |
+| Grant still `ACTIVE` while campaign is revoked | Unusable through any secondary API |
+| `ACTIVE` cache misses revocation event | Cannot bypass authoritative decision source |
+| Cleanup worker receives event twice | Decrements held quota only once |
+| Cleanup worker encounters `COMMITTED` reservation | Does not decrement consumed quota |
+| Same idempotent command retried after lost response | Returns old result; epoch not incremented again |
+| Same key with altered target or mode | Conflict reported; new content not applied |
+| Revoking an already `REDEEMED` grant | Records appropriate outcome; never deletes redemption |
+| Policy honoring held entitlements | Exception applies only to explicitly protected holds |
+| Protected hold has expired | Exception does not extend indefinitely |
+| Payment success arrives post-revocation | Follows designed mismatch workflow; never revives right unlawfully |
+| New grant reissued while old worker runs | Unaffected despite identical display code |
+| Revocation data evicted from cache | Primary source state still blocks old right |
+| Direct call to completion API skipping apply page | Still enforces revocation state and scope |
+| Payment or revocation events replayed | Creates no extra redemptions, releases, or financial adjustments |
 
-Với phép thử cạnh tranh, cần điều khiển thứ tự giành khóa hoặc dùng điểm đồng bộ giữa các phiên xử lý. Dùng một khoảng chờ ngẫu nhiên rồi kết luận không thấy lỗi là chưa đủ để chứng minh hai thứ tự quan trọng đều được bảo vệ.
+For concurrency tests, control lock acquisition order or use synchronization barriers between sessions. Waiting a random duration and seeing no failures does not prove both critical orderings are protected.
 
-Sau mỗi phép thử, đối soát:
+After each test, reconcile:
 
 ```text
-không có lần sử dụng mới trái chính sách sau mốc thu hồi được bảo vệ
-không có redemption lịch sử bị mất
-mỗi reservation chỉ tạo một hiệu ứng giải phóng
-quota đang giữ và đã tiêu dùng khớp sổ nghiệp vụ
-một lệnh thu hồi không bị áp dụng lại do retry
-phạm vi áp dụng đúng tenant, đối tượng và thế hệ quyền
+no unauthorized post-revocation usage past the protected boundary
+no historical redemptions lost
+each reservation produces at most one release effect
+held and consumed quotas match the business ledger
+a revocation command is not reapplied on retries
+scope matches the exact tenant, object, and entitlement generation
 ```
 
-Cũng cần thử dừng tiến trình trước commit, sau commit nhưng trước khi trả phản hồi, và sau commit nhưng trước khi gửi sự kiện. Mỗi điểm dừng phải có kết quả khôi phục rõ ràng.
+Also test process crashes before commit, after commit before responding, and after commit before emitting events. Every stop point must have a clear recovery outcome.
 
-## 13. Audit và quan sát có thể chứng minh tác động
+## 13. Audit and observability proving effect
 
-Một sự kiện nội bộ sau khi áp dụng có thể như sau:
+An internal post-application event might look like:
 
 ```json
 {
@@ -546,52 +546,52 @@ Một sự kiện nội bộ sau khi áp dụng có thể như sau:
 }
 ```
 
-Đây là dữ liệu giả lập. Dấu thời gian là thông tin truy vết, không thay thế cơ chế sắp thứ tự với transaction tiêu dùng.
+This is simulated data. The timestamp provides traceability, not ordering guarantees against consumption transactions.
 
-Audit cần nối được yêu cầu, phê duyệt, lần áp dụng, trạng thái trước/sau và phạm vi tác động. Hạn chế quyền sửa hoặc xóa audit; không cho cùng một API thu hồi sửa lại dấu vết để che hành động.
+Audit records must link request, approval, application, prior/new states, and impact scope. Restrict audit modification or deletion; never allow the revocation API itself to rewrite trails to hide actions.
 
-Không ghi mã coupon cá nhân bí mật hoặc token thanh toán vào log khi chỉ cần grant ID và tham chiếu giao dịch. Dữ liệu người thực hiện và đối tượng ảnh hưởng cũng cần phân quyền và thời hạn lưu phù hợp.
+Do not log secret personal coupon codes or payment tokens when grant IDs and transaction references suffice. Actor and affected-subject data also need appropriate access controls and retention limits.
 
-### Các chỉ số nên tách riêng
+### Metrics to separate
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Lệnh đang chờ phê duyệt hoặc áp dụng | Cho biết yêu cầu chưa có hiệu lực |
-| Độ trễ từ phê duyệt đến áp dụng | Đánh giá tốc độ thực thi quyết định |
-| Số lần xác nhận bị chặn do thu hồi | Đo tác động lên checkout |
-| Reservation cần dọn và tuổi backlog | Theo dõi tài nguyên chưa được giải phóng |
-| Sai lệch quota với allocation | Phát hiện giải phóng thiếu hoặc lặp |
-| Lỗi outbox, consumer và cập nhật cache | Theo dõi khôi phục dữ liệu phụ |
-| Lần tiêu dùng trái chính sách thu hồi | Tín hiệu toàn vẹn cần điều tra ưu tiên |
+| Commands pending approval or application | Shows requests not yet effective |
+| Latency from approval to application | Measures enforcement turnaround |
+| Confirmations blocked by revocation | Measures checkout impact |
+| Reservations needing cleanup and backlog age | Tracks unreleased resources |
+| Quota vs. allocation drift | Detects missing or duplicate releases |
+| Outbox, consumer, and cache update errors | Tracks secondary data recovery |
+| Post-revocation policy violations | High-priority integrity signal |
 
-Chỉ số cuối cần đối chiếu phạm vi, epoch, thứ tự nghiệp vụ và ngoại lệ được bảo đảm. Không chỉ lọc mọi event có timestamp sau `revoked_at` rồi coi tất cả là vi phạm.
+The last metric must compare scope, epoch, business ordering, and guaranteed exceptions. Never filter every event timestamped after `revoked_at` and declare all of them violations.
 
-Sự kiện có thể được giao nhiều lần. Consumer phải khử trùng theo định danh phù hợp; ghi nhận một event đã xử lý và cập nhật kết quả liên quan cần nguyên tử hoặc có khả năng chạy lại an toàn.
+Events may be delivered multiple times. Consumers must deduplicate by appropriate identifiers; marking an event processed and applying related updates must be atomic or safely rerunnable.
 
-### Quy trình xử lý khi nghi thu hồi không có hiệu lực
+### Incident response when revocation appears ineffective
 
-1. Xác minh operation đã APPLIED hay mới được tiếp nhận.
-2. Kiểm tra đúng phạm vi, tenant, generation và mode.
-3. Nối redemption đáng ngờ với quyết định, reservation và thứ tự transaction.
-4. Xác định đường ghi có bỏ qua nguồn kiểm tra hoặc dùng trạng thái cũ không.
-5. Chặn đường tiếp tục cấp quyền sai bằng biện pháp có thẩm quyền.
-6. Đối soát tài nguyên và giao dịch liên quan; xử lý điều chỉnh qua quy trình riêng.
-7. Khôi phục sự kiện, cache hoặc worker bị lỗi mà không áp dụng lại hiệu ứng nghiệp vụ.
+1. Verify whether the operation reached `APPLIED` or was only received.
+2. Verify exact scope, tenant, generation, and mode.
+3. Correlate suspect redemptions with decisions, reservations, and transaction order.
+4. Identify whether a write path bypassed the checkpoint or read stale state.
+5. Halt further unauthorized grants via authoritative controls.
+6. Reconcile affected resources and transactions; process adjustments via separate workflows.
+7. Recover failed events, caches, or workers without reapplying business effects.
 
-Không nên mở lại quyền chỉ để làm giảm số lỗi checkout khi chưa hiểu nguyên nhân. Cần phân biệt khách bị từ chối đúng chính sách với lỗi kỹ thuật khiến quyết định không thực thi.
+Never reopen entitlements merely to lower checkout error counts before understanding the root cause. Distinguish legitimate policy rejections from technical failures preventing enforcement.
 
-## 14. Tình huống xuyên suốt
+## 14. End-to-end walkthrough
 
-Giả sử campaign GIFT50 đang ở epoch 7:
+Suppose campaign GIFT50 is at epoch 7:
 
-1. Đơn A có quote và một reservation HELD.
-2. Lệnh thu hồi tức thời được phê duyệt và commit; campaign chuyển sang REVOKED, epoch 8.
-3. Giao diện của khách vẫn còn hiển thị coupon vì cache chưa cập nhật.
-4. Request xác nhận đơn A đến điểm quyết định, khóa phạm vi và đọc được trạng thái thu hồi.
-5. Hệ thống không tạo redemption cho A; worker giải phóng phần giữ bằng chuyển trạng thái duy nhất.
-6. Một đơn B đã commit redemption trước bước 2 vẫn giữ lịch sử và giá trị đã xác nhận.
-7. Nếu thanh toán của A đến muộn, nó đi qua luồng xử lý không khớp đã được thiết kế, không tự tạo lại quyền dùng coupon.
+1. Order A holds a quote and a `HELD` reservation.
+2. Immediate revocation is approved and committed; campaign moves to `REVOKED`, epoch 8.
+3. The customer's UI still shows the coupon due to unrefreshed cache.
+4. Order A's confirmation request reaches the decision point, locks the scope, and reads the revoked state.
+5. The system creates no redemption for A; the worker releases the hold via a single state transition.
+6. Order B, which committed a redemption before step 2, retains its history and confirmed price.
+7. If A's payment arrives late, it enters the designed mismatch workflow without regenerating coupon eligibility.
 
-Điểm bảo vệ nằm ở quyết định nghiệp vụ có thẩm quyền, không nằm ở tốc độ giao diện bỏ mã khỏi màn hình.
+Protection resides at the authoritative business decision point, not in how fast the UI hides the code from screen.
 
-Một cơ chế thu hồi hoàn chỉnh phải chứng minh được: **ai được ra quyết định → thu hồi phạm vi nào → khi nào có hiệu lực → request cạnh tranh được sắp thứ tự ra sao → tài nguyên nào cần giải phóng → giao dịch cũ được xử lý thế nào**. Khi các mối nối này được bảo vệ, mã cũ, cache cũ hoặc request gửi lại không thể tự khôi phục quyền đã bị rút.
+A complete revocation mechanism must prove: **who decides → which scope is revoked → when it takes effect → how concurrent requests are ordered → which resources are released → how prior transactions are handled**. When these seams are protected, stale codes, stale caches, or retried requests cannot resurrect withdrawn rights.

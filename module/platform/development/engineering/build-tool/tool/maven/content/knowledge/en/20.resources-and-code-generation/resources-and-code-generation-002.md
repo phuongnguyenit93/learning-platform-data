@@ -1,29 +1,29 @@
-# `includes`, `excludes` và lựa chọn tài nguyên cần sao chép trong Maven
+# `includes`, `excludes`, and Selecting Resources to Copy in Maven
 
-## 1. Mục tiêu bài học
+## 1. Lesson objectives
 
-Một dự án Java không chỉ có mã nguồn `.java`. Ứng dụng còn cần file cấu hình, mẫu văn bản, message bundle, JSON, ảnh, template và các tài nguyên khác. Maven đưa những file phù hợp vào thư mục output để Java và framework có thể đọc chúng từ **classpath**.
+A Java project contains more than just `.java` source files. Applications also need configuration files, text templates, message bundles, JSON, images, and other resources. Maven places the appropriate files into the output directory so that Java and frameworks can read them from the **classpath**.
 
-Nếu cứ copy tất cả file trong `src/main/resources`, một bản phát hành có thể chứa file nháp, fixture, cấu hình nội bộ hoặc tài nguyên nhạy cảm. Nếu chọn quá hẹp, chương trình có thể không tìm được file cần thiết. Hai cơ chế quan trọng để cân bằng là:
+If you blindly copy every file in `src/main/resources`, a release build can end up containing draft files, fixtures, internal configs, or sensitive resources. If you select too narrowly, the program may fail to find required files. Two essential mechanisms for balancing this are:
 
-- **`includes`:** chỉ ra những file hoặc nhóm đường dẫn muốn copy.
-- **`excludes`:** chỉ ra những file hoặc nhóm đường dẫn phải loại khỏi tập đang xét.
+- **`includes`:** specifies the files or path patterns to copy.
+- **`excludes`:** specifies the files or path patterns to remove from the set under consideration.
 
-Bài học thuộc nhóm **Tài nguyên và sinh mã**. Sau khi học, bạn có thể:
+This lesson belongs to the **Resources and Code Generation** module. After completing it, you will be able to:
 
-1. Phân biệt `src/main/resources`, `src/test/resources`, `target/classes` và `target/test-classes`.
-2. Viết pattern `include`/`exclude` kiểu Ant tương đối với resource directory.
-3. Hiểu trường hợp một file khớp cả include và exclude; nhận diện việc nhiều resource entries cùng chọn một file.
-4. Kết hợp selection với `filtering` để xử lý file text mà không làm hỏng nhị phân.
-5. Viết POM đầy đủ và chạy ứng dụng Java 17 đọc tài nguyên từ JAR.
-6. Kiểm tra file được copy, file bị loại, kết quả filtering và test resource.
-7. Dùng clean build và kiểm tra artifact để tránh tài nguyên cũ lọt vào bản phát hành.
+1. Distinguish `src/main/resources`, `src/test/resources`, `target/classes`, and `target/test-classes`.
+2. Write Ant-style `include`/`exclude` patterns relative to the resource directory.
+3. Understand what happens when a file matches both an include and an exclude, and identify when multiple resource entries select the same file.
+4. Combine selection with `filtering` to process text files without corrupting binaries.
+5. Write a complete POM and run a Java 17 application that reads resources from a JAR.
+6. Inspect copied files, excluded files, filtering results, and test resources.
+7. Use clean builds and artifact inspection to prevent stale resources from leaking into releases.
 
-Các ví dụ sử dụng Maven 3.x, JDK 17 và Maven Resources Plugin được ghim phiên bản. Chúng tập trung vào cơ chế chứ không ngụ ý phiên bản plugin nêu trong bài là bản mới nhất.
+The examples use Maven 3.x, JDK 17, and pinned versions of the Maven Resources Plugin. They focus on mechanisms and do not imply that the plugin versions shown are the latest available.
 
-## 2. Đường đi của resource trong Maven
+## 2. How resources flow through Maven
 
-Cấu trúc thông dụng:
+Typical layout:
 
 ~~~text
 project/
@@ -37,50 +37,50 @@ project/
         └── resources/        # Test resources
 ~~~
 
-Với packaging `jar` thông thường:
+With standard `jar` packaging:
 
-| Thư mục đầu vào | Đầu ra | Vai trò |
+| Input directory | Output | Role |
 | --- | --- | --- |
-| `src/main/java` | `target/classes` | Mã bytecode `.class` của ứng dụng. |
-| `src/main/resources` | `target/classes` | Tài nguyên dùng bởi ứng dụng và thường được đóng gói vào JAR. |
-| `src/test/java` | `target/test-classes` | Lớp kiểm thử. |
-| `src/test/resources` | `target/test-classes` | Fixture/config cho test; không tự nằm trong JAR ứng dụng chính. |
+| `src/main/java` | `target/classes` | Application `.class` bytecode. |
+| `src/main/resources` | `target/classes` | Resources used by the application and typically packaged into the JAR. |
+| `src/test/java` | `target/test-classes` | Test classes. |
+| `src/test/resources` | `target/test-classes` | Test fixtures/configs; not automatically included in the main application JAR. |
 
-Ví dụ file:
+For example, the file:
 
 ~~~text
 src/main/resources/config/app.properties
 ~~~
 
-sẽ được đặt dưới:
+will be placed at:
 
 ~~~text
 target/classes/config/app.properties
 ~~~
 
-và trong JAR chính dưới entry:
+and inside the main JAR under the entry:
 
 ~~~text
 config/app.properties
 ~~~
 
-Nếu không đổi đường đích, Java đọc bằng đường dẫn classpath `/config/app.properties`. Maven **không giữ tiền tố `src/main/resources`** bên trong JAR.
+Unless you change the destination path, Java reads it via the classpath path `/config/app.properties`. Maven **does not preserve the `src/main/resources` prefix** inside the JAR.
 
-### Các phase và goal liên quan
+### Related phases and goals
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| `mvn process-resources` | Chạy lifecycle tới phase xử lý main resources. |
-| `mvn resources:resources` | Gọi trực tiếp goal copy main resources. |
-| `mvn process-test-resources` | Chạy lifecycle tới phase xử lý test resources; các phase trước cũng được thực hiện. |
-| `mvn resources:testResources` | Gọi trực tiếp goal xử lý test resources. |
-| `mvn package` | Chạy các phase cần thiết rồi đóng gói artifact theo packaging. |
+| `mvn process-resources` | Runs the lifecycle up to the phase that processes main resources. |
+| `mvn resources:resources` | Invokes the main resources copy goal directly. |
+| `mvn process-test-resources` | Runs the lifecycle up to the phase that processes test resources; earlier phases also run. |
+| `mvn resources:testResources` | Invokes the test resources goal directly. |
+| `mvn package` | Runs the necessary phases and packages the artifact according to `packaging`. |
 
-`resources:resources` không tự biên dịch Java; `mvn package` không chỉ copy tài nguyên. Những plugin khác có thể can thiệp vào lifecycle, nên khi kiểm tra dự án thật phải xem POM hiệu lực và log build.
+`resources:resources` does not compile Java on its own; `mvn package` does not only copy resources. Other plugins may participate in the lifecycle, so when inspecting a real project you must examine the effective POM and build logs.
 
-## 3. `includes`: tập file được phép chọn
+## 3. `includes`: the set of allowed files
 
-Ví dụ một resource entry trong `<build><resources>`:
+Example of a resource entry in `<build><resources>`:
 
 ~~~xml
 <resource>
@@ -92,11 +92,11 @@ Ví dụ một resource entry trong `<build><resources>`:
 </resource>
 ~~~
 
-Resource entry này chỉ chọn file `.properties` hoặc `.xml` bên dưới `src/main/resources`, gồm các thư mục con. File `messages/welcome.txt` không được entry đó copy.
+This resource entry selects only `.properties` or `.xml` files under `src/main/resources`, including subdirectories. The file `messages/welcome.txt` is not copied by this entry.
 
-**Quan trọng:** include pattern được so khớp **tương đối với `<directory>`**, không phải tương đối với tên repository hay toàn đường dẫn từ root dự án.
+**Important:** include patterns are matched **relative to `<directory>`**, not relative to the repository name or the full path from the project root.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <directory>src/main/resources</directory>
@@ -105,40 +105,40 @@ Ví dụ:
 </includes>
 ~~~
 
-sẽ xem xét:
+will match:
 
 ~~~text
 src/main/resources/config/app.properties
 src/main/resources/config/env/prod.properties
 ~~~
 
-Trong `<include>`, chỉ viết `config/**/*.properties`. Nếu viết lại cả `src/main/resources/config/**/*.properties`, phần tiền tố bị lặp khi so đường dẫn và pattern có thể không khớp file nào.
+Inside `<include>`, write only `config/**/*.properties`. If you repeat `src/main/resources/config/**/*.properties`, the prefix is duplicated when matching paths and the pattern may match nothing.
 
-### Pattern kiểu Ant, không phải regex
+### Ant-style patterns, not regex
 
-| Pattern | Tác dụng | Ví dụ khớp |
+| Pattern | Effect | Matching examples |
 | --- | --- | --- |
-| `**/*` | File ở root hoặc các cấp con. | `logo.png`, `config/app.properties`. |
-| `**/*.properties` | Tất cả file `.properties` dưới resource root. | `app.properties`, `config/db.properties`. |
-| `config/**/*.properties` | Properties thuộc cây `config`. | `config/app.properties`, `config/prod/app.properties`. |
-| `messages/**/*.txt` | File text dưới cây `messages`. | `messages/welcome.txt`. |
-| `assets/**/*.png` | Ảnh PNG thuộc cây `assets`. | `assets/logo.png`. |
-| `**/private/**` | Nội dung trong thư mục `private` ở các cấp. | `config/private/password.properties`. |
-| `**/*.draft.txt` | File có hậu tố `.draft.txt`. | `messages/internal.draft.txt`. |
+| `**/*` | Files at the root or any depth below. | `logo.png`, `config/app.properties`. |
+| `**/*.properties` | All `.properties` files under the resource root. | `app.properties`, `config/db.properties`. |
+| `config/**/*.properties` | Properties under the `config` tree. | `config/app.properties`, `config/prod/app.properties`. |
+| `messages/**/*.txt` | Text files under the `messages` tree. | `messages/welcome.txt`. |
+| `assets/**/*.png` | PNG images under the `assets` tree. | `assets/logo.png`. |
+| `**/private/**` | Contents inside any `private` directory at any depth. | `config/private/password.properties`. |
+| `**/*.draft.txt` | Files ending in `.draft.txt`. | `messages/internal.draft.txt`. |
 
-`*` khớp một phần tên trong một thành phần đường dẫn; `?` thường khớp một ký tự; `**` khớp nhiều cấp thư mục, kể cả không có cấp trung gian theo ngữ nghĩa Ant-style. Đây là **glob**, không phải biểu thức chính quy. Đừng dùng cú pháp regex kiểu `.*\\.properties$`.
+`*` matches part of a name within one path segment; `?` typically matches a single character; `**` matches multiple directory levels, including zero intermediate levels under Ant-style semantics. These are **globs**, not regular expressions. Do not use regex syntax like `.*\\.properties$`.
 
-Dùng dấu `/` trong POM để viết pattern di động trên Windows và Linux. Tên file trên hệ thống phân biệt chữ hoa/thường có thể cho kết quả khác hệ thống không phân biệt; vì vậy cần thống nhất chính tả tên tài nguyên.
+Use `/` in the POM so patterns are portable across Windows and Linux. Filenames on case-sensitive filesystems may behave differently than on case-insensitive ones; keep resource spelling consistent.
 
-### Không có includes thì sao?
+### What happens without `includes`?
 
-Trong cấu hình resource thông thường, nếu không khai báo danh sách includes, Maven xét các file trong directory theo quy tắc mặc định, sau đó loại theo excludes và default excludes của scanner. Điều này có nghĩa **một entry không có includes có thể copy rộng hơn dự định**.
+In a standard resource configuration, if no `includes` list is declared, Maven considers files in the directory according to default rules, then removes matches from `excludes` and scanner default excludes. This means **an entry without `includes` can copy more broadly than intended**.
 
-Nếu mục tiêu chỉ đóng gói một số loại file, hãy định nghĩa allowlist rõ ràng thay vì phụ thuộc vào việc file “hiện chưa tồn tại” trong thư mục nguồn.
+If your goal is to package only specific file types, define an explicit allowlist rather than relying on certain files "not existing yet" in the source directory.
 
-## 4. `excludes`: loại file dù nó khớp includes
+## 4. `excludes`: removing files even if they match `includes`
 
-Ví dụ:
+Example:
 
 ~~~xml
 <resource>
@@ -153,38 +153,38 @@ Ví dụ:
 </resource>
 ~~~
 
-Bảng kết quả:
+Result table:
 
-| File tương đối với `src/main/resources` | Khớp include? | Khớp exclude? | Copy? |
+| Path relative to `src/main/resources` | Matches include? | Matches exclude? | Copied? |
 | --- | :---: | :---: | :---: |
-| `config/app.properties` | Có | Không | **Có** |
-| `config/env/dev.properties` | Có | Không | **Có** |
-| `config/private/credential.properties` | Có | Có | **Không** |
-| `config/password.secret.properties` | Có | Có | **Không** |
-| `docs/app.properties` | Không | Không | **Không** |
-| `config/readme.txt` | Không | Không | **Không** |
+| `config/app.properties` | Yes | No | **Yes** |
+| `config/env/dev.properties` | Yes | No | **Yes** |
+| `config/private/credential.properties` | Yes | Yes | **No** |
+| `config/password.secret.properties` | Yes | Yes | **No** |
+| `docs/app.properties` | No | No | **No** |
+| `config/readme.txt` | No | No | **No** |
 
-Một file phải khớp **ít nhất một include**, nhưng chỉ cần khớp **một exclude** trong cùng resource entry là bị loại. Exclude có hiệu lực cao hơn include trong entry đó, không phụ thuộc thứ tự ghi chúng trong XML.
+A file must match **at least one include**, yet matching just **a single exclude** in the same resource entry is enough to reject it. Excludes take precedence over includes within that entry, regardless of the order they are written in XML.
 
-Đây là quy tắc:
+Here is the rule:
 
 ~~~text
-File nằm dưới resource directory?
+Is the file under the resource directory?
           │
           ▼
-Khớp ít nhất một include nếu includes được khai báo?
-          ├── Không → bỏ
-          └── Có
+Matches at least one include if includes are declared?
+          ├── No → skip
+          └── Yes
                  │
                  ▼
-         Khớp bất kỳ exclude nào?
-                 ├── Có → bỏ
-                 └── Không → được chọn để copy
+         Matches any exclude?
+                 ├── Yes → skip
+                 └── No → selected for copying
 ~~~
 
-### Chỉ dùng excludes
+### Using only `excludes`
 
-Có thể viết:
+You can write:
 
 ~~~xml
 <resource>
@@ -196,13 +196,13 @@ Có thể viết:
 </resource>
 ~~~
 
-Cấu hình này có nghĩa rộng: copy những file không bị loại theo excludes và scanner defaults. Nếu có `docs/internal.md`, file đó vẫn có thể được copy. Để bảo đảm chỉ đưa các loại được phép vào JAR, hãy cân nhắc kết hợp **includes + excludes**.
+This configuration is permissive: it copies everything not removed by `excludes` and scanner defaults. If `docs/internal.md` exists, it can still be copied. To ensure only approved file types enter the JAR, consider combining **`includes` + `excludes`**.
 
-## 5. Nhiều resource entries và vấn đề chồng lấn
+## 5. Multiple resource entries and overlapping sets
 
-Bạn có thể khai báo nhiều `<resource>` trong `<resources>`. Mỗi entry có `<directory>`, `<includes>`, `<excludes>`, `<filtering>` và `<targetPath>` riêng.
+You can declare multiple `<resource>` entries inside `<resources>`. Each entry has its own `<directory>`, `<includes>`, `<excludes>`, `<filtering>`, and `<targetPath>`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <resources>
@@ -230,29 +230,29 @@ Ví dụ:
 </resources>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Entry 1 chọn config properties và **filter nội dung**.
-- Entry 2 chọn message text và JSON nhưng **copy nguyên văn**.
-- Hai tập include không trùng nên tránh việc cùng file bị xử lý hai lần.
+- Entry 1 selects config properties and **filters their content**.
+- Entry 2 selects message text and JSON files and **copies them verbatim**.
+- The two include sets do not overlap, avoiding double processing of the same file.
 
-**Bẫy quan trọng nhất:** exclude trong entry 2 **không áp dụng cho entry 1**. Nếu entry 1 có `<include>**/*</include>`, file bị exclude bởi entry 2 có thể vẫn được copy qua entry 1. Một danh sách `<excludes>` không phải “lệnh cấm toàn cục” của cả build.
+**The biggest pitfall:** an exclude in entry 2 **does not apply to entry 1**. If entry 1 has `<include>**/*</include>`, a file excluded by entry 2 can still be copied by entry 1. An `<excludes>` list is not a "global ban" across the entire build.
 
-Do đó cần:
+Therefore, you should:
 
-1. Kiểm tra **tất cả** resource entries, kể cả từ parent và profiles.
-2. Ưu tiên các tập includes không chồng lấn.
-3. Nếu phải chồng lấn, xác nhận excludes trên mọi entry liên quan.
-4. Tránh hai entries cùng ghi vào một output path; có nguy cơ ghi đè và kết quả khó tái hiện.
-5. Kiểm tra artifact cuối cùng, không chỉ đọc POM.
+1. Check **all** resource entries, including those from parent POMs and profiles.
+2. Prefer non-overlapping include sets.
+3. If overlap is unavoidable, verify excludes on every relevant entry.
+4. Avoid two entries writing to the same output path; that risks overwrites and non-reproducible results.
+5. Inspect the final artifact, not just the POM.
 
-### Vì sao không nên dựa vào thứ tự ghi đè?
+### Why shouldn't you rely on overwrite order?
 
-Nếu hai resource entries cùng chọn `config/app.properties` nhưng một entry filtered và entry khác unfiltered, chúng có thể nhắm tới cùng `target/classes/config/app.properties`. Kết quả phụ thuộc cách plugin xử lý copy/overwrite và trạng thái lần build. Không nên coi “entry cuối chắc chắn thắng” là hợp đồng dùng để quyết định nội dung JAR; thiết kế entry rõ ràng sẽ an toàn hơn.
+If two resource entries both select `config/app.properties`—one filtered and the other unfiltered—they may both target `target/classes/config/app.properties`. The result depends on how the plugin handles copying/overwriting and the build state. Do not treat "the last entry always wins" as a contract for determining JAR contents; designing disjoint entries is much safer.
 
-## 6. `filtering` khác includes/excludes
+## 6. How `filtering` differs from `includes`/`excludes`
 
-Selection quyết định **file nào** được copy; filtering quyết định **nội dung có bị biến đổi hay không**.
+Selection determines **which files** are copied; filtering determines **whether their content is transformed**.
 
 File `src/main/resources/config/app.properties`:
 
@@ -262,13 +262,13 @@ app.environment=@app.environment@
 app.version=@project.version@
 ~~~
 
-Nếu resource entry có:
+If the resource entry has:
 
 ~~~xml
 <filtering>true</filtering>
 ~~~
 
-Maven Resources Plugin hỗ trợ placeholder dạng `@...@` và `${...}`, lấy giá trị từ POM/Maven properties, filter files và CLI theo cơ chế plugin. Sau build, file có thể thành:
+the Maven Resources Plugin supports `@...@` and `${...}` placeholders, pulling values from POM/Maven properties, filter files, and the CLI according to plugin rules. After building, the file can become:
 
 ~~~properties
 app.name=resource-selection-demo
@@ -276,19 +276,19 @@ app.environment=dev
 app.version=1.0-SNAPSHOT
 ~~~
 
-Ngược lại, nếu `<filtering>false</filtering>`, nội dung placeholder thường được copy nguyên trạng.
+Conversely, if `<filtering>false</filtering>`, placeholder content is generally copied as-is.
 
-### Cẩn trọng với file nhị phân
+### Be careful with binary files
 
-Không filter PNG/JPEG/PDF/ZIP/font hoặc file nhị phân khác: thay thế byte có thể làm chúng hỏng. Apache Maven khuyến nghị tách nhóm tài nguyên cần filter và nhóm không filter; tùy plugin version còn có cấu hình `nonFilteredFileExtensions`, nhưng việc thiết kế resource entries riêng giúp thấy rõ phạm vi.
+Do not filter PNG/JPEG/PDF/ZIP/font or other binary files: byte substitution can corrupt them. Apache Maven recommends separating resources that require filtering from those that do not; depending on the plugin version, `nonFilteredFileExtensions` is also available, though separate resource entries make the scope much clearer.
 
-Không dùng Maven filtering để chèn mật khẩu, API token hoặc secret thật vào file được đóng gói: bất kỳ ai nhận JAR có thể giải nén file. Hãy cấp secret ở runtime theo hệ thống triển khai và kiểm tra artifact trước khi phát hành.
+Do not use Maven filtering to inject passwords, API tokens, or real secrets into packaged files: anyone who receives the JAR can extract the file. Provide secrets at runtime via your deployment platform and inspect the artifact before release.
 
-## 7. Dự án Java 17 hoàn chỉnh
+## 7. Complete Java 17 project
 
-Tạo project `resource-selection-demo` có cả resource cần giữ và file cần loại. Ví dụ này dùng Maven 3.x, JDK 17 và các plugin được chỉ định rõ phiên bản.
+Create the `resource-selection-demo` project containing both resources to keep and files to exclude. This example uses Maven 3.x, JDK 17, and explicitly versioned plugins.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory structure
 
 ~~~text
 resource-selection-demo/
@@ -319,11 +319,11 @@ resource-selection-demo/
                 └── notes.txt
 ~~~
 
-File `credential.properties` trong bài chỉ chứa dữ liệu **giả**. Trong dự án thật, credential nên được quản lý ngoài repository/source/resources thay vì trông đợi mỗi excludes đủ bảo mật.
+The `credential.properties` file in this lesson contains only **dummy** data. In real projects, credentials should be managed outside repositories/sources/resources rather than relying solely on `excludes` for security.
 
-### 7.2. POM hoàn chỉnh
+### 7.2. Complete POM
 
-Tạo `pom.xml`:
+Create `pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -418,19 +418,19 @@ Tạo `pom.xml`:
 </project>
 ~~~
 
-Trong POM này:
+In this POM:
 
-- Resource entry 1 chọn `config/**/*.properties`, **bật filtering**, loại `**/private/**`.
-- Resource entry 2 chọn `messages/**/*.txt` và `data/**/*.json`, **không filtering**, loại `**/*.draft.txt`.
-- `<testResources>` chỉ chọn `fixtures/**/*.json`, loại `fixtures/**/debug*.json`.
-- `project.build.sourceEncoding` và Resources Plugin encoding bảo đảm việc lọc text ví dụ được xử lý theo UTF-8.
-- Compiler Plugin dùng Java release 17; JAR Plugin tạo artifact JAR thường.
-- Profile `production` đổi `app.environment` thành `prod`.
-- Chỉ những resource entries được khai báo mới được dùng cho bộ main resources này; **không tự thêm một entry “copy everything”** do project đã có `<resources>` tường minh.
+- Resource entry 1 selects `config/**/*.properties`, **enables filtering**, and excludes `**/private/**`.
+- Resource entry 2 selects `messages/**/*.txt` and `data/**/*.json`, **disables filtering**, and excludes `**/*.draft.txt`.
+- `<testResources>` selects only `fixtures/**/*.json`, excluding `fixtures/**/debug*.json`.
+- `project.build.sourceEncoding` and the Resources Plugin encoding ensure the example text filtering uses UTF-8.
+- The Compiler Plugin targets Java release 17; the JAR Plugin builds a standard JAR artifact.
+- The `production` profile changes `app.environment` to `prod`.
+- Only the declared resource entries are used for this main resources set; **no automatic "copy everything" entry is added** because the project explicitly defines `<resources>`.
 
-### 7.3. Nội dung các file main resources
+### 7.3. Contents of the main resource files
 
-Tạo `src/main/resources/config/app.properties`:
+Create `src/main/resources/config/app.properties`:
 
 ~~~properties
 app.name=@project.artifactId@
@@ -438,32 +438,32 @@ app.environment=@app.environment@
 app.version=@project.version@
 ~~~
 
-Tạo `src/main/resources/config/extra.yml`:
+Create `src/main/resources/config/extra.yml`:
 
 ~~~yaml
 feature:
   enabled: true
 ~~~
 
-Tạo `src/main/resources/config/private/credential.properties`:
+Create `src/main/resources/config/private/credential.properties`:
 
 ~~~properties
 demo.credential=NOT_A_REAL_SECRET
 ~~~
 
-Tạo `src/main/resources/messages/welcome.txt`:
+Create `src/main/resources/messages/welcome.txt`:
 
 ~~~text
 Welcome to Maven resources!
 ~~~
 
-Tạo `src/main/resources/messages/internal.draft.txt`:
+Create `src/main/resources/messages/internal.draft.txt`:
 
 ~~~text
 DRAFT - not for release.
 ~~~
 
-Tạo `src/main/resources/data/example.json`:
+Create `src/main/resources/data/example.json`:
 
 ~~~json
 {
@@ -472,14 +472,14 @@ Tạo `src/main/resources/data/example.json`:
 }
 ~~~
 
-Tạo `src/main/resources/data/notes.csv`:
+Create `src/main/resources/data/notes.csv`:
 
 ~~~text
 name,flag
 sample,true
 ~~~
 
-Tạo `src/main/resources/docs/internal.md`:
+Create `src/main/resources/docs/internal.md`:
 
 ~~~markdown
 # Internal notes
@@ -487,11 +487,11 @@ Tạo `src/main/resources/docs/internal.md`:
 Not selected for the JAR.
 ~~~
 
-**Không tạo credential thật** để thử exclude; hãy dùng đúng dữ liệu giả ở trên.
+**Do not create real credentials** to test `exclude`; use the exact dummy data above.
 
-### 7.4. Nội dung test resources
+### 7.4. Contents of the test resources
 
-Tạo `src/test/resources/fixtures/sample.json`:
+Create `src/test/resources/fixtures/sample.json`:
 
 ~~~json
 {
@@ -500,7 +500,7 @@ Tạo `src/test/resources/fixtures/sample.json`:
 }
 ~~~
 
-Tạo `src/test/resources/fixtures/debug-request.json`:
+Create `src/test/resources/fixtures/debug-request.json`:
 
 ~~~json
 {
@@ -508,22 +508,22 @@ Tạo `src/test/resources/fixtures/debug-request.json`:
 }
 ~~~
 
-Tạo `src/test/resources/fixtures/notes.txt`:
+Create `src/test/resources/fixtures/notes.txt`:
 
 ~~~text
 Test-only notes.
 ~~~
 
-Kết quả mong đợi:
+Expected outcome:
 
-- `fixtures/sample.json` được copy vì khớp include và không bị exclude.
-- `fixtures/debug-request.json` không được copy vì khớp exclude `fixtures/**/debug*.json`.
-- `fixtures/notes.txt` không được copy vì không khớp include `.json`.
-- Test resources được đặt ở `target/test-classes`, không tự nằm trong JAR chính.
+- `fixtures/sample.json` is copied because it matches `include` and is not excluded.
+- `fixtures/debug-request.json` is not copied because it matches exclude `fixtures/**/debug*.json`.
+- `fixtures/notes.txt` is not copied because it does not match the `.json` include.
+- Test resources are placed in `target/test-classes` and do not automatically enter the main JAR.
 
-### 7.5. Java 17 đọc tài nguyên từ classpath
+### 7.5. Java 17 reading resources from the classpath
 
-Tạo `src/main/java/com/example/App.java`:
+Create `src/main/java/com/example/App.java`:
 
 ~~~java
 package com.example;
@@ -583,13 +583,13 @@ public final class App {
 }
 ~~~
 
-Java code không dùng dependency bên ngoài JDK. `getResourceAsStream` đọc tài nguyên classpath và sẽ báo lỗi rõ nếu resource bắt buộc bị bỏ sót. `Properties.load(Reader)` sử dụng reader UTF-8, giúp tránh nhầm về encoding của bản Properties nạp qua InputStream.
+The Java code uses no dependencies outside the JDK. `getResourceAsStream` reads classpath resources and throws a clear error if a required resource is missing. `Properties.load(Reader)` uses a UTF-8 reader, avoiding encoding confusion from the `InputStream` overload of `Properties.load`.
 
-`getResource(... ) != null` là phép kiểm tra file có nhìn thấy trên classpath hay không; trong demo chỉ chạy JAR này, nó giúp kiểm tra hai file bị loại. Trong một ứng dụng có nhiều JAR, có thể có resource cùng đường dẫn ở dependency khác, nên không dùng kết quả này để chứng minh file thuộc riêng JAR nào.
+`getResource(...) != null` checks whether a file is visible on the classpath; in this demo running only this JAR, it verifies that the two excluded files are absent. In an application with multiple JARs, another dependency could provide a resource at the same path, so do not use this result alone to prove which JAR owns a file.
 
-## 8. Build và kết quả cần xác minh
+## 8. Building and verifying results
 
-Đứng tại thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -597,9 +597,9 @@ java -version
 mvn clean package
 ~~~
 
-**`clean` rất quan trọng:** nếu trước đó đã copy một resource rồi mới thay excludes, file cũ có thể vẫn tồn tại dưới `target/classes` sau một lần chạy không clean. Clean build giúp đánh giá chính sách selection hiện tại thay vì dữ liệu sót.
+**`clean` is critical:** if a resource was copied earlier and you later update `excludes`, the stale file can remain in `target/classes` after a non-clean run. A clean build evaluates the current selection policy rather than leftover data.
 
-Sau build thành công, cây output rút gọn:
+After a successful build, the simplified output tree is:
 
 ~~~text
 target/
@@ -613,15 +613,15 @@ target/
 └── resource-selection-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Các file `config/private/credential.properties`, `messages/internal.draft.txt`, `config/extra.yml`, `data/notes.csv` và `docs/internal.md` không được chọn cho main output.
+`config/private/credential.properties`, `messages/internal.draft.txt`, `config/extra.yml`, `data/notes.csv`, and `docs/internal.md` are not selected for the main output.
 
-### 8.1. Chạy chương trình từ JAR
+### 8.1. Running the program from the JAR
 
 ~~~bash
 java -cp target/resource-selection-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác khi build mặc định và không có override properties:**
+**Exact stdout with default build and no property overrides:**
 
 ~~~text
 Artifact: resource-selection-demo
@@ -632,15 +632,15 @@ Private present: false
 Draft present: false
 ~~~
 
-POM không khai báo `Main-Class` trong JAR manifest; do đó ví dụ chạy bằng `-cp` cộng với tên class, không giả định `java -jar` hoạt động.
+The POM does not declare `Main-Class` in the JAR manifest; therefore, the example runs with `-cp` plus the class name rather than assuming `java -jar` will work.
 
-### 8.2. Kiểm tra các entry của JAR
+### 8.2. Inspecting the JAR entries
 
 ~~~bash
 jar tf target/resource-selection-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Các entry quan trọng **phải có**:
+Key entries that **must be present**:
 
 ~~~text
 com/example/App.class
@@ -649,7 +649,7 @@ messages/welcome.txt
 data/example.json
 ~~~
 
-Các đường dẫn **không nên có**:
+Paths that **must not be present**:
 
 ~~~text
 config/private/credential.properties
@@ -660,7 +660,7 @@ docs/internal.md
 fixtures/sample.json
 ~~~
 
-`jar tf` chỉ liệt kê tên file. Để xác nhận filtering, hãy xem nội dung `target/classes/config/app.properties`; nó dự kiến là:
+`jar tf` only lists filenames. To confirm filtering, inspect the contents of `target/classes/config/app.properties`; it is expected to be:
 
 ~~~properties
 app.name=resource-selection-demo
@@ -668,18 +668,18 @@ app.environment=dev
 app.version=1.0-SNAPSHOT
 ~~~
 
-Test fixture `fixtures/sample.json` nằm dưới `target/test-classes`, nhưng JAR chính đóng gói `target/classes`, không tự lấy test resources.
+The test fixture `fixtures/sample.json` is under `target/test-classes`, whereas the main JAR packages `target/classes` and does not automatically include test resources.
 
-### 8.3. Đổi profile production
+### 8.3. Switching to the `production` profile
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -Pproduction clean package
 java -cp target/resource-selection-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Artifact: resource-selection-demo
@@ -690,18 +690,18 @@ Private present: false
 Draft present: false
 ~~~
 
-Profile `production` chỉ thay property được lọc **lúc Maven build**. Nó không tự khiến Java runtime đọc một biến môi trường `prod` sau đó. Nội dung file trong JAR được quyết định ở lần build.
+The `production` profile only substitutes the filtered property **at Maven build time**. It does not cause the Java runtime to read a `prod` environment variable later. The file contents inside the JAR are determined during the build.
 
-### 8.4. Maven user property từ `-D`
+### 8.4. Maven user property via `-D`
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -Dapp.environment=qa clean package
 java -cp target/resource-selection-demo-1.0-SNAPSHOT.jar com.example.App
 ~~~
 
-Với POM mẫu, CLI user property được Resources Plugin sử dụng để thay `@app.environment@` thành `qa`. Stdout dự kiến:
+With the sample POM, the CLI user property is used by the Resources Plugin to replace `@app.environment@` with `qa`. Expected stdout:
 
 ~~~text
 Artifact: resource-selection-demo
@@ -712,11 +712,11 @@ Private present: false
 Draft present: false
 ~~~
 
-Đừng nhầm `mvn -Dapp.environment=qa` với `java -Dapp.environment=qa`. Lệnh Maven đổi **dữ liệu đầu vào lúc build**, còn Java launcher đặt JVM system property cho tiến trình runtime. Class `App` trong ví dụ không đọc system property để override resource đã lọc.
+Do not confuse `mvn -Dapp.environment=qa` with `java -Dapp.environment=qa`. The Maven command changes **build-time input data**, whereas the Java launcher sets a JVM system property for the runtime process. The `App` class in this example does not read system properties to override the filtered resource.
 
-## 9. `testResources`: cùng pattern nhưng đầu ra khác
+## 9. `testResources`: same patterns, different output
 
-`<resources>` và `<testResources>` phục vụ hai nhóm khác nhau:
+`<resources>` and `<testResources>` serve two different groups:
 
 ~~~xml
 <build>
@@ -733,34 +733,34 @@ Draft present: false
 </build>
 ~~~
 
-Đây là **mảnh XML minh họa**, không cần chèn thêm vào POM runnable. POM ở mục 7 đã khai báo testResources có includes/excludes cụ thể.
+This is an **illustrative XML snippet**, not something to paste into the runnable POM. The POM in section 7 already declares `testResources` with specific `includes`/`excludes`.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 mvn clean process-resources
 mvn process-test-resources
 ~~~
 
-Lệnh đầu xử lý main resources. Lệnh thứ hai chạy default lifecycle đến phase process-test-resources và xử lý test resources. Nếu chỉ muốn gọi goal trực tiếp, Maven có `resources:testResources`, nhưng gọi goal trực tiếp không tương đương chạy toàn bộ lifecycle.
+The first command processes main resources. The second runs the default lifecycle up to `process-test-resources` and processes test resources. If you only want to invoke the goal directly, Maven provides `resources:testResources`, though calling a goal directly is not equivalent to running the full lifecycle.
 
-**Không đưa fixture vào main resources** chỉ vì code test cần đọc nó. Khi chạy unit tests, Maven thường đưa `target/test-classes` lên test classpath. Khi phát hành JAR chính, nội dung này thường không được đóng gói trừ khi bạn cấu hình thêm test-jar hoặc plugin đặc biệt.
+**Do not put fixtures into main resources** just because test code needs to read them. When running unit tests, Maven normally places `target/test-classes` on the test classpath. When releasing the main JAR, this content is not packaged unless you configure a test-jar or a special plugin.
 
-## 10. `targetPath`: quyết định đặt file ở đâu
+## 10. `targetPath`: deciding where files are placed
 
-Nếu một file nguồn:
+If a source file:
 
 ~~~text
 src/main/resources/config/app.properties
 ~~~
 
-được chọn theo cấu hình thông thường, nó ra:
+is selected with standard configuration, it goes to:
 
 ~~~text
 target/classes/config/app.properties
 ~~~
 
-Có thể thay vị trí tương đối trong output bằng `<targetPath>`:
+You can change its relative location in the output using `<targetPath>`:
 
 ~~~xml
 <resource>
@@ -772,28 +772,28 @@ Có thể thay vị trí tương đối trong output bằng `<targetPath>`:
 </resource>
 ~~~
 
-Khi đó output có thể là:
+Then the output can be:
 
 ~~~text
 target/classes/defaults/config/app.properties
 ~~~
 
-Đường dẫn Java phải đổi sang `/defaults/config/app.properties` nếu muốn đọc file mới. Đây là ví dụ riêng, **không phải thay đổi trong POM runnable**.
+The Java path must change to `/defaults/config/app.properties` to read the relocated file. This is a standalone example, **not a change to make in the runnable POM**.
 
-Phân biệt các thuộc tính:
+Distinguishing the properties:
 
-| Thuộc tính | Trả lời câu hỏi |
+| Property | Question answered |
 | --- | --- |
-| `directory` | Tài nguyên lấy từ thư mục nào? |
-| `includes` | File nào được xem xét? |
-| `excludes` | File nào bị loại khỏi entry này? |
-| `filtering` | Nội dung có được thay placeholder không? |
-| `targetPath` | Bản sao được đặt vào thư mục con nào của output? |
-| `outputDirectory` của goal | Root của output, thường là `target/classes` hoặc `target/test-classes`. |
+| `directory` | Which directory are the resources taken from? |
+| `includes` | Which files are considered? |
+| `excludes` | Which files are excluded from this entry? |
+| `filtering` | Are placeholders in the content replaced? |
+| `targetPath` | Which subdirectory of the output are copies placed into? |
+| Goal's `outputDirectory` | Root of the output, typically `target/classes` or `target/test-classes`. |
 
-## 11. Tài nguyên sinh mã và thư mục bổ sung
+## 11. Generated resources and additional directories
 
-Trong dự án có bước sinh file, tài nguyên có thể được tạo ở `generate-resources` hoặc một phase khác. Bạn có thể khai báo một thư mục riêng:
+In projects with a file generation step, resources may be created in `generate-resources` or another phase. You can declare a separate directory:
 
 ~~~xml
 <resources>
@@ -814,11 +814,11 @@ Trong dự án có bước sinh file, tài nguyên có thể được tạo ở 
 </resources>
 ~~~
 
-Đây là mảnh cấu hình minh họa; nếu thư mục `src/generated-resources` không có hoặc được tạo **sau** `process-resources`, những file dự kiến sẽ không được copy. Với plugin sinh mã, phải xác định đúng phase, output directory và resource root được đăng ký.
+This is an illustrative configuration snippet; if `src/generated-resources` does not exist or is created **after** `process-resources`, the expected files will not be copied. For code-generation plugins, verify the phase, output directory, and registered resource roots.
 
-### `resources:copy-resources` không phải copy mặc định
+### `resources:copy-resources` is not the default copy mechanism
 
-Maven Resources Plugin có goal `copy-resources` để copy file tới một nơi tùy ý. Ví dụ một execution minh họa:
+The Maven Resources Plugin has a `copy-resources` goal for copying files to an arbitrary location. Example execution snippet:
 
 ~~~xml
 <plugin>
@@ -849,123 +849,123 @@ Maven Resources Plugin có goal `copy-resources` để copy file tới một nơ
 </plugin>
 ~~~
 
-Cần đặt fragment này trong `<build><plugins>` và có thư mục `src/extra-resources` thực sự nếu muốn thử. Nó copy tới `target/extra`, **không tự khiến file xuất hiện trong JAR hoặc Java runtime classpath**. Muốn đóng gói output bổ sung, cần cấu hình packaging/resource path tương ứng.
+Place this fragment inside `<build><plugins>` and ensure `src/extra-resources` actually exists if you want to try it. It copies to `target/extra`, **without automatically making the files appear in the JAR or on the Java runtime classpath**. To package additional output, configure packaging or resource paths accordingly.
 
-## 12. Default excludes của scanner và file ẩn
+## 12. Scanner default excludes and hidden files
 
-Ngoài excludes do bạn khai báo, Maven Resources Plugin có thể sử dụng các **default excludes** của scanner, thường nhằm tránh copy các file VCS metadata, backup hoặc file tạm. Ví dụ các thư mục `.git`, `.svn` và một số file dạng editor backups thường không nên nằm trong artifact.
+Beyond the excludes you declare, the Maven Resources Plugin can apply scanner **default excludes**, typically to avoid copying VCS metadata, backups, or temporary files. For instance, `.git`, `.svn`, and certain editor backup files usually should not end up in artifacts.
 
-Với plugin 3.x, tham số `addDefaultExcludes` có thể điều khiển việc áp dụng danh sách này. Không nên tắt nó một cách tùy tiện chỉ để copy một dotfile, vì có thể đưa metadata hoặc file không mong muốn vào sản phẩm.
+In plugin 3.x, the `addDefaultExcludes` parameter controls whether this list is applied. Do not disable it casually just to copy a single dotfile, as that can pull metadata or unwanted files into the product.
 
-Quan trọng: **không suy luận mọi dotfile đều bị loại hoặc mọi file không khớp default excludes đều an toàn**. File chứa secret vẫn có thể được copy nếu pattern/entry cho phép. Cần allowlist và kiểm tra artifact để bảo đảm chính sách phát hành.
+Important: **do not assume every dotfile is excluded or that every file not matching default excludes is safe**. Files containing secrets can still be copied if patterns/entries allow them. Use allowlists and artifact inspection to enforce release policies.
 
-## 13. Những lỗi thường gặp
+## 13. Common mistakes
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| `getResourceAsStream("/config/app.properties")` trả về `null`. | Không được chọn, sai path/case, sai `targetPath` hoặc thiếu JAR trên classpath. | Kiểm tra `target/classes`, `jar tf`, POM và lệnh Java. |
-| File draft vẫn có sau khi thêm exclude. | File cũ trong `target/classes` hoặc một entry khác vẫn copy. | Chạy `mvn clean package`, kiểm tra mọi resource entries. |
-| File `config/extra.yml` bị bỏ sót. | Includes chỉ chọn `config/**/*.properties`. | Thêm include `config/**/*.yml` nếu ứng dụng cần. |
-| File trong thư mục `private` vẫn được copy. | Exclude nằm ở entry khác hoặc bị một entry rộng chọn lại. | Loại khỏi mọi entry có khả năng chọn nó; kiểm tra JAR. |
-| File `messages/welcome.txt` không xuất hiện. | Không có include cho messages hoặc directory sai. | Thêm entry unfiltered đúng thư mục/pattern. |
-| Placeholder còn nguyên trong file output. | Filtering false, property thiếu hoặc file bị một entry unfiltered xử lý. | Kiểm tra `filtering`, placeholder, active profile và output. |
-| Ảnh, PDF hoặc ZIP hỏng sau build. | Đã filtering nội dung nhị phân. | Tách unfiltered resource entry. |
-| Test fixture xuất hiện trong JAR chính. | Cấu hình copy fixture vào main resources hoặc plugin đóng gói đặc biệt. | Tách `testResources` và rà soát packaging. |
-| File có trong `target/extra` nhưng Java không đọc được. | Extra folder không nằm trên classpath. | Cấu hình resource output/packaging đúng mục đích. |
-| Pattern chạy trên Windows nhưng không khớp Linux. | Sai tên hoa/thường hoặc cách biểu diễn path. | Chuẩn hóa file names và dùng `/`. |
-| Resource mới xuất hiện ngoài ý muốn. | Không có includes hoặc wildcard quá rộng. | Dùng allowlist và kiểm tra JAR trong CI. |
-| `resources:resources` chạy mà test fixture không đổi. | Goal đó chỉ xử lý main resources. | Dùng `process-test-resources` hoặc `resources:testResources`. |
-| Một file output có nội dung lạ. | Nhiều entries trùng destination hoặc plugin khác ghi đè. | Kiểm tra mọi nguồn, executions và tránh chồng lấn. |
+| `getResourceAsStream("/config/app.properties")` returns `null`. | Not selected, wrong path/case, wrong `targetPath`, or JAR missing from classpath. | Check `target/classes`, `jar tf`, POM, and Java command. |
+| Draft file still present after adding `exclude`. | Stale file in `target/classes` or another entry still copies it. | Run `mvn clean package` and inspect all resource entries. |
+| `config/extra.yml` is missed. | `includes` only selects `config/**/*.properties`. | Add include `config/**/*.yml` if the app needs it. |
+| Files in `private` directory are still copied. | `exclude` is in a different entry or a broad entry re-selects it. | Exclude from every entry that could select it; inspect the JAR. |
+| `messages/welcome.txt` does not appear. | Missing include for `messages` or wrong directory. | Add an unfiltered entry with the right directory/pattern. |
+| Placeholders remain literal in output. | `filtering` is `false`, property missing, or processed by an unfiltered entry. | Check `filtering`, placeholder, active profile, and output. |
+| Images, PDFs, or ZIPs corrupted after build. | Binary content was filtered. | Separate into an unfiltered resource entry. |
+| Test fixture appears in the main JAR. | Configured to copy fixture into main resources or special packaging plugin. | Separate `testResources` and review packaging. |
+| File exists in `target/extra` but Java cannot read it. | Extra folder is not on the classpath. | Configure resource output/packaging properly. |
+| Pattern works on Windows but misses on Linux. | Case mismatch or path representation error. | Normalize filenames and use `/`. |
+| Unexpected new resource appears. | Missing `includes` or overly broad wildcard. | Use allowlists and verify the JAR in CI. |
+| `resources:resources` runs but test fixtures do not update. | That goal only processes main resources. | Use `process-test-resources` or `resources:testResources`. |
+| Output file has unexpected content. | Multiple entries collide on the same destination or another plugin overwrites it. | Check all sources and executions and avoid overlap. |
 
-### Lỗi đặc biệt: build không clean
+### Special mistake: non-clean builds
 
-Ví dụ sau khi thay POM để exclude `messages/internal.draft.txt`, bạn chỉ chạy:
+For example, after updating the POM to exclude `messages/internal.draft.txt`, you only run:
 
 ~~~bash
 mvn resources:resources
 ~~~
 
-File cũ **có thể** còn ở `target/classes` từ lần build trước. Đây không nhất thiết là include/exclude sai; goal copy không phải công cụ dọn toàn bộ output cũ. Dùng:
+The old file **may** still sit in `target/classes` from the previous build. This does not necessarily mean `include`/`exclude` is wrong; the copy goal is not a cleanup tool for stale output. Run:
 
 ~~~bash
 mvn clean package
 ~~~
 
-để kiểm chứng lại sau khi thay chính sách resources. Nếu hệ thống production đang chứa secret trong JAR cũ, cần cả việc thu hồi/xử lý artifact, không chỉ sửa bản build mới.
+to re-verify after changing resource policies. If production already received a JAR containing secrets, you must also revoke/handle that artifact, not just fix the new build.
 
-## 14. Kiểm tra bằng Maven trước khi phát hành
+## 14. Pre-release Maven checks
 
-### 14.1. Xem POM hiệu lực
+### 14.1. View the effective POM
 
 ~~~bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ~~~
 
-Tìm `<resources>`, `<testResources>`, `<includes>`, `<excludes>`, `<filtering>` và phiên bản Resources Plugin. Parent POM hoặc active profiles có thể tác động cấu hình; file POM hiện tại không nhất thiết là toàn bộ model Maven đang sử dụng.
+Look for `<resources>`, `<testResources>`, `<includes>`, `<excludes>`, `<filtering>`, and the Resources Plugin version. Parent POMs or active profiles can alter configuration; the current POM file is not necessarily the entire effective Maven model.
 
-### 14.2. Thu hẹp vào phase resources
+### 14.2. Narrow down to the resources phase
 
 ~~~bash
 mvn clean process-resources
 ~~~
 
-Sau đó kiểm tra `target/classes`. Với test resources, chạy `mvn process-test-resources` và xem `target/test-classes`.
+Then inspect `target/classes`. For test resources, run `mvn process-test-resources` and check `target/test-classes`.
 
-### 14.3. Xem tham số Resources Plugin
+### 14.3. Inspect Resources Plugin parameters
 
 ~~~bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-resources-plugin:3.3.1 -Dgoal=resources -Ddetail=true
 ~~~
 
-Đây là goal của Help Plugin để **mô tả** Resources Plugin, không trực tiếp copy file. Nó giúp xem tham số như `resources`, `outputDirectory`, `encoding` và `addDefaultExcludes` ở phiên bản tương ứng.
+This Help Plugin goal **describes** the Resources Plugin without copying files directly. It shows parameters such as `resources`, `outputDirectory`, `encoding`, and `addDefaultExcludes` for that version.
 
-### 14.4. Kiểm tra debug log khi cần
+### 14.4. Check debug logs when needed
 
 ~~~bash
 mvn -X process-resources
 ~~~
 
-Debug log có thể có thông tin về resource scanning và plugin configuration. Cách log chi tiết phụ thuộc phiên bản, không có định dạng ổn định để parse cứng. Hãy che đường dẫn, thông tin mạng nội bộ và properties nhạy cảm trước khi chia sẻ.
+Debug logs can include details about resource scanning and plugin configuration. Exact log formatting depends on version and has no stable schema for strict parsing. Mask paths, internal network info, and sensitive properties before sharing.
 
-### 14.5. Kiểm tra artifact cuối
+### 14.5. Inspect the final artifact
 
 ~~~bash
 mvn clean package
 jar tf target/resource-selection-demo-1.0-SNAPSHOT.jar
 ~~~
 
-Đây là kiểm chứng **sản phẩm phát hành**. Kết hợp với việc đọc `target/classes/config/app.properties` hoặc chạy chương trình mẫu để biết nội dung đã được lọc đúng.
+This verifies **the released deliverable**. Combine this with reading `target/classes/config/app.properties` or running the sample program to confirm filtered content is accurate.
 
-Ba tầng kiểm tra:
+Three verification layers:
 
 ~~~text
-Effective POM       → các resource entries và patterns được cấu hình?
-target/classes      → những file nào thực tế được copy?
-JAR/runtime         → những file nào có trong artifact và Java đọc được?
+Effective POM       → which resource entries and patterns are configured?
+target/classes      → which files were actually copied?
+JAR/runtime         → which files are inside the artifact and readable by Java?
 ~~~
 
-## 15. Checklist lựa chọn tài nguyên an toàn
+## 15. Safe resource selection checklist
 
-- [ ] `<directory>` trỏ đúng thư mục hiện hữu, đúng module/POM.
-- [ ] Patterns tương đối so với resource directory, không lặp `src/main/resources`.
-- [ ] Includes có phạm vi đủ để chứa mọi file cần chạy, không chọn tràn lan.
-- [ ] Excludes áp dụng trong **mọi resource entry** có thể chọn file nhạy cảm.
-- [ ] Không có các entries chồng lấn và ghi đè cùng đường dẫn đích ngoài ý muốn.
-- [ ] Text có placeholder được filtering với encoding phù hợp.
-- [ ] Ảnh và file nhị phân được copy unfiltered.
-- [ ] File nháp, file nội bộ, secret, backup và debug fixture không lọt vào JAR.
-- [ ] Test resources được copy vào test output, không nằm trong JAR chính.
-- [ ] Nếu dùng `targetPath`, đường dẫn runtime classpath đã điều chỉnh.
-- [ ] Sau thay đổi config, đã chạy `mvn clean package` và kiểm tra JAR thật.
-- [ ] CI có thể xác nhận các resource bắt buộc, nhất là config/template/i18n/service descriptors.
+- [ ] `<directory>` points to an existing directory in the right module/POM.
+- [ ] Patterns are relative to the resource directory, without repeating `src/main/resources`.
+- [ ] `includes` is broad enough to cover all runtime-required files without over-selecting.
+- [ ] `excludes` is applied across **every resource entry** that could select sensitive files.
+- [ ] No overlapping entries unintentionally overwrite the same destination path.
+- [ ] Text with placeholders is filtered with the proper encoding.
+- [ ] Images and binary files are copied unfiltered.
+- [ ] Drafts, internal files, secrets, backups, and debug fixtures do not enter the JAR.
+- [ ] Test resources are copied to test output, not included in the main JAR.
+- [ ] If using `targetPath`, runtime classpath paths are updated accordingly.
+- [ ] After config changes, `mvn clean package` was run and the actual JAR was inspected.
+- [ ] CI verifies required resources, especially configs, templates, i18n bundles, and service descriptors.
 
-**Chú ý:** excludes là một phần của chính sách đóng gói, không phải ranh giới bảo mật tuyệt đối. Một plugin khác, một resource entry khác hoặc một bước upload khác vẫn có thể làm rò rỉ file nếu pipeline không được kiểm soát.
+**Note:** `excludes` is part of packaging policy, not an absolute security boundary. Another plugin, another resource entry, or an upload step can still leak files if the pipeline is uncontrolled.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-check exercises
 
-### Bài A — Dự đoán kết quả
+### Exercise A — Predict the outcome
 
-Với:
+Given:
 
 ~~~xml
 <resource>
@@ -981,7 +981,7 @@ Với:
 </resource>
 ~~~
 
-Những file nào được copy?
+Which files are copied?
 
 1. `config/app.properties`
 2. `config/private/credential.properties`
@@ -991,30 +991,30 @@ Những file nào được copy?
 6. `config/env/staging.properties`
 7. `assets/logo.png`
 
-**Đáp án:** copy (1), (3) và (6). File (2), (4) bị exclude; file (5), (7) không khớp includes. Nếu có resource entries khác, cần xét thêm chúng.
+**Answer:** (1), (3), and (6) are copied. Files (2) and (4) are excluded; files (5) and (7) do not match `includes`. If other resource entries exist, they must also be evaluated.
 
-### Bài B — Thực hành Java 17
+### Exercise B — Java 17 hands-on
 
-1. Tạo POM, Java class và các file ở mục 7.
-2. Chạy `mvn clean package`, kiểm tra `target/classes` và `target/test-classes`.
-3. Chạy Java từ JAR, xác nhận sáu dòng stdout.
-4. Chạy `jar tf` và chỉ ra bốn entry phải có trong JAR.
-5. Xem file `target/classes/config/app.properties`, phân biệt bản được filter và bản nguồn.
-6. Build lại bằng `-Pproduction`; giải thích vì sao Environment thay thành `prod`.
-7. Build bằng `-Dapp.environment=qa`; so với profile production.
-8. Thêm file `docs/new.md`; dự đoán nó có được copy không.
-9. Giải thích tại sao `fixtures/sample.json` có trong test output nhưng không ở JAR chính.
-10. Thêm một resource entry `<filtering>false</filtering>` cho `assets/**/*.png` nếu dự án có hình ảnh.
+1. Create the POM, Java class, and files from section 7.
+2. Run `mvn clean package`, then inspect `target/classes` and `target/test-classes`.
+3. Run Java from the JAR and confirm the six stdout lines.
+4. Run `jar tf` and identify the four entries that must be in the JAR.
+5. Inspect `target/classes/config/app.properties`, distinguishing the filtered copy from the source file.
+6. Rebuild with `-Pproduction`; explain why `Environment` changes to `prod`.
+7. Build with `-Dapp.environment=qa`; compare with the `production` profile.
+8. Add `docs/new.md`; predict whether it will be copied.
+9. Explain why `fixtures/sample.json` is in the test output but not in the main JAR.
+10. Add a `<filtering>false</filtering>` resource entry for `assets/**/*.png` if the project has images.
 
-### Bài C — Điều tra lỗi production
+### Exercise C — Production incident investigation
 
-Sau khi exclude một file cấu hình nháp, nhóm chạy `mvn package` nhưng file vẫn xuất hiện trong JAR. Hãy kiểm tra theo thứ tự: file cũ trong `target/classes`, resource entries chồng lấn, parent POM/profile, plugin khác copy file, và JAR đang được inspect có đúng artifact vừa build không. Cuối cùng chạy clean build, kiểm tra `jar tf` và quy trình phát hành.
+After excluding a draft config file, a team ran `mvn package` and the file still appeared in the JAR. Check in order: stale files in `target/classes`, overlapping resource entries, parent POM/profiles, another plugin copying files, and whether the inspected JAR is actually the freshly built artifact. Finally, run a clean build, check `jar tf`, and verify the release process.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**`includes` quyết định file nào được phép copy; `excludes` loại file khỏi một resource entry; `filtering` biến đổi nội dung; `targetPath` quyết định vị trí tương đối trong output.** Patterns được so khớp từ `<directory>` của từng entry, vì thế excludes của entry này không tự bảo vệ entry khác.
+**`includes` decides which files are eligible to be copied; `excludes` removes files from a resource entry; `filtering` transforms content; `targetPath` decides the relative output location.** Patterns match from each entry's `<directory>`, so one entry's excludes do not automatically protect another entry.
 
-Đường đi điển hình:
+Typical flow:
 
 ~~~text
 src/main/resources
@@ -1023,15 +1023,15 @@ src/main/resources
 target/classes
       │ package
       ▼
-JAR chính
+Main JAR
       │ classpath
       ▼
 App.class.getResourceAsStream("/config/app.properties")
 ~~~
 
-Test resources đi riêng qua `target/test-classes`. Để bảo đảm một bản phát hành vừa đủ tài nguyên cần thiết vừa không lẫn file ngoài ý muốn, hãy kết hợp allowlist, exclusions, unfiltered binary resources, clean build và kiểm tra **artifact thực tế**.
+Test resources take their own path through `target/test-classes`. To ensure a release contains all necessary resources without unwanted files, combine allowlists, exclusions, unfiltered binary resources, clean builds, and inspection of the **actual artifact**.
 
-## Tài liệu chính thức
+## Official documentation
 
 - Maven Resources Plugin — Including and excluding files and directories: https://maven.apache.org/plugins/maven-resources-plugin/examples/include-exclude.html
 - Maven Resources Plugin — Filtering: https://maven.apache.org/plugins/maven-resources-plugin/examples/filter.html

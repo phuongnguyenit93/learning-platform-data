@@ -1,28 +1,28 @@
-# Checksum, phát hiện dữ liệu hỏng và giới hạn vai trò
+# Checksums, Detecting Corrupted Data, and Their Role Limits
 
-Một giao thức mạng cần biết dữ liệu nhận được có còn khớp với dữ liệu đã gửi hay không. **Checksum** cung cấp một giá trị kiểm tra được tính từ bytes của message; phía nhận tính lại và so sánh để phát hiện nhiều dạng lỗi dữ liệu ngoài ý muốn. Với Netty, ứng dụng có thể kiểm tra checksum ngay trong codec, trước khi phát payload cho business handler. Tuy nhiên, checksum có giới hạn rõ ràng: **nó không sửa dữ liệu hỏng, không xác thực danh tính người gửi, không mã hóa nội dung và không ngăn được kẻ tấn công chủ động sửa dữ liệu rồi tính lại checksum**.
+A network protocol needs to know whether received data still matches what was sent. A **checksum** provides a check value computed from a message's bytes; the receiver recomputes it and compares values to detect many forms of accidental corruption. With Netty, an application can verify checksums right inside the codec before delivering payloads to business handlers. However, checksums have clear limits: **they do not repair corrupted data, authenticate sender identity, encrypt content, or stop an active attacker from modifying data and recomputing the checksum**.
 
-Bài thuộc chương **Giao thức ứng dụng** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Module tập trung xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; rèn kỹ năng quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Trọng tâm bài là **checksum, phát hiện dữ liệu hỏng và giới hạn vai trò của checksum** trong thiết kế application protocol.
+This lesson belongs to the **Application Protocols** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module focuses on building asynchronous network clients and servers with Netty, understanding `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; practicing `ByteBuf` management, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding EventLoop blocking. This lesson focuses on **checksums, detecting corrupted data, and the limits of a checksum's role** in application protocol design.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích checksum dùng để phát hiện những thay đổi ngoài ý muốn trong bytes và những gì checksum không bảo đảm.
-2. Phân biệt checksum cộng đơn giản, CRC, cryptographic hash, MAC/HMAC và authenticated encryption.
-3. Thiết kế wire format có checksum với quy định rõ bytes được bảo vệ, thuật toán, byte order và phiên bản.
-4. Tích hợp CRC32C vào Netty encoder/decoder, xác thực frame trước khi chuyển payload cho business handler.
-5. Phân biệt checksum sai với frame quá dài, frame bị cắt cụt và lỗi nghiệp vụ.
-6. Xử lý checksum mismatch theo policy rõ ràng: ghi metric, bỏ message hoặc đóng Channel; không âm thầm dùng dữ liệu sai.
-7. Kiểm thử frame hợp lệ, bit flip, checksum sai, dữ liệu phân mảnh và nhiều frame gộp bằng `EmbeddedChannel`.
-8. Hiểu mối quan hệ giữa application checksum, TCP/UDP checksum và TLS.
-9. Tránh biến checksum thành cơ chế xác thực hoặc bảo mật mà nó không được thiết kế để cung cấp.
+1. Explain which accidental byte modifications checksums detect and what they do not guarantee.
+2. Distinguish simple additive checksums, CRCs, cryptographic hashes, MAC/HMACs, and authenticated encryption.
+3. Design a wire format with a checksum specifying covered bytes, algorithm, byte order, and version.
+4. Integrate CRC32C into Netty encoders/decoders, validating frames before forwarding payloads to business handlers.
+5. Distinguish bad checksums from oversized frames, truncated frames, and business errors.
+6. Handle checksum mismatches with an explicit policy: increment metrics, drop the message, or close the Channel—never silently process corrupted data.
+7. Test valid frames, bit flips, corrupted checksums, fragmented data, and coalesced frames with `EmbeddedChannel`.
+8. Understand the relationship between application checksums, TCP/UDP checksums, and TLS.
+9. Avoid treating checksums as authentication or security mechanisms they were never designed to provide.
 
-**Tiền đề:** Java căn bản, `ByteBuf`, `ByteToMessageDecoder`, `MessageToByteEncoder`, framing TCP và `ChannelPipeline`. Ví dụ dùng Netty 4.x; phần CRC32C Java sử dụng JDK 9 trở lên.
+**Prerequisites:** Core Java, `ByteBuf`, `ByteToMessageDecoder`, `MessageToByteEncoder`, TCP framing, and `ChannelPipeline`. Examples use Netty 4.x; Java `CRC32C` requires JDK 9 or later.
 
-## 2. Checksum giải quyết vấn đề gì?
+## 2. What problem does a checksum solve?
 
-Checksum là một giá trị ngắn được tính từ dữ liệu. Bên gửi tính checksum và đính kèm vào message. Bên nhận lấy bytes theo đúng phạm vi đã quy định, tính lại và so sánh với giá trị nhận được.
+A checksum is a short value computed from data. The sender computes it and attaches it to the message. The receiver extracts bytes over the exact specified range, recomputes it, and compares against the received value.
 
 ~~~text
 Sender:
@@ -36,47 +36,47 @@ Sender:
   frame = [header][payload][checksum]
 
 Receiver:
-  nhận frame
+  receive frame
        |
        v
-  tính lại checksum trên cùng phạm vi bytes
+  recompute checksum over same byte range
        |
        v
-  so sánh expected và calculated
+  compare expected and calculated
        |
-       +---- bằng nhau ----> có thể tiếp tục xử lý
+       +---- equal ----> proceed with processing
        |
-       +---- khác nhau ----> dữ liệu không hợp lệ
+       +---- different -> invalid data
 ~~~
 
-Checksum hữu ích khi dữ liệu có thể bị hỏng ngoài ý muốn trong bộ nhớ, file, thiết bị, đường truyền hoặc lúc chuyển qua nhiều tầng hệ thống. Ví dụ:
+Checksums are useful when data can be accidentally corrupted in memory, files, hardware, transit, or across system hops. For example:
 
-- Một block dữ liệu lưu trên đĩa bị thay đổi do lỗi phần cứng.
-- Một packet hoặc record bị lỗi do lỗi truyền dẫn.
-- Một message được chuyển qua queue, gateway hoặc proxy có bug.
-- Một payload được chia thành nhiều mảnh và ghép lại sai.
-- Một file tải về cần kiểm tra có khớp với checksum được công bố qua kênh đáng tin cậy hay không.
+- A disk data block is altered by hardware faults.
+- A packet or record suffers a transmission error.
+- A message passes through a buggy queue, gateway, or proxy.
+- A payload is split into fragments and reassembled improperly.
+- A downloaded file needs verification against a checksum published over a trusted channel.
 
-**Checksum không cho biết byte nào sai và không khôi phục byte gốc.** Nó chỉ cho biết giá trị kiểm tra tính lại không khớp, với xác suất phát hiện phụ thuộc thuật toán và kiểu lỗi.
+**A checksum does not identify which byte is wrong and cannot restore the original bytes.** It only indicates that the recomputed check value mismatches, with detection probability depending on the algorithm and error pattern.
 
-## 3. Checksum, CRC, hash và MAC khác nhau thế nào?
+## 3. How do checksums, CRCs, hashes, and MACs differ?
 
-Những thuật ngữ này thường bị gọi chung là “checksum”, nhưng vai trò khác nhau.
+These terms are often loosely grouped under "checksum," yet their roles differ fundamentally.
 
-| Cơ chế | Có khóa bí mật? | Mục đích chính | Chống sửa dữ liệu chủ động? |
+| Mechanism | Secret key? | Primary purpose | Protects against active tampering? |
 | --- | --- | --- | --- |
-| Additive checksum | Không | Phát hiện một số lỗi byte đơn giản | Không |
-| CRC-16/CRC-32/CRC32C | Không | Phát hiện lỗi bit/burst theo đặc tính polynomial | Không |
-| Cryptographic hash (SHA-256) | Không | Dấu vân tay nội dung, so sánh dữ liệu | Không nếu attacker thay cả data và hash |
-| MAC/HMAC | Có khóa chung | Integrity và xác thực bên có khóa | Có, nếu khóa và thuật toán được bảo vệ |
-| AEAD (ví dụ AES-GCM, ChaCha20-Poly1305) | Có khóa | Mã hóa và xác thực ciphertext/AAD | Có, theo security properties của thuật toán |
-| TLS | Quản lý khóa và giao thức bảo mật | Bảo vệ kênh, xác thực peer theo cấu hình và bảo vệ record | Có, khi cấu hình/certificate/keys được xác minh đúng |
+| Additive checksum | No | Detect simple single-byte errors | No |
+| CRC-16/CRC-32/CRC32C | No | Detect bit/burst errors per polynomial properties | No |
+| Cryptographic hash (SHA-256) | No | Content fingerprint, data comparison | No if attacker replaces both data and hash |
+| MAC/HMAC | Shared key | Integrity and authenticity of key holder | Yes, when key and algorithm are protected |
+| AEAD (e.g., AES-GCM, ChaCha20-Poly1305) | Key | Encryption and authentication of ciphertext/AAD | Yes, per algorithm's security properties |
+| TLS | Key management and security protocol | Channel protection, configured peer auth, record integrity | Yes, when config/certificates/keys are properly verified |
 
-**CRC không phải cryptographic hash.** CRC được tối ưu để phát hiện các lớp lỗi truyền dữ liệu nhất định và tính toán nhanh. Một attacker biết bytes có thể tính lại CRC sau khi chỉnh payload. SHA-256 cũng không xác thực người gửi nếu attacker có thể thay cả payload và hash. Muốn xác thực message bằng khóa, cần MAC/HMAC hoặc cơ chế authenticated encryption.
+**CRC is not a cryptographic hash.** CRCs are optimized to detect specific classes of transmission errors quickly. An attacker who knows the bytes can recompute the CRC after altering the payload. SHA-256 also fails to authenticate the sender if an attacker can replace both payload and hash. Message authentication requires a keyed MAC/HMAC or authenticated encryption.
 
-### 3.1. Ví dụ checksum cộng đơn giản
+### 3.1. Simple additive checksum example
 
-Một checksum 8-bit rất đơn giản có thể cộng tất cả bytes rồi lấy 8 bit thấp:
+A basic 8-bit checksum sums all bytes and keeps the low 8 bits:
 
 ~~~java
 static int additiveChecksum8(byte[] data) {
@@ -88,21 +88,21 @@ static int additiveChecksum8(byte[] data) {
 }
 ~~~
 
-Cách này rẻ nhưng yếu. Ví dụ đổi thứ tự hai byte có thể giữ nguyên tổng; một số lỗi nhiều byte triệt tiêu lẫn nhau. Nó không nên được coi là bảo vệ mạnh cho protocol public.
+This is cheap but weak. Swapping two bytes leaves the sum identical, and multiple byte errors can cancel each other out. It should not be relied upon as strong protection for public protocols.
 
-### 3.2. CRC phát hiện lỗi theo cấu trúc
+### 3.2. CRCs detect structured errors
 
-CRC (Cyclic Redundancy Check) xem dãy bit như một đa thức nhị phân và tính phần dư theo một polynomial đã chọn. Đặc tính phát hiện lỗi phụ thuộc polynomial, độ dài message và cách định nghĩa CRC:
+CRC (Cyclic Redundancy Check) treats a bit sequence as a binary polynomial and computes the remainder under a chosen polynomial. Error-detection capability depends on the polynomial, message length, and CRC definition:
 
-- CRC-16 dùng checksum 16 bit với một polynomial cụ thể.
-- CRC-32 dùng polynomial CRC-32 chuẩn.
-- CRC32C dùng polynomial Castagnoli, có đặc tính khác CRC-32 dù cả hai đều dài 32 bit.
+- CRC-16 uses a 16-bit checksum with a specific polynomial.
+- CRC-32 uses the standard CRC-32 polynomial.
+- CRC32C uses the Castagnoli polynomial, yielding different detection properties than CRC-32 even though both are 32 bits wide.
 
-**CRC32 và CRC32C không thể thay thế lẫn nhau.** Hai đầu phải thống nhất chính xác biến thể, initialization/finalization, phạm vi dữ liệu và byte order của checksum field.
+**CRC32 and CRC32C are not interchangeable.** Both sides must agree on the exact variant, initialization/finalization, byte coverage, and checksum field byte order.
 
-## 4. Định nghĩa wire format trước khi viết codec
+## 4. Define the wire format before writing the codec
 
-Trong bài, ta chọn protocol minh họa:
+In this lesson, we choose an illustrative protocol:
 
 ~~~text
 +----------------------+-----------------------+----------------------+
@@ -111,48 +111,48 @@ Trong bài, ta chọn protocol minh họa:
 +----------------------+-----------------------+----------------------+
 
 N = 0..65536
-CRC32C tính trên: 4 byte payloadLength + N byte payload
-CRC field không nằm trong phạm vi tính CRC
-Tổng frame = 4 + N + 4 bytes
+CRC32C computed over: 4-byte payloadLength + N-byte payload
+CRC field itself is excluded from CRC computation
+Total frame = 4 + N + 4 bytes
 ~~~
 
-Quy định này cần được thống nhất ở cả client và server:
+Client and server must agree on this specification:
 
-| Thuộc tính | Quy tắc của ví dụ |
+| Property | Example rule |
 | --- | --- |
 | Length field | UInt32 big-endian |
-| Length semantics | Chỉ đếm payload, không tính header/checksum |
-| Payload maximum | 65.536 bytes |
+| Length semantics | Counts payload only, excluding header/checksum |
+| Payload maximum | 65,536 bytes |
 | Checksum algorithm | CRC32C (Castagnoli) |
-| CRC coverage | Header length + toàn bộ payload |
+| CRC coverage | Length header + entire payload |
 | CRC field width | 4 bytes |
 | CRC field byte order | Big-endian |
-| Checksum field | Không tự bao gồm chính nó trong phép tính |
-| Invalid checksum | Từ chối frame, đóng Channel theo policy mẫu |
-| Incomplete frame | Chờ bytes tiếp theo; nếu EOF giữa frame thì báo truncated |
+| Checksum field | Not included in its own computation |
+| Invalid checksum | Reject frame, close Channel per sample policy |
+| Incomplete frame | Wait for remaining bytes; EOF mid-frame counts as truncated |
 
-Ví dụ payload `"CAT"` ở dạng ASCII:
+Example ASCII payload `"CAT"`:
 
 ~~~text
 Length:       00 00 00 03
 Payload:      43 41 54
-CRC32C:       [4 bytes do thuật toán tính]
+CRC32C:       [4 bytes computed by algorithm]
 
 Wire frame:
               00 00 00 03 43 41 54 [CRC32C]
 ~~~
 
-CRC không phải một con số có thể tự chọn để “cho qua” test. Client và server phải tính cùng thuật toán trên **đúng cùng dãy bytes theo đúng thứ tự**.
+CRC is not an arbitrary number you can make up to "pass" a test. Client and server must run the exact same algorithm over **the exact same byte sequence in the exact same order**.
 
-### 4.1. Tại sao checksum bao gồm length field?
+### 4.1. Why does the checksum include the length field?
 
-Nếu checksum chỉ bao phủ payload, bit flip trong header length có thể làm receiver hiểu sai ranh giới frame mà không bị phát hiện bởi CRC payload. Ví dụ này tính CRC trên cả header và payload để bảo vệ cả hai phần. Nếu protocol có magic, version, flags, sequence number hoặc metadata ảnh hưởng cách parse, cần quyết định rõ chúng có nằm trong phạm vi checksum không.
+If the checksum covered only the payload, a bit flip in the length header could mislead the receiver about frame boundaries without being caught by payload CRC. This example computes CRC over both header and payload to protect both. If a protocol includes magic, version, flags, sequence numbers, or metadata affecting parsing, decide explicitly whether they belong in checksum coverage.
 
-Checksum không tự bảo vệ những trường nằm ngoài phạm vi được tính. Hãy ghi phạm vi này thành một phần của wire specification.
+Checksums do not protect fields outside their computation range. Document coverage as part of the wire specification.
 
-## 5. CRC32C trong Java
+## 5. CRC32C in Java
 
-JDK 9+ cung cấp `java.util.zip.CRC32C`. Đây là implementation của CRC-32C (Castagnoli). `update(int)` thêm một byte thấp vào phép tính; `getValue()` trả giá trị 32-bit dưới dạng `long` không âm.
+JDK 9+ includes `java.util.zip.CRC32C`, implementing CRC-32C (Castagnoli). `update(int)` feeds the low byte into the calculation; `getValue()` returns the 32-bit value as a non-negative `long`.
 
 ~~~java
 import java.util.zip.CRC32C;
@@ -164,11 +164,11 @@ static long crc32c(byte[] bytes, int offset, int length) {
 }
 ~~~
 
-Nếu dùng JDK 8, `java.util.zip.CRC32C` không có sẵn trong JDK chuẩn. Hãy dùng thư viện tương thích hoặc implementation CRC32C đã được kiểm chứng; **không âm thầm đổi sang `CRC32`** vì kết quả wire bytes sẽ khác.
+On JDK 8, `java.util.zip.CRC32C` is unavailable in the standard JDK. Use a compatible library or vetted CRC32C implementation; **never silently substitute `CRC32`** because wire bytes will differ.
 
-### 5.1. Tính CRC trên ByteBuf mà không thay đổi readerIndex
+### 5.1. Computing CRC over a ByteBuf without advancing readerIndex
 
-Với ByteBuf có thể là heap, direct hoặc composite, có thể đọc từng byte bằng truy cập tuyệt đối:
+For any ByteBuf—heap, direct, or composite—you can iterate bytes using absolute indexing:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -185,13 +185,13 @@ static long crc32c(ByteBuf buffer, int index, int length) {
 }
 ~~~
 
-`getUnsignedByte(index)` không tiến `readerIndex`. Hàm trên chỉ đọc bytes trong vùng index đã chỉ định, không release buffer và không tạo ownership mới.
+`getUnsignedByte(index)` does not advance `readerIndex`. This method reads only within the specified index range, does not release the buffer, and creates no new ownership.
 
-Đối với buffer rất lớn, có thể tối ưu bằng cách lấy array/NIO view phù hợp hoặc dùng API update theo byte array khi backing storage cho phép. Nhưng không được giả định mọi ByteBuf có `array()` hoặc `nioBuffer()` zero-copy. Hãy tối ưu sau khi profiling và giữ nguyên checksum semantics.
+For very large buffers, you can optimize using backing arrays or NIO views when storage permits. However, never assume every ByteBuf supports zero-copy `array()` or `nioBuffer()`. Optimize only after profiling while keeping checksum semantics identical.
 
-## 6. CRC32C encoder cho Netty
+## 6. Netty CRC32C encoder
 
-Encoder dưới đây nhận `ByteBuf` payload, tạo frame mới với cấu trúc `[length][payload][CRC32C]`. CRC được tính trên phần header + payload vừa ghi vào output.
+The encoder below accepts a `ByteBuf` payload and produces `[length][payload][CRC32C]`. CRC is computed over the header + payload just written to output.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -221,17 +221,17 @@ public final class Crc32cFrameEncoder
 
         int frameStart = out.writerIndex();
 
-        // Length là số byte payload, big-endian.
+        // Length is payload byte count, big-endian.
         out.writeInt(length);
 
-        // Copy đúng vùng readable của input, không thay input readerIndex.
+        // Copy exact readable region of input without moving input readerIndex.
         out.writeBytes(
             payload, payload.readerIndex(), length);
 
         int coveredBytes = HEADER_BYTES + length;
         long checksum = crc32c(out, frameStart, coveredBytes);
 
-        // Ghi 32 bit thấp theo big-endian.
+        // Write low 32 bits big-endian.
         out.writeInt((int) checksum);
     }
 
@@ -246,22 +246,22 @@ public final class Crc32cFrameEncoder
 }
 ~~~
 
-`MessageToByteEncoder` quản lý input message theo hợp đồng của encoder; trong ví dụ này payload input là một ByteBuf được chuyển cho encoder. Không tiếp tục dùng cùng ownership input sau khi đã bàn giao outbound. Encoder tạo một output frame mới, nên ví dụ **có copy payload** vào output. Đây là lựa chọn rõ ràng, dễ kiểm tra; checksum không tự biến encoder thành zero-copy.
+`MessageToByteEncoder` manages the input message per its encoder contract; here the input payload is a `ByteBuf` handed to the encoder. Do not continue using that same input ownership after passing it outbound. The encoder constructs a new output frame, so this example **copies the payload** into output. That choice is straightforward and easy to audit; adding a checksum does not magically make an encoder zero-copy.
 
-### 6.1. Vì sao encoder ghi CRC sau khi đã ghi payload?
+### 6.1. Why write CRC after writing the payload?
 
-CRC cần nhìn thấy toàn bộ bytes thuộc phạm vi bảo vệ. Thứ tự đúng:
+The CRC must observe all covered bytes. Exact order:
 
-1. Ghi length field.
-2. Ghi payload.
-3. Tính CRC trên length + payload.
-4. Ghi checksum field.
+1. Write length field.
+2. Write payload.
+3. Compute CRC over length + payload.
+4. Write checksum field.
 
-Không tính CRC trên checksum field vừa ghi; nếu muốn checksum bao phủ field khác, đặc tả phải nêu rõ cách tính.
+Never compute CRC over the checksum field just written; if coverage includes additional fields, the spec must state the exact calculation rules.
 
-## 7. CRC32C decoder: xác minh trước khi phát payload
+## 7. CRC32C decoder: verify before emitting payload
 
-Decoder nhận fixed-width length, kiểm tra giới hạn, đợi đủ header + payload + checksum, tính lại CRC và chỉ phát payload khi checksum khớp.
+The decoder reads the fixed-width length, enforces bounds, waits for header + payload + checksum, recomputes CRC, and emits the payload only if the checksum matches.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -301,7 +301,7 @@ public final class Crc32cFrameDecoder extends ByteToMessageDecoder {
         int totalFrameBytes = coveredBytes + CHECKSUM_BYTES;
 
         if (in.readableBytes() < totalFrameBytes) {
-            return; // Chưa đủ frame; không tiêu thụ bytes.
+            return; // Frame incomplete; consume no bytes.
         }
 
         long calculated = crc32c(in, start, coveredBytes);
@@ -315,12 +315,12 @@ public final class Crc32cFrameDecoder extends ByteToMessageDecoder {
                     + Long.toHexString(received));
         }
 
-        // Chỉ commit indices sau khi checksum đã hợp lệ.
+        // Commit indices only after checksum passes.
         in.skipBytes(HEADER_BYTES);
         ByteBuf payload = in.readRetainedSlice(bodyLength);
         in.skipBytes(CHECKSUM_BYTES);
 
-        out.add(payload); // Downstream nhận ownership của payload.
+        out.add(payload); // Downstream receives ownership of payload.
     }
 
     private static long crc32c(
@@ -334,23 +334,23 @@ public final class Crc32cFrameDecoder extends ByteToMessageDecoder {
 }
 ~~~
 
-### 7.1. Các bất biến quan trọng
+### 7.1. Key invariants
 
-- `getUnsignedInt` đọc length vào `long`, tránh hiểu UInt32 có bit cao thành số âm.
-- So sánh length với max trước khi tính total frame hoặc giữ payload.
-- `totalFrameBytes` an toàn vì payload đã bị giới hạn ở 65.536 byte.
-- Khi thiếu dữ liệu, decoder return mà không tiến `readerIndex`.
-- Khi checksum sai, decoder ném `CorruptedFrameException` và không phát payload cho business.
-- Khi checksum đúng, `readRetainedSlice` tạo payload view có ownership cho downstream; handler sau phải release hoặc forward đúng hợp đồng.
-- Không release `in` vì `ByteToMessageDecoder` quản lý cumulation.
+- `getUnsignedInt` reads length as `long`, preventing high-bit UInt32 values from turning negative.
+- Length is checked against max before computing total frame size or holding payloads.
+- `totalFrameBytes` cannot overflow because payload is capped at 65,536 bytes.
+- When data is insufficient, the decoder returns without advancing `readerIndex`.
+- When checksum mismatches, the decoder throws `CorruptedFrameException` and emits nothing to business handlers.
+- When checksum matches, `readRetainedSlice` produces a payload view with downstream ownership; subsequent handlers must release or forward it per contract.
+- Never release `in`, because `ByteToMessageDecoder` manages cumulation.
 
-### 7.2. Vì sao xác minh trước khi phát message?
+### 7.2. Why verify before emitting the message?
 
-Nếu phát payload cho business rồi mới kiểm tra checksum, handler nghiệp vụ có thể đã thực hiện side effect trên dữ liệu hỏng: ghi DB, cập nhật trạng thái, kích hoạt lệnh hoặc gửi phản hồi. **Checksum phải được xác minh trước ranh giới tin cậy của ứng dụng**. Nếu cần stream xử lý từng chunk cho payload rất lớn, thiết kế checksum streaming và transaction/commit semantics riêng; không được commit dữ liệu một phần trước khi biết checksum cuối cùng hợp lệ.
+If the payload were forwarded to business logic before checking the checksum, business handlers could execute side effects on corrupted data: writing to a DB, updating state, triggering commands, or sending replies. **Checksums must be verified before crossing the application's trust boundary.** If very large payloads must stream chunk by chunk, design streaming checksums and explicit commit/transaction semantics; never commit partial data before knowing the final checksum is valid.
 
-## 8. Xử lý checksum mismatch trong pipeline
+## 8. Handling checksum mismatches in the pipeline
 
-Một handler có thể phân loại frame lỗi:
+A handler can classify frame errors:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -373,7 +373,7 @@ public final class ProtocolFailureHandler
 
         if (cause instanceof CorruptedFrameException) {
             // metric: protocol_frame_corrupted
-            // Không log payload hoặc dữ liệu xác thực.
+            // Never log payload or auth credentials.
             ctx.close();
             return;
         }
@@ -383,83 +383,83 @@ public final class ProtocolFailureHandler
 }
 ~~~
 
-Đây là policy đơn giản cho một TCP server không tin cậy client. Có thể chọn bỏ message và tiếp tục nếu protocol có ranh giới frame độc lập, checksum sai không làm mất đồng bộ và đặc tả cho phép. Nhưng với protocol thông thường, đóng Channel sau checksum mismatch giúp tránh parse tiếp một stream có thể đã hỏng.
+This is a clean policy for a TCP server receiving untrusted client input. Dropping a message and continuing is possible only if the protocol has independent frame boundaries, a bad checksum does not break synchronization, and the spec permits it. For standard TCP protocols, closing the Channel after a checksum mismatch prevents parsing a potentially desynchronized stream.
 
-**Không gửi lại toàn bộ payload lỗi trong error response.** Điều này có thể khuếch đại băng thông, memory và log. Thường chỉ cần metric, mã lỗi chung hoặc đóng kết nối.
+**Never echo the entire corrupted payload back in an error response.** That amplifies bandwidth, memory, and logging overhead. Metrics, generic error codes, or closing the connection are usually sufficient.
 
-### 8.1. Phân biệt lỗi
+### 8.1. Distinguishing error types
 
-| Tình huống | Loại lỗi | Hướng xử lý |
+| Scenario | Error category | Handling |
 | --- | --- | --- |
-| Payload/length có CRC khác giá trị tính lại | Checksum mismatch | Corrupted frame, reject/close |
-| Length lớn hơn max | Oversized frame | TooLongFrameException |
-| Header/payload/checksum chưa đủ | Incomplete frame | Chờ thêm bytes |
-| Connection đóng giữa frame | Truncated frame | EOF policy, cleanup |
-| Checksum đúng nhưng field nghiệp vụ sai | Business validation | Response nghiệp vụ nếu protocol cho phép |
-| Checksum đúng nhưng sender giả mạo | Không phát hiện bằng CRC | Cần MAC/TLS authentication |
+| Payload/length CRC differs from recomputed value | Checksum mismatch | Corrupted frame, reject/close |
+| Length exceeds max | Oversized frame | `TooLongFrameException` |
+| Missing header/payload/checksum bytes | Incomplete frame | Wait for more bytes |
+| Connection closes mid-frame | Truncated frame | EOF policy, cleanup |
+| Valid checksum but bad business field | Business validation | Business error response if protocol allows |
+| Valid checksum but spoofed sender | Undetected by CRC | Requires MAC/TLS authentication |
 
-## 9. CRC không phải cơ chế xác thực hay bảo mật
+## 9. CRC is not an authentication or security mechanism
 
-Đây là giới hạn quan trọng nhất của bài.
+This is the most critical limitation in this lesson.
 
-### 9.1. Attacker có thể tính lại CRC
+### 9.1. Attackers can recompute CRCs
 
-Giả sử frame chứa:
+Suppose a frame carries:
 
 ~~~text
 [length][amount = 100][CRC32C]
 ~~~
 
-Một attacker chủ động đổi amount từ 100 thành 9000 và tính lại CRC32C cho bytes mới. Phía nhận thấy checksum khớp và không biết dữ liệu đã bị thay đổi có chủ đích.
+An active attacker changes `amount` from `100` to `9000` and recomputes CRC32C over the new bytes. The receiver sees a matching checksum and has no idea the data was deliberately altered.
 
-CRC không có khóa bí mật. Nó giúp phát hiện lỗi ngoài ý muốn, không xác thực nguồn gốc dữ liệu.
+CRCs have no secret key. They detect accidental corruption, not data origin or tampering.
 
-### 9.2. CRC không mã hóa
+### 9.2. CRCs do not encrypt
 
-Checksum không che giấu payload. Bất kỳ bên nào quan sát được frame đều có thể đọc nội dung, trừ khi có một tầng mã hóa như TLS hoặc một cơ chế encryption riêng.
+Checksums do not hide payload contents. Any observer seeing the frame can read the data unless an encryption layer like TLS or application encryption protects it.
 
-### 9.3. CRC không sửa dữ liệu
+### 9.3. CRCs do not repair data
 
-CRC báo mismatch nhưng không xác định byte đúng để khôi phục. Phục hồi cần retransmission, redundancy/error-correcting code hoặc cơ chế ứng dụng khác.
+CRCs signal a mismatch without telling you which bytes to restore. Recovery requires retransmission, redundancy/error-correcting codes, or another application mechanism.
 
-### 9.4. CRC có collision
+### 9.4. CRCs have collisions
 
-Checksum có độ rộng hữu hạn. Nhiều payload khác nhau chắc chắn có thể tạo cùng giá trị CRC. CRC32C có đặc tính phát hiện lỗi tốt cho nhiều lớp lỗi truyền dữ liệu, nhưng không phải một xác suất chống tấn công hay bảo đảm tuyệt đối cho mọi trường hợp.
+Checksums have finite width. Distinct payloads inevitably collide on the same CRC value. CRC32C has strong error-detection properties for many transmission error classes, yet it offers no adversarial collision resistance or absolute guarantee for every pattern.
 
-## 10. Checksum so với TCP/UDP checksum và TLS
+## 10. Checksums vs. TCP/UDP checksums and TLS
 
-Các tầng mạng đã có cơ chế kiểm tra dữ liệu, nhưng phạm vi và mục tiêu khác nhau:
+Lower network layers already check data integrity, but with different scopes and goals:
 
-| Cơ chế | Phạm vi | Vai trò và giới hạn |
+| Mechanism | Scope | Role and limits |
 | --- | --- | --- |
-| Ethernet FCS | Ethernet frame trên một link | Phát hiện lỗi ở link; thường được NIC xử lý và không đi xuyên suốt mọi tầng ứng dụng |
-| IP header checksum (IPv4) | IPv4 header | Chỉ bảo vệ header IPv4, không bảo vệ payload end-to-end |
-| TCP checksum | TCP pseudo-header, header và payload segment | Phát hiện lỗi truyền dẫn ở TCP; không phải xác thực mật mã |
-| UDP checksum | UDP pseudo-header, header và payload datagram | Kiểm tra lỗi datagram; không cung cấp authenticity |
-| Application CRC | Phạm vi bytes do protocol ứng dụng chọn | Kiểm tra record/message qua ranh giới ứng dụng, lưu trữ hoặc trung gian |
-| TLS AEAD record protection | TLS record và associated data theo protocol | Bảo vệ integrity/authentication của kênh và mã hóa khi cấu hình đúng |
+| Ethernet FCS | Ethernet frame on one link | Link-level error detection; usually handled by NIC and not end-to-end across layers |
+| IP header checksum (IPv4) | IPv4 header | Protects IPv4 header only, not end-to-end payload |
+| TCP checksum | TCP pseudo-header, header, and segment payload | Detects TCP transmission errors; not cryptographic auth |
+| UDP checksum | UDP pseudo-header, header, and datagram payload | Checks datagram errors; provides no authenticity |
+| Application CRC | Byte range chosen by application protocol | Checks records/messages across application, storage, or intermediary boundaries |
+| TLS AEAD record protection | TLS records and protocol-associated data | Protects channel integrity/authenticity and confidentiality when properly configured |
 
-TCP checksum là checksum 16-bit, hữu ích cho phát hiện lỗi nhưng không thay thế bảo vệ mật mã. UDP checksum cũng không phải MAC. IPv4 header checksum chỉ áp dụng header; IPv6 không có header checksum như IPv4.
+TCP checksums are 16-bit, useful for catching transmission faults but no substitute for cryptographic protection. UDP checksums are likewise not MACs. IPv4 header checksums cover only the header; IPv6 omits header checksums altogether.
 
-### 10.1. Khi nào cần application checksum nếu đã dùng TCP?
+### 10.1. When is an application checksum needed over TCP?
 
-Có thể không cần nếu TCP/TLS đã đáp ứng yêu cầu của ứng dụng và dữ liệu không đi qua một ranh giới lưu trữ/trung gian khác. Application checksum vẫn có thể hữu ích khi:
+It may be unnecessary if TCP/TLS already satisfies application requirements and data does not cross external storage or intermediary hops. Application checksums remain helpful when:
 
-- Ghi một message vào file/object storage rồi kiểm tra lại khi đọc.
-- Message đi qua nhiều broker, queue, process hoặc thiết bị.
-- Protocol cần checksum độc lập với transport.
-- Dữ liệu được truyền trên UDP hoặc một transport không cung cấp cùng guarantees.
-- Cần kiểm tra record tại tầng ứng dụng sau khi reassembly.
+- Writing messages to file/object storage and verifying upon read.
+- Messages traverse multiple brokers, queues, processes, or hardware devices.
+- The protocol requires transport-independent checksums.
+- Data travels over UDP or a transport lacking equivalent guarantees.
+- Records must be verified at the application layer after reassembly.
 
-Không thêm checksum chỉ theo thói quen. Hãy xác định **lỗi nào cần phát hiện, ở ranh giới nào, ai kiểm tra và hành động khi mismatch**.
+Never add checksums out of habit. Specify **which faults to detect, at which boundary, who checks them, and what happens on mismatch**.
 
-### 10.2. TLS không làm CRC trở thành HMAC
+### 10.2. TLS does not turn a CRC into an HMAC
 
-Nếu frame ứng dụng chứa CRC rồi được gửi qua TLS, `SslHandler` mã hóa và bảo vệ record theo TLS. CRC vẫn là trường của protocol ứng dụng, nhưng nó không có khóa và không tự xác thực message. Nếu cần end-to-end authentication ngoài TLS channel hoặc dữ liệu được lưu/truyền qua trung gian, cân nhắc HMAC/AEAD ở đúng tầng và quản lý khóa đúng cách.
+If an application frame embeds a CRC and travels inside TLS, `SslHandler` encrypts and protects TLS records. The CRC remains an unkeyed application field and does not authenticate messages independently. If end-to-end authentication outside the TLS channel is needed, or data is stored/forwarded by intermediaries, use HMAC/AEAD at the proper layer with proper key management.
 
-## 11. Compression, checksum và thứ tự xử lý
+## 11. Compression, checksums, and processing order
 
-Nếu protocol nén payload, phải quy định checksum tính trên **compressed bytes** hay **uncompressed bytes**. Hai lựa chọn có mục đích khác nhau:
+If the protocol compresses payloads, specify whether the checksum covers **compressed bytes** or **uncompressed bytes**. Both choices serve different goals:
 
 ~~~text
 Option A:
@@ -487,15 +487,15 @@ Receiver:
       -> application
 ~~~
 
-Option A cho phép kiểm tra compressed representation trước khi giải nén. Option B kiểm tra nội dung sau giải nén, nhưng receiver phải giải nén trước khi xác minh. Cả hai đều cần giới hạn kích thước compressed và decompressed, tỉ lệ nén và CPU. **Checksum đúng không chứng minh payload an toàn để giải nén**; dữ liệu vẫn có thể được tạo có chủ ý để gây decompression bomb.
+Option A verifies the compressed representation before decompressing. Option B verifies the original content after decompression, forcing the receiver to decompress first. Both require bounds on compressed size, decompressed size, compression ratio, and CPU. **A valid checksum does not prove a payload is safe to decompress**; crafted payloads can still trigger decompression bombs.
 
-Với TLS, application frame thường được mã hóa ở tầng TLS sau khi encoder tạo frame. Inbound TLS giải mã trước khi application decoder kiểm tra CRC. Đừng cố kiểm tra CRC của ciphertext bằng checksum quy định trên plaintext frame.
+With TLS, application frames are encrypted at the TLS layer after the encoder builds the frame. Inbound TLS decrypts before the application decoder checks CRC. Never verify a plaintext-defined CRC against ciphertext bytes.
 
-## 12. UDP: checksum ứng dụng và ranh giới datagram
+## 12. UDP: application checksums and datagram boundaries
 
-UDP giữ ranh giới datagram nhưng không cung cấp cùng cơ chế retransmission/ordering như TCP. Transport checksum kiểm tra datagram theo quy định UDP, còn ứng dụng có thể thêm checksum/sequence number nếu protocol cần phát hiện lỗi hoặc mất/gửi lặp ở mức message.
+UDP preserves datagram boundaries without TCP's retransmission or ordering guarantees. The transport checksum validates the datagram per UDP rules, while the application may add checksums or sequence numbers if the protocol must detect corruption, loss, or duplicates at the message level.
 
-Với Netty, pipeline UDP thường nhận `DatagramPacket`, trong đó payload là `ByteBuf`:
+In Netty, UDP pipelines typically receive `DatagramPacket`, whose payload is a `ByteBuf`:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -508,27 +508,27 @@ final class UdpPacketHandler
     @Override
     protected void channelRead0(
             ChannelHandlerContext ctx, DatagramPacket packet) {
-        // packet.content() là ByteBuf payload.
-        // Kiểm tra header, length và checksum theo protocol.
-        // Không giả định đây là TCP stream cumulation.
+        // packet.content() is the payload ByteBuf.
+        // Validate header, length, and checksum per protocol.
+        // Do not assume TCP stream cumulation.
     }
 }
 ~~~
 
-Nếu một datagram chứa một frame, xác minh checksum trong datagram đó. Nếu một datagram chứa nhiều record, protocol cần định nghĩa cách chia record và giới hạn tổng số bytes. Không đưa `ByteToMessageDecoder` của TCP vào pipeline UDP rồi kỳ vọng nó tự xử lý `DatagramPacket`.
+If one datagram holds one frame, verify the checksum within that datagram. If a datagram holds multiple records, define record framing and bound total bytes. Never drop a TCP `ByteToMessageDecoder` into a UDP pipeline expecting it to handle `DatagramPacket`.
 
-## 13. Kiểm thử CRC32C bằng EmbeddedChannel
+## 13. Testing CRC32C with EmbeddedChannel
 
-Test cần tạo frame theo đúng wire format, sau đó kiểm tra:
+Tests must construct frames matching the exact wire format and verify:
 
-- Frame hợp lệ được phát thành payload.
-- Bit flip trong payload làm checksum mismatch.
-- Checksum field bị thay đổi cũng làm mismatch.
-- Header/payload/checksum bị chia thành nhiều lần inbound vẫn được tích lũy.
-- Nhiều frame gộp trong một ByteBuf vẫn phát đúng thứ tự.
-- Length vượt giới hạn bị từ chối trước khi chờ payload lớn.
+- Valid frames emit payloads.
+- A bit flip in the payload triggers checksum mismatch.
+- Modifying the checksum field triggers mismatch.
+- Header/payload/checksum split across multiple inbound writes still accumulate properly.
+- Multiple frames coalesced into one ByteBuf emit in order.
+- Oversized lengths are rejected before waiting for large payloads.
 
-### 13.1. Helper tạo frame cho test
+### 13.1. Test frame builder helper
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -555,7 +555,7 @@ final class Crc32cTestFrames {
 }
 ~~~
 
-Helper này chỉ dùng trong test; caller sở hữu ByteBuf trả về và phải release nếu không chuyển ownership vào EmbeddedChannel.
+This helper is for tests only; the caller owns the returned ByteBuf and must release it unless transferred to `EmbeddedChannel`.
 
 ### 13.2. JUnit 5 tests
 
@@ -700,7 +700,7 @@ class Crc32cFrameCodecTest {
         EmbeddedChannel ch = decoderChannel(error);
 
         try {
-            // Chỉ gửi length = MAX_PAYLOAD_BYTES + 1.
+            // Send only length = MAX_PAYLOAD_BYTES + 1.
             ch.writeInbound(Unpooled.buffer(4).writeInt(65537));
 
             assertNotNull(error.get());
@@ -755,115 +755,115 @@ class Crc32cFrameCodecTest {
 }
 ~~~
 
-### 13.3. Giải thích ownership và test
+### 13.3. Ownership and test explanation
 
-- Input ByteBuf được chuyển cho `writeInbound`; test không release thêm sau khi đã bàn giao.
-- Output payload lấy qua `readInbound` thuộc ownership của test và được release trong `finally`.
-- `finishAndReleaseAll()` giải phóng các message còn trong queue, không thay thế release buffer đã lấy ra.
-- Exception handler đặt sau decoder để quan sát lỗi. Test không đóng Channel để có thể assert; production policy thường đóng connection khi checksum mismatch.
-- Test phân mảnh chứng minh decoder không phát payload trước khi checksum đến và được xác minh.
-- Test oversized chứng minh length bị từ chối khi header đủ, không cần chờ body.
-- Các test này xác minh codec và ownership, không chứng minh xác suất phát hiện mọi dạng lỗi hay hiệu năng trên socket thật.
+- Input ByteBuf ownership passes into `writeInbound`; the test does not release it again afterward.
+- Output payloads read via `readInbound` are owned by the test and released in `finally`.
+- `finishAndReleaseAll()` frees remaining queued messages; it does not replace releasing buffers already read out.
+- The exception handler sits after the decoder to observe errors. The test leaves the Channel open so assertions can run; production policies typically close the connection on checksum mismatch.
+- The fragmentation test proves the decoder never emits payloads before the checksum arrives and validates.
+- The oversized test proves lengths are rejected as soon as the header arrives, without waiting for the body.
+- These tests verify codec logic and ownership; they do not prove detection probabilities for every error class or real-socket throughput.
 
-## 14. Những lỗi thường gặp khi triển khai checksum
+## 14. Common mistakes when implementing checksums
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Client và server luôn báo mismatch | CRC32 khác CRC32C hoặc khác polynomial | Thống nhất thuật toán cụ thể |
-| Chỉ mismatch với payload dài | Phạm vi bytes hoặc offset sai | Ghi rõ header/body coverage và test boundary |
-| Mismatch trên một số máy | Checksum field endian không thống nhất | Định nghĩa byte order của checksum |
-| Checksum đúng nhưng header sai | Header không nằm trong coverage | Bao gồm length/magic/version theo protocol |
-| Payload được business xử lý rồi mới báo lỗi | Verify sau khi phát message | Xác minh trước khi out.add/forward |
-| Frame dở bị báo checksum sai | Tính CRC trước khi đủ frame | Chờ đủ header + payload + checksum |
-| Frame rỗng bị từ chối sai | Xử lý body length 0 không nhất quán | Định nghĩa rõ empty payload và test |
-| Attacker thay payload và CRC vẫn hợp lệ | Dùng CRC như authentication | HMAC/AEAD/TLS đúng mục tiêu |
-| Memory tăng khi nhận frame lớn | Không giới hạn length trước khi giữ payload | Max length và timeout |
-| UDP packet bị xử lý như TCP stream | Sai message type/pipeline | Xử lý DatagramPacket và datagram boundaries |
-| Compression bomb vẫn qua CRC | Checksum chỉ kiểm tra bytes | Giới hạn decompressed size và ratio |
-| Test leak ByteBuf | Không release output | Ownership rõ và release trong finally |
+| Client and server always report mismatch | CRC32 vs. CRC32C or different polynomial | Agree on the exact algorithm |
+| Mismatch only on longer payloads | Wrong byte coverage or offset | Document header/body coverage and test boundaries |
+| Mismatch on certain machines | Inconsistent checksum endianness | Specify checksum field byte order |
+| Checksum passes while header is corrupt | Header excluded from coverage | Include length/magic/version per protocol |
+| Business handler runs before error is reported | Verifying after emitting message | Verify before `out.add`/forwarding |
+| Partial frame triggers false checksum mismatch | Computing CRC before full frame arrives | Wait for full header + payload + checksum |
+| Empty frames fail unexpectedly | Inconsistent handling of body length 0 | Define empty-payload policy and test it |
+| Attacker edits payload and CRC passes | Treating CRC as authentication | Use HMAC/AEAD/TLS as appropriate |
+| Memory spikes on huge frames | Unbounded length held before verification | Max length and timeouts |
+| UDP packet processed like TCP stream | Wrong message type/pipeline | Handle `DatagramPacket` and datagram boundaries |
+| Compression bomb passes CRC | Checksum verifies raw bytes only | Cap decompressed size and ratio |
+| Test leaks ByteBuf | Unreleased outputs | Clear ownership and release in `finally` |
 
-## 15. Chính sách ứng dụng khi checksum không khớp
+## 15. Application policy on checksum mismatch
 
-Checksum mismatch phải dẫn đến một hành động được đặc tả, không phải chỉ log rồi tiếp tục như thể dữ liệu hợp lệ.
+A checksum mismatch must trigger a specified action, never merely a log line followed by processing as if the data were valid.
 
-Một policy cho TCP server public:
+Example policy for a public TCP server:
 
-1. Không phát payload sai cho business handler.
-2. Tăng metric `application_checksum_mismatch` theo protocol/version.
-3. Ghi log giới hạn gồm loại lỗi, Channel ID dạng phù hợp và correlation ID không nhạy cảm; không ghi payload.
-4. Đóng Channel nếu protocol không định nghĩa cơ chế bỏ frame và tiếp tục.
-5. Release các buffer thuộc ownership ứng dụng và để Netty quản lý cumulation theo hợp đồng.
-6. Nếu cần retry, để client gửi lại request theo request ID/idempotency policy; checksum không tự retransmit.
+1. Never pass invalid payloads to business handlers.
+2. Increment an `application_checksum_mismatch` metric tagged by protocol/version.
+3. Emit rate-limited logs with error category, appropriate Channel ID, and non-sensitive correlation ID; never log payloads.
+4. Close the Channel unless the protocol defines safe frame skipping and continuation.
+5. Release application-owned buffers and let Netty manage cumulation per contract.
+6. If retries are needed, have the client resend per request ID/idempotency policy; checksums do not retransmit.
 
-Với file/object storage, mismatch có thể làm thao tác đọc thất bại và yêu cầu tải lại/đọc replica khác. Với UDP, ứng dụng có thể bỏ datagram lỗi; nếu cần reliable delivery, phải có sequence/retransmission ở tầng protocol. **Checksum không phải cơ chế phục hồi.**
+For file/object storage, mismatches fail the read and trigger re-download or reading another replica. For UDP, applications drop corrupted packets; reliable delivery requires protocol-level sequences and retransmission. **Checksums are not a recovery mechanism.**
 
-## 16. TLS, MAC và checksum: chọn đúng công cụ
+## 16. TLS, MAC, and checksums: picking the right tool
 
-| Nhu cầu | Cơ chế nên xem xét | Vì sao |
+| Requirement | Mechanism to consider | Why |
 | --- | --- | --- |
-| Phát hiện lỗi ngẫu nhiên ở record | CRC/CRC32C | Nhanh, có đặc tính phát hiện lỗi truyền dữ liệu |
-| So sánh nội dung file với hash được tin cậy | SHA-256 | Fingerprint mạnh, nhưng hash phải đến từ nguồn đáng tin |
-| Xác thực message giữa hai bên có khóa chung | HMAC-SHA-256 | Người không có khóa không thể tạo MAC hợp lệ theo giả định an toàn |
-| Mã hóa và xác thực payload | AEAD như AES-GCM/ChaCha20-Poly1305 | Confidentiality + integrity/authentication |
-| Bảo vệ client-server trên mạng | TLS với certificate/hostname validation phù hợp | Bảo vệ channel và xác thực peer theo cấu hình |
+| Detect accidental record corruption | CRC/CRC32C | Fast, good transmission-error detection properties |
+| Compare file contents against trusted hash | SHA-256 | Strong fingerprint, provided hash comes from trusted source |
+| Authenticate messages between peers sharing a key | HMAC-SHA-256 | Attackers without the key cannot forge valid MACs under standard assumptions |
+| Encrypt and authenticate payloads | AEAD like AES-GCM/ChaCha20-Poly1305 | Confidentiality + integrity/authenticity |
+| Secure client-server network channels | TLS with proper certificate/hostname validation | Protects channel and authenticates peers as configured |
 
-**Không tự phát minh MAC hoặc encryption** bằng cách nối hash, XOR với secret hoặc thêm CRC. Dùng thư viện/chuẩn đã được kiểm chứng, quản lý key rotation, nonce/IV, replay protection và identity validation theo yêu cầu hệ thống.
+**Never invent homegrown MACs or encryption** by concatenating hashes, XORing with secrets, or adding CRCs. Use vetted libraries and standards, and manage key rotation, nonces/IVs, replay protection, and identity verification per system requirements.
 
-CRC có thể hữu ích cùng TLS nếu cần kiểm tra data sau khi đi qua storage hoặc broker, nhưng thêm một field không tự động tăng security của TLS channel. Hãy tránh redundancy nếu không có yêu cầu cụ thể.
+CRCs can complement TLS when checking data after passing through storage or brokers, though adding a CRC field does not automatically increase TLS channel security. Avoid redundancy without a clear requirement.
 
-## 17. Bài tập thực hành
+## 17. Practice exercises
 
-**Bài A — checksum coverage.** Protocol có `[magic][version][length][payload][CRC]`. Chọn chính xác các bytes được CRC bao phủ và giải thích vì sao. Nếu không bao gồm version, chuyện gì xảy ra khi version bit bị lật?
+**Exercise A — checksum coverage.** A protocol has `[magic][version][length][payload][CRC]`. Pick the exact bytes covered by the CRC and explain why. If `version` is excluded, what happens when a version bit flips?
 
-**Bài B — endian.** Tạo frame CRC32C, ghi checksum bằng big-endian và cố tình đọc little-endian. Quan sát mismatch. Đặc tả checksum field phải nêu điều gì?
+**Exercise B — endianness.** Create a CRC32C frame, write the checksum big-endian, and intentionally read it little-endian. Observe the mismatch. What must a checksum field specification state?
 
-**Bài C — corruption.** Dùng `EmbeddedChannel`, lật một bit ở payload và một bit ở checksum field. Xác nhận decoder không phát payload và tăng metric lỗi.
+**Exercise C — corruption.** Using `EmbeddedChannel`, flip one bit in the payload and one bit in the checksum field. Verify the decoder emits no payload and increments the error metric.
 
-**Bài D — frame phân mảnh.** Chia header, payload và checksum thành nhiều lần `writeInbound`. Decoder chỉ phát sau khi đủ tất cả bytes.
+**Exercise D — fragmented frames.** Split header, payload, and checksum across multiple `writeInbound` calls. Verify the decoder emits only after all bytes arrive.
 
-**Bài E — nhiều frame.** Nối ba frame hợp lệ vào một ByteBuf và kiểm tra decoder phát ba payload đúng thứ tự. Sau đó làm hỏng checksum frame thứ hai; thiết kế policy cho frame thứ nhất và frame thứ ba.
+**Exercise E — multiple frames.** Concatenate three valid frames into one ByteBuf and verify the decoder emits three payloads in order. Then corrupt the second frame's checksum; design a policy for handling the first and third frames.
 
-**Bài F — giới hạn vai trò.** Một attacker thay payload rồi tính lại CRC32C. Vì sao decoder chấp nhận? Viết lại threat model nếu chuyển sang HMAC.
+**Exercise F — role limits.** An attacker modifies the payload and recomputes CRC32C. Why does the decoder accept it? Rewrite the threat model if switching to HMAC.
 
-**Bài G — TLS.** Vẽ pipeline `SslHandler` và application CRC decoder/encoder. Xác định CRC được kiểm tra trên plaintext hay ciphertext và tại sao.
+**Exercise G — TLS.** Diagram a pipeline with `SslHandler` and an application CRC decoder/encoder. Identify whether CRC is checked over plaintext or ciphertext and why.
 
-**Bài H — compression.** Thiết kế protocol nén payload và checksum. Chọn checksum trên compressed hay uncompressed bytes; bổ sung giới hạn kích thước sau giải nén và giải thích trade-off.
+**Exercise H — compression.** Design a protocol with compressed payloads and checksums. Choose between checksum over compressed vs. uncompressed bytes; add decompressed size limits and explain the trade-off.
 
-**Bài I — UDP.** Một DatagramPacket có checksum mismatch. Xác định message bị drop ở đâu, có cần sequence number/retry không và vì sao transport checksum không thay thế application authentication.
+**Exercise I — UDP.** A `DatagramPacket` has a checksum mismatch. Identify where the message is dropped, whether sequence numbers/retries are needed, and why transport checksums do not replace application authentication.
 
-## 18. Checklist review checksum
+## 18. Checksum review checklist
 
-- [ ] Mục tiêu checksum được xác định: lỗi ngẫu nhiên, kiểm tra lưu trữ hay yêu cầu khác.
-- [ ] Thuật toán được ghi chính xác: CRC16, CRC32, CRC32C hay thuật toán khác.
-- [ ] Không thay CRC32 bằng CRC32C giữa hai phía.
-- [ ] Phạm vi checksum bao gồm đúng các field cần bảo vệ.
-- [ ] Định nghĩa byte order, width và vị trí checksum field.
-- [ ] Length được xác thực và giới hạn trước khi chờ/giữ payload.
-- [ ] Decoder đợi đủ header + payload + checksum trước khi tính.
-- [ ] Không phát payload cho business trước khi checksum hợp lệ.
-- [ ] Mismatch được phân loại, metric và xử lý theo policy.
-- [ ] Không coi CRC/hash không khóa là authentication.
-- [ ] Nếu cần authenticity/confidentiality, dùng MAC/HMAC, AEAD hoặc TLS phù hợp.
-- [ ] Với compression, giới hạn compressed/decompressed sizes và ratio.
-- [ ] Với TCP, hiểu checksum tầng ứng dụng và transport có phạm vi khác nhau.
-- [ ] Với UDP, xử lý DatagramPacket và datagram boundaries đúng.
-- [ ] Reference-counted input/output được release theo ownership.
-- [ ] Test valid, bit flip, checksum field, boundary, fragmented và coalesced frames.
-- [ ] Không log payload/secret để chẩn đoán checksum mismatch.
-- [ ] Không chặn EventLoop khi tính checksum hoặc chờ thêm bytes; với payload lớn, đo CPU và cân nhắc offload có giới hạn.
+- [ ] Checksum goal is stated: accidental faults, storage verification, or other requirement.
+- [ ] Exact algorithm is specified: CRC16, CRC32, CRC32C, or another variant.
+- [ ] Neither side substitutes CRC32 for CRC32C.
+- [ ] Checksum coverage includes all fields requiring protection.
+- [ ] Byte order, width, and checksum field position are defined.
+- [ ] Length is validated and bounded before waiting for or holding payloads.
+- [ ] Decoder waits for full header + payload + checksum before computing.
+- [ ] Payloads are never passed to business logic before checksum validation succeeds.
+- [ ] Mismatches are classified, metered, and handled per policy.
+- [ ] Unkeyed CRCs/hashes are never treated as authentication.
+- [ ] When authenticity/confidentiality is required, proper MAC/HMAC, AEAD, or TLS is used.
+- [ ] With compression, compressed/decompressed sizes and ratios are bounded.
+- [ ] For TCP, differences in scope between application and transport checksums are understood.
+- [ ] For UDP, `DatagramPacket` and datagram boundaries are handled properly.
+- [ ] Reference-counted inputs/outputs are released per ownership.
+- [ ] Tests cover valid, bit-flip, checksum-field, boundary, fragmented, and coalesced frames.
+- [ ] Payloads and secrets are never logged when diagnosing checksum mismatches.
+- [ ] EventLoop is never blocked computing checksums or waiting for bytes; for huge payloads, measure CPU and consider bounded offloading.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Java CRC32C API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/CRC32C.html) — CRC-32C trong JDK.
-- [Java Checksum API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/Checksum.html) — hợp đồng tính checksum.
-- [Netty ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — truy cập tuyệt đối, readable bytes và reference counting.
-- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation và frame decoding.
-- [Netty MessageToByteEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/MessageToByteEncoder.html) — encode outbound messages.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — kiểm thử codec và pipeline.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — ownership và lifecycle của ByteBuf.
-- [RFC 4960, Appendix B](https://www.rfc-editor.org/rfc/rfc4960#appendix-B) — CRC32C checksum algorithm và test vectors trong SCTP.
+- [Java CRC32C API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/CRC32C.html) — CRC-32C in the JDK.
+- [Java Checksum API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/zip/Checksum.html) — checksum computation contract.
+- [Netty ByteBuf API](https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html) — absolute access, readable bytes, and reference counting.
+- [Netty ByteToMessageDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html) — cumulation and frame decoding.
+- [Netty MessageToByteEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/MessageToByteEncoder.html) — encoding outbound messages.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing codecs and pipelines.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — `ByteBuf` ownership and lifecycle.
+- [RFC 4960, Appendix B](https://www.rfc-editor.org/rfc/rfc4960#appendix-B) — CRC32C algorithm and test vectors in SCTP.
 - [NIST FIPS 198-1](https://csrc.nist.gov/pubs/fips/198-1/final) — HMAC.
-- [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) — GCM và authenticated encryption.
-- [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) — TLS 1.3 record protection và protocol security.
+- [NIST SP 800-38D](https://csrc.nist.gov/pubs/sp/800/38/d/final) — GCM and authenticated encryption.
+- [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446) — TLS 1.3 record protection and protocol security.
 
-**Kết luận:** Checksum là công cụ **phát hiện nhiều dạng dữ liệu bị hỏng**, không phải công cụ sửa dữ liệu hay xác thực người gửi. Trong Netty, hãy xác định chính xác bytes được bảo vệ, giới hạn frame, đợi đủ dữ liệu, xác minh trước khi phát payload và quản lý ByteBuf theo ownership. Khi threat model yêu cầu chống sửa đổi có chủ đích, dùng HMAC/AEAD/TLS thay vì kỳ vọng CRC32C cung cấp bảo mật. Các ví dụ minh họa Netty 4.x và JDK 9+; Content QA chuyên môn và kiểm thử tích hợp thực tế thuộc các bước tiếp theo của quy trình.
+**Conclusion:** Checksums are tools for **detecting many forms of data corruption**, not for repairing data or authenticating senders. In Netty, define exact byte coverage, cap frame sizes, wait for complete data, verify before emitting payloads, and manage ByteBufs by ownership. When your threat model requires defense against intentional tampering, use HMAC/AEAD/TLS rather than expecting CRC32C to provide security. Examples illustrate Netty 4.x and JDK 9+; technical QA and live integration testing belong to subsequent steps of the workflow.

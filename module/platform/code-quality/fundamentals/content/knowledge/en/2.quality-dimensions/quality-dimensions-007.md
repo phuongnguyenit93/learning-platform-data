@@ -1,156 +1,156 @@
-# An toàn bảo mật và kiểm soát dữ liệu nhạy cảm
+# Security and Sensitive Data Control
 
-> **Chương:** Các chiều chất lượng  
-> **Học phần:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không.
+> **Chapter:** Quality Dimensions  
+> **Module:** Code Quality Fundamentals (`CODE_QUALITY_FUNDAMENTALS`) — understanding the attributes that determine whether source code is reliable, understandable, and easy to change.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **an toàn bảo mật (security)** là một chiều của chất lượng mã nguồn, kể cả khi phần mềm đang đáp ứng đúng yêu cầu chức năng.
-2. Nhận diện tài sản, ranh giới tin cậy, đường đi của dữ liệu và những nơi thông tin nhạy cảm có thể bị lộ hoặc sửa trái phép.
-3. Phân biệt **xác thực**, **phân quyền**, **kiểm tra đầu vào**, **bảo vệ dữ liệu khi truyền/lưu trữ**, **quản lý bí mật** và **ghi nhận sự kiện an toàn**.
-4. Thiết kế một luồng truy cập dữ liệu theo nguyên tắc quyền tối thiểu, chỉ trả về dữ liệu cần thiết và từ chối truy cập khi không thể xác định quyền.
-5. Đưa các yêu cầu bảo mật vào code review và kiểm thử bằng tình huống có thể xác minh.
+1. Explain why **security** is a dimension of source code quality, even when the software meets functional requirements accurately.
+2. Identify assets, trust boundaries, data flows, and places where sensitive information can be leaked or modified without authorization.
+3. Distinguish **authentication**, **authorization**, **input validation**, **data protection in transit/at rest**, **secret management**, and **security event logging**.
+4. Design a data-access flow following the principle of least privilege, returning only necessary data and denying access when permissions cannot be determined.
+5. Bring security requirements into code reviews and testing through verifiable scenarios.
 
-## 1. Vì sao bảo mật là chất lượng mã nguồn?
+## 1. Why Is Security a Source Code Quality Attribute?
 
-Một chức năng “xem đơn hàng” có thể hoạt động đúng đối với người dùng hợp lệ nhưng vẫn kém chất lượng nếu thay mã đơn hàng trong URL là xem được đơn của người khác. Tương tự, một API có thể phản hồi nhanh nhưng lại ghi mật khẩu, token truy cập hoặc địa chỉ khách hàng vào log. Những lỗi này không nhất thiết làm ứng dụng sập, nhưng phá vỡ niềm tin và có thể gây thiệt hại nghiêm trọng.
+An "view order" feature can work properly for legitimate users yet still be poor-quality code if changing the order ID in the URL lets someone view another person's order. Similarly, an API can respond quickly while logging passwords, access tokens, or customer addresses. Such bugs do not necessarily crash the application, yet they break trust and can cause severe damage.
 
-Trong chất lượng phần mềm, bảo mật quan tâm đến khả năng hệ thống bảo vệ tài sản trước các truy cập và hành động không được phép. Ba mục tiêu cơ bản thường được dùng để phân tích là:
+In software quality, security concerns the system's ability to protect assets against unauthorized access and actions. Three foundational objectives are commonly used for analysis:
 
-| Mục tiêu | Ý nghĩa | Ví dụ trong ứng dụng |
+| Objective | Meaning | Example in an application |
 | --- | --- | --- |
-| **Bí mật (Confidentiality)** | Chỉ người hoặc hệ thống được phép mới xem được dữ liệu | Người mua chỉ xem thông tin đơn hàng thuộc quyền truy cập của mình |
-| **Toàn vẹn (Integrity)** | Dữ liệu, quy tắc và thao tác không bị sửa trái phép | Khách hàng không thể tự chỉnh giá hoặc trạng thái thanh toán |
-| **Sẵn sàng (Availability)** | Dịch vụ và dữ liệu có thể phục vụ đúng nhu cầu hợp lệ | Truy vấn được giới hạn tài nguyên để tránh làm quá tải hệ thống |
+| **Confidentiality** | Only authorized people or systems can view the data | Buyers can only view order details within their own access rights |
+| **Integrity** | Data, rules, and operations cannot be modified without authorization | Customers cannot alter prices or payment status themselves |
+| **Availability** | Services and data can serve legitimate demand properly | Queries are resource-bounded to avoid overloading the system |
 
-Bảo mật còn đòi hỏi **xác thực danh tính**, **phân quyền hành động** và **khả năng truy vết** khi có sự cố. Không có biện pháp đơn lẻ nào bảo đảm toàn bộ các mục tiêu trên. Mã nguồn đáng tin cậy cần kiểm soát an toàn ở nhiều lớp và thể hiện được các giả định của mình.
+Security also requires **identity authentication**, **action authorization**, and **traceability** when incidents occur. No single measure guarantees all of these goals. Reliable source code needs security controls across multiple layers and must make its assumptions explicit.
 
-### Bảo mật khác gì với kiểm tra tính đúng chức năng?
+### How Does Security Differ from Functional Correctness Checks?
 
-- **Đúng chức năng:** Người dùng A bấm “Xem đơn hàng” và nhận đúng đơn của A.
-- **Đúng về phân quyền:** Người dùng A thử truy cập đơn của B và không nhận được dữ liệu của B.
-- **Đúng về dữ liệu nhạy cảm:** Dù A có quyền xem đơn, phản hồi chỉ chứa những trường cần cho màn hình, không tự động lộ thông tin nội bộ.
-- **Đúng khi lỗi xảy ra:** Khi kiểm tra quyền hoặc dịch vụ bên ngoài gặp trục trặc, hệ thống không mặc nhiên cấp thêm quyền hay ghi thông tin bí mật ra thông báo lỗi.
+- **Functionally right:** User A clicks "View order" and receives A's order.
+- **Authorization right:** User A tries to access B's order and does not receive B's data.
+- **Sensitive data right:** Even when A is allowed to view the order, the response contains only fields needed for the screen, not automatically exposing internal information.
+- **Right under failures:** When permission checks or an external service malfunction, the system does not default to granting extra access or leaking secrets in error messages.
 
-Vì vậy, không thể kết luận “đã an toàn” chỉ từ việc các trường hợp thành công chạy đúng. Cần chủ động kiểm tra cả trường hợp sử dụng sai, dữ liệu bất thường và tác nhân không được phép.
+Therefore, you cannot conclude "it is secure" merely because happy-path cases pass. You must actively test misuse cases, abnormal data, and unauthorized actors.
 
-## 2. Dữ liệu nào cần được bảo vệ?
+## 2. Which Data Needs Protection?
 
-**Dữ liệu nhạy cảm** là dữ liệu mà việc truy cập, sử dụng, tiết lộ, sửa đổi hoặc mất mát không phù hợp có thể gây hại cho cá nhân, tổ chức hoặc hệ thống. Mức nhạy cảm phụ thuộc ngữ cảnh, mục đích sử dụng, chính sách nội bộ và quy định áp dụng; không thể suy ra chỉ từ tên cột.
+**Sensitive data** is data whose improper access, use, disclosure, modification, or loss could harm individuals, organizations, or the system. Sensitivity depends on context, purpose of use, internal policy, and applicable regulations; it cannot be inferred from column names alone.
 
-| Nhóm dữ liệu | Ví dụ | Kiểm soát thường cần |
+| Data category | Examples | Typical controls required |
 | --- | --- | --- |
-| Dữ liệu cá nhân | Họ tên gắn với địa chỉ, số điện thoại, email, định danh người dùng | Giới hạn mục đích sử dụng, quyền xem, lượng dữ liệu trả về, thời gian lưu giữ |
-| Dữ liệu tài chính/giao dịch | Lịch sử thanh toán, thông tin hóa đơn, dữ liệu phương thức thanh toán | Hạn chế truy cập, giảm dữ liệu thu thập, áp dụng chuẩn và chính sách phù hợp |
-| Dữ liệu đặc biệt nhạy cảm theo bối cảnh | Hồ sơ sức khỏe, thông tin định danh có rủi ro cao, dữ liệu nhân sự | Phân quyền chặt, ghi nhận truy cập thích hợp, chính sách lưu giữ và xử lý riêng |
-| **Bí mật kỹ thuật (secrets)** | Mật khẩu, khóa API, khóa ký, private key, token truy cập, chuỗi kết nối có thông tin xác thực | Không đưa vào mã nguồn/log; quản lý bằng cơ chế bí mật, giới hạn quyền và xoay vòng |
-| Dữ liệu nội bộ của tổ chức | Báo giá chưa công bố, hợp đồng, báo cáo nội bộ, sơ đồ hệ thống | Phân loại, giới hạn chia sẻ, phân quyền theo vai trò và nhu cầu sử dụng |
+| Personal data | Full name linked to address, phone number, email, user identifiers | Limit purpose of use, view permissions, returned data volume, retention period |
+| Financial / transaction data | Payment history, invoice details, payment-method data | Restrict access, minimize collected data, apply appropriate standards and policies |
+| Contextually high-sensitivity data | Health records, high-risk identity info, HR data | Strict authorization, proper access logging, dedicated retention and handling policies |
+| **Technical secrets** | Passwords, API keys, signing keys, private keys, access tokens, connection strings with credentials | Exclude from source code/logs; manage via secret store, scoped access, and rotation |
+| Internal organizational data | Unpublished quotes, contracts, internal reports, system diagrams | Classify, restrict sharing, authorize by role and need-to-know |
 
-**Dữ liệu cá nhân** và **bí mật kỹ thuật** có tính chất khác nhau. Email của khách hàng có thể cần xuất hiện ở một số giao diện đã được cấp quyền; token truy cập hoặc khóa bí mật thường không có lý do xuất hiện trong phản hồi ứng dụng. Không nên xem mọi chuỗi ký tự là an toàn chỉ vì nó không giống mật khẩu: mã đơn hàng, mã người dùng hoặc ID phiên có thể trở thành dữ liệu nhạy cảm khi liên kết được với một cá nhân hay phiên làm việc.
+**Personal data** and **technical secrets** have different natures. A customer's email may need to appear on certain authorized UIs; access tokens or secret keys generally have no reason to appear in application responses. Never treat a string as harmless just because it does not look like a password: an order ID, user ID, or session ID can become sensitive data when linkable to a person or active session.
 
-Việc mã hóa hoặc che bớt vài ký tự không thay thế được kiểm soát truy cập và giới hạn mục đích sử dụng. Dữ liệu đã được giải mã trong bộ nhớ vẫn cần bảo vệ khi đưa ra API, log, file xuất hoặc công cụ hỗ trợ.
+Encrypting or masking a few characters does not replace access control and purpose limitation. Data decrypted in memory still requires protection when sent to APIs, logs, exports, or support tools.
 
-## 3. Theo dõi dữ liệu qua toàn bộ vòng đời
+## 3. Tracking Data Across Its Entire Lifecycle
 
-Bảo vệ dữ liệu cần diễn ra từ lúc nhận đến khi hết nhu cầu lưu trữ:
+Data protection must happen from collection until storage is no longer needed:
 
 ~~~text
-Người dùng / đối tác
+User / partner
         |
         v
-Thu thập -> Kiểm tra -> Xử lý -> Lưu trữ
-               |           |         |
-               |           v         v
-               |       API / UI   Sao lưu
-               |           |         |
-               +------> Log / trace / báo lỗi
-                           |
-                           v
-                 Chia sẻ / Xuất dữ liệu
-                           |
-                           v
-                  Hết hạn / Xóa / Hủy
+Collect -> Validate -> Process -> Store
+               |          |         |
+               |          v         v
+               |      API / UI   Backups
+               |          |         |
+               +------> Logs / traces / error reports
+                          |
+                          v
+                 Share / Export data
+                          |
+                          v
+                 Expire / Delete / Purge
 ~~~
 
-Sơ đồ nhắc rằng **log, bản sao lưu, công cụ phân tích và file xuất** cũng là nơi tồn tại dữ liệu. Chỉ kiểm tra database chính chưa đủ.
+The diagram reminds us that **logs, backups, analytics tools, and export files** are also places where data lives. Checking only the primary database is not enough.
 
-| Giai đoạn | Câu hỏi cần trả lời |
+| Stage | Questions to answer |
 | --- | --- |
-| Thu thập | Có thật sự cần trường này? Người dùng có biết mục đích sử dụng theo chính sách áp dụng? |
-| Tiếp nhận/kiểm tra | Dữ liệu đến từ nguồn nào, có hợp lệ và có thể bị thao túng không? |
-| Xử lý | Danh tính nào đang hành động? Có được phép với bản ghi và thao tác cụ thể không? |
-| Truyền | Kết nối có được bảo vệ và xác minh đúng điểm cuối không? |
-| Lưu trữ | Ai có thể đọc/sửa? Dữ liệu và khóa bảo vệ được quản lý ra sao? |
-| Trả về/ghi log | Có trường thừa nào bị đưa ra ngoài? Thông báo lỗi có lộ chi tiết nội bộ? |
-| Chia sẻ/xuất | Đích nhận có quyền và nhu cầu hợp lệ? Dữ liệu xuất có cần toàn bộ trường? |
-| Hết hạn/xóa | Có chính sách thời hạn, thao tác xóa và xử lý bản sao lưu/ngoại lệ lưu giữ không? |
+| Collection | Is this field truly needed? Does the user know the intended use under applicable policy? |
+| Ingestion / validation | Where does data come from, is it valid, and could it be tampered with? |
+| Processing | Which identity is acting? Is it authorized for the specific record and operation? |
+| Transit | Is the connection protected and the endpoint properly verified? |
+| Storage | Who can read/modify? How are data and protection keys managed? |
+| Response / logging | Are extra fields leaked outward? Do error messages reveal internal details? |
+| Sharing / export | Does the recipient have valid permission and need? Does the export need every field? |
+| Expiration / deletion | Are retention limits, deletion workflows, and backup/retention-exception handling defined? |
 
-Một nguyên tắc hữu ích là **giảm thiểu dữ liệu (data minimization)**: chỉ thu thập, xử lý, trả về và giữ lại lượng dữ liệu cần thiết cho mục đích đã xác định. Dữ liệu không tồn tại ở một vị trí thì không thể rò rỉ từ vị trí đó.
+A useful principle is **data minimization**: collect, process, return, and retain only the data necessary for the defined purpose. Data that does not exist in a location cannot leak from that location.
 
-## 4. Ranh giới tin cậy và mô hình đe dọa
+## 4. Trust Boundaries and Threat Modeling
 
-**Ranh giới tin cậy (trust boundary)** là nơi dữ liệu hoặc yêu cầu chuyển từ vùng có mức tin cậy này sang vùng khác: trình duyệt đến API, API đến database, dịch vụ nội bộ đến hệ thống bên thứ ba. Mọi giá trị được gửi từ phía client cần được coi là **có thể bị thay đổi**, ngay cả khi giao diện đã ẩn nút hoặc kiểm tra dữ liệu bằng JavaScript.
+A **trust boundary** is where data or requests cross from a zone of one trust level to another: browser to API, API to database, internal service to third-party system. Every value sent from the client must be treated as **modifiable**, even if the UI hides buttons or validates via JavaScript.
 
-Với chức năng lấy chi tiết đơn hàng, hãy đặt câu hỏi theo một mô hình đe dọa đơn giản:
+For a get-order-details feature, ask questions using a lightweight threat model:
 
-1. **Tài sản:** Những gì cần giữ bí mật/toàn vẹn? Ví dụ đơn hàng, địa chỉ giao hàng, trạng thái thanh toán.
-2. **Tác nhân:** Ai tham gia? Chủ đơn, nhân viên hỗ trợ, dịch vụ thanh toán, người không đăng nhập.
-3. **Điểm vào:** URL chứa mã đơn, tham số tìm kiếm, body JSON, header, hàng đợi sự kiện.
-4. **Khả năng lạm dụng:** Đổi mã đơn của người khác, gửi dữ liệu sai kiểu, giả mạo trường `ownerId`, gọi API quá mức.
-5. **Biện pháp:** Xác thực từ phiên/credential đáng tin, kiểm tra quyền theo bản ghi, giới hạn dữ liệu đầu ra, giới hạn tần suất phù hợp, ghi nhận sự kiện.
-6. **Xác minh:** Viết kiểm thử với tài khoản không có quyền và quan sát kết quả khi một phụ thuộc lỗi.
+1. **Assets:** What needs confidentiality/integrity? For example, order details, shipping address, payment status.
+2. **Actors:** Who participates? Order owner, support staff, payment service, unauthenticated user.
+3. **Entry points:** URL containing order ID, query parameters, JSON body, headers, event queues.
+4. **Abuse possibilities:** Swapping in someone else's order ID, sending mismatched types, spoofing `ownerId`, excessive API calls.
+5. **Mitigations:** Authenticate from trusted session/credential, authorize per record, limit output fields, apply appropriate rate limiting, log events.
+6. **Verification:** Write tests with unauthorized accounts and observe behavior when a dependency fails.
 
-Một sơ đồ định hướng đặt kiểm soát ở đúng nơi:
+A conceptual diagram placing controls in the right spots:
 
 ~~~mermaid
 flowchart LR
-    C["Ứng dụng khách"] --> A["API: xác thực và xác minh đầu vào"]
-    A --> S["Service: kiểm tra quyền hành động"]
-    S --> R["Repository: ràng buộc dữ liệu theo chủ sở hữu"]
-    R --> D[("Cơ sở dữ liệu")]
-    S --> O["DTO: chỉ trường được phép công bố"]
+    C["Client app"] --> A["API: authenticate and validate input"]
+    A --> S["Service: authorize action"]
+    S --> R["Repository: scope data by owner"]
+    R --> D[("Database")]
+    S --> O["DTO: only publishable fields"]
     O --> C
-    S -. "Sự kiện không chứa bí mật" .-> L["Log / giám sát"]
+    S -. "Secret-free events" .-> L["Logs / monitoring"]
 ~~~
 
-Đây là sơ đồ khái niệm; cách phân chia lớp có thể thay đổi theo kiến trúc. Điều cốt lõi là **quyền được kiểm tra ở phía máy chủ**, gắn với danh tính và tài nguyên cụ thể, không phụ thuộc vào việc client có hiển thị nút hay không.
+This is a conceptual diagram; layer boundaries may vary by architecture. The core point is that **authorization is enforced server-side**, bound to verified identity and the specific resource, regardless of whether the client displays a button.
 
-## 5. Xác thực, phân quyền và nguyên tắc quyền tối thiểu
+## 5. Authentication, Authorization, and Least Privilege
 
-Hai khái niệm thường bị nhầm:
+Two concepts often confused:
 
-- **Authentication (xác thực):** “Yêu cầu này đại diện cho ai?” Ví dụ kiểm tra phiên đăng nhập hoặc access token hợp lệ.
-- **Authorization (phân quyền):** “Danh tính đã xác thực có được làm việc này với tài nguyên này không?” Ví dụ khách hàng có được xem **đơn số 42** hay không.
+- **Authentication:** "Who does this request represent?" For example, verifying a login session or valid access token.
+- **Authorization:** "Is the authenticated identity allowed to perform this action on this resource?" For example, whether the customer may view **order #42**.
 
-Đăng nhập thành công chưa có nghĩa là được xem mọi đơn hàng. Chỉ kiểm tra một vai trò chung như `USER` cũng chưa đủ nếu quyền phụ thuộc vào **chủ sở hữu, tổ chức/tenant, trạng thái đơn** hoặc nhiệm vụ được giao.
+Successfully logging in does not mean permission to view every order. Checking only a generic role like `USER` is also insufficient when access depends on **owner, organization/tenant, order status**, or assigned tasks.
 
-Các nguyên tắc khi thiết kế:
+Design principles:
 
-- **Deny by default:** Nếu không xác định được quyền thì từ chối. Lỗi dịch vụ kiểm tra quyền không được trở thành “cho phép”.
-- **Least privilege:** Mỗi người dùng, dịch vụ và tài khoản database chỉ có quyền cần cho công việc.
-- **Kiểm tra trên từng tài nguyên:** Quyền với nhóm bản ghi không tự suy ra quyền với bản ghi bất kỳ.
-- **Không tin thuộc tính định danh từ client:** Client có thể gửi `userId` hoặc `role` tùy ý; danh tính dùng để xét quyền phải lấy từ ngữ cảnh xác thực đã được máy chủ xác minh.
-- **Bảo vệ thao tác ghi:** Kiểm tra cả xem, sửa, xóa, duyệt và xuất dữ liệu; nhiều hệ thống kiểm soát GET nhưng bỏ sót PATCH/DELETE.
+- **Deny by default:** If permissions cannot be determined, deny access. A failure in the permission-check service must never turn into "allow."
+- **Least privilege:** Every user, service, and database account has only the permissions required for its job.
+- **Per-resource checks:** Access to a collection of records does not imply access to any arbitrary record.
+- **Never trust identity attributes from the client:** Clients can send arbitrary `userId` or `role` values; the identity used for authorization must come from server-verified authentication context.
+- **Protect write operations:** Check view, edit, delete, approve, and export actions alike; many systems guard GET while missing PATCH/DELETE.
 
-### Ví dụ Java: truy vấn đơn hàng theo đúng người sở hữu
+### Java Example: Querying an Order Scoped to the Owner
 
-Giả sử một hệ thống Java lưu đơn hàng có `id`, `owner_id`, `total_vnd`, `status`, `shipping_address`. Màn hình “Tóm tắt đơn hàng” chỉ cần ID, số tiền và trạng thái.
+Suppose a Java system stores orders with `id`, `owner_id`, `total_vnd`, `status`, `shipping_address`. The "Order Summary" screen only needs ID, total amount, and status.
 
-**Thiết kế rủi ro:**
+**Risky design:**
 
 ~~~java
-// Không đủ an toàn: ai biết orderId cũng có thể lấy được đơn.
+// Insufficiently secure: anyone who knows orderId can fetch the order.
 Order findOrder(long orderId) {
     return repository.findById(orderId)
             .orElseThrow();
 }
 ~~~
 
-Nếu controller trả nguyên đối tượng `Order`, phản hồi có thể còn chứa địa chỉ giao hàng và các trường nội bộ mà giao diện không cần.
+If the controller returns the whole `Order` entity, the response may also expose the shipping address and internal fields the UI does not need.
 
-**Thiết kế có giới hạn quyền và dữ liệu:**
+**Design with scoped authorization and data minimization:**
 
 ~~~java
 record OrderSummary(long id, long totalVnd, String status) {}
@@ -189,59 +189,59 @@ OrderSummary readOwnOrder(
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-1. `authenticatedUserId` **phải được cấp bởi lớp xác thực máy chủ**, không lấy trực tiếp từ query parameter, request body hoặc header tùy ý.
-2. Điều kiện `owner_id = ?` ràng buộc kết quả với người sở hữu. Hệ thống nhiều tenant hoặc có nhân viên hỗ trợ cần mô hình phân quyền tương ứng, không thể mặc định mọi người chỉ được xem đơn của mình.
-3. `PreparedStatement` truyền dữ liệu qua tham số thay vì ghép chuỗi SQL, giảm nguy cơ SQL injection ở vị trí giá trị. Nếu tên bảng/cột buộc phải chọn động, cần danh sách cho phép (allowlist); dấu `?` không thay thế được tên đối tượng SQL.
-4. DTO `OrderSummary` chỉ chứa ba trường cần hiển thị; việc dùng DTO giúp hạn chế vô tình trả cả dữ liệu nhạy cảm.
-5. Không tìm thấy đơn hoặc không có quyền sở hữu cùng dẫn đến “Order not found”, giúp tránh tiết lộ sự tồn tại của đơn qua thông điệp. Việc ánh xạ exception sang HTTP 404/401 và cách ghi audit cần nhất quán theo hợp đồng API.
+1. `authenticatedUserId` **must be supplied by the server authentication layer**, never taken directly from arbitrary query parameters, request body, or headers.
+2. The `owner_id = ?` predicate binds results to the owner. Multi-tenant systems or support-staff workflows need corresponding authorization models rather than assuming everyone only views their own orders.
+3. `PreparedStatement` passes data as parameters instead of concatenating SQL strings, reducing SQL injection risk in value positions. If table/column names must be chosen dynamically, use an allowlist; `?` placeholders cannot substitute for SQL object identifiers.
+4. The `OrderSummary` DTO holds only the three fields needed for display; using a DTO helps avoid accidentally returning sensitive fields.
+5. Order not found and unauthorized ownership both yield "Order not found," avoiding leaking the order's existence via error messages. Mapping exceptions to HTTP 404/401 and audit logging must stay consistent with the API contract.
 
-Đây là đoạn minh họa lớp truy cập dữ liệu với Java text block (Java 15+). Ứng dụng thực tế còn cần cấu hình xác thực, xử lý lỗi, quản lý kết nối, timeout và chính sách phân quyền tổng thể.
+This snippet illustrates the data-access layer using a Java text block (Java 15+). A real application still needs authentication configuration, error handling, connection management, timeouts, and an overall authorization policy.
 
-## 6. Các lớp phòng vệ quan trọng khác
+## 6. Other Critical Defense Layers
 
-### 6.1. Kiểm tra đầu vào và mã hóa đầu ra
+### 6.1. Input Validation and Output Encoding
 
-Dữ liệu từ URL, biểu mẫu, header, tệp tải lên hoặc phản hồi từ dịch vụ ngoài đều có thể chứa giá trị không mong đợi.
+Data from URLs, forms, headers, uploaded files, or external service responses can contain unexpected values.
 
-- Kiểm tra **kiểu, kích thước, phạm vi, định dạng và quan hệ giữa các trường** theo quy tắc nghiệp vụ.
-- Dùng API truy vấn có tham số hoặc ORM đúng cách; tránh ghép dữ liệu người dùng thành câu lệnh SQL.
-- Khi hiển thị nội dung vào HTML, JavaScript hoặc URL, sử dụng **escaping/encoding phù hợp với ngữ cảnh đầu ra**; chỉ kiểm tra đầu vào không đủ để ngăn XSS.
-- Giới hạn kích thước yêu cầu và số lượng thao tác khi cần để bảo vệ tài nguyên.
-- Không tự tạo “bộ lọc ký tự nguy hiểm” thay thế cho cơ chế xử lý đúng của framework và truy vấn tham số.
+- Validate **type, size, range, format, and cross-field relationships** per business rules.
+- Use parameterized query APIs or ORMs properly; avoid concatenating user input into SQL statements.
+- When rendering content into HTML, JavaScript, or URLs, apply **context-appropriate escaping/encoding**; input validation alone is not enough to prevent XSS.
+- Limit request sizes and operation counts when needed to protect resources.
+- Do not build custom "dangerous character filters" to replace proper framework handling and parameterized queries.
 
-### 6.2. Bí mật kỹ thuật và thông tin xác thực
+### 6.2. Technical Secrets and Credentials
 
-Khóa API, private key và mật khẩu không được nhúng vào source code, file cấu hình đưa vào repository, test fixture công khai hoặc log. Hãy dùng cơ chế quản lý bí mật được tổ chức phê duyệt, cấp quyền theo phạm vi nhỏ, phân tách môi trường và có quy trình **thu hồi/luân chuyển (rotation)**.
+API keys, private keys, and passwords must never be embedded in source code, repository config files, public test fixtures, or logs. Use an organization-approved secrets manager, grant narrow-scoped permissions, separate environments, and maintain a **revocation/rotation** process.
 
-**Biến môi trường** có thể là một phương thức truyền cấu hình tới ứng dụng, nhưng bản thân nó không tự bảo đảm an toàn: giá trị vẫn có thể bị lộ qua công cụ chẩn đoán, cấu hình triển khai hoặc quyền truy cập tiến trình. Cần kiểm soát cả nơi tạo, phân phối và sử dụng bí mật.
+**Environment variables** can be a mechanism to pass configuration to an application, but by themselves do not guarantee security: values can still leak through diagnostic tools, deployment configs, or process access. Control where secrets are created, distributed, and consumed.
 
-- Không lưu mật khẩu người dùng dưới dạng văn bản thuần hoặc mã hóa có thể giải mã để xác thực. Dùng cơ chế **băm mật khẩu chuyên dụng có salt và chi phí phù hợp**, chẳng hạn Argon2id hoặc bcrypt theo hướng dẫn bảo mật hiện hành.
-- Không tự thiết kế thuật toán mật mã hay lưu khóa giải mã cùng vị trí và cùng quyền truy cập với dữ liệu cần bảo vệ.
-- Không ghi access token, session cookie, thông tin đăng nhập hoặc chuỗi kết nối chứa bí mật vào thông báo lỗi.
+- Never store user passwords in plaintext or decryptable encryption for authentication. Use **dedicated salted password hashing with appropriate cost**, such as Argon2id or bcrypt per current security guidance.
+- Never invent custom cryptography or store decryption keys in the same place with the same permissions as the protected data.
+- Never write access tokens, session cookies, credentials, or connection strings containing secrets into error messages.
 
-### 6.3. Bảo vệ dữ liệu khi truyền và khi lưu
+### 6.3. Protecting Data in Transit and at Rest
 
-**Mã hóa khi truyền** (ví dụ TLS được cấu hình đúng) giúp bảo vệ dữ liệu trên đường truyền giữa các điểm cuối được xác minh. **Mã hóa khi lưu** có thể giảm thiệt hại khi thiết bị/lưu trữ bị truy cập trái phép, nhưng không ngăn được một tài khoản ứng dụng có đủ quyền đọc dữ liệu đã giải mã.
+**Encryption in transit** (such as properly configured TLS) protects data over the wire between verified endpoints. **Encryption at rest** reduces harm when storage/devices are accessed without authorization, yet does not stop an application account with sufficient privileges from reading decrypted data.
 
-Cần quan tâm đến **quản lý khóa**, phân quyền database và backup, quyền truy cập công cụ vận hành, vòng đời dữ liệu và thời gian lưu giữ. Trường hợp xử lý thông tin thanh toán, sức khỏe hoặc dữ liệu được quản lý đặc biệt phải theo chính sách và yêu cầu áp dụng của hệ thống.
+Pay attention to **key management**, database and backup permissions, ops-tool access rights, data lifecycles, and retention periods. Systems handling payment, health, or specially regulated data must comply with applicable policies and requirements.
 
-### 6.4. Log, trace và thông báo lỗi
+### 6.4. Logs, Traces, and Error Messages
 
-Log giúp điều tra sự cố nhưng cũng có thể thành nơi rò rỉ dữ liệu. Chẳng hạn, cách ghi sau chứa rủi ro:
+Logs aid incident investigation yet can become a data leak vector. For example, logging like this carries risk:
 
 ~~~java
-// Không nên: có thể đưa toàn bộ dữ liệu cá nhân/bí mật vào log.
+// Avoid: may put full personal data/secrets into logs.
 logger.info("Request body: {}", requestBody);
 logger.error("Provider response: {}", rawProviderResponse);
 ~~~
 
-Nên ghi những sự kiện có ích cho vận hành với thông tin **đã được lựa chọn**:
+Log events useful for operations with **selected** information instead:
 
 ~~~java
-// requestId là mã tương quan kỹ thuật; reasonCode là giá trị
-// do ứng dụng kiểm soát, không sao chép từ dữ liệu thô bên ngoài.
+// requestId is a technical correlation ID; reasonCode is an
+// application-controlled value, not copied from raw external data.
 logger.warn(
         "payment_failed requestId={} reasonCode={}",
         requestId,
@@ -249,103 +249,103 @@ logger.warn(
 );
 ~~~
 
-Giữ quyền xem log ở mức cần thiết; đặt thời gian lưu phù hợp, bảo vệ việc xuất/chia sẻ log và thực hiện xóa hoặc che dữ liệu khi chính sách yêu cầu. Cả `requestId` cũng có thể trở thành dữ liệu có khả năng liên kết với cá nhân nếu hệ thống lưu bảng đối chiếu; không nên mặc định nó hoàn toàn vô hại.
+Restrict log-viewing permissions to what is necessary; set appropriate retention periods, protect log exports/sharing, and delete or mask data when policy requires. Even `requestId` can become linkable to an individual if the system keeps a lookup table; do not assume it is inherently harmless.
 
-Tránh trả về stack trace, câu SQL, tên hạ tầng hoặc thông tin cấu hình cho client. Có thể trả **mã lỗi ổn định và mã yêu cầu**, đồng thời giữ chi tiết kỹ thuật cần thiết trong kênh log có kiểm soát.
+Avoid returning stack traces, SQL queries, infrastructure names, or config details to clients. Return a **stable error code and request ID**, while keeping necessary technical details inside controlled log channels.
 
-### 6.5. Thư viện, cấu hình và quyền vận hành
+### 6.5. Libraries, Configuration, and Operational Permissions
 
-Mã nguồn của ứng dụng có thể đúng nhưng vẫn bị ảnh hưởng bởi thư viện lỗi thời, cấu hình mặc định không an toàn, quyền database quá rộng hoặc secret bị dùng chung.
+Application source code may be sound yet still compromised by outdated libraries, insecure default configurations, overly broad database privileges, or shared secrets.
 
-Trong quá trình phát triển, cần xem xét phiên bản và nguồn gốc dependency, thông báo lỗ hổng có liên quan, cấu hình môi trường, chính sách cấp quyền, khả năng thu hồi thông tin xác thực và cơ chế kiểm soát triển khai. Sửa dependency cần kiểm tra tính tương thích; cập nhật phiên bản đơn thuần chưa chứng minh hệ thống an toàn.
+During development, review dependency versions and provenance, relevant vulnerability advisories, environment settings, permission policies, credential revocation readiness, and deployment controls. Updating dependencies requires compatibility checks; bumping versions alone does not prove the system is secure.
 
-## 7. Tình huống thực tế: API hỗ trợ khách hàng
+## 7. Real-World Scenario: Customer Support API
 
-Giả sử hệ thống cho phép nhân viên hỗ trợ tra cứu đơn để xử lý yêu cầu hoàn tiền. Cần xác định rõ **nhân viên nào** được truy cập **đơn nào** và **được xem những trường nào**.
+Suppose a system lets support agents look up orders to process refund requests. You must define clearly **which agents** can access **which orders** and **which fields they may view**.
 
-| Tình huống | Thiết kế dễ gây rủi ro | Hướng kiểm soát |
+| Scenario | Risk-prone design | Control direction |
 | --- | --- | --- |
-| Khách hàng thay `/orders/42` thành `/orders/43` | Chỉ kiểm tra đăng nhập | Kiểm tra quyền trên từng mã đơn, gắn với chủ sở hữu hoặc quyền được cấp |
-| Nhân viên hỗ trợ xem tất cả khách hàng | Chỉ cần vai trò `SUPPORT` là được xem toàn bộ | Giới hạn theo phạm vi nhiệm vụ, tenant, nhóm hoặc phiên xử lý hợp lệ |
-| API trả lại entity trực tiếp | Lộ địa chỉ, số điện thoại, trường nội bộ | Dùng DTO theo mục đích; quy định rõ từng trường được phép xuất |
-| Form cập nhật đơn cho client gửi `paid=true` | Ánh xạ toàn bộ JSON vào entity | Chỉ cho cập nhật các trường được phép; trạng thái thanh toán do luồng đáng tin quyết định |
-| Lỗi gọi cổng thanh toán | Log toàn bộ request/response của đối tác | Dùng mã tương quan và mã lỗi đã kiểm soát; hạn chế dữ liệu nhạy cảm |
-| Hệ thống phân quyền tạm thời không phản hồi | Mặc định cho truy cập để “không gián đoạn” | Từ chối hoặc dùng chính sách dự phòng an toàn đã được xác định trước |
+| Customer changes `/orders/42` to `/orders/43` | Checking login only | Check authorization per order ID, bound to owner or granted rights |
+| Support agent views all customers | Allowing any `SUPPORT` role to view everything | Scope by task assignment, tenant, team, or valid active ticket/session |
+| API returns database entity directly | Exposes address, phone number, internal fields | Use purpose-built DTOs; explicitly allowlist exportable fields |
+| Order update form lets client send `paid=true` | Binding entire JSON directly onto entity | Allow updating only permitted fields; payment status comes from trusted flows |
+| Payment gateway call fails | Logging full partner request/response | Use correlation IDs and controlled error codes; limit sensitive data |
+| Authorization service is temporarily unresponsive | Defaulting to allow access to "avoid disruption" | Deny by default or apply a pre-defined safe fallback policy |
 
-Trường hợp có quyền truy cập khẩn cấp phải là cơ chế **được thiết kế rõ**, có thời hạn, phê duyệt và truy vết phù hợp; không nên tạo “đường tắt” ẩn trong mã.
+Any emergency access capability must be an **explicitly designed mechanism** with expiration, approval, and proper audit trails; never build hidden "shortcuts" into code.
 
-## 8. Kiểm thử bảo mật và tiêu chí nghiệm thu
+## 8. Security Testing and Acceptance Criteria
 
-Kiểm thử bảo mật có thể bắt đầu từ hợp đồng chức năng thông thường, sau đó bổ sung các trường hợp bị từ chối và dữ liệu cần được bảo vệ. Một bộ tình huống tối thiểu cho chức năng “Xem đơn hàng”:
+Security testing can start from standard functional contracts and then add rejection scenarios and protected-data checks. A minimum test set for "View order":
 
-| Tình huống thử | Kết quả mong đợi |
+| Test scenario | Expected outcome |
 | --- | --- |
-| Người dùng đã xác thực mở đơn của mình | Thành công; chỉ có các trường đã được phép |
-| Người dùng đã xác thực mở đơn của người khác | Bị từ chối hoặc phản hồi không tồn tại theo thiết kế API; không trả dữ liệu đơn |
-| Không có phiên hoặc token hợp lệ | Không truy cập được dữ liệu; phản hồi xác thực đúng hợp đồng |
-| Người dùng cố gửi `ownerId` khác trong request | Không thay đổi danh tính dùng để xét quyền |
-| Input không đúng kiểu, vượt giới hạn hoặc chứa ký tự đặc biệt | Xử lý an toàn; không ghép vào câu SQL hay làm lộ chi tiết nội bộ |
-| Cơ chế kiểm tra quyền gặp lỗi | Từ chối theo chính sách an toàn; có sự kiện giám sát phù hợp |
-| Phản hồi lỗi ở API hoặc tích hợp bên ngoài | Không có token, mật khẩu, câu SQL, stack trace hoặc dữ liệu cá nhân không cần thiết |
-| Log khi thành công, thất bại và exception | Có thông tin chẩn đoán cần thiết nhưng không chứa payload nhạy cảm |
-| Thay đổi chính sách quyền | Các trường hợp truy cập hợp lệ và bị từ chối được kiểm tra hồi quy |
+| Authenticated user opens own order | Succeeds; returns only permitted fields |
+| Authenticated user opens another user's order | Denied or not-found response per API design; returns no order data |
+| Missing valid session or token | Cannot access data; authentication response matches contract |
+| User attempts sending a different `ownerId` in request | Does not alter identity used for authorization |
+| Malformed, out-of-bounds, or special-character input | Handled safely; not concatenated into SQL or leaking internals |
+| Authorization mechanism encounters an error | Denies per safe policy; emits appropriate monitoring event |
+| Error responses in API or external integration | No tokens, passwords, SQL queries, stack traces, or unnecessary personal data |
+| Logs on success, failure, and exception | Contains needed diagnostics without sensitive payloads |
+| Permission policy changes | Valid and denied access cases are regression-tested |
 
-Bổ sung các mức kiểm thử tùy nguy cơ:
+Layer additional testing proportional to risk:
 
-- **Unit test:** Kiểm tra quy tắc phân quyền và biến đổi dữ liệu có thể tách riêng; kiểm tra các nhánh bị từ chối.
-- **Integration test:** Xác minh điều kiện lọc theo chủ sở hữu/tenant và quyền của tài khoản database.
-- **API/end-to-end test:** Xác minh trạng thái HTTP, trường dữ liệu thực trả về, luồng đăng nhập và truy cập xuyên tài khoản.
-- **Review/công cụ tự động:** Xem xét mã nguồn, dependency, secret trong repository và cấu hình; điều tra các phát hiện thực sự liên quan đến ngữ cảnh.
-- **Đánh giá bảo mật chuyên sâu khi thích hợp:** Đối với luồng rủi ro cao, có thể cần kiểm thử xâm nhập được ủy quyền hoặc review độc lập theo quy trình của tổ chức.
+- **Unit tests:** Verify isolatable authorization rules and data transformations; test denied branches.
+- **Integration tests:** Verify owner/tenant filtering predicates and database account permissions.
+- **API / end-to-end tests:** Verify HTTP status codes, actual returned fields, login flows, and cross-account access attempts.
+- **Reviews / automated tooling:** Inspect source code, dependencies, secrets in repositories, and config; triage findings in actual context.
+- **In-depth security assessments when appropriate:** High-risk flows may require authorized penetration testing or independent review per organizational process.
 
-**Không nên lấy “có nhiều bài test” làm bằng chứng đủ.** Một ứng dụng có độ bao phủ dòng cao vẫn có thể không kiểm thử được việc một người đọc dữ liệu của người khác. Giá trị nằm ở chỗ kiểm thử bao phủ đúng ranh giới và kịch bản lạm dụng.
+**Do not treat "many tests exist" as sufficient evidence.** An application with high line coverage can still fail to test whether one user can read another user's data. Value lies in tests covering true boundaries and abuse scenarios.
 
-## 9. Bảo mật đi cùng khả năng hiểu và thay đổi mã
+## 9. Security Alongside Understandability and Modifiability
 
-Trong học phần Code Quality Fundamentals, bảo mật không đứng riêng khỏi tính dễ hiểu, dễ kiểm tra và dễ thay đổi.
+In Code Quality Fundamentals, security does not stand apart from understandability, testability, and modifiability.
 
-- **Mã dễ hiểu** giúp reviewer biết danh tính đến từ đâu, quyền được quyết định ở đâu và trường nào rời khỏi hệ thống. Logic phân quyền rải rác trong controller, service và template dễ gây bỏ sót.
-- **Mã dễ kiểm tra** cho phép thử truy cập trái phép, dữ liệu bất thường, sự cố xác thực và trạng thái lỗi mà không phải dựng quá nhiều phụ thuộc.
-- **Mã dễ thay đổi** giúp cập nhật chính sách quyền hoặc thời gian lưu giữ ở các thành phần có trách nhiệm rõ, giảm tình trạng vá một nơi mà quên nơi khác.
-- **Mã có thể quan sát** giúp điều tra sự cố bảo mật bằng sự kiện có cấu trúc, song vẫn tránh biến log thành kho chứa dữ liệu nhạy cảm.
+- **Understandable code** helps reviewers see where identity comes from, where access is decided, and which fields leave the system. Authorization logic scattered across controllers, services, and templates invites omissions.
+- **Testable code** lets you test unauthorized access, malformed inputs, auth failures, and error states without spinning up excessive dependencies.
+- **Modifiable code** allows updating permission policies or retention periods in components with clear ownership, reducing patch-one-place-miss-another bugs.
+- **Observable code** supports security incident investigation with structured events while avoiding turning logs into sensitive-data stores.
 
-Cần cân bằng hợp lý. Ví dụ, một lớp phân quyền được tái sử dụng có thể giảm trùng lặp, nhưng một cơ chế quá trừu tượng, khó lần theo cũng khiến người review khó xác nhận tài nguyên nào được cấp phép. Mục tiêu là **luồng quyết định quyền rõ ràng và có thể xác minh**, không phải số lượng lớp hoặc công cụ lớn nhất.
+Maintain sensible balance. For example, a reusable authorization class can reduce duplication, whereas an overly abstract, hard-to-trace mechanism makes it hard for reviewers to verify which resources are permitted. The goal is **a clear, verifiable authorization decision flow**, not maximizing class or tool counts.
 
-### Quy trình cải thiện từng bước
+### Step-by-Step Improvement Process
 
-1. Chọn một luồng truy cập dữ liệu quan trọng, chẳng hạn “Xem đơn hàng”.
-2. Vẽ đường đi dữ liệu qua request, xác thực, service, repository, phản hồi và log.
-3. Xác định tài sản, đối tượng được phép, trường dữ liệu thực sự cần trả về và những điểm vượt ranh giới tin cậy.
-4. Kiểm tra mã ở từng điểm: quyết định quyền có dựa vào dữ liệu client không; repository có lọc theo phạm vi không; phản hồi có thừa trường không?
-5. Sửa từng phần có thể xác minh: ràng buộc quyền trên truy vấn, tách DTO, lọc log, bổ sung các bài kiểm thử bị từ chối.
-6. Đánh giá sau thay đổi bằng kết quả kiểm thử, khả năng review và mức độ quan sát sự kiện; tiếp tục cập nhật theo rủi ro thực tế.
+1. Pick a critical data-access flow, such as "View order."
+2. Trace the data path across request, authentication, service, repository, response, and logs.
+3. Identify assets, authorized subjects, fields truly needed in the response, and trust-boundary crossings.
+4. Inspect code at each point: do access decisions rely on client data; does the repository filter by scope; does the response include extra fields?
+5. Fix each verifiable part: bind access checks in queries, extract DTOs, filter logs, add denied-access tests.
+6. Re-evaluate after changes via test results, reviewability, and event observability; keep iterating according to real risk.
 
-## 10. Những ngộ nhận thường gặp
+## 10. Common Misconceptions
 
-**“Đã đăng nhập thì đủ an toàn.”** Đăng nhập chỉ xác định danh tính; vẫn cần xem quyền trên từng hành động và tài nguyên.
+**"Logged in means secure enough."** Login only identifies who the user is; you still must check permissions for each action and resource.
 
-**“Frontend đã ẩn nút, người dùng không thể thao tác.”** Client do người dùng kiểm soát; điều kiện an toàn phải được xác minh tại backend.
+**"The frontend hid the button, so users cannot perform the action."** Clients are controlled by users; security conditions must be enforced on the backend.
 
-**“Đã dùng HTTPS thì dữ liệu an toàn mọi nơi.”** TLS bảo vệ đường truyền trong phạm vi kết nối, không kiểm soát việc hệ thống lưu, log hoặc chia sẻ dữ liệu sau khi nhận.
+**"Using HTTPS means data is safe everywhere."** TLS protects data in transit over the connection, not how the system stores, logs, or shares data after receiving it.
 
-**“Mã hóa dữ liệu là không cần phân quyền.”** Ứng dụng có khóa giải mã hoặc quyền truy vấn vẫn có thể trả dữ liệu cho sai đối tượng nếu thiếu authorization.
+**"Encrypting data removes the need for authorization."** An application holding decryption keys or query access can still return data to the wrong subject without authorization.
 
-**“Chỉ cần che số điện thoại là bảo vệ được dữ liệu.”** Masking giảm thông tin hiển thị trong một ngữ cảnh, nhưng dữ liệu gốc vẫn cần giới hạn quyền, thời gian lưu và mục đích sử dụng.
+**"Masking phone numbers protects the data."** Masking reduces displayed info in one context, yet underlying data still needs access restrictions, retention limits, and purpose controls.
 
-**“Không có cảnh báo từ công cụ quét nghĩa là không có lỗ hổng.”** Công cụ chỉ phát hiện một số mẫu; lỗi phân quyền theo nghiệp vụ thường đòi hỏi hiểu logic hệ thống.
+**"No alerts from scanners means no vulnerabilities."** Tools only catch certain patterns; business-logic authorization flaws typically require understanding system logic.
 
-**“Ghi toàn bộ request để điều tra là tốt nhất.”** Ghi quá mức có thể làm lộ token và dữ liệu cá nhân; sự kiện có cấu trúc và chọn lọc thường hữu ích hơn.
+**"Logging entire requests is best for debugging."** Over-logging can expose tokens and personal data; structured, selective events are usually far more useful.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Một API yêu cầu token hợp lệ nhưng cho phép đọc đơn hàng theo ID bất kỳ. Vấn đề nằm ở xác thực hay phân quyền? Cần kiểm soát ở đâu?
-2. Vì sao trả trực tiếp đối tượng database từ controller có thể nguy hiểm ngay cả khi đã kiểm tra quyền của người yêu cầu?
-3. Có thể dùng `PreparedStatement` để thay thế kiểm tra quyền sở hữu đơn hàng không? Hãy phân biệt hai mục tiêu bảo vệ.
-4. Nếu hệ thống dùng TLS và mã hóa database nhưng ghi body chứa token vào log, rủi ro nào vẫn tồn tại?
-5. Nêu một ví dụ về dữ liệu cần thiết cho chức năng, một dữ liệu có thể loại bỏ khỏi phản hồi và một bí mật tuyệt đối không nên trả về.
-6. Điều gì nên xảy ra khi dịch vụ kiểm tra phân quyền không khả dụng? Cần thiết kế kiểm thử thế nào để xác nhận quyết định đó?
-7. Khi đổi chính sách giữ dữ liệu từ nhiều năm xuống thời hạn ngắn hơn, những nơi nào ngoài bảng dữ liệu chính cần được rà soát?
+1. An API requires a valid token yet allows reading any order by arbitrary ID. Is the issue authentication or authorization? Where should controls be placed?
+2. Why can returning a database entity directly from a controller be dangerous even after checking the requester's permissions?
+3. Can `PreparedStatement` replace order-ownership authorization checks? Distinguish the two protection goals.
+4. If a system uses TLS and database encryption yet logs request bodies containing tokens, what risk remains?
+5. Give one example of data needed for functionality, one piece of data removable from the response, and one secret that must never be returned.
+6. What should happen when the authorization service is unavailable? How would you design tests to confirm that decision?
+7. When shortening data retention from several years to a shorter period, which places besides the primary database table must be reviewed?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Bảo mật là thuộc tính chất lượng có thể kiểm tra được trong thiết kế và mã nguồn.** Hãy bắt đầu từ dữ liệu cần bảo vệ, xác định ai được phép làm gì, đặt kiểm soát tại ranh giới tin cậy, giảm lượng dữ liệu đi qua mỗi bước và kiểm tra cả các trường hợp bị từ chối. Một hệ thống đáng tin cậy cần bảo vệ dữ liệu khi mọi thứ chạy đúng và vẫn duy trì quyết định an toàn khi gặp đầu vào xấu, yêu cầu không hợp lệ hoặc lỗi phụ thuộc.
+**Security is a testable quality attribute in design and source code.** Start from the data to protect, define who may do what, enforce controls at trust boundaries, minimize data flowing through each step, and test denied cases as well. A reliable system must protect data when everything works properly and maintain safe decisions under bad inputs, unauthorized requests, or dependency failures.

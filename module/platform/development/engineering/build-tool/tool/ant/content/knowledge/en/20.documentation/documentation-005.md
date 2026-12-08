@@ -1,30 +1,30 @@
-# Tổ chức báo cáo kiểm thử, chất lượng mã và tài liệu API
+# Organizing Test Reports, Code Quality Reports, and API Documentation
 
-Một quy trình build Java hoàn chỉnh không chỉ tạo ra các tệp `.class` hoặc JAR. Nhóm phát triển còn cần biết test nào đã chạy, test nào thất bại, mã nguồn có vi phạm quy tắc chất lượng hay không và API công khai của dự án gồm những lớp, phương thức nào.
+A complete Java build workflow produces more than `.class` files or JARs. Development teams also need to know which tests ran, which tests failed, whether the source code violates quality rules, and which classes and methods belong to the project's public API.
 
-Apache Ant có thể điều phối toàn bộ quy trình này bằng các target riêng. Các công cụ kiểm thử và phân tích mã tạo báo cáo theo định dạng máy đọc được hoặc định dạng dành cho con người; task `javadoc` tạo tài liệu API từ comment trong mã nguồn. Khi đặt các đầu ra vào một cấu trúc thư mục nhất quán, lập trình viên và hệ thống CI có thể tìm, lưu trữ và so sánh kết quả giữa các lần build.
+Apache Ant can orchestrate this entire workflow through dedicated targets. Testing and code analysis tools generate reports in machine-readable or human-readable formats; the `javadoc` task generates API documentation from comments in the source code. Placing these outputs in a consistent directory structure enables developers and CI systems to locate, archive, and compare results across builds.
 
-Bài học tập trung vào ba nhóm đầu ra:
+This lesson focuses on three output categories:
 
-- **Báo cáo kiểm thử:** kết quả test dạng XML và HTML.
-- **Báo cáo chất lượng mã:** kết quả kiểm tra quy tắc mã nguồn và phân tích bytecode.
-- **Tài liệu API:** trang HTML được tạo từ Javadoc của các package và thành phần công khai.
+- **Test reports:** test results in XML and HTML formats.
+- **Code quality reports:** source-rule inspection and bytecode analysis results.
+- **API documentation:** HTML pages generated from Javadoc for packages and public components.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế cấu trúc thư mục báo cáo và tài liệu trong dự án Ant.
-- Tạo báo cáo JUnit XML và tổng hợp thành HTML.
-- Tích hợp Checkstyle, PMD hoặc SpotBugs vào target Ant.
-- Tạo Javadoc bằng task `<javadoc>`.
-- Tổ chức target `test`, `reports`, `quality`, `javadocs` và `verify`.
-- Phân biệt lỗi kiểm thử, vi phạm quy tắc chất lượng và lỗi tạo tài liệu.
-- Chuẩn bị các tệp đầu ra để CI lưu trữ như build artifacts.
+- Design a directory structure for reports and documentation in an Ant project.
+- Generate JUnit XML reports and aggregate them into HTML.
+- Integrate Checkstyle, PMD, or SpotBugs into Ant targets.
+- Generate Javadoc using the `<javadoc>` task.
+- Organize `test`, `reports`, `quality`, `javadocs`, and `verify` targets.
+- Distinguish test failures, quality rule violations, and documentation generation errors.
+- Prepare output files for CI archiving as build artifacts.
 
-## 1. Vì sao cần tổ chức báo cáo?
+## 1. Why Organize Reports?
 
-Nếu mọi công cụ đều ghi kết quả vào thư mục gốc dự án, sau một thời gian thư mục sẽ có nhiều tệp không liên quan: XML test, log, báo cáo HTML, tệp phân tích tĩnh và tài liệu API. Việc này gây khó khăn khi tìm kết quả của một lần build, dọn dẹp đầu ra cũ hoặc cấu hình CI để tải báo cáo.
+If every tool writes its outputs into the project root directory, over time the root fills with unrelated files: test XMLs, logs, HTML reports, static analysis files, and API docs. This makes it harder to locate results from a single build, clean stale outputs, or configure CI to collect reports.
 
-Nên phân loại đầu ra theo mục đích. Ví dụ:
+Outputs should be categorized by purpose. Example:
 
 ```text
 project/
@@ -50,36 +50,36 @@ project/
         └── api/
 ```
 
-Ý nghĩa:
+Meaning:
 
-| Thư mục | Nội dung |
+| Directory | Contents |
 |---|---|
-| `build/classes` | Bytecode của mã nguồn ứng dụng. |
-| `build/test-classes` | Bytecode của mã nguồn kiểm thử. |
-| `build/reports/tests/xml` | Báo cáo test dạng XML, thuận tiện cho CI và công cụ tổng hợp. |
-| `build/reports/tests/html` | Báo cáo test dạng HTML để người phát triển đọc. |
-| `build/reports/checkstyle` | Kết quả kiểm tra quy tắc và định dạng mã nguồn. |
-| `build/reports/pmd` | Kết quả phân tích các mẫu code có rủi ro hoặc khó bảo trì. |
-| `build/reports/spotbugs` | Kết quả phân tích bytecode để tìm lỗi tiềm ẩn. |
-| `build/reports/coverage` | Báo cáo độ bao phủ kiểm thử nếu dự án cấu hình công cụ coverage. |
-| `build/docs/api` | Tài liệu API HTML được tạo bằng Javadoc. |
+| `build/classes` | Bytecode of application source code. |
+| `build/test-classes` | Bytecode of test source code. |
+| `build/reports/tests/xml` | Test reports in XML format, convenient for CI and aggregation tools. |
+| `build/reports/tests/html` | Test reports in HTML format for developers to read. |
+| `build/reports/checkstyle` | Source-code convention and formatting check results. |
+| `build/reports/pmd` | Analysis results for risky or hard-to-maintain code patterns. |
+| `build/reports/spotbugs` | Bytecode analysis results identifying potential bugs. |
+| `build/reports/coverage` | Test coverage reports if the project configures a coverage tool. |
+| `build/docs/api` | HTML API documentation generated by Javadoc. |
 
-Các thư mục này là đầu ra có thể tạo lại. Vì vậy, target `clean` thường xóa `build`, còn mã nguồn, cấu hình công cụ và tài liệu viết tay nằm ngoài thư mục đó.
+These directories contain reproducible outputs. Consequently, the `clean` target usually deletes `build`, while source code, tool configurations, and handwritten documentation remain outside that directory.
 
-## 2. Tổ chức báo cáo kiểm thử
+## 2. Organizing Test Reports
 
-Báo cáo test thường có hai dạng chính:
+Test reports typically take two main forms:
 
-- **XML:** cấu trúc dữ liệu để CI đọc, đếm số test, xác định test lỗi và hiển thị kết quả.
-- **HTML:** trang tổng hợp để lập trình viên xem nhanh test nào chạy, test nào thất bại và thông báo lỗi.
+- **XML:** structured data for CI to parse, count tests, identify failed tests, and render results.
+- **HTML:** summary pages for developers to quickly see which tests ran, which failed, and error messages.
 
-Không nên chỉ dựa vào thông báo cuối cùng trên terminal. Khi test thất bại, báo cáo XML giúp giữ lại thông tin có cấu trúc, còn HTML giúp điều tra thuận tiện hơn.
+Do not rely solely on final terminal output. When tests fail, XML reports preserve structured details, while HTML reports make investigation easier.
 
-### 2.1. Tạo báo cáo XML từ JUnit Platform
+### 2.1. Generating XML Reports from JUnit Platform
 
-Nếu dự án dùng JUnit 5 và task Ant `<junitlauncher>`, có thể dùng listener `legacy-xml` để tạo báo cáo XML theo định dạng tương thích với hệ thống báo cáo JUnit truyền thống.
+If the project uses JUnit 5 and Ant's `<junitlauncher>` task, you can use the `legacy-xml` listener to produce XML reports in a format compatible with traditional JUnit reporting systems.
 
-Ví dụ target:
+Example target:
 
 ```xml
 <property name="test.xml.dir" location="build/reports/tests/xml" />
@@ -105,19 +105,19 @@ Ví dụ target:
 </target>
 ```
 
-Trong ví dụ:
+In the example:
 
-- `outputDir` chỉ định nơi ghi đầu ra của task.
-- `printSummary="true"` hiển thị tóm tắt trên terminal.
-- `haltOnFailure="true"` làm build thất bại nếu có test thất bại.
-- Listener `legacy-xml` tạo báo cáo XML cho test được chạy.
-- `sendSysOut` và `sendSysErr` yêu cầu đưa nội dung stdout/stderr vào báo cáo tương ứng.
+- `outputDir` specifies where the task writes its outputs.
+- `printSummary="true"` prints a summary to the terminal.
+- `haltOnFailure="true"` fails the build if any test fails.
+- The `legacy-xml` listener writes XML reports for executed tests.
+- `sendSysOut` and `sendSysErr` include stdout/stderr output in the respective reports.
 
-Task `<junitlauncher>` có từ Ant 1.10.3. Cấu hình listener và các thuộc tính đầu ra cần tương thích với phiên bản Ant đang dùng. Classpath của task phải có JUnit Platform Launcher và engine phù hợp, chẳng hạn Jupiter Engine.
+The `<junitlauncher>` task is available starting in Ant 1.10.3. Listener configurations and output attributes must be compatible with your Ant version. The task's classpath must include JUnit Platform Launcher and the appropriate engine, such as Jupiter Engine.
 
-### 2.2. Tổng hợp XML thành HTML bằng `junitreport`
+### 2.2. Aggregating XML into HTML with `junitreport`
 
-Task `<junitreport>` của Ant có thể đọc các báo cáo XML theo định dạng JUnit và tạo báo cáo HTML tổng hợp.
+Ant's `<junitreport>` task reads JUnit-formatted XML reports and generates an aggregated HTML report.
 
 ```xml
 <property name="test.xml.dir" location="build/reports/tests/xml" />
@@ -135,38 +135,38 @@ Task `<junitreport>` của Ant có thể đọc các báo cáo XML theo định 
 </target>
 ```
 
-`fileset` xác định các XML cần tổng hợp. Phần tử `<report>` chỉ định định dạng và thư mục HTML đầu ra. Có thể chọn `format="frames"` hoặc `format="noframes"` tùy cách muốn hiển thị.
+`fileset` selects the XML files to aggregate. The `<report>` element specifies the output format and target HTML directory. You can choose `format="frames"` or `format="noframes"` depending on the desired presentation.
 
-Kết quả thường có trang tổng hợp và các trang chi tiết. Khi mở HTML, người đọc có thể xem số lượng test, test thất bại và thông tin lỗi được ghi trong XML.
+The result typically includes an overview page and detail pages. Opening the HTML lets readers inspect test counts, failures, and error details recorded in the XML.
 
-`junitreport` chỉ tổng hợp các báo cáo XML phù hợp với định dạng mà task hiểu. Nếu test runner tạo một định dạng XML khác, cần dùng bộ chuyển đổi hoặc listener phù hợp trước khi đưa vào task.
+`junitreport` only aggregates XML reports matching the format understood by the task. If a test runner produces a different XML format, use a compatible converter or listener before passing files to the task.
 
-### 2.3. Dùng báo cáo XML trong CI
+### 2.3. Using XML Reports in CI
 
-CI thường cần đường dẫn cố định để thu thập báo cáo. Vì vậy, nên giữ quy ước tên và thư mục ổn định:
+CI systems usually require fixed paths to collect reports. Therefore, keep naming and directory conventions stable:
 
 ```text
 build/reports/tests/xml/TEST-com.example.CalculatorTest.xml
 build/reports/tests/html/index.html
 ```
 
-Không nên đặt báo cáo theo thư mục tạm của từng lần chạy nếu hệ thống CI không biết nơi lấy chúng. Với mỗi lần build, có thể lưu cả XML và HTML như artifacts:
+Avoid putting reports into per-run temporary directories if CI does not know where to fetch them. For each build, you can archive both XML and HTML as artifacts:
 
-- XML dùng để hiển thị kết quả test trong giao diện CI.
-- HTML dùng để mở chi tiết khi điều tra.
-- Log build giúp xác định lỗi xảy ra ở bước nào.
+- XML is used to display test results in the CI UI.
+- HTML is used to open detailed breakdowns during investigation.
+- Build logs help pinpoint which step encountered an error.
 
-Nếu build thất bại, hãy bảo đảm pipeline vẫn thu thập báo cáo đã tạo trước khi bước thất bại kết thúc job. Cách cấu hình cụ thể phụ thuộc vào nền tảng CI.
+If the build fails, make sure the pipeline still collects reports generated before the failing step ended the job. Specific configuration details depend on the CI platform.
 
-## 3. Kiểm tra chất lượng mã bằng Checkstyle
+## 3. Checking Code Quality with Checkstyle
 
-Checkstyle phân tích mã nguồn Java theo các quy tắc đã cấu hình. Công cụ thường được dùng để kiểm tra quy ước đặt tên, import, khoảng trắng, độ dài dòng, cấu trúc mã và một số quy tắc thiết kế.
+Checkstyle analyzes Java source code against configured rules. It is commonly used to enforce naming conventions, imports, whitespace, line length, code structure, and certain design rules.
 
-Checkstyle tập trung vào mã nguồn và quy tắc style. Nó không thay thế compiler, unit test hoặc công cụ phân tích bytecode.
+Checkstyle focuses on source code and style rules. It does not replace the compiler, unit tests, or bytecode analysis tools.
 
-### 3.1. Cấu hình Checkstyle
+### 3.1. Configuring Checkstyle
 
-Tạo tệp `config/checkstyle.xml` để mô tả bộ quy tắc. Ví dụ đơn giản:
+Create `config/checkstyle.xml` to describe the rule set. Simple example:
 
 ```xml
 <?xml version="1.0"?>
@@ -190,11 +190,11 @@ Tạo tệp `config/checkstyle.xml` để mô tả bộ quy tắc. Ví dụ đơ
 </module>
 ```
 
-Đây là cấu hình minh họa. Dự án thực tế nên thống nhất quy tắc với nhóm phát triển và chọn các module tương thích với phiên bản Checkstyle đang sử dụng.
+This is an illustrative configuration. Real projects should agree on rules across the development team and choose modules compatible with the installed Checkstyle version.
 
-### 3.2. Khai báo task Checkstyle trong Ant
+### 3.2. Declaring the Checkstyle Task in Ant
 
-Checkstyle cung cấp task Ant. Cần đưa JAR Checkstyle và các dependency cần thiết lên classpath của task, sau đó đăng ký task bằng tệp resource đi kèm bản phân phối:
+Checkstyle provides an Ant task. Place the Checkstyle JAR and required dependencies on the task's classpath, then register the task using the resource file included in the distribution:
 
 ```xml
 <path id="checkstyle.classpath">
@@ -207,7 +207,7 @@ Checkstyle cung cấp task Ant. Cần đưa JAR Checkstyle và các dependency c
          classpathref="checkstyle.classpath" />
 ```
 
-Sau khi task đã được đăng ký, tạo target kiểm tra:
+Once the task is registered, create a check target:
 
 ```xml
 <target name="checkstyle" depends="init">
@@ -225,35 +225,35 @@ Sau khi task đã được đăng ký, tạo target kiểm tra:
 </target>
 ```
 
-Task quét các tệp Java trong `src/main/java`, hiển thị kết quả dạng plain và ghi XML vào thư mục báo cáo.
+The task scans Java files under `src/main/java`, outputs plain-text results, and writes XML to the reports directory.
 
-`failOnViolation="false"` phù hợp khi nhóm đang đưa Checkstyle vào dự án và muốn tạo báo cáo trước khi bật quality gate nghiêm ngặt. Khi quy tắc đã ổn định, có thể dùng `failOnViolation="true"` để làm build thất bại nếu có vi phạm.
+`failOnViolation="false"` is suitable when a team is introducing Checkstyle to a project and wants to generate reports before turning on a strict quality gate. Once rules stabilize, you can switch to `failOnViolation="true"` to fail the build when violations occur.
 
-### 3.3. Báo cáo và quality gate
+### 3.3. Reporting vs. Quality Gates
 
-Nên phân biệt hai mục tiêu:
+Distinguish between two goals:
 
-- **Thu thập thông tin:** tạo báo cáo để nhóm biết các vi phạm hiện có.
-- **Chặn build:** làm build thất bại nếu có vi phạm vượt ngưỡng chính sách.
+- **Collecting information:** generating reports so the team sees existing violations.
+- **Blocking the build:** failing the build if violations exceed policy thresholds.
 
-Một nhóm có thể bắt đầu bằng cách ghi nhận báo cáo nhưng chưa chặn build, sau đó sửa dần mã cũ và bật `failOnViolation`. Không nên âm thầm bỏ qua lỗi của task; `failOnViolation` kiểm soát việc vi phạm quy tắc ảnh hưởng đến kết quả build như thế nào.
+A team can start by collecting reports without blocking builds, gradually clean up legacy code, and then enable `failOnViolation`. Do not silently ignore task failures; `failOnViolation` controls how rule violations affect the build outcome.
 
-## 4. Phân tích mẫu code bằng PMD
+## 4. Analyzing Code Patterns with PMD
 
-PMD phân tích mã nguồn để tìm các mẫu có thể gây lỗi, khó bảo trì hoặc không cần thiết. Ví dụ, một số quy tắc có thể phát hiện biến không được sử dụng, điều kiện phức tạp, code trùng lặp hoặc cấu trúc điều khiển đáng ngờ.
+PMD analyzes source code to find patterns that may cause bugs, hinder maintainability, or are unnecessary. For instance, certain rules detect unused variables, overly complex conditions, duplicated code, or questionable control structures.
 
-PMD và Checkstyle có vùng chức năng giao nhau nhưng trọng tâm khác nhau:
+PMD and Checkstyle have overlapping areas, yet their focuses differ:
 
-| Công cụ | Trọng tâm |
+| Tool | Focus |
 |---|---|
-| Checkstyle | Quy ước, cấu trúc và phong cách mã nguồn. |
-| PMD | Mẫu code có vấn đề, độ phức tạp và các quy tắc thiết kế/lập trình. |
+| Checkstyle | Source conventions, structure, and coding style. |
+| PMD | Problematic code patterns, complexity, and design/programming rules. |
 
-### 4.1. Ruleset của PMD
+### 4.1. PMD Rulesets
 
-PMD sử dụng ruleset để xác định quy tắc cần chạy. Ví dụ, có thể dùng ruleset Java quickstart đi kèm bản phân phối hoặc tạo ruleset riêng cho dự án.
+PMD uses rulesets to define which rules run. For example, you can use the quickstart Java ruleset shipped with the distribution or create a project-specific ruleset.
 
-Ví dụ khung ruleset:
+Example ruleset skeleton:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -270,11 +270,11 @@ Ví dụ khung ruleset:
 </ruleset>
 ```
 
-Ruleset này tham chiếu các nhóm quy tắc có sẵn. Tùy phiên bản PMD, tên category và ruleset có thể thay đổi; hãy dùng tài liệu đúng phiên bản đang cài.
+This ruleset references built-in rule categories. Depending on the PMD version, category and ruleset names may change; consult the documentation for the exact version installed.
 
-### 4.2. Gọi PMD CLI từ Ant
+### 4.2. Invoking PMD CLI from Ant
 
-PMD có thể được chạy như công cụ dòng lệnh. Cách này giúp buildfile không phụ thuộc vào một task Ant cụ thể của PMD:
+PMD can be executed as a command-line tool. This keeps the buildfile independent of a PMD-specific Ant task:
 
 ```xml
 <target name="pmd" depends="init">
@@ -294,31 +294,31 @@ PMD có thể được chạy như công cụ dòng lệnh. Cách này giúp bui
 </target>
 ```
 
-Ví dụ dùng cú pháp CLI của các phiên bản PMD hiện đại. Máy chạy Ant cần có lệnh `pmd` trên `PATH`, hoặc có thể đặt `executable` thành đường dẫn tuyệt đối đến script PMD trong thư mục cài đặt.
+The example uses the CLI syntax of modern PMD versions. The machine running Ant must have the `pmd` command on `PATH`, or you can set `executable` to the absolute path of the PMD script in its installation directory.
 
-Nếu dự án dùng phiên bản PMD cũ, cú pháp CLI có thể khác. Hãy kiểm tra `pmd --help` và tài liệu phiên bản cài đặt trước khi đưa lệnh vào buildfile.
+If the project uses an older PMD version, the CLI syntax may differ. Check `pmd --help` and the documentation for your installed version before putting the command into the buildfile.
 
-### 4.3. Kiểm soát kết quả PMD
+### 4.3. Controlling PMD Output
 
-PMD có thể tạo XML, HTML hoặc định dạng khác tùy phiên bản và formatter. XML phù hợp để CI phân tích; HTML thuận tiện khi đọc thủ công.
+PMD can produce XML, HTML, or other formats depending on the version and formatter. XML is suitable for CI parsing; HTML is convenient for manual reading.
 
-Không nên bật mọi quy tắc mà không xem xét bối cảnh dự án. Một số quy tắc có thể tạo cảnh báo không phù hợp với kiến trúc hoặc quy ước hiện tại. Hãy chọn ruleset có chủ đích và xử lý cảnh báo theo mức độ ưu tiên.
+Avoid enabling every rule without considering project context. Some rules may emit warnings that do not fit the current architecture or conventions. Select rulesets intentionally and address warnings by priority.
 
-## 5. Phân tích bytecode bằng SpotBugs
+## 5. Analyzing Bytecode with SpotBugs
 
-SpotBugs phân tích bytecode Java đã biên dịch để tìm các mẫu có khả năng gây lỗi. Khác với Checkstyle và PMD thường phân tích mã nguồn, SpotBugs làm việc với các lớp `.class`.
+SpotBugs analyzes compiled Java bytecode to detect bug-prone patterns. Unlike Checkstyle and PMD, which typically analyze source code, SpotBugs operates on `.class` files.
 
-SpotBugs có thể phát hiện các vấn đề như:
+SpotBugs can detect issues such as:
 
-- Sử dụng tham chiếu null theo cách có rủi ro.
-- Lỗi so sánh chuỗi hoặc đối tượng.
-- Quên đóng tài nguyên trong một số mẫu code.
-- Đồng bộ hóa hoặc truy cập dữ liệu không an toàn.
-- Một số lỗi logic phổ biến trong bytecode.
+- Risky usage of null references.
+- String or object comparison mistakes.
+- Forgetting to close resources in certain code patterns.
+- Unsafe synchronization or data access.
+- Common logic mistakes in bytecode.
 
-### 5.1. Đăng ký task SpotBugs
+### 5.1. Registering the SpotBugs Task
 
-SpotBugs có task Ant riêng. Cần cài bản phân phối SpotBugs và đưa thư viện task cùng các thư viện cần thiết vào classpath:
+SpotBugs provides its own Ant task. Install the SpotBugs distribution and place its task library and required libraries on the classpath:
 
 ```xml
 <path id="spotbugs.classpath">
@@ -332,11 +332,11 @@ SpotBugs có task Ant riêng. Cần cài bản phân phối SpotBugs và đưa t
          classpathref="spotbugs.classpath" />
 ```
 
-Tên thư mục và cách phân phối JAR phụ thuộc bản cài đặt SpotBugs. Hãy bảo đảm task có thể nạp đủ các dependency của bản SpotBugs đã chọn.
+Directory names and JAR packaging depend on the SpotBugs distribution. Ensure the task can load all dependencies of the chosen SpotBugs release.
 
-### 5.2. Chạy SpotBugs trên lớp đã biên dịch
+### 5.2. Running SpotBugs on Compiled Classes
 
-Ví dụ target:
+Example target:
 
 ```xml
 <target name="spotbugs" depends="compile">
@@ -353,27 +353,27 @@ Ví dụ target:
 </target>
 ```
 
-Trong ví dụ:
+In the example:
 
-- `home` chỉ thư mục cài đặt SpotBugs.
-- `output="xml"` yêu cầu báo cáo dạng XML.
-- `outputFile` chỉ định tệp báo cáo.
-- `effort` điều chỉnh mức độ phân tích.
-- `reportLevel` điều chỉnh mức độ cảnh báo được đưa vào báo cáo.
-- `<class>` chỉ vị trí bytecode cần phân tích.
-- `<sourcePath>` cung cấp đường dẫn mã nguồn để báo cáo có thể hiển thị vị trí dễ hiểu hơn.
+- `home` points to the SpotBugs installation directory.
+- `output="xml"` requests an XML-formatted report.
+- `outputFile` specifies the report file path.
+- `effort` adjusts analysis thoroughness.
+- `reportLevel` adjusts the minimum severity level included in the report.
+- `<class>` specifies the location of bytecode to analyze.
+- `<sourcePath>` provides source paths so the report can display clearer locations.
 
-Cú pháp task và các thuộc tính có thể thay đổi theo phiên bản SpotBugs. Hãy dùng tài liệu Ant task đi kèm bản cài đặt. SpotBugs cần đầu ra biên dịch trước đó, nên target `spotbugs` phụ thuộc vào `compile`.
+Task syntax and attributes may vary across SpotBugs versions. Refer to the Ant task documentation shipped with your installation. SpotBugs requires prior compilation outputs, so the `spotbugs` target depends on `compile`.
 
-### 5.3. Phân biệt SpotBugs với kiểm thử
+### 5.3. Distinguishing SpotBugs from Testing
 
-SpotBugs không thực thi unit test và không chứng minh chương trình đúng. Nó phân tích các mẫu bytecode có rủi ro. Một cảnh báo cần được lập trình viên xem xét trong ngữ cảnh mã nguồn; không phải mọi cảnh báo đều là lỗi có thể tái hiện, và việc không có cảnh báo cũng không bảo đảm chương trình không có bug.
+SpotBugs does not execute unit tests and does not prove program correctness. It analyzes risky bytecode patterns. Warnings should be reviewed by developers in the context of the source code; not every warning is a reproducible bug, and zero warnings do not guarantee bug-free software.
 
-## 6. Tạo tài liệu API bằng task `<javadoc>`
+## 6. Generating API Documentation with the `<javadoc>` Task
 
-Javadoc tạo tài liệu HTML từ comment đặc biệt trong mã nguồn Java. Tài liệu API giúp người dùng thư viện hiểu package, lớp, constructor, phương thức, tham số, giá trị trả về và ngoại lệ.
+Javadoc generates HTML documentation from special comments in Java source code. API documentation helps library consumers understand packages, classes, constructors, methods, parameters, return values, and exceptions.
 
-Ví dụ comment Javadoc:
+Example Javadoc comment:
 
 ```java
 package com.example;
@@ -396,11 +396,11 @@ public class Calculator {
 }
 ```
 
-Comment bắt đầu bằng `/**` là Javadoc comment. Các tag như `@param` và `@return` mô tả hợp đồng sử dụng phương thức.
+Comments starting with `/**` are Javadoc comments. Tags such as `@param` and `@return` describe the method's usage contract.
 
-### 6.1. Tạo tài liệu bằng task `javadoc`
+### 6.1. Generating Documentation with the `javadoc` Task
 
-Task `<javadoc>` gọi công cụ Javadoc của JDK:
+The `<javadoc>` task invokes the JDK's Javadoc tool:
 
 ```xml
 <property name="src.dir" location="src/main/java" />
@@ -426,30 +426,30 @@ Task `<javadoc>` gọi công cụ Javadoc của JDK:
 </target>
 ```
 
-Các thuộc tính quan trọng:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `destdir` | Thư mục chứa tài liệu HTML được tạo. |
-| `sourcepath` | Thư mục gốc chứa mã nguồn Java. |
-| `packagenames` | Các package cần tạo tài liệu. |
-| `encoding` | Encoding của mã nguồn đầu vào. |
-| `docencoding` | Encoding dùng để ghi các tệp tài liệu. |
-| `charset` | Charset được khai báo trong trang HTML. |
-| `windowtitle` | Tiêu đề cửa sổ/trình duyệt. |
-| `doctitle` | Tiêu đề hiển thị trong trang tài liệu. |
-| `author` | Đưa thông tin `@author` vào tài liệu. |
-| `version` | Đưa thông tin `@version` vào tài liệu. |
-| `use` | Tạo trang sử dụng API. |
-| `failonerror` | Làm build thất bại nếu Javadoc gặp lỗi. |
+| `destdir` | Directory holding generated HTML documentation. |
+| `sourcepath` | Root directory containing Java source code. |
+| `packagenames` | Packages to document. |
+| `encoding` | Encoding of input source code. |
+| `docencoding` | Encoding used to write documentation files. |
+| `charset` | Charset declared in HTML pages. |
+| `windowtitle` | Browser window/tab title. |
+| `doctitle` | Title displayed on the documentation page. |
+| `author` | Include `@author` information in documentation. |
+| `version` | Include `@version` information in documentation. |
+| `use` | Generate API usage pages. |
+| `failonerror` | Fail the build if Javadoc encounters errors. |
 
-Phần tử `<link>` liên kết tài liệu API của dự án với tài liệu Java SE bên ngoài. URL phải trỏ đến phiên bản Javadoc phù hợp với mức Java mà dự án sử dụng.
+The `<link>` element links the project's API documentation to external Java SE documentation. The URL must point to the Javadoc version matching the Java level used by the project.
 
-### 6.2. Chọn package và phạm vi truy cập
+### 6.2. Selecting Packages and Access Scope
 
-Javadoc có thể tạo tài liệu cho các thành phần công khai hoặc mở rộng phạm vi để đưa thêm thành phần package/protected/private vào tài liệu. Với thư viện được phát hành cho người dùng, thường nên tạo tài liệu API công khai.
+Javadoc can document public components or widen the scope to include package/protected/private members. For libraries published to external users, documenting only the public API is usually preferred.
 
-Có thể dùng `access` để chọn phạm vi, tùy phiên bản JDK/Javadoc mà Ant gọi:
+You can use `access` to choose the scope, depending on the JDK/Javadoc version invoked by Ant:
 
 ```xml
 <javadoc destdir="build/docs/api"
@@ -461,11 +461,11 @@ Có thể dùng `access` để chọn phạm vi, tùy phiên bản JDK/Javadoc m
          failonerror="true" />
 ```
 
-Các giá trị phạm vi thường gồm `public`, `protected`, `package` và `private`. Chỉ nên tạo tài liệu private khi phục vụ mục đích nội bộ; tài liệu API phát hành không nhất thiết phải lộ chi tiết triển khai.
+Typical scope values include `public`, `protected`, `package`, and `private`. Only document `private` members for internal purposes; released API documentation does not need to expose implementation details.
 
-### 6.3. Viết Javadoc cho package bằng `package-info.java`
+### 6.3. Writing Package Javadoc with `package-info.java`
 
-Để mô tả mục đích của một package, tạo tệp `package-info.java` trong thư mục tương ứng:
+To describe a package's purpose, create a `package-info.java` file in the corresponding directory:
 
 ```java
 /**
@@ -476,22 +476,22 @@ Các giá trị phạm vi thường gồm `public`, `protected`, `package` và `
 package com.example;
 ```
 
-Javadoc dùng comment này để tạo phần mô tả package. Với thư viện có nhiều package, `package-info.java` giúp tài liệu có cấu trúc rõ ràng thay vì chỉ liệt kê tên lớp.
+Javadoc uses this comment to generate the package description. For multi-package libraries, `package-info.java` gives the documentation clear structure rather than simply listing class names.
 
-### 6.4. Các tag Javadoc thường dùng
+### 6.4. Commonly Used Javadoc Tags
 
-| Tag | Dùng cho | Ý nghĩa |
+| Tag | Used For | Meaning |
 |---|---|---|
-| `@param` | Tham số của phương thức hoặc constructor. | Mô tả đầu vào. |
-| `@return` | Phương thức có giá trị trả về. | Mô tả kết quả. |
-| `@throws` hoặc `@exception` | Ngoại lệ có thể được ném. | Mô tả điều kiện lỗi. |
-| `@since` | Lớp, phương thức hoặc API. | Ghi phiên bản đầu tiên có API. |
-| `@deprecated` | API không còn khuyến nghị sử dụng. | Giải thích lý do và hướng thay thế. |
-| `@see` | Lớp, phương thức hoặc tài liệu liên quan. | Liên kết tham khảo. |
-| `@author` | Lớp hoặc package. | Ghi tác giả nếu dự án có quy ước dùng. |
-| `@version` | Lớp hoặc package. | Ghi phiên bản theo quy ước dự án. |
+| `@param` | Method or constructor parameter. | Describes input. |
+| `@return` | Method with a return value. | Describes result. |
+| `@throws` or `@exception` | Exception that may be thrown. | Describes error conditions. |
+| `@since` | Class, method, or API. | Records the first version containing the API. |
+| `@deprecated` | API no longer recommended. | Explains why and points to alternatives. |
+| `@see` | Related class, method, or document. | Reference link. |
+| `@author` | Class or package. | Records author if project conventions use it. |
+| `@version` | Class or package. | Records version per project conventions. |
 
-Ví dụ phương thức có điều kiện lỗi:
+Example method with error conditions:
 
 ```java
 /**
@@ -508,11 +508,11 @@ public int divide(int dividend, int divisor) {
 }
 ```
 
-Javadoc tốt mô tả hợp đồng của API, gồm đầu vào, đầu ra, điều kiện và ngoại lệ. Không nên chỉ lặp lại tên phương thức bằng một câu chung chung.
+Good Javadoc describes the API's contract, including inputs, outputs, preconditions, and exceptions. Do not merely repeat the method name with a generic sentence.
 
-### 6.5. Liên kết đến API bên ngoài
+### 6.5. Linking to External APIs
 
-Khi tài liệu dùng lớp từ thư viện khác, có thể thêm `<link>` để Javadoc tạo liên kết đến tài liệu của thư viện đó:
+When documentation uses classes from other libraries, you can add `<link>` so Javadoc builds links to those libraries' docs:
 
 ```xml
 <javadoc destdir="build/docs/api"
@@ -523,32 +523,32 @@ Khi tài liệu dùng lớp từ thư viện khác, có thể thêm `<link>` đ�
 </javadoc>
 ```
 
-Chỉ thêm liên kết đến tài liệu ngoài thực sự được tham chiếu. Đường dẫn cần trỏ đến trang Javadoc có cấu trúc phù hợp để công cụ tạo liên kết.
+Only add links to external documentation that is actually referenced. The URL must point to a properly structured Javadoc root so the tool can generate links.
 
-## 7. Tổ chức target báo cáo và tài liệu
+## 7. Organizing Report and Documentation Targets
 
-Mỗi nhóm đầu ra nên có target riêng. Điều này giúp lập trình viên chỉ chạy bước cần thiết trong quá trình phát triển, đồng thời cho phép CI gọi một target tổng hợp khi cần.
+Each output group should have its own target. This lets developers run only the steps needed during development while still allowing CI to invoke an aggregate target when required.
 
-Một cấu trúc target thường dùng:
+A common target structure:
 
-| Target | Nhiệm vụ |
+| Target | Responsibility |
 |---|---|
-| `init` | Tạo các thư mục build, report và docs. |
-| `compile` | Biên dịch mã nguồn ứng dụng. |
-| `compile-tests` | Biên dịch mã kiểm thử. |
-| `test` | Chạy test và tạo XML. |
-| `test-report` | Tổng hợp XML thành HTML. |
-| `checkstyle` | Phân tích quy tắc mã nguồn. |
-| `pmd` | Phân tích mẫu code có rủi ro. |
-| `spotbugs` | Phân tích bytecode. |
-| `javadocs` | Tạo tài liệu API. |
-| `quality` | Gom các bước phân tích chất lượng. |
-| `reports` | Gom các báo cáo kiểm thử và chất lượng. |
-| `docs` | Tạo tài liệu API. |
-| `verify` | Chạy các kiểm tra cần thiết trước khi chấp nhận build. |
-| `clean` | Xóa toàn bộ đầu ra có thể tạo lại. |
+| `init` | Creates build, report, and docs directories. |
+| `compile` | Compiles application source code. |
+| `compile-tests` | Compiles test source code. |
+| `test` | Runs tests and generates XML. |
+| `test-report` | Aggregates XML into HTML. |
+| `checkstyle` | Analyzes source-code rules. |
+| `pmd` | Analyzes risky code patterns. |
+| `spotbugs` | Analyzes bytecode. |
+| `javadocs` | Generates API documentation. |
+| `quality` | Groups quality analysis steps. |
+| `reports` | Groups test and quality reports. |
+| `docs` | Generates API documentation. |
+| `verify` | Runs required checks before accepting a build. |
+| `clean` | Deletes all reproducible outputs. |
 
-Ví dụ target tổng hợp:
+Example aggregate targets:
 
 ```xml
 <target name="quality" depends="checkstyle,pmd,spotbugs" />
@@ -560,13 +560,13 @@ Ví dụ target tổng hợp:
 <target name="verify" depends="test,quality,javadocs" />
 ```
 
-Ant thực hiện các target phụ thuộc theo thứ tự khai báo và xử lý dependency bắc cầu trước target hiện tại. Một target chỉ được thực hiện tối đa một lần trong cùng lần gọi Ant.
+Ant executes dependent targets in declared order and resolves transitive dependencies before the current target. A target executes at most once during a single Ant invocation.
 
-Nếu `test-report` phụ thuộc `test`, khi chạy `ant reports`, Ant sẽ chạy test trước rồi tổng hợp XML. Tương tự, `spotbugs` cần `compile` vì phân tích bytecode đã được tạo ra.
+If `test-report` depends on `test`, running `ant reports` causes Ant to run tests first and then aggregate the XML. Similarly, `spotbugs` requires `compile` because it analyzes the generated bytecode.
 
-## 8. Ví dụ buildfile tổng hợp
+## 8. Complete Integrated Buildfile Example
 
-Ví dụ dưới đây minh họa cách gom các đầu ra vào một cấu trúc thống nhất. Các đường dẫn công cụ và dependency cần được thay bằng vị trí cài đặt thực tế của dự án.
+The example below illustrates how to consolidate outputs into a unified structure. Tool paths and dependencies should be replaced with your project's actual installation locations.
 
 ```xml
 <project name="quality-docs-demo" default="verify" basedir=".">
@@ -716,46 +716,46 @@ Ví dụ dưới đây minh họa cách gom các đầu ra vào một cấu trú
 </project>
 ```
 
-Đây là khung tích hợp để thể hiện cách tổ chức target và thư mục đầu ra. Trước khi dùng trong dự án, cần:
+This is an integration skeleton showing how to organize targets and output directories. Before using it in a project, you must:
 
-- Cài đúng JAR và dependency của Checkstyle, SpotBugs, JUnit và Ant task tương ứng.
-- Đăng ký task SpotBugs nếu chưa có `taskdef` trong cấu hình chung.
-- Bảo đảm lệnh PMD CLI tồn tại và cú pháp phù hợp với phiên bản PMD.
-- Chọn package thật thay cho `com.example.*`.
-- Bảo đảm classpath kiểm thử có đủ API, Launcher và Engine.
-- Điều chỉnh cấu hình quality gate theo chính sách nhóm.
+- Install the proper JARs and dependencies for Checkstyle, SpotBugs, JUnit, and their Ant tasks.
+- Register the SpotBugs task if no `taskdef` exists in a shared configuration.
+- Ensure the PMD CLI command exists and its syntax matches your PMD version.
+- Substitute real packages in place of `com.example.*`.
+- Ensure the test classpath includes the API, Launcher, and Engine.
+- Adjust quality gate settings according to team policy.
 
-## 9. Phân biệt báo cáo, tài liệu API và artifact phát hành
+## 9. Distinguishing Reports, API Documentation, and Release Artifacts
 
-Ba nhóm đầu ra này phục vụ các mục đích khác nhau:
+These output groups serve different purposes:
 
-| Nhóm | Người sử dụng chính | Ví dụ | Có phải sản phẩm chạy của ứng dụng không? |
+| Category | Primary Consumers | Examples | Is It a Runtime Application Deliverable? |
 |---|---|---|---|
-| Báo cáo kiểm thử | Lập trình viên, QA, CI | JUnit XML/HTML | Không. |
-| Báo cáo chất lượng | Lập trình viên, reviewer, CI | Checkstyle, PMD, SpotBugs XML/HTML | Không. |
-| Tài liệu API | Người dùng thư viện, lập trình viên tích hợp | Javadoc HTML | Không phải bytecode; là tài liệu đi kèm API. |
-| Artifact phát hành | Người dùng hoặc hệ thống triển khai | JAR, WAR, ZIP | Có thể là sản phẩm được triển khai hoặc sử dụng. |
+| Test reports | Developers, QA, CI | JUnit XML/HTML | No. |
+| Quality reports | Developers, reviewers, CI | Checkstyle, PMD, SpotBugs XML/HTML | No. |
+| API documentation | Library users, integrating developers | Javadoc HTML | Not bytecode; accompanying API documentation. |
+| Release artifacts | End users or deployment systems | JAR, WAR, ZIP | May be a deployed or consumed deliverable. |
 
-Không nên đưa tất cả báo cáo vào trong JAR ứng dụng nếu sản phẩm không yêu cầu. Hãy lưu báo cáo và tài liệu như artifacts riêng của pipeline hoặc đóng gói tài liệu vào một gói phân phối riêng.
+Avoid putting all reports inside the application JAR unless required by the product. Store reports and documentation as separate pipeline artifacts, or bundle documentation into a dedicated distribution package.
 
-## 10. Quality gate và cách làm build thất bại
+## 10. Quality Gates and Failing the Build
 
-Một báo cáo chỉ cung cấp thông tin; quality gate quyết định kết quả kiểm tra có làm build thất bại hay không.
+A report merely provides information; a quality gate decides whether check outcomes fail the build.
 
-Ví dụ:
+Examples:
 
-- Unit test thất bại: target `test` trả lỗi và target phụ thuộc không tiếp tục theo cấu hình mặc định.
-- Checkstyle có vi phạm: `failOnViolation="true"` có thể làm target thất bại.
-- PMD phát hiện vi phạm: cách xử lý phụ thuộc exit code, formatter và cấu hình CLI của phiên bản PMD.
-- Javadoc có lỗi: `failonerror="true"` làm target tạo tài liệu thất bại khi công cụ trả lỗi.
+- Unit test failures: the `test` target returns an error and dependent targets do not proceed under default configuration.
+- Checkstyle violations: `failOnViolation="true"` can fail the target.
+- PMD violations: behavior depends on exit codes, formatters, and CLI options of the PMD version.
+- Javadoc errors: `failonerror="true"` fails the documentation target when the tool returns an error.
 
-Trong giai đoạn đầu, nhóm có thể chỉ tạo báo cáo để hiểu tình trạng hiện tại. Khi đã có baseline, hãy đặt ngưỡng rõ ràng để lỗi mới được phát hiện mà không làm cả nhóm bị chặn bởi một lượng lớn cảnh báo cũ chưa xử lý.
+Initially, a team may only generate reports to understand the current state. Once a baseline is established, set explicit thresholds so new issues are caught without blocking the team on a large backlog of legacy warnings.
 
-Không nên tắt `failonerror` hoặc bỏ qua exit code chỉ để pipeline luôn xanh. Nếu một bước là bắt buộc, hãy để build thể hiện đúng trạng thái thất bại và giữ lại báo cáo để điều tra.
+Do not turn off `failonerror` or ignore exit codes just to keep the pipeline green. If a step is mandatory, let the build accurately reflect failure and retain reports for investigation.
 
-### 10.1. Chạy từng bước hoặc chạy toàn bộ
+### 10.1. Running Individual Steps or the Full Suite
 
-Trong lúc phát triển, có thể gọi riêng target:
+During development, you can invoke individual targets:
 
 ```bash
 ant test
@@ -765,34 +765,34 @@ ant spotbugs
 ant javadocs
 ```
 
-Khi cần chạy toàn bộ kiểm tra:
+When running all checks:
 
 ```bash
 ant verify
 ```
 
-Khi cần cả báo cáo HTML tổng hợp:
+When aggregated HTML reports are also needed:
 
 ```bash
 ant reports
 ```
 
-Việc chia target giúp rút ngắn vòng phản hồi khi chỉ sửa một phần dự án, đồng thời vẫn có một target tổng hợp để CI gọi.
+Splitting targets shortens feedback loops when editing only part of a project, while preserving a single aggregate target for CI to call.
 
-## 11. Tạo tài liệu API có chất lượng
+## 11. Producing High-Quality API Documentation
 
-Javadoc chỉ có ích khi comment mô tả đúng hợp đồng API. Một trang HTML được tạo thành công nhưng thiếu nội dung hoặc chỉ lặp lại tên phương thức vẫn khó sử dụng.
+Javadoc is only helpful when comments accurately describe the API contract. An HTML page that builds cleanly yet lacks substance or merely repeats method names remains hard to use.
 
-### 11.1. Mô tả hành vi, không chỉ tên phương thức
+### 11.1. Describe Behavior, Not Just the Method Name
 
-Comment yếu:
+Weak comment:
 
 ```java
 /** Adds two numbers. */
 public int add(int a, int b) { ... }
 ```
 
-Comment rõ hơn:
+Clearer comment:
 
 ```java
 /**
@@ -809,11 +809,11 @@ Comment rõ hơn:
 public int add(int left, int right) { ... }
 ```
 
-Mô tả tốt giúp người dùng hiểu hành vi, giới hạn và kết quả mà không cần đọc phần triển khai.
+Good descriptions help users understand behavior, limits, and results without reading the implementation.
 
-### 11.2. Ghi rõ ngoại lệ và điều kiện đầu vào
+### 11.2. Document Exceptions and Input Preconditions
 
-Nếu phương thức có thể ném ngoại lệ, hãy mô tả điều kiện xảy ra:
+If a method can throw exceptions, describe the conditions under which they occur:
 
 ```java
 /**
@@ -827,57 +827,57 @@ Nếu phương thức có thể ném ngoại lệ, hãy mô tả điều kiện 
 public User load(String id) { ... }
 ```
 
-Javadoc nên phản ánh hợp đồng thực tế của phương thức. Nếu hành vi thay đổi, cập nhật comment cùng lúc với code.
+Javadoc should reflect the method's actual contract. Whenever behavior changes, update comments alongside the code.
 
-### 11.3. Mô tả package và module
+### 11.3. Documenting Packages and Modules
 
-Với thư viện nhiều package, hãy dùng `package-info.java` để giải thích trách nhiệm từng package. Nếu dự án có `module-info.java`, cũng nên mô tả module và các package được export để người dùng hiểu bề mặt API công khai.
+For multi-package libraries, use `package-info.java` to explain each package's responsibility. If the project has `module-info.java`, document the module and exported packages as well so users understand the public API surface.
 
-### 11.4. Kiểm tra tài liệu khi build
+### 11.4. Validating Documentation During Builds
 
-Đặt `failonerror="true"` để Javadoc báo lỗi nếu comment hoặc tham chiếu không hợp lệ theo mức kiểm tra mà JDK hỗ trợ. Có thể tăng mức kiểm tra doclint bằng đối số Javadoc phù hợp với phiên bản JDK. Khi bật kiểm tra nghiêm ngặt, cần xử lý dần các comment cũ để tránh quá nhiều lỗi cùng lúc.
+Set `failonerror="true"` so Javadoc reports errors if comments or references are invalid under the checks supported by the JDK. You can increase doclint strictness using Javadoc arguments compatible with your JDK version. When turning on strict checks, clean up legacy comments incrementally to avoid an overwhelming wave of failures at once.
 
-## 12. Lưu trữ và xem báo cáo trong CI
+## 12. Archiving and Viewing Reports in CI
 
-Khi Ant chạy trong CI, thư mục `build` thường bị xóa sau job hoặc workspace được tạo mới cho mỗi lần chạy. Nếu muốn nhóm xem lại kết quả, pipeline cần lưu các đầu ra cần thiết trước khi workspace bị dọn.
+When Ant runs in CI, the `build` directory is often deleted after a job or a fresh workspace is created per run. If the team wants to inspect results later, the pipeline must archive required outputs before the workspace is cleaned.
 
-Nên lưu:
+Recommended outputs to archive:
 
-- `build/reports/tests/xml/` để CI đọc kết quả JUnit.
-- `build/reports/tests/html/` để người dùng mở báo cáo tổng hợp.
-- `build/reports/checkstyle/`, `pmd/`, `spotbugs/` để xem các vi phạm chất lượng.
-- `build/docs/api/` nếu tài liệu API cần được xuất bản hoặc lưu như artifact.
-- Log Ant để điều tra lỗi ở các bước không tạo được báo cáo.
+- `build/reports/tests/xml/` for CI to parse JUnit results.
+- `build/reports/tests/html/` for users to open summary reports.
+- `build/reports/checkstyle/`, `pmd/`, `spotbugs/` to inspect quality violations.
+- `build/docs/api/` if API documentation needs to be published or archived as an artifact.
+- Ant logs for investigating failures in steps that produced no report.
 
-Một số nguyên tắc:
+Key guidelines:
 
-1. Giữ tên thư mục và tên báo cáo ổn định giữa các lần build.
-2. Không ghi báo cáo vào thư mục nguồn.
-3. Tách báo cáo theo công cụ để dễ thu thập.
-4. Lưu báo cáo ngay cả khi test hoặc quality gate thất bại, nếu CI hỗ trợ chế độ thu thập artifact khi job thất bại.
-5. Không lưu token, mật khẩu hoặc dữ liệu nhạy cảm trong báo cáo.
-6. Xác định thời gian lưu trữ phù hợp để tránh tích lũy quá nhiều artifact.
+1. Keep directory and report names consistent across builds.
+2. Never write reports into source directories.
+3. Separate reports by tool for easy collection.
+4. Archive reports even when tests or quality gates fail, if CI supports artifact collection on failed jobs.
+5. Never store tokens, passwords, or sensitive data in reports.
+6. Set appropriate retention periods to avoid accumulating excessive artifacts.
 
-## 13. Lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không có XML test | Listener không được cấu hình hoặc task chưa chạy đến phần test. | Kiểm tra listener, `outputDir`, classpath và log test. |
-| `junitreport` không tạo HTML | Không tìm thấy XML, XML sai định dạng hoặc thiếu bộ xử lý XSLT cần thiết. | Kiểm tra FileSet, nội dung XML và môi trường JDK/Ant. |
-| Checkstyle báo không tìm thấy task | Chưa đăng ký task hoặc thiếu JAR trên classpath. | Kiểm tra `taskdef`, resource `checkstyletask.properties` và dependency. |
-| Checkstyle không tìm thấy cấu hình | Đường dẫn config sai hoặc file XML không hợp lệ. | Kiểm tra `config` và cấu trúc module. |
-| PMD không chạy từ Ant | Lệnh PMD không có trên PATH hoặc cú pháp CLI không đúng phiên bản. | Dùng đường dẫn executable rõ ràng và kiểm tra `pmd --help`. |
-| SpotBugs không tìm thấy lớp | Chưa chạy compile hoặc chỉ sai thư mục bytecode. | Đặt `depends="compile"` và kiểm tra `class location`. |
-| SpotBugs không nạp được dependency | Cấu hình `home` hoặc classpath task thiếu JAR. | Kiểm tra cấu trúc bản cài SpotBugs và dependency. |
-| Javadoc không tìm thấy package | `sourcepath` hoặc `packagenames` không khớp cấu trúc nguồn. | Kiểm tra thư mục gốc và tên package. |
-| Javadoc báo lỗi encoding | Encoding đầu vào/đầu ra không thống nhất. | Cấu hình `encoding`, `docencoding` và `charset` phù hợp. |
-| Báo cáo HTML không có nội dung | XML đầu vào rỗng hoặc không có test được chạy. | Kiểm tra test discovery và thư mục XML. |
-| Target tổng hợp chạy sai thứ tự | Thiếu `depends` hoặc phụ thuộc không thể hiện đúng dữ liệu đầu vào. | Khai báo dependency giữa compile, test, report và phân tích bytecode. |
-| CI không giữ báo cáo khi build fail | Bước upload artifact chỉ chạy khi job thành công. | Cấu hình CI thu thập artifact ngay cả khi job thất bại. |
+| No test XML generated | Listener not configured or task never reached test execution. | Check listener, `outputDir`, classpath, and test logs. |
+| `junitreport` produces no HTML | XML files not found, malformed XML, or missing required XSLT processor. | Check the FileSet, XML contents, and JDK/Ant environment. |
+| Checkstyle reports task not found | Task not registered or missing JAR on classpath. | Check `taskdef`, `checkstyletask.properties` resource, and dependencies. |
+| Checkstyle cannot find configuration | Wrong config path or invalid XML file. | Check `config` path and module structure. |
+| PMD fails to run from Ant | `pmd` command not on PATH or CLI syntax incompatible with version. | Use an explicit executable path and check `pmd --help`. |
+| SpotBugs finds no classes | `compile` not run or wrong bytecode directory specified. | Add `depends="compile"` and verify `class location`. |
+| SpotBugs cannot load dependencies | `home` setting or task classpath missing JARs. | Check SpotBugs installation layout and dependencies. |
+| Javadoc cannot find package | `sourcepath` or `packagenames` mismatches source layout. | Check source root directory and package names. |
+| Javadoc reports encoding errors | Input/output encodings are inconsistent. | Configure `encoding`, `docencoding`, and `charset` consistently. |
+| HTML report has no content | Empty input XML or no tests executed. | Check test discovery and XML directory. |
+| Aggregate target runs in wrong order | Missing `depends` or dependencies fail to reflect data inputs. | Declare dependencies across compile, test, reporting, and bytecode analysis. |
+| CI loses reports on failed builds | Upload artifact step only runs on job success. | Configure CI to collect artifacts even when the job fails. |
 
-## 14. Bài thực hành
+## 14. Hands-On Exercise
 
-Tạo một dự án Ant có cấu trúc:
+Create an Ant project with the following structure:
 
 ```text
 quality-lab/
@@ -893,21 +893,21 @@ quality-lab/
     └── spotbugs/
 ```
 
-Thực hiện:
+Tasks:
 
-1. Tạo các property `build.dir`, `reports.dir`, `test.xml.dir`, `test.html.dir` và `apidocs.dir`.
-2. Tạo target `init` để chuẩn bị thư mục đầu ra.
-3. Tạo target `compile` và `compile-tests`.
-4. Tạo target `test` dùng JUnit Platform và ghi XML.
-5. Tạo target `test-report` dùng `junitreport` để tổng hợp HTML.
-6. Đăng ký Checkstyle và tạo target `checkstyle` ghi XML.
-7. Gọi PMD CLI từ target `pmd` và lưu báo cáo XML.
-8. Đăng ký SpotBugs và tạo target `spotbugs` phân tích thư mục class output.
-9. Tạo target `javadocs` để sinh tài liệu API HTML.
-10. Tạo target `quality`, `reports`, `docs` và `verify` để gom các bước.
-11. Tạo target `clean` xóa toàn bộ thư mục `build`.
+1. Define `build.dir`, `reports.dir`, `test.xml.dir`, `test.html.dir`, and `apidocs.dir` properties.
+2. Create an `init` target to prepare output directories.
+3. Create `compile` and `compile-tests` targets.
+4. Create a `test` target using JUnit Platform that writes XML.
+5. Create a `test-report` target using `junitreport` to aggregate HTML.
+6. Register Checkstyle and create a `checkstyle` target writing XML.
+7. Invoke PMD CLI from a `pmd` target and save an XML report.
+8. Register SpotBugs and create a `spotbugs` target analyzing the class output directory.
+9. Create a `javadocs` target to generate HTML API documentation.
+10. Create `quality`, `reports`, `docs`, and `verify` targets to group steps.
+11. Create a `clean` target that deletes the entire `build` directory.
 
-Các lệnh nên thử:
+Commands to try:
 
 ```bash
 ant test
@@ -919,34 +919,34 @@ ant javadocs
 ant verify
 ```
 
-Sau mỗi lệnh, kiểm tra đúng thư mục báo cáo có được tạo hay không. Cố ý tạo một vi phạm Checkstyle hoặc một đoạn code có vấn đề để quan sát cách công cụ ghi kết quả. Sau đó sửa code và chạy lại để so sánh báo cáo.
+After each command, verify whether the expected report directory was created. Intentionally introduce a Checkstyle violation or problematic code snippet to observe how the tool records results. Then fix the code and rerun to compare reports.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao nên tách báo cáo XML và HTML của JUnit?
-2. `junitreport` làm nhiệm vụ gì?
-3. Checkstyle chủ yếu kiểm tra khía cạnh nào của mã nguồn?
-4. PMD khác Checkstyle ở trọng tâm phân tích nào?
-5. SpotBugs phân tích mã nguồn hay bytecode?
-6. Vì sao target `spotbugs` nên phụ thuộc `compile`?
-7. Task `<javadoc>` tạo ra loại đầu ra nào?
-8. `@param`, `@return` và `@throws` mô tả điều gì?
-9. Quality gate khác việc tạo báo cáo như thế nào?
-10. Vì sao CI nên lưu báo cáo ngay cả khi build thất bại?
+1. Why separate JUnit XML and HTML reports?
+2. What does `junitreport` do?
+3. Which aspect of source code does Checkstyle primarily inspect?
+4. How does PMD differ from Checkstyle in analysis focus?
+5. Does SpotBugs analyze source code or bytecode?
+6. Why should the `spotbugs` target depend on `compile`?
+7. What type of output does the `<javadoc>` task produce?
+8. What do `@param`, `@return`, and `@throws` describe?
+9. How does a quality gate differ from generating a report?
+10. Why should CI retain reports even when a build fails?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- XML thuận tiện cho CI và công cụ tổng hợp; HTML thuận tiện cho con người xem chi tiết.
-- `junitreport` đọc các XML báo cáo JUnit và tạo báo cáo HTML tổng hợp.
-- Checkstyle kiểm tra quy tắc, cấu trúc và phong cách mã nguồn.
-- PMD tập trung vào các mẫu code có rủi ro, độ phức tạp và vấn đề thiết kế/lập trình.
-- SpotBugs phân tích bytecode Java đã biên dịch.
-- Vì SpotBugs cần các tệp `.class` để phân tích.
-- Javadoc tạo tài liệu API dạng HTML từ mã nguồn và comment Javadoc.
-- `@param` mô tả tham số, `@return` mô tả kết quả trả về, `@throws` mô tả ngoại lệ.
-- Báo cáo cung cấp thông tin; quality gate quyết định vi phạm có làm build thất bại hay không.
-- Báo cáo giúp nhóm điều tra lỗi và xác định nguyên nhân dù job không hoàn thành.
+- XML is convenient for CI and aggregation tools; HTML is convenient for humans reviewing details.
+- `junitreport` reads JUnit XML reports and generates an aggregated HTML report.
+- Checkstyle checks source-code rules, structure, and coding style.
+- PMD focuses on risky code patterns, complexity, and design/programming issues.
+- SpotBugs analyzes compiled Java bytecode.
+- Because SpotBugs needs `.class` files to analyze.
+- Javadoc generates HTML API documentation from source code and Javadoc comments.
+- `@param` describes a parameter, `@return` describes the return value, and `@throws` describes exceptions.
+- Reports provide information; a quality gate decides whether violations fail the build.
+- Reports help the team investigate failures and pinpoint root causes even when the job does not succeed.
 
-## Kết luận
+## Conclusion
 
-Ant có thể tổ chức một quy trình tài liệu và chất lượng mã bằng các target riêng. JUnit tạo XML và `junitreport` tổng hợp HTML; Checkstyle kiểm tra quy tắc mã nguồn; PMD tìm các mẫu code có rủi ro; SpotBugs phân tích bytecode; task `<javadoc>` tạo tài liệu API. Hãy đặt các đầu ra vào thư mục `build/reports` và `build/docs`, khai báo quan hệ phụ thuộc đúng giữa compile, test, phân tích và tạo tài liệu, rồi cấu hình CI lưu các báo cáo như artifacts. Cách tổ chức này giúp mỗi lần build để lại bằng chứng rõ ràng về kết quả kiểm thử, chất lượng mã và tài liệu của dự án.
+Ant can organize a documentation and code quality workflow through dedicated targets. JUnit produces XML and `junitreport` aggregates HTML; Checkstyle checks source rules; PMD detects risky code patterns; SpotBugs analyzes bytecode; and the `<javadoc>` task generates API documentation. Place outputs in `build/reports` and `build/docs`, declare accurate dependencies across compilation, testing, analysis, and documentation generation, and configure CI to archive reports as artifacts. This organization ensures every build leaves clear evidence of test results, code quality, and project documentation.

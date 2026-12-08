@@ -1,76 +1,76 @@
-# Chạy foreground để kiểm chứng lần khởi động đầu
+# Running in Foreground to Verify the First Startup
 
-Lần khởi động đầu tiên của Apache Tomcat nên được thực hiện ở chế độ foreground để người vận hành quan sát trực tiếp quá trình khởi tạo. Khi chạy bằng lệnh `run`, tiến trình Tomcat gắn với terminal hiện tại; thông báo khởi động, cảnh báo và lỗi có thể xuất hiện ngay trên màn hình. Cách chạy này giúp kiểm tra JDK, cấu hình, cổng mạng, quyền truy cập và khả năng nạp ứng dụng trước khi chuyển sang chạy nền hoặc giao cho system service quản lý.
+The first startup of Apache Tomcat should be performed in foreground mode so operators can directly observe the initialization sequence. When launched with the `run` command, the Tomcat process stays attached to the current terminal; startup messages, warnings, and errors appear immediately on screen. This mode helps verify the JDK, configurations, network ports, permissions, and application loading before switching to background execution or handing over to a system service manager.
 
-Trong module `RUNTIME_SERVLET_CONTAINER_TOMCAT`, thao tác khởi động được đặt trong bối cảnh vận hành một servlet container thực tế: cấu hình connector, vòng đời servlet, classloader, triển khai WAR, session, JNDI, TLS, logging, giám sát và xử lý sự cố production. Bài này tập trung vào một lần khởi động có kiểm soát, cách đọc kết quả và cách khoanh vùng lỗi khi Tomcat chưa sẵn sàng.
+Within the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module, startup operations sit in the context of running a real servlet container: Connector configuration, servlet lifecycle, classloaders, WAR deployment, sessions, JNDI, TLS, logging, monitoring, and production troubleshooting. This lesson focuses on a controlled initial startup, interpreting its output, and isolating faults when Tomcat is not yet ready.
 
-## 1. Vì sao lần đầu nên chạy foreground?
+## 1. Why Run in Foreground the First Time?
 
-Chạy foreground giữ tiến trình trong terminal để người vận hành thấy được thứ tự khởi tạo. Khi Tomcat khởi động, JVM được tạo, cấu hình Server được đọc, các Service và Connector được khởi tạo, rồi Engine, Host, Context và ứng dụng web được nạp. Nếu một bước thất bại, thông báo thường xuất hiện gần thời điểm xảy ra lỗi.
+Running in foreground keeps the process inside the terminal so operators see the initialization order. As Tomcat starts, the JVM launches, `Server` configuration is parsed, `Service` and `Connector` components initialize, and `Engine`, `Host`, `Context`, and web applications load. If a step fails, the error message usually appears right around the point of failure.
 
-Chế độ foreground có một số lợi ích thực tế:
+Foreground mode offers practical benefits:
 
-- **Quan sát ngay:** thấy thông tin phiên bản Tomcat, JVM, hệ điều hành và các Connector bắt đầu lắng nghe.
-- **Phát hiện lỗi cấu hình:** lỗi XML, thuộc tính không hợp lệ hoặc thành phần không thể khởi tạo được hiển thị trong quá trình start.
-- **Phát hiện xung đột cổng:** lỗi bind thường chỉ rõ địa chỉ và cổng không thể sử dụng.
-- **Kiểm tra ứng dụng:** có thể thấy quá trình deploy WAR, khởi tạo Context, listener và servlet.
-- **Dừng có kiểm soát:** có thể gửi tín hiệu ngắt từ terminal và quan sát quá trình shutdown.
+- **Immediate visibility:** see Tomcat version, JVM, OS details, and Connectors beginning to listen.
+- **Configuration error detection:** XML errors, invalid attributes, or uninitializable components appear during startup.
+- **Port conflict detection:** bind errors typically report the exact address and port unavailable for use.
+- **Application inspection:** watch WAR deployment and initialization of Contexts, listeners, and servlets.
+- **Controlled shutdown:** send an interrupt signal from the terminal and observe the shutdown sequence.
 
-Lệnh `start` thường đưa Tomcat chạy nền và trả quyền điều khiển về terminal. Mô hình đó phù hợp với một số quy trình vận hành, nhưng khó quan sát hơn khi đang xác minh cài đặt lần đầu. Vì vậy, hãy dùng `run` cho bước kiểm chứng ban đầu; sau khi đạt yêu cầu mới cấu hình cơ chế chạy lâu dài.
+The `start` command normally puts Tomcat in the background and returns control to the terminal. That mode fits certain operational workflows, but makes observation harder during initial installation verification. Therefore, use `run` for initial verification; only configure persistent background execution after passing checks.
 
-## 2. Hiểu các thư mục và biến môi trường trước khi chạy
+## 2. Understanding Directories and Environment Variables Before Running
 
-Một bản cài Tomcat thông thường có cấu trúc tương tự:
+A standard Tomcat installation has a structure similar to:
 
 ```text
 apache-tomcat/
-├── bin/       # Script khởi động, dừng và tiện ích quản trị
-├── conf/      # server.xml, web.xml, logging.properties và cấu hình khác
-├── lib/       # Thư viện dùng chung của Tomcat
-├── logs/      # Log của container và ứng dụng theo cấu hình
-├── temp/      # File tạm
-├── webapps/   # Các web application/WAR được triển khai
-└── work/      # File sinh ra trong quá trình chạy, ví dụ JSP đã biên dịch
+├── bin/       # Startup, shutdown, and admin scripts
+├── conf/      # server.xml, web.xml, logging.properties, and other configs
+├── lib/       # Shared Tomcat libraries
+├── logs/      # Container and application logs per config
+├── temp/      # Temporary files
+├── webapps/   # Deployed web applications/WARs
+└── work/      # Runtime-generated files, e.g., compiled JSPs
 ```
 
-Hai biến môi trường quan trọng nhất khi chạy Tomcat là `CATALINA_HOME` và `CATALINA_BASE`.
+The two most important environment variables when running Tomcat are `CATALINA_HOME` and `CATALINA_BASE`.
 
-| Biến | Ý nghĩa |
+| Variable | Meaning |
 |---|---|
-| `CATALINA_HOME` | Thư mục chứa bản phân phối Tomcat, gồm `bin`, thư viện và các file runtime |
-| `CATALINA_BASE` | Thư mục cấu hình và dữ liệu của một instance: `conf`, `logs`, `temp`, `webapps`, `work` |
-| `JAVA_HOME` | Thư mục cài JDK mà Tomcat sẽ dùng để chạy JVM |
-| `JRE_HOME` | Có thể được dùng để chỉ runtime Java nếu cách cài đặt và script hỗ trợ; trong môi trường quản trị nên khai báo JDK rõ ràng bằng `JAVA_HOME` |
+| `CATALINA_HOME` | Directory holding the Tomcat distribution, including `bin`, libraries, and runtime files |
+| `CATALINA_BASE` | Configuration and data directory for an instance: `conf`, `logs`, `temp`, `webapps`, `work` |
+| `JAVA_HOME` | JDK installation directory Tomcat uses to run the JVM |
+| `JRE_HOME` | Can specify a Java runtime if installation and scripts support it; in managed environments, declare the JDK explicitly via `JAVA_HOME` |
 
-Với lần chạy đơn giản, `CATALINA_BASE` có thể trùng `CATALINA_HOME`. Khi cần nhiều instance dùng chung một bộ binary, mỗi instance có thể có `CATALINA_BASE` riêng để tách cấu hình, log, ứng dụng và dữ liệu runtime. Nếu đã tách hai thư mục, phải chắc chắn `CATALINA_BASE` có cấu trúc và file cấu hình cần thiết; đừng mặc định script sẽ lấy `server.xml` từ `CATALINA_HOME/conf` khi `CATALINA_BASE` đã được đặt.
+For a simple run, `CATALINA_BASE` can match `CATALINA_HOME`. When multiple instances share one set of binaries, each instance can have its own `CATALINA_BASE` to separate configs, logs, applications, and runtime data. When separating the two directories, verify `CATALINA_BASE` contains the required structure and configuration files; do not assume scripts will read `server.xml` from `CATALINA_HOME/conf` once `CATALINA_BASE` is set.
 
-Tomcat không nên được khởi động bằng một JDK bất kỳ chỉ vì lệnh `java` có thể chạy. Phiên bản JDK phải nằm trong ma trận hỗ trợ của nhánh Tomcat đang dùng và tương thích với ứng dụng. Đặt `JAVA_HOME` rõ ràng giúp tránh việc terminal, service và pipeline chọn các Java runtime khác nhau.
+Tomcat should not be started with an arbitrary JDK just because the `java` command runs. The JDK version must fall within the support matrix of the Tomcat branch in use and remain compatible with the application. Explicitly setting `JAVA_HOME` prevents terminals, services, and pipelines from picking different Java runtimes.
 
-## 3. Preflight trước lần khởi động đầu
+## 3. Preflight Checks Before the First Startup
 
-Trước khi gọi script, hãy xác minh các điều kiện cơ bản. Làm các bước này giúp phân biệt lỗi môi trường với lỗi cấu hình Tomcat.
+Before invoking the script, verify basic prerequisites. Performing these checks separates environment errors from Tomcat configuration errors.
 
-### 3.1. Kiểm tra Java
+### 3.1. Check Java
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 echo "$JAVA_HOME"
 "$JAVA_HOME/bin/java" -version
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:JAVA_HOME
 & "$env:JAVA_HOME\bin\java.exe" -version
 ```
 
-Nếu `JAVA_HOME` rỗng, trỏ đến thư mục không tồn tại hoặc là phiên bản Java không được Tomcat hỗ trợ, hãy sửa môi trường trước khi start. Nếu dùng nhiều terminal hoặc nhiều user hệ điều hành, kiểm tra đúng user sẽ chạy Tomcat; biến môi trường của tài khoản đăng nhập có thể khác biến của service account.
+If `JAVA_HOME` is empty, points to a nonexistent directory, or runs a Java version unsupported by Tomcat, fix the environment before starting. If using multiple terminals or OS users, verify under the exact user that will run Tomcat; a login account's environment variables can differ from a service account's.
 
-### 3.2. Kiểm tra đường dẫn Tomcat
+### 3.2. Check Tomcat Paths
 
-Trên Linux hoặc macOS:
+On Linux or macOS:
 
 ```bash
 export CATALINA_HOME=/opt/apache-tomcat
@@ -79,9 +79,9 @@ test -x "$CATALINA_HOME/bin/catalina.sh" && echo "Tomcat script: OK"
 test -f "$CATALINA_BASE/conf/server.xml" && echo "server.xml: OK"
 ```
 
-Thay `/opt/apache-tomcat` bằng đường dẫn cài đặt thật. Nếu script không có quyền thực thi sau khi giải nén hoặc sao chép, có thể cần cấp quyền execute cho script theo chính sách hệ điều hành.
+Replace `/opt/apache-tomcat` with your actual installation path. If scripts lack execute permissions after extraction or copying, grant execute rights per OS security policies.
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 $env:CATALINA_HOME = 'C:\tools\apache-tomcat'
@@ -90,37 +90,37 @@ Test-Path "$env:CATALINA_HOME\bin\catalina.bat"
 Test-Path "$env:CATALINA_BASE\conf\server.xml"
 ```
 
-Kết quả `True` xác nhận file tồn tại. Nếu dùng đường dẫn có dấu cách, luôn đặt đường dẫn trong dấu nháy khi gọi script.
+`True` confirms the files exist. If paths contain spaces, always enclose paths in quotes when invoking scripts.
 
-### 3.3. Kiểm tra cổng dự kiến
+### 3.3. Check Intended Ports
 
-Đọc Connector trong `server.xml` để xác định cổng và địa chỉ bind thực tế. Bản cấu hình mặc định thường có HTTP Connector trên `8080`, nhưng không nên giả định mọi môi trường đều giữ cổng này. Có thể có thêm HTTPS Connector, AJP hoặc Connector tùy chỉnh.
+Read the Connector definitions in `server.xml` to determine actual listening ports and bind addresses. Default configurations typically include an HTTP Connector on `8080`, though you should not assume every environment keeps this port. There may also be HTTPS Connectors, AJP, or custom Connectors.
 
-Trên Linux:
+On Linux:
 
 ```bash
 ss -ltnp
 ```
 
-Trên Windows PowerShell, thay `8080` bằng cổng trong cấu hình:
+On Windows PowerShell, replacing `8080` with the configured port:
 
 ```powershell
 Get-NetTCPConnection -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
 ```
 
-Nếu cổng đã có tiến trình khác lắng nghe, cần xác định chủ sở hữu và quyết định dùng cổng khác hay dừng dịch vụ xung đột theo quy trình quản trị. Không dừng tiến trình lạ chỉ để làm Tomcat start được.
+If another process already listens on the port, identify its owner and decide whether to pick another port or stop the conflicting service per administrative procedures. Never kill unfamiliar processes just to make Tomcat start.
 
-### 3.4. Kiểm tra quyền ghi
+### 3.4. Check Write Permissions
 
-User chạy Tomcat cần đọc được file cấu hình, thư viện, WAR và tài nguyên ứng dụng; đồng thời cần quyền ghi vào những thư mục runtime được cấu hình, thường gồm `logs`, `temp` và `work`. Không nên chạy Tomcat bằng `root` hoặc tài khoản Administrator chỉ để vượt qua lỗi permission. Hãy cấp đúng quyền sở hữu và quyền truy cập tối thiểu cho user dịch vụ.
+The user running Tomcat must be able to read config files, libraries, WARs, and application resources, while also having write access to configured runtime directories, typically `logs`, `temp`, and `work`. Never run Tomcat as `root` or Administrator merely to bypass permission errors. Grant proper ownership and least-privilege permissions to the service user.
 
-## 4. Kiểm tra phiên bản và cấu hình trước khi start
+## 4. Checking Version and Configuration Before Starting
 
-Script `catalina` cung cấp các lệnh tiện ích để xem phiên bản và kiểm tra cấu hình. Chạy các lệnh từ terminal có cùng biến môi trường dự kiến dùng khi khởi động.
+The `catalina` script provides utility subcommands to display version info and test configurations. Run these commands from a terminal configured with the same environment variables intended for startup.
 
-### 4.1. Xem phiên bản Tomcat và JVM
+### 4.1. Check Tomcat and JVM Versions
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ```bash
 "$CATALINA_HOME/bin/catalina.sh" version
@@ -132,44 +132,44 @@ Windows PowerShell:
 & "$env:CATALINA_HOME\bin\catalina.bat" version
 ```
 
-Đối chiếu kết quả với bản Tomcat đã tải và JDK dự kiến. Nếu output hiển thị một Java runtime khác với `JAVA_HOME`, hãy kiểm tra cách script chọn `JAVA_HOME`/`JRE_HOME`, file `setenv` và môi trường shell.
+Cross-check output against the downloaded Tomcat release and expected JDK. If output shows a Java runtime different from `JAVA_HOME`, check how the script selects `JAVA_HOME`/`JRE_HOME`, `setenv` files, and shell environment variables.
 
-### 4.2. Kiểm tra cấu hình
+### 4.2. Test Configuration
 
-Nếu phiên bản Tomcat cung cấp lệnh `configtest`, chạy:
+If the Tomcat version provides `configtest`, run:
 
 ```bash
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ```
 
-Hoặc trên Windows:
+Or on Windows:
 
 ```powershell
 & "$env:CATALINA_HOME\bin\catalina.bat" configtest
 ```
 
-Lệnh này giúp phát hiện một số lỗi đọc và khởi tạo cấu hình, đặc biệt là lỗi trong `server.xml`. Nó không thay thế lần chạy thật: cổng vẫn có thể bị chiếm sau thời điểm kiểm tra, chứng thư hoặc tài nguyên ngoài có thể không truy cập được, và ứng dụng có thể lỗi khi deploy.
+This command catches several configuration parsing and initialization errors, particularly issues in `server.xml`. It does not substitute for an actual startup: ports can still be occupied after the check, certificates or external resources may be unreachable, and applications may still fail during deployment.
 
-Nếu dùng `setenv.sh` hoặc `setenv.bat` để đặt heap, system property hay JVM option, hãy kiểm tra file đó nằm trong `CATALINA_BASE/bin` (hoặc vị trí được script hỗ trợ) và được nạp đúng. Chỉ thêm các tham số JVM mà ứng dụng cần; tránh sao chép nguyên một bộ tham số từ môi trường khác.
+If using `setenv.sh` or `setenv.bat` to configure heap, system properties, or JVM options, confirm the file resides in `CATALINA_BASE/bin` (or a script-supported location) and loads properly. Add only the JVM flags the application requires; avoid copying an entire flag list from another environment.
 
-## 5. Khởi động Tomcat ở chế độ foreground
+## 5. Starting Tomcat in Foreground Mode
 
-### 5.1. Linux hoặc macOS
+### 5.1. Linux or macOS
 
-Từ terminal:
+From the terminal:
 
 ```bash
 "$CATALINA_HOME/bin/catalina.sh" run
 ```
 
-Nếu chạy trực tiếp trong thư mục cài đặt và biến môi trường chưa được export, có thể gọi script bằng đường dẫn tương đối:
+If running directly inside the installation directory without exported environment variables, you can invoke the script using a relative path:
 
 ```bash
 cd /opt/apache-tomcat
 bin/catalina.sh run
 ```
 
-Lệnh `run` giữ Tomcat gắn với terminal. Terminal sẽ không trả prompt cho đến khi tiến trình kết thúc. Không đóng cửa sổ terminal trong lúc đang quan sát lần khởi động đầu.
+The `run` command keeps Tomcat attached to the terminal. The terminal will not return a prompt until the process exits. Do not close the terminal window while observing the first startup.
 
 ### 5.2. Windows PowerShell
 
@@ -177,81 +177,81 @@ Lệnh `run` giữ Tomcat gắn với terminal. Terminal sẽ không trả promp
 & "$env:CATALINA_HOME\bin\catalina.bat" run
 ```
 
-Hoặc mở Command Prompt, chuyển đến thư mục Tomcat và chạy:
+Or open Command Prompt, change to the Tomcat directory, and run:
 
 ```bat
 cd /d C:\tools\apache-tomcat
 bin\catalina.bat run
 ```
 
-Trong PowerShell, toán tử `&` dùng để gọi file thực thi theo đường dẫn đã đặt trong chuỗi. Nếu đường dẫn chứa dấu cách, không bỏ dấu nháy.
+In PowerShell, the `&` call operator executes the executable specified by a quoted path string. If the path contains spaces, do not omit the quotes.
 
-### 5.3. Quan sát trình tự khởi động
+### 5.3. Observing the Startup Sequence
 
-Trong quá trình start, hãy quan sát các nhóm thông tin sau:
+During startup, watch the following log groups:
 
-1. **Thông tin môi trường:** phiên bản Tomcat, thời điểm build, phiên bản JVM, hệ điều hành và kiến trúc.
-2. **Khởi tạo Server và Service:** cấu hình được đọc, các thành phần cấp instance bắt đầu khởi tạo.
-3. **Khởi tạo Connector:** mỗi Connector được bind vào địa chỉ/cổng và protocol handler tương ứng được khởi động.
-4. **Khởi tạo Container:** Engine, Host và Context được khởi tạo theo cấu hình.
-5. **Deploy ứng dụng:** WAR hoặc thư mục ứng dụng được phát hiện; listener, filter và servlet được khởi tạo theo nhu cầu.
-6. **Thông báo sẵn sàng:** Tomcat ghi thông báo khởi động Server hoàn tất, thường có dạng `Server startup in [n] milliseconds`.
+1. **Environment info:** Tomcat version, build timestamp, JVM version, OS, and architecture.
+2. **Server and Service initialization:** configuration parsed, instance-level components begin initializing.
+3. **Connector initialization:** each Connector binds to its address/port and starts its protocol handler.
+4. **Container initialization:** Engine, Host, and Context components initialize per configuration.
+5. **Application deployment:** WARs or exploded app directories are detected; listeners, filters, and servlets initialize as configured.
+6. **Ready message:** Tomcat logs Server startup completion, typically formatted as `Server startup in [n] milliseconds`.
 
-Thông báo hoàn tất khởi động cho biết vòng khởi tạo của Tomcat đã đi qua điểm start thành công. Nó chưa chứng minh mọi endpoint nghiệp vụ hoạt động đúng hoặc mọi dependency bên ngoài đã sẵn sàng. Cần thực hiện thêm HTTP smoke test và kiểm tra ứng dụng.
+The startup completion message indicates Tomcat's startup lifecycle passed its initialization phase successfully. It does not prove every business endpoint works or all external dependencies are ready. Perform HTTP smoke tests and application checks as well.
 
 ```mermaid
 flowchart TD
-    A[Chạy catalina run] --> B[Đọc Java và cấu hình]
-    B --> C[Khởi tạo Server và Service]
-    C --> D[Bind các Connector]
-    D --> E[Khởi tạo Engine, Host, Context]
-    E --> F[Deploy ứng dụng]
-    F --> G{Server startup thành công?}
-    G -->|Có| H[HTTP smoke test và kiểm tra log]
-    G -->|Không| I[Đọc lỗi đầu tiên và khoanh vùng]
-    H --> J{Ứng dụng đáp ứng yêu cầu?}
-    J -->|Có| K[Dừng foreground có kiểm soát]
-    J -->|Không| I
+    A[Run catalina run] --> B[Read Java and config]
+    B --> C[Initialize Server and Service]
+    C --> D[Bind Connectors]
+    D --> E[Initialize Engine, Host, Context]
+    E --> F[Deploy applications]
+    F --> G{Server startup succeeded?}
+    G -->|Yes| H[HTTP smoke test and inspect logs]
+    G -->|No| I[Read first error and isolate cause]
+    H --> J{App meets requirements?}
+    J -->|Yes| K[Stop foreground cleanly]
+    J -->|No| I
 ```
 
-### 5.4. Phân biệt cảnh báo với lỗi làm hỏng startup
+### 5.4. Distinguishing Warnings from Startup-Breaking Errors
 
-Không phải mọi dòng `WARNING` đều làm Tomcat không khởi động được. Cần đọc thông báo theo ngữ cảnh và tìm lỗi gốc:
+Not every `WARNING` line prevents Tomcat from starting. Read messages in context and locate the root failure:
 
-- `INFO` thường mô tả tiến trình bình thường.
-- `WARNING` cho biết cấu hình hoặc tình huống cần chú ý; cần đánh giá tác động.
-- `SEVERE` thường báo lỗi nghiêm trọng ở một thành phần, nhưng cần xác định nó có chặn Server, Connector hay chỉ một Context.
-- Stack trace thường chứa nguyên nhân sâu hơn ở các dòng `Caused by`.
+- `INFO` usually describes normal progress.
+- `WARNING` signals a config or condition worth attention; assess its impact.
+- `SEVERE` indicates a serious component error, though you should check whether it blocked the `Server`, a `Connector`, or only a single `Context`.
+- Stack traces typically reveal deeper causes in `Caused by` lines.
 
-Nếu một web application lỗi deploy, Tomcat process và một Connector vẫn có thể hoạt động. Vì vậy, hãy xác định rõ kết quả đang đánh giá là tiến trình Tomcat, Connector, Context hay endpoint nghiệp vụ.
+If a single web application fails to deploy, the Tomcat process and a Connector may still remain running. Therefore, clearly distinguish whether you are evaluating the Tomcat process, a Connector, a Context, or a business endpoint.
 
-## 6. Kiểm chứng sau khi Tomcat báo khởi động thành công
+## 6. Verifying After Tomcat Reports Startup Completion
 
-Sau khi thấy thông báo startup hoàn tất, mở một terminal khác để kiểm tra kết nối trong khi terminal đầu vẫn giữ foreground process.
+Once startup completes, open a second terminal to test connectivity while the first terminal keeps the foreground process running.
 
-### 6.1. Kiểm tra HTTP
+### 6.1. HTTP Verification
 
-Nếu cấu hình HTTP Connector đang lắng nghe ở `8080`, thử:
+If the HTTP Connector listens on `8080`, test:
 
 ```bash
 curl -i http://127.0.0.1:8080/
 ```
 
-Nếu ứng dụng được triển khai tại context path `/sample`, kiểm tra đúng đường dẫn:
+If an application is deployed at context path `/sample`, test the exact path:
 
 ```bash
 curl -i http://127.0.0.1:8080/sample/
 ```
 
-Trên Windows có thể dùng `curl.exe` nếu có sẵn, hoặc:
+On Windows you can use `curl.exe` if available, or:
 
 ```powershell
 Invoke-WebRequest -Uri 'http://127.0.0.1:8080/' -UseBasicParsing
 ```
 
-Đọc status code và response body. `200` cho thấy endpoint trả nội dung thành công theo ứng dụng đang được gọi. `302` có thể là redirect hợp lệ. `401` hoặc `403` có thể cho thấy endpoint đã tới ứng dụng nhưng yêu cầu xác thực hoặc bị từ chối. `404` ở `/` không nhất thiết là Tomcat chưa chạy: có thể không có ROOT application hoặc ứng dụng nằm ở context path khác. Cần thử đúng URL đã deploy và kiểm tra log Context.
+Inspect status code and response body. `200` shows the endpoint returned content successfully per the called app. `302` can be a valid redirect. `401` or `403` indicates traffic reached the app but requires authentication or was denied. A `404` on `/` does not necessarily mean Tomcat failed to start: there may be no ROOT application or the app lives under a different context path. Test the exact deployed URL and inspect Context logs.
 
-### 6.2. Kiểm tra Connector đang lắng nghe
+### 6.2. Check Listening Connectors
 
 Linux:
 
@@ -265,142 +265,142 @@ Windows PowerShell:
 Get-NetTCPConnection -LocalPort 8080 -State Listen
 ```
 
-Kết quả cần chỉ ra đúng cổng và địa chỉ bind. Nếu Tomcat chỉ bind vào `127.0.0.1`, client ở máy khác sẽ không kết nối trực tiếp được; đó có thể là chủ ý bảo mật khi Tomcat đứng sau reverse proxy.
+Output should show the expected port and bind address. If Tomcat binds only to `127.0.0.1`, remote clients cannot connect directly; that may be intentional security hardening when Tomcat sits behind a reverse proxy.
 
-### 6.3. Kiểm tra log
+### 6.3. Check Logs
 
-Tomcat dùng JULI để quản lý logging. Đích log phụ thuộc cấu hình trong `conf/logging.properties` của `CATALINA_BASE` và cấu hình ứng dụng. Với cấu hình mặc định thường gặp, có thể kiểm tra thư mục `logs` để tìm log của Catalina, Host hoặc access log nếu AccessLogValve được bật.
+Tomcat uses JULI to manage logging. Log destinations depend on `conf/logging.properties` in `CATALINA_BASE` and application configs. Under common defaults, check the `logs` directory for Catalina logs, Host logs, or access logs if `AccessLogValve` is enabled.
 
-Trong chế độ `run`, stdout và stderr được giữ trên terminal, vì vậy không cần tìm `catalina.out` như điều kiện duy nhất để kết luận. `catalina.out` thường liên quan đến cách script chạy nền chuyển hướng output trên Unix; sự tồn tại và nội dung file phụ thuộc cách khởi chạy và cấu hình.
+In `run` mode, stdout and stderr remain attached to the terminal, so do not treat `catalina.out` as the sole check. `catalina.out` normally relates to background Unix scripts redirecting output; whether the file exists and what it contains depends on launch method and configuration.
 
-Để xác minh lần đầu, hãy đối chiếu timestamp giữa console và log file, tìm lỗi `SEVERE`, stack trace, lỗi deploy Context và thông báo khởi tạo Connector. Không chia sẻ log nguyên bản ra ngoài nếu chúng có thể chứa đường dẫn nội bộ, thông tin tài khoản, token hoặc dữ liệu request.
+For initial verification, correlate timestamps between console output and log files, checking for `SEVERE` errors, stack traces, Context deployment errors, and Connector initialization messages. Never share raw logs externally if they might expose internal paths, credentials, tokens, or request payloads.
 
-### 6.4. Kiểm tra ứng dụng và dependency
+### 6.4. Check Applications and Dependencies
 
-Một Tomcat process đang chạy không có nghĩa ứng dụng đã sẵn sàng. Với từng ứng dụng, kiểm tra:
+A running Tomcat process does not mean the application is ready. For each application, check:
 
-- WAR hoặc thư mục ứng dụng có được phát hiện và deploy không?
-- Context path có đúng với URL kiểm thử không?
-- Servlet, listener, filter và framework có khởi tạo thành công không?
-- DataSource/JNDI, database, cache và dịch vụ ngoài có kết nối được không?
-- Endpoint health hoặc trang kiểm tra có trả kết quả mong đợi không?
-- Log ứng dụng có exception lặp lại hoặc lỗi cấu hình không?
+- Was the WAR or exploded directory detected and deployed?
+- Does the context path match the test URL?
+- Did servlets, listeners, filters, and frameworks initialize without errors?
+- Can DataSource/JNDI, databases, caches, and external services connect?
+- Does the health endpoint or test page return the expected response?
+- Do application logs show repeating exceptions or configuration errors?
 
-Nên có health endpoint thể hiện trạng thái ứng dụng và dependency cần thiết. Không nên dùng một trang tĩnh của Tomcat làm bằng chứng duy nhất cho sức khỏe của toàn bộ hệ thống.
+Have a health endpoint reflecting application and required dependency status. Never rely on a static Tomcat page as sole proof of full system health.
 
-## 7. Dừng foreground process có kiểm soát
+## 7. Stopping the Foreground Process Cleanly
 
-Khi kiểm tra xong, quay lại terminal đang chạy Tomcat và gửi tổ hợp ngắt phù hợp với hệ điều hành:
+When verification completes, return to the terminal running Tomcat and send the OS-appropriate interrupt signal:
 
-- Linux/macOS: nhấn `Ctrl+C`.
-- Windows terminal: nhấn `Ctrl+C`; nếu môi trường terminal xử lý tín hiệu khác nhau, quan sát prompt xác nhận và log shutdown.
+- Linux/macOS: press `Ctrl+C`.
+- Windows terminal: press `Ctrl+C`; if terminal environments handle signals differently, watch for confirmation prompts and shutdown logs.
 
-Chờ Tomcat thực hiện shutdown hook, dừng các thành phần và giải phóng tài nguyên. Không đóng terminal hoặc dùng `kill -9`/End Task ngay khi chưa cần thiết, vì cách đó có thể bỏ qua quá trình dừng ứng dụng và đóng tài nguyên.
+Wait for Tomcat to run shutdown hooks, stop components, and release resources. Do not close the terminal or immediately use `kill -9`/End Task unless necessary, as abrupt termination bypasses application shutdown and resource cleanup.
 
-Sau khi process kết thúc, kiểm tra:
+After the process exits, verify:
 
-- Terminal đã trả prompt và tiến trình Java tương ứng đã dừng.
-- Log có thông báo dừng Server, Service hoặc Context.
-- Cổng Connector không còn ở trạng thái LISTEN do tiến trình Tomcat vừa chạy giữ.
-- Không có tiến trình Java cũ còn sót do lần chạy trước.
+- The terminal prompt returned and the corresponding Java process terminated.
+- Logs show shutdown messages for Server, Service, or Context.
+- Connector ports are no longer in `LISTEN` state held by that Tomcat process.
+- No orphaned Java processes remain from previous runs.
 
-Nếu `Ctrl+C` không dừng được process, tìm hiểu thread đang chặn shutdown, hook của ứng dụng hoặc terminal/supervisor đang giữ process. Chỉ dùng biện pháp kết thúc cưỡng bức theo quy trình xử lý sự cố khi đã đánh giá ảnh hưởng.
+If `Ctrl+C` fails to stop the process, investigate threads blocking shutdown, application shutdown hooks, or terminal/supervisor holding behavior. Use force termination only under incident procedures after assessing impact.
 
-## 8. Những lỗi thường gặp trong lần khởi động đầu
+## 8. Common Errors During First Startup
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | Inspection Steps |
 |---|---|---|
-| Không tìm thấy Java hoặc không chạy được JVM | `JAVA_HOME` sai, Java không cài hoặc thiếu quyền thực thi | Kiểm tra `JAVA_HOME`, gọi trực tiếp `java -version`, kiểm tra JDK hỗ trợ |
-| Tomcat báo phiên bản Java không được hỗ trợ | JDK cũ hoặc mới ngoài phạm vi hỗ trợ của nhánh Tomcat | Đối chiếu ma trận tương thích và chọn JDK phù hợp |
-| `Address already in use` hoặc `BindException` | Cổng đã được tiến trình khác sử dụng | Xác định PID đang nghe cổng; đổi cổng hoặc xử lý dịch vụ xung đột có chủ đích |
-| Không đọc được `server.xml` | XML sai cú pháp, cấu hình không hợp lệ hoặc `CATALINA_BASE` trỏ nhầm | Chạy `configtest`, kiểm tra đúng file `CATALINA_BASE/conf/server.xml` |
-| Không ghi được log, temp hoặc work | User chạy Tomcat thiếu quyền ghi | Kiểm tra owner/ACL và cấp quyền tối thiểu cho user dịch vụ |
-| Connector không khởi động | Port/address sai, protocol handler không hợp lệ hoặc cấu hình TLS sai | Tìm lỗi đầu tiên trong console và log Catalina; kiểm tra Connector tương ứng |
-| HTTPS không bắt tay được | Keystore, private key, certificate chain, protocol hoặc cipher không phù hợp | Kiểm tra SSLHostConfig, đường dẫn và quyền đọc chứng thư, thời hạn certificate |
-| Tomcat start nhưng ứng dụng không truy cập được | Context không deploy, sai context path, Host header hoặc ứng dụng lỗi | Kiểm tra log deploy, Host/Context và gọi đúng URL |
-| HTTP trả 404 ở `/` | Không có ROOT application hoặc tài nguyên root không tồn tại | Thử context path của ứng dụng; kiểm tra trạng thái deploy |
-| Ứng dụng start nhưng lỗi database | JNDI/DataSource sai, secret sai hoặc database không sẵn sàng | Kiểm tra cấu hình resource, kết nối mạng và log ứng dụng |
+| Java not found or JVM fails to launch | Wrong `JAVA_HOME`, Java uninstalled, or missing execute permission | Check `JAVA_HOME`, run `java -version` directly, verify supported JDK |
+| Tomcat reports unsupported Java version | JDK older or newer than the Tomcat branch's supported range | Check compatibility matrix and select an appropriate JDK |
+| `Address already in use` or `BindException` | Port already occupied by another process | Identify PID listening on port; change port or handle conflicting service intentionally |
+| Cannot read `server.xml` | Malformed XML, invalid config, or `CATALINA_BASE` points to wrong path | Run `configtest`, verify exact `CATALINA_BASE/conf/server.xml` |
+| Cannot write logs, `temp`, or `work` | Tomcat user lacks write permissions | Check owner/ACLs and grant least-privilege write rights to service user |
+| Connector fails to start | Invalid port/address, invalid protocol handler, or broken TLS config | Find first error in console and Catalina log; inspect that Connector |
+| HTTPS handshake fails | Keystore, private key, certificate chain, protocol, or cipher mismatch | Check `SSLHostConfig`, cert paths, read permissions, and cert expiry |
+| Tomcat starts but app is unreachable | Context failed to deploy, wrong context path, Host header, or app error | Check deploy logs, Host/Context config, and call exact URL |
+| HTTP returns 404 at `/` | No ROOT application or root resource does not exist | Try app's context path; inspect deployment state |
+| App starts but database fails | Wrong JNDI/DataSource, bad secret, or unreachable database | Inspect resource config, network connectivity, and app logs |
 
-Khi có stack trace, đọc từ thông báo lỗi đầu tiên đến các dòng `Caused by` sâu nhất. Dòng cuối không phải lúc nào cũng là nguyên nhân gốc; lỗi có thể bắt đầu từ một file cấu hình hoặc dependency xuất hiện trước đó.
+When reading stack traces, trace from the first error message down to the deepest `Caused by` lines. The final line is not always the root cause; failures can originate from an earlier configuration file or dependency.
 
-## 9. Ví dụ một lần kiểm chứng hoàn chỉnh
+## 9. Example of a Complete Verification Run
 
-Giả sử Tomcat được giải nén ở `/opt/apache-tomcat`, ứng dụng `inventory.war` được triển khai với context path `/inventory`, và HTTP Connector dùng cổng `8080`.
+Suppose Tomcat is extracted at `/opt/apache-tomcat`, `inventory.war` is deployed at context path `/inventory`, and the HTTP Connector listens on port `8080`.
 
-Trình tự kiểm tra trên Linux có thể là:
+A verification sequence on Linux could look like:
 
 ```bash
-# 1. Khai báo môi trường cho terminal hiện tại.
+# 1. Declare environment for the current terminal.
 export CATALINA_HOME=/opt/apache-tomcat
 export CATALINA_BASE="$CATALINA_HOME"
 export JAVA_HOME=/usr/lib/jvm/jdk-17
 
-# 2. Kiểm tra Java và Tomcat.
+# 2. Check Java and Tomcat.
 "$JAVA_HOME/bin/java" -version
 "$CATALINA_HOME/bin/catalina.sh" version
 
-# 3. Kiểm tra cấu hình.
+# 3. Test configuration.
 "$CATALINA_HOME/bin/catalina.sh" configtest
 
-# 4. Chạy foreground.
+# 4. Run in foreground.
 "$CATALINA_HOME/bin/catalina.sh" run
 ```
 
-Giữ terminal này mở. Khi Tomcat báo startup hoàn tất, mở terminal thứ hai:
+Keep this terminal open. Once Tomcat logs startup completion, open a second terminal:
 
 ```bash
-# Kiểm tra cổng lắng nghe.
+# Check listening port.
 ss -ltnp | grep ':8080'
 
-# Kiểm tra ứng dụng theo context path.
+# Test application at context path.
 curl -i http://127.0.0.1:8080/inventory/
 ```
 
-Nếu nhận được response theo hợp đồng của ứng dụng và log không có lỗi khởi tạo quan trọng, lần kiểm chứng cơ bản đạt yêu cầu. Quay lại terminal đầu, nhấn `Ctrl+C`, chờ shutdown hoàn tất rồi xác nhận cổng đã được giải phóng.
+If the response matches the application's contract and logs show no significant initialization errors, the basic verification succeeds. Return to the first terminal, press `Ctrl+C`, wait for shutdown completion, and confirm the port is released.
 
-Ví dụ trên giả định JDK 17 tương thích với nhánh Tomcat đang dùng; hãy thay phiên bản và đường dẫn theo môi trường thực tế. Không dùng một con số JDK cố định cho mọi nhánh Tomcat.
+The example above assumes JDK 17 is compatible with the active Tomcat branch; substitute the version and path matching your real environment. Do not hardcode one JDK number across all Tomcat branches.
 
-## 10. Tiêu chí hoàn tất lần khởi động đầu
+## 10. Completion Criteria for the First Startup
 
-Không nên đánh dấu cài đặt thành công chỉ vì lệnh `run` không trả lỗi ngay lập tức. Một lần kiểm chứng cơ bản đạt yêu cầu khi có bằng chứng cho các điểm sau:
+Do not mark an installation successful just because `run` did not fail immediately. A basic verification succeeds only with evidence covering:
 
-1. Script chọn đúng JDK và hiển thị phiên bản Tomcat mong muốn.
-2. Cấu hình được đọc thành công; không có lỗi khiến Server không thể khởi tạo.
-3. Các Connector cần dùng đã bind đúng địa chỉ và cổng.
-4. Server phát thông báo startup hoàn tất.
-5. HTTP/HTTPS smoke test đi đến đúng endpoint hoặc trả lỗi có thể giải thích được như 401/403/404 theo cấu hình ứng dụng.
-6. Ứng dụng cần kiểm tra đã deploy và các dependency bắt buộc đã sẵn sàng.
-7. Log được ghi vào đích dự kiến và không có lỗi khởi tạo chưa được xử lý.
-8. Tomcat dừng graceful khi người vận hành gửi tín hiệu ngắt.
+1. The script picked the right JDK and displayed the expected Tomcat version.
+2. Configurations parsed cleanly with no errors preventing `Server` initialization.
+3. Required Connectors bound the intended addresses and ports.
+4. The server logged startup completion.
+5. HTTP/HTTPS smoke tests reached the expected endpoint or returned explainable statuses like `401`/`403`/`404` per app config.
+6. Target applications deployed and mandatory dependencies are ready.
+7. Logs wrote to intended destinations with no unhandled initialization errors.
+8. Tomcat shut down gracefully upon operator interrupt signal.
 
-Ghi lại phiên bản Tomcat, JDK, `CATALINA_BASE`, cổng, kết quả smoke test và đường dẫn log cùng thời điểm kiểm tra. Thông tin này tạo baseline để so sánh khi triển khai WAR mới hoặc thay đổi cấu hình.
+Document Tomcat version, JDK, `CATALINA_BASE`, ports, smoke test results, log paths, and test timestamp. This creates a baseline for comparing future WAR deployments or configuration changes.
 
-## 11. Chuyển từ kiểm chứng sang vận hành lâu dài
+## 11. Transitioning from Verification to Long-Term Operations
 
-Sau khi lần chạy foreground đạt yêu cầu, tổ chức có thể chọn một cách quản lý process phù hợp:
+Once the foreground test passes, select a suitable process management approach:
 
-- systemd hoặc service manager trên máy chủ Linux;
-- Windows Service hoặc công cụ quản lý dịch vụ tương ứng trên Windows;
-- container runtime hoặc Kubernetes khi Tomcat được đóng gói thành container image.
+- systemd or OS service manager on Linux servers;
+- Windows Service or equivalent Windows service tooling;
+- container runtime or Kubernetes when Tomcat is packaged in a container image.
 
-Trong các mô hình này, tiến trình Java thường vẫn chạy foreground bên trong supervisor/container; supervisor chịu trách nhiệm khởi động lại, gửi tín hiệu dừng, giới hạn tài nguyên và quản lý vòng đời. Hãy dùng cấu hình service riêng, user không đặc quyền, log tập trung, health check và chính sách restart rõ ràng. Tránh để nhiều supervisor cùng quản lý một instance Tomcat.
+In these models, the Java process typically still runs in the foreground inside the supervisor/container; the supervisor handles restarts, stop signals, resource limits, and lifecycle management. Use a dedicated service config, unprivileged user, centralized logging, health checks, and clear restart policies. Avoid letting multiple supervisors manage the same Tomcat instance.
 
-Không chuyển thẳng từ terminal thử nghiệm sang production chỉ bằng cách thêm `startup.sh` vào cron hoặc tạo một lệnh chạy nền không có giám sát. Cần chuẩn hóa biến môi trường, `CATALINA_BASE`, quyền truy cập, log rotation, TLS/secret, giới hạn heap và quy trình cập nhật trước khi vận hành lâu dài.
+Never move directly from terminal testing to production simply by adding `startup.sh` to cron or creating an unsupervised background command. Standardize environment variables, `CATALINA_BASE`, permissions, log rotation, TLS/secrets, heap limits, and update workflows prior to long-term operation.
 
-## 12. Checklist thực hành
+## 12. Practice Checklist
 
-Trước khi kết thúc bài thực hành, hãy tự xác nhận:
+Before finishing the lab exercise, confirm:
 
-- [ ] Đã xác định đúng `CATALINA_HOME` và `CATALINA_BASE`.
-- [ ] `JAVA_HOME` trỏ đến JDK được nhánh Tomcat hỗ trợ.
-- [ ] Đã xem phiên bản Tomcat và JVM bằng lệnh `version`.
-- [ ] Đã kiểm tra cấu hình bằng `configtest` nếu phiên bản hỗ trợ.
-- [ ] Đã xác định các Connector và kiểm tra cổng có bị chiếm hay không.
-- [ ] Đã chạy `catalina.sh run` hoặc `catalina.bat run` trong terminal.
-- [ ] Đã quan sát quá trình khởi tạo Server, Service, Connector và ứng dụng.
-- [ ] Đã xác nhận thông báo startup hoàn tất.
-- [ ] Đã gọi đúng URL bằng `curl` hoặc công cụ HTTP tương đương.
-- [ ] Đã đọc console/log và giải thích được mọi lỗi hoặc cảnh báo quan trọng.
-- [ ] Đã dừng Tomcat bằng `Ctrl+C` và xác nhận process/cổng được giải phóng.
+- [ ] Identified the exact `CATALINA_HOME` and `CATALINA_BASE`.
+- [ ] `JAVA_HOME` points to a JDK supported by the Tomcat branch.
+- [ ] Checked Tomcat and JVM versions using the `version` command.
+- [ ] Checked configuration with `configtest` if supported by the version.
+- [ ] Identified Connectors and verified ports were not occupied.
+- [ ] Ran `catalina.sh run` or `catalina.bat run` in the terminal.
+- [ ] Observed initialization of Server, Service, Connectors, and applications.
+- [ ] Confirmed the startup completion message.
+- [ ] Called the exact URL with `curl` or an equivalent HTTP tool.
+- [ ] Read console/logs and accounted for all significant errors or warnings.
+- [ ] Stopped Tomcat with `Ctrl+C` and verified process/port release.
 
-Chạy foreground tạo ra một lần kiểm chứng có thể quan sát và lặp lại. Khi hiểu được Java runtime, cấu hình, Connector, log và kết quả HTTP trong lần start đầu, người vận hành có nền tảng để chuyển sang triển khai WAR, cấu hình TLS, quản lý session và đưa Tomcat vào service manager hoặc container một cách có kiểm soát.
+Running in foreground provides an observable, repeatable verification pass. Once you understand the Java runtime, configuration, Connectors, logs, and HTTP responses during the initial start, you have a solid foundation to proceed to WAR deployment, TLS configuration, session management, and running Tomcat under a service manager or container in a controlled manner.

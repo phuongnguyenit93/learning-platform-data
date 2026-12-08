@@ -1,24 +1,24 @@
-# Phân biệt phụ thuộc tác vụ với phụ thuộc thư viện
+# Distinguishing Task Dependencies from Library Dependencies
 
-Trong một dự án Java, từ “dependency” thường xuất hiện ở nhiều ngữ cảnh. Ta có thể nói ứng dụng phụ thuộc vào một thư viện để gọi API, đồng thời task biên dịch phụ thuộc vào task sinh mã nguồn để có đủ tệp đầu vào. Hai quan hệ này có liên quan đến quá trình build, nhưng chúng mô tả hai vấn đề khác nhau.
+In a Java project, the word "dependency" often appears in multiple contexts. We can say an application depends on a library to call an API, while at the same time a compilation task depends on a code-generation task to have all input files. Both relationships relate to the build process, yet they describe two different problems.
 
-**Phụ thuộc thư viện** mô tả một thành phần cần có để mã nguồn được biên dịch, ứng dụng được chạy hoặc kiểm thử được thực hiện. **Phụ thuộc tác vụ** mô tả một công việc build phải được thực hiện trước một công việc khác, thường vì công việc sau cần đầu ra của công việc trước.
+A **library dependency** describes a component required for source code to compile, the application to run, or tests to execute. A **task dependency** describes a piece of build work that must execute before another piece of work, usually because the later task needs the output of the earlier one.
 
-Nếu nhầm hai loại quan hệ, ta dễ thêm dependency vào sai vị trí, tạo thứ tự task không cần thiết, thiếu thư viện lúc chạy hoặc hiểu sai vì sao một module khác được build trước. Bài này giải thích hai loại phụ thuộc trong Gradle và Maven, cách chúng tác động đến build và cách kiểm tra từng loại.
+Confusing the two types of relationships makes it easy to add a dependency in the wrong place, create unnecessary task ordering, miss libraries at runtime, or misunderstand why another module is built first. This lesson explains both types of dependencies in Gradle and Maven, how they affect the build, and how to inspect each one.
 
-## 1. Hai loại phụ thuộc trả lời hai câu hỏi khác nhau
+## 1. Two Types of Dependencies Answer Two Different Questions
 
-Hãy xét một ứng dụng `shop-app` sử dụng thư viện `domain` và thư viện bên ngoài `jackson-databind`. Trước khi đóng gói ứng dụng, build tool cần biên dịch mã nguồn, xử lý tài nguyên, chạy kiểm thử và tạo JAR.
+Consider an application `shop-app` that uses the `domain` library and the external library `jackson-databind`. Before packaging the application, the build tool needs to compile source code, process resources, run tests, and create a JAR.
 
-Có hai câu hỏi riêng:
+There are two separate questions:
 
-- **Ứng dụng cần những thư viện nào?** `shop-app` cần lớp của `domain` và API của Jackson. Đây là quan hệ phụ thuộc thư viện.
-- **Công việc nào cần chạy trước?** Task biên dịch cần có mã nguồn và dependency phù hợp; task đóng gói cần các lớp đã biên dịch và tài nguyên. Đây là quan hệ phụ thuộc tác vụ.
+- **Which libraries does the application need?** `shop-app` needs classes from `domain` and Jackson APIs. This is a library dependency relationship.
+- **Which work needs to run first?** The compilation task needs source code and appropriate dependencies; the packaging task needs compiled classes and resources. This is a task dependency relationship.
 
-Có thể hình dung hai đồ thị như sau:
+You can visualize the two graphs as follows:
 
 ```text
-ĐỒ THỊ PHỤ THUỘC THƯ VIỆN
+LIBRARY DEPENDENCY GRAPH
 
 shop-app
   ├── domain
@@ -26,7 +26,7 @@ shop-app
         └── jackson-core
 
 
-ĐỒ THỊ PHỤ THUỘC TÁC VỤ
+TASK DEPENDENCY GRAPH
 
 compileJava
       |
@@ -40,50 +40,50 @@ jar
 assemble
 ```
 
-Đồ thị thư viện mô tả quan hệ giữa module/artifact và được dùng để phân giải classpath hoặc module path. Đồ thị tác vụ mô tả các task cần thực thi và thứ tự thực thi của chúng. Đồ thị task thực tế có thể có nhiều nhánh: biên dịch mã chính, xử lý tài nguyên, biên dịch test, chạy test, kiểm tra và đóng gói.
+The library graph describes relationships between modules/artifacts and is used to resolve the classpath or module path. The task graph describes the tasks that need to execute and their execution order. A real task graph can have multiple branches: compiling main code, processing resources, compiling tests, running tests, verifying, and packaging.
 
-Hai đồ thị có thể liên kết với nhau. Ví dụ, một Gradle project dependency trỏ đến artifact do project khác tạo ra có thể khiến Gradle suy ra task tạo artifact đó cần chạy. Nhưng bản thân hai quan hệ vẫn có ý nghĩa khác nhau: một bên nói ứng dụng cần artifact nào, bên kia nói cần thực hiện công việc nào để tạo artifact.
+The two graphs can connect. For example, a Gradle project dependency pointing to an artifact produced by another project can cause Gradle to infer that the task producing that artifact needs to run. However, the two relationships themselves still have different meanings: one says which artifacts the application needs, while the other says which work must be performed to produce the artifacts.
 
-## 2. Phụ thuộc thư viện là gì?
+## 2. What Is a Library Dependency?
 
-Phụ thuộc thư viện (library dependency) là một thư viện hoặc module mà project cần sử dụng. Thư viện có thể chứa class, interface, annotation, tài nguyên hoặc metadata mà mã nguồn cần trong quá trình compile, runtime hoặc test.
+A library dependency is a library or module that a project needs to use. The library may contain classes, interfaces, annotations, resources, or metadata that source code needs during compile, runtime, or test.
 
-Một dependency thường được xác định bằng tọa độ artifact. Ví dụ với Maven:
+A dependency is typically identified by artifact coordinates. For example, in Maven:
 
 ```text
 com.fasterxml.jackson.core:jackson-databind:2.17.2
 ```
 
-Ba thành phần chính là:
+The three main components are:
 
-- `groupId`: nhóm hoặc tổ chức phát hành artifact.
-- `artifactId`: tên artifact.
-- `version`: phiên bản cần sử dụng.
+- `groupId`: the group or organization publishing the artifact.
+- `artifactId`: the artifact name.
+- `version`: the version to use.
 
-Với Gradle, có thể khai báo dependency ngoài bằng tọa độ tương tự. Với dự án nhiều module, dependency cũng có thể trỏ đến project khác trong cùng build.
+In Gradle, external dependencies can be declared with similar coordinates. In multi-module projects, a dependency can also point to another project within the same build.
 
-### 2.1. Dependency ảnh hưởng đến classpath như thế nào?
+### 2.1. How do dependencies affect the classpath?
 
-Khi compiler biên dịch một lớp có câu lệnh import hoặc tham chiếu đến kiểu của thư viện, compiler phải tìm được định nghĩa của kiểu đó. Dependency phù hợp được đưa vào compile classpath.
+When the compiler compiles a class with an import statement or reference to a library type, the compiler must find the definition of that type. Appropriate dependencies are placed on the compile classpath.
 
-Khi ứng dụng chạy, JVM cũng cần tìm được các lớp mà ứng dụng sử dụng. Dependency cần thiết ở runtime phải có trên runtime classpath hoặc module path, hoặc được đóng gói theo cơ chế phân phối của ứng dụng.
+When the application runs, the JVM also needs to find the classes the application uses. Dependencies needed at runtime must be on the runtime classpath or module path, or packaged according to the application's distribution mechanism.
 
-Vì vậy, một thư viện có thể cần cho compile, runtime, cả hai hoặc chỉ cho test. Build tool dùng cấu hình/scope để biết dependency được sử dụng ở giai đoạn nào và có được truyền tiếp cho consumer hay không.
+Therefore, a library may be needed for compile, runtime, both, or only for tests. The build tool uses configurations/scopes to know which stage a dependency is used in and whether it is exposed transitively to consumers.
 
-### 2.2. Các cấu hình dependency thường gặp trong Gradle
+### 2.2. Common dependency configurations in Gradle
 
-Với Gradle Java plugin, một số configuration thường gặp là:
+With the Gradle Java plugin, some common configurations are:
 
-| Configuration | Ý nghĩa tổng quát |
+| Configuration | General meaning |
 |---|---|
-| `implementation` | Dependency cần cho implementation của project; có trong compile/runtime classpath của project, nhưng không được công khai như API compile của consumer qua Java Library semantics |
-| `api` | Dependency thuộc API mà consumer cần nhìn thấy khi compile; thường dùng với Java Library plugin |
-| `compileOnly` | Cần khi biên dịch nhưng không tự đưa vào runtime classpath thông thường |
-| `runtimeOnly` | Cần lúc chạy nhưng không cần để biên dịch mã nguồn chính |
-| `testImplementation` | Cần để biên dịch và chạy mã nguồn test |
-| `testRuntimeOnly` | Chỉ cần khi chạy test |
+| `implementation` | Dependency needed for the project's implementation; present on the project's compile/runtime classpath, but not exposed as a compile API to consumers under Java Library semantics |
+| `api` | Dependency belonging to the API that consumers need to see at compile time; commonly used with the Java Library plugin |
+| `compileOnly` | Needed at compile time but not automatically placed on the regular runtime classpath |
+| `runtimeOnly` | Needed at runtime but not needed to compile main source code |
+| `testImplementation` | Needed to compile and run test source code |
+| `testRuntimeOnly` | Only needed when running tests |
 
-Ví dụ `build.gradle.kts`:
+Example `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -106,11 +106,11 @@ tasks.test {
 }
 ```
 
-Các cấu hình này mô tả **thư viện cần thiết cho từng classpath**, không phải tên task. Việc khai báo `implementation(...)` không tương đương với `dependsOn(...)`.
+These configurations describe **libraries required for each classpath**, not task names. Declaring `implementation(...)` is not equivalent to `dependsOn(...)`.
 
-### 2.3. Dependency giữa các Gradle project
+### 2.3. Dependencies between Gradle projects
 
-Trong multi-project build, một project có thể sử dụng artifact của project khác:
+In a multi-project build, one project can use an artifact from another project:
 
 ```kotlin
 dependencies {
@@ -118,17 +118,17 @@ dependencies {
 }
 ```
 
-Giả sử `:app` sử dụng các class công khai từ `:domain`. Khai báo trên đưa artifact/variant phù hợp của `:domain` vào dependency graph của `:app`.
+Suppose `:app` uses public classes from `:domain`. The declaration above brings the appropriate artifact/variant of `:domain` into `:app`'s dependency graph.
 
-Khi Gradle phân giải project dependency, nó biết artifact đó được tạo từ project nào và có thể suy ra các task producer cần thiết để cung cấp artifact. Ví dụ, task biên dịch hoặc đóng gói của `:domain` có thể được đưa vào task graph khi task của `:app` cần artifact tương ứng. Chi tiết task producer được chọn phụ thuộc variant và cấu hình plugin.
+When Gradle resolves a project dependency, it knows which project produces that artifact and can infer the producer tasks needed to provide the artifact. For example, `:domain`'s compilation or packaging task may be brought into the task graph when an `:app` task needs the corresponding artifact. Specific producer tasks selected depend on variants and plugin configuration.
 
-Điểm quan trọng: `implementation(project(":domain"))` diễn tả `:app` cần thư viện/module `:domain`. Gradle dùng quan hệ đó để phân giải artifact và kết nối các công việc tạo artifact khi cần. Đây không phải cú pháp khai báo tùy ý rằng mọi task trong `:domain` phải chạy trước mọi task trong `:app`.
+The key point: `implementation(project(":domain"))` expresses that `:app` needs the `:domain` library/module. Gradle uses that relationship to resolve the artifact and connect the tasks producing the artifact when needed. It is not an arbitrary syntax declaring that every task in `:domain` must run before every task in `:app`.
 
-## 3. Phụ thuộc tác vụ là gì?
+## 3. What Is a Task Dependency?
 
-Task dependency (phụ thuộc tác vụ) mô tả rằng để hoàn thành một task, Gradle cần thực hiện một task khác trước. Task phụ thuộc vào đầu ra hoặc kết quả công việc của task kia.
+A task dependency describes that to complete one task, Gradle needs to execute another task first. A task depends on the output or result of the other task's work.
 
-Ví dụ:
+For example:
 
 ```text
 generateSources
@@ -140,9 +140,9 @@ compileJava
 jar
 ```
 
-Nếu `compileJava` cần các tệp Java do `generateSources` tạo ra, task sinh mã phải được đưa vào graph và hoàn thành trước khi compiler chạy.
+If `compileJava` needs Java files generated by `generateSources`, the code-generation task must be brought into the graph and finish before the compiler runs.
 
-Trong Gradle, có thể khai báo quan hệ này bằng `dependsOn`:
+In Gradle, this relationship can be declared using `dependsOn`:
 
 ```kotlin
 tasks.register("generateSources") {
@@ -159,13 +159,13 @@ tasks.register("prepareCompilation") {
 }
 ```
 
-Khi yêu cầu chạy `prepareCompilation`, Gradle cũng đưa `generateSources` vào task graph và thực hiện nó trước. Nếu chỉ yêu cầu một task không phụ thuộc vào hai task trên, `generateSources` không tự chạy.
+When `prepareCompilation` is requested, Gradle also brings `generateSources` into the task graph and executes it first. If you only request a task that does not depend on the two tasks above, `generateSources` does not run on its own.
 
-### 3.1. `dependsOn` tạo quan hệ thực thi
+### 3.1. `dependsOn` creates an execution relationship
 
-`dependsOn` có nghĩa task hiện tại cần các task được chỉ định thực hiện trước. Có thể truyền tên task, task object, task provider hoặc các notation dependency mà Gradle hỗ trợ.
+`dependsOn` means the current task requires the specified tasks to execute first. You can pass a task name, task object, task provider, or dependency notations supported by Gradle.
 
-Ví dụ với task provider trong Kotlin DSL:
+Example with a task provider in Kotlin DSL:
 
 ```kotlin
 val generateReport = tasks.register("generateReport") {
@@ -191,20 +191,20 @@ tasks.register("verifyReport") {
 }
 ```
 
-Khi chạy `verifyReport`, Gradle chạy `generateReport` trước. Task tạo báo cáo khai báo output; task kiểm tra khai báo input và quan hệ phụ thuộc. Ví dụ được rút gọn để minh họa task graph; trong build thực tế nên dùng task type có kiểu input/output rõ ràng, tránh viết logic file trực tiếp trong build script nếu có thể.
+When `verifyReport` runs, Gradle runs `generateReport` first. The report-generating task declares an output; the verification task declares an input and the dependency relationship. The example is simplified to illustrate the task graph; in real builds, you should use task types with strongly typed inputs/outputs and avoid writing file logic directly in the build script when possible.
 
-### 3.2. Thứ tự tác vụ không đồng nghĩa với phụ thuộc tác vụ
+### 3.2. Task ordering is not the same as a task dependency
 
-Gradle có các API liên quan đến thứ tự task. Chúng không có cùng ý nghĩa với `dependsOn`.
+Gradle provides APIs related to task ordering. They do not have the same meaning as `dependsOn`.
 
-| API | Ý nghĩa | Có tự đưa task được nhắc đến vào graph? |
+| API | Meaning | Automatically brings the mentioned task into the graph? |
 |---|---|---|
-| `dependsOn` | Task hiện tại cần task kia hoàn thành trước | Có |
-| `mustRunAfter` | Nếu cả hai task đều được chọn, task hiện tại phải chạy sau task kia | Không |
-| `shouldRunAfter` | Đề xuất thứ tự nếu có thể; Gradle có thể bỏ qua để tránh deadlock/cycle hoặc khi chạy song song | Không |
-| `finalizedBy` | Đăng ký task finalizer chạy sau task được finalize khi task đó được thực thi | Có, finalizer được đưa vào graph theo quan hệ này |
+| `dependsOn` | The current task needs the other task to complete first | Yes |
+| `mustRunAfter` | If both tasks are selected, the current task must run after the other task | No |
+| `shouldRunAfter` | Suggests ordering if possible; Gradle may ignore it to avoid deadlocks/cycles or when running in parallel | No |
+| `finalizedBy` | Registers a finalizer task to run after the finalized task when that task executes | Yes, the finalizer is brought into the graph by this relationship |
 
-Ví dụ:
+Example:
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -212,9 +212,9 @@ tasks.named("integrationTest") {
 }
 ```
 
-Nếu chỉ chạy `integrationTest`, task `test` không tự được chạy. `mustRunAfter` chỉ ràng buộc thứ tự khi cả hai task đã được đưa vào graph vì lý do khác.
+If you only run `integrationTest`, the `test` task does not run automatically. `mustRunAfter` only constrains ordering when both tasks have already been brought into the graph for another reason.
 
-Nếu muốn `test` thực sự được chạy trước `integrationTest`, có thể dùng:
+If you want `test` to actually run before `integrationTest`, you can use:
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -222,7 +222,7 @@ tasks.named("integrationTest") {
 }
 ```
 
-`finalizedBy` hữu ích cho tác vụ dọn dẹp hoặc thu thập kết quả cần chạy sau một task, kể cả khi task chính kết thúc thất bại theo quy tắc finalizer của Gradle:
+`finalizedBy` is useful for cleanup or result-collection tasks that need to run after a task, even if the main task ends in failure under Gradle's finalizer rules:
 
 ```kotlin
 tasks.named("integrationTest") {
@@ -230,25 +230,25 @@ tasks.named("integrationTest") {
 }
 ```
 
-Không nên dùng `mustRunAfter` như cách thay thế `dependsOn` khi task hiện tại thực sự cần đầu ra của task kia. Làm vậy có thể khiến task tiêu thụ chạy mà task tạo đầu vào chưa hề được chạy.
+Do not use `mustRunAfter` as a substitute for `dependsOn` when the current task genuinely needs the output of the other task. Doing so can cause the consuming task to run when the input-producing task has not run at all.
 
-## 4. Gradle kết nối task với đầu vào và đầu ra
+## 4. Gradle Connects Tasks via Inputs and Outputs
 
-Task thường có input và output. Khi task A tạo file mà task B sử dụng, quan hệ dữ liệu giữa chúng cần được mô tả để Gradle biết khi nào phải chạy task A và khi nào task B có thể được thực hiện.
+Tasks often have inputs and outputs. When task A produces a file that task B uses, the data relationship between them needs to be described so Gradle knows when task A must run and when task B can execute.
 
 ```text
 Task A
   outputs.file("build/generated/config.json")
              |
-             | file được tạo
+             | generated file
              v
 Task B
   inputs.file("build/generated/config.json")
 ```
 
-Chỉ khai báo cùng một đường dẫn file ở hai task chưa chắc đã đủ để Gradle suy ra task producer trong mọi cách cấu hình. Nên truyền output qua `Provider`/`TaskProvider`, hoặc dùng `builtBy`/task dependency phù hợp để giữ thông tin producer và tránh phụ thuộc thủ công vào đường dẫn rời rạc.
+Simply declaring the same file path on two tasks may not be enough for Gradle to infer the producer task in every configuration style. You should pass outputs via `Provider`/`TaskProvider`, or use `builtBy`/an appropriate task dependency to preserve producer information and avoid manual reliance on disconnected paths.
 
-Ví dụ khái niệm với task output được tham chiếu qua task provider:
+Conceptual example with a task output referenced via a task provider:
 
 ```kotlin
 val generateConfig = tasks.register("generateConfig") {
@@ -273,23 +273,23 @@ tasks.register("consumeConfig") {
 }
 ```
 
-Ở đây `dependsOn` thể hiện rõ thứ tự producer/consumer. Trong các task type và API Gradle chuyên biệt, output có thể được truyền trực tiếp bằng provider để quan hệ task được suy ra tự động. Ví dụ, các task `JavaCompile`, `Jar`, `Copy` và nhiều task plugin chuẩn đã khai báo input/output theo mô hình này.
+Here `dependsOn` clearly expresses the producer/consumer order. In specialized Gradle task types and APIs, outputs can be passed directly using providers so task relationships are inferred automatically. For example, `JavaCompile`, `Jar`, `Copy`, and many standard plugin tasks already declare inputs/outputs according to this model.
 
-Việc khai báo input/output còn giúp Gradle:
+Declaring inputs/outputs also helps Gradle:
 
-- Xác định task có cần chạy lại hay không.
-- Bỏ qua task khi output còn hợp lệ và input không đổi (`UP-TO-DATE`).
-- Sử dụng build cache cho task cacheable.
-- Lập lịch task theo quan hệ producer/consumer.
-- Hỗ trợ thực thi song song khi các task không có xung đột và có thể chạy độc lập.
+- Determine whether a task needs to run again.
+- Skip a task when outputs are still valid and inputs are unchanged (`UP-TO-DATE`).
+- Use the build cache for cacheable tasks.
+- Schedule tasks according to producer/consumer relationships.
+- Support parallel execution when tasks do not conflict and can run independently.
 
-Không nên thêm `dependsOn` giữa hai task chỉ vì muốn chúng chạy theo một thứ tự tùy ý. Trước tiên hãy xác định task sau có thật sự cần task trước hoặc output của nó hay không. Nếu chỉ cần ràng buộc thứ tự khi cả hai đã được chọn, API ordering là đúng ý nghĩa hơn.
+Do not add `dependsOn` between two tasks just because you want them to run in an arbitrary order. First determine whether the later task truly needs the earlier task or its output. If you only need an ordering constraint when both are already selected, an ordering API is more accurate.
 
-## 5. Một ví dụ Gradle kết hợp cả hai loại dependency
+## 5. A Gradle Example Combining Both Types of Dependencies
 
-Giả sử dự án có hai project `:domain` và `:app`. Ứng dụng cần class của `:domain`, thư viện Jackson và cần sinh thêm source trước khi compile.
+Suppose a project has two projects, `:domain` and `:app`. The application needs classes from `:domain`, the Jackson library, and needs to generate additional sources before compiling.
 
-Trong `app/build.gradle.kts`:
+In `app/build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -319,20 +319,20 @@ tasks.named("compileJava") {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `implementation(project(":domain"))` là dependency giữa các project/artifact. Nó làm artifact của `:domain` trở thành dependency của `:app`.
-- `implementation("...jackson-databind...")` là dependency thư viện ngoài. Nó ảnh hưởng đến classpath của `:app`.
-- `dependsOn(generateSources)` là quan hệ task. Nó yêu cầu task sinh source được thực hiện trước `compileJava`.
-- `outputs.dir(...)` khai báo đầu ra của task sinh source. Một dự án thực tế cần tích hợp thư mục generated source vào source set/Java source của compiler, ví dụ thông qua `source(...)` hoặc cấu hình source set phù hợp. Khai báo `dependsOn` một mình chỉ bảo đảm task chạy trước; nó không tự làm compiler nhận diện mọi thư mục vừa sinh.
+- `implementation(project(":domain"))` is a project/artifact dependency. It makes `:domain`'s artifact a dependency of `:app`.
+- `implementation("...jackson-databind...")` is an external library dependency. It affects `:app`'s classpath.
+- `dependsOn(generateSources)` is a task relationship. It requires the source-generation task to execute before `compileJava`.
+- `outputs.dir(...)` declares the output of the source-generation task. A real project needs to integrate the generated source directory into the compiler's source set/Java sources, for example via `source(...)` or appropriate source set configuration. Declaring `dependsOn` alone only ensures the task runs first; it does not automatically make the compiler recognize every newly generated directory.
 
-Ví dụ này cho thấy ba việc có thể cùng xuất hiện trong một build nhưng không nên gọi chung là một loại dependency.
+This example shows three things that can appear together in one build yet should not all be lumped together as a single kind of dependency.
 
-## 6. Phụ thuộc thư viện trong Maven
+## 6. Library Dependencies in Maven
 
-Maven khai báo dependency của project trong `pom.xml`. Mỗi dependency có tọa độ artifact và có thể có scope.
+Maven declares project dependencies in `pom.xml`. Each dependency has artifact coordinates and may have a scope.
 
-Ví dụ:
+Example:
 
 ```xml
 <dependencies>
@@ -351,52 +351,52 @@ Ví dụ:
 </dependencies>
 ```
 
-Các scope thông dụng:
+Common scopes:
 
-| Scope | Compile classpath | Runtime classpath | Test classpath | Có truyền tiếp theo quy tắc scope? |
+| Scope | Compile classpath | Runtime classpath | Test classpath | Propagates transitively according to scope rules? |
 |---|---|---|---|---|
-| `compile` (mặc định) | Có | Có | Có | Có, theo quy tắc transitive của Maven |
-| `provided` | Có | Không trên runtime classpath thông thường của project | Có | Không truyền như compile dependency thông thường |
-| `runtime` | Không cho compile source chính | Có | Có | Có theo quy tắc scope |
-| `test` | Không | Không | Có | Không truyền cho consumer thông thường |
-| `system` | Có | Có | Có | Không được khuyến nghị; dùng đường dẫn cục bộ và không được phân giải từ repository như dependency thông thường |
-| `import` | Dùng trong `dependencyManagement` với POM type để nhập BOM | Không phải scope classpath trực tiếp | Không phải scope classpath trực tiếp | Dùng để quản lý phiên bản dependency |
+| `compile` (default) | Yes | Yes | Yes | Yes, according to Maven's transitive rules |
+| `provided` | Yes | Not on the project's regular runtime classpath | Yes | Does not propagate like a regular compile dependency |
+| `runtime` | Not for compiling main sources | Yes | Yes | Yes, according to scope rules |
+| `test` | No | No | Yes | Does not propagate to regular consumers |
+| `system` | Yes | Yes | Yes | Discouraged; uses a local path and is not resolved from repositories like regular dependencies |
+| `import` | Used in `dependencyManagement` with POM type to import a BOM | Not a direct classpath scope | Not a direct classpath scope | Used to manage dependency versions |
 
-Dependency mặc định có scope `compile` nếu không khai báo scope. Maven cũng hỗ trợ dependency transitive: dependency mà thư viện trực tiếp khai báo có thể được đưa vào dependency graph của project, theo quy tắc scope và exclusions.
+Dependencies default to `compile` scope if no scope is declared. Maven also supports transitive dependencies: dependencies declared by a direct library can be pulled into the project's dependency graph according to scope rules and exclusions.
 
-Scope là thuộc tính của quan hệ dependency thư viện. Nó không chỉ định Maven chạy plugin goal nào hoặc task nào trước task nào.
+Scope is an attribute of a library dependency relationship. It does not specify which Maven plugin goals run or which task runs before which task.
 
-## 7. Maven tổ chức công việc build như thế nào?
+## 7. How Does Maven Organize Build Work?
 
-Maven dùng **build lifecycle**, gồm các phase có thứ tự. Plugin cung cấp các goal và có thể gắn goal vào một phase. Khi gọi một phase, Maven thực hiện các phase đứng trước trong lifecycle tương ứng và các goal được bind vào chúng.
+Maven uses **build lifecycles**, consisting of ordered phases. Plugins provide goals, and goals can be bound to a phase. When invoking a phase, Maven executes the preceding phases in the corresponding lifecycle and the goals bound to them.
 
-Ví dụ lệnh:
+Example command:
 
 ```bash
 ./mvnw clean package
 ```
 
-Maven thực hiện lifecycle `clean` để xóa output cũ, sau đó đi qua các phase của default lifecycle đến `package`. Các plugin có thể thực hiện goal ở những phase như `compile`, `test`, `package`.
+Maven executes the `clean` lifecycle to delete old outputs, then walks through the phases of the default lifecycle up to `package`. Plugins may execute goals in phases such as `compile`, `test`, and `package`.
 
-Một số phase quen thuộc trong default lifecycle:
+Some familiar phases in the default lifecycle:
 
-| Phase | Mục đích tổng quát |
+| Phase | General purpose |
 |---|---|
-| `validate` | Kiểm tra project có đầy đủ thông tin cần thiết |
-| `compile` | Biên dịch mã nguồn chính |
-| `test` | Chạy kiểm thử đơn vị |
-| `package` | Đóng gói artifact |
-| `verify` | Chạy các kiểm tra bổ sung để xác nhận package hợp lệ |
-| `install` | Cài artifact vào local repository |
-| `deploy` | Đưa artifact lên remote repository |
+| `validate` | Checks that the project has all necessary information |
+| `compile` | Compiles main source code |
+| `test` | Runs unit tests |
+| `package` | Packages the artifact |
+| `verify` | Runs additional checks to verify the package is valid |
+| `install` | Installs the artifact into the local repository |
+| `deploy` | Uploads the artifact to a remote repository |
 
-Maven không cung cấp task graph tùy biến theo cùng mô hình task của Gradle. Thứ tự công việc thường được biểu diễn qua phase của lifecycle, plugin goal được bind vào phase và thứ tự module trong reactor. Vì vậy, khi nói về Maven, nên phân biệt dependency artifact trong POM với thứ tự thực thi phase/goal của build lifecycle.
+Maven does not provide a customizable task graph using the same task model as Gradle. Work ordering is typically expressed through lifecycle phases, plugin goals bound to phases, and module ordering in the reactor. Therefore, when talking about Maven, distinguish artifact dependencies in the POM from the execution order of build lifecycle phases/goals.
 
-### 7.1. Plugin goal không phải library dependency của ứng dụng
+### 7.1. A plugin goal is not an application library dependency
 
-Plugin thực hiện công việc build. Ví dụ, Maven Compiler Plugin biên dịch mã nguồn, Maven Surefire Plugin chạy test, Maven JAR Plugin đóng gói JAR.
+Plugins perform build work. For example, the Maven Compiler Plugin compiles source code, the Maven Surefire Plugin runs tests, and the Maven JAR Plugin packages JARs.
 
-Một cấu hình plugin có thể như sau:
+A plugin configuration might look like this:
 
 ```xml
 <build>
@@ -413,13 +413,13 @@ Một cấu hình plugin có thể như sau:
 </build>
 ```
 
-Plugin này là công cụ build được Maven gọi. Nó không phải thư viện mà ứng dụng cần import để chạy. Dependency của plugin, nếu có, phục vụ môi trường thực thi plugin; chúng cũng khác với dependency của project trong phần `<dependencies>`.
+This plugin is a build tool invoked by Maven. It is not a library that the application needs to import to run. Plugin dependencies, if any, serve the plugin execution environment; they are also distinct from project dependencies in `<dependencies>`.
 
-### 7.2. Dependency giữa các Maven module ảnh hưởng đến thứ tự reactor
+### 7.2. Dependencies between Maven modules affect reactor order
 
-Trong Maven multi-module build, nếu module `app` khai báo dependency đến artifact do module `domain` tạo ra và cả hai cùng thuộc reactor, Maven có thể sắp xếp `domain` trước `app` dựa trên quan hệ project dependency.
+In a Maven multi-module build, if the `app` module declares a dependency on the artifact produced by the `domain` module and both belong to the reactor, Maven can order `domain` before `app` based on the project dependency relationship.
 
-Ví dụ POM của `app`:
+Example POM of `app`:
 
 ```xml
 <dependencies>
@@ -431,7 +431,7 @@ Ví dụ POM của `app`:
 </dependencies>
 ```
 
-Root aggregator có thể khai báo các module:
+The root aggregator may declare the modules:
 
 ```xml
 <packaging>pom</packaging>
@@ -442,52 +442,52 @@ Root aggregator có thể khai báo các module:
 </modules>
 ```
 
-Reactor sắp xếp các project theo quan hệ phụ thuộc và một số quan hệ build khác để project cung cấp dependency được xử lý trước consumer khi cần. Đây là thứ tự giữa các Maven project trong một reactor build, không phải cú pháp khai báo task dependency tùy ý như Gradle `dependsOn`.
+The Reactor orders projects according to dependency relationships and certain other build relationships so that the dependency-providing project is processed before the consumer when needed. This is ordering between Maven projects in a reactor build, not an arbitrary task dependency declaration syntax like Gradle's `dependsOn`.
 
-## 8. Dependency của ứng dụng, dependency của build tool và task dependency
+## 8. Application Dependencies, Build Tool Dependencies, and Task Dependencies
 
-Ngoài hai loại chính, còn có một nhóm dễ bị nhầm: **dependency của chính build tool hoặc plugin**.
+Beyond the two main kinds, there is another group that is easily confused: **dependencies of the build tool or plugins themselves**.
 
-| Loại | Ví dụ | Dùng để làm gì? |
+| Type | Example | What is it used for? |
 |---|---|---|
-| Library dependency của project | Jackson, JUnit, project `:domain` | Cung cấp class/API cho compile, runtime hoặc test |
-| Task dependency / quan hệ build | `compileJava.dependsOn(generateSources)` | Bảo đảm task cần thiết được thực hiện trước |
-| Build plugin/tool dependency | Gradle plugin, Maven plugin, plugin classpath dependency | Cung cấp công cụ và logic để cấu hình hoặc thực hiện build |
+| Project library dependency | Jackson, JUnit, project `:domain` | Provides classes/APIs for compile, runtime, or test |
+| Task dependency / build relationship | `compileJava.dependsOn(generateSources)` | Ensures required tasks execute beforehand |
+| Build plugin/tool dependency | Gradle plugin, Maven plugin, plugin classpath dependency | Provides tools and logic to configure or execute the build |
 
-Trong Gradle, plugin có thể được khai báo qua `plugins {}`; build logic cũ hoặc đặc thù có thể sử dụng `buildscript { dependencies { classpath(...) } }`. Dependency trong buildscript classpath dùng để chạy build logic, không phải dependency runtime của ứng dụng.
+In Gradle, plugins can be declared via `plugins {}`; legacy or specialized build logic may use `buildscript { dependencies { classpath(...) } }`. Dependencies on the buildscript classpath are used to run build logic, not as runtime dependencies of the application.
 
-Trong Maven, plugin được khai báo trong `build/plugins` hoặc được quản lý qua `pluginManagement`. Các dependency khai báo bên trong một plugin là dependency phục vụ plugin. Chúng không tự động trở thành dependency của ứng dụng.
+In Maven, plugins are declared in `build/plugins` or managed via `pluginManagement`. Dependencies declared inside a plugin are dependencies serving that plugin. They do not automatically become dependencies of the application.
 
-Khi tìm một tên thư viện trong repository, hãy xem nó xuất hiện trong cấu hình nào. Cùng một tọa độ Maven có thể xuất hiện trong project dependency, plugin dependency hoặc buildscript classpath nhưng mang ý nghĩa khác nhau.
+When looking up a library name in a repository, check which configuration it appears in. The same Maven coordinates can appear in project dependencies, plugin dependencies, or the buildscript classpath with different meanings.
 
-## 9. So sánh cách biểu diễn giữa Gradle và Maven
+## 9. Comparing Representations Between Gradle and Maven
 
-| Khía cạnh | Gradle | Maven |
+| Aspect | Gradle | Maven |
 |---|---|---|
-| Khai báo thư viện project | `dependencies { implementation(...) }` | `<dependencies><dependency>...` |
-| Phân loại classpath | Configurations như `implementation`, `runtimeOnly`, `testImplementation` | Scopes như `compile`, `runtime`, `test`, `provided` |
-| Phụ thuộc giữa module | `implementation(project(":domain"))` hoặc configuration phù hợp | Dependency tọa độ artifact của module khác |
-| Điều phối công việc build | Task graph | Lifecycle phase và plugin goal |
-| Khai báo task prerequisite | `dependsOn(...)` | Thường gắn goal vào phase hoặc dùng plugin/lifecycle phù hợp; không có API tổng quát tương đương `dependsOn` trong POM chuẩn |
-| Ràng buộc thứ tự task | `mustRunAfter`, `shouldRunAfter` | Thứ tự phase/goal và reactor; plugin có cơ chế cấu hình riêng |
-| Xem dependency graph | `dependencies`, `dependencyInsight` | `dependency:tree` |
-| Xem công việc sẽ chạy | `--dry-run` hoặc task graph tooling | Lifecycle/goal, log Maven và effective POM |
+| Project library declaration | `dependencies { implementation(...) }` | `<dependencies><dependency>...` |
+| Classpath classification | Configurations such as `implementation`, `runtimeOnly`, `testImplementation` | Scopes such as `compile`, `runtime`, `test`, `provided` |
+| Inter-module dependency | `implementation(project(":domain"))` or appropriate configuration | Dependency on the artifact coordinates of another module |
+| Build work orchestration | Task graph | Lifecycle phases and plugin goals |
+| Declaring task prerequisite | `dependsOn(...)` | Typically binding goals to phases or using appropriate plugins/lifecycles; no general equivalent to `dependsOn` in a standard POM |
+| Task ordering constraints | `mustRunAfter`, `shouldRunAfter` | Phase/goal order and reactor; plugins have their own configuration mechanisms |
+| Viewing dependency graph | `dependencies`, `dependencyInsight` | `dependency:tree` |
+| Viewing work to be run | `--dry-run` or task graph tooling | Lifecycle/goals, Maven logs, and effective POM |
 
-Không nên dịch máy móc một cấu hình từ Gradle sang Maven hoặc ngược lại. Gradle cho phép định nghĩa task graph linh hoạt; Maven dựa trên lifecycle và plugin convention. Hai công cụ cùng giải quyết việc build nhưng mô hình điều phối không giống nhau.
+Do not mechanically translate a configuration from Gradle to Maven or vice versa. Gradle allows defining a flexible task graph; Maven relies on lifecycles and plugin conventions. Both tools solve building software, but their orchestration models are different.
 
-## 10. Cách kiểm tra hai loại dependency
+## 10. How to Inspect Both Types of Dependencies
 
-Khi build có lỗi, hãy chọn lệnh kiểm tra theo câu hỏi cần trả lời.
+When a build has errors, choose the inspection command based on the question you need to answer.
 
-### 10.1. Kiểm tra dependency graph của Gradle
+### 10.1. Inspecting Gradle's dependency graph
 
-Xem dependency của một configuration:
+View dependencies of a configuration:
 
 ```bash
 ./gradlew :app:dependencies --configuration compileClasspath
 ```
 
-Xem dependency nào kéo một thư viện cụ thể vào graph:
+See which dependency pulls a specific library into the graph:
 
 ```bash
 ./gradlew :app:dependencyInsight \
@@ -495,94 +495,94 @@ Xem dependency nào kéo một thư viện cụ thể vào graph:
     --configuration runtimeClasspath
 ```
 
-Các lệnh này giúp tìm phiên bản được chọn, dependency bắc cầu và lý do một module/artifact xuất hiện trong configuration.
+These commands help find selected versions, transitive dependencies, and why a module/artifact appears in a configuration.
 
-### 10.2. Kiểm tra task graph của Gradle
+### 10.2. Inspecting Gradle's task graph
 
-Liệt kê task có thể có:
+List available tasks:
 
 ```bash
 ./gradlew :app:tasks --all
 ```
 
-Xem các task được lên lịch cho một yêu cầu build mà không thực hiện action của task:
+View tasks scheduled for a build request without executing task actions:
 
 ```bash
 ./gradlew :app:build --dry-run
 ```
 
-Nếu task không xuất hiện, hãy xem task đó có được chọn trực tiếp, có được task khác phụ thuộc vào hay có được đưa vào graph qua quan hệ producer/consumer hay không. `--dry-run` giúp nhìn thứ tự thực thi dự kiến nhưng không giải thích toàn bộ nguyên nhân của từng dependency; cần xem build script hoặc log phù hợp.
+If a task does not appear, check whether the task is directly selected, depended upon by another task, or brought into the graph through a producer/consumer relationship. `--dry-run` helps show the planned execution order, though it does not explain every reason for each dependency; check the build script or appropriate logs.
 
-### 10.3. Kiểm tra dependency graph của Maven
+### 10.3. Inspecting Maven's dependency graph
 
-Xem cây dependency của project:
+View the project's dependency tree:
 
 ```bash
 ./mvnw dependency:tree
 ```
 
-Lọc theo artifact nếu cần:
+Filter by artifact if needed:
 
 ```bash
 ./mvnw dependency:tree -Dincludes=com.fasterxml.jackson.core:jackson-databind
 ```
 
-Lệnh này hiển thị dependency trực tiếp và bắc cầu cùng scope, giúp tìm thư viện được kéo vào từ đâu.
+This command shows direct and transitive dependencies along with scopes, helping find where a library is pulled in from.
 
-### 10.4. Kiểm tra công việc build của Maven
+### 10.4. Inspecting Maven build work
 
-Xem effective POM để biết cấu hình sau khi kế thừa parent, áp dụng profile và hợp nhất:
+View the effective POM to see the configuration after parent inheritance, profile application, and merging:
 
 ```bash
 ./mvnw help:effective-pom
 ```
 
-Khi cần hiểu goal/plugin được gọi ở đâu, xem cấu hình `<build><plugins>`, execution và phase binding trong POM/effective POM. Có thể tăng mức log:
+When you need to understand where goals/plugins are invoked, inspect `<build><plugins>`, executions, and phase bindings in the POM/effective POM. You can increase log verbosity:
 
 ```bash
 ./mvnw -X verify
 ```
 
-`-X` tạo log debug rất chi tiết; hãy dùng khi cần điều tra và tránh chia sẻ log nếu chúng có thông tin môi trường nhạy cảm.
+`-X` produces very detailed debug logs; use it when investigating and avoid sharing logs if they contain sensitive environment information.
 
-## 11. Các nhầm lẫn thường gặp
+## 11. Common Misconceptions
 
-**Thêm `implementation(...)` rồi mong một task tùy chỉnh tự chạy.** `implementation` khai báo thư viện trên classpath. Nếu task `generateSources` phải chạy trước `compileJava`, cần mô tả quan hệ task hoặc kết nối output/input theo API Gradle.
+**Adding `implementation(...)` and expecting a custom task to run automatically.** `implementation` declares a library on the classpath. If a `generateSources` task must run before `compileJava`, you need to describe the task relationship or connect outputs/inputs using Gradle APIs.
 
-**Dùng `mustRunAfter` thay cho `dependsOn`.** `mustRunAfter` không tự đưa task prerequisite vào graph. Nếu task B không thể chạy khi task A chưa tạo output, hãy khai báo dependency thực sự.
+**Using `mustRunAfter` instead of `dependsOn`.** `mustRunAfter` does not automatically bring the prerequisite task into the graph. If task B cannot run until task A produces its output, declare a true dependency.
 
-**Cho rằng dependency thư viện luôn làm mọi task của module cung cấp chạy trước.** Gradle chọn task producer phù hợp với artifact/variant được tiêu thụ. Maven reactor cũng sắp xếp module theo quan hệ cần thiết. Không có nghĩa mọi task của module đó đều phải chạy trước mọi task consumer.
+**Assuming a library dependency always makes every task of the providing module run first.** Gradle selects producer tasks corresponding to the consumed artifact/variant. The Maven reactor also orders modules according to required relationships. It does not mean every task of that module must run before every consumer task.
 
-**Cho rằng dependency có trong compile classpath thì chắc chắn có trong runtime.** Một dependency có thể được khai báo `compileOnly` trong Gradle hoặc `provided` trong Maven. Cần kiểm tra đúng runtime configuration/classpath.
+**Assuming a dependency on the compile classpath is definitely present at runtime.** A dependency might be declared as `compileOnly` in Gradle or `provided` in Maven. You must check the appropriate runtime configuration/classpath.
 
-**Cho rằng task dependency sẽ cung cấp classpath.** `dependsOn` chỉ thiết lập quan hệ thực thi. Nếu compiler cần một thư viện, phải khai báo dependency trong configuration/scope phù hợp để nó có mặt trên classpath.
+**Assuming a task dependency provides a classpath.** `dependsOn` only establishes an execution relationship. If the compiler needs a library, it must be declared in the appropriate configuration/scope so it is present on the classpath.
 
-**Nhầm Maven plugin với project library.** Plugin cung cấp công việc build; dependency trong `<dependencies>` cung cấp thư viện cho project. Chúng có thể dùng cùng cơ chế artifact repository nhưng thuộc hai phạm vi khác nhau.
+**Confusing a Maven plugin with a project library.** Plugins provide build work; dependencies in `<dependencies>` provide libraries for the project. They may use the same artifact repository mechanism, yet they belong to two different scopes.
 
-**Cho rằng Maven scope là thứ tự phase.** `test` scope chỉ định dependency được dùng trong test classpath. `test` phase là một bước trong lifecycle. Tên giống nhau nhưng ý nghĩa khác nhau.
+**Thinking a Maven scope is a phase order.** The `test` scope specifies that a dependency is used on the test classpath. The `test` phase is a step in the lifecycle. Same name, different meanings.
 
-## 12. Quy trình suy luận khi cần thêm một dependency
+## 12. Reasoning Process When Adding a Dependency
 
-Trước khi sửa build file, hãy xác định điều bạn cần:
+Before editing a build file, identify what you need:
 
-1. Nếu mã nguồn cần gọi API của thư viện, hãy thêm library dependency vào configuration/scope phù hợp.
-2. Nếu một module cần artifact từ module khác, hãy khai báo project/module dependency theo đúng hệ sinh thái.
-3. Nếu một công việc build cần output do task khác tạo ra, hãy khai báo task dependency hoặc nối input/output để build tool biết producer.
-4. Nếu chỉ cần hai task có thứ tự khi cả hai đã được chọn, hãy dùng ordering constraint phù hợp.
-5. Nếu cần công cụ thực hiện build, hãy khai báo plugin hoặc build logic dependency ở đúng phạm vi.
-6. Sau đó, kiểm tra đúng graph: dependency tree cho thư viện; task graph/lifecycle và log cho công việc build.
+1. If source code needs to call a library's API, add a library dependency to the appropriate configuration/scope.
+2. If one module needs an artifact from another module, declare a project/module dependency according to the ecosystem.
+3. If a build task needs output produced by another task, declare a task dependency or wire inputs/outputs so the build tool knows the producer.
+4. If two tasks just need an ordering when both are already selected, use an appropriate ordering constraint.
+5. If you need a tool to perform build work, declare a plugin or build-logic dependency in the proper scope.
+6. Afterward, inspect the right graph: the dependency tree for libraries; the task graph/lifecycle and logs for build work.
 
-Ví dụ: nếu compiler báo `package com.fasterxml.jackson.databind does not exist`, hãy kiểm tra compile dependency/classpath. Nếu task `compileJava` chạy trước task sinh mã và không tìm thấy tệp generated, hãy kiểm tra task dependency cùng source set/input-output. Hai lỗi có thể cùng xuất hiện trong một lần build nhưng cần sửa ở hai quan hệ khác nhau.
+For example: if the compiler reports `package com.fasterxml.jackson.databind does not exist`, check compile dependencies/classpath. If `compileJava` runs before the code-generation task and cannot find generated files, check task dependencies along with source sets/inputs-outputs. Both errors can appear in the same build run, yet they require fixes to two different relationships.
 
-## 13. Những điều cần ghi nhớ
+## 13. Key Takeaways
 
-- Phụ thuộc thư viện trả lời câu hỏi project cần artifact hoặc API nào để compile, runtime hay test.
-- Phụ thuộc tác vụ trả lời câu hỏi công việc build nào phải được thực hiện để một task khác có thể hoàn thành.
-- Gradle biểu diễn library dependency bằng configurations như `implementation`, `api`, `compileOnly`, `runtimeOnly` và project dependency; task dependency thường được khai báo bằng `dependsOn` hoặc suy ra qua quan hệ input/output.
-- `mustRunAfter` và `shouldRunAfter` ràng buộc thứ tự nhưng không tự đưa task prerequisite vào graph; `finalizedBy` mô tả công việc chạy sau task được finalize.
-- Maven biểu diễn library dependency trong `<dependencies>` bằng scope; build work được điều phối qua lifecycle phase và plugin goal.
-- Dependency giữa Maven module có thể ảnh hưởng đến thứ tự reactor; đó vẫn là quan hệ project/artifact trong build nhiều module.
-- Plugin dependency và buildscript classpath phục vụ build tool, không tự trở thành library dependency của ứng dụng.
-- Dùng dependency tree để điều tra thư viện và task graph/lifecycle để điều tra thứ tự công việc.
+- Library dependencies answer which artifacts or APIs the project needs at compile, runtime, or test time.
+- Task dependencies answer which build work must be performed so another task can complete.
+- Gradle represents library dependencies with configurations like `implementation`, `api`, `compileOnly`, `runtimeOnly`, and project dependencies; task dependencies are typically declared with `dependsOn` or inferred via input/output relationships.
+- `mustRunAfter` and `shouldRunAfter` constrain ordering without automatically pulling prerequisite tasks into the graph; `finalizedBy` describes work that runs after a finalized task.
+- Maven represents library dependencies in `<dependencies>` using scopes; build work is orchestrated through lifecycle phases and plugin goals.
+- Dependencies between Maven modules can affect reactor ordering; that is still a project/artifact relationship in a multi-module build.
+- Plugin dependencies and the buildscript classpath serve the build tool and do not automatically become application library dependencies.
+- Use the dependency tree to investigate libraries and the task graph/lifecycle to investigate work ordering.
 
-Khi đọc một dòng khai báo có chữ “dependency”, hãy xác định nó thuộc project dependency, plugin/build dependency hay task dependency. Sau đó kiểm tra đúng đồ thị mà nó tác động. Phân biệt được hai loại phụ thuộc chính giúp build rõ ràng hơn, tránh thêm quan hệ thừa và tìm đúng nguyên nhân khi compile, test hoặc đóng gói thất bại.
+Whenever you read a declaration line containing the word "dependency", determine whether it is a project dependency, a plugin/build dependency, or a task dependency. Then inspect the exact graph it affects. Distinguishing these two main kinds of dependencies makes builds clearer, avoids unnecessary relationships, and helps pinpoint the root cause when compilation, testing, or packaging fails.

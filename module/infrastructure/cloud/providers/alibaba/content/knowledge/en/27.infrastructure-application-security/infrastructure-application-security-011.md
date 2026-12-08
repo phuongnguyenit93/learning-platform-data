@@ -1,96 +1,96 @@
-# Ứng phó khi AccessKey hoặc tài khoản bị lộ
+# Responding to Leaked AccessKeys or Compromised Accounts
 
-Trong hệ thống vận hành trên Alibaba Cloud, **AccessKey** thường được dùng để ứng dụng gọi API quản lý ECS, OSS, ApsaraDB RDS, các dịch vụ container hoặc dịch vụ tích hợp. Nếu cặp <code>AccessKey ID</code> và <code>AccessKey Secret</code> (AK/SK) bị lộ, người có được cặp khóa có thể gọi API trong phạm vi quyền của danh tính sở hữu khóa. Với khóa thuộc **tài khoản Alibaba Cloud chính (root account)** hoặc RAM user có quyền quá rộng, hậu quả có thể là tạo tài nguyên trái phép, leo thang đặc quyền, thay đổi cấu hình mạng, xóa tài nguyên hoặc truy cập dữ liệu.
+In Alibaba Cloud operations, **AccessKeys** are commonly used by applications to call APIs managing ECS, OSS, ApsaraDB RDS, container services, or integrations. If an <code>AccessKey ID</code> and <code>AccessKey Secret</code> (AK/SK) pair leaks, anyone holding it can invoke APIs within the owning identity's permissions. For keys belonging to the **Alibaba Cloud primary (root) account** or an over-privileged RAM user, consequences can include unauthorized resource creation, privilege escalation, network changes, resource deletion, or data access.
 
-Sự cố này cần được xử lý như một **incident an ninh**, gồm phát hiện, ngăn chặn sử dụng thông tin xác thực, điều tra hành vi đã diễn ra, khôi phục vận hành và phòng ngừa tái diễn. Chỉ xóa chuỗi khóa khỏi GitHub hay đổi mật khẩu rồi kết luận hệ thống đã an toàn là chưa đủ.
+Such incidents must be handled as a **security incident**, encompassing detection, blocking credential use, investigating past actions, restoring operations, and preventing recurrence. Simply removing the key from GitHub or changing a password and declaring the system safe is insufficient.
 
-Bài học thuộc chương **Bảo vệ hạ tầng và ứng dụng** của module <code>CLOUD_PROVIDERS_ALIBABA</code>. Ví dụ xuyên suốt là nền tảng thương mại điện tử dùng VPC, ECS/ACK, OSS, RDS, RAM, ActionTrail, Security Center và Simple Log Service (SLS). Mục tiêu là giữ dịch vụ an toàn, có khả năng phục hồi, đồng thời nhận diện tác động vận hành và chi phí sau một sự cố lộ thông tin xác thực.
+This lesson belongs to the **Infrastructure and Application Protection** chapter of module <code>CLOUD_PROVIDERS_ALIBABA</code>. The running example is an e-commerce platform using VPC, ECS/ACK, OSS, RDS, RAM, ActionTrail, Security Center, and Simple Log Service (SLS). The goal is keeping services secure and resilient while accounting for operational and billing impacts after credential exposure.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Nhận biết khác biệt giữa lộ AccessKey, lộ mật khẩu console, chiếm quyền tài khoản và lộ token STS tạm thời.
-2. Thực hiện các bước ứng phó theo thứ tự ưu tiên: **xác minh → cô lập → lưu chứng cứ → điều tra → phục hồi → giám sát**.
-3. Vô hiệu hóa, thay thế và xóa AccessKey bị lộ trong RAM mà vẫn kiểm soát tác động tới ứng dụng.
-4. Sử dụng **ActionTrail, Security Center, RAM và Expenses and Costs** để đánh giá phạm vi sự cố trên Alibaba Cloud.
-5. Nhận diện và loại bỏ quyền truy cập tồn lưu, khôi phục cấu hình an toàn, chuyển ứng dụng sang RAM role/STS và thiết lập cảnh báo.
+1. Distinguish leaked AccessKeys, leaked console passwords, account takeover, and leaked temporary STS tokens.
+2. Execute response steps in priority order: **verify → contain → preserve evidence → investigate → recover → monitor**.
+3. Disable, rotate, and delete exposed AccessKeys in RAM while controlling application impact.
+4. Use **ActionTrail, Security Center, RAM, and Expenses and Costs** to assess incident scope on Alibaba Cloud.
+5. Identify and remove persistence, restore secure configurations, migrate apps to RAM roles/STS, and configure alerting.
 
-## 1. Nhận diện sự cố và mức độ nghiêm trọng
+## 1. Identifying the Incident and Severity
 
-### 1.1. Loại thông tin xác thực nào đã bị lộ?
+### 1.1. Which Credential Type Leaked?
 
-| Loại thông tin | Điểm bị xâm phạm | Hành động ưu tiên |
+| Credential Type | Compromise Surface | Priority Action |
 |---|---|---|
-| **AccessKey ID** đơn lẻ | Định danh khóa; chưa đủ để ký API nếu không có Secret. | Xác minh xem Secret, token hoặc quyền truy cập khác có cùng bị lộ hay không; truy vấn lịch sử và cảnh báo. |
-| **AccessKey ID + AccessKey Secret của RAM user** | Credential dài hạn, quyền phụ thuộc RAM policy và quyền assume role. | Hạn chế hoặc vô hiệu hóa khóa; xoay khóa; điều tra API, RAM role, tài nguyên liên quan. |
-| **AccessKey của tài khoản chính** | Quyền kiểm soát tài nguyên ở cấp tài khoản rất lớn. | Đánh dấu sự cố nghiêm trọng; chặn khóa cũ; kiểm tra toàn tài khoản và mọi danh tính đã tạo. |
-| **Mật khẩu đăng nhập console / mã MFA / phiên đăng nhập** | Có nguy cơ kiểm soát phiên console và các cấu hình bảo mật. | Khôi phục quyền quản trị từ thiết bị tin cậy, đổi mật khẩu, thiết lập MFA lại nếu bị xâm phạm, rà soát phiên và danh tính. |
-| **Credential tạm thời STS** | Token được cấp khi assume RAM role hoặc cấp cho workload; có hạn dùng. | Xác định role, quyền và thời hạn token; thu hồi quyền của role khi cần vô hiệu hóa các token còn hiệu lực. |
-| **Secret trong CI/CD, image, ACK Secret, máy ECS** | Nguồn lộ có thể tiếp tục cấp phát hoặc xuất lại khóa mới. | Cô lập nơi phát tán, kiểm tra host/pipeline, thay credential liên quan trước khi khôi phục. |
+| **AccessKey ID** alone | Key identifier; cannot sign API calls without Secret. | Verify whether Secret, tokens, or other access leaked alongside it; query history and alerts. |
+| **RAM user AccessKey ID + Secret** | Long-lived credential; scope depends on RAM policies and assume-role rights. | Restrict or disable key; rotate; investigate APIs, RAM roles, and related resources. |
+| **Root account AccessKey** | Extensive account-wide resource control. | Flag as critical incident; block old key; audit entire account and all created identities. |
+| **Console password / MFA / login session** | Risk of console session takeover and security setting tampering. | Recover admin access from a trusted device, change password, re-enroll MFA if compromised, audit sessions and identities. |
+| **Temporary STS credentials** | Token issued by assuming a RAM role or workload identity; time-limited. | Identify role, permissions, and token expiry; revoke role policies when active tokens must be invalidated. |
+| **Secrets in CI/CD, images, ACK Secrets, ECS** | Leak source may keep issuing or re-exposing new keys. | Isolate leak source, inspect hosts/pipelines, rotate affected credentials before recovery. |
 
-**Phân biệt quan trọng:** nếu chỉ thấy AccessKey ID thì chưa kết luận người khác có thể ký request API; nhưng nếu đã lộ **cả ID và Secret**, phải xem khóa là không còn bí mật, kể cả khi chưa tìm thấy hành vi bất thường. Các API đã chạy bằng khóa trước khi vô hiệu hóa **không được hoàn tác tự động**.
+**Key distinction:** seeing only an AccessKey ID does not confirm API request signing is possible; however, once **both ID and Secret** leak, treat the key as compromised even if no anomalous activity appears yet. APIs executed before disabling the key **are not automatically rolled back**.
 
-Token STS khác AccessKey dài hạn: đổi AccessKey dùng để gọi <code>AssumeRole</code> không đồng nghĩa với việc mọi STS token được cấp trước đó đã bị vô hiệu. Cần điều tra role và phiên tạm thời riêng.
+STS tokens differ from long-lived AccessKeys: rotating the AccessKey used to call <code>AssumeRole</code> does not invalidate previously issued STS tokens. Investigate the role and active temporary sessions separately.
 
-### 1.2. Tín hiệu phát hiện
+### 1.2. Detection Signals
 
-- Security Center cảnh báo **AccessKey pair leak detection**; Alibaba Cloud thông báo qua email, tin nhắn hoặc console.
-- Nhà phát triển phát hiện chuỗi AccessKey Secret trong source code, lịch sử Git, log ứng dụng, artifact CI/CD, file <code>.env</code>, container image hoặc ảnh chụp màn hình.
-- ActionTrail có API bất thường: <code>CreateAccessKey</code>, <code>CreateUser</code>, <code>AttachPolicyToUser</code>, <code>CreateInstance</code>, thay đổi Security Group hoặc cài đặt quyền OSS.
-- Hóa đơn tăng đột biến, ECS instance mới ở region không dùng, tài nguyên bị tạo/xóa hoặc bucket bị đổi quyền truy cập.
-- Xuất hiện đăng nhập console từ thiết bị hoặc địa chỉ IP lạ, thay đổi số điện thoại/email bảo mật, MFA hoặc RAM policy.
-- API trả lỗi <code>Forbidden: There is a risk of leakage of this AccessKey.</code> do cơ chế bảo vệ hạn chế quyền gọi API của Alibaba Cloud.
+- Security Center triggers **AccessKey pair leak detection**; Alibaba Cloud notifies via email, message, or console.
+- Developers spot an AccessKey Secret in source code, Git history, app logs, CI/CD artifacts, <code>.env</code> files, container images, or screenshots.
+- ActionTrail shows anomalous APIs: <code>CreateAccessKey</code>, <code>CreateUser</code>, <code>AttachPolicyToUser</code>, <code>CreateInstance</code>, Security Group changes, or OSS permission edits.
+- Sudden billing spikes, new ECS instances in unused regions, created/deleted resources, or bucket access policy changes.
+- Console sign-ins from unfamiliar devices or IPs, or changes to security phone/email, MFA, or RAM policies.
+- APIs return <code>Forbidden: There is a risk of leakage of this AccessKey.</code> from Alibaba Cloud's protective API restriction mechanism.
 
-**Giới hạn của cảnh báo:** theo phạm vi phát hiện được công bố tháng 9/2026, tính năng Security Center dò rò rỉ AccessKey trên **mã nguồn GitHub công khai**; cảnh báo không thay thế việc quét secret ở các nguồn khác. Việc **không có cảnh báo** không chứng minh khóa còn an toàn. Cơ chế restrictive protection cũng chỉ chặn một số API rủi ro cao, không thay thế bước xoay/vô hiệu hóa khóa.
+**Alert limitations:** per leak-detection scope published September 2026, Security Center scans for AccessKey leaks on **public GitHub repositories**; alerts do not replace secret scanning across other sources. Having **zero alerts** does not prove a key is safe. Restrictive protection also blocks only certain high-risk APIs and never replaces rotating/disabling the key.
 
-### 1.3. Xác định mức ưu tiên
+### 1.3. Determining Priority
 
-| Tình huống | Đánh giá ban đầu | Ưu tiên |
+| Scenario | Initial Assessment | Priority |
 |---|---|---|
-| AK/SK của tài khoản chính xuất hiện công khai. | Nguy cơ toàn tài khoản, có khả năng chiếm quyền hoàn toàn. | **Khẩn cấp**: dùng quyền quản trị sạch, cô lập credential ngay; điều tra đa region/đa dịch vụ. |
-| RAM AccessKey có quyền rộng, đã thấy API lạ. | Có dấu hiệu bị khai thác và mở rộng quyền. | **Khẩn cấp**: chặn tiếp tục sử dụng, rà soát tài nguyên và persistence. |
-| AK/SK dùng bởi ứng dụng production bị lộ nhưng chưa thấy bất thường. | Khóa đã có thể bị sử dụng bất cứ lúc nào; chặn ngay có thể làm gián đoạn dịch vụ. | **Cao**: chọn phương án cô lập/rotation với thời gian rất ngắn; giám sát đồng thời. |
-| Chỉ lộ AccessKey ID, chưa có chứng cứ về Secret. | Chưa xác định đủ điều kiện khai thác bằng cặp khóa. | **Điều tra ngay**: xác minh nguồn lộ, quyền và lịch sử; tăng cảnh giác. |
-| Mất quyền đăng nhập tài khoản chính, thông tin recovery bị đổi. | Có nguy cơ không còn danh tính quản trị đáng tin cậy. | **Khẩn cấp**: kích hoạt quy trình khôi phục tài khoản với Alibaba Cloud Support và đội quản trị. |
+| Root account AK/SK appears publicly. | Account-wide risk, potential full takeover. | **Urgent**: use clean admin rights, isolate credential immediately; investigate multi-region/multi-service. |
+| Over-privileged RAM AccessKey shows odd API calls. | Indicators of active exploitation and privilege expansion. | **Urgent**: block further use, audit resources and persistence. |
+| Production app AK/SK leaked with no anomaly seen yet. | Key could be abused at any moment; immediate cut could disrupt service. | **High**: choose very short-window isolation/rotation while monitoring concurrently. |
+| Only AccessKey ID leaked, no evidence of Secret exposure. | Insufficient evidence for key-pair exploitation yet. | **Investigate immediately**: check leak source, permissions, and history; heighten monitoring. |
+| Lost primary account login, recovery info altered. | Risk of losing trusted administrative control. | **Urgent**: engage Alibaba Cloud Support account recovery and governance leads. |
 
-Mức độ trên là hướng dẫn phân loại nội bộ phục vụ học tập, **không phải** bảng cấp độ chính thức của Alibaba Cloud. Đội ứng cứu phải xét thêm dữ liệu cá nhân, hệ thống trọng yếu, quyền truy cập xuyên tài khoản và yêu cầu thông báo theo quy định hiện hành.
+These tiers are internal learning guidance, **not** an official Alibaba Cloud severity matrix. Responders must also factor in personal data, critical systems, cross-account permissions, and regulatory reporting requirements.
 
-## 2. Luồng ứng cứu và nguyên tắc hành động
+## 2. Response Workflow and Guiding Principles
 
 ~~~mermaid
 flowchart TD
-    A[Nhận tín hiệu lộ tài khoản/AccessKey] --> B[Xác minh loại credential, owner, bằng chứng]
-    B --> C{Đã có dấu hiệu bị lợi dụng<br/>hoặc khóa có đặc quyền cao?}
-    C -->|Có| D[Chặn ngay khóa/phiên rủi ro<br/>bằng quyền quản trị sạch]
-    C -->|Chưa xác định| E[Chọn cô lập hoặc xoay khóa gấp<br/>theo phụ thuộc production]
-    D --> F[Thu chứng cứ, truy vết ActionTrail]
+    A[Receive leaked account/AccessKey signal] --> B[Verify credential type, owner, evidence]
+    B --> C{Signs of abuse<br/>or high-privilege key?}
+    C -->|Yes| D[Block risky key/session immediately<br/>using clean admin identity]
+    C -->|Unclear| E[Choose rapid isolation or rotation<br/>accounting for production dependencies]
+    D --> F[Preserve evidence, trace ActionTrail]
     E --> F
-    F --> G[Rà soát persistence, tài nguyên,<br/>dữ liệu, hóa đơn]
-    G --> H[Xoay credential và vá điểm rò rỉ]
-    H --> I[Kiểm thử dịch vụ và giám sát lại]
-    I --> J[Lập báo cáo sự cố và phòng ngừa]
+    F --> G[Check persistence, resources,<br/>data, billing]
+    G --> H[Rotate credentials and patch leak source]
+    H --> I[Test services and re-verify monitoring]
+    I --> J[Complete incident report and prevention]
 ~~~
 
-Thực tế, **cô lập** và **thu thập chứng cứ** thường chạy song song, không phải chờ điều tra xong mới chặn kẻ tấn công. Nếu khóa đang bị dùng để gây hại, ưu tiên hạn chế hoặc vô hiệu hóa quyền gọi API; thông tin về thời gian, AK ID và dấu vết có thể thu thập từ log sau đó. Không tiếp tục giữ khóa bị lộ hoạt động chỉ để xem kẻ tấn công làm gì.
+In practice, **containment** and **evidence collection** run in parallel rather than waiting to finish investigating before stopping the attacker. If a key is actively causing harm, prioritize restricting or disabling API calls; timestamps, AK IDs, and traces can be queried from logs afterward. Never leave a leaked key active merely to watch what an attacker does.
 
-### 2.1. Phân vai trong quá trình xử lý
+### 2.1. Roles During Response
 
-| Vai trò | Việc phải làm |
+| Role | Responsibilities |
 |---|---|
-| **Incident commander** | Quyết định mức độ ưu tiên, chốt thời gian các bước, điều phối chủ sở hữu hệ thống và báo cáo. |
-| **Cloud security/IAM** | Xác định RAM identity, vô hiệu hóa/thu hồi quyền, kiểm tra MFA, role trust và backdoor. |
-| **SRE/Platform** | Kiểm tra ECS, ACK, VPC, security group, thay credential trong runtime/CI/CD, khôi phục chức năng. |
-| **Ứng dụng & dữ liệu** | Đánh giá OSS/RDS/SLS, log truy cập, dữ liệu có thể bị đọc/xóa/sửa và ảnh hưởng người dùng. |
-| **FinOps/Owner tài khoản** | Đối chiếu chi phí, tài nguyên tạo trái phép, hạn mức/quota và mở ticket hỗ trợ khi cần. |
+| **Incident commander** | Sets priority, timestamps milestones, coordinates system owners and reporting. |
+| **Cloud security/IAM** | Identifies RAM identity, disables/revokes access, checks MFA, role trusts, and backdoors. |
+| **SRE/Platform** | Audits ECS, ACK, VPC, security groups, updates credentials in runtime/CI/CD, restores function. |
+| **App & data** | Reviews OSS/RDS/SLS access logs, potentially read/modified/deleted data, and user impact. |
+| **FinOps/Account owner** | Reconciles billing, unauthorized resources, quotas, and opens support tickets when needed. |
 
-Ghi lại ai là người phê duyệt thay đổi, thời điểm bắt đầu/kết thúc, hệ thống ảnh hưởng và kết quả kiểm chứng. Không gửi AccessKey Secret, mật khẩu hoặc STS token thật trong ticket, chat nhóm hay biên bản.
+Record who approved each change, start/end times, affected systems, and verification outcomes. Never paste plaintext AccessKey Secrets, passwords, or real STS tokens into tickets, group chats, or reports.
 
-## 3. Trong những phút đầu: xác minh và cô lập
+## 3. First Minutes: Verification and Containment
 
-### 3.1. Mở incident record an toàn
+### 3.1. Open an Incident Record Safely
 
-Tối thiểu ghi các trường sau (giá trị bên dưới chỉ minh họa):
+Record at least these fields (values below are illustrative):
 
 ~~~yaml
 incident_id: INC-2026-011
@@ -106,142 +106,142 @@ containment_status: "not-yet-verified"
 decision_owner: "security-oncall"
 ~~~
 
-AccessKey ID không phải Secret nhưng vẫn là thông tin định danh cần hạn chế chia sẻ. Nếu phải lưu screenshot thông báo hoặc JSON sự kiện, cất trong kho chứng cứ có phân quyền và dấu thời gian; che giá trị nhạy cảm khi chuyển tới các bên không cần biết.
+AccessKey ID is not the Secret, yet remains an identifier requiring controlled sharing. Store alert screenshots or event JSON inside access-restricted evidence storage with timestamps, redacting sensitive values when sharing externally.
 
-### 3.2. Xác định credential thuộc ai và đang được dùng ở đâu
+### 3.2. Identify Who Owns the Credential and Where It Runs
 
-1. Truy cập **RAM console** bằng danh tính quản trị **không có dấu hiệu bị xâm phạm**. Với AK của RAM user, tìm theo user và AccessKey ID. Với AK của tài khoản chính, dùng khu vực quản lý AccessKey của tài khoản chính.
-2. Kiểm tra trạng thái khóa, thời gian sử dụng gần nhất, quyền của RAM user, group và chính sách gắn trực tiếp; kiểm tra user có quyền <code>sts:AssumeRole</code> hay không.
-3. Trong **ActionTrail → AccessKey Pair Audit → AccessKey Event Query**, nhập **AccessKey ID** để xem dịch vụ, event, IP và resource từng xuất hiện. Những thông tin này giúp xác định phạm vi, nhưng có độ trễ và không bao phủ mọi thao tác trên data plane.
-4. Xác định nơi đang dùng khóa hợp lệ: ECS service, pod ACK, serverless, CLI, Terraform, Jenkins/GitHub Actions, scheduled jobs, hệ thống đối tác, container image, ứng dụng nội bộ. Liên hệ owner trước các bước làm gián đoạn nếu có thời gian an toàn để kiểm tra.
-5. Nếu có dấu hiệu bị lợi dụng, **không chờ lập xong toàn bộ danh sách ứng dụng**: thực hiện biện pháp cô lập phù hợp ngay và tổ chức khôi phục sau.
+1. Sign into the **RAM console** using an **uncompromised** administrative identity. For RAM user AKs, look up the user and AccessKey ID. For root AKs, use the root account's AccessKey management page.
+2. Check key status, last used timestamp, user/group permissions, directly attached policies, and whether the user holds <code>sts:AssumeRole</code>.
+3. In **ActionTrail → AccessKey Pair Audit → AccessKey Event Query**, enter the **AccessKey ID** to inspect accessed services, events, IPs, and resources. This scopes impact quickly, though subject to delay and limited data-plane coverage.
+4. Inventory legitimate consumers: ECS services, ACK Pods, serverless functions, CLIs, Terraform, Jenkins/GitHub Actions, scheduled jobs, partner systems, container images, internal apps. Contact owners before disruptive cuts if safe inspection time allows.
+5. If signs of active abuse appear, **do not wait to finish a complete app inventory**: isolate immediately and organize recovery afterward.
 
-### 3.3. Cô lập AccessKey bị lộ
+### 3.3. Isolating a Leaked AccessKey
 
 **RAM user AccessKey:**
 
-- Mở RAM console → Identities / Users → chọn RAM user → khu vực AccessKeys → chọn khóa theo AccessKey ID → **Disable** hoặc **Delete** khi điều kiện cho phép. Giao diện có thể thay đổi theo thời điểm; xác nhận lại ID trước thao tác.
-- Khi bị lộ cả AK/SK hoặc có API bất thường, vô hiệu hóa càng sớm càng tốt; sau khi xác minh ứng dụng đã dùng credential mới, xóa khóa cũ.
-- Thao tác **Disable** làm các API call mới bằng AccessKey đó không còn thành công. Nó không tự xóa tài nguyên đã tạo và có thể làm job/ứng dụng đang dùng khóa lỗi xác thực.
-- Theo hướng dẫn RAM, một số thao tác vô hiệu hóa yêu cầu MFA và có cảnh báo nếu khóa đã được dùng gần đây. Đảm bảo tài khoản điều hành incident có thể hoàn thành xác minh bảo mật.
+- Open RAM console → Identities / Users → select RAM user → AccessKeys tab → locate exact AccessKey ID → **Disable** or **Delete** when appropriate. UI labels change over time; verify the exact ID before acting.
+- When both AK/SK leaked or anomalous APIs appear, disable as soon as possible; delete the old key after confirming apps use the new credential.
+- **Disable** stops subsequent API calls using that AccessKey. It does not remove resources already created and may cause auth errors in active jobs/apps using that key.
+- Per RAM guidance, some disable actions require MFA and show warnings if the key was used recently. Ensure the responder's account can complete security verification.
 
-**AccessKey của tài khoản chính (root account):**
+**Root account AccessKey:**
 
-- Tới trang quản lý AccessKey của tài khoản Alibaba Cloud chính. Nếu không còn dùng thì **disable/delete**. Nếu đang được dùng, chuyển ngay sang AccessKey của RAM user ít quyền hoặc RAM role/STS, thay cấu hình ở các ứng dụng, rồi vô hiệu hóa/xóa khóa cũ.
-- Do khóa tài khoản chính có phạm vi ảnh hưởng rất lớn, đánh giá toàn bộ các region, RAM identities và tài nguyên kể cả khi báo động chỉ nhắc đến một ứng dụng.
-- Về lâu dài, tránh tạo hoặc duy trì root AccessKey cho ứng dụng thường ngày.
+- Open the primary Alibaba Cloud account's AccessKey management page. If unused, **disable/delete**. If actively used, migrate immediately to a least-privilege RAM user AccessKey or RAM role/STS, update app configs, then disable/delete the root key.
+- Because root keys carry vast blast radius, audit all regions, RAM identities, and resources even if the alert mentioned only one app.
+- Long term, eliminate root AccessKeys for daily workloads.
 
-**Khóa nghi bị lộ nhưng chưa thể thay ngay trong production:**
+**Suspected leaked key that cannot yet be cut immediately in production:**
 
-- Alibaba Cloud hướng dẫn có thể giảm quyền của RAM user bằng **deny policy** cho API nguy hiểm (tạo RAM user/key/role, gắn quyền, xóa tài nguyên, thay đổi ACL), hoặc dùng **AccessKey network ACL/IP whitelist** theo nhu cầu; đây chỉ là cách giảm rủi ro tạm thời.
-- Chọn giới hạn hẹp nhất còn cho phép tác vụ thiết yếu, theo dõi việc sử dụng khóa và hoàn tất rotation thật sớm. Dùng IP whitelist không đủ nếu kẻ tấn công đã chiếm máy/runner có IP được phép.
-- Một deny policy gắn cho **RAM user** có thể ảnh hưởng các AccessKey khác của cùng user; phải xác định đúng principal và tác động trước khi áp dụng. Không giả định chính sách của RAM user giới hạn được AccessKey của tài khoản chính.
-- Trường hợp có dấu hiệu đối tượng đang tạo tài nguyên, sửa IAM hoặc đánh cắp dữ liệu, rủi ro tiếp tục duy trì khóa có thể lớn hơn gián đoạn dịch vụ; ưu tiên ngắt khả năng gọi API.
+- Alibaba Cloud guidance notes you can restrict a RAM user with a **deny policy** on high-risk APIs (creating RAM users/keys/roles, attaching policies, deleting resources, editing ACLs), or apply an **AccessKey network ACL / IP allowlist** as needed; these are temporary stopgaps only.
+- Pick the narrowest restriction keeping essential workloads alive, monitor key usage, and finish rotation promptly. IP allowlists fail if attackers already control an allowlisted host/runner.
+- A deny policy attached to a **RAM user** affects all AccessKeys of that user; confirm principal scope and impact before applying. Never assume a RAM user policy restricts root AccessKeys.
+- If attackers are actively creating resources, editing IAM, or exfiltrating data, continuing to keep the key active poses greater risk than downtime; cut API access immediately.
 
-### 3.4. Nếu tài khoản console bị chiếm quyền
+### 3.4. If Console Access Was Compromised
 
-Mật khẩu console, MFA và phiên đăng nhập thuộc cơ chế khác với AccessKey. Việc vô hiệu hóa một AccessKey **không tự đảm bảo** attacker đã mất quyền truy cập console.
+Console passwords, MFA, and login sessions use different mechanisms than AccessKeys. Disabling an AccessKey **does not guarantee** the attacker lost console access.
 
-1. Từ thiết bị và mạng quản trị đáng tin cậy, khôi phục quyền sở hữu tài khoản, **đổi mật khẩu** tài khoản chính/RAM user liên quan, xem lại MFA và các kênh email/điện thoại bảo mật. Nếu nghi lộ cả yếu tố MFA thì hủy liên kết và đăng ký lại theo quy trình xác minh của Alibaba Cloud.
-2. Kiểm tra danh tính mới tạo, AccessKey mới, quyền Admin, cấu hình federation/SSO, RAM role trust, điều kiện đăng nhập và danh sách thiết bị/phiên đăng nhập nếu console cung cấp khả năng quản lý tương ứng.
-3. Xác minh và kết thúc các phiên khả nghi thông qua chức năng quản lý phiên được hỗ trợ (nếu có); không suy đoán rằng chỉ đổi mật khẩu đã hủy toàn bộ phiên cũ. Tiếp tục kiểm tra ActionTrail.
-4. Nếu không còn truy cập tài khoản, không tự ý dùng danh tính lạ làm phương án phục hồi; liên hệ **Alibaba Cloud Support** qua kênh chính thức để thực hiện quy trình xác minh quyền sở hữu. Chuẩn bị thông tin hóa đơn, tài nguyên và người liên hệ nhưng không gửi mật khẩu/Secret.
-5. Nếu RAM user bị khóa vì bảo vệ AccessKey và xuất hiện <code>Authentication.Block.AccountFrozen</code>, xử lý khóa rủi ro bằng tài khoản chính trước; nếu vẫn bị hạn chế thì mở ticket đề nghị gỡ hạn chế sau khi đã giảm rủi ro.
+1. From a trusted admin device and network, recover account ownership, **change passwords** on affected root/RAM accounts, and inspect MFA plus security email/phone settings. If MFA was compromised, unbind and re-enroll per Alibaba Cloud verification steps.
+2. Audit newly created identities, AccessKeys, Admin privileges, federation/SSO settings, RAM role trusts, login conditions, and active devices/sessions where console supports session management.
+3. Verify and terminate suspicious sessions using supported session management features; never assume changing a password invalidates all existing sessions. Continue auditing ActionTrail.
+4. If locked out of the account, never rely on untrusted recovery identities; contact **Alibaba Cloud Support** via official channels to prove ownership. Prepare billing records, resource IDs, and contacts without sending passwords/Secrets.
+5. If a RAM user is frozen due to AccessKey leak protection showing <code>Authentication.Block.AccountFrozen</code>, resolve the risky key using the root account first; if still restricted, open a ticket to lift the block after mitigating risk.
 
-### 3.5. Trường hợp bị lộ STS token hoặc role credential
+### 3.5. Leaked STS Tokens or Role Credentials
 
-STS token được cấp cho RAM role có thời hạn sử dụng; cấp token mới không vô hiệu hóa token cũ. Nếu chỉ nghi lộ một token nhưng rủi ro còn hoạt động, xác định chính xác role và dịch vụ đang dùng token đó. Theo tài liệu RAM về xử lý token STS bị lộ, có thể **thu hồi các policy gắn trên role hoặc xóa role** để làm vô hiệu toàn bộ token chưa hết hạn của role; đây là biện pháp mạnh, có thể làm gián đoạn mọi workload dùng role. Sau đó tạo role sạch và phục hồi từng quyền cần thiết, đồng thời siết trust policy và quyền <code>sts:AssumeRole</code>.
+STS tokens issued for a RAM role have bounded lifetimes; issuing a new token does not invalidate old tokens. If a token leaked and risk remains active, identify the exact role and services using it. Per RAM documentation on compromised STS tokens, you can **revoke policies attached to the role or delete the role** to invalidate all unexpired tokens for that role; this forceful step disrupts every workload using that role. Then recreate a clean role, restore minimal policies, and tighten trust policies plus <code>sts:AssumeRole</code> rights.
 
-**Không đánh đồng:** đổi khóa gốc của người đã gọi <code>AssumeRole</code> chỉ ngăn lần dùng khóa đó tiếp theo; không nên dùng làm bằng chứng đã chặn tất cả các STS session trước đó. Kiểm tra log sự kiện liên quan STS và service data plane tương ứng.
+**Do not conflate:** rotating the caller's AccessKey that invoked <code>AssumeRole</code> only blocks future calls with that key; it does not revoke earlier STS sessions. Inspect STS events and target service data-plane logs.
 
-## 4. Xoay AccessKey an toàn và kiểm chứng sau cô lập
+## 4. Safe AccessKey Rotation and Post-Containment Verification
 
-**Rotation** là quá trình thay credential cũ bằng credential mới và cập nhật mọi nơi sử dụng. Với khóa đã thực sự bị lộ, mục tiêu cuối cùng phải là khóa cũ **không còn khả năng sử dụng**. Việc dùng hai khóa luân phiên của cùng RAM user giúp triển khai thay thế có kiểm soát, nhưng nếu **cả RAM user hoặc môi trường chạy bị xâm phạm**, cần thay cả danh tính/quyền và xử lý điểm xâm nhập.
+**Rotation** replaces old credentials with new ones across all consumers. For genuinely leaked keys, the end state must leave the old key **completely unusable**. Using two alternating keys on one RAM user enables controlled rollout, yet if **the RAM user itself or host runtime was compromised**, replace the identity/permissions and remediate the entry point.
 
-### 4.1. Quy trình trong tình huống có thể thay khóa có kiểm soát
+### 4.1. Controlled Rotation Workflow
 
-1. **Lập danh sách consumer:** dịch vụ ECS, pod ACK, job CronJob, pipeline CI/CD, công cụ Terraform, ứng dụng desktop, thư viện dùng AK/SK cứng trong code, đối tác và script chạy theo lịch. Xác định owner, môi trường, nơi secret được cấp phát và lịch rollout.
-2. **Tạo credential thay thế:** ưu tiên chuyển workload sang **RAM role/STS**. Nếu thực sự cần AccessKey dài hạn, tạo AccessKey mới cho RAM user có quyền tối thiểu; lưu Secret trong kho bí mật an toàn. Theo hướng dẫn RAM, một RAM user được phép có tối đa **hai AccessKeys**, nên cần giải quyết tình huống đã đủ hai khóa trước khi tạo thêm.
-3. **Cập nhật từng consumer:** thay secret trong secret manager hoặc CI/CD secret store, deploy lại dịch vụ, restart pod/process nếu ứng dụng chỉ đọc secret lúc khởi động, xác nhận việc gọi API bằng danh tính mới.
-4. **Đối chiếu hệ thống quan trọng:** kiểm tra 2xx của các tác vụ hợp lệ, lỗi <code>InvalidAccessKeyId</code>/<code>SignatureDoesNotMatch</code> và tác vụ định kỳ có đủ thời gian chạy thử. Với nhiều region, kiểm tra endpoint đúng region.
-5. **Vô hiệu hóa khóa cũ:** khi an toàn để cắt chuyển, chọn **Disable** cho đúng AccessKey ID. Kiểm tra các request mới bằng khóa cũ không còn thành công; giám sát hệ thống có phụ thuộc bị bỏ sót không.
-6. **Xóa khóa cũ:** sau khi xác nhận mọi consumer hoạt động bằng danh tính mới, **Delete** khóa cũ. Việc xóa khỏi RAM không tự xóa các bản Secret đã từng lộ trong Git, log, artifact hoặc thiết bị; phải xử lý nguồn rò rỉ riêng.
+1. **Inventory consumers:** ECS services, ACK Pods, CronJobs, CI/CD pipelines, Terraform, desktop tools, hardcoded libraries, partners, and scheduled scripts. Identify owners, environments, secret delivery, and rollout windows.
+2. **Provision replacement credentials:** prefer migrating workloads to **RAM roles/STS**. Where a long-lived AccessKey is truly unavoidable, create a new key on a least-privilege RAM user and store its Secret in a secure vault. Per RAM rules, each RAM user allows at most **two AccessKeys**, so resolve two-key limits before creating another.
+3. **Update each consumer:** update secrets in secret managers or CI/CD vaults, redeploy services, restart Pods/processes that read secrets only at startup, and confirm API calls succeed under the new identity.
+4. **Reconcile critical systems:** verify 2xx rates on valid jobs, watch for <code>InvalidAccessKeyId</code> / <code>SignatureDoesNotMatch</code>, and allow scheduled tasks time to execute. Across multiple regions, verify region-matched endpoints.
+5. **Disable the old key:** when safe to cut over, **Disable** the exact AccessKey ID. Confirm calls with the old key fail while watching for missed dependencies.
+6. **Delete the old key:** once all consumers run cleanly on the new identity, **Delete** the old key. Deleting in RAM does not scrub copies from Git, logs, artifacts, or laptops; remediate leak sources separately.
 
-> **Thứ tự ứng cứu theo rủi ro:** quy trình trên thích hợp khi có thể thay khóa trong khoảng thời gian được kiểm soát. Nếu khóa đang bị khai thác hoặc có đặc quyền nguy hiểm, chặn/vô hiệu hóa khóa ngay, sau đó khôi phục những ứng dụng bị tác động. Tuyệt đối không dùng quy trình rotation thông thường làm lý do giữ khóa bị xâm phạm hoạt động lâu dài.
+> **Risk-first ordering:** the phased flow above fits controlled rotation windows. If the key is actively exploited or overly privileged, disable/block immediately and recover affected apps afterward. Never cite routine rotation convenience to keep an actively abused key alive.
 
-### 4.2. Kiểm tra phụ thuộc ở nhiều lớp
+### 4.2. Multi-Layer Dependency Checklist
 
-| Lớp | Nơi AccessKey thường bị bỏ sót | Dấu hiệu xác nhận thay thành công |
+| Layer | Where AccessKeys Are Commonly Missed | Confirmation Signal |
 |---|---|---|
-| **Application** | Env vars, file properties YAML, Spring Boot config, SDK credential provider. | Log ứng dụng không phát sinh lỗi xác thực, API kiểm thử thành công. |
-| **ACK/Kubernetes** | Secret của namespace, Helm values, GitOps repo, Job/CronJob, image layer. | Pod sử dụng revision mới; Job chạy lại thành công, không còn mount secret cũ. |
-| **ECS/VM** | Systemd environment, crontab, máy bastion, file <code>~/.aliyun/config.json</code>, ứng dụng chạy nền. | Service reload/restart đúng và các tác vụ scheduled chạy được. |
-| **CI/CD** | Protected variables, external secrets, runner cache, pipeline artifact/log. | Pipeline chạy bằng identity mới; không xuất hiện AK/SK cũ trong log/artifact mới. |
-| **Đối tác** | Credential đã cấp cho SaaS, webhook process, third-party deployment platform. | Bên tích hợp xác nhận dừng khóa cũ và hoàn thành smoke test có chứng cứ. |
-| **IaC** | Terraform provider state/config, automation script, job quản lý tài nguyên. | Lệnh đọc/truy vấn trạng thái bằng credential mới thành công, không có diff bất thường do quyền thiếu. |
+| **Application** | Env vars, YAML properties, Spring Boot configs, SDK credential providers. | App logs show zero auth errors; test API calls pass. |
+| **ACK/Kubernetes** | Namespace Secrets, Helm values, GitOps repos, Jobs/CronJobs, image layers. | Pods run new revision; Jobs rerun cleanly without mounting old Secrets. |
+| **ECS/VM** | Systemd env files, crontabs, bastion hosts, <code>~/.aliyun/config.json</code>, background daemons. | Services reload/restart cleanly and scheduled jobs succeed. |
+| **CI/CD** | Protected variables, external secrets, runner caches, pipeline artifacts/logs. | Pipelines run under new identity; old AK/SK absent from new logs/artifacts. |
+| **Partners** | Credentials shared with SaaS, webhook processors, third-party deploy platforms. | Partner confirms old key retired and smoke test passes with evidence. |
+| **IaC** | Terraform provider state/configs, automation scripts, resource-management jobs. | State reads/plans succeed with new credentials and no permission-skew diffs. |
 
-**Ví dụ dấu hiệu thành công:** pipeline triển khai chạy lại bằng RAM role, ứng dụng từ ACK vẫn có thể đọc đúng OSS bucket, ActionTrail ghi nhận caller mới theo dự kiến, AccessKey cũ có trạng thái <code>Disabled</code> hoặc đã xóa. Không coi một request health check trả HTTP 200 là đủ nếu dịch vụ còn nhiều job nền hoặc chỉ lỗi sau giờ xử lý theo lịch.
+**Example verification signals:** deployment pipeline runs via RAM role, ACK app reads its target OSS bucket, ActionTrail logs the expected new caller, and old AccessKey shows <code>Disabled</code> or deleted. Do not treat a single HTTP 200 health check as sufficient if background jobs or scheduled tasks run later.
 
-### 4.3. Dùng quyền tối thiểu thay khóa có quyền rộng
+### 4.3. Replace Broad Keys with Least Privilege
 
-Giả sử <code>order-service</code> chỉ cần đọc cấu hình từ một bucket OSS. Không cấp <code>AdministratorAccess</code> hoặc <code>oss:*</code> trên toàn account vì tiện triển khai. Cần RAM policy cho đúng bucket/prefix và đúng hành động đọc, kèm các quyền cần thiết để ứng dụng chạy. Với ECS, chọn **instance RAM role** và trình cấp credential tạm thời thay vì nhúng AK/SK trong tệp cấu hình. Với ACK, áp dụng cơ chế workload identity/RAM role phù hợp với phiên bản và cấu hình cluster.
+Suppose <code>order-service</code> only needs to read config from one OSS bucket. Never grant <code>AdministratorAccess</code> or account-wide <code>oss:*</code> for convenience. Scope a RAM policy to the exact bucket/prefix and read actions needed. On ECS, use an **instance RAM role** providing temporary credentials instead of embedding AK/SK in files. On ACK, use the workload identity / RAM role mechanism supported by your cluster version and configuration.
 
-Nếu một RAM user phải đảm nhận nhiều ứng dụng không liên quan, tách danh tính theo chức năng để một lần lộ không kéo theo mọi hệ thống. Nếu secret của user quản trị đã bị lộ, tạo một danh tính mới có quyền hạn được đánh giá lại thường an toàn hơn tiếp tục tin vào user và workstation chưa kiểm tra.
+If one RAM user serves unrelated apps, split identities by function so one leak does not compromise every system. When an admin user's secret leaks, creating a fresh audited identity is often safer than trusting an uninspected user and workstation.
 
-## 5. Điều tra: kẻ tấn công đã làm gì?
+## 5. Investigation: What Did the Attacker Do?
 
-Chặn credential ngăn lần sử dụng tiếp theo, nhưng **không xác định được hành vi đã xảy ra trước đó**. Phạm vi sự cố cần dựa trên log, cấu hình tài nguyên và bằng chứng phụ trợ.
+Blocking credentials prevents future calls, yet **does not reveal prior activity**. Incident scope depends on logs, resource configurations, and supporting evidence.
 
-### 5.1. Những câu hỏi phải trả lời
+### 5.1. Questions That Must Be Answered
 
-- **Ai?** Danh tính nào đã gọi API: Alibaba Cloud account, RAM user, RAM role hay STS session? Có nhiều AccessKey/role tham gia không?
-- **Khi nào?** Thời điểm sớm nhất có khả năng lộ, lần gọi API bất thường đầu tiên và lần cuối; sai số múi giờ/log ingestion là bao nhiêu?
-- **Từ đâu?** Source IP, user agent, client type, region, VPC, runner và tài nguyên tạo ra request. IP không tự chứng minh người thực hiện.
-- **Đã làm gì?** API nào được gọi, thành công hay bị từ chối, target resource là gì, quyền nào mới được cấp, dữ liệu nào bị tác động?
-- **Còn đường vào không?** Có user/key/role mới, policy sửa đổi, endpoint mở, credential bị lộ thêm hoặc malware trong ECS/container không?
-- **Thiệt hại là gì?** Có thay đổi cấu hình trái phép, downtime, chi phí bất thường, mất/sửa/xóa dữ liệu hoặc nghi vấn xuất dữ liệu không?
+- **Who?** Which identity invoked APIs: Alibaba Cloud account, RAM user, RAM role, or STS session? Were multiple AccessKeys/roles involved?
+- **When?** Earliest likely exposure, first anomalous API call, and last call; what are timezone/log-ingestion skews?
+- **From where?** Source IP, user agent, client type, region, VPC, runner, and originating resource. IP alone does not prove who acted.
+- **What did they do?** Which APIs ran, succeeded or failed, targeted which resources, granted which privileges, and touched which data?
+- **Any remaining entry points?** New users/keys/roles, altered policies, opened endpoints, further leaked secrets, or malware on ECS/containers?
+- **What is the damage?** Unauthorized config edits, downtime, abnormal billing, lost/altered/deleted data, or suspected data exfiltration?
 
-### 5.2. Dùng ActionTrail truy xuất theo AccessKey ID
+### 5.2. Querying ActionTrail by AccessKey ID
 
-Với một AccessKey ID nghi bị lộ:
+For a suspected leaked AccessKey ID:
 
-1. Vào **ActionTrail console → AccessKey Pair Audit → AccessKey Event Query**.
-2. Tìm đúng AccessKey ID, ghi nhận user/account, vùng, dịch vụ đã truy cập và thời điểm được sử dụng gần nhất.
-3. Mở **Event List**, **IP Address List** và **Resource List** cho những dịch vụ có dấu hiệu bất thường; đối chiếu với thời gian triển khai, IP egress của ứng dụng hợp lệ và lịch thay đổi có phê duyệt.
-4. Vào **Events → Event Query**, lọc theo **AccessKey ID** và khoảng thời gian; chọn đúng region. Nếu tổ chức có advanced query/trail đưa log đến SLS, mở rộng điều tra theo nhiều region và thời gian dài hơn.
-5. Xuất hoặc lưu bản ghi đầy đủ của sự kiện liên quan trong kho chứng cứ có kiểm soát; giữ <code>eventTime</code>, <code>eventName</code>, <code>eventSource</code>, <code>sourceIpAddress</code>, <code>userIdentity</code>, <code>requestParameters</code>, <code>responseElements</code> khi trường được ghi nhận. Không chia sẻ các trường nhạy cảm không cần thiết.
+1. Open **ActionTrail console → AccessKey Pair Audit → AccessKey Event Query**.
+2. Search the exact AccessKey ID; record owning user/account, regions, accessed services, and last-used time.
+3. Inspect **Event List**, **IP Address List**, and **Resource List** for anomalous services; compare against deploy times, legitimate app egress IPs, and approved change calendars.
+4. Go to **Events → Event Query**, filter by **AccessKey ID** and time window across target regions. If trails deliver to SLS, query across longer windows and multiple regions.
+5. Export/store full event records in controlled evidence storage preserving <code>eventTime</code>, <code>eventName</code>, <code>eventSource</code>, <code>sourceIpAddress</code>, <code>userIdentity</code>, <code>requestParameters</code>, and <code>responseElements</code> where recorded. Omit unnecessary sensitive fields when sharing.
 
-ActionTrail lưu sự kiện **management plane** (tạo, đổi, xóa cấu hình) và có thể thu thập một số **data events** nếu trail đã được bật đúng phạm vi. Các thao tác đọc/ghi đối tượng OSS hoặc dữ liệu SLS **không tự có đầy đủ** trong default management events; để điều tra rò rỉ dữ liệu phải xem access log/data-plane log của từng dịch vụ nếu đã cấu hình. Việc tìm kiếm không có kết quả **không đủ để khẳng định không có truy cập trái phép**.
+ActionTrail records **management plane** events (create, modify, delete configs) and supported **data events** if explicitly enabled on trails. OSS object reads/writes or SLS data accesses **are not fully captured** in default management events; check each service's data-plane/access logs if enabled. Empty search results **do not prove zero unauthorized access**.
 
-Theo hướng dẫn ActionTrail (2026), truy vấn sự kiện mặc định hỗ trợ cửa sổ **90 ngày**; muốn lưu lâu hơn phải chủ động cấu hình trail chuyển sự kiện đến **SLS hoặc OSS**. Dữ liệu AccessKey Audit có thể cập nhật chậm; một số lệnh gọi bằng **STS temporary credential** có AccessKey ID tạm thời riêng nên không nằm trong kết quả truy vấn khóa dài hạn. Vì vậy phải điều tra thêm sự kiện <code>AssumeRole</code> và các log liên quan role khi cần.
+Per ActionTrail guidance (2026), default event queries cover **90 days**; longer retention requires configuring a trail to **SLS or OSS**. AccessKey Audit data can lag slightly; calls via **STS temporary credentials** carry temporary AccessKey IDs absent from long-lived key queries. Therefore, inspect <code>AssumeRole</code> events and role-related logs as needed.
 
-### 5.3. Sự kiện rủi ro cao cần ưu tiên
+### 5.3. High-Risk Events to Prioritize
 
-| Dấu vết trong ActionTrail hoặc cấu hình | Điều cần kiểm tra |
+| Trace in ActionTrail or Configuration | What to Inspect |
 |---|---|
-| <code>CreateUser</code>, <code>CreateAccessKey</code> | Người dùng/khóa mới có phải do team IAM phê duyệt không? Có bị dùng làm backdoor sau khi khóa ban đầu bị vô hiệu hóa không? |
-| <code>CreatePolicy</code>, <code>AttachPolicyToUser</code>, <code>AttachPolicyToRole</code> | Có gắn <code>AdministratorAccess</code> hoặc mở rộng quyền IAM, <code>sts:AssumeRole</code> trái phép không? |
-| <code>AssumeRole</code>, sửa trust policy RAM role | Có quyền đi xuyên sang account khác hoặc phát hành STS tokens từ danh tính mới không? |
-| <code>CreateInstance</code> / tạo resource hàng loạt | Region, instance type, EIP mới, metadata khởi tạo và hóa đơn; nguy cơ khai thác điện toán hoặc tạo máy trung chuyển. |
-| <code>AuthorizeSecurityGroup</code> hoặc đổi VPC/SG | Có mở cổng SSH/RDP, database, Kubernetes API hay dải <code>0.0.0.0/0</code> không? |
-| Thay bucket policy/ACL của OSS | Bucket/object nào có thể bị công khai, sao chép, sửa/xóa? Cần bổ sung OSS access logs/data events. |
-| Thay snapshot, backup, database, log pipeline | Có khả năng xóa chứng cứ, phá backup, làm gián đoạn khôi phục hoặc làm lộ dữ liệu? |
-| Sử dụng Short Message Service, ECS và tài nguyên tính phí khác | Có lưu lượng bất thường, gửi SMS trái phép hoặc chi phí đột biến không? |
+| <code>CreateUser</code>, <code>CreateAccessKey</code> | Were new users/keys approved by IAM? Could they act as backdoors after initial key revocation? |
+| <code>CreatePolicy</code>, <code>AttachPolicyToUser</code>, <code>AttachPolicyToRole</code> | Was <code>AdministratorAccess</code> attached, IAM rights widened, or unauthorized <code>sts:AssumeRole</code> granted? |
+| <code>AssumeRole</code>, editing RAM role trust policies | Cross-account pivoting or issuing STS tokens from new identities? |
+| <code>CreateInstance</code> / bulk resource creation | Regions, instance types, new EIPs, user-data, billing; risks include cryptomining or jump boxes. |
+| <code>AuthorizeSecurityGroup</code> or VPC/SG edits | Opened SSH/RDP, databases, Kubernetes API, or <code>0.0.0.0/0</code>? |
+| OSS bucket policy/ACL changes | Could buckets/objects have been made public, copied, edited, or deleted? Check OSS access logs/data events. |
+| Snapshot, backup, database, log pipeline edits | Potential evidence destruction, backup tampering, recovery disruption, or data exposure? |
+| Short Message Service, ECS, and other billable resources | Unusual SMS bursts, unauthorized compute, or billing spikes? |
 
-**Không đánh giá IP đơn lẻ theo cảm tính.** Cloud NAT, CI runner, proxy và nhiều người dùng có thể chia sẻ cùng egress IP. Một địa chỉ IP ở quốc gia khác có thể hợp lệ với dịch vụ đối tác. Cần đối chiếu với event, owner, khung giờ, định danh service và bằng chứng triển khai.
+**Never judge an IP on gut feel.** Cloud NATs, CI runners, proxies, and multiple users share egress IPs. A foreign IP might belong to a legitimate partner integration. Cross-check events, owners, timestamps, service identities, and deployment evidence.
 
-### 5.4. Tìm và tổng hợp dấu vết trong SLS
+### 5.4. Searching and Aggregating Traces in SLS
 
-Nếu đã tạo ActionTrail trail chuyển sự kiện đến **Simple Log Service**, có thể tra theo AccessKey ID trong Logstore của trail. Cú pháp minh họa theo hướng dẫn Alibaba Cloud:
+If an ActionTrail trail delivers events to **Simple Log Service**, query by AccessKey ID in that trail's Logstore. Illustrative syntax per Alibaba Cloud guidance:
 
 ~~~text
 event.userIdentity.accessKeyId: "REDACTED_ACCESSKEY_ID"
 | select count(1) as api_call_count
 ~~~
 
-Để khảo sát chi tiết, bắt đầu bằng phần tìm kiếm <code>event.userIdentity.accessKeyId</code> tương ứng rồi xem raw event/field được index trong Logstore thực tế. Nếu cần lọc theo IP hoặc bảng thời gian, dùng cú pháp truy vấn được hỗ trợ tại Logstore hiện hành; các key có dấu chấm và kiểu dữ liệu của event JSON phải được kiểm tra trước khi viết SQL phân tích.
+To inspect details, start with the <code>event.userIdentity.accessKeyId</code> search filter and examine raw indexed fields in your live Logstore. To filter by IP or time buckets, use query syntax supported in that Logstore after checking dotted key names and JSON field types.
 
-**Ví dụ bản ghi sự kiện đã ẩn định danh** (đây là dữ liệu giả lập, không phải bản ghi trả về nguyên dạng từ Alibaba Cloud):
+**Anonymized example event record** (simulated data, not verbatim Alibaba Cloud output):
 
 ~~~json
 {
@@ -259,192 +259,192 @@ event.userIdentity.accessKeyId: "REDACTED_ACCESSKEY_ID"
 }
 ~~~
 
-Địa chỉ <code>203.0.113.25</code> thuộc dải IP dành cho tài liệu minh họa, không đại diện cho nguồn tấn công thật. Khi lập timeline, đối chiếu thời điểm với hoạt động của pipeline và owner. Mọi kết luận như “đã bị khai thác” hoặc “đã lấy cắp dữ liệu” phải dựa trên evidence cụ thể và chỉ rõ khoảng trống quan sát.
+<code>203.0.113.25</code> is a documentation-reserved IP and does not represent a real attacker. When building timelines, correlate timestamps with pipelines and owners. Claims like "exploited" or "data stolen" must rest on concrete evidence and explicitly state visibility gaps.
 
-### 5.5. Đối chiếu Security Center và console tài nguyên
+### 5.5. Cross-Checking Security Center and Resource Consoles
 
-- **Security Center:** xác minh alert AK leak, Security Alerts, trạng thái các host ECS, dấu hiệu malware, web shell, reverse shell hoặc thay đổi bất thường.
-- **RAM:** xem user/role, AccessKey và policies có thay đổi; đối chiếu danh sách được phép với hệ thống quản lý danh tính nội bộ.
-- **ECS / ACK / SAE:** rà instance, pod, image, service account, namespace, egress, container env, job/cronjob và dấu vết truy cập bất thường.
-- **VPC / Security Group:** tìm rule công khai mới, thay đổi route, EIP hay NAT. Khôi phục rule theo cấu hình được duyệt thay vì xóa đại trà.
-- **OSS / RDS / SLS:** xem quyền bucket, đối tượng nhạy cảm, backup, tài khoản database, access log và sự kiện dữ liệu (nếu có).
-- **Expenses and Costs:** lọc bất thường theo dịch vụ, region và thời gian; dự toán khoản phát sinh còn tiếp tục khi tài nguyên không bị thu hồi.
+- **Security Center:** verify AK leak alerts, Security Alerts, ECS host health, malware, web shells, reverse shells, or anomalous changes.
+- **RAM:** inspect users/roles, AccessKeys, and policy diffs; reconcile permitted lists with internal IAM records.
+- **ECS / ACK / SAE:** audit instances, Pods, images, service accounts, namespaces, egress, container env vars, Jobs/CronJobs, and odd accesses.
+- **VPC / Security Groups:** find new public rules, route changes, EIPs, or NATs. Restore approved configs rather than deleting rules blindly.
+- **OSS / RDS / SLS:** inspect bucket permissions, sensitive objects, backups, DB accounts, access logs, and data events (if enabled).
+- **Expenses and Costs:** filter anomalies by service, region, and date; estimate ongoing burn if rogue resources remain active.
 
-Nếu thiếu quyền truy cập log hoặc xảy ra gian lận/chi phí lớn, báo đội chịu trách nhiệm và gửi ticket cho Alibaba Cloud theo quy trình hỗ trợ; không cam kết nhà cung cấp sẽ tự đảo ngược giao dịch đã thành công hay tự hoàn tiền.
+If log access is missing or major fraud/billing spikes occur, escalate internally and file an Alibaba Cloud support ticket; never assume providers automatically reverse executed calls or issue refunds.
 
-## 6. Khôi phục hệ thống và đóng các đường truy cập tồn lưu
+## 6. System Recovery and Closing Persistence Paths
 
-Một AccessKey bị vô hiệu hóa không làm mất hiệu lực các thay đổi mà kẻ tấn công đã thực hiện. Ví dụ: attacker có thể dùng khóa để tạo RAM user mới, gắn quyền cao, mở Security Group hoặc thêm public bucket policy. Sau khi đã chặn AK ban đầu, những cấu hình đó vẫn có thể tiếp tục gây hại. Giai đoạn **eradication** cần loại bỏ đường truy cập trái phép và đưa hệ thống về trạng thái đã được phê duyệt.
+Disabling an AccessKey does not undo changes the attacker already made—for instance, creating new RAM users, attaching admin policies, opening Security Groups, or adding public bucket policies. After blocking the initial AK, **eradication** removes unauthorized access paths and returns the environment to an approved state.
 
-### 6.1. Điều tra trước khi xóa hoặc rollback
+### 6.1. Inspect Before Deleting or Rolling Back
 
-1. **Chụp trạng thái và lưu chứng cứ:** xuất cấu hình RAM/role, policy, danh sách ECS/ACK và các sự kiện liên quan; ghi lại resource ID, region, timestamp, creator, tag, owner. Nếu phát hiện instance bị xâm nhập, phối hợp đội IR thu log, snapshot/forensic image theo chính sách trước khi phá hủy hiện trạng khi có thể.
-2. **Chặn persistence:** thu hồi AccessKey lạ, vô hiệu hóa RAM user không được cấp phép, loại policy/role/trust bất thường, thu hồi quyền AssumeRole trái phép. Với STS token của role bị lộ cần áp dụng biện pháp thu hồi quyền role phù hợp; kiểm tra lại sự kiện sau containment.
-3. **Sửa cấu hình mạng và dữ liệu:** đóng rule Security Group tạo trái phép, thu hồi chính sách OSS công khai, reset secret/database account liên quan, điều chỉnh route/EIP, khôi phục bucket policy hoặc snapshot theo bản cấu hình đáng tin cậy.
-4. **Xử lý máy và workload bị nghi xâm nhập:** không chỉ đổi credential trên máy đã có dấu hiệu malware/RCE. Cô lập host, điều tra entry point, cập nhật bản vá, rebuild image sạch và deploy lại từ nguồn tin cậy; thay mọi secret từng có thể truy cập từ host đó.
-5. **Khôi phục dịch vụ:** đối chiếu Infrastructure as Code, cấu hình backup, quy trình deploy, quyền tối thiểu và chỉ số hoạt động. Kiểm thử API, message processing, database migration, object read/write và job định kỳ theo đường đi thực tế.
-6. **Kiểm tra hậu khôi phục:** truy vấn thêm sự kiện quản lý mới, cảnh báo Security Center, chi phí theo vùng và permission diff. Không đóng incident ngay khi trang chủ ứng dụng hoạt động trở lại.
+1. **Snapshot state and preserve evidence:** export RAM/role configs, policies, ECS/ACK inventories, and related events; record resource IDs, regions, timestamps, creators, tags, and owners. For compromised hosts, coordinate with IR to collect logs and forensic snapshots before destroying state where possible.
+2. **Eliminate persistence:** revoke rogue AccessKeys, disable unauthorized RAM users, strip suspicious policies/roles/trusts, and revoke unauthorized `AssumeRole` rights. For compromised role STS tokens, revoke role policies appropriately and re-check post-containment events.
+3. **Repair network and data configs:** remove unauthorized Security Group rules, revoke public OSS policies, reset affected secrets/DB accounts, fix routes/EIPs, and restore bucket policies or snapshots from trusted baselines.
+4. **Remediate compromised hosts/workloads:** never merely rotate credentials on a host showing malware/RCE. Isolate the host, find the entry point, patch, rebuild clean images from trusted sources, and rotate every secret accessible from that host.
+5. **Restore service:** reconcile against Infrastructure as Code, backup configs, deploy pipelines, least privilege, and operational metrics. Test APIs, message processing, DB migrations, object I/O, and scheduled jobs end-to-end.
+6. **Post-recovery verification:** re-query new management events, Security Center alerts, regional billing, and permission diffs. Never close an incident merely because the homepage returns HTTP 200.
 
-Trong các tác vụ rollback, chú ý **tài nguyên có chủ sở hữu hợp lệ**. Ví dụ, một instance ECS xuất hiện ở region không quen chưa chắc là máy được tạo trái phép; xác thực lịch deploy và metadata trước khi xóa. Với tài nguyên bị nghi tham gia khai thác, nên cô lập network và giữ bằng chứng cần thiết trước thao tác không thể khôi phục.
+During rollback, protect **legitimately owned resources**. An ECS in an unfamiliar region might belong to a valid test; verify deploy records and metadata before deleting. For resources suspected of participating in exploitation, isolate networking and preserve evidence before destructive actions.
 
-### 6.2. Ma trận khôi phục theo loại ảnh hưởng
+### 6.2. Recovery Matrix by Impact Type
 
-| Ảnh hưởng đã xác nhận | Hành động khắc phục | Điều kiện kiểm chứng |
+| Confirmed Impact | Remediation Action | Verification Criteria |
 |---|---|---|
-| RAM user/AccessKey lạ được tạo | Thu hồi quyền; vô hiệu hóa/xóa key và user trái phép; điều tra ai tạo. | Không còn principal/credential ngoài danh sách cho phép. |
-| Policy hoặc role trust bị mở rộng | Khôi phục policy đã phê duyệt; rà quyền <code>ram:*</code> và <code>sts:AssumeRole</code>. | Access review chứng minh chỉ principal được phép có thể assume role/truy cập resource. |
-| ECS/ACK workload lạ | Cô lập network, lưu bằng chứng, gỡ workload trái phép; rebuild máy nhiễm. | Inventory và workload runtime khớp IaC/baseline; không có job lạ hoạt động. |
-| SG/OSS public access bị thay | Khôi phục quy tắc chuẩn, bucket ACL/policy và hạn chế truy cập. | Test từ mạng ngoài/identity không được phép không truy cập được; workload hợp lệ vẫn hoạt động. |
-| Dữ liệu bị sửa/xóa | Đánh giá tính toàn vẹn; chọn bản backup sạch; khôi phục theo RPO/RTO thực tế. | Kiểm tra checksum, dữ liệu nghiệp vụ và ứng dụng sau restore. |
-| Nghi rò rỉ dữ liệu | Tổng hợp access log/data events nếu có, phân loại mức ảnh hưởng và yêu cầu thông báo. | Có đánh giá evidence, giới hạn điều tra và quyết định thông báo được ghi nhận. |
-| Chi phí tăng bất thường | Xác định instance/băng thông/SMS/region phát sinh, ngừng nguồn chi phí trái phép. | Hóa đơn và usage trend ổn định; có ticket/đối soát nếu phát sinh tranh chấp. |
+| Rogue RAM user/AccessKey created | Revoke rights; disable/delete unauthorized key and user; find creator. | Zero unapproved principals or credentials remain. |
+| Policy or role trust widened | Restore approved policies; audit <code>ram:*</code> and <code>sts:AssumeRole</code>. | Access review proves only authorized principals can assume roles / access resources. |
+| Rogue ECS/ACK workload | Isolate network, preserve evidence, remove rogue workload; rebuild infected hosts. | Runtime inventory matches IaC/baseline; zero rogue jobs running. |
+| SG/OSS public access altered | Restore standard rules, bucket ACLs/policies, and restrict access. | External/unauthorized probes fail; valid workloads still function. |
+| Data altered/deleted | Assess integrity; select clean backup; restore per RPO/RTO. | Checksums, business data, and apps verified post-restore. |
+| Suspected data exfiltration | Compile access logs/data events if present; assess impact and notification duties. | Evidence assessment, investigation limits, and notification decisions recorded. |
+| Abnormal billing surge | Locate rogue instances/bandwidth/SMS/regions and terminate unauthorized spend. | Billing and usage trends stabilize; disputes/tickets logged if needed. |
 
-**Cách xử lý thận trọng với backup:** đừng mặc định bản backup gần nhất là sạch. Dựa vào thời điểm xâm nhập ước tính và log backup để chọn điểm khôi phục, đối chiếu thay đổi dữ liệu nghiệp vụ hợp lệ và kiểm tra khả năng khôi phục trước khi thao tác production.
+**Caution with backups:** never assume the latest backup is clean. Use estimated compromise timestamps and backup logs to pick a clean restore point, reconcile valid business changes, and verify restore integrity before touching production.
 
-## 7. Tìm nguyên nhân lộ và ngăn tái diễn
+## 7. Root-Cause Analysis and Preventing Recurrence
 
-### 7.1. Tìm đúng nguồn rò rỉ
+### 7.1. Finding the True Leak Source
 
-Một AccessKey cũ có thể bị lộ từ nhiều bản sao:
+An AccessKey can leak across multiple copies:
 
-- Repository công khai hoặc private đã từng được public; Git history, fork, pull request, release tarball và gói package.
-- Secrets trong CI/CD environment, log job, artifact build, file cache, cấu hình runner dùng chung, hệ thống quản lý deployment.
-- Dockerfile, OCI image layer, Helm chart values, K8s Secret thiếu giới hạn RBAC, manifest được đưa lên registry.
-- Tệp cấu hình của ECS, backup/snapshot máy, Nacos/config center, hệ thống quản lý cấu hình, file chia sẻ.
-- Lỗ hổng đọc tệp, RCE, SSRF, máy quản trị bị cài malware, extension browser hoặc thiết bị thất lạc.
-- Log debug in nguyên header/credential, ticket hỗ trợ hoặc trao đổi qua chat.
+- Public repos or private repos that were briefly public; Git history, forks, pull requests, release tarballs, and packages.
+- CI/CD environment secrets, job logs, build artifacts, caches, shared runner configs, deployment platforms.
+- Dockerfiles, OCI image layers, Helm chart values, under-restricted K8s Secrets, registry manifests.
+- ECS config files, VM backups/snapshots, Nacos/config centers, config management tools, shared drives.
+- Arbitrary file-read bugs, RCE, SSRF, malware on admin laptops, browser extensions, or lost devices.
+- Debug logs printing full headers/credentials, support tickets, or chat threads.
 
-Sau khi chặn khóa, xóa credential khỏi mã nguồn **hiện tại và những bản lịch sử có thể truy cập**, artifact và cache liên quan. Với một secret đã lộ, **việc viết lại Git history không khiến secret cũ trở lại an toàn**. Luôn rotation trước hoặc song song với xử lý bản sao. Tham khảo chính sách nội bộ về việc rewrite Git history và thông báo cho collaborator trước khi force-push vì có thể làm sai lệch commit refs.
+After blocking the key, scrub the credential from **current source, accessible history**, artifacts, and caches. Once a secret leaks, **rewriting Git history does not make the old secret safe again**. Always rotate before or alongside cleaning copies. Follow internal policies before force-pushing rewritten Git history and notify collaborators.
 
-### 7.2. Thiết kế lại cơ chế xác thực
+### 7.2. Redesigning Authentication
 
 ~~~mermaid
 flowchart LR
-    X[Ứng dụng trên ECS/ACK] --> R[RAM role của workload]
-    R --> S[STS credential tạm thời]
+    X[App on ECS/ACK] --> R[Workload RAM role]
+    R --> S[Temporary STS credentials]
     S --> A[Alibaba Cloud API / OSS]
-    P[CI/CD hoặc quản trị] --> I[SSO / danh tính được xác thực]
-    I --> T[RAM role được cấp quyền hẹp]
+    P[CI/CD or admin] --> I[SSO / authenticated identity]
+    I --> T[Narrowly scoped RAM role]
     T --> A
-    Q[ActionTrail + Security Center] -. Giám sát .-> A
+    Q[ActionTrail + Security Center] -. Monitor .-> A
 ~~~
 
-**Ưu tiên credentials tạm thời** cho workload:
+**Prefer temporary credentials** for workloads:
 
-1. Với **ECS**, sử dụng **Instance RAM Role** có quyền tối thiểu để ứng dụng lấy credential tạm thời; tăng cường an toàn instance metadata theo cơ chế được Alibaba Cloud hỗ trợ.
-2. Với **ACK**, dùng cơ chế RAM role cho workload/pod được nền tảng hỗ trợ ở phiên bản cluster hiện tại; kiểm soát service account, namespace, IAM trust và RBAC.
-3. Với CI/CD hỗ trợ federation, dùng role có trust policy giới hạn đúng dự án, môi trường và người được phép thay cho AccessKey dài hạn khi triển khai được.
-4. Với tích hợp bắt buộc AccessKey dài hạn, tạo RAM user chuyên biệt ít quyền, lưu Secret trong secret manager, đặt thời gian xoay định kỳ, dùng AccessKey network ACL/IP allowlist khi phù hợp và audit sử dụng.
+1. On **ECS**, use a least-privilege **Instance RAM Role** for temporary credentials and harden instance metadata per Alibaba Cloud guidance.
+2. On **ACK**, use platform-supported workload/Pod RAM roles for your cluster version; govern service accounts, namespaces, IAM trusts, and RBAC.
+3. For federation-capable CI/CD, use roles whose trust policies pin exact projects, environments, and principals instead of long-lived AccessKeys.
+4. Where long-lived AccessKeys are mandatory, use dedicated low-privilege RAM users, store Secrets in secret managers, enforce rotation schedules, apply AccessKey network ACLs/IP allowlists where fitting, and audit usage.
 
-Tránh dùng **root account** cho triển khai ứng dụng và tác vụ định kỳ. Tài khoản chính cần MFA mạnh, thông tin liên hệ khôi phục chính xác và quy trình truy cập quản trị khẩn cấp có kiểm soát.
+Avoid **root account** keys for deployments and routine tasks. Protect the root account with strong MFA, accurate recovery contacts, and controlled break-glass procedures.
 
-### 7.3. Bảo vệ secret và cấu hình cảnh báo
+### 7.3. Protecting Secrets and Configuring Alerts
 
-| Biện pháp | Mục tiêu | Cách kiểm chứng định kỳ |
+| Control | Goal | Periodic Verification |
 |---|---|---|
-| **Secret scanning** trước commit và trên CI | Phát hiện AK/SK trong Git, artifact và cấu hình. | Pipeline từ chối fixture mô phỏng secret theo bộ quy tắc scanner; không dùng secret thật để thử. |
-| **Managed secrets / KMS phù hợp** | Tập trung phân quyền đọc, versioning/rotation và audit truy cập secret. | Chỉ workload được phép lấy secret; log không chứa Secret. |
-| **RAM least privilege** | Hạn chế thiệt hại nếu một principal bị lộ. | So sánh policy với API thực sự cần, rà permission định kỳ. |
-| **MFA và đăng nhập qua SSO** | Giảm nguy cơ chiếm quyền console. | Kiểm tra trạng thái MFA với các danh tính quản trị và thủ tục khôi phục. |
-| **ActionTrail trail → SLS/OSS** | Giữ bằng chứng về API management và những data events đã bật. | Có bản ghi ở Logstore/bucket, đủ retention và cảnh báo khi trail bị sửa. |
-| **Security Center alert** | Nhận thông báo rò rỉ khóa, hành vi host bất thường. | Đường gửi SMS/email/console được thử; on-call nhận được alert. |
-| **Cảnh báo chi phí/quota** | Phát hiện ECS, băng thông, SMS hoặc resource mới bất thường. | Cảnh báo đến đúng người chịu trách nhiệm; ngưỡng theo workload. |
-| **IaC và drift detection** | Phát hiện thay đổi RAM/SG/OSS ngoài phê duyệt. | So sánh runtime config với nguồn cấu hình chuẩn. |
+| **Secret scanning** pre-commit and in CI | Catch AK/SK in Git, artifacts, and configs. | Pipelines reject mock scanner fixtures; never test with real secrets. |
+| **Managed secrets / KMS** | Centralize read auth, versioning/rotation, and access audits. | Only authorized workloads fetch secrets; logs remain secret-free. |
+| **RAM least privilege** | Limit blast radius if a principal leaks. | Reconcile policies against required APIs via periodic access reviews. |
+| **MFA and SSO login** | Cut console takeover risk. | Audit MFA enrollment across admin identities and recovery flows. |
+| **ActionTrail trail → SLS/OSS** | Retain control-plane and enabled data-event evidence. | Records land in Logstore/bucket with retention and trail-tamper alerts. |
+| **Security Center alerts** | Receive key-leak and anomalous host alerts. | Test SMS/email/console routing; confirm on-call receives alerts. |
+| **Billing/quota alerts** | Spot abnormal ECS, bandwidth, SMS, or new resources. | Alerts reach accountable owners with workload-tuned thresholds. |
+| **IaC and drift detection** | Catch out-of-band RAM/SG/OSS changes. | Compare runtime state against canonical configs. |
 
-Đừng đánh giá bảo mật chỉ dựa vào số lượng khóa được xoay. Cần biết **có bao nhiêu khóa còn tồn tại, gắn với principal nào, quyền gì, do workload nào dùng, ai chịu trách nhiệm và có được ghi nhận sử dụng thực tế không**. Những khóa không có owner cần được điều tra và loại bỏ có kiểm soát.
+Do not measure security merely by how many keys were rotated. Track **how many keys exist, which principals own them, what rights they hold, which workloads use them, who is accountable, and whether they are actively used**. Unowned keys should be investigated and retired safely.
 
-### 7.4. Liên lạc và đóng sự cố
+### 7.4. Communication and Closing the Incident
 
-Biên bản kết thúc cần đủ để một người không trực tiếp tham gia vẫn hiểu được phạm vi, hành động và giới hạn bằng chứng.
+Closing reports must let someone uninvolved understand scope, actions, and evidence limits:
 
-| Trường | Nội dung cần ghi |
+| Field | What to Record |
 |---|---|
-| Thời điểm | Phát hiện, lần lộ ước tính, dấu hiệu bị khai thác đầu tiên, khóa bị vô hiệu hóa, khôi phục. |
-| Hệ thống | Account/region, các RAM principal, ECS/ACK/OSS/RDS/SLS và pipeline ảnh hưởng. |
-| Chứng cứ | Event IDs, link an toàn đến log/timeline, screenshot đã che Secret, bản cấu hình diff. |
-| Hành động | Credential nào đã xoay/xóa, quyền và resource nào đã sửa, ai phê duyệt. |
-| Ảnh hưởng | Downtime, dữ liệu, chi phí, service degradation, đối tác/người dùng bị tác động. |
-| Khoảng trống | Mốc thời gian không có log, data events chưa bật, nguồn IP chưa xác minh. |
-| Theo dõi | Owner, hạn xử lý hậu kiểm, cảnh báo, biện pháp phòng ngừa được giao. |
+| Timestamps | Discovery, estimated first exposure, first abuse, key disabled, service recovered. |
+| Systems | Accounts/regions, RAM principals, ECS/ACK/OSS/RDS/SLS, and affected pipelines. |
+| Evidence | Event IDs, secure log/timeline links, secret-redacted screenshots, config diffs. |
+| Actions | Rotated/deleted credentials, modified rights/resources, and approvers. |
+| Impact | Downtime, data exposure, billing cost, service degradation, affected partners/users. |
+| Gaps | Windows lacking logs, disabled data events, unverified source IPs. |
+| Follow-up | Owners, postmortem due dates, alerts, and assigned preventive controls. |
 
-Khi có khả năng ảnh hưởng tới dữ liệu khách hàng, pháp lý hoặc yêu cầu thông báo đối tác, chuyển cho bộ phận chịu trách nhiệm đánh giá theo chính sách và quy định áp dụng; không tùy tiện xác nhận “không có rò rỉ” chỉ vì ActionTrail không hiện sự kiện đọc dữ liệu.
+When customer data, legal obligations, or partner notifications may apply, escalate to appropriate legal/compliance teams; never hastily claim "no data leaked" solely because ActionTrail lacked data-event records.
 
-## 8. Bài thực hành tình huống
+## 8. Scenario Exercise
 
-### 8.1. Tình huống giả lập
+### 8.1. Simulated Scenario
 
-Nền tảng <code>shop-platform</code> chạy order API trên ACK, báo cáo trên ECS, dữ liệu đơn hàng trong RDS và ảnh sản phẩm trong OSS. Một scanner báo file build log của CI/CD có **AccessKey ID và Secret** của RAM user <code>shop-deployer</code>, đang gắn quyền tạo ECS và thao tác một số bucket. Dùng account lab và **dữ liệu giả lập** để thực hành; không đưa AccessKey thật lên GitHub hoặc log.
+Platform <code>shop-platform</code> runs an order API on ACK, reporting on ECS, order data in RDS, and product images in OSS. A scanner detects the **AccessKey ID and Secret** of RAM user <code>shop-deployer</code> (holding ECS creation and several bucket permissions) in a CI/CD build log. Practice in a lab account with **simulated data**; never push real AccessKeys to GitHub or logs.
 
-Các sự kiện giả lập:
+Simulated timeline:
 
-| Thời điểm UTC | Tín hiệu | Diễn giải ban đầu |
+| Time UTC | Signal | Initial Interpretation |
 |---|---|---|
-| 05:00 | Secret scanner phát hiện AK/SK trong artifact. | Credential được coi đã lộ, chưa rõ có bị khai thác hay không. |
-| 05:08 | ActionTrail ghi nhận <code>CreateInstance</code> tại region lạ. | Có dấu hiệu sử dụng bất thường, cần xác nhận owner và sự kiện thành công. |
-| 05:09 | Xuất hiện <code>CreateAccessKey</code> liên quan một RAM principal. | Có thể là persistence; xác minh trước khi kết luận. |
-| 05:12 | Incident commander chỉ đạo vô hiệu hóa AK nghi lộ. | Ngăn các API call mới bằng AK cũ. |
-| 05:18 | SRE phát hiện job deploy đang dùng AK đã tắt. | Cần cấp credential thay thế và chạy kiểm thử. |
-| 06:00 | Rà soát IAM, resource, chi phí và log bổ sung. | Xác định thiệt hại và khả năng còn đường vào khác. |
+| 05:00 | Secret scanner finds AK/SK in build artifact. | Credential considered compromised; exploitation unknown. |
+| 05:08 | ActionTrail logs <code>CreateInstance</code> in unfamiliar region. | Indicator of abnormal usage; verify owner and success status. |
+| 05:09 | <code>CreateAccessKey</code> appears on a RAM principal. | Possible persistence; verify before concluding. |
+| 05:12 | Incident commander orders disabling suspected leaked AK. | Blocks new API calls with old AK. |
+| 05:18 | SRE finds deploy job failing on disabled AK. | Needs replacement credential and testing. |
+| 06:00 | Audit IAM, resources, billing, and extra logs. | Assess damage and remaining access paths. |
 
-### 8.2. Các bước học viên cần thực hiện
+### 8.2. Required Student Tasks
 
-1. **Phân loại:** xác định loại credential, quyền đi kèm, độ nghiêm trọng và các hệ thống có thể bị ảnh hưởng. Viết ba giả thuyết cần kiểm chứng: tạo resource trái phép, tăng quyền và rò dữ liệu.
-2. **Containment:** trình bày thứ tự vô hiệu hóa/rotation của AK đã lộ, phương án giảm gián đoạn cho ACK, và kế hoạch ứng phó nếu đã thấy hành vi bất thường. Phân biệt việc tắt AK với đổi mật khẩu console.
-3. **Investigation:** trong một tập event mẫu hoặc log lab, lọc <code>AccessKey ID</code>, <code>CreateInstance</code>, <code>CreateAccessKey</code>, IP, resource và region; đánh dấu sự kiện cần xác minh owner.
-4. **Persistence:** lập danh sách RAM users/keys/roles, SG, ECS mới và policies phải kiểm tra. Giải thích vì sao chỉ xóa ECS instance lạ hoặc đổi key cũ chưa đủ.
-5. **Recovery:** mô tả cách cấp RAM role hoặc AK mới ít quyền cho CI/CD, kiểm thử pipeline, bảo vệ artifact và ứng dụng, khôi phục cấu hình SG/OSS nếu phát hiện thay đổi.
-6. **Post-incident:** thiết kế ít nhất ba detection rules/cảnh báo và một biên bản gồm ảnh hưởng, chứng cứ, gaps và owner.
+1. **Classification:** identify credential type, attached permissions, severity, and potentially affected systems. Draft three hypotheses to test: rogue resource creation, privilege escalation, and data leakage.
+2. **Containment:** outline the disable/rotation order for the leaked AK, downtime minimization for ACK, and response if abuse is confirmed. Contrast disabling an AK with changing a console password.
+3. **Investigation:** across sample events or lab logs, filter <code>AccessKey ID</code>, <code>CreateInstance</code>, <code>CreateAccessKey</code>, IPs, resources, and regions; flag events needing owner confirmation.
+4. **Persistence:** list RAM users/keys/roles, SGs, new ECS, and policies to inspect. Explain why deleting the rogue ECS or rotating the old key alone is insufficient.
+5. **Recovery:** describe provisioning a least-privilege RAM role or new AK for CI/CD, testing pipelines, securing artifacts/apps, and restoring SG/OSS settings if altered.
+6. **Post-incident:** design at least three detection rules/alerts and a summary report listing impact, evidence, gaps, and owners.
 
-### 8.3. Tiêu chí đánh giá bài làm
+### 8.3. Evaluation Criteria
 
-Một bài làm đạt yêu cầu phải:
+A passing response:
 
-- Coi một cặp AK/SK đã lộ là credential không đáng tin cậy; lựa chọn cô lập theo **mức rủi ro thực tế**, có đánh giá phụ thuộc production.
-- Mô tả được nơi tìm thông tin **AccessKey ID, event, IP, region** trong ActionTrail và nêu giới hạn của management events so với data-plane logs.
-- Phân biệt RAM AccessKey dài hạn, mật khẩu console và STS temporary token khi chọn cách thu hồi.
-- Đánh giá được **persistence**: RAM identity/AccessKey mới, role trust, security group và workload do attacker tạo.
-- Có xác nhận sau khôi phục bằng kiểm thử chức năng, quyền truy cập, alert và chi phí; nêu rõ các khoảng trống chưa kết luận được.
+- Treats a leaked AK/SK pair as untrusted, choosing containment matched to **actual risk** while weighing production dependencies.
+- Identifies where to query **AccessKey ID, events, IPs, and regions** in ActionTrail and notes management-event limits vs. data-plane logs.
+- Distinguishes long-lived RAM AccessKeys, console passwords, and temporary STS tokens when selecting revocation steps.
+- Evaluates **persistence**: new RAM identities/keys, role trusts, security groups, and attacker-launched workloads.
+- Verifies post-recovery via functional, permission, alert, and billing checks while explicitly stating unresolved gaps.
 
-## 9. Những sai lầm cần tránh
+## 9. Pitfalls to Avoid
 
-**“Chỉ cần xóa file secret khỏi Git là xong.”** Secret có thể còn trong Git history, fork, cache hoặc đã được sao chép. Việc xóa file không làm khóa bị lộ trở nên an toàn; phải chặn và thay credential.
+**"Deleting the secret file from Git finishes the job."** Secrets persist in Git history, forks, caches, or copies. Deleting files never makes leaked keys safe; block and rotate credentials.
 
-**“Disable AK nghĩa là xóa mọi quyền truy cập của kẻ tấn công.”** API đã thực hiện, RAM users/roles/key mới, SG mở, ECS lạ và STS token đã cấp có thể vẫn tạo đường truy cập độc lập.
+**"Disabling the AK revokes all attacker access."** Already executed APIs, new RAM users/roles/keys, opened SGs, rogue ECS instances, and issued STS tokens maintain independent access.
 
-**“Không có event lạ nên không có dữ liệu bị lấy.”** ActionTrail quản lý sự kiện control plane; các hoạt động data plane cần bật log tương ứng. Cũng phải tính độ trễ cập nhật và khoảng thời gian retention.
+**"No odd events means no data was stolen."** ActionTrail tracks control-plane events; data-plane activity requires enabling corresponding logs, accounting for delivery lag and retention.
 
-**“Có Security Center là không cần quét secret.”** Phạm vi phát hiện leak công khai được nhà cung cấp mô tả cụ thể; repository khác, công cụ CI/CD, thiết bị phát triển và log ứng dụng có thể không được quét bởi cùng tính năng.
+**"Security Center replaces secret scanning."** Provider public-leak detection covers specific scopes; private repos, CI/CD tools, laptops, and app logs may not be covered.
 
-**“IP whitelist giải quyết triệt để.”** IP được phép có thể là NAT, runner chia sẻ hoặc máy đã bị xâm nhập. Network ACL là lớp hạn chế bổ sung, không thể thay rotation và kiểm soát danh tính.
+**"IP allowlisting solves it completely."** Allowed IPs could be shared NATs, runners, or compromised hosts. Network ACLs are supplemental and cannot replace rotation and identity controls.
 
-**“Thay khóa ngay cho mọi hệ thống không cần đo tác động.”** Nếu vô hiệu hóa một AK đang dùng rộng rãi, hệ thống production có thể lỗi API. Cần kiểm soát phục hồi và test. Ngược lại, khi có tấn công đang diễn ra, không để lo ngại downtime trì hoãn containment vô thời hạn.
+**"Rotate keys everywhere blindly without checking impact."** Disabling a shared AK can break production APIs; manage recovery and testing carefully. Conversely, during active abuse, never let fear of downtime delay containment indefinitely.
 
-**“Đóng incident sau khi giao diện ứng dụng trả 200.”** Cần xác minh job nền, pipeline, xử lý hàng đợi, IAM, cấu hình tài nguyên, rò dữ liệu và chi phí.
+**"Close the incident once the app homepage returns 200."** Verify background jobs, pipelines, queues, IAM, resource configs, data exposure, and billing.
 
-## 10. Checklist ứng cứu tham khảo
+## 10. Reference Response Checklist
 
-Sử dụng checklist sau cho một tình huống thật; ghi người thực hiện và bằng chứng riêng cho từng mục.
+Use this checklist in real incidents, recording an assignee and evidence per item:
 
-- [ ] Xác minh nguồn cảnh báo, loại credential, owner, thời điểm và hệ thống liên quan.
-- [ ] Mở incident và dùng danh tính quản trị sạch để kiểm tra RAM/console.
-- [ ] Cô lập/vô hiệu hóa credential bị lộ hoặc áp dụng biện pháp giảm rủi ro rất ngắn khi rotation chưa hoàn tất.
-- [ ] Lưu AccessKey ID đã che phù hợp, ActionTrail event IDs, log và cấu hình liên quan vào kho chứng cứ.
-- [ ] Kiểm tra root account, RAM users/keys/roles/trust, MFA và STS sessions liên quan.
-- [ ] Rà ECS, ACK, VPC/Security Group, OSS, RDS, SLS và mọi region/account có thể bị ảnh hưởng.
-- [ ] Thay credential cho ứng dụng, pipeline và đối tác; ưu tiên RAM role/STS và quyền tối thiểu.
-- [ ] Vô hiệu hóa/xóa credential cũ; sửa cấu hình trái phép và điểm rò rỉ ban đầu.
-- [ ] Đánh giá dữ liệu, backup, chi phí bất thường và yêu cầu báo cáo/thông báo.
-- [ ] Kiểm thử chức năng, đối chiếu log/alerts, phân công hậu kiểm và chốt incident report.
+- [ ] Verify alert source, credential type, owner, timestamps, and affected systems.
+- [ ] Open incident record and use a clean admin identity to inspect RAM/console.
+- [ ] Isolate/disable compromised credentials or enforce very short-lived risk reduction until rotation finishes.
+- [ ] Archive redacted AccessKey ID, ActionTrail event IDs, logs, and configs in controlled evidence storage.
+- [ ] Audit root account, RAM users/keys/roles/trusts, MFA, and related STS sessions.
+- [ ] Audit ECS, ACK, VPC/Security Groups, OSS, RDS, SLS across all potentially affected regions/accounts.
+- [ ] Rotate credentials across apps, pipelines, and partners; prefer least-privilege RAM roles/STS.
+- [ ] Disable/delete old credentials; fix unauthorized configs and initial leak vectors.
+- [ ] Assess data exposure, backups, billing spikes, and reporting/notification obligations.
+- [ ] Run functional tests, reconcile logs/alerts, assign follow-ups, and close the incident report.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-Các tài liệu dưới đây được dùng để đối chiếu thao tác và giới hạn của dịch vụ. Khi áp dụng, xem lại phiên bản console, loại tài khoản, region và cập nhật hướng dẫn hiện hành.
+Use these references to verify exact operations and service limits against current console versions, account types, regions, and updated guides:
 
-1. [Alibaba Cloud RAM — AccessKey leak response plan](https://www.alibabacloud.com/help/en/ram/user-guide/solution-to-accesskey-leakage) (cập nhật 13/10/2026): quy trình cô lập/rotation, đánh giá consumer và rủi ro hóa đơn.
-2. [Alibaba Cloud RAM — Disable a RAM user's AccessKey](https://www.alibabacloud.com/help/en/ram/user-guide/disable-an-accesskey-pair-of-a-ram-user) (cập nhật 28/09/2026): tác động khi tắt khóa và kiểm tra quyền.
-3. [Alibaba Cloud RAM — Rotate an AccessKey for a RAM user](https://www.alibabacloud.com/help/en/ram/user-guide/rotate-accesskey-pairs-of-ram-users) (cập nhật 10/07/2026): hai khóa, đổi consumer, disable và delete.
-4. [Alibaba Cloud ActionTrail — Query AccessKey logs](https://www.alibabacloud.com/help/en/actiontrail/user-guide/query-the-logs-of-an-accesskey-pair) (cập nhật 08/09/2026): AccessKey Event Query, IP/Resource List, high-risk events và giới hạn STS/data events.
-5. [Alibaba Cloud ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): management events, data events, lịch sử 90 ngày và log delivery.
-6. [Alibaba Cloud Security Center — AccessKey leak detection](https://www.alibabacloud.com/help/en/security-center/user-guide/detection-of-accesskey-pair-leaks) (cập nhật 23/09/2026): phạm vi GitHub public, trạng thái cảnh báo và thao tác thủ công.
-7. [Alibaba Cloud RAM — FAQ about RAM roles and STS tokens](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens) (cập nhật 18/09/2026): thời hạn, quyền và cách thu hồi role token đã bị lộ.
-8. [Alibaba Cloud ECS — Protect accounts and prevent credential leaks](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage): MFA, RAM role, instance metadata và trách nhiệm bảo vệ workload.
+1. [Alibaba Cloud RAM — AccessKey leak response plan](https://www.alibabacloud.com/help/en/ram/user-guide/solution-to-accesskey-leakage) (updated 2026-10-13): containment/rotation workflow, consumer audit, and billing risks.
+2. [Alibaba Cloud RAM — Disable a RAM user's AccessKey](https://www.alibabacloud.com/help/en/ram/user-guide/disable-an-accesskey-pair-of-a-ram-user) (updated 2026-09-28): effects of disabling keys and permission checks.
+3. [Alibaba Cloud RAM — Rotate an AccessKey for a RAM user](https://www.alibabacloud.com/help/en/ram/user-guide/rotate-accesskey-pairs-of-ram-users) (updated 2026-07-10): dual keys, consumer cutover, disable, and delete.
+4. [Alibaba Cloud ActionTrail — Query AccessKey logs](https://www.alibabacloud.com/help/en/actiontrail/user-guide/query-the-logs-of-an-accesskey-pair) (updated 2026-09-08): AccessKey Event Query, IP/Resource Lists, high-risk events, and STS/data-event limits.
+5. [Alibaba Cloud ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): management events, data events, 90-day history, and log delivery.
+6. [Alibaba Cloud Security Center — AccessKey leak detection](https://www.alibabacloud.com/help/en/security-center/user-guide/detection-of-accesskey-pair-leaks) (updated 2026-09-23): public GitHub scope, alert states, and manual handling.
+7. [Alibaba Cloud RAM — FAQ about RAM roles and STS tokens](https://www.alibabacloud.com/help/en/ram/support/faq-about-ram-roles-and-sts-tokens) (updated 2026-09-18): lifetimes, permissions, and revoking compromised role tokens.
+8. [Alibaba Cloud ECS — Protect accounts and prevent credential leaks](https://www.alibabacloud.com/help/en/ecs/user-guide/protect-alibaba-cloud-accounts-and-prevent-credential-leakage): MFA, RAM roles, instance metadata, and workload protection duties.

@@ -1,36 +1,36 @@
-# Phân biệt xung đột phiên bản với xung đột lớp hoặc tài nguyên trong Maven
+# Distinguishing Version Conflicts from Class or Resource Collisions in Maven
 
-Khi ứng dụng Java báo lỗi phụ thuộc, rất dễ gọi chung mọi vấn đề là **“dependency conflict”**. Thực tế, cần phân biệt ít nhất ba hiện tượng khác nhau:
+When a Java application reports dependency errors, it is tempting to lump every problem together as a **"dependency conflict"**. In practice, you must distinguish at least three different phenomena:
 
-1. **Xung đột phiên bản (version conflict):** nhiều đường trong đồ thị Maven yêu cầu **các phiên bản khác nhau của cùng một artifact**; Maven phải phân giải để chọn một phiên bản hiệu lực.
-2. **Xung đột lớp (duplicate class / class collision):** hai hoặc nhiều artifact hoặc classpath entries **chứa cùng tên lớp Java đầy đủ** (fully qualified class name, FQCN), chẳng hạn `vn.example.api.User`. Maven có thể chọn phiên bản của mỗi artifact hoàn toàn hợp lệ mà JVM vẫn gặp lớp trùng.
-3. **Xung đột tài nguyên (duplicate resource / resource collision):** hai hoặc nhiều JAR, thư mục classes hoặc classloaders **cùng cung cấp một resource path**, chẳng hạn `config.properties` hay `META-INF/services/javax.annotation.processing.Processor`. Resource nào được nhìn thấy hoặc cách chúng được hợp nhất phụ thuộc API và công cụ đóng gói.
+1. **Version conflict:** multiple paths in the Maven graph request **different versions of the same artifact**; Maven must resolve which effective version to select.
+2. **Class collision (duplicate class):** two or more artifacts or classpath entries **contain the same Java fully qualified class name (FQCN)**, such as `vn.example.api.User`. Maven can resolve each artifact's version completely validly and the JVM will still encounter duplicate classes.
+3. **Resource collision (duplicate resource):** two or more JARs, class directories, or classloaders **provide the same resource path**, such as `config.properties` or `META-INF/services/javax.annotation.processing.Processor`. Which resource is seen or how they are merged depends on APIs and packaging tools.
 
-**Điểm quan trọng:** Maven thường giải quyết xung đột **tọa độ artifact/phiên bản** ở dependency graph. Maven core **không tự bảo đảm** rằng tập JAR sau khi resolve không chứa các lớp hoặc tài nguyên trùng tên. Ngược lại, chỉ thấy `NoSuchMethodError` cũng chưa đủ để kết luận có duplicate class: lỗi tương thích nhị phân có thể xuất phát từ một phiên bản đã được Maven chọn khác với phiên bản mã được biên dịch.
+**Key takeaway:** Maven primarily resolves conflicts of **artifact/version coordinates** in the dependency graph. Maven core **does not guarantee** that the resolved set of JARs contains no duplicate class or resource names. Conversely, seeing `NoSuchMethodError` is not enough on its own to conclude there is a duplicate class: a binary compatibility error can stem from Maven selecting a version different from the one the code was compiled against.
 
-## 1. Bảng nhận diện ba loại xung đột
+## 1. Identification Table for the Three Conflict Types
 
-| Góc nhìn | Xung đột phiên bản | Xung đột lớp | Xung đột tài nguyên |
+| Perspective | Version Conflict | Class Collision | Resource Collision |
 | --- | --- | --- | --- |
-| Đối tượng trùng/đụng | **Cùng dependency artifact** nhưng nhiều version được yêu cầu | **Cùng FQCN** được đóng trong nhiều classpath entries/artifacts | **Cùng resource path** có nhiều bản |
-| Ví dụ | `com.example:api:1.0` và `com.example:api:2.0` | `alpha.jar` và `beta.jar` cùng có `vn/demo/Shared.class` | Hai JAR đều có `banner.txt` |
-| Maven mediation có xử lý? | **Có**, theo dependency graph và dependency management | **Không tự phát hiện/giải quyết theo tên class** | **Không tự hợp nhất đúng ý nghĩa** |
-| Dấu hiệu chính | Dependency tree thể hiện version được chọn hoặc version bị loại vì conflict | Hai JAR chứa class giống nhau; runtime có thể dùng bản không mong muốn | `getResource` chọn một bản, `getResources` có thể thấy nhiều bản; merge có thể mất dữ liệu |
-| Lỗi có thể thấy | `NoSuchMethodError`, `NoClassDefFoundError`, `ClassNotFoundException` do khác phiên bản/thiếu API | `NoSuchMethodError`, hành vi khác, `LinkageError` hoặc lỗi tùy classloader | Sai cấu hình, thiếu provider `ServiceLoader`, metadata bị ghi đè |
-| Cách điều tra | `dependency:tree`, `dependencyManagement`, BOM, effective POM | `jar tf`, classpath thật, vị trí class được load, duplicate-class scanner | `jar tf`, `ClassLoader.getResources`, cấu hình shade/assembly |
-| Hướng sửa | Chốt phiên bản tương thích, BOM/management, loại bỏ đường sai | Loại bớt/đổi dependency, sửa packaging, relocation nếu thật sự cần | Đổi tên resource, hợp nhất có chủ đích, transformer cho metadata đặc biệt |
+| Colliding/duplicated item | **Same dependency artifact** with multiple requested versions | **Same FQCN** packaged inside multiple classpath entries/artifacts | **Same resource path** with multiple copies |
+| Example | `com.example:api:1.0` and `com.example:api:2.0` | `alpha.jar` and `beta.jar` both contain `vn/demo/Shared.class` | Both JARs contain `banner.txt` |
+| Does Maven mediation handle it? | **Yes**, via dependency graph and dependency management | **No automatic detection/resolution by class name** | **No automatic semantic merging** |
+| Primary symptom | Dependency tree shows selected version or version omitted for conflict | Two JARs contain the same class; runtime may load the unwanted copy | `getResource` picks one copy, `getResources` may see many; merging can lose data |
+| Potential errors | `NoSuchMethodError`, `NoClassDefFoundError`, `ClassNotFoundException` due to version mismatch/missing API | `NoSuchMethodError`, altered behavior, `LinkageError`, or classloader-dependent errors | Wrong configuration, missing `ServiceLoader` providers, overwritten metadata |
+| How to investigate | `dependency:tree`, `dependencyManagement`, BOM, effective POM | `jar tf`, actual classpath, loaded class location, duplicate-class scanner | `jar tf`, `ClassLoader.getResources`, shade/assembly configuration |
+| Fix direction | Pin compatible version, BOM/management, remove wrong path | Remove/change dependency, fix packaging, relocation if truly needed | Rename resource, intentional merge, transformer for special metadata |
 
-**Một build có thể gặp đồng thời cả ba vấn đề.** Ví dụ Maven chọn `api:2.0`, nhưng hai vendor JAR khác tọa độ lại nhúng riêng lớp `com.example.api.Client` cũ, đồng thời cùng chứa `META-INF/services/...`. Sửa dependency version chưa chắc sửa được duplicate class hoặc service metadata.
+**A single build can hit all three problems simultaneously.** For example, Maven selects `api:2.0`, while two vendor JARs with different coordinates privately bundle an old `com.example.api.Client` class and also both contain `META-INF/services/...`. Fixing the dependency version will not necessarily fix the duplicate class or service metadata.
 
-## 2. Hiểu xung đột phiên bản theo Maven Resolver
+## 2. Understanding Version Conflicts Under the Maven Resolver
 
-Maven đọc `<dependencies>` của project và các POM bắc cầu để xây dựng dependency graph. Xung đột phiên bản thường xảy ra khi **cùng một artifact identity** được các nhánh yêu cầu ở version khác nhau.
+Maven reads the project's `<dependencies>` and transitive POMs to construct a dependency graph. A version conflict typically occurs when **the same artifact identity** is requested at different versions by multiple branches.
 
-Trong phạm vi dependency Java thông thường, artifact được xác định bởi các thành phần như `groupId`, `artifactId`, `type` và `classifier`; **version** là phần Maven cần chọn khi có nhiều ứng viên xung đột. Hai artifact có `groupId:artifactId` khác nhau **không** bị Maven xem là hai phiên bản của cùng artifact chỉ vì chúng cùng chứa lớp Java tên giống nhau.
+Within normal Java dependencies, an artifact is identified by attributes such as `groupId`, `artifactId`, `type`, and `classifier`; **version** is the part Maven must pick when competing candidates exist. Two artifacts with different `groupId:artifactId` values are **not** treated by Maven as two versions of the same artifact simply because they both contain a Java class with the same name.
 
-### 2.1. Nearest definition: đường gần nhất thường thắng
+### 2.1. Nearest Definition: The Closest Path Usually Wins
 
-Đồ thị ví dụ khái niệm (các tên `lib-a`/`lib-b`/`shared-api` là artifact giả định):
+Conceptual example graph (the names `lib-a`/`lib-b`/`shared-api` are hypothetical artifacts):
 
 ```text
 my-app
@@ -40,9 +40,9 @@ my-app
     └── shared-api:2.0
 ```
 
-`shared-api` được yêu cầu tại hai nhánh có **cùng độ sâu**. Theo dependency mediation, Maven ưu tiên khai báo được gặp trước ở mức sâu bằng nhau (thường theo thứ tự dependency branch trong POM). Trong hình trên, nếu `lib-a` được khai báo trước, `shared-api:1.0` có thể được chọn.
+`shared-api` is requested on two branches of **equal depth**. Under dependency mediation, Maven prefers the declaration encountered first at equal depth (typically following dependency branch order in the POM). In the diagram above, if `lib-a` is declared first, `shared-api:1.0` may be chosen.
 
-Nếu đồ thị là:
+If the graph is:
 
 ```text
 my-app
@@ -53,11 +53,11 @@ my-app
     └── shared-api:2.0
 ```
 
-`shared-api:2.0` gần root hơn và sẽ được ưu tiên trong trường hợp mediation thông thường. Đây là quy tắc **độ sâu**, không phải “version mới nhất luôn thắng”. Scope, exclusions, optional dependencies, dependency management, graph transformation và những yếu tố khác cũng ảnh hưởng tập dependencies thực tế.
+`shared-api:2.0` is closer to the root and will be preferred under normal mediation. This is a **depth** rule, not "the newest version always wins". Scopes, exclusions, optional dependencies, dependency management, graph transformations, and other factors also affect the actual set of dependencies.
 
-### 2.2. Kiểm soát version bằng dependencyManagement
+### 2.2. Controlling Versions with dependencyManagement
 
-Trong POM của ứng dụng, có thể chủ động quản lý version:
+In the application's POM, you can actively manage versions:
 
 ```xml
 <dependencyManagement>
@@ -71,19 +71,19 @@ Trong POM của ứng dụng, có thể chủ động quản lý version:
 </dependencyManagement>
 ```
 
-Đây là **đoạn POM**, không phải file XML độc lập; tên tọa độ chỉ mang tính minh họa. Management giúp kiểm soát phiên bản khi dependency tương ứng được sử dụng; nó **không tự thêm** dependency đó vào graph. Có thể import BOM phù hợp để quản lý một tập version nhất quán.
+This is a **POM snippet**, not a standalone XML file; the coordinate names are illustrative only. Management helps control the version when the corresponding dependency is used; it **does not automatically add** that dependency to the graph. You can import an appropriate BOM to manage a consistent set of versions.
 
-Cũng có thể khai báo dependency trực tiếp với version cụ thể trong `<dependencies>` để đường đi ở root rõ ràng. Nhưng **không nên ép phiên bản chỉ vì số version lớn hơn**: nếu `lib-a` được biên dịch dựa trên API cũ đã bị xóa trong bản mới, build/runtime vẫn có thể lỗi. Quản lý version giải quyết **lựa chọn artifact**, không bảo đảm tương thích nhị phân hay hành vi.
+You can also declare a direct dependency with an explicit version in `<dependencies>` so the path at the root is clear. However, **do not force a version merely because its version number is larger**: if `lib-a` was compiled against an old API removed in the newer release, build/runtime can still fail. Version management solves **artifact selection**, not binary or behavioral compatibility.
 
-### 2.3. Xung đột version không nhất thiết tạo hai JAR trùng
+### 2.3. A Version Conflict Does Not Necessarily Create Two Duplicate JARs
 
-Với dependency mediation thông thường, Maven chọn một phiên bản hiệu lực cho cùng artifact identity trong classpath được resolve; hai nhánh yêu cầu khác version **không mặc nhiên** làm cả hai JAR cùng nằm trên classpath. Đây là lý do dùng dependency tree để xem **bản được chọn**, thay vì chỉ tìm mọi version nhắc đến trong POM của các dependency.
+Under normal dependency mediation, Maven selects one effective version for the same artifact identity on the resolved classpath; two branches requesting different versions **do not by default** put both JARs onto the classpath. That is why you use the dependency tree to see the **selected version**, rather than searching for every version mentioned in dependency POMs.
 
-Có ngoại lệ ở môi trường **không chỉ dùng một Maven classpath duy nhất**: plugin classloader riêng, ứng dụng server, deployment WAR/EAR, classpath tự lắp, shading hoặc Java module layer. Phải phân tích classpath/classloader của đúng tiến trình gặp lỗi, không suy từ một dependency tree duy nhất cho mọi bối cảnh.
+Exceptions occur in environments that **do not use a single flat Maven classpath**: isolated plugin classloaders, application servers, WAR/EAR deployments, hand-assembled classpaths, shading, or Java module layers. You must analyze the classpath/classloader of the exact failing process, rather than generalizing from one dependency tree to every runtime context.
 
-## 3. Duplicate class: tọa độ khác, tên lớp vẫn trùng
+## 3. Duplicate Class: Different Coordinates, Still Colliding Class Names
 
-Giả sử project phụ thuộc:
+Suppose a project depends on:
 
 ```xml
 <dependencies>
@@ -100,75 +100,75 @@ Giả sử project phụ thuộc:
 </dependencies>
 ```
 
-Hai artifact có **artifactId khác nhau**, Maven có thể đưa cả hai vào dependency tree. Nhưng nếu **mỗi JAR cùng chứa**:
+Both artifacts have **different `artifactId`s**, so Maven can include both in the dependency tree. Yet if **each JAR contains**:
 
 ```text
 demo/shared/Message.class
 ```
 
-thì có duplicate class. Maven không hiểu ngữ nghĩa bytecode để “chọn bản class đúng nhất” theo tên lớp.
+then there is a duplicate class. Maven has no understanding of bytecode semantics to "pick the best class copy" by class name.
 
-### 3.1. Hậu quả tùy classloader, không luôn là lỗi build
+### 3.1. Consequences Depend on the Classloader, Not Always a Build Error
 
-Khi cả hai JAR nằm trong **cùng application classloader**, lớp có cùng binary name thường được lấy từ một classpath entry theo cơ chế tìm kiếm của classloader; bản còn lại có thể không được sử dụng. Thứ tự classpath có thể làm thay đổi lựa chọn trong ví dụ command-line Java tiêu chuẩn.
+When both JARs reside on the **same application classloader**, a class with the same binary name is typically loaded from one classpath entry according to the classloader's search mechanism; the other copy may go unused. Classpath ordering can alter the choice in a standard command-line Java run.
 
-Một số tình huống:
+Several scenarios:
 
-- Lớp ở `alpha.jar` có method `run()` nhưng bản ở `beta.jar` không có: code biên dịch dựa vào alpha, runtime nạp beta có thể báo `NoSuchMethodError` khi gọi method.
-- Hai bản có cùng signature nhưng cách xử lý khác: chương trình **không báo lỗi** mà chạy sai hành vi.
-- Hai classloader khác nhau nạp lớp cùng tên: JVM xem identity của class theo **binary name + defining classloader**, nên cast/bridge có thể gặp `ClassCastException` hoặc `LinkageError` dù tên class in ra giống nhau.
-- Nếu lập trình dùng Java module path với module declarations, có thể phát sinh vấn đề split package/module resolution **khác** với cách classpath truyền thống xử lý duplicate class. Không nên trộn hai mô hình để kết luận.
+- The class in `alpha.jar` has method `run()` while the copy in `beta.jar` does not: code compiles against alpha, runtime loads beta and may throw `NoSuchMethodError` when calling the method.
+- Both copies share the same signature but have different implementations: the program **throws no error** and silently runs the wrong behavior.
+- Two different classloaders load identically named classes: the JVM defines class identity by **binary name + defining classloader**, so casts/bridges may hit `ClassCastException` or `LinkageError` even though printed class names match.
+- If programming with the Java module path and module declarations, split-package/module resolution issues can arise that **differ** from how traditional classpaths handle duplicate classes. Do not mix the two models when drawing conclusions.
 
-**Không phải cứ có duplicate class thì Maven/Javac sẽ tự fail.** Việc compiler chọn lớp nào và runtime chọn lớp nào cần được kiểm chứng theo classpath, classloader và công cụ đóng gói sử dụng.
+**Duplicate classes do not guarantee that Maven/Javac will automatically fail.** Which class the compiler picks and which class runtime picks must be verified against the classpath, classloader, and packaging tools in use.
 
-### 3.2. Các nguồn duplicate class thường gặp
+### 3.2. Common Sources of Duplicate Classes
 
-- Hai dependency khác tọa độ nhưng cùng bundle một thư viện nguồn.
-- Một thư viện vendor **nhúng (repackage)** các class của dependency khác mà không relocate package.
-- JAR “all-in-one”/“fat” và JAR thư viện gốc **cùng** xuất hiện trên classpath.
-- Thư mục `target/classes` và JAR cũ đồng thời xuất hiện qua script chạy thủ công.
-- Container/app server cung cấp một thư viện riêng, trong khi ứng dụng WAR chứa bản khác.
-- Một plugin shading ghép các JAR và cho duplicate entry bị ghi đè hoặc giữ bản không mong muốn.
+- Two dependencies with different coordinates both bundle an upstream library.
+- A vendor library **embeds (repackages)** another dependency's classes without relocating packages.
+- An "all-in-one"/"fat" JAR and the original library JAR appear **together** on the classpath.
+- A `target/classes` directory and an old JAR appear simultaneously via a manual run script.
+- A container/app server provides its own copy of a library while the application WAR contains another copy.
+- A shading plugin merges JARs and lets duplicate entries overwrite one another or keep the unwanted copy.
 
-Trong trường hợp duplicate class, **không có ý nghĩa gì khi chỉ đổi version của một artifact nếu cả hai artifact vẫn chứa tên lớp trùng**. Cần xác định chính xác những file JAR nào mang lớp đó.
+In the case of duplicate classes, **changing the version of one artifact achieves nothing if both artifacts still contain the colliding class name**. You must determine precisely which JAR files carry that class.
 
-## 4. Duplicate resource: cùng đường dẫn file, không nhất thiết trùng class
+## 4. Duplicate Resource: Same File Path, Not Necessarily Colliding Classes
 
-Resource trong Java có thể là `.properties`, `.xml`, `.json`, template, dữ liệu nội bộ, file license, metadata `META-INF` hoặc mô tả Java service provider.
+Resources in Java can be `.properties`, `.xml`, `.json`, templates, internal data, license files, `META-INF` metadata, or Java service provider descriptors.
 
-Ví dụ hai JAR đều chứa:
+For example, two JARs both contain:
 
 ```text
 greeting.txt
 META-INF/services/com.example.spi.PaymentProvider
 ```
 
-Hai file `greeting.txt` có thể hợp lệ nhưng chứa **giá trị khác nhau**. Hai file `META-INF/services/...` lại có thể cần được **tổng hợp danh sách provider**, không thể tùy tiện chọn một rồi bỏ file còn lại.
+Two `greeting.txt` files may both be valid yet hold **different values**. Two `META-INF/services/...` files may need to be **merged into a combined provider list**, rather than arbitrarily keeping one and discarding the other.
 
-Trong classpath kiểu truyền thống:
+On a traditional classpath:
 
-- `ClassLoader.getResource("greeting.txt")` thường trả về URL đầu tiên tìm thấy theo cơ chế classloader, hoặc `null` nếu không có.
-- `ClassLoader.getResources("greeting.txt")` có thể trả về **nhiều URL** nếu nhiều JAR cung cấp đường dẫn ấy.
-- `Class.getResource("/greeting.txt")` tìm tại root classpath nếu có dấu `/` đầu; không có dấu `/` thì tìm tương đối với package của class.
-- Khi JAR được merge bằng Shade/Assembly, policy xử lý resource duplicates **khác** với việc để nhiều JAR độc lập trên runtime classpath.
+- `ClassLoader.getResource("greeting.txt")` typically returns the first URL found per the classloader mechanism, or `null` if absent.
+- `ClassLoader.getResources("greeting.txt")` can return **multiple URLs** if multiple JARs provide that path.
+- `Class.getResource("/greeting.txt")` searches from the classpath root if prefixed with `/`; without `/`, it searches relative to the class's package.
+- When JARs are merged using Shade/Assembly, the duplicate-resource handling policy **differs** from keeping separate JARs on the runtime classpath.
 
-Các hệ quả thực tế:
+Practical consequences:
 
-| Resource | Rủi ro khi trùng | Hướng xử lý |
+| Resource | Risk When Duplicated | Remediation Direction |
 | --- | --- | --- |
-| `application.properties` hoặc `config.properties` | Ứng dụng lấy nhầm config; từng framework có thứ tự ưu tiên riêng | Đặt namespace/đường dẫn riêng, tài liệu hóa thứ tự nạp, test cấu hình |
-| `META-INF/services/<interface>` | ServiceLoader không phát hiện đủ provider sau fat-JAR merge | Merge service descriptors bằng transformer phù hợp, test ServiceLoader |
-| `META-INF/spring.factories` hoặc metadata framework | Một phần cấu hình auto-discovery bị mất | Dùng transformer/merge thích hợp với phiên bản framework |
-| File i18n cùng tên | Thông điệp locale bị lấy từ JAR không mong muốn | Đặt resource trong namespace module/package |
-| `META-INF/LICENSE`, `NOTICE` | Đóng gói mất thông tin bản quyền cần thiết | Xử lý resource metadata đúng chính sách license, không xóa bừa |
+| `application.properties` or `config.properties` | Application loads the wrong config; frameworks have their own precedence rules | Use a distinct namespace/path, document loading order, test configuration |
+| `META-INF/services/<interface>` | ServiceLoader fails to discover all providers after fat-JAR merge | Merge service descriptors with an appropriate transformer, test ServiceLoader |
+| `META-INF/spring.factories` or framework metadata | Part of auto-discovery configuration is lost | Use a transformer/merge compatible with the framework version |
+| Identically named i18n files | Locale messages are loaded from an unintended JAR | Place resources inside a module/package namespace |
+| `META-INF/LICENSE`, `NOTICE` | Packaging loses required copyright/attribution notices | Handle metadata resources per license policy; do not delete blindly |
 
-**Lưu ý:** Maven dependency mediation không dùng tên resource để quyết định chọn JAR. Hai artifact khác tọa độ với resource trùng vẫn có thể cùng được resolve hoàn toàn hợp lệ.
+**Note:** Maven dependency mediation does not use resource names to choose JARs. Two artifacts with different coordinates and colliding resources can both be resolved completely validly.
 
-## 5. Ví dụ đa module Java 17: Maven không giải quyết lớp/resource trùng
+## 5. Multi-Module Java 17 Example: Maven Does Not Resolve Duplicate Classes/Resources
 
-Ví dụ sau **chạy được**, không cần thư viện Java bên thứ ba. Nó tạo **hai JAR có tọa độ Maven khác nhau**, mỗi JAR có một lớp cùng FQCN và một resource cùng path. Consumer phụ thuộc cả hai. Sau đó ta tự chọn thứ tự JAR trên classpath lúc chạy để thấy kết quả.
+The following example is **runnable** and requires no third-party Java libraries. It creates **two JARs with different Maven coordinates**, each containing a class with the same FQCN and a resource with the same path. The consumer depends on both. We then vary the JAR order on the classpath at runtime to observe the effect.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 collision-lab/
@@ -188,9 +188,9 @@ collision-lab/
     └── src/main/java/demo/app/Main.java
 ```
 
-### 5.2. POM root: `collision-lab/pom.xml`
+### 5.2. Root POM: `collision-lab/pom.xml`
 
-Root vừa là parent chung vừa là **aggregator** cho ba module. Không phải mọi parent POM đều là aggregator; ở đây nó kiêm hai vai trò để ví dụ chạy bằng một lệnh.
+The root acts as both a shared parent and an **aggregator** for the three modules. Not every parent POM is an aggregator; here it plays both roles so the example builds with a single command.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -249,7 +249,7 @@ Root vừa là parent chung vừa là **aggregator** cho ba module. Không phả
 </project>
 ```
 
-### 5.3. Hai POM library
+### 5.3. The Two Library POMs
 
 File `alpha-library/pom.xml`:
 
@@ -285,9 +285,9 @@ File `beta-library/pom.xml`:
 </project>
 ```
 
-Như vậy alpha và beta khác `artifactId`, dù cùng `groupId` và `version`. Maven xem chúng là **hai dependency khác nhau**; không có “xung đột phiên bản của cùng artifact” để mediation loại bớt một trong hai.
+Thus alpha and beta have different `artifactId`s despite sharing `groupId` and `version`. Maven treats them as **two distinct dependencies**; there is no "version conflict of the same artifact" for mediation to eliminate one of them.
 
-### 5.4. Hai class có cùng FQCN nhưng nội dung khác
+### 5.4. Two Classes with the Same FQCN but Different Bodies
 
 File `alpha-library/src/main/java/demo/shared/Message.java`:
 
@@ -319,9 +319,9 @@ public final class Message {
 }
 ```
 
-Hai file mã nguồn tồn tại trong **hai Maven module riêng**, nên mỗi module compile thành công. Nhưng hai JAR cùng chứa `demo/shared/Message.class`. Nếu đặt cả hai JAR vào **cùng classpath**, chỉ một định nghĩa `demo.shared.Message` được classloader ứng dụng tiêu chuẩn dùng cho tên lớp đó.
+The two source files exist in **two separate Maven modules**, so each module compiles successfully. Yet both JARs contain `demo/shared/Message.class`. If both JARs are placed on the **same classpath**, only one definition of `demo.shared.Message` is used by the standard application classloader for that class name.
 
-Hai resource:
+Two resources:
 
 File `alpha-library/src/main/resources/greeting.txt`:
 
@@ -335,9 +335,9 @@ File `beta-library/src/main/resources/greeting.txt`:
 beta-resource
 ```
 
-Tên đường dẫn root classpath là `greeting.txt` trong **cả hai** JAR. Maven không từ chối hai JAR chỉ vì điều này.
+The root classpath path is `greeting.txt` in **both** JARs. Maven does not reject the two JARs because of this.
 
-### 5.5. Consumer POM và code đọc lớp/resource
+### 5.5. Consumer POM and Code Reading the Class/Resource
 
 File `consumer/pom.xml`:
 
@@ -405,11 +405,11 @@ public final class Main {
 }
 ```
 
-`Class.forName` dùng reflection nên code consumer không cần biên dịch tham chiếu trực tiếp tới class `Message` lấy từ alpha hay beta. Code dùng các API Java 17 sẵn có; `getResources` cho phép quan sát nhiều bản resource cùng tên.
+`Class.forName` uses reflection so consumer code does not compile a direct reference to `Message` from alpha or beta. The code uses standard Java 17 APIs; `getResources` lets us observe multiple copies of a resource with the same name.
 
-### 5.6. Build với Maven, kiểm tra dependency tree và JAR
+### 5.6. Build with Maven, Inspect the Dependency Tree and JARs
 
-Từ thư mục `collision-lab`, với JDK 17+, Maven 3.9.x tương thích và các Maven plugins được tải sẵn hoặc có mạng:
+From the `collision-lab` directory, with JDK 17+, a compatible Maven 3.9.x, and Maven plugins pre-downloaded or network access available:
 
 ```bash
 java -version
@@ -418,39 +418,39 @@ mvn -B clean install
 mvn -pl consumer dependency:tree -Dincludes=vn.example
 ```
 
-`mvn clean install` build reactor theo phụ thuộc module và cài artifacts vào **local repository** để lệnh kiểm tra riêng consumer có thể resolve dễ dàng. Lệnh `dependency:tree` có thể phải tải Maven Dependency Plugin trong lần đầu. Thông thường cây phụ thuộc của consumer sẽ chứa **cả** `vn.example:alpha-library:jar:1.0.0` và `vn.example:beta-library:jar:1.0.0`.
+`mvn clean install` builds the reactor according to module dependencies and installs artifacts into the **local repository** so the consumer-specific inspection command can resolve easily. The `dependency:tree` command may need to download the Maven Dependency Plugin on first run. Normally the consumer dependency tree will contain **both** `vn.example:alpha-library:jar:1.0.0` and `vn.example:beta-library:jar:1.0.0`.
 
-Kiểm tra file JAR:
+Inspect the JAR files:
 
 ```bash
 jar tf alpha-library/target/alpha-library-1.0.0.jar
 jar tf beta-library/target/beta-library-1.0.0.jar
 ```
 
-Trong output của **cả hai** lệnh phải có ít nhất:
+The output of **both** commands must include at least:
 
 ```text
 demo/shared/Message.class
 greeting.txt
 ```
 
-Hai dòng trên là mục cần tìm, **không** phải toàn bộ stdout hay cam kết thứ tự của `jar tf`. Mỗi JAR còn chứa metadata `META-INF`.
+Those two lines are the entries to look for, **not** the entire stdout or a guaranteed ordering from `jar tf`. Each JAR also contains `META-INF` metadata.
 
-### 5.7. Chạy với thứ tự classpath alpha trước
+### 5.7. Run with Classpath Order alpha First
 
-Linux/macOS, đứng ở `collision-lab`:
+Linux/macOS, inside `collision-lab`:
 
 ```bash
 java -cp "consumer/target/consumer-1.0.0.jar:alpha-library/target/alpha-library-1.0.0.jar:beta-library/target/beta-library-1.0.0.jar" demo.app.Main
 ```
 
-Windows PowerShell, dấu phân cách classpath là `;`:
+Windows PowerShell, where the classpath separator is `;`:
 
 ```powershell
 java.exe -cp "consumer/target/consumer-1.0.0.jar;alpha-library/target/alpha-library-1.0.0.jar;beta-library/target/beta-library-1.0.0.jar" demo.app.Main
 ```
 
-Với **standard application classloader**, không có lớp/resource trùng ở classloader cha và đúng thứ tự JAR đã chỉ định, stdout sẽ là:
+With the **standard application classloader**, no duplicate classes/resources in parent classloaders, and the exact JAR order specified, stdout will be:
 
 ```text
 Class: alpha-library
@@ -458,9 +458,9 @@ Resource[1]: alpha-resource
 Resource[2]: beta-resource
 ```
 
-Maven không “chọn class alpha” ở đây. **Lệnh Java và classloader** quyết định thứ tự classpath; Maven đã tạo hai artifacts hợp lệ và consumer đã phụ thuộc cả hai.
+Maven did not "select alpha's class" here. **The Java command and classloader** determined classpath order; Maven built two valid artifacts and consumer depended on both.
 
-### 5.8. Đổi thứ tự JAR: beta trước
+### 5.8. Swap JAR Order: beta First
 
 Linux/macOS:
 
@@ -474,7 +474,7 @@ Windows PowerShell:
 java.exe -cp "consumer/target/consumer-1.0.0.jar;beta-library/target/beta-library-1.0.0.jar;alpha-library/target/alpha-library-1.0.0.jar" demo.app.Main
 ```
 
-Stdout tương ứng:
+Corresponding stdout:
 
 ```text
 Class: beta-library
@@ -482,28 +482,28 @@ Resource[1]: beta-resource
 Resource[2]: alpha-resource
 ```
 
-**Điểm chứng minh:** không sửa POM, không sửa version, không build lại, nhưng **lớp được nạp và thứ tự resource thay đổi**. Đây là xung đột ở **classpath contents**, không phải dependency version conflict.
+**Proof point:** without editing POMs, changing versions, or rebuilding, **the loaded class and resource order changed**. This is a **classpath contents** collision, not a dependency version conflict.
 
-Ví dụ này cố ý dùng classloader ứng dụng command-line đơn giản. Trong WAR/app server, servlet container, Spring Boot launcher, OSGi hoặc custom classloader, thứ tự/delegation có thể khác. Khi chẩn đoán hệ thống thực, quan sát chính classloader đã nạp lớp và runtime packaging tương ứng.
+This example intentionally uses a simple command-line application classloader. In a WAR/app server, servlet container, Spring Boot launcher, OSGi, or custom classloader, ordering and delegation can differ. When diagnosing a real system, observe the actual classloader that loaded the class and its runtime packaging.
 
-## 6. Tại sao NoSuchMethodError không tự động đồng nghĩa duplicate class?
+## 6. Why Doesn't NoSuchMethodError Automatically Mean Duplicate Class?
 
-Xét thư viện `util-api` version 1.0 có `String format(String)`; code ứng dụng được compile theo version 2.0 có method mới `String format(String, int)`. Nếu runtime thực tế chỉ có version 1.0 do dependency mediation, có thể gặp `NoSuchMethodError` khi gọi method mới.
+Consider a library `util-api` version 1.0 with `String format(String)`; application code is compiled against version 2.0 which adds a new method `String format(String, int)`. If runtime only has version 1.0 due to dependency mediation, calling the new method can trigger `NoSuchMethodError`.
 
-Đây là **mismatch phiên bản/binary compatibility** dù classpath chỉ có **một** JAR `util-api` chứa lớp đó. Không cần duplicate class để phát sinh lỗi.
+This is a **version/binary compatibility mismatch** even though the classpath contains **only one** `util-api` JAR holding that class. No duplicate class is needed for the error to occur.
 
-Ngược lại, nếu một vendor JAR khác tọa độ cũng chứa lớp `util.api.Formatter` version cũ, rồi đứng trước JAR đúng trên classpath, lỗi có thể giống hệt `NoSuchMethodError` nhưng **nguyên nhân là duplicate class**, không phải resolver đã chọn sai version của artifact `util-api`.
+Conversely, if a vendor JAR with different coordinates also bundles an old `util.api.Formatter` class and precedes the right JAR on the classpath, the error can look identical to `NoSuchMethodError` while **the cause is a duplicate class**, not the resolver picking the wrong version of `util-api`.
 
-Vì vậy, chẩn đoán đúng phải trả lời **hai câu độc lập**:
+Therefore, proper diagnosis must answer **two independent questions**:
 
-1. Maven đã chọn **artifact version nào**, theo dependency tree/effective POM?
-2. JVM thực sự **nạp class từ JAR nào**, theo classloader và code source/log?
+1. **Which artifact version** did Maven select, according to the dependency tree/effective POM?
+2. **Which JAR did the JVM actually load the class from**, according to the classloader and code source/logs?
 
-Chỉ giải được câu (1) là chưa đủ.
+Answering only question (1) is not enough.
 
-### Quan sát nguồn class JVM đang dùng
+### Observing the Class Source the JVM Is Using
 
-Đối với một class bạn có thể tham chiếu hợp lệ trong ứng dụng:
+For a class you can validly reference in your application:
 
 ```java
 System.out.println(
@@ -512,19 +512,19 @@ System.out.println(
 );
 ```
 
-Đây là **đoạn Java minh họa**, không phải chương trình hoàn chỉnh. Trong một số classloader/security/module environments, code source có thể là `null`, bị bao bọc bởi launcher hoặc không cho thấy file JAR theo cách đơn giản. Với Java command line thông thường, nó thường hiện đường dẫn nguồn JAR.
+This is an **illustrative Java snippet**, not a complete program. In some classloader/security/module environments, code source may be `null`, wrapped by a launcher, or not show the JAR file in a simple way. On a standard Java command line, it usually prints the JAR source path.
 
-Có thể bật log class loading trên Java 17:
+You can enable class-loading logging on Java 17:
 
 ```bash
-java -Xlog:class+load=info -cp "<classpath-thực-tế>" demo.app.Main
+java -Xlog:class+load=info -cp "<actual-classpath>" demo.app.Main
 ```
 
-Ở đây `<classpath-thực-tế>` là placeholder: phải thay bằng chuỗi JAR có thật. Log khá dài và format tùy JVM; tìm tên FQCN cần chẩn đoán và nguồn class được load. Nếu log đi vào hệ thống giám sát, lọc đường dẫn/metadata nhạy cảm trước khi chia sẻ.
+Here `<actual-classpath>` is a placeholder: replace it with a real JAR classpath string. The log is quite long and its format depends on the JVM; search for the FQCN you are diagnosing and its load source. If logs go to a monitoring system, sanitize sensitive paths/metadata before sharing.
 
-## 7. Đọc đúng dependency tree: giải quyết được gì và không được gì?
+## 7. Reading the Dependency Tree Properly: What Does It Solve and What Does It Not?
 
-Tại project ứng dụng:
+In the application project:
 
 ```bash
 mvn dependency:tree
@@ -533,36 +533,36 @@ mvn dependency:tree -Dscope=runtime
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-- `dependency:tree` hiển thị dependency graph đã resolve, hữu ích để thấy version hiện hành và đường đi.
-- `-Dincludes=...` giúp lọc một group/artifact cần xem. Thay `vn.example` bằng groupId thực tế.
-- `-Dscope=runtime` lọc graph theo scope phục vụ runtime; cần nhớ classpath compile/test có thể khác.
-- `help:effective-pom` giúp kiểm tra management, BOM, exclusions, profiles và cấu hình project sau inheritance.
+- `dependency:tree` displays the resolved dependency graph, useful for seeing current versions and paths.
+- `-Dincludes=...` filters by a group/artifact to inspect. Replace `vn.example` with the real groupId.
+- `-Dscope=runtime` filters the graph by runtime scope; remember compile/test classpaths may differ.
+- `help:effective-pom` lets you inspect management, BOMs, exclusions, profiles, and project configuration after inheritance.
 
-Một số phiên bản Maven Dependency Plugin hỗ trợ `-Dverbose` để hiển thị các node bị bỏ qua khi resolve xung đột. **Phải kiểm tra tài liệu phiên bản plugin đang chạy**: hành vi verbose đã thay đổi giữa các phiên bản, nên không dùng việc “không thấy omitted for conflict” làm bằng chứng rằng không hề có version conflict. Trong trường hợp cần kết luận chính xác, xem output thực và plugin version hoặc dùng dependency graph ở định dạng hỗ trợ.
+Some Maven Dependency Plugin versions support `-Dverbose` to display nodes omitted during conflict resolution. **Check the documentation of the exact plugin version running**: verbose behavior has changed across versions, so do not treat "not seeing `omitted for conflict`" as proof that no version conflict exists. When you need a definitive conclusion, check the actual output and plugin version or use a supported dependency graph format.
 
-**Giới hạn:** `dependency:tree` không quét nội dung file `.class` và không hợp nhất resource paths. Nếu tree chứa alpha và beta, Maven chỉ đang nói cả hai tọa độ là dependency hợp lệ, **không nói chúng không có class trùng nhau**.
+**Limitation:** `dependency:tree` does not scan `.class` file contents and does not merge resource paths. If the tree contains alpha and beta, Maven is only saying both coordinates are valid dependencies, **not that they have no colliding classes**.
 
-Một số goal/tính năng cũng dễ bị hiểu nhầm:
+Several other goals/features are also easily misunderstood:
 
-- `dependency:analyze` chủ yếu xem dependency khai báo và sử dụng/không sử dụng theo phân tích bytecode, **không phải** bộ quét duplicate class/resource tổng quát.
-- `dependency:analyze-duplicate` phát hiện **khai báo dependency trùng trong POM**, khác với hai artifact khác tọa độ cùng chứa FQCN.
-- Maven Enforcer với các rule như **dependencyConvergence** hay **requireUpperBoundDeps** giúp kiểm soát **sự nhất quán version**; chúng không mặc nhiên quét tất cả duplicate classes.
-- Có các extension/rule của bên thứ ba, ví dụ **BanDuplicateClasses** trong Extra Enforcer Rules, dùng khi cần phát hiện lớp trùng; phải quản lý phiên bản, cấu hình và kiểm tra tương thích plugin.
+- `dependency:analyze` mainly checks declared vs. used/unused dependencies via bytecode analysis; it is **not** a general-purpose duplicate class/resource scanner.
+- `dependency:analyze-duplicate` detects **duplicate dependency declarations in a POM**, which is different from two artifacts with different coordinates containing the same FQCN.
+- Maven Enforcer with rules like **dependencyConvergence** or **requireUpperBoundDeps** helps control **version consistency**; they do not by default scan for all duplicate classes.
+- Third-party extensions/rules exist, such as **BanDuplicateClasses** in Extra Enforcer Rules, for detecting duplicate classes; you must manage their version, configuration, and plugin compatibility.
 
-## 8. Điều tra duplicate class và duplicate resource bằng JDK tools
+## 8. Investigating Duplicate Classes and Duplicate Resources with JDK Tools
 
-### 8.1. Xác minh file cụ thể có chứa lớp không
+### 8.1. Verifying Whether Specific Files Contain a Class
 
-Khi đã biết JAR nghi vấn:
+Once you know the suspect JARs:
 
 ```bash
 jar tf path/to/alpha.jar
 jar tf path/to/beta.jar
 ```
 
-Tìm đường dẫn `demo/shared/Message.class` hoặc package tương ứng. `jar tf` đọc **nội dung JAR**, còn `dependency:tree` đọc **quan hệ Maven artifacts**; hai góc nhìn bổ sung cho nhau.
+Look for the `demo/shared/Message.class` path or the relevant package. `jar tf` reads **JAR contents**, whereas `dependency:tree` reads **Maven artifact relationships**; the two perspectives complement each other.
 
-Với Unix, có thể lọc:
+On Unix, you can filter:
 
 ```bash
 jar tf path/to/alpha.jar | grep 'demo/shared/Message.class'
@@ -576,22 +576,22 @@ jar.exe tf path/to/alpha.jar | Select-String "demo/shared/Message.class"
 jar.exe tf path/to/beta.jar | Select-String "demo/shared/Message.class"
 ```
 
-Đây là lệnh **tìm class trong từng JAR đã biết**, không phải scanner toàn bộ mọi artifact. Nếu có hàng trăm JAR, dùng duplicate-class scanner hoặc script inventory phù hợp thay vì kiểm thủ công.
+This is a command to **search for a class in individual known JARs**, not a scanner across all artifacts. If there are hundreds of JARs, use a duplicate-class scanner or an appropriate inventory script instead of manual inspection.
 
-### 8.2. So sánh bytecode API
+### 8.2. Comparing Bytecode APIs
 
-`javap` có thể hiển thị method/field của class trong từng JAR:
+`javap` can display the methods/fields of a class in each JAR:
 
 ```bash
 javap -classpath path/to/alpha.jar demo.shared.Message
 javap -classpath path/to/beta.jar demo.shared.Message
 ```
 
-Khi cả hai JAR có cùng FQCN, **đừng** đưa hai JAR vào cùng `-classpath` nếu mục tiêu là so sánh: cách đó lại có thể nạp một bản theo thứ tự classpath và che khuất bản còn lại.
+When both JARs have the same FQCN, **do not** pass both JARs together in `-classpath` if your goal is to compare them: doing so can load one copy according to classpath order and shadow the other.
 
-`javap` giúp tìm mismatch signature/API; không chứng minh bản nào được load lúc runtime trong một container phức tạp.
+`javap` helps identify signature/API mismatches; it does not prove which copy is loaded at runtime inside a complex container.
 
-### 8.3. Kiểm tra resource có nhiều bản
+### 8.3. Checking Whether a Resource Has Multiple Copies
 
 Java API:
 
@@ -603,23 +603,23 @@ while (urls.hasMoreElements()) {
 }
 ```
 
-Đây là **đoạn Java bên trong method có khai báo `throws IOException` hoặc xử lý exception**, không phải file Java chạy độc lập. `getResources` tìm nhiều URL theo classloader và delegation. Tên `config.properties` là ví dụ; thay resource path đúng với ứng dụng. Với frameworks, context classloader có thể khác classloader nạp lớp, nên nên kiểm tra cả hai khi cần.
+This is a **Java snippet inside a method that declares `throws IOException` or handles exceptions**, not a standalone Java file. `getResources` finds multiple URLs according to the classloader and delegation. The name `config.properties` is an example; substitute your application's actual resource path. With frameworks, the context classloader may differ from the classloader that loaded a class, so check both when needed.
 
-Nếu chạy fat JAR đã merge và chỉ còn **một** resource, `getResources` không thể tự hồi phục các bản metadata đã bị loại trong quá trình đóng gói. Cần kiểm tra cấu hình Shade/Assembly và file sản phẩm cuối.
+If running a merged fat JAR and only **one** resource remains, `getResources` cannot recover metadata copies that were discarded during packaging. You must check the Shade/Assembly configuration and the final output artifact.
 
-## 9. Cách sửa xung đột phiên bản
+## 9. How to Fix a Version Conflict
 
-Quy trình an toàn:
+A safe workflow:
 
-1. Chạy `dependency:tree` cho đúng module, profile và scope.
-2. Xác định **tọa độ artifact** có các version cạnh tranh và đường bắc cầu đưa chúng vào graph.
-3. Đối chiếu API/binary compatibility thực tế, không chỉ version cao/thấp.
-4. Sử dụng `dependencyManagement`/BOM hoặc direct dependency có version được kiểm thử để chốt version phù hợp.
-5. Nếu một nhánh đưa artifact thừa/sai, dùng `<exclusions>` có chủ đích tại dependency tương ứng.
-6. Test lại compile, unit test, integration test và runtime để kiểm tra tương thích.
-7. Ghim version trong parent/BOM, CI và theo dõi dependency graph để giảm lệch giữa module.
+1. Run `dependency:tree` for the exact module, profile, and scope.
+2. Identify the **artifact coordinates** with competing versions and the transitive paths bringing them into the graph.
+3. Verify actual API/binary compatibility, not just higher/lower version numbers.
+4. Use `dependencyManagement`/BOM or a tested direct dependency version to lock the right version.
+5. If a branch brings in an unwanted/wrong artifact, apply `<exclusions>` intentionally on the corresponding dependency.
+6. Re-test compile, unit tests, integration tests, and runtime to verify compatibility.
+7. Pin versions in the parent/BOM, enforce in CI, and monitor dependency graph changes to reduce drift across modules.
 
-Ví dụ exclusion một dependency bắc cầu không mong muốn (đoạn POM minh họa):
+Example excluding an unwanted transitive dependency (illustrative POM snippet):
 
 ```xml
 <dependency>
@@ -635,63 +635,63 @@ Ví dụ exclusion một dependency bắc cầu không mong muốn (đoạn POM 
 </dependency>
 ```
 
-Exclusion **loại một đường dependency**, không sửa API của `legacy-sdk`. Nếu SDK thật sự cần `shared-api` trong runtime và không có bản thay thế phù hợp, loại bỏ nó có thể khiến `ClassNotFoundException`/`NoClassDefFoundError` hoặc lỗi khác. Phải kiểm tra test và document lý do loại.
+An exclusion **removes a dependency path**, without changing `legacy-sdk`'s API. If the SDK actually needs `shared-api` at runtime and no suitable replacement is present, removing it can cause `ClassNotFoundException`/`NoClassDefFoundError` or other errors. You must test and document the reason for exclusion.
 
-Với nhiều dependency cùng do một nền tảng quản lý, import BOM phù hợp thường đáng tin hơn tự chọn từng version rời rạc. Nhưng BOM cũng không sửa được việc hai artifact khác tọa độ nhúng cùng class.
+When multiple dependencies are managed by a single platform, importing the appropriate BOM is usually more reliable than hand-picking individual versions. Still, a BOM cannot fix two differently coordinated artifacts that embed the same class.
 
-## 10. Cách sửa duplicate class
+## 10. How to Fix Duplicate Classes
 
-**Nguyên tắc:** xác định **tất cả owner của FQCN** rồi chọn chiến lược giữ một nguồn đáng tin hoặc cách ly chủ động.
+**Principle:** identify **all owners of the FQCN**, then choose a strategy to keep one authoritative source or isolate intentionally.
 
-- **Loại một JAR khỏi classpath** nếu nó là bản đóng gói thừa; sửa direct/transitive dependency, WAR classpath hoặc script khởi chạy.
-- Nếu hai vendor SDK có class trùng do bundle sai, **nâng/sửa SDK** để không nhúng bản sao không kiểm soát, hoặc liên hệ nhà cung cấp.
-- Khi bắt buộc dùng hai thư viện có private implementation trùng package/class, cân nhắc **relocation bằng Maven Shade Plugin** ở một module đóng gói được kiểm soát. Relocation đổi tên package bytecode và có những giới hạn với reflection, serialization, service descriptors và resource names; không phải thuốc chữa mọi trường hợp.
-- Trong app server/framework dùng nhiều classloaders, phân biệt parent-first/child-first và classloader isolation; **không** cố ý đảo classpath để che lỗi trùng như một chiến lược dài hạn.
-- Thêm công cụ kiểm thử phát hiện duplicate classes nếu chính sách dự án yêu cầu. Phải loại trừ các tình huống duplicate class hợp lệ có lý do (nếu có) bằng danh sách minh bạch và kiểm chứng.
+- **Remove a JAR from the classpath** if it is a redundant packaging; fix direct/transitive dependencies, WAR classpath, or launch scripts.
+- If two vendor SDKs collide due to bad bundling, **upgrade/fix the SDK** so it does not embed an uncontrolled copy, or contact the vendor.
+- When you must use two libraries whose private implementations collide in package/class name, consider **relocation via the Maven Shade Plugin** in a controlled packaging module. Relocation renames bytecode packages and has limitations with reflection, serialization, service descriptors, and resource names; it is not a universal cure.
+- In app servers/frameworks using multiple classloaders, distinguish parent-first/child-first and classloader isolation; **never** intentionally reorder the classpath to mask a collision as a long-term strategy.
+- Add automated tests/checks to detect duplicate classes if project policy requires it. Document and verify any legitimate exceptions (if any) via a transparent allowlist.
 
-**Đừng chỉ thêm `dependencyManagement` cho alpha và beta trong ví dụ.** Hai artifact có ID khác nhau, mỗi artifact giữ một class `demo.shared.Message`. Management có thể chọn version của từng artifact nhưng không chỉ định JVM nên lấy class nào.
+**Do not simply add `dependencyManagement` for alpha and beta in the example.** Both artifacts have different IDs, and each holds a `demo.shared.Message` class. Management can choose each artifact's version, but it does not tell the JVM which class to load.
 
-## 11. Cách sửa duplicate resource
+## 11. How to Fix Duplicate Resources
 
-Chiến lược phụ thuộc ý nghĩa resource:
+The strategy depends on the resource's semantics:
 
-1. **Cấu hình ứng dụng:** đặt resource vào đường dẫn namespaced như `vn/example/alpha/config.properties` hoặc đặt tên rõ ràng, không dùng `config.properties` chung khi không có mục tiêu override.
-2. **Tập hợp provider metadata:** khi build fat JAR, dùng transformer phù hợp để **merge `META-INF/services/...`** nếu muốn `ServiceLoader` thấy tất cả provider. Maven Shade Plugin có `ServicesResourceTransformer` cho mục đích này.
-3. **Resource cố ý override:** tài liệu hóa thứ tự classpath/classloader hoặc quy tắc priority của framework, rồi có test; không dựa vào trùng tên ngẫu nhiên.
-4. **Một resource bị đóng gói hai lần:** sửa `maven-resources-plugin`, Shade/Assembly packaging hoặc exclude hợp lý; tránh loại file mà framework/license yêu cầu.
-5. **License/notice files:** tuân theo nghĩa vụ pháp lý khi hợp nhất thay vì xóa các file trùng một cách mù quáng.
+1. **Application configuration:** put resources under namespaced paths such as `vn/example/alpha/config.properties` or use distinct names; do not use a generic `config.properties` unless overriding is intended.
+2. **Aggregating provider metadata:** when building a fat JAR, use an appropriate transformer to **merge `META-INF/services/...`** if `ServiceLoader` must discover all providers. The Maven Shade Plugin provides `ServicesResourceTransformer` for this purpose.
+3. **Intentionally overridden resources:** document classpath/classloader order or framework priority rules and write tests; do not rely on accidental name collisions.
+4. **A resource packaged twice:** fix `maven-resources-plugin`, Shade/Assembly packaging, or use appropriate excludes; avoid stripping files required by frameworks or licenses.
+5. **License/notice files:** comply with legal obligations when merging rather than blindly deleting duplicate files.
 
-Với `getResource`, “được một URL” không có nghĩa chỉ tồn tại một resource. Dùng `getResources` và kiểm tra nội dung/JAR để xác định số bản. Với metadata `META-INF/services`, việc một service provider không được phát hiện có thể do file service descriptor bị mất khi packaging, do class không tồn tại, hoặc do classloader/module layer khác — phải điều tra từng khả năng.
+With `getResource`, "getting one URL" does not mean only one resource exists. Use `getResources` and inspect JAR contents to determine how many copies are present. For `META-INF/services` metadata, a service provider going undetected may be due to the service descriptor being lost during packaging, the class not existing, or a different classloader/module layer — investigate each possibility.
 
-## 12. Cách phân biệt lỗi theo triệu chứng
+## 12. Distinguishing Errors by Symptom
 
-| Triệu chứng | Khả năng cần điều tra | Bằng chứng nên thu |
+| Symptom | Possibility to Investigate | Evidence to Gather |
 | --- | --- | --- |
-| Maven hiển thị các version khác nhau của cùng artifact trong đường phụ thuộc | **Version conflict** | Dependency tree, effective POM, BOM/management |
-| `NoSuchMethodError` sau khi update thư viện | Version/API mismatch **hoặc** duplicate class | Version Maven chọn **và** nguồn class JVM nạp |
-| `ClassNotFoundException` | Artifact thiếu, scope/runtime path sai, classloader isolation | Dependency runtime tree, JAR contents, launch classpath |
-| `NoClassDefFoundError` | Class không có hoặc không khởi tạo/resolve được đúng cách | Full stack trace và nguyên nhân gốc, runtime classpath |
-| Hai JAR khác tọa độ có cùng `com/acme/Foo.class` | **Duplicate class** | `jar tf` từng JAR, class-loading log |
-| Ứng dụng dùng nhầm config dù Maven build PASS | **Resource collision** hoặc precedence framework | `getResources`, resource paths, config-loading rules |
-| Fat JAR thiếu service provider | Có thể descriptor `META-INF/services` bị ghi đè | Nội dung JAR cuối, shade transformers, ServiceLoader |
-| Build pass, chạy trong server lỗi nhưng chạy `java -cp` bình thường | Container classloader/packaging/scope khác | Runtime launcher, WAR contents, server libraries |
+| Maven shows different versions of the same artifact along dependency paths | **Version conflict** | Dependency tree, effective POM, BOM/management |
+| `NoSuchMethodError` after updating a library | Version/API mismatch **or** duplicate class | Version Maven selected **and** class source the JVM loaded |
+| `ClassNotFoundException` | Missing artifact, wrong scope/runtime path, classloader isolation | Runtime dependency tree, JAR contents, launch classpath |
+| `NoClassDefFoundError` | Class absent or failed to initialize/resolve properly | Full stack trace and root cause, runtime classpath |
+| Two JARs with different coordinates contain the same `com/acme/Foo.class` | **Duplicate class** | `jar tf` of each JAR, class-loading log |
+| Application loads the wrong config even though Maven build PASSES | **Resource collision** or framework precedence | `getResources`, resource paths, config-loading rules |
+| Fat JAR is missing a service provider | `META-INF/services` descriptor may have been overwritten | Final JAR contents, shade transformers, ServiceLoader |
+| Build passes, fails in server, yet works with `java -cp` | Container classloader/packaging/scope differs | Runtime launcher, WAR contents, server libraries |
 
-Một dấu hiệu không nên kết luận vội: **thấy nhiều phiên bản trong local repository `~/.m2/repository`** chỉ cho biết máy từng tải nhiều artifact. Nó **không chứng minh** Maven đưa tất cả phiên bản ấy vào classpath của ứng dụng hiện tại. Hãy quan sát cây phụ thuộc và process runtime thực.
+A clue you should not jump to conclusions from: **seeing multiple versions in the local repository `~/.m2/repository`** only indicates that the machine has previously downloaded multiple artifacts. It **does not prove** Maven puts all those versions onto the current application's classpath. Inspect the dependency tree and the actual runtime process.
 
-## 13. Checklist chẩn đoán theo đúng thứ tự
+## 13. Diagnostic Checklist in the Right Order
 
-1. **Ghi triệu chứng:** lỗi compile, test, runtime, framework config hay fat-JAR packaging; lấy stack trace và FQCN/resource path cụ thể.
-2. **Xác định phạm vi:** module nào, phase/profile nào, compile/test/runtime, Java `-cp`, WAR/container hay Spring Boot launcher.
-3. **Kiểm tra đồ thị Maven:** `dependency:tree` để biết tọa độ và version thật được resolve; xem management, exclusions, optional và BOM nếu nghi version conflict.
-4. **Kiểm tra vật lý JAR:** dùng `jar tf` để thấy class/resource có trùng path ở nhiều artifact không.
-5. **Kiểm tra runtime:** classloading log, code source, `getResources` hoặc công cụ đặc thù của framework/container.
-6. **Chọn đúng biện pháp:** version management/BOM cho version mismatch; loại/relocate JAR cho duplicate class; rename/merge/transform resource cho collision tài nguyên.
-7. **Kiểm thử lại trên artifact cuối cùng:** không chỉ compile; chạy unit/integration tests, `java -cp`/`java -jar` hoặc deployment server thực.
-8. **Ngăn tái diễn:** pin versions, dependency convergence rule, duplicate-class scan, kiểm tra service metadata và giữ BOM/packaging configuration có review.
+1. **Record the symptom:** compile, test, runtime, framework config, or fat-JAR packaging failure; capture the stack trace and exact FQCN/resource path.
+2. **Identify the scope:** which module, phase/profile, compile/test/runtime, Java `-cp`, WAR/container, or Spring Boot launcher.
+3. **Inspect the Maven graph:** `dependency:tree` to find actual resolved coordinates and versions; inspect management, exclusions, optional, and BOMs if a version conflict is suspected.
+4. **Inspect physical JARs:** use `jar tf` to check whether classes/resources collide across multiple artifacts.
+5. **Inspect runtime:** classloading logs, code source, `getResources`, or framework/container-specific tools.
+6. **Choose the right fix:** version management/BOM for version mismatches; removing/relocating JARs for duplicate classes; renaming/merging/transforming resources for resource collisions.
+7. **Re-test on the final artifact:** do not stop at compile; run unit/integration tests, `java -cp`/`java -jar`, or an actual server deployment.
+8. **Prevent recurrence:** pin versions, dependency convergence rules, duplicate-class scanning, verify service metadata, and keep BOM/packaging configurations under review.
 
-**Tóm lại:** giải quyết đúng phụ thuộc Maven là điều kiện cần, nhưng chưa phải bảo đảm classpath không trùng lớp hoặc tài nguyên. Maven resolver trả lời **“artifact nào, phiên bản nào?”**; việc kiểm tra JAR/classloader trả lời **“lớp hoặc tài nguyên nào thực sự được dùng?”**. Chẩn đoán cả hai tầng mới xử lý được lỗi không ổn định giữa build và runtime.
+**In summary:** resolving Maven dependencies properly is necessary, but it does not guarantee a classpath free of duplicate classes or resources. The Maven resolver answers **"which artifact, which version?"**; JAR/classloader inspection answers **"which class or resource is actually used?"**. Diagnosing both layers is what resolves instabilities between build and runtime.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Common Misconceptions About Dependency Resolution](https://maven.apache.org/repositories/dependency-resolution-misconceptions.html)

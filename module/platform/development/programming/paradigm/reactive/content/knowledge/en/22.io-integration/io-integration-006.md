@@ -1,27 +1,27 @@
-# Đọc dữ liệu lớn theo từng phần thay vì nạp toàn bộ
+# Reading Large Data Incrementally Instead of Loading Everything
 
-Khi xử lý một tệp vài gigabyte, một truy vấn trả về hàng triệu bản ghi hoặc một HTTP response có payload lớn, cách đọc toàn bộ dữ liệu vào một List hay byte array có thể làm bộ nhớ tăng nhanh và tạo độ trễ trước khi xử lý bắt đầu. Một pipeline reactive có thể đọc và chuyển tiếp từng phần dữ liệu theo nhu cầu của downstream, nhờ đó giữ lượng dữ liệu đang hoạt động ở mức có thể kiểm soát.
+When processing a multi-gigabyte file, a query returning millions of records, or an HTTP response with a large payload, reading the entire dataset into a List or byte array can spike memory usage and introduce latency before processing even starts. A reactive pipeline can read and forward chunks of data on downstream demand, thereby keeping active data volume at a controllable level.
 
-Đọc theo từng phần không chỉ là chia một danh sách lớn thành các danh sách nhỏ sau khi đã nạp xong. Nguồn I/O phải thực sự đọc tăng dần; mỗi phần được chuyển vào pipeline khi có nhu cầu, được xử lý xong rồi mới tiếp tục đọc phần tiếp theo. Với I/O chặn trong Java, cần cô lập thao tác đọc khỏi event loop. Với nguồn reactive không chặn, cần giữ demand xuyên suốt từ subscriber đến driver hoặc hệ thống cung cấp dữ liệu.
+Incremental reading is not merely splitting a large list into smaller lists after loading everything. The I/O source must genuinely read incrementally; each chunk enters the pipeline on demand, finishes processing, and only then does reading proceed to the next chunk. For blocking I/O in Java, the read operation must be isolated off the event loop. For non-blocking reactive sources, demand must propagate end-to-end from subscriber to driver or data provider.
 
-Bài học thuộc chương **Tích hợp I/O** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các kỹ thuật trong bài kết hợp Mono, Flux, toán tử, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **I/O Integration** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the techniques in this lesson combine Mono, Flux, operators, schedulers, error handling, and Java pipeline testing.
 
-Các ví dụ sử dụng Project Reactor và Java hiện đại. Những tên như repository, importService hoặc Record đại diện cho thành phần của ứng dụng; cần bổ sung import, kiểu miền và API lưu trữ tương ứng khi áp dụng vào dự án.
+The examples use Project Reactor and modern Java. Names such as repository, importService, or Record represent application components; add the corresponding imports, domain types, and storage APIs when applying them to a project.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao readAllBytes, readAllLines và collectList không phù hợp với nguồn dữ liệu rất lớn hoặc không giới hạn.
-- Tạo Flux đọc tệp theo từng dòng, chỉ mở tài nguyên khi có subscription và đóng khi complete, error hoặc cancel.
-- Cô lập I/O chặn bằng boundedElastic và phân biệt nó với I/O reactive không chặn.
-- Chia dữ liệu thành batch hữu hạn để ghi hoặc gửi theo nhóm.
-- Giới hạn số batch đang xử lý đồng thời và dự đoán bộ nhớ có thể bị giữ.
-- Kiểm thử đọc tăng dần, lỗi đọc, cancellation và việc đóng tài nguyên.
+- Explain why readAllBytes, readAllLines, and collectList are unsuitable for very large or unbounded data sources.
+- Create a Flux that reads a file line by line, opening the resource only upon subscription and closing it on complete, error, or cancel.
+- Isolate blocking I/O with boundedElastic and distinguish it from non-blocking reactive I/O.
+- Partition data into bounded batches for grouped writes or transmissions.
+- Limit the number of concurrently processed batches and estimate retained memory.
+- Test incremental reading, read errors, cancellation, and resource closure.
 
-## 1. Vì sao nạp toàn bộ dữ liệu dễ gây vấn đề?
+## 1. Why loading all data causes problems
 
-Các API tiện dụng như Files.readAllBytes, Files.readAllLines hoặc readString thường trả về toàn bộ nội dung sau khi đọc xong. Tương tự, collectList giữ mọi phần tử của Flux rồi mới phát một List khi nguồn hoàn tất.
+Convenience APIs such as Files.readAllBytes, Files.readAllLines, or readString typically return the entire content after reading completes. Similarly, collectList retains every Flux element and emits a single List only when the source completes.
 
 ~~~java
 List<String> allLines = Files.readAllLines(path);
@@ -31,19 +31,19 @@ Mono<List<Record>> allRecords =
         .collectList();
 ~~~
 
-Với dữ liệu nhỏ, cách này đơn giản và có thể hoàn toàn phù hợp. Nhưng khi dữ liệu lớn, nó tạo ra một số vấn đề:
+For small datasets, this approach is simple and can work well. For large datasets, however, it creates several issues:
 
-- **Bộ nhớ tăng theo kích thước nguồn:** toàn bộ byte, dòng hoặc object phải tồn tại trong heap cùng lúc.
-- **Độ trễ trước khi xử lý:** downstream chỉ bắt đầu làm việc sau khi thao tác đọc hoặc thu thập hoàn tất.
-- **Áp lực garbage collection:** nhiều object lớn được tạo và giữ lâu có thể làm tăng thời gian GC.
-- **Không phù hợp với nguồn dài hạn:** một Flux không hoàn tất sẽ khiến collectList không phát kết quả và tiếp tục tích lũy.
-- **Khó hủy công việc đang đọc:** nếu thao tác đọc đồng bộ đã nạp hết dữ liệu, cancellation đến sau đó không thu hồi được chi phí I/O đã thực hiện.
+- **Memory grows with source size:** all bytes, lines, or objects must live in the heap simultaneously.
+- **Latency before processing begins:** downstream starts working only after the entire read or collection finishes.
+- **Garbage collection pressure:** allocating and retaining many large objects can increase GC pause time.
+- **Unsuitable for long-lived streams:** a Flux that never completes prevents collectList from emitting and keeps accumulating.
+- **Hard to cancel reading:** once a synchronous read has loaded all data, a later cancellation cannot reclaim the I/O cost already paid.
 
-Đọc theo từng phần giúp pipeline xử lý một lượng dữ liệu nhỏ hơn tại mỗi thời điểm. Tuy nhiên, chỉ thay List bằng Flux chưa đủ. Nếu nguồn vẫn gọi readAllLines trước khi tạo Flux, toàn bộ dữ liệu đã được nạp trước khi backpressure có tác dụng.
+Incremental reading lets the pipeline process a smaller amount of data at any given moment. However, simply replacing List with Flux is not enough. If the source still calls readAllLines before constructing the Flux, all data is already loaded before backpressure can take effect.
 
-## 2. Đọc tệp theo từng dòng với Flux
+## 2. Reading a file line by line with Flux
 
-Một cách đọc tệp tăng dần là mở BufferedReader rồi tạo một Flux phát một dòng mỗi lần được yêu cầu. Reactor cung cấp Flux.generate để tạo tín hiệu đồng bộ từng bước. Kết hợp với using, tài nguyên được mở theo subscription và được đóng khi subscription kết thúc.
+One way to read a file incrementally is to open a BufferedReader and create a Flux that emits one line per request. Reactor provides Flux.generate to produce synchronous signals step by step. Combined with using, the resource is opened per subscription and closed when the subscription ends.
 
 ~~~java
 Flux<String> readLines(Path path) {
@@ -82,30 +82,30 @@ Flux<String> readLines(Path path) {
 }
 ~~~
 
-Có ba phần quan trọng:
+There are three key parts:
 
-1. Resource supplier mở một BufferedReader mới khi có subscription. Nếu tệp không mở được, lỗi được chuyển thành lỗi runtime để pipeline phát onError.
-2. Source supplier dùng Flux.generate để đọc một dòng trong mỗi lần tạo tín hiệu. Khi readLine trả null, nguồn phát onComplete; nếu đọc lỗi, nguồn phát onError.
-3. Cleanup đóng BufferedReader khi nguồn hoàn tất, phát lỗi hoặc bị hủy.
+1. The resource supplier opens a fresh BufferedReader upon subscription. If the file cannot be opened, the exception is wrapped as a runtime error so the pipeline emits onError.
+2. The source supplier uses Flux.generate to read one line per signal request. When readLine returns null, the source emits onComplete; if reading fails, it emits onError.
+3. Cleanup closes the BufferedReader when the source completes, errors, or is canceled.
 
-readLine là thao tác I/O chặn. subscribeOn với boundedElastic chuyển việc subscribe và yêu cầu dữ liệu từ nguồn đồng bộ sang scheduler phù hợp với tác vụ có khả năng chặn. Không chạy thao tác đọc tệp chặn trên event loop của WebFlux hoặc một scheduler dành cho xử lý CPU ngắn.
+readLine is a blocking I/O operation. subscribeOn with boundedElastic shifts subscription and demand-driven reads from the synchronous source onto a scheduler suited for potentially blocking tasks. Never run blocking file reads on the WebFlux event loop or on a scheduler meant for short CPU work.
 
-Flux.generate phát từng phần tử theo vòng lặp đồng bộ gắn với demand. Nếu subscriber chỉ yêu cầu một phần tử, nguồn không cần đọc trước toàn bộ tệp. Khi subscriber yêu cầu thêm, generator tiếp tục đọc. Đây là điểm khác biệt cốt lõi so với việc gọi readAllLines trước rồi mới tạo Flux.
+Flux.generate emits items one at a time in a synchronous loop tied to demand. If the subscriber requests only one item, the source does not need to pre-read the entire file. When the subscriber requests more, the generator keeps reading. This is the core difference compared to calling readAllLines first and wrapping it in a Flux afterward.
 
-### Vì sao phải dùng using?
+### Why must using be used?
 
-Nếu chỉ mở BufferedReader bên ngoài rồi đưa vào Flux.generate, tài nguyên có thể không được đóng khi subscriber hủy hoặc khi đọc lỗi. using gắn quyền sở hữu reader với subscription:
+If you open a BufferedReader outside and pass it into Flux.generate, the resource may not be closed when the subscriber cancels or a read fails. using binds reader ownership to the subscription:
 
-- Mỗi subscription mở một reader riêng.
-- Complete đóng reader.
-- Error đóng reader.
-- Cancel đóng reader dù nguồn chưa đọc hết.
+- Each subscription opens its own reader.
+- Complete closes the reader.
+- Error closes the reader.
+- Cancel closes the reader even before reaching end-of-file.
 
-Không tái sử dụng cùng một BufferedReader cho nhiều subscriber. Reader là trạng thái mutable, chỉ có thể đọc tuần tự và có vòng đời riêng. Đặt việc mở reader trong resource supplier giúp mỗi lượt đăng ký có tài nguyên độc lập.
+Do not share the same BufferedReader across multiple subscribers. A reader is mutable state that can only be read sequentially and has its own lifecycle. Placing reader creation inside the resource supplier gives every subscription an independent resource.
 
-### Khi nào dùng Flux.fromStream?
+### When to use Flux.fromStream
 
-Với Java Stream có hỗ trợ đóng như Files.lines, có thể dùng using để quản lý stream:
+For closeable Java Streams like Files.lines, using can manage the stream:
 
 ~~~java
 Flux<String> lines =
@@ -122,31 +122,31 @@ Flux<String> lines =
     ).subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Files.lines đọc lười và Stream phải được đóng. using bảo đảm stream được tạo mới cho mỗi subscription và được đóng theo vòng đời tiêu thụ. Không tạo Files.lines trước khi trả Publisher rồi đóng stream ngay trong khối try-with-resources, vì subscriber sẽ nhận một stream đã đóng.
+Files.lines reads lazily and the Stream must be closed. using guarantees a fresh stream is created for each subscription and closed along the consumption lifecycle. Do not create Files.lines before returning the Publisher and close it right away in a try-with-resources block, because the subscriber would receive an already-closed stream.
 
-Dùng BufferedReader với Flux.generate khi muốn thấy rõ từng lần đọc và kiểm soát hành vi đọc. Dùng Files.lines khi xử lý theo dòng là đủ và API Stream đáp ứng yêu cầu. Cả hai ví dụ đều dùng I/O chặn nên cần scheduler phù hợp.
+Use BufferedReader with Flux.generate when you want explicit per-read control and visibility into read behavior. Use Files.lines when line-oriented processing suffices and the Stream API fits your needs. Both examples use blocking I/O and therefore need an appropriate scheduler.
 
-## 3. Demand và backpressure trong quá trình đọc
+## 3. Demand and backpressure during reading
 
-Trong Reactive Streams, downstream gửi request(n) để báo số phần tử có thể nhận. Nếu nguồn đọc tệp được xây dựng như trên, mỗi lần generator phát một dòng là một phần tử của Flux. Nguồn có thể đọc tăng dần theo demand thay vì nạp toàn bộ tệp.
+In Reactive Streams, downstream sends request(n) to signal how many items it can accept. When the file reader is built as above, each line emitted by the generator is one Flux item. The source can read incrementally on demand instead of loading the entire file.
 
-Có thể quan sát demand:
+You can observe demand:
 
 ~~~java
 Flux<String> lines =
     readLines(path)
         .doOnRequest(n ->
-            log.debug("Số dòng downstream yêu cầu: {}", n)
+            log.debug("Lines requested by downstream: {}", n)
         );
 ~~~
 
-Nếu downstream chỉ request 10 dòng rồi cancel, pipeline chỉ cần đọc phần dữ liệu tương ứng với số phần tử đã tiêu thụ, cộng thêm lượng đệm mà các toán tử hoặc tầng I/O có thể sử dụng. Không nên giả định mọi nguồn đều chỉ đọc chính xác n phần tử: một số driver có prefetch, bộ đệm đọc theo byte hoặc queue nội bộ.
+If downstream requests only 10 lines and cancels, the pipeline only needs to read the data corresponding to those consumed items, plus whatever buffering operators or the I/O layer may use. Do not assume every source reads strictly n items: some drivers use prefetch, byte-level read buffers, or internal queues.
 
-Backpressure chỉ có tác dụng nếu nguồn có thể điều tiết việc phát theo request. Với callback push không thể tạm dừng, adapter phải chọn buffer, drop, latest hoặc error theo nghiệp vụ. Đọc tệp bằng Flux.generate là nguồn đồng bộ có thể đáp ứng demand; một SDK callback đẩy dữ liệu liên tục có đặc tính khác.
+Backpressure works only if the source can throttle emissions according to requests. For push callbacks that cannot pause, an adapter must choose buffer, drop, latest, or error based on business needs. Reading a file with Flux.generate is a synchronous source capable of honoring demand; a callback SDK continuously pushing data has different characteristics.
 
-### limitRate không phải giới hạn bộ nhớ tổng
+### limitRate is not a total memory bound
 
-Có thể dùng limitRate để chia nhỏ các request được truyền upstream:
+You can use limitRate to split requests sent upstream:
 
 ~~~java
 Flux<Record> records =
@@ -154,11 +154,11 @@ Flux<Record> records =
         .limitRate(128);
 ~~~
 
-limitRate điều chỉnh cách yêu cầu dữ liệu ở ranh giới toán tử. Nó không tự đặt giới hạn byte cho object, không kiểm soát mọi queue nội bộ của driver và không thay thế giới hạn concurrency ở downstream. Hãy dùng nó như một phần của thiết kế demand, sau đó đo bộ nhớ và hành vi thực tế của nguồn.
+limitRate shapes how data is requested across an operator boundary. It does not impose a byte limit per object, control every internal driver queue, or replace downstream concurrency limits. Use it as part of demand design, then measure actual memory usage and source behavior.
 
-## 4. Xử lý dữ liệu theo batch hữu hạn
+## 4. Processing data in bounded batches
 
-Nhiều hệ thống đích hoạt động hiệu quả hơn khi nhận dữ liệu theo nhóm: ghi nhiều bản ghi trong một transaction, gửi nhiều dòng trong một request hoặc xử lý một nhóm message. Có thể dùng buffer(n) để gom tối đa n phần tử thành một List:
+Many target systems perform better when receiving grouped data: writing multiple records in one transaction, sending multiple rows in one request, or processing a group of messages. You can use buffer(n) to gather up to n items into a List:
 
 ~~~java
 Flux<ImportResult> importResults =
@@ -171,13 +171,13 @@ Flux<ImportResult> importResults =
         );
 ~~~
 
-Pipeline đọc dòng tăng dần, chuyển thành Record, gom tối đa 500 bản ghi rồi gọi thao tác ghi batch. concatMap chỉ đăng ký batch tiếp theo sau khi Publisher ghi batch hiện tại hoàn tất. Cách này giữ thứ tự xử lý batch và giới hạn số batch đang được gửi đến repository ở mức một cho subscription này.
+The pipeline reads lines incrementally, parses them into Records, batches up to 500 records, and calls the batch write operation. concatMap subscribes to the next batch only after the current batch-write Publisher finishes. This preserves batch processing order and caps in-flight batches sent to the repository at one for this subscription.
 
-buffer(500) không đợi đủ 500 phần tử mới hoàn tất toàn bộ pipeline. Khi nguồn hoàn tất, batch cuối chưa đủ 500 phần tử vẫn được phát. Nếu nguồn là luồng dài hạn không hoàn tất, batch chưa đầy sẽ chờ cho đến khi đủ phần tử; khi cần giới hạn thời gian chờ, cân nhắc bufferTimeout.
+buffer(500) does not wait for 500 items before completing the whole pipeline. When the source completes, a partial final batch of fewer than 500 items is still emitted. If the source is a long-lived stream that never completes, an incomplete batch will wait until full; when wait time must be bounded, consider bufferTimeout.
 
-### Giới hạn đồng thời khi ghi nhiều batch
+### Limiting concurrency when writing multiple batches
 
-Nếu repository cho phép ghi song song, có thể dùng flatMap với concurrency hữu hạn:
+If the repository supports parallel writes, you can use flatMap with bounded concurrency:
 
 ~~~java
 Flux<ImportResult> importResults =
@@ -191,30 +191,30 @@ Flux<ImportResult> importResults =
         );
 ~~~
 
-Ví dụ cho phép tối đa bốn Publisher ghi batch hoạt động đồng thời và đặt prefetch của mỗi Publisher con là một phần tử. Tham số prefetch không phải giới hạn byte; mỗi batch vẫn có thể lớn. Điều này có thể tăng throughput khi hệ thống đích xử lý song song tốt, nhưng cũng làm tăng số batch đang được giữ và số connection có thể sử dụng.
+This example allows at most four batch-write Publishers to be active concurrently and sets prefetch per inner Publisher to one item. The prefetch parameter is not a byte bound; each batch can still be large. This can raise throughput when the target system handles parallelism well, while also increasing retained batches and connection usage.
 
-Chọn concatMap khi cần thứ tự và tải thấp. Overload concatMap ở trên đặt prefetch bằng một để hạn chế số batch được yêu cầu trước từ upstream. Chọn flatMap với concurrency hữu hạn khi các batch độc lập và hệ thống đích có đủ năng lực. Không dùng concurrency lớn chỉ để làm nguồn đọc nhanh hơn; nếu database hoặc API đích đã quá tải, concurrency cao làm queue và độ trễ tăng.
+Choose concatMap when order is needed and load is low. The concatMap overload above sets prefetch to one to limit how many batches are pre-requested from upstream. Choose flatMap with bounded concurrency when batches are independent and the target system has sufficient capacity. Do not use high concurrency merely to make the reader faster; if the target database or API is already overloaded, high concurrency inflates queues and latency.
 
-### Ước lượng bộ nhớ của batch
+### Estimating batch memory
 
-Một ước lượng đơn giản:
+A simple estimate:
 
 \[
-\text{Bộ nhớ payload} \approx
-\text{kích thước batch}
+\text{Payload memory} \approx
+\text{batch size}
 \times
-\text{kích thước trung bình mỗi bản ghi}
+\text{average record size}
 \times
-\text{số batch đang hoạt động}
+\text{active batch count}
 \]
 
-Nếu một batch có 500 bản ghi, mỗi bản ghi chiếm trung bình 2 KB và tối đa bốn batch đang được xử lý, payload có thể vào khoảng 4 MB. Con số thực tế còn bao gồm object header, tham chiếu, chuỗi, cấu trúc List, queue của toán tử, dữ liệu prefetch và bộ nhớ trong driver.
+If a batch holds 500 records, each averaging 2 KB, with up to four batches in flight, payload alone is around 4 MB. Real memory usage also includes object headers, references, strings, List structures, operator queues, prefetched items, and driver memory.
 
-Ngoài số phần tử, hãy kiểm soát kích thước bản ghi. Một dòng CSV hoặc JSON bất thường dài hàng trăm megabyte vẫn có thể chiếm bộ nhớ lớn dù batch chỉ có một phần tử. Nếu kích thước bản ghi không đáng tin cậy, đặt giới hạn độ dài hoặc xử lý theo byte/chunk thay vì đọc nguyên dòng.
+Besides item count, control record size. A single abnormally long CSV or JSON line of hundreds of megabytes can still consume huge memory even with a batch size of one. If record sizes are untrusted, enforce length limits or process by byte/chunk instead of reading full lines.
 
-## 5. Đọc theo byte hoặc DataBuffer
+## 5. Reading by bytes or DataBuffer
 
-Không phải dữ liệu nào cũng phù hợp với ranh giới dòng. Tệp nhị phân, video, ảnh hoặc HTTP body có thể được đọc theo từng khối byte. Trong Spring WebFlux, DataBufferUtils có thể đọc một Resource thành Flux<DataBuffer> với kích thước buffer cấu hình được:
+Not all data fits line boundaries. Binary files, videos, images, or HTTP bodies can be read in byte chunks. In Spring WebFlux, DataBufferUtils can read a Resource into a Flux<DataBuffer> with a configurable buffer size:
 
 ~~~java
 Flux<DataBuffer> chunks =
@@ -225,19 +225,19 @@ Flux<DataBuffer> chunks =
     );
 ~~~
 
-Mỗi DataBuffer chứa một phần dữ liệu. Kích thước 16 KB ở đây là kích thước buffer đọc, không phải giới hạn tổng bộ nhớ của toàn pipeline. Nếu downstream xử lý chậm hoặc tạo nhiều queue, nhiều DataBuffer vẫn có thể cùng tồn tại.
+Each DataBuffer holds one chunk of data. The 16 KB size here is the read buffer size, not a total memory limit for the entire pipeline. If downstream processes slowly or maintains deep queues, many DataBuffers can still coexist.
 
-DataBuffer có quy tắc quản lý bộ nhớ riêng, đặc biệt khi dùng pooled buffer. Thành phần tiêu thụ cần giải phóng buffer sau khi đọc xong, hoặc retain đúng cách nếu chuyển quyền sở hữu sang bước bất đồng bộ khác. Không giải phóng quá sớm khi một bước sau vẫn cần dữ liệu; cũng không quên release khi xử lý lỗi hoặc cancel. Khi có thể, ưu tiên các API WebFlux đã quản lý vòng đời DataBuffer thay vì tự thao tác ref-count mà không hiểu hợp đồng.
+DataBuffer has its own memory management rules, especially with pooled buffers. The consumer must release each buffer after reading, or retain it properly when transferring ownership to another asynchronous step. Never release too early while a later step still needs the data; likewise, never forget to release on error or cancellation. Whenever possible, prefer WebFlux APIs that already manage DataBuffer lifecycle rather than manipulating reference counts without understanding the contract.
 
-### Ranh giới UTF-8 có thể nằm giữa hai chunk
+### UTF-8 boundaries can span two chunks
 
-Khi đọc theo byte, không được giả định mỗi chunk kết thúc đúng ở ranh giới ký tự hoặc dòng. Một ký tự UTF-8 có thể gồm nhiều byte và bị chia giữa hai DataBuffer. Tương tự, một dòng văn bản có thể kéo dài qua nhiều chunk.
+When reading by bytes, never assume each chunk ends cleanly on a character or line boundary. A multi-byte UTF-8 character can be split across two DataBuffers. Likewise, a line of text can span multiple chunks.
 
-Muốn chuyển byte chunk thành văn bản, cần decoder giữ lại các byte chưa hoàn chỉnh giữa các lần đọc, đồng thời xử lý delimiter dòng xuyên ranh giới buffer. Không gọi new String(chunk, UTF_8) độc lập cho từng chunk nếu dữ liệu có thể bị cắt giữa một ký tự. Với tệp văn bản theo dòng thông thường, BufferedReader đã xử lý việc giải mã và ranh giới dòng nên thường đơn giản hơn.
+To convert byte chunks into text, use a decoder that preserves incomplete trailing bytes across reads while handling line delimiters across buffer boundaries. Do not call new String(chunk, UTF_8) independently per chunk if data can be sliced mid-character. For ordinary line-delimited text files, BufferedReader already handles decoding and line boundaries and is usually simpler.
 
-## 6. Đọc kết quả database theo từng phần
+## 6. Reading database results incrementally
 
-Một truy vấn database có thể trả về rất nhiều bản ghi. Nếu driver hỗ trợ reactive và streaming, hãy giữ kết quả ở dạng Flux để demand truyền đến driver:
+A database query can return a huge number of rows. If the driver supports reactive streaming, keep the result as a Flux so demand propagates to the driver:
 
 ~~~java
 Flux<CustomerRecord> customers =
@@ -245,23 +245,23 @@ Flux<CustomerRecord> customers =
         .map(this::toCustomerRecord);
 ~~~
 
-Không gọi collectList nếu ứng dụng có thể xử lý từng bản ghi hoặc từng batch. Nếu cần ghi sang hệ thống khác, kết hợp buffer và concatMap/flatMap có giới hạn như phần trước.
+Do not call collectList if the application can process records one by one or in batches. If you need to write to another system, combine buffer and bounded concatMap/flatMap as shown above.
 
-Tuy nhiên, chữ ký Flux không tự bảo đảm driver không nạp toàn bộ kết quả vào bộ nhớ. Cần xác minh driver và cấu hình fetch/cursor:
+However, a Flux return signature does not guarantee the driver does not load the entire result set into memory. Verify the driver and fetch/cursor settings:
 
-- Driver có thực sự lấy từng phần từ database không?
-- Fetch size hoặc cursor có được cấu hình phù hợp không?
-- Connection có được giữ mở trong toàn bộ quá trình tiêu thụ không?
-- Cancellation có đóng cursor và trả connection về pool không?
-- Transaction có còn hiệu lực trong lúc downstream xử lý chậm không?
+- Does the driver genuinely fetch incrementally from the database?
+- Is fetch size or cursor mode configured appropriately?
+- Does the connection remain open throughout consumption?
+- Does cancellation close the cursor and return the connection to the pool?
+- Does the transaction remain valid while downstream processes slowly?
 
-Với JDBC truyền thống, ResultSet thường là API chặn và cần quản lý connection, statement, cursor. Có thể cô lập nó bằng boundedElastic và đóng các tài nguyên trong using, nhưng phải xác nhận driver thực sự streaming theo fetch size. Bọc một ResultSet đã nạp toàn bộ vào Flux không làm giảm bộ nhớ.
+With traditional JDBC, ResultSet is typically a blocking API requiring connection, statement, and cursor management. You can isolate it on boundedElastic and close resources in using, but you must verify the driver genuinely streams per fetch size. Wrapping an already fully buffered ResultSet into a Flux does not reduce memory usage.
 
-Với R2DBC hoặc reactive driver khác, demand có thể truyền đến nguồn dữ liệu, nhưng vẫn cần xem tài liệu driver về fetch, prefetch và vòng đời transaction. Một pipeline reactive tốt phải quản lý cả resource và lượng dữ liệu được giữ ở driver, không chỉ ở các toán tử Reactor.
+With R2DBC or other reactive drivers, demand can propagate to the data source, yet you still must consult driver documentation on fetch, prefetch, and transaction lifecycle. A sound reactive pipeline manages both resources and data retained in the driver, not just Reactor operators.
 
-## 7. Gửi HTTP response lớn theo luồng
+## 7. Streaming large HTTP responses
 
-Trong WebFlux, controller có thể trả Flux thay vì tạo một List lớn:
+In WebFlux, a controller can return a Flux instead of building a large List:
 
 ~~~java
 @GetMapping(value = "/export", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
@@ -270,23 +270,23 @@ Flux<ExportRow> exportRows() {
 }
 ~~~
 
-WebFlux có thể ghi từng phần tử khi downstream và kết nối mạng sẵn sàng nhận. Điều này giúp tránh tạo một collection toàn bộ trong controller. Với JSON array hoặc định dạng tải tệp, chọn media type và encoder phù hợp với giao thức mà client mong đợi; TEXT_EVENT_STREAM chỉ là ví dụ cho luồng sự kiện, không phải định dạng mặc định cho mọi file export.
+WebFlux can write elements incrementally as downstream and the network connection are ready to accept them. This avoids allocating a full collection in the controller. For JSON arrays or file downloads, choose a media type and encoder matching the protocol expected by clients; TEXT_EVENT_STREAM is only an example for event streams, not the default format for every file export.
 
-Streaming response không bảo đảm toàn bộ chuỗi hệ thống đều có bộ nhớ hữu hạn. Hãy kiểm tra:
+A streaming response does not guarantee the whole system chain uses bounded memory. Check:
 
-- Service có trả Flux thật sự tăng dần hay đã collectList trước đó?
-- Encoder có buffer toàn bộ nội dung hay ghi theo từng phần?
-- Client đọc chậm thì backpressure có truyền ngược đến nguồn không?
-- Proxy hoặc gateway có buffer response không?
-- Khi client ngắt kết nối, truy vấn database hoặc đọc tệp có bị hủy và giải phóng không?
+- Does the service return a genuinely incremental Flux, or did it call collectList earlier?
+- Does the encoder buffer the entire content or write incrementally?
+- If the client reads slowly, does backpressure propagate back to the source?
+- Does any proxy or gateway buffer the response?
+- When the client disconnects, are the database query or file read canceled and released?
 
-Nếu client tải file, cân nhắc stream DataBuffer hoặc byte chunk với quy tắc release rõ ràng. Nếu response cần Content-Length, có thể cần biết kích thước trước; với dữ liệu không biết trước, dùng truyền tải chunked hoặc giao thức streaming phù hợp.
+If clients download files, consider streaming DataBuffers or byte chunks with clear release rules. If the response requires Content-Length, the size may need to be known beforehand; for unknown lengths, use chunked transfer encoding or an appropriate streaming protocol.
 
-## 8. Xử lý lỗi khi đọc từng phần
+## 8. Handling errors during incremental reading
 
-Lỗi I/O có thể xảy ra lúc mở tệp, giữa quá trình đọc hoặc khi đóng tài nguyên. Pipeline cần giữ lỗi gốc và xác định liệu một lỗi có làm dừng toàn bộ tác vụ hay chỉ bỏ qua một bản ghi.
+I/O errors can happen when opening a file, midway through reading, or when closing resources. The pipeline must preserve the original error and decide whether one error stops the entire job or only skips a single record.
 
-Trong ví dụ Flux.generate, lỗi đọc được gửi bằng sink.error. Khi đó using đóng reader và downstream nhận onError. Nếu một dòng không hợp lệ nhưng có thể bỏ qua, hãy xử lý lỗi ở bước parse theo chính sách rõ ràng:
+In the Flux.generate example, read errors are emitted via sink.error. Then using closes the reader and downstream receives onError. If an invalid line may be skipped, handle the error in the parse step per an explicit policy:
 
 ~~~java
 Flux<ParsedRecord> parsed =
@@ -299,7 +299,7 @@ Flux<ParsedRecord> parsed =
             return Mono.fromCallable(() -> parse(line))
                 .onErrorResume(error -> {
                     log.warn(
-                        "Bỏ qua dòng {} do dữ liệu không hợp lệ",
+                        "Skipping line {} due to invalid data",
                         lineNumber,
                         error
                     );
@@ -308,33 +308,33 @@ Flux<ParsedRecord> parsed =
         });
 ~~~
 
-Ví dụ này bỏ bản ghi lỗi và tiếp tục với dòng sau. Chỉ dùng khi nghiệp vụ cho phép bỏ dòng lỗi và có nơi lưu lại thông tin để sửa hoặc đối soát. Với dữ liệu tài chính hoặc kiểm toán, có thể cần dừng toàn bộ import hoặc ghi lỗi vào một luồng dead-letter thay vì âm thầm bỏ.
+This example skips the malformed record and continues with the next line. Use this only when business rules allow skipping invalid lines and there is somewhere to record the details for correction or reconciliation. For financial or audit data, you may need to abort the entire import or route errors to a dead-letter stream rather than silently dropping them.
 
-Nếu lỗi đến từ database hoặc network, retry chỉ an toàn khi thao tác có tính idempotent hoặc có khóa chống ghi trùng. Khi batch đã được ghi một phần rồi retry toàn batch, cần hiểu transaction và tính lặp lại của API đích.
+If errors come from the database or network, retries are safe only when the operation is idempotent or uses deduplication keys. When a batch was partially written before retrying the entire batch, understand the transaction boundaries and idempotency of the target API.
 
-## 9. Cancellation phải dừng đọc và giải phóng tài nguyên
+## 9. Cancellation must stop reading and release resources
 
-Một subscriber có thể không còn cần dữ liệu, ví dụ client đóng kết nối hoặc người dùng hủy import. Cancellation nên truyền ngược qua pipeline để dừng nguồn nếu nguồn hỗ trợ.
+A subscriber may stop needing data—for example, when a client disconnects or a user cancels an import. Cancellation should propagate upstream through the pipeline to stop the source if supported.
 
-Với reader được tạo bằng using, cancellation đóng BufferedReader. Với database cursor, driver cần nhận cancel và giải phóng cursor/connection. Với DataBuffer, buffer đang được giữ phải được release theo đúng quyền sở hữu. Với SDK callback, adapter cần hủy đăng ký.
+For a reader managed by using, cancellation closes the BufferedReader. For a database cursor, the driver should receive cancellation and release the cursor/connection. For DataBuffers, held buffers must be released according to ownership. For callback SDKs, the adapter must unregister.
 
-Không phải mọi thao tác I/O đã bắt đầu đều dừng tức thì. Một lệnh blocking read có thể đang chờ hệ điều hành hoặc driver; việc cancel có thể chỉ được xử lý sau khi thao tác trả về. Đặt timeout và chọn API có khả năng hủy phù hợp nếu độ trễ dừng là yêu cầu quan trọng.
+Not every already-started I/O operation stops immediately. A blocking read may be waiting inside the OS or driver; cancellation may only take effect after the call returns. Configure timeouts and choose cancellable APIs when stop latency is important.
 
-Tránh dùng doOnCancel như cơ chế sở hữu duy nhất cho tài nguyên được tạo bên ngoài pipeline. Dùng using hoặc usingWhen để ràng buộc resource với subscription; dùng hook như doOnCancel để quan sát hoặc ghi metrics bổ sung.
+Avoid using doOnCancel as the sole ownership mechanism for resources created outside the pipeline. Use using or usingWhen to tie resources to the subscription; use hooks like doOnCancel for observation or supplementary metrics.
 
-## 10. Kiểm thử đọc tăng dần và giải phóng tài nguyên
+## 10. Testing incremental reading and resource cleanup
 
-Nên kiểm thử ít nhất các trường hợp:
+Test at least these cases:
 
-- Đọc hết tệp và nhận complete.
-- Tệp rỗng.
-- Lỗi mở tệp hoặc lỗi đọc giữa chừng.
-- Subscriber chỉ request một số dòng rồi cancel.
-- Nhiều subscription mở reader riêng.
-- Batch cuối chưa đủ kích thước vẫn được xử lý.
-- Downstream chậm và concurrency bị giới hạn.
+- Reading the entire file and receiving completion.
+- Empty file.
+- File-open error or mid-stream read error.
+- Subscriber requesting only a few lines and then canceling.
+- Multiple subscriptions opening separate readers.
+- Partial final batch still being processed.
+- Slow downstream and bounded concurrency.
 
-Có thể kiểm tra demand với một nguồn Flux đơn giản trước khi tích hợp file I/O:
+You can verify demand on a simple Flux source before integrating file I/O:
 
 ~~~java
 AtomicInteger produced = new AtomicInteger();
@@ -352,11 +352,11 @@ StepVerifier.create(source, 0)
 assertEquals(3, produced.get());
 ~~~
 
-Ví dụ này xác nhận nguồn range chỉ phát ba phần tử khi subscriber request ba phần tử rồi hủy. Với nguồn file thực tế, các tầng buffer hoặc prefetch có thể làm số lần đọc khác với số phần tử được quan sát ở downstream; vì vậy, hãy đo ở đúng ranh giới cần kiểm tra.
+This example confirms the range source emits only three items when the subscriber requests three items and cancels. With real file sources, buffering or prefetch layers can make actual read counts differ from items observed downstream; therefore, measure at the exact boundary under test.
 
-### Kiểm tra reader được đóng khi cancel
+### Testing that the reader closes on cancel
 
-Có thể tách resource supplier để kiểm thử bằng một reader giả hoặc wrapper theo dõi close:
+You can extract the resource supplier to test with a fake reader or wrapper tracking close:
 
 ~~~java
 AtomicBoolean closed = new AtomicBoolean();
@@ -398,9 +398,9 @@ StepVerifier.create(source)
 assertTrue(closed.get());
 ~~~
 
-Kiểm thử đọc một dòng rồi hủy. Cờ closed xác nhận cleanup được gọi. Trong test tích hợp, nên dùng tệp tạm thật và xác nhận có thể mở lại hoặc xóa tệp sau cancellation, đặc biệt trên Windows nơi handle còn mở có thể ngăn thao tác xóa.
+The test reads one line and cancels. The closed flag confirms cleanup ran. In integration tests, use real temporary files and verify the file can be reopened or deleted after cancellation, especially on Windows where an open handle prevents deletion.
 
-### Kiểm tra batch cuối
+### Testing the final batch
 
 ~~~java
 StepVerifier.create(
@@ -413,63 +413,63 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Nguồn có bảy phần tử nên phát hai batch đủ ba phần tử và một batch cuối chỉ có một phần tử khi nguồn hoàn tất. Điều này giúp tránh mất dữ liệu cuối khi batch chưa đầy.
+The source has seven items, so it emits two full batches of three items and a final batch of one item upon completion. This prevents losing trailing items when the last batch is partial.
 
-## 11. Các lỗi thường gặp khi đọc dữ liệu lớn
+## 11. Common mistakes when reading large data
 
-**Tạo Flux sau khi đã nạp toàn bộ nội dung.** Flux.just(Files.readAllLines(path)) vẫn giữ toàn bộ List trong bộ nhớ. Hãy tạo nguồn đọc tăng dần.
+**Creating a Flux after loading the entire content.** Flux.just(Files.readAllLines(path)) still holds the whole List in memory. Create an incremental source instead.
 
-**Dùng collectList để chuyển một nguồn lớn thành List.** Chỉ dùng khi có giới hạn rõ ràng và kích thước phù hợp với bộ nhớ.
+**Using collectList to turn a large source into a List.** Use only when there is an explicit bound and the size fits in memory.
 
-**Chạy I/O chặn trên event loop.** Đưa thao tác chặn sang boundedElastic hoặc chọn API I/O reactive không chặn.
+**Running blocking I/O on the event loop.** Move blocking operations onto boundedElastic or choose non-blocking reactive I/O APIs.
 
-**Không đóng stream khi cancel.** Quản lý reader, stream, cursor và connection bằng using/usingWhen.
+**Not closing streams on cancel.** Manage readers, streams, cursors, and connections with using/usingWhen.
 
-**Dùng buffer lớn mà không tính kích thước phần tử.** Giới hạn số phần tử chưa đủ nếu mỗi phần tử có thể rất lớn; cân nhắc giới hạn byte hoặc kích thước bản ghi.
+**Using large buffers without accounting for item size.** Bounding item count is insufficient if individual items can be huge; consider byte limits or record size limits.
 
-**Dùng flatMap không giới hạn cho batch ghi.** Concurrency cao có thể làm database, connection pool và bộ nhớ bị quá tải. Chọn giới hạn dựa trên năng lực hệ thống đích.
+**Using unbounded flatMap for batch writes.** High concurrency can overload the database, connection pool, and memory. Pick limits grounded in target system capacity.
 
-**Giả định driver có Flux là streaming thật.** Kiểm tra fetch size, cursor, prefetch và việc hủy trong tài liệu driver.
+**Assuming a Flux-returning driver always streams truly.** Check fetch size, cursors, prefetch, and cancellation in driver documentation.
 
-**Giải mã từng chunk độc lập.** Ký tự UTF-8 và dòng văn bản có thể bị chia giữa hai buffer. Dùng decoder giữ trạng thái hoặc API đọc theo dòng.
+**Decoding chunks independently.** UTF-8 characters and text lines can split across two buffers. Use stateful decoders or line-oriented reading APIs.
 
-**Bỏ qua lỗi parse mà không lưu dấu vết.** Ghi số dòng, nguyên nhân và dữ liệu cần đối soát; chỉ bỏ qua khi nghiệp vụ cho phép.
+**Skipping parse errors without an audit trail.** Record line numbers, causes, and data needed for reconciliation; skip only when business rules permit.
 
-## 12. Quy trình thiết kế pipeline I/O tăng dần
+## 12. Workflow for designing an incremental I/O pipeline
 
-Trước khi triển khai, hãy xác định:
+Before implementing, verify:
 
-1. **Nguồn thực sự có streaming không?** Kiểm tra API đọc, driver database hoặc HTTP client; tránh tạo List toàn bộ trước khi dựng Flux.
-2. **Đơn vị dữ liệu là gì?** Dòng, record, byte chunk, DataBuffer hay batch.
-3. **I/O có chặn không?** Dùng boundedElastic để cô lập thao tác chặn; giữ nguyên API reactive nếu nguồn hỗ trợ I/O không chặn.
-4. **Ai sở hữu tài nguyên?** Mở theo subscription và đóng trên complete, error, cancel.
-5. **Demand truyền đến đâu?** Xem prefetch và queue ở toán tử, driver, client và proxy.
-6. **Batch và concurrency được giới hạn thế nào?** Chọn kích thước batch, số tác vụ đồng thời và chính sách khi downstream chậm.
-7. **Bộ nhớ tối đa có thể giữ là bao nhiêu?** Tính cả payload, object graph, queue và buffer đang hoạt động.
-8. **Lỗi được xử lý ở cấp nào?** Phân biệt lỗi I/O toàn nguồn với lỗi một bản ghi.
-9. **Cancellation có dừng công việc thật không?** Kiểm tra khả năng hủy của driver và API bên ngoài.
-10. **Đã kiểm thử đường biên chưa?** Tệp rỗng, dòng rất dài, lỗi giữa chừng, batch cuối, cancel và tải chậm.
+1. **Does the source genuinely stream?** Inspect the read API, database driver, or HTTP client; avoid building a full List before constructing the Flux.
+2. **What is the unit of data?** Line, record, byte chunk, DataBuffer, or batch.
+3. **Is the I/O blocking?** Use boundedElastic to isolate blocking operations; keep native reactive APIs if the source supports non-blocking I/O.
+4. **Who owns the resource?** Open per subscription and close on complete, error, and cancel.
+5. **How far does demand propagate?** Check prefetch and queues across operators, drivers, clients, and proxies.
+6. **How are batches and concurrency bounded?** Choose batch size, concurrent task limits, and slow-downstream policies.
+7. **What is the peak retained memory?** Include payloads, object graphs, queues, and active buffers.
+8. **At which layer are errors handled?** Distinguish whole-source I/O errors from single-record errors.
+9. **Does cancellation stop actual work?** Check cancellation capabilities of drivers and external APIs.
+10. **Have edge cases been tested?** Empty files, very long lines, mid-stream errors, final partial batch, cancellation, and slow consumers.
 
-Đọc theo từng phần là một thuộc tính của toàn pipeline. Nếu bất kỳ tầng nào gom toàn bộ dữ liệu, tạo queue không giới hạn hoặc giữ tài nguyên sau cancellation, lợi ích về bộ nhớ và khả năng dừng sẽ bị mất.
+Incremental reading is an end-to-end pipeline property. If any layer collects all data, introduces unbounded queues, or leaks resources after cancellation, memory and stop-latency benefits are lost.
 
-## 13. Bài tập vận dụng
+## 13. Practice exercise
 
-Một dịch vụ cần import tệp CSV 8 GB vào database. Tệp có một dòng tiêu đề, mỗi dòng dữ liệu đại diện một giao dịch. Database có API reactive ghi theo batch; mỗi batch nên có tối đa 400 bản ghi. Client có thể hủy import, và một số dòng có thể sai định dạng.
+A service needs to import an 8 GB CSV file into a database. The file has one header line, and each data line represents a transaction. The database has a reactive batch-write API; each batch should hold at most 400 records. The client can cancel the import, and some lines may be malformed.
 
-Hãy thiết kế pipeline đáp ứng yêu cầu:
+Design a pipeline that satisfies these requirements:
 
-1. Dùng BufferedReader hoặc Files.lines để đọc tăng dần; giải thích vì sao readAllLines không phù hợp.
-2. Bỏ dòng tiêu đề mà không nạp toàn bộ tệp.
-3. Parse từng dòng và ghi nhận số dòng nếu parse lỗi.
-4. Gom tối đa 400 bản ghi mỗi batch.
-5. Chọn concatMap hay flatMap với concurrency hữu hạn để ghi database; giải thích ảnh hưởng đến thứ tự và số batch đang hoạt động.
-6. Bảo đảm reader được đóng khi import hoàn tất, lỗi hoặc client hủy.
-7. Xác định cách xử lý batch cuối chưa đủ 400 phần tử.
-8. Đề xuất metrics: số byte/dòng đã đọc, số bản ghi hợp lệ, số dòng lỗi, số batch ghi thành công, thời gian ghi và số lần cancel.
-9. Viết StepVerifier cho tệp nhỏ, lỗi parse và cancellation sau một số dòng.
+1. Use BufferedReader or Files.lines for incremental reading; explain why readAllLines is unsuitable.
+2. Skip the header line without loading the entire file.
+3. Parse each line and record the line number if parsing fails.
+4. Group at most 400 records per batch.
+5. Choose concatMap or flatMap with bounded concurrency for database writes; explain the impact on ordering and active batch count.
+6. Ensure the reader is closed when the import completes, fails, or is canceled by the client.
+7. Define how a final partial batch of fewer than 400 items is handled.
+8. Propose metrics: bytes/lines read, valid records, failed lines, successful batches, write duration, and cancellation count.
+9. Write StepVerifier tests for a small file, parse failures, and cancellation after a few lines.
 
-Một thiết kế tốt phải giữ dữ liệu tăng dần từ nguồn đến database, có giới hạn rõ cho batch và công việc đồng thời, đồng thời giải phóng tài nguyên trên mọi đường kết thúc. Nếu yêu cầu import phải tiếp tục sau khi client ngắt kết nối, hãy tách tác vụ import khỏi vòng đời HTTP request và quản lý nó như một job có trạng thái riêng.
+A solid design keeps data incremental from source to database, sets explicit limits on batches and concurrent work, and releases resources on every termination path. If the import must continue after the client disconnects, decouple the import job from the HTTP request lifecycle and manage it as a stateful background job.
 
-## Kết luận
+## Conclusion
 
-Đọc dữ liệu lớn theo từng phần giúp tránh tạo một bản sao toàn bộ nguồn trong heap và cho phép downstream bắt đầu xử lý sớm. Với I/O chặn, có thể dùng BufferedReader hoặc Files.lines kết hợp using và boundedElastic; với nguồn reactive, cần xác minh driver thực sự hỗ trợ streaming và demand. buffer tạo batch hữu hạn, còn concatMap hoặc flatMap có concurrency giới hạn kiểm soát số batch đang hoạt động. Quản lý tài nguyên, backpressure, lỗi và cancellation xuyên suốt pipeline mới giúp việc đọc tăng dần hoạt động ổn định trong ứng dụng Java reactive.
+Reading large data incrementally avoids holding a full copy of the source in the heap and lets downstream start processing early. For blocking I/O, you can combine BufferedReader or Files.lines with using and boundedElastic; for reactive sources, verify that the driver genuinely supports streaming and demand. buffer creates bounded batches, while concatMap or concurrency-limited flatMap controls in-flight batches. End-to-end management of resources, backpressure, errors, and cancellation is what makes incremental reading reliable in reactive Java applications.

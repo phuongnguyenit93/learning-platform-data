@@ -1,28 +1,28 @@
-# Abstract Factory và Builder khi cần tạo họ sản phẩm hoặc lắp ráp một đối tượng phức tạp
+# Abstract Factory vs. Builder: Creating Product Families or Assembling a Complex Object
 
-## 1. Hai nhu cầu khởi tạo dễ bị nhầm lẫn
+## 1. Two Creation Needs Often Confused
 
-**Abstract Factory** và **Builder** đều thuộc nhóm *creational design patterns* (mẫu thiết kế khởi tạo), nhưng chúng giải quyết hai câu hỏi thiết kế khác nhau:
+**Abstract Factory** and **Builder** both belong to *creational design patterns*, yet they answer two different design questions:
 
-- **Abstract Factory:** “Làm thế nào để client nhận được **những loại sản phẩm liên quan thuộc cùng một họ** mà không phải biết các lớp cụ thể?”
-- **Builder:** “Làm thế nào để xây dựng **một đối tượng phức tạp** qua các bước hoặc lựa chọn cấu hình rõ ràng, tránh phải truyền một danh sách dài tham số vào constructor?”
+- **Abstract Factory:** "How does a client receive **related product types belonging to the same family** without knowing their concrete classes?"
+- **Builder:** "How do we construct **one complex object** through clear steps or configuration options, avoiding a long list of constructor parameters?"
 
-Giả sử ứng dụng có hai phong cách giao diện **Windows** và **macOS**. Một màn hình hồ sơ cần `Button` và `TextField` đúng phong cách. Đồng thời, đối tượng `ProfileForm` của màn hình phải được lắp ráp từ **tiêu đề, chiều rộng, ô nhập tên, nút lưu và nút hủy tùy chọn**.
+Suppose an application has two UI styles: **Windows** and **macOS**. A profile screen needs a `Button` and a `TextField` in the matching style. At the same time, the screen's `ProfileForm` object must be assembled from **a title, width, name input field, save button, and an optional cancel button**.
 
-Trong tình huống này có **hai chiều biến đổi**:
+In this situation, there are **two axes of variation**:
 
-| Điều thay đổi | Ví dụ | Mẫu thiết kế phù hợp |
+| What varies | Example | Suitable design pattern |
 | --- | --- | --- |
-| **Họ thành phần** | `WindowsButton` + `WindowsTextField` hoặc `MacButton` + `MacTextField` | **Abstract Factory** để cung cấp những thành phần cùng họ |
-| **Cấu hình và cấu trúc một form** | Form rộng/hẹp, tiêu đề, nội dung, có/không có nút hủy | **Builder** để tổ chức việc lắp ráp một `ProfileForm` |
+| **Component family** | `WindowsButton` + `WindowsTextField` or `MacButton` + `MacTextField` | **Abstract Factory** to provide same-family components |
+| **Configuration and structure of a form** | Wide/narrow form, title, content, with/without cancel button | **Builder** to organize assembling a `ProfileForm` |
 
-Nếu chỉ dùng một mẫu cho cả hai nhu cầu, mã có thể phải gánh thêm nhiều điều kiện, tham số hoặc đường tạo sản phẩm thiếu nhất quán. Để lựa chọn đúng, cần hiểu **đối tượng nào phải thay đổi**, **thay đổi theo chiều nào** và **ai chịu trách nhiệm khởi tạo**.
+Using only one pattern for both needs can burden the code with extra conditionals, parameters, or inconsistent creation paths. To choose well, you need to understand **which object must vary**, **along which axis it varies**, and **who owns the instantiation**.
 
-## 2. Abstract Factory: lựa chọn một họ sản phẩm
+## 2. Abstract Factory: Selecting a Product Family
 
-### 2.1. Cấu trúc và trách nhiệm
+### 2.1. Structure and Responsibilities
 
-Trong Abstract Factory, client yêu cầu các **vai trò sản phẩm** thông qua một hợp đồng chung:
+In Abstract Factory, the client requests **product roles** through a shared contract:
 
 ```java
 interface WidgetFactory {
@@ -31,132 +31,132 @@ interface WidgetFactory {
 }
 ```
 
-Một `WindowsFactory` triển khai cả hai phương thức để trả về các lớp thuộc họ Windows; một `MacFactory` trả về các lớp thuộc họ macOS. Client nhận một `WidgetFactory`, gọi `createButton()` và `createTextField()` mà không phải kiểm tra nền tảng.
+A `WindowsFactory` implements both methods to return classes from the Windows family; a `MacFactory` returns classes from the macOS family. The client receives a `WidgetFactory` and calls `createButton()` and `createTextField()` without checking the platform.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `WidgetFactory` (*AbstractFactory*) | Công bố các phương thức tạo theo **vai trò sản phẩm** |
-| `WindowsFactory`, `MacFactory` (*ConcreteFactory*) | Quyết định lớp và cấu hình sản phẩm thuộc **một họ cụ thể** |
-| `Button`, `TextField` (*AbstractProduct*) | Định nghĩa các hành vi client được sử dụng |
-| `WindowsButton`, `MacTextField`... (*ConcreteProduct*) | Cung cấp hành vi cho từng họ |
-| Client | Sử dụng sản phẩm qua interface; không phụ thuộc vào constructor cụ thể |
+| `WidgetFactory` (*AbstractFactory*) | Declares creation methods by **product role** |
+| `WindowsFactory`, `MacFactory` (*ConcreteFactory*) | Decides the concrete classes and configuration belonging to **a specific family** |
+| `Button`, `TextField` (*AbstractProduct*) | Defines the behaviors available to the client |
+| `WindowsButton`, `MacTextField`, etc. (*ConcreteProduct*) | Provides behavior for each family |
+| Client | Uses products via interfaces; does not depend on concrete constructors |
 
-Điểm cốt lõi là **cả hai phương thức tạo cùng thuộc một lựa chọn họ**. Thay `WindowsFactory` bằng `MacFactory` có thể thay cả bộ sản phẩm mà vẫn giữ nguyên cách client sử dụng chúng.
+The core idea is that **both creation methods belong to the same family choice**. Swapping `WindowsFactory` for `MacFactory` swaps the entire set of products while keeping how the client uses them unchanged.
 
-### 2.2. Lợi ích và chi phí
+### 2.2. Benefits and Costs
 
-Abstract Factory phù hợp khi:
+Abstract Factory fits well when:
 
-1. Có **nhiều vai trò sản phẩm** cần phối hợp, ví dụ `Button` và `TextField`.
-2. Có **nhiều họ/biến thể** cho các vai trò ấy, ví dụ Windows và macOS.
-3. Client cần **thay đổi cả họ** thông qua một điểm lựa chọn, thay vì chứa nhiều nhánh khởi tạo.
-4. Các vai trò sản phẩm tương đối ổn định qua thời gian.
+1. There are **multiple product roles** that must coordinate, such as `Button` and `TextField`.
+2. There are **multiple families/variants** for those roles, such as Windows and macOS.
+3. The client needs to **swap the whole family** through a single selection point instead of holding scattered creation branches.
+4. The product roles remain relatively stable over time.
 
-Nếu bổ sung **một họ mới** (`LinuxFactory`), ta có thể tạo các concrete product tương ứng và một concrete factory mới. Nhưng nếu bổ sung **một vai trò mới** (`Checkbox`), thường phải thêm phương thức vào `WidgetFactory` và sửa **mọi** concrete factory.
+If **a new family** (`LinuxFactory`) is added, you can create the corresponding concrete products and a new concrete factory. However, if **a new role** (`Checkbox`) is added, you generally must add a method to `WidgetFactory` and update **every** concrete factory.
 
-**Giới hạn cần nhớ:** kiểu trả về `Button` không tự chứng minh nút được tạo tương thích với `TextField` bên cạnh. Concrete factory vẫn phải hiện thực đúng ánh xạ các sản phẩm cùng họ và được kiểm thử về tính nhất quán.
+**Limitation to remember:** a `Button` return type does not by itself prove the created button is compatible with the neighboring `TextField`. Concrete factories must still implement the correct same-family mapping and be tested for consistency.
 
-## 3. Builder: lắp ráp một đối tượng theo từng bước
+## 3. Builder: Assembling an Object Step by Step
 
-### 3.1. Cấu trúc và trách nhiệm
+### 3.1. Structure and Responsibilities
 
-Với Builder, trọng tâm chuyển sang **cách xây dựng một đối tượng hoàn chỉnh**. Một `ProfileForm.Builder` có thể cung cấp các thao tác:
+With Builder, the focus shifts to **how a complete object is constructed**. A `ProfileForm.Builder` might provide operations such as:
 
 ```java
 ProfileForm form = new ProfileForm.Builder(factory)
-        .title("Hồ sơ")
+        .title("Profile")
         .width(520)
-        .namePlaceholder("Tên người dùng")
-        .saveLabel("Lưu")
+        .namePlaceholder("Username")
+        .saveLabel("Save")
         .addCancelButton()
         .build();
 ```
 
-Các lệnh `title()`, `width()` và `addCancelButton()` mô tả **các lựa chọn lắp ráp** của đối tượng. Lệnh `build()` kiểm tra cấu hình và tạo `ProfileForm` hoàn chỉnh. Builder có thể giữ trạng thái tạm, đặt giá trị mặc định, xác minh các tổ hợp hợp lệ và tạo một kết quả bất biến.
+Calls like `title()`, `width()`, and `addCancelButton()` describe **the assembly options** for the object. The `build()` call validates the configuration and creates the complete `ProfileForm`. A Builder can hold temporary state, apply defaults, verify valid combinations, and produce an immutable result.
 
-Builder thường hữu ích khi:
+Builder is commonly useful when:
 
-- Một đối tượng có nhiều thành phần hoặc nhiều tham số, đặc biệt là tham số tùy chọn.
-- Cần hỗ trợ một **quy trình tạo nhiều bước** hoặc cấu hình theo các tập lựa chọn khác nhau.
-- Muốn tách logic lắp ráp/kiểm tra cấu hình khỏi đối tượng kết quả.
-- Muốn ngăn tạo đối tượng ở trạng thái thiếu thông tin bắt buộc.
+- An object has many parts or many parameters, especially optional ones.
+- You need to support a **multi-step creation process** or configure different sets of options.
+- You want to separate assembly and validation logic from the resulting object.
+- You want to prevent creating an object missing required information.
 
-Đối tượng cuối không nhất thiết phải chứa nhiều lớp con hoặc nhiều họ sản phẩm. Một cấu hình truy vấn phức tạp, một thông điệp nhiều trường hay một cấu trúc tài liệu đều có thể được tạo bằng Builder dù chỉ có **một loại kết quả**.
+The final object does not have to involve multiple subclasses or product families. A complex query specification, a multi-field message, or a document structure can all be built with Builder even if there is only **one result type**.
 
-### 3.2. Builder không đồng nghĩa với “chỉ có một kiểu kết quả”
+### 3.2. Builder Does Not Mean "Only One Result Class"
 
-Trong cách hiểu cổ điển của GoF, Builder cũng có thể **thay đổi cách biểu diễn** của đối tượng phức tạp, ví dụ cùng một chuỗi bước tạo ra các dạng biểu diễn khác nhau. Trong Java hiện đại, ta còn thường thấy *fluent builder* trả về một loại đối tượng với nhiều cấu hình.
+In the classic GoF sense, Builder can also **vary the internal representation** of a complex object—for example, using the same sequence of steps to produce different representations. In modern Java, we also commonly see a *fluent builder* returning a single object type with many configurations.
 
-Vì vậy, **không nên định nghĩa cứng rằng Builder chỉ tạo đúng một lớp, còn Abstract Factory luôn tạo nhiều lớp**. Khác biệt chính là **trách nhiệm được trừu tượng hóa**:
+Therefore, **do not rigidly define Builder as creating only one class while Abstract Factory always creates many classes**. The key distinction is **the responsibility being abstracted**:
 
-- Abstract Factory tổ chức **việc chọn và cung cấp các sản phẩm liên quan theo họ**.
-- Builder tổ chức **quy trình xây dựng, các bước và cấu hình của một đối tượng phức tạp**.
+- Abstract Factory organizes **selecting and supplying related products by family**.
+- Builder organizes **the construction process, steps, and configuration of a complex object**.
 
-## 4. Bảng so sánh theo quyết định thiết kế
+## 4. Comparison Table by Design Decision
 
-| Tiêu chí | Abstract Factory | Builder |
+| Criterion | Abstract Factory | Builder |
 | --- | --- | --- |
-| **Câu hỏi trung tâm** | “Cần sản phẩm thuộc **họ nào**?” | “Làm sao **lắp ráp** đối tượng này?” |
-| **Đối tượng được trừu tượng hóa** | Tập phương thức tạo các **vai trò sản phẩm liên quan** | Các **bước, tham số và quy tắc** xây dựng |
-| **Thường nhận đầu vào gì?** | Họ/biến thể được chọn từ cấu hình hoặc mã khởi động | Các tùy chọn, thành phần, thứ tự hoặc thông tin cần để build |
-| **Thường trả về gì?** | Những sản phẩm trừu tượng riêng biệt qua các phương thức như `createButton()` | Kết quả của `build()`, thường là đối tượng đã lắp ráp hoàn chỉnh |
-| **Kiểm soát tính tương thích** | Nhóm các sản phẩm theo một concrete factory; cần hiện thực đúng | Có thể kiểm tra cấu hình lắp ráp; không tự đảm bảo các thành phần khác họ tương thích |
-| **Điểm mở rộng thuận lợi** | Thêm **họ** sản phẩm khi tập vai trò ổn định | Thêm cách cấu hình/bước lắp ráp cho **đối tượng đích** |
-| **Chi phí điển hình** | Thêm vai trò sản phẩm mới kéo theo cập nhật các concrete factory | Thêm trạng thái, kiểm tra hoặc bước tạo có thể làm Builder phình to |
-| **Dấu hiệu lạm dụng** | Tạo cả hệ thống interface và factory chỉ để cấu hình một đối tượng | Đưa hàng loạt `if (windows)`/`if (mac)` vào các bước build để tự chọn từng concrete product |
+| **Central question** | "Products from **which family** do we need?" | "How should this object be **assembled**?" |
+| **What is abstracted** | A set of creation methods for **related product roles** | Construction **steps, parameters, and rules** |
+| **Typical input** | A family/variant chosen from config or startup code | Options, parts, order, or data needed to build |
+| **Typical output** | Distinct abstract products via methods like `createButton()` | The result of `build()`, usually a fully assembled object |
+| **Compatibility control** | Groups products within one concrete factory; requires faithful implementation | Can validate assembly configuration; does not automatically guarantee cross-family compatibility of parts |
+| **Natural extension point** | Adding a **product family** when roles are stable | Adding configuration options or assembly steps for the **target object** |
+| **Typical cost** | Adding a new product role requires updating all concrete factories | Adding state, validation, or creation steps can bloat the Builder |
+| **Signs of misuse** | Creating an entire hierarchy of interfaces and factories just to configure one object | Putting lots of `if (windows)`/`if (mac)` inside build steps to pick each concrete product manually |
 
-Một đối tượng có nhiều tham số **không tự động đòi hỏi Builder**: constructor có tên rõ ràng hoặc factory method đơn giản có thể đủ. Tương tự, có hai lớp triển khai `Button` **không tự động đòi hỏi Abstract Factory**: mẫu này hữu ích khi cần quản lý các **họ sản phẩm có nhiều vai trò liên quan**.
+An object with many parameters **does not automatically require Builder**: a well-named constructor or simple factory method might suffice. Likewise, having two implementations of `Button` **does not automatically require Abstract Factory**: the pattern is valuable when managing **product families with multiple related roles**.
 
-## 5. Ba trường hợp lựa chọn điển hình
+## 5. Three Typical Selection Scenarios
 
-### Trường hợp A: nhiều họ sản phẩm, mỗi sản phẩm tạo khá đơn giản
+### Scenario A: Multiple Product Families, Each Product Simple to Create
 
-Ứng dụng hỗ trợ hai hệ giao diện. Một vùng màn hình cần `Button` và `TextField` cùng phong cách. Constructor của từng thành phần có thể chỉ nhận một nhãn, nhưng việc **chọn đúng cả bộ** mới là thách thức.
+An application supports two UI systems. A screen area needs a `Button` and a `TextField` in the same style. Each component's constructor might take only a label, yet **selecting the right pair together** is the challenge.
 
-**Chọn Abstract Factory:** `WindowsFactory` và `MacFactory` triển khai `WidgetFactory`. Không cần Builder nếu client chỉ lấy các thành phần và sử dụng trực tiếp, không có đối tượng tổng hợp phức tạp cần lắp ráp.
+**Choose Abstract Factory:** `WindowsFactory` and `MacFactory` implement `WidgetFactory`. No Builder is needed if the client just retrieves the components and uses them directly without assembling a complex composite object.
 
-### Trường hợp B: một đối tượng có cấu hình phức tạp, không có nhiều họ
+### Scenario B: One Complexly Configured Object, No Multiple Families
 
-Ứng dụng tạo một `ReportRequest` với thời gian bắt đầu/kết thúc, bộ lọc, cột xuất, thứ tự sắp xếp và giới hạn kết quả. Mục tiêu là tạo **một yêu cầu hợp lệ từ nhiều lựa chọn**, chứ không phải thay một họ `Button`/`TextField`/… bằng một họ khác.
+An application builds a `ReportRequest` with start/end times, filters, export columns, sort order, and a result limit. The goal is to build **one valid request from many options**, not to swap a `Button`/`TextField`/... family for another family.
 
-**Chọn Builder:** `ReportRequest.Builder` thu thập các lựa chọn, kiểm tra thời gian hợp lệ và trả về `ReportRequest`. Thêm Abstract Factory chỉ để xây dựng một yêu cầu báo cáo có thể làm tăng số lớp mà không giải quyết thêm vấn đề.
+**Choose Builder:** `ReportRequest.Builder` collects options, validates the time range, and returns a `ReportRequest`. Adding Abstract Factory just to build a report request would increase class count without solving any additional problem.
 
-### Trường hợp C: vừa có nhiều họ, vừa có đối tượng cần lắp ráp
+### Scenario C: Both Multiple Families and an Object Requiring Assembly
 
-Ứng dụng dựng `ProfileForm` từ `TextField`, `Button` và các thuộc tính bố cục. Nó cần hỗ trợ cả Windows và macOS, đồng thời có nhiều lựa chọn khi lắp ráp.
+An application constructs `ProfileForm` from `TextField`, `Button`, and layout properties. It must support both Windows and macOS, while also having many assembly options.
 
-**Kết hợp cả hai:**
+**Combine both:**
 
-1. Chọn **một** `WidgetFactory` cho form ở nơi khởi động.
-2. Truyền factory đó vào `ProfileForm.Builder`.
-3. Builder thu thập `title`, `width`, nhãn và tùy chọn nút hủy.
-4. Khi gọi `build()`, Builder dùng **cùng factory** để tạo các thành phần rồi ghép thành `ProfileForm`.
+1. Choose **one** `WidgetFactory` for the form at startup.
+2. Pass that factory into `ProfileForm.Builder`.
+3. Builder collects `title`, `width`, labels, and the optional cancel button.
+4. When `build()` is called, Builder uses **the same factory** to create the components and assembles them into `ProfileForm`.
 
-**Abstract Factory quyết định nguồn và họ thành phần; Builder quyết định cách ghép chúng thành form.** Hai trách nhiệm bổ sung cho nhau, không cần phải chọn loại trừ.
+**Abstract Factory decides the source and family of components; Builder decides how to assemble them into a form.** The two responsibilities complement each other without being mutually exclusive.
 
 ```mermaid
 flowchart TD
-    A["Mã khởi động: chọn nền tảng"] --> B{"Họ giao diện?"}
+    A["Startup code: pick platform"] --> B{"UI family?"}
     B -->|Windows| C["WindowsFactory"]
     B -->|macOS| D["MacFactory"]
     C --> E["ProfileForm.Builder"]
     D --> E
-    F["Tiêu đề, kích thước, tùy chọn"] --> E
-    E -->|"build() gọi các create...() trên cùng factory"| G["Các Button/TextField đúng họ"]
-    G --> H["ProfileForm hoàn chỉnh"]
+    F["Title, dimensions, options"] --> E
+    E -->|"build() calls create...() on the same factory"| G["Same-family Buttons/TextFields"]
+    G --> H["Complete ProfileForm"]
 ```
 
-## 6. Ví dụ Java hoàn chỉnh: Abstract Factory cung cấp thành phần, Builder lắp ráp form
+## 6. Complete Java Example: Abstract Factory Supplies Components, Builder Assembles the Form
 
-Ví dụ sau dùng các lớp Java thuần, không phụ thuộc GUI framework. Phương thức `describe()` mô tả giao diện thành chuỗi để dễ chạy thử. Trong ứng dụng thật, có thể thay bằng các widget và bố cục cụ thể.
+The following example uses pure Java classes with no GUI framework dependency. The `describe()` method formats the UI as a string for easy execution. In a real application, you can replace them with actual widgets and layouts.
 
 ```java
-// Lưu thành AbstractFactoryBuilderDemo.java
+// Save as AbstractFactoryBuilderDemo.java
 import java.util.Objects;
 
 public class AbstractFactoryBuilderDemo {
 
-    // Hai AbstractProduct: cách client tương tác với thành phần.
+    // Two AbstractProducts: how the client interacts with components.
     interface Button {
         String describe();
     }
@@ -165,13 +165,13 @@ public class AbstractFactoryBuilderDemo {
         String describe();
     }
 
-    // AbstractFactory: những vai trò sản phẩm cần cung cấp.
+    // AbstractFactory: product roles that must be supplied.
     interface WidgetFactory {
         Button createButton(String label);
         TextField createTextField(String placeholder);
     }
 
-    // ConcreteProduct thuộc họ Windows.
+    // ConcreteProducts belonging to the Windows family.
     static final class WindowsButton implements Button {
         private final String label;
 
@@ -196,7 +196,7 @@ public class AbstractFactoryBuilderDemo {
         }
     }
 
-    // ConcreteProduct thuộc họ macOS.
+    // ConcreteProducts belonging to the macOS family.
     static final class MacButton implements Button {
         private final String label;
 
@@ -221,7 +221,7 @@ public class AbstractFactoryBuilderDemo {
         }
     }
 
-    // ConcreteFactory: chọn sản phẩm thuộc cùng một họ.
+    // ConcreteFactory: selects products belonging to the same family.
     static final class WindowsFactory implements WidgetFactory {
         public Button createButton(String label) {
             return new WindowsButton(label);
@@ -242,13 +242,13 @@ public class AbstractFactoryBuilderDemo {
         }
     }
 
-    // Đối tượng phức tạp cần lắp ráp: ProfileForm.
+    // Complex object to assemble: ProfileForm.
     static final class ProfileForm {
         private final String title;
         private final int width;
         private final TextField nameField;
         private final Button saveButton;
-        private final Button cancelButton; // có thể null nếu không yêu cầu
+        private final Button cancelButton; // may be null if not requested
 
         private ProfileForm(String title, int width, TextField nameField,
                             Button saveButton, Button cancelButton) {
@@ -270,13 +270,13 @@ public class AbstractFactoryBuilderDemo {
             return result;
         }
 
-        // Builder: giữ lựa chọn lắp ráp và tạo form hoàn chỉnh.
+        // Builder: holds assembly choices and builds the complete form.
         static final class Builder {
             private final WidgetFactory factory;
             private String title;
             private int width = 400;
-            private String namePlaceholder = "Tên";
-            private String saveLabel = "Lưu";
+            private String namePlaceholder = "Name";
+            private String saveLabel = "Save";
             private boolean includeCancelButton;
 
             Builder(WidgetFactory factory) {
@@ -316,11 +316,11 @@ public class AbstractFactoryBuilderDemo {
                     throw new IllegalStateException("Form width must be >= 240");
                 }
 
-                // Mọi thành phần của một form lấy từ CÙNG factory.
+                // Every component of one form comes from the SAME factory.
                 TextField field = factory.createTextField(namePlaceholder);
                 Button save = factory.createButton(saveLabel);
                 Button cancel = includeCancelButton
-                        ? factory.createButton("Hủy")
+                        ? factory.createButton("Cancel")
                         : null;
 
                 return new ProfileForm(title, width, field, save, cancel);
@@ -328,14 +328,14 @@ public class AbstractFactoryBuilderDemo {
         }
     }
 
-    // Công thức lắp ráp không phụ thuộc Windows/macOS.
+    // Assembly recipe independent of Windows/macOS.
     static ProfileForm createForm(
             WidgetFactory factory, int width, boolean withCancel) {
         ProfileForm.Builder builder = new ProfileForm.Builder(factory)
-                .title("Hồ sơ")
+                .title("Profile")
                 .width(width)
-                .namePlaceholder("Tên người dùng")
-                .saveLabel("Lưu");
+                .namePlaceholder("Username")
+                .saveLabel("Save");
 
         if (withCancel) {
             builder.addCancelButton();
@@ -352,111 +352,111 @@ public class AbstractFactoryBuilderDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac AbstractFactoryBuilderDemo.java
 java AbstractFactoryBuilderDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
-Hồ sơ [width=520]
-  WindowsTextField(Tên người dùng)
-  WindowsButton(Lưu)
-  WindowsButton(Hủy)
-Hồ sơ [width=360]
-  MacTextField(Tên người dùng)
-  MacButton(Lưu)
+Profile [width=520]
+  WindowsTextField(Username)
+  WindowsButton(Save)
+  WindowsButton(Cancel)
+Profile [width=360]
+  MacTextField(Username)
+  MacButton(Save)
 ```
 
-### Phân tích trách nhiệm từ ví dụ
+### Responsibility Analysis from the Example
 
-- `WidgetFactory` xác định **vai trò sản phẩm**, không định nghĩa chiều rộng, tiêu đề hay có bao nhiêu nút trên form.
-- `WindowsFactory` và `MacFactory` thực hiện **lựa chọn concrete product**. Cùng một lời gọi `createButton("Lưu")` tạo các biến thể khác nhau.
-- `ProfileForm.Builder` giải quyết **giá trị mặc định, tùy chọn, kiểm tra đầu vào và bước lắp ráp**; nó không chứa `if (windows)` hoặc `new WindowsButton()`.
-- `ProfileForm` lưu cấu trúc đã tạo. Các trường là `final`, nên các tham chiếu thành phần và cấu hình của form không bị gán lại sau khi build trong ví dụ này.
-- `createForm(...)` là một công thức lắp ráp dùng được với cả hai họ. Chỉ thay đối tượng factory và các tham số cấu hình đã tạo ra hai form khác nhau.
+- `WidgetFactory` defines **product roles**, not form width, title, or how many buttons appear on the form.
+- `WindowsFactory` and `MacFactory` perform **concrete product selection**. The same `createButton("Save")` call creates different variants.
+- `ProfileForm.Builder` handles **defaults, options, input validation, and assembly steps**; it contains no `if (windows)` or `new WindowsButton()`.
+- `ProfileForm` stores the constructed structure. Its fields are `final`, so component references and form configuration cannot be reassigned after building in this example.
+- `createForm(...)` is an assembly recipe usable with both families. Simply changing the factory object and configuration parameters produces two different forms.
 
-**Điểm thiết kế quan trọng:** Builder dùng **một `WidgetFactory` đã chốt** để tạo toàn bộ thành phần trong một lần `build()`. Nếu Builder gọi `new WindowsButton()` ở một bước rồi lấy `MacTextField` từ nơi khác, việc kết hợp hai mẫu vẫn không đạt mục tiêu cùng họ.
+**Important design point:** Builder uses **a fixed `WidgetFactory`** to create all components within a single `build()` call. If Builder called `new WindowsButton()` in one step and fetched `MacTextField` from elsewhere, combining the two patterns would still fail the same-family goal.
 
-Ví dụ không thiết lập bảo đảm bằng hệ thống kiểu rằng các sản phẩm luôn tương thích; việc triển khai đúng từng concrete factory và kiểm thử phối hợp vẫn cần thiết.
+The example does not establish a type-system guarantee that products are always compatible; correct implementation of each concrete factory and integration testing remain essential.
 
-## 7. Khi yêu cầu thay đổi, lớp nào nên sửa?
+## 7. When Requirements Change, Which Class Should Change?
 
-| Thay đổi yêu cầu | Đường sửa chủ yếu | Lý do |
+| Requirement change | Primary change path | Reason |
 | --- | --- | --- |
-| Thêm phong cách **Linux** với nút và ô nhập | Tạo `LinuxButton`, `LinuxTextField`, `LinuxFactory`; thêm lựa chọn tại mã khởi động | Thêm **họ** sản phẩm mới |
-| Thêm vai trò `Checkbox` cho các form | Bổ sung `Checkbox` và `createCheckbox()` vào hợp đồng factory; cập nhật các concrete factory, sau đó Builder có thể sử dụng | Thay đổi **danh mục vai trò** mà mọi họ hỗ trợ |
-| Thêm trường `helpText` cho form | Thêm tùy chọn và logic trình bày/lắp ráp trong Builder/`ProfileForm` | Thay đổi **cấu trúc đối tượng kết quả**, không nhất thiết thêm vai trò sản phẩm |
-| Form có thêm **nút hủy tùy chọn** | Thêm phương thức cấu hình `addCancelButton()` và logic build | Cùng vai trò `Button`, chỉ thêm lựa chọn lắp ráp |
-| Thay quy định chiều rộng tối thiểu | Sửa phần kiểm tra trong `build()` | Thay đổi **ràng buộc tạo một form hợp lệ** |
-| Thay cách `MacButton` được dựng | Sửa `MacFactory` hoặc `MacButton` | Thay đổi **cách tạo một concrete product** |
+| Add **Linux** style with buttons and text fields | Create `LinuxButton`, `LinuxTextField`, `LinuxFactory`; add selection in startup code | Adding a new product **family** |
+| Add a `Checkbox` role to forms | Add `Checkbox` and `createCheckbox()` to the factory contract; update concrete factories, then Builder can use it | Changing the **set of roles** supported by all families |
+| Add a `helpText` field to the form | Add option and layout/assembly logic in Builder/`ProfileForm` | Changing the **result object's structure**, without necessarily adding a product role |
+| Form gets an **optional cancel button** | Add `addCancelButton()` config method and build logic | Same `Button` role, just an extra assembly option |
+| Change minimum width rule | Update validation in `build()` | Changing the **validity constraints for a form** |
+| Change how `MacButton` is built | Edit `MacFactory` or `MacButton` | Changing **how one concrete product is created** |
 
-Cần phân biệt **thêm một vai trò sản phẩm mới** với **tạo thêm đối tượng thuộc vai trò đã có**: form có hai nút thay vì một nút không nhất thiết phải thêm phương thức vào `WidgetFactory`; Builder chỉ cần gọi `createButton()` nhiều lần.
+Distinguish between **adding a new product role** and **creating more objects of an existing role**: a form having two buttons instead of one does not require adding a method to `WidgetFactory`; Builder simply calls `createButton()` multiple times.
 
-## 8. Sai lầm thường gặp khi chọn mẫu thiết kế
+## 8. Common Mistakes When Choosing Patterns
 
-### 8.1. Dùng Abstract Factory chỉ để thay constructor nhiều tham số
+### 8.1. Using Abstract Factory Just to Replace a Many-Parameter Constructor
 
-Nếu yêu cầu chỉ là xây một `ReportRequest` có `startDate`, `endDate`, `filters` và `sortOrder`, việc tạo `ReportRequestFactoryA`/`ReportRequestFactoryB` mà không có những họ sản phẩm liên quan dễ làm thiết kế phức tạp không cần thiết. Builder (hoặc một constructor/factory method đơn giản, nếu ít tham số) thường trực tiếp hơn.
+If the requirement is simply to build a `ReportRequest` with `startDate`, `endDate`, `filters`, and `sortOrder`, creating `ReportRequestFactoryA`/`ReportRequestFactoryB` with no related product families adds unnecessary complexity. Builder (or a simple constructor/factory method, if parameters are few) is usually more direct.
 
-### 8.2. Dùng Builder làm bộ chọn họ ở từng bước
+### 8.2. Using Builder as a Per-Step Family Selector
 
 ```java
-// Phác thảo cách làm khó duy trì:
+// Sketch of a hard-to-maintain approach:
 if (platform.equals("windows")) {
-    builder.withButton(new WindowsButton("Lưu"));
+    builder.withButton(new WindowsButton("Save"));
 } else {
-    builder.withButton(new MacButton("Lưu"));
+    builder.withButton(new MacButton("Save"));
 }
-// Các nhánh tương tự lặp lại cho TextField, Checkbox, Menu...
+// Similar branches repeated for TextField, Checkbox, Menu...
 ```
 
-Builder lúc này phải hiểu mọi concrete product; mỗi lần thêm họ mới phải sửa nhiều bước build. Nếu các sản phẩm cần đi cùng họ, nên chuyển quyết định đó sang **một concrete factory** và để Builder lấy các thành phần qua interface.
+Builder now has to know every concrete product; every new family forces edits across multiple build steps. If products need to stay in the same family, move that decision to **a concrete factory** and let Builder obtain components through interfaces.
 
-### 8.3. Nghĩ Builder tự đảm bảo sản phẩm cùng họ
+### 8.3. Assuming Builder Automatically Guarantees Same-Family Products
 
-Builder chỉ quản lý quy trình tạo theo cách người lập trình hiện thực. Nếu có `withButton(WindowsButton)` và `withTextField(MacTextField)` độc lập, Builder hoàn toàn có thể lắp ráp một form không nhất quán. Có thể giảm nguy cơ bằng cách truyền một factory vào Builder, giới hạn đường cấp sản phẩm trực tiếp hoặc kiểm tra tính tương thích ở ranh giới build.
+Builder only manages the creation process as implemented by the programmer. If it exposes independent `withButton(WindowsButton)` and `withTextField(MacTextField)`, Builder can easily assemble an inconsistent form. You can reduce this risk by passing a factory into Builder, restricting direct product-injection paths, or validating compatibility at the build boundary.
 
-### 8.4. Nghĩ Abstract Factory phải kiêm mọi quy tắc lắp ráp
+### 8.4. Thinking Abstract Factory Must Also Own All Assembly Rules
 
-Không cần đưa `title()`, `width()`, `withCancel()` vào `WidgetFactory` nếu những tham số ấy mô tả **cách lắp một form** chứ không mô tả việc tạo từng loại widget. Concrete factory nên tập trung vào việc cung cấp sản phẩm thuộc một họ; Builder tập trung vào đối tượng tổng hợp và các ràng buộc của nó.
+There is no need to put `title()`, `width()`, and `withCancel()` into `WidgetFactory` if those parameters describe **how to assemble a form** rather than how to create individual widget types. Concrete factories should focus on supplying products of a family; Builder focuses on the composite object and its constraints.
 
-### 8.5. Dùng Builder cho đối tượng quá đơn giản
+### 8.5. Using Builder for an Overly Simple Object
 
-Với đối tượng bất biến chỉ có một vài tham số bắt buộc và không có nhiều lựa chọn, constructor rõ nghĩa có thể dễ đọc và bảo trì hơn. Builder là công cụ cho **độ phức tạp thật**, không phải yêu cầu bắt buộc của mọi đối tượng khởi tạo.
+For an immutable object with only a few required parameters and few options, a well-named constructor can be easier to read and maintain. Builder is a tool for **genuine complexity**, not a mandatory requirement for every object instantiation.
 
-## 9. Cách chọn nhanh từ đề bài
+## 9. Quick Selection from a Problem Statement
 
 ```mermaid
 flowchart TD
-    A["Đang giải quyết vấn đề khởi tạo nào?"] --> B{"Cần thay cả một họ<br/>các vai trò sản phẩm?"}
-    B -->|Có| C["Cân nhắc Abstract Factory"]
-    B -->|Không| D["Không cần Abstract Factory chỉ vì có nhiều constructor"]
-    C --> E{"Đối tượng cuối có nhiều bước<br/>hoặc tùy chọn lắp ráp?"}
+    A["What creation problem are we solving?"] --> B{"Need to swap an entire family<br/>of product roles?"}
+    B -->|Yes| C["Consider Abstract Factory"]
+    B -->|No| D["Do not use Abstract Factory just because there are multiple constructors"]
+    C --> E{"Does the final object have many steps<br/>or assembly options?"}
     D --> E
-    E -->|Có| F["Cân nhắc Builder"]
-    E -->|Không| G["Constructor hoặc phương thức tạo đơn giản có thể đủ"]
-    F --> H["Nếu cũng cần cả họ: Builder dùng một Abstract Factory"]
+    E -->|Yes| F["Consider Builder"]
+    E -->|No| G["A simple constructor or creation method may suffice"]
+    F --> H["If you also need families: Builder uses an Abstract Factory"]
 ```
 
-Đặt hai câu hỏi độc lập khi đánh giá:
+Ask two independent questions when evaluating:
 
-1. **Chiều biến thể của sản phẩm:** Có cần chuyển đồng bộ giữa nhiều loại sản phẩm liên quan không? Nếu có, Abstract Factory là ứng viên mạnh.
-2. **Chiều phức tạp của việc lắp ráp:** Có nhiều bước, tùy chọn, giá trị mặc định hoặc bất biến của một đối tượng cuối không? Nếu có, Builder là ứng viên mạnh.
+1. **Product variation axis:** Do we need to switch multiple related product types together consistently? If yes, Abstract Factory is a strong candidate.
+2. **Assembly complexity axis:** Are there many steps, options, defaults, or invariants for a single final object? If yes, Builder is a strong candidate.
 
-Nếu cả hai câu trả lời đều “có”, kết hợp hai mẫu là hợp lý. Nếu cả hai đều “không”, có thể không cần mẫu nào trong hai mẫu.
+If both answers are "yes", combining the two patterns makes sense. If both are "no", you likely need neither pattern.
 
-## 10. Tự kiểm tra hiểu biết
+## 10. Check Your Understanding
 
-**Tình huống 1.** Một trình xuất báo cáo hỗ trợ PDF và HTML. Với mỗi định dạng, hệ thống cần một `HeaderRenderer`, `BodyRenderer` và `FooterRenderer` tương thích. Mẫu nào giúp đổi cả bộ renderer? **Abstract Factory**, vì các renderer là nhiều vai trò trong một họ theo định dạng.
+**Scenario 1.** A report exporter supports PDF and HTML. For each format, the system needs a compatible `HeaderRenderer`, `BodyRenderer`, and `FooterRenderer`. Which pattern helps swap the whole set of renderers? **Abstract Factory**, because the renderers are multiple roles in a format-specific family.
 
-**Tình huống 2.** Một yêu cầu xuất báo cáo chỉ có một kiểu `ExportJob`, nhưng cần cấu hình nhiều bộ lọc, khoảng thời gian, định dạng ngày và chính sách lỗi. Mẫu nào giúp tạo `ExportJob` từng bước? **Builder**, vì trọng tâm là lắp ráp và xác minh một đối tượng nhiều tùy chọn.
+**Scenario 2.** A report export request has only one `ExportJob` type, yet needs configuration for many filters, date ranges, date formats, and error policies. Which pattern helps construct `ExportJob` step by step? **Builder**, because the focus is assembling and validating one multi-option object.
 
-**Tình huống 3.** Cần dựng `ExportJob` nhiều bước; đồng thời, mỗi định dạng xuất có bộ renderer riêng. Có thể làm thế nào? Dùng **Abstract Factory** để cung cấp renderer theo định dạng, còn **Builder** để lắp ráp `ExportJob` bằng các renderer được chọn. Kiểm tra tất cả renderer thực sự phù hợp với định dạng đang dùng.
+**Scenario 3.** `ExportJob` needs multi-step assembly; at the same time, each export format has its own suite of renderers. How can this be structured? Use **Abstract Factory** to provide renderers per format, and **Builder** to assemble `ExportJob` using the chosen renderers. Verify that all renderers actually match the active format.
 
-## Ghi nhớ
+## Key Takeaway
 
-**Abstract Factory quản lý sự thay thế của một họ sản phẩm; Builder quản lý quá trình lắp ráp một đối tượng phức tạp.** Tiêu chí phân biệt không chỉ là số lớp hoặc số tham số, mà là trách nhiệm cần trừu tượng hóa: **chọn sản phẩm nào thuộc cùng biến thể** hay **tạo kết quả cuối bằng những bước và lựa chọn nào**. Khi cả hai vấn đề cùng xuất hiện, Builder có thể sử dụng một Abstract Factory đã chọn để tạo các thành phần nhất quán rồi lắp ráp thành đối tượng hoàn chỉnh.
+**Abstract Factory manages swapping a product family; Builder manages assembling a complex object.** The distinguishing criterion is not just the number of classes or parameters, but the responsibility to abstract: **which same-variant products to choose** vs. **which steps and options construct the final result**. When both problems appear together, Builder can use a selected Abstract Factory to create consistent components and assemble them into the complete object.

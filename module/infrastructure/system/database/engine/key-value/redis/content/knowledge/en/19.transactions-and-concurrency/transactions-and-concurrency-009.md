@@ -1,29 +1,29 @@
-# Mất kết nối trước hoặc sau EXEC và kết quả không xác định trong Redis
+# Disconnecting Before or After EXEC and Indeterminate Outcomes in Redis
 
-Trong Redis, **MULTI/EXEC** cho phép xếp nhiều lệnh vào một giao dịch và yêu cầu server thực thi chúng liên tiếp mà không để lệnh của client khác xen vào. Điều này giải quyết một phần bài toán đồng thời, nhưng không tự giải quyết sự cố mạng. Khi client gửi **EXEC** rồi mất kết nối, câu hỏi khó nhất không phải “có kết nối lại được không”, mà là **“Redis đã thực thi giao dịch hay chưa?”**.
+In Redis, **MULTI/EXEC** allows queuing multiple commands into a transaction and asking the server to run them consecutively without other clients' commands interleaving. This solves part of the concurrency problem, yet does not solve network failures on its own. When a client sends **EXEC** and loses its connection, the hardest question is not "can it reconnect?", but **"did Redis execute the transaction or not?"**.
 
-Tình huống này có hậu quả trực tiếp với các lệnh không lặp lại an toàn như **INCRBY**, **DECRBY**, **LPUSH**, **XADD \***, cập nhật số dư giả lập, cấp sequence hoặc ghi một sự kiện nghiệp vụ. Nếu client tự gửi lại transaction sau timeout, cùng một tác dụng phụ có thể xảy ra hai lần. Nếu client coi timeout là thất bại chắc chắn và bỏ qua việc đối soát, trạng thái phía ứng dụng lại có thể lệch với Redis.
+This situation has direct consequences for non-idempotent commands such as **INCRBY**, **DECRBY**, **LPUSH**, **XADD \***, simulated balance updates, sequence allocation, or recording business events. If the client blindly resends the transaction after a timeout, the exact same side effect can happen twice. If the client treats the timeout as guaranteed failure and skips reconciliation, application state can drift out of sync with Redis.
 
-Bài thuộc chương **Giao dịch và đồng thời** của module Redis. Nội dung phân tích đúng ranh giới của **MULTI/EXEC, WATCH, network timeout, retry, idempotency, Redis Cluster, replication, persistence và Java client**, từ đó xây quy trình phục hồi có thể kiểm chứng thay vì phỏng đoán từ exception.
+This lesson belongs to the **Transactions and Concurrency** chapter of the Redis module. It analyzes the exact boundaries of **MULTI/EXEC, WATCH, network timeouts, retries, idempotency, Redis Cluster, replication, persistence, and Java clients**, building a verifiable recovery workflow instead of guessing from exceptions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người đọc có thể:
+After this lesson, the reader can:
 
-1. Phân biệt **lệnh đã được QUEUED** với **lệnh đã được EXEC thực thi**.
-2. Nêu rõ ba trường hợp: **mất kết nối trước khi gửi EXEC**, **trong lúc gửi EXEC** và **sau khi Redis thực thi nhưng trước khi client nhận phản hồi**.
-3. Giải thích vì sao một **client-side timeout** không phải bằng chứng server đã hủy giao dịch.
-4. Phân biệt **atomic execution**, **khả năng quan sát kết quả**, **durability** và **exactly-once nghiệp vụ**.
-5. Chọn chiến lược retry an toàn cho lệnh idempotent và non-idempotent.
-6. Thiết kế **request ID**, dấu vết xử lý hoặc nguồn sự thật để đối soát sau kết quả bất định.
-7. Nhận diện tác động của WATCH, connection pooling, Java/Lettuce, Redis Cluster và failover.
-8. Thử nghiệm fault injection trong Redis local/staging để xác minh ứng dụng không nhân đôi tác dụng phụ.
+1. Distinguish **a command that was QUEUED** from **a command that was executed by EXEC**.
+2. State clearly the three scenarios: **disconnecting before sending EXEC**, **while sending EXEC**, and **after Redis executed it but before the client received the reply**.
+3. Explain why a **client-side timeout** is not proof the server canceled the transaction.
+4. Distinguish **atomic execution**, **result observability**, **durability**, and **business-level exactly-once**.
+5. Choose safe retry strategies for idempotent vs. non-idempotent commands.
+6. Design **request IDs**, processing markers, or authoritative sources of truth to reconcile after indeterminate outcomes.
+7. Identify the roles of WATCH, connection pooling, Java/Lettuce, Redis Cluster, and failover.
+8. Run fault-injection tests in local/staging Redis to verify the application never duplicates side effects.
 
-Một nguyên tắc xuyên suốt: **không nhận được phản hồi EXEC không đồng nghĩa EXEC không chạy**.
+One guiding principle throughout: **not receiving an EXEC reply does not mean EXEC did not run**.
 
-## 2. MULTI/EXEC thật sự đảm bảo điều gì?
+## 2. What Does MULTI/EXEC Truly Guarantee?
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ~~~redis
 MULTI
@@ -32,7 +32,7 @@ command2
 EXEC
 ~~~
 
-Ví dụ tăng hai counter trong một transaction:
+Example incrementing two counters in a transaction:
 
 ~~~bash
 redis-cli
@@ -47,42 +47,42 @@ QUEUED
 2) (integer) 1
 ~~~
 
-Các phần prompt và phản hồi chỉ mang tính minh họa. Trên một Redis test trống, mỗi counter ban đầu được tạo khi INCRBY thực thi.
+Prompts and replies are illustrative. On an empty test Redis instance, each counter is initialized when `INCRBY` executes.
 
-**MULTI** bắt đầu chế độ transaction trên connection hiện tại. Các lệnh sau đó thường được **xếp hàng**; server trả **QUEUED** thay vì thực hiện tác dụng của lệnh ngay. **EXEC** yêu cầu chạy toàn bộ hàng đợi theo thứ tự.
+**MULTI** begins transaction mode on the current connection. Subsequent commands are normally **queued**; the server returns **QUEUED** instead of applying command effects immediately. **EXEC** requests running the entire queue in order.
 
-### 2.1. Atomic execution và isolation
+### 2.1. Atomic Execution and Isolation
 
-Redis thực thi chuỗi lệnh của một transaction theo thứ tự trên primary, không xen các lệnh của client khác giữa những lệnh thuộc EXEC đó. Những client khác không nhìn thấy trạng thái trung gian do các lệnh ngoài transaction xen vào.
+Redis executes a transaction's command sequence in order on the primary, without interleaving other clients' commands among commands inside that EXEC. Other clients do not observe intermediate states caused by out-of-transaction commands interleaving.
 
-**Nhưng atomic execution không có nghĩa rollback như một database ACID đầy đủ.** Một lệnh trong EXEC có thể lỗi lúc thực thi mà những lệnh khác vẫn được thực hiện. Redis không tự đảo ngược các ghi thành công trước đó.
+**However, atomic execution does not mean rollback like a full ACID database.** One command in EXEC can error at runtime while other commands still execute. Redis does not automatically undo prior successful writes.
 
-### 2.2. QUEUED không phải đã commit
+### 2.2. QUEUED Does Not Mean Committed
 
 ~~~redis
 MULTI
 INCR lab:tx:counter
 ~~~
 
-Nếu chưa có **EXEC**, server chỉ mới xếp lệnh INCR trong transaction trên connection. Đọc counter qua một connection khác sẽ không thấy giá trị tăng do lệnh đang QUEUED đó.
+Without **EXEC**, the server has merely queued the INCR inside the connection's transaction. Reading the counter over another connection will not show an increment from that QUEUED command.
 
-Nếu connection bị đóng trước khi EXEC thực sự được xử lý, transaction đang xếp hàng bị bỏ, không thực thi những thay đổi đã QUEUED.
+If the connection closes before EXEC is actually processed, the queued transaction is dropped without executing the QUEUED mutations.
 
-### 2.3. EXEC không đảm bảo dữ liệu đã bền vững qua mọi sự cố
+### 2.3. EXEC Does Not Guarantee Data Survives Every Failure
 
-Một EXEC hoàn tất trên primary không tự có nghĩa:
+An EXEC completing on the primary does not automatically mean:
 
-- Tất cả replica đã nhận và lưu thay đổi.
-- AOF đã fsync tới đĩa theo mức durability mong muốn.
-- Database nghiệp vụ ngoài Redis đã commit.
-- Client chắc chắn đã nhận được kết quả.
-- Transaction có thể tự động được phát lại an toàn sau timeout.
+- All replicas have received and saved the changes.
+- AOF has fsynced to disk at the desired durability level.
+- External business databases have committed.
+- The client definitely received the result.
+- The transaction can be safely replayed automatically after a timeout.
 
-Cần tách rõ **thực thi nguyên tử**, **phản hồi quan sát được**, **replication/persistence** và **hiệu quả nghiệp vụ**.
+Separate **atomic execution**, **observable reply**, **replication/persistence**, and **business effect**.
 
-## 3. Ba thời điểm mất kết nối cần phân biệt
+## 3. Three Disconnection Moments to Distinguish
 
-Đặt tình huống có hai lệnh:
+Consider a transaction with two commands:
 
 ~~~redis
 MULTI
@@ -91,21 +91,21 @@ LPUSH lab:tx:audit "applied-10"
 EXEC
 ~~~
 
-Giả sử cả hai key đúng kiểu và không có lệnh khác đang tác động.
+Assume both keys have the right types and no other commands are interfering.
 
-| Thời điểm mất kết nối | Điều client biết chắc | Có thể đã ghi dữ liệu không? |
+| Disconnect Timing | What the Client Knows for Certain | Might Data Have Been Written? |
 | --- | --- | --- |
-| Sau MULTI/QUEUED, **chắc chắn chưa gửi EXEC** | Server chưa được yêu cầu chạy hàng đợi | **Không**, đối với những lệnh chỉ đang QUEUED |
-| Trong lúc gửi EXEC hoặc khi client không chắc lệnh đã tới server | Client không biết Redis đã nhận EXEC hay chưa | **Có thể có hoặc không** |
-| Redis đã nhận và xử lý EXEC, phản hồi bị mất trên mạng | Client không thấy kết quả, server có thể đã thực thi | **Có**, và có thể đã hoàn tất |
-| Client nhận được mảng kết quả EXEC đầy đủ | Biết server đã xử lý transaction và có từng kết quả lệnh | **Có**, theo kết quả, nhưng durability vẫn là vấn đề riêng |
-| Client nhận EXEC bị hủy do WATCH | Biết transaction không được thực thi theo điều kiện WATCH đó | **Không** đối với lệnh đã QUEUED trong EXEC bị hủy |
+| After MULTI/QUEUED, **definitely before sending EXEC** | Server was never asked to run the queue | **No**, for commands that were only QUEUED |
+| While sending EXEC or uncertain whether it reached server | Client does not know whether Redis received EXEC | **Possibly yes or no** |
+| Redis received and processed EXEC, reply lost on network | Client sees no result; server may have executed | **Yes**, and possibly completed |
+| Client received complete EXEC reply array | Knows server processed transaction and has each command result | **Yes**, per replies, though durability is separate |
+| Client received EXEC aborted by WATCH | Knows transaction did not run under that WATCH condition | **No** for QUEUED commands in the aborted EXEC |
 
-**Cụm từ “trước EXEC” phải được hiểu chính xác.** Nếu ứng dụng chưa gọi hàm exec() nhưng driver đã tự động buffer/replay lệnh, hoặc có một luồng khác dùng chung connection, không thể suy luận chỉ từ vị trí dòng code. Điều quan trọng là **EXEC đã được phát ra và xử lý trên connection hay chưa**.
+**The phrase "before EXEC" must be interpreted accurately.** If application code has not called `exec()`, yet the driver already buffered/replayed commands or another thread shared the connection, you cannot infer safety from source line position alone. What matters is **whether EXEC was actually emitted and processed on the connection**.
 
-## 4. Timeline: mất kết nối trước khi EXEC tới Redis
+## 4. Timeline: Disconnecting Before EXEC Reaches Redis
 
-Một trường hợp rõ ràng:
+A clear case:
 
 ~~~text
 Client                              Redis primary
@@ -117,33 +117,33 @@ Client                              Redis primary
   |---- LPUSH audit event ------------>|
   |<--- QUEUED ------------------------|
   |                                    |
-  X  Connection bị đóng               |
+  X  Connection closed                 |
                                        |
-                              Bỏ hàng đợi transaction
-                              của connection bị đóng
+                              Discard transaction queue
+                              of closed connection
 ~~~
 
-**Điều kiện quan trọng:** có bằng chứng chắc chắn rằng **EXEC chưa từng được gửi/được Redis xử lý**.
+**Critical condition:** there is definitive proof that **EXEC was never sent / never processed by Redis**.
 
-Trong trường hợp ấy, các lệnh xếp hàng sau MULTI **không được thực thi**. Redis bỏ state transaction khi connection đóng. Client có thể bắt đầu một transaction mới nếu nghiệp vụ cho phép và đã xác minh rằng không có lệnh thực thi độc lập nào xảy ra trước MULTI.
+In that case, commands queued after MULTI **did not execute**. Redis drops transaction state when the connection closes. The client can begin a new transaction if business rules allow and it has confirmed no independent pre-MULTI commands caused unwanted effects.
 
-### 4.1. Những câu không nên nói
+### 4.1. Things Not to Say
 
-Không nên nói:
+Do not say:
 
-- “Redis tự rollback các lệnh đã ghi.” Ở đây các lệnh **chưa hề ghi**, do chỉ QUEUED.
-- “Mọi thao tác trước khi mất mạng đều chưa chạy.” Các lệnh **đã thực thi trước MULTI** có thể đã chạy.
-- “Chỉ cần DISCARD trên connection mới.” Connection mới không mang hàng đợi transaction cũ; DISCARD trên đó không hủy bất kỳ giao dịch đã gửi EXEC trên connection cũ.
+- "Redis automatically rolled back the written commands." Here the commands **were never written**, as they were only QUEUED.
+- "Nothing before the network drop ran." Commands **executed before MULTI** may have run.
+- "Just send DISCARD on a new connection." A new connection does not carry the old transaction queue; DISCARD on it will not cancel any transaction whose EXEC was sent on the old connection.
 
-### 4.2. Khi exception xuất hiện ở bước QUEUED
+### 4.2. When an Exception Occurs at the QUEUED Step
 
-Nếu client nhận lỗi khi gửi lệnh thứ hai trong transaction, code có thể biết chưa gọi EXEC ở tầng ứng dụng. Nhưng trước khi kết luận an toàn để thử lại, cần xác định driver **không tự động gửi EXEC**, không tái sử dụng sai connection và không chạy các bước độc lập đã có tác dụng phụ.
+If the client catches an error while sending the second command in the transaction, code may know it has not yet called EXEC at the application layer. Before declaring a retry safe, verify that the driver **did not automatically emit EXEC**, does not improperly reuse the connection, and did not execute independent side-effecting steps beforehand.
 
-Nếu xảy ra một **queue-time error** đã được server xác nhận, transaction có thể bị đánh dấu lỗi để EXEC sau đó báo **EXECABORT**. Điều này khác với lỗi mạng không nhận được bất kỳ phản hồi nào.
+If a server-confirmed **queue-time error** occurred, the transaction may be marked errored so a subsequent EXEC returns **EXECABORT**. That differs from a network error yielding no reply at all.
 
-## 5. Timeline: gửi EXEC rồi mất phản hồi
+## 5. Timeline: Sending EXEC and Losing the Reply
 
-Đây là trường hợp trọng tâm:
+This is the central scenario:
 
 ~~~text
 Client                              Redis primary
@@ -155,72 +155,72 @@ Client                              Redis primary
   |---- LPUSH audit event ------------>|
   |<--- QUEUED ------------------------|
   |---- EXEC ------------------------->|
-  |                               Chạy transaction
-  |                               counter tăng 10
-  |                               audit thêm event
-  |<--- response EXEC -----------------X  Mạng đứt
+  |                               Run transaction
+  |                               counter incremented by 10
+  |                               audit event appended
+  |<--- EXEC response -----------------X  Network drops
   |
-  X  Client timeout, không biết kết quả
+  X  Client times out, result unknown
 ~~~
 
-Ở thời điểm client nhận lỗi kết nối hoặc timeout, **Redis có thể đã thực thi toàn bộ transaction**, nhưng phản hồi không về tới client.
+At the instant the client sees a connection error or timeout, **Redis may have executed the entire transaction**, while the reply never made it back to the client.
 
-Một khả năng khác:
+Another possibility:
 
 ~~~text
-Client gửi EXEC
-Mạng bị lỗi trước khi Redis nhận đủ request
-Redis đóng connection và bỏ transaction
-Client cũng nhận timeout
+Client sends EXEC
+Network fails before Redis receives the full request
+Redis closes connection and drops transaction
+Client also experiences a timeout
 ~~~
 
-**Cùng một loại exception phía client có thể đại diện cho hai kết quả server khác nhau.** Không thể chỉ dựa vào thông báo “connection reset”, “timeout” hoặc “broken pipe” để kết luận lệnh đã hoặc chưa commit.
+**The exact same client-side exception can represent two opposite server outcomes.** You cannot rely solely on messages like "connection reset," "timeout," or "broken pipe" to conclude whether commands committed.
 
-### 5.1. TCP write không đồng nghĩa server execution
+### 5.1. TCP Write Does Not Mean Server Execution
 
-Một lần write vào socket hoặc driver trả “write accepted” có thể chỉ nghĩa bytes đã được đưa vào buffer mạng. Nó không chứng minh Redis đã parse và chạy EXEC.
+A socket write or driver returning "write accepted" may merely mean bytes entered a local network buffer. It does not prove Redis parsed and ran EXEC.
 
-Ngược lại, việc write phía client báo lỗi cũng không luôn chứng minh **không byte nào** của EXEC đã tới Redis. Ranh giới giữa client buffer, TCP stack, network và Redis parser là nơi trạng thái trở nên bất định.
+Conversely, a client write throwing an error does not always prove **zero bytes** of EXEC reached Redis. The boundary between client buffers, TCP stack, network, and Redis parser is where state becomes ambiguous.
 
-### 5.2. Kết luận đúng phải là UNKNOWN
+### 5.2. The Right Conclusion Must Be UNKNOWN
 
-Nếu client đã cố gửi EXEC nhưng không nhận phản hồi hoàn chỉnh, hãy xem **trạng thái thực thi là UNKNOWN** cho tới khi có cách đối soát phù hợp.
+If the client attempted to send EXEC and did not receive a complete reply, treat **the execution state as UNKNOWN** until proper reconciliation resolves it.
 
-Đừng tự đánh dấu FAILED để rồi gửi lại một transaction không idempotent. Cũng đừng tự đánh dấu SUCCESS chỉ vì Redis thường xử lý nhanh.
+Do not mark it FAILED and resend a non-idempotent transaction. Do not mark it SUCCESS merely because Redis is usually fast.
 
-## 6. Bảng trạng thái cho client: xác định và không xác định
+## 6. Client State Table: Known vs. Unknown
 
-Một ứng dụng nên có mô hình trạng thái rõ ràng:
+An application needs an explicit state model:
 
-| Trạng thái | Bằng chứng | Hành động |
+| State | Evidence | Action |
 | --- | --- | --- |
-| **NOT_SUBMITTED** | Chắc chắn chưa gửi EXEC | Có thể chuẩn bị thực hiện lần đầu |
-| **EXEC_REJECTED** | Redis trả lỗi khiến transaction bị hủy trước khi thực thi | Điều tra lỗi rồi quyết định retry |
-| **WATCH_CONFLICT** | EXEC trả nil/null do WATCH bị thay đổi | Đọc lại dữ liệu và tính lại transaction |
-| **EXEC_COMPLETED** | Nhận phản hồi EXEC đầy đủ; kiểm tra từng kết quả | Ghi nhận kết quả, vẫn kiểm tra lỗi từng lệnh |
-| **EXEC_UNKNOWN** | Đã cố gửi EXEC nhưng mất reply/connection | Đối soát; chỉ retry qua cơ chế idempotent |
-| **BUSINESS_COMMITTED** | Có bằng chứng durable từ hệ thống nguồn sự thật | Trả kết quả nghiệp vụ, tránh làm lại tác dụng phụ |
+| **NOT_SUBMITTED** | Definitely has not sent EXEC | Can prepare initial execution |
+| **EXEC_REJECTED** | Redis returned an error aborting before execution | Investigate error before deciding on retry |
+| **WATCH_CONFLICT** | EXEC returned nil/null because WATCHed key changed | Re-read data and recompute transaction |
+| **EXEC_COMPLETED** | Received complete EXEC reply; inspect every item | Record results; still check per-command errors |
+| **EXEC_UNKNOWN** | Attempted EXEC but lost reply/connection | Reconcile; retry only via idempotent mechanism |
+| **BUSINESS_COMMITTED** | Durable proof from authoritative system of record | Return business outcome; avoid repeating side effects |
 
-**EXEC_COMPLETED khác BUSINESS_COMMITTED** khi tác dụng phụ nghiệp vụ còn ở ngoài Redis, hoặc khi mức replication/persistence của Redis chưa đáp ứng mục tiêu.
+**EXEC_COMPLETED differs from BUSINESS_COMMITTED** when business side effects live outside Redis, or when Redis replication/persistence does not yet meet target durability.
 
-### 6.1. Đừng suy diễn từ exception class
+### 6.1. Do Not Infer Outcomes from Exception Classes
 
-Một Redis client có thể ném:
+A Redis client may throw:
 
-- ConnectionException khi socket đóng.
-- CommandTimeoutException khi chờ phản hồi quá thời hạn.
-- CancellationException khi application request bị hủy.
-- Exception wrapper do connection pool hoặc framework ném.
+- ConnectionException when the socket closes.
+- CommandTimeoutException when awaiting a reply exceeds the deadline.
+- CancellationException when an application request is canceled.
+- Wrapper exceptions thrown by a connection pool or framework.
 
-Những lớp lỗi này là **triệu chứng ở phía client**, không phải bản ghi xác nhận kết quả EXEC trên Redis.
+These exception classes are **client-side symptoms**, not confirmation records of EXEC's outcome on Redis.
 
-### 6.2. Hủy Future không phải hủy server command
+### 6.2. Canceling a Future Does Not Cancel a Server Command
 
-Nếu một request HTTP bị cancel sau khi driver gửi EXEC, việc hủy Java Future không đảm bảo Redis hủy transaction. Server có thể tiếp tục xử lý và phản hồi vào một connection mà ứng dụng đã đóng hoặc không còn đọc.
+If an HTTP request is canceled after the driver sent EXEC, canceling the Java Future does not guarantee Redis cancels the transaction. The server can still process it and write its reply onto a connection the application already closed or stopped reading.
 
-## 7. Vì sao retry nguyên transaction có thể gây nhân đôi?
+## 7. Why Retrying the Whole Transaction Can Cause Duplication
 
-Ví dụ một worker cập nhật counter:
+Consider a worker updating counters:
 
 ~~~redis
 MULTI
@@ -229,34 +229,34 @@ LPUSH audit:paid-orders order-1001
 EXEC
 ~~~
 
-Giả sử:
+Suppose:
 
-1. Lần gửi đầu thực thi thành công, nhưng client không nhận reply.
-2. Client reconnect và chạy lại cùng transaction.
-3. Counter tăng **hai** và danh sách audit chứa **hai** phần tử order-1001.
+1. The first send succeeds, yet the client misses the reply.
+2. The client reconnects and runs the same transaction again.
+3. The counter increases by **two** and the audit list contains **two** `order-1001` entries.
 
-Redis đã thực thi chính xác hai transaction mà client gửi. Lỗi nằm ở **chính sách retry**, không phải Redis bất nhất.
+Redis faithfully executed both transactions the client sent. The bug lies in the **retry policy**, not Redis inconsistency.
 
-### 7.1. Retry lệnh nào thường an toàn hơn?
+### 7.1. Which Commands Are Generally Safer to Retry?
 
-| Lệnh/tác vụ | Nếu lặp lại cùng tham số | Nhận xét |
+| Command/Operation | If Repeated with Identical Arguments | Notes |
 | --- | --- | --- |
-| **GET / HGET / ZSCORE** | Không ghi dữ liệu | Thường retry đọc được, nhưng kết quả có thể đã thay đổi |
-| **SET key cố định value cố định** | Trạng thái giá trị cuối thường giống nhau | TTL/version/side effects phải được xét riêng |
-| **HSET field cố định value cố định** | Giá trị cuối thường giống nhau | Không chứng minh một workflow nhiều bước idempotent |
-| **SADD member cố định** | Không thêm member trùng | Có thể là thao tác trạng thái idempotent |
-| **ZADD cùng member và score** | Giá trị cuối tương tự | Cần xem điều kiện NX/XX/GT/LT và logic ngoài Redis |
-| **DEL cùng key** | Xóa lặp lại thường cùng trạng thái cuối | Giá trị trả về/lifecycle có thể khác |
-| **INCR / INCRBY / DECRBY** | Thay đổi thêm mỗi lần | **Không retry mù** |
-| **LPUSH / RPUSH** | Thêm bản ghi lặp | **Không retry mù** |
-| **XADD key * ...** | Sinh entry ID mới khi lặp | **Không retry mù** |
-| **Thanh toán/đặt hàng gọi API ngoài** | Có thể tác dụng phụ lặp | Cần idempotency toàn luồng |
+| **GET / HGET / ZSCORE** | Writes no data | Usually safe to retry reads, though value may have changed |
+| **SET fixed key to fixed value** | Final value is usually the same | TTL/version/side effects must still be evaluated |
+| **HSET fixed field to fixed value** | Final value is usually the same | Does not prove a multi-step workflow is idempotent |
+| **SADD fixed member** | Does not add duplicate members | Can be a state-idempotent operation |
+| **ZADD same member and score** | Similar final state | Check NX/XX/GT/LT flags and external logic |
+| **DEL same key** | Repeated deletes yield same absence | Return value/lifecycle effects may differ |
+| **INCR / INCRBY / DECRBY** | Mutates again every time | **Never blindly retry** |
+| **LPUSH / RPUSH** | Appends duplicate entries | **Never blindly retry** |
+| **XADD key * ...** | Generates new entry ID on repeat | **Never blindly retry** |
+| **Payment/order calling external API** | Can trigger duplicate external effects | Requires end-to-end idempotency |
 
-Ngay cả **SET key value EX 60** lặp lại cũng có thể **gia hạn TTL**, không hoàn toàn tương đương một lần ghi xét theo thời gian. “Lệnh có cùng trạng thái cuối” và “workflow an toàn để retry” không phải lúc nào cũng giống nhau.
+Even repeating **SET key value EX 60** can **extend the TTL**, which is not identical to a single write over time. "Command yields the same final value" and "workflow is safe to retry" are not always equivalent.
 
-## 8. Trạng thái WATCH và điều kiện giao dịch
+## 8. WATCH State and Transaction Preconditions
 
-**WATCH** cung cấp cơ chế optimistic concurrency control:
+**WATCH** provides optimistic concurrency control:
 
 ~~~redis
 WATCH key [key ...]
@@ -265,9 +265,9 @@ MULTI
 EXEC
 ~~~
 
-Nếu watched key bị thay đổi giữa WATCH và EXEC theo các quy tắc Redis, EXEC **bị hủy** và trả kết quả tương ứng, thường được client biểu diễn là nil/null.
+If a watched key is modified between WATCH and EXEC per Redis rules, EXEC **aborts** and returns the corresponding result, usually represented as nil/null by clients.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client A: WATCH lab:stock:sku-1
@@ -275,38 +275,38 @@ Client A: GET lab:stock:sku-1  -> 10
 Client B: DECR lab:stock:sku-1 -> 9
 Client A: MULTI
 Client A: SET lab:stock:sku-1 9
-Client A: EXEC -> nil (abort do WATCH conflict)
+Client A: EXEC -> nil (aborted due to WATCH conflict)
 ~~~
 
-Dữ liệu ví dụ giả định một connection riêng cho mỗi client. Client A phải **đọc lại giá trị và tính lại** dựa trên state mới, không gửi lại vô điều kiện con số 9 đã tính cũ.
+This example assumes a dedicated connection per client. Client A must **re-read and recompute** from the new state rather than unconditionally resending the stale computed 9.
 
-### 8.1. WATCH cũng phụ thuộc connection
+### 8.1. WATCH Also Depends on the Connection
 
-WATCH, MULTI và EXEC đều gắn với **cùng một connection**. Nếu mất connection trước EXEC, trạng thái WATCH/MULTI trên connection cũ không thể “tiếp tục” ở connection mới.
+WATCH, MULTI, and EXEC are all bound to **the same connection**. If the connection drops before EXEC, WATCH/MULTI state on the old connection cannot be "resumed" on a new connection.
 
-Trên connection mới, ứng dụng phải thiết lập WATCH, đọc lại dữ liệu, rồi tạo transaction mới. Không giữ giá trị đã đọc trước lỗi mạng và giả định điều kiện WATCH cũ còn hiệu lực.
+On a new connection, the application must establish WATCH, re-read data, and build a new transaction. Never carry over pre-disconnect reads assuming the old WATCH precondition still holds.
 
-### 8.2. WATCH không giải quyết EXEC_UNKNOWN
+### 8.2. WATCH Does Not Resolve EXEC_UNKNOWN
 
-Nếu client đã gửi EXEC và mất reply, có thể:
+If the client sent EXEC and lost the reply, any of these may have happened:
 
-- EXEC bị hủy vì conflict WATCH.
-- EXEC thực thi thành công.
-- EXEC chưa tới server.
+- EXEC aborted due to a WATCH conflict.
+- EXEC executed successfully.
+- EXEC never reached the server.
 
-Không có reply thì client chưa biết tình huống nào. **WATCH giảm lost update khi nhìn thấy kết quả**, nhưng không biến timeout sau EXEC thành bằng chứng transaction đã abort.
+Without a reply, the client does not know which occurred. **WATCH reduces lost updates when replies are observed**, yet does not turn a post-EXEC timeout into proof of transaction abort.
 
-### 8.3. Key expire và WATCH
+### 8.3. Key Expiration and WATCH
 
-Redis xem thay đổi của watched keys như tín hiệu có thể hủy transaction; những thay đổi do expiration/eviction cũng cần được xét theo semantics và phiên bản (từ Redis 6.0.9, expiration có thể làm WATCH abort). Không suy luận WATCH chỉ theo các lệnh SET do ứng dụng trực tiếp gửi.
+Redis treats changes to watched keys as signals that can abort a transaction; changes from expiration/eviction must also be considered per Redis semantics and version (from Redis 6.0.9 onward, expiration can abort WATCH). Do not reason about WATCH solely in terms of explicit `SET` commands sent by your application.
 
-## 9. Lỗi lúc QUEUED và lỗi lúc thực thi EXEC
+## 9. Errors at QUEUED Time vs. Errors During EXEC Execution
 
-Có hai nhóm lỗi rất khác:
+There are two very different error classes:
 
-### 9.1. Queue-time errors
+### 9.1. Queue-Time Errors
 
-Ví dụ một lệnh sai cú pháp hoặc arity trong transaction:
+Example of a command with invalid syntax or arity inside a transaction:
 
 ~~~redis
 MULTI
@@ -315,13 +315,13 @@ INCRBY lab:tx:counter
 EXEC
 ~~~
 
-Trong ví dụ, **INCRBY** thiếu đối số increment; server có thể trả lỗi ngay khi queue lệnh. Redis đánh dấu transaction không thể EXEC, và EXEC trả **EXECABORT** theo semantics tương ứng.
+Here **INCRBY** is missing its increment argument; the server can return an error immediately while queuing. Redis flags the transaction as unexecutable, and EXEC returns **EXECABORT** per standard semantics.
 
-**Trường hợp này không đồng nghĩa timeout.** Ứng dụng có phản hồi lỗi xác định từ Redis và không nên coi transaction đã ghi một phần vì queue-time error.
+**This is not equivalent to a timeout.** The application receives a definite error reply from Redis and should not suspect partial writes due to a queue-time error.
 
-### 9.2. Runtime errors trong EXEC
+### 9.2. Runtime Errors Inside EXEC
 
-Giả sử key counter có kiểu String, còn key bad có kiểu List:
+Suppose `counter` is a String while `bad` is a List:
 
 ~~~redis
 SET lab:tx:counter 0
@@ -333,28 +333,28 @@ INCR lab:tx:counter
 EXEC
 ~~~
 
-Hai lệnh INCR trên counter có thể thành công, trong khi INCR trên List lỗi WRONGTYPE ở giữa.
+Both `INCR`s on `counter` can succeed, while `INCR` on the List fails with `WRONGTYPE` in the middle.
 
-Kết quả EXEC là **mảng gồm kết quả từng lệnh**, trong đó có phần tử lỗi. Redis **không tự rollback** hai lần INCR thành công vì một lệnh khác thất bại.
+The `EXEC` reply is **an array of per-command results**, containing the error element. Redis **does not automatically roll back** the two successful `INCR`s because another command failed.
 
-### 9.3. Mất reply có thể che cả runtime error
+### 9.3. A Lost Reply Can Also Hide a Runtime Error
 
-Nếu connection rớt sau EXEC, client có thể không biết rằng một lệnh trong transaction đã lỗi. Do đó, một marker “đã gửi” hoặc “đã thấy EXEC bắt đầu” không đủ để chứng minh **mọi tác dụng phụ nghiệp vụ đều hoàn tất**.
+If the connection drops after EXEC, the client may not know that one command inside the transaction failed. Thus, a marker saying "sent" or "saw EXEC start" does not prove **all business side effects succeeded**.
 
-**Kiểm tra từng phần tử của EXEC reply** khi nhận được; khi không nhận được, cần đối soát hậu trạng thái và ràng buộc dữ liệu.
+**Inspect every element of the EXEC reply** when received; when unreceived, reconcile post-state and data invariants.
 
-## 10. Kịch bản tiền giả lập: chuyển điểm giữa hai tài khoản
+## 10. Simulated Money Scenario: Transferring Points Between Two Accounts
 
-Giả sử hai tài khoản điểm thưởng:
+Suppose two reward-point accounts:
 
 ~~~text
 wallet:A = 100
 wallet:B = 50
 
-Chuyển 10 điểm từ A sang B.
+Transfer 10 points from A to B.
 ~~~
 
-Một ví dụ chỉ để học MULTI/EXEC:
+An example strictly for learning MULTI/EXEC:
 
 ~~~redis
 MULTI
@@ -363,37 +363,37 @@ INCRBY wallet:B 10
 EXEC
 ~~~
 
-Nếu chạy một lần hợp lệ, trạng thái dự kiến:
+If run once validly, expected state:
 
 ~~~text
 wallet:A = 90
 wallet:B = 60
 ~~~
 
-Nhưng nếu EXEC đã chạy và mất reply rồi client **gửi lại**, trạng thái có thể thành:
+Yet if EXEC ran, the reply was lost, and the client **re-sent it**, the state becomes:
 
 ~~~text
 wallet:A = 80
 wallet:B = 70
 ~~~
 
-Hai tài khoản vẫn cân đối theo tổng số điểm, nhưng người dùng bị chuyển **20 thay vì 10**.
+Total points across both accounts still balance, yet the user transferred **20 instead of 10**.
 
-**Đây không phải thiết kế ví điện tử production.** Ví dụ không có kiểm tra số dư không âm, điều kiện cạnh tranh, idempotency, audit và transaction xuyên database. Tài khoản tiền tệ hoặc điểm có nghĩa vụ pháp lý cần nguồn sự thật có giao dịch và đối soát phù hợp.
+**This is not a production e-wallet design.** The example omits non-negative balance checks, concurrency conditions, idempotency, auditing, and cross-database transactions. Monetary or regulated point accounts require an authoritative transactional store and reconciliation.
 
-### 10.1. Chỉ GET sau timeout chưa đủ
+### 10.1. Just Calling GET After a Timeout Is Not Enough
 
-Nếu sau timeout, ứng dụng đọc A=90 và B=60, điều này **có thể** là dấu hiệu transaction đã chạy, nhưng còn những tác vụ khác đang thay đổi hai key. Trạng thái cuối không luôn xác định duy nhất transaction nào đã xảy ra.
+If after a timeout the application reads `A=90` and `B=60`, that **may** suggest the transaction ran, unless concurrent tasks also mutate those keys. Final state does not always uniquely identify which transaction happened.
 
-Ví dụ một lệnh khác chuyển ngược 10 điểm có thể che tác dụng của lần đầu. Chỉ so một giá trị counter hoặc hai số dư chưa chắc là bằng chứng mạnh về kết quả **của đúng request**.
+For instance, another command transferring 10 points back could mask the first transfer's effect. Simply comparing a counter value or two balances is rarely strong proof of **this specific request's** outcome.
 
-### 10.2. Cần định danh thao tác riêng
+### 10.2. A Dedicated Operation Identifier Is Needed
 
-Một giao dịch nghiệp vụ cần ID ổn định như **transferId=tx-1001**. Mọi lần retry phải sử dụng **cùng transferId**. Cần một dấu vết durable hoặc cơ chế kiểm tra nguyên tử theo transferId để không xử lý lần hai.
+A business operation requires a stable ID like **transferId=tx-1001**. Every retry must reuse **the same transferId**. A durable trail or atomic per-transferId check is needed to avoid processing twice.
 
-## 11. Mô hình trạng thái xử lý request có thể đối soát
+## 11. Reconcilable Request-State Model
 
-Với request ID **op-1001**, ứng dụng có thể mô hình hóa:
+For request ID **op-1001**, an application can model:
 
 ~~~text
 CREATED
@@ -415,82 +415,82 @@ SUBMITTING
               +--> NEEDS_MANUAL_REVIEW
 ~~~
 
-**UNKNOWN là trạng thái nghiệp vụ hợp lệ**, không phải lỗi lập trình cần che giấu bằng câu trả lời “thất bại”. Cần cho phép API/worker lưu nó và tái kiểm tra.
+**UNKNOWN is a valid business state**, not a programming bug to disguise by returning "failed." Allow APIs/workers to persist it and re-verify.
 
-### 11.1. Ba loại bằng chứng
+### 11.1. Three Forms of Evidence
 
-1. **Phản hồi EXEC đầy đủ**: chứng minh server đã xử lý transaction trên connection đó và cho biết kết quả từng lệnh.
-2. **Dấu vết xử lý theo operation ID**: cho biết request cụ thể đã được ghi nhận, nếu marker được ghi cùng cơ chế nguyên tử/idempotent với tác dụng phụ.
-3. **Sổ cái hoặc record ở database nguồn**: thường đáng tin cậy hơn cho nghiệp vụ cần chính xác xuyên hệ thống.
+1. **Complete EXEC reply**: proves the server processed the transaction on that connection and reveals each command's result.
+2. **Operation-ID processing trail**: proves the specific request was recorded, provided the marker was written atomically/idempotently with the side effect.
+3. **Ledger or record in a source database**: usually more reliable when cross-system precision is needed.
 
-Một dấu vết ghi riêng **sau** EXEC không phải bằng chứng đáng tin cậy nếu client có thể chết giữa EXEC và ghi marker. Một marker ghi **trước** tác dụng phụ cũng không chứng minh tác dụng phụ đã hoàn tất.
+A marker written separately **after** EXEC is unreliable if the client can crash between EXEC and writing the marker. A marker written **before** the side effect also fails to prove the side effect completed.
 
-### 11.2. Kiểm tra một lần không xóa được race
+### 11.2. A Single Check Cannot Eliminate Races
 
-Giả sử client timeout rồi GET marker nhưng không thấy. EXEC lần đầu có thể đang chờ xử lý hoặc phản hồi bị chậm; nếu gửi lại một transaction non-idempotent, hai lần có thể cùng chạy.
+Suppose a client times out, runs `GET marker`, and finds nothing. The first EXEC might still be queued or its reply delayed; resending a non-idempotent transaction can let both run.
 
-Vì vậy **“GET marker rồi retry nếu chưa có”** không an toàn nếu việc tạo marker và tác dụng phụ không được gắn bằng một ràng buộc nguyên tử/idempotent.
+Therefore **"GET marker then retry if missing"** is unsafe unless marker creation and the side effect are bound by an atomic/idempotent constraint.
 
-## 12. Thiết kế idempotency: một operation ID, một hiệu ứng
+## 12. Designing Idempotency: One Operation ID, One Effect
 
-**Idempotency** trong ngữ cảnh này nghĩa là nhiều lần gửi **cùng yêu cầu nghiệp vụ** phải không tạo nhiều tác dụng phụ.
+**Idempotency** in this context means submitting **the same business request** multiple times must not apply multiple side effects beyond the initial success.
 
-Hợp đồng tối thiểu:
+Minimum contract:
 
-- Mỗi request có **operationId** duy nhất trong một phạm vi xác định.
-- Retry giữ **nguyên operationId và tham số nghiệp vụ**.
-- Một operationId đã xử lý phải trả **kết quả nhất quán**, không thực hiện lại hiệu ứng.
-- Nếu cùng operationId nhưng payload khác, phải từ chối hoặc báo conflict.
-- Marker/dedup sống đủ lâu so với cửa sổ retry và yêu cầu pháp lý.
-- Mất reply phải được giải bằng **retry vào một điểm xử lý idempotent**, không phải chạy lại command thô.
+- Every request carries a unique **operationId** within a defined scope.
+- Retries preserve **the exact operationId and business parameters**.
+- An already-processed operationId returns **a consistent result** without reapplying effects.
+- Same operationId with a different payload must be rejected or flagged as a conflict.
+- Markers/dedup records outlive the retry window and regulatory retention needs.
+- Lost replies are resolved by **retrying into an idempotent handler**, not re-running raw commands.
 
-### 12.1. Idempotent state assignment
+### 12.1. Idempotent State Assignment
 
-Nếu thao tác là:
+If the operation is:
 
 ~~~redis
 SET profile:1001:status active
 ~~~
 
-gửi lại cùng SET thường dẫn đến giá trị cuối giống nhau. Tuy nhiên timestamp/TTL, event subscriber hoặc workflow khác có thể khiến đây chưa phải giao dịch nghiệp vụ idempotent hoàn chỉnh.
+resending the same `SET` typically produces the same final value. Even so, timestamps/TTLs, event subscribers, or downstream workflows can keep this from being a fully idempotent business transaction.
 
-### 12.2. Idempotent conditional creation
+### 12.2. Idempotent Conditional Creation
 
-Đối với một object chỉ được tạo một lần:
+For an object created at most once:
 
 ~~~redis
 SET order:1001:created 1 NX
 ~~~
 
-Nếu tạo lại cùng key, Redis có thể từ chối lần thứ hai. Đây là một kỹ thuật trạng thái đơn giản, nhưng **SET NX một marker riêng không đủ** nếu còn có thao tác ghi counter hoặc database diễn ra độc lập.
+If creation repeats on the same key, Redis can reject the second attempt. This is a simple state technique, yet **setting an NX marker alone is insufficient** if independent counter or database writes happen separately.
 
-### 12.3. Dùng operation ID làm khóa dedup
+### 12.3. Using Operation ID as a Dedup Key
 
 ~~~text
 dedup:{account42}:op-1001
 counter:{account42}:total
 ~~~
 
-Hash tag **{account42}** giúp hai key cùng slot nếu script/transaction multi-key trên Redis Cluster cần thực thi cùng nhau. Nhưng hash tag **không tự bảo đảm quyền tenant** và có thể gây hot shard nếu một tài khoản/cụm tài khoản có tải lớn.
+Hash tag **{account42}** puts both keys in the same slot if multi-key scripts/transactions in Redis Cluster must operate on them together. Still, hash tags **do not automatically enforce tenant authorization** and can create hot shards if one account/group carries heavy load.
 
-## 13. Ví dụ Lua thực thi idempotent trên Redis
+## 13. Lua Example for Idempotent Execution on Redis
 
-Một script có thể **kiểm tra marker và cập nhật counter** trong một lượt thực thi, để các request retry cùng operation ID không tăng counter lần hai ở điều kiện thông thường.
+A script can **check a marker and update a counter** in a single execution turn, so retries carrying the same operation ID do not increment the counter a second time under normal conditions.
 
-Ví dụ chỉ dành cho **counter thống kê trong môi trường test**, không phải giao dịch tiền:
+Example strictly for **test statistics counters**, not monetary transactions:
 
 ~~~lua
 -- KEYS[1]: dedup:{demo}:op-1001
 -- KEYS[2]: counter:{demo}:total
--- ARGV[1]: increment dạng số nguyên
--- ARGV[2]: TTL marker tính bằng giây
+-- ARGV[1]: integer increment
+-- ARGV[2]: marker TTL in seconds
 
 local oldResult = redis.call('GET', KEYS[1])
 if oldResult then
     return oldResult
 end
 
--- Kiểm tra type để hạn chế lỗi runtime giữa các bước ghi.
+-- Check type to reduce runtime errors mid-write.
 local counterType = redis.call('TYPE', KEYS[2]).ok
 if counterType ~= 'none' and counterType ~= 'string' then
     return redis.error_reply('counter key has wrong type')
@@ -501,22 +501,22 @@ redis.call('SET', KEYS[1], tostring(nextValue), 'EX', ARGV[2])
 return tostring(nextValue)
 ~~~
 
-Để chạy từ Redis CLI, có thể đặt nội dung script trong một lệnh EVAL có số key **2**. Không cần viết script ra file trong bài học này. Với Java, dùng API Redis scripting của client hoặc Redis Function phù hợp.
+To run from Redis CLI, put the script inside a single `EVAL` command with **2** keys. No separate script file is needed for this lesson. In Java, use your client's Redis scripting API or an appropriate Redis Function.
 
-**Cần hiểu đúng giới hạn của ví dụ:**
+**Understand this example's limits clearly:**
 
-1. Lua script giúp server thực hiện các lệnh liên tiếp **không xen lệnh client khác**; retry có cùng marker còn tồn tại sẽ trả kết quả trước.
-2. **Lua không có rollback**: nếu INCRBY đã thành công nhưng SET marker báo lỗi runtime (ví dụ OOM hoặc lỗi cấu hình), tác dụng phụ counter có thể đã xảy ra mà marker chưa được lưu. Muốn dùng production phải kiểm soát và kiểm thử mọi lỗi có thể có, thiết kế thao tác/nguồn sự thật tránh trạng thái partial.
-3. Nếu Redis failover làm mất một phần cập nhật đã phản hồi do replication/persistence, marker và counter có thể không phản ánh kết quả client từng thấy. Không coi script là durable exactly-once.
-4. **TTL marker** phải dài hơn thời hạn có thể retry trễ; hết TTL rồi retry có thể tăng counter lần nữa.
-5. **INCRBY** có thể lỗi với giá trị không hợp lệ, non-integer hoặc tràn signed 64 bit; phải validate trước và có chính sách lỗi.
-6. Với Redis Cluster, **cả hai KEYS phải nằm cùng hash slot**; không tham chiếu key không khai báo trong script.
+1. Lua lets the server execute commands consecutively **without other clients interleaving**; retries with a live marker return the prior result.
+2. **Lua has no rollback**: if `INCRBY` succeeds yet `SET marker` hits a runtime error (e.g., OOM or config error), the counter side effect may persist without the marker saved. Production code must prevent/test all possible errors and design operations/sources of truth to avoid partial states.
+3. If Redis failover loses an acknowledged update due to async replication/persistence, markers and counters may not match what the client observed. Never treat scripts as durable exactly-once.
+4. **Marker TTL** must exceed late-retry horizons; retrying after TTL expiry can increment again.
+5. **INCRBY** can fail on invalid values, non-integers, or signed 64-bit overflow; validate beforehand and define error handling.
+6. In Redis Cluster, **both KEYS must share the same hash slot**; never reference undeclared keys inside the script.
 
-Script thể hiện ý tưởng **server-side atomic check-and-write**, không phải một thiết kế sổ cái bền vững với mọi tình huống.
+The script demonstrates **server-side atomic check-and-write**, not an all-scenario durable ledger design.
 
-## 14. Redis WATCH + MULTI vẫn cần operation ID
+## 14. Redis WATCH + MULTI Still Needs an Operation ID
 
-Một cơ chế optimistic locking có thể kiểm tra marker trước khi ghi:
+An optimistic locking pattern can check a marker before writing:
 
 ~~~redis
 WATCH dedup:{demo}:op-1001 counter:{demo}:total
@@ -527,26 +527,26 @@ SET dedup:{demo}:op-1001 done
 EXEC
 ~~~
 
-Trong ứng dụng thực tế:
+In real applications:
 
-1. WATCH những key tham gia điều kiện.
-2. GET marker **trước MULTI**.
-3. Nếu marker đã tồn tại, UNWATCH và trả kết quả đã ghi.
-4. Nếu chưa có, xây transaction INCRBY và SET marker.
-5. Gọi EXEC và đọc kết quả; nếu WATCH conflict, đọc lại và thử theo chiến lược.
-6. Nếu EXEC_UNKNOWN, **không retry transaction INCRBY thuần túy**; bắt đầu lại quy trình WATCH/kiểm tra marker trên connection mới.
+1. WATCH all keys participating in the condition.
+2. GET the marker **before MULTI**.
+3. If the marker exists, UNWATCH and return the recorded result.
+4. If absent, build the transaction with INCRBY and SET marker.
+5. Call EXEC and inspect replies; on WATCH conflict, re-read and retry per policy.
+6. On `EXEC_UNKNOWN`, **never retry a plain INCRBY transaction**; restart the WATCH/marker-check flow on a fresh connection.
 
-**Hạn chế:** WATCH bảo vệ optimistic concurrency trên primary khi connection còn sống, nhưng không tự giải quyết failover, mất phản hồi và runtime error bên trong EXEC. Khi giá trị counter sai kiểu hoặc OOM dẫn đến lỗi ở một lệnh, transaction có thể ghi partial như đã nêu.
+**Limitations:** WATCH protects optimistic concurrency on a live primary, yet does not automatically solve failover, lost replies, or runtime errors inside EXEC. If a wrong-type counter or OOM errors one command, the transaction can still apply partial writes as noted earlier.
 
-### 14.1. Không sử dụng connection pool sai cách
+### 14.1. Do Not Misuse Connection Pools
 
-WATCH, MULTI và EXEC phải nằm trên **cùng một physical connection**. Nếu Java lấy connection A cho WATCH, connection B cho GET/MULTI và connection C cho EXEC, logic concurrency không hoạt động như ý.
+WATCH, MULTI, and EXEC must stay on **the same physical connection**. If Java grabs connection A for WATCH, connection B for GET/MULTI, and connection C for EXEC, concurrency control breaks.
 
-Trên Spring Data Redis, cần dùng **SessionCallback** hoặc cơ chế callback/connection binding tương ứng, không gọi các lệnh rời rạc qua template rồi mặc định pool giữ nguyên connection cho mọi request.
+In Spring Data Redis, use **SessionCallback** or equivalent connection-binding callbacks rather than calling disconnected template methods and assuming the pool pins the connection across requests.
 
-## 15. Khi cần database transaction và transactional outbox
+## 15. When Database Transactions and Transactional Outboxes Are Needed
 
-Với nghiệp vụ thanh toán, đơn hàng, hạn mức tài chính hoặc điểm thưởng quan trọng, một cách thiết kế an toàn hơn là dùng **database nguồn sự thật** có ràng buộc duy nhất theo operation ID:
+For payments, orders, financial limits, or critical reward points, a safer architecture uses an **authoritative database** with a unique constraint on operation ID:
 
 ~~~sql
 CREATE TABLE processed_operation (
@@ -557,37 +557,37 @@ CREATE TABLE processed_operation (
 );
 ~~~
 
-Một transaction ở database có thể:
+One database transaction can:
 
-1. Insert operation ID (unique).
-2. Kiểm tra payload hash để từ chối trùng ID nhưng khác nội dung.
-3. Thực hiện chuyển tiền/cập nhật trạng thái nghiệp vụ.
-4. Ghi kết quả và event vào outbox trong cùng database transaction.
-5. Commit; lần retry cùng ID đọc kết quả đã lưu.
+1. Insert the operation ID (unique).
+2. Verify `payload_hash` to reject ID reuse with different content.
+3. Apply the transfer/business state update.
+4. Write the result and event to an outbox table in the same database transaction.
+5. Commit; retries with the same ID return the stored outcome.
 
-Một publisher đọc outbox có thể cập nhật Redis cache/Stream qua cơ chế retry và dedup. Khi Redis EXEC_UNKNOWN, database vẫn có record của tác dụng nghiệp vụ chính, nên việc đối soát có nền tảng rõ ràng hơn.
+An outbox publisher updates the Redis cache/Stream using retries and deduplication. When Redis encounters `EXEC_UNKNOWN`, the database still holds the authoritative record of the primary business effect, giving reconciliation a solid foundation.
 
-### 15.1. Đừng gọi đây là transaction xuyên Redis và SQL
+### 15.1. Do Not Call This a Cross-Redis-and-SQL Transaction
 
-MULTI/EXEC không tạo atomic transaction giữa Redis và PostgreSQL/MySQL. Một workflow:
+MULTI/EXEC does not create an atomic transaction across Redis and PostgreSQL/MySQL. Either of these workflows can happen:
 
 ~~~text
 Redis EXEC success
 Database COMMIT fails
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 Database COMMIT success
 Redis EXEC reply lost
 ~~~
 
-đều có thể xảy ra. Cần **outbox, saga, reconciliation hoặc idempotent consumers** tùy mục tiêu, không gọi MULTI/EXEC là giao dịch phân tán.
+You need **outboxes, sagas, reconciliation, or idempotent consumers** depending on requirements—never label MULTI/EXEC a distributed transaction.
 
-## 16. Java/Lettuce: phân biệt kết quả EXEC và lỗi mạng
+## 16. Java/Lettuce: Distinguishing EXEC Outcomes and Network Errors
 
-Ví dụ Java 17+ sử dụng Lettuce với Redis standalone local. Đây là minh họa cho vấn đề **EXEC_UNKNOWN**, không phải mã triển khai ví điện tử.
+Java 17+ example using Lettuce with local standalone Redis. This illustrates **`EXEC_UNKNOWN`**, not production e-wallet code.
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -610,14 +610,14 @@ public final class TransactionExample {
             commands.multi();
             commands.incrby("lab:tx:counter", 1);
 
-            // Đánh dấu trước khi gọi EXEC: lỗi sau điểm này
-            // không được tự coi là transaction chưa chạy.
+            // Mark right before calling EXEC: errors after this point
+            // must not be assumed to mean the transaction did not run.
             execAttempted = true;
             TransactionResult result = commands.exec();
             System.out.println("EXEC result: " + result);
 
-            // Ứng dụng thật cần kiểm tra transaction discarded
-            // và từng phần tử lỗi trong EXEC reply.
+            // Real apps must check transaction discarded state
+            // and every error element inside the EXEC reply.
         } catch (RedisConnectionException |
                  RedisCommandTimeoutException ex) {
             if (execAttempted) {
@@ -629,7 +629,7 @@ public final class TransactionExample {
                     "Disconnected before application called EXEC"
                 );
             }
-            // Không tự chạy lại incrementForDemo().
+            // Do not blindly re-invoke incrementForDemo().
         } finally {
             client.shutdown();
         }
@@ -637,20 +637,20 @@ public final class TransactionExample {
 }
 ~~~
 
-**Những điểm cần chú ý:**
+**Important points:**
 
-- Redis client có thể tự buffer/reconnect hoặc có cấu hình retry riêng. Biến **execAttempted** chỉ minh họa ý định ở tầng ứng dụng, **không phải bằng chứng giao thức tuyệt đối**.
-- Nếu execAttempted đã true mà gặp timeout/connection loss, coi kết quả là **UNKNOWN**.
-- Trong MULTI, phản hồi QUEUED không được hiểu là giá trị mới của INCRBY.
-- Khi EXEC trả mảng kết quả, phải kiểm tra **từng phần tử**; một runtime error không được rollback tự động.
-- Không dùng cùng connection transaction cho nhiều thread độc lập nếu driver không bảo đảm isolation ngữ nghĩa mong muốn.
-- URI localhost chỉ dùng môi trường lab; production cần authentication, TLS, timeout, pooling và Redis Cluster config tương ứng.
+- Redis clients may auto-buffer/reconnect or have their own retry settings. The **`execAttempted` flag** illustrates application-layer intent, **not absolute protocol proof**.
+- If `execAttempted` is true and a timeout/connection loss happens, treat the outcome as **UNKNOWN**.
+- Inside MULTI, a `QUEUED` reply must never be treated as the new `INCRBY` value.
+- When `EXEC` returns a result list, inspect **every element**; a runtime error is not automatically rolled back.
+- Never share the same transaction connection across independent threads unless the driver guarantees your desired isolation semantics.
+- The localhost URI is for lab use only; production needs auth, TLS, timeouts, pooling, and appropriate Redis Cluster config.
 
-### 16.1. Spring Data Redis và SessionCallback
+### 16.1. Spring Data Redis and SessionCallback
 
-Với **RedisTemplate/StringRedisTemplate**, Redis transaction cần đảm bảo các lệnh chạy trên cùng connection. **SessionCallback** là một cơ chế để ghép MULTI, thao tác và EXEC trong cùng session.
+With **`RedisTemplate`/`StringRedisTemplate`**, Redis transactions must keep commands on the same connection. **`SessionCallback`** is one mechanism to group MULTI, operations, and EXEC inside one session.
 
-Nếu code chỉ:
+If code simply runs:
 
 ~~~java
 redisTemplate.multi();
@@ -658,77 +658,77 @@ redisTemplate.opsForValue().increment("lab:tx:counter");
 redisTemplate.exec();
 ~~~
 
-qua các lời gọi tách rời mà không có cách binding connection thích hợp, hành vi phụ thuộc cấu hình transaction support/connection của Spring Data Redis; không nên mặc định chúng dùng đúng một connection.
+as disconnected calls without proper connection binding, behavior depends on Spring Data Redis transaction support/connection configuration; do not assume they share a single connection.
 
-**Không retry Spring transaction callback chứa INCRBY nếu callback đã tới EXEC và mất phản hồi.** Cần một lớp service có operation ID/idempotency và trạng thái UNKNOWN thay vì một retry interceptor chung cho mọi RedisException.
+**Do not retry a Spring transaction callback containing INCRBY if it already reached EXEC and lost the reply.** Build a service layer with operation IDs/idempotency and UNKNOWN state rather than a blanket retry interceptor on every `RedisException`.
 
-### 16.2. Command timeout và HTTP deadline
+### 16.2. Command Timeouts and HTTP Deadlines
 
-Ví dụ HTTP gateway đặt timeout 1 giây, Redis client timeout 2 giây, còn request được hủy sau 1 giây. Redis có thể vẫn xử lý transaction sau khi HTTP client đã đóng kết nối.
+Suppose an HTTP gateway sets a 1-second timeout while the Redis client timeout is 2 seconds, and the request is canceled at 1 second. Redis may still process the transaction after the HTTP client has closed its connection.
 
-Một thiết kế hợp lý cần:
+A sound design needs:
 
-- Deadline rõ từ HTTP đến Redis và database.
-- Trạng thái pending/unknown có thể tra cứu bằng operation ID.
-- Không gửi lại operation non-idempotent vì client HTTP đã retry.
-- Ghi log theo correlation ID, transaction ID và stage gửi EXEC.
-- Metrics cho tỷ lệ timeout và kết quả reconciliation.
+- Clear deadlines propagated from HTTP down to Redis and databases.
+- Pending/unknown status lookup by operation ID.
+- Never re-sending non-idempotent operations just because the HTTP client retried.
+- Logging correlation ID, transaction ID, and EXEC dispatch stage.
+- Metrics tracking timeout rates and reconciliation outcomes.
 
-## 17. Automatic retry, reconnect và command replay
+## 17. Automatic Retry, Reconnect, and Command Replay
 
-Nhiều thư viện Redis có cơ chế **auto-reconnect**, queue command khi mất mạng, hoặc tự retry trong một số điều kiện. Cấu hình này hữu ích với GET/SET đơn giản, nhưng có thể gây khó hiểu khi kết hợp MULTI/EXEC.
+Many Redis libraries offer **auto-reconnect**, offline command queuing, or automatic retries under certain conditions. While helpful for simple GET/SET, these features can cause surprises with MULTI/EXEC.
 
-### 17.1. Không giả định reconnect giữ transaction
+### 17.1. Never Assume Reconnect Preserves a Transaction
 
-Transaction state nằm trên Redis connection cũ. Sau reconnect, một connection mới không tự kế thừa hàng đợi MULTI hay WATCH trước đó. Nếu driver phát lại một phần lệnh hoặc application tự tiếp tục từ giữa workflow mà không thiết kế lại toàn bộ transaction, có thể nhận lỗi hoặc thay đổi ngữ nghĩa.
+Transaction state lives on the old Redis connection. After reconnecting, a fresh connection does not automatically inherit the prior MULTI queue or WATCH state. If the driver replays partial commands or the application resumes mid-workflow without rebuilding the whole transaction, errors or altered semantics can occur.
 
-Phải xem cơ chế replay/offline queue của **phiên bản client đang dùng**, không suy ra từ tên tùy chọn “autoReconnect=true” rằng MULTI/EXEC sẽ an toàn.
+Inspect the replay/offline-queue mechanics of **your exact client version** instead of assuming `autoReconnect=true` makes MULTI/EXEC safe.
 
-### 17.2. Retry ở hai tầng có thể nhân đôi
+### 17.2. Stacked Retries Across Layers Multiply Effects
 
-Ví dụ:
+Example:
 
 ~~~text
-HTTP client retry do timeout
+HTTP client retries on timeout
   ->
-API service retry do Redis exception
+API service retries on Redis exception
   ->
-Redis driver retry do reconnect
+Redis driver retries on reconnect
 ~~~
 
-Nếu cả ba tầng đều lặp một transaction chứa INCRBY mà không chia sẻ operation ID và dedup đúng cách, tác dụng phụ có thể xảy ra nhiều lần.
+If all three layers repeat a transaction containing INCRBY without sharing an operation ID and proper dedup, side effects can trigger multiple times.
 
-Nên đặt **retry policy theo ngữ nghĩa thao tác**, không chỉ theo exception:
+Define **retry policies by operation semantics**, not solely by exception type:
 
-- Retry đọc idempotent với giới hạn và backoff.
-- Retry write idempotent khi đã xét TTL/version và tác dụng phụ phụ trợ.
-- Với write non-idempotent, chỉ retry qua **endpoint idempotent** có thể đối soát.
-- Không retry vô hạn khi Redis/SQL đang quá tải.
+- Retry idempotent reads with bounds and backoff.
+- Retry idempotent writes after checking TTL/version and auxiliary side effects.
+- For non-idempotent writes, retry only via **idempotent endpoints** that can reconcile.
+- Never retry endlessly when Redis/SQL is overloaded.
 
-### 17.3. Connection pool phải loại bỏ state hỏng
+### 17.3. Connection Pools Must Evict Corrupted State
 
-Nếu một connection đang trong MULTI rồi request Java lỗi trước EXEC, không được trả connection ấy về pool như một connection sạch nếu transaction chưa được DISCARD hoặc connection chưa được reset đúng cách.
+If a connection is in MULTI and Java throws an exception before EXEC, never return that connection to the pool as clean unless the transaction was DISCARDed or the connection was properly reset.
 
-Trên connection **còn sống**, **DISCARD** được dùng để bỏ các lệnh đang QUEUED và kết thúc transaction chưa EXEC:
+On a **live** connection, **`DISCARD`** drops QUEUED commands and ends an un-EXECed transaction:
 
 ~~~redis
 DISCARD
 ~~~
 
-Nếu connection đã chết, tạo connection mới; không cố DISCARD để “hủy EXEC đang chạy” trên Redis.
+If the connection is dead, open a fresh one; never try sending DISCARD to "cancel an already-running EXEC" on Redis.
 
-## 18. Redis Cluster và hash slot của transaction
+## 18. Redis Cluster and Transaction Hash Slots
 
-Redis Cluster phân bố key theo **hash slot**. Transaction thao tác nhiều key phải tuân thủ giới hạn multi-key/same-slot của topology Redis Cluster đang chạy.
+Redis Cluster partitions keys by **hash slot**. Multi-key transactions must obey the multi-key/same-slot constraints of your Redis Cluster topology.
 
-Ví dụ hai key có thể không cùng slot:
+Two keys not guaranteed to share a slot:
 
 ~~~text
 wallet:accountA
 wallet:accountB
 ~~~
 
-Khi cần multi-key transaction và Redis Cluster, dùng hash tag có chủ đích:
+When a multi-key transaction in Redis Cluster is needed, design explicit hash tags:
 
 ~~~text
 wallet:{group42}:accountA
@@ -736,153 +736,153 @@ wallet:{group42}:accountB
 dedup:{group42}:op-1001
 ~~~
 
-Tất cả key chứa **{group42}** được định tuyến về cùng slot. Nhưng điều này có thể tạo hot slot khi nhóm có lưu lượng rất lớn.
+All keys containing **{group42}** route to the same slot. Note this can create a hot slot if a group receives heavy traffic.
 
-### 18.1. CROSSSLOT không đồng nghĩa EXEC_UNKNOWN
+### 18.1. CROSSSLOT Is Not EXEC_UNKNOWN
 
-Nếu client nhận lỗi **CROSSSLOT** rõ ràng trước khi thực thi, đây là lỗi xác định về routing/key placement. Không nên trộn nó vào cùng trạng thái “Redis đã chạy nhưng mất reply”.
+If a client receives an explicit **CROSSSLOT** error before execution, that is a deterministic routing/key-placement failure. Do not lump it into "Redis may have run it and lost the reply."
 
-Tuy nhiên, nếu connection rớt và không nhận được bất kỳ reply nào sau khi đã cố gửi EXEC, **không thể suy ra chỉ vì cấu hình Cluster có vẻ đúng rằng transaction chắc chắn thành công**.
+However, if the connection drops and yields zero reply after attempting to send EXEC, **never infer from seemingly valid Cluster config that the transaction definitely succeeded**.
 
-### 18.2. Failover giữa transaction và reply
+### 18.2. Failover Between Transaction and Reply
 
-Trong Redis Cluster/Sentinel, primary có thể fail ngay quanh thời điểm EXEC:
+In Redis Cluster/Sentinel, a primary can fail right around EXEC:
 
 ~~~text
-Primary A nhận EXEC và xử lý
-A chưa replicate đủ sang replica B
-A mất kết nối / bị thay vai trò
-B trở thành primary
-Client reconnect tới B
+Primary A receives EXEC and processes it
+A has not replicated enough to replica B
+A loses connection / loses role
+B becomes primary
+Client reconnects to B
 ~~~
 
-Dữ liệu phía B có thể chưa chứa cập nhật cuối đã được A xử lý, tùy replication/persistence. **Một lệnh nguyên tử trên một primary không phải giao dịch consensus có durability tuyệt đối.**
+Data on B may lack the final update A processed, depending on replication/persistence. **An atomic command on one primary is not a consensus transaction with absolute durability.**
 
-## 19. WAIT, WAITAOF và giới hạn durability
+## 19. WAIT, WAITAOF, and Durability Limits
 
-Một số lệnh hỗ trợ quan sát mức độ sao chép/lưu bền sau thao tác ghi:
+Certain commands help observe replication/persistence progress after writes:
 
-- **WAIT** chờ một số replica xác nhận đã nhận các write trước đó từ connection, theo semantics Redis.
-- **WAITAOF** trên các phiên bản hỗ trợ (ví dụ Redis 7.2+) có thể chờ mức xác nhận ghi bền AOF ở local/replica theo tham số.
+- **WAIT** waits for a number of replicas to acknowledge receiving prior writes on the connection, per Redis semantics.
+- **WAITAOF** on supported versions (e.g., Redis 7.2+) waits for local/replica AOF durability acknowledgments per arguments.
 
-Nhưng cần nắm giới hạn:
+Understand the limits:
 
-1. **WAIT không biến Redis replication bất đồng bộ thành strong consistency** và không bảo đảm write không bị mất ở mọi kịch bản failover.
-2. WAITAOF và AOF fsync tăng mức bảo đảm persistence theo cấu hình, **không tự giải quyết exactly-once nghiệp vụ**.
-3. Nếu EXEC reply đã mất, client có thể không biết transaction đã chạy; gọi WAIT từ **connection mới** không phải cách thần kỳ xác nhận hiệu ứng của connection cũ.
-4. Những lệnh wait có timeout và điều kiện trả về cần kiểm tra riêng; số lượng replica đáp ứng không phải bằng chứng giao dịch SQL ngoài Redis đã commit.
-5. Không đặt WAIT/WAITAOF tùy tiện vào bên trong MULTI rồi kỳ vọng chúng cung cấp cùng semantics chờ như khi gọi bên ngoài theo tài liệu.
+1. **WAIT does not turn asynchronous Redis replication into strong consistency** and does not guarantee zero write loss in every failover scenario.
+2. WAITAOF and AOF fsync improve persistence per config, **without automatically providing business exactly-once**.
+3. If an EXEC reply was lost, the client may not know whether the transaction ran; calling WAIT on a **new connection** does not magically confirm the old connection's effects.
+4. Wait commands have timeouts and return semantics to inspect separately; replica acknowledgment counts do not prove external SQL transactions committed.
+5. Do not stick WAIT/WAITAOF inside MULTI arbitrarily expecting identical waiting semantics as when called outside per documentation.
 
-**Độ bền dữ liệu** và **khả năng xác định kết quả của một lần gửi request** là hai bài toán liên quan nhưng khác nhau.
+**Data durability** and **determining the outcome of one request submission** are two related yet distinct problems.
 
-## 20. Fault injection để kiểm thử EXEC_UNKNOWN
+## 20. Fault Injection to Test EXEC_UNKNOWN
 
-Không cần sự cố production mới kiểm tra được hành vi này. Trong một môi trường lab, có thể dùng network proxy, chaos testing hoặc một client kiểm thử chủ động đóng kết nối tại các thời điểm được xác định.
+You do not need a production outage to test this behavior. In a lab environment, use a network proxy, chaos testing, or a test client that intentionally closes connections at defined points.
 
-### 20.1. Ba điểm cắt
+### 20.1. Three Cut Points
 
 ~~~mermaid
 flowchart TD
     A["MULTI"] --> B["QUEUED commands"]
-    B --> C{"Điểm cắt?"}
-    C -->|Trước khi gửi EXEC| D["Known: chưa thực thi queued commands"]
-    C -->|Đang gửi EXEC| E["UNKNOWN"]
-    C -->|Sau khi Redis chạy EXEC, trước khi nhận reply| F["UNKNOWN từ phía client"]
+    B --> C{"Cut point?"}
+    C -->|Before sending EXEC| D["Known: queued commands did not execute"]
+    C -->|While sending EXEC| E["UNKNOWN"]
+    C -->|After Redis runs EXEC, before reply received| F["UNKNOWN from client perspective"]
     E --> G["Reconcile / idempotent retry"]
     F --> G
 ~~~
 
-Kịch bản kiểm thử:
+Test scenarios:
 
-| Case | Fault injection | Điều cần kiểm tra |
+| Case | Fault Injection | What to Verify |
 | --- | --- | --- |
-| **C1** | Đóng connection sau QUEUED, chắc chắn trước EXEC | Counter không tăng từ transaction ấy |
-| **C2** | Ngắt kết nối đúng lúc gửi EXEC | Client ghi UNKNOWN, không retry mù |
-| **C3** | Proxy bỏ phản hồi EXEC sau khi server xử lý | Counter tăng đúng một lần; ứng dụng ghi UNKNOWN rồi đối soát |
-| **C4** | WATCH conflict được phản hồi | EXEC abort, ứng dụng đọc/tính lại |
-| **C5** | Runtime WRONGTYPE trong EXEC | Không giả định rollback tất cả lệnh |
-| **C6** | Replica failover quanh EXEC | Chạy reconciliation theo nguồn sự thật |
-| **C7** | HTTP timeout rồi client retry cùng operationId | Không nhân đôi tác dụng phụ nếu handler idempotent |
-| **C8** | Retry sau khi dedup marker hết TTL | Kiểm tra rủi ro trùng do cửa sổ dedup quá ngắn |
+| **C1** | Close connection after QUEUED, definitely before EXEC | Counter does not increment from that transaction |
+| **C2** | Drop connection right while sending EXEC | Client records UNKNOWN; no blind retry |
+| **C3** | Proxy drops EXEC reply after server processed it | Counter increments once; app records UNKNOWN and reconciles |
+| **C4** | WATCH conflict reply arrives | EXEC aborts; app re-reads and recomputes |
+| **C5** | Runtime WRONGTYPE inside EXEC | Do not assume all commands rolled back |
+| **C6** | Replica failover around EXEC | Run reconciliation against source of truth |
+| **C7** | HTTP timeout then client retries same operationId | No duplicate side effects if handler is idempotent |
+| **C8** | Retry after dedup marker TTL expires | Check duplication risk from too-short dedup window |
 
-**Không cố gây failover hoặc đóng mạng production để minh họa.** Thử nghiệm nên dùng môi trường staging cách ly, dữ liệu giả lập và có khả năng reset.
+**Never provoke failovers or drop production networks for demonstrations.** Run tests in an isolated staging environment with synthetic data and reset capability.
 
-### 20.2. Assertion đúng không chỉ là “có response”
+### 20.2. Proper Assertions Go Beyond "Got a Response"
 
-Một test cần kiểm tra:
+A test should verify:
 
-- Counter hoặc số dư sau mỗi case.
-- Số lần operation ID được ghi nhận.
-- Số event phát sinh với cùng business ID.
-- Trạng thái API trả SUCCESS/FAILED/UNKNOWN phù hợp bằng chứng.
-- Việc retry cùng operation ID trả kết quả nhất quán.
-- Không có kết nối transaction hỏng bị trả về pool.
-- Metrics/tài liệu vận hành thể hiện các unknown chưa được reconcile.
+- Counter or balance after each case.
+- Number of times the operation ID was recorded.
+- Number of events emitted for the same business ID.
+- API status returning SUCCESS/FAILED/UNKNOWN matching evidence.
+- Retrying with the same operation ID returns a consistent outcome.
+- No broken transaction connections are returned to the pool.
+- Operational metrics/records reflect unreconciled unknowns.
 
-## 21. Runbook khi ứng dụng gặp timeout quanh EXEC
+## 21. Runbook When an Application Hits Timeouts Around EXEC
 
-Trường hợp production trả lỗi mạng sau khi cố gửi EXEC, thực hiện quy trình:
+When production returns network errors after attempting EXEC, follow this procedure:
 
-### Bước 1 — Xác định phạm vi
+### Step 1 — Scope the Incident
 
-Ghi nhận:
+Record:
 
-- Operation ID và loại tác vụ.
-- Những key/command nằm trong transaction.
-- Stage đã gửi MULTI, queued commands hay EXEC.
-- Lỗi mạng/timeout và Redis node/slot liên quan.
-- Client version, cấu hình retry, pooling, reconnect.
-- Có WATCH hay không.
-- Connection đã được đóng/reset chưa.
+- Operation ID and task type.
+- Keys/commands included in the transaction.
+- Stage reached: MULTI sent, commands queued, or EXEC sent.
+- Network/timeout error and Redis node/slot involved.
+- Client version, retry config, pooling, reconnect settings.
+- Whether WATCH was used.
+- Whether the connection was closed/reset.
 
-Không ghi secret, token hoặc payload nhạy cảm không cần thiết vào log.
+Do not log secrets, tokens, or unnecessary sensitive payloads.
 
-### Bước 2 — Phân loại kết quả
+### Step 2 — Classify the Outcome
 
-- Nếu **chắc chắn EXEC chưa gửi** → NOT_SUBMITTED.
-- Nếu **nhận EXECABORT hoặc WATCH nil rõ ràng** → transaction bị hủy theo ngữ nghĩa tương ứng.
-- Nếu **nhận EXEC đầy đủ** → kiểm tra từng kết quả lệnh.
-- Nếu **đã cố gửi EXEC nhưng mất reply** → EXEC_UNKNOWN.
+- If **EXEC was definitely not sent** → NOT_SUBMITTED.
+- If **explicit EXECABORT or WATCH nil received** → transaction aborted per respective semantics.
+- If **complete EXEC received** → inspect each command result.
+- If **attempted EXEC but lost reply** → EXEC_UNKNOWN.
 
-### Bước 3 — Chặn retry non-idempotent
+### Step 3 — Halt Non-Idempotent Retries
 
-Tắt hoặc giới hạn retry tự động của workflow chứa INCRBY/LPUSH/XADD và các tác dụng phụ không lặp lại an toàn. Không sửa bằng cách “thêm sleep rồi thử lại” nếu chưa có dedup hoặc đối soát.
+Disable or cap automatic retries for workflows containing `INCRBY`/`LPUSH`/`XADD` and non-idempotent side effects. Never "fix" by adding a sleep and retrying without deduplication or reconciliation.
 
-### Bước 4 — Đối soát theo operation ID
+### Step 4 — Reconcile by Operation ID
 
-Ưu tiên kiểm tra record/dấu vết có ràng buộc nguyên tử hoặc database nguồn. Nếu chỉ có counter tổng, cần thận trọng vì những tác vụ đồng thời có thể làm mất khả năng xác định riêng request.
+Prefer checking atomically bound markers/records or the authoritative database. If only an aggregate counter exists, proceed carefully because concurrent tasks can obscure whether your specific request ran.
 
-### Bước 5 — Phục hồi có kiểm soát
+### Step 5 — Recover Under Control
 
-- Nếu đã commit: trả kết quả cũ, không thực thi lại.
-- Nếu chắc chắn chưa commit: chỉ gửi qua đường xử lý idempotent.
-- Nếu vẫn bất định: giữ UNKNOWN/NEEDS_REVIEW, không tự đoán.
-- Nếu có lỗi runtime partial: xử lý reconciliation/compensation theo nghiệp vụ.
+- If already committed: return the prior outcome without re-executing.
+- If confirmed uncommitted: resubmit only through an idempotent handler.
+- If still indeterminate: keep UNKNOWN/NEEDS_REVIEW; never guess.
+- If partial runtime error occurred: run business-level reconciliation/compensation.
 
-### Bước 6 — Ngăn tái phát
+### Step 6 — Prevent Recurrence
 
-Bổ sung operationId/idempotency, cấu hình timeout phù hợp, connection binding, thử fault injection, cảnh báo và quy trình rollback/bù trừ. Xem xét chuyển nguồn sự thật quan trọng sang database transaction/outbox.
+Add operationId/idempotency, align timeouts, fix connection binding, add fault-injection tests, alerting, and rollback/compensation workflows. Consider moving critical sources of truth into database transactions/outboxes.
 
-## 22. Metrics, logging và quan sát kết nối
+## 22. Metrics, Logging, and Connection Observability
 
-Một số metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **redis_exec_attempt_total** | Số lần ứng dụng cố gửi EXEC |
-| **redis_exec_completed_total** | Số phản hồi EXEC đầy đủ đã nhận |
-| **redis_exec_unknown_total** | Lần gửi không có kết quả xác định |
-| **redis_exec_watch_abort_total** | Xung đột WATCH có phản hồi xác định |
-| **redis_transaction_runtime_error_total** | EXEC trả kết quả lệnh lỗi |
-| **redis_reconciliation_pending** | Operation đang chờ đối soát |
-| **redis_reconciliation_age_seconds** | Tuổi của request UNKNOWN lâu nhất |
-| **idempotency_duplicate_suppressed_total** | Số retry trùng đã được chặn |
-| **redis_connection_reset_total** | Tần suất connection reset |
-| **redis_failover_events_total** | Số sự kiện thay đổi primary |
+| **redis_exec_attempt_total** | Number of times the app attempted to send EXEC |
+| **redis_exec_completed_total** | Complete EXEC replies received |
+| **redis_exec_unknown_total** | Submissions lacking a definite outcome |
+| **redis_exec_watch_abort_total** | WATCH conflicts with confirmed abort reply |
+| **redis_transaction_runtime_error_total** | EXEC replies containing command errors |
+| **redis_reconciliation_pending** | Operations awaiting reconciliation |
+| **redis_reconciliation_age_seconds** | Age of oldest UNKNOWN request |
+| **idempotency_duplicate_suppressed_total** | Duplicate retries blocked |
+| **redis_connection_reset_total** | Connection reset frequency |
+| **redis_failover_events_total** | Primary role-change events |
 
-Những metric này là **gợi ý tên metric phía ứng dụng**, không phải Redis tự cung cấp nguyên các tên đó.
+These are **suggested application-side metric names**, not built-in Redis metrics.
 
-Các lệnh Redis phục vụ quan sát hạ tầng:
+Redis commands for infrastructure observability:
 
 ~~~bash
 redis-cli INFO clients
@@ -892,17 +892,17 @@ redis-cli INFO persistence
 redis-cli SLOWLOG GET 10
 ~~~
 
-**SLOWLOG không phải nhật ký lịch sử transaction hoàn chỉnh** và không chứng minh một EXEC không có trong SLOWLOG là chưa chạy. Không dùng MONITOR lâu dài trên production chỉ để tìm một request ID vì overhead và nguy cơ lộ dữ liệu.
+**SLOWLOG is not a complete transaction history log**, and an EXEC missing from SLOWLOG does not prove it never ran. Never run MONITOR long-term in production just to trace a single request ID due to overhead and data-exposure risks.
 
-Ghi log ở Java theo correlationId/operationId và stage gửi lệnh; nhưng **log “sending EXEC” không chứng minh EXEC đã được Redis xử lý**.
+Log in Java with correlationId/operationId and command-send stage; remember **"sending EXEC" in a log does not prove Redis processed EXEC**.
 
-## 23. Bài thực hành Redis CLI
+## 23. Redis CLI Practice Labs
 
-Tất cả bài tập chỉ dùng local/staging và prefix **lab:tx:**. Không thử với tiền thật, đơn hàng production hoặc Redis primary đang phục vụ khách hàng.
+All exercises use local/staging instances only and the prefix **lab:tx:**. Never test with real money, production orders, or customer-facing Redis primaries.
 
-### Bài 1 — Chứng minh QUEUED chưa ghi
+### Exercise 1 — Proving QUEUED Has Not Written
 
-Mở hai terminal redis-cli kết nối cùng Redis.
+Open two `redis-cli` terminals connected to the same Redis instance.
 
 Terminal A:
 
@@ -917,15 +917,15 @@ Terminal B:
 GET lab:tx:counter
 ~~~
 
-Đảm bảo biết giá trị trước thí nghiệm. Quan sát Terminal B chưa thấy phần tăng 10. Terminal A gọi:
+Know the initial value beforehand. Observe Terminal B does not yet see the +10 increment. Terminal A runs:
 
 ~~~redis
 DISCARD
 ~~~
 
-Kiểm tra lại: lệnh INCRBY đang QUEUED không được thực thi.
+Check again: the QUEUED `INCRBY` never executed.
 
-### Bài 2 — EXEC trả nhiều kết quả
+### Exercise 2 — EXEC Returning Multiple Results
 
 ~~~redis
 MULTI
@@ -934,9 +934,9 @@ INCRBY lab:tx:events 1
 EXEC
 ~~~
 
-Ghi lại hai giá trị nhận trong reply. Giải thích vì sao QUEUED không phải các giá trị đếm thật.
+Note the two values returned in the reply. Explain why `QUEUED` was not the real count.
 
-### Bài 3 — WATCH conflict
+### Exercise 3 — WATCH Conflict
 
 Client A:
 
@@ -945,11 +945,11 @@ WATCH lab:tx:stock
 GET lab:tx:stock
 ~~~
 
-Client B thay đổi key bằng INCR/SET phù hợp kiểu nguồn. Client A tiếp tục MULTI, SET giá trị, EXEC. Kiểm tra kết quả abort do WATCH và viết lại quy trình đọc/tính trên connection mới.
+Client B mutates the key using an `INCR`/`SET` matching the key type. Client A proceeds with MULTI, SET value, EXEC. Inspect the WATCH abort result and rewrite the read/compute flow on a fresh connection.
 
-### Bài 4 — Runtime error không rollback
+### Exercise 4 — Runtime Errors Do Not Roll Back
 
-Trên Redis test, tạo một String và một List:
+On test Redis, create one String and one List:
 
 ~~~redis
 SET lab:tx:good 0
@@ -961,24 +961,24 @@ INCR lab:tx:good
 EXEC
 ~~~
 
-Kiểm tra giá trị **lab:tx:good**. Vì sao một lệnh sai kiểu ở giữa không tự đảo ngược các lệnh khác?
+Inspect **lab:tx:good**. Why didn't a wrong-type command in the middle undo the other commands?
 
-### Bài 5 — Thử mất kết nối trước EXEC
+### Exercise 5 — Simulating Disconnect Before EXEC
 
-Trong một client test có kiểm soát, sau khi nhận QUEUED thì đóng connection **mà chưa phát EXEC**. Kết nối lại và đọc counter. Giải thích vì sao queued commands đã bị bỏ khi connection cũ đóng.
+In a controlled test client, after receiving `QUEUED`, close the connection **without sending EXEC**. Reconnect and read the counter. Explain why queued commands were dropped when the old connection closed.
 
-### Bài 6 — Mất reply sau EXEC
+### Exercise 6 — Lost Reply After EXEC
 
-Dùng proxy test có thể chặn phản hồi server sau khi EXEC được xử lý. Gửi transaction tăng counter rồi làm mất reply. Kiểm tra:
+Use a test proxy able to drop server replies after EXEC is processed. Send a counter-incrementing transaction and drop the reply. Check:
 
-1. Java client nhận exception gì?
-2. Counter có tăng không?
-3. Nếu tự gửi lại INCRBY, điều gì xảy ra?
-4. Trạng thái ứng dụng nên đặt SUCCESS, FAILED hay UNKNOWN trước đối soát?
+1. Which exception does the Java client receive?
+2. Did the counter increment?
+3. If `INCRBY` is resent, what happens?
+4. Should application state be SUCCESS, FAILED, or UNKNOWN before reconciliation?
 
-### Bài 7 — Idempotency với operation ID
+### Exercise 7 — Idempotency with Operation ID
 
-Thiết kế một endpoint nhận:
+Design an endpoint accepting:
 
 ~~~json
 {
@@ -988,46 +988,46 @@ Thiết kế một endpoint nhận:
 }
 ~~~
 
-Gửi cùng payload hai lần, có fault injection sau lần đầu. Kết quả mong muốn là counter chỉ tăng **một lần** theo operationId. Xác định marker, thời hạn dedup, rủi ro script runtime error và nơi lưu nguồn sự thật nếu nghiệp vụ quan trọng.
+Send the exact same payload twice, injecting a fault after the first call. The goal is for the counter to increase **once** per operationId. Specify the marker, dedup retention, script runtime error risks, and authoritative store for critical business data.
 
-### Bài 8 — HTTP retry và Redis driver retry
+### Exercise 8 — HTTP Retries and Redis Driver Retries
 
-Một client HTTP gửi yêu cầu rồi timeout. API tự retry 2 lần; Redis driver cũng có auto-reconnect. Hãy vẽ timeline và đánh dấu những trường hợp một operation có thể bị thực thi nhiều lần khi không có idempotency.
+An HTTP client sends a request and times out. The API retries twice; the Redis driver also has auto-reconnect enabled. Draw a timeline marking cases where a single operation can execute multiple times without idempotency.
 
-### Bài 9 — Redis Cluster
+### Exercise 9 — Redis Cluster
 
-Giả sử MULTI dùng hai key **wallet:A** và **wallet:B** trên Cluster. Giải thích khả năng CROSSSLOT, thử thiết kế key có hash tag chung và nêu rủi ro hot slot khi đặt tất cả account vào một slot.
+Suppose MULTI touches **wallet:A** and **wallet:B** in Cluster. Explain the `CROSSSLOT` possibility, design keys with a shared hash tag, and state the hot-slot risk of forcing every account into one slot.
 
-### Bài 10 — Chọn source of truth
+### Exercise 10 — Choosing a Source of Truth
 
-Thiết kế một hệ thống điểm thưởng với database quan hệ và Redis cache. Viết luồng xử lý dùng unique operation ID, database transaction, outbox, Redis update idempotent, reconciliation và metric UNKNOWN. Giải thích vì sao MULTI/EXEC không đủ để đảm bảo một khoản điểm chỉ được ghi một lần xuyên cả Redis và database.
+Design a reward-points system using a relational database and Redis cache. Write the processing flow using unique operation IDs, database transactions, outbox, idempotent Redis updates, reconciliation, and an UNKNOWN metric. Explain why MULTI/EXEC alone cannot guarantee a point credit applies only once across both Redis and the database.
 
-## 24. Câu hỏi tự đánh giá
+## 24. Self-Assessment Questions
 
-1. Redis thực thi những lệnh đang QUEUED vào thời điểm nào?
-2. Tại sao nhận QUEUED không có nghĩa counter đã tăng?
-3. Nếu client chắc chắn chưa gửi EXEC, các lệnh queued sẽ ra sao khi connection đóng?
-4. Nếu đã gửi EXEC rồi timeout, vì sao không thể mặc định transaction thất bại?
-5. TCP socket write hoàn thành có chứng minh Redis đã thực thi EXEC không?
-6. Một phản hồi EXEC đầy đủ khác trạng thái durable trong database hoặc replica như thế nào?
-7. Redis MULTI/EXEC có rollback mọi lệnh nếu một lệnh runtime báo WRONGTYPE không?
-8. Queue-time error và runtime error trong EXEC khác nhau ra sao?
-9. Khi WATCH conflict và EXEC trả nil, đó là trường hợp unknown hay đã biết abort?
-10. WATCH có tự duy trì trên connection mới sau reconnect không?
-11. Vì sao WATCH không loại bỏ sự bất định khi reply EXEC bị mất?
-12. Lặp lại INCRBY, LPUSH hoặc XADD * có thể gây hậu quả gì?
-13. Lặp lại SET value cố định có luôn hoàn toàn idempotent về TTL và workflow không?
-14. Vì sao đọc counter sau timeout chưa chắc xác định được request nào đã tăng?
-15. Operation ID phải được xử lý thế nào giữa các lần retry?
-16. Vì sao GET marker riêng rồi retry nếu marker chưa có vẫn có race?
-17. Lua script có rollback những lệnh đã thành công nếu một lệnh sau bị lỗi không?
-18. Dấu vết dedup hết TTL ảnh hưởng đến một retry rất muộn như thế nào?
-19. Khi nào cần database unique constraint và transactional outbox?
-20. Vì sao Spring Data Redis cần giữ cùng connection cho WATCH/MULTI/EXEC?
-21. Redis Cluster có ràng buộc gì khi transaction nhiều key?
-22. WAIT/WAITAOF có giải quyết hoàn toàn EXEC_UNKNOWN không?
-23. Vì sao hủy HTTP request hoặc Java Future không hủy chắc chắn EXEC trên server?
-24. Runbook nên trả trạng thái gì khi không có bằng chứng transaction đã thành công hay thất bại?
-25. Test fault injection phải kiểm tra chỉ HTTP response hay cả trạng thái dữ liệu và operation ID?
+1. At what moment does Redis execute QUEUED commands?
+2. Why does receiving QUEUED not mean a counter has incremented?
+3. If a client definitely has not sent EXEC, what happens to queued commands when the connection closes?
+4. If EXEC was sent and timed out, why can't you assume the transaction failed?
+5. Does completing a TCP socket write prove Redis executed EXEC?
+6. How does a complete EXEC reply differ from durable state in a database or replica?
+7. Does Redis MULTI/EXEC roll back all commands if one command raises WRONGTYPE at runtime?
+8. How do queue-time errors and runtime errors in EXEC differ?
+9. When WATCH conflicts and EXEC returns nil, is that an unknown outcome or a confirmed abort?
+10. Does WATCH automatically persist across a new connection after reconnect?
+11. Why doesn't WATCH eliminate uncertainty when an EXEC reply is lost?
+12. What consequences can repeating `INCRBY`, `LPUSH`, or `XADD *` cause?
+13. Is repeating `SET` with a fixed value always completely idempotent regarding TTL and workflows?
+14. Why isn't reading a counter after a timeout always enough to prove which request incremented it?
+15. How must an operation ID be handled across retries?
+16. Why does checking `GET marker` separately and retrying if missing still have a race condition?
+17. Does a Lua script roll back previously succeeded commands if a later command errors?
+18. How does an expiring dedup marker TTL affect a very late retry?
+19. When are database unique constraints and transactional outboxes required?
+20. Why must Spring Data Redis keep the same connection for WATCH/MULTI/EXEC?
+21. What constraints does Redis Cluster impose on multi-key transactions?
+22. Do `WAIT`/`WAITAOF` completely solve `EXEC_UNKNOWN`?
+23. Why doesn't canceling an HTTP request or Java Future guarantee canceling EXEC on the server?
+24. What status should the runbook return when there is no proof whether a transaction succeeded or failed?
+25. Should fault-injection tests verify only HTTP responses, or also data state and operation IDs?
 
-**Điểm cần nhớ:** Redis **MULTI/EXEC** cung cấp cách thực thi những lệnh đã QUEUED theo transaction, nhưng **mất kết nối sau khi cố gửi EXEC tạo ra kết quả bất định** nếu client không nhận phản hồi. **Timeout không phải rollback và retry không phải vô hại**. Hãy phân biệt rõ **chưa gửi EXEC**, **EXEC bị hủy có phản hồi**, **EXEC hoàn tất có reply** và **EXEC_UNKNOWN**; dùng **idempotency theo operation ID, đối soát, nguồn dữ liệu bền vững và fault injection** để tránh nhân đôi tác dụng phụ. Với Java, Redis Cluster hoặc hệ thống nhiều bước, việc bảo vệ connection, hash slot, replication và persistence cũng quan trọng như bản thân transaction.
+**Points to remember:** Redis **MULTI/EXEC** executes QUEUED commands transactionally, yet **disconnecting after attempting to send EXEC yields an indeterminate outcome** if the client receives no reply. **A timeout is not a rollback, and a retry is not harmless.** Clearly distinguish **EXEC not sent**, **EXEC aborted with reply**, **EXEC completed with reply**, and **EXEC_UNKNOWN**; apply **operation-ID idempotency, reconciliation, durable data sources, and fault injection** to prevent duplicated side effects. With Java, Redis Cluster, or multi-step workflows, protecting connections, hash slots, replication, and persistence is just as critical as the transaction itself.

@@ -1,25 +1,25 @@
-# Quản lý plugin thống nhất qua Settings và Version Catalog trong Gradle
+# Unified Plugin Management via Settings and Version Catalog in Gradle
 
-## 1. Bài toán: vì sao nhiều module dễ dùng lệch plugin?
+## 1. The Problem: Why Do Multi-Module Builds Easily Drift on Plugin Versions?
 
-Một Gradle multi-project thường có các subproject `:app`, `:lib`, `:integration-test`. Mỗi module có thể khai báo plugin Kotlin, Java, Android, formatter, code quality, publishing hoặc test tooling. Khi mỗi `build.gradle(.kts)` tự ghi plugin ID, version và repositories, những vấn đề sau dễ xuất hiện:
+A Gradle multi-project build typically has subprojects such as `:app`, `:lib`, and `:integration-test`. Each module may declare Kotlin, Java, Android, formatter, code quality, publishing, or test tooling plugins. When every `build.gradle(.kts)` writes its own plugin IDs, versions, and repositories, the following problems easily emerge:
 
-- `:app` dùng phiên bản plugin A khác `:lib`; build có thể lỗi API hoặc classloader khi plugin cùng loại được tải nhiều lần.
-- Một developer thêm `mavenCentral()` vào project repositories rồi nghĩ nó cũng giúp Gradle tìm plugin trong `plugins { }`.
-- Plugin vừa đổi version trong một module, các module khác không được nâng cùng, khiến CI và local có hành vi khác nhau.
-- Một plugin nội bộ chỉ được publish ở Maven repository doanh nghiệp, nhưng `plugins { }` vẫn tìm trong Gradle Plugin Portal.
-- Người dùng gọi `alias(libs.plugins.somePlugin)` trong `settings.gradle.kts` rồi gặp lỗi vì version catalog **không dùng trực tiếp để khai báo settings plugins**.
-- Root project khai báo plugin với `apply false` nhưng ai đó cho rằng nó đã tự áp dụng cho mọi subproject.
-- Build dùng đồng thời `pluginManagement.plugins` và version catalog cho cùng plugin mà không có chính sách “nguồn phiên bản chuẩn”.
+- `:app` uses a different version of plugin A than `:lib`; the build can fail with API or classloader errors when plugins of the same kind are loaded multiple times.
+- A developer adds `mavenCentral()` to project repositories thinking it also helps Gradle find plugins in `plugins { }`.
+- A plugin version is updated in one module, while other modules are not upgraded together, causing CI and local behavior to diverge.
+- An internal plugin is only published to an enterprise Maven repository, yet `plugins { }` still looks in the Gradle Plugin Portal.
+- A user calls `alias(libs.plugins.somePlugin)` in `settings.gradle.kts` and hits an error because version catalogs **cannot be used directly to declare settings plugins**.
+- The root project declares a plugin with `apply false`, and someone assumes it has already been applied to all subprojects.
+- The build uses both `pluginManagement.plugins` and a version catalog for the same plugin without a "single authoritative version source" policy.
 
-Gradle có hai cơ chế bổ sung nhau:
+Gradle has two complementary mechanisms:
 
-1. **`pluginManagement { }` trong `settings.gradle(.kts)`**: quản lý **cách tìm plugin**, **phiên bản mặc định khi request chưa ghi version**, luật ánh xạ plugin marker/implementation và plugin build logic.
-2. **`gradle/libs.versions.toml`** (version catalog): quản lý **alias + plugin ID + version** dùng lại trong `plugins { alias(libs.plugins...) }` của các **project build scripts**.
+1. **`pluginManagement { }` in `settings.gradle(.kts)`**: manages **where plugins are found**, **default versions when requests omit a version**, marker/implementation mapping rules, and plugin build logic.
+2. **`gradle/libs.versions.toml`** (version catalog): manages **alias + plugin ID + version** reused inside `plugins { alias(libs.plugins...) }` of **project build scripts**.
 
-Bài học sẽ tạo một multi-project Gradle chạy trên Java 17, áp dụng plugin Spotless thống nhất tại hai project qua một version catalog, rồi chỉ ra cách viết thay thế bằng `pluginManagement.plugins`. Bạn sẽ biết chọn một nguồn version nhất quán thay vì cấu hình trùng lặp.
+This lesson builds a Gradle multi-project running on Java 17, applies the Spotless plugin uniformly across two projects through a single version catalog, and shows the alternative way using `pluginManagement.plugins`. You will learn to pick one consistent version source rather than duplicating configuration.
 
-## 2. Mô hình tổng thể và ranh giới trách nhiệm
+## 2. Overall Model and Responsibility Boundaries
 
 ```text
                    settings.gradle.kts
@@ -34,32 +34,33 @@ Bài học sẽ tạo một multi-project Gradle chạy trên Java 17, áp dụn
           |                                |
           v                                v
        plugins { }                     dependencies { }
-  trong build.gradle.kts           trong build.gradle.kts
+  in build.gradle.kts              in build.gradle.kts
           |                                |
           v                                v
-   id(...) hoặc alias(...)          implementation(libs.xxx)
+   id(...) or alias(...)           implementation(libs.xxx)
           |                                |
           v                                v
-  Gradle tải và áp dụng plugin      Gradle resolve thư viện
+  Gradle fetches and applies       Gradle resolves libraries
+          plugin
 ```
 
-**Ba thứ không được nhầm:**
+**Three things never to confuse:**
 
-| Thành phần | Vai trò | Ví dụ | Không đảm nhiệm |
+| Component | Role | Examples | Does Not Handle |
 | --- | --- | --- | --- |
-| `pluginManagement.repositories` | Nơi Gradle tìm **plugin markers và implementations** cho `plugins { }` | `gradlePluginPortal()`, Maven nội bộ | Không tự cấu hình repositories cho `implementation(...)` |
-| `dependencyResolutionManagement.repositories` | Nơi Gradle tìm **project libraries/modules** | `mavenCentral()`, Maven nội bộ | Không thay thế plugin repositories |
-| `gradle/libs.versions.toml`, `[plugins]` | Danh mục tên alias → plugin ID/version | `spotless = { id = "...", version.ref = "spotless" }` | Không tự download/apply plugin, không tự là policy bắt buộc mọi module |
+| `pluginManagement.repositories` | Where Gradle looks for **plugin markers and implementations** for `plugins { }` | `gradlePluginPortal()`, internal Maven | Does not configure repositories for `implementation(...)` |
+| `dependencyResolutionManagement.repositories` | Where Gradle looks for **project libraries/modules** | `mavenCentral()`, internal Maven | Does not replace plugin repositories |
+| `gradle/libs.versions.toml`, `[plugins]` | Catalog of alias names → plugin ID/version | `spotless = { id = "...", version.ref = "spotless" }` | Does not download/apply plugins itself; does not enforce policy across modules alone |
 
-Ngoài ra `buildscript.repositories` dành cho **legacy buildscript classpath**. Một build có thể có cả ba tập repositories trong các tình huống khác nhau; thêm dependency repository vào settings không đồng nghĩa đã cấu hình plugin portal, và ngược lại.
+Additionally, `buildscript.repositories` is for the **legacy buildscript classpath**. A build can have all three sets of repositories in different contexts; adding a dependency repository to settings does not mean the plugin portal is configured, and vice versa.
 
-**Thứ tự pha:** Gradle xử lý settings sớm hơn project build scripts. `pluginManagement` phải là **block đầu tiên** trong `settings.gradle(.kts)`. Điều này giải thích vì sao nó có thể chi phối plugin resolution của các subprojects, nhưng không thể đơn giản sử dụng mọi accessor sinh sau khi settings/configuration đã tiến hành.
+**Phase ordering:** Gradle processes settings earlier than project build scripts. `pluginManagement` must be the **first block** in `settings.gradle(.kts)`. This explains why it can govern plugin resolution for subprojects, while not being able to casually use accessors generated after settings/configuration proceeds.
 
-## 3. Hai chiến lược thống nhất version plugin
+## 3. Two Strategies for Unifying Plugin Versions
 
-### Chiến lược A — Version catalog là nguồn version cho project plugins
+### Strategy A — Version Catalog as the Version Source for Project Plugins
 
-Trong `gradle/libs.versions.toml`:
+In `gradle/libs.versions.toml`:
 
 ```toml
 [versions]
@@ -69,7 +70,7 @@ spotless = "8.11.0"
 spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 ```
 
-Trong `build.gradle.kts` của mỗi project:
+In each project's `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -77,13 +78,13 @@ plugins {
 }
 ```
 
-Các project có cùng accessors và cùng requested version. `settings.gradle.kts` chỉ cần cấu hình **plugin repositories**, không cần khai báo lại version `spotless` tại `pluginManagement.plugins`.
+Projects share the same accessors and requested version. `settings.gradle.kts` only needs to configure **plugin repositories**, without redeclaring the `spotless` version in `pluginManagement.plugins`.
 
-Ưu điểm: TOML rõ ràng, dễ review nâng version, tập trung danh sách plugin và library, IDE hỗ trợ type-safe accessors. Hạn chế: alias chỉ dùng ở **project build scripts** theo phạm vi version catalog, không dùng trực tiếp trong settings file hay settings plugin. Một included build hoặc `buildSrc` là build riêng, cần setup catalog riêng nếu muốn dùng lại.
+Pros: clean TOML, easy to review version bumps, centralizes plugin and library lists, IDE supports type-safe accessors. Cons: aliases only work in **project build scripts** within the version catalog's scope, not directly in settings files or settings plugins. An included build or `buildSrc` is a separate build and needs its own catalog setup if reusing it.
 
-### Chiến lược B — `pluginManagement.plugins` cung cấp version mặc định
+### Strategy B — `pluginManagement.plugins` Supplies Default Versions
 
-Trong `settings.gradle.kts`:
+In `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -96,7 +97,7 @@ pluginManagement {
 }
 ```
 
-Trong `build.gradle.kts` của mỗi subproject:
+In each subproject's `build.gradle.kts`:
 
 ```kotlin
 plugins {
@@ -104,23 +105,23 @@ plugins {
 }
 ```
 
-Khi project request plugin ID **không ghi version**, `pluginManagement.plugins` cung cấp version mặc định. Gradle không áp dụng plugin vào project chỉ vì bạn khai báo default ở settings; từng project vẫn phải request/apply nó.
+When a project requests a plugin ID **without specifying a version**, `pluginManagement.plugins` supplies the default version. Gradle does not apply the plugin to a project merely because you declared a default in settings; each project must still request/apply it.
 
-Ưu điểm: cấu hình version sớm ngay ở settings; có thể lấy version từ Gradle properties theo cơ chế settings; không cần catalog plugin alias. Hạn chế: không có type-safe catalog alias, và developer có thể vẫn khai báo version tường minh làm phát sinh nhiều nguồn version cần kiểm soát.
+Pros: configures versions early right in settings; can read versions from Gradle properties using settings mechanisms; needs no catalog plugin aliases. Cons: no type-safe catalog aliases, and developers can still declare explicit versions, creating multiple version sources to police.
 
-**Không nên phối hai chiến lược cho cùng plugin mà không có quy tắc.** `alias(libs.plugins.spotless)` mang version từ TOML; default ở `pluginManagement.plugins` dành cho **request không có version**. Chúng không tự “đồng bộ hai chiều”. Chọn một nguồn version rõ ràng cho từng loại plugin rồi review ngoại lệ.
+**Do not mix both strategies for the same plugin without clear rules.** `alias(libs.plugins.spotless)` brings its version from TOML; defaults in `pluginManagement.plugins` apply to **unversioned requests**. They do not "two-way sync" automatically. Pick one clear version source per plugin category and review exceptions.
 
-### 3.1. Nếu chọn version từ `gradle.properties`
+### 3.1. Choosing the Version from `gradle.properties`
 
-Ví dụ **thay thế riêng** cho chiến lược B, khi đội muốn thay version theo một Gradle property:
+A **standalone alternative** for Strategy B, when a team wants to vary a version via a Gradle property:
 
 ```properties
-# gradle.properties ở root:
+# gradle.properties at root:
 spotlessPluginVersion=8.11.0
 ```
 
 ```kotlin
-// settings.gradle.kts — đây là toàn bộ block pluginManagement của phương án B.
+// settings.gradle.kts — complete pluginManagement block for option B.
 pluginManagement {
     val spotlessVersion = providers.gradleProperty("spotlessPluginVersion").get()
 
@@ -133,21 +134,21 @@ pluginManagement {
 }
 ```
 
-`pluginManagement.plugins` không có hạn chế cú pháp giống như `plugins { }` ở project. Do đó settings có thể tính ra version từ property và gán cho plugin default. Giá trị **phải tồn tại**; nếu thiếu `spotlessPluginVersion`, `get()` báo lỗi cấu hình sớm. Đây là lựa chọn có chủ đích, không phải cách tự động lấy `libs.versions.spotless` vào settings.
+`pluginManagement.plugins` does not share the same syntax restrictions as `plugins { }` in projects. Thus settings can evaluate a version from a property and assign it as a plugin default. The value **must exist**; if `spotlessPluginVersion` is missing, `.get()` fails configuration early. This is an intentional choice, not an automatic way to pull `libs.versions.spotless` into settings.
 
-## 4. Demo hoàn chỉnh: multi-project Java 17 và một plugin catalog chung
+## 4. Complete Demo: Multi-Project Java 17 and a Shared Plugin Catalog
 
-Chúng ta dùng **Spotless** ID `com.diffplug.spotless`, phiên bản `8.11.0` có trên Gradle Plugin Portal, để minh họa một plugin **ngoài Gradle core**. Dự án gồm `:app` và `:lib`, mỗi project dùng cùng alias `libs.plugins.spotless`. Một external Java library nhỏ cho thấy catalog có thể quản lý cả dependencies.
+We use **Spotless** ID `com.diffplug.spotless`, version `8.11.0` on the Gradle Plugin Portal, to illustrate a plugin **outside Gradle core**. The project has `:app` and `:lib`, each using the same `libs.plugins.spotless` alias. A small external Java library shows the catalog can manage dependencies as well.
 
-**Yêu cầu:**
+**Requirements:**
 
-- Gradle Wrapper đủ mới để chạy Spotless 8.x và tương thích với JDK của project; kiểm tra compatibility của Gradle/Spotless khi tạo project thật.
-- JDK 17 sẵn có để chạy Java toolchain 17; nếu thiếu cần cấu hình toolchain provisioning được hỗ trợ.
-- Lần resolve đầu cần truy cập Gradle Plugin Portal và Maven Central hoặc mirror đã có đầy đủ artifacts/metadata.
+- Gradle Wrapper recent enough for Spotless 8.x and compatible with the project's JDK; check Gradle/Spotless compatibility when creating real projects.
+- JDK 17 available for Java toolchain 17; if missing, configure supported toolchain provisioning.
+- Initial resolution requires access to the Gradle Plugin Portal and Maven Central or a mirror containing complete artifacts/metadata.
 
-Dùng Gradle Wrapper đã có trong repository, hoặc cài Gradle tạm để chạy `gradle wrapper` một lần rồi commit đủ các file Wrapper. Không thay `./gradlew` bằng bản Gradle global khi dự án đã pin Wrapper.
+Use the Gradle Wrapper present in the repository, or temporarily install Gradle to run `gradle wrapper` once and commit all Wrapper files. Do not replace `./gradlew` with a global Gradle installation once a project pins the Wrapper.
 
-### 4.1. Cấu trúc
+### 4.1. Structure
 
 ```text
 central-plugins-demo/
@@ -168,9 +169,9 @@ central-plugins-demo/
     └── src/main/java/example/lib/Greeting.java
 ```
 
-Đây là một **Gradle multi-project build duy nhất**. Không tạo `settings.gradle.kts` riêng cho `app` hay `lib`. Root là nơi chứa `gradle/libs.versions.toml`, được Gradle import tự động thành catalog `libs`.
+This is a **single Gradle multi-project build**. Do not create separate `settings.gradle.kts` files for `app` or `lib`. Root holds `gradle/libs.versions.toml`, which Gradle automatically imports as the `libs` catalog.
 
-### 4.2. `settings.gradle.kts` — hai repository domains khác nhau
+### 4.2. `settings.gradle.kts` — Two Separate Repository Domains
 
 ```kotlin
 pluginManagement {
@@ -190,17 +191,17 @@ rootProject.name = "central-plugins-demo"
 include(":app", ":lib")
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `pluginManagement` là block đầu tiên. `gradlePluginPortal()` phục vụ **plugin ID → marker/implementation** của Spotless.
-- `dependencyResolutionManagement` phục vụ dependencies của application/library, không phải plugin markers.
-- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` làm Gradle báo lỗi nếu build scripts/plugins cố khai báo project-level repository không được cho phép. Đây là cách **thực thi chính sách** repositories tập trung; ở cấu hình mặc định `PREFER_PROJECT`, project repositories có thể được ưu tiên.
-- `include(":app", ":lib")` khai báo đúng hai subprojects.
-- Trong demo không có block `pluginManagement.plugins` vì **version plugin do catalog** cung cấp; tránh khai báo trùng `8.11.0`.
+- `pluginManagement` is the first block. `gradlePluginPortal()` serves Spotless **plugin ID → marker/implementation**.
+- `dependencyResolutionManagement` serves application/library dependencies, not plugin markers.
+- `RepositoriesMode.FAIL_ON_PROJECT_REPOS` causes Gradle to fail if build scripts/plugins try to declare unapproved project-level repositories. This **enforces** centralized repository policy; under the default `PREFER_PROJECT`, project repositories can take precedence.
+- `include(":app", ":lib")` declares the two subprojects.
+- The demo omits `pluginManagement.plugins` because the **plugin version comes from the catalog**; avoid duplicating `8.11.0`.
 
-Nếu tổ chức dùng mirror/plugin repository nội bộ, `pluginManagement.repositories` có thể đổi sang approved URL và credentials. **Chỉ thêm mirror nếu nó thật sự lưu plugin marker cùng implementation/artifacts**; project `mavenCentral()` không “cứu” plugin resolution thất bại.
+If an organization uses an internal mirror/plugin repository, `pluginManagement.repositories` can switch to approved URLs and credentials. **Only add a mirror if it actually stores plugin markers along with implementations/artifacts**; project `mavenCentral()` will not "rescue" failed plugin resolution.
 
-### 4.3. `gradle/libs.versions.toml` — nguồn version/alias
+### 4.3. `gradle/libs.versions.toml` — Source of Versions/Aliases
 
 ```toml
 [versions]
@@ -214,14 +215,14 @@ spotless = { id = "com.diffplug.spotless", version.ref = "spotless" }
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "commonsLang3" }
 ```
 
-**Hai loại aliases khác nhau:**
+**Two different kinds of aliases:**
 
-- `libs.plugins.spotless` là **plugin alias**, chỉ dùng tại `plugins { alias(...) }` trong project build scripts. Nó chứa plugin ID và requested version `8.11.0`.
-- `libs.commons.lang3` là **library alias**, dùng trong `dependencies { implementation(...) }`. Dấu gạch nối trong alias `commons-lang3` tạo accessor theo subgroup `commons.lang3`.
+- `libs.plugins.spotless` is a **plugin alias**, used only in `plugins { alias(...) }` inside project build scripts. It carries the plugin ID and requested version `8.11.0`.
+- `libs.commons.lang3` is a **library alias**, used in `dependencies { implementation(...) }`. Hyphens in alias `commons-lang3` generate a subgrouped accessor `commons.lang3`.
 
-`libs.versions.toml` được tự động import nếu nằm đúng đường dẫn và tên trong root `gradle/`; **không cần tạo thêm** `versionCatalogs.create("libs").from(files("gradle/libs.versions.toml"))` cho đúng file mặc định. Nếu catalog nằm nơi khác hoặc từ published artifact thì phải cấu hình import rõ ràng.
+`libs.versions.toml` is automatically imported when placed at the exact path and filename inside root `gradle/`; **do not additionally declare** `versionCatalogs.create("libs").from(files("gradle/libs.versions.toml"))` for this default file. Only configure explicit imports if a catalog lives elsewhere or comes from a published artifact.
 
-**Phiên bản của catalog chỉ là requested version.** Nó không bảo đảm artifact bytes chính xác, không tự cố định transitive dependencies và không có nghĩa dependency locking/verification đã bật.
+**Catalog versions are only requested versions.** They do not verify exact artifact bytes, automatically pin transitive dependencies, or mean dependency locking/verification is enabled.
 
 ### 4.4. Root `build.gradle.kts` — `apply false`
 
@@ -231,9 +232,9 @@ plugins {
 }
 ```
 
-Dòng này **đăng ký/yêu cầu plugin ở root plugin classpath nhưng không áp dụng Spotless vào root project**. `apply false` có ích cho multi-project dùng chung external plugin; root không tự có những task/mô hình do plugin đó tạo ra chỉ vì request `apply false`. Các subproject vẫn phải tự apply.
+This line **registers/requests the plugin on the root plugin classpath without applying Spotless to the root project**. `apply false` is useful for multi-project builds sharing external plugins; root does not receive that plugin's tasks/model from an `apply false` request alone. Subprojects must still apply it themselves.
 
-Điều quan trọng: root `apply false` là **tùy chọn** khi các subprojects đã dùng cùng catalog alias. Không phải có nó thì Gradle mới có thể đọc `libs.plugins.spotless` từ `app` và `lib`. Tránh thêm `apply false` cho core plugin `java`/`application` vì core plugins vốn có sẵn và không cần pin version như external plugins.
+Importantly: root `apply false` is **optional** when subprojects already use the same catalog alias. It is not required for Gradle to read `libs.plugins.spotless` from `app` and `lib`. Avoid adding `apply false` to core plugins `java`/`application`, since core plugins are bundled and need no version pinning like external plugins.
 
 ### 4.5. `lib/build.gradle.kts`
 
@@ -262,9 +263,9 @@ spotless {
 }
 ```
 
-Plugin `java-library` là **Gradle core plugin**, nên không cần version catalog entry. `spotless` là external plugin, được áp dụng **thực sự** ở `:lib` qua alias.
+`java-library` is a **Gradle core plugin**, so it needs no version catalog entry. `spotless` is an external plugin, **actually applied** in `:lib` via its alias.
 
-`trimTrailingWhitespace()` và `endWithNewline()` là hai quy tắc formatting minh họa để `spotlessCheck` có gì để kiểm tra; project thật có thể chọn công cụ formatter thống nhất theo chính sách. `java.toolchain.languageVersion` chọn Java 17 cho compilation, không thay thế việc JVM chạy Gradle phải tương thích với Wrapper/Spotless.
+`trimTrailingWhitespace()` and `endWithNewline()` are two illustrative formatting rules giving `spotlessCheck` something to verify; real projects can select a unified formatter tool per policy. `java.toolchain.languageVersion` selects Java 17 for compilation, without replacing the requirement that the JVM running Gradle be compatible with the Wrapper/Spotless.
 
 ### 4.6. `lib/src/main/java/example/lib/Greeting.java`
 
@@ -282,7 +283,7 @@ public final class Greeting {
 }
 ```
 
-`Greeting` dùng Commons Lang 3 được khai báo qua library alias `libs.commons.lang3`. Phương thức `capitalize` biến chữ cái đầu thành chữ hoa mà không phụ thuộc vào locale mặc định của shell trong ví dụ này.
+`Greeting` uses Commons Lang 3 declared via library alias `libs.commons.lang3`. The `capitalize` method capitalizes the first letter without depending on the shell's default locale in this example.
 
 ### 4.7. `app/build.gradle.kts`
 
@@ -315,7 +316,7 @@ spotless {
 }
 ```
 
-`:app` không viết trực tiếp Spotless ID hay version ở đây. Nó nhận cùng plugin alias đã dùng trong `:lib`. `application` là Gradle core plugin, tạo task `run`; `implementation(project(":lib"))` dùng project dependency, giúp Gradle nối Java compilation và runtime classpath qua producer/consumer variants.
+`:app` does not write Spotless's ID or version directly here. It receives the same plugin alias used in `:lib`. `application` is a Gradle core plugin creating the `run` task; `implementation(project(":lib"))` uses a project dependency, letting Gradle wire Java compilation and runtime classpaths via producer/consumer variants.
 
 ### 4.8. `app/src/main/java/example/app/Main.java`
 
@@ -333,7 +334,7 @@ public final class Main {
 }
 ```
 
-### 4.9. Chạy và kiểm chứng
+### 4.9. Running and Verifying
 
 Linux/macOS:
 
@@ -355,33 +356,33 @@ Windows PowerShell:
 .\gradlew.bat :lib:tasks --all
 ```
 
-Với đúng nội dung nguồn và dependencies đã resolve thành công, **stdout của chương trình Java** do `:app:run` in là:
+With exact source contents and resolved dependencies, the **Java program stdout** printed by `:app:run` is:
 
 ```text
 Hello from centralized plugins
 ```
 
-Gradle có thể in cảnh báo hoặc tiến trình tải plugin/library ngoài đoạn trên, tùy console và môi trường. `spotlessCheck` ở cả hai project xác minh các quy tắc whitespace/newline đã cấu hình. Với các file Java trong demo có newline cuối dòng hợp lệ, task dự kiến thành công. Nếu bạn cố ý thêm trailing spaces hoặc bỏ newline cuối file, `spotlessCheck` có thể fail; dùng `./gradlew :app:spotlessApply :lib:spotlessApply` rồi chạy lại check (trên Windows thay script Wrapper tương ứng).
+Gradle may print warnings or plugin/library download progress outside that line depending on console and environment. `spotlessCheck` in both projects checks the configured whitespace/newline rules. With the demo's Java files having valid trailing newlines, the tasks should succeed. If you intentionally add trailing spaces or remove a trailing newline, `spotlessCheck` will fail; run `./gradlew :app:spotlessApply :lib:spotlessApply` and re-check (on Windows, use the matching Wrapper script).
 
-**Cách xác nhận version được quản lý tập trung:** mở duy nhất `gradle/libs.versions.toml` và xem `spotless = "8.11.0"`. Các subproject không chứa một bản version thứ hai. Khi update theo policy, đổi catalog rồi chạy hai task Spotless và Java build/test để phát hiện incompatibility.
+**How to confirm versions are centrally managed:** open only `gradle/libs.versions.toml` and see `spotless = "8.11.0"`. Subprojects contain no second version string. When updating per policy, change the catalog and run both Spotless tasks and Java build/test to catch incompatibilities.
 
-**Giới hạn về runnable:** demo cần Plugin Portal/Maven Central hoặc approved mirror, Gradle Wrapper/JDK tương thích, và đúng các file đã nêu. Đây không phải ví dụ offline hoàn toàn khi chưa có artifacts trong cache.
+**Runnability limits:** the demo requires Plugin Portal/Maven Central or an approved mirror, a compatible Gradle Wrapper/JDK, and the exact files listed. It is not a fully offline example before artifacts are cached.
 
-## 5. Điểm khác nhau giữa Version Catalog và `pluginManagement.plugins`
+## 5. Differences Between Version Catalog and `pluginManagement.plugins`
 
-| Câu hỏi | Version Catalog `[plugins]` | `pluginManagement.plugins` |
+| Question | Version Catalog `[plugins]` | `pluginManagement.plugins` |
 | --- | --- | --- |
-| Được khai báo ở đâu? | `gradle/libs.versions.toml` hoặc catalog khác đã import | `settings.gradle(.kts)` |
-| Tác dụng chính | Cấp plugin alias với ID và version cho build scripts | Cấp default version cho plugin request theo ID |
-| Cú pháp ở subproject | `alias(libs.plugins.spotless)` | `id("com.diffplug.spotless")` |
-| Có tự áp dụng plugin không? | **Không** — cần project request | **Không** — cần project request |
-| Dùng được để chọn plugin repository không? | **Không** | Có, trong `pluginManagement.repositories` |
-| Dùng trực tiếp để apply settings plugin không? | **Không** | Settings `plugins { id(...) version ... }` sử dụng cơ chế riêng |
-| Có tự khóa toàn bộ transitive plugin deps không? | Không | Không |
-| Có tự ép toàn bộ build phải dùng cùng version bất kể khai báo khác? | Không | Không; là default cho requests chưa ghi version |
-| Hợp nhất code/behavior giữa modules? | Không, chỉ version/ID aliases | Không; cần convention plugins để chia sẻ logic |
+| Where declared? | `gradle/libs.versions.toml` or another imported catalog | `settings.gradle(.kts)` |
+| Primary effect | Provides plugin alias with ID and version for build scripts | Provides default version for plugin requests by ID |
+| Syntax in subproject | `alias(libs.plugins.spotless)` | `id("com.diffplug.spotless")` |
+| Auto-applies plugin? | **No** — requires project request | **No** — requires project request |
+| Can select plugin repositories? | **No** | Yes, inside `pluginManagement.repositories` |
+| Usable directly for settings plugins? | **No** | Settings `plugins { id(...) version ... }` uses its own mechanism |
+| Automatically locks all transitive plugin deps? | No | No |
+| Forces entire build to use one version regardless of other declarations? | No | No; only a default for unversioned requests |
+| Unifies code/behavior across modules? | No, only version/ID aliases | No; convention plugins are needed to share logic |
 
-Trong project `build.gradle.kts`, nếu dùng catalog alias mà lại ghi:
+In a project `build.gradle.kts`, if using a catalog alias while also writing:
 
 ```kotlin
 plugins {
@@ -389,23 +390,23 @@ plugins {
 }
 ```
 
-Đây **không phải cách được khuyên dùng**. Alias đã chứa version; không cần khai báo trùng version tại chỗ. Hãy giữ `alias(libs.plugins.spotless)` thuần, hoặc dùng `id(...) version "..."` khi không có catalog — nhưng đừng trộn để người đọc không biết nguồn nào mới là chuẩn.
+this **is not recommended**. The alias already carries the version; do not repeat the version inline. Keep pure `alias(libs.plugins.spotless)`, or use `id(...) version "..."` without a catalog — never mix them so readers remain clear on the authoritative source.
 
-### 5.1. Plugin core và plugin ngoài Gradle core
+### 5.1. Core Plugins and Plugins Outside Gradle Core
 
-`java`, `application`, `java-library`, `maven-publish` là **core plugins** được phát hành cùng Gradle. Chúng không cần tìm trên Plugin Portal và không có version độc lập cần đặt trong TOML. Đừng khai báo:
+`java`, `application`, `java-library`, and `maven-publish` are **core plugins** released with Gradle. They do not need to be fetched from the Plugin Portal and have no independent version to put in TOML. Do not declare:
 
 ```toml
-# Không nên: core plugin không cần external version.
+# Discouraged: core plugins need no external version.
 [plugins]
 java = { id = "java", version = "8.11.0" }
 ```
 
-Điều đó nhầm **Gradle distribution version** với **plugin version**. Đối với core plugins, pin **Gradle Wrapper version** và dùng `plugins { java }` hoặc `plugins { id("java") }`. Đối với external plugin, pin version qua catalog hoặc `pluginManagement`.
+That confuses the **Gradle distribution version** with a **plugin version**. For core plugins, pin the **Gradle Wrapper version** and use `plugins { java }` or `plugins { id("java") }`. For external plugins, pin versions via catalog or `pluginManagement`.
 
-## 6. Alias names, accessors và TOML hợp lệ
+## 6. Alias Names, Accessors, and Valid TOML
 
-Cấu trúc Version Catalog:
+Version Catalog structure:
 
 ```toml
 [versions]
@@ -420,7 +421,7 @@ kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 commons-lang3 = { module = "org.apache.commons:commons-lang3", version = "3.17.0" }
 ```
 
-Trong project build script:
+In a project build script:
 
 ```kotlin
 plugins {
@@ -429,33 +430,33 @@ plugins {
 }
 ```
 
-**Ví dụ này chỉ minh họa accessors**, không phải đoạn thay thế cho demo Java ở phần 4. Nếu thêm Kotlin JVM plugin vào Java project thật, cần kiểm tra compatibility với Gradle Wrapper, Java toolchain và cách cấu hình compiler; không tự gắn plugin chỉ để có một alias.
+**This example only illustrates accessors**, and is not a replacement for the Java demo in Section 4. When adding the Kotlin JVM plugin to a real Java project, verify compatibility with the Gradle Wrapper, Java toolchain, and compiler settings; do not add a plugin merely to have an alias.
 
-Alias có dấu `-` sẽ tạo subgroup accessors; ví dụ `kotlin-jvm` → `libs.plugins.kotlin.jvm`. Nếu nhiều aliases tạo xung đột giữa tên nhóm và tên lá (chẳng hạn `foo` và `foo-bar`), Gradle có thể báo type-safe accessor collision. Dùng tên đủ tách biệt hoặc camelCase như `kotlinJvm` để có `libs.plugins.kotlinJvm`.
+Aliases with `-` generate subgroup accessors; for example, `kotlin-jvm` → `libs.plugins.kotlin.jvm`. If multiple aliases create a clash between a group name and a leaf name (such as `foo` and `foo-bar`), Gradle can report a type-safe accessor collision. Use sufficiently distinct names or camelCase like `kotlinJvm` to produce `libs.plugins.kotlinJvm`.
 
-Một số tên dành riêng và quy tắc đặt alias được Gradle kiểm soát. Không đặt alias tùy tiện như `versions`, `plugins` hoặc `bundles` theo cách tạo ra reserved accessor names. Nếu build báo invalid catalog alias, sửa key TOML — không chỉnh file type-safe accessor do Gradle tự sinh.
+Several reserved names and alias rules are enforced by Gradle. Do not arbitrarily name aliases `versions`, `plugins`, or `bundles` in ways that collide with reserved accessor names. If the build reports an invalid catalog alias, fix the TOML key — never edit Gradle-generated type-safe accessor files.
 
-**Version catalogs của plugins dùng required version.** Không dựa vào `strictly`, `prefer` hay `reject` ở plugin aliases như các rich version constraints cho module libraries; Gradle đã deprecate các dạng plugin version rich constraints.
+**Plugin version catalogs use required versions.** Do not rely on `strictly`, `prefer`, or `reject` on plugin aliases like rich version constraints for module libraries; Gradle has deprecated rich plugin version constraints.
 
-## 7. Một bẫy quan trọng: `libs.plugins` không dùng trực tiếp trong `settings.gradle.kts`
+## 7. An Important Trap: `libs.plugins` Cannot Be Used Directly in `settings.gradle.kts`
 
-Đây là giới hạn chính thức của Gradle: **plugin được khai báo trong version catalog không thể dùng làm plugin alias trong settings file hoặc settings plugin**.
+This is an official Gradle limitation: **plugins declared in a version catalog cannot be used as plugin aliases inside a settings file or settings plugin**.
 
-Ví dụ **sai**:
+**Invalid** example:
 
 ```kotlin
-// settings.gradle.kts — KHÔNG hợp lệ:
+// settings.gradle.kts — INVALID:
 plugins {
     alias(libs.plugins.spotless)
 }
 ```
 
-Hai lý do:
+Two reasons:
 
-1. Catalog `libs` được dùng như accessor ở project build script, không tự khả dụng trong settings `plugins { }` ở thời điểm và context tương ứng.
-2. Spotless là **project plugin** trong demo, không phải plugin thiết kế để áp dụng lên Settings object.
+1. The `libs` catalog acts as an accessor in project build scripts, and is not available in settings `plugins { }` at that phase and context.
+2. Spotless is a **project plugin** in the demo, not a plugin designed to apply to the Settings object.
 
-Nếu cần **settings plugin thực sự**, hãy áp dụng nó bằng ID + version tường minh trong settings `plugins { }`, với `pluginManagement.repositories` khai báo đúng plugin repository. Ví dụ **mẫu cú pháp**, không dùng plugin Spotless ở Settings:
+When you need an **actual settings plugin**, apply it by explicit ID + version inside settings `plugins { }`, with `pluginManagement.repositories` declaring the right plugin repository. **Syntax template** (do not apply Spotless to Settings):
 
 ```kotlin
 pluginManagement {
@@ -464,20 +465,20 @@ pluginManagement {
     }
 }
 
-// Đoạn dưới chỉ minh họa dạng cú pháp settings plugin.
-// Plugin ID/version phải thay bằng settings plugin THỰC TẾ của tổ chức.
+// Below only illustrates settings plugin syntax.
+// Plugin ID/version must be replaced with an organization's REAL settings plugin.
 plugins {
     id("com.example.settings-policy") version "1.0.0"
 }
 ```
 
-Đoạn trên **không chạy độc lập** nếu chưa publish `com.example.settings-policy:1.0.0` với implementation hỗ trợ `Plugin<Settings>`. Không suy rằng vì dự án đã có alias plugin, nó áp dụng được trong Settings. Nếu plugin cần nhất quán giữa settings và project context, phải thiết kế nguồn version chia sẻ được ở cả hai pha (ví dụ Gradle property và quản trị update), hoặc dùng settings convention plugin để tạo catalog theo policy.
+The snippet above **will not run standalone** unless `com.example.settings-policy:1.0.0` is published with an implementation supporting `Plugin<Settings>`. Do not assume that because a project has a plugin alias, it works in Settings. If a plugin version must stay consistent between settings and project contexts, design a version source shareable across both phases (such as a Gradle property with update governance), or use a settings convention plugin that builds catalogs per policy.
 
-Không viết `alias(libs.plugins...)` bên trong `pluginManagement.plugins { }`: catalog không được thiết kế để làm input trực tiếp của block này.
+Do not write `alias(libs.plugins...)` inside `pluginManagement.plugins { }`: catalogs are not designed as direct input to this block.
 
-## 8. Plugin marker artifacts và repository giải quyết plugin
+## 8. Plugin Marker Artifacts and Plugin Resolution Repositories
 
-Khi build script có:
+When a build script contains:
 
 ```kotlin
 plugins {
@@ -485,7 +486,7 @@ plugins {
 }
 ```
 
-Gradle cần tìm **plugin marker artifact** để ánh xạ plugin ID/version thành implementation JAR. Với plugin ID `com.diffplug.spotless`, plugin marker thường theo dạng:
+Gradle needs to find the **plugin marker artifact** to map the plugin ID/version to its implementation JAR. For plugin ID `com.diffplug.spotless`, the plugin marker normally looks like:
 
 ```text
 group    = com.diffplug.spotless
@@ -493,9 +494,9 @@ name     = com.diffplug.spotless.gradle.plugin
 version  = 8.11.0
 ```
 
-Marker trỏ tới implementation artifact và các dependencies của nó. Chính vì vậy một Maven repository nội bộ chỉ mirror implementation JAR mà không mirror marker/artifacts liên quan có thể khiến `plugins { }` báo `Plugin ... was not found`, dù cùng implementation có trong local cache.
+The marker points to the implementation artifact and its dependencies. That is why an internal Maven repository that only mirrors the implementation JAR without mirroring the marker/related artifacts can cause `plugins { }` to report `Plugin ... was not found`, even if that implementation is in the local cache.
 
-**Không nhầm Plugin Portal với Maven Central:**
+**Do not confuse Plugin Portal with Maven Central:**
 
 ```kotlin
 pluginManagement {
@@ -510,13 +511,13 @@ dependencyResolutionManagement {
 }
 ```
 
-- `gradlePluginPortal()` là plugin resolution source cho `plugins { }`.
-- `mavenCentral()` là project module source cho `dependencies { implementation(...) }`.
-- Nhiều plugin implementations có dependencies nằm ở các Maven repositories khác; khi xây mirror cần cấp đủ marker/implementation/transitive artifacts theo cấu hình plugin resolution.
+- `gradlePluginPortal()` is the plugin resolution source for `plugins { }`.
+- `mavenCentral()` is the project module source for `dependencies { implementation(...) }`.
+- Many plugin implementations have dependencies hosted in other Maven repositories; when setting up a mirror, supply complete marker/implementation/transitive artifacts per plugin resolution settings.
 
-### 8.1. Khi dùng repository riêng
+### 8.1. Using a Private Repository
 
-Trong `settings.gradle.kts`:
+In `settings.gradle.kts`:
 
 ```kotlin
 pluginManagement {
@@ -529,23 +530,23 @@ pluginManagement {
 }
 ```
 
-`example.invalid` là **địa chỉ minh họa không có thật**. Gradle sẽ thử theo repository policy/order; một repository doanh nghiệp thật phải cấu hình URL/credentials và plugin marker/implementation đúng. Nếu chỉ cho phép internal plugins, có thể bỏ Portal theo security policy; không để public fallback ngoài ý muốn.
+`example.invalid` is a **non-existent illustrative address**. Gradle checks repositories according to policy/order; a real enterprise repository must configure valid URLs/credentials and proper plugin markers/implementations. If only internal plugins are allowed, omit the Portal per security policy; do not leave unintended public fallbacks.
 
-Không nhúng token vào source:
+Never embed tokens in source:
 
 ```kotlin
-// Không nên:
+// Discouraged:
 credentials {
     username = "developer"
     password = "secret-literal"
 }
 ```
 
-Thay vào đó dùng Gradle Providers/secret manager, hệ thống CI credentials và policy giới hạn quyền. Với tổ chức yêu cầu plugin mirror duy nhất, khai báo rõ trong settings/approved init scripts và kiểm thử runner sạch.
+Instead use Gradle Providers/secret managers, CI credential systems, and least-privilege policies. For organizations requiring a single plugin mirror, declare it explicitly in settings/approved init scripts and test on a clean runner.
 
-## 9. `pluginManagement.resolutionStrategy`: ánh xạ ID sang module khác
+## 9. `pluginManagement.resolutionStrategy`: Mapping an ID to Another Module
 
-Khi một plugin custom được publish **không có marker** hoặc có yêu cầu chuyển implementation, Gradle cho phép viết rule:
+When a custom plugin is published **without a marker** or needs its implementation redirected, Gradle lets you write a rule:
 
 ```kotlin
 pluginManagement {
@@ -564,9 +565,9 @@ pluginManagement {
 }
 ```
 
-Đây là **mẫu cơ chế**, chưa chạy vì repository/plugin ID được dùng làm ví dụ không tồn tại. `useModule(...)` trực tiếp chỉ tọa độ plugin implementation thay vì dùng marker mặc định. Quy tắc này phải đưa đúng module thật chứa descriptor plugin, tương thích Gradle API, classpath và implementation dependencies.
+This is a **mechanism template** and will not run because the example repository/plugin ID does not exist. `useModule(...)` directly specifies the plugin implementation coordinates instead of using the default marker. This rule must point to a real module containing the plugin descriptor, compatible Gradle API, classpath, and implementation dependencies.
 
-Một rule khác có thể thay requested version:
+Another rule can swap the requested version:
 
 ```kotlin
 resolutionStrategy {
@@ -578,11 +579,11 @@ resolutionStrategy {
 }
 ```
 
-Đây là **đoạn đặt bên trong `pluginManagement`**, không phải một block `resolutionStrategy` tự do đặt tại root `build.gradle.kts`. Nó có thể giúp migration version nhưng không phải công cụ bắt buộc đối với catalog. Dùng resolution rules khi có một chính sách ánh xạ đặc biệt, không dùng để âm thầm override versions của catalog mà không giải thích.
+This is a **snippet placed inside `pluginManagement`**, not a free-standing `resolutionStrategy` block in root `build.gradle.kts`. It can assist version migration, though it is not required for catalogs. Use resolution rules for special mapping policies, not to silently override catalog versions without explanation.
 
-**Lưu ý security:** rules có thể đổi cả implementation module hoặc version của plugin mà build scripts yêu cầu. Review chúng như code quyết định những binary được thực thi trong configuration phase.
+**Security note:** rules can swap both the implementation module and the version of plugins requested by build scripts. Review them as code deciding which binaries execute during the configuration phase.
 
-## 10. `apply false` và việc apply ở subproject
+## 10. `apply false` and Applying in Subprojects
 
 Root `build.gradle.kts`:
 
@@ -600,33 +601,33 @@ plugins {
 }
 ```
 
-Khác nhau:
+Differences:
 
-- **Root request `apply false`:** plugin được resolve/đưa lên buildscript classpath phù hợp, nhưng **không apply vào root**.
-- **Subproject request không `apply false`:** plugin được apply vào chính subproject ấy; task/extensions của plugin xuất hiện tại đó.
-- Không có bất kỳ lời hứa nào rằng root khai báo `apply false` khiến plugin được **tự động áp dụng** vào mọi subproject.
-- Root có thể không cần `apply false` nếu mỗi subproject đã request plugin đúng qua catalog.
-- `apply false` không làm root project thành một “plugin repository”, cũng không tự đổi version cho những build tách biệt như `buildSrc` hoặc included build.
+- **Root `apply false` request:** the plugin is resolved/placed on the appropriate buildscript classpath, **without applying to root**.
+- **Subproject request without `apply false`:** the plugin is applied to that subproject; its tasks/extensions appear there.
+- There is no guarantee that declaring `apply false` at root **automatically applies** the plugin to every subproject.
+- Root may not need `apply false` at all if each subproject already requests the plugin properly via the catalog.
+- `apply false` does not turn the root project into a "plugin repository", nor does it automatically change versions for isolated builds such as `buildSrc` or included builds.
 
-**Tại sao tránh `subprojects { apply(plugin = "...") }` làm mặc định?** Cách áp dụng imperative từ root có thể làm tăng cross-project configuration, khó dùng Kotlin DSL type-safe accessors và hạn chế Isolated Projects/configuration avoidance. Với nhiều module, nên để plugins block của module hoặc convention plugin quyết định plugin nào cần apply. Không phải mọi module đều cần Spotless, Android, publishing hay Kotlin compiler.
+**Why avoid `subprojects { apply(plugin = "...") }` as a default?** Imperative application from root increases cross-project configuration, hinders Kotlin DSL type-safe accessors, and limits Isolated Projects/configuration avoidance. Across many modules, let each module's `plugins` block or a convention plugin decide which plugins to apply. Not every module needs Spotless, Android, publishing, or the Kotlin compiler.
 
-## 11. Convention plugins: chia sẻ hành vi, không chỉ version
+## 11. Convention Plugins: Sharing Behavior, Not Just Versions
 
-Một catalog chỉ mô tả **tọa độ**:
+A catalog only describes **coordinates**:
 
 ```text
 Spotless plugin ID = com.diffplug.spotless
 Requested version  = 8.11.0
 ```
 
-Nó **không tự cấu hình** `spotless { java { ... } }` giống nhau ở hai module. Trong demo ta cố ý lặp một ít cấu hình để minh họa trách nhiệm. Với nhiều module, dùng **convention plugin** để quản lý:
+It **does not automatically configure** `spotless { java { ... } }` identically across two modules. In the demo, we intentionally repeated a small block to illustrate responsibilities. Across many modules, use a **convention plugin** to manage:
 
-- Plugin nào được apply cho một loại module (Java library/application/Android).
+- Which plugins are applied for a module type (Java library/application/Android).
 - Java toolchain, test/report tasks, formatter conventions.
 - Plugin extension defaults.
-- Đường output, API/JVM compatibility, quy trình quality checks.
+- Output paths, API/JVM compatibility, quality check workflows.
 
-Kiến trúc thường dùng:
+Common architecture:
 
 ```text
 main-build/
@@ -641,7 +642,7 @@ main-build/
         └── company.java-library.gradle.kts
 ```
 
-Ở main `settings.gradle.kts` có thể dùng:
+Main `settings.gradle.kts` can include:
 
 ```kotlin
 pluginManagement {
@@ -652,11 +653,11 @@ pluginManagement {
 }
 ```
 
-Đây chỉ là **trích đoạn kiến trúc**, chưa phải demo độc lập: `build-logic` phải có build script và precompiled convention plugin được khai báo đúng trước khi `plugins { id("company.java-library") }` hoạt động.
+This is only an **architectural excerpt**, not a standalone demo: `build-logic` must have its build script and precompiled convention plugin properly declared before `plugins { id("company.java-library") }` works.
 
-### 11.1. Giới hạn của included builds và `buildSrc`
+### 11.1. Limitations of Included Builds and `buildSrc`
 
-`buildSrc` và `build-logic` included build là **những builds riêng**, không tự nhận catalog của main build. Nếu muốn dùng chung catalog tại `buildSrc`, có thể import trong `buildSrc/settings.gradle.kts`:
+`buildSrc` and an included `build-logic` build are **separate builds** and do not automatically inherit the main build's catalog. To share the catalog in `buildSrc`, import it inside `buildSrc/settings.gradle.kts`:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -668,52 +669,52 @@ dependencyResolutionManagement {
 }
 ```
 
-Tương tự, một `build-logic/settings.gradle.kts` có thể import file theo relative path đúng với cấu trúc. Cần tránh import cùng catalog hai lần vào một build đã tự load từ file mặc định, và không tạo vòng giữa included builds.
+Similarly, a `build-logic/settings.gradle.kts` can import the file via the matching relative path. Avoid importing the same catalog twice into a build that already auto-loads it from the default path, and do not create cycles between included builds.
 
-**Với precompiled script plugins**, không thể tùy ý viết `alias(libs.plugins.someExternalPlugin)` trong chính plugin source file. External plugin implementation phải nằm trên classpath của **build logic build**, còn plugin source apply bằng `id("...")` khi các yêu cầu được đáp ứng. Đây là cơ chế khác so với `build.gradle.kts` của project bình thường.
+**With precompiled script plugins**, you cannot arbitrarily write `alias(libs.plugins.someExternalPlugin)` directly inside the plugin source file. The external plugin implementation must reside on the **build logic build's** classpath, while the plugin source applies it via `id("...")` when requirements are met. This differs from a regular project's `build.gradle.kts`.
 
-**Nhắc lại:** chia sẻ catalog giúp giảm trùng tọa độ, nhưng **mỗi build vẫn có lifecycle, plugin repositories và resolution context của nó**. Một catalog không biến mọi included builds thành một build duy nhất.
+**Recap:** sharing a catalog reduces duplicate coordinates, yet **each build still has its own lifecycle, plugin repositories, and resolution context**. One catalog does not merge all included builds into a single build.
 
-## 12. Plugin version management không thay thế bảo mật
+## 12. Plugin Version Management Does Not Replace Security
 
-Version catalog và `pluginManagement` giúp quản trị **ID, version, repositories**, nhưng không tự xác minh bytes hay danh tính publisher.
+Version catalogs and `pluginManagement` govern **IDs, versions, and repositories**, but do not automatically verify bytes or publisher identity.
 
-Các rủi ro cần quản lý:
+Risks to manage:
 
-1. **Plugin namespace/capability nhầm:** plugin ID gần giống tên thật có thể được publish bởi người khác. Kiểm tra trang Plugin Portal, owner, source và release notes.
-2. **Repository confusion:** nếu plugin nội bộ được hỏi ở Plugin Portal công khai, có thể resolve nhầm cùng ID/artifact theo chính sách không đủ chặt.
-3. **Marker và implementation khác nguồn/không đầy đủ:** custom mirror phải có metadata và dependencies đúng, không chỉ JAR implementation.
-4. **Gradle Wrapper thay đổi:** một plugin version có thể yêu cầu Gradle/JDK API mới; catalog pin plugin nhưng không bảo đảm compatibility với Wrapper.
-5. **Credentials lộ:** tránh URL chứa token, secret trong TOML, build scripts hoặc logs.
-6. **Supply chain:** plugin chạy trong configuration phase và có quyền thao tác build; cần nguồn đáng tin, code review và dependency verification.
+1. **Plugin namespace/capability confusion:** a plugin ID similar to a real one could be published by someone else. Check the Plugin Portal page, owner, source, and release notes.
+2. **Repository confusion:** if an internal plugin is queried on the public Plugin Portal, a colliding ID/artifact might resolve if policies are too loose.
+3. **Mismatched or incomplete marker and implementation:** custom mirrors must provide complete metadata and dependencies, not only implementation JARs.
+4. **Gradle Wrapper changes:** a plugin version may require newer Gradle/JDK APIs; a catalog pins the plugin without guaranteeing Wrapper compatibility.
+5. **Leaked credentials:** avoid URLs with embedded tokens or secrets in TOML, build scripts, or logs.
+6. **Supply chain:** plugins run in the configuration phase with build permissions; require trusted sources, code review, and dependency verification.
 
-**Biện pháp thực hành:**
+**Practical measures:**
 
-- Pin Gradle Wrapper và plugin versions cố định được review.
-- Dùng approved plugin repositories, filter internal groups khi phù hợp.
-- Bật Gradle dependency verification strict với `verification-metadata.xml` cho các external dependencies/plugin artifacts được resolve trong phạm vi.
-- Tách credentials/keys ra khỏi repository, giữ trong CI secret store hoặc user-home configuration an toàn.
-- Dùng PR nâng plugin có test và so Git diff của TOML, plugin configuration và verification metadata.
-- Không tự cho CI chạy `--refresh-dependencies` rồi chấp thuận mọi bytes mới nếu verification mismatch.
+- Pin the Gradle Wrapper and reviewed, fixed plugin versions.
+- Use approved plugin repositories and filter internal groups where appropriate.
+- Enable strict Gradle dependency verification with `verification-metadata.xml` for external dependencies/plugin artifacts resolved in scope.
+- Keep credentials/keys out of the repository, stored in CI secret stores or secure user-home configuration.
+- Upgrade plugins through tested PRs and review Git diffs of TOML, plugin configuration, and verification metadata.
+- Never configure CI to run `--refresh-dependencies` and blindly accept new bytes on verification mismatch.
 
-Version catalog không phải lockfile và không tự động khóa transitive dependencies của chính plugin implementation. Với build cần reproducibility, phải kiểm soát toàn bộ resolution graph, artifacts và repositories.
+A version catalog is not a lockfile and does not automatically lock transitive dependencies of the plugin implementation itself. For builds needing reproducibility, govern the full resolution graph, artifacts, and repositories.
 
-## 13. Một quy trình nâng version plugin an toàn
+## 13. A Safe Plugin Version Upgrade Workflow
 
-**Bước 1 — xác định nguồn version.** Nếu dùng catalog, tìm alias trong `gradle/libs.versions.toml`. Nếu dùng `pluginManagement.plugins`, xem settings và `gradle.properties`. Nếu có cả hai, document bên nào là chuẩn trước khi nâng.
+**Step 1 — Identify the version source.** If using a catalog, find the alias in `gradle/libs.versions.toml`. If using `pluginManagement.plugins`, inspect settings and `gradle.properties`. If both exist, document which is authoritative before upgrading.
 
-**Bước 2 — xác minh plugin version tồn tại.** Đọc release notes, Gradle Plugin Portal và compatibility matrix với Gradle Wrapper/JDK/Android/Kotlin version thật của dự án. Không chọn một version chỉ vì được IDE autocomplete.
+**Step 2 — Verify the plugin version exists.** Read release notes, the Gradle Plugin Portal, and the compatibility matrix against the project's actual Gradle Wrapper/JDK/Android/Kotlin versions. Do not pick a version solely from IDE autocomplete.
 
-**Bước 3 — nâng một nơi duy nhất.** Với demo, đổi:
+**Step 3 — Update in a single place.** In the demo, change:
 
 ```toml
 [versions]
 spotless = "8.11.0"
 ```
 
-thành version đã được tổ chức chấp thuận (giá trị ở đây chỉ biểu thị vị trí cần sửa, không đề xuất một version chưa xác minh).
+to the organization-approved version (the value shown only marks where to edit, not a recommendation of an unverified version).
 
-**Bước 4 — chạy kiểm chứng:**
+**Step 4 — Run verification:**
 
 ```bash
 ./gradlew :app:tasks --all
@@ -723,99 +724,99 @@ thành version đã được tổ chức chấp thuận (giá trị ở đây ch
 ./gradlew -q :app:run
 ```
 
-**Bước 5 — kiểm tra thay đổi metadata và artifacts.** Nếu dependency verification/lockfiles báo khác, review nguồn và checksums, không tắt verification để tránh lỗi.
+**Step 5 — Inspect metadata and artifact changes.** If dependency verification/lockfiles report differences, review the source and checksums instead of disabling verification to bypass errors.
 
-**Bước 6 — thử clean CI.** Kiểm tra repository access, Gradle Wrapper distribution, JDK toolchains và caches trên runner mới; lệnh chạy trên máy đã có cache không đủ chứng minh reproducibility.
+**Step 6 — Test on clean CI.** Verify repository access, Gradle Wrapper distribution, JDK toolchains, and caches on a fresh runner; running on a cached laptop does not prove reproducibility.
 
-**Bước 7 — rollout.** Review PR, changelog, breaking changes của plugin extension/task APIs, và theo dõi CI. Nếu thay đổi thuộc build-logic included build, nâng và test build đó riêng theo policy.
+**Step 7 — Roll out.** Review the PR, changelog, breaking changes in plugin extension/task APIs, and monitor CI. If changes belong to a `build-logic` included build, upgrade and test that build separately per policy.
 
-## 14. Các lỗi thường gặp và cách xử lý
+## 14. Common Errors and Resolutions
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `Unresolved reference: libs` trong settings | Version catalog alias không khả dụng trong settings plugins block | Dùng plugin ID/version tường minh cho Settings plugin, không `alias(libs.plugins...)` |
-| `Plugin ... was not found` | Plugin repo thiếu marker/implementation hoặc ID/version sai | Kiểm tra `pluginManagement.repositories`, Plugin Portal và marker coordinates |
-| Có `mavenCentral()` nhưng plugin không tìm được | Project libraries dùng tập repos riêng | Khai báo Plugin Portal/mirror trong `pluginManagement.repositories` |
-| Subproject không có task `spotlessCheck` | Root chỉ khai báo `apply false` hoặc subproject chưa apply | Đặt `alias(libs.plugins.spotless)` trong đúng subproject |
-| Hai modules chạy formatter khác phiên bản | Có plugin version hardcode ở module khác hoặc included build riêng | Thống nhất catalog/policy, rà soát mọi build riêng |
-| `Plugin already on the classpath must not include a version` | Plugin đã xuất hiện trên buildscript classpath nhưng request version lại | Xem root `apply false`, legacy `buildscript`, pluginManagement và plugin ID |
-| `Cannot access version catalog libs` trong `buildSrc` | BuildSrc không tự kế thừa main catalog | Import trong `buildSrc/settings.gradle.kts` với đúng relative path |
-| `alias(libs.plugins.x)` fail trong precompiled script plugin | Plugin source không có accessor/apply semantics như project script | Thêm external plugin marker/implementation dependency vào build-logic classpath; apply ID |
-| Gradle báo invalid TOML hoặc alias clash | TOML syntax sai, reserved alias, subgroup collision | Sửa `libs.versions.toml`, dùng alias rõ ràng/camelCase |
-| Đổi TOML mà plugin không đổi | Module không dùng alias, hoặc default version ở settings bị dùng ở nơi khác | Tìm mọi `plugins { }` và nguồn version, không cho rằng alias áp dụng tự động |
-| `FAIL_ON_PROJECT_REPOS` báo lỗi | Một project/plugin thêm project repository | Chuyển project dependency repos vào settings, xét exception theo policy |
-| Plugin chạy trên laptop nhưng CI fail | Wrapper/JDK/proxy/credentials/cached plugin khác | Pin Wrapper, kiểm tra Plugin Portal/mirror và clean CI |
-| Plugin chạy nhưng dependencies ứng dụng không resolve | Chỉ cấu hình plugin repositories, thiếu project repositories | Thêm `dependencyResolutionManagement.repositories` |
-| Dependency verification fail sau nâng plugin | Plugin marker/implementation/transitives mới chưa có checksum/keys | Review artifacts rồi cập nhật verification metadata, giữ strict |
-| Plugin nội bộ có binary nhưng không có marker | Publisher chưa tạo marker artifact | Dùng `java-gradle-plugin` publishing hoặc `resolutionStrategy.useModule(...)` khi cần |
-| Dùng `apply false` cho core `java`/`application` | Không cần thiết, có thể dẫn tới lỗi hoặc cấu hình khó hiểu | Apply core plugin trực tiếp tại module cần nó |
-| Nhiều settings/included builds dùng catalog khác nhau | Version catalogs có phạm vi theo build | Chia sẻ catalog có chủ đích và test từng included build |
-| `spotlessCheck` thất bại khi có trailing whitespace | Format policy đang phát hiện vi phạm | Chạy `spotlessApply` nếu muốn sửa file, review diff rồi kiểm tra lại |
+| `Unresolved reference: libs` in settings | Version catalog aliases are unavailable in settings plugins blocks | Use explicit plugin ID/version for Settings plugins, not `alias(libs.plugins...)` |
+| `Plugin ... was not found` | Plugin repo lacks marker/implementation or wrong ID/version | Check `pluginManagement.repositories`, Plugin Portal, and marker coordinates |
+| `mavenCentral()` present, yet plugin not found | Project libraries use a separate set of repositories | Declare Plugin Portal/mirror in `pluginManagement.repositories` |
+| Subproject lacks `spotlessCheck` task | Root only declared `apply false` or subproject did not apply | Put `alias(libs.plugins.spotless)` in the target subproject |
+| Two modules run different formatter versions | Hardcoded plugin version in another module or separate included build | Unify catalog/policy and audit every separate build |
+| `Plugin already on the classpath must not include a version` | Plugin already on buildscript classpath, yet requested with a version again | Inspect root `apply false`, legacy `buildscript`, `pluginManagement`, and plugin IDs |
+| `Cannot access version catalog libs` in `buildSrc` | `buildSrc` does not automatically inherit main catalog | Import in `buildSrc/settings.gradle.kts` with the proper relative path |
+| `alias(libs.plugins.x)` fails in precompiled script plugin | Plugin source lacks project-script accessor/apply semantics | Add external plugin marker/implementation dependency to build-logic classpath; apply ID |
+| Gradle reports invalid TOML or alias clash | Invalid TOML syntax, reserved alias, subgroup collision | Fix `libs.versions.toml`; use distinct/camelCase aliases |
+| Updated TOML yet plugin version did not change | Module does not use the alias, or settings default version is used elsewhere | Search all `plugins { }` and version sources; never assume aliases auto-apply |
+| `FAIL_ON_PROJECT_REPOS` throws error | A project/plugin added a project repository | Move project dependency repos into settings, or review exceptions per policy |
+| Plugin works on laptop, fails on CI | Different Wrapper/JDK/proxy/credentials/cached plugins | Pin Wrapper, check Plugin Portal/mirror, and clean CI |
+| Plugin works, yet app dependencies fail to resolve | Only configured plugin repositories, missing project repositories | Add `dependencyResolutionManagement.repositories` |
+| Dependency verification fails after plugin upgrade | New plugin marker/implementation/transitives lack checksums/keys | Review artifacts and update verification metadata; keep strict mode |
+| Internal plugin has binary, no marker | Publisher did not generate marker artifact | Use `java-gradle-plugin` publishing or `resolutionStrategy.useModule(...)` as needed |
+| Used `apply false` on core `java`/`application` | Unnecessary, can cause errors or confusing configuration | Apply core plugins directly in the modules needing them |
+| Multiple settings/included builds use different catalogs | Version catalogs are scoped per build | Share catalogs intentionally and test each included build |
+| `spotlessCheck` fails on trailing whitespace | Format policy caught a violation | Run `spotlessApply` if you want to reformat files, review diff, and re-check |
 
-### 14.1. Quy trình debug ngắn
+### 14.1. Short Debugging Procedure
 
-1. Xác nhận Gradle Wrapper/JVM bằng `./gradlew --version`.
-2. Xác nhận plugin ID/version là external hay core, có thật trên Plugin Portal hoặc repository nội bộ.
-3. Mở settings, kiểm tra **plugin repositories** không bị nhầm với **dependency repositories**.
-4. Xem `gradle/libs.versions.toml` và những project `plugins { }` có dùng alias hay không.
-5. Chạy `./gradlew :module:tasks --all` để xem plugin đã tạo các task dự kiến hay chưa.
-6. Nếu plugin not found, dùng `--info`/`--stacktrace`, kiểm tra marker, credentials, mirror và firewall.
-7. Nếu fail sau nâng version, xem compatibility, classpath conflict và verification metadata.
-8. Với build logic riêng, kiểm tra `buildSrc`/included build catalogs/repositories.
-9. Sau sửa, chạy lại một task cụ thể của plugin **và** compile/test/runtime của module thật.
+1. Confirm Gradle Wrapper/JVM via `./gradlew --version`.
+2. Confirm whether the plugin ID/version is external or core, and actually exists on the Plugin Portal or internal repository.
+3. Open settings and verify **plugin repositories** are not confused with **dependency repositories**.
+4. Inspect `gradle/libs.versions.toml` and whether project `plugins { }` blocks use the alias.
+5. Run `./gradlew :module:tasks --all` to check if the plugin created the expected tasks.
+6. If plugin not found, use `--info`/`--stacktrace` and check markers, credentials, mirrors, and firewalls.
+7. If failing after a version bump, check compatibility, classpath conflicts, and verification metadata.
+8. For custom build logic, inspect `buildSrc`/included build catalogs and repositories.
+9. After fixing, re-run both a specific plugin task **and** module compile/test/runtime.
 
-## 15. Checklist nghiệm thu một cấu hình plugin tập trung
+## 15. Acceptance Checklist for a Centralized Plugin Configuration
 
-- [ ] `pluginManagement` là block đầu tiên trong `settings.gradle(.kts)`.
-- [ ] Plugin repositories được khai báo rõ và đủ marker/implementation artifacts.
-- [ ] Project library repositories nằm trong `dependencyResolutionManagement.repositories` nếu áp dụng mô hình tập trung.
-- [ ] `repositoriesMode` được chọn có chủ đích (ví dụ `FAIL_ON_PROJECT_REPOS` cho tổ chức cần enforcement).
-- [ ] External plugins có một nguồn version chuẩn: catalog `[plugins]` hoặc settings `pluginManagement.plugins`.
-- [ ] Không lặp version hardcode ở từng subproject.
-- [ ] Các subprojects thực sự **apply** plugin cần dùng; `apply false` ở root không thay thế điều đó.
-- [ ] Core plugins không gán version external tùy ý.
-- [ ] `libs.plugins.*` chỉ dùng tại project build script phù hợp; không đưa alias vào settings plugin.
-- [ ] Catalog TOML có aliases rõ, không trùng reserved accessors; `libs` được auto-import đúng vị trí.
-- [ ] Nếu có `buildSrc` hoặc included build, catalog và plugin repositories của build đó được cấu hình riêng khi cần.
-- [ ] Plugin behavior chung dùng convention plugins thay vì quá nhiều `subprojects { apply(...) }` hoặc copy-paste extension configuration.
-- [ ] Secrets không nằm trong TOML/build scripts; internal plugins có repository allowlist phù hợp.
-- [ ] Gradle Wrapper/JDK/plugin compatibility và verification metadata được kiểm tra.
-- [ ] Nâng plugin qua PR có test/rollback, không tự động chấp nhận artifacts mới trong CI.
+- [ ] `pluginManagement` is the first block in `settings.gradle(.kts)`.
+- [ ] Plugin repositories are clearly declared with complete marker/implementation artifacts.
+- [ ] Project library repositories live in `dependencyResolutionManagement.repositories` when using a centralized model.
+- [ ] `repositoriesMode` is chosen intentionally (e.g., `FAIL_ON_PROJECT_REPOS` for organizations needing enforcement).
+- [ ] External plugins have one authoritative version source: catalog `[plugins]` or settings `pluginManagement.plugins`.
+- [ ] Hardcoded versions are not repeated in individual subprojects.
+- [ ] Subprojects actually **apply** the plugins they need; `apply false` at root does not substitute for that.
+- [ ] Core plugins are not assigned arbitrary external versions.
+- [ ] `libs.plugins.*` is only used in valid project build scripts; no aliases inside settings plugins.
+- [ ] Catalog TOML has clear aliases avoiding reserved accessors; `libs` is auto-imported at the right path.
+- [ ] If `buildSrc` or an included build exists, its catalogs and plugin repositories are configured separately as needed.
+- [ ] Shared plugin behavior uses convention plugins instead of excessive `subprojects { apply(...) }` or copy-pasted extension configs.
+- [ ] Secrets are absent from TOML/build scripts; internal plugins have proper repository allowlists.
+- [ ] Gradle Wrapper/JDK/plugin compatibility and verification metadata are checked.
+- [ ] Plugin upgrades go through tested/rollback-ready PRs without auto-accepting new artifacts in CI.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. **Tại sao `pluginManagement.repositories { gradlePluginPortal() }` không đủ để tải `implementation("com.google.guava:guava:...")`?** Vì project dependency repositories dùng `dependencyResolutionManagement.repositories`/`repositories` riêng.
-2. **Thêm `alias(libs.plugins.spotless) apply false` ở root có làm Spotless tự apply ở `:lib` không?** Không. `:lib` phải tự request/apply hoặc dùng convention plugin phù hợp.
-3. **Vì sao `alias(libs.plugins.spotless)` trong `settings.gradle.kts` sai?** Vì Gradle không cho dùng version-catalog plugin aliases trực tiếp trong settings file/settings plugin.
-4. **`pluginManagement.plugins` dùng khi nào?** Khi project request plugin theo ID mà không nêu version, settings cung cấp version mặc định.
-5. **TOML có `[plugins] spotless = ...` đã bảo đảm plugin có thể tải chưa?** Chưa; phải có plugin repository/marker/implementation tương ứng và quyền truy cập.
-6. **Vì sao `libs.plugins.spotless` và `libs.commons.lang3` không hoán đổi?** Một là plugin ID/version alias trong `plugins`, một là module library alias trong `dependencies`.
-7. **Version catalog có tự ép mọi subproject dùng Spotless không?** Không; nó cung cấp alias, mỗi project quyết định apply plugin.
-8. **Một included build có tự thấy root catalog không?** Không; đó là build riêng, phải cấu hình catalog riêng hoặc import nguồn chung.
-9. **Tại sao `apply false` thường không cần cho core `java`?** Core plugin có trong Gradle distribution, không cần đặt version/resolve classpath như external plugin.
-10. **Bị `Plugin ... was not found` nhưng library dependencies đều tải được: tra đâu?** `pluginManagement.repositories`, plugin marker và implementation, không chỉ Maven Central của project.
-11. **Dùng `resolutionStrategy.useModule(...)` có lợi nhưng nguy hiểm ở đâu?** Nó có thể đổi binary plugin implementation được tải; cần chính sách và review.
-12. **Làm sao bảo đảm các module thật có cùng quy tắc formatter, không chỉ cùng version?** Dùng convention plugin chung để apply/configure Spotless thay vì chỉ có alias.
+1. **Why isn't `pluginManagement.repositories { gradlePluginPortal() }` enough to download `implementation("com.google.guava:guava:...")`?** Because project dependency repositories use a separate `dependencyResolutionManagement.repositories`/`repositories` block.
+2. **Does adding `alias(libs.plugins.spotless) apply false` at root automatically apply Spotless to `:lib`?** No. `:lib` must request/apply it itself or use an appropriate convention plugin.
+3. **Why is `alias(libs.plugins.spotless)` invalid in `settings.gradle.kts`?** Because Gradle does not allow using version-catalog plugin aliases directly inside settings files/settings plugins.
+4. **When is `pluginManagement.plugins` used?** When a project requests a plugin by ID without specifying a version, settings supplies the default version.
+5. **Does having `[plugins] spotless = ...` in TOML guarantee the plugin can be downloaded?** No; the corresponding plugin repository/marker/implementation and access rights must also be present.
+6. **Why aren't `libs.plugins.spotless` and `libs.commons.lang3` interchangeable?** One is a plugin ID/version alias in `plugins`, while the other is a module library alias in `dependencies`.
+7. **Does a version catalog automatically force every subproject to use Spotless?** No; it provides aliases, and each project decides whether to apply the plugin.
+8. **Does an included build automatically see the root catalog?** No; it is a separate build and must configure its own catalog or import a shared source.
+9. **Why is `apply false` usually unnecessary for core `java`?** Core plugins come with the Gradle distribution and need no version pinning/classpath resolution like external plugins.
+10. **You get `Plugin ... was not found` while all library dependencies download fine: where should you look?** `pluginManagement.repositories`, plugin markers, and implementations — not just project Maven Central.
+11. **Where is `resolutionStrategy.useModule(...)` useful, yet risky?** It can swap which binary plugin implementation gets loaded; it requires policy and code review.
+12. **How do you ensure modules truly share the same formatter rules, not just the same version?** Use a shared convention plugin to apply and configure Spotless instead of relying on aliases alone.
 
-## 17. Tóm tắt
+## 17. Summary
 
-- **Settings quản lý nơi plugin được tìm và cách resolve**; `pluginManagement` phải đứng đầu settings.
-- **Version catalog quản lý plugin ID/version aliases** cho `plugins { alias(libs.plugins...) }` của **project scripts**, không dùng trực tiếp trong Settings plugins block.
-- **`pluginManagement.plugins` là nguồn version mặc định cho requests không nêu version**, là một chiến lược thay thế hoặc bổ sung có kiểm soát cho catalog.
-- **Plugin repositories và library repositories độc lập**; `gradlePluginPortal()` không thay thế `mavenCentral()`.
-- **`apply false` không apply plugin**, và root apply false không tự áp dụng cho subprojects.
-- **`buildSrc` và included builds có catalog/repository context riêng**; chia sẻ catalog là thao tác cần cấu hình tường minh.
-- **Convention plugins chia sẻ cấu hình và hành vi**, trong khi version catalogs chỉ chia sẻ các tọa độ.
-- **Pin Wrapper + plugin versions, review metadata/keys, chạy clean CI** để vận hành tập trung an toàn.
+- **Settings manages where plugins are found and how they are resolved**; `pluginManagement` must be at the top of settings.
+- **Version catalogs manage plugin ID/version aliases** for `plugins { alias(libs.plugins...) }` in **project scripts**, and cannot be used directly in Settings plugins blocks.
+- **`pluginManagement.plugins` provides default versions for unversioned requests**, serving as an alternative or controlled complement to catalogs.
+- **Plugin repositories and library repositories are independent**; `gradlePluginPortal()` does not replace `mavenCentral()`.
+- **`apply false` does not apply a plugin**, and root apply false does not auto-apply to subprojects.
+- **`buildSrc` and included builds have their own catalog/repository contexts**; sharing catalogs requires explicit configuration.
+- **Convention plugins share configuration and behavior**, whereas version catalogs only share coordinates.
+- **Pin Wrapper + plugin versions, review metadata/keys, and run clean CI** for safe centralized operation.
 
-## Tài liệu chính thức và plugin được dùng trong ví dụ
+## Official Documentation and Plugin Used in the Example
 
-- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `plugins { }`, `pluginManagement`, plugin version defaults, marker, resolution rules, `apply false`.
-- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): `libs.versions.toml`, plugin aliases, giới hạn ở Settings, `buildSrc`, included builds.
+- [Gradle — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): `plugins { }`, `pluginManagement`, plugin version defaults, markers, resolution rules, `apply false`.
+- [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html): `libs.versions.toml`, plugin aliases, Settings limitations, `buildSrc`, included builds.
 - [Gradle — Centralizing Repositories](https://docs.gradle.org/current/userguide/centralizing_repositories.html): `dependencyResolutionManagement`, `repositoriesMode`.
-- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): Plugin Portal, internal repos, content filtering và dependency confusion.
-- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): tách repos ở settings, tránh cấu hình lặp.
-- [Gradle — Plugins: Introduction](https://docs.gradle.org/current/userguide/plugins.html): project/settings/init plugins và scopes.
+- [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html): Plugin Portal, internal repos, content filtering, and dependency confusion.
+- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): separating repos in settings, avoiding duplicate config.
+- [Gradle — Plugins: Introduction](https://docs.gradle.org/current/userguide/plugins.html): project/settings/init plugins and scopes.
 - [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): included builds/build logic.
-- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): kiểm tra checksum và chữ ký của external artifacts.
-- [Gradle Plugin Portal — Spotless 8.11.0](https://plugins.gradle.org/plugin/com.diffplug.spotless/8.11.0): plugin ID/version dùng trong demo.
+- [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html): verifying checksums and signatures of external artifacts.
+- [Gradle Plugin Portal — Spotless 8.11.0](https://plugins.gradle.org/plugin/com.diffplug.spotless/8.11.0): plugin ID/version used in the demo.

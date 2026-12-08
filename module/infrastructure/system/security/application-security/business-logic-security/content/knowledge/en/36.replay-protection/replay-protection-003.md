@@ -1,25 +1,25 @@
-# Kịch bản webhook bị phát lại và cách bảo vệ logic nghiệp vụ
+# Webhook replay scenario and business logic protection
 
-## 1. Tình huống: một webhook hợp lệ làm ví được cộng tiền nhiều lần
+## 1. Scenario: a valid webhook credits a wallet multiple times
 
-Một hệ thống cho phép khách hàng nạp 500.000 đồng vào ví thông qua nhà cung cấp thanh toán. Backend tạo yêu cầu nạp tiền `tu_42`, lưu số tiền và tiền tệ được phép, rồi liên kết yêu cầu đó với mã thanh toán bên ngoài `ptx_42`.
+A system allows customers to top up 500,000 VND into a wallet through a payment provider. The backend creates top-up request `tu_42`, stores the allowed amount and currency, and links that request to external payment ID `ptx_42`.
 
-Sau khi thu tiền thành công, nhà cung cấp gửi sự kiện `payment.succeeded`. Backend xác thực webhook, cập nhật trạng thái nạp tiền và cộng 500.000 đồng vào ví.
+After successfully collecting payment, the provider sends a `payment.succeeded` event. The backend verifies the webhook, updates the top-up status, and credits 500,000 VND to the wallet.
 
-Rủi ro xuất hiện nếu cùng thông điệp được gửi lại:
+Risk arises if the same message is sent again:
 
-1. Nhà cung cấp không nhận được phản hồi xác nhận nên retry.
-2. Hệ thống hàng đợi giao lại công việc sau khi worker bị dừng.
-3. Nhân viên thao tác gửi lại một sự kiện để phục hồi sự cố.
-4. Kẻ tấn công có được một request hợp lệ rồi phát lại request đó.
+1. The provider does not receive an acknowledgment response and retries.
+2. The queue system redelivers the job after a worker stops.
+3. An operator resends an event to recover from an incident.
+4. An attacker obtains a valid request and replays that request.
 
-Nếu handler cứ thấy `payment.succeeded` là cộng tiền, một khoản thu thật có thể dẫn tới nhiều khoản cộng ví. Đây là lỗi bảo mật logic nghiệp vụ: thông điệp có thể hoàn toàn hợp lệ về chữ ký, nhưng tác động lặp lại vi phạm quy tắc của sản phẩm.
+If the handler credits money whenever it sees `payment.succeeded`, a single real collection can lead to multiple wallet credits. This is a business logic security flaw: the message may be completely valid in signature, yet repeated application violates the product's rules.
 
-**Mục tiêu của replay protection là bảo đảm thông điệp cũ không thể tạo thêm tác động trái phép, đồng thời vẫn cho phép retry hợp lệ giúp hệ thống phục hồi.** Trong module Business Logic Security, việc này cần phối hợp business invariants, state machine, transaction, quyền trên đối tượng và xử lý idempotent.
+**The goal of replay protection is to ensure old messages cannot create additional unauthorized effects, while still allowing valid retries that help the system recover.** In the Business Logic Security module, this requires combining business invariants, state machines, transactions, object-level authorization, and idempotent processing.
 
-## 2. Webhook minh họa và phạm vi tin cậy
+## 2. Illustrative webhook and trust boundaries
 
-Ví dụ sau là một hợp đồng webhook giả định để học thiết kế, không phải định dạng của một nhà cung cấp cụ thể:
+The following example is a hypothetical webhook contract for learning design, not the format of a specific provider:
 
 ```http
 POST /integrations/payments/webhooks
@@ -39,58 +39,58 @@ X-Webhook-Signature: v1=<signature>
 }
 ```
 
-`occurredAt` là thời điểm nghiệp vụ phát sinh theo nội dung sự kiện. `X-Webhook-Signed-At` là thời điểm của lần ký giao thông điệp, nếu hợp đồng nhà cung cấp có hỗ trợ. Hai thời điểm này có thể khác nhau đáng kể khi có retry hoặc hàng đợi bị chậm.
+`occurredAt` is the business occurrence time according to the event content. `X-Webhook-Signed-At` is the signing timestamp of the delivery, if the provider contract supports it. These two timestamps can differ significantly when there are retries or queued delays.
 
-Backend phải xác định được cấu hình tích hợp và phạm vi tài khoản được phép từ ngữ cảnh tin cậy. Một chữ ký hợp lệ không có nghĩa mọi `merchantAccountId`, môi trường hoặc đối tượng trong body đều tự động thuộc tenant hiện tại.
+The backend must determine the integration configuration and permitted account scope from a trusted context. A valid signature does not mean every `merchantAccountId`, environment, or object in the body automatically belongs to the current tenant.
 
-Trong ví dụ, backend chỉ chấp nhận sự kiện cho tài khoản `ma_A` và môi trường `LIVE` theo cấu hình đã quản lý. Sau đó backend tra cứu `ptx_42` trong liên kết thanh toán do chính server tạo để tìm `tu_42` và ví thụ hưởng. Không lấy một `walletId` tùy ý từ metadata webhook rồi cộng tiền trực tiếp vào ví đó.
+In the example, the backend only accepts events for account `ma_A` and environment `LIVE` per managed configuration. Then the backend looks up `ptx_42` in the server-created payment linkage to find `tu_42` and the beneficiary wallet. Do not take an arbitrary `walletId` from webhook metadata and credit money directly into that wallet.
 
-Một nhà cung cấp có thể ký cả dữ liệu vốn do khách hàng nhập trước đó, chẳng hạn metadata đơn hàng. Chữ ký chứng minh nguồn gửi đã ký dữ liệu; nó không tự chứng minh mọi giá trị trong metadata là quyết định nghiệp vụ đáng tin của backend.
+A provider may sign data originally entered by the customer, such as order metadata. The signature proves the sender signed the data; it does not prove every value inside metadata is a trustworthy backend business decision.
 
-## 3. Phân tích cuộc phát lại theo từng bước
+## 3. Step-by-step analysis of a replay
 
-### 3.1. Lần giao đầu đã commit nhưng mất phản hồi
+### 3.1. First delivery commits but response is lost
 
 ```mermaid
 sequenceDiagram
     participant P as Payment provider
     participant W as Webhook endpoint
     participant D as Database
-    P->>W: evt_901, chữ ký hợp lệ
-    W->>W: Kiểm tra chữ ký và độ mới
-    W->>D: Transaction: nhận sự kiện + cộng ví + ghi sổ cái
-    D-->>W: Commit thành công
-    W--xP: Mất phản hồi xác nhận
-    P->>W: Gửi lại evt_901
-    W->>W: Xác thực lần giao hiện tại
-    W->>D: Phát hiện sự kiện đã xử lý
-    D-->>W: Kết quả đã tồn tại
-    W-->>P: Xác nhận, không cộng ví lần nữa
+    P->>W: evt_901, valid signature
+    W->>W: Check signature and freshness
+    W->>D: Transaction: claim event + credit wallet + record ledger
+    D-->>W: Commit succeeded
+    W--xP: Confirmation response lost
+    P->>W: Resend evt_901
+    W->>W: Authenticate current delivery
+    W->>D: Detect event already processed
+    D-->>W: Existing outcome
+    W-->>P: Acknowledge, do not credit wallet again
 ```
 
-Việc nhà cung cấp retry trong trường hợp này là bình thường. Hệ thống cần tiếp nhận request lặp lại một cách an toàn, không coi mọi bản sao là hành vi xấu rồi bỏ luôn cơ chế phục hồi.
+Provider retries in this case are normal. The system must accept repeated requests safely, rather than treating every duplicate as malicious and disabling recovery mechanisms.
 
-### 3.2. Kẻ tấn công gửi lại request đã bắt được
+### 3.2. Attacker resends a captured request
 
-Giả sử kẻ tấn công lấy được bản sao request qua log bị lộ hoặc một thành phần tích hợp bị xâm nhập. Nếu gửi lại nguyên body và chữ ký trong thời gian còn được chấp nhận, việc xác minh chữ ký vẫn có thể thành công.
+Suppose an attacker obtains a copy of the request through leaked logs or a compromised integration component. If they resend the exact body and signature within the accepted time window, signature verification can still succeed.
 
-Kẻ tấn công cũng có thể gửi đồng thời nhiều bản sao đến các instance khác nhau. Một biến `seenEvents` trong bộ nhớ của một instance hoặc phép kiểm tra “chưa thấy event ID” không có tính nguyên tử sẽ không đủ bảo vệ.
+An attacker can also send multiple copies concurrently to different instances. An in-memory `seenEvents` variable on a single instance or a non-atomic "event ID not yet seen" check will not provide sufficient protection.
 
-Không cần chứng minh được ai gửi bản sao để bảo vệ số dư. Handler phải giữ invariant ngay cả khi bản sao đến từ retry hợp lệ, thao tác vận hành hoặc kẻ tấn công.
+You do not need to prove who sent the duplicate to protect the balance. The handler must preserve invariants whether the duplicate comes from a valid retry, an operational action, or an attacker.
 
-### 3.3. Request cũ và sự kiện cũ không phải một trường hợp
+### 3.3. Stale requests and stale events are not the same case
 
-- Request cũ giữ nguyên chữ ký cùng thời điểm ký cũ: có thể bị từ chối khi vượt cửa sổ độ mới.
-- Sự kiện cũ được nhà cung cấp giao lại với chữ ký và thời điểm ký mới: có thể vượt qua kiểm tra độ mới một cách hợp lệ.
-- Hai event ID khác nhau mô tả cùng một thanh toán: có thể vượt qua chống trùng theo event ID nhưng vẫn không được cộng tiền hai lần cho cùng tác động.
+- Old request keeping the old signature with old signing timestamp: may be rejected when exceeding the freshness window.
+- Old event redelivered by the provider with a new signature and new signing timestamp: can legitimately pass freshness checks.
+- Two different event IDs describing the same payment: can pass event-ID deduplication yet still must not credit twice for the same effect.
 
-Ba trường hợp này cần những lớp bảo vệ khác nhau.
+These three cases require different layers of protection.
 
-## 4. Chữ ký hợp lệ chưa chứng minh thông điệp chưa được dùng
+## 4. A valid signature does not prove a message has not been used
 
-Xác minh chữ ký trả lời câu hỏi: dữ liệu có phù hợp với chữ ký của một nguồn được tin cậy không? Nó không tự trả lời: thông điệp này đã từng gây tác động chưa?
+Signature verification answers the question: does the data match the signature of a trusted source? It does not answer: has this message already caused an effect?
 
-Trong một thiết kế HMAC minh họa, hợp đồng có thể định nghĩa dữ liệu ký như sau:
+In an illustrative HMAC design, the contract might define the signed data as:
 
 ```text
 signed_message = ASCII("v1\n")
@@ -101,55 +101,55 @@ signed_message = ASCII("v1\n")
 signature = HMAC(configured_secret, signed_message)
 ```
 
-Đây chỉ là ví dụ về việc ràng buộc phiên bản, thời điểm ký và body. Khi tích hợp thực tế, phải dùng đúng thuật toán, cách mã hóa và định dạng đã được nhà cung cấp quy định; không tự áp dụng công thức minh họa cho một giao thức khác.
+This is only an example of binding version, signing time, and body. In real integrations, use the exact algorithm, encoding, and format specified by the provider; do not apply an illustrative formula to a different protocol.
 
-Các yêu cầu quan trọng:
+Key requirements:
 
-1. Giữ body theo đúng chuỗi byte mà hợp đồng yêu cầu để xác minh trước khi parse nghiệp vụ. Không parse JSON rồi serialize lại để kiểm tra chữ ký của body gốc.
-2. Thời điểm dùng để kiểm tra độ mới phải nằm trong dữ liệu được ký. Một header thời gian không được ký có thể bị thay đổi khi phát lại.
-3. Kiểm tra đúng cấu hình tích hợp, tài khoản và môi trường. Không dùng một khóa mặc định chung rồi bỏ qua phạm vi được phép.
-4. Sử dụng thư viện xác minh phù hợp, bao gồm cách so sánh chữ ký an toàn; không tự viết cơ chế mật mã tùy tiện.
-5. Nếu có key ID, chỉ coi đó là gợi ý tra cứu trong tập khóa đã được quản lý. Không tải khóa từ một URL tùy ý trong request.
+1. Keep the body in the exact byte sequence required by the contract to verify before business parsing. Do not parse JSON and re-serialize it to check the signature of the original body.
+2. The timestamp used for freshness checks must be inside the signed data. An unsigned time header can be altered during replay.
+3. Verify the exact integration configuration, account, and environment. Do not use a single shared default key and ignore allowed scope.
+4. Use appropriate verification libraries, including constant-time signature comparison; do not invent arbitrary cryptographic code.
+5. If there is a key ID, treat it only as a lookup hint within the managed key set. Do not fetch keys from an arbitrary URL in the request.
 
-Giới hạn kích thước request và việc kiểm tra định dạng header phải diễn ra đủ sớm để tránh lạm dụng tài nguyên. Tuy nhiên, không ghi một event ID chưa xác thực vào kho chống trùng có thẩm quyền: kẻ tấn công có thể chiếm trước ID của sự kiện thật.
+Request size limits and header format checks must occur early enough to prevent resource abuse. However, do not write an unverified event ID into the authoritative deduplication store: an attacker could pre-claim the ID of a real event.
 
-HTTPS, giới hạn nguồn mạng và quản lý secret vẫn quan trọng. Chúng hỗ trợ bảo vệ kênh và nguồn gửi, nhưng không thay thế chống tác động lặp lại tại tầng nghiệp vụ.
+HTTPS, network source restrictions, and secret management remain important. They help protect the channel and sender, but do not replace business-layer deduplication of effects.
 
-## 5. Độ mới của lần giao và tuổi của sự kiện
+## 5. Delivery freshness and event age
 
-Nếu nhà cung cấp có thời điểm ký được bảo vệ bởi chữ ký, endpoint có thể kiểm tra một khoảng chấp nhận:
+If the provider includes a signature-protected signing time, the endpoint can check an acceptance window:
 
 ```text
 server_now - allowed_past_window <= signed_at
 signed_at <= server_now + allowed_future_skew
 ```
 
-`allowed_past_window` giới hạn độ cũ của lần giao. `allowed_future_skew` giới hạn độ lệch về tương lai do đồng hồ. Các giá trị phải xuất phát từ hợp đồng giao nhận và khả năng vận hành; không có một con số đúng cho mọi hệ thống.
+`allowed_past_window` bounds delivery age. `allowed_future_skew` bounds clock skew into the future. Values must derive from the delivery contract and operational characteristics; there is no single right number for every system.
 
-Ví dụ học tập có thể dùng cửa sổ quá khứ vài phút và độ lệch tương lai nhỏ hơn, nhưng không nên sao chép giá trị đó nếu nhà cung cấp ký một lần rồi giao lại nguyên chữ ký trong nhiều giờ. Cần hiểu họ ký theo từng lần giao hay theo sự kiện, và có thể thay đổi chữ ký khi retry hay không.
+A learning example might use a past window of a few minutes and a smaller future skew, but do not copy those values if the provider signs once and redelivers the same signature for hours. You must understand whether they sign per delivery or per event, and whether the signature can change on retry.
 
-Không dùng đồng hồ client hoặc header `Date` không được bảo vệ để quyết định freshness. Đồng hồ server cần được đồng bộ và có giám sát độ lệch; một cấu hình sai có thể từ chối hàng loạt webhook hợp lệ hoặc mở rộng cửa sổ phát lại.
+Do not use the client clock or an unprotected `Date` header to decide freshness. Server clocks must be synchronized and monitored for skew; misconfiguration can reject batches of valid webhooks or widen the replay window.
 
-Không mặc định từ chối mọi sự kiện có `occurredAt` cũ. Một giao dịch đã xảy ra từ lâu có thể được giao lại hợp lệ để khôi phục dữ liệu còn thiếu. Freshness của lần giao và tính mới của sự kiện nghiệp vụ phải được xét riêng.
+Do not reject all events with an old `occurredAt` by default. A transaction from long ago may be legitimately redelivered to recover missing data. Delivery freshness and business event recency must be evaluated separately.
 
-Nếu giao thức không có thời điểm lần giao được xác thực, không thể tạo ra bảo đảm đó bằng cách tin một timestamp không được ký. Khi ấy cần dựa vào những cơ chế giao thức thực sự cung cấp, chống trùng bền vững, ràng buộc nghiệp vụ và đối soát. Timestamp cũng không thay thế kho chống trùng, vì bản sao vẫn có thể đến trong cửa sổ còn hợp lệ.
+If the protocol lacks an authenticated delivery time, you cannot manufacture that guarantee by trusting an unsigned timestamp. In that case, rely on mechanisms the protocol actually provides, durable deduplication, business constraints, and reconciliation. A timestamp also does not replace the deduplication store, because duplicates can still arrive within the valid window.
 
-## 6. Chọn đúng định danh để chống trùng
+## 6. Choosing the right identifiers for deduplication
 
-### 6.1. Event ID và delivery ID phục vụ mục đích khác nhau
+### 6.1. Event ID and delivery ID serve different purposes
 
-| Định danh | Ý nghĩa thường gặp | Cách dùng |
+| Identifier | Common meaning | Usage |
 |---|---|---|
-| Event ID | Một sự kiện logic do nhà cung cấp phát hành | Là ứng viên chống trùng nếu ổn định qua các lần giao theo hợp đồng |
-| Delivery ID | Một lần giao hoặc một lần thử gửi | Dùng truy vết; có thể thay đổi qua retry nên thường không đủ để chống trùng nghiệp vụ |
-| Provider payment ID | Một khoản thanh toán hoặc đối tượng thanh toán bên ngoài | Liên kết với đối tượng nội bộ và bảo vệ tác động liên quan |
-| Internal top-up ID | Ý định nạp tiền do backend tạo | Xác định quy tắc và trạng thái nghiệp vụ cần bảo vệ |
+| Event ID | A logical event issued by the provider | Candidate for deduplication if stable across deliveries per contract |
+| Delivery ID | A single delivery or send attempt | Used for tracing; can change across retries so usually insufficient for business deduplication |
+| Provider payment ID | An external payment or payment object | Linked to internal object to protect related effects |
+| Internal top-up ID | Top-up intent created by the backend | Identifies business rules and state to protect |
 
-Cần kiểm tra ý nghĩa của từng ID trong hợp đồng tích hợp. Tên trường `id` tự nó không cho biết đó là ID sự kiện hay ID lần giao.
+Verify the meaning of each ID in the integration contract. A field named `id` does not by itself tell you whether it is an event ID or a delivery ID.
 
-### 6.2. Scope của bản ghi nhận sự kiện
+### 6.2. Scope of the event acceptance record
 
-Một khóa chống trùng minh họa:
+An illustrative deduplication key:
 
 ```text
 event_identity = (
@@ -160,45 +160,45 @@ event_identity = (
 )
 ```
 
-Tài khoản và môi trường phải phù hợp với cấu hình tích hợp đã xác minh. Việc body có chữ ký là một điều kiện cần, nhưng backend còn phải kiểm tra tài khoản trong body thuộc tập được cấu hình cho endpoint hoặc khóa đó.
+Account and environment must match the verified integration configuration. Having a signed body is a necessary condition, yet the backend must also verify that the account in the body belongs to the configured set for that endpoint or key.
 
-Scope tránh việc cùng chuỗi `evt_901` ở hai nhà cung cấp, hai tài khoản hoặc môi trường thử nghiệm và môi trường thật bị hiểu nhầm là cùng sự kiện. Dữ liệu sandbox không được phép kích hoạt cộng tiền thật.
+Scoping prevents the same string `evt_901` across two providers, two accounts, or test and live environments from being mistaken for the same event. Sandbox data must never trigger crediting real money.
 
-### 6.3. Cùng event ID nhưng nội dung khác
+### 6.3. Same event ID but different content
 
-Kho nhận sự kiện nên giữ một fingerprint của những trường có ý nghĩa nghiệp vụ, chẳng hạn loại sự kiện, payment ID, tài khoản, môi trường, số tiền và tiền tệ.
+The event store should keep a fingerprint of business-meaningful fields, such as event type, payment ID, account, environment, amount, and currency.
 
-Nếu cùng định danh mà các trường bất biến có ý nghĩa khác nhau, không được ghi đè sự kiện cũ hoặc thực thi nội dung mới. Cần ghi nhận xung đột và đưa vào quy trình điều tra hoặc đối soát phù hợp.
+If the same identifier arrives with different meaningful immutable fields, do not overwrite the old event or execute the new content. Record the conflict and route it to an appropriate investigation or reconciliation workflow.
 
-Có thể lưu thêm hash của raw body để kiểm tra toàn vẹn và hỗ trợ audit. Tuy nhiên, không mặc định mọi khác biệt byte đều là xung đột nghiệp vụ: nhà cung cấp có thể serialize lại JSON hoặc thay metadata giao nhận mà vẫn giữ cùng sự kiện. Việc so sánh raw body hay fingerprint chuẩn hóa phải theo đúng cam kết bất biến của giao thức.
+You can also store a hash of the raw body for integrity checking and auditing. However, do not assume every byte-level difference is a business conflict: a provider may re-serialize JSON or change delivery metadata while keeping the same event. Comparing raw body versus canonicalized fingerprint must follow the protocol's exact immutability commitments.
 
-## 7. Hai lớp duy nhất: nhận sự kiện và tạo tác động
+## 7. Two uniqueness layers: accepting events and creating effects
 
-Chống trùng event ID chưa đủ. Ví dụ nhà cung cấp phát `evt_901` và `evt_902` cùng thông báo `ptx_42` đã thành công. Hai bản ghi inbox là khác nhau, nhưng việc cộng tiền cho cùng khoản nạp vẫn chỉ được xảy ra một lần.
+Event-ID deduplication is not enough. For example, a provider emits `evt_901` and `evt_902` both reporting that `ptx_42` succeeded. The two inbox records are distinct, yet crediting the money for the same top-up may still happen only once.
 
-Với ví dụ mỗi yêu cầu nạp tiền có một khoản funding được phép, hai ràng buộc minh họa là:
+In the example where each top-up request has one allowed funding credit, two illustrative constraints are:
 
 ```sql
--- Một sự kiện logic chỉ được đăng ký một lần trong đúng phạm vi.
+-- A logical event can be registered only once in the exact scope.
 UNIQUE (provider, merchant_account, environment, event_id)
 
--- Một yêu cầu nạp tiền chỉ có một bút toán cộng funding hợp lệ.
+-- A top-up request can have only one valid funding credit entry.
 UNIQUE (topup_id, ledger_effect_type)
 ```
 
-Các cột định danh cần có quy tắc không rỗng phù hợp. `ledger_effect_type` ở đây là loại tác động như `FUNDING_CREDIT`, không phải chuỗi tùy ý do webhook quyết định.
+Identifier columns need appropriate non-null rules. `ledger_effect_type` here is an effect type such as `FUNDING_CREDIT`, not an arbitrary string chosen by the webhook.
 
-Ngoài ràng buộc này, liên kết giữa provider payment ID và yêu cầu nạp tiền phải được kiểm soát để cùng khoản thu không bị gán sang một yêu cầu khác. Nếu sản phẩm cho phép nhiều khoản nạp hoặc thanh toán từng phần, invariant phải được thiết kế theo đúng đơn vị tác động đó, không áp dụng máy móc “mỗi đối tượng một bút toán”.
+Beyond this constraint, the linkage between provider payment ID and top-up request must be controlled so the same collection cannot be reassigned to another request. If the product allows multiple installments or partial payments, invariants must be designed around that exact effect unit rather than mechanically applying "one ledger entry per object".
 
-Nếu có bằng chứng hai khoản thu thực sự khác nhau cho một ý định chỉ cho phép một khoản thu, không được che giấu khoản thu dư bằng cách coi mọi thứ là duplicate bình thường. Cần ghi nhận sai lệch và đối soát hoặc hoàn tiền theo quy trình. Chống trùng không được làm mất dấu nghĩa vụ tài chính thực tế.
+If there is evidence of two genuinely distinct collections for an intent that allows only one, do not mask the excess collection by treating everything as a normal duplicate. Record the discrepancy and reconcile or refund per procedure. Deduplication must not hide real financial obligations.
 
-## 8. Xử lý đồng bộ bằng inbox và transaction
+## 8. Synchronous processing with inbox and transaction
 
-Inbox là dữ liệu bền vững ghi nhận sự kiện đã nhận cùng trạng thái xử lý. Với tác động nằm trong cùng cơ sở dữ liệu, có thể ghi inbox, sổ cái, số dư, trạng thái nạp tiền và outbox trong một transaction.
+An inbox is durable storage recording received events along with processing status. When effects reside in the same database, inbox, ledger, balance, top-up state, and outbox can be written in a single transaction.
 
-### 8.1. Luồng xử lý minh họa
+### 8.1. Illustrative processing flow
 
-Đoạn sau là mã giả thể hiện trình tự, không phải Java hay SQL có thể chạy trực tiếp:
+The following is pseudocode showing the sequence, not directly runnable Java or SQL:
 
 ```text
 config = resolveTrustedIntegrationConfiguration(request)
@@ -235,144 +235,144 @@ outcome = inDatabaseTransaction:
     markInboxProcessed(inbox, ledger.id)
     return APPLIED
 
-# Chỉ xác nhận sau khi transaction đã commit thành công.
+# Acknowledge only after the transaction has committed successfully.
 return acknowledgementAccordingToProviderContract(outcome)
 ```
 
-`requireEventTypeAndTransitionAllowed` cần phân biệt một sự kiện thành công lặp lại tương đương với một chuyển trạng thái mới. Nó không được loại bỏ nhánh nhận diện tác động đã có chỉ vì trạng thái hiện tại đã là `FUNDED`.
+`requireEventTypeAndTransitionAllowed` must distinguish an equivalent repeated success event from a new state transition. It must not exclude the branch that recognizes an already-existing effect solely because the current status is already `FUNDED`.
 
-`reserveOrFindEventAtomically` phải dựa vào ràng buộc duy nhất hoặc cơ chế nguyên tử tương đương ở kho dữ liệu dùng chung. Khi các request cùng ID cạnh tranh, một request có thể phải chờ transaction kia kết thúc hoặc retry bước đọc theo giới hạn. Không dùng khóa trong bộ nhớ của một instance để thay thế.
+`reserveOrFindEventAtomically` must rely on a unique constraint or equivalent atomic mechanism in a shared data store. When requests with the same ID contend, one request may have to wait for the other transaction to finish or retry the read step within limits. Do not use an in-memory lock on a single instance as a substitute.
 
-### 8.2. Những thay đổi phải cùng commit
+### 8.2. Changes that must commit together
 
-Nếu cộng ví thành công nhưng chưa ghi inbox thì tiến trình dừng, lần giao lại có thể cộng thêm. Nếu đánh dấu inbox đã xử lý trước khi cộng ví, một sự cố có thể khiến tiền chưa được cộng nhưng mọi retry đều bị bỏ qua.
+If crediting the wallet succeeds without recording the inbox and the process stops, redelivery can credit again. If the inbox is marked processed before crediting the wallet, a failure can leave the money uncredited while all retries are skipped.
 
-Transaction cần bảo đảm hoặc toàn bộ tác động liên quan được ghi nhận, hoặc toàn bộ thay đổi chưa commit bị rollback. Lỗi ghi sổ cái, lỗi ràng buộc duy nhất hay lỗi cập nhật số dư không được bị nuốt rồi tiếp tục commit trạng thái thành công.
+The transaction must ensure either all related effects are recorded, or all uncommitted changes roll back. Ledger write errors, unique constraint errors, or balance update failures must not be swallowed while continuing to commit a success status.
 
-Nếu kết nối bị mất lúc xác nhận commit, ứng dụng có thể chưa biết transaction đã thành công hay chưa. Giữ nguyên định danh sự kiện và tác động khi retry giúp phân giải kết quả. Exception từ kết nối không phải bằng chứng chắc chắn rằng rollback đã xảy ra.
+If the connection drops while confirming commit, the application may not know whether the transaction succeeded. Keeping the event and effect identifiers unchanged on retry allows resolving the outcome. A connection exception is not guaranteed proof that a rollback occurred.
 
-### 8.3. ACK không được đến trước dữ liệu bền vững
+### 8.3. ACK must not arrive before durable data
 
-Trong hợp đồng minh họa, endpoint trả một phản hồi thành công như `204 No Content` sau commit cho sự kiện đã áp dụng hoặc duplicate hợp lệ đã được ghi nhận. Cần dùng đúng quy tắc ACK và retry của nhà cung cấp thực tế.
+In the illustrative contract, the endpoint returns a success response such as `204 No Content` after commit for an applied event or a recorded valid duplicate. Follow the actual ACK and retry rules of the real provider.
 
-Nếu trả thành công trước khi lưu bền, tiến trình có thể chết và sự kiện bị mất vì nhà cung cấp cho rằng đã giao xong. Nếu cơ sở dữ liệu không sẵn sàng, không được chuyển sang cộng ví mà bỏ qua kho chống trùng.
+If success is returned before durable persistence, the process can crash and the event is lost because the provider considers delivery complete. If the database is unavailable, do not fall back to crediting the wallet while skipping the deduplication store.
 
-Sự kiện sai chữ ký hoặc không thuộc phạm vi tích hợp không được coi là duplicate hợp lệ. Sự kiện có chữ ký hợp lệ nhưng sai số tiền hoặc chưa ánh xạ được đối tượng cần được xử lý theo chính sách lỗi và đối soát rõ ràng, không cộng tiền cho xong rồi mới kiểm tra.
+An event with an invalid signature or outside the integration scope must not be treated as a valid duplicate. An event with a valid signature but mismatched amount or unmapped object must be handled under an explicit error and reconciliation policy—not by crediting first and checking later.
 
-## 9. Xử lý bất đồng bộ và khôi phục worker
+## 9. Asynchronous processing and worker recovery
 
-Endpoint không nhất thiết phải hoàn thành nghiệp vụ trong thời gian xử lý HTTP. Một mô hình khác:
+The endpoint does not have to complete business processing during the HTTP request. Another model is:
 
-1. Xác minh request và phạm vi tích hợp.
-2. Trong transaction, lưu inbox ở trạng thái `RECEIVED` và dữ liệu công việc hoặc outbox cần thiết.
-3. Commit rồi ACK theo hợp đồng: hệ thống đã tiếp nhận bền vững, chưa nhất thiết đã cộng ví.
-4. Worker đọc inbox và xử lý tác động nghiệp vụ bằng transaction riêng.
-5. Trong transaction xử lý, ghi sổ cái, số dư, trạng thái, outbox và trạng thái `PROCESSED` của inbox cùng nhau.
+1. Verify the request and integration scope.
+2. In a transaction, save the inbox in state `RECEIVED` and the required job or outbox data.
+3. Commit and then ACK per contract: the system has durably accepted it, not necessarily credited the wallet yet.
+4. A worker reads the inbox and processes the business effect in a separate transaction.
+5. In the processing transaction, write ledger, balance, status, outbox, and inbox `PROCESSED` status together.
 
-Khi nhận lại cùng sự kiện ở trạng thái `RECEIVED`, endpoint không cần tạo một công việc logic mới. Tuy nhiên, hệ thống phải có cơ chế để công việc đã tiếp nhận thực sự được chạy hoặc được phục hồi; ACK chỉ an toàn khi việc tiếp nhận bền vững có đường xử lý tiếp.
+When receiving the same event again in state `RECEIVED`, the endpoint does not need to create a new logical job. However, the system must have a mechanism ensuring that accepted work is actually run or recovered; ACKing is only safe when durable acceptance has a continuation path.
 
-Nếu worker dừng sau commit nhưng trước khi xác nhận công việc với hàng đợi, lần giao lại phải thấy tác động đã tồn tại và kết thúc không có tác động mới. Nếu worker dừng trước commit, các thay đổi chưa commit phải rollback.
+If the worker stops after commit but before acknowledging the job to the queue, redelivery must see the effect already exists and finish without a new effect. If the worker stops before commit, uncommitted changes must roll back.
 
-Lease hết hạn không chứng minh worker cũ đã ngừng. Worker mới và worker cũ có thể cùng tồn tại. Cần khóa, cập nhật có điều kiện, token sở hữu hoặc fencing phù hợp với thiết kế, cùng các ràng buộc duy nhất nghiệp vụ. Không chỉ dựa vào một cờ `PROCESSING` trong cache.
+An expired lease does not prove the old worker stopped. Both the new worker and old worker can exist simultaneously. Locks, conditional updates, ownership tokens, or fencing appropriate to the design are needed alongside business unique constraints. Do not rely solely on a `PROCESSING` flag in a cache.
 
-Nếu worker gọi dịch vụ bên ngoài, transaction nội bộ không bao trùm lời gọi đó. Mỗi tác động bên ngoài cần mã thao tác ổn định, idempotency phía nhận nếu được hỗ trợ, cùng tra cứu hoặc đối soát khi kết quả chưa rõ. Outbox có thể được gửi lại; không được tuyên bố “exactly once” cho toàn luồng chỉ vì đã có inbox và outbox.
+If the worker calls an external service, the internal transaction does not cover that call. Every external effect needs a stable operation ID, receiver-side idempotency if supported, and lookup or reconciliation when the outcome is unknown. An outbox can be resent; never claim "exactly once" for the entire flow just because an inbox and outbox exist.
 
-## 10. Replay sự kiện cũ không được làm lùi state machine
+## 10. Replaying old events must not regress the state machine
 
-Chống trùng event ID chỉ ngăn cùng một sự kiện. Nó không giải quyết mọi sự kiện khác nhau hoặc mọi thứ tự giao nhận.
+Event-ID deduplication only blocks the same event. It does not handle all different events or all delivery orders.
 
-Giả sử hệ thống đã ghi nhận khoản funding rồi xử lý một sự kiện đảo tiền. Sau đó một sự kiện thành công cũ xuất hiện lại với chữ ký giao nhận mới. Handler không được cộng funding lần nữa hoặc đổi trạng thái từ `REVERSED` về `FUNDED` chỉ vì event type là `payment.succeeded`.
+Suppose the system recorded the funding and then processed a reversal event. Afterward, an old success event reappears with a new delivery signature. The handler must not grant funding again or revert the state from `REVERSED` back to `FUNDED` just because the event type is `payment.succeeded`.
 
-| Trạng thái nội bộ và sự kiện đến | Cách xử lý cần có |
+| Internal state and incoming event | Required handling |
 |---|---|
-| Chưa funding, thành công hợp lệ cho đúng khoản thanh toán | Kiểm tra điều kiện rồi tạo tác động funding một lần |
-| Đã funding, cùng sự kiện thành công | Duplicate sự kiện, không tạo tác động mới |
-| Đã funding, event ID khác nhưng cùng khoản thành công | Nhận diện tác động đã tồn tại, không cộng thêm |
-| Đã đảo tiền, sự kiện thành công cũ | Không tái cấp funding; giữ lịch sử và đối soát nếu có mâu thuẫn |
-| Đã funding, sự kiện thất bại cũ | Không tùy tiện làm lùi trạng thái đã xác nhận |
-| Nhận hoàn tiền hoặc chargeback hợp lệ | Xử lý như loại tác động riêng với điều kiện và định danh riêng |
-| Sự kiện chưa đủ thông tin hoặc mâu thuẫn trạng thái | Tra cứu nguồn tin cậy hoặc đưa vào quy trình đối soát |
+| Not funded, valid success for the right payment | Check conditions and create funding effect once |
+| Funded, same success event | Event duplicate, create no new effect |
+| Funded, different event ID for the same successful payment | Recognize existing effect, do not credit again |
+| Reversed, old success event | Do not re-grant funding; preserve history and reconcile if conflicting |
+| Funded, old failure event | Do not arbitrarily regress confirmed state |
+| Valid refund or chargeback received | Handle as a separate effect type with its own conditions and identity |
+| Event lacks sufficient info or conflicts with state | Query trusted source or route to reconciliation workflow |
 
-Không mặc định thứ tự đến là thứ tự nghiệp vụ. `occurredAt` cũng không tự là một số thứ tự toàn cục đáng tin cho mọi chuyển trạng thái. Nếu nhà cung cấp có revision hoặc sequence với bảo đảm cụ thể, có thể dùng theo hợp đồng đó; nếu không, cần thiết kế chuyển trạng thái và đối soát phù hợp.
+Do not assume arrival order is business order. Nor is `occurredAt` automatically a reliable global sequence number for all state transitions. If the provider supplies a revision or sequence with specific guarantees, use it per that contract; otherwise, design appropriate state transitions and reconciliation.
 
-Khi cần truy vấn nhà cung cấp, dùng endpoint và thông tin tài khoản đã cấu hình, cùng định danh đã kiểm chứng. Không truy cập một URL tùy ý từ webhook để “xác minh” sự kiện, vì việc đó có thể mở thêm đường lạm dụng hệ thống.
+When querying the provider is necessary, use configured endpoints and account credentials along with verified identifiers. Do not fetch an arbitrary URL from a webhook to "verify" an event, as doing so can open additional avenues for system abuse.
 
-## 11. Phân biệt retry, duplicate và bất thường bảo mật
+## 11. Distinguishing retries, duplicates, and security anomalies
 
-| Quan sát | Diễn giải | Hành động bảo vệ |
+| Observation | Interpretation | Protective action |
 |---|---|---|
-| Cùng event ID, cùng nội dung nghiệp vụ, chữ ký hiện tại hợp lệ | Có thể là retry bình thường hoặc phát lại có chủ đích | Không tạo tác động mới; ACK theo trạng thái tiếp nhận bền vững |
-| Request nguyên vẹn có thời điểm ký đã quá cũ | Lần giao không còn thỏa freshness nếu giao thức có bảo đảm này | Từ chối theo hợp đồng; không cập nhật nghiệp vụ |
-| Chữ ký hợp lệ mới cho một sự kiện đã xử lý | Nhà cung cấp có thể đang giao lại sự kiện cũ | Chống trùng vẫn phải chặn tác động lặp |
-| Cùng ID nhưng khác số tiền hoặc đối tượng bất biến | Bất thường nội dung hoặc hiểu sai hợp đồng | Không ghi đè; ghi nhận xung đột và điều tra |
-| Event ID khác nhau cho cùng tác động funding | Chống trùng sự kiện không đủ | Dùng invariant và ràng buộc duy nhất nghiệp vụ |
-| Chữ ký hợp lệ nhưng thuộc tài khoản hoặc môi trường khác | Sai phạm vi tích hợp | Không tác động tới tenant hoặc số dư hiện tại |
-| Nhiều key hoặc ID mới từ request không hợp lệ | Có thể là lạm dụng tài nguyên | Giới hạn đầu vào và tốc độ, không để chiếm kho chống trùng |
+| Same event ID, same business content, valid current signature | Could be a normal retry or intentional replay | Create no new effect; ACK according to durable acceptance state |
+| Intact request with overly old signing timestamp | Delivery no longer satisfies freshness if protocol has this guarantee | Reject per contract; do not update business state |
+| Valid new signature for an already-processed event | Provider may be redelivering an old event | Deduplication must still block repeated effects |
+| Same ID but different amount or immutable target | Content anomaly or contract misunderstanding | Do not overwrite; record conflict and investigate |
+| Different event IDs for the same funding effect | Event deduplication is insufficient | Use invariants and business unique constraints |
+| Valid signature but belonging to another account or environment | Wrong integration scope | Do not affect current tenant or balance |
+| Many new keys or IDs from invalid requests | Could be resource abuse | Limit input size and rate; do not let them fill the deduplication store |
 
-Với xung đột đã được xác thực, chỉ ACK nếu hệ thống đã lưu bền trạng thái cách ly cùng quy trình xử lý tiếp theo phù hợp. Không trả thành công rồi âm thầm bỏ sự kiện quan trọng. Ngược lại, retry liên tục cũng không tự chữa được một xung đột dữ liệu; cần vận hành và đối soát.
+For authenticated conflicts, only ACK if the system has durably saved quarantine status along with an appropriate follow-up workflow. Do not return success and silently drop important events. Conversely, continuous retries will not cure a data conflict; operations and reconciliation are required.
 
-Mục tiêu không phải suy đoán ý đồ từ mỗi request, mà là giữ đúng tác động và để lại đủ bằng chứng khi có bất thường.
+The goal is not to guess intent from each request, but to preserve exact effects and leave sufficient evidence when anomalies occur.
 
-## 12. Thời hạn lưu, cache và sự kiện phát lại rất muộn
+## 12. Retention periods, caches, and very late replayed events
 
-Timestamp và kho chống trùng có vòng đời khác nhau. Một request cũ có thể hết cửa sổ ký, nhưng nhà cung cấp có thể ký lại cùng sự kiện sau nhiều ngày. Vì vậy, thời gian giữ inbox không thể chỉ lấy bằng vài phút của cửa sổ freshness.
+Timestamps and deduplication stores have different lifecycles. An old request can pass the signing window, yet the provider can re-sign the same event days later. Therefore, inbox retention cannot simply match a few minutes of the freshness window.
 
-Chính sách lưu cần xét khoảng retry của nhà cung cấp, công việc nằm trong hàng đợi, thao tác gửi lại thủ công, phục hồi sau sự cố và yêu cầu đối soát. Không có một TTL chung đúng cho mọi loại sự kiện.
+Retention policy must consider provider retry durations, queued jobs, manual resends, incident recovery, and reconciliation needs. There is no single TTL right for every event type.
 
-**Xóa inbox không xóa khoản funding đã ghi vào sổ cái.** Khi event ID cũ không còn trong inbox, ràng buộc nghiệp vụ và dữ liệu liên kết còn giữ phải tiếp tục ngăn cộng lại cùng khoản tiền. Có thể giữ dữ liệu đánh dấu hoặc tham chiếu gọn hơn lâu hơn phần payload đầy đủ.
+**Pruning the inbox does not erase the funding recorded in the ledger.** When an old event ID is no longer in the inbox, retained business constraints and linkage data must continue to prevent re-crediting the same money. Markers or compact references can be kept longer than full payloads.
 
-Cache có thể giảm tải tra cứu, nhưng một cache bị mất, bị xóa hoặc chưa đồng bộ giữa các instance không được làm mất lớp bảo vệ cuối cùng cho số dư. Dùng cache làm bằng chứng duy nhất rằng một sự kiện “chưa từng được xử lý” là rủi ro.
+Caches can reduce lookup load, but a lost, evicted, or unsynchronized cache across instances must not remove the last line of protection for balances. Using a cache as the sole proof that an event "has never been processed" is risky.
 
-Sao lưu và phục hồi cũng phải giữ nhất quán giữa inbox, sổ cái, số dư và trạng thái nghiệp vụ. Nếu khôi phục inbox về thời điểm cũ hơn dữ liệu tài chính, sự kiện đã xử lý có thể trông như mới. Invariant bền vững cùng đối soát phải giúp phân giải, không chạy lại hàng loạt chỉ vì thiếu event ID.
+Backups and restores must also maintain consistency across inbox, ledger, balance, and business state. If the inbox is restored to an earlier point than financial data, already-processed events can look new. Durable invariants and reconciliation must resolve this, rather than bulk-replaying everything simply because event IDs are missing.
 
-## 13. Kiểm thử kịch bản tấn công logic
+## 13. Testing logic attack scenarios
 
-Kiểm thử nên gửi request qua nhiều instance hoặc worker khi môi trường cho phép, đồng thời quan sát số bút toán, biến động số dư và trạng thái cuối. Chỉ kiểm tra response `2xx` hay `4xx` chưa đủ.
+Tests should send requests across multiple instances or workers where the environment allows, while observing ledger entry counts, balance changes, and final state. Checking only `2xx` or `4xx` responses is insufficient.
 
-| Tình huống kiểm thử | Kết quả cần khẳng định |
+| Test scenario | Assertion required |
 |---|---|
-| Giao webhook hợp lệ lần đầu | Tạo đúng một funding credit, cộng đúng 500.000 đồng |
-| Gửi lại tuần tự cùng sự kiện | Không có bút toán hoặc tác động cộng ví mới |
-| Gửi đồng thời nhiều bản sao đến nhiều instance | Chỉ một transaction commit tác động funding |
-| Làm mất ACK sau commit rồi để nhà cung cấp retry | Không mất kết quả và không cộng thêm tiền |
-| Dừng tiến trình trước commit | Không có cập nhật số dư dở dang từ transaction đã rollback |
-| Dừng worker sau commit nhưng trước ACK hàng đợi | Giao lại công việc không tạo tác động mới |
-| Phát lại nguyên request sau cửa sổ freshness | Bị từ chối nếu giao thức có timestamp lần giao được xác thực |
-| Sửa timestamp để request cũ trông mới | Xác minh chữ ký thất bại khi timestamp thuộc dữ liệu ký |
-| Nhà cung cấp ký mới cho event ID đã xử lý | Freshness có thể hợp lệ, nhưng không có funding mới |
-| Đổi delivery ID nhưng giữ event ID | Vẫn nhận diện cùng sự kiện logic |
-| Event ID khác cho cùng khoản funding | Ràng buộc nghiệp vụ chặn tác động lần hai |
-| Cùng event ID nhưng khác số tiền với chữ ký hợp lệ trong môi trường kiểm thử | Không ghi đè nội dung cũ; ghi nhận xung đột |
-| Đổi khoảng trắng JSON mà không ký lại raw body | Thất bại xác minh nếu hợp đồng ký body gốc |
-| Giao cùng sự kiện được ký lại với cách serialize khác được hợp đồng cho phép | Không báo xung đột chỉ do byte khác khi ý nghĩa bất biến không đổi |
-| Chữ ký sandbox hoặc tài khoản khác | Không cộng vào số dư thật của tenant hiện tại |
-| Metadata có wallet ID của người khác | Không vượt qua liên kết và quyền theo đối tượng phía server |
-| Số tiền, tiền tệ hoặc payment ID không khớp yêu cầu nạp | Không tạo funding; có đường xử lý sai lệch rõ ràng |
-| Sự kiện thành công cũ đến sau đảo tiền | Không khôi phục funding hoặc làm lùi state machine trái quy tắc |
-| Xóa cache chống trùng rồi gửi lại | Lớp bảo vệ bền vững vẫn giữ số dư đúng |
-| Inbox hết hạn rồi nhà cung cấp giao lại sự kiện | Không cộng lại tác động đã có trong sổ cái |
-| Kho dữ liệu không sẵn sàng | Không ACK như đã xử lý nếu chưa tiếp nhận bền vững; không bỏ qua chống trùng |
+| First valid webhook delivery | Creates exact one funding credit, adds exact 500,000 VND |
+| Sequential resend of same event | No new ledger entry or wallet credit effect |
+| Concurrent copies sent to multiple instances | Only one transaction commits the funding effect |
+| Drop ACK after commit then let provider retry | No lost result and no extra money credited |
+| Crash process before commit | No partial balance update from rolled-back transaction |
+| Crash worker after commit, before queue ACK | Redelivery of job creates no new effect |
+| Replay intact request after freshness window | Rejected if protocol has authenticated delivery timestamp |
+| Modify timestamp to make old request look fresh | Signature verification fails when timestamp is part of signed data |
+| Provider re-signs already-processed event ID | Freshness may pass, yet no new funding occurs |
+| Change delivery ID while keeping event ID | Still recognized as the same logical event |
+| Different event ID for same funding | Business constraint blocks second effect |
+| Same event ID but different amount with valid signature in test env | Does not overwrite old content; records conflict |
+| Change JSON whitespace without re-signing raw body | Verification fails if contract signs raw body |
+| Deliver same event re-signed with different serialization allowed by contract | Does not report conflict solely due to byte differences when immutable meaning is unchanged |
+| Sandbox or other account signature | Does not credit real balance of current tenant |
+| Metadata contains someone else's wallet ID | Does not bypass server-side linkage and object-level authorization |
+| Amount, currency, or payment ID mismatches top-up request | Creates no funding; clear discrepancy handling path |
+| Old success event arrives after reversal | Does not restore funding or illegally regress state machine |
+| Wipe deduplication cache and resend | Durable protection layer keeps balance accurate |
+| Inbox expires then provider redelivers event | Does not re-credit effect already in ledger |
+| Data store unavailable | Does not ACK as processed without durable acceptance; does not bypass deduplication |
 
-Các khẳng định trọng tâm của ví dụ: tổng funding cho `tu_42` đúng 500.000 đồng; liên kết với `ptx_42` không bị chuyển sang ví khác; chỉ có một bút toán funding hợp lệ; và một sự kiện cũ không làm vô hiệu chuyển trạng thái đảo tiền đã được xử lý đúng.
+Core assertions for the example: total funding for `tu_42` is exactly 500,000 VND; linkage with `ptx_42` is not reassigned to another wallet; there is only one valid funding ledger entry; and an old event does not invalidate a properly processed reversal transition.
 
-## 14. Vận hành và giới hạn của mô hình đe dọa
+## 14. Operations and threat model boundaries
 
-Log nên liên kết được sự kiện, tài khoản tích hợp, đối tượng nghiệp vụ và bút toán, đồng thời tránh ghi secret hoặc dữ liệu thanh toán nhạy cảm. Chỉ số hữu ích gồm tỷ lệ duplicate, chữ ký sai, timestamp ngoài cửa sổ, xung đột nội dung, sự kiện chưa ánh xạ được đối tượng và công việc inbox tồn đọng.
+Logs should correlate events, integration accounts, business objects, and ledger entries, while avoiding logging secrets or sensitive payment data. Useful metrics include duplicate rates, invalid signatures, out-of-window timestamps, content conflicts, unmapped events, and inbox job backlogs.
 
-Không dùng event ID có số lượng giá trị rất lớn làm nhãn metric. Giới hạn kích thước body, số công việc chờ và tốc độ request để đường webhook không trở thành điểm làm cạn tài nguyên. Giám sát khóa tích hợp, đồng hồ server và công việc đối soát giúp phát hiện sai lệch trước khi ảnh hưởng lan rộng.
+Do not use high-cardinality event IDs as metric labels. Limit body size, pending jobs, and request rate so the webhook path does not become a resource-exhaustion vector. Monitoring integration keys, server clocks, and reconciliation jobs helps detect discrepancies before impact spreads.
 
-Khi xoay khóa, tập khóa được chấp nhận phải gắn với đúng cấu hình và chính sách thời gian của giao thức. Không giữ khóa cũ vô thời hạn chỉ để mọi request cũ tiếp tục hợp lệ. Các sự kiện đã xử lý vẫn phải chống trùng dù được ký bằng một khóa còn được chấp nhận khác.
+During key rotation, the accepted key set must align with the exact configuration and protocol time policy. Do not keep old keys indefinitely just to let all old requests remain valid. Already-processed events must still be deduplicated even if signed by another still-accepted key.
 
-Mô hình phát lại giả định kẻ tấn công có bản sao thông điệp, chưa có khả năng tự ký mọi nội dung. Nếu secret ký đã bị lộ, kẻ tấn công có thể tạo event ID và timestamp mới; replay protection không tự phát hiện mọi sự kiện giả đó. Khi ấy cần xử lý sự cố khóa, kiểm tra dữ liệu nguồn và đối soát, bên cạnh các invariant vốn đã bảo vệ tác động.
+The replay model assumes an attacker possesses a copy of a message, not the ability to sign arbitrary content themselves. If the signing secret is compromised, an attacker can forge new event IDs and timestamps; replay protection will not automatically detect all such forged events. In that case, key incident response, source data verification, and reconciliation are needed alongside the invariants already protecting effects.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Vì sao một webhook có chữ ký hợp lệ vẫn có thể là bản phát lại nguy hiểm?
-2. Event ID, delivery ID và provider payment ID khác nhau ở trách nhiệm nào?
-3. Vì sao thời điểm ký được xác thực không thay thế chống trùng sự kiện?
-4. Nếu ACK bị mất sau commit, lần giao lại cần làm gì?
-5. Vì sao chỉ chống trùng event ID vẫn có thể cộng tiền hai lần?
-6. Điều gì ngăn một sự kiện thành công cũ tái cấp funding sau đảo tiền?
-7. Khi inbox hết hạn hoặc cache mất dữ liệu, lớp bảo vệ nào tiếp tục giữ số dư đúng?
+1. Why can a webhook with a valid signature still be a dangerous replay?
+2. In what responsibilities do Event ID, delivery ID, and provider payment ID differ?
+3. Why does an authenticated signing timestamp not replace event deduplication?
+4. If the ACK is lost after commit, what must redelivery do?
+5. Why can event-ID-only deduplication still credit money twice?
+6. What prevents an old success event from re-granting funding after a reversal?
+7. When the inbox expires or the cache loses data, which protection layer continues to keep the balance accurate?
 
-Một handler webhook an toàn cần xác thực đúng thông điệp và phạm vi, nhận diện lần giao lặp, bảo vệ tác động bằng transaction cùng invariant, rồi ACK theo dữ liệu đã được lưu bền. Các lớp đó cho phép hệ thống phục hồi từ retry hợp lệ mà không biến một thông điệp cũ thành một lần cấp quyền hoặc cộng tiền mới.
+A secure webhook handler must properly authenticate the message and scope, recognize repeated deliveries, protect effects with transactions and invariants, and then ACK based on durably persisted data. Those layers allow the system to recover from valid retries without turning an old message into a new authorization grant or money credit.

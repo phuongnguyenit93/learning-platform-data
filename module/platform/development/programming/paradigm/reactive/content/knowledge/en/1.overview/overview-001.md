@@ -1,43 +1,43 @@
-# Tổng quan
+# Overview
 
-## Lập trình phản ứng là gì và bài toán thay đổi theo thời gian
+## What is reactive programming and the problem of change over time
 
-Trong module **REACTIVE_PROGRAMMING**, chúng ta học cách mô hình hóa dữ liệu và sự kiện bất đồng bộ thành các luồng có thể kết hợp, biến đổi và kiểm soát. Lập trình phản ứng (reactive programming) là cách tổ chức chương trình xoay quanh những giá trị hoặc sự kiện xuất hiện theo thời gian: khi dữ liệu mới đến, các bước xử lý đã khai báo sẽ tiếp tục chạy và chuyển kết quả đến nơi tiêu thụ.
+In the **REACTIVE_PROGRAMMING** module, we learn how to model asynchronous data and events into streams that can be composed, transformed, and controlled. Reactive programming is a way of organizing programs around values or events that appear over time: when new data arrives, the declared processing steps continue executing and forward the results to consumers.
 
-Ý tưởng này hữu ích khi ứng dụng không chỉ đọc một giá trị tại một thời điểm. Giá cổ phiếu thay đổi liên tục, trạng thái đơn hàng được cập nhật qua nhiều bước, cảm biến gửi dữ liệu định kỳ, hay nhiều dịch vụ trả kết quả vào những thời điểm khác nhau. Thay vì liên tục hỏi “đã có dữ liệu mới chưa?” và tự quản lý nhiều callback, ta có thể mô tả một pipeline phản ứng với từng tín hiệu đến.
+This idea is useful when an application does not merely read a single value at one point in time. Stock prices change continuously, order statuses are updated across multiple steps, sensors send data periodically, or multiple services return results at different times. Instead of repeatedly asking "is there new data yet?" and manually managing multiple callbacks, we can describe a pipeline that reacts to each incoming signal.
 
-### 1. Bài toán của dữ liệu thay đổi theo thời gian
+### 1. The problem of data changing over time
 
-Hãy hình dung một ứng dụng theo dõi đơn hàng. Trạng thái ban đầu có thể là **CREATED**, sau đó lần lượt chuyển thành **PAID**, **PACKING**, **SHIPPED** và **DELIVERED**. Nếu chương trình chỉ lấy một bản ghi đơn hàng tại thời điểm người dùng mở trang, nó chỉ nhìn thấy một ảnh chụp (snapshot) của trạng thái. Khi trạng thái thay đổi, giao diện hoặc dịch vụ liên quan cần nhận được thông tin mới.
+Imagine an order-tracking application. The initial status might be **CREATED**, then transition sequentially to **PAID**, **PACKING**, **SHIPPED**, and **DELIVERED**. If the program only fetches an order record at the moment the user opens the page, it only sees a snapshot of the status. When the status changes, the UI or related services need to receive the updated information.
 
-Có một số cách xử lý quen thuộc:
+There are several familiar approaches:
 
-| Cách tiếp cận | Khó khăn khi dữ liệu liên tục thay đổi |
+| Approach | Difficulty when data changes continuously |
 | --- | --- |
-| Polling: hỏi nguồn dữ liệu theo chu kỳ | Có thể hỏi quá thường xuyên, tạo tải không cần thiết; hoặc hỏi quá thưa khiến thông tin cập nhật chậm |
-| Callback lồng nhau | Luồng xử lý khó đọc khi nhiều tác vụ bất đồng bộ phụ thuộc lẫn nhau; xử lý lỗi và hủy tác vụ dễ bị phân tán |
-| Tạo một luồng cho mỗi tác vụ | Có thể tiêu tốn nhiều tài nguyên khi số lượng kết nối hoặc tác vụ đồng thời tăng |
-| Hàng đợi tự quản lý | Phải tự quyết định giới hạn bộ nhớ, thứ tự xử lý, cách phản ứng khi bên nhận chậm và cách truyền lỗi |
+| Polling: querying the data source periodically | May poll too frequently, creating unnecessary load; or poll too infrequently, causing delayed updates |
+| Nested callbacks | Control flow becomes hard to read when multiple asynchronous tasks depend on one another; error handling and cancellation easily become scattered |
+| Creating one thread per task | Can consume significant resources as the number of concurrent connections or tasks increases |
+| Self-managed queues | Must manually decide memory limits, processing order, how to react when the receiver is slow, and how to propagate errors |
 
-Lập trình phản ứng cung cấp một mô hình thống nhất để biểu diễn chuỗi dữ liệu, mô tả các bước xử lý và xác định cách bên tiêu thụ nhận tín hiệu. Mô hình này không tự động giải quyết mọi vấn đề về tải hay đồng thời; nó cung cấp các hợp đồng và công cụ để ta xử lý những vấn đề đó một cách rõ ràng.
+Reactive programming provides a unified model for representing sequences of data, describing processing steps, and defining how consumers receive signals. This model does not automatically solve every load or concurrency problem; it provides contracts and tools so that we can handle those problems explicitly.
 
-### 2. Tư duy theo luồng dữ liệu
+### 2. Thinking in data streams
 
-Một luồng (stream) là chuỗi các phần tử có thể xuất hiện theo thời gian. Luồng có thể hữu hạn, chẳng hạn danh sách kết quả của một truy vấn, hoặc kéo dài liên tục, chẳng hạn các sự kiện cảm biến. Mỗi phần tử có thể được biến đổi, lọc, kết hợp với luồng khác hoặc chuyển đến một thành phần tiêu thụ.
+A stream is a sequence of elements that may appear over time. A stream can be finite, such as the result list of a query, or long-lived and continuous, such as sensor events. Each element can be transformed, filtered, combined with other streams, or forwarded to a consuming component.
 
-Một pipeline thường có ba phần:
+A pipeline typically has three parts:
 
-1. **Nguồn dữ liệu** tạo ra các phần tử hoặc sự kiện.
-2. **Các toán tử** biến đổi, lọc, kết hợp hoặc điều phối luồng.
-3. **Subscriber** nhận kết quả và thực hiện hành động ở điểm cuối.
+1. **Data source** produces elements or events.
+2. **Operators** transform, filter, combine, or coordinate the stream.
+3. **Subscriber** receives results and performs actions at the endpoint.
 
-Ví dụ, một pipeline theo dõi giá có thể đọc các cập nhật, bỏ qua giá không vượt ngưỡng, chuyển phần tử sang định dạng phù hợp rồi gửi thông báo. Các bước mô tả việc cần làm; thư viện reactive điều phối việc truyền tín hiệu khi có dữ liệu.
+For example, a price-monitoring pipeline can read updates, ignore prices that do not exceed a threshold, convert elements into an appropriate format, and then send notifications. The steps describe what needs to be done; the reactive library coordinates signal delivery when data arrives.
 
-Trong Reactor, nhiều pipeline chỉ được mô tả khi ta gọi các toán tử. Việc đăng ký (subscribe) mới kích hoạt quá trình tiêu thụ đối với các nguồn lạnh (cold publisher) như **Flux.fromIterable** hoặc **Mono.fromCallable**. Nguồn nóng (hot publisher) có thể phát sự kiện độc lập với từng subscriber; một subscriber đăng ký muộn có thể không nhận được những sự kiện đã phát trước đó. Vì vậy, cần hiểu vòng đời của nguồn dữ liệu trước khi chọn cách chia sẻ hoặc đăng ký.
+In Reactor, many pipelines are only described when we call operators. Subscribing activates consumption for cold publishers such as **Flux.fromIterable** or **Mono.fromCallable**. A hot publisher can emit events independently of individual subscribers; a late subscriber might miss previously emitted events. Therefore, it is necessary to understand the lifecycle of a data source before choosing how to share or subscribe to it.
 
-### 3. Ví dụ: phản ứng với cập nhật giá
+### 3. Example: reacting to price updates
 
-Thư viện Project Reactor cung cấp **Flux** để biểu diễn một luồng có từ không đến nhiều phần tử. Ví dụ dưới đây mô phỏng năm lần cập nhật giá, mỗi giây một lần, rồi chỉ giữ những cập nhật vượt ngưỡng:
+The Project Reactor library provides **Flux** to represent a stream of zero to many elements. The example below simulates five price updates, one per second, and then keeps only the updates exceeding a threshold:
 
 ~~~java
 import java.math.BigDecimal;
@@ -66,62 +66,62 @@ priceChanges.subscribe(
     update -> System.out.println(
         update.symbol() + ": " + update.price() + " at " + update.observedAt()
     ),
-    error -> System.err.println("Nguồn dữ liệu gặp lỗi: " + error.getMessage()),
-    () -> System.out.println("Đã nhận hết dữ liệu mô phỏng")
+    error -> System.err.println("Data source error: " + error.getMessage()),
+    () -> System.out.println("Received all simulated data")
 );
 ~~~
 
-Trong ví dụ này, **Flux.interval** phát một số thứ tự theo chu kỳ. **map** chuyển mỗi số thành một đối tượng cập nhật giá, **take(5)** giới hạn nguồn còn năm phần tử và **filter** chỉ giữ giá lớn hơn **100.50**. Cuối cùng, **subscribe** cung cấp cách xử lý phần tử, lỗi và tín hiệu hoàn tất.
+In this example, **Flux.interval** emits a sequence index periodically. **map** converts each number into a price update object, **take(5)** limits the source to five elements, and **filter** keeps only prices greater than **100.50**. Finally, **subscribe** provides handlers for elements, errors, and the completion signal.
 
-Ví dụ dùng Java **record** (Java 16 trở lên) để giữ phần khai báo dữ liệu ngắn gọn. Trong ứng dụng thực tế, nguồn giá thường đến từ message broker, WebSocket hoặc một dịch vụ bên ngoài thay vì **Flux.interval**. Ta cũng thường trả **Flux<PriceUpdate>** từ tầng dịch vụ để tầng gọi quyết định đăng ký và xử lý kết quả, thay vì gọi **subscribe** tùy tiện bên trong mọi phương thức.
+The example uses a Java **record** (Java 16 and above) to keep the data declaration concise. In real applications, the price source typically comes from a message broker, WebSocket, or an external service rather than **Flux.interval**. We also usually return **Flux<PriceUpdate>** from the service layer so the caller decides when to subscribe and how to handle results, instead of calling **subscribe** arbitrarily inside every method.
 
-### 4. Publisher, Subscriber và hợp đồng Reactive Streams
+### 4. Publisher, Subscriber, and the Reactive Streams contract
 
-Reactive Streams là một đặc tả về truyền dữ liệu bất đồng bộ có kiểm soát nhu cầu (demand). Đặc tả này định nghĩa các vai trò và tín hiệu để publisher và subscriber phối hợp với nhau:
+Reactive Streams is a specification for asynchronous stream processing with demand control. This specification defines roles and signals so that publishers and subscribers coordinate with one another:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| **Publisher<T>** | Cung cấp một chuỗi tín hiệu chứa các phần tử kiểu **T** |
-| **Subscriber<T>** | Đăng ký nhận tín hiệu và xử lý phần tử, lỗi hoặc hoàn tất |
-| **Subscription** | Đại diện cho quan hệ đăng ký; cho phép yêu cầu số phần tử và hủy đăng ký |
+| **Publisher<T>** | Provides a sequence of signals containing elements of type **T** |
+| **Subscriber<T>** | Subscribes to receive signals and handles elements, errors, or completion |
+| **Subscription** | Represents the subscription relationship; allows requesting a number of elements and canceling the subscription |
 
-Trình tự cơ bản diễn ra như sau:
+The basic sequence unfolds as follows:
 
-1. Subscriber gọi **subscribe** trên publisher.
-2. Publisher gọi **onSubscribe(subscription)** để cung cấp đối tượng đăng ký.
-3. Subscriber gọi **subscription.request(n)** để yêu cầu tối đa **n** phần tử.
-4. Publisher gửi các phần tử bằng **onNext(value)** theo nhu cầu đã được yêu cầu.
-5. Khi kết thúc, publisher gửi một tín hiệu cuối: **onComplete()** hoặc **onError(error)**.
+1. The Subscriber calls **subscribe** on the publisher.
+2. The Publisher calls **onSubscribe(subscription)** to provide the subscription object.
+3. The Subscriber calls **subscription.request(n)** to request at most **n** elements.
+4. The Publisher sends elements via **onNext(value)** according to the requested demand.
+5. When finished, the publisher sends one terminal signal: **onComplete()** or **onError(error)**.
 
-Subscriber có thể gọi **cancel()** để hủy đăng ký. Sau tín hiệu kết thúc, publisher không gửi thêm tín hiệu dữ liệu cho đăng ký đó. Một subscription hợp lệ phải nhận số lượng yêu cầu dương; yêu cầu **Long.MAX_VALUE** biểu thị nhu cầu không giới hạn.
+The Subscriber can call **cancel()** to cancel the subscription. After a terminal signal, the publisher does not send any further data signals for that subscription. A valid subscription must receive a positive request count; requesting **Long.MAX_VALUE** expresses unbounded demand.
 
-Hợp đồng này tách việc tạo dữ liệu khỏi tốc độ mà bên nhận sẵn sàng xử lý. Đây là nền tảng để xây dựng backpressure.
+This contract decouples data production from the rate at which the receiver is ready to process it. This is the foundation for building backpressure.
 
-### 5. Backpressure: khi bên nhận chậm hơn bên phát
+### 5. Backpressure: when the receiver is slower than the emitter
 
-Giả sử một dịch vụ phát 20.000 sự kiện mỗi giây, trong khi subscriber chỉ xử lý được 2.000 sự kiện mỗi giây. Nếu cứ đưa mọi sự kiện vào một hàng đợi không giới hạn, bộ nhớ có thể tăng liên tục và cuối cùng làm ứng dụng mất ổn định.
+Suppose a service emits 20,000 events per second, while the subscriber can only process 2,000 events per second. If every event is placed into an unbounded queue, memory can grow continuously and eventually make the application unstable.
 
-Backpressure (điều tiết áp lực ngược) là cơ chế để subscriber báo cho publisher biết mình muốn nhận bao nhiêu phần tử thông qua **request(n)**. Publisher tuân theo nhu cầu đó thay vì gửi tùy ý. Khi subscriber xử lý xong một phần, nó có thể yêu cầu thêm.
+Backpressure is the mechanism by which the subscriber informs the publisher how many elements it wants to receive through **request(n)**. The publisher respects that demand instead of sending arbitrarily. Once the subscriber finishes processing a portion, it can request more.
 
-Backpressure không có nghĩa mọi nguồn dữ liệu đều có thể bị dừng lại. Một thiết bị hoặc hệ thống bên ngoài có thể không hỗ trợ giảm tốc độ phát. Trong trường hợp đó, pipeline cần một chính sách phù hợp, chẳng hạn:
+Backpressure does not mean every data source can be slowed down. A device or external system may not support reducing its emission rate. In that case, the pipeline needs an appropriate policy, such as:
 
-- **Buffer** một lượng phần tử có giới hạn để hấp thụ chênh lệch ngắn hạn.
-- **Drop** phần tử khi không thể tiếp nhận thêm và việc bỏ dữ liệu được nghiệp vụ cho phép.
-- **Latest** chỉ giữ giá trị mới nhất khi các giá trị trung gian không còn quan trọng.
-- **Error** kết thúc pipeline khi vượt giới hạn thay vì âm thầm tiêu thụ thêm tài nguyên.
+- **Buffer** a bounded number of elements to absorb short-term mismatches.
+- **Drop** elements when no more can be accepted and dropping data is permitted by business rules.
+- **Latest** keeps only the most recent value when intermediate values are no longer important.
+- **Error** terminates the pipeline when limits are exceeded instead of silently consuming more resources.
 
-Chọn chính sách nào phụ thuộc vào ý nghĩa dữ liệu. Bỏ một mẫu cảm biến cũ có thể chấp nhận được; bỏ một sự kiện thanh toán hoặc chuyển trạng thái đơn hàng thường không thể chấp nhận. Vì vậy, cần xác định rõ yêu cầu về tính đầy đủ, thứ tự và độ trễ trước khi cấu hình backpressure.
+Which policy to choose depends on the meaning of the data. Dropping an old sensor sample may be acceptable; dropping a payment event or an order state transition is usually unacceptable. Therefore, completeness, ordering, and latency requirements must be clearly identified before configuring backpressure.
 
-### 6. Mono và Flux trong Project Reactor
+### 6. Mono and Flux in Project Reactor
 
-Project Reactor là thư viện reactive phổ biến trong hệ sinh thái Java. Hai kiểu dữ liệu chính của thư viện là:
+Project Reactor is a popular reactive library in the Java ecosystem. The library's two primary data types are:
 
-| Kiểu | Số phần tử | Ví dụ sử dụng |
+| Type | Number of elements | Usage examples |
 | --- | --- | --- |
-| **Mono<T>** | Không hoặc một phần tử | Tìm một đơn hàng, lưu một bản ghi, nhận một kết quả đơn |
-| **Flux<T>** | Không, một hoặc nhiều phần tử | Theo dõi sự kiện đơn hàng, đọc nhiều bản ghi, nhận luồng cập nhật |
+| **Mono<T>** | Zero or one element | Finding an order, saving a record, receiving a single result |
+| **Flux<T>** | Zero, one, or many elements | Tracking order events, reading multiple records, receiving an update stream |
 
-Cả **Mono<T>** và **Flux<T>** đều triển khai hợp đồng **Publisher**, nên có thể dùng các khái niệm subscriber, subscription và backpressure. Ví dụ về chữ ký phương thức:
+Both **Mono<T>** and **Flux<T>** implement the **Publisher** contract, so they can use the concepts of subscriber, subscription, and backpressure. Examples of method signatures:
 
 ~~~java
 Mono<Order> findOrder(OrderId id);
@@ -129,25 +129,25 @@ Mono<Order> findOrder(OrderId id);
 Flux<OrderEvent> watchOrder(OrderId id);
 ~~~
 
-**Mono.empty()** biểu diễn việc hoàn tất mà không phát giá trị; **Mono<Void>** thường dùng khi chỉ quan tâm một tác vụ hoàn tất hay thất bại. **Flux.empty()** là luồng hoàn tất ngay mà không có phần tử. Việc chọn **Mono** hay **Flux** giúp chữ ký phương thức thể hiện rõ số lượng kết quả mà người gọi có thể nhận.
+**Mono.empty()** represents completing without emitting a value; **Mono<Void>** is commonly used when we only care whether an operation completes or fails. **Flux.empty()** is a stream that completes immediately with no elements. Choosing **Mono** or **Flux** allows method signatures to clearly express the cardinality of results a caller can receive.
 
-Không nên nhầm **Flux** với **java.util.stream.Stream**. Java Stream chủ yếu mô tả phép xử lý trên một nguồn dữ liệu theo mô hình pull, thường hữu hạn và chạy trong luồng gọi. **Flux** và **Mono** tuân theo Reactive Streams, hỗ trợ tín hiệu bất đồng bộ và điều tiết nhu cầu. Hai mô hình có thể cùng dùng toán tử như **map** hoặc **filter**, nhưng hợp đồng thực thi và vòng đời của chúng khác nhau.
+**Flux** should not be confused with **java.util.stream.Stream**. Java Stream primarily describes processing over a pull-based data source, usually finite and running on the calling thread. **Flux** and **Mono** follow Reactive Streams, supporting asynchronous signals and demand control. Both models may share operators like **map** or **filter**, but their execution contracts and lifecycles differ.
 
-### 7. Bất đồng bộ, scheduler và xử lý lỗi
+### 7. Asynchrony, schedulers, and error handling
 
-Reactive và bất đồng bộ có liên quan nhưng không đồng nghĩa. Một pipeline reactive có thể chạy đồng bộ nếu nguồn và các toán tử thực thi trên luồng hiện tại. Scheduler quyết định nơi một phần công việc được thực thi; chuyển scheduler không tự làm cho một thao tác blocking trở thành non-blocking.
+Reactive and asynchronous are related, but not synonymous. A reactive pipeline can execute synchronously if the source and operators run on the current thread. A scheduler determines where a portion of work executes; switching schedulers does not automatically turn a blocking operation into a non-blocking one.
 
-Trong Reactor, một số scheduler thường gặp là:
+In Reactor, several commonly used schedulers are:
 
-- **Schedulers.parallel()** phù hợp với các tác vụ tính toán ngắn, thiên về CPU.
-- **Schedulers.boundedElastic()** phù hợp khi cần cô lập lời gọi blocking hoặc API cũ chưa có phiên bản bất đồng bộ.
-- **Schedulers.single()** chạy công việc trên một luồng tuần tự dùng chung.
+- **Schedulers.parallel()** is suitable for short, CPU-intensive computational tasks.
+- **Schedulers.boundedElastic()** is suitable when isolating blocking calls or legacy APIs that lack an asynchronous version.
+- **Schedulers.single()** runs work on a shared sequential thread.
 
-**subscribeOn** ảnh hưởng đến nơi subscription và nguồn upstream bắt đầu thực thi. **publishOn** chuyển việc xử lý các toán tử downstream kể từ vị trí được đặt nó. Chỉ nên chuyển scheduler khi có lý do rõ ràng; việc chuyển luồng quá nhiều làm pipeline khó theo dõi và có thể tạo thêm chi phí điều phối.
+**subscribeOn** affects where the subscription and upstream source begin executing. **publishOn** switches execution for downstream operators from the point where it is placed. Schedulers should only be switched for a clear reason; excessive thread switching makes pipelines harder to trace and can add scheduling overhead.
 
-Trong pipeline reactive, lỗi được truyền thành tín hiệu **onError** và thường kết thúc chuỗi hiện tại. Ta có thể dùng **onErrorReturn** để thay bằng một giá trị dự phòng, **onErrorResume** để chuyển sang publisher khác, hoặc **retry**/**retryWhen** cho thao tác có thể thử lại. Retry cần giới hạn và cân nhắc tính idempotent của thao tác; thử lại vô hạn một yêu cầu ghi dữ liệu có thể tạo tác dụng phụ lặp lại.
+In a reactive pipeline, errors propagate as **onError** signals and typically terminate the current sequence. We can use **onErrorReturn** to substitute a fallback value, **onErrorResume** to switch to another publisher, or **retry**/**retryWhen** for retryable operations. Retries need bounds and consideration of operation idempotency; infinitely retrying a write request can cause repeated side effects.
 
-Các bài kiểm thử cũng nên xác minh tín hiệu, thứ tự và thời điểm hoàn tất thay vì chỉ kiểm tra một giá trị trả về. Reactor cung cấp **StepVerifier** trong module **reactor-test**:
+Tests should also verify signals, ordering, and completion timing rather than checking only a returned value. Reactor provides **StepVerifier** in the **reactor-test** module:
 
 ~~~java
 StepVerifier.create(
@@ -159,21 +159,21 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Đoạn kiểm thử xác nhận pipeline phát lần lượt **2** và **3**, sau đó hoàn tất. Với nguồn phụ thuộc thời gian hoặc scheduler, có thể dùng các công cụ kiểm thử thời gian ảo của Reactor để tránh phải chờ thật trong mỗi bài kiểm thử.
+The test verifies that the pipeline emits **2** and **3** in order, and then completes. For sources depending on time or schedulers, Reactor's virtual time testing tools can be used to avoid waiting in real time in every test.
 
-### 8. Khi nào nên dùng lập trình phản ứng?
+### 8. When should reactive programming be used?
 
-Reactive programming thường phù hợp khi ứng dụng xử lý nhiều I/O đồng thời, tiêu thụ luồng sự kiện, kết hợp nhiều nguồn bất đồng bộ hoặc cần điều tiết tốc độ giữa producer và consumer. Pipeline cũng giúp diễn đạt các bước biến đổi dữ liệu liên tiếp theo một cấu trúc thống nhất.
+Reactive programming is generally a good fit when an application handles high concurrent I/O, consumes event streams, combines multiple asynchronous sources, or needs rate regulation between producers and consumers. Pipelines also help express sequential data transformation steps in a uniform structure.
 
-Mô hình này đi kèm chi phí học và vận hành: cần hiểu vòng đời subscription, cách lỗi lan truyền, scheduler, context và backpressure. Một tác vụ đồng bộ đơn giản với ít I/O có thể dễ đọc hơn khi viết theo phong cách imperative. Vì vậy, hãy chọn reactive khi đặc tính của luồng dữ liệu và mức đồng thời tạo ra lợi ích rõ ràng, không chỉ vì muốn dùng một API mới.
+This model comes with learning and operational costs: you must understand subscription lifecycles, how errors propagate, schedulers, context, and backpressure. A simple synchronous task with little I/O may be more readable when written in an imperative style. Therefore, choose reactive when the characteristics of the data stream and concurrency level create clear benefits, not merely to use a new API.
 
-Khi đọc hoặc thiết kế một pipeline, hãy tự hỏi:
+When reading or designing a pipeline, ask yourself:
 
-- Nguồn phát ra một kết quả, nhiều kết quả hay một luồng liên tục?
-- Nguồn là cold hay hot, và subscriber đăng ký vào thời điểm nào?
-- Bên nhận yêu cầu dữ liệu theo nhu cầu ra sao?
-- Điều gì xảy ra nếu bên nhận chậm, nguồn lỗi hoặc subscriber hủy đăng ký?
-- Phần nào cần chạy trên scheduler khác, và phần nào có thể blocking?
-- Có thể kiểm thử thứ tự tín hiệu, lỗi và hoàn tất một cách xác định không?
+- Does the source emit one result, many results, or a continuous stream?
+- Is the source cold or hot, and at what point do subscribers subscribe?
+- How does the receiver request data according to demand?
+- What happens if the receiver is slow, the source errors, or the subscriber cancels the subscription?
+- Which parts need to run on a different scheduler, and which parts might be blocking?
+- Can signal ordering, errors, and completion be tested deterministically?
 
-Đây là nền tảng cho các phần tiếp theo của module: hiểu sâu hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; thực hành **Mono**, **Flux** và các toán tử kết hợp; điều khiển scheduler; xử lý lỗi; và kiểm thử pipeline trong hệ sinh thái Java.
+This forms the foundation for subsequent sections of the module: deeply understanding the Reactive Streams Publisher–Subscriber contract and backpressure; practicing with **Mono**, **Flux**, and combining operators; controlling schedulers; handling errors; and testing pipelines in the Java ecosystem.

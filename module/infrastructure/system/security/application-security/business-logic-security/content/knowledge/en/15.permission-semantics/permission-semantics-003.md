@@ -1,97 +1,97 @@
-# Permission inheritance — Kế thừa quyền và ngữ nghĩa quyền hiệu lực
+# Permission inheritance — Permission inheritance and effective permission semantics
 
-## 1. Kế thừa quyền giải quyết vấn đề gì?
+## 1. What problem does permission inheritance solve?
 
-Một hệ thống có nhiều vai trò, nhóm và tài nguyên sẽ khó quản lý nếu mọi quyền đều phải gán trực tiếp cho từng người trên từng đối tượng. Kế thừa cho phép tái sử dụng chính sách: một vai trò nhận các quyền của vai trò khác, thành viên nhóm con được hưởng một số quyền của nhóm cha hoặc một tài nguyên con nhận quyền từ tài nguyên tổ tiên.
+A system with many roles, groups, and resources becomes hard to manage if every permission must be assigned directly to every person on every object. Inheritance enables policy reuse: a role receives the permissions of another role, child-group members inherit certain permissions of a parent group, or a child resource inherits permissions from ancestor resources.
 
-Tuy nhiên, kế thừa cũng tạo ra các đường cấp quyền gián tiếp mà người quản trị dễ bỏ sót. Một thay đổi nhỏ ở nhóm, vai trò hoặc vị trí tài nguyên có thể mở rộng quyền của rất nhiều chủ thể mà không cần thêm một bản ghi cấp quyền trực tiếp nào.
+However, inheritance also introduces indirect permission-granting paths that administrators easily overlook. A small change to a group, role, or resource location can expand the permissions of many subjects without adding a single direct grant record.
 
-Trong bảo vệ logic nghiệp vụ, câu hỏi quan trọng là:
+In business logic protection, the critical question is:
 
-> Chủ thể có quyền thực hiện hành động này trên đối tượng này vì những đường cấp quyền nào, với những điều kiện nào còn hiệu lực?
+> Through which grant paths, and under what still-valid conditions, does a subject have permission to perform this action on this object?
 
-Nếu không trả lời rõ, hệ thống dễ mắc các lỗi:
+Without a clear answer, systems easily suffer from flaws such as:
 
-- Đảo chiều kế thừa khiến vai trò cơ bản nhận quyền quản lý.
-- Mất phạm vi tenant hoặc đơn vị khi mở rộng vai trò.
-- Thu hồi một nguồn nhưng quyền vẫn còn qua nhóm khác.
-- Ghép hạn mức của một nguồn với phạm vi của nguồn khác để tạo quyền chưa từng được cấp.
-- Cho phép di chuyển tài nguyên để tự nhận quyền từ thư mục đích.
-- Dùng một role cha để vô tình vượt phân tách nhiệm vụ hoặc các bước phê duyệt.
+- Reversing the inheritance direction so a basic role receives administrative permissions.
+- Losing tenant or organizational-unit scope when expanding roles.
+- Revoking one source while the permission remains active through another group.
+- Combining one source's limit with another source's scope to fabricate a permission never granted.
+- Allowing resource moves so an object inherits permissions from a target folder.
+- Using a parent role to accidentally bypass separation of duties or approval steps.
 
-Bài học này mô hình hóa các loại kế thừa, cách tính quyền hiệu lực, xử lý từ chối, thu hồi và kiểm thử những đường cấp quyền gián tiếp.
+This lesson models inheritance types, effective-permission evaluation, denial handling, revocation, and testing indirect grant paths.
 
-## 2. Phân biệt các loại quan hệ
+## 2. Distinguishing relationship types
 
-Không nên dùng một trường `parentId` hoặc một hàm `inherits()` cho mọi loại quan hệ mà không nêu ngữ nghĩa.
+Do not use a single `parentId` field or one `inherits()` function for every kind of relationship without stating its semantics.
 
-| Loại quan hệ | Điều được truyền | Ví dụ |
+| Relationship type | What is propagated | Example |
 | --- | --- | --- |
-| Kế thừa vai trò | Tập quyền hoặc năng lực mà vai trò được nhận | Vai trò giám sát nhận quyền xem của vai trò phân tích |
-| Nhóm lồng nhau | Tư cách thành viên dùng để nhận những grant liên quan | Người trong nhóm con nhận quyền được gán cho nhóm cha theo chính sách |
-| Kế thừa tài nguyên | Một grant ở tổ tiên áp dụng xuống tài nguyên con | Quyền xem một tập hồ sơ được truyền xuống các hồ sơ bên trong |
-| Quan hệ suy ra giữa hành động | Một quyền kéo theo quyền khác nếu được định nghĩa rõ | Quyền chỉnh bản nháp có thể kéo theo quyền đọc bản nháp |
-| Ủy nhiệm | Một chủ thể cấp quyền thực hiện có giới hạn cho chủ thể khác | Người quản lý ủy nhiệm quyền xử lý trong thời gian nghỉ |
+| Role inheritance | Set of permissions or capabilities received by a role | Supervisor role inherits view permissions of analyst role |
+| Nested groups | Membership used to receive related grants | Child-group members receive grants assigned to parent group per policy |
+| Resource inheritance | An ancestor grant applies down to child resources | Permission to view a case folder propagates to cases inside |
+| Action implication | One permission entails another if explicitly defined | Permission to edit a draft may entail permission to read the draft |
+| Delegation | One subject grants bounded execution rights to another subject | A manager delegates processing rights while on leave |
 
-Ủy nhiệm không đồng nghĩa kế thừa vai trò. Nó có người cấp, người nhận, giới hạn, thời hạn và khả năng thu hồi riêng. Quan hệ suy ra giữa hành động cũng không tự tồn tại chỉ vì tên quyền có vẻ liên quan.
+Delegation is not synonymous with role inheritance. It has its own grantor, grantee, limits, duration, and revocability. Action implication does not automatically exist merely because permission names look related either.
 
-Ví dụ, `EDIT_REQUEST` không mặc nhiên bao gồm `APPROVE_REQUEST`, `CHANGE_OWNER` hoặc `CHANGE_PERMISSION`. Đây là các hành động nghiệp vụ cần được định nghĩa riêng.
+For example, `EDIT_REQUEST` does not implicitly include `APPROVE_REQUEST`, `CHANGE_OWNER`, or `CHANGE_PERMISSION`. These are distinct business actions that must be defined separately.
 
-## 3. Định nghĩa chiều kế thừa thật rõ
+## 3. Defining inheritance direction clearly
 
-### 3.1. Vai trò nhận quyền từ vai trò khác
+### 3.1. Roles receiving permissions from other roles
 
-Trong bài này, quy ước:
+In this lesson, the convention:
 
 ```text
 SUPERVISOR → ANALYST
 ```
 
-nghĩa là `SUPERVISOR` nhận quyền của `ANALYST`.
+means `SUPERVISOR` receives the permissions of `ANALYST`.
 
-Khi một người được gán `SUPERVISOR`, bộ phân giải đi theo cạnh sang `ANALYST` để tìm quyền bổ sung. Người chỉ có `ANALYST` không đi ngược cạnh để nhận quyền của `SUPERVISOR`.
+When a person is assigned `SUPERVISOR`, the resolver follows the edge to `ANALYST` to gather additional permissions. Someone holding only `ANALYST` does not traverse the edge backward to receive `SUPERVISOR`'s permissions.
 
 ```mermaid
 flowchart LR
-    U[Chủ thể] -->|được gán| S[SUPERVISOR]
-    S -->|nhận quyền từ| A[ANALYST]
-    A -->|có quyền| R[REPORT_READ]
-    S -->|có quyền riêng| E[REPORT_EXPORT]
+    U[Subject] -->|assigned| S[SUPERVISOR]
+    S -->|inherits permissions from| A[ANALYST]
+    A -->|grants| R[REPORT_READ]
+    S -->|directly grants| E[REPORT_EXPORT]
 ```
 
-Trong sơ đồ, người có `SUPERVISOR` có thể nhận cả đọc và xuất báo cáo theo phạm vi grant. Người có `ANALYST` chỉ nhận quyền đọc nếu không có nguồn cấp khác.
+In the diagram, someone with `SUPERVISOR` can receive both report reading and exporting within the grant's scope. Someone with `ANALYST` receives only read permission unless another grant source exists.
 
-Tên gọi “senior”, “manager” hoặc chức danh cao hơn không tự quyết định cạnh kế thừa. Một người quản lý nhân sự không vì chức danh mà cần mọi quyền thao tác tài chính của nhân viên.
+Titles such as "senior", "manager", or a higher job title do not automatically determine inheritance edges. An HR manager does not need all financial transaction permissions of employees simply because of title.
 
-### 3.2. Nhóm con là thành viên của nhóm cha
+### 3.2. Child groups as members of parent groups
 
-Giả sử:
+Suppose:
 
 ```text
-Người dùng là thành viên TEAM_A.
-TEAM_A là thành viên FINANCE_ALL.
-FINANCE_ALL được cấp REPORT_READ trong đơn vị X.
+User is a member of TEAM_A.
+TEAM_A is a member of FINANCE_ALL.
+FINANCE_ALL is granted REPORT_READ in unit X.
 ```
 
-Nếu hệ thống hỗ trợ ngữ nghĩa nhóm lồng nhau này, người dùng có thể nhận quyền đọc trong X. Một người chỉ thuộc `FINANCE_ALL` không tự trở thành thành viên `TEAM_A`.
+If the system supports this nested-group semantics, the user can receive read permission in X. Someone belonging only to `FINANCE_ALL` does not automatically become a member of `TEAM_A`.
 
-Không suy đoán mọi nền tảng đều hỗ trợ nhóm lồng nhau hoặc cùng chiều truyền quyền. Phải xác định ngữ nghĩa trong mô hình đang triển khai.
+Do not assume every platform supports nested groups or the same propagation direction. You must verify the semantics in the implemented model.
 
-### 3.3. Quyền tài nguyên truyền từ tổ tiên xuống con
+### 3.3. Resource permissions propagate from ancestors down to children
 
-Với cây tài nguyên, bộ phân giải thường đi từ tài nguyên đích lên các tổ tiên để tìm grant, còn phạm vi áp dụng của grant truyền từ tổ tiên xuống dưới.
+In a resource tree, the resolver typically walks up from the target resource to ancestors to find grants, whereas a grant's applicability propagates downward from ancestors.
 
 ```text
-Đơn vị X
-└── Tập hồ sơ tháng 11
-    └── Hồ sơ P-123
+Unit X
+└── November Case Bundle
+    └── Case P-123
 ```
 
-Quyền trên hồ sơ P-123 không tự cấp quyền cho mọi hồ sơ cùng cấp hoặc cho tập hồ sơ cha. Quyền trên tổ tiên cũng chỉ truyền xuống khi grant và chính sách cho phép, không phải cứ có quan hệ cha con là mọi hành động đều được truyền.
+Permissions on Case P-123 do not automatically grant permissions on sibling cases or on the parent bundle. Ancestor permissions also propagate downward only when the grant and policy permit it—having a parent–child relationship does not automatically propagate every action.
 
-## 4. Một grant phải giữ nguyên ý nghĩa khi đi qua kế thừa
+## 4. A grant must retain its meaning across inheritance
 
-Một bản ghi cấp quyền nên được hiểu như một cấu trúc đầy đủ:
+A permission grant record should be understood as a complete structure:
 
 ```text
 Grant = {
@@ -109,131 +109,131 @@ Grant = {
 }
 ```
 
-Kế thừa không được làm rơi tenant, phạm vi đơn vị, hạn mức hoặc thời hạn của grant gốc.
+Inheritance must not drop the tenant, unit scope, amount limit, or validity window of the original grant.
 
-Ví dụ:
-
-```text
-Nhân viên có SUPERVISOR trong đơn vị A.
-SUPERVISOR nhận REPORT_READ từ ANALYST.
-```
-
-Kết quả là quyền đọc theo phạm vi A, không phải quyền đọc mọi báo cáo trên toàn hệ thống chỉ vì định nghĩa `ANALYST` là một role template dùng chung.
-
-Nếu dùng template vai trò toàn cục, template phải được áp dụng trong phạm vi grant được ràng buộc. Không biến việc tái sử dụng định nghĩa vai trò thành một cạnh mở rộng sang tenant khác.
-
-### 4.1. Điều kiện của một đường cấp quyền
-
-Một đường cấp quyền có thể gồm:
+Example:
 
 ```text
-chủ thể → nhóm con → nhóm cha → vai trò → vai trò kế thừa → grant
+Employee has SUPERVISOR in unit A.
+SUPERVISOR inherits REPORT_READ from ANALYST.
 ```
 
-Đường đó chỉ hỗ trợ quyền khi mọi thành phần cần thiết đều còn hợp lệ:
+The result is read permission scoped to unit A, not permission to read every report system-wide simply because `ANALYST` is defined as a shared role template.
+
+If global role templates are used, templates must be applied within a bound grant scope. Do not turn role-definition reuse into an edge that leaks across tenants.
+
+### 4.1. Conditions along a grant path
+
+A grant path may consist of:
+
+```text
+subject → child group → parent group → role → inherited role → grant
+```
+
+That path supports permission only when every required element remains valid:
 
 ```text
 valid(path, request) =
-    tư_cách_thành_viên_còn_hiệu_lực
-    AND các_cạnh_kế_thừa_được_phép
-    AND grant_còn_hiệu_lực
-    AND đúng_action_và_loại_tài_nguyên
-    AND đối_tượng_nằm_trong_phạm_vi
-    AND thỏa_mọi_điều_kiện_trên_đường
+    membership_is_active
+    AND inheritance_edges_are_allowed
+    AND grant_is_active
+    AND matching_action_and_resource_type
+    AND object_within_scope
+    AND all_conditions_along_path_satisfied
 ```
 
-Nếu các thành phần có khoảng thời gian, khoảng hiệu lực của đường là giao của các khoảng đó:
+If elements carry time windows, the path's effective validity window is the intersection of those windows:
 
 ```text
-effective_not_before = max(các not_before)
-effective_not_after  = min(các not_after)
+effective_not_before = max(all not_before)
+effective_not_after  = min(all not_after)
 ```
 
-Nếu khoảng giao rỗng, đường không tạo quyền. Grant còn hạn không giữ quyền sống khi tư cách thành viên hoặc ủy nhiệm cần thiết đã hết hạn.
+If the intersection is empty, the path grants no permission. An unexpired grant does not keep a permission alive when a required membership or delegation has expired.
 
-### 4.2. Không mở rộng điều kiện khi truyền quyền
+### 4.2. Do not widen conditions during propagation
 
-Với một đường cấp quyền thông thường, phạm vi và điều kiện được kết hợp theo nghĩa phải cùng thỏa. Chẳng hạn, grant áp dụng cho A và cạnh cấp quyền chỉ cho một tập con của A thì kết quả không vượt tập con đó.
+Along a normal grant path, scopes and conditions combine conjunctively—all must be satisfied together. For example, if a grant applies to A and a grant edge restricts to a subset of A, the outcome cannot exceed that subset.
 
-Nếu có hạn mức tiền cùng loại và cùng đơn vị đo trên một đường, mức được phép không thể vượt giới hạn chặt nhất áp dụng trên đường đó. Không so sánh các hạn mức khác tiền tệ hoặc khác loại hành động như những con số cùng nghĩa.
+If monetary limits of the same kind and unit appear along a path, the allowed amount cannot exceed the strictest limit applying along that path. Do not compare limits in different currencies or for different action types as numbers with the same meaning.
 
-Một quyền mở rộng có chủ ý cần được thể hiện bằng grant hoặc chính sách riêng, không ẩn dưới tên “kế thừa”.
+Any intentional privilege expansion must be expressed via a dedicated grant or policy, not hidden under the label of "inheritance."
 
-## 5. Nhiều đường cấp quyền: không trộn điều kiện thành quyền mới
+## 5. Multiple grant paths: do not mix conditions into new permissions
 
-Một chủ thể có thể nhận cùng action từ nhiều nguồn:
+A subject may receive the same action from multiple sources:
 
 ```text
-Nguồn 1: được xử lý ở đơn vị A, tối đa 1 triệu mỗi lệnh.
-Nguồn 2: được xử lý ở đơn vị B, tối đa 100 triệu mỗi lệnh.
+Source 1: allowed to process in unit A, up to 1 million per order.
+Source 2: allowed to process in unit B, up to 100 million per order.
 ```
 
-Một lỗi nguy hiểm là tính:
+A dangerous bug is computing:
 
 ```text
-scope = A hoặc B
-limit = max(1 triệu, 100 triệu)
+scope = A or B
+limit = max(1 million, 100 million)
 ```
 
-rồi cho phép xử lý 100 triệu ở A. Không nguồn nào đã cấp quyền đó.
+and thereby allowing 100 million to be processed in A. Neither source ever granted that permission.
 
-Đúng hơn, mỗi nguồn phải giữ nguyên một gói điều kiện:
+Instead, each source must keep its condition bundle intact:
 
 ```text
-cho_phép =
-    (đối_tượng_ở_A AND số_tiền <= 1_triệu)
+allowed =
+    (object_in_A AND amount <= 1_million)
     OR
-    (đối_tượng_ở_B AND số_tiền <= 100_triệu)
+    (object_in_B AND amount <= 100_million)
 ```
 
-Khi chọn một nguồn cho phép, cần chọn toàn bộ bằng chứng và điều kiện của nguồn đó. Không lấy phạm vi từ một đường, thời hạn từ đường khác và mức xác thực từ đường thứ ba để tạo ra quyền chưa từng được cấp.
+When selecting an allow source, select the complete evidence and conditions of that single source. Do not take scope from one path, validity from another, and authentication level from a third to synthesize a permission never granted.
 
-### 5.1. Có nhiều nguồn không nhất thiết là có nhiều quyền độc lập để cộng dồn
+### 5.1. Multiple sources do not necessarily stack independently
 
-Hai grant cùng cho phép hoàn tối đa 10 triệu không tự tạo thành hạn mức 20 triệu. Việc cộng hạn mức, chọn mức cao nhất hoặc yêu cầu đồng thời nhiều điều kiện phải do chính sách định nghĩa.
+Two grants each allowing refunds up to 10 million do not automatically sum to a 20 million limit. Summing limits, picking the highest limit, or requiring multiple conditions together must be explicitly defined by policy.
 
-Tương tự, một người có hai role duyệt không được đếm thành hai người phê duyệt độc lập. Kế thừa quyền không tạo thêm một chủ thể.
+Similarly, one person holding two reviewer roles must not be counted as two independent approvers. Permission inheritance does not create an extra subject.
 
-### 5.2. Nghĩa vụ cũng thuộc đúng đường hỗ trợ
+### 5.2. Obligations also belong to the supporting path
 
-Nếu một đường yêu cầu phê duyệt bổ sung hoặc audit bắt buộc, không được bỏ nghĩa vụ đó khi dùng quyền của đường ấy.
+If one path requires additional approval or mandatory auditing, do not drop that obligation when relying on that path's permission.
 
-Nếu có một đường khác thực sự cấp quyền với điều kiện khác, hệ thống phải áp dụng đúng chính sách chọn đường. Nếu một yêu cầu như xác thực tăng cường phải áp dụng cho mọi nguồn, hãy đặt nó thành điều kiện bắt buộc chung thay vì chỉ gắn vào một role rồi để role khác vô tình đi vòng.
+If another path genuinely grants permission under different conditions, the system must apply the defined path-selection policy. If a requirement such as step-up authentication must apply regardless of source, make it a common mandatory guard rather than attaching it to only one role and letting another role bypass it.
 
-## 6. Quyền cho phép và quyền từ chối
+## 6. Allow permissions and deny permissions
 
-Không có một quy tắc phổ quát rằng quyền trực tiếp luôn thắng quyền kế thừa, hoặc tài nguyên cụ thể luôn thắng tổ tiên. Cần công bố cách kết hợp mà hệ thống sử dụng.
+There is no universal rule that direct permissions always beat inherited permissions, or that specific resources always beat ancestors. The combination semantics used by the system must be explicitly published.
 
-Trong mô hình của bài, chọn ngữ nghĩa:
+In this lesson's model, the chosen semantics are:
 
-1. Điều kiện bảo vệ bắt buộc như tenant, trạng thái nghiệp vụ và phân tách nhiệm vụ phải thỏa.
-2. Nếu có một `DENY` áp dụng hợp lệ thì từ chối.
-3. Nếu không có `DENY` và có ít nhất một đường `ALLOW` đầy đủ thì có thể cho phép cùng nghĩa vụ tương ứng.
-4. Nếu không có đường cho phép thì từ chối.
-5. Nếu dữ liệu cần thiết chưa xác định hoặc phân giải không đầy đủ thì không thực thi hành động cần quyết định đó.
+1. Mandatory safeguards such as tenant, business state, and separation of duties must be satisfied.
+2. If an applicable valid `DENY` exists, deny.
+3. If there is no `DENY` and at least one complete `ALLOW` path exists, allow together with corresponding obligations.
+4. If there is no allow path, deny.
+5. If required data is undetermined or resolution is incomplete, do not execute the action requiring that decision.
 
-| Tình huống | Kết quả theo mô hình này |
+| Scenario | Result under this model |
 | --- | --- |
-| Chỉ có `ALLOW` từ vai trò cha và đường hợp lệ | Có thể cho phép |
-| Không có grant nào áp dụng | Từ chối do thiếu quyền |
-| Có `ALLOW` trực tiếp và `DENY` kế thừa đang áp dụng | Từ chối |
-| Có `ALLOW` kế thừa và `DENY` trực tiếp đang áp dụng | Từ chối |
-| Có `DENY` nhưng không đúng action hoặc scope | Không coi đó là từ chối cho yêu cầu này |
-| Có `ALLOW` nhưng không phân giải được một phần chính sách bắt buộc | Chưa đủ điều kiện để thực thi |
+| Only `ALLOW` from parent role via valid path | May allow |
+| No applicable grant | Deny due to lack of permission |
+| Direct `ALLOW` and applicable inherited `DENY` | Deny |
+| Inherited `ALLOW` and applicable direct `DENY` | Deny |
+| `DENY` present but wrong action or scope | Not treated as a denial for this request |
+| `ALLOW` present but part of mandatory policy unresolved | Insufficient basis to execute |
 
-Một hệ thống có thể dùng ngữ nghĩa khác, chẳng hạn ưu tiên rule gần tài nguyên nhất. Khi đó cần mô tả và kiểm thử riêng các trường hợp xung đột; không vay tên `ALLOW`, `DENY` rồi mặc định cùng hành vi với mô hình trên.
+A system may choose different semantics, such as prioritizing the rule closest to the resource. In that case, conflict cases must be documented and tested specifically; do not borrow the names `ALLOW` and `DENY` and assume the same behavior as the model above.
 
-### 6.1. Thiếu quyền khác với từ chối rõ ràng
+### 6.1. Lack of permission differs from explicit denial
 
-Không có `ALLOW` có thể được khắc phục bằng một grant hợp lệ mới. Một `DENY` đang áp dụng có thể vẫn chặn dù thêm grant cho phép.
+Lack of an `ALLOW` can be resolved by issuing a valid new grant. An active `DENY` may continue to block even if allow grants are added.
 
-Sự khác biệt quan trọng khi giải thích vì sao thêm role chưa mở được quyền, hoặc vì sao một quyền quản lý không được dùng để vượt chính sách cấm.
+This distinction matters when explaining why adding a role did not unlock a permission, or why an administrative role cannot override a prohibition policy.
 
-## 7. Kế thừa trên cây tài nguyên và ranh giới truyền quyền
+## 7. Inheritance on resource trees and propagation boundaries
 
-### 7.1. Grant cần nêu có truyền xuống hay không
+### 7.1. Grants must state whether they propagate downward
 
-Ví dụ các cách truyền quyền:
+Examples of propagation modes:
 
 ```text
 SELF_ONLY
@@ -241,134 +241,134 @@ DIRECT_CHILDREN
 DESCENDANTS_OF_ALLOWED_TYPE
 ```
 
-Tên cụ thể tùy mô hình, nhưng cần biết quyền áp dụng cho chính nút, con trực tiếp hay toàn bộ hậu duệ và những loại tài nguyên nào.
+Exact names depend on the model, yet you must know whether a permission applies to the node itself, direct children, or all descendants, and to which resource types.
 
-Quyền xem một thư mục không nhất thiết là quyền tải mọi tài liệu bên trong. Quyền quản lý hồ sơ cũng không mặc nhiên là quyền quản lý ACL của hồ sơ đó.
+Permission to view a folder does not necessarily mean permission to download every document inside. Permission to manage a case also does not implicitly grant permission to manage that case's ACL.
 
-### 7.2. Ngắt kế thừa phải có ngữ nghĩa chính xác
+### 7.2. Breaking inheritance must have precise semantics
 
-Một chức năng “ngắt kế thừa” có thể thay đổi mạnh tập người được truy cập. Vì vậy đây là thao tác quản lý quyền, không phải một thuộc tính mà người chỉ có quyền sửa nội dung được tự do thay đổi.
+A "break inheritance" feature can drastically alter who has access. It is therefore a permission-management operation, not an attribute that someone with content-edit permission can toggle freely.
 
-Trong mô hình ví dụ, ranh giới tài nguyên chặn các `ALLOW` kế thừa tùy chọn từ tổ tiên. Các `DENY` vẫn được đánh giá theo phạm vi áp dụng đã quy định; ranh giới này không tự làm mất một điều kiện cấm đang có hiệu lực.
+In the example model, a resource boundary blocks optional inherited `ALLOW` grants from ancestors. `DENY` rules are still evaluated according to their defined applicability scope; this boundary does not automatically erase an active prohibition.
 
-Các điều kiện bảo vệ bắt buộc cấp tenant hoặc cấp nghiệp vụ nằm ngoài cơ chế mở quyền tùy chọn này. Chủ sở hữu hồ sơ không thể ngắt kế thừa để tắt phân tách nhiệm vụ hoặc cho phép xử lý hồ sơ đã khóa.
+Mandatory tenant-level or business-level safeguards lie outside this optional allow-inheritance mechanism. A case owner cannot break inheritance to disable separation of duties or allow editing a locked case.
 
-Nếu sản phẩm chọn cách ngắt cả một số rule từ chối tùy chọn, phải phân loại rõ rule nào được cắt và ai được làm. Không để một nút giao diện mơ hồ vô tình bỏ luôn chính sách bảo vệ bắt buộc.
+If a product chooses to let breaking inheritance also suppress certain optional deny rules, it must clearly classify which rules may be severed and who is authorized to do so. Do not let an ambiguous UI toggle accidentally disable mandatory protection policies.
 
-### 7.3. Di chuyển tài nguyên là thay đổi quyền
+### 7.3. Moving a resource is a permission change
 
-Khi hồ sơ chuyển từ tập A sang tập B:
+When a case moves from bundle A to bundle B:
 
-- Các grant từ tổ tiên A có thể không còn áp dụng.
-- Các grant từ tổ tiên B có thể bắt đầu áp dụng.
-- Hậu duệ của hồ sơ cũng có thể chịu thay đổi nếu còn kế thừa qua nó.
-- Cache và bản sao quyền tổng hợp có thể trở nên cũ.
+- Grants from ancestors of A may cease to apply.
+- Grants from ancestors of B may begin to apply.
+- Descendants of the case may also be affected if they inherit through it.
+- Caches and materialized effective-permission copies may become stale.
 
-Thao tác di chuyển cần kiểm tra quyền trên đối tượng, nơi nguồn và nơi đích theo chính sách. Không cho một người có quyền sửa hồ sơ đặt `parentId` sang nơi họ tự quản để giành quyền quản lý ACL hoặc đưa hồ sơ ra khỏi phạm vi bị hạn chế.
+A move operation must check permissions on the object, source, and destination per policy. Do not let someone with case-edit rights set `parentId` to a location they administer in order to gain ACL management rights or move the case out of a restricted scope.
 
-Chuyển sang tenant khác thường cần một quy trình chuyển giao riêng, không phải chỉ sửa một cạnh cha con. Vòng tham chiếu trong cây tài nguyên cũng phải bị chặn.
+Moving to another tenant usually requires a dedicated transfer workflow, not merely editing a parent–child edge. Cycles in the resource tree must also be blocked.
 
-## 8. Kế thừa không thay thế quy tắc nghiệp vụ
+## 8. Inheritance does not replace business rules
 
-Giả sử `PAYMENT_SUPERVISOR` nhận quyền tạo yêu cầu từ `PAYMENT_REQUESTER` và có quyền phê duyệt riêng. Điều đó không có nghĩa một chủ thể được tự phê duyệt yêu cầu do mình tạo.
+Suppose `PAYMENT_SUPERVISOR` inherits request-creation rights from `PAYMENT_REQUESTER` and has its own approval permission. That does not mean a single subject can self-approve a request they created.
 
-Cần giữ hai lớp điều kiện:
-
-```text
-có_quyền_APPROVE_PAYMENT_từ_một_nguồn_hợp_lệ
-AND người_duyệt_không_xung_đột_với_người_tạo
-AND yêu_cầu_ở_đúng_trạng_thái
-AND approval_round_và_nội_dung_khớp
-AND các_điều_kiện_nghiệp_vụ_khác
-```
-
-Một role nhận quyền qua nhiều tầng vẫn phải tuân theo trạng thái, hạn mức, hiệu lực phê duyệt và bất biến tài chính. Không tạo nhánh `if ADMIN then skip all checks` chỉ để đơn giản hóa xử lý kế thừa.
-
-### 8.1. Xung đột quyền phải tính trên quyền hiệu lực
-
-Kiểm tra chỉ các role được gán trực tiếp có thể bỏ sót xung đột:
+Two layers of conditions must be preserved:
 
 ```text
-Người dùng có ROLE_X.
-ROLE_X nhận MAKER qua một nhánh.
-ROLE_X nhận AUDITOR qua nhánh khác.
+has_APPROVE_PAYMENT_permission_from_a_valid_source
+AND approver_does_not_conflict_with_creator
+AND request_is_in_valid_state
+AND approval_round_and_content_match
+AND other_business_conditions
 ```
 
-Nếu MAKER và AUDITOR xung đột trong phạm vi đó, role tổng hợp vẫn gây xung đột dù tên của nó không nằm trong danh sách cấm trực tiếp.
+A role inheriting permissions across multiple levels must still obey state, limits, approval validity, and financial invariants. Never add an `if ADMIN then skip all checks` branch merely to simplify inheritance handling.
 
-Khi thay cạnh kế thừa hoặc thêm permission vào role, phải đánh giá tác động đến những chủ thể nhận quyền gián tiếp, không chỉ người đang giữ role vừa sửa.
+### 8.1. Permission conflicts must be evaluated over effective permissions
 
-## 9. Mô hình đồ thị và kiểm tra cấu hình
+Checking only directly assigned roles can miss conflicts:
 
-### 9.1. Định danh phải có kiểu và phạm vi
+```text
+User has ROLE_X.
+ROLE_X inherits MAKER via one branch.
+ROLE_X inherits AUDITOR via another branch.
+```
 
-Một nút nên được định danh bằng thông tin đủ phân biệt, chẳng hạn:
+If `MAKER` and `AUDITOR` conflict in that scope, the composite role still causes a conflict even though its name does not appear in a direct exclusion list.
+
+When changing inheritance edges or adding permissions to a role, evaluate the impact on indirect recipients, not just direct holders of the edited role.
+
+## 9. Graph model and configuration validation
+
+### 9.1. Identifiers must be typed and scoped
+
+A node should be identified with sufficient disambiguation, for example:
 
 ```text
 (tenant_id, node_type, node_id)
 ```
 
-Không để ID của một nhóm vô tình trùng với ID vai trò rồi bị xử lý như cùng loại nút. Cạnh giữa các tenant không được xuất hiện chỉ vì một truy vấn mở rộng quên điều kiện tenant.
+Do not let a group's ID accidentally collide with a role ID and be treated as the same node type. Cross-tenant edges must never appear merely because an expansion query forgot a tenant filter.
 
-Role template dùng chung có thể là một loại nút chính sách riêng, nhưng việc áp dụng template vẫn phải giữ phạm vi cấp quyền của tenant. Đây phải là quan hệ được thiết kế rõ ràng, không phải ngoại lệ suy đoán khi phân giải.
+Shared role templates may be a distinct policy node type, yet applying a template must still preserve the tenant's grant scope. This must be an explicitly designed relationship, not an assumed exception during resolution.
 
-### 9.2. Chặn chu trình
+### 9.2. Preventing cycles
 
 ```text
 ROLE_A → ROLE_B → ROLE_C → ROLE_A
 ```
 
-Với một mô hình chỉ hợp tập quyền đơn giản, có thể định nghĩa một kết quả cố định cho chu trình. Tuy nhiên, chu trình làm khó giải thích nguồn quyền, thời hạn, thu hồi và kiểm soát độ phức tạp.
+In a simple set-union model, a fixed point might be defined for a cycle. However, cycles make provenance explanation, validity windows, revocation, and complexity control difficult.
 
-Mô hình trong bài yêu cầu đồ thị kế thừa vai trò không có chu trình. Cần kiểm tra khi thêm cạnh và vẫn có bảo vệ khi đọc dữ liệu lỗi hoặc dữ liệu được import.
+The model in this lesson requires an acyclic role-inheritance graph. Check when adding edges and maintain defenses when reading corrupted or imported data.
 
-Không chỉ chống chu trình bằng cách bỏ nút đã thăm rồi coi phần quyền thu được là kết quả đầy đủ. Nếu cấu hình không hợp lệ hoặc quá trình phân giải bị dừng, đường thực thi cần biết rằng kết quả chưa đủ tin cậy.
+Do not handle cycles merely by skipping visited nodes and treating the partial permissions collected so far as complete. If configuration is invalid or resolution aborts, the execution path must know the result is not trustworthy.
 
-### 9.3. Giới hạn độ sâu và số nút
+### 9.3. Depth and node limits
 
-Nhóm hoặc vai trò lồng quá sâu có thể làm tăng tải và tạo lỗi khó điều tra. Có thể giới hạn độ sâu, số cạnh và kích thước bằng chứng theo chính sách cấu hình.
+Deeply nested groups or roles increase load and create hard-to-investigate bugs. Depth, edge count, and evidence size may be bounded per configuration policy.
 
-Nếu vượt giới hạn lúc đánh giá, không trả `PERMIT` từ một phần đồ thị đã duyệt. Một nhánh chưa đọc có thể chứa điều kiện cấm hoặc làm thay đổi ngữ nghĩa nguồn quyền. Trả kết quả không thể đánh giá đầy đủ và ghi nhận lỗi phù hợp.
+If limits are exceeded during evaluation, do not return `PERMIT` from a partially traversed graph. An unread branch could contain a prohibition or alter permission-source semantics. Return an incomplete-evaluation result and record an appropriate error.
 
-### 9.4. Một tập nút đã thăm chưa chắc đủ
+### 9.4. A visited-node set alone may not suffice
 
-Cùng một vai trò có thể được tới qua hai đường với phạm vi hoặc thời hạn khác nhau. Nếu thuật toán đánh dấu “đã xử lý role này” và bỏ mọi đường còn lại, nó có thể làm mất một nguồn hợp lệ hoặc trộn điều kiện.
+The same role may be reachable via two paths with different scopes or validity periods. If an algorithm marks "role already processed" and discards all other paths, it may drop a valid source or mix conditions.
 
-Bộ phân giải cần giữ những trạng thái ngữ nghĩa cần thiết của đường đi, hoặc dùng biểu diễn chính sách đã biên dịch bảo toàn các điều kiện. Không sao chép một thuật toán tìm đường đơn thuần rồi mặc định nó đã tính đúng quyền hiệu lực.
+The resolver must preserve the necessary semantic path state, or use a compiled policy representation that keeps conditions intact. Do not copy a naive graph-traversal algorithm and assume it computes effective permissions accurately.
 
-## 10. Cách tính quyền hiệu lực theo từng bước
+## 10. Computing effective permissions step by step
 
-Một quy trình tổng quát:
+A general workflow:
 
-1. Xác thực chủ thể và xác định tenant tin cậy.
-2. Tải đối tượng cùng thông tin sở hữu và tổ tiên từ nguồn có thẩm quyền.
-3. Lấy snapshot nhất quán của assignment, nhóm, vai trò, grant và policy revision cần thiết.
-4. Kiểm tra cấu hình, kiểu cạnh, chu trình và độ đầy đủ của snapshot.
-5. Phân giải các đường nguồn, giữ nguyên scope, thời hạn, điều kiện và provenance.
-6. Kiểm tra những điều kiện bảo vệ bắt buộc không được bỏ qua bằng kế thừa.
-7. Đánh giá các rule từ chối và các nguồn cho phép theo ngữ nghĩa đã chọn.
-8. Nếu cho phép, chọn nguồn hỗ trợ đầy đủ và xác định nghĩa vụ cần thực hiện.
-9. Áp dụng quyết định tại điểm nhận hành động còn được bảo vệ bởi transaction hoặc phiên bản phù hợp.
-10. Ghi bằng chứng đủ để giải thích quyết định.
+1. Authenticate the subject and determine the trusted tenant.
+2. Load the target object together with ownership and ancestor metadata from authoritative sources.
+3. Obtain a consistent snapshot of required assignments, groups, roles, grants, and policy revision.
+4. Validate configuration, edge types, cycles, and snapshot completeness.
+5. Resolve source paths while preserving scope, validity, conditions, and provenance.
+6. Check mandatory safeguards that cannot be bypassed by inheritance.
+7. Evaluate deny rules and allow sources under the chosen semantics.
+8. If allowed, select a complete supporting source and determine required obligations.
+9. Apply the decision at the action entry point still protected by an appropriate transaction or version.
+10. Record sufficient evidence to explain the decision.
 
-`provenance` ở đây là thông tin truy nguyên: grant gốc, assignment, nhóm, cạnh vai trò hoặc tổ tiên tài nguyên nào đã góp phần tạo quyền. Không nhất thiết trả toàn bộ thông tin này cho client; nó có thể chỉ phục vụ audit và công cụ quản trị được phép.
+Here, `provenance` means traceability metadata: which original grant, assignment, group, role edge, or resource ancestor contributed to the permission. It need not be returned in full to the client; it may be restricted to audits and authorized admin tools.
 
-## 11. Ví dụ Java: đánh giá nguồn quyền mà không làm mất điều kiện
+## 11. Java example: evaluating permission sources without dropping conditions
 
-### 11.1. Phạm vi ví dụ
+### 11.1. Example scope
 
-Đoạn mã dưới đây minh họa một bộ đánh giá thuần logic. Nó không tự tải dữ liệu từ IAM, không quản lý transaction và không cập nhật nghiệp vụ.
+The snippet below illustrates a pure-logic evaluator. It does not fetch data from IAM, manage transactions, or perform business updates.
 
-Các thành phần giả định:
+Assumed components:
 
-- `PolicySnapshot` là snapshot bất biến, đầy đủ cho yêu cầu và đã có phiên bản.
-- `PermissionPathResolver` bảo toàn điều kiện của từng đường, không chỉ trả tập tên quyền.
-- `FrozenAuthorizationContext` chứa ngữ cảnh từ nguồn tin cậy và thời điểm gate đã chọn.
-- `RequiredGuards` kiểm tra điều kiện bắt buộc như tenant, trạng thái hoặc phân tách nhiệm vụ.
-- `PathEvaluator` đánh giá toàn bộ đường, trả `MATCH`, `NO_MATCH` hoặc `INDETERMINATE`.
-- `SupportSelector` chọn một nguồn cho phép đầy đủ cùng các nghĩa vụ tương ứng.
+- `PolicySnapshot` is an immutable, complete, versioned snapshot for the request.
+- `PermissionPathResolver` preserves each path's conditions, not merely a set of permission names.
+- `FrozenAuthorizationContext` holds trusted-source context and the chosen gate timestamp.
+- `RequiredGuards` checks mandatory conditions such as tenant, state, or separation of duties.
+- `PathEvaluator` evaluates a full path, returning `MATCH`, `NO_MATCH`, or `INDETERMINATE`.
+- `SupportSelector` chooses one complete supporting allow source along with corresponding obligations.
 
-Đây là mã thiết kế; các kiểu dữ liệu và dependency cần được triển khai cho hệ thống cụ thể.
+This is design code; types and dependencies must be implemented for the specific system.
 
 ```java
 public final class InheritedPermissionEvaluator {
@@ -377,7 +377,7 @@ public final class InheritedPermissionEvaluator {
     private final PathEvaluator pathEvaluator;
     private final SupportSelector supportSelector;
 
-    // Constructor khởi tạo các dependency được lược bỏ.
+    // Constructor initializing dependencies omitted.
 
     public AuthorizationDecision evaluate(
             VerifiedActor actor,
@@ -453,254 +453,254 @@ public final class InheritedPermissionEvaluator {
 }
 ```
 
-Đối với mô hình này, một rule từ chối đã khớp đủ để từ chối ngay. Nếu chưa có từ chối chắc chắn nhưng có phần đánh giá bắt buộc chưa xác định, kết quả không được nâng thành cho phép chỉ vì đã tìm thấy một `ALLOW` ở nhánh khác.
+Under this model, a single matching deny rule suffices to deny immediately. If no definite deny occurred yet a required evaluation remained indeterminate, the outcome must not be promoted to allow simply because an `ALLOW` was found on another branch.
 
-`wholeGrantSupport()` phải giữ đúng gói điều kiện và bằng chứng của đường vừa đánh giá. `selectWholeSupport()` không được tạo một grant mới bằng cách ghép các phần thuận lợi từ nhiều nguồn.
+`wholeGrantSupport()` must preserve the exact condition bundle and evidence of the evaluated path. `selectWholeSupport()` must not synthesize a new grant by mixing favorable parts from multiple sources.
 
-Nếu một hành động cần nhiều quyền đồng thời, chẳng hạn vừa đọc nguồn vừa ghi đích, lớp chính sách cho hành động đó phải yêu cầu đủ các quyết định tương ứng. Ví dụ trên chỉ minh họa chọn một nguồn hỗ trợ đầy đủ cho một yêu cầu quyền, không tự giải quyết mọi tổ hợp nghiệp vụ.
+If an action requires multiple permissions simultaneously—such as reading a source and writing a target—the policy layer for that action must require all corresponding decisions. The example only illustrates selecting one complete supporting source for a single permission request, not solving every business combination automatically.
 
-### 11.2. Điểm áp dụng quyết định vẫn phải có bảo vệ concurrency
+### 11.2. Enforcement point still requires concurrency protection
 
-Một service nghiệp vụ có thể tổ chức:
+A business service may be structured as:
 
 ```text
 BEGIN
-  lấy snapshot quyền theo giao thức có phiên bản hoặc khóa phù hợp
-  khóa đối tượng và những dữ liệu nghiệp vụ cần thiết
-  dựng ngữ cảnh hiện tại
-  đánh giá quyền kế thừa
-  thực hiện đủ nghĩa vụ và cập nhật nghiệp vụ có điều kiện
-  ghi audit và outbox bắt buộc
+  acquire permission snapshot under an appropriate versioning or locking protocol
+  lock the object and necessary business data
+  construct current context
+  evaluate inherited permissions
+  fulfill obligations and perform conditional business update
+  record mandatory audit and outbox
 COMMIT
 ```
 
-Thứ tự khóa và cách giữ snapshot phụ thuộc thiết kế. Mọi đường thay đổi quyền và dữ liệu liên quan phải có giao thức tương thích; việc chỉ đặt `@Transactional` quanh một lần gọi IAM bên ngoài không tạo ra snapshot nhất quán xuyên hệ thống.
+Locking order and snapshot retention depend on design. Every path changing permissions and related data must follow a compatible protocol; merely placing `@Transactional` around an external IAM call does not produce a cross-system consistent snapshot.
 
-## 12. Thu hồi quyền khi có nhiều nguồn
+## 12. Revoking permissions when multiple sources exist
 
-Giả sử một người nhận quyền xem báo cáo qua:
+Suppose a person receives report-viewing permission via:
 
 ```text
-Đường 1: gán trực tiếp vai trò ANALYST.
-Đường 2: thành viên TEAM_A → FINANCE_ALL → ANALYST.
+Path 1: direct assignment of role ANALYST.
+Path 2: membership TEAM_A → FINANCE_ALL → ANALYST.
 ```
 
-Xóa assignment trực tiếp chỉ loại bỏ đường 1. Quyền vẫn còn nếu đường 2 hợp lệ.
+Deleting the direct assignment removes only Path 1. The permission remains active if Path 2 is valid.
 
-Vì vậy, “đã xóa grant” và “chủ thể đã mất quyền hiệu lực” là hai kết luận khác nhau. Công cụ quản trị cần cho biết các nguồn còn lại để người thu hồi không hiểu sai.
+Therefore, "grant deleted" and "subject lost effective permission" are two different conclusions. Admin tools need to show remaining sources so revokers do not draw wrong conclusions.
 
-### 12.1. Thu hồi một nguồn hay thu hồi toàn bộ quyền?
+### 12.1. Revoking one source or revoking effective access?
 
-Hai ý định cần được phân biệt:
+Two intents must be separated:
 
-- Gỡ một assignment hoặc tư cách thành viên cụ thể.
-- Bảo đảm chủ thể không còn thực hiện được action trong phạm vi xác định.
+- Removing a specific assignment or membership.
+- Ensuring the subject can no longer perform the action within a given scope.
 
-Ý định thứ hai có thể cần gỡ nhiều nguồn hoặc thêm một rule từ chối phù hợp nếu mô hình cho phép. Rule từ chối cũng cần quyền quản trị, phạm vi, lý do và khả năng thu hồi rõ ràng; không dùng một deny quá rộng để chữa vội một nguồn quyền chưa hiểu.
+The second intent may require removing multiple sources or adding an appropriate deny rule if the model allows it. Deny rules also require administrative authorization, clear scope, justification, and revocability; do not use an overly broad deny as a hasty patch for an unexamined permission source.
 
-### 12.2. Bảng quyền tổng hợp cần theo dõi nguồn
+### 12.2. Materialized permission tables must track sources
 
-Nếu hệ thống lưu `effective_permission` để tăng tốc, cần biết kết quả đó phụ thuộc assignment, nhóm, cạnh vai trò, grant, tổ tiên tài nguyên và policy revision nào.
+If the system stores `effective_permission` for speed, it must know which assignments, groups, role edges, grants, resource ancestors, and policy revisions that result depends on.
 
-Một cờ `has_permission=true` không đủ để xử lý đúng khi một nguồn hết hạn nhưng nguồn khác còn sống. Đếm số đường cũng chưa đủ nếu các đường có scope hoặc điều kiện khác nhau, có chu trình hoặc có thời hạn.
+A boolean `has_permission=true` flag is insufficient when one source expires while another remains active. Simply counting paths is also insufficient if paths carry different scopes or conditions, have cycles, or have expiration times.
 
-### 12.3. Token cũ có thể còn mang role hoặc permission cũ
+### 12.3. Old tokens may still carry stale roles or permissions
 
-Thu hồi trong cơ sở dữ liệu không tự sửa các token đã phát hành. Nếu đường thực thi tin trực tiếp danh sách quyền trong token đến hết TTL, việc thu hồi có độ trễ tương ứng với hợp đồng đó.
+Revoking in the database does not automatically modify already issued tokens. If the execution path trusts permission lists inside a token until TTL expires, revocation experiences latency matching that contract.
 
-Cần chọn cơ chế phù hợp: kiểm tra phiên bản quyền, tra cứu trạng thái hiện tại hoặc một cơ chế thu hồi khác mà hệ thống thực sự hỗ trợ. Không tuyên bố thu hồi tức thời nếu vẫn chấp nhận một bản sao quyền cũ không được kiểm tra lại.
+Choose an appropriate mechanism: checking permission version, querying current state, or another revocation mechanism the system genuinely supports. Do not claim immediate revocation while still accepting an unverified stale copy of permissions.
 
-## 13. Cache và phiên bản đồ thị
+## 13. Caches and graph versioning
 
-### 13.1. Những thay đổi có thể làm cache cũ
+### 13.1. Changes that can invalidate caches
 
-- Thêm hoặc gỡ membership.
-- Thay cạnh kế thừa vai trò hoặc nhóm.
-- Sửa permission của một role nền.
-- Grant hoặc cạnh có điều kiện hết hạn.
-- Thêm `DENY` hoặc thay ranh giới kế thừa tài nguyên.
-- Di chuyển tài nguyên sang tổ tiên khác.
-- Thay policy revision hoặc liên kết danh tính dùng cho phân tách nhiệm vụ.
+- Adding or removing membership.
+- Changing role or group inheritance edges.
+- Editing a base role's permissions.
+- Expiration of a grant or conditional edge.
+- Adding a `DENY` or changing a resource inheritance boundary.
+- Moving a resource to another ancestor.
+- Changing policy revision or identity links used for separation of duties.
 
-Không chỉ xóa cache của người được gán trực tiếp role vừa sửa. Các role nhận kế thừa, nhóm lồng nhau và chủ thể gián tiếp cũng có thể chịu ảnh hưởng.
+Do not invalidate only the caches of direct holders of the modified role. Inheriting roles, nested groups, and indirect subjects can also be affected.
 
-### 13.2. Không trộn các phiên bản
+### 13.2. Do not mix versions
 
-Một kết quả có thể sai nếu dùng membership trước thay đổi, role graph sau thay đổi và cây tài nguyên ở phiên bản khác. Cần định nghĩa snapshot hoặc cơ chế kiểm tra version đủ để biết quyết định dựa trên tổ hợp hợp lệ.
+A result can be wrong if it uses pre-change membership, post-change role graph, and a different version of the resource tree. Define snapshots or version checks sufficient to know decisions rely on a valid combination.
 
-Có thể dùng version hoặc epoch theo phạm vi để vô hiệu hóa kết quả tổng hợp. Cơ chế cụ thể cần cân bằng chi phí cập nhật và yêu cầu thu hồi, nhưng phải bao phủ toàn bộ phụ thuộc có thể thay đổi quyền.
+Scoped versions or epochs can invalidate aggregated results. The specific mechanism must balance update cost against revocation requirements, while covering every dependency capable of altering permissions.
 
-### 13.3. TTL không thay thế xử lý thu hồi
+### 13.3. TTL does not replace revocation handling
 
-Cache không nên sống lâu hơn giới hạn thời gian của nguồn hỗ trợ đang dùng. Tuy nhiên, TTL đúng vẫn không giải quyết việc thu hồi trước hạn hoặc thêm deny mới nếu không có cơ chế kiểm tra phù hợp.
+A cache entry should not outlive the time limit of the supporting source being used. Even an accurate TTL does not handle early revocation or newly added denies without a proper verification mechanism.
 
-Cache để hiển thị có thể có yêu cầu khác cache dùng cho quyết định ghi dữ liệu nhạy cảm. Nút trên giao diện còn hiện không phải bằng chứng rằng server phải cho thực hiện.
+UI display caches may have different requirements than caches used for sensitive data mutations. A button still appearing in the UI is not proof that the server must allow the action.
 
-## 14. Quản lý thay đổi đồ thị như thay đổi quyền
+## 14. Governing graph changes as permission changes
 
-### 14.1. Thêm quyền vào role nền có thể mở rộng hàng loạt
+### 14.1. Adding a permission to a base role can expand access widely
 
-Giả sử nhiều role quản lý nhận quyền từ `ANALYST`. Thêm `EXPORT_SENSITIVE_DATA` vào `ANALYST` có thể mở quyền xuất dữ liệu cho mọi role nhận kế thừa từ nó và mọi chủ thể liên quan.
+Suppose many managerial roles inherit from `ANALYST`. Adding `EXPORT_SENSITIVE_DATA` to `ANALYST` can unlock data export for all inheriting roles and all associated subjects.
 
-Không chỉ kiểm tra danh sách thành viên trực tiếp của `ANALYST`. Cần xem tác động quyền hiệu lực trước và sau thay đổi theo các phạm vi cần bảo vệ.
+Do not inspect only direct members of `ANALYST`. Assess effective-permission impact before and after the change across the scopes requiring protection.
 
-### 14.2. Quyền sửa đồ thị không phải quyền sửa nội dung
+### 14.2. Graph-editing permission is not content-editing permission
 
-Các hành động như thay parent role, đổi group nesting, ngắt kế thừa hoặc di chuyển vào một vùng cấp quyền rộng phải có quyền quản trị tương ứng.
+Actions such as changing a parent role, modifying group nesting, breaking inheritance, or moving into a broad grant region must have dedicated administrative authorization.
 
-Nếu người chỉ được sửa hồ sơ có thể thay các cạnh quyết định quyền của chính hồ sơ đó, họ có thể tự nâng quyền dù không có endpoint `grantPermission` trực tiếp.
+If someone allowed only to edit a case can alter edges that determine permissions on that very case, they can escalate privileges even without a direct `grantPermission` endpoint.
 
-### 14.3. Audit cần giữ được phiên bản cũ
+### 14.3. Audits must retain historical versions
 
-Để giải thích một quyết định trong quá khứ, cần biết đồ thị và policy revision lúc đó. Nếu chỉ giữ cấu hình hiện tại, sau khi đổi role sẽ khó chứng minh vì sao một thao tác từng được phép.
+To explain a past decision, you need the graph and policy revision from that time. Keeping only current configuration makes it hard to prove after a role edit why an operation was once permitted.
 
-Audit thay đổi nên bao gồm người thực hiện, phạm vi, cạnh hoặc grant trước và sau, lý do, revision và thông tin phê duyệt nếu quy trình yêu cầu.
+Change audits should include the actor, scope, before/after edges or grants, reason, revision, and approval details if required by workflow.
 
-Không gửi toàn bộ đồ thị quyền nhạy cảm cho mọi người dùng chỉ để giải thích một lỗi. Công cụ truy nguyên cần quyền đọc phù hợp và dữ liệu trả về theo phạm vi.
+Do not send the entire sensitive permission graph to arbitrary users just to explain an error. Tracing tools need proper read permissions and scoped output.
 
-## 15. Các tình huống lạm dụng điển hình
+## 15. Typical abuse scenarios
 
-### 15.1. Vai trò cha nhận quá nhiều quyền
+### 15.1. Parent role accumulates excessive permissions
 
-Một role tổng hợp được tạo để thuận tiện nhưng nhận cả quyền lập, duyệt và đối soát trên cùng phạm vi. Nếu ứng dụng chỉ tin tên role quản lý, người dùng có thể đi qua cả chuỗi kiểm soát.
+A composite role is created for convenience yet inherits creation, approval, and reconciliation rights over the same scope. If the application trusts only the manager role name, a user can walk through the entire control chain.
 
-Cần kiểm tra các tổ hợp quyền hiệu lực và các điều kiện phân tách theo chủ thể, không chỉ tên role cấp trực tiếp.
+Check effective permission combinations and subject-level separation rules, not just directly assigned role names.
 
-### 15.2. Nhóm được phép tự quản thành viên
+### 15.2. Groups allowed to self-manage membership
 
-Nếu người dùng có thể thêm mình vào một nhóm con nhận quyền tài chính từ nhóm cha, chức năng quản lý membership đã trở thành đường nâng quyền.
+If a user can add themselves to a child group that inherits financial permissions from a parent group, group membership management becomes a privilege-escalation path.
 
-Quyền quản lý nhóm phải xem xét những quyền hiệu lực mà thành viên sẽ nhận, đặc biệt khi nhóm được dùng đồng thời cho cộng tác thông thường và cấp quyền nhạy cảm.
+Group-management permissions must account for effective permissions that members will inherit, especially when groups serve both ordinary collaboration and sensitive authorization.
 
-### 15.3. Di chuyển đối tượng để đổi người được phép
+### 15.3. Moving objects to change who is authorized
 
-Người dùng đưa hồ sơ sang một nhánh có grant thuận lợi, chỉnh quyền rồi chuyển lại. Hệ thống chỉ kiểm tra quyền sửa hồ sơ nên bỏ qua tác động cấp quyền của việc đổi parent.
+A user moves a case to a branch with a favorable grant, alters permissions, and moves it back. The system checks only case-edit permission and ignores the authorization impact of changing the parent.
 
-Cần bảo vệ thay đổi quan hệ tài nguyên và giữ audit trước, sau. Các quyền sinh ra trong khoảng chuyển cũng cần được xem xét theo đúng snapshot và đối tượng.
+Protect resource-relationship changes and keep before/after audits. Permissions arising during the interim move must also be evaluated against the exact snapshot and object.
 
-### 15.4. Lợi dụng alias hoặc liên kết thay vì quan hệ cha thật
+### 15.4. Abusing aliases or links instead of real parent relationships
 
-Một lối tắt hoặc liên kết hiển thị không nhất thiết là cạnh kế thừa quyền. Nếu hệ thống nhầm mọi liên kết thành parent, người dùng có thể tạo một shortcut dưới thư mục mình quản lý để truy cập đối tượng ở nơi khác.
+A shortcut or display link is not necessarily a permission-inheritance edge. If the system mistakes every link for a parent, a user can create a shortcut under a folder they manage to access objects elsewhere.
 
-Chỉ các quan hệ được mô hình quyền xác định mới được tham gia tính quyền. Quyền trên liên kết và quyền trên đích cần được kiểm tra theo ngữ nghĩa đã chọn.
+Only relationships defined by the permission model may participate in permission calculation. Permissions on the link and permissions on the target must be checked according to the chosen semantics.
 
-### 15.5. Dùng bản sao quyền sau thu hồi
+### 15.5. Using stale permission copies after revocation
 
-Worker hoặc API phụ sử dụng permission đã được tính từ trước, trong khi đường chính đã thu hồi. Cùng một hành động nghiệp vụ khi đó có hai mức bảo vệ khác nhau.
+A worker or secondary API uses precomputed permissions while the primary path has revoked them. The same business action then has two different protection levels.
 
-Cần bao phủ cả HTTP, queue, import, batch và công cụ quản trị. Nếu command đã được nhận hợp lệ trước thu hồi có hợp đồng tiếp tục riêng, phải phân biệt nó với một request mới dùng quyền cũ.
+Cover HTTP, queues, imports, batches, and admin tools alike. If a command validly accepted prior to revocation has a separate continuation contract, distinguish it from a new request relying on stale permissions.
 
-## 16. Kiểm thử ngữ nghĩa và tình huống tấn công
+## 16. Testing semantics and attack scenarios
 
-### 16.1. Kiểm thử chiều và phạm vi
+### 16.1. Testing direction and scope
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Gán role nhận kế thừa | Nhận đúng quyền của role nguồn theo phạm vi |
-| Chỉ gán role nguồn cơ bản | Không nhận ngược quyền riêng của role quản lý |
-| Thành viên nhóm con | Chỉ nhận quyền nhóm cha theo quan hệ được hỗ trợ |
-| Chỉ là thành viên nhóm cha | Không tự có tư cách của mọi nhóm con |
-| Grant ở tenant A mở rộng qua role template | Không làm rơi tenant và không cấp quyền sang B |
-| Grant trên tài nguyên con | Không tự cấp quyền trên cha hoặc tài nguyên cùng cấp |
-| Grant `SELF_ONLY` ở tổ tiên | Không áp dụng xuống hậu duệ |
-| Cùng ID nhưng khác loại nút hoặc tenant | Không bị hợp nhất trong đồ thị |
+| Assigning inheriting role | Receives exact source-role permissions within scope |
+| Assigning only base source role | Does not inherit exclusive permissions of managerial role upward |
+| Member of child group | Receives parent-group permissions only per supported relation |
+| Member of parent group only | Does not automatically gain membership in all child groups |
+| Grant in tenant A expanded via role template | Does not drop tenant or grant access in B |
+| Grant on child resource | Does not automatically grant access on parent or siblings |
+| `SELF_ONLY` grant on ancestor | Does not apply down to descendants |
+| Same ID across different node types or tenants | Not merged inside the graph |
 
-### 16.2. Kiểm thử kết hợp nguồn
+### 16.2. Testing source combination
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| A có hạn mức nhỏ, B có hạn mức lớn | Không dùng hạn mức B cho đối tượng ở A |
-| Hai nguồn cùng cấp một action | Không cộng hạn mức hoặc đếm thành hai người duyệt nếu chính sách không cho |
-| Một đường hết hạn, đường khác còn hợp lệ | Quyền còn hoặc mất đúng theo tập nguồn còn lại |
-| Gỡ grant trực tiếp nhưng còn membership gián tiếp | Công cụ thu hồi và quyết định phản ánh quyền vẫn còn |
-| `ALLOW` trực tiếp gặp `DENY` kế thừa áp dụng | Từ chối theo mô hình bài |
-| `DENY` khác scope | Không vô tình cấm đối tượng ngoài phạm vi deny |
-| Một nhánh policy chưa phân giải đủ | Không cho phép từ phần kết quả thuận lợi đã có |
-| Nghĩa vụ bắt buộc không hỗ trợ hoặc thực hiện thất bại | Không tạo hiệu ứng dựa trên permit chưa đủ điều kiện |
+| Small limit in A, large limit in B | Cannot apply B's limit to objects in A |
+| Two sources granting the same action | Neither sums limits nor counts as two approvers unless policy permits |
+| One path expired, another still active | Permission retained or lost accurately based on remaining sources |
+| Direct grant removed while indirect membership remains | Revocation tool and decisions reflect remaining active permission |
+| Direct `ALLOW` meets applicable inherited `DENY` | Denied under this lesson's model |
+| `DENY` in a different scope | Does not accidentally block objects outside deny scope |
+| One policy branch unresolved | Does not permit from favorable partial results |
+| Mandatory obligation unsupported or fails | Does not produce effects from an unfulfilled permit |
 
-### 16.3. Kiểm thử trạng thái, SoD và cây tài nguyên
+### 16.3. Testing state, SoD, and resource trees
 
-1. Một role tổng hợp nhận cả quyền tạo và duyệt nhưng không được tự duyệt hồ sơ của cùng chủ thể khi chính sách cấm.
-2. Người có quyền sửa nội dung không tự có quyền sửa ACL hoặc ngắt kế thừa.
-3. Di chuyển tài nguyên kiểm tra đúng quyền nguồn, đích và đối tượng.
-4. Di chuyển không làm mất điều kiện cấm bắt buộc hoặc vượt tenant.
-5. Shortcut không tự trở thành cạnh cấp quyền cho tài nguyên đích.
-6. Tài nguyên đã khóa không được sửa chỉ vì có quyền edit kế thừa.
-7. Thay parent hoặc thêm role permission làm vô hiệu hóa đúng cache chịu ảnh hưởng.
+1. A composite role inheriting both create and approve cannot self-approve a case by the same subject when policy forbids it.
+2. Someone with content-edit permission does not automatically have ACL-edit or break-inheritance rights.
+3. Moving a resource checks source, destination, and object permissions accurately.
+4. Moving does not strip mandatory prohibitions or cross tenants.
+5. Shortcuts do not automatically become permission-granting edges for target resources.
+6. Locked resources cannot be edited solely due to inherited edit permission.
+7. Changing parent or adding role permissions invalidates all affected caches accurately.
 
-### 16.4. Kiểm thử đồ thị lỗi và giới hạn tài nguyên
+### 16.4. Testing malformed graphs and resource limits
 
-Tạo các cấu hình có chu trình, cạnh khác kiểu không hợp lệ, độ sâu vượt giới hạn và nhiều đường đến cùng role với điều kiện khác nhau.
+Create configurations with cycles, invalid cross-type edges, depth exceeding limits, and multiple paths to the same role with differing conditions.
 
-Kết quả phải phân biệt cấu hình không thể đánh giá với một quyết định thiếu quyền thông thường theo cách vận hành đã chọn. Trong mọi trường hợp, không thực thi chỉ vì traversal đã tìm được một grant cho phép trước khi gặp lỗi.
+Outcomes must distinguish un-evaluatable configurations from normal insufficient-permission denials per the chosen operational contract. In all cases, never execute merely because traversal encountered an allow grant before hitting the error.
 
-Cũng cần kiểm tra rằng thay đổi đồ thị trái phép bị chặn ở API, import và công cụ quản trị, không chỉ ở giao diện.
+Also verify that unauthorized graph edits are blocked in APIs, imports, and admin tools, not just in the UI.
 
-### 16.5. Kiểm thử concurrency, cache và thu hồi
+### 16.5. Testing concurrency, caching, and revocation
 
-Dùng transaction hoặc worker độc lập với barrier hoặc latch để điều khiển lịch, thay vì dựa vào `sleep`.
+Use independent transactions or workers with barriers or latches to control scheduling rather than relying on `sleep`.
 
 ```text
-A. Request đang tính quyền thì membership bị thu hồi.
-   Kết quả: tuân theo snapshot hoặc gate có thẩm quyền đã định nghĩa,
-   không dùng tổ hợp dữ liệu trộn phiên bản ngoài hợp đồng.
+A. Request is computing permissions when membership is revoked.
+   Outcome: follows defined authoritative snapshot or gate,
+   never uses an out-of-contract mixed-version combination.
 
-B. Tài nguyên đổi parent trong lúc một request ghi dữ liệu chờ khóa.
-   Kết quả: quyền được kiểm tra với quan hệ tài nguyên phù hợp
-   tại điểm nhận thay đổi, hoặc request bị từ chối do version cũ.
+B. Resource changes parent while a write request awaits a lock.
+   Outcome: permissions checked against appropriate resource relations
+   at the mutation point, or request rejected due to stale version.
 
-C. Role nền nhận một DENY mới trong khi cache còn ALLOW.
-   Kết quả: cơ chế thu hồi và version đáp ứng độ trễ đã cam kết.
+C. Base role receives a new DENY while cache still holds ALLOW.
+   Outcome: revocation and version mechanism meets committed latency SLA.
 
-D. Hai đường quyền cùng bị gỡ theo các transaction khác nhau.
-   Kết quả: bảng tổng hợp và cache không giữ một quyền không còn nguồn.
+D. Two permission paths are removed in separate transactions.
+   Outcome: materialized table and cache do not retain an unbacked permission.
 ```
 
-Kiểm tra thêm token cũ, consumer queue và batch job. Không kết luận thu hồi đã hoàn tất chỉ vì một endpoint HTTP chính trả lỗi.
+Also check old tokens, queue consumers, and batch jobs. Do not conclude revocation is complete just because one main HTTP endpoint returns an error.
 
-### 16.6. Kiểm thử thuộc tính của mô hình
+### 16.6. Property-based model tests
 
-Với một bộ dữ liệu nhỏ có thể kiểm tra thủ công, xác nhận:
+With a small manually verifiable dataset, confirm:
 
-- Thêm một đường `ALLOW` giống hệt không tạo hạn mức lớn hơn.
-- Thêm một đường không áp dụng cho request không đổi kết quả.
-- Gỡ một đường không làm mất quyền nếu vẫn còn một nguồn hỗ trợ đầy đủ khác và không có yếu tố cấm.
-- Một `DENY` đang áp dụng không bị vượt bằng cách thêm `ALLOW` trực tiếp trong mô hình đã chọn.
-- Kế thừa không mở rộng tenant, loại hành động hoặc phạm vi của grant gốc.
-- Bằng chứng giải thích quyết định khớp revision thực sự được dùng.
+- Adding an identical `ALLOW` path does not yield a larger limit.
+- Adding an inapplicable path to a request does not change the result.
+- Removing one path does not remove access if another complete supporting source exists and no prohibition applies.
+- An applicable `DENY` is not overridden by adding a direct `ALLOW` under the chosen model.
+- Inheritance never widens the tenant, action type, or scope of the original grant.
+- Explanation evidence matches the revision actually used.
 
-Những thuộc tính này phải theo ngữ nghĩa đã công bố. Nếu hệ thống chọn quy tắc kết hợp khác, cần sửa kỳ vọng tương ứng thay vì dùng test của mô hình này như một chuẩn chung.
+These properties must align with published semantics. If a system adopts different combination rules, adjust expectations accordingly rather than treating this model's tests as a universal standard.
 
-## 17. Các lỗi thiết kế cần tránh
+## 17. Design pitfalls to avoid
 
-| Cách làm | Vì sao gây lỗ hổng logic | Hướng thay thế |
+| Practice | Why it causes a logic flaw | Alternative direction |
 | --- | --- | --- |
-| Không ghi rõ chiều cạnh | Dễ cấp ngược quyền quản lý | Quy ước cạnh và test từng chiều |
-| Mở rộng role rồi bỏ scope assignment | Quyền cục bộ biến thành toàn cục | Giữ scope và điều kiện trên toàn đường |
-| Hợp scope và chọn hạn mức lớn nhất riêng rẽ | Tạo tổ hợp chưa được cấp | Đánh giá các gói điều kiện đầy đủ |
-| Quyền trực tiếp luôn thắng mọi thứ | Có thể vô hiệu hóa deny hoặc bảo vệ bắt buộc | Ngữ nghĩa kết hợp rõ ràng và nhất quán |
-| Xóa một grant là coi đã mất quyền | Còn nguồn qua nhóm hoặc role khác | Truy nguyên mọi nguồn hỗ trợ còn lại |
-| Chỉ kiểm tra role gán trực tiếp để phát hiện SoD | Bỏ sót quyền gián tiếp | Kiểm tra quyền hiệu lực theo phạm vi và chủ thể |
-| Đánh dấu role đã thăm rồi bỏ mọi đường khác | Có thể mất hoặc trộn điều kiện | Bộ phân giải bảo toàn trạng thái ngữ nghĩa |
-| Traversal lỗi nhưng dùng kết quả một phần | Có thể bỏ sót deny hoặc điều kiện bắt buộc | Không thực thi khi phân giải chưa đầy đủ |
-| Cho edit nội dung bao gồm sửa parent và ACL | Tạo đường tự nâng quyền | Hành động quản lý quyền và di chuyển riêng |
-| TTL cache được coi là thu hồi tức thời | Bản sao cũ vẫn còn dùng được | Version, invalidation và hợp đồng thu hồi phù hợp |
-| Đồ thị mới thay hoàn toàn lịch sử | Không giải thích được quyết định cũ | Revision và provenance có thể đối chiếu |
-| Một service nội bộ bỏ kiểm tra kế thừa | Tạo đường nghiệp vụ yếu hơn | Cùng ngữ nghĩa ở mọi điểm thực thi |
+| Not specifying edge direction | Easily grants managerial rights backward | Explicit edge conventions and per-direction tests |
+| Expanding roles while dropping assignment scope | Local permissions become global | Preserve scope and conditions across the entire path |
+| Unioning scopes and picking max limit separately | Creates ungranted combinations | Evaluate complete condition bundles |
+| Direct permissions always override everything | Can disable denies or mandatory safeguards | Clear, consistent combination semantics |
+| Treating deleting one grant as losing access | Sources remain via groups or other roles | Trace all remaining supporting sources |
+| Checking only directly assigned roles for SoD | Misses indirect permissions | Check effective permissions by scope and subject |
+| Marking a role visited and skipping other paths | Can lose or mix conditions | Resolvers that preserve semantic state |
+| Using partial results when traversal errors | May miss denies or mandatory guards | Do not execute when resolution is incomplete |
+| Letting content edit include parent and ACL edits | Creates self-escalation paths | Separate permission-management and move actions |
+| Treating cache TTL as instant revocation | Stale copies remain usable | Appropriate versioning, invalidation, and revocation contract |
+| New graph completely overwrites history | Cannot explain past decisions | Reconcilable revisions and provenance |
+| An internal service skips inheritance checks | Creates a weaker business path | Same semantics across all enforcement points |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế hệ thống nhiều tenant có nhóm lồng nhau, role template dùng chung và cây hồ sơ. Một nhân viên nhận quyền xử lý hồ sơ ở đơn vị A qua nhóm, đồng thời nhận quyền hạn mức cao hơn tại B qua assignment trực tiếp. Một số hồ sơ có ranh giới chặn `ALLOW` từ tổ tiên.
+Design a multi-tenant system with nested groups, shared role templates, and a case hierarchy. An employee receives case-processing permissions in unit A through a group, and higher-limit permissions in unit B through a direct assignment. Certain cases have a boundary blocking `ALLOW` from ancestors.
 
-Hãy mô tả:
+Describe:
 
-1. Chiều và kiểu của từng cạnh trong mô hình là gì?
-2. Scope, hạn mức và thời hạn được giữ qua các tầng như thế nào?
-3. Vì sao quyền hạn mức cao ở B không áp dụng được cho A?
-4. `DENY`, quyền trực tiếp và quyền kế thừa được kết hợp ra sao?
-5. Khi gỡ một membership, hệ thống chứng minh còn hay mất quyền bằng cách nào?
-6. Di chuyển hồ sơ hoặc ngắt kế thừa yêu cầu những quyền nào và ảnh hưởng cache nào?
-7. Thêm permission vào một role nền tác động đến các chủ thể gián tiếp ra sao?
-8. Những test nào chứng minh không có đường nâng quyền qua chu trình, shortcut, nhiều tài khoản hoặc consumer dùng cache cũ?
+1. What are the direction and type of each edge in the model?
+2. How are scope, limits, and validity windows preserved across layers?
+3. Why cannot the higher limit in B be applied to A?
+4. How are `DENY`, direct permissions, and inherited permissions combined?
+5. When a membership is removed, how does the system prove whether permission remains or is lost?
+6. What permissions does moving a case or breaking inheritance require, and which caches are affected?
+7. How does adding a permission to a base role impact indirect subjects?
+8. Which tests prove there is no privilege escalation via cycles, shortcuts, multiple accounts, or stale-cache consumers?
 
-Một thiết kế đạt yêu cầu phải truy nguyên được nguồn quyền, giữ đúng điều kiện của từng nguồn và giải thích được tại sao một hành động được phép hoặc bị từ chối trên đúng đối tượng tại điểm thực thi.
+A sound design must be able to trace permission provenance, preserve each source's conditions, and explain why an action was allowed or denied on the exact object at the enforcement point.

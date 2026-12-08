@@ -1,57 +1,57 @@
-# Heap buffer, direct buffer và truy cập mảng nền
+# Heap Buffers, Direct Buffers, and Accessing the Backing Array
 
-Trong Netty, dữ liệu nhận từ TCP/UDP và dữ liệu chuẩn bị gửi ra mạng thường được biểu diễn bằng `ByteBuf`. Cùng một API này có thể đại diện cho vùng byte trong **Java heap** hoặc **direct memory ngoài heap**. Sự khác biệt không nằm ở cách gọi `readBytes()` hay `writeBytes()`, mà chủ yếu ở vị trí lưu trữ, khả năng truy cập mảng `byte[]` nền, chi phí giao tiếp với thư viện khác và vòng đời quản lý bộ nhớ.
+In Netty, data received from TCP/UDP and data prepared to be sent over the network are typically represented as a `ByteBuf`. This same API can represent byte regions in the **Java heap** or in **off-heap direct memory**. The difference does not lie in how you call `readBytes()` or `writeBytes()`, but primarily in where bytes reside, whether a backing `byte[]` array is accessible, the cost of interoperating with other libraries, and memory lifecycle management.
 
-Một lỗi phổ biến là viết `byte[] payload = buf.array()` trên mọi `ByteBuf`: chương trình có thể chạy tốt trong test dùng heap buffer nhưng ném `UnsupportedOperationException` khi production nhận direct buffer. Ngay cả khi `array()` hoạt động, mảng có thể chứa dữ liệu **ngoài** phần payload hợp lệ. Dùng sai `arrayOffset()`, `readerIndex()` hoặc `readableBytes()` có thể khiến parse sai thông điệp, gửi thừa byte hay làm lộ dữ liệu không mong muốn.
+A common mistake is writing `byte[] payload = buf.array()` on any `ByteBuf`: the program may work in tests using heap buffers yet throw `UnsupportedOperationException` in production when receiving direct buffers. Even when `array()` succeeds, the array may contain bytes **outside** the valid payload. Misusing `arrayOffset()`, `readerIndex()`, or `readableBytes()` can cause misparsed messages, extra trailing bytes sent over the wire, or unintended data exposure.
 
-Bài thuộc chương **ByteBuf** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Mục tiêu là phân biệt heap/direct, sử dụng `hasArray()` và `arrayOffset()` chính xác, xử lý view/slice/composite, cấp phát và giải phóng theo reference counting, đồng thời minh họa một pipeline Netty 4.x với kiểm thử `EmbeddedChannel`.
+This lesson belongs to the **ByteBuf** chapter in module `RUNTIME_NETWORK_ENGINE_NETTY`. The goal is to distinguish heap vs. direct buffers, use `hasArray()` and `arrayOffset()` accurately, handle views/slices/composites, allocate and release under reference counting, and demonstrate a Netty 4.x pipeline with `EmbeddedChannel` tests.
 
-## 1. ByteBuf trừu tượng hóa thao tác byte, không đảm bảo có byte[]
+## 1. ByteBuf Abstracts Byte Operations, Without Guaranteeing a byte[]
 
-`ByteBuf` cung cấp reader/writer indexes, capacity, các thao tác đọc/ghi theo index và các view dữ liệu. Nó **không cam kết** mọi implementation đều chứa một mảng Java có thể lấy trực tiếp.
+`ByteBuf` provides reader/writer indices, capacity, index-based read/write operations, and data views. It **does not promise** every implementation exposes a Java array directly.
 
 ~~~text
                           ByteBuf (API)
-                              |
-              +---------------+---------------+
-              |                               |
-         Heap-backed                     Direct memory
-         Java heap                       off-heap/native
-              |                               |
-       byte[] có thể có                Không phải byte[] nền
-       và có thể truy cập              Java thông thường
-              |                               |
-       Unpooled / pooled                Unpooled / pooled
-              |                               |
-              +---------------+---------------+
-                              |
-                     slice / duplicate /
-                     composite / wrapper
-             có thể thay đổi cách truy cập
-                     và vòng đời dữ liệu
+                               |
+               +---------------+---------------+
+               |                               |
+          Heap-backed                     Direct memory
+          Java heap                       off-heap/native
+               |                               |
+        byte[] may exist                No ordinary Java
+        and be accessible               backing byte[]
+               |                               |
+        Unpooled / pooled               Unpooled / pooled
+               |                               |
+               +---------------+---------------+
+                               |
+                      slice / duplicate /
+                      composite / wrapper
+              may alter access semantics
+                      and data lifetime
 ~~~
 
-| Khía cạnh | Heap buffer | Direct buffer |
+| Aspect | Heap buffer | Direct buffer |
 | --- | --- | --- |
-| Nơi lưu byte | Java heap | Vùng nhớ ngoài Java heap |
-| `isDirect()` | Thông thường `false` | `true` |
-| `hasArray()` | **Có thể** `true` nếu có mảng nền truy cập được | Thông thường `false` |
-| `array()` | Chỉ gọi khi `hasArray()` trả `true` | Không được giả định có mảng |
-| Phù hợp với API chỉ nhận `byte[]` | Có thể truy cập mảng có kiểm soát hoặc copy | Thường copy sang `byte[]` hoặc dùng API nhận `ByteBuffer` |
-| Tương tác I/O | Có thể phải copy tới vùng nhớ phù hợp transport | Có thể thuận lợi với một số đường I/O native/NIO |
-| Quản lý tài nguyên | Heap chịu áp lực GC, buffer vẫn có thể reference-counted | Direct memory có hạn mức riêng; pooling và release rất quan trọng |
-| Hiệu năng | Phụ thuộc workload, codec và allocator | Không mặc định nhanh hơn trong mọi trường hợp |
+| Storage location | Java heap | Memory outside the Java heap |
+| `isDirect()` | Typically `false` | `true` |
+| `hasArray()` | **May** be `true` if an accessible backing array exists | Typically `false` |
+| `array()` | Only call when `hasArray()` returns `true` | Must not assume an array exists |
+| Fit for APIs accepting only `byte[]` | Can access array in a controlled way or copy | Usually copy to `byte[]` or use APIs taking `ByteBuffer` |
+| I/O interaction | May have to copy into transport-friendly memory | Can be favorable for certain native/NIO I/O paths |
+| Resource management | Heap incurs GC pressure; buffers can still be reference-counted | Direct memory has its own limit; pooling and releasing are critical |
+| Performance | Depends on workload, codecs, and allocator | Not faster by default in every scenario |
 
-**Hai câu hỏi khác nhau:** `isDirect()` hỏi về tính chất vùng nhớ; `hasArray()` hỏi có thể truy cập mảng Java nền không. Không suy ra `hasArray() == true` chỉ vì `isDirect() == false`: `CompositeByteBuf` hoặc một wrapper có thể không cung cấp mảng nền duy nhất.
+**Two separate questions:** `isDirect()` asks about the memory storage type; `hasArray()` asks whether a Java backing array is accessible. Never deduce `hasArray() == true` merely because `isDirect() == false`: a `CompositeByteBuf` or wrapper may not expose a single backing array.
 
-Không nên buộc handler phải biết lớp cụ thể như `UnpooledHeapByteBuf` hay `PooledUnsafeDirectByteBuf`. Handler được thiết kế đúng cần hoạt động qua **hợp đồng `ByteBuf`**, trừ khi thật sự có một tối ưu đã được đo và giới hạn rõ.
+Do not couple handlers to concrete classes like `UnpooledHeapByteBuf` or `PooledUnsafeDirectByteBuf`. Properly designed handlers operate through the **`ByteBuf` contract**, unless a specific measured optimization is strictly bounded.
 
-## 2. Đầu tiên phải hiểu readerIndex, writerIndex và capacity
+## 2. First Understand readerIndex, writerIndex, and capacity
 
-Trong `ByteBuf`, vùng dữ liệu có thể đọc là khoảng **[readerIndex(), writerIndex())**, không phải toàn bộ storage.
+In `ByteBuf`, the readable data region is the interval **`[readerIndex(), writerIndex())`**, not the entire storage.
 
 ~~~text
-capacity = 12 byte
+capacity = 12 bytes
 
 byte index:     0   1   2   3   4   5   6   7   ... 11
               [ ? ][ ? ][ P ][ I ][ N ][ G ][ ? ][ ? ] ...
@@ -59,34 +59,34 @@ byte index:     0   1   2   3   4   5   6   7   ... 11
                     readerIndex=2   writerIndex=6
 
 readableBytes() = writerIndex - readerIndex = 4
-payload hợp lệ  = PING, không phải cả capacity 12 byte
+valid payload   = PING, not the entire 12-byte capacity
 ~~~
 
-| API | Ý nghĩa | Làm thay đổi index? |
+| API | Meaning | Modifies index? |
 | --- | --- | --- |
-| `capacity()` | Dung lượng ByteBuf hiện có | Không |
-| `readerIndex()` | Vị trí byte sẽ được đọc tiếp | Getter: không |
-| `writerIndex()` | Vị trí tiếp theo có thể ghi tuần tự | Getter: không |
-| `readableBytes()` | Số byte ở khoảng reader/writer index | Không |
-| `getByte(index)` và `getBytes(index,...)` | Đọc theo index chỉ định | **Không** |
-| `readByte()` và `readBytes(...)` | Đọc tuần tự và tiêu thụ dữ liệu | **Có**, tiến reader index |
-| `setByte(index,value)` | Ghi theo index chỉ định | Không tự tiến writer index |
-| `writeByte(value)` và `writeBytes(...)` | Ghi tuần tự | **Có**, tiến writer index |
+| `capacity()` | Current `ByteBuf` capacity | No |
+| `readerIndex()` | Position of next byte to read | Getter: no |
+| `writerIndex()` | Next position for sequential writes | Getter: no |
+| `readableBytes()` | Bytes between reader and writer index | No |
+| `getByte(index)` and `getBytes(index,...)` | Read at specified index | **No** |
+| `readByte()` and `readBytes(...)` | Read sequentially and consume data | **Yes**, advances reader index |
+| `setByte(index,value)` | Write at specified index | Does not advance writer index |
+| `writeByte(value)` and `writeBytes(...)` | Write sequentially | **Yes**, advances writer index |
 
-Một buffer mới có thể được cấp phát capacity lớn nhưng `writerIndex() == 0`, nghĩa là **chưa chứa byte nào có thể đọc**. Khi buffer đã tiêu thụ một phần, `readerIndex() > 0`; phần đầu storage không còn thuộc payload hiện tại.
+A newly created buffer can have a large allocated capacity yet `writerIndex() == 0`, meaning **zero readable bytes exist**. Once a buffer is partially consumed, `readerIndex() > 0`; the prefix in storage no longer belongs to the active payload.
 
-Vì vậy, không dùng `buf.array().length` hoặc `buf.capacity()` làm chiều dài bản tin. Những byte ngoài vùng readable có thể là dữ liệu cũ, chưa được ghi, hoặc vùng nhớ được dùng cho mục đích khác.
+Therefore, never use `buf.array().length` or `buf.capacity()` as message length. Bytes outside the readable region may be stale data, unwritten space, or memory used for another purpose.
 
-## 3. Kiểm tra khả năng truy cập mảng nền bằng hasArray
+## 3. Checking Backing-Array Accessibility with hasArray
 
-Đây là mẫu kiểm tra cơ bản trước khi đưa ByteBuf vào một API nhận `byte[]` với offset và length:
+Here is the fundamental check pattern before passing a `ByteBuf` to an API taking `byte[]` with offset and length:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
 
 void consumeReadableArray(ByteBuf buf) {
     if (!buf.hasArray()) {
-        // Phải dùng đường khác, không được gọi buf.array().
+        // Must take another path; never call buf.array().
         return;
     }
 
@@ -94,53 +94,53 @@ void consumeReadableArray(ByteBuf buf) {
     int offset = buf.arrayOffset() + buf.readerIndex();
     int length = buf.readableBytes();
 
-    // API xử lý đồng bộ trong lúc buf còn sống.
+    // API processes synchronously while buf remains alive.
     consumeBytes(underlying, offset, length);
 }
 ~~~
 
-`consumeBytes` ở đây là hàm của ứng dụng (không phải Netty API). Với một buffer có mảng nền:
+`consumeBytes` here is an application method (not a Netty API). For a buffer with a backing array:
 
-- `array()` trả **tham chiếu** đến mảng; không tự tạo bản copy.
-- `arrayOffset()` cho biết byte ở index 0 của **ByteBuf view hiện tại** nằm ở vị trí nào trong mảng nền.
-- `readerIndex()` chỉ điểm bắt đầu đoạn dữ liệu còn đọc được trong view.
-- `readableBytes()` chỉ chiều dài đoạn hợp lệ.
+- `array()` returns a **reference** to the array; it does not create a copy.
+- `arrayOffset()` tells where byte index 0 of the **current `ByteBuf` view** sits inside the backing array.
+- `readerIndex()` marks the start of the readable segment within the view.
+- `readableBytes()` specifies the valid segment length.
 
-Công thức phải sử dụng:
+The formula you must use:
 
 ~~~text
 start = buf.arrayOffset() + buf.readerIndex()
 length = buf.readableBytes()
 
-Mảng cần xử lý: underlying[start ... start + length - 1]
+Array slice to process: underlying[start ... start + length - 1]
 ~~~
 
-### Tại sao không thể bỏ arrayOffset?
+### Why Can You Never Omit arrayOffset?
 
-Một `ByteBuf` có thể là slice của một buffer khác.
+A `ByteBuf` can be a slice of another buffer.
 
 ~~~text
-Mảng gốc:
+Original array:
 index   0   1   2   3   4   5   6   7   8
        [x] [x] [H] [E] [L] [L] [O] [y] [y]
                |------- slice -------|
 
-Slice từ parent.slice(2, 5):
+Slice from parent.slice(2, 5):
 index   0   1   2   3   4
        [H] [E] [L] [L] [O]
 
-readerIndex của slice = 0
-readableBytes của slice = 5
-arrayOffset của slice có thể bằng 2
+slice readerIndex = 0
+slice readableBytes = 5
+slice arrayOffset may equal 2
 ~~~
 
-Nếu lập trình viên lấy `buf.array()` rồi đọc từ `buf.readerIndex()` mà bỏ `arrayOffset()`, kết quả từ slice phía trên bắt đầu tại `xx` thay vì `HELLO`. Đây là lỗi có thể bị bỏ sót khi test chỉ tạo buffer từ index 0.
+If a developer calls `buf.array()` and reads from `buf.readerIndex()` while ignoring `arrayOffset()`, the slice above yields `xx` instead of `HELLO`. This bug is easily missed when tests only build buffers starting at index 0.
 
-Không tự tính offset từ parent khi đã nhận một slice khác. Hãy truy vấn `arrayOffset()` trên **chính ByteBuf mà handler đang dùng**.
+Never manually calculate an offset from a parent when handed a slice. Query `arrayOffset()` on the **exact `ByteBuf` the handler holds**.
 
-## 4. Cách viết hàm đọc an toàn cho cả heap và direct
+## 4. Writing Safe Read Helpers for Both Heap and Direct Buffers
 
-Một helper chuyển đúng đoạn byte readable thành `String` có thể tận dụng array khi có, và copy có chủ đích khi không có:
+A helper converting only the readable byte segment into a `String` can leverage the array when available and perform an explicit copy when not:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -174,39 +174,39 @@ public final class SafeByteBufText {
 }
 ~~~
 
-**Ba điểm cần kiểm tra trong code:**
+**Three things to verify in the code:**
 
-1. Hàm không gọi `array()` trên direct buffer hoặc ByteBuf không có mảng nền.
-2. Hàm chỉ đọc `readableBytes()` byte, bắt đầu tại `readerIndex()` và cộng `arrayOffset()` nếu dùng array.
-3. `getBytes(index, copy)` không làm tiến `readerIndex()`. `new String(...)` hoặc mảng được copy có vòng đời độc lập với buffer ban đầu.
+1. It never calls `array()` on a direct buffer or a `ByteBuf` lacking a backing array.
+2. It reads only `readableBytes()` bytes, starting at `readerIndex()` and adding `arrayOffset()` when accessing the array.
+3. `getBytes(index, copy)` does not advance `readerIndex()`. The resulting `String` or copied array has a lifetime independent of the original buffer.
 
-Nếu muốn **tiêu thụ** byte và tiến reader index, có thể chọn `readBytes(byte[])` thay cho `getBytes(...)`. Điều này phải được chủ ý: codec và handler khác trong pipeline có thể dựa trên các index hiện tại.
+If you want to **consume** the bytes and advance the reader index, choose `readBytes(byte[])` instead of `getBytes(...)`. Do so deliberately: other codecs and handlers in the pipeline may depend on the current indices.
 
-Đoạn mã giả định các byte đã là UTF-8 phù hợp. Java có thể dùng ký tự thay thế với chuỗi byte mã hóa không hợp lệ; giao thức đòi hỏi UTF-8 nghiêm ngặt nên sử dụng `CharsetDecoder` với `CodingErrorAction.REPORT` hoặc validation tương đương.
+This code assumes the bytes are valid UTF-8. Java may emit replacement characters for malformed byte sequences; protocols requiring strict UTF-8 should use `CharsetDecoder` with `CodingErrorAction.REPORT` or equivalent validation.
 
-### Khi nào luôn copy là lựa chọn tốt hơn?
+### When Is Always Copying the Better Choice?
 
-Với API có thể giữ dữ liệu, truyền dữ liệu tới worker thread hoặc xử lý sau khi callback Netty trả về, `copyReadable(buf)` thường là hợp đồng đơn giản và an toàn hơn. Nó trả một mảng Java **do ứng dụng sở hữu**, không còn phụ thuộc vòng đời pooled buffer.
+For APIs that retain data, pass it to worker threads, or process it after the Netty callback returns, `copyReadable(buf)` is usually a cleaner and safer contract. It returns a Java array **owned by the application**, decoupled from the pooled buffer's lifecycle.
 
-Nếu API chỉ **đọc đồng bộ** trong cùng callback và không giữ mảng, đường `hasArray()` có thể tránh copy. Nhưng tối ưu đó phải dựa trên profile thực tế; việc sử dụng trực tiếp mảng nền làm coupling giữa ứng dụng và chi tiết storage cao hơn.
+If an API only **reads synchronously** inside the callback and does not keep the array, the `hasArray()` branch can avoid copying. However, such optimizations should be backed by real profiling; touching the backing array directly increases coupling between application logic and storage details.
 
-## 5. Các trường hợp gọi array() là sai hoặc nguy hiểm
+## 5. Cases Where Calling array() Is Wrong or Dangerous
 
-| Tình huống | Vấn đề | Cách an toàn |
+| Scenario | Issue | Safe approach |
 | --- | --- | --- |
-| `buf.isDirect() == true` | Không có mảng Java nền phù hợp `array()` | Dùng `getBytes(...)`, ByteBuf API hoặc NIO view |
-| `buf.hasArray() == false` | `array()` có thể ném `UnsupportedOperationException` | Kiểm tra `hasArray()`, fallback có chủ đích |
-| Heap slice có offset khác 0 | Đọc sai vị trí đầu nếu quên offset | `arrayOffset() + readerIndex()` |
-| Buffer đã đọc bớt byte | `readerIndex() > 0` | Không đưa byte đã tiêu thụ vào payload |
-| Buffer còn capacity chưa được ghi | Mảng dài hơn readable region | Không gửi cả mảng nền |
-| `CompositeByteBuf` | Không nhất thiết có một `byte[]` duy nhất | `getBytes(...)` hoặc `nioBuffers(...)` |
-| Pooled buffer sau release | Mảng có thể được tái sử dụng | Copy trước khi release nếu muốn giữ dữ liệu |
-| API khác lưu tham chiếu `byte[]` | Có thể đọc sau khi storage thay đổi hoặc bị tái dùng | Cấp bản copy với ownership riêng |
-| Handler giữ `ByteBuf` qua async callback | Inbound có thể đã được auto-release | `retain()/release()` hoặc copy thành DTO |
+| `buf.isDirect() == true` | No Java backing array compatible with `array()` | Use `getBytes(...)`, `ByteBuf` APIs, or NIO views |
+| `buf.hasArray() == false` | `array()` may throw `UnsupportedOperationException` | Check `hasArray()` and implement intentional fallback |
+| Heap slice with non-zero offset | Reads from wrong starting position if offset is omitted | `arrayOffset() + readerIndex()` |
+| Partially read buffer | `readerIndex() > 0` | Exclude consumed bytes from payload |
+| Buffer with unwritten capacity | Array is longer than the readable region | Never send the entire backing array |
+| `CompositeByteBuf` | Not guaranteed to have a single `byte[]` | `getBytes(...)` or `nioBuffers(...)` |
+| Pooled buffer after release | Backing array may be reused | Copy before release if data must be kept |
+| Another API retains `byte[]` reference | May read after storage mutates or gets reused | Provide a dedicated copy with its own ownership |
+| Handler holds `ByteBuf` past async callback | Inbound buffer may be auto-released | `retain()/release()` or copy into a DTO |
 
-**Đừng cho rằng `hasArray() == true` nghĩa là mảng được sở hữu riêng.** `buf.array()` có thể chính là mảng do caller khác cung cấp bằng `Unpooled.wrappedBuffer(byte[])`; việc ghi qua một bên sẽ ảnh hưởng bên kia.
+**Do not assume `hasArray() == true` means exclusive ownership of the array.** `buf.array()` might be the exact array provided by another caller via `Unpooled.wrappedBuffer(byte[])`; mutating through one side affects the other.
 
-Ví dụ:
+Example:
 
 ~~~java
 byte[] bytes = new byte[] {'P', 'I', 'N', 'G'};
@@ -214,24 +214,24 @@ ByteBuf wrapped = Unpooled.wrappedBuffer(bytes);
 
 try {
     bytes[0] = 'S';
-    // wrapped nhìn thấy sự thay đổi trên cùng storage.
-    // Không dùng wrapped làm snapshot dữ liệu bất biến.
+    // wrapped observes the change on the same storage.
+    // Do not use wrapped as an immutable data snapshot.
 } finally {
     wrapped.release();
 }
 ~~~
 
-Nếu muốn một snapshot độc lập từ `byte[]` nguồn, chọn `Unpooled.copiedBuffer(...)` hoặc copy theo cách khác.
+To obtain an independent snapshot from a source `byte[]`, choose `Unpooled.copiedBuffer(...)` or copy explicitly.
 
-## 6. Cấp phát heap và direct qua ByteBufAllocator
+## 6. Allocating Heap and Direct Buffers via ByteBufAllocator
 
-`ByteBufAllocator` cho phép yêu cầu loại buffer mong muốn. Trong handler, nên dùng `ctx.alloc()` nếu muốn tuân theo allocator của Channel.
+`ByteBufAllocator` lets you request the desired buffer type. Inside handlers, use `ctx.alloc()` to follow the Channel's configured allocator.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 
-// Đoạn ví dụ đặt trong handler đã có ChannelHandlerContext ctx.
+// Example inside a handler with ChannelHandlerContext ctx.
 ByteBufAllocator allocator = ctx.alloc();
 
 ByteBuf heap = allocator.heapBuffer(256);
@@ -246,30 +246,30 @@ try {
     System.out.printf("direct direct=%b hasArray=%b%n",
             direct.isDirect(), direct.hasArray());
 } finally {
-    // Ta tự cấp phát và chưa giao ownership đi nơi khác.
+    // We allocated them and did not hand off ownership elsewhere.
     heap.release();
     direct.release();
 }
 ~~~
 
-| Cách tạo | Ý nghĩa | Lưu ý |
+| Allocation method | Meaning | Notes |
 | --- | --- | --- |
-| `ctx.alloc().heapBuffer(n)` | Yêu cầu buffer trên heap | Không suy luận array access nếu chưa gọi `hasArray()` |
-| `ctx.alloc().directBuffer(n)` | Yêu cầu buffer direct | Không dựa vào `array()` |
-| `ctx.alloc().buffer(n)` | Để allocator chọn loại mặc định | Loại cụ thể có thể phụ thuộc cấu hình allocator |
-| `ctx.alloc().ioBuffer(n)` | Yêu cầu buffer phù hợp định hướng I/O | Có thể ưu tiên direct theo điều kiện nền tảng |
-| `Unpooled.heapBuffer(n)` | Heap buffer không dùng pooled allocator | Tiện cho test/ví dụ |
-| `Unpooled.directBuffer(n)` | Direct buffer không dùng pooled allocator | Cấp phát native thường cần tránh lặp quá nhiều |
-| `Unpooled.wrappedBuffer(array)` | Bọc mảng hiện có, không copy payload | Chia sẻ vùng nhớ với mảng gốc |
-| `Unpooled.copiedBuffer(array)` | Copy dữ liệu thành buffer mới | Tạo thêm bản sao nhưng giảm aliasing |
+| `ctx.alloc().heapBuffer(n)` | Requests a heap buffer | Do not assume array access without calling `hasArray()` |
+| `ctx.alloc().directBuffer(n)` | Requests a direct buffer | Do not rely on `array()` |
+| `ctx.alloc().buffer(n)` | Lets the allocator pick its default type | Concrete type depends on allocator configuration |
+| `ctx.alloc().ioBuffer(n)` | Requests a buffer suited for I/O | May prefer direct depending on platform conditions |
+| `Unpooled.heapBuffer(n)` | Heap buffer without pooled allocator | Convenient for tests and examples |
+| `Unpooled.directBuffer(n)` | Direct buffer without pooled allocator | Frequent native allocations should generally be avoided |
+| `Unpooled.wrappedBuffer(array)` | Wraps an existing array without copying payload | Shares memory with the original array |
+| `Unpooled.copiedBuffer(array)` | Copies data into a new buffer | Adds a copy but eliminates aliasing |
 
-Netty thường dùng `PooledByteBufAllocator` để tái sử dụng vùng nhớ, giúp giảm chi phí cấp phát liên tục. Nhưng pooling khiến lỗi **giữ reference sau release** khó phát hiện hơn: vùng nhớ có thể được dùng cho một thông điệp khác. Cả pooled heap và pooled direct buffer đều cần tuân thủ hợp đồng `refCnt()/retain()/release()` khi dùng trong Netty.
+Netty typically uses `PooledByteBufAllocator` to reuse memory regions, reducing repeated allocation costs. However, pooling makes **use-after-release** bugs harder to spot: the memory block may be recycled for another message. Both pooled heap and pooled direct buffers must obey the `refCnt()/retain()/release()` contract in Netty.
 
-Không nên cấp phát rồi không release chỉ vì buffer là heap; ngược lại, không release trực tiếp buffer đã được chuyển ownership cho Netty khi gọi `writeAndFlush`.
+Do not allocate and skip releasing simply because a buffer is heap-backed; conversely, never release a buffer after ownership has been transferred to Netty via `writeAndFlush`.
 
-## 7. Direct buffer không tự động đồng nghĩa nhanh hơn hoặc zero-copy
+## 7. Direct Buffers Do Not Automatically Mean Faster or Zero-Copy
 
-Direct memory có thể giảm chi phí chuyển dữ liệu trong một số đường I/O vì `ByteBuffer` direct hỗ trợ tương tác thuận lợi với native transport. Tuy nhiên, hiệu quả phụ thuộc vào toàn bộ pipeline:
+Direct memory can reduce data-transfer overhead on certain I/O paths because direct `ByteBuffer` instances interact smoothly with native transports. However, end-to-end efficiency depends on the entire pipeline:
 
 ~~~text
 Application payload
@@ -278,86 +278,86 @@ Application payload
       |                            |                  /
       +--- direct ByteBuf ---------+-----------------+
                                    |
-                           có thể phát sinh copy
+                           copies may still occur
                       TLS / charset / frame / NIO / OS
 ~~~
 
-Một số tình huống:
+Consider these scenarios:
 
-- Nếu logic ứng dụng luôn gọi `getBytes(...)` để tạo `byte[]` trước khi giải mã, direct buffer vẫn có chi phí copy trong tầng nghiệp vụ.
-- Nếu payload được gửi qua TLS, quá trình mã hóa và cấu trúc record TLS có thể yêu cầu các bước xử lý/copy bổ sung.
-- Nếu direct buffer được tạo rồi giải phóng rất thường xuyên không pooling, chi phí cấp phát có thể lớn hơn lợi ích.
-- Nếu thuật toán chủ yếu xử lý mảng Java và không dùng I/O trực tiếp, heap buffer có thể là lựa chọn hợp lý hơn.
-- Nếu dùng pooled direct nhưng quên release, áp lực off-heap có thể tăng ngay cả khi Java heap còn nhiều chỗ.
+- If application logic always calls `getBytes(...)` to build a `byte[]` before decoding, direct buffers still incur a copy in the business layer.
+- If payloads travel over TLS, encryption and TLS record framing may require additional processing/copy steps.
+- If unpooled direct buffers are allocated and freed very frequently, allocation overhead can outweigh benefits.
+- If algorithms primarily manipulate Java arrays without direct I/O, heap buffers may be the better fit.
+- If pooled direct buffers are leaked without release, off-heap pressure can climb even while Java heap has ample free space.
 
-**Không gọi direct buffer là “zero-copy từ ứng dụng ra NIC”.** Chỉ riêng `isDirect() == true` không chứng minh không có copy ở codec, SSL, transport hay kernel.
+**Never call direct buffers "zero-copy from application to NIC".** `isDirect() == true` alone does not prove zero copying across codecs, SSL, transport, or the kernel.
 
-Cách quyết định phù hợp là **đo trên workload thực tế**: throughput, p95/p99 latency, CPU, allocation, heap GC, direct memory, số buffer đang giữ, thời gian EventLoop và kích thước pending writes.
+The right way to decide is to **measure on the actual workload**: throughput, p95/p99 latency, CPU, allocation rate, heap GC, direct memory, retained buffer counts, EventLoop time, and pending write volume.
 
-## 8. Tích hợp với Java NIO ByteBuffer
+## 8. Integrating with Java NIO ByteBuffer
 
-Khi thư viện bên ngoài chấp nhận `java.nio.ByteBuffer`, có thể dùng API NIO view thay vì ép về `byte[]`:
+When an external library accepts `java.nio.ByteBuffer`, you can use the NIO view API instead of forcing conversion to `byte[]`:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
 import java.nio.ByteBuffer;
 
-// source là ByteBuf đang có ownership hợp lệ.
+// source is a ByteBuf with valid ownership.
 ByteBuffer nioView = source.nioBuffer(
         source.readerIndex(),
         source.readableBytes());
 
-// Gọi API nhận ByteBuffer khi source còn sống.
-// Không giữ nioView sau khi vùng nhớ nguồn đã release.
+// Call API accepting ByteBuffer while source stays alive.
+// Never keep nioView after source memory is released.
 ~~~
 
-Điểm cần lưu ý:
+Points to note:
 
-- NIO view **có thể** chia sẻ storage với ByteBuf. Khi source bị release, không được giả định view còn truy cập được.
-- `nioBuffer(...)` trên implementation phức tạp có thể phải tạo buffer/copy; không mặc định mọi trường hợp là zero-copy.
-- `ByteBuffer.array()` cũng có giới hạn: buffer direct hoặc read-only có thể không cho truy cập mảng.
-- `nioBuffers(...)` có thể cung cấp nhiều `ByteBuffer` khi dữ liệu là composite, phù hợp với một số API scatter/gather.
-- Đừng biến NIO view thành đối tượng sống qua nhiều callback mà không xác định ownership và đồng bộ dữ liệu.
+- The NIO view **may** share storage with the `ByteBuf`. Once `source` is released, do not assume the view remains accessible.
+- `nioBuffer(...)` on complex implementations may have to allocate/copy; do not assume every case is zero-copy.
+- `ByteBuffer.array()` also has restrictions: direct or read-only buffers may not expose an array.
+- `nioBuffers(...)` can return multiple `ByteBuffer` views when data is composite, fitting scatter/gather APIs.
+- Never let an NIO view live across callbacks without establishing ownership and data synchronization.
 
-Nếu đích nhận dữ liệu phải giữ bản sao độc lập, `SafeByteBufText.copyReadable(source)` vẫn là lựa chọn minh bạch, dù có chi phí sao chép.
+If the receiver must retain an independent copy, `SafeByteBufText.copyReadable(source)` remains an explicit choice despite copy cost.
 
-## 9. Composite, slice, duplicate và reference counting
+## 9. Composite, Slice, Duplicate, and Reference Counting
 
-Một buffer logic có thể được tạo từ nhiều phần không liên tục: `CompositeByteBuf` có thể ghép header và payload. Nó vẫn hỗ trợ `getByte`, `getBytes` và readable indexes, nhưng có thể **không có một mảng byte[] nền duy nhất**. Vì vậy, `isDirect() == false` không phải bằng chứng cho `hasArray() == true`.
+A logical buffer can be assembled from non-contiguous parts: `CompositeByteBuf` can join header and payload. It still supports `getByte`, `getBytes`, and readable indices, yet may **lack a single backing `byte[]` array**. Therefore, `isDirect() == false` is no proof that `hasArray() == true`.
 
-Các view khác cũng ảnh hưởng ownership:
+Other views also interact with ownership:
 
-| API | Có chia sẻ storage? | Có tự giữ thêm reference? |
+| API | Shares storage? | Retains an extra reference? |
 | --- | --- | --- |
-| `slice(index,length)` | Có | Không |
-| `readSlice(length)` | Có, đồng thời tiến reader index | Không |
-| `retainedSlice(index,length)` | Có | Có |
-| `duplicate()` | Có, các index độc lập | Không |
-| `retainedDuplicate()` | Có, các index độc lập | Có |
-| `copy()` | Không; tạo bản dữ liệu riêng | Bản copy có ownership riêng |
+| `slice(index,length)` | Yes | No |
+| `readSlice(length)` | Yes, and advances `readerIndex` | No |
+| `retainedSlice(index,length)` | Yes | Yes |
+| `duplicate()` | Yes, independent indices | No |
+| `retainedDuplicate()` | Yes, independent indices | Yes |
+| `copy()` | No; creates independent data copy | Copy carries its own ownership |
 
-**Index độc lập không có nghĩa storage độc lập.** Nếu view A và view B cùng chia sẻ byte, ghi vào một view có thể thay đổi dữ liệu nhìn thấy ở view kia.
+**Independent indices do not mean independent storage.** If view A and view B share bytes, writing to one view can change the data observed from the other.
 
 ~~~text
 Parent ByteBuf, refCnt = 1
        |
-       +--- slice() ----------> cùng storage, không retain
+       +--- slice() ----------> same storage, no retain
        |
-       +--- retainedSlice() --> cùng storage, tăng reference
+       +--- retainedSlice() --> same storage, increments reference
        |
-       +--- copy() -----------> storage độc lập
+       +--- copy() -----------> independent storage
 
 release parent:
-  slice không retain có thể hết hiệu lực;
-  retainedSlice còn hợp lệ nếu vẫn có reference;
-  copy không phụ thuộc reference count của parent.
+  unretained slice may become invalid;
+  retainedSlice stays valid while it still holds a reference;
+  copy does not depend on parent's reference count.
 ~~~
 
-Một `SimpleChannelInboundHandler<ByteBuf>` mặc định tự release message sau `channelRead0()`. Nếu handler chuyển buffer vào một future hoặc callback chạy sau, hãy **copy dữ liệu** hoặc `retain` trước khi callback kết thúc, sau đó `release` đúng khi công việc hoàn tất. Nếu chỉ forward `ctx.fireChannelRead(msg)` thì ownership đi theo pipeline; không tự release cùng message tại chỗ.
+A `SimpleChannelInboundHandler<ByteBuf>` auto-releases messages after `channelRead0()` by default. If a handler hands the buffer to a future or delayed callback, **copy the data** or `retain` before the callback returns, then `release` properly once the work completes. If simply forwarding via `ctx.fireChannelRead(msg)`, ownership flows down the pipeline; do not release that same message locally.
 
-## 10. Ví dụ server Netty: echo payload bất kể heap hay direct
+## 10. Netty Server Example: Echoing Payload Regardless of Heap or Direct
 
-Server TCP sau dùng frame **4 byte length big-endian + payload**, giới hạn payload 64 KiB. Handler không gọi `array()` nên hoạt động với buffer đến từ transport/decoder mà không phụ thuộc vào mảng nền.
+The following TCP server uses **4-byte big-endian length + payload** framing with a 64 KiB payload cap. The handler never calls `array()`, so it works on buffers from any transport/decoder regardless of backing-array support.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -396,7 +396,7 @@ public final class ByteBufEchoServer {
                         }
                     })
                     .bind("127.0.0.1", 9000)
-                    .sync() // Chỉ chờ trên main thread.
+                    .sync() // Wait only on the main thread.
                     .channel();
 
             System.out.println("ByteBuf echo on 127.0.0.1:9000");
@@ -408,12 +408,12 @@ public final class ByteBufEchoServer {
     }
 
     static void configurePipeline(ChannelPipeline p) {
-        // Dữ liệu TCP có thể chia/gộp; decoder tích lũy đúng frame.
+        // TCP data may split/coalesce; decoder accumulates full frames.
         p.addLast("frameIn", new LengthFieldBasedFrameDecoder(
                 MAX_PAYLOAD_BYTES + LENGTH_BYTES,
                 0, LENGTH_BYTES, 0, LENGTH_BYTES));
 
-        // Outbound gọi từ EchoPayloadHandler đi ngược qua encoder.
+        // Outbound calls from EchoPayloadHandler travel back through encoder.
         p.addLast("frameOut", new LengthFieldPrepender(LENGTH_BYTES));
         p.addLast("echo", new EchoPayloadHandler());
     }
@@ -424,8 +424,8 @@ public final class ByteBufEchoServer {
         @Override
         protected void channelRead0(
                 ChannelHandlerContext ctx, ByteBuf payload) {
-            // SimpleChannelInboundHandler sẽ auto-release payload.
-            // Outbound cần một reference riêng sống đến lúc ghi xong.
+            // SimpleChannelInboundHandler will auto-release payload.
+            // Outbound needs its own reference valid until write finishes.
             ctx.writeAndFlush(payload.retainedDuplicate())
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
         }
@@ -433,26 +433,26 @@ public final class ByteBufEchoServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: log có kiểm soát và cleanup.
+            // Production: controlled logging and cleanup.
             ctx.close();
         }
     }
 }
 ~~~
 
-**Điểm cần giải thích:**
+**Points to note:**
 
-1. `LengthFieldBasedFrameDecoder` tách message theo giao thức; không giả định một lượt `channelRead()` bằng một message TCP.
-2. `EchoPayloadHandler` chỉ dựa vào contract `ByteBuf`. Nó không phân nhánh theo `heap/direct` hoặc cố gọi `array()`.
-3. `retainedDuplicate()` chia sẻ byte nhưng tăng reference count, để outbound vẫn sở hữu dữ liệu sau khi handler inbound auto-release buffer ban đầu.
-4. `LengthFieldPrepender` thêm trường độ dài khi ghi. Vì outbound chạy từ handler ngược về head, encoder phải đứng **trước** handler theo thứ tự `addLast`.
-5. `writeAndFlush` là bất đồng bộ và listener xử lý write failure mà không chặn `EventLoop`. Thành công I/O không đồng nghĩa peer đã xử lý nghiệp vụ.
+1. `LengthFieldBasedFrameDecoder` splits messages per protocol; it does not assume one `channelRead()` equals one TCP message.
+2. `EchoPayloadHandler` relies strictly on the `ByteBuf` contract. It does not branch on `heap/direct` or attempt to call `array()`.
+3. `retainedDuplicate()` shares bytes while incrementing the reference count so outbound still owns the data after the inbound handler auto-releases the original buffer.
+4. `LengthFieldPrepender` prepends the length field on write. Because outbound flows from the handler back toward head, the encoder must be added **before** the handler in `addLast` order.
+5. `writeAndFlush` is asynchronous and the listener handles write failures without blocking the `EventLoop`. I/O completion does not mean the peer has processed the business message.
 
-Không sửa payload sau khi đã chuyển ownership cho outbound; `retainedDuplicate` **không** tạo copy độc lập. Khi dùng TLS, cần thêm `SslHandler` trước decoder inbound và bảo đảm pipeline outbound đi qua TLS. Khi peer đọc chậm, vẫn cần backpressure dù đã dùng pooled direct buffer.
+Never mutate `payload` after transferring ownership outbound; `retainedDuplicate` does **not** make an independent copy. When using TLS, add `SslHandler` before the inbound decoder and ensure the outbound pipeline passes through TLS. Even with pooled direct buffers, backpressure is still needed when peers read slowly.
 
-## 11. Kiểm thử khả năng truy cập mảng cho heap và direct
+## 11. Testing Array Accessibility for Heap and Direct Buffers
 
-Một test chỉ dùng `Unpooled.wrappedBuffer(byte[])` sẽ dễ bỏ sót lỗi trên direct buffer. Hãy test **heap**, **direct** và **slice có array offset khác 0**.
+Tests using only `Unpooled.wrappedBuffer(byte[])` easily miss bugs on direct buffers. Always test **heap**, **direct**, and **slices with non-zero array offsets**.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -500,7 +500,7 @@ class SafeByteBufTextTest {
             ByteBuf slice = parent.slice(2, 5);
             assertTrue(slice.hasArray());
             assertEquals("HELLO", SafeByteBufText.readableUtf8(slice));
-            // slice() không retain: không release slice riêng.
+            // slice() does not retain: do not release slice separately.
         } finally {
             parent.release();
         }
@@ -508,11 +508,11 @@ class SafeByteBufTextTest {
 }
 ~~~
 
-Lệnh `getBytes` của helper không làm tiến `readerIndex()`. `String` tạo ra có vòng đời riêng, nên test không giữ mảng `array()` hoặc NIO view sau khi buffer bị release. Trong test pooled allocator thật, cần kiểm tra memory leak và reference count khi các thao tác thất bại.
+The helper's `getBytes` call does not advance `readerIndex()`. The resulting `String` has its own lifetime, so the test never retains `array()` or an NIO view after releasing the buffer. In real pooled allocator tests, check for memory leaks and verify reference counts on failure paths.
 
-## 12. Kiểm thử pipeline bằng EmbeddedChannel
+## 12. Testing the Pipeline with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra pipeline/framing mà không mở socket. Test truyền header và payload trong ba mảnh để chứng minh handler không cần mảng nền hay phụ thuộc ranh giới đọc TCP.
+`EmbeddedChannel` tests pipeline/framing behavior without opening sockets. The test sends header and payload in three fragments to verify the handler neither relies on a backing array nor depends on TCP read boundaries.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -549,7 +549,7 @@ class ByteBufEchoServerTest {
                 assertEquals("PING",
                         response.toString(StandardCharsets.UTF_8));
             } finally {
-                // readOutbound trao quyền sở hữu buffer cho test.
+                // readOutbound transfers buffer ownership to the test.
                 response.release();
             }
             assertNull(ch.readOutbound());
@@ -560,58 +560,58 @@ class ByteBufEchoServerTest {
 }
 ~~~
 
-Test kiểm tra framing, pipeline outbound và ownership; không chứng minh sự khác biệt hiệu năng direct/heap trên socket thật, TLS, backpressure hay khả năng chịu hàng nghìn kết nối. Cần integration/load test với NIO transport thật và allocator được cấu hình như production.
+This test verifies framing, outbound pipeline behavior, and ownership; it does not prove direct vs. heap performance differences over real sockets, TLS, backpressure, or scaling to thousands of connections. Integration and load tests with a real NIO transport and production allocator configuration are still required.
 
-## 13. Bảo mật, quản lý bộ nhớ và backpressure
+## 13. Security, Memory Management, and Backpressure
 
-Khi xử lý buffer trực tiếp trong ứng dụng production, có thêm các rủi ro ngoài lỗi `array()`:
+When handling buffers directly in production applications, additional risks exist beyond `array()` errors:
 
-- **Giữ dữ liệu nhạy cảm trong pooled storage:** không suy ra `release()` đã xóa sạch nội dung. Hạn chế copy vô ích, không log payload nhạy cảm và áp dụng chính sách bảo vệ secret.
-- **Rò direct memory:** buffer reference-counted có thể còn được giữ sau khi request/Channel đóng. Cần giải phóng ở mọi nhánh lỗi, nhất là khi retain để chạy callback bất đồng bộ.
-- **Frame quá lớn:** luôn đặt giới hạn trong frame decoder; một client có thể gửi header báo payload khổng lồ nhằm ép hệ thống tích lũy dữ liệu.
-- **Peer đọc chậm:** `WriteBufferWaterMark` và `Channel.isWritable()` cho biết khả năng tiếp nhận outbound; ứng dụng phải dừng/giảm producer, không chỉ cấp phát thêm direct buffer.
-- **Không chặn EventLoop:** parse hoặc copy payload cực lớn, xử lý CPU nặng hay I/O đồng bộ trong handler sẽ làm chậm những Channel khác cùng EventLoop. Offload khi cần, nhưng copy/retain dữ liệu đúng ownership.
-- **NIO view sau release:** không cho một thư viện bất đồng bộ giữ `ByteBuffer` đang chia sẻ storage với `ByteBuf` đã bị giải phóng.
-- **ByteBuf leak detection:** tận dụng cơ chế leak detection và metric phù hợp trong môi trường kiểm thử/vận hành, đồng thời không coi lấy mẫu leak detector là bằng chứng mọi đường release đều đúng.
+- **Sensitive data lingering in pooled storage:** never assume `release()` wipes contents. Minimize unnecessary copies, never log sensitive payloads, and apply secret-protection policies.
+- **Direct memory leaks:** reference-counted buffers can stay retained after a request or Channel closes. Release on every error path, especially when retaining for async callbacks.
+- **Oversized frames:** always enforce bounds in frame decoders; a client can send a header claiming a gigantic payload to force unbounded data accumulation.
+- **Slow-reading peers:** `WriteBufferWaterMark` and `Channel.isWritable()` signal outbound acceptance capacity; applications must pause/throttle producers rather than allocating ever more direct buffers.
+- **Never block the EventLoop:** parsing or copying huge payloads, heavy CPU work, or synchronous I/O inside a handler stalls other Channels on the same EventLoop. Offload when necessary, while copying/retaining data with clear ownership.
+- **NIO views after release:** never let an asynchronous library retain a `ByteBuffer` sharing storage with an already-released `ByteBuf`.
+- **`ByteBuf` leak detection:** leverage leak detection and appropriate metrics in test/production environments, without treating sampling leak detectors as proof that every release path is bug-free.
 
-### Checklist trước khi tối ưu truy cập mảng nền
+### Checklist Before Optimizing Backing-Array Access
 
-| Câu hỏi | Quyết định đúng |
+| Question | Right decision |
 | --- | --- |
-| ByteBuf có `hasArray() == true` không? | Nếu không, dùng đường fallback hoặc NIO API |
-| Đang đọc bao nhiêu byte? | Dùng `readableBytes()`, không dùng capacity |
-| Bắt đầu tại byte nào trong mảng? | `arrayOffset() + readerIndex()` |
-| Buffer là slice/composite? | Không suy luận offset hoặc single array |
-| Callee có giữ mảng sau khi trả về không? | Nếu có, copy dữ liệu độc lập |
-| Có async callback sau handler không? | Copy DTO/byte array hoặc retain/release đúng |
-| Ai sở hữu buffer outbound? | Khi đã chuyển qua write, không release lại tùy tiện |
-| Có giới hạn frame/in-flight và pending writes không? | Thiết kế trước khi tăng tải |
-| Direct có thực sự tốt hơn heap trong workload này không? | Đo với dữ liệu thực và cả chi phí TLS/GC |
+| Does `ByteBuf` have `hasArray() == true`? | If not, take the fallback or NIO API path |
+| How many bytes should be read? | Use `readableBytes()`, not `capacity` |
+| Where in the array does data start? | `arrayOffset() + readerIndex()` |
+| Is the buffer a slice or composite? | Do not assume zero offset or a single array |
+| Does the callee keep the array after returning? | If yes, copy into independent storage |
+| Is there an async callback after the handler? | Copy DTO/byte array or retain/release properly |
+| Who owns the outbound buffer? | Once handed off to write, never release again arbitrarily |
+| Are frame/in-flight and pending-write limits enforced? | Design bounds before scaling load |
+| Is direct truly better than heap for this workload? | Measure with realistic data, including TLS and GC costs |
 
-## 14. Tình huống thực tế: tích hợp decoder chỉ nhận byte[]
+## 14. Real-World Scenario: Integrating a Decoder That Only Accepts byte[]
 
-Một gateway Netty nhận dữ liệu từ 20.000 thiết bị. Giao thức nhị phân có length-prefix, các bản tin không đồng đều; module decode nội bộ chỉ cung cấp API `decode(byte[] bytes, int offset, int length)`. Trong test, dữ liệu thường là heap buffer, nhưng khi chạy thật allocator và transport có thể tạo direct buffer.
+A Netty gateway receives data from 20,000 devices. The binary protocol uses length prefixes with varied message sizes; an internal decode module only exposes `decode(byte[] bytes, int offset, int length)`. In tests, buffers are typically heap-backed, whereas in production the allocator and transport may supply direct buffers.
 
-**Đường xử lý phù hợp:**
+**Proper handling flow:**
 
-1. `LengthFieldBasedFrameDecoder` phân tách và giới hạn frame trước khi đưa cho handler.
-2. Handler kiểm tra `hasArray()`. Nếu có và decoder **chỉ đọc đồng bộ**, có thể truyền mảng/offset/length của vùng readable.
-3. Nếu không có mảng, hoặc decoder nhận dữ liệu để xử lý async, copy `readableBytes()` sang mảng mới. Không giữ borrowed array từ pooled buffer sau callback.
-4. Business service trả DTO hoặc completion stage, không giữ raw `ByteBuf` qua vòng đời bất định.
-5. Khi gửi response, dùng ByteBuf allocator/pipeline đúng ownership, và kiểm tra write future. Nếu peer nhận chậm, điều tiết producer theo `isWritable()`.
-6. Theo dõi direct memory, heap/GC, EventLoop lag, request in-flight và leak metrics để xác định nút thắt thật. Không chọn heap/direct chỉ dựa vào giả định.
+1. `LengthFieldBasedFrameDecoder` extracts and bounds frames before passing them to the handler.
+2. The handler checks `hasArray()`. If true and the decoder **reads strictly synchronously**, it can pass the array/offset/length of the readable region.
+3. If there is no array, or the decoder accepts data for async processing, copy `readableBytes()` into a fresh array. Never keep a borrowed array from a pooled buffer past the callback.
+4. The business service returns a DTO or completion stage without holding raw `ByteBuf` instances for indefinite lifetimes.
+5. When sending responses, use the Channel's `ByteBuf` allocator/pipeline with proper ownership and monitor write futures. If peers read slowly, throttle producers based on `isWritable()`.
+6. Monitor direct memory, heap/GC, EventLoop lag, in-flight requests, and leak metrics to locate true bottlenecks. Never choose heap vs. direct on assumptions alone.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`isDirect()` và `hasArray()` có đồng nghĩa?** Không. Một API nói về loại storage, API kia nói về khả năng lấy mảng nền Java.
-2. **`!isDirect()` có bảo đảm `hasArray()`?** Không; composite/wrapper có thể không có một mảng nền duy nhất.
-3. **Làm thế nào lấy đúng readable bytes từ array?** `buf.array()` với offset `buf.arrayOffset() + buf.readerIndex()` và length `buf.readableBytes()`, sau khi kiểm tra `hasArray()`.
-4. **Vì sao không lấy `buf.array().length` để gửi message?** Nó có thể bao gồm các byte ngoài payload và phần dữ liệu chưa được ghi.
-5. **`getBytes(index,...)` có thay đổi `readerIndex()` không?** Không.
-6. **`slice()` tạo copy dữ liệu riêng?** Không, thường chia sẻ storage và reference count; `copy()` mới tạo bản độc lập.
-7. **`retainedDuplicate()` dùng trong echo để làm gì?** Giữ thêm reference cho outbound sau khi inbound được auto-release.
-8. **Direct buffer có luôn giúp zero-copy?** Không; codec/TLS/OS và API tầng nghiệp vụ vẫn có thể copy.
-9. **Có thể giữ mảng nền của pooled ByteBuf sau `release()`?** Không, vùng nhớ có thể được tái sử dụng.
-10. **Vì sao cần test cả heap, direct và slice?** Để phát hiện giả định sai về array access, offset và readable region.
+1. **Are `isDirect()` and `hasArray()` synonymous?** No. One describes storage type; the other describes whether a Java backing array is accessible.
+2. **Does `!isDirect()` guarantee `hasArray()`?** No; composites or wrappers may lack a single backing array.
+3. **How do you obtain exact readable bytes from an array?** `buf.array()` with offset `buf.arrayOffset() + buf.readerIndex()` and length `buf.readableBytes()`, after verifying `hasArray()`.
+4. **Why not use `buf.array().length` when sending a message?** It can include bytes outside the payload and unwritten capacity.
+5. **Does `getBytes(index,...)` change `readerIndex()`?** No.
+6. **Does `slice()` create an independent data copy?** No, it usually shares storage and reference count; `copy()` creates an independent copy.
+7. **What is `retainedDuplicate()` used for in echoing?** Retaining an additional reference for outbound after inbound is auto-released.
+8. **Do direct buffers always achieve zero-copy?** No; codecs, TLS, OS, and business-layer APIs can still copy.
+9. **Can you keep a pooled `ByteBuf`'s backing array after `release()`?** No, the memory region may be reused.
+10. **Why test heap, direct, and slices?** To catch broken assumptions about array access, offsets, and readable regions.
 
-**Ghi nhớ:** `ByteBuf` là abstraction thống nhất cho heap/direct. **`hasArray()` mới là điều kiện để truy cập `byte[]` nền; `isDirect()` không thay thế được điều đó.** Hãy luôn dùng `arrayOffset() + readerIndex()` với `readableBytes()`, copy có chủ đích khi dữ liệu cần vòng đời độc lập, và tuân thủ `retain/release`, giới hạn frame cùng backpressure trong mọi handler Netty.
+**Key takeaway:** `ByteBuf` provides a unified abstraction over heap and direct memory. **`hasArray()` is the condition for accessing a backing `byte[]`; `isDirect()` cannot substitute for it.** Always pair `arrayOffset() + readerIndex()` with `readableBytes()`, copy deliberately when data needs an independent lifetime, and enforce `retain/release`, frame limits, and backpressure in every Netty handler.

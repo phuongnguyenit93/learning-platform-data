@@ -1,21 +1,21 @@
-# Netty trong quan hệ với JVM, hệ điều hành và ứng dụng
+# Netty in Relation to the JVM, Operating System, and Application
 
-## 1. Đặt Netty vào đúng vị trí trong hệ thống
+## 1. Placing Netty in the Right Position in the System
 
-Một ứng dụng Java nhận dữ liệu qua mạng không tự điều khiển card mạng hay tự cài đặt TCP. Khi client gửi bản tin đến server, dữ liệu đi qua nhiều tầng: phần cứng và ngăn xếp mạng của hệ điều hành, giao diện socket/NIO, Netty, rồi mới đến code nghiệp vụ của ứng dụng.
+A Java application receiving data over a network does not directly control the network interface card or implement TCP itself. When a client sends a message to a server, the data passes through several layers: the hardware and operating system network stack, the socket/NIO interface, Netty, and only then the application's business code.
 
-**Netty là framework chạy trong tiến trình JVM**, nằm giữa API I/O của Java hoặc transport native và các thành phần xử lý giao thức/nghiệp vụ. Netty tổ chức vòng lặp sự kiện, quản lý kết nối, bộ đệm và pipeline. JVM cung cấp môi trường thực thi Java; hệ điều hành chịu trách nhiệm về socket và việc truyền dữ liệu trên mạng; ứng dụng quyết định bản tin có ý nghĩa gì.
+**Netty is a framework running inside the JVM process**, sitting between Java's I/O APIs or native transports and the protocol/business-processing components. Netty organizes the event loop, manages connections, buffers, and pipelines. The JVM provides the Java execution environment; the operating system is responsible for sockets and transmitting data over the network; the application decides what messages mean.
 
-Trong học phần `RUNTIME_NETWORK_ENGINE_NETTY`, hiểu ranh giới này là nền tảng để xây dựng client/server bất đồng bộ với `Channel`, `EventLoop`, pipeline handler, codec, TCP/UDP; đồng thời biết khi nào cần xử lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử bằng `EmbeddedChannel`.
+In module `RUNTIME_NETWORK_ENGINE_NETTY`, understanding these boundaries is the foundation for building asynchronous clients/servers with `Channel`, `EventLoop`, handler pipelines, codecs, and TCP/UDP; as well as knowing when to handle `ByteBuf`, reference counting, backpressure, TLS, and testing with `EmbeddedChannel`.
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng Java<br/>giao thức, xác thực, nghiệp vụ, dữ liệu"] 
-    N["Netty (chạy trong JVM)<br/>Bootstrap · Channel · EventLoop · Pipeline · ByteBuf"]
-    J["JVM và Java API<br/>threads · heap/direct memory · Java NIO · SSLEngine"]
-    T["Giao diện transport<br/>Java NIO hoặc native transport của Netty"]
-    K["Kernel hệ điều hành<br/>socket · TCP/UDP · send/receive buffers · mạng"]
-    H["NIC và mạng vật lý/ảo<br/>client ↔ server"]
+    A["Java Application<br/>protocol, authentication, business logic, data"] 
+    N["Netty (runs inside the JVM)<br/>Bootstrap · Channel · EventLoop · Pipeline · ByteBuf"]
+    J["JVM and Java APIs<br/>threads · heap/direct memory · Java NIO · SSLEngine"]
+    T["Transport Interface<br/>Java NIO or Netty native transport"]
+    K["OS Kernel<br/>sockets · TCP/UDP · send/receive buffers · networking"]
+    H["NIC and physical/virtual network<br/>client ↔ server"]
     A <--> N
     N <--> T
     T <--> J
@@ -23,147 +23,147 @@ flowchart TB
     K <--> H
 ```
 
-Sơ đồ thể hiện **quan hệ trách nhiệm**, không phải một chuỗi lời gọi cố định. Với `NioSocketChannel`, Netty dùng Java NIO. Với transport native như epoll trên Linux hoặc kqueue trên hệ điều hành hỗ trợ, Netty có thể truy cập cơ chế I/O của hệ điều hành qua mã native. Cả hai cách vẫn chạy trong tiến trình JVM, cùng sử dụng socket do kernel quản lý.
+The diagram illustrates **responsibility relationships**, not a fixed call sequence. With `NioSocketChannel`, Netty uses Java NIO. With native transports such as epoll on Linux or kqueue on supported operating systems, Netty can access OS I/O mechanisms via native code. Both approaches still run inside the JVM process and use sockets managed by the kernel.
 
-## 2. Mỗi tầng làm gì và không làm gì?
+## 2. What Does Each Layer Do and Not Do?
 
-| Tầng | Chịu trách nhiệm chính | Ví dụ cụ thể |
+| Layer | Primary Responsibilities | Concrete Examples |
 | --- | --- | --- |
-| Ứng dụng | Định nghĩa giao thức, xử lý nghiệp vụ, xác thực, chính sách timeout và giới hạn | Bản tin `LOGIN`, `PING`, tính toán giá, lưu database |
-| Netty | Đăng ký/xử lý kênh I/O, điều phối sự kiện, pipeline, codec, bộ đệm, callback khi ghi hoàn tất | `ServerBootstrap`, `ChannelHandler`, `ByteBuf`, `ChannelFuture` |
-| JVM | Thực thi mã Java, cung cấp luồng, heap, GC, class loading, giao diện NIO và các thư viện bảo mật | `Thread`, `Selector`, `ByteBuffer`, `SSLEngine` |
-| Kernel hệ điều hành | Cấp phát socket, định tuyến gói, quản lý TCP/UDP, bộ đệm socket, kiểm soát tắc nghẽn, tương tác NIC | `bind`, `listen`, `accept`, `recv`, `send`; TCP retransmission |
-| Hạ tầng mạng | Chuyển gói qua card mạng, switch, router, firewall, đường truyền | Mất gói, trễ mạng, MTU, giới hạn băng thông |
+| Application | Protocol definition, business logic, authentication, timeout and limit policies | `LOGIN`, `PING` messages, price calculation, saving to database |
+| Netty | Registering/handling I/O channels, event dispatching, pipelines, codecs, buffers, write-completion callbacks | `ServerBootstrap`, `ChannelHandler`, `ByteBuf`, `ChannelFuture` |
+| JVM | Executing Java code, providing threads, heap, GC, class loading, NIO interfaces, and security libraries | `Thread`, `Selector`, `ByteBuffer`, `SSLEngine` |
+| OS Kernel | Socket allocation, packet routing, TCP/UDP management, socket buffers, congestion control, NIC interaction | `bind`, `listen`, `accept`, `recv`, `send`; TCP retransmission |
+| Network Infrastructure | Forwarding packets across NICs, switches, routers, firewalls, and links | Packet loss, network latency, MTU, bandwidth limits |
 
-Ba kết luận thực tế:
+Three practical conclusions:
 
-1. **Netty không thay thế hệ điều hành:** TCP, UDP, cổng mạng và socket vẫn thuộc phạm vi kernel. Netty cung cấp mô hình lập trình để dùng các chức năng đó.
-2. **Netty không thay thế JVM:** handler và phần lớn framework thực thi bằng Java, chịu tác động từ GC, số lượng luồng, CPU và bộ nhớ tiến trình.
-3. **Netty không thay thế thiết kế ứng dụng:** framework không biết đâu là một yêu cầu hợp lệ, khi nào nên từ chối tải, hay một ACK nghiệp vụ phải có ý nghĩa gì.
+1. **Netty does not replace the operating system:** TCP, UDP, network ports, and sockets remain within the kernel's scope. Netty provides a programming model to use those capabilities.
+2. **Netty does not replace the JVM:** handlers and most of the framework execute in Java, subject to GC, thread count, CPU, and process memory.
+3. **Netty does not replace application design:** the framework does not know what constitutes a valid request, when to reject load, or what a business-level ACK must mean.
 
-### Phân biệt transport và giao thức ứng dụng
+### Distinguishing Transport from Application Protocols
 
-- **TCP** do hệ điều hành triển khai để cung cấp **dòng byte có thứ tự, đáng tin cậy trong phạm vi kết nối**. Netty đọc/ghi dòng byte đó thông qua channel; ứng dụng phải tự xác định ranh giới bản tin bằng codec, dấu phân cách hoặc trường độ dài.
-- **UDP** vận chuyển các datagram, giữ ranh giới từng datagram nhưng không mặc định bảo đảm giao hàng, thứ tự hoặc chống trùng lặp. Với Netty, `DatagramChannel` và `DatagramPacket` phục vụ mô hình này; ứng dụng phải tự chọn chính sách bảo đảm cần thiết.
-- **HTTP, WebSocket, MQTT hay giao thức nhị phân riêng** nằm cao hơn transport. Netty có các codec cho một số giao thức phổ biến, nhưng việc ứng dụng có hỗ trợ hay xử lý đúng giao thức nào phụ thuộc cấu hình pipeline và logic.
+- **TCP** is implemented by the OS to provide **an ordered, reliable byte stream within a connection**. Netty reads/writes that byte stream through a channel; the application must determine message boundaries itself using codecs, delimiters, or length fields.
+- **UDP** transports datagrams, preserving individual datagram boundaries without guaranteeing delivery, ordering, or deduplication by default. With Netty, `DatagramChannel` and `DatagramPacket` serve this model; the application must choose whatever reliability policies are required.
+- **HTTP, WebSocket, MQTT, or custom binary protocols** sit above the transport layer. Netty provides codecs for several common protocols, but which protocol an application supports or processes properly depends on pipeline configuration and logic.
 
-Ví dụ: server Netty chỉ có `StringDecoder` và handler echo sẽ không trở thành HTTP server dù cùng chạy trên TCP. Muốn xử lý HTTP phải dùng HTTP codec và handler phù hợp.
+For example, a Netty server with only `StringDecoder` and an echo handler will not become an HTTP server simply because it runs over TCP. To handle HTTP, you must use appropriate HTTP codecs and handlers.
 
-## 3. JVM: môi trường sống của Netty
+## 3. JVM: Netty's Runtime Environment
 
-### 3.1. Luồng Java và `EventLoop`
+### 3.1. Java Threads and `EventLoop`
 
-Khi dùng Netty với `NioEventLoopGroup`, các event loop được thực thi bằng những luồng Java. JVM tổ chức và thực thi các luồng đó trên tài nguyên CPU do hệ điều hành lập lịch. Một `EventLoop` có thể phục vụ nhiều `Channel`; mỗi channel đã đăng ký thường gắn với một event loop trong vòng đời của lần đăng ký ấy.
+When using Netty with `NioEventLoopGroup`, event loops are executed by Java threads. The JVM organizes and runs those threads on CPU resources scheduled by the operating system. One `EventLoop` can serve multiple `Channel`s; each registered channel is typically bound to one event loop for the duration of that registration.
 
 ```text
 JVM process
-├── Boss EventLoop (ví dụ: nhận kết nối TCP)
+├── Boss EventLoop (e.g., accepting TCP connections)
 ├── Worker EventLoop #1 ── Channel A, Channel C, ...
 ├── Worker EventLoop #2 ── Channel B, Channel D, ...
-└── Các luồng khác: GC, tác vụ ứng dụng, thread pool riêng, ...
+└── Other threads: GC, application tasks, dedicated thread pools, ...
 ```
 
-Vì mỗi worker có thể xử lý nhiều kết nối, Netty không đòi hỏi một luồng riêng cho mỗi socket. Tuy nhiên, một handler chạy chậm trên worker #1 cũng có thể trì hoãn xử lý cho các channel khác do worker #1 quản lý. `EventLoop` là **đơn vị điều phối sự kiện I/O**, không phải một luồng chuyên dụng cho từng request.
+Because each worker can handle multiple connections, Netty does not require a dedicated thread per socket. However, a slow handler on worker #1 can also delay processing for other channels managed by worker #1. An `EventLoop` is an **I/O event-dispatching unit**, not a dedicated thread per request.
 
-**Ví dụ cần tránh trong handler:**
+**Example to avoid inside a handler:**
 
 ```java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, Request request) {
-    // Ví dụ phản diện: truy vấn JDBC đồng bộ trong event loop.
+    // Anti-pattern: synchronous JDBC query on the event loop.
     Order order = jdbcRepository.loadOrder(request.orderId());
     ctx.writeAndFlush(toResponse(order));
 }
 ```
 
-Nếu truy vấn mất 500 ms, các sự kiện I/O khác trên cùng event loop có thể bị trì hoãn trong khoảng thời gian đó. Với tác vụ chặn, có thể dùng executor riêng hoặc giải pháp bất đồng bộ; khi lấy được kết quả, phối hợp trở lại đúng luồng/ngữ cảnh của channel. Tác vụ nặng CPU cũng cần được giới hạn và phân bổ tài nguyên, tránh để event loop gánh toàn bộ công việc.
+If the query takes 500 ms, other I/O events on the same event loop may be delayed for that duration. For blocking tasks, use a dedicated executor or an asynchronous solution; when the result is retrieved, coordinate back onto the channel's thread/context. CPU-heavy tasks must also be bounded and resource-allocated so the event loop is not overloaded with all the work.
 
-### 3.2. Heap, direct memory và `ByteBuf`
+### 3.2. Heap, Direct Memory, and `ByteBuf`
 
-Netty chạy trong JVM nhưng dữ liệu mạng không nhất thiết luôn nằm trên Java heap. Có thể phân biệt ba vùng bộ nhớ:
+Netty runs in the JVM, yet network data does not necessarily always reside on the Java heap. Three memory regions can be distinguished:
 
-| Vùng | Ai quản lý chính? | Ví dụ và tác động |
+| Region | Who Primarily Manages It? | Examples and Impact |
 | --- | --- | --- |
-| Java heap | JVM và garbage collector | Đối tượng nghiệp vụ, `String`, heap `ByteBuf` |
-| Direct/native memory của tiến trình | JVM/native allocator và cơ chế quản lý của thư viện; Netty có allocator và reference counting | Direct `ByteBuf`, pooled buffers; không được đánh đồng với dung lượng heap |
-| Kernel socket buffers | Hệ điều hành | Byte đang chờ đọc từ socket hoặc chờ được truyền qua TCP |
+| Java heap | JVM and garbage collector | Domain objects, `String`, heap `ByteBuf` |
+| Process direct/native memory | JVM/native allocator and library management mechanisms; Netty has an allocator and reference counting | Direct `ByteBuf`, pooled buffers; must not be conflated with heap capacity |
+| Kernel socket buffers | Operating system | Bytes waiting to be read from a socket or waiting to be transmitted over TCP |
 
-`ByteBuf` là kiểu bộ đệm của Netty, có `readerIndex`/`writerIndex`, thao tác đọc ghi nhị phân và các dạng heap/direct. Dùng direct buffer có thể giảm một số lần sao chép giữa vùng nhớ Java heap và I/O native, nhưng **không có nghĩa mọi đường truyền là zero-copy**.
+`ByteBuf` is Netty's buffer type, featuring `readerIndex`/`writerIndex`, binary read/write operations, and heap/direct variants. Using direct buffers can reduce certain copies between Java heap memory and native I/O, but it **does not mean every data path is zero-copy**.
 
-Nhiều `ByteBuf` được **reference-counted**. Đối tượng Java có thể còn tồn tại trong heap trong khi vùng nhớ native liên quan cần được trả lại allocator theo cơ chế `retain()`/`release()`. Nếu giữ buffer sau khi handler tự giải phóng nó, có thể gặp lỗi truy cập bộ nhớ đã giải phóng; nếu quên release buffer thuộc trách nhiệm của mình, bộ nhớ tiến trình có thể tăng dần. Quyền sở hữu buffer quan trọng hơn việc chỉ dựa vào GC.
+Many `ByteBuf` instances are **reference-counted**. The Java object may still exist on the heap while the associated native memory must be returned to the allocator via `retain()`/`release()`. Keeping a buffer after a handler auto-releases it can cause access-after-free errors; forgetting to release a buffer you own can cause process memory to grow steadily. Buffer ownership matters more than relying solely on GC.
 
-### 3.3. Các giới hạn JVM vẫn ảnh hưởng đến Netty
+### 3.3. JVM Limits Still Affect Netty
 
-Kích thước heap, direct memory, tốc độ cấp phát, GC pause, số luồng, CPU và mức sử dụng native memory có thể giới hạn thông lượng hoặc làm tăng độ trễ. Khi một server Netty chậm, cần xem cả **JVM metrics** lẫn **Netty metrics**; đổi số lượng event loop không thể tự chữa các vấn đề về GC, CPU bão hòa hoặc tác vụ chặn.
+Heap size, direct memory, allocation rate, GC pauses, thread count, CPU, and native memory usage can limit throughput or increase latency. When a Netty server is slow, you must examine both **JVM metrics** and **Netty metrics**; changing the number of event loops cannot by itself fix GC issues, CPU saturation, or blocking tasks.
 
-## 4. Hệ điều hành: socket, TCP/UDP và tín hiệu sẵn sàng I/O
+## 4. Operating System: Sockets, TCP/UDP, and I/O Readiness Signals
 
-### 4.1. Từ server socket tới kết nối TCP
+### 4.1. From Server Socket to TCP Connection
 
-Một TCP server điển hình thực hiện:
+A typical TCP server performs:
 
-1. Tạo socket lắng nghe, `bind` vào địa chỉ/cổng và `listen` với giới hạn hàng đợi thích hợp.
-2. Kernel xử lý các bước thiết lập kết nối TCP, lưu trạng thái kết nối và chuyển kết nối đã sẵn sàng cho chương trình chấp nhận.
-3. Netty nhận kết nối mới qua server channel, tạo/đăng ký một channel cho socket phía client và giao nó cho một worker event loop.
-4. Khi có dữ liệu sẵn sàng, worker đọc byte, chuyển sự kiện qua `ChannelPipeline` để decoder/handler xử lý.
-5. Khi ứng dụng ghi phản hồi, Netty tạo tác vụ I/O; kernel tiếp tục chịu trách nhiệm truyền dữ liệu qua TCP.
+1. Creating a listening socket, `bind`ing to an address/port, and `listen`ing with an appropriate queue limit.
+2. The kernel handles TCP connection handshake steps, stores connection state, and hands ready connections to the program to accept.
+3. Netty accepts the new connection via the server channel, creates/registers a channel for the client socket, and assigns it to a worker event loop.
+4. When data is ready, the worker reads bytes and passes events through the `ChannelPipeline` for decoders/handlers to process.
+5. When the application writes a response, Netty performs an I/O write operation; the kernel continues to be responsible for transmitting the data over TCP.
 
-Kernel quyết định các thao tác như TCP retransmission, congestion control, socket send/receive buffers và điều phối gói qua NIC. Netty không tự bảo đảm rằng gói đã đến peer chỉ vì một phương thức ghi trả về thành công.
+The kernel handles operations such as TCP retransmission, congestion control, socket send/receive buffers, and packet scheduling via the NIC. Netty does not guarantee that a packet has reached the peer just because a write method returned successfully.
 
-### 4.2. “Non-blocking I/O” nghĩa là gì?
+### 4.2. What Does "Non-blocking I/O" Mean?
 
-Trong mô hình NIO, `Selector` thông báo những kênh **có khả năng thực hiện thao tác I/O** mà không phải chờ dữ liệu như ở blocking `read()`. Trên hệ điều hành phù hợp, cơ chế bên dưới có thể dựa vào epoll, kqueue hoặc cơ chế polling tương đương.
+In the NIO model, `Selector` notifies which channels are **capable of performing I/O operations** without waiting for data as in blocking `read()`. On suitable operating systems, the underlying mechanism may rely on epoll, kqueue, or an equivalent polling mechanism.
 
-- Chế độ **blocking**: một thao tác đọc có thể chờ đến khi dữ liệu tới.
-- Chế độ **non-blocking**: đọc/ghi có thể xử lý ngay phần dữ liệu đang sẵn có; nếu chưa thể hoàn tất, chương trình tiếp tục khi có sự kiện phù hợp.
-- **Bất đồng bộ theo API Netty**: các thao tác như `connect()`, `bind()`, `writeAndFlush()` trả về `ChannelFuture` hoặc gọi callback về sau thay vì bắt buộc chờ ngay.
+- **Blocking mode:** a read operation can wait until data arrives.
+- **Non-blocking mode:** reads/writes can immediately process whatever data is currently available; if not yet completable, the program continues when an appropriate event arrives.
+- **Asynchronous via Netty API:** operations like `connect()`, `bind()`, and `writeAndFlush()` return a `ChannelFuture` or invoke callbacks later instead of forcing immediate waiting.
 
-Cần phân biệt ba điểm: `Selector.select()` **có thể chờ các sự kiện I/O một cách hợp lý** khi chưa có việc để làm; điều cần tránh là một handler chặn event loop bởi công việc ứng dụng. “Writable” báo khả năng tiến hành ghi, **không phải cam kết phía nhận đã đọc xong**. “Readable” cũng **không bảo đảm đã có đủ một bản tin ứng dụng**.
+Three points should be distinguished: `Selector.select()` **can legitimately wait for I/O events** when there is no work to do; what must be avoided is a handler blocking the event loop with application work. "Writable" signals the ability to proceed with writing, **not a guarantee that the receiver has finished reading**. "Readable" likewise **does not guarantee that a complete application message is available**.
 
-### 4.3. Java NIO transport và native transport
+### 4.3. Java NIO Transport and Native Transports
 
-| Lựa chọn | Cách Netty tiếp cận I/O | Khi nào cân nhắc |
+| Option | How Netty Approaches I/O | When to Consider |
 | --- | --- | --- |
-| Java NIO, ví dụ `NioSocketChannel` / `NioServerSocketChannel` | Qua API `java.nio.channels`, phù hợp nhiều hệ điều hành có JVM hỗ trợ | Mặc định dễ triển khai, dễ di chuyển giữa môi trường |
-| Netty native epoll (Linux) | Transport native dùng khả năng epoll của Linux, yêu cầu thành phần native phù hợp | Khi triển khai Linux và cần tính năng/hiệu năng cụ thể |
-| Netty native kqueue (hệ điều hành hỗ trợ) | Transport native sử dụng kqueue trên các nền tảng có hỗ trợ | Khi triển khai trên nền tảng tương ứng |
+| Java NIO, e.g., `NioSocketChannel` / `NioServerSocketChannel` | Via `java.nio.channels` API, suitable across OSes supported by the JVM | Easy default deployment, portable across environments |
+| Netty native epoll (Linux) | Native transport using Linux epoll capabilities, requires matching native artifacts | When deploying on Linux and needing specific features/performance |
+| Netty native kqueue (supported OSes) | Native transport using kqueue on supported platforms | When deploying on corresponding platforms |
 
-**Không phải cứ chọn epoll/kqueue là chắc chắn nhanh hơn.** Java NIO trên Linux cũng có thể được JDK triển khai bằng epoll ở tầng dưới. Native transport là một lựa chọn khác về API, tính năng và chi phí tích hợp; cần đo trên workload và môi trường thật. Mỗi transport phải dùng các loại `EventLoopGroup` và `Channel` tương thích với nhau.
+**Choosing epoll/kqueue is not guaranteed to be faster.** Java NIO on Linux may also be implemented by the JDK using epoll underneath. Native transports are a different choice regarding APIs, features, and integration cost; you should measure on real workloads and environments. Each transport must use compatible `EventLoopGroup` and `Channel` types.
 
-## 5. Theo dõi một bản tin từ NIC đến handler rồi quay lại
+## 5. Tracing a Message from NIC to Handler and Back
 
-Giả sử client gửi frame TCP chứa hai trường: độ dài và nội dung `PING`. Server giải mã rồi trả `PONG`.
+Suppose a client sends a TCP frame containing two fields: a length and the payload `PING`. The server decodes it and replies `PONG`.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
-    participant K as Kernel server
-    participant E as Netty EventLoop trong JVM
+    participant K as Server Kernel
+    participant E as Netty EventLoop in JVM
     participant P as ChannelPipeline / Decoder
-    participant A as Handler ứng dụng
-    C->>K: Gói TCP chứa byte dữ liệu
-    K-->>E: Socket sẵn sàng đọc
-    E->>K: Đọc các byte đang sẵn có
-    K-->>E: Byte dữ liệu
+    participant A as Application Handler
+    C->>K: TCP packet containing data bytes
+    K-->>E: Socket ready to read
+    E->>K: Read currently available bytes
+    K-->>E: Data bytes
     E->>P: channelRead(ByteBuf)
-    Note over P: Decoder ghép/cắt thành frame
-    P->>A: Message PING đã giải mã
+    Note over P: Decoder reassembles/splits into frame
+    P->>A: Decoded PING message
     A->>P: writeAndFlush(PONG)
-    P->>E: Dữ liệu đã được encode
-    E->>K: Gửi byte tới socket
-    K-->>C: Truyền TCP qua mạng
+    P->>E: Encoded data
+    E->>K: Send bytes to socket
+    K-->>C: TCP transmission over network
 ```
 
-**Giải thích những điểm dễ nhầm:**
+**Clarifying common misconceptions:**
 
-- Gói TCP không đồng nhất với bản tin ứng dụng. Có thể phải đọc nhiều lần mới đủ một frame; một lần đọc cũng có thể chứa nhiều frame. Decoder phải xử lý được cả hai tình huống.
-- `ChannelPipeline` ở đây gồm phần decoder inbound và encoder outbound. Các sự kiện inbound/outbound đi theo hướng tương ứng trong pipeline; hình trên minh họa luồng logic, không biểu thị chính xác mọi bước dispatch nội bộ.
-- `writeAndFlush()` có thể hoàn thành ở phía Netty/kernel trước khi ứng dụng client xử lý bản tin. Nếu giao thức cần xác nhận xử lý thành công, phải định nghĩa **ACK ở tầng ứng dụng** thay vì suy ra từ kết quả ghi socket.
-- Khi kết nối đóng, ứng dụng cần hoàn tất việc dọn dẹp channel, task liên quan và những buffer mình đang sở hữu.
+- TCP packets do not correspond 1:1 with application messages. Multiple reads may be required to complete one frame; one read may also contain multiple frames. The decoder must handle both situations.
+- `ChannelPipeline` here includes both inbound decoders and outbound encoders. Inbound/outbound events travel in their respective directions through the pipeline; the diagram illustrates logical flow and does not represent every internal dispatch step exactly.
+- `writeAndFlush()` may complete on the Netty/kernel side before the client application processes the message. If the protocol requires confirmation of successful processing, an **application-layer ACK** must be defined rather than inferred from socket write results.
+- When a connection closes, the application must finish cleaning up the channel, related tasks, and any buffers it owns.
 
-## 6. Ví dụ: một cấu hình Netty chạm tới cả ba tầng
+## 6. Example: A Netty Configuration Touching All Three Layers
 
-Đây là server TCP trả về một dòng `ACK: ...` cho mỗi dòng client gửi. Nó dùng Java NIO, thiết lập một số tùy chọn socket của kernel và một ngưỡng quản lý hàng đợi ghi của Netty. Ví dụ sử dụng API Netty 4.x; dependency cần có các module Netty tương ứng.
+This is a TCP server that returns an `ACK: ...` line for every line sent by the client. It uses Java NIO, sets several kernel socket options, and configures a Netty write-queue threshold. The example uses the Netty 4.x API; dependencies must include the corresponding Netty modules.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -194,14 +194,14 @@ public final class LayeredNettyServer {
                 .group(boss, workers)
                 .channel(NioServerSocketChannel.class)
 
-                // Tùy chọn cho socket lắng nghe: liên quan kernel.
+                // Option for listening socket: kernel-related.
                 .option(ChannelOption.SO_BACKLOG, 256)
 
-                // Tùy chọn cho socket của từng client: liên quan kernel.
+                // Options for each client socket: kernel-related.
                 .childOption(ChannelOption.SO_KEEPALIVE, true)
                 .childOption(ChannelOption.TCP_NODELAY, true)
 
-                // Ngưỡng queue ghi phía Netty, KHÔNG phải SO_SNDBUF của kernel.
+                // Netty-side write queue watermark, NOT kernel SO_SNDBUF.
                 .childOption(
                     ChannelOption.WRITE_BUFFER_WATER_MARK,
                     new WriteBufferWaterMark(32 * 1024, 64 * 1024)
@@ -243,129 +243,129 @@ public final class LayeredNettyServer {
 }
 ```
 
-Những dòng trong ví dụ tương ứng với các tầng:
+How the lines in the example map to the layers:
 
-| Cấu hình | Tầng chịu tác động | Ý nghĩa |
+| Configuration | Affected Layer | Meaning |
 | --- | --- | --- |
-| `new NioEventLoopGroup(...)` | Netty + JVM | Tạo các event loop được thực thi bằng luồng Java |
-| `NioServerSocketChannel.class` | Netty + Java NIO + kernel | Chọn cách mở và quản lý TCP server socket |
-| `.option(SO_BACKLOG, 256)` | Kernel, trên socket lắng nghe | Gợi ý giới hạn hàng đợi kết nối chờ được accept; hệ điều hành có thể giới hạn hoặc điều chỉnh giá trị |
-| `.childOption(SO_KEEPALIVE, true)` | Kernel, trên socket client | Bật TCP keepalive theo chính sách/timing hệ điều hành; không thay thế heartbeat của ứng dụng |
-| `.childOption(TCP_NODELAY, true)` | Kernel, trên socket client | Tắt thuật toán Nagle cho TCP; cân nhắc tác động đến số gói và độ trễ |
-| `WRITE_BUFFER_WATER_MARK` | Netty | Xác định ngưỡng khả năng ghi của channel dựa trên dữ liệu ghi đang chờ phía Netty |
-| `LineBasedFrameDecoder` | Netty + giao thức ứng dụng | Tách dòng byte TCP thành các bản tin có giới hạn độ dài |
-| `SimpleChannelInboundHandler<String>` | Ứng dụng | Quy định nghiệp vụ phản hồi `ACK: ...` |
+| `new NioEventLoopGroup(...)` | Netty + JVM | Creates event loops executed by Java threads |
+| `NioServerSocketChannel.class` | Netty + Java NIO + kernel | Selects how TCP server sockets are opened and managed |
+| `.option(SO_BACKLOG, 256)` | Kernel, on listening socket | Hints the queue limit for connections waiting to be accepted; the OS may cap or adjust the value |
+| `.childOption(SO_KEEPALIVE, true)` | Kernel, on client socket | Enables TCP keepalive per OS policy/timing; does not replace application heartbeats |
+| `.childOption(TCP_NODELAY, true)` | Kernel, on client socket | Disables Nagle's algorithm for TCP; consider impact on packet count and latency |
+| `WRITE_BUFFER_WATER_MARK` | Netty | Defines channel writability thresholds based on pending outbound data on the Netty side |
+| `LineBasedFrameDecoder` | Netty + application protocol | Splits TCP byte stream into length-bounded messages |
+| `SimpleChannelInboundHandler<String>` | Application | Defines business logic responding with `ACK: ...` |
 
-**Lưu ý về thực thi:** hai lời gọi `.sync()` nằm trong `main` để điều khiển vòng đời server, không nằm trong handler xử lý I/O. Không đưa `sync()`, `await()`, `Thread.sleep()` hay JDBC đồng bộ vào handler event loop.
+**Execution note:** the two `.sync()` calls are in `main` to control the server lifecycle, not inside I/O-handling handlers. Do not put `sync()`, `await()`, `Thread.sleep()`, or synchronous JDBC inside event loop handlers.
 
-Có thể mở kết nối TCP tới `127.0.0.1:9000` bằng một client gửi dòng (ví dụ `nc 127.0.0.1 9000` nếu đã cài `netcat`), nhập `hello` và Enter; phản hồi dự kiến là `ACK: hello`. `LineBasedFrameDecoder` giúp không phụ thuộc vào số lần TCP chia/gom byte khi đọc.
+You can open a TCP connection to `127.0.0.1:9000` with a line-sending client (for example `nc 127.0.0.1 9000` if `netcat` is installed), enter `hello`, and press Enter; the expected response is `ACK: hello`. `LineBasedFrameDecoder` removes dependence on how many times TCP splits or coalesces bytes during reads.
 
-## 7. Backpressure: nơi hàng đợi Netty gặp hàng đợi kernel
+## 7. Backpressure: Where Netty Queues Meet Kernel Queues
 
-Khi ứng dụng tạo dữ liệu nhanh hơn tốc độ client nhận, byte có thể tích tụ ở nhiều vị trí:
+When the application generates data faster than the client receives it, bytes can accumulate in several places:
 
 ```text
-Ứng dụng tạo response
+Application generates response
    │
    ▼
-Queue / task do ứng dụng tự giữ
+Queues / tasks held by the application itself
    │
    ▼
-Pending outbound bytes của Netty ── isWritable(), watermarks
+Netty pending outbound bytes ──────── isWritable(), watermarks
    │
    ▼
-Socket send buffer của kernel ────── SO_SNDBUF, TCP flow/congestion control
+Kernel socket send buffer ─────────── SO_SNDBUF, TCP flow/congestion control
    │
    ▼
-Mạng ──────────────────────────────── băng thông, RTT, mất gói
+Network ───────────────────────────── bandwidth, RTT, packet loss
    │
    ▼
-Client và tốc độ xử lý phía nhận
+Client and receiver processing speed
 ```
 
-Nếu gọi `writeAndFlush()` liên tục mà client đọc chậm, Netty có thể giữ nhiều dữ liệu đang chờ ghi. Khi số byte ghi chờ vượt ngưỡng cao, `channel.isWritable()` có thể trở thành `false`; khi giảm xuống dưới ngưỡng thấp, channel có thể trở lại writable. Tín hiệu này **không tự động làm ứng dụng ngừng sinh dữ liệu**. Handler hoặc hệ thống ở phía trước phải quyết định tạm dừng sản xuất, giới hạn queue, hạ tốc độ hoặc từ chối công việc.
+If `writeAndFlush()` is called continuously while the client reads slowly, Netty can hold a large amount of pending write data. When pending outbound bytes exceed the high watermark, `channel.isWritable()` can become `false`; when they drop below the low watermark, the channel can become writable again. This signal **does not automatically stop the application from producing data**. Upstream handlers or components must decide to pause production, bound queues, lower rates, or reject work.
 
-Các giới hạn có phạm vi khác nhau:
+Different limits have different scopes:
 
-- `SO_SNDBUF` / `SO_RCVBUF` là cấu hình **socket buffers của kernel**; kích thước hiệu dụng có thể chịu chính sách hệ điều hành.
-- `WRITE_BUFFER_WATER_MARK` là ngưỡng cho **dữ liệu ghi đang chờ phía Netty**, không phải kích thước TCP send buffer.
-- `AUTO_READ` (nếu được ứng dụng điều khiển) ảnh hưởng việc Netty tự tiếp tục đọc, nhưng không xóa byte đã nhận trong kernel và không thay thế điều tiết ở phía tạo dữ liệu.
-- **TCP flow control/congestion control** giúp điều tiết truyền ở tầng transport, nhưng không biết giới hạn hàng đợi hoặc chi phí xử lý ở tầng nghiệp vụ.
+- `SO_SNDBUF` / `SO_RCVBUF` configure **kernel socket buffers**; effective sizes may be subject to OS policies.
+- `WRITE_BUFFER_WATER_MARK` sets thresholds for **pending write data on the Netty side**, not the TCP send buffer size.
+- `AUTO_READ` (if controlled by the application) affects whether Netty automatically continues reading, but it does not clear bytes already received in the kernel and does not replace throttling at the data-producing side.
+- **TCP flow control/congestion control** regulates transmission at the transport layer, but knows nothing about queue limits or processing costs at the business layer.
 
-Một hệ thống cần backpressure từ đầu vào tới đầu ra. Ví dụ gateway nhận log từ thiết bị, đưa vào hàng đợi xử lý và trả ACK: nếu dịch vụ lưu log chậm, không thể chỉ quan sát `SO_SNDBUF`; phải giới hạn lượng message đang chờ lưu và xác định rõ ACK được gửi khi **nhận byte**, khi **ghi queue** hay khi **lưu bền vững**.
+A system needs end-to-end backpressure from input to output. For example, a gateway receiving logs from devices, placing them into a processing queue, and returning an ACK: if the log storage service is slow, you cannot just monitor `SO_SNDBUF`; you must bound the number of messages awaiting persistence and clearly define whether the ACK is sent upon **receiving bytes**, **enqueuing**, or **durable persistence**.
 
-## 8. TLS: mã hóa nằm ở đâu?
+## 8. TLS: Where Does Encryption Happen?
 
-Đối với một Netty TCP server dùng TLS, thông thường `SslHandler` nằm gần phía đầu của pipeline, nhận các byte mã hóa từ socket và giải mã trước khi handler giao thức ứng dụng xử lý. Khi gửi, dữ liệu ứng dụng được mã hóa trước khi chuyển tới tầng socket.
+For a Netty TCP server using TLS, `SslHandler` is typically placed near the front of the pipeline, receiving encrypted bytes from the socket and decrypting them before application protocol handlers process them. When sending, application data is encrypted before passing down to the socket layer.
 
 ```text
-Ứng dụng:    [Request/Response, xác thực, nghiệp vụ]
+Application: [Request/Response, authentication, business logic]
                         ↕
-Netty:       [Codec và handler ứng dụng]
+Netty:       [Application codecs and handlers]
                         ↕
 Netty/TLS:   [SslHandler + TLS engine]
                         ↕
-Kernel:      [TCP socket, truyền ciphertext]
+Kernel:      [TCP socket, transmitting ciphertext]
                         ↕
-Mạng:        [Dữ liệu TLS đã mã hóa]
+Network:     [Encrypted TLS data]
 ```
 
-TLS engine có thể dựa trên `SSLEngine` của JDK hoặc provider native tương thích theo cấu hình và dependency. Điều này cho thấy không phải toàn bộ mã hóa do kernel TCP thực hiện. TLS bảo vệ đường truyền theo cấu hình và cơ chế xác thực tương ứng; **phân quyền người dùng, giới hạn thông điệp và kiểm tra nghiệp vụ vẫn là trách nhiệm ứng dụng**.
+The TLS engine may be based on the JDK's `SSLEngine` or a compatible native provider depending on configuration and dependencies. This shows that not all encryption is performed by the kernel TCP stack. TLS protects the transport channel according to its configuration and authentication mechanisms; **user authorization, message limits, and business validation remain application responsibilities**.
 
-Với UDP, không mặc nhiên áp dụng `SslHandler` cho TLS qua TCP; bảo vệ datagram cần giao thức và giải pháp tương ứng, chẳng hạn DTLS nếu hệ thống chọn sử dụng.
+For UDP, `SslHandler` for TLS over TCP does not automatically apply; protecting datagrams requires an appropriate protocol and solution, such as DTLS if the system chooses to use it.
 
-## 9. Sự cố ở tầng nào thì quan sát ở tầng đó
+## 9. Observe Issues at the Layer Where They Occur
 
-| Triệu chứng | Kiểm tra ở đâu trước | Dấu hiệu cần phân tích |
+| Symptom | Where to Check First | Signals to Analyze |
 | --- | --- | --- |
-| Kết nối mới thường xuyên timeout | Mạng, firewall, kernel socket, backlog, tài nguyên server | SYN/connect latency, lỗi bind/accept, giới hạn socket/file descriptor |
-| Server có kết nối nhưng xử lý phản hồi chậm | Event loop, CPU, code handler | Tác vụ chặn event loop, xử lý CPU nặng, hàng đợi task |
-| JVM tăng bộ nhớ ngoài heap | Allocator/ByteBuf, direct memory, kernel buffers | Retained buffer không release, pooled memory, nhiều kết nối |
-| Ghi ngày càng chậm khi client yếu | Netty outbound queue, kernel TCP send queue, tốc độ client | `isWritable=false`, lượng byte pending, số message chờ |
-| Đọc sai hoặc dính nhiều message TCP | Codec/framing ứng dụng | Decoder giả định mỗi lần đọc là một message |
-| Client báo đã gửi nhưng nghiệp vụ không cập nhật | Ứng dụng, queue, lưu trữ, protocol ACK | ACK được gửi ở thời điểm nào, retry/dedup, lỗi database |
-| Chỉ lỗi trên một hệ điều hành | Transport/JDK/native dependency | Mismatch event loop/channel, version/architecture native, cấu hình socket |
+| New connections frequently time out | Network, firewall, kernel sockets, backlog, server resources | SYN/connect latency, bind/accept errors, socket/file descriptor limits |
+| Server has connections but processes responses slowly | Event loop, CPU, handler code | Tasks blocking the event loop, CPU-heavy work, task queues |
+| JVM off-heap memory grows | Allocator/`ByteBuf`, direct memory, kernel buffers | Retained buffers not released, pooled memory, many connections |
+| Writes get progressively slower with weak clients | Netty outbound queue, kernel TCP send queue, client speed | `isWritable=false`, pending byte count, queued message count |
+| Corrupted reads or multiple TCP messages stuck together | Application codecs/framing | Decoder assuming each read is one message |
+| Client reports sent but business state did not update | Application, queues, storage, protocol ACK | When ACK is sent, retry/dedup, database errors |
+| Fails on only one operating system | Transport/JDK/native dependencies | Event loop/channel mismatch, native version/architecture, socket config |
 
-**Phân biệt cách kiểm thử:**
+**Distinguishing testing approaches:**
 
-- `EmbeddedChannel` phù hợp kiểm tra hành vi handler, encoder/decoder, reference counting và logic của pipeline trong bộ nhớ JVM; nó **không** mô phỏng đầy đủ kernel socket hay mạng thật.
-- Kiểm thử tích hợp qua TCP/UDP thật giúp xác nhận bind/connect, timeout, framing khi byte đến từng phần, TLS và đóng kết nối.
-- Kiểm thử tải cùng quan sát CPU, GC, direct memory, event loop latency, số kết nối và hàng đợi cho thấy giới hạn hệ thống ở đâu.
+- `EmbeddedChannel` is suitable for testing handler behavior, encoders/decoders, reference counting, and pipeline logic inside JVM memory; it **does not** fully simulate kernel sockets or real networks.
+- Integration tests over real TCP/UDP verify bind/connect, timeouts, framing when bytes arrive piecemeal, TLS, and connection closing.
+- Load testing while observing CPU, GC, direct memory, event loop latency, connection count, and queues reveals where system limits lie.
 
-Khi điều tra, nên nối dấu vết xuyên tầng bằng connection ID, request ID, timestamp và chỉ số latency; đừng kết luận “Netty chậm” trước khi biết thời gian đang tiêu ở JVM, event loop, kernel, mạng hay dịch vụ nghiệp vụ.
+When investigating, correlate traces across layers using connection ID, request ID, timestamps, and latency metrics; do not conclude "Netty is slow" before knowing whether time is spent in the JVM, event loop, kernel, network, or business services.
 
-## 10. Hai tình huống để áp dụng tư duy theo tầng
+## 10. Two Scenarios to Apply Layered Thinking
 
-### Tình huống A: 20.000 thiết bị duy trì TCP lâu dài
+### Scenario A: 20,000 Devices Maintaining Long-Lived TCP Connections
 
-Nhiều thiết bị giữ kết nối mở nhưng ít gửi dữ liệu. Netty cho phép dùng một số event loop để theo dõi các channel mà không phải cấp một luồng chặn cho từng thiết bị. Dù vậy, **kernel** vẫn phải giữ trạng thái socket và bộ đệm, **JVM/Netty** vẫn giữ các đối tượng channel/pipeline và có chi phí bộ nhớ, còn **ứng dụng** phải quy định thời gian idle, heartbeat, thông điệp tối đa và quy trình reconnect.
+Many devices keep connections open while sending data infrequently. Netty lets you use a small set of event loops to monitor channels without allocating a blocking thread per device. Even so, the **kernel** must still retain socket state and buffers, **JVM/Netty** still holds channel/pipeline objects with memory overhead, and the **application** must define idle timeouts, heartbeats, maximum message sizes, and reconnect procedures.
 
-Nếu tất cả thiết bị đồng thời gửi bản tin sau khi kết nối lại, điểm nghẽn có thể chuyển từ số socket sang CPU giải mã, database hoặc queue nghiệp vụ. Khi đó, tăng số worker event loop chưa chắc tăng thông lượng cuối cùng.
+If all devices send messages simultaneously after reconnecting, the bottleneck may shift from socket count to decoding CPU, databases, or business queues. In that case, increasing the number of worker event loops may not increase overall throughput.
 
-### Tình huống B: gửi phản hồi nhanh nhưng client vẫn nhận trễ
+### Scenario B: Writing Responses Quickly While the Client Still Receives Late
 
-Server gọi `ctx.writeAndFlush(response)` nhanh; client ở đường mạng chậm hoặc đang xử lý nặng. Khi ấy cần phân biệt:
+The server calls `ctx.writeAndFlush(response)` quickly; the client is on a slow network or heavily loaded. You need to distinguish:
 
-- `ChannelFuture` cho biết tiến trình ghi phía Netty hoàn thành hay gặp lỗi, **không xác nhận ứng dụng client đã xử lý response**.
-- Netty outbound buffer có thể tích tụ khi socket không ghi kịp.
-- Kernel còn quản lý TCP buffers, cửa sổ nhận và truyền lại nếu mất gói.
-- Nếu nghiệp vụ yêu cầu “đã thực sự xử lý”, giao thức phải có ACK riêng từ client.
+- `ChannelFuture` reports whether the write progress on the Netty side completed or failed, **not whether the client application has processed the response**.
+- Netty outbound buffers can accumulate when the socket cannot write fast enough.
+- The kernel also manages TCP buffers, receive windows, and retransmissions upon packet loss.
+- If business logic requires "actually processed," the protocol must have a dedicated ACK from the client.
 
-Giải pháp thường phải phối hợp giới hạn pending messages, cơ chế retry/idempotency, watermark, timeout và đo lường toàn tuyến.
+The solution typically requires combining pending message limits, retry/idempotency mechanisms, watermarks, timeouts, and end-to-end instrumentation.
 
-## 11. Câu hỏi ôn tập và bài thực hành
+## 11. Review Questions and Practice Exercises
 
-1. Vì sao `EventLoop` thuộc Netty nhưng vẫn bị ảnh hưởng bởi GC và CPU của JVM?
-2. Khi `ChannelFuture` của `writeAndFlush()` thành công, những điều gì **chưa thể** kết luận về client?
-3. Sự khác biệt giữa `WRITE_BUFFER_WATER_MARK` và `SO_SNDBUF` nằm ở đâu?
-4. Vì sao `EmbeddedChannel` có thể kiểm thử decoder tốt nhưng chưa đủ để xác nhận vấn đề backlog TCP?
-5. Trong một hệ thống có nhiều socket idle, bộ nhớ của kernel, JVM heap và direct memory được dùng vào các mục đích khác nhau như thế nào?
-6. Vì sao việc tắt Nagle bằng `TCP_NODELAY` không thể giải quyết lỗi logic ghép/tách frame TCP?
+1. Why is `EventLoop` part of Netty yet still affected by JVM GC and CPU?
+2. When `writeAndFlush()`'s `ChannelFuture` succeeds, what **cannot** yet be concluded about the client?
+3. Where does the difference between `WRITE_BUFFER_WATER_MARK` and `SO_SNDBUF` lie?
+4. Why can `EmbeddedChannel` test a decoder well yet not suffice to verify TCP backlog issues?
+5. In a system with many idle sockets, how are kernel memory, JVM heap, and direct memory used for different purposes?
+6. Why cannot disabling Nagle's algorithm with `TCP_NODELAY` fix TCP frame coalescing/splitting logic bugs?
 
-**Bài thực hành gợi ý:** chạy server ví dụ, gửi nhiều dòng liên tiếp và xác nhận từng dòng nhận một `ACK`. Sau đó viết `EmbeddedChannel` test cho `LineBasedFrameDecoder` với input bị chia nhỏ thành nhiều lần ghi. Cuối cùng, mô phỏng client đọc chậm và quan sát `channel.isWritable()`/outbound pending bytes; phân biệt hiện tượng đó với queue trong ứng dụng và socket send buffer của kernel.
+**Suggested exercise:** run the example server, send multiple lines back-to-back, and verify each line receives one `ACK`. Then write an `EmbeddedChannel` test for `LineBasedFrameDecoder` with input split across multiple writes. Finally, simulate a slow-reading client and observe `channel.isWritable()` / pending outbound bytes; distinguish that phenomenon from application-level queues and the kernel socket send buffer.
 
-## 12. Các nguyên tắc cần ghi nhớ
+## 12. Principles to Remember
 
-Netty ở **giữa ứng dụng và I/O của hệ thống**, cung cấp kiến trúc sự kiện, pipeline, codec và bộ đệm cho client/server Java bất đồng bộ. JVM chịu trách nhiệm môi trường thực thi, luồng và bộ nhớ; kernel chịu trách nhiệm socket, TCP/UDP và truyền dữ liệu; ứng dụng chịu trách nhiệm định nghĩa giao thức và xử lý nghiệp vụ.
+Netty sits **between the application and system I/O**, providing event architecture, pipelines, codecs, and buffers for asynchronous Java clients/servers. The JVM is responsible for the runtime environment, threads, and memory; the kernel is responsible for sockets, TCP/UDP, and data transmission; the application is responsible for protocol definition and business processing.
 
-Hiểu ranh giới này giúp chọn đúng công cụ xử lý sự cố: dùng codec để khắc phục framing, offload tác vụ blocking để bảo vệ `EventLoop`, quản lý `ByteBuf` đúng quyền sở hữu, dùng backpressure để giới hạn hàng đợi, cấu hình TLS ở vị trí phù hợp, và kiểm thử cả pipeline lẫn kết nối thật trước khi vận hành ở tải lớn.
+Understanding these boundaries helps you choose the right tool to troubleshoot issues: use codecs to solve framing, offload blocking work to protect `EventLoop`, manage `ByteBuf` according to ownership rules, use backpressure to bound queues, configure TLS at the appropriate position, and test both pipelines and real connections before running under heavy load.

@@ -1,62 +1,62 @@
-# Ranh giới tin cậy của build.xml, antlib và công cụ ngoài trong Apache Ant
+# Trust Boundaries of build.xml, antlib, and External Tools in Apache Ant
 
-Apache Ant đọc một file XML để xây dựng phần mềm. Vì có đuôi `.xml`, `build.xml` dễ bị nhầm là dữ liệu khai báo vô hại. Trên thực tế, **build file có thể yêu cầu Ant thực hiện thao tác với file, mạng, tiến trình hệ điều hành và mã Java tùy biến**. Thư viện mở rộng `antlib` có thể nạp class Java vào quá trình Ant; chương trình gọi bằng `<exec>` có thể thực thi dưới quyền của tài khoản đang chạy build.
+Apache Ant reads an XML file to build software. Because of the `.xml` extension, `build.xml` is easily mistaken for harmless declarative data. In reality, **a build file can instruct Ant to perform operations on files, the network, operating system processes, and custom Java code**. An `antlib` extension library can load Java classes into the Ant process; a program invoked with `<exec>` can execute under the privileges of the account running the build.
 
-Trong chương **An toàn build** của **Build Tool Ant**, bài học này xác định ba ranh giới tin cậy quan trọng: **(1) build.xml và các build file liên quan; (2) antlib, task và thư viện mở rộng; (3) công cụ ngoài được gọi khi build**. Nội dung tập trung vào cách nhìn nhận quyền thực thi, cách một đầu vào kém tin cậy đi qua ranh giới, và cách thiết kế CI/build để một thành phần chưa được phê duyệt không mặc nhiên có quyền của máy phát hành.
+In the **Build Security** chapter of **Build Tool Ant**, this lesson identifies three critical trust boundaries: **(1) build.xml and related build files; (2) antlib, tasks, and extension libraries; (3) external tools invoked during the build**. The content focuses on how to assess execution privileges, how an untrusted input crosses a boundary, and how to design CI/builds so that an unapproved component does not automatically inherit the privileges of a release machine.
 
-## 1. Hiểu đúng “ranh giới tin cậy”
+## 1. Understanding “Trust Boundaries” Correctly
 
-Một **ranh giới tin cậy (trust boundary)** là điểm mà dữ liệu hoặc mã từ một nguồn có mức tin cậy thấp hơn bắt đầu được sử dụng trong một ngữ cảnh có quyền cao hơn. Với Ant, các điểm vượt ranh giới thường không xuất hiện dưới tên “security” mà dưới tên task thông thường:
+A **trust boundary** is the point where data or code from a source with a lower trust level begins to be used in a higher-privilege context. With Ant, boundary-crossing points usually do not appear under the name “security” but under ordinary task names:
 
-- **`build.xml`:** một file do người dùng, repository, pull request hoặc công cụ sinh ra có thể điều khiển các task của Ant.
-- **`<import>`, `<include>` và `<ant>`:** có thể nạp hoặc kích hoạt build file khác. Review file gốc mà bỏ qua build file được nạp là chưa thấy hết mã sẽ chạy.
-- **`<taskdef>`, `<typedef>` và antlib:** đăng ký các class, type hoặc task do thư viện Java bên ngoài cung cấp. Khi được nạp/chạy, chúng tham gia cùng quá trình build.
-- **`<exec>`, `<apply>` và `<java>`:** có thể chạy executable hoặc chương trình Java; chúng nhận quyền và tài nguyên của môi trường thực thi.
-- **Tài nguyên đầu vào:** URL, JAR, file cấu hình, biến môi trường, tham số `-D`, đường dẫn và executable trên `PATH` có thể làm thay đổi chương trình được gọi hoặc dữ liệu đi vào thao tác có quyền.
+- **`build.xml`:** a file created by a user, repository, pull request, or tool can control Ant's tasks.
+- **`<import>`, `<include>`, and `<ant>`:** can load or trigger other build files. Reviewing only the root file while ignoring imported build files means not seeing all the code that will run.
+- **`<taskdef>`, `<typedef>`, and antlib:** register classes, types, or tasks provided by external Java libraries. Once loaded/executed, they participate in the same build process.
+- **`<exec>`, `<apply>`, and `<java>`:** can run executables or Java programs; they inherit the privileges and resources of the execution environment.
+- **Input resources:** URLs, JARs, configuration files, environment variables, `-D` arguments, paths, and executables on `PATH` can alter which program is invoked or what data enters a privileged operation.
 
-Sơ đồ luồng tin cậy điển hình:
+Typical trust flow diagram:
 
 ```text
-Nguồn từ bên ngoài
-(PR, dependency, URL, PATH, input, cấu hình)
+External sources
+(PR, dependency, URL, PATH, input, config)
                   |
                   v
-        [Ranh giới A: chọn và
-        phê duyệt nguồn build]
+        [Boundary A: select and
+         approve build sources]
                   |
                   v
-         build.xml + import
+         build.xml + imports
                   |
         +---------+-----------+
         |                     |
         v                     v
-[Ranh giới B]           [Ranh giới C]
+[Boundary B]            [Boundary C]
 taskdef / typedef      exec / apply / java
 antlib JAR              executable / interpreter
         |                     |
         v                     v
-Mã Java trong           Tiến trình con
-process Ant             của hệ điều hành
+Java code inside        Operating system
+the Ant process         child process
         |                     |
         +----------+----------+
                    |
                    v
-       Tài khoản chạy build
+       Build execution account
   (filesystem, network, credentials)
                    |
                    v
          Artifact + log + cache
 ```
 
-**Tuyên bố nền tảng:** Ant không cung cấp sandbox bảo mật cho một `build.xml` bất kỳ. Nếu build file là không đáng tin, không thể giải quyết bằng cách chỉ “giới hạn vài target” trong chính file đó: người kiểm soát file có thể sửa task, thêm task mới, import build file khác hoặc thay cấu hình kiểm tra.
+**Foundational statement:** Ant does not provide a security sandbox for an arbitrary `build.xml`. If a build file is untrusted, it cannot be solved by merely “restricting a few targets” inside that very file: whoever controls the file can modify tasks, add new tasks, import other build files, or alter check configurations.
 
-Ranh giới cần được bảo vệ **ở bên ngoài mã chưa đáng tin**: quyền của runner, loại sự kiện CI, quyền đọc/ghi, phân phối secrets, nguồn toolchain và cơ chế phê duyệt thay đổi.
+The boundary must be protected **outside the untrusted code**: runner privileges, CI event types, read/write permissions, secret distribution, toolchain sources, and change approval mechanisms.
 
-## 2. Ranh giới thứ nhất: build.xml là mã điều khiển thực thi
+## 2. First Boundary: build.xml Is Execution-Controlling Code
 
-### 2.1. Tại sao XML vẫn có quyền tạo tác dụng phụ?
+### 2.1. Why Can XML Still Produce Side Effects?
 
-Một build file có thể chứa:
+A build file can contain:
 
 ```xml
 <project name="demo" default="package" basedir=".">
@@ -73,30 +73,30 @@ Một build file có thể chứa:
 </project>
 ```
 
-Đây là một bản build bình thường: tạo thư mục, copy file và đóng JAR. Nhưng cùng cú pháp XML còn có thể yêu cầu:
+This is a normal build: creating a directory, copying a file, and packaging a JAR. Yet the same XML syntax can also request:
 
-| Khả năng của Ant | Ví dụ task | Tài nguyên bị tác động |
+| Ant Capability | Example Tasks | Affected Resources |
 | --- | --- | --- |
-| Đọc/ghi/xóa dữ liệu | `<copy>`, `<move>`, `<delete>` | File trong workspace và những nơi tài khoản có quyền |
-| Tạo gói/kết quả mới | `<jar>`, `<zip>`, `<echo file="...">` | Artifact và file xuất bản |
-| Gọi tiến trình ngoài | `<exec>`, `<apply>` | Executable, shell, thư viện hệ thống |
-| Thực thi chương trình Java | `<java>`, `<taskdef>` | JVM và mã Java được tải |
-| Truy cập tài nguyên qua mạng | `<get>` và task bổ sung từ antlib | Nguồn tải, repository, dịch vụ bên ngoài |
-| Mở rộng đồ thị thực thi | `<import>`, `<include>`, `<ant>`, `<antcall>` | Build file/target bổ sung |
+| Read/write/delete data | `<copy>`, `<move>`, `<delete>` | Files in the workspace and wherever the account has permissions |
+| Create new packages/outputs | `<jar>`, `<zip>`, `<echo file="...">` | Artifacts and published files |
+| Invoke external processes | `<exec>`, `<apply>` | Executables, shells, system libraries |
+| Execute Java programs | `<java>`, `<taskdef>` | JVM and loaded Java code |
+| Access network resources | `<get>` and additional tasks from antlib | Download sources, repositories, external services |
+| Expand the execution graph | `<import>`, `<include>`, `<ant>`, `<antcall>` | Additional build files/targets |
 
-Các task chỉ giới hạn bởi quyền thực tế của process Ant, điều kiện của hệ điều hành và chính sách runtime; **không** bị giới hạn chỉ vì dự án gọi chúng là “build task”.
+Tasks are limited only by the actual privileges of the Ant process, operating system conditions, and runtime policies; they are **not** restricted merely because the project calls them “build tasks”.
 
-Ví dụ nếu Ant chạy trên một runner có quyền ghi vào nơi phát hành, một build file bị thay đổi có thể cố sử dụng quyền đó. Nếu Ant chạy dưới tài khoản không được cấp quyền phát hành, cùng hành vi sẽ bị giới hạn bởi hệ điều hành hoặc dịch vụ.
+For example, if Ant runs on a runner that has write permissions to a release destination, an altered build file could attempt to use that permission. If Ant runs under an account that is not granted release permissions, the same behavior will be constrained by the operating system or the service.
 
-### 2.2. Đường dẫn build file cũng là một nguồn mã
+### 2.2. Build File Paths Are Also a Code Source
 
-Người vận hành thường chạy:
+Operators commonly run:
 
 ```bash
 ant -f build.xml release
 ```
 
-Tùy hệ thống, build còn có thể dùng `-f` để chọn file khác, hoặc một file được nạp qua `<import>`:
+Depending on the system, a build can also use `-f` to select another file, or a file loaded via `<import>`:
 
 ```xml
 <project name="demo" default="release">
@@ -105,37 +105,37 @@ Tùy hệ thống, build còn có thể dùng `-f` để chọn file khác, ho�
 </project>
 ```
 
-Khi review phải xem **cả nội dung `build/common.xml`**, cũng như các import và taskdef từ file đó. Một thay đổi ở `build/common.xml` có thể làm thay đổi hành vi của `ant release` dù dòng lệnh và `build.xml` ở gốc vẫn giữ nguyên.
+When reviewing, you must inspect **the contents of `build/common.xml` as well**, along with any imports and taskdefs from that file. A change in `build/common.xml` can alter the behavior of `ant release` even though the command line and the root `build.xml` remain unchanged.
 
-Các thành phần khác có thể ảnh hưởng quá trình chạy:
+Other components that can affect execution:
 
-- File bổ sung được gọi qua `<ant antfile="...">` hoặc `<subant>`.
-- Task định nghĩa từ `<macrodef>` hoặc `<presetdef>`: là cách tái sử dụng hành vi, không phải vùng an toàn.
-- Thư viện được nạp qua `<taskdef>`, `<typedef>`, `-lib` hoặc classpath của Ant.
-- Property truyền qua `-Dkey=value` và những file `.properties`/biến môi trường mà build file đọc.
-- Tham số, file và đường dẫn do script CI chọn khi gọi Ant.
+- Additional files invoked via `<ant antfile="...">` or `<subant>`.
+- Tasks defined with `<macrodef>` or `<presetdef>`: these are ways to reuse behavior, not safe zones.
+- Libraries loaded via `<taskdef>`, `<typedef>`, `-lib`, or Ant's classpath.
+- Properties passed via `-Dkey=value` and `.properties` files/environment variables read by the build file.
+- Arguments, files, and paths chosen by the CI script when invoking Ant.
 
-Ngay cả thao tác chỉ “xem danh sách target” cũng không nên được coi là thực thi build file không tin cậy trong sandbox; Ant có thể phải phân tích project và xử lý cấu hình/định nghĩa ở mức project. Với một repository lạ, hãy xem XML là **mã cần review**, không thực thi chỉ để tìm hiểu.
+Even an operation merely to “list targets” should not be treated as executing an untrusted build file in a sandbox; Ant may have to parse the project and process project-level configurations/definitions. With an unfamiliar repository, treat XML as **code that must be reviewed**, not something to execute just to explore it.
 
-### 2.3. Quy tắc nguồn đáng tin
+### 2.3. Trusted Source Rules
 
-Đối với build phát hành, cần xác định:
+For release builds, it is necessary to determine:
 
-1. **Revision:** build từ commit hoặc tag đã phê duyệt, không lấy nội dung `build.xml` đang thay đổi trong một PR chưa review.
-2. **Chuỗi phụ thuộc file:** mọi `import`, `include`, build file phụ, file cấu hình điều khiển target và script gọi từ Ant đều thuộc phạm vi review.
-3. **Quyền chạy:** job xử lý code chưa tin cậy dùng quyền thấp, không được đưa signing key hoặc token ghi phát hành.
-4. **Chính sách nằm ngoài build file:** kiểm soát branch protection, runner, quyền token, quy tắc cấp secrets và nguồn artifact phải do CI hoặc hạ tầng đáng tin thực thi.
+1. **Revision:** build from an approved commit or tag, not from `build.xml` contents modified in an unreviewed PR.
+2. **File dependency chain:** every `import`, `include`, sub-build file, target-controlling configuration file, and script called from Ant falls within the review scope.
+3. **Execution privileges:** jobs processing untrusted code use low privileges and must not be given signing keys or release write tokens.
+4. **Policies outside the build file:** branch protection, runner controls, token permissions, secret issuance rules, and artifact sources must be enforced by trusted CI or infrastructure.
 
-Không thể đặt một `<target name="security-check">` trong file do người không tin cậy kiểm soát rồi xem đó là bảo vệ đầy đủ: cùng người ấy cũng có thể sửa hoặc bỏ target đó.
+You cannot place a `<target name="security-check">` inside a file controlled by an untrusted party and treat that as adequate protection: the same party can also modify or remove that target.
 
-## 3. Ranh giới thứ hai: antlib và custom task là mã Java
+## 3. Second Boundary: antlib and Custom Tasks Are Java Code
 
-### 3.1. antlib thực chất là gì?
+### 3.1. What Is an antlib Actually?
 
-Trong Ant, **antlib** là tập định nghĩa task/type mở rộng, thường được đóng gói trong một JAR có file `antlib.xml`. Chẳng hạn:
+In Ant, an **antlib** is a collection of task/type definitions, usually packaged inside a JAR containing an `antlib.xml` file. For example:
 
 ```xml
-<!-- File bên trong JAR:
+<!-- File inside JAR:
      org/example/build/antlib.xml -->
 <antlib>
     <taskdef name="transform"
@@ -143,7 +143,7 @@ Trong Ant, **antlib** là tập định nghĩa task/type mở rộng, thường 
 </antlib>
 ```
 
-Build file có thể nạp thư viện:
+A build file can load the library:
 
 ```xml
 <project name="demo"
@@ -153,54 +153,54 @@ Build file có thể nạp thư viện:
              classpath="vendor/example-build-antlib.jar"/>
 
     <target name="transform">
-        <!-- Cú pháp minh họa, thuộc tính cụ thể phụ thuộc API của task. -->
+        <!-- Illustrative syntax; specific attributes depend on the task's API. -->
         <tools:transform/>
     </target>
 </project>
 ```
 
-Tên `antlib:org.example.build` là **URI định danh namespace**, giúp Ant định tuyến tên task. Nó **không phải chứng chỉ, chữ ký số, không xác thực publisher và không tạo sandbox**.
+The name `antlib:org.example.build` is a **namespace identifier URI** that helps Ant route task names. It is **not a certificate or digital signature, does not verify the publisher, and does not create a sandbox**.
 
-Một class được khai báo qua `<taskdef>` có thể được tải vào JVM Ant. Khi thực thi, custom task có thể sử dụng API Java, đọc biến môi trường, mở file hoặc gọi process theo quyền tài khoản chạy Ant. Nó không tự trở nên an toàn vì được viết bằng Java hay có namespace riêng.
+A class declared via `<taskdef>` can be loaded into the Ant JVM. When executed, a custom task can use Java APIs, read environment variables, open files, or invoke processes with the privileges of the account running Ant. It does not automatically become safe because it is written in Java or has its own namespace.
 
-### 3.2. Điều gì nằm trong ranh giới antlib?
+### 3.2. What Lies Within the antlib Boundary?
 
-| Thành phần | Cần xác minh điều gì? |
+| Component | What Needs to Be Verified? |
 | --- | --- |
-| JAR của antlib | Nguồn phát hành, phiên bản, checksum/chữ ký, việc thay thế file |
-| `antlib.xml` | Các task/type/script/macro thực sự được khai báo |
-| Class và phụ thuộc đi kèm | Code được thực thi khi nạp hoặc gọi task |
-| `classpath` và `-lib` | Những JAR nào có thể được Ant tìm và tải |
-| Artifact repository | Địa chỉ tin cậy, phiên bản cố định, quyền ghi, rủi ro thay nội dung |
-| Đường dẫn local/cache | Một file có tên hợp lệ nhưng có thể đã bị thay byte |
+| antlib JAR | Release source, version, checksum/signature, file replacement |
+| `antlib.xml` | The tasks/types/scripts/macros actually declared |
+| Classes and bundled dependencies | Code executed when loading or invoking the task |
+| `classpath` and `-lib` | Which JARs Ant can find and load |
+| Artifact repository | Trusted address, pinned version, write permissions, content replacement risk |
+| Local/cache paths | A file with a valid name whose bytes may have been replaced |
 
-Các cơ chế `loaderref`, classloader và namespace có thể giúp tổ chức việc nạp class hoặc tránh xung đột, nhưng **không phải ranh giới cô lập an ninh**. Nếu custom task không đáng tin, không nên tải nó trong process có quyền nhạy cảm.
+Mechanisms such as `loaderref`, classloaders, and namespaces can help organize class loading or avoid conflicts, but they are **not security isolation boundaries**. If a custom task is untrusted, it should not be loaded in a process with sensitive privileges.
 
-Bản thân antlib cũng có thể định nghĩa `macrodef`, `presetdef` hoặc `scriptdef`, ngoài `taskdef`/`typedef`. Một task sử dụng script engine (khi runtime có engine phù hợp) hoặc gọi chương trình ngoài vẫn cần được đánh giá như mã thực thi.
+An antlib itself can also define `macrodef`, `presetdef`, or `scriptdef`, in addition to `taskdef`/`typedef`. A task that uses a script engine (when a suitable engine exists at runtime) or invokes an external program still needs to be evaluated as executable code.
 
-### 3.3. Không tải JAR trước khi xác minh
+### 3.3. Do Not Load a JAR Before Verification
 
-Mẫu thiếu kiểm soát:
+Uncontrolled pattern:
 
 ```xml
-<!-- Không bảo đảm nguồn gốc và tính toàn vẹn. -->
+<!-- Does not guarantee provenance or integrity. -->
 <get src="https://example.invalid/latest/tasks.jar"
      dest="build/tasks.jar"/>
 <taskdef resource="org/example/build/antlib.xml"
          classpath="build/tasks.jar"/>
 ```
 
-Ở đây đường dẫn `latest` có thể đổi theo thời gian; chưa có cơ chế bảo đảm byte JAR là bản đã được phê duyệt. HTTPS giúp bảo vệ kênh tải theo khả năng của TLS, nhưng **không tự chứng minh nội dung JAR được nhà phát triển dự án phê duyệt**.
+Here the `latest` path can change over time; there is no mechanism ensuring the JAR bytes are the approved version. HTTPS protects the download channel according to TLS capabilities, but **does not by itself prove that the JAR contents were approved by the project developers**.
 
-Thứ tự an toàn hơn:
+Safer ordering:
 
-1. Xác định một **phiên bản bất biến** từ nguồn cung cấp đã được phê duyệt.
-2. Lấy artifact qua cơ chế quản lý dependency của tổ chức hoặc kho được kiểm soát.
-3. Xác minh digest SHA-256/chữ ký theo **giá trị tin cậy đã chốt độc lập**.
-4. Chỉ sau đó mới đăng ký task bằng `<taskdef>` hay `<typedef>`.
-5. Giữ file đã xác minh ở nơi không thể bị một bước kém tin cậy thay thế trước lúc nạp.
+1. Identify an **immutable version** from an approved provider.
+2. Fetch the artifact via the organization's dependency management mechanism or a controlled repository.
+3. Verify the SHA-256 digest/signature against an **independently pinned trusted value**.
+4. Only then register the task using `<taskdef>` or `<typedef>`.
+5. Keep the verified file in a location where a less-trusted step cannot replace it before loading.
 
-Ví dụ Ant tính digest và từ chối JAR không khớp:
+Example of Ant computing a digest and rejecting a mismatched JAR:
 
 ```xml
 <project name="verified-antlib" default="load-extension"
@@ -210,16 +210,16 @@ Ví dụ Ant tính digest và từ chối JAR không khớp:
               location="vendor/example-build-antlib-1.2.3.jar"/>
 
     <target name="verify-extension">
-        <!-- Giá trị này phải đến từ cấu hình/phát hành tin cậy
-             và được CI kiểm soát, không lấy từ chính JAR vừa tải. -->
+        <!-- This value must come from trusted config/release data
+             controlled by CI, not from the newly downloaded JAR itself. -->
         <fail unless="approved.extension.sha256"
-              message="Chưa cung cấp SHA-256 của antlib được phê duyệt"/>
+              message="Approved antlib SHA-256 was not provided"/>
 
         <available file="${extension.jar}"
                    type="file"
                    property="extension.exists"/>
         <fail unless="extension.exists"
-              message="Thiếu JAR antlib đã chốt"/>
+              message="Missing pinned antlib JAR"/>
 
         <checksum file="${extension.jar}"
                   algorithm="SHA-256"
@@ -231,27 +231,27 @@ Ví dụ Ant tính digest và từ chối JAR không khớp:
                     casesensitive="false"/>
         </condition>
         <fail unless="extension.hash.matches"
-              message="SHA-256 antlib không khớp bản đã phê duyệt"/>
+              message="Antlib SHA-256 does not match the approved version"/>
     </target>
 
     <target name="load-extension" depends="verify-extension">
         <taskdef uri="antlib:org.example.build"
                  resource="org/example/build/antlib.xml"
                  classpath="${extension.jar}"/>
-        <echo message="Đã đăng ký antlib từ JAR được xác minh"/>
+        <echo message="Registered antlib from verified JAR"/>
     </target>
 </project>
 ```
 
-Để dùng ví dụ, CI phải cung cấp `approved.extension.sha256` từ **nguồn do nhóm sở hữu build kiểm soát**. Trong build thực tế, giá trị này có thể nằm trong lockfile/manifest phát hành đã review cùng repository tin cậy. Đừng tải file `.sha256` từ cùng URL tùy biến rồi mặc nhiên xem là nguồn chuẩn độc lập. Việc so hash giúp kiểm tra **tính toàn vẹn so với digest đã chốt**; nó không tự chứng minh nhà cung cấp thư viện là an toàn.
+To use this example, CI must provide `approved.extension.sha256` from a **source controlled by the build owners**. In real builds, this value may reside in a reviewed lockfile/release manifest alongside a trusted repository. Do not download a `.sha256` file from the same arbitrary URL and assume it is an independent authoritative source. Hash comparison verifies **integrity against a pinned digest**; it does not by itself prove that the library provider is safe.
 
-**Giới hạn quan trọng:** Nếu một người có thể sửa toàn bộ `build.xml` và đồng thời điều khiển job chạy nó, họ có thể loại bỏ đoạn xác minh ở trên. Vì vậy bước kiểm tra nội bộ này chỉ phát huy vai trò khi build script và nguồn digest thuộc phần đã tin cậy; với PR không tin cậy, còn cần cách ly bằng CI.
+**Important limitation:** If someone can edit the entire `build.xml` and also control the job running it, they can remove the verification block above. Therefore, this internal check is only effective when the build script and digest source belong to the trusted part; for untrusted PRs, CI isolation is still required.
 
-## 4. Ranh giới thứ ba: `<exec>` và chương trình ngoài
+## 4. Third Boundary: `<exec>` and External Programs
 
-### 4.1. Process con dùng quyền nào?
+### 4.1. What Privileges Does a Child Process Use?
 
-Task `<exec>` tạo một process hệ điều hành:
+The `<exec>` task spawns an operating system process:
 
 ```xml
 <exec executable="git"
@@ -261,17 +261,17 @@ Task `<exec>` tạo một process hệ điều hành:
 </exec>
 ```
 
-Process con thường chạy dưới **cùng tài khoản hệ điều hành** với process Ant, kế thừa môi trường theo cấu hình `<exec>` và có thể truy cập những tài nguyên mà tài khoản đó được cho phép. `osfamily="unix"`, `timeout` hoặc việc đặt executable trong một biến không phải giới hạn quyền bảo mật.
+The child process typically runs under the **same operating system account** as the Ant process, inherits the environment according to `<exec>` configuration, and can access resources permitted to that account. `osfamily="unix"`, `timeout`, or placing the executable in a variable are not security privilege boundaries.
 
-Trước khi gọi executable trong build có quyền phát hành, cần xác định:
+Before invoking an executable in a build with release privileges, determine:
 
-- **Binary nào sẽ chạy?** Có đường dẫn cụ thể hay chỉ tên được tìm trên PATH?
-- **Nguồn binary có tin cậy không?** Nó được cài sẵn trong image được quản lý, tải từ kho có digest hay có thể bị một bước build thay thế?
-- **Chương trình nhận input nào?** File/argument có đến từ PR, user input hoặc metadata bên ngoài không?
-- **Chương trình có quyền nào?** Nó có thể đọc secrets, gọi mạng, thay artifact, ghi ra thư mục phát hành không?
-- **Hệ thống xác định thành công ra sao?** Exit code, file kết quả, signature và tiêu chí kiểm tra artifact là gì?
+- **Which binary will run?** Is there a specific path or only a name looked up on PATH?
+- **Is the binary source trusted?** Is it pre-installed in a managed image, downloaded from a repository with a digest, or could it be replaced by a build step?
+- **What inputs does the program receive?** Do files/arguments come from a PR, user input, or external metadata?
+- **What privileges does the program have?** Can it read secrets, make network calls, alter artifacts, or write to the release directory?
+- **How does the system determine success?** What are the exit code, output files, signatures, and artifact verification criteria?
 
-### 4.2. PATH là một phần của ranh giới
+### 4.2. PATH Is Part of the Boundary
 
 ```xml
 <exec executable="converter"
@@ -280,18 +280,18 @@ Trước khi gọi executable trong build có quyền phát hành, cần xác đ
 </exec>
 ```
 
-Lệnh này dựa vào cách Java/OS tìm executable. Nếu `PATH` khác giữa máy dev và CI, Ant có thể dùng công cụ khác phiên bản hoặc khác hẳn chương trình dự kiến. Rủi ro tăng nếu thư mục ưu tiên trong PATH có thể được ghi bởi nội dung không tin cậy.
+This command relies on how Java/the OS resolves executables. If `PATH` differs between developer machines and CI, Ant may use a different version of the tool or an entirely different program than intended. Risk increases if an earlier directory in PATH is writable by untrusted content.
 
-Với bước nhạy cảm, tốt hơn là để **CI đáng tin xác định path của công cụ đã phê duyệt**, giữ nó trong thư mục không thể bị workspace chưa tin cậy sửa, rồi truyền path đó cho Ant. Chỉ chấp nhận cấu hình thay executable từ nguồn quản trị tin cậy; không nên để một input PR tùy ý quyết định file nào sẽ chạy trong job có quyền cao.
+For sensitive steps, it is better to let **trusted CI resolve the path of an approved tool**, keep it in a directory that cannot be modified by an untrusted workspace, and pass that path to Ant. Only accept executable override configuration from trusted administrative sources; do not let an arbitrary PR input decide which file executes in a high-privilege job.
 
-Xác minh bằng `<available type="file">` chỉ cho biết file tồn tại; `--version` xác minh khả năng khởi chạy ở mức cơ bản; **digest hoặc chữ ký đáng tin** mới kiểm tra nội dung binary so với bản đã chốt. Các lớp xác minh giải quyết những câu hỏi khác nhau.
+Checking with `<available type="file">` only tells you the file exists; `--version` verifies basic launchability; **a trusted digest or signature** is what verifies binary contents against the pinned version. Different verification layers answer different questions.
 
-### 4.3. Tham số tách biệt với chuỗi shell
+### 4.3. Separating Arguments from Shell Strings
 
-Mẫu dễ rủi ro khi tên file đến từ nguồn không tin cậy:
+Risky pattern when filenames come from an untrusted source:
 
 ```xml
-<!-- Shell sẽ diễn giải một chuỗi có nội suy. -->
+<!-- The shell will interpret an interpolated string. -->
 <exec executable="sh"
       failonerror="true">
     <arg value="-c"/>
@@ -299,9 +299,9 @@ Mẫu dễ rủi ro khi tên file đến từ nguồn không tin cậy:
 </exec>
 ```
 
-Lúc này ký tự đặc biệt do nguồn đầu vào đưa vào có thể được shell diễn giải thành cú pháp điều khiển. Quoting và escaping khác nhau giữa `sh`, `bash`, `cmd.exe` và PowerShell.
+Here, special characters introduced by the input source can be interpreted by the shell as control syntax. Quoting and escaping differ across `sh`, `bash`, `cmd.exe`, and PowerShell.
 
-Khi công cụ có executable độc lập, truyền danh sách đối số thay vì ghép một chuỗi lệnh:
+When the tool has a standalone executable, pass an argument list instead of concatenating a command string:
 
 ```xml
 <exec executable="${converter.executable}"
@@ -315,15 +315,15 @@ Khi công cụ có executable độc lập, truyền danh sách đối số thay
 </exec>
 ```
 
-`<arg file>` giúp Ant truyền path một cách nhất quán; `<arg value>` tạo đúng một argument. Không có shell sẽ giảm nguy cơ metacharacter bị thông dịch, nhưng **không có nghĩa đầu vào đã an toàn cho chính chương trình được gọi**. Một công cụ vẫn có thể hiểu giá trị bắt đầu bằng `-` là option, theo symlink ra khỏi workspace hoặc đọc một file nhạy cảm được chỉ định. Vẫn cần kiểm soát loại file, đường dẫn cho phép và quyền của process.
+`<arg file>` helps Ant pass paths consistently; `<arg value>` creates exactly one argument. Avoiding a shell reduces the risk of metacharacters being interpreted, but **does not mean the input is safe for the invoked program itself**. A tool can still interpret a value starting with `-` as an option, follow a symlink outside the workspace, or read a specified sensitive file. You still need to control file types, allowed paths, and process privileges.
 
-`<arg line="...">` có quy tắc tách chuỗi riêng; tránh đưa một chuỗi động chứa nhiều argument vào đây khi muốn bảo đảm ranh giới mỗi argument rõ ràng. Với `cmd.exe /c` hoặc `sh -c`, hãy coi cả chuỗi sau `-c` như mã shell có khả năng thực thi.
+`<arg line="...">` has its own string-splitting rules; avoid passing a dynamic string containing multiple arguments there when you want clear argument boundaries. With `cmd.exe /c` or `sh -c`, treat the entire string after `-c` as potentially executable shell code.
 
-### 4.4. Kế thừa môi trường và secrets
+### 4.4. Environment Inheritance and Secrets
 
-`<exec>` có thể truyền biến môi trường cho process con qua `<env>`; thông thường nó kế thừa môi trường của Ant. Thuộc tính `newenvironment="true"` có thể thay đổi việc kế thừa khi cung cấp biến môi trường mới, nhưng **không phải sandbox an ninh**: process vẫn thuộc tài khoản có quyền truy cập file và tài nguyên tương ứng.
+`<exec>` can pass environment variables to the child process via `<env>`; by default it inherits Ant's environment. The `newenvironment="true"` attribute can change inheritance when providing new environment variables, but it is **not a security sandbox**: the process still belongs to the account with corresponding access to files and resources.
 
-Ví dụ cấu hình biến không nhạy cảm:
+Example of configuring a non-sensitive variable:
 
 ```xml
 <exec executable="${converter.executable}"
@@ -333,15 +333,15 @@ Ví dụ cấu hình biến không nhạy cảm:
 </exec>
 ```
 
-Không in token hoặc private key bằng `<echo>` để kiểm tra giá trị; không gắn secret vào tên file, artifact, tham số command hoặc log nếu có phương án truyền an toàn hơn. Trong nhiều hệ thống, đối số dòng lệnh có thể lộ qua process listing/log. Dù CI có cơ chế che chuỗi bí mật khỏi log, điều đó **không ngăn mã đang chạy đọc secret rồi gửi đến nơi khác**. Cơ chế bảo vệ hiệu quả nhất là không cấp secret cho một build chưa đáng tin.
+Do not print tokens or private keys with `<echo>` to inspect values; do not embed secrets in filenames, artifacts, command arguments, or logs if a safer delivery method exists. On many systems, command-line arguments can be exposed via process listings/logs. Even if CI masks secret strings from logs, that **does not stop running code from reading the secret and sending it elsewhere**. The most effective protection is not providing secrets to an untrusted build at all.
 
-### 4.5. Fail rõ ràng nếu công cụ bắt buộc bị lỗi
+### 4.5. Fail Explicitly If a Required Tool Fails
 
-Task `<exec>` mặc định **không fail toàn bộ build chỉ vì process trả exit code khác 0**, trừ khi đặt `failonerror="true"`. Phải phân biệt lỗi **không khởi chạy được** với lỗi **đã chạy nhưng exit khác 0**:
+By default, the `<exec>` task **does not fail the entire build solely because the process returns a non-zero exit code**, unless `failonerror="true"` is set. You must distinguish **failure to launch** from **launched but exited non-zero**:
 
 ```xml
-<!-- Trong bước làm việc thật: thiếu process hoặc exit != 0
-     đều phải dừng build. -->
+<!-- In a real work step: missing process or exit != 0
+     must both stop the build. -->
 <exec executable="${converter.executable}"
       dir="${basedir}"
       failifexecutionfails="true"
@@ -351,13 +351,13 @@ Task `<exec>` mặc định **không fail toàn bộ build chỉ vì process tr�
 </exec>
 ```
 
-Với bước thăm dò trước khi quyết định có dùng tool không, có thể đặt `failifexecutionfails="false"`, `failonerror="false"` và dùng `resultproperty` để tự xử lý. Nhưng nếu công cụ là điều kiện bắt buộc của bản phát hành, không thể âm thầm bỏ qua khi nó vắng mặt.
+For a probe step before deciding whether to use a tool, you can set `failifexecutionfails="false"`, `failonerror="false"`, and use `resultproperty` to handle it yourself. However, if the tool is a mandatory condition for the release, it must not silently skip when absent.
 
-## 5. Mô hình thực hành: kiểm tra binary trước khi giao công việc
+## 5. Practice Pattern: Verifying a Binary Before Delegating Work
 
-Ví dụ bên dưới giả sử có một công cụ chuyển đổi được phê duyệt tại `tools/converter`, nhận cú pháp `--version` và `--input PATH --output PATH`. Đây là **CLI giả định để minh họa cơ chế Ant**: khi áp dụng, cần thay đúng binary, checksum và giao diện tham số của công cụ thật.
+The example below assumes an approved conversion tool at `tools/converter` accepting `--version` and `--input PATH --output PATH`. This is a **hypothetical CLI to illustrate Ant's mechanism**: when applying it, substitute the real tool's binary, checksum, and argument interface.
 
-File `build.xml`:
+`build.xml` file:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -365,24 +365,24 @@ File `build.xml`:
          default="convert"
          basedir=".">
 
-    <!-- Đường dẫn nội bộ do dự án/CI tin cậy kiểm soát. -->
+    <!-- Internal paths controlled by the project/trusted CI. -->
     <property name="tool.file" location="tools/converter"/>
     <property name="input.file" location="input/data.txt"/>
     <property name="output.file" location="build/result.txt"/>
 
     <target name="verify-tool">
-        <!-- Digest kỳ vọng phải do policy CI hoặc config
-             đã phê duyệt cung cấp; không lấy từ tool. -->
+        <!-- Expected digest must be supplied by CI policy or
+             approved config; never derive it from the tool itself. -->
         <fail unless="approved.tool.sha256"
-              message="Thiếu SHA-256 của executable được duyệt"/>
+              message="Missing SHA-256 of the approved executable"/>
 
         <available file="${tool.file}"
                    type="file"
                    property="tool.file.exists"/>
         <fail unless="tool.file.exists"
-              message="Không tìm thấy executable đã cấu hình"/>
+              message="Configured executable not found"/>
 
-        <!-- So sánh byte với bản đã được phê duyệt. -->
+        <!-- Compare bytes against the approved version. -->
         <checksum file="${tool.file}"
                   algorithm="SHA-256"
                   property="tool.sha256.actual"/>
@@ -393,10 +393,10 @@ File `build.xml`:
                     casesensitive="false"/>
         </condition>
         <fail unless="tool.sha256.matches"
-              message="Executable không khớp digest tin cậy"/>
+              message="Executable does not match trusted digest"/>
 
-        <!-- Khởi chạy thử lệnh không có tác dụng phụ.
-             Cho phép lấy kết quả để báo lỗi chính xác. -->
+        <!-- Test-launch a side-effect-free command.
+             Allows capturing the result for accurate error reporting. -->
         <exec executable="${tool.file}"
               dir="${basedir}"
               failifexecutionfails="false"
@@ -410,7 +410,7 @@ File `build.xml`:
             <equals arg1="${tool.probe.exit}" arg2="0"/>
         </condition>
         <fail unless="tool.probe.ok"
-              message="Công cụ không khởi chạy hoặc --version bị lỗi"/>
+              message="Tool failed to launch or --version failed"/>
     </target>
 
     <target name="convert" depends="verify-tool">
@@ -418,7 +418,7 @@ File `build.xml`:
                    type="file"
                    property="input.exists"/>
         <fail unless="input.exists"
-              message="Thiếu dữ liệu đầu vào"/>
+              message="Missing input data"/>
 
         <mkdir dir="build"/>
 
@@ -437,201 +437,201 @@ File `build.xml`:
                    type="file"
                    property="result.exists"/>
         <fail unless="result.exists"
-              message="Công cụ thoát thành công nhưng không tạo output"/>
+              message="Tool exited successfully but produced no output"/>
     </target>
 </project>
 ```
 
-Ví dụ có ba cổng kiểm soát:
+The example has three control gates:
 
-| Cổng | Kiểm tra | Phạm vi bảo đảm |
+| Gate | Check | Assurance Scope |
 | --- | --- | --- |
-| `available` | Có file executable ở path đã chốt | Chỉ sự tồn tại/loại file |
-| `checksum` + digest đáng tin | Byte binary đúng bản đã phê duyệt | Tính toàn vẹn so với digest |
-| `exec --version` + exit code | Binary có thể khởi chạy cơ bản | Khả năng thực thi, không bảo đảm mọi chức năng |
-| `exec` thực thi chính + output | Công việc kết thúc thành công và có file | Kết quả theo tiêu chí tối thiểu |
+| `available` | Executable file exists at pinned path | Existence/file type only |
+| `checksum` + trusted digest | Binary bytes match approved version | Integrity against digest |
+| `exec --version` + exit code | Binary can perform basic startup | Executability, not a guarantee of all features |
+| Main `exec` + output | Work completes successfully and file exists | Output meeting minimum criteria |
 
-Bước `convert` còn cần kiểm tra **định dạng/nội dung của `result.txt`** nếu đó là output bảo mật hoặc artifact phát hành. Một file có tồn tại chưa chứng minh nội dung đúng. Để tránh nhầm output cũ, cần dọn hoặc tạo output mới trong một thư mục sạch/riêng trước khi chạy. Nếu cần bảo đảm tính nguyên tử, có thể sinh output trong vùng tạm rồi chỉ chuyển vào artifact cuối sau khi xác minh.
+The `convert` step also needs to validate the **format/content of `result.txt`** if it is a security-sensitive output or release artifact. File existence alone does not prove valid content. To avoid mistaking stale output, clean or generate new output in a clean/dedicated directory before running. If atomicity is needed, generate output in a temporary area and move it into the final artifact location only after verification.
 
-**Điều kiện quan trọng:** Ngay cả khi ví dụ có hash check, một người kiểm soát `build.xml` vẫn có thể bỏ qua target này. Do đó hash check **không thay thế** việc chạy script đáng tin và hạn chế quyền của runner.
+**Important condition:** Even when the example includes a hash check, someone who controls `build.xml` can bypass that target. Therefore, a hash check **does not replace** running a trusted script and restricting runner privileges.
 
-## 6. Đâu là đầu vào không tin cậy khi gọi Ant?
+## 6. What Are Untrusted Inputs When Invoking Ant?
 
-### 6.1. Property và tham số command line
+### 6.1. Properties and Command-Line Arguments
 
-Ant cho phép truyền property bằng `-D`:
+Ant allows passing properties via `-D`:
 
 ```bash
 ant -Dinput.file=input/data.txt convert
 ```
 
-Nếu một job nhận đường dẫn này từ PR hoặc request bên ngoài, cần coi nó là **dữ liệu chưa được xác thực**. Ant property thường bất biến sau lần gán đầu tiên, nên một `-D` có thể tác động mạnh hơn giá trị mặc định trong `build.xml`.
+If a job receives this path from a PR or an external request, treat it as **unvalidated data**. Ant properties are generally immutable once first set, so `-D` can override defaults in `build.xml`.
 
-Rủi ro tăng nếu property được dùng cho:
+Risk increases if a property is used for:
 
-- `<delete dir="${cleanup.dir}"/>`: có thể xóa nhầm ngoài workspace.
-- `<exec executable="${tool.executable}">`: có thể chọn binary khác.
-- `<import file="${common.file}"/>`: có thể thay mã build được nạp.
-- `<copy todir="${publish.dir}">`: có thể ghi vào đích không mong muốn.
-- Chuỗi lệnh truyền cho `sh -c` hoặc `cmd /c`: có thể bị thông dịch như cú pháp shell.
+- `<delete dir="${cleanup.dir}"/>`: may accidentally delete outside the workspace.
+- `<exec executable="${tool.executable}">`: may select a different binary.
+- `<import file="${common.file}"/>`: may swap the loaded build code.
+- `<copy todir="${publish.dir}">`: may write to an unintended destination.
+- Command strings passed to `sh -c` or `cmd /c`: may be interpreted as shell syntax.
 
-Đừng coi `<property location="...">` là kiểm tra “nằm trong workspace”. Nó có thể chuẩn hóa/giải đường dẫn tương đối thành đường dẫn tuyệt đối nhưng **không bảo đảm đường dẫn được cho phép**, đặc biệt khi có `..` hoặc symlink. Nếu cho phép input điều khiển đường dẫn nhạy cảm, cần bước xác thực canonical path, allowlist các thư mục đích và kiểm soát symlink ở lớp đáng tin.
+Do not treat `<property location="...">` as a “stays within workspace” check. It can normalize/resolve a relative path into an absolute path, but **does not guarantee the path is allowed**, especially with `..` or symlinks. If inputs are allowed to control sensitive paths, canonical path validation, destination directory allowlisting, and symlink checks are required at a trusted layer.
 
-### 6.2. File và URL tải ngoài
+### 6.2. External Files and Downloaded URLs
 
-Nguồn không tin cậy có thể là:
+Untrusted sources can include:
 
-- File đã tải qua `<get>` từ một URL do input quyết định.
-- JAR được resolve từ kho không có chính sách tính toàn vẹn.
-- Script hoặc binary được trích xuất từ archive có thể bị thay đổi.
-- Tài liệu/XML/config được custom task phân tích với quyền file và mạng của runner.
-- Artifact do job CI khác tạo nhưng chưa có thông tin nguồn gốc đáng tin.
-- Cache dùng chung giữa công việc đáng tin và không đáng tin.
+- Files downloaded via `<get>` from an input-determined URL.
+- JARs resolved from a repository without integrity policies.
+- Scripts or binaries extracted from an archive that may have been altered.
+- Documents/XML/configs parsed by a custom task running with the runner's file and network permissions.
+- Artifacts produced by another CI job without trusted provenance information.
+- Caches shared between trusted and untrusted work.
 
-Có file “đã nằm trong workspace” không có nghĩa file đó đáng tin: workspace có thể chứa code của PR, cache được ghi từ công việc khác, hoặc resource được sinh từ input bên ngoài.
+A file “already being inside the workspace” does not make it trusted: the workspace can contain PR code, cache written by another job, or resources generated from external input.
 
-### 6.3. Biến môi trường và tên tool
+### 6.3. Environment Variables and Tool Names
 
-`<property environment="env"/>` cho phép Ant nạp biến môi trường thành property. Biến này có thể là đường dẫn cấu hình hợp lệ, nhưng cũng có thể chịu tác động của runner, IDE hoặc script gọi Ant.
+`<property environment="env"/>` lets Ant load environment variables as properties. These variables may be valid configuration paths, or they may be influenced by the runner, IDE, or the script invoking Ant.
 
-Nếu người dùng chỉ sửa được một giá trị trên CI, ví dụ `TOOL_HOME`, giá trị đó có thể làm thay đổi executable được tìm thấy. Cần xác định xem đây là **input dữ liệu** hay **quyết định bảo mật**; những quyết định như nguồn binary, nơi xuất bản và quyền sign phải được kiểm soát bởi cấu hình đáng tin.
+If a user can modify even a single CI value, such as `TOOL_HOME`, that value can change which executable is found. You must distinguish whether something is **data input** or a **security decision**; decisions such as binary source, publish destination, and signing privileges must be controlled by trusted configuration.
 
-## 7. Thiết kế phân quyền trong CI theo mức độ tin cậy
+## 7. Designing CI Privilege Separation by Trust Level
 
-Cùng một repository thường có các luồng thực thi khác nhau:
+The same repository often has different execution flows:
 
-| Luồng | Mức tin cậy của mã chạy | Quyền được cấp phù hợp |
+| Flow | Trust Level of Running Code | Appropriate Granted Privileges |
 | --- | --- | --- |
-| Build từ PR chưa review | Không đáng tin, dù PR ở cùng repository | Runner tách biệt, token tối thiểu, không secrets phát hành |
-| Build kiểm thử từ nhánh đã được kiểm soát | Cao hơn sau review | Quyền cần thiết để test, tránh quyền xuất bản nếu chưa cần |
-| Build phát hành từ revision/tag đã phê duyệt | Mã và cấu hình đáng tin theo chính sách release | Chỉ secrets, quyền ghi và toolchain thực sự cần |
-| Job ký số hoặc publish | Đặc biệt nhạy cảm | Môi trường tách biệt, input artifact được xác minh, quyền ngắn hạn |
+| Build from unreviewed PR | Untrusted, even if PR is in the same repository | Isolated runner, minimal token, no release secrets |
+| Test build from controlled branch | Higher after review | Permissions needed for testing; avoid publish permissions unless needed |
+| Release build from approved revision/tag | Code and configuration trusted per release policy | Only the secrets, write permissions, and toolchain actually needed |
+| Signing or publish job | Especially sensitive | Isolated environment, verified input artifacts, short-lived permissions |
 
-Một flow có thể tổ chức như sau:
+A flow can be organized as follows:
 
 ```text
-Pull request từ nguồn chưa phê duyệt
+Pull request from unapproved source
             |
             v
-     CI test cô lập
-  quyền read-only / không secret
+     Isolated CI test
+  read-only perms / no secrets
             |
       review + merge
             |
             v
-  checkout revision tin cậy
+   checkout trusted revision
             |
             v
-   pin Ant/JDK + dependency
-   xác minh antlib và binary
+    pin Ant/JDK + dependencies
+   verify antlib and binaries
             |
             v
-    build + kiểm tra artifact
+    build + verify artifacts
             |
             v
     release/sign/publish job
-  secrets và quyền cấp tối thiểu
+  least-privilege secrets and perms
 ```
 
-Các nguyên tắc thực thi:
+Enforcement principles:
 
-1. **Không chạy bản build chưa review với credential phát hành.** Nếu job phải chạy code của PR, cô lập runner, không cung cấp khóa ký số/token xuất bản và hạn chế egress khi chính sách cho phép.
-2. **Không coi tên sự kiện CI là bằng chứng code đáng tin.** Xác định revision thực tế được checkout và những file từ PR có được thực thi trong job có quyền hay không.
-3. **Tách test khỏi publish.** Một job có thể kiểm thử nội dung kém tin cậy mà không cần quyền đẩy artifact. Chỉ cho phép workflow phát hành đã phê duyệt tiếp cận secrets.
-4. **Giới hạn token và tài khoản chạy.** Chỉ cấp quyền đọc/ghi cho đúng repository, registry hoặc đích cần dùng; ưu tiên credential ngắn hạn.
-5. **Giữ ranh giới cache/artifact rõ ràng.** Không cho dữ liệu từ job không đáng tin ghi đè JAR/tool được job tin cậy sau này nạp.
-6. **Đừng giao kiểm soát chính sách cho chính `build.xml` không đáng tin.** Những điều kiện cho phép cấp secrets, runner và nguồn JAR phải nằm trong CI/hạ tầng tin cậy.
+1. **Do not run unreviewed builds with release credentials.** If a job must run PR code, isolate the runner, do not supply signing keys or publish tokens, and restrict egress where policy allows.
+2. **Do not treat a CI event name as proof of trusted code.** Verify the actual checked-out revision and whether files from the PR are executed in a privileged job.
+3. **Separate testing from publishing.** A job can test less-trusted content without artifact push permissions. Allow only approved release workflows to access secrets.
+4. **Scope tokens and execution accounts.** Grant read/write permissions only to the exact repository, registry, or destination needed; prefer short-lived credentials.
+5. **Keep cache/artifact boundaries clear.** Do not allow data from untrusted jobs to overwrite JARs/tools loaded later by trusted jobs.
+6. **Do not hand policy control to an untrusted `build.xml` itself.** Conditions governing secret issuance, runner selection, and JAR sources must reside in trusted CI/infrastructure.
 
-Nếu dùng một runner tự quản lý có nhiều repo hoặc nhiều job truy cập, cần xem xét dữ liệu còn lại trên đĩa, process và credential giữa các lần chạy. Runner tạm thời, tách biệt và cấp quyền tối thiểu giúp giảm phạm vi ảnh hưởng khi một build file xấu được thực thi.
+If using a self-hosted runner accessed by multiple repositories or jobs, consider leftover files on disk, processes, and credentials between runs. Ephemeral, isolated, least-privilege runners reduce blast radius when a malicious build file is executed.
 
-## 8. So sánh ba ranh giới: kiểm tra gì trước khi tin?
+## 8. Comparing the Three Boundaries: What to Check Before Trusting?
 
-| Câu hỏi | `build.xml` / imports | `antlib` / JAR | External tool |
+| Question | `build.xml` / imports | `antlib` / JAR | External tool |
 | --- | --- | --- | --- |
-| Đây là loại gì? | Mã điều khiển build | Mã Java/task mở rộng | Chương trình/tiến trình ngoài |
-| Ai có thể sửa? | Người có quyền với commit/PR/build config | Publisher, repo, cache, người sửa JAR | Nhà cung cấp, image, PATH, filesystem |
-| Chạy ở đâu? | Trong project Ant và các task gọi | Thường trong JVM Ant khi custom task chạy | Process con theo hệ điều hành |
-| Dùng quyền nào? | Quyền của Ant hoặc process/task được gọi | Quyền của JVM Ant | Quyền tài khoản chạy process |
-| Phép xác minh chủ yếu | Revision đã duyệt; review import/call graph; CI gate | Version, nguồn, SHA-256/chữ ký, classpath | Path, nguồn, SHA-256, probe/version, exit/output |
-| Điều kiện đủ để an toàn? | Không có phép kiểm bên trong XML tự đủ | Hash không chứng minh tác giả đáng tin | `--version`/file exists không chứng minh nội dung tin cậy |
-| Kiểm soát quan trọng nhất | Quyền CI bên ngoài build file | Chỉ nạp binary đã chốt trong môi trường tin cậy | Chỉ chạy binary đã chốt với input và quyền phù hợp |
+| What kind of artifact is this? | Build-controlling code | Java/extension task code | External program/process |
+| Who can modify it? | Anyone with access to commits/PRs/build config | Publisher, repo, cache, JAR modifier | Vendor, image, PATH, filesystem |
+| Where does it run? | Inside the Ant project and invoked tasks | Usually inside the Ant JVM when custom tasks run | OS child process |
+| What privileges does it use? | Privileges of Ant or invoked processes/tasks | Privileges of the Ant JVM | Privileges of the process account |
+| Primary verification checks | Approved revision; review import/call graph; CI gates | Version, source, SHA-256/signature, classpath | Path, source, SHA-256, probe/version, exit/output |
+| Sufficient condition for safety? | No check inside XML is self-sufficient | Hash does not prove a trustworthy author | `--version`/file exists does not prove trusted content |
+| Most critical control | CI permissions outside the build file | Load only pinned binaries in a trusted environment | Run only pinned binaries with appropriate inputs and privileges |
 
-**Điểm then chốt:** “Đã xác minh” có nhiều nghĩa. `<available>` chứng minh có file; SHA-256 so với digest đã chốt chứng minh file không đổi; chữ ký hợp lệ có thể giúp xác minh nguồn ký theo mô hình tin cậy; kiểm tra version/chức năng chứng minh điều kiện kỹ thuật; review nguồn/nhà cung cấp và phân quyền runtime mới góp phần xác định có nên cấp quyền cho code đó.
+**Key takeaway:** “Verified” has multiple meanings. `<available>` proves a file exists; SHA-256 against a pinned digest proves the file has not changed; a valid signature can help verify the signing source under a trust model; version/functional checks prove technical readiness; source/vendor review and runtime privilege separation determine whether that code should be granted privileges.
 
-Không có một phép kiểm nào đơn lẻ thay thế được toàn bộ các phép kiểm còn lại.
+No single check replaces all the others.
 
-## 9. Sai lầm phổ biến
+## 9. Common Mistakes
 
-### 9.1. “build.xml là XML, nên có thể chạy để xem nó làm gì”
+### 9.1. “build.xml is XML, so it can be run to see what it does”
 
-Sai về ranh giới: XML này là mô tả **hành động thực thi**. Có thể chứa `<exec>`, `<delete>`, `<taskdef>` và nhiều task khác. Xem nội dung bằng công cụ đọc file và review nguồn trước khi thực thi. Đặc biệt không chạy trên máy có khóa cá nhân, token registry hoặc tài nguyên quan trọng chỉ để khảo sát một dự án lạ.
+Boundary error: this XML describes **executable actions**. It can contain `<exec>`, `<delete>`, `<taskdef>`, and many other tasks. Inspect contents with a file reader and review sources before executing. In particular, never run an unfamiliar project just to inspect it on a machine holding personal keys, registry tokens, or critical resources.
 
-### 9.2. “Đã chia target an toàn và nguy hiểm nên chỉ gọi target an toàn”
+### 9.2. “Safe and dangerous targets are separated, so only call the safe target”
 
-Chia target giúp tổ chức công việc, nhưng nếu file build hoặc custom task không đáng tin, người kiểm soát chúng vẫn có thể thay đổi dependency, top-level configuration hoặc logic mà target an toàn sử dụng. Cô lập quyền thực thi quan trọng hơn tên target.
+Separating targets helps organize work, but if the build file or custom task is untrusted, whoever controls them can still alter dependencies, top-level configuration, or logic used by the safe target. Execution privilege isolation matters more than target names.
 
-### 9.3. “Antlib có namespace riêng nên được sandbox”
+### 9.3. “Antlib has its own namespace, so it is sandboxed”
 
-Namespace chỉ giúp phân biệt tên task. Class Java trong JAR không bị giới hạn quyền theo namespace. Dùng classpath tường minh giảm nhầm lẫn thư viện nhưng cũng không phải cơ chế bảo mật độc lập.
+Namespaces only distinguish task names. Java classes inside a JAR are not privilege-restricted by namespace. Using an explicit classpath reduces library confusion, but it is not a standalone security mechanism either.
 
-### 9.4. “Tải bằng HTTPS là đủ”
+### 9.4. “Downloading over HTTPS is enough”
 
-TLS bảo vệ kết nối đến máy chủ theo mô hình chứng chỉ, nhưng không tự xác nhận bạn đã tải **đúng phiên bản và đúng nội dung đã phê duyệt**. Cần pin nguồn/version và xác minh digest/chữ ký từ nguồn đáng tin.
+TLS protects the connection to the server under the certificate model, but it does not automatically verify that you downloaded **the exact approved version and content**. You must pin sources/versions and verify digests/signatures from a trusted source.
 
-### 9.5. “Tìm thấy file bằng available thì executable an toàn”
+### 9.5. “If available finds the file, the executable is safe”
 
-`<available>` không kiểm tra quyền chạy, phiên bản, chữ ký, hành vi hoặc nguồn gốc. Cần probe phù hợp và đối chiếu nội dung binary với bản phê duyệt khi mức rủi ro yêu cầu.
+`<available>` does not check execute permissions, version, signature, behavior, or provenance. Perform appropriate probes and compare binary contents against the approved version when risk requires it.
 
-### 9.6. “Dùng arg value sẽ tự làm mọi input an toàn”
+### 9.6. “Using arg value automatically makes all inputs safe”
 
-Tách argument giúp tránh một lớp lỗi thông dịch shell nếu gọi executable trực tiếp. Nhưng nếu chương trình nhận path ngoài vùng cho phép, file cấu hình chứa lệnh riêng của nó hoặc option gây thay đổi nguy hiểm, vấn đề vẫn còn. Kiểm soát input theo hợp đồng của công cụ.
+Separating arguments avoids a class of shell interpretation bugs when invoking executables directly. However, if the program accepts paths outside allowed areas, config files with their own commands, or options causing dangerous modifications, the problem remains. Validate inputs against the tool's contract.
 
-### 9.7. “Build có failonerror=true là an toàn”
+### 9.7. “A build with failonerror=true is safe”
 
-`failonerror="true"` giúp phát hiện exit code thất bại. Nó không giới hạn các hành động được process thực hiện trước khi thoát, không ngăn đọc secrets và không bảo đảm artifact có đúng nội dung.
+`failonerror="true"` detects non-zero exit codes. It does not restrict actions taken by the process before exiting, does not prevent reading secrets, and does not guarantee artifact content correctness.
 
-### 9.8. “CI che log secrets là đã bảo vệ secrets”
+### 9.8. “CI masking secrets in logs already protects secrets”
 
-Che log chỉ giúp tránh lộ theo một kênh. Build code vẫn có quyền đọc secret nếu secret đã được cấp vào job; cần ngăn việc cấp secret cho mã chưa tin cậy từ đầu.
+Log masking only blocks exposure along one channel. Build code still has permission to read the secret if it was injected into the job; prevent granting secrets to untrusted code in the first place.
 
-## 10. Quy trình review trước khi chạy build Ant mới
+## 10. Review Checklist Before Running a New Ant Build
 
-Với một repository vừa nhận bàn giao hoặc PR chạm vào build, có thể đi theo quy trình sau:
+For a newly handed-over repository or a PR touching the build, follow this checklist:
 
-1. **Xác định revision và người kiểm soát đầu vào.** Code đã review chưa, có nội dung từ fork/PR/cache không, có quyền gì ở runner?
-2. **Đọc `build.xml` và chuỗi nạp file.** Xem target mặc định, `depends`, `import`, `include`, `ant`/`subant`, và các task ở cấp project có thể chạy khi cấu hình.
-3. **Liệt kê nơi có tác dụng phụ.** Tìm `exec`, `apply`, `java`, `taskdef`, `typedef`, `get`, `delete`, `copy` đến đích nhạy cảm và plugin được nạp.
-4. **Ghi nguồn của từng antlib/binary.** Artifact nào, publisher nào, phiên bản nào, checksum/chữ ký nào, có thể bị cache hoặc workspace ghi đè không?
-5. **Kiểm soát dữ liệu điều khiển.** Các `-D`, environment variables, URL, tên script, path và input từ user có được phép thay executable hoặc đích ghi không?
-6. **Xác định môi trường thực thi.** Process Ant có những quyền file, mạng, registry, secret nào? Có thể giảm quyền hoặc chuyển sang runner cô lập không?
-7. **Chọn phép xác minh thích hợp.** File tồn tại, hash, version/probe, exit code, artifact mới và nội dung đầu ra.
-8. **Đưa quyền phát hành ra khỏi phạm vi không tin cậy.** Xác nhận chỉ job/revision đã duyệt mới có signing key hoặc credential publish.
+1. **Identify the revision and who controls inputs.** Has the code been reviewed, is there content from a fork/PR/cache, and what privileges does the runner have?
+2. **Read `build.xml` and the file-loading chain.** Check the default target, `depends`, `import`, `include`, `ant`/`subant`, and project-level tasks that can run during configuration.
+3. **List all side-effect points.** Look for `exec`, `apply`, `java`, `taskdef`, `typedef`, `get`, `delete`, `copy` to sensitive destinations, and loaded plugins.
+4. **Record the source of every antlib/binary.** Which artifact, publisher, version, and checksum/signature is used, and can it be overwritten by cache or workspace?
+5. **Control driving data.** Are `-D` flags, environment variables, URLs, script names, paths, and user inputs allowed to alter executables or write destinations?
+6. **Identify the execution environment.** What file, network, registry, and secret permissions does the Ant process have? Can privileges be reduced or moved to an isolated runner?
+7. **Choose appropriate verification checks.** File existence, hash, version/probe, exit code, fresh artifacts, and output contents.
+8. **Keep release privileges out of untrusted scope.** Confirm that only approved jobs/revisions have signing keys or publish credentials.
 
-Quy trình này là tư duy review tổng thể, không phải “bật một flag bảo mật cho Ant”. Khi phát hiện một rủi ro, sửa ở **đúng ranh giới**: input thuộc bên ngoài thì policy CI kiểm soát; antlib thuộc dependency thì xác thực/pin artifact; executable thuộc toolchain thì xác minh binary và giới hạn process; việc ghi file thuộc build script thì giới hạn đích và quyền.
+This checklist is a holistic review mindset, not “turning on a security flag for Ant”. When a risk is found, fix it at the **right boundary**: external inputs are enforced by CI policy; antlib dependencies by artifact verification/pinning; toolchain executables by binary verification and process limits; file writes in build scripts by restricting destinations and privileges.
 
-## 11. Bài thực hành
+## 11. Exercises
 
-### Bài 1 — Vẽ ranh giới cho một build
+### Exercise 1 — Draw the Boundaries for a Build
 
-Cho luồng sau: CI checkout một PR, chạy `ant package`; `build.xml` import `build/common.xml`; `common.xml` nạp `vendor/tasks.jar`; custom task gọi một script ngoài để tạo artifact.
+Given the following flow: CI checks out a PR and runs `ant package`; `build.xml` imports `build/common.xml`; `common.xml` loads `vendor/tasks.jar`; a custom task invokes an external script to generate an artifact.
 
-Hãy trả lời:
+Answer the following:
 
-1. Những file nào được xem là mã điều khiển build?
-2. Có bao nhiêu điểm tải/chạy mã ngoài Ant core?
-3. Ai có thể chỉnh sửa JAR, script và cấu hình `-D`?
-4. Nếu runner có token ghi registry, rủi ro lớn nhất thuộc lớp nào?
-5. Cần đặt kiểm soát nào **ngoài `build.xml`** để mã PR không nhận quyền phát hành?
+1. Which files are considered build-controlling code?
+2. How many points load/execute code outside Ant core?
+3. Who can modify the JAR, script, and `-D` configuration?
+4. If the runner has a registry write token, what class does the greatest risk belong to?
+5. What controls must be placed **outside `build.xml`** so PR code does not receive release privileges?
 
-### Bài 2 — Phân biệt kiểm tra tồn tại và kiểm tra tin cậy
+### Exercise 2 — Distinguish Existence Checks from Trust Checks
 
-Trong môi trường thực hành không có secret, tạo một file giả `vendor/demo-antlib.jar` và dùng `<available>` để xác nhận tồn tại. Tiếp theo, dùng `<checksum algorithm="SHA-256">` lấy digest. Thay đổi một byte của file rồi chạy lại kiểm tra để quan sát hash khác. Giải thích vì sao hash khớp với digest **do chính file đó cung cấp** không phải bằng chứng nguồn đáng tin.
+In a practice environment with no secrets, create a dummy file `vendor/demo-antlib.jar` and use `<available>` to confirm it exists. Next, use `<checksum algorithm="SHA-256">` to compute its digest. Change one byte of the file and re-run the check to observe the different hash. Explain why a hash matching a digest **supplied by that same file** is not proof of a trusted source.
 
-Không nạp file giả làm antlib: bài này chỉ thực hành kiểm tra file và digest.
+Do not load the dummy file as an antlib: this exercise only practices file and digest checks.
 
-### Bài 3 — Nhận diện đầu vào nguy hiểm
+### Exercise 3 — Identify Dangerous Inputs
 
-Xem cấu hình:
+Examine the configuration:
 
 ```xml
 <target name="clean-selected">
@@ -645,26 +645,25 @@ Xem cấu hình:
 </target>
 ```
 
-Giả sử cả ba property đều đến từ một request bên ngoài. Hãy chỉ ra đầu vào nào có thể đổi đích xóa, đổi executable, làm biến đổi argument; đề xuất cách giới hạn path/allowlist và tách argument. Thảo luận vì sao không nên chạy một target như vậy trong job có quyền rộng.
+Assume all three properties come from an external request. Identify which input can change the deletion target, change the executable, or alter arguments; propose how to constrain paths/allowlists and separate arguments. Discuss why such a target should not run in a broadly privileged job.
 
-### Bài 4 — Thiết kế pipeline ba cấp quyền
+### Exercise 4 — Design a Three-Tier Privilege Pipeline
 
-Với một dự án cần chạy unit test, đóng JAR rồi ký số, thiết kế ba job: **PR test**, **trusted build**, **sign/publish**. Xác định code được phép chạy, toolchain cần pin, artifact đầu vào/đầu ra, quyền token và nơi cấp signing key. Giải thích một job PR thất bại hoặc bị sửa ác ý sẽ bị chặn ở ranh giới nào.
+For a project that needs to run unit tests, package a JAR, and then digitally sign it, design three jobs: **PR test**, **trusted build**, and **sign/publish**. Specify the code allowed to run, toolchain pinning, input/output artifacts, token permissions, and where signing keys are supplied. Explain at which boundary a failing or maliciously modified PR job will be blocked.
 
-### Bài 5 — Thử lỗi công cụ ngoài an toàn
+### Exercise 5 — Safely Test External Tool Failures
 
-Trong một thư mục luyện tập không có secrets, dùng lệnh probe `--version` của một công cụ được cài sẵn. Thử một tên executable không tồn tại để quan sát lỗi khởi chạy; sau đó tạo một script thử nghiệm chỉ trả exit code khác 0, gọi bằng `<exec resultproperty="..." failonerror="false">` để đọc mã. Cuối cùng bật `failonerror="true"` cho bước bắt buộc và giải thích kết quả.
+In a practice directory with no secrets, run the `--version` probe of an already-installed tool. Try a non-existent executable name to observe launch failure; then create a test script that simply returns a non-zero exit code and invoke it via `<exec resultproperty="..." failonerror="false">` to read the code. Finally, enable `failonerror="true"` for a mandatory step and explain the result.
 
-## Tài liệu tham khảo
+## References
 
-- Apache Ant — [Manual: Concepts and Tasks](https://ant.apache.org/manual/index.html): mô hình project, target, task, property.
-- Apache Ant — [Antlib](https://ant.apache.org/manual/Types/antlib.html): antlib file, các kiểu định nghĩa, namespace, cách nạp từ JAR.
-- Apache Ant — [Taskdef](https://ant.apache.org/manual/Tasks/taskdef.html) và [Typedef](https://ant.apache.org/manual/Tasks/typedef.html): đăng ký custom Java task/type.
-- Apache Ant — [Exec](https://ant.apache.org/manual/Tasks/exec.html): executable, arguments, environment, lỗi khởi chạy, mã thoát.
-- Apache Ant — [Java](https://ant.apache.org/manual/Tasks/java.html): chạy Java trong hoặc ngoài JVM Ant.
-- Apache Ant — [Checksum](https://ant.apache.org/manual/Tasks/checksum.html) và [Available](https://ant.apache.org/manual/Tasks/available.html): kiểm tra hash và tồn tại file.
-- Apache Ant — [Import](https://ant.apache.org/manual/Tasks/import.html), [Include](https://ant.apache.org/manual/Tasks/include.html) và [Subant](https://ant.apache.org/manual/Tasks/subant.html): nạp build file/target phụ.
-- Reproducible Builds — [Build dependencies](https://reproducible-builds.org/docs/recording/): ghi nhận nguồn đầu vào, toolchain và khả năng tái lập.
+- Apache Ant — [Manual: Concepts and Tasks](https://ant.apache.org/manual/index.html): project, target, task, and property model.
+- Apache Ant — [Antlib](https://ant.apache.org/manual/Types/antlib.html): antlib files, definition types, namespaces, and loading from JARs.
+- Apache Ant — [Taskdef](https://ant.apache.org/manual/Tasks/taskdef.html) and [Typedef](https://ant.apache.org/manual/Tasks/typedef.html): registering custom Java tasks/types.
+- Apache Ant — [Exec](https://ant.apache.org/manual/Tasks/exec.html): executables, arguments, environment, launch failures, and exit codes.
+- Apache Ant — [Java](https://ant.apache.org/manual/Tasks/java.html): running Java inside or outside the Ant JVM.
+- Apache Ant — [Checksum](https://ant.apache.org/manual/Tasks/checksum.html) and [Available](https://ant.apache.org/manual/Tasks/available.html): checking file hashes and existence.
+- Apache Ant — [Import](https://ant.apache.org/manual/Tasks/import.html), [Include](https://ant.apache.org/manual/Tasks/include.html), and [Subant](https://ant.apache.org/manual/Tasks/subant.html): loading secondary build files/targets.
+- Reproducible Builds — [Build dependencies](https://reproducible-builds.org/docs/recording/): recording input sources, toolchains, and reproducibility.
 
-**Nguyên tắc cần nhớ:** Một `build.xml` chưa phê duyệt phải được đối xử như **mã có thể thực thi**; một `antlib` phải được đối xử như **thư viện Java có thể thực thi trong build**; một executable ngoài phải được đối xử như **chương trình có quyền của môi trường chạy nó**. Chỉ nạp và chạy các thành phần đã xác định nguồn, giới hạn quyền của CI trước khi chạy và kiểm tra kết quả tại từng ranh giới. Các biện pháp kiểm tra đặt *bên trong* một build file không đáng tin không thể thay thế sự cô lập và phê duyệt từ hạ tầng bên ngoài.
-
+**Principle to remember:** An unapproved `build.xml` must be treated as **executable code**; an `antlib` must be treated as a **Java library executable within the build**; an external executable must be treated as a **program with the privileges of the environment running it**. Only load and run components whose sources are verified, restrict CI privileges before execution, and verify results at each boundary. Checks placed *inside* an untrusted build file cannot replace isolation and approval from external infrastructure.

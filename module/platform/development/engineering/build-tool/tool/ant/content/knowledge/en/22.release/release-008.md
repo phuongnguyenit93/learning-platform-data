@@ -1,87 +1,87 @@
-# Kiểm tra điều kiện phát hành và xác minh gói sau khi phân phối
+# Checking Release Gates and Verifying Packages After Distribution
 
-Một build Ant hoàn tất không đồng nghĩa gói phát hành đã sẵn sàng để đưa cho người dùng hoặc triển khai lên môi trường thật. Build có thể biên dịch thành công nhưng thiếu tài liệu, sai phiên bản, thiếu dependency runtime, chứa tệp tạm, bị hỏng khi sao chép hoặc không còn giống artifact đã được kiểm thử.
+A completed Ant build does not mean the release package is ready for users or deployment to live environments. A build can compile successfully yet lack documentation, carry the wrong version, miss runtime dependencies, contain temporary files, become corrupted during copying, or no longer match the artifact that was tested.
 
-Quy trình phát hành cần có hai nhóm kiểm tra rõ ràng:
+A release workflow needs two clear groups of checks:
 
-- **Kiểm tra điều kiện trước phát hành:** xác nhận đầu vào, phiên bản, kiểm thử, cấu hình, nội dung và artifact đáp ứng tiêu chí đã thống nhất trước khi cho phép phân phối.
-- **Xác minh sau phân phối:** kiểm tra gói ở vị trí nhận cuối cùng, xác nhận checksum, cấu trúc archive, metadata và khả năng sử dụng sau khi tải lên, sao chép hoặc chuyển qua kho artifact.
+- **Pre-release gate checks:** confirm inputs, version, tests, configuration, contents, and artifacts meet agreed criteria before allowing distribution.
+- **Post-distribution verification:** inspect the package at its final destination, confirming checksums, archive structure, metadata, and usability after uploading, copying, or passing through an artifact repository.
 
-Apache Ant cung cấp các task như `available`, `fail`, `condition`, `checksum`, `unzip`, `jar`, `zip`, `copy` và `exec` để xây dựng các bước kiểm tra. Ant điều phối quy trình và dừng build khi điều kiện không đạt; các kiểm tra nghiệp vụ hoặc kiểm tra triển khai chuyên biệt có thể cần chương trình, test runner hoặc công cụ của hệ thống phát hành.
+Apache Ant provides tasks such as `available`, `fail`, `condition`, `checksum`, `unzip`, `jar`, `zip`, `copy`, and `exec` to construct verification steps. Ant orchestrates the workflow and halts the build when conditions are not met; specialized business or deployment checks may require programs, test runners, or release system tools.
 
-## 1. Phân biệt build thành công, release-ready và distributed
+## 1. Distinguishing Build Successful, Release-Ready, and Distributed
 
-Ba trạng thái này có ý nghĩa khác nhau:
+These three states have different meanings:
 
-| Trạng thái | Ý nghĩa | Bằng chứng cần có |
+| State | Meaning | Required evidence |
 |---|---|---|
-| Build successful | Các target build đã hoàn thành | Log Ant và mã thoát thành công |
-| Release-ready | Artifact đáp ứng tiêu chí phát hành | Test, metadata, dependency, nội dung và kiểm tra chất lượng đạt yêu cầu |
-| Distributed and verified | Gói đã được chuyển tới vị trí nhận và bản nhận đã được xác minh | Checksum khớp, archive đọc được, nội dung đúng và kiểm tra sau phân phối đạt |
+| Build successful | Build targets completed | Ant logs and successful exit code |
+| Release-ready | Artifact meets release criteria | Tests, metadata, dependencies, contents, and quality checks pass |
+| Distributed and verified | Package transferred to destination and received copy verified | Checksums match, archive is readable, contents are accurate, and post-distribution checks pass |
 
-Ví dụ, target `package` tạo ra `application-1.4.0.zip`. Nếu file đó được tạo thành công, Ant chỉ chứng minh bước đóng gói đã hoàn tất. Nó chưa chứng minh ZIP có đủ file, checksum không đổi sau khi upload, hoặc ứng dụng có thể chạy trên môi trường đích.
+For example, the `package` target produces `application-1.4.0.zip`. If that file is created successfully, Ant only proves the packaging step completed. It does not prove the ZIP has all files, the checksum stayed unchanged after upload, or the application can run in the target environment.
 
-Một quy trình phát hành có thể biểu diễn như sau:
+A release workflow can be represented as:
 
 ~~~text
-Mã nguồn + cấu hình + dependency
+Source code + configuration + dependencies
               |
               v
-      Kiểm tra đầu vào
+         Check inputs
               |
               v
         Compile + Test
               |
               v
-     Kiểm tra release gate
+      Check release gates
               |
               v
-       Tạo artifact
+       Create artifact
               |
               v
-   Xác minh artifact cục bộ
+    Verify artifact locally
               |
               v
-     Phân phối / upload
+      Distribute / upload
               |
               v
- Tải hoặc đọc lại bản đã phân phối
+ Fetch or read distributed copy
               |
               v
-  Xác minh checksum + cấu trúc
+  Verify checksum + structure
               |
               v
-      Smoke test / nghiệm thu
+     Smoke test / acceptance
               |
               v
         Release verified
 ~~~
 
-Không nên gộp mọi bước vào một target lớn không có ranh giới. Khi một bước thất bại, target riêng giúp xác định rõ lỗi xuất hiện ở giai đoạn nào và giữ lại log phù hợp.
+Do not lump every step into one giant target with no boundaries. When a step fails, separate targets pinpoint which stage broke and preserve relevant logs.
 
-## 2. Xác định release gate trước khi đóng gói
+## 2. Defining Release Gates Before Packaging
 
-Release gate là tập hợp điều kiện phải đạt trước khi artifact được phép phát hành. Các điều kiện cần phù hợp với loại sản phẩm và chính sách của nhóm.
+A release gate is the set of conditions that must pass before an artifact is permitted to be released. Conditions must fit the product type and team policies.
 
-Một release gate thường kiểm tra:
+A release gate typically checks:
 
-- Mã phiên bản phát hành đã được cung cấp và đúng quy ước.
-- Các thư mục nguồn, descriptor, cấu hình mẫu và dependency bắt buộc tồn tại.
-- Build chạy bằng phiên bản JDK và Ant được hỗ trợ.
-- Biên dịch và test bắt buộc hoàn tất thành công.
-- Checkstyle hoặc static analysis bắt buộc đã đạt.
-- Không có tệp bí mật, cấu hình môi trường cá nhân hoặc dữ liệu kiểm thử nhạy cảm trong gói.
-- Artifact được tạo đúng tên, đúng loại và không rỗng.
-- Các module và thư viện cần thiết có mặt.
-- Metadata, manifest và tài liệu phát hành phù hợp với phiên bản.
+- Release version code is supplied and follows conventions.
+- Required source directories, descriptors, sample configurations, and dependencies exist.
+- Build runs using supported JDK and Ant versions.
+- Mandatory compilation and tests complete successfully.
+- Mandatory Checkstyle or static analysis passes.
+- No secret files, personal environment configs, or sensitive test data exist in the package.
+- Artifact is produced with the right name, type, and non-zero size.
+- Required modules and libraries are present.
+- Metadata, manifest, and release documentation match the version.
 
-Không phải dự án nào cũng cần mọi mục trên. Hãy xác định rõ điều kiện nào là bắt buộc, điều kiện nào chỉ tạo cảnh báo và ai có quyền phê duyệt ngoại lệ. Một điều kiện bắt buộc cần được biểu diễn bằng task làm build thất bại khi không đạt, thay vì chỉ in thông báo.
+Not every project needs every item above. Clearly define which conditions are mandatory, which only emit warnings, and who has authority to approve exceptions. A mandatory condition should be expressed with a task that fails the build when unmet, rather than merely printing a message.
 
-## 3. Kiểm tra tham số và đầu vào phát hành
+## 3. Validating Release Parameters and Inputs
 
-### 3.1. Yêu cầu version rõ ràng
+### 3.1. Requiring an Explicit Version
 
-Không nên tạo artifact phát hành với tên chung như `application-latest.zip` hoặc một version mặc định không được kiểm soát. Hãy yêu cầu người gọi truyền version:
+Do not generate release artifacts with generic names like `application-latest.zip` or an uncontrolled default version. Require the caller to pass the version:
 
 ~~~xml
 <target name="validate-release-version">
@@ -90,19 +90,19 @@ Không nên tạo artifact phát hành với tên chung như `application-latest
 </target>
 ~~~
 
-Gọi Ant:
+Invoke Ant:
 
 ~~~text
 ant -Drelease.version=1.4.0 release
 ~~~
 
-Có thể kiểm tra version theo quy ước dự án bằng một bước validation riêng. Ví dụ, nếu tổ chức chấp nhận chuỗi version do pipeline tạo, hãy xác thực ở pipeline và truyền giá trị đã được kiểm tra vào Ant. Không ghép một chuỗi tùy ý vào tên đường dẫn hoặc lệnh hệ thống mà không kiểm tra ký tự được phép.
+You can validate the version format against project conventions in a separate validation step. For example, if the organization accepts pipeline-generated version strings, validate them in the pipeline and pass the verified value to Ant. Never concatenate an arbitrary string into paths or system commands without validating allowed characters.
 
-Ant property thông thường là bất biến. Vì vậy, hãy truyền user property từ dòng lệnh hoặc nạp cấu hình trước khi target sử dụng nó; không thiết kế build như thể property có thể thay đổi qua lại trong các target.
+Regular Ant properties are immutable. Therefore, pass user properties from the command line or load configuration before targets consume them; do not design the build as if properties can mutate back and forth across targets.
 
-### 3.2. Kiểm tra các tệp bắt buộc
+### 3.2. Checking Required Files
 
-Task `available` kiểm tra một tệp hoặc thư mục tồn tại. Ví dụ:
+The `available` task checks whether a file or directory exists. Example:
 
 ~~~xml
 <target name="validate-release-inputs">
@@ -125,25 +125,25 @@ Task `available` kiểm tra một tệp hoặc thư mục tồn tại. Ví dụ:
 </target>
 ~~~
 
-Đặt target này trước bước đóng gói:
+Place this target before the packaging step:
 
 ~~~xml
 <target name="package" depends="validate-release-inputs">
-    <!-- Tạo gói phân phối -->
+    <!-- Create distribution package -->
 </target>
 ~~~
 
-Nếu tệp có thể được tạo trong build, dependency của target cần bảo đảm nó được tạo trước khi kiểm tra. Không chạy validation quá sớm khi artifact đầu vào chưa tồn tại.
+If a file is generated during the build, target dependencies must ensure it is created before validation runs. Do not run validation too early before input artifacts exist.
 
-### 3.3. Kiểm tra thư mục và cấu hình
+### 3.3. Checking Directories and Configuration
 
-Có thể dùng `available type="dir"` để xác nhận thư mục staging hoặc cấu hình cần thiết tồn tại. Với cấu hình theo môi trường, hãy kiểm tra đúng profile được chọn và không lấy nhầm tệp local.
+You can use `available type="dir"` to confirm required staging or configuration directories exist. For environment-specific configurations, verify the right profile is selected and no local file is picked up by mistake.
 
-Không nên chỉ kiểm tra sự tồn tại của một tệp rồi coi nội dung hợp lệ. Ví dụ, `default.properties` có thể tồn tại nhưng thiếu khóa bắt buộc. Với dữ liệu cấu hình, hãy nạp property và xác thực từng giá trị cần thiết bằng `condition`, `fail` hoặc một validator chuyên biệt.
+Do not merely check a file's existence and assume its contents are valid. For instance, `default.properties` may exist yet lack required keys. For configuration data, load properties and validate each needed value with `condition`, `fail`, or a dedicated validator.
 
-## 4. Kiểm tra kết quả compile, test và phân tích mã
+## 4. Checking Compile, Test, and Code Analysis Results
 
-Một artifact chỉ nên được đóng gói sau khi các bước kiểm tra bắt buộc đã hoàn tất. Có thể tạo target tổng hợp:
+An artifact should only be packaged after mandatory checks have completed. A composite target can be created:
 
 ~~~xml
 <target name="verify">
@@ -157,9 +157,9 @@ Một artifact chỉ nên được đóng gói sau khi các bước kiểm tra b
 </target>
 ~~~
 
-Ví dụ trên minh họa việc nhóm các bước vào luồng release. Trong dự án thực tế, ưu tiên dùng quan hệ `depends` trực tiếp giữa các target khi có thể, vì Ant quản lý dependency graph rõ ràng hơn và tránh gọi lặp target không cần thiết.
+The example above illustrates grouping steps into a release flow. In real projects, prefer direct `depends` relationships between targets when possible, because Ant manages the dependency graph more cleanly and avoids redundant target invocations.
 
-Có thể khai báo:
+You can declare:
 
 ~~~xml
 <target name="verify" depends="compile,test,checkstyle" />
@@ -167,13 +167,13 @@ Có thể khai báo:
 <target name="release" depends="package" />
 ~~~
 
-Nếu target test hoặc Checkstyle thất bại, Ant không thể hoàn tất chuỗi dependency thành công. Hãy bảo đảm target release của CI thực sự phụ thuộc vào các bước bắt buộc; một target package được gọi độc lập có thể bỏ qua các gate nếu dependency không được khai báo.
+If the test or Checkstyle target fails, Ant cannot complete the dependency chain successfully. Ensure the CI release target truly depends on mandatory steps; a standalone `package` target invoked directly can bypass gates if dependencies are not declared.
 
-Với kiểm thử tích hợp, cần xác định môi trường và dữ liệu test tương ứng. Một unit test thành công không chứng minh package đã deploy đúng trên application server hoặc hoạt động với database thật.
+For integration tests, specify matching test environments and data. Passing unit tests do not prove a package deploys properly on an application server or works with a real database.
 
-## 5. Kiểm tra tên, kích thước và vị trí artifact
+## 5. Checking Artifact Name, Size, and Location
 
-Sau khi tạo gói, kiểm tra artifact đã xuất hiện và có kích thước hợp lý:
+After creating the package, verify the artifact exists and has a sensible size:
 
 ~~~xml
 <target name="validate-package-file">
@@ -198,15 +198,15 @@ Sau khi tạo gói, kiểm tra artifact đã xuất hiện và có kích thướ
 </target>
 ~~~
 
-Task `length` có thể lưu kích thước tệp vào property. Nếu chỉ cần kiểm tra tệp không rỗng, có thể dùng điều kiện tương đương theo cách phù hợp với phiên bản Ant. Hãy nhớ property của Ant không thể ghi đè; dùng tên property riêng cho mỗi artifact và mỗi lần kiểm tra trong cùng một invocation.
+The `length` task can store file size into a property. If you only need to check a file is non-empty, use an equivalent condition suitable for your Ant version. Remember Ant properties cannot be overwritten; use distinct property names per artifact and per check within a single invocation.
 
-Kiểm tra kích thước không chứng minh nội dung hợp lệ. Một ZIP có thể có kích thước lớn nhưng thiếu module, chứa tệp cũ hoặc không đọc được. Cần xác minh archive ở bước tiếp theo.
+Size checks do not prove valid contents. A ZIP can be large yet miss a module, contain stale files, or be unreadable. Verify the archive in the next step.
 
-## 6. Kiểm tra cấu trúc và nội dung archive
+## 6. Checking Archive Structure and Contents
 
-### 6.1. Giải nén vào thư mục tạm để kiểm tra
+### 6.1. Extracting Into a Temporary Directory to Inspect
 
-Task `unzip` có thể giải nén artifact vào thư mục kiểm tra. Sau đó, dùng `available` để xác nhận các mục bắt buộc:
+The `unzip` task can extract the artifact into a verification directory. Then use `available` to confirm required items:
 
 ~~~xml
 <property name="verify.dir"
@@ -237,46 +237,46 @@ Task `unzip` có thể giải nén artifact vào thư mục kiểm tra. Sau đó
 </target>
 ~~~
 
-Đây là cách xác minh cấu trúc sau khi archive được đọc và giải nén. Nó phát hiện nhiều lỗi như đóng gói thiếu file, sai tên hoặc sai đường dẫn tương đối.
+This verifies structure after the archive is read and extracted. It catches errors such as missing packaged files, wrong filenames, or wrong relative paths.
 
-Chỉ giải nén artifact do pipeline của mình tạo hoặc đã được xác thực nguồn gốc vào thư mục kiểm tra riêng. Không dùng một thư mục có dữ liệu người dùng làm đích giải nén. Với gói nhận từ nguồn không tin cậy, cần kiểm tra an toàn archive và đường dẫn entry trước khi giải nén bằng công cụ phù hợp.
+Only extract artifacts created by your own pipeline or with verified origin into a dedicated verification directory. Never use a directory holding user data as an extraction target. For packages received from untrusted sources, check archive safety and entry paths before extracting using appropriate tools.
 
-### 6.2. Kiểm tra manifest và metadata
+### 6.2. Checking Manifest and Metadata
 
-Với JAR, có thể kiểm tra nội dung bằng:
+For JARs, inspect contents using:
 
 ~~~text
 jar tf build/libs/application.jar
 ~~~
 
-Với ZIP:
+For ZIPs:
 
 ~~~text
 jar tf dist/application-1.4.0.zip
 ~~~
 
-Lệnh `jar tf` liệt kê các entry của archive. Có thể dùng `unzip -l` nếu môi trường có công cụ unzip. Hãy xác nhận:
+The `jar tf` command lists archive entries. `unzip -l` can be used if the environment has `unzip`. Confirm:
 
-- Manifest có mặt nếu định dạng và ứng dụng yêu cầu.
-- Main-Class hoặc các thuộc tính manifest cần thiết được thiết lập đúng.
-- Descriptor có đúng phiên bản schema.
-- Tên module trong descriptor khớp archive thực tế.
-- Không có tệp test, log, file tạm hoặc thư viện build bị đóng gói nhầm.
-- Các tệp cấu hình được phát hành là cấu hình mẫu, không chứa secret hoặc endpoint riêng của môi trường.
+- Manifest is present if required by the format and application.
+- `Main-Class` or required manifest attributes are set properly.
+- Descriptors have the right schema version.
+- Module names in descriptors match the actual archive.
+- No test files, logs, temporary files, or build libraries were packaged by mistake.
+- Distributed configuration files are sample templates, containing no secrets or environment-specific endpoints.
 
-### 6.3. Kiểm tra số lượng và danh sách file
+### 6.3. Checking File Counts and File Lists
 
-Với sản phẩm có cấu trúc cố định, nên định nghĩa rõ danh sách file bắt buộc và tùy chọn. Nếu một module mới được thêm vào, cập nhật danh sách kiểm tra cùng thay đổi build.
+For products with fixed structures, define mandatory and optional file lists clearly. If a new module is added, update the verification list alongside the build change.
 
-Không nên chỉ kiểm tra số lượng entry của archive. Số lượng đúng vẫn có thể chứa sai file. Hãy kiểm tra đường dẫn và tên cụ thể, đồng thời kiểm tra nội dung metadata quan trọng.
+Do not check only archive entry counts. An accurate count can still contain the wrong files. Verify specific paths and names, as well as important metadata contents.
 
-## 7. Tạo checksum cho artifact phát hành
+## 7. Generating Checksums for Release Artifacts
 
-### 7.1. Tạo SHA-256 sau khi package
+### 7.1. Generating SHA-256 After Packaging
 
-Checksum giúp phát hiện artifact bị thay đổi hoặc hỏng trong quá trình lưu trữ, sao chép và truyền tải.
+Checksums help detect artifacts altered or corrupted during storage, copying, and transfer.
 
-Ant có task `checksum`. Ví dụ tạo digest SHA-256:
+Ant has the `checksum` task. Example generating a SHA-256 digest:
 
 ~~~xml
 <target name="create-release-checksum" depends="validate-package-file">
@@ -289,19 +289,19 @@ Ant có task `checksum`. Ví dụ tạo digest SHA-256:
 </target>
 ~~~
 
-Tệp sidecar có thể có dạng:
+The sidecar file may look like:
 
 ~~~text
 <sha256-hex>  application-1.4.0.zip
 ~~~
 
-Digest là giá trị thực do Ant tính từ artifact; không điền một giá trị minh họa cố định vào build file. Tên file trong sidecar cần khớp với tên artifact mà người nhận sẽ kiểm tra.
+The digest is the real value computed by Ant from the artifact; never hardcode an illustrative constant in the build file. The filename in the sidecar should match the artifact filename recipients will verify.
 
-Checksum nên được tạo sau khi package hoàn tất và trước khi phân phối. Nếu artifact bị chỉnh sửa sau khi tạo checksum, sidecar không còn đại diện cho nội dung hiện tại.
+Checksums should be generated after packaging finishes and before distribution. If the artifact is modified after generating the checksum, the sidecar no longer represents current contents.
 
-### 7.2. So sánh checksum của bản gốc và bản đã sao chép
+### 7.2. Comparing Checksums of Original and Copied Versions
 
-Để kiểm tra một bản sao tại thư mục nhận, tính digest riêng cho cả hai file:
+To verify a copy at the destination directory, compute separate digests for both files:
 
 ~~~xml
 <target name="verify-distribution-copy">
@@ -323,59 +323,59 @@ Checksum nên được tạo sau khi package hoàn tất và trước khi phân 
 </target>
 ~~~
 
-Trước target này, cần bảo đảm `received.file` đã được tải hoặc sao chép vào đúng vị trí. Dùng tên property khác nhau cho hai digest vì Ant property không ghi đè giá trị đã thiết lập.
+Before this target runs, ensure `received.file` has been downloaded or copied into place. Use different property names for the two digests because Ant properties do not overwrite previously set values.
 
-Nếu bản nhận nằm trên một máy khác, hãy tính checksum tại máy nhận hoặc trong job xác minh sau khi tải về. So sánh digest được tạo ở hai đầu giúp phát hiện hỏng dữ liệu trong quá trình truyền.
+If the received copy sits on another machine, compute the checksum on the receiving machine or in a verification job after downloading. Comparing digests generated on both ends detects data corruption during transfer.
 
-### 7.3. Checksum không thay thế chữ ký số
+### 7.3. Checksums Do Not Replace Digital Signatures
 
-SHA-256 chứng minh hai tệp có cùng nội dung khi digest khớp, nhưng không tự chứng minh artifact đến từ nhà phát hành đáng tin cậy. Nếu người tấn công có thể thay cả artifact lẫn tệp checksum, hai tệp vẫn có thể khớp nhau.
+SHA-256 proves two files have identical contents when digests match, but does not by itself prove the artifact came from a trusted publisher. If an attacker can replace both the artifact and the checksum file, the two files can still match.
 
-Với yêu cầu xác thực nguồn gốc, dùng chữ ký số hoặc chữ ký artifact được quản lý bằng khóa tin cậy. Kiểm tra chữ ký cần xác minh certificate/key, chuỗi tin cậy và chính sách phát hành. Không lưu private key trong repository hoặc log build.
+When origin authentication is required, use digital signatures or artifact signing managed with trusted keys. Signature verification must check certificates/keys, trust chains, and release policies. Never store private keys in the repository or build logs.
 
-## 8. Xác minh gói sau khi phân phối
+## 8. Verifying Packages After Distribution
 
-### 8.1. Kiểm tra ở vị trí nhận cuối cùng
+### 8.1. Checking at the Final Receiving Location
 
-Xác minh chỉ trên thư mục build cục bộ chưa đủ. Sau khi upload lên artifact repository, copy sang máy chủ hoặc tải xuống từ hệ thống phân phối, hãy kiểm tra đúng bản tại vị trí nhận.
+Verifying only in the local build directory is not enough. After uploading to an artifact repository, copying to a server, or downloading from a distribution system, inspect the exact copy at the receiving location.
 
-Quy trình có thể gồm:
+The workflow may include:
 
-1. Xác định URL, artifact ID hoặc đường dẫn nhận.
-2. Tải artifact về thư mục xác minh sạch.
-3. Kiểm tra file tồn tại và kích thước khác 0.
-4. Tính SHA-256 của bản nhận.
-5. So sánh với digest đã được phát hành qua kênh tin cậy.
-6. Mở archive và kiểm tra nội dung.
-7. Chạy smoke test hoặc kiểm tra triển khai phù hợp.
+1. Identify the URL, artifact ID, or receiving path.
+2. Download the artifact into a clean verification directory.
+3. Verify file existence and non-zero size.
+4. Compute SHA-256 of the received copy.
+5. Compare against the digest published via a trusted channel.
+6. Open the archive and inspect contents.
+7. Run smoke tests or appropriate deployment checks.
 
-Nếu dùng artifact repository, hãy xác minh đúng tọa độ, version, classifier và loại packaging. Không chỉ kiểm tra một URL chung có thể trỏ tới bản mới nhất.
+When using an artifact repository, verify exact coordinates, version, classifier, and packaging type. Do not check only a generic URL that may point to the latest build.
 
-### 8.2. Không ghi đè phiên bản đã phát hành
+### 8.2. Do Not Overwrite Published Versions
 
-Artifact của một version phát hành nên bất biến. Nếu cần sửa nội dung, tạo version mới hoặc một bản phát hành được định danh rõ ràng theo chính sách của tổ chức.
+A release version's artifact should be immutable. If contents must be fixed, create a new version or a distinctly identified release per organizational policy.
 
-Ghi đè `application-1.4.0.zip` sau khi đã phân phối khiến checksum, log, release notes và bản người dùng đang giữ không còn nhất quán. Nếu repository hỗ trợ immutable release hoặc retention policy, hãy bật chính sách tương ứng.
+Overwriting `application-1.4.0.zip` after distribution leaves checksums, logs, release notes, and copies held by users inconsistent. If the repository supports immutable releases or retention policies, enable those policies.
 
-### 8.3. Kiểm tra lại metadata phát hành
+### 8.3. Re-Checking Release Metadata
 
-Bản nhận cần có đúng metadata của bản đã được duyệt:
+The received copy must carry the exact metadata of the approved release:
 
-- Tên artifact và version.
-- Commit hoặc revision nguồn nếu quy trình có ghi nhận.
-- Build number hoặc mã pipeline.
-- Phiên bản JDK và Ant.
-- Checksum và chữ ký nếu có.
-- Release notes và tài liệu đi kèm.
-- Thời điểm phát hành và repository đích.
+- Artifact name and version.
+- Source commit or revision if recorded by the workflow.
+- Build number or pipeline ID.
+- JDK and Ant versions.
+- Checksum and signature if present.
+- Release notes and accompanying documentation.
+- Release timestamp and target repository.
 
-Có thể lưu thông tin này trong manifest phát hành riêng hoặc metadata của artifact repository. Không đưa secret, access token hoặc thông tin nội bộ không cần thiết vào metadata công khai.
+This information can be stored in a separate release manifest or artifact repository metadata. Never put secrets, access tokens, or unnecessary internal details into public metadata.
 
-## 9. Smoke test và kiểm tra sau phân phối
+## 9. Smoke Tests and Post-Distribution Checks
 
-Checksum và cấu trúc archive xác nhận tính toàn vẹn và sự hiện diện của file, nhưng chưa chứng minh ứng dụng chạy đúng. Smoke test kiểm tra một tập hành vi tối thiểu sau khi gói được đặt vào môi trường gần với môi trường sử dụng.
+Checksums and archive structure confirm file integrity and presence, but do not yet prove the application runs properly. A smoke test checks a minimal set of behaviors after the package is placed in an environment close to its target usage.
 
-Ví dụ với ứng dụng Java có entry point dòng lệnh:
+Example for a Java application with a command-line entry point:
 
 ~~~xml
 <target name="smoke-test" depends="verify-package-contents">
@@ -388,32 +388,32 @@ Ví dụ với ứng dụng Java có entry point dòng lệnh:
 </target>
 ~~~
 
-Ví dụ này giả định JAR hỗ trợ tham số `--version` và kết thúc với mã 0. Không phải mọi ứng dụng đều có giao diện dòng lệnh như vậy. Với web application, smoke test có thể gọi health endpoint; với EAR, cần triển khai lên application server tương thích và kiểm tra endpoint, EJB/JNDI hoặc các luồng tích hợp cần thiết.
+This example assumes the JAR supports `--version` and exits with code 0. Not every application has such a CLI. For web applications, a smoke test may call a health endpoint; for EARs, it must deploy to a compatible application server and check endpoints, EJB/JNDI, or required integration flows.
 
-Nếu smoke test cần đọc stdout để so sánh version, có thể chuyển output vào tệp hoặc property theo khả năng của task Java, sau đó kiểm tra kết quả bằng bước riêng. Đừng chỉ dựa vào việc tiến trình kết thúc với mã 0 nếu chương trình có thể báo version sai nhưng vẫn trả mã thành công.
+If a smoke test needs to inspect stdout to compare versions, redirect output to a file or property per the Java task's capabilities, then verify the result in a separate step. Do not rely solely on exit code 0 if the program could report the wrong version while still returning success.
 
-### 9.1. Kiểm tra ứng dụng trên môi trường đích
+### 9.1. Testing the Application in the Target Environment
 
-Với ứng dụng triển khai trên application server, quy trình sau phân phối thường cần:
+For applications deployed on an application server, post-distribution procedures usually need to:
 
-- Deploy đúng EAR/WAR vào server phiên bản đã xác định.
-- Xác nhận server chấp nhận descriptor và khởi tạo module.
-- Kiểm tra log khởi động không có lỗi nghiêm trọng.
-- Kiểm tra datasource, JNDI, transaction, security và messaging.
-- Gọi health endpoint hoặc chạy integration test tối thiểu.
-- Xác nhận version đang chạy đúng với artifact vừa phân phối.
+- Deploy the right EAR/WAR to the designated server version.
+- Confirm the server accepts descriptors and initializes modules.
+- Check startup logs for critical errors.
+- Check datasources, JNDI, transactions, security, and messaging.
+- Call health endpoints or run minimal integration tests.
+- Confirm the running version matches the newly distributed artifact.
 
-Ant có thể gọi script hoặc CLI của server bằng task `exec`, nhưng cú pháp và cơ chế xác thực phụ thuộc nhà cung cấp. Không đặt password quản trị trực tiếp trong build file; dùng secret store và quyền triển khai của CI.
+Ant can invoke server scripts or CLIs via `exec`, though syntax and authentication depend on the vendor. Never embed admin passwords directly in the build file; use a secret store and CI deployment permissions.
 
-### 9.2. Tách smoke test khỏi unit test
+### 9.2. Separating Smoke Tests From Unit Tests
 
-Unit test thường chạy trên mã nguồn hoặc class đã biên dịch trong workspace. Smoke test sau phân phối cần sử dụng chính artifact đã tạo hoặc bản đã tải về. Nếu smoke test vô tình dùng `build/classes` thay vì nội dung package, nó không kiểm tra được việc đóng gói thiếu file hoặc sai classpath.
+Unit tests typically run on source code or compiled classes in the workspace. Post-distribution smoke tests must use the built artifact itself or the downloaded copy. If a smoke test accidentally uses `build/classes` instead of package contents, it cannot catch missing packaged files or broken classpaths.
 
-Hãy cấu hình smoke test đọc từ thư mục đã giải nén hoặc triển khai đúng artifact đã nhận. Như vậy, test xác minh cả kết quả đóng gói lẫn hành vi tối thiểu của sản phẩm.
+Configure smoke tests to read from the extracted directory or deploy the exact received artifact. That way, tests verify both packaging output and minimal product behavior.
 
-## 10. Tổ chức target release và verify trong build.xml
+## 10. Organizing Release and Verify Targets in build.xml
 
-Một cấu trúc target có thể như sau:
+A target structure can look like:
 
 ~~~xml
 <project name="release-example" default="release" basedir=".">
@@ -486,38 +486,38 @@ Một cấu trúc target có thể như sau:
 </project>
 ~~~
 
-Đây là khung minh họa. Trong dự án thực tế:
+This is an illustrative skeleton. In a real project:
 
-- Bỏ giá trị default của `release.version` nếu quy trình yêu cầu version phải được truyền rõ ràng.
-- Thay comment compile/test bằng target thật của dự án.
-- Bảo đảm thư mục `build/distribution` chứa đúng nội dung staging.
-- Kiểm tra thêm các file bắt buộc ngoài README.
-- Thêm target xác minh bản đã upload/tải về; ví dụ trên mới xác minh artifact cục bộ.
-- Cấu hình CI lưu log và báo cáo ngay cả khi một gate thất bại.
+- Remove the default value for `release.version` if policy requires the version to be passed explicitly.
+- Replace compile/test comments with real project targets.
+- Ensure `build/distribution` contains the proper staging contents.
+- Check additional mandatory files beyond README.
+- Add targets to verify uploaded/downloaded copies; the example above only verifies the local artifact.
+- Configure CI to preserve logs and reports even when a gate fails.
 
-Một target `release` hoàn tất chỉ nên có nghĩa các gate đã khai báo trong build file thành công. Nếu chưa có bước upload và verify bản nhận, không nên gọi trạng thái đó là distributed-and-verified.
+A completed `release` target should mean only that gates declared in the build file succeeded. Without upload and received-copy verification steps, do not label that state distributed-and-verified.
 
-## 11. Dùng target riêng cho bước phân phối và bước xác minh bản nhận
+## 11. Using Separate Targets for Distribution and Received-Copy Verification
 
-Không phải hệ thống phân phối nào cũng có cùng giao diện. Có thể tách phần chuyển artifact thành một target và phần xác minh thành target khác:
+Not every distribution system has the same interface. You can separate artifact transfer into one target and verification into another:
 
 ~~~xml
 <target name="publish-artifact" depends="verify-package">
-    <!-- Gọi repository CLI hoặc upload task đã được dự án cấu hình -->
+    <!-- Invoke project-configured repository CLI or upload task -->
 </target>
 
 <target name="verify-received-artifact" depends="publish-artifact">
-    <!-- Tải artifact về received.dir -->
-    <!-- Tính checksum và so sánh với digest đã được phê duyệt -->
-    <!-- Giải nén và kiểm tra nội dung bản nhận -->
+    <!-- Download artifact into received.dir -->
+    <!-- Compute checksum and compare with approved digest -->
+    <!-- Extract and inspect contents of received copy -->
 </target>
 ~~~
 
-Các comment là vị trí tích hợp công cụ thực tế, không phải task Ant có thể chạy nguyên trạng. Hãy dùng plugin, CLI hoặc API phù hợp với artifact repository của tổ chức.
+The comments mark where real tooling integrates, not runnable Ant tasks as-is. Use the plugin, CLI, or API suited to your organization's artifact repository.
 
-Nếu việc upload và tải xuống là hai job riêng, lưu digest và metadata phát hành thành artifact của job đầu, rồi truyền chúng cho job xác minh. Job xác minh cần tải đúng version vừa phát hành, không dùng một alias có thể thay đổi theo thời gian.
+If upload and download are two separate jobs, save the digest and release metadata as artifacts of the first job, then pass them to the verification job. The verification job must download the exact version just released, not an alias that can change over time.
 
-Ví dụ target so sánh checksum khi bản nhận đã có tại chỗ:
+Example target comparing checksums when the received copy is present locally:
 
 ~~~xml
 <target name="compare-received-package">
@@ -538,96 +538,95 @@ Ví dụ target so sánh checksum khi bản nhận đã có tại chỗ:
 </target>
 ~~~
 
-Trong pipeline thực tế, `received.file` cần được gán tới file vừa tải về. Nếu nguồn phân phối là một máy khác, phép so sánh phải được thực hiện sau khi download hoàn tất.
+In a real pipeline, `received.file` must point to the newly downloaded file. If the distribution source is another machine, perform the comparison after download completes.
 
-## 12. Lưu bằng chứng phát hành
+## 12. Storing Release Evidence
 
-Một release có thể cần bằng chứng để truy vết khi có sự cố. Tùy quy trình, lưu:
+A release may require evidence for incident traceability. Depending on workflow, store:
 
-- Log của Ant cho các target verify, package và release.
-- Kết quả compile, test và static analysis.
-- Checksum SHA-256 của artifact.
-- Chữ ký số và kết quả xác minh chữ ký nếu có.
-- Danh sách file trong archive hoặc báo cáo kiểm tra nội dung.
-- Version, commit, build number và toolchain.
-- Kết quả smoke test hoặc deployment verification.
-- Đường dẫn artifact repository và thời điểm phân phối.
+- Ant logs for `verify`, `package`, and `release` targets.
+- Compile, test, and static analysis results.
+- Artifact SHA-256 checksums.
+- Digital signatures and signature verification results if applicable.
+- Archive file listings or content inspection reports.
+- Version, commit, build number, and toolchain.
+- Smoke test or deployment verification results.
+- Artifact repository path and distribution timestamp.
 
-Không nên chỉ lưu log thành công rồi xóa log thất bại. Log lỗi thường là bằng chứng quan trọng nhất để xác định release gate nào đã chặn phát hành.
+Do not save only passing logs while deleting failure logs. Error logs are often the most critical evidence for identifying which release gate blocked a release.
 
-Nếu artifact được phân phối cho nhiều nơi, nên ghi nhận checksum của từng bản nhận. Một bản tải xuống lỗi không nên làm mất bản gốc đã được xác minh; có thể tải lại và xác minh lần nữa theo chính sách retry của hệ thống.
+If an artifact is distributed to multiple destinations, record the checksum of each received copy. A failed download should not invalidate the verified original; it can be re-downloaded and re-verified per system retry policies.
 
-## 13. An toàn khi kiểm tra và phân phối
+## 13. Safety During Verification and Distribution
 
-Artifact có thể chứa mã thực thi, script, cấu hình và metadata. Trước khi phát hành:
+Artifacts can contain executable code, scripts, configuration, and metadata. Before releasing:
 
-- Không đưa password, token, private key hoặc file credential vào archive.
-- Không đóng gói cấu hình local như endpoint development hoặc đường dẫn workspace.
-- Không đưa log chứa dữ liệu nhạy cảm vào gói.
-- Kiểm tra dependency và license theo chính sách của tổ chức.
-- Hạn chế quyền ghi vào thư mục artifact đã phát hành.
-- Không ghi đè artifact version đã phân phối.
-- Xác minh chữ ký khi yêu cầu tính xác thực nguồn gốc.
-- Chỉ giải nén gói tin cậy vào thư mục kiểm tra được kiểm soát.
+- Do not include passwords, tokens, private keys, or credential files in archives.
+- Do not package local settings such as development endpoints or workspace paths.
+- Do not include logs containing sensitive data in the package.
+- Check dependencies and licenses against organizational policy.
+- Restrict write permissions on published artifact directories.
+- Never overwrite distributed artifact versions.
+- Verify signatures when origin authenticity is required.
+- Extract only trusted packages into controlled verification directories.
 
-Checksum bảo vệ tính toàn vẹn khi so sánh với digest tin cậy; chữ ký số hoặc cơ chế provenance mới giúp xác minh nguồn gốc theo mô hình khóa và trust của tổ chức. Không coi hai cơ chế này là thay thế cho nhau.
+Checksums protect integrity when compared against a trusted digest; digital signatures or provenance mechanisms verify origin under the organization's key and trust model. Do not treat the two mechanisms as interchangeable.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Build thành công nhưng không có file phát hành | Target package chưa được gọi hoặc output path sai | Kiểm tra dependency target và dist.file |
-| Artifact rỗng hoặc nhỏ bất thường | Staging không có nội dung hoặc fileset sai | Kiểm tra thư mục staging và danh sách file |
-| ZIP tạo được nhưng thiếu module | Include trong fileset không khớp tên hoặc module chưa build | Kiểm tra nội dung archive và target dependency |
-| Checksum thay đổi sau upload | Tệp bị hỏng, bị thay thế hoặc repository lưu sai artifact | Tải lại đúng version và so sánh digest |
-| Checksum hai đầu khớp nhưng nguồn gốc chưa rõ | Digest được lấy từ cùng nguồn không tin cậy | Xác minh chữ ký hoặc lấy digest qua kênh tin cậy |
-| Smoke test chạy được trên workspace nhưng package lỗi | Test dùng classpath build thay vì artifact đã giải nén | Chạy test từ bản package hoặc bản nhận |
-| Artifact có version sai | Property version mặc định hoặc pipeline truyền nhầm | Yêu cầu version rõ ràng và kiểm tra metadata |
-| Bản phát hành bị ghi đè | Repository hoặc script cho phép upload cùng tên/version | Dùng version bất biến và chính sách không overwrite |
-| Báo cáo không còn sau khi job thất bại | Pipeline chỉ lưu artifact khi thành công | Cấu hình lưu log/báo cáo cả khi thất bại |
-| Archive có file thừa hoặc secret | Fileset đóng gói quá rộng hoặc staging chưa được làm sạch | Dùng include rõ ràng, dọn staging và kiểm tra nội dung |
-| Ant báo thiếu file khi validation chạy | Target kiểm tra chạy trước target tạo file | Sắp xếp dependency để build đầu vào trước rồi mới kiểm tra |
-| Bản nhận không đúng artifact vừa build | Dùng URL alias hoặc version không cố định | Tải bằng tọa độ/version chính xác và so sánh checksum |
+| Build succeeds but no release file exists | `package` target not invoked or wrong output path | Check target dependencies and `dist.file` |
+| Artifact is empty or unusually small | Staging lacks contents or wrong fileset | Check staging directory and file list |
+| ZIP created but missing module | Fileset include name mismatch or module unbuilt | Check archive contents and target dependencies |
+| Checksum changes after upload | File corrupted, replaced, or repository stored wrong artifact | Re-download exact version and compare digest |
+| Both checksums match but origin unclear | Digest retrieved from same untrusted source | Verify signature or fetch digest via trusted channel |
+| Smoke test passes on workspace but package fails | Test uses build classpath instead of extracted artifact | Run tests against packaged or received copy |
+| Artifact has wrong version | Default version property or pipeline passed wrong value | Require explicit version and check metadata |
+| Release overwritten | Repository or script allows uploading same name/version | Use immutable versions and no-overwrite policy |
+| Reports missing after job fails | Pipeline only archives artifacts on success | Configure log/report archival even on failure |
+| Archive contains extra files or secrets | Fileset too broad or staging not cleaned | Use explicit includes, clean staging, and inspect contents |
+| Ant reports missing file when validation runs | Check target runs before file-creating target | Order dependencies to build inputs before validating |
+| Received copy is not the newly built artifact | Used alias URL or unpinned version | Download by exact coordinates/version and compare checksum |
 
-## 15. Checklist release gate và xác minh sau phân phối
+## 15. Release Gate and Post-Distribution Verification Checklist
 
-**Trước phát hành**
+**Pre-release**
 
-- [ ] Version phát hành được cung cấp và xác thực.
-- [ ] JDK, Ant và dependency đúng phiên bản đã quy định.
-- [ ] Các tệp cấu hình và tài liệu bắt buộc tồn tại.
-- [ ] Compile hoàn tất thành công.
-- [ ] Unit test và các test bắt buộc đạt.
-- [ ] Checkstyle/static analysis đạt theo chính sách.
-- [ ] Không có secret hoặc file local trong staging.
-- [ ] Artifact có tên, loại và kích thước hợp lệ.
-- [ ] Archive chứa đủ module, resource và metadata.
-- [ ] Checksum được tạo và lưu cùng metadata phát hành.
+- [ ] Release version supplied and validated.
+- [ ] JDK, Ant, and dependencies match specified versions.
+- [ ] Required configuration files and documentation exist.
+- [ ] Compilation completes successfully.
+- [ ] Unit tests and required tests pass.
+- [ ] Checkstyle/static analysis passes per policy.
+- [ ] No secrets or local files in staging.
+- [ ] Artifact has valid name, type, and size.
+- [ ] Archive contains all modules, resources, and metadata.
+- [ ] Checksum generated and stored with release metadata.
 
-**Sau phân phối**
+**Post-distribution**
 
-- [ ] Đã lấy đúng artifact version từ vị trí nhận.
-- [ ] Bản nhận tồn tại và không rỗng.
-- [ ] SHA-256 của bản nhận khớp digest đã được phê duyệt.
-- [ ] Archive mở được và cấu trúc đúng.
-- [ ] Manifest, descriptor và danh sách module đúng.
-- [ ] Chữ ký số đã được xác minh nếu quy trình yêu cầu.
-- [ ] Smoke test hoặc deployment verification đạt.
-- [ ] Log, checksum và metadata được lưu để truy vết.
-- [ ] Artifact version đã phát hành không bị ghi đè.
+- [ ] Exact artifact version retrieved from receiving location.
+- [ ] Received copy exists and is non-empty.
+- [ ] SHA-256 of received copy matches approved digest.
+- [ ] Archive opens cleanly and structure is valid.
+- [ ] Manifest, descriptors, and module list are correct.
+- [ ] Digital signature verified if required by workflow.
+- [ ] Smoke test or deployment verification passes.
+- [ ] Logs, checksums, and metadata saved for traceability.
+- [ ] Published artifact version has not been overwritten.
 
-## 16. Nguyên tắc duy trì
+## 16. Maintenance Principles
 
-- Tách rõ build successful, release-ready và distributed-and-verified.
-- Đặt release gate trước bước package hoặc publish.
-- Dùng `available`, `condition` và `fail` để biến điều kiện bắt buộc thành kiểm tra thực thi được.
-- Kiểm tra cấu trúc archive bằng cách đọc hoặc giải nén vào thư mục xác minh riêng.
-- Tạo checksum sau khi artifact hoàn tất và so sánh lại trên bản nhận.
-- Hiểu rằng checksum xác nhận tính toàn vẹn, còn chữ ký xác nhận nguồn gốc theo trust model.
-- Chạy smoke test trên artifact đã đóng gói hoặc bản đã tải về.
-- Dùng version bất biến và tránh ghi đè bản phát hành.
-- Lưu log, checksum, metadata và kết quả xác minh cho mỗi release.
-- Giữ bí mật ngoài artifact, log và build file.
+- Clearly distinguish build successful, release-ready, and distributed-and-verified.
+- Place release gates before package or publish steps.
+- Use `available`, `condition`, and `fail` to turn mandatory conditions into executable checks.
+- Inspect archive structure by reading or extracting into a dedicated verification directory.
+- Generate checksums after the artifact is finalized and re-compare on the received copy.
+- Understand that checksums verify integrity, while signatures verify origin under a trust model.
+- Run smoke tests on the packaged artifact or downloaded copy.
+- Use immutable versions and avoid overwriting releases.
+- Store logs, checksums, metadata, and verification results for each release.
+- Keep secrets out of artifacts, logs, and build files.
 
-Một quy trình phát hành đáng tin cậy không dừng ở thời điểm Ant tạo được file ZIP hoặc EAR. Artifact cần vượt qua các release gate, được kiểm tra nội dung, được phân phối theo version xác định và được xác minh lại tại nơi nhận. Khi những bước này được biểu diễn thành target rõ ràng, nhóm có bằng chứng tốt hơn để biết chính xác gói nào đã được phát hành và gói đó có còn nguyên vẹn sau khi phân phối hay không.
-
+A reliable release workflow does not end the moment Ant produces a ZIP or EAR file. The artifact must pass release gates, have its contents inspected, be distributed under a specific version, and be re-verified at the destination. When these steps are expressed as clear targets, the team has stronger evidence of exactly which package was released and whether it remained intact after distribution.

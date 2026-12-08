@@ -1,84 +1,84 @@
-# Thiết kế khóa theo thực thể, quan hệ và mẫu truy cập
+# Key Design by Entity, Relationship, and Access Pattern
 
-Redis lưu dữ liệu theo **khóa (key)**, nhưng cách thiết kế khóa ảnh hưởng trực tiếp đến những lệnh ứng dụng phải gọi, số lần truy cập qua mạng, bộ nhớ sử dụng, khả năng mở rộng và tính nhất quán. Khi làm việc với Redis, không nên bắt đầu bằng câu hỏi “có những bảng nào để chuyển sang key?” mà nên hỏi **ứng dụng đọc và ghi dữ liệu theo cách nào**.
+Redis stores data by **key**, but how keys are designed directly determines which commands the application must call, the number of network round-trips, memory usage, scalability, and consistency. When working with Redis, do not start by asking "what tables do we have to convert into keys?"—ask **how the application reads and writes data**.
 
-Ví dụ, một nền tảng học trực tuyến cần đọc thông tin khóa học theo ID, kiểm tra học viên đã đăng ký hay chưa, lấy danh sách khóa học của một học viên, hiển thị bảng xếp hạng và cache thông tin khóa học. Mỗi yêu cầu có thể phù hợp với một khóa và một cấu trúc dữ liệu khác nhau. Redis hỗ trợ String, Hash, List, Set, Sorted Set và Streams; TTL giúp quản lý vòng đời dữ liệu. Thiết kế đúng cũng cần tính đến persistence, thao tác đồng thời, replication, Redis Cluster và cách Java client truy cập.
+For example, an online learning platform needs to read course info by ID, check whether a student is enrolled, retrieve a student's course list, display a leaderboard, and cache course details. Each requirement may suit a different key and data structure. Redis supports String, Hash, List, Set, Sorted Set, and Streams; TTL helps manage data lifecycles. Proper design must also account for persistence, concurrent operations, replication, Redis Cluster, and how the Java client accesses data.
 
-Bài học thuộc chương **Thiết kế khóa** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Chúng ta sẽ thiết kế một mô hình Redis nhỏ nhưng có thể mở rộng, trong đó **thực thể**, **quan hệ giữa thực thể** và **mẫu truy cập** là ba yếu tố quyết định.
+This lesson belongs to the **Key Design** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. We will design a small yet scalable Redis model in which **entities**, **relationships between entities**, and **access patterns** are the three deciding factors.
 
-## 1. Bắt đầu từ mẫu truy cập, không phải tên bảng
+## 1. Start from Access Patterns, Not Table Names
 
-Giả sử hệ thống có các thực thể `Course` (khóa học), `Student` (học viên), `Enrollment` (đăng ký học) và `Lesson` (bài học). Trước khi tạo khóa Redis, hãy liệt kê các truy vấn và cập nhật thật sự cần phục vụ.
+Suppose the system has `Course`, `Student`, `Enrollment`, and `Lesson` entities. Before creating Redis keys, list the actual queries and updates that must be served.
 
-| Mã | Nhu cầu của ứng dụng | Thao tác cần tối ưu | Cấu trúc Redis gợi ý |
+| Code | Application Need | Operation to Optimize | Suggested Redis Structure |
 | --- | --- | --- | --- |
-| Q1 | Xem thông tin khóa học theo ID | Đọc vài thuộc tính hoặc toàn bộ dữ liệu của một thực thể | Hash hoặc String chứa dữ liệu serialize |
-| Q2 | Kiểm tra học viên 7 đã đăng ký khóa 42 chưa | Kiểm tra thành viên, không cần quét danh sách | Set của những học viên thuộc khóa học |
-| Q3 | Liệt kê các khóa học của học viên 7 | Truy vấn quan hệ theo chiều ngược lại | Set hoặc Sorted Set của những khóa học thuộc học viên |
-| Q4 | Lấy 10 học viên có điểm cao nhất của khóa 42 | Truy vấn có thứ tự theo điểm | Sorted Set |
-| Q5 | Tăng số lượt xem bài học 100 | Ghi đồng thời từ nhiều Java instance | String dạng số với `INCR` |
-| Q6 | Trả lại trang thông tin khóa học thường được đọc | Cache có thể hết hạn và nạp lại | String với TTL |
-| Q7 | Lấy những khóa học đã xuất bản thuộc chủ đề Redis | Lọc theo thuộc tính không phải khóa chính | Set chỉ mục phụ hoặc truy vấn tại database nguồn |
+| Q1 | View course details by ID | Read a few attributes or all data of an entity | Hash or String containing serialized data |
+| Q2 | Check whether student 7 is enrolled in course 42 | Membership check without scanning a list | Set of students belonging to the course |
+| Q3 | List courses taken by student 7 | Query the reverse relationship | Set or Sorted Set of courses belonging to the student |
+| Q4 | Get the top 10 highest-scoring students in course 42 | Ordered query by score | Sorted Set |
+| Q5 | Increment view count for lesson 100 | Concurrent writes from multiple Java instances | Numeric String with `INCR` |
+| Q6 | Return a frequently read course info page | Expirable and reloadable cache | String with TTL |
+| Q7 | Get published courses under the Redis topic | Filter by a non-primary-key attribute | Secondary index Set or query the source database |
 
-Với từng truy vấn, cần bổ sung bốn thông tin: **tần suất đọc/ghi**, **số lượng phần tử dự kiến**, **mức dữ liệu cũ được phép** và **độ trễ mục tiêu**. Ví dụ, “kiểm tra đăng ký” được gọi ở mỗi lần mở bài học có thể đòi hỏi một thao tác tra cứu thành viên nhanh. Nhưng “liệt kê tất cả đăng ký trong năm” có thể là tác vụ báo cáo phù hợp hơn với cơ sở dữ liệu quan hệ.
+For each query, add four pieces of information: **read/write frequency**, **expected element count**, **acceptable staleness**, and **target latency**. For example, "check enrollment" called every time a lesson opens may require a fast membership lookup. By contrast, "list all enrollments for the year" may be a reporting task better suited to a relational database.
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu nghiệp vụ] --> B[Mẫu đọc và ghi]
-    B --> C{Đọc theo khóa hay điều kiện?}
-    C -->|Theo ID| D[Hash / String]
-    C -->|Quan hệ thành viên| E[Set]
-    C -->|Có xếp thứ tự / điểm| F[Sorted Set]
-    C -->|Lọc tùy ý, JOIN phức tạp| G[Database nguồn hoặc chỉ mục chuyên biệt]
-    D --> H[Thiết kế key, TTL, cập nhật và giám sát]
+    A[Business Requirement] --> B[Read and Write Patterns]
+    B --> C{Read by key or condition?}
+    C -->|By ID| D[Hash / String]
+    C -->|Membership relationship| E[Set]
+    C -->|Ordered / scored| F[Sorted Set]
+    C -->|Arbitrary filtering, complex JOIN| G[Source database or dedicated index]
+    D --> H[Design key, TTL, updates, and monitoring]
     E --> H
     F --> H
     G --> H
 ```
 
-Mô hình này hướng dẫn lựa chọn ban đầu; một nghiệp vụ có thể dùng nhiều cấu trúc song song. Redis không tự tạo khóa ngoại, chỉ mục quan hệ hay bảo đảm tất cả khóa đại diện cho cùng một thực thể luôn đồng bộ.
+This model guides the initial choice; a single business feature can use multiple structures in parallel. Redis does not automatically create foreign keys, relational indexes, or guarantee that all keys representing the same entity stay in sync.
 
-## 2. Xây quy ước tên khóa nhất quán
+## 2. Build a Consistent Key Naming Convention
 
-Redis không có cây thư mục dữ liệu. Dấu hai chấm `:` trong tên khóa chỉ là **quy ước do ứng dụng đặt ra**, giúp phân biệt loại dữ liệu, môi trường và chủ sở hữu. Ví dụ:
+Redis has no data directory tree. Colons `:` in key names are purely an **application-defined convention** that helps distinguish data type, environment, and owner. For example:
 
 ```text
 edu:v1:tenant:acme:course:42:meta
-│   │  │      │    │      │  └─ mục đích: metadata
-│   │  │      │    │      └──── ID thực thể
-│   │  │      │    └─────────── loại thực thể
+│   │  │      │    │      │  └─ purpose: metadata
+│   │  │      │    │      └──── entity ID
+│   │  │      │    └─────────── entity type
 │   │  │      └──────────────── tenant
-│   │  └─────────────────────── phạm vi tenant
-│   └────────────────────────── phiên bản quy ước key
-└────────────────────────────── tên hệ thống
+│   │  └─────────────────────── tenant scope
+│   └────────────────────────── key convention version
+└────────────────────────────── system name
 ```
 
-Các khóa mẫu dùng xuyên suốt bài:
+Sample keys used throughout this lesson:
 
-| Tên khóa | Vai trò | Kiểu Redis |
+| Key Name | Role | Redis Type |
 | --- | --- | --- |
-| `edu:v1:tenant:acme:course:42:meta` | Thuộc tính khóa học 42 | Hash |
-| `edu:v1:tenant:acme:course:42:members` | Những học viên thuộc khóa 42 | Set |
-| `edu:v1:tenant:acme:student:7:courses` | Những khóa học của học viên 7 | Set |
-| `edu:v1:tenant:acme:course:42:leaderboard` | Bảng xếp hạng của khóa 42 | Sorted Set |
-| `edu:v1:tenant:acme:lesson:100:views` | Bộ đếm lượt xem bài 100 | String |
-| `edu:v1:tenant:acme:cache:course:42` | Bản cache trả về cho API | String có TTL |
-| `edu:v1:tenant:acme:index:courses:published` | ID các khóa học đã xuất bản | Set |
+| `edu:v1:tenant:acme:course:42:meta` | Attributes of course 42 | Hash |
+| `edu:v1:tenant:acme:course:42:members` | Students in course 42 | Set |
+| `edu:v1:tenant:acme:student:7:courses` | Courses of student 7 | Set |
+| `edu:v1:tenant:acme:course:42:leaderboard` | Leaderboard of course 42 | Sorted Set |
+| `edu:v1:tenant:acme:lesson:100:views` | View counter for lesson 100 | String |
+| `edu:v1:tenant:acme:cache:course:42` | Cached API response | String with TTL |
+| `edu:v1:tenant:acme:index:courses:published` | IDs of published courses | Set |
 
-Một quy ước tốt thường có các tính chất sau:
+A good convention typically has the following properties:
 
-1. **Ổn định:** đổi tên hiển thị khóa học không làm đổi key nếu ID vẫn là 42. Dùng ID bất biến khi có thể.
-2. **Có phạm vi:** tách môi trường, ứng dụng hoặc tenant để tránh hai module viết nhầm vào cùng khóa.
-3. **Có mục đích:** hậu tố `:meta`, `:members`, `:views` làm rõ cấu trúc và cách sử dụng.
-4. **Có phiên bản khi cần di trú:** `v1` giúp phân biệt hai cách mã hóa khác nhau trong giai đoạn chuyển đổi; nó không phải yêu cầu bắt buộc cho mọi hệ thống.
-5. **Không tiết lộ dữ liệu nhạy cảm:** tránh nhúng email, số điện thoại, token phiên, mật khẩu hoặc thông tin cá nhân trực tiếp vào tên khóa. Tên khóa có thể xuất hiện trong log và công cụ giám sát.
-6. **Có giới hạn độ dài:** tên khóa quá dài tiêu tốn RAM và băng thông. Giá trị do người dùng nhập cần được chuẩn hóa, kiểm soát độ dài hoặc chuyển sang ID/hash ổn định trước khi ghép vào key.
+1. **Stable:** renaming a course's display title does not change the key if its ID remains 42. Use immutable IDs whenever possible.
+2. **Scoped:** separate environments, applications, or tenants to prevent two modules from accidentally writing to the same key.
+3. **Purposeful:** suffixes like `:meta`, `:members`, `:views` clarify structure and usage.
+4. **Versioned when migration is needed:** `v1` helps distinguish two different encodings during a transition period; it is not mandatory for every system.
+5. **No sensitive data exposure:** avoid embedding emails, phone numbers, session tokens, passwords, or personal information directly in key names. Key names can appear in logs and monitoring tools.
+6. **Length-bounded:** overly long key names waste RAM and bandwidth. User-supplied values should be normalized, length-checked, or mapped to a stable ID/hash before assembling keys.
 
-Đừng giả định chỉ vì một khóa có `tenant:acme` mà Redis tự chặn tenant khác đọc nó. Phân tách tenant và cấp quyền truy cập là trách nhiệm của kiến trúc ứng dụng, ACL, kết nối và quy trình vận hành.
+Do not assume that merely having `tenant:acme` in a key makes Redis automatically block other tenants from reading it. Tenant isolation and access control are responsibilities of application architecture, ACLs, connections, and operational procedures.
 
-## 3. Biểu diễn thực thể bằng Hash hay String?
+## 3. Represent an Entity with a Hash or a String?
 
-Với Q1, thông tin khóa học có thể được lưu thành một Hash:
+For Q1, course information can be stored as a Hash:
 
 ```redis
 HSET edu:v1:tenant:acme:course:42:meta title "Redis Foundations" level "beginner" status "published" owner_id "9"
@@ -87,38 +87,38 @@ HMGET edu:v1:tenant:acme:course:42:meta title status
 HGETALL edu:v1:tenant:acme:course:42:meta
 ```
 
-Hash cho phép cập nhật một field mà không phải ghi lại toàn bộ dữ liệu:
+Hash allows updating a single field without rewriting all data:
 
 ```redis
 HSET edu:v1:tenant:acme:course:42:meta title "Redis in Practice"
 HGET edu:v1:tenant:acme:course:42:meta title
 ```
 
-Nếu ứng dụng chỉ đọc và ghi toàn bộ một DTO đã serialize, String chứa JSON có thể đơn giản hơn:
+If the application only reads and writes an entire serialized DTO, a String holding JSON may be simpler:
 
 ```redis
 SET edu:v1:tenant:acme:cache:course:42 "{\"id\":42,\"title\":\"Redis in Practice\",\"status\":\"published\"}" EX 300
 GET edu:v1:tenant:acme:cache:course:42
 ```
 
-| Tiêu chí | Hash | String chứa JSON |
+| Criterion | Hash | String Containing JSON |
 | --- | --- | --- |
-| Truy cập một thuộc tính | `HGET` trực tiếp | Thông thường phải lấy chuỗi rồi giải mã JSON ở client |
-| Cập nhật một thuộc tính | `HSET` | Thường phải đọc, sửa JSON rồi ghi lại; có thể tạo race |
-| Lấy toàn bộ đối tượng | `HGETALL` hoặc chọn field bằng `HMGET` | `GET` một giá trị rồi deserialize |
-| Quản lý schema | Ứng dụng quy định tên và ý nghĩa field | Ứng dụng quy định schema JSON |
-| Bộ nhớ/hiệu năng | Phụ thuộc số field, kích thước và cách Redis mã hóa Hash | Phụ thuộc kích thước payload và tần suất thay đổi |
-| TTL thông dụng | TTL trên khóa; tính năng TTL theo field Hash phụ thuộc phiên bản Redis | TTL trên khóa String |
+| Accessing one attribute | Direct `HGET` | Typically must fetch the whole string and parse JSON on the client |
+| Updating one attribute | `HSET` | Typically must read, modify JSON, and write back; can introduce races |
+| Fetching the whole object | `HGETALL` or select fields via `HMGET` | `GET` one value then deserialize |
+| Schema management | Application defines field names and semantics | Application defines JSON schema |
+| Memory/performance | Depends on field count, sizes, and how Redis encodes the Hash | Depends on payload size and mutation frequency |
+| Common TTL | Key-level TTL; Hash field-level TTL depends on Redis version | Key-level TTL on String |
 
-Không có câu trả lời “Hash luôn nhanh hơn JSON”. Một Hash có hàng nghìn field và lệnh `HGETALL` thường xuyên có thể rất tốn băng thông; một String JSON lớn sửa nhiều lần cũng có chi phí serialize và truyền dữ liệu. Chọn theo số field cần đọc, mẫu cập nhật, kích thước dữ liệu và kết quả đo thực tế.
+There is no universal "Hash is always faster than JSON" answer. A Hash with thousands of fields and frequent `HGETALL` calls can be very bandwidth-heavy; a large JSON String modified repeatedly also incurs serialization and transfer overhead. Choose based on how many fields are read, update patterns, data sizes, and actual benchmarks.
 
-**Một thực thể có thể tương ứng với nhiều khóa**: metadata ở Hash, thành viên ở Set và điểm ở Sorted Set. Đổi lại, khi xóa thực thể phải xác định các khóa liên quan và chính sách dọn dữ liệu.
+**One entity can correspond to multiple keys**: metadata in a Hash, members in a Set, and scores in a Sorted Set. Conversely, deleting the entity requires identifying all related keys and establishing a cleanup policy.
 
-## 4. Biểu diễn quan hệ một–nhiều và nhiều–nhiều
+## 4. Representing One-to-Many and Many-to-Many Relationships
 
-Trong cơ sở dữ liệu quan hệ, bảng `enrollments(student_id, course_id)` có thể dùng để truy vấn đăng ký. Với Redis, hai câu hỏi “ai thuộc khóa học 42?” và “học viên 7 tham gia những khóa nào?” có thể cần **hai hướng tra cứu**.
+In a relational database, an `enrollments(student_id, course_id)` table can serve enrollment queries. In Redis, the two questions "who belongs to course 42?" and "which courses is student 7 enrolled in?" may require **two lookup directions**.
 
-### Quan hệ khóa học → học viên
+### Course → Students Relationship
 
 ```redis
 SADD edu:v1:tenant:acme:course:42:members student:7 student:8
@@ -126,9 +126,9 @@ SISMEMBER edu:v1:tenant:acme:course:42:members student:7
 SCARD edu:v1:tenant:acme:course:42:members
 ```
 
-`SISMEMBER` trả về `1` nếu học viên 7 thuộc Set, `0` nếu không. `SCARD` trả số thành viên. Set loại bỏ phần tử trùng, phù hợp với quan hệ “đã đăng ký hay chưa”, nhưng không lưu thứ tự đăng ký.
+`SISMEMBER` returns `1` if student 7 belongs to the Set, `0` otherwise. `SCARD` returns the member count. Sets deduplicate elements, which fits an "enrolled or not" relationship, though they do not store enrollment order.
 
-### Quan hệ học viên → khóa học
+### Student → Courses Relationship
 
 ```redis
 SADD edu:v1:tenant:acme:student:7:courses course:42
@@ -136,32 +136,32 @@ SADD edu:v1:tenant:acme:student:8:courses course:42
 SMEMBERS edu:v1:tenant:acme:student:7:courses
 ```
 
-`SMEMBERS` phù hợp khi số phần tử nhỏ và có giới hạn. Với tập rất lớn, nên dùng `SSCAN` để duyệt tăng dần hoặc thiết kế một cơ chế phân trang có thứ tự bằng Sorted Set/database. `SSCAN` không cung cấp phân trang ổn định theo trang số khi có cập nhật đồng thời.
+`SMEMBERS` is suitable when the element count is small and bounded. For very large sets, use `SSCAN` for incremental iteration or design an ordered pagination scheme with a Sorted Set or database. `SSCAN` does not provide stable page-number pagination under concurrent updates.
 
 ```mermaid
 flowchart LR
-    C[course:42:members / Set] -->|student:7| S1[Học viên 7]
-    C -->|student:8| S2[Học viên 8]
+    C[course:42:members / Set] -->|student:7| S1[Student 7]
+    C -->|student:8| S2[Student 8]
     S1 -->|course:42| R[student:7:courses / Set]
 ```
 
-Hai Set là **hai bản biểu diễn của cùng quan hệ**, do đó phải cập nhật và đối soát. Redis không tự duy trì chỉ mục đảo như database quan hệ. Khi học viên 7 rời khóa 42, cần bỏ `student:7` khỏi Set của khóa và `course:42` khỏi Set của học viên.
+The two Sets are **two representations of the same relationship**, so both must be updated and reconciled. Redis does not maintain inverted indexes automatically like a relational database. When student 7 leaves course 42, you must remove `student:7` from the course's Set and `course:42` from the student's Set.
 
-### Khi quan hệ còn có thuộc tính riêng
+### When the Relationship Has Its Own Attributes
 
-Một bản đăng ký có thể có thời điểm, trạng thái thanh toán, tiến độ và kết quả thi. Chỉ lưu thành viên trong Set là không đủ để mô tả toàn bộ quan hệ. Có thể đặt thêm:
+An enrollment record might have a timestamp, payment status, progress, and exam results. Storing membership in a Set alone is not enough to describe the whole relationship. You can add:
 
 ```text
 edu:v1:tenant:acme:enrollment:42:7:meta
 ```
 
-với một Hash chứa `enrolled_at`, `progress` và các thuộc tính khác, nếu mẫu truy cập theo cặp ID là ổn định. Tuy nhiên, điều này tăng số khóa và rủi ro cập nhật thiếu một phía. Nếu dữ liệu là hồ sơ đăng ký chính thức có giao dịch/ràng buộc mạnh, RDBMS thường nên giữ bản ghi có thẩm quyền, còn các Set của Redis đóng vai trò chỉ mục đọc nhanh có thể xây dựng lại.
+with a Hash containing `enrolled_at`, `progress`, and other attributes, provided the ID-pair access pattern is stable. However, this increases the key count and the risk of partial updates. If the data is an authoritative enrollment record requiring strong transactions/constraints, an RDBMS should typically hold the source of truth while Redis Sets serve as fast, rebuildable read indexes.
 
-## 5. Chọn Set, Sorted Set và chỉ mục phụ theo truy vấn
+## 5. Choosing Sets, Sorted Sets, and Secondary Indexes by Query
 
-### Khi cần thứ tự: dùng Sorted Set
+### When Order Is Needed: Use a Sorted Set
 
-Q4 cần lấy học viên có điểm cao nhất. Sorted Set lưu mỗi member duy nhất với một score:
+Q4 needs the highest-scoring students. A Sorted Set stores each unique member with a score:
 
 ```redis
 ZADD edu:v1:tenant:acme:course:42:leaderboard 95 student:7 80 student:8
@@ -170,13 +170,13 @@ ZSCORE edu:v1:tenant:acme:course:42:leaderboard student:7
 ZREVRANK edu:v1:tenant:acme:course:42:leaderboard student:7
 ```
 
-`ZREVRANGE 0 9` trả tối đa 10 thành viên theo điểm giảm dần. `ZREVRANK` trả thứ hạng **đánh số từ 0** theo thứ tự giảm dần, hoặc nil nếu member không tồn tại. Với thứ hạng phụ thuộc điểm và thường xuyên cập nhật, Sorted Set giúp tránh việc ứng dụng phải đọc hết thành viên rồi tự sắp xếp.
+`ZREVRANGE 0 9` returns up to 10 members in descending score order. `ZREVRANK` returns the **0-based** rank in descending order, or nil if the member does not exist. For score-based rankings that update frequently, Sorted Sets avoid having the application read all members and sort them itself.
 
-Nếu muốn liệt kê các khóa học của học viên **theo thời điểm đăng ký**, một Sorted Set với member là `course:42` và score là timestamp có thể phù hợp hơn Set. Nhưng nếu chỉ cần kiểm tra thành viên, Set có mô hình đơn giản hơn. Chọn đúng cấu trúc theo **thao tác**, không dựa vào tên “danh sách” trong nghiệp vụ.
+If you want to list a student's courses **by enrollment time**, a Sorted Set with `course:42` as the member and a timestamp as the score may fit better than a Set. However, if you only need membership checks, a Set has a simpler model. Choose the structure by **operation**, not by the word "list" in the business description.
 
-### Khi cần lọc theo trạng thái/chủ đề: chỉ mục phụ có chủ đích
+### When Filtering by Status/Topic: Intentional Secondary Indexes
 
-Redis không tự lập chỉ mục cho mọi field trong Hash. Nếu cần Q7, ứng dụng có thể duy trì các Set chứa ID:
+Redis does not automatically index every field in a Hash. To support Q7, the application can maintain Sets of IDs:
 
 ```redis
 SADD edu:v1:tenant:acme:index:courses:published 42 43
@@ -184,23 +184,23 @@ SADD edu:v1:tenant:acme:index:courses:topic:redis 42
 SINTER edu:v1:tenant:acme:index:courses:published edu:v1:tenant:acme:index:courses:topic:redis
 ```
 
-Kết quả `SINTER` trong ví dụ là ID `42`. Tuy nhiên, nếu trạng thái của khóa 42 chuyển từ `published` sang `draft` thì **cả Hash metadata lẫn Set chỉ mục** cần cập nhật. Nếu Set chỉ mục bị bỏ quên, truy vấn trả về kết quả sai. Với tập lớn, phép giao Set có thể tốn CPU và trả rất nhiều phần tử; không nên tự động coi Redis là công cụ tìm kiếm điều kiện tổng quát.
+The `SINTER` result in the example is ID `42`. However, if course 42's status transitions from `published` to `draft`, **both the metadata Hash and the index Set** must be updated. If the index Set is forgotten, queries return wrong results. On large sets, Set intersection can be CPU-intensive and return many elements; do not treat Redis as a general-purpose ad-hoc query engine.
 
-Khi cần lọc linh hoạt theo nhiều thuộc tính, phân trang ổn định, truy vấn quan hệ hoặc tổng hợp báo cáo, hãy xem xét truy vấn tại database nguồn hoặc một hệ thống tìm kiếm/chỉ mục phù hợp. Tránh tạo hàng chục chỉ mục thủ công nếu không có truy vấn thực tế cần dùng đến chúng.
+When you need flexible multi-attribute filtering, stable pagination, relational queries, or reporting aggregations, consider querying the source database or a dedicated search/indexing system. Avoid creating dozens of manual indexes if no real query relies on them.
 
-## 6. Thiết kế vòng đời khóa và TTL theo bản chất dữ liệu
+## 6. Designing Key Lifecycles and TTLs by Data Nature
 
-TTL không phải tham số mặc định “mỗi khóa đều nên có”. Thời hạn sống phải phù hợp với ý nghĩa của dữ liệu và khả năng tái tạo:
+TTL is not a default parameter that "every key should have." Expiration must match the data's semantics and reconstructibility:
 
-| Nhóm dữ liệu | Ví dụ | TTL gợi ý ở mức nguyên tắc | Khi khóa biến mất |
+| Data Category | Example | Suggested TTL Principle | When the Key Disappears |
 | --- | --- | --- | --- |
-| Bản cache có nguồn | `cache:course:42` | Có TTL dựa trên độ tươi cần thiết; ví dụ 300 giây để thử nghiệm | Đọc lại database và nạp cache |
-| Trạng thái tạm | Session hoặc khóa chống yêu cầu trùng | Có TTL theo thời hạn nghiệp vụ và bảo mật | Xử lý phiên hết hạn hoặc yêu cầu lại |
-| Metadata nguồn lưu trong Redis | `course:42:meta` nếu Redis là kho chính | Thường không đặt TTL tùy tiện | Có thể làm mất dữ liệu nghiệp vụ |
-| Quan hệ/chỉ mục phụ | `course:42:members`, `index:courses:published` | Thường sống theo vòng đời đối tượng và quy trình đồng bộ | Query bị sai/thiếu nếu chỉ mục hết hạn độc lập |
-| Bảng xếp hạng theo mùa | `leaderboard:season:2026` | Có kế hoạch chốt mùa, lưu trữ và dọn | Phải biết kết quả đã được chuyển vào nguồn lưu dài hạn chưa |
+| Source-backed cache | `cache:course:42` | Set TTL based on required freshness; e.g., 300s for testing | Re-read database and populate cache |
+| Temporary state | Session or deduplication lock | Set TTL per business and security lifetime | Handle expired session or retry request |
+| Source metadata in Redis | `course:42:meta` if Redis is primary store | Typically do not set arbitrary TTLs | May cause business data loss |
+| Relationships/secondary indexes | `course:42:members`, `index:courses:published` | Typically live with the entity lifecycle and sync workflow | Queries become wrong/incomplete if indexes expire independently |
+| Seasonal leaderboard | `leaderboard:season:2026` | Plan season closeout, archival, and cleanup | Must know whether results were persisted to long-term storage |
 
-Ví dụ với cache:
+Cache example:
 
 ```redis
 SET edu:v1:tenant:acme:cache:course:42 "{\"id\":42,\"title\":\"Redis in Practice\"}" EX 300
@@ -209,31 +209,31 @@ PERSIST edu:v1:tenant:acme:cache:course:42
 TTL edu:v1:tenant:acme:cache:course:42
 ```
 
-Sau `PERSIST`, nếu khóa vẫn tồn tại thì `TTL` trả về `-1`: không còn hạn hết hạn. Lệnh này chỉ để minh họa; trong đường cache thực tế, bỏ TTL mà không có chính sách invalidation có thể khiến bản cache cũ tồn tại quá lâu.
+After `PERSIST`, if the key still exists, `TTL` returns `-1`: it no longer has an expiration. This command is for illustration; in real cache paths, removing TTL without an invalidation policy can leave stale cache entries around indefinitely.
 
-Hai trường hợp thường gây lỗi:
+Two common failure cases:
 
-1. **TTL không đồng bộ:** khóa metadata còn tồn tại nhưng Set chỉ mục đã hết hạn, khiến đối tượng không hiện trong danh sách dù tra cứu theo ID vẫn thấy.
-2. **Đặt TTL lại ngoài ý muốn:** một số thao tác ghi đè toàn bộ khóa (như `SET` thông thường) có thể loại bỏ TTL cũ nếu không dùng tùy chọn giữ TTL; trong khi các lệnh cập nhật field của Hash không tự động xóa TTL trên khóa.
+1. **Mismatched TTLs:** the metadata key still exists while the index Set has expired, causing an entity to disappear from lists even though direct ID lookup still finds it.
+2. **Unintentional TTL reset:** certain whole-key overwrite commands (such as a plain `SET`) can strip the previous TTL unless a TTL-preserving option is used, whereas Hash field update commands do not automatically clear the key's TTL.
 
-Ngoài expiration, Redis còn có **eviction** khi đạt ngưỡng `maxmemory` theo chính sách đã cấu hình. Một khóa chưa hết TTL vẫn có thể bị loại bỏ nếu policy cho phép; vì thế không dùng sự tồn tại của khóa cache làm bằng chứng dữ liệu nghiệp vụ chắc chắn còn.
+Beyond expiration, Redis also performs **eviction** when reaching `maxmemory` under the configured policy. A key whose TTL has not expired can still be evicted if the policy permits it; therefore, never rely on a cache key's presence as proof that business data is guaranteed to remain.
 
-## 7. Cập nhật nhiều khóa: tính nhất quán và thao tác đồng thời
+## 7. Multi-Key Updates: Consistency and Concurrency
 
-Việc biểu diễn một quan hệ theo hai chiều giúp truy vấn nhanh nhưng tạo ra bài toán **dual write**. Xét thao tác học viên 7 đăng ký khóa 42:
+Representing a relationship bidirectionally speeds up reads but introduces the **dual write** problem. Consider student 7 enrolling in course 42:
 
 ```text
-1. Ghi bản đăng ký vào database nghiệp vụ.
-2. Thêm student:7 vào course:42:members.
-3. Thêm course:42 vào student:7:courses.
-4. Làm mới hoặc vô hiệu hóa những cache liên quan.
+1. Write the enrollment record to the business database.
+2. Add student:7 to course:42:members.
+3. Add course:42 to student:7:courses.
+4. Refresh or invalidate related caches.
 ```
 
-Nếu bước 2 thành công nhưng bước 3 lỗi, hai phía Redis bất nhất. Nếu database đã commit nhưng Redis không cập nhật, Redis trả về chỉ mục cũ. Khi Redis chỉ là **bản sao/chỉ mục đọc nhanh**, một cách xử lý phù hợp là ghi database trước, phát sự kiện từ cơ chế đáng tin cậy như transactional outbox nếu cần, rồi cập nhật hoặc dựng lại các khóa Redis; định kỳ đối soát để sửa sai lệch.
+If step 2 succeeds and step 3 fails, the two sides in Redis become inconsistent. If the database commits but Redis fails to update, Redis serves stale indexes. When Redis serves strictly as a **replica/fast read index**, a sound approach is to write to the database first, emit events via a reliable mechanism such as a transactional outbox if needed, and then update or rebuild Redis keys; run periodic reconciliation to repair drift.
 
-### Redis có giúp gộp hai lệnh nguyên tử không?
+### Can Redis Combine Two Commands Atomically?
 
-Trong Redis **đơn node**, có thể dùng giao dịch Redis để thực thi các lệnh đã xếp hàng mà không bị lệnh của client khác xen giữa:
+In **single-node** Redis, you can use a Redis transaction to execute queued commands without other clients' commands interleaving:
 
 ```redis
 MULTI
@@ -242,47 +242,47 @@ SADD edu:v1:tenant:acme:student:7:courses course:42
 EXEC
 ```
 
-Nhưng `MULTI`/`EXEC` **không tự rollback các lệnh đã thành công khi một lệnh khác báo lỗi lúc thực thi**; nó cũng không tạo giao dịch phân tán với PostgreSQL/MySQL. Nếu ứng dụng cần kiểm tra điều kiện và cập nhật liên quan, có thể dùng `WATCH` để phối hợp lạc quan hoặc script/Redis Functions cho logic nguyên tử phù hợp.
+However, `MULTI`/`EXEC` **does not automatically roll back succeeded commands if another command fails at execution time**; nor does it create a distributed transaction with PostgreSQL/MySQL. If the application needs conditional checks and related updates, use `WATCH` for optimistic concurrency or a script/Redis Function for appropriate atomic logic.
 
-Trong **Redis Cluster**, thao tác nhiều khóa có ràng buộc **cùng hash slot**. Hai khóa ở ví dụ thuộc hai thực thể khác nhau, thường không nằm cùng slot; không thể tự động áp dụng giao dịch nhiều khóa như trên trong mọi cấu hình Cluster. Thiết kế phải chọn giữa đồng vị trí theo hash tag, cập nhật độc lập có đối soát hoặc đổi cách biểu diễn quan hệ. Phần sau giải thích đánh đổi này.
+In **Redis Cluster**, multi-key operations have a **same hash slot** constraint. The two keys in the example belong to different entities and usually do not share a slot; such a multi-key transaction cannot automatically run across arbitrary Cluster configurations. The design must choose between co-locating via hash tags, updating independently with reconciliation, or changing the relationship representation. The next section explains this trade-off.
 
-Đồng thời, một lệnh `SADD` đơn lẻ là nguyên tử đối với Set đó; nếu client gửi lại cùng member, Set không tạo bản trùng. Tuy vậy, tính nguyên tử ở một khóa không có nghĩa toàn bộ quy trình đăng ký học viên, thanh toán và gửi thông báo đã trở thành một giao dịch.
+Additionally, a single `SADD` command is atomic for that Set; if a client resends the same member, the Set does not create duplicates. Still, single-key atomicity does not turn the entire enrollment, payment, and notification workflow into a single transaction.
 
-## 8. Redis Cluster, hash slot và khóa nóng
+## 8. Redis Cluster, Hash Slots, and Hot Keys
 
-Redis Cluster phân phối khóa vào các **hash slot**. Các lệnh tác động nhiều khóa trong cùng một thao tác thường yêu cầu các khóa liên quan nằm cùng slot. Redis hỗ trợ **hash tag**: khi tên khóa chứa một cặp ngoặc nhọn hợp lệ, phần bên trong `{...}` được dùng để tính slot.
+Redis Cluster distributes keys across **hash slots**. Commands operating on multiple keys in a single operation typically require the involved keys to reside in the same slot. Redis supports **hash tags**: when a key name contains a valid pair of curly braces, the substring inside `{...}` is used to compute the slot.
 
-Ví dụ, hai khóa dưới đây được đặt cùng slot vì cùng hash tag:
+For example, the two keys below map to the same slot because they share the same hash tag:
 
 ```text
 edu:v1:{acme:course:42}:meta
 edu:v1:{acme:course:42}:members
 ```
 
-Điều này có ích nếu một thiết kế thực sự cần thao tác đa khóa nguyên tử **trong phạm vi khóa học 42**. Tuy nhiên, khóa `edu:v1:{acme:student:7}:courses` không có hash tag giống khóa học, nên không thể dựa vào cách đặt tên này để thực hiện giao dịch nhiều khóa xuyên qua quan hệ hai chiều.
+This is useful if a design genuinely requires atomic multi-key operations **within the scope of course 42**. However, `edu:v1:{acme:student:7}:courses` does not share the course's hash tag, so this naming cannot be relied upon for multi-key transactions spanning the bidirectional relationship.
 
-Không nên đặt cùng một tag cho **toàn bộ tenant** chỉ để mọi khóa cùng slot: cách đó có thể dồn tải vào một shard, làm mất lợi ích phân vùng. Việc gom tất cả khóa của một khóa học quá lớn cũng có thể tạo hotspot; chỉ gộp những khóa thực sự cần thao tác chung. Trước khi thiết kế hash tag, cần biết workload và giới hạn của client Java dùng với Cluster.
+Do not assign the same tag to an **entire tenant** merely to put every key in one slot: that can funnel all traffic onto one shard and defeat partitioning. Grouping all keys of a huge course can also create a hotspot; co-locate only keys that truly need to be operated on together. Before designing hash tags, understand the workload and the Java client's Cluster limitations.
 
-### Khóa nóng và tập quá lớn
+### Hot Keys and Oversized Collections
 
-Một khóa `course:42:views` có thể nhận hàng chục nghìn lần tăng mỗi giây nếu khóa học cực kỳ phổ biến. Dù `INCR` là thao tác đơn giản, **một khóa vẫn thuộc một slot/primary**, nên tải tập trung. Có thể cân nhắc phân tán bộ đếm vào nhiều khóa theo bucket rồi tổng hợp định kỳ, nhưng điều đó làm phức tạp việc đọc số chính xác tức thời.
+A key like `course:42:views` can receive tens of thousands of increments per second if a course is extremely popular. Even though `INCR` is a simple operation, **one key still belongs to one slot/primary**, concentrating load. You can consider sharding the counter across multiple bucket keys and aggregating periodically, though this complicates exact real-time reads.
 
-Tương tự, một Set `course:42:members` chứa hàng triệu phần tử và bị đọc `SMEMBERS` trên mỗi request sẽ tốn băng thông/bộ nhớ. Với nhu cầu “học viên 7 có thuộc khóa không?”, `SISMEMBER` phù hợp hơn; để duyệt danh sách rất lớn có thể dùng `SSCAN` hoặc một mô hình phân trang đã xác định thứ tự.
+Similarly, a `course:42:members` Set with millions of elements read via `SMEMBERS` on every request will consume excessive bandwidth and memory. For "does student 7 belong to the course?", `SISMEMBER` is more suitable; to iterate a very large list, use `SSCAN` or a deterministic ordered pagination model.
 
-## 9. Chi phí bộ nhớ, hiệu năng và khả năng quan sát
+## 9. Memory Cost, Performance, and Observability
 
-Khi thiết kế khóa, không chỉ tính số byte của giá trị. Redis còn sử dụng bộ nhớ cho tên khóa, cấu trúc quản lý đối tượng, metadata expiration, bộ cấp phát và chi phí của cấu trúc dữ liệu. Một triệu khóa Hash rất nhỏ có thể tiêu tốn nhiều RAM hơn dự kiến từ kích thước dữ liệu thô. Ngược lại, gom quá nhiều đối tượng vào một Hash khổng lồ khiến truy cập toàn bộ và dọn dữ liệu trở nên nặng.
+When designing keys, do not count only the value's bytes. Redis also spends memory on key names, object management structures, expiration metadata, allocator overhead, and internal data structure overhead. One million tiny Hash keys can consume far more RAM than expected from the raw data size. Conversely, stuffing too many objects into one giant Hash makes full reads and cleanup expensive.
 
-| Dấu hiệu | Nguyên nhân thiết kế có thể có | Cách điều tra/điều chỉnh |
+| Symptom | Possible Design Cause | How to Investigate/Adjust |
 | --- | --- | --- |
-| `used_memory` tăng nhanh | Nhiều khóa nhỏ, payload lớn, chỉ mục nhân bản | `INFO memory`, `MEMORY USAGE <key>` và đo trên dữ liệu mẫu |
-| Một số request Redis rất chậm | `HGETALL`, `SMEMBERS`, `LRANGE` phạm vi lớn, script lâu | `SLOWLOG GET 10`, đo latency phía Java |
-| Cache bị mất trước TTL | Eviction khi đạt giới hạn bộ nhớ | `INFO stats`, `maxmemory` và `maxmemory-policy` |
-| Nhiều Redis call cho một API | Key quá phân mảnh hoặc client gặp N+1 access | Đánh giá gom field, pipeline và thứ tự đọc |
-| Một shard chịu tải vượt trội | Hot key hoặc hash tag gom quá nhiều khóa | Xem phân bố request theo key/slot và cân nhắc chia tải |
-| Dữ liệu trong danh sách không khớp khi tra cứu theo ID | Chỉ mục đảo/Set phụ cập nhật thiếu | Đối soát với nguồn dữ liệu và đường ghi |
+| `used_memory` grows rapidly | Many small keys, large payloads, duplicated indexes | `INFO memory`, `MEMORY USAGE <key>`, and measure on sample data |
+| Certain Redis requests are very slow | `HGETALL`, `SMEMBERS`, large `LRANGE`, slow scripts | `SLOWLOG GET 10`, measure latency on Java side |
+| Cache disappears before TTL | Eviction upon hitting memory limit | `INFO stats`, `maxmemory`, and `maxmemory-policy` |
+| Many Redis calls per API request | Overly fragmented keys or client N+1 access | Evaluate field grouping, pipelining, and read ordering |
+| One shard bears disproportionate load | Hot key or hash tag grouping too many keys | Inspect request distribution by key/slot and consider load splitting |
+| List results mismatch direct ID lookup | Inverted index / secondary Set missed an update | Reconcile against source data and write paths |
 
-Các lệnh thường dùng khi điều tra:
+Commonly used inspection commands:
 
 ```redis
 TYPE edu:v1:tenant:acme:course:42:meta
@@ -294,21 +294,21 @@ INFO memory
 INFO stats
 ```
 
-`MEMORY USAGE` trả về số byte ước tính cho khóa tồn tại, không đại diện cho toàn bộ chi phí hệ thống. `INFO` phản ánh server đang kết nối và có thể cần quyền phù hợp. Độ trễ cần đo cả phía client/API (p95/p99, timeout, cache hit/miss), không chỉ thời gian xử lý lệnh trong Redis.
+`MEMORY USAGE` returns an estimated byte count for an existing key and does not represent total system overhead. `INFO` reflects the connected server and may require appropriate permissions. Latency should be measured on the client/API side as well (p95/p99, timeouts, cache hit/miss), not only command execution time inside Redis.
 
-Khi xem tên khóa, dùng `SCAN` để duyệt theo lượt, tránh `KEYS *` trên hệ thống lớn:
+To inspect key names, use `SCAN` to iterate in batches and avoid `KEYS *` on large systems:
 
 ```redis
 SCAN 0 MATCH edu:v1:tenant:acme:course:* COUNT 100
 ```
 
-Lệnh này chỉ chạy **một bước quét**, trả về cursor và một nhóm kết quả; phải dùng cursor trả về cho lượt tiếp theo cho đến khi trở lại `0` nếu muốn hoàn tất. `COUNT` là gợi ý, không bảo đảm đúng 100 khóa. `SCAN` không tạo ảnh chụp nhất quán nếu khóa thay đổi đồng thời, và có thể trả trùng; ứng dụng duyệt cần xử lý trường hợp đó.
+This command executes **one scan step**, returning a cursor and a batch of results; you must pass the returned cursor to the next call until it returns `0` to complete a full pass. `COUNT` is a hint, not a guarantee of exactly 100 keys. `SCAN` does not produce a consistent snapshot under concurrent modifications and may return duplicates; scanning applications must handle that.
 
-## 10. Bài thực hành: thiết kế key cho khóa học 42
+## 10. Hands-On Lab: Key Design for Course 42
 
-Ví dụ dưới đây có thể nhập trực tiếp vào `redis-cli` trên một **Redis dành riêng cho thực hành**. Để bài tập có thể chạy lặp lại, dùng các khóa mang tiền tố `edu:v1:tenant:acme:` và chỉ dọn các khóa được liệt kê. Không chạy các lệnh xóa trên Redis dùng chung hoặc đang phục vụ dữ liệu thật.
+The commands below can be entered directly into `redis-cli` on a **dedicated practice Redis instance**. To keep the exercise repeatable, all keys use the `edu:v1:tenant:acme:` prefix and only the listed keys are cleaned up. Do not run delete commands on shared Redis instances or ones serving live data.
 
-### Bước 1 — Tạo thực thể và quan hệ
+### Step 1 — Create Entities and Relationships
 
 ```redis
 HSET edu:v1:tenant:acme:course:42:meta title "Redis Foundations" level "beginner" status "published"
@@ -323,7 +323,7 @@ SADD edu:v1:tenant:acme:index:courses:topic:redis 42
 SET edu:v1:tenant:acme:cache:course:42 "{\"id\":42,\"title\":\"Redis Foundations\"}" EX 300
 ```
 
-### Bước 2 — Kiểm tra các mẫu đọc
+### Step 2 — Verify Read Patterns
 
 ```redis
 HGET edu:v1:tenant:acme:course:42:meta title
@@ -335,9 +335,9 @@ INCR edu:v1:tenant:acme:lesson:100:views
 TTL edu:v1:tenant:acme:cache:course:42
 ```
 
-Kết quả cần quan sát: tên khóa học 42 là `Redis Foundations`; kiểm tra thành viên học viên 7 trả về `1`; Set của học viên 7 chứa `course:42`; bảng xếp hạng có học viên 7 trước học viên 8; giao hai chỉ mục trả về `42`; lượt xem sau một lệnh `INCR` là `1`; TTL cache giảm dần và có thể hết hạn theo thời điểm chạy lệnh.
+Expected observations: course 42 title is `Redis Foundations`; membership check for student 7 returns `1`; student 7's Set contains `course:42`; leaderboard ranks student 7 ahead of student 8; intersection of the two indexes returns `42`; view count after one `INCR` is `1`; cache TTL counts down and may expire depending on when commands are run.
 
-### Bước 3 — Thử thay đổi và nhận diện rủi ro
+### Step 3 — Test a Change and Identify Risk
 
 ```redis
 HSET edu:v1:tenant:acme:course:42:meta status "draft"
@@ -347,29 +347,29 @@ SREM edu:v1:tenant:acme:index:courses:published 42
 SISMEMBER edu:v1:tenant:acme:index:courses:published 42
 ```
 
-Ngay sau khi đổi field `status` thành `draft` nhưng trước `SREM`, truy vấn theo chỉ mục vẫn coi khóa 42 là published. Đây là minh họa rõ ràng về **dữ liệu dư thừa cần đồng bộ**. Trong ứng dụng thật phải xác định nguồn dữ liệu chính và chính sách sửa sai lệch nếu một bước ghi thất bại.
+Immediately after changing the `status` field to `draft` but before `SREM`, index queries still treat course 42 as published. This clearly illustrates **redundant data requiring synchronization**. In a real application, you must define the authoritative data source and a reconciliation policy if a write step fails.
 
-### Bước 4 — Dọn đúng dữ liệu lab
+### Step 4 — Clean Up Only the Lab Data
 
-Trên môi trường thực hành riêng, có thể xóa chính xác các khóa do bước 1 tạo, thay vì dùng `FLUSHDB` hoặc `FLUSHALL`:
+In a dedicated practice environment, delete the exact keys created in Step 1 rather than using `FLUSHDB` or `FLUSHALL`:
 
 ```redis
 UNLINK edu:v1:tenant:acme:course:42:meta edu:v1:tenant:acme:course:43:meta edu:v1:tenant:acme:course:42:members edu:v1:tenant:acme:student:7:courses edu:v1:tenant:acme:student:8:courses edu:v1:tenant:acme:course:42:leaderboard edu:v1:tenant:acme:lesson:100:views edu:v1:tenant:acme:index:courses:published edu:v1:tenant:acme:index:courses:topic:redis edu:v1:tenant:acme:cache:course:42
 ```
 
-`UNLINK` gỡ các khóa được chỉ định khỏi keyspace và giải phóng phần lớn bộ nhớ bất đồng bộ. Giá trị trả về là số khóa thực sự tồn tại và được gỡ; nó có thể nhỏ hơn 10 nếu một số khóa đã bị xóa hoặc cache hết hạn.
+`UNLINK` removes the specified keys from the keyspace and frees most of the memory asynchronously. The return value is the number of keys that actually existed and were removed; it may be less than 10 if some keys were already deleted or the cache expired.
 
-## 11. Checklist thiết kế cho một nghiệp vụ mới
+## 11. Design Checklist for a New Feature
 
-Trước khi đưa một nhóm khóa vào Redis production, hãy tự trả lời:
+Before introducing a new group of keys to production Redis, answer:
 
-1. Những API/luồng xử lý nào đọc hoặc ghi nhóm dữ liệu này? Mỗi luồng cần tra cứu theo ID, kiểm tra thành viên, sắp xếp hay lọc?
-2. Khóa thuộc thực thể nào, tenant/môi trường nào; ID có ổn định không và có vô tình chứa dữ liệu nhạy cảm không?
-3. Vì sao chọn String, Hash, Set hoặc Sorted Set? Nếu có nhiều cấu trúc cùng mô tả một thực thể, ai duy trì sự nhất quán?
-4. Redis là nguồn dữ liệu chính hay cache/chỉ mục có thể tái tạo? Khi Redis mất dữ liệu, hệ thống phục hồi từ đâu?
-5. TTL, eviction policy, giới hạn bộ nhớ và cách xóa khóa khi thực thể không còn sử dụng được xác định thế nào?
-6. Khi nhiều Java instance ghi đồng thời, thao tác nào cần nguyên tử? Nếu chạy Cluster, những khóa cần thao tác cùng nhau có ở cùng slot không?
-7. Khi đối tượng tăng từ 100 lên một triệu phần tử, lệnh đọc hiện tại có còn phù hợp không? Có hot key hoặc shard mất cân bằng không?
-8. Đã có metric cho thời gian đáp ứng, cache hit/miss, memory usage, eviction và sai lệch chỉ mục chưa?
+1. Which APIs/processing flows read or write this data group? Does each flow require ID lookup, membership check, sorting, or filtering?
+2. Which entity, tenant, and environment does the key belong to; is the ID stable, and could it accidentally contain sensitive data?
+3. Why choose String, Hash, Set, or Sorted Set? If multiple structures describe one entity, what maintains consistency?
+4. Is Redis the primary data store or a rebuildable cache/index? If Redis loses data, where does the system recover from?
+5. How are TTL, eviction policy, memory limits, and key deletion when an entity is retired defined?
+6. When multiple Java instances write concurrently, which operations must be atomic? If running Cluster, are keys that must be operated on together in the same slot?
+7. When an entity grows from 100 to one million elements, will the current read commands still be suitable? Are there hot keys or unbalanced shards?
+8. Are metrics in place for response time, cache hit/miss, memory usage, evictions, and index drift?
 
-**Ghi nhớ:** Thiết kế khóa Redis hiệu quả bắt đầu bằng **mẫu truy cập của ứng dụng**, sau đó chọn cấu trúc dữ liệu, quy ước tên khóa, TTL và cách duy trì quan hệ. Hash/String hỗ trợ dữ liệu thực thể; Set biểu diễn quan hệ thành viên; Sorted Set giải quyết truy vấn có thứ tự; các chỉ mục phụ phục vụ những bộ lọc đã biết. Mỗi cấu trúc phụ giúp đọc nhanh hơn nhưng tạo thêm chi phí bộ nhớ và trách nhiệm đồng bộ khi ghi. Khi hệ thống phát triển, cần đánh giá đồng thời tính nhất quán, Redis Cluster, hot key, persistence và khả năng phục hồi từ dữ liệu nguồn.
+**Key takeaway:** Effective Redis key design starts from **the application's access patterns**, followed by choosing the data structure, key naming convention, TTL, and relationship maintenance strategy. Hash/String supports entity data; Set represents membership relationships; Sorted Set solves ordered queries; secondary indexes serve known filters. Each auxiliary structure speeds up reads at the cost of extra memory and write-synchronization responsibility. As the system scales, evaluate consistency, Redis Cluster, hot keys, persistence, and recovery from authoritative data together.

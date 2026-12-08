@@ -1,36 +1,36 @@
-# Thuật toán Tarjan cho thành phần liên thông mạnh
+# Tarjan's Algorithm for Strongly Connected Components
 
-**Tarjan's algorithm** là thuật toán tìm tất cả **thành phần liên thông mạnh** (*strongly connected components – SCC*) của một **đồ thị có hướng** trong thời gian **O(V+E)** khi dùng danh sách kề. Tarjan chỉ cần **một lượt DFS toàn đồ thị**, kết hợp thời điểm khám phá `index`, giá trị `lowlink`, và một stack lưu các đỉnh **chưa được gán vĩnh viễn vào SCC**.
+**Tarjan's algorithm** finds all **strongly connected components (SCCs)** of a **directed graph** in **O(V+E)** time using an adjacency list. Tarjan requires only **a single full-graph DFS pass**, combining discovery timestamps `index`, `lowlink` values, and a stack holding vertices **not yet permanently assigned to an SCC**.
 
-Ý tưởng then chốt: những đỉnh thuộc cùng một SCC có thể **đi tới nhau theo cả hai chiều**. Trong quá trình DFS, các cạnh quay về những đỉnh còn trên stack cho biết nhiều nhánh duyệt thật ra thuộc một vòng liên thông mạnh. Khi gặp một đỉnh u thỏa **`low[u] == index[u]`**, u là **gốc của một SCC đang mở**; pop từ đỉnh trên cùng của stack xuống tới u sẽ lấy trọn SCC ấy.
+Key idea: vertices belonging to the same SCC can **reach one another in both directions**. During DFS, edges returning to vertices still on the stack reveal that multiple exploration branches belong to a strongly connected cycle. Whenever a vertex u satisfies **`low[u] == index[u]`**, u is the **root of an open SCC**; popping from the top of the stack down to u extracts that entire SCC.
 
-Bài học giải thích kỹ cơ chế này, phân biệt `lowlink` với `index` và `onStack` với `visited`, chứng minh vì sao pop đúng nhóm, xử lý đồ thị không liên thông, cạnh tự nối/cạnh song song, xây đồ thị co thành phần (*condensation DAG*), phân tích độ phức tạp và một chương trình **Java 17+** đầy đủ có stdout kiểm chứng.
+This lesson explains this mechanism in detail, distinguishes `lowlink` from `index` and `onStack` from `visited`, proves why popping yields the exact group, handles disconnected graphs, self-loops/parallel edges, builds the **condensation DAG**, analyzes complexity, and provides a complete **Java 17+** program with verified stdout.
 
-## 1. SCC là gì? Phân biệt với liên thông thông thường
+## 1. What Is an SCC? Distinguishing It from Ordinary Connectivity
 
-Cho đồ thị có hướng \(G=(V,E)\). Ta nói đỉnh u **tới được** v nếu có một đường đi theo đúng chiều các cạnh từ u đến v.
+Given a directed graph \(G=(V,E)\), we say vertex u **reaches** v if a path following edge directions exists from u to v.
 
-Hai đỉnh u,v thuộc cùng **thành phần liên thông mạnh** khi và chỉ khi:
+Two vertices u,v belong to the same **strongly connected component** if and only if:
 
 \[
-u\leadsto v\quad\text{và}\quad v\leadsto u.
+u\leadsto v\quad\text{and}\quad v\leadsto u.
 \]
 
-Một SCC là **tập đỉnh cực đại** thỏa mọi cặp đỉnh trong tập đều tới được nhau. "Cực đại" nghĩa là không thể thêm đỉnh ngoài vào tập mà vẫn giữ tính chất này.
+An SCC is a **maximal vertex set** in which every pair of vertices reaches each other. "Maximal" means no external vertex can be added without breaking this property.
 
-Các SCC tạo thành một **phân hoạch duy nhất của tập đỉnh V**: mỗi đỉnh thuộc đúng một SCC, các SCC không giao nhau, và hợp của chúng là toàn bộ V.
+SCCs form a **unique partition of the vertex set V**: every vertex belongs to exactly one SCC, SCCs are disjoint, and their union is all of V.
 
-### Ba ví dụ nhỏ
+### Three Small Examples
 
-**Ví dụ 1 — Cạnh một chiều:**
+**Example 1 — One-way edge:**
 
 ~~~text
 0 -> 1
 ~~~
 
-Từ 0 tới được 1, nhưng từ 1 không thể tới 0. Vì thế các SCC là **`{0}`** và **`{1}`**, không phải `{0,1}`.
+From 0 you can reach 1, yet from 1 you cannot reach 0. Thus the SCCs are **`{0}`** and **`{1}`**, not `{0,1}`.
 
-**Ví dụ 2 — Chu trình:**
+**Example 2 — Cycle:**
 
 ~~~text
 0 -> 1 -> 2
@@ -38,9 +38,9 @@ Từ 0 tới được 1, nhưng từ 1 không thể tới 0. Vì thế các SCC 
 |_________|
 ~~~
 
-Có đường theo chiều cạnh giữa mọi cặp đỉnh, nên `{0,1,2}` là **một SCC**.
+Directed paths exist between every pair of vertices, so `{0,1,2}` is **one SCC**.
 
-**Ví dụ 3 — Hai vòng có cạnh một chiều giữa chúng:**
+**Example 3 — Two cycles with a one-way edge between them:**
 
 ~~~text
   0 -> 1 -> 2         3 -> 4 -> 5
@@ -50,58 +50,58 @@ Có đường theo chiều cạnh giữa mọi cặp đỉnh, nên `{0,1,2}` là
           2 --------> 3
 ~~~
 
-Có đường từ vòng trái sang vòng phải, nhưng không có đường quay ngược. Kết quả gồm **hai SCC**: `{0,1,2}` và `{3,4,5}`.
+Paths run from the left cycle to the right cycle, with no return path. The result consists of **two SCCs**: `{0,1,2}` and `{3,4,5}`.
 
-### Đồ thị vô hướng không phải đầu vào ý nghĩa của SCC theo cách này
+### Undirected Graphs Are Not the Intended Input for SCCs
 
-Với một cạnh vô hướng, đi được cả hai chiều; mỗi **thành phần liên thông vô hướng** đồng thời thỏa tính mạnh nếu biểu diễn thành hai cung đối nhau. Nhưng Tarjan SCC được thiết kế cho **đồ thị có hướng**. Nếu đề chỉ hỏi thành phần liên thông của đồ thị vô hướng, BFS/DFS thường đơn giản hơn.
+With undirected edges, traversal goes both ways; every **undirected connected component** trivially satisfies strong connectivity if represented as two opposite arcs. However, Tarjan's SCC algorithm is designed for **directed graphs**. If a problem asks for connected components of an undirected graph, standard BFS/DFS is simpler.
 
-Cũng không được nhầm SCC với **thành phần liên thông yếu** của đồ thị có hướng: liên thông yếu bỏ qua chiều cạnh; SCC giữ nguyên chiều cạnh khi xét cả hai hướng tới được.
+Nor should SCCs be confused with **weakly connected components** of a directed graph: weak connectivity ignores edge direction, whereas SCCs respect edge orientation when checking reachability in both directions.
 
-## 2. Vì sao một lượt DFS với visited chưa đủ?
+## 2. Why Is One DFS Pass with `visited` Not Enough?
 
-DFS thường chỉ đánh dấu `visited[u]` để khám phá các đỉnh từ một nguồn. Điều đó cho biết **reachability một chiều**, không đủ kết luận các đỉnh đã thăm thuộc cùng SCC.
+Standard DFS only marks `visited[u]` to explore vertices from a source. That captures **one-way reachability**, insufficient to conclude visited vertices share an SCC.
 
-Xét đường:
+Consider the path:
 
 ~~~text
 0 -> 1 -> 2 -> 3
 ~~~
 
-Một DFS từ 0 thăm cả bốn đỉnh, nhưng không có đường quay về từ 3 tới 0. Do đó có **bốn SCC riêng lẻ**.
+A DFS from 0 visits all four vertices, yet no path returns from 3 to 0. Hence there are **four individual SCCs**.
 
-Ngay cả với đồ thị có chu trình, không được gộp tất cả đỉnh mà DFS thấy thành một SCC. Ví dụ:
+Even when cycles exist, never merge everything DFS visits into one SCC. Example:
 
 ~~~text
 0 <-> 1 -> 2 <-> 3
 ~~~
 
-Đỉnh 0 tới được 2,3 nhưng từ 2,3 không trở lại được 0,1. Kết quả là `{0,1}` và `{2,3}`.
+Vertex 0 reaches 2 and 3, yet from 2 and 3 you cannot return to 0 and 1. The result is `{0,1}` and `{2,3}`.
 
-Tarjan bổ sung những thông tin mà visited không có:
+Tarjan tracks information that `visited` lacks:
 
-- **`index[u]`**: thứ tự khám phá u lần đầu.
-- **`low[u]`**: một mốc khám phá sớm nhất mà các nhánh đi từ u có thể liên hệ tới **trong phần SCC còn mở**, theo quy tắc cập nhật Tarjan.
-- **Stack Tarjan**: lưu các đỉnh đã khám phá nhưng **chưa được chốt vào SCC**.
-- **`onStack[u]`**: xác định một đỉnh đã khám phá **còn nằm trên stack Tarjan hay đã được pop**.
+- **`index[u]`**: the order in which u is first discovered.
+- **`low[u]`**: the earliest discovery timestamp reachable from u's DFS branches **within the still-open SCC portion**, following Tarjan's update rules.
+- **Tarjan stack**: stores vertices already discovered but **not yet finalized into an SCC**.
+- **`onStack[u]`**: tracks whether a discovered vertex **is still on the Tarjan stack or has already been popped**.
 
-Các biến này giúp xác định khi nào một tập đỉnh thực sự có đường đi qua lại và có thể **đóng** thành một SCC.
+These variables determine when a set of vertices truly has mutual reachability and can be **closed** into an SCC.
 
-## 3. Cấu trúc dữ liệu của Tarjan
+## 3. Tarjan's Data Structures
 
-Với V đỉnh `0..V-1`, ta dùng:
+For V vertices `0..V-1`, we maintain:
 
-| Biến | Giá trị lúc khởi tạo | Vai trò |
+| Variable | Initial value | Role |
 |---|---|---|
-| `index[u]` | -1 | Thứ tự DFS phát hiện u; -1 là chưa thăm |
-| `low[u]` | Chưa có nghĩa cho đỉnh chưa thăm | Giá trị lowlink theo chuyển trạng thái Tarjan |
-| `onStack[u]` | false | u có còn trong stack SCC chưa chốt không? |
-| `stack` | Rỗng | Các đỉnh đã khám phá nhưng chưa thuộc SCC đã hoàn tất |
-| `nextIndex` | 0 | Bộ đếm cấp `index` tăng dần |
-| `componentOf[u]` | -1 | ID của SCC chứa u; gán khi pop SCC |
-| `components` | Danh sách rỗng | Danh sách các nhóm SCC đã chốt |
+| `index[u]` | -1 | DFS discovery order of u; -1 means unvisited |
+| `low[u]` | Undefined for unvisited vertices | Lowlink value under Tarjan transitions |
+| `onStack[u]` | false | Is u still on the unclosed SCC stack? |
+| `stack` | Empty | Vertices discovered but not yet in a completed SCC |
+| `nextIndex` | 0 | Incrementing counter assigning `index` |
+| `componentOf[u]` | -1 | ID of the SCC containing u; assigned upon popping SCC |
+| `components` | Empty list | List of finalized SCC groups |
 
-Khi DFS lần đầu vào u:
+When DFS first enters u:
 
 ~~~text
 index[u] = low[u] = nextIndex
@@ -110,78 +110,78 @@ stack.push(u)
 onStack[u] = true
 ~~~
 
-Một đỉnh được **đưa vào stack SCC đúng một lần** và được **lấy ra đúng một lần** sau khi SCC chứa nó đã xác định. Không đẩy lặp đỉnh đã có `index`.
+Each vertex is **pushed onto the SCC stack once** and **popped once** when its SCC is determined. Never push a vertex that already has an `index`.
 
-### Hai loại stack rất dễ bị nhầm
+### Two Very Different Stacks Often Confused
 
-**Call stack của DFS đệ quy:** các hàm `dfs(u)` hiện đang hoạt động, tự co giãn khi đệ quy vào và trả về.
+**Recursive DFS call stack:** active `dfs(u)` function frames, growing and shrinking automatically on recursion entry and return.
 
-**Stack Tarjan:** các đỉnh đã được khám phá nhưng **chưa gán SCC**. Một lời gọi DFS có thể đã trả về nhưng đỉnh vẫn ở stack Tarjan nếu nó đang chờ một SCC lớn hơn khép lại.
+**Tarjan stack:** vertices discovered yet **not assigned an SCC**. A `dfs` call may have already returned while the vertex remains on the Tarjan stack waiting for a larger SCC to close.
 
-Do đó:
+Therefore:
 
-> **`onStack[u]` không đồng nghĩa u đang ở call stack DFS.**
+> **`onStack[u]` does not mean u is currently on the DFS call stack.**
 
-Đây là lý do không thể dùng mảng ba màu `GRAY/BLACK` của bài phát hiện chu trình có hướng như một thay thế máy móc cho `onStack` của Tarjan. Một đỉnh có thể đã hoàn tất việc duyệt neighbor nhưng vẫn cần ở lại stack SCC để ghép với đỉnh/tổ tiên thích hợp.
+This is why the three-color `GRAY/BLACK` array used for directed cycle detection cannot blindly replace Tarjan's `onStack`. A vertex may finish examining all neighbors yet still need to remain on the SCC stack to merge with an appropriate ancestor.
 
-## 4. Công thức cốt lõi của lowlink
+## 4. Core Formula for Lowlink
 
-Sau khi khám phá u, xét từng cạnh **có hướng** \(u\to v\).
+After discovering u, inspect each **directed** edge \(u\to v\).
 
-### Trường hợp A — v chưa được khám phá
+### Case A — v Is Undiscovered
 
-Nếu `index[v] == -1`, DFS vào v:
+If `index[v] == -1`, recurse into v:
 
 ~~~text
 dfs(v)
 low[u] = min(low[u], low[v])
 ~~~
 
-Lý do: nếu từ nhánh con v có thể quay tới một mốc mở có index nhỏ hơn, thì u cũng đi theo cạnh u→v để tới được mốc ấy. Ta **lan truyền lowlink từ con lên cha DFS**.
+Reason: if the subtree at v can reach back to an open vertex with a smaller index, u can follow edge `u→v` to reach it as well. We **propagate lowlink from child to DFS parent**.
 
-### Trường hợp B — v đã khám phá và vẫn ở stack Tarjan
+### Case B — v Is Discovered and Still on the Tarjan Stack
 
-Nếu `index[v] != -1` và `onStack[v] == true`:
+If `index[v] != -1` and `onStack[v] == true`:
 
 ~~~text
 low[u] = min(low[u], index[v])
 ~~~
 
-Cạnh u→v dẫn tới một đỉnh **chưa chốt SCC**, nên nó có thể kết nối u với một nhóm đang mở được khám phá trước đó.
+Edge `u→v` leads to a vertex **whose SCC is not yet closed**, so it may link u with an earlier-discovered open group.
 
-**Chú ý dùng `index[v]`, không phải `low[v]` trong nhánh này.** Đây là quy tắc chuyển chuẩn của Tarjan khi gặp một đỉnh đã khám phá còn trên stack. Nó ghi nhận cạnh cụ thể u→v, còn `low[v]` có thể đã chứa thông tin tổng hợp từ những nhánh khác; thay bằng low[v] không còn là phép cập nhật chuẩn đang được chứng minh.
+**Note the use of `index[v]`, not `low[v]` in this branch.** This is Tarjan's standard transition rule when encountering a discovered vertex still on the stack. It records the direct edge `u→v`, whereas `low[v]` could already aggregate information from other branches; substituting `low[v]` alters the standard invariant being proven.
 
-### Trường hợp C — v đã được pop khỏi stack
+### Case C — v Has Already Been Popped from the Stack
 
-Nếu `index[v] != -1` nhưng `onStack[v] == false`:
+If `index[v] != -1` yet `onStack[v] == false`:
 
 ~~~text
-Không thay đổi low[u]
+Do not modify low[u]
 ~~~
 
-SCC chứa v **đã chốt**. Một cạnh đi từ SCC đang mở sang SCC đã chốt **không phải bằng chứng có đường quay lại** để gộp hai SCC. Dùng `index[v]` ở đây có thể kéo `low[u]` xuống sai, làm gộp nhầm các thành phần vốn chỉ có đường một chiều.
+The SCC containing v **is already finalized**. An edge from an open SCC to a finalized SCC **is not evidence of a return path** to merge them. Using `index[v]` here could pull `low[u]` down erroneously, merging components connected only one way.
 
-### Công thức đầy đủ
+### Complete Formula
 
 \[
 low[u]=\min\left(
 index[u],
-\ \{low[v]: u\to v,\ v\text{ chưa thăm khi xét cạnh}\},
-\ \{index[v]: u\to v,\ v\text{ đã thăm và còn trên stack}\}
+\ \{low[v]: u\to v,\ v\text{ unvisited when edge is examined}\},
+\ \{index[v]: u\to v,\ v\text{ visited and still on stack}\}
 \right)
 \]
 
-với chú ý đây là công thức **theo tiến trình DFS**: sau nhánh A ta dùng `low[v]` đã được tính xong; với nhánh B ta chỉ dùng `index[v]` của đỉnh còn trên stack tại thời điểm xét cạnh. Không được hiểu rằng có thể lấy min của tất cả đỉnh từng thăm **sau khi DFS kết thúc**; các SCC đã pop phải bị loại khỏi ảnh hưởng lowlink.
+noting that this applies **progressively during DFS**: after Case A we use the completed `low[v]`; in Case B we only use `index[v]` of vertices currently on the stack at that moment. Never interpret this as taking the minimum across all visited vertices **after DFS finishes**; already-popped SCCs must be excluded from lowlink updates.
 
-## 5. Khi nào tìm được một SCC?
+## 5. When Is an SCC Found?
 
-Sau khi xét hết các cạnh ra của u, kiểm tra:
+After inspecting all outgoing edges of u, check:
 
 \[
 \boxed{low[u]=index[u].}
 \]
 
-Nếu bằng nhau, u là **gốc của một SCC đang mở** theo cấu trúc DFS. Lấy các đỉnh khỏi **đỉnh trên cùng của stack Tarjan** cho tới và bao gồm u:
+If equal, u is the **root of an open SCC** in the DFS structure. Pop vertices from the **top of the Tarjan stack** down to and including u:
 
 ~~~text
 if low[u] == index[u]:
@@ -190,25 +190,25 @@ if low[u] == index[u]:
         w = stack.pop()
         onStack[w] = false
         component.add(w)
-        componentOf[w] = số_thứ_tự_component
+        componentOf[w] = component_sequence_number
     while w != u
-    ghi nhận component
+    record component
 ~~~
 
-Vì stack lưu theo thứ tự khám phá và một SCC đã khép sẽ bị pop **nguyên khối**, đoạn đỉnh từ đỉnh stack xuống tới u chính là các đỉnh của SCC ấy. Đỉnh nằm dưới u thuộc những thành phần đang mở trước đó; không được pop vượt qua u.
+Because the stack stores vertices in discovery order and every closed SCC is popped **as a contiguous block**, the slice from the stack top down to u is precisely that SCC. Vertices below u belong to earlier open components and must not be popped past u.
 
-**Không pop một đỉnh chỉ vì nó đã duyệt xong mọi neighbor.** Trong Tarjan, một đỉnh có thể hoàn tất lời gọi DFS nhưng phải chờ một tổ tiên có `low==index` rồi mới được lấy ra cùng SCC. Đây là sự khác biệt chính giữa stack Tarjan và call stack đệ quy.
+**Never pop a vertex merely because it finished checking all neighbors.** In Tarjan, a vertex may return from its DFS call yet wait for an ancestor with `low==index` to pop together as one SCC. This is the main difference between the Tarjan stack and the recursion call stack.
 
-### Vì sao có dấu bằng?
+### Why Equality?
 
-Ban đầu `low[u]=index[u]`, và mọi phép cập nhật đều lấy `min`, nên `low[u]\le index[u]`.
+Initially `low[u]=index[u]`, and every update takes `min`, so `low[u]\le index[u]` always holds.
 
-- Nếu `low[u]<index[u]`, từ miền DFS của u có liên hệ tới một đỉnh **được khám phá trước u** trong phần đang mở; u chưa thể làm gốc tách SCC ở thời điểm này.
-- Nếu `low[u]==index[u]`, không có thông tin lowlink buộc nhóm chưa chốt gốc u phải nối ngược tới một đỉnh được khám phá sớm hơn u. u là mốc để chốt nhóm có thể tới được qua lại.
+- If `low[u]<index[u]`, u's DFS subtree connects to a vertex **discovered earlier than u** within the open portion; u cannot close an SCC yet.
+- If `low[u]==index[u]`, no lowlink information forces the unclosed group rooted at u to link to any vertex discovered earlier than u. Thus u marks the boundary to finalize this mutually reachable group.
 
-Đây là một tiêu chuẩn của **thuật toán Tarjan chuẩn**, không phải quy tắc chung cho mọi thuật toán DFS.
+This is a criterion specific to **standard Tarjan's algorithm**, not a universal rule for every DFS algorithm.
 
-## 6. Mã giả Tarjan chuẩn
+## 6. Standard Tarjan Pseudocode
 
 ~~~text
 tarjan(G):
@@ -258,13 +258,13 @@ strongConnect(u):
         components.add(group)
 ~~~
 
-**Vòng lặp ngoài bắt buộc** nếu cần tìm SCC của **toàn đồ thị**, kể cả đỉnh không đi tới được từ đỉnh 0. Nếu chỉ gọi `strongConnect(0)`, những đỉnh nằm ngoài vùng tới được từ 0 sẽ bị bỏ sót.
+**The outer loop is mandatory** to find SCCs across **the entire graph**, including vertices unreachable from vertex 0. Calling only `strongConnect(0)` omits vertices outside 0's reachable region.
 
-**Một SCC một đỉnh là hợp lệ**: đỉnh cô lập hoặc đỉnh không thuộc chu trình vẫn là SCC kích thước 1 vì một đỉnh luôn tới được chính nó bằng đường đi độ dài 0. Cạnh tự nối u→u cũng **không bắt buộc tạo SCC nhiều đỉnh**.
+**A single-vertex SCC is valid**: an isolated vertex or acyclic vertex is still an SCC of size 1 because every vertex reaches itself via a length-0 path. A self-loop `u→u` likewise **does not force a multi-vertex SCC**.
 
-## 7. Ví dụ xuyên suốt: 11 đỉnh, nhiều SCC và cạnh một chiều
+## 7. Running Example: 11 Vertices, Multiple SCCs and One-Way Edges
 
-Xét đồ thị có hướng gồm 11 đỉnh `0..10`. Các cạnh:
+Consider a directed graph with 11 vertices `0..10`. Edges:
 
 ~~~text
 0 -> 1
@@ -276,11 +276,11 @@ Xét đồ thị có hướng gồm 11 đỉnh `0..10`. Các cạnh:
 6 -> 7
 7 -> 6, 8
 8 -> 9
-9 -> (không có cạnh ra)
-10 -> (đỉnh cô lập)
+9 -> (no outgoing edges)
+10 -> (isolated vertex)
 ~~~
 
-Minh họa các nhóm kết nối:
+Diagram of the connected groups:
 
 ~~~text
       +-------------+
@@ -288,7 +288,7 @@ Minh họa các nhóm kết nối:
       |   ^    |    |
       |   +-- 2     |
       +-------------+
-             | từ 1
+             | from 1
              v
       +-------------+       +-----------+
       |  3 -> 4     | ----> | 6 <-> 7   | ---> 8 ---> 9
@@ -296,13 +296,13 @@ Minh họa các nhóm kết nối:
       |  +-- 5      |
       +-------------+
 
-Ngoài ra có cạnh trực tiếp 1 -> 6.
-Đỉnh 10 cô lập.
+Also direct edge 1 -> 6.
+Vertex 10 is isolated.
 ~~~
 
-Bảng đỉnh cho ví dụ được xây bằng danh sách kề **theo đúng thứ tự đã nêu**, để có thể tái hiện trình tự DFS trong chương trình Java.
+The example graph builds adjacency lists **in the exact order listed**, so the Java program reproduces the exact DFS trace.
 
-Các SCC theo quan hệ tới được hai chiều là:
+The SCCs under mutual reachability are:
 
 \[
 \{0,1,2\},\quad
@@ -313,27 +313,27 @@ Các SCC theo quan hệ tới được hai chiều là:
 \{10\}.
 \]
 
-**Cạnh 1→3, 1→6, 5→6, 7→8, 8→9 chỉ đi một chiều giữa các nhóm.** Không có đường quay ngược để gộp những nhóm khác nhau thành một SCC lớn.
+**Edges `1→3, 1→6, 5→6, 7→8, 8→9` go only one way between groups.** No return path exists to merge distinct groups into a larger SCC.
 
-### Dòng thời gian DFS
+### DFS Timeline
 
-Duyệt đỉnh theo thứ tự tăng và neighbor theo thứ tự trong danh sách kề:
+Scanning vertices in ascending order and neighbors in adjacency-list order:
 
-1. DFS khám phá 0 (index 0), 1 (index 1), 2 (index 2).
-2. Cạnh 2→0 dẫn tới đỉnh 0 **vẫn trên stack**, nên `low[2]=0`.
-3. Quay về 1; sau khi lan truyền, `low[1]=0`.
-4. Từ 1 đi tới 3 (index 3), 4 (index 4), 5 (index 5). Cạnh 5→3 giữ `low[5]=3`.
-5. Từ 5 đi tới 6 (index 6), 7 (index 7). Cạnh 7→6 đưa `low[7]` về 6.
-6. Từ 7 đi tới 8 (index 8), 9 (index 9). Đỉnh 9 không có cạnh ra nên `low[9]==index[9]`; pop SCC `{9}`. Sau đó 8 cũng thỏa tiêu chuẩn và được pop thành `{8}`.
-7. Quay về 6: `low[6]=6`, pop từ 7 tới 6 ⇒ SCC **`{6,7}`**.
-8. Quay về 5 rồi 4 và 3: `low[3]=3`; pop từ 5 xuống 3 ⇒ SCC **`{3,4,5}`**.
-9. Lúc này 1 xét thêm cạnh 1→6. Đỉnh 6 đã thuộc SCC **đã pop**, `onStack[6]=false`, nên **không hạ low[1]**. Sau đó kết thúc 1, quay về 0.
-10. `low[0]=index[0]=0`; pop từ 2 xuống 0 ⇒ SCC **`{0,1,2}`**.
-11. Vòng lặp ngoài phát hiện 10 chưa thăm, DFS(10), pop SCC riêng **`{10}`**.
+1. DFS discovers 0 (index 0), 1 (index 1), 2 (index 2).
+2. Edge `2→0` hits 0 **still on the stack**, so `low[2]=0`.
+3. Backtracks to 1; after propagation, `low[1]=0`.
+4. From 1 it visits 3 (index 3), 4 (index 4), 5 (index 5). Edge `5→3` keeps `low[5]=3`.
+5. From 5 it visits 6 (index 6), 7 (index 7). Edge `7→6` sets `low[7]` to 6.
+6. From 7 it visits 8 (index 8), 9 (index 9). Vertex 9 has no outgoing edges so `low[9]==index[9]`; pops SCC `{9}`. Next 8 also satisfies the condition and pops as `{8}`.
+7. Backtracks to 6: `low[6]=6`, pops 7 down to 6 ⇒ SCC **`{6,7}`**.
+8. Backtracks to 5, then 4, then 3: `low[3]=3`; pops 5 down to 3 ⇒ SCC **`{3,4,5}`**.
+9. Now 1 inspects edge `1→6`. Vertex 6 belongs to an **already-popped** SCC, `onStack[6]=false`, so **`low[1]` is not lowered**. Then 1 finishes and returns to 0.
+10. `low[0]=index[0]=0`; pops 2 down to 0 ⇒ SCC **`{0,1,2}`**.
+11. The outer loop sees 10 is unvisited, runs `DFS(10)`, and pops singleton SCC **`{10}`**.
 
-**Chi tiết quan trọng nhất:** cạnh **1→6** chỉ cho phép đi tới nhóm `{6,7}`; nó không chứng minh 6 có thể quay về 1. Vì 6 đã được chốt, nó phải được **bỏ qua** khi cập nhật lowlink của 1.
+**Most important detail:** edge **`1→6`** only allows reaching `{6,7}`; it does not mean 6 can return to 1. Because 6 is already finalized, it must be **ignored** when updating `low[1]`.
 
-### Giá trị index và lowlink cuối
+### Final `index` and `lowlink` Values
 
 | u | index[u] | low[u] | SCC |
 |---:|---:|---:|---|
@@ -349,11 +349,11 @@ Duyệt đỉnh theo thứ tự tăng và neighbor theo thứ tự trong danh s�
 | 9 | 9 | 9 | {9} |
 | 10 | 10 | 10 | {10} |
 
-Lưu ý: giá trị `index` và `low` **phụ thuộc thứ tự DFS**, và lowlink được xác định bởi thuật toán tại thời điểm xử lý. **Các tập SCC thì không phụ thuộc vào thứ tự duyệt**. Chạy Tarjan với neighbor theo thứ tự khác có thể tạo ID và thứ tự xuất SCC khác mà vẫn hoàn toàn đúng.
+Note: `index` and `low` values **depend on DFS traversal order**, and lowlink is determined dynamically as the algorithm executes. **The SCC sets themselves do not depend on traversal order.** Running Tarjan with reordered neighbors can produce different IDs and output order while remaining completely correct.
 
-### Vì sao danh sách SCC được pop theo thứ tự “ngược”?
+### Why Are SCCs Popped in "Reverse" Order?
 
-Trong ví dụ, các SCC được xuất hiện khi hoàn tất DFS từ nhánh sâu nhất trước:
+In the example, SCCs emerge as DFS completes the deepest branches first:
 
 ~~~text
 [9]
@@ -364,85 +364,85 @@ Trong ví dụ, các SCC được xuất hiện khi hoàn tất DFS từ nhánh 
 [10]
 ~~~
 
-Nếu gán ID thành phần bằng thứ tự pop, ta được:
+Assigning component IDs by pop order gives:
 
 ~~~text
 Vertex:         0  1  2  3  4  5  6  7  8  9  10
 Component ID:   4  4  4  3  3  3  2  2  1  0   5
 ~~~
 
-ID chỉ là nhãn **do thuật toán gán**, không phải thứ tự “quan trọng” hay một số đo của SCC. Muốn xuất danh sách theo ID nhỏ nhất của đỉnh, có thể chuẩn hóa **sau khi tính**; không được nhầm việc đổi thứ tự in với thay đổi tập kết quả.
+IDs are simply labels **assigned by the algorithm**, not an "importance" ranking or metric of an SCC. To output groups sorted by smallest vertex ID, normalize **after computation**; do not confuse changing print order with altering the result sets.
 
-## 8. Bất biến và chứng minh tính đúng
+## 8. Invariants and Correctness Proof
 
-Một chứng minh đúng của Tarjan thường dựa trên ba nhóm bất biến.
+A rigorous proof of Tarjan typically relies on three groups of invariants.
 
-### 8.1. Index phản ánh đúng thứ tự khám phá
+### 8.1. `index` Accurately Reflects Discovery Order
 
-Mỗi đỉnh được gán `index[u]` **đúng một lần** khi bắt đầu DFS(u). Các index được tăng đơn điệu, nên chỉ số nhỏ hơn biểu thị được khám phá sớm hơn.
+Each vertex is assigned `index[u]` **exactly once** upon starting `DFS(u)`. Indices increase monotonically, so a smaller index indicates earlier discovery.
 
-Trong lúc xử lý một đỉnh u, nếu gặp neighbor v chưa thăm, v trở thành **con DFS của u**. Nếu v đã thăm, không được gọi DFS(v) lần nữa.
+While processing vertex u, an unvisited neighbor v becomes a **DFS child of u**. Already-visited neighbors never trigger `DFS(v)` a second time.
 
-### 8.2. Stack chứa chính các đỉnh chưa gán SCC
+### 8.2. The Stack Holds Exactly Unassigned Vertices
 
-Một đỉnh được push khi khám phá. Nó vẫn ở stack cho tới khi một gốc SCC phù hợp pop nó; sau khi pop, `onStack[u]` chuyển false và `componentOf[u]` nhận ID cố định.
+A vertex is pushed upon discovery. It remains on the stack until an appropriate SCC root pops it; after popping, `onStack[u]` turns false and `componentOf[u]` gets a permanent ID.
 
-Vì một đỉnh chỉ push một lần, chỉ pop một lần, nên không thể thuộc hai SCC khác nhau. Những cạnh tới SCC đã pop bị bỏ qua khi hạ lowlink, vì SCC đã chốt không được trộn lại vào nhóm đang mở.
+Because each vertex is pushed once and popped once, it cannot belong to two different SCCs. Edges to already-popped SCCs are ignored for lowering lowlink so finalized SCCs never merge back into open groups.
 
-Bất biến này giải thích tại sao `onStack` quan trọng hơn một boolean `visited`: **visited chỉ nói đã thăm; onStack nói còn được phép gộp trong SCC đang mở**.
+This invariant explains why `onStack` matters more than a boolean `visited`: **`visited` only says seen; `onStack` says still eligible to merge within an open SCC**.
 
-### 8.3. Lowlink giữ quan hệ với phần DFS đang mở
+### 8.3. Lowlink Captures Links Within the Open DFS Portion
 
-Bằng khởi tạo `low[u]=index[u]`, mỗi đỉnh tự tham chiếu mốc khám phá của mình.
+Initializing `low[u]=index[u]` anchors each vertex to its own discovery time.
 
-- Khi gặp **con DFS mới** v, thông tin lowlink của v có thể lan về u vì có cạnh u→v.
-- Khi gặp cạnh tới v **đã thăm và còn onStack**, index của v phản ánh một mốc của phần chưa chốt có cạnh tới từ u.
-- Khi gặp v **đã pop**, không thể dùng nó làm bằng chứng ghép SCC đang xét, vì SCC của v đã hoàn tất và không cần quay lại.
+- When encountering a **new DFS child** v, v's lowlink propagates to u via edge `u→v`.
+- When encountering an edge to a **visited and `onStack`** vertex v, v's `index` reflects an open-portion landmark reachable from u.
+- When encountering an **already-popped** v, it cannot serve as evidence for merging the active SCC, since v's SCC is already complete and cannot return.
 
-Lowlink không đơn thuần là **index nhỏ nhất có thể đi tới được bằng mọi đường của đồ thị gốc**. Nó là đại lượng gắn với **ngữ cảnh DFS và stack chưa chốt**. Một đường đi một chiều tới một SCC đã pop không được dùng để làm lowlink nhỏ đi.
+Lowlink is not simply **the smallest index reachable via arbitrary paths in the original graph**. It is a quantity tied to the **DFS context and unclosed stack**. A one-way path to an already-popped SCC must not reduce lowlink.
 
-### 8.4. Vì sao pop đúng một SCC?
+### 8.4. Why Popping Captures Exactly One SCC
 
-Xét u với `low[u]==index[u]` sau khi đã xử lý tất cả các cạnh ra:
+Consider u with `low[u]==index[u]` after processing all outgoing edges:
 
-1. Các đỉnh đang ở trên u trong stack được phát hiện trong miền tìm kiếm sau khi u mở SCC của mình. Những đường đi và thông tin lowlink giữ chúng trong cùng vùng **chưa chốt** với u.
-2. Nếu một nhóm ấy có đường quay tới một thành phần mở với index nhỏ hơn u thì lowlink sẽ bị lan tới mốc nhỏ hơn, trái `low[u]==index[u]`.
-3. Vì u là mốc sớm nhất cần giữ trong nhóm này, việc pop đúng đoạn stack từ đỉnh trên cùng xuống u thu được một **SCC cực đại**.
-4. Các đỉnh dưới u không được pop vì chúng nằm trong phần khám phá trước u và chưa được chứng minh là cùng nhóm với u.
-5. Sau khi pop, SCC này không bao giờ được ghép với SCC khác, và việc bỏ cạnh trỏ tới nó khi tính lowlink là an toàn.
+1. Vertices sitting above u on the stack were discovered in the search region after u opened its SCC. Paths and lowlink updates kept them in the same **unclosed** region as u.
+2. If any subset of those vertices had a path back to an open component with index smaller than `index[u]`, lowlink would propagate that smaller index up to u, contradicting `low[u]==index[u]`.
+3. Since u is the earliest anchor needed in this group, popping the stack slice from the top down to u produces a **maximal SCC**.
+4. Vertices below u are not popped because they belong to regions discovered before u and have not been shown to share a group with u.
+5. After popping, this SCC never merges with any other SCC, and ignoring edges pointing to it when computing future lowlinks is safe.
 
-Lập luận đầy đủ có thể được formal hóa bằng các tính chất của cây DFS và quan hệ tới được hai chiều. Điều quan trọng để cài đặt đúng là **không phá ba bất biến** và dùng đúng công thức cập nhật lowlink. Nếu thay `onStack` bằng `visited`, hoặc pop khi `dfs(u)` trở về thay vì khi `low==index`, chứng minh không còn áp dụng.
+The full argument can be formalized via DFS tree properties and mutual reachability. What matters for correct implementation is **never breaking these three invariants** and using the exact lowlink update formulas. Replacing `onStack` with `visited`, or popping upon `dfs(u)` return rather than `low==index`, invalidates the proof.
 
-### 8.5. Đầy đủ và không trùng
+### 8.5. Completeness and Disjointness
 
-Vòng lặp ngoài duyệt mọi u chưa có index, nên mỗi đỉnh của toàn graph được khám phá. Mỗi đỉnh được giữ trên stack cho đến lúc SCC chứa nó được chốt; cuối cùng không có đỉnh nào còn thiếu. Vì mỗi đỉnh chỉ pop một lần, SCC tạo thành **phân hoạch không trùng** của V.
+The outer loop inspects every u lacking an index, ensuring every vertex in the graph is explored. Each vertex stays on the stack until its SCC closes, so no vertex is omitted. Because each vertex pops once, SCCs form a **disjoint partition** of V.
 
-**Đúng về quan hệ:** nếu hai đỉnh được pop trong cùng một nhóm, chúng thuộc một SCC theo tiêu chuẩn Tarjan; nếu hai đỉnh thuộc SCC thật của graph, quy tắc lowlink và stack sẽ không tách chúng thành hai nhóm khác nhau.
+**Relational correctness:** if two vertices pop in the same group, they belong to an SCC under Tarjan's criterion; if two vertices belong to a true SCC of the graph, lowlink and stack rules prevent splitting them into separate groups.
 
-## 9. Đồ thị co thành phần (condensation DAG)
+## 9. Condensation DAG
 
-Sau khi có `componentOf[u]`, ta có thể **co mỗi SCC thành một đỉnh**. Với mỗi cạnh gốc \(u\to v\):
+Once `componentOf[u]` is computed, we can **contract each SCC into a single vertex**. For every original edge \(u\to v\):
 
-- Nếu `componentOf[u]==componentOf[v]`: cạnh nằm **trong cùng SCC**, không cần đưa vào đồ thị co.
-- Nếu khác: thêm cạnh \(\operatorname{comp}(u)\to\operatorname{comp}(v)\) vào đồ thị co.
+- If `componentOf[u]==componentOf[v]`: the edge lies **inside the same SCC**, so omit it from the condensation graph.
+- Otherwise: add edge \(\operatorname{comp}(u)\to\operatorname{comp}(v)\) to the condensation graph.
 
-Nên **khử trùng** các cạnh giữa cùng cặp SCC nếu nhiều cạnh gốc cho cùng kết nối, để danh sách kề DAG rõ ràng hơn.
+**Deduplicate** edges between the same SCC pair when multiple original edges share endpoints, keeping the DAG adjacency list clean.
 
-### Vì sao đồ thị co chắc chắn là DAG?
+### Why Is the Condensation Guaranteed to Be a DAG?
 
-Giả sử đồ thị co có chu trình:
+Suppose the condensation graph has a cycle:
 
 \[
 C_0\to C_1\to \cdots\to C_k\to C_0.
 \]
 
-Trong mỗi SCC, mọi đỉnh tới được nhau. Chu trình giữa các SCC cho phép đi từ bất kỳ đỉnh của \(C_i\) tới bất kỳ đỉnh của \(C_j\) và ngược lại theo các cạnh nối cùng đường nội bộ. Vậy tất cả các SCC trên chu trình đáng lẽ phải là **một SCC lớn**, mâu thuẫn với việc chúng là những thành phần mạnh cực đại khác nhau.
+Inside each SCC, all vertices reach one another. A cycle among SCCs allows moving from any vertex in \(C_i\) to any vertex in \(C_j\) and back by chaining connecting edges with internal paths. Hence all SCCs on the cycle would actually form **one larger SCC**, contradicting their maximality as distinct strongly connected components.
 
-Do đó đồ thị co **không có chu trình có hướng**.
+Therefore the condensation graph **contains no directed cycles**.
 
-### Đồ thị co của ví dụ
+### Condensation Graph of the Example
 
-Nếu ID SCC được gán theo thứ tự pop ở phần 7, quan hệ cạnh là:
+With pop-order SCC IDs from Section 7, the edge relationships are:
 
 ~~~text
 SCC 4 ({0,1,2}) -> SCC 3 ({3,4,5})
@@ -450,34 +450,34 @@ SCC 4 ({0,1,2}) -> SCC 2 ({6,7})
 SCC 3 ({3,4,5}) -> SCC 2 ({6,7})
 SCC 2 ({6,7})   -> SCC 1 ({8})
 SCC 1 ({8})     -> SCC 0 ({9})
-SCC 5 ({10})    -> (không có cạnh)
+SCC 5 ({10})    -> (no edges)
 ~~~
 
-Danh sách kề DAG theo ID (đã sắp/khử trùng) là:
+The DAG adjacency list by ID (sorted/deduplicated) is:
 
 ~~~text
 [[], [0], [1], [2], [2, 3], []]
 ~~~
 
-Đồ thị co hữu ích cho **DP trên DAG**, đếm/tổng hợp số SCC nguồn hoặc đích, nghiên cứu thứ tự phụ thuộc, và bài toán muốn phân tích tính chu trình ở mức nhóm thay vì từng đỉnh.
+The condensation graph is useful for **DP on DAGs**, counting/aggregating source or sink SCCs, analyzing dependency orders, and analyzing cyclic behavior at the group level rather than vertex by vertex.
 
-**Chú ý:** số SCC **nguồn** (bậc vào bằng 0) hoặc SCC **đích** (bậc ra bằng 0) là tính chất của DAG co. Nó không đồng nghĩa số gốc trong cây DFS ban đầu. ID SCC cũng không nhất thiết là chỉ số tô-pô tăng dần nếu ta tùy ý đổi cách đánh số; nên tính bậc vào hoặc topo thực sự khi cần.
+**Note:** the number of **source** SCCs (`indegree=0`) or **sink** SCCs (`outdegree=0`) is a property of the condensation DAG. It does not equal the number of roots in the initial DFS forest. Nor are SCC IDs guaranteed to be in ascending topological order if renumbered arbitrarily; compute actual indegrees or topological order when needed.
 
-## 10. Java 17+: Tarjan chạy được và tạo DAG co
+## 10. Java 17+: Runnable Tarjan Implementation and Condensation DAG
 
-Chương trình sau cài **Tarjan SCC chuẩn** bằng DFS đệ quy. Nó sử dụng `ArrayDeque<Integer>` cho stack SCC và `TreeSet<Integer>` để loại các cạnh trùng giữa các SCC trong đồ thị co.
+The program below implements **standard Tarjan SCC** using recursive DFS. It uses `ArrayDeque<Integer>` for the SCC stack and `TreeSet<Integer>` to deduplicate inter-SCC edges in the condensation graph.
 
-**Quy ước:**
+**Conventions:**
 
-- Đỉnh là `0..vertices-1`; đồ thị có **hướng**.
-- `index=-1` biểu thị chưa khám phá.
-- Các nhóm SCC **được chốt theo thứ tự pop**, nhưng mỗi nhóm được **sắp tăng dần khi in** để dễ kiểm chứng.
-- `componentOf[v]` là vị trí nhóm trong danh sách trả về.
-- `onStack` khác `visited`: chỉ các đỉnh chưa chốt SCC còn onStack.
-- Mã từ chối đầu mút cạnh không hợp lệ; đồ thị rỗng V=0 trả danh sách SCC rỗng.
-- Chi phí dùng stack đệ quy của Java có thể quá sâu trên graph cực lớn; phần 14 thảo luận bản lặp.
+- Vertices are `0..vertices-1`; the graph is **directed**.
+- `index=-1` indicates undiscovered.
+- SCC groups **are finalized in pop order**, while each group is **sorted ascending for printing** to simplify verification.
+- `componentOf[v]` is the group's index in the returned list.
+- `onStack` differs from `visited`: only vertices whose SCC is not yet finalized stay `onStack`.
+- Rejects invalid edge endpoints; empty graph `V=0` returns an empty SCC list.
+- Java recursion stack depth can be too deep on massive path graphs; Section 13 discusses the iterative alternative.
 
-Lưu tệp **TarjanSccDemo.java**:
+Save as **`TarjanSccDemo.java`**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -681,14 +681,14 @@ public class TarjanSccDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or later**:
 
 ~~~bash
 javac TarjanSccDemo.java
 java TarjanSccDemo
 ~~~
 
-**Stdout chính xác với dữ liệu đã cho:**
+**Exact stdout with the given data:**
 
 ~~~text
 Tarjan SCCs: [[9], [8], [6, 7], [3, 4, 5], [0, 1, 2], [10]]
@@ -704,32 +704,32 @@ Empty graph SCCs: []
 Invalid edge rejected: invalid edge
 ~~~
 
-### 10.1. Gắn mã với công thức Tarjan
+### 10.1. Mapping Code to Tarjan's Formula
 
-- `index[u] = lowlink[u] = nextIndex++`: gán thứ tự khám phá và khởi tạo lowlink cùng giá trị.
-- `stack.push(u)` và `onStack[u]=true`: giữ u trong tập SCC chưa chốt.
-- Nhánh `index[v]==-1`: duyệt DFS con rồi lấy min với **lowlink[v]**.
-- Nhánh `onStack[v]`: v đã thăm, vẫn chưa chốt SCC; lấy min với **index[v]**.
-- Nhánh còn lại: v thuộc SCC đã chốt, **không cập nhật**.
-- `lowlink[u]==index[u]`: pop chính xác cho tới u, gán cùng `componentId` cho mọi đỉnh vừa pop.
-- `Collections.sort(group)` chỉ thay đổi **cách hiển thị** trong mỗi SCC, không thay đổi cách Tarjan tìm thành phần.
-- Vòng `for (u=0;u<n;u++)` bảo đảm cả **đỉnh 10 cô lập** vẫn được xử lý.
+- `index[u] = lowlink[u] = nextIndex++`: assigns discovery order and initializes lowlink to the same value.
+- `stack.push(u)` and `onStack[u]=true`: retains u in the unclosed SCC set.
+- Branch `index[v]==-1`: runs child DFS and takes `min` with **`lowlink[v]`**.
+- Branch `onStack[v]`: `v` is already visited and still unclosed; takes `min` with **`index[v]`**.
+- Remaining branch: `v` belongs to a closed SCC, **no update**.
+- `lowlink[u]==index[u]`: pops cleanly down to `u`, assigning the same `componentId` to every popped vertex.
+- `Collections.sort(group)` only changes **display formatting** within each SCC, without changing how Tarjan finds components.
+- The `for (u=0;u<n;u++)` loop ensures even **isolated vertex 10** is processed.
 
-### 10.2. Vì sao condensation dùng TreeSet?
+### 10.2. Why Does Condensation Use `TreeSet`?
 
-Có thể có nhiều cạnh gốc nối hai SCC giống nhau. Một DAG co thường chỉ cần biết có **ít nhất một cạnh** giữa cặp SCC đó. `TreeSet<Integer>` vừa loại trùng vừa sắp ID đích tăng dần, nên stdout dễ đối chiếu.
+Multiple original edges may connect the same pair of SCCs. A condensation DAG usually only needs to know whether **at least one edge** exists between that SCC pair. `TreeSet<Integer>` both deduplicates and sorts destination IDs ascending, making stdout easy to verify.
 
-Việc khử trùng cạnh không thay đổi reachability của DAG. Nếu ứng dụng đòi **đếm số cạnh song song** giữa hai SCC, không được dùng `TreeSet` để xóa chúng; hãy lưu số đếm riêng theo đặc tả.
+Deduplicating edges does not change DAG reachability. If an application requires **counting parallel edges** between two SCCs, do not collapse them with `TreeSet`; store counts explicitly per specification.
 
-### 10.3. Mảng trong Java record vẫn mutable
+### 10.3. Arrays Inside Java Records Remain Mutable
 
-`SccResult` là `record`, nhưng `int[] componentOf`, `index`, `lowlink` vẫn là mảng có thể sửa qua accessor. Mã tạo bản sao khi trả từ bộ giải để cô lập trạng thái nội bộ, nhưng **không tạo bản sao mỗi lần gọi accessor**.
+`SccResult` is a `record`, yet `int[] componentOf`, `index`, `lowlink` remain mutable arrays via their accessors. The solver clones them on return to isolate internal state, though **it does not clone on every accessor call**.
 
-Demo chỉ đọc dữ liệu sau khi giải. Với API sản phẩm nhiều người gọi, nên thiết kế phương thức truy vấn chỉ đọc, sao chép phòng vệ ở accessor, hoặc dùng cấu trúc bất biến để không bị người dùng sửa mảng làm mất tính nhất quán của kết quả.
+The demo only reads data after solving. For multi-consumer production APIs, expose read-only query methods, defensive copies in accessors, or immutable structures so callers cannot corrupt result consistency.
 
-## 11. Ví dụ phản chứng: tại sao phải kiểm tra onStack?
+## 11. Counterexample: Why Must We Check `onStack`?
 
-Xét đồ thị:
+Consider the graph:
 
 ~~~text
 0 -> 1 -> 2
@@ -737,15 +737,15 @@ Xét đồ thị:
      +----> 3
 ~~~
 
-Không có cạnh quay ngược, nên mỗi đỉnh là một SCC singleton. Duyệt từ 0:
+There are no return edges, so each vertex is a singleton SCC. Traversing from 0:
 
-1. DFS(0) đi tới 1 rồi 2; đỉnh 2 được pop thành SCC `{2}`.
-2. Quay về 1, tiếp tục đi tới 3; đỉnh 3 được pop thành `{3}`.
-3. 1 được pop thành `{1}`, rồi 0 thành `{0}`.
+1. `DFS(0)` goes to 1 then 2; vertex 2 is popped as SCC `{2}`.
+2. Returns to 1 and continues to 3; vertex 3 is popped as SCC `{3}`.
+3. 1 is popped as `{1}`, then 0 as `{0}`.
 
-Nếu sau đó thuật toán gặp một cạnh tới một đỉnh **đã pop**, cạnh đó không làm hai SCC liên thông mạnh.
+If the algorithm later encounters an edge to an **already-popped** vertex, that edge does not make the two SCCs strongly connected.
 
-Ví dụ cụ thể hơn, với thêm cạnh `0→2`:
+More concretely, add edge `0→2`:
 
 ~~~text
 0 -> 1 -> 2
@@ -753,9 +753,9 @@ Ví dụ cụ thể hơn, với thêm cạnh `0→2`:
 +---------+
 ~~~
 
-Khi quay lại 0 sau nhánh qua 1, 2 đã pop. Cạnh 0→2 chỉ xác nhận 0 **tới được** 2, không có đường 2→0. Nếu cập nhật `low[0]=min(low[0],index[2])`, trong trường hợp này index[2] lớn hơn index[0] nên chưa làm sai; nhưng với những cạnh chéo tới SCC hoàn tất được khám phá **sớm hơn u**, lấy index đó có thể hạ low[u] quá mức và gộp nhầm.
+Returning to 0 after the branch through 1, vertex 2 has already popped. Edge `0→2` only confirms 0 **reaches** 2, with no path `2→0`. Updating `low[0]=min(low[0],index[2])` happens to cause no harm here only because `index[2] > index[0]`; however, on cross edges to completed SCCs discovered **earlier than u**, taking that index can pull `low[u]` down too far and merge unrelated components.
 
-Một ví dụ bộc lộ lỗi rõ hơn:
+An even clearer failing example:
 
 ~~~text
       0
@@ -767,221 +767,221 @@ Một ví dụ bộc lộ lỗi rõ hơn:
         1
 ~~~
 
-Danh sách kề `adj[0]=[1,2]`, `adj[1]=[]`, `adj[2]=[1]`:
+Adjacency lists `adj[0]=[1,2]`, `adj[1]=[]`, `adj[2]=[1]`:
 
-- DFS(0) đi vào 1 trước. SCC `{1}` được pop ngay.
-- Sau đó từ 0 đi vào 2; 2 có cạnh 2→1, nhưng `onStack[1]=false`.
-- Nếu **sai** khi dùng index[1] để hạ low[2], ta được `low[2]=index[1]=1 < index[2]=2`. Lúc đó 2 sẽ không được pop như một SCC độc lập tại lời gọi DFS(2), và có thể bị gộp nhầm khi 0 được pop.
-- Cách **đúng** bỏ qua cạnh tới 1 đã pop, giữ `low[2]=index[2]=2`; pop `{2}` riêng. SCC thật vẫn là `{0}`, `{1}`, `{2}`.
+- `DFS(0)` enters 1 first. SCC `{1}` is popped immediately.
+- Next 0 enters 2; 2 has edge `2→1`, yet `onStack[1]=false`.
+- If you **wrongly** use `index[1]` to lower `low[2]`, you get `low[2]=index[1]=1 < index[2]=2`. Then 2 will not pop as an independent SCC in `DFS(2)`, and can get falsely merged when 0 pops.
+- The **correct** code ignores the edge to popped 1, keeping `low[2]=index[2]=2`; `{2}` pops separately. The true SCCs remain `{0}`, `{1}`, `{2}`.
 
-Đây là lý do **chỉ biết “đỉnh đã thăm” là không đủ**. Tư cách còn ở trong **stack Tarjan** mới quyết định một cạnh tới đỉnh đã khám phá có được dùng để cập nhật lowlink hay không.
+This is why **knowing "vertex was visited" is not enough**. Membership on the **Tarjan stack** determines whether an edge to a discovered vertex can update lowlink.
 
-## 12. Trường hợp biên: self-loop, cạnh song song, không liên thông
+## 12. Edge Cases: Self-Loops, Parallel Edges, Disconnected Graphs
 
-### 12.1. Một đỉnh không có cạnh
+### 12.1. A Vertex with No Edges
 
-Một đỉnh cô lập u có `low[u]==index[u]` ngay sau khi khởi tạo. Không có neighbor để đổi lowlink; thuật toán pop `{u}` thành SCC singleton.
+An isolated vertex u has `low[u]==index[u]` right after initialization. With no neighbors to alter lowlink, the algorithm pops `{u}` as a singleton SCC.
 
-### 12.2. Self-loop u→u
+### 12.2. Self-Loop `u→u`
 
-Khi DFS(u) gặp cạnh tới chính u, `onStack[u]=true`, nên:
+When `DFS(u)` sees an edge to `u` itself, `onStack[u]=true`, so:
 
 \[
 low[u]=\min(low[u],index[u])=index[u].
 \]
 
-Self-loop là chu trình độ dài 1, nhưng **không cần có thêm đỉnh nào** trong SCC. `{u}` vẫn là một SCC hợp lệ.
+A self-loop is a cycle of length 1, yet **requires no additional vertices** in the SCC. `{u}` remains a valid SCC.
 
-### 12.3. Cạnh song song
+### 12.3. Parallel Edges
 
-Hai cạnh giống nhau u→v có thể được duyệt hai lần. Sau lần đầu, v đã được khám phá; lần tiếp theo gặp v ở trạng thái onStack hoặc đã pop. Quy tắc Tarjan vẫn đúng; mỗi đỉnh vẫn chỉ được push/pop một lần. Độ phức tạp tính theo E có bao gồm **số cạnh song song**.
+Two identical edges `u→v` may be examined twice. After the first, `v` is discovered; the second finds `v` either `onStack` or already popped. Tarjan's rules remain valid; each vertex is still pushed/popped once. Complexity in terms of E includes **parallel edges**.
 
-### 12.4. Đồ thị không có cạnh
+### 12.4. Graph with No Edges
 
-V đỉnh và E=0 có đúng **V SCC singleton**. Không phải một SCC rỗng chứa tất cả các đỉnh.
+V vertices and `E=0` yield exactly **V singleton SCCs**—never one empty SCC holding all vertices.
 
-### 12.5. Đồ thị rỗng
+### 12.5. Empty Graph
 
-V=0 không có đỉnh, nên kết quả danh sách SCC **rỗng `[]`**. Nếu API của ứng dụng yêu cầu đồ thị phải có ít nhất một đỉnh, có thể từ chối đầu vào; demo cho phép V=0 và trả kết quả rỗng.
+`V=0` has no vertices, so the SCC list is **empty `[]`**. If an application API requires at least one vertex, it may reject empty input; the demo permits `V=0` and returns empty results.
 
-### 12.6. Đồ thị có nhiều thành phần không kết nối
+### 12.6. Disconnected Graphs
 
-Vòng ngoài `for u in 0..V-1` sẽ gọi DFS mới tại một đỉnh có index=-1. Nhờ đó Tarjan xử lý **mọi SCC**, không chỉ những SCC tới được từ đỉnh 0. Các SCC được pop theo thứ tự tùy DFS, nhưng quan hệ thành phần là duy nhất.
+The outer loop `for u in 0..V-1` starts a new DFS at any vertex with `index=-1`. Thus Tarjan processes **all SCCs**, not just those reachable from vertex 0. Pop order varies with DFS, while the component partition is unique.
 
-### 12.7. Tất cả đỉnh thuộc cùng một SCC
+### 12.7. All Vertices in One SCC
 
-Trong chu trình `0→1→...→(V-1)→0`, mỗi đỉnh sau có lowlink lan ngược về index[0]. Đến khi DFS(0) hoàn tất, `low[0]==index[0]` và pop **toàn bộ V đỉnh** thành một SCC.
+In cycle `0→1→...→(V-1)→0`, each later vertex propagates lowlink back to `index[0]`. When `DFS(0)` finishes, `low[0]==index[0]` and **all V vertices** pop as a single SCC.
 
 ### 12.8. DAG
 
-Trong DAG, không hai đỉnh phân biệt nào đi được tới nhau theo cả hai chiều, nếu không sẽ có chu trình. Do đó **mọi SCC đều là singleton**. Mã thử chuỗi `0→1→2→3` cho kết quả `[[3],[2],[1],[0]]` theo thứ tự pop.
+In a DAG, no two distinct vertices reach each other in both directions, otherwise a cycle would exist. Hence **all SCCs are singletons**. Running on chain `0→1→2→3` outputs `[[3],[2],[1],[0]]` in pop order.
 
-## 13. Độ phức tạp: vì sao O(V+E)?
+## 13. Complexity: Why O(V+E)?
 
-Cho đồ thị dùng **danh sách kề**.
+Assume the graph uses an **adjacency list**.
 
-- Mỗi đỉnh được gọi DFS đúng **một lần**, vì `index[u]` khác -1 ngay lúc khám phá.
-- Mỗi cạnh \(u\to v\) được xem xét **một lần** khi duyệt `adj[u]`.
-- Mỗi đỉnh được **push đúng một lần**, **pop đúng một lần** khỏi stack Tarjan.
-- Mỗi phép cập nhật `Math.min`, đánh dấu onStack, gán ID và kiểm tra điều kiện pop đều O(1).
+- DFS is called **once** per vertex, since `index[u]` becomes non-`-1` upon discovery.
+- Each edge \(u\to v\) is examined **once** while scanning `adj[u]`.
+- Each vertex is **pushed once** and **popped once** from the Tarjan stack.
+- Each `Math.min`, `onStack` toggle, ID assignment, and pop check takes O(1).
 
-Vì thế:
+Therefore:
 
 \[
 \boxed{T_{\text{Tarjan}}=O(V+E).}
 \]
 
-Các mảng `index`, `lowlink`, `onStack`, `componentOf` và stack Tarjan đều có kích thước tối đa O(V). Stack đệ quy có thể sâu tối đa O(V):
+The arrays `index`, `lowlink`, `onStack`, `componentOf`, and the Tarjan stack each take at most O(V) space. The recursion stack can reach depth O(V):
 
 \[
-\boxed{S_{\text{phụ}}=O(V)}
+\boxed{S_{\text{aux}}=O(V)}
 \]
 
-ngoài cấu trúc lưu graph và danh sách kết quả.
+beyond graph storage and result lists.
 
-**Chi phí hiển thị kết quả trong demo:** mã sắp tăng đỉnh **trong mỗi SCC**, nên có thêm thời gian \(\sum_i O(|C_i|\log|C_i|)\le O(V\log V)\). Đây là **chi phí chuẩn hóa đầu ra**, không phải bước bắt buộc của Tarjan. Nếu bỏ `Collections.sort(group)`, thuật toán tính SCC thuần giữ **O(V+E)**.
+**Output formatting cost in the demo:** the code sorts vertices inside **each SCC**, adding \(\sum_i O(|C_i|\log|C_i|)\le O(V\log V)\) time. This is **output normalization overhead**, not required by Tarjan itself. Omitting `Collections.sort(group)` keeps pure SCC computation strictly **O(V+E)**.
 
-**Chi phí xây DAG co:** xét mỗi cạnh một lần, nhưng demo dùng `TreeSet` để khử trùng/sắp ID, mỗi lần thêm cạnh có thể cần O(log C) với C là số SCC. Vì vậy bản dựng DAG co minh họa có cận \(O(V+E\log V)\), không tự động bằng O(V+E) do dùng cấu trúc cây cân bằng. Có thể dùng `HashSet` với kỳ vọng O(1) mỗi lần thêm (và giữ kết quả chưa sắp) để đạt kỳ vọng O(V+E); hoặc dùng kỹ thuật đánh dấu/ký nhận theo ID SCC để loại trùng trong thời gian tuyến tính theo dữ liệu thích hợp.
+**Condensation DAG construction cost:** each edge is visited once, yet the demo uses `TreeSet` to deduplicate/sort IDs, taking O(log C) per insertion where C is the SCC count. Thus the illustrative condensation builder has an \(O(V+E\log V)\) bound rather than O(V+E) due to balanced trees. One can use `HashSet` for expected O(1) insertion (producing unsorted lists) for expected O(V+E), or marker arrays keyed by SCC ID to deduplicate in linear time when appropriate.
 
-### Tràn call stack Java
+### Java Call Stack Overflow
 
-Tarjan chuẩn trong demo dùng **đệ quy**. Với đường có rất nhiều đỉnh (chẳng hạn hàng trăm nghìn đỉnh nối tiếp), Java có thể ném `StackOverflowError`, dù bộ nhớ phụ theo lý thuyết là O(V).
+Standard Tarjan in the demo uses **recursion**. On graphs with long paths (e.g., hundreds of thousands of chained vertices), Java may throw `StackOverflowError`, even though theoretical auxiliary space is O(V).
 
-Bản Tarjan **lặp** có thể dùng stack frame riêng lưu `vertex`, `nextNeighborIndex`, cùng trạng thái “vừa trở về từ con” để cập nhật lowlink của cha ở đúng thời điểm. Nhưng phải giữ **hai stack/ý nghĩa khác nhau**: stack frame DFS điều khiển quá trình duyệt và stack Tarjan lưu các đỉnh chưa được chốt SCC. Không được thay cả hai bằng một stack chung mà không thiết kế lại bất biến.
+An **iterative** Tarjan implementation can maintain an explicit frame stack storing `vertex`, `nextNeighborIndex`, and a "just returned from child" state to update the parent's lowlink at the exact right moment. However, you must keep **two distinct stacks/roles**: the DFS frame stack controlling traversal and the Tarjan stack holding unfinalized SCC vertices. Never collapse both into one stack without redesigning the invariants.
 
-Nếu V cực lớn và muốn tránh đệ quy, cân nhắc bản Tarjan iterative đã được kiểm thử hoặc thuật toán SCC khác có cài đặt lặp phù hợp. Không đổi sang visited-only DFS vì nó sẽ mất tiêu chuẩn SCC.
+If V is huge and recursion must be avoided, consider a well-tested iterative Tarjan or another iterative SCC algorithm. Never fall back to visited-only DFS, which loses SCC semantics.
 
-### Ma trận kề
+### Adjacency Matrix
 
-Nếu lưu đồ thị bằng **ma trận kề V×V**, để tìm tất cả neighbor của từng u có thể phải quét V vị trí, làm thời gian duyệt lên **O(V²)**. Cận O(V+E) gắn với danh sách kề hoặc cách liệt kê các cạnh thực có chi phí tỷ lệ số cạnh.
+If storing the graph in a **V×V adjacency matrix**, scanning all neighbors of each `u` takes V steps, raising traversal time to **O(V²)**. The O(V+E) bound relies on adjacency lists or edge iterators proportional to actual edge count.
 
-## 14. So sánh Tarjan và Kosaraju
+## 14. Comparing Tarjan and Kosaraju
 
-Cả hai đều tìm SCC trong **O(V+E)** trên danh sách kề.
+Both find SCCs in **O(V+E)** on adjacency lists.
 
-| Đặc điểm | Tarjan | Kosaraju |
+| Feature | Tarjan | Kosaraju |
 |---|---|---|
-| Số lượt DFS toàn đồ thị | Thường **một lượt** | **Hai lượt** |
-| Thông tin chính | `index`, `lowlink`, stack SCC, `onStack` | Thứ tự hoàn tất, đồ thị đảo cạnh, visited |
-| Có cần đồ thị chuyển vị? | **Không** | **Có**, hoặc một cách duyệt cạnh ngược tương đương |
-| Cách chốt SCC | Khi `low[u]==index[u]`, pop tới u | DFS trên đồ thị chuyển vị theo thứ tự finish phù hợp |
-| Độ phức tạp | O(V+E) | O(V+E) |
-| Điểm dễ sai | onStack, hai nhánh cập nhật lowlink | Thứ tự finish và hướng cạnh ở lượt hai |
+| Full-graph DFS passes | Usually **one pass** | **Two passes** |
+| Core state | `index`, `lowlink`, SCC stack, `onStack` | Finish order, reversed graph, `visited` |
+| Needs transpose graph? | **No** | **Yes**, or equivalent reverse-edge traversal |
+| Closing an SCC | When `low[u]==index[u]`, pop down to u | DFS on transpose in appropriate finish order |
+| Complexity | O(V+E) | O(V+E) |
+| Error-prone points | `onStack`, two lowlink update branches | Finish order and pass 2 edge orientation |
 
-**Tarjan** thường tiện nếu muốn tìm SCC bằng một lượt DFS và không tạo đồ thị chuyển vị. **Kosaraju** có cấu trúc hai lượt dễ trực giác khi đã hiểu thứ tự hoàn tất DFS. Không phải cứ ít lượt DFS là luôn nhanh hơn trong mọi code/đầu vào; hằng số cài đặt, bộ nhớ, độ sâu DFS và cấu trúc graph vẫn quan trọng.
+**Tarjan** is convenient when wanting single-pass SCCs without allocating a transpose graph. **Kosaraju** has an intuitive two-pass structure once DFS finish order is understood. Fewer DFS passes do not automatically mean faster runtime in every codebase or input; constant factors, memory layout, DFS depth, and graph structure still matter.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-1. **Chỉ dùng visited** rồi gom tất cả đỉnh thăm từ một nguồn vào cùng SCC.
-2. **Quên vòng lặp ngoài** nên bỏ sót SCC ở vùng không tới được từ đỉnh đầu.
-3. **Dùng lowlink cho cả hai loại cạnh**, thay vì `low[v]` với con DFS mới và `index[v]` với cạnh tới v đã thăm còn trên stack.
-4. **Không kiểm tra onStack** khi gặp đỉnh đã thăm, làm một cạnh tới SCC đã chốt kéo lowlink xuống sai.
-5. **Pop khi dfs(u) trả về**, thay vì chỉ pop khi `low[u]==index[u]`.
-6. **Pop chỉ riêng u** khi `low[u]==index[u]`, bỏ các đỉnh thuộc cùng SCC đang ở phía trên stack.
-7. **Pop quá u**, lấy cả những đỉnh thuộc SCC khác chưa chốt.
-8. **Quên đặt `onStack[v]=false`** lúc pop, làm cạnh sau tưởng v vẫn có thể gộp.
-9. **Quên gán `componentOf[v]` cho toàn bộ các đỉnh vừa pop**.
-10. **Khởi tạo index bằng 0 rồi kiểm tra index==0 là chưa thăm**, trong khi đỉnh khám phá đầu tiên cũng nhận 0.
-11. **Không tăng nextIndex** khi khám phá đỉnh mới, khiến nhiều đỉnh có index giống nhau.
-12. **Nhầm index/lowlink với khoảng cách hoặc độ sâu DFS**; đó là mốc khám phá và giá trị tổng hợp, không phải đường đi ngắn nhất.
-13. **Nhầm stack Tarjan với call stack DFS**, pop đỉnh quá sớm hoặc dùng GRAY như onStack.
-14. **Gộp các SCC có cạnh một chiều** vì cho rằng có đường từ A sang B thì A,B thuộc cùng SCC.
-15. **Nhầm thứ tự pop/ID SCC là kết quả duy nhất**, rồi viết test yêu cầu một thứ tự dù neighbor được phép đổi.
-16. **Đánh đồng SCC singleton với đỉnh cô lập**, quên rằng một đỉnh trong DAG có cạnh ra vẫn có thể là SCC riêng.
-17. **Không xử lý self-loop**, dù nó không thay đổi số đỉnh SCC.
-18. **Loại nhầm cạnh song song bằng cách thay đổi graph** khi bài còn cần đếm số cạnh, hoặc quên độ phức tạp theo E thực.
-19. **Dùng thuật toán SCC trên đồ thị đã đảo chiều một cách vô thức**; tập SCC không đổi dưới đảo toàn bộ cạnh, nhưng thứ tự duyệt và DAG co đổi hướng.
-20. **Không bỏ cạnh nội bộ khi co SCC**, tạo self-loop trong DAG co và kết luận sai là vẫn có chu trình.
-21. **Không khử trùng cạnh DAG co** khi kết quả mong đợi chỉ là quan hệ kết nối, khiến danh sách cạnh trùng.
-22. **Quên giới hạn stack đệ quy Java**, làm thuật toán đúng lý thuyết nhưng thất bại trên đường sâu.
-23. **Dùng `int` quá nhỏ cho trọng số/tổng trong bài ứng dụng**, dù bản thân Tarjan chỉ cần chỉ số đỉnh.
-24. **Không phân biệt độ phức tạp Tarjan thuần O(V+E) với bước sắp SCC/DAG co**, có thể có log.
-25. **Ghi kết quả SCC trực tiếp vào dữ liệu mutable dùng chung**, khiến người gọi vô ý sửa ID nhóm sau khi thuật toán kết thúc.
+1. **Using only `visited`** and merging everything reached from a source into one SCC.
+2. **Forgetting the outer loop**, missing SCCs unreachable from vertex 0.
+3. **Using `lowlink` for both edge cases**, instead of `low[v]` for a new DFS child and `index[v]` for a visited `onStack` vertex.
+4. **Failing to check `onStack`** on visited vertices, letting an edge to a closed SCC pull lowlink down falsely.
+5. **Popping whenever `dfs(u)` returns**, instead of popping only when `low[u]==index[u]`.
+6. **Popping only `u`** when `low[u]==index[u]`, leaving other vertices of the same SCC above it on the stack.
+7. **Popping past `u`**, pulling in vertices from other open SCCs.
+8. **Forgetting to set `onStack[v]=false`** on pop, causing later edges to treat `v` as still mergeable.
+9. **Forgetting to assign `componentOf[v]`** to every popped vertex.
+10. **Initializing `index` to 0 and checking `index==0` as unvisited**, when the first discovered vertex also gets 0.
+11. **Forgetting to increment `nextIndex`** upon discovering a new vertex, giving multiple vertices the same index.
+12. **Confusing `index`/`lowlink` with distance or DFS depth**; they are discovery timestamps and aggregated min timestamps, not shortest paths.
+13. **Confusing the Tarjan stack with the DFS call stack**, popping early or using GRAY as `onStack`.
+14. **Merging SCCs joined by one-way edges** because A reaches B.
+15. **Assuming pop order / SCC IDs are unique**, writing tests asserting a fixed order even when neighbor order varies.
+16. **Equating singleton SCCs with isolated vertices**, forgetting that a DAG vertex with outgoing edges can still be a singleton SCC.
+17. **Mishandling self-loops**, even though they do not change SCC vertex membership.
+18. **Accidentally stripping parallel edges by mutating the graph** when edge multiplicity matters, or forgetting E includes parallel edges in complexity.
+19. **Running SCCs on an inadvertently reversed graph**; the SCC partition is invariant under full reversal, yet traversal order and condensation orientation flip.
+20. **Keeping internal edges during SCC contraction**, creating self-loops in the condensation DAG and falsely detecting cycles.
+21. **Failing to deduplicate condensation DAG arcs** when only reachability relations are desired.
+22. **Ignoring Java recursion stack limits**, causing theoretical O(V+E) code to crash on deep chains.
+23. **Using too small an `int` for weights/sums in downstream problems**, though Tarjan itself only stores vertex indices.
+24. **Conflating pure Tarjan O(V+E) with SCC/DAG sorting overhead**, which introduces log factors.
+25. **Exposing shared mutable result arrays**, letting callers accidentally corrupt group IDs after execution.
 
-## 16. Quy trình áp dụng Tarjan cho bài đồ thị mới
+## 16. Workflow for Applying Tarjan to a New Graph Problem
 
-1. **Xác nhận hướng cạnh.** SCC là quan hệ tới được hai chiều trên đồ thị có hướng. Nếu đầu vào vô hướng và chỉ hỏi thành phần liên thông, BFS/DFS đơn giản là đủ.
-2. **Đọc miền đỉnh.** Đảm bảo mọi ID hợp lệ, không bỏ đỉnh cô lập; quyết định cách xử lý self-loop và cạnh song song.
-3. **Tạo danh sách kề.** Duyệt theo chiều cạnh gốc; không tự thêm cạnh ngược.
-4. **Khởi tạo toàn bộ index=-1**, onStack=false, stack rỗng, nextIndex=0.
-5. **Duyệt toàn đồ thị.** Với mỗi u chưa thăm, gọi strongConnect(u).
-6. **Khám phá u.** Gán index và lowlink bằng nextIndex rồi tăng biến đếm; push u và đánh dấu onStack.
-7. **Xét từng cạnh u→v.** Nếu v chưa thăm, DFS(v) và lấy min với low[v]. Nếu v đã thăm nhưng còn onStack, lấy min với index[v]. Nếu v đã pop, bỏ qua cạnh cho mục đích lowlink.
-8. **Chỉ khi low[u]==index[u] mới pop.** Pop tới u, đánh dấu offStack, gán cùng componentId.
-9. **Kiểm tra kết quả phân hoạch.** Mọi đỉnh phải có đúng một componentId trong miền `[0,C-1]`; tổng kích thước các SCC bằng V.
-10. **Nếu bài cần DAG co**, tạo một đỉnh mỗi SCC, thêm cạnh giữa hai SCC khác ID và xử lý cạnh trùng theo yêu cầu.
-11. **Tính toán trên DAG co** nếu cần DP, topo, số SCC nguồn/đích, hoặc điều kiện sau khi gom chu trình.
-12. **Kiểm thử bằng graph nhỏ** có một chiều, chu trình, cạnh chéo tới SCC đã pop, đỉnh cô lập, self-loop và cạnh song song.
-13. **Đánh giá giới hạn V/E và stack đệ quy**, chọn phiên bản cài đặt phù hợp bộ nhớ và độ sâu tối đa.
+1. **Verify edge orientation.** SCCs mean two-way reachability in directed graphs. If input is undirected and asks for connected components, plain BFS/DFS suffices.
+2. **Check vertex domain.** Ensure valid IDs, include isolated vertices, and clarify self-loop and parallel-edge handling.
+3. **Build adjacency lists.** Follow original edge directions; never auto-add reverse edges.
+4. **Initialize all `index=-1`**, `onStack=false`, empty stack, `nextIndex=0`.
+5. **Cover the whole graph.** For every unvisited `u`, call `strongConnect(u)`.
+6. **Discover `u`.** Set `index` and `lowlink` to `nextIndex++`; push `u` and mark `onStack`.
+7. **Inspect each edge `u→v`.** If `v` is unvisited, `DFS(v)` and `min` with `low[v]`. If `v` is visited and `onStack`, `min` with `index[v]`. If `v` was already popped, skip for lowlink.
+8. **Pop only when `low[u]==index[u]`.** Pop down to `u`, clear `onStack`, assign the same `componentId`.
+9. **Validate the partition.** Every vertex must have one `componentId` in `[0,C-1]`; total SCC sizes must equal V.
+10. **If the problem needs a condensation DAG**, create one node per SCC, add edges between distinct IDs, and handle parallel arcs per spec.
+11. **Compute on the condensation DAG** as needed for DP, topological sort, source/sink SCC counts, or cycle-collapsed logic.
+12. **Test on small graphs** featuring one-way edges, cycles, cross edges to popped SCCs, isolated vertices, self-loops, and parallel edges.
+13. **Assess V/E bounds and recursion depth**, picking an implementation matching memory and max depth limits.
 
-### Kiểm thử bằng oracle độc lập trên đồ thị rất nhỏ
+### Verifying with an Independent Oracle on Tiny Graphs
 
-Với V nhỏ, có thể chạy BFS/DFS từ **từng đỉnh u** để tính ma trận reachability `reach[u][v]` (hoặc dùng Floyd–Warshall). Khi ấy:
+For small V, run BFS/DFS from **every vertex u** to compute reachability matrix `reach[u][v]` (or use Floyd–Warshall). Then:
 
 \[
 u\sim v \iff reach[u][v]\ \land\ reach[v][u].
 \]
 
-Những lớp tương đương của quan hệ này phải trùng đúng các SCC của Tarjan, **không phụ thuộc thứ tự ID/pop**. Đây là một cách kiểm chứng mạnh để phát hiện lỗi lowlink/onStack.
+The equivalence classes of this relation must match Tarjan's SCCs **independent of ID/pop order**. This provides a strong check against `lowlink`/`onStack` bugs.
 
-Ngoài ra cần kiểm tra DAG co thật sự không có chu trình; nếu có chu trình giữa các ID khác nhau, kết quả tách SCC đã sai hoặc bước dựng DAG co sai.
+Additionally verify that the condensation DAG is truly acyclic; a cycle among distinct IDs signals either wrong SCCs or a condensation builder bug.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Bài 1 — SCC một chiều.** Với duy nhất cạnh `0→1`, có bao nhiêu SCC?
+**Exercise 1 — One-way SCC.** With single edge `0→1`, how many SCCs exist?
 
-*Đáp án:* **Hai**: `{0}` và `{1}`. 0 tới 1 nhưng 1 không tới 0.
+*Answer:* **Two**: `{0}` and `{1}`. 0 reaches 1, yet 1 cannot reach 0.
 
-**Bài 2 — Cạnh ngược.** Với `0→1→2→0`, kết quả Tarjan gồm những SCC nào?
+**Exercise 2 — Backward edge.** With `0→1→2→0`, what SCCs does Tarjan produce?
 
-*Đáp án:* **Một SCC** `{0,1,2}`, vì mỗi đỉnh có đường tới mọi đỉnh khác dọc chu trình.
+*Answer:* **One SCC** `{0,1,2}`, since every vertex reaches every other along the cycle.
 
-**Bài 3 — Con DFS mới.** Khi u đi tới neighbor v có index[v]=-1, sau khi DFS(v) kết thúc, dùng `index[v]` hay `low[v]` để cập nhật low[u]?
+**Exercise 3 — New DFS child.** When `u` traverses neighbor `v` with `index[v]=-1`, after `DFS(v)` finishes, do you update `low[u]` with `index[v]` or `low[v]`?
 
-*Đáp án:* **`low[v]`**, vì v là **con DFS mới** và thông tin lowlink của cả miền con v cần được lan về u.
+*Answer:* **`low[v]`**, because `v` is a **new DFS child** and lowlink reachability from `v`'s entire subtree must propagate back to `u`.
 
-**Bài 4 — Đỉnh đã thăm còn onStack.** Nếu v đã có index và `onStack[v]=true`, công thức cập nhật là gì?
+**Exercise 4 — Visited vertex still `onStack`.** If `v` already has an `index` and `onStack[v]=true`, what is the update formula?
 
-*Đáp án:* `low[u]=min(low[u],index[v])`. Không dùng tùy tiện `low[v]` ở nhánh này.
+*Answer:* `low[u]=min(low[u],index[v])`. Never blindly use `low[v]` in this branch.
 
-**Bài 5 — Đỉnh đã pop.** Nếu u có cạnh tới v nhưng v đã thuộc SCC hoàn tất, `onStack[v]=false`, làm gì?
+**Exercise 5 — Already-popped vertex.** If `u` has an edge to `v` whose SCC is already closed (`onStack[v]=false`), what do you do?
 
-*Đáp án:* **Không cập nhật low[u]** từ cạnh này. Một cạnh một chiều tới SCC khác không có nghĩa hai SCC liên thông mạnh.
+*Answer:* **Do not update `low[u]`** from this edge. A one-way edge into another SCC does not imply mutual reachability.
 
-**Bài 6 — Tiêu chuẩn pop.** Khi nào được lấy một nhóm SCC ra khỏi stack Tarjan?
+**Exercise 6 — Pop criterion.** When may an SCC group be popped from the Tarjan stack?
 
-*Đáp án:* Sau khi xử lý mọi neighbor của u, nếu **`low[u]==index[u]`**, pop liên tục tới và bao gồm u. Không pop từng đỉnh chỉ vì lời gọi DFS của nó kết thúc.
+*Answer:* After examining all neighbors of `u`, if **`low[u]==index[u]`**, pop continuously up to and including `u`. Never pop individual vertices merely because their DFS call returns.
 
-**Bài 7 — Stack khác call stack.** Một đỉnh có thể đã trả về khỏi hàm DFS nhưng vẫn `onStack=true` không?
+**Exercise 7 — Tarjan stack vs. call stack.** Can a vertex have returned from its DFS call while remaining `onStack=true`?
 
-*Đáp án:* **Có.** Nó có thể đang chờ ghép vào SCC có gốc ở một tổ tiên hoặc một nhóm còn mở. Stack Tarjan khác stack lời gọi đệ quy.
+*Answer:* **Yes.** It may be waiting to join an SCC rooted at an ancestor or an open group. The Tarjan stack is distinct from the recursion call stack.
 
-**Bài 8 — SCC singleton.** Đỉnh u có self-loop u→u thì SCC của u có bắt buộc chứa đỉnh khác không?
+**Exercise 8 — Singleton SCC.** If vertex `u` has self-loop `u→u`, must `u`'s SCC contain another vertex?
 
-*Đáp án:* **Không.** `{u}` vẫn là SCC nếu không có đỉnh khác vừa tới được từ u vừa quay lại được u.
+*Answer:* **No.** `{u}` remains an SCC if no other vertex can both be reached from `u` and return to `u`.
 
-**Bài 9 — DAG co.** Vì sao không thể có chu trình giữa các SCC trong đồ thị co?
+**Exercise 9 — Condensation DAG.** Why can there be no cycle among SCCs in the condensation graph?
 
-*Đáp án:* Chu trình giữa các SCC sẽ cho phép tất cả các nhóm trên chu trình tới nhau theo cả hai chiều, nên chúng phải là **một SCC lớn hơn**, trái tính cực đại ban đầu.
+*Answer:* A cycle among SCCs would allow every group on the cycle to reach every other in both directions, forcing them into **one larger SCC**, contradicting initial maximality.
 
-**Bài 10 — Độ phức tạp.** Vì sao Tarjan dùng danh sách kề chạy O(V+E)?
+**Exercise 10 — Complexity.** Why does Tarjan run in O(V+E) using an adjacency list?
 
-*Đáp án:* Mỗi đỉnh được khám phá một lần, mỗi cạnh xét một lần, và mỗi đỉnh push/pop stack SCC đúng một lần. Mọi phép cập nhật lowlink và onStack tốn O(1).
+*Answer:* Each vertex is discovered once, each edge is inspected once, and each vertex is pushed/popped from the SCC stack once. All `lowlink` and `onStack` updates take O(1).
 
-**Bài 11 — Cạnh chéo sai.** Đồ thị có cạnh `0→1`, `0→2`, `2→1`; khi DFS đi 0→1 và pop `{1}`, rồi tới 2→1, có nên hạ low[2] theo index[1] không?
+**Exercise 11 — Misleading cross edge.** Given `0→1`, `0→2`, `2→1`, when DFS walks `0→1`, pops `{1}`, and then visits `2→1`, should `low[2]` be lowered using `index[1]`?
 
-*Đáp án:* **Không**. 1 đã được pop; nếu hạ low[2] thì có thể bỏ mất SCC singleton `{2}` và gộp sai với `{0}`.
+*Answer:* **No.** 1 has already been popped; lowering `low[2]` could prevent popping singleton SCC `{2}` and wrongly merge it with `{0}`.
 
-**Bài 12 — Đồ thị không liên thông.** Nếu DFS từ 0 không tới đỉnh 10, Tarjan có bỏ qua 10 không?
+**Exercise 12 — Disconnected graph.** If DFS from 0 does not reach vertex 10, will Tarjan skip 10?
 
-*Đáp án:* **Không** nếu cài đặt đúng. Vòng lặp ngoài sẽ gặp index[10]=-1, gọi DFS(10) và ghi SCC `{10}`.
+*Answer:* **No**, when implemented properly. The outer loop sees `index[10]=-1`, calls `DFS(10)`, and records SCC `{10}`.
 
-**Bài 13 — So sánh.** Tarjan và Kosaraju khác nhau chủ yếu ở cách tổ chức nào?
+**Exercise 13 — Comparison.** How do Tarjan and Kosaraju differ structurally?
 
-*Đáp án:* Tarjan dùng **một lượt DFS với index/lowlink/stack SCC**; Kosaraju dùng **thứ tự hoàn tất, đồ thị đảo cạnh và hai lượt DFS**. Cả hai có thời gian O(V+E).
+*Answer:* Tarjan uses **one DFS pass with `index`/`lowlink`/SCC stack**; Kosaraju uses **finish order, a transposed graph, and two DFS passes**. Both run in O(V+E) time.
 
-**Bài 14 — Thứ tự xuất.** Nếu thay đổi thứ tự neighbor nhưng giữ nguyên các cạnh, danh sách SCC và ID có được phép thay đổi không?
+**Exercise 14 — Output ordering.** If neighbor order changes while edges stay the same, may the SCC list and IDs change?
 
-*Đáp án:* **Thứ tự pop và ID có thể đổi**, nhưng **các tập đỉnh thuộc từng SCC không được đổi**. Khi kiểm thử, chuẩn hóa mỗi tập và thứ tự tập nếu bài không quy định thứ tự.
+*Answer:* **Pop order and IDs may change**, yet **the vertex sets of each SCC must not change**. When testing, normalize each set and the list of sets if no specific ordering is required.
 
-**Tổng kết:** Tarjan tìm **SCC của đồ thị có hướng** trong **O(V+E)** bằng **một lượt DFS**, `index`, `lowlink` và stack những đỉnh chưa chốt. Quy tắc phải nhớ: **con DFS mới ⇒ min với `low[v]`**; **đỉnh đã thăm và còn onStack ⇒ min với `index[v]`**; **đỉnh đã pop ⇒ bỏ qua**. Khi `low[u]==index[u]`, pop từ stack tới u để có một SCC. Sau khi gom SCC, đồ thị co luôn là **DAG**, tạo nền cho nhiều thuật toán tiếp theo.
+**Summary:** Tarjan finds **SCCs of a directed graph** in **O(V+E)** using **a single DFS pass**, `index`, `lowlink`, and a stack of unclosed vertices. Rules to remember: **new DFS child ⇒ `min` with `low[v]`**; **visited and `onStack` ⇒ `min` with `index[v]`**; **already popped ⇒ ignore**. When `low[u]==index[u]`, pop from the stack down to `u` to form an SCC. Contracting SCCs always produces a **DAG**, forming the foundation for many downstream algorithms.

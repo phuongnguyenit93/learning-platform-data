@@ -1,14 +1,14 @@
-# Chi phí mạng, broker, lưu trữ và dữ liệu sao chép
+# Network, Broker, Storage, and Data Replication Costs
 
-> **Chủ đề:** Software Design · System Architecture · Microservices  
-> **Nhóm kiến thức:** Chi phí và đánh đổi  
-> **Mục tiêu:** Phân tích chi phí hạ tầng phát sinh từ giao tiếp mạng, message broker, lưu trữ và sao chép dữ liệu; biết đo đúng đơn vị tiêu thụ, dự báo theo tải, lựa chọn kiến trúc theo SLO và tối ưu tổng chi phí sở hữu mà không làm suy giảm tính đúng đắn, bảo mật hay khả năng phục hồi.
+> **Topic:** Software Design · System Architecture · Microservices  
+> **Knowledge Group:** Costs and Trade-offs  
+> **Goal:** Analyze infrastructure costs arising from network communication, message brokers, storage, and data replication; measure the right consumption units, forecast by load, choose architectures based on SLOs, and optimize total cost of ownership without degrading correctness, security, or resilience.
 
-## 1. Vì sao chi phí hạ tầng phải được xem như một phần của kiến trúc?
+## 1. Why must infrastructure cost be treated as part of architecture?
 
-Một hệ thống microservices có thể chạy tốt trong giai đoạn đầu nhưng chi phí tăng nhanh khi số người dùng, lưu lượng, số service và dữ liệu cùng tăng. Một checkout không chỉ tiêu tốn CPU của Order API. Nó có thể tạo nhiều lượt gọi mạng, truy vấn database, message events, bản sao dữ liệu, log, trace và backup.
+A microservices system may run well in its early stages, yet costs can escalate rapidly as users, traffic, service count, and data grow together. A checkout does not consume only Order API CPU. It can generate multiple network calls, database queries, message events, data copies, logs, traces, and backups.
 
-Ví dụ một đơn hàng đi qua:
+Example flow of an order:
 
 ~~~text
 Client
@@ -31,54 +31,54 @@ Order Service
              +----> Search Projection
 ~~~
 
-Một request đầu vào có thể tạo ra:
+A single incoming request can produce:
 
-- Nhiều network hops giữa gateway, services, database và broker.
-- Lưu lượng liên vùng hoặc liên availability zone.
-- Phí NAT gateway, load balancer, public IP hoặc data transfer theo nhà cung cấp.
-- Message ingress/egress, broker storage, partition replicas và consumer traffic.
-- Nhiều lần ghi dữ liệu: source database, read replica, event log, search index, warehouse.
-- Chi phí lưu trữ nóng, snapshot, backup, archive và truy xuất dữ liệu cũ.
-- Chi phí telemetry, retention, data processing và data egress khi phân tích.
-- Chi phí vận hành do phải quản lý thêm cluster, replication topology và failure modes.
+- Multiple network hops across gateways, services, databases, and brokers.
+- Inter-region or cross-availability-zone traffic.
+- NAT gateway, load balancer, public IP, or provider data transfer charges.
+- Message ingress/egress, broker storage, partition replicas, and consumer traffic.
+- Multiple data writes: source database, read replicas, event logs, search indexes, warehouse.
+- Hot storage, snapshots, backups, archives, and historical data retrieval fees.
+- Telemetry, retention, data processing, and analytics egress costs.
+- Operational costs from managing extra clusters, replication topologies, and failure modes.
 
-Một thiết kế tối ưu riêng CPU có thể làm chi phí mạng và storage tăng. Một thiết kế giảm network calls bằng cách nhân bản dữ liệu có thể làm chi phí consistency, reconciliation và backup tăng.
+A design that optimizes CPU in isolation can drive up network and storage costs. A design that reduces network calls by replicating data can drive up consistency, reconciliation, and backup costs.
 
-**Tối ưu chi phí phải nhìn theo toàn bộ hành trình dữ liệu và request**, không chỉ một hóa đơn dịch vụ hoặc một chỉ số CPU.
+**Cost optimization must look across the entire data and request journey**, not just a single service's invoice or a single CPU metric.
 
-## 2. Phân biệt chi phí trực tiếp, gián tiếp và chi phí rủi ro
+## 2. Distinguish direct, indirect, and risk costs
 
-| Nhóm | Ví dụ | Cách nhìn |
+| Category | Examples | Lens |
 |---|---|---|
-| **Compute** | CPU, RAM, nodes, serverless invocations | Thời gian chạy và mức tài nguyên |
-| **Network** | Egress, cross-zone, cross-region, NAT, LB, CDN | Bytes, connections, requests, transfer path |
+| **Compute** | CPU, RAM, nodes, serverless invocations | Execution time and resource tier |
+| **Network** | Egress, cross-zone, cross-region, NAT, LB, CDN | Bytes, connections, requests, transfer paths |
 | **Broker** | Partitions, throughput, requests, retained bytes, replication | Message volume, size, retention, consumer count |
-| **Storage** | GB-month, IOPS, throughput, snapshots, requests | Dung lượng, tần suất truy cập và hiệu năng |
-| **Replication** | Replica compute/storage, transfer, log shipping | Số bản sao, khoảng cách và độ trễ |
+| **Storage** | GB-month, IOPS, throughput, snapshots, requests | Capacity, access frequency, and performance |
+| **Replication** | Replica compute/storage, transfer, log shipping | Copy count, distance, and lag |
 | **Observability** | Logs, metrics, traces, query/retention | Ingestion volume, cardinality, retention |
-| **Operations** | On-call, upgrades, capacity planning, incident recovery | Độ phức tạp và kỹ năng cần thiết |
-| **Risk / opportunity** | Outage, data loss, lock-in, chậm phát triển | Tác động kinh doanh, không chỉ bill |
+| **Operations** | On-call, upgrades, capacity planning, incident recovery | Complexity and required skills |
+| **Risk / opportunity** | Outages, data loss, lock-in, slower delivery | Business impact, not just the bill |
 
-**Chi phí trực tiếp** xuất hiện trong hóa đơn. **Chi phí gián tiếp** gồm thời gian đội ngũ, sự phức tạp vận hành và công sức khắc phục. **Chi phí rủi ro** là hậu quả có thể xảy ra nếu giảm quá mức redundancy, backup hoặc capacity.
+**Direct costs** appear on the invoice. **Indirect costs** include team time, operational complexity, and remediation effort. **Risk costs** are the potential consequences of cutting redundancy, backups, or capacity too aggressively.
 
-Không nên đánh giá một kiến trúc chỉ bằng chi phí compute tháng hiện tại. Nếu một lựa chọn rẻ hơn 20% nhưng làm tăng nguy cơ mất dữ liệu hoặc kéo dài RTO, tổng trade-off có thể bất lợi.
+Do not evaluate an architecture solely on this month's compute spend. If an option is 20% cheaper but increases data-loss risk or lengthens RTO, the overall trade-off may be unfavorable.
 
-## 3. Xây cost model từ workload thực tế
+## 3. Build a cost model from real workloads
 
-Trước khi so sánh công nghệ, cần xác định workload:
+Before comparing technologies, characterize the workload:
 
-- Request trung bình và peak theo giây.
-- Số request/service call trung bình cho một business transaction.
-- Payload size trung bình và p95/p99.
-- Số messages tạo ra trên mỗi transaction.
-- Tốc độ dữ liệu tăng mới mỗi ngày/tháng.
-- Số consumer và số lần mỗi message được đọc.
-- Retention của database, broker, logs và backups.
-- Số replicas, vùng triển khai và khoảng cách địa lý.
-- SLO về latency, availability, RPO/RTO.
-- Tỷ lệ cache hit, compression, retry và duplicate delivery.
+- Average and peak requests per second.
+- Average internal requests/service calls per business transaction.
+- Average and p95/p99 payload sizes.
+- Number of messages produced per transaction.
+- Daily/monthly rate of new data growth.
+- Number of consumers and how many times each message is read.
+- Retention for databases, brokers, logs, and backups.
+- Number of replicas, deployment zones, and geographic distance.
+- SLOs for latency, availability, and RPO/RTO.
+- Cache hit ratios, compression, retries, and duplicate deliveries.
 
-Một mô hình khái quát:
+A general model:
 
 ~~~text
 Total Cost
@@ -93,11 +93,11 @@ Total Cost
   + Risk Allowance
 ~~~
 
-Với một workload cụ thể, có thể lập bảng:
+For a concrete workload, build a table:
 
-| Input | Đơn vị | Ví dụ giả định |
+| Input | Unit | Illustrative example |
 |---|---|---:|
-| API requests | requests/day | 10.000.000 |
+| API requests | requests/day | 10,000,000 |
 | Average network payload | KB/request | 12 |
 | Internal service hops | calls/request | 4 |
 | Events produced | events/order | 6 |
@@ -108,31 +108,31 @@ Với một workload cụ thể, có thể lập bảng:
 | Backup retention | days | 30 |
 | Read replicas | count | 2 |
 
-Các số trên chỉ minh họa cách lập mô hình. Không dùng chúng làm sizing mặc định. Cần đo từ production telemetry, load test hoặc forecast có cơ sở.
+These numbers only illustrate how to structure a model. Do not use them as default sizing. Measure from production telemetry, load tests, or grounded forecasts.
 
-**Một mô hình tốt phải ghi rõ giả định, đơn vị, thời gian đo và phạm vi tính phí.** Ví dụ GB thập phân khác GiB nhị phân; một số nhà cung cấp tính egress theo GB, số khác theo tier hoặc request.
+**A good model explicitly states assumptions, units, measurement windows, and billing scope.** For example, decimal GB differs from binary GiB; some providers bill egress per GB, while others bill by tier or request.
 
-## 4. Chi phí mạng: Bytes chỉ là một phần của câu chuyện
+## 4. Network costs: bytes are only part of the story
 
-Chi phí mạng có thể bao gồm:
+Network costs can include:
 
-- Data transfer ra Internet.
-- Transfer giữa availability zones.
-- Transfer giữa regions.
-- Transfer giữa cloud accounts/projects hoặc giữa cloud providers.
-- Traffic qua NAT gateways, firewalls, proxies và load balancers.
-- Public IPv4, bandwidth reservation hoặc dedicated connectivity.
-- CDN requests, cache fill và origin fetch.
-- Cross-region replication và backup transfer.
-- Traffic đến observability vendors hoặc SaaS APIs.
+- Data transfer out to the Internet.
+- Transfer between availability zones.
+- Transfer between regions.
+- Transfer between cloud accounts/projects or across cloud providers.
+- Traffic through NAT gateways, firewalls, proxies, and load balancers.
+- Public IPv4 addresses, bandwidth reservations, or dedicated connectivity.
+- CDN requests, cache fills, and origin fetches.
+- Cross-region replication and backup transfers.
+- Traffic to observability vendors or SaaS APIs.
 
-**Không có một bảng giá chung cho mọi cloud/region.** Mức phí phụ thuộc nhà cung cấp, vị trí nguồn/đích, loại dịch vụ, tier, hợp đồng và thời điểm. Cost model cần lấy giá thực tế từ billing catalog/contract đang áp dụng.
+**There is no single universal price table across all clouds and regions.** Rates depend on provider, source/destination locations, service type, tier, contracts, and timing. Cost models should pull real rates from the applicable billing catalog/contract.
 
-### 4.1. Ingress và egress
+### 4.1. Ingress and egress
 
-Một số cloud provider miễn phí hoặc định giá khác nhau cho traffic đi vào, traffic nội bộ và traffic đi ra Internet. Không được suy luận rằng mọi chiều đều miễn phí.
+Cloud providers may charge differently—or nothing—for inbound traffic, internal traffic, and outbound Internet traffic. Never assume every direction is free.
 
-Ví dụ:
+Example:
 
 ~~~text
 Internet user
@@ -150,13 +150,13 @@ Application
 Internet user
 ~~~
 
-Một response lớn có thể tốn egress nhiều hơn request. Một service gọi SaaS API có thể phát sinh phí egress theo tổng bytes gửi đi, ngoài phí API của nhà cung cấp.
+A large response can cost far more in egress than the incoming request. A service calling a SaaS API can incur egress fees on total outbound bytes in addition to the vendor's API fees.
 
-**Cần đo cả hai chiều** và tách theo destination class: Internet, same-zone, cross-zone, cross-region, private endpoint, third-party.
+**Measure both directions** and separate by destination class: Internet, same-zone, cross-zone, cross-region, private endpoint, and third-party.
 
 ### 4.2. Cross-zone traffic
 
-Nếu Order Pod chạy ở zone A nhưng Payment Pod, database hoặc broker leader ở zone B, mỗi request có thể đi qua mạng liên zone.
+If an Order Pod runs in zone A while a Payment Pod, database, or broker leader sits in zone B, each request may traverse cross-zone networking.
 
 ~~~text
 Zone A                       Zone B
@@ -166,37 +166,37 @@ Order Pod  ----------------> DB endpoint
            cross-zone bytes
 ~~~
 
-Cross-zone traffic có thể làm tăng latency và chi phí transfer theo chính sách provider. Nhưng đặt mọi thành phần trong cùng zone để tránh phí có thể tạo single-zone failure domain.
+Cross-zone traffic can increase latency and transfer fees depending on provider policy. Yet placing every component in a single zone to avoid fees creates a single-zone failure domain.
 
-Cần cân bằng:
+Balance:
 
-- Availability và khả năng chịu mất zone.
-- Latency giữa các service.
+- Availability and zone-loss tolerance.
+- Latency between services.
 - Data transfer charges.
-- Placement của replicas, partitions và database leaders.
-- Khả năng failover khi zone mất.
-- Topology spread và workload locality.
+- Placement of replicas, partitions, and database leaders.
+- Failover capability when a zone is lost.
+- Topology spread and workload locality.
 
-**Không hy sinh HA chỉ để loại bỏ cross-zone cost** nếu SLO yêu cầu chịu lỗi zone. Có thể tối ưu placement để giảm traffic thường ngày nhưng vẫn duy trì đủ redundancy.
+**Never sacrifice HA solely to eliminate cross-zone cost** if the SLO requires zone-failure resilience. You can optimize placement to reduce routine traffic while still maintaining sufficient redundancy.
 
 ### 4.3. Cross-region traffic
 
-Cross-region transfer thường có chi phí và latency cao hơn nội vùng. Những nguồn phát sinh:
+Cross-region transfer generally carries higher cost and latency than intra-region traffic. Sources include:
 
-- Active-active service calls giữa regions.
+- Active-active service calls across regions.
 - Database replication/WAL shipping.
-- Kafka MirrorMaker hoặc broker replication.
-- Backup và object replication.
+- Kafka MirrorMaker or broker replication.
+- Backups and object replication.
 - Centralized logs/traces.
-- Client requests được route về region xa.
+- Client requests routed to a distant region.
 
-Một kiến trúc active-active có thể giảm latency cho user toàn cầu nhưng tăng replication traffic, conflict resolution và chi phí dữ liệu. Active-passive có thể rẻ hơn nhưng failover chậm hơn hoặc RPO cao hơn.
+An active-active architecture can lower latency for global users, but it increases replication traffic, conflict resolution, and data costs. Active-passive can be cheaper, though failover may be slower or RPO higher.
 
-Đánh giá bằng **total cross-region bytes, replication lag, failover time và cost per successful transaction**, không chỉ bytes trên một link.
+Evaluate using **total cross-region bytes, replication lag, failover time, and cost per successful transaction**, not just bytes on a single link.
 
-## 5. Ước lượng network transfer
+## 5. Estimating network transfer
 
-Một phép tính sơ bộ:
+A rough calculation:
 
 ~~~text
 Transfer per day
@@ -205,31 +205,31 @@ Transfer per day
     × network hops included in the billing scope
 ~~~
 
-Ví dụ 10 triệu responses/ngày, trung bình 12 KB:
+Example: 10 million responses/day at an average of 12 KB:
 
 ~~~text
-10.000.000 × 12 KB
-= 120.000.000 KB
+10,000,000 × 12 KB
+= 120,000,000 KB
 ≈ 120 GB/day (decimal units)
-≈ 3.600 GB/month nếu tính 30 ngày
+≈ 3,600 GB/month assuming 30 days
 ~~~
 
-Đây là **ước lượng đơn giản cho một luồng payload**. Không nhân số hop một cách mù quáng: có hop nằm trong cùng vùng/đường truyền không tính phí như Internet egress, và một số payload được nén/cache. Ngược lại, retry, replication, sidecar proxy, telemetry và nhiều consumers có thể làm tổng bytes thực tế lớn hơn.
+This is a **simple estimate for one payload stream**. Do not blindly multiply by hop count: some hops sit within a zone/path not billed like Internet egress, and some payloads are compressed or cached. Conversely, retries, replication, sidecar proxies, telemetry, and multiple consumers can make actual total bytes much higher.
 
-Để tính bill:
+To estimate the bill:
 
-1. Xác định byte nào thuộc loại transfer tính phí.
-2. Tách ingress, Internet egress, same-zone, cross-zone và cross-region.
-3. Tính payload thực tế sau compression.
-4. Thêm retries, replication và fan-out.
-5. Áp dụng free tier/tiered pricing/commit discounts theo hợp đồng.
-6. Đối chiếu với billing export sau khi triển khai.
+1. Identify which bytes fall under billable transfer categories.
+2. Separate ingress, Internet egress, same-zone, cross-zone, and cross-region.
+3. Calculate effective payload size after compression.
+4. Add retries, replication, and fan-out.
+5. Apply free tiers/tiered pricing/committed discounts per contract.
+6. Reconcile against billing exports after deployment.
 
-Không dùng **network bytes per request** đơn lẻ nếu một request có thể tạo nhiều downstream calls hoặc payload biến thiên mạnh.
+Do not rely on a single **network bytes per request** figure when one request triggers many downstream calls or payloads vary widely.
 
-## 6. NAT Gateway và đường đi của traffic
+## 6. NAT Gateways and traffic paths
 
-Một số kiến trúc đưa traffic outbound của nhiều private subnets qua NAT gateway:
+Some architectures route outbound traffic from multiple private subnets through a NAT gateway:
 
 ~~~text
 Private application Pods
@@ -244,46 +244,46 @@ NAT Gateway
 Internet / External API
 ~~~
 
-Chi phí có thể đến từ số NAT gateways đang chạy, bytes được xử lý, public IP và data transfer theo provider. NAT tập trung có thể trở thành bottleneck hoặc failure concentration nếu không thiết kế HA.
+Costs can stem from the number of running NAT gateways, bytes processed, public IPs, and provider data transfers. A centralized NAT can become a bottleneck or failure concentration point if not designed for HA.
 
-Tối ưu:
+Optimizations:
 
-- Dùng private endpoints cho cloud services nếu có lợi về chi phí, bảo mật và route.
-- Đặt workloads hợp lý theo zone để tránh hairpin qua NAT ở zone khác.
-- Tránh để internal service traffic đi vòng qua public Internet.
-- Kiểm tra endpoint policies, DNS và route tables khi chuyển sang private connectivity.
-- Giới hạn egress không cần thiết và loại bỏ calls thừa.
-- Theo dõi bytes processed, connection errors, port exhaustion và per-destination traffic.
+- Use private endpoints for cloud services where cost, security, and routing are favorable.
+- Place workloads appropriately by zone to avoid hairpinning through NAT in another zone.
+- Keep internal service traffic from routing out over the public Internet.
+- Verify endpoint policies, DNS, and route tables when adopting private connectivity.
+- Restrict unnecessary egress and eliminate redundant calls.
+- Monitor bytes processed, connection errors, port exhaustion, and per-destination traffic.
 
-**Private endpoint không mặc định luôn rẻ hơn NAT.** Cần so chi phí endpoint hourly, data processing, network path và operational overhead theo dịch vụ cụ thể.
+**Private endpoints are not automatically cheaper than NAT.** Compare hourly endpoint fees, data processing fees, network paths, and operational overhead for each specific service.
 
-## 7. Load balancer, proxy và service mesh
+## 7. Load balancers, proxies, and service meshes
 
-Mỗi tầng trung gian có thể tạo chi phí:
+Every intermediate layer can introduce cost:
 
-- Load balancer hourly/LCU hoặc request/bytes processed.
-- API Gateway request count, policy execution và data transfer.
-- Sidecar proxy CPU/RAM và extra network hops.
-- Service mesh control plane, telemetry và certificate rotation.
-- WAF inspection, TLS termination và logging.
-- Ingress controller replicas và egress gateway.
+- Load balancer hourly/LCU fees or per-request/byte charges.
+- API Gateway request counts, policy execution, and data transfer.
+- Sidecar proxy CPU/RAM and extra network hops.
+- Service mesh control plane, telemetry, and certificate rotation.
+- WAF inspection, TLS termination, and logging.
+- Ingress controller replicas and egress gateways.
 
-Service mesh mang lại mTLS, identity-based policy, retries/timeouts và telemetry, nhưng có overhead về CPU, memory, latency và data volume. Với service traffic rất lớn, overhead nhỏ trên mỗi request có thể thành chi phí đáng kể.
+A service mesh brings mTLS, identity-based policies, retries/timeouts, and telemetry, at the price of CPU, memory, latency, and data volume overhead. For very high-traffic services, small per-request overhead can become significant cost.
 
-Trước khi triển khai, đo:
+Before adopting, measure:
 
 - Proxy CPU/memory per Pod.
-- Bytes/request và số network hops.
-- p50/p95/p99 latency có/không proxy.
+- Bytes/request and network hop count.
+- p50/p95/p99 latency with and without proxies.
 - Telemetry generated per request.
-- Chi phí control plane và data plane.
-- Tỷ lệ tính năng thực sự được sử dụng.
+- Control plane and data plane costs.
+- Fraction of mesh features actually used.
 
-Không loại bỏ mesh chỉ vì có overhead nếu nó giải quyết yêu cầu security/operability quan trọng. Hãy so **chi phí bổ sung với năng lực và rủi ro giảm được**.
+Do not rip out a mesh solely for its overhead if it satisfies critical security/operability requirements. Compare **incremental cost against gained capability and reduced risk**.
 
-## 8. CDN và cache giảm chi phí origin như thế nào?
+## 8. How CDNs and caches lower origin costs
 
-CDN lưu nội dung gần người dùng và giảm số lần origin phải phục vụ cùng một payload.
+A CDN caches content near users and reduces how often the origin must serve identical payloads.
 
 ~~~text
 User
@@ -299,46 +299,46 @@ CDN edge
                     Cache fill
 ~~~
 
-CDN có thể giảm:
+CDNs can reduce:
 
 - Origin egress.
-- Origin compute cho nội dung tĩnh hoặc cacheable.
-- Latency người dùng.
-- Load trên database nếu cache đúng dữ liệu.
-- Băng thông của các assets lặp lại.
+- Origin compute for static or cacheable content.
+- User latency.
+- Database load when caching the right data.
+- Bandwidth for repeated assets.
 
-Nhưng cũng có chi phí:
+Yet they also bring costs:
 
-- CDN requests và data transfer.
-- Cache invalidation/purge.
-- Origin fetch và cache miss.
+- CDN requests and data transfer.
+- Cache invalidation/purging.
+- Origin fetches and cache misses.
 - Cache key complexity.
-- Security controls, signed URLs/cookies và WAF.
-- Stale content hoặc data leakage nếu cache policy sai.
+- Security controls, signed URLs/cookies, and WAF.
+- Stale content or data leakage if cache policies are wrong.
 
-Không cache dữ liệu theo user/tenant mà thiếu cache key scope phù hợp. Một cache hit sai tenant là lỗi bảo mật, dù bill rất thấp.
+Never cache user- or tenant-specific data without proper cache key scoping. A cross-tenant cache hit is a security bug, no matter how low the bill is.
 
-Đo **cache hit ratio**, origin bytes, invalidation count, stale response incidents và cost per delivered GB. Cache hit ratio cao không tự chứng minh cache đang tạo giá trị nếu nội dung nhỏ hoặc chi phí origin thấp.
+Measure **cache hit ratio**, origin bytes, invalidation count, stale response incidents, and cost per delivered GB. A high cache hit ratio does not prove value if objects are tiny or origin costs are negligible.
 
-## 9. Message broker: Chi phí không chỉ là số message
+## 9. Message brokers: cost is more than message count
 
-Kafka, RabbitMQ, cloud queues và streaming platforms có cách tính phí khác nhau. Những yếu tố thường ảnh hưởng:
+Kafka, RabbitMQ, cloud queues, and streaming platforms price differently. Common cost drivers include:
 
-- Số messages hoặc requests.
-- Tổng bytes được produce/consume.
-- Số partitions, queues, topics và connections.
-- Broker nodes, CPU, memory, disk và IOPS.
-- Replication factor và cross-zone/region replication.
-- Retention, compaction và segment overhead.
-- Consumer count và consumer lag.
-- Data transfer đến consumers/connector/analytics.
-- Schema registry, connector runtime và managed control plane.
+- Number of messages or requests.
+- Total bytes produced/consumed.
+- Number of partitions, queues, topics, and connections.
+- Broker nodes, CPU, memory, disk, and IOPS.
+- Replication factor and cross-zone/region replication.
+- Retention, compaction, and segment overhead.
+- Consumer count and consumer lag.
+- Data transfer to consumers/connectors/analytics.
+- Schema registry, connector runtimes, and managed control planes.
 
-Một message nhỏ nhưng được gửi tới nhiều topics/consumers hoặc giữ lâu có thể tạo chi phí lớn hơn một message lớn chỉ được đọc một lần.
+A small message fanned out to many topics/consumers or retained for a long time can cost more than a large message read once.
 
-### 9.1. Ước lượng storage của broker
+### 9.1. Estimating broker storage
 
-Một mô hình gần đúng cho retained log:
+An approximate model for retained logs:
 
 ~~~text
 Logical retained bytes
@@ -351,49 +351,49 @@ Physical broker storage
     × overhead factor
 ~~~
 
-Ví dụ topic nhận 2 MB/s, giữ 7 ngày, replication factor 3:
+Example: a topic receives 2 MB/s, retained for 7 days, with replication factor 3:
 
 ~~~text
-2 MB/s × 86.400 × 7
-= 1.209.600 MB
-≈ 1,21 TB logical (decimal)
+2 MB/s × 86,400 × 7
+= 1,209,600 MB
+≈ 1.21 TB logical (decimal)
 
 Physical copies at RF=3
-≈ 3,63 TB before additional overhead
+≈ 3.63 TB before additional overhead
 ~~~
 
-Đây là ước lượng để lập capacity, không phải con số billing chính xác. Còn segment/index overhead, compression, compaction, retention cleanup delay, broker filesystem headroom và provider-specific storage accounting.
+This is an estimate for capacity planning, not an exact billing figure. You must still account for segment/index overhead, compression, compaction, retention cleanup delays, broker filesystem headroom, and provider-specific storage accounting.
 
-**Replication factor 3 không có nghĩa có ba bản độc lập về region hoặc ba failure domains khác nhau.** Cần kiểm tra rack/zone awareness và broker placement.
+**Replication factor 3 does not automatically mean three independent regions or three distinct failure domains.** Verify rack/zone awareness and broker placement.
 
-### 9.2. Partitions có chi phí vận hành
+### 9.2. Partitions carry operational cost
 
-Tăng partitions có thể tăng parallelism và throughput, nhưng cũng làm tăng:
+Adding partitions can increase parallelism and throughput, yet also increases:
 
-- Metadata và leader/replica management.
-- File handles, segment counts và recovery work.
+- Metadata and leader/replica management.
+- File handles, segment counts, and recovery work.
 - Consumer assignment/rebalance overhead.
 - Network replication streams.
-- Operational complexity và thời gian failover.
-- Khả năng skew nếu key distribution không đều.
+- Operational complexity and failover duration.
+- Risk of skew if key distribution is uneven.
 
-Không tạo hàng nghìn partitions chỉ vì muốn có nhiều consumers. Số partitions nên dựa trên throughput, parallelism, ordering requirements, broker capacity và growth plan.
+Do not create thousands of partitions just to accommodate many consumers. Base partition counts on throughput, parallelism, ordering requirements, broker capacity, and growth plans.
 
-### 9.3. Retention và compaction
+### 9.3. Retention and compaction
 
-Retention theo thời gian giữ event trong một khoảng nhất định; compaction giữ giá trị mới nhất theo key theo semantics của broker. Hai chính sách phục vụ mục đích khác nhau.
+Time-based retention keeps events for a fixed window; compaction retains the latest value per key according to broker semantics. The two policies serve different purposes.
 
-- Event history phục vụ audit/replay có thể cần retention đủ dài.
-- Topic chứa current state có thể phù hợp log compaction nếu semantics cho phép.
-- Tombstones cần giữ đủ lâu để consumers nhìn thấy deletion.
-- Retention ngắn làm giảm storage nhưng thu hẹp khả năng replay/recovery.
-- Retention dài làm tăng storage, replication và backup/restore work.
+- Event histories used for audit/replay may require sufficiently long retention.
+- Topics representing current state can suit log compaction if semantics allow.
+- Tombstones must be retained long enough for consumers to observe deletions.
+- Short retention cuts storage but shrinks replay/recovery windows.
+- Long retention increases storage, replication, and backup/restore effort.
 
-**Không rút retention chỉ để giảm bill khi downstream chưa bảo đảm đã xử lý dữ liệu hoặc có nguồn phục hồi khác.**
+**Never shorten retention purely to trim the bill before verifying downstream consumers have processed the data or have another recovery source.**
 
-## 10. Message fan-out và số lần đọc
+## 10. Message fan-out and read amplification
 
-Một event có thể được nhiều consumer groups đọc:
+One event can be read by multiple consumer groups:
 
 ~~~text
 OrderConfirmed topic
@@ -405,110 +405,110 @@ OrderConfirmed topic
        +--> Search indexing consumer group
 ~~~
 
-Trong Kafka, mỗi consumer group thường đọc độc lập log, nên một event có thể được truyền và xử lý nhiều lần theo số groups. Broker storage không nhất thiết nhân toàn bộ dữ liệu theo số groups, nhưng network, consumer compute và downstream writes có thể tăng.
+In Kafka, each consumer group typically reads the log independently, so an event can be transferred and processed multiple times across groups. Broker storage does not necessarily multiply per group, yet networking, consumer compute, and downstream writes can grow.
 
-Cần đo:
+Measure:
 
 - Bytes produced.
 - Bytes fetched per consumer group.
-- Số lần xử lý thành công và retry.
-- Consumer lag và reprocessing volume.
-- Số sink writes tạo ra.
-- Chi phí connector/egress nếu consumer ở vùng khác.
+- Successful processing counts and retries.
+- Consumer lag and reprocessing volume.
+- Sink writes generated.
+- Connector/egress costs if consumers live in another region.
 
-Nếu consumer chỉ cần một phần payload, có thể dùng event phù hợp theo bounded context hoặc projection riêng, nhưng tránh tạo quá nhiều topics/events trùng lặp gây schema và governance overhead.
+If a consumer needs only part of a payload, consider bounded-context events or a dedicated projection, while avoiding excessive duplicate topics/events that inflate schema and governance overhead.
 
-## 11. Message size, compression và batch size
+## 11. Message size, compression, and batch size
 
-Message lớn làm tăng network, broker storage, replication, memory và latency. Một số tối ưu:
+Large messages increase network, broker storage, replication, memory, and latency. Optimizations include:
 
-- Không nhúng file lớn vào event; lưu object trong storage và truyền reference có quyền truy cập an toàn.
-- Chỉ gửi fields consumer cần, nhưng không làm payload mất semantics.
-- Compression khi CPU overhead thấp hơn network/storage savings.
-- Batch producer/consumer phù hợp throughput và latency SLO.
-- Giới hạn payload size và từ chối message vượt contract.
-- Dùng schema compact và tránh lặp metadata không cần.
-- Đặt max in-flight/prefetch để không giữ quá nhiều message trong RAM.
+- Avoid embedding large files in events; store objects in object storage and pass a securely scoped reference.
+- Include only fields consumers need, without stripping essential semantics.
+- Compress when CPU overhead is smaller than network/storage savings.
+- Batch producers/consumers in line with throughput and latency SLOs.
+- Enforce payload size limits and reject messages violating contracts.
+- Use compact schemas and avoid repeating unnecessary metadata.
+- Set max in-flight/prefetch limits to prevent excessive RAM buffering.
 
-Compression có trade-off: CPU tăng, compression ratio phụ thuộc dữ liệu, latency batch có thể tăng. Với dữ liệu đã nén như JPEG/ZIP, lợi ích có thể nhỏ.
+Compression carries trade-offs: higher CPU usage, data-dependent compression ratios, and potentially higher batch latency. For already compressed data like JPEG/ZIP, gains may be minimal.
 
-**Đo compressed bytes thực tế**, không ước lượng bằng một tỷ lệ nén cố định cho mọi topic.
+**Measure actual compressed bytes** rather than applying a fixed compression ratio across every topic.
 
-## 12. Consumer lag: Chi phí của backlog
+## 12. Consumer lag: the cost of backlog
 
-Khi producer nhanh hơn consumer, backlog tăng:
+When producers outpace consumers, a backlog builds:
 
 ~~~text
-Producer rate: 20.000 events/s
-Consumer rate: 15.000 events/s
-Net backlog growth: 5.000 events/s
+Producer rate: 20,000 events/s
+Consumer rate: 15,000 events/s
+Net backlog growth: 5,000 events/s
 ~~~
 
-Nếu không có thay đổi, backlog tăng 300.000 events mỗi phút. Hậu quả:
+Without intervention, the backlog grows by 300,000 events per minute. Consequences:
 
-- Retained storage và broker disk pressure tăng.
-- Consumer recovery/replay mất lâu hơn.
-- Dữ liệu downstream stale.
-- Khi scale consumer, DB/API phía sau có thể bị quá tải.
-- Job cũ có thể hết giá trị nghiệp vụ nhưng vẫn tiêu tốn tài nguyên.
+- Retained storage and broker disk pressure rise.
+- Consumer recovery/replay takes longer.
+- Downstream data becomes stale.
+- Scaling consumers up can overload downstream DBs/APIs.
+- Old jobs may lose business value while still consuming resources.
 
-Tối ưu không chỉ là tăng consumers. Phải xác định bottleneck ở broker fetch, deserialization, CPU, DB writes, external API, partition skew hoặc rate limit.
+Optimization is not just adding consumers. Identify whether the bottleneck lies in broker fetch, deserialization, CPU, DB writes, external APIs, partition skew, or rate limits.
 
-Một chính sách tốt có thể gồm bounded consumer concurrency, backpressure, batch size, pause/resume, DLQ và expiry policy cho sự kiện không còn giá trị. Không drop event tài chính/critical chỉ vì backlog cao; cần xử lý theo data contract và business policy.
+A sound policy can combine bounded consumer concurrency, backpressure, batch sizing, pause/resume, DLQs, and expiry policies for obsolete events. Never drop financial/critical events solely due to high lag; follow data contracts and business policy.
 
-## 13. Broker và lựa chọn queue/stream
+## 13. Brokers and choosing queues vs. streams
 
-| Nhu cầu | Lựa chọn có thể phù hợp | Trade-off |
+| Need | Suitable option | Trade-offs |
 |---|---|---|
-| Work queue đơn giản, ack/retry | Managed queue hoặc RabbitMQ | Visibility/ordering/throughput khác nhau |
-| Event log, replay, nhiều consumers | Kafka hoặc managed streaming | Partitions, retention, operations |
-| Pub/sub notification | Managed pub/sub | Delivery semantics, ordering, egress |
-| Delayed/scheduled jobs | Queue có delay hoặc scheduler | Timing, duplicate handling |
-| Event sourcing | Append-only event store/log | Schema evolution, replay và query complexity |
+| Simple work queue, ack/retry | Managed queue or RabbitMQ | Differences in visibility/ordering/throughput |
+| Event log, replay, multiple consumers | Kafka or managed streaming | Partitions, retention, operations |
+| Pub/sub notifications | Managed pub/sub | Delivery semantics, ordering, egress |
+| Delayed/scheduled jobs | Queue with delay or scheduler | Timing accuracy, duplicate handling |
+| Event sourcing | Append-only event store/log | Schema evolution, replay, and query complexity |
 
-Không chọn Kafka chỉ vì hệ thống dùng microservices. Nếu chỉ cần một job queue nhỏ, managed queue có thể giảm operational overhead. Ngược lại, nếu cần replay dài, nhiều consumer groups và throughput cao, một queue đơn giản có thể không đáp ứng.
+Do not pick Kafka solely because the system uses microservices. If you only need a small job queue, a managed queue can reduce operational overhead. Conversely, if you need long replay, multiple consumer groups, and high throughput, a simple queue may fall short.
 
-So sánh theo:
+Compare on:
 
-- Delivery semantics, ordering và durability.
-- Throughput và message size.
+- Delivery semantics, ordering, and durability.
+- Throughput and message size.
 - Retention/replay.
 - Replication/failure domains.
-- Consumer concurrency và lag behavior.
-- Security, tenancy và audit.
-- Cost model và team expertise.
-- Backup/restore và DR strategy.
+- Consumer concurrency and lag behavior.
+- Security, tenancy, and auditing.
+- Cost model and team expertise.
+- Backup/restore and DR strategy.
 
-## 14. Storage: GB-month không phải toàn bộ chi phí
+## 14. Storage: GB-month is not the whole cost
 
-Chi phí lưu trữ có thể bao gồm:
+Storage costs can include:
 
-- Dung lượng provisioned hoặc consumed.
-- IOPS và throughput provisioned.
+- Provisioned or consumed capacity.
+- Provisioned IOPS and throughput.
 - Read/write requests.
-- Snapshot storage và incremental changed blocks.
+- Snapshot storage and incremental changed blocks.
 - Backup retention.
 - Cross-region replication.
-- Retrieval fees và early deletion fees.
+- Retrieval fees and early deletion fees.
 - Metadata/index overhead.
 - Encryption/KMS operations.
-- Data transfer khi đọc hoặc xuất dữ liệu.
-- Operational costs của storage classes và lifecycle rules.
+- Data transfer when reading or exporting data.
+- Operational costs of storage classes and lifecycle rules.
 
-Một volume có giá GB-month thấp nhưng IOPS đắt có thể trở thành nguồn chi phí lớn. Một archive rẻ nhưng retrieval mất hàng giờ có thể không phù hợp dữ liệu cần RTO thấp.
+A volume with low GB-month pricing but expensive IOPS can become a major expense. A cheap archive taking hours to retrieve may fail low-RTO requirements.
 
-**Tách storage capacity khỏi performance capacity.** Chỉ nhìn dung lượng không đủ để chọn storage class.
+**Separate storage capacity from performance capacity.** Capacity alone is insufficient to select a storage class.
 
-## 15. Storage tiers: Hot, warm, cold và archive
+## 15. Storage tiers: hot, warm, cold, and archive
 
-| Tier | Mục đích | Đặc điểm trade-off |
+| Tier | Purpose | Trade-off profile |
 |---|---|---|
-| **Hot** | Dữ liệu giao dịch/truy vấn thường xuyên | Latency thấp, IOPS cao, chi phí thường cao |
-| **Warm** | Dữ liệu ít truy cập nhưng vẫn cần truy vấn hợp lý | Chi phí thấp hơn, hiệu năng có thể giảm |
-| **Cold** | Dữ liệu hiếm khi đọc, có thể chờ | Retrieval delay/fee, giới hạn thao tác |
-| **Archive** | Lưu dài hạn, compliance/forensic | Chi phí lưu thấp hơn nhưng phục hồi chậm hơn |
+| **Hot** | Frequently queried/transactional data | Low latency, high IOPS, typically higher cost |
+| **Warm** | Less frequently accessed, still needs reasonable query speed | Lower cost, potentially reduced performance |
+| **Cold** | Rarely read data, delays tolerated | Retrieval delays/fees, operational restrictions |
+| **Archive** | Long-term retention, compliance/forensics | Lower storage cost, much slower recovery |
 
-Một chính sách lifecycle:
+Example lifecycle policy:
 
 ~~~text
 New transaction data
@@ -529,62 +529,62 @@ Archive / immutable retention
 Approved deletion
 ~~~
 
-Mốc 30/180 ngày chỉ là ví dụ. Phải xác định theo access pattern, legal retention, data classification, backup policy và RTO.
+The 30/180-day thresholds are purely examples. Base them on access patterns, legal retention, data classification, backup policies, and RTO.
 
-Đừng archive dữ liệu trước khi biết hệ thống cần truy vấn lịch sử trong bao lâu. Một API support cần truy cập hóa đơn 5 năm không thể giả định dữ liệu archive sẽ phản hồi như bảng hot.
+Do not archive data before knowing how far back the system must query history. A support API needing 5 years of invoices cannot assume archived data responds like a hot table.
 
-## 16. Database storage và index overhead
+## 16. Database storage and index overhead
 
-Dung lượng database gồm:
+Database footprint includes:
 
 - Table data.
 - Indexes.
 - Transaction logs/WAL/binlogs.
-- Temporary files và sort/hash spill.
-- MVCC dead tuples hoặc fragmentation tùy engine.
-- Replicas và snapshots.
-- Backup full/incremental/logs.
-- Metadata/catalog và system overhead.
+- Temporary files and sort/hash spills.
+- MVCC dead tuples or engine-dependent fragmentation.
+- Replicas and snapshots.
+- Full/incremental/log backups.
+- Metadata/catalog and system overhead.
 
-Index giúp query nhanh nhưng tốn storage và làm chậm writes/maintenance. Một index ít được dùng có thể tăng chi phí backup, replication và cache pressure mà không đem lại lợi ích.
+Indexes speed up queries but consume storage and slow down writes/maintenance. Rarely used indexes can inflate backup, replication, and cache pressure without delivering value.
 
-Cần đo:
+Measure:
 
-- Table/index size theo dataset.
-- Index hit/use và query plans.
-- Bloat/dead tuples theo engine.
+- Table/index sizes by dataset.
+- Index hits/usage and query plans.
+- Engine-specific bloat/dead tuples.
 - Write amplification.
 - WAL/binlog generation rate.
 - Vacuum/compaction/maintenance cost.
-- Storage IOPS/latency và connection saturation.
+- Storage IOPS/latency and connection saturation.
 
-Không xóa index chỉ vì ít hit trong một tuần nếu có query theo mùa hoặc query hiếm nhưng critical. Cần phân tích workload horizon và kiểm thử.
+Do not drop an index just because it had few hits during one week if seasonal or rare-but-critical queries depend on it. Analyze the full workload horizon and test first.
 
-## 17. Snapshots và backup storage
+## 17. Snapshots and backup storage
 
-Snapshot có thể giảm thời gian tạo bản sao hoặc hỗ trợ clone môi trường, nhưng vẫn có chi phí:
+Snapshots can shorten copy creation or support environment cloning, yet still carry costs:
 
-- Snapshot metadata và changed blocks.
-- Retention của snapshot.
-- Cross-region copy.
+- Snapshot metadata and changed blocks.
+- Snapshot retention.
+- Cross-region copies.
 - Restore/clone operations.
-- Performance impact nếu provider có behavior liên quan.
-- Orphan snapshots không còn owner.
-- Data growth khi nhiều snapshots giữ các block cũ.
+- Performance impact if the provider exhibits copy behavior effects.
+- Orphan snapshots lacking owners.
+- Data growth when multiple snapshots pin old blocks.
 
-Một snapshot incremental không nhất thiết chỉ tính phần changed blocks theo cùng một cách ở mọi provider; phải kiểm tra billing semantics. Xóa snapshot cũ cũng cần hiểu dependency chain hoặc snapshot lineage.
+An incremental snapshot does not necessarily bill changed blocks identically across all providers; verify billing semantics. Deleting old snapshots also requires understanding dependency chains or snapshot lineage.
 
-**Backup và snapshot cần có owner, retention, recovery test và deletion policy.** Không để snapshots tồn tại vô hạn chỉ vì không ai biết chúng còn cần hay không.
+**Backups and snapshots require owners, retention rules, recovery tests, and deletion policies.** Never let snapshots accumulate indefinitely simply because no one knows whether they are still needed.
 
-## 18. Replication: Chi phí của độ bền và khả năng phục hồi
+## 18. Replication: the cost of durability and recovery
 
-Replication tạo thêm bản sao dữ liệu để tăng availability, read capacity hoặc geographic reach. Các mô hình:
+Replication creates extra copies of data to boost availability, read capacity, or geographic reach. Models include:
 
-- **Synchronous replication:** commit có thể chờ replica xác nhận theo semantics engine, giảm một số loại data loss nhưng tăng latency và phụ thuộc replica availability.
-- **Asynchronous replication:** primary không chờ replica hoàn tất; latency thấp hơn nhưng có replication lag và có thể mất phần dữ liệu chưa chuyển khi thảm họa.
-- **Semi-synchronous/quorum:** thỏa hiệp theo cơ chế cụ thể.
-- **Multi-region replication:** tăng khả năng phục hồi địa lý nhưng thêm transfer, conflict và failover complexity.
-- **Read replicas:** phân tải reads nhưng dữ liệu có thể stale.
+- **Synchronous replication:** commits wait for replica acknowledgment per engine semantics, reducing certain forms of data loss at the expense of higher latency and coupling to replica availability.
+- **Asynchronous replication:** primary does not wait for replicas; lower latency, but introduces replication lag and potential loss of unshipped data in a disaster.
+- **Semi-synchronous/quorum:** trade-offs defined by the specific mechanism.
+- **Multi-region replication:** improves geographic resilience while adding transfer, conflict, and failover complexity.
+- **Read replicas:** offload reads, though data may be stale.
 
 ~~~text
 Primary DB
@@ -596,34 +596,34 @@ Primary DB
    +---- backup/PITR archive (separate account/region)
 ~~~
 
-Không đồng nhất **replica** với **backup**. Xóa nhầm, corruption logic hoặc ransomware có thể lan sang replica. Cần bản sao lịch sử/immutable hoặc PITR độc lập.
+Do not equate a **replica** with a **backup**. Accidental deletion, logical corruption, or ransomware can propagate to replicas. You need independent historical/immutable backups or PITR.
 
-## 19. Replication factor và chi phí vật lý
+## 19. Replication factor and physical cost
 
-Nếu một dataset có logical size S và replication factor R:
+If a dataset has logical size S and replication factor R:
 
 ~~~text
 Approximate replicated capacity = S × R
 ~~~
 
-Ví dụ 4 TB logical data, replication factor 3 có thể cần khoảng 12 TB raw capacity trước overhead. Nhưng billing thực tế còn phụ thuộc compression, storage engine, reserved capacity, erasure coding, snapshots và provider pricing.
+For example, 4 TB of logical data at replication factor 3 may require roughly 12 TB of raw capacity before overhead. Actual billing also depends on compression, storage engine, reserved capacity, erasure coding, snapshots, and provider pricing.
 
-Replication factor cao hơn có thể tăng:
+Higher replication factors can increase:
 
 - Storage capacity.
 - Network replication bytes.
 - Write amplification.
 - Recovery/rebalance traffic.
-- Broker/database CPU và I/O.
+- Broker/database CPU and I/O.
 - Operational complexity.
 
-Đổi lại có thể tăng durability/availability hoặc read throughput tùy topology. Chọn factor dựa trên failure model, durability target và công nghệ; không mặc định RF=3 là luôn đúng.
+In exchange, durability/availability or read throughput can improve depending on topology. Choose the factor based on failure model, durability target, and technology; do not assume RF=3 is always right.
 
-**Ba replica trên cùng một host hoặc cùng một failure domain không tạo khả năng chịu lỗi tương đương ba bản ở các failure domains độc lập.**
+**Three replicas on the same host or in the same failure domain do not provide the fault tolerance of three copies across independent failure domains.**
 
-## 20. Read replicas và consistency trade-off
+## 20. Read replicas and consistency trade-offs
 
-Read replicas có thể giảm tải query lên primary và đặt dữ liệu gần người dùng. Nhưng async replication tạo **staleness**:
+Read replicas can offload queries from the primary and place data closer to users. However, async replication introduces **staleness**:
 
 ~~~text
 Write: Order status = CONFIRMED on primary
@@ -633,55 +633,55 @@ Write: Order status = CONFIRMED on primary
 Read replica still shows PENDING
 ~~~
 
-Nếu API cần read-your-writes, có thể:
+If an API needs read-your-writes, you can:
 
-- Đọc từ primary sau write.
-- Dùng session consistency token/version.
-- Chờ replica catch up trong giới hạn.
-- Route query critical sang primary.
-- Thiết kế response command trả trạng thái vừa commit thay vì đọc lại replica.
+- Read from the primary right after writing.
+- Use a session consistency token/version.
+- Wait for the replica to catch up within a bound.
+- Route critical queries to the primary.
+- Design command responses to return the newly committed state rather than re-reading a replica.
 
-Đừng gửi mọi read tới primary chỉ để né stale nếu phần lớn use cases chấp nhận eventual consistency. Ngược lại, đừng dùng replica stale cho payment/authorization decision nếu business rules đòi dữ liệu mới nhất.
+Do not send every read to the primary just to avoid staleness when most use cases tolerate eventual consistency. Conversely, do not use stale replicas for payment/authorization decisions where business rules require fresh state.
 
-Read replica có chi phí compute/storage/network và có thể tăng phí transfer giữa zone/region. So sánh chi phí replica với phần primary capacity tiết kiệm và latency cải thiện.
+Read replicas carry compute/storage/network costs and can increase cross-zone/region transfer charges. Weigh replica cost against saved primary capacity and latency gains.
 
-## 21. Data locality: Đặt compute gần dữ liệu
+## 21. Data locality: placing compute close to data
 
-Một service truy vấn database qua region khác có thể phát sinh:
+A service querying a database across regions can incur:
 
-- Latency cao.
-- Transfer cost.
-- Tăng thời gian giữ connections.
-- Tăng retry/timeouts.
-- Phụ thuộc network path dài.
-- Ảnh hưởng availability khi inter-region link có sự cố.
+- High latency.
+- Transfer costs.
+- Longer-held connections.
+- Increased retries/timeouts.
+- Dependence on long network paths.
+- Availability impacts during inter-region link issues.
 
-Data locality giúp giảm transfer và latency, nhưng có thể dẫn đến nhiều bản sao dữ liệu hoặc khó cân bằng tải. Một nguyên tắc:
+Data locality cuts transfer and latency, though it can lead to more data copies or harder load balancing. A guiding principle:
 
-**Đặt compute gần dữ liệu mà nó truy cập thường xuyên; sao chép dữ liệu chỉ khi có nhu cầu đọc/availability/latency đủ rõ.**
+**Place compute near the data it accesses frequently; replicate data only when read, availability, or latency needs are clear.**
 
-Không tạo replica toàn cầu cho mọi bảng chỉ vì muốn “user ở đâu cũng nhanh”. Cần xét dữ liệu nào được phép lưu ở vùng nào, freshness, conflict, privacy và chi phí đồng bộ.
+Do not create global replicas for every table just because you want "fast access everywhere." Check which data is permitted in which regions, freshness needs, conflicts, privacy, and synchronization costs.
 
-## 22. Replication và data consistency
+## 22. Replication and data consistency
 
-Có ba câu hỏi cần trả lời:
+Three questions must be answered:
 
-1. **Durability:** Khi một write được xác nhận, những bản sao nào đã có dữ liệu bền vững?
-2. **Consistency:** Reader nào có thể nhìn thấy write đó và vào thời điểm nào?
-3. **Availability:** Khi một replica/network partition mất, hệ thống tiếp tục đọc/ghi theo policy nào?
+1. **Durability:** Once a write is acknowledged, which copies hold the data durably?
+2. **Consistency:** Which readers can see that write, and when?
+3. **Availability:** When a replica or network partition fails, under what policy does the system keep reading/writing?
 
-Không có một lựa chọn tối ưu mọi thứ. Synchronous replication có thể tăng commit latency và giảm write availability nếu quorum/replica không đáp ứng. Asynchronous replication tăng responsiveness nhưng chấp nhận lag và một cửa sổ data loss khi primary mất.
+No single choice optimizes everything. Synchronous replication can raise commit latency and reduce write availability if a quorum/replica is unreachable. Asynchronous replication boosts responsiveness while accepting lag and a data-loss window if the primary fails.
 
-Các khái niệm như strong consistency, eventual consistency, read-your-writes và causal consistency phải gắn với **operation cụ thể**, không mô tả chung chung cả hệ thống.
+Concepts like strong consistency, eventual consistency, read-your-writes, and causal consistency must be tied to **specific operations**, not applied vaguely to an entire system.
 
-Ví dụ:
+For example:
 
-- Payment ledger có thể yêu cầu commit semantics mạnh và audit.
-- Search index có thể chấp nhận eventual consistency vài giây.
-- Product catalog cache có thể stale trong một cửa sổ được chấp nhận.
-- Inventory reservation cần atomicity/locking hoặc allocation policy rõ để tránh oversell.
+- Payment ledgers may require strong commit semantics and auditing.
+- Search indexes can tolerate a few seconds of eventual consistency.
+- Product catalog caches can tolerate staleness within an accepted window.
+- Inventory reservations need atomicity/locking or a clear allocation policy to prevent overselling.
 
-## 23. Multi-region active-active: Chi phí và độ phức tạp tăng mạnh
+## 23. Multi-region active-active: sharply higher cost and complexity
 
 ~~~text
 Region A                         Region B
@@ -692,81 +692,81 @@ API + DB                         API + DB
    +---------- conflict resolution -+
 ~~~
 
-Active-active có thể cải thiện latency và availability toàn cầu nhưng cần giải quyết:
+Active-active can improve global latency and availability, but requires solving:
 
-- Concurrent writes cùng record.
-- Conflict resolution và ordering.
+- Concurrent writes to the same record.
+- Conflict resolution and ordering.
 - Unique ID generation.
 - Cross-region replication lag.
 - Data residency.
-- Split-brain và network partition.
-- Quota/provider capacity ở từng region.
-- Failback và reconciliation.
+- Split-brain and network partitions.
+- Per-region quotas and provider capacity.
+- Failback and reconciliation.
 - Double processing/side effects.
-- Chi phí transfer và compute luôn chạy ở nhiều vùng.
+- Continuous transfer and compute costs across multiple regions.
 
-Nếu dữ liệu cần single-writer semantics, active-passive hoặc regional ownership có thể đơn giản hơn. Active-active không phải mặc định tốt hơn chỉ vì nhiều region.
+If data requires single-writer semantics, active-passive or regional ownership can be far simpler. Active-active is not automatically better simply because multiple regions exist.
 
-**Đừng triển khai active-active chỉ để tránh một vài GB egress** nếu chi phí consistency và vận hành vượt lợi ích.
+**Do not deploy active-active just to save a few GB of egress** if consistency and operational costs outweigh the gains.
 
-## 24. Event sourcing và dữ liệu sao chép
+## 24. Event sourcing and replicated data
 
-Event sourcing lưu event log làm nguồn lịch sử; các read models/projections được tạo bằng cách replay.
+Event sourcing stores an event log as the historical source of truth; read models/projections are built via replay.
 
-Chi phí:
+Costs:
 
-- Event log storage và retention.
-- Nhiều projection databases/indexes.
-- Consumer compute để build/rebuild.
-- Replay traffic và thời gian rebuild.
+- Event log storage and retention.
+- Multiple projection databases/indexes.
+- Consumer compute to build/rebuild projections.
+- Replay traffic and rebuild duration.
 - Schema evolution/upcasting.
-- Backup log và snapshots của aggregate state.
-- Observability cho lag và projection correctness.
+- Log backups and snapshots of aggregate state.
+- Observability for lag and projection correctness.
 
-Ưu điểm là audit/history và khả năng tái tạo read models khi có source events đầy đủ. Nhưng event log không miễn phí và không tự giải quyết query/reporting. Một số hệ thống chỉ cần transactional outbox + event broker và snapshot/read models đơn giản, không cần event sourcing toàn diện.
+Advantages include auditability/history and the ability to regenerate read models when complete source events exist. However, an event log is not free and does not automatically solve querying/reporting. Many systems only need transactional outbox + event broker with simple snapshots/read models, rather than full event sourcing.
 
-Chỉ giữ event history dài khi có yêu cầu audit, temporal reconstruction hoặc business value đủ lớn; đồng thời đặt retention/archival và privacy policy.
+Retain long event histories only when audit, temporal reconstruction, or clear business value justifies it; pair this with retention/archival and privacy policies.
 
-## 25. Data duplication: Khi nào nên nhân bản?
+## 25. Data duplication: when should data be copied?
 
-Một bản sao dữ liệu có thể được tạo để:
+A data copy may be created to:
 
-- Giảm read latency.
-- Giảm tải primary database.
-- Phục vụ search/analytics.
-- Tách workload operational và analytical.
-- Đưa dữ liệu tới region gần người dùng.
-- Tăng availability hoặc hỗ trợ DR.
+- Reduce read latency.
+- Offload the primary database.
+- Serve search/analytics.
+- Separate operational and analytical workloads.
+- Bring data closer to regional users.
+- Improve availability or support DR.
 
-Nhưng mỗi bản sao kéo theo:
+Yet every copy brings:
 
-- Storage và replication transfer.
+- Storage and replication transfer.
 - Consumer/ETL compute.
-- Schema evolution và contract management.
-- Freshness lag và stale reads.
-- Reconciliation, backfill và data quality monitoring.
-- Backup/retention riêng.
-- Security/privacy access control.
-- Deletion propagation và quyền truy cập.
-- Chi phí incident khi các bản sao lệch nhau.
+- Schema evolution and contract management.
+- Freshness lag and stale reads.
+- Reconciliation, backfills, and data quality monitoring.
+- Separate backup/retention.
+- Security/privacy access controls.
+- Deletion propagation and access rights enforcement.
+- Incident cost when copies diverge.
 
-**Một bản sao chỉ có giá trị nếu có consumer, SLO và owner rõ.** Bản sao không được dùng, không được kiểm tra và không có người chịu trách nhiệm thường chỉ là chi phí và rủi ro.
+**A copy only has value if it has clear consumers, SLOs, and an owner.** Unused, unchecked, unowned copies are pure cost and risk.
 
-### 25.1. Materialized views và search indexes
+### 25.1. Materialized views and search indexes
 
-Materialized view hoặc search index là dữ liệu dẫn xuất. Có thể rebuild từ source nếu:
+Materialized views and search indexes are derived data. They can be rebuilt from the source if:
 
-- Source đủ đầy đủ.
-- Transformation deterministic/versioned.
-- Replay throughput đáp ứng RTO.
-- Schema và mapping cũ còn tương thích.
-- Rebuild không làm quá tải source.
+- The source is complete.
+- Transformations are deterministic/versioned.
+- Replay throughput meets RTO.
+- Older schemas and mappings remain compatible.
+- Rebuilding does not overload the source.
 
-Nếu rebuild mất 3 ngày nhưng RTO là 2 giờ, dữ liệu dẫn xuất đó thực tế cần snapshot/backup hoặc warm replica. Quyết định phụ thuộc **chi phí giữ bản sao so với chi phí và thời gian dựng lại**.
+If a rebuild takes 3 days while RTO is 2 hours, that derived dataset effectively needs snapshots/backups or a warm replica. The decision rests on **the cost of keeping a copy versus the cost and time to rebuild it**.
 
-## 26. Storage và network của observability
+## 26. Observability storage and network costs
 
-Logs, metrics và traces có thể là một trong những nguồn tiêu thụ dữ liệu lớn nhất:
+Logs, metrics, and traces can be among the largest consumers of data:
 
 ~~~text
 Service instrumentation
@@ -785,31 +785,31 @@ Service instrumentation
         Query, retention, export
 ~~~
 
-Chi phí gồm:
+Costs include:
 
 - Ingestion bytes/events.
-- Metrics cardinality và series count.
-- Trace spans per request và sampling.
+- Metric cardinality and series count.
+- Trace spans per request and sampling.
 - Indexing/query compute.
-- Retention và archive.
-- Cross-region export hoặc SaaS egress.
-- Replication/HA của observability backend.
+- Retention and archiving.
+- Cross-region export or SaaS egress.
+- Replication/HA of the observability backend.
 
-Tối ưu có trách nhiệm:
+Responsible optimization:
 
-- Dùng structured logs và log levels hợp lý.
-- Không log payload lớn hoặc PII không cần thiết.
-- Tránh metric labels có cardinality vô hạn.
-- Sampling traces theo mục tiêu chẩn đoán; bảo đảm SLI/error rate không suy ra từ mẫu bị thiên lệch.
-- Dùng retention tier theo nhu cầu.
-- Aggregate metrics gần nguồn khi không cần raw high-cardinality data.
-- Alert khi collector drop telemetry, không giảm volume âm thầm.
+- Use structured logs and sensible log levels.
+- Avoid logging large payloads or unnecessary PII.
+- Avoid unbounded metric label cardinality.
+- Sample traces for diagnostic goals; ensure SLIs/error rates are not inferred from biased samples.
+- Apply retention tiers based on need.
+- Aggregate metrics near the source when raw high-cardinality data is unnecessary.
+- Alert when collectors drop telemetry rather than dropping volume silently.
 
-Không cắt audit/security logs bắt buộc để tiết kiệm chi phí telemetry. Phân biệt observability sampling với yêu cầu lưu audit.
+Never cut mandatory audit/security logs to trim telemetry bills. Distinguish observability sampling from audit retention requirements.
 
-## 27. Cost per transaction và unit economics
+## 27. Cost per transaction and unit economics
 
-Một chỉ số hữu ích là **chi phí trên một business transaction thành công**:
+A useful metric is **cost per successful business transaction**:
 
 ~~~text
 Cost per successful order
@@ -817,7 +817,7 @@ Cost per successful order
     / successful orders
 ~~~
 
-Có thể phân rã:
+It can be decomposed into:
 
 ~~~text
 Order cost
@@ -830,100 +830,100 @@ Order cost
   + observability share
 ~~~
 
-Phân bổ cần cẩn trọng: một broker topic có thể phục vụ nhiều domains; database shared có thể chứa nhiều datasets. Có thể dùng cost allocation tags, namespaces, workload identities, topic ownership, database schemas hoặc usage telemetry.
+Allocation requires care: a broker topic may serve multiple domains; a shared database may hold multiple datasets. Use cost allocation tags, namespaces, workload identities, topic ownership, database schemas, or usage telemetry.
 
-Không chia đều hóa đơn cluster cho tất cả service nếu traffic và resource usage khác nhau. Nhưng cũng không tạo một hệ chargeback quá phức tạp khiến chi phí vận hành cao hơn lợi ích.
+Do not split cluster bills evenly across all services when traffic and resource usage differ. Equally, do not build an overly complex chargeback system whose operational cost exceeds its value.
 
-**Unit economics giúp trả lời một thay đổi kiến trúc có làm chi phí trên một đơn hàng tăng hay giảm**, kể cả khi tổng bill tăng vì số đơn tăng.
+**Unit economics answers whether an architectural change raises or lowers cost per order**, even when the total bill grows alongside order volume.
 
-## 28. FinOps: Gắn chi phí với owner và workload
+## 28. FinOps: tying costs to owners and workloads
 
-Một mô hình quản trị:
+A governance model:
 
-- **Cloud/platform team:** cung cấp billing export, pricing, tags và dashboards.
-- **Service owner:** hiểu workload, tối ưu code, requests, network calls và data retention.
-- **Finance/FinOps:** định nghĩa allocation, budgets, forecasts và anomaly review.
-- **Architecture:** xem xét trade-offs khi chọn replication, broker, storage hoặc topology.
-- **Security/compliance:** đảm bảo tối ưu không phá retention, privacy, encryption hoặc resilience.
+- **Cloud/platform team:** provides billing exports, pricing, tags, and dashboards.
+- **Service owner:** understands workloads, optimizes code, requests, network calls, and data retention.
+- **Finance/FinOps:** defines allocation, budgets, forecasts, and anomaly reviews.
+- **Architecture:** evaluates trade-offs in replication, brokers, storage, or topology.
+- **Security/compliance:** ensures optimizations do not break retention, privacy, encryption, or resilience.
 
-Các thực hành:
+Practices:
 
-1. Tag tài nguyên theo service, domain, environment, owner và cost center.
-2. Dùng naming conventions cho buckets, topics, volumes và clusters.
-3. Theo dõi idle/unattached resources, orphan snapshots và old disks.
-4. Đặt budgets/alerts theo workload và environment.
-5. So forecast với actual billing.
-6. Ghi nhận cost changes trong ADR khi tác động lớn.
-7. Đưa cost/performance measurements vào load tests.
-8. Review retention và replication định kỳ.
-9. Xây dashboard cost per transaction và cost per GB/event.
-10. Không xóa tài nguyên production chỉ vì tag thiếu; cần inventory và owner resolution.
+1. Tag resources by service, domain, environment, owner, and cost center.
+2. Enforce naming conventions for buckets, topics, volumes, and clusters.
+3. Track idle/unattached resources, orphan snapshots, and old disks.
+4. Set budgets/alerts by workload and environment.
+5. Compare forecasts with actual billing.
+6. Record cost changes in ADRs when impact is significant.
+7. Include cost/performance measurements in load tests.
+8. Periodically review retention and replication.
+9. Build dashboards for cost per transaction and cost per GB/event.
+10. Never delete production resources just for missing tags; run inventory and owner resolution.
 
-**Cost allocation không phải công cụ phạt team.** Nó giúp tìm nơi tiêu thụ và ra quyết định kiến trúc dựa trên dữ liệu.
+**Cost allocation is not a tool to punish teams.** It reveals consumption drivers and supports data-driven architectural decisions.
 
-## 29. Ví dụ: So sánh hai cách lưu event
+## 29. Example: comparing two ways to store events
 
-Giả sử hệ thống phát 100 triệu events/tháng, mỗi event trung bình 2 KB, cần phục vụ ba consumer groups.
+Suppose a system emits 100 million events/month, averaging 2 KB per event, serving three consumer groups.
 
-### Phương án A — Giữ broker retention 30 ngày
+### Option A — Keep 30-day broker retention
 
-- Broker lưu event đủ lâu để consumers replay.
-- Storage nhân theo replication factor.
-- Consumer groups đọc độc lập.
-- Vận hành đơn giản hơn cho replay trong cửa sổ retention.
-- Retention và replication có chi phí liên tục.
+- Broker retains events long enough for consumers to replay.
+- Storage multiplies by replication factor.
+- Consumer groups read independently.
+- Simpler operations for replays within the retention window.
+- Retention and replication incur ongoing costs.
 
-### Phương án B — Broker retention ngắn, archive raw events sang object storage
+### Option B — Short broker retention, archive raw events to object storage
 
-- Broker giữ vài ngày để phục vụ streaming.
-- Raw events được archive theo partition/time.
-- Replay lịch sử cần job import/backfill.
-- Storage archive có thể rẻ hơn nhưng retrieval/processing chậm hơn.
-- Cần schema versions, manifest, checksums và restore tooling.
-- Có thêm connector/ETL compute và egress khi replay.
+- Broker retains a few days for streaming.
+- Raw events are archived by partition/time.
+- Historical replay requires an import/backfill job.
+- Archive storage can be cheaper, though retrieval/processing is slower.
+- Requires schema versions, manifests, checksums, and restore tooling.
+- Adds connector/ETL compute and egress during replay.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Broker retention dài | Broker ngắn + object archive |
+| Criterion | Long broker retention | Short broker + object archive |
 |---|---|---|
-| Replay gần thời gian thực | Thuận tiện | Phải load lại archive |
-| Storage nóng | Cao hơn | Thấp hơn |
-| Chi phí archive | Ít/không tách riêng | Có |
-| RTO rebuild projection | Có thể nhanh hơn | Phụ thuộc retrieval/import |
-| Độ phức tạp | Thấp hơn nếu broker quản lý tốt | Cao hơn, cần archive pipeline |
-| Data governance | Broker retention policy | Thêm lifecycle/manifest/privacy |
+| Near-real-time replay | Convenient | Requires loading from archive |
+| Hot storage | Higher | Lower |
+| Archive cost | Minimal/not separate | Present |
+| Projection rebuild RTO | Often faster | Depends on retrieval/import |
+| Complexity | Lower if broker is well managed | Higher, requires archive pipeline |
+| Data governance | Broker retention policy | Additional lifecycle/manifest/privacy |
 
-Không có đáp án mặc định. Nếu cần replay tức thì nhiều tháng, archive cold có thể không đáp ứng RTO. Nếu hiếm khi replay lịch sử, giữ tất cả trên broker có thể lãng phí.
+There is no default answer. If instant multi-month replay is required, cold archives may miss RTO. If historical replay is rare, keeping everything on the broker may be wasteful.
 
-## 30. Ví dụ: Chọn số read replicas cho database
+## 30. Example: choosing read replica count for a database
 
-Giả sử primary DB có 70% read, 30% write. Một số truy vấn analytics làm latency OLTP tăng.
+Suppose a primary DB handles 70% reads and 30% writes. Analytical queries are driving up OLTP latency.
 
-Các lựa chọn:
+Options:
 
-1. Tối ưu query/index và cache trước.
-2. Tách analytics sang warehouse/read replica chuyên dụng.
-3. Thêm một read replica cùng region/zone topology phù hợp.
-4. Thêm replica ở region gần user nếu có demand và consistency policy.
-5. Tạo projection riêng nếu query shape khác xa transactional model.
+1. Optimize queries/indexes and caching first.
+2. Offload analytics to a warehouse or dedicated read replica.
+3. Add a read replica aligned with region/zone topology.
+4. Add a replica closer to users if demand and consistency policies warrant it.
+5. Create a dedicated projection if query shapes differ sharply from the transactional model.
 
-Mỗi replica thêm chi phí compute/storage/transfer và replication lag. Nếu 90% reads có thể cache an toàn trong 60 giây, một cache có thể rẻ hơn replica thứ ba. Nếu read cần consistency mạnh, cache/replica stale có thể không phù hợp.
+Each replica adds compute/storage/transfer cost and replication lag. If 90% of reads can safely be cached for 60 seconds, a cache may be cheaper than a third replica. If reads require strong consistency, stale caches/replicas may not fit.
 
-Đánh giá:
+Evaluate:
 
-- Read QPS thực sự chuyển khỏi primary.
-- Primary CPU/IOPS giảm bao nhiêu.
-- Replica lag và stale-read incidents.
+- Read QPS actually shifted off the primary.
+- Reduction in primary CPU/IOPS.
+- Replica lag and stale-read incidents.
 - Cross-zone/region bytes.
-- Replica cost per month.
-- Tác động đến failover và recovery.
-- Chi phí cache invalidation/consistency nếu dùng cache.
+- Monthly replica cost.
+- Impact on failover and recovery.
+- Cache invalidation/consistency cost if caching is used.
 
-**Không thêm replica nếu query vẫn bị giới hạn bởi lock, index thiếu hoặc một hot partition.** Cần tìm bottleneck trước.
+**Do not add a replica if queries remain bottlenecked by locks, missing indexes, or a hot partition.** Find the bottleneck first.
 
-## 31. Ví dụ: Tính chi phí dữ liệu mới và retention
+## 31. Example: calculating new data growth and retention costs
 
-Giả sử ứng dụng tạo 80 GB dữ liệu mới mỗi ngày, giữ hot 30 ngày, warm 90 ngày tiếp theo và archive 2 năm. Chưa xét compression, index và replication:
+Suppose an application generates 80 GB of new data per day, kept hot for 30 days, warm for the next 90 days, and archived for 2 years. Ignoring compression, indexes, and replication:
 
 ~~~text
 Hot capacity ≈ 80 GB/day × 30 days = 2.4 TB
@@ -931,142 +931,142 @@ Warm capacity ≈ 80 GB/day × 90 days = 7.2 TB
 Archive capacity ≈ 80 GB/day × 730 days = 58.4 TB
 ~~~
 
-Tổng logical data gần 68 TB theo giả định tăng trưởng đều và retention không có deletion. Nếu có replication factor 2 ở hot tier, snapshot, indexes và backup, physical/billable capacity có thể lớn hơn đáng kể.
+Total logical data approaches 68 TB assuming steady growth and retention without deletion. With a replication factor of 2 in the hot tier, snapshots, indexes, and backups, physical/billable capacity can be substantially larger.
 
-Thực tế cần tính:
+In practice, account for:
 
-- Data growth không đều theo ngày.
-- Compression ratio theo loại data.
+- Non-uniform daily data growth.
+- Compression ratios by data type.
 - Index/table overhead.
-- Retention expiry và legal hold.
-- Snapshot incremental behavior.
-- Replication copies và cross-region transfer.
+- Retention expiry and legal holds.
+- Incremental snapshot behavior.
+- Replication copies and cross-region transfers.
 - Archive retrieval volume.
-- Data deletion và compaction.
+- Data deletion and compaction.
 - Storage minimum billing/early deletion terms.
 
-**Retention là một quyết định kiến trúc và governance**, không chỉ một con số trong lifecycle rule.
+**Retention is an architectural and governance decision**, not merely a number in a lifecycle rule.
 
-## 32. Cost optimization không được phá consistency hoặc security
+## 32. Cost optimization must not break consistency or security
 
-Các cách giảm chi phí có vẻ hấp dẫn nhưng rủi ro:
+Seemingly attractive but risky cost cuts:
 
-- Giảm replication factor làm giảm durability/availability.
-- Rút retention làm mất khả năng replay và audit.
-- Dùng cache quá mạnh gây stale reads hoặc cross-tenant leakage.
-- Gộp mọi service vào một broker/DB để giảm cluster count nhưng tăng blast radius.
-- Tắt TLS để giảm CPU/bytes mà phá trust boundary.
-- Giảm logs quá mức khiến incident không thể điều tra.
-- Dùng một region duy nhất để giảm egress nhưng không đáp ứng DR.
-- Nén hoặc thay schema không tương thích khiến consumer mất dữ liệu.
+- Lowering replication factors, degrading durability/availability.
+- Shortening retention, losing replay and audit capability.
+- Aggressive caching causing stale reads or cross-tenant leakage.
+- Packing every service onto one broker/DB to reduce cluster count while enlarging blast radius.
+- Turning off TLS to save CPU/bytes while breaking trust boundaries.
+- Stripping logs so severely that incidents become impossible to investigate.
+- Using a single region to save egress while failing DR requirements.
+- Compressing or making incompatible schema changes that cause consumers to lose data.
 
-Mỗi optimization cần có **guardrails**:
+Every optimization needs **guardrails**:
 
-1. SLO vẫn đạt.
-2. RPO/RTO không vượt cam kết.
-3. Data contract và event replay vẫn hoạt động.
-4. Security/privacy controls không bị suy yếu.
-5. Có monitoring và rollback.
-6. Có owner và bằng chứng trước/sau.
+1. SLOs still pass.
+2. RPO/RTO stay within commitments.
+3. Data contracts and event replay remain functional.
+4. Security/privacy controls are not weakened.
+5. Monitoring and rollback are in place.
+6. Ownership and before/after evidence exist.
 
-**Cost optimization tốt là loại bỏ lãng phí trong khi giữ nguyên những thuộc tính hệ thống cần bảo vệ.**
+**Good cost optimization eliminates waste while preserving the system properties that must be protected.**
 
-## 33. Network optimization: Giảm bytes và hops có kiểm soát
+## 33. Network optimization: reducing bytes and hops safely
 
-Các biện pháp:
+Measures:
 
-- **Payload minimization:** chỉ truyền fields consumer cần.
-- **Compression:** giảm bytes khi CPU trade-off có lợi.
-- **Batching:** gộp operations để giảm per-request overhead.
-- **Connection reuse:** tránh TLS handshake/connection churn không cần.
-- **Locality-aware routing:** đặt service gần dependency thường xuyên dùng.
-- **CDN/cache:** giảm origin fetch cho dữ liệu phù hợp.
-- **Private endpoints:** tối ưu route và trust boundary khi có lợi.
-- **Avoid chatty APIs:** thay nhiều calls nhỏ bằng API/use case phù hợp.
-- **Async events:** giảm synchronous coupling, nhưng tính thêm broker/consumer costs.
-- **Avoid duplicate telemetry:** không export cùng log/span qua nhiều pipeline vô ích.
+- **Payload minimization:** send only fields consumers need.
+- **Compression:** reduce bytes when the CPU trade-off pays off.
+- **Batching:** group operations to amortize per-request overhead.
+- **Connection reuse:** avoid unnecessary TLS handshakes/connection churn.
+- **Locality-aware routing:** place services near frequently used dependencies.
+- **CDN/cache:** cut origin fetches for eligible data.
+- **Private endpoints:** optimize routes and trust boundaries when beneficial.
+- **Avoid chatty APIs:** replace many tiny calls with use-case-aligned APIs.
+- **Async events:** reduce synchronous coupling, while accounting for broker/consumer costs.
+- **Avoid duplicate telemetry:** avoid exporting the same logs/spans through multiple redundant pipelines.
 
-Trước/sau phải đo:
+Measure before and after:
 
 - Bytes per transaction.
 - Cross-zone/cross-region bytes.
-- Request count và network hops.
+- Request count and network hops.
 - p95/p99 latency.
-- CPU compression/proxy overhead.
+- Compression/proxy CPU overhead.
 - Error/retry rates.
 - Cost per successful operation.
 
-Không gom quá nhiều dữ liệu vào một response khổng lồ chỉ để giảm số calls; payload lớn có thể tăng memory, latency, egress và retry cost.
+Do not cram huge amounts of data into one giant response just to reduce call counts; oversized payloads increase memory, latency, egress, and retry costs.
 
-## 34. Broker optimization: Retention, partitions và consumers
+## 34. Broker optimization: retention, partitions, and consumers
 
-- Xóa topics/queues không còn owner sau khi kiểm tra consumers và retention obligations.
-- Điều chỉnh retention theo replay/DR requirement.
-- Compression/batching theo payload và latency profile.
-- Chọn partition count dựa trên parallelism thực.
-- Tránh key skew gây một partition nóng.
-- Giới hạn message size và đưa binary blobs sang object storage.
-- Giảm consumer groups trùng lặp nếu cùng tạo một projection.
-- Theo dõi consumer lag và xử lý nguyên nhân, không scale vô hạn.
-- Tối ưu batch writes xuống database.
-- Có DLQ policy để poison messages không loop vô hạn.
-- Review replication factor theo failure domains và durability SLO.
-- Lập capacity cho rebalance/replay, không chỉ steady-state.
+- Delete unowned topics/queues after checking consumers and retention obligations.
+- Tune retention to replay/DR requirements.
+- Apply compression/batching matching payload and latency profiles.
+- Size partition counts to real parallelism.
+- Avoid key skew that creates hot partitions.
+- Cap message sizes and offload binary blobs to object storage.
+- Consolidate duplicate consumer groups building identical projections.
+- Monitor consumer lag and fix root causes instead of scaling blindly.
+- Optimize batch writes to databases.
+- Enforce DLQ policies so poison messages do not loop indefinitely.
+- Review replication factors against failure domains and durability SLOs.
+- Plan capacity for rebalances/replays, not just steady state.
 
-**Không giảm replication hoặc retention trên topic critical mà không xác nhận backup/replay path.**
+**Never lower replication or retention on critical topics without verifying backup/replay paths.**
 
-## 35. Storage optimization: Lifecycle, compression và data model
+## 35. Storage optimization: lifecycle, compression, and data models
 
-- Xóa dữ liệu tạm/derived theo policy có owner.
-- Archive dữ liệu ít truy cập.
-- Dùng compression phù hợp và đo CPU/latency.
-- Giảm index dư thừa; kiểm tra query plan trước khi xóa.
-- Partition bảng lớn theo truy vấn và retention.
-- Chọn block/object sizes hợp lý để tránh quá nhiều tiny objects.
-- Dùng columnar formats cho analytical workloads khi phù hợp.
-- Tránh lưu cùng một payload lớn trong nhiều hệ thống nếu có thể dùng immutable reference.
-- Dùng deduplication khi semantics cho phép.
-- Xác định retention cho WAL/binlog, snapshots và backups riêng.
-- Theo dõi orphan volumes, unattached disks và snapshots không owner.
-- Không xóa dữ liệu audit/financial theo optimization thông thường.
+- Purge temporary/derived data under owner-backed policies.
+- Archive infrequently accessed data.
+- Apply suitable compression and measure CPU/latency.
+- Remove redundant indexes; check query plans before dropping.
+- Partition large tables by query pattern and retention.
+- Pick appropriate block/object sizes to avoid excessive tiny objects.
+- Use columnar formats for analytical workloads where suitable.
+- Avoid storing the same large payload across multiple systems when an immutable reference works.
+- Deduplicate where semantics permit.
+- Define separate retention for WAL/binlogs, snapshots, and backups.
+- Track orphan volumes, unattached disks, and unowned snapshots.
+- Exempt audit/financial data from routine cost-cutting deletions.
 
-Object reference cần access control, checksum, version và retention. Dùng một URL công khai thay cho file copy không phải tối ưu an toàn nếu tài liệu nhạy cảm.
+Object references require access control, checksums, versioning, and retention. Using a public URL instead of copying a file is not a safe optimization for sensitive documents.
 
-## 36. Replication optimization: Sao chép đúng thứ cần thiết
+## 36. Replication optimization: replicate only what is needed
 
-Một số câu hỏi trước khi nhân bản:
+Questions before replicating:
 
-- Có cần bản sao để tăng read throughput, giảm latency hay DR?
-- Có thể rebuild từ source hay bắt buộc giữ snapshot?
-- Dữ liệu nào cần đồng bộ tức thì, dữ liệu nào chấp nhận eventual consistency?
-- Có thể replicate projection nhỏ thay vì toàn bộ database?
-- Có thể chỉ replicate fields cần thiết theo privacy policy?
-- Có thể đặt replica trong cùng region/zone topology để giảm transfer mà vẫn đạt failure objective?
-- Có thể dùng backup immutable thay cho active replica nếu RTO dài hơn?
-- Khi failover, ai quyết định write authority và fencing primary cũ?
-- Replication lag được alert theo RPO thế nào?
-- Chi phí reconciliation và conflict resolution có được tính không?
+- Is the copy for read throughput, lower latency, or DR?
+- Can it be rebuilt from the source, or must snapshots be retained?
+- Which data needs immediate synchronization versus eventual consistency?
+- Can a smaller projection be replicated instead of the entire database?
+- Can only required fields be replicated under privacy policy?
+- Can replicas stay within a region/zone topology that cuts transfer while meeting failure objectives?
+- Can immutable backups replace an active replica if a longer RTO is acceptable?
+- During failover, who holds write authority and how is the old primary fenced?
+- How is replication lag alerted relative to RPO?
+- Are reconciliation and conflict-resolution costs included?
 
-**Replicate ít hơn không tự động tốt hơn.** Cần giữ dữ liệu đủ để phục hồi và đáp ứng user-facing workflows đã cam kết.
+**Replicating less is not automatically better.** Retain enough data to recover and serve committed user-facing workflows.
 
-## 37. Capacity planning và headroom
+## 37. Capacity planning and headroom
 
-Chi phí thấp nhất tại mức tải trung bình có thể làm hệ thống không chịu được peak. Cần dự báo:
+Minimizing cost at average load can leave the system unable to survive peaks. Forecast:
 
-- Average, peak và burst traffic.
-- Growth rate theo tháng/quý.
+- Average, peak, and burst traffic.
+- Monthly/quarterly growth rates.
 - Seasonality/campaign spikes.
-- Failure scenarios: một zone/replica mất, còn lại phải gánh bao nhiêu.
-- Replay/backfill/restore workloads chạy đồng thời với production.
-- Broker rebalance và database failover.
-- Storage headroom để compaction, WAL và snapshots hoạt động.
-- Network bandwidth trong replication catch-up.
+- Failure scenarios: how much load survivors must carry if a zone/replica drops.
+- Replay/backfill/restore workloads running concurrently with production.
+- Broker rebalances and database failovers.
+- Storage headroom for compaction, WAL, and snapshots.
+- Network bandwidth during replication catch-up.
 
-Một hệ thống có 80% utilization bình thường nhưng cần 2x capacity khi mất một zone sẽ phải trả chi phí headroom hoặc chấp nhận degraded service. Đây là **trade-off availability và cost** cần được phê duyệt, không phải lãng phí mặc định.
+A system running at 80% normal utilization that needs 2x capacity when a zone drops must either pay for headroom or accept degraded service. This is an approved **availability-vs.-cost trade-off**, not default waste.
 
-## 38. FinOps dashboards và allocation metrics
+## 38. FinOps dashboards and allocation metrics
 
-Các chỉ số nên theo dõi theo service/domain/environment:
+Metrics to track per service/domain/environment:
 
 ~~~text
 network_egress_bytes_total
@@ -1088,43 +1088,43 @@ backup_retained_bytes
 cost_per_successful_transaction
 ~~~
 
-Đây là tên metric minh họa; một số số liệu phải lấy từ cloud billing export/provider APIs thay vì application instrumentation. Billing là nguồn xác nhận phí cuối cùng; telemetry runtime giúp giải thích nguyên nhân.
+These are illustrative metric names; several figures must come from cloud billing exports/provider APIs rather than application instrumentation. Billing is the authoritative cost record; runtime telemetry explains why costs move.
 
-Dashboard cần có:
+Dashboards should cover:
 
 - Cost by service/team/environment.
 - Cost by resource type/provider/region.
 - Cost per successful order/payment/report.
-- Unit cost trend theo traffic growth.
-- Unallocated/shared cost.
-- Idle resources và orphaned resources.
-- Forecast vs actual.
+- Unit cost trends alongside traffic growth.
+- Unallocated/shared costs.
+- Idle and orphaned resources.
+- Forecast vs. actual.
 - Top cost anomalies.
-- Data transfer paths và storage growth.
-- Replication/backup costs cùng SLO.
+- Data transfer paths and storage growth.
+- Replication/backup costs paired with SLOs.
 
-Không nhầm **estimated cost telemetry** với invoice đã được provider xác nhận; thể hiện rõ nguồn và độ trễ cập nhật.
+Do not confuse **estimated cost telemetry** with provider-confirmed invoices; display sources and update lag clearly.
 
-## 39. Anomaly detection và budgets
+## 39. Anomaly detection and budgets
 
-Một bill tăng có thể do traffic tăng hợp lệ, retry storm, bug tạo messages trùng, log level đổi hoặc data egress bất thường.
+A bill spike can stem from legitimate traffic growth, retry storms, bugs producing duplicate messages, log-level changes, or unexpected data egress.
 
-Quy trình:
+Procedure:
 
-1. Phát hiện mức tăng vượt baseline/budget.
-2. Phân rã theo service, resource, region, account và thời gian.
-3. Đối chiếu deployment/config/traffic changes.
-4. Tìm nguồn bytes/requests/storage mới.
-5. Xác nhận có phải workload hợp lệ hay lỗi.
-6. Ước lượng tác động nếu rollback/throttle.
-7. Chỉ thay đổi khi owner và risk controls rõ.
-8. Ghi lại savings và tác động tới SLO.
+1. Detect increases above baseline/budget.
+2. Break down by service, resource, region, account, and time.
+3. Correlate with deployment/config/traffic changes.
+4. Identify the new source of bytes/requests/storage.
+5. Confirm whether it is valid workload or a defect.
+6. Estimate impact before throttling or rolling back.
+7. Make changes only with clear owners and risk controls.
+8. Record savings and SLO impact.
 
-Budgets nên có **warning và action policy**. Không tự tắt database production hoặc xóa backups khi vượt budget. Budget alert là tín hiệu điều tra, không phải quyền phá hủy tài nguyên.
+Budgets should define **warnings and action policies**. Never automatically shut down production databases or delete backups when a budget threshold is crossed. A budget alert is a signal to investigate, not authorization to destroy resources.
 
-## 40. ADR cho một quyết định có tác động chi phí
+## 40. ADR for a cost-impacting decision
 
-Một Architecture Decision Record nên mô tả:
+An Architecture Decision Record should capture:
 
 ~~~text
 Title: Keep 30-day broker retention or archive after 3 days
@@ -1159,151 +1159,151 @@ Review date:
 - When workload or pricing assumptions should be revisited.
 ~~~
 
-ADR giúp quyết định không biến thành “chọn dịch vụ rẻ nhất” mà không có ngữ cảnh. Giá nhà cung cấp thay đổi, nên ghi ngày và nguồn pricing assumptions.
+An ADR prevents decisions from degrading into "pick the cheapest service" without context. Because provider pricing changes, record the date and source of pricing assumptions.
 
-## 41. Vendor pricing và cloud lock-in
+## 41. Vendor pricing and cloud lock-in
 
-Các dịch vụ managed giảm operational overhead nhưng có thể gắn với pricing model, APIs và network topology riêng.
+Managed services reduce operational overhead but may tie you to specific pricing models, APIs, and network topologies.
 
-Đánh giá:
+Evaluate:
 
-- Giá compute/storage/network theo region.
-- Phí request, IOPS, throughput, egress và retrieval.
-- Minimum commitment/reserved capacity.
-- Managed control plane và support tier.
+- Regional compute/storage/network pricing.
+- Request, IOPS, throughput, egress, and retrieval fees.
+- Minimum commitments/reserved capacity.
+- Managed control plane and support tiers.
 - Data export/migration costs.
-- API limits và quota.
+- API limits and quotas.
 - Encryption/KMS dependencies.
-- Backup export format và khả năng restore ở nơi khác.
-- Skill/operations cost nếu tự quản lý.
-- Cost của downtime hoặc migration.
+- Backup export formats and ability to restore elsewhere.
+- Staffing/operations cost if self-managed.
+- Cost of downtime or migration.
 
-**Không giả định tự host luôn rẻ hơn managed service.** Phải cộng engineer time, upgrades, on-call, capacity reserve, hardware failure và support.
+**Never assume self-hosting is always cheaper than managed services.** Add engineering time, upgrades, on-call, capacity reserves, hardware failures, and support.
 
-Cũng không giả định managed service không lock-in. Cần xác định mức portability thực tế, nhất là dữ liệu lớn và dịch vụ proprietary.
+Equally, never assume managed services have zero lock-in. Assess practical portability, especially for large datasets and proprietary services.
 
-## 42. So sánh managed broker và self-managed broker
+## 42. Comparing managed brokers and self-managed brokers
 
-| Tiêu chí | Managed broker | Self-managed |
+| Criterion | Managed broker | Self-managed |
 |---|---|---|
-| Provision/upgrade | Nhà cung cấp hỗ trợ nhiều phần | Team chịu trách nhiệm chính |
-| Compute/storage | Theo pricing model dịch vụ | VM/node/disk/network riêng |
-| Replication/HA | Theo capability/tier | Team thiết kế và vận hành |
-| Monitoring | Tích hợp sẵn ở mức nào đó | Tự triển khai/duy trì |
-| Scaling | Theo quota/plan/provider | Tự capacity plan |
-| Customization | Có giới hạn | Linh hoạt hơn |
-| Operational staffing | Thường thấp hơn | Có thể cao hơn đáng kể |
-| Portability | Phụ thuộc API/format | Có thể chủ động hơn, nhưng không miễn phí |
+| Provision/upgrade | Provider handles much of the work | Team bears primary responsibility |
+| Compute/storage | Per service pricing model | Dedicated VMs/nodes/disks/network |
+| Replication/HA | Per capability/tier | Team designs and operates |
+| Monitoring | Built-in to varying degrees | Self-deployed and maintained |
+| Scaling | Per quota/plan/provider | Self-planned capacity |
+| Customization | Limited | More flexible |
+| Operational staffing | Typically lower | Can be significantly higher |
+| Portability | Dependent on APIs/formats | More control, though not free |
 
-Managed service có thể đắt hơn theo bill nhưng rẻ hơn theo total cost of ownership. Self-managed chỉ hợp lý nếu tổ chức có quy mô, năng lực vận hành và lý do kiểm soát đủ lớn.
+A managed service can look pricier on the invoice while costing less in total cost of ownership. Self-managed makes sense only when scale, operational capability, and control needs justify it.
 
-## 43. Trade-off theo workload type
+## 43. Trade-offs by workload type
 
-| Workload | Ưu tiên thường gặp | Trade-off cần xem |
+| Workload | Typical priorities | Trade-offs to examine |
 |---|---|---|
-| Transactional OLTP | Latency, consistency, durability | Replication, storage IOPS, backup |
+| Transactional OLTP | Latency, consistency, durability | Replication, storage IOPS, backups |
 | Search | Read latency, index availability | Derived storage, rebuild time |
 | Analytics | Scan throughput, retention | Columnar storage, egress, compute |
 | Event streaming | Throughput, replay, ordering | Broker partitions, retention, replication |
-| Media/static assets | Delivery latency, bandwidth | CDN, cache, object tiers |
+| Media/static assets | Delivery latency, bandwidth | CDN, caching, object tiers |
 | Audit/ledger | Integrity, retention, traceability | Immutable storage, controlled access |
-| Cache | Low latency, low compute | Memory cost, staleness, rebuild |
-| Batch/ETL | Throughput, cost per record | Spot/preemptible compute, queue/backfill |
+| Cache | Low latency, low compute | Memory cost, staleness, rebuilds |
+| Batch/ETL | Throughput, cost per record | Spot/preemptible compute, queues/backfills |
 
-Không dùng một storage class, replication policy hoặc broker configuration cho mọi workload. Phân tầng theo **criticality, access pattern, consistency, RPO/RTO và retention**.
+Never apply a single storage class, replication policy, or broker configuration to every workload. Tier by **criticality, access pattern, consistency, RPO/RTO, and retention**.
 
-## 44. Quy trình đánh giá một thay đổi kiến trúc về chi phí
+## 44. Process for evaluating cost impact of architectural changes
 
-1. **Xác định business goal:** giảm latency, tăng availability, giảm bill hay tăng replay capability?
-2. **Đo baseline:** requests, bytes, storage, broker lag, replicas, bill.
-3. **Xây workload model:** average/peak/burst, data growth và retention.
-4. **Liệt kê options:** gồm giữ nguyên hiện trạng, tối ưu code/config, đổi topology hoặc đổi dịch vụ.
-5. **Ước lượng total cost:** direct, shared, operations, backup/DR và migration.
-6. **Đánh giá non-functional:** SLO, security, consistency, RPO/RTO, privacy.
-7. **Load test/benchmark:** dùng traffic mix gần thực.
-8. **Pilot/canary:** giới hạn blast radius và theo dõi bill/runtime.
-9. **So actual với forecast:** điều chỉnh assumptions.
-10. **Ghi ADR và owner:** quyết định, guardrails, expiry/review trigger.
+1. **Define the business goal:** lower latency, higher availability, lower bill, or stronger replay capability?
+2. **Measure the baseline:** requests, bytes, storage, broker lag, replicas, bill.
+3. **Build a workload model:** average/peak/burst, data growth, and retention.
+4. **List options:** keeping status quo, optimizing code/config, changing topology, or switching services.
+5. **Estimate total cost:** direct, shared, operations, backup/DR, and migration.
+6. **Assess non-functional traits:** SLOs, security, consistency, RPO/RTO, privacy.
+7. **Load test/benchmark:** using a realistic traffic mix.
+8. **Pilot/canary:** limit blast radius and watch bills/runtime.
+9. **Compare actuals to forecast:** refine assumptions.
+10. **Record ADR and owner:** decision, guardrails, expiry/review triggers.
 
-Không phê duyệt optimization chỉ dựa trên một bảng giá tĩnh nếu workload chưa được đo.
+Never approve an optimization based solely on a static price sheet before the workload is measured.
 
-## 45. Những anti-pattern thường làm chi phí tăng
+## 45. Common anti-patterns that inflate costs
 
-**1. Chatty microservices:** một business request tạo hàng chục network calls nhỏ và nhiều serialization overhead.
+**1. Chatty microservices:** one business request triggers dozens of tiny network calls and heavy serialization overhead.
 
-**2. Mọi service đều nhân bản toàn bộ database:** tăng storage, replication, privacy surface và consistency work.
+**2. Every service replicates the entire database:** inflates storage, replication, privacy surface, and consistency work.
 
-**3. Cross-region calls cho mọi request:** tăng latency, transfer cost và failure dependencies.
+**3. Cross-region calls on every request:** increases latency, transfer charges, and failure dependencies.
 
-**4. Dùng NAT tập trung không kiểm soát:** traffic đi vòng, tăng bytes processed và tạo bottleneck.
+**4. Uncontrolled centralized NAT:** traffic hairpins, raising bytes processed and creating bottlenecks.
 
-**5. Không có CDN/cache cho static content lớn:** origin egress và compute bị lặp.
+**5. No CDN/cache for large static content:** origin egress and compute repeat needlessly.
 
-**6. Message payload chứa file lớn:** broker storage/replication/network tăng không cần thiết.
+**6. Message payloads embedding large files:** broker storage/replication/network inflate unnecessarily.
 
-**7. Retention vô hạn:** broker, database, logs và object storage tăng liên tục.
+**7. Infinite retention:** brokers, databases, logs, and object storage grow without bound.
 
-**8. Tăng partitions không có throughput evidence:** metadata/rebalance/operations overhead tăng.
+**8. Adding partitions without throughput evidence:** increases metadata/rebalance/operational overhead.
 
-**9. Consumer groups trùng chức năng:** cùng đọc và ghi các projection tương tự.
+**9. Duplicate consumer groups:** independently reading and writing near-identical projections.
 
-**10. Scale consumers mà bỏ qua database:** broker lag giảm nhưng DB connection/IOPS quá tải.
+**10. Scaling consumers while ignoring the database:** broker lag drops while DB connections/IOPS saturate.
 
-**11. Read replicas nhưng query vẫn sai:** tăng chi phí mà không giải quyết lock/index/hot partition.
+**11. Adding read replicas when queries are broken:** raises cost without fixing locks/missing indexes/hot partitions.
 
-**12. Replication factor cao trong cùng failure domain:** bill tăng nhưng resilience không tăng tương xứng.
+**12. High replication factor inside the same failure domain:** bill rises without commensurate resilience gains.
 
-**13. Dùng active-active cho mọi dataset:** conflict resolution và cross-region traffic quá phức tạp.
+**13. Active-active for every dataset:** conflict resolution and cross-region traffic add excessive complexity.
 
-**14. Snapshot không có retention/owner:** orphan snapshots và changed blocks tăng.
+**14. Snapshots without retention/owners:** orphan snapshots and changed blocks accumulate.
 
-**15. Backup toàn bộ dữ liệu dẫn xuất mà không xem khả năng rebuild:** lưu trữ trùng lặp đắt đỏ.
+**15. Backing up all derived data without assessing rebuildability:** expensive duplicate storage.
 
-**16. Archive dữ liệu nhưng không test retrieval:** tiết kiệm storage nhưng không đạt RTO.
+**16. Archiving data without testing retrieval:** saves storage while missing RTO.
 
-**17. Sampling telemetry bừa bãi:** giảm bill nhưng mất tín hiệu cần thiết để đo SLO/incident.
+**17. Indiscriminate telemetry sampling:** lowers the bill while blinding SLO tracking and incident response.
 
-**18. Không có cost allocation:** không biết service/team nào tạo bill.
+**18. No cost allocation:** nobody knows which service/team drives the bill.
 
-**19. Tối ưu một dịch vụ làm tăng chi phí dịch vụ khác:** ví dụ cache làm giảm DB nhưng tăng egress và invalidation.
+**19. Optimizing one service while inflating another's cost:** e.g., caching shrinks DB spend while raising egress and invalidation cost.
 
-**20. Coi cloud bill là chi phí duy nhất:** bỏ qua engineer time, incident risk, migration và support.
+**20. Treating the cloud bill as the only cost:** ignoring engineering time, incident risk, migration, and support.
 
-## 46. Checklist cho thiết kế mạng, broker, storage và replication
+## 46. Checklist for network, broker, storage, and replication design
 
-1. **Workload:** Có request rate, peak, payload size, message rate và data growth đã đo?
-2. **Network:** Đã phân loại ingress, Internet egress, same-zone, cross-zone, cross-region?
-3. **Topology:** Có traffic hairpin qua NAT/proxy/region không cần thiết?
-4. **CDN/cache:** Có nội dung cacheable và cache key/security policy đúng?
-5. **Broker:** Throughput, partitions, retention, replication factor và consumer groups dựa trên workload?
-6. **Message size:** Có binary blobs/payload dư thừa không?
-7. **Consumer:** Có lag, backpressure, bounded concurrency và DLQ policy?
-8. **Storage:** Đã tính data, indexes, logs, snapshots, IOPS và request charges?
-9. **Tiering:** Access pattern, retrieval time và legal retention đã rõ?
-10. **Replication:** Mục tiêu là HA, read scaling, locality hay DR?
-11. **Consistency:** Sync/async, lag và read-your-writes semantics có rõ?
-12. **Failure domains:** Replica nằm ở đâu, có độc lập thực sự không?
-13. **Backup:** Có độc lập với replica và có restore tests?
-14. **Observability:** Telemetry volume, cardinality, retention và egress được kiểm soát?
-15. **Cost allocation:** Service/owner/environment tags và unit economics có sẵn?
-16. **Forecast:** Có model average/peak/growth và headroom khi mất zone?
-17. **Trade-offs:** Có so SLO, RPO/RTO, security, consistency và operational cost?
-18. **Evidence:** Có load test, billing export, canary và review sau triển khai?
-19. **Ownership:** Ai theo dõi budget, alert và remediation?
-20. **Lifecycle:** Có owner/retention cho topics, volumes, snapshots, backups và replicas?
+1. **Workload:** Are request rates, peaks, payload sizes, message rates, and data growth measured?
+2. **Network:** Are ingress, Internet egress, same-zone, cross-zone, and cross-region separated?
+3. **Topology:** Is traffic hairpinning unnecessarily through NAT/proxies/regions?
+4. **CDN/cache:** Are cacheable assets covered with correct cache keys and security policies?
+5. **Broker:** Are throughput, partitions, retention, replication factors, and consumer groups sized to workload?
+6. **Message size:** Are binary blobs or redundant payloads eliminated?
+7. **Consumers:** Are lag, backpressure, bounded concurrency, and DLQ policies in place?
+8. **Storage:** Are data, indexes, logs, snapshots, IOPS, and request charges accounted for?
+9. **Tiering:** Are access patterns, retrieval times, and legal retention clear?
+10. **Replication:** Is the goal HA, read scaling, locality, or DR?
+11. **Consistency:** Are sync/async, lag, and read-your-writes semantics explicit?
+12. **Failure domains:** Where do replicas sit, and are they truly independent?
+13. **Backups:** Are backups independent of replicas and restore-tested?
+14. **Observability:** Are telemetry volume, cardinality, retention, and egress controlled?
+15. **Cost allocation:** Are service/owner/environment tags and unit economics in place?
+16. **Forecast:** Is there an average/peak/growth model plus zone-loss headroom?
+17. **Trade-offs:** Are SLOs, RPO/RTO, security, consistency, and operational cost weighed together?
+18. **Evidence:** Are load tests, billing exports, canaries, and post-deploy reviews performed?
+19. **Ownership:** Who monitors budgets, alerts, and remediation?
+20. **Lifecycle:** Do topics, volumes, snapshots, backups, and replicas have owners and retention policies?
 
-## 47. Ví dụ tổng hợp: Thiết kế kiến trúc tiết kiệm nhưng vẫn đáp ứng SLO
+## 47. Synthesis example: designing a cost-effective architecture that still meets SLOs
 
-Giả sử một nền tảng bán hàng cần:
+Suppose a retail platform requires:
 
-- Order và Payment phải bền vững.
-- Search có thể eventual consistency.
-- Notification có thể xử lý bất đồng bộ.
-- Reporting có thể chậm vài phút.
-- Hóa đơn cần lưu lâu dài và mở được theo policy.
-- Hệ thống cần chịu lỗi một zone và có DR region.
+- Order and Payment must be durable.
+- Search can be eventually consistent.
+- Notifications can run asynchronously.
+- Reporting can lag by several minutes.
+- Invoices require long-term retention and policy-controlled retrieval.
+- The system must survive a single-zone failure and have a DR region.
 
-Một cấu trúc có thể là:
+A candidate structure:
 
 ~~~text
 Primary region
@@ -1344,31 +1344,31 @@ DR region
 
 Trade-offs:
 
-- CDN giảm egress/compute cho assets tĩnh.
-- Database HA replicas phục vụ availability; PITR backups bảo vệ logical corruption.
-- Broker retention ngắn hơn nếu raw event archive có thể replay trong RTO.
-- Search index được rebuild thay vì backup mọi index version.
-- Reporting dùng storage tier phù hợp access pattern.
-- Invoice object có retention và integrity checks.
-- DR region giữ đủ dữ liệu/hạ tầng theo RPO/RTO đã phê duyệt.
-- Bounded consumers ngăn scale-out làm quá tải database.
-- Billing tags và cost per order giúp nhìn tác động khi traffic tăng.
+- CDN lowers egress/compute for static assets.
+- Database HA replicas serve availability; PITR backups protect against logical corruption.
+- Shorter broker retention works if the raw event archive can replay within RTO.
+- Search indexes are rebuilt rather than backing up every index version.
+- Reporting uses storage tiers matched to access patterns.
+- Invoice objects have retention and integrity checks.
+- The DR region keeps sufficient data/infrastructure to meet approved RPO/RTO.
+- Bounded consumers prevent scale-outs from overwhelming databases.
+- Billing tags and cost per order expose impact as traffic grows.
 
-Đây là một **mẫu kiến trúc**, không phải cấu hình tối ưu cho mọi tổ chức. Các lựa chọn cuối cùng phải dựa trên provider pricing, data residency, workload và RPO/RTO thực.
+This is an **architectural pattern**, not an optimal setup for every organization. Final choices must rest on provider pricing, data residency, workloads, and real RPO/RTO.
 
-## 48. Kết luận
+## 48. Conclusion
 
-Chi phí mạng, broker, lưu trữ và dữ liệu sao chép là hệ quả trực tiếp của cách kiến trúc di chuyển, giữ, nhân bản và phục vụ dữ liệu.
+Network, broker, storage, and data replication costs are the direct consequence of how an architecture moves, retains, copies, and serves data.
 
-Một quyết định tốt cần trả lời được:
+A sound decision answers:
 
-- **Dữ liệu đi đâu?** Ingress, egress, cross-zone, cross-region, NAT, CDN và consumer fan-out.
-- **Dữ liệu được giữ ở đâu?** Broker retention, database, indexes, snapshots, backups, archive.
-- **Dữ liệu được nhân bản vì sao?** HA, read scaling, locality, DR hay replay.
-- **Mỗi bản sao có giá trị gì?** Consumer, freshness, SLO, owner và recovery path.
-- **Chi phí được đo thế nào?** Bytes, requests, IOPS, GB-month, replication lag, cost per transaction.
-- **Đánh đổi nào được chấp nhận?** Latency, consistency, availability, RPO/RTO, security và operational complexity.
+- **Where does data travel?** Ingress, egress, cross-zone, cross-region, NAT, CDN, and consumer fan-out.
+- **Where is data kept?** Broker retention, databases, indexes, snapshots, backups, archives.
+- **Why is data replicated?** HA, read scaling, locality, DR, or replay.
+- **What value does each copy deliver?** Consumers, freshness, SLOs, owner, and recovery path.
+- **How is cost measured?** Bytes, requests, IOPS, GB-month, replication lag, cost per transaction.
+- **Which trade-offs are accepted?** Latency, consistency, availability, RPO/RTO, security, and operational complexity.
 
-**Câu hỏi tự kiểm tra:** *Nếu số đơn hàng tăng gấp ba, những bytes nào tăng theo request, broker, replication và backup; dữ liệu nào cần giữ nóng, dữ liệu nào có thể archive hoặc rebuild; và phương án giảm bill có còn đáp ứng consistency, security, RPO/RTO cùng SLO không?*
+**Self-check question:** *If order volume triples, which bytes grow across requests, brokers, replication, and backups; which data must stay hot versus be archived or rebuilt; and do bill-reduction measures still satisfy consistency, security, RPO/RTO, and SLOs?*
 
-Một hệ thống quản lý chi phí tốt không chỉ tìm dịch vụ rẻ hơn. Nó hiểu rõ **vì sao mỗi byte, message, replica và snapshot tồn tại**, ai sở hữu chúng, lợi ích chúng mang lại và điều gì sẽ xảy ra nếu thay đổi chính sách.
+A strong cost-management approach does not just hunt for cheaper services. It understands **why every byte, message, replica, and snapshot exists**, who owns them, what value they create, and what happens if policies change.

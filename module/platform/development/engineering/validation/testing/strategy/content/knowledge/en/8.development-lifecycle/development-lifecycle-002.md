@@ -1,447 +1,447 @@
-# Vòng đời phát triển: Đưa phân tích rủi ro và tiêu chí chấp nhận vào giai đoạn làm rõ yêu cầu
+# Development Lifecycle: Integrating Risk Analysis and Acceptance Criteria into Requirements Refinement
 
-## 1. Vì sao phải đưa rủi ro và tiêu chí chấp nhận vào giai đoạn yêu cầu?
+## 1. Why Integrate Risk Analysis and Acceptance Criteria into the Requirements Stage?
 
-Nhiều lỗi khó sửa bắt đầu từ một yêu cầu chưa rõ. Câu mô tả như “hệ thống phải xử lý thanh toán nhanh”, “người dùng có thể quản lý lịch hẹn” hoặc “dữ liệu phải an toàn” chưa cho biết hành vi nào được mong đợi, trường hợp nào phải bị từ chối, mức độ chậm nào được chấp nhận hay bằng chứng nào chứng minh yêu cầu đã được đáp ứng. Nếu nhóm phát triển tự diễn giải các câu này theo những cách khác nhau, sản phẩm có thể được xây dựng đúng theo cách hiểu của từng người nhưng vẫn không giải quyết đúng nhu cầu.
+Many hard-to-fix defects start with an unclear requirement. Descriptions like "the system must process payments fast," "users can manage appointments," or "data must be secure" do not state what behavior is expected, what cases must be rejected, what level of latency is acceptable, or what evidence proves the requirement has been met. If development team members interpret these statements in different ways, the product may be built accurately according to each person's understanding yet still fail to address the actual need.
 
-Trong **VALIDATION_TESTING_STRATEGY**, làm rõ yêu cầu là điểm bắt đầu để xác định điều cần xác nhận. Phân tích rủi ro cho biết sai lệch nào có hậu quả lớn và cần được ưu tiên. Tiêu chí chấp nhận chuyển kỳ vọng nghiệp vụ thành điều kiện có thể quan sát, kiểm thử và đánh giá. Khi hai hoạt động này diễn ra sớm, nhóm có thể:
+In **VALIDATION_TESTING_STRATEGY**, requirements refinement is the starting point for determining what needs validation. Risk analysis indicates which deviations have severe consequences and need priority. Acceptance criteria turn business expectations into observable, testable, and evaluable conditions. When these two activities happen early, the team can:
 
-- Phát hiện yêu cầu mơ hồ, thiếu trường hợp lỗi hoặc mâu thuẫn trước khi thiết kế và viết mã.
-- Tập trung trao đổi vào những tình huống có tác động lớn đối với người dùng, dữ liệu và hoạt động kinh doanh.
-- Xác định dữ liệu, trạng thái, phụ thuộc và điều kiện môi trường cần có để kiểm thử.
-- Thiết kế test oracle và bằng chứng ngay từ đầu thay vì tìm cách suy ra kết quả sau khi sản phẩm đã hoàn thành.
-- Ước lượng công sức dựa trên rủi ro và độ phức tạp thực tế.
-- Tạo liên kết truy vết từ mục tiêu người dùng đến yêu cầu, rủi ro, tiêu chí chấp nhận và kiểm thử.
+- Detect ambiguous requirements, missing error cases, or contradictions before designing and writing code.
+- Focus discussions on scenarios with major impact on users, data, and business operations.
+- Identify the data, states, dependencies, and environmental conditions needed for testing.
+- Design test oracles and evidence from the outset instead of trying to infer expected results after the product is finished.
+- Estimate effort based on real risk and complexity.
+- Establish traceability links from user goals to requirements, risks, acceptance criteria, and tests.
 
-Phân tích rủi ro và tiêu chí chấp nhận không phải thủ tục chỉ làm một lần ở đầu dự án. Chúng cần được xem xét lại khi yêu cầu, kiến trúc, phụ thuộc, dữ liệu hoặc cách sử dụng thay đổi.
+Risk analysis and acceptance criteria are not one-time formalities performed only at project kickoff. They must be revisited whenever requirements, architecture, dependencies, data, or usage patterns change.
 
-## 2. Hiểu mục tiêu trước khi viết tiêu chí
+## 2. Understanding Goals Before Writing Criteria
 
-### 2.1. Bắt đầu từ vấn đề của người dùng
+### 2.1. Starting from the User's Problem
 
-Một yêu cầu tốt mô tả vấn đề hoặc kết quả cần đạt, người dùng liên quan và bối cảnh sử dụng. Trước khi viết tiêu chí chấp nhận, nhóm cần làm rõ:
+A good requirement describes the problem or desired outcome, the relevant users, and the usage context. Before writing acceptance criteria, the team needs to clarify:
 
-1. Ai gặp vấn đề hoặc cần thực hiện công việc này?
-2. Người đó đang cố đạt kết quả gì?
-3. Họ thực hiện hành động trong hoàn cảnh nào?
-4. Điều gì được xem là kết quả thành công?
-5. Nếu hệ thống không thể hoàn thành hành động, người dùng cần biết hoặc làm gì tiếp theo?
-6. Có quy tắc, chính sách, nghĩa vụ hoặc ràng buộc nào giới hạn giải pháp không?
+1. Who encounters this problem or needs to perform this task?
+2. What outcome is that person trying to achieve?
+3. Under what circumstances do they perform the action?
+4. What counts as a successful outcome?
+5. If the system cannot complete the action, what does the user need to know or do next?
+6. Are there rules, policies, obligations, or constraints limiting the solution?
 
-Hãy phân biệt nhu cầu với giải pháp được đề xuất. Ví dụ, “cần nút gửi lại thanh toán” là một giải pháp giả định; nhu cầu thực có thể là “người dùng cần biết giao dịch đang ở trạng thái nào sau khi kết nối bị gián đoạn”. Làm rõ nhu cầu giúp nhóm xem xét các cách giải quyết và các trạng thái ngoại lệ trước khi cam kết vào một thiết kế.
+Distinguish the underlying need from a proposed solution. For example, "need a resend payment button" is an assumed solution; the real need might be "the user needs to know what state the transaction is in after the connection drops." Clarifying the need helps the team consider alternative solutions and exception states before committing to a single design.
 
-### 2.2. Mô tả hành trình và trạng thái
+### 2.2. Describing Journeys and States
 
-Với mỗi khả năng nghiệp vụ, hãy xác định điểm bắt đầu, các bước chính, dữ liệu đầu vào, kết quả và trạng thái cuối. Với quy trình có nhiều bước, cần làm rõ trạng thái trung gian và điều kiện chuyển trạng thái.
+For each business capability, identify the starting point, main steps, input data, results, and end states. For multi-step workflows, clarify intermediate states and state transition conditions.
 
-Ví dụ về một yêu cầu đặt lịch:
+Example of a booking requirement:
 
-- Người dùng đã xác thực chọn dịch vụ và khung giờ.
-- Hệ thống kiểm tra khung giờ còn khả dụng tại thời điểm xác nhận.
-- Hệ thống tạo lịch ở trạng thái chờ thanh toán hoặc đã xác nhận tùy quy tắc nghiệp vụ.
-- Kết quả thanh toán có thể đến ngay hoặc qua callback bất đồng bộ.
-- Người dùng nhận trạng thái cuối cùng và có thể xem lại lịch đã đặt.
+- An authenticated user selects a service and time slot.
+- The system checks whether the time slot is still available at confirmation time.
+- The system creates the appointment in a pending-payment or confirmed state depending on business rules.
+- Payment results may arrive immediately or via an asynchronous callback.
+- The user receives the final status and can review the booked appointment.
 
-Nếu chỉ ghi “người dùng đặt lịch thành công”, nhóm chưa biết điều gì xảy ra khi hai người chọn cùng khung giờ, thanh toán timeout, callback bị gửi lặp hoặc thông báo không gửi được. Các tình huống đó cần được làm rõ vì chúng ảnh hưởng trực tiếp đến cách thiết kế và kiểm thử.
+If the requirement only says "user books an appointment successfully," the team does not yet know what happens when two people choose the same slot, payment times out, a callback is delivered twice, or a notification fails to send. Those situations must be clarified because they directly affect design and testing.
 
-### 2.3. Xác định phạm vi và giả định
+### 2.3. Defining Scope and Assumptions
 
-Một yêu cầu cần ghi rõ phần nào thuộc sản phẩm, phần nào phụ thuộc vào hệ thống bên ngoài và điều kiện nào đang được giả định. Chẳng hạn, nhóm có thể chịu trách nhiệm xử lý callback thanh toán nhưng không kiểm soát thời gian phản hồi của nhà cung cấp.
+A requirement must clearly state which parts belong to the product, which parts depend on external systems, and which conditions are being assumed. For example, the team may be responsible for handling payment callbacks without controlling the provider's response time.
 
-Với mỗi giả định, cần ghi:
+For each assumption, record:
 
-- Nội dung giả định và lý do sử dụng.
-- Người hoặc nhóm xác nhận giả định.
-- Hậu quả nếu giả định không đúng.
-- Cách kiểm chứng hoặc thời điểm cần xem xét lại.
+- The content of the assumption and why it is used.
+- The person or group validating the assumption.
+- The consequences if the assumption is incorrect.
+- How to verify it or when to revisit it.
 
-Giả định không được kiểm chứng có thể trở thành rủi ro ẩn. Không nên biến một giả định thành tiêu chí chấp nhận mà không xác định nguồn xác nhận.
+Unverified assumptions can become hidden risks. Never turn an assumption into an acceptance criterion without identifying a validation source.
 
-## 3. Phân tích rủi ro ngay trong quá trình làm rõ yêu cầu
+## 3. Performing Risk Analysis During Requirements Refinement
 
-### 3.1. Tìm rủi ro từ hành vi và hậu quả
+### 3.1. Identifying Risks from Behavior and Consequences
 
-Phân tích rủi ro bắt đầu bằng câu hỏi: điều gì có thể sai trong hành trình này và nếu xảy ra thì hậu quả là gì? Hãy xem xét các nhóm tình huống:
+Risk analysis starts with the question: what could go wrong in this journey, and if it happens, what are the consequences? Consider the following scenario categories:
 
-- **Nghiệp vụ:** tính sai giá, áp dụng sai chính sách, chuyển trạng thái sai hoặc bỏ qua điều kiện bắt buộc.
-- **Dữ liệu:** mất dữ liệu, ghi trùng, sai lệch, không nhất quán hoặc không thể khôi phục.
-- **Quyền và bảo mật:** người dùng xem hoặc thay đổi dữ liệu không thuộc quyền, lộ bí mật hoặc bỏ qua kiểm soát truy cập.
-- **Tích hợp:** API hoặc event thay đổi hợp đồng, phụ thuộc timeout, callback lặp hoặc sự kiện đến sai thứ tự.
-- **Hiệu năng và tải:** thời gian phản hồi vượt ngưỡng, cạn tài nguyên hoặc suy giảm khi nhiều người dùng đồng thời.
-- **Khả năng phục hồi:** dịch vụ gián đoạn, retry gây tác dụng phụ hoặc hệ thống không thể tiếp tục sau lỗi.
-- **Trải nghiệm và khả năng truy cập:** người dùng không hiểu trạng thái, không thể hoàn thành hành trình hoặc không sử dụng được bằng thiết bị/công nghệ hỗ trợ.
-- **Tuân thủ và quyền riêng tư:** xử lý dữ liệu không đúng mục đích, thời hạn lưu giữ hoặc yêu cầu pháp lý áp dụng.
+- **Business logic:** miscalculating prices, applying wrong policies, invalid state transitions, or skipping mandatory conditions.
+- **Data:** data loss, duplicate writes, corruption, inconsistency, or inability to recover.
+- **Permissions and security:** users viewing or modifying unauthorized data, leaking secrets, or bypassing access controls.
+- **Integration:** API or event contract changes, dependency timeouts, duplicate callbacks, or out-of-order events.
+- **Performance and load:** response times exceeding thresholds, resource exhaustion, or degradation under concurrent users.
+- **Resilience:** service outages, retries causing side effects, or inability to resume after errors.
+- **Experience and accessibility:** users not understanding status, being unable to complete the journey, or being unable to use assistive devices/technologies.
+- **Compliance and privacy:** processing data beyond intended purpose, retention period violations, or failing applicable legal requirements.
 
-Không phải mọi nhóm đều liên quan đến mọi tính năng. Hãy dùng bối cảnh sản phẩm, dữ liệu và người dùng để chọn rủi ro có căn cứ.
+Not every category applies to every feature. Use product context, data, and users to select well-founded risks.
 
-### 3.2. Mô tả rủi ro theo cấu trúc rõ ràng
+### 3.2. Describing Risks with a Clear Structure
 
-Một bản ghi rủi ro hữu ích nên có:
+A useful risk record should include:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Điều kiện hoặc nguyên nhân | Trong hoàn cảnh nào sai lệch có thể xuất hiện? |
-| Sự kiện hoặc lỗi | Hệ thống có thể làm gì sai hoặc không làm được điều gì? |
-| Hậu quả | Người dùng, dữ liệu, tài chính hoặc hoạt động bị ảnh hưởng ra sao? |
-| Kiểm soát hiện có | Có quy tắc, xác nhận, kiểm tra hoặc cơ chế phục hồi nào đang giảm rủi ro? |
-| Khoảng trống | Điều gì chưa được xác nhận hoặc chưa được kiểm soát? |
-| Chủ sở hữu | Ai chịu trách nhiệm quyết định và xử lý rủi ro? |
+| Condition or cause | Under what circumstances can the deviation occur? |
+| Event or failure | What could the system do wrong or fail to do? |
+| Consequence | How are users, data, finances, or operations affected? |
+| Existing controls | What rules, validations, checks, or recovery mechanisms currently reduce the risk? |
+| Gap | What has not yet been confirmed or controlled? |
+| Owner | Who is responsible for deciding on and handling the risk? |
 
-Ví dụ:
+Example:
 
-> Khi hai người dùng xác nhận cùng một khung giờ gần như đồng thời, hệ thống có thể tạo hai lịch hẹn cho cùng một tài nguyên. Điều này làm khách hàng đến trùng giờ và gây gián đoạn vận hành. Cần xác nhận tính duy nhất ở thao tác ghi cuối cùng, không chỉ ở bước hiển thị danh sách khung giờ.
+> When two users confirm the same time slot almost simultaneously, the system may create two appointments for the same resource. This causes customers to arrive at overlapping times and disrupts operations. Uniqueness must be enforced at the final write operation, not only when displaying the available slots list.
 
-Mô tả này xác định được điều kiện, sai lệch, hậu quả và gợi ý kiểm soát cần có. Nó cũng giúp QA thiết kế kịch bản đồng thời và oracle phù hợp.
+This description identifies the condition, deviation, consequence, and suggested control. It also helps QA design appropriate concurrency scenarios and oracles.
 
-### 3.3. Xếp hạng rủi ro để ưu tiên trao đổi
+### 3.3. Ranking Risks to Prioritize Discussion
 
-Nhóm có thể sử dụng thang điểm định tính hoặc định lượng. Một mô hình đơn giản dùng ba yếu tố:
+Teams can use qualitative or quantitative scales. A simple model uses three factors:
 
-- **Tác động (Impact):** mức độ nghiêm trọng nếu lỗi xảy ra.
-- **Khả năng xảy ra (Likelihood):** mức độ thường gặp hoặc khả năng kích hoạt điều kiện gây lỗi.
-- **Khả năng phát hiện (Detectability):** mức độ khó nhận ra lỗi trước khi gây hậu quả; điểm cao biểu thị khó phát hiện.
+- **Impact:** severity if the defect occurs.
+- **Likelihood:** frequency or probability of triggering the defect condition.
+- **Detectability:** difficulty of noticing the defect before it causes consequences; a higher score indicates harder detection.
 
-Có thể tính điểm ưu tiên tham khảo:
+A reference priority score can be calculated as:
 
 \[
 R = I \times L \times D
 \]
 
-Với mỗi yếu tố được chấm từ 1 đến 5, R nằm trong khoảng 1 đến 125. Thang điểm và ngưỡng cần được nhóm thống nhất; đây là công cụ hỗ trợ thảo luận, không phải xác suất thống kê hay tiêu chuẩn phổ quát.
+With each factor scored from 1 to 5, R ranges from 1 to 125. Scales and thresholds must be agreed upon by the team; this is a discussion aid, not a statistical probability or universal standard.
 
-| Mức ưu tiên tham khảo | Ý nghĩa | Cách xử lý ở giai đoạn yêu cầu |
+| Reference Priority Level | Meaning | Handling at Requirements Stage |
 | --- | --- | --- |
-| Thấp | Tác động nhỏ, dễ phát hiện và dễ khôi phục | Làm rõ hành vi cơ bản và giữ kiểm tra nền tảng |
-| Trung bình | Có ảnh hưởng đáng kể trong một số điều kiện | Bổ sung trường hợp biên, lỗi phổ biến và tiêu chí quan sát |
-| Cao | Có thể ảnh hưởng lớn đến người dùng, dữ liệu hoặc nghiệp vụ | Yêu cầu tiêu chí cụ thể, kiểm thử nhiều ranh giới và xác nhận độc lập khi cần |
-| Rất cao | Hậu quả nghiêm trọng hoặc khó phát hiện, có thể liên quan yêu cầu bắt buộc | Ưu tiên làm rõ trước khi triển khai; xác định kiểm soát, người chấp nhận rủi ro và điều kiện phát hành |
+| Low | Minor impact, easy to detect and recover | Clarify basic behavior and keep baseline checks |
+| Medium | Significant impact under certain conditions | Add boundary cases, common error cases, and observability criteria |
+| High | Potentially major impact on users, data, or business | Require specific criteria, multi-boundary tests, and independent verification when needed |
+| Very High | Severe consequences or hard to detect, possibly tied to mandatory requirements | Prioritize clarification before implementation; define controls, risk accepter, and release conditions |
 
-Không để điểm tổng che khuất một tác động đặc biệt nghiêm trọng. Rủi ro liên quan đến an toàn, quyền riêng tư, giao dịch tài chính hoặc nghĩa vụ pháp lý có thể cần mức xử lý bắt buộc dù khả năng xảy ra được đánh giá thấp.
+Do not let a composite score obscure an especially severe impact. Risks related to safety, privacy, financial transactions, or legal obligations may require mandatory treatment even if likelihood is rated low.
 
-### 3.4. Đặt câu hỏi theo rủi ro
+### 3.4. Asking Risk-Driven Questions
 
-Trong workshop làm rõ yêu cầu, hãy dùng câu hỏi cụ thể thay vì hỏi chung chung “có trường hợp lỗi nào không?”:
+In requirements refinement workshops, use specific questions instead of asking generally "are there any error cases?":
 
-- Nếu người dùng gửi cùng một yêu cầu hai lần thì kết quả phải như thế nào?
-- Nếu một dịch vụ phụ thuộc không phản hồi thì trạng thái nào được hiển thị?
-- Nếu dữ liệu đầu vào thiếu, sai định dạng hoặc vượt giới hạn thì hệ thống phản hồi ra sao?
-- Nếu hai người dùng thao tác đồng thời trên cùng tài nguyên thì quy tắc ưu tiên là gì?
-- Nếu một sự kiện đến trễ hoặc bị gửi lặp thì hệ thống phải bảo toàn bất biến nào?
-- Ai được phép xem, tạo, sửa hoặc hủy dữ liệu?
-- Người dùng có thể khôi phục hành động sau khi mất kết nối không?
-- Có giới hạn thời gian, tải, dung lượng hoặc độ chính xác nào phải đáp ứng?
-- Bằng chứng nào cho thấy kết quả cuối đã được ghi nhận?
+- If a user sends the same request twice, what must the outcome be?
+- If a dependent service does not respond, what status is displayed?
+- If input data is missing, malformed, or exceeds limits, how does the system respond?
+- If two users operate concurrently on the same resource, what is the precedence rule?
+- If an event arrives late or is delivered multiple times, what invariants must the system preserve?
+- Who is permitted to view, create, modify, or cancel data?
+- Can the user recover an action after losing network connectivity?
+- Are there limits on time, load, capacity, or accuracy that must be met?
+- What evidence shows the final outcome has been recorded?
 
-Những câu hỏi này biến rủi ro thành các quyết định nghiệp vụ có thể xác nhận.
+These questions turn risks into verifiable business decisions.
 
-## 4. Viết tiêu chí chấp nhận có thể kiểm thử
+## 4. Writing Testable Acceptance Criteria
 
-### 4.1. Đặc điểm của tiêu chí chấp nhận tốt
+### 4.1. Characteristics of Good Acceptance Criteria
 
-Tiêu chí chấp nhận (acceptance criteria) mô tả điều kiện để một yêu cầu được xem là đáp ứng mục tiêu. Một tiêu chí tốt nên:
+Acceptance criteria describe the conditions under which a requirement is considered to meet its goal. Good criteria should be:
 
-- **Cụ thể:** nêu rõ vai trò, điều kiện, hành động và kết quả.
-- **Có thể quan sát:** kết quả có thể được kiểm tra qua UI, API, trạng thái nghiệp vụ hoặc bằng chứng phù hợp.
-- **Có thể kiểm thử:** có dữ liệu đầu vào và điều kiện để tái hiện.
-- **Không mâu thuẫn:** thống nhất với quy tắc nghiệp vụ và các tiêu chí liên quan.
-- **Có giới hạn rõ:** xác định ngưỡng, thời hạn, phạm vi hoặc điều kiện ngoại lệ nếu cần.
-- **Tập trung vào kết quả:** mô tả điều sản phẩm phải làm, tránh áp đặt chi tiết triển khai khi không cần thiết.
+- **Specific:** clearly state roles, conditions, actions, and outcomes.
+- **Observable:** outcomes can be verified via UI, API, business state, or appropriate evidence.
+- **Testable:** input data and conditions exist to reproduce them.
+- **Consistent:** aligned with business rules and related criteria.
+- **Clearly bounded:** define thresholds, timeouts, scope, or exception conditions if needed.
+- **Outcome-focused:** describe what the product must do, avoiding imposing implementation details unnecessarily.
 
-Tránh những từ không có định nghĩa như “nhanh”, “dễ dàng”, “an toàn”, “ổn định”, “hợp lý” nếu chúng không được giải thích bằng điều kiện hoặc ngưỡng có thể đánh giá.
+Avoid undefined words like "fast," "easy," "secure," "stable," or "reasonable" unless explained with evaluable conditions or thresholds.
 
-### 4.2. Cấu trúc Given–When–Then
+### 4.2. Given–When–Then Structure
 
-Một cách viết phổ biến là Given–When–Then:
+A common writing style is Given–When–Then:
 
-- **Given:** bối cảnh hoặc trạng thái ban đầu.
-- **When:** hành động hoặc sự kiện kích hoạt.
-- **Then:** kết quả quan sát được.
+- **Given:** initial context or state.
+- **When:** triggering action or event.
+- **Then:** observable outcome.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Feature: Đặt lịch hẹn
+Feature: Appointment booking
 
-  Scenario: Người dùng đặt một khung giờ còn trống
-    Given người dùng đã đăng nhập
-      And khung giờ được chọn còn khả dụng
-    When người dùng xác nhận đặt lịch
-    Then hệ thống tạo một lịch hẹn cho người dùng đó
-      And lịch hẹn có mã tham chiếu duy nhất
-      And khung giờ không còn khả dụng cho yêu cầu đặt trùng
+  Scenario: User books an available time slot
+    Given the user is logged in
+      And the selected time slot is available
+    When the user confirms the booking
+    Then the system creates an appointment for that user
+      And the appointment has a unique reference code
+      And the time slot is no longer available for duplicate booking requests
 ~~~
 
-Given–When–Then giúp các bên thảo luận cùng một tình huống. Nó không bắt buộc phải được tự động hóa bằng một framework BDD cụ thể. Giá trị chính là làm rõ điều kiện, hành động và kết quả.
+Given–When–Then helps stakeholders discuss the same scenario. It does not mandate automation with a specific BDD framework. Its primary value is clarifying conditions, actions, and outcomes.
 
-### 4.3. Bổ sung trường hợp âm tính và biên
+### 4.3. Adding Negative and Boundary Cases
 
-Tiêu chí chỉ mô tả đường thành công thường để lại nhiều khoảng trống. Với mỗi hành vi quan trọng, cần xem xét:
+Criteria describing only the happy path often leave many gaps. For each important behavior, consider:
 
-- Đầu vào không hợp lệ hoặc thiếu trường bắt buộc.
-- Người dùng chưa xác thực hoặc không đủ quyền.
-- Tài nguyên không tồn tại, đã bị xóa hoặc không còn khả dụng.
-- Trạng thái hiện tại không cho phép hành động.
-- Giới hạn tối thiểu, tối đa, thời gian hết hạn và giá trị sát biên.
-- Yêu cầu lặp, thao tác đồng thời, timeout và retry.
-- Phụ thuộc bên ngoài trả lỗi, phản hồi trễ hoặc dữ liệu không hợp lệ.
-- Hành động bị gián đoạn giữa chừng và cách tiếp tục hoặc khôi phục.
+- Invalid input or missing required fields.
+- Unauthenticated user or insufficient permissions.
+- Non-existent, deleted, or no longer available resources.
+- Current state not permitting the action.
+- Minimums, maximums, expiration times, and boundary values.
+- Duplicate requests, concurrent operations, timeouts, and retries.
+- External dependencies returning errors, delayed responses, or invalid data.
+- Interrupted actions mid-flow and how to resume or recover.
 
-Không cần viết một scenario riêng cho mọi tổ hợp dữ liệu. Hãy chọn trường hợp đại diện theo rủi ro, quy tắc nghiệp vụ và kỹ thuật thiết kế kiểm thử.
+You do not need a separate scenario for every data combination. Select representative cases based on risk, business rules, and test design techniques.
 
-### 4.4. Tiêu chí phi chức năng phải có điều kiện đo
+### 4.4. Non-Functional Criteria Must Have Measurable Conditions
 
-Một số yêu cầu không thể mô tả chỉ bằng trạng thái đúng/sai. Chúng cần điều kiện đo cụ thể:
+Some requirements cannot be described solely as true/false states. They need specific measurable conditions:
 
-| Yêu cầu mơ hồ | Cách làm rõ có thể kiểm thử |
+| Vague Requirement | Testable Clarification |
 | --- | --- |
-| Trang phải tải nhanh | Xác định loại trang, thiết bị/mạng, dữ liệu, tải đồng thời và phân vị thời gian phản hồi mục tiêu |
-| Hệ thống phải ổn định | Xác định thời gian quan sát, tỷ lệ lỗi tối đa, mức sẵn sàng và hành vi khi phụ thuộc lỗi |
-| Dữ liệu phải an toàn | Xác định vai trò, quyền, dữ liệu nhạy cảm, thao tác được phép và kiểm soát cần chứng minh |
-| Có thể khôi phục khi lỗi | Xác định loại lỗi, dữ liệu cần bảo toàn, thời gian phục hồi và trạng thái sau phục hồi |
-| Giao diện dễ sử dụng | Xác định nhóm người dùng, nhiệm vụ, điều kiện hoàn thành và phương pháp đánh giá trải nghiệm |
+| The page must load fast | Specify page type, device/network, data volume, concurrent load, and target response time percentile |
+| The system must be stable | Specify observation window, maximum error rate, availability level, and behavior when dependencies fail |
+| Data must be secure | Specify roles, permissions, sensitive data, permitted operations, and controls to demonstrate |
+| Must recover on failure | Specify failure types, data to preserve, recovery time, and post-recovery state |
+| Interface must be easy to use | Specify user group, tasks, completion conditions, and experience evaluation method |
 
-Các ngưỡng cụ thể phải đến từ mục tiêu sản phẩm, dữ liệu sử dụng, thỏa thuận dịch vụ hoặc yêu cầu bắt buộc. Không tự đặt một con số tùy ý rồi xem đó là cam kết của sản phẩm.
+Specific thresholds must come from product goals, usage data, service agreements, or mandatory requirements. Do not pick arbitrary numbers and treat them as product commitments.
 
-## 5. Liên kết rủi ro với tiêu chí chấp nhận và kiểm thử
+## 5. Linking Risks to Acceptance Criteria and Tests
 
-Một rủi ro chỉ thực sự được xử lý khi có quyết định kiểm soát và bằng chứng tương ứng. Hãy nối các yếu tố theo chuỗi:
+A risk is only genuinely addressed when it has a control decision and corresponding evidence. Connect elements along the chain:
 
-**Mục tiêu người dùng → yêu cầu → rủi ro → tiêu chí chấp nhận → test oracle → kịch bản kiểm thử → bằng chứng → quyết định.**
+**User goal → requirement → risk → acceptance criterion → test oracle → test scenario → evidence → decision.**
 
 ~~~mermaid
 flowchart TD
-    GOAL["Mục tiêu người dùng"] --> REQ["Yêu cầu được làm rõ"]
-    REQ --> RISK["Tình huống rủi ro"]
-    RISK --> CTRL["Quy tắc / kiểm soát cần có"]
-    CTRL --> AC["Tiêu chí chấp nhận"]
-    AC --> ORACLE["Test oracle và dữ liệu"]
-    ORACLE --> TEST["Kịch bản kiểm thử"]
-    TEST --> EVIDENCE["Kết quả và bằng chứng"]
-    EVIDENCE --> DECISION["Đánh giá đạt / chưa đạt<br/>và rủi ro còn lại"]
-    DECISION -->|"Phát hiện khoảng trống"| REQ
+    GOAL["User goal"] --> REQ["Clarified requirement"]
+    REQ --> RISK["Risk scenario"]
+    RISK --> CTRL["Required rule / control"]
+    CTRL --> AC["Acceptance criteria"]
+    AC --> ORACLE["Test oracle and data"]
+    ORACLE --> TEST["Test scenario"]
+    TEST --> EVIDENCE["Results and evidence"]
+    EVIDENCE --> DECISION["Pass / fail evaluation<br/>and remaining risk"]
+    DECISION -->|"Gaps discovered"| REQ
 ~~~
 
-### 5.1. Ma trận truy vết mẫu
+### 5.1. Sample Traceability Matrix
 
-| Mục tiêu / yêu cầu | Rủi ro | Tiêu chí chấp nhận | Kiểm thử và bằng chứng |
+| Goal / Requirement | Risk | Acceptance Criteria | Tests and Evidence |
 | --- | --- | --- | --- |
-| Người dùng đặt được khung giờ khả dụng | Hai yêu cầu đồng thời tạo lịch trùng | Tại một thời điểm chỉ một lịch được xác nhận cho tài nguyên và khung giờ không cho phép đặt trùng | Kiểm thử đồng thời; xác nhận kết quả API và trạng thái cuối |
-| Giao dịch được ghi nhận đúng | Callback thanh toán lặp tạo giao dịch trùng | Một mã giao dịch chỉ làm thay đổi trạng thái nghiệp vụ một lần theo hợp đồng | Gửi callback lặp; kiểm tra idempotency và đối soát |
-| Người dùng chỉ xem dữ liệu của mình | Truy cập trái phép dữ liệu người khác | Người dùng không có quyền nhận dữ liệu hoặc thực hiện thao tác trên tài nguyên của người khác | Kiểm thử âm tính theo vai trò; kiểm tra phản hồi và log truy cập |
-| Người dùng nhận trạng thái kịp thời | Event bị trễ làm trạng thái chờ kéo dài | Trạng thái được cập nhật trong thời hạn đã thống nhất hoặc hiển thị trạng thái chờ cùng hướng xử lý rõ ràng | Kiểm thử bất đồng bộ; đo thời gian và kiểm tra trạng thái cuối |
+| User books an available slot | Two concurrent requests create duplicate bookings | At any time only one booking is confirmed per resource and the slot disallows double booking | Concurrency test; verify API responses and final state |
+| Transaction is recorded accurately | Duplicate payment callback creates duplicate transaction | One transaction ID updates business state only once per contract | Send duplicate callbacks; check idempotency and reconciliation |
+| User sees only their own data | Unauthorized access to another user's data | Unauthorized users cannot receive data or act on another user's resources | Role-based negative tests; verify responses and access logs |
+| User receives timely status | Delayed event prolongs pending state | Status updates within the agreed deadline or displays pending state with clear guidance | Asynchronous test; measure timing and verify final state |
 
-Ma trận này giúp tìm ra các hàng chưa có tiêu chí hoặc chưa có kiểm thử. Nó cũng hỗ trợ đánh giá tác động khi một yêu cầu thay đổi: nhóm có thể xác định rủi ro, kịch bản và bằng chứng nào cần xem xét lại.
+This matrix helps identify rows lacking criteria or tests. It also supports impact analysis when a requirement changes: the team can determine which risks, scenarios, and evidence must be re-evaluated.
 
-### 5.2. Xác định oracle trước khi thực thi
+### 5.2. Defining Oracles Before Execution
 
-Oracle là căn cứ để kết luận kết quả thực tế có đúng hay không. Oracle có thể là:
+An oracle is the basis for concluding whether an actual result is correct. An oracle can be:
 
-- Giá trị hoặc trạng thái mong đợi.
-- Quy tắc nghiệp vụ hoặc bảng quyết định.
-- Bất biến dữ liệu, chẳng hạn mã giao dịch duy nhất.
-- Hợp đồng API/event và mã lỗi.
-- Điều kiện thời gian hoặc giới hạn hiệu năng.
-- Bằng chứng từ một hệ thống độc lập, như kết quả đối soát.
+- Expected values or states.
+- Business rules or decision tables.
+- Data invariants, such as unique transaction IDs.
+- API/event contracts and error codes.
+- Timing conditions or performance limits.
+- Evidence from an independent system, such as reconciliation results.
 
-Nếu không thể xác định oracle, yêu cầu chưa đủ rõ để tạo kết quả pass/fail đáng tin cậy. Cần trao đổi với chủ sản phẩm hoặc chuyên gia nghiệp vụ trước khi tự suy diễn kết quả.
+If an oracle cannot be determined, the requirement is not yet clear enough to produce reliable pass/fail results. Consult the product owner or domain expert before inferring outcomes on your own.
 
-## 6. Tổ chức workshop làm rõ yêu cầu
+## 6. Organizing Requirements Refinement Workshops
 
-### 6.1. Thành phần tham gia
+### 6.1. Participants
 
-Một buổi làm rõ hiệu quả nên có đủ góc nhìn để thống nhất hành vi và cách xác nhận:
+An effective refinement session should include enough perspectives to align on behavior and validation methods:
 
-| Vai trò | Đóng góp |
+| Role | Contribution |
 | --- | --- |
-| Chủ sản phẩm / chuyên gia nghiệp vụ | Mục tiêu, chính sách, quy tắc và mức chấp nhận rủi ro |
-| Đại diện người dùng | Bối cảnh sử dụng, trở ngại và kết quả mong đợi |
-| Phân tích nghiệp vụ | Làm rõ phạm vi, luồng, thuật ngữ và câu hỏi còn mở |
-| Kiến trúc sư / nhà phát triển | Khả năng kỹ thuật, phụ thuộc, dữ liệu và tác động kiến trúc |
-| QA / kỹ sư kiểm thử | Trường hợp lỗi, oracle, dữ liệu và khả năng kiểm thử |
-| Bảo mật / vận hành khi phù hợp | Rủi ro truy cập, dữ liệu, khả năng quan sát và phục hồi |
+| Product owner / domain expert | Goals, policies, rules, and risk tolerance |
+| User representative | Usage context, obstacles, and expected outcomes |
+| Business analyst | Clarifying scope, flows, terminology, and open questions |
+| Architect / developer | Technical feasibility, dependencies, data, and architectural impact |
+| QA / test engineer | Error cases, oracles, data, and testability |
+| Security / operations when appropriate | Access risks, data risks, observability, and recovery |
 
-Không cần mời tất cả vai trò vào mọi buổi họp. Hãy mời những người có thể giải quyết câu hỏi hoặc chấp nhận rủi ro liên quan.
+Not every role is required in every meeting. Invite those who can resolve open questions or accept related risks.
 
-### 6.2. Agenda đề xuất
+### 6.2. Suggested Agenda
 
-1. Nêu vấn đề người dùng và kết quả nghiệp vụ cần đạt.
-2. Xác nhận thuật ngữ, tác nhân, phạm vi và giả định.
-3. Đi qua luồng chính và các trạng thái quan trọng.
-4. Liệt kê tình huống lỗi, trường hợp biên và hậu quả.
-5. Xếp hạng rủi ro và xác định những điểm cần quyết định.
-6. Viết hoặc chỉnh sửa tiêu chí chấp nhận.
-7. Xác định oracle, dữ liệu, phụ thuộc và môi trường cần có.
-8. Ghi câu hỏi còn mở, chủ sở hữu và thời hạn trả lời.
+1. State the user problem and desired business outcome.
+2. Confirm terminology, actors, scope, and assumptions.
+3. Walk through the main flow and key states.
+4. List failure scenarios, boundary cases, and consequences.
+5. Rank risks and identify items needing decisions.
+6. Write or refine acceptance criteria.
+7. Identify required oracles, data, dependencies, and environments.
+8. Record open questions, owners, and due dates.
 
-### 6.3. Kết quả đầu ra cần lưu
+### 6.3. Outputs to Capture
 
-Sau buổi làm rõ, nhóm nên có:
+After the refinement session, the team should have:
 
-- Yêu cầu đã thống nhất và thuật ngữ được định nghĩa.
-- Luồng nghiệp vụ cùng trạng thái chính.
-- Danh sách rủi ro, mức ưu tiên và người chịu trách nhiệm.
-- Tiêu chí chấp nhận cho hành vi thành công, lỗi và trường hợp biên quan trọng.
-- Giả định, phụ thuộc và giới hạn phạm vi.
-- Câu hỏi chưa giải quyết, người phụ trách và thời hạn.
-- Liên kết truy vết tới kịch bản kiểm thử hoặc hạng mục cần tạo.
+- Agreed requirements and defined terminology.
+- Business flows along with key states.
+- Risk list, priority levels, and owners.
+- Acceptance criteria for success behavior, failures, and key boundary cases.
+- Assumptions, dependencies, and scope limits.
+- Unresolved questions, owners, and deadlines.
+- Traceability links to test scenarios or work items to be created.
 
-Một cuộc họp kết thúc mà các câu hỏi quan trọng chưa có người chịu trách nhiệm vẫn để lại rủi ro. Hãy ghi rõ điều kiện nào đang chặn thiết kế hoặc kiểm thử và cách xử lý tiếp theo.
+A meeting ending without owners for critical open questions still leaves risk behind. Clearly record what conditions are blocking design or testing and how to proceed.
 
-## 7. Ví dụ đầy đủ: làm rõ yêu cầu đặt lịch và thanh toán
+## 7. Complete Example: Clarifying a Booking and Payment Requirement
 
-### 7.1. Yêu cầu ban đầu
+### 7.1. Initial Requirement
 
-> Người dùng có thể đặt lịch và thanh toán trực tuyến. Hệ thống phải xử lý nhanh và không tạo lỗi.
+> Users can book appointments and pay online. The system must process fast and not produce errors.
 
-Mô tả này chưa xác định khung giờ được giữ vào lúc nào, khi nào lịch được xác nhận, cách xử lý thanh toán chưa rõ trạng thái, thế nào là nhanh và “không tạo lỗi” có nghĩa gì.
+This description does not specify when the slot is held, when the appointment is confirmed, how undetermined payment states are handled, what "fast" means, or what "not produce errors" means.
 
-### 7.2. Câu hỏi làm rõ
+### 7.2. Clarification Questions
 
-- Khung giờ được giữ trước thanh toán hay chỉ sau khi thanh toán thành công?
-- Nếu hai người cùng chọn một khung giờ, quy tắc quyết định là gì?
-- Thanh toán có trạng thái pending không? Ai xác nhận trạng thái cuối?
-- Nếu người dùng đóng trình duyệt hoặc mất mạng sau khi gửi yêu cầu thì có thể tra cứu giao dịch bằng cách nào?
-- Callback có thể được gửi nhiều lần hoặc đến trễ không?
-- Khi thanh toán thất bại, khung giờ được giải phóng khi nào?
-- Người dùng được phép hủy hoặc đổi lịch trong điều kiện nào?
-- Mốc thời gian phản hồi và thời hạn cập nhật trạng thái được xác định dựa trên mục tiêu nào?
+- Is the time slot held before payment or only after successful payment?
+- If two people select the same slot, what is the decision rule?
+- Does payment have a pending state? Who confirms the final state?
+- If the user closes the browser or loses network after submitting a request, how can they look up the transaction?
+- Can callbacks be delivered multiple times or arrive late?
+- When payment fails, when is the slot released?
+- Under what conditions may the user cancel or reschedule?
+- On what basis are response time milestones and status update deadlines determined?
 
-### 7.3. Rủi ro và tiêu chí chấp nhận
+### 7.3. Risks and Acceptance Criteria
 
-| Rủi ro | Ưu tiên | Tiêu chí chấp nhận đề xuất cần được nghiệp vụ xác nhận |
+| Risk | Priority | Proposed Acceptance Criteria Requiring Business Confirmation |
 | --- | --- | --- |
-| Hai người được xác nhận cùng một khung giờ | Cao | Một khung giờ không thể được xác nhận cho hai lịch trùng nhau theo quy tắc tài nguyên |
-| Callback lặp làm ghi nhận thanh toán hai lần | Cao | Callback lặp của cùng giao dịch không tạo tác dụng phụ nghiệp vụ lần thứ hai |
-| Timeout bị hiểu nhầm là thanh toán thất bại | Cao | Trạng thái chưa xác định được giữ và đối soát theo quy trình; không tự ghi nhận thất bại cuối khi chưa có căn cứ |
-| Lịch đã thanh toán nhưng không cập nhật | Cao | Hệ thống cập nhật trong thời hạn được thống nhất hoặc hiển thị trạng thái chờ và hướng hỗ trợ |
-| Người dùng không biết lịch đã được tạo | Trung bình | Sau thao tác, người dùng nhận mã tham chiếu và có thể tra cứu trạng thái |
+| Two people get confirmed for the same slot | High | A time slot cannot be confirmed for two overlapping bookings per resource rules |
+| Duplicate callbacks record payment twice | High | Duplicate callbacks for the same transaction cause no second business side effect |
+| Timeout is mistaken for payment failure | High | Undetermined states are held and reconciled per process; final failure is not recorded without basis |
+| Appointment is paid but not updated | High | System updates within agreed deadline or shows pending status with support guidance |
+| User does not know appointment was created | Medium | After the operation, user receives a reference code and can look up status |
 
-Các mức ưu tiên trong bảng là ví dụ. Chủ sản phẩm và người chịu trách nhiệm rủi ro cần xác nhận mức thực tế và ngưỡng thời gian trước khi đưa vào đặc tả.
+Priority levels in the table are examples. The product owner and risk owner must confirm actual levels and time thresholds before finalizing specifications.
 
-### 7.4. Ví dụ tiêu chí Given–When–Then
+### 7.4. Given–When–Then Criteria Example
 
 ~~~gherkin
-Feature: Thanh toán cho lịch hẹn
+Feature: Payment for appointment
 
-  Scenario: Callback thành công được gửi lặp
-    Given một lịch hẹn đang chờ xác nhận thanh toán
-      And giao dịch có mã tham chiếu duy nhất
-    When hệ thống nhận cùng callback thành công hai lần
-    Then lịch hẹn chỉ chuyển sang trạng thái đã thanh toán một lần
-      And giao dịch không bị ghi nhận trùng
-      And cả hai lần xử lý có thể được truy vết bằng mã tương quan
+  Scenario: Successful callback is delivered twice
+    Given an appointment is awaiting payment confirmation
+      And the transaction has a unique reference code
+    When the system receives the same success callback twice
+    Then the appointment transitions to paid status only once
+      And the transaction is not recorded in duplicate
+      And both processing attempts can be traced via correlation ID
 
-  Scenario: Nhà cung cấp chưa trả kết quả cuối
-    Given người dùng đã gửi yêu cầu thanh toán
-      And nhà cung cấp chưa xác nhận thành công hoặc thất bại
-    When thời hạn chờ phản hồi đồng bộ kết thúc
-    Then hệ thống giữ trạng thái chưa xác định theo quy tắc
-      And người dùng có thể tra cứu trạng thái hoặc được hướng dẫn tiếp theo
-      And hệ thống không tự tạo giao dịch thanh toán thứ hai
+  Scenario: Provider has not returned a final result
+    Given the user has submitted a payment request
+      And the provider has not confirmed success or failure
+    When the synchronous response wait timeout expires
+    Then the system keeps an undetermined status according to rules
+      And the user can look up status or receives next-step guidance
+      And the system does not automatically create a second payment transaction
 ~~~
 
-### 7.5. Kịch bản kiểm thử và bằng chứng
+### 7.5. Test Scenarios and Evidence
 
-- Kiểm thử thành phần xác nhận quy tắc chuyển trạng thái và xử lý callback lặp.
-- Kiểm thử tích hợp xác nhận transaction, idempotency và trạng thái dữ liệu.
-- Kiểm thử hợp đồng xác nhận schema callback và mã phản hồi.
-- Kiểm thử hệ thống xác nhận hành trình từ chọn khung giờ đến tra cứu lịch.
-- Kiểm thử bất đồng bộ xác nhận callback trễ, retry và đối soát.
-- Kiểm thử hiệu năng xác nhận ngưỡng phản hồi dưới tải đại diện đã thống nhất.
+- Component tests verifying state transition rules and duplicate callback handling.
+- Integration tests verifying transactions, idempotency, and data states.
+- Contract tests verifying callback schemas and response codes.
+- System tests verifying the journey from slot selection to appointment lookup.
+- Asynchronous tests verifying delayed callbacks, retries, and reconciliation.
+- Performance tests verifying response thresholds under agreed representative load.
 
-Bằng chứng cần gắn với phiên bản sản phẩm, dữ liệu, môi trường, mã giao dịch và correlation ID. Một phản hồi HTTP thành công không đủ để chứng minh toàn bộ lịch và thanh toán đã ở trạng thái đúng.
+Evidence must be tied to product version, data, environment, transaction ID, and correlation ID. A successful HTTP response alone is not enough to prove the entire appointment and payment are in the correct state.
 
-## 8. Quản lý thay đổi yêu cầu và tiêu chí chấp nhận
+## 8. Managing Changes to Requirements and Acceptance Criteria
 
-Yêu cầu thường thay đổi khi nhóm hiểu rõ hơn về người dùng, phát hiện ràng buộc kỹ thuật hoặc nhận phản hồi từ vận hành. Mỗi thay đổi có thể làm thay đổi rủi ro và bộ kiểm thử.
+Requirements often change as the team learns more about users, discovers technical constraints, or receives operational feedback. Each change can alter risks and test suites.
 
-Khi một yêu cầu thay đổi:
+When a requirement changes:
 
-1. Ghi phiên bản và lý do thay đổi.
-2. Xác định hành trình, thành phần và phụ thuộc bị ảnh hưởng.
-3. Chấm lại rủi ro nếu tác động, khả năng xảy ra hoặc khả năng phát hiện đã thay đổi.
-4. Cập nhật tiêu chí chấp nhận và oracle.
-5. Đánh giá kịch bản, dữ liệu và bằng chứng cần chạy lại.
-6. Thông báo cho chủ sở hữu liên quan và ghi nhận quyết định.
+1. Record the version and reason for change.
+2. Identify affected journeys, components, and dependencies.
+3. Re-score risks if impact, likelihood, or detectability has changed.
+4. Update acceptance criteria and oracles.
+5. Evaluate which scenarios, data, and evidence must be re-run.
+6. Notify relevant owners and record the decision.
 
-Không sửa tiêu chí chấp nhận chỉ để làm cho một bài kiểm thử đang thất bại trở thành pass. Nếu kỳ vọng nghiệp vụ thay đổi, cần có người có thẩm quyền xác nhận, lý do và ảnh hưởng đến người dùng hoặc hợp đồng.
+Do not alter acceptance criteria merely to make a failing test pass. If business expectations change, require confirmation from an authorized person, a rationale, and an assessment of user or contract impact.
 
-### 8.1. Quản lý câu hỏi còn mở
+### 8.1. Managing Open Questions
 
-Một yêu cầu có thể chưa được làm rõ hoàn toàn. Hãy phân loại câu hỏi:
+A requirement may not yet be fully clarified. Classify questions:
 
-- **Chặn thiết kế:** chưa thể chọn kiến trúc hoặc hợp đồng khi chưa có câu trả lời.
-- **Chặn kiểm thử:** chưa thể xác định oracle, dữ liệu hoặc kết quả mong đợi.
-- **Chấp nhận giả định có điều kiện:** có thể tiếp tục với giả định đã ghi nhận, có chủ sở hữu và thời hạn xác minh.
-- **Không ảnh hưởng phạm vi hiện tại:** có thể đưa vào backlog với lý do và thời điểm xem xét.
+- **Blocking design:** architecture or contracts cannot be chosen until answered.
+- **Blocking testing:** oracles, data, or expected outcomes cannot be determined.
+- **Conditional assumption accepted:** work can proceed with a documented assumption, owner, and verification deadline.
+- **Does not affect current scope:** can be placed in the backlog with rationale and review timing.
 
-Mỗi câu hỏi cần có người trả lời, ngày cần có kết quả và tác động nếu trễ. Điều này giúp nhóm tránh xem một yêu cầu chưa rõ là đã sẵn sàng chỉ vì nó đã được đưa vào kế hoạch.
+Each question needs an owner, a due date for the answer, and the impact if delayed. This prevents the team from treating an unclear requirement as ready simply because it is in the plan.
 
-## 9. Định nghĩa mức sẵn sàng của yêu cầu
+## 9. Defining Requirement Readiness
 
-Trước khi chuyển một yêu cầu sang thiết kế hoặc phát triển, nhóm có thể dùng checklist sẵn sàng:
+Before moving a requirement to design or development, the team can use a readiness checklist:
 
-- [ ] Vấn đề người dùng và kết quả mong muốn đã rõ.
-- [ ] Tác nhân, phạm vi và thuật ngữ đã được thống nhất.
-- [ ] Luồng chính, trạng thái và quy tắc nghiệp vụ đã được mô tả.
-- [ ] Tình huống lỗi và rủi ro quan trọng đã được xem xét.
-- [ ] Tiêu chí chấp nhận cụ thể, có thể quan sát và kiểm thử.
-- [ ] Yêu cầu phi chức năng có điều kiện đo hoặc nguồn xác định ngưỡng.
-- [ ] Oracle và dữ liệu cần thiết đã được xác định hoặc có kế hoạch tạo.
-- [ ] Phụ thuộc, giả định và giới hạn đã được ghi nhận.
-- [ ] Câu hỏi chặn có người chịu trách nhiệm và thời hạn xử lý.
-- [ ] Yêu cầu có thể truy vết đến rủi ro và kế hoạch kiểm thử.
+- [ ] User problem and desired outcome are clear.
+- [ ] Actors, scope, and terminology are agreed upon.
+- [ ] Main flow, states, and business rules are described.
+- [ ] Error scenarios and significant risks have been reviewed.
+- [ ] Acceptance criteria are specific, observable, and testable.
+- [ ] Non-functional requirements have measurable conditions or threshold sources.
+- [ ] Required oracles and data are identified or have a creation plan.
+- [ ] Dependencies, assumptions, and constraints are recorded.
+- [ ] Blocking questions have owners and resolution deadlines.
+- [ ] Requirements are traceable to risks and test plans.
 
-Nếu còn thiếu một điều kiện quan trọng, nhóm cần quyết định rõ có thể tiếp tục với giả định được kiểm soát hay phải làm rõ trước. Không nên dùng một nhãn “ready” chung để che giấu những điểm chưa có câu trả lời.
+If an essential condition is missing, the team must decide explicitly whether to proceed with controlled assumptions or clarify first. Do not use a generic "ready" label to hide unanswered points.
 
-## 10. Mẫu ghi nhận phân tích rủi ro và tiêu chí chấp nhận
+## 10. Risk Analysis and Acceptance Criteria Capture Template
 
-Có thể sử dụng mẫu sau trong refinement hoặc workshop:
+The following template can be used during refinement or workshops:
 
 ~~~text
-ID / tên yêu cầu:
-Mục tiêu người dùng:
-Tác nhân và bối cảnh:
-Luồng chính:
-Trạng thái và quy tắc nghiệp vụ:
-Phạm vi / phụ thuộc:
+Requirement ID / Name:
+User Goal:
+Actors and Context:
+Main Flow:
+States and Business Rules:
+Scope / Dependencies:
 
-Tình huống rủi ro:
-Điều kiện hoặc nguyên nhân:
-Sai lệch có thể xảy ra:
-Hậu quả:
-Tác động / khả năng xảy ra / khả năng phát hiện:
-Kiểm soát hiện có:
-Chủ sở hữu rủi ro:
+Risk Scenario:
+Condition or Cause:
+Possible Deviation:
+Consequence:
+Impact / Likelihood / Detectability:
+Existing Controls:
+Risk Owner:
 
-Tiêu chí chấp nhận:
+Acceptance Criteria:
 Given:
 When:
 Then:
-Trường hợp lỗi / biên:
-Oracle và dữ liệu:
-Bằng chứng cần thu thập:
+Error / Boundary Cases:
+Oracle and Data:
+Evidence to Collect:
 
-Giả định:
-Câu hỏi còn mở:
-Người phụ trách và thời hạn:
-Liên kết kịch bản kiểm thử:
-Phiên bản / lịch sử thay đổi:
+Assumptions:
+Open Questions:
+Owner and Deadline:
+Linked Test Scenarios:
+Version / Change History:
 ~~~
 
-Mẫu này nên đủ ngắn để dùng trong công việc hàng ngày nhưng vẫn ghi lại các quyết định quan trọng. Có thể liên kết đến tài liệu chi tiết thay vì sao chép cùng một nội dung ở nhiều nơi.
+This template should be short enough for daily work while still capturing key decisions. Link to detailed documents rather than duplicating the same content in multiple places.
 
-## 11. Checklist cuối buổi làm rõ yêu cầu
+## 11. End-of-Refinement Checklist
 
-- [ ] Nhóm hiểu vấn đề người dùng thay vì chỉ ghi lại giải pháp được đề xuất.
-- [ ] Hành trình, trạng thái, dữ liệu và ranh giới hệ thống đã được làm rõ.
-- [ ] Rủi ro được mô tả bằng điều kiện, sai lệch và hậu quả cụ thể.
-- [ ] Rủi ro quan trọng có mức ưu tiên và chủ sở hữu.
-- [ ] Tiêu chí chấp nhận bao gồm đường thành công, lỗi và biên có ý nghĩa.
-- [ ] Các tiêu chí có thể quan sát và có oracle phù hợp.
-- [ ] Yêu cầu phi chức năng có ngưỡng hoặc cách đo được thống nhất.
-- [ ] Giả định và câu hỏi còn mở có người phụ trách cùng thời hạn.
-- [ ] Kịch bản kiểm thử và bằng chứng có thể truy vết đến yêu cầu.
-- [ ] Thay đổi yêu cầu có cách đánh giá lại rủi ro và phạm vi kiểm thử.
+- [ ] The team understands the user's problem instead of merely recording a proposed solution.
+- [ ] Journeys, states, data, and system boundaries are clarified.
+- [ ] Risks are described with specific conditions, deviations, and consequences.
+- [ ] Significant risks have priorities and owners.
+- [ ] Acceptance criteria include happy paths, failure paths, and meaningful boundaries.
+- [ ] Criteria are observable and have appropriate oracles.
+- [ ] Non-functional requirements have agreed thresholds or measurement methods.
+- [ ] Assumptions and open questions have owners and deadlines.
+- [ ] Test scenarios and evidence trace back to requirements.
+- [ ] Requirement changes have a way to re-evaluate risks and test scope.
 
-Đưa phân tích rủi ro và tiêu chí chấp nhận vào giai đoạn làm rõ yêu cầu giúp nhóm thống nhất sớm điều gì quan trọng, điều gì có thể sai và cần bằng chứng nào để xác nhận. Khi các quyết định này được ghi lại và duy trì xuyên suốt vòng đời phát triển, kiểm thử trở thành một phần của quá trình định nghĩa sản phẩm, hỗ trợ phát hiện vấn đề sớm và đưa ra quyết định phát hành có căn cứ.
+Integrating risk analysis and acceptance criteria into the requirements refinement stage helps the team align early on what matters, what could go wrong, and what evidence is needed for confirmation. When these decisions are documented and maintained across the development lifecycle, testing becomes part of defining the product, supporting early issue detection and evidence-based release decisions.

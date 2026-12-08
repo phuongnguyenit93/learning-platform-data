@@ -1,16 +1,16 @@
-# Tương thích ngữ nghĩa
+# Semantic Compatibility
 
-Trong vòng đời của một DSL, grammar, type system, schema, runtime và các quy tắc nghiệp vụ đều có thể thay đổi. Một phiên bản mới có thể vẫn parse được source cũ, vẫn sinh ra artifact hợp lệ và vẫn giữ nguyên tên field, nhưng kết quả thực thi có thể khác. Ví dụ, phép chia số nguyên có thể đổi cách làm tròn, giá trị null có thể được xử lý khác, thứ tự áp dụng rule có thể thay đổi hoặc một default mới có thể làm request cũ tạo ra quyết định khác.
+Over the lifecycle of a DSL, its grammar, type system, schemas, runtime, and business rules can all change. A new version may still parse old source, still generate valid artifacts, and still preserve field names, yet execution results may differ. For instance, integer division may change rounding rules, `null` values may be handled differently, rule application order may shift, or a new default may cause old requests to yield different decisions.
 
-**Tương thích ngữ nghĩa (semantic compatibility)** là khả năng giữ nguyên ý nghĩa và hành vi mà consumer dựa vào khi các thành phần hoặc phiên bản thay đổi. Nó xem xét kết quả quan sát được của chương trình DSL, không chỉ cấu trúc cú pháp hoặc chữ ký API. Hai phiên bản có thể tương thích về syntax nhưng không tương thích về semantics; ngược lại, một số thay đổi cú pháp có thể được migration tự động mà vẫn giữ nguyên ý nghĩa.
+**Semantic compatibility** is the ability to preserve the meaning and behavior that consumers rely upon when components or versions change. It examines the observable outcomes of a DSL program rather than merely syntactic structure or API signatures. Two versions can be syntactically compatible while semantically incompatible; conversely, some syntactic changes can be automatically migrated while preserving meaning.
 
-Trong quản lý phiên bản và di trú, cần xác định hành vi nào là contract, thay đổi nào làm thay đổi ý nghĩa, consumer nào bị ảnh hưởng, cách phát hiện khác biệt và cách chuyển đổi an toàn. Điều này đặc biệt quan trọng khi DSL được dùng để sinh API, query, workflow, rule, schema, code hoặc quyết định nghiệp vụ cần tái hiện.
+In versioning and migration management, you must identify which behaviors are part of the contract, which changes alter meaning, which consumers are affected, how differences are detected, and how to transition safely. This is especially important when a DSL is used to generate APIs, queries, workflows, rules, schemas, code, or business decisions requiring reproducibility.
 
-## 1. Tương thích ngữ nghĩa là gì?
+## 1. What Is Semantic Compatibility?
 
-Một thay đổi tương thích ngữ nghĩa khi mọi hành vi mà consumer được phép quan sát và dựa vào vẫn nằm trong contract đã cam kết, hoặc thay đổi được công bố rõ và không phá vỡ các consumer trong phạm vi hỗ trợ.
+A change is semantically compatible when every behavior consumers are permitted to observe and depend on remains within the promised contract, or when changes are explicitly announced and do not break consumers within the supported scope.
 
-Ví dụ, một DSL định nghĩa:
+For example, a DSL defines:
 
 ~~~text
 rule "discount" {
@@ -19,84 +19,84 @@ rule "discount" {
 }
 ~~~
 
-Nếu phiên bản mới vẫn parse cùng source nhưng thay semantics của boolean null từ “không match” thành “match”, các quyết định có thể thay đổi. Syntax không đổi, nhưng semantics đã đổi.
+If a new version still parses the same source yet changes boolean `null` semantics from "no match" to "match", decisions may change. Syntax is unchanged, but semantics changed.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 price = 10 / 3
 ~~~
 
-Nếu phiên bản cũ dùng integer division và trả 3, còn phiên bản mới tự động nâng sang decimal và trả 3.333..., chương trình vẫn hợp lệ nhưng kết quả thay đổi.
+If the old version uses integer division and returns `3`, whereas the new version automatically promotes to decimal and returns `3.333...`, the program remains valid while the result changes.
 
-Tương thích ngữ nghĩa phải được đánh giá theo ngữ cảnh:
-- DSL source author.
-- API consumer.
-- Runtime application.
-- Plugin hoặc extension.
-- Data/schema consumer.
-- Build/generator pipeline.
-- Người dùng cuối nhận kết quả nghiệp vụ.
+Semantic compatibility must be evaluated by context:
+- DSL source authors.
+- API consumers.
+- Runtime applications.
+- Plugins or extensions.
+- Data/schema consumers.
+- Build/generator pipelines.
+- End users receiving business outcomes.
 
-Một thay đổi có thể tương thích với một nhóm nhưng không tương thích với nhóm khác. Vì vậy, cần xác định rõ consumer và contract trước khi phân loại thay đổi.
+A change may be compatible for one group while incompatible for another. Therefore, consumers and contracts must be clearly identified before classifying a change.
 
-## 2. Phân biệt syntax, structure và semantics
+## 2. Distinguishing Syntax, Structure, and Semantics
 
-Ba lớp tương thích thường bị nhầm lẫn:
+Three compatibility layers are commonly confused:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| Syntax compatibility | Source có parse được không? | Grammar mới còn nhận cú pháp cũ |
-| Structural compatibility | Shape, type và interface có giữ không? | Field, method, schema vẫn tồn tại |
-| Semantic compatibility | Hành vi và ý nghĩa có giữ không? | Kết quả, lỗi và side effect không đổi ngoài contract |
+| Syntax compatibility | Does the source parse? | New grammar still accepts legacy syntax |
+| Structural compatibility | Are shape, types, and interfaces preserved? | Fields, methods, schemas still exist |
+| Semantic compatibility | Are behavior and meaning preserved? | Results, errors, and side effects stay within contract |
 
-Ví dụ API vẫn có field amount: Decimal, nhưng phiên bản mới diễn giải amount là giá chưa thuế thay vì giá đã gồm thuế. Shape không đổi; semantics đã đổi.
+For example, an API still has `amount: Decimal`, yet the new version interprets `amount` as pre-tax price instead of tax-inclusive price. The shape did not change; semantics changed.
 
-Ví dụ schema vẫn giữ status: String, nhưng enum value PENDING giờ được hiểu là “đã gửi xử lý” thay vì “đang chờ người dùng xác nhận”. Structural compatibility không bảo đảm semantic compatibility.
+Similarly, a schema keeps `status: String`, yet the enum value `PENDING` now means "submitted for processing" rather than "awaiting user confirmation". Structural compatibility does not guarantee semantic compatibility.
 
-Một đánh giá version đầy đủ cần xem cả ba lớp. Parser thành công chỉ chứng minh cú pháp được chấp nhận, không chứng minh kết quả giống trước.
+A complete version evaluation must examine all three layers. Successful parsing proves only syntactic acceptance, not identical results.
 
-## 3. Contract quan sát được
+## 3. Observable Contracts
 
-Không phải mọi chi tiết implementation đều là contract. Consumer thường quan sát:
+Not every implementation detail is part of the contract. Consumers typically observe:
 
-- Giá trị trả về.
-- Trạng thái hoặc quyết định.
-- Thứ tự phần tử.
-- Lỗi và error code.
-- Side effect.
-- Dữ liệu được lưu.
-- Thời điểm hiệu lực.
-- Độ chính xác số.
+- Return values.
+- States or decisions.
+- Element ordering.
+- Errors and error codes.
+- Side effects.
+- Persisted data.
+- Effective timestamps.
+- Numeric precision.
 - Null/default behavior.
-- Thời gian phản hồi trong giới hạn SLA.
-- Tính xác định hoặc idempotency.
-- Metadata và provenance được công bố.
+- Response times within SLA limits.
+- Determinism or idempotency.
+- Published metadata and provenance.
 
-Ví dụ, một API trả danh sách đơn hàng có thể không cam kết thứ tự nếu thiếu sort. Consumer không nên dựa vào thứ tự tình cờ. Nhưng nếu contract nói sắp xếp theo createdAt tăng dần, thay đổi sang giảm dần là breaking semantic change.
+For instance, an API returning a list of orders might not guarantee ordering when no sort is specified. Consumers should not rely on incidental ordering. However, if the contract specifies sorting ascending by `createdAt`, changing to descending is a breaking semantic change.
 
-Cần ghi rõ điều gì được cam kết, điều gì là implementation detail và những behavior nào không được bảo đảm.
+Explicitly document what is guaranteed, what is an implementation detail, and which behaviors have no guarantees.
 
-## 4. Behavioral contract của DSL
+## 4. Behavioral Contracts of a DSL
 
-Một behavioral contract mô tả hành vi mà source hoặc consumer có thể dựa vào. Với DSL, contract có thể gồm:
+A behavioral contract describes the behavior that source or consumers can rely on. For a DSL, the contract may cover:
 
 - Operator semantics.
-- Type conversion.
+- Type conversions.
 - Null propagation.
 - Evaluation order.
-- Scope và name resolution.
+- Scope and name resolution.
 - Function behavior.
 - Rule priority.
 - Error handling.
 - Transaction behavior.
-- Time and timezone.
+- Time and timezones.
 - Serialization.
 - Query ordering.
 - Default values.
-- Side effect and retry behavior.
+- Side effects and retry behavior.
 
-Ví dụ function contract:
+Example function contract:
 
 ~~~text
 function normalizeEmail(value: String): String
@@ -106,40 +106,40 @@ function normalizeEmail(value: String): String
     normalizesDomainCase
 ~~~
 
-Nếu phiên bản mới bắt đầu lowercase toàn bộ email, hành vi đã thay đổi dù signature vẫn giống.
+If a new version starts lowercasing the entire email address, behavior changed even though the signature remained identical.
 
-Một function contract tốt cần mô tả cả input domain, output, errors, side effects, determinism và compatibility expectations.
+A solid function contract describes input domains, outputs, errors, side effects, determinism, and compatibility expectations.
 
-## 5. Phạm vi tương thích
+## 5. Compatibility Scopes
 
-Tương thích có thể được xét theo nhiều chiều:
+Compatibility can be evaluated across several dimensions:
 
-- **Source compatibility:** source cũ vẫn được chấp nhận.
-- **Binary compatibility:** artifact đã compile vẫn liên kết được với runtime mới.
-- **Schema compatibility:** dữ liệu cũ và mới có thể được đọc/ghi theo contract.
-- **API compatibility:** client cũ tiếp tục gọi được API.
-- **Behavioral compatibility:** hành vi quan sát được không thay đổi ngoài contract.
-- **Data compatibility:** dữ liệu lưu trước đó vẫn có thể được đọc và diễn giải đúng.
-- **Operational compatibility:** deployment, build và runtime vẫn hoạt động với cấu hình được hỗ trợ.
-- **Plugin compatibility:** extension cũ vẫn hoạt động với host API mới.
+- **Source compatibility:** old source continues to be accepted.
+- **Binary compatibility:** compiled artifacts still link with the new runtime.
+- **Schema compatibility:** old and new data can be read/written per contract.
+- **API compatibility:** old clients continue calling the API successfully.
+- **Behavioral compatibility:** observable behavior does not change outside the contract.
+- **Data compatibility:** previously stored data can still be read and interpreted accurately.
+- **Operational compatibility:** deployments, builds, and runtimes operate under supported configurations.
+- **Plugin compatibility:** old extensions continue working with the new host API.
 
-Một release có thể giữ source compatibility nhưng phá binary compatibility. Một schema có thể đọc được dữ liệu cũ nhưng diễn giải đơn vị khác. Cần nói rõ loại compatibility đang được cam kết.
+A release may preserve source compatibility while breaking binary compatibility. A schema may read old data while interpreting units differently. Clearly state which forms of compatibility are guaranteed.
 
-## 6. Backward, forward và semantic compatibility
+## 6. Backward, Forward, and Semantic Compatibility
 
-- **Backward compatibility:** phiên bản mới tiếp tục hỗ trợ artifact, source hoặc data được tạo bởi phiên bản cũ trong phạm vi công bố.
-- **Forward compatibility:** consumer hoặc runtime cũ có thể xử lý một phần dữ liệu/extension từ phiên bản mới theo contract.
-- **Semantic compatibility:** ý nghĩa và hành vi được consumer dựa vào vẫn được giữ hoặc thay đổi theo một migration có kiểm soát.
+- **Backward compatibility:** a new version continues supporting artifacts, source, or data created by an older version within the published scope.
+- **Forward compatibility:** older consumers or runtimes can partially handle data/extensions from a newer version according to contract.
+- **Semantic compatibility:** meaning and behavior relied upon by consumers are preserved or transitioned under controlled migration.
 
-Ví dụ, server mới có thể chấp nhận request từ client cũ; đó là backward API compatibility. Client cũ có thể bỏ qua một field optional mới; đó là forward tolerance. Nhưng nếu default server thay đổi và request cũ không gửi field đó nhận kết quả khác, behavioral compatibility có thể bị phá.
+For example, a new server accepting requests from old clients demonstrates backward API compatibility. Old clients ignoring a new optional field demonstrates forward tolerance. However, if the server default changes and old requests omitting that field receive different outcomes, behavioral compatibility may be broken.
 
-Không nên giả định thêm field optional luôn an toàn. Một client có thể deserialize strict hoặc dùng default khác. Compatibility phải xét consumer thật và semantics của field.
+Do not assume adding an optional field is always safe. A client may deserialize strictly or apply a different default. Compatibility must evaluate real consumers and field semantics.
 
-## 7. Thay đổi syntax có thể giữ semantics
+## 7. Syntax Changes That Preserve Semantics
 
-Một thay đổi grammar có thể chỉ thay cách viết:
+A grammar change may alter only surface notation:
 
-Cú pháp cũ:
+Old syntax:
 
 ~~~text
 rule "active-customer" {
@@ -147,7 +147,7 @@ rule "active-customer" {
 }
 ~~~
 
-Cú pháp mới:
+New syntax:
 
 ~~~text
 rule "active-customer" {
@@ -156,27 +156,27 @@ rule "active-customer" {
 }
 ~~~
 
-Nếu cả hai được chuyển thành cùng một canonical AST và runtime semantics không đổi, đây có thể là syntax migration tương thích.
+If both translate to the same canonical AST and runtime semantics are unchanged, this can be a compatible syntax migration.
 
-Cách kiểm chứng:
-1. Parse source cũ bằng parser cũ.
-2. Parse source mới sau migration.
-3. Chuyển cả hai về canonical semantic representation.
-4. So sánh semantics.
-5. Chạy cùng input trên runtime và so sánh observable result.
-6. Giữ source mapping và diagnostics cần thiết.
+Verification method:
+1. Parse old source with the old parser.
+2. Parse new source after migration.
+3. Lower both to a canonical semantic representation.
+4. Compare semantics.
+5. Run identical inputs on the runtime and compare observable results.
+6. Preserve source mappings and required diagnostics.
 
-Text diff có thể lớn dù semantics không đổi. Ngược lại, một thay đổi một ký tự có thể đổi behavior đáng kể.
+A large text diff can occur even when semantics are unchanged. Conversely, a single-character edit can alter behavior dramatically.
 
-## 8. Thay đổi cấu trúc có thể làm đổi semantics
+## 8. Structural Changes That Can Alter Semantics
 
-Một schema có thể đổi shape nhưng vẫn có migration giữ ý nghĩa. Ví dụ field:
+A schema can change shape yet still admit a meaning-preserving migration. For example, a field:
 
 ~~~text
 address: String
 ~~~
 
-được tách thành:
+is split into:
 
 ~~~text
 address: Address {
@@ -186,32 +186,32 @@ address: Address {
 }
 ~~~
 
-Nếu migration ánh xạ đúng dữ liệu cũ và consumer được cập nhật, ý nghĩa có thể được bảo toàn. Nhưng nếu hệ thống trước đây dùng toàn bộ address như một chuỗi hiển thị, cấu trúc mới có thể thay đổi formatting, search hoặc matching.
+If migration maps old data accurately and consumers are updated, meaning can be preserved. However, if the system previously used the whole `address` as a single display string, the new structure may alter formatting, search, or matching.
 
-Structural migration cần kiểm tra:
-- Dữ liệu cũ ánh xạ sang field mới.
-- Field thiếu được xử lý ra sao.
-- Default có làm thay đổi kết quả không.
-- Consumer nào dùng field cũ.
-- Serialization và database mapping.
+Structural migrations must check:
+- How old data maps to new fields.
+- How missing fields are handled.
+- Whether defaults alter outcomes.
+- Which consumers read old fields.
+- Serialization and database mappings.
 - Query/filter semantics.
-- Generated API và client.
+- Generated APIs and clients.
 
-## 9. Thay đổi toán tử và biểu thức
+## 9. Operator and Expression Changes
 
-Các toán tử thường có semantics tinh tế:
-- Integer division và decimal division.
+Operators often carry subtle semantics:
+- Integer division versus decimal division.
 - Overflow.
-- Equality giữa các kiểu khác nhau.
-- So sánh null.
+- Equality across different types.
+- Null comparisons.
 - Short-circuit evaluation.
 - Operator precedence.
 - String concatenation.
 - Date arithmetic.
-- Floating-point comparison.
+- Floating-point comparisons.
 - Collection membership.
 
-Ví dụ:
+Example:
 
 ~~~text
 result = 5 / 2
@@ -219,95 +219,95 @@ flag = optionalValue == null
 allowed = user.active and account.open
 ~~~
 
-Nếu DSL đổi phép chia từ integer sang decimal, đổi null comparison hoặc không còn short-circuit, chương trình cũ có thể thay đổi output hoặc phát sinh lỗi mới.
+If a DSL switches division from integer to decimal, changes `null` comparison, or drops short-circuiting, existing programs may produce different outputs or new errors.
 
-Để tránh ambiguity, language spec nên định nghĩa rõ:
+To prevent ambiguity, the language specification should explicitly define:
 - Operand types.
-- Result type.
+- Result types.
 - Conversion rules.
 - Evaluation order.
 - Error conditions.
 - Null behavior.
-- Overflow and precision policy.
+- Overflow and precision policies.
 
-## 10. Null semantics và optional values
+## 10. Null Semantics and Optional Values
 
-Null là một trong những nguồn thay đổi ngữ nghĩa phổ biến. DSL có thể dùng:
+`null` is one of the most common sources of semantic drift. A DSL may use:
 - Two-valued logic: true/false.
 - Three-valued logic: true/false/unknown.
-- Optional type: Some/None.
+- Optional types: Some/None.
 - Null propagation.
 - Null coalescing.
 - Default-on-missing.
 
-Ví dụ:
+Example:
 
 ~~~text
 when customer.age >= 18
 then allow()
 ~~~
 
-Nếu age là null, phiên bản cũ có thể trả unknown và rule không match. Phiên bản mới có thể ném exception hoặc coi null là false. Cả ba hành vi đều khác nhau đối với consumer.
+If `age` is `null`, the old version might return `unknown` and skip the rule. The new version might throw an exception or treat `null` as `false`. All three behaviors differ for consumers.
 
-Cần phân biệt:
-- Field không xuất hiện.
-- Field có giá trị null.
-- Field có giá trị default.
-- Field có optional wrapper không chứa giá trị.
+Distinguish among:
+- An omitted field.
+- A field with value `null`.
+- A field with a default value.
+- An optional wrapper holding no value.
 
-Migration không nên tự động thay null bằng 0 hoặc chuỗi rỗng nếu các giá trị đó có ý nghĩa nghiệp vụ riêng.
+Migrations must not automatically replace `null` with `0` or an empty string if those values carry distinct business meaning.
 
-## 11. Type conversion và numeric precision
+## 11. Type Conversion and Numeric Precision
 
-Type system có thể thay đổi cách chuyển đổi:
+The type system may change conversion rules:
 - Implicit widening/narrowing.
 - Decimal scale.
-- Rounding mode.
+- Rounding modes.
 - Integer overflow.
 - Float/Double promotion.
 - String-to-number coercion.
-- Date/time conversion.
+- Date/time conversions.
 
-Ví dụ, chuyển Decimal có scale 3 thành scale 2 có thể:
+For example, converting a `Decimal` of scale 3 to scale 2 could:
 - Reject.
-- Round HALF_UP.
-- Round HALF_EVEN.
+- Round `HALF_UP`.
+- Round `HALF_EVEN`.
 - Truncate.
-- Giữ scale động.
+- Preserve dynamic scale.
 
-Mỗi lựa chọn có thể ảnh hưởng tiền, thuế hoặc số liệu. Semantics cần được định nghĩa tường minh và có test tại giá trị biên.
+Each choice can affect money, taxes, or metrics. Semantics must be explicitly defined and tested at boundary values.
 
-Với phép tính tài chính, cần cân nhắc decimal arithmetic và currency unit. Không nên đổi từ exact decimal sang binary floating point mà không đánh giá sai số và compatibility.
+For financial calculations, consider decimal arithmetic and currency units. Do not switch from exact decimal to binary floating point without evaluating rounding error and compatibility.
 
-## 12. Time, timezone và lịch nghiệp vụ
+## 12. Time, Timezones, and Business Calendars
 
-Thời gian là một phần của semantics, không chỉ là định dạng. Cần phân biệt:
-- LocalDate.
-- LocalDateTime.
-- Instant.
-- ZonedDateTime.
-- Duration.
-- Period.
-- Business calendar.
+Time is part of semantics, not merely formatting. Distinguish:
+- `LocalDate`.
+- `LocalDateTime`.
+- `Instant`.
+- `ZonedDateTime`.
+- `Duration`.
+- `Period`.
+- Business calendars.
 
-Ví dụ “30 ngày sau” có thể là duration 30 × 24 giờ hoặc một ngày lịch sau 30 ngày theo timezone. Hai cách khác nhau quanh daylight saving transition.
+For example, "30 days later" could mean a duration of 30 × 24 hours or a calendar date 30 days later in a given timezone. The two differ across daylight saving transitions.
 
-Nếu runtime mới đổi timezone mặc định từ local host sang UTC, một rule effective date có thể kích hoạt vào thời điểm khác. Cần inject timezone và clock, tránh dựa vào cấu hình máy.
+If a new runtime switches the default timezone from local host to UTC, an effective-date rule may trigger at a different instant. Inject timezone and clock explicitly rather than relying on machine settings.
 
-Migration thời gian cần kiểm tra các boundary:
-- Trước thời điểm hiệu lực.
-- Đúng thời điểm hiệu lực.
-- Ngay sau thời điểm hiệu lực.
-- Ngày chuyển DST.
-- Cuối tháng/năm.
-- Leap day.
-- Khoảng valid time chồng lấn.
+Time migrations must test boundaries:
+- Before effective time.
+- Exactly at effective time.
+- Immediately after effective time.
+- DST transition dates.
+- End of month/year.
+- Leap days.
+- Overlapping validity intervals.
 
-## 13. Thứ tự đánh giá và side effects
+## 13. Evaluation Order and Side Effects
 
-Một DSL rule hoặc workflow có thể có nhiều bước. Thứ tự thực thi có thể là một phần contract nếu các bước có side effect hoặc phụ thuộc trạng thái.
+A DSL rule or workflow may contain multiple steps. Execution order can be part of the contract when steps produce side effects or depend on state.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow "checkout" {
@@ -318,31 +318,31 @@ workflow "checkout" {
 }
 ~~~
 
-Nếu phiên bản mới charge payment trước reserve inventory, failure path có thể để lại giao dịch thanh toán mà không có hàng được giữ.
+If a new version charges payment before reserving inventory, the failure path could leave a payment transaction open without reserved stock.
 
-Cần xác định:
-- Các bước có thuần (pure) hay có side effect.
-- Thứ tự có được bảo đảm không.
-- Có transaction boundary không.
-- Compensation khi bước sau thất bại.
-- Retry và idempotency.
-- Event được phát trước hay sau commit.
+Specify:
+- Whether steps are pure or have side effects.
+- Whether ordering is guaranteed.
+- Whether transaction boundaries exist.
+- Compensation when later steps fail.
+- Retries and idempotency.
+- Whether events are emitted before or after commit.
 - Cancellation semantics.
 
-Thay đổi scheduling hoặc parallelism cũng có thể thay behavior nếu action không độc lập.
+Changing scheduling or parallelism can also alter behavior if actions are not independent.
 
-## 14. Rule priority và conflict resolution
+## 14. Rule Priority and Conflict Resolution
 
-Trong rule engine, nhiều rule có thể cùng match. Semantics phụ thuộc:
+In a rule engine, multiple rules may match simultaneously. Semantics depend on:
 - Priority/salience.
-- Thứ tự khai báo.
-- First-match hay all-match.
+- Declaration order.
+- First-match versus all-match.
 - Rule firing strategy.
 - Conflict resolution.
-- Kết quả có thể ghi đè nhau không.
-- Có lặp đến fixed point không.
+- Whether results overwrite one another.
+- Whether evaluation iterates to a fixed point.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "vip-discount" priority 20 {
@@ -356,85 +356,85 @@ rule "campaign-discount" priority 10 {
 }
 ~~~
 
-Nếu runtime mới thay đổi tie-break hoặc thứ tự firing, kết quả có thể khác dù source và rule priority không đổi.
+If a new runtime changes tie-breaking or firing order, outcomes can differ even when source and rule priorities are unchanged.
 
-Một test tương thích cần tạo input khiến nhiều rule cùng match và xác minh kết quả, trace và side effect. Chỉ test từng rule riêng lẻ sẽ không phát hiện conflict semantics.
+A compatibility test must construct inputs matching multiple rules simultaneously and verify results, traces, and side effects. Testing each rule in isolation misses conflict semantics.
 
-## 15. Query semantics và thứ tự kết quả
+## 15. Query Semantics and Result Ordering
 
-DSL query có thể thay đổi:
+Query DSLs may alter:
 - Null ordering.
 - Collation.
 - Case sensitivity.
 - Join cardinality.
 - Duplicate elimination.
 - Grouping equality.
-- Aggregate empty-set behavior.
+- Empty-set aggregate behavior.
 - Pagination stability.
 - Time-window boundaries.
 
-Ví dụ query không có ORDER BY thường không bảo đảm thứ tự. Nếu consumer phụ thuộc thứ tự ngẫu nhiên, đó là dependency vào behavior chưa được cam kết. Nhưng nếu DSL công bố sort mặc định, thay đổi default sort là semantic change.
+For example, a query without `ORDER BY` usually does not guarantee ordering. If consumers rely on incidental order, that is a dependency on unpromised behavior. However, if the DSL publishes a default sort order, changing that default sort is a semantic change.
 
-Với pagination, tie-breaking không ổn định có thể làm bản ghi trùng hoặc thiếu giữa các trang. Cần định nghĩa stable ordering khi contract yêu cầu.
+For pagination, unstable tie-breaking can duplicate or omit records across pages. Define stable ordering wherever the contract requires it.
 
-## 16. Default values và normalization
+## 16. Default Values and Normalization
 
-Default và normalization có thể thay đổi semantics ngay cả khi source/request không đổi.
+Defaults and normalization can alter semantics even when source or requests remain unchanged.
 
-Ví dụ:
-- Default timezone đổi.
-- Default page size đổi.
-- Missing boolean trước đây là false, nay là true.
-- Chuỗi được trim trước khi so sánh.
-- Identifier được lowercase.
-- Currency mặc định thay đổi.
+Examples:
+- Default timezone changes.
+- Default page size changes.
+- Missing boolean used to be `false`, now `true`.
+- Strings are trimmed before comparison.
+- Identifiers are lowercased.
+- Default currency changes.
 
-Một default mới có thể ảnh hưởng client cũ vốn không gửi field đó. Một normalization mới có thể gộp hai giá trị trước đây phân biệt.
+A new default can affect legacy clients that omit the field. A new normalization rule can merge two values that were previously distinct.
 
-Cần version hóa default và normalization rules, đồng thời kiểm tra input cũ. Nếu cần giữ behavior cũ cho client version cũ, có thể dùng API version hoặc compatibility adapter.
+Version defaults and normalization rules, and test legacy inputs. If old behavior must be preserved for older client versions, use API versions or compatibility adapters.
 
-## 17. Error semantics và failure behavior
+## 17. Error Semantics and Failure Behavior
 
-Consumer có thể dựa vào loại lỗi, mã lỗi hoặc khả năng retry. Thay đổi từ validation error sang server error, từ synchronous exception sang async failure hoặc từ 409 sang 400 đều có thể phá contract.
+Consumers may depend on error types, error codes, or retryability. Changing a validation error into a server error, a synchronous exception into an async failure, or a `409` into a `400` can break contracts.
 
-Cần xem:
-- Error code.
-- HTTP status hoặc event outcome.
-- Retryable/non-retryable classification.
-- Error path/source location.
-- Partial side effect trước lỗi.
-- Transaction rollback.
-- Timeout và cancellation.
-- Error message có ổn định hay không.
+Examine:
+- Error codes.
+- HTTP status codes or event outcomes.
+- Retryable vs. non-retryable classification.
+- Error paths/source locations.
+- Partial side effects prior to failure.
+- Transaction rollbacks.
+- Timeouts and cancellations.
+- Whether error messages are stable.
 
-Message text thường không nên là contract machine-readable. Mã lỗi ổn định và structured details phù hợp hơn. Tuy nhiên, việc đổi error code cũng có thể phá client xử lý theo code.
+Message text should generally not serve as a machine-readable contract. Stable error codes and structured details are better suited. Even so, changing error codes can break clients dispatching on codes.
 
-## 18. Data semantics và schema evolution
+## 18. Data Semantics and Schema Evolution
 
-Schema có thể giữ kiểu nhưng đổi ý nghĩa field. Ví dụ:
-- amount chuyển từ gross sang net.
-- status đổi nghĩa của một enum.
-- createdAt chuyển timezone representation.
-- duration chuyển từ milliseconds sang seconds.
-- weight chuyển đơn vị gram sang kilogram.
+A schema may retain types while changing field meaning. Examples:
+- `amount` switches from gross to net.
+- `status` changes the meaning of an enum value.
+- `createdAt` changes timezone representation.
+- `duration` switches from milliseconds to seconds.
+- `weight` switches units from grams to kilograms.
 
-Những thay đổi này rất nguy hiểm vì dữ liệu vẫn parse và lưu được. Có thể cần:
-- Rename field để làm rõ semantics.
-- Tạo field mới.
-- Gắn unit vào type.
-- Version hóa schema.
-- Migration dữ liệu.
-- Dual-read/dual-write có thời hạn.
-- Backfill và reconciliation.
-- Contract test cho consumer.
+These changes are particularly dangerous because data still parses and persists cleanly. Remediation may require:
+- Renaming fields to clarify semantics.
+- Introducing new fields.
+- Encoding units in types.
+- Versioning schemas.
+- Data migration.
+- Time-bounded dual-read/dual-write.
+- Backfill and reconciliation.
+- Consumer contract tests.
 
-Không nên đổi đơn vị tại chỗ mà không migration dữ liệu và consumer.
+Never change units in place without migrating data and consumers.
 
-## 19. Behavioral equivalence
+## 19. Behavioral Equivalence
 
-Hai phiên bản tương đương về hành vi trong một phạm vi khi với cùng input, context và external facts, chúng tạo ra cùng observable outputs và side effects theo contract.
+Two versions are behaviorally equivalent within a scope if, given identical inputs, contexts, and external facts, they produce identical observable outputs and side effects per contract.
 
-Có thể biểu diễn khái niệm:
+Conceptually:
 
 ~~~text
 For all supported inputs x and contexts c:
@@ -444,62 +444,62 @@ observe(run(oldVersion, x, c))
 observe(run(newVersion, x, c))
 ~~~
 
-Trong thực tế không thể kiểm tra mọi input. Có thể dùng:
+In practice, exhaustive input checking is impossible. Use:
 - Golden tests.
 - Regression fixtures.
 - Property-based tests.
 - Differential testing.
 - Model-based testing.
 - Production shadow evaluation.
-- Formal reasoning cho subset nhỏ.
+- Formal reasoning for small subsets.
 
-Cần xác định observation gồm gì: output, database state, events, errors, ordering, audit trace hoặc latency class. Nếu chỉ so sánh response body mà bỏ side effect, test có thể bỏ sót thay đổi quan trọng.
+Define what observation includes: outputs, database state, events, errors, ordering, audit traces, or latency classes. Comparing only response bodies while ignoring side effects misses critical changes.
 
-## 20. Differential testing
+## 20. Differential Testing
 
-Differential testing chạy cùng input trên hai version rồi so sánh kết quả.
+Differential testing runs identical inputs on two versions and compares the results.
 
-Quy trình:
-1. Chọn fixture và production-like sample đã được làm sạch.
-2. Resolve cùng external facts hoặc snapshot.
-3. Chạy version cũ.
-4. Chạy version mới.
-5. Chuẩn hóa phần không ổn định.
-6. So sánh outputs, errors, side effects và traces.
-7. Phân loại khác biệt.
-8. Xác nhận khác biệt dự kiến hoặc sửa regression.
+Process:
+1. Select fixtures and sanitized production-like samples.
+2. Resolve identical external facts or snapshots.
+3. Run the old version.
+4. Run the new version.
+5. Normalize unstable elements.
+6. Compare outputs, errors, side effects, and traces.
+7. Classify differences.
+8. Confirm intended differences or fix regressions.
 
-Ví dụ report:
+Example report:
 
-| Scenario | Version A | Version B | Phân loại |
+| Scenario | Version A | Version B | Classification |
 |---|---|---|---|
-| Amount dưới ngưỡng | APPROVE | APPROVE | Unchanged |
-| Amount tại biên | REVIEW | APPROVE | Changed |
+| Amount below threshold | APPROVE | APPROVE | Unchanged |
+| Amount at boundary | REVIEW | APPROVE | Changed |
 | Missing income | REJECT | REVIEW | Changed |
 | Null customer tier | No match | Error | Potential regression |
 
-Differential testing không tự biết khác biệt đúng hay sai. Nó cung cấp evidence để reviewer đối chiếu với mục tiêu migration.
+Differential testing does not automatically know whether a difference is right or wrong. It provides evidence for reviewers to check against migration goals.
 
-## 21. Metamorphic và property-based testing
+## 21. Metamorphic and Property-Based Testing
 
-Khi không có expected output cho mọi input, có thể kiểm tra quan hệ phải luôn đúng.
+When expected outputs are unavailable for every input, test invariants that must always hold.
 
-Ví dụ property:
-- Nếu quantity tăng và mọi yếu tố khác giữ nguyên, total không giảm.
-- Normalize hai lần bằng cùng policy cho kết quả như normalize một lần.
-- Parse/serialize round trip giữ semantic model.
-- Thêm comment không đổi evaluation result.
-- Đổi tên local variable không đổi output.
-- Reordering independent declarations không đổi semantics nếu DSL không cam kết thứ tự.
-- Chạy cùng input và cùng context trên cùng version tạo kết quả xác định.
+Example properties:
+- Increasing quantity while holding everything else constant never decreases total.
+- Normalizing twice under the same policy yields the same result as normalizing once.
+- Parse/serialize round-trips preserve the semantic model.
+- Adding comments does not alter evaluation results.
+- Renaming local variables does not change outputs.
+- Reordering independent declarations preserves semantics if the DSL does not commit to order.
+- Running the same input and context on the same version produces deterministic results.
 
-Metamorphic test đặc biệt hữu ích khi chuyển compiler hoặc optimizer, vì có thể so sánh các biến thể tương đương của source.
+Metamorphic testing is especially valuable when migrating compilers or optimizers because equivalent source variations can be compared.
 
-Cần tránh giả định property không được contract bảo đảm. Ví dụ reorder declarations chỉ là semantics-preserving nếu DSL định nghĩa declarations không phụ thuộc thứ tự.
+Avoid assuming properties not guaranteed by the contract. For instance, reordering declarations preserves semantics only if the DSL defines declarations as order-independent.
 
-## 22. Canonical intermediate representation
+## 22. Canonical Intermediate Representation
 
-Một cách hỗ trợ semantic compatibility là chuyển source của nhiều phiên bản về một canonical intermediate representation (IR).
+One way to support semantic compatibility is translating source from multiple versions into a canonical intermediate representation (IR).
 
 ~~~mermaid
 flowchart TD
@@ -511,7 +511,7 @@ flowchart TD
     F --> G[Runtime or generator]
 ~~~
 
-Canonical IR có thể chuẩn hóa:
+A canonical IR can normalize:
 - Name resolution.
 - Type identity.
 - Default values.
@@ -519,77 +519,77 @@ Canonical IR có thể chuẩn hóa:
 - Source mapping.
 - Nullability.
 - Dependency references.
-- Explicit evaluation policy.
+- Explicit evaluation policies.
 
-Nếu hai syntax version tạo cùng canonical IR, có bằng chứng mạnh rằng khác biệt chỉ nằm ở cách biểu diễn. Tuy nhiên, IR cần giữ đủ semantics; nếu làm mất timezone, unit hoặc evaluation order, phép so sánh có thể sai.
+If two syntax versions produce the same canonical IR, that is strong evidence the difference is purely representational. However, the IR must retain sufficient semantics; dropping timezones, units, or evaluation order can invalidate comparisons.
 
-Canonical IR cũng cần version hóa. Thay đổi schema IR có thể ảnh hưởng plugin, cache và artifact consumer.
+The canonical IR itself must also be versioned. Changes to the IR schema can affect plugins, caches, and artifact consumers.
 
-## 23. Semantic diff
+## 23. Semantic Diff
 
-Text diff cho biết ký tự nào thay đổi. Semantic diff mô tả ý nghĩa thay đổi.
+A text diff shows which characters changed. A semantic diff describes how meaning changed.
 
-Ví dụ:
+Example:
 
 ~~~diff
 - when score > 70
 + when score >= 70
 ~~~
 
-Semantic diff có thể nêu:
-- Rule giờ match cả giá trị biên 70.
-- Miền điểm được chấp nhận mở rộng tại biên.
-- Quyết định với score bằng 70 có thể thay đổi.
+A semantic diff can report:
+- The rule now matches the boundary value `70`.
+- The accepted score domain widened at the boundary.
+- Decisions for `score == 70` may change.
 
-Semantic diff có thể phát hiện:
-- Field type hoặc nullability thay đổi.
-- Default value thay đổi.
-- Operator semantics thay đổi.
-- Rule priority thay đổi.
-- API response field mới hoặc mất.
-- Unit đổi.
-- Dependency version thay đổi.
-- Timezone/effective date thay đổi.
-- Error behavior thay đổi.
+A semantic diff can detect:
+- Field type or nullability changes.
+- Default value changes.
+- Operator semantics changes.
+- Rule priority changes.
+- Added or removed API response fields.
+- Unit changes.
+- Dependency version changes.
+- Timezone/effective date changes.
+- Error behavior changes.
 
-Semantic diff không thay thế review. Nó giúp người review tập trung vào hành vi bị ảnh hưởng thay vì đọc toàn bộ generated text.
+Semantic diffs do not replace human review. They help reviewers focus on affected behavior instead of reading all generated text.
 
-## 24. Compatibility classification
+## 24. Compatibility Classification
 
-Có thể phân loại thay đổi theo mức độ:
+Changes can be classified by impact severity:
 
-| Loại thay đổi | Ví dụ | Đánh giá ban đầu |
+| Change type | Example | Initial assessment |
 |---|---|---|
-| Editorial | Comment, formatting | Thường không đổi semantics |
-| Additive syntax | Thêm construct mới không xung đột | Có thể tương thích |
-| Additive schema | Thêm field optional | Cần kiểm tra consumer |
-| Restrictive | Tăng min hoặc giảm max | Có thể breaking |
-| Type change | Integer sang Decimal | Cần migration |
-| Default change | Missing field có default mới | Semantic breaking tiềm tàng |
-| Behavior change | Null hoặc operator semantics đổi | Breaking nếu consumer dựa vào behavior cũ |
-| Removal | Xóa function/field/rule | Thường breaking |
-| Unit change | Millisecond sang second | Breaking và cần data migration |
-| Runtime change | Evaluation order khác | Có thể thay output/side effect |
+| Editorial | Comments, formatting | Usually preserves semantics |
+| Additive syntax | Adding non-conflicting construct | Potentially compatible |
+| Additive schema | Adding optional field | Requires consumer check |
+| Restrictive | Raising min or lowering max | Potentially breaking |
+| Type change | Integer to Decimal | Requires migration |
+| Default change | Missing field gets new default | Potential semantic break |
+| Behavior change | Null or operator semantics change | Breaking if consumers rely on old behavior |
+| Removal | Deleting function/field/rule | Usually breaking |
+| Unit change | Milliseconds to seconds | Breaking and requires data migration |
+| Runtime change | Different evaluation order | Can alter outputs/side effects |
 
-Đây là phân loại ban đầu, không phải quyết định tuyệt đối. Một thay đổi restrictive có thể an toàn nếu domain invariant vốn đã cấm dữ liệu đó; một additive field có thể phá client strict schema.
+This is an initial classification, not an absolute ruling. A restrictive change may be safe if domain invariants already forbade those inputs; an additive field can break strict-schema consumers.
 
-## 25. Migration có bảo toàn semantics
+## 25. Semantics-Preserving Migration
 
-Migration là quá trình chuyển source, schema, data hoặc artifact sang version mới. Migration bảo toàn semantics khi ý nghĩa được giữ trong phạm vi mục tiêu.
+Migration moves source, schemas, data, or artifacts to a new version. A migration preserves semantics when meaning stays intact within the target scope.
 
-Một quy trình:
-1. Xác định source version và target version.
-2. Parse bằng grammar nguồn.
-3. Chuyển sang AST/IR có đủ thông tin.
-4. Áp dụng transformation có quy tắc.
-5. Sinh source hoặc artifact mới.
-6. Chạy syntax/type validation.
-7. So sánh semantic representation.
-8. Chạy differential và regression tests.
-9. Review các trường hợp không tự động chuyển được.
-10. Ghi migration provenance.
+A workflow:
+1. Identify source version and target version.
+2. Parse using the source grammar.
+3. Lower to an AST/IR with complete information.
+4. Apply rule-based transformations.
+5. Emit new source or artifacts.
+6. Run syntax/type validation.
+7. Compare semantic representations.
+8. Run differential and regression tests.
+9. Review cases that cannot be converted automatically.
+10. Record migration provenance.
 
-Ví dụ chuyển function cũ sang function mới:
+Example converting an old function to a new operator:
 
 ~~~text
 old:
@@ -599,98 +599,98 @@ new:
   dateA < dateB
 ~~~
 
-Chuyển đổi chỉ an toàn nếu toán tử < có cùng null, timezone và ordering semantics với isBefore. Nếu không, migration phải giữ function adapter hoặc yêu cầu người dùng quyết định.
+The conversion is safe only if `<` shares the exact null, timezone, and ordering semantics of `isBefore`. Otherwise, the migration must retain a function adapter or ask the user to decide.
 
-## 26. Migration tự động và migration cần review
+## 26. Automated Migration vs. Migration Requiring Review
 
-Có thể tự động migration khi:
-- AST transformation xác định.
-- Có equivalence rule rõ.
-- Không mất thông tin.
-- Không thay đổi observable behavior.
-- Test coverage đủ cho construct.
+Migration can be automated when:
+- The AST transformation is deterministic.
+- Clear equivalence rules exist.
+- No information is lost.
+- Observable behavior does not change.
+- Test coverage adequately covers the construct.
 
-Cần review thủ công khi:
-- Có ambiguous construct.
-- Default hoặc unit thay đổi.
-- Rule conflict semantics không tương đương.
-- External function không có adapter.
-- Data không đủ để suy ra giá trị mới.
-- Side effect hoặc transaction behavior thay đổi.
+Manual review is required when:
+- Ambiguous constructs exist.
+- Defaults or units change.
+- Rule conflict semantics are non-equivalent.
+- External functions lack adapters.
+- Data is insufficient to infer new values.
+- Side effects or transaction behaviors change.
 
-Migration tool nên báo warning và vị trí source thay vì tự chọn một interpretation không có căn cứ.
+Migration tools should emit warnings with source locations instead of picking an unsubstantiated interpretation.
 
-## 27. Adapter và compatibility layer
+## 27. Adapters and Compatibility Layers
 
-Một compatibility adapter cho phép consumer cũ dùng contract cũ trong khi core đã chuyển sang API mới.
+A compatibility adapter lets legacy consumers use an old contract while the core moves to a new API.
 
-Ví dụ:
-- API adapter chuyển field cũ thành model mới.
-- Runtime adapter chuyển old IR sang current IR.
-- Plugin adapter ánh xạ extension interface cũ.
-- Schema adapter chuyển unit hoặc enum.
-- DSL compatibility module giữ built-in cũ.
+Examples:
+- API adapters mapping old fields to the new model.
+- Runtime adapters translating old IR to current IR.
+- Plugin adapters wrapping legacy extension interfaces.
+- Schema adapters converting units or enums.
+- DSL compatibility modules preserving old built-ins.
 
-Adapter nên:
-- Có version và lifecycle.
-- Có test tương đương.
-- Ghi rõ deprecated status.
-- Có telemetry để biết còn consumer nào dùng.
-- Có kế hoạch loại bỏ.
-- Không âm thầm đổi semantics.
+Adapters should:
+- Have versions and lifecycles.
+- Have equivalence tests.
+- Clearly document deprecated status.
+- Emit telemetry to identify remaining consumers.
+- Have a removal plan.
+- Never silently alter semantics.
 
-Adapter quá lâu có thể tạo nhiều nhánh behavior và tăng chi phí bảo trì. Nên có migration window và sunset policy.
+Long-lived adapters create branching behavior and increase maintenance costs. Establish migration windows and sunset policies.
 
-## 28. Dual-read, dual-write và data migration
+## 28. Dual-Read, Dual-Write, and Data Migration
 
-Khi schema thay đổi, có thể cần giai đoạn chuyển tiếp:
-- **Dual-read:** đọc field mới, nếu không có thì đọc field cũ.
-- **Dual-write:** ghi cả field cũ và mới trong thời gian migration.
-- **Backfill:** chuyển dữ liệu cũ sang cấu trúc mới.
-- **Reconciliation:** so sánh hai representation.
-- **Cutover:** chuyển consumer sang field mới.
-- **Retirement:** ngừng field cũ sau khi xác nhận không còn sử dụng.
+When schemas change, a transition phase may be needed:
+- **Dual-read:** read the new field; if absent, fall back to the old field.
+- **Dual-write:** write both old and new fields during migration.
+- **Backfill:** convert historical records to the new structure.
+- **Reconciliation:** compare the two representations.
+- **Cutover:** switch consumers exclusively to the new field.
+- **Retirement:** remove the old field once zero usage is confirmed.
 
-Ví dụ đổi đơn vị duration từ milliseconds sang seconds. Không nên chỉ đổi tên field và chia số ở runtime nếu dữ liệu cũ đã được lưu. Cần migration dữ liệu có thể kiểm chứng, tránh nhân/chia hai lần.
+For example, when changing duration units from milliseconds to seconds, do not simply rename the field and divide at runtime if old data is already persisted. Perform verifiable data migration to avoid double-dividing or double-multiplying.
 
-Dual-write tạo nguy cơ hai bản dữ liệu lệch nhau. Cần xác định source of truth, transaction boundary và cách repair nếu một write thất bại.
+Dual-write creates the risk of the two copies diverging. Define the source of truth, transaction boundaries, and repair procedures if one write fails.
 
-## 29. Rollout và compatibility window
+## 29. Rollout and Compatibility Windows
 
-Một thay đổi semantic có thể được triển khai theo nhiều bước:
+A semantic change can be deployed in stages:
 
-1. Phát hành runtime hiểu cả version cũ và mới.
-2. Deploy adapter hoặc schema support.
-3. Chạy migration và compatibility tests.
-4. Shadow-evaluate version mới.
-5. Canary cho một nhóm consumer.
-6. Theo dõi output và lỗi.
-7. Mở rộng rollout.
-8. Chuyển default/active version.
-9. Deprecate version cũ.
-10. Loại bỏ sau compatibility window.
+1. Release a runtime that understands both old and new versions.
+2. Deploy adapters or schema support.
+3. Run migration and compatibility tests.
+4. Shadow-evaluate the new version.
+5. Canary to a subset of consumers.
+6. Monitor outputs and errors.
+7. Expand rollout.
+8. Switch the default/active version.
+9. Deprecate the old version.
+10. Remove after the compatibility window closes.
 
-Không nên bật semantics mới ngay khi code mới được deploy nếu nhiều instance hoặc consumer chưa được nâng cấp. Version resolver hoặc feature flag có thể giúp pin behavior theo tenant, API version hoặc workflow.
+Do not activate new semantics immediately on code deployment if instances or consumers are still un-upgraded. Version resolvers or feature flags can pin behavior per tenant, API version, or workflow.
 
-## 30. Shadow evaluation và production comparison
+## 30. Shadow Evaluation and Production Comparison
 
-Shadow evaluation chạy version mới với cùng input/context nhưng không dùng kết quả mới để tạo side effect chính thức. Nó giúp đo tác động trên dữ liệu thực tế đã được kiểm soát.
+Shadow evaluation runs the new version with identical inputs/contexts without letting the new outcome trigger official side effects. This measures real-world impact safely.
 
-Cần:
-- Cố định input snapshot.
-- Dùng cùng external facts.
-- Ngăn side effect của bản shadow.
-- Gắn version và correlation ID.
-- So sánh decision/output.
-- Phân loại khác biệt.
-- Bảo vệ dữ liệu nhạy cảm.
-- Giới hạn tải thêm lên hệ thống.
+Requirements:
+- Pin the input snapshot.
+- Use identical external facts.
+- Suppress side effects in the shadow run.
+- Attach versions and correlation IDs.
+- Compare decisions/outputs.
+- Classify discrepancies.
+- Protect sensitive data.
+- Bound extra system load.
 
-Shadow result không nên được coi là bằng chứng đầy đủ nếu môi trường khác production hoặc thiếu dependency thật. Nhưng nó có thể phát hiện case hiếm mà fixture không bao phủ.
+Shadow results are not complete proof if the environment differs from production or lacks real dependencies, yet they expose rare edge cases missed by fixtures.
 
-## 31. Version pinning và reproducibility
+## 31. Version Pinning and Reproducibility
 
-Để tái hiện một kết quả, cần pin:
+To reproduce a result, pin:
 - DSL language version.
 - Compiler/generator version.
 - Runtime version.
@@ -698,18 +698,18 @@ Shadow result không nên được coi là bằng chứng đầy đủ nếu mô
 - Plugin/extension versions.
 - Dependency artifacts.
 - Configuration.
-- External facts hoặc reference data snapshot.
+- External facts or reference data snapshots.
 - Evaluation time/timezone.
 
-Nếu chỉ lưu DSL source nhưng dùng runtime mới, kết quả có thể khác do semantic change. Một manifest hoặc lockfile giúp cố định tổ hợp version.
+Storing only DSL source while running against a newer runtime can yield different results due to semantic changes. A manifest or lockfile pins the full version combination.
 
-Decision record nên lưu version đã resolve thực tế thay vì chỉ ghi alias như latest. Build artifact cũng nên chứa provenance để biết nó được tạo bởi compiler và plugin nào.
+Decision records should store the actual resolved versions rather than mutable aliases like `latest`. Build artifacts should also embed provenance indicating which compiler and plugins created them.
 
-## 32. Semantic compatibility trong plugin ecosystem
+## 32. Semantic Compatibility in a Plugin Ecosystem
 
-Plugin có thể giữ nguyên interface binary nhưng thay hành vi. Ví dụ generator cũ sắp xếp field alphabetically; plugin mới giữ declaration order. Consumer có thể dựa vào output order hoặc golden files.
+Plugins can preserve binary interfaces while altering behavior. For instance, an old generator sorted fields alphabetically; a new plugin preserves declaration order. Consumers might rely on output ordering or golden files.
 
-Compatibility contract của extension cần mô tả:
+Extension compatibility contracts should specify:
 - Input model semantics.
 - Output artifact semantics.
 - Ordering.
@@ -720,97 +720,97 @@ Compatibility contract của extension cần mô tả:
 - Lifecycle.
 - Runtime dependencies.
 
-Plugin manager chỉ xác nhận version range không đủ. Có thể cần contract tests chạy plugin với host API và fixture model đại diện.
+Having the plugin manager check version ranges alone is insufficient. Contract tests running plugins against the host API and representative fixture models may be required.
 
-Khi extension point thay đổi semantics, host có thể cung cấp adapter hoặc tăng extension point version độc lập với plugin package version.
+When an extension point changes semantics, the host can provide an adapter or bump the extension point version independently of the plugin package version.
 
-## 33. Semantic compatibility trong query và database
+## 33. Semantic Compatibility in Queries and Databases
 
-Query DSL có thể sinh SQL hoặc truy vấn qua nhiều backend. Hai backend có thể khác semantics:
-- Null comparison.
+Query DSLs may generate SQL or execute across multiple backends. Backends can differ semantically on:
+- Null comparisons.
 - String collation.
 - Case sensitivity.
 - Decimal arithmetic.
 - Date/time functions.
 - JSON extraction.
-- Empty aggregate.
+- Empty aggregates.
 - Limit/offset ordering.
 - Transaction isolation.
 
-Một query được chuyển từ PostgreSQL sang SQL Server có thể parse và chạy nhưng trả kết quả khác do collation hoặc null ordering.
+A query migrated from PostgreSQL to SQL Server may parse and run yet return different results due to collation or null ordering.
 
-Cần:
-- Định nghĩa semantic subset chung.
-- Ghi rõ feature backend-specific.
-- Test cùng fixture trên từng backend được hỗ trợ.
-- Tránh giả định SQL dialects tương đương.
-- Dùng conformance suite cho provider.
-- Báo unsupported feature thay vì giả lập sai.
+You should:
+- Define a common semantic subset.
+- Document backend-specific features.
+- Test identical fixtures across every supported backend.
+- Avoid assuming SQL dialects are equivalent.
+- Maintain a provider conformance suite.
+- Report unsupported features explicitly rather than emulating them inaccurately.
 
-## 34. Semantic compatibility của generated API và client
+## 34. Semantic Compatibility of Generated APIs and Clients
 
-Generated API có thể giữ endpoint và field nhưng thay:
-- Status code.
-- Error mapping.
-- Default.
+Generated APIs may keep endpoints and fields while changing:
+- Status codes.
+- Error mappings.
+- Defaults.
 - Pagination.
 - Sorting.
 - Validation timing.
 - Idempotency.
 - Null serialization.
-- Date/time format.
+- Date/time formats.
 
-Generated client có thể deserialize response mới nhưng ứng dụng vẫn hiểu sai ý nghĩa field. Cần contract test và semantic documentation, đặc biệt khi enum, unit hoặc default thay đổi.
+A generated client may deserialize the new response cleanly while the application misinterprets field meaning. Contract tests and semantic documentation are required, especially when enums, units, or defaults change.
 
-Một client generator nên tạo code và metadata version rõ. API schema nên thể hiện constraints có thể biểu diễn; domain rules không thể encode hoàn toàn cần được tài liệu hóa riêng.
+A client generator should emit code with explicit version metadata. API schemas should express representable constraints; domain rules that cannot be encoded completely must be documented separately.
 
-## 35. Observability cho thay đổi ngữ nghĩa
+## 35. Observability for Semantic Changes
 
-Khi rollout version mới, cần theo dõi:
-- Tỷ lệ decision thay đổi.
+During a new version rollout, monitor:
+- Rate of changed decisions.
 - Error code distribution.
-- Validation failure rate.
-- Latency và timeout.
-- Database constraint violation.
-- Retry và dead-letter count.
+- Validation failure rates.
+- Latency and timeouts.
+- Database constraint violations.
+- Retry and dead-letter counts.
 - Output artifact differences.
 - Plugin initialization failures.
-- Cache hit/miss.
+- Cache hits/misses.
 - Consumer version distribution.
 
-Metric cần gắn version ID để so sánh đúng. Nếu không biết request dùng ruleset nào, khó giải thích thay đổi kết quả.
+Metrics must carry version IDs for accurate comparison. Without knowing which ruleset served a request, explaining outcome shifts is difficult.
 
-Không nên log toàn bộ input nhạy cảm để so sánh. Có thể dùng synthetic sample, hash, aggregate statistics hoặc redacted trace theo policy.
+Do not log full sensitive inputs for comparison. Use synthetic samples, hashes, aggregate statistics, or redacted traces per policy.
 
-## 36. Ví dụ: thay đổi semantics của phép tính giá
+## 36. Example: Changing Pricing Calculation Semantics
 
-Giả sử phiên bản DSL cũ tính giá sau thuế bằng:
+Suppose an old DSL version calculates post-tax price as:
 
 ~~~text
 total = subtotal * (1 + taxRate)
 ~~~
 
-Phiên bản mới dùng quy tắc làm tròn tiền tệ sau mỗi dòng thay vì chỉ làm tròn tổng cuối.
+The new version applies currency rounding per line item rather than rounding only the grand total.
 
-Hai công thức có thể khác kết quả vài đơn vị nhỏ khi có nhiều dòng. Syntax và type vẫn không đổi, nhưng semantics về rounding thay đổi.
+The two formulas can differ by a few minor currency units across multi-line orders. Syntax and types remain unchanged, yet rounding semantics changed.
 
-Quy trình migration:
-1. Ghi rõ rounding mode và rounding boundary.
-2. Tạo fixture có một dòng, nhiều dòng và giá trị biên.
-3. Chạy version cũ và mới trên cùng input.
-4. Phân tích các chênh lệch.
-5. Xác nhận thay đổi theo chính sách nghiệp vụ.
-6. Version hóa rule hoặc DSL behavior.
-7. Shadow evaluation trên sample đã làm sạch.
-8. Rollout theo nhóm.
-9. Lưu version đã dùng trong invoice/decision record.
-10. Không tính lại hóa đơn lịch sử bằng semantics mới nếu policy không yêu cầu.
+Migration workflow:
+1. Document rounding mode and rounding boundaries explicitly.
+2. Build fixtures covering single-line, multi-line, and boundary inputs.
+3. Run both old and new versions on identical inputs.
+4. Analyze discrepancies.
+5. Confirm the change against business policy.
+6. Version the rule or DSL behavior.
+7. Run shadow evaluation on sanitized samples.
+8. Roll out by cohort.
+9. Store the applied version in invoice/decision records.
+10. Do not recalculate historical invoices using new semantics unless policy mandates it.
 
-Ví dụ cho thấy compatibility không thể suy ra từ chữ ký hàm hoặc schema.
+This example demonstrates that compatibility cannot be deduced from function signatures or schemas.
 
-## 37. Ví dụ Java: so sánh kết quả hai phiên bản
+## 37. Java Example: Comparing Outcomes Across Two Versions
 
-Một harness khái niệm có thể chạy cùng scenario trên hai runtime:
+A conceptual harness can execute the same scenario against two runtimes:
 
 ~~~java
 record ObservedResult(
@@ -855,62 +855,62 @@ void newRuntimePreservesSupportedDecisionBehavior() {
 }
 ~~~
 
-Trong hệ thống thực tế, cần normalize các giá trị không ổn định như generated ID hoặc timestamp nếu chúng không thuộc contract. Không nên loại bỏ một khác biệt chỉ vì làm test khó pass; chỉ normalize khi contract nói giá trị đó không có ý nghĩa quan sát.
+In real systems, normalize unstable values such as generated IDs or timestamps when they are outside the contract. Never suppress a difference merely to make tests pass; normalize only when the contract defines those values as observationally irrelevant.
 
-## 38. Quy trình quản lý semantic compatibility
+## 38. Process for Managing Semantic Compatibility
 
-Có thể áp dụng quy trình:
+Apply the following process:
 
-1. **Xác định consumer:** ai dùng source, schema, runtime hoặc artifact.
-2. **Ghi behavioral contract:** output, error, ordering, time, side effect và guarantees.
-3. **Phân loại thay đổi:** syntax, structure, type, default, behavior, data hoặc runtime.
-4. **Tạo semantic diff:** nêu các behavior có thể đổi.
-5. **Xác định compatibility scope:** backward, forward, source, binary, schema hay behavioral.
-6. **Thiết kế migration:** AST transform, adapter, data backfill hoặc API version.
-7. **Viết regression/equivalence tests:** dùng fixture và property.
-8. **Chạy differential testing:** cùng input trên old/new.
-9. **Kiểm tra external dependency:** plugin, database, backend và consumer.
-10. **Shadow/canary rollout:** đo khác biệt trong phạm vi nhỏ.
-11. **Theo dõi observability:** gắn version vào metric và trace.
-12. **Pin provenance:** lưu version thực tế cho artifact và decision.
-13. **Deprecate có thời hạn:** thông báo và theo dõi consumer cũ.
-14. **Loại bỏ sau migration:** chỉ khi compatibility window đã kết thúc.
+1. **Identify consumers:** who uses source, schemas, runtimes, or artifacts.
+2. **Document behavioral contracts:** outputs, errors, ordering, time, side effects, and guarantees.
+3. **Classify changes:** syntax, structure, types, defaults, behavior, data, or runtime.
+4. **Generate semantic diffs:** highlight behaviors that may change.
+5. **Determine compatibility scope:** backward, forward, source, binary, schema, or behavioral.
+6. **Design migrations:** AST transforms, adapters, data backfills, or API versions.
+7. **Write regression/equivalence tests:** using fixtures and properties.
+8. **Run differential testing:** identical inputs across old/new.
+9. **Check external dependencies:** plugins, databases, backends, and consumers.
+10. **Shadow/canary rollout:** measure differences on a bounded scope.
+11. **Monitor observability:** attach versions to metrics and traces.
+12. **Pin provenance:** persist actual versions on artifacts and decisions.
+13. **Deprecate with timelines:** notify and track legacy consumers.
+14. **Remove after migration:** only once the compatibility window ends.
 
-## 39. Những lỗi thường gặp
+## 39. Common Mistakes
 
-- Chỉ kiểm tra source parse được rồi kết luận tương thích.
-- Coi giữ nguyên field name là giữ nguyên semantics.
-- Thay đổi default mà không xét client cũ.
-- Đổi unit nhưng không migration data.
-- Không định nghĩa null và missing.
-- Để timezone phụ thuộc máy chạy.
-- Thay đổi ordering hoặc priority mà không test nhiều rule match.
-- So sánh text output mà bỏ qua behavior.
-- Dùng mock không phản ánh serialization hoặc protocol thật.
-- Replay quyết định với runtime mới nhưng không pin external facts.
-- Cache artifact không chứa compiler/plugin version.
-- Shadow evaluation có side effect.
-- Rollback code nhưng không xử lý data đã được ghi theo semantics mới.
-- Giữ adapter vô thời hạn mà không có sunset plan.
-- Không lưu version đã resolve trong audit/decision record.
+- Checking only that source parses and concluding compatibility.
+- Assuming unchanged field names imply unchanged semantics.
+- Changing defaults without considering legacy clients.
+- Changing units without migrating persisted data.
+- Leaving `null` and missing semantics undefined.
+- Allowing timezones to depend on host settings.
+- Changing ordering or priority without testing multi-rule matches.
+- Comparing text outputs while ignoring side effects.
+- Using mocks that fail to reflect real serialization or protocols.
+- Replaying decisions on a new runtime without pinning external facts.
+- Caching artifacts without compiler/plugin versions in the key.
+- Allowing shadow evaluations to emit side effects.
+- Rolling back code without handling data written under new semantics.
+- Keeping adapters indefinitely without a sunset plan.
+- Failing to store resolved versions in audit/decision records.
 
-## 40. Nguyên tắc thiết kế
+## 40. Design Principles
 
-- **Xem behavior là contract:** syntax và type signature chưa đủ để xác định compatibility.
-- **Ghi rõ semantics:** null, default, unit, time, ordering, errors và side effects cần được định nghĩa.
-- **Phân biệt các loại compatibility:** source, binary, schema, data, API, operational và behavioral.
-- **Dùng canonical IR khi phù hợp:** so sánh semantics sau khi chuẩn hóa source.
-- **Tạo semantic diff:** giải thích thay đổi hành vi thay vì chỉ hiển thị text diff.
-- **Kiểm thử hai phiên bản trên cùng input:** differential và regression tests phát hiện khác biệt.
-- **Dùng property/metamorphic tests:** kiểm tra invariant khi expected output không có sẵn.
-- **Migration phải có căn cứ:** không tự suy đoán khi chuyển đổi không tương đương.
-- **Adapter có thời hạn:** giữ consumer cũ trong compatibility window rồi loại bỏ có kiểm soát.
-- **Pin mọi dependency quan trọng:** compiler, runtime, plugin, schema, ruleset và external facts.
-- **Triển khai theo giai đoạn:** shadow, canary và rollout có quan sát.
-- **Không replay side effect:** decision replay cần tách tính toán khỏi hành động bên ngoài.
-- **Giữ provenance:** mỗi artifact và quyết định cần biết version thực tế đã dùng.
-- **Test backend thực tế:** query, database và protocol có thể khác semantics.
-- **Rollback phải xét dữ liệu:** quay code về version cũ không tự chuyển dữ liệu đã ghi.
-- **Theo dõi behavior sau rollout:** metric và trace cần gắn version để phát hiện drift.
+- **Treat behavior as contract:** syntax and type signatures alone do not define compatibility.
+- **Specify semantics explicitly:** define null, defaults, units, time, ordering, errors, and side effects.
+- **Distinguish compatibility types:** source, binary, schema, data, API, operational, and behavioral.
+- **Use a canonical IR when appropriate:** compare semantics after normalizing source.
+- **Produce semantic diffs:** explain behavioral shifts rather than showing only text diffs.
+- **Test both versions on identical inputs:** differential and regression tests expose divergences.
+- **Use property/metamorphic tests:** verify invariants when expected outputs are unavailable.
+- **Ground migrations in evidence:** never guess when conversions are non-equivalent.
+- **Time-box adapters:** support legacy consumers through compatibility windows, then remove cleanly.
+- **Pin every critical dependency:** compiler, runtime, plugins, schemas, rulesets, and external facts.
+- **Deploy in stages:** shadow, canary, and observed rollouts.
+- **Never replay side effects:** decision replay must separate computation from external actions.
+- **Preserve provenance:** every artifact and decision must record the exact versions used.
+- **Test real backends:** queries, databases, and protocols can differ semantically.
+- **Account for data in rollbacks:** reverting code does not revert already written data.
+- **Monitor behavior post-rollout:** tag metrics and traces with versions to catch drift.
 
-Tương thích ngữ nghĩa giúp một hệ thống DSL tiến hóa mà vẫn giữ được những cam kết mà source author, API consumer và runtime phụ thuộc. Khi contract hành vi được định nghĩa, thay đổi được phân loại bằng semantic diff, migration được kiểm chứng bằng differential và regression tests, version được pin và rollout được quan sát, hệ thống có thể thay đổi cú pháp, schema hoặc implementation mà vẫn kiểm soát được ý nghĩa của chương trình và dữ liệu qua nhiều thế hệ phiên bản.
+Semantic compatibility allows a DSL system to evolve while upholding the guarantees relied upon by source authors, API consumers, and runtimes. When behavioral contracts are defined, changes classified via semantic diffs, migrations verified through differential and regression tests, versions pinned, and rollouts observed, a system can evolve syntax, schemas, or implementations while maintaining control over program and data meaning across generations of versions.

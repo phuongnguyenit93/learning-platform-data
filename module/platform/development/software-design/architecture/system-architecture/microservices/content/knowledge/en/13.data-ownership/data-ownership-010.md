@@ -1,10 +1,10 @@
-# Những bước giảm dần cơ sở dữ liệu dùng chung trong hệ thống cũ
+# Incremental Steps to Phasing Out a Shared Database in Legacy Systems
 
-## 1. Bài toán: vì sao một database dùng chung cản trở microservices?
+## 1. Problem: why does a shared database hinder microservices?
 
-Nhiều hệ thống khởi đầu dưới dạng monolith hoặc một nhóm ứng dụng cùng truy cập cơ sở dữ liệu quan hệ. Theo thời gian, các nhóm tạo thêm service mới nhưng vẫn sử dụng cùng bảng, cùng schema hoặc cùng tài khoản database. Về mặt mạng, các ứng dụng đã tách tiến trình; về mặt dữ liệu và thay đổi, chúng vẫn phụ thuộc chặt chẽ.
+Many systems begin as a monolith or a cluster of apps sharing one relational database. Over time, teams spin up new services yet keep querying the same tables, schemas, or database accounts. On the network, processes are split; in data and change coupling, they remain tightly bound.
 
-Ví dụ:
+Example:
 
 ~~~text
                     LEGACY DATABASE
@@ -20,114 +20,114 @@ Ví dụ:
               Checkout   Inventory  Billing
               Service    Service    Service
                  \_________ | ______/
-                        SQL trực tiếp
+                         Direct SQL
 ~~~
 
-Khi cả Checkout, Inventory và Billing tự đọc/ghi các bảng trên, một thay đổi schema hoặc quy tắc nghiệp vụ có thể khiến nhiều service phải triển khai cùng lúc. Một service có thể cập nhật bảng của service khác mà không thông qua logic kiểm tra bất biến. Sự cố khóa bảng, connection pool hoặc migration cũng lan rộng hơn dự kiến.
+When Checkout, Inventory, and Billing all directly read and write those tables, a schema or business-rule change forces multiple services to deploy together. One service can mutate another service's table while bypassing invariant checks. Table locks, connection-pool exhaustion, or migration faults ripple far beyond expectations.
 
-**Mục tiêu không phải ngay lập tức tạo một database instance cho mỗi service.** Mục tiêu trước tiên là hình thành **quyền sở hữu dữ liệu và quyền ghi rõ ràng**:
+**The immediate goal is not spinning up a separate database instance per service.** The first goal is establishing **clear data ownership and write authority**:
 
-> Mỗi dữ liệu nghiệp vụ quan trọng phải có một thành phần chịu trách nhiệm cho cách thay đổi nó. Những thành phần khác truy cập qua hợp đồng được quản lý thay vì tự sửa bảng của chủ dữ liệu.
+> Every critical business dataset must have one component responsible for how it changes. Other components interact via governed contracts instead of mutating the owner's tables directly.
 
-Trong nhiều môi trường, giai đoạn đầu vẫn có thể dùng cùng database server nhưng tách schema, tài khoản, quyền và contract. Sau khi giảm phụ thuộc logic, mới có thể tách storage vật lý khi có đủ lợi ích về triển khai, mở rộng hoặc isolation.
+In many environments, early stages can stay on the same database server while isolating schemas, accounts, permissions, and contracts. Once logical coupling shrinks, physical storage separation follows when deployment, scaling, or isolation benefits justify it.
 
-Bài này hướng dẫn một lộ trình **tăng dần, có kiểm chứng và có thể dừng ở từng mốc**, phù hợp hệ thống cũ cần tiếp tục phục vụ người dùng trong suốt chuyển đổi.
+This lesson outlines an **incremental, verifiable, milestone-pausable roadmap** suited for legacy systems that must keep serving live users throughout the transition.
 
-## 2. Học xong bài này bạn cần làm được gì?
+## 2. Learning outcomes
 
-- Nhận diện các kiểu phụ thuộc dữ liệu trong legacy system và chọn thứ tự tháo gỡ.
-- Lập bản đồ bảng, cột, truy vấn, job, stored procedure, report và các ứng dụng đang sử dụng.
-- Phân biệt **database per service** về quyền sở hữu với yêu cầu “mỗi service một máy chủ database”.
-- Thiết kế lộ trình từ shared database sang **single writer**, đọc qua API/event hoặc read model riêng.
-- Chuyển đổi theo kỹ thuật **expand–migrate–contract**, backfill, CDC, transactional outbox và reconciliation.
-- Xử lý thay đổi schema tương thích, giao dịch xuyên service, out-of-order event và dữ liệu tạm thời chưa đồng bộ.
-- Thực hiện cutover, rollback và quan sát mà không mặc định dual write là an toàn.
-- Chuyển cross-service SQL joins, report và batch jobs sang kiến trúc dữ liệu phù hợp.
-- Đề xuất tiêu chí hoàn thành theo bằng chứng thay vì chỉ đếm số database tách ra.
+- Identify data dependency patterns in legacy systems and prioritize decoupling order.
+- Inventory tables, columns, queries, batch jobs, stored procedures, reports, and consuming applications.
+- Distinguish **Database per Service** ownership from "one database server per service."
+- Plan transitions from shared databases to **single writer** plus API/event/read-model access.
+- Execute migrations via **expand–migrate–contract**, backfills, CDC, transactional outbox, and reconciliation.
+- Handle compatible schema changes, cross-service transactions, out-of-order events, and temporary sync lag.
+- Execute cutovers, rollbacks, and observability without assuming dual-writes are safe.
+- Transition cross-service SQL joins, reports, and batch jobs to proper data architectures.
+- Define evidence-based completion criteria rather than merely counting separated databases.
 
-## 3. Hiểu đúng shared database và quyền sở hữu dữ liệu
+## 3. Understanding shared databases and data ownership
 
-### 3.1. Một số trạng thái thường gặp
+### 3.1. Common intermediate states
 
-| Trạng thái | Đặc điểm | Rủi ro nổi bật |
+| State | Characteristics | Key risks |
 |---|---|---|
-| **Shared database, shared tables** | Nhiều ứng dụng đọc/ghi cùng bảng | Bất biến bị vượt qua, migration ảnh hưởng rộng |
-| **Shared database, separate schemas** | Mỗi service có schema nhưng có thể còn query chéo | Coupling qua SQL và transaction |
-| **Single writer, shared readers** | Một chủ ghi; nhiều bên đọc trực tiếp | Các reader vẫn phụ thuộc schema nội bộ |
-| **Single owner, contract-based access** | Bên ngoài gọi API/event, không query bảng của chủ | Cần quản trị hợp đồng, availability và consistency |
-| **Independent persistence** | Chủ dữ liệu có storage, backup, migration và cấp quyền riêng | Cần đầu tư vận hành và tích hợp dữ liệu |
+| **Shared database, shared tables** | Multiple apps read/write the same tables | Invariants bypassed, broad migration impact |
+| **Shared database, separate schemas** | Services hold schemas, cross-queries may remain | SQL and transaction coupling |
+| **Single writer, shared readers** | One writer; others read tables directly | Readers stay coupled to internal schemas |
+| **Single owner, contract-based access** | External callers use APIs/events, zero table queries | Requires contract governance, availability, consistency design |
+| **Independent persistence** | Owner manages dedicated storage, backups, migrations, grants | Demands operational and integration investment |
 
-Đây không phải năm bước bắt buộc phải đi tuần tự với mọi bảng. Một bảng chỉ dùng bởi một module có thể tách trực tiếp. Một bảng có nhiều consumer hoặc giao dịch phức tạp cần nhiều pha hơn.
+These are not five mandatory sequential steps for every table. A table used by one module can split directly; a heavily shared table with complex transactions needs phased extraction.
 
-### 3.2. Database per service là nguyên tắc ownership
+### 3.2. Database per service is an ownership principle
 
-Trong kiến trúc microservices, database per service thường diễn đạt rằng **service sở hữu và kiểm soát dữ liệu của nó; không service khác được tự do truy cập storage nội bộ**.
+In microservices, Database per Service states that **a service owns and controls its data; other services cannot freely access its internal storage**.
 
-Điều này **không nhất thiết** có nghĩa:
+It does **not automatically** require:
 
-- Một server vật lý hoặc cluster database riêng cho mỗi service.
-- Mỗi entity JPA bắt buộc là một service.
-- Không được dùng cùng công nghệ database.
-- Cấm hoàn toàn replication hoặc dữ liệu dẫn xuất ở consumer.
-- Bỏ mọi SQL join trong phạm vi một service.
+- A dedicated physical server or cluster per service.
+- One microservice per JPA entity.
+- Different database engines per service.
+- Banning replication or consumer-owned derived data.
+- Eliminating SQL joins within a single service boundary.
 
-Có thể bắt đầu bằng schema riêng, role riêng và quyền truy cập được thực thi, miễn các đường truy cập ngoài ownership được quản lý. Tách vật lý là lựa chọn vận hành tiếp theo, không phải điều kiện tiên quyết để cải thiện ranh giới nghiệp vụ.
+You can start with separate schemas, roles, and enforced privileges as long as cross-ownership access paths are governed. Physical separation is a subsequent operational step, not a prerequisite to improve domain boundaries.
 
-### 3.3. Những phụ thuộc khó nhìn thấy
+### 3.3. Hidden dependencies
 
-Đừng chỉ nhìn repository chính. Một database dùng chung còn có thể bị truy cập bởi:
+Do not inspect only the main code repositories. A shared database may also be touched by:
 
-- Ứng dụng web cũ, batch worker, command-line tools.
-- Stored procedure, trigger và scheduled database job.
-- BI/reporting, ETL, dashboard, data export.
-- Admin scripts, data-fix, cron hoặc migration thủ công.
-- Third-party integration, CRM, ERP, ứng dụng nội bộ.
-- Process đồng bộ cache, Elasticsearch và search indexing.
-- Tài khoản database dùng chung bởi nhiều deployment.
-- Test fixtures và công cụ seed dữ liệu.
+- Legacy web apps, batch workers, CLI tools.
+- Stored procedures, triggers, and scheduled DB jobs.
+- BI/reporting, ETL, dashboards, data exports.
+- Admin scripts, data-fix utilities, cron jobs, manual migrations.
+- Third-party integrations, CRM, ERP, internal tools.
+- Cache syncers, Elasticsearch, search indexers.
+- Shared database accounts reused across deployments.
+- Test fixtures and seeding tools.
 
-Nếu bỏ sót, việc thay quyền có thể khiến một job chạy hằng tháng hỏng dù các request online đều ổn.
+Missing these means revoking privileges can break a monthly job even though online traffic stays green.
 
-## 4. Bắt đầu bằng bản đồ dữ liệu và các luồng truy cập
+## 4. Start by mapping data and access flows
 
-### 4.1. Lập inventory cho bảng và consumer
+### 4.1. Inventorying tables and consumers
 
-Ví dụ bảng khảo sát:
+Sample survey table:
 
-| Bảng | Đơn vị nghiệp vụ | Đang ghi bởi | Đang đọc bởi | Invariant quan trọng | Chủ đề xuất |
+| Table | Business concept | Written by | Read by | Key invariant | Proposed owner |
 |---|---|---|---|---|---|
-| customers | Customer | Legacy app, CRM sync | Checkout, Billing, Support | Trạng thái và định danh khách hợp lệ | Customer |
-| orders | Order | Checkout, batch import | Billing, Fulfillment, BI | Vòng đời đơn hàng hợp lệ | Checkout |
-| order_items | Order | Checkout | Catalog, BI | Tổng đơn khớp các dòng hàng | Checkout |
-| stock_balances | Inventory | Inventory, legacy batch | Checkout, ERP | Không giữ/bán vượt số lượng có thể cấp | Inventory |
-| payments | Payment | Payment, reconciliation job | Checkout, Billing, BI | Không thu một giao dịch hai lần | Payment |
+| `customers` | Customer | Legacy app, CRM sync | Checkout, Billing, Support | Valid customer status and identity | Customer |
+| `orders` | Order | Checkout, batch import | Billing, Fulfillment, BI | Valid order lifecycle | Checkout |
+| `order_items` | Order | Checkout | Catalog, BI | Order totals match line items | Checkout |
+| `stock_balances` | Inventory | Inventory, legacy batch | Checkout, ERP | No holds/sales beyond available supply | Inventory |
+| `payments` | Payment | Payment, reconciliation job | Checkout, Billing, BI | No double-charging one transaction | Payment |
 
-Mọi giá trị ở bảng là **tình huống minh họa**. Quyền sở hữu phải được xác minh với domain expert và hệ thống đang chạy.
+All rows above are **illustrative**. Actual ownership must be verified with domain experts and live production telemetry.
 
-Nên thêm vào bảng inventory:
+Also capture in the inventory:
 
-- Tên database/schema/table/column, dữ liệu nhạy cảm và độ lớn.
-- Consumer/service, **loại thao tác** (SELECT, INSERT, UPDATE, DELETE, DDL).
-- Query mẫu, tần suất, peak throughput, latency và transaction boundary.
-- Bảng được join cùng; foreign key, trigger, view, stored procedure phụ thuộc.
-- Quy trình deploy/backup/restore và người chịu trách nhiệm.
-- Dữ liệu gốc hay dữ liệu dẫn xuất; cách tái dựng nếu bị mất.
-- Mức ưu tiên nghiệp vụ và mức độ rủi ro khi thay đổi.
+- Database/schema/table/column names, data sensitivity, table size.
+- Consuming service and **operation type** (`SELECT`, `INSERT`, `UPDATE`, `DELETE`, `DDL`).
+- Query patterns, frequency, peak throughput, latency, transaction boundaries.
+- Joined tables; dependent foreign keys, triggers, views, stored procedures.
+- Deployment/backup/restore processes and accountable operators.
+- Source data vs. derived data; how it reconstructs if lost.
+- Business priority and change risk level.
 
-### 4.2. Tìm bằng chứng bằng nhiều nguồn
+### 4.2. Gather evidence from multiple sources
 
-Có thể kết hợp:
+Combine:
 
-1. **Source code/static search:** tìm table name, ORM mapping, raw SQL, repository và stored procedure.
-2. **Database audit/query logs:** biết tài khoản nào truy cập bảng nào, khi nào và thao tác gì.
-3. **Application traces:** kết nối query với HTTP request, job và business flow.
-4. **DB permissions:** xác định tài khoản có quyền quá rộng dù ít sử dụng.
-5. **CI/CD và migration history:** biết ai sửa schema và những thay đổi bắt buộc deploy phối hợp.
-6. **Trao đổi người vận hành/nghiệp vụ:** tìm report, script hoặc batch job không nằm trong repository chính.
+1. **Source code / static search:** table names, ORM mappings, raw SQL, repositories, stored procedures.
+2. **Database audit/query logs:** which accounts touch which tables, when, and how.
+3. **Application traces:** correlating SQL queries to HTTP requests, jobs, and business flows.
+4. **DB permissions:** identifying overly broad accounts even if rarely exercised.
+5. **CI/CD and migration history:** who alters schemas and which releases require lockstep deploys.
+6. **Interviews with ops/business teams:** uncovering reports, scripts, or batch jobs outside main repos.
 
-Không nên chỉ dựa vào log một ngày rồi kết luận “không ai sử dụng bảng này”. Cần xem chu kỳ cuối tháng/quý, xử lý thủ công, mùa cao điểm và các jobs chạy không thường xuyên.
+Never check one day of logs and declare "nobody uses this table." Cover month-end/quarter-end cycles, manual ops, peak seasons, and infrequent jobs.
 
-### 4.3. Sơ đồ đường phụ thuộc
+### 4.3. Dependency graph
 
 ~~~text
              +-------------------+
@@ -154,157 +154,157 @@ Không nên chỉ dựa vào log một ngày rồi kết luận “không ai s�
               Checkout   Fulfillment
 ~~~
 
-Những đường **ghi** cần được phân biệt với đường **đọc**. Một table có nhiều writer thường cần được ưu tiên giải quyết sớm vì nguy cơ phá bất biến cao hơn. Tuy nhiên, một đường đọc trực tiếp có traffic lớn cũng có thể là trở ngại lớn cho thay schema về sau.
+Distinguish **write** paths from **read** paths. Multi-writer tables usually take top priority because invariant corruption risk is highest. Yet heavy direct read paths can also block schema changes later.
 
-## 5. Xác định ranh giới nghiệp vụ, không tách theo tên bảng
+## 5. Define business boundaries, never split by table name
 
-Một bảng không nhất thiết tương ứng một service; nhiều bảng có thể cùng nằm trong một aggregate hoặc bounded context.
+One table does not have to map to one service; multiple tables frequently belong inside one aggregate or bounded context.
 
-Ví dụ:
+Examples:
 
-- **Order** và **OrderLine** có thể thuộc cùng bounded context Checkout.
-- **PaymentAttempt** và **Refund** có thể thuộc Payment.
-- **StockBalance** và **InventoryReservation** có thể phải cùng tham gia bảo vệ invariant Inventory.
-- **CustomerProfile** có thể khác **BillingAccount** dù cùng chứa một customerId.
+- **`Order`** and **`OrderLine`** belong together in Checkout.
+- **`PaymentAttempt`** and **`Refund`** belong to Payment.
+- **`StockBalance`** and **`InventoryReservation`** jointly protect Inventory invariants.
+- **`CustomerProfile`** differs from **`BillingAccount`** even when both reference `customerId`.
 
-Khi quyết định ownership, hỏi:
+When deciding ownership, ask:
 
-1. Ai chịu trách nhiệm nghiệp vụ cho dữ liệu này?
-2. Ai có quyền quyết định trạng thái hợp lệ và transition?
-3. Invariant nào phải được giữ atomic?
-4. Những thay đổi nào thường xảy ra cùng nhau?
-5. Ai có thể triển khai, kiểm thử, giám sát và khôi phục độc lập?
-6. Dữ liệu được phép lặp lại tại consumer dưới dạng read model không?
-7. Ai chịu trách nhiệm xác định nguồn sự thật khi các bản sao khác nhau?
+1. Who holds business accountability for this data?
+2. Who authorizes valid states and transitions?
+3. Which invariants must commit atomically?
+4. Which changes typically happen together?
+5. Who can deploy, test, monitor, and recover independently?
+6. May consumers hold read-model copies of this data?
+7. Who arbitrates source of truth if copies diverge?
 
-**Cùng database không chứng minh phải cùng bounded context.** Ngược lại, tách vật lý hai bảng cần cùng local transaction mà chưa có lý do nghiệp vụ rõ có thể gây phức tạp phân tán không đáng có.
+**Sharing a database does not prove shared bounded context.** Conversely, physically splitting two tables that need one local transaction without clear business justification adds needless distributed complexity.
 
-## 6. Ưu tiên giải quyết multi-writer trước
+## 6. Prioritize eliminating multi-writers first
 
-Một bảng do nhiều ứng dụng trực tiếp ghi tạo ra những câu hỏi khó:
+A table directly written by multiple apps raises hard questions:
 
-- Các ứng dụng có cùng thực thi validation và invariant không?
-- Có ai bỏ qua optimistic locking, trạng thái nghiệp vụ hay audit không?
-- Có trigger làm side effect ẩn?
-- Một writer có thể ghi đè dữ liệu mới bằng snapshot cũ?
-- Ai chịu trách nhiệm khi hai writer cập nhật cạnh tranh?
+- Do all apps enforce identical validation and invariants?
+- Is any writer bypassing optimistic locking, business states, or audits?
+- Do triggers cause hidden side effects?
+- Can one writer overwrite newer edits with stale snapshots?
+- Who owns resolving concurrent update races?
 
-**Single writer** nghĩa là một service hoặc một module được ủy quyền duy nhất kiểm soát **các thay đổi nghiệp vụ** của dữ liệu. Nó không loại trừ replica, backup, job vận hành được kiểm soát hoặc database internal processes.
+**Single writer** means one authorized service or module controls **business mutations** over that data. It does not exclude replicas, backups, governed ops jobs, or internal DB maintenance.
 
-Lộ trình chuyển:
+Transition flow:
 
 ~~~text
-Trước:
+Before:
   Checkout ---- UPDATE stock_balances ----+
   Legacy Job -- UPDATE stock_balances ----+--> Shared DB
   Inventory --- UPDATE stock_balances ----+
 
-Sau giai đoạn single writer:
+After single-writer phase:
   Checkout ---- ReserveInventory command --+
   Legacy Job -- ReconcileStock command ----+--> Inventory Service
   Inventory -------------------------------+--> stock_balances
 ~~~
 
-Điểm quan trọng là tất cả đường ghi đều đi qua cùng quy tắc domain, không phải chỉ đổi tên user database. Nếu legacy job thực sự làm inventory adjustment, cần operation riêng có audit, idempotency và phân quyền chứ không cho nó gọi API reserve giả mạo nghiệp vụ.
+Crucially, every write path passes through unified domain rules rather than merely renaming DB users. If the legacy job genuinely performs inventory adjustments, expose a dedicated audited, idempotent, authorized `Adjust`/`Reconcile` operation rather than faking reservation calls.
 
-### 6.1. Quy trình giảm writer
+### 6.1. Writer-reduction workflow
 
-1. Liệt kê mọi writer đang tồn tại, gồm batch/admin.
-2. Xác định invariant và bộ điều khiển trạng thái.
-3. Tạo API/command chính thức tại chủ dữ liệu.
-4. Chuyển từng writer cũ sang interface mới bằng feature flag hoặc adapter.
-5. Quan sát kết quả, lỗi và hiệu năng.
-6. Cắt quyền UPDATE/INSERT/DELETE không còn hợp lệ.
-7. Duy trì audit cho các thao tác sửa dữ liệu đặc biệt.
-8. Khi tất cả writer ngoài owner đã ngừng, xác minh không còn đường bypass.
+1. Catalog every active writer, including batch/admin scripts.
+2. Specify invariants and state controllers.
+3. Build official APIs/commands at the data owner.
+4. Shift each legacy writer onto the new interface via feature flags or adapters.
+5. Monitor results, errors, and performance.
+6. Revoke illegitimate `UPDATE`/`INSERT`/`DELETE` grants.
+7. Maintain auditing on special data-repair paths.
+8. Once all non-owner writers stop, verify zero bypass paths remain.
 
-Quyền database là **lớp thực thi ranh giới**. Nếu service khác vẫn có quyền UPDATE toàn bộ schema, một lần refactor trong tương lai có thể làm sống lại shared database coupling.
+Database permissions serve as the **boundary enforcement layer**. If another service keeps `UPDATE` rights across the whole schema, a future refactor can silently revive shared-database coupling.
 
-## 7. Lộ trình tổng thể nhiều pha, không cần “big bang”
+## 7. Multi-phase roadmap without a "big bang"
 
-Một kế hoạch khả thi:
+A practical plan:
 
-| Pha | Mục tiêu | Thay đổi chính | Điều kiện để sang bước tiếp |
+| Phase | Goal | Core changes | Exit criteria to advance |
 |---|---|---|---|
-| **0. Đo hiện trạng** | Biết ai đọc/ghi gì | Inventory query, quyền, transaction, schema | Đủ bản đồ consumer và bất biến quan trọng |
-| **1. Chặn coupling mới** | Không mở rộng shared DB | Quy tắc kiến trúc, review, cảnh báo truy cập chéo | Không có writer/read mới không đăng ký |
-| **2. Single writer** | Chỉ owner ghi dữ liệu | Command/API nội bộ, adapter legacy, revoke write | Invariant và luồng ghi hoạt động ổn định |
-| **3. Tách đường đọc** | Consumer không phụ thuộc schema nội bộ | Query API, event, read model, reporting pipeline | Có phương án giữ độ mới và đối soát |
-| **4. Tách storage logic** | Schema/role/migration do owner kiểm soát | Schema riêng, grants, migration ownership | Không còn cross-schema SQL bắt buộc |
-| **5. Di chuyển storage khi cần** | Independence vật lý | Backfill, CDC/outbox, shadow read/write cutover | Đối soát khớp và rollback có kế hoạch |
-| **6. Dọn legacy** | Loại bỏ bảng và quyền cũ | Contract, drop sau retention và evidence | Không còn consumer hợp lệ bị ảnh hưởng |
+| **0. Measure baseline** | Know who reads/writes what | Inventory queries, grants, txns, schemas | Consumer map and key invariants documented |
+| **1. Stop new coupling** | Halt shared-DB sprawl | Architecture rules, reviews, cross-access alerts | Zero unregistered new writers/readers |
+| **2. Single writer** | Owner-only mutations | Commands/APIs, legacy adapters, revoke writes | Invariants and write paths stable |
+| **3. Separate reads** | Uncouple consumers from schemas | Query APIs, events, read models, reporting pipelines | Freshness and reconciliation plans working |
+| **4. Logical isolation** | Owner controls schema/roles/migrations | Dedicated schemas, grants, migration ownership | Zero mandatory cross-schema SQL |
+| **5. Move storage if needed** | Physical independence | Backfills, CDC/outbox, shadow read/write cutover | Reconciliation passes and rollback ready |
+| **6. Clean up legacy** | Retire old tables and grants | Contract, drop post-retention with evidence | Zero valid consumers impacted |
 
-Các pha có thể xen kẽ theo từng domain. Hệ thống lớn nên chọn **một vertical slice nghiệp vụ** trước, tránh migrate mọi bảng đồng thời.
+Phases can overlap across domains. Large systems should pick **one vertical business slice** first instead of migrating all tables simultaneously.
 
-### Vì sao nên tách từng lát?
+### Why extract slice by slice?
 
-- Phạm vi blast radius nhỏ.
-- Có thể so sánh trước/sau trên một luồng thật.
-- Mỗi pha tạo một trạng thái trung gian hợp lệ.
-- Có cơ hội điều chỉnh contract trước khi nhiều consumer phụ thuộc.
-- Giữ khả năng rollback ở các mốc quan trọng.
-- Nhóm vận hành có thời gian học các failure mode mới.
+- Small blast radius.
+- Real before/after comparison on a live flow.
+- Each phase yields a valid intermediate state.
+- Opportunity to refine contracts before many consumers bind.
+- Preserves rollback safety at key milestones.
+- Gives operations time to learn new failure modes.
 
-## 8. Pha 0: đo baseline trước khi sửa
+## 8. Phase 0: measure a baseline before changing anything
 
-Trước khi chuyển quyền sở hữu, ghi lại số liệu hiện tại:
+Before shifting ownership, record current metrics:
 
-- API latency p50/p95/p99 của các luồng quan trọng.
-- Tỷ lệ lỗi, timeout, deadlock và transaction conflict.
-- Tần suất migration schema và số lần phải deploy nhiều ứng dụng cùng nhau.
-- Query load và connection pool theo consumer.
-- Thời gian khôi phục sau lỗi DB, backup/restore và RPO/RTO nếu có.
-- Số thao tác ghi bảng quan trọng theo từng writer.
-- Số bảng bị đọc/ghi chéo và số report phụ thuộc join trực tiếp.
-- Số bất biến có nguy cơ bị vi phạm do đường ghi không kiểm soát.
+- API p50/p95/p99 latency on critical paths.
+- Error, timeout, deadlock, and transaction-conflict rates.
+- Schema migration frequency and coordinated multi-app deploy counts.
+- Query load and connection-pool usage per consumer.
+- DB recovery durations, backup/restore speeds, RPO/RTO baselines.
+- Write volume per writer on critical tables.
+- Number of cross-read/written tables and reports using direct joins.
+- Invariants exposed to uncontrolled write paths.
 
-Mục tiêu không phải tối ưu một metric duy nhất. Tách dữ liệu có thể làm tăng network hop nhưng giảm change coupling, rủi ro schema và blast radius. Cần nêu guardrails để tránh hy sinh tính đúng đắn hoặc SLO.
+The objective is not optimizing a single metric. Separating data can add network hops while slashing change coupling, schema risk, and blast radius. Define guardrails to protect correctness and SLOs.
 
-**Ví dụ mục tiêu minh họa:** “Sau ba chu kỳ phát hành, không còn writer trực tiếp vào inventory ngoài Inventory Service; mọi event đồng bộ tồn kho đều có idempotency; p95 checkout không vượt SLO.” Không nên lấy các ngưỡng minh họa làm chuẩn chung.
+**Illustrative target:** "After three release cycles, zero direct writers to inventory remain outside Inventory Service; all stock-sync events are idempotent; checkout p95 stays within SLO." Never treat illustrative numbers as universal standards.
 
-## 9. Pha 1: ngăn tạo thêm phụ thuộc shared DB
+## 9. Phase 1: block new shared-DB dependencies
 
-Nếu nhóm đang chuyển đổi mà service mới tiếp tục SELECT/UPDATE trực tiếp bảng chung, khoản nợ kiến trúc tăng nhanh hơn tốc độ giảm.
+If teams keep adding direct `SELECT`/`UPDATE` queries on shared tables while migrating, architectural debt grows faster than you pay it down.
 
-Các biện pháp:
+Controls:
 
-1. Công bố **data ownership catalog**: bảng/schema nào do domain nào sở hữu.
-2. Quy định service mới không được dùng cùng broad-privilege DB user.
-3. Thêm kiểm tra review cho SQL chéo context.
-4. Đặt role riêng, giới hạn quyền theo nhu cầu thực tế.
-5. Quản lý migration bằng pipeline có owner, không cho service khác tùy ý đổi schema của owner.
-6. Giới hạn các ngoại lệ có thời hạn, người phê duyệt và kế hoạch loại bỏ.
-7. Theo dõi các query trực tiếp còn tồn tại như một **compatibility backlog**.
+1. Publish a **data ownership catalog**: which domain owns each table/schema.
+2. Ban new services from reusing broad-privilege DB accounts.
+3. Add PR/code review gates flagging cross-context SQL.
+4. Issue separate roles scoped strictly to actual needs.
+5. Put migrations under owner-controlled pipelines so no other service alters owner schemas.
+6. Bound exceptions with expiration dates, approvers, and removal plans.
+7. Track remaining direct queries in a **compatibility backlog**.
 
-Có thể giữ **legacy compatibility view** để giảm tác động, nhưng view không phải ranh giới service hoàn chỉnh nếu consumer vẫn phụ thuộc tên cột và semantics nội bộ. Hãy ghi rõ thời gian sống và người sở hữu view.
+**Legacy compatibility views** can cushion transitions, yet views do not form clean boundaries if consumers bind to internal column names and semantics. Attach explicit owners and sunset dates to any view.
 
-### 9.1. Quy tắc dependency qua database
+### 9.1. Database dependency rules
 
 ~~~text
-ĐƯỢC:
-  Checkout -> Orders data thuộc Checkout
-  Billing  -> API OrderSummary của Checkout
-  Analytics <- event hoặc read model được thiết kế
+ALLOWED:
+  Checkout -> Checkout-owned Orders data
+  Billing  -> Checkout's OrderSummary API
+  Analytics <- Designed events or read models
 
-CHỈ TẠM THỜI:
-  Billing -> read-only compatibility view của Orders,
-             có owner, tài liệu và thời hạn loại bỏ
+TEMPORARY ONLY:
+  Billing -> read-only Orders compatibility view,
+             with owner, docs, and sunset date
 
-KHÔNG ĐƯỢC VỀ LÂU DÀI:
+PROHIBITED LONG-TERM:
   Billing -> UPDATE orders.status
-  Checkout -> trực tiếp UPDATE inventory.quantity
+  Checkout -> directly UPDATE inventory.quantity
 ~~~
 
-Không phải mọi SELECT chéo bảng đều nguy hiểm như multi-writer, nhưng chúng vẫn làm contract rò rỉ qua schema.
+Cross-table `SELECT`s are less immediately destructive than multi-writers, yet still leak contracts through schemas.
 
-## 10. Pha 2: đưa đường ghi về chủ dữ liệu
+## 10. Phase 2: centralize write paths at the data owner
 
-Ví dụ hệ thống cũ dùng cùng bảng inventory.
+Example legacy shared `inventory` table.
 
-### 10.1. Trạng thái ban đầu
+### 10.1. Initial state
 
 ~~~sql
--- Ví dụ minh họa, KHÔNG phải schema production đầy đủ.
+-- Illustrative example, NOT a complete production schema.
 CREATE TABLE stock_balances (
     sku TEXT PRIMARY KEY,
     available_quantity INTEGER NOT NULL,
@@ -312,24 +312,24 @@ CREATE TABLE stock_balances (
 );
 ~~~
 
-Checkout kiểm tra rồi tự trừ:
+Checkout reads and deducts directly:
 
 ~~~sql
 SELECT available_quantity
 FROM stock_balances
 WHERE sku = 'SKU-42';
 
--- Sau nhiều bước xử lý khác...
+-- After several other steps...
 UPDATE stock_balances
 SET available_quantity = available_quantity - 2
 WHERE sku = 'SKU-42';
 ~~~
 
-Nếu hai request đồng thời đọc cùng quantity hoặc một ứng dụng bỏ qua invariant, có thể ghi thiếu an toàn. Thêm API không tự sửa race condition; **owner phải triển khai atomic invariant**.
+Two concurrent requests reading the same quantity, or one app bypassing invariants, can oversell. Merely putting an API in front does not cure races; **the owner must enforce atomic invariants**.
 
-### 10.2. Thiết kế command cho Inventory
+### 10.2. Designing Inventory commands
 
-Hợp đồng tối thiểu:
+Minimal contract:
 
 ~~~http
 POST /internal/v1/reservations
@@ -344,21 +344,21 @@ Content-Type: application/json
 }
 ~~~
 
-Inventory chịu trách nhiệm:
+Inventory is responsible for:
 
-- Xác thực caller và quyền thao tác.
-- Kiểm tra SKU và quy tắc số lượng.
-- Bảo vệ invariant tồn kho.
-- Tạo reservation bền vững với định danh ổn định.
-- Lưu idempotency key để tránh reserve lặp khi retry.
-- Trả mã lỗi nghiệp vụ như STOCK_NOT_AVAILABLE.
-- Công bố trạng thái, expiry/confirm/release theo contract.
+- Authenticating callers and authorizing operations.
+- Validating SKUs and quantity rules.
+- Protecting stock invariants.
+- Persisting reservations with stable identifiers.
+- Recording idempotency keys against duplicate retries.
+- Returning business errors like `STOCK_NOT_AVAILABLE`.
+- Publishing status and expiry/confirm/release semantics per contract.
 
-Checkout **không** cập nhật bảng stock_balances nữa, dù vẫn có thể lưu orderId và bản sao thông tin cần hiển thị.
+Checkout **stops** updating `stock_balances`, though it keeps `orderId` and display snapshots.
 
-### 10.3. Atomic update trong database owner
+### 10.3. Atomic updates inside the owner database
 
-Ví dụ PostgreSQL minh họa:
+Illustrative PostgreSQL example:
 
 ~~~sql
 UPDATE stock_balances
@@ -368,13 +368,13 @@ WHERE sku = :sku
   AND available_quantity >= :quantity;
 ~~~
 
-Chỉ khi số hàng được cập nhật bằng 1 mới được tiếp tục tạo reservation trong transaction thích hợp. Phải thiết kế **tổng lượng còn có thể bán, reservation đã giữ, release và expiration** thành một mô hình nhất quán; câu UPDATE trên chỉ minh họa một phần invariant.
+Proceed to insert the reservation inside the local transaction only if `updated_rows = 1`. Model **sellable stock, active holds, releases, and expirations** coherently; this `UPDATE` illustrates just one part of the invariant.
 
-Nếu reservation được tạo cùng thao tác giảm tồn kho, ghi reservation và cập nhật balance trong **cùng local transaction** để tránh giảm tồn nhưng không có reservation hoặc ngược lại. Idempotency record cũng phải nằm trong ranh giới transaction phù hợp.
+When stock deduction and reservation creation belong together, commit both—along with idempotency records—inside the **same local transaction** to prevent stock deductions lacking reservations or vice versa.
 
-### 10.4. Không biến API thành SQL từ xa
+### 10.4. Never turn APIs into remote SQL
 
-Một API như:
+An API like:
 
 ~~~http
 POST /inventory/sql
@@ -383,31 +383,31 @@ POST /inventory/sql
 }
 ~~~
 
-không phải tách ownership. Nó chỉ chuyển quyền sửa bảng qua mạng. API cần thể hiện **hành vi nghiệp vụ** (Reserve, Release, Adjust, Reconcile), không phải các thao tác CRUD tùy ý trên schema nội bộ.
+is not ownership separation—it simply tunnels table mutations over HTTP. APIs must express **business behaviors** (`Reserve`, `Release`, `Adjust`, `Reconcile`), not arbitrary CRUD on internal schemas.
 
-## 11. Pha 3: thay đường đọc trực tiếp bằng hợp đồng
+## 11. Phase 3: replace direct reads with contracts
 
-Một số consumer không cần tất cả cột của bảng owner. Có ba phương án phổ biến.
+Consumers rarely need every column of an owner's table. Three common patterns:
 
-### 11.1. Đồng bộ qua Query API
+### 11.1. Synchronous Query APIs
 
 ~~~text
 Billing ---> Checkout API: GET /orders/{id}/summary
 ~~~
 
-Phù hợp khi consumer cần dữ liệu mới, lưu lượng vừa phải và phụ thuộc availability/latency được chấp nhận.
+Fits when consumers need fresh data, traffic is moderate, and synchronous availability/latency coupling is acceptable.
 
-Cần công bố:
+Specify:
 
-- Input, output, pagination/filter.
-- Authentication và authorization theo tenant.
-- Rate limit, timeout, caching, retry.
-- Độ mới của dữ liệu và error semantics.
-- Phiên bản contract và backward compatibility.
+- Inputs, outputs, pagination/filtering.
+- Tenant-aware authentication and authorization.
+- Rate limits, timeouts, caching, retries.
+- Data freshness and error semantics.
+- Contract versions and backward compatibility.
 
-**Tránh “chatty API”:** thay một SQL JOIN bằng 300 request nhỏ để lấy từng item có thể gây latency cao và quá tải. Thiết kế operation theo **use case** hoặc batch query thay vì chỉ mô phỏng SELECT row-by-row.
+**Avoid "chatty APIs":** replacing one SQL `JOIN` with 300 small per-item requests spikes latency and load. Design operations around **use cases** or batch queries rather than mimicking row-by-row `SELECT`s.
 
-### 11.2. Dữ liệu dẫn xuất qua event
+### 11.2. Event-driven derived data
 
 ~~~text
 Checkout DB
@@ -422,41 +422,41 @@ OrderCreated / OrderUpdated
      +----> Analytics
 ~~~
 
-Consumer tự giữ bản sao dữ liệu **cần dùng**, do đó giảm gọi API đồng bộ. Đổi lại, cần thiết kế:
+Consumers keep copies of **required fields**, eliminating synchronous calls. In return, design:
 
-- Event identity/version và schema.
-- Delivery ít nhất một lần, duplicate và ordering.
-- Backfill/snapshot ban đầu.
-- Lag và consistency window.
-- Cách xử lý xóa dữ liệu, sửa sai và replay.
-- Cách tránh chia sẻ dữ liệu nhạy cảm không cần thiết.
+- Event identities/versions and schemas.
+- At-least-once delivery, deduplication, ordering.
+- Initial backfills/snapshots.
+- Lag bounds and consistency windows.
+- Deletion, correction, and replay handling.
+- Omission of unnecessary sensitive fields.
 
-**Bản sao do consumer sở hữu không trở thành source of truth.** Nếu Payment hiển thị order amount được sao chép, Checkout vẫn sở hữu định nghĩa amount theo quy tắc Order; Payment chỉ dùng snapshot hợp lệ theo hợp đồng đã thỏa thuận.
+**Consumer copies never become the source of truth.** If Payment displays a copied order amount, Checkout still owns order amount definitions; Payment relies solely on contracted snapshots.
 
-### 11.3. Read model / CQRS / reporting store
+### 11.3. Read models / CQRS / reporting stores
 
-Những truy vấn tổng hợp nhiều context thường phù hợp với:
+Multi-context aggregations typically suit:
 
-- Read model xây riêng cho màn hình hoặc workflow.
-- Search index/analytics warehouse.
-- Materialized projection được cập nhật từ event.
-- Data pipeline CDC/ETL có contract được quản lý.
+- Read models built for specific screens or workflows.
+- Search indexes or analytical warehouses.
+- Materialized projections updated from events.
+- Governed CDC/ETL pipelines with explicit contracts.
 
-Nếu cần report join trên Customer, Order, Payment, có thể tạo **data product/reporting mart** thay vì cho BI chạy join trực tiếp trên các database giao dịch của service. Với dữ liệu tài chính, báo cáo cần quy tắc đối soát và mốc chốt dữ liệu rõ ràng.
+Reports joining Customer, Order, and Payment can use a **data product/reporting mart** rather than letting BI run joins across operational service databases. Financial reports need explicit reconciliation rules and cutoffs.
 
-### 11.4. Chọn phương án đọc
+### 11.4. Choosing a read strategy
 
-| Nhu cầu | Phương án thường phù hợp | Đánh đổi |
+| Need | Suitable option | Trade-offs |
 |---|---|---|
-| Kiểm tra trạng thái có thẩm quyền trước quyết định nghiệp vụ | Query API owner | Dependency đồng bộ, latency |
-| Màn hình đọc nhiều, chấp nhận trễ vài giây | Local read model | Eventual consistency, backfill |
-| Tìm kiếm phức tạp | Search projection | Đồng bộ index, lag/rebuild |
-| Báo cáo lịch sử và join nhiều miền | Warehouse/data mart | Độ trễ pipeline, quản trị dữ liệu |
-| Truy vấn kỹ thuật cũ đang cần thay gấp | Compatibility view tạm | Chưa loại được schema coupling |
+| Checking authoritative status before a business decision | Owner Query API | Synchronous dependency, latency |
+| Read-heavy UI tolerating seconds of lag | Local read model | Eventual consistency, backfills |
+| Complex searching | Search projection | Index sync, lag/rebuilds |
+| Historical reporting and multi-domain joins | Warehouse/data mart | Pipeline lag, data governance |
+| Urgent legacy query replacement | Temporary compatibility view | Preserves schema coupling |
 
-## 12. Pha 4: tách schema và quyền database
+## 12. Phase 4: separate schemas and database privileges
 
-Một giai đoạn trung gian tốt có thể là **cùng PostgreSQL cluster, schema khác nhau**:
+A strong intermediate milestone uses **one PostgreSQL cluster with separate schemas**:
 
 ~~~text
 PostgreSQL instance
@@ -474,16 +474,16 @@ PostgreSQL instance
         refunds
 ~~~
 
-Mỗi service:
+Each service gets:
 
-- Có database role riêng.
-- Có quyền SELECT/INSERT/UPDATE/DELETE trong schema được sở hữu theo nhu cầu.
-- Không có quyền DML trên schema service khác, trừ ngoại lệ tạm thời được ghi nhận.
-- Có migration pipeline/owner duy nhất cho schema của mình.
-- Có quản lý secret và audit riêng.
-- Có backup/restore phù hợp với yêu cầu dữ liệu.
+- Its own database role.
+- `SELECT`/`INSERT`/`UPDATE`/`DELETE` privileges scoped strictly to its own schema as needed.
+- Zero DML rights on other schemas, barring documented temporary exceptions.
+- A single owner migration pipeline for its schema.
+- Isolated secrets and audits.
+- Backups/restores tailored to data requirements.
 
-Ví dụ SQL minh họa tư duy phân quyền PostgreSQL:
+Illustrative PostgreSQL privilege setup:
 
 ~~~sql
 CREATE ROLE checkout_app LOGIN PASSWORD '<managed-secret>';
@@ -499,82 +499,82 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 ON ALL TABLES IN SCHEMA inventory_schema
 TO inventory_app;
 
--- Khi đã chuyển hết consumer:
+-- Once all consumers have migrated:
 REVOKE ALL ON ALL TABLES IN SCHEMA inventory_schema
 FROM checkout_app;
 ~~~
 
-Lưu ý:
+Notes:
 
-- Đây không phải script đầy đủ để triển khai production: còn quyền CONNECT, schema owner, sequence, default privileges, extension, kế thừa role, trigger/function và migration credentials.
-- Không nên hardcode password thật; dùng secret manager phù hợp.
-- Quyền của role có thể đến từ membership hoặc quyền database khác, cần rà soát trước khi tuyên bố isolation.
-- Không thu hồi một quyền bất ngờ trước khi biết tất cả đường truy cập. Dùng quan sát và kế hoạch cutover.
-- Nếu service chạy chung database server, lỗi server hoặc resource contention vẫn có blast radius chung.
+- This is not a complete production script: also address `CONNECT`, schema owners, sequences, default privileges, extensions, role inheritance, triggers/functions, and migration credentials.
+- Never hardcode real passwords; use a secret manager.
+- Effective permissions can arrive via role memberships or database grants; audit thoroughly before declaring isolation.
+- Never revoke privileges abruptly without mapping every consumer; rely on telemetry and cutover plans.
+- Services sharing one DB server still share failure and resource blast radius.
 
-## 13. Pha 5: chuyển dữ liệu sang storage riêng khi thật sự cần
+## 13. Phase 5: migrate storage only when genuinely beneficial
 
-Sau khi single ownership và contract đã ổn định, chuyển một bounded context sang database riêng dễ hơn vì không còn nhiều writer ngoài chủ dữ liệu.
+Once single ownership and contracts stabilize, moving a bounded context into a dedicated database is far easier because no external writers remain.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước migration:
+Before migration:
   Inventory Service ---> shared_db.inventory_schema
 
-Sau migration:
+After migration:
   Inventory Service ---> inventory_db
 
-Consumer khác ---> Inventory API / events
+Other consumers ---> Inventory API / events
 ~~~
 
-### 13.1. Quy trình expand – migrate – contract
+### 13.1. Expand – migrate – contract
 
-**Expand:** thêm schema mới, endpoint/adapter, event format và khả năng đồng bộ mà không phá đường cũ.
+**Expand:** provision new schemas, endpoints/adapters, event formats, and sync pipelines without breaking old paths.
 
-**Migrate:** backfill dữ liệu, tiếp nhận thay đổi phát sinh sau snapshot, đối chiếu, chuyển dần đọc/ghi.
+**Migrate:** backfill data, stream post-snapshot changes, reconcile, and shift reads/writes incrementally.
 
-**Contract:** bỏ code, quyền và bảng cũ khi không còn consumer và rollback không phụ thuộc vào chúng.
+**Contract:** drop old code, grants, and tables once zero consumers or rollback paths rely on them.
 
 ~~~text
 Expand
-  +-- tạo database/table mới
-  +-- bổ sung cách xuất thay đổi
-  +-- giữ đường cũ hoạt động
+  +-- create new database/tables
+  +-- add change-streaming path
+  +-- keep old path running
 
 Migrate
   +-- snapshot + backfill
-  +-- CDC/outbox đồng bộ delta
+  +-- CDC/outbox syncs deltas
   +-- shadow compare
-  +-- chuyển read/write có kiểm soát
+  +-- controlled read/write cutover
 
 Contract
-  +-- gỡ truy cập direct SQL cũ
-  +-- ngừng sync dư thừa
-  +-- xóa schema/bảng cũ theo lịch và chính sách
+  +-- remove legacy direct SQL access
+  +-- stop redundant sync
+  +-- drop old schemas/tables per schedule and policy
 ~~~
 
-Không xóa source quá sớm. Sau cutover vẫn cần khoảng thời gian xác minh, khả năng phục hồi và chính sách lưu trữ hợp lệ.
+Never delete source data prematurely. Retain verification periods, recovery options, and retention compliance post-cutover.
 
-### 13.2. Khái niệm snapshot và delta
+### 13.2. Snapshots and deltas
 
-Một phương án phổ biến:
+Common sequence:
 
-1. Chọn mốc nhất quán từ source database.
-2. Copy snapshot dữ liệu thuộc owner sang target.
-3. Theo dõi các thay đổi phát sinh sau mốc bằng CDC hoặc outbox/change log phù hợp.
-4. Áp các delta theo thứ tự và idempotency cần thiết.
-5. Xác minh số record, key, version, checksum và invariant.
-6. Chỉ chuyển traffic khi lag đủ thấp và target đáp ứng điều kiện consistency đã đặt.
+1. Establish a consistent point in time on the source DB.
+2. Copy owned snapshot data to the target.
+3. Capture subsequent mutations via CDC or outbox/change logs from that exact point.
+4. Apply deltas in proper order and idempotently.
+5. Verify record counts, keys, versions, checksums, and invariants.
+6. Shift traffic only when lag is minimal and consistency thresholds pass.
 
-**Khó khăn lớn:** không được có “khoảng trống” giữa mốc snapshot và lúc bắt đầu nhận delta. Phải xác định rõ transaction/LSN/offset hoặc cơ chế watermark nhất quán theo công nghệ đang dùng. Lấy snapshot thường rồi bật CDC sau vài phút có thể bỏ sót dữ liệu.
+**Critical pitfall:** leave zero gap between snapshot point and delta start. Anchor explicitly on transaction IDs/LSNs/offsets or consistent watermarks supported by the stack. Taking a loose snapshot and starting CDC minutes later drops mutations.
 
-### 13.3. Backfill theo lô
+### 13.3. Batched backfills
 
-Nếu bảng lớn, nên đọc theo **khóa ổn định** hoặc chiến lược phân trang bền vững:
+On large tables, iterate via **stable keys** or durable keyset pagination:
 
 ~~~sql
--- Ví dụ keyset pagination trên ID được index.
+-- Example keyset pagination on indexed ID.
 SELECT id, sku, available_quantity, version
 FROM inventory_schema.stock_balances
 WHERE id > :last_id
@@ -582,7 +582,7 @@ ORDER BY id
 LIMIT :batch_size;
 ~~~
 
-Ghi target bằng upsert có version guard:
+Write to target with version-guarded upserts:
 
 ~~~sql
 INSERT INTO stock_balances (id, sku, available_quantity, version)
@@ -595,22 +595,22 @@ DO UPDATE SET
 WHERE stock_balances.version < EXCLUDED.version;
 ~~~
 
-Mã SQL là **minh họa**, cần điều chỉnh để tránh ghi đè trạng thái mới hơn bằng snapshot cũ và xử lý delete/tombstone đúng. Với bảng liên tục có insert/update/delete, chỉ dùng keyset backfill không đủ để bắt mọi thay đổi; phải kết hợp change capture và kiểm tra mốc.
+Illustrative SQL must be adapted to avoid older snapshots overwriting newer writes and to handle deletes/tombstones cleanly. On tables undergoing continuous inserts, updates, and deletes, keyset backfills alone miss concurrent changes unless paired with change capture and cutoffs.
 
-### 13.4. Xử lý xóa
+### 13.4. Handling deletions
 
-Một lỗi thường gặp là chỉ đồng bộ INSERT và UPDATE, rồi target còn record đã bị xóa trong source. Cần chiến lược rõ:
+A common mistake is syncing only `INSERT`s and `UPDATE`s, leaving deleted source rows lingering in the target. Design explicitly for:
 
-- Hard delete với change event/tombstone.
-- Soft delete có trạng thái và thời điểm hiệu lực.
-- Chống hồi sinh dữ liệu khi replay event cũ.
-- Cân nhắc nghĩa vụ xóa dữ liệu cá nhân cả ở archive, backup, read model và search index.
+- Hard deletes emitting change events/tombstones.
+- Soft deletes carrying statuses and effective timestamps.
+- Preventing replayed old events from resurrecting deleted rows.
+- Propagating personal-data erasures to archives, backups, read models, and search indexes.
 
-Không thể tuyên bố hai database tương đương nếu chỉ so tổng số hàng mà bỏ qua bản ghi đã xóa hoặc trạng thái có hiệu lực.
+Matching row counts never proves equivalence if deletions or statuses diverge.
 
-## 14. Vì sao dual write trực tiếp nguy hiểm?
+## 14. Why is direct dual-write dangerous?
 
-Một cách làm dễ nghĩ đến:
+A tempting shortcut:
 
 ~~~text
 Inventory Service
@@ -620,16 +620,16 @@ Inventory Service
       +--> UPDATE inventory_db.stock_balances
 ~~~
 
-Hai thao tác thường **không nằm trong một local transaction**. Nếu ghi source thành công nhưng ghi target timeout, dữ liệu phân kỳ. Nếu retry cả hai, source có thể bị tác động lần nữa. Nếu một transaction rollback nhưng message/event đã phát, consumer có thể nhận trạng thái không bao giờ commit.
+Two separate databases rarely share one local transaction. If source commits and target times out, databases diverge. Retrying both mutates the source twice. If one rolls back after an event emits, consumers act on phantom state.
 
-Tránh giả định “gọi hai database lần lượt là đồng bộ an toàn”. Những lựa chọn tốt hơn, tùy yêu cầu:
+Never assume "writing two DBs sequentially is safely synchronized." Better patterns depending on requirements:
 
-1. **Single writer + CDC:** nguồn cũ vẫn là chủ trong giai đoạn chuyển, hệ thống mới đồng bộ từ changelog.
-2. **Transactional outbox:** ghi trạng thái và outbox event trong một transaction, relay event đến hệ thống khác; consumer idempotent.
-3. **Migration adapter có reconciliation:** nếu không thể tránh ghi hai nơi tạm thời, cần định nghĩa nguồn sự thật, conflict resolution, retry và audit rõ.
-4. **Cutover một chiều:** khi target trở thành authoritative, ngừng writer vào source thay vì duy trì song song vô hạn.
+1. **Single writer + CDC:** legacy source stays authoritative during transition while the new DB syncs from changelogs.
+2. **Transactional outbox:** state and outbox commit together locally; relays update targets via idempotent consumers.
+3. **Reconciled migration adapter:** if brief dual-writes cannot be avoided, explicitly define source of truth, conflict rules, retries, and audits.
+4. **One-way cutover:** once target becomes authoritative, fence/stop legacy writers instead of running indefinite dual writes.
 
-Cần phân biệt **dual read để so sánh** (không tác động) với **dual write để cập nhật** (có nguy cơ phân kỳ). Một thời kỳ shadow read thường an toàn hơn nhưng vẫn phải bảo vệ PII và tải database.
+Distinguish **dual reads for comparison** (read-only) from **dual writes for mutation** (divergence risk). Shadow reads are generally safer while still requiring PII and load protection.
 
 ### 14.1. Transactional outbox
 
@@ -649,74 +649,74 @@ Outbox publisher
        Upsert target
 ~~~
 
-Outbox giảm rủi ro “data commit rồi event không được ghi nhận”, nhưng publisher vẫn có thể phát trùng. Consumer phải dùng eventId, aggregateId/version hoặc business key để đảm bảo hiệu ứng idempotent. Outbox không tự đảm bảo eventual-consistency lag luôn dưới một ngưỡng nếu broker/publisher chậm.
+Outbox reduces "commit succeeded without publishing" failures, yet publishers can still send duplicates. Consumers must use `eventId`, `aggregateId`/version, or business keys idempotently. Outbox does not bound eventual-consistency lag if brokers/relays slow down.
 
 ### 14.2. Change Data Capture (CDC)
 
-CDC có thể lấy thay đổi từ database log để cấp dữ liệu cho pipeline migration hoặc read model. Ưu điểm: không cần sửa từng writer cũ ngay để phát event. Đánh đổi:
+CDC tails database logs to feed migration pipelines or read models without altering every legacy writer immediately. Trade-offs:
 
-- Schema vật lý vẫn có thể rò rỉ ra consumer nếu phát raw table changes trực tiếp.
-- Không phải row change nào cũng thể hiện đúng ý nghĩa nghiệp vụ.
-- Phải xử lý snapshot, ordering, delete, schema evolution và lag.
-- Cần bảo vệ connector/replication slot/log retention và khả năng recovery.
-- Có thể tạo thêm tải và quyền truy cập dữ liệu nhạy cảm.
+- Physical schemas leak if raw table events broadcast directly.
+- Not every row change maps cleanly to business meaning.
+- Requires managing snapshots, ordering, deletes, schema evolution, and lag.
+- Must protect connectors, replication slots, log retention, and recovery.
+- Adds DB load and exposes sensitive data paths.
 
-CDC rất hữu ích làm **cầu chuyển đổi**, nhưng không nhất thiết là hợp đồng event nghiệp vụ lâu dài. Có thể bổ sung layer biến đổi sang event có ngữ nghĩa ổn định.
+CDC makes an effective **migration bridge**, yet rarely serves as an ideal permanent business event contract. Add a translation layer emitting stable semantic events.
 
-## 15. Tách đọc trước hay tách ghi trước?
+## 15. Separate reads first or writes first?
 
-Không có một thứ tự đúng cho mọi domain.
+No single sequence fits every domain.
 
-### 15.1. Thường ưu tiên single writer
+### 15.1. Usually prioritize single writer
 
-Nếu nhiều hệ thống cùng UPDATE một bảng quan trọng, hãy ưu tiên gom quyền ghi và bất biến về một chủ. Điều này giảm rủi ro dữ liệu và tạo nền tảng để tách storage sau.
+When multiple apps `UPDATE` a critical table, centralizing writes and invariants under one owner cuts data-corruption risk and lays groundwork for future storage separation.
 
-### 15.2. Đôi khi tách đọc trước dễ hơn
+### 15.2. Sometimes separating reads first is easier
 
-Ví dụ, báo cáo chạy SELECT rất nặng trên transaction database. Di chuyển reporting sang read replica/warehouse có thể giảm tải nhanh, ít đụng tới luồng giao dịch. Nhưng phải ghi nhận rằng **schema coupling có thể còn** nếu báo cáo vẫn trực tiếp hiểu bảng nội bộ.
+When heavy reporting `SELECT`s choke transactional databases, routing reporting to a read replica/warehouse yields immediate relief without touching write flows. Acknowledge that **schema coupling persists** while reports still know internal table layouts.
 
-### 15.3. Chọn theo ma trận
+### 15.3. Selection matrix
 
-| Tình huống | Bước đầu nên cân nhắc | Lý do |
+| Situation | Recommended first step | Rationale |
 |---|---|---|
-| Nhiều writer cùng bảng tiền/tồn kho | Chuyển sang single writer | Bảo vệ invariant |
-| Reporting gây chậm database giao dịch | Tách read/reporting pipeline | Giảm contention |
-| Một bounded context đã độc lập, bảng ít liên kết | Tách schema và role | Chi phí thấp, ích lợi rõ |
-| Consumer query chéo nhiều bảng | Tạo API/read model theo use case | Giảm phụ thuộc schema |
-| Hệ thống có nhiều stored procedure xuyên miền | Xác định trách nhiệm và transaction trước | Không thể tách cơ học theo tên bảng |
-| Cần scale/restore dữ liệu riêng | Tách storage sau khi contract ổn định | Tránh migration nhiều writer |
-| Legacy không thể sửa ngay | Compatibility adapter/view tạm | Chuyển đổi từng bước |
+| Multiple writers on money/stock tables | Consolidate to single writer | Protect invariants |
+| Reporting slowing transactional DB | Separate read/reporting pipelines | Relieve contention |
+| Bounded context already clean, few links | Separate schemas and roles | Low cost, clear gain |
+| Consumers joining across many tables | Build use-case APIs/read models | Reduce schema coupling |
+| Cross-domain stored procedures | Untangle responsibilities and txns first | Cannot split mechanically by table name |
+| Need isolated storage scale/restores | Split storage after contracts stabilize | Avoid migrating multi-writer tables |
+| Legacy cannot change immediately | Temporary compatibility adapters/views | Enable gradual decoupling |
 
-**Ưu tiên theo rủi ro và khả năng kiểm chứng**, không theo số lượng bảng dễ tách để báo cáo tiến độ đẹp.
+**Prioritize by risk and verifiability**, not by picking easy tables just to inflate progress metrics.
 
-## 16. Giao dịch xuyên service sau khi tách dữ liệu
+## 16. Cross-service transactions after splitting data
 
-Shared database trước đây có thể dùng một SQL transaction để cập nhật Order, Inventory và Payment. Khi mỗi domain có database riêng, một transaction ACID duy nhất không còn là giả định an toàn.
+Shared databases previously updated Order, Inventory, and Payment in one SQL transaction. Once domains own separate databases, one ACID transaction is no longer viable.
 
-Ví dụ:
+Example:
 
 ~~~text
-Trước:
+Before:
 BEGIN;
   INSERT orders;
   UPDATE inventory;
   INSERT payment_record;
 COMMIT;
 
-Sau:
-  Checkout -> tạo Order = PENDING
-  Checkout -> gửi command giữ tồn
-  Inventory -> tạo Reservation
-  Checkout -> yêu cầu PaymentAuthorization
-  Payment -> ghi kết quả
-  Checkout -> xác nhận Order hoặc bù trừ
+After:
+  Checkout -> create Order = PENDING
+  Checkout -> send reserve-stock command
+  Inventory -> create Reservation
+  Checkout -> request PaymentAuthorization
+  Payment -> record outcome
+  Checkout -> confirm Order or compensate
 ~~~
 
-Phải thiết kế **workflow và consistency**, không chỉ thay connection string.
+You must design **workflows and consistency**, not merely swap connection strings.
 
-### 16.1. Saga và trạng thái trung gian
+### 16.1. Sagas and intermediate states
 
-Một phương án minh họa:
+Illustrative flow:
 
 ~~~text
 Order(PENDING)
@@ -735,59 +735,59 @@ ConfirmOrder
 Order(CONFIRMED)
 ~~~
 
-Các bước có thể đồng bộ hoặc bất đồng bộ tùy yêu cầu. Cần định nghĩa:
+Steps may be synchronous or asynchronous. Define:
 
-- Ai là **orchestrator** hoặc có cơ chế choreography?
-- Idempotency key cho từng command và callback?
-- Làm gì nếu request timeout nhưng operation thực tế đã thành công?
-- Compensation nào hợp lệ và compensation nào không đảo ngược được?
-- Khi nào Order ở PENDING quá lâu cần đối soát?
-- Event có thể đến trùng/out-of-order thì xử lý ra sao?
-- Có deadline tổng thể nhưng workflow tiếp tục nền sau khi API trả 202 không?
+- Who acts as **orchestrator**, or how choreography works?
+- Idempotency keys per command and callback?
+- What happens when requests time out despite succeeding remotely?
+- Which compensations are valid and which effects are irreversible?
+- After how long do stuck `PENDING` orders trigger reconciliation?
+- How are duplicate or out-of-order events handled?
+- What deadlines govern workflows continuing asynchronously after `202 Accepted`?
 
-**Saga không thay thế transaction nội bộ.** Mỗi service vẫn phải bảo vệ invariant local trong một transaction phù hợp. Không gọi bù trừ một cách máy móc khi không biết kết quả bước trước.
+**Sagas do not replace local transactions.** Every service still guards local invariants inside local transactions. Never blindly trigger compensations when the prior step's outcome is unknown.
 
-### 16.2. Không “join giao dịch” bằng distributed lock tùy tiện
+### 16.2. Do not fake transactions with arbitrary distributed locks
 
-Phân tán database có thể khiến nhóm muốn tạo một distributed lock toàn cục để mô phỏng một transaction cũ. Điều này thường thêm latency, điểm lỗi và câu hỏi về lock lease/fencing. Trước tiên xác định invariant nào thực sự cần đồng bộ và ai phải sở hữu chúng; chỉ dùng cơ chế khóa phân tán khi có lý do và thiết kế chịu lỗi rõ.
+Splitting databases sometimes tempts teams into global distributed locks to mimic old single-DB transactions. This adds latency, failure points, and lease/fencing headaches. First clarify which invariants truly need synchronous protection and who owns them; adopt distributed locking only with clear necessity and fault-tolerant design.
 
-## 17. Foreign key, constraint và join xuyên database
+## 17. Cross-database foreign keys, constraints, and joins
 
-Khi tách database, foreign key xuyên hai storage độc lập thường không còn là phương án dựa vào cùng một RDBMS transaction.
+Once databases separate, foreign keys spanning independent stores cannot participate in one RDBMS transaction.
 
-Ví dụ:
+Example:
 
 ~~~text
 checkout_db.orders.customer_id
          |
-         | chỉ lưu ID tham chiếu có ý nghĩa
+         | stores meaningful reference ID only
          v
 customer_db.customers.id
 ~~~
 
-Các lựa chọn:
+Options:
 
-- Checkout lưu **customerId** như một tham chiếu nghiệp vụ và xác minh tính hợp lệ qua API hoặc snapshot theo contract.
-- Customer công bố event lifecycle; Checkout xây read model tối thiểu để kiểm tra/hiển thị khi nghiệp vụ chấp nhận độ trễ.
-- Dữ liệu được snapshot vào Order theo yêu cầu pháp lý/nghiệp vụ, ví dụ tên nhận hàng tại thời điểm đặt đơn; snapshot này không phải bản sao profile luôn cập nhật.
-- Khi Customer bị xóa/vô hiệu, các service liên quan cần chính sách rõ cho historical orders và yêu cầu quyền riêng tư.
+- Checkout keeps `customerId` as a business reference and validates via API or contracted snapshot.
+- Customer emits lifecycle events; Checkout keeps a minimal read model for checks/display when lag is tolerable.
+- Order snapshots legally/operationally required fields (e.g., recipient name at checkout), separate from live profiles.
+- When Customer deactivates/deletes, connected services follow clear policies for historical orders and privacy.
 
-Không nên kỳ vọng “eventual consistency tự sửa mọi tham chiếu mồ côi”. Nếu có invariant bắt buộc mạnh, hãy đặt nó trong một owner hoặc thiết kế giao thức xác nhận tương ứng.
+Never expect "eventual consistency to magically heal orphan references." Hard invariants belong inside one owner or explicit confirmation protocols.
 
-### 17.1. Truy vấn join phục vụ UI
+### 17.1. UI join queries
 
-Thay vì Billing trực tiếp join 5 bảng của Checkout/Customer, có thể:
+Instead of Billing joining 5 Checkout/Customer tables directly:
 
-1. API composition ở BFF/gateway chuyên dụng (cẩn thận N+1).
-2. Query API của owner trả dữ liệu được phép, có batch/pagination.
-3. Read model kết hợp nhiều nguồn qua event.
-4. Warehouse cho báo cáo lịch sử không cần tức thời.
+1. API composition in a dedicated BFF/gateway (watch for N+1).
+2. Owner Query APIs serving authorized batch/paginated views.
+3. Event-driven read models combining multiple sources.
+4. Warehouses for non-real-time historical reporting.
 
-Mỗi phương án cần contract về **độ mới**, **độ tin cậy**, **quyền dữ liệu** và **latency**. Không chuyển một SQL join 20 ms thành 100 RPC mà không đo hiệu năng và failure modes.
+Specify **freshness, reliability, data permissions, and latency** contracts for every path. Never turn a 20 ms SQL join into 100 RPCs without measuring performance and failure modes.
 
-## 18. Anti-corruption layer cho hệ thống cũ
+## 18. Anti-corruption layer for legacy systems
 
-Một module legacy có thể biết bảng theo cách rất khác domain mới. **Anti-corruption layer (ACL)** chuyển đổi giữa mô hình cũ và ngôn ngữ nghiệp vụ mới mà không để những tên cột/phụ thuộc cũ rò rỉ khắp hệ thống.
+Legacy modules may model tables completely differently from clean target domains. An **Anti-corruption layer (ACL)** translates between legacy layouts and new domain language without letting old column names leak everywhere.
 
 ~~~text
 New Checkout Domain
@@ -800,9 +800,9 @@ Order Repository Port
        +-- NewOrderAdapter --------> checkout_db.orders
 ~~~
 
-Dùng branch-by-abstraction và feature flag có thể chuyển từng use case sang adapter mới. Nhưng **không** để hai adapter cùng ghi hai nguồn độc lập vô điều kiện. Quy định chính xác khi nào adapter nào là authoritative, cách shadow compare và cutover.
+Use branch-by-abstraction and feature flags to shift use cases onto the new adapter. **Never** let both adapters write two sources independently without coordination. Pin down which adapter is authoritative when, how shadow comparisons run, and cutover mechanics.
 
-### 18.1. Mẫu interface Java
+### 18.1. Java interface sample
 
 ~~~java
 public interface OrderRepository {
@@ -811,22 +811,22 @@ public interface OrderRepository {
 }
 
 public final class LegacyOrderRepository implements OrderRepository {
-    // Ánh xạ từ legacy schema sang domain model.
-    // Trong giai đoạn này legacy DB có thể vẫn authoritative.
+    // Maps legacy schema into domain model.
+    // During transition, legacy DB may remain authoritative.
 }
 
 public final class NewOrderRepository implements OrderRepository {
-    // Lưu theo schema do Checkout sở hữu.
+    // Persists to Checkout-owned schema.
 }
 ~~~
 
-Interface trên chỉ minh họa boundary; implementation phải xử lý transaction, concurrency, security và error mapping phù hợp.
+Interfaces illustrate boundaries; implementations must address transactions, concurrency, security, and error mapping.
 
-Một **strangler pattern** có thể dần chuyển từng tuyến nghiệp vụ từ legacy sang service mới. Chuyển traffic đúng còn phải đi kèm chuyển ownership dữ liệu; chỉ route HTTP sang service mới nhưng vẫn để mọi service UPDATE shared DB chưa giải quyết cốt lõi.
+A **strangler pattern** routes business slices incrementally from legacy to new services. Traffic routing must pair with data-ownership migration; routing HTTP calls to new services while all services still `UPDATE` the shared DB misses the core issue.
 
-## 19. Ví dụ migration thực tế: tách Inventory khỏi shared DB
+## 19. Practical migration example: extracting Inventory from shared DB
 
-Giả sử hiện trạng:
+Initial state:
 
 ~~~text
 Legacy App ---- UPDATE stock_balances ----+
@@ -835,364 +835,364 @@ Inventory ----- UPDATE stock_balances ----+
 ERP Job ------- UPDATE stock_balances ----+
 ~~~
 
-### Giai đoạn A: xác minh và chuẩn hóa invariant
+### Stage A: verify and standardize invariants
 
-- Kiểm kê mọi writer/reader, stored procedure và ERP batch.
-- Xác định thế nào là **available**, **reserved**, **committed**, **released**.
-- Thiết kế invariant không bán vượt và mô hình xử lý adjustment.
-- Thống nhất ai có quyền làm StockAdjustment, Reserve, Release, Reconcile.
-- Định nghĩa lỗi, idempotency, audit và quyền truy cập.
+- Inventory all writers/readers, stored procedures, and ERP batches.
+- Define **available**, **reserved**, **committed**, and **released**.
+- Design anti-oversell invariants and adjustment models.
+- Agree who may invoke `StockAdjustment`, `Reserve`, `Release`, `Reconcile`.
+- Specify errors, idempotency, auditing, and access permissions.
 
-### Giai đoạn B: tạo Inventory command API
+### Stage B: build Inventory command API
 
-- Inventory triển khai Reserve/Release/Adjust.
-- Checkout chuyển UPDATE trực tiếp sang Reserve command.
-- Legacy và ERP job được chuyển dần qua adapter phù hợp.
-- Đo kết quả nghiệp vụ, latency và lệnh bị duplicate.
-- Các luồng chưa chuyển được ghi nhận như ngoại lệ có deadline.
+- Inventory implements `Reserve`/`Release`/`Adjust`.
+- Checkout replaces direct `UPDATE`s with `Reserve` commands.
+- Legacy app and ERP jobs migrate incrementally via suitable adapters.
+- Measure business accuracy, latency, and duplicate commands.
+- Log remaining unmigrated callers as deadline-bound exceptions.
 
-### Giai đoạn C: single writer tại shared DB
+### Stage C: single writer in shared DB
 
-- Chỉ Inventory Service còn ghi inventory schema.
-- Revoke quyền ghi của các ứng dụng khác sau khi xác minh.
-- Các reader tiếp tục hoạt động tạm thời nhưng có kế hoạch thay thế.
-- Trigger và job cũ được kiểm tra để không tạo writer ẩn.
+- Only Inventory Service writes to the inventory schema.
+- Revoke write privileges from all other apps once verified.
+- Existing readers keep working temporarily with explicit replacement plans.
+- Inspect triggers and legacy jobs to rule out hidden writers.
 
-### Giai đoạn D: tách reader
+### Stage D: separate readers
 
-- Checkout dùng trả lời Reserve/Query API thay vì SELECT balance trực tiếp khi cần authoritative.
-- UI xem tồn kho dùng event-driven projection với độ mới được công bố.
-- BI/ERP nhận dữ liệu qua export/event/feed có contract.
-- Giảm dần quyền SELECT trực tiếp vào inventory.
+- Checkout relies on `Reserve` responses / Query APIs when authoritative checks are needed.
+- Stock-display UIs consume event-driven projections with published freshness.
+- BI/ERP consume contracted exports/events/feeds.
+- Gradually revoke direct `SELECT` privileges on inventory tables.
 
-### Giai đoạn E: di chuyển storage
+### Stage E: migrate storage
 
-- Tạo inventory_db với schema phù hợp.
-- Snapshot + CDC/outbox đồng bộ thay đổi từ nguồn authoritative.
-- Shadow compare bản ghi, version, tổng available/reserved và các bất biến.
-- Chuyển đường ghi Inventory sang database mới theo runbook có kiểm soát.
-- Sau đó chuyển đường đọc authoritative của Inventory sang database mới.
-- Chỉ khi đủ bằng chứng mới khóa/xóa đường ghi ở source cũ.
+- Provision `inventory_db` with target schemas.
+- Sync state via snapshot + CDC/outbox from the authoritative source.
+- Shadow-compare records, versions, available/reserved totals, and invariants.
+- Cut over Inventory writes to the new DB using a controlled runbook.
+- Cut over Inventory authoritative reads to the new DB.
+- Lock/remove old source write paths only after clear verification.
 
-### Giai đoạn F: contract và dọn dẹp
+### Stage F: contract and clean up
 
-- Gỡ compatibility views/permissions không còn dùng.
-- Dừng connector/CDC migration dư thừa.
-- Archive hoặc xóa bảng cũ theo retention và nghĩa vụ dữ liệu.
-- Chuyển trách nhiệm migration, backup và runbook cho Inventory owner.
-- Đo lại tần suất deploy phối hợp và chất lượng dịch vụ.
+- Remove unused compatibility views/grants.
+- Shut down redundant migration CDC connectors.
+- Archive or drop old tables per retention and data policies.
+- Hand migration, backup, and runbook ownership to Inventory's owner.
+- Re-measure coordinated deploy frequency and service quality.
 
-**Điểm mấu chốt:** quá trình này có thể kéo dài nhiều đợt phát hành, nhưng mỗi giai đoạn đều mang lại giảm rủi ro hoặc giảm coupling có thể quan sát.
+**Key insight:** this journey can span several releases, yet each stage delivers measurable coupling or risk reduction.
 
-## 20. Cutover đọc, cutover ghi và rollback phải khác nhau
+## 20. Read cutover, write cutover, and rollback are distinct
 
-### 20.1. Shadow read
+### 20.1. Shadow reads
 
-Service đọc nguồn authoritative rồi **đọc thêm** target để so sánh, nhưng response vẫn lấy từ nguồn thật. Có thể đo:
+The service reads the authoritative source and **additionally reads** the target for comparison while returning responses solely from the authoritative source. Measure:
 
-- Record tồn tại ở cả hai nơi.
-- Giá trị được normalize đúng.
-- Version và updatedAt.
-- Chênh lệch độ trễ.
-- Các bất biến/tổng nghiệp vụ.
-- Chênh lệch do replication lag đã được giải thích.
+- Record presence in both stores.
+- Properly normalized values.
+- Versions and `updatedAt`.
+- Latency deltas.
+- Business totals and invariants.
+- Discrepancies explained by replication lag.
 
-Với dữ liệu nhạy cảm, giới hạn quyền và log so sánh. Không log nguyên payload tài chính hoặc PII chỉ để debug.
+Restrict access and comparison logs on sensitive data. Never log raw financial payloads or PII purely for debugging.
 
 ### 20.2. Read cutover
 
-Chuyển một tỷ lệ nhỏ hoặc một cohort sang target read sau khi đối soát đạt guardrail. Nếu bất kỳ read nào được dùng ra quyết định ghi nghiệp vụ, phải biết rõ nó có thể stale hay không.
+Route a small percentage or cohort to target reads after shadow comparisons pass guardrails. If any read drives a write decision, clarify whether staleness is tolerable.
 
 ### 20.3. Write cutover
 
-Write cutover là mốc khó hơn vì **nguồn sự thật có thể đổi**. Cần:
+Write cutover is harder because **the source of truth switches**. You must:
 
-1. Ngăn writer cũ tiếp tục ghi trong vùng chuyển.
-2. Chốt mốc delta/cutoff có thể đối soát.
-3. Bảo đảm target đã nhận đủ thay đổi tới cutoff.
-4. Chuyển quyền ghi qua adapter/feature flag.
-5. Dùng fence, lease hoặc kiểm soát truy cập phù hợp để tránh hai writer cùng authoritative.
-6. Theo dõi business invariant và failed/unknown operations.
-7. Có kế hoạch xử lý dữ liệu mới sau cutover nếu cần rollback.
+1. Block old writers from mutating the cutover scope.
+2. Lock a reconcilable delta/cutoff watermark.
+3. Confirm the target applied all changes up to the cutoff.
+4. Flip write authority via adapter/feature flag.
+5. Enforce fencing, leases, or access controls preventing split-brain authoritative writers.
+6. Monitor business invariants and failed/unknown operations.
+7. Maintain a plan for handling new post-cutover data if rollback becomes necessary.
 
-### 20.4. Rollback không chỉ là đổi connection string
+### 20.4. Rollback is not just flipping a connection string
 
-Nếu target đã tiếp nhận các write mới, quay ứng dụng về source cũ có thể **mất các thay đổi đã ghi trên target**. Runbook cần xác định:
+Once the target accepts live writes, pointing the app back at the old source **loses writes committed on the target**. Runbooks must determine:
 
-- Có thể đảo hướng replication/reconciliation không?
-- Source có đọc được schema/giá trị do target tạo không?
-- Trạng thái nào đã vượt điểm không thể rollback?
-- Có cần dừng ghi tạm thời, export delta ngược, hoặc forward-fix thay vì rollback?
-- Ai có quyền quyết định và công bố thời gian gián đoạn?
+- Can reverse replication/reconciliation push new writes back?
+- Can the source parse schemas/values written by the target?
+- Which state marks the point of no safe rollback?
+- Should writes pause briefly, export reverse deltas, or forward-fix instead of rolling back?
+- Who holds authority to decide and announce downtime?
 
-**Không hứa “rollback một nút”** nếu không chứng minh được consistency hai chiều. Với nghiệp vụ thanh toán hoặc tồn kho, một kế hoạch forward-fix có kiểm soát đôi khi an toàn hơn khôi phục kết nối cũ.
+**Never promise a "one-click rollback"** without proving bidirectional consistency. For payments or stock, controlled forward-fixes are often safer than reverting connection strings.
 
-## 21. Đối soát dữ liệu: đếm hàng không đủ
+## 21. Data reconciliation: row counts are not enough
 
-Bảng đối chiếu nên gồm nhiều cấp.
+Reconcile across multiple layers:
 
-| Cấp | Kiểm tra | Vì sao cần |
+| Layer | Check | Why it is needed |
 |---|---|---|
-| Kết nối/độ phủ | Earliest/latest offset, tiến độ snapshot | Biết có bỏ sót khoảng thay đổi không |
-| Bản ghi | Key, version, checksum trường chuẩn hóa | Phát hiện sai khác từng row |
-| Tham chiếu | OrderId, customerId, stock reservation reference | Phát hiện orphan hoặc mapping sai |
-| Tổng hợp | Tổng quantity, tổng tiền, số Order theo trạng thái | Bắt sai lệch có ý nghĩa nghiệp vụ |
-| Bất biến | Không âm tồn kho theo policy, không double charge | Bảo vệ tính đúng đắn |
-| Thời gian | Lag, dữ liệu cập nhật muộn, delete/tombstone | Phát hiện stale hoặc mất event |
-| Hiệu năng | p95 query, CPU/IO/connection pool | Kiểm soát tác động production |
-| Bảo mật | Query chéo, role/grant, tenant isolation | Chứng minh boundary được thực thi |
+| Connectivity/coverage | Earliest/latest offsets, snapshot progress | Detects dropped change ranges |
+| Record | Keys, versions, checksums on normalized fields | Spots per-row drift |
+| Reference | `orderId`, `customerId`, stock reservation links | Catches orphans or bad mappings |
+| Aggregate | Total quantities, monetary sums, order counts by status | Catches business-meaningful drift |
+| Invariant | Non-negative stock per policy, zero double-charges | Guards correctness |
+| Temporal | Lag, late updates, deletes/tombstones | Spots staleness or dropped deletes |
+| Performance | p95 queries, CPU/IO/connection pools | Bounds production impact |
+| Security | Cross-queries, roles/grants, tenant isolation | Proves boundaries hold |
 
-Ví dụ tính **mismatch rate**:
+Example **mismatch rate**:
 
 ~~~text
 mismatch_rate =
-  số bản ghi hoặc business key có sai lệch chưa giải thích
-  / số bản ghi hoặc business key được đối chiếu
+  records or business keys with unexplained discrepancies
+  / total reconciled records or business keys
 ~~~
 
-Đặt ngưỡng theo mức quan trọng của dữ liệu. Một sai khác 0,01% có thể không chấp nhận được với số dư tài chính, trong khi một số trường read model không trọng yếu có thể tạm chấp nhận lag có giới hạn.
+Set thresholds per data criticality. A 0.01% discrepancy is unacceptable for financial balances, whereas minor non-critical read-model lag may stay within tolerances.
 
-### 21.1. Dữ liệu sửa đổi liên tục gây kết quả so sánh sai
+### 21.1. Live mutations skew naive comparisons
 
-Nếu đọc source lúc 10:00:00 và target lúc 10:00:01, chênh lệch có thể do thay đổi hợp lệ trong khoảng giữa hai lần đọc. Đừng sửa dữ liệu ngay chỉ vì phát hiện mismatch thô. Dùng version, event offset, snapshot cutoff hoặc cùng mốc nghiệp vụ để phân biệt **replication lag** với **mất dữ liệu**.
+Reading source at 10:00:00 and target at 10:00:01 introduces legitimate mid-flight differences. Never trigger repairs on raw mismatch alerts alone. Align on versions, event offsets, snapshot cutoffs, or business timestamps to distinguish **replication lag** from **data loss**.
 
-## 22. Những chỉ số đánh giá tiến độ giảm shared DB
+## 22. Metrics for tracking shared-DB reduction
 
-Không dùng duy nhất số database đã tách.
+Do not measure progress solely by separated database count.
 
-| Chỉ số | Hướng cải thiện mong muốn |
+| Metric | Desired direction |
 |---|---|
-| Số **writer ngoài owner** trên dữ liệu trọng yếu | Giảm tới 0 |
-| Số **direct-read consumers** vào schema của service khác | Giảm dần có kế hoạch |
-| Số thay đổi schema buộc sửa/triển khai nhiều service | Giảm |
-| Tỷ lệ thay đổi cần deploy phối hợp | Giảm |
-| Số cross-domain SQL joins trong giao dịch quan trọng | Giảm hoặc được thay bằng hợp đồng thích hợp |
-| Consumer lag và reconciliation mismatches | Trong giới hạn đã cam kết |
-| Số giao dịch UNKNOWN cần đối soát | Có giám sát và cơ chế phục hồi |
-| p95/p99 latency các luồng nghiệp vụ | Không vượt guardrail |
-| Error rate, deadlock, connection saturation | Không xấu đi ngoài giới hạn |
-| Số role còn quyền write quá phạm vi | Giảm tới phạm vi tối thiểu |
-| MTTR và blast radius DB incident | Cải thiện khi tách isolation |
-| Chi phí hạ tầng/quan sát và vận hành | Có trade-off chấp nhận được |
+| Number of **non-owner writers** on critical datasets | Drops to 0 |
+| Number of **direct-read consumers** on another service's schema | Declines per plan |
+| Schema changes forcing multi-service edits/deploys | Decreases |
+| Share of changes requiring coordinated deploys | Decreases |
+| Cross-domain SQL joins in critical transactions | Drops or replaced by proper contracts |
+| Consumer lag and reconciliation mismatches | Stays within committed bounds |
+| `UNKNOWN` transactions awaiting reconciliation | Monitored with automated recovery |
+| p95/p99 latency on key business flows | Stays inside guardrails |
+| Error rates, deadlocks, connection saturation | Does not regress past thresholds |
+| Roles holding excessive write privileges | Shrinks to least privilege |
+| MTTR and blast radius of DB incidents | Improves as isolation increases |
+| Infra/observability/operational costs | Acceptable trade-offs |
 
-Một **sơ đồ ownership** có giá trị hơn số lượng schema vì nó chỉ rõ ai có thể thay đổi dữ liệu và giao diện nào được consumer phụ thuộc.
+An **ownership map** beats raw schema counts because it clarifies who holds change authority and which contracts consumers depend on.
 
-## 23. Bảo mật, compliance và lifecycle dữ liệu
+## 23. Security, compliance, and data lifecycle
 
-Tách database không tự giải quyết quyền riêng tư. Cần xem toàn bộ vòng đời:
+Splitting databases does not automatically solve privacy. Inspect the full lifecycle:
 
-- Dữ liệu cá nhân đang được sao chép ở consumer nào?
-- API/event có phát thông tin nhiều hơn nhu cầu sử dụng không?
-- Database mới ở vùng địa lý nào, có đúng data residency không?
-- Secret, role và encryption key được quản lý thế nào?
-- Backup, archive, CDC log, DLQ và shadow environment có chứa PII không?
-- Khi khách yêu cầu xóa/sửa, các bản sao và read model cập nhật thế nào?
-- Hệ thống mới có audit trail cho thao tác nhạy cảm không?
-- Data retention được áp dụng cả trên bảng cũ sau cutover hay không?
+- Which consumers hold copies of personal data?
+- Do APIs/events expose more data than needed?
+- Which regions host new databases, and do they satisfy data residency?
+- How are secrets, roles, and encryption keys managed?
+- Do backups, archives, CDC logs, DLQs, and shadow environments contain PII?
+- When customers request erasure/correction, how do copies and read models update?
+- Does the new store emit audit trails for sensitive operations?
+- Does retention still apply to legacy tables post-cutover?
 
-Đặc biệt, **backfill lại từ archive cũ** có thể hồi sinh dữ liệu đã được xóa ở target. Phải đưa tombstone/deletion registry vào pipeline và test phục hồi dữ liệu sau khi xóa.
+Specifically, **re-backfilling from old archives** can resurrect records deleted on the target. Wire tombstones/deletion registries into pipelines and test post-erasure restores.
 
-Không nên dùng read replica hoặc CDC feed chứa toàn bộ customer table cho một service chỉ cần customerId và trạng thái hoạt động. Thu hẹp dữ liệu theo use case là một bước quan trọng trong ownership.
+Never expose a read replica or CDC feed holding an entire `customer` table to a service needing only `customerId` and active flag. Scoping payloads to use cases is essential to clean ownership.
 
-## 24. Những thất bại thường gặp và cách tránh
+## 24. Common pitfalls and how to avoid them
 
-### 24.1. Tách database instance nhưng vẫn join xuyên service
+### 24.1. Splitting DB instances while keeping cross-service joins
 
-Có thể xuất hiện federated queries, database links hoặc cùng một service giữ credential của tất cả database. Việc di chuyển vật lý khi ấy chưa tách coupling.
+Federated queries, database links, or services holding credentials to every DB leave coupling intact despite physical moves.
 
-**Cách cải thiện:** xác định contract API/event, giới hạn quyền, tạo read model khi cần; dùng federated query có kiểm soát cho báo cáo đặc thù thay vì làm giao diện giao dịch mặc định.
+**Fix:** define API/event contracts, tighten permissions, build read models where needed; restrict federated queries to governed reporting rather than transactional flows.
 
-### 24.2. Big-bang migration cuối tuần
+### 24.2. Weekend big-bang migration
 
-Chuyển toàn bộ bảng và ứng dụng cùng lúc khiến rollback khó, không biết nguồn sai khác và dễ bỏ sót batch jobs.
+Moving all tables and apps at once ruins rollback options, obscures mismatch sources, and routinely misses batch jobs.
 
-**Cách cải thiện:** tách theo business capability/vertical slice, có snapshot + delta, shadow compare, guardrails và mốc rollback.
+**Fix:** extract by business capability/vertical slice with snapshot + delta, shadow comparisons, guardrails, and rollback checkpoints.
 
-### 24.3. Hai writer được coi là “tạm an toàn” vô hạn
+### 24.3. Treating dual-writers as "temporarily safe" indefinitely
 
-Dual write kéo dài khiến nguồn sự thật mơ hồ và conflict không được xử lý.
+Prolonged dual-writes blur truth and generate unhandled conflicts.
 
-**Cách cải thiện:** định nghĩa mốc single writer, fencing, nguồn authoritative, reconciliation và thời hạn kết thúc bridge.
+**Fix:** set hard single-writer dates, fencing, explicit authority, reconciliation, and bridge retirement deadlines.
 
-### 24.4. API chỉ là proxy của bảng
+### 24.4. Turning APIs into thin table proxies
 
-Consumer tiếp tục điều khiển UPDATE từng cột qua HTTP, làm domain invariant vẫn bị phân tán.
+Consumers keep issuing column-level `UPDATE`s over HTTP, leaving domain invariants scattered.
 
-**Cách cải thiện:** API theo nghiệp vụ, có validation, idempotency, state transition và audit.
+**Fix:** design business-meaningful APIs enforcing validation, idempotency, state transitions, and auditing.
 
-### 24.5. Event chứa toàn bộ entity nội bộ
+### 24.5. Emitting whole internal entities in events
 
-Mỗi migration schema gây breaking change cho consumer, dữ liệu nhạy cảm bị phát không cần thiết.
+Every schema migration breaks consumers and leaks sensitive attributes.
 
-**Cách cải thiện:** event có ngữ nghĩa nghiệp vụ, versioning, payload tối thiểu, contract tests và chính sách tương thích.
+**Fix:** emit semantic business events with versioning, minimal payloads, contract tests, and compatibility policies.
 
-### 24.6. Dùng event nhưng bỏ qua duplicate và ordering
+### 24.6. Using events while ignoring duplicates and ordering
 
-Consumer ghi đè trạng thái mới bằng event cũ hoặc tạo side effect hai lần.
+Consumers overwrite newer states with stale events or double-execute side effects.
 
-**Cách cải thiện:** eventId, aggregateVersion, idempotent upsert/inbox, partition key và xử lý gap/out-of-order phù hợp.
+**Fix:** `eventId`, `aggregateVersion`, idempotent upserts/inboxes, partition keys, and gap/out-of-order handling.
 
-### 24.7. Tách bảng đang có invariant atomic
+### 24.7. Splitting tables that share an atomic invariant
 
-Hai domain mới không thể giữ quy tắc cũ nếu chỉ trao đổi event bất đồng bộ.
+Two newly split domains cannot uphold the original rule asynchronously.
 
-**Cách cải thiện:** giữ invariant trong một owner hoặc thiết kế workflow/consistency được kiểm chứng; không chia cơ học.
+**Fix:** keep atomic invariants inside one owner or build verified workflows/consistency protocols; never split mechanically.
 
-### 24.8. Consumer mới không có backfill
+### 24.8. New consumers lacking backfills
 
-Event chỉ bắt đầu từ ngày triển khai, nên trạng thái lịch sử bị thiếu.
+Events start from deployment day, leaving historical entities absent.
 
-**Cách cải thiện:** snapshot + delta có cutoff, replay đủ retention, archive hoặc đối soát từ source of truth.
+**Fix:** cutoff-aligned snapshot + delta, retention replays, archives, or source-of-truth reconciliation.
 
-### 24.9. Đánh giá thành công bằng “không có exception”
+### 24.9. Measuring success by "zero exceptions"
 
-Code chạy nhưng số dư sai hoặc dữ liệu đọc có độ trễ quá lớn.
+Code runs without crashing while balances drift or read lag explodes.
 
-**Cách cải thiện:** metric nghiệp vụ, reconciliation, invariant tests, chaos/failure tests và quan sát lag.
+**Fix:** business metrics, reconciliation, invariant tests, fault/chaos testing, and lag monitoring.
 
-### 24.10. Thu hồi quyền quá sớm
+### 24.10. Revoking permissions prematurely
 
-Job chạy cuối tháng hoặc script data-fix hỏng khi role bị revoke.
+Month-end jobs or data-fix scripts fail when roles are stripped.
 
-**Cách cải thiện:** inventory đủ chu kỳ, quan sát truy cập, owner của ngoại lệ và kế hoạch truyền thông/cutover.
+**Fix:** inventory across full business cycles, observe live access, assign exception owners, and communicate cutovers.
 
-### 24.11. Không dọn compatibility layer
+### 24.11. Never cleaning up compatibility layers
 
-Sau nhiều năm, bảng cũ, view và sync hai chiều vẫn tồn tại; không ai biết nguồn sự thật.
+Years later, legacy tables, views, and bidirectional syncs still linger with nobody sure where truth resides.
 
-**Cách cải thiện:** mỗi bridge có owner, ngày kết thúc, metric usage và điều kiện xóa; coi cleanup là một phần deliverable.
+**Fix:** attach owners, sunset dates, usage metrics, and deletion criteria to every bridge; treat cleanup as a required deliverable.
 
-## 25. Runbook mẫu cho migration một bounded context
+## 25. Runbook template for migrating a bounded context
 
 ~~~markdown
 # Runbook: Migrate <domain> off shared database
 
-## A. Bối cảnh
-- Business owner, kỹ thuật owner, on-call:
+## A. Context
+- Business owner, technical owner, on-call:
 - Source schema/database:
 - Target schema/database:
-- Những bảng và invariant:
-- Danh sách reader/writer, job và report:
-- Mục tiêu, SLO, RPO/RTO:
-- Lý do cần tách vật lý:
+- Tables and invariants:
+- List of readers/writers, jobs, and reports:
+- Goals, SLOs, RPO/RTO:
+- Rationale for physical separation:
 
-## B. Điều kiện trước migration
-- Đã nhận diện mọi đường ghi và nguồn authoritative:
-- Có API/command hoặc adapter thay direct write:
-- Có snapshot nhất quán + delta/change capture:
-- Có hợp đồng schema, data validation và authorization:
-- Có dashboard/alert và đường đối soát:
-- Có hướng rollback hoặc forward-fix:
+## B. Pre-migration prerequisites
+- All write paths and authoritative source mapped:
+- APIs/commands or adapters replacing direct writes:
+- Consistent snapshot + delta/change capture ready:
+- Schema contracts, data validation, and authorization ready:
+- Dashboards/alerts and reconciliation pipelines active:
+- Rollback or forward-fix plan documented:
 
 ## C. Expand
-- Tạo schema và tài khoản target:
-- Triển khai code tương thích cả đường cũ/mới:
-- Chuẩn bị outbox/CDC và retention:
-- Chuẩn bị shadow read, không shadow write ngoài ý muốn:
+- Create target schemas and accounts:
+- Deploy code compatible with both old/new paths:
+- Prepare outbox/CDC and retention:
+- Enable shadow reads without unintended shadow writes:
 
 ## D. Backfill
 - Snapshot cutoff / transaction ID / offset:
-- Chunk key/batch size/throttle:
-- Retry/idempotency/checkpoint:
-- Xử lý row bị xóa hoặc sửa trong lúc copy:
-- Tiến độ và thời điểm bắt kịp:
+- Chunk key / batch size / throttle:
+- Retries / idempotency / checkpoints:
+- Handling rows deleted or modified during copy:
+- Progress and catch-up target:
 
 ## E. Verification
-- Record counts/checksums theo cùng cutoff:
+- Record counts/checksums at identical cutoff:
 - Business aggregate totals:
-- Invariant, orphan reference, tombstone:
-- Dữ liệu nhạy cảm và đúng tenant:
-- p95/p99/DB load/replication lag:
-- Chênh lệch chấp nhận được và cách giải thích:
+- Invariants, orphan references, tombstones:
+- Sensitive fields and tenant accuracy:
+- p95/p99 / DB load / replication lag:
+- Acceptable variances and explanations:
 
 ## F. Cutover
-- Ai phê duyệt:
-- Thời điểm và phiên bản policy:
-- Cách fence writer cũ:
-- Thứ tự chuyển read/write:
-- Cách theo dõi UNKNOWN business operations:
-- Sự kiện buộc tạm dừng hoặc rollback:
+- Approver:
+- Timestamp and policy version:
+- Fencing old writers:
+- Read/write cutover sequence:
+- Tracking UNKNOWN business operations:
+- Triggers forcing pause or rollback:
 
 ## G. Rollback / forward-fix
-- Dữ liệu phát sinh mới sau cutover:
-- Có thể chuyển ngược an toàn không:
-- Delta/reconciliation ngược nếu cần:
-- Đường phục hồi và trách nhiệm:
-- Trạng thái nào không thể đảo ngược:
+- Data created post-cutover:
+- Safe reverse transition possible?
+- Reverse delta/reconciliation if needed:
+- Recovery steps and accountability:
+- Irreversible states:
 
 ## H. Contract
-- Thu hồi direct write/read permissions:
-- Ngừng sync migration:
-- Xóa view/bảng cũ sau retention:
-- Cập nhật ownership catalog, docs, audit:
-- Ngày kiểm chứng sau cutover:
+- Revoke direct write/read permissions:
+- Stop migration sync:
+- Drop legacy views/tables post-retention:
+- Update ownership catalog, docs, audits:
+- Post-cutover verification date:
 ~~~
 
-Runbook cần đi cùng danh sách kiểm tra có người chịu trách nhiệm thật. Không chỉ ghi “rollback bằng feature flag” nếu còn dữ liệu đã ghi theo mô hình mới.
+Runbooks must pair with checklists owned by real operators. Never merely write "roll back via feature flag" once live writes have mutated the new store.
 
-## 26. Bài tập thực hành: tách Order khỏi một database chung
+## 26. Practice exercise: separating Order from a shared database
 
-**Tình huống:** một công ty đang dùng PostgreSQL shared_db với các bảng:
+**Scenario:** A company runs PostgreSQL `shared_db` with:
 
-- customers: CustomerApp ghi; Checkout và Billing đọc trực tiếp.
-- orders: Checkout ghi; Billing, Fulfillment và BI đọc trực tiếp.
-- order_items: Checkout ghi; BI join với orders.
-- stock_balances: Checkout và Inventory cùng ghi.
-- payments: Payment Service và reconciliation batch cùng ghi.
-- Một stored procedure legacy dùng transaction cập nhật orders, stock_balances và payments.
+- `customers`: written by `CustomerApp`; directly read by `Checkout` and `Billing`.
+- `orders`: written by `Checkout`; directly read by `Billing`, `Fulfillment`, and `BI`.
+- `order_items`: written by `Checkout`; joined with `orders` by `BI`.
+- `stock_balances`: written by both `Checkout` and `Inventory`.
+- `payments`: written by both `Payment Service` and a reconciliation batch.
+- A legacy stored procedure updates `orders`, `stock_balances`, and `payments` inside one transaction.
 
-Công ty muốn tiến tới microservices mà vẫn phục vụ khách bình thường. Nhóm đề nghị “cuối tuần này tách mỗi bảng ra một database, rồi sửa connection string”.
+The company wants to evolve toward microservices without disrupting customers. Someone proposes: "This weekend let's move each table to its own database and swap connection strings."
 
-Hãy thực hiện:
+Complete the following:
 
-1. Xác định **hai nguy cơ cao nhất** của đề xuất tách theo bảng.
-2. Chọn bounded context/owner cho từng nhóm dữ liệu, giải thích vì sao order và order_items có thể nằm cùng owner.
-3. Với stock_balances, thiết kế lộ trình **single writer** trước khi chuyển database vật lý.
-4. Tìm những phần đang phụ thuộc vào transaction xuyên domain và đề xuất workflow phù hợp; nêu điểm cần idempotency.
-5. Với BI, chọn cách thay truy vấn join trực tiếp từ shared DB, nêu độ mới dữ liệu chấp nhận.
-6. Viết kế hoạch backfill + delta cho orders, chỉ rõ cách không bỏ sót UPDATE/DELETE khi copy.
-7. Đặt ba chỉ số reconciliation và ba guardrail để xác nhận cutover.
-8. Nêu điều kiện nào cho phép thu hồi quyền SELECT/UPDATE của Billing, Checkout và ERP job.
-9. Nếu target đã nhận 1.000 Order mới sau cutover, vì sao đổi lại connection string về source cũ không phải rollback an toàn?
-10. Thiết kế cách phát hiện không còn consumer “ẩn” của một compatibility view trước khi xóa.
+1. Identify the **two highest risks** of splitting per table.
+2. Assign bounded contexts/owners per dataset, explaining why `orders` and `order_items` belong under one owner.
+3. For `stock_balances`, design a **single-writer** roadmap before moving physical databases.
+4. Locate workflows relying on cross-domain transactions and propose suitable workflows, highlighting where idempotency is needed.
+5. For BI, pick an alternative to direct shared-DB joins and specify acceptable data freshness.
+6. Write a backfill + delta plan for `orders`, detailing how concurrent `UPDATE`/`DELETE` mutations are preserved.
+7. Define three reconciliation metrics and three cutover guardrails.
+8. State preconditions before revoking `SELECT`/`UPDATE` privileges from Billing, Checkout, and ERP jobs.
+9. If the target has persisted 1,000 new orders post-cutover, why is pointing the connection string back to the old source unsafe as a rollback?
+10. Design a way to confirm zero hidden consumers still query a compatibility view before dropping it.
 
-### Gợi ý một phương án
+### Reference guidance
 
-- **Ưu tiên Inventory single writer** để chấm dứt nhiều ứng dụng trừ tồn cùng lúc.
-- **Checkout sở hữu Orders và OrderLines**, công bố API/events cho Fulfillment và Billing.
-- **Payment chịu trách nhiệm state của giao dịch**, reconciliation job qua interface/batch API có audit.
-- **BI dùng pipeline/read model được quản lý**, tránh join trực tiếp trên schema giao dịch.
-- **Stored procedure xuyên miền** cần được thay bằng workflow với các bất biến và trạng thái trung gian rõ.
-- **Backfill dùng snapshot + delta**, đối soát cùng cutoff rồi mới chuyển traffic.
-- **Contract** chỉ được thực hiện khi đã chứng minh không còn quyền truy cập hợp lệ phụ thuộc schema cũ.
+- **Prioritize Inventory single-writer** to halt concurrent stock deductions across apps.
+- **Checkout owns `Orders` and `OrderLines`**, exposing APIs/events for Fulfillment and Billing.
+- **Payment owns transaction state**, with reconciliation batches calling audited interfaces/batch APIs.
+- **BI consumes governed pipelines/read models**, avoiding direct joins on transactional schemas.
+- **Cross-domain stored procedures** must transition to stateful workflows with explicit invariants and intermediate states.
+- **Backfill uses snapshot + delta**, reconciling at a common cutoff before cutting traffic over.
+- **Contracting** executes only after proving zero valid dependencies remain on legacy schemas.
 
-Đây là bài tập thiết kế: câu trả lời hợp lý có thể khác nhau theo RPO/RTO, nghiệp vụ, khả năng sửa legacy và hệ thống dữ liệu hiện có.
+This is a design exercise: valid answers vary by RPO/RTO, business rules, legacy modifiability, and existing data infrastructure.
 
-## 27. Checklist trước mỗi đợt tách dữ liệu
+## 27. Pre-extraction checklist
 
-- [ ] Đã xác định bounded context, owner và invariant quan trọng.
-- [ ] Biết mọi đường đọc/ghi, kể cả batch, stored procedure, report và script.
-- [ ] Có baseline SLO, transaction, coupling và quy trình khôi phục.
-- [ ] Không tạo thêm direct SQL dependency mới không kiểm soát.
-- [ ] Có **single writer** hoặc quy tắc authoritative write rõ.
-- [ ] Các đường ghi đã chuyển sang API/command có quyền, validation và idempotency.
-- [ ] Các consumer đọc có API/read model/event và hợp đồng độ mới phù hợp.
-- [ ] Có chiến lược snapshot + delta, xử lý UPDATE, DELETE và late changes.
-- [ ] Backfill/upsert idempotent, có version guard và checkpoint.
-- [ ] Biết hệ quả của transaction xuyên domain và mô hình saga/consistency.
-- [ ] Đã thử crash, redelivery, retry, timeout sau commit và concurrent writes.
-- [ ] Có schema/role riêng và kế hoạch thu hồi quyền DML/SELECT chéo.
-- [ ] Có test compatibility cho event/API và migration schema.
-- [ ] Có reconciliation theo record, aggregate, invariant và cùng cutoff.
-- [ ] Shadow read không tạo side effect và không lộ dữ liệu nhạy cảm.
-- [ ] Có cutover, guardrail, đường dừng và rollback/forward-fix dựa trên dữ liệu thật.
-- [ ] Reporting, search, cache và downstream jobs được kiểm tra.
-- [ ] Có tài liệu trách nhiệm backup, restore, RPO/RTO và on-call.
-- [ ] Sau cutover có kế hoạch xóa compatibility layer, bảng cũ và quyền dư thừa.
-- [ ] Không lấy “số database mới” làm thước đo duy nhất của thành công.
+- [ ] Identified bounded contexts, owners, and key invariants.
+- [ ] Mapped every read/write path, including batches, stored procedures, reports, and scripts.
+- [ ] Recorded baseline SLOs, transactions, coupling, and recovery procedures.
+- [ ] Blocked new uncontrolled direct SQL dependencies.
+- [ ] Established **single writer** or explicit authoritative write rules.
+- [ ] Routed write paths through authorized, validated, idempotent APIs/commands.
+- [ ] Provided APIs/read models/events with freshness contracts for readers.
+- [ ] Built snapshot + delta sync handling `UPDATE`, `DELETE`, and late changes.
+- [ ] Made backfills/upserts idempotent with version guards and checkpoints.
+- [ ] Designed cross-domain transactions using sagas/consistency models.
+- [ ] Tested crashes, redeliveries, retries, post-commit timeouts, and concurrent writes.
+- [ ] Enforced separate schemas/roles with plans to revoke cross-DML/SELECT grants.
+- [ ] Tested API/event compatibility and schema migrations.
+- [ ] Built reconciliation verifying records, aggregates, and invariants at aligned cutoffs.
+- [ ] Kept shadow reads side-effect-free and protected sensitive data.
+- [ ] Prepared cutover steps, guardrails, abort triggers, and data-aware rollback/forward-fix plans.
+- [ ] Verified reporting, search, caches, and downstream jobs.
+- [ ] Documented backup, restore, RPO/RTO, and on-call ownership.
+- [ ] Scheduled post-cutover cleanup of compatibility layers, old tables, and unused grants.
+- [ ] Avoided measuring success solely by "number of new databases created."
 
-## 28. Tổng kết
+## 28. Conclusion
 
-**Giảm dần cơ sở dữ liệu dùng chung là hành trình tách quyền sở hữu và phụ thuộc dữ liệu, không phải một thao tác chuyển bảng sang server khác.** Lộ trình an toàn thường bắt đầu bằng việc nhìn rõ mọi reader/writer, xác định bounded context và invariant, ngăn phụ thuộc mới, đưa mọi đường ghi về **single writer**, thay direct read bằng API/event/read model, rồi mới tính đến tách schema hoặc storage vật lý.
+**Phasing out a shared database is a journey of untangling ownership and data dependencies, not a one-off act of moving tables onto separate servers.** A safe path starts by exposing every reader and writer, defining bounded contexts and invariants, stopping new coupling, consolidating writes into a **single writer**, replacing direct reads with APIs/events/read models, and only then splitting schemas or physical storage.
 
-Trong migration, những rủi ro quan trọng nhất là **mất cập nhật giữa snapshot và delta, hai writer cùng authoritative, dual write phân kỳ, giao dịch xuyên domain, duplicate event và rollback làm mất dữ liệu mới**. Mỗi bước cần có hợp đồng, quan sát, đối soát, guardrails và người chịu trách nhiệm. Một bước chuyển đổi được xem là có giá trị khi nó giúp service thay đổi độc lập hơn **mà vẫn giữ đúng dữ liệu, bảo mật và trải nghiệm nghiệp vụ**.
+In migrations, the biggest risks are **losing updates between snapshots and deltas, split-brain authoritative writers, diverging dual writes, cross-domain transactions, duplicate events, and rollbacks destroying post-cutover writes**. Every step demands contracts, observability, reconciliation, guardrails, and clear accountability. A transition succeeds when it lets services evolve more independently **while preserving data correctness, security, and business experience**.

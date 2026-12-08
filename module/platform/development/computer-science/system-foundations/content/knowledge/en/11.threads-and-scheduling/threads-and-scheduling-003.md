@@ -1,253 +1,253 @@
-# Đồng thời, song song và khác biệt giữa tác vụ chờ I/O với tác vụ dùng CPU
+# Concurrency, Parallelism, and the Difference Between I/O-Bound and CPU-Bound Tasks
 
-Một máy chủ có thể xử lý nhiều yêu cầu cùng lúc dù chỉ có một lõi CPU. Trong khi một yêu cầu chờ dữ liệu từ mạng hoặc đĩa, hệ điều hành có thể cho luồng khác chạy. Trên máy có nhiều lõi, nhiều luồng còn có thể thực thi lệnh thực sự cùng thời điểm. Hai hiện tượng này liên quan nhưng không giống nhau: **đồng thời** (*concurrency*) nói về cách tổ chức nhiều công việc có tiến độ chồng lấp; **song song** (*parallelism*) nói về việc thực thi nhiều công việc cùng lúc trên các đơn vị xử lý khác nhau.
+A server can handle many requests at the same time even with only a single CPU core. While one request waits for data from the network or disk, the operating system can run another thread. On a multi-core machine, multiple threads can even execute instructions at the exact same instant. These two phenomena are related but not identical: **concurrency** refers to organizing multiple tasks with overlapping progress; **parallelism** refers to executing multiple tasks simultaneously on different processing units.
 
-Tương tự, một tác vụ có thể chủ yếu tiêu tốn thời gian CPU để tính toán, hoặc chủ yếu chờ I/O như đọc tệp, truy vấn cơ sở dữ liệu và nhận dữ liệu mạng. Việc phân loại đúng tác vụ **CPU-bound** và **I/O-bound** giúp chọn cách tổ chức luồng, tiến trình, async và số lượng worker phù hợp.
+Similarly, a task may spend most of its time consuming CPU cycles for computation, or mostly waiting on I/O such as reading files, querying databases, and receiving network data. Properly classifying tasks as **CPU-bound** or **I/O-bound** helps determine the right organization of threads, processes, async execution, and worker counts.
 
-Bài này thuộc chương **Luồng và lập lịch** trong lộ trình nền tảng hệ thống máy tính. Người học sẽ phân biệt concurrency với parallelism, nhận diện đặc điểm tác vụ chờ I/O và tác vụ dùng CPU, giải thích vai trò bộ lập lịch, rồi chọn mô hình thực thi dựa trên mục tiêu độ trễ và thông lượng.
+This lesson belongs to the **Threads and Scheduling** chapter of the computer science system foundations track. Learners will distinguish concurrency from parallelism, identify characteristics of I/O-bound and CPU-bound tasks, explain the role of the scheduler, and select an execution model based on latency and throughput goals.
 
-## 1. Đồng thời (concurrency) là gì?
+## 1. What Is Concurrency?
 
-**Concurrency** là khả năng một hệ thống quản lý nhiều công việc đang tiến triển trong cùng một khoảng thời gian. Công việc có thể thay phiên nhau chạy trên CPU, chờ sự kiện, rồi tiếp tục khi có tài nguyên.
+**Concurrency** is the ability of a system to manage multiple tasks making progress within the same time period. Tasks can take turns running on the CPU, wait for events, and resume when resources become available.
 
-Trên một lõi CPU, tại một thời điểm lõi chỉ thực thi một luồng lệnh thông thường. Tuy nhiên, hệ điều hành có thể chuyển CPU giữa các luồng:
+On a single CPU core, at any given instant the core normally executes a single instruction stream. However, the operating system can switch the CPU between threads:
 
-1. Luồng A chạy một đoạn mã.
-2. A chờ đọc dữ liệu hoặc hết lượt CPU.
-3. Bộ lập lịch chuyển CPU sang luồng B.
-4. B thực thi trong khi A đang chờ.
-5. Khi dữ liệu của A sẵn sàng, A trở lại trạng thái runnable và có thể được chạy tiếp.
+1. Thread A runs a piece of code.
+2. A waits to read data or exhausts its CPU turn.
+3. The scheduler switches the CPU to thread B.
+4. B executes while A is waiting.
+5. When A's data is ready, A returns to the runnable state and can continue executing.
 
 ~~~mermaid
 flowchart TD
-    A["Công việc A"] --> A1["Chạy một đoạn"]
-    A1 --> AW["Chờ I/O"]
-    AW --> A2["Tiếp tục sau khi I/O xong"]
-    B["Công việc B"] --> B1["Chạy khi A đang chờ"]
-    B1 --> B2["Hoàn tất"]
+    A["Task A"] --> A1["Run a segment"]
+    A1 --> AW["Wait for I/O"]
+    AW --> A2["Resume after I/O finishes"]
+    B["Task B"] --> B1["Run while A is waiting"]
+    B1 --> B2["Complete"]
 ~~~
 
-Concurrency giúp chương trình không phải dừng toàn bộ tiến độ chỉ vì một công việc đang chờ. Nó cũng giúp tổ chức phần mềm thành các tác vụ độc lập, ví dụ xử lý kết nối, nhận sự kiện giao diện, ghi log và truy vấn dữ liệu.
+Concurrency prevents a program from halting all progress just because one task is waiting. It also helps structure software into independent tasks, such as handling connections, receiving UI events, writing logs, and querying data.
 
-Concurrency không yêu cầu có nhiều lõi CPU. Nó có thể được xây dựng bằng luồng hệ điều hành, tiến trình, coroutine, event loop hoặc một mô hình lập lịch khác.
+Concurrency does not require multiple CPU cores. It can be built using OS threads, processes, coroutines, an event loop, or another scheduling model.
 
-## 2. Song song (parallelism) là gì?
+## 2. What Is Parallelism?
 
-**Parallelism** là việc thực thi nhiều phần công việc tại cùng một thời điểm trên nhiều đơn vị xử lý. Ví dụ, hai luồng chạy trên hai lõi CPU khác nhau có thể thực hiện lệnh đồng thời theo nghĩa vật lý.
+**Parallelism** is the execution of multiple pieces of work at the exact same point in time across multiple processing units. For example, two threads running on two different CPU cores can physically execute instructions simultaneously.
 
 ~~~mermaid
 flowchart LR
-    subgraph ONE["Một lõi CPU: thay phiên"]
+    subgraph ONE["One CPU core: interleaving"]
         A1["A"] --> B1["B"] --> A2["A"] --> B2["B"]
     end
-    subgraph TWO["Hai lõi CPU: thực thi song song"]
-        C1["Lõi 0: A"] 
-        C2["Lõi 1: B"]
+    subgraph TWO["Two CPU cores: parallel execution"]
+        C1["Core 0: A"] 
+        C2["Core 1: B"]
     end
 ~~~
 
-Song song thường cần nhiều lõi CPU hoặc nhiều đơn vị thực thi phần cứng. Một bộ xử lý có nhiều lõi có thể chạy nhiều luồng độc lập cùng lúc; một lõi cũng có thể hỗ trợ SMT/Hyper-Threading để duy trì nhiều luồng phần cứng, nhưng các luồng đó vẫn chia sẻ một số tài nguyên thực thi.
+Parallelism generally requires multiple CPU cores or multiple hardware execution units. A multi-core processor can run multiple independent threads simultaneously; a single core may also support SMT/Hyper-Threading to maintain multiple hardware threads, though those threads still share some execution resources.
 
-Parallelism thường được dùng để giảm thời gian hoàn thành một công việc có thể chia thành các phần độc lập, hoặc tăng tổng số công việc xử lý được trong một khoảng thời gian.
+Parallelism is commonly used to reduce completion time for work that can be split into independent parts, or to increase the total number of tasks processed within a time interval.
 
-## 3. Phân biệt concurrency và parallelism
+## 3. Distinguishing Concurrency and Parallelism
 
-| Tiêu chí | Concurrency (đồng thời) | Parallelism (song song) |
+| Criterion | Concurrency | Parallelism |
 |---|---|---|
-| Ý nghĩa | Nhiều công việc có tiến độ chồng lấp và được điều phối | Nhiều công việc thực thi cùng thời điểm |
-| Có cần nhiều lõi? | Không | Thường cần nhiều lõi hoặc đơn vị thực thi |
-| Trên một lõi | Có thể thay phiên theo lát thời gian hoặc khi chờ | Không có hai luồng lệnh độc lập thực thi cùng lúc trên cùng lõi thông thường |
-| Mục tiêu phổ biến | Giữ hệ thống phản hồi, tận dụng thời gian chờ, quản lý nhiều tác vụ | Tăng năng lực tính toán và giảm thời gian xử lý song song |
-| Ví dụ | Server xử lý nhiều kết nối bằng event loop | Chia ma trận thành các khối chạy trên nhiều lõi |
+| Meaning | Multiple tasks have overlapping progress and are coordinated | Multiple tasks execute at the same instant |
+| Requires multiple cores? | No | Usually requires multiple cores or execution units |
+| On a single core | Can alternate via time slices or when waiting | Two independent instruction streams do not execute simultaneously on a typical single core |
+| Common goals | Keep systems responsive, utilize wait time, manage many tasks | Increase computational capacity and reduce parallel processing time |
+| Example | Server handling many connections with an event loop | Splitting a matrix into blocks running across multiple cores |
 
-Hai khái niệm có thể xuất hiện cùng nhau. Một máy chủ nhiều lõi có thể vừa chạy nhiều yêu cầu song song trên các lõi, vừa điều phối hàng nghìn kết nối đồng thời bằng event loop. Ngược lại, một chương trình có concurrency nhưng không có parallelism nếu mọi công việc thay phiên nhau trên một lõi.
+Both concepts can appear together. A multi-core server can both run multiple requests in parallel across cores and coordinate thousands of concurrent connections via an event loop. Conversely, a program has concurrency without parallelism if all work alternates on a single core.
 
-**Cách ghi nhớ:** concurrency là cách sắp xếp và quản lý nhiều công việc; parallelism là cách thực thi nhiều công việc cùng lúc.
+**Rule of thumb:** concurrency is about how you structure and manage multiple tasks; parallelism is about executing multiple tasks at the same time.
 
-## 4. Tác vụ CPU-bound và I/O-bound
+## 4. CPU-Bound and I/O-Bound Tasks
 
-Hai nhãn CPU-bound và I/O-bound mô tả tài nguyên thường giới hạn tốc độ của tác vụ trong một workload cụ thể.
+The labels CPU-bound and I/O-bound describe which resource predominantly limits a task's speed in a given workload.
 
-### CPU-bound: chủ yếu bị giới hạn bởi năng lực tính toán
+### CPU-bound: mainly limited by computational capacity
 
-Một tác vụ **CPU-bound** dành phần lớn thời gian chạy để thực hiện lệnh trên CPU. Ví dụ:
+A **CPU-bound** task spends most of its runtime executing instructions on the CPU. Examples:
 
-- Nén hoặc giải nén dữ liệu bằng thuật toán tiêu tốn tính toán.
-- Mã hóa, băm hoặc kiểm tra chữ ký trên lượng dữ liệu lớn.
-- Render hình ảnh, mô phỏng vật lý hoặc tính toán ma trận.
-- Phân tích dữ liệu trong bộ nhớ bằng nhiều phép toán.
+- Compressing or decompressing data with compute-intensive algorithms.
+- Encrypting, hashing, or verifying signatures over large amounts of data.
+- Image rendering, physics simulation, or matrix computation.
+- In-memory data analysis involving heavy arithmetic.
 
-Nếu tác vụ CPU-bound không bị giới hạn bởi bộ nhớ hoặc tài nguyên khác, thêm CPU có thể tăng throughput hoặc giảm thời gian hoàn thành khi công việc chia được thành phần song song. Nhưng nếu thuật toán tuần tự, có tranh chấp khóa hoặc bị giới hạn bởi băng thông bộ nhớ, thêm luồng có thể không giúp nhiều.
+If a CPU-bound task is not limited by memory or other resources, adding CPUs can increase throughput or reduce completion time when the work can be split into parallel parts. However, if the algorithm is sequential, suffers from lock contention, or is limited by memory bandwidth, adding threads may not help much.
 
-### I/O-bound: chủ yếu bị giới hạn bởi thời gian chờ I/O
+### I/O-bound: mainly limited by I/O wait time
 
-Một tác vụ **I/O-bound** dành phần đáng kể thời gian chờ thiết bị hoặc dịch vụ bên ngoài. Ví dụ:
+An **I/O-bound** task spends a significant portion of its time waiting for external devices or services. Examples:
 
-- Đọc dữ liệu từ đĩa hoặc hệ thống tệp mạng.
-- Gửi yêu cầu HTTP và chờ phản hồi.
-- Truy vấn cơ sở dữ liệu qua mạng.
-- Chờ người dùng nhập dữ liệu hoặc chờ socket có sự kiện.
+- Reading data from disk or a network filesystem.
+- Sending HTTP requests and waiting for responses.
+- Querying a database over the network.
+- Waiting for user input or waiting for socket events.
 
-Trong lúc một luồng bị chặn chờ I/O, nó thường không tiêu thụ CPU liên tục. Hệ điều hành có thể chạy luồng khác. Vì vậy, concurrency thường giúp hệ thống xử lý nhiều yêu cầu I/O cùng lúc và tận dụng CPU trong khoảng chờ.
+While a thread is blocked waiting for I/O, it typically does not consume CPU continuously. The operating system can run another thread. Therefore, concurrency often helps a system handle many I/O requests simultaneously and utilize the CPU during wait intervals.
 
-### Tác vụ thực tế thường pha trộn
+### Real-world tasks are often mixed
 
-Một API có thể đọc yêu cầu từ mạng, truy vấn cơ sở dữ liệu, xử lý JSON, mã hóa phản hồi rồi gửi dữ liệu về. Các đoạn chờ mạng và database là I/O-bound; đoạn parse, nén hoặc mã hóa có thể CPU-bound.
+An API may read a request from the network, query a database, process JSON, encrypt the response, and send the data back. Network and database waits are I/O-bound; parsing, compression, or encryption may be CPU-bound.
 
-Do đó, không nên gắn nhãn một ứng dụng là CPU-bound hay I/O-bound vĩnh viễn. Hãy phân tích từng giai đoạn, kích thước dữ liệu, tải đồng thời và môi trường triển khai.
+Accordingly, an application should not be permanently labeled as CPU-bound or I/O-bound. Analyze each stage, data size, concurrent load, and deployment environment.
 
-## 5. Dòng thời gian của tác vụ CPU-bound và I/O-bound
+## 5. Timeline of CPU-Bound and I/O-Bound Tasks
 
-Một tác vụ CPU-bound thường có các khoảng chạy liên tục dài hơn. Một tác vụ I/O-bound thường xen kẽ các khoảng chạy ngắn với các khoảng chờ.
+A CPU-bound task typically has longer continuous CPU bursts. An I/O-bound task typically alternates short CPU runs with wait intervals.
 
 ~~~mermaid
 gantt
-    title Mẫu hoạt động minh họa theo thời gian
+    title Illustrative activity pattern over time
     dateFormat X
     axisFormat %s
     section CPU-bound
-    Chạy CPU       :active, c1, 0, 8
+    CPU run        :active, c1, 0, 8
     section I/O-bound
-    Chuẩn bị CPU   :active, i1, 0, 1
-    Chờ I/O        :crit, i2, 1, 5
-    Xử lý kết quả  :active, i3, 5, 7
-    Chờ phản hồi   :crit, i4, 7, 10
+    CPU setup      :active, i1, 0, 1
+    Wait for I/O   :crit, i2, 1, 5
+    Process result :active, i3, 5, 7
+    Wait for reply :crit, i4, 7, 10
 ~~~
 
-Sơ đồ là mô hình khái niệm, không phải số đo thực tế. Một tác vụ CPU-bound cũng có thể chờ bộ nhớ, khóa hoặc I/O; một tác vụ I/O-bound vẫn cần CPU để chuẩn bị yêu cầu và xử lý kết quả.
+This diagram is a conceptual model, not an actual measurement. A CPU-bound task can also wait on memory, locks, or I/O; an I/O-bound task still needs the CPU to prepare requests and process results.
 
-## 6. Trạng thái luồng và vai trò bộ lập lịch
+## 6. Thread States and the Role of the Scheduler
 
-Trong mô hình đơn giản, luồng có thể ở các trạng thái:
+In a simplified model, a thread can be in the following states:
 
-- **Running:** đang được CPU thực thi.
-- **Runnable/Ready:** đã sẵn sàng chạy nhưng đang chờ được cấp CPU.
-- **Blocked/Waiting:** đang chờ I/O, khóa, timer hoặc một sự kiện khác.
-- **Terminated:** đã kết thúc.
+- **Running:** currently executing on a CPU.
+- **Runnable/Ready:** ready to run, waiting to be assigned a CPU.
+- **Blocked/Waiting:** waiting for I/O, a lock, a timer, or another event.
+- **Terminated:** finished execution.
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Ready
-    Ready --> Running: Được scheduler chọn
-    Running --> Ready: Bị preempt / hết lượt
-    Running --> Blocked: Chờ I/O hoặc sự kiện
-    Blocked --> Ready: Sự kiện hoàn tất
-    Running --> Terminated: Kết thúc
+    Ready --> Running: Selected by scheduler
+    Running --> Ready: Preempted / turn expired
+    Running --> Blocked: Waiting for I/O or event
+    Blocked --> Ready: Event completed
+    Running --> Terminated: Finished
     Terminated --> [*]
 ~~~
 
-Bộ lập lịch (*scheduler*) chọn luồng runnable để chạy trên CPU. Khi một luồng bị chặn, nó không cần tiếp tục chiếm CPU; khi sự kiện hoàn tất, kernel đánh thức luồng và đưa nó trở lại hàng đợi sẵn sàng.
+The *scheduler* picks a runnable thread to run on a CPU. When a thread blocks, it does not need to keep occupying the CPU; when the event completes, the kernel wakes the thread and puts it back into the ready queue.
 
-Trên Linux, trạng thái được hiển thị bởi ps có thể gồm R, S, D, T và Z. R gộp cả đang chạy lẫn runnable; S thường là interruptible sleep; D là uninterruptible sleep. Các trạng thái này là cách quan sát ở cấp kernel, không hoàn toàn trùng với sơ đồ khái niệm bốn trạng thái.
+On Linux, states displayed by `ps` can include `R`, `S`, `D`, `T`, and `Z`. `R` groups both running and runnable; `S` is typically interruptible sleep; `D` is uninterruptible sleep. These states reflect kernel-level observability and do not map identically to the four-state conceptual diagram.
 
-## 7. Vì sao concurrency giúp tác vụ I/O-bound?
+## 7. Why Does Concurrency Help I/O-Bound Tasks?
 
-Giả sử một máy chủ nhận 100 yêu cầu. Mỗi yêu cầu cần 10 ms CPU và chờ phản hồi từ dịch vụ khác trong 90 ms. Nếu xử lý tuần tự, thời gian mỗi yêu cầu có thể gần 100 ms, và máy chủ không tận dụng CPU trong phần lớn thời gian chờ.
+Suppose a server receives 100 requests. Each request needs 10 ms of CPU and waits 90 ms for a response from another service. If processed sequentially, each request takes around 100 ms, and the server leaves the CPU underutilized during most of the wait time.
 
-Nếu cho phép nhiều yêu cầu tiến triển đồng thời, trong lúc yêu cầu A chờ phản hồi, hệ thống có thể xử lý CPU cho yêu cầu B, C hoặc D. Tổng thời gian hoàn tất cả nhóm yêu cầu có thể giảm đáng kể, dù mỗi yêu cầu vẫn cần thời gian chờ dịch vụ bên ngoài.
+If multiple requests are allowed to progress concurrently, while request A waits for a response, the system can perform CPU work for requests B, C, or D. The total completion time for the entire batch of requests can drop substantially, even though each individual request still incurs the external service wait time.
 
-Mô hình đơn giản:
-
-\[
-T_{\text{mỗi yêu cầu}}=T_{\text{CPU}}+T_{\text{I/O wait}}.
-\]
-
-Với 100 yêu cầu tuần tự và không có chồng lấp, ước lượng thời gian lý tưởng là:
+Simple model:
 
 \[
-100\times(10+90)\text{ ms}=10.000\text{ ms}.
+T_{\text{per request}}=T_{\text{CPU}}+T_{\text{I/O wait}}.
 \]
 
-Nếu hệ thống chồng lấp được phần lớn thời gian I/O của các yêu cầu, thời gian tổng có thể tiến gần giới hạn do tổng CPU demand hoặc dịch vụ I/O bên ngoài quyết định, thay vì cộng toàn bộ thời gian chờ của từng yêu cầu. Đây là ước lượng minh họa; thực tế còn phụ thuộc giới hạn kết nối, hàng đợi, băng thông, tải phía server và chi phí điều phối.
+For 100 sequential requests with no overlap, the ideal estimated time is:
 
-**Concurrency không làm một truy vấn từ xa tự nhiên nhanh hơn.** Nó giúp hệ thống làm việc khác trong lúc truy vấn đang chờ và tăng số yêu cầu có thể tiến triển đồng thời.
+\[
+100\times(10+90)\text{ ms}=10,000\text{ ms}.
+\]
 
-## 8. Vì sao parallelism giúp tác vụ CPU-bound?
+If the system overlaps most of the I/O wait time across requests, total time can approach the limit imposed by total CPU demand or the external I/O service, rather than summing every individual wait time. This is an illustrative estimate; in practice, connection limits, queues, bandwidth, server-side load, and coordination overhead also apply.
 
-Giả sử một phép tính lớn có thể chia thành bốn phần độc lập. Trên một lõi, bốn phần phải lần lượt sử dụng CPU. Trên bốn lõi, chúng có thể chạy đồng thời và hoàn thành nhanh hơn.
+**Concurrency does not make a remote query inherently faster.** It allows the system to do other work while the query is waiting and increases the number of requests that can progress at the same time.
 
-Tuy nhiên, phần việc có thể song song thường không chiếm 100% chương trình. Có phần tuần tự như khởi tạo, chia dữ liệu, tổng hợp kết quả và đồng bộ.
+## 8. Why Does Parallelism Help CPU-Bound Tasks?
 
-### Định luật Amdahl
+Suppose a large computation can be divided into four independent parts. On a single core, the four parts must use the CPU one after another. On four cores, they can run simultaneously and finish faster.
 
-Định luật Amdahl ước lượng mức tăng tốc khi chỉ một phần chương trình có thể song song:
+However, the parallelizable portion rarely accounts for 100% of a program. There are sequential parts such as initialization, partitioning data, aggregating results, and synchronization.
+
+### Amdahl's Law
+
+Amdahl's Law estimates speedup when only a fraction of a program can be parallelized:
 
 \[
 S(N)=\frac{1}{(1-P)+\frac{P}{N}}
 \]
 
-Trong đó:
+Where:
 
-- \(P\) là tỷ lệ thời gian có thể song song hóa.
-- \(N\) là số bộ xử lý/lõi được dùng.
-- \(S(N)\) là mức tăng tốc lý tưởng so với chạy trên một bộ xử lý.
+- \(P\) is the proportion of execution time that can be parallelized.
+- \(N\) is the number of processors/cores used.
+- \(S(N)\) is the ideal speedup compared to running on a single processor.
 
-Ví dụ, nếu 90% công việc có thể chạy song song và 10% vẫn tuần tự, với 4 lõi:
+For example, if 90% of the work can run in parallel and 10% remains sequential, with 4 cores:
 
 \[
-S(4)=\frac{1}{0,1+\frac{0,9}{4}}\approx3,08.
+S(4)=\frac{1}{0.1+\frac{0.9}{4}}\approx 3.08.
 \]
 
-Tăng từ 1 lên 4 lõi không tạo ra tốc độ gấp 4 lần vì phần tuần tự vẫn phải chạy lần lượt. Chi phí tạo luồng, đồng bộ, chuyển dữ liệu và tranh chấp bộ nhớ còn có thể làm mức tăng tốc thực tế thấp hơn.
+Scaling from 1 to 4 cores does not yield a 4x speedup because the sequential portion still executes sequentially. Thread creation, synchronization, data transfer, and memory contention overhead can push real-world speedup even lower.
 
-## 9. Các mô hình tổ chức concurrency
+## 9. Models for Organizing Concurrency
 
-### Nhiều tiến trình (multiprocessing)
+### Multiprocessing
 
-Mỗi tiến trình có không gian địa chỉ riêng. Các tiến trình có thể chạy song song trên nhiều lõi và thường cách ly lỗi bộ nhớ tốt hơn giữa các đơn vị. Đổi lại, tạo tiến trình và trao đổi dữ liệu giữa tiến trình có thể tốn chi phí hơn, cần IPC như pipe, socket hoặc shared memory.
+Each process has its own separate address space. Processes can run in parallel across multiple cores and typically provide stronger isolation against memory errors between units. In return, creating processes and exchanging data between them can be more expensive, requiring IPC such as pipes, sockets, or shared memory.
 
-Multiprocessing thường phù hợp với công việc CPU-bound có thể chia thành phần độc lập, hoặc khi cần cách ly môi trường và lỗi.
+Multiprocessing is often well suited for CPU-bound work that can be split into independent units, or when environment and fault isolation is needed.
 
-### Nhiều luồng (multithreading)
+### Multithreading
 
-Các luồng trong cùng tiến trình chia sẻ không gian địa chỉ và nhiều tài nguyên. Việc trao đổi dữ liệu có thể thuận tiện, nhưng cần đồng bộ khi nhiều luồng truy cập dữ liệu chung.
+Threads in the same process share an address space and many resources. Data exchange can be convenient, but synchronization is required whenever multiple threads access shared data.
 
-Multithreading phù hợp cho server xử lý nhiều kết nối, chương trình giao diện cần giữ luồng chính phản hồi, hoặc tác vụ có thể chạy song song. Cần tránh race condition, deadlock và false sharing.
+Multithreading is suited for servers handling multiple connections, UI programs that must keep the main thread responsive, or tasks that can execute in parallel. Care must be taken to avoid race conditions, deadlocks, and false sharing.
 
-### Event loop và asynchronous I/O
+### Event Loop and Asynchronous I/O
 
-Event loop quản lý nhiều tác vụ không chặn. Khi một tác vụ chờ I/O, nó nhường quyền cho event loop để tác vụ khác tiến triển. Khi I/O hoàn tất, callback hoặc coroutine được tiếp tục.
+An event loop manages many non-blocking tasks. When a task waits for I/O, it yields control back to the event loop so other tasks can make progress. When I/O completes, a callback or coroutine is resumed.
 
-Mô hình này có thể quản lý nhiều kết nối với ít luồng hơn, nhưng đòi hỏi thao tác I/O phải hỗ trợ non-blocking hoặc async. Một thao tác CPU dài chạy ngay trên event loop có thể chặn mọi tác vụ khác trong cùng loop.
+This model can manage many connections with fewer threads, but requires I/O operations to support non-blocking or async semantics. A long CPU operation running directly on the event loop can block every other task on that same loop.
 
 ~~~mermaid
 flowchart TD
     LOOP["Event loop"] --> A["Coroutine A"]
     LOOP --> B["Coroutine B"]
     LOOP --> C["Coroutine C"]
-    A -->|"await I/O"| WAIT["Đăng ký chờ sự kiện"]
+    A -->|"await I/O"| WAIT["Register event wait"]
     WAIT --> LOOP
     LOOP --> B
-    B -->|"Hoàn tất một bước"| LOOP
-    WAIT -->|"I/O sẵn sàng"| RESUME["Tiếp tục coroutine A"]
+    B -->|"Complete one step"| LOOP
+    WAIT -->|"I/O ready"| RESUME["Resume coroutine A"]
     RESUME --> LOOP
 ~~~
 
-Async là mô hình concurrency, không tự động đồng nghĩa với parallelism. Nếu event loop chạy trên một luồng, các đoạn mã của coroutine thường thực thi lần lượt trên luồng đó; phần cứng có thể xử lý I/O độc lập trong lúc coroutine tạm dừng.
+Async is a concurrency model, not automatically synonymous with parallelism. If an event loop runs on a single thread, coroutine code segments usually execute one at a time on that thread; hardware can handle I/O independently while coroutines are suspended.
 
-## 10. Chọn thread pool, process pool hay async
+## 10. Choosing a Thread Pool, Process Pool, or Async
 
-Không có một mô hình duy nhất tốt nhất cho mọi workload:
+No single model is best for all workloads:
 
-| Đặc điểm workload | Mô hình thường cân nhắc | Lý do |
+| Workload Characteristic | Commonly Considered Model | Reason |
 |---|---|---|
-| Nhiều yêu cầu I/O chờ mạng | Async/event loop hoặc thread pool | Cho phép chồng lấp thời gian chờ |
-| I/O blocking từ thư viện đồng bộ | Thread pool | Một luồng chờ không chặn toàn bộ ứng dụng |
-| Tính toán CPU nặng, độc lập | Process pool hoặc thread pool có khả năng chạy song song thực sự | Tận dụng nhiều lõi |
-| Cần cách ly lỗi hoặc bộ nhớ | Nhiều tiến trình | Không gian địa chỉ riêng |
-| Công việc nhẹ, nhiều sự kiện | Event loop hoặc mô hình actor | Giảm chi phí quản lý luồng nếu thao tác không chặn |
-| Tác vụ hỗn hợp CPU và I/O | Kết hợp event loop với worker pool | Giữ event loop phản hồi trong khi worker xử lý việc nặng |
+| Many network-bound I/O requests | Async/event loop or thread pool | Allows wait times to overlap |
+| Blocking I/O from synchronous libraries | Thread pool | One waiting thread does not block the entire application |
+| Heavy, independent CPU computation | Process pool or thread pool capable of true parallel execution | Utilizes multiple cores |
+| Need for fault or memory isolation | Multiple processes | Separate address spaces |
+| Lightweight, event-heavy work | Event loop or actor model | Reduces thread management overhead when operations are non-blocking |
+| Mixed CPU and I/O tasks | Combine event loop with worker pool | Keeps event loop responsive while workers handle heavy work |
 
-Trong Python, asyncio phù hợp cho I/O bất đồng bộ khi thư viện hỗ trợ async. Thread pool hữu ích để đưa lời gọi blocking ra khỏi event loop. Với CPython có GIL truyền thống, nhiều luồng Python thuần CPU-bound thường không chạy bytecode Python song song trên nhiều lõi; process pool thường được cân nhắc cho CPU-bound. Một số bản dựng Python mới có chế độ free-threaded, và thư viện native có thể giải phóng GIL, nên cần xem phiên bản/runtime thực tế.
+In Python, `asyncio` works well for asynchronous I/O when libraries support async. A thread pool is useful for offloading blocking calls away from the event loop. In traditional CPython with the GIL, multiple pure-Python CPU-bound threads typically do not execute Python bytecode in parallel across cores; a process pool is usually considered for CPU-bound work. Some newer Python builds offer free-threaded mode, and native libraries can release the GIL, so check the actual version and runtime.
 
-Ví dụ dùng asyncio cho nhiều tác vụ chờ I/O:
+Example using `asyncio` for multiple I/O-waiting tasks:
 
 ~~~python
 import asyncio
 
 async def fetch_one(name):
     print("start", name)
-    await asyncio.sleep(1)  # Minh họa thời gian chờ I/O
+    await asyncio.sleep(1)  # Illustrates I/O wait time
     print("done", name)
 
 async def main():
@@ -260,115 +260,115 @@ async def main():
 asyncio.run(main())
 ~~~
 
-Ba coroutine có thể cùng tiến triển trong khoảng một giây vì chúng nhường event loop khi chờ. asyncio.sleep chỉ mô phỏng khoảng chờ; nó không thực hiện truy cập mạng thật và không chứng minh một phép tính CPU được chạy song song.
+All three coroutines can progress together in roughly one second because they yield to the event loop while waiting. `asyncio.sleep` merely simulates a wait interval; it does not perform real network I/O and does not demonstrate CPU computation running in parallel.
 
-## 11. Blocking I/O và non-blocking I/O
+## 11. Blocking I/O and Non-Blocking I/O
 
-Với **blocking I/O**, luồng gọi thao tác đọc có thể bị chặn cho tới khi dữ liệu sẵn sàng hoặc thao tác hoàn tất. Kernel đưa luồng sang trạng thái chờ và chạy công việc khác.
+With **blocking I/O**, the thread invoking a read operation may block until data is ready or the operation completes. The kernel puts the thread into a waiting state and runs other work.
 
-Với **non-blocking I/O**, thao tác trả về ngay nếu hiện chưa thể hoàn tất, thường báo rằng cần thử lại khi có sự kiện. Ứng dụng dùng poll, select, epoll hoặc cơ chế tương đương để chờ nhiều file descriptor.
+With **non-blocking I/O**, the operation returns immediately if it cannot complete yet, typically indicating that it should be retried when an event arrives. Applications use `poll`, `select`, `epoll`, or an equivalent mechanism to wait on multiple file descriptors.
 
-Với **asynchronous I/O**, ứng dụng đăng ký thao tác và nhận thông báo hoàn tất sau đó theo API và hệ điều hành hỗ trợ. Chi tiết async I/O khác nhau giữa socket, tệp và nền tảng; không nên đồng nhất mọi API có từ async trong tên với cùng một cơ chế kernel.
+With **asynchronous I/O**, the application submits the operation and receives a completion notification later according to the supported API and OS. Async I/O details differ across sockets, files, and platforms; not every API with "async" in its name uses the same underlying kernel mechanism.
 
-| Cơ chế | Khi chưa có dữ liệu | Cách tiến triển |
+| Mechanism | When Data Is Not Ready | How Progress Continues |
 |---|---|---|
-| Blocking I/O | Luồng có thể bị chặn | Luồng tiếp tục khi thao tác hoàn tất hoặc bị đánh thức |
-| Non-blocking I/O | Trả về ngay với trạng thái chưa sẵn sàng | Ứng dụng chờ sự kiện rồi thử thao tác lại |
-| Async I/O | Đăng ký yêu cầu và nhận hoàn tất sau | Callback, future hoặc completion event tiếp tục xử lý |
+| Blocking I/O | Thread may block | Thread resumes when the operation completes or is woken |
+| Non-blocking I/O | Returns immediately with a not-ready status | Application waits for an event and retries the operation |
+| Async I/O | Submits request and receives completion later | Callback, future, or completion event continues processing |
 
-Non-blocking không có nghĩa là không phải chờ; nó thay đổi cách chờ và cách ứng dụng điều phối các thao tác.
+Non-blocking does not mean there is no waiting; it changes how waiting is handled and how the application coordinates operations.
 
-## 12. Thread pool và số lượng worker
+## 12. Thread Pools and Worker Counts
 
-**Thread pool** là tập luồng được tạo sẵn hoặc tái sử dụng để thực hiện công việc từ hàng đợi. Khi có yêu cầu, scheduler của pool giao việc cho worker rảnh. Pool tránh tạo và hủy luồng liên tục, đồng thời có thể giới hạn số công việc đồng thời.
+A **thread pool** is a set of pre-created or reused threads that execute work from a queue. When a request arrives, the pool's scheduler assigns work to an idle worker. Pools avoid repeated thread creation and destruction and can bound concurrent execution.
 
-Nếu số worker quá ít, hàng đợi có thể dài dù CPU còn rảnh. Nếu số worker quá nhiều, hệ thống có thể tốn bộ nhớ stack, tăng context switch, tranh chấp khóa và làm quá tải dịch vụ phụ trợ.
+If there are too few workers, the queue can grow long even when the CPU has spare capacity. If there are too many workers, the system can waste stack memory, increase context switches, suffer lock contention, and overload downstream services.
 
-Với CPU-bound, số worker thường bắt đầu quanh số CPU logic có thể sử dụng, sau đó đo và điều chỉnh theo workload. Với I/O-bound, có thể cần nhiều tác vụ hơn số lõi vì nhiều tác vụ đang chờ I/O; tuy nhiên cần giới hạn theo connection pool, file descriptor, băng thông và năng lực dịch vụ đích.
+For CPU-bound work, worker count typically starts near the number of usable logical CPUs, then is measured and tuned for the workload. For I/O-bound work, more tasks than cores may be needed because many tasks are waiting on I/O; however, concurrency must be bounded by connection pools, file descriptors, bandwidth, and downstream service capacity.
 
-Không nên dùng một công thức cố định như số worker bằng số lõi nhân một hằng số cho mọi hệ thống. Cần đo:
+Do not apply a fixed formula such as core count times a constant to every system. Measure:
 
-- Queueing time và thời gian chờ worker.
-- CPU utilization và thời gian chờ CPU scheduler.
-- I/O latency và số kết nối đang mở.
-- Bộ nhớ cho mỗi worker.
-- Throughput và latency p95/p99.
+- Queueing time and worker wait time.
+- CPU utilization and CPU scheduler wait time.
+- I/O latency and open connection count.
+- Memory per worker.
+- Throughput and p95/p99 latency.
 
-## 13. Chi phí và rủi ro khi tăng concurrency
+## 13. Costs and Risks of Increasing Concurrency
 
-Tăng số luồng hoặc số tác vụ đồng thời có thể cải thiện throughput tới một giới hạn. Sau giới hạn đó, lợi ích giảm hoặc đảo chiều.
+Increasing the number of threads or concurrent tasks can improve throughput up to a limit. Beyond that limit, gains diminish or reverse.
 
-- **Context switch:** nhiều luồng runnable tranh CPU làm tăng chi phí lưu/khôi phục trạng thái.
-- **Lock contention:** nhiều luồng chờ cùng một khóa khiến phần lớn thời gian bị tiêu tốn cho đồng bộ.
-- **Race condition:** kết quả phụ thuộc thứ tự thực thi khi dữ liệu chia sẻ không được bảo vệ đúng.
-- **Deadlock:** các luồng chờ tài nguyên theo vòng phụ thuộc và không thể tiến triển.
-- **Oversubscription:** số luồng runnable vượt quá năng lực CPU đáng kể, gây cạnh tranh và giảm hiệu quả.
-- **Bottleneck phía sau:** tăng số yêu cầu đồng thời có thể làm database, storage hoặc dịch vụ từ xa quá tải.
-- **Backpressure:** hệ thống cần giới hạn tốc độ nhận công việc khi hàng đợi hoặc tài nguyên phía sau đã gần đầy.
+- **Context switching:** many runnable threads competing for CPU increase state save/restore overhead.
+- **Lock contention:** many threads waiting on the same lock spend much of their time on synchronization.
+- **Race conditions:** results depend on execution order when shared data is not properly protected.
+- **Deadlock:** threads wait for resources in a cycle and cannot progress.
+- **Oversubscription:** runnable thread count significantly exceeds CPU capacity, causing contention and reducing efficiency.
+- **Downstream bottlenecks:** increasing concurrent requests can overload databases, storage, or remote services.
+- **Backpressure:** the system must limit the rate at which it accepts work when queues or downstream resources are near capacity.
 
 ~~~mermaid
 flowchart TD
-    MORE["Tăng số tác vụ đồng thời"] --> GAIN["Ban đầu: tận dụng thời gian chờ, tăng throughput"]
-    GAIN --> LIMIT["Tài nguyên đạt ngưỡng"]
-    LIMIT --> CONTEND["Tranh chấp CPU, khóa, bộ nhớ, I/O"]
-    CONTEND --> QUEUE["Hàng đợi và latency tăng"]
-    QUEUE --> DEG["Throughput có thể chững hoặc giảm"]
+    MORE["Increase concurrent tasks"] --> GAIN["Initially: overlap wait time, raise throughput"]
+    GAIN --> LIMIT["Resources reach threshold"]
+    LIMIT --> CONTEND["Contention on CPU, locks, memory, I/O"]
+    CONTEND --> QUEUE["Queues and latency grow"]
+    QUEUE --> DEG["Throughput may plateau or drop"]
 ~~~
 
-Concurrency tốt cần đi cùng giới hạn hàng đợi, timeout, retry có kiểm soát, cancellation và backpressure. Nếu không, một sự cố ở dịch vụ phụ trợ có thể làm hàng nghìn yêu cầu chờ tích tụ và tiêu thụ bộ nhớ.
+Good concurrency must be paired with queue limits, timeouts, controlled retries, cancellation, and backpressure. Otherwise, a downstream outage can cause thousands of waiting requests to pile up and exhaust memory.
 
-## 14. Đo để biết tác vụ đang CPU-bound hay I/O-bound
+## 14. Measuring Whether a Task Is CPU-Bound or I/O-Bound
 
-Không nên chỉ nhìn một chỉ số. Hãy kết hợp elapsed time, CPU time, mức sử dụng CPU, trạng thái luồng và thời gian I/O.
+Do not rely on a single metric. Combine elapsed time, CPU time, CPU utilization, thread states, and I/O time.
 
-Trên Linux, có thể bắt đầu bằng:
+On Linux, you can start with:
 
 ~~~bash
 time ./program
 ~~~
 
-Lệnh time thường cho biết real (elapsed), user và sys (CPU time ở user mode và kernel mode). Nếu real lớn hơn nhiều so với user + sys, chương trình có thể dành nhiều thời gian chờ hoặc không được cấp CPU. Cần thêm dữ liệu để phân biệt chờ I/O, khóa, timer và scheduler.
+The `time` command typically reports `real` (elapsed), `user`, and `sys` (CPU time in user mode and kernel mode). If `real` is much larger than `user + sys`, the program may be spending significant time waiting or not receiving CPU time. Additional data is needed to distinguish I/O waits, locks, timers, and scheduler delays.
 
-Quan sát tiến trình:
+Observe the process:
 
 ~~~bash
 top -H -p PID
 pidstat -u -w -p PID 1
 ~~~
 
-top -H hiển thị luồng riêng lẻ. pidstat có thể báo mức sử dụng CPU và số lần chuyển ngữ cảnh. Thay PID bằng mã tiến trình của workload do bạn khởi chạy.
+`top -H` displays individual threads. `pidstat` can report CPU utilization and context switch counts. Replace `PID` with the process ID of the workload you launched.
 
-Quan sát I/O và system call:
+Observe I/O and system calls:
 
 ~~~bash
 iostat -xz 1
 strace -T -tt -p PID
 ~~~
 
-iostat giúp quan sát thiết bị lưu trữ; strace hiển thị system call và thời gian thực thi từng lời gọi theo cách công cụ đo. Tracing có thể tạo overhead, nên dùng có chọn lọc và đối chiếu với phép đo không tracing.
+`iostat` helps observe storage devices; `strace` shows system calls and per-call execution time as measured by the tool. Tracing can introduce overhead, so use it selectively and cross-check against non-traced measurements.
 
-Một số dấu hiệu gợi ý:
+Indicative signals:
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Signal | Hypothesis to Check |
 |---|---|
-| CPU sử dụng cao, user time lớn | Có thể CPU-bound |
-| CPU thấp, nhiều thời gian chờ socket | Có thể I/O-bound hoặc phụ thuộc dịch vụ mạng |
-| Run queue dài, luồng runnable chờ | CPU contention hoặc giới hạn CPU |
-| I/O latency và hàng đợi thiết bị cao | Có thể nghẽn lưu trữ |
-| Nhiều luồng chờ mutex | Lock contention |
-| Event loop bận ở một hàm tính toán dài | Công việc CPU đang chặn event loop |
+| High CPU usage, large user time | Possibly CPU-bound |
+| Low CPU, high socket wait time | Possibly I/O-bound or dependent on network service |
+| Long run queue, runnable threads waiting | CPU contention or CPU limit |
+| High I/O latency and device queue | Possible storage bottleneck |
+| Many threads waiting on mutex | Lock contention |
+| Event loop busy in a long compute function | CPU work is blocking the event loop |
 
-Đây là dấu hiệu để hình thành giả thuyết, không phải kết luận tự động. Ví dụ CPU thấp cũng có thể do quota, deadlock, sleep có chủ đích hoặc tiến trình không nhận được công việc.
+These are signals to form hypotheses, not automatic conclusions. For example, low CPU usage can also result from quotas, deadlocks, intentional sleep, or a process receiving no work.
 
-## 15. Ví dụ so sánh xử lý tuần tự và đồng thời cho I/O
+## 15. Example Comparing Sequential vs. Concurrent I/O Handling
 
-Giả sử cần gọi ba dịch vụ độc lập, mỗi dịch vụ phản hồi sau khoảng một giây. Nếu chờ lần lượt, thời gian tổng gần ba giây:
+Suppose you need to call three independent services, each responding after roughly one second. If awaited sequentially, total time is nearly three seconds:
 
 ~~~python
 import time
 
 def request(name):
-    time.sleep(1)  # Mô phỏng I/O blocking
+    time.sleep(1)  # Simulate blocking I/O
     return name
 
 start = time.perf_counter()
@@ -376,14 +376,14 @@ results = [request("A"), request("B"), request("C")]
 print(results, time.perf_counter() - start)
 ~~~
 
-Với thread pool, các lời gọi blocking có thể chờ đồng thời:
+With a thread pool, blocking calls can wait concurrently:
 
 ~~~python
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 def request(name):
-    time.sleep(1)  # Mô phỏng I/O blocking
+    time.sleep(1)  # Simulate blocking I/O
     return name
 
 start = time.perf_counter()
@@ -392,13 +392,13 @@ with ThreadPoolExecutor(max_workers=3) as pool:
 print(results, time.perf_counter() - start)
 ~~~
 
-Trong mô phỏng này, elapsed time của phiên bản thread pool có thể gần một giây thay vì ba giây, chưa tính overhead. Các hàm sleep mô phỏng thời gian chờ; chúng không đo tốc độ mạng hay chứng minh CPU chạy ba hàm song song. Lợi ích đến từ việc chồng lấp khoảng chờ.
+In this simulation, the elapsed time of the thread pool version can be close to one second instead of three seconds, excluding overhead. The `sleep` calls simulate waiting time; they do not measure network speed or prove the CPU ran three functions in parallel. The benefit comes from overlapping the wait periods.
 
-## 16. Ví dụ CPU-bound và giới hạn của tăng số luồng
+## 16. CPU-Bound Example and the Limits of Adding Threads
 
-Với tác vụ CPU-bound, tạo thêm luồng chỉ hữu ích nếu runtime và phần cứng thực sự cho phép mã tính toán chạy song song. Trên một lõi, nhiều luồng CPU-bound thường thay phiên và còn phải trả chi phí context switch. Trên nhiều lõi, chúng có thể chạy song song nếu không bị giới hạn bởi runtime, khóa, bộ nhớ hoặc tài nguyên khác.
+For CPU-bound tasks, adding threads only helps if the runtime and hardware actually allow the computational code to run in parallel. On a single core, multiple CPU-bound threads merely take turns and also pay context-switch overhead. On multiple cores, they can run in parallel unless constrained by the runtime, locks, memory, or other resources.
 
-Trong Python CPython truyền thống có GIL, các luồng thực thi bytecode Python thuần thường không chạy song song trên nhiều lõi tại cùng thời điểm. Process pool có thể dùng nhiều tiến trình để tận dụng nhiều lõi:
+In traditional CPython with the GIL, threads executing pure Python bytecode generally cannot run in parallel across multiple cores at the same time. A process pool can use multiple processes to utilize multiple cores:
 
 ~~~python
 from concurrent.futures import ProcessPoolExecutor
@@ -415,33 +415,33 @@ if __name__ == "__main__":
     print(sum(results))
 ~~~
 
-Ví dụ chia phép tính thành bốn phần độc lập. Trên hệ thống có nhiều CPU logic, process pool có thể thực thi các phần song song. Nhưng với bài toán nhỏ, chi phí khởi tạo tiến trình và truyền dữ liệu có thể lớn hơn lợi ích; cần đo trên kích thước công việc thực tế.
+The example splits the calculation into four independent parts. On a system with multiple logical CPUs, the process pool can execute the parts in parallel. However, for small problems, process startup and data transfer overhead can outweigh the benefit; measure on realistic work sizes.
 
-## 17. Quy trình chọn mô hình thực thi
+## 17. Process for Choosing an Execution Model
 
-Khi thiết kế một chương trình hoặc dịch vụ, hãy trả lời theo trình tự:
+When designing a program or service, answer in order:
 
-1. **Xác định nút thắt:** thời gian chủ yếu nằm ở CPU, mạng, lưu trữ, khóa hay hàng đợi?
-2. **Xác định mục tiêu:** cần giảm latency của một yêu cầu, tăng throughput tổng thể hay giữ giao diện phản hồi?
-3. **Chọn mô hình concurrency:** thread, process, event loop hoặc kết hợp.
-4. **Xác định phần có thể song song:** chia công việc độc lập, đo phần tuần tự và chi phí đồng bộ.
-5. **Đặt giới hạn tài nguyên:** số worker, kích thước hàng đợi, số kết nối, timeout và backpressure.
-6. **Đo trước và sau:** giữ cùng workload, dữ liệu và môi trường; so sánh throughput, p95/p99, CPU time, context switch và I/O.
-7. **Kiểm tra tính đúng đắn:** chạy kiểm thử đồng thời để phát hiện race condition, deadlock và lỗi thứ tự.
+1. **Identify the bottleneck:** is time primarily spent on CPU, network, storage, locks, or queues?
+2. **Define the goal:** do you need to reduce single-request latency, increase overall throughput, or keep a UI responsive?
+3. **Choose a concurrency model:** threads, processes, event loop, or a combination.
+4. **Identify parallelizable work:** separate independent work, and measure sequential sections and synchronization costs.
+5. **Set resource limits:** worker counts, queue sizes, connection counts, timeouts, and backpressure.
+6. **Measure before and after:** keep workload, data, and environment constant; compare throughput, p95/p99, CPU time, context switches, and I/O.
+7. **Verify correctness:** run concurrency tests to catch race conditions, deadlocks, and ordering bugs.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-1. **Đồng nhất concurrency với parallelism:** nhiều tác vụ tiến triển đồng thời không có nghĩa chúng luôn chạy cùng thời điểm.
-2. **Cho rằng async tự động dùng nhiều lõi:** event loop một luồng thường điều phối tác vụ bằng cách nhường khi chờ.
-3. **Cho rằng nhiều thread luôn nhanh hơn:** oversubscription, khóa và context switch có thể làm chương trình chậm hơn.
-4. **Cho rằng I/O-bound không dùng CPU:** tác vụ vẫn cần CPU để chuẩn bị yêu cầu, xử lý dữ liệu và phản hồi.
-5. **Cho rằng CPU-bound luôn tăng tốc tuyến tính theo số lõi:** phần tuần tự, đồng bộ và băng thông bộ nhớ giới hạn speedup.
-6. **Cho rằng mọi I/O đều blocking:** hệ điều hành và thư viện có thể cung cấp non-blocking hoặc asynchronous I/O.
-7. **Cho rằng CPU utilization thấp chứng minh ứng dụng hiệu quả:** nó cũng có thể đang chờ, bị giới hạn hoặc không tiến triển.
-8. **Cho rằng tăng concurrency không ảnh hưởng dịch vụ phía sau:** số yêu cầu đồng thời quá cao có thể làm database và mạng quá tải.
+1. **Equating concurrency with parallelism:** multiple tasks making concurrent progress does not mean they always run at the exact same instant.
+2. **Assuming async automatically uses multiple cores:** a single-threaded event loop typically coordinates tasks by yielding on waits.
+3. **Assuming more threads are always faster:** oversubscription, locks, and context switches can slow a program down.
+4. **Assuming I/O-bound tasks use no CPU:** tasks still need the CPU to prepare requests, process data, and respond.
+5. **Assuming CPU-bound tasks always scale linearly with core count:** sequential portions, synchronization, and memory bandwidth limit speedup.
+6. **Assuming all I/O is blocking:** operating systems and libraries can provide non-blocking or asynchronous I/O.
+7. **Assuming low CPU utilization proves an app is efficient:** it may instead be waiting, throttled, or failing to progress.
+8. **Assuming increasing concurrency does not affect downstream services:** excessive concurrent requests can overload databases and networks.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Concurrency là khả năng quản lý nhiều công việc có tiến độ chồng lấp; parallelism là thực thi nhiều công việc cùng lúc. Tác vụ CPU-bound chủ yếu cần năng lực tính toán, còn tác vụ I/O-bound chủ yếu chờ thiết bị hoặc dịch vụ bên ngoài. Concurrency giúp chồng lấp thời gian chờ của I/O; parallelism giúp chia công việc tính toán qua nhiều đơn vị xử lý.
+Concurrency is the ability to manage multiple tasks with overlapping progress; parallelism is executing multiple tasks at the same time. CPU-bound tasks primarily need compute capacity, while I/O-bound tasks primarily wait on external devices or services. Concurrency helps overlap I/O wait times; parallelism helps distribute compute work across multiple processing units.
 
-Thread, process và event loop là các cách tổ chức concurrency với chi phí và đặc điểm khác nhau. Chọn đúng mô hình cần dựa trên nút thắt, mục tiêu latency/throughput, khả năng song song hóa, giới hạn tài nguyên và phép đo thực tế. **Tăng số tác vụ đồng thời chỉ có ích khi hệ thống còn tài nguyên để tiến triển và các hàng đợi phía sau được kiểm soát.**
+Threads, processes, and event loops are ways of organizing concurrency with different costs and characteristics. Choosing the right model depends on bottlenecks, latency/throughput goals, parallelizability, resource limits, and real measurements. **Increasing concurrent tasks only helps when the system still has resources to make progress and downstream queues are kept under control.**

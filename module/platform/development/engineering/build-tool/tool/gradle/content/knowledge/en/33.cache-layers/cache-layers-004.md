@@ -1,94 +1,94 @@
-# Bật Configuration Cache và đọc báo cáo không tương thích trong Gradle
+# Enabling Configuration Cache and Reading Incompatibility Reports in Gradle
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and context
 
-Đây là bài Knowledge trong nhóm **Các lớp cache** của chủ đề **Build Tool Gradle**. Khi dự án có nhiều module, Gradle không chỉ mất thời gian biên dịch Java, chạy test hoặc đóng gói JAR, mà còn cần cấu hình projects, plugins, tasks, dependencies và task graph. Nếu build scripts/phần cấu hình không đổi, lặp lại toàn bộ configuration phase có thể là công việc thừa.
+This is a Knowledge lesson in the **Cache layers** group under **Build Tool Gradle**. When a project has many modules, Gradle spends time not only compiling Java, running tests, or packaging JARs, but also configuring projects, plugins, tasks, dependencies, and the task graph. If build scripts and configuration inputs have not changed, repeating the entire configuration phase can be redundant work.
 
-**Configuration Cache** giúp Gradle lưu lại **kết quả cấu hình cho một tập task requests** cùng các dữ liệu đầu vào của giai đoạn configuration. Ở lượt sau nếu entry còn hợp lệ, Gradle **khôi phục configured task graph** và thực thi các task cần thiết, thay vì đánh giá lại build scripts như trước. Cơ chế này khác **Build Cache** (lưu task outputs) và **up-to-date checks** (kiểm tra đã có outputs hợp lệ).
+**Configuration Cache** lets Gradle store **the configuration result for a set of task requests** along with the configuration-phase inputs. On subsequent runs, if the entry is still valid, Gradle **restores the configured task graph** and executes the needed tasks instead of re-evaluating build scripts as before. This mechanism differs from **Build Cache** (which stores task outputs) and **up-to-date checks** (which check whether valid outputs already exist).
 
-Bài này giải quyết hai kỹ năng bắt buộc: **bật Configuration Cache đúng cách** và **đọc HTML problems report để xử lý các lỗi không tương thích**, thay vì chỉ thêm một flag rồi bỏ qua warnings.
+This lesson addresses two essential skills: **enabling Configuration Cache properly** and **reading the HTML problems report to fix incompatibilities**, rather than merely adding a flag and ignoring warnings.
 
-Sau bài học bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Bật/tắt cache theo invocation và bật mặc định với `gradle.properties`.
-- Quan sát lần đầu `Configuration cache entry stored` và lượt sau `Configuration cache entry reused`.
-- Phân biệt cache reuse với `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`.
-- Xác định file `.gradle/configuration-cache` và báo cáo `configuration-cache-report.html`.
-- Đọc report theo **Grouped by message**, **Grouped by task** và **Inputs**.
-- Hiểu vì sao `Task.project`/`Project`/`Gradle`/`Settings` không được dùng tùy ý trong task actions.
-- Sửa custom tasks bằng `Property<T>`, `RegularFileProperty`, Providers, lazy wiring và typed task actions.
-- Phân biệt configuration input và task input; xử lý invalidation do Gradle properties, environment và external processes.
-- Hiểu `--configuration-cache-problems=warn`, `problems=fail` và `notCompatibleWithConfigurationCache`.
-- Áp dụng từng bước cho Gradle Kotlin DSL + Java 17, plugin nội bộ, multi-module và CI.
-- Kiểm tra các nguy cơ serialization, secrets, mã hóa cache và lỗi của plugin bên thứ ba.
+- Enable/disable the cache per invocation and enable it by default with `gradle.properties`.
+- Observe `Configuration cache entry stored` on the first run and `Configuration cache entry reused` on the next run.
+- Distinguish cache reuse from `UP-TO-DATE`, `FROM-CACHE`, and `NO-SOURCE`.
+- Locate `.gradle/configuration-cache` and the `configuration-cache-report.html` report.
+- Read the report via **Grouped by message**, **Grouped by task**, and **Inputs**.
+- Understand why `Task.project`/`Project`/`Gradle`/`Settings` cannot be used arbitrarily inside task actions.
+- Fix custom tasks using `Property<T>`, `RegularFileProperty`, Providers, lazy wiring, and typed task actions.
+- Distinguish configuration inputs from task inputs; handle invalidation caused by Gradle properties, environment variables, and external processes.
+- Understand `--configuration-cache-problems=warn`, `problems=fail`, and `notCompatibleWithConfigurationCache`.
+- Adopt Configuration Cache step by step for Gradle Kotlin DSL + Java 17, internal plugins, multi-module builds, and CI.
+- Audit risks around serialization, secrets, cache encryption, and third-party plugin bugs.
 
-**Chú ý:** Một build `BUILD SUCCESSFUL` khi tắt Configuration Cache không có nghĩa nó tương thích khi cache được bật. Bật cache có thể phơi bày những lỗi tồn tại từ trước trong thiết kế build logic.
+**Note:** A build showing `BUILD SUCCESSFUL` with Configuration Cache disabled does not mean it is compatible when the cache is enabled. Enabling the cache can expose pre-existing design flaws in build logic.
 
-## 2. Phân biệt các lớp cache
+## 2. Distinguishing the cache layers
 
-| Lớp/cơ chế | Trạng thái hoặc nơi dữ liệu được lưu | Tác dụng |
+| Layer / mechanism | State or storage location | Effect |
 | --- | --- | --- |
-| Up-to-date checks | Local task execution history và output snapshots | Không chạy task action nếu đầu vào/đầu ra còn hợp lệ |
-| Build Cache | Local/remote cached task outputs | Khôi phục đầu ra tương ứng với cache key |
-| **Configuration Cache** | `.gradle/configuration-cache` | Tái sử dụng configured task graph và task state |
-| Dependency Cache | Gradle user home module cache | Tái sử dụng JAR/POM/dependency metadata đã tải |
-| Gradle Daemon/JIT | JVM process và warm-up | Giảm thời gian khởi động, tối ưu JVM execution |
+| Up-to-date checks | Local task execution history and output snapshots | Skips task action if inputs/outputs remain valid |
+| Build Cache | Local/remote cached task outputs | Restores outputs matching the cache key |
+| **Configuration Cache** | `.gradle/configuration-cache` | Reuses the configured task graph and task state |
+| Dependency Cache | Gradle user home module cache | Reuses downloaded JAR/POM/dependency metadata |
+| Gradle Daemon / JIT | JVM process and warm-up | Reduces startup time and optimizes JVM execution |
 
-Những trạng thái dễ nhầm:
+Commonly confused statuses:
 
-- `UP-TO-DATE`: task không chạy action vì input/output state hợp lệ.
-- `FROM-CACHE`: task có output được lấy từ Build Cache.
-- `Configuration cache entry reused`: Gradle lấy lại cấu hình/task graph từ cache.
-- `NO-SOURCE`: task xử lý source files nhưng không có source phù hợp.
-- `SKIPPED`: task bỏ qua vì điều kiện hoặc cơ chế skip riêng.
+- `UP-TO-DATE`: task did not run its action because input/output state is valid.
+- `FROM-CACHE`: task outputs were retrieved from the Build Cache.
+- `Configuration cache entry reused`: Gradle restored the configuration/task graph from cache.
+- `NO-SOURCE`: source-processing task has no matching sources.
+- `SKIPPED`: task was skipped due to a condition or dedicated skip rule.
 
-**Không suy luận:** Configuration Cache reused **không** có nghĩa task `compileJava` phải `UP-TO-DATE`. Nếu Java source thay đổi, task có thể chạy bình thường trên một task graph vừa được khôi phục.
+**Do not infer:** Configuration Cache reused **does not** mean the `compileJava` task must be `UP-TO-DATE`. If Java source changes, the task runs normally on top of the restored task graph.
 
-## 3. Configuration Cache nằm ở đâu trong vòng đời build?
+## 3. Where does Configuration Cache sit in the build lifecycle?
 
-Gradle có các giai đoạn:
+Gradle has these phases:
 
 ~~~text
 Initialization
-   - đọc Settings, cấu trúc modules và included builds
+   - read Settings, module structure, and included builds
           |
           v
 Configuration
    - apply plugins
-   - đánh giá build scripts
-   - tạo/cấu hình task graph cho request
+   - evaluate build scripts
+   - create/configure the task graph for the request
           |
           v
 Execution
-   - kiểm tra task inputs/outputs
-   - chạy tasks, dùng up-to-date / build cache nếu phù hợp
+   - check task inputs/outputs
+   - run tasks, using up-to-date / build cache as appropriate
 ~~~
 
-Khi bật Configuration Cache:
+When Configuration Cache is enabled:
 
 ~~~text
-Lượt 1: Không có entry hợp lệ
-  -> configuration bình thường
+Run 1: No valid entry
+  -> normal configuration
   -> serialize configured graph/state
-  -> lưu entry và fingerprint configuration inputs
-  -> chạy tasks
+  -> store entry and fingerprint configuration inputs
+  -> run tasks
 
-Lượt 2: Entry hợp lệ
-  -> kiểm tra configuration inputs
+Run 2: Valid entry
+  -> check configuration inputs
   -> deserialize configured graph/state
-  -> chạy tasks cần thiết, bỏ phần lớn configuration work
+  -> run needed tasks, skipping most configuration work
 ~~~
 
-Hai loại dữ liệu chính:
+Two main kinds of data:
 
-1. **Cache entry**: tập scheduled tasks và state đủ để chạy chúng, bao gồm các reachable fields/Providers/file collections/build-service references.
-2. **Configuration input fingerprint**: build scripts, Settings, applied plugin code, Gradle/system/environment properties hoặc files ảnh hưởng kết quả cấu hình theo APIs được theo dõi.
+1. **Cache entry**: the set of scheduled tasks and sufficient state to execute them, including reachable fields/Providers/file collections/build-service references.
+2. **Configuration input fingerprint**: build scripts, Settings, applied plugin code, Gradle/system/environment properties, or files affecting configuration results via tracked APIs.
 
-Task fields có thể được serialize dù một property mang annotation `@Internal`. Annotation `@Internal` của task input/output model **không phải** lệnh “đừng serialize field này vào Configuration Cache”.
+Task fields can still be serialized even when a property carries `@Internal`. The `@Internal` annotation of the task input/output model is **not** a directive meaning "do not serialize this field into Configuration Cache."
 
-## 4. Bật cache cho một lệnh
+## 4. Enabling cache for a single command
 
-Tại root dự án có Gradle Wrapper tin cậy:
+At a project root with a trusted Gradle Wrapper:
 
 Linux/macOS:
 
@@ -104,7 +104,7 @@ Windows PowerShell:
 .\gradlew.bat help --configuration-cache --console=plain
 ~~~
 
-Lượt đầu khi entry chưa có và code tương thích có thể thấy:
+On the first run when no entry exists and code is compatible, you may see:
 
 ~~~text
 Calculating task graph as no cached configuration is available for tasks: help
@@ -112,7 +112,7 @@ Calculating task graph as no cached configuration is available for tasks: help
 Configuration cache entry stored.
 ~~~
 
-Lượt sau cùng task request, Gradle version và các configuration inputs:
+On the next run with the same task request, Gradle version, and configuration inputs:
 
 ~~~text
 Reusing configuration cache.
@@ -120,66 +120,66 @@ Reusing configuration cache.
 Configuration cache entry reused.
 ~~~
 
-Các đoạn trên là **thông điệp đại diện**, không phải transcript console cam kết trên mọi bản Gradle. Nếu có incompatibilities, mặc định build sẽ fail và entry có thể bị discard.
+These snippets are **representative messages**, not guaranteed verbatim console transcripts across every Gradle version. If incompatibilities exist, the build fails by default and the entry may be discarded.
 
-### 4.1. Vì sao bắt đầu bằng help?
+### 4.1. Why start with help?
 
-`help` có task graph nhỏ. Nó giúp phát hiện lỗi plugin/build-script configuration cơ bản trước khi chạy tasks nặng. Nhưng **help pass chưa đủ**: các task thực tế `test`, `check`, `assemble` hoặc `publish` có thể đưa vào graph những custom task types không tương thích.
+`help` has a small task graph. It helps catch basic plugin/build-script configuration errors before running heavy tasks. However, **`help` passing is not enough**: real tasks such as `test`, `check`, `assemble`, or `publish` may bring incompatible custom task types into the graph.
 
-### 4.2. Bật cache cho một task thực tế
+### 4.2. Enabling cache for a real task
 
 ~~~bash
 ./gradlew :library:test --configuration-cache --console=plain
 ./gradlew :library:test --configuration-cache --console=plain
 ~~~
 
-Đổi `:library` thành module thật. Chạy lại đúng request hai lần để có cơ hội kiểm chứng **store** rồi **reuse**; đừng đổi flags, environment hoặc build script giữa hai lượt.
+Replace `:library` with a real module. Run the exact same request twice to verify **store** and then **reuse**; do not change flags, environment, or build scripts between the two runs.
 
-### 4.3. Tạm tắt cache
+### 4.3. Temporarily disabling cache
 
 ~~~bash
 ./gradlew :library:test --no-configuration-cache --console=plain
 ~~~
 
-Lệnh trên hữu ích cho việc so sánh hoặc cô lập lỗi, không phải một cách sửa build logic không tương thích.
+This command is useful for comparison or isolating errors, not as a fix for incompatible build logic.
 
-## 5. Bật mặc định với gradle.properties
+## 5. Enabling by default with gradle.properties
 
-Trong **root `gradle.properties`**:
+In **root `gradle.properties`**:
 
 ~~~properties
 org.gradle.configuration-cache=true
 org.gradle.configuration-cache.problems=fail
 ~~~
 
-Khi đó:
+Then:
 
 ~~~bash
 ./gradlew :library:test --console=plain
 ~~~
 
-có thể dùng Configuration Cache mà không cần `--configuration-cache` ở mỗi lệnh. `problems=fail` là default của Gradle hiện hành; viết rõ ra giúp teams không lẫn với hướng dẫn cũ dùng `warn` vĩnh viễn.
+can use Configuration Cache without passing `--configuration-cache` on every command. `problems=fail` is the current Gradle default; writing it explicitly keeps teams from confusing it with older guides that left `warn` enabled permanently.
 
-**Lộ trình khuyến nghị:** Thử flag cho vài workflows trước, sửa hết incompatibilities, kiểm tra reuse và kết quả task, rồi mới commit `org.gradle.configuration-cache=true` cho cả team.
+**Recommended rollout path:** Test the flag on a few workflows first, fix all incompatibilities, verify reuse and task results, and only then commit `org.gradle.configuration-cache=true` for the whole team.
 
-### 5.1. Flag CLI và project property không đồng nghĩa Build Cache
+### 5.1. CLI flag and project property do not mean Build Cache
 
 ~~~properties
 org.gradle.configuration-cache=true
 org.gradle.caching=true
 ~~~
 
-Đây là **hai property khác nhau**. Dòng đầu bật configuration caching; dòng sau bật Build Cache. Có thể bật riêng. Không thêm `org.gradle.caching=true` chỉ để mong Configuration Cache hoạt động.
+These are **two different properties**. The first enables configuration caching; the second enables Build Cache. They can be enabled independently. Do not add `org.gradle.caching=true` expecting it to make Configuration Cache work.
 
-### 5.2. Khi nào không nên bật toàn repo ngay?
+### 5.2. When should you not enable it repo-wide immediately?
 
-Nếu repository có build logic legacy với nhiều tasks chưa compatible, bật toàn team sẽ khiến nhiều developers bị lỗi khó hiểu. Nên adopt từng task graph/module, có issue owner rõ, sau đó mới bật default cùng CI regression tests.
+If a repository has legacy build logic with many incompatible tasks, enabling it for the entire team will hit developers with confusing failures. Adopt it per task graph/module with clear issue owners first, then turn on the default together with CI regression tests.
 
-## 6. Lab: Gradle Kotlin DSL + Java 17, không cần dependency ngoài
+## 6. Lab: Gradle Kotlin DSL + Java 17, no external dependencies
 
-Bài lab tạo một task ghi file UTF-8, rồi dùng Java 17 đọc đúng output. Nó cho thấy **configuration cache reuse** và **task up-to-date** là hai sự kiện riêng.
+This lab creates a task that writes a UTF-8 file, then uses Java 17 to read the exact output. It shows that **configuration cache reuse** and **task up-to-date** are two distinct events.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 configuration-cache-demo/
@@ -191,7 +191,7 @@ configuration-cache-demo/
 └── gradle/wrapper/...
 ~~~
 
-Cần Gradle Wrapper hợp lệ và JDK 17. Nếu mới tạo folder trống, phải khởi tạo Wrapper theo quy trình tin cậy; không dùng Wrapper JAR không rõ nguồn. Lab không cần tải JUnit hay Commons Lang.
+Requires a valid Gradle Wrapper and JDK 17. If starting from an empty folder, initialize the Wrapper through a trusted workflow; never use a Wrapper JAR of unknown origin. The lab does not need to download JUnit or Commons Lang.
 
 ### 6.1. settings.gradle.kts
 
@@ -199,7 +199,7 @@ Cần Gradle Wrapper hợp lệ và JDK 17. Nếu mới tạo folder trống, ph
 rootProject.name = "configuration-cache-demo"
 ~~~
 
-### 6.2. build.gradle.kts hoàn chỉnh
+### 6.2. Complete build.gradle.kts
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -235,7 +235,7 @@ abstract class GenerateGreeting : DefaultTask() {
 
 tasks.register<GenerateGreeting>("generateGreeting") {
     group = "demo"
-    description = "Tạo greeting theo Gradle property person."
+    description = "Generates greeting from Gradle property person."
 
     person.set(
         providers.gradleProperty("person")
@@ -248,21 +248,21 @@ tasks.register<GenerateGreeting>("generateGreeting") {
 }
 ~~~
 
-Mã dùng Gradle Kotlin DSL hợp lệ, một custom task type có managed properties. Task action:
+The code uses valid Gradle Kotlin DSL and a custom task type with managed properties. The task action:
 
-- Đọc `person` và `outputFile` đã được cấu hình.
-- Không gọi `project`, `gradle`, `settings` tại execution time.
-- Không giữ `Project` hoặc `Gradle` trong task fields.
-- Không tạo side effect ở configuration time.
-- Ghi một output file đã khai báo và deterministic theo `person`.
-- Dùng `tasks.register` để đăng ký task lazy.
-- Không đọc random/time/environment trực tiếp trong task action.
+- Reads configured `person` and `outputFile`.
+- Does not call `project`, `gradle`, or `settings` at execution time.
+- Does not hold `Project` or `Gradle` in task fields.
+- Produces no side effects at configuration time.
+- Writes a declared output file deterministically from `person`.
+- Uses `tasks.register` for lazy task registration.
+- Does not read randomness/time/environment directly inside the task action.
 
-`@get:Input` và `@get:OutputFile` chủ yếu phục vụ task up-to-date/snapshot model, nhưng việc dùng managed properties và không chạm live model trong action cũng thuận lợi cho Configuration Cache.
+`@get:Input` and `@get:OutputFile` primarily serve the task up-to-date/snapshot model, while using managed properties and avoiding live models inside the action also benefits Configuration Cache.
 
-`plugins { base }` cung cấp task `clean`/base conventions; nó không tự compile Java source. Mục tiêu của lab là custom Gradle task, còn Java sẽ được chạy bằng `javac/java` bên ngoài Gradle.
+`plugins { base }` provides the `clean` task and base conventions; it does not compile Java sources by itself. The focus of the lab is the custom Gradle task, while Java will be run via `javac/java` outside Gradle.
 
-### 6.3. Java 17 source chạy độc lập
+### 6.3. Standalone Java 17 source
 
 **src/main/java/demo/GreetingPrinter.java**
 
@@ -281,7 +281,7 @@ public final class GreetingPrinter {
     public static void main(String[] args) throws IOException {
         if (args.length != 1) {
             throw new IllegalArgumentException(
-                "Cần đúng một đường dẫn đến file greeting"
+                "Exactly one path to the greeting file is required"
             );
         }
 
@@ -295,35 +295,35 @@ public final class GreetingPrinter {
 }
 ~~~
 
-Java 17 program đọc đúng UTF-8 text file của task và in nguyên văn. `print`, không phải `println`, vì task đã ghi newline LF.
+The Java 17 program reads the exact UTF-8 text file produced by the task and prints it verbatim. `print`, not `println`, because the task already wrote an LF newline.
 
-### 6.4. Lần đầu chạy Gradle
+### 6.4. First Gradle run
 
 ~~~bash
 ./gradlew generateGreeting --configuration-cache --console=plain
 ~~~
 
-Dòng action khi task thực thi:
+Action line when the task executes:
 
 ~~~text
 Generated: greeting.txt
 ~~~
 
-File `build/generated/greeting.txt` chứa:
+File `build/generated/greeting.txt` contains:
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-Nếu không có issues, Gradle có thể báo `Configuration cache entry stored.`.
+If there are no issues, Gradle may report `Configuration cache entry stored.`.
 
-### 6.5. Lần thứ hai
+### 6.5. Second run
 
 ~~~bash
 ./gradlew generateGreeting --configuration-cache --console=plain
 ~~~
 
-Nếu entry hợp lệ và task output còn nguyên, các trạng thái có thể là:
+If the entry is valid and task outputs are intact, statuses may look like:
 
 ~~~text
 Reusing configuration cache.
@@ -331,9 +331,9 @@ Reusing configuration cache.
 Configuration cache entry reused.
 ~~~
 
-Đây chỉ là đoạn thể hiện **ý nghĩa**, không khẳng định thứ tự log cố định. `UP-TO-DATE` là task snapshot status; `entry reused` là configuration cache status. Task action không chạy lại nên thông điệp `Generated: greeting.txt` sẽ không xuất hiện trong lần thứ hai khi task up-to-date.
+This snippet illustrates **meaning** only, not a fixed guaranteed log order. `UP-TO-DATE` is the task snapshot status; `entry reused` is the configuration cache status. Because the task action does not re-run, `Generated: greeting.txt` will not appear on the second run when the task is up-to-date.
 
-### 6.6. Dùng javac/java để kiểm chứng
+### 6.6. Using javac/java to verify
 
 Linux/macOS:
 
@@ -352,15 +352,15 @@ javac -encoding UTF-8 --release 17 -d out src\main\java\demo\GreetingPrinter.jav
 java -cp out demo.GreetingPrinter build\generated\greeting.txt
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-Java program xác minh output bytes/Unicode. Để xác minh Configuration Cache, **phải đọc Gradle log**, không chỉ nhìn Java stdout.
+The Java program verifies output bytes/Unicode. To verify Configuration Cache, **you must read the Gradle logs**, not just look at Java stdout.
 
-### 6.7. Đổi task input
+### 6.7. Changing a task input
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -369,23 +369,23 @@ Java program xác minh output bytes/Unicode. Để xác minh Configuration Cache
   --console=plain
 ~~~
 
-File output thành:
+The output file becomes:
 
 ~~~text
 Xin chào, Mai!
 ~~~
 
-`person` là task `@Input` nên output cần đổi. Việc configuration cache reuse hay invalidate khi giá trị đổi phụ thuộc Provider wiring/Gradle semantics; **không suy luận chỉ từ việc task phải thực thi lại**. Trên Gradle hiện hành, lazy Provider được nối vào task property có thể giúp thay value mà không buộc cấu hình lại toàn bộ task graph.
+`person` is a task `@Input`, so the output must update. Whether Configuration Cache reuses or invalidates when the value changes depends on Provider wiring/Gradle semantics; **do not infer it solely from the task re-executing**. In current Gradle, a lazy Provider wired into a task property allows changing the value without forcing reconfiguration of the entire task graph.
 
-### 6.8. Thử clean
+### 6.8. Testing clean
 
 ~~~bash
 ./gradlew clean generateGreeting --configuration-cache --console=plain
 ~~~
 
-`clean` xóa generated output trong build directory, task `generateGreeting` phải tạo lại. Configuration Cache có thể tái sử dụng task graph cho request **`clean generateGreeting`** nếu đã có entry đúng task set; entry này khác request chỉ `generateGreeting`.
+`clean` deletes generated outputs in the build directory, forcing `generateGreeting` to recreate them. Configuration Cache can reuse the task graph for the **`clean generateGreeting`** request if an entry for that exact task set already exists; that entry is distinct from a request for `generateGreeting` alone.
 
-### 6.9. Thử --no-build-cache
+### 6.9. Testing --no-build-cache
 
 ~~~bash
 ./gradlew generateGreeting \
@@ -394,34 +394,34 @@ Xin chào, Mai!
   --console=plain
 ~~~
 
-Build Cache bị tắt, nhưng Configuration Cache vẫn có thể reuse và task vẫn có thể UP-TO-DATE. Đây là một phép kiểm tra trực tiếp hai lớp cache độc lập.
+Build Cache is disabled, yet Configuration Cache can still reuse and the task can still be `UP-TO-DATE`. This directly demonstrates that the two cache layers are independent.
 
-## 7. Configuration Cache được lưu ở đâu?
+## 7. Where is Configuration Cache stored?
 
-Gradle lưu project-local state ở root build:
+Gradle stores project-local state at the root build:
 
 ~~~text
 .gradle/configuration-cache/
 ~~~
 
-Không commit thư mục này vào repository; nó có thể chứa task state và configuration input fingerprints, kể cả dữ liệu nhạy cảm nếu plugin/task state đã giữ credentials.
+Do not commit this directory to the repository; it can contain task state and configuration input fingerprints, including sensitive data if plugins/task state retained credentials.
 
-Thông thường Gradle tự invalidate entry khi configuration inputs thay đổi; không cần xóa cache hằng ngày.
+Normally Gradle invalidates entries automatically when configuration inputs change; daily manual deletion is unnecessary.
 
-### 7.1. Không nhầm với Build Cache và outputs
+### 7.1. Do not confuse with Build Cache and outputs
 
 ~~~text
 .gradle/configuration-cache/          Configured task graph/state
-build/generated/greeting.txt           Output của custom task trong lab
-GRADLE_USER_HOME/caches/...            Downloaded dependency/cache state
-build/reports/configuration-cache/...  HTML problems report khi có issues
+build/generated/greeting.txt           Output of the custom task in the lab
+GRADLE_USER_HOME/caches/...            Downloaded dependencies/cache state
+build/reports/configuration-cache/...  HTML problems report when issues occur
 ~~~
 
-Thư mục `.gradle/configuration-cache` không phải chỗ người dùng nên ghi file output tùy ý. Output task nên dùng `layout.buildDirectory`/declared output property.
+`.gradle/configuration-cache` is not a place where users should write arbitrary output files. Task outputs should use `layout.buildDirectory`/declared output properties.
 
-## 8. Lỗi có chủ đích: `Task.project` trong execution phase
+## 8. Intentional failure: `Task.project` in the execution phase
 
-Một đoạn Gradle Kotlin DSL legacy:
+A legacy Gradle Kotlin DSL snippet:
 
 ~~~kotlin
 tasks.register("badProjectAccess") {
@@ -431,9 +431,9 @@ tasks.register("badProjectAccess") {
 }
 ~~~
 
-Đây là **mảnh code sai để thực hành**, không dán vào lab chính nếu đang xác nhận cache pass. `project` được truy cập trong task action, tại execution time. Với Configuration Cache, Gradle không cho task chạy dựa vào live `Project` model theo cách này.
+This is **faulty code for practice**; do not leave it in the main lab when confirming a cache pass. `project` is accessed inside the task action at execution time. With Configuration Cache, Gradle forbids tasks from relying on the live `Project` model this way.
 
-Trong một bản sao lab, thêm task trên vào `build.gradle.kts`, chạy:
+In a copy of the lab, add the task above to `build.gradle.kts` and run:
 
 ~~~bash
 ./gradlew badProjectAccess \
@@ -442,20 +442,20 @@ Trong một bản sao lab, thêm task trên vào `build.gradle.kts`, chạy:
   --console=plain
 ~~~
 
-Có thể xuất hiện thông báo dạng:
+A message like this may appear:
 
 ~~~text
 Invocation of 'Task.project' by task ':badProjectAccess'
 at execution time is unsupported with the configuration cache.
 ~~~
 
-**Đây là message minh họa, không phải lời hứa console nguyên văn.** Gradle có thể báo problem tại thời điểm serialize hoặc execute tùy version/cấu trúc action.
+**This is an illustrative message, not a verbatim console guarantee.** Gradle may report the problem at serialization or execution time depending on the version and action structure.
 
-Điều cần làm: mở link HTML report mà Gradle in, xem task `:badProjectAccess`, message tương ứng và stack trace. Không khắc phục bằng cách chỉ thêm `@Internal` lên Project reference.
+What to do: open the HTML report link printed by Gradle, inspect task `:badProjectAccess`, the corresponding message, and the stack trace. Do not try to fix it merely by putting `@Internal` on a `Project` reference.
 
-## 9. Sửa task sai bằng managed property
+## 9. Fixing the faulty task with a managed property
 
-Nếu task cần `project.name`, lấy giá trị khi configuration rồi truyền qua `Property<String>`:
+If the task needs `project.name`, capture the value during configuration and pass it via `Property<String>`:
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -480,30 +480,30 @@ tasks.register<PrintProjectName>("printProjectName") {
 }
 ~~~
 
-Đây là **một mảnh mở rộng build.gradle.kts**, dùng các imports ở đầu file. Có thể thêm vào lab ở phần 6, nhưng tránh khai báo trùng imports/classes và không để `badProjectAccess` trong quality gate bình thường.
+This is **an extension snippet for `build.gradle.kts`** using the imports at the top of the file. You can add it to the lab in section 6, avoiding duplicate imports/classes and keeping `badProjectAccess` out of normal quality gates.
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew printProjectName --configuration-cache --console=plain
 ~~~
 
-Dòng task log:
+Task log line:
 
 ~~~text
 Project: configuration-cache-demo
 ~~~
 
-Mô hình đúng:
+Proper model:
 
-- `project.name` được đọc **lúc cấu hình**.
-- Action chỉ đọc managed `Property<String>`, không tham chiếu `Project`.
-- String input được khai báo rõ.
-- Task log console không có output file nên **không mặc định up-to-date**, nhưng configuration cache **vẫn có thể reuse task graph**. Điều đó chứng minh task output caching và configuration caching độc lập.
+- `project.name` is read **at configuration time**.
+- The action reads only the managed `Property<String>`, never touching `Project`.
+- The string input is explicitly declared.
+- A console-logging task has no output file so it is **not up-to-date by default**, yet Configuration Cache **can still reuse the task graph**. That proves task output caching and configuration caching are independent.
 
-### 9.1. Script local variable có thể đơn giản hơn
+### 9.1. A script local variable can be simpler
 
-Đối với một task `doLast` nhỏ, có thể capture một local scalar trong task configuration block:
+For a small `doLast` task, you can capture a local scalar inside the task configuration block:
 
 ~~~kotlin
 tasks.register("printProjectNameSimple") {
@@ -517,11 +517,11 @@ tasks.register("printProjectNameSimple") {
 }
 ~~~
 
-Nó không capture live `Project` trong action, chỉ giữ một `String`. Với logic phức tạp, typed task và managed properties cho validation/reuse tốt hơn.
+It does not capture the live `Project` in the action, only a `String`. For complex logic, typed tasks and managed properties provide better validation and reuse.
 
-### 9.2. Không capture top-level Kotlin DSL script state
+### 9.2. Do not capture top-level Kotlin DSL script state
 
-Một sai lầm ít rõ hơn:
+A subtler mistake:
 
 ~~~kotlin
 val generatedFile = layout.buildDirectory.file("demo.txt")
@@ -534,7 +534,7 @@ tasks.register("badGeneratedTask") {
 }
 ~~~
 
-Trong Kotlin DSL, top-level `val` có thể trở thành property của compiled script class; closure trong `doLast` capture **script object** không serializable. Cách sửa cho ad-hoc task là tạo local reference bên trong task configuration block:
+In Kotlin DSL, a top-level `val` can become a property of the compiled script class; the closure inside `doLast` captures a non-serializable **script object**. The fix for an ad-hoc task is creating a local reference inside the task configuration block:
 
 ~~~kotlin
 val generatedFile = layout.buildDirectory.file("demo.txt")
@@ -551,105 +551,105 @@ tasks.register("generateFileSafely") {
 }
 ~~~
 
-Mảnh này minh họa tránh capture script object; một typed task với `RegularFileProperty` còn rõ ràng hơn và phù hợp khi reusable.
+This snippet illustrates avoiding script-object capture; a typed task with `RegularFileProperty` is even clearer and better suited when reusable.
 
-## 10. Đọc báo cáo `configuration-cache-report.html`
+## 10. Reading the `configuration-cache-report.html` report
 
-Khi gặp issues, Gradle thường in link:
+When issues occur, Gradle usually prints a link:
 
 ~~~text
 See the complete report at
 file:///.../build/reports/configuration-cache/.../configuration-cache-report.html
 ~~~
 
-Đường dẫn report thường dưới:
+The report path is usually under:
 
 ~~~text
 build/reports/configuration-cache/<hash>/configuration-cache-report.html
 ~~~
 
-Một số Gradle releases có **thêm tầng hash/thư mục**. Vì vậy **dùng đường dẫn chính xác trong console** là nguồn tin cậy nhất, đừng hard-code depth/hash rồi nghĩ file bị mất.
+Some Gradle releases add **extra hash/directory levels**. Therefore, **using the exact path printed in the console** is the most reliable approach; never hardcode directory depth/hashes and assume the file is missing.
 
-### 10.1. Quy trình đọc report
+### 10.1. Procedure for reading the report
 
-1. Mở HTML link do Gradle in trên đúng máy chạy build, hoặc tải CI job artifact nếu chạy remote.
-2. Xem **tổng số Configuration Cache problems** và kết luận entry `stored`, `reused` hay `discarded`.
-3. Chuyển sang **Grouped by message**: những lỗi giống nhau từ nhiều tasks/plugin classes được gom lại.
-4. Chuyển sang **Grouped by task**: xác định task paths nào (`:app:bundle`, `:lib:test`, `:badProjectAccess`) bị ảnh hưởng.
-5. Mở rộng tree để xem **task type, field/property, nested object graph, method** gây serialization hoặc execution-time access.
-6. Đọc file path và line number/stack trace nếu report có.
-7. Theo link đến **Configuration Cache requirements** cho problem đó.
-8. Mở tab **Inputs** nếu có, để xem configuration inputs đã được theo dõi.
-9. Sửa nguyên nhân trong source plugin/build script, không sửa file cache đã được serialize bằng tay.
-10. Chạy lại cùng task request và xác minh entry được lưu **không còn problems**.
-11. Chạy lần hai để thấy cache reused; kiểm thử kết quả build/test bình thường.
+1. Open the HTML link printed by Gradle on the machine that ran the build, or download the CI job artifact if run remotely.
+2. Check the **total count of Configuration Cache problems** and whether the entry was `stored`, `reused`, or `discarded`.
+3. Switch to **Grouped by message**: identical errors from multiple tasks/plugin classes are aggregated together.
+4. Switch to **Grouped by task**: identify which task paths (`:app:bundle`, `:lib:test`, `:badProjectAccess`) are affected.
+5. Expand the tree to see the **task type, field/property, nested object graph, and method** causing serialization or execution-time access issues.
+6. Read the file path and line number/stack trace if included in the report.
+7. Follow the link to **Configuration Cache requirements** for that problem.
+8. Open the **Inputs** tab if present to see which configuration inputs were tracked.
+9. Fix the root cause in plugin/build script source rather than manually editing serialized cache files.
+10. Re-run the exact same task request and verify the entry is stored **with zero problems**.
+11. Run a second time to verify cache reuse; test normal build/test results.
 
-### 10.2. Grouped by message để tìm lỗi lặp
+### 10.2. Grouped by message to find repeated errors
 
-Nếu 15 tasks cùng báo `Task.project at execution time`, thường một shared convention plugin hoặc task base class gây vấn đề. Sửa **một nguồn** có thể xóa nhiều entries.
+If 15 tasks all report `Task.project at execution time`, a shared convention plugin or base task class is usually the culprit. Fixing **one source** can eliminate many entries.
 
-### 10.3. Grouped by task để tìm owner
+### 10.3. Grouped by task to find the owner
 
-Nếu chỉ `:service:package` bị lỗi, vào task đó để xem source type, field của task và closure/action. Tránh sửa ngẫu nhiên `:core:compileJava` hoặc toàn bộ build.
+If only `:service:package` fails, drill into that task to inspect its source type, fields, and closures/actions. Avoid randomly editing `:core:compileJava` or the entire build.
 
-### 10.4. Inputs tab không phải danh sách `@Input` của task
+### 10.4. The Inputs tab is not a list of task `@Input`s
 
-Configuration inputs quyết định khi nào **task graph phải cấu hình lại**. Task `@Input` quyết định khi nào **task action phải chạy lại**. Ví dụ:
+Configuration inputs decide when the **task graph must be reconfigured**. Task `@Input`s decide when a **task action must re-run**. For example:
 
-- Sửa `settings.gradle.kts` có thể khiến configuration cache miss.
-- Sửa `src/main/java/Foo.java` có thể khiến `compileJava` chạy nhưng configuration cache reuse.
-- Sửa file mà custom script đọc ở **configuration phase** có thể invalidate entry.
-- Đổi Provider task input được đọc **lúc execution** có thể chỉ rerun task, không buộc đánh giá lại configuration scripts.
+- Editing `settings.gradle.kts` can cause a configuration cache miss.
+- Editing `src/main/java/Foo.java` can make `compileJava` execute while Configuration Cache reuses.
+- Editing a file read by a custom script during the **configuration phase** can invalidate the entry.
+- Changing a Provider task input read **at execution time** can re-run only the task without forcing build script re-evaluation.
 
-Phân biệt hai bộ inputs là kỹ năng quan trọng nhất khi xem report và task logs.
+Distinguishing these two input sets is the single most important skill when reviewing reports and task logs.
 
-### 10.5. Không nhầm với Problems API report
+### 10.5. Do not confuse with the Problems API report
 
-Gradle còn có báo cáo tổng quát `build/reports/problems-report.html`. Báo cáo này không thay cho **Configuration Cache HTML report**. Khi problem có liên quan cache serialization, ưu tiên link có `configuration-cache-report.html`.
+Gradle also has a general `build/reports/problems-report.html`. That report does not replace the **Configuration Cache HTML report**. When a problem involves cache serialization, prioritize the link with `configuration-cache-report.html`.
 
-## 11. Dấu hiệu trong console và cách hiểu
+## 11. Console signals and how to interpret them
 
-| Dòng console (minh họa) | Diễn giải |
+| Console line (illustrative) | Interpretation |
 | --- | --- |
-| `Calculating task graph as no cached configuration is available...` | Lần này không có entry phù hợp, phải cấu hình |
-| `Configuration cache entry stored.` | Graph/state được lưu; chưa chứng minh reuse đã diễn ra |
-| `Reusing configuration cache.` | Bắt đầu khôi phục entry hợp lệ |
-| `Configuration cache entry reused.` | Graph/state đã được reuse |
-| `Configuration cache entry discarded with N problems.` | Entry không được giữ do vấn đề tương thích |
-| `cannot be reused because ... has changed` | Input cấu hình thay đổi và entry không còn hợp lệ |
-| `> Task :compileJava UP-TO-DATE` | Task action không chạy; không phản ánh riêng Config Cache |
-| `> Task :compileJava FROM-CACHE` | Build Cache cung cấp output; không phản ánh riêng Config Cache |
+| `Calculating task graph as no cached configuration is available...` | No matching entry this time; configuration must run |
+| `Configuration cache entry stored.` | Graph/state saved; does not prove reuse has happened yet |
+| `Reusing configuration cache.` | Starting restoration of a valid entry |
+| `Configuration cache entry reused.` | Graph/state was reused |
+| `Configuration cache entry discarded with N problems.` | Entry was not kept due to compatibility issues |
+| `cannot be reused because ... has changed` | A configuration input changed and the entry is no longer valid |
+| `> Task :compileJava UP-TO-DATE` | Task action did not run; does not reflect Config Cache by itself |
+| `> Task :compileJava FROM-CACHE` | Build Cache supplied the output; does not reflect Config Cache by itself |
 
-Nếu Gradle chỉ ghi `BUILD SUCCESSFUL`, vẫn phải xem cache status để kết luận cache có hit không. Một build hoàn toàn đúng có thể cần cấu hình lại vì build scripts thay đổi; cache miss không phải lúc nào cũng là lỗi.
+Even if Gradle prints `BUILD SUCCESSFUL`, you must still inspect cache status to conclude whether the cache hit. A completely valid build may need to reconfigure because build scripts changed; a cache miss is not always a bug.
 
-## 12. Configuration Cache problems phổ biến
+## 12. Common Configuration Cache problems
 
-| Nhóm vấn đề | Mẫu sai | Cách sửa |
+| Problem category | Faulty pattern | Fix |
 | --- | --- | --- |
-| Execution-time model access | `project.name`, `project.copy`, `project.file` trong TaskAction | Đọc dữ liệu khi configuration; truyền vào managed props; dùng injected FileSystemOperations |
-| Non-serializable fields | Task giữ `Project`, `Gradle`, `Settings`, `Thread`, `ClassLoader` | Loại reference, dùng Provider/BuildService phù hợp |
-| Kotlin DSL script capture | `doLast` dùng top-level script `val` trực tiếp | Capture local scalar/provider trong task config hoặc dùng typed task |
-| Task-to-task reference | Action lấy task khác qua `TaskProvider.get()` rồi đọc state trực tiếp | Nối output Provider sang input Property |
-| External process trong config | `ProcessBuilder`/`Runtime.exec` trực tiếp lúc cấu hình | `providers.exec`, `ValueSource` hoặc task execution |
-| Configuration-time file writes | Top-level `writeText(...)` | Chuyển sang TaskAction và declare @OutputFile |
-| Unstable config inputs | Time, PID, per-run env value dùng để tạo graph | Stable properties/Providers, giảm configuration work |
-| Unsupported listeners | Legacy build listener callbacks | Nâng plugin, dùng supported BuildService/BuildEventsListenerRegistry |
-| Plugin version incompatibility | Plugin chạm Project ở execution | Update plugin hoặc sửa source + TestKit |
-| Secrets captured in state | Đọc token sớm, ghi vào field | Credentials API, lazy Provider, bảo vệ cache key/storage |
+| Execution-time model access | `project.name`, `project.copy`, `project.file` inside `TaskAction` | Read data during configuration; pass into managed properties; use injected `FileSystemOperations` |
+| Non-serializable fields | Task holds `Project`, `Gradle`, `Settings`, `Thread`, `ClassLoader` | Remove reference; use appropriate `Provider`/`BuildService` |
+| Kotlin DSL script capture | `doLast` uses top-level script `val` directly | Capture local scalar/provider in task config or use a typed task |
+| Task-to-task reference | Action grabs another task via `TaskProvider.get()` and reads state directly | Wire output `Provider` to input `Property` |
+| External process in config | `ProcessBuilder`/`Runtime.exec` directly during configuration | `providers.exec`, `ValueSource`, or task execution |
+| Configuration-time file writes | Top-level `writeText(...)` | Move to `TaskAction` and declare `@OutputFile` |
+| Unstable config inputs | Time, PID, per-run env value used to construct graph | Stable properties/Providers; reduce configuration work |
+| Unsupported listeners | Legacy build listener callbacks | Upgrade plugin; use supported `BuildService`/`BuildEventsListenerRegistry` |
+| Plugin version incompatibility | Plugin touches `Project` at execution | Update plugin or fix source + TestKit |
+| Secrets captured in state | Reading token eagerly, storing in field | Credentials API, lazy Provider, protect cache keys/storage |
 
-Đừng coi việc thêm `@Input`/`@OutputFile` là đủ để sửa mọi lỗi: những annotations đó mô hình hóa **task snapshots**, còn Configuration Cache có ràng buộc **serialization và execution-time isolation** khác.
+Do not assume adding `@Input`/`@OutputFile` fixes everything: those annotations model **task snapshots**, whereas Configuration Cache imposes separate **serialization and execution-time isolation** constraints.
 
-## 13. System properties và environment variables: cách đúng hiện hành
+## 13. System properties and environment variables: the current right way
 
-Đọc trực tiếp environment/system property trong **configuration phase** bằng Java/Groovy/Kotlin APIs thường được Gradle hiện hành **theo dõi như configuration input** thông qua instrumentation. Ví dụ:
+Directly reading environment/system properties during the **configuration phase** using Java/Groovy/Kotlin APIs is generally **tracked as a configuration input** by current Gradle via instrumentation. For example:
 
 ~~~kotlin
 val region = System.getenv("DEPLOY_REGION") ?: "dev"
 ~~~
 
-là một read **eager**: đổi `DEPLOY_REGION` có thể làm Configuration Cache entry invalid và chạy lại configuration scripts. Không nên gọi đây là “luôn không được theo dõi”, vì trên Gradle hiện hành Gradle có hỗ trợ tracking direct env reads.
+is an **eager** read: changing `DEPLOY_REGION` can invalidate the Configuration Cache entry and re-run configuration scripts. You should not call this "always untracked," since current Gradle supports tracking direct env reads.
 
-Cách tốt hơn khi giá trị chỉ phục vụ task execution là lazy Provider:
+A better approach when the value only serves task execution is a lazy Provider:
 
 ~~~kotlin
 val regionProvider = providers.environmentVariable("DEPLOY_REGION")
@@ -659,7 +659,7 @@ val modeProvider = providers.systemProperty("demo.mode")
     .orElse("normal")
 ~~~
 
-Sau đó wire Provider tới `Property<String>` của typed task:
+Then wire the Provider to a typed task's `Property<String>`:
 
 ~~~kotlin
 tasks.register<RegionTask>("processRegion") {
@@ -668,26 +668,26 @@ tasks.register<RegionTask>("processRegion") {
 }
 ~~~
 
-**Đây là mảnh minh họa**, `RegionTask`, `region`, `mode` cần được khai báo trong custom task type. Giá trị Provider được đọc khi cần; nếu chỉ phục vụ task input, đổi value có thể rerun task mà không buộc cấu hình lại toàn graph.
+**This is an illustrative snippet**; `RegionTask`, `region`, and `mode` must be declared in a custom task type. The Provider value is read when needed; if it only serves as a task input, changing the value can re-run the task without forcing reconfiguration of the entire graph.
 
-### 13.1. Provider API và phase matters
+### 13.1. Provider API and phase matter
 
-- `.get()` ngay top-level có thể biến value thành **configuration input**.
-- Provider được giữ lazy và gắn vào task property có thể thành **task input**.
-- Task action đọc từ managed property thay vì hỏi `System.getenv` rồi làm output phụ thuộc một input không khai báo.
-- Nếu dùng credential/secret, tránh resolve sớm và log ra giá trị.
+- Calling `.get()` at the top level can turn the value into a **configuration input**.
+- Keeping the Provider lazy and wiring it to a task property can make it a **task input**.
+- The task action reads from the managed property instead of querying `System.getenv`, avoiding outputs depending on undeclared inputs.
+- For credentials/secrets, avoid resolving eagerly and logging the values.
 
-Không kỳ vọng một cache hit với task có output sai là thành công: first priority luôn là **build correctness**.
+Never expect a cache hit with wrong task output to count as a success: first priority is always **build correctness**.
 
-### 13.2. File contents tương tự
+### 13.2. File contents work similarly
 
-Thay vì:
+Instead of:
 
 ~~~kotlin
 val template = file("template.txt").readText()
 ~~~
 
-ở configuration phase, có thể dùng:
+during the configuration phase, you can use:
 
 ~~~kotlin
 val templateText = providers.fileContents(
@@ -695,11 +695,11 @@ val templateText = providers.fileContents(
 ).asText
 ~~~
 
-rồi wire vào task property. Direct file reads trong configuration phase có thể được Gradle instrument và track, nhưng sẽ invalidate **cả configuration** khi file đổi. Provider lazy hữu ích nếu thay file chỉ nên làm task chạy lại.
+and wire it into a task property. Direct file reads in the configuration phase can be instrumented and tracked by Gradle, yet they will invalidate **the entire configuration** when the file changes. Lazy Providers are useful when changing the file should only re-run the task.
 
-## 14. External processes trong configuration phase
+## 14. External processes in the configuration phase
 
-Một anti-pattern điển hình:
+A classic anti-pattern:
 
 ~~~kotlin
 val sha = ProcessBuilder(
@@ -707,9 +707,9 @@ val sha = ProcessBuilder(
 ).start().inputStream.bufferedReader().readText().trim()
 ~~~
 
-Nếu đoạn này chạy trong configuration phase bằng API không được hỗ trợ, Gradle có thể báo problem hoặc giá trị không được theo dõi đúng trên cache hit. Đừng coi output của lệnh bên ngoài là configuration input mặc định chỉ vì Gradle đã nhìn thấy một chuỗi.
+If this runs in the configuration phase via unsupported APIs, Gradle may report a problem or fail to track the value properly across cache hits. Do not assume an external command's output is automatically a configuration input just because Gradle saw a string.
 
-Cách phù hợp khi cần một command output Provider:
+The proper way when needing a command-output Provider:
 
 ~~~kotlin
 val gitSha = providers.exec {
@@ -717,19 +717,19 @@ val gitSha = providers.exec {
 }.standardOutput.asText.map { it.trim() }
 ~~~
 
-Đây là mảnh Provider (chưa tự tạo task), cần executable `git` trên PATH và một Git repository. Nếu Provider được query ở configuration phase, Gradle có thể chạy external command ở mỗi lượt để kiểm tra input có đổi; nếu query lazy trong task property, scope tracking có thể khác.
+This is a Provider snippet (it does not create a task by itself) requiring `git` on `PATH` and a Git repository. If the Provider is queried in the configuration phase, Gradle can run the external command on every run to check whether the input changed; if queried lazily inside a task property, tracking scope can differ.
 
-Trong use case release, có thể truyền immutable CI SHA bằng:
+In release use cases, you can pass an immutable CI SHA with:
 
 ~~~bash
 ./gradlew assemble -PgitSha=abc123
 ~~~
 
-và dùng `providers.gradleProperty("gitSha")` để tránh lạm dụng process calls trong build scripts.
+and use `providers.gradleProperty("gitSha")` to avoid overusing process calls in build scripts.
 
-## 15. Không ghi file tại configuration time
+## 15. Do not write files at configuration time
 
-Sai khi một build script tạo output trực tiếp:
+It is wrong when a build script creates outputs directly:
 
 ~~~kotlin
 val file = layout.buildDirectory.file("generated/status.txt")
@@ -738,9 +738,9 @@ file.parentFile.mkdirs()
 file.writeText("READY\n")
 ~~~
 
-Với Configuration Cache hit, build script có thể **không chạy** nên generated file có thể không được cập nhật, dù task graph vẫn hợp lệ. File output phải thuộc **task action**.
+On a Configuration Cache hit, the build script may **not run**, leaving the generated file un-updated even though the task graph is valid. File outputs must belong to a **task action**.
 
-Mảnh typed task có declared output:
+Typed task snippet with a declared output:
 
 ~~~kotlin
 abstract class GenerateStatus : DefaultTask() {
@@ -762,17 +762,17 @@ tasks.register<GenerateStatus>("generateStatus") {
 }
 ~~~
 
-Đây là phần mở rộng dùng imports đã nêu trong lab, không phải file Gradle hoàn chỉnh độc lập. Với cùng input/output, Gradle còn có thể áp up-to-date checks an toàn.
+This is an extension snippet using imports from the lab, not a standalone complete Gradle file. With proper inputs/outputs, Gradle can also safely apply up-to-date checks.
 
-## 16. `--configuration-cache-problems=warn` và rủi ro
+## 16. `--configuration-cache-problems=warn` and risks
 
-Mặc định:
+Default:
 
 ~~~text
 --configuration-cache-problems=fail
 ~~~
 
-Gradle báo incompatible state, fail build và discard entry tương ứng. Để điều tra **tạm thời**, có thể:
+Gradle reports incompatible state, fails the build, and discards the corresponding entry. For **temporary** investigation, you can run:
 
 ~~~bash
 ./gradlew help \
@@ -781,72 +781,72 @@ Gradle báo incompatible state, fail build và discard entry tương ứng. Đ�
   --console=plain
 ~~~
 
-Tùy chọn tương đương trong `gradle.properties`:
+Equivalent option in `gradle.properties`:
 
 ~~~properties
 org.gradle.configuration-cache.problems=warn
 ~~~
 
-**Không nên giữ `warn` lâu dài**. Theo tài liệu Gradle hiện hành, warning mode có thể lưu cache entries dù đã có problems; khi reuse, serialized task state có thể không đầy đủ, dẫn đến output sai hoặc lỗi khó hiểu. Nó cũng không chữa các compilation/runtime failures khác.
+**Do not keep `warn` long-term**. Per current Gradle documentation, warning mode can store cache entries even when problems occurred; upon reuse, serialized task state may be incomplete, causing wrong outputs or obscure failures. It also does not fix compilation/runtime failures.
 
-Nếu chỉ một legacy task chưa sửa được, hãy dùng cơ chế opt-out có chọn lọc thay vì bật warn cho toàn repository.
+If only one legacy task cannot be fixed yet, use a selective opt-out mechanism instead of enabling `warn` repo-wide.
 
-## 17. Đánh dấu task chưa tương thích một cách có kiểm soát
+## 17. Marking incompatible tasks in a controlled way
 
-Ví dụ một legacy task đã tồn tại:
+Example for an existing legacy task:
 
 ~~~kotlin
 tasks.named("legacyCheck") {
     notCompatibleWithConfigurationCache(
-        "Task cũ truy cập Gradle model trong execution phase"
+        "Legacy task accesses Gradle model during execution phase"
     )
 }
 ~~~
 
-Đây là **mảnh cấu hình**, chỉ dùng khi `legacyCheck` đã được đăng ký. Cơ chế này giúp Gradle không reuse entry sai khi invocation chứa task không tương thích. Theo Gradle hiện hành, nếu task được đánh dấu incompatible nằm trong graph, cache entry của invocation đó có thể bị **discard** sau build.
+This is a **configuration snippet**, usable only when `legacyCheck` is already registered. It prevents Gradle from reusing a bad entry when an invocation includes an incompatible task. In current Gradle, if a task marked incompatible is in the graph, the invocation's cache entry can be **discarded** after the build.
 
-Khác biệt:
+Differences:
 
-- **problems=fail**: chặn incompatibility; dùng mặc định.
-- **problems=warn**: cho phép cảnh báo nhưng có nguy cơ store/reuse state không an toàn.
-- **notCompatibleWithConfigurationCache(...)**: ghi nhận **task cụ thể** cần migration và tránh dùng cache entry không tương thích cho invocation chứa task ấy.
+- **`problems=fail`**: blocks incompatibilities; default.
+- **`problems=warn`**: allows warnings at the risk of storing/reusing unsafe state.
+- **`notCompatibleWithConfigurationCache(...)`**: records the **specific task** needing migration and avoids reusing incompatible cache entries for invocations containing that task.
 
-Không dùng `notCompatible...` để vô hiệu hóa toàn bộ tasks chỉ nhằm loại warnings. Ghi lý do, owner, issue để sửa và version plugin cần nâng.
+Do not use `notCompatible...` to disable all tasks merely to silence warnings. Record the reason, owner, tracking issue to fix, and plugin version upgrade needed.
 
-### 17.1. Task publish có cần opt-out không?
+### 17.1. Do publish tasks need to opt out?
 
-Không mặc định. Task upload/publish có side effects nên **không phù hợp output Build Cache** như một pure transformation task, nhưng **vẫn có thể tương thích Configuration Cache** nếu được viết bằng Gradle APIs đúng. Đừng đánh đồng “not cacheable output” và “not Configuration Cache compatible”.
+Not by default. Upload/publish tasks have side effects so they are **unsuitable for Build Cache output caching** like pure transformation tasks, yet they **can still be Configuration Cache compatible** if written with proper Gradle APIs. Do not equate "not output-cacheable" with "not Configuration Cache compatible."
 
-## 18. Khi cache miss liên tục: đọc Inputs và lý do invalidation
+## 18. Continuous cache misses: reading Inputs and invalidation reasons
 
-Nếu cứ chạy cùng command nhưng Gradle in:
+If running the same command prints:
 
 ~~~text
 Calculating task graph as configuration cache cannot be reused because ...
 ~~~
 
-mỗi lần, cần xem input nào thay:
+every time, inspect which input changed:
 
-1. `settings.gradle.kts`/`build.gradle.kts`/init script thay đổi.
-2. Convention plugin được biên dịch lại vì source/dependencies đổi.
-3. Một `System.getenv` cấu hình đọc biến PID/BUILD_NUMBER khác liên tục.
-4. Build script đọc Git state/time và đưa nó vào task graph.
-5. Configuration file được sinh lại ở mỗi invocation.
-6. Command-line task names, arguments hay settings khác.
-7. CI runner không giữ `.gradle/configuration-cache`.
-8. Plugin hoặc task marked incompatible khiến entry không được giữ.
+1. `settings.gradle.kts`/`build.gradle.kts`/init script changed.
+2. Convention plugin recompiled because sources/dependencies changed.
+3. Configuration-time `System.getenv` reading a constantly changing PID/`BUILD_NUMBER`.
+4. Build script reading Git state/time and feeding it into the task graph.
+5. Configuration file regenerated on every invocation.
+6. Different command-line task names, arguments, or settings.
+7. CI runner not persisting `.gradle/configuration-cache`.
+8. A plugin or task marked incompatible prevented the entry from being retained.
 
-**Cách điều tra:**
+**How to investigate:**
 
 ~~~bash
 ./gradlew help --configuration-cache --info --console=plain
 ~~~
 
-Đọc dòng cache invalidation và HTML report **Inputs** nếu được tạo. Chọn một input biến động; xem nó thực sự quyết định task graph hay chỉ quyết định nội dung task output. Với trường hợp sau, nên chuyển sang lazy task input Provider. Không dùng wildcard ignore tất cả inputs chỉ để tăng tỷ lệ hit.
+Read the cache invalidation line and the **Inputs** tab of the HTML report if generated. Pick one volatile input; check whether it truly determines the task graph or only task output content. In the latter case, switch to a lazy task input Provider. Never wildcard-ignore all inputs just to raise the hit rate.
 
-## 19. Configuration Cache compatibility trong multi-module
+## 19. Configuration Cache compatibility in multi-module builds
 
-Một root build có modules:
+A root build has modules:
 
 ~~~text
 :core
@@ -855,37 +855,37 @@ Một root build có modules:
 :integrationTest
 ~~~
 
-`./gradlew help --configuration-cache` có thể pass, nhưng `./gradlew :service:test --configuration-cache` kéo thêm Test task, code generation và plugins. Một plugin custom có thể giữ `Project` trong task action chỉ được phát hiện khi task ấy nằm trong selected graph.
+`./gradlew help --configuration-cache` may pass, while `./gradlew :service:test --configuration-cache` pulls in the `Test` task, code generation, and plugins. A custom plugin holding `Project` in a task action is only discovered when that task enters the selected graph.
 
-Quy trình:
+Workflow:
 
-1. Chọn developer hot paths (`:service:test`, `:service:run`).
-2. Bật cache riêng trên từng request.
-3. Chạy hai lần; xác nhận stored/reused.
-4. Nếu fail, xem task path trong report.
-5. Nâng third-party plugin hoặc sửa internal task.
-6. Thử lại cùng Gradle Wrapper/JDK.
-7. Mở rộng sang `check`, `assemble`, packaging/integration tests.
-8. Duy trì CI gate với default `problems=fail`.
+1. Pick developer hot paths (`:service:test`, `:service:run`).
+2. Enable the cache specifically per request.
+3. Run twice; verify stored/reused.
+4. On failure, inspect the task path in the report.
+5. Upgrade third-party plugins or fix internal tasks.
+6. Retest with the same Gradle Wrapper/JDK.
+7. Expand to `check`, `assemble`, and packaging/integration tests.
+8. Enforce a CI gate using the default `problems=fail`.
 
-Không tự động chạy deploy/release production task chỉ để “test Configuration Cache”; nên dùng sandbox/staging hoặc fixture nếu task có side effects.
+Never run production deploy/release tasks solely to "test Configuration Cache"; use a sandbox/staging setup or test fixtures if tasks have side effects.
 
-## 20. Third-party plugins và nguồn lỗi
+## 20. Third-party plugins and sources of error
 
-Nếu report chỉ vào task type thuộc plugin ngoài:
+If the report points to a task type from an external plugin:
 
-- Xem plugin ID/version, Gradle Wrapper version, JDK requirements.
-- Kiểm tra release notes/changelog về Configuration Cache support.
-- Cập nhật plugin trong compatibility range dự án cho phép.
-- Nếu chưa có fix, tạo minimal reproducible build và báo issue với maintainer.
-- Nếu là plugin nội bộ trong `build-logic`, sửa task `@TaskAction`, Providers, FileSystemOperations/ExecOperations injection.
-- Viết Gradle TestKit functional test để bắt incompatibilities sau khi sửa.
+- Check plugin ID/version, Gradle Wrapper version, and JDK requirements.
+- Check release notes/changelog for Configuration Cache support.
+- Update the plugin within the project's allowed compatibility range.
+- If no fix exists yet, create a minimal reproducible build and report an issue to the maintainer.
+- If it is an internal plugin in `build-logic`, fix `@TaskAction`, Providers, and `FileSystemOperations`/`ExecOperations` injection.
+- Write a Gradle TestKit functional test to catch regressions after fixing.
 
-**Lưu ý:** Plugin version mới nhất không luôn phù hợp với Gradle Wrapper/JDK cũ. Tránh “nâng hết lên latest” nếu chưa có compatibility matrix.
+**Note:** The latest plugin version is not always compatible with older Gradle Wrappers/JDKs. Avoid "upgrading everything to latest" without checking the compatibility matrix.
 
-### 20.1. Sử dụng Gradle TestKit
+### 20.1. Using Gradle TestKit
 
-Một plugin fixture có thể dùng:
+A plugin test fixture can use:
 
 ~~~java
 BuildResult first = GradleRunner.create()
@@ -901,70 +901,70 @@ BuildResult second = GradleRunner.create()
         .build();
 ~~~
 
-Đây **chỉ là mảnh Java test**, không phải class độc lập: cần imports, Gradle TestKit/JUnit dependencies và fixture chứa plugin implementation. Ngoài kiểm tra build success, assert task outcomes và console/cache status phù hợp. Functional tests đặc biệt quan trọng vì compatibility là behavior của build graph thật, không chỉ của helper method.
+This is **only a Java test snippet**, not a standalone class: it needs imports, Gradle TestKit/JUnit dependencies, and a fixture containing the plugin implementation. Beyond checking build success, assert task outcomes and console/cache status appropriately. Functional tests are especially important because compatibility is a property of the real build graph, not just helper methods.
 
-## 21. Secrets và mã hóa Configuration Cache
+## 21. Secrets and Configuration Cache encryption
 
-Configuration Cache serialize reachable task state. Nếu một token/password được resolve sớm và lưu vào field, nó **có thể nằm trong cache entry**, dù task field không được annotate `@Input`.
+Configuration Cache serializes reachable task state. If a token/password is resolved eagerly and stored in a field, it **can end up inside the cache entry**, even if the task field is not annotated with `@Input`.
 
-Gradle hiện hành **mã hóa Configuration Cache trên disk** bằng key thường được quản lý dưới `GRADLE_USER_HOME`. Mã hóa giảm nguy cơ lộ dữ liệu nhưng không có nghĩa có thể chia sẻ cache công khai.
+Current Gradle **encrypts Configuration Cache entries on disk** using a key typically managed under `GRADLE_USER_HOME`. Encryption lowers data exposure risk, yet does not mean you can share the cache publicly.
 
-Khuyến nghị:
+Recommendations:
 
-1. Không hard-code access tokens vào source hoặc Gradle scripts.
-2. Dùng Gradle Credentials API khi cấu hình Maven/HTTP repositories.
-3. Dùng Gradle user-home `gradle.properties` với quyền truy cập hạn chế để lưu secrets theo policy.
-4. Dùng `providers.environmentVariable(...)` để wire runtime secret lazily thay vì `.get()` ngay trong build script.
-5. Không log secrets và không lưu chúng trong public CI job artifacts.
-6. Hạn chế quyền truy cập cả `.gradle/configuration-cache` và encryption key trong `GRADLE_USER_HOME`.
-7. Không upload/cache directory cho người dùng hoặc môi trường không cùng trust boundary.
+1. Never hardcode access tokens in source files or Gradle scripts.
+2. Use Gradle Credentials APIs when configuring Maven/HTTP repositories.
+3. Use Gradle user-home `gradle.properties` with restricted permissions to store secrets per policy.
+4. Use `providers.environmentVariable(...)` to wire runtime secrets lazily instead of calling `.get()` eagerly in build scripts.
+5. Never log secrets or store them in public CI job artifacts.
+6. Restrict filesystem permissions on both `.gradle/configuration-cache` and the encryption key in `GRADLE_USER_HOME`.
+7. Never upload/share the cache directory to users or environments outside the same trust boundary.
 
 ### 21.1. `GRADLE_ENCRYPTION_KEY`
 
-Trong CI/shared environments, Gradle có thể dùng `GRADLE_ENCRYPTION_KEY` chứa Base64 AES key để decrypt/reuse entry giữa các agents. Key phải ổn định và được bảo vệ đúng secret store; nếu key đổi, cache cũ có thể không reuse được.
+In CI/shared environments, Gradle can use `GRADLE_ENCRYPTION_KEY` holding a Base64 AES key to decrypt/reuse entries across agents. The key must be stable and protected in a proper secret store; if the key changes, old cache entries cannot be reused.
 
-**Không in key ra terminal log**, không commit vào Git và không gửi key cho những build không tin cậy.
+**Never print the key to terminal logs**, commit it to Git, or send it to untrusted builds.
 
-### 21.2. Bảo mật khác correctness
+### 21.2. Security vs. correctness
 
-Encryption không chứng minh plugin code là an toàn; nó không thay dependency verification, signature checks hay security scanning. Configuration Cache tập trung vào build performance/correctness của task graph, không phải bảo vệ chống mã độc.
+Encryption does not prove plugin code is safe; it does not replace dependency verification, signature checks, or security scanning. Configuration Cache focuses on build performance and task graph correctness, not malware defense.
 
-## 22. Configuration Cache trong CI và IDE
+## 22. Configuration Cache in CI and IDEs
 
-### 22.1. CI ephemeral
+### 22.1. Ephemeral CI
 
-Nếu runner mới mỗi job, `.gradle/configuration-cache` không được giữ nên **miss là bình thường**. CI vẫn hữu ích để phát hiện incompatible tasks/plugin updates; cache hits chỉ có nếu thiết lập persisting/restoring cache và encryption key an toàn.
+If each job starts on a fresh runner, `.gradle/configuration-cache` is not preserved, so **misses are normal**. CI is still valuable for catching incompatible tasks/plugin updates; cache hits occur only if cache persistence/restoration and the encryption key are securely configured.
 
-Không bật `--configuration-cache-problems=warn` trên CI chỉ để giữ green status. CI nên thất bại khi có regression về compatibility.
+Never enable `--configuration-cache-problems=warn` in CI just to keep a green status. CI should fail on compatibility regressions.
 
-### 22.2. IDE task run khác project sync
+### 22.2. IDE task runs vs. project sync
 
-IDE có thể delegate task execution cho Gradle và được hưởng Configuration Cache khi cấu hình bật. Nhưng IDE project import/sync không nhận lợi ích giống chạy Gradle tasks. Không dùng thời gian project sync đơn lẻ để đánh giá hiệu quả của Configuration Cache.
+IDEs can delegate task execution to Gradle and benefit from Configuration Cache when enabled. However, IDE project import/sync does not get the exact same benefit as running Gradle tasks. Do not use standalone project sync time to evaluate Configuration Cache effectiveness.
 
-### 22.3. Benchmark đúng
+### 22.3. Benchmarking properly
 
-So sánh cùng Gradle Wrapper/JDK/daemon state, module/task requests, dependency cache, Build Cache và workspace inputs. Ghi separately:
+Compare under identical Gradle Wrapper/JDK/daemon states, module/task requests, dependency cache, Build Cache, and workspace inputs. Record separately:
 
-- Cache entry stored hay reused.
-- Task outcomes UP-TO-DATE/FROM-CACHE/executed.
-- Configuration duration và total build duration.
-- Cùng build/cache warm-up state.
-- Số lượng problems/cache invalidations.
+- Whether cache entry was stored or reused.
+- Task outcomes (`UP-TO-DATE`/`FROM-CACHE`/executed).
+- Configuration duration and total build duration.
+- Identical build/cache warm-up state.
+- Number of problems/cache invalidations.
 
-Đừng quy toàn bộ speedup từ lượt 1 tải Maven dependencies sang lượt 2 vào Configuration Cache.
+Do not attribute the entire speedup from downloading Maven dependencies on run 1 to Configuration Cache on run 2.
 
-## 23. Strict mode, read-only mode và tùy chọn nâng cao
+## 23. Strict mode, read-only mode, and advanced options
 
-Một số Gradle versions hiện hành có **strict preview**:
+Some current Gradle versions provide **strict preview**:
 
 ~~~kotlin
-// settings.gradle.kts — chỉ khi Gradle Wrapper hỗ trợ:
+// settings.gradle.kts — only when supported by the Gradle Wrapper:
 enableFeaturePreview("STABLE_CONFIGURATION_CACHE")
 ~~~
 
-Nó tăng validation/warnings cho một số APIs cũ, chẳng hạn listeners, để chuẩn bị cho behavior tương lai. **Không bật mù quáng trên Gradle Wrapper cũ**.
+It increases validation/warnings for certain legacy APIs such as listeners to prepare for future behavior. **Do not enable it blindly on old Gradle Wrappers**.
 
-Tùy chọn read-only có thể được hỗ trợ:
+Read-only mode may be supported:
 
 ~~~bash
 ./gradlew help \
@@ -972,9 +972,9 @@ Tùy chọn read-only có thể được hỗ trợ:
   -Dorg.gradle.configuration-cache.read-only=true
 ~~~
 
-Read-only chỉ nên dùng khi có cache restore strategy rõ, không dùng cho compatibility QA: khi cache miss nó có thể bỏ công đoạn serialize, khiến execution-time problems chưa được phát hiện.
+Read-only should only be used with an explicit cache restore strategy, not for compatibility QA: on a cache miss it can skip serialization, leaving execution-time problems undetected.
 
-Tùy chọn parallel storing ở một số versions:
+Parallel storing option in some versions:
 
 ~~~bash
 ./gradlew help \
@@ -982,9 +982,9 @@ Tùy chọn parallel storing ở một số versions:
   -Dorg.gradle.configuration-cache.parallel=true
 ~~~
 
-Đây là tùy chọn incubating; có thể phơi bày races trong build logic chưa thread-safe. Chỉ thử sau khi chế độ thường chạy ổn.
+This is an incubating option; it can expose races in build logic that is not thread-safe. Try it only after standard mode runs cleanly.
 
-Có thể giới hạn số problems trong session chẩn đoán:
+You can cap the number of problems reported in a diagnostic session:
 
 ~~~bash
 ./gradlew help \
@@ -993,19 +993,19 @@ Có thể giới hạn số problems trong session chẩn đoán:
   -Dorg.gradle.configuration-cache.max-problems=5
 ~~~
 
-Đây không phải policy để bỏ qua errors, mà chỉ phục vụ thu thập và phân loại issues khi cần.
+This is not a policy for ignoring errors, only for collecting and triaging issues when needed.
 
-## 24. Xóa Configuration Cache khi nào?
+## 24. When should Configuration Cache be deleted?
 
-Thông thường Gradle tự invalidate entry; **không cần xóa hằng ngày**. Chỉ xóa cache khi nghi corrupt state, muốn cold-run để debug, hoặc theo yêu cầu release notes.
+Normally Gradle invalidates entries automatically; **daily deletion is unnecessary**. Delete the cache only when suspecting corrupted state, debugging a cold run, or when required by release notes.
 
-Thư mục cần nhắm:
+Target directory:
 
 ~~~text
 <root-build>/.gradle/configuration-cache/
 ~~~
 
-Linux/macOS, sau khi kiểm tra đang ở đúng project root:
+Linux/macOS, after verifying you are in the right project root:
 
 ~~~bash
 rm -rf .gradle/configuration-cache
@@ -1017,152 +1017,152 @@ PowerShell:
 Remove-Item -LiteralPath .gradle\configuration-cache -Recurse -Force
 ~~~
 
-Chỉ xóa project-local Config Cache directory; không xóa toàn bộ `~/.gradle`/`GRADLE_USER_HOME` tùy tiện. Thao tác xóa chỉ reset state, **không sửa source code** gây incompatibility, nên chạy lại vẫn có thể fail.
+Delete only the project-local Config Cache directory; do not delete the entire `~/.gradle`/`GRADLE_USER_HOME` indiscriminately. Deleting only resets state and **does not fix source code** causing incompatibility, so re-running may still fail.
 
-## 25. Phân biệt các loại lỗi liên quan
+## 25. Distinguishing related error types
 
-| Tình huống | Đọc ở đâu? | Hành động |
+| Situation | Where to look? | Action |
 | --- | --- | --- |
-| `Task.project at execution time` | Configuration Cache HTML report | Sửa typed task/Provider wiring |
-| Cache entry discarded | Config Cache report/console | Sửa incompatibilities |
-| Cache entry miss liên tục | Console invalidation reason + Inputs | Tìm unstable configuration input |
-| `compileJava` `UP-TO-DATE` hay không | Task status/`--info` | Kiểm tra inputs/outputs |
-| `FROM-CACHE` | Build Cache report/log | Kiểm tra task cacheable/cache key |
-| JUnit test failed | Test report | Sửa logic/test |
-| Deprecated Gradle API warning | General Gradle log/Problems API | Lập kế hoạch nâng API |
-| `build/reports/problems-report.html` | Problems API report | Tách khỏi Config Cache report |
-| CI key/cache unavailable | CI caches/secrets logs (được bảo vệ) | Kiểm tra cache persistence/encryption key |
+| `Task.project at execution time` | Configuration Cache HTML report | Fix with typed task/Provider wiring |
+| Cache entry discarded | Config Cache report/console | Fix incompatibilities |
+| Cache entry misses repeatedly | Console invalidation reason + Inputs | Find unstable configuration input |
+| Whether `compileJava` is `UP-TO-DATE` | Task status/`--info` | Inspect inputs/outputs |
+| `FROM-CACHE` | Build Cache report/log | Check task cacheability/cache key |
+| JUnit test failed | Test report | Fix logic/tests |
+| Deprecated Gradle API warning | General Gradle log/Problems API | Plan API upgrade |
+| `build/reports/problems-report.html` | Problems API report | Separate from Config Cache report |
+| CI key/cache unavailable | Protected CI caches/secrets logs | Check cache persistence/encryption key |
 
-Báo cáo `problems-report.html` khác với `configuration-cache-report.html`. Đừng đổ mọi Gradle warning cho Configuration Cache.
+`problems-report.html` is separate from `configuration-cache-report.html`. Do not blame Configuration Cache for every Gradle warning.
 
-## 26. Lộ trình adoption cho một team
+## 26. Adoption roadmap for a team
 
-1. Pin Gradle Wrapper và JDK; xác nhận baseline `help`, `test`, `check`.
-2. Chạy `help --configuration-cache` trên module/root phù hợp.
-3. Chạy representative developer task, ví dụ `:service:test`.
-4. Nếu failure, mở HTML report và phân loại Grouped by message/task.
-5. Loại bỏ Project/Gradle model access trong task actions.
-6. Thay task fields bằng managed Properties/Providers.
-7. Chuyển configuration-time file writes/process calls sang APIs được hỗ trợ.
-8. Sửa untracked/unstable config inputs.
-9. Nâng third-party plugins hoặc tạo issue minimal repro.
-10. Tạm opt-out task legacy riêng khi chưa thể sửa; không giữ `warn` lâu dài.
-11. Chạy lại cùng request hai lần để xác minh stored/reused.
-12. Kiểm tra output/task/test behavior sau refactor.
-13. Dùng Gradle TestKit cho internal plugin regression tests.
-14. Chỉ sau khi pass mới bật project-wide property.
-15. CI dùng default `problems=fail` và lưu report khi fail.
-16. Bảo vệ cache directory và encryption key.
-17. Khi nâng Gradle, chạy compatibility matrix/QA lại.
-18. Theo dõi tốc độ và cache hit/miss bằng số liệu thực, không bằng suy đoán.
+1. Pin Gradle Wrapper and JDK; establish baseline `help`, `test`, `check`.
+2. Run `help --configuration-cache` on the relevant module/root.
+3. Run a representative developer task, such as `:service:test`.
+4. If it fails, open the HTML report and triage by Grouped by message/task.
+5. Remove `Project`/Gradle model accesses inside task actions.
+6. Replace task fields with managed Properties/Providers.
+7. Migrate configuration-time file writes/process calls to supported APIs.
+8. Fix untracked/unstable config inputs.
+9. Upgrade third-party plugins or create minimal repro issues.
+10. Temporarily opt out specific legacy tasks when unfixable immediately; never keep `warn` long-term.
+11. Re-run the same request twice to verify stored/reused.
+12. Verify output/task/test behavior after refactoring.
+13. Add Gradle TestKit regression tests for internal plugins.
+14. Only after passing, enable the project-wide property.
+15. Run CI with default `problems=fail` and archive reports on failure.
+16. Protect cache directories and encryption keys.
+17. When upgrading Gradle, re-run the compatibility matrix/QA.
+18. Track speed and cache hit/miss rates with real metrics, not guesses.
 
-## 27. Bài tập và đáp án
+## 27. Exercises and answers
 
-**Câu 1.** Bật Configuration Cache cho một lệnh thế nào?
+**Question 1.** How do you enable Configuration Cache for a single command?
 
-**Đáp án:** `./gradlew test --configuration-cache`.
+**Answer:** `./gradlew test --configuration-cache`.
 
-**Câu 2.** Property để bật mặc định?
+**Question 2.** Which property enables it by default?
 
-**Đáp án:** `org.gradle.configuration-cache=true` trong `gradle.properties`.
+**Answer:** `org.gradle.configuration-cache=true` in `gradle.properties`.
 
-**Câu 3.** `entry stored` có đồng nghĩa cache hit?
+**Question 3.** Does `entry stored` mean a cache hit occurred?
 
-**Đáp án:** Không. Nó có nghĩa entry đã được lưu; cần chạy lại cùng task request để có cơ hội reuse.
+**Answer:** No. It means the entry was saved; you must run the same task request again to potentially reuse it.
 
-**Câu 4.** Configuration Cache reused có khiến `compileJava` tự UP-TO-DATE?
+**Question 4.** Does `Configuration Cache reused` automatically make `compileJava` `UP-TO-DATE`?
 
-**Đáp án:** Không. Task inputs/outputs có thể đổi và compiler vẫn chạy.
+**Answer:** No. Task inputs/outputs may have changed and the compiler still runs.
 
-**Câu 5.** Cache report file có tên gì?
+**Question 5.** What is the cache report filename?
 
-**Đáp án:** `configuration-cache-report.html`, đường dẫn chính xác Gradle in trong console, thường dưới `build/reports/configuration-cache/.../`.
+**Answer:** `configuration-cache-report.html`; Gradle prints the exact path in the console, usually under `build/reports/configuration-cache/.../`.
 
-**Câu 6.** Grouped by message khác Grouped by task?
+**Question 6.** How does Grouped by message differ from Grouped by task?
 
-**Đáp án:** Grouped by message gom lỗi giống nhau; Grouped by task giúp tìm task paths/fields và owner của lỗi.
+**Answer:** Grouped by message aggregates identical errors; Grouped by task helps locate affected task paths/fields and error owners.
 
-**Câu 7.** Vì sao `doLast { logger.lifecycle(project.name) }` không tốt?
+**Question 7.** Why is `doLast { logger.lifecycle(project.name) }` bad?
 
-**Đáp án:** Task action truy cập live Project model tại execution time, không phù hợp Configuration Cache; hãy truyền String qua task property hoặc capture local scalar từ configuration.
+**Answer:** The task action accesses the live `Project` model at execution time, which is incompatible with Configuration Cache; pass a `String` via a task property or capture a local scalar during configuration.
 
-**Câu 8.** `@Input` có tự làm task CC-compatible không?
+**Question 8.** Does `@Input` automatically make a task CC-compatible?
 
-**Đáp án:** Không. Configuration Cache còn serialize reachable task state và cấm dùng một số Gradle model objects trong task actions.
+**Answer:** No. Configuration Cache also serializes reachable task state and forbids using certain Gradle model objects in task actions.
 
-**Câu 9.** `@Internal` có loại field khỏi Configuration Cache serialization không?
+**Question 9.** Does `@Internal` exclude a field from Configuration Cache serialization?
 
-**Đáp án:** Không; @Internal chỉ liên quan task input/output fingerprinting, không phải một cơ chế exclude all reachable state.
+**Answer:** No; `@Internal` only governs task input/output fingerprinting, not excluding reachable state from serialization.
 
-**Câu 10.** `System.getenv` trực tiếp trong configuration luôn không được Gradle theo dõi?
+**Question 10.** Is direct `System.getenv` in configuration always untracked by Gradle?
 
-**Đáp án:** Không. Gradle hiện hành có tracking cho direct environment reads khi cấu hình, nhưng nó là **eager configuration input**, khiến entry invalid nếu giá trị đổi; lazy Provider task input thường phù hợp hơn.
+**Answer:** No. Current Gradle tracks direct environment reads during configuration, yet it becomes an **eager configuration input** that invalidates the entry if the value changes; a lazy Provider task input is usually better.
 
-**Câu 11.** Khi nào nên dùng `notCompatibleWithConfigurationCache`?
+**Question 11.** When should `notCompatibleWithConfigurationCache` be used?
 
-**Đáp án:** Cho task legacy cụ thể cần thời gian sửa; giúp tránh reuse state không tương thích và ghi lại lý do.
+**Answer:** For a specific legacy task needing time to migrate; it prevents reusing incompatible state and documents the reason.
 
-**Câu 12.** Vì sao không giữ `--configuration-cache-problems=warn` lâu dài?
+**Question 12.** Why should `--configuration-cache-problems=warn` not be kept long-term?
 
-**Đáp án:** Entry có problems có thể được lưu/reuse với state không đầy đủ và gây kết quả sai hoặc lỗi khó chẩn đoán.
+**Answer:** Entries with problems can be stored/reused with incomplete state and cause wrong results or hard-to-diagnose failures.
 
-**Câu 13.** `--no-build-cache` có tắt Configuration Cache không?
+**Question 13.** Does `--no-build-cache` disable Configuration Cache?
 
-**Đáp án:** Không. Hai cơ chế độc lập.
+**Answer:** No. The two mechanisms are independent.
 
-**Câu 14.** Vì sao `clean generateGreeting` không có cùng task request với `generateGreeting`?
+**Question 14.** Why does `clean generateGreeting` not share the same task request as `generateGreeting`?
 
-**Đáp án:** Task graph khác vì có thêm clean; cache entry có thể được lưu riêng.
+**Answer:** The task graph differs because `clean` is included; cache entries can be stored separately.
 
-**Câu 15.** Java `GreetingPrinter` in gì với default person Lan?
+**Question 15.** What does Java `GreetingPrinter` print with the default person `Lan`?
 
-**Đáp án:** `Xin chào, Lan!` kèm một newline.
+**Answer:** `Xin chào, Lan!` followed by a newline.
 
-**Câu 16.** Đổi `-Pperson=Mai` sẽ tạo output gì?
+**Question 16.** Changing `-Pperson=Mai` produces what output?
 
-**Đáp án:** File `build/generated/greeting.txt` chứa `Xin chào, Mai!`.
+**Answer:** File `build/generated/greeting.txt` containing `Xin chào, Mai!`.
 
-**Câu 17.** CI ephemeral cache miss có nghĩa plugin hỏng?
+**Question 17.** Does an ephemeral CI cache miss mean the plugin is broken?
 
-**Đáp án:** Không. Có thể đơn giản không restore cache state hoặc encryption key.
+**Answer:** No. Cache state or the encryption key might simply not be restored.
 
-**Câu 18.** Vì sao không viết generated file tại top-level build.gradle.kts?
+**Question 18.** Why should you not write a generated file at the top level of `build.gradle.kts`?
 
-**Đáp án:** Trên cache hit build script có thể không được chạy, làm file vắng/stale; phải tạo output trong TaskAction đã khai báo.
+**Answer:** On a cache hit, the build script may not execute, leaving the file missing/stale; outputs must be produced inside a declared `TaskAction`.
 
-**Câu 19.** Xóa `.gradle/configuration-cache` có sửa lỗi Project reference trong task action không?
+**Question 19.** Does deleting `.gradle/configuration-cache` fix a `Project` reference error inside a task action?
 
-**Đáp án:** Không. Nó chỉ xóa entry; source logic vẫn sai và có thể fail lại.
+**Answer:** No. It only deletes the entry; the source logic is still wrong and will fail again.
 
-**Câu 20.** `GRADLE_ENCRYPTION_KEY` dùng làm gì?
+**Question 20.** What is `GRADLE_ENCRYPTION_KEY` used for?
 
-**Đáp án:** Cung cấp key cho Configuration Cache encryption/reuse trong shared environments theo supported Gradle configuration; phải giữ bí mật và nhất quán.
+**Answer:** Supplying the key for Configuration Cache encryption/reuse across shared environments per supported Gradle configuration; it must be kept secret and consistent.
 
-**Câu 21.** `providers.exec` có phải lúc nào cũng chạy đúng một lần?
+**Question 21.** Does `providers.exec` always run strictly once?
 
-**Đáp án:** Không. Provider được query ở configuration phase có thể được đánh giá khi Gradle kiểm tra config inputs ở các builds sau; đừng giả định external command sẽ không chạy khi cache hit.
+**Answer:** No. A Provider queried in the configuration phase can be evaluated on subsequent builds as Gradle checks configuration inputs; do not assume external commands never run on cache hits.
 
-**Câu 22.** `help --configuration-cache` pass có đủ chứng minh task publish plugin tương thích không?
+**Question 22.** Does `help --configuration-cache` passing prove a plugin's publish task is compatible?
 
-**Đáp án:** Không. Phải thử representative task graph; `help` không nhất thiết kéo custom tasks vào graph.
+**Answer:** No. You must test representative task graphs; `help` does not necessarily pull custom tasks into the graph.
 
-## 28. Checklist ngắn khi đọc một report mới
+## 28. Short checklist when reading a new report
 
-- Tìm `See the complete report at file:///.../configuration-cache-report.html`.
-- Xem entry `stored`, `reused`, `discarded` và số problems.
-- Lọc Grouped by message để tìm lỗi lặp.
-- Lọc Grouped by task để tìm owner và task type.
-- Mở object graph/stack trace đến field/method gây problem.
-- Xem Inputs tab nếu cache invalid nhiều lần.
-- Xác định lỗi thuộc task action, non-serializable field, plugin, external process hay untracked input.
-- Sửa nguồn và chạy lại **cùng task request**.
-- Xác minh entry stored/reused **không có problems**.
-- Xác minh task outputs, Java/test behavior không đổi.
-- Không dùng `warn` để che lỗi.
-- Không trộn `UP-TO-DATE` với Config Cache reuse.
-- Không commit cache directory hoặc secrets.
+- Find `See the complete report at file:///.../configuration-cache-report.html`.
+- Check whether the entry was `stored`, `reused`, or `discarded`, and check the problem count.
+- Filter Grouped by message to find repeated errors.
+- Filter Grouped by task to locate owners and task types.
+- Expand the object graph/stack trace down to the offending field/method.
+- Check the Inputs tab if the cache invalidates repeatedly.
+- Determine whether the error stems from a task action, non-serializable field, plugin, external process, or untracked input.
+- Fix the source and re-run **the exact same task request**.
+- Verify the entry is stored/reused **with zero problems**.
+- Verify task outputs and Java/test behavior remain unchanged.
+- Do not use `warn` to hide errors.
+- Do not mix up `UP-TO-DATE` with Config Cache reuse.
+- Do not commit cache directories or secrets.
 
-## 29. Tài liệu chính thức
+## 29. Official documentation
 
 1. Gradle — Configuration Cache: https://docs.gradle.org/current/userguide/configuration_cache.html
 2. Gradle — Enabling and Configuring: https://docs.gradle.org/current/userguide/configuration_cache_enabling.html
@@ -1178,6 +1178,6 @@ Báo cáo `problems-report.html` khác với `configuration-cache-report.html`. 
 12. Gradle — Properties and Providers: https://docs.gradle.org/current/userguide/properties_providers.html
 13. Gradle — Custom Task Development: https://docs.gradle.org/current/userguide/implementing_custom_tasks.html
 
-**Lưu ý phiên bản:** Các URL `/current/` phản ánh tài liệu Gradle hiện hành, không bảo đảm mọi tùy chọn incubating/strict mode có mặt trên Gradle Wrapper cũ. Đoạn console/HTML path chỉ mang tính minh họa và có thể thay đổi. Khi làm việc thực tế, luôn dùng **Wrapper version cố định, report link thật và representative tasks** để đánh giá compatibility.
+**Version note:** The `/current/` URLs reflect current Gradle documentation and do not guarantee every incubating/strict option exists on older Gradle Wrappers. Console snippets/HTML paths are illustrative and may vary. In real work, always evaluate compatibility using a **pinned Wrapper version, the real report link, and representative tasks**.
 
-**Kết luận:** Bật `--configuration-cache` chỉ là bước đầu. Điều quan trọng là **đọc report, loại bỏ live Gradle model access trong task execution, model data qua managed properties và kiểm thử reuse cùng build correctness**. Configuration Cache giúp tăng tốc configuration phase, nhưng chỉ hữu ích bền vững khi build logic an toàn và kết quả không sai lệch trên cache hit.
+**Conclusion:** Enabling `--configuration-cache` is only the first step. What matters is **reading the report, eliminating live Gradle model accesses during task execution, modeling data via managed properties, and testing reuse alongside build correctness**. Configuration Cache speeds up the configuration phase, yet delivers lasting value only when build logic is safe and results remain accurate on cache hits.

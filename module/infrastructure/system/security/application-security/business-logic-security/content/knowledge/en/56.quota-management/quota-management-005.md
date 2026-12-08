@@ -1,39 +1,39 @@
-# Quota overrun handling: xử lý vượt quota mà vẫn giữ đúng nghiệp vụ
+# Quota overrun handling: handling quota overruns while keeping business logic intact
 
-## 1. Vượt quota là tình huống cần một quy trình xử lý
+## 1. A quota overrun is a condition requiring a handling workflow
 
-Trong chương **Quota Management**, quota giới hạn mức sử dụng một tài nguyên theo chủ thể, phạm vi và khoảng thời gian. Ví dụ: một tenant được sử dụng tối đa 1.000 đơn vị xử lý trong kỳ, một dự án được lưu trữ một lượng dữ liệu nhất định hoặc một người dùng được tạo một số tác vụ theo chương trình đã cấp.
+In the **Quota Management** chapter, a quota limits the usage of a resource by subject, scope, and time period. For example: a tenant may use at most 1,000 processing units in a period, a project may store a given volume of data, or a user may create a number of tasks under a granted plan.
 
-**Quota overrun handling** là cách hệ thống phản ứng khi mức sử dụng hoặc mức cam kết vượt ngưỡng được phép. Nó không chỉ là trả lỗi cho request tiếp theo. Hệ thống còn phải xác định phần tài nguyên đã tiêu thụ, xử lý tác vụ đang chạy, ngăn phát sinh thêm, đối soát số liệu và phục hồi theo thẩm quyền.
+**Quota overrun handling** is how the system reacts when usage or committed exposure exceeds the permitted threshold. It is not just returning an error for the next request. The system must also account for already consumed resources, handle running tasks, prevent further accumulation, reconcile figures, and recover under proper authority.
 
-Ví dụ xuyên suốt:
+Running example:
 
 ~~~text
-Tenant ACME có quota xử lý cho một kỳ:
-  Quota cơ bản: 1.000 đơn vị
-  Đã sử dụng được xác nhận: 900
-  Đang giữ chỗ cho các tác vụ: 80
-  Còn có thể nhận thêm theo chế độ hard limit: 20
+Tenant ACME has processing quota for a period:
+  Base quota: 1,000 units
+  Confirmed used: 900
+  Currently reserved for tasks: 80
+  Remaining admissible under hard limit mode: 20
 ~~~
 
-Một request cần giữ chỗ 30 đơn vị phải bị chặn trước khi tác vụ bắt đầu. Nhưng nếu một tác vụ đã chạy lại báo mức tiêu thụ thực tế cao hơn lượng giữ chỗ, hệ thống phải ghi nhận sự thật đó và xử lý phần vượt; không thể chỉ trả lỗi rồi coi tài nguyên chưa từng được dùng.
+A request needing to reserve 30 units must be blocked before the task starts. However, if an already running task reports actual consumption higher than its reserved amount, the system must record that fact and handle the overrun; it cannot simply return an error and pretend the resource was never used.
 
-Bài học tập trung vào business invariants, state machine, phân quyền theo đối tượng, transaction, idempotency và các tình huống lạm dụng logic. Quota ở đây là quyền sử dụng tài nguyên nghiệp vụ, không chỉ là giới hạn bộ nhớ hoặc tốc độ của hạ tầng.
+This lesson focuses on business invariants, state machines, object-level authorization, transactions, idempotency, and logic abuse scenarios. Quota here is a business resource usage right, not merely an infrastructure memory or rate limit.
 
-## 2. Phân biệt hết quota, vượt quota và vượt mềm có chủ đích
+## 2. Distinguishing quota exhaustion, quota overrun, and intentional soft overrun
 
-### 2.1. Các đại lượng cần tách rõ
+### 2.1. Quantities to keep distinct
 
-Xét một quota window trong cùng tenant, chủ thể, loại tài nguyên và đơn vị:
+Consider a quota window within the same tenant, subject, resource type, and unit:
 
-- `L`: quota cơ bản được cấp.
-- `H`: trần tiếp nhận có hiệu lực theo chính sách.
-- `C`: mức sử dụng thực tế đã được xác nhận.
-- `R`: tổng lượng còn đang giữ chỗ cho công việc chưa quyết toán.
-- `E = C + R`: tổng mức đã dùng và đã cam kết.
-- `x`: lượng cần giữ chỗ cho một lệnh mới.
+- `L`: granted base quota.
+- `H`: effective admission ceiling under policy.
+- `C`: confirmed actual usage.
+- `R`: total amount currently reserved for unsettled work.
+- `E = C + R`: total used and committed exposure.
+- `x`: amount to reserve for a new command.
 
-Điều kiện nhận thêm theo trần:
+Admission condition under the ceiling:
 
 ~~~text
 x > 0
@@ -42,64 +42,64 @@ R >= 0
 C + R + x <= H
 ~~~
 
-Phần có thể cấp tiếp:
+Remaining admissible capacity:
 
 ~~~text
 available = max(0, H - C - R)
 ~~~
 
-Các phép tính phải dùng kiểu đủ lớn và kiểm tra tràn. Việc hiển thị available bằng 0 khi hết quota không có nghĩa được xóa hoặc làm tròn mất phần sử dụng vượt trần.
+Calculations must use sufficiently wide integer types with overflow checks. Displaying available as 0 when quota is exhausted does not justify erasing or rounding away over-ceiling usage.
 
-### 2.2. Ba tình huống khác nhau
+### 2.2. Three distinct situations
 
-| Tình huống | Ví dụ | Ý nghĩa |
+| Situation | Example | Meaning |
 | --- | --- | --- |
-| Request không còn chỗ | `E = 980`, `H = 1.000`, yêu cầu `x = 30` | Từ chối lệnh mới; chưa có nghĩa số liệu hiện tại đã vượt |
-| Đã chạm trần | `E = H` | Không nhận thêm lượng dương |
-| Đã vượt trần | `E > H` | Có cam kết hoặc mức dùng ngoài trần; cần xử lý nguyên nhân và trạng thái |
+| Request has insufficient room | `E = 980`, `H = 1,000`, request `x = 30` | Reject the new command; does not mean current figures have already overrun |
+| At ceiling | `E = H` | Admit no further positive amounts |
+| Over ceiling | `E > H` | Commitments or usage exceed ceiling; requires root-cause and state handling |
 
-Có thể cần theo dõi riêng:
+Separate tracking may be needed:
 
 ~~~text
 actual_overrun = max(0, C - H)
 committed_overrun = max(0, C + R - H)
 ~~~
 
-Nếu committed overrun dương nhưng actual overrun bằng 0, một phần vấn đề còn nằm ở cam kết đang mở. Không được giả định rằng có thể hủy mọi cam kết ngay, vì công việc liên quan có thể đã chạy.
+If committed overrun is positive while actual overrun is 0, part of the issue still lies in open commitments. Never assume all commitments can be cancelled immediately, because the underlying work may already have executed.
 
-### 2.3. Soft limit phải có giới hạn cụ thể
+### 2.3. Soft limits must have concrete bounds
 
-Trong chế độ hard limit:
+In hard limit mode:
 
 ~~~text
 H = L
 ~~~
 
-Trong chế độ cho phép vượt mềm có kiểm soát:
+In controlled soft-overrun mode:
 
 ~~~text
 H = L + G
 ~~~
 
-`G` là ngân sách vượt mềm được cấp có thẩm quyền, có phạm vi và thời hạn. Vượt `L` nhưng chưa vượt `H` có thể là hành vi đã được chính sách cho phép; vượt `H` là một tình huống khác.
+`G` is an authorized soft-overrun budget with a defined scope and expiration. Exceeding `L` without exceeding `H` may be permitted by policy; exceeding `H` is a separate condition.
 
-Không triển khai soft limit bằng câu “nếu hết quota thì cho thêm một ít” ở từng request. Nếu mỗi lần retry đều nhận thêm một khoảng, người dùng có thể biến ngân sách hữu hạn thành vô hạn.
+Do not implement soft limits as "if out of quota, grant a little more" per request. If every retry receives another increment, users can turn a finite budget into an infinite one.
 
-Nếu hệ thống chỉ cảnh báo và không có hard ceiling, phải nói rõ đó là quota tư vấn hoặc đo lường. Không quảng bá bảo đảm “không bao giờ vượt” trong khi chỉ tổng hợp sử dụng sau khi công việc đã chạy.
+If the system only alerts without a hard ceiling, state clearly that it is an advisory or metered quota. Never advertise a "never overruns" guarantee while only aggregating usage after jobs finish.
 
-### 2.4. Quota không phải rate limit
+### 2.4. Quota is not a rate limit
 
-Rate limit thường điều chỉnh tốc độ yêu cầu trong một khoảng ngắn. Quota nghiệp vụ quản lý quyền tiêu thụ tài nguyên và có thể phụ thuộc kỳ, hợp đồng, dự án hoặc người dùng.
+Rate limits typically regulate request velocity over a short interval. Business quotas govern resource consumption rights and may depend on period, contract, project, or user.
 
-Một kẻ gửi ít request nhưng mỗi request rất đắt vẫn có thể vượt quota. Ngược lại, nhiều request nhỏ có thể bị rate limit dù tổng tài nguyên còn đủ.
+Someone sending few requests that are each very expensive can still overrun quota. Conversely, many small requests may hit a rate limit even while total resource capacity remains sufficient.
 
-Hai cơ chế bổ trợ nhau; chặn tần suất không thay thế việc giữ chỗ và quyết toán tài nguyên.
+The two mechanisms complement each other; throttling request frequency does not replace reserving and settling resources.
 
-## 3. Business invariants khi bình thường và khi đã vượt
+## 3. Business invariants in normal operation and during overrun
 
-### 3.1. Bảo toàn mức sử dụng và cam kết
+### 3.1. Conserving usage and commitments
 
-Trong luồng giữ chỗ nghiêm ngặt, khi mọi tác vụ tiêu thụ không quá lượng đã được giữ:
+In a strict reservation flow where no task consumes beyond its hold:
 
 ~~~text
 C >= 0
@@ -107,36 +107,36 @@ R >= 0
 C + R <= H
 ~~~
 
-Khi giữ chỗ `q`:
+When reserving `q`:
 
 ~~~text
-Điều kiện: q > 0 và C + R + q <= H
+Condition: q > 0 and C + R + q <= H
 R' = R + q
 ~~~
 
-Khi một tác vụ giữ `q` được quyết toán với mức dùng thực tế `a`:
+When a task holding `q` settles with actual usage `a`:
 
 ~~~text
-Điều kiện bình thường: 0 <= a <= q
+Normal condition: 0 <= a <= q
 C' = C + a
 R' = R - q
 E' = E - q + a
 ~~~
 
-Nếu `a <= q`, mức đã dùng cộng giữ chỗ không tăng qua trần chỉ vì quyết toán. Phần `q - a` không còn bị giữ nên trở thành dung lượng có thể nhận tiếp.
+If `a <= q`, total used plus reserved does not rise past the ceiling simply by settling. The unspent `q - a` is no longer held and becomes available capacity again.
 
-Khi hủy một tác vụ chắc chắn chưa tiêu thụ:
+When cancelling a task proven not to have consumed:
 
 ~~~text
 R' = R - q
 C' = C
 ~~~
 
-Không thực hiện công thức hủy này cho tác vụ có thể đã chạy nhưng chưa báo kết quả.
+Do not apply this cancellation formula to a task that may have run without reporting its outcome yet.
 
-### 3.2. Ghi nhận thực tế ngay cả khi nó là phần vượt
+### 3.2. Recording reality even when it is an overrun
 
-Nếu xác nhận đáng tin cậy cho biết `a > q`, kết quả thực tế là:
+If reliable confirmation reports `a > q`, the actual result is:
 
 ~~~text
 C' = C + a
@@ -144,45 +144,45 @@ R' = R - q
 E' = E + (a - q)
 ~~~
 
-Kết quả có thể vượt `H`. Hệ thống phải giữ bằng chứng mức dùng, chặn thêm theo chính sách và đưa tình huống vào xử lý. Không lưu `min(a, q)` để số dư trông hợp lệ.
+The result may exceed `H`. The system must preserve usage evidence, block further consumption per policy, and route the condition into handling. Never store `min(a, q)` to make balances look compliant.
 
-Có thể tách kho sự kiện sử dụng gốc khỏi phép chiếu quota. Điều quan trọng là thông tin tiêu thụ đã được nhận bền vững và được đối soát; một lỗi cập nhật không được làm mất sự kiện thực tế.
+Raw usage event storage can be separated from quota projections. What matters is that consumption data is durably accepted and reconciled; an update error must not discard real usage events.
 
-Nếu mô hình lưu số đếm không đủ miền giá trị, cần đường tiếp nhận bằng chứng và cảnh báo riêng để không mất số liệu. Giới hạn kiểu dữ liệu không phải lý do được bỏ qua phần tiêu thụ.
+If a counter's data type lacks sufficient range, provide a dedicated evidence-intake path and alert so data is never lost. Type limits are never a reason to drop consumption.
 
-### 3.3. Không xóa tiêu thụ để “sửa” vượt trần
+### 3.3. Never erase consumption to "fix" an overrun
 
-Các thao tác sau thường che lỗi thay vì giải quyết:
+The following actions typically hide bugs rather than resolving them:
 
-- Đặt `C = H` khi mức dùng thực tế lớn hơn.
-- Đặt lại `C = 0` khi nhận cảnh báo.
-- Xóa reservation còn đang chạy để làm available tăng.
-- Xóa event trùng mà không phân biệt event trùng với lần dùng thật.
-- Gộp sử dụng sang tenant hoặc kỳ khác để tránh cảnh báo.
+- Setting `C = H` when actual usage is higher.
+- Resetting `C = 0` when an alert fires.
+- Deleting active reservations to inflate available capacity.
+- Deleting duplicate events without distinguishing duplicates from real separate runs.
+- Shifting usage onto another tenant or period to avoid alerts.
 
-Nếu phép đo thực sự sai, sửa bằng một điều chỉnh có thẩm quyền, lý do và tham chiếu tới bằng chứng gốc. Nếu cấp thêm quota hợp lệ, thay đổi ngân sách được phép theo chính sách; không giả rằng tài nguyên đã dùng chưa từng tồn tại.
+If a measurement was genuinely wrong, fix it with an authorized adjustment referencing the original evidence and reason. If granting additional quota validly, update the authorized budget per policy; never pretend already consumed resources never existed.
 
-### 3.4. Phân biệt điều kiện nhận thêm và khả năng lưu trạng thái vượt
+### 3.4. Distinguishing new-admission preconditions from storing overrun state
 
-Một cơ sở dữ liệu phục vụ xử lý sự cố cần biểu diễn được `C + R > H` khi:
+An incident-capable database must be able to represent `C + R > H` when:
 
-- Trần bị giảm hợp lệ xuống dưới mức đã cam kết.
-- Phép đo đến muộn phát hiện tiêu thụ vượt ước lượng.
-- Đối soát phát hiện một đường thực thi trước đó đã bỏ qua kiểm tra.
+- The ceiling was validly lowered below existing commitments.
+- Late measurements reveal consumption exceeded estimates.
+- Reconciliation uncovers an execution path that previously bypassed checks.
 
-Vì vậy không nên mặc định đặt constraint `C + R <= H` trên mọi hàng rồi làm cho hệ thống không thể ghi nhận sự thật. Có thể giữ các kiểm tra không âm, còn điều kiện không vượt được bảo vệ tại luồng **tiếp nhận công việc mới**.
+Therefore, do not blindly place `C + R <= H` constraints on every row in ways that prevent recording reality. Keep non-negativity checks while enforcing the no-overrun condition on the **new-work admission** path.
 
-Nếu sản phẩm chọn mô hình cứng không lưu trạng thái vượt trong bảng quota, vẫn cần một sổ sử dụng hoặc hàng đợi ngoại lệ bền vững và một cổng chặn mới tương ứng. Không được chỉ từ chối lưu telemetry.
+If a product chooses a strict model that refuses to store overrun states in the quota table, it still requires a durable usage ledger or exception queue alongside a corresponding admission blocker. Never simply reject storing telemetry.
 
-## 4. Nguyên nhân vượt quota và ranh giới tin cậy
+## 4. Causes of quota overrun and trust boundaries
 
-### 4.1. Lạm dụng đầu vào và đường thực thi
+### 4.1. Input abuse and execution paths
 
-Client không được tự xác nhận:
+The client must never self-assert:
 
 ~~~json
 {
-  "tenantId": "tenant-khac",
+  "tenantId": "other-tenant",
   "currentUsage": 0,
   "actualCost": 0,
   "quotaLimit": 999999,
@@ -191,134 +191,134 @@ Client không được tự xác nhận:
 }
 ~~~
 
-Tenant và subject lấy từ ngữ cảnh có thẩm quyền. Hạn mức lấy từ chính sách hiện hành. Mức sử dụng thực tế đến từ hệ thống đo lường đã xác thực, không từ khai báo tùy ý của người gọi.
+Tenant and subject come from the authoritative context. Limits come from the active policy. Actual usage comes from an authenticated metering system, never from arbitrary caller declarations.
 
-Client có thể chọn tác vụ hoặc tham số đầu vào. Server cần quy đổi chúng thành một lượng giữ chỗ theo công thức hoặc ngân sách đã được kiểm soát.
+The client may choose the task or input parameters. The server must translate them into a reservation quantity using controlled formulas or budgets.
 
-Nếu không thể biết trần chi phí trước, cần cấp từng phần, kiểm tra ở checkpoint hoặc chấp nhận một mức rủi ro vượt đã được định nghĩa. Chỉ giữ một “chi phí dự đoán” mà không giới hạn thực thi không tạo ra bảo đảm hard limit.
+If a cost ceiling cannot be known upfront, grant in increments, check at checkpoints, or accept a bounded, explicitly defined overrun risk. Reserving an "estimated cost" without bounding execution does not provide a hard-limit guarantee.
 
-### 4.2. Các đường gây vượt thường gặp
+### 4.2. Common overrun paths
 
-| Nguyên nhân | Cách phát sinh | Kiểm soát cần có |
+| Cause | How it happens | Required control |
 | --- | --- | --- |
-| Đọc rồi ghi không nguyên tử | Hai request cùng thấy còn quota | Transaction, khóa hoặc cập nhật có điều kiện |
-| Retry tạo thêm công việc | Client không biết lệnh trước đã thành công | Idempotency và operation identity |
-| Quyết toán trùng | Cùng usage event được nhận nhiều lần | Khóa duy nhất và chuyển trạng thái có điều kiện |
-| Giá trị âm | Reservation âm làm tăng available | Kiểm tra miền ở API và cơ sở dữ liệu |
-| Một endpoint bỏ qua quota | Luồng cũ hoặc tác vụ nội bộ không giữ chỗ | Ranh giới lệnh chung cho mọi đường tạo hiệu ứng |
-| Chi phí thực vượt giữ chỗ | Job dùng nhiều hơn ngân sách được giao | Cưỡng chế ở executor hoặc cấp thêm từng phần |
-| Telemetry trễ | Dùng xong mới cộng số | Giữ chỗ trước hoặc mô hình vượt có giới hạn |
-| Giảm hạn mức | Gói mới thấp hơn mức đang dùng | Workflow giảm trần và xử lý trạng thái vượt |
-| Hết kỳ sai cách | Reset hàng đang có job chưa quyết toán | Danh tính kỳ bất biến và quy tắc quy thuộc |
-| Timeout rồi giải phóng sớm | Job vẫn chạy nhưng reservation đã bị trả | Trạng thái không chắc chắn và cơ chế ngăn worker cũ |
+| Non-atomic read-then-write | Two requests both see remaining quota | Transaction, lock, or conditional update |
+| Retries spawning duplicate work | Client does not know prior command succeeded | Idempotency and operation identity |
+| Duplicate settlement | Same usage event applied multiple times | Unique constraint and conditional state transition |
+| Negative values | Negative reservation inflates available | API and database range checks |
+| Bypassed endpoint | Legacy flow or internal task skips reservation | Shared command boundary for all effect paths |
+| Actual cost exceeds hold | Job consumes more than granted budget | Executor enforcement or incremental grants |
+| Delayed telemetry | Usage added only after completion | Upfront reservation or bounded overrun model |
+| Limit reduction | New plan is lower than current usage | Ceiling-reduction workflow and overrun state handling |
+| Broken period rollover | Resetting row with unsettled jobs | Immutable period identity and attribution rules |
+| Early release on timeout | Job still runs after reservation is returned | Uncertain state and stale-worker fencing |
 
-### 4.3. Phân quyền theo quota và đối tượng
+### 4.3. Authorization by quota and object
 
-Một actor được quản lý dự án P1 không tự được tăng quota của tenant hoặc giải phóng reservation của dự án P2.
+An actor permitted to manage project P1 cannot automatically raise the tenant quota or release reservations belonging to project P2.
 
-Mỗi thao tác cần kiểm tra:
+Every operation must verify:
 
-- Quota thuộc đúng tenant, subject và loại tài nguyên.
-- Actor được tạo công việc trên tài nguyên đích.
-- Actor có quyền hủy tác vụ đó nếu yêu cầu hủy.
-- Nguồn telemetry được phép báo mức sử dụng cho đúng loại công việc.
-- Việc tăng trần, bật grace hoặc sửa số đo có đúng thẩm quyền và phê duyệt.
+- The quota belongs to the right tenant, subject, and resource type.
+- The actor is authorized to create work on the target resource.
+- The actor has permission to cancel that task if cancellation is requested.
+- The telemetry source is authorized to report usage for that job type.
+- Raising ceilings, enabling grace, or correcting measurements has proper authority and approval.
 
-Role service không phải giấy phép bỏ qua quota. Service vẫn phải hoạt động trong tenant và phạm vi nhiệm vụ được giao.
+A service role is not a license to bypass quota. Services must still operate within the assigned tenant and task scope.
 
-## 5. Cổng tiếp nhận và state machine của reservation
+## 5. Admission gate and reservation state machine
 
-### 5.1. Tách trạng thái số học khỏi cổng điều khiển
+### 5.1. Separating arithmetic state from the control gate
 
-Có thể dùng một cổng tiếp nhận:
+An admission gate can be used:
 
 ~~~text
-OPEN         : được đánh giá để nhận thêm nếu đủ phần còn lại
-BLOCK_NEW    : chặn công việc tiêu thụ mới
-RECONCILING  : đang đối soát; vẫn chặn mới
-CLOSED       : không nhận mới trong phạm vi/kỳ này
+OPEN         : evaluated for new work if remaining capacity suffices
+BLOCK_NEW    : blocks new consuming work
+RECONCILING  : undergoing reconciliation; still blocks new work
+CLOSED       : no longer accepts new work in this scope/period
 ~~~
 
-`OPEN` không có nghĩa mọi request đều thành công; điều kiện `C + R + x <= H` vẫn bắt buộc.
+`OPEN` does not mean every request succeeds; `C + R + x <= H` remains mandatory.
 
-`BLOCK_NEW` không có nghĩa chặn mọi API. Hệ thống thường vẫn phải cho phép xem trạng thái, quyết toán, xác nhận hủy, giải phóng hợp lệ và các thao tác khắc phục theo quyền. Chặn quyết toán sẽ làm số liệu mắc kẹt và gây khó phục hồi.
+`BLOCK_NEW` does not mean blocking every API. The system must usually still allow status reads, settlements, cancellation confirmations, valid releases, and authorized remediation actions. Blocking settlement traps figures and impedes recovery.
 
-Một mô hình chuyển trạng thái:
+A state transition model:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> BLOCK_NEW: Phát hiện vượt hoặc cần khoanh vùng
-    BLOCK_NEW --> RECONCILING: Bắt đầu đối soát
-    RECONCILING --> OPEN: Đã khắc phục và kiểm tra đủ điều kiện
-    RECONCILING --> BLOCK_NEW: Vẫn chưa đủ điều kiện
-    OPEN --> CLOSED: Kết thúc nhận mới
-    BLOCK_NEW --> CLOSED: Đóng phạm vi
+    OPEN --> BLOCK_NEW: Overrun detected or containment needed
+    BLOCK_NEW --> RECONCILING: Reconciliation started
+    RECONCILING --> OPEN: Remediated and verified eligible
+    RECONCILING --> BLOCK_NEW: Not yet eligible
+    OPEN --> CLOSED: New intake ended
+    BLOCK_NEW --> CLOSED: Scope closed
 ~~~
 
-Trạng thái hết quota thông thường có thể suy từ số liệu mà không phải tạo một sự cố. Tuy nhiên một cảnh báo vượt thực tế có thể cần chặn mới ngay cả khi số đếm đang được đối soát.
+Normal quota exhaustion can be derived from counters without declaring an incident. However, an actual-overrun alert may require blocking new admissions even while counters are being reconciled.
 
-### 5.2. Reservation phải có định danh và vòng đời
+### 5.2. Reservations must have identity and lifecycle
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ chỗ thành công
-    HELD --> RUNNING: Executor nhận quyền bắt đầu
-    HELD --> CANCELLED: Xác nhận chưa chạy và hủy an toàn
-    RUNNING --> SETTLED: Ghi mức dùng thực tế
-    RUNNING --> UNCERTAIN: Chưa rõ kết quả
-    UNCERTAIN --> SETTLED: Xác định mức dùng
-    UNCERTAIN --> CANCELLED: Chứng minh không có tiêu thụ
+    [*] --> HELD: Reservation succeeded
+    HELD --> RUNNING: Executor granted start authority
+    HELD --> CANCELLED: Proven unstarted and safely cancelled
+    RUNNING --> SETTLED: Actual usage recorded
+    RUNNING --> UNCERTAIN: Outcome unknown
+    UNCERTAIN --> SETTLED: Usage determined
+    UNCERTAIN --> CANCELLED: Proven no consumption occurred
     SETTLED --> [*]
     CANCELLED --> [*]
 ~~~
 
-Trong mô hình một lần quyết toán của bài, reservation ở `HELD`, `RUNNING` hoặc `UNCERTAIN` vẫn đóng góp lượng giữ chỗ vào `R`. Sau `SETTLED` hoặc `CANCELLED`, lượng đó không còn trong `R`.
+In this lesson's single-settlement model, a reservation in `HELD`, `RUNNING`, or `UNCERTAIN` still contributes its held amount to `R`. After `SETTLED` or `CANCELLED`, that amount leaves `R`.
 
-Nếu cho phép quyết toán từng phần, cần mô hình riêng cho tổng đã quyết toán và phần còn giữ. Không lặp phép trừ toàn bộ reservation mỗi khi nhận một phần usage.
+If partial settlements are permitted, a separate model is needed for cumulative settled amount and remaining hold. Do not subtract the entire reservation repeatedly on every partial usage update.
 
-### 5.3. Timeout không chứng minh tác vụ chưa chạy
+### 5.3. Timeout does not prove the task did not run
 
-Sau timeout khi gọi executor, có thể xảy ra:
+After a timeout calling an executor, the following can occur:
 
 ~~~text
-Executor đã nhận lệnh và chạy.
-Response bị mất.
-Server tưởng chưa chạy rồi giải phóng reservation.
-Client gửi lại một công việc khác dùng phần quota vừa được trả.
+Executor received the command and ran.
+Response was lost.
+Server assumed it did not run and released the reservation.
+Client submits another job using the newly freed quota.
 ~~~
 
-Kết quả là cùng một phần quota bảo chứng cho hai công việc.
+The result is the same quota portion backing two jobs.
 
-Khi chưa rõ kết quả, giữ trạng thái `UNCERTAIN` và thực hiện tra cứu hoặc đối soát. Không giải phóng chỉ vì một khoảng thời gian đã qua.
+When outcome is unknown, keep state `UNCERTAIN` and query or reconcile. Never release solely because elapsed time passed.
 
-Muốn hủy một hold hết hạn an toàn, phải bảo đảm executor không còn có thể bắt đầu theo quyền cũ. Có thể cần kiểm tra chuyển trạng thái trước khi chạy, lease có thế hệ và cơ chế fencing được thực thi tại nơi tiêu thụ tài nguyên. Chỉ ghi “lease hết hạn” trong cơ sở dữ liệu không ngăn một worker cũ vẫn gọi hệ thống ngoài.
+To cancel an expired hold safely, ensure the executor can no longer start under the old authority. This may require state transition checks before execution, generation-stamped leases, and fencing enforced at the resource consumption point. Merely writing "lease expired" in a database does not prevent a stale worker from calling an external system.
 
-### 5.4. Không lấy khả năng hủy làm giả định cho mọi tác vụ
+### 5.4. Do not assume every task is cancellable
 
-Một job đã bắt đầu có thể chỉ dừng ở checkpoint, hoặc không thể hủy ngay. Nếu hủy được, vẫn cần quyết toán phần thực tế đã tiêu thụ trước khi trả phần giữ thừa.
+A started job may only stop at a checkpoint, or may not be cancellable immediately. If cancelled successfully, actual consumed usage must still be settled before returning any excess hold.
 
-Một thao tác “yêu cầu hủy” không đồng nghĩa “đã hủy và dùng 0”. Hệ thống cần phân biệt hai kết quả này trong API và audit.
+A "cancel requested" action does not equal "cancelled with 0 usage." The system must distinguish these two outcomes in APIs and audits.
 
-## 6. Ngăn phát sinh thêm bằng transaction
+## 6. Preventing further accumulation with transactions
 
-### 6.1. Giữ chỗ trước khi cho chạy
+### 6.1. Reserve before running
 
-Một luồng an toàn cho hard quota:
+A safe flow for hard quota:
 
-1. Xác thực actor, tenant và quyền trên tài nguyên.
-2. Tính lượng giữ chỗ theo chính sách server.
-3. Mở transaction và nhận quyền xử lý idempotency.
-4. Khóa quota window và các hạn mức liên quan theo thứ tự ổn định.
-5. Kiểm tra kỳ, trạng thái cổng, trần hiện hành và phần còn lại.
-6. Tăng `R`, tạo reservation, ghi audit/outbox.
-7. Commit rồi mới cho executor nhận công việc.
+1. Authenticate actor, tenant, and resource permissions.
+2. Calculate reservation amount from server policy.
+3. Open a transaction and claim idempotency processing rights.
+4. Lock the quota window and related limits in a stable order.
+5. Check period, gate state, effective ceiling, and remaining capacity.
+6. Increment `R`, create reservation, write audit/outbox.
+7. Commit before handing the job to the executor.
 
-Nếu outbox được gửi nhiều lần, executor phải nhận diện cùng operation hoặc reservation để không chạy hai công việc cho một lần giữ chỗ.
+If the outbox delivers multiple times, the executor must recognize the same operation or reservation so it never runs two jobs for one hold.
 
-Không giữ khóa SQL trong lúc đợi executor hoặc dịch vụ ngoài trả kết quả. Transaction cục bộ không thể rollback tài nguyên đã tiêu thụ ở hệ thống khác.
+Do not hold SQL locks while waiting for an executor or external service to respond. A local transaction cannot roll back resources already consumed in another system.
 
-### 6.2. Lược đồ quota window tối thiểu
+### 6.2. Minimal quota window schema
 
 ~~~sql
 CREATE TABLE quota_window (
@@ -344,15 +344,15 @@ CREATE TABLE quota_window (
 );
 ~~~
 
-Lược đồ minh họa cho chính sách `H >= L`. Nếu sản phẩm có một trần cưỡng chế khác thấp hơn quyền cơ bản, cần mô hình riêng thay vì bỏ qua ý nghĩa hai trường này.
+This schema illustrates the `H >= L` policy. If a product has another enforced ceiling lower than base entitlement, model it separately rather than distorting the meaning of these two fields.
 
-Không có constraint tổng `used + reserved <= hard_limit` vì bảng phải biểu diễn được trạng thái vượt đã phát hiện. Các khóa ngoại tới chủ thể, reservation và nguồn chính sách vẫn cần được bổ sung trong triển khai đầy đủ.
+There is no `used + reserved <= hard_limit` total constraint because the table must be able to represent detected overruns. Foreign keys to subjects, reservations, and policy sources must still be added in a full implementation.
 
-Nếu hai quota window khác ID nhưng thực chất đại diện cùng một phạm vi và kỳ, người dùng có thể được cấp gấp đôi. Luồng tạo window cần khóa nghiệp vụ duy nhất phù hợp với cách định danh quota và kỳ của sản phẩm.
+If two quota windows have different IDs while representing the same scope and period, users can receive double capacity. Window creation needs a unique business key matching how the product identifies quotas and periods.
 
-### 6.3. Cập nhật có điều kiện
+### 6.3. Conditional update
 
-Sau khi khóa và đánh giá kỳ bằng thời gian tin cậy, có thể tăng giữ chỗ:
+After locking and evaluating the period with trusted time, increment the reservation:
 
 ~~~sql
 UPDATE quota_window
@@ -371,43 +371,43 @@ WHERE tenant_id = :tenant_id
 RETURNING reserved_units, revision;
 ~~~
 
-Dùng kiểu số đủ lớn cho phép cộng điều kiện để một trạng thái vượt lớn không làm biểu thức kiểm tra tràn. Với giới hạn hàng thuộc `BIGINT`, phép gán giữ chỗ cũng phải nằm trong miền được phép.
+Use a sufficiently wide numeric type in the conditional addition so a large overrun state cannot overflow the check expression. For rows bounded by `BIGINT`, the assigned reservation must also stay within range.
 
-Phải có đúng một hàng cập nhật. Nếu không, rollback và trả lỗi phù hợp; không tạo reservation hoặc gửi job sau khi câu cập nhật thất bại.
+Exactly one row must be updated. Otherwise, roll back and return an appropriate error; never create a reservation or dispatch a job after the update fails.
 
-Việc tạo reservation, bản ghi idempotency, audit và outbox phải cùng transaction. Unique theo operation reference ngăn hai HTTP key khác nhau tạo hai reservation cho cùng một công việc nghiệp vụ.
+Creating the reservation, idempotency record, audit, and outbox must share the transaction. A unique constraint on operation reference stops two different HTTP keys from creating two reservations for the same business job.
 
-Nếu có quota tenant, quota dự án và quota người dùng, tất cả điều kiện phải được bảo vệ. Khi cùng cơ sở dữ liệu, có thể khóa các hàng theo thứ tự ổn định và cập nhật trong một transaction; một cấp thất bại thì rollback toàn bộ.
+If tenant, project, and user quotas all exist, all conditions must be enforced. Within the same database, lock rows in a stable order and update in one transaction; if any level fails, roll back everything.
 
-## 7. Quyết toán khi mức dùng vượt lượng giữ
+## 7. Settling when usage exceeds reserved amount
 
-### 7.1. Chấp nhận số đo có thẩm quyền
+### 7.1. Accepting authoritative measurements
 
-Một usage event cần liên kết với:
+A usage event must bind to:
 
-- Tenant và reservation hoặc operation.
-- Meter, đơn vị và quota window.
-- Định danh nguồn đo, tham chiếu phép đo và phiên bản kết quả.
-- Lượng sử dụng thực tế cùng bằng chứng cần đối soát.
+- Tenant and reservation or operation.
+- Meter, unit, and quota window.
+- Measurement source identifier, measurement reference, and result version.
+- Actual usage along with evidence needed for reconciliation.
 
-Không lấy `actualUnits` từ client thường rồi giảm chi phí theo ý họ. Nếu nguồn ngoài gửi event, xác thực nguồn vẫn chưa đủ: phải kiểm tra event thuộc đúng công việc, tenant và mục đích.
+Never take `actualUnits` from a regular client and lower costs at their request. If an external source sends events, authenticating the source is not enough: verify the event belongs to the right job, tenant, and purpose.
 
-Mô hình tham chiếu giả định một kết quả cuối cùng cho mỗi reservation. Nếu nguồn sửa kết quả về sau, đó là luồng điều chỉnh riêng có lịch sử, không phải ghi đè tùy ý.
+The reference model assumes one final outcome per reservation. If a source later amends a result, that is a separate audited adjustment flow, never an arbitrary overwrite.
 
-### 7.2. Thuật toán quyết toán
+### 7.2. Settlement algorithm
 
-Trong một transaction:
+Within a transaction:
 
-1. Khóa quota window rồi reservation theo thứ tự chung.
-2. Kiểm tra event hoặc business reference đã được áp dụng chưa.
-3. Nếu reservation đã quyết toán, so nội dung rồi trả kết quả cũ hoặc báo xung đột.
-4. Xác minh mức dùng thực tế và trạng thái cho phép quyết toán.
-5. Tăng `C` theo thực tế, giảm `R` đúng lượng giữ của reservation.
-6. Đánh dấu reservation `SETTLED` và ghi ledger.
-7. Nếu tổng mới vượt `H`, đóng cổng nhận mới theo chính sách và ghi sự cố/outbox.
-8. Commit toàn bộ.
+1. Lock the quota window then reservation in the global order.
+2. Check whether the event or business reference has already been applied.
+3. If the reservation is already settled, compare contents and either return the old result or report a conflict.
+4. Verify actual usage and that state permits settlement.
+5. Increase `C` by actual usage, decrease `R` by the exact held amount of the reservation.
+6. Mark the reservation `SETTLED` and write to the ledger.
+7. If the new exposure exceeds `H`, close the admission gate per policy and record an incident/outbox event.
+8. Commit everything.
 
-Phác thảo mã giả:
+Pseudocode sketch:
 
 ~~~java
 SettlementResult settle(TrustedMeasurement measurement) {
@@ -448,215 +448,215 @@ SettlementResult settle(TrustedMeasurement measurement) {
 }
 ~~~
 
-`exposure.exceeds` phải dùng phép tính không tràn. Số đo đã tiếp nhận phải có cơ chế lưu bền vững nếu transaction không thể quyết toán, để đối soát không mất dữ liệu.
+`exposure.exceeds` must use overflow-safe arithmetic. Accepted measurements must have durable storage if the transaction cannot settle immediately, so reconciliation never loses data.
 
-Đoạn mã không đại diện cho mọi kiểm tra quyền hoặc lược đồ. Nó nhấn mạnh rằng **ghi nhận mức dùng thật và chặn phần phát sinh tiếp theo** là hai việc cùng cần làm.
+This snippet does not depict all permission checks or schemas. It emphasizes that **recording real usage and blocking further accumulation** are two actions that must happen together.
 
-### 7.3. Ví dụ mức dùng lớn hơn reservation
+### 7.3. Example where usage exceeds reservation
 
 ~~~text
-Trước quyết toán:
-  H = 1.000
+Before settlement:
+  H = 1,000
   C = 900
-  R = 80, trong đó reservation Q giữ 60
+  R = 80, where reservation Q holds 60
   E = 980
 
-Q báo mức dùng cuối cùng là 100:
-  C' = 900 + 100 = 1.000
+Q reports final usage of 100:
+  C' = 900 + 100 = 1,000
   R' = 80 - 60 = 20
-  E' = 1.020
+  E' = 1,020
 
 actual_overrun = 0
 committed_overrun = 20
 ~~~
 
-Đã dùng chưa vượt trần, nhưng còn 20 cam kết không còn được trần hiện tại bảo chứng. Hệ thống phải chặn lệnh mới và xác định trạng thái cam kết còn lại.
+Confirmed usage has not crossed the ceiling yet, but 20 units of commitment remain unbacked by the current ceiling. The system must block new commands and determine the state of the remaining commitment.
 
-Nếu cam kết đó thực sự chưa chạy và hủy an toàn được, có thể trả giữ chỗ theo workflow. Nếu đã chạy, cần quyết toán thực tế. Không giả rằng việc đặt available bằng 0 đã giải quyết xong.
+If that commitment is proven unstarted and safely cancellable, its hold can be returned per workflow. If it has run, settle actual usage. Do not assume setting available to 0 resolves everything.
 
-### 7.4. Giữ hard limit khi chi phí chưa biết trước
+### 7.4. Upholding a hard limit when cost is unknown upfront
 
-Có ba hướng cần cân nhắc theo loại tài nguyên:
+Three approaches to consider depending on resource type:
 
-- Giữ trước một giới hạn trên có thể cưỡng chế tại executor.
-- Chia công việc thành các đoạn; mỗi đoạn phải có ngân sách được cấp trước khi chạy.
-- Dùng chính sách cho phép vượt có giới hạn, ghi nhận rõ phần rủi ro và cách xử lý.
+- Reserve an upper bound upfront that the executor enforces.
+- Split work into chunks; each chunk must receive allocated budget before running.
+- Use a bounded overrun policy that explicitly records risk and handling rules.
 
-Giữ một giá trị ước lượng thấp rồi cho job chạy không giới hạn không phải hard quota. Nếu job có thể làm bất kỳ lượng công việc nào sau khi được mở cửa, độ chính xác của counter không ngăn được vượt tài nguyên.
+Reserving a low estimate and letting a job run unboundedly is not a hard quota. If a job can perform arbitrary work once admitted, counter precision cannot prevent resource exhaustion.
 
-## 8. Quy trình xử lý khi phát hiện vượt trần
+## 8. Incident workflow when an overrun is detected
 
-### 8.1. Bước 1 — Khoanh vùng đúng phạm vi
+### 8.1. Step 1 — Contain the right scope
 
-Xác định tenant, subject, meter, đơn vị và quota window đang vượt. Chặn việc tiếp nhận mới trong phạm vi cần bảo vệ, không mặc nhiên đình chỉ mọi tenant hoặc mọi tính năng.
+Identify the tenant, subject, meter, unit, and quota window in overrun. Block new admissions within the scope requiring protection; do not blindly suspend all tenants or all features.
 
-Ví dụ vượt quota xử lý của dự án P1 không nhất thiết ngăn người dùng đọc kết quả đã tạo, xem hóa đơn hoặc xóa dữ liệu của chính mình theo quyền.
+For example, overrunning processing quota on project P1 need not prevent users from reading already generated results, viewing invoices, or deleting their own data per permissions.
 
-Nếu đường tính số dư không còn đáng tin cậy, có thể giữ cổng ở `RECONCILING`. Không tiếp tục cấp tài nguyên mới chỉ vì cache gần nhất từng báo còn quota.
+If balance computation paths are unreliable, keep the gate in `RECONCILING`. Never continue granting new resources simply because the last cached balance looked positive.
 
-### 8.2. Bước 2 — Giữ bằng chứng và một ảnh chụp nhất quán
+### 8.2. Step 2 — Preserve evidence and take a consistent snapshot
 
-Thu thập:
+Collect:
 
-- Phiên bản chính sách và lịch sử thay đổi trần.
-- Counter đã dùng, đang giữ và revision.
-- Reservation đang mở cùng trạng thái executor.
-- Các usage event đã nhận, đã áp dụng và đang chờ xử lý.
-- Ledger, idempotency record và operation reference.
-- Các lệnh đang chạy hoặc chưa rõ kết quả.
+- Policy version and ceiling change history.
+- Used, reserved, and revision counters.
+- Open reservations and executor states.
+- Received, applied, and pending usage events.
+- Ledger entries, idempotency records, and operation references.
+- Running or uncertain commands.
 
-Khi so sánh nhiều bảng, đọc trong một snapshot nhất quán hoặc qua một giao thức đối soát có mốc rõ ràng. Nếu mỗi bảng được đọc ở thời điểm khác nhau, một transaction đang commit có thể tạo báo động giả.
+When comparing multiple tables, read in a consistent snapshot or via a reconciliation protocol with clear watermarks. Reading each table at different times allows in-flight commits to trigger false alarms.
 
-Đừng xóa dữ liệu để giảm kích thước sự cố trước khi xác định phần nào là bằng chứng cần giữ.
+Do not delete data to shrink the incident before determining which evidence must be retained.
 
-### 8.3. Bước 3 — Phân loại nguyên nhân
+### 8.3. Step 3 — Classify the root cause
 
-| Nhóm nguyên nhân | Câu hỏi cần trả lời | Hướng khắc phục chính |
+| Root cause category | Question to answer | Primary remediation |
 | --- | --- | --- |
-| Số liệu trùng | Có cùng hiệu ứng nghiệp vụ được tính hai lần không? | Điều chỉnh có bằng chứng và sửa chống lặp |
-| Mức dùng thật cao hơn dự kiến | Executor có thực thi vượt ngân sách không? | Ghi nhận thực tế, chặn mới, sửa cơ chế cấp ngân sách |
-| Trần bị giảm | Thay đổi có được phê duyệt và đúng thời điểm không? | Workflow giảm quota hoặc bổ sung ngân sách hợp lệ |
-| Cam kết không rõ | Tác vụ đã bắt đầu hoặc tiêu thụ chưa? | Tra executor, giữ trạng thái UNCERTAIN |
-| Đường bỏ qua quota | Endpoint hoặc service nào tạo tài nguyên không giữ chỗ? | Khoanh đường ghi và đưa về ranh giới lệnh chung |
-| Quy thuộc sai | Event có đúng tenant, meter, đơn vị, kỳ không? | Sửa phép quy thuộc bằng điều chỉnh truy vết được |
-| Dữ liệu vật chất hóa sai | Ledger và counter có lệch nhau không? | Khôi phục phép chiếu theo quy trình có kiểm soát |
+| Duplicate records | Was the same business effect counted twice? | Evidenced adjustment and fix deduplication |
+| Actual usage higher than expected | Did executor consume past budget? | Record actuals, block new work, fix budgeting mechanism |
+| Ceiling lowered | Was the change approved and timed properly? | Limit-reduction workflow or valid budget addition |
+| Unknown commitments | Has the task started or consumed? | Query executor, keep `UNCERTAIN` state |
+| Quota-bypassing path | Which endpoint or service creates resources without holds? | Restrict write path and route through shared command boundary |
+| Misattribution | Does event match tenant, meter, unit, period? | Fix attribution via traceable adjustment |
+| Corrupted materialized state | Do ledger and counter disagree? | Rebuild projection via controlled procedure |
 
-Không sửa số đếm giống nhau cho mọi nguyên nhân. Một sự kiện trùng và một tác vụ thực sự dùng quá mức đòi hỏi hai cách xử lý khác nhau.
+Do not fix counters the same way for every cause. A duplicate event and a genuinely over-consuming task require different remedies.
 
-### 8.4. Bước 4 — Giải quyết công việc đang mở
+### 8.4. Step 4 — Resolve open work
 
-Với từng reservation:
+For each reservation:
 
-- `HELD` và được chứng minh chưa thể bắt đầu: có thể hủy qua cơ chế an toàn.
-- `RUNNING`: yêu cầu dừng nếu chính sách và executor cho phép, rồi quyết toán phần đã dùng.
-- `UNCERTAIN`: truy vấn hoặc đối soát, không tự gán mức dùng bằng 0.
-- `SETTLED`: không hoàn giữ chỗ lần nữa.
-- Có event không khớp: giữ vào luồng đối soát, không gắn đại vào quota của người gửi.
+- `HELD` and proven unable to start: may be cancelled via the safe mechanism.
+- `RUNNING`: request stop if policy and executor permit, then settle consumed amount.
+- `UNCERTAIN`: query or reconcile; never assume 0 usage automatically.
+- `SETTLED`: never release hold a second time.
+- Mismatched events: route into reconciliation queue; never attach arbitrarily to the sender's quota.
 
-Không thể thu hồi tài nguyên đã tiêu thụ bằng cách chỉ đổi trạng thái database. Nếu tài nguyên còn tồn tại như dung lượng lưu trữ, việc giảm sử dụng cần một workflow trên tài nguyên thật, theo quyền sở hữu và chính sách bảo vệ dữ liệu.
+Consumed resources cannot be reclaimed merely by flipping database states. If resources persist like storage volume, reducing usage requires a workflow on the real resource respecting ownership and data-protection policy.
 
-### 8.5. Bước 5 — Chọn biện pháp được ủy quyền
+### 8.5. Step 5 — Select authorized measures
 
-Các phương án có thể gồm:
+Options can include:
 
-- Chờ sang một kỳ mới theo chính sách cấp quota.
-- Tăng ngân sách hoặc cấp grace có giới hạn và phê duyệt.
-- Hủy an toàn phần công việc chưa thực hiện.
-- Dừng hoặc thu nhỏ công việc còn lại tại checkpoint.
-- Sửa số liệu bằng bút toán điều chỉnh khi có bằng chứng sai.
-- Giữ chặn mới cho đến khi mức cam kết phù hợp.
+- Waiting for a new period under quota granting policy.
+- Increasing budget or granting bounded, approved grace.
+- Safely cancelling unexecuted work.
+- Stopping or downsizing remaining work at checkpoints.
+- Correcting figures via adjustment entries when measurement error is proven.
+- Keeping new admissions blocked until committed exposure fits.
 
-Một sự cố do lỗi hệ thống không phải lý do để trao quyền tăng quota cho client. Người dùng được yêu cầu xem xét hoặc nâng gói không đồng nghĩa được tự gửi một `newLimit` có hiệu lực.
+A system-bug incident is not a reason to give clients permission to raise quotas. Allowing users to request reviews or plan upgrades does not mean accepting a client-sent `newLimit` as authoritative.
 
-Cũng không được tự động xóa dữ liệu của người dùng để làm mức sử dụng giảm. Với tài nguyên có giá trị hoặc nghĩa vụ lưu giữ, quyết định đó cần đúng chính sách và thẩm quyền.
+Nor should user data be auto-deleted to reduce usage. For valuable resources or data with retention obligations, such decisions require proper policy and authority.
 
-### 8.6. Bước 6 — Mở lại có điều kiện
+### 8.6. Step 6 — Reopen conditionally
 
-Chỉ mở lại sau khi:
+Reopen only after:
 
-1. Nguyên nhân gây cấp sai đã được khoanh hoặc sửa.
-2. Các nguồn có thẩm quyền và đối soát cần thiết đã rõ.
-3. Counter, ledger và reservation khớp theo mô hình.
-4. Chính sách hiện hành cho phép nhận mới.
-5. Mọi trạng thái chặn bắt buộc đã được giải quyết.
+1. The cause of invalid grants has been contained or fixed.
+2. Authoritative sources and required reconciliations are clear.
+3. Counters, ledger, and reservations match the model.
+4. Active policy permits new admissions.
+5. All mandatory blocking states are resolved.
 
-Cập nhật mở cổng phải có điều kiện theo revision và được kiểm tra lại trong transaction. Một lệnh “resume” được phê duyệt trên ảnh chụp cũ không được bỏ qua mức sử dụng vừa tăng.
+Gate-reopening updates must be conditional on revision and re-checked in a transaction. A "resume" command approved against a stale snapshot must not ignore newly increased usage.
 
-Ngay cả khi cổng chuyển về `OPEN`, mỗi request mới vẫn cần kiểm tra dung lượng còn lại. `E = H` là trạng thái có thể nhất quán nhưng vẫn không nhận thêm lượng dương.
+Even after the gate returns to `OPEN`, every new request must still check remaining capacity. `E = H` can be a consistent state while still admitting no positive amounts.
 
-Thông báo cho người dùng và hệ thống giám sát nên thể hiện rõ đang bị chặn, đã được bổ sung ngân sách hay đang đối soát. Không báo “đã khôi phục” chỉ vì job xử lý sự cố đã chạy xong.
+Notifications to users and monitoring should state clearly whether the scope is blocked, topped up, or reconciling. Never report "recovered" solely because an incident script finished running.
 
-## 9. Giảm trần, chuyển kỳ và môi trường phân tán
+## 9. Ceiling reductions, period transitions, and distributed environments
 
-### 9.1. Giảm hạn mức dưới mức đã cam kết
+### 9.1. Lowering limits below committed exposure
 
-Giả sử:
+Suppose:
 
 ~~~text
 C = 700
 R = 200
-H cũ = 1.000
-H đích = 600
+Old H = 1,000
+Target H = 600
 ~~~
 
-Không có cách sửa counter hợp lệ để làm 900 trở thành nhỏ hơn 600 nếu tài nguyên và cam kết vẫn tồn tại.
+There is no valid counter edit that turns 900 into less than 600 while resources and commitments still exist.
 
-Hai chính sách thường có thể thiết kế:
+Two policies are typically designed:
 
-- Lên lịch áp dụng trần thấp hơn khi điều kiện sử dụng phù hợp.
-- Áp dụng trần mới ngay, giữ số liệu thật và chặn mới trong trạng thái vượt.
+- Schedule the lower ceiling to apply once usage conditions fit.
+- Apply the new ceiling immediately, keep real numbers, and block new admissions in an overrun state.
 
-Nếu chọn cách thứ hai, committed overrun là 300 tại thời điểm thay đổi. Đó có thể là hệ quả chính sách được dự kiến, không nhất thiết là hành vi tấn công, nhưng vẫn cần xử lý công việc và trải nghiệm người dùng.
+If choosing the second option, committed overrun is 300 at the time of change. That can be an expected policy consequence rather than an attack, but still requires handling in-flight work and user experience.
 
-Không tự nâng trần thành `max(H_đích, C + R)` rồi tuyên bố đã hạ quota. Nếu giữ một giới hạn chuyển tiếp, hãy biểu diễn nó như chính sách chuyển tiếp có thời hạn và căn cứ rõ ràng.
+Do not silently raise the ceiling to `max(target_H, C + R)` and claim the quota was lowered. If keeping a transitional limit, model it explicitly as a time-bounded transitional policy with a clear basis.
 
-Khi grace hết hạn, việc `H` giảm trở lại cũng cần cùng phân tích này. Không reset grace theo mỗi lần người dùng gửi yêu cầu mới.
+When grace expires, lowering `H` back down requires the same analysis. Never reset grace each time the user submits a new request.
 
-### 9.2. Mỗi kỳ có danh tính bất biến
+### 9.2. Every period has an immutable identity
 
-Không nên đặt lại cùng một hàng counter về 0 khi vẫn còn tác vụ kỳ cũ chờ quyết toán.
+Do not reset the same counter row to 0 while old-period tasks await settlement.
 
-Mô hình tham chiếu cho tác vụ tính theo lần tiếp nhận:
+Reference model for intake-timed tasks:
 
-- Reservation gắn với window tại lúc được cấp.
-- Usage cuối cùng quyết toán về đúng window của reservation.
-- Window đã đóng nhận mới vẫn cho phép ghi quyết toán và điều chỉnh hợp lệ.
-- Kỳ mới có window ID và ngân sách riêng.
-- Không dùng ngày nhận telemetry để tự chuyển mức dùng cũ sang kỳ mới.
+- Reservations bind to the window at grant time.
+- Final usage settles to the exact window of the reservation.
+- Windows closed to new admissions still allow valid settlements and adjustments.
+- New periods have their own window IDs and budgets.
+- Never use telemetry arrival date to shift old usage into a new period.
 
-Nếu tài nguyên được tính theo thời gian sử dụng thực tế, chẳng hạn mỗi khoảng chạy cần ngân sách riêng, phải chia theo quy tắc đo và kỳ tương ứng. Không dùng quy tắc “mọi thứ thuộc kỳ lúc bắt đầu” để kéo một tác vụ vô hạn qua các kỳ.
+If resources are billed by actual runtime intervals—such as each execution interval needing its own budget—split them by the measurement rules and respective periods. Never use an "everything belongs to start period" rule to stretch an unbounded task across periods.
 
-Mọi endpoint nhận mới phải kiểm tra thời gian kỳ bằng đồng hồ tin cậy. Một client giữ window ID cũ không được tiếp tục tạo reservation sau khi kỳ đã đóng.
+All intake endpoints must check period time using a trusted clock. A client holding an old window ID must not keep creating reservations after the period closes.
 
-### 9.3. Counter cục bộ không tự bảo vệ quota toàn cục
+### 9.3. Local counters do not protect global quota
 
-Khóa `synchronized` trong một tiến trình Java không ngăn instance khác cấp tài nguyên. Một bộ đếm ở mỗi node cũng có thể cùng cho phép dùng phần quota chung.
+A `synchronized` lock inside one Java process does not stop another instance from granting resources. Per-node counters can also jointly overspend shared quota.
 
-Nếu mỗi node dùng cache “còn 100”, nhiều node có thể cùng cấp 100 mà không biết nhau. Muốn có hard limit toàn cục cần:
+If every node caches "100 remaining," multiple nodes can each grant 100 unbeknownst to one another. Global hard limits require either:
 
-- Một điểm cập nhật nguyên tử có thẩm quyền; hoặc
-- Phân bổ ngân sách con/lease theo một giao thức bảo toàn tổng ngân sách.
+- One authoritative atomic update point; or
+- Sub-budget/lease allocations under a total-budget-preserving protocol.
 
-Với ngân sách con, bộ cấp trung tâm phải giữ hoặc trừ toàn bộ phần đã giao trước khi node tiêu thụ. Tổng ngân sách chưa quyết toán không được bị quên chỉ vì node mất kết nối.
+With sub-budgets, the central allocator must reserve or deduct the entire delegated chunk before nodes consume it. Unsettled total budgets must not be forgotten just because a node disconnects.
 
-Lease phải có identity, giới hạn, thế hệ và quy tắc thu hồi. Không cấp lại cùng phần cho node khác khi node cũ vẫn có khả năng sử dụng mà không bị fencing.
+Leases must carry identity, limit, generation, and revocation rules. Never re-grant the same chunk to another node while the old node can still spend without fencing.
 
-### 9.4. Đo bất đồng bộ cần mô hình rủi ro cụ thể
+### 9.4. Asynchronous metering requires an explicit risk model
 
-Nếu công việc được cho chạy rồi telemetry mới đến, hệ thống có thể tiêu thụ thêm trong thời gian chưa nhìn thấy số liệu. Mức vượt phụ thuộc giới hạn tốc độ tiêu thụ, công việc đang chạy và ngân sách đã được cấp nhưng chưa báo.
+If work runs before telemetry arrives, the system can consume extra capacity while metrics are in flight. Overrun depends on consumption rate limits, running work, and already granted but unreported budgets.
 
-Không thể suy một cận trên hữu hạn chỉ từ việc “đồng bộ mỗi 10 giây” nếu số tài nguyên có thể chạy trong 10 giây đó không bị giới hạn.
+You cannot derive a finite upper bound solely from "syncing every 10 seconds" if work executed during those 10 seconds is unbounded.
 
-Nếu chấp nhận mô hình này, cần mô tả rõ:
+If adopting this model, specify clearly:
 
-- Những nguồn có thể tiêu thụ.
-- Ngân sách hoặc tốc độ tối đa được cưỡng chế tại từng nguồn.
-- Phần sử dụng chưa được quan sát.
-- Cách khoanh vùng khi mất liên lạc.
-- Điều kiện ngừng nhận thêm và khôi phục.
+- Which sources may consume.
+- Maximum budget or rate enforced at each source.
+- Unobserved in-flight consumption.
+- Containment behavior when connectivity drops.
+- Conditions for halting new intake and recovering.
 
-Đối với quota cần ngăn vượt chặt, ưu tiên giữ chỗ hoặc ngân sách được cưỡng chế trước khi tạo hiệu ứng.
+For quotas requiring strict overrun prevention, prefer upfront reservations or budgets enforced before effects occur.
 
-## 10. Idempotency, ledger và các sự kiện
+## 10. Idempotency, ledger, and events
 
-### 10.1. Các danh tính giải quyết các vấn đề khác nhau
+### 10.1. Distinct identities solve distinct problems
 
-| Danh tính | Bảo vệ |
+| Identity | Protects against |
 | --- | --- |
-| HTTP idempotency key | Retry cùng yêu cầu của client |
-| Operation reference | Một công việc nghiệp vụ không được tạo lặp bằng key khác |
-| Reservation ID | Liên kết ngân sách được giữ với công việc |
-| Usage/settlement reference | Một kết quả tiêu thụ không được áp dụng nhiều lần |
-| Event ID | Nhận diện một lần phát sự kiện kỹ thuật |
-| Adjustment reference | Một điều chỉnh không được ghi lại khi retry |
+| HTTP idempotency key | Client retries of the same request |
+| Operation reference | Same business job created repeatedly under different keys |
+| Reservation ID | Binding held budget to the job |
+| Usage/settlement reference | Same consumption outcome applied multiple times |
+| Event ID | Identifying a single technical event emission |
+| Adjustment reference | Same adjustment re-applied on retry |
 
-Chỉ unique theo event ID không đủ nếu hai event ID khác nhau mô tả cùng kết quả cuối cùng của một reservation.
+Uniqueness on event ID alone is insufficient if two different event IDs describe the same final outcome for one reservation.
 
-Cùng key nhưng khác nội dung phải bị từ chối. Cùng settlement reference nhưng khác số đo cần đi vào xung đột hoặc quy trình sửa số đo, không âm thầm lấy giá trị đến cuối.
+Same key with different payload must be rejected. Same settlement reference with different measurements must enter conflict or measurement-correction workflows rather than silently taking last-write-wins.
 
-### 10.2. Ghi bền vững cùng hiệu ứng
+### 10.2. Durable writes alongside effects
 
-Một lần giữ chỗ cần liên kết:
+One reservation links:
 
 ~~~text
 Operation accepted
@@ -666,15 +666,15 @@ Idempotency result stored
 Audit/outbox appended
 ~~~
 
-Tất cả cùng transaction cục bộ. Một lần quyết toán tương tự phải gắn mức dùng, giảm phần giữ, trạng thái reservation và bằng chứng chống lặp.
+All share the same local transaction. Similarly, settlement binds usage, hold reduction, reservation state, and deduplication evidence.
 
-Nếu consumer đánh dấu event “đã xử lý” trước rồi transaction cập nhật quota thất bại, retry có thể bỏ qua số liệu. Nếu ghi inbox trước để xử lý sau, inbox cần trạng thái và cơ chế phục hồi rõ ràng.
+If a consumer marks an event "processed" first and the quota update transaction fails, retries may drop data. If writing an inbox record first for later processing, the inbox needs explicit states and recovery mechanisms.
 
-Outbox giúp phát tác vụ hoặc thông báo sau commit. Consumer vẫn phải chịu được phát lại; không suy “exactly once” toàn hệ thống chỉ vì có outbox.
+Outboxes help dispatch jobs or notifications after commit. Consumers must still tolerate redelivery; never infer system-wide "exactly once" merely because an outbox exists.
 
-### 10.3. Ledger phải giữ được nguyên nhân thay đổi
+### 10.3. The ledger must preserve reasons for change
 
-Có thể ghi các loại nghiệp vụ:
+Business entry types may include:
 
 ~~~text
 RESERVE
@@ -687,40 +687,40 @@ GATE_BLOCKED
 GATE_REOPENED
 ~~~
 
-Mỗi mục cần tenant, quota/window, operation hoặc reservation, actor/source, lượng thay đổi, revision liên quan và lý do.
+Each entry requires tenant, quota/window, operation or reservation, actor/source, delta, relevant revision, and reason.
 
-Sửa một phép đo sai có thể làm phép chiếu usage giảm, nhưng phải có nguồn có thẩm quyền và tham chiếu tới bản ghi gốc. Một yêu cầu “refund quota” từ người dùng không tự chứng minh phép đo ban đầu sai.
+Correcting a bad measurement can decrease usage projections, but requires an authoritative source and reference to the original record. A "refund quota" request from a user does not by itself prove the original measurement was wrong.
 
-Nếu ưu đãi bổ sung tài nguyên là chính sách bồi hoàn, có thể thể hiện bằng cấp thêm ngân sách riêng. Không biến nó thành thao tác xóa lịch sử tiêu thụ thật.
+If granting complimentary resources is a compensation policy, represent it as a separate budget grant. Never turn it into erasing real consumption history.
 
-### 10.4. Đối soát các phương trình
+### 10.4. Reconciliation equations
 
-Trong mô hình quyết toán một lần:
+In the single-settlement model:
 
 ~~~text
 quota.reserved_units
-  = SUM(held_units của reservation đang HELD, RUNNING hoặc UNCERTAIN)
+  = SUM(held_units of reservations in HELD, RUNNING, or UNCERTAIN)
 
 quota.used_units
-  = SUM(mức dùng đã quyết toán
-        cộng/trừ điều chỉnh được phê duyệt theo mô hình)
+  = SUM(settled usage
+        plus/minus approved adjustments per model)
 
-Mỗi operation hợp lệ
-  → tối đa một reservation theo chính sách
+Each valid operation
+  → at most one reservation per policy
 
-Mỗi reservation SETTLED
-  → có đúng kết quả quyết toán cuối cùng hoặc lịch sử sửa hợp lệ
+Each SETTLED reservation
+  → has exact final settlement outcome or valid amendment history
 ~~~
 
-Tổng có thể cần kiểu lớn hơn cột số lượng từng hàng. Kết quả đối soát phải mang phạm vi tenant, meter, đơn vị và window; cộng lẫn chúng có thể tạo một tổng trông đúng nhưng sai nghiệp vụ.
+Sums may require wider types than individual row columns. Reconciliation results must carry tenant, meter, unit, and window scope; mixing them can yield a plausible total that is wrong in business terms.
 
-Cần phân biệt bất biến hỏng với một trạng thái vượt được ghi nhận trung thực. Counter và ledger có thể hoàn toàn khớp trong khi `C + R > H`; vấn đề khi đó là mức cam kết hoặc chính sách, không phải nhất thiết lỗi cộng số.
+Distinguish broken invariants from honestly recorded overrun states. Counters and ledger may match perfectly while `C + R > H`; the issue then is committed exposure or policy, not necessarily addition bugs.
 
-## 11. Hợp đồng API và hành vi khi bị chặn
+## 11. API contract and blocked behavior
 
-### 11.1. Trả kết quả đủ để client hành động
+### 11.1. Return enough detail for clients to act
 
-Ví dụ response cho một lệnh mới không đủ quota:
+Example response for a new command with insufficient quota:
 
 ~~~json
 {
@@ -734,180 +734,180 @@ Ví dụ response cho một lệnh mới không đủ quota:
 }
 ~~~
 
-Không cam kết client chắc chắn thành công khi retry sau một khoảng tùy ý. Phần quota có thể được giải phóng khi job kết thúc, nhưng thời điểm đó chưa chắc biết trước.
+Do not promise the client that retrying after an arbitrary interval will succeed. Quota may be freed when jobs finish, but that timing may be unpredictable.
 
-Chỉ trả thông tin số dư khi actor được phép đọc quota đó. Đối với đối tượng ngoài tenant, không tiết lộ mức dùng, giới hạn hoặc reservation của người khác.
+Return balance details only when the actor is permitted to read that quota. For subjects outside the tenant, never disclose another's usage, limits, or reservations.
 
-### 11.2. Phân biệt lỗi nghiệp vụ với trạng thái chưa rõ
+### 11.2. Distinguish business errors from unknown state
 
-| Mã minh họa | Ý nghĩa |
+| Illustrative code | Meaning |
 | --- | --- |
-| `QUOTA_EXHAUSTED` | Không đủ phần còn lại cho lệnh mới |
-| `QUOTA_OVERRUN_BLOCKED` | Đang chặn mới do vượt trần hoặc xử lý sự cố |
-| `QUOTA_RECONCILING` | Cần đối soát trước khi tiếp nhận |
-| `RESERVATION_RESULT_UNCERTAIN` | Chưa xác định được tác vụ có tiêu thụ hay không |
-| `SETTLEMENT_CONFLICT` | Kết quả quyết toán không khớp bằng chứng đã lưu |
-| `IDEMPOTENCY_KEY_REUSED` | Key cũ bị dùng cho nội dung khác |
-| `QUOTA_WINDOW_CLOSED` | Kỳ không còn nhận công việc mới |
-| `QUOTA_STATE_UNAVAILABLE` | Chưa đọc được trạng thái có thẩm quyền |
+| `QUOTA_EXHAUSTED` | Insufficient remaining capacity for new command |
+| `QUOTA_OVERRUN_BLOCKED` | New intake blocked due to overrun or incident handling |
+| `QUOTA_RECONCILING` | Reconciliation required before admitting work |
+| `RESERVATION_RESULT_UNCERTAIN` | Unable to determine whether task consumed |
+| `SETTLEMENT_CONFLICT` | Settlement result disagrees with stored evidence |
+| `IDEMPOTENCY_KEY_REUSED` | Old key reused for different payload |
+| `QUOTA_WINDOW_CLOSED` | Period no longer accepts new work |
+| `QUOTA_STATE_UNAVAILABLE` | Unable to read authoritative state |
 
-Có thể dùng `409` cho xung đột nghiệp vụ hoặc `429` cho một chính sách giới hạn theo thời gian nếu đó là hợp đồng API đã chọn. Không mặc định mọi quota đều có một thời điểm retry chắc chắn hoặc phải dùng cùng mã với rate limit.
+You may use `409` for business conflicts or `429` for a time-window limit policy if that is the chosen API contract. Do not assume all quotas have a guaranteed retry time or must share the same status code as rate limits.
 
-Một lỗi hệ thống khiến chưa xác định được quota không nên được trình bày là “hết quota” nếu sự thật chưa biết. Có thể trả lỗi tạm thời và giữ an toàn cho việc tiếp nhận mới.
+A system error leaving quota state unknown should not be presented as "out of quota" when the truth is unknown. Return a temporary error and keep new intake safe.
 
-### 11.3. Retry không được làm tình huống nặng hơn
+### 11.3. Retries must not worsen the situation
 
-Client cần giữ cùng key và cùng nội dung khi kết quả tiếp nhận chưa rõ. Server phát lại reservation/operation đã có thay vì tạo công việc mới.
+Clients should keep the same key and payload when intake results are unclear. The server replays the existing reservation/operation rather than creating new work.
 
-Nếu lệnh tiếp nhận trước đó thành công nhưng job đang `UNCERTAIN`, retry không được chuyển nó về `HELD` và gửi chạy lại như một job mới.
+If prior intake succeeded and the job is `UNCERTAIN`, retries must not reset it to `HELD` and dispatch it again as a new job.
 
-Lệnh khắc phục như tăng trần, cấp grace, sửa số đo hoặc mở cổng cũng cần chống lặp. Một nút “Thử lại” trong giao diện quản trị không được cấp thêm ngân sách mỗi lần bấm.
+Remediation commands such as raising ceilings, granting grace, correcting measurements, or reopening gates also need duplicate protection. A "Retry" button in an admin UI must not grant extra budget on each click.
 
-### 11.4. Quan sát theo ảnh hưởng nghiệp vụ
+### 11.4. Observability by business impact
 
-Các chỉ báo hữu ích gồm:
+Useful indicators include:
 
-- Mức vượt thực tế và mức vượt đã cam kết.
-- Số reservation ở trạng thái không chắc chắn và tuổi của chúng.
-- Số lần quyết toán thực tế vượt lượng giữ.
-- Tần suất xung đột idempotency hoặc operation reference.
-- Độ trễ telemetry, outbox và đối soát.
-- Đường thực thi không có reservation tương ứng.
-- Lần tăng grace hoặc đổi trần gần thời điểm vượt.
-- Số lệnh mới bị từ chối theo tenant/meter.
-- Thời gian từ phát hiện vượt tới khoanh vùng và phục hồi.
+- Actual overrun and committed overrun levels.
+- Count and age of reservations in uncertain state.
+- Frequency of settlements where actual exceeded hold.
+- Rate of idempotency or operation reference conflicts.
+- Telemetry, outbox, and reconciliation lag.
+- Execution paths lacking corresponding reservations.
+- Grace grants or ceiling changes near overrun events.
+- Count of rejected new commands by tenant/meter.
+- Time from overrun detection to containment and recovery.
 
-Không đặt token, bí mật nguồn đo hoặc dữ liệu nhạy cảm không cần thiết vào log. Thông báo và audit phải có correlation ID để tái dựng được chuỗi hành động.
+Do not put tokens, measurement source secrets, or unnecessary sensitive data into logs. Alerts and audits must carry correlation IDs to reconstruct action chains.
 
-## 12. Kiểm thử các tình huống tấn công logic
+## 12. Logic attack test cases
 
-Kiểm tra cả response và trạng thái đã commit. Trả lỗi đúng trong khi quota vẫn bị trừ hoặc executor vẫn chạy là một thất bại.
+Verify both responses and committed state. Returning the right error while still deducting quota or running the executor is a failure.
 
-### 12.1. Miền dữ liệu và phân quyền
+### 12.1. Value ranges and authorization
 
-| Ca kiểm thử | Hành vi | Kết quả cần chứng minh |
+| Test case | Action | Result to prove |
 | --- | --- | --- |
-| Giữ chỗ âm hoặc 0 | Gửi trực tiếp payload | Không làm tăng available hoặc tạo job tiêu thụ |
-| Giá trị quá lớn | Dùng số sát giới hạn kiểu, gây tổng vượt miền | Không tràn thành số âm hoặc bỏ kiểm tra |
-| Quota tenant khác | Thay quota/window ID | Không đọc hoặc sửa phạm vi ngoài quyền |
-| Reservation người khác | Gửi yêu cầu hủy/settle trái quyền | Không giải phóng hoặc gán mức dùng sai đối tượng |
-| Giả actual cost | Client gửi mức dùng bằng 0 | Không thay thế số đo có thẩm quyền |
-| Giả ignoreQuota | Thêm cờ nội bộ vào payload | Không bỏ qua chính sách |
-| Endpoint cũ | Tạo cùng loại tài nguyên qua đường khác | Không tạo hiệu ứng mà thiếu ngân sách hợp lệ |
-| Giả phê duyệt grace | Gửi mức tăng và approved flag | Không cấp trần mới từ khai báo client |
+| Negative or zero hold | Send directly in payload | Does not increase available or create consuming job |
+| Huge values | Use values near type limits causing sum overflow | Does not wrap negative or bypass checks |
+| Another tenant's quota | Swap quota/window ID | Cannot read or modify out-of-scope data |
+| Another user's reservation | Send unauthorized cancel/settle request | Does not release or assign usage to wrong subject |
+| Spoof actual cost | Client sends usage as 0 | Does not replace authoritative measurement |
+| Spoof ignoreQuota | Add internal flag to payload | Does not bypass policy |
+| Legacy endpoint | Create same resource type via alternate path | Cannot produce effects without valid budget |
+| Spoof grace approval | Send increase and approved flag | Does not grant new ceiling from client claim |
 
-### 12.2. Hai request tranh chấp phần còn lại
+### 12.2. Two requests contending for remaining capacity
 
 ~~~text
-Ban đầu:
+Initial:
   H = 100
   C = 0
   R = 0
-  Cổng OPEN
+  Gate OPEN
 
-Hai operation khác nhau cùng giữ 80.
+Two distinct operations both reserve 80.
 
-Kỳ vọng:
-  Đúng một reservation 80 thành công.
-  Reservation còn lại bị từ chối.
+Expected:
+  Exactly one reservation of 80 succeeds.
+  The other reservation is rejected.
   R = 80, C = 0.
-  Chỉ một ý định thực thi được commit.
+  Only one execution intent is committed.
 ~~~
 
-Chạy trên cơ sở dữ liệu có semantics transaction như môi trường triển khai. Dùng barrier/latch để tạo tranh chấp; mock repository hoặc gọi tuần tự không chứng minh được tính nguyên tử.
+Run on a database with transaction semantics matching deployment. Use barriers/latches to create contention; mock repositories or sequential calls do not prove atomicity.
 
-Nếu có hạn mức tenant và dự án, tạo tình huống cấp dự án đủ nhưng tenant không đủ. Không được giữ quota ở một cấp rồi thất bại ở cấp khác mà không rollback.
+If tenant and project limits exist, test a case where project capacity suffices but tenant capacity does not. Never hold quota at one level and fail at another without rolling back.
 
-### 12.3. Retry và quyết toán trùng
+### 12.3. Retries and duplicate settlement
 
-**Cùng key, cùng nội dung:** chỉ một reservation và một công việc. Mọi kết quả tiếp nhận thành công trỏ cùng identity.
+**Same key, same payload:** one reservation and one job. All successful intake responses point to the same identity.
 
-**Cùng key, khác nội dung:** báo xung đột, không nhận thêm.
+**Same key, different payload:** report conflict, accept no additional work.
 
-**Khác key, cùng operation:** chỉ một reservation theo danh tính nghiệp vụ.
+**Different keys, same operation:** one reservation by business identity.
 
-**Cùng usage event lặp:** `C` chỉ tăng một lần và `R` chỉ giảm một lần.
+**Same usage event repeated:** `C` increments once and `R` decrements once.
 
-**Khác event ID, cùng kết quả reservation:** không áp dụng lần hai.
+**Different event IDs, same reservation outcome:** never apply a second time.
 
-**Cùng settlement reference, khác actual units:** không ghi đè tùy ý; đưa vào luồng xung đột hoặc điều chỉnh.
+**Same settlement reference, different actual units:** never overwrite arbitrarily; enter conflict or adjustment flow.
 
-Không dùng `R = max(0, R - q)` để che việc quyết toán hoặc hủy lặp. Assertion không âm phải đi cùng bằng chứng rằng phép chuyển chỉ xảy ra một lần.
+Do not use `R = max(0, R - q)` to mask duplicate settlements or cancellations. Non-negativity assertions must accompany proof that transitions occur only once.
 
-### 12.4. Vượt lượng giữ và thay đổi trần
+### 12.4. Exceeding holds and changing ceilings
 
-**Ca A — Mức dùng thật vượt giữ chỗ**
+**Case A — Actual usage exceeds hold**
 
-Dùng ví dụ `H = 1.000, C = 900, R = 80`; quyết toán reservation 60 với actual 100.
+Use the example `H = 1,000, C = 900, R = 80`; settle a 60-unit reservation with actual 100.
 
-Kỳ vọng:
+Expected:
 
-- `C = 1.000, R = 20`.
-- Mức cam kết vượt là 20.
-- Ledger giữ đúng actual 100.
-- Cổng chặn lệnh mới theo chính sách.
-- Có sự kiện hoặc hồ sơ xử lý vượt tương ứng.
+- `C = 1,000, R = 20`.
+- Committed overrun is 20.
+- Ledger records exact actual 100.
+- Gate blocks new commands per policy.
+- Corresponding overrun event or incident record exists.
 
-**Ca B — Giảm trần dưới exposure**
+**Case B — Lower ceiling below exposure**
 
-Giảm `H` từ 1.000 xuống 600 khi `C + R = 900` qua một quyết định hợp lệ. Số liệu không bị cắt xuống 600; trạng thái tiếp nhận và xử lý đúng chính sách.
+Lower `H` from 1,000 to 600 when `C + R = 900` via a valid decision. Figures are not truncated to 600; admission state and handling follow policy.
 
-**Ca C — Grace được phát lại**
+**Case C — Replayed grace**
 
-Gửi cùng quyền cấp grace nhiều lần bằng key hoặc event khác nhau. Trần chỉ tăng theo đúng số lần được phê duyệt; không cộng lại cùng quyền lợi.
+Submit the same grace grant repeatedly using different keys or events. Ceiling increases only by the approved count; never re-add the same benefit.
 
-**Ca D — Hết grace khi còn job**
+**Case D — Grace expires while jobs run**
 
-Cho grace kết thúc trong lúc công việc còn chạy. Không xóa tiêu thụ hoặc reservation; áp dụng workflow chuyển trần và chặn mới đã thiết kế.
+Let grace expire while work is still running. Do not erase usage or reservations; apply the designed ceiling-transition and new-blocking workflow.
 
-### 12.5. Timeout và hủy tranh chấp
+### 12.5. Timeouts and competing cancellations
 
 ~~~text
-Server gửi lệnh chạy.
-Executor bắt đầu nhưng response bị mất.
-Luồng xử lý timeout chạy.
-Client gửi lại hoặc yêu cầu hủy.
+Server dispatches run command.
+Executor starts but response drops.
+Timeout handler runs.
+Client retries or requests cancellation.
 ~~~
 
-Kỳ vọng:
+Expected:
 
-- Reservation được giữ hoặc chuyển `UNCERTAIN`.
-- Không tự trả toàn bộ quota chỉ vì timeout.
-- Không tạo công việc thứ hai cho cùng operation.
-- Nếu executor đã tiêu thụ, có đường quyết toán thực tế.
-- Chỉ giải phóng sau khi xác định trạng thái an toàn.
+- Reservation stays held or transitions to `UNCERTAIN`.
+- Full quota is not auto-returned solely on timeout.
+- No second job is created for the same operation.
+- If the executor consumed, an actual-settlement path exists.
+- Release occurs only after confirming a safe state.
 
-Cho lệnh hủy và lệnh bắt đầu chạy tranh chấp cùng reservation. Nếu hủy thắng, executor cũ không được tiếp tục theo quyền đã mất. Nếu thực thi thắng, lệnh hủy không được khẳng định mức dùng bằng 0 khi chưa có bằng chứng.
+Race cancel and start-execution commands on the same reservation. If cancel wins, the stale executor must not proceed under lost authority. If execution wins, cancel must not claim zero usage without proof.
 
-### 12.6. Sự kiện muộn và chuyển kỳ
+### 12.6. Late events and period transitions
 
-- Usage kỳ cũ đến sau khi kỳ mới mở: ghi đúng window, không trừ nhầm ngân sách mới.
-- Window đã `CLOSED`: vẫn quyết toán hợp lệ được cho công việc cũ.
-- Client gửi window ID cũ để nhận việc mới: bị chặn theo thời gian và trạng thái.
-- Event không khớp reservation: không bị bỏ mất hoặc gắn vào quota tùy ý.
-- Tác vụ chạy qua ranh giới kỳ: quy thuộc theo chính sách đo lường đã chọn.
-- Worker mở lại cổng bằng revision cũ: không bỏ qua mức dùng hoặc chính sách mới.
+- Old-period usage arriving after new period opens: recorded to the right window without deducting the new budget.
+- `CLOSED` window: still permits valid settlements for old work.
+- Client sends old window ID for new work: blocked by time and state checks.
+- Event mismatching reservation: never silently dropped or attached to an arbitrary quota.
+- Task spanning period boundary: attributed per chosen measurement policy.
+- Worker reopens gate with stale revision: never ignores newer usage or policy.
 
-### 12.7. Lỗi giữa các bước
+### 12.7. Mid-step failures
 
-Chèn lỗi tại các vị trí:
+Inject failures at:
 
-1. Sau tăng giữ chỗ, trước insert reservation.
-2. Sau insert reservation, trước ghi outbox.
-3. Sau commit tiếp nhận, trước response.
-4. Sau executor đã nhận lệnh, trước lưu kết quả cục bộ.
-5. Sau tăng used, trước giảm reserved hoặc kết thúc reservation.
-6. Sau ghi sự kiện vượt, trước commit.
-7. Sau cấp grace, trước hoàn tất kết quả idempotency.
-8. Sau outbox được phát nhưng trước đánh dấu đã phát.
+1. After incrementing hold, before inserting reservation.
+2. After inserting reservation, before writing outbox.
+3. After committing intake, before sending response.
+4. After executor accepts command, before saving local outcome.
+5. After incrementing used, before decrementing reserved or closing reservation.
+6. After writing overrun event, before commit.
+7. After granting grace, before completing idempotency result.
+8. After dispatching outbox, before marking sent.
 
-Với lỗi trước commit, không có trạng thái một phần. Với lỗi sau commit hoặc kết quả ngoài hệ thống chưa rõ, retry phải tìm lại identity cũ hoặc vào đối soát. Consumer nhận sự kiện trùng không tạo thêm hiệu ứng.
+For pre-commit failures, no partial state remains. For post-commit failures or unclear external outcomes, retries must locate the old identity or enter reconciliation. Consumers receiving duplicate events produce no extra effects.
 
-Kiểm tra trạng thái thực của executor hoặc môi trường tích hợp khi cần; chỉ kiểm tra số hàng database không chứng minh không có công việc ngoài hệ thống bị chạy trùng.
+Verify actual executor or integration environment state when needed; checking database row counts alone does not prove external jobs were not executed twice.
 
-### 12.8. Kiểm thử chuỗi hành động và bất biến
+### 12.8. Action sequences and invariant testing
 
-Có thể sinh chuỗi:
+Generate sequences:
 
 ~~~text
 Reserve → retry → start → timeout → reconcile → settle
@@ -915,49 +915,49 @@ Reserve → retry → start → timeout → reconcile → settle
 → close window → late usage → reopen attempt
 ~~~
 
-Sau từng bước đã commit, kiểm tra:
+After every committed step, verify:
 
-- `C` và `R` không âm, đúng ledger.
-- Tổng reservation mở khớp `R`.
-- Không tiếp nhận vượt trần khi áp dụng hard policy.
-- Mức dùng thật không bị xóa để che overrun.
-- Một operation không tạo nhiều hiệu ứng.
-- Kỳ, tenant, meter và đơn vị không bị trộn.
-- Mọi mở cổng hoặc tăng trần có căn cứ hiện hành.
-- Lệnh thất bại không để lại side effect dở dang.
+- `C` and `R` are non-negative and match the ledger.
+- Sum of open reservations equals `R`.
+- No over-ceiling admissions occur when hard policy applies.
+- Real usage is never erased to hide an overrun.
+- One operation produces no multiple effects.
+- Periods, tenants, meters, and units are never mixed.
+- Every gate reopening or ceiling increase has a current valid basis.
+- Failed commands leave no partial side effects.
 
-Trong mô hình nghiêm ngặt, nếu bắt đầu từ `C + R <= H`, không giảm trần và mọi actual không vượt lượng giữ, các thao tác reserve/settle/cancel hợp lệ phải giữ được bất biến đó. Đây là một thuộc tính hữu ích cho kiểm thử dựa trên mô hình.
+In a strict model, starting from `C + R <= H` with no ceiling reductions and all actuals within holds, valid reserve/settle/cancel operations must preserve that invariant. This is a useful property for model-based testing.
 
-## 13. Các lỗi thiết kế cần nhận ra khi review
+## 13. Design flaws to catch during review
 
-| Thiết kế có vấn đề | Hậu quả | Hướng sửa |
+| Problematic design | Consequence | Fix direction |
 | --- | --- | --- |
-| Kiểm tra ở UI rồi cho API chạy | Client có thể bỏ qua | Thực thi điều kiện ở ranh giới lệnh server |
-| Đọc remaining rồi ghi số mới | Race hoặc mất cập nhật | Transaction và cập nhật nguyên tử |
-| Chỉ cộng usage sau khi job xong | Không thấy tài nguyên đang cam kết | Reservation hoặc ngân sách được cưỡng chế |
-| Timeout là tự động hoàn quota | Công việc cũ và mới dùng chung ngân sách | UNCERTAIN, tra cứu và fencing phù hợp |
-| Actual vượt thì từ chối lưu | Mất sự thật tiêu thụ | Tiếp nhận bền vững, quyết toán và xử lý vượt |
-| Cắt used bằng limit | Che mức vượt | Giữ actual, điều chỉnh có bằng chứng |
-| Quyết toán bị chặn vì quota đã vượt | Không thể kết thúc hoặc đối soát | Tách nhận mới và ghi nhận công việc cũ |
-| Mỗi retry cho thêm grace | Tăng trần vô hạn | Định danh quyền lợi và ngân sách hữu hạn |
-| Reset cùng counter đầu kỳ | Event cũ làm sai số dư mới | Window identity bất biến |
-| Cache hoặc lock từng process bảo vệ quota chung | Nhiều instance cấp trùng | Điểm nguyên tử toàn cục hoặc ngân sách con bảo toàn |
-| Mở cổng chỉ theo cờ “sự cố đã xong” | Bỏ qua trạng thái hiện tại | Kiểm tra chính sách, số liệu và revision dưới transaction |
-| Xóa dữ liệu người dùng để giảm usage | Mất tài nguyên ngoài quyết định hợp lệ | Workflow tài nguyên theo quyền và chính sách |
+| Checking in UI then letting API run | Clients can bypass it | Enforce conditions at server command boundary |
+| Reading remaining then writing new number | Races or lost updates | Transactions and atomic updates |
+| Adding usage only after job finishes | Committed resources invisible | Reservations or enforced budgets |
+| Timeout auto-refunds quota | Old and new jobs share budget | `UNCERTAIN`, lookup, and proper fencing |
+| Rejecting storage when actual exceeds hold | Consumption truth lost | Durable intake, settlement, and overrun handling |
+| Clamping used to limit | Masks overrun | Keep actuals, adjust with evidence |
+| Blocking settlement because quota overran | Cannot close or reconcile | Separate new intake from recording old work |
+| Granting grace on every retry | Unbounded ceiling inflation | Identified benefits and finite budgets |
+| Resetting same counter at period start | Old events corrupt new balance | Immutable window identity |
+| Per-process caches or locks guarding shared quota | Multiple instances over-grant | Global atomic point or conserved sub-budgets |
+| Reopening gate solely on "incident done" flag | Ignores current state | Check policy, figures, and revision under transaction |
+| Deleting user data to lower usage | Unintended resource loss | Resource workflows bound by permissions and policy |
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completeness criteria
 
-Một cơ chế xử lý vượt quota cần trả lời rõ:
+A quota overrun handling mechanism must answer clearly:
 
-- Quota đo tài nguyên nào, cho ai, theo đơn vị và kỳ nào?
-- Quota cơ bản và trần cưỡng chế khác nhau thế nào?
-- Tài nguyên đang chạy được bảo chứng bằng reservation hoặc ngân sách nào?
-- Khi actual vượt lượng giữ, bằng chứng được ghi và cổng tiếp nhận được đổi ra sao?
-- Timeout, hủy và kết quả chưa rõ có giải phóng quota an toàn không?
-- Retry ở từng bước được chống lặp bằng identity nào?
-- Giảm trần và hết grace có xử lý các cam kết đang tồn tại không?
-- Sự kiện đến muộn được quy về window nào?
-- Ai được tăng quota, sửa số đo hoặc mở lại cổng?
-- Có thể đối soát ledger, counter và trạng thái executor mà không xóa mất sự thật không?
+- Which resource does the quota measure, for whom, in what unit and period?
+- How do base quota and enforced ceiling differ?
+- Which reservation or budget backs in-flight work?
+- When actual usage exceeds hold, how is evidence recorded and the admission gate updated?
+- Do timeouts, cancellations, and unknown outcomes release quota safely?
+- Which identities deduplicate retries at each step?
+- Do ceiling reductions and grace expirations account for existing commitments?
+- Which window are late events attributed to?
+- Who is authorized to raise quota, amend measurements, or reopen gates?
+- Can ledger, counters, and executor state be reconciled without erasing truth?
 
-Xử lý overrun an toàn cần **ngăn cam kết mới sai chính sách, giữ đúng mức tiêu thụ thực tế và phục hồi theo thẩm quyền**. Transaction và idempotency bảo vệ các lần chuyển trạng thái; reservation làm rõ phần đã cam kết; đối soát giải quyết kết quả chưa rõ và phần vượt mà không biến việc sửa số dư thành một đường lạm dụng mới.
+Safe overrun handling requires **blocking policy-violating new commitments, preserving actual consumption, and recovering under proper authority**. Transactions and idempotency protect state transitions; reservations clarify committed exposure; reconciliation resolves unknown outcomes and overruns without turning balance edits into a new abuse vector.

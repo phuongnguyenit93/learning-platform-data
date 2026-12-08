@@ -1,119 +1,119 @@
-# JAVA_OPTS và CATALINA_OPTS trong cơ chế script khởi động
+# JAVA_OPTS and CATALINA_OPTS in Startup Scripts
 
-Khi khởi chạy Apache Tomcat bằng các script chuẩn **catalina.sh** hoặc **catalina.bat**, hai biến môi trường **JAVA_OPTS** và **CATALINA_OPTS** được dùng để truyền tùy chọn cho JVM. Cả hai đều có thể chứa tham số như **-Xmx**, **-Xms**, **-XX:...** hoặc **-Dten.thuoc.tinh=gia_tri**, nhưng phạm vi lệnh sử dụng khác nhau.
+When launching Apache Tomcat via standard scripts **catalina.sh** or **catalina.bat**, two environment variables—**JAVA_OPTS** and **CATALINA_OPTS**—are used to pass options to the JVM. Both can hold parameters such as **-Xmx**, **-Xms**, **-XX:...**, or **-Dproperty.name=value**, yet their command scopes differ.
 
-Quy tắc quan trọng là: **JAVA_OPTS dành cho các lần gọi JVM của script nói chung; CATALINA_OPTS dành cho JVM chạy Tomcat ở chế độ start hoặc run.** Vì lệnh stop cũng có thể khởi chạy một JVM riêng để gửi yêu cầu dừng Tomcat, các tùy chọn heap và GC của tiến trình phục vụ thường nên đặt trong CATALINA_OPTS. Cách phân chia này giúp tiến trình dừng không phải mang theo cấu hình bộ nhớ lớn vốn chỉ cần cho server đang chạy.
+The core rule is: **JAVA_OPTS applies to JVM invocations by the scripts in general; CATALINA_OPTS applies specifically to the JVM running Tomcat in start or run mode.** Because the `stop` command may also launch a separate JVM to send a shutdown request to Tomcat, server heap and GC options should normally go into `CATALINA_OPTS`. This separation prevents the short-lived shutdown process from allocating large memory pools intended only for the running server.
 
-Hai biến này là quy ước của script khởi chạy Tomcat, không phải tên biến chuẩn mà JVM tự động đọc. Cách chúng được áp dụng phụ thuộc script và cách dịch vụ thực sự khởi chạy Tomcat. Vì vậy cần xác minh launcher đang dùng trước khi chỉnh cấu hình.
+These two variables are conventions of Tomcat startup scripts, not standard variables automatically read by the JVM itself. How they take effect depends on the scripts and how the service actually launches Tomcat. Therefore, verify the active launcher before modifying configurations.
 
-## 1. Hai biến có vai trò gì?
+## 1. What Roles Do the Two Variables Play?
 
 ### JAVA_OPTS
 
-JAVA_OPTS chứa các tùy chọn JVM được script sử dụng trong những lệnh có gọi Java. Phạm vi thường rộng hơn tiến trình Tomcat đang phục vụ, có thể bao gồm lệnh start, run, stop và một số lệnh tiện ích tùy phiên bản script.
+`JAVA_OPTS` holds JVM options used by scripts across commands that invoke Java. Its scope is broader than just the serving Tomcat process and can include `start`, `run`, `stop`, and auxiliary commands depending on script version.
 
-Những tùy chọn có thể đặt ở đây gồm:
+Options suitable here include:
 
-- Thuộc tính hệ thống cần dùng chung cho các lần gọi JVM, ví dụ **-Dfile.encoding=UTF-8** nếu ứng dụng và môi trường đã thống nhất encoding.
-- Tùy chọn chẩn đoán cần có ở cả những lệnh JVM liên quan.
-- Các tham số runtime thật sự cần thiết cho mọi lần script khởi chạy Java.
+- System properties needed consistently across script JVM invocations, such as **-Dfile.encoding=UTF-8** when the application and environment standardize on that encoding.
+- Diagnostic options needed on related JVM commands as well.
+- Runtime parameters genuinely required every time scripts launch Java.
 
-Không nên đưa cấu hình heap lớn, GC logging hoặc các cờ hiệu năng chỉ dành cho server đang hoạt động vào JAVA_OPTS một cách mặc định. Khi script chạy lệnh stop, một JVM điều khiển có thể cũng nhận các tùy chọn đó, dù nó không xử lý traffic.
+Do not put large heap settings, GC logging, or performance flags meant strictly for the active server into `JAVA_OPTS` by default. When scripts execute `stop`, a control JVM may receive those same options even though it serves no traffic.
 
 ### CATALINA_OPTS
 
-CATALINA_OPTS chứa tùy chọn JVM dành cho tiến trình Tomcat chạy server. Với script chuẩn, biến này được áp dụng cho các lệnh start và run:
+`CATALINA_OPTS` holds JVM options dedicated to the Tomcat server process. With standard scripts, this variable applies to `start` and `run` commands:
 
-- **start:** khởi chạy Tomcat ở chế độ nền theo cơ chế của script.
-- **run:** chạy Tomcat ở foreground, giữ output trong terminal hoặc trong môi trường quản lý tiến trình gọi nó.
+- **start:** launches Tomcat in the background per script mechanics.
+- **run:** runs Tomcat in the foreground, keeping output attached to the terminal or invoking process supervisor.
 
-Đây thường là nơi đặt:
+This is normally where you place:
 
-- Kích thước heap như **-Xms** và **-Xmx**.
-- Tùy chọn garbage collector và GC logging.
-- Các cờ JVM dành riêng cho workload production.
-- Thuộc tính hệ thống chỉ cần trong thời gian server xử lý request.
+- Heap sizing flags such as **-Xms** and **-Xmx**.
+- Garbage collector selection and GC logging options.
+- JVM flags tailored for production workloads.
+- System properties needed only while the server handles requests.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Tiêu chí | JAVA_OPTS | CATALINA_OPTS |
+| Criterion | JAVA_OPTS | CATALINA_OPTS |
 |---|---|---|
-| Đối tượng | Các lần gọi JVM của script nói chung | JVM chạy Tomcat |
-| start | Có | Có |
-| run | Có | Có |
-| stop | Có thể được dùng cho JVM điều khiển dừng | Không được dùng cho lệnh stop trong cơ chế chuẩn |
-| Heap và GC của server | Chỉ dùng nếu thực sự muốn áp dụng cho mọi JVM của script | Vị trí thông thường |
-| Thuộc tính cần cho mọi lệnh Java | Phù hợp | Không phù hợp nếu lệnh stop cũng cần thuộc tính đó |
+| Target | Script JVM invocations in general | JVM running Tomcat server |
+| start | Yes | Yes |
+| run | Yes | Yes |
+| stop | May apply to the shutdown control JVM | Not applied to `stop` in standard mechanism |
+| Server heap and GC | Only if intentionally wanted for all script JVMs | Standard location |
+| Properties needed by all Java commands | Suitable | Unsuitable if `stop` also needs that property |
 
-Phạm vi chính xác của các lệnh phụ trợ có thể khác giữa phiên bản Tomcat. Hãy kiểm tra **catalina.sh** hoặc **catalina.bat** đi kèm bản Tomcat đang chạy nếu cần biết một lệnh cụ thể có sử dụng biến nào.
+Exact scoping for auxiliary commands can vary across Tomcat versions. Inspect **catalina.sh** or **catalina.bat** bundled with your running Tomcat version when checking whether a specific command reads a variable.
 
-## 2. Script khởi động sử dụng các biến như thế nào?
+## 2. How Do Startup Scripts Use These Variables?
 
-Các script chuẩn tạo lệnh gọi Java và ghép các tham số JVM trước lớp main của Tomcat, thường là **org.apache.catalina.startup.Bootstrap**. Có thể hình dung thứ tự tổng quát như sau:
+Standard scripts construct the Java invocation command and insert JVM flags before Tomcat's main class, typically **org.apache.catalina.startup.Bootstrap**. The general sequence looks like this:
 
 ~~~text
 java
   [JAVA_OPTS]
-  [CATALINA_OPTS - tùy lệnh]
-  [các thuộc tính hệ thống và classpath do script thiết lập]
+  [CATALINA_OPTS - command-dependent]
+  [system properties and classpath set by script]
   org.apache.catalina.startup.Bootstrap
-  [tham số của Bootstrap: start / stop / ...]
+  [Bootstrap arguments: start / stop / ...]
 ~~~
 
-Các tham số JVM như **-Xmx2g**, **-XX:+UseG1GC** và **-Dapp.mode=production** phải xuất hiện ở phần JVM options, tức là trước tên lớp main. Các tham số xuất hiện sau **Bootstrap** được chuyển cho chương trình Java, không còn là tùy chọn JVM.
+JVM flags such as **-Xmx2g**, **-XX:+UseG1GC**, and **-Dapp.mode=production** must appear in the JVM options section—that is, before the main class name. Arguments appearing after **Bootstrap** are passed to the Java program itself and are no longer interpreted as JVM options.
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 bin/catalina.sh start
 ~~~
 
-script khởi chạy JVM chạy Tomcat và sử dụng JAVA_OPTS cùng CATALINA_OPTS theo cơ chế của lệnh start.
+the script launches the Tomcat JVM and applies both `JAVA_OPTS` and `CATALINA_OPTS` according to `start` command mechanics.
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 bin/catalina.sh run
 ~~~
 
-Tomcat chạy ở foreground. Đây là lựa chọn thường gặp trong container runtime hoặc khi systemd trực tiếp giám sát tiến trình. Các tùy chọn runtime trong hai biến vẫn được áp dụng theo script.
+Tomcat runs in the foreground. This is common in container runtimes or when systemd supervises the process directly. Runtime options from both variables still apply via the script.
 
-Khi gọi:
+When invoking:
 
 ~~~bash
 bin/catalina.sh stop
 ~~~
 
-script có thể tạo một JVM ngắn hạn để kết nối tới Tomcat và gửi yêu cầu dừng. JAVA_OPTS có thể được dùng cho JVM này; CATALINA_OPTS được dành cho JVM chạy server nên không được dùng cho lệnh stop trong cơ chế chuẩn. Đây là lý do cấu hình heap của server nên nằm trong CATALINA_OPTS.
+the script may spawn a short-lived JVM to connect to Tomcat and send a shutdown signal. `JAVA_OPTS` may be passed to this JVM; `CATALINA_OPTS` is reserved for the server JVM and is not applied to `stop` under standard behavior. This is why server heap sizing belongs in `CATALINA_OPTS`.
 
-**startup.sh** và **shutdown.sh** thường là các wrapper gọi **catalina.sh** với start và stop. Khi chẩn đoán, nên lần theo lệnh thực sự được gọi thay vì chỉ nhìn tên shortcut.
+**startup.sh** and **shutdown.sh** are typically wrappers invoking **catalina.sh** with `start` and `stop`. During diagnostics, trace the actual command executed rather than judging solely by wrapper names.
 
-## 3. Đặt biến ở đâu với setenv.sh và setenv.bat?
+## 3. Where to Set Variables with `setenv.sh` and `setenv.bat`?
 
-Không nên sửa trực tiếp **catalina.sh** hoặc **catalina.bat** để thêm cấu hình riêng cho môi trường. Tomcat hỗ trợ file **setenv** để tách tùy chỉnh khỏi script phân phối.
+Do not edit **catalina.sh** or **catalina.bat** directly to add environment-specific configurations. Tomcat supports a **setenv** file to keep customizations separate from distribution scripts.
 
-Với cài đặt có CATALINA_BASE riêng, vị trí thường được ưu tiên là:
+In setups with a separate `CATALINA_BASE`, the prioritized location is usually:
 
 ~~~text
 $CATALINA_BASE/bin/setenv.sh       (Linux / Unix)
 %CATALINA_BASE%\bin\setenv.bat     (Windows)
 ~~~
 
-Nếu file trong CATALINA_BASE/bin không tồn tại, script có thể tìm file tương ứng dưới CATALINA_HOME/bin. Thông thường chỉ file được tìm thấy theo cơ chế ưu tiên của script được nạp; không nên giả định hai file sẽ tự động được ghép với nhau.
+If the file does not exist in `CATALINA_BASE/bin`, the script may look for the corresponding file under `CATALINA_HOME/bin`. Normally only the file found according to script precedence is loaded; do not assume the two files are automatically merged.
 
-CATALINA_HOME là thư mục cài đặt bộ binary Tomcat. CATALINA_BASE là thư mục cấu hình và dữ liệu của một instance. Khi có nhiều instance dùng chung một bộ binary, đặt setenv trong từng CATALINA_BASE/bin giúp mỗi instance có cấu hình JVM riêng.
+`CATALINA_HOME` is the Tomcat binary installation directory. `CATALINA_BASE` is an instance's configuration and data directory. When multiple instances share one binary installation, placing `setenv` inside each `CATALINA_BASE/bin` gives every instance independent JVM settings.
 
-### Ví dụ Linux / Unix
+### Linux / Unix Example
 
-Tạo file setenv.sh tại đường dẫn CATALINA_BASE/bin/setenv.sh:
+Create `setenv.sh` at `CATALINA_BASE/bin/setenv.sh`:
 
 ~~~bash
 #!/bin/sh
 
-# Thuộc tính dùng chung cho các lệnh JVM của script.
+# Properties shared across script JVM invocations.
 JAVA_OPTS="$JAVA_OPTS -Dfile.encoding=UTF-8"
 
-# Tùy chọn dành cho JVM chạy Tomcat.
+# Options dedicated to the JVM running Tomcat.
 CATALINA_OPTS="$CATALINA_OPTS -Xms1g -Xmx2g"
 CATALINA_OPTS="$CATALINA_OPTS -XX:+UseG1GC"
 CATALINA_OPTS="$CATALINA_OPTS -Xlog:gc*:file=$CATALINA_BASE/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M"
@@ -122,151 +122,151 @@ export JAVA_OPTS
 export CATALINA_OPTS
 ~~~
 
-Các giá trị 1g và 2g chỉ là ví dụ để minh họa cách truyền tham số. Hãy chọn heap theo workload, giới hạn RAM thực tế, giới hạn container/cgroup và phần bộ nhớ cần dành cho metaspace, thread stack, direct buffer, native library cùng hệ điều hành. Thư mục log phải tồn tại và tài khoản chạy Tomcat phải có quyền ghi.
+The values `1g` and `2g` are only examples showing argument syntax. Choose heap sizes based on workload, actual RAM limits, container/cgroup limits, and memory headroom needed for metaspace, thread stacks, direct buffers, native libraries, and the OS. The log directory must exist and the Tomcat runtime account must have write permission.
 
-Script shell nạp setenv.sh vào môi trường của tiến trình khởi chạy. Hãy giữ cú pháp tương thích với shell mà catalina.sh sử dụng, cấp quyền đọc phù hợp cho tài khoản dịch vụ và tránh phụ thuộc vào biến chỉ tồn tại trong terminal tương tác của một người dùng.
+The shell script sources `setenv.sh` into the launcher process's environment. Keep syntax compatible with the shell used by `catalina.sh`, grant appropriate read permissions to the service account, and avoid relying on variables defined only in one user's interactive terminal.
 
-### Ví dụ Windows
+### Windows Example
 
-Tạo file setenv.bat tại đường dẫn CATALINA_BASE\bin\setenv.bat:
+Create `setenv.bat` at `CATALINA_BASE\bin\setenv.bat`:
 
 ~~~bat
 @echo off
 
-rem Thuoc tinh dung chung cho cac lenh JVM cua script.
+rem Properties shared across script JVM invocations.
 set "JAVA_OPTS=%JAVA_OPTS% -Dfile.encoding=UTF-8"
 
-rem Tuy chon danh rieng cho JVM chay Tomcat.
+rem Options dedicated to the JVM running Tomcat.
 set "CATALINA_OPTS=%CATALINA_OPTS% -Xms1g -Xmx2g"
 set "CATALINA_OPTS=%CATALINA_OPTS% -XX:+UseG1GC"
 ~~~
 
-Lệnh set với dạng "TEN=gia_tri" giúp tránh đưa khoảng trắng thừa vào cuối giá trị biến. File batch được nạp trong môi trường của script gọi nó; thay đổi này không tự động trở thành biến môi trường vĩnh viễn của Windows.
+Using `set "NAME=value"` prevents trailing whitespace from entering the variable value. The batch file is loaded into the calling script's environment; changes do not automatically become persistent Windows environment variables.
 
-Nếu dùng đường dẫn hoặc giá trị thuộc tính có khoảng trắng, cần kiểm tra cách script batch và Java launcher xử lý quoting. Cách ghép biến dạng chuỗi đơn giản phù hợp với các tùy chọn không chứa khoảng trắng; không nên tự thêm dấu nháy quanh toàn bộ chuỗi JAVA_OPTS hoặc CATALINA_OPTS, vì có thể khiến JVM nhận sai một tham số duy nhất.
+If using paths or property values containing spaces, check how the batch script and Java launcher handle quoting. Simple space-separated concatenation works for options without spaces; do not wrap the entire `JAVA_OPTS` or `CATALINA_OPTS` string in quotes, or the JVM may misinterpret it as a single argument.
 
-## 4. Chọn biến theo loại tham số
+## 4. Choosing a Variable by Parameter Type
 
-Hãy phân loại theo câu hỏi: tùy chọn này cần cho mọi lần JVM do script gọi, hay chỉ cần cho JVM phục vụ Tomcat?
+Classify parameters by asking: is this option needed for every JVM spawned by the scripts, or only for the JVM serving Tomcat?
 
-| Loại tùy chọn | Ví dụ | Vị trí thường dùng | Lý do |
+| Option Type | Example | Typical Location | Rationale |
 |---|---|---|---|
-| Heap của server | -Xms1g -Xmx2g | CATALINA_OPTS | JVM stop không cần heap của server |
-| Garbage collector | -XX:+UseG1GC | CATALINA_OPTS | Tối ưu runtime phục vụ |
-| GC log | -Xlog:gc*:file=... | CATALINA_OPTS | Chỉ cần quan sát JVM server |
-| Thuộc tính dùng chung | -Dfile.encoding=UTF-8 | JAVA_OPTS nếu cả lệnh phụ cũng cần; nếu chỉ server cần thì CATALINA_OPTS | Phạm vi phụ thuộc mục đích sử dụng |
-| Debug server | -agentlib:jdwp=... | CATALINA_OPTS | Chỉ áp dụng cho JVM chạy Tomcat và chỉ bật có kiểm soát |
-| Classpath hoặc main class | -classpath ... / Bootstrap | Do script quản lý | Không phải nội dung nên tự thêm vào hai biến |
+| Server heap | `-Xms1g -Xmx2g` | `CATALINA_OPTS` | `stop` JVM does not need server heap |
+| Garbage collector | `-XX:+UseG1GC` | `CATALINA_OPTS` | Tuning the serving runtime |
+| GC logs | `-Xlog:gc*:file=...` | `CATALINA_OPTS` | Only need to observe the server JVM |
+| Shared property | `-Dfile.encoding=UTF-8` | `JAVA_OPTS` if auxiliary commands also need it; otherwise `CATALINA_OPTS` | Scope depends on actual usage |
+| Server debugging | `-agentlib:jdwp=...` | `CATALINA_OPTS` | Applies only to Tomcat JVM and enabled only under control |
+| Classpath or main class | `-classpath ... / Bootstrap` | Managed by scripts | Not something to manually append to these variables |
 
-Một tùy chọn -D không mặc nhiên phải nằm trong JAVA_OPTS. Ví dụ, -Dapp.profile=production nếu chỉ ứng dụng khi Tomcat đang chạy thì có thể nằm trong CATALINA_OPTS. Ngược lại, nếu một lệnh quản trị JVM của script cũng cần thuộc tính đó, hãy kiểm tra xem lệnh đó có nhận JAVA_OPTS không.
+A `-D` option does not automatically belong in `JAVA_OPTS`. For instance, `-Dapp.profile=production` applies only while Tomcat is serving and can reside in `CATALINA_OPTS`. Conversely, if an administrative JVM command from the script also needs a property, verify whether that command reads `JAVA_OPTS`.
 
-### Vì sao không đặt -Xmx trong JAVA_OPTS?
+### Why Not Put `-Xmx` in `JAVA_OPTS`?
 
-Giả sử Tomcat cần heap tối đa 4 GB:
+Suppose Tomcat needs a maximum heap of 4 GB:
 
 ~~~bash
 JAVA_OPTS="-Xms2g -Xmx4g"
 ~~~
 
-Khi script chạy stop, JVM điều khiển dừng cũng có thể nhận -Xms2g -Xmx4g. JVM ngắn hạn đó không cần vùng heap lớn, nhưng cấu hình có thể làm tăng áp lực bộ nhớ trong lúc Tomcat chính vẫn đang chạy.
+When the script runs `stop`, the shutdown control JVM may also receive `-Xms2g -Xmx4g`. That short-lived JVM does not need a large heap, yet the configuration can increase memory pressure while the main Tomcat server is still running.
 
-Phân chia phù hợp hơn:
+A cleaner split:
 
 ~~~bash
 JAVA_OPTS="-Dfile.encoding=UTF-8"
 CATALINA_OPTS="-Xms2g -Xmx4g"
 ~~~
 
-Nếu file.encoding chỉ cần cho ứng dụng đang chạy, có thể đặt nó trong CATALINA_OPTS thay vì JAVA_OPTS. Ví dụ trên chỉ minh họa một thuộc tính giả định cần chung cho các lệnh Java của script.
+If `file.encoding` is only required by the running application, it can reside in `CATALINA_OPTS` instead of `JAVA_OPTS`. The example above merely illustrates a hypothetical property needed across script Java commands.
 
-## 5. Các tùy chọn JVM thường gặp
+## 5. Common JVM Options
 
-### 5.1. Kích thước heap
+### 5.1. Heap Sizing
 
 ~~~bash
 CATALINA_OPTS="$CATALINA_OPTS -Xms1g -Xmx2g"
 ~~~
 
-- **-Xms:** heap ban đầu JVM yêu cầu.
-- **-Xmx:** giới hạn heap tối đa.
+- **-Xms:** initial heap requested by the JVM.
+- **-Xmx:** maximum heap limit.
 
-Heap không phải toàn bộ bộ nhớ của tiến trình Java. Ngoài heap, Tomcat còn dùng metaspace, thread stack, direct buffer, code cache và native memory. Vì vậy không đặt -Xmx bằng toàn bộ giới hạn RAM của máy hoặc container.
+Heap is not the entirety of a Java process's memory. Beyond heap, Tomcat uses metaspace, thread stacks, direct buffers, code cache, and native memory. Therefore, never set `-Xmx` equal to the entire host or container RAM limit.
 
-Việc đặt -Xms bằng -Xmx có thể phù hợp với một số workload cần heap ổn định, nhưng không phải quy tắc bắt buộc. Hãy dựa trên số liệu sử dụng heap, GC, thời gian khởi động, giới hạn bộ nhớ và khả năng co giãn của môi trường.
+Setting `-Xms` equal to `-Xmx` can suit workloads requiring stable heap allocation, though it is not mandatory. Base the choice on heap utilization metrics, GC behavior, startup time, memory limits, and environment elasticity.
 
-### 5.2. Garbage collector
+### 5.2. Garbage Collector
 
 ~~~bash
 CATALINA_OPTS="$CATALINA_OPTS -XX:+UseG1GC"
 ~~~
 
-G1 GC là lựa chọn mặc định trên nhiều bản JDK server hiện đại, nhưng không nên suy ra rằng mọi phiên bản JDK đều có cùng mặc định hoặc cùng đặc tính. Trước khi ép chọn collector, hãy kiểm tra JDK đang chạy, workload và GC log. Thay đổi collector có thể cải thiện một loại tải nhưng làm xấu latency hoặc throughput ở loại tải khác.
+G1 GC is the default on many modern server JDK builds, yet you should not assume every JDK version shares identical defaults or characteristics. Before forcing a collector, check your running JDK, workload, and GC logs. Switching collectors can improve one workload profile while degrading latency or throughput on another.
 
-### 5.3. GC logging trên JDK hiện đại
+### 5.3. GC Logging on Modern JDKs
 
-Với JDK sử dụng unified logging, ví dụ:
+On JDKs using unified logging, for example:
 
 ~~~bash
 CATALINA_OPTS="$CATALINA_OPTS -Xlog:gc*:file=$CATALINA_BASE/logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M"
 ~~~
 
-Tùy chọn này ghi GC log và xoay vòng theo số lượng/kích thước file. Cú pháp unified logging áp dụng cho các JDK hiện đại; với JDK cũ, cách cấu hình GC log khác. Cần xác minh phiên bản Java trước khi sao chép tùy chọn, đồng thời bảo đảm đường dẫn có thể ghi và có chính sách lưu trữ phù hợp.
+This option writes GC logs and rotates them by file count and size. Unified logging syntax applies to modern JDKs; older JDKs configure GC logging differently. Verify your Java version before copying options, and ensure the target directory is writable with an appropriate retention policy.
 
-### 5.4. Debug từ xa
+### 5.4. Remote Debugging
 
-Một ví dụ cú pháp JDWP:
+An example JDWP syntax:
 
 ~~~bash
 CATALINA_OPTS="$CATALINA_OPTS -agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:5005"
 ~~~
 
-Tùy chọn này minh họa việc gắn debugger vào JVM. Debug port có thể cho phép điều khiển tiến trình và truy cập dữ liệu trong bộ nhớ; không công khai cổng này ra mạng không tin cậy. Chỉ bật khi cần, giới hạn địa chỉ truy cập và tắt sau khi hoàn tất điều tra.
+This illustrates attaching a debugger to the JVM. A debug port can allow process control and access to in-memory data; never expose it on untrusted networks. Enable only when needed, restrict bind addresses, and disable once investigation finishes.
 
-## 6. Cách kiểm tra tùy chọn đã có hiệu lực
+## 6. How to Verify Options Took Effect
 
-Việc file setenv.sh hoặc setenv.bat tồn tại không chứng minh tiến trình Tomcat thực tế đã nhận các tùy chọn. Cần xác định đúng process và kiểm tra command line hoặc trạng thái JVM.
+The mere existence of `setenv.sh` or `setenv.bat` does not prove the live Tomcat process received those options. Identify the exact process and inspect its command line or JVM state.
 
 ### Linux / Unix
 
-Tìm process Tomcat:
+Find the Tomcat process:
 
 ~~~bash
 ps -efww | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ~~~
 
-Nếu đang dùng JDK có jcmd và có quyền attach vào JVM:
+If using a JDK with `jcmd` and permission to attach to the JVM:
 
 ~~~bash
 jcmd <pid> VM.command_line
 jcmd <pid> VM.flags
 ~~~
 
-VM.command_line giúp xem command line JVM; VM.flags cho biết các cờ JVM đang có hiệu lực, bao gồm giá trị heap. Thay <pid> bằng process ID thật. Công cụ attach có thể bị giới hạn bởi tài khoản chạy process, namespace, container hoặc chính sách bảo mật.
+`VM.command_line` displays the JVM command line; `VM.flags` reports active JVM flags including heap values. Replace `<pid>` with the real process ID. Attach tools may be restricted by process owner, namespaces, containers, or security policies.
 
 ### Windows
 
-Có thể lấy command line của process Java bằng PowerShell:
+Retrieve the Java process command line via PowerShell:
 
 ~~~powershell
 Get-CimInstance Win32_Process -Filter "ProcessId = 1234" |
     Select-Object -ExpandProperty CommandLine
 ~~~
 
-Thay 1234 bằng PID của tiến trình Tomcat. Nếu JDK và quyền truy cập cho phép, có thể dùng jcmd <pid> VM.command_line và jcmd <pid> VM.flags tương tự Linux.
+Replace `1234` with the Tomcat process PID. If JDK tools and permissions allow, `jcmd <pid> VM.command_line` and `jcmd <pid> VM.flags` work similarly to Linux.
 
-Không chia sẻ nguyên command line hoặc toàn bộ system properties nếu chúng có thể chứa secret, token hay thông tin kết nối. Một số thuộc tính ứng dụng nhạy cảm có thể xuất hiện trong tham số -D.
+Do not share raw command lines or full system properties publicly if they might contain secrets, tokens, or connection details. Sensitive application properties sometimes appear inside `-D` arguments.
 
-### Kiểm tra theo từng lệnh
+### Checking per Command
 
-Nếu nghi ngờ stop nhận nhầm heap options, hãy quan sát cả tiến trình Tomcat và JVM ngắn hạn trong lúc dừng. Nếu dùng systemd hoặc service wrapper, hãy kiểm tra command line của tiến trình thật và cấu hình service thay vì chỉ đọc biến trong terminal.
+If you suspect `stop` is receiving heap options, observe both the Tomcat process and the short-lived shutdown JVM during shutdown. When using systemd or a service wrapper, inspect the real process command line and service config instead of merely checking variables in a terminal.
 
-## 7. Khi chạy Tomcat như một service
+## 7. When Running Tomcat as a Service
 
-Không phải mọi cách triển khai đều khởi chạy Tomcat qua catalina.sh hoặc catalina.bat. Điều này rất quan trọng khi cấu hình JVM options.
+Not every deployment launches Tomcat via `catalina.sh` or `catalina.bat`. This matters greatly when configuring JVM options.
 
-### systemd trên Linux
+### systemd on Linux
 
-Một service có thể gọi trực tiếp catalina.sh run, ví dụ:
+A service may invoke `catalina.sh run` directly, for example:
 
 ~~~ini
 [Service]
@@ -279,55 +279,55 @@ ExecStart=/opt/tomcat/bin/catalina.sh run
 Restart=on-failure
 ~~~
 
-Với cách gọi script này, setenv.sh có thể được nạp theo cơ chế của catalina.sh. Nếu service dùng EnvironmentFile, các biến có thể được đặt ở file môi trường rồi truyền vào script. Cần xem unit thực tế, drop-in override và quyền truy cập file của user dịch vụ.
+With this script invocation, `setenv.sh` can be sourced per `catalina.sh` mechanics. If the service uses `EnvironmentFile`, variables can reside in an environment file passed into the script. Inspect the actual unit, drop-in overrides, and service user's file permissions.
 
-Một unit khác có thể gọi java trực tiếp, dùng script đóng gói của Linux distribution hoặc một wrapper riêng. Khi đó JAVA_OPTS/CATALINA_OPTS chỉ có tác dụng nếu launcher đó chủ động đọc và ghép chúng. Không được giả định rằng JVM tự hiểu hai biến này.
+Another unit might invoke `java` directly, use a Linux distribution's packaged script, or use a custom wrapper. In those cases, `JAVA_OPTS`/`CATALINA_OPTS` take effect only if that launcher explicitly reads and passes them. Never assume the JVM understands these two variables natively.
 
 ### Windows Service
 
-Tomcat trên Windows có thể chạy thông qua service wrapper như Apache Commons Daemon (procrun). Trong trường hợp này, các JVM options có thể được lưu trong cấu hình của Windows service thay vì lấy từ setenv.bat của catalina.bat.
+Tomcat on Windows may run through a service wrapper such as Apache Commons Daemon (`procrun`). In this setup, JVM options are typically stored in the Windows service's configuration rather than read from `catalina.bat`'s `setenv.bat`.
 
-Hãy xác minh cách service được cài đặt và cấu hình: service executable, wrapper, đường dẫn JVM, Java options và tham số khởi chạy. Nếu service được quản lý bằng công cụ cấu hình của wrapper, hãy cập nhật options ở đúng nơi mà wrapper sử dụng. Việc chạy catalina.bat run trong terminal có thể nhận cấu hình khác với service đang chạy.
+Verify how the service was installed and configured: service executable, wrapper, JVM path, Java options, and startup parameters. When the service is managed via wrapper configuration tools, update options where the wrapper reads them. Running `catalina.bat run` in a terminal may pick up different settings than the active service.
 
-### Container và orchestration
+### Containers and Orchestration
 
-Trong Docker hoặc Kubernetes, entrypoint có thể gọi catalina.sh run, vì vậy setenv.sh có thể được sử dụng. Một image khác có thể dùng script riêng hoặc đặt JVM options qua biến môi trường theo quy ước của image. Hãy đọc entrypoint/CMD và tài liệu của image đang triển khai.
+In Docker or Kubernetes, an entrypoint might call `catalina.sh run`, allowing `setenv.sh` to be used. Other images might run custom scripts or configure JVM options via image-specific environment variables. Read the entrypoint/`CMD` and image documentation for your deployment.
 
-Không nên cấu hình heap chỉ dựa trên tổng RAM của node. Cần tính đến memory limit của container, native memory, sidecar và các tiến trình khác. Nếu JVM chạy trong container, xác minh JDK có nhận biết cgroup memory limit và các cờ container support tương ứng.
+Do not size heap solely from node RAM. Account for container memory limits, native memory, sidecars, and co-located processes. When running JVMs in containers, verify the JDK honors cgroup memory limits and corresponding container support flags.
 
-## 8. Những lỗi cấu hình thường gặp
+## 8. Common Configuration Mistakes
 
-**Đặt heap trong JAVA_OPTS.** JVM chạy lệnh stop cũng có thể nhận heap đó, làm tăng áp lực bộ nhớ không cần thiết. Chuyển các cờ runtime server sang CATALINA_OPTS.
+**Putting heap in `JAVA_OPTS`.** The `stop` JVM may also allocate that heap, creating unnecessary memory pressure. Move server runtime flags to `CATALINA_OPTS`.
 
-**Sửa nhầm file setenv.** Instance có CATALINA_BASE riêng thường ưu tiên CATALINA_BASE/bin/setenv. Sửa file dưới CATALINA_HOME/bin có thể không ảnh hưởng instance đang chạy.
+**Editing the wrong `setenv` file.** An instance with a separate `CATALINA_BASE` typically prioritizes `CATALINA_BASE/bin/setenv`. Editing under `CATALINA_HOME/bin` may leave the active instance unaffected.
 
-**Cho rằng biến môi trường tự động áp dụng cho JVM.** JAVA_OPTS và CATALINA_OPTS chỉ có tác dụng khi launcher đọc chúng. Chạy Java trực tiếp không tự động sử dụng hai biến này.
+**Assuming environment variables automatically apply to the JVM.** `JAVA_OPTS` and `CATALINA_OPTS` work only when the launcher reads them. Invoking `java` directly ignores these variables.
 
-**Chạy terminal thành công nhưng service không nhận cấu hình.** Terminal có thể có biến môi trường, user, working directory và Java khác với service manager. Kiểm tra launcher và môi trường của service.
+**Terminal works but service ignores configuration.** Terminals may have different environment variables, users, working directories, and Java installations than the service manager. Inspect the service's actual launcher and environment.
 
-**Ghi đè toàn bộ giá trị đã có.** Một script hoặc môi trường có thể đã thiết lập options cần thiết. Khi bổ sung, cân nhắc nối thêm vào biến hiện tại thay vì thay thế toàn bộ.
+**Overwriting existing values.** Upstream scripts or environments may already define needed options. When appending, consider extending the existing variable rather than overwriting it wholesale.
 
-**Định nghĩa cùng một option nhiều lần.** Nhiều giá trị -Xmx, GC collector hoặc -D trùng lặp khiến cấu hình khó hiểu và phụ thuộc thứ tự. Duy trì một nguồn cấu hình rõ ràng và loại bỏ option cũ.
+**Defining the same option multiple times.** Duplicate `-Xmx`, GC collector, or `-D` entries create ambiguity and order dependence. Maintain one clear configuration source and remove stale flags.
 
-**Quoting sai.** Các script thường truyền biến dưới dạng danh sách tham số được tách theo khoảng trắng. Một giá trị chứa dấu cách có thể bị tách thành nhiều argument nếu không được xử lý đúng. Ưu tiên giá trị không có khoảng trắng hoặc kiểm thử quoting theo đúng shell và phiên bản script.
+**Improper quoting.** Scripts typically expand variables as whitespace-delimited argument lists. Values containing spaces can split into multiple arguments if mishandled. Prefer space-free values or test quoting against the exact shell and script version.
 
-**Dùng option không tương thích JDK.** Ví dụ unified GC logging chỉ có trên JDK hiện đại; một số cờ JVM cũ đã bị loại bỏ hoặc thay đổi. Kiểm tra java -version và xác nhận option trên đúng runtime trước khi áp dụng production.
+**Using JDK-incompatible options.** For example, unified GC logging exists only on modern JDKs; older JVM flags have been removed or changed. Verify `java -version` and validate flags against the exact runtime before production rollout.
 
-**Đặt secret trong -D.** JVM command line có thể được nhìn thấy bởi tài khoản hoặc công cụ quản trị có quyền phù hợp. Không dùng JAVA_OPTS hay CATALINA_OPTS làm kho lưu mật khẩu hoặc token.
+**Storing secrets in `-D` flags.** JVM command lines can be inspected by users or tools with sufficient privileges. Never use `JAVA_OPTS` or `CATALINA_OPTS` as storage for passwords or tokens.
 
-## 9. Quy trình cấu hình an toàn
+## 9. Safe Configuration Workflow
 
-1. Xác định phiên bản Tomcat, JDK, CATALINA_HOME, CATALINA_BASE và lệnh khởi chạy thật.
-2. Xác định option cần cho mọi lệnh JVM hay chỉ cho JVM phục vụ Tomcat.
-3. Đặt tùy chọn chung vào JAVA_OPTS; đặt heap, GC và cờ runtime server vào CATALINA_OPTS.
-4. Với script chuẩn, dùng đúng file setenv.sh hoặc setenv.bat theo instance.
-5. Nếu chạy qua systemd, Windows Service hoặc container entrypoint, xác minh launcher có đọc file/biến đó không.
-6. Kiểm tra cú pháp shell/batch, quyền đọc file, quyền ghi log và tương thích với JDK.
-7. Khởi chạy trong môi trường kiểm thử hoặc theo quy trình rollout phù hợp.
-8. Dùng jcmd, command line hoặc công cụ service để xác nhận JVM thật đã nhận option.
-9. Kiểm tra log khởi động, heap, GC và khả năng dừng Tomcat bình thường.
-10. Ghi lại nguồn cấu hình và người chịu trách nhiệm để lần vận hành sau không tạo option trùng lặp.
+1. Identify Tomcat version, JDK, `CATALINA_HOME`, `CATALINA_BASE`, and actual launch command.
+2. Decide whether an option belongs to all script JVM commands or only the Tomcat server JVM.
+3. Put shared options in `JAVA_OPTS`; put heap, GC, and server runtime flags in `CATALINA_OPTS`.
+4. With standard scripts, use the instance-appropriate `setenv.sh` or `setenv.bat`.
+5. When running under systemd, Windows Service, or container entrypoints, confirm the launcher reads that file/variable.
+6. Check shell/batch syntax, file read permissions, log write permissions, and JDK compatibility.
+7. Launch in a test environment or via approved rollout procedures.
+8. Use `jcmd`, process command line inspection, or service tools to verify the real JVM received the options.
+9. Check startup logs, heap, GC, and normal Tomcat shutdown behavior.
+10. Document the config source and owner so future changes do not introduce duplicate options.
 
-## Kết luận
+## Conclusion
 
-JAVA_OPTS và CATALINA_OPTS đều truyền tham số JVM qua script khởi động Tomcat, nhưng khác nhau ở phạm vi sử dụng. JAVA_OPTS dành cho các lần gọi JVM của script nói chung, trong khi CATALINA_OPTS dành cho JVM chạy Tomcat ở chế độ start hoặc run. Vì lệnh stop có thể dùng một JVM riêng, heap và GC của server thường nên đặt trong CATALINA_OPTS. Hãy cấu hình qua setenv.sh/setenv.bat đúng CATALINA_BASE, xác minh service thực sự dùng launcher đó và kiểm tra command line của JVM đang chạy trước khi kết luận cấu hình đã có hiệu lực.
+Both `JAVA_OPTS` and `CATALINA_OPTS` pass JVM arguments through Tomcat startup scripts, but their scopes differ. `JAVA_OPTS` covers general JVM invocations made by scripts, whereas `CATALINA_OPTS` targets the Tomcat JVM in `start` or `run` mode. Because `stop` may launch a separate JVM, server heap and GC flags should normally reside in `CATALINA_OPTS`. Configure them via `setenv.sh`/`setenv.bat` in the right `CATALINA_BASE`, confirm the service actually uses that launcher, and inspect the running JVM's command line before concluding settings are active.

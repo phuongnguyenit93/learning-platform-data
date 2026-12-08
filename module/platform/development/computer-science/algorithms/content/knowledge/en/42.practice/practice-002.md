@@ -1,220 +1,220 @@
-# Từ vét cạn đến tiền xử lý, tham lam hoặc quy hoạch động
+# From Brute Force to Preprocessing, Greedy, or Dynamic Programming
 
-Vét cạn (*brute force*) thường là cách giải đầu tiên dễ nghĩ ra: liệt kê các khả năng, kiểm tra điều kiện và chọn kết quả tốt nhất. Nó có ưu điểm là bám sát định nghĩa bài toán, dễ kiểm tra và có thể dùng làm **oracle** cho dữ liệu nhỏ. Nhưng khi số khả năng tăng theo \(2^n\), \(n!\), hoặc mỗi truy vấn lại quét toàn bộ dữ liệu, cách làm đó có thể vượt giới hạn thời gian.
+Brute force is usually the easiest first solution to think of: enumerate all possibilities, check the conditions, and pick the best result. Its advantages are staying close to the problem definition, being easy to verify, and serving as an **oracle** for small data. However, when the number of possibilities grows as \(2^n\), \(n!\), or each query rescans the entire dataset, that approach can exceed the time limit.
 
-Để tối ưu, trước tiên phải tìm xem chương trình đang **làm lại công việc nào**, dữ liệu có cấu trúc gì, và yêu cầu tối ưu có tính chất nào. Ba hướng quan trọng:
+To optimize, you must first find **what work the program is repeating**, what structure the data has, and what properties the optimization requirement satisfies. Three key directions:
 
-- **Tiền xử lý** (*preprocessing*): tính trước thông tin được dùng lại nhiều lần, ví dụ prefix sum, bảng tần suất, dữ liệu đã sắp xếp, chỉ mục hoặc coordinate compression.
-- **Tham lam** (*greedy*): chọn một phương án cục bộ ở mỗi bước khi có thể chứng minh rằng lựa chọn đó nằm trong ít nhất một lời giải tối ưu.
-- **Quy hoạch động** (*dynamic programming, DP*): mô tả các trạng thái con, tận dụng bài toán con chồng lặp và xây đáp án bằng một recurrence chính xác.
+- **Preprocessing**: precompute information reused across many queries, such as prefix sums, frequency tables, sorted data, indexes, or coordinate compression.
+- **Greedy**: make a local choice at each step when you can prove that the choice belongs to at least one optimal solution.
+- **Dynamic programming (DP)**: define subproblem states, exploit overlapping subproblems, and build the answer via an exact recurrence.
 
-Ba hướng này khai thác những cấu trúc khác nhau. Tiền xử lý giảm chi phí truy vấn lặp lại; greedy loại bỏ các lựa chọn không cần thiết nhờ một quy tắc có chứng minh; DP lưu kết quả các trạng thái con để tránh tính lại. Có bài toán kết hợp nhiều hướng, chẳng hạn sort rồi greedy, hoặc sort và binary search rồi DP.
+These three directions exploit different structures. Preprocessing reduces repeated query cost; greedy eliminates unnecessary choices through a proven rule; DP caches subproblem results to avoid recomputation. Some problems combine multiple directions, such as sorting then greedy, or sorting and binary search then DP.
 
-Bài học thuộc nhóm **Thực hành tổng hợp**. Ta dùng ba ví dụ xuyên suốt:
+This lesson belongs to the **Integrated Practice** group. We use three running examples:
 
-1. **Prefix sum** tăng tốc nhiều truy vấn tổng đoạn.
-2. **Interval scheduling** chọn số lượng khoảng không giao nhau lớn nhất bằng greedy.
-3. **0/1 knapsack** tối đa hóa giá trị trong giới hạn sức chứa bằng DP.
+1. **Prefix sum** to speed up many range sum queries.
+2. **Interval scheduling** to select the maximum number of non-overlapping intervals with greedy.
+3. **0/1 knapsack** to maximize value within a capacity limit using DP.
 
-Cuối bài có chương trình Java 17+ hoàn chỉnh, cài cả ba cách và đối chiếu với các oracle vét cạn/ngây thơ trên input nhỏ. Mục tiêu là biết **khi nào có thể tối ưu, cần chứng minh điều gì và kiểm thử ra sao**.
+At the end of the lesson is a complete Java 17+ program implementing all three approaches and comparing them against brute-force/naive oracles on small inputs. The goal is to know **when optimization is possible, what must be proved, and how to test**.
 
-## 1. Phát biểu đúng bài toán trước khi tối ưu
+## 1. State the Problem Correctly Before Optimizing
 
-Hãy xác định rõ:
+Clearly identify:
 
-- **Input:** dữ liệu gì và kích thước lớn nhất?
-- **Output:** một giá trị, một tập phần tử, một thứ tự hay một lời giải cụ thể?
-- **Ràng buộc:** có số âm, phần tử trùng, dữ liệu thay đổi, trọng số hay giới hạn sức chứa?
-- **Mục tiêu:** tìm một lời giải hợp lệ hay phải tối ưu số lượng/tổng giá trị/chi phí?
-- **Quy ước:** đoạn đóng hay nửa mở, hai khoảng chạm biên có tương thích không, một món được dùng một hay nhiều lần?
-- **Ngân sách:** thời gian, RAM, độ lớn số học và độ sâu stack.
+- **Input:** what data and what maximum size?
+- **Output:** a single value, a subset of elements, an ordering, or a concrete solution?
+- **Constraints:** are there negative numbers, duplicate elements, mutable data, weights, or capacity limits?
+- **Objective:** find any valid solution or optimize count / total value / cost?
+- **Conventions:** closed or half-open intervals, whether touching intervals are compatible, whether an item can be used once or multiple times?
+- **Budget:** time, RAM, numeric magnitude, and stack depth.
 
-Một thay đổi nhỏ trong đề có thể làm thay đổi thuật toán phù hợp:
+A small change in the problem statement can change the appropriate algorithm:
 
-- Chọn **nhiều nhất số khoảng không giao nhau** khác với tối đa **tổng trọng số của khoảng**.
-- Balo 0/1 (mỗi món lấy tối đa một lần) khác với balo không giới hạn.
-- Prefix sum phù hợp với mảng tĩnh; cập nhật điểm liên tục có thể cần Fenwick Tree.
-- BFS tìm đường ít cạnh nhất khác với Dijkstra tìm đường có tổng trọng số nhỏ nhất.
+- Selecting the **maximum number of non-overlapping intervals** differs from maximizing the **total weight of intervals**.
+- 0/1 knapsack (each item taken at most once) differs from unbounded knapsack.
+- Prefix sums fit static arrays; interleaved point updates may need a Fenwick Tree.
+- BFS finds a path with the fewest edges, unlike Dijkstra which finds a path with minimum total weight.
 
-Một thuật toán nhanh cho bài toán được hiểu sai vẫn là lời giải sai. Vì vậy cần viết rõ hợp đồng và điều kiện biên trước khi tối ưu.
+A fast algorithm for a misunderstood problem is still a wrong solution. Therefore, write down the contract and boundary conditions clearly before optimizing.
 
-## 2. Vét cạn là baseline và oracle
+## 2. Brute Force as Baseline and Oracle
 
-Vét cạn liệt kê các phương án theo định nghĩa, kiểm tra từng phương án và chọn kết quả phù hợp.
+Brute force enumerates candidates directly from the definition, checks each candidate, and picks the matching result.
 
-| Bài toán | Vét cạn | Chi phí điển hình |
+| Problem | Brute force | Typical cost |
 |---|---|---:|
-| Tìm cặp có tổng X | Xét mọi cặp i<j | O(n²) |
-| Tìm bộ ba có tổng X | Xét mọi bộ ba | O(n³) |
-| Chọn tập con tối ưu | Thử mọi bitmask | O(2ⁿ) |
-| Thử mọi thứ tự | Liệt kê hoán vị | O(n!) |
-| Chọn tập khoảng không giao | Thử mọi tập con | O(2ⁿ) hoặc hơn nếu kiểm chậm |
-| q truy vấn tổng đoạn | Quét từng phần tử mỗi lần | O(qn) |
+| Find pair with sum X | Check all pairs i<j | O(n²) |
+| Find triple with sum X | Check all triples | O(n³) |
+| Choose optimal subset | Try every bitmask | O(2ⁿ) |
+| Try every ordering | Enumerate permutations | O(n!) |
+| Select non-overlapping intervals | Try every subset | O(2ⁿ) or more if checking is slow |
+| q range sum queries | Scan elements each time | O(qn) |
 
-Brute force hữu ích vì nó dễ xây dựng, bám sát đề và thường dễ chứng minh. Nó cũng là một **oracle độc lập** để kiểm tra thuật toán nhanh trên dữ liệu nhỏ.
+Brute force is valuable because it is easy to build, follows the problem statement closely, and is usually easy to prove. It also serves as an **independent oracle** for verifying fast algorithms on small data.
 
-Không cần bỏ brute force trong mọi trường hợp. Với n nhỏ, lời giải vét cạn có thể đủ nhanh và ít lỗi hơn. Ngưỡng phù hợp tùy số test, chi phí mỗi nhánh, ngôn ngữ và giới hạn thời gian; không có một con số chung cho mọi bài.
+Brute force does not need to be discarded in all cases. For small n, a brute-force solution may be fast enough and less bug-prone. The suitable threshold depends on test count, per-branch cost, language, and time limit; there is no single cutoff for every problem.
 
-Phân biệt hai vai trò:
+Distinguish two roles:
 
-- **Brute force production:** chạy trên input thật; có thể quá chậm.
-- **Brute force oracle:** chạy trên input nhỏ, có kiểm soát để đối chiếu lời giải tối ưu.
+- **Production brute force:** runs on real inputs; may be too slow.
+- **Oracle brute force:** runs on small, controlled inputs to cross-check optimized solutions.
 
-## 3. Đọc độ phức tạp để tìm nút thắt
+## 3. Reading Complexity to Find Bottlenecks
 
-Nếu q truy vấn, mỗi truy vấn quét n phần tử thì tổng thời gian có bậc:
+If there are q queries and each query scans n elements, total time is on the order of:
 
 \[
 O(qn).
 \]
 
-Nếu q và n đều lớn, cần tìm thông tin dùng lại. Nhưng nếu q=1, xây một cấu trúc tiền xử lý O(n) có thể không đem lại lợi ích.
+If both q and n are large, look for reusable information. But if q=1, building an O(n) preprocessing structure may bring no benefit.
 
-Một số dấu hiệu:
+Some indicators:
 
-- Hai vòng lặp lồng nhau: thường O(n²).
-- Ba vòng lặp: thường O(n³).
-- Thử mọi tập con: O(2ⁿ).
-- Thử mọi hoán vị: O(n!).
-- Sort rồi quét: thường O(n log n).
-- Một vòng lặp nhưng mỗi bước quét phần còn lại: vẫn có thể O(n²).
-- DP có n trạng thái, mỗi trạng thái thử C lựa chọn: thường O(nC).
+- Two nested loops: often O(n²).
+- Three nested loops: often O(n³).
+- Trying all subsets: O(2ⁿ).
+- Trying all permutations: O(n!).
+- Sort then scan: often O(n log n).
+- One loop where each step scans the rest: still can be O(n²).
+- DP with n states, trying C choices per state: often O(nC).
 
-| Dạng input | Hướng thường cân nhắc |
+| Input pattern | Direction to consider |
 |---|---|
-| n rất nhỏ | Brute force, bitmask, backtracking |
-| Nhiều truy vấn trên dữ liệu tĩnh | Preprocessing/index |
-| Cần chọn theo thứ tự có cấu trúc | Sort + greedy/sweep |
-| Có state con lặp lại | DP hoặc memoization |
-| Miền giá trị nhỏ | Frequency/counting/bitset |
-| Miền lớn nhưng ít giá trị phân biệt | Hashing/coordinate compression |
+| Very small n | Brute force, bitmask, backtracking |
+| Many queries on static data | Preprocessing/index |
+| Need structured selection order | Sort + greedy/sweep |
+| Repeated subproblem states | DP or memoization |
+| Small value domain | Frequency/counting/bitset |
+| Large domain, few distinct values | Hashing/coordinate compression |
 
-Bảng chỉ gợi ý. Hãy tính tổng số phép toán, bộ nhớ và các hằng số đáng kể thay vì suy luận từ n đơn lẻ.
+This table is only a guide. Count total operations, memory, and significant constants rather than reasoning from n alone.
 
-## 4. Quy trình chuyển từ brute force sang lời giải tốt hơn
+## 4. Process for Moving from Brute Force to a Better Solution
 
-**Bước 1 — viết baseline đúng.** Cài hoặc mô tả cách vét cạn để làm rõ điều kiện hợp lệ và đáp án.
+**Step 1 — Write a correct baseline.** Implement or describe brute force to clarify validity conditions and expected answers.
 
-**Bước 2 — tìm phần lặp.** Một truy vấn có quét lại cùng dữ liệu không? Nhiều lời gọi có giải cùng một state không? Nhiều phương án có thể bị loại bằng một lập luận chung không?
+**Step 2 — Find repeated work.** Does a query rescan the same data? Do multiple calls solve the same state? Can many candidates be ruled out by a general argument?
 
-**Bước 3 — nhận diện cấu trúc.**
+**Step 3 — Identify structure.**
 
-- Dữ liệu tĩnh, nhiều truy vấn → preprocessing.
-- Có quy tắc chọn cục bộ và chứng minh được → greedy.
-- Có overlapping subproblems và recurrence → DP.
-- Nếu không phù hợp, cân nhắc cấu trúc dữ liệu, divide and conquer, graph algorithm, branch and bound hoặc hướng khác.
+- Static data, many queries → preprocessing.
+- Local choice rule with proof → greedy.
+- Overlapping subproblems and recurrence → DP.
+- If none fit, consider data structures, divide and conquer, graph algorithms, branch and bound, or another approach.
 
-**Bước 4 — chứng minh.** Nêu rõ vì sao bảng tiền xử lý đủ thông tin, vì sao greedy không mất tối ưu, hoặc vì sao recurrence DP bao phủ mọi lựa chọn.
+**Step 4 — Prove.** State why the preprocessed table holds enough info, why greedy never loses optimality, or why the DP recurrence covers all choices.
 
-**Bước 5 — phân tích thời gian và bộ nhớ.** Tính cả sort, xây bảng, số trạng thái, số truy vấn, truy vết và overflow.
+**Step 5 — Analyze time and memory.** Include sorting, table construction, number of states, queries, reconstruction, and overflow.
 
-**Bước 6 — differential testing.** Sinh input nhỏ, chạy cả brute force và lời giải nhanh, so kết quả.
+**Step 6 — Differential testing.** Generate small inputs, run both brute force and the fast solution, and compare results.
 
-**Bước 7 — đo trên dữ liệu đại diện.** Chỉ sau khi đúng mới benchmark để biết có cần tối ưu thêm không.
+**Step 7 — Measure on representative data.** Only after correctness is established should you benchmark to see whether further optimization is needed.
 
-## 5. Hướng thứ nhất: tiền xử lý
+## 5. First Direction: Preprocessing
 
-Tiền xử lý phù hợp khi một tập dữ liệu tương đối ổn định được dùng trong nhiều truy vấn. Thay vì tính lại từ đầu, ta xây một cấu trúc bổ trợ một lần.
+Preprocessing fits when a relatively stable dataset is queried many times. Instead of recomputing from scratch, we build an auxiliary structure once.
 
-Ví dụ:
+Examples:
 
-- Prefix sum cho tổng đoạn.
-- Prefix frequency cho số lần xuất hiện.
-- Sort một bản sao để binary search.
-- Hash map cho tra cứu theo khóa.
-- Coordinate compression cho miền giá trị lớn nhưng số giá trị phân biệt ít.
-- Sparse table cho min/max trên mảng tĩnh.
-- Sweep line để gom nhiều truy vấn vào một lần quét.
+- Prefix sums for range sums.
+- Prefix frequencies for occurrence counts.
+- Sorting a copy for binary search.
+- Hash map for key lookups.
+- Coordinate compression for large domains with few distinct values.
+- Sparse table for min/max on static arrays.
+- Sweep line to batch multiple queries into one scan.
 
-### 5.1. Prefix sum
+### 5.1. Prefix Sum
 
-Cho mảng:
+Given array:
 
 \[
 a[0],a[1],\ldots,a[n-1].
 \]
 
-Định nghĩa:
+Define:
 
 \[
 prefix[0]=0,\qquad
 prefix[i+1]=prefix[i]+a[i].
 \]
 
-Tổng đoạn đóng [l,r]:
+Sum of closed range [l,r]:
 
 \[
 \boxed{\sum_{i=l}^{r}a[i]=prefix[r+1]-prefix[l]}
 \]
 
-với \(0\le l\le r<n\).
+with \(0\le l\le r<n\).
 
-Ví dụ:
+Example:
 
 ~~~text
 a      = [4, -2, 7, 1, 3]
 prefix = [0,  4, 2, 9,10,13]
 ~~~
 
-Tổng đoạn [1,3]:
+Sum of range [1,3]:
 
 \[
 prefix[4]-prefix[1]=10-4=\boxed{6}.
 \]
 
-Tổng toàn mảng là prefix[5]−prefix[0]=13.
+The sum of the whole array is prefix[5]−prefix[0]=13.
 
-Brute force tính một đoạn O(n); prefix sum trả lời O(1) sau O(n) tiền xử lý. Với q truy vấn:
+Brute force computes one range in O(n); prefix sum answers in O(1) after O(n) preprocessing. With q queries:
 
-| Cách làm | Tổng thời gian |
+| Approach | Total time |
 |---|---:|
-| Quét mỗi đoạn | O(qn) |
-| Xây prefix rồi truy vấn | O(n+q) |
+| Scan each range | O(qn) |
+| Build prefix then query | O(n+q) |
 
-Nếu mảng thay đổi, prefix cũ không còn đúng. Cập nhật một phần tử có thể làm nhiều prefix phía sau thay đổi; khi cần cập nhật xen truy vấn, cân nhắc Fenwick Tree hoặc segment tree.
+If the array changes, old prefixes become stale. Updating one element can affect many later prefixes; when updates interleave with queries, consider a Fenwick Tree or segment tree.
 
-### 5.2. Prefix frequency
+### 5.2. Prefix Frequency
 
-Nếu cần hỏi “đoạn [l,r] có bao nhiêu phần tử bằng x?”, với x cố định có thể xây:
+If you need to ask "how many elements equal x in range [l,r]?", for a fixed x you can build:
 
 \[
 count_x[i+1]=count_x[i]+[a[i]=x].
 \]
 
-Trả lời:
+Answer:
 
 \[
 count_x[r+1]-count_x[l].
 \]
 
-Nếu x có rất nhiều giá trị khác nhau và miền lớn, không nên tạo bảng cho mọi x một cách máy móc; có thể dùng map lưu vị trí hoặc cấu trúc phù hợp.
+If there are many different values of x over a large domain, do not mechanically build a table for every x; use a map storing positions or an appropriate structure.
 
-### 5.3. Sort và binary search
+### 5.3. Sort and Binary Search
 
-Nếu có nhiều truy vấn “x có xuất hiện không?”:
+If there are many "does x appear?" queries:
 
-- Quét mỗi lần: O(qn).
-- Sort một bản sao: O(n log n).
-- Mỗi truy vấn binary search: O(log n).
+- Scan each time: O(qn).
+- Sort a copy: O(n log n).
+- Binary search per query: O(log n).
 
-Tổng:
+Total:
 
 \[
 O(n\log n+q\log n).
 \]
 
-Nếu chỉ có một truy vấn, sort có thể đắt hơn quét. Hãy tính số lần dùng lại để đánh giá preprocessing có được khấu hao hay không.
+If there is only one query, sorting can be more expensive than scanning. Count the number of reuses to evaluate whether preprocessing amortizes.
 
-### 5.4. Coordinate compression
+### 5.4. Coordinate Compression
 
-Khi giá trị rất lớn hoặc âm nhưng chỉ có k giá trị phân biệt:
+When values are very large or negative but there are only k distinct values:
 
-1. Lấy bản sao các giá trị.
+1. Take a copy of the values.
 2. Sort.
-3. Loại trùng.
-4. Gán mỗi giá trị một rank từ 0 đến k−1.
+3. Deduplicate.
+4. Assign each value a rank from 0 to k−1.
 
-Ví dụ:
+Example:
 
 ~~~text
 values = [1000000000, -7, 1000000000, 42]
@@ -222,17 +222,17 @@ unique = [-7, 42, 1000000000]
 rank   = [2, 0, 2, 1]
 ~~~
 
-Compression giữ thứ tự tương đối:
+Compression preserves relative order:
 
 \[
 x<y\iff rank(x)<rank(y).
 \]
 
-Nhưng rank **không giữ khoảng cách số học**. Không được thay giá trị bằng rank trong công thức cần tổng, hiệu hoặc khoảng cách thực.
+However, rank **does not preserve arithmetic distances**. Never replace values with ranks in formulas requiring sums, differences, or actual distances.
 
-## 6. Khi nào preprocessing đáng giá?
+## 6. When Is Preprocessing Worth It?
 
-Nếu q truy vấn brute force O(n), còn tiền xử lý tốn O(P) và mỗi truy vấn sau đó O(log n):
+If q brute-force queries cost O(n) each, while preprocessing takes O(P) and each subsequent query takes O(log n):
 
 \[
 T_{\text{naive}}=O(qn)
@@ -242,180 +242,180 @@ T_{\text{naive}}=O(qn)
 T_{\text{prepared}}=O(P+q\log n).
 \]
 
-Tiền xử lý thường có lợi khi q đủ lớn và chi phí xây hợp lý. Cần hỏi:
+Preprocessing is usually worthwhile when q is sufficiently large and construction cost is reasonable. Ask:
 
-- Dữ liệu có thay đổi giữa các truy vấn không?
-- Bảng bổ trợ tốn bao nhiêu RAM?
-- Các truy vấn có thực sự dùng được bảng đó?
-- Có thể xử lý offline bằng sort/sweep không?
-- Có cần trả lời ngay khi nhận truy vấn hay được phép biết trước tất cả?
+- Does the data change between queries?
+- How much RAM does the auxiliary table consume?
+- Can the queries actually use that table?
+- Can queries be processed offline via sort/sweep?
+- Must queries be answered immediately upon arrival, or can all queries be read upfront?
 
-**Online** nghĩa là trả lời khi truy vấn đến, chưa biết truy vấn tương lai. **Offline** cho phép đọc toàn bộ truy vấn, sắp xếp và xử lý theo thứ tự thuận lợi rồi khôi phục thứ tự kết quả. Một thuật toán offline nhanh không phù hợp nếu ứng dụng cần phản hồi tức thời.
+**Online** means answering as each query arrives without knowing future queries. **Offline** allows reading all queries, sorting and processing them in a convenient order, and then restoring output order. A fast offline algorithm is unsuitable if an application needs immediate responses.
 
-## 7. Hướng thứ hai: tham lam (greedy)
+## 7. Second Direction: Greedy
 
-Greedy xây lời giải từng bước. Mỗi bước chọn một phương án theo quy tắc cục bộ, rồi tiếp tục với phần còn lại.
+Greedy builds a solution step by step. Each step picks an option according to a local rule and continues with what remains.
 
-Các quy tắc có thể là chọn khoảng kết thúc sớm nhất, cạnh nhẹ nhất theo một invariant, hoặc lựa chọn nhỏ nhất còn giữ được điều kiện tối ưu. **Greedy không đồng nghĩa với “chọn cái trông có vẻ tốt nhất”.** Phải chứng minh lựa chọn ấy luôn có thể xuất hiện trong ít nhất một lời giải tối ưu.
+Rules may include picking the earliest-finishing interval, the lightest edge satisfying an invariant, or the smallest choice that preserves optimality. **Greedy does not mean "pick whatever looks best".** You must prove that the choice can always appear in at least one optimal solution.
 
-Hai tính chất thường cần:
+Two properties are usually needed:
 
-1. **Greedy-choice property:** tồn tại một lời giải tối ưu chứa lựa chọn greedy.
-2. **Optimal substructure:** sau khi cố định lựa chọn, phần còn lại là bài toán con cùng dạng.
+1. **Greedy-choice property:** there exists an optimal solution containing the greedy choice.
+2. **Optimal substructure:** after fixing that choice, what remains is a subproblem of the same form.
 
-Có optimal substructure chưa chắc greedy được; có thể vẫn phải cân nhắc nhiều lựa chọn bằng DP.
+Having optimal substructure alone does not guarantee greedy works; you may still need to evaluate multiple choices with DP.
 
-## 8. Ví dụ greedy: interval scheduling
+## 8. Greedy Example: Interval Scheduling
 
-Cho các khoảng nửa mở:
+Given half-open intervals:
 
 \[
 [start,end),\qquad start<end.
 \]
 
-Hai khoảng [a,b) và [c,d) không giao nhau nếu:
+Two intervals [a,b) and [c,d) are disjoint if:
 
 \[
-b\le c\quad\text{hoặc}\quad d\le a.
+b\le c\quad\text{or}\quad d\le a.
 \]
 
-Mục tiêu là chọn **số lượng khoảng lớn nhất** sao cho không có hai khoảng nào giao nhau.
+The goal is to select the **maximum number of intervals** such that no two overlap.
 
-Vét cạn thử mọi tập con n khoảng, rồi kiểm từng cặp khoảng. Chi phí có thể lên tới O(2ⁿ n²).
+Brute force tries every subset of n intervals and checks every pair in the subset. Cost can reach O(2ⁿ n²).
 
-### Quy tắc greedy
+### Greedy Rule
 
-1. Sort theo thời điểm kết thúc tăng dần; nếu hòa, sort start tăng dần.
-2. Chọn khoảng đầu tiên.
-3. Với mỗi khoảng tiếp theo, nếu start ≥ end của khoảng cuối đã chọn thì chọn.
-4. Tiếp tục đến hết.
+1. Sort by end time ascending; break ties by start ascending.
+2. Pick the first interval.
+3. For each subsequent interval, if start ≥ end of the last selected interval, pick it.
+4. Continue to the end.
 
-Ví dụ:
+Example:
 
 ~~~text
 [1,3), [2,5), [4,7), [6,9), [8,10), [9,11)
 ~~~
 
-Greedy chọn:
+Greedy selects:
 
 ~~~text
 [1,3), [4,7), [8,10)
 ~~~
 
-Số lượng là 3. Hai khoảng [1,3) và [3,5) tương thích vì chúng chỉ chạm biên theo quy ước nửa mở.
+Count is 3. Intervals [1,3) and [3,5) are compatible because they only touch at the boundary under the half-open convention.
 
-### Chứng minh bằng exchange argument
+### Proof by Exchange Argument
 
-Gọi g là khoảng kết thúc sớm nhất trong toàn bộ input. Xét một lời giải tối ưu O và sắp các khoảng trong O theo thời điểm kết thúc. Gọi x là khoảng đầu tiên của O.
+Let g be the earliest-finishing interval in the entire input. Consider any optimal solution O and sort the intervals in O by finish time. Let x be the first interval of O.
 
-Do g kết thúc không muộn hơn x:
+Since g finishes no later than x:
 
 \[
 end(g)\le end(x).
 \]
 
-Mọi khoảng y tiếp theo trong O bắt đầu tại hoặc sau end(x), vì các khoảng trong O không giao nhau. Do đó:
+Every subsequent interval y in O starts at or after end(x), because intervals in O do not overlap. Therefore:
 
 \[
 start(y)\ge end(x)\ge end(g).
 \]
 
-Thay x bằng g không làm g giao với bất kỳ khoảng nào còn lại. Số khoảng được chọn giữ nguyên, nên ta thu được một lời giải tối ưu bắt đầu bằng g.
+Replacing x with g does not cause g to overlap any remaining interval. The number of selected intervals stays the same, yielding an optimal solution starting with g.
 
-Sau khi chọn g, chỉ còn xét các khoảng bắt đầu tại hoặc sau end(g). Phần còn lại là một bài toán interval scheduling nhỏ hơn. Lặp lại lập luận bằng quy nạp, ta chứng minh greedy luôn cho số khoảng tối đa.
+After selecting g, only intervals starting at or after end(g) remain under consideration. What remains is a smaller interval scheduling problem. Repeating this argument by induction proves greedy always yields the maximum count.
 
-### Độ phức tạp
+### Complexity
 
-- Sort n khoảng: O(n log n).
-- Quét một lần: O(n).
-- Bản sao và output: O(n) bộ nhớ trong cài đặt minh họa.
+- Sort n intervals: O(n log n).
+- Single scan: O(n).
+- Copy and output: O(n) memory in the illustrative implementation.
 
-Tổng thời gian:
+Total time:
 
 \[
 \boxed{O(n\log n).}
 \]
 
-## 9. Khi greedy thất bại
+## 9. When Greedy Fails
 
-Xét đổi tiền với mệnh giá:
+Consider coin change with denominations:
 
 \[
 \{1,3,4\}
 \]
 
-và cần tạo tổng 6 bằng ít đồng nhất.
+and we need to make sum 6 with the fewest coins.
 
-Greedy lấy đồng lớn nhất trước:
+Greedy takes the largest coin first:
 
 ~~~text
 4 + 1 + 1 = 6
 ~~~
 
-cần 3 đồng. Nhưng tối ưu là:
+using 3 coins. But the optimum is:
 
 ~~~text
 3 + 3 = 6
 ~~~
 
-chỉ cần 2 đồng.
+using only 2 coins.
 
-Vậy quy tắc “lấy đồng lớn nhất” không đúng cho mọi hệ mệnh giá. Với mệnh giá tùy ý, DP có thể giải tổng quát hơn:
+Thus the "take the largest coin" rule does not work for every denomination system. For arbitrary denominations, DP solves it generally:
 
 \[
 dp[x]=1+\min_{c\le x}dp[x-c].
 \]
 
-Trước khi dùng greedy, hãy xác định quy tắc cục bộ, tìm phản ví dụ nhỏ và chứng minh exchange/cut/stays-ahead. Cũng phải kiểm tra tie-break và định nghĩa biên.
+Before using greedy, state the local rule, look for small counterexamples, and prove it via exchange/cut/stays-ahead. Also verify tie-breaking and boundary definitions.
 
-Một biến thể quan trọng: interval scheduling tối đa **số khoảng** dùng earliest finish; tối đa **tổng trọng số khoảng** thường cần weighted interval scheduling DP.
+An important variant: unweighted interval scheduling maximizing **count** uses earliest finish; maximizing **total interval weight** generally requires weighted interval scheduling DP.
 
-## 10. Hướng thứ ba: quy hoạch động
+## 10. Third Direction: Dynamic Programming
 
-DP phù hợp khi bài toán có:
+DP fits when a problem has:
 
-1. Các trạng thái con có thể mô tả được.
-2. Nhiều lời gọi vét cạn giải lại cùng trạng thái.
-3. Đáp án lớn được xây từ đáp án các trạng thái con bằng recurrence.
+1. Describable subproblem states.
+2. Multiple brute-force calls solving the same state.
+3. Larger answers built from subproblem answers via a recurrence.
 
-Hai kiểu triển khai:
+Two implementation styles:
 
-- **Top-down memoization:** đệ quy tự nhiên, lưu kết quả mỗi state.
-- **Bottom-up tabulation:** tính trạng thái theo thứ tự sao cho mọi phụ thuộc đã có.
+- **Top-down memoization:** natural recursion, caching each state's result.
+- **Bottom-up tabulation:** computing states in an order where all dependencies are already computed.
 
-### Sáu bước thiết kế DP
+### Six Steps to Design DP
 
-1. **State:** định nghĩa trạng thái và ý nghĩa chính xác.
-2. **Recurrence:** liệt kê các lựa chọn và quan hệ chuyển.
-3. **Base case:** trạng thái nhỏ nhất có giá trị gì?
-4. **Order:** tính theo thứ tự nào để state phụ thuộc sẵn sàng?
-5. **Answer:** kết quả nằm ở state nào?
-6. **Memory:** có thể nén chiều hay cần giữ thông tin truy vết?
+1. **State:** define the state and its exact meaning.
+2. **Recurrence:** list choices and transition relations.
+3. **Base case:** what are the values of the smallest states?
+4. **Order:** in what order are states computed so dependencies are ready?
+5. **Answer:** which state holds the final result?
+6. **Memory:** can dimensions be compressed, or must reconstruction info be kept?
 
-State phải chứa đủ thông tin để phần còn lại của bài toán được xác định. State quá ít gây recurrence sai; state quá nhiều làm tăng thời gian và bộ nhớ.
+A state must contain enough information to determine the rest of the problem. Too little state breaks the recurrence; too much state increases time and memory.
 
-## 11. Ví dụ DP: balo 0/1
+## 11. DP Example: 0/1 Knapsack
 
-Có n món đồ. Món i có trọng lượng \(w_i>0\), giá trị \(v_i\ge0\). Balo có sức chứa tối đa C. Mỗi món được lấy **không quá một lần**. Tìm tổng giá trị lớn nhất với tổng trọng lượng không vượt C.
+There are n items. Item i has weight \(w_i>0\) and value \(v_i\ge0\). The knapsack has maximum capacity C. Each item can be taken **at most once**. Find the maximum total value with total weight not exceeding C.
 
-Vét cạn thử mọi tập con, có \(2^n\) tập.
+Brute force tries every subset, of which there are \(2^n\).
 
-### State và recurrence
+### State and Recurrence
 
-Đặt:
+Let:
 
 \[
 dp[i][c]
 \]
 
-là giá trị lớn nhất khi xét i món đầu và sức chứa tối đa c.
+be the maximum value considering the first i items with maximum capacity c.
 
-Với món i:
+For item i:
 
-- Không lấy: \(dp[i-1][c]\).
-- Lấy nếu \(w_i\le c\): \(dp[i-1][c-w_i]+v_i\).
+- Skip: \(dp[i-1][c]\).
+- Take if \(w_i\le c\): \(dp[i-1][c-w_i]+v_i\).
 
-Do đó:
+Hence:
 
 \[
 dp[i][c]=
@@ -431,30 +431,30 @@ Base case:
 dp[0][c]=0.
 \]
 
-Đáp án:
+Answer:
 
 \[
 \boxed{dp[n][C].}
 \]
 
-Ví dụ:
+Example:
 
-| Món | Trọng lượng | Giá trị |
+| Item | Weight | Value |
 |---:|---:|---:|
 | 1 | 2 | 3 |
 | 2 | 3 | 4 |
 | 3 | 4 | 5 |
 | 4 | 5 | 8 |
 
-Với C=7, chọn món 1 và 4, tổng trọng lượng 7, tổng giá trị:
+With C=7, choose items 1 and 4, total weight 7, total value:
 
 \[
 3+8=\boxed{11}.
 \]
 
-### Nén còn một chiều
+### Compressing to One Dimension
 
-Recurrence chỉ dùng hàng i−1. Ta có thể dùng một mảng:
+The recurrence only uses row i−1. We can use a single array:
 
 ~~~text
 for each item (weight, value):
@@ -462,60 +462,60 @@ for each item (weight, value):
         dp[c] = max(dp[c], dp[c-weight] + value)
 ~~~
 
-**Duyệt c giảm dần** là điều bắt buộc cho cách nén 0/1. Khi xử lý món hiện tại, dp[c−weight] vẫn thuộc kết quả trước món ấy, nên món không thể được dùng lần thứ hai.
+**Iterating c downward** is mandatory for 0/1 compression. When processing the current item, dp[c−weight] still holds results before this item, so the item cannot be used a second time.
 
-Nếu duyệt c tăng, dp[c−weight] có thể đã chứa tác động của chính món hiện tại; recurrence trở thành một dạng **unbounded knapsack**, cho phép lấy lại món.
+If you iterate c upward, dp[c−weight] may already include the effect of the current item; the recurrence becomes a form of **unbounded knapsack**, allowing items to be reused.
 
-Độ phức tạp:
+Complexity:
 
 \[
-\boxed{O(nC)\text{ thời gian},\quad O(C)\text{ bộ nhớ}.}
+\boxed{O(nC)\text{ time},\quad O(C)\text{ memory}.}
 \]
 
-O(nC) là **pseudo-polynomial** vì phụ thuộc giá trị số C, không chỉ số bit biểu diễn C. Nếu C rất lớn, mảng dp có thể quá lớn; cần sparse DP, meet-in-the-middle hoặc hướng khác tùy dữ liệu.
+O(nC) is **pseudo-polynomial** because it depends on the numeric value C, not just the number of bits representing C. If C is huge, the dp array can be too large; sparse DP, meet-in-the-middle, or another approach is needed depending on the data.
 
-Nếu cần in tập món được chọn, chỉ lưu giá trị tối ưu cuối cùng có thể không đủ; cần lưu quyết định, predecessor hoặc dùng chiến lược truy vết.
+If you need to print the chosen items, keeping only the final optimal value may not suffice; you must store decisions, predecessors, or use a reconstruction strategy.
 
-## 12. So sánh ba hướng
+## 12. Comparing the Three Directions
 
-| Tiêu chí | Preprocessing | Greedy | DP |
+| Criterion | Preprocessing | Greedy | DP |
 |---|---|---|---|
-| Khai thác | Thông tin dùng lại | Lựa chọn cục bộ có chứng minh | Trạng thái con, recurrence |
-| Tình huống | Nhiều truy vấn tĩnh | Có thứ tự/invariant lựa chọn | Overlapping subproblems |
-| Chứng minh | Công thức/chỉ mục đúng | Exchange hoặc lập luận tương đương | Quy nạp trên state |
-| Ví dụ | Prefix sum O(n+q) | Interval O(n log n) | Knapsack O(nC) |
-| Rủi ro | Dữ liệu đổi làm bảng cũ sai | Greedy choice không đúng | State/recurrence/order sai |
+| Exploits | Reusable information | Proven local choice | Subproblem states, recurrence |
+| Situation | Many static queries | Structured selection order/invariant | Overlapping subproblems |
+| Proof | Formula/index correctness | Exchange or equivalent argument | Induction on states |
+| Example | Prefix sum O(n+q) | Interval O(n log n) | Knapsack O(nC) |
+| Risk | Mutating data invalidates table | Invalid greedy choice | Wrong state/recurrence/order |
 
-Có thể kết hợp:
+They can be combined:
 
-- Sort khoảng rồi greedy chọn earliest finish.
-- Sort theo end, binary search predecessor rồi DP cho weighted interval scheduling.
-- Prefix sum tăng tốc bước tính chi phí trong DP.
-- Coordinate compression giúp Fenwick Tree/segment tree làm việc trên chỉ số gọn.
+- Sort intervals then greedy earliest finish.
+- Sort by end, binary search predecessor, then DP for weighted interval scheduling.
+- Prefix sums speed up cost calculation inside DP transitions.
+- Coordinate compression lets Fenwick Tree/segment tree operate over compact indexes.
 
-Tên kỹ thuật không quan trọng bằng **cấu trúc chứng minh** của toàn bộ thuật toán.
+The name of the technique matters less than the **proof structure** of the entire algorithm.
 
-## 13. Những bài gần nhau nhưng cần hướng khác
+## 13. Closely Related Problems Requiring Different Directions
 
-**Interval scheduling không trọng số:** tối đa số khoảng; greedy earliest finish.
+**Unweighted interval scheduling:** maximize interval count; greedy earliest finish.
 
-**Weighted interval scheduling:** tối đa tổng trọng số; sort theo end, tìm p(i) là khoảng cuối cùng tương thích bằng binary search, rồi:
+**Weighted interval scheduling:** maximize total weight; sort by end, find p(i) as the last compatible interval via binary search, then:
 
 \[
 OPT(i)=\max(OPT(i-1),weight_i+OPT(p(i))).
 \]
 
-**Coin change:** greedy chỉ đúng với một số hệ mệnh giá; DP xử lý mệnh giá tùy ý.
+**Coin change:** greedy works only for certain coin systems; DP handles arbitrary denominations.
 
-**Range sum:** một truy vấn có thể quét; nhiều truy vấn tĩnh dùng prefix; cập nhật điểm xen truy vấn dùng Fenwick; cập nhật đoạn phức tạp có thể dùng segment tree.
+**Range sum:** one query can scan; many static queries use prefix sums; point updates interleaved with queries use Fenwick; complex range updates can use a segment tree.
 
-Một cấu trúc mạnh hơn không tự động là lựa chọn tốt hơn. Hãy chọn mức phức tạp nhỏ nhất đáp ứng đầy đủ hợp đồng.
+A more powerful structure is not automatically better. Choose the lowest complexity that fully satisfies the contract.
 
-## 14. Chứng minh đúng theo từng hướng
+## 14. Proving Correctness for Each Direction
 
 ### Preprocessing
 
-Chứng minh thông tin được tính trước có quan hệ chính xác với câu trả lời. Với prefix sum:
+Prove that the precomputed information relates exactly to the answer. For prefix sums:
 
 \[
 prefix[r+1]-prefix[l]
@@ -523,48 +523,48 @@ prefix[r+1]-prefix[l]
 =\sum_{i=l}^{r}a[i].
 \]
 
-Các phần trước l triệt tiêu, còn đúng đoạn cần hỏi.
+Terms before l cancel out, leaving exactly the queried range.
 
 ### Greedy
 
-Chứng minh lựa chọn cục bộ có thể xuất hiện trong một lời giải tối ưu, sau đó phần còn lại là bài toán con cùng dạng. Interval scheduling dùng exchange argument thay khoảng đầu bằng khoảng kết thúc sớm nhất.
+Prove that the local choice can appear in an optimal solution, and the remainder is a subproblem of the same form. Interval scheduling uses an exchange argument replacing the first choice with the earliest-finishing interval.
 
 ### DP
 
-Chứng minh recurrence xét đủ và chỉ những lựa chọn hợp lệ. Với 0/1 knapsack, mọi lời giải hoặc không lấy món i, hoặc lấy món i; hai trường hợp bao phủ mọi tập con. Quy nạp theo số món chứng minh dp đúng.
+Prove that the recurrence considers all and only valid choices. For 0/1 knapsack, every solution either excludes item i or includes item i; these two cases cover all subsets. Induction on item count proves dp correctness.
 
-Nhiều test vượt qua không thay thế được chứng minh tổng quát.
+Passing many tests does not substitute for a general proof.
 
-## 15. Brute force làm oracle: differential testing
+## 15. Brute Force as Oracle: Differential Testing
 
-Một quy trình kiểm thử hiệu quả:
+An effective testing workflow:
 
-1. Viết thuật toán đơn giản, dễ tin.
-2. Viết thuật toán tối ưu.
-3. Sinh input nhỏ có kiểm soát.
-4. Chạy cả hai trên cùng input.
-5. So kết quả; nếu khác, giữ input nhỏ nhất gây lỗi.
+1. Write a simple, trustworthy algorithm.
+2. Write the optimized algorithm.
+3. Generate small, controlled inputs.
+4. Run both on the same inputs.
+5. Compare outputs; if they differ, keep the smallest failing input.
 
-| Thuật toán nhanh | Oracle |
+| Fast algorithm | Oracle |
 |---|---|
-| Prefix sum | Cộng trực tiếp từng đoạn |
-| Greedy interval | Thử mọi tập con khoảng |
-| 0/1 knapsack DP | Thử mọi tập con món |
+| Prefix sum | Direct range addition |
+| Greedy interval | Try all subsets of intervals |
+| 0/1 knapsack DP | Try all subsets of items |
 
-Input nhỏ đặc biệt hữu ích cho các trường hợp biên: mảng một phần tử, số âm, tổng 0, khoảng chạm biên, khoảng trùng, sức chứa 0, món nặng hơn balo, và nhiều lời giải tối ưu cùng giá trị.
+Small inputs are especially helpful for edge cases: single-element arrays, negative numbers, zero sums, touching intervals, identical intervals, zero capacity, items heavier than the knapsack, and multiple optimal solutions with the same value.
 
-Random testing nên đi cùng test cố định và test stress. Dùng seed cố định để tái lập; khi tìm được mismatch, thu nhỏ input và lưu thành regression test.
+Random testing should accompany fixed tests and stress tests. Use a fixed seed for reproducibility; when a mismatch is found, shrink the input and save it as a regression test.
 
-## 16. Java 17+: chương trình hoàn chỉnh
+## 16. Java 17+: Complete Program
 
-Lưu chương trình dưới tên **FromBruteForceToOptimizedStrategiesDemo.java**. Chương trình cài:
+Save the program as **FromBruteForceToOptimizedStrategiesDemo.java**. The program implements:
 
-- Prefix sum và range sum trên đoạn đóng.
-- Greedy interval scheduling trên khoảng nửa mở [start,end).
-- 0/1 knapsack DP một chiều, duyệt sức chứa giảm dần.
-- Oracle brute force cho interval scheduling và knapsack.
-- Oracle quét trực tiếp cho prefix sum.
-- Differential tests dùng seed cố định.
+- Prefix sums and range sums over closed ranges.
+- Greedy interval scheduling over half-open intervals [start,end).
+- 1D 0/1 knapsack DP, iterating capacity downward.
+- Brute-force oracles for interval scheduling and knapsack.
+- Direct-scan oracle for prefix sums.
+- Differential tests using a fixed seed.
 
 ~~~java
 import java.util.ArrayList;
@@ -992,14 +992,14 @@ public class FromBruteForceToOptimizedStrategiesDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 FromBruteForceToOptimizedStrategiesDemo.java
 java FromBruteForceToOptimizedStrategiesDemo
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 Prefix sums: [0, 4, 2, 9, 10, 13]
@@ -1014,284 +1014,284 @@ Interval scheduling checks: PASS (250 cases)
 Knapsack checks: PASS (250 cases)
 ~~~
 
-## 17. Phân tích chương trình và giới hạn
+## 17. Program Analysis and Limitations
 
-### Prefix sum
+### Prefix Sum
 
-`prefixSums` duyệt mảng một lần, dùng `Math.addExact` để báo overflow của long. `rangeSum` lấy hiệu hai prefix bằng `Math.subtractExact`.
+`prefixSums` scans the array once, using `Math.addExact` to detect `long` overflow. `rangeSum` takes the difference of two prefixes via `Math.subtractExact`.
 
-- Xây prefix: O(n) thời gian, O(n) bộ nhớ.
-- Mỗi truy vấn: O(1).
-- q truy vấn: O(n+q).
+- Build prefix: O(n) time, O(n) memory.
+- Per query: O(1).
+- q queries: O(n+q).
 
-Oracle `bruteRangeSum` cộng trực tiếp từng phần tử, không dùng prefix.
+The `bruteRangeSum` oracle sums elements directly without prefixes.
 
-### Interval scheduling
+### Interval Scheduling
 
-`greedyIntervals` copy mảng, sort theo end rồi start, và chọn khoảng tiếp theo nếu start≥lastEnd.
+`greedyIntervals` copies the array, sorts by end then start, and selects the next interval if start≥lastEnd.
 
-Oracle `bruteIntervalCount` duyệt mọi mask và kiểm từng cặp khoảng. Oracle chỉ nhận n≤20 vì mục tiêu là test nhỏ.
+The `bruteIntervalCount` oracle checks every mask and tests each pair of selected intervals. The oracle accepts only n≤20 because it targets small tests.
 
-- Greedy: O(n log n) thời gian, O(n) bộ nhớ cho bản sao/output.
-- Oracle: O(2ⁿ n²) trường hợp xấu.
+- Greedy: O(n log n) time, O(n) memory for copy/output.
+- Oracle: O(2ⁿ n²) worst case.
 
-### 0/1 knapsack
+### 0/1 Knapsack
 
-`knapsack01` dùng một mảng dp, duyệt sức chứa từ lớn xuống nhỏ để mỗi món chỉ được dùng một lần.
+`knapsack01` uses a single dp array, iterating capacity from high to low so each item is used at most once.
 
-Oracle `bruteKnapsack` thử mọi mask, tính tổng trọng lượng và giá trị.
+The `bruteKnapsack` oracle tries every mask, summing weights and values.
 
-- DP: O(nC) thời gian, O(C) bộ nhớ.
+- DP: O(nC) time, O(C) memory.
 - Oracle: O(2ⁿ n).
 
-Mã yêu cầu trọng lượng dương, giá trị không âm và sức chứa không âm. Nếu capacity rất lớn, mảng `long[capacity+1]` có thể quá lớn dù n nhỏ; đó là giới hạn của DP theo capacity.
+The code requires positive weights, non-negative values, and non-negative capacity. If capacity is huge, `long[capacity+1]` can be too large even when n is small; that is the limitation of capacity-indexed DP.
 
-### Overflow và truy vết
+### Overflow and Reconstruction
 
-Các tổng prefix và giá trị DP dùng long. `Math.addExact`/`subtractExact` giúp phát hiện overflow. Nếu tổng thật vượt long, cần `BigInteger` hoặc biểu diễn khác.
+Prefix sums and DP values use `long`. `Math.addExact`/`subtractExact` detect overflow. If true sums exceed `long`, `BigInteger` or another representation is needed.
 
-Nếu đề yêu cầu in ra tập món được chọn, giá trị dp cuối cùng chưa đủ; cần lưu quyết định hoặc khôi phục qua bảng/trạng thái predecessor.
+If the problem requires printing the selected items, the final dp value is insufficient; you must store decisions or reconstruct through a table/predecessor state.
 
-## 18. Differential testing và trường hợp biên
+## 18. Differential Testing and Edge Cases
 
-Chương trình dùng seed `551L`:
+The program uses seed `551L`:
 
-| Nhóm | Số lượng | Oracle |
+| Group | Count | Oracle |
 |---|---:|---|
-| Prefix sum | 300 mảng × 20 truy vấn = 6.000 | Quét trực tiếp |
-| Interval scheduling | 250 trường hợp, n≤12 | Thử mọi tập con |
-| 0/1 knapsack | 250 trường hợp, n≤16 | Thử mọi tập con |
+| Prefix sum | 300 arrays × 20 queries = 6,000 | Direct scan |
+| Interval scheduling | 250 cases, n≤12 | Try all subsets |
+| 0/1 knapsack | 250 cases, n≤16 | Try all subsets |
 
-Các nhóm kiểm tra những đặc trưng khác nhau:
+The groups test distinct characteristics:
 
-- Prefix sum: giá trị âm, tổng 0, đoạn một phần tử, đoạn toàn mảng.
-- Greedy: khoảng chồng lấn, chạm biên, cùng end, trùng nhau và input rỗng.
-- Knapsack: capacity 0, không món nào vừa, nhiều món cùng giá trị, nhiều tập con cùng đạt optimum.
+- Prefix sum: negative values, zero sums, single-element ranges, full-array ranges.
+- Greedy: overlapping intervals, touching intervals, identical ends, duplicate intervals, and empty input.
+- Knapsack: capacity 0, no item fits, multiple items with equal value, multiple subsets achieving the optimum.
 
-Random test cần đi cùng test cố định và stress test. Khi tìm được mismatch, thu nhỏ input và lưu lại thành regression test.
+Random tests must accompany fixed tests and stress tests. When a mismatch is found, minimize the input and save it as a regression test.
 
-### Các trường hợp cần bổ sung theo đề thực tế
+### Additional Cases to Add for Real Problems
 
-- Giá trị rất lớn gây overflow.
-- n=0 hoặc n=1 nếu hợp đồng cho phép.
-- Nhiều phần tử trùng hoặc tất cả giá trị âm.
-- Các khoảng cùng start/end.
-- Khoảng chỉ chạm biên.
-- Sức chứa vừa đúng một món hoặc tổng trọng lượng.
-- Nhiều lời giải tối ưu cùng giá trị.
-- Capacity lớn đến mức O(nC) không còn phù hợp.
-- Dữ liệu thay đổi giữa các truy vấn tiền xử lý.
+- Very large values causing overflow.
+- n=0 or n=1 if permitted by the contract.
+- Many duplicates or all negative values.
+- Intervals sharing start/end.
+- Touching-only intervals.
+- Capacity matching exactly one item or total weight.
+- Multiple optimal solutions with the same value.
+- Capacity too large for O(nC).
+- Data mutating between preprocessing queries.
 
-## 19. Mở rộng và biến thể
+## 19. Extensions and Variants
 
-**Prefix sum 2D:** dùng nguyên tắc bao hàm–loại trừ để trả tổng hình chữ nhật O(1) sau O(rows·cols) tiền xử lý.
+**2D prefix sum:** use inclusion–exclusion to answer rectangle sums in O(1) after O(rows·cols) preprocessing.
 
-**Weighted interval scheduling:** sort theo end, tìm p(i) là khoảng cuối cùng tương thích bằng binary search, rồi:
+**Weighted interval scheduling:** sort by end, binary search p(i) as the last compatible interval, then:
 
 \[
 OPT(i)=\max(OPT(i-1),w_i+OPT(p(i))).
 \]
 
-Đây là DP, không dùng greedy earliest-finish đơn giản.
+This is DP, not simple earliest-finish greedy.
 
-**DP bitset:** subset sum có thể dùng dịch bit để cập nhật nhiều trạng thái trong một thao tác word/bitset.
+**Bitset DP:** subset sum can use bit shifts to update many states in a single word/bitset operation.
 
-**Meet-in-the-middle:** khi n vài chục nhưng 2ⁿ quá lớn, chia input thành hai nửa, liệt kê tập con từng nửa rồi sort/tìm kết hợp; đổi lại cần bộ nhớ đáng kể.
+**Meet-in-the-middle:** when n is a few dozen so 2ⁿ is too large, split input in half, enumerate subsets of each half, then sort/search combinations; in exchange, substantial memory is needed.
 
-**Bottom-up DP:** nếu có thứ tự phụ thuộc, có thể tính trạng thái trực tiếp thay vì mô phỏng đệ quy. Phải chứng minh thứ tự đó hợp lệ.
+**Bottom-up DP:** if a dependency order exists, compute states directly instead of simulating recursion. You must prove that the order is valid.
 
-## 20. Những lỗi thường gặp
+## 20. Common Mistakes
 
-1. Tối ưu trước khi hiểu đúng output.
-2. Không có baseline để so sánh.
-3. Nhầm tổng số lời gọi với độ phức tạp thực tế.
-4. Dùng prefix sum sau khi dữ liệu đã thay đổi.
-5. Quên prefix[0]=0.
-6. Nhầm đoạn đóng với đoạn nửa mở.
-7. Dùng int khi tổng có thể vượt giới hạn.
-8. Không kiểm tra chỉ số truy vấn.
-9. Sort input gốc dù caller cần giữ thứ tự.
-10. Dùng coordinate compression cho công thức cần khoảng cách số học.
-11. Cho rằng preprocessing luôn có lợi.
-12. Nhầm online với offline.
-13. Dùng greedy chỉ vì lựa chọn có vẻ hợp lý.
-14. Dùng earliest start thay earliest finish cho interval scheduling.
-15. Không định nghĩa khoảng chạm biên có tương thích không.
-16. Quên sort trước khi greedy.
-17. Không xử lý tie-break rõ ràng.
-18. Dùng greedy không trọng số cho bài có trọng số.
-19. Cho rằng coin greedy luôn đúng.
-20. Không chứng minh greedy-choice property.
-21. State DP thiếu thông tin.
-22. Recurrence bỏ sót lựa chọn hợp lệ.
-23. Base case sai.
-24. Tính state trước các phụ thuộc.
-25. Duyệt sức chứa tăng trong 0/1 knapsack.
-26. Dùng 0/1 DP cho unbounded knapsack hoặc ngược lại.
-27. Dùng int cho tổng giá trị tối ưu.
-28. Không nhận ra O(nC) là pseudo-polynomial.
-29. Nén DP nhưng không lưu đủ thông tin để truy vết.
-30. Chạy brute force oracle trên input quá lớn.
-31. Hai phiên bản kiểm thử dùng chung một hàm sai.
-32. Chỉ random test, không có case biên.
-33. Không cố định seed.
-34. Không thu nhỏ input khi random test fail.
-35. Chỉ kiểm giá trị tối ưu, không kiểm tập lựa chọn dựng ra.
-36. Bỏ qua phần tử âm/trùng dù đề cho phép.
-37. Quên bộ nhớ của preprocessing và DP.
-38. Tuyên bố HashMap lookup O(1) tuyệt đối.
-39. Cho rằng mọi bài có overlapping subproblems đều cần DP.
-40. Cho rằng mọi bài có optimal substructure đều greedy.
-41. Nhầm tìm lời giải hợp lệ với tìm lời giải tối ưu.
-42. Benchmark trên một input duy nhất.
-43. Tối ưu vi mô trước khi giảm bậc độ phức tạp.
-44. Không phân tích RAM của bảng DP.
-45. Không cập nhật regression test sau khi sửa lỗi.
+1. Optimizing before understanding the exact output.
+2. Having no baseline for comparison.
+3. Confusing total call count with actual complexity.
+4. Using prefix sums after data has changed.
+5. Forgetting prefix[0]=0.
+6. Confusing closed intervals with half-open intervals.
+7. Using `int` when sums can overflow.
+8. Failing to validate query indexes.
+9. Sorting the original input when the caller needs the original order preserved.
+10. Using coordinate compression in formulas requiring arithmetic distance.
+11. Assuming preprocessing always pays off.
+12. Confusing online with offline.
+13. Using greedy merely because a choice seems plausible.
+14. Using earliest start instead of earliest finish for interval scheduling.
+15. Failing to define whether touching intervals are compatible.
+16. Forgetting to sort before greedy.
+17. Not handling tie-breaking explicitly.
+18. Using unweighted greedy for a weighted problem.
+19. Assuming coin greedy is always optimal.
+20. Failing to prove the greedy-choice property.
+21. DP state missing required information.
+22. Recurrence omitting a valid transition.
+23. Incorrect base case.
+24. Computing a state before its dependencies.
+25. Iterating capacity upward in 0/1 knapsack.
+26. Using 0/1 DP for unbounded knapsack or vice versa.
+27. Using `int` for optimal total value.
+28. Failing to recognize O(nC) as pseudo-polynomial.
+29. Compressing DP without keeping enough info to reconstruct.
+30. Running a brute-force oracle on overly large inputs.
+31. Both test versions sharing the same buggy helper function.
+32. Relying solely on random tests without boundary cases.
+33. Not fixing the random seed.
+34. Not minimizing the input when a random test fails.
+35. Checking only the optimal value, not the constructed choices.
+36. Ignoring negatives/duplicates allowed by the problem.
+37. Forgetting memory of preprocessing and DP tables.
+38. Claiming HashMap lookup is strictly O(1) in all cases.
+39. Assuming every problem with overlapping subproblems requires DP.
+40. Assuming every problem with optimal substructure is greedy.
+41. Confusing finding a valid solution with finding an optimal solution.
+42. Benchmarking on a single input.
+43. Micro-optimizing before reducing complexity class.
+44. Failing to analyze DP table RAM.
+45. Not updating regression tests after fixing a bug.
 
-## 21. Câu hỏi và bài tập tự luyện
+## 21. Self-Study Questions and Exercises
 
-**Bài 1.** Vét cạn có vai trò gì ngoài việc tạo lời giải chậm?
+**Exercise 1.** What roles does brute force serve besides producing a slow solution?
 
-*Đáp án:* Là baseline, đặc tả dễ hiểu và oracle độc lập cho input nhỏ.
+*Answer:* As a baseline, an understandable specification, and an independent oracle for small inputs.
 
-**Bài 2.** q truy vấn, mỗi truy vấn quét n phần tử, tổng thời gian?
+**Exercise 2.** With q queries, each scanning n elements, what is the total time?
 
-*Đáp án:* O(qn) trong trường hợp xấu.
+*Answer:* O(qn) in the worst case.
 
-**Bài 3.** Prefix sum được định nghĩa thế nào?
+**Exercise 3.** How is prefix sum defined?
 
-*Đáp án:* prefix[0]=0 và prefix[i+1]=prefix[i]+a[i].
+*Answer:* prefix[0]=0 and prefix[i+1]=prefix[i]+a[i].
 
-**Bài 4.** Tổng đoạn đóng [l,r] lấy từ prefix?
+**Exercise 4.** How is the closed range sum [l,r] computed from prefix?
 
-*Đáp án:* prefix[r+1]−prefix[l].
+*Answer:* prefix[r+1]−prefix[l].
 
-**Bài 5.** Xây prefix sum mất bao lâu?
+**Exercise 5.** How long does building prefix sums take?
 
-*Đáp án:* O(n) thời gian và O(n) bộ nhớ.
+*Answer:* O(n) time and O(n) memory.
 
-**Bài 6.** Vì sao prefix sum tĩnh không phù hợp với cập nhật điểm xen truy vấn?
+**Exercise 6.** Why are static prefix sums unsuitable for interleaved point updates and queries?
 
-*Đáp án:* Một cập nhật có thể làm nhiều prefix phía sau thay đổi.
+*Answer:* A single update can invalidate many subsequent prefixes.
 
-**Bài 7.** Coordinate compression giữ tính chất gì?
+**Exercise 7.** What property does coordinate compression preserve?
 
-*Đáp án:* Thứ tự tương đối giữa các giá trị phân biệt.
+*Answer:* Relative order among distinct values.
 
-**Bài 8.** Compression có giữ khoảng cách số học không?
+**Exercise 8.** Does compression preserve arithmetic distances?
 
-*Đáp án:* Không; rank chỉ biểu diễn thứ tự.
+*Answer:* No; ranks only represent order.
 
-**Bài 9.** Preprocessing có luôn đáng giá không?
+**Exercise 9.** Is preprocessing always worthwhile?
 
-*Đáp án:* Không; phải so chi phí xây với số truy vấn và chi phí sau xử lý.
+*Answer:* No; you must compare construction cost against query count and post-processing query cost.
 
-**Bài 10.** Greedy cần tính chất cốt lõi nào?
+**Exercise 10.** What core properties does greedy require?
 
-*Đáp án:* Greedy-choice property và optimal substructure.
+*Answer:* Greedy-choice property and optimal substructure.
 
-**Bài 11.** Interval scheduling tối đa số khoảng dùng quy tắc nào?
+**Exercise 11.** Which rule maximizes interval count in interval scheduling?
 
-*Đáp án:* Chọn khoảng kết thúc sớm nhất còn tương thích.
+*Answer:* Pick the earliest-finishing compatible interval.
 
-**Bài 12.** Vì sao [1,3) và [3,5) tương thích?
+**Exercise 12.** Why are [1,3) and [3,5) compatible?
 
-*Đáp án:* Đoạn nửa mở không chứa điểm cuối; end trước bằng start sau.
+*Answer:* Half-open intervals exclude the right endpoint; the previous end equals the next start.
 
-**Bài 13.** Exchange argument chứng minh điều gì?
+**Exercise 13.** What does an exchange argument prove?
 
-*Đáp án:* Có thể thay lựa chọn đầu của một lời giải tối ưu bằng lựa chọn greedy mà vẫn giữ tối ưu.
+*Answer:* That the first choice of an optimal solution can be replaced with the greedy choice while preserving optimality.
 
-**Bài 14.** Interval scheduling greedy tốn bao nhiêu?
+**Exercise 14.** What is the cost of greedy interval scheduling?
 
-*Đáp án:* O(n log n) do sort, cộng O(n) quét.
+*Answer:* O(n log n) for sorting, plus O(n) for scanning.
 
-**Bài 15.** Coin {1,3,4}, amount 6: greedy lớn nhất trước cho kết quả gì?
+**Exercise 15.** Coins {1,3,4}, amount 6: what does largest-first greedy give?
 
-*Đáp án:* 4+1+1, cần 3 đồng.
+*Answer:* 4+1+1, requiring 3 coins.
 
-**Bài 16.** Lời giải tốt hơn cho ví dụ coin change là gì?
+**Exercise 16.** What is the better solution for that coin change example?
 
-*Đáp án:* 3+3, chỉ cần 2 đồng.
+*Answer:* 3+3, requiring only 2 coins.
 
-**Bài 17.** DP phù hợp khi nào?
+**Exercise 17.** When does DP apply?
 
-*Đáp án:* Khi có bài toán con chồng lặp và đáp án được xây từ các state con.
+*Answer:* When there are overlapping subproblems and answers are built from subproblem states.
 
-**Bài 18.** Sáu bước thiết kế DP?
+**Exercise 18.** What are the six steps of DP design?
 
-*Đáp án:* State, recurrence, base case, thứ tự tính, answer, phân tích/tối ưu bộ nhớ.
+*Answer:* State, recurrence, base case, evaluation order, answer, memory analysis/optimization.
 
-**Bài 19.** dp[i][c] trong 0/1 knapsack biểu diễn gì?
+**Exercise 19.** What does dp[i][c] represent in 0/1 knapsack?
 
-*Đáp án:* Giá trị lớn nhất khi xét i món đầu và sức chứa tối đa c.
+*Answer:* Maximum value considering the first i items with capacity at most c.
 
-**Bài 20.** Recurrence 0/1 knapsack có hai lựa chọn nào?
+**Exercise 20.** What are the two choices in the 0/1 knapsack recurrence?
 
-*Đáp án:* Không lấy món i hoặc lấy món i nếu đủ sức chứa.
+*Answer:* Skip item i, or take item i if capacity suffices.
 
-**Bài 21.** Vì sao 1D 0/1 knapsack duyệt c giảm?
+**Exercise 21.** Why does 1D 0/1 knapsack iterate c downward?
 
-*Đáp án:* Để dp[c−weight] vẫn thuộc trạng thái trước món hiện tại, ngăn dùng lại món.
+*Answer:* So dp[c−weight] still belongs to the state before the current item, preventing item reuse.
 
-**Bài 22.** Duyệt c tăng thường biến recurrence thành bài gì?
+**Exercise 22.** What problem does iterating c upward turn the recurrence into?
 
-*Đáp án:* Unbounded knapsack.
+*Answer:* Unbounded knapsack.
 
-**Bài 23.** Với weights [2,3,4,5], values [3,4,5,8], capacity 7, optimum?
+**Exercise 23.** With weights [2,3,4,5], values [3,4,5,8], capacity 7, what is the optimum?
 
-*Đáp án:* 11, chọn món trọng lượng 2 và 5.
+*Answer:* 11, choosing items with weights 2 and 5.
 
-**Bài 24.** Độ phức tạp 0/1 knapsack một chiều?
+**Exercise 24.** What is the complexity of 1D 0/1 knapsack?
 
-*Đáp án:* O(nC) thời gian, O(C) bộ nhớ.
+*Answer:* O(nC) time, O(C) memory.
 
-**Bài 25.** Vì sao O(nC) gọi là pseudo-polynomial?
+**Exercise 25.** Why is O(nC) called pseudo-polynomial?
 
-*Đáp án:* Phụ thuộc giá trị số C, không chỉ số bit biểu diễn C.
+*Answer:* It depends on the numeric value C, not just the number of bits representing C.
 
-**Bài 26.** Interval scheduling có trọng số có dùng greedy earliest finish không?
+**Exercise 26.** Does weighted interval scheduling use earliest-finish greedy?
 
-*Đáp án:* Không đảm bảo; thường dùng weighted interval scheduling DP.
+*Answer:* Not guaranteed; weighted interval scheduling DP is typically used.
 
-**Bài 27.** Oracle interval scheduling kiểm gì?
+**Exercise 27.** What does the interval scheduling oracle check?
 
-*Đáp án:* Duyệt mọi tập con và kiểm từng cặp khoảng có giao không.
+*Answer:* Enumerates all subsets and checks whether any pair of intervals overlaps.
 
-**Bài 28.** Oracle knapsack kiểm gì?
+**Exercise 28.** What does the knapsack oracle check?
 
-*Đáp án:* Duyệt mọi tập món, tính trọng lượng/giá trị và chọn giá trị lớn nhất hợp lệ.
+*Answer:* Enumerates all item subsets, sums weight/value, and picks the maximum valid value.
 
-**Bài 29.** Differential testing là gì?
+**Exercise 29.** What is differential testing?
 
-*Đáp án:* Chạy hai cách giải độc lập trên cùng input rồi so kết quả.
+*Answer:* Running two independent implementations on the same inputs and comparing their outputs.
 
-**Bài 30.** Vì sao dùng seed cố định?
+**Exercise 30.** Why use a fixed seed?
 
-*Đáp án:* Để tái lập chính xác trường hợp lỗi.
+*Answer:* To reproduce failing cases deterministically.
 
-**Bài 31.** Nếu random test tìm mismatch, bước tiếp theo?
+**Exercise 31.** If a random test finds a mismatch, what is the next step?
 
-*Đáp án:* Thu nhỏ input và lưu thành regression test.
+*Answer:* Minimize the input and save it as a regression test.
 
-**Bài 32.** Có thể kết hợp preprocessing và greedy không?
+**Exercise 32.** Can preprocessing and greedy be combined?
 
-*Đáp án:* Có; sort khoảng theo end trước khi greedy.
+*Answer:* Yes; sorting intervals by end before greedy.
 
-**Bài 33.** Có thể kết hợp preprocessing và DP không?
+**Exercise 33.** Can preprocessing and DP be combined?
 
-*Đáp án:* Có; sort theo end và binary search predecessor trước weighted interval DP.
+*Answer:* Yes; sorting by end and binary searching predecessors before weighted interval DP.
 
-**Bài 34.** Khi nào giá trị tối ưu chưa đủ hoàn thành yêu cầu?
+**Exercise 34.** When is the optimal value alone not enough to fulfill the requirement?
 
-*Đáp án:* Khi đề còn yêu cầu dựng tập phần tử/lộ trình; phải lưu hoặc khôi phục quyết định.
+*Answer:* When the problem also asks for the chosen subset/path; decisions must be stored or reconstructed.
 
-**Bài 35.** Vì sao phân biệt lời giải hợp lệ và lời giải tối ưu?
+**Exercise 35.** Why distinguish a valid solution from an optimal solution?
 
-*Đáp án:* Tối ưu cần chứng minh không có phương án tốt hơn.
+*Answer:* Optimality requires proving no better solution exists.
 
-**Bài 36.** Khi nào không nên DP theo capacity?
+**Exercise 36.** When should you avoid capacity-indexed DP?
 
-*Đáp án:* Khi capacity quá lớn làm O(nC) hoặc O(C) vượt ngân sách.
+*Answer:* When capacity is so large that O(nC) or O(C) exceeds the budget.
 
-**Tổng kết:** Chuyển từ vét cạn sang lời giải tốt hơn bắt đầu bằng việc giữ baseline đúng, xác định bottleneck và nhận diện cấu trúc bài toán. **Preprocessing** phù hợp khi thông tin tĩnh được dùng lại qua nhiều truy vấn; **greedy** phù hợp khi có lựa chọn cục bộ được chứng minh bằng exchange hoặc lập luận tương đương; **DP** phù hợp khi trạng thái con chồng lặp và recurrence bao phủ mọi lựa chọn. Ba ví dụ cho ba cơ chế: prefix sum đưa truy vấn tổng đoạn từ O(n) xuống O(1), interval scheduling đưa vét cạn tập con xuống O(n log n), và 0/1 knapsack dùng DP O(nC) thay O(2ⁿ). Chương trình Java 17 đối chiếu các thuật toán với oracle độc lập trên 6.000 truy vấn prefix, 250 bộ khoảng và 250 bộ balo. Không chọn greedy chỉ theo trực giác, không dùng preprocessing trên dữ liệu đã thay đổi và không quên chiều duyệt DP; mỗi tối ưu cần đúng hợp đồng, chứng minh, phân tích tài nguyên và kiểm thử độc lập.
+**Summary:** Moving from brute force to a better solution starts with keeping a correct baseline, locating bottlenecks, and recognizing problem structure. **Preprocessing** fits when static data is reused across many queries; **greedy** fits when a local choice is proven via an exchange or equivalent argument; **DP** fits when subproblems overlap and a recurrence covers all choices. Three examples demonstrate the three mechanisms: prefix sums bring range sum queries from O(n) to O(1), interval scheduling reduces subset enumeration to O(n log n), and 0/1 knapsack uses O(nC) DP instead of O(2ⁿ). The Java 17 program cross-checks the algorithms against independent oracles on 6,000 prefix queries, 250 interval sets, and 250 knapsack instances. Never choose greedy on intuition alone, never use preprocessing on mutated data, and never get the DP iteration direction wrong; every optimization requires a solid contract, proof, resource analysis, and independent testing.

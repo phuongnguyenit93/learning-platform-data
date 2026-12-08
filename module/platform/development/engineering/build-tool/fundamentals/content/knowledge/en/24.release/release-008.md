@@ -1,13 +1,13 @@
-# Tách quyền đọc phụ thuộc khỏi quyền xuất bản
+# Separating Dependency Read Permissions from Publish Permissions
 
-Trong vòng đời build và phát hành Java, có hai hoạt động truy cập repository khác nhau:
+In the Java build and release lifecycle, there are two distinct repository access activities:
 
-- **Đọc dependency:** tải JAR, POM, module metadata, plugin và các artifact mà project cần để biên dịch, kiểm thử hoặc chạy build.
-- **Xuất bản artifact:** tải JAR/WAR, POM, metadata, checksum hoặc signature của sản phẩm do pipeline tạo lên repository để module khác hoặc người dùng tiêu thụ.
+- **Reading dependencies:** downloading JARs, POMs, module metadata, plugins, and artifacts a project needs to compile, test, or run builds.
+- **Publishing artifacts:** uploading JARs/WARs, POMs, metadata, checksums, or signatures produced by the pipeline to a repository for other modules or users to consume.
 
-Hai hoạt động này thường dùng cùng một hệ thống quản lý artifact, nhưng có rủi ro và mục đích khác nhau. Một lập trình viên cần quyền đọc dependency để build project không nhất thiết cần quyền ghi vào repository release. Một job kiểm thử pull request có thể cần tải thư viện nội bộ nhưng không nên có khả năng thay thế artifact đã phát hành.
+Both activities often use the same artifact management system, yet carry different risks and purposes. A developer who needs read access to dependencies to build a project does not necessarily need write access to release repositories. A pull request test job may need to download internal libraries, yet should never have the capability to replace released artifacts.
 
-Nguyên tắc thiết kế là **cấp quyền tối thiểu theo nhiệm vụ**: danh tính dùng để resolve dependency chỉ có quyền đọc ở những repository cần thiết; danh tính dùng để publish chỉ có quyền ghi vào đúng repository, đúng phạm vi và trong đúng giai đoạn pipeline.
+The design principle is **task-based least privilege**: the identity used to resolve dependencies holds read-only permission on the required repositories; the identity used to publish holds write permission strictly to the right repository, within the right scope, and during the right pipeline stage.
 
 ~~~text
                  Source + build scripts
@@ -32,114 +32,114 @@ Nguyên tắc thiết kế là **cấp quyền tối thiểu theo nhiệm vụ**
                 Release repository
 ~~~
 
-Tách quyền giúp giảm thiệt hại nếu token bị lộ, tránh việc build thông thường vô tình ghi đè artifact và làm rõ trách nhiệm giữa bước tiêu thụ dependency với bước phát hành sản phẩm.
+Separating permissions limits damage if a token leaks, prevents routine builds from accidentally overwriting artifacts, and clarifies accountability between consuming dependencies and releasing products.
 
-## 1. Đọc dependency và publish artifact là hai quyền khác nhau
+## 1. Reading Dependencies and Publishing Artifacts Are Two Different Permissions
 
-Một repository manager thường cung cấp API để client tải artifact và API để client upload/deploy artifact. Cùng một tài khoản có thể được cấu hình cả hai quyền, nhưng không có nghĩa mọi client hoặc pipeline đều cần cả hai.
+A repository manager normally provides APIs for clients to download artifacts and APIs for clients to upload/deploy artifacts. A single account can be granted both permissions, but that does not mean every client or pipeline needs both.
 
-Ví dụ, project orders-service cần thư viện company:payment-core:2.3.0 để biên dịch. Build cần quyền đọc:
+For example, the `orders-service` project needs the library `company:payment-core:2.3.0` to compile. The build needs read permission for:
 
-- Artifact JAR của payment-core.
-- POM hoặc Gradle module metadata mô tả dependency bắc cầu.
-- Checksum hoặc signature nếu quy trình xác minh sử dụng.
-- Plugin và build extension từ repository tương ứng.
+- The JAR artifact of `payment-core`.
+- The POM or Gradle module metadata describing transitive dependencies.
+- Checksums or signatures if verification workflows use them.
+- Plugins and build extensions from corresponding repositories.
 
-Sau khi build, release pipeline có thể cần publish orders-service:1.8.0. Đây là quyền ghi:
+After building, the release pipeline may need to publish `orders-service:1.8.0`. This requires write permission:
 
-- Upload JAR hoặc WAR.
-- Upload POM/module metadata.
-- Upload checksum, signature hoặc file phụ trợ.
-- Ghi metadata/version theo quy định repository.
+- Uploading JAR or WAR.
+- Uploading POM/module metadata.
+- Uploading checksums, signatures, or supplementary files.
+- Writing metadata/versions per repository rules.
 
-Một token có quyền ghi thường có khả năng gây ảnh hưởng lớn hơn token chỉ đọc. Nếu token publish bị lộ, kẻ tấn công có thể đẩy artifact giả, thay đổi version có thể tải được hoặc làm nhiễm chuỗi cung ứng phần mềm.
+A token with write permissions typically carries much greater blast radius than a read-only token. If a publish token leaks, an attacker can push forged artifacts, alter downloadable versions, or poison the software supply chain.
 
-### Bảng phân biệt
+### Comparison Table
 
-| Hoạt động | Quyền cần thiết | Ví dụ người dùng/job |
+| Activity | Required Permission | Example User/Job |
 |---|---|---|
-| Resolve dependency công khai | Đọc repository công khai | Developer build local, CI |
-| Resolve dependency nội bộ | Đọc đúng nhóm repository nội bộ | CI compile/test |
-| Tải plugin build | Đọc plugin repository | Gradle/Maven build |
-| Publish snapshot | Ghi repository snapshot | CI của nhánh phát triển |
-| Publish release | Ghi repository release được chỉ định | Release pipeline sau điều kiện phê duyệt |
-| Promote artifact | Quyền promote/copy theo chính sách | Release automation |
-| Xóa hoặc sửa artifact | Quyền quản trị đặc biệt | Repository administrator, tác vụ vận hành được kiểm soát |
+| Resolve public dependencies | Read public repositories | Local developer builds, CI |
+| Resolve internal dependencies | Read appropriate internal repository group | CI compile/test |
+| Download build plugins | Read plugin repositories | Gradle/Maven builds |
+| Publish snapshots | Write to snapshot repository | CI on development branches |
+| Publish releases | Write to designated release repository | Release pipeline after approval gates |
+| Promote artifacts | Policy-controlled promote/copy permission | Release automation |
+| Delete or modify artifacts | Privileged admin permission | Repository administrator, controlled operational tasks |
 
-Một build job thông thường nên chỉ cần quyền đọc. Quyền publish chỉ xuất hiện ở job có nhiệm vụ phát hành và có điều kiện bảo vệ phù hợp.
+A standard build job should need only read access. Publish permissions should appear strictly in jobs tasked with releasing under proper safeguards.
 
-## 2. Repository có thể phân chia quyền ở nhiều lớp
+## 2. Repositories Can Partition Permissions Across Multiple Layers
 
-Quyền truy cập không chỉ được xác định bởi username/password. Repository manager thường có thể áp dụng quyền theo:
+Access rights are not determined solely by username/password. Repository managers can typically enforce permissions by:
 
-- Repository hoặc repository group.
-- Đường dẫn/groupId/artifactId.
-- Loại repository: proxy, hosted, snapshot, release.
-- Hành động: browse, read, deploy, overwrite, delete, administer.
-- Nhóm người dùng, service account hoặc token.
-- Môi trường hoặc pipeline được phép sử dụng identity đó.
+- Repository or repository group.
+- Path/`groupId`/`artifactId`.
+- Repository type: proxy, hosted, snapshot, release.
+- Action: browse, read, deploy, overwrite, delete, administer.
+- User groups, service accounts, or tokens.
+- Environments or pipelines authorized to use that identity.
 
-Tên quyền cụ thể phụ thuộc sản phẩm quản lý artifact. Hãy ánh xạ chính sách tổ chức vào mô hình permission thực tế của repository manager.
+Exact permission names depend on the artifact management product. Map organizational policy onto the repository manager's actual permission model.
 
-### Quyền đọc thường cần những gì?
+### What Does Read Permission Typically Require?
 
-Một client Maven/Gradle có thể cần tải metadata trước khi tải file artifact. Chỉ cho phép đọc JAR nhưng chặn POM hoặc module metadata có thể làm dependency resolution thất bại.
+A Maven/Gradle client may need to download metadata before downloading artifact files. Allowing JAR reads while blocking POMs or module metadata can cause dependency resolution to fail.
 
-Quyền đọc thường phải bao gồm các request cần thiết cho:
+Read permissions normally must cover requests needed for:
 
-- Tọa độ artifact và metadata version.
-- POM hoặc Gradle module metadata.
-- JAR, WAR, ZIP hoặc classifier artifact.
-- Metadata snapshot nếu project dùng snapshot.
-- Checksum/signature nếu client hoặc policy yêu cầu.
-- Plugin, parent POM, BOM và build extension.
-- Dependency bắc cầu từ các repository được cấu hình.
+- Artifact coordinates and version metadata.
+- POM or Gradle module metadata.
+- JAR, WAR, ZIP, or classifier artifacts.
+- Snapshot metadata if the project uses snapshots.
+- Checksums/signatures if required by clients or policy.
+- Plugins, parent POMs, BOMs, and build extensions.
+- Transitive dependencies from configured repositories.
 
-Nếu project dùng repository group, hãy kiểm tra group đó có expose đúng repository nguồn. Nếu một dependency được lấy từ repository khác, identity cần quyền đọc ở repository đó nữa.
+If a project uses a repository group, verify the group exposes the right source repositories. If a dependency comes from another repository, the identity needs read access to that repository as well.
 
-### Quyền publish nên được giới hạn ra sao?
+### How Should Publish Permissions Be Restricted?
 
-Một identity publish chỉ nên có quyền:
+A publish identity should only have permission to:
 
-- Ghi vào repository đích được chỉ định.
-- Publish đúng nhóm artifact hoặc namespace mà project sở hữu.
-- Tạo version theo quy tắc release/snapshot.
-- Upload metadata và checksum cần thiết.
-- Không xóa hoặc ghi đè release đã phát hành nếu chính sách yêu cầu bất biến.
+- Write to the designated target repository.
+- Publish to the exact artifact group or namespace the project owns.
+- Create versions per release/snapshot rules.
+- Upload required metadata and checksums.
+- Never delete or overwrite published releases if policy mandates immutability.
 
-Không cấp quyền quản trị repository cho pipeline chỉ để upload một JAR. Việc xóa artifact, thay đổi permission, tạo repository hoặc thay cấu hình proxy nên thuộc vai trò quản trị riêng.
+Do not grant repository admin privileges to a pipeline just to upload a JAR. Deleting artifacts, altering permissions, creating repositories, or modifying proxy configurations belong to a separate administrative role.
 
-## 3. Mô hình identity riêng cho từng nhiệm vụ
+## 3. Per-Task Identity Model
 
-Một cách triển khai dễ kiểm soát là tạo các danh tính riêng:
+An easy-to-audit implementation creates distinct identities:
 
-| Identity | Mục đích | Quyền đề xuất |
+| Identity | Purpose | Recommended Permissions |
 |---|---|---|
-| Developer-read | Build local | Read dependency cần thiết |
-| CI-read | Compile, test, package | Read dependency và plugin repository |
-| Snapshot-publisher | Publish snapshot từ nhánh phát triển | Read dependency + write snapshot repository |
-| Release-publisher | Publish release đã được phê duyệt | Read dependency + write đúng release repository |
-| Repository-admin | Quản trị repository và permission | Quyền quản trị theo vai trò, không dùng cho build thông thường |
+| Developer-read | Local builds | Read required dependencies |
+| CI-read | Compile, test, package | Read dependencies and plugin repositories |
+| Snapshot-publisher | Publish snapshots from dev branches | Read dependencies + write snapshot repository |
+| Release-publisher | Publish approved releases | Read dependencies + write designated release repository |
+| Repository-admin | Administer repositories and permissions | Role-based admin rights; never used for routine builds |
 
-Trong thực tế, có thể tách read và publish identity hoàn toàn, hoặc cấp cho release job hai credential có phạm vi riêng. Nếu một job vừa phải tải dependency vừa phải publish, hãy dùng credential đọc và credential ghi riêng để dễ thu hồi, audit và giới hạn quyền.
+In practice, read and publish identities can be separated completely, or a release job can receive two separately scoped credentials. If one job both downloads dependencies and publishes, use distinct read and write credentials to simplify revocation, auditing, and least-privilege scoping.
 
-### Tránh dùng tài khoản cá nhân cho pipeline
+### Avoid Personal Accounts for Pipelines
 
-Pipeline không nên dùng tài khoản cá nhân của lập trình viên. Khi nhân viên đổi nhóm hoặc nghỉ việc, build có thể mất quyền truy cập. Tài khoản cá nhân cũng khiến audit log khó phân biệt hành động của người và hành động tự động.
+Pipelines must not use a developer's personal account. When employees change teams or leave, builds can lose access. Personal accounts also make audit logs ambiguous between human actions and automated actions.
 
-Nên dùng service account hoặc workload identity được cấp riêng cho automation. Tên identity nên thể hiện nhiệm vụ, ví dụ ci-dependency-reader hoặc release-publisher-orders.
+Use dedicated service accounts or workload identities provisioned specifically for automation. Identity names should reflect their task, such as `ci-dependency-reader` or `release-publisher-orders`.
 
-### Tách identity theo project hoặc nhóm artifact
+### Isolate Identities by Project or Artifact Group
 
-Nếu mọi project dùng chung một publish token, sự cố ở một repository có thể ảnh hưởng nhiều sản phẩm. Giới hạn identity theo project/namespace giúp giảm phạm vi tác động.
+If all projects share a single publish token, an incident in one repository can affect many products. Restricting identities per project/namespace limits blast radius.
 
-Ví dụ, token của orders-service chỉ được publish com.company.orders:* vào repository release của nhóm orders. Nó không nên ghi được artifact của payments-service hoặc plugin build dùng chung.
+For example, the token for `orders-service` can publish only `com.company.orders:*` to the orders team's release repository. It must not be able to write artifacts for `payments-service` or shared build plugins.
 
-## 4. Quyền đọc dependency trong Gradle
+## 4. Dependency Read Access in Gradle
 
-Gradle khai báo repository để resolve dependency trong khối repositories. Repository dùng cho dependency của project khác với repository dùng để publish artifact trong cấu hình publishing.
+Gradle declares repositories for resolving dependencies in the `repositories` block. Repositories used for project dependencies are separate from repositories used to publish artifacts in the `publishing` configuration.
 
-Ví dụ cấu hình repository đọc nội bộ:
+Example internal read repository configuration:
 
 ~~~groovy
 repositories {
@@ -155,22 +155,22 @@ repositories {
 }
 ~~~
 
-Build đọc username/token từ environment. Không ghi giá trị credential trực tiếp vào build.gradle hoặc commit vào Git.
+The build reads username/token from the environment. Never put credential values directly into `build.gradle` or commit them to Git.
 
-Nếu repository cho phép anonymous read, có thể không cần credential cho dependency công khai. Chỉ cấp credential khi cần truy cập repository private hoặc khi chính sách yêu cầu xác thực.
+If a repository permits anonymous reads, credentials may not be needed for public dependencies. Provide credentials only when accessing private repositories or when policy requires authentication.
 
-### Không phải mọi repository đều là repository dependency
+### Not Every Repository Is a Dependency Repository
 
-Gradle có nhiều nơi khai báo repository:
+Gradle has multiple places to declare repositories:
 
-- pluginManagement.repositories trong settings.gradle dùng để tìm Gradle plugins.
-- buildscript.repositories dùng cho classpath của build script kiểu cũ.
-- repositories của project dùng để resolve dependency của source code.
-- publishing.repositories dùng để gửi artifact được publish.
+- `pluginManagement.repositories` in `settings.gradle` locates Gradle plugins.
+- `buildscript.repositories` serves legacy build-script classpaths.
+- Project `repositories` resolves dependencies for source code.
+- `publishing.repositories` sends published artifacts.
 
-Một token chỉ có quyền đọc dependency project có thể chưa đủ để tải plugin nếu plugin nằm ở repository khác. Ngược lại, quyền đọc plugin repository không có nghĩa token được phép publish artifact.
+A token granted read access only to project dependencies may not suffice to download plugins if plugins reside in another repository. Conversely, read access to a plugin repository does not grant permission to publish artifacts.
 
-Ví dụ settings.gradle:
+Example `settings.gradle`:
 
 ~~~groovy
 pluginManagement {
@@ -188,29 +188,29 @@ pluginManagement {
 }
 ~~~
 
-Nếu repository plugin là public hoặc được mirror nội bộ, hãy cấu hình đúng nguồn được tổ chức sử dụng. Không dùng credential có quyền publish chỉ để tải plugin.
+If the plugin repository is public or internally mirrored, configure the exact source used by the organization. Never use a credential with publish rights merely to download plugins.
 
-### Kiểm tra dependency resolution
+### Verifying Dependency Resolution
 
-Có thể xem dependency graph:
+You can inspect the dependency graph:
 
 ~~~shell
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Hoặc tìm một dependency cụ thể:
+Or trace a specific dependency:
 
 ~~~shell
 ./gradlew dependencyInsight --dependency payment-core --configuration runtimeClasspath
 ~~~
 
-Các task này giúp xác nhận dependency được resolve từ graph/configuration nào. Để xác minh quyền đọc, có thể chạy trên cache mới hoặc một runner sạch. Không cần cấp quyền ghi chỉ để thực hiện các lệnh kiểm tra này.
+These tasks confirm from which graph/configuration dependencies resolve. To verify read permissions, run with a fresh cache or on a clean runner. Write permissions are never needed to run these inspection commands.
 
-## 5. Quyền publish artifact trong Gradle
+## 5. Artifact Publish Access in Gradle
 
-Gradle Maven Publish Plugin sử dụng cấu hình publishing.repositories để xác định đích publish. Đây là một cấu hình riêng với repository resolve dependency.
+The Gradle Maven Publish Plugin uses `publishing.repositories` to define publish destinations. This is separate from dependency-resolution repositories.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 plugins {
@@ -241,31 +241,31 @@ publishing {
 }
 ~~~
 
-Ví dụ này minh họa nơi cấu hình publish credential. Trong dự án thật, version và repository URL cần được quản lý theo release policy. Không nên để token publish tồn tại trong mọi job chỉ vì cấu hình publishing được khai báo trong build script.
+This example illustrates where publish credentials are configured. In real projects, version and repository URL must be managed per release policy. Publish tokens should not exist in every job merely because the `publishing` block is declared in the build script.
 
-### Credential chỉ cần ở job publish
+### Credentials Needed Only in Publish Jobs
 
-Một số pipeline có thể cấu hình biến PUBLISH_USER/PUBLISH_TOKEN chỉ trong release job. Job pull request và unit test không nhận các biến đó. Khi task publish không được gọi, build thường không cần credential publish.
+Pipelines can inject `PUBLISH_USER`/`PUBLISH_TOKEN` variables strictly into release jobs. Pull request and unit test jobs do not receive those variables. When publish tasks are not invoked, builds typically do not require publish credentials.
 
-Hãy kiểm tra cách plugin đọc credential và cách CI inject environment. Tránh resolve hoặc log secret trong giai đoạn configuration nếu không cần thiết. Không bật debug log có thể in thông tin xác thực.
+Verify how plugins read credentials and how CI injects environment variables. Avoid resolving or logging secrets during the configuration phase unnecessarily. Do not enable debug logging that could print authentication details.
 
-### Publish task không phải task build thông thường
+### Publish Tasks Are Not Routine Build Tasks
 
-Với publication tên mavenJava và repository companyReleases, Gradle thường tạo task dạng:
+For a publication named `mavenJava` and repository `companyReleases`, Gradle usually creates a task named:
 
 ~~~shell
 ./gradlew publishMavenJavaPublicationToCompanyReleasesRepository
 ~~~
 
-Tên task phụ thuộc publication và repository name. Có thể xem task list để xác nhận. Task publish có thể gom nhiều publication/repository task, vì vậy hãy biết chính xác lệnh pipeline gọi và đích mà nó sẽ ghi.
+The task name depends on the publication and repository names. Check the task list to confirm. The aggregate `publish` task may invoke multiple publication/repository tasks, so know exactly which command the pipeline executes and which targets it writes to.
 
-Không nên chạy một task publish tổng quát nếu build có nhiều repository và bạn chỉ muốn publish đến một đích cụ thể.
+Do not run a broad aggregate `publish` task if the build defines multiple repositories and you intend to publish only to one specific target.
 
-## 6. Tách repository đọc và repository ghi trong Gradle
+## 6. Separating Read and Write Repositories in Gradle
 
-Một build có thể đọc dependency từ repository group nhưng publish vào hosted release repository.
+A build can read dependencies from a repository group while publishing to a hosted release repository.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 repositories {
@@ -293,22 +293,22 @@ publishing {
 }
 ~~~
 
-Trong mô hình này:
+In this model:
 
-- REPO_READ_TOKEN chỉ có quyền đọc repository group cần thiết.
-- RELEASE_TOKEN chỉ có quyền publish vào repository release được chỉ định.
-- Hai token được cấp bởi hai identity hoặc hai policy riêng.
-- Developer build local không cần biết release token.
-- CI test job không nhận release token.
-- Release job mới nhận credential ghi khi đã đạt điều kiện phát hành.
+- `REPO_READ_TOKEN` has read permission solely on the required repository group.
+- `RELEASE_TOKEN` has publish permission solely on the designated release repository.
+- The two tokens are issued by separate identities or separate policies.
+- Local developer builds never need to know the release token.
+- CI test jobs never receive the release token.
+- Only release jobs receive write credentials after release criteria are met.
 
-Không nên cấp cùng một token cho cả hai biến chỉ để cấu hình đơn giản. Nếu repository manager bắt buộc dùng một identity có cả read và write, hãy hỏi quản trị viên xem có thể tạo token riêng theo scope hoặc repository permission không.
+Do not assign the same token to both variables merely for simpler configuration. If a repository manager requires one identity to hold both read and write, ask administrators whether separate tokens can be minted by scope or repository permission.
 
-## 7. Quyền đọc dependency trong Maven
+## 7. Dependency Read Access in Maven
 
-Maven dùng phần repositories trong POM hoặc settings profile để tải dependency. Repository dùng để tải dependency khác với đích publish được khai báo trong distributionManagement.
+Maven uses `<repositories>` in POMs or settings profiles to download dependencies. Repositories used to download dependencies differ from publishing targets declared in `distributionManagement`.
 
-Ví dụ repository đọc:
+Example read repository:
 
 ~~~xml
 <repositories>
@@ -319,9 +319,9 @@ Ví dụ repository đọc:
 </repositories>
 ~~~
 
-Maven lấy credential tương ứng từ settings.xml, thông qua server có id khớp repository id.
+Maven pulls corresponding credentials from `settings.xml`, matched by a `<server>` whose `id` equals the repository `id`.
 
-Ví dụ settings.xml:
+Example `settings.xml`:
 
 ~~~xml
 <settings>
@@ -335,25 +335,25 @@ Ví dụ settings.xml:
 </settings>
 ~~~
 
-Các dấu ba chấm là placeholder. Trong CI, settings có thể được tạo từ secret store hoặc được cung cấp qua file cấu hình an toàn. Không commit password thật vào repository.
+The ellipses are placeholders. In CI, settings can be generated from a secret store or provided via a secure config file. Never commit real passwords to a repository.
 
-### Plugin repository
+### Plugin Repositories
 
-Maven có thể cần plugin từ plugin repository. Cấu hình pluginRepositories hoặc repository mirror trong settings có thể quyết định nguồn tải plugin.
+Maven may require plugins from plugin repositories. `<pluginRepositories>` or repository mirrors in settings can determine where plugins are fetched from.
 
-Nếu project tải dependency thành công nhưng không tải được plugin, hãy kiểm tra plugin repository, mirror và server id. Đừng cấp quyền publish artifact ứng dụng để khắc phục lỗi đọc plugin.
+If a project downloads dependencies fine yet fails to download plugins, check plugin repositories, mirrors, and server IDs. Never grant application artifact publish permissions to fix plugin read errors.
 
-### Mirror trong settings.xml
+### Mirrors in `settings.xml`
 
-Tổ chức có thể cấu hình Maven mirror để mọi dependency request đi qua repository manager nội bộ. Khi đó, server id cần khớp với mirror id được sử dụng sau khi áp dụng mirror configuration.
+Organizations may configure Maven mirrors so all dependency requests route through an internal repository manager. In that case, the server `id` must match the mirror `id` applied after mirror resolution.
 
-Điều quan trọng là xác định repository cuối cùng Maven truy cập, không chỉ đọc URL trong POM. help:effective-settings và log Maven ở mức phù hợp có thể giúp kiểm tra cấu hình đã áp dụng; không in nội dung credential.
+What matters is identifying the final repository Maven actually contacts, not just reading URLs in the POM. `help:effective-settings` and appropriate Maven logging levels help inspect applied settings without printing credentials.
 
-## 8. Quyền publish trong Maven
+## 8. Publish Access in Maven
 
-Maven publish/deploy thường sử dụng distributionManagement để xác định nơi upload artifact.
+Maven publish/deploy normally uses `distributionManagement` to specify where artifacts are uploaded.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <distributionManagement>
@@ -368,9 +368,9 @@ Ví dụ:
 </distributionManagement>
 ~~~
 
-repository là đích release; snapshotRepository là đích snapshot. id được dùng để tìm credential trong Maven settings.xml.
+`repository` is the release target; `snapshotRepository` is the snapshot target. The `id` looks up credentials in Maven `settings.xml`.
 
-Ví dụ settings cho publish:
+Example publish settings:
 
 ~~~xml
 <settings>
@@ -389,29 +389,29 @@ Ví dụ settings cho publish:
 </settings>
 ~~~
 
-Có thể cấp snapshot credential cho CI của nhánh phát triển và chỉ cấp release credential cho pipeline release. Nếu repository policy cho phép, dùng hai token khác nhau để tránh snapshot job có quyền ghi release.
+You can supply snapshot credentials to development-branch CI and supply release credentials exclusively to the release pipeline. If repository policy allows, use two distinct tokens so snapshot jobs cannot write to releases.
 
-### Chạy deploy
+### Running Deploy
 
-Maven deploy phase upload artifact đã build vào repository được cấu hình:
+The Maven `deploy` phase uploads built artifacts to the configured repository:
 
 ~~~shell
 ./mvnw --batch-mode clean deploy
 ~~~
 
-Không dùng lệnh này trong job pull request thông thường nếu job không có mục tiêu publish. deploy là một phần của Maven lifecycle và có thể thực hiện upload sau các phase trước đó.
+Do not run this command in ordinary pull request jobs if the job is not meant to publish. `deploy` is part of the Maven lifecycle and will execute upload after earlier phases.
 
-Nếu chỉ muốn build và test mà không publish, dùng một lifecycle mục tiêu phù hợp như:
+If you only want to build and test without publishing, use an appropriate lifecycle target such as:
 
 ~~~shell
 ./mvnw --batch-mode clean verify
 ~~~
 
-verify có thể chạy các kiểm tra đã được gắn vào lifecycle nhưng không mặc định deploy artifact đến repository từ xa.
+`verify` runs checks bound to the lifecycle without by default deploying artifacts to a remote repository.
 
-## 9. Tách credential đọc và ghi trong Maven settings
+## 9. Separating Read and Write Credentials in Maven Settings
 
-Maven dùng server.id để ánh xạ credential tới repository hoặc mirror. Có thể cấu hình hai id riêng:
+Maven uses `server.id` to map credentials to repositories or mirrors. Two separate IDs can be configured:
 
 ~~~xml
 <repositories>
@@ -429,44 +429,44 @@ Maven dùng server.id để ánh xạ credential tới repository hoặc mirror.
 </distributionManagement>
 ~~~
 
-Trong settings.xml, identity đọc và identity publish được cấu hình riêng theo id tương ứng. Một CI job chỉ build/test có thể nhận server credential company-read. Release job nhận thêm company-releases.
+In `settings.xml`, read and publish identities are configured separately under their respective IDs. A CI job that only builds/tests can receive only the `company-read` server credential. The release job additionally receives `company-releases`.
 
-Cần nhớ rằng Maven settings thường chứa nhiều server credential. Nếu một job được cấp toàn bộ settings file có cả read và publish token, job đó có thể sử dụng cả hai. Để thực sự tách quyền, tạo settings file tối thiểu cho từng job hoặc cấp credential theo cơ chế chỉ expose đúng secret cần thiết.
+Remember that Maven settings often contain multiple server credentials. If a job receives a full settings file holding both read and publish tokens, that job can use both. To truly separate permissions, generate minimal per-job settings files or inject credentials via mechanisms that expose only the required secrets.
 
-### Không nhầm repository id với tên tài khoản
+### Do Not Confuse Repository ID with Username
 
-id là khóa để Maven tìm server configuration, không phải username. Nếu id trong distributionManagement không khớp server id trong settings.xml, Maven có thể không tìm được credential và bị HTTP 401/403 khi deploy.
+`id` is the key Maven uses to find server configuration, not the username. If the `id` in `distributionManagement` does not match the server `id` in `settings.xml`, Maven cannot find credentials and receives HTTP 401/403 on deploy.
 
-Khi điều tra lỗi deploy, kiểm tra cả URL và id. Không in password ra log để xác nhận.
+When troubleshooting deploy failures, check both URL and `id`. Never print passwords to logs to verify them.
 
-## 10. Repository snapshot và release
+## 10. Snapshot and Release Repositories
 
-Nhiều repository manager tách snapshot và release thành repository riêng vì chính sách version và tính bất biến khác nhau.
+Many repository managers separate snapshots and releases into distinct repositories because versioning policies and immutability rules differ.
 
-| Đặc điểm | Snapshot repository | Release repository |
+| Characteristic | Snapshot repository | Release repository |
 |---|---|---|
-| Mục đích | Bản phát triển chưa ổn định | Bản phát hành được đánh dấu chính thức |
-| Version ví dụ | 2.4.0-SNAPSHOT | 2.4.0 |
-| Có thể cập nhật cùng version? | Thường cho phép cập nhật theo policy | Thường không cho phép ghi đè |
-| Người publish | CI phát triển hoặc nhánh tích hợp | Release pipeline được kiểm soát |
-| Quyền ghi | Snapshot publisher | Release publisher |
-| Tiêu thụ | Kiểm thử tích hợp, thử nghiệm | Build downstream và triển khai chính thức |
+| Purpose | Unstable development builds | Officially tagged releases |
+| Example version | `2.4.0-SNAPSHOT` | `2.4.0` |
+| Can the same version be updated? | Usually permitted per policy | Usually overwrites are disallowed |
+| Publisher | Development CI or integration branch | Controlled release pipeline |
+| Write permission | Snapshot publisher | Release publisher |
+| Consumption | Integration testing, experimentation | Downstream builds and official deployments |
 
-Không phải repository manager nào cũng áp dụng đúng cùng quy tắc. Hãy xác nhận policy thực tế của repository.
+Not all repository managers enforce identical rules. Verify the actual policies of your repository.
 
-### Vì sao release cần bất biến?
+### Why Must Releases Be Immutable?
 
-Nếu com.company:orders:1.8.0 được publish hôm nay rồi bị ghi đè ngày mai, hai build downstream cùng khai báo version đó có thể tải nội dung khác nhau. Điều này phá vỡ khả năng truy vết và tái lập.
+If `com.company:orders:1.8.0` is published today and overwritten tomorrow, two downstream builds declaring the exact same version may download different contents. This breaks traceability and reproducibility.
 
-Release repository nên từ chối redeploy cùng tọa độ/version hoặc chỉ cho phép thao tác sửa chữa theo quy trình quản trị có audit. Khi cần phát hành sửa lỗi, tạo version mới thay vì âm thầm thay nội dung version cũ.
+Release repositories should reject redeployment of existing coordinates/versions, or allow corrective actions only under an audited administrative workflow. When a bug fix needs releasing, create a new version instead of silently swapping contents of an old version.
 
-### Snapshot không nên dùng làm release
+### Snapshots Should Not Be Used as Releases
 
-Snapshot phù hợp cho quá trình phát triển, nơi nội dung có thể thay đổi. Không nên dùng snapshot làm dependency của sản phẩm release nếu yêu cầu là artifact bất biến. Hãy chuyển sang version release cụ thể và khóa dependency theo chính sách.
+Snapshots suit active development where contents evolve. Do not use snapshots as dependencies of released products when immutable artifacts are required. Switch to explicit release versions and lock dependencies per policy.
 
-## 11. Tách quyền theo giai đoạn CI
+## 11. Separating Permissions Across CI Stages
 
-Một pipeline có thể chia thành các job có quyền khác nhau:
+A pipeline can be divided into jobs with distinct permissions:
 
 ~~~text
 Pull request
@@ -482,7 +482,7 @@ Package + reports
 Merge to protected branch
     |
     v
-Publish snapshot (nếu cần)
+Publish snapshot (if needed)
     |
     | Snapshot write token
     v
@@ -496,78 +496,78 @@ Publish release
 Verify repository artifact + record digest
 ~~~
 
-### Pull request job
+### Pull Request Job
 
-Job pull request thường cần:
+A pull request job typically requires:
 
-- Checkout source.
-- JDK và build wrapper.
-- Quyền đọc dependency nội bộ nếu project cần.
-- Chạy compile/test/lint.
-- Lưu test report.
+- Source checkout.
+- JDK and build wrapper.
+- Read permission for internal dependencies if needed by the project.
+- Running compile/test/lint.
+- Storing test reports.
 
-Job này không cần quyền publish release. Với pull request từ fork, secret có thể bị ẩn; nên thiết kế test job có thể chạy với dependency public hoặc một mirror read-only được cấp an toàn.
+This job does not need release publish permissions. For pull requests from forks, secrets may be withheld; design test jobs to run with public dependencies or a safely exposed read-only mirror.
 
-### Main branch hoặc snapshot job
+### Main Branch or Snapshot Job
 
-Sau khi merge vào nhánh được bảo vệ, CI có thể publish snapshot nếu quy trình dự án cần. Identity chỉ có quyền ghi snapshot repository và không có quyền sửa release.
+After merging into a protected branch, CI can publish snapshots if required by the project's workflow. The identity holds write permission solely for the snapshot repository and has no rights to modify releases.
 
-### Release job
+### Release Job
 
-Release job nên có các điều kiện:
+A release job should enforce conditions:
 
-- Chạy từ tag hoặc commit được xác định.
-- Build/test đã thành công.
-- Version release hợp lệ.
-- Được phê duyệt nếu policy yêu cầu.
-- Có quyền ghi vào release repository.
-- Lưu log, checksum, signature và metadata.
-- Không cho phép pull request không tin cậy truy cập release token.
+- Triggered from a verified tag or commit.
+- Build/tests succeeded.
+- Valid release version.
+- Approved if required by policy.
+- Write access to the release repository.
+- Records logs, checksums, signatures, and metadata.
+- Untrusted pull requests are barred from accessing release tokens.
 
-Không cần cấp release token cho các job chạy trên mọi branch hoặc mọi commit.
+Do not expose release tokens to jobs running on arbitrary branches or arbitrary commits.
 
-## 12. Cấu hình credential theo môi trường
+## 12. Environment-Scoped Credentials
 
-Credential nên được cung cấp ở thời điểm cần và theo scope tối thiểu.
+Credentials should be supplied only when needed and with minimal scope.
 
-Một ví dụ phân chia:
+An example breakdown:
 
 | Job | Read token | Snapshot token | Release token |
 |---|---:|---:|---:|
-| Pull request validation | Có | Không | Không |
-| Main branch test | Có | Không | Không |
-| Snapshot publish | Có | Có | Không |
-| Release verification | Có | Không | Chưa cần |
-| Release publish | Có | Không | Có |
-| Staging deploy | Không cần nếu image đã có | Không | Không |
-| Production deploy | Không cần nếu image đã có | Không | Không |
+| Pull request validation | Yes | No | No |
+| Main branch tests | Yes | No | No |
+| Snapshot publish | Yes | Yes | No |
+| Release verification | Yes | No | Not yet needed |
+| Release publish | Yes | No | Yes |
+| Staging deploy | Not needed if image exists | No | No |
+| Production deploy | Not needed if image exists | No | No |
 
-Job deploy ứng dụng thường chỉ cần pull image từ container registry hoặc lấy artifact đã được promote. Nó không cần quyền publish Maven artifact nếu không thực hiện chức năng đó.
+Application deployment jobs typically only need to pull an image from a container registry or fetch a promoted artifact. They do not need Maven artifact publish permissions unless they perform that function.
 
-### Credential có thời hạn
+### Short-Lived Credentials
 
-Nếu nền tảng hỗ trợ, ưu tiên token ngắn hạn hoặc workload identity thay vì token dài hạn. Token ngắn hạn giảm khoảng thời gian bị lạm dụng nếu lộ. Có thể cấp credential theo job, audience và repository scope.
+Where supported by the platform, prefer short-lived tokens or workload identities over long-lived tokens. Short-lived tokens limit the window of abuse if exposed. Credentials can be scoped per job, audience, and repository scope.
 
-Nếu phải dùng token dài hạn:
+If long-lived tokens must be used:
 
-- Lưu trong secret store.
-- Giới hạn quyền và phạm vi.
-- Có lịch xoay vòng.
-- Thu hồi khi không còn sử dụng.
-- Không dùng chung giữa dự án không liên quan.
-- Theo dõi audit log.
+- Store in a secret store.
+- Restrict permissions and scope.
+- Maintain a rotation schedule.
+- Revoke when no longer used.
+- Do not share across unrelated projects.
+- Monitor audit logs.
 
-### Secret masking không phải bảo vệ tuyệt đối
+### Secret Masking Is Not Absolute Protection
 
-CI có thể che một số giá trị secret trong log, nhưng không nên dựa vào masking để cho phép in secret. Secret có thể bị biến đổi, encode, chia nhỏ hoặc xuất hiện trong stack trace theo cách masking không nhận diện.
+CI may mask certain secret values in logs, yet you must not rely on masking as permission to print secrets. Secrets can be transformed, encoded, split, or surfaced in stack traces in ways masking fails to catch.
 
-Không echo credential, không đưa nó vào command line không cần thiết và không ghi vào artifact.
+Never echo credentials, never pass them on command lines unnecessarily, and never write them into artifacts.
 
-## 13. Repository group và quyền đọc tối thiểu
+## 13. Repository Groups and Least-Privilege Read Access
 
-Repository manager có thể cung cấp một repository group tổng hợp nhiều repository. Điều này thuận tiện cho consumer vì chỉ cần cấu hình một URL đọc.
+A repository manager may provide a repository group aggregating multiple repositories. This is convenient for consumers since they only configure a single read URL.
 
-Ví dụ:
+Example:
 
 ~~~text
 maven-public
@@ -576,73 +576,73 @@ maven-public
   └── company-snapshots
 ~~~
 
-Nếu mọi dependency được đọc qua group maven-public, CI-read identity có thể chỉ cần quyền đọc group đó thay vì quyền quản trị hoặc ghi vào từng repository.
+If all dependencies are read through the `maven-public` group, the CI-read identity may only need read access to that group instead of admin or write access on individual repositories.
 
-Tuy nhiên, group có thể expose snapshot hoặc repository nội bộ mà project không cần. Hãy giới hạn nội dung group theo policy. Nếu một project chỉ cần release dependencies, không nhất thiết phải cấp quyền đọc snapshot repository.
+However, a group can expose snapshots or internal repositories that a project does not need. Scope group contents per policy. If a project needs only release dependencies, it does not necessarily need read access to snapshot repositories.
 
-### Read permission không phải browse permission trong mọi hệ thống
+### Read Permission Is Not Always Browse Permission
 
-Một số repository manager phân biệt quyền xem danh sách artifact với quyền tải trực tiếp. Client build thường cần tải metadata và file theo tọa độ, không nhất thiết cần browse toàn bộ repository. Hãy cấp đúng permission mà Maven/Gradle client cần, rồi kiểm tra bằng một cold build.
+Some repository managers distinguish permission to browse artifact listings from permission to download directly. Client builds typically need to download metadata and files by coordinates, not browse the entire repository. Grant the exact permissions Maven/Gradle clients need, and test with a cold build.
 
-### Không dùng admin token để debug
+### Do Not Use Admin Tokens to Debug
 
-Nếu dependency resolution thất bại, đừng thử bằng admin credential rồi kết luận cấu hình build đúng. Admin token có thể vượt qua các lỗi permission và che giấu việc identity thực tế thiếu quyền. Hãy test bằng đúng read-only identity sẽ được pipeline dùng.
+If dependency resolution fails, never test with an admin credential and conclude the build configuration is fine. Admin tokens bypass permission errors and mask missing permissions on the real identity. Always test using the exact read-only identity the pipeline will use.
 
-## 14. Publish chỉ đến đúng repository và namespace
+## 14. Publishing Strictly to the Right Repository and Namespace
 
-Build script có thể khai báo nhiều publishing repository. Một lỗi cấu hình hoặc task publish tổng quát có thể gửi artifact đến nhiều đích hơn dự kiến.
+A build script may declare multiple publishing repositories. A configuration mistake or an overly broad publish task can send artifacts to more targets than intended.
 
-Hãy đặt tên repository rõ ràng và tạo task/command cụ thể. Ví dụ Gradle có thể có repository companySnapshots và companyReleases, với publication task riêng. CI nên gọi task phù hợp với version/pipeline.
+Give repositories clear names and create specific tasks/commands. For example, Gradle can define `companySnapshots` and `companyReleases` repositories with distinct publication tasks. CI should invoke the task matching the version/pipeline.
 
-Trong Maven, phân biệt repository và snapshotRepository trong distributionManagement. Kiểm tra version có hậu tố SNAPSHOT hay không và repository đích được chọn.
+In Maven, separate `repository` and `snapshotRepository` in `distributionManagement`. Check whether the version carries a `SNAPSHOT` suffix and which target repository is selected.
 
-### Namespace và tọa độ
+### Namespaces and Coordinates
 
-Giới hạn quyền ghi theo groupId hoặc namespace nếu repository manager hỗ trợ. Ví dụ identity của một nhóm có thể ghi com.company.orders nhưng không ghi com.company.platform.
+Restrict write permissions by `groupId` or namespace if the repository manager supports it. For instance, one team's identity can write `com.company.orders` but cannot write `com.company.platform`.
 
-Điều này ngăn một pipeline hoặc token bị lộ thay thế artifact của nhóm khác.
+This prevents a compromised pipeline or leaked token from overwriting another team's artifacts.
 
-### Không cấp quyền delete nếu chỉ cần upload
+### Do Not Grant Delete Permission When Only Upload Is Needed
 
-Upload/publish và delete thường là các permission riêng. Release pipeline thường không cần xóa artifact. Nếu cần cleanup snapshot, dùng một job cleanup riêng với quyền xóa được giới hạn repository và retention policy.
+Upload/publish and delete are normally distinct permissions. Release pipelines generally do not need to delete artifacts. If snapshot cleanup is required, use a separate cleanup job whose delete permission is scoped to the repository and retention policy.
 
-## 15. Xác minh quyền bằng hai phép thử riêng
+## 15. Verifying Permissions with Two Separate Tests
 
-Sau khi cấu hình, kiểm tra read và publish bằng identity tương ứng.
+After configuring, test read and publish separately with their respective identities.
 
-### Phép thử đọc
+### Read Test
 
-- Dùng CI-read identity.
-- Chạy build từ cache lạnh hoặc runner sạch.
-- Resolve dependency nội bộ.
-- Xác nhận POM/module metadata và artifact tải được.
-- Xác nhận không có quyền ghi nếu repository policy hỗ trợ kiểm tra deny.
+- Use the CI-read identity.
+- Run a build from a cold cache or clean runner.
+- Resolve internal dependencies.
+- Confirm POM/module metadata and artifacts download.
+- Confirm write access is absent if repository policy supports deny testing.
 
-### Phép thử publish
+### Publish Test
 
-- Dùng publish identity trong repository thử nghiệm hoặc namespace thử.
-- Publish một tọa độ/version kiểm thử theo policy.
-- Xác nhận artifact và metadata xuất hiện.
-- Thử xác nhận identity không thể ghi vào repository/namespace ngoài phạm vi.
-- Thu hồi hoặc xóa artifact thử nghiệm theo quy trình quản trị.
+- Use the publish identity in a test repository or test namespace.
+- Publish a test coordinate/version per policy.
+- Confirm artifacts and metadata appear.
+- Test that the identity cannot write to out-of-scope repositories/namespaces.
+- Clean up or revoke the test artifact via administrative procedure.
 
-Không nên kiểm tra quyền ghi bằng cách cố ghi đè một release production. Dùng repository sandbox hoặc tọa độ thử nghiệm được phép.
+Never test write permissions by attempting to overwrite a production release. Use a sandbox repository or approved test coordinates.
 
-### HTTP status thường gặp
+### Common HTTP Status Codes
 
-| Mã | Ý nghĩa thường gặp | Hướng kiểm tra |
+| Code | Common Meaning | Where to Check |
 |---|---|---|
-| 401 Unauthorized | Thiếu hoặc sai thông tin xác thực | Credential có được cấp, đúng server id/username không? |
-| 403 Forbidden | Đã xác thực nhưng không đủ quyền | Identity có đúng read/deploy permission không? |
-| 404 Not Found | URL hoặc tọa độ không tồn tại; một số hệ thống ẩn tài nguyên không được phép xem | Repository URL, group, version và quyền đọc |
-| 409 Conflict | Version/artifact đã tồn tại hoặc trạng thái repository xung đột | Release immutability, redeploy policy |
-| 5xx | Repository server hoặc proxy gặp lỗi | Server health, request id, retry có giới hạn |
+| 401 Unauthorized | Missing or invalid authentication | Are credentials supplied, with the right server ID/username? |
+| 403 Forbidden | Authenticated but insufficient permissions | Does the identity have the right read/deploy permissions? |
+| 404 Not Found | URL or coordinates do not exist; some systems hide unauthorized resources | Repository URL, group, version, and read permissions |
+| 409 Conflict | Version/artifact already exists or repository state conflict | Release immutability, redeploy policy |
+| 5xx | Repository server or proxy error | Server health, request ID, bounded retry |
 
-Không phải mọi hệ thống đều trả đúng cùng mã cho cùng nguyên nhân. Đọc response body và server audit log theo quyền truy cập được cấp, nhưng không đưa token vào log.
+Not every system returns the exact same code for the same root cause. Read response bodies and server audit logs within granted access, without logging tokens.
 
-## 16. Tách quyền khi dùng artifact được tạo ở pipeline upstream
+## 16. Separating Permissions When Consuming Upstream Pipeline Artifacts
 
-Trong multi-project hoặc multi-repository organization, một pipeline có thể publish thư viện nội bộ và pipeline khác tải nó.
+In multi-project or multi-repository organizations, one pipeline may publish an internal library and another pipeline downloads it.
 
 ~~~text
 library pipeline
@@ -666,121 +666,121 @@ Read payment-core:2.3.0
 Build + test orders-service
 ~~~
 
-Pipeline payment-core cần publish permission cho namespace của thư viện. Pipeline orders-service chỉ cần read permission để tải dependency.
+The `payment-core` pipeline needs publish permission for the library's namespace. The `orders-service` pipeline needs only read permission to download the dependency.
 
-Không nên cấp cho orders-service quyền ghi vào repository của payment-core chỉ vì nó cần tiêu thụ artifact.
+Never grant `orders-service` write access to `payment-core`'s repository merely because it consumes the artifact.
 
-### Build theo thứ tự và artifact promotion
+### Ordered Builds and Artifact Promotion
 
-Nếu artifact upstream chưa được publish, downstream có thể dùng composite build hoặc orchestration tạo dependency trước. Khi artifact đã được phát hành, downstream nên tiêu thụ version cụ thể từ repository.
+If an upstream artifact is not yet published, downstream builds can use composite builds or orchestration to produce the dependency first. Once the artifact is released, downstream builds should consume the explicit version from the repository.
 
-Nếu tổ chức có quy trình promote artifact từ staging repository sang release repository, quyền promote có thể tách khỏi quyền upload ban đầu. Điều này cho phép kiểm tra artifact trước khi nó trở thành release chính thức.
+If an organization promotes artifacts from a staging repository to a release repository, promote permissions can be separated from initial upload permissions. This enables inspecting artifacts before they become official releases.
 
-## 17. Ký artifact và quyền publish
+## 17. Artifact Signing and Publish Permissions
 
-Một số tổ chức yêu cầu ký artifact hoặc metadata bằng key riêng. Ký và publish là hai thao tác khác nhau:
+Some organizations require signing artifacts or metadata with dedicated keys. Signing and publishing are two separate operations:
 
-- **Signing identity:** được phép tạo signature cho artifact theo chính sách.
-- **Publish identity:** được phép upload artifact vào repository.
-- **Read identity:** được phép tải artifact/signature để xác minh.
+- **Signing identity:** permitted to generate signatures for artifacts per policy.
+- **Publish identity:** permitted to upload artifacts to the repository.
+- **Read identity:** permitted to download artifacts/signatures for verification.
 
-Không nên để private signing key trong repository hoặc image. Release pipeline có thể yêu cầu key từ HSM, signing service hoặc secret manager. Build/test job thông thường không cần signing key.
+Do not place private signing keys inside repositories or images. Release pipelines can request keys from an HSM, signing service, or secret manager. Ordinary build/test jobs never need signing keys.
 
-Nếu pipeline ký artifact trước khi upload, hãy xác minh checksum của file được ký đúng với file được publish. Nếu repository manager tự ký hoặc tạo metadata, hiểu rõ identity và audit trail của thao tác đó.
+If the pipeline signs artifacts prior to upload, verify that checksums of signed files match the published files. If the repository manager itself signs or generates metadata, understand the identity and audit trail of that operation.
 
-### Xác minh chữ ký khi đọc
+### Verifying Signatures When Reading
 
-Consumer có thể tải artifact cùng signature và xác minh bằng public key/trust configuration được quản lý. Read identity chỉ cần quyền tải file và signature; không cần quyền ký hoặc publish.
+Consumers can download artifacts along with signatures and verify them using managed public keys/trust configuration. The read identity needs permission only to download files and signatures; it needs neither signing nor publish permissions.
 
-## 18. Audit, xoay vòng và thu hồi token
+## 18. Auditing, Rotating, and Revoking Tokens
 
-Quyền tách biệt chỉ hữu ích khi identity được quản lý trong suốt vòng đời.
+Separated permissions remain effective only when identities are managed across their full lifecycle.
 
-Các hoạt động cần có:
+Necessary operations:
 
-- Ghi nhận token/service account thuộc job hoặc project nào.
-- Theo dõi thời điểm token được dùng và repository bị truy cập.
-- Xoay vòng credential theo chính sách.
-- Thu hồi token khi project/job ngừng hoạt động.
-- Điều tra upload bất thường hoặc version không mong đợi.
-- Giữ audit log của publish/promote/delete.
-- Xác nhận token cũ không còn được pipeline tham chiếu sau khi xoay vòng.
+- Track which job or project owns each token/service account.
+- Monitor when tokens are used and which repositories are accessed.
+- Rotate credentials per policy.
+- Revoke tokens when projects/jobs are retired.
+- Investigate anomalous uploads or unexpected versions.
+- Retain audit logs of publish/promote/delete actions.
+- Confirm old tokens are no longer referenced by pipelines after rotation.
 
-### Khi token bị lộ
+### When a Token Leaks
 
-Quy trình phản ứng thường gồm:
+Typical incident response workflow:
 
-1. Thu hồi hoặc disable token bị lộ.
-2. Xác định repository, namespace và khoảng thời gian token có thể đã được sử dụng.
-3. Kiểm tra audit log để tìm upload, overwrite, delete hoặc thay đổi permission.
-4. Xác định artifact có bị thay đổi hay không bằng checksum/digest và provenance.
-5. Tạo credential mới với quyền tối thiểu.
-6. Cập nhật secret store/pipeline.
-7. Chạy lại build và xác minh quyền.
-8. Ghi nhận sự cố và hành động khắc phục.
+1. Revoke or disable the exposed token.
+2. Identify the repository, namespace, and time window during which the token may have been used.
+3. Inspect audit logs for uploads, overwrites, deletes, or permission changes.
+4. Determine whether artifacts were altered using checksums/digests and provenance.
+5. Provision new credentials with least privilege.
+6. Update secret stores/pipelines.
+7. Re-run builds and verify permissions.
+8. Document the incident and remediation actions.
 
-Nếu token chỉ có quyền đọc, phạm vi ảnh hưởng thường nhỏ hơn token publish/admin. Đây là một lý do quan trọng để tách credential từ đầu.
+If the token held read-only permissions, the impact scope is typically far smaller than a publish/admin token. That is a compelling reason to separate credentials from the start.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Có quyền tải dependency nghĩa là có quyền publish | Read và deploy/write là permission riêng. |
-| Build local cần publish token | Build/compile/test thông thường chỉ cần quyền đọc dependency. |
-| Dùng một token cho mọi pipeline sẽ đơn giản hơn | Token rộng làm tăng phạm vi ảnh hưởng khi bị lộ hoặc bị dùng sai. |
-| Maven repositories và distributionManagement là cùng một cấu hình | repositories dùng để đọc dependency; distributionManagement xác định đích deploy. |
-| Gradle repositories và publishing.repositories là cùng một danh sách | Một bên resolve dependency, bên kia publish publication. |
-| Có quyền đọc repository group là cần quyền admin | Consumer thường chỉ cần quyền đọc metadata và artifact qua group. |
-| Release publisher cần quyền xóa artifact | Publish không đồng nghĩa delete; release thường cần bất biến. |
-| Pull request job có thể nhận release token nếu secret được mask | Masking không biến secret thành an toàn khi cấp cho code không tin cậy. |
-| Token publish dùng được cho mọi namespace | Permission có thể và nên giới hạn theo repository/groupId/project. |
-| 401 và 403 có cùng nguyên nhân | 401 thường liên quan authentication; 403 thường liên quan authorization, nhưng server cụ thể có thể khác. |
-| Dùng admin token để thử build là cách xác nhận quyền | Admin token có thể che giấu thiếu quyền của identity thật. |
-| Snapshot và release có thể dùng chung policy | Snapshot thường cho phép cập nhật; release thường cần version bất biến. |
-| Job deploy ứng dụng cần quyền publish Maven | Nếu image/artifact đã được publish, deployment job thường chỉ cần quyền pull/read và quyền deploy vào môi trường. |
+| Permission to download dependencies means permission to publish | Read and deploy/write are separate permissions. |
+| Local builds need a publish token | Normal build/compile/test needs only dependency read permission. |
+| Using one token across all pipelines is simpler | Broad tokens expand blast radius if leaked or misused. |
+| Maven `repositories` and `distributionManagement` are the same config | `repositories` reads dependencies; `distributionManagement` sets the deploy target. |
+| Gradle `repositories` and `publishing.repositories` are the same list | One resolves dependencies, the other publishes publications. |
+| Reading a repository group requires admin permission | Consumers normally need read permission for metadata and artifacts via the group. |
+| Release publishers need artifact delete permission | Publishing does not require deleting; releases should generally be immutable. |
+| Pull request jobs can receive release tokens if secrets are masked | Masking does not make a secret safe to expose to untrusted code. |
+| A publish token can target any namespace | Permissions can and should be restricted by repository/`groupId`/project. |
+| 401 and 403 have the same cause | 401 usually relates to authentication; 403 usually relates to authorization, though specific servers may vary. |
+| Testing builds with an admin token verifies permissions | Admin tokens can mask missing permissions on the real identity. |
+| Snapshots and releases can share the same policy | Snapshots typically permit updates; releases typically require immutable versions. |
+| Application deployment jobs need Maven publish rights | Once images/artifacts are published, deployment jobs usually need only pull/read and environment deploy permissions. |
 
-## 20. Quy trình thiết kế quyền cho một project
+## 20. Permission Design Workflow for a Project
 
-Khi thiết lập repository access cho một project Java:
+When setting up repository access for a Java project:
 
-1. Liệt kê tất cả repository dùng để tải dependency, plugin, parent POM và BOM.
-2. Xác định repository group hoặc namespace mà project cần đọc.
-3. Tạo read identity chỉ có quyền tải metadata và artifact cần thiết.
-4. Cấu hình Gradle/Maven để dùng read credential từ secret store.
-5. Chạy cold build bằng identity read-only.
-6. Xác định artifact repository và namespace mà project sẽ publish.
-7. Tạo snapshot/release publisher riêng theo nhu cầu.
-8. Giới hạn quyền ghi vào đúng repository và groupId/project.
-9. Chỉ cấp publish credential trong job có nhiệm vụ publish.
-10. Kiểm tra release version, branch/tag, approval và điều kiện pipeline.
-11. Publish thử vào repository sandbox hoặc namespace kiểm thử.
-12. Xác nhận read job không thể ghi và publish job không thể ghi ngoài phạm vi.
-13. Lưu audit trail, checksum/signature và metadata release.
-14. Xây dựng lịch xoay vòng/thu hồi credential.
+1. List every repository used to download dependencies, plugins, parent POMs, and BOMs.
+2. Identify the repository groups or namespaces the project must read.
+3. Create a read identity permitted only to download required metadata and artifacts.
+4. Configure Gradle/Maven to pull read credentials from a secret store.
+5. Run a cold build using the read-only identity.
+6. Identify the artifact repository and namespace the project will publish to.
+7. Create separate snapshot/release publishers as needed.
+8. Restrict write permissions strictly to the assigned repository and `groupId`/project.
+9. Inject publish credentials only into jobs tasked with publishing.
+10. Enforce checks on release version, branch/tag, approvals, and pipeline gates.
+11. Test publishing to a sandbox repository or test namespace.
+12. Confirm read jobs cannot write and publish jobs cannot write out of scope.
+13. Retain audit trails, checksums/signatures, and release metadata.
+14. Establish a credential rotation and revocation schedule.
 
-Mỗi identity cần có owner và mục đích rõ. Nếu không còn biết token được dùng bởi job nào, việc xoay vòng và thu hồi sẽ khó thực hiện an toàn.
+Every identity needs a clear owner and purpose. If no one remembers which job uses a token, safe rotation and revocation become difficult.
 
-## 21. Ví dụ ma trận quyền cho pipeline
+## 21. Example Permission Matrix for a Pipeline
 
-Giả sử project orders-service có dependency nội bộ payment-core, cần publish release của chính nó và triển khai container image.
+Suppose the `orders-service` project has an internal dependency `payment-core`, needs to publish its own release, and deploys a container image.
 
-| Pipeline/job | Dependency repository | Maven release repository | Container registry | Deployment platform |
+| Pipeline/Job | Dependency repository | Maven release repository | Container registry | Deployment platform |
 |---|---|---|---|---|
-| Pull request checks | Read | Không | Không | Không |
-| Main branch tests | Read | Không | Không | Không |
-| Snapshot publish | Read | Write snapshot only | Không | Không |
-| Release build/test | Read | Không ở bước test | Không | Không |
-| Release publish | Read | Write orders-service release | Write image nếu stage tạo/push image | Không |
-| Staging deploy | Không cần nếu artifact đã có | Không | Pull image | Deploy staging |
-| Production deploy | Không cần nếu artifact đã có | Không | Pull image | Deploy production |
+| Pull request checks | Read | No | No | No |
+| Main branch tests | Read | No | No | No |
+| Snapshot publish | Read | Write snapshot only | No | No |
+| Release build/test | Read | Not at test step | No | No |
+| Release publish | Read | Write `orders-service` release | Write image if stage builds/pushes image | No |
+| Staging deploy | Not needed if artifact exists | No | Pull image | Deploy staging |
+| Production deploy | Not needed if artifact exists | No | Pull image | Deploy production |
 
-Đây là một mẫu để thảo luận với repository/platform team. Một số tổ chức dùng repository manager để promote artifact thay vì publish lại; một số tách image push và deploy thành hai identity. Điều quan trọng là mỗi job chỉ có các quyền nó thực sự sử dụng.
+This serves as a template for discussion with repository/platform teams. Some organizations use a repository manager to promote artifacts rather than republishing; some split image push and deployment into separate identities. What matters is that each job holds only the permissions it actually uses.
 
-## 22. Ví dụ kiểm tra cấu hình Gradle và Maven
+## 22. Gradle and Maven Verification Examples
 
-### Gradle: build đọc dependency, publish chỉ khi được cấp token
+### Gradle: Build Reads Dependencies, Publishes Only When Token Is Supplied
 
-Trong build.gradle, có thể khai báo hai khối repository độc lập. Build thường chỉ cần REPO_READ_USER và REPO_READ_TOKEN. Các biến RELEASE_PUBLISH_USER và RELEASE_PUBLISH_TOKEN chỉ được cấp trong release job.
+In `build.gradle`, you can declare two independent repository blocks. Ordinary builds need only `REPO_READ_USER` and `REPO_READ_TOKEN`. `RELEASE_PUBLISH_USER` and `RELEASE_PUBLISH_TOKEN` are supplied only inside the release job.
 
 ~~~groovy
 repositories {
@@ -808,17 +808,17 @@ publishing {
 }
 ~~~
 
-Release job chạy task publish được chọn. PR job không nhận release variables và không gọi task publish.
+The release job runs the chosen publish task. PR jobs do not receive release variables and do not invoke publish tasks.
 
-Trong dự án thực tế, có thể cần cấu hình plugin repository ở settings.gradle riêng. Hãy xác nhận tất cả repository được dùng trong build đều có quyền đọc phù hợp.
+In real projects, plugin repositories may also need configuration in `settings.gradle`. Ensure every repository used in the build has appropriate read permissions.
 
-### Maven: settings khác nhau theo job
+### Maven: Different Settings Per Job
 
-Một cách rõ ràng là dùng settings file tối thiểu cho từng job:
+A clean approach uses minimal settings files per job:
 
-- settings-read.xml: chỉ chứa server credential cho repository đọc.
-- settings-release.xml: chứa read credential và server credential cho release repository.
-- Cả hai file được tạo/cấp trong runner từ secret store, không commit credential vào Git.
+- `settings-read.xml`: contains only server credentials for read repositories.
+- `settings-release.xml`: contains read credentials plus server credentials for the release repository.
+- Both files are generated/supplied on the runner from a secret store, never committing credentials to Git.
 
 Build/test:
 
@@ -832,77 +832,76 @@ Release publish:
 ./mvnw --settings settings-release.xml --batch-mode clean deploy
 ~~~
 
-Tên file trên chỉ là ví dụ. Nếu settings file được tạo trong workspace, hãy đặt quyền file phù hợp và xóa sau khi job hoàn tất. Không upload file settings chứa secret thành artifact.
+These filenames are examples. If settings files are created in the workspace, set restrictive file permissions and delete them when the job completes. Never upload settings files containing secrets as artifacts.
 
-## 23. Checklist kiểm tra quyền trước khi phát hành
+## 23. Pre-Release Permission Checklist
 
-### Quyền đọc
+### Read Permissions
 
-- [ ] Tất cả dependency và plugin repository đã được liệt kê.
-- [ ] Read identity có thể tải POM/module metadata và artifact.
-- [ ] Cold build thành công với read identity.
-- [ ] Không cần quyền publish để compile/test.
-- [ ] Repository group không expose thêm nguồn không cần thiết.
+- [ ] All dependency and plugin repositories are listed.
+- [ ] Read identity can download POM/module metadata and artifacts.
+- [ ] Cold build succeeds with the read identity.
+- [ ] Publish permission is not required to compile/test.
+- [ ] Repository groups do not expose unintended sources.
 
-### Quyền ghi
+### Write Permissions
 
-- [ ] Snapshot và release repository có policy riêng nếu cần.
-- [ ] Publish identity chỉ ghi vào repository/namespace được giao.
-- [ ] Không cấp delete/admin nếu pipeline không cần.
-- [ ] Release repository bảo vệ version đã phát hành.
-- [ ] Publish task/goal được gọi tường minh.
+- [ ] Snapshot and release repositories have separate policies if needed.
+- [ ] Publish identity writes solely to assigned repositories/namespaces.
+- [ ] Delete/admin rights are not granted unless needed by the pipeline.
+- [ ] Release repository protects published versions.
+- [ ] Publish tasks/goals are invoked explicitly.
 
-### CI và secret
+### CI and Secrets
 
-- [ ] Pull request job không nhận release token.
-- [ ] Secret được lấy từ CI secret store hoặc identity ngắn hạn.
-- [ ] Token không xuất hiện trong source, log, image hoặc report.
-- [ ] Credential chỉ được cấp cho job cần dùng.
-- [ ] Có quy trình xoay vòng và thu hồi.
+- [ ] Pull request jobs do not receive release tokens.
+- [ ] Secrets are fetched from CI secret stores or short-lived identities.
+- [ ] Tokens do not appear in source, logs, images, or reports.
+- [ ] Credentials are supplied only to jobs that need them.
+- [ ] Rotation and revocation workflows exist.
 
-### Phát hành và audit
+### Release and Audit
 
-- [ ] Release source revision/version được xác định.
-- [ ] Artifact đã qua test và điều kiện phê duyệt.
-- [ ] Checksum/signature/provenance được lưu khi policy yêu cầu.
-- [ ] Publish target đúng repository và namespace.
-- [ ] Audit log cho phép truy vết identity đã upload.
-- [ ] Có cách xử lý khi publish sai hoặc token bị lộ.
+- [ ] Release source revision/version is verified.
+- [ ] Artifacts passed tests and approval gates.
+- [ ] Checksums/signatures/provenance are stored as required by policy.
+- [ ] Publish target matches the intended repository and namespace.
+- [ ] Audit logs trace which identity performed the upload.
+- [ ] Procedures exist for erroneous publishes or leaked tokens.
 
-## 24. Bài thực hành
+## 24. Hands-On Exercise
 
-Thực hành trong một repository thử nghiệm hoặc namespace sandbox:
+Practice in a test repository or sandbox namespace:
 
-1. Tạo một dependency nội bộ mẫu và publish version đầu tiên bằng publisher identity có scope giới hạn.
-2. Tạo read-only identity chỉ có quyền tải dependency từ repository chứa artifact đó.
-3. Cấu hình Gradle hoặc Maven để resolve dependency bằng read-only identity.
-4. Chạy build với cache lạnh và xác nhận dependency được tải thành công.
-5. Thử dùng read-only identity để publish vào sandbox; xác nhận server từ chối thao tác ghi.
-6. Tạo snapshot publisher chỉ có quyền ghi snapshot repository.
-7. Tạo release publisher chỉ có quyền ghi release repository của project.
-8. Cấu hình Gradle repositories và publishing.repositories bằng credential riêng, hoặc Maven repositories và distributionManagement với server id tương ứng.
-9. Chạy pull request/test job không cấp publish token và xác nhận build vẫn thành công.
-10. Chạy release job thử nghiệm có publish token, publish một version sandbox và xác minh artifact/metadata.
-11. Thử publish vào namespace ngoài phạm vi bằng identity sandbox; xác nhận permission được từ chối.
-12. Kiểm tra log, settings file và artifact để chắc chắn không chứa credential.
-13. Ghi lại identity, repository, permission, owner và quy trình xoay vòng token.
+1. Create a sample internal dependency and publish an initial version using a tightly scoped publisher identity.
+2. Create a read-only identity with permission solely to download dependencies from the repository holding that artifact.
+3. Configure Gradle or Maven to resolve the dependency using the read-only identity.
+4. Run a cold-cache build and confirm the dependency downloads successfully.
+5. Attempt to use the read-only identity to publish to the sandbox; confirm the server rejects the write operation.
+6. Create a snapshot publisher permitted to write only to the snapshot repository.
+7. Create a release publisher permitted to write only to the project's release repository.
+8. Configure Gradle `repositories` and `publishing.repositories` with distinct credentials, or Maven `repositories` and `distributionManagement` with matching server IDs.
+9. Run a pull request/test job without supplying publish tokens and confirm the build succeeds.
+10. Run a test release job with a publish token, publish a sandbox version, and inspect artifacts/metadata.
+11. Attempt to publish to an out-of-scope namespace using the sandbox identity; confirm permission is denied.
+12. Inspect logs, settings files, and artifacts to confirm no credentials leaked.
+13. Document identities, repositories, permissions, owners, and token rotation workflows.
 
-Sau bài thực hành, bạn cần giải thích được vì sao quyền đọc và quyền publish phải tách biệt, Maven/Gradle cấu hình hai loại repository ở đâu, cách CI cấp credential theo job, và cách xác minh permission bằng cả thao tác được phép lẫn thao tác bị từ chối.
+After the exercise, you should be able to explain why read and publish permissions must be separated, where Maven/Gradle configure both repository types, how CI supplies per-job credentials, and how to verify permissions using both allowed and denied operations.
 
-## 25. Tiêu chí hoàn tất thiết kế quyền repository
+## 25. Completion Criteria for Repository Permission Design
 
-Một thiết kế có thể xem là hoàn tất khi:
+A design can be considered complete when:
 
-1. Dependency read path được xác định rõ cho source dependency và build plugin.
-2. Read identity chỉ có quyền tải những repository cần thiết.
-3. Build/test job hoạt động mà không cần publish credential.
-4. Publish identity được tách theo snapshot/release hoặc phạm vi phát hành phù hợp.
-5. Publish chỉ ghi vào repository và namespace được giao.
-6. Release artifact được bảo vệ khỏi ghi đè ngoài quy trình.
-7. CI chỉ cấp credential cho job cần sử dụng.
-8. Secret không bị lộ trong source, log, artifact hoặc image.
-9. Permission được kiểm tra trong repository thử nghiệm.
-10. Audit, owner, rotation và revocation được xác định.
+1. Dependency read paths are clearly defined for source dependencies and build plugins.
+2. Read identities have permission solely to download required repositories.
+3. Build/test jobs operate without needing publish credentials.
+4. Publish identities are separated by snapshot/release or appropriate release scope.
+5. Publishing writes strictly to assigned repositories and namespaces.
+6. Release artifacts are protected against out-of-process overwrites.
+7. CI injects credentials strictly into jobs that use them.
+8. Secrets never leak in source, logs, artifacts, or images.
+9. Permissions are tested in a test repository.
+10. Auditing, ownership, rotation, and revocation are defined.
 
-Tách quyền đọc dependency khỏi quyền xuất bản làm cho build thông thường ít quyền hơn, release có kiểm soát hơn và sự cố credential có phạm vi ảnh hưởng nhỏ hơn. Khi thiết kế repository access, hãy bắt đầu từ câu hỏi mỗi job cần thực hiện hành động gì, sau đó cấp đúng quyền cho hành động đó.
-
+Separating dependency read permissions from publish permissions keeps routine builds less privileged, keeps releases controlled, and shrinks the blast radius of credential incidents. When designing repository access, start by asking what action each job needs to perform, then grant strictly the permissions required for that action.

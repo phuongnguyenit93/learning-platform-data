@@ -1,50 +1,50 @@
-# Danh sách kề và chi phí theo số đỉnh, số cạnh
+# Adjacency List and Cost by Vertex Count and Edge Count
 
-## 1. Vì sao cần một cách biểu diễn đồ thị?
+## 1. Why Do We Need a Graph Representation?
 
-Một đồ thị gồm tập đỉnh và tập cạnh. Đỉnh biểu diễn đối tượng; cạnh biểu diễn quan hệ hoặc kết nối giữa các đối tượng. Ví dụ:
+A graph consists of a set of vertices and a set of edges. Vertices represent objects; edges represent relationships or connections between objects. Examples:
 
-- Mạng xã hội: đỉnh là tài khoản, cạnh là quan hệ bạn bè hoặc theo dõi.
-- Bản đồ: đỉnh là giao lộ, cạnh là đoạn đường.
-- Mạng máy tính: đỉnh là thiết bị, cạnh là liên kết truyền dữ liệu.
-- Lịch học: đỉnh là môn học, cạnh có hướng biểu diễn môn tiên quyết.
+- Social network: vertices are accounts, edges are friendship or follow relationships.
+- Map: vertices are intersections, edges are road segments.
+- Computer network: vertices are devices, edges are data transmission links.
+- Course schedule: vertices are courses, directed edges represent prerequisites.
 
-Cùng một đồ thị có thể được lưu theo nhiều cách. Cách biểu diễn ảnh hưởng trực tiếp tới:
+The same graph can be stored in multiple ways. The representation directly affects:
 
-- Bộ nhớ cần dùng.
-- Chi phí kiểm tra một cạnh có tồn tại hay không.
-- Chi phí duyệt hàng xóm của một đỉnh.
-- Chi phí thêm/xóa đỉnh và cạnh.
-- Hiệu quả của BFS, DFS và các thuật toán đồ thị khác.
+- Required memory.
+- Cost of checking whether an edge exists.
+- Cost of iterating a vertex's neighbors.
+- Cost of adding/removing vertices and edges.
+- Efficiency of BFS, DFS, and other graph algorithms.
 
-Bài này tập trung vào **danh sách kề (adjacency list)** và phân tích chi phí theo:
+This lesson focuses on the **adjacency list** and analyzes costs in terms of:
 
-- V: số đỉnh (vertices).
-- E: số cạnh (edges).
+- V: number of vertices.
+- E: number of edges.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Biểu diễn đồ thị** này giúp lựa chọn danh sách kề dựa trên số đỉnh, số cạnh và loại truy vấn của ứng dụng.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on invariants, operations, and time/space complexity to choose suitable structures. This lesson in the **Graph Representations** chapter helps you choose adjacency lists based on vertex count, edge count, and application query patterns.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả danh sách kề và cách lưu hàng xóm của từng đỉnh.
-2. Phân biệt biểu diễn đồ thị có hướng, vô hướng và có trọng số.
-3. Tính số phần tử lưu trong danh sách kề theo V và E.
-4. Phân tích chi phí thêm, xóa, tìm cạnh và lấy bậc đỉnh.
-5. Giải thích vì sao BFS/DFS trên danh sách kề có chi phí O(V+E).
-6. Cài đặt adjacency list bằng list và dictionary trong Python.
-7. Chọn danh sách kề hoặc ma trận kề theo mật độ đồ thị và workload.
+1. Describe an adjacency list and how each vertex's neighbors are stored.
+2. Distinguish representations for directed, undirected, and weighted graphs.
+3. Calculate the number of entries stored in an adjacency list in terms of V and E.
+4. Analyze costs for adding, removing, checking edges, and getting vertex degree.
+5. Explain why BFS/DFS on an adjacency list costs O(V+E).
+6. Implement adjacency lists using lists and dictionaries in Python.
+7. Choose between an adjacency list and an adjacency matrix based on graph density and workload.
 
-## 2. Ký hiệu V và E
+## 2. Notation V and E
 
-Trước khi phân tích, cần xác định rõ:
+Before analyzing, let us clearly define:
 
-- **V** là số đỉnh trong đồ thị.
-- **E** là số cạnh trong đồ thị.
-- **deg(v)** là bậc của đỉnh v trong đồ thị vô hướng.
-- **outdeg(v)** là số cạnh đi ra khỏi v trong đồ thị có hướng.
-- **indeg(v)** là số cạnh đi vào v trong đồ thị có hướng.
+- **V** is the number of vertices in the graph.
+- **E** is the number of edges in the graph.
+- **deg(v)** is the degree of vertex v in an undirected graph.
+- **outdeg(v)** is the number of edges leaving v in a directed graph.
+- **indeg(v)** is the number of edges entering v in a directed graph.
 
-Ví dụ:
+Example:
 
 ~~~text
       1
@@ -59,20 +59,20 @@ E = {(0,1),(1,2),(2,0),(2,3)}
 V = 4, E = 4
 ~~~
 
-Và E cần được hiểu theo loại đồ thị:
+And E must be interpreted according to the graph type:
 
-- Đồ thị vô hướng: cạnh {u,v} không phân biệt chiều.
-- Đồ thị có hướng: cung (u,v) khác với (v,u).
-- Đồ thị đa cạnh: có thể có nhiều cạnh giữa cùng một cặp đỉnh.
-- Đồ thị đơn: không có cạnh song song; tùy định nghĩa có thể cho phép hoặc cấm self-loop.
+- Undirected graph: edge `{u,v}` makes no distinction of direction.
+- Directed graph: arc `(u,v)` differs from `(v,u)`.
+- Multigraph: multiple edges may exist between the same pair of vertices.
+- Simple graph: no parallel edges; depending on the definition, self-loops may be allowed or disallowed.
 
-Khi nói số phần tử trong adjacency list, ta phải phân biệt **số cạnh logic E** với **số mục hàng xóm được lưu**. Hai đại lượng này không luôn bằng nhau.
+When discussing the number of elements in an adjacency list, we must distinguish **logical edge count E** from **stored neighbor entries**. These two quantities are not always equal.
 
-## 3. Ý tưởng của danh sách kề
+## 3. Idea Behind the Adjacency List
 
-Với mỗi đỉnh u, lưu danh sách tất cả đỉnh kề với u. Nói cách khác, mỗi đỉnh có một danh sách hàng xóm.
+For each vertex u, store a list of all vertices adjacent to u. In other words, each vertex has a neighbor list.
 
-Ví dụ đồ thị vô hướng:
+Undirected graph example:
 
 ~~~text
 0 ----- 1
@@ -81,7 +81,7 @@ Ví dụ đồ thị vô hướng:
 2 ----- 3
 ~~~
 
-Một cách lưu:
+One way to store it:
 
 ~~~text
 adj[0] = [1, 2]
@@ -90,11 +90,11 @@ adj[2] = [0, 1, 3]
 adj[3] = [2]
 ~~~
 
-Mỗi hàng biểu diễn các đỉnh có cạnh nối với đỉnh ở bên trái.
+Each row displays the vertices connected to the vertex on the left.
 
-### 3.1. Mỗi đỉnh có một danh sách riêng
+### 3.1. Each Vertex Has Its Own List
 
-Với V đỉnh, ta có V danh sách:
+With V vertices, we have V lists:
 
 ~~~text
 adj
@@ -105,49 +105,49 @@ adj
  +-- adj[3] -> [2]
 ~~~
 
-Một đỉnh không có hàng xóm vẫn phải có một danh sách rỗng. Ví dụ đỉnh 4 cô lập:
+A vertex with no neighbors must still have an empty list. For example, isolated vertex 4:
 
 ~~~text
 adj[4] = []
 ~~~
 
-Đừng bỏ đỉnh cô lập khỏi cấu trúc chỉ vì nó không xuất hiện trong bất kỳ danh sách hàng xóm nào. Danh sách kề phải lưu cả tập đỉnh, không chỉ những đỉnh có cạnh.
+Do not omit an isolated vertex from the structure simply because it does not appear in any neighbor list. An adjacency list must store the entire vertex set, not only vertices that have edges.
 
-### 3.2. Cài đặt bằng mảng các danh sách
+### 3.2. Array-of-Lists Implementation
 
-Nếu đỉnh được đánh số liên tiếp từ 0 đến V−1, ta có thể dùng một mảng mà mỗi phần tử là một list:
+If vertices are numbered consecutively from 0 to V−1, we can use an array where each element is a list:
 
 ~~~python
 adj = [[] for _ in range(5)]
 ~~~
 
-Khi đó:
+Then:
 
-- adj[u] là danh sách hàng xóm của u.
-- len(adj) là số đỉnh V.
-- len(adj[u]) là số mục hàng xóm đã lưu tại u.
+- `adj[u]` is u's neighbor list.
+- `len(adj)` is the vertex count V.
+- `len(adj[u])` is the number of neighbor entries stored at u.
 
-Đây là cách biểu diễn phổ biến khi đỉnh được đánh số nguyên.
+This is a common representation when vertices are integer-indexed.
 
-Trong Python, mỗi list và mỗi mục tham chiếu còn có overhead đối tượng; phân tích O(V+E) mô tả tốc độ tăng trưởng, không phải số byte chính xác.
+In Python, each list and each referenced item also carries object overhead; O(V+E) analysis describes growth rate, not exact byte counts.
 
-## 4. Danh sách kề của đồ thị vô hướng
+## 4. Adjacency List of an Undirected Graph
 
-Trong đồ thị vô hướng, nếu có cạnh giữa u và v thì hai đỉnh là hàng xóm của nhau:
+In an undirected graph, if an edge connects u and v, the two vertices are neighbors of each other:
 
 \[
-v\in adj[u]\quad\text{và}\quad u\in adj[v].
+v\in adj[u]\quad\text{and}\quad u\in adj[v].
 \]
 
-Vì vậy, một cạnh logic {u,v} thường được lưu ở **hai danh sách**.
+Therefore, one logical edge `{u,v}` is normally stored in **two lists**.
 
-Ví dụ có các cạnh:
+Example with edges:
 
 \[
 E=\{\{0,1\},\{0,2\},\{1,2\},\{2,3\}\}.
 \]
 
-Danh sách kề:
+Adjacency list:
 
 ~~~text
 0: [1, 2]
@@ -156,42 +156,42 @@ Danh sách kề:
 3: [2]
 ~~~
 
-### 4.1. Vì sao một cạnh được lưu hai lần?
+### 4.1. Why Is an Edge Stored Twice?
 
-Cạnh {0,2} cho biết:
+Edge `{0,2}` indicates:
 
-- Khi duyệt từ 0, có thể đi tới 2.
-- Khi duyệt từ 2, có thể đi tới 0.
+- When traversing from 0, we can reach 2.
+- When traversing from 2, we can reach 0.
 
-Do đó, adjacency list lưu 2 trong adj[0] và 0 trong adj[2]. Mỗi cạnh vô hướng không có self-loop đóng góp hai mục hàng xóm.
+Hence the adjacency list stores 2 in `adj[0]` and 0 in `adj[2]`. Each non-loop undirected edge contributes two neighbor entries.
 
-### 4.2. Đếm số mục hàng xóm
+### 4.2. Counting Neighbor Entries
 
-Nếu đồ thị vô hướng không có self-loop:
+If an undirected graph has no self-loops:
 
 \[
 \sum_{v\in V}deg(v)=2E.
 \]
 
-Đây là hệ quả của định lý bắt tay: mỗi cạnh chạm vào đúng hai đầu mút, nên tổng bậc bằng hai lần số cạnh.
+This follows from the handshaking lemma: each edge touches two endpoints, so the sum of degrees equals twice the number of edges.
 
-Vì vậy:
+Thus:
 
-- Có V danh sách, kể cả danh sách rỗng.
-- Tổng số mục hàng xóm là 2E.
-- Tổng bộ nhớ theo bậc tăng trưởng là O(V+E).
+- There are V lists, including empty lists.
+- Total number of neighbor entries is 2E.
+- Total asymptotic space is O(V+E).
 
-Nếu có self-loop và quy ước lưu hai mục cho một vòng lặp tại cùng đỉnh, công thức tổng bậc vẫn tính loop hai lần. Nếu chọn quy ước lưu một mục, cần điều chỉnh cách tính degree và công thức tương ứng.
+If self-loops exist and the convention stores two entries for a loop at the same vertex, the degree sum formula still counts each loop twice. If adopting a convention that stores one entry, adjust degree calculation and formulas accordingly.
 
-## 5. Danh sách kề của đồ thị có hướng
+## 5. Adjacency List of a Directed Graph
 
-Trong đồ thị có hướng, cạnh (u,v) có chiều từ u tới v. Danh sách kề thường lưu **các đỉnh mà u có cạnh đi tới**:
+In a directed graph, edge `(u,v)` goes from u to v. The adjacency list typically stores **the vertices to which u has outgoing edges**:
 
 \[
 v\in adj[u]\iff (u,v)\in E.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 0 ---> 1
@@ -199,11 +199,11 @@ Ví dụ:
 |      v
 2 <--- 3
 
-Các cung:
+Arcs:
 (0,1), (1,3), (3,2), (2,0)
 ~~~
 
-Danh sách kề:
+Adjacency list:
 
 ~~~text
 0: [1]
@@ -212,41 +212,41 @@ Danh sách kề:
 3: [2]
 ~~~
 
-Mỗi cung được lưu một lần ở danh sách của đỉnh nguồn. Vì thế, nếu không có cạnh song song:
+Each arc is stored once in the source vertex's list. Hence, without parallel edges:
 
 \[
 \sum_{v\in V}outdeg(v)=E.
 \]
 
-### 5.1. Chiều đi vào không tự xuất hiện trong danh sách đi ra
+### 5.1. Incoming Direction Does Not Appear Automatically in Outgoing Lists
 
-Trong ví dụ trên, adj[0] = [1] cho biết 0 đi tới 1. Nó không cho biết các đỉnh nào có cạnh đi vào 0. Muốn biết các đỉnh đi vào 0, ta phải:
+In the example above, `adj[0] = [1]` tells us 0 goes to 1. It does not tell us which vertices have edges entering 0. To find vertices entering 0, we must:
 
-- Duyệt mọi danh sách để tìm đỉnh có 0 trong danh sách; hoặc
-- Lưu thêm danh sách kề ngược (incoming adjacency list).
+- Scan every list to find vertices containing 0; or
+- Additionally store an incoming adjacency list.
 
-Nếu lưu cả outgoing và incoming, mỗi cung có thể được tham chiếu ở hai cấu trúc, đổi thêm bộ nhớ để truy vấn cả hai chiều nhanh hơn.
+Storing both outgoing and incoming lists references each arc in two structures, trading extra memory for faster bidirectional queries.
 
-### 5.2. Out-degree và in-degree
+### 5.2. Out-Degree and In-Degree
 
-Với adjacency list chỉ lưu cạnh đi ra:
+With an adjacency list storing only outgoing edges:
 
-- outdeg(u) = len(adj[u]), truy cập O(1) với list.
-- indeg(u) cần quét tất cả danh sách, O(V+E), nếu không lưu thêm bộ đếm hoặc incoming list.
+- `outdeg(u) = len(adj[u])`, O(1) access for a list.
+- `indeg(u)` requires scanning all lists, O(V+E), unless extra counters or an incoming list are maintained.
 
-Đây là một khác biệt quan trọng khi chọn cấu trúc cho thuật toán cần nhiều truy vấn cạnh đi vào.
+This is an important distinction when choosing structures for algorithms that perform many incoming-edge queries.
 
-## 6. Danh sách kề có trọng số
+## 6. Weighted Adjacency Lists
 
-Trong đồ thị có trọng số, mỗi cạnh mang thêm một giá trị như khoảng cách, chi phí, thời gian hoặc dung lượng.
+In a weighted graph, each edge carries an additional value such as distance, cost, time, or capacity.
 
-Thay vì chỉ lưu đỉnh hàng xóm, lưu cặp:
+Instead of storing only the neighbor vertex, store a pair:
 
 \[
 (neighbor, weight).
 \]
 
-Ví dụ mạng đường:
+Road network example:
 
 ~~~text
 A --5-- B
@@ -256,7 +256,7 @@ A --5-- B
     C
 ~~~
 
-Một adjacency list có trọng số:
+A weighted adjacency list:
 
 ~~~text
 adj[0] = [(1, 5), (2, 2)]
@@ -264,27 +264,27 @@ adj[1] = [(0, 5), (2, 3)]
 adj[2] = [(0, 2), (1, 3)]
 ~~~
 
-Khi duyệt hàng xóm, thuật toán nhận cả đỉnh đích và trọng số.
+When iterating neighbors, the algorithm receives both the target vertex and the weight.
 
-### 6.1. Đồ thị có hướng có trọng số
+### 6.1. Weighted Directed Graphs
 
-Với cung u → v trọng số w, lưu (v,w) trong adj[u]. Không tự động thêm (u,w) vào adj[v] trừ khi đồ thị là vô hướng.
+For an arc u → v with weight w, store `(v, w)` in `adj[u]`. Do not automatically add `(u, w)` to `adj[v]` unless the graph is undirected.
 
-### 6.2. Trọng số có thể là số hoặc dữ liệu khác
+### 6.2. Weights Can Be Numbers or Other Data
 
-Trọng số thường là số để thuật toán so sánh hoặc cộng dồn. Nhưng cấu trúc danh sách kề không bắt buộc weight phải là số thực; nó có thể lưu nhãn, loại quan hệ hoặc metadata cạnh.
+Weights are usually numbers for comparison or summation in algorithms. However, the adjacency list structure does not require `weight` to be a float; it can store labels, relationship types, or edge metadata.
 
-Nếu một cặp đỉnh có nhiều cạnh với trọng số khác nhau, danh sách dạng list các cặp có thể giữ tất cả. Nếu dùng dictionary neighbor → weight, mỗi neighbor chỉ có một giá trị nên cạnh song song sẽ bị ghi đè hoặc cần xử lý riêng.
+If a vertex pair has multiple edges with different weights, a list-of-pairs adjacency list can retain all of them. Using a `neighbor → weight` dictionary gives each neighbor only one value, so parallel edges overwrite or require special handling.
 
-## 7. Cấu trúc dữ liệu cụ thể
+## 7. Concrete Data Structures
 
-### 7.1. Mảng các list
+### 7.1. Array of Lists
 
-Phù hợp khi:
+Suitable when:
 
-- Đỉnh được đánh số 0..V−1.
-- Số đỉnh đã biết hoặc ít thay đổi.
-- Cần duyệt hàng xóm nhanh và tuần tự.
+- Vertices are numbered 0..V−1.
+- The vertex count is known or rarely changes.
+- Fast sequential neighbor iteration is needed.
 
 ~~~python
 adj = [[] for _ in range(4)]
@@ -292,9 +292,9 @@ adj[0].append(1)
 adj[1].append(0)
 ~~~
 
-### 7.2. Dictionary ánh xạ đỉnh sang list
+### 7.2. Dictionary Mapping Vertices to Lists
 
-Nếu đỉnh có nhãn như tên thành phố hoặc mã thiết bị, dùng dictionary:
+If vertices have labels such as city names or device codes, use a dictionary:
 
 ~~~python
 adj = {
@@ -305,9 +305,9 @@ adj = {
 }
 ~~~
 
-Dictionary cho phép nhãn không liên tiếp và vẫn giữ đỉnh cô lập bằng danh sách rỗng.
+A dictionary supports non-contiguous labels and still preserves isolated vertices with empty lists.
 
-### 7.3. Weighted adjacency list
+### 7.3. Weighted Adjacency List
 
 ~~~python
 weighted_adj = {
@@ -317,230 +317,230 @@ weighted_adj = {
 }
 ~~~
 
-Đối với đồ thị lớn, kiểu dữ liệu cần được chọn theo yêu cầu về memory, tốc độ tra cứu và khả năng có cạnh song song.
+For large graphs, choose the data type according to memory constraints, lookup speed, and whether parallel edges can occur.
 
-## 8. Quy tắc lưu cạnh và các trường hợp biên
+## 8. Edge Storage Rules and Edge Cases
 
-Trước khi cài đặt, phải quyết định đồ thị thuộc loại nào và danh sách kề có cho phép lặp hay không.
+Before implementing, decide the graph type and whether the adjacency list allows duplicates.
 
-| Trường hợp | Cách biểu diễn bằng list |
+| Case | List representation |
 | --- | --- |
-| Đồ thị vô hướng đơn | Thêm v vào adj[u] và u vào adj[v] |
-| Đồ thị có hướng | Chỉ thêm v vào adj[u] |
-| Cạnh có trọng số | Lưu (v, weight) |
-| Cạnh song song | Cho phép nhiều mục giống đỉnh, hoặc lưu ID cạnh riêng |
-| Self-loop có hướng | Thêm u vào adj[u] một lần cho cung (u,u) |
-| Self-loop vô hướng | Chọn quy ước rõ; ví dụ lưu hai mục u trong adj[u] để phản ánh hai đầu mút |
-| Đỉnh cô lập | Giữ danh sách rỗng trong adj |
+| Simple undirected graph | Add v to `adj[u]` and u to `adj[v]` |
+| Directed graph | Add v only to `adj[u]` |
+| Weighted edge | Store `(v, weight)` |
+| Parallel edges | Allow multiple entries with the same vertex, or store separate edge IDs |
+| Directed self-loop | Add u to `adj[u]` once for arc `(u,u)` |
+| Undirected self-loop | Pick an explicit convention; e.g., store two entries of u in `adj[u]` to reflect both endpoints |
+| Isolated vertex | Keep an empty list in `adj` |
 
-### 8.1. Cạnh song song
+### 8.1. Parallel Edges
 
-Với multigraph, hai cạnh khác nhau có thể nối cùng u và v. List có thể lưu:
+In a multigraph, two distinct edges can connect the same u and v. A list can store:
 
 ~~~text
 adj[u] = [v, v]
 ~~~
 
-Nếu hai cạnh có trọng số khác nhau:
+If the two edges have different weights:
 
 ~~~text
 adj[u] = [(v, 4), (v, 9)]
 ~~~
 
-Không dùng set hoặc dictionary một giá trị cho mỗi neighbor nếu cần giữ các cạnh song song mà chưa có cơ chế lưu ID cạnh.
+Do not use a set or single-value dictionary per neighbor if parallel edges must be preserved without an edge-ID mechanism.
 
-### 8.2. Self-loop
+### 8.2. Self-Loops
 
-Self-loop là cạnh nối một đỉnh với chính nó. Với đồ thị có hướng, đó là cung u → u. Với đồ thị vô hướng, quy ước đếm bậc thường tính loop hai lần vì nó chạm vào đỉnh ở cả hai đầu.
+A self-loop connects a vertex to itself. In a directed graph, it is arc u → u. In an undirected graph, degree-counting conventions usually count a loop twice because it touches the vertex at both ends.
 
-Nếu triển khai undirected add_edge(u,u) bằng cách append hai lần vào cùng adj[u], len(adj[u]) phản ánh degree theo quy ước hai đầu mút. Hãy giữ quy tắc nhất quán khi xóa và đếm cạnh.
+If undirected `add_edge(u,u)` is implemented by appending twice to the same `adj[u]`, `len(adj[u])` reflects degree under the two-endpoint convention. Keep this rule consistent when deleting and counting edges.
 
-## 9. Bất biến của adjacency list
+## 9. Adjacency List Invariants
 
-Một biểu diễn hợp lệ cần giữ:
+A valid representation should preserve:
 
-1. Mỗi đỉnh thuộc tập V đều có một danh sách kề.
-2. Mỗi mục hàng xóm tham chiếu tới một đỉnh hợp lệ.
-3. Đồ thị có hướng: mục v trong adj[u] biểu diễn cung u → v.
-4. Đồ thị vô hướng: nếu v nằm trong adj[u], u cũng phải nằm trong adj[v] theo cùng chính sách cạnh.
-5. Với weighted graph, mỗi mục phải chứa cả neighbor và weight đúng kiểu.
-6. Nếu cho phép cạnh song song, số mục lặp phải khớp số cạnh logic.
-7. Đỉnh cô lập vẫn tồn tại với danh sách rỗng.
+1. Every vertex in V has an adjacency list.
+2. Every neighbor entry references a valid vertex.
+3. Directed graph: entry v in `adj[u]` represents arc u → v.
+4. Undirected graph: if v is in `adj[u]`, u must also be in `adj[v]` under the same edge policy.
+5. Weighted graph: every entry contains both neighbor and weight of the proper type.
+6. If parallel edges are allowed, duplicate entry counts match the logical edge count.
+7. Isolated vertices remain present with empty lists.
 
-Nếu một cạnh vô hướng chỉ được thêm vào một phía, biểu diễn trở nên bất đối xứng. BFS từ một đầu có thể đi được nhưng từ đầu kia không đi được, dẫn đến kết quả sai.
+If an undirected edge is added to only one side, the representation becomes asymmetric. BFS from one end may succeed while failing from the other, leading to wrong results.
 
-## 10. Chi phí bộ nhớ theo V và E
+## 10. Memory Cost in Terms of V and E
 
-Đây là ưu điểm chính của adjacency list trên đồ thị thưa.
+This is the primary advantage of adjacency lists on sparse graphs.
 
-### 10.1. Đồ thị có hướng
+### 10.1. Directed Graphs
 
-Mỗi đỉnh cần một danh sách, nên có V danh sách. Mỗi cung được lưu đúng một mục trong danh sách nguồn:
+Each vertex needs a list, giving V lists. Each arc is stored as exactly one entry in its source's list:
 
 \[
 space=O(V+E).
 \]
 
-### 10.2. Đồ thị vô hướng
+### 10.2. Undirected Graphs
 
-Mỗi đỉnh cần một danh sách. Mỗi cạnh không self-loop được lưu ở hai đầu:
+Each vertex needs a list. Each non-loop edge is stored at both ends:
 
 \[
-\text{tổng số mục hàng xóm}=2E.
+\text{total neighbor entries}=2E.
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 space=O(V+2E)=O(V+E).
 \]
 
-Hệ số 2 không làm đổi bậc tiệm cận, nhưng vẫn quan trọng khi ước lượng bộ nhớ thực tế.
+The factor of 2 does not alter the asymptotic order, yet still matters when estimating real memory consumption.
 
-### 10.3. Vì sao phải có O(V)?
+### 10.3. Why Must There Be O(V)?
 
-Ngay cả đồ thị không có cạnh:
+Even in a graph with no edges:
 
 \[
 E=0.
 \]
 
-Ta vẫn phải lưu V đỉnh, mỗi đỉnh có danh sách rỗng. Do đó bộ nhớ không phải O(E) mà là O(V+E).
+We still have to store V vertices, each with an empty list. Thus memory is not O(E) but O(V+E).
 
-### 10.4. Cận trên số cạnh trong đồ thị đơn
+### 10.4. Upper Bounds on Edge Count in Simple Graphs
 
-Với đồ thị đơn vô hướng không self-loop:
+For a simple undirected graph without self-loops:
 
 \[
 E\le \frac{V(V-1)}{2}=O(V^2).
 \]
 
-Với đồ thị đơn có hướng không self-loop:
+For a simple directed graph without self-loops:
 
 \[
 E\le V(V-1)=O(V^2).
 \]
 
-Nếu đồ thị rất dày, E có thể là Θ(V²), khi đó adjacency list cũng dùng O(V²) mục. Lợi thế bộ nhớ rõ nhất khi E nhỏ hơn nhiều so với V².
+If the graph is very dense, E can be Θ(V²), in which case an adjacency list also uses O(V²) entries. The memory advantage is clearest when E is much smaller than V².
 
-## 11. Chi phí duyệt hàng xóm và kiểm tra cạnh
+## 11. Cost of Iterating Neighbors and Checking Edges
 
-Với list, duyệt toàn bộ hàng xóm của u tốn:
+With a list, iterating all neighbors of u takes:
 
 \[
 O(deg(u))
 \]
 
-trong đồ thị vô hướng, hoặc O(outdeg(u)) trong đồ thị có hướng.
+in an undirected graph, or O(outdeg(u)) in a directed graph.
 
-Tổng quét mọi danh sách:
+Total scan across all lists:
 
 \[
 \sum_u O(|adj[u]|)=O(V+E).
 \]
 
-### 11.1. Kiểm tra có cạnh u → v?
+### 11.1. Checking if Edge u → v Exists
 
-Nếu adj[u] là list, phải tìm v trong danh sách:
+If `adj[u]` is a list, we must search for v in the list:
 
 \[
 O(|adj[u]|)=O(outdeg(u)).
 \]
 
-Với đồ thị vô hướng, chi phí là O(deg(u)).
+For an undirected graph, the cost is O(deg(u)).
 
-Nếu cần kiểm tra cạnh rất thường xuyên, có thể dùng set cho hàng xóm để tra cứu trung bình O(1), nhưng set có overhead bộ nhớ và không tự giữ cạnh song song.
+If edge lookups are very frequent, sets can be used for neighbors to achieve expected O(1) lookup, though sets carry memory overhead and do not naturally retain parallel edges.
 
-### 11.2. Lấy degree
+### 11.2. Getting Degree
 
-Với list:
+With a list:
 
-- Đồ thị vô hướng: degree(u) = len(adj[u]), O(1).
-- Đồ thị có hướng: outdegree(u) = len(adj[u]), O(1).
-- Indegree(u): cần quét toàn bộ danh sách, O(V+E), nếu không lưu thêm incoming list hoặc bộ đếm.
+- Undirected graph: `degree(u) = len(adj[u])`, O(1).
+- Directed graph: `outdegree(u) = len(adj[u])`, O(1).
+- `indegree(u)`: requires scanning all lists, O(V+E), unless an incoming list or counter is maintained.
 
-## 12. Chi phí thêm và xóa cạnh
+## 12. Cost of Adding and Removing Edges
 
-### 12.1. Thêm cạnh
+### 12.1. Adding an Edge
 
-Nếu chỉ append và không kiểm tra cạnh trùng:
+When simply appending without duplicate checks:
 
-- Có hướng: append v vào adj[u], O(1) amortized.
-- Vô hướng: append v vào adj[u] và u vào adj[v], O(1) amortized.
+- Directed: append v to `adj[u]`, O(1) amortized.
+- Undirected: append v to `adj[u]` and u to `adj[v]`, O(1) amortized.
 
-Chi phí amortized phản ánh việc list động đôi khi phải cấp phát/copy khi tăng capacity.
+Amortized cost reflects that dynamic lists occasionally allocate and copy when growing capacity.
 
-Nếu đồ thị đơn và cần bảo đảm không thêm cạnh trùng, phải kiểm tra v đã có trong adj[u] chưa. Với list, bước kiểm tra là O(deg(u)); sau đó mới append nếu chưa có.
+If the graph is simple and must prevent duplicate edges, we must check whether v is already in `adj[u]` before appending. With a list, this check takes O(deg(u)), followed by appending if absent.
 
-### 12.2. Xóa cạnh
+### 12.2. Removing an Edge
 
-Với list, cần tìm mục rồi xóa:
+With a list, the entry must be located and removed:
 
-- Có hướng: O(outdeg(u)).
-- Vô hướng: tìm và xóa ở cả hai đầu, O(deg(u)+deg(v)).
+- Directed: O(outdeg(u)).
+- Undirected: locate and remove at both ends, O(deg(u)+deg(v)).
 
-Nếu có cạnh song song, cần xác định xóa một cạnh hay xóa tất cả cạnh giữa hai đỉnh. Với weighted multigraph, phải xác định cạnh nào theo weight hoặc edge ID.
+If parallel edges exist, specify whether to delete one edge or all edges between the two vertices. In a weighted multigraph, identify which edge by weight or edge ID.
 
-## 13. Chi phí thêm và xóa đỉnh
+## 13. Cost of Adding and Removing Vertices
 
-### 13.1. Thêm đỉnh
+### 13.1. Adding a Vertex
 
-Với dictionary, thêm một khóa mới có chi phí trung bình O(1). Với mảng list có kích thước V, thêm một đỉnh có thể append một danh sách rỗng, amortized O(1), nếu chỉ số mới được quản lý nhất quán.
+With a dictionary, inserting a new key takes O(1) average time. With an array of lists of size V, adding a vertex can append an empty list in O(1) amortized time, provided the new index is managed consistently.
 
-### 13.2. Xóa đỉnh
+### 13.2. Removing a Vertex
 
-Xóa u đòi hỏi:
+Removing u requires:
 
-- Bỏ danh sách cạnh đi ra từ u.
-- Xóa mọi cạnh đi vào u.
-- Cập nhật danh sách của các hàng xóm.
-- Cập nhật ánh xạ nhãn/index nếu có.
+- Dropping the outgoing edge list of u.
+- Deleting all edges entering u.
+- Updating neighbors' lists.
+- Updating label/index mappings if present.
 
-Với adjacency list đơn giản không có incoming index, phải quét các danh sách để tìm cạnh trỏ tới u. Chi phí tổng quát O(V+E), cộng thao tác xóa các mục tìm được.
+In a plain adjacency list without an incoming index, all lists must be scanned to find edges pointing to u. Overall cost is O(V+E), plus removing the found entries.
 
-Trong đồ thị vô hướng, có thể duyệt danh sách hàng xóm của u để xóa u khỏi từng danh sách hàng xóm, nhưng xóa khỏi list vẫn cần tìm mục. Nếu dữ liệu lớn và thường xuyên xóa đỉnh/cạnh, cân nhắc set hoặc cấu trúc chỉ mục cạnh.
+In an undirected graph, we can iterate u's neighbor list to remove u from each neighbor's list, though deleting from a list still requires finding the entry. For large data with frequent vertex/edge deletions, consider sets or an edge-index structure.
 
-## 14. Bảng độ phức tạp tổng hợp
+## 14. Summary Complexity Table
 
-Giả định:
+Assumptions:
 
-- Có V đỉnh và E cạnh logic.
-- Mỗi đỉnh có một list.
-- Đồ thị có hướng lưu mỗi cung một lần; đồ thị vô hướng lưu hai mục cho cạnh không self-loop.
-- Không có chỉ mục phụ, trừ khi ghi chú.
+- V vertices and E logical edges.
+- Each vertex has one list.
+- Directed graphs store each arc once; undirected graphs store two entries per non-loop edge.
+- No auxiliary indices unless noted.
 
-| Thao tác | Đồ thị có hướng | Đồ thị vô hướng |
+| Operation | Directed graph | Undirected graph |
 | --- | --- | --- |
-| Bộ nhớ | O(V+E) | O(V+E), thường có 2E mục kề |
-| Duyệt hàng xóm u | O(outdeg(u)) | O(deg(u)) |
-| Duyệt toàn bộ danh sách | O(V+E) | O(V+E) |
-| Kiểm tra cạnh u → v | O(outdeg(u)) | O(deg(u)) |
-| Thêm cạnh, không kiểm tra trùng | O(1) amortized | O(1) amortized, append hai đầu |
-| Thêm cạnh đơn, có kiểm tra trùng | O(outdeg(u)) | O(deg(u)) |
-| Xóa một cạnh | O(outdeg(u)) | O(deg(u)+deg(v)) |
-| Lấy out-degree/degree | O(1) | O(1) |
-| Lấy in-degree nếu không có incoming list | O(V+E) | Không áp dụng riêng chiều vào |
-| Thêm đỉnh | O(1) amortized với map/list động | O(1) amortized với map/list động |
-| Xóa đỉnh, không có chỉ mục ngược | O(V+E) | O(V+E) |
-| BFS/DFS toàn đồ thị | O(V+E), nếu chạy vòng ngoài qua mọi thành phần | O(V+E), nếu chạy vòng ngoài qua mọi thành phần |
+| Space | O(V+E) | O(V+E), typically 2E adjacency entries |
+| Iterate neighbors of u | O(outdeg(u)) | O(deg(u)) |
+| Scan all lists | O(V+E) | O(V+E) |
+| Check edge u → v | O(outdeg(u)) | O(deg(u)) |
+| Add edge, no duplicate check | O(1) amortized | O(1) amortized, append both ends |
+| Add simple edge, with duplicate check | O(outdeg(u)) | O(deg(u)) |
+| Remove an edge | O(outdeg(u)) | O(deg(u)+deg(v)) |
+| Get out-degree / degree | O(1) | O(1) |
+| Get in-degree without incoming list | O(V+E) | Separate incoming direction not applicable |
+| Add vertex | O(1) amortized with dynamic map/list | O(1) amortized with dynamic map/list |
+| Remove vertex, no reverse index | O(V+E) | O(V+E) |
+| Full-graph BFS/DFS | O(V+E), with outer loop over all components | O(V+E), with outer loop over all components |
 
-Các chi phí tìm/xóa trong list phụ thuộc số hàng xóm của đỉnh, không trực tiếp là O(E) cho mọi thao tác. Tuy nhiên, cận trên của một danh sách đơn lẻ là O(E).
+Find/remove costs in a list depend on the vertex's neighbor count, not directly O(E) for every operation. However, the upper bound of a single list is O(E).
 
-## 15. BFS trên danh sách kề
+## 15. BFS on an Adjacency List
 
-Breadth-First Search duyệt theo từng lớp khoảng cách từ đỉnh bắt đầu. Với đồ thị không trọng số, BFS còn tìm được số cạnh ít nhất từ nguồn tới các đỉnh có thể đến.
+Breadth-First Search explores layer by layer in distance from the start vertex. On unweighted graphs, BFS also finds the fewest-edge distances from the source to reachable vertices.
 
-### 15.1. Các bước
+### 15.1. Steps
 
-1. Đánh dấu đỉnh bắt đầu đã thăm và đưa vào queue.
-2. Lấy một đỉnh u khỏi đầu queue.
-3. Duyệt adj[u].
-4. Với mỗi hàng xóm chưa thăm, đánh dấu ngay khi đưa vào queue.
-5. Lặp đến khi queue rỗng.
+1. Mark the start vertex as visited and enqueue it.
+2. Dequeue a vertex u from the front of the queue.
+3. Iterate through `adj[u]`.
+4. For each unvisited neighbor, mark it visited immediately upon enqueueing.
+5. Repeat until the queue is empty.
 
-Đánh dấu khi enqueue giúp một đỉnh không bị thêm vào queue nhiều lần từ các cha khác nhau.
+Marking upon enqueueing prevents a vertex from being added to the queue multiple times by different parents.
 
-### 15.2. Ví dụ Python
+### 15.2. Python Example
 
 ~~~python
 from collections import deque
@@ -575,29 +575,29 @@ assert bfs(adj, 0) == [0, 1, 2, 3]
 assert bfs(adj, 4) == [4]
 ~~~
 
-Kết quả BFS có thể khác thứ tự nếu danh sách hàng xóm được lưu theo thứ tự khác. Điều quan trọng là mỗi đỉnh reachable được thăm đúng một lần.
+BFS visit order may differ if neighbor lists are stored in a different order. What matters is that every reachable vertex is visited exactly once.
 
-### 15.3. Vì sao BFS là O(V+E)?
+### 15.3. Why Is BFS O(V+E)?
 
-Trong một lần BFS:
+In a single BFS run:
 
-- Mỗi đỉnh được đưa vào queue và xử lý tối đa một lần: O(V).
-- Khi xử lý u, ta quét toàn bộ adj[u].
-- Tổng số mục kề được quét qua mọi đỉnh là O(E) với đồ thị có hướng hoặc O(2E) với vô hướng.
+- Each vertex is enqueued and processed at most once: O(V).
+- When processing u, we scan all of `adj[u]`.
+- Total adjacency entries scanned across all vertices is O(E) for directed graphs or O(2E) for undirected graphs.
 
-Do đó:
+Therefore:
 
 \[
 T_{BFS}=O(V+E).
 \]
 
-Nếu chỉ chạy từ một nguồn, chính xác hơn là O(V_r+E_r), với V_r và E_r là số đỉnh/cạnh trong phần có thể đến từ nguồn. Cận O(V+E) là cận trên toàn đồ thị.
+When run from a single source, more precisely it is O(V_r+E_r), where V_r and E_r are the vertices/edges in the part reachable from the source. The O(V+E) bound is the whole-graph upper bound.
 
-## 16. DFS trên danh sách kề
+## 16. DFS on an Adjacency List
 
-Depth-First Search đi sâu theo một nhánh trước khi quay lui. Có thể cài đặt đệ quy hoặc dùng stack tường minh.
+Depth-First Search goes deep down one branch before backtracking. It can be implemented recursively or with an explicit stack.
 
-### 16.1. DFS lặp
+### 16.1. Iterative DFS
 
 ~~~python
 def dfs(adj, start):
@@ -605,7 +605,7 @@ def dfs(adj, start):
     order = [start]
     stack = [(start, iter(adj[start]))]
 
-    # Mỗi frame giữ iterator hàng xóm, mô phỏng DFS đệ quy.
+    # Each frame holds a neighbor iterator, mirroring recursive DFS.
     while stack:
         u, neighbors = stack[-1]
         v = next(neighbors, None)
@@ -624,19 +624,19 @@ assert set(dfs(adj, 0)) == {0, 1, 2, 3}
 assert dfs(adj, 4) == [4]
 ~~~
 
-### 16.2. Chi phí
+### 16.2. Cost
 
-DFS cũng xử lý mỗi đỉnh tối đa một lần và quét danh sách hàng xóm của mỗi đỉnh đã thăm. Vì vậy:
+DFS also processes each vertex at most once and scans the neighbor list of each visited vertex. Therefore:
 
 \[
 T_{DFS}=O(V+E).
 \]
 
-Bộ nhớ phụ cho visited và stack/recursion là O(V). Danh sách kề chiếm O(V+E) riêng.
+Auxiliary space for `visited` and the stack/recursion is O(V). The adjacency list itself takes O(V+E).
 
-## 17. Duyệt toàn bộ đồ thị có nhiều thành phần
+## 17. Traversing an Entire Graph with Multiple Components
 
-BFS/DFS bắt đầu từ một đỉnh chỉ thăm phần có thể đến từ đỉnh đó. Nếu đồ thị không liên thông, muốn duyệt mọi đỉnh phải lặp qua tất cả đỉnh:
+BFS/DFS starting from one vertex visits only the portion reachable from that vertex. If the graph is disconnected, visiting all vertices requires looping over every vertex:
 
 ~~~python
 def connected_components(adj):
@@ -664,98 +664,98 @@ def connected_components(adj):
     return components
 ~~~
 
-Vòng ngoài bảo đảm cả đỉnh cô lập cũng được đưa vào một thành phần riêng. Tổng thời gian vẫn O(V+E), vì mỗi đỉnh và mỗi mục kề chỉ được xử lý số lần hằng.
+The outer loop guarantees that isolated vertices are also placed into their own components. Total time remains O(V+E), because each vertex and each adjacency entry is processed a constant number of times.
 
-Hàm này giả định đồ thị vô hướng. Với đồ thị có hướng, phép duyệt từ một đỉnh chưa thăm tạo ra các vùng reachable theo chiều cung; nó không tự động tính weakly connected components hoặc strongly connected components.
+This function assumes an undirected graph. On a directed graph, traversing from an unvisited vertex produces regions reachable along arc directions; it does not automatically compute weakly connected components or strongly connected components.
 
-## 18. Danh sách kề và ma trận kề
+## 18. Adjacency List vs. Adjacency Matrix
 
-Hai cách biểu diễn phổ biến có trade-off khác nhau:
+The two common representations offer different trade-offs:
 
-| Tiêu chí | Danh sách kề | Ma trận kề |
+| Criterion | Adjacency list | Adjacency matrix |
 | --- | --- | --- |
-| Bộ nhớ | O(V+E) | O(V²) |
-| Duyệt hàng xóm của u | O(deg(u)) | O(V) |
-| Kiểm tra cạnh u-v | O(deg(u)) với list; trung bình O(1) nếu set | O(1) |
-| Thêm cạnh | O(1) amortized nếu append | O(1) nếu ma trận đã cấp phát |
-| Xóa cạnh | Tìm và xóa trong danh sách | Gán ô về 0/None, O(1) |
-| Phù hợp | Đồ thị thưa, duyệt hàng xóm nhiều | Đồ thị dày hoặc truy vấn cạnh liên tục |
+| Space | O(V+E) | O(V²) |
+| Iterate neighbors of u | O(deg(u)) | O(V) |
+| Check edge u-v | O(deg(u)) with list; expected O(1) with set | O(1) |
+| Add edge | O(1) amortized on append | O(1) if matrix is already allocated |
+| Remove edge | Search and remove in list | Set cell to 0/None, O(1) |
+| Best suited for | Sparse graphs, heavy neighbor iteration | Dense graphs or frequent edge queries |
 
-### 18.1. Đồ thị thưa
+### 18.1. Sparse Graphs
 
-Đồ thị thưa có E nhỏ hơn nhiều so với V². Ví dụ mạng đường bộ thường không có kết nối trực tiếp giữa mọi cặp giao lộ.
+Sparse graphs have E much smaller than V². For example, road networks rarely have direct connections between every pair of intersections.
 
-Khi E = O(V), adjacency list dùng O(V) bộ nhớ, trong khi matrix vẫn dùng O(V²). Vì vậy list tiết kiệm đáng kể.
+When E = O(V), an adjacency list uses O(V) memory, whereas a matrix still uses O(V²). Lists therefore save substantial memory.
 
-### 18.2. Đồ thị dày
+### 18.2. Dense Graphs
 
-Nếu gần như mọi cặp đỉnh đều nối với nhau, E = Θ(V²). Adjacency list lúc này cũng lưu Θ(V²) mục. Ma trận có thể tiện hơn nếu ứng dụng liên tục hỏi “u có nối trực tiếp với v không?”.
+If nearly every pair of vertices is connected, E = Θ(V²). An adjacency list then also stores Θ(V²) entries. A matrix may be more convenient if the application constantly asks "is u directly connected to v?".
 
-Không có một biểu diễn tốt nhất cho mọi workload. Hãy bắt đầu từ các thao tác thường dùng.
+No single representation is best for every workload. Start from the operations performed most often.
 
-## 19. Các tối ưu và biến thể của adjacency list
+## 19. Optimizations and Variants of Adjacency Lists
 
-### 19.1. List hay set cho hàng xóm?
+### 19.1. List or Set for Neighbors?
 
 **List**:
 
-- Duyệt tuần tự nhanh và gọn.
-- Cho phép cạnh song song.
-- Kiểm tra tồn tại và xóa một neighbor cần tìm tuyến tính.
+- Fast and compact sequential iteration.
+- Allows parallel edges.
+- Checking existence and removing a neighbor requires linear search.
 
 **Set**:
 
-- Kiểm tra tồn tại trung bình O(1).
-- Thêm/xóa trung bình O(1).
-- Không giữ cạnh song song theo cách thông thường.
-- Có overhead bộ nhớ lớn hơn và thứ tự duyệt không được đảm bảo.
+- Expected O(1) existence check.
+- Expected O(1) add/remove.
+- Does not keep parallel edges in the usual way.
+- Higher memory overhead and iteration order is not guaranteed.
 
-Một số ứng dụng dùng set khi đồ thị đơn và truy vấn membership thường xuyên; dùng list khi duyệt là chủ yếu hoặc cần multigraph.
+Some applications use sets for simple graphs with frequent membership queries; others use lists when traversal dominates or multigraphs are needed.
 
-### 19.2. Lưu cả incoming và outgoing
+### 19.2. Storing Both Incoming and Outgoing
 
-Với đồ thị có hướng, có thể lưu:
+For directed graphs, you can store:
 
-- out_adj[u]: các đỉnh u trỏ tới.
-- in_adj[v]: các đỉnh trỏ tới v.
+- `out_adj[u]`: vertices that u points to.
+- `in_adj[v]`: vertices pointing to v.
 
-Khi thêm cung u → v, cập nhật cả hai. Khi đó duyệt đỉnh đi ra hoặc đi vào đều theo số cạnh tương ứng. Đổi lại, phải giữ hai cấu trúc đồng bộ và dùng thêm O(E) bộ nhớ.
+When adding arc u → v, update both. Iterating outgoing or incoming edges then scales with the respective degree. In return, both structures must be kept synchronized and an extra O(E) memory is used.
 
-### 19.3. Lưu edge ID
+### 19.3. Storing Edge IDs
 
-Nếu mỗi cạnh có metadata riêng, dùng:
+If each edge has its own metadata, use:
 
 ~~~text
 adj[u] = [(edge_id, v, weight), ...]
 ~~~
 
-Điều này hữu ích cho multigraph, xóa đúng một cạnh song song hoặc gắn trạng thái riêng cho từng cạnh.
+This is useful for multigraphs, deleting a specific parallel edge, or attaching per-edge state.
 
-### 19.4. Sắp xếp danh sách hàng xóm
+### 19.4. Sorting Neighbor Lists
 
-Nếu cần duyệt theo thứ tự tăng, có thể sort từng adj[u]. Chi phí tổng quát:
+If ascending traversal order is needed, each `adj[u]` can be sorted. Total cost:
 
 \[
 O\left(\sum_{u\in V}deg(u)\log(deg(u)+1)\right).
 \]
 
-Sắp xếp giúp kết quả BFS/DFS có thứ tự xác định theo nhãn, nhưng không cần thiết cho tính đúng đắn của các thuật toán cơ bản.
+Sorting gives BFS/DFS deterministic order by label, though it is not required for correctness of the basic algorithms.
 
-## 20. Cài đặt Graph bằng Python
+## 20. Python Graph Implementation
 
-Ví dụ dưới đây dùng đỉnh nguyên 0..n−1, hỗ trợ đồ thị có hướng hoặc vô hướng và cho phép cạnh song song. Với cạnh vô hướng, mỗi cạnh được lưu ở cả hai danh sách; self-loop được lưu hai mục trong cùng danh sách.
+The example below uses integer vertices 0..n−1, supports directed or undirected graphs, and allows parallel edges. For undirected edges, each edge is stored in both lists; a self-loop is stored as two entries in the same list.
 
 ~~~python
 class Graph:
     def __init__(self, n, directed=False):
         if n < 0:
-            raise ValueError("n phải không âm")
+            raise ValueError("n must be non-negative")
         self.adj = [[] for _ in range(n)]
         self.directed = directed
 
     def _check_vertex(self, u):
         if type(u) is not int or not 0 <= u < len(self.adj):
-            raise IndexError("đỉnh nằm ngoài đồ thị")
+            raise IndexError("vertex out of range")
 
     def add_edge(self, u, v):
         self._check_vertex(u)
@@ -787,7 +787,7 @@ class Graph:
     def degree(self, u):
         self._check_vertex(u)
         if self.directed:
-            raise ValueError("dùng out_degree cho đồ thị có hướng")
+            raise ValueError("use out_degree for directed graphs")
         return len(self.adj[u])
 
     def out_degree(self, u):
@@ -801,7 +801,7 @@ class Graph:
         return sum(len(neighbors) for neighbors in self.adj)
 ~~~
 
-### 20.1. Ví dụ đồ thị vô hướng
+### 20.1. Undirected Graph Example
 
 ~~~python
 g = Graph(5)
@@ -824,9 +824,9 @@ assert not g.has_edge(0, 4)
 assert g.adjacency_entry_count() == 8
 ~~~
 
-Có 4 cạnh logic và 8 mục hàng xóm vì mỗi cạnh vô hướng được lưu hai lần. Đỉnh 4 vẫn hiện diện với danh sách rỗng.
+There are 4 logical edges and 8 neighbor entries because each undirected edge is stored twice. Vertex 4 remains present with an empty list.
 
-### 20.2. Ví dụ đồ thị có hướng
+### 20.2. Directed Graph Example
 
 ~~~python
 dg = Graph(4, directed=True)
@@ -845,11 +845,11 @@ assert dg.has_edge(1, 3)
 assert not dg.has_edge(3, 1)
 ~~~
 
-Không thêm chiều ngược tự động khi directed=True.
+No reverse direction is automatically added when `directed=True`.
 
-## 21. Ví dụ weighted adjacency list
+## 21. Weighted Adjacency List Example
 
-Đồ thị có trọng số thường lưu tuple (neighbor, weight). Ví dụ đơn giản:
+Weighted graphs commonly store `(neighbor, weight)` tuples. Simple example:
 
 ~~~python
 weighted_adj = [[] for _ in range(4)]
@@ -867,176 +867,176 @@ assert weighted_adj[0] == [(1, 5), (2, 2)]
 assert weighted_adj[2] == [(0, 2), (1, 3)]
 ~~~
 
-Trong đồ thị vô hướng, cùng một cạnh phải có cùng trọng số ở cả hai đầu. Nếu chỉ cập nhật một phía, dữ liệu không còn nhất quán.
+In an undirected graph, the same edge must have the same weight at both ends. Updating only one side leaves the data inconsistent.
 
-## 22. Các lỗi thường gặp
+## 22. Common Mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Đồ thị vô hướng chỉ thêm một chiều | Duyệt từ đầu kia không thấy cạnh | Thêm vào cả adj[u] và adj[v] |
-| Đồ thị có hướng tự thêm cạnh ngược | Thay đổi ý nghĩa đồ thị | Chỉ lưu cung từ nguồn tới đích |
-| Bỏ đỉnh cô lập | Sai V và bỏ sót thành phần riêng | Khởi tạo danh sách cho mọi đỉnh |
-| Nhầm E với số mục hàng xóm | Sai ước lượng bộ nhớ | Vô hướng thường có 2E mục; có hướng E mục |
-| Kiểm tra cạnh bằng cách quét toàn bộ đồ thị | Tốn O(V+E) không cần thiết | Chỉ quét adj[u], hoặc dùng set nếu phù hợp |
-| Dùng set cho multigraph | Mất cạnh song song | Dùng list hoặc lưu edge ID |
-| Xóa cạnh vô hướng ở một phía | Danh sách kề mất đối xứng | Xóa cả hai mục tương ứng |
-| Bỏ qua self-loop | Sai degree hoặc xóa sai số mục | Định nghĩa rõ cách lưu loop |
-| Dùng len(adj[u]) làm indegree | Nhầm cạnh đi ra và đi vào | Dùng incoming list hoặc bộ đếm indegree |
-| Cho rằng list luôn O(1) khi tìm cạnh | Chi phí phụ thuộc degree | Phân tích O(deg(u)) |
-| Dùng adjacency list cho mọi truy vấn cạnh dày đặc | Membership có thể tốn tuyến tính | Cân nhắc matrix hoặc set |
+| Adding only one direction for an undirected graph | Traversing from the other end misses the edge | Add to both `adj[u]` and `adj[v]` |
+| Automatically adding reverse edge in a directed graph | Changes graph semantics | Store only source-to-target arcs |
+| Dropping isolated vertices | Wrong V and missed separate components | Initialize a list for every vertex |
+| Confusing E with neighbor entry count | Misestimates memory | Undirected typically has 2E entries; directed has E entries |
+| Checking an edge by scanning the whole graph | Unnecessary O(V+E) work | Scan only `adj[u]`, or use a set if appropriate |
+| Using a set for a multigraph | Loses parallel edges | Use a list or store edge IDs |
+| Deleting only one side of an undirected edge | Adjacency list loses symmetry | Remove both corresponding entries |
+| Ignoring self-loops | Wrong degree or wrong removal count | Explicitly define loop storage rules |
+| Using `len(adj[u])` as indegree | Confuses outgoing and incoming edges | Use an incoming list or indegree counter |
+| Assuming list edge lookup is always O(1) | Cost scales with degree | Analyze as O(deg(u)) |
+| Using an adjacency list for dense edge queries | Membership can take linear time | Consider a matrix or set |
 
-## 23. Bài tập tự luyện và gợi ý
+## 23. Practice Exercises and Hints
 
-### Bài 1 — Đếm mục hàng xóm
+### Exercise 1 — Counting Neighbor Entries
 
-Đồ thị vô hướng không self-loop có 8 cạnh. Tổng số mục hàng xóm trong adjacency list là bao nhiêu?
+An undirected loopless graph has 8 edges. How many total neighbor entries are in its adjacency list?
 
-**Gợi ý:** 2E = 16.
+**Hint:** 2E = 16.
 
-### Bài 2 — Đồ thị có hướng
+### Exercise 2 — Directed Graph
 
-Đồ thị có hướng có 10 cung. Nếu chỉ lưu outgoing adjacency list, tổng số mục là bao nhiêu?
+A directed graph has 10 arcs. If only an outgoing adjacency list is stored, what is the total number of entries?
 
-**Gợi ý:** Mỗi cung lưu một lần, tổng E = 10.
+**Hint:** Each arc is stored once, total E = 10.
 
-### Bài 3 — Đỉnh cô lập
+### Exercise 3 — Isolated Vertex
 
-Đồ thị có 6 đỉnh và chỉ có cạnh giữa 0–1, 1–2. Danh sách của đỉnh 5 là gì? Bộ nhớ có tính đỉnh 5 không?
+A graph has 6 vertices and only edges 0–1 and 1–2. What is vertex 5's list? Does memory account for vertex 5?
 
-**Gợi ý:** adj[5] = []; vẫn có chi phí O(1) cho danh sách/entry đỉnh trong O(V+E).
+**Hint:** `adj[5] = []`; it still incurs O(1) cost for the list/vertex entry within O(V+E).
 
-### Bài 4 — Bậc đỉnh
+### Exercise 4 — Vertex Degree
 
-Với đồ thị vô hướng adj[2] = [0,1,3,4], degree(2) là bao nhiêu?
+For an undirected graph with `adj[2] = [0,1,3,4]`, what is `degree(2)`?
 
-**Gợi ý:** 4.
+**Hint:** 4.
 
-### Bài 5 — In-degree
+### Exercise 5 — In-Degree
 
-Một đồ thị có hướng chỉ lưu outgoing list. Vì sao indegree(u) không thể lấy trực tiếp bằng len(adj[u])?
+A directed graph stores only an outgoing list. Why can't `indegree(u)` be retrieved directly via `len(adj[u])`?
 
-**Gợi ý:** adj[u] chứa cạnh đi ra, không phải cạnh đi vào.
+**Hint:** `adj[u]` holds outgoing edges, not incoming edges.
 
-### Bài 6 — Kiểm tra cạnh
+### Exercise 6 — Checking an Edge
 
-Đỉnh u có 12 hàng xóm. Tìm v bằng list cần tối đa bao nhiêu lần so sánh theo cận trên?
+Vertex u has 12 neighbors. Searching for v in a list requires at most how many comparisons as an upper bound?
 
-**Gợi ý:** O(deg(u)), tối đa khoảng 12 lần kiểm tra phần tử.
+**Hint:** O(deg(u)), at most around 12 element checks.
 
-### Bài 7 — Thêm cạnh vô hướng
+### Exercise 7 — Adding an Undirected Edge
 
-Khi thêm cạnh {u,v}, cần thay đổi những danh sách nào?
+When adding edge `{u,v}`, which lists must be modified?
 
-**Gợi ý:** Thêm v vào adj[u] và u vào adj[v].
+**Hint:** Add v to `adj[u]` and u to `adj[v]`.
 
-### Bài 8 — Self-loop
+### Exercise 8 — Self-Loop
 
-Theo quy ước lưu hai mục cho self-loop vô hướng, add_edge(u,u) thêm bao nhiêu mục vào adj[u]?
+Under the convention of storing two entries for an undirected self-loop, how many entries does `add_edge(u,u)` add to `adj[u]`?
 
-**Gợi ý:** Hai mục u.
+**Hint:** Two entries of u.
 
-### Bài 9 — BFS complexity
+### Exercise 9 — BFS Complexity
 
-Vì sao BFS trên adjacency list là O(V+E), không phải O(V²) với đồ thị thưa?
+Why is BFS on an adjacency list O(V+E) rather than O(V²) for sparse graphs?
 
-**Gợi ý:** Mỗi đỉnh xử lý một lần, tổng số mục kề được quét O(E).
+**Hint:** Each vertex is processed once, and total adjacency entries scanned is O(E).
 
-### Bài 10 — DFS từ một nguồn
+### Exercise 10 — DFS from One Source
 
-Đồ thị có nhiều thành phần. DFS từ s có thăm mọi đỉnh không?
+A graph has multiple components. Does DFS from s visit all vertices?
 
-**Gợi ý:** Không; chỉ thăm phần reachable từ s. Muốn duyệt toàn đồ thị, lặp qua các đỉnh chưa thăm.
+**Hint:** No; it only visits the part reachable from s. To traverse the whole graph, loop over unvisited vertices.
 
-### Bài 11 — Weighted list
+### Exercise 11 — Weighted List
 
-Với mục (v, 7) trong adj[u], ý nghĩa là gì?
+For entry `(v, 7)` in `adj[u]`, what does it mean?
 
-**Gợi ý:** Có cạnh/cung từ u tới v với trọng số 7.
+**Hint:** There is an edge/arc from u to v with weight 7.
 
-### Bài 12 — Cạnh song song
+### Exercise 12 — Parallel Edges
 
-Vì sao list phù hợp với multigraph hơn set neighbor đơn giản?
+Why is a list better suited to multigraphs than a simple neighbor set?
 
-**Gợi ý:** List giữ được nhiều mục cùng neighbor; set loại trùng.
+**Hint:** A list retains multiple entries for the same neighbor; a set deduplicates them.
 
-### Bài 13 — Ma trận hay danh sách?
+### Exercise 13 — Matrix or List?
 
-Đồ thị có V=10000 và E≈V. Nên cân nhắc biểu diễn nào để tiết kiệm bộ nhớ?
+A graph has V=10000 and E≈V. Which representation should be considered to save memory?
 
-**Gợi ý:** Adjacency list O(V+E), ma trận O(V²).
+**Hint:** Adjacency list uses O(V+E), whereas matrix uses O(V²).
 
-### Bài 14 — Đồ thị dày
+### Exercise 14 — Dense Graph
 
-Nếu E=Θ(V²) và chương trình liên tục hỏi cạnh u-v có tồn tại không, cấu trúc nào có thể phù hợp?
+If E=Θ(V²) and a program constantly checks whether edge u-v exists, which structure may fit well?
 
-**Gợi ý:** Adjacency matrix cho truy vấn O(1), hoặc set neighbor nếu vẫn muốn danh sách.
+**Hint:** An adjacency matrix for O(1) queries, or neighbor sets if lists are still desired.
 
-### Bài 15 — Xóa cạnh vô hướng
+### Exercise 15 — Removing an Undirected Edge
 
-Vì sao xóa v khỏi adj[u] mà quên xóa u khỏi adj[v] là lỗi?
+Why is removing v from `adj[u]` without removing u from `adj[v]` a bug?
 
-**Gợi ý:** Phá bất biến đối xứng; đồ thị không còn biểu diễn một cạnh vô hướng nhất quán.
+**Hint:** It breaks the symmetry invariant; the graph no longer represents a consistent undirected edge.
 
-### Bài 16 — Số mục với cạnh song song
+### Exercise 16 — Entry Count with Parallel Edges
 
-Một đồ thị vô hướng có 5 cạnh logic, trong đó một cặp đỉnh có hai cạnh song song. Nếu không có self-loop, tổng mục hàng xóm là bao nhiêu?
+An undirected graph has 5 logical edges, where one vertex pair has two parallel edges. With no self-loops, what is the total number of neighbor entries?
 
-**Gợi ý:** Vẫn là 2E = 10; mỗi cạnh riêng được lưu hai đầu.
+**Hint:** Still 2E = 10; each distinct edge is stored at both ends.
 
-### Bài 17 — Thêm cạnh đơn
+### Exercise 17 — Adding a Simple Edge
 
-Với list, vì sao bảo đảm không thêm cạnh trùng có thể làm add_edge thành O(deg(u))?
+With a list, why can ensuring no duplicate edge is added make `add_edge` cost O(deg(u))?
 
-**Gợi ý:** Cần tìm v trong adj[u] trước khi append.
+**Hint:** You must search for v in `adj[u]` before appending.
 
-### Bài 18 — Incoming adjacency
+### Exercise 18 — Incoming Adjacency
 
-Muốn lấy mọi đỉnh trỏ tới u nhanh, cần bổ sung gì?
+To quickly find all vertices pointing to u, what needs to be added?
 
-**Gợi ý:** Incoming adjacency list hoặc bộ đếm indegree; nếu cần liệt kê thì incoming list.
+**Hint:** An incoming adjacency list or an indegree counter; if listing them is required, an incoming list.
 
-### Bài 19 — Xóa đỉnh
+### Exercise 19 — Removing a Vertex
 
-Vì sao xóa một đỉnh khỏi đồ thị có hướng có thể cần quét tất cả danh sách nếu không có incoming index?
+Why can removing a vertex from a directed graph require scanning all lists if there is no incoming index?
 
-**Gợi ý:** Phải tìm mọi cung từ các đỉnh khác trỏ vào đỉnh bị xóa.
+**Hint:** You must find all arcs from other vertices pointing into the deleted vertex.
 
-### Bài 20 — Thiết kế biểu diễn
+### Exercise 20 — Designing a Representation
 
-Một ứng dụng bản đồ có trọng số, ít cạnh so với V, thường duyệt các đường đi ra từ một giao lộ. Chọn biểu diễn và nêu lý do.
+A weighted map application has few edges relative to V and frequently traverses roads leaving an intersection. Choose a representation and explain why.
 
-**Gợi ý:** Weighted adjacency list; mỗi mục lưu (neighbor, distance), bộ nhớ O(V+E), duyệt hàng xóm theo degree.
+**Hint:** Weighted adjacency list; each entry stores `(neighbor, distance)`, O(V+E) memory, and neighbor traversal scales with degree.
 
-## 24. Checklist và tổng kết
+## 24. Checklist and Summary
 
-Trước khi chọn hoặc cài đặt danh sách kề, hãy hỏi:
+Before choosing or implementing an adjacency list, ask:
 
-1. **Loại đồ thị:** có hướng hay vô hướng?
-2. **Trọng số:** cạnh có weight hoặc metadata không?
-3. **Đỉnh:** nhãn liên tiếp để dùng array hay nhãn tùy ý để dùng dictionary?
-4. **Đỉnh cô lập:** đã giữ mọi đỉnh với danh sách rỗng chưa?
-5. **Cạnh vô hướng:** có cập nhật cả hai đầu?
-6. **Cạnh có hướng:** có tránh thêm chiều ngược?
-7. **Cạnh song song:** có cho phép và cần giữ ID cạnh không?
-8. **Self-loop:** quy ước lưu và tính degree là gì?
-9. **Bộ nhớ:** số mục là E hay 2E?
-10. **Membership:** tìm cạnh bằng list hay set?
-11. **Degree:** cần outdegree, indegree hay degree?
-12. **Incoming edges:** có cần incoming adjacency không?
-13. **Cập nhật:** add/remove edge và vertex có giữ bất biến?
-14. **Duyệt:** BFS/DFS có xử lý mọi thành phần khi cần?
-15. **Mật độ:** E nhỏ hơn nhiều V² hay gần V²?
+1. **Graph type:** directed or undirected?
+2. **Weights:** do edges carry weights or metadata?
+3. **Vertices:** contiguous labels for an array or arbitrary labels for a dictionary?
+4. **Isolated vertices:** are all vertices retained with empty lists?
+5. **Undirected edges:** are both endpoints updated?
+6. **Directed edges:** are reverse edges avoided?
+7. **Parallel edges:** are they allowed and do edge IDs need to be preserved?
+8. **Self-loops:** what are the storage and degree conventions?
+9. **Memory:** is the entry count E or 2E?
+10. **Membership:** look up edges via list or set?
+11. **Degree:** need outdegree, indegree, or degree?
+12. **Incoming edges:** is an incoming adjacency list needed?
+13. **Updates:** do add/remove edge and vertex preserve invariants?
+14. **Traversal:** do BFS/DFS handle all components when needed?
+15. **Density:** is E much smaller than V² or close to V²?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- Danh sách kề lưu danh sách hàng xóm cho từng đỉnh.
-- Đồ thị có hướng thường lưu mỗi cung một lần ở đỉnh nguồn.
-- Đồ thị vô hướng thường lưu mỗi cạnh hai lần, một lần ở mỗi đầu.
-- Bộ nhớ adjacency list là O(V+E); với vô hướng có khoảng 2E mục kề.
-- Duyệt hàng xóm u tốn O(deg(u)); tìm cạnh bằng list cũng tốn O(deg(u)).
-- Thêm cạnh bằng append là O(1) amortized nếu không kiểm tra trùng.
-- BFS và DFS có tổng chi phí O(V+E) khi duyệt adjacency list.
-- Danh sách kề phù hợp với đồ thị thưa và thuật toán thường xuyên duyệt hàng xóm.
-- Ma trận kề phù hợp hơn khi cần membership O(1) và đồ thị dày.
+- An adjacency list stores a neighbor list for each vertex.
+- Directed graphs usually store each arc once at the source vertex.
+- Undirected graphs usually store each edge twice, once at each endpoint.
+- Adjacency list memory is O(V+E); undirected graphs have roughly 2E adjacency entries.
+- Iterating u's neighbors costs O(deg(u)); checking an edge in a list also costs O(deg(u)).
+- Adding an edge via append is O(1) amortized when skipping duplicate checks.
+- BFS and DFS have total cost O(V+E) when traversing an adjacency list.
+- Adjacency lists suit sparse graphs and algorithms that frequently iterate neighbors.
+- Adjacency matrices are better suited when O(1) membership is needed and the graph is dense.
 
-**Kết luận:** Danh sách kề biểu diễn đồ thị bằng một danh sách hàng xóm cho mỗi đỉnh. Nó dùng O(V+E) bộ nhớ và cho phép duyệt hàng xóm theo đúng số cạnh liên quan, vì vậy rất phù hợp với đồ thị thưa và BFS/DFS. Khi phân tích, hãy phân biệt số cạnh logic với số mục được lưu: đồ thị có hướng thường lưu E mục, còn đồ thị vô hướng lưu khoảng 2E mục. Việc xác định rõ chiều cạnh, trọng số, cạnh song song, self-loop và các truy vấn thường dùng giúp chọn đúng cấu trúc và giữ biểu diễn nhất quán.
+**Conclusion:** An adjacency list represents a graph with one neighbor list per vertex. It uses O(V+E) space and allows neighbor iteration proportional to the incident edges, making it well suited for sparse graphs and BFS/DFS. When analyzing, distinguish logical edge count from stored entry count: directed graphs normally store E entries, while undirected graphs store about 2E entries. Clearly defining edge direction, weights, parallel edges, self-loops, and frequent queries helps choose the right structure and keep the representation consistent.

@@ -1,108 +1,108 @@
-# Vai trò của Maven so với JDK, IDE, Git và hệ thống CI
+# Role of Maven Compared to JDK, IDE, Git, and CI Systems
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Khi xây dựng một ứng dụng Java, **JDK, Maven, IDE, Git và CI** giải quyết các vấn đề khác nhau nhưng phối hợp trong cùng một quy trình:
+When building a Java application, **JDK, Maven, IDE, Git, and CI** solve different problems while collaborating within the same workflow:
 
-| Thành phần | Trách nhiệm chính | Ví dụ việc thường làm |
+| Component | Primary responsibility | Common examples of tasks |
 | --- | --- | --- |
-| **JDK (Java Development Kit)** | Cung cấp công cụ và nền tảng để biên dịch, chạy, kiểm tra ứng dụng Java. | `javac` biên dịch mã nguồn; `java` chạy bytecode. |
-| **Maven** | Tự động hóa quy trình build theo cấu hình dự án: quản lý phụ thuộc, gọi compiler, chạy các plugin và tạo artifact. | `mvn test`, `mvn package`, `mvn verify`. |
-| **IDE** (IntelliJ IDEA, Eclipse, VS Code với Java extensions...) | Môi trường làm việc tương tác: viết mã, gợi ý, điều hướng, refactor, debug và chạy tác vụ. | Sửa `App.java`, đặt breakpoint, import dự án Maven. |
-| **Git** | Quản lý phiên bản và lịch sử thay đổi của mã nguồn/cấu hình. | `git status`, `git commit`, `git push`. |
-| **CI** (Continuous Integration) | Hệ thống tự động thực hiện quy trình kiểm tra/build khi có sự kiện như push hoặc pull request. | GitHub Actions/Jenkins chạy `mvn verify` trên máy CI. |
+| **JDK (Java Development Kit)** | Provides tools and platform to compile, run, and inspect Java applications. | `javac` compiles source code; `java` runs bytecode. |
+| **Maven** | Automates the build process from project configuration: manages dependencies, invokes the compiler, runs plugins, and creates artifacts. | `mvn test`, `mvn package`, `mvn verify`. |
+| **IDE** (IntelliJ IDEA, Eclipse, VS Code with Java extensions...) | Interactive workspace: writing code, autocomplete, navigation, refactoring, debugging, and running tasks. | Editing `App.java`, setting breakpoints, importing a Maven project. |
+| **Git** | Manages versions and change history of source code and configuration. | `git status`, `git commit`, `git push`. |
+| **CI** (Continuous Integration) | System that automatically runs build/verification workflows on events such as push or pull request. | GitHub Actions/Jenkins running `mvn verify` on a CI runner. |
 
-**Quan hệ cốt lõi:** JDK cung cấp năng lực biên dịch/chạy Java; Maven **điều phối** các công cụ và plugin theo một bản mô tả build; IDE giúp lập trình viên thao tác thuận tiện; Git lưu trữ và trao đổi phiên bản; CI gọi lại các bước build/kiểm tra trên môi trường tự động. Maven **không phải** ngôn ngữ Java, JDK, trình soạn thảo, hệ thống quản lý phiên bản hay máy chủ CI.
+**Core relationship:** the JDK provides the ability to compile/run Java; Maven **orchestrates** tools and plugins according to a build specification; the IDE helps developers work interactively; Git stores and exchanges versions; CI re-invokes those build/verification steps in an automated environment. Maven is **not** the Java language, JDK, code editor, version control system, or CI server.
 
-Một luồng điển hình:
+A typical flow:
 
 ~~~text
-Lập trình viên dùng IDE để sửa Java và pom.xml
+Developer uses IDE to edit Java and pom.xml
              |
              v
-      JDK + Maven build/test trên máy cá nhân
+      JDK + Maven build/test locally
              |
              v
-       Git commit và push thay đổi
+       Git commit and push changes
              |
              v
-      CI checkout đúng phiên bản Git
+      CI checks out the exact Git revision
              |
              v
-  CI cài/cấu hình JDK rồi gọi Maven verify
+  CI sets up JDK and invokes Maven verify
              |
              v
-   Kết quả kiểm tra và artifact (nếu cấu hình)
+   Verification results and artifacts (if configured)
 ~~~
 
-Trong luồng này, **Git kích hoạt hoặc cung cấp đầu vào** cho CI; **CI là bên điều phối lần chạy trên máy chủ**; **Maven là công cụ thực hiện build**; **JDK và các plugin thực hiện công việc Java cụ thể**.
+In this flow, **Git triggers or supplies the input** to CI; **CI orchestrates the run on the server**; **Maven executes the build**; **the JDK and plugins perform the specific Java work**.
 
-## 2. Maven và JDK: ai biên dịch, ai điều phối?
+## 2. Maven and JDK: Who Compiles, Who Orchestrates?
 
-JDK chứa các công cụ như `javac` và `java`. Một dự án Java rất nhỏ có thể biên dịch trực tiếp bằng `javac`. Khi dự án cần nhiều thư viện, nhiều module, quy tắc test, đóng gói, báo cáo và xuất bản artifact, việc duy trì chuỗi lệnh thủ công dễ sai lệch. Maven cung cấp mô hình thống nhất để điều phối các bước đó.
+The JDK contains tools like `javac` and `java`. A very small Java project can be compiled directly with `javac`. When a project needs multiple libraries, multiple modules, test rules, packaging, reporting, and artifact publishing, maintaining manual command chains easily drifts out of sync. Maven provides a unified model to coordinate those steps.
 
-Maven đọc **`pom.xml` (Project Object Model)**, xác định cấu trúc dự án, tọa độ artifact, dependencies, plugin và lifecycle. Với phase `compile`, Maven gọi plugin biên dịch (thường là Maven Compiler Plugin); plugin sử dụng trình biên dịch Java tương ứng với cấu hình và JDK/toolchain khả dụng. Maven tự nó **không thay thế `javac`**.
+Maven reads **`pom.xml` (Project Object Model)**, determining project structure, artifact coordinates, dependencies, plugins, and lifecycle. For the `compile` phase, Maven invokes a compiler plugin (typically the Maven Compiler Plugin); that plugin uses a Java compiler matching the configuration and available JDK/toolchain. Maven itself **does not replace `javac`**.
 
-Một số ranh giới quan trọng:
+Important boundaries:
 
-- `java -version` cho biết Java runtime mà lệnh `java` hiện tại sử dụng. `javac -version` cho biết phiên bản compiler trên `PATH`; chúng có thể khác Java mà Maven đang dùng.
-- `mvn -version` cho biết phiên bản Maven và **Java runtime đang chạy Maven**. Khi gặp lỗi không tương thích JDK/plugin, đây là lệnh chẩn đoán đầu tiên.
-- `<maven.compiler.release>17</maven.compiler.release>` yêu cầu compiler tương thích với API và bytecode của Java 17; **không cài JDK 17**. JDK dùng để biên dịch phải hỗ trợ mức release đó (hoặc được lựa chọn đúng qua Maven Toolchains).
-- Maven có thể sử dụng Maven Toolchains để chọn JDK biên dịch khác với JDK dùng chạy Maven nếu dự án và máy đã cấu hình. Không mặc định đồng nhất JDK của IDE, terminal và CI.
-- JDK và Maven đều cần được cài đặt/cấu hình phù hợp khi dự án không cung cấp một môi trường build đã đóng gói sẵn. Lần build đầu thường cần kết nối kho dependency/plugin để tải thành phần cần thiết.
+- `java -version` shows the Java runtime used by the current `java` command. `javac -version` shows the compiler version on `PATH`; these may differ from the Java Maven is using.
+- `mvn -version` shows the Maven version and the **Java runtime running Maven**. When troubleshooting JDK/plugin incompatibility errors, this is the first diagnostic command.
+- `<maven.compiler.release>17</maven.compiler.release>` instructs the compiler to target Java 17 APIs and bytecode; it **does not install JDK 17**. The JDK used for compilation must support that release level (or be selected properly via Maven Toolchains).
+- Maven can use Maven Toolchains to choose a compilation JDK different from the JDK running Maven if configured by the project and machine. Never assume the IDE, terminal, and CI share the same JDK by default.
+- Both JDK and Maven must be installed/configured appropriately if the project does not provide a pre-packaged build environment. The initial build typically needs access to dependency/plugin repositories to fetch required components.
 
-**Ví dụ phân biệt:** `javac App.java` chủ yếu biên dịch tệp chỉ định; `mvn package` thực hiện các phase cần thiết trước `package` theo lifecycle, gọi plugin gắn vào các phase ấy, và tạo artifact theo loại đóng gói của dự án. Việc test thực sự có được chạy hay không còn phụ thuộc cấu hình plugin và các bài test hiện có.
+**Distinguishing example:** `javac App.java` mainly compiles the specified file; `mvn package` executes the required phases preceding `package` per the lifecycle, invokes plugins bound to those phases, and creates an artifact according to the project's packaging type. Whether tests actually run depends on plugin configuration and existing tests.
 
-## 3. Maven và IDE: cùng một dự án, hai cách thao tác
+## 3. Maven and IDE: Same Project, Two Ways to Interact
 
-IDE cung cấp giao diện soạn thảo, autocomplete, debugger và khả năng chạy chương trình. Maven cung cấp **mô tả build có thể chia sẻ giữa các máy và công cụ**, chủ yếu thông qua `pom.xml`.
+An IDE provides an editor UI, autocomplete, debugger, and program launcher. Maven provides a **build description shareable across machines and tools**, primarily via `pom.xml`.
 
-Khi mở dự án Maven, IDE thường đọc `pom.xml` để nhận biết các source root theo quy ước (`src/main/java`, `src/test/java`), dependencies, module và một phần cấu hình build. IDE có thể cung cấp nút chạy Maven goal/phase trong giao diện. Tuy nhiên nút **Build Project** của IDE không nhất thiết gọi toàn bộ lifecycle Maven; một IDE có thể dùng trình biên dịch và cơ chế build riêng để tăng tốc trong lúc phát triển.
+When opening a Maven project, the IDE typically reads `pom.xml` to recognize conventional source roots (`src/main/java`, `src/test/java`), dependencies, modules, and part of the build configuration. The IDE may offer UI buttons to run Maven goals/phases. However, the IDE's **Build Project** button does not necessarily invoke the full Maven lifecycle; an IDE may use its own compiler and incremental builder to speed up development.
 
-Hệ quả thực tế:
+Practical consequences:
 
-1. Có thể **code chạy trong IDE nhưng `mvn verify` thất bại** vì IDE đang dùng JDK khác, môi trường khác hoặc bỏ qua bước plugin/test.
-2. Có thể **Maven CLI chạy thành công nhưng IDE báo lỗi** vì chưa reload Maven project, chưa đồng bộ dependency hoặc cấu hình SDK trong IDE sai.
-3. Để kiểm tra kết quả dự kiến sẽ chạy trên CI, hãy thực hiện **lệnh Maven trong terminal** bằng JDK phù hợp, thay vì chỉ dựa vào nút Run của IDE.
+1. Code may **run in the IDE while `mvn verify` fails** because the IDE uses a different JDK, environment, or skips plugin/test steps.
+2. **Maven CLI may succeed while the IDE reports errors** because the Maven project hasn't been reloaded, dependencies haven't synced, or the IDE's Project SDK is misconfigured.
+3. To verify what is expected to run on CI, run **Maven commands in a terminal** with the proper JDK rather than relying solely on the IDE Run button.
 
-Cách phối hợp khuyên dùng: nhập dự án từ `pom.xml`; thống nhất phiên bản Java trong build; đồng bộ lại Maven sau khi sửa dependencies; dùng IDE để phát triển/debug và dùng `mvn verify` hoặc lệnh CI tương đương để kiểm tra trước khi gửi thay đổi.
+Recommended workflow: import the project from `pom.xml`; align the Java version in the build; re-sync Maven after editing dependencies; use the IDE for coding/debugging, and use `mvn verify` or the equivalent CI command to validate before pushing changes.
 
-## 4. Maven và Git: build khác với quản lý phiên bản
+## 4. Maven and Git: Building vs. Version Control
 
-**Git trả lời “phiên bản nào, ai đổi gì, khi nào?”** Maven trả lời **“từ mã nguồn và cấu hình này, build và kiểm tra như thế nào?”**. Git không tự quản lý Maven dependencies hay bảo đảm commit biên dịch được; Maven không ghi lịch sử commit, merge branch hoặc thay Git.
+**Git answers "which version, who changed what, when?"** Maven answers **"from this source and config, how do we build and verify?"** Git does not manage Maven dependencies or guarantee a commit compiles; Maven does not record commit history, merge branches, or replace Git.
 
-Những tệp thường **được commit**: `pom.xml`, mã nguồn trong `src/`, các test, cấu hình CI, và Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/`) nếu nhóm sử dụng. Những tệp **thường không commit**: kết quả build `target/`, các tệp `*.class` phát sinh và metadata IDE chỉ dành cho máy cá nhân (tùy quy ước nhóm). Thư mục cache Maven như `~/.m2/repository` thường nằm ngoài repository Git.
+Files typically **committed**: `pom.xml`, source code in `src/`, tests, CI configs, and the Maven Wrapper (`mvnw`, `mvnw.cmd`, `.mvn/wrapper/`) if the team uses it. Files **typically not committed**: build outputs in `target/`, generated `*.class` files, and machine-specific IDE metadata (per team convention). Maven cache directories such as `~/.m2/repository` normally live outside the Git repository.
 
-Ví dụ `.gitignore` tối thiểu:
+Minimal `.gitignore` example:
 
 ~~~gitignore
-# Kết quả Maven tạo ra
+# Maven build outputs
 target/
 
-# File class biên dịch thủ công
+# Manually compiled class files
 *.class
 
-# Cấu hình IDE chỉ dành cho máy cá nhân (tùy chính sách nhóm)
+# Machine-specific IDE configuration (per team policy)
 .idea/
 ~~~
 
-`git add` và `git commit` lưu lại các thay đổi đã chọn; `git push` gửi commit lên remote. Một commit thành công **không chứng minh** build/test đạt. Kiểm tra bằng Maven trước push và trên CI giúp phát hiện lỗi sớm hơn.
+`git add` and `git commit` record selected changes; `git push` sends commits to the remote. A successful commit **does not prove** the build/tests pass. Checking with Maven before pushing and on CI catches errors earlier.
 
-Maven có thể tích hợp thông tin từ Git qua plugin được cấu hình riêng, nhưng **Maven không tự commit/push** chỉ vì chạy `package` hoặc `verify`.
+Maven can integrate Git metadata via dedicated plugins, but **Maven does not automatically commit/push** simply from running `package` or `verify`.
 
-## 5. Maven và CI: Maven là công cụ build bên trong pipeline
+## 5. Maven and CI: Maven as the Build Tool Inside a Pipeline
 
-CI như GitHub Actions, GitLab CI hoặc Jenkins cung cấp môi trường, quyền truy cập mã nguồn, lịch kích hoạt, secret, log và trạng thái job. Pipeline thường:
+CI systems like GitHub Actions, GitLab CI, or Jenkins provide runners, source access, trigger schedules, secrets, logs, and job status. A pipeline typically:
 
-1. Nhận sự kiện push/pull request.
-2. Checkout một commit cụ thể từ Git.
-3. Thiết lập JDK và môi trường (biến môi trường, cache, credentials khi cần).
-4. Chạy lệnh Maven giống quy trình được nhóm thống nhất.
-5. Báo trạng thái pass/fail; tùy cấu hình có thể lưu báo cáo test và artifact hoặc tiếp tục đến bước phát hành.
+1. Receives a push/pull request event.
+2. Checks out a specific Git commit.
+3. Sets up the JDK and environment (environment variables, caches, credentials if needed).
+4. Runs the Maven command matching the team's agreed workflow.
+5. Reports pass/fail status; depending on configuration, archives test reports and artifacts or proceeds to release steps.
 
-Maven phụ trách các phase như `validate`, `compile`, `test`, `package`, `verify`; CI phụ trách **khi nào, ở đâu, với quyền gì và xử lý kết quả ra sao**. `mvn verify` đi qua các phase trước nó của default lifecycle và chạy các plugin goal được gắn vào đó. Nó **không tự bảo đảm** có integration test, security scan, deploy hay release nếu các bước/plugin liên quan chưa được cấu hình.
+Maven handles phases like `validate`, `compile`, `test`, `package`, `verify`; CI handles **when, where, with what permissions, and how results are handled**. `mvn verify` runs through preceding phases of the default lifecycle and executes bound plugin goals. It **does not automatically guarantee** integration tests, security scans, deployment, or releases unless the corresponding steps/plugins are configured.
 
-Ví dụ workflow GitHub Actions tại `.github/workflows/java-ci.yml`:
+Example GitHub Actions workflow at `.github/workflows/java-ci.yml`:
 
 ~~~yaml
 name: Java CI
@@ -124,13 +124,13 @@ jobs:
         run: mvn -B -ntp clean verify
 ~~~
 
-Giải thích: `checkout` lấy mã nguồn; `setup-java` thiết lập JDK 17; Maven chạy build/test theo POM. `-B` chọn batch mode phù hợp CI; `-ntp` ẩn thanh tiến độ tải xuống khỏi log. Nếu dự án dùng **Maven Wrapper**, CI có thể gọi `./mvnw -B -ntp clean verify` sau khi bảo đảm script có quyền thực thi; wrapper giúp chọn phiên bản Maven đã quy định cho dự án. CI vẫn phải cung cấp JDK tương thích.
+Explanation: `checkout` fetches source code; `setup-java` installs JDK 17; Maven runs build/tests per the POM. `-B` selects batch mode suited for CI; `-ntp` hides download progress bars from logs. If the project uses **Maven Wrapper**, CI can call `./mvnw -B -ntp clean verify` after ensuring the script has execute permissions; the wrapper selects the project's pinned Maven version. CI must still supply a compatible JDK.
 
-Không đưa mật khẩu/token trực tiếp vào `pom.xml` hoặc workflow đã commit. Khi cần truy cập kho private hay xuất bản artifact, dùng cơ chế secret và cấu hình phù hợp của CI/Maven. Cache dependency giúp nhanh hơn nhưng **không thay thế** việc khai báo dependency đúng phiên bản.
+Never put passwords or tokens directly into `pom.xml` or committed workflows. When private repository access or artifact publishing is needed, use CI secrets and appropriate Maven configuration. Dependency caching speeds up builds, but **does not replace** declaring exact dependency versions.
 
-## 6. Ví dụ Java 17 có thể chạy: JDK thực thi, Maven đóng gói, Git lưu vết, CI kiểm tra
+## 6. Runnable Java 17 Example: JDK Executes, Maven Packages, Git Tracks, CI Verifies
 
-Giả sử dự án có cấu trúc:
+Suppose a project has this layout:
 
 ~~~text
 maven-role-demo/
@@ -144,7 +144,7 @@ maven-role-demo/
                     └── App.java
 ~~~
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -173,7 +173,7 @@ Nội dung `pom.xml`:
 </project>
 ~~~
 
-Nội dung `src/main/java/org/example/App.java`:
+Contents of `src/main/java/org/example/App.java`:
 
 ~~~java
 package org.example;
@@ -185,22 +185,22 @@ public final class App {
 }
 ~~~
 
-**Lựa chọn A — dùng JDK trực tiếp** (chạy ở thư mục gốc dự án):
+**Option A — using the JDK directly** (run in the project root directory):
 
 ~~~bash
 javac -encoding UTF-8 -d out src/main/java/org/example/App.java
 java -cp out org.example.App
 ~~~
 
-Kết quả của lệnh `java`:
+Output of the `java` command:
 
 ~~~text
 Xin chào từ Maven!
 ~~~
 
-Ở đây `javac` tạo `out/org/example/App.class`; `java` chạy class đó. Không có Maven tham gia. Trên một dự án có thư viện bên ngoài, cách này sẽ cần tự xử lý classpath và nhiều tác vụ khác.
+Here `javac` produces `out/org/example/App.class`; `java` runs that class. Maven is not involved. On a project with external libraries, this approach would require manually managing the classpath and many other tasks.
 
-**Lựa chọn B — dùng Maven** (cần Maven và JDK tương thích; lần chạy đầu có thể tải plugin):
+**Option B — using Maven** (requires Maven and a compatible JDK; the first run may download plugins):
 
 ~~~bash
 mvn -version
@@ -208,49 +208,49 @@ mvn -B -ntp clean package
 java -cp target/maven-role-demo-1.0.0.jar org.example.App
 ~~~
 
-Kết quả của lệnh chạy class:
+Output of running the class:
 
 ~~~text
 Xin chào từ Maven!
 ~~~
 
-Maven đọc POM, chạy các bước mặc định của lifecycle và tạo `target/maven-role-demo-1.0.0.jar` khi build thành công. JAR này **không được khai báo `Main-Class` trong manifest**, vì vậy cách chạy đúng cho ví dụ là `java -cp ... org.example.App`, không giả định `java -jar ...` sẽ hoạt động.
+Maven reads the POM, executes default lifecycle steps, and creates `target/maven-role-demo-1.0.0.jar` when the build succeeds. This JAR **does not declare `Main-Class` in its manifest**, so the right way to run this example is `java -cp ... org.example.App`; do not assume `java -jar ...` will work.
 
-**Lựa chọn C — đưa cùng một dự án vào quy trình nhóm:** commit `pom.xml`, `src/`, `.gitignore`, và workflow CI (nếu có); push lên remote. CI checkout commit đó, thiết lập JDK rồi chạy `mvn -B -ntp clean verify`. Vì ví dụ chưa có mã kiểm thử, phase test sẽ không cung cấp bằng chứng đã kiểm thử hành vi; trong dự án thực, hãy bổ sung test và cấu hình cần thiết.
+**Option C — bringing the same project into a team workflow:** commit `pom.xml`, `src/`, `.gitignore`, and the CI workflow (if present); push to remote. CI checks out that commit, sets up the JDK, and runs `mvn -B -ntp clean verify`. Because this example has no test code yet, the test phase will not provide evidence of behavior verification; in real projects, add tests and appropriate configuration.
 
-## 7. Phân biệt các lệnh dễ nhầm
+## 7. Distinguishing Commonly Confused Commands
 
-| Lệnh/thao tác | Chủ thể | Ý nghĩa thực tế |
+| Command / action | Actor | Practical meaning |
 | --- | --- | --- |
-| `javac ...` | JDK | Biên dịch mã nguồn Java, với nguồn/classpath chỉ định. |
-| `java ...` | Java runtime thuộc bộ công cụ Java | Chạy class hoặc chương trình đã đóng gói đúng cách. |
-| `mvn compile` | Maven + compiler plugin/JDK | Chạy lifecycle đến phase `compile`. |
-| `mvn test` | Maven + plugin/test framework | Chạy đến phase `test`; chỉ kiểm tra những test thực sự hiện có và được cấu hình. |
-| `mvn package` | Maven + các plugin | Chạy đến `package`, tạo artifact theo cấu hình dự án. |
-| `mvn verify` | Maven + các plugin | Chạy đến `verify`, gồm các kiểm tra được gắn vào lifecycle. |
-| Nút Run/Debug trong IDE | IDE (có thể dùng JDK/Maven) | Chạy/debug từ giao diện, không mặc nhiên giống đầy đủ quy trình Maven trên CI. |
-| `git commit` | Git | Ghi snapshot phiên bản vào lịch sử Git cục bộ. |
-| CI job gọi `mvn verify` | CI điều phối; Maven thực thi | Build/kiểm tra một commit trên runner theo pipeline. |
+| `javac ...` | JDK | Compiles Java source code with specified sources/classpath. |
+| `java ...` | Java runtime from the Java toolset | Runs a class or properly packaged program. |
+| `mvn compile` | Maven + compiler plugin/JDK | Runs lifecycle up to the `compile` phase. |
+| `mvn test` | Maven + plugin/test framework | Runs up to the `test` phase; only checks tests that actually exist and are configured. |
+| `mvn package` | Maven + plugins | Runs up to `package`, building the artifact per project configuration. |
+| `mvn verify` | Maven + plugins | Runs up to `verify`, including checks bound to the lifecycle. |
+| Run/Debug button in IDE | IDE (may use JDK/Maven) | Runs/debugs from the UI; does not automatically match the full CI Maven workflow. |
+| `git commit` | Git | Records a version snapshot into local Git history. |
+| CI job calling `mvn verify` | CI orchestrates; Maven executes | Builds/verifies a commit on a runner per the pipeline. |
 
-Lưu ý: Maven có các lifecycle khác nhau như `clean`, `default`, `site`. `mvn clean verify` chạy yêu cầu `clean` và sau đó lifecycle tới `verify`; không nên hiểu `clean` là phase đứng ngay trước `compile` trong cùng một lifecycle.
+Note: Maven has separate lifecycles such as `clean`, `default`, and `site`. `mvn clean verify` requests `clean` and then runs the lifecycle up to `verify`; do not think of `clean` as a phase immediately preceding `compile` inside the same lifecycle.
 
-## 8. Lỗi thường gặp và cách xác định đúng công cụ chịu trách nhiệm
+## 8. Common Errors and Identifying the Responsible Tool
 
-- **“Chạy được trong IDE nhưng CI báo `invalid target release`.”** Kiểm tra JDK thực tế bằng `mvn -version` trên runner, cấu hình Java release và toolchains. IDE có thể đang dùng JDK mới hơn.
-- **“Maven không tìm thấy thư viện hoặc plugin.”** Kiểm tra dependency coordinates, repositories, kết nối mạng/proxy, cấu hình `settings.xml` và quyền truy cập kho. Git commit không tự mang về toàn bộ dependency cache.
-- **“Vừa đổi `pom.xml` mà IDE vẫn báo lỗi import.”** Reload/reimport Maven project; kiểm tra Maven JVM, Project SDK và trạng thái tải dependencies.
-- **“`git push` thành công nhưng pipeline đỏ.”** Git đã làm đúng chức năng truyền commit; đọc log job để xác định lỗi setup JDK, tải dependency, compile, test hoặc plugin.
-- **“`mvn package` thành công nên ứng dụng chắc chắn chạy được.”** Package thành công chỉ xác nhận những bước build/plugin đã thực thi; vẫn có thể thiếu cấu hình runtime, main manifest, test hoặc kiểm tra tích hợp.
-- **“Máy A build được, máy B/CI thất bại.”** So sánh JDK, Maven/Wrapper, profiles, settings, biến môi trường, dependency/plugin version và dịch vụ bên ngoài. Để tăng khả năng lặp lại, thống nhất phiên bản toolchain và khai báo rõ phiên bản plugin/phụ thuộc quan trọng.
+- **"Works in the IDE, but CI reports `invalid target release`."** Check the actual JDK via `mvn -version` on the runner, Java release configuration, and toolchains. The IDE may be using a newer JDK.
+- **"Maven cannot find a library or plugin."** Check dependency coordinates, repositories, network/proxy connectivity, `settings.xml` configuration, and repository permissions. A Git commit does not carry over the entire dependency cache.
+- **"Just edited `pom.xml`, yet the IDE still shows import errors."** Reload/reimport the Maven project; check the Maven JVM, Project SDK, and dependency download status.
+- **"`git push` succeeded, yet the pipeline is red."** Git did its job of pushing the commit; inspect the job log to see whether the failure is in JDK setup, dependency resolution, compilation, tests, or a plugin.
+- **"`mvn package` succeeded, so the app definitely runs."** Packaging success only confirms executed build/plugin steps; runtime settings, main manifest, tests, or integration checks might still be missing.
+- **"Builds on machine A, fails on machine B / CI."** Compare JDKs, Maven/Wrapper, profiles, settings, environment variables, dependency/plugin versions, and external services. To improve reproducibility, align toolchain versions and explicitly pin critical plugin/dependency versions.
 
-## 9. Ghi nhớ và tự kiểm tra
+## 9. Summary and Self-Check
 
-Khi chọn công cụ, hãy tự hỏi: **Tôi cần biên dịch/chạy Java?** → JDK. **Tôi cần build, quản lý dependency và đóng gói theo một cấu hình chung?** → Maven. **Tôi cần viết/debug mã dễ dàng?** → IDE. **Tôi cần lưu lịch sử, nhánh và trao đổi thay đổi?** → Git. **Tôi cần kiểm tra tự động mỗi khi nhóm gửi code?** → CI phối hợp với Git, JDK và Maven.
+When picking a tool, ask yourself: **Do I need to compile/run Java?** → JDK. **Do I need to build, manage dependencies, and package from a shared config?** → Maven. **Do I need to write/debug code comfortably?** → IDE. **Do I need to track history, branches, and exchange changes?** → Git. **Do I need automated verification whenever the team pushes code?** → CI coordinating Git, JDK, and Maven.
 
-Ba tình huống để tự đánh giá:
+Three scenarios for self-assessment:
 
-1. Đã commit nhưng quên chạy test: **Git không thay Maven hoặc CI**; thêm bước `mvn verify` vào quy trình kiểm tra.
-2. IDE báo xanh nhưng pipeline fail: đối chiếu **JDK/Maven và lệnh build thực tế** trên IDE, terminal và CI.
-3. Muốn mọi thành viên build cùng cách: commit **POM, source, test**, cân nhắc **Maven Wrapper**, thống nhất JDK và chạy cùng lệnh Maven ở máy cá nhân lẫn CI.
+1. Committed changes but forgot to run tests: **Git does not replace Maven or CI**; add `mvn verify` to your verification workflow.
+2. IDE shows green, pipeline fails: compare **JDK/Maven and actual build commands** across IDE, terminal, and CI.
+3. Want every teammate to build the same way: commit **POM, sources, tests**, consider **Maven Wrapper**, standardize the JDK, and run the same Maven command locally and on CI.
 
-**Kết luận:** Maven là điểm chung để mô tả và thực thi quá trình build của dự án Java. JDK cung cấp công cụ Java; IDE tối ưu thao tác phát triển; Git quản lý phiên bản; CI tự động gọi lại quy trình đó. Hiểu đúng ranh giới giúp chọn công cụ để xử lý lỗi, xây dựng pipeline đáng tin cậy và tránh tình trạng “chỉ chạy trên máy tôi”.
+**Conclusion:** Maven is the common ground for describing and executing a Java project's build process. The JDK supplies Java tooling; the IDE optimizes development ergonomics; Git manages version history; CI automates re-running that workflow. Understanding the boundaries clearly helps you target the right tool when debugging, build reliable pipelines, and avoid "it only works on my machine."

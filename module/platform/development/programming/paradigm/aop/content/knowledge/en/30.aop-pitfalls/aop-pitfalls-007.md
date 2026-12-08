@@ -1,170 +1,170 @@
-# Sai lầm: Bổ sung quá nhiều hành vi ẩn khiến chương trình khó hiểu
+# Pitfall: Adding Too Much Hidden Behavior Makes Programs Hard to Understand
 
-Aspect-Oriented Programming (AOP) giúp gom những hành vi xuyên suốt vào aspect, chọn nơi áp dụng qua pointcut rồi đưa advice vào luồng thực thi bằng weaving hoặc interception. Cơ chế này hữu ích khi cùng một trách nhiệm kỹ thuật xuất hiện ở nhiều điểm. Tuy nhiên, nếu một lời gọi tưởng như đơn giản lại bị nhiều advice tác động mà không có hợp đồng rõ ràng, **mã nhìn thấy và hành vi thật có thể khác nhau đáng kể**. Đó là lỗi thiết kế “bổ sung quá nhiều hành vi ẩn”.
+Aspect-Oriented Programming (AOP) helps centralize cross-cutting behaviors into aspects, select application sites via pointcuts, and insert advice into the execution flow through weaving or interception. This mechanism is useful when the same technical responsibility appears in many places. However, if a seemingly simple call is affected by many advices without an explicit contract, **visible code and actual behavior can diverge significantly**. That is the design pitfall of "adding too much hidden behavior."
 
-Ví dụ, một lời gọi `charge(amount)` trong mã nguồn có thể bị bọc bởi advice kiểm toán, đo thời gian, đổi ngữ cảnh, kiểm tra điều kiện, mở transaction, retry, chuyển ngoại lệ và ghi log. Người đọc một phương thức không nhìn thấy ngay thứ tự thực thi hay số lần nghiệp vụ được gọi. Nếu một advice tự động retry thao tác thu tiền sau lỗi không chắc chắn, side effect có thể xảy ra hai lần. Nếu một advice nuốt ngoại lệ, caller có thể hiểu sai trạng thái giao dịch. Dù từng advice được viết “để tái sử dụng”, tổng thể trở nên khó dự đoán.
+For example, a `charge(amount)` call in source code might be wrapped by advice for auditing, timing, context switching, precondition checks, transaction management, retries, exception translation, and logging. Someone reading the method cannot immediately tell the execution order or how many times the business logic runs. If one advice automatically retries charging after an uncertain failure, side effects can happen twice. If another swallows exceptions, the caller can misread the transaction outcome. Even though each advice was written "for reuse," the overall system becomes unpredictable.
 
-Bài này tập trung vào **AOP nói chung**, ở cả mức căn bản và nâng cao: cách nhận diện hành vi ẩn, kiểm soát phạm vi pointcut, thứ tự advice, thay đổi semantics, truy vết luồng thực thi, kiểm thử và lựa chọn thiết kế dễ bảo trì. Cú pháp hay khả năng áp dụng chi tiết phụ thuộc vào công cụ AOP và cách weaving, vì vậy không giả định mọi công cụ hỗ trợ cùng loại join point.
+This article focuses on **AOP in general**, at both foundational and advanced levels: how to spot hidden behavior, control pointcut scope, manage advice ordering, avoid unintended semantic changes, trace execution flows, test thoroughly, and choose maintainable designs. Exact syntax and applicability depend on the AOP tool and weaving mode, so never assume all tools support the same join point kinds.
 
-## 1. “Hành vi ẩn” trong AOP thực sự là gì?
+## 1. What actually constitutes "hidden behavior" in AOP?
 
-Trong AOP, **join point** là điểm của quá trình thực thi có thể áp dụng logic bổ sung; **pointcut** mô tả tập join point; **advice** chạy ở trước, sau hoặc bao quanh điểm được chọn; **aspect** đóng gói concern và các quy tắc áp dụng. **Weaving** kết hợp logic của aspect với chương trình, trong khi một số cách hiện thực dùng proxy/interceptor để điều hướng lời gọi lúc chạy.
+In AOP, a **join point** is an execution point where additional logic can apply; a **pointcut** describes a set of join points; **advice** runs before, after, or around selected points; an **aspect** packages the concern and its application rules. **Weaving** combines aspect logic with the program, whereas some implementations use proxies/interceptors to route calls at runtime.
 
-“Hành vi ẩn” không nhất thiết là điều xấu: đó là tính chất khi người đọc thân phương thức không thấy đầy đủ phần logic do AOP thêm vào. Mức độ rủi ro phụ thuộc vào **advice tác động đến điều gì**, **phạm vi áp dụng có dễ nhận biết hay không**, và **người phát triển có cách kiểm chứng hành vi thực tế hay không**.
+"Hidden behavior" is not inherently bad: it is simply the property that a reader of a method body does not see all the AOP-added logic inline. The risk level depends on **what the advice alters**, **how discoverable its scope is**, and **whether developers can verify actual runtime behavior**.
 
-Có thể chia hành vi theo mức độ can thiệp:
+Behaviors can be grouped by level of intervention:
 
-| Mức độ | Ví dụ | Rủi ro cần kiểm soát |
+| Level | Examples | Risks to control |
 | --- | --- | --- |
-| Quan sát tương đối thụ động | Đếm lời gọi, ghi thời lượng, ghi trace | Chi phí hiệu năng, lỗi logger, dữ liệu nhạy cảm, đếm trùng |
-| Thay đổi ngữ cảnh | Đặt correlation ID, mở/đóng scope, context thread | Rò rỉ context, sai thứ tự cleanup, mất context khi async |
-| Kiểm soát đường gọi | Chặn khi thiếu điều kiện, giới hạn tốc độ, cache | Có thể bỏ qua method gốc hoặc trả kết quả khác |
-| Thay đổi giao dịch/thử lại | Retry, timeout, transaction boundary, fallback | Có thể gọi lại tác vụ không idempotent hoặc che lỗi |
-| Thay đổi dữ liệu/ngữ nghĩa | Sửa tham số, giá trị trả về, ngoại lệ hoặc side effect | Hợp đồng nghiệp vụ bị thay đổi ngoài mã phương thức |
+| Relatively passive observation | Counting calls, recording duration, emitting traces | Performance overhead, logger failures, sensitive data, double counting |
+| Context modification | Setting correlation IDs, opening/closing scopes, thread context | Context leaks, wrong cleanup order, lost context in async flows |
+| Call-path control | Blocking on missing preconditions, rate limiting, caching | May skip the original method or return a different result |
+| Transaction/retry control | Retries, timeouts, transaction boundaries, fallbacks | May re-run non-idempotent tasks or mask errors |
+| Data/semantic modification | Modifying arguments, return values, exceptions, or side effects | Business contract altered outside the method code |
 
-Một advice quan sát vẫn có tác dụng phụ nếu logging đồng bộ gây chậm, ghi log thất bại làm ném ngoại lệ, hoặc tập metric dùng cardinality quá cao. Vì vậy chữ “quan sát” không phải giấy phép để bỏ kiểm thử.
+Even observational advice has side effects if synchronous logging slows execution, failed logging throws exceptions, or metrics use unbounded cardinality. Therefore, the label "observational" is never a license to skip testing.
 
-Tính “ẩn” xuất hiện khi lời gọi trong mã và các phần mở rộng được lưu ở những nơi khác nhau. Tính **khó hiểu** xuất hiện khi người đọc không thể trả lời: *advice nào đang chạy, vì sao nó chạy, chạy trước hay sau advice khác, nó có đổi kết quả hoặc số lần gọi gốc không?*
+"Hiddenness" arises because the call in code and its extensions live in separate places. **Hard-to-understand complexity** arises when readers cannot answer: *which advice is running, why is it running, does it run before or after other advice, and can it alter outcomes or original invocation counts?*
 
-## 2. Tình huống điển hình: một lời gọi, nhiều lớp hành vi
+## 2. Typical scenario: one call, many behavioral layers
 
-Giả sử caller gọi `processor.execute(request)` nhưng cùng join point được bao bởi các advice: bảo vệ đầu vào, ghi kiểm toán, đo thời gian và retry.
+Suppose a caller invokes `processor.execute(request)`, while the same join point is wrapped by advice for input guarding, auditing, timing, and retries.
 
-Luồng thực thi thực tế có thể mang dạng:
+The actual runtime flow may look like:
 
 ```text
 Caller
   |
   v
-Advice A: kiểm tra điều kiện
+Advice A: precondition check
   |
   v
-Advice B: bắt đầu ghi kiểm toán
+Advice B: start audit record
   |
   v
-Advice C: bắt đầu đo thời gian
+Advice C: start timer
   |
   v
 Advice D: retry/fallback
   |
   +--> Target: execute(request)
   |       |
-  |       +--> side effect / exception / return
+  |       +--> side effects / exception / return
   |       |
-  |       +--> có thể được gọi lần nữa nếu D retry
+  |       +--> may be invoked again if D retries
   |
   v
-Advice C: kết thúc đo thời gian
+Advice C: stop timer
   |
   v
-Advice B: kết thúc kiểm toán
+Advice B: finish audit record
   |
   v
-Caller nhận kết quả hoặc ngoại lệ
+Caller receives result or exception
 ```
 
-Đây là **một cấu hình giả định** để minh họa. Thứ tự thật phải được xác định theo định nghĩa và cơ chế áp dụng của công cụ đang dùng; không được tự cho rằng mọi AOP engine sắp xếp advice giống sơ đồ này.
+This is **one hypothetical configuration** for illustration. Real ordering must be determined by the definitions and application mechanics of the tool in use; never assume every AOP engine orders advice like this diagram.
 
-Bây giờ hãy đặt các câu hỏi mà mã phương thức gốc không trả lời:
+Now ask the questions the original method code cannot answer:
 
-- Bản ghi kiểm toán mô tả **một yêu cầu** hay **mỗi lần retry**?
-- Timer đo **toàn bộ quá trình retry** hay **một lần thử**?
-- Nếu target đã ghi dữ liệu nhưng ném timeout trước khi caller nhận xác nhận, việc retry có lặp side effect không?
-- Khi advice kiểm tra điều kiện từ chối, kiểm toán có ghi nhận lần từ chối không?
-- Nếu exporter log thất bại, advice quan sát có làm yêu cầu nghiệp vụ thất bại không?
-- Nếu hai advice cùng chuyển đổi ngoại lệ, ngoại lệ nào đến caller?
-- Nếu target gọi nội bộ một method khác, method đó có thật sự đi qua cơ chế interception hay không?
+- Does an audit record describe **one logical request** or **each retry attempt**?
+- Does the timer measure **the whole retry sequence** or **a single attempt**?
+- If the target already wrote data yet threw a timeout before returning confirmation, will retrying duplicate side effects?
+- When precondition advice rejects a call, does auditing record the rejection?
+- If the log exporter fails, does observational advice fail the business request?
+- If two advices both translate exceptions, which exception reaches the caller?
+- If the target calls another internal method on itself, does that call actually pass through interception?
 
-Mỗi câu đều cần câu trả lời dựa trên **hợp đồng hành vi và kiểm thử**, không dựa vào cảm giác “AOP đã lo hết”.
+Each question requires an answer backed by **behavioral contracts and tests**, not by feeling "AOP takes care of everything."
 
-## 3. Dấu hiệu AOP đã tạo ra quá nhiều hành vi ngầm
+## 3. Signs that AOP has introduced too much implicit behavior
 
-### 3.1. Không thể suy ra tác động khi đọc hoặc debug một đường gọi
+### 3.1. Inability to deduce impact while reading or debugging a call path
 
-Bạn thấy một phương thức rất ngắn, nhưng lỗi hoặc dữ liệu trả về chỉ xuất hiện khi chạy trong cấu hình weaving thật. Unit test gọi thẳng đối tượng qua đường khác lại hoạt động bình thường. Điều này có thể do lời gọi trực tiếp bỏ qua proxy, do khác class loader, do pointcut không khớp ở môi trường test, hoặc do thứ tự advice thay đổi.
+You see a tiny method, yet a bug or unexpected return value appears only under real weaving configuration. Unit tests calling the object directly via another path pass normally. This can happen because direct calls bypass a proxy, class loaders differ, pointcuts fail to match in test setup, or advice ordering changed.
 
-Dấu hiệu đặc biệt rõ khi người debug phải mở hàng loạt file cấu hình, aspect và danh sách agent để tìm vì sao method được gọi lại, ném ngoại lệ khác hoặc thay dữ liệu.
+A particularly telling sign is when debugging forces you to open dozens of config files, aspects, and agent lists just to find out why a method ran twice, threw a different exception, or altered data.
 
-### 3.2. Mỗi aspect trở thành nơi thêm chức năng mới
+### 3.2. Every aspect turns into a dumping ground for new features
 
-Một aspect ban đầu chỉ đo thời gian, sau đó được thêm điều kiện cấp quyền, ghi kiểm toán, cache và fallback để “tiện tận dụng pointcut có sẵn”. Lúc này cùng một aspect có nhiều **lý do thay đổi độc lập**, khó kiểm chứng và khó rollback. Số dòng mã nghiệp vụ có thể giảm, nhưng mức coupling và chi phí suy luận tăng.
+An aspect that started out only timing calls later gains authorization checks, auditing, caching, and fallbacks just to "reuse the existing pointcut." Now one aspect has multiple **independent reasons to change**, making it hard to verify and hard to roll back. Lines of business code may drop, while coupling and reasoning cost rise.
 
-Nên tách concern theo hợp đồng riêng: concern đo thời gian, concern kiểm toán, concern điều khiển retry. Tuy nhiên tách thành nhiều aspect vẫn chưa đủ nếu chúng có thứ tự phụ thuộc mơ hồ hoặc pointcut quá rộng. Cần giới hạn điểm áp dụng và tài liệu hóa tương tác.
+Separate concerns by distinct contract: timing concern, audit concern, retry-control concern. Yet splitting into multiple aspects is still insufficient if their dependency order is ambiguous or pointcuts are overly broad. Constrain application sites and document interactions.
 
-### 3.3. Pointcut mang tính suy đoán
+### 3.3. Speculative pointcuts
 
-Một pointcut chọn mọi phương thức bắt đầu bằng `save`, `validate` hoặc mọi phương thức trong một package lớn có thể vô tình nhận thêm join point khi người khác đổi tên class hoặc thêm hàm mới. Tên phương thức và vị trí source là **đặc điểm cấu trúc**, không tự bảo đảm có chung semantics.
+A pointcut selecting every method starting with `save`, `validate`, or every method in a large package can accidentally pick up new join points whenever someone renames a class or adds a function. Method names and source locations are **structural traits**, never guarantees of shared semantics.
 
-Nếu muốn áp dụng một chính sách kỹ thuật cho tập thao tác cụ thể, cần mô tả **tập thao tác mục tiêu** bằng điều kiện có ý nghĩa và có test khẳng định cả trường hợp được chọn lẫn không được chọn.
+To apply a technical policy to a specific set of operations, describe the **target operation set** via meaningful criteria and write tests asserting both included and excluded cases.
 
-### 3.4. Advice âm thầm đổi hợp đồng return/exception
+### 3.4. Advice silently alters the return/exception contract
 
-Một around advice có thể gọi target không đủ lần, gọi hai lần hoặc không gọi, sửa tham số, bắt ngoại lệ rồi trả giá trị mặc định. Điều đó có thể là hành vi được thiết kế hợp lệ cho một concern cụ thể, nhưng khi bị ẩn và không được công bố thì rất nguy hiểm.
+Around advice may call the target zero times, twice, modify arguments, or catch exceptions and return default values. That may be valid designed behavior for a specific concern, yet when hidden and undocumented it is dangerous.
 
-Caller cần biết liệu thao tác có thể bị retry, ngắt trước khi vào target, bị trả kết quả cache, hay được chuyển ngoại lệ. **Thay đổi semantics phải được xem như thay đổi API/hợp đồng**, dù nó được triển khai bằng advice.
+Callers need to know if an operation may be retried, short-circuited before reaching the target, served from cache, or have exceptions translated. **Semantic changes must be treated as API/contract changes**, even when implemented via advice.
 
-### 3.5. Lỗi chỉ xảy ra khi có tương tác giữa nhiều advice
+### 3.5. Bugs appear only when multiple advices interact
 
-Advice A hoạt động đúng khi đứng một mình, advice B cũng vậy, nhưng A+B tạo ra:
+Advice A works alone, Advice B works alone, yet A + B causes:
 
-- Trace ghi hai lần hoặc thừa một span khi chạy lồng nhau.
-- Timer bị tính ngoài ranh giới mong muốn.
-- Transaction đóng trước khi advice đọc dữ liệu trả về.
-- Retry lặp một side effect không idempotent.
-- Cleanup context sai thứ tự, gây rò dữ liệu sang yêu cầu khác.
-- Deadlock khi advice logging dùng cùng lock hoặc phụ thuộc thao tác đang được intercept.
+- Duplicate traces or extra spans on nested execution.
+- Timers measured outside the intended boundary.
+- Transactions closing before advice reads the returned data.
+- Retries repeating a non-idempotent side effect.
+- Context cleanup in the wrong order, leaking data to another request.
+- Deadlocks when logging advice acquires the same lock or depends on an intercepted operation.
 
-Vấn đề nằm ở **tương tác và thứ tự**, không nhất thiết ở từng advice đơn lẻ.
+The root issue lies in **interaction and ordering**, not necessarily inside any single advice in isolation.
 
-## 4. Cơ chế AOP làm tăng hoặc giảm độ khó theo dõi
+## 4. AOP mechanisms affect observability and traceability
 
-Không thể đánh giá hành vi ẩn chỉ từ tên “AOP”; phải xét cách áp dụng.
+Hidden behavior cannot be judged solely by the word "AOP"; inspect how it is applied.
 
-| Cách áp dụng | Điều giúp truy vết | Rủi ro thường gặp |
+| Application mechanism | What helps traceability | Common risks |
 | --- | --- | --- |
-| Weaving khi biên dịch | Có thể lưu/kiểm tra class đã weave; build tái hiện được | Mã chạy khác source nhìn thấy, khó suy ra từ source nếu không có bản đồ weave |
-| Weaving sau biên dịch | Có artifact đầu vào/đầu ra để so sánh | Có thể dệt thêm ngoài ý muốn, ảnh hưởng metadata/chữ ký hoặc binary compatibility |
-| Weaving lúc tải lớp | Có thể bật/tắt hoặc thay cấu hình agent theo môi trường | Hai môi trường có cùng JAR nhưng khác agent/cấu hình cho hành vi khác nhau |
-| Proxy/interception runtime | Có điểm bao rõ ràng nếu wiring tường minh | Một số lời gọi không đi qua proxy, có thể có nhiều lớp proxy lồng nhau |
+| Compile-time weaving | Woven classes can be saved/inspected; reproducible builds | Running code differs from visible source; hard to deduce without weave maps |
+| Post-compile weaving | Input and output artifacts available to diff | May weave unintended code; affects metadata/signatures or binary compatibility |
+| Load-time weaving | Agent/config can be toggled or swapped per environment | Two environments with the same JAR but different agents/configs behave differently |
+| Runtime proxy/interception | Clear wrapping point when wiring is explicit | Some calls bypass the proxy; multiple proxy layers can nest |
 
-**Ghi nhớ:** một số cơ chế chỉ intercept method execution; một số khác có thể xử lý call, constructor, field access hoặc loại join point khác. Không nên mô tả tất cả advice như thể chúng luôn xuất hiện ở mọi đường gọi.
+**Remember:** some mechanisms intercept only method executions; others handle calls, constructors, field accesses, or additional join point kinds. Never describe all advice as if it applies on every call path.
 
-Đặc biệt, với các proxy chỉ chặn lời gọi qua một đối tượng wrapper, lời gọi trực tiếp vào target hoặc self-invocation có thể không đi qua wrapper. Với weaving bytecode, hành vi lại phụ thuộc các loại join point, thời điểm dệt và class loader. Test phải dùng **đúng đường chạy sản xuất** để chứng minh điểm áp dụng.
+In particular, with proxies intercepting only calls through a wrapper object, direct calls to the target or self-invocations may bypass the wrapper. With bytecode weaving, behavior depends on join point kinds, weaving timing, and class loaders. Tests must use **the real production call path** to prove where advice applies.
 
-Mức dễ hiểu còn phụ thuộc công cụ có xuất danh sách class/join point đã weave, thống kê advice match, cấu hình order và dấu vết thực thi hay không. Khi công cụ hỗ trợ, nên lưu các thông tin đó cùng artifact phát hành hoặc report kiểm thử.
+Understandability also depends on whether tooling outputs woven class/join point lists, advice match stats, ordering configs, and execution traces. When supported, keep those reports alongside release artifacts or test reports.
 
-## 5. Chỉ cho phép advice ẩn trong một “ngân sách hành vi”
+## 5. Permit hidden advice only within a "behavioral budget"
 
-Để tránh thiết kế ngày càng khó đoán, nhóm phát triển có thể đặt một **hợp đồng cho mỗi concern** với các trường tối thiểu:
+To prevent designs from becoming increasingly unpredictable, a team can require a **contract per concern** with minimal fields:
 
-| Trường | Cần mô tả |
+| Field | What to specify |
 | --- | --- |
-| Mục đích | Aspect thêm điều gì và ai sở hữu trách nhiệm này? |
-| Phạm vi | Những join point nào phải áp dụng, những điểm nào phải loại trừ? |
-| Cơ chế | Compile-time, load-time, post-compile hay proxy/interception? |
-| Thời điểm và thứ tự | Before/after/around, tương tác với advice khác theo thứ tự nào? |
-| Target invocation | Có gọi đúng một lần, có thể bỏ qua hoặc retry? Điều kiện cụ thể là gì? |
-| Kết quả và ngoại lệ | Có giữ nguyên, chuyển đổi hay che giấu? Caller biết bằng cách nào? |
-| Side effect | Ghi log, mạng, I/O, transaction, cache, dữ liệu nào bị thay đổi? |
-| Failure policy | Lỗi của chính advice có khiến tác vụ gốc thất bại không? |
-| Concurrent/async | Context và trạng thái dùng chung được truyền/dọn như thế nào? |
-| Bằng chứng | Test pointcut, order, semantics, log/tracing và chi phí tài nguyên |
+| Purpose | What does the aspect add and who owns this responsibility? |
+| Scope | Which join points must receive it and which must be excluded? |
+| Mechanism | Compile-time, load-time, post-compile, or proxy/interception? |
+| Timing and order | Before/after/around, and in what order relative to other advice? |
+| Target invocation | Called once, skippable, or retried? Under what exact conditions? |
+| Return and exceptions | Preserved, translated, or suppressed? How do callers know? |
+| Side effects | Logging, network, I/O, transactions, cache—what data is mutated? |
+| Failure policy | Does a failure in the advice itself fail the original operation? |
+| Concurrency/async | How are shared state and context propagated and cleaned up? |
+| Evidence | Pointcut, order, semantics, log/trace, and resource-cost tests |
 
-Nếu không giải thích được một trường quan trọng, có thể điểm áp dụng đang quá rộng hoặc đang cố giấu một trách nhiệm vốn cần được gọi trực tiếp.
+If an important field cannot be explained clearly, the application scope may be too broad or you may be hiding a responsibility that belongs as an explicit call.
 
-Ví dụ hợp đồng cho advice đo thời gian:
+Example contract for timing advice:
 
-> “Chỉ quan sát các lời gọi thuộc nhóm thao tác X, không sửa tham số, kết quả hoặc ngoại lệ; bắt đầu timer trước lần gọi gốc, ghi kết quả trong finally, không retry; lỗi xuất metric được xử lý theo chính sách đã định; timer đo một lần gọi toàn bộ; ghi dữ liệu có giới hạn và không chứa dữ liệu nhạy cảm.”
+> "Observes only calls in operation group X without altering arguments, results, or exceptions; starts timer before the original call, records result in `finally`, never retries; metric export errors follow the defined failure policy; timer measures one full call; records bounded data without sensitive fields."
 
-Ngay cả hợp đồng này còn cần trả lời: khi một around advice retry khác bọc bên ngoài/ở trong timer, “một lần gọi toàn bộ” là một yêu cầu hay một attempt? **Thứ tự advice phải được kiểm chứng cùng với định nghĩa đơn vị đo.**
+Even this contract must answer: when another retry around advice wraps outside/inside the timer, is "one full call" one logical request or one attempt? **Advice order must be verified together with unit-of-measure definitions.**
 
-## 6. Ví dụ Java 17: thấy rõ thứ tự hai lớp advice
+## 6. Java 17 example: seeing the exact order of two advice layers
 
-Đoạn Java dưới đây dùng **JDK dynamic proxy** để minh họa interception và thứ tự các lớp wrapper. Đây là một ví dụ runnable độc lập nhằm làm lộ call chain; không phải trình dệt mã tổng quát và không đại diện cho mọi loại join point của mọi hệ AOP.
+The Java snippet below uses a **JDK dynamic proxy** to illustrate interception and wrapper ordering. It is a standalone runnable example exposing the call chain; it is not a general-purpose code weaver and does not represent every join point kind across AOP systems.
 
-Chương trình dùng một tác vụ có thể thành công hoặc ném ngoại lệ. Hai lớp có nhãn `audit` và `metrics` chỉ ghi dấu vào danh sách trong bộ nhớ để quan sát thứ tự, không triển khai hệ thống kiểm toán hay thu thập chỉ số thật.
+The program uses a task that can succeed or throw. Two layers labeled `audit` and `metrics` merely append markers to an in-memory list to observe order, rather than implementing real auditing or metrics collection.
 
-Lưu thành `HiddenAdviceDemo.java`:
+Save as `HiddenAdviceDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -231,14 +231,14 @@ public class HiddenAdviceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac --release 17 HiddenAdviceDemo.java
 java HiddenAdviceDemo
 ```
 
-Stdout xác định:
+Deterministic stdout:
 
 ```text
 Result: accepted:A
@@ -246,58 +246,58 @@ Error: blank input
 Trace: metrics:before | audit:before | core | audit:after | metrics:after | metrics:before | audit:before | core | audit:error | metrics:error
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Ở `observed`, wrapper metrics nằm **ngoài** wrapper audit, nên chạy `metrics:before` trước `audit:before`; lúc thành công, `audit:after` diễn ra trước `metrics:after`.
-2. Khi input rỗng, method gốc ném `IllegalArgumentException`. Reflection bọc ngoại lệ trong `InvocationTargetException`; wrapper unwrap bằng `ex.getCause()`, nên caller nhận lại lỗi gốc, không có bản ghi `:after` trên đường lỗi.
-3. Mỗi lần gọi method gốc đúng một lần trong ví dụ. Nếu thêm advice retry, phải kiểm chứng lại số lần gọi và tính idempotent của side effect.
-4. Việc gắn wrapper trong `main` là một **điểm lắp ráp tường minh** để nhìn thấy hai lớp behavior. Trong hệ thống dùng pointcut/weaving, sự lắp ráp có thể do cơ chế AOP thực hiện; cần cung cấp tài liệu hoặc công cụ truy vết tương đương.
-5. `ArrayList` chỉ phục vụ demo chạy tuần tự. Khi có nhiều thread, phải chọn cấu trúc dữ liệu và chiến lược truyền context an toàn. Không dùng danh sách không đồng bộ này để làm log dùng chung ngoài production.
+1. In `observed`, the `metrics` wrapper sits **outside** the `audit` wrapper, so `metrics:before` runs before `audit:before`; on success, `audit:after` happens before `metrics:after`.
+2. When input is empty, the core method throws `IllegalArgumentException`. Reflection wraps the exception in `InvocationTargetException`; the wrapper unwraps it via `ex.getCause()`, so the caller receives the original error, with no `:after` record on the error path.
+3. Each call invokes the core method exactly once in this example. If retry advice were added, invocation counts and side-effect idempotency would have to be re-verified.
+4. Wrapping in `main` is an **explicit assembly point** exposing the two behavior layers. In systems using pointcuts/weaving, assembly is done by the AOP mechanism; provide equivalent documentation or tracing tools.
+5. `ArrayList` serves only this sequential demo. With multiple threads, pick thread-safe data structures and context propagation strategies. Never use an unsynchronized list as a shared production log.
 
-Nếu đổi thứ tự thành `surround(surround(core, "metrics", events), "audit", events)`, advice audit sẽ thành lớp ngoài. Kết quả nghiệp vụ vẫn có thể giống nhau nhưng **thứ tự sự kiện, khoảng thời gian đo và semantics trong tình huống lỗi có thể đổi**. Đây là lý do không nên coi thứ tự advice là một chi tiết phụ.
+If the order is swapped to `surround(surround(core, "metrics", events), "audit", events)`, `audit` becomes the outer layer. Business return values may stay identical, yet **event ordering, measured durations, and failure semantics can change**. That is why advice ordering must never be treated as a minor detail.
 
-## 7. So sánh trước và sau khi kiểm soát hành vi ẩn
+## 7. Comparing before and after controlling hidden behavior
 
-Hãy xét cùng một nghiệp vụ `saveDocument`.
+Consider the same business operation `saveDocument`.
 
-**Thiết kế khó hiểu:** một method đơn giản bị pointcut bắt vào nhiều aspect: cache tự động, retry, kiểm toán, đo thời gian, chuyển exception và thông báo. Danh sách aspect nằm ở nhiều nơi; không có mô tả thứ tự và không có test kiểm tra số lần target chạy. Người sửa phương thức không thể biết tác động nếu thêm một thao tác ghi file.
+**Hard-to-understand design:** a simple method gets matched by pointcuts across many aspects: auto-caching, retries, auditing, timing, exception translation, and notifications. Aspect listings are scattered; ordering is undocumented and no tests check how many times the target runs. Anyone editing the method cannot tell the consequences of adding a file-write step.
 
-**Thiết kế dễ hiểu hơn:** phương thức nghiệp vụ biểu diễn trực tiếp các bước có ý nghĩa miền; các concern kỹ thuật có hợp đồng riêng; danh sách join point và thứ tự được ghi nhận ở điểm cấu hình/weaving; test xác minh tương tác giữa các advice. Hành vi ảnh hưởng mạnh đến semantics (như retry một thao tác có side effect) được mô tả ở API hoặc tổ chức thành bước gọi tường minh khi cần.
+**Easier-to-understand design:** the business method directly expresses domain-meaningful steps; technical concerns carry explicit contracts; join point lists and ordering are recorded at configuration/weaving points; tests verify cross-advice interactions. Behaviors strongly affecting semantics (like retrying an operation with side effects) are exposed in the API or organized as explicit calls when needed.
 
-| Thuộc tính | Nhiều hành vi ẩn không kiểm soát | Hành vi AOP có hợp đồng |
+| Property | Uncontrolled hidden behaviors | Contracted AOP behaviors |
 | --- | --- | --- |
-| Đọc hiểu | Phải phỏng đoán và truy tìm nhiều aspect | Biết tập pointcut, thứ tự và chính sách từ tài liệu/cấu hình |
-| Thay đổi | Một aspect sửa có thể tác động ngoài ý muốn | Có owner, phạm vi, test positive/negative |
-| Debug | Dễ bỏ sót advice khi xem source và stack | Có trace hoặc bản đồ các advice đã áp dụng |
-| Ngoại lệ | Bị đổi hoặc nuốt mà caller không biết | Có hợp đồng truyền/biến đổi lỗi được kiểm thử |
-| Hiệu năng | Chi phí tích lũy ở nhiều join point | Có ngân sách overhead và benchmark đại diện |
-| Triển khai | Môi trường có thể khác agent/weaving | Ghi rõ version, mode và cấu hình khởi động |
+| Readability | Must guess and hunt across many aspects | Pointcuts, order, and policies known from docs/config |
+| Changeability | Editing one aspect causes unexpected ripple effects | Clear owner, bounded scope, positive/negative tests |
+| Debugging | Easy to miss advice when reading source and stack traces | Trace or map of applied advice available |
+| Exceptions | Altered or swallowed without caller awareness | Tested propagation/translation contract |
+| Performance | Overhead accumulates across many join points | Defined overhead budget and representative benchmarks |
+| Deployment | Environments may differ in agents/weaving | Version, mode, and startup config explicitly tracked |
 
-Cần nhấn mạnh: “có hợp đồng” không có nghĩa loại bỏ mọi chức năng AOP. Nó làm cho các tác động xuyên suốt **có thể phát hiện, hiểu, đo và thử nghiệm**.
+To emphasize: "having a contract" does not mean removing all AOP capabilities. It makes cross-cutting effects **discoverable, understandable, measurable, and testable**.
 
-## 8. Những vấn đề nâng cao khi nhiều aspect tương tác
+## 8. Advanced issues when multiple aspects interact
 
-### 8.1. Thứ tự advice không mang tính giao hoán
+### 8.1. Advice order is not commutative
 
-Hai advice A và B nhìn có vẻ độc lập nhưng nói chung `A(B(target))` không tương đương `B(A(target))`.
+Two advices A and B may look independent, yet in general `A(B(target))` is not equivalent to `B(A(target))`.
 
-Ví dụ, đặt timer **ngoài** advice retry sẽ đo toàn bộ thời gian của các attempt và thời gian chờ giữa attempt; đặt timer **trong** retry sẽ đo từng attempt riêng. Đặt kiểm toán bên trong retry có thể ghi một bản ghi cho mỗi lần thử; đặt ngoài có thể chỉ ghi một bản ghi ở cấp yêu cầu. Cả hai cách đều có thể hữu ích nếu phù hợp mục tiêu, nhưng phải chọn có chủ đích.
+For instance, placing a timer **outside** retry advice measures total time across all attempts and backoffs; placing a timer **inside** retry measures each attempt individually. Placing audit inside retry can log a record per attempt; placing it outside can log one request-level record. Either choice can be useful depending on goals, but it must be chosen deliberately.
 
-Nếu bộ công cụ AOP có cơ chế chỉ định precedence/order, quản lý nó như một phần hợp đồng. Nếu không hỗ trợ order đủ rõ, cân nhắc đóng gói tương tác liên quan trong một thành phần tường minh hoặc tránh mô hình phụ thuộc vào thứ tự ngầm.
+If your AOP toolkit provides precedence/order declarations, manage them as part of the contract. If ordering cannot be expressed clearly enough, consider encapsulating related interactions in an explicit component or avoiding designs sensitive to implicit order.
 
-### 8.2. Retry, timeout và side effect không idempotent
+### 8.2. Retries, timeouts, and non-idempotent side effects
 
-Advice có thể khiến một method gốc chạy nhiều lần. Với thao tác đọc thuần, có thể ít rủi ro hơn; với gửi email, trừ tiền, ghi file hoặc gọi API có side effect, việc retry có thể gây trùng. **AOP không tự bảo đảm idempotency hoặc exactly-once semantics.**
+Advice can cause an original method to execute multiple times. Pure reads carry lower risk; sending emails, debiting funds, writing files, or calling side-effecting APIs can cause duplicates on retry. **AOP does not automatically guarantee idempotency or exactly-once semantics.**
 
-Nếu cần retry, xác định trường hợp lỗi nào cho phép retry, giới hạn lần thử, khoảng đợi, idempotency key, cơ chế deduplication và trạng thái giao dịch. Khi các điều kiện gắn chặt vào use case cụ thể, một API retry được gọi tường minh có thể làm logic dễ hiểu hơn aspect rộng.
+If retries are required, define retryable errors, attempt caps, wait intervals, idempotency keys, deduplication mechanisms, and transaction states. When rules are tightly bound to a specific use case, an explicitly invoked retry API often makes logic clearer than a broad aspect.
 
-Timeout cũng cần phân biệt **ngừng chờ** với **dừng thực thi**. Một advice báo timeout không đồng nghĩa tác vụ gốc đã dừng hoặc side effect đã được rollback; điều này phụ thuộc cơ chế và khả năng hủy ở tầng thấp.
+Timeouts must also distinguish **stopping waiting** from **stopping execution**. An advice reporting timeout does not guarantee the underlying task stopped or side effects rolled back; that depends on lower-level cancellation mechanics.
 
-### 8.3. Chuyển ngoại lệ và chính sách thất bại
+### 8.3. Exception translation and failure policies
 
-Advice quan sát thường muốn ghi lỗi rồi phát lại lỗi gốc. Nếu ghi log thất bại ngay trong quá trình xử lý ngoại lệ, lỗi phụ có thể che ngoại lệ nghiệp vụ. Hãy xác định ưu tiên: lỗi nào là lỗi chính, lỗi nào chỉ là thông tin bổ sung, và liệu thất bại của kênh metric có làm hỏng tác vụ không.
+Observational advice typically logs an error and rethrows the original error. If logging fails during exception handling, the secondary error can mask the business exception. Establish priority: which error is primary, which is supplemental, and whether metric-channel failures should abort the task.
 
-Đối với advice dạng around, một mẫu khái niệm được sử dụng khi cần cleanup là:
+For around advice, a conceptual pattern used when cleanup is required:
 
 ```text
 before
@@ -308,126 +308,126 @@ finally:
     release context or record completion
 ```
 
-Đây là **pseudocode**, không phải cú pháp chung của mọi công cụ AOP. Nó chỉ minh họa nguyên tắc cleanup cho cả thành công và ngoại lệ; chính sách xử lý lỗi trong finally vẫn phải được thiết kế để không vô ý che ngoại lệ gốc.
+This is **pseudocode**, not universal syntax across all AOP tools. It merely illustrates the cleanup principle for both success and exceptions; error handling inside `finally` must still be designed so it never accidentally masks the original exception.
 
-### 8.4. Context theo luồng và bất đồng bộ
+### 8.4. Thread-scoped context and asynchrony
 
-ThreadLocal có thể hỗ trợ ngữ cảnh ở luồng đồng bộ, nhưng một tác vụ bất đồng bộ hoặc chuyển thread có thể mất context nếu không truyền tường minh. Ngược lại, không dọn ThreadLocal đúng cách có thể rò dữ liệu sang yêu cầu khác khi luồng được tái sử dụng.
+`ThreadLocal` can carry context across synchronous calls, yet async tasks or thread hops lose context unless propagated explicitly. Conversely, failing to clean up `ThreadLocal` leaks data into subsequent requests when threads are pooled.
 
-Khi dùng aspect để mở/đóng trace hoặc security context, cần phân biệt **kết thúc lời gọi trả về** với **hoàn tất công việc bất đồng bộ**. Nếu method trả về một đối tượng biểu diễn tác vụ chưa hoàn tất, advice chạy sau khi method trả về chưa chắc tương đương “công việc đã xong”. Hợp đồng phải quy định rõ điểm hoàn tất nào được quan sát.
+When using aspects to open/close trace or security contexts, distinguish **returning from the method call** from **completing async work**. If a method returns an object representing an unfinished task, advice running right after method return does not necessarily mean "the work is done." The contract must state which completion point is observed.
 
-### 8.5. Reentrancy và chặn nhầm hạ tầng
+### 8.5. Reentrancy and accidentally intercepting infrastructure
 
-Nếu pointcut chặn vào chính phương thức mà logger/metric exporter gọi, advice có thể tự gọi lại chính nó. Kết quả có thể là vòng lặp, log trùng, stack overflow hoặc khuếch đại tải. Cần loại trừ hạ tầng khỏi tập pointcut, hoặc sử dụng cơ chế guard/reentrancy control đã được kiểm chứng.
+If a pointcut matches methods called by the logger or metric exporter itself, advice can recursively trigger itself. Outcomes include infinite loops, duplicate logs, stack overflows, or load amplification. Exclude infrastructure from pointcuts or use verified guard/reentrancy controls.
 
-Đừng chỉ kiểm tra tên method; xác nhận danh sách join point thực tế và các tình huống nested invocation để chắc chắn guard không che cả lời gọi hợp lệ.
+Never inspect only method names; verify actual join point lists and nested invocation scenarios to ensure guards do not suppress legitimate calls.
 
-### 8.6. Trạng thái dùng chung và tính đồng thời
+### 8.6. Shared state and concurrency
 
-Một aspect có state chia sẻ giữa các lời gọi có thể tạo race condition khi viết bộ đếm, cache, map hoặc correlation state. Nếu phải ghi metric, chọn primitive hoặc bộ thu thập được thiết kế cho concurrency, và tránh giữ dữ liệu request trong field dùng chung không được đồng bộ.
+An aspect holding shared state across calls can introduce race conditions when updating counters, caches, maps, or correlation state. For metrics, use primitives or collectors designed for concurrency, and never store per-request data in unsynchronized shared fields.
 
-Không thể suy ra “advice chạy quanh mỗi method” là mỗi advice có instance riêng. Lifecycle/instance semantics phụ thuộc ngôn ngữ và framework AOP được dùng; khi thiếu cơ chế cô lập rõ ràng, phải kiểm tra concurrency và scope của trạng thái.
+You cannot infer from "advice runs around each method" that each advice gets its own instance. Lifecycle/instance semantics depend on the AOP language and framework; absent explicit isolation, audit concurrency and state scope carefully.
 
-## 9. Thiết kế pointcut có thể kiểm chứng
+## 9. Designing verifiable pointcuts
 
-Một pointcut an toàn cần xác định **vì sao** join point thuộc phạm vi, không chỉ nó trông như thế nào. Ví dụ “mọi phương thức có tiền tố get” quá rộng để mặc định gắn logging của dữ liệu nhạy cảm; một nhóm thao tác đã định nghĩa hợp đồng quan sát, với chính sách loại trừ dữ liệu, thường rõ ràng hơn.
+A safe pointcut states **why** a join point is in scope, not just what it looks like. For example, "every method prefixed with `get`" is too broad for default sensitive-data logging; a defined group of operations with an explicit observation contract and data-exclusion policy is far clearer.
 
-Một bộ kiểm thử nên có:
+A test suite should cover:
 
-- **Positive cases:** gọi đúng các join point phải nhận advice và đếm chính xác số lần chạy.
-- **Negative cases:** utility, method nội bộ, điểm xử lý dữ liệu nhạy cảm hoặc lớp ngoài phạm vi phải không bị bắt.
-- **Boundary cases:** method overload, cùng tên khác package, lớp kế thừa, generic bridge, self-invocation, caller khác class loader nếu được hệ thống sử dụng.
-- **Failure cases:** method gốc ném checked/unchecked exception, advice ném lỗi, method chưa bắt đầu do guard, hoặc lời gọi bị retry.
-- **Evolution cases:** thêm một method mới có tên trùng mẫu wildcard không làm aspect tự mở rộng ngoài hợp đồng.
+- **Positive cases:** invoke exact join points that must receive advice and assert exact invocation counts.
+- **Negative cases:** utilities, internal methods, sensitive-data handlers, or out-of-scope classes must not be matched.
+- **Boundary cases:** overloaded methods, same name in different packages, subclasses, generic bridge methods, self-invocation, and cross-classloader callers if used.
+- **Failure cases:** target throws checked/unchecked exceptions, advice throws errors, method never starts due to a guard, or calls are retried.
+- **Evolution cases:** adding a new method whose name matches a wildcard pattern does not silently expand aspect reach beyond the contract.
 
-Không phải mọi công cụ hỗ trợ tất cả join point trong danh sách. Chỉ kiểm tra những trường hợp thực sự tương ứng với cơ chế AOP đang chạy; điều quan trọng là test **tập điểm phải bắt và tập điểm không được bắt**, trên đúng artifact đã weave hoặc đúng đường proxy/runtime.
+Not every tool supports every join point in that list. Test the cases actually applicable to your AOP mechanism; what matters is testing **both must-match and must-not-match sets** on the real woven artifact or real proxy/runtime path.
 
-Cách quản lý hiệu quả là lưu **bản kê concern → pointcut → advice → nơi áp dụng → owner**. Khi xuất bản artifact, ghi nhận phiên bản toolchain và cấu hình weaving để người khác có thể tái hiện chính xác hành vi quan sát.
+An effective management practice is keeping a **registry mapping concern → pointcut → advice → application sites → owner**. When releasing artifacts, record toolchain version and weaving config so anyone can reproduce exact observed behavior.
 
-## 10. Kiểm thử hành vi tích hợp, không chỉ unit test cho từng advice
+## 10. Testing integrated behavior, not just isolated advice unit tests
 
-Unit test advice đơn lẻ không chứng minh A+B+C hoạt động đúng khi chồng lên nhau. Nên có một số bài test ở mức chương trình thực thi:
+Unit testing a single advice in isolation does not prove `A + B + C` behaves properly when stacked together. Include execution-level tests:
 
-| Nhóm test | Cần khẳng định |
+| Test group | What to assert |
 | --- | --- |
-| Semantics | Bật/tắt advice quan sát cho cùng giá trị trả về và ngoại lệ; tác vụ gốc không bị thay đổi không chủ đích |
-| Invocation count | Target chạy đúng số lần; nếu retry được phép, số lần phù hợp chính sách |
-| Ordering | Before/after/error/cleanup diễn ra theo trật tự quy định |
-| Pointcut coverage | Chỉ những join point đã công bố được chặn; negative cases phải không phát sinh advice |
-| Error handling | Exception gốc được giữ hoặc đổi đúng hợp đồng; lỗi advice không che lỗi chính ngoài dự kiến |
-| Concurrent execution | Không race, mất context hoặc rò state giữa yêu cầu |
-| Async completion | Nếu method trả kết quả tương lai, advice đo đúng mốc hoàn tất theo hợp đồng |
-| Resource usage | Chi phí CPU, allocation, GC, I/O, latency p95/p99 ở tải đại diện đạt ngưỡng |
-| Deployment parity | Build/test và runtime thực sự sử dụng cùng mode, phiên bản weaver/agent và cấu hình cần thiết |
+| Semantics | Toggling observational advice produces identical returns and exceptions; original task is unaltered |
+| Invocation count | Target runs the exact expected number of times; if retries are allowed, counts match policy |
+| Ordering | Before/after/error/cleanup occur in specified sequence |
+| Pointcut coverage | Only declared join points are intercepted; negative cases trigger no advice |
+| Error handling | Original exceptions are preserved or translated per contract; advice errors do not unexpectedly mask primary errors |
+| Concurrent execution | No races, lost context, or cross-request state leaks |
+| Async completion | If returning a future result, advice observes the contracted completion milestone |
+| Resource usage | CPU, allocations, GC, I/O, and p95/p99 latency stay within thresholds under representative load |
+| Deployment parity | Build/test and production runtime actually use the same mode, weaver/agent version, and required config |
 
-Đối với một aspect vốn được thiết kế chỉ để quan sát, **kiểm tra tương đương hành vi trước–sau** là một tiêu chuẩn rất có giá trị. Với aspect chủ động thay đổi semantics, cần test chính thay đổi đó như một phần API; không thể đòi hỏi tương đương tuyệt đối rồi bỏ qua mục tiêu thiết kế.
+For aspects designed purely for observation, **before–after behavioral equivalence testing** is a very valuable standard. For aspects intentionally changing semantics, test that exact change as part of the API; you cannot demand strict equivalence while ignoring the design goal.
 
-Nên có fixture giúp thu thập thứ tự sự kiện theo cách xác định, giống ví dụ Java ở trên. Các assertions về trace có thể chỉ ra chính xác lớp advice đã thay đổi. Ở production, hãy gắn correlation ID và log có cấu trúc, nhưng tránh log tham số/giá trị trả về chứa thông tin nhạy cảm.
+Provide fixtures that collect event ordering deterministically, like the Java example above. Trace assertions can pinpoint which exact advice layer shifted. In production, attach correlation IDs and structured logging, while avoiding logging parameters or return values containing sensitive info.
 
-## 11. Truy vết khi hành vi runtime khác source
+## 11. Tracing when runtime behavior diverges from source
 
-Một quy trình debug thực dụng:
+A practical debugging workflow:
 
-1. **Tái hiện từ đúng entry point.** Đảm bảo caller đi qua proxy hoặc bytecode đã weave, đúng cấu hình và đúng biến thể runtime.
-2. **Xác định cơ chế AOP.** Hỏi build-time, post-compile, load-time hay runtime interceptor; ghi phiên bản công cụ, agent, class loader và cấu hình.
-3. **Liệt kê aspect áp dụng.** Dựa trên báo cáo weaving, instrumentation logs, pointcut matching hoặc traces của hệ thống thực tế nếu có. Không suy từ source một mình.
-4. **Dựng thứ tự before/around/after.** Vẽ call chain từ ngoài vào trong; xác định advice nào có thể bỏ qua, retry, thay tham số, sửa return hoặc exception.
-5. **So sánh đường có và không có advice.** Dùng baseline có kiểm soát, giữ cùng input và dữ liệu, kiểm tra semantics và side effect. Không tắt logic bảo vệ bắt buộc ngoài môi trường thử nghiệm được kiểm soát.
-6. **Kiểm tra số lần gọi.** Phân biệt một yêu cầu, một attempt và một join point; đếm target invocation và external calls để tìm duplicate.
-7. **Kiểm tra lỗi thứ cấp.** Logger, telemetry, context cleanup hay exporter có lỗi trước khi lỗi gốc được truyền lên không?
-8. **Kiểm tra hiệu năng và concurrency.** Dùng latency, allocation, GC, queue hoặc profiler khi nghi ngờ advice làm hệ thống chậm hoặc race.
-9. **Ghi lại kết quả.** Cập nhật hợp đồng pointcut/advice và test regression, thay vì chỉ vá lỗi ở một luồng chạy.
+1. **Reproduce from the real entry point.** Ensure callers go through the proxy or woven bytecode, with the right config and runtime variant.
+2. **Identify the AOP mechanism.** Ask whether it is build-time, post-compile, load-time, or runtime interception; note tool versions, agents, class loaders, and settings.
+3. **List applied aspects.** Rely on weaving reports, instrumentation logs, pointcut matches, or real system traces where available. Never guess from source alone.
+4. **Reconstruct before/around/after order.** Draw the call chain from outside in; identify which advice can skip, retry, alter arguments, or change returns/exceptions.
+5. **Compare paths with and without advice.** Use a controlled baseline with identical inputs and data to check semantics and side effects. Never disable mandatory security aspects outside controlled test environments.
+6. **Check invocation counts.** Distinguish one logical request, one attempt, and one join point; count target invocations and external calls to spot duplicates.
+7. **Check secondary errors.** Did a logger, telemetry sink, context cleanup, or exporter fail before the original error propagated?
+8. **Check performance and concurrency.** Inspect latency, allocations, GC, queues, or profiles when suspecting advice causes slowdowns or races.
+9. **Document findings.** Update pointcut/advice contracts and regression tests rather than merely patching one run path.
 
-Stack trace có thể giúp nhưng không luôn hiển thị cấu trúc pointcut đầy đủ. Một số công cụ weaving biến đổi bytecode hoặc sinh wrapper khiến đường đi khó nhìn từ trace đơn thuần; cần kết hợp cấu hình và bằng chứng runtime.
+Stack traces help, yet do not always reveal full pointcut structure. Some weaving tools transform bytecode or generate wrappers that obscure traces; combine stack traces with configuration and runtime evidence.
 
-## 12. Cách giảm hành vi ẩn mà vẫn giữ lợi ích AOP
+## 12. How to reduce hidden behavior while keeping AOP's benefits
 
-**Giới hạn một aspect vào một concern nhất quán.** Nếu một aspect vừa làm cache, vừa retry, vừa ghi kiểm toán, vừa thay quy tắc nghiệp vụ, nên phân tách trách nhiệm. Sau khi tách, xác định lại thứ tự và tương tác, không chỉ chia file.
+**Restrict one aspect to one cohesive concern.** If an aspect handles caching, retries, auditing, and altering business rules all at once, split responsibilities. After splitting, re-establish ordering and interactions—do not merely split files.
 
-**Thu hẹp pointcut.** Chọn tập join point dựa trên nghĩa của ranh giới kỹ thuật hoặc hợp đồng đã được phê duyệt. Định nghĩa exclusions và có test negative để ngăn thêm method mới bị bắt tình cờ.
+**Narrow pointcuts.** Select join points based on meaningful technical boundaries or approved contracts. Define exclusions and write negative tests to stop new methods from being caught accidentally.
 
-**Làm lộ ranh giới áp dụng.** Dù AOP thực thi tự động, kiến trúc cần có tài liệu hoặc bản đồ “method nhóm X → những advice Y,Z” để reviewer dễ truy tìm. Nếu công cụ không thể liệt kê tự động, lưu một bảng ngắn gọn được review cùng mã.
+**Expose application boundaries.** Even when AOP applies automatically, architecture needs documentation or a map of "method group X → advices Y, Z" for reviewer traceability. If tooling cannot list it automatically, maintain a concise table reviewed alongside code.
 
-**Giữ các quy tắc miền dễ thấy.** Những quyết định như cách tính giá, phê duyệt giao dịch hoặc điều kiện hoàn tiền thường cần biểu diễn rõ bằng domain policy/service hoặc lời gọi tường minh. Chỉ đưa vào aspect khi đó thật sự là một concern xuyên suốt có hợp đồng phù hợp và các giới hạn được hiểu rõ.
+**Keep domain rules visible.** Decisions like pricing, transaction approval, or refund conditions usually belong in explicit domain policies/services or direct calls. Put them in an aspect only when truly cross-cutting with an appropriate contract and well-understood limits.
 
-**Hạn chế around advice có quyền đổi control flow.** Advice chỉ quan sát nên giữ nguyên kết quả/ngoại lệ và thường tránh gọi lại target. Những advice có quyền retry, short-circuit, cache hoặc fallback phải được review ở mức semantics, vì chúng tác động trực tiếp tới số lần gọi và side effect.
+**Limit around advice that can alter control flow.** Observational advice should preserve results/exceptions and avoid re-calling targets. Advice empowered to retry, short-circuit, cache, or fall back must undergo semantic-level review because it directly affects execution count and side effects.
 
-**Cho phép vô hiệu hóa có kiểm soát để chẩn đoán.** Ở môi trường test, cấu hình độc lập từng concern giúp so sánh nguyên nhân. Không mặc định tắt aspect bảo vệ bắt buộc ở production để tìm lỗi; ưu tiên test fixture và chế độ chẩn đoán đã được phê duyệt.
+**Allow controlled disabling for diagnosis.** In test environments, toggling individual concerns independently helps isolate root causes. Never disable mandatory protective aspects in production by default to debug; prefer test fixtures and approved diagnostic modes.
 
-**Cân nhắc decorator hoặc lời gọi tường minh.** Khi số điểm áp dụng nhỏ hoặc thứ tự hành vi là cốt lõi nghiệp vụ, một chuỗi decorator được lắp ráp tại composition root có thể dễ đọc hơn pointcut rộng. AOP vẫn phù hợp khi hành vi xuyên suốt nhiều join point và cơ chế áp dụng được quản lý tốt.
+**Consider decorators or explicit calls.** When application sites are few or behavioral ordering is core business logic, a decorator chain wired at a composition root can be easier to read than broad pointcuts. AOP remains valuable when behavior spans many join points and the application mechanism is well governed.
 
-**Tạo bằng chứng vận hành.** Advice count, error rate, CPU, allocation, p95/p99 latency, dropped telemetry, queue depth và số lần retry giúp phát hiện bất thường mà đọc source không thấy. Chọn metric phù hợp concern, tránh tự biến instrumentation thành điểm nghẽn.
+**Produce operational evidence.** Advice counts, error rates, CPU, allocations, p95/p99 latency, dropped telemetry, queue depth, and retry counts reveal anomalies invisible in source code. Choose metrics fitting the concern without letting instrumentation itself become a bottleneck.
 
-## 13. Sai lầm khi “sửa” sự khó hiểu
+## 13. Mistakes when trying to "fix" hard-to-understand behavior
 
-| Cách xử lý có vẻ nhanh | Tại sao chưa đủ | Cách cải thiện |
+| Quick-looking fix | Why it falls short | Better improvement |
 | --- | --- | --- |
-| Chỉ thêm comment ở method gốc | Comment có thể lỗi thời khi pointcut đổi | Tài liệu hóa hợp đồng ở nguồn cấu hình và test áp dụng |
-| Chỉ đổi tên aspect rõ hơn | Không giải quyết được order và side effect | Ghi rõ phạm vi, semantics, failure policy và precedence |
-| Dồn nhiều aspect thành một file | Vẫn có nhiều lý do thay đổi trong cùng đơn vị | Tách theo concern và quản lý tương tác |
-| Bắt tất cả method rồi dùng if trong advice | Phạm vi chặn quá lớn và khó đánh giá overhead | Thu hẹp pointcut ngay từ đầu |
-| Chỉ kiểm thử đường chạy thành công | Bỏ qua retry, ngoại lệ và cleanup | Thử lỗi, negative cases, concurrency và async |
-| Tắt một advice rồi kết luận đã tìm nguyên nhân | Có thể chỉ thay thứ tự và che triệu chứng | Dựng call chain, so paired baseline và ghi số lần target gọi |
-| In toàn bộ input/output để debug | Có thể lộ dữ liệu và làm tăng chi phí | Log có cấu trúc, tối thiểu hóa thông tin, sampling theo chính sách |
-| Giả định mọi advice “trong suốt” | Retry/cache/short-circuit có chủ đích thay đổi semantics | Phân loại rõ advice quan sát và advice điều khiển |
+| Only adding comments on target methods | Comments go stale when pointcuts change | Document contracts at config source and enforce via tests |
+| Only giving the aspect a clearer name | Does not solve ordering or side effects | Specify scope, semantics, failure policy, and precedence |
+| Merging multiple aspects into one file | Still mixes multiple reasons to change in one unit | Split by concern and govern interactions |
+| Intercepting all methods then branching with `if` inside advice | Interception scope is too wide and overhead hard to gauge | Narrow the pointcut up front |
+| Testing only success paths | Misses retries, exceptions, and cleanup | Test errors, negative cases, concurrency, and async |
+| Disabling one advice and declaring root cause found | May merely change ordering and hide symptoms | Trace full call chain, compare paired baselines, count target calls |
+| Printing all inputs/outputs for debugging | Risks data leaks and high overhead | Structured logging, data minimization, policy-based sampling |
+| Assuming all advice is "transparent" | Retries/caching/short-circuiting intentionally alter semantics | Clearly classify observational vs. control advice |
 
-Một số thay đổi thiết kế nên được nhìn như một thay đổi API: nếu thêm aspect làm method có thể được gọi hai lần, trả từ cache hoặc đổi loại exception, review và test theo tác động tới caller chứ không theo số dòng mới của aspect.
+Certain design additions should be treated like API changes: if adding an aspect makes a method callable twice, return cached values, or change exception types, review and test for caller impact rather than judging by the aspect's line count.
 
-## 14. Checklist review một aspect trước khi triển khai
+## 14. Pre-deployment aspect review checklist
 
-- [ ] Aspect có **một concern rõ ràng** và một chủ thể chịu trách nhiệm.
-- [ ] Pointcut dựa trên hợp đồng áp dụng, có danh sách trường hợp thuộc/không thuộc phạm vi.
-- [ ] Biết chính xác cơ chế interception/weaving và các giới hạn join point.
-- [ ] Có tài liệu hóa thứ tự với các advice khác và test order quan trọng.
-- [ ] Xác định số lần target được gọi: một, nhiều, hoặc có thể bị bỏ qua.
-- [ ] Giá trị trả về và exception được bảo toàn hoặc biến đổi đúng hợp đồng công khai.
-- [ ] Side effect do advice tạo ra được công bố: log, network, cache, transaction, retry, tracing.
-- [ ] Chính sách thất bại của advice rõ ràng, đặc biệt lỗi logging/telemetry/cleanup.
-- [ ] Không để pointcut tự bắt hạ tầng của nó và gây recursion hay nhân đôi.
-- [ ] State/concurrency và async context được kiểm thử ở đường chạy thực.
-- [ ] Có cách xem danh sách advice được áp dụng vào một điểm và truy dấu khi debug.
-- [ ] Đã đo overhead với tải đại diện nếu advice nằm trên đường gọi nóng.
-- [ ] Test tích hợp xác minh semantics khi nhiều advice chồng lên nhau.
-- [ ] Môi trường runtime dùng đúng phiên bản, artifact và cấu hình đã được kiểm thử.
+- [ ] The aspect has **one clear concern** and one accountable owner.
+- [ ] Pointcuts rest on an explicit application contract, listing in-scope and out-of-scope cases.
+- [ ] Exact interception/weaving mechanism and join point limits are understood.
+- [ ] Ordering with other advice is documented and key ordering constraints are tested.
+- [ ] Target invocation count is defined: once, multiple times, or skippable.
+- [ ] Return values and exceptions are preserved or transformed per public contract.
+- [ ] Side effects introduced by advice are disclosed: logs, network, cache, transactions, retries, tracing.
+- [ ] Advice failure policy is explicit, especially for logging/telemetry/cleanup errors.
+- [ ] Pointcuts cannot self-intercept advice infrastructure and cause recursion or duplication.
+- [ ] State/concurrency and async contexts are tested on real execution paths.
+- [ ] There is a way to inspect which advice applies at a given site and trace during debugging.
+- [ ] Overhead is measured under representative load if advice sits on a hot path.
+- [ ] Integration tests verify semantics when multiple advices stack together.
+- [ ] Runtime environment uses the exact versions, artifacts, and configs tested.
 
-**Nguyên tắc thực hành:** AOP có giá trị khi làm cho trách nhiệm xuyên suốt dễ duy trì **mà không khiến hành vi quan trọng trở thành bí ẩn**. Khi thêm một advice, luôn biết nó chạy ở đâu, khi nào, theo thứ tự nào, có thể đổi điều gì và làm sao chứng minh được điều đó. Nếu những câu hỏi này không có đáp án, việc ẩn thêm hành vi sau pointcut sẽ khiến chương trình ngày càng khó hiểu dù thân phương thức có ít dòng hơn.
+**Practical principle:** AOP delivers value when it makes cross-cutting responsibilities easier to maintain **without turning critical behavior into a mystery**. Whenever adding an advice, always know where it runs, when it runs, in what order, what it may change, and how to prove it. If those questions have no answers, hiding more behavior behind pointcuts will only make the program harder to understand even if method bodies have fewer lines.

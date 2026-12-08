@@ -1,29 +1,29 @@
-# Kiểm thử deploy, redeploy, shutdown và quay lui
+# Testing Deploy, Redeploy, Shutdown, and Rollback
 
-Triển khai một file WAR lên Apache Tomcat chỉ là **một bước trong quá trình phát hành**. Để một bản phát hành thực sự an toàn, cần chứng minh rằng ứng dụng khởi động đúng, có thể phục vụ request, chuyển phiên bản mà không phá vỡ dữ liệu hoặc phiên người dùng, dừng đúng cách khi có traffic đang chạy và **quay lui được** nếu bản mới gây lỗi. Một dòng log “Deployment has finished” hoặc response HTTP 200 của một URL không đủ cho những cam kết đó.
+Deploying a WAR file onto Apache Tomcat is only **one step in a release**. To make a release genuinely safe, you must prove the application boots cleanly, serves requests, transitions across versions without corrupting data or user sessions, shuts down cleanly while traffic is in flight, and **can roll back** if the new version introduces defects. A `"Deployment has finished"` log line or a single HTTP 200 response falls far short of those guarantees.
 
-Trong môi trường có servlet container Tomcat, deploy, redeploy, reload, restart, shutdown và rollback là các thao tác **khác nhau về phạm vi ảnh hưởng**. Đặc biệt, `/manager/text/stop` chỉ dừng một Context, `/manager/text/undeploy` còn có thể **xóa WAR và thư mục ứng dụng trong Host appBase**, `reload` không tự thay phiên bản WAR đóng gói trong mọi trường hợp, và thay WAR dưới `appBase` khi `autoDeploy=true` có thể kích hoạt redeploy ngoài ý muốn. Kiểm thử phải nắm chính xác cơ chế triển khai thật, không lấy kinh nghiệm của một chế độ thay thế cho chế độ khác.
+Inside Tomcat's servlet container model, deploy, redeploy, reload, restart, shutdown, and rollback are operations with **different blast radii**. In particular, `/manager/text/stop` only halts a single Context, `/manager/text/undeploy` can **delete the WAR and application directory from the Host `appBase`**, `reload` does not automatically pick up packed WAR changes in every mode, and replacing a WAR inside `appBase` while `autoDeploy=true` can trigger unintended redeploys. Testing must target the exact deployment mechanism used in practice rather than generalizing from another mode.
 
-Bài học này nằm trong chương **Kiểm thử** của module kiến trúc và vận hành **Apache Tomcat**: tập trung vào thử nghiệm lifecycle của servlet container, WAR, Context, Connector, classloader, session, JNDI/TLS, logging, load balancer và rollback production. Các ví dụ nhắm **Tomcat 11.0.x / Jakarta Servlet 6.1 / Java 17+**, có ghi chú khi áp dụng cho Tomcat 10.1 hoặc 9. Hướng dẫn lệnh chỉ dành cho **lab/staging được cấp quyền**; không chạy thao tác thay phiên bản, undeploy, stop hay kill trên hệ thống production theo ví dụ giáo trình.
+This lesson belongs to the **Testing** chapter of the **Apache Tomcat** architecture and operations module, focusing on testing the lifecycle of the servlet container, WARs, Contexts, Connectors, classloaders, sessions, JNDI/TLS, logging, load balancers, and production rollbacks. Examples target **Tomcat 11.0.x / Jakarta Servlet 6.1 / Java 17+**, noting differences for Tomcat 10.1 or 9 where relevant. Command examples are strictly for **authorized lab/staging environments**; never run version swaps, undeploys, stops, or kills on production systems from lesson examples.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **deploy, redeploy, reload, stop, start, undeploy, restart, graceful shutdown** và **rollback** theo Tomcat.
-- Lập **test plan** cho chức năng, session, dữ liệu, network, security, hiệu năng và availability trước/sau phát hành.
-- Xác minh tính bất biến của artifact WAR bằng digest và danh tính bản phát hành thay vì dựa tên file.
-- Tạo một WAR lab với Servlet health/version, endpoint mô phỏng request dài và session demo.
-- Kiểm chứng `deployOnStartup`, `autoDeploy`, `unpackWARs`, Context descriptor và đường URL.
-- Hiểu điều kiện dùng Tomcat Manager text API an toàn, đặc biệt `/list`, `/reload`, `/stop`, `/start`, `/deploy`, `/undeploy`.
-- Đánh giá **reload classloader**, listener cleanup, session serialization, file handle, JDBC pool và thread leaks.
-- Kiểm thử deploy song song `orders##001.war` và `orders##002.war`, routing theo session và cách gỡ bản cũ.
-- Thiết kế graceful shutdown dưới systemd/Kubernetes và phát hiện mất request trong giai đoạn drain.
-- Thực hiện rollback application **có kiểm chứng**, tách khỏi rollback schema database và external state.
-- Viết tiêu chí **pass/fail, gate, abort, rollback** có số liệu thay vì mô tả mơ hồ.
-- Điều tra 404/500/502/503, session loss, OOM/classloader leaks, partial WAR copy và rollout không hoàn thành.
+- Distinguish **deploy, redeploy, reload, stop, start, undeploy, restart, graceful shutdown**, and **rollback** in Tomcat terms.
+- Build a **test plan** covering functionality, sessions, data, networking, security, performance, and availability before and after release.
+- Verify WAR artifact immutability via cryptographic digests and release identity rather than filenames.
+- Build a minimal lab WAR exposing health/version checks, bounded slow requests, and a session demo.
+- Verify `deployOnStartup`, `autoDeploy`, `unpackWARs`, Context descriptors, and URL routing.
+- Use the Tomcat Manager text API safely, especially `/list`, `/reload`, `/stop`, `/start`, `/deploy`, and `/undeploy`.
+- Assess **classloader reloads**, listener cleanup, session serialization, file handles, JDBC pools, and thread leaks.
+- Test parallel deployment of `orders##001.war` and `orders##002.war`, session-based routing, and retiring old versions.
+- Design graceful shutdown under `systemd`/Kubernetes and detect dropped requests during draining.
+- Execute **verified application rollbacks** separately from database schema and external state rollbacks.
+- Write quantitative **pass/fail, gate, abort, and rollback** criteria instead of vague descriptions.
+- Diagnose 404/500/502/503 errors, session loss, OOM/classloader leaks, partial WAR copies, and stalled rollouts.
 
-## 1. Cần kiểm thử những đối tượng nào?
+## 1. What Targets Need Testing?
 
 ~~~text
                    Release artifact: WAR v002
@@ -46,75 +46,75 @@ Sau bài học, bạn có thể:
                  Load balancer / User
 ~~~
 
-Một bài kiểm thử phát hành tốt phải xem **từ bên ngoài** (client còn gọi đúng URL hay không) và **từ bên trong** (WAR, Context, classloader, threads, connections, session, logs có đúng trạng thái không).
+A thorough release test checks **from the outside** (whether clients still reach the right URLs) and **from the inside** (whether the WAR, Context, classloader, threads, connections, sessions, and logs are healthy).
 
-| Lớp cần kiểm tra | Ví dụ câu hỏi | Bằng chứng |
+| Layer to Check | Sample Questions | Evidence |
 |---|---|---|
-| Artifact | WAR đúng commit, signature/hash, API target? | SHA-256, manifest/build metadata, dependency report |
-| Deployment | Context mới có thực sự Running không? | Manager list/JMX, Catalina logs, health |
-| Routing | Public URL và context path có đúng? | Curl từ proxy và backend, access log |
-| Application | Smoke API, authentication, validation hoạt động? | HTTP status, assertions, synthetic transaction |
-| Dependencies | JDBC/JNDI, TLS/secret/schema tương thích? | Readiness, DB metrics, controlled integration tests |
-| State | Session/giỏ hàng có bị mất hoặc đọc nhầm bản không? | Cookie jar, session version, activeSessions |
-| Availability | Trong đổi bản có 5xx spike hay downtime? | RPS/goodput, p95/p99, proxy 502/503/504 |
-| Lifecycle | ServletContextListener/destroy đóng tài nguyên? | Logs, JVM threads, JDBC connections, file handles |
-| Rollback | Bản cũ phục vụ trở lại và DB vẫn hiểu schema? | Version endpoint, regression tests, DB compatibility |
+| Artifact | Does the WAR match commit, signature/hash, and target API? | SHA-256, manifest/build metadata, dependency report |
+| Deployment | Is the new Context actually `Running`? | Manager list/JMX, Catalina logs, health checks |
+| Routing | Are the public URL and context path accurate? | `curl` through proxy and backend, access logs |
+| Application | Do smoke APIs, auth, and validation work? | HTTP status codes, assertions, synthetic transactions |
+| Dependencies | Are JDBC/JNDI, TLS/secrets, and schema compatible? | Readiness, DB metrics, controlled integration tests |
+| State | Are sessions/carts preserved or intentionally reset? | Cookie jars, session versions, `activeSessions` |
+| Availability | Does the transition cause 5xx spikes or downtime? | RPS/goodput, p95/p99, proxy 502/503/504 |
+| Lifecycle | Do `ServletContextListener`/`destroy` close resources? | Logs, JVM threads, JDBC connections, file handles |
+| Rollback | Does the old version serve again and read the DB schema? | Version endpoint, regression tests, DB compatibility |
 
-**Đối tượng kiểm thử là một hệ thống nhiều tầng**. Một Tomcat Context ở trạng thái `STARTED` không chứng minh Ingress đã route đúng hay dữ liệu đã tương thích.
+**The target under test is a multi-layer system.** A Tomcat Context in `STARTED` state does not prove Ingress routes properly or data remains compatible.
 
-## 2. Thuật ngữ lifecycle: không dùng thay cho nhau
+## 2. Lifecycle Terminology: Never Use Terms Interchangeably
 
-| Thao tác | Đối tượng bị tác động | Kết quả dự kiến | Rủi ro |
+| Operation | Affected Target | Expected Outcome | Risk |
 |---|---|---|---|
-| **Deploy** | Context/WAR mới | Context được tạo, startup, xuất hiện ở URL | WAR lỗi metadata, dependencies, migration |
-| **Start Context** | Context đã deployed nhưng stopped | Webapp được start lại | Init/listeners có thể fail |
-| **Stop Context** | Một Context | Webapp không phục vụ, vẫn deployed | Request/HTTP sessions bị gián đoạn |
-| **Reload Context** | Cùng Context, classes/resources | Application dừng và reload classes/config được hỗ trợ | Classloader/listeners/sessions, resource leak |
-| **Redeploy** | Application Context/installation | Context mới thay bản cũ theo cơ chế deploy | Có thể mất sessions, downtime, stale WAR extraction |
-| **Undeploy** | Context + artifact thuộc phạm vi Host `appBase` | Loại Context, **có thể xóa artifact** | Xóa bản đang phục vụ nếu dùng nhầm |
-| **Restart Tomcat** | JVM/Catalina Server, mọi Contexts | JVM + Connectors + Contexts khởi động lại | Mọi ứng dụng cùng ảnh hưởng |
-| **Shutdown Tomcat** | JVM/container runtime | Dừng tiếp nhận/đóng resources tùy lifecycle | In-flight requests, session persistence, PID signals |
-| **Rollback** | Release/service/database contract | Khôi phục bản trước đã kiểm chứng | Code cũ có thể không đọc được state mới |
+| **Deploy** | New Context/WAR | Context created, started, reachable at URL | Broken metadata, missing deps, failed migrations |
+| **Start Context** | Deployed but stopped Context | Webapp starts serving again | Init/listeners may fail |
+| **Stop Context** | Single Context | Webapp stops serving, remains deployed | Interrupts requests and HTTP sessions |
+| **Reload Context** | Same Context, classes/resources | App stops and reloads classes/config where supported | Classloader/listener/session and resource leaks |
+| **Redeploy** | App Context/installation | New Context replaces old per deploy mechanism | Session loss, downtime, stale WAR extraction |
+| **Undeploy** | Context + artifact in Host `appBase` | Removes Context, **may delete artifact** | Deletes active serving WAR if misused |
+| **Restart Tomcat** | JVM/Catalina Server, all Contexts | JVM + Connectors + all Contexts restart | Impacts every application in the JVM |
+| **Shutdown Tomcat** | JVM/container runtime | Stops accepting traffic, closes resources per lifecycle | In-flight requests, session persistence, PID signals |
+| **Rollback** | Release/service/DB contract | Restores prior verified release | Old code may fail on new schema/state |
 
-Tài liệu Tomcat 11 nói rõ `reload` dùng để nhận thay đổi classes/resources trong một **unpacked webapp**. Khi deploy trực tiếp từ WAR không unpack, Manager reload để lấy code mới có thể **không được hỗ trợ**; cần deploy lại theo đường hỗ trợ. Tương tự, `/manager/text/stop?path=/orders` **không** có tác dụng giống `/undeploy?path=/orders`.
+Tomcat 11 documentation notes that `reload` picks up updated classes/resources in an **unpacked webapp**. When deploying directly from a non-unpacked WAR, Manager `reload` to pick up new code may **not be supported**; use a supported redeploy path instead. Similarly, `/manager/text/stop?path=/orders` **does not** behave like `/undeploy?path=/orders`.
 
-### 2.1. Deployment khác runtime restart
+### 2.1. Deployment vs. Runtime Restart
 
-Một lỗi Servlet trong WAR `/orders` có thể được sửa bằng redeploy **Context**, không nhất thiết restart JVM đang chứa `/catalog` hoặc `/billing`. Ngược lại, đổi `server.xml` Connector/TLS/JVM options thường cần thao tác ở phạm vi Server/JVM, và không được kỳ vọng `/manager/text/reload` sẽ áp dụng cấu hình Connector mới.
+A Servlet bug in `/orders` can be fixed by redeploying **its Context** without restarting a JVM also hosting `/catalog` or `/billing`. Conversely, changing `server.xml` Connectors, TLS, or JVM flags requires a Server/JVM-level restart; `/manager/text/reload` will never apply Connector changes.
 
-### 2.2. Giả định hoạt động phải được ghi rõ
+### 2.2. Record Operational Assumptions Explicitly
 
-Khi ghi một test case, hãy chỉ ra:
+Every test case must state:
 
-1. Tomcat chạy standalone hay Embedded trong ứng dụng?
-2. Deploy WAR bằng `appBase`/autoDeploy, Context descriptor, Manager API hay controller của platform?
-3. WAR unpacked hay packed, `unpackWARs` là gì?
-4. Có các Context dùng chung JVM, JNDI/pools, Realm/TLS config không?
-5. Có load balancer, sticky session, replication hay shared session store không?
-6. Có Kubernetes, systemd, Windows service hay môi trường deploy riêng không?
+1. Does Tomcat run standalone or embedded in the application?
+2. Is the WAR deployed via `appBase`/`autoDeploy`, Context descriptor, Manager API, or platform orchestrator?
+3. Is the WAR unpacked or packed, and what is `unpackWARs`?
+4. Do multiple Contexts share the JVM, JNDI/pools, Realm, or TLS config?
+5. Are there load balancers, sticky sessions, replication, or shared session stores?
+6. Is there Kubernetes, `systemd`, Windows Service, or custom deployment tooling?
 
-Nếu bỏ các giả định này, cùng câu “redeploy thành công” có thể chỉ hai hành vi rất khác nhau.
+Without these assumptions, "redeploy succeeded" can describe two completely different behaviors.
 
-## 3. Đặt tiêu chí pass/fail và rollout gate trước khi thao tác
+## 3. Define Pass/Fail Criteria and Rollout Gates Before Acting
 
-Không nên quyết định thành công bằng câu “nhìn không thấy lỗi”. Trước khi triển khai, xác định **ngưỡng đo được** (chỉ là ví dụ lab, production dùng SLO thực):
+Never judge success by "saw no errors." Before deploying, establish **measurable thresholds** (lab illustrations below; use real SLOs in production):
 
-| Gate | Tiêu chí PASS minh họa | Điều kiện FAIL/ABORT |
+| Gate | Illustrative PASS Criterion | FAIL / ABORT Condition |
 |---|---|---|
-| Artifact | SHA-256 khớp bản đã phê duyệt | Hash sai/missing |
-| Deploy | Manager báo `OK` **và** Context health lên Ready | `FAIL`, Context không start, startup deadline |
-| Smoke | 100% critical checks pass, đúng status/body | Một hành vi bắt buộc sai |
-| Readiness | Endpoint app chính 204/200 và không redirect | 404/401/302, timeout, 5xx kéo dài |
-| Routing | LB gửi đúng backend/vintage theo test | Version mix bất thường |
-| Stability | 5xx/latency không vượt SLO/canary thresholds | Lỗi/latency xấu hơn baseline định trước |
-| Session | Continuity đúng policy (giữ hoặc re-login có kiểm soát) | Mất session trái contract |
-| Shutdown | Không nhận traffic mới sau drain window, in-flight được xử lý theo deadline | Request bị cắt vô kiểm soát |
-| Cleanup | JDBC/thread/file handles không tăng qua nhiều vòng | Leak rõ rệt, old classloader không GC |
-| Rollback | Version cũ nhận traffic và business invariants đúng | Bản cũ lỗi schema/session/feature |
+| Artifact | SHA-256 matches approved release | Hash mismatch or missing |
+| Deploy | Manager returns `OK` **and** Context health goes Ready | `FAIL`, Context fails start, startup timeout |
+| Smoke | 100% critical checks pass with expected status/body | Any mandatory assertion fails |
+| Readiness | Main app endpoint returns 204/200 without redirect | 404/401/302, timeouts, sustained 5xx |
+| Routing | LB routes to expected backend/version per test | Unexpected version mix |
+| Stability | 5xx and latency stay within SLO/canary bounds | Errors/latency regress past baseline |
+| Session | Continuity matches policy (preserved or controlled re-login) | Session lost contrary to contract |
+| Shutdown | Admits no new traffic post-drain; in-flight work finishes by deadline | Requests dropped abruptly |
+| Cleanup | JDBC/threads/file handles stay flat across cycles | Clear leaks or uncollected old classloaders |
+| Rollback | Old version serves traffic and business invariants hold | Old version breaks on schema/session/features |
 
-**PASS nghĩa là kiểm thử có bằng chứng**, không phải “Manager API trả HTTP 200”. Tomcat Manager text API có thể trả một body bắt đầu bằng `FAIL`; phải kiểm tra response text và tình trạng application sau lệnh, không chỉ exit code của `curl`.
+**PASS means evidence-backed verification**, not "Manager API returned HTTP 200." Tomcat Manager text API can return HTTP 200 with a body starting with `FAIL`; parse the response text and verify app health/version afterward rather than trusting `curl`'s exit code.
 
-### 3.1. Một release gồm nhiều chiều trạng thái
+### 3.1. A Release Crosses Multiple State Stages
 
 ~~~text
 Deploy command accepted
@@ -138,11 +138,11 @@ Canary/soak confirms behavior
 Release marked successful
 ~~~
 
-Không nhảy từ bước đầu tới bước cuối. Một artifact có thể deploy thành công nhưng endpoints trả 404 do Context path sai, hoặc startup health xanh nhưng request thật lỗi JNDI/DB.
+Never jump from step one to the end. An artifact can deploy cleanly while returning 404 due to a wrong Context path, or pass startup health while failing live JNDI/DB requests.
 
-## 4. Test environment: cô lập lỗi và có đường quay lại
+## 4. Test Environment: Isolate Blast Radius and Keep a Way Back
 
-Thực hành bài này trên **Tomcat lab/staging** có quyền quản trị riêng, hostname loopback hoặc mạng private, dữ liệu giả và một bản artifact **đã biết tốt**. Không tái hiện lệnh undeploy/kill trên Tomcat production chứa nhiều WAR khác.
+Practice this lesson on a **dedicated Tomcat lab/staging environment** with separate admin privileges, loopback or private networking, synthetic data, and a **known-good baseline artifact**. Never run undeploy or kill exercises on production Tomcats hosting sibling WARs.
 
 ~~~text
               +--------------------+
@@ -156,60 +156,60 @@ Test client ->| LB / Proxy (lab)   |
               |                     |
               +---------+-----------+
                         |
-                  DB giả lập/test
+                  Mock / test DB
 ~~~
 
-**Cần phân biệt hai loại lab:**
+**Distinguish two lab setups:**
 
-- **Single-Tomcat lab:** dùng để hiểu Manager deploy/reload/stop/undeploy, context/classloader, session và log của một JVM.
-- **Two-node lab:** dùng để đo availability, LB drain, rolling deploy, rollback, client sessions và kết nối đang chạy.
+- **Single-Tomcat lab:** Ideal for learning Manager deploy/reload/stop/undeploy, Contexts/classloaders, sessions, and single-JVM logs.
+- **Two-node lab:** Required for measuring availability, LB draining, rolling deploys, rollbacks, client sessions, and in-flight requests.
 
-Nếu dùng một Tomcat duy nhất và stop/redeploy cùng Context, sẽ thường có khoảng thời gian không có backend: không được gọi test đó là “zero-downtime rolling deployment”. Zero-downtime chỉ có ý nghĩa khi có **capacity đủ và routing/draining được thiết kế**.
+If you run a single Tomcat and stop/redeploy its Context, downtime occurs: never call that a "zero-downtime rolling deployment." Zero-downtime requires **redundant capacity plus explicit routing and draining**.
 
-### 4.1. Môi trường không phải production nhưng vẫn phải bảo vệ
+### 4.1. Non-Production Environments Still Require Security Hygiene
 
-- Dữ liệu giả, không chứa session/token khách hàng.
-- WAR có hash, source revision và license/security scan; không deploy file tải từ nguồn không tin cậy.
-- Manager ở loopback/private network, tài khoản role tối thiểu, không expose Internet.
-- Credentials qua secret file/manager an toàn, không nhúng vào URL, shell history, CI logs.
-- Network/firewall hạn chế kết nối, đặc biệt AJP, Manager, shutdown port và JMX.
-- Có giới hạn tài nguyên, traffic và khung thời gian fault injection; không làm nghẽn shared database.
-- Có đường backup/snapshot cho database test, và biết thao tác rollback không tự hoàn nguyên dữ liệu.
+- Synthetic data only; zero customer sessions or tokens.
+- Verified WAR hashes, source revisions, and dependency scans; never deploy untrusted artifacts.
+- Manager bound to loopback/private networks with least-privilege roles; never Internet-exposed.
+- Credentials stored in secret managers or private files—never URLs, shell history, or CI logs.
+- Firewalls locking down AJP, Manager, shutdown ports, and JMX.
+- Resource, traffic, and fault-injection caps so shared databases never saturate.
+- Test database backups/snapshots alongside the awareness that code rollbacks do not auto-revert DB data.
 
-## 5. Chuẩn bị artifact WAR có thể nhận diện phiên bản
+## 5. Build Identifiable, Versioned WAR Artifacts
 
-Một bản release nên là **artifact bất biến**, được build/test một lần rồi promote qua môi trường; không sửa trực tiếp class trong deployed directory và coi đó là cùng build.
+A release should be an **immutable artifact**, built and verified once and promoted across environments—never patch classes inside a live deployed directory and pretend it is the same build.
 
 ~~~text
-source commit  : abcdef1234 (ví dụ)
+source commit  : abcdef1234 (example)
 release label  : 001
 artifact file  : orders.war
-SHA-256        : giá trị tính từ bytes của orders.war
+SHA-256        : computed from orders.war bytes
 target runtime : Java 17+, Tomcat 11 / Jakarta Servlet 6.1
 ~~~
 
-Ở phiên bản kế tiếp:
+Next release:
 
 ~~~text
-source commit  : 9876543210 (ví dụ)
+source commit  : 9876543210 (example)
 release label  : 002
-artifact file  : orders.war từ build khác, digest khác
-promotion name : orders##002.war (khi test Tomcat parallel deployment)
+artifact file  : orders.war from new build, new digest
+promotion name : orders##002.war (when testing Tomcat parallel deployment)
 ~~~
 
-Tên file `orders.war` tự nó **không chứng minh** nội dung đang chạy. Cần xác định hash build, build metadata và response version/commit của ứng dụng, với metadata không chứa thông tin bí mật.
+The filename `orders.war` **proves nothing** about what runs inside. Track build digests, metadata, and a non-sensitive application version/commit endpoint.
 
-### 5.1. Hash/manifest và chain of custody
+### 5.1. Hash, Manifest, and Chain of Custody
 
 ~~~bash
-# Chạy trên artifact lab; các đường dẫn này do học viên tạo.
+# Run on lab artifact; paths created by learner.
 sha256sum target/orders.war
 unzip -l target/orders.war | head -n 30
 ~~~
 
-Ở Windows PowerShell, có thể dùng `Get-FileHash -Algorithm SHA256` cho file tương ứng. Cần so checksum artifact **được phê duyệt** với artifact đặt vào staging và production. Nếu WAR deploy kiểu exploded, lưu manifest/archive digest và kiểm tra không có class/JAR lạ chèn sau deploy.
+On Windows PowerShell, use `Get-FileHash -Algorithm SHA256`. Compare the **approved** artifact checksum against what lands in staging and production. For exploded deployments, preserve manifest/archive digests and confirm no stray classes or JARs were injected post-deploy.
 
-### 5.2. Tương thích runtime
+### 5.2. Runtime Compatibility
 
 | Tomcat | Servlet API | Package |
 |---|---|---|
@@ -217,11 +217,11 @@ unzip -l target/orders.war | head -n 30
 | 10.1.x | Servlet 6.0 | `jakarta.servlet.*` |
 | 11.0.x | Servlet 6.1 | `jakarta.servlet.*` |
 
-Code minh họa dưới đây dùng `jakarta.servlet.*`. WAR Java EE cũ với `javax.servlet` không chạy nguyên trạng trên Tomcat 11 nếu chưa migrate/dependency compatibility. Tomcat 11 đòi Java 17+; ứng dụng compile bytecode cao hơn JDK runtime có thể gây `UnsupportedClassVersionError` dù WAR upload “thành công”.
+Sample code below uses `jakarta.servlet.*`. Legacy Java EE WARs using `javax.servlet` will not run unmodified on Tomcat 11 without migration. Tomcat 11 requires Java 17+; bytecode targeting newer JDKs triggers `UnsupportedClassVersionError` even after WAR upload "succeeds."
 
-## 6. WAR lab tối giản có health, version và request dài
+## 6. Minimal Lab WAR with Health, Version, and Slow-Request Endpoints
 
-Một ứng dụng nhỏ **có thể quan sát** sẽ giúp kiểm tra deploy/redeploy/shutdown chính xác hơn một trang JSP tĩnh. Người học tạo project riêng:
+A small **observable** application tests deploy/redeploy/shutdown far better than a static JSP. Create a standalone project:
 
 ~~~text
 orders-release-lab/
@@ -231,7 +231,7 @@ orders-release-lab/
   target/orders.war
 ~~~
 
-### 6.1. Maven POM dành cho Tomcat 11
+### 6.1. Maven POM for Tomcat 11
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -276,9 +276,9 @@ orders-release-lab/
 </project>
 ~~~
 
-`jakarta.servlet-api` ở scope `provided` vì Tomcat 11 cung cấp Servlet runtime. Không đóng thêm Tomcat internals/Servlet API khác phiên bản vào `WEB-INF/lib`. Khi có JSP, WebSocket, JDBC và framework, dependency/lifecycle setup sẽ phức tạp hơn mẫu này.
+`jakarta.servlet-api` uses `provided` scope because Tomcat 11 supplies the Servlet runtime. Never bundle Tomcat internals or mismatched Servlet APIs inside `WEB-INF/lib`. Real apps with JSPs, WebSockets, JDBC, and frameworks require richer dependency/lifecycle management.
 
-### 6.2. web.xml có release label
+### 6.2. `web.xml` with `releaseLabel`
 
 `src/main/webapp/WEB-INF/web.xml`:
 
@@ -297,9 +297,9 @@ orders-release-lab/
 </web-app>
 ~~~
 
-Khi xây release `002` trong **project lab**, đổi `releaseLabel` thành `002`, build lại và lưu **hai WAR riêng biệt** với hash của từng bản. Không sửa release label bằng cách unpack/repack artifact đã ký/phê duyệt; ở CI thật nên inject build metadata reproducible và ký artifact đúng quy trình.
+When building release `002` in **your lab project**, update `releaseLabel` to `002`, rebuild, and save **two distinct WAR files** with their SHA-256 digests. Never edit a signed/approved WAR by unpacking and repacking it; in real CI, inject reproducible build metadata and sign per policy.
 
-### 6.3. Servlet đo phiên bản, session và in-flight request
+### 6.3. Servlet Exposing Version, Session, and In-Flight Delay
 
 `src/main/java/com/example/orders/ReleaseProbeServlet.java`:
 
@@ -327,8 +327,8 @@ public final class ReleaseProbeServlet extends HttpServlet {
     @Override
     public void init() throws ServletException {
         super.init();
-        // Đánh dấu chỉ sau khi init thành công; trong app thật phải gắn
-        // trạng thái này với mọi tài nguyên khởi động bắt buộc.
+        // Mark ready only after init completes; real apps must tie
+        // this state to all mandatory startup resources.
         ready = true;
     }
 
@@ -368,8 +368,8 @@ public final class ReleaseProbeServlet extends HttpServlet {
             return;
         }
         if ("/api/session".equals(path)) {
-            // LAB ONLY: tạo session cho test parallel deployment.
-            // Không dùng endpoint này cho xác thực hoặc giao dịch thật.
+            // LAB ONLY: creates a session for parallel deployment tests.
+            // Never use this endpoint for real authentication or transactions.
             HttpSession session = request.getSession(true);
             Integer previous = (Integer) session.getAttribute("lab.counter");
             int count = previous == null ? 1 : previous + 1;
@@ -388,7 +388,7 @@ public final class ReleaseProbeServlet extends HttpServlet {
                 response.sendError(HttpServletResponse.SC_BAD_REQUEST);
                 return;
             }
-            // Chặn biên nhằm tránh biến test endpoint thành tải vô hạn.
+            // Bound duration to prevent turning the probe into an infinite hang.
             if (duration < 0 || duration > 3000) {
                 response.sendError(HttpServletResponse.SC_BAD_REQUEST);
                 return;
@@ -409,35 +409,35 @@ public final class ReleaseProbeServlet extends HttpServlet {
 }
 ~~~
 
-**Giới hạn quan trọng của ví dụ:**
+**Important limitations of this example:**
 
-- `/health/live` chỉ cho thấy Servlet có thể xử lý request, **không chứng minh** database hay mọi chức năng khỏe.
-- `/health/ready` đánh dấu true sau `init()` của Servlet, đủ cho **lab tối giản**; production cần dùng state thật của app, initializers, secrets, DB schema và drain.
-- `/api/session` tạo session cố ý **chỉ để test**; việc cập nhật counter không phải giao dịch phân tán an toàn trước concurrent requests ở hai nodes.
-- `/api/delay` mô phỏng in-flight request với thời gian tối đa 3 giây; không tạo endpoint “sleep vô hạn” trên hệ thống tiếp xúc Internet.
-- Tomcat bình thường quét `@WebServlet` khi deploy WAR có metadata/annotation scanning cho phép. Nếu dùng `Tomcat.addContext()` trong Embedded Tomcat tối giản, phải đăng ký bằng mã thay vì chờ annotation scanner.
-- Không có endpoint thay đổi readiness từ xa trong mẫu; nếu cần test drain thì dùng LB/orchestrator hoặc **test-only control** có bảo vệ, không tạo API `/drain` public.
+- `/health/live` only shows the Servlet responds—it **does not prove** databases or features are healthy.
+- `/health/ready` flips true after `init()`, fine for a **minimal lab**; production must check initializers, secrets, DB schemas, and draining state.
+- `/api/session` intentionally creates sessions **for testing only**; its counter update is not atomic across concurrent requests on two nodes.
+- `/api/delay` caps sleep at 3 seconds to simulate in-flight work; never expose unbounded sleep endpoints to the Internet.
+- Standard Tomcat WAR deployment scans `@WebServlet` when metadata scanning is enabled. Under minimal programmatic `Tomcat.addContext()`, register Servlets in code rather than expecting annotation scanning.
+- There is no remote endpoint to toggle readiness here; test draining via your LB/orchestrator or an authenticated **test-only control**, never a public `/drain` URL.
 
-### 6.4. Build hai bản trong project lab
+### 6.4. Building Two Versions in the Lab Project
 
 ~~~bash
-# Build release 001 sau khi releaseLabel trong web.xml là 001.
+# Build release 001 with releaseLabel=001 in web.xml.
 mvn -q clean package
 cp target/orders.war ./orders-001.war
 sha256sum ./orders-001.war
 
-# Sau khi đổi releaseLabel thành 002 bằng source change được quản lý:
+# After updating releaseLabel to 002 via controlled source change:
 mvn -q clean package
 cp target/orders.war ./orders-002.war
 sha256sum ./orders-002.war
 ~~~
 
-Hai WAR `orders-001.war` và `orders-002.war` là **tên lưu artifact**, không phải tên dùng trực tiếp cho Tomcat parallel deployment. Khi promotion vào `appBase`, đổi tên theo quy tắc `orders##001.war` và `orders##002.war`. Đừng để cả hai file `orders-001.war`/`orders-002.war` trong `webapps` rồi tưởng Tomcat tự hiểu chúng là cùng Context `/orders` — Tomcat có thể coi đó là hai context paths khác nhau.
+`orders-001.war` and `orders-002.war` are **artifact archive names**, not Tomcat parallel-deployment filenames. When promoting into `appBase`, rename to `orders##001.war` and `orders##002.war`. Never drop both `orders-001.war` and `orders-002.war` into `webapps` expecting Tomcat to map both to `/orders`—Tomcat treats them as two separate context paths.
 
-### 6.5. Smoke test của Servlet
+### 6.5. Servlet Smoke Test
 
 ~~~bash
-# Ví dụ Tomcat lab đã deploy orders.war dưới /orders.
+# Assumes lab Tomcat already deployed orders.war at /orders.
 curl --silent --show-error --include \
     http://127.0.0.1:8080/orders/health/live
 curl --silent --show-error --include \
@@ -448,111 +448,111 @@ curl --silent --show-error \
     'http://127.0.0.1:8080/orders/api/delay?ms=500'
 ~~~
 
-Kỳ vọng lab: hai health routes trả `204`; `/api/version` trả release và webappVersion, `/api/delay` chờ khoảng 500 ms rồi trả text. Nếu version chưa có suffix, `webappVersion` có thể là chuỗi rỗng. Đo thời gian bằng `curl -w '%{time_total}\n'` và đối chiếu server logs; đo latency ở client là **end-to-end** bao gồm network.
+Lab expectations: both health routes return `204`; `/api/version` prints release and `webappVersion`; `/api/delay` waits ~500 ms and returns text. Without a `##version` suffix, `webappVersion` may be blank. Measure duration via `curl -w '%{time_total}\n'` alongside server logs, remembering client timing is **end-to-end** including network overhead.
 
-## 7. Trước deploy: kiểm thử build và package
+## 7. Pre-Deploy: Testing Build and Packaging
 
-Deploy pipeline nên từ chối WAR lỗi càng sớm càng tốt, trước khi Tomcat cần phục vụ traffic thật.
+Deployment pipelines should reject broken WARs as early as possible before Tomcat ever faces live traffic.
 
-### 7.1. Kiểm tra package
+### 7.1. Package Checks
 
-| Hạng mục | Tiêu chí | Tình huống lỗi phát hiện |
+| Item | Criterion | Failure Mode Caught |
 |---|---|---|
-| JDK bytecode target | Phù hợp Java runtime Tomcat | `UnsupportedClassVersionError` |
-| Namespace | `jakarta.servlet` cho Tomcat 10.1/11 | `NoClassDefFoundError: javax.servlet` |
-| WAR format | Có `WEB-INF/classes`, `WEB-INF/lib`, metadata phù hợp | Servlet/Filter không được scan |
-| Dependencies | Không đóng Servlet API trùng với Tomcat runtime | `LinkageError`, `NoSuchMethodError` |
-| `web.xml` | XML/schema hợp lệ cho Servlet version | Context startup fail |
-| Context descriptor | Không tự gắn nguồn JNDI/privileges không được cấp | Bảo mật và deploy conflict |
-| Secrets | Không embed key/password/PII/`tomcat-users.xml` | Credential exposure |
-| Build identity | Commit/version/hash có thể truy vết | Không thể phân biệt release trên LB |
-| Tests | Unit/integration/contract/security smoke đạt | Regression lọt vào deploy |
+| JDK bytecode target | Compatible with Tomcat Java runtime | `UnsupportedClassVersionError` |
+| Namespace | `jakarta.servlet` for Tomcat 10.1/11 | `NoClassDefFoundError: javax.servlet` |
+| WAR layout | Valid `WEB-INF/classes`, `WEB-INF/lib`, metadata | Servlets/Filters not scanned |
+| Dependencies | No duplicate Servlet APIs conflicting with Tomcat | `LinkageError`, `NoSuchMethodError` |
+| `web.xml` | Valid XML/schema for Servlet version | Context startup failure |
+| Context descriptor | No unauthorized JNDI or privilege escalations | Security and deploy conflicts |
+| Secrets | No embedded keys, passwords, PII, or `tomcat-users.xml` | Credential exposure |
+| Build identity | Traceable commit, version, and hash | Inability to distinguish releases behind LB |
+| Tests | Unit, integration, contract, and security smoke pass | Regressions reaching deploy |
 
-Tomcat 11 không hỗ trợ Java Security Manager như các phiên bản cũ. Nếu cần cách ly mạnh, chọn **instance/container/VM riêng** và cấu hình quyền OS/network phù hợp; không coi đặt nhiều WAR chung JVM là sandbox an toàn cho untrusted code.
+Tomcat 11 removes the legacy Java Security Manager. When strong isolation is required, use **separate instances, containers, or VMs** with OS/network permissions—never treat co-located WARs in one JVM as a security sandbox for untrusted code.
 
-### 7.2. Chạy kiểm tra sớm trong lab/CI
+### 7.2. Early Checks in Lab/CI
 
 ~~~bash
-# Chỉ thực hiện trong project lab của học viên hoặc CI được phép.
+# Run only in your lab project or authorized CI.
 mvn -q clean verify
 unzip -l target/orders.war | grep -E \
   'WEB-INF/(web.xml|classes|lib)' || true
 sha256sum target/orders.war
 ~~~
 
-Lệnh `grep` là một bước xem nhanh, **không thay** kiểm tra schema, compile/test và security scan. Nếu `WEB-INF/lib` không có vì WAR chỉ chứa một Servlet và dependency là `provided`, điều đó không tự là lỗi. Quan sát kết quả và biết vì sao artifact có cấu trúc như vậy.
+The `grep` command is a quick sanity glance—it **never replaces** schema checks, compilation/testing, or security scans. An absent `WEB-INF/lib` when a minimal Servlet WAR uses only `provided` dependencies is not automatically an error. Inspect outputs and understand why the archive looks as it does.
 
-## 8. Tomcat Host: deployOnStartup, autoDeploy, unpackWARs
+## 8. Tomcat `Host`: `deployOnStartup`, `autoDeploy`, `unpackWARs`
 
-Tomcat Host điều khiển cách phát hiện WAR và Context descriptor. Ví dụ fragment của Host (đừng tạo một Host thứ hai chỉ để chép minh họa):
+Tomcat's `Host` controls discovery of WARs and Context descriptors. Example `Host` fragment (never add a duplicate `Host` just to paste this):
 
 ~~~xml
 <Host name="localhost" appBase="webapps"
       deployOnStartup="true"
       autoDeploy="true"
       unpackWARs="true">
-    <!-- Các Valve và cấu hình Host hiện có được giữ nguyên. -->
+    <!-- Existing Valves and Host settings remain intact. -->
 </Host>
 ~~~
 
-### 8.1. Ý nghĩa của từng lựa chọn
+### 8.1. Meaning of Each Attribute
 
-| Thuộc tính | Khi true | Khi false |
+| Attribute | When `true` | When `false` |
 |---|---|---|
-| `deployOnStartup` | Tomcat quét và deploy ứng dụng khi Host khởi động | Không auto deploy mọi artifact mới chỉ vì startup |
-| `autoDeploy` | Host kiểm tra biến động artifacts/config lúc **đang chạy** và xử lý deploy/reload/redeploy | Thay file giữa runtime không tự kích hoạt deployment |
-| `unpackWARs` | Tomcat có thể mở WAR thành exploded directory | Chạy trực tiếp từ archive, chi phí/khả năng reload khác |
-| `undeployOldVersions` | Có thể xóa các version cũ không còn active sessions trong parallel deployment khi autoDeploy bật | Không tự xóa old versions |
+| `deployOnStartup` | Tomcat scans and deploys apps at `Host` startup | Does not auto-deploy new artifacts just on startup |
+| `autoDeploy` | `Host` polls for changes **while running** and deploys/reloads/redeploys | File changes at runtime do not trigger deployment |
+| `unpackWARs` | Tomcat unpacks WARs into exploded directories | Runs straight from archive; alters I/O and reload support |
+| `undeployOldVersions` | May remove old versions lacking active sessions in parallel deploy when `autoDeploy` is on | Leaves old versions intact |
 
-Ở Tomcat 11, `autoDeploy` và `deployOnStartup` thường có giá trị mặc định `true`, `undeployOldVersions` mặc định `false`. Tuy nhiên, phải đọc **Host config có hiệu lực** tại môi trường thật, không dựa vào default của tài liệu khi team ops đã harden setup.
+In Tomcat 11, `autoDeploy` and `deployOnStartup` typically default to `true`, and `undeployOldVersions` to `false`. Always inspect the **effective `Host` config** on your live target rather than relying on defaults if operations hardened the setup.
 
-### 8.2. Tránh redeploy ngoài ý muốn khi copy WAR
+### 8.2. Avoiding Unintended Redeploys When Copying WARs
 
-Khi `autoDeploy=true`, copy trực tiếp file WAR lớn vào `appBase` lúc Tomcat đang quét có thể tạo khoảng thời gian file **chưa ghi xong** hoặc trigger redeploy không chủ ý. Một pattern an toàn hơn:
+With `autoDeploy="true"`, writing a large WAR directly into `appBase` while Tomcat scans can expose a **partially written file** or trigger premature redeploys. A safer pattern:
 
-1. Upload artifact vào thư mục **staging bên ngoài appBase**, verify SHA-256.
-2. Chỉ promote **một artifact đã hoàn chỉnh** bằng atomic rename trên cùng filesystem nếu topology hỗ trợ, hoặc deploy bằng API/pipeline có cơ chế staging.
-3. Quan sát deployer logs, Context state và health tới khi PASS.
-4. Không chỉnh sửa trực tiếp exploded `WEB-INF/classes`, `lib` hay `web.xml` trong lúc chạy.
+1. Upload the artifact into a **staging directory outside `appBase`** and verify SHA-256.
+2. Promote the **complete artifact** via atomic rename on the same filesystem where supported, or deploy via a staging-aware API/pipeline.
+3. Watch deployer logs, Context state, and health until PASS.
+4. Never edit exploded `WEB-INF/classes`, `lib`, or `web.xml` directly at runtime.
 
-Atomic rename chỉ đảm bảo tính nguyên tử của **tên file** trên filesystem hỗ trợ, không đảm bảo JVM/Context đã sẵn sàng hoặc phiên mới không lỗi. Nếu promotion qua mount/network filesystem khác, `mv` có thể biến thành copy + delete và **không atomic**. Vì thế phải kiểm tra filesystem/transport, không tin tuyệt đối “rename là zero downtime”.
+Atomic rename only makes **the filename entry** atomic on supporting local filesystems; it never makes JVM/Context readiness atomic. Across different mounts or network filesystems, `mv` degrades into copy + delete and is **not atomic**. Check filesystem semantics instead of assuming "rename equals zero downtime."
 
-### 8.3. Context descriptor và double-deployment
+### 8.3. Context Descriptors and Double Deployment
 
-Nếu định nghĩa Context descriptor ở `$CATALINA_BASE/conf/[engine]/[host]/orders.xml` và vừa có WAR trong `appBase`, cần tuân quy tắc naming/`docBase` của Tomcat. Với `docBase` trỏ vào ứng dụng trong `appBase` sai cách, Tomcat có thể deploy **trùng**. Khi dùng descriptor tùy chỉnh, kiểm tra `deployXML`, `copyXML`, `autoDeploy` và source-of-truth của Context để không có hai cơ chế cùng “sở hữu” cùng path.
+If you place a Context descriptor at `$CATALINA_BASE/conf/[engine]/[host]/orders.xml` while also keeping a WAR in `appBase`, follow Tomcat's naming/`docBase` rules strictly. Pointing `docBase` into `appBase` improperly causes Tomcat to deploy the app **twice**. When using custom descriptors, audit `deployXML`, `copyXML`, `autoDeploy`, and the single source of truth so two mechanisms never fight over the same path.
 
-## 9. Kiểm thử deploy lần đầu
+## 9. Testing Initial Deployment
 
-Test case `DPL-001` — **fresh deploy** ở single-node lab:
+Test case `DPL-001` — **fresh deploy** in a single-node lab:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 |---|---|
-| Preconditions | Chưa có Context `/orders`, artifact v001 hash được ghi nhận |
-| Action | Deploy v001 theo một cơ chế được chọn |
-| Expected Context | Running/STARTED; không trùng Context |
-| Expected HTTP | `/orders/health/ready` 204, `/orders/api/version` cho v001 |
-| Side effects | JDBC/JNDI/init đúng, không mở admin endpoint |
-| Failure | War startup fail, 404, wrong release label, class error, sessions xuất hiện trái ý |
+| Preconditions | No `/orders` Context exists; v001 artifact hash recorded |
+| Action | Deploy v001 via the single chosen mechanism |
+| Expected Context | `Running`/`STARTED`; no duplicate Context |
+| Expected HTTP | `/orders/health/ready` 204; `/orders/api/version` reports v001 |
+| Side effects | JDBC/JNDI/init succeed; no admin endpoints exposed |
+| Failure | WAR startup fails, 404, wrong release label, class errors, unexpected sessions |
 
-### 9.1. Deploy thủ công theo appBase trong lab
+### 9.1. Manual `appBase` Deployment in Lab
 
-Nếu Host `autoDeploy=true`, có thể promote WAR hoàn chỉnh thành:
+When `Host` sets `autoDeploy="true"`, promote a complete WAR to:
 
 ~~~text
 $CATALINA_BASE/webapps/orders.war
 ~~~
 
-Với Host `deployOnStartup=true`, cũng có thể đặt WAR **trước khi khởi động** Tomcat. Sau đó kiểm tra startup logs, Context list, phiên bản và HTTP smoke, không chỉ `ls webapps`. Đừng dùng `cp`/`rm` trực tiếp trên appBase của production nếu deploy pipeline đã quản lý file đó.
+With `deployOnStartup="true"`, you can also stage the WAR **before starting** Tomcat. Verify startup logs, Context inventory, version endpoint, and HTTP smoke—never just `ls webapps`. Never run `cp`/`rm` manually inside production `appBase` if a pipeline owns it.
 
-### 9.2. Triệu chứng thường gặp khi fresh deploy
+### 9.2. Common Fresh-Deploy Symptoms
 
-- `Context /orders` có nhưng `/orders/api/version` 404: Servlet annotation chưa scan, path sai, war khác artifact.
-- HTTP 500: Servlet init/filter/listener/JNDI lỗi, request đến trước readiness.
-- Tomcat chưa listen: Connector bind sai IP/port, process fail khởi động.
-- `NoClassDefFoundError`: Servlet namespace `javax`/`jakarta` hoặc dependency classloader không tương thích.
-- Application Ready nhưng DB migration chưa xong: readiness định nghĩa quá sớm hoặc migration concurrency lỗi.
+- Context `/orders` exists yet `/orders/api/version` returns 404: annotations not scanned, wrong path, or wrong WAR artifact.
+- HTTP 500: Servlet init, Filter, listener, or JNDI error, or traffic hit before ready.
+- Tomcat does not listen: Connector bound wrong IP/port or process failed start.
+- `NoClassDefFoundError`: `javax`/`jakarta` mismatch or dependency classloader issue.
+- App reports Ready before DB migrations finish: readiness defined too early or migration race.
 
-### 9.3. Deploy gate không dùng mỗi Manager response
+### 9.3. Deploy Gate Never Relies on Manager Output Alone
 
 ~~~text
 Manager / deployer says OK
@@ -569,25 +569,25 @@ SLO metrics are stable
      --> Promote release
 ~~~
 
-Nếu một điều kiện fail, giữ backend ngoài traffic, lưu evidence và bắt đầu quy trình rollback/repair, không mặc định retry deploy vô hạn.
+If any condition fails, keep the backend out of traffic, archive evidence, and initiate rollback/remediation rather than blindly retrying deployment.
 
-## 10. Tomcat Manager text API: kiểm thử có quyền và hiểu side effects
+## 10. Tomcat Manager Text API: Authorized Testing and Side Effects
 
-Tomcat Manager là **webapp quản trị có quyền cao**, không phải endpoint health public. Nếu lab được phép dùng Manager, cần cấu hình role `manager-script` cho tài khoản chỉ phục vụ automation, hạn chế bằng network ACL/IP và giữ credentials trong secret manager hoặc file private có quyền OS thích hợp. **Không** gộp role `manager-gui` và `manager-script` vào cùng tài khoản nếu không cần; GUI và script có các mô hình CSRF/security khác nhau.
+Tomcat Manager is a **high-privilege admin webapp**, not a public health endpoint. When enabled for labs, restrict `manager-script` to automation-only accounts protected by network ACLs/IPs, storing credentials in a secret manager or owner-only file. **Never** combine `manager-gui` and `manager-script` on one account unnecessarily; GUI and script endpoints use different CSRF/security models.
 
-Tomcat Manager text API có dạng:
+Manager text API endpoints take the form:
 
 ~~~text
 http://127.0.0.1:8080/manager/text/{command}?{parameters}
 ~~~
 
-**Đường dẫn dưới đây chỉ để đọc và thử trên Tomcat lab**. Trước khi chạy các lệnh ghi, phải xác nhận chính xác server, Host, Context, WAR và quyền sở hữu. Trong sản phẩm thật, dùng TLS hoặc kênh quản trị private/SSH tunnel được phê duyệt; không expose Manager ra mạng công cộng.
+**The commands below are for reading and practicing in a lab Tomcat only.** Before running mutating commands, confirm target server, Host, Context, WAR, and ownership. In real environments, require TLS or an approved private/SSH tunnel; never expose Manager to the public Internet.
 
-### 10.1. Gọi lệnh chỉ đọc
+### 10.1. Running a Read-Only Command
 
 ~~~bash
-# File netrc chứa credential manager-script LAB, quyền chỉ chủ sở hữu đọc,
-# không lưu trong repository/CI output hoặc làm lộ trong process arguments.
+# Netrc holds LAB manager-script credentials, readable by owner only;
+# never commit to repos/CI output or leak in process command-line args.
 export MANAGER_NETRC=/secure/lab-manager.netrc
 
 curl --silent --show-error \
@@ -595,7 +595,7 @@ curl --silent --show-error \
   'http://127.0.0.1:8080/manager/text/list'
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~text
 OK - Listed applications for virtual host localhost
@@ -603,36 +603,36 @@ OK - Listed applications for virtual host localhost
 /orders:running:0:orders
 ~~~
 
-Manager text response thành công thường bắt đầu bằng `OK`, thất bại bắt đầu bằng `FAIL`. Script deploy **phải parse** dòng đầu và **sau đó xác minh health/version**, vì HTTP status hoặc exit code của `curl` chưa đủ để kết luận deploy thành công. Không log body lệnh `serverinfo`/`jmxproxy` nếu chúng chứa thông tin hệ thống hoặc nhạy cảm.
+Manager text success lines start with `OK`; failures start with `FAIL`. Deploy scripts **must parse** the first line and **subsequently verify health/version**, since HTTP 200 or `curl` exit code 0 alone does not guarantee success. Never log `serverinfo` or `jmxproxy` responses if they expose sensitive system details.
 
-### 10.2. Những lệnh cần phân biệt
+### 10.2. Commands to Distinguish Carefully
 
-| Lệnh | Ý nghĩa | Cảnh báo |
+| Command | Meaning | Warning |
 |---|---|---|
-| `/list` | Liệt kê Context running/stopped và sessions | Thông tin quản trị; không public |
-| `/reload?path=/orders` | Stop/reload classes/resources cho Context hiện có | Không lấy code mới từ packed WAR ở mọi mode |
-| `/stop?path=/orders` | Stop Context, vẫn deployed | User có thể nhận 404 cho Context đó |
-| `/start?path=/orders` | Start Context đã stopped | Không thay artifact/version |
-| `/deploy?...` | Deploy WAR/directory/version | Có thể va chạm Context hoặc thay thế |
-| `/undeploy?path=/orders` | Gỡ Context và có thể xóa artifact trong appBase | Không dùng như `stop` |
+| `/list` | Lists running/stopped Contexts and sessions | Admin metadata; keep private |
+| `/reload?path=/orders` | Stops and reloads classes/resources of an existing Context | Does not pick up packed WAR updates in all modes |
+| `/stop?path=/orders` | Stops Context; remains deployed | Users may hit 404 for that Context |
+| `/start?path=/orders` | Starts a stopped Context | Does not deploy new code/versions |
+| `/deploy?...` | Deploys WAR, directory, or version | Can collide with or replace existing Context |
+| `/undeploy?path=/orders` | Removes Context and may delete `appBase` artifacts | Never confuse with `stop` |
 
-### 10.3. Ví dụ Manager PUT deploy — **chỉ trong lab**
+### 10.3. Manager PUT Deploy Example — **Lab Only**
 
 ~~~bash
-# Không chạy nếu Context /orders đang được worker/service khác sở hữu.
-# Tài khoản và endpoint chỉ tồn tại trong Tomcat lab riêng.
+# Do not run if Context /orders is owned by another worker/service.
+# Account and endpoint exist only in your isolated Tomcat lab.
 curl --silent --show-error \
   --netrc-file "$MANAGER_NETRC" \
   --upload-file ./orders-001.war \
   'http://127.0.0.1:8080/manager/text/deploy?path=/orders'
 ~~~
 
-Response success có dạng `OK - Deployed application at context path /orders`. Khi Context path đã tồn tại, Manager có thể trả `FAIL`. Đừng tự thêm `update=true` để “chữa” mọi lỗi: tài liệu Manager giải thích khi update cùng path, version cũ sẽ được **undeploy trước**. Với code stateful, điều này có thể làm mất sessions. Chọn một chiến lược phát hành được phê duyệt trước khi thay thế artifact.
+Success looks like `OK - Deployed application at context path /orders`. If the Context path already exists, Manager may return `FAIL`. Do not blindly slap on `update=true` as a fix-all: Manager docs explain that updating the same path **undeploys the old version first**, which can drop in-memory sessions on stateful apps. Choose an approved deployment strategy before replacing artifacts.
 
-### 10.4. Test START/STOP của Context — không phải shutdown toàn JVM
+### 10.4. Testing Context `START`/`STOP` — Not a Full JVM Shutdown
 
 ~~~bash
-# Các lệnh thay đổi trạng thái, chỉ trên server lab với Context thuộc quyền.
+# State-changing commands, strictly on a lab server for owned Contexts.
 curl --silent --show-error --netrc-file "$MANAGER_NETRC" \
   'http://127.0.0.1:8080/manager/text/stop?path=/orders'
 
@@ -640,78 +640,78 @@ curl --silent --show-error --netrc-file "$MANAGER_NETRC" \
   'http://127.0.0.1:8080/manager/text/start?path=/orders'
 ~~~
 
-Expected test: sau stop, Context `/orders` trở nên unavailable, các Context khác trong cùng Tomcat có thể vẫn chạy. Sau start, `/orders` phải qua init/readiness/smoke như lần đầu. Chỉ test lệnh khi traffic lab đã drain, vì request đang chạy có thể bị ảnh hưởng.
+Expected behavior: after `stop`, `/orders` becomes unavailable while sibling Contexts in the same Tomcat stay up. After `start`, `/orders` must pass init, readiness, and smoke again. Run these tests only after draining lab traffic so active requests are not abruptly dropped.
 
-### 10.5. UNDEPLOY có thể xóa file — thao tác phá hủy artifact
+### 10.5. `UNDEPLOY` Can Delete Files — A Destructive Operation
 
 ~~~text
 Manager /stop:
-    dừng Context, KHÔNG có mục tiêu xóa WAR khỏi Host appBase
+    stops the Context; does NOT delete the WAR from Host appBase
 
 Manager /undeploy:
-    dừng và gỡ Context;
-    CÓ THỂ xóa WAR, exploded directory và Context XML trong appBase/configBase
+    stops and removes the Context;
+    MAY delete the WAR, exploded directory, and Context XML in appBase/configBase
 ~~~
 
-Tomcat Manager documentation cảnh báo `/undeploy` xóa các web application artifacts trong `appBase` của Host. Do đó **không đưa lệnh undeploy vào runbook kiểm tra health hoặc shutdown đơn thuần**. Mỗi thao tác rollback hoặc retire version phải có manifest liệt kê chính xác những artifact có thể bị gỡ và cách phục hồi.
+Tomcat Manager documentation warns that `/undeploy` deletes web application artifacts inside the Host's `appBase`. Therefore **never put `undeploy` in simple health-check or shutdown runbooks**. Any rollback or version-retire procedure must list exactly which artifacts may be deleted and how they are backed up.
 
-## 11. Kiểm thử reload: classloader, listener và session
+## 11. Testing `reload`: Classloaders, Listeners, and Sessions
 
-`reload` thường dừng/khởi tạo lại web application Context để tải classes/resources mới, nhưng không tương đương **khởi động lại toàn bộ Tomcat Server**. Các thành phần chung như Connector/Engine/Host thường vẫn tồn tại.
+`reload` stops and reinitializes a web application Context to load updated classes/resources, without **restarting the full Tomcat Server**. Shared components such as Connectors, Engine, and Host stay alive.
 
-### 11.1. Test case `RLD-001`
+### 11.1. Test Case `RLD-001`
 
-| Trước | Hành động | Sau / Expected |
+| Before | Action | After / Expected |
 |---|---|---|
-| Context Running, v001, có vài session lab | Manager reload trên exploded app được hỗ trợ | Context trở lại Running, health 204 |
-| Listener/Servlet đã init | Reload | `contextDestroyed`/`destroy`/init lifecycle theo spec, không duplicate |
-| App có scheduled executor | Reload | Executor cũ được stop, không tăng orphan threads |
-| JDBC pool/JNDI | Reload | Connections cũ đóng đúng, pool mới usable |
-| Session counter lab | Reload | Có thể được giữ hoặc mất theo Manager/config; **đo chứ không giả định** |
-| Access log/errors | Reload | Không có class loader leak warnings trùng lặp tăng dần |
+| Context Running, v001, lab sessions active | Manager `reload` on supported exploded app | Context returns Running, health 204 |
+| Listeners/Servlets initialized | `reload` | `contextDestroyed`/`destroy`/init run cleanly without duplicates |
+| App owns scheduled executor | `reload` | Old executor stopped, zero growing orphan threads |
+| JDBC pool / JNDI | `reload` | Old connections closed cleanly, new pool usable |
+| Lab session counter | `reload` | May survive or clear depending on Manager/config; **measure, never guess** |
+| Access / error logs | `reload` | No recurring classloader-leak warnings |
 
-Trong Tomcat Manager 11, khi WAR deploy trực tiếp **từ archive không unpack**, `reload` để lấy thay đổi classes hoặc `web.xml` không được hỗ trợ; tài liệu hướng dẫn redeploy WAR thay thế. Không coi `reloadable=true` là cách “hot reload” an toàn trên production: Tomcat mô tả cơ chế tự theo dõi class files có overhead đáng kể và không khuyến nghị ở production.
+In Tomcat 11 Manager, when deploying straight **from a non-unpacked WAR archive**, `reload` to pick up new classes or `web.xml` is unsupported; docs direct redeploying the WAR instead. Never treat `reloadable="true"` as safe "hot reload" in production: Tomcat documents significant class-file polling overhead and advises against it in production.
 
-### 11.2. Kiểm thử session persistence khi reload
+### 11.2. Testing Session Persistence Across Reloads
 
-`StandardManager` lưu session trên heap và **có hỗ trợ serialize qua restart/reload khi được cấu hình `pathname` và đủ điều kiện**. Theo Tomcat 11, `pathname` mặc định có thể là null (không persist); không tự giả định session được giữ như một số cấu hình Tomcat 9 cũ. Nếu bật persistence:
+`StandardManager` stores sessions on the heap and **supports serializing them across restart/reload when `pathname` is configured** and objects qualify. In Tomcat 11, `pathname` may default to null (persistence disabled); never assume sessions survive automatically like older Tomcat 9 defaults. When enabled:
 
 ~~~xml
-<!-- Fragment Context thuộc lab; không tạo thêm Context duplicate. -->
+<!-- Lab Context fragment; do not create a duplicate Context. -->
 <Manager pathname="SESSIONS.ser" />
 ~~~
 
-Các session attributes phải serializable; object class phải còn tương thích khi deserialize, và filesystem chứa session file phải tồn tại/quyền phù hợp. Persistence khi shutdown/reload bình thường **không đảm bảo** giữ session sau `SIGKILL`/OOM hoặc khi Pod được tạo lại ở filesystem khác.
+Session attributes must be `Serializable`, classes must remain deserialization-compatible, and the session file path must exist with write permissions. Normal shutdown/reload persistence **does not preserve sessions** across `SIGKILL`, OOM, or Pod recreation on ephemeral storage.
 
-### 11.3. Quan sát classloader leak
+### 11.3. Watching for Classloader Leaks
 
-Sau 5–10 vòng **reload trong lab**:
+After 5–10 **lab reload** cycles:
 
-- So sánh live thread counts, metaspace/heap after GC, JDBC connections active, temporary files.
-- Kiểm tra Tomcat logs có cảnh báo threads, `ThreadLocal`, JDBC drivers, timers hoặc resources giữ reference tới webapp classloader.
-- Đối chiếu old classloader được garbage-collected sau thời gian hợp lý; một metric tăng đơn lẻ không phải bằng chứng leak.
-- Với JFR/heap dump (chỉ môi trường được phép), xác định GC roots trước khi kết luận root cause.
+- Compare live thread counts, post-GC metaspace/heap, active JDBC connections, and open temp files.
+- Check Tomcat logs for warnings about threads, `ThreadLocal`s, JDBC drivers, timers, or references pinning the old webapp classloader.
+- Verify old classloaders get garbage-collected within reasonable time; a single sample bump is not proof of a leak.
+- Using JFR or heap dumps (in authorized environments only), trace GC roots before concluding root cause.
 
-Servlet `destroy()`, `ServletContextListener.contextDestroyed()` và framework disposal hooks phải giải phóng executor, connection pool, HTTP client, custom MBeans, threads do app tạo. Tomcat có một số cơ chế leak prevention, nhưng không thể thay thế quản lý lifecycle của mã ứng dụng.
+`Servlet.destroy()`, `ServletContextListener.contextDestroyed()`, and framework disposal hooks must shut down executors, connection pools, HTTP clients, custom MBeans, and app-spawned threads. Tomcat includes leak-prevention mitigations, yet cannot replace proper application lifecycle cleanup.
 
-## 12. Kiểm thử redeploy: thay application và kiểm tra trạng thái mới
+## 12. Testing Redeploy: Replacing an App and Verifying the New State
 
-**Redeploy** thường tạo lại Context/webapp classloader. Nó có thể diễn ra khi thay WAR, sửa Context descriptor, qua Manager update hoặc deploy pipeline, tùy cấu hình. So với reload, rủi ro lớn hơn là **trạng thái session và resource của bản cũ có thể không được giữ**, thời gian stop/start có thể gây gián đoạn nếu chỉ có một node.
+**Redeploy** normally creates a fresh Context and webapp classloader. It triggers when replacing a WAR, editing a Context descriptor, invoking Manager update, or running pipeline deploys depending on configuration. Compared to reload, the greater risk is **dropping old session state and resources**, plus downtime if only one node exists.
 
-### 12.1. Test case `RDP-001` — v001 → v002
+### 12.1. Test Case `RDP-001` — v001 → v002
 
-1. Ghi baseline: Context state, SHA-256 v001, `/api/version`, session counter lab, p95 latency và active requests.
-2. Xác định mechanism: Manager update, file replacement autoDeploy hay orchestration. **Không dùng hai cơ chế đồng thời**.
-3. Nếu có LB, drain node khỏi new requests trước; xác minh còn capacity tại node khác.
-4. Promote artifact v002 đã verify checksum; chờ Tomcat/Context transition.
-5. Đọc Manager `/list` hoặc JMX, Tomcat logs và status/version; không chỉ timestamp file WAR.
-6. Chạy health, API smoke, authentication/authorization test và business data assertions.
-7. Thử session cookie **cũ** và **mới**, quan sát chính sách giữ/mất session đúng contract.
-8. Đo 5xx/downtime/retry, startup duration, CPU/GC/DB connection spike.
-9. Cho node nhận lại traffic theo canary, so với baseline.
-10. Nếu gate fail, kích hoạt rollback rõ ràng thay vì retry redeploy mù.
+1. Record baseline: Context state, SHA-256 of v001, `/api/version`, lab session counter, p95 latency, and active requests.
+2. Pick **one** deployment mechanism: Manager update, `autoDeploy` file swap, or orchestrator rollout—**never mix two simultaneously**.
+3. Behind an LB, drain the node from new requests first after verifying sibling capacity.
+4. Promote verified v002 bytes and await Tomcat/Context transition.
+5. Inspect Manager `/list` or JMX, Tomcat logs, and status/version—never just WAR file timestamps.
+6. Run health, API smoke, authn/authz tests, and business data assertions.
+7. Test **old** and **new** session cookies to verify preservation or invalidation per contract.
+8. Measure 5xx, downtime, retries, startup time, and CPU/GC/DB connection spikes.
+9. Re-admit traffic gradually as a canary and compare against baseline.
+10. On gate failure, trigger the explicit rollback path rather than blindly retrying redeploys.
 
-### 12.2. Bằng chứng về phiên bản
+### 12.2. Version Evidence
 
 ~~~text
 Before:
@@ -723,53 +723,53 @@ After redeploy:
   artifact hash          --> sha256:...002
 ~~~
 
-Đây là output giả lập. `webappVersion` theo Tomcat parallel deployment và `releaseLabel` trong WAR là **hai khái niệm độc lập**; cần kiểm tra chúng nhất quán trong pipeline, nhưng chúng không tự bằng nhau. Đừng dùng response version của một node làm bằng chứng toàn bộ fleet đã được nâng.
+Illustrative output only. Tomcat's parallel-deployment `webappVersion` and the WAR's internal `releaseLabel` are **independent**; pipelines should align them, yet they do not enforce each other automatically. Never take one node's `/api/version` as proof the entire fleet upgraded.
 
-### 12.3. Rủi ro session sau redeploy
+### 12.3. Session Risks After Redeploy
 
-| Thiết kế | Điều cần kiểm tra |
+| Design | What to Check |
 |---|---|
-| `HttpSession` chỉ trong heap local | Redeploy có thể làm user mất đăng nhập/cart |
-| `StandardManager` persistence có cấu hình | Serialization/version compatibility, shutdown/redeploy semantics |
-| Cluster `DeltaManager`/`BackupManager` | Replication kịp và class compatibility giữa nodes |
+| `HttpSession` in local heap only | Redeploys can drop user logins and carts |
+| `StandardManager` persistence enabled | Serialization/class compatibility, shutdown/redeploy rules |
+| Cluster `DeltaManager`/`BackupManager` | Timely replication and cross-node class compatibility |
 | External session store | Session schema, TTL, concurrent updates, invalidation |
-| Stateless API + database | Idempotency/retry, business state và DB migration |
+| Stateless API + database | Idempotency/retries, business state, DB migrations |
 
-**Không thể biến một redeploy bất kỳ thành “không mất session” chỉ bằng sticky session.** Sticky quyết định route về cùng node, nhưng node đó có thể đã thay Context và mất heap state.
+**Sticky sessions never turn an arbitrary redeploy into "zero session loss."** Stickiness routes back to the same node, yet that node's redeployed Context may have wiped its heap state.
 
-## 13. Parallel deployment: orders##001.war và orders##002.war
+## 13. Parallel Deployment: `orders##001.war` and `orders##002.war`
 
-Tomcat hỗ trợ **parallel deployment**: nhiều version có cùng **context path** nhưng khác **webapp version**, ví dụ:
+Tomcat supports **parallel deployment**: multiple versions sharing one **context path** with distinct **webapp versions**, e.g.:
 
 ~~~text
 $CATALINA_BASE/webapps/orders##001.war
 $CATALINA_BASE/webapps/orders##002.war
 
-Public context path vẫn là: /orders
-Webapp versions: 001 và 002
+Public context path remains: /orders
+Webapp versions: 001 and 002
 ~~~
 
-Quy tắc route theo Tomcat:
+Tomcat routing rules:
 
-1. Request **không có session** phù hợp thường được đưa tới **latest deployed version**.
-2. Request **có session** mà Manager của một version nhận ra sẽ tiếp tục về version đó.
-3. Khi session không khớp version đang có, việc route theo fallback rules phải được kiểm tra bằng ứng dụng/thực tế, không suy đoán tất cả client giữ bản cũ.
+1. Requests **without a matching session** normally route to the **latest deployed version**.
+2. Requests **with a session** recognized by one version's Manager stay pinned to that version.
+3. When a session does not match any active version, verify fallback routing experimentally rather than guessing all clients cling to the old release.
 
-Tomcat so sánh version trong tên artifact theo **thứ tự từ điển**; dùng zero-padding `001`, `002`, `011` để thứ tự tăng đúng. Nếu dùng `orders##11.war` và `orders##2.war`, thứ tự từ điển có thể khiến “11” được coi cũ hơn “2”.
+Tomcat compares version strings **lexicographically**; zero-pad (`001`, `002`, `011`) so ordering increases properly. Naming `orders##11.war` and `orders##2.war` causes lexicographical comparison to treat `"11"` as older than `"2"`.
 
-### 13.1. Bảng dự đoán test
+### 13.1. Test Prediction Table
 
-| Client/request | Session tồn tại ở version nào? | Dự kiến |
+| Client / Request | Which Version Holds the Session? | Expected Routing |
 |---|---|---|
-| Client mới, chưa có session | Không | Latest version `002` |
-| Client cũ gửi JSESSIONID hợp lệ v001 | `001` | Tiếp tục được phục vụ bởi v001 |
-| Client có session v002 | `002` | Tiếp tục ở v002 |
-| Cookie không khớp một session hiện có | Không match | Theo routing/fallback thực, thường latest |
-| Cả hai versions không healthy | Không | Request lỗi dù Host/Connector còn sống |
+| New client, no session | None | Latest version `002` |
+| Existing client sending valid v001 `JSESSIONID` | `001` | Continues on v001 |
+| Client with v002 session | `002` | Continues on v002 |
+| Cookie matching no existing session | None | Per fallback routing, usually latest |
+| Both versions unhealthy | None | Errors even while Host/Connector stays alive |
 
-### 13.2. Lab session affinity bằng cookie jar
+### 13.2. Session Affinity Lab with Cookie Jars
 
-**Điều kiện:** ban đầu chỉ deploy `orders##001.war` để client được tạo session trên v001:
+**Precondition:** Initially deploy only `orders##001.war` so a client creates a session on v001:
 
 ~~~bash
 curl --silent --show-error \
@@ -778,66 +778,66 @@ curl --silent --show-error \
   http://127.0.0.1:8080/orders/api/session
 ~~~
 
-Sau khi promote thêm `orders##002.war`, không xóa v001:
+After deploying `orders##002.war` alongside it without deleting v001:
 
 ~~~bash
-# Client cũ giữ cookie v001 trong lab.
+# Existing client keeps v001 lab cookie.
 curl --silent --show-error \
   --cookie ./lab-session.txt \
   http://127.0.0.1:8080/orders/api/version
 
-# Client mới không có cookie.
+# New client has no cookie.
 curl --silent --show-error \
   http://127.0.0.1:8080/orders/api/version
 ~~~
 
-Kỳ vọng: client cũ có thể thấy `release=001`, client mới thấy `release=002`. Đối chiếu thêm `/manager/text/list` hoặc JMX per-version; không suy tất cả sessions cũ tự migrate sang v002. File `lab-session.txt` chứa session cookie, phải hạn chế quyền, không commit và xóa sau lab.
+Expectation: the existing client sees `release=001` while the new client sees `release=002`. Cross-check `/manager/text/list` or per-version JMX; never assume old sessions auto-migrate to v002. Protect `lab-session.txt` permissions, never commit it, and delete it after the lab.
 
-### 13.3. Parallel deployment không tự đảm bảo blue-green toàn hệ thống
+### 13.3. Parallel Deployment Is Not Full-System Blue-Green
 
-Parallel deployment xảy ra **bên trong một Tomcat Host**, không tự:
+Parallel deployment happens **inside a single Tomcat Host** and does not:
 
-- Mở capacity dự phòng trên node khác.
-- Làm database migrations backward compatible.
-- Giữ WebSocket/long-polling connections khi Context cũ bị gỡ.
-- Replicate session đến node khác hoặc giữa hai webapp classloaders.
-- Đưa toàn bộ clients sang v002 đúng cùng một thời điểm.
-- Ngăn regression ở downstream/queue/event schema.
+- Provision spare capacity on another node.
+- Make database migrations backward-compatible.
+- Keep WebSocket or long-polling sockets open when an old Context retires.
+- Replicate sessions across nodes or between separate webapp classloaders.
+- Cut all clients over to v002 simultaneously.
+- Prevent regressions in downstream services, queues, or event schemas.
 
-Với release quan trọng, cần kết hợp LB/canary, metrics và schema compatibility, không xem tên WAR có `##002` là bằng chứng zero downtime.
+For critical releases, pair with LB/canaries, metrics, and schema compatibility rather than equating `##002` filenames with zero downtime.
 
-### 13.4. Gỡ bản cũ sau khi đã drain
+### 13.4. Retiring the Old Version After Draining
 
-Chỉ retire v001 khi đã có chính sách: đợi sessions cũ hết hạn, chủ động chuyển user có thông báo hoặc lưu state ngoài JVM. Thuộc tính `undeployOldVersions` của Host có thể tự xóa versions cũ không còn active session khi autoDeploy bật; mặc định của Tomcat 11 là `false`. Nếu không muốn mất dữ liệu hoặc mất đường rollback, **đừng** bật auto-undeploy chỉ vì muốn thư mục gọn hơn mà chưa có artifact backup/session policy.
+Retire v001 only under an explicit policy: wait for old sessions to expire, migrate/notify users actively, or store state outside the JVM. `Host.undeployOldVersions` auto-deletes inactive older versions when `autoDeploy` is on; Tomcat 11 defaults it to `false`. Unless you intend to lose old rollback artifacts or session policies are ready, **never** enable auto-undeploy just to keep `webapps` tidy.
 
-## 14. Kiểm thử concurrent requests và session consistency
+## 14. Testing Concurrent Requests and Session Consistency
 
-Một test dễ bỏ sót: **cùng một browser gửi hai requests đồng thời** trong khi application v001 đang redeploy hoặc v002 được đưa vào. Các yêu cầu:
+An easily missed test: **the same browser sends two concurrent requests** while v001 redeploys or v002 rolls in. Requirements:
 
-- Session ID cũ không được vô tình chấp nhận vào principal sai.
-- Không sử dụng một object session đã bị invalidate trong request khác mà thiếu xử lý.
-- Giỏ hàng/đơn hàng tạm không ghi đè nhau khi concurrent updates.
-- CSRF tokens/login logout state đúng sau failover/redeploy.
-- Session attribute serialization được kiểm thử với cả code cũ và mới.
-- WebSocket/SSE connections có close code/reconnect policy, không tự khôi phục magic state.
+- Old session IDs must never attach to the wrong principal.
+- Concurrent requests must handle invalidated session objects gracefully.
+- Cart/draft order state must not suffer lost updates under concurrent writes.
+- CSRF tokens and login/logout state stay valid across failover/redeploy.
+- Session attribute serialization is tested across both old and new code.
+- WebSockets/SSE define explicit close codes and reconnect policies rather than expecting magic recovery.
 
-Ở Servlet lab, `/api/session` tăng counter trong session **không có distributed lock** và không được dùng làm mẫu triển khai giỏ hàng thật. Nó chỉ giúp phát hiện session routing/invalidation. Với nghiệp vụ quan trọng, dùng database transaction, optimistic locking hoặc idempotency keys theo hợp đồng.
+In the lab Servlet, `/api/session` increments without distributed locking and must never serve as a real shopping-cart pattern. Critical mutations require DB transactions, optimistic locking, or idempotency keys per contract.
 
-### 14.1. Test không thể chỉ dùng unauthenticated GET
+### 14.1. Tests Cannot Rely Solely on Unauthenticated `GET`s
 
-Một phiên bản mới có thể trả HTTP 200 ở `/api/version` nhưng lại:
+A new release can return HTTP 200 on `/api/version` while still:
 
-- Không deserialize được session v001 vì class/`serialVersionUID` khác.
-- Lỗi Filter auth sau login.
-- Trả 403 do thay chính sách Realm/JNDI.
-- Tạo double writes nếu retry POST.
-- Có session cookie `Secure/SameSite/Path` sai sau reverse proxy.
+- Failing to deserialize v001 sessions due to class/`serialVersionUID` changes.
+- Breaking auth Filters post-login.
+- Returning 403 due to changed `Realm`/JNDI policies.
+- Duplicating DB writes on retried POSTs.
+- Emitting wrong `Secure`/`SameSite`/`Path` cookie flags behind a reverse proxy.
 
-Do đó smoke **có xác thực** và flow nghiệp vụ giả lập là phần bắt buộc trước khi tăng tỷ lệ traffic cho bản mới.
+Authenticated smoke and synthetic business flows are mandatory before ramping traffic to a new version.
 
-## 15. Kiểm thử shutdown: dừng Context khác với dừng JVM
+## 15. Testing Shutdown: Stopping a Context vs. Stopping the JVM
 
-Một ứng dụng web có nhiều “cửa thoát”:
+A web app has multiple shutdown paths:
 
 ~~~text
 Stop one Context (/orders)
@@ -853,103 +853,103 @@ Kill/OOM/host failure
      -> in-flight requests/state may be lost
 ~~~
 
-**Graciously stopping một Context** không đồng nghĩa tất cả kết nối HTTP đang mở được xử lý trọn vẹn, và **graceful shutdown JVM** không bảo đảm giữ session hoặc transaction chưa commit. Phải kiểm thử cả hành vi client và resource cleanup.
+**Gracefully stopping a Context** does not automatically drain every open HTTP socket cleanly, and **graceful JVM shutdown** does not automatically preserve in-memory sessions or uncommitted transactions. Test both client behavior and resource cleanup.
 
-### 15.1. Các trạng thái cần log khi shutdown
+### 15.1. Shutdown Milestones to Log
 
-| Mốc | Sự kiện | Chỉ báo |
+| Milestone | Event | Indicator |
 |---|---|---|
-| T0 | Node bắt đầu drain, readiness false | LB/EndpointSlice chuyển endpoint khỏi active traffic |
-| T1 | Không còn new sessions/requests mới theo routing policy | Request count về gần 0 (trừ giữ kết nối) |
-| T2 | Đã chờ in-flight requests/streams có hạn | Active requests xuống mức kỳ vọng |
-| T3 | Gửi TERM hoặc gọi stop cơ chế được hỗ trợ | Tomcat lifecycle/OS events |
-| T4 | `Servlet.destroy`, listeners và pools cleanup | Logs/JMX, DB connections |
-| T5 | Process exit, socket closed, port có thể tái dùng | PID status/port check |
+| `T0` | Node starts draining; readiness false | LB / `EndpointSlice` drops endpoint from active traffic |
+| `T1` | Zero new sessions/requests per routing policy | Request rate drops near 0 (excluding persistent sockets) |
+| `T2` | Bounded wait for in-flight requests/streams | Active requests drop to expected level |
+| `T3` | Send `TERM` or supported stop mechanism | Tomcat lifecycle / OS events |
+| `T4` | `Servlet.destroy`, listeners, and pools clean up | Logs/JMX, DB connections closed |
+| `T5` | Process exits, sockets close, port free | PID status / port listener check |
 
-Thời gian T0→T5 phụ thuộc LB propagation, keep-alive, long polling/WebSocket, transaction timeout và grace period. Đừng cố bắt mọi request chờ vô hạn; đặt deadline rõ, client retry/idempotency và thông báo thích hợp.
+`T0→T5` depends on LB propagation, keep-alive, long polling/WebSockets, transaction timeouts, and grace windows. Never stall shutdown indefinitely waiting for stuck requests; enforce deadlines, idempotency, and client retries.
 
-### 15.2. Cách dừng Tomcat phụ thuộc launcher
+### 15.2. How Tomcat Stops Depends on the Launcher
 
-| Môi trường | Cơ chế nên test | Cảnh báo |
+| Environment | Mechanism to Test | Warning |
 |---|---|---|
-| Standalone với `catalina.sh` scripts | `catalina.sh stop` qua cơ chế shutdown của bản cài | Cần cấu hình shutdown port hỗ trợ script |
-| Java process theo systemd | Service stop/TERM theo unit và Tomcat lifecycle | PID1, ExecStop, timeout và signal handling đúng |
-| Embedded Tomcat / Spring Boot | Application shutdown hook/Context close | Framework/Servlet resource lifecycle |
-| Docker/container | Runtime gửi TERM tới PID1 | Shell wrapper không forward TERM có thể gây SIGKILL |
-| Kubernetes | Pod termination + EndpointSlice + preStop + TERM | Grace period được tính từ khi termination bắt đầu |
-| Tomcat Manager `/stop` | Chỉ một web application Context | Không stop JVM/Connector |
+| Standalone with `catalina.sh` | `catalina.sh stop` via configured shutdown mechanism | Requires shutdown port configured for scripts |
+| Java process under `systemd` | `systemctl stop`/`TERM` per unit and Tomcat lifecycle | PID1, `ExecStop`, timeouts, and signal handling |
+| Embedded Tomcat / Spring Boot | Application shutdown hook / Context close | Framework/Servlet resource lifecycle |
+| Docker / container | Runtime sends `TERM` to PID1 | Shell wrappers that fail to forward `TERM` cause `SIGKILL` |
+| Kubernetes | Pod termination + `EndpointSlice` + `preStop` + `TERM` | Grace period starts ticking at termination |
+| Tomcat Manager `/stop` | Stops one webapp Context only | Never stops the JVM or Connector |
 
-Tài liệu Tomcat 11 `Server`: đặt `port=-1` **tắt shutdown port**, nhưng khi chạy với standard shell scripts điều này cũng làm `shutdown.sh`/`catalina.sh stop` **không thể dùng cơ chế shutdown port** theo cách thông thường. Không khuyên mọi người vừa tắt shutdown port vừa kỳ vọng shell script stop hoạt động; chọn lifecycle theo systemd/Apache Commons Daemon/container runtime đã được kiểm chứng. Tuyệt đối không mở shutdown listener ra mạng công khai.
+Tomcat 11 `Server` documentation notes that `port="-1"` **disables the shutdown port**, which also prevents standard `shutdown.sh`/`catalina.sh stop` scripts from shutting Tomcat down via the socket command. Never disable the shutdown port while expecting `shutdown.sh` to work; use a verified `systemd`, Apache Commons Daemon, or container runtime lifecycle instead. Never expose the shutdown listener publicly.
 
-## 16. Shutdown test với request đang chạy
+## 16. Shutdown Testing with In-Flight Requests
 
-Test case `SDN-001` — **dừng một backend sau drain** trong lab hai nodes:
+Test case `SDN-001` — **stopping one backend after draining** in a two-node lab:
 
-1. Cho LB phân phối request tới A và B, cả hai đủ năng lực phục vụ.
-2. Gửi request `/orders/api/delay?ms=2500` tới A **có thể xác định backend** bằng log/test route.
-3. Bắt đầu drain A tại LB: không cấp request mới vào A, nhưng chưa stop Tomcat.
-4. Đợi hoặc theo dõi in-flight requests theo policy, đo `currentThreadsBusy` và access log.
-5. Gọi cơ chế graceful stop của **instance lab A**.
-6. Xác minh request đang chạy hoàn tất hoặc bị ngắt **đúng contract timeout**; client quan sát status/body/latency và có retry policy.
-7. Gửi request mới vào LB, xác minh B vẫn phục vụ và version đúng.
-8. Xác minh A đóng JDBC connections/executors, không còn socket/threads đáng ngờ.
-9. Khởi động lại A, kiểm tra readiness/version rồi mới đưa vào pool.
+1. Balance traffic across healthy nodes A and B with sufficient spare capacity.
+2. Send `/orders/api/delay?ms=2500` to A **identifiably** via logs or test routing.
+3. Drain A at the LB: stop new traffic to A without stopping Tomcat yet.
+4. Watch in-flight work finish within policy via `currentThreadsBusy` and access logs.
+5. Trigger graceful stop on **lab instance A**.
+6. Verify the in-flight request finishes or times out **per contract**; record client status, body, latency, and retry behavior.
+7. Send new requests through the LB and confirm B serves the right version cleanly.
+8. Verify A closed JDBC connections and executors with zero lingering sockets or threads.
+9. Restart A and verify readiness/version before re-entering the LB pool.
 
-### 16.1. Đo một request dài có kiểm soát
+### 16.1. Measuring a Controlled Long Request
 
 ~~~bash
-# Chỉ trên lab A; endpoint giới hạn tối đa 3000 ms.
+# Lab A only; endpoint caps delay at 3000 ms.
 curl --silent --show-error --include \
      --max-time 5 \
      'http://127.0.0.1:8080/orders/api/delay?ms=2500'
 ~~~
 
-Lệnh trên **không tự tạo đồng thời** với shutdown; hãy dùng một terminal gửi request và terminal khác thực hiện drain/stop trong môi trường được phép. Nếu nó trả 200 thì chỉ chứng minh **một request được quan sát** hoàn tất. Dùng test harness có concurrency/timing control và trace IDs khi cần chứng minh tỷ lệ không mất request ở p99.
+Running this sequentially does not test shutdown overlap; launch the request in one terminal and trigger drain/stop in another within your authorized lab. A single `200` proves only that **one observed request** survived. Use a concurrency harness with trace IDs to verify zero-drop rates at p99.
 
-### 16.2. Shutdown trong môi trường chỉ có một Tomcat
+### 16.2. Shutdown on a Single-Tomcat Setup
 
-Nếu một JVM đang phục vụ toàn bộ client và bị stop, sẽ có khoảng thời gian không có server. Test như vậy phù hợp để xác minh lifecycle/cleanup, **không** được dùng để tuyên bố “zero downtime”. Muốn kiểm thử availability phải có ít nhất một backend khác và LB route/drain đúng, hoặc cơ chế thay thế tương đương.
+Stopping the sole JVM serving traffic causes downtime. That validates lifecycle cleanup, **never** "zero downtime." Availability claims require redundant backends with verified LB routing and draining.
 
-### 16.3. Session và long-lived connections
+### 16.3. Sessions and Long-Lived Connections
 
-- HttpSession trong RAM local có thể mất sau stop nếu không persist/replicate.
-- HTTP keep-alive socket không tự “di chuyển” sang node khác; client cần reconnect.
-- WebSocket/SSE có thể sống lâu hơn shutdown budget, cần close/reconnect và event replay policy.
-- Đơn hàng/transaction đang chạy phải dùng transaction/idempotency ở DB, không chỉ lưu trong session.
-- TCP success sau khi LB đã bỏ node có thể đến từ connection pool cũ, nên phải đo logs từ backend.
+- In-memory `HttpSession`s disappear on stop unless persisted or replicated.
+- HTTP keep-alive sockets do not migrate across nodes; clients must reconnect.
+- WebSockets/SSE outlive short drain budgets and need close/reconnect and event-replay policies.
+- In-flight orders/transactions belong in durable DB transactions with idempotency, not sessions alone.
+- TCP successes after LB removal may reuse old pooled connections, so verify backend logs directly.
 
-## 17. Kiểm thử resource cleanup: không chỉ đếm process exit
+## 17. Testing Resource Cleanup: Look Beyond Process Exit
 
-Lỗi khó thấy xuất hiện sau 5–20 vòng deploy/reload, không xuất hiện ở lần đầu:
+Leaks often surface only after 5–20 deploy/reload cycles rather than the first stop:
 
-| Resource | Nếu không cleanup | Kiểm tra |
+| Resource | If Not Cleaned Up | How to Check |
 |---|---|---|
-| `Thread`/scheduled executor | Giữ old classloader, chạy jobs trùng, CPU leak | Thread dump, thread names, shutdown logs |
-| JDBC Connection/DataSource | DB connection leak, hết pool slots | Pool active/wait, DB sessions |
-| HTTP client pool | Socket/file descriptors không trả | Socket count, resource metrics |
-| `ThreadLocal` | Giữ object của WAR cũ sau reload | Tomcat warnings, heap GC roots |
-| Servlet listener | Callback hai lần hoặc không dispose | Event log, invocation count |
-| MBeans/JMX registrations | `InstanceAlreadyExistsException`, stale metrics | MBean inventory, duplicate names |
-| File watchers/timers | File locks, duplicated event processing | File handles, thread dump |
-| Temp/uploads | Disk đầy hoặc leak PII | Temp dir size/retention/permissions |
-| Session serialization | `NotSerializableException`, incompatible class | Manager logs, session smoke |
+| `Thread` / scheduled executor | Pins old classloader, duplicates jobs, leaks CPU | Thread dumps, thread names, shutdown logs |
+| JDBC Connection / `DataSource` | Connection leaks, exhausted pools | Pool active/waiters, DB sessions |
+| HTTP client pools | Unreleased sockets and file descriptors | Socket counts, resource metrics |
+| `ThreadLocal` | Retains old WAR objects across reloads | Tomcat warnings, heap GC roots |
+| Servlet listeners | Double callbacks or missing disposal | Event logs, invocation counts |
+| MBeans / JMX registrations | `InstanceAlreadyExistsException`, stale metrics | MBean inventory, duplicate names |
+| File watchers / timers | File locks, duplicate event handling | Open file handles, thread dumps |
+| Temp / uploads | Disk exhaustion or leaked PII | Temp dir size, retention, permissions |
+| Session serialization | `NotSerializableException`, incompatible classes | Manager logs, session smoke |
 
-### 17.1. Chiến lược xác định leak
+### 17.1. Leak-Detection Strategy
 
-1. Đo baseline của một JVM sau warm-up, GC ổn định.
-2. Lặp deploy/reload trong lab theo cùng loại thao tác và cùng tải.
-3. So sánh **sau mỗi vòng**, đừng chỉ đo ở đỉnh startup.
-4. Chú ý classloader được giữ bởi thread, driver, `ThreadLocal`, scheduled task hoặc static map ở common loader.
-5. Lấy thread dump/heap snapshot trong lab khi có dấu hiệu leak, phân tích GC roots.
-6. Sửa lifecycle của ứng dụng và lặp test; đừng chỉ tăng heap hoặc xóa work directory.
+1. Capture a baseline on a warmed-up JVM after GC stabilizes.
+2. Repeat deploy/reload cycles in the lab with identical actions and synthetic load.
+3. Compare metrics **after each cycle**, not only at startup peak.
+4. Watch for classloaders pinned by threads, drivers, `ThreadLocal`s, scheduled tasks, or static maps in common loaders.
+5. Capture lab thread dumps and heap snapshots when trends climb; inspect GC roots.
+6. Fix application lifecycle hooks and retest—never mask leaks by bumping heap or wiping `work` manually.
 
-Khi stop/redeploy một WAR có shared JNDI resource ở Server/Host, không nhất thiết mọi shared resource bị đóng cùng Context; cần phân biệt quyền sở hữu của **resource riêng Context** và **resource dùng chung**. Không force-close pool global mà ứng dụng khác còn sử dụng.
+When stopping/redeploying a WAR that consumes a shared Server/Host JNDI resource, separate ownership of **Context-local resources** from **shared resources** so one Context never force-closes a global pool still serving sibling apps.
 
-## 18. Kubernetes: rolling update và graceful termination
+## 18. Kubernetes: Rolling Updates and Graceful Termination
 
-Kubernetes không triển khai WAR trực tiếp trong một Tomcat JVM có sẵn theo cơ chế Manager. Thông thường, một **container image mới** chứa WAR/Tomcat hoặc Embedded Tomcat và Deployment controller thay các Pods qua rolling update.
+Kubernetes does not deploy WARs into a long-lived Tomcat via Manager. Instead, a **new immutable container image** bundling Tomcat + WAR (or Embedded Tomcat) rolls out via Deployment ReplicaSets.
 
-Ví dụ manifest **lab**:
+**Lab** manifest example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -1013,32 +1013,32 @@ spec:
       targetPort: http
 ~~~
 
-Digest `REPLACE_WITH_VALID_DIGEST` là placeholder, **không phải image pull hợp lệ**; thay bằng digest artifact được phê duyệt và kiểm tra actual Tomcat Context/port trong image. `maxUnavailable: 0` không tạo zero downtime bằng phép màu: cần resources để chạy pod surge, readiness chính xác và backend cũ còn đủ capacity.
+`REPLACE_WITH_VALID_DIGEST` is a placeholder, **not a pullable image**; replace it with an approved digest and verify exact Context/port inside the image. `maxUnavailable: 0` does not magically yield zero downtime: you need cluster capacity for surge Pods, accurate readiness, and healthy headroom on old Pods.
 
-### 18.1. Các probe làm rollout gate
+### 18.1. Probes as Rollout Gates
 
-- `startupProbe` cho thời gian khởi tạo WAR/JVM; khi có, kubelet hoãn liveness/readiness cho tới lúc startup pass.
-- `livenessProbe` phát hiện instance không thể tự phục hồi, không nên phụ thuộc DB chung.
-- `readinessProbe` ngăn pod mới nhận traffic cho đến khi Context/route được khởi tạo.
-- Pod termination đặt EndpointSlice terminating và `ready=false`, nhưng LB/client có thể còn connections và có propagation delay.
+- `startupProbe` grants boot time for WAR/JVM init while holding off liveness/readiness checks.
+- `livenessProbe` detects unrecoverable wedged instances and must not depend on shared databases.
+- `readinessProbe` keeps traffic off new Pods until Contexts and routes are ready.
+- Pod termination marks the `EndpointSlice` terminating and `ready=false`, though LBs and clients still experience propagation lag and pooled connections.
 
-### 18.2. Shutdown time budget
+### 18.2. Shutdown Time Budget
 
 ~~~text
-EndpointSlice + LB propagation / preStop:   5 giây (ước lượng)
-In-flight request drain:                 30 giây (ước lượng)
-JVM/Tomcat cleanup:                      10 giây (ước lượng)
-Safety margin:                            10 giây (ước lượng)
+EndpointSlice + LB propagation / preStop:   5 seconds (estimated)
+In-flight request drain:                 30 seconds (estimated)
+JVM/Tomcat cleanup:                      10 seconds (estimated)
+Safety margin:                           10 seconds (estimated)
 -------------------------------------------------------
-Pod grace period được cân nhắc:          55+ giây
+Suggested Pod grace period:              55+ seconds
 ~~~
 
-Đây là **minh họa cách lập budget**, không phải chuẩn cứng. Kubelet bắt đầu đếm `terminationGracePeriodSeconds` khi Pod bắt đầu terminate, bao gồm thời gian chạy `preStop`. Quá grace period, runtime có thể gửi `SIGKILL`, không có bảo đảm shutdown hooks chạy xong. Test lưu lượng và request dài thật trên staging để chọn giá trị phù hợp.
+This illustrates **how to budget**, not a rigid constant. Kubelet starts counting `terminationGracePeriodSeconds` at Pod termination, including `preStop` execution. Exceeding the budget triggers `SIGKILL`, cutting off shutdown hooks. Test real traffic and long requests in staging to size the budget accurately.
 
-### 18.3. Test `kubectl rollout status` không đủ
+### 18.3. Checking `kubectl rollout status` Is Insufficient
 
 ~~~bash
-# Các lệnh xem trạng thái, cần thay namespace/deployment tương ứng.
+# Read-only status checks; substitute real namespace/deployment.
 kubectl -n <ns> get deployment orders-lab -o wide
 kubectl -n <ns> rollout status deployment/orders-lab
 kubectl -n <ns> get pods -l app=orders-lab -o wide
@@ -1046,114 +1046,114 @@ kubectl -n <ns> get endpointslice -l \
   kubernetes.io/service-name=orders-lab
 ~~~
 
-Placeholder `<ns>` phải thay bằng namespace thật; không paste nguyên vì shell có thể hiểu dấu nhỏ hơn thành redirection. Một Deployment báo `successfully rolled out` chỉ xác minh **trạng thái orchestrator**, chưa chứng minh checkout/auth/latency hay schema compatibility. Tiếp tục chạy smoke/gates và phân tích ingress metrics.
+Replace `<ns>` with your real namespace; pasting `<...>` literally makes the shell treat angle brackets as redirections. `successfully rolled out` confirms **orchestrator state only**, never checkout, auth, latency, or DB schema compatibility. Follow with smoke tests, gates, and ingress metrics.
 
-## 19. Phân biệt rollback, failover và disaster recovery
+## 19. Distinguishing Rollback, Failover, and Disaster Recovery
 
-| Khái niệm | Kích hoạt | Mục tiêu | Không giải quyết |
+| Concept | Trigger | Goal | What It Does Not Solve |
 |---|---|---|---|
-| **Rollback** | Version mới regression | Trả ứng dụng về release đã biết tốt | Không tự hoàn tác DB/state/schema |
-| **Failover** | Node/availability zone không phục vụ | Chuyển traffic sang backend khỏe | Không sửa bug có ở mọi version |
-| **Retry** | Request/network tạm thời lỗi | Thử lại tác vụ an toàn | Có thể tạo duplicate writes nếu không idempotent |
-| **Disaster recovery** | Mất cụm/database/site | Khôi phục dịch vụ/data từ backup/replica | Thường có RTO/RPO riêng, không chỉ đổi image |
-| **Hotfix forward** | Rollback không an toàn | Ra bản vá tương thích dữ liệu mới | Cần build/test/release gate nghiêm túc |
+| **Rollback** | Regression in new version | Restore a known-good release | Does not auto-revert DB/state/schema |
+| **Failover** | Unhealthy node or AZ | Route traffic to healthy backends | Does not fix bugs present in all versions |
+| **Retry** | Transient request/network failure | Safely retry an operation | Causes duplicate writes if not idempotent |
+| **Disaster recovery** | Cluster, DB, or site loss | Restore service/data from backups/replicas | Separate RTO/RPO beyond swapping images |
+| **Hotfix forward** | Rollback unsafe due to state changes | Ship a patch compatible with new data | Requires full build/test/release gates |
 
-Một rollback tốt phải định nghĩa **mốc quay về**, ai phê duyệt và dữ liệu nào không thể quay ngược. Ví dụ v002 đã ghi cột mới/tạo event schema mới khiến v001 không đọc được, chạy lại WAR v001 có thể **tạo lỗi nặng hơn**. Phải test backward compatibility từ trước hoặc chọn fix-forward.
+A solid rollback plan defines **the rollback target**, approval authority, and irreversible data boundaries. If v002 added new columns or event schemas that crash v001, rolling back to v001 **worsens the outage**. Verify backward compatibility ahead of time or fix forward.
 
-## 20. Rollback một Tomcat: lưu lại WAR cũ trước khi deploy
+## 20. Single-Tomcat Rollback: Store the Old WAR Outside `appBase`
 
-Test case `RBK-001` — rollback trên **single-node lab**:
+Test case `RBK-001` — rollback in a **single-node lab**:
 
-1. Lưu artifact v001 ở kho bất biến ngoài `appBase` với SHA-256 và manifest; lưu config tương thích.
-2. Deploy v001 và chạy baseline smoke.
-3. Deploy v002 theo **một** cơ chế đã chọn (Manager update hoặc controlled redeploy), đo failed gate.
-4. Nếu v002 fail, dừng cấp traffic mới đến node lab; tránh request ghi dữ liệu trong lúc đổi bản.
-5. Deploy lại **đúng artifact v001 đã lưu**, không build lại source với dependencies có thể thay đổi.
-6. Xác minh hash, Context state, `/api/version` là `001`, DB schema vẫn đọc/ghi được.
-7. Chạy authentication/session, API/business, cleanup/timeout smoke.
-8. Nếu PASS, đánh dấu rollback thành công; nếu không, giữ node ngoài traffic và mở incident/fix-forward.
+1. Store v001 in an immutable archive outside `appBase` with SHA-256, manifest, and matching config.
+2. Deploy v001 and pass baseline smoke.
+3. Deploy v002 via **one** chosen mechanism (Manager update or controlled redeploy) and observe the failed gate.
+4. On v002 failure, drain/stop incoming traffic to the lab node to avoid writes mid-switch.
+5. Redeploy **the exact archived v001 artifact**—never rebuild from source where dependencies might shift.
+6. Verify checksum, Context state, `/api/version` returning `001`, and DB read/write health.
+7. Run auth/session, API/business, and cleanup/timeout smoke tests.
+8. If PASS, mark rollback confirmed; otherwise keep the node out of traffic and escalate to incident/fix-forward.
 
-### 20.1. Giới hạn của rollback một node
+### 20.1. Limitations of Single-Node Rollback
 
-Nếu chỉ có một Tomcat, việc gỡ v002 và deploy lại v001 có thể tạo downtime. Nếu `/manager/text/deploy?update=true` được dùng, Manager có thể undeploy Context hiện có trước khi cài lại; **không** phải atomic switch với traffic đang chạy. Nếu v002 đã thay đổi dữ liệu DB, việc đưa v001 trở lại không thể tự quay lại dữ liệu cũ.
+On a single Tomcat, removing v002 and restoring v001 incurs downtime. Using `/manager/text/deploy?update=true` undeploys the old Context before deploying the new one; it is **not** an atomic live-traffic switch. If v002 mutated DB data, redeploying v001 will not revert database changes.
 
-### 20.2. Không để build artifact cũ bị xóa cùng appBase
+### 20.2. Never Let `undeploy` Delete Your Rollback Artifact
 
-Vì Manager `undeploy` có thể xóa WAR/exploded directory trong `appBase`, bản rollback **phải tồn tại trong artifact repository hoặc thư mục lưu riêng được bảo vệ**. Tránh quy trình “rollback bằng cách copy lại file đang nằm trong appBase” nếu chính lệnh undeploy đã xóa file đó.
+Because Manager `undeploy` deletes WARs and exploded directories in `appBase`, rollback artifacts **must live in an external artifact repository or protected backup directory**. Never plan a rollback by "copying back the file from `appBase`" if undeploy deletes that very file.
 
-## 21. Rollback khi dùng Tomcat parallel deployment
+## 21. Rollback with Tomcat Parallel Deployment
 
-Giả sử `orders##001.war` và `orders##002.war` đang đồng thời được deploy:
+Suppose `orders##001.war` and `orders##002.war` are both deployed:
 
-1. Giữ v001 trong Host trong suốt canary v002.
-2. Ghi chính xác số sessions/client đang dùng từng version.
-3. Nếu v002 lỗi, phải xác định cách **ngăn client mới vào v002** theo routing policy. Tomcat mặc định chọn latest version cho requests không có session, nên chỉ “giữ v001” **không đủ** để rollback client mới.
-4. Sau khi quyết định và drain các sessions/requests đang chạy ở v002, retire v002 bằng cách được phê duyệt; phải biết `undeploy` có thể xóa artifact của v002.
-5. Khi v002 không còn selected, client không có session phù hợp có thể dùng version cũ `001`; test thật.
-6. Các sessions tạo trên v002 **không tự chuyển** sang v001 nếu chưa có storage/migration phù hợp. Thực thi re-login/chuyển state theo contract.
-7. Chạy smoke v001 cùng DB schema mới và các thao tác ghi dữ liệu.
-8. Không tự bật `undeployOldVersions` nếu điều đó làm mất một phiên bản cần cho rollback.
+1. Keep v001 deployed on the Host throughout the v002 canary.
+2. Track active session/client counts per version.
+3. If v002 fails, define how to **stop new clients from hitting v002** per routing policy. Tomcat sends sessionless requests to the latest version, so merely "keeping v001 around" **does not** roll back new clients.
+4. After deciding and draining active v002 sessions/requests, retire v002 via an approved method—remembering `undeploy` deletes v002's artifact.
+5. Once v002 is gone, sessionless clients fall back to `001`; verify live.
+6. Sessions created on v002 **do not migrate** to v001 without explicit storage/migration support; enforce re-login or state transition per contract.
+7. Run v001 smoke tests against the live DB schema including writes.
+8. Never enable `undeployOldVersions` if it could delete a version needed for rollback.
 
-### 21.1. Cẩn thận với “latest” lexicographic
+### 21.1. Watch Lexicographical "Latest" Routing
 
 ~~~text
-orders##001.war    (bản cũ)
-orders##002.war    (bản mới)
-  -> Client không session có xu hướng vào 002
+orders##001.war    (old release)
+orders##002.war    (new release)
+  -> Sessionless clients tend toward 002
 
-Loại 002 sau quyết định rollback có kiểm soát:
-  -> Client không session có xu hướng vào 001
-  -> Session cũ của 002 có thể mất hoặc không deserialize được ở 001
+Retire 002 after a controlled rollback decision:
+  -> Sessionless clients tend toward 001
+  -> Existing 002 sessions may drop or fail deserialization on 001
 ~~~
 
-Để điều phối canary theo **tỷ lệ lưu lượng chính xác**, Tomcat parallel deployment đơn thuần thường không đủ vì routing gắn vào session version. LB-level traffic splitting hoặc chạy các nhóm backend riêng có thể phù hợp hơn nếu cần 5%/20%/50% canary và rollback nhanh.
+For **exact traffic-percentage canaries**, Tomcat parallel deployment alone is usually insufficient because routing follows session version. Use LB-level traffic splitting or separate backend pools for clean 5%/20%/50% canaries and instant rollbacks.
 
-## 22. Rollback nhiều node: blue-green và Kubernetes rollout undo
+## 22. Multi-Node Rollback: Blue-Green and Kubernetes `rollout undo`
 
-**Blue-green** dùng hai nhóm backend chạy hai bản:
+**Blue-green** separates two backend pools running different versions:
 
 ~~~text
-            +-- Blue: Tomcat nodes v001 (đã kiểm chứng)
+            +-- Blue: Tomcat nodes v001 (verified)
 Client -> LB|
-            +-- Green: Tomcat nodes v002 (mới)
+            +-- Green: Tomcat nodes v002 (new)
 ~~~
 
-Quy trình:
+Workflow:
 
-1. Deploy Green ngoài traffic, chạy readiness/integration/synthetic tests.
-2. Chuyển một phần traffic qua Green (canary), đo metrics theo version.
-3. Nếu gates đạt, tăng dần tỷ lệ; không tắt Blue ngay nếu chưa đạt soak/rollback window.
-4. Nếu lỗi, chuyển new requests về Blue; giữ Green đủ lâu để drain/hoàn tất request theo policy.
-5. Xác minh Blue vẫn đọc/ghi được DB khi v002 đã chạy, session continuity theo chính sách.
-6. Sau window đủ an toàn mới retire Green/Blue tương ứng.
+1. Deploy Green offline; pass readiness, integration, and synthetic tests.
+2. Shift a canary slice of traffic to Green and compare per-version metrics.
+3. If gates pass, ramp traffic gradually; keep Blue warm until the soak/rollback window closes.
+4. On failure, shift new traffic back to Blue while draining Green gracefully per policy.
+5. Verify Blue reads/writes the DB cleanly post-v002 and check session continuity.
+6. Retire the superseded pool only after the safety window passes.
 
-### 22.1. Kubernetes revision rollback
+### 22.1. Kubernetes Revision Rollback
 
-Với Deployment có lịch sử ReplicaSet/image revision, thao tác rollback có thể dùng:
+With a Deployment retaining ReplicaSet history, rollback uses:
 
 ~~~bash
-# Lệnh dưới thay đổi rollout — CHỈ trên Kubernetes lab được giao.
-# Kiểm tra thông tin lịch sử và revision thật trước khi rollback.
+# Mutates rollout — run ONLY on an assigned Kubernetes lab.
+# Inspect history and exact revision before rolling back.
 kubectl -n <ns> rollout history deployment/orders-lab
 
-# Một ví dụ rollback theo revision cụ thể (thay N bằng revision thật).
+# Example rollback to an explicit revision (replace N with actual revision).
 kubectl -n <ns> rollout undo deployment/orders-lab --to-revision=N
 
-# Sau đó kiểm tra rollout và version/health/business.
+# Then verify rollout, version, health, and business smoke.
 kubectl -n <ns> rollout status deployment/orders-lab
 ~~~
 
-Không chạy `rollout undo` trên production theo ví dụ. Kubernetes chỉ khôi phục **Pod template từ một revision có trong rollout history**, **không**:
+Never run `rollout undo` on production straight from an example. Kubernetes restores only **the Pod template from an earlier ReplicaSet revision**; it **does not**:
 
-- Hoàn nguyên schema hoặc bản ghi DB đã thay đổi.
-- Khôi phục lost HttpSession ở Pod cũ.
-- Đảm bảo image tag mutable vẫn trỏ tới bytes cũ.
-- Quay lại secret/config bên ngoài đã thay bằng nguồn khác.
-- Tự làm lại external resources, queues hoặc files đã mutate.
+- Revert database schemas or mutated rows.
+- Restore lost in-memory `HttpSession`s from terminated Pods.
+- Guarantee mutable image tags still point to the old bytes.
+- Revert external secrets or config maps changed out-of-band.
+- Undo external API calls, queue messages, or file mutations.
 
-Vì vậy, promotion/rollback production nên dùng **image digest bất biến**, versioned configuration và database migration có chiến lược expand–contract.
+Production rollouts/rollbacks must therefore combine **immutable image digests**, versioned configuration, and expand–contract database migrations.
 
-### 22.2. Rollback gate sau orchestrator command
+### 22.2. Post-Orchestrator Rollback Gate
 
 ~~~text
 kubectl rollout undo returned 0
@@ -1177,164 +1177,164 @@ Error/latency SLO recovered?
 ROLLBACK CONFIRMED
 ~~~
 
-Nếu chưa qua hết gates, trạng thái phải ghi **ROLLBACK IN PROGRESS / FAILED**, không được đóng incident chỉ vì lệnh `undo` trả exit code 0.
+Until every gate passes, keep status **`ROLLBACK IN PROGRESS / FAILED`**—never close an incident simply because `undo` exited 0.
 
-## 23. Database migration: phần khó nhất của rollback
+## 23. Database Migrations: The Hardest Part of Rollbacks
 
-Application v002 có thể chạy đồng thời cùng v001 trong một giai đoạn, nên **database schema và dữ liệu phải tương thích hai chiều trong rolling window**. Một migration kiểu “xóa cột cũ ngay khi deploy v002” có thể làm v001 crash khi rollback.
+Because v002 and v001 can run concurrently during a rolling window, **schemas and data must stay two-way compatible throughout the rollout window**. Dropping an old column the instant v002 deploys crashes v001 if rollback is needed.
 
-### 23.1. Expand–migrate–contract
+### 23.1. Expand–Migrate–Contract
 
 ~~~text
-V1 (đang chạy) sử dụng customers.full_name
+V1 (running) uses customers.full_name
         |
         v
-EXPAND: thêm customers.display_name nullable, chưa xóa full_name
+EXPAND: add nullable customers.display_name without dropping full_name
         |
         v
-V2: code đọc cả old/new, ghi theo policy tương thích
+V2: reads both old/new, writes compatibly per policy
         |
         v
-MIGRATE: backfill, quan sát data consistency
+MIGRATE: backfill data and verify consistency
         |
         v
-ROLLING/CANARY: V1 và V2 cùng có thể phục vụ trong thời gian chuyển tiếp
+ROLLING/CANARY: V1 and V2 can coexist safely during transition
         |
         v
-CONTRACT: bỏ full_name chỉ khi V1 không còn được dùng/rollback window kết thúc
+CONTRACT: drop full_name only after V1 is retired and rollback window closes
 ~~~
 
-Đây là ví dụ migration logic, không phải SQL áp dụng trực tiếp. Trên database cụ thể, thêm cột/index/default/constraint có semantics locking và runtime khác nhau. Migration có thể tạo lock lớn, full-table scan, duplicate key conflict, không có transaction DDL hoặc backward compatibility; phải test trên database gần production với dữ liệu giả có quy mô phù hợp.
+This illustrates migration logic, not literal SQL. Different databases impose distinct locking, index, default, and transactional DDL rules; migrations can cause table locks, full scans, or unique conflicts, so test against production-like DBs with realistic synthetic data scales.
 
-### 23.2. Test compatibility matrix
+### 23.2. Compatibility Test Matrix
 
-| App | DB schema trước migration | DB schema sau expand | DB schema sau contract |
+| App | Pre-Migration Schema | Post-Expand Schema | Post-Contract Schema |
 |---|---|---|---|
-| v001 | PASS | **Bắt buộc PASS** trong rollback window | Có thể FAIL, chỉ chạy sau khi retire v001 |
-| v002 | Có thể PASS nếu được thiết kế | PASS | PASS sau khi migrate thành công |
+| v001 | PASS | **Must PASS** during rollback window | May FAIL; run only after retiring v001 |
+| v002 | May PASS if designed | PASS | PASS after migration completes |
 
-Không phải mọi hệ thống bắt buộc v002 chạy trên schema cũ trước expand; deployment pipeline có thể **migrate schema theo thứ tự trước khi đưa v002 lên**. Nhưng trong thời gian v001 còn live, schema mới phải còn tương thích với v001.
+Not every pipeline runs v002 on the pre-expand schema; pipelines normally **run expand migrations before deploying v002**. However, as long as v001 stays live or rollback-eligible, the expanded schema must stay v001-compatible.
 
-### 23.3. Dữ liệu một chiều không tự đảo được
+### 23.3. One-Way Data Mutations Cannot Auto-Revert
 
-Các thay đổi như xóa data, merge accounts, mã hóa format mới, phát event schema mới hoặc ghi giá trị enum không được v001 hỗ trợ có thể **không thể đảo ngược** chỉ bằng SQL down migration. Giải pháp có thể là:
+Deletes, account merges, new encryption formats, new event schemas, or new enum values unreadable by v001 are **irreversible** via simple SQL down-migrations. Mitigations:
 
-- Chặn feature tạo dữ liệu mới cho tới khi rollback window hết.
-- Duy trì dual-read/dual-write/backward-compatible representation tạm thời.
-- Ghi compatibility mapping và migration checkpoint.
-- Cần thiết thì dùng **fix forward** chứ không ép deploy code cũ.
-- Chọn backup restore chỉ khi đã tính RTO/RPO và tác động mất giao dịch của người dùng.
+- Gate features writing irreversible new formats behind flags until the rollback window closes.
+- Maintain temporary dual-read/dual-write or backward-compatible representations.
+- Record compatibility mappings and migration checkpoints.
+- Use **fix forward** when rolling back code would break new data.
+- Restore backups only after weighing RTO/RPO and lost user transactions.
 
-**Không rollback database production chỉ để đưa code về v001** nếu không có runbook khôi phục dữ liệu rõ ràng và phê duyệt thích hợp.
+**Never roll back a production database just to restore v001 code** without an explicit data-recovery runbook and authorization.
 
-## 24. Các sự cố cố ý cần thử trong lab/staging
+## 24. Controlled Fault Injection in Lab/Staging
 
-Kiểm thử chỉ “happy path” sẽ không chứng minh khả năng rollback. Các fault-injection scenarios phải có **phạm vi lab, điểm dừng và giới hạn tác động**.
+Testing only the happy path never proves rollback capability. Every fault-injection test must define **lab scope, stop conditions, and blast-radius caps**.
 
-| Tình huống lỗi | Cách tạo trong lab | Hành vi mong đợi |
+| Fault Scenario | How to Simulate in Lab | Expected Behavior |
 |---|---|---|
-| WAR không hợp lệ | Artifact thiếu class/SPI hoặc `web.xml` sai trong build thử | Deploy FAIL, node không nhận traffic |
-| Wrong context path | Deploy `orders.war` nhưng probe gọi `/order` | 404 được phát hiện trước promote |
-| DB unreachable | Chặn DB giả lập hoặc dùng endpoint test-only | Readiness/transaction fail theo policy, không restart storm |
-| JNDI resource missing | Không cấu hình resource ở instance lab | Startup/smoke phát hiện lỗi |
-| Reload class incompatibility | Thay DTO trong test WAR một cách có kiểm soát | Deserialize fail có log, rollback gate chặn |
-| Partial artifact copy | Mô phỏng trong staging không dùng shared filesystem production | Deployer không được promote artifact chưa verify |
-| Stop with in-flight | `/api/delay?ms=2500` + drain | Client behavior được đo theo deadline |
-| Old session after redeploy | Cookie jar v001 → v002 | Loss/retention đúng contract |
-| Proxy route stale | Giữ backend cũ trong LB lab | Detect version mixture và stop promotion |
-| Slow startup | Cố ý kéo dài init trong lab | Startup budget đủ; no early liveness restarts |
-| OOM/resource exhaustion | Dùng quota lab an toàn, không ảnh hưởng shared node | Detect OOM vs probe fail và abort |
-| Database schema incompatible | Schema giả lập chỉ v002 đọc được | Rollback gate chặn đưa v001 vào traffic |
+| Invalid WAR | Test build missing class/SPI or malformed `web.xml` | Deploy FAILS; node receives zero traffic |
+| Wrong context path | Deploy `orders.war`, probe `/order` | 404 caught before promotion |
+| DB unreachable | Block test DB or use test-only fault toggle | Readiness/transactions fail per policy without restart storm |
+| Missing JNDI resource | Omit Resource in lab instance | Caught at startup or smoke |
+| Reload class incompatibility | Controlled DTO change in test WAR | Deserialization error logged; rollback gate blocks |
+| Partial artifact copy | Simulated in isolated staging filesystem | Deployer refuses unverified artifact |
+| Stop with in-flight work | `/api/delay?ms=2500` + drain | Client outcome measured against deadline |
+| Old session post-redeploy | v001 cookie jar → v002 | Session loss or retention matches contract |
+| Stale proxy route | Retain old backend in lab LB | Detects unexpected version mix and halts rollout |
+| Slow startup | Intentionally delay init in lab | Startup budget holds; zero premature liveness kills |
+| OOM / resource exhaustion | Safe lab quotas isolated from shared nodes | Distinguishes OOM from probe failure and aborts |
+| Incompatible DB schema | Test schema readable only by v002 | Rollback gate blocks restoring v001 to traffic |
 
-### 24.1. Không thử fault injection bằng cách phá dữ liệu thật
+### 24.1. Never Inject Faults by Destroying Live Data
 
-- Không dùng `kill -9` trên production để “test graceful shutdown”; `SIGKILL` **bỏ qua cleanup** theo thiết kế.
-- Không xóa `webapps`/`work`/`temp` của Tomcat đang phục vụ traffic chỉ để “dọn cho sạch”.
-- Không làm đầy disk dùng chung hoặc kéo sập DB shared để thử readiness.
-- Không bật Manager qua Internet hoặc tạo admin API chưa authentication để điều khiển drain.
-- Không dùng bí mật thật trong cookie jar, stdout, CI logs hoặc bản báo cáo.
-- Đặt timeout/cutoff cho request chậm, concurrency và stress test.
+- Never run `kill -9` on production to "test graceful shutdown"; `SIGKILL` **skips cleanup** by design.
+- Never delete `webapps`/`work`/`temp` on a Tomcat serving live traffic just to "clean up."
+- Never fill shared disks or bring down shared DBs to test readiness.
+- Never expose Manager publicly or create unauthenticated drain APIs.
+- Never leak real secrets inside cookie jars, stdout, CI logs, or reports.
+- Cap timeouts and concurrency on slow-request and stress tests.
 
-## 25. Đo availability và hiệu năng trong lúc thay bản
+## 25. Measuring Availability and Performance During Rollouts
 
-Đo trước, trong và sau deploy bằng cùng một bộ metrics:
+Measure before, during, and after deployment using the same metrics:
 
-| Chỉ số | Tại sao quan trọng |
+| Metric | Why It Matters |
 |---|---|
-| HTTP 2xx/4xx/5xx theo version/backend | Phân biệt lỗi client và lỗi phát sinh sau release |
-| Proxy 502/503/504 | Client có thể lỗi trước khi request đến Tomcat |
-| p50/p95/p99 latency | Phát hiện cold cache, thread saturation sau deploy |
-| Requests in flight / queue wait | Xác định drain còn request hay không |
-| Ready replicas / LB healthy backends | Xem có đủ capacity khi 1 node bị loại |
-| Tomcat `currentThreadsBusy`/connections | Probe/traffic có bị chặn trong Connector |
-| JDBC active/wait/query p99 | Redeploy tạo connection storm/locks |
-| JVM heap/metaspace/GC/RSS | Detect classloader leak hoặc warm-up memory |
-| Active sessions / re-login rate | Đo trải nghiệm user khi Context thay |
-| Release labels/commit IDs | Xác nhận tỷ lệ traffic đi bản nào |
-| Startup/shutdown duration | Định nghĩa timeout, grace period và rollout deadline |
+| HTTP 2xx/4xx/5xx by version/backend | Separates client errors from release-induced faults |
+| Proxy 502/503/504 | Clients can fail before requests ever reach Tomcat |
+| p50/p95/p99 latency | Catches cold caches and thread saturation post-deploy |
+| In-flight requests / queue wait | Confirms draining completes cleanly |
+| Ready replicas / healthy LB backends | Verifies capacity while one node drains |
+| Tomcat `currentThreadsBusy` / connections | Shows whether Connector threads are blocked |
+| JDBC active / wait / query p99 | Catches redeploy connection storms and DB locks |
+| JVM heap / metaspace / GC / RSS | Detects classloader leaks and warm-up memory spikes |
+| Active sessions / re-login rate | Measures user impact across Context transitions |
+| Release labels / commit IDs | Confirms live traffic split across versions |
+| Startup / shutdown duration | Sizes probe budgets, grace periods, and rollout deadlines |
 
-### 25.1. Đo time window tránh sai lệch
+### 25.1. Consistent Time Windows Avoid Skewed Comparisons
 
 ~~~text
-T-15 phút : baseline trước deploy
-T0        : bắt đầu canary v002
-T+5 phút  : smoke và early health
-T+15 phút : soak với traffic nhỏ
-T+30 phút : quyết định tăng traffic hoặc rollback
-T+60 phút : quan sát long-tail / memory behavior
+T-15 min : pre-deploy baseline
+T0       : start v002 canary
+T+5 min  : smoke and early health
+T+15 min : soak under small traffic
+T+30 min : decision point to ramp or roll back
+T+60 min : long-tail and memory stability observation
 ~~~
 
-Các mốc trên chỉ minh họa; hệ thống có startup chậm/traffic theo giờ/nghiệp vụ quan trọng phải có thời gian soak phù hợp. So sánh v001 và v002 với cùng load mix và dependency state, đừng lấy một biểu đồ p99 từ thời điểm lượng request rất thấp để kết luận phiên bản mới tốt hơn.
+Windows are illustrative; systems with slow boots, diurnal traffic, or critical transactions need tailored soak windows. Compare v001 and v002 under matching load mixes and dependency states rather than cherry-picking low-traffic p99 charts.
 
-### 25.2. Một công thức hữu ích
+### 25.2. A Useful Formula
 
-Tỷ lệ lỗi quan sát được trong cửa sổ:
+Observed error rate in a window:
 
 \[
-\text{error rate} = \frac{\text{số request 5xx}}{\text{tổng request}} \times 100\%.
+\text{error rate} = \frac{\text{5xx requests}}{\text{total requests}} \times 100\%.
 \]
 
-Chẳng hạn 30 lỗi 5xx trên 10.000 requests tương đương 0,3%. Tuy nhiên một tỷ lệ không đủ: phải tính **tác động nghiệp vụ, type lỗi, số user bị ảnh hưởng, số retry, thời lượng và baseline**. Một giao dịch thanh toán sai dù error rate thấp vẫn có thể bắt buộc rollback.
+For example, 30 5xx responses out of 10,000 requests is 0.3%. Still, a single percentage is insufficient: weigh **business impact, error types, affected users, retries, duration, and baseline**. Even a tiny error rate on broken payment commits demands rollback.
 
-### 25.3. Đừng đánh đồng manager health với user SLO
+### 25.3. Never Equate Manager Health with User SLOs
 
-Manager `/list` báo Context Running và `/health/ready` trả 204 có thể xảy ra khi:
+Manager `/list` showing `Running` and `/health/ready` returning `204` can still happen when:
 
-- DB đọc được nhưng ghi bị lock.
-- Reverse proxy cấu hình Context rewrite sai.
-- OAuth callback redirect về host/port cũ.
-- Static assets cache không tương thích.
-- Spring/Security/JNDI config chỉ fail khi user đăng nhập.
-- Request đầu tiên rất chậm do lazy startup.
+- DB reads succeed while writes lock or fail.
+- Reverse proxy Context rewrites are broken.
+- OAuth callbacks redirect to an old host or port.
+- Static asset caches serve mismatched versions.
+- Spring/Security/JNDI configs fail only upon login.
+- First requests stall due to lazy initialization.
 
-Vì vậy cần **business smoke và synthetic transaction** có quyền kiểm soát, không chỉ port/health.
+Always follow port/health checks with controlled **business smoke and synthetic transactions**.
 
-## 26. Ma trận ca kiểm thử đề xuất
+## 26. Recommended Test Case Matrix
 
-| ID | Tên test | Setup | Kỳ vọng chính |
+| ID | Test Name | Setup | Primary Expectation |
 |---|---|---|---|
-| DPL-001 | Fresh deploy | WAR v001, Context trống | Ready, đúng version, smoke PASS |
-| DPL-002 | Bad WAR | WAR lỗi/truncated test | Không promote, error logs rõ |
-| DPL-003 | Wrong context path | URL thiếu prefix | 404 đúng và gate FAIL |
-| DPL-004 | Missing JNDI | Resource test bị thiếu | Init/smoke phát hiện |
-| RLD-001 | Reload exploded | Webapp có thể reload | Cleanup/init, health PASS, không leak |
-| RLD-002 | Reload packed WAR | WAR không unpack | Unsupported/không nhận code mới; dùng redeploy |
-| RDP-001 | v001 → v002 | Artifact v002 đã verify | Đúng version, SLO và sessions policy |
-| RDP-002 | Repeated redeploy | 5–10 lần trong lab | Không tăng orphan threads/connections |
-| RDP-003 | Partial copy/autoDeploy | Artifact staging chưa hoàn chỉnh | Không promote file chưa verify |
-| SES-001 | Existing JSESSIONID | Cookie từ v001 | Routing/invalidating theo contract |
-| SES-002 | Parallel deployment | v001 + v002 | Old sessions về v001, new clients về v002 |
-| SES-003 | Session schema mismatch | v001/v002 DTO khác | Gate fail hoặc migration plan hoạt động |
-| SDN-001 | Graceful shutdown | LB A/B, long request | In-flight, drain và cleanup đúng |
-| SDN-002 | SIGTERM/Pod delete | Grace period đã đo | Endpoint rút khỏi Service, exit đúng deadline |
-| SDN-003 | Fatal process exit | Lab JVM crash | Supervisor restart, không kỳ vọng hooks |
-| RBK-001 | Rollback same node | v002 regression | v001 khôi phục với downtime đo được |
-| RBK-002 | Parallel rollback | v001/v002 cùng Host | Latest routing và session policy đúng |
-| RBK-003 | Kubernetes rollback | Old ReplicaSet/image có sẵn | v001 Ready; DB và SLO PASS |
-| DB-001 | Expand–contract | v001 + v002 + schema mới | Cả hai versions hoạt động trong window |
-| OPS-001 | Security | Manager, TLS, auth, logs | No public admin/leaked secrets |
+| `DPL-001` | Fresh deploy | WAR v001, clean Context | Ready, exact version, smoke PASS |
+| `DPL-002` | Bad WAR | Broken/truncated test WAR | Rejected before promotion; clear error logs |
+| `DPL-003` | Wrong context path | URL missing prefix | 404 detected and gate FAILS |
+| `DPL-004` | Missing JNDI | Omit test Resource | Caught at init or smoke |
+| `RLD-001` | Reload exploded | Reloadable webapp | Clean stop/init, health PASS, zero leaks |
+| `RLD-002` | Reload packed WAR | Unexploded WAR | Unsupported / ignores new code; use redeploy |
+| `RDP-001` | v001 → v002 | Verified v002 artifact | Exact version, SLO, and session policy met |
+| `RDP-002` | Repeated redeploys | 5–10 lab cycles | Zero rising orphan threads or connections |
+| `RDP-003` | Partial copy / `autoDeploy` | Incomplete staged file | Unverified artifact never promoted |
+| `SES-001` | Existing `JSESSIONID` | Cookie from v001 | Routed or invalidated per contract |
+| `SES-002` | Parallel deployment | v001 + v002 | Old sessions → v001; new clients → v002 |
+| `SES-003` | Session schema mismatch | Differing v001/v002 DTOs | Gate fails or migration handles cleanly |
+| `SDN-001` | Graceful shutdown | LB A/B, long request | In-flight, drain, and cleanup pass |
+| `SDN-002` | `SIGTERM` / Pod delete | Measured grace period | Removed from Service, exits within deadline |
+| `SDN-003` | Fatal process exit | Lab JVM crash | Supervisor restarts; hooks not expected |
+| `RBK-001` | Single-node rollback | v002 regression | v001 restored with measured downtime |
+| `RBK-002` | Parallel rollback | v001/v002 on same Host | Latest routing and session policy respected |
+| `RBK-003` | Kubernetes rollback | Archived ReplicaSet/image | v001 Ready; DB and SLO PASS |
+| `DB-001` | Expand–contract | v001 + v002 + new schema | Both versions operate safely in window |
+| `OPS-001` | Security | Manager, TLS, auth, logs | No public admin consoles or leaked secrets |
 
-### 26.1. Test result record tối thiểu
+### 26.1. Minimum Test Result Record
 
 ~~~text
 Test ID           : RDP-001
@@ -1352,11 +1352,11 @@ Owner / Reviewer  : <role/team>
 Rollback decision : <action/reason>
 ~~~
 
-Các chuỗi có dấu `<...>` là placeholder; không nhập nguyên thành lệnh shell. Không đưa raw session IDs, token, customer PII hoặc plaintext credentials vào bản ghi test.
+Angle-bracketed items are placeholders—never paste them literally into shell commands. Never include raw session IDs, tokens, customer PII, or plaintext credentials in test records.
 
-## 27. Kiểm thử gate bằng shell: version và HTTP status
+## 27. Shell Gate Script: Verifying Version and HTTP Status
 
-Một check CI tối giản trong **lab** có thể kiểm tra hai điều: readiness status `204` và release label `002`. Đoạn sau minh họa tư duy assertion; cần bổ sung timeouts, retries có giới hạn, structured logs và authentication nếu ứng dụng cần:
+A minimal **lab** CI check verifying readiness `204` and release label `002`. This snippet illustrates assertion logic; add bounded retries, structured logs, and test auth where required:
 
 ~~~bash
 #!/usr/bin/env bash
@@ -1385,33 +1385,33 @@ fi
 echo "PASS: readiness and release version"
 ~~~
 
-Điểm quan trọng:
+Key takeaways:
 
-- `--max-time` tránh pipeline treo vô hạn vì backend không phản hồi.
-- `--output /dev/null --write-out '%{http_code}'` tách HTTP status khỏi body.
-- Không cho phép response `302`/`401`/`503` được tính PASS vì `curl` hoàn tất.
-- Kiểm tra version chỉ từ **một node** không chứng minh toàn bộ fleet đồng nhất; lặp trên từng backend hoặc dùng metadata per node/lb canary weights.
-- Script không có sửa/undeploy/rollback; decision và hành động thay đổi production phải thuộc release orchestrator được bảo vệ.
-- Với API trả JSON, nên parse bằng thư viện JSON thay vì regex đơn giản trên văn bản tùy ý.
+- `--max-time` keeps hung backends from stalling CI forever.
+- `--output /dev/null --write-out '%{http_code}'` separates status codes from body output.
+- Never let `302`, `401`, or `503` pass just because `curl` exited cleanly.
+- Checking version on **one node** does not prove fleet consistency; check every backend or inspect LB canary weights.
+- Keep mutating deploy/undeploy/rollback actions inside the protected release orchestrator, not ad-hoc check scripts.
+- For JSON APIs, parse with a proper JSON parser rather than naive substring matching.
 
-### 27.1. Không chờ vô hạn sau deploy
+### 27.1. Never Poll Indefinitely After Deploy
 
-Một polling loop phải có tổng deadline và bounded interval:
+Polling loops require a total deadline and bounded intervals:
 
 ~~~text
 deploy initiated
     |
-    +-- poll readiness/version mỗi 2–5 giây
-    +-- nếu PASS đủ số lần -> promote
-    +-- nếu deadline vượt -> abort + diagnose/rollback
-    +-- nếu startup fatal -> abort ngay, không polling mãi
+    +-- poll readiness/version every 2–5 seconds
+    +-- if PASS for required count -> promote
+    +-- if deadline exceeded -> abort + diagnose/rollback
+    +-- if fatal startup error -> abort immediately without endless polling
 ~~~
 
-Đặt deadline theo p95/p99 startup thực tế và hiểu kubelet/Host autoDeploy logs. Nếu request tới DB gây 503 trong lúc startup, tần suất polling quá dày còn có thể **làm chậm startup** hoặc tăng connection storm.
+Set deadlines from real p95/p99 startup times alongside kubelet/`Host` logs. If readiness probes hit the DB and return 503 during startup, overly aggressive polling can **slow startup further** or cause connection storms.
 
-## 28. Khi nào tự rollback và khi nào phải dừng để điều tra?
+## 28. When to Auto-Roll-Back vs. Freeze and Investigate
 
-Một release system nên định nghĩa policy **trước deploy**:
+Define rollout policies **before deploying**:
 
 ~~~text
 New version deployed
@@ -1421,8 +1421,8 @@ Artifact / startup / readiness gate PASS?
        |
        +-- NO --> keep node out of traffic
        |           |
-       |           +--> rollback nếu bản cũ tương thích dữ liệu
-       |           +--> fix-forward nếu rollback không an toàn
+       |           +--> rollback if old version is data-compatible
+       |           +--> fix-forward if rollback is unsafe
        |
        +-- YES --> route canary traffic
                        |
@@ -1439,261 +1439,261 @@ Artifact / startup / readiness gate PASS?
                              soak + finalize release
 ~~~
 
-### 28.1. Các điều kiện trigger thường gặp
+### 28.1. Common Trigger Conditions
 
-- Artifact SHA-256 không khớp: **ABORT ngay**, không tiếp tục deploy.
-- Context failed/startup exception: abort, giữ backend ngoài pool.
-- API auth/session hoặc giao dịch quan trọng sai: rollback/fix-forward theo compatibility.
-- 5xx/p99 latency vượt error budget so với baseline trong canary window: freeze promotion và quyết định quay lui.
-- DB schema mới làm v001 không chạy: **không** rollback code mù; cần fix-forward/hotfix hoặc migration được phê duyệt.
-- Rollback cũng fail: ngừng vòng lặp “undo rồi redo”, giữ evidence và escalation.
-- Security breach hoặc data corruption: kích hoạt incident response riêng, không coi rollback là giải pháp duy nhất.
+- Artifact SHA-256 mismatch: **ABORT immediately**; do not deploy.
+- Context startup failure/exception: abort and keep backend out of pool.
+- Broken auth/session or critical business transactions: roll back or fix forward per compatibility.
+- Canary 5xx/p99 breaches error budget vs. baseline: freeze promotion and decide rollback.
+- New DB schema incompatible with v001: **never** blindly roll back code; fix forward or run approved migration.
+- Rollback itself fails: stop "undo-redo" thrashing, preserve evidence, and escalate.
+- Security breach or data corruption: trigger incident response rather than treating rollback as a complete cure.
 
-### 28.2. Tính an toàn của rollback có nhiều lớp
+### 28.2. Rollback Safety Has Multiple Layers
 
-Trước khi rollback, kiểm tra:
+Before rolling back, verify:
 
-1. Artifact cũ còn có hash bất biến và có thể deploy thật không?
-2. Config/TLS certificate/secrets của v001 còn hợp lệ hay đã rotate?
-3. Database schema/data do v002 ghi có tương thích v001 không?
-4. Session data có phiên bản/class phù hợp không, có cần invalidate/re-login?
-5. V001 có thể đọc message/event từ v002 đã phát vào queue không?
-6. Feature flags/control-plane có cần rollback cùng code không?
-7. Số backend cũ có đủ capacity trong lúc rollback không?
-8. Rollback procedure có làm mất transaction/request chưa commit không?
+1. Does the old artifact still have an immutable hash and deploy cleanly?
+2. Are v001 configs, TLS certificates, and secrets still valid or have they rotated?
+3. Is DB schema/data written by v002 readable by v001?
+4. Is session state compatible, or must sessions invalidate/re-login?
+5. Can v001 consume queue messages/events emitted by v002?
+6. Must feature flags or control-plane state roll back with code?
+7. Do remaining old-version backends have sufficient capacity during rollback?
+8. Will rollback drop uncommitted transactions or in-flight requests?
 
-Không đủ bằng chứng → xác định trạng thái **ROLLBACK UNSAFE**, chọn phương án khôi phục khác. Đừng quyết định bằng “cứ đổi WAR về bản cũ xem sao” trên dữ liệu thật.
+Without clear evidence → mark **`ROLLBACK UNSAFE`** and choose another recovery strategy. Never gamble on production data by "just swapping back to the old WAR to see."
 
-## 29. Security test: không để release automation tạo bề mặt tấn công
+## 29. Security Testing: Keep Release Automation Off the Attack Surface
 
-Các thao tác `deploy`, `undeploy`, `stop`, `reload` có thể thay đổi code mà Tomcat chạy nên phải được coi là **quyền quản trị mức cao**, không giống gọi API ứng dụng bình thường.
+`deploy`, `undeploy`, `stop`, and `reload` alter executing server code and must be treated as **high-privilege admin actions**, never ordinary app endpoints.
 
-### 29.1. Các kiểm tra bắt buộc
+### 29.1. Mandatory Security Checks
 
-- Manager chỉ truy cập qua loopback/private VPN hoặc mạng quản trị được bảo vệ; không public `/manager`, `/host-manager`.
-- Tài khoản automation chỉ có role cần thiết, ví dụ `manager-script`, không gộp các role dư thừa.
-- Đường quản trị dùng TLS/secure tunnel, không gửi Basic auth qua mạng không tin cậy.
-- Không embed tài khoản/password trong URL `http://user:pass@host`, shell history, CI job logs hoặc artifact WAR.
-- Không để `tomcat-users.xml` hoặc secret keystore, logs chứa token nằm trong `appBase` web-accessible.
-- Nếu dùng `autoDeploy=true`, appBase permissions phải ngăn untrusted process chép WAR vào.
-- Kiểm tra `deployXML` và nguồn `META-INF/context.xml` theo trust policy, đặc biệt khi WAR đến từ nhóm khác.
-- Nhân viên/quy trình có quyền deploy phải được audit theo user, artifact digest, thời điểm, môi trường và approvals.
-- Không dùng HTTP PUT lên Servlet của application để thay WAR trừ khi đó là cơ chế deploy chính thức được bảo vệ chặt.
-- Bảo vệ backup WAR và logs; heap dumps/session persistence files có thể chứa dữ liệu nhạy cảm.
+- Manager reachable only via loopback, private VPN, or secured management network; never expose `/manager` or `/host-manager` publicly.
+- Automation accounts hold only the needed role, e.g., `manager-script`, without unnecessary roles.
+- Admin paths use TLS or encrypted tunnels; never send Basic auth over untrusted networks.
+- Never embed `http://user:pass@host` in URLs, shell history, CI logs, or WARs.
+- Never leave `tomcat-users.xml`, secret keystores, or token-bearing logs inside web-accessible `appBase`.
+- When `autoDeploy="true"`, lock down `appBase` permissions so untrusted processes cannot drop WARs there.
+- Enforce `deployXML` and `META-INF/context.xml` trust policies, especially across multi-team deployments.
+- Audit all deploy actions by user, artifact digest, timestamp, environment, and approvals.
+- Never use HTTP PUT on application Servlets to swap WARs unless explicitly hardened as a deploy endpoint.
+- Secure WAR backups and logs; heap dumps and session persistence files can leak sensitive state.
 
-### 29.2. Kiểm thử đường public
+### 29.2. Testing the Public Surface
 
-Client không có quyền quản trị từ public ingress **không được** gọi các endpoint Manager hay shutdown socket. Lỗi 401/403 ở private Manager chưa đủ nếu từ Internet vẫn lộ metadata hoặc Manager GUI có cấu hình yếu. Network deny/ACL và authentication phải hoạt động đồng thời.
+Unauthenticated public clients must not reach Manager endpoints or the shutdown socket. A 401/403 on a private endpoint is insufficient if public ingress leaks metadata or exposes a weak Manager GUI. Network ACLs and authentication must both enforce denial.
 
-### 29.3. Không dùng Manager để thay authorization của nghiệp vụ
+### 29.3. Never Confuse Manager Privileges with App Authorization
 
-Quyền `manager-script` cho phép deploy/stop một Context **không** chứng minh user trong ứng dụng có quyền truy cập đơn hàng. Sau mỗi release vẫn phải test application authentication, CSRF, cookie flags, rate limiting, session fixation, TLS và phân quyền ở Controllers/Servlets.
+Holding `manager-script` to deploy/stop a Context **proves nothing** about application-level order authorization. Every release must still test app authn, CSRF, cookies, rate limits, session fixation, and Controller/Servlet RBAC.
 
-## 30. Troubleshooting: lỗi sau deploy nên bắt đầu từ đâu?
+## 30. Troubleshooting: Where to Start After a Failed Deploy
 
-| Triệu chứng | Giả thuyết đầu tiên | Bằng chứng cần xem |
+| Symptom | First Hypothesis | Evidence to Inspect |
 |---|---|---|
-| Manager trả `FAIL` dù HTTP 200 | Context conflict, bad WAR/metadata | Dòng `FAIL`, Catalina errors, `/list` |
-| Context running nhưng 404 | WAR name/context path, Servlet mapping, Host | Version endpoint, Context names, access logs |
-| Class not found sau deploy | Jakarta/javax mismatch, `WEB-INF/lib`, classloader | `NoClassDefFoundError`, artifact contents |
-| Reload không nhận code mới | App deploy từ packed WAR, reload unsupported | Manager docs, `unpackWARs`, exploded layout |
-| Redeploy dẫn đến logout hàng loạt | Session RAM local bị thay/serialize fail | Session Manager, `NotSerializableException` |
-| v001 session vẫn thấy sau v002 | Parallel deployment theo session | Cookie jar, `webappVersion`/Manager list |
-| Client mới luôn vào v002 dù muốn rollback | Latest-version routing | Host deployment versions, session status |
-| Stop Context khiến 404 còn Tomcat vẫn chạy | Chỉ một Context stopped | Manager list, other Context smoke |
-| Undeploy xóa WAR rollback | Artifact thuộc appBase bị Manager xóa | Artifact repository, Host path, Manager logs |
-| Shutdown treo tới timeout | Long requests, background thread, DB pool | Thread dump, `currentThreadsBusy`, shutdown logs |
-| SIGTERM không tới JVM | Shell PID1 không forward signal | Container process tree, lifecycle events |
-| Restart xong port refused | Connector bind fail, wrong port, shutdown port confusion | `ss`/netstat, Catalina logs, server.xml |
-| K8s rollout stalled | New Pods NotReady, image/memory/probe fail | `kubectl describe`, Pod logs/events |
-| `rollout undo` thành công nhưng user lỗi | DB schema incompatible, session loss, stale LB | DB migrations, ingress metrics, version |
-| 502/504 chỉ sau deployment | Proxy upstream stale, readiness sai, cold start | Proxy errors, endpoints, Tomcat threads |
-| Heap/metaspace tăng sau mỗi reload | Old webapp classloader/resource leak | JFR/heap, old threads, Tomcat leak warnings |
-| Duplicate scheduled job sau redeploy | Job không dừng ở lifecycle | Executor names, cron/task scheduler logs |
-| Nginx giữ URL cũ | Config/route cache, wrong context path | Public vs backend curl, proxy rewrite |
-| Session v002 không đọc được ở v001 | DTO/`serialVersionUID` incompatible | Deserialize logs, compatibility tests |
-| 5xx giảm sau rollback nhưng data sai | Code cũ không hiểu dữ liệu v002 đã ghi | DB contract, invariant checks, event audit |
+| Manager returns `FAIL` with HTTP 200 | Context clash, bad WAR/metadata | `FAIL` line, Catalina errors, `/list` |
+| Context Running yet returns 404 | WAR name/context path, Servlet mapping, `Host` | Version endpoint, Context names, access logs |
+| Class not found post-deploy | Jakarta/`javax` mismatch, `WEB-INF/lib`, classloader | `NoClassDefFoundError`, WAR contents |
+| Reload misses code changes | Packed WAR deploy where reload unsupported | Manager docs, `unpackWARs`, exploded layout |
+| Redeploy logs everyone out | Local RAM sessions wiped or serialization failed | Session Manager, `NotSerializableException` |
+| v001 sessions still appear after v002 | Parallel deployment session affinity | Cookie jar, `webappVersion`/Manager list |
+| New clients keep hitting v002 during rollback | Latest-version routing | Active Host versions, session state |
+| Stop Context causes 404 while Tomcat stays up | Only that Context stopped | Manager list, sibling Context smoke |
+| Undeploy wiped rollback WAR | Artifact inside `appBase` deleted by Manager | Artifact repo, Host path, Manager logs |
+| Shutdown hangs until timeout | Long requests, background threads, DB pools | Thread dump, `currentThreadsBusy`, shutdown logs |
+| `SIGTERM` misses JVM | PID1 shell didn't forward signal | Container process tree, lifecycle logs |
+| Port refused after restart | Connector bind fail, wrong port, shutdown port mix-up | `ss`/netstat, Catalina logs, `server.xml` |
+| K8s rollout stalls | New Pods `NotReady`, image/memory/probe failures | `kubectl describe`, Pod logs/events |
+| `rollout undo` passes yet users fail | Incompatible DB schema, lost sessions, stale LB | DB migrations, ingress metrics, version |
+| 502/504 right after deploy | Stale proxy upstream, bad readiness, cold start | Proxy errors, endpoints, Tomcat threads |
+| Heap/metaspace grows every reload | Leaked old webapp classloader or resources | JFR/heap, lingering threads, Tomcat warnings |
+| Duplicate scheduled jobs post-redeploy | Jobs didn't stop on Context destroy | Executor names, scheduler logs |
+| Nginx serves stale URLs | Cached routes or wrong context path | Direct vs. public `curl`, proxy rewrites |
+| v002 sessions fail on v001 | Incompatible DTO/`serialVersionUID` | Deserialization logs, compatibility tests |
+| 5xx drops post-rollback yet data corrupts | Old code misreads data written by v002 | DB invariants, event audits |
 
-### 30.1. Trình tự điều tra dựa trên dữ liệu
+### 30.1. Data-Driven Investigation Sequence
 
-1. Ghi incident timestamp UTC, môi trường, Host, Context, Tomcat/JDK version và release digest.
-2. Xác định lỗi bắt đầu lúc **deploy command**, lúc Context Ready hay lúc **traffic switch**.
-3. Phân biệt error từ proxy hay Tomcat: 502/504 có thể không xuất hiện trong Tomcat access log.
-4. Đọc Manager `/list`/JMX và Catalina logs trong phạm vi được phép.
-5. Gọi health/version từ **backend** rồi từ **public URL**, so path/Host/scheme.
-6. Kiểm tra phiên bản WAR, context descriptor, autoDeploy/reload mechanism có thực tế như runbook không.
-7. Xem session Manager, DB/JNDI, class serialization, auth filters và resources.
-8. Đo concurrency, latency, threads, GC/metaspace và JDBC wait.
-9. Đối chiếu gate policy và safety của rollback; không đoán.
-10. Lưu bằng chứng, quyết định rollback/fix-forward, xác minh business invariants sau phục hồi.
+1. Record UTC incident timestamp, environment, `Host`, `Context`, Tomcat/JDK versions, and release digest.
+2. Identify whether failure began at **deploy command**, Context Ready, or **traffic switch**.
+3. Separate proxy faults from Tomcat faults: 502/504 may never reach Tomcat access logs.
+4. Read Manager `/list`/JMX and Catalina logs within authorized bounds.
+5. Test health/version on **the backend** then **the public URL**, comparing paths, `Host`, and scheme.
+6. Verify the actual WAR version, Context descriptor, and `autoDeploy`/reload mechanism match runbooks.
+7. Inspect Session Manager, DB/JNDI, class serialization, auth filters, and resources.
+8. Measure concurrency, latency, threads, GC/metaspace, and JDBC waits.
+9. Evaluate gate policies and rollback safety before acting—never guess.
+10. Archive evidence, execute rollback or fix-forward, and re-verify business invariants post-recovery.
 
-### 30.2. Lệnh xem trạng thái an toàn trong lab
+### 30.2. Safe Read-Only Status Commands in Lab
 
 ~~~bash
-# Read-only với Tomcat lab. Cần có file netrc bảo vệ riêng.
+# Read-only on lab Tomcat. Requires private netrc file.
 curl --silent --show-error \
   --netrc-file "$MANAGER_NETRC" \
   'http://127.0.0.1:8080/manager/text/list'
 
-# Read-only Kubernetes: thay placeholder trước khi chạy.
+# Read-only Kubernetes: replace placeholders before running.
 kubectl -n <namespace> describe deployment orders-lab
 kubectl -n <namespace> get pods -o wide
 kubectl -n <namespace> logs <pod-name> -c tomcat --previous
 ~~~
 
-`--previous` có thể không có dữ liệu nếu container chưa restart hoặc logs đã rotation. Không xem thiếu `--previous` là bằng chứng startup thành công. Các lệnh kubectl chỉ áp dụng nếu môi trường thực sự dùng Kubernetes.
+`--previous` returns empty if a container has not restarted or logs rotated away; its absence does not prove clean startup. Apply `kubectl` commands only in Kubernetes environments.
 
-## 31. Ba bài thực hành tổng hợp
+## 31. Three Comprehensive Practical Labs
 
-### 31.1. Lab A — deploy/reload/redeploy trên một Tomcat
+### 31.1. Lab A — Deploy, Reload, and Redeploy on Single Tomcat
 
-**Chuẩn bị:** một Tomcat 11 lab riêng ở loopback, Manager text chỉ nội bộ, hai WAR release `001`/`002`, không có dữ liệu thật.
+**Setup:** Isolated loopback Tomcat 11 lab, private text Manager, WAR releases `001` and `002`, zero real data.
 
-1. Xác minh Tomcat/JDK versions, port và Host `appBase`/`autoDeploy`.
-2. Build v001 từ project mục 6, ghi SHA-256.
-3. Deploy v001 dưới `/orders` theo một cơ chế duy nhất, chờ readiness PASS.
-4. Gọi `/health/live`, `/health/ready`, `/api/version`, `/api/delay?ms=500`.
-5. Dùng cookie jar thử `/api/session` để có baseline session.
-6. Nếu deployment dạng exploded và cơ chế hỗ trợ, test `reload`, đo cleanup/init/session behavior.
-7. Deploy v002 dưới cùng Context bằng **quy trình được kiểm soát**, đo thời gian unavailable.
-8. Xác minh version là `002`, đo session continuity/re-login và các lỗi classloader.
-9. Redeploy lại nhiều vòng trong lab, quan sát threads/JDBC/metaspace.
-10. Tạo lỗi startup có kiểm soát trong WAR test khác, xác nhận pipeline chặn promotion.
-11. Kiểm chứng rollback v001 với artifact **đã lưu ngoài appBase** và test readiness/version.
-12. Ghi số lần fail, downtime, data effects và những bước không thể rollback tự động.
+1. Verify Tomcat/JDK versions, ports, and `Host` `appBase`/`autoDeploy`.
+2. Build v001 from Section 6 and record SHA-256.
+3. Deploy v001 at `/orders` via one consistent mechanism and wait for readiness PASS.
+4. Call `/health/live`, `/health/ready`, `/api/version`, and `/api/delay?ms=500`.
+5. Use a cookie jar on `/api/session` to establish a baseline session.
+6. If deployed exploded and supported, test `reload` and measure cleanup/init/session behavior.
+7. Deploy v002 under the same Context via **a controlled procedure**, measuring unavailability.
+8. Verify version `002`, session continuity/re-login, and absence of classloader errors.
+9. Run multiple lab redeploy cycles while watching threads, JDBC, and metaspace.
+10. Introduce a controlled startup error in a separate test WAR to verify pipeline blocking.
+11. Test rolling back to v001 using the artifact **archived outside `appBase`**, checking readiness and version.
+12. Document failure counts, downtime, data side effects, and non-auto-revertible steps.
 
-**PASS:** người học nêu được khác biệt giữa reload/redeploy và có số liệu từ việc deploy/rollback; session loss nếu có được ghi là expected hay defect **theo policy đã nêu**.
+**PASS:** Learner explains reload vs. redeploy differences with live deploy/rollback numbers and documents whether session loss was expected or a defect **per declared policy**.
 
-### 31.2. Lab B — parallel deployment với session
+### 31.2. Lab B — Parallel Deployment with Sessions
 
-**Chuẩn bị:** một Host lab, hai WAR versioned, cookie jar riêng, `manager-script`/JMX private.
+**Setup:** One lab `Host`, two versioned WARs, isolated cookie jars, private `manager-script`/JMX.
 
-1. Deploy `orders##001.war`, xác minh version `001`.
-2. Gửi `/api/session` và giữ cookie lab; đừng dùng dữ liệu nhạy cảm.
-3. Deploy thêm `orders##002.war`, không undeploy v001.
-4. Request **không cookie** tới `/api/version`: ghi webappVersion và release.
-5. Request **có cookie v001**: kiểm tra route về v001.
-6. Ghi active session counts theo từng webappVersion.
-7. Giả lập policy ngừng v002 canary và quyết định rollback; không tự xóa v002 khi còn requests.
-8. Thử request client mới sau khi v002 được retire có kiểm soát, xác minh v001.
-9. Đánh giá tính tương thích nếu v002 đã ghi DB schema mới hoặc tạo session riêng.
-10. Ghi rõ những session/requests không thể “di chuyển” chỉ bằng đổi tên WAR.
+1. Deploy `orders##001.war` and verify version `001`.
+2. Call `/api/session` and keep the lab cookie (no sensitive data).
+3. Deploy `orders##002.war` alongside it without undeploying v001.
+4. Send a **cookieless** request to `/api/version`: record `webappVersion` and release.
+5. Send a request **with the v001 cookie**: confirm routing back to v001.
+6. Record active session counts per `webappVersion`.
+7. Simulate halting the v002 canary for rollback without dropping in-flight requests abruptly.
+8. After retiring v002 cleanly, confirm new cookieless clients route to v001.
+9. Assess compatibility if v002 wrote new DB schema changes or new session state.
+10. Document which sessions/requests cannot "migrate" just by renaming WAR files.
 
-**PASS:** xác định đúng latest-version và session-affinity semantics, giải thích tại sao parallel deployment khác LB blue-green và tại sao rollback phải xét sessions.
+**PASS:** Accurately verifies latest-version and session-affinity routing, explaining why parallel deployment differs from LB blue-green and why rollbacks must account for sessions.
 
-### 31.3. Lab C — graceful shutdown và Kubernetes rollback
+### 31.3. Lab C — Graceful Shutdown and Kubernetes Rollback
 
-**Chuẩn bị:** Kubernetes lab được phép, ít nhất hai replicas với đủ capacity, WAR/Embedded Tomcat image có health endpoints và two revisions immutable. Không thao tác trên production.
+**Setup:** Authorized Kubernetes lab, at least two replicas with spare capacity, WAR/Embedded Tomcat images with health endpoints and two immutable digests. Never run on production.
 
-1. Deploy v001, ghi digest và baseline HTTP status/latency, Ready replicas.
-2. Deploy v002 theo RollingUpdate, theo dõi startupProbe/readiness/EndpointSlice.
-3. Gửi traffic nhỏ có kiểm soát và request `/api/delay?ms=2500`.
-4. Trigger scale-down/rollout change **trong lab**, theo dõi Pod Terminating, LB draining, TERM và thời gian exit.
-5. Xác minh requests mới vào healthy replicas, in-flight requests đúng contract.
-6. Cố ý đưa vào bản v002 lỗi readiness hoặc schema mock, xác minh pipeline chặn rollout.
-7. Nếu dữ liệu vẫn backward-compatible, dùng `rollout undo` trên Deployment lab theo revision đã xác minh.
-8. Chạy smoke v001, xác nhận gateway không còn route unexpected v002.
-9. Nếu rollback không an toàn do schema test, ghi phương án fix-forward **thay vì ép rollback**.
-10. Tạo báo cáo time-to-recover, startup/shutdown budgets và quality gates.
+1. Deploy v001; record digest, baseline HTTP status/latency, and Ready replicas.
+2. Roll out v002 via `RollingUpdate`, watching `startupProbe`, `readiness`, and `EndpointSlice`.
+3. Send bounded traffic alongside `/api/delay?ms=2500`.
+4. Trigger scale-down or rollout change **in the lab**, tracking Pod `Terminating`, LB draining, `TERM`, and exit timing.
+5. Verify new traffic hits healthy replicas and in-flight requests obey contract.
+6. Inject a readiness or mock schema defect in v002 to confirm pipeline rollout blocking.
+7. While data remains backward-compatible, run `rollout undo` on the lab Deployment to the verified revision.
+8. Run v001 smoke and confirm ingress stops routing to v002.
+9. When rollback is unsafe due to schema test breaks, document a fix-forward plan **instead of forcing rollback**.
+10. Summarize time-to-recover, startup/shutdown budgets, and quality gates.
 
-**PASS:** chứng minh được cả **rollback application** lẫn **điều kiện tương thích external data**, phân biệt rollback success của Kubernetes và success của người dùng.
+**PASS:** Demonstrates both **application rollback** and **external data compatibility**, distinguishing Kubernetes rollout success from end-user success.
 
-### 31.4. Rubric đánh giá bài thực hành
+### 31.4. Lab Evaluation Rubric
 
-| Tiêu chí | Đạt | Chưa đạt |
+| Criterion | Meets Standard | Below Standard |
 |---|---|---|
-| Release identity | Dùng immutable artifact hash + version endpoint | Chỉ xem tên file |
-| Deploy correctness | Context health/version + business smoke | Chỉ chờ Manager `OK` |
-| Lifecycle | Phân biệt stop/reload/redeploy/undeploy | Dùng lẫn hoặc chạy lệnh hủy vô ý |
-| Availability | Đo request/traffic qua LB/drain | Chỉ đo socket đã mở |
-| State | Test sessions, DB schema, idempotency | Giả định tự giữ dữ liệu |
-| Rollback | Có artifact v001, compatibility check, verified outcome | `undo` trả 0 là kết thúc |
-| Security | Manager private, no secret logs, least privilege | Public admin/cookie dump |
-| Evidence | Có timestamps/metrics/logs và quyết định PASS/FAIL | Chỉ nhận xét chủ quan |
+| Release identity | Uses immutable artifact hashes + version endpoint | Trusts filenames alone |
+| Deploy correctness | Verifies Context health/version + business smoke | Stops at Manager `OK` |
+| Lifecycle | Distinguishes `stop`/`reload`/`redeploy`/`undeploy` | Confuses commands or runs destructive ops blindly |
+| Availability | Measures requests/traffic across LB and draining | Checks open socket only |
+| State | Tests sessions, DB schemas, idempotency | Assumes state survives automatically |
+| Rollback | Archives v001, checks compatibility, verifies outcome | Treats `undo` exit 0 as complete |
+| Security | Private Manager, no secret logs, least privilege | Public admin endpoints or cookie dumps |
+| Evidence | Captures timestamps, metrics, logs, and PASS/FAIL | Subjective impressions only |
 
-## 32. Checklist trước, trong và sau release
+## 32. Before, During, and After Release Checklists
 
-### 32.1. Trước khi deploy
+### 32.1. Before Deployment
 
-- [ ] Phạm vi được phê duyệt: hostname/cluster/namespace/Context, owner và maintenance window.
-- [ ] Có rollback plan đã đánh giá **DB/data/schema/session compatibility**.
-- [ ] WAR/image là artifact bất biến, SHA-256/digest được lưu; không rebuild lại release cũ khi cần rollback.
-- [ ] Java/Tomcat/Servlet namespace và dependency compatibility được kiểm tra.
-- [ ] Build, unit, integration, security, contract tests và vulnerability scan theo policy PASS.
-- [ ] Context path, Host, Connector port, TLS/forwarded scheme và LB routes đã xác nhận.
-- [ ] Nguồn deploy có quyền rõ: `appBase` autoDeploy, Manager, Context descriptor hay orchestrator — chỉ có **một source of truth**.
-- [ ] Nếu autoDeploy, không copy file WAR chưa hoàn chỉnh vào thư mục scanner đang theo dõi.
-- [ ] Nếu dùng Manager, role `manager-script`/TLS/private ACL/credential handling được kiểm tra.
-- [ ] JDBC/JNDI resources, DB migrations, feature flags và secret rotation tương thích hai versions.
-- [ ] Có đủ N-1 capacity, readiness/startup budget, shutdown grace và LB drain policy.
-- [ ] Tên WAR/parallel versions dùng đúng naming convention và thứ tự từ điển.
-- [ ] Biết rõ `undeploy` sẽ có khả năng xóa những artifact nào.
-- [ ] Có baseline metrics/proxy logs/Tomcat logs/DB state và timeline test.
+- [ ] Approved scope: hostname, cluster, namespace, Context, owner, and maintenance window.
+- [ ] Rollback plan evaluates **DB, data, schema, and session compatibility**.
+- [ ] Immutable WAR/image with archived SHA-256/digest; never rebuild old releases during rollback.
+- [ ] Java, Tomcat, Servlet namespace, and dependency compatibility verified.
+- [ ] Build, unit, integration, security, contract, and vulnerability scans PASS.
+- [ ] Context path, Host, Connector ports, TLS/forwarded scheme, and LB routes confirmed.
+- [ ] Single explicit deploy owner (`appBase` `autoDeploy`, Manager, descriptor, or orchestrator)—**one source of truth**.
+- [ ] If using `autoDeploy`, incomplete WARs are never copied directly into scanned folders.
+- [ ] If using Manager, `manager-script`/TLS/private ACLs/secret handling verified.
+- [ ] JDBC/JNDI resources, DB migrations, feature flags, and secret rotations compatible across both versions.
+- [ ] Sufficient `N - 1` capacity, startup/readiness budgets, shutdown grace, and LB drain policies ready.
+- [ ] Parallel WAR names follow zero-padded lexicographical ordering.
+- [ ] Exact files affected by `undeploy` are understood.
+- [ ] Baseline metrics, proxy logs, Tomcat logs, DB state, and test timelines captured.
 
-### 32.2. Trong khi deploy/redeploy
+### 32.2. During Deploy / Redeploy
 
-- [ ] Quản trị phát hành sử dụng **đúng môi trường/Context** đã định, không đụng WAR khác.
-- [ ] Lệnh Manager được kiểm tra body `OK`/`FAIL` và không dựa duy nhất exit code `curl`.
-- [ ] Context state và version endpoint khớp artifact digest.
-- [ ] Readiness + critical smoke đạt trước khi cấp traffic.
-- [ ] Auth, session, cookie, CSRF, JNDI, DB transactions được kiểm tra bằng dữ liệu giả.
-- [ ] Canary tăng traffic theo gate; errors/latency/DB load được so với baseline.
-- [ ] Không để process/Context cũ bị gỡ quá sớm khi còn sessions/in-flight.
-- [ ] Nếu readiness/5xx gate fail, đóng băng promotion, ghi bằng chứng và đánh giá rollback.
-- [ ] Không mở lệnh Manager/DB có quyền cao lên mạng công cộng để phục vụ test.
-- [ ] Không chạy thử nghiệm phá hủy/`SIGKILL`/undeploy ngoài lab hoặc không có authorization.
+- [ ] Release automation targets **the exact intended environment/Context**, leaving sibling WARs untouched.
+- [ ] Manager responses parsed for `OK`/`FAIL`, not just `curl` exit codes.
+- [ ] Context state and version endpoint match artifact digest.
+- [ ] Readiness plus critical smoke pass before admitting traffic.
+- [ ] Auth, sessions, cookies, CSRF, JNDI, and DB transactions verified with synthetic data.
+- [ ] Canary ramps by gate while comparing errors, latency, and DB load against baseline.
+- [ ] Old process/Context never retired prematurely while sessions/in-flight requests remain active.
+- [ ] Failed readiness/5xx gates freeze promotion, archive evidence, and evaluate rollback.
+- [ ] High-privilege Manager/DB endpoints never opened publicly for testing.
+- [ ] Destructive `SIGKILL`/undeploy tests never run outside authorized labs.
 
-### 32.3. Khi shutdown/rollback
+### 32.3. During Shutdown / Rollback
 
-- [ ] Node đã được drain/rút khỏi traffic mới theo LB hoặc EndpointSlice policy phù hợp.
-- [ ] Đã có time budget cho in-flight requests, streaming/WebSocket, preStop và cleanup.
-- [ ] Tomcat/Servlet listeners, executors, JDBC resources và file handles được dọn.
-- [ ] Đã phân biệt stop Context, JVM stop, graceful termination, crash và forced kill.
-- [ ] Session continuity được đo, không giả định sticky đảm bảo giữ session sau redeploy.
-- [ ] Rollback dùng **đúng artifact cũ đã kiểm chứng**, không phụ thuộc file có thể bị undeploy xóa.
-- [ ] Version cũ vẫn đọc/ghi được DB schema và hiểu event/queue/feature flag mới.
-- [ ] Sau rollback, HTTP status, business invariants và SLO hồi phục theo gate.
-- [ ] Không công bố thành công chỉ vì Manager hoặc `kubectl rollout undo` trả exit code 0.
-- [ ] Retire artifact mới/cũ chỉ khi không còn active sessions/requests cần giữ hoặc đã có chính sách chuyển trạng thái.
-- [ ] Có retrospective với root cause, scope, timeline và hành động ngăn tái phát.
+- [ ] Node drained and removed from active LB or `EndpointSlice` traffic cleanly.
+- [ ] Explicit time budgets set for in-flight requests, streaming/WebSockets, `preStop`, and cleanup.
+- [ ] Tomcat/Servlet listeners, executors, JDBC pools, and file handles confirmed closed.
+- [ ] Context stop, JVM stop, graceful termination, crash, and forced kill clearly distinguished.
+- [ ] Session continuity measured rather than assuming sticky routing preserves heap sessions across redeploys.
+- [ ] Rollback deploys **the exact archived good artifact**, independent of files `undeploy` may erase.
+- [ ] Old version confirmed able to read/write the current DB schema and understand new events/flags.
+- [ ] Post-rollback HTTP status, business invariants, and SLOs recover per gates.
+- [ ] Success never declared solely because Manager or `kubectl rollout undo` exited 0.
+- [ ] Old/new artifacts retired only after active sessions/requests drain or migrate per policy.
+- [ ] Retrospective captures root cause, scope, timeline, and preventive tests.
 
-## 33. Những ngộ nhận cần tránh
+## 33. Misconceptions to Avoid
 
-- **“WAR file nằm trong `webapps` tức là ứng dụng đã chạy.”** Sai: Context có thể fail deploy/start.
-- **“Manager trả HTTP 200 tức là deploy thành công.”** Sai: body có thể bắt đầu bằng `FAIL`.
-- **“Reload luôn lấy WAR mới.”** Sai: Tomcat 11 Manager reload classes/resources từ packed WAR trực tiếp có giới hạn.
-- **“Reload và redeploy có cùng ngữ nghĩa session.”** Sai: lifecycle/Manager/persistence khác nhau, phải test.
-- **“stop = undeploy.”** Sai: undeploy có thể xóa WAR/Context artifacts trong `appBase`.
-- **“Restart một Context tương đương restart JVM.”** Sai: một JVM có thể chạy nhiều Contexts.
-- **“Sticky session bảo đảm user không bị logout khi thay WAR.”** Sai: session ở RAM có thể biến mất.
-- **“StandardManager luôn lưu session qua mọi lần restart.”** Sai: cấu hình `pathname` và serialization/stop mode quyết định.
-- **“Tomcat parallel deployment tự canary theo 5% traffic.”** Sai: cơ chế mặc định chọn latest version hoặc session-bound version, không tự chia theo tỷ lệ tùy chọn.
-- **“Có hai WAR version thì luôn zero downtime.”** Sai: còn LB capacity, DB compatibility, long-lived requests và state.
-- **“Rollback code cũ sẽ hoàn nguyên database.”** Sai: dữ liệu/schema/event state đã ghi phải có kế hoạch riêng.
-- **“`kubectl rollout undo` thành công tức là user đã phục hồi.”** Sai: chỉ khôi phục revision template, phải test business/SLO.
-- **“Readiness xanh là đủ để đóng release.”** Sai: còn auth, DB writes, performance, sessions và proxy traffic.
-- **“Liveness fail do DB nên restart mọi Tomcat.”** Nguy hiểm: có thể tạo restart storm.
-- **“Chỉ cần nhìn throughput khi không có traffic trong rollout.”** Sai: cần canary đủ mẫu và so baseline.
-- **“Không cần giữ WAR v001 bên ngoài appBase.”** Sai: Manager undeploy có thể xóa bản rollback đang dựa vào.
-- **“Tăng heap sẽ sửa mọi classloader leak.”** Sai: phải dọn references/threads/resources của webapp cũ.
-- **“Đặt shutdown port = -1 không ảnh hưởng shutdown.sh.”** Sai với Tomcat dùng standard shell scripts theo cơ chế shutdown port.
-- **“SIGKILL cũng chạy Servlet.destroy().”** Sai: force kill không bảo đảm cleanup.
-- **“Rollback và DR là một.”** Sai: DR xử lý mất site/data với RTO/RPO riêng.
+- **"WAR in `webapps` means the app is running."** False: the Context can fail deploy or startup.
+- **"Manager returned HTTP 200 so deploy succeeded."** False: the body can start with `FAIL`.
+- **"Reload always loads the new WAR."** False: Tomcat 11 Manager reload has limits on packed WARs.
+- **"Reload and redeploy have identical session semantics."** False: lifecycle, Manager, and persistence differ; test them.
+- **"`stop` = `undeploy`."** False: `undeploy` can delete WAR and Context files inside `appBase`.
+- **"Restarting a Context restarts the JVM."** False: one JVM can host many Contexts.
+- **"Sticky sessions stop users from getting logged out on WAR swaps."** False: local heap sessions can still vanish.
+- **"`StandardManager` always persists sessions across restarts."** False: depends on `pathname`, serialization, and shutdown mode.
+- **"Tomcat parallel deployment automatically canaries 5% of traffic."** False: it routes by latest version or existing session, not arbitrary traffic weights.
+- **"Having two WAR versions guarantees zero downtime."** False: LB capacity, DB compatibility, long requests, and state still matter.
+- **"Rolling back code reverts the database."** False: schema/data/event changes need separate planning.
+- **"`kubectl rollout undo` succeeded so users recovered."** False: it restores the template revision; verify business flows and SLOs.
+- **"Green readiness closes the release."** False: verify auth, DB writes, latency, sessions, and proxy routing.
+- **"Liveness failing on DB outages should restart all Tomcats."** Dangerous: triggers cascading restart storms.
+- **"Check throughput during zero traffic at rollout."** False: verify on sufficient canary traffic against baseline.
+- **"No need to store v001 WAR outside `appBase`."** False: Manager `undeploy` can erase your rollback artifact.
+- **"Increasing heap fixes every classloader leak."** False: fix lingering references, threads, and resources in the webapp.
+- **"Setting shutdown `port=-1` has no effect on `shutdown.sh`."** False for standard shell scripts relying on the shutdown socket.
+- **"`SIGKILL` still runs `Servlet.destroy()`."** False: forced kills skip cleanup hooks.
+- **"Rollback and DR are identical."** False: DR addresses site/data loss with distinct RTO/RPO.
 
-## 34. Tổng kết
+## 34. Summary
 
-- **Deploy** xác lập web application Context, **reload** tải lại resources/classes trong những mode được hỗ trợ, **redeploy** thay webapp installation, **stop** tạm dừng Context, còn **undeploy** có thể gỡ và xóa WAR trong appBase.
-- Một release thành công không kết thúc tại `OK` từ Manager hoặc khi WAR xuất hiện trong `webapps`. Phải xác minh release identity, health, auth/data flow, availability, sessions và metrics.
-- Trong Tomcat 11, `Host.autoDeploy`, `deployOnStartup`, `unpackWARs`, Context descriptor và Manager API là các cơ chế có ảnh hưởng khác nhau; chọn **một nguồn sở hữu phát hành** rõ ràng.
-- Parallel deployment với `orders##001.war` và `orders##002.war` cho phép cùng một context path có hai versions; client không có session thường vào latest, client có session phù hợp được giữ ở version cũ. Đây **không** phải load balancer canary theo tỷ lệ lưu lượng.
-- Reload/redeploy có thể mất session, lộ lỗi serialization hoặc giữ lại classloader qua threads/pools. Dùng kiểm thử nhiều vòng và quan sát cleanup.
-- Graceful shutdown đòi hỏi drain, EndpointSlice/LB propagation, in-flight request budget, TERM handling và dọn resources; không suy rằng một lệnh stop bảo đảm zero downtime.
-- Rollback là **đổi release + xác minh phục hồi**. Nó không hoàn nguyên database, messages, session hoặc secrets mà bản mới đã thay đổi.
-- Kiểm thử tương thích v001/v002 với schema mới theo expand–contract, bảo vệ artifact cũ, feature flags và rollback window là tiền đề để tránh fix gây hỏng thêm.
-- Chính sách phát hành tốt định nghĩa PASS/FAIL/ABORT/ROLLBACK từ trước, dùng lỗi có kiểm soát trong lab, đo SLO theo version và ghi bằng chứng.
-- **Mục tiêu cuối:** một Tomcat deployment có thể nâng phiên bản, dừng và quay lui một cách **có kiểm soát, quan sát được và không phá hủy dữ liệu người dùng**.
+- **Deploy** establishes a web application Context, **reload** refreshes classes/resources in supported modes, **redeploy** replaces a webapp installation, **stop** pauses a Context, and **undeploy** removes it and can delete the WAR in `appBase`.
+- Release success does not end at Manager `OK` or a WAR appearing in `webapps`. Verify release identity, health, auth/data flows, availability, sessions, and metrics.
+- In Tomcat 11, `Host.autoDeploy`, `deployOnStartup`, `unpackWARs`, Context descriptors, and Manager API interact differently; enforce **one clear deployment owner**.
+- Parallel deployment with `orders##001.war` and `orders##002.war` runs multiple versions under one context path: sessionless clients route to latest while valid sessions stay on their version. It is **not** percentage-based LB canarying.
+- Reloads and redeploys risk losing sessions, exposing serialization mismatches, or leaking classloaders via threads and pools. Exercise multiple cycles and verify cleanup.
+- Graceful shutdown demands draining, `EndpointSlice`/LB propagation, in-flight budgets, `TERM` handling, and resource disposal—never assume one stop command gives zero downtime.
+- Rollback is **reverting the release + verifying recovery**. It does not undo database, queue, session, or secret mutations made by the new version.
+- Cross-version v001/v002 testing against expand–contract schemas, archived artifacts, feature flags, and rollback windows prevents remediation from making outages worse.
+- Strong release policies define PASS/FAIL/ABORT/ROLLBACK upfront, practice controlled lab faults, track per-version SLOs, and archive evidence.
+- **End goal:** a Tomcat deployment that can upgrade, stop, and roll back **predictably, observably, and without corrupting user data**.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Web Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/deployer-howto.html)
 - [Apache Tomcat 11 — Manager App How-To (text API)](https://tomcat.apache.org/tomcat-11.0-doc/manager-howto.html)
@@ -1709,6 +1709,6 @@ kubectl -n <namespace> logs <pod-name> -c tomcat --previous
 - [Kubernetes — Deployments and Rollbacks](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/)
 - [Kubernetes — Update a Deployment Without Downtime](https://kubernetes.io/docs/tasks/run-application/update-deployment-rolling/)
 - [Kubernetes — Pod Termination](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/)
-- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/concepts/workloads/pods/probes/)
+- [Kubernetes — Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/)
 
-**Ghi nhớ:** deploy/redeploy/shutdown/quay lui là **bốn nhóm kịch bản phải kiểm thử với trạng thái thật**, không chỉ là bốn lệnh quản trị. Khi release identity, scope của Context/JVM, session, data compatibility và LB/traffic draining đều được đo và hiểu rõ, việc triển khai một WAR mới trở thành một thao tác có thể quyết định, có thể hoàn tác trong giới hạn được chứng minh và có thể giải thích khi sự cố xảy ra.
+**Remember:** deploy, redeploy, shutdown, and rollback are **four stateful scenario groups to test against live state**, never four mere admin commands. When release identity, Context vs. JVM scope, sessions, data compatibility, and LB draining are all measured and understood, shipping a new WAR becomes predictable, provably reversible within tested limits, and explainable under incident pressure.

@@ -1,58 +1,58 @@
-# Các giai đoạn khái niệm: chuẩn bị, biên dịch, kiểm thử và đóng gói
+# Conceptual Stages: Preparation, Compilation, Testing, and Packaging
 
-Một dự án Java không trở thành ứng dụng có thể chạy chỉ bằng cách lưu các file `.java`. Mã nguồn cần được kiểm tra, biên dịch cùng các thư viện cần thiết, kiểm thử, rồi đóng gói thành một artifact có thể chạy hoặc phân phối. Build tool tự động hóa chuỗi công việc đó để mỗi lần build có quy trình rõ ràng và có thể lặp lại trên máy lập trình viên lẫn máy CI.
+A Java project does not become a runnable application merely by saving `.java` files. Source code must be validated, compiled alongside required libraries, tested, and then packaged into an artifact that can be run or distributed. Build tools automate this chain of work so that every build follows a clear, repeatable process on both developer machines and CI runners.
 
-Để dễ hiểu vòng đời build, ta có thể chia quy trình thành bốn giai đoạn khái niệm: **chuẩn bị, biên dịch, kiểm thử và đóng gói**. Đây là cách nhóm các công việc theo mục đích. Một build tool cụ thể có thể chia nhỏ chúng thành nhiều task hoặc phase, thêm các bước khác, hoặc sắp xếp công việc theo quan hệ phụ thuộc. Vì vậy, không nên hiểu bốn giai đoạn này là bốn lệnh bắt buộc hay bốn trạng thái cố định có tên giống nhau trong mọi công cụ.
+To make the build lifecycle easier to understand, we can divide the process into four conceptual stages: **preparation, compilation, testing, and packaging**. This is a way of grouping tasks by purpose. A specific build tool may break them down into many tasks or phases, add other steps, or order work according to dependency relationships. Therefore, these four stages should not be understood as four mandatory commands or four fixed states with identical names across every tool.
 
-## 1. Nhìn tổng thể vòng đời build
+## 1. Overview of the Build Lifecycle
 
-Một quy trình build Java điển hình có thể được hình dung như sau:
+A typical Java build process can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn, tài nguyên, cấu hình"] --> B["1. Chuẩn bị"]
-    B --> C["2. Biên dịch"]
-    C --> D["3. Kiểm thử"]
-    D --> E["4. Đóng gói"]
+    A["Source code, resources, configuration"] --> B["1. Preparation"]
+    B --> C["2. Compilation"]
+    C --> D["3. Testing"]
+    D --> E["4. Packaging"]
     E --> F["Artifact: JAR / WAR"]
-    B -. "Dependency và toolchain" .-> C
-    B -. "Cấu hình test" .-> D
+    B -. "Dependencies and toolchain" .-> C
+    B -. "Test configuration" .-> D
 ```
 
-Mỗi giai đoạn nhận đầu vào, thực hiện một nhóm công việc và tạo ra đầu ra phục vụ giai đoạn sau:
+Each stage receives inputs, performs a group of tasks, and produces outputs for the next stage:
 
-| Giai đoạn | Câu hỏi chính | Đầu ra tiêu biểu |
+| Stage | Key question | Typical outputs |
 |---|---|---|
-| Chuẩn bị | Build cần những gì và phải kiểm tra điều kiện nào? | Cấu hình đã được xác định, dependency và toolchain sẵn sàng, danh sách công việc cần chạy |
-| Biên dịch | Mã nguồn có hợp lệ và có thể chuyển thành bytecode không? | Các file `.class` và tài nguyên đã xử lý |
-| Kiểm thử | Chương trình có đáp ứng hành vi mong đợi không? | Kết quả test, báo cáo và thông tin lỗi |
-| Đóng gói | Cần phân phối những lớp, tài nguyên và metadata nào? | JAR, WAR hoặc artifact khác |
+| Preparation | What does the build need and which conditions must be checked? | Resolved configuration, ready dependencies and toolchain, list of work to run |
+| Compilation | Is the source code valid and convertible to bytecode? | `.class` files and processed resources |
+| Testing | Does the program meet expected behavior? | Test results, reports, and failure details |
+| Packaging | Which classes, resources, and metadata need to be distributed? | JAR, WAR, or another artifact |
 
-Trong thực tế, build tool có thể xen kẽ hoặc thực thi một số công việc theo quan hệ phụ thuộc thay vì luôn chạy một chuỗi tuyến tính. Chẳng hạn, xử lý tài nguyên và biên dịch mã nguồn có thể là hai nhánh độc lập trước khi được gom vào đầu ra của source set. Một task kiểm thử cần cả lớp chính lẫn lớp test đã biên dịch. Mô hình bốn giai đoạn giúp hiểu mục tiêu của quy trình, còn task graph hoặc lifecycle phase của công cụ quyết định cách thực thi cụ thể.
+In practice, build tools may interleave or execute certain tasks based on dependency relationships rather than always running a strict linear sequence. For instance, processing resources and compiling source code can be two independent branches before being combined into a source set's output. A test task requires both compiled main classes and compiled test classes. The four-stage model helps clarify the goal of the workflow, while the tool's task graph or lifecycle phases dictate the concrete execution.
 
-## 2. Giai đoạn 1: chuẩn bị
+## 2. Stage 1: Preparation
 
-Giai đoạn chuẩn bị xác định điều kiện cần thiết để build có thể diễn ra. Nếu môi trường hoặc dependency chưa sẵn sàng, các bước biên dịch và kiểm thử phía sau có thể thất bại dù mã nguồn không có lỗi.
+The preparation stage establishes the conditions necessary for the build to take place. If the environment or dependencies are not ready, downstream compilation and testing steps can fail even when the source code itself has no bugs.
 
-### 2.1. Xác định dự án và cấu hình build
+### 2.1. Identifying the Project and Build Configuration
 
-Build tool cần biết project nào tham gia build, plugin nào được áp dụng, mã nguồn nằm ở đâu và các task nào được yêu cầu. Với một build nhiều module, công cụ còn phải xác định cấu trúc project và quan hệ giữa các module.
+The build tool needs to know which projects participate in the build, which plugins are applied, where source code resides, and which tasks are requested. In a multi-module build, the tool must also determine the project structure and inter-module relationships.
 
-Trong Gradle, một lần chạy build được xử lý qua ba lifecycle phase thực tế:
+In Gradle, a build run is processed through three actual lifecycle phases:
 
-1. **Initialization:** xác định build và các project tham gia.
-2. **Configuration:** đọc build script, áp dụng plugin, cấu hình project và xây dựng thông tin task graph cần thiết.
-3. **Execution:** thực thi các task đã được chọn.
+1. **Initialization:** identifies the build and participating projects.
+2. **Configuration:** reads build scripts, applies plugins, configures projects, and constructs the necessary task graph information.
+3. **Execution:** executes the selected tasks.
 
-Ba phase này là lifecycle của chính Gradle. Chúng không đồng nghĩa với bốn giai đoạn khái niệm của quy trình sản phẩm. Ví dụ, biên dịch, kiểm thử và đóng gói thường là các task được thực thi trong Gradle execution phase; việc chuẩn bị cấu hình diễn ra qua initialization và configuration, còn các task chuẩn bị khác cũng có thể chạy trong execution.
+These three phases are Gradle's own lifecycle. They are not synonymous with the four conceptual stages of the product workflow. For example, compilation, testing, and packaging are typically tasks executed during Gradle's execution phase; configuration preparation occurs through initialization and configuration, while other preparation tasks may also run during execution.
 
-### 2.2. Kiểm tra phiên bản JDK và build tool
+### 2.2. Checking the JDK and Build Tool Versions
 
-Mã nguồn Java cần một JDK tương thích với cấu hình của dự án. Build cũng cần một phiên bản Gradle hoặc Maven phù hợp với plugin và cấu hình đang dùng.
+Java source code requires a JDK compatible with the project's configuration. The build also needs a Gradle or Maven version compatible with the plugins and settings in use.
 
-Gradle Wrapper (`gradlew` hoặc `gradlew.bat`) và Maven Wrapper (`mvnw` hoặc `mvnw.cmd`) giúp dự án chỉ định phiên bản build tool. Người dùng và CI chạy Wrapper của repository thay vì phụ thuộc vào một bản cài đặt toàn cục có thể khác nhau.
+The Gradle Wrapper (`gradlew` or `gradlew.bat`) and Maven Wrapper (`mvnw` or `mvnw.cmd`) allow a project to pin the build tool version. Users and CI run the repository's Wrapper rather than relying on a global installation that might differ.
 
-Với Gradle, Java toolchain có thể chọn phiên bản Java cần dùng cho các task Java:
+With Gradle, a Java toolchain can select the Java version required for Java tasks:
 
 ```groovy
 plugins {
@@ -66,13 +66,13 @@ java {
 }
 ```
 
-Cấu hình này yêu cầu toolchain Java 21 cho các task được hỗ trợ. Nó giúp kiểm soát phiên bản compiler/runtime được chọn, nhưng không tự động làm cho mọi công cụ bên ngoài build trở nên đồng nhất. Nếu dự án còn gọi Node.js, Docker CLI hoặc một công cụ riêng, các phiên bản đó cũng cần được quản lý theo cách phù hợp.
+This configuration requests a Java 21 toolchain for supported tasks. It helps control which compiler/runtime version is selected, though it does not automatically make all external tools outside the build uniform. If the project also invokes Node.js, the Docker CLI, or a custom tool, those versions must also be managed appropriately.
 
-### 2.3. Phân giải dependency
+### 2.3. Resolving Dependencies
 
-Mã nguồn ứng dụng có thể sử dụng thư viện ngoài như logging, JSON, database driver hoặc framework. Mã nguồn kiểm thử cũng có thể cần JUnit và thư viện hỗ trợ test.
+Application source code may use external libraries such as logging, JSON parsers, database drivers, or frameworks. Test source code may also require JUnit and test support libraries.
 
-Trong giai đoạn chuẩn bị, build tool sử dụng các dependency đã khai báo để phân giải artifact từ repository. Với Gradle, ví dụ:
+During the preparation stage, the build tool uses declared dependencies to resolve artifacts from repositories. With Gradle, for example:
 
 ```groovy
 repositories {
@@ -85,39 +85,39 @@ dependencies {
 }
 ```
 
-Repository cho biết nơi tìm artifact. Configuration như `implementation` và `testImplementation` xác định phạm vi sử dụng. Dependency graph có thể bao gồm các dependency bắc cầu mà thư viện trực tiếp yêu cầu.
+Repositories specify where to find artifacts. Configurations such as `implementation` and `testImplementation` define usage scope. The dependency graph may include transitive dependencies required by direct libraries.
 
-Không phải mọi dependency đều nhất thiết được tải ngay khi build bắt đầu. Gradle có thể phân giải chúng khi một task cần configuration tương ứng. Đây là một chi tiết quan trọng: “chuẩn bị” mô tả mục đích cần đạt, còn thời điểm thực tế có thể được trì hoãn để tránh làm công việc không cần thiết.
+Not every dependency is necessarily downloaded right when the build starts. Gradle may resolve them when a task needs the corresponding configuration. This is an important detail: "preparation" describes the objective to achieve, whereas the actual timing can be deferred to avoid unnecessary work.
 
-### 2.4. Kiểm tra điều kiện và đầu vào
+### 2.4. Checking Conditions and Inputs
 
-Một build có thể cần kiểm tra file cấu hình, biến môi trường, thông tin xác thực, schema hoặc các tài nguyên nguồn. Ví dụ, task tạo mã từ OpenAPI cần file YAML đầu vào; task đóng gói frontend có thể cần Node.js; task kiểm thử tích hợp có thể cần một database hoặc dịch vụ phụ trợ.
+A build may need to verify configuration files, environment variables, credentials, schemas, or source resources. For example, a task generating code from OpenAPI needs an input YAML file; a frontend bundling task may need Node.js; an integration test task may need a database or auxiliary service.
 
-Các điều kiện này cần được thể hiện rõ trong cấu hình và task. Nếu task đọc dữ liệu từ môi trường máy nhưng không khai báo thành input, Gradle có thể không nhận ra dữ liệu đã thay đổi. Khi đó, task có thể bị đánh dấu `UP-TO-DATE` hoặc dùng lại cache entry cũ dù kết quả đáng lẽ phải khác.
+These conditions should be modeled explicitly in configurations and tasks. If a task reads data from the machine environment without declaring it as an input, Gradle may not realize that the data changed. In that case, the task might be marked `UP-TO-DATE` or reuse an old cache entry even though the result should have changed.
 
-Vì vậy, chuẩn bị không chỉ là “mở IDE và nhấn nút build”. Đây là lúc xác định những đầu vào và công cụ mà các bước phía sau thực sự cần.
+Therefore, preparation is not merely "opening the IDE and clicking the build button." It is where the inputs and tools genuinely needed by subsequent steps are established.
 
-### 2.5. Đầu ra của giai đoạn chuẩn bị
+### 2.5. Outputs of the Preparation Stage
 
-Sau khi các điều kiện cần thiết đã được xác định, build tool có đủ thông tin để thực thi công việc:
+Once the necessary conditions are established, the build tool has sufficient information to execute work:
 
-- Cấu trúc project và plugin được xác định.
-- Các dependency phù hợp có thể được phân giải.
-- Toolchain và các tùy chọn build được cấu hình.
-- Các task cần thực hiện cùng quan hệ phụ thuộc của chúng được xác định.
-- Những điều kiện bắt buộc hoặc đầu vào bên ngoài được kiểm tra theo thiết kế của dự án.
+- Project structure and plugins are identified.
+- Appropriate dependencies can be resolved.
+- Toolchain and build options are configured.
+- Tasks to execute and their dependency relationships are determined.
+- Mandatory conditions or external inputs are checked according to project design.
 
-Nếu bước chuẩn bị thất bại vì không tải được dependency, thiếu JDK hoặc cấu hình sai, lỗi thường xuất hiện trước khi compiler xử lý mã nguồn ứng dụng.
+If preparation fails because dependencies cannot be downloaded, a JDK is missing, or configuration is invalid, the error usually surfaces before the compiler processes application source code.
 
-## 3. Giai đoạn 2: biên dịch
+## 3. Stage 2: Compilation
 
-Biên dịch chuyển mã nguồn thành bytecode mà JVM có thể nạp và thực thi. Với dự án Java thông thường, build tool tổ chức việc biên dịch mã nguồn chính, xử lý tài nguyên và biên dịch mã nguồn kiểm thử thành những công việc riêng.
+Compilation translates source code into bytecode that the JVM can load and execute. For a typical Java project, the build tool organizes compiling main source code, processing resources, and compiling test source code into separate tasks.
 
-### 3.1. Biên dịch mã nguồn chính
+### 3.1. Compiling Main Source Code
 
-Compiler đọc các file `.java`, kiểm tra cú pháp và kiểu dữ liệu, phân giải các tên lớp cần thiết trên compile classpath, sau đó tạo file `.class`.
+The compiler reads `.java` files, checks syntax and types, resolves required class names on the compile classpath, and then produces `.class` files.
 
-Ví dụ:
+For example:
 
 ```java
 package com.example;
@@ -129,17 +129,17 @@ public class GreetingService {
 }
 ```
 
-Khi biên dịch thành công, compiler tạo bytecode tương ứng với `GreetingService`. Nếu chương trình tham chiếu một lớp từ dependency, lớp đó phải có mặt trong compile classpath và tương thích với phiên bản API mà mã nguồn sử dụng.
+When compilation succeeds, the compiler generates bytecode corresponding to `GreetingService`. If the program references a class from a dependency, that class must be present on the compile classpath and compatible with the API version used by the source code.
 
-Trong Gradle Java plugin, task tiêu biểu là `compileJava`. Với Maven Compiler Plugin, công việc biên dịch mã nguồn chính được gắn với phase `compile` của default lifecycle.
+In the Gradle Java plugin, the representative task is `compileJava`. With the Maven Compiler Plugin, main source compilation is bound to the `compile` phase of the default lifecycle.
 
-### 3.2. Xử lý tài nguyên
+### 3.2. Processing Resources
 
-Một ứng dụng Java không chỉ gồm bytecode. Nó còn có thể cần file cấu hình, template, ảnh, file tĩnh hoặc metadata. Những tài nguyên này thường nằm trong `src/main/resources` theo quy ước mặc định.
+A Java application does not consist solely of bytecode. It may also need configuration files, templates, images, static files, or metadata. These resources typically reside under `src/main/resources` by default convention.
 
-Gradle Java plugin cung cấp task `processResources` để sao chép và xử lý tài nguyên chính vào thư mục đầu ra của source set, thường là `build/resources/main`. Các file này sẽ được đưa vào classpath khi chạy và thường được đóng gói cùng lớp Java.
+The Gradle Java plugin provides the `processResources` task to copy and process main resources into the source set's output directory, usually `build/resources/main`. These files are placed on the classpath at runtime and are typically packaged alongside Java classes.
 
-Ví dụ cấu trúc dự án:
+Example project layout:
 
 ```text
 src/
@@ -155,15 +155,15 @@ src/
         └── test-data.json
 ```
 
-`src/main/java` chứa mã nguồn chính; `src/main/resources` chứa tài nguyên chính. Phần `src/test` dành cho mã và tài nguyên kiểm thử. Cấu trúc này là quy ước phổ biến của Java plugin và Maven, nhưng dự án có thể cấu hình source set hoặc source directory khác.
+`src/main/java` holds main source code; `src/main/resources` holds main resources. The `src/test` section is for test code and resources. This layout is a common convention in the Java plugin and Maven, though a project can configure different source sets or source directories.
 
-### 3.3. Biên dịch mã nguồn kiểm thử
+### 3.3. Compiling Test Source Code
 
-Mã nguồn test thường tham chiếu các lớp chính và thư viện kiểm thử. Vì vậy, nó cần một compile classpath phù hợp gồm đầu ra của mã nguồn chính cùng các dependency dành cho test.
+Test source code typically references main classes and testing libraries. Therefore, it requires an appropriate compile classpath consisting of main source outputs together with test-scoped dependencies.
 
-Trong Gradle Java plugin, `compileTestJava` biên dịch mã nguồn kiểm thử; `processTestResources` xử lý tài nguyên kiểm thử. Các đầu ra được gom trong source set test để task `test` sử dụng.
+In the Gradle Java plugin, `compileTestJava` compiles test source code; `processTestResources` processes test resources. Outputs are gathered in the test source set for use by the `test` task.
 
-Ví dụ, test cho lớp `GreetingService`:
+For example, a test for `GreetingService`:
 
 ```java
 package com.example;
@@ -182,97 +182,97 @@ class GreetingServiceTest {
 }
 ```
 
-Đoạn test này chỉ biên dịch được khi JUnit có trong compile classpath của test. Đây là lý do dependency kiểm thử cần được khai báo đúng configuration, ví dụ `testImplementation` trong Gradle.
+This test only compiles when JUnit is on the test compile classpath. This is why test dependencies need to be declared in the proper configuration, such as `testImplementation` in Gradle.
 
-### 3.4. Biên dịch có tính tăng dần
+### 3.4. Incremental Compilation
 
-Build tool không nhất thiết biên dịch lại toàn bộ project ở mỗi lần chạy. Với task có đầu vào và đầu ra được khai báo chính xác, Gradle có thể kiểm tra trạng thái để bỏ qua công việc không thay đổi (`UP-TO-DATE`) hoặc tái sử dụng đầu ra từ build cache khi task hỗ trợ cơ chế đó.
+Build tools do not necessarily recompile the entire project on every run. For tasks with accurately declared inputs and outputs, Gradle can inspect state to skip unchanged work (`UP-TO-DATE`) or reuse outputs from the build cache when the task supports that mechanism.
 
-Ví dụ, nếu chỉ thay đổi một file Java, Gradle có thể chỉ biên dịch lại phần cần thiết thay vì xử lý lại mọi nguồn. Kết quả phụ thuộc vào task, compiler, cấu hình và quan hệ phụ thuộc; không nên giả định rằng mọi thay đổi đều chỉ tác động đến đúng một file.
+For example, if only one Java file changes, Gradle may recompile only the affected portion rather than reprocessing all sources. The outcome depends on the task, compiler, configuration, and dependency relationships; one should not assume every change affects only a single file.
 
-Khai báo input/output sai có thể làm incremental build không đáng tin cậy. Nếu task đọc một biến môi trường ảnh hưởng đến mã được tạo nhưng không khai báo biến đó, Gradle có thể giữ lại output cũ. Ngược lại, khai báo dư thừa những giá trị không ảnh hưởng đến kết quả sẽ làm task chạy lại không cần thiết.
+Incorrect input/output declarations can make incremental builds unreliable. If a task reads an environment variable that affects generated code without declaring that variable, Gradle may retain stale outputs. Conversely, over-declaring values that do not affect the result causes the task to re-run unnecessarily.
 
-### 3.5. Lỗi thường gặp trong giai đoạn biên dịch
+### 3.5. Common Errors in the Compilation Stage
 
-| Thông báo hoặc hiện tượng | Nguyên nhân có thể có | Nơi cần kiểm tra |
+| Message or symptom | Possible cause | Where to check |
 |---|---|---|
-| `';' expected`, `illegal start of expression` | Sai cú pháp Java | Dòng mã nguồn được compiler chỉ ra |
-| `cannot find symbol` | Tên lớp, biến hoặc method không tồn tại trong phạm vi hiện tại; thiếu dependency hoặc import | Mã nguồn, package, import và compile classpath |
-| `package ... does not exist` | Dependency chứa package chưa có trong compile classpath | Dependency declaration, repository và configuration |
-| `Unsupported class file major version` hoặc lỗi phiên bản bytecode | JDK/compiler hoặc công cụ phân tích không tương thích | Java toolchain, JDK đang dùng và plugin liên quan |
-| File cấu hình không có trong classpath | Tài nguyên nằm sai thư mục hoặc chưa được xử lý | Source set và `processResources` |
+| `';' expected`, `illegal start of expression` | Invalid Java syntax | The source line indicated by the compiler |
+| `cannot find symbol` | Class, variable, or method name does not exist in current scope; missing dependency or import | Source code, package, imports, and compile classpath |
+| `package ... does not exist` | Dependency containing the package is not on the compile classpath | Dependency declarations, repositories, and configurations |
+| `Unsupported class file major version` or bytecode version error | Incompatible JDK/compiler or analysis tool | Java toolchain, active JDK, and related plugins |
+| Configuration file missing from classpath | Resource is in the wrong directory or has not been processed | Source sets and `processResources` |
 
-Không phải mọi lỗi biên dịch đều là lỗi dependency. Hãy đọc thông báo compiler, xác định task thất bại và kiểm tra classpath trước khi thêm thư viện một cách tùy tiện.
+Not every compilation error is a dependency error. Read the compiler message, identify the failing task, and inspect the classpath before adding libraries arbitrarily.
 
-## 4. Giai đoạn 3: kiểm thử
+## 4. Stage 3: Testing
 
-Biên dịch thành công chỉ chứng minh mã nguồn có thể được chuyển thành bytecode với các kiểu và API mà compiler nhìn thấy. Nó không chứng minh chương trình hoạt động đúng. Kiểm thử chạy mã để so sánh hành vi thực tế với kết quả mong đợi.
+Successful compilation only proves that source code can be translated into bytecode against the types and APIs visible to the compiler. It does not prove that the program behaves correctly. Testing executes code to compare actual behavior against expected outcomes.
 
-### 4.1. Kiểm thử đơn vị
+### 4.1. Unit Testing
 
-Unit test kiểm tra một đơn vị nhỏ như method hoặc class. Test thường cô lập các phụ thuộc để tập trung xác minh logic.
+Unit tests verify a small unit such as a method or class. Tests typically isolate dependencies to focus on verifying logic.
 
-Ví dụ với `GreetingService`, test xác nhận đầu vào `Lan` tạo kết quả `Hello, Lan`. Khi logic thay đổi ngoài dự kiến, test có thể phát hiện lỗi trước khi artifact được đóng gói hoặc triển khai.
+For example, with `GreetingService`, a test confirms that input `Lan` yields `Hello, Lan`. When logic changes unexpectedly, tests can catch defects before an artifact is packaged or deployed.
 
-Unit test thường nhanh và dễ chạy thường xuyên. Một project có thể có nhiều test cho các trường hợp thông thường, biên, giá trị rỗng hoặc dữ liệu không hợp lệ.
+Unit tests are usually fast and easy to run frequently. A project may have many tests covering normal cases, boundaries, null values, or invalid data.
 
-### 4.2. Kiểm thử tích hợp
+### 4.2. Integration Testing
 
-Integration test xác minh nhiều thành phần phối hợp với nhau, chẳng hạn service với database, controller với HTTP layer hoặc ứng dụng với message broker. Những test này thường cần thêm cấu hình và dịch vụ hỗ trợ.
+Integration tests verify multiple components working together, such as a service with a database, a controller with the HTTP layer, or an application with a message broker. These tests typically require additional configuration and supporting services.
 
-Không phải mọi project đều có cùng cách tổ chức integration test. Một số dự án dùng source set hoặc task riêng; dự án khác dùng plugin và quy ước riêng. Cần đọc cấu hình của project để biết task nào chạy unit test và task nào chạy integration test.
+Not every project organizes integration tests in the same way. Some projects use a separate source set or task; others use dedicated plugins and conventions. Reading the project configuration is necessary to know which task runs unit tests and which runs integration tests.
 
-### 4.3. Test runtime classpath
+### 4.3. Test Runtime Classpath
 
-Test cần nhiều hơn compile classpath. Khi chạy, test framework, engine, thư viện phụ trợ và các dependency runtime phải có mặt trong test runtime classpath.
+Tests need more than the compile classpath. At runtime, the test framework, engine, supporting libraries, and runtime dependencies must be present on the test runtime classpath.
 
-Với Gradle, `testImplementation` thường cung cấp thư viện cho compile và runtime của test; `testRuntimeOnly` dành cho thư viện chỉ cần lúc chạy test. Ví dụ, một test engine có thể chỉ cần lúc thực thi. Khai báo sai phạm vi có thể khiến test biên dịch được nhưng không tìm thấy engine khi chạy.
+With Gradle, `testImplementation` typically provides libraries for both compiling and running tests; `testRuntimeOnly` is for libraries needed only when running tests. For example, a test engine might only be needed at execution time. Declaring the wrong scope can allow tests to compile yet fail to find the engine at runtime.
 
-### 4.4. Chạy kiểm thử và đọc kết quả
+### 4.4. Running Tests and Reading Results
 
-Với Gradle Java plugin:
+With the Gradle Java plugin:
 
 ```bash
-# Chạy task test và các task tiền đề cần thiết
+# Run the test task and required prerequisite tasks
 ./gradlew test
 
-# Chạy test với log chi tiết hơn
+# Run tests with more detailed logging
 ./gradlew test --info
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
-# Chạy đến phase test của default lifecycle
+# Run up to the test phase of the default lifecycle
 ./mvnw test
 ```
 
-Kết quả kiểm thử thường gồm số test được chạy, số test thành công, số test thất bại hoặc bị bỏ qua, cùng báo cáo chi tiết. Gradle Java plugin thường ghi báo cáo HTML trong `build/reports/tests/test/`; Maven Surefire thường ghi báo cáo trong `target/surefire-reports/`. Đường dẫn có thể thay đổi nếu dự án cấu hình lại plugin.
+Test results typically include the number of tests run, passed, failed, or skipped, along with detailed reports. The Gradle Java plugin typically writes HTML reports under `build/reports/tests/test/`; Maven Surefire typically writes reports under `target/surefire-reports/`. Paths may differ if the project reconfigures the plugins.
 
-Một test thất bại không nhất thiết có nghĩa compiler sai. Cần phân biệt:
+A failing test does not necessarily mean the compiler was wrong. Distinguish among:
 
-- **Test failure:** chương trình chạy được nhưng kết quả không khớp assertion hoặc điều kiện mong đợi.
-- **Test error:** test không thể hoàn tất do exception hoặc lỗi môi trường.
-- **Test skipped:** test bị bỏ qua theo cấu hình hoặc điều kiện chạy.
-- **No tests found:** build không tìm thấy test phù hợp với quy tắc discovery hoặc filter hiện tại.
+- **Test failure:** the program ran, but the result did not match an assertion or expected condition.
+- **Test error:** the test could not complete due to an exception or environment error.
+- **Test skipped:** the test was skipped due to configuration or execution conditions.
+- **No tests found:** the build found no tests matching current discovery rules or filters.
 
-### 4.5. Kiểm thử là cổng chất lượng trước khi đóng gói
+### 4.5. Testing as a Quality Gate Before Packaging
 
-Trong một pipeline thông thường, bước đóng gói phát hành nên phụ thuộc vào kết quả kiểm thử. Nếu test bắt buộc thất bại, build nên dừng trước khi tạo artifact được coi là hợp lệ để phát hành.
+In a typical pipeline, release packaging should depend on test results. If mandatory tests fail, the build should stop before producing an artifact considered valid for release.
 
-Điều này không có nghĩa mọi task đóng gói trong mọi công cụ luôn tự động phụ thuộc vào toàn bộ test. Trong Gradle Java plugin, task `build` phụ thuộc vào các task kiểm tra và lắp ráp theo quy ước của plugin; task `jar` có thể được gọi độc lập và không đồng nghĩa với việc toàn bộ test đã chạy. Trong Maven, gọi phase `package` sẽ đi qua các phase trước đó của default lifecycle, bao gồm `test`, theo các plugin goal được gắn vào lifecycle.
+This does not mean every packaging task in every tool always automatically depends on all tests. In the Gradle Java plugin, the `build` task depends on verification and assembly tasks per plugin convention; the `jar` task can be invoked independently and does not imply that all tests ran. In Maven, invoking the `package` phase walks through preceding phases of the default lifecycle, including `test`, according to the plugin goals bound to the lifecycle.
 
-Vì vậy, khi chọn lệnh chạy trong CI, hãy hiểu rõ task hoặc phase đó có bao gồm kiểm thử hay không. Nếu pipeline chỉ gọi `jar`, không nên mặc định rằng test đã chạy.
+Therefore, when selecting a command to run in CI, be clear about whether that task or phase includes testing. If a pipeline only calls `jar`, do not assume by default that tests ran.
 
-## 5. Giai đoạn 4: đóng gói
+## 5. Stage 4: Packaging
 
-Sau khi mã nguồn và các bước kiểm tra cần thiết đã hoàn tất, build tool có thể đóng gói lớp, tài nguyên và metadata thành artifact. Artifact là sản phẩm được lưu trữ, chuyển giao, triển khai hoặc sử dụng bởi một project khác.
+After source code and required verification steps are complete, the build tool can package classes, resources, and metadata into an artifact. An artifact is an output product stored, delivered, deployed, or consumed by another project.
 
-### 5.1. Đóng gói JAR
+### 5.1. JAR Packaging
 
-JAR (Java ARchive) là file ZIP theo quy ước Java, chứa bytecode, tài nguyên và metadata. Với Gradle Java plugin, task `jar` thường đóng gói đầu ra của source set chính thành file JAR trong `build/libs/`.
+A JAR (Java ARchive) is a ZIP file following Java conventions, containing bytecode, resources, and metadata. With the Gradle Java plugin, the `jar` task typically packages outputs of the main source set into a JAR file under `build/libs/`.
 
-Ví dụ cấu trúc bên trong JAR:
+Example internal layout of a JAR:
 
 ```text
 sample-app-1.0.0.jar
@@ -284,134 +284,134 @@ sample-app-1.0.0.jar
 └── application.properties
 ```
 
-JAR thư viện thông thường chứa lớp và tài nguyên để một ứng dụng khác sử dụng trên classpath. Nó không nhất thiết chứa mọi dependency bên ngoài. Nếu cần một JAR chạy độc lập có cả dependency, dự án phải cấu hình kiểu đóng gói phù hợp, ví dụ executable/fat JAR theo plugin của framework.
+A standard library JAR contains classes and resources for another application to use on its classpath. It does not necessarily include all external dependencies. If a standalone runnable JAR containing dependencies is needed, the project must configure an appropriate packaging format, such as an executable/fat JAR via a framework plugin.
 
-### 5.2. Đóng gói WAR
+### 5.2. WAR Packaging
 
-WAR (Web Application Archive) là định dạng đóng gói ứng dụng web Java. Nó có cấu trúc và quy ước triển khai phù hợp với servlet container hoặc nền tảng hỗ trợ WAR.
+A WAR (Web Application Archive) is a packaging format for Java web applications. It has a structure and deployment convention suited to servlet containers or platforms supporting WARs.
 
-Trong Gradle, plugin `war` cung cấp task `war`. Trong Maven, packaging type `war` cùng plugin tương ứng tạo artifact WAR. Không phải ứng dụng Java nào cũng cần WAR; lựa chọn JAR hay WAR phụ thuộc cách ứng dụng được chạy và triển khai.
+In Gradle, the `war` plugin provides the `war` task. In Maven, the `war` packaging type along with the corresponding plugin creates a WAR artifact. Not every Java application needs a WAR; choosing JAR or WAR depends on how the application is run and deployed.
 
-### 5.3. Metadata và tài nguyên đi kèm
+### 5.3. Metadata and Accompanying Resources
 
-Đóng gói không chỉ là nén file `.class`. Artifact có thể chứa:
+Packaging is not just compressing `.class` files. An artifact may contain:
 
-- Bytecode đã biên dịch.
-- Tài nguyên như file cấu hình, template và nội dung tĩnh.
-- Manifest hoặc metadata cần thiết.
-- Thông tin phiên bản và định danh artifact.
-- Các file bổ sung được plugin hoặc build script yêu cầu.
+- Compiled bytecode.
+- Resources such as configuration files, templates, and static content.
+- Necessary manifest or metadata.
+- Version information and artifact identifiers.
+- Additional files required by plugins or build scripts.
 
-Dependency bên ngoài có được nhúng vào artifact hay không tùy thuộc loại artifact và cấu hình đóng gói. Với JAR thư viện thông thường, dependency thường được công bố thông qua metadata của module để project tiêu thụ tự phân giải. Với executable JAR của một số framework, dependency có thể được đóng gói theo cấu trúc riêng để ứng dụng chạy thuận tiện.
+Whether external dependencies are embedded inside the artifact depends on the artifact type and packaging configuration. For a standard library JAR, dependencies are typically published via module metadata so consuming projects can resolve them. For executable JARs of certain frameworks, dependencies may be packaged in a specialized structure so the application runs conveniently.
 
-### 5.4. Kiểm tra artifact sau khi đóng gói
+### 5.4. Inspecting the Artifact After Packaging
 
-Sau khi đóng gói, nên xác định artifact được tạo ở đâu, tên và phiên bản ra sao, có chứa những file nào và có thể được sử dụng theo cách dự định không.
+After packaging, verify where the artifact was created, its name and version, what files it contains, and whether it can be used as intended.
 
-Với Gradle:
+With Gradle:
 
 ```bash
-# Tạo JAR theo task Java plugin
+# Create a JAR via the Java plugin task
 ./gradlew jar
 
-# Chạy toàn bộ quy trình build chuẩn của Java plugin
+# Run the standard full build workflow of the Java plugin
 ./gradlew build
 ```
 
-Có thể kiểm tra nội dung JAR bằng JDK:
+You can inspect JAR contents using the JDK:
 
 ```bash
 jar tf build/libs/sample-app-1.0.0.jar
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
-# Chạy default lifecycle đến phase package
+# Run the default lifecycle up to the package phase
 ./mvnw package
 ```
 
-Artifact Maven thường nằm trong `target/`. Tên thực tế phụ thuộc `artifactId`, `version`, packaging và cấu hình build.
+Maven artifacts typically reside in `target/`. Actual filenames depend on `artifactId`, `version`, packaging, and build configuration.
 
-## 6. Cách bốn giai đoạn liên kết với nhau
+## 6. How the Four Stages Connect
 
-Hãy xét một ứng dụng Java nhỏ có `GreetingService` và test tương ứng:
+Consider a small Java application with `GreetingService` and a corresponding test:
 
-| Giai đoạn | Công việc trong ví dụ | Kết quả cần có |
+| Stage | Work in the example | Expected result |
 |---|---|---|
-| Chuẩn bị | Chọn JDK, cấu hình Java plugin, phân giải JUnit và kiểm tra source set | Môi trường và dependency sẵn sàng |
-| Biên dịch | Biên dịch `GreetingService.java`, xử lý resource, biên dịch test | Các file `.class` và resource trong thư mục build |
-| Kiểm thử | Chạy `GreetingServiceTest` bằng test runtime classpath | Báo cáo test và trạng thái thành công/thất bại |
-| Đóng gói | Đưa lớp chính và resource vào JAR | Artifact trong `build/libs/` |
+| Preparation | Select JDK, configure Java plugin, resolve JUnit, and check source sets | Environment and dependencies ready |
+| Compilation | Compile `GreetingService.java`, process resources, compile tests | `.class` files and resources in the build directory |
+| Testing | Run `GreetingServiceTest` using the test runtime classpath | Test report and pass/fail status |
+| Packaging | Package main classes and resources into a JAR | Artifact in `build/libs/` |
 
-Luồng dữ liệu chính:
+Primary data flow:
 
 ```mermaid
 flowchart TD
-    A["build.gradle + Wrapper + JDK"] --> B["Chuẩn bị cấu hình và dependency"]
-    B --> C["Biên dịch mã nguồn chính"]
-    B --> D["Xử lý tài nguyên chính"]
-    C --> E["Đầu ra main"]
+    A["build.gradle + Wrapper + JDK"] --> B["Prepare configuration and dependencies"]
+    B --> C["Compile main source code"]
+    B --> D["Process main resources"]
+    C --> E["Main outputs"]
     D --> E
-    E --> F["Biên dịch test và xử lý test resources"]
+    E --> F["Compile tests and process test resources"]
     B --> F
-    F --> G["Chạy unit/integration test"]
-    G -->|"PASS"| H["Đóng gói artifact"]
-    G -->|"FAIL"| I["Dừng pipeline và xem báo cáo"]
+    F --> G["Run unit/integration tests"]
+    G -->|"PASS"| H["Package artifact"]
+    G -->|"FAIL"| I["Stop pipeline and inspect reports"]
     H --> J["JAR / WAR"]
 ```
 
-Sơ đồ biểu diễn một pipeline mong muốn. Một project thực tế có thể có nhiều source set, nhiều nhóm test, bước kiểm tra chất lượng, tạo mã, đóng gói tài liệu, ký artifact hoặc xuất bản lên repository. Những công việc bổ sung được kết nối vào task graph hoặc lifecycle theo yêu cầu dự án.
+The diagram illustrates an intended pipeline. A real project may have multiple source sets, multiple test suites, quality check steps, code generation, documentation packaging, artifact signing, or publishing to a repository. Those additional tasks are wired into the task graph or lifecycle according to project requirements.
 
-## 7. Thể hiện các giai đoạn trong Gradle
+## 7. Representing the Stages in Gradle
 
-Gradle mô tả công việc bằng task và quan hệ giữa task. Với Java plugin, một số task tiêu biểu là:
+Gradle describes work using tasks and inter-task relationships. With the Java plugin, representative tasks include:
 
-| Task | Vai trò trong mô hình khái niệm |
+| Task | Role in the conceptual model |
 |---|---|
-| `help`, task kiểm tra cấu hình riêng | Hỗ trợ chuẩn bị và kiểm tra build |
-| `compileJava` | Biên dịch mã nguồn chính |
-| `processResources` | Xử lý tài nguyên chính |
-| `compileTestJava` | Biên dịch mã nguồn kiểm thử |
-| `processTestResources` | Xử lý tài nguyên kiểm thử |
-| `test` | Chạy test |
-| `jar` | Đóng gói JAR |
-| `check` | Gom các bước kiểm tra theo quy ước plugin |
-| `assemble` | Gom các bước tạo artifact |
-| `build` | Kết hợp các bước kiểm tra và lắp ráp |
+| `help`, custom configuration check tasks | Support build preparation and inspection |
+| `compileJava` | Compiles main source code |
+| `processResources` | Processes main resources |
+| `compileTestJava` | Compiles test source code |
+| `processTestResources` | Processes test resources |
+| `test` | Runs tests |
+| `jar` | Packages JAR |
+| `check` | Groups verification steps per plugin convention |
+| `assemble` | Groups artifact creation steps |
+| `build` | Combines verification and assembly steps |
 
-Các task này được liên kết qua quan hệ phụ thuộc. Ví dụ, task `test` cần đầu ra của các task biên dịch và xử lý tài nguyên liên quan; `jar` cần đầu ra chính để đóng gói. Task `build` của Java plugin phụ thuộc vào `check` và `assemble`, nhờ đó tạo một điểm vào thuận tiện cho quy trình build chuẩn.
+These tasks are connected via dependency relationships. For instance, the `test` task requires the outputs of compilation and relevant resource processing tasks; `jar` requires main outputs for packaging. The Java plugin's `build` task depends on `check` and `assemble`, providing a convenient entry point for a standard build process.
 
-Các lệnh thường dùng:
+Commonly used commands:
 
 ```bash
-# Xem task có sẵn
+# View available tasks
 ./gradlew tasks --all
 
-# Chỉ biên dịch mã nguồn chính và các task tiền đề
+# Compile only main source code and prerequisite tasks
 ./gradlew classes
 
-# Chạy kiểm thử
+# Run tests
 ./gradlew test
 
-# Tạo JAR
+# Create JAR
 ./gradlew jar
 
-# Chạy các bước kiểm tra
+# Run verification steps
 ./gradlew check
 
-# Chạy kiểm tra và lắp ráp theo quy ước Java plugin
+# Run verification and assembly per Java plugin convention
 ./gradlew build
 
-# Xóa đầu ra cũ rồi build lại
+# Delete old outputs then rebuild
 ./gradlew clean build
 ```
 
-`classes`, `test`, `jar`, `check` và `build` là tên task trong hệ sinh thái Gradle Java plugin. Plugin khác có thể bổ sung task và thay đổi task graph. Luôn dùng `./gradlew tasks --all` hoặc `./gradlew help --task <task-name>` để kiểm tra task của project cụ thể.
+`classes`, `test`, `jar`, `check`, and `build` are task names in the Gradle Java plugin ecosystem. Other plugins can add tasks and alter the task graph. Always use `./gradlew tasks --all` or `./gradlew help --task <task-name>` to inspect the tasks of a specific project.
 
-## 8. Thể hiện các giai đoạn trong Maven
+## 8. Representing the Stages in Maven
 
-Maven mô tả quy trình bằng lifecycle và phase. Default lifecycle có các phase theo thứ tự, chẳng hạn:
+Maven describes the process using lifecycles and phases. The default lifecycle has ordered phases such as:
 
 ```text
 validate
@@ -435,108 +435,108 @@ install
 deploy
 ```
 
-Đây là một phần của default lifecycle, còn nhiều phase khác tồn tại trước, giữa và sau các phase minh họa. Plugin goal được gắn vào phase để thực hiện công việc cụ thể.
+This is a subset of the default lifecycle; many other phases exist before, between, and after the illustrated ones. Plugin goals are bound to phases to perform concrete work.
 
-| Phase | Vai trò tiêu biểu |
+| Phase | Typical role |
 |---|---|
-| `validate` | Kiểm tra project có thông tin cần thiết và hợp lệ |
-| `compile` | Biên dịch mã nguồn chính |
-| `test` | Chạy unit test bằng test framework/plugin đã cấu hình |
-| `package` | Đóng gói artifact theo packaging type, ví dụ JAR hoặc WAR |
-| `verify` | Chạy các kiểm tra bổ sung để xác nhận artifact đáp ứng yêu cầu |
-| `install` | Cài artifact vào local Maven repository để project khác trên máy có thể dùng |
-| `deploy` | Phát hành artifact lên repository từ xa theo cấu hình |
+| `validate` | Checks that the project has required information and is valid |
+| `compile` | Compiles main source code |
+| `test` | Runs unit tests using the configured test framework/plugin |
+| `package` | Packages the artifact according to packaging type, e.g., JAR or WAR |
+| `verify` | Runs additional checks to verify the artifact meets requirements |
+| `install` | Installs the artifact into the local Maven repository so other projects on the machine can use it |
+| `deploy` | Publishes the artifact to a remote repository according to configuration |
 
-Khi gọi một phase, Maven thực hiện các phase đứng trước nó trong cùng lifecycle. Ví dụ:
+When invoking a phase, Maven executes the phases preceding it in the same lifecycle. For example:
 
 ```bash
-# Chạy các phase cần thiết cho đến compile
+# Run phases required up to compile
 ./mvnw compile
 
-# Chạy các phase cần thiết cho đến test
+# Run phases required up to test
 ./mvnw test
 
-# Chạy từ đầu default lifecycle đến package, gồm các phase trước đó
+# Run from the start of the default lifecycle to package, including preceding phases
 ./mvnw package
 
-# Chạy đến verify
+# Run up to verify
 ./mvnw verify
 ```
 
-Vì `package` nằm sau `test`, lệnh `./mvnw package` sẽ chạy các công việc được gắn vào các phase trước đó của default lifecycle, bao gồm biên dịch và test. Việc này khác với cách gọi một task đơn lẻ trong Gradle: Maven phase là một điểm trong lifecycle có thứ tự, còn Gradle task graph là tập task được nối bằng quan hệ phụ thuộc.
+Because `package` comes after `test`, `./mvnw package` runs the work bound to preceding phases of the default lifecycle, including compilation and testing. This differs from invoking a single task in Gradle: a Maven phase is a point in an ordered lifecycle, whereas a Gradle task graph is a set of tasks connected by dependency relationships.
 
-## 9. Phân biệt build, test, package và publish
+## 9. Distinguishing Build, Test, Package, and Publish
 
-Các từ này thường xuất hiện cùng nhau nhưng không có cùng ý nghĩa:
+These terms often appear together yet do not share the same meaning:
 
-- **Build:** tên gọi chung cho quy trình biến đầu vào dự án thành đầu ra đã được kiểm tra. Trong Gradle Java plugin, `build` là một task cụ thể kết hợp các bước kiểm tra và lắp ráp.
-- **Compile:** chuyển mã nguồn thành bytecode hoặc dạng đầu ra biên dịch khác.
-- **Test:** chạy kiểm thử để đánh giá hành vi.
-- **Package:** tạo artifact như JAR hoặc WAR.
-- **Publish/Deploy:** chuyển artifact tới repository hoặc môi trường đích để người khác sử dụng hoặc ứng dụng được triển khai.
+- **Build:** general term for the process of turning project inputs into verified outputs. In the Gradle Java plugin, `build` is a concrete task combining verification and assembly steps.
+- **Compile:** translates source code into bytecode or another compiled output format.
+- **Test:** runs tests to evaluate behavior.
+- **Package:** creates an artifact such as a JAR or WAR.
+- **Publish/Deploy:** transfers an artifact to a target repository or environment so others can consume it or the application can be deployed.
 
-Đóng gói không đồng nghĩa với phát hành. Có thể tạo JAR trên máy cá nhân mà không tải nó lên repository. Tương tự, task `install` của Maven đưa artifact vào local repository, còn `deploy` thường phát hành lên remote repository. Trong Gradle, publishing thường được cấu hình qua plugin như `maven-publish` và các task publish tương ứng.
+Packaging is not synonymous with publishing. You can build a JAR locally without uploading it to a repository. Similarly, Maven's `install` puts the artifact into the local repository, whereas `deploy` typically publishes to a remote repository. In Gradle, publishing is usually configured via plugins such as `maven-publish` and corresponding publish tasks.
 
-Việc phân biệt này giúp chọn đúng lệnh trong CI. Một pipeline có thể chạy test, tạo artifact, xác minh artifact, sau đó mới publish hoặc deploy khi các điều kiện phát hành được đáp ứng.
+Making this distinction helps choose the right commands in CI. A pipeline can run tests, create an artifact, verify the artifact, and only then publish or deploy once release conditions are satisfied.
 
-## 10. Chẩn đoán lỗi theo giai đoạn
+## 10. Diagnosing Errors by Stage
 
-Khi build thất bại, hãy xác định task hoặc phase đầu tiên thất bại. Điều đó giúp khoanh vùng vấn đề:
+When a build fails, identify the first failing task or phase. That helps isolate the problem:
 
-| Giai đoạn | Dấu hiệu thường gặp | Hướng kiểm tra |
+| Stage | Common symptoms | What to investigate |
 |---|---|---|
-| Chuẩn bị | Không tìm thấy JDK, plugin hoặc dependency; lỗi repository; cấu hình project thất bại | Wrapper, JDK/toolchain, repository, tọa độ dependency, credentials, build script |
-| Biên dịch | Lỗi cú pháp, kiểu, package hoặc symbol; thiếu tài nguyên | Compiler output, source set, compile classpath, resource directory |
-| Kiểm thử | Assertion failure, exception, không tìm thấy test engine, thiếu dịch vụ tích hợp | Test report, test runtime classpath, test discovery, cấu hình môi trường và dịch vụ phụ trợ |
-| Đóng gói | Artifact thiếu lớp/resource, manifest hoặc sai tên/loại file | Task package, source set output, manifest và cấu hình plugin |
-| Phát hành | Không có quyền ghi repository, sai URL hoặc credential | Cấu hình publishing, quyền truy cập và secret của CI |
+| Preparation | JDK, plugin, or dependency not found; repository error; project configuration failed | Wrapper, JDK/toolchain, repositories, dependency coordinates, credentials, build script |
+| Compilation | Syntax, type, package, or symbol errors; missing resources | Compiler output, source sets, compile classpath, resource directories |
+| Testing | Assertion failure, exception, test engine not found, missing integration service | Test reports, test runtime classpath, test discovery, environment configuration, and auxiliary services |
+| Packaging | Artifact missing classes/resources, manifest, or wrong filename/type | Package task, source set outputs, manifest, and plugin configuration |
+| Publishing | No write permission to repository, wrong URL or credentials | Publishing configuration, access permissions, and CI secrets |
 
-Ví dụ, lỗi `Could not resolve org.junit.jupiter:junit-jupiter` thường thuộc bước phân giải dependency trong giai đoạn chuẩn bị. Lỗi `cannot find symbol` xảy ra trong biên dịch. Một assertion thất bại thuộc kiểm thử. JAR thiếu `application.properties` thường cần kiểm tra source resource và task xử lý tài nguyên trước khi kiểm tra lại task đóng gói.
+For example, the error `Could not resolve org.junit.jupiter:junit-jupiter` usually belongs to dependency resolution in the preparation stage. A `cannot find symbol` error occurs during compilation. A failing assertion belongs to testing. A JAR missing `application.properties` typically warrants checking source resources and the resource processing task before re-checking the packaging task.
 
-Không nên chỉ nhìn dòng cuối cùng của log. Hãy tìm task hoặc phase đầu tiên báo lỗi và đọc nguyên nhân gốc, vì những thông báo phía sau đôi khi chỉ là hệ quả của lỗi trước đó.
+Do not look only at the last line of the log. Find the first task or phase reporting an error and read the root cause, because later messages are sometimes merely consequences of earlier failures.
 
-## 11. Xây dựng pipeline CI theo bốn giai đoạn
+## 11. Building a CI Pipeline Around the Four Stages
 
-Một pipeline CI có thể ánh xạ các giai đoạn khái niệm thành những bước kiểm tra rõ ràng:
+A CI pipeline can map the conceptual stages into explicit verification steps:
 
 ```text
 Checkout source
     |
     v
-Chuẩn bị: Wrapper, JDK, cấu hình và dependency
+Preparation: Wrapper, JDK, configuration, and dependencies
     |
     v
-Biên dịch: compile main và test source
+Compilation: compile main and test sources
     |
     v
-Kiểm thử: unit test / integration test
+Testing: unit tests / integration tests
     |
     v
-Đóng gói: tạo JAR hoặc WAR
+Packaging: create JAR or WAR
     |
     v
-Kiểm tra artifact và lưu artifact CI
+Inspect artifact and archive CI artifact
     |
     v
-Publish / deploy khi được phép
+Publish / deploy when permitted
 ```
 
-Với Gradle Java plugin, lệnh `./gradlew clean build` thường là điểm vào phù hợp để thực hiện các bước kiểm tra và lắp ráp chuẩn. Nếu project có integration test riêng, kiểm tra chất lượng, sinh mã hoặc đóng gói bổ sung, pipeline cần gọi hoặc gắn những task đó vào task graph theo cấu hình của project.
+With the Gradle Java plugin, `./gradlew clean build` is often an appropriate entry point to execute standard verification and assembly steps. If the project has separate integration tests, quality checks, code generation, or additional packaging, the pipeline must invoke them or wire those tasks into the task graph according to project configuration.
 
-Một số nguyên tắc giúp pipeline đáng tin cậy:
+Several principles keep a pipeline reliable:
 
-1. Dùng Wrapper và phiên bản JDK/toolchain đã thống nhất.
-2. Phân giải dependency từ repository được cấu hình; không dựa vào file JAR chỉ tồn tại trên máy cá nhân.
-3. Đảm bảo test bắt buộc chạy trước bước phát hành.
-4. Lưu artifact được tạo từ chính commit đã kiểm tra.
-5. Giữ thông tin đầu vào môi trường rõ ràng, tránh đầu vào ẩn làm kết quả local và CI khác nhau.
-6. Chỉ publish hoặc deploy sau khi các bước xác minh đã thành công và điều kiện phát hành được đáp ứng.
+1. Use the Wrapper and an agreed-upon JDK/toolchain version.
+2. Resolve dependencies from configured repositories; do not rely on JAR files existing only on a personal machine.
+3. Ensure mandatory tests run before release steps.
+4. Store artifacts produced from the exact tested commit.
+5. Keep environment inputs explicit, avoiding hidden inputs that make local and CI results diverge.
+6. Only publish or deploy after verification steps succeed and release criteria are met.
 
-Không phải pipeline nào cũng phải triển khai ứng dụng ngay sau khi đóng gói. Với thư viện, đầu ra có thể là artifact để publish lên Maven repository. Với ứng dụng, đầu ra có thể được lưu làm artifact CI rồi triển khai ở một job hoặc môi trường riêng.
+Not every pipeline must deploy the application immediately after packaging. For a library, the output may be an artifact to publish to a Maven repository. For an application, the output may be stored as a CI artifact and then deployed in a separate job or environment.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Một nhóm có ứng dụng `order-service` với cấu trúc:
+A team has an `order-service` application with the structure:
 
 ```text
 src/main/java/...
@@ -545,16 +545,16 @@ src/test/java/...
 src/test/resources/test-data.json
 ```
 
-Nhóm dùng Gradle Java plugin, JUnit 5 và muốn tạo file `order-service-1.0.0.jar`. Hãy xác định:
+The team uses the Gradle Java plugin, JUnit 5, and wants to produce `order-service-1.0.0.jar`. Determine:
 
-1. Trước khi biên dịch, build cần chuẩn bị những công cụ và dependency nào?
-2. Task nào biên dịch mã nguồn chính và task nào xử lý `application.yml`?
-3. Task nào biên dịch mã nguồn test và xử lý `test-data.json`?
-4. Task nào chạy JUnit test? Nếu test thất bại, pipeline nên xử lý bước đóng gói phát hành thế nào?
-5. Task nào tạo JAR? File JAR được tạo ở thư mục nào theo mặc định của Java plugin?
-6. Nếu một người gọi riêng `jar`, có thể kết luận test đã chạy không? Vì sao?
-7. Nếu muốn CI tạo artifact rồi publish lên repository, bước publish thuộc giai đoạn nào và cần điều kiện gì?
+1. Before compilation, which tools and dependencies does the build need to prepare?
+2. Which task compiles main source code and which task processes `application.yml`?
+3. Which task compiles test source code and processes `test-data.json`?
+4. Which task runs JUnit tests? If tests fail, how should the pipeline handle the release packaging step?
+5. Which task creates the JAR? In which directory is the JAR created by default under the Java plugin?
+6. If someone invokes `jar` alone, can one conclude that tests ran? Why or why not?
+7. If CI needs to create an artifact and then publish it to a repository, which stage does publishing belong to and what conditions are required?
 
-Có thể kiểm chứng các câu trả lời bằng cách chạy `./gradlew tasks --all`, `./gradlew test`, `./gradlew jar` và `./gradlew build` trong một project Java dùng plugin tương ứng. Hãy quan sát task graph và thư mục đầu ra sau từng lệnh để thấy mỗi công việc tạo ra dữ liệu gì.
+Answers can be verified by running `./gradlew tasks --all`, `./gradlew test`, `./gradlew jar`, and `./gradlew build` in a Java project using the corresponding plugin. Observe the task graph and output directories after each command to see what data each task produces.
 
-Khi hiểu vòng đời build theo các giai đoạn chuẩn bị, biên dịch, kiểm thử và đóng gói, ta có thể đọc build script có hệ thống: xác định môi trường và dependency, tìm task tạo bytecode, tìm task chạy test, rồi xác định artifact được tạo ra. Sau đó, dựa trên task graph của Gradle hoặc lifecycle phase của Maven để biết chính xác lệnh nào thực hiện những công việc đó.
+When you understand the build lifecycle through the stages of preparation, compilation, testing, and packaging, you can read build scripts systematically: identify the environment and dependencies, locate the tasks producing bytecode, locate the tasks running tests, and identify the produced artifact. Then, rely on Gradle's task graph or Maven's lifecycle phases to know precisely which command performs those tasks.

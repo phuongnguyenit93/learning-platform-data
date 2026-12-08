@@ -1,76 +1,76 @@
-# Tìm kiếm toàn văn, đối sánh chính xác và phân tích dữ liệu trong Elasticsearch
+# Full-Text Search, Exact Matching, and Data Analytics in Elasticsearch
 
-Elasticsearch là một công cụ tìm kiếm và phân tích dữ liệu theo mô hình tài liệu (*document*). Khi dữ liệu được lập chỉ mục, ứng dụng có thể vừa tìm các tài liệu gần với ý định người dùng, vừa lọc theo điều kiện xác định, vừa tổng hợp số liệu từ tập tài liệu phù hợp. Ba nhu cầu này liên quan với nhau nhưng dùng cách tổ chức dữ liệu và truy vấn khác nhau.
+Elasticsearch is a document-oriented search and analytics engine. Once data is indexed, an application can find documents close to user intent, filter by exact conditions, and aggregate metrics from the matching set of documents. These three needs are related, yet they rely on different data organizations and query constructs.
 
-Bài học thuộc chương **Tổng quan** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phạm vi module bao gồm lập chỉ mục, tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Bài này tập trung vào nền tảng để phân biệt **full-text search**, **exact matching** và **data analytics** trước khi đi sâu vào các kỹ thuật khác.
+This lesson belongs to the **Overview** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, mapping, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backup, and Java/Spring Data Elasticsearch integration. This lesson focuses on the fundamentals to distinguish **full-text search**, **exact matching**, and **data analytics** before diving into advanced techniques.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao trường `text` và `keyword` dẫn đến hành vi tìm kiếm khác nhau.
-2. Chọn `match`, `multi_match`, `match_phrase`, `term`, `terms`, `range` và `bool.filter` theo yêu cầu thực tế.
-3. Hiểu vai trò của *analyzer*, *inverted index* và điểm liên quan `_score` trong tìm kiếm toàn văn.
-4. Dùng *aggregations* để đếm theo nhóm, tính chỉ số và phân tích theo thời gian.
-5. Nhận biết các lỗi thường gặp khi kết hợp tìm kiếm, lọc, sắp xếp và phân tích dữ liệu.
+1. Explain why `text` and `keyword` fields lead to different search behaviors.
+2. Choose among `match`, `multi_match`, `match_phrase`, `term`, `terms`, `range`, and `bool.filter` for practical requirements.
+3. Understand the roles of *analyzers*, the *inverted index*, and the relevance score `_score` in full-text search.
+4. Use *aggregations* to count by groups, compute metrics, and analyze over time.
+5. Recognize common mistakes when combining search, filtering, sorting, and data analytics.
 
-## 2. Ba cách đặt câu hỏi trên cùng dữ liệu
+## 2. Three Ways to Ask Questions Over the Same Data
 
-Giả sử xây dựng chức năng tìm kiếm cho một trang thương mại điện tử. Một document sản phẩm có tên, mô tả, mã SKU, danh mục, giá và ngày tạo.
+Suppose you are building search functionality for an e-commerce site. A product document has a name, description, SKU, category, price, and creation date.
 
-| Nhu cầu | Ví dụ câu hỏi | Cơ chế chính |
+| Need | Example Question | Primary Mechanism |
 |---|---|---|
-| Tìm kiếm toàn văn (*full-text search*) | “Sản phẩm nào liên quan đến chụp ảnh bằng điện thoại?” | Phân tích văn bản thành token; tìm và xếp hạng bằng truy vấn `match` hoặc `multi_match` |
-| Đối sánh chính xác (*exact matching*) | “Sản phẩm nào có SKU là `SM-S24-256`?” | So sánh giá trị định danh đã lập chỉ mục bằng `term` trên trường `keyword` |
-| Lọc theo thuộc tính | “Điện thoại nào có giá từ 10 đến 20 triệu?” | Ghép `term` với `range` trong ngữ cảnh `filter` |
-| Phân tích dữ liệu (*analytics*) | “Mỗi danh mục có bao nhiêu sản phẩm, giá trung bình là bao nhiêu?” | Dùng `terms` và các metric aggregation như `avg` |
+| Full-text search | “Which products are related to taking photos with a phone?” | Analyze text into tokens; search and rank using `match` or `multi_match` |
+| Exact matching | “Which product has SKU `SM-S24-256`?” | Compare indexed identifier values using `term` on a `keyword` field |
+| Attribute filtering | “Which phones are priced between 10 and 20 million?” | Combine `term` with `range` in a `filter` context |
+| Data analytics | “How many products are in each category, and what is the average price?” | Use `terms` and metric aggregations like `avg` |
 
-**Điểm cốt lõi:** tìm kiếm toàn văn thường trả lời “tài liệu nào *liên quan* nhất?”, đối sánh chính xác trả lời “giá trị nào *thỏa điều kiện*?”, còn aggregation trả lời “có thể *tổng hợp* điều gì từ các tài liệu?” Một yêu cầu tìm kiếm hoàn chỉnh thường phối hợp cả ba.
+**Core point:** full-text search typically answers “which documents are *most relevant*?”, exact matching answers “which values *satisfy the condition*?”, and aggregations answer “what can be *summarized* from the documents?” A complete search request often combines all three.
 
-## 3. Elasticsearch lập chỉ mục dữ liệu như thế nào?
+## 3. How Does Elasticsearch Index Data?
 
-Một *index* chứa các document JSON; *mapping* quy định kiểu dữ liệu và cách Elasticsearch lập chỉ mục từng trường.
+An *index* contains JSON documents; a *mapping* defines data types and how Elasticsearch indexes each field.
 
-Với trường `text`, quy trình đơn giản hóa là:
+For a `text` field, the simplified flow is:
 
 ```text
 Document JSON
     |
     v
-Trường text -- analyzer --> token đã chuẩn hóa
-    |                         |
-    |                         v
-    |                  Inverted index
-    |                  token -> document chứa token
+text field -- analyzer --> normalized tokens
+    |                           |
+    |                           v
+    |                    Inverted index
+    |                    token -> documents containing token
     v
-Trường keyword / số / ngày
+keyword / numeric / date field
     |
-    +--> Cấu trúc tìm kiếm, lọc giá trị
+    +--> Search & value filtering structures
     |
-    +--> Doc values (phổ biến với keyword, số, ngày)
-         phục vụ sắp xếp và aggregation
+    +--> Doc values (common for keyword, numeric, date)
+         used for sorting and aggregations
 ```
 
-**Inverted index** giúp Elasticsearch tra nhanh các document chứa token thay vì duyệt tuần tự toàn bộ mô tả. Ví dụ, một token như `galaxy` có thể dẫn đến các document chứa từ đó. Trong khi đó, `doc_values` là cấu trúc lưu theo cột trên đĩa, thường dùng để sort và aggregate các trường tương thích.
+The **inverted index** lets Elasticsearch quickly look up documents containing a token rather than scanning every description sequentially. For instance, a token such as `galaxy` points to the documents containing that word. Meanwhile, `doc_values` is an on-disk, column-oriented storage structure commonly used to sort and aggregate compatible fields.
 
-*Analyzer* thường gồm các bước phân tách văn bản (*tokenizer*) và biến đổi token (*token filters*), chẳng hạn chuyển thành chữ thường. Elasticsearch thường phân tích cả dữ liệu khi lập chỉ mục và chuỗi truy vấn toàn văn lúc tìm kiếm. Vì vậy, kết quả của full-text search không tương đương với so sánh chuỗi từng ký tự.
+An *analyzer* usually consists of splitting text (*tokenizer*) and transforming tokens (*token filters*), such as lowercasing. Elasticsearch typically analyzes both the data at index time and the full-text query string at search time. Therefore, full-text search results are not equivalent to character-by-character string comparison.
 
-### 3.1. Chọn kiểu trường theo ý định sử dụng
+### 3.1. Choosing Field Types by Intended Use
 
-| Kiểu mapping | Dùng khi | Truy vấn hoặc thao tác thường gặp |
+| Mapping Type | Use When | Common Queries or Operations |
 |---|---|---|
-| `text` | Tên, nội dung, mô tả cần tìm theo từ/cụm từ | `match`, `match_phrase`, `multi_match` |
-| `keyword` | SKU, mã trạng thái, slug danh mục, nhãn chuẩn hóa | `term`, `terms`, `terms aggregation`, sort |
-| `long`, `integer`, `double`, `scaled_float` | Giá, số lượng, điểm số định lượng | `range`, `sum`, `avg`, `min`, `max` |
-| `date` | Thời điểm tạo, cập nhật, phát sinh sự kiện | `range`, `date_histogram` |
+| `text` | Names, content, descriptions searched by words/phrases | `match`, `match_phrase`, `multi_match` |
+| `keyword` | SKUs, status codes, category slugs, normalized labels | `term`, `terms`, `terms aggregation`, sort |
+| `long`, `integer`, `double`, `scaled_float` | Prices, quantities, quantitative scores | `range`, `sum`, `avg`, `min`, `max` |
+| `date` | Creation, update, or event timestamps | `range`, `date_histogram` |
 
-Một trường có thể có nhiều cách lập chỉ mục nhờ *multi-fields*: `name` là `text` để tìm kiếm theo từ, còn `name.raw` là `keyword` để so sánh nguyên giá trị hoặc sắp xếp. Việc dùng `keyword` cho tìm kiếm toàn văn thường không đáp ứng được mong muốn tách từ; ngược lại, cố dùng trường `text` để aggregate hoặc tìm khớp toàn bộ chuỗi dễ gây sai kết quả hoặc tốn tài nguyên.
+A single field can be indexed in multiple ways via *multi-fields*: `name` as `text` for word-based search, and `name.raw` as `keyword` for whole-value matching or sorting. Using `keyword` for full-text search generally fails to support word tokenization; conversely, trying to use a `text` field for aggregations or whole-string matching easily produces wrong results or high resource overhead.
 
-## 4. Dựng bộ dữ liệu thực hành
+## 4. Building a Practice Dataset
 
-Các ví dụ dưới đây dùng cú pháp REST API có thể chạy trong Elasticsearch Dev Tools/Kibana Console. Chúng tạo một index thử nghiệm tên `products_demo` với dữ liệu giả lập.
+The examples below use REST API syntax that can be run in Elasticsearch Dev Tools / Kibana Console. They create a test index named `products_demo` with sample data.
 
-### 4.1. Khai báo mapping
+### 4.1. Declaring the Mapping
 
 ```http
 PUT products_demo
@@ -109,17 +109,17 @@ PUT products_demo
 }
 ```
 
-Giải thích các quyết định mapping:
+Explanation of mapping decisions:
 
-- `name` và `description` phục vụ truy vấn nội dung; `name.raw` giữ một giá trị `keyword` bổ sung, hữu ích khi lọc hoặc sort theo tên đầy đủ.
-- `sku` dùng *normalizer* chuyển chữ hoa thành chữ thường khi đối sánh. Điều này hỗ trợ cách viết khác nhau của cùng một mã; giá trị gốc trong `_source` vẫn được lưu như đã gửi.
-- `category` là một slug ổn định, thích hợp để lọc và nhóm.
-- `price_vnd` dùng số nguyên biểu thị đơn vị VND, tránh sai số biểu diễn khi số tiền không cần phần thập phân.
-- `created_at` là kiểu `date`, phù hợp với lọc theo khoảng và phân nhóm theo tháng.
+- `name` and `description` serve content queries; `name.raw` keeps an additional `keyword` value, useful when filtering or sorting by the full name.
+- `sku` uses a *normalizer* to lowercase characters during comparison. This handles different casing of the same code; the original value in `_source` is still stored as sent.
+- `category` is a stable slug, suitable for filtering and grouping.
+- `price_vnd` uses an integer representing VND units, avoiding representation errors when amounts do not need decimal fractions.
+- `created_at` is of type `date`, suited for range filtering and monthly grouping.
 
-Giới hạn `ignore_above: 256` nghĩa là giá trị `name.raw` quá dài sẽ không được lập chỉ mục vào trường con đó; `name` vẫn có thể được lập chỉ mục như `text`.
+The `ignore_above: 256` limit means `name.raw` values exceeding that length will not be indexed into that sub-field; `name` can still be indexed as `text`.
 
-### 4.2. Thêm ba document
+### 4.2. Adding Three Documents
 
 ```http
 PUT products_demo/_doc/1
@@ -155,11 +155,11 @@ PUT products_demo/_doc/3
 POST products_demo/_refresh
 ```
 
-Lệnh `_refresh` cuối cùng giúp các document mới có thể được tìm kiếm ngay trong bài thực hành. Trong ứng dụng thật, Elasticsearch hoạt động theo cơ chế tìm kiếm gần thời gian thực (*near real-time*): tài liệu vừa ghi thành công có thể cần chờ refresh trước khi xuất hiện trong kết quả tìm kiếm; không nên buộc refresh sau mỗi lần ghi vì làm tăng chi phí.
+The final `_refresh` command makes the new documents immediately searchable for the exercise. In production applications, Elasticsearch operates in *near real-time*: a newly written document may have to wait for a refresh before appearing in search results; you should not force a refresh after every write because it increases overhead.
 
-## 5. Tìm kiếm toàn văn: từ ý định đến mức độ liên quan
+## 5. Full-Text Search: From Intent to Relevance
 
-### 5.1. `match`: tìm theo nội dung đã phân tích
+### 5.1. `match`: Searching Analyzed Content
 
 ```http
 GET products_demo/_search
@@ -175,11 +175,11 @@ GET products_demo/_search
 }
 ```
 
-Truy vấn này tìm các mô tả có liên quan đến cả hai token của cụm “chụp ảnh” sau khi analyzer xử lý. Trong bộ dữ liệu thử, sản phẩm 1 và 3 phù hợp, còn ốp lưng không có nội dung tương ứng.
+This query finds descriptions matching both tokens of the phrase “chụp ảnh” after analyzer processing. In the test dataset, products 1 and 3 match, while the phone case has no corresponding content.
 
-Khi `operator` là `or` (mặc định với `match`), chỉ cần khớp một trong các token cũng có thể được xem xét. Khi là `and`, các token sau phân tích đều phải khớp; đây vẫn là điều kiện dựa trên token, **không có nghĩa chuỗi nguồn phải giống hệt câu truy vấn**.
+When `operator` is `or` (the default for `match`), matching just one of the tokens can be considered. When it is `and`, all analyzed tokens must match; this is still a token-based condition and **does not mean the source string must be identical to the query string**.
 
-### 5.2. `multi_match`: tìm trên nhiều trường
+### 5.2. `multi_match`: Searching Across Multiple Fields
 
 ```http
 GET products_demo/_search
@@ -194,9 +194,9 @@ GET products_demo/_search
 }
 ```
 
-Toán tử `^3` tăng trọng số trường `name` so với `description` khi tính điểm; `best_fields` ưu tiên điểm từ trường khớp tốt nhất theo cách kết hợp điểm của loại truy vấn này. Phù hợp với màn hình tìm kiếm chung khi tên sản phẩm thường có giá trị hơn mô tả.
+The `^3` operator boosts the weight of `name` relative to `description` during scoring; `best_fields` prioritizes the score from the best-matching field according to this query type's scoring behavior. This fits general search screens where product names are usually more valuable than descriptions.
 
-### 5.3. `match_phrase`: tìm cụm từ theo vị trí token
+### 5.3. `match_phrase`: Searching Phrases by Token Position
 
 ```http
 GET products_demo/_search
@@ -209,13 +209,13 @@ GET products_demo/_search
 }
 ```
 
-Truy vấn tìm chuỗi token theo đúng thứ tự và vị trí tương ứng sau phân tích; trong ví dụ, hai sản phẩm Samsung đều có cụm “Galaxy S24”. Có thể dùng `slop` để cho phép khoảng cách hoặc mức xê dịch vị trí, nhưng mặc định chặt hơn so với `match`.
+This query searches for a sequence of tokens in the exact order and relative position after analysis; in the example, both Samsung products contain the phrase “Galaxy S24”. `slop` can be used to allow gaps or positional shifts, though by default it is stricter than `match`.
 
-**Phân biệt quan trọng:** `match_phrase` là khớp *cụm token*, không phải so sánh chính xác từng ký tự của toàn bộ tên. Muốn so sánh nguyên giá trị tên, cần trường `name.raw` hoặc một trường `keyword` phù hợp.
+**Important distinction:** `match_phrase` matches a *sequence of tokens*, not an exact character-by-character comparison of the entire name. To compare the whole name value, you need `name.raw` or an appropriate `keyword` field.
 
-### 5.4. Analyzer tác động đến khả năng tìm tiếng Việt
+### 5.4. How Analyzers Impact Vietnamese Search Capability
 
-Có thể quan sát token bằng API:
+You can inspect tokens with the API:
 
 ```http
 GET products_demo/_analyze
@@ -225,13 +225,13 @@ GET products_demo/_analyze
 }
 ```
 
-Kết quả có các token cùng thông tin về vị trí và độ lệch ký tự; token cụ thể phụ thuộc analyzer đang cấu hình cho `name`. Trong mapping mẫu, không khai báo analyzer riêng nên trường `text` sử dụng analyzer mặc định của Elasticsearch.
+The response includes tokens along with position and character offset info; exact tokens depend on the analyzer configured for `name`. In the sample mapping, no custom analyzer was declared, so the `text` field uses Elasticsearch's default analyzer.
 
-Với tiếng Việt, việc tách token theo khoảng trắng không luôn phản ánh đầy đủ ranh giới từ ghép như “điện thoại” hoặc “công nghệ thông tin”. Nếu hệ thống cần phân tích ngôn ngữ sâu hơn, hãy kiểm tra kết quả `_analyze` và đánh giá một pipeline phân tách, chuẩn hóa, từ đồng nghĩa hoặc tokenizer tiếng Việt phù hợp. Không mặc định coi việc loại dấu hoặc chuyển chữ thường là tương đương hiểu ngữ nghĩa; ví dụ “ma”, “má” và “mã” có thể mang nghĩa khác nhau.
+For Vietnamese, splitting tokens by whitespace does not always reflect compound word boundaries such as “điện thoại” or “công nghệ thông tin”. If the system needs deeper linguistic analysis, inspect `_analyze` output and evaluate an appropriate segmentation, normalization, synonym pipeline, or Vietnamese tokenizer. Do not assume that stripping diacritics or lowercasing is equivalent to understanding semantics; for example, “ma”, “má”, and “mã” carry different meanings.
 
-## 6. Đối sánh chính xác và lọc theo cấu trúc
+## 6. Exact Matching and Structured Filtering
 
-### 6.1. `term` trên `keyword`
+### 6.1. `term` on `keyword`
 
 ```http
 GET products_demo/_search
@@ -244,9 +244,9 @@ GET products_demo/_search
 }
 ```
 
-Vì trường `sku` có normalizer chuyển sang chữ thường, truy vấn trên khớp document 1 dù trong `_source` mã được ghi bằng chữ hoa. `term` là truy vấn cấp term: chuỗi đầu vào không được phân tích thành nhiều từ theo cách của `match`; quy tắc chuẩn hóa của trường `keyword` vẫn được áp dụng khi phù hợp.
+Because `sku` has a lowercase normalizer, this query matches document 1 even though the code was stored in uppercase in `_source`. `term` is a term-level query: the input string is not tokenized into multiple words like `match`; the `keyword` field's normalization rules still apply where configured.
 
-Tìm theo danh mục:
+Filtering by category:
 
 ```http
 GET products_demo/_search
@@ -259,7 +259,7 @@ GET products_demo/_search
 }
 ```
 
-Truy vấn trả về sản phẩm 1 và 3. Để chấp nhận một trong nhiều giá trị định danh, dùng `terms`:
+The query returns products 1 and 3. To accept any one of multiple identifier values, use `terms`:
 
 ```http
 GET products_demo/_search
@@ -272,9 +272,9 @@ GET products_demo/_search
 }
 ```
 
-Không dùng `term` trên `description` để tìm nguyên câu “Điện thoại chụp ảnh đẹp” vì `description` được phân tích thành các token; nguyên câu có thể không tồn tại dưới dạng một term. Tương tự, `term` trên `name.raw` sẽ xét giá trị tên đầy đủ, với sự phân biệt chữ hoa, chữ thường và dấu theo cấu hình hiện tại.
+Do not use `term` on `description` to search for the entire sentence “Điện thoại chụp ảnh đẹp” because `description` is analyzed into tokens; the whole sentence may not exist as a single term. Similarly, `term` on `name.raw` evaluates the full name value, respecting case and diacritics according to the current configuration.
 
-### 6.2. `range` trên số và ngày
+### 6.2. `range` on Numbers and Dates
 
 ```http
 GET products_demo/_search
@@ -290,11 +290,11 @@ GET products_demo/_search
 }
 ```
 
-`gte` nghĩa là lớn hơn hoặc bằng, `lte` nghĩa là nhỏ hơn hoặc bằng. Dữ liệu thử trả về sản phẩm 1 và 3. Với trường `date`, `range` dùng nguyên tắc tương tự nhưng so sánh thời điểm.
+`gte` means greater than or equal to, and `lte` means less than or equal to. The test data returns products 1 and 3. For `date` fields, `range` follows the same principle but compares timestamps.
 
-### 6.3. `bool`: kết hợp độ liên quan với các điều kiện bắt buộc
+### 6.3. `bool`: Combining Relevance with Required Conditions
 
-Một tình huống điển hình: người dùng tìm “chụp ảnh”, chỉ chọn danh mục điện thoại và khoảng giá từ 10 đến 20 triệu.
+A typical scenario: a user searches for “chụp ảnh”, selects only the phone category, and filters for prices between 10 and 20 million.
 
 ```http
 GET products_demo/_search
@@ -328,28 +328,28 @@ GET products_demo/_search
 }
 ```
 
-- `must` yêu cầu truy vấn con khớp và thường đóng góp vào điểm `_score` nếu truy vấn con có tính điểm.
-- `filter` yêu cầu điều kiện đúng/sai và **không trực tiếp đóng góp vào `_score`**. Đây là vị trí phù hợp cho danh mục, khoảng giá, trạng thái và điều kiện truy cập; một số bộ lọc có thể được Elasticsearch tận dụng cache.
-- `should` diễn tả điều kiện nên khớp để tăng điểm, hoặc điều kiện tối thiểu nếu cấu hình `minimum_should_match`; không nên mặc nhiên hiểu mọi `should` đều bắt buộc.
-- `must_not` loại trừ document phù hợp điều kiện.
+- `must` requires sub-queries to match and typically contributes to `_score` if the sub-query is scored.
+- `filter` requires true/false conditions and **does not directly contribute to `_score`**. This is the right place for categories, price ranges, statuses, and access conditions; Elasticsearch can also cache certain filters.
+- `should` expresses conditions that should match to boost the score, or act as a minimum threshold when `minimum_should_match` is configured; do not assume every `should` clause is mandatory by default.
+- `must_not` excludes documents matching the condition.
 
-Việc đặt cùng một điều kiện trong `must` hay `filter` có thể làm thay đổi cách tính điểm và cách thực thi. Với giới hạn cứng như “chỉ sản phẩm đang bán”, nên ưu tiên `filter` khi không cần tính mức độ liên quan cho điều kiện đó.
+Placing the same condition in `must` versus `filter` can alter scoring and execution. For hard constraints like “only active products”, prefer `filter` when relevance scoring is not needed for that condition.
 
-## 7. Relevance scoring: vì sao một kết quả xuất hiện trước?
+## 7. Relevance Scoring: Why Does One Result Appear Before Another?
 
-Khi chạy truy vấn toàn văn trong ngữ cảnh tính điểm, Elasticsearch sử dụng mô hình độ liên quan, thường là **BM25** cho trường `text`. Kết quả chứa `_score`; điểm này dùng để so sánh mức độ phù hợp *trong ngữ cảnh của một truy vấn*, không phải tỷ lệ phần trăm chính xác.
+When running a full-text query in a scoring context, Elasticsearch uses a relevance model, usually **BM25** for `text` fields. Results contain `_score`; this score is used to compare fitness *within the context of a single query*, not as an exact percentage.
 
-Những yếu tố thường ảnh hưởng đến điểm gồm:
+Factors that commonly influence the score include:
 
-- **Mức độ xuất hiện của term** trong trường (*term frequency*).
-- **Mức độ phổ biến của term** trong tập document (*inverse document frequency*): từ hiếm thường cung cấp tín hiệu phân biệt cao hơn.
-- **Độ dài trường** và cách chuẩn hóa độ dài.
-- **Boost** do ứng dụng cấu hình, chẳng hạn ưu tiên `name^3`.
-- **Kiểu truy vấn và cấu trúc kết hợp** trong `bool`.
+- **Term frequency** within the field.
+- **Inverse document frequency** across the document set: rarer terms generally provide stronger distinguishing signals.
+- **Field length** and length normalization.
+- **Boosts** configured by the application, such as prioritizing `name^3`.
+- **Query types and combination structure** inside `bool`.
 
-Ví dụ, tìm “Galaxy S24” có thể ưu tiên tài liệu chứa cụm này trong tên hơn một tài liệu chỉ nhắc thoáng qua ở mô tả, đặc biệt khi tên được boost. Tuy nhiên, **không nên đoán thứ tự hoặc giá trị `_score` cố định** vì chúng còn phụ thuộc analyzer, tập dữ liệu, số lượng document, mapping và cách thực thi.
+For example, searching “Galaxy S24” can prioritize a document containing the phrase in its name over one mentioning it briefly in the description, especially when the name is boosted. However, **do not guess fixed rankings or `_score` values** because they also depend on analyzers, the dataset, document counts, mappings, and execution details.
 
-Nếu yêu cầu là “giá tăng dần” thay vì “liên quan nhất”, ứng dụng có thể sort theo trường số:
+If the requirement is “ascending price” rather than “most relevant”, the application can sort by a numeric field:
 
 ```http
 GET products_demo/_search
@@ -365,13 +365,13 @@ GET products_demo/_search
 }
 ```
 
-Khi chỉ có bộ lọc và sort theo giá, điểm liên quan không còn là tín hiệu xếp hạng quan trọng. Khi phối hợp cả hai, có thể sắp xếp theo `_score` trước rồi dùng giá hoặc một định danh ổn định làm tiêu chí phụ.
+When only filters and price sorting are used, relevance score is no longer an important ranking signal. When combining both, you can sort by `_score` first and use price or a stable identifier as a secondary tie-breaker.
 
-## 8. Aggregations: phân tích từ chính tập document
+## 8. Aggregations: Analytics Directly from the Document Set
 
-Tìm kiếm trả về các document phù hợp (*hits*); **aggregation** trả về các nhóm (*buckets*) và số liệu (*metrics*) được tính từ các document đáp ứng truy vấn. Elasticsearch cho phép lồng metric aggregation vào bucket aggregation.
+Search returns matching documents (*hits*); **aggregations** return groups (*buckets*) and statistics (*metrics*) computed from the documents satisfying the query. Elasticsearch allows nesting metric aggregations inside bucket aggregations.
 
-### 8.1. Đếm theo danh mục và tính giá trung bình
+### 8.1. Counting by Category and Computing Average Price
 
 ```http
 GET products_demo/_search
@@ -400,28 +400,28 @@ GET products_demo/_search
 }
 ```
 
-Với ba document mẫu, kết quả về mặt ý nghĩa là:
+With the three sample documents, the conceptual result is:
 
-| Bucket `category` | `doc_count` | `average_price.value` | `highest_price.value` |
+| `category` Bucket | `doc_count` | `average_price.value` | `highest_price.value` |
 |---|---:|---:|---:|
 | `dien-thoai` | 2 | 16.990.000 | 18.990.000 |
 | `phu-kien` | 1 | 250.000 | 250.000 |
 
-`size: 0` ở cấp truy vấn có nghĩa không cần đưa danh sách hit vào phản hồi; nó **không tắt aggregation**. Ngược lại, `size: 10` bên trong `terms` giới hạn số bucket được trả về. Với dữ liệu có nhiều danh mục, `terms` mặc định không nhất thiết trả về toàn bộ giá trị duy nhất; cần lưu ý giới hạn bucket và tính chất phân tán khi diễn giải `doc_count`.
+`size: 0` at the query level means no hit list needs to be included in the response; it **does not disable aggregations**. Conversely, `size: 10` inside `terms` limits how many buckets are returned. When data has many categories, `terms` does not necessarily return every unique value by default; keep bucket limits and distributed behavior in mind when interpreting `doc_count`.
 
-Các metric thường gặp:
+Common metrics:
 
-| Aggregation | Ý nghĩa | Ví dụ sử dụng |
+| Aggregation | Meaning | Example Use |
 |---|---|---|
-| `sum` | Tổng | Tổng giá trị đã lập chỉ mục |
-| `avg` | Trung bình | Giá trung bình theo danh mục |
-| `min` / `max` | Giá trị nhỏ nhất/lớn nhất | Khoảng giá |
-| `stats` | Tập chỉ số count, min, max, avg, sum | Bảng thống kê tổng hợp |
-| `cardinality` | Ước lượng số giá trị phân biệt | Số SKU hoặc khách hàng duy nhất; kết quả có thể xấp xỉ |
+| `sum` | Sum | Total indexed value |
+| `avg` | Average | Average price by category |
+| `min` / `max` | Minimum / maximum value | Price range |
+| `stats` | Set of count, min, max, avg, sum | Summary statistics table |
+| `cardinality` | Estimate of distinct value count | Unique SKUs or customers; result may be approximate |
 
-Lưu ý: phép `avg` trên `price_vnd` phản ánh **giá trung bình của các document** hiện có, không tự suy ra doanh thu, số lượng bán hay giá trị giao dịch. Ý nghĩa kinh doanh phụ thuộc mô hình dữ liệu đầu vào.
+Note: `avg` on `price_vnd` reflects the **average price of existing documents**, and does not automatically imply revenue, units sold, or transaction value. Business meaning depends on the input data model.
 
-### 8.2. Phân tích theo thời gian
+### 8.2. Time-Based Analysis
 
 ```http
 GET products_demo/_search
@@ -438,9 +438,9 @@ GET products_demo/_search
 }
 ```
 
-Với dữ liệu mẫu, tháng 01/2026 có 2 document và tháng 02/2026 có 1 document. `date_histogram` phù hợp khi cần lập biểu đồ theo ngày, tuần, tháng hoặc năm. Hãy cân nhắc múi giờ và ranh giới các kỳ khi tổng hợp dữ liệu thực tế; mốc thời gian trong ví dụ được ghi theo UTC (ký tự `Z`).
+With the sample data, January 2026 has 2 documents and February 2026 has 1 document. `date_histogram` fits charting by day, week, month, or year. Consider time zones and period boundaries when aggregating real data; timestamps in the example are recorded in UTC (denoted by `Z`).
 
-### 8.3. Kết hợp query với aggregation
+### 8.3. Combining Query with Aggregations
 
 ```http
 GET products_demo/_search
@@ -469,11 +469,11 @@ GET products_demo/_search
 }
 ```
 
-Vì `query` lọc các document có giá từ 10 triệu, cả hai aggregation chỉ tính trên sản phẩm 1 và 3. Bucket còn `dien-thoai` với 2 document; giá trung bình là 16.990.000 VND. Điều này minh họa quy tắc quan trọng: **aggregation thường hoạt động trên tập document được query chọn**, trừ khi dùng cơ chế như `global` aggregation để thay đổi phạm vi.
+Because `query` filters documents priced at 10 million or more, both aggregations compute only over products 1 and 3. Only the `dien-thoai` bucket remains with 2 documents; the average price is 16,990,000 VND. This illustrates an important rule: **aggregations normally operate on the document set selected by the query**, unless a mechanism such as `global` aggregation is used to change scope.
 
-### 8.4. Facet: hiển thị bộ lọc trong giao diện tìm kiếm
+### 8.4. Facets: Displaying Filters in the Search UI
 
-Trên trang kết quả, ứng dụng thường muốn hiển thị “Điện thoại (1), Phụ kiện (1)” cho những sản phẩm khớp từ khóa “Samsung”, nhưng danh sách hit chỉ hiển thị danh mục mà người dùng đã chọn. `post_filter` hỗ trợ tình huống này:
+On a results page, an application often wants to display “Phones (1), Accessories (1)” for products matching the keyword “Samsung”, while the hit list only shows the category the user selected. `post_filter` supports this case:
 
 ```http
 GET products_demo/_search
@@ -499,61 +499,61 @@ GET products_demo/_search
 }
 ```
 
-Ở đây, `query` xác định phạm vi cho aggregation, còn `post_filter` tiếp tục lọc **hits** sau khi tính aggregation. Vì vậy, bucket vẫn phản ánh cả hai danh mục khớp “Samsung”, trong khi hits chỉ còn sản phẩm điện thoại Samsung. Cần chủ động thiết kế phạm vi facet để không khiến người dùng hiểu nhầm con số.
+Here, `query` defines the scope for the aggregations, while `post_filter` further filters **hits** after aggregations are computed. Thus, the buckets still reflect both categories matching “Samsung”, while hits only contain Samsung phones. Facet scoping should be designed intentionally so users do not misinterpret the counts.
 
-## 9. Thiết kế truy vấn theo tình huống
+## 9. Scenario-Based Query Design
 
-| Yêu cầu của người dùng | Cách triển khai thích hợp | Điều cần tránh |
+| User Requirement | Appropriate Implementation | What to Avoid |
 |---|---|---|
-“Tìm sản phẩm mô tả khả năng chụp ảnh” | `match` trên `description` | `term` với nguyên câu trên `text` |
-“Tìm tên hoặc mô tả có Galaxy S24” | `multi_match`, boost tên nếu cần | Đòi mọi trường đều phải khớp |
-“Tìm đúng cụm từ Galaxy S24” | `match_phrase` trên `name` | Coi đây là đối sánh byte-to-byte |
-“Lấy đúng SKU SM-S24-256” | `term` trên `sku` kiểu `keyword` | `match` trên mã định danh |
-“Chỉ điện thoại từ 10 đến 20 triệu” | `bool.filter` + `term` + `range` | Dùng score để thể hiện điều kiện giá |
-“Đếm sản phẩm mỗi danh mục” | `terms aggregation` trên `category` | Aggregate trực tiếp trên `text` |
-“Xem biến động số document theo tháng” | `date_histogram` trên `created_at` | Nhóm trực tiếp trên chuỗi ngày không chuẩn |
-“Bộ lọc danh mục không mất các facet khác” | Kết hợp `query`, `aggs`, `post_filter` theo mục đích | Áp một bộ lọc toàn cục mà không xét phạm vi facet |
+| “Find products describing photo capabilities” | `match` on `description` | `term` with the full sentence on `text` |
+| “Find Galaxy S24 in name or description” | `multi_match`, boost name if needed | Requiring all fields to match |
+| “Find the exact phrase Galaxy S24” | `match_phrase` on `name` | Treating this as byte-to-byte matching |
+| “Get exact SKU SM-S24-256” | `term` on `sku` of type `keyword` | `match` on an identifier code |
+| “Only phones from 10 to 20 million” | `bool.filter` + `term` + `range` | Using score to express price conditions |
+| “Count products per category” | `terms aggregation` on `category` | Aggregating directly on `text` |
+| “View document count trends by month” | `date_histogram` on `created_at` | Grouping directly on unstandardized date strings |
+| “Category filter does not hide other facets” | Combine `query`, `aggs`, and `post_filter` purposefully | Applying a global filter without considering facet scope |
 
-Một nguyên tắc thiết kế tốt là xác định trước ba lớp yêu cầu: **điều kiện cần đúng**, **tín hiệu nên tăng độ liên quan**, và **số liệu cần tổng hợp**. Sau đó ánh xạ chúng lần lượt vào filter, scoring query và aggregation.
+A good design principle is to identify three layers of requirements up front: **conditions that must be true**, **signals that should increase relevance**, and **metrics to aggregate**. Then map them respectively to filters, scoring queries, and aggregations.
 
-## 10. Các sai lầm phổ biến và hướng xử lý
+## 10. Common Mistakes and How to Handle Them
 
-**1. Dùng `term` để tìm câu trên trường `text`.** Vì văn bản đã được analyzer tách token, nguyên câu thường không phải một term duy nhất. Hãy dùng `match`/`match_phrase`, hoặc lập thêm `keyword` nếu thật sự cần khớp toàn chuỗi.
+**1. Using `term` to search for a sentence on a `text` field.** Because text is split into tokens by an analyzer, the whole sentence usually does not exist as a single term. Use `match`/`match_phrase`, or add a `keyword` sub-field if whole-string matching is truly needed.
 
-**2. Dùng `match` để kiểm tra định danh chính xác.** Trường định danh cần ổn định và thường không nên tách từ. Hãy dùng `keyword` kết hợp `term`, quy định rõ chính sách chữ hoa/chữ thường qua normalizer nếu cần.
+**2. Using `match` to check exact identifiers.** Identifier fields need to be stable and generally should not be tokenized. Use `keyword` combined with `term`, explicitly defining casing rules via a normalizer if needed.
 
-**3. Aggregate/sort trực tiếp trên `text`.** Trường `text` thông thường không có `doc_values`; bật `fielddata` có thể tốn bộ nhớ. Hãy dùng trường `keyword` hoặc multi-field như `name.raw`.
+**3. Aggregating/sorting directly on `text`.** `text` fields normally do not have `doc_values`; enabling `fielddata` can consume large amounts of memory. Use a `keyword` field or a multi-field like `name.raw`.
 
-**4. Nghĩ mọi kết quả khớp đều có cùng ý nghĩa.** Full-text search trả về mức độ liên quan; `_score` phụ thuộc nội dung và truy vấn. Nếu muốn một phép kiểm tra đúng/sai, hãy dùng điều kiện lọc phù hợp.
+**4. Assuming every matching result means the same thing.** Full-text search returns degrees of relevance; `_score` depends on content and query. If you want a true/false check, use an appropriate filter condition.
 
-**5. Đọc sai số liệu tổng hợp.** Aggregation trên tập đã lọc trả lời một câu hỏi khác aggregation trên toàn bộ index. Luôn xác định rõ phạm vi tài liệu, đơn vị số liệu, kỳ thời gian và việc giá trị `cardinality` có thể xấp xỉ.
+**5. Misreading aggregated metrics.** An aggregation on a filtered subset answers a different question than an aggregation over the entire index. Always clarify document scope, metric units, time windows, and the fact that `cardinality` can be approximate.
 
-**6. Giả định vừa ghi là tìm thấy ngay.** Elasticsearch gần thời gian thực; cần hiểu chu kỳ refresh. Trong bài tập có thể gọi `_refresh`, còn môi trường vận hành nên chọn chính sách refresh phù hợp.
+**6. Assuming writes are immediately searchable.** Elasticsearch is near real-time; you must understand refresh cycles. In exercises you can call `_refresh`, while in production choose an appropriate refresh policy.
 
-**7. Bỏ qua kích thước và đặc tính của tập dữ liệu.** `terms` có `size` và giới hạn bucket; với số nhóm rất lớn và cần duyệt đầy đủ, xem xét `composite aggregation`. Với phân trang sâu, nên tìm hiểu `search_after` và *point in time (PIT)* thay cho tăng `from`/`size` quá cao. Tránh truy vấn wildcard/regexp quá rộng khi chưa đo lường.
+**7. Ignoring dataset size and characteristics.** `terms` has a `size` and bucket limits; with very large group counts requiring full traversal, consider `composite aggregation`. For deep pagination, learn `search_after` and *point in time (PIT)* instead of raising `from`/`size` too high. Avoid overly broad wildcard/regexp queries without measurement.
 
-**8. Dùng số hit như số lượng tuyệt đối mà không kiểm tra.** Phản hồi `hits.total` có cả `value` và `relation`; khi `relation` là `gte`, số đó là ngưỡng dưới. Nếu cần đếm chính xác một cách có chủ ý, cân nhắc `track_total_hits: true` và chi phí đi kèm.
+**8. Treating hit counts as exact totals without checking.** The `hits.total` response includes both `value` and `relation`; when `relation` is `gte`, the number is a lower bound. If an exact count is intentionally needed, consider `track_total_hits: true` and its associated cost.
 
-**9. Kỳ vọng analyzer mặc định xử lý mọi đặc thù tiếng Việt.** Hãy thử với từ ghép, dấu, tên riêng và lỗi gõ thực tế; đánh giá bằng bộ truy vấn kiểm thử, sau đó mới quyết định custom analyzer, synonym hoặc phương án tìm kiếm khác.
+**9. Expecting the default analyzer to handle all Vietnamese specifics.** Test with real compound words, diacritics, proper nouns, and typos; evaluate with a test query set before deciding on a custom analyzer, synonyms, or another search approach.
 
-## 11. Bài tập tự thực hành
+## 11. Practice Exercises
 
-1. **Thay đổi toán tử:** chạy `match` trên `description` với `operator: "or"` rồi đổi sang `"and"`. So sánh tập kết quả sau khi thay đổi từ khóa; giải thích sự khác nhau dựa trên token.
-2. **Kiểm tra exact match:** tìm `sku` bằng chữ hoa và chữ thường, rồi so sánh với truy vấn `term` trên `name.raw` có khác biệt chữ hoa. Giải thích vai trò của `normalizer`.
-3. **Kết hợp lọc và điểm:** tìm từ khóa “galaxy” trên tên, lọc `category = "dien-thoai"`, sau đó bỏ bộ lọc. Quan sát số hit và `_score`.
-4. **Đổi phạm vi thống kê:** tính trung bình `price_vnd` của toàn bộ index rồi chỉ của danh mục `dien-thoai`. Giải thích vì sao hai số khác nhau.
-5. **Xây dựng facet:** tìm “samsung”, hiển thị bucket theo danh mục, chọn danh mục điện thoại bằng `post_filter` và kiểm tra vì sao bucket vẫn có phụ kiện.
+1. **Change the operator:** run `match` on `description` with `operator: "or"` and then switch to `"and"`. Compare the result sets after changing keywords; explain the difference based on tokens.
+2. **Test exact matching:** search `sku` using uppercase and lowercase, then compare with a `term` query on `name.raw` with differing letter cases. Explain the role of `normalizer`.
+3. **Combine filtering and scoring:** search for the keyword “galaxy” in the name, filter `category = "dien-thoai"`, and then remove the filter. Observe the hit counts and `_score`.
+4. **Change aggregation scope:** compute the average `price_vnd` across the entire index and then only for the `dien-thoai` category. Explain why the two numbers differ.
+5. **Build facets:** search for “samsung”, display buckets by category, select the phone category via `post_filter`, and verify why the accessories bucket still appears.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao `text` hỗ trợ tìm theo từ nhưng không phải lựa chọn mặc định để aggregate theo giá trị đầy đủ?
-- Khi nào `match_phrase` vẫn không được xem là “đối sánh chính xác”?
-- Vì sao điều kiện danh mục nên đặt trong `bool.filter` khi mục tiêu chỉ là giới hạn kết quả?
-- Nếu truy vấn `query` chỉ chọn sản phẩm đắt hơn 10 triệu, aggregation trên `category` sẽ nhìn thấy những tài liệu nào?
-- Điểm khác nhau giữa `_score` và `doc_count` là gì?
+- Why does `text` support word-based search yet is not the default choice for aggregating by full values?
+- When is `match_phrase` still not considered “exact matching”?
+- Why should a category condition be placed in `bool.filter` when the goal is only to restrict results?
+- If `query` only selects products costing more than 10 million, which documents will an aggregation on `category` see?
+- What is the difference between `_score` and `doc_count`?
 
-## 12. Kết nối với các chủ đề tiếp theo
+## 12. Connecting to Upcoming Topics
 
-Từ ba khả năng nền tảng này, có thể tiếp tục học cách lựa chọn analyzer và multi-field trong **mapping**, tối ưu biểu thức **Query DSL**, giải thích và điều chỉnh **BM25/relevance**, thiết kế dashboard bằng **aggregations**, mở rộng sang **vector search** khi cần tìm theo ngữ nghĩa, và kiểm tra độ trễ khi phân bố dữ liệu trên **shard**. Các ứng dụng Java hoặc Spring Data Elasticsearch cuối cùng vẫn cần quyết định cùng một vấn đề: trường nào được lập chỉ mục theo cách nào, truy vấn nào dùng để tìm, điều kiện nào để lọc, và số liệu nào cần tổng hợp.
+From these three foundational capabilities, you can move on to choosing analyzers and multi-fields in **mappings**, optimizing **Query DSL** expressions, explaining and tuning **BM25/relevance**, designing dashboards with **aggregations**, extending into **vector search** for semantic queries, and checking latency when distributing data across **shards**. Java or Spring Data Elasticsearch applications ultimately still have to decide the same questions: how each field is indexed, which query searches, which condition filters, and which metrics are aggregated.
 
-Thông điệp thực hành cần ghi nhớ: **chọn mapping theo mục đích của từng trường; dùng full-text query để đánh giá liên quan, term/range filter để kiểm tra điều kiện, và aggregation để trả lời câu hỏi thống kê trên tập dữ liệu đã xác định.**
+Practical takeaway to remember: **choose mappings according to each field's purpose; use full-text queries to assess relevance, term/range filters to enforce conditions, and aggregations to answer statistical questions over a well-defined dataset.**

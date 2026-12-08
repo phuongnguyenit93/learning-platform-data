@@ -1,273 +1,273 @@
-# Đo chuẩn với tải đại diện, thời gian làm nóng và điều kiện tái lập
+# Benchmarking with Representative Load, Warm-up, and Reproducible Conditions
 
-## 1. Benchmark trả lời câu hỏi gì?
+## 1. What questions does a benchmark answer?
 
-Trong chương **Hiệu năng và tin cậy**, **đo chuẩn (benchmarking)** là quá trình đo hành vi của một chương trình hoặc hệ thống dưới **khối lượng công việc và điều kiện đã xác định**, sau đó dùng kết quả để đánh giá hoặc so sánh. Benchmark có giá trị khi trả lời được câu hỏi cụ thể, chẳng hạn:
+In the **Performance and Reliability** chapter, **benchmarking** is the process of measuring a program or system's behavior under a **defined workload and controlled conditions**, then using the results to evaluate or compare. A benchmark is valuable when it answers a concrete question, such as:
 
-- Một thuật toán tìm kiếm mới có giảm thời gian xử lý với dữ liệu thực tế không?
-- API sản phẩm có đáp ứng được 150 yêu cầu mỗi giây vào giờ cao điểm không?
-- Sau khi thêm bộ nhớ đệm, độ trễ của 95% yêu cầu có cải thiện mà không làm tăng lỗi không?
-- Hệ thống có giữ được hiệu năng ổn định trong một khoảng tải kéo dài hay không?
+- Does a new search algorithm reduce processing time on realistic data?
+- Can the product API sustain 150 requests per second during peak hours?
+- After adding caching, does latency for 95% of requests improve without increasing errors?
+- Does the system maintain stable performance across an extended load window?
 
-Những câu hỏi đó khác nhau về **phạm vi**, **tải cần tạo** và **chỉ số phải quan sát**. Kết quả chạy một hàm trên máy cá nhân không tự chứng minh API triển khai trên mạng sẽ nhanh hơn. Ngược lại, một phép thử trên toàn hệ thống thường không chỉ ra ngay dòng mã nào gây chậm. Cần chọn mức đo phù hợp với quyết định cần đưa ra.
+Those questions differ in **scope**, **load to generate**, and **metrics to observe**. Running a function on a laptop does not automatically prove a networked API will be faster. Conversely, a system-wide test rarely points directly to the slow line of code. Choose the measurement level matching the decision at hand.
 
-Một kết quả benchmark hữu ích phải gắn với ít nhất bốn thông tin:
+A useful benchmark result must include at least four pieces of context:
 
-1. **Đã đo cái gì?** Phiên bản mã, thao tác và ranh giới đo.
-2. **Đo với tải nào?** Dữ liệu, tần suất, mức đồng thời và phân bố yêu cầu.
-3. **Đo trong điều kiện nào?** Máy, cấu hình, môi trường, trạng thái cache và giai đoạn warm-up.
-4. **Kết quả được tổng hợp ra sao?** Thời lượng đo, các mẫu thu thập, lỗi, độ biến thiên và cách so sánh.
+1. **What was measured?** Code version, operations, and measurement boundaries.
+2. **Under what load?** Data, request rate, concurrency level, and request distribution.
+3. **Under what conditions?** Machine, configuration, environment, cache state, and warm-up phase.
+4. **How were results summarized?** Measurement duration, collected samples, errors, variance, and comparison method.
 
-Không có một con số “thời gian chạy” hoặc “yêu cầu/giây” đúng cho mọi hoàn cảnh. Mục tiêu là tạo ra **bằng chứng đo lường gắn với bối cảnh sử dụng**.
+There is no single “runtime” or “requests/sec” number valid for every situation. The goal is to produce **measurement evidence grounded in usage context**.
 
-### 1.1. Phân biệt các hoạt động gần nhau
+### 1.1. Distinguishing related activities
 
-| Hoạt động | Câu hỏi chính | Ví dụ |
+| Activity | Primary question | Example |
 | --- | --- | --- |
-| **Microbenchmark** | Một thao tác nhỏ tốn bao lâu/tài nguyên gì? | So sánh hai cách tra cứu trong một cấu trúc dữ liệu. |
-| **Application/system benchmark** | Ứng dụng hoàn chỉnh hoạt động ra sao với khối lượng cụ thể? | Đo API đọc sản phẩm kèm database và cache. |
-| **Load test** | Hệ thống đáp ứng tải dự kiến như thế nào? | Tạo mức 150 yêu cầu/giây trong 15 phút. |
-| **Stress test** | Hệ thống bắt đầu suy giảm hoặc lỗi ở giới hạn nào? | Tăng dần tốc độ yêu cầu đến khi không còn đáp ứng tiêu chí. |
-| **Soak/endurance test** | Hiệu năng có suy giảm qua thời gian dài không? | Theo dõi bộ nhớ, kết nối và lỗi trong nhiều giờ. |
-| **Profiling** | Thời gian CPU, bộ nhớ hoặc I/O được sử dụng ở đâu? | Tìm hàm tiêu tốn nhiều CPU hoặc truy vấn SQL chậm. |
+| **Microbenchmark** | How long / what resources does a small operation take? | Comparing two lookup approaches in one data structure. |
+| **Application/system benchmark** | How does the full application behave under a specific workload? | Measuring product-read API alongside database and cache. |
+| **Load test** | How does the system handle expected traffic? | Generating 150 requests/second for 15 minutes. |
+| **Stress test** | At what limit does the system start degrading or failing? | Ramping request rate until criteria are no longer met. |
+| **Soak/endurance test** | Does performance degrade over long durations? | Monitoring memory, connections, and errors for many hours. |
+| **Profiling** | Where are CPU time, memory, or I/O being spent? | Finding CPU-heavy functions or slow SQL queries. |
 
-Các hoạt động có thể kết hợp: benchmark đo sự khác biệt, còn profiler cung cấp bằng chứng để tìm nguyên nhân. Chủ đề của bài này tập trung vào ba yếu tố quyết định chất lượng kết quả benchmark: **tải đại diện**, **làm nóng (warm-up)** và **điều kiện tái lập**.
+These activities can be combined: benchmarks measure differences, while profilers provide evidence to locate causes. This lesson focuses on three factors determining benchmark quality: **representative load**, **warm-up**, and **reproducible conditions**.
 
-## 2. Thiết kế tải đại diện cho người dùng và dữ liệu thực tế
+## 2. Designing representative load for real users and data
 
-Một benchmark chỉ có ý nghĩa trong phạm vi của **workload** mà nó mô phỏng. Nếu sản phẩm thực có nhiều thao tác đọc, tìm kiếm và ghi dữ liệu nhưng phép thử chỉ gọi một URL trả về kết quả từ cache, con số rất đẹp có thể không phản ánh trải nghiệm khách hàng.
+A benchmark is meaningful only within the bounds of the **workload** it simulates. If the real product executes reads, searches, and writes yet the test repeatedly hits a single cached URL, flattering numbers will not reflect real customer experience.
 
-### 2.1. Workload gồm nhiều chiều, không chỉ số request
+### 2.1. Workloads are multi-dimensional, not just request counts
 
-| Chiều tải | Câu hỏi cần trả lời | Ví dụ cần mô tả |
+| Load dimension | Question to answer | Example to specify |
 | --- | --- | --- |
-| **Loại thao tác** | Người dùng thực hiện những việc gì? | Xem sản phẩm, tìm kiếm, thêm giỏ, đặt hàng. |
-| **Tỷ lệ thao tác** | Mỗi thao tác xuất hiện bao nhiêu? | 70% xem, 20% tìm kiếm, 10% đặt hàng. |
-| **Dữ liệu đầu vào** | Kích thước và độ đa dạng ra sao? | 1 triệu sản phẩm; truy vấn ngắn/dài; mã hợp lệ/không hợp lệ. |
-| **Tập dữ liệu được truy cập** | Truy cập phân bố đều hay tập trung vào một số bản ghi? | 20% sản phẩm chiếm 80% lượt xem, nếu số liệu thực tế chứng minh điều đó. |
-| **Tốc độ đến** | Bao nhiêu yêu cầu đến theo thời gian? | 150 yêu cầu/giây trung bình, có đợt tăng 300 yêu cầu/giây. |
-| **Mức đồng thời** | Có bao nhiêu yêu cầu hoặc phiên hoạt động cùng lúc? | Hàng chục yêu cầu đang xử lý; nhiều phiên chờ thao tác. |
-| **Nhịp người dùng** | Giữa các thao tác có thời gian suy nghĩ không? | Xem sản phẩm rồi chờ vài giây trước khi tìm kiếm. |
-| **Tỷ lệ đọc/ghi** | Thao tác có thay đổi dữ liệu không? | Đọc catalog, tạo đơn, cập nhật tồn kho. |
-| **Phụ thuộc** | Có database, mạng, cache, dịch vụ khác? | Tìm kiếm gọi search service; đặt hàng gọi database và cổng thanh toán thử. |
-| **Trạng thái dữ liệu** | Cache nóng/lạnh; số bản ghi; phân trang? | Trang đầu khác trang sâu; cache hit khác cache miss. |
+| **Operation types** | What actions do users perform? | View product, search, add to cart, checkout. |
+| **Operation mix** | How often does each action occur? | 70% view, 20% search, 10% checkout. |
+| **Input data** | What are size and diversity? | 1 million products; short/long queries; valid/invalid IDs. |
+| **Accessed dataset** | Is access uniform or skewed toward certain records? | 20% of products get 80% of views, if real metrics support it. |
+| **Arrival rate** | How many requests arrive over time? | 150 requests/sec average, with 300 requests/sec bursts. |
+| **Concurrency** | How many requests or sessions are active at once? | Tens of in-flight requests; many sessions pausing between actions. |
+| **User pacing** | Is there think time between actions? | Viewing a product then waiting several seconds before searching. |
+| **Read/write ratio** | Do operations mutate data? | Reading catalog, creating orders, updating inventory. |
+| **Dependencies** | Are database, network, cache, or other services involved? | Search calls search service; checkout hits DB and sandbox payment gateway. |
+| **Data state** | Warm/cold cache; row counts; pagination? | First page differs from deep pages; cache hit differs from miss. |
 
-Các tỷ lệ minh họa trong bảng **không phải cấu hình mặc định**. Chúng cần được xây dựng từ log ứng dụng, dữ liệu quan sát có thẩm quyền, hành trình nghiệp vụ hoặc mô hình dự báo có ghi rõ giả định. Khi dùng dữ liệu lấy từ hệ thống thực, hãy loại bỏ hoặc ẩn thông tin nhạy cảm trước khi đưa vào môi trường thử.
+The illustrative ratios in the table are **not default configs**. Build them from application logs, authoritative telemetry, business journeys, or documented forecast models. When sourcing data from production, scrub or anonymize sensitive fields before putting them into test environments.
 
-### 2.2. Ví dụ: benchmark ứng dụng bán hàng
+### 2.2. Example: benchmarking an e-commerce application
 
-Giả sử nhóm cần đánh giá hệ thống bán hàng với tải mục tiêu **100 yêu cầu/giây** ở môi trường thử nghiệm. Kịch bản minh họa:
+Suppose a team needs to evaluate a retail system at a target load of **100 requests/second** in a staging environment. Illustrative scenario:
 
-| Hành vi | Tỷ lệ dự kiến | Lượng yêu cầu ở mức 100 req/s | Dữ liệu đầu vào cần thay đổi |
+| Action | Expected share | Rate at 100 req/s | Input data variations |
 | --- | ---: | ---: | --- |
-| Xem chi tiết sản phẩm | 70% | 70 req/s | Mã sản phẩm phổ biến/ít phổ biến, sản phẩm có/không có cache. |
-| Tìm kiếm | 20% | 20 req/s | Từ khóa phổ biến/hiếm, số lượng kết quả, trang kết quả. |
-| Đặt hàng | 10% | 10 req/s | Số lượng mặt hàng, tình trạng tồn kho, phương thức thanh toán thử. |
-| **Tổng** | **100%** | **100 req/s** | Dùng tập dữ liệu và kịch bản đã chuẩn bị. |
+| View product detail | 70% | 70 req/s | Popular/unpopular SKUs, cached/uncached products. |
+| Search | 20% | 20 req/s | Frequent/rare keywords, result counts, result pages. |
+| Place order | 10% | 10 req/s | Item counts, stock status, test payment methods. |
+| **Total** | **100%** | **100 req/s** | Using prepared datasets and scripts. |
 
-Ở mức 100 yêu cầu/giây, nếu duy trì chính xác trong **10 phút đo ổn định**, bộ tạo tải dự kiến phát ra **60.000 yêu cầu**. Đây là số lượng *được lên lịch gửi*, không bảo đảm hệ thống sẽ xử lý thành công đủ 60.000 yêu cầu. Phải ghi riêng số yêu cầu đã gửi, đã hoàn tất, thất bại, bị từ chối hoặc không thể tạo vì bộ sinh tải quá tải.
+At 100 requests/second sustained accurately over a **10-minute steady measurement**, the load generator is expected to schedule **60,000 requests**. That is the count *scheduled to be sent*, not a guarantee the system will successfully complete all 60,000. Record sent, completed, failed, rejected, and dropped/unsent requests separately.
 
-Để tải có tính đại diện, nên mô phỏng thêm những đặc điểm thực tế:
+To keep the load representative, simulate additional real-world characteristics:
 
-- **Độ lệch truy cập:** sản phẩm nổi bật thường được xem nhiều hơn sản phẩm hiếm; nếu toàn bộ request trỏ vào một sản phẩm, cache hit có thể cao bất thường.
-- **Kích thước dữ liệu:** database với 1.000 bản ghi có thể hành xử khác với database hàng triệu bản ghi, nhất là khi chỉ mục không phù hợp hoặc toàn bộ dữ liệu vừa bộ nhớ.
-- **Luồng nghiệp vụ:** đặt hàng phải tạo trạng thái đúng; việc lặp vô hạn một đơn hàng trùng khóa có thể chủ yếu đo lỗi xác thực thay vì đo luồng thành công.
-- **Dữ liệu thử độc lập:** mỗi đơn có mã riêng; kế hoạch reset/cleanup phải được xác định để dữ liệu không tăng vô hạn qua các lượt đo.
-- **Đường lỗi:** thêm một tỷ lệ có chủ đích các thao tác bị từ chối, timeout hoặc hết hàng nếu những tình huống đó thuộc phạm vi cần đánh giá; báo cáo tách biệt khỏi luồng thành công.
+- **Access skew:** popular products are viewed far more often than rare ones; hitting a single product inflates cache hit rates artificially.
+- **Dataset scale:** a database with 1,000 rows behaves very differently from millions of rows, especially if indexes mismatch or everything fits in RAM.
+- **Business flows:** order creation must produce valid state; repeating one duplicate-key order endlessly may mostly test validation errors instead of success paths.
+- **Independent test data:** each order uses a unique identifier; define reset/cleanup plans so data does not grow unboundedly across runs.
+- **Error paths:** intentionally include a share of rejected, timed-out, or out-of-stock operations if in scope; report separately from happy paths.
 
-Các thao tác tạo đơn hoặc thanh toán chỉ được thực hiện trên **môi trường thử nghiệm với tài khoản và dịch vụ sandbox**, tránh tác động dữ liệu giao dịch thực tế.
+Order creation or payment actions must run only in **test environments using sandbox accounts and mock services**, avoiding any impact on real transactions.
 
-### 2.3. Arrival rate khác số người dùng ảo
+### 2.3. Arrival rate vs. virtual users
 
-Hai cách tạo tải phổ biến:
+Two common load-generation models:
 
-- **Closed-loop:** mỗi người dùng ảo gửi một yêu cầu, chờ phản hồi rồi mới gửi tiếp (có thể thêm thời gian suy nghĩ). Khi hệ thống chậm, tốc độ tạo yêu cầu tự giảm.
-- **Open-loop:** bộ sinh tải cố gắng gửi yêu cầu theo lịch độc lập với thời gian phản hồi, chẳng hạn 100 yêu cầu mới mỗi giây.
+- **Closed-loop:** each virtual user sends a request, waits for a response, and only then sends the next (possibly with think time). When the server slows down, the request creation rate automatically drops.
+- **Open-loop:** the load generator attempts to send requests on a schedule independent of response time, e.g., 100 new requests per second.
 
-Closed-loop hữu ích khi mô phỏng hành vi người dùng và số phiên hoạt động. Open-loop hữu ích khi muốn xác định phản ứng của dịch vụ trước **tốc độ yêu cầu đến từ bên ngoài**. Chọn mô hình phù hợp với câu hỏi đo và bảo đảm bộ sinh tải có đủ tài nguyên.
+Closed-loop is useful for simulating interactive user behavior and active sessions. Open-loop is useful for testing service response to **external arrival rates**. Pick the model matching the question and ensure the generator has ample resources.
 
-Ví dụ, nếu dịch vụ khựng 2 giây, một người dùng ảo closed-loop sẽ chờ rồi mới gửi yêu cầu tiếp, khiến tổng số yêu cầu đến giảm. Nếu công cụ chỉ đo yêu cầu đã bắt đầu và bỏ qua những thời điểm đáng lẽ phải gửi, báo cáo có thể **đánh giá thấp độ trễ khi quá tải**; hiện tượng này thường được gọi là **coordinated omission**. Với tải open-loop, cũng phải ghi nhận lượt gửi bị trễ hoặc bị rơi khi bộ tạo tải không theo kịp lịch.
+For instance, if a service stalls for 2 seconds, a closed-loop virtual user waits before sending its next request, reducing total incoming requests. If the tool only times started requests and ignores missed send slots, reports can **underestimate latency under overload**—a phenomenon commonly called **coordinated omission**. Under open-loop load, also record delayed or dropped sends if the generator falls behind schedule.
 
-Trong điều kiện hệ thống **ổn định**, định luật Little liên hệ lượng công việc trung bình trong hệ thống với thông lượng thực và thời gian lưu lại trung bình:
+Under **steady-state** conditions, Little's Law links average work in the system with effective throughput and average residence time:
 
 \[
 L = \lambda W
 \]
 
-Trong đó `L` là số yêu cầu trung bình đang ở trong hệ thống; `λ` là số yêu cầu hoàn tất trung bình mỗi giây khi dòng vào và ra cân bằng; `W` là thời gian trung bình một yêu cầu ở trong hệ thống. Ví dụ, với thông lượng thực **100 req/s** và thời gian trong hệ thống trung bình **0,3 giây**, ta ước lượng khoảng **30 yêu cầu** đang hiện diện trung bình. Quan hệ này **không biến 100 req/s thành 100 người dùng** và không nên áp dụng máy móc trong giai đoạn hàng đợi đang tăng liên tục.
+Where `L` is average requests currently in the system; `λ` is average completed requests per second when inflow and outflow balance; and `W` is average time a request spends in the system. For example, with **100 req/s** effective throughput and **0.3 seconds** average time in the system, we estimate about **30 requests** present on average. This relation **does not equate 100 req/s to 100 users** and must not be applied mechanically while queues grow continuously.
 
-## 3. Chọn chỉ số: nhanh, ổn định và đúng
+## 3. Choosing metrics: fast, stable, and correct
 
-Benchmark đáng tin cần đo cả **hiệu năng** lẫn **tính đúng và khả năng phục vụ**. Một hệ thống trả về lỗi ngay lập tức có thể có độ trễ thấp, nhưng không thể gọi là đáp ứng tốt.
+Reliable benchmarks measure both **performance** and **correctness/availability**. A system returning errors instantly can look low-latency, yet cannot be called responsive.
 
-### 3.1. Các chỉ số cơ bản
+### 3.1. Core metrics
 
-| Chỉ số | Ý nghĩa | Cạm bẫy cần tránh |
+| Metric | Meaning | Pitfalls to avoid |
 | --- | --- | --- |
-| **Latency** | Thời gian của một yêu cầu/đơn vị công việc | Phải xác định đo từ đâu đến đâu; phân biệt thời gian client thấy và thời gian service xử lý. |
-| **Throughput** | Lượng công việc hoàn tất mỗi đơn vị thời gian | Tách *offered load* (yêu cầu gửi đến) và *achieved throughput* (thực tế hoàn tất). |
-| **Error rate** | Tỷ lệ yêu cầu thất bại hoặc không đạt tiêu chí | Ghi lỗi HTTP, timeout, sai kết quả, lỗi nghiệp vụ theo định nghĩa rõ ràng. |
-| **Concurrency/in-flight** | Lượng công việc đang xử lý đồng thời | Không đồng nhất với số người dùng đăng nhập. |
-| **CPU, memory, GC** | Mức dùng tài nguyên xử lý và thu gom rác | CPU cao không tự khẳng định tối ưu; phải xem cả throughput, latency và giới hạn tài nguyên. |
-| **Disk/network/database** | I/O, kết nối, truy vấn, hàng đợi và chờ khóa | Thiếu các chỉ số này dễ nhầm nghẽn database thành lỗi CPU ứng dụng. |
+| **Latency** | Duration of a request/unit of work | Specify start-to-end boundaries; separate client-perceived time from server processing. |
+| **Throughput** | Work completed per unit time | Separate *offered load* (requests sent) from *achieved throughput* (actually completed). |
+| **Error rate** | Share of failed or non-compliant requests | Record HTTP errors, timeouts, wrong outputs, and business errors by clear rules. |
+| **Concurrency/in-flight** | Work currently executing simultaneously | Do not equate with logged-in users. |
+| **CPU, memory, GC** | Processing resource usage and garbage collection | High CPU alone proves neither optimality nor failure; pair with throughput, latency, limits. |
+| **Disk/network/database** | I/O, connections, queries, queues, lock waits | Missing these makes DB bottlenecks look like app CPU bugs. |
 
-Trong ứng dụng web, cần đặt tên cụ thể: `latency_client` là từ lúc bộ sinh tải gửi tới khi nhận phản hồi; `latency_server` có thể không bao gồm độ trễ mạng; `queue_wait` đo thời gian chờ trước xử lý. Các giá trị đó **không hoán đổi cho nhau**.
+In web apps, name metrics explicitly: `latency_client` spans from generator send to receipt; `latency_server` may exclude network transit; `queue_wait` measures pre-processing queueing. These values are **not interchangeable**.
 
-### 3.2. Percentile và độ trễ đuôi
+### 3.2. Percentiles and tail latency
 
-Một trung bình tốt có thể che khuất những yêu cầu rất chậm. Các **percentile** giúp quan sát phân bố:
+A good average can hide very slow requests. **Percentiles** expose the distribution:
 
-- **p50:** khoảng 50% mẫu có độ trễ không lớn hơn ngưỡng đó, theo quy ước percentile của công cụ.
-- **p95:** khoảng 95% mẫu không lớn hơn ngưỡng đó; hữu ích để theo dõi phần đuôi chậm hơn đa số yêu cầu.
-- **p99:** khoảng 99% mẫu không lớn hơn ngưỡng đó; chỉ rõ một phần nhỏ yêu cầu rất chậm.
-- **Max:** giá trị lớn nhất quan sát được; nhạy với nhiễu và kích thước mẫu nhưng có ích khi điều tra ngoại lệ.
+- **p50:** ~50% of samples have latency no greater than this threshold, per the tool's percentile convention.
+- **p95:** ~95% of samples are no greater than this threshold; useful for tracking the slower tail beyond most requests.
+- **p99:** ~99% of samples are no greater than this threshold; highlights a small fraction of very slow requests.
+- **Max:** highest observed value; sensitive to noise and sample size yet useful for outlier investigation.
 
-Ví dụ một phép đo có `p50 = 90 ms`, `p95 = 280 ms`, `p99 = 800 ms` nghĩa là nhiều yêu cầu phản hồi nhanh nhưng phần đuôi có thể chậm đáng kể. Không nên diễn giải `p99 = 800 ms` thành “mọi yêu cầu đều không quá 800 ms” vì khoảng 1% mẫu có thể chậm hơn. Cũng cần nhớ cách nội suy percentile của các công cụ có thể khác nhau, nên so sánh theo **cùng một cách tính**.
+For example, a run with `p50 = 90 ms`, `p95 = 280 ms`, `p99 = 800 ms` shows most requests respond fast while the tail lags considerably. Never interpret `p99 = 800 ms` as “every request is at most 800 ms,” because ~1% of samples can be slower. Also remember percentile interpolation varies across tools, so compare using the **same calculation method**.
 
-Percentile chỉ có ý nghĩa khi số mẫu đủ phù hợp và được thu thập trong khoảng đo rõ ràng. Với 100 yêu cầu, phần đuôi p99 chịu ảnh hưởng lớn bởi một vài quan sát. Với hàng chục nghìn yêu cầu, số liệu ổn định hơn nhưng **không phải mọi mẫu đều độc lập**: nhiều request chịu chung một lần GC hoặc cùng một đợt nghẽn mạng. Thực hành tốt là xem histogram, các đợt tăng đột biến theo thời gian và biến động giữa nhiều lượt chạy.
+Percentiles are meaningful only with adequate sample counts collected over clear windows. With 100 requests, p99 swings wildly on just one or two observations. With tens of thousands of requests, figures stabilize, though **not all samples are independent**: many requests may share a single GC pause or network hiccup. Best practice is inspecting histograms, time-series spikes, and run-to-run variance.
 
-**Không chỉ tính latency trên các response thành công rồi bỏ qua timeout.** Khi quá tải, cách lọc đó có thể khiến các yêu cầu hoàn tất nhanh trông đẹp hơn trong khi nhiều yêu cầu không nhận được kết quả. Hãy công bố tỷ lệ và số lượng thất bại, cách ghi nhận timeout và mọi điều kiện loại mẫu.
+**Do not compute latency solely on successful responses while discarding timeouts.** Under overload, filtering out failures makes fast survivors look rosy while many requests receive no answer. Publish failure rates and counts, timeout accounting rules, and all sample-exclusion criteria.
 
-### 3.3. Đặt tiêu chí trước khi chạy
+### 3.3. Set acceptance criteria before running
 
-Một bộ tiêu chí minh họa cho luồng đọc sản phẩm có thể là:
+An illustrative set of criteria for a product-read flow could be:
 
-| Điều kiện | Ngưỡng ví dụ |
+| Condition | Example threshold |
 | --- | --- |
-| Tốc độ yêu cầu được gửi theo lịch | 100 req/s trong khoảng đo ổn định |
-| Tỷ lệ lỗi kỹ thuật | Dưới 0,5% |
-| p95 độ trễ nhìn từ client | Dưới 300 ms |
-| p99 độ trễ nhìn từ client | Dưới 800 ms |
-| Bộ tạo tải | Không bị CPU bão hòa, không rơi lượt gửi theo lịch |
-| Tài nguyên hệ thống | Không có xu hướng tăng bộ nhớ không kiểm soát trong khoảng đo |
+| Scheduled arrival rate | 100 req/s during steady measurement window |
+| Technical error rate | Below 0.5% |
+| Client-side p95 latency | Below 300 ms |
+| Client-side p99 latency | Below 800 ms |
+| Load generator | Not CPU-saturated, no dropped scheduled iterations |
+| System resources | No unbounded memory growth trend during measurement |
 
-Đây **chỉ là ví dụ**, không phải tiêu chuẩn chung. Ngưỡng thực tế phải dựa trên nhu cầu người dùng, SLO/SLA nếu có và điều kiện của dịch vụ. Khi so sánh hai phiên bản, phải giữ nguyên tiêu chí và cách đo.
+These are **examples only**, not universal standards. Real thresholds must derive from user needs, SLOs/SLAs if any, and service constraints. When comparing two versions, keep criteria and measurement setups identical.
 
-## 4. Warm-up: vì sao lần chạy đầu tiên thường khác?
+## 4. Warm-up: why does the first run often differ?
 
-**Warm-up (làm nóng)** là quá trình đưa hệ thống đến một trạng thái xác định trước khi thu các mẫu dùng để đánh giá một kịch bản. Khái niệm quan trọng vì chương trình có thể xử lý chậm hơn hoặc nhanh hơn tùy **trạng thái trước đó**.
+**Warm-up** is the process of bringing a system to a defined state before collecting samples used to evaluate a scenario. This matters because programs can run slower or faster depending on **prior state**.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-| Thành phần | Điều có thể xảy ra ở đầu lượt chạy | Tác động lên phép đo |
+| Component | What happens early in a run | Impact on measurement |
 | --- | --- | --- |
-| **Runtime/JIT** | Một số runtime biên dịch hoặc tối ưu mã sau những lần thực thi đầu | Các lần đầu không đại diện cho trạng thái chạy ổn định. |
-| **Cache ứng dụng** | Cache trống rồi dần tích lũy dữ liệu | Cache miss/hit thay đổi tỷ lệ và latency. |
-| **Database và hệ điều hành** | Trang dữ liệu/chỉ mục được nạp vào bộ đệm | Lần truy cập đầu có thể cần đọc đĩa. |
-| **Kết nối** | Tạo pool kết nối, thiết lập TLS, xác thực | Phát sinh chi phí trước khi tái sử dụng kết nối. |
-| **Container/ứng dụng** | Nạp mô-đun, khởi tạo đối tượng, khởi động service | Lần gọi đầu có thể chậm hơn đáng kể. |
-| **CPU và phần cứng** | Xung nhịp, nhiệt độ và giới hạn công suất thay đổi theo tải | Kết quả bị ảnh hưởng bởi chế độ năng lượng, nhiệt hoặc throttling. |
-| **GC và cấp phát bộ nhớ** | Các chu kỳ dọn rác chưa xuất hiện trong đo ngắn | Độ trễ đuôi của đo dài có thể khác đo ngắn. |
+| **Runtime/JIT** | Some runtimes compile or optimize hot code after initial executions | Early calls do not represent steady-state execution. |
+| **Application cache** | Cache starts empty and gradually populates | Miss/hit ratios and latency shift over time. |
+| **Database and OS** | Data/index pages are loaded into buffer pools/page caches | Initial accesses may require disk reads. |
+| **Connections** | Building connection pools, TLS handshakes, authentication | Setup cost incurred before connection reuse begins. |
+| **Container/app** | Loading modules, initializing objects, starting services | First invocations can be markedly slower. |
+| **CPU and hardware** | Clock frequencies, thermals, power limits adapt under load | Results affected by power modes, heat, or throttling. |
+| **GC and allocation** | Garbage collection cycles may not appear in very short runs | Short-run tail latency can differ from long-run tail latency. |
 
-Không phải mọi runtime đều có JIT; ví dụ CPython thông dụng không có cơ chế tối ưu JIT giống JVM. Warm-up cũng không phải phương thuốc xử lý toàn bộ nhiễu: mạng, dữ liệu và tải nền vẫn có thể dao động sau khi làm nóng.
+Not every runtime uses JIT; standard CPython, for instance, lacks JVM-style JIT optimization. Nor is warm-up a cure-all for noise: network, data, and background load can still fluctuate afterward.
 
-### 4.1. Phân biệt đo khởi động lạnh và đo trạng thái ổn định
+### 4.1. Cold-start vs. steady-state measurement
 
-**Cold-start benchmark** đo tình huống khởi động mới hoặc dữ liệu/cache chưa sẵn sàng: ví dụ thời gian container nhận request đầu tiên hay truy cập sản phẩm chưa có trong cache. **Steady-state benchmark** đo khi hệ thống đã đi qua giai đoạn khởi tạo theo điều kiện đã định.
+**Cold-start benchmarks** measure fresh startup or unpopulated data/cache scenarios: e.g., time for a container to serve its first request or fetching uncached items. **Steady-state benchmarks** measure once initialization phases have passed under defined conditions.
 
-Cả hai đều hợp lệ **nếu đúng câu hỏi**. Một hệ thống serverless cần thời gian phản hồi của request đầu tiên tốt thì không được bỏ toàn bộ cold start. Với dịch vụ chạy lâu, steady state có thể quan trọng hơn để đánh giá tải hàng ngày. Nên tách hai kịch bản, thay vì làm nóng rồi tuyên bố đã đo được cold start.
+Both are valid **when matched to the question**. A serverless function requiring fast first-request response must not discard cold starts. For long-running services, steady state may matter more for daily traffic sizing. Separate the two scenarios instead of warming up and claiming cold-start performance.
 
-### 4.2. Quy trình warm-up có kiểm soát
+### 4.2. Controlled warm-up workflow
 
 ```mermaid
 flowchart LR
-    A["Chuẩn bị môi trường và dữ liệu"] --> B["Khởi động dịch vụ"]
-    B --> C["Tăng tải dần (ramp-up)"]
-    C --> D["Warm-up bằng tải mục tiêu"]
-    D --> E{"Đã đạt điều kiện ổn định?"}
-    E -->|Chưa| D
-    E -->|Có| F["Đo trong khoảng cố định"]
-    F --> G["Ghi kết quả, tài nguyên và lỗi"]
+    A["Prepare environment and data"] --> B["Start service"]
+    B --> C["Gradual ramp-up"]
+    C --> D["Warm-up at target load"]
+    D --> E{"Steady-state criteria met?"}
+    E -->|No| D
+    E -->|Yes| F["Measure over fixed interval"]
+    F --> G["Record results, resources, and errors"]
 ```
 
-Một lịch minh họa khi đo API ở mức **100 req/s**:
+An illustrative schedule for measuring an API at **100 req/s**:
 
-1. **Chuẩn bị:** triển khai đúng build, nạp dữ liệu và reset trạng thái theo kịch bản.
-2. **Ramp-up:** trong 1 phút tăng dần từ tải thấp tới 100 req/s để tránh một đột biến khởi đầu ngoài mục tiêu.
-3. **Warm-up:** chạy workload cùng tỷ lệ thao tác và dữ liệu đã định trong ít nhất một khoảng quan sát ban đầu, ví dụ 3 phút; **không đưa mẫu này vào kết quả steady-state**.
-4. **Kiểm tra ổn định:** so sánh các cửa sổ liên tiếp về throughput, latency, tỷ lệ cache hit, CPU và GC; tìm xu hướng thay đổi rõ ràng, backlog tăng hoặc lỗi bất thường.
-5. **Đo:** khi điều kiện đã đạt, thu dữ liệu trong 10 phút theo kế hoạch; đánh dấu ranh giới thời gian rõ ràng.
-6. **Lưu dấu vết:** ghi lại thời điểm bắt đầu/kết thúc mỗi pha, các chỉ số và trạng thái môi trường.
+1. **Preparation:** deploy the exact build, load data, and reset state per scenario.
+2. **Ramp-up:** over 1 minute, climb smoothly from low load to 100 req/s to avoid an unintended startup spike.
+3. **Warm-up:** run the workload with identical operation mix and data for at least an initial observation window, e.g., 3 minutes; **exclude these samples from steady-state results**.
+4. **Stability check:** compare consecutive windows for throughput, latency, cache hit rate, CPU, and GC; check for systematic drift, growing backlog, or abnormal errors.
+5. **Measurement:** once criteria are met, collect data for the planned 10 minutes; mark window boundaries clearly.
+6. **Artifact capture:** record start/end timestamps of each phase, metrics, and environment state.
 
-Không có thời gian warm-up cố định áp dụng cho mọi phần mềm. “3 phút” ở đây chỉ minh họa; workload có thể cần vài giây hoặc lâu hơn. Quan trọng là **tiêu chí chuyển pha được xác định trước**. Ví dụ: tỷ lệ cache hit và độ trễ giữa các cửa sổ gần đây không còn biến đổi có hệ thống, CPU không tiếp tục tăng vì khởi tạo và các pool đã sẵn sàng. Nếu không ổn định trong giới hạn thời gian đã định, báo cáo hiện tượng đó thay vì âm thầm kéo dài đến khi có kết quả đẹp.
+No fixed warm-up duration fits all software. “3 minutes” is purely illustrative; a workload might need seconds or longer. What matters is **predefined phase-transition criteria**. For example: cache hit ratio and latency across recent windows show no systematic trend, CPU is no longer rising from initialization, and pools are ready. If stability is not reached within the allotted time, report that finding instead of silently extending until numbers look pretty.
 
-### 4.3. Warm-up không được làm thay đổi bài toán
+### 4.3. Warm-up must not alter the problem
 
-Một số sai lệch thường gặp:
+Common distortions:
 
-- Warm-up chỉ dùng một sản phẩm, đo cũng chỉ sản phẩm đó: kết quả phản ánh cache cực nóng, không phải phân bố truy cập thực.
-- Warm-up chạy 100% đọc, nhưng pha đo có nhiều thao tác ghi: cơ sở dữ liệu, index và cache không được chuẩn bị đúng điều kiện mục tiêu.
-- Lượt thử phiên bản A dùng cache lạnh, phiên bản B dùng cache nóng: kết quả so sánh không công bằng.
-- Warm-up được loại khỏi báo cáo dù **yêu cầu thực** đòi phản hồi nhanh ngay sau khi triển khai: đã loại mất một phần quan trọng của trải nghiệm người dùng.
-- Thời gian warm-up dài gây CPU throttling hoặc tăng dữ liệu thử quá mức: kết quả đo chịu ảnh hưởng không mong muốn.
+- Warming up on one product and measuring only that product: reflects a hyper-hot cache, not real access skew.
+- Warming up with 100% reads while measurement includes heavy writes: database, indexes, and caches are not prepared under target conditions.
+- Testing version A with a cold cache and version B with a warm cache: an unfair comparison.
+- Excluding warm-up even though **real requirements** demand fast responses immediately post-deploy: hides an important piece of user experience.
+- Overly long warm-up triggers CPU throttling or bloats test data: measurement inherits unintended artifacts.
 
-Cần xác định rõ **chính sách cache**: xóa cache trước mỗi lượt nếu đo lạnh, hoặc nạp cache theo một phân bố và điều kiện cụ thể nếu đo nóng; đồng thời thu cache hit rate để kiểm chứng. Không nên xóa cache giữa pha đo steady state trừ khi chính việc xóa là một phần workload mục tiêu.
+Explicitly specify the **cache policy**: flush caches before each run for cold measurements, or populate caches via a defined distribution and conditions for warm measurements; collect cache hit rate to verify. Avoid flushing caches mid-measurement during steady state unless cache invalidation is part of the target workload.
 
-## 5. Điều kiện tái lập: biến phép đo thành thí nghiệm có thể kiểm tra
+## 5. Reproducible conditions: turning measurements into verifiable experiments
 
-Một kết quả benchmark đáng tin cần đủ thông tin để người khác **lặp lại cùng quy trình và hiểu mức sai khác hợp lý**. Tái lập không có nghĩa mọi lần chạy phải cho số đo giống hệt: scheduler, phần cứng, mạng và các tiến trình nền tạo biến thiên ngay cả khi cấu hình giữ nguyên.
+A trustworthy benchmark includes enough detail for others to **repeat the same procedure and understand reasonable variance**. Reproducibility does not mean every run yields identical digits: schedulers, hardware, networks, and background daemons introduce variance even when configuration is unchanged.
 
-### 5.1. Những điều phải cố định hoặc ghi lại
+### 5.1. What must be fixed or recorded
 
-| Nhóm điều kiện | Thông tin cần lưu |
+| Condition group | Information to record |
 | --- | --- |
-| **Mã và build** | Commit/tag, phiên bản dependency, cờ tối ưu, artifact/container image cụ thể. |
-| **Runtime** | Ngôn ngữ và phiên bản, JVM/Node/Python runtime, cấu hình GC, cờ chạy. |
-| **Máy và hệ điều hành** | CPU, số nhân, RAM, kiến trúc, phiên bản OS/kernel, ổ đĩa, giới hạn container. |
-| **Tài nguyên được cấp** | CPU quota, memory limit, số replica, thread pool, connection pool. |
-| **Cấu hình ứng dụng** | Feature flag, timeout, retry, batch size, cache policy, mức log. |
-| **Hạ tầng phụ thuộc** | Phiên bản/config database, search, queue, cache, dịch vụ giả lập hoặc sandbox. |
-| **Dữ liệu** | Quy mô, sơ đồ và chỉ mục database, phân bố khóa, seed tạo dữ liệu, trạng thái trước thử. |
-| **Tải** | Phiên bản công cụ, script, RPS/concurrency, phân bố thao tác, thời gian suy nghĩ, ramp-up/warm-up/measurement. |
-| **Mạng** | Địa điểm đặt bộ sinh tải so với server, độ trễ mạng, giới hạn băng thông nếu áp dụng. |
-| **Bối cảnh đo** | Thời gian đo, tiến trình nền, tải dùng chung, chính sách năng lượng và nhiệt độ nếu ảnh hưởng lớn. |
+| **Code and build** | Commit/tag, dependency versions, optimization flags, exact artifact/container image digest. |
+| **Runtime** | Language and version, JVM/Node/Python runtime, GC settings, runtime flags. |
+| **Machine and OS** | CPU model, core count, RAM, architecture, OS/kernel version, disk type, container limits. |
+| **Allocated resources** | CPU quota, memory limit, replica count, thread pools, connection pools. |
+| **App configuration** | Feature flags, timeouts, retries, batch sizes, cache policy, log level. |
+| **Dependencies** | Versions/configs of database, search, queue, cache, mock or sandbox services. |
+| **Data** | Scale, DB schema and indexes, key distribution, data generation seed, pre-test state. |
+| **Load** | Tool version, scripts, RPS/concurrency, operation mix, think time, ramp-up/warm-up/measurement durations. |
+| **Network** | Generator placement relative to server, network latency, bandwidth limits if any. |
+| **Measurement context** | Timestamp, background jobs, shared tenancy load, power/thermal policy if impactful. |
 
-Trên máy cá nhân, ít nhất cần cố gắng tắt hoặc tránh tiến trình nền nặng và duy trì cùng cấu hình nguồn điện. Trên đám mây, cùng loại máy ảo không đảm bảo phần cứng và tải lân cận giống nhau tuyệt đối; hãy chạy lặp nhiều lượt và ghi dấu môi trường. **Không so sánh máy phát triển và máy chủ khác cấu hình như thể chỉ có thay đổi mã nguồn.**
+On personal machines, at least try to close heavy background apps and keep consistent power settings. In the cloud, identical VM types do not guarantee identical underlying hardware or noisy-neighbor load; run multiple repeats and log environment metadata. **Never compare a dev laptop against a differently configured server as if only code changed.**
 
-### 5.2. Mẫu biên bản chạy benchmark
+### 5.2. Benchmark run manifest template
 
-Ví dụ cấu hình được mô tả trong báo cáo, các giá trị là **giả định**:
+Illustrative example of documented run settings; values are **hypothetical**:
 
 ```yaml
 benchmark_id: catalog-100rps-2026-11-29
 application:
-  build: <commit-hoac-digest-cu-the>
+  build: <specific-commit-or-digest>
   replicas: 2
   cpu_limit_per_replica: "2 vCPU"
   memory_limit_per_replica: "2 GiB"
 dependencies:
-  database: "PostgreSQL - ghi ro phien ban va cau hinh"
-  cache: "Redis - ghi ro phien ban va cau hinh"
+  database: "PostgreSQL - specify version and config"
+  cache: "Redis - specify version and config"
 dataset:
   products: 1000000
   seed: 2026
-  cache_policy: "warm theo workload"
+  cache_policy: "warmed per workload"
 workload:
   arrival_rate: "100 req/s"
   operation_mix: "read 70%, search 20%, checkout 10%"
   ramp_up: "1 min"
-  warm_up: "3 min; kiem tra do on dinh truoc khi do"
+  warm_up: "3 min; verify stability before measuring"
   measurement: "10 min"
 environment:
-  generator: "may rieng; ghi ro thong so va phien ban tool"
-  network: "ghi ro vi tri generator va server"
+  generator: "dedicated host; specify specs and tool version"
+  network: "specify generator and server placement"
 results:
-  offered_requests: "ghi so da len lich va da gui"
-  completed_requests: "ghi so da hoan tat"
-  errors: "ghi so luong va loai loi"
+  offered_requests: "record scheduled and sent counts"
+  completed_requests: "record completed count"
+  errors: "record counts and error types"
 ```
 
-Các trường trong khối YAML trên chỉ là **mẫu tài liệu hóa phép đo**, không phải cấu hình chung cho mọi công cụ. Khi chạy thật cần thay bằng giá trị chính xác và lưu kèm raw result, cấu hình hiện hành, script và cách xử lý mẫu. Đối với yếu tố cố ý thay đổi giữa A và B, phải ghi riêng từng phiên bản.
+Fields in the YAML block above are a **documentation template**, not a universal configuration for any specific tool. During real runs, substitute exact values and archive raw results, active configs, scripts, and sample-handling rules. For factors intentionally varied between A and B, record each version separately.
 
-### 5.3. Tách biến độc lập và biến gây nhiễu
+### 5.3. Isolating independent variables from confounders
 
-Giả sử muốn biết **thay đổi chỉ mục database** có làm truy vấn sản phẩm nhanh hơn không. Biến chủ động thay đổi là bộ chỉ mục; các yếu tố như lượng dữ liệu, phân bố khóa, cấu hình database, mức tải và trạng thái cache phải được giữ tương đương hoặc kiểm soát. Nếu vừa thêm chỉ mục, vừa tăng RAM, vừa đổi 100 req/s thành 50 req/s thì không thể quy kết phần cải thiện do chỉ mục.
+Suppose you want to know whether **changing a database index** speeds up product queries. The independent variable is the index set; factors like data volume, key distribution, database config, load rate, and cache state must be held equivalent or controlled. If you simultaneously add an index, double RAM, and cut load from 100 req/s to 50 req/s, you cannot attribute the improvement to the index.
 
-Trong thực tế, những biến khó kiểm soát như nhiệt độ, tải cloud hoặc GC vẫn dao động. Cách xử lý là **chạy nhiều lượt độc lập**, lưu số liệu gốc, so sánh phân bố thay vì chỉ một số trung bình và thừa nhận độ bất định.
+In practice, hard-to-control variables like thermals, cloud noise, or GC still fluctuate. Handle this by **running multiple independent trials**, saving raw data, comparing distributions rather than single averages, and acknowledging uncertainty.
 
-## 6. Thực hành: một microbenchmark Python đơn giản
+## 6. Hands-on: a simple Python microbenchmark
 
-Ví dụ sau đo thời gian xử lý các danh sách số nguyên bằng thư viện chuẩn Python. Mục tiêu là minh họa cách **chuẩn bị input có seed cố định, làm nóng, đo nhiều lượt và tính toán kết quả**. Đây là microbenchmark trong một tiến trình, **không mô phỏng tải API, mạng, database hay nhiều người dùng**.
+The following example times processing integer lists using Python's standard library. Its goal is illustrating **seeded input preparation, warm-up, repeated trials, and result summary**. This is an in-process microbenchmark and **does not simulate API load, network, database, or concurrent users**.
 
 ```python
 import random
@@ -275,210 +275,210 @@ import statistics
 import time
 
 
-def sap_xep_va_lay_min(ds):
-    # Tạo danh sách đã sắp xếp rồi đọc phần tử đầu tiên.
-    return sorted(ds)[0]
+def sort_and_get_min(items):
+    # Create a sorted list and read the first element.
+    return sorted(items)[0]
 
 
-def tao_du_lieu(seed=42):
+def generate_data(seed=42):
     rng = random.Random(seed)
     return [rng.sample(range(100_000), 500) for _ in range(100)]
 
 
-def chay_mot_dot(du_lieu):
-    # Mỗi đợt thực hiện đủ 100 thao tác để giảm ảnh hưởng
-    # tương đối của chi phí đọc đồng hồ đơn lẻ.
-    tong_kiem_tra = 0
-    for ds in du_lieu:
-        tong_kiem_tra += sap_xep_va_lay_min(ds)
-    return tong_kiem_tra
+def run_batch(dataset):
+    # Perform 100 operations per batch to reduce the relative
+    # impact of single clock-read overhead.
+    checksum = 0
+    for items in dataset:
+        checksum += sort_and_get_min(items)
+    return checksum
 
 
-du_lieu = tao_du_lieu()
-ket_qua_mau = chay_mot_dot(du_lieu)
+dataset = generate_data()
+expected_checksum = run_batch(dataset)
 
-# Pha warm-up: thực hiện cùng loại dữ liệu, không đưa vào kết quả.
+# Warm-up phase: execute with identical data shape, excluded from results.
 for _ in range(5):
-    assert chay_mot_dot(du_lieu) == ket_qua_mau
+    assert run_batch(dataset) == expected_checksum
 
-do_ms = []
+durations_ms = []
 for _ in range(20):
-    bat_dau = time.perf_counter_ns()
-    ket_qua = chay_mot_dot(du_lieu)
-    ket_thuc = time.perf_counter_ns()
-    assert ket_qua == ket_qua_mau
-    do_ms.append((ket_thuc - bat_dau) / 1_000_000)
+    start = time.perf_counter_ns()
+    result = run_batch(dataset)
+    end = time.perf_counter_ns()
+    assert result == expected_checksum
+    durations_ms.append((end - start) / 1_000_000)
 
-print(f"Median moi dot (100 thao tac): {statistics.median(do_ms):.3f} ms")
-print(f"Khoang do: {min(do_ms):.3f} - {max(do_ms):.3f} ms")
-print(f"So dot duoc do: {len(do_ms)}")
+print(f"Median per batch (100 ops): {statistics.median(durations_ms):.3f} ms")
+print(f"Observed range: {min(durations_ms):.3f} - {max(durations_ms):.3f} ms")
+print(f"Batches measured: {len(durations_ms)}")
 ```
 
-Ở đây `perf_counter_ns()` là đồng hồ phù hợp để đo khoảng thời gian; chỉ **hiệu** giữa hai lần đọc đồng hồ có ý nghĩa. Mỗi phần tử `do_ms` là **thời gian của 100 thao tác**, không phải latency của một request độc lập. `median(do_ms)` giúp nhìn giá trị điển hình của những đợt đã đo; khoảng nhỏ nhất–lớn nhất chỉ cho biết độ dao động quan sát được, chưa phải khoảng tin cậy thống kê.
+Here `perf_counter_ns()` is an appropriate timer for durations; only the **difference** between two readings is meaningful. Each entry in `durations_ms` is the **duration of 100 operations**, not single-request latency. `median(durations_ms)` gives a typical batch time; min-to-max range shows observed spread, not a statistical confidence interval.
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-- Warm-up 5 lượt chỉ minh họa thao tác, chưa bảo đảm runtime đã ổn định; cần xem kết quả theo thời gian để chọn điều kiện phù hợp.
-- Việc dùng cùng input được giữ cố định giúp so sánh thuật toán, nhưng có thể làm cache và dự đoán nhánh khác kịch bản dữ liệu thay đổi thực tế.
-- `sorted(ds)[0]` có chi phí cấp phát và sắp xếp; nếu mục tiêu chỉ là tìm phần tử nhỏ nhất thì đây không phải thuật toán tối ưu. Muốn so sánh với `min(ds)`, cần dùng cùng input, xác nhận kết quả tương đương và đo nhiều lượt.
-- Với đoạn mã rất ngắn, chi phí vòng lặp, interpreter và đồng hồ có thể trở thành tỷ trọng lớn; hãy tăng kích thước đợt đo hoặc dùng công cụ đo chuyên dụng phù hợp.
-- Mỗi lượt chạy trong cùng tiến trình không hoàn toàn độc lập; cần lặp lại cả quá trình trong các tiến trình mới nếu muốn đánh giá biến thiên giữa lần khởi chạy.
+- A 5-iteration warm-up merely demonstrates the step and does not prove runtime stability; inspect trends over time to choose suitable criteria.
+- Keeping input fixed helps compare algorithms, yet can make CPU caches and branch predictors behave differently than under varying real data.
+- `sorted(items)[0]` incurs allocation and sorting costs; if the goal is merely finding the minimum element, this is not the optimal algorithm. To compare against `min(items)`, use identical input, verify equivalent results, and run multiple trials.
+- For very short snippets, loop, interpreter, and timer overhead can dominate; increase batch size or use a specialized benchmarking tool.
+- Repeated runs inside one process are not wholly independent; repeat across fresh process invocations if assessing launch-to-launch variance.
 
-Một cách bổ sung là dùng `timeit` để so sánh những biểu thức nhỏ vì thư viện này giúp giảm sai sót khi định thời. Tuy nhiên, `timeit` cũng không thay thế được dữ liệu đại diện, các pha warm-up, việc kiểm tra tính đúng hoặc benchmark trên toàn hệ thống.
+A complementary option is `timeit` for comparing small expressions, as it reduces common timing pitfalls. Still, `timeit` does not replace representative data, warm-up phases, correctness checks, or system-level benchmarking.
 
-## 7. Thực hành: xây dựng quy trình đo tải hệ thống
+## 7. Hands-on: building a system load-testing pipeline
 
-Đối với một API bán hàng, nên thiết kế **kịch bản chạy có thể lặp lại** thay vì bấm thử một vài lần. Công cụ như k6, JMeter hoặc công cụ tạo tải nội bộ có thể thực thi kế hoạch; tên công cụ ít quan trọng hơn việc chúng đo đúng câu hỏi.
+For a retail API, design a **repeatable execution script** rather than clicking manually a few times. Tools such as k6, JMeter, or internal load generators can execute the plan; the specific tool matters less than answering the right measurement question.
 
-### 7.1. Tạo hồ sơ tải theo pha
+### 7.1. Phased load profile
 
 ```text
-Mục tiêu: đo trạng thái ổn định ở mức 100 req/s
+Goal: measure steady state at 100 req/s
 
-Pha 0 - Preflight
-  - Kiểm tra health, phiên bản ứng dụng, dữ liệu thử.
-  - Kiểm tra bộ sinh tải gửi đủ request, còn tài nguyên.
+Phase 0 - Preflight
+  - Verify health, app version, test dataset.
+  - Verify load generator can issue full rate with spare resources.
 
-Pha 1 - Ramp-up (1 phút, không lấy mẫu kết luận)
-  - Tăng dần tốc độ lên mức 100 req/s.
+Phase 1 - Ramp-up (1 minute, no conclusion sampling)
+  - Gradually increase rate to 100 req/s.
 
-Pha 2 - Warm-up (ví dụ 3 phút, hoặc tới ngưỡng ổn định đã định)
-  - Tỷ lệ thao tác: xem 70%, tìm kiếm 20%, đặt hàng 10%.
-  - Quan sát cache hit, CPU, lỗi, độ trễ, pool kết nối.
+Phase 2 - Warm-up (e.g., 3 minutes, or until stability threshold)
+  - Operation mix: view 70%, search 20%, checkout 10%.
+  - Watch cache hit rate, CPU, errors, latency, connection pools.
 
-Pha 3 - Measure (10 phút, lấy mẫu chính)
-  - Giữ lịch gửi yêu cầu và phân bố thao tác như pha 2.
-  - Thu latency, throughput, timeout, lỗi nghiệp vụ, tài nguyên.
-  - Ghi các lượt gửi không theo kịp lịch hoặc bị rơi.
+Phase 3 - Measure (10 minutes, primary sampling)
+  - Maintain send schedule and operation mix from Phase 2.
+  - Collect latency, throughput, timeouts, business errors, resources.
+  - Record sends falling behind schedule or dropped.
 
-Pha 4 - Sau khi chạy
-  - Chốt dữ liệu đo theo khung thời gian của pha 3.
-  - Lưu manifest, raw data, log, dashboard, trạng thái dữ liệu.
+Phase 4 - Post-run
+  - Lock measurement window strictly to Phase 3 timestamps.
+  - Archive manifest, raw data, logs, dashboards, data state.
 ```
 
-Để không vô tình chỉ đo bộ sinh tải, hãy giám sát **máy tạo tải** và **máy chủ** cùng lúc. Nếu bộ sinh tải hết CPU, không tạo đủ lịch request, hoặc mạng của bộ sinh tải đã bão hòa, phép đo không chứng minh giới hạn của server. Nếu tải liên tục đổ vào khiến hàng đợi tăng nhanh, phải ghi trạng thái đó thay vì gọi hệ thống đã “ổn định”.
+To avoid accidentally measuring only the load generator, monitor both **load generator hosts** and **server hosts** simultaneously. If the generator runs out of CPU, fails to keep the request schedule, or saturates its network, the test does not prove server limits. If incoming load causes queues to grow continuously, record that state instead of calling the system “stable.”
 
-### 7.2. Kiểm tra tính đúng cùng lúc với latency
+### 7.2. Verify correctness alongside latency
 
-Một kịch bản không nên chỉ kiểm tra mã HTTP `200`. Cần đánh giá các điều kiện phù hợp với luồng nghiệp vụ:
+A script must not check only HTTP `200`. Validate business-appropriate invariants:
 
-- API trả đúng cấu trúc dữ liệu, trường bắt buộc và mã sản phẩm tương ứng.
-- Truy vấn tìm kiếm không trả kết quả từ tập dữ liệu sai hoặc cache cũ ngoài chính sách.
-- Luồng tạo đơn trả mã đơn hợp lệ, tổng tiền đúng và không tạo đơn trùng do retry.
-- Request timeout, lỗi mạng và phản hồi sai đều được thống kê theo quy tắc rõ ràng.
+- API returns valid schema, required fields, and matching product IDs.
+- Search queries do not return stale cached results outside policy or mismatched datasets.
+- Order-creation flow returns valid order IDs, accurate totals, and no duplicate orders on retries.
+- Request timeouts, network errors, and malformed responses are counted under clear rules.
 
-Một phép thử tối ưu nhưng bỏ qua các kết quả sai là phép thử thiếu mục tiêu. Kết quả “nhanh hơn” chỉ có ý nghĩa khi **chức năng tương đương** và độ tin cậy vẫn đạt yêu cầu.
+An optimization test ignoring wrong outputs misses the goal. “Faster” is meaningful only when **functional equivalence** and reliability still hold.
 
-## 8. So sánh baseline và phiên bản mới một cách công bằng
+## 8. Comparing baseline and new version fairly
 
-**Baseline** là kết quả đối chứng ở cấu hình/phiên bản được chọn. Để kết luận thay đổi mã mang lại cải thiện, cần thử cả hai phiên bản bằng **cùng quy trình, cùng workload và điều kiện gần tương đương**.
+A **baseline** is the control result on a chosen configuration/version. To conclude a code change improves performance, test both versions with the **same workflow, same workload, and near-equivalent conditions**.
 
-Ví dụ kết quả giả định tại mức tải mục tiêu **100 req/s**, sau warm-up:
+Illustrative hypothetical results at target **100 req/s**, post-warm-up:
 
-| Chỉ số | Phiên bản A (baseline) | Phiên bản B (thay đổi) |
+| Metric | Version A (baseline) | Version B (modified) |
 | --- | ---: | ---: |
 | Offered load | 100 req/s | 100 req/s |
-| Throughput hoàn tất | 99,8 req/s | 99,9 req/s |
+| Completed throughput | 99.8 req/s | 99.9 req/s |
 | p50 latency | 85 ms | 70 ms |
 | p95 latency | 270 ms | 170 ms |
 | p99 latency | 560 ms | 330 ms |
-| Tỷ lệ lỗi | 0,2% | 0,1% |
-| CPU trung bình | 68% | 61% |
+| Error rate | 0.2% | 0.1% |
+| Average CPU | 68% | 61% |
 
-Trong ví dụ này, p95 giảm từ 270 ms xuống 170 ms, tương đương:
+In this example, p95 drops from 270 ms to 170 ms, corresponding to:
 
 \[
-\text{Tỷ lệ giảm p95} = \frac{270 - 170}{270} \times 100\% \approx 37,0\%.
+\text{p95 reduction} = \frac{270 - 170}{270} \times 100\% \approx 37.0\%.
 \]
 
-Đây mới là **một bảng số liệu giả định**; nếu chỉ đo một lượt thì chưa đủ kết luận thay đổi sẽ luôn tạo ra mức cải thiện đó. Cũng không thể kết luận từ CPU thấp hơn rằng phiên bản B luôn tiết kiệm chi phí hơn khi chưa xét cấu hình, tài nguyên được cấp và khối lượng xử lý.
+This is only a **hypothetical data table**; a single run cannot establish that the change will consistently yield that improvement. Nor can lower CPU alone prove version B is always cheaper without considering configuration, provisioned resources, and processing volume.
 
-### 8.1. Lặp nhiều lượt và kiểm soát thứ tự
+### 8.1. Multiple repeats and order control
 
-Một kế hoạch so sánh có thể là:
+A comparison plan might follow:
 
-1. Chạy benchmark A sau khi reset/chuẩn bị môi trường, warm-up và đo.
-2. Chạy B bằng cùng quy trình và điều kiện.
-3. Lặp lại nhiều lần, có thể luân phiên **A–B–B–A** để giảm tác động của xu hướng thay đổi theo thời gian.
-4. Tổng hợp **theo từng lượt đo**: trung vị và độ phân tán của p95, p99, throughput, tỷ lệ lỗi; đồng thời giữ raw measurements để điều tra khi cần.
-5. Nếu biến động giữa các lượt lớn, tăng số lượt, điều tra nguyên nhân hoặc dùng phương pháp thống kê thích hợp trước khi kết luận.
+1. Run benchmark A after environment reset/prep, warm-up, and measurement.
+2. Run B with identical workflow and conditions.
+3. Repeat multiple times, optionally alternating **A–B–B–A** to mitigate time-drift effects.
+4. Aggregate **per run**: median and spread of p95, p99, throughput, error rate; retain raw measurements for investigation.
+5. If run-to-run variance is high, increase trials, investigate causes, or apply suitable statistical methods before concluding.
 
-Không nên lấy mẫu nhanh nhất của B so với mẫu chậm nhất của A. Cũng không nên báo “B nhanh hơn 37%” mà bỏ qua lỗi tăng, throughput giảm hoặc việc chỉ đo đúng một loại truy vấn. Nếu tải không đạt yêu cầu trong một lượt, ghi nhận là **benchmark không đáp ứng điều kiện**, không âm thầm bỏ lượt đó mà không có tiêu chí loại mẫu trước.
+Never compare B's fastest run against A's slowest run. Never report “B is 37% faster” while hiding increased errors, lower throughput, or testing only one query path. If offered load fails to meet criteria on a run, mark it **invalid benchmark conditions** rather than silently discarding it without pre-defined exclusion rules.
 
-### 8.2. Những cách diễn giải cần thận trọng
+### 8.2. Interpretations requiring caution
 
-**Latency giảm nhưng throughput không đổi:** có thể là cải thiện trải nghiệm tại tải cố định, nhưng chưa chứng minh mức tải tối đa tăng. Cần thêm thí nghiệm tìm giới hạn nếu đó là câu hỏi đặt ra.
+**Latency drops while throughput stays flat:** may improve user experience at fixed load, yet does not prove maximum capacity rose. Run limit-finding tests if that is the question.
 
-**Throughput tăng nhưng p99 xấu đi:** có thể hệ thống xử lý được nhiều việc hơn nhưng trải nghiệm của nhóm yêu cầu chậm nhất tệ đi; cần cân nhắc SLO và mức độ quan trọng của các request đó.
+**Throughput rises while p99 worsens:** the system processes more total work yet the slowest requests suffer worse experiences; evaluate against SLOs and importance of those requests.
 
-**Chỉ số p95 toàn hệ thống đẹp hơn:** có thể do tỷ lệ request dễ tăng. Hãy báo cáo theo từng loại thao tác/endpoint và theo toàn hệ thống với trọng số workload đã định.
+**System-wide p95 looks better:** could simply reflect a higher share of cheap requests. Report per operation/endpoint alongside the defined workload mix.
 
-**Không thấy lỗi trong 10 phút:** không chứng minh hệ thống sẽ ổn định hàng ngày. Nếu quan tâm rò rỉ bộ nhớ, tích tụ backlog, kết nối hoặc dữ liệu, cần thêm soak test đủ dài.
+**Zero errors over 10 minutes:** does not prove stability over days. If concerned about memory leaks, backlog accumulation, connections, or data growth, run an appropriately long soak test.
 
-## 9. Các lỗi thiết kế benchmark thường gặp
+## 9. Common benchmark design mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng dữ liệu quá nhỏ hoặc quá đơn điệu | Cache hit cao, không lộ chi phí chỉ mục hoặc truy vấn khó | Dựng dữ liệu có quy mô và phân bố đại diện. |
-| Chỉ đo một request hoặc một lượt | Kết quả chịu ảnh hưởng lớn từ nhiễu và trạng thái ban đầu | Có nhiều mẫu, nhiều lượt và quan sát biến thiên. |
-| Không tách warm-up khỏi pha đo | Kết quả pha khởi tạo lẫn vào steady-state | Ghi thời gian pha và loại mẫu đúng theo mục tiêu. |
-| Luôn bỏ cold start | Không thể đánh giá request đầu sau triển khai | Đo cold start thành kịch bản riêng khi sản phẩm cần. |
-| Thay đổi CPU/RAM hoặc cấu hình giữa A và B | Không phân biệt tác động của mã với môi trường | Cố định hoặc ghi nhận từng biến thay đổi. |
-| Không kiểm soát mức tải thực gửi | Có thể báo hiệu năng tốt vì generator không gửi đủ | Ghi offered load, actual send rate và dropped iterations. |
-| Chỉ nhìn latency thành công | Timeout và lỗi bị che khuất | Báo cả lỗi, timeout và kết quả sai. |
-| Chỉ dùng average | Độ trễ đuôi bị che | Xem p50/p95/p99, histogram và diễn biến theo thời gian. |
-| Lưu ảnh dashboard nhưng không lưu cấu hình | Không thể lặp lại và xác minh kết quả | Lưu script, commit, input, manifest, raw samples. |
-| Trộn kết quả của nhiều loại request | Đường nhanh áp đảo đường chậm | Phân tích theo endpoint, loại tác vụ và mix tổng. |
+| Dataset too small or uniform | High cache hits, hides index or hard-query costs | Build data with representative scale and distribution. |
+| Measuring a single request or run | Results dominated by noise and initial state | Collect many samples, multiple runs, track variance. |
+| Mixing warm-up into measurement | Startup overhead pollutes steady-state metrics | Record phase boundaries and filter samples by objective. |
+| Always discarding cold starts | Fails to assess first requests post-deploy | Measure cold start as its own scenario when needed. |
+| Changing CPU/RAM or config between A and B | Conflates code impact with environment changes | Hold constant or log every changed variable. |
+| Not verifying actual sent load | Good numbers because generator under-delivered | Track offered load, actual send rate, and dropped iterations. |
+| Looking only at successful latency | Timeouts and failures are masked | Report errors, timeouts, and wrong results too. |
+| Using only averages | Tail latency is hidden | Inspect p50/p95/p99, histograms, and time trends. |
+| Saving dashboard screenshots without configs | Impossible to repeat or verify results | Archive scripts, commits, inputs, manifests, raw samples. |
+| Blending diverse request types | Fast paths drown out slow paths | Break down by endpoint, task type, and total mix. |
 
-Đặc biệt, **benchmark và tối ưu hóa phải giữ tính đúng**. Nếu thay đổi mã khiến sản phẩm đọc sai giá hoặc bỏ qua bước xác thực, một con số latency thấp hơn không đại diện cho một phiên bản tốt hơn.
+Above all, **benchmarking and optimization must preserve correctness**. If a code change returns wrong prices or skips authentication, lower latency numbers do not represent a better version.
 
-## 10. Checklist trước khi công bố kết quả
+## 10. Pre-publication checklist
 
-Trước khi so sánh hoặc chia sẻ báo cáo, trả lời được những câu sau:
+Before comparing or sharing a report, answer these questions:
 
-1. **Mục tiêu:** benchmark đang đo thuật toán, một API hay toàn hệ thống? Quyết định nào sẽ dựa trên kết quả?
-2. **Workload:** dữ liệu, phân bố thao tác, tải đến và mức đồng thời có được mô tả rõ không? Vì sao được xem là đại diện?
-3. **Đường đi:** có đo đúng phụ thuộc cần kiểm tra như database, cache và mạng không?
-4. **Warm-up:** có phân biệt cold start và steady state? Thời gian và điều kiện kết thúc warm-up là gì?
-5. **Môi trường:** mã nguồn, runtime, hạ tầng, dữ liệu, cấu hình và công cụ đã được ghi lại chưa?
-6. **Độ tin cậy của phép đo:** generator có gửi đủ tải và không quá tải? Hệ thống có backlog tăng không?
-7. **Chỉ số:** có latency đuôi, throughput thực, timeout, error rate và tài nguyên không?
-8. **Tái lập:** có raw result, đủ thông tin chạy lại và nhiều lượt so sánh không?
-9. **Diễn giải:** những giới hạn, yếu tố nhiễu và sự khác nhau giữa các lần chạy có được công bố không?
-10. **Tính đúng:** cả phiên bản đối chứng và phiên bản mới đều đáp ứng chức năng cần thiết chứ?
+1. **Goal:** is the benchmark measuring an algorithm, an API, or a full system? What decision rests on it?
+2. **Workload:** are data, operation mix, arrival rate, and concurrency clearly documented? Why are they representative?
+3. **Path:** are relevant dependencies—database, cache, network—exercised accurately?
+4. **Warm-up:** are cold start and steady state separated? What are warm-up duration and exit criteria?
+5. **Environment:** are source code, runtime, infra, data, configs, and tool versions recorded?
+6. **Measurement integrity:** did the generator send full target load without saturating? Did the system accumulate backlog?
+7. **Metrics:** are tail latency, actual throughput, timeouts, error rate, and resources reported?
+8. **Reproducibility:** are raw results, rerun instructions, and multi-run comparisons included?
+9. **Interpretation:** are limitations, noise sources, and inter-run differences disclosed?
+10. **Correctness:** do both baseline and modified versions satisfy functional requirements?
 
-## 11. Câu hỏi ôn tập và bài thực hành
+## 11. Review questions and practice exercises
 
-### Câu 1 — Tải không đại diện
+### Question 1 — Unrepresentative load
 
-Nhóm kiểm thử 500 req/s bằng cách gọi lặp lại một URL trả dữ liệu tĩnh đã có trong cache. Từ kết quả đó, có thể kết luận dịch vụ đặt hàng chịu được 500 đơn/giây không?
+A team tests 500 req/s by repeatedly calling one URL returning cached static data. From that result, can they conclude the checkout service handles 500 orders/second?
 
-**Gợi ý:** Không. Đây là hai workload khác nhau về đường xử lý, ghi dữ liệu, phụ thuộc, tỷ lệ lỗi và trạng thái cache. Cần thử luồng đặt hàng tương ứng với mức tải mục tiêu và kiểm tra kết quả nghiệp vụ.
+**Hint:** No. Those are two different workloads in code paths, writes, dependencies, error rates, and cache behavior. Test the checkout flow at target load and verify business outcomes.
 
-### Câu 2 — Đọc số liệu p99
+### Question 2 — Reading p99 figures
 
-Trong phép đo có `p99 = 900 ms` và `p50 = 80 ms`, điều này cho biết gì về trải nghiệm người dùng? Có thể tuyên bố không có request nào trên 900 ms không?
+A measurement reports `p99 = 900 ms` and `p50 = 80 ms`. What does this indicate about user experience? Can you claim no request exceeded 900 ms?
 
-**Gợi ý:** Đa số request nhanh nhưng một phần đuôi chậm; không thể bảo đảm mọi request đều dưới p99.
+**Hint:** Most requests are fast while the tail is slow; you cannot guarantee every request stays below p99.
 
-### Câu 3 — So sánh hai phiên bản
+### Question 3 — Comparing two versions
 
-Phiên bản A được đo với cache lạnh; phiên bản B được đo sau 30 phút truy cập cùng sản phẩm. B cho p95 thấp hơn 40%. Hãy nêu hai lý do không thể quy kết toàn bộ mức giảm đó cho thay đổi mã và đề xuất phép đo tốt hơn.
+Version A is measured with a cold cache; version B is measured after 30 minutes of hitting the same product. B shows 40% lower p95. State two reasons you cannot attribute the full reduction to code changes and propose a fairer measurement.
 
-**Gợi ý:** Cache và trạng thái warm-up không tương đương; cần reset hoặc chuẩn hóa cache trước từng lượt, đồng thời đo cold/warm riêng và chạy lặp có đối chứng.
+**Hint:** Cache state and warm-up are unequal; reset or standardize caches before each run, measure cold/warm separately, and run controlled repeats.
 
-### Câu 4 — Tốc độ gửi và yêu cầu đồng thời
+### Question 4 — Send rate vs. concurrent requests
 
-Một dịch vụ ở trạng thái ổn định hoàn tất trung bình 80 req/s với thời gian mỗi yêu cầu nằm trong hệ thống trung bình 0,25 giây. Hãy dùng định luật Little ước lượng số request đang nằm trong hệ thống.
+A steady-state service completes 80 req/s on average, with each request staying in the system 0.25 seconds on average. Use Little's Law to estimate average concurrent requests inside the system.
 
-**Gợi ý:** `L = 80 × 0,25 = 20` yêu cầu trung bình. Đây không phải số người dùng đang đăng nhập.
+**Hint:** `L = 80 × 0.25 = 20` requests on average. This is not the number of logged-in users.
 
-### Câu 5 — Thiết kế một benchmark lặp lại được
+### Question 5 — Designing a repeatable benchmark
 
-Hãy lập biên bản benchmark cho API tìm kiếm gồm commit, kích thước database, phân bố từ khóa, tải đến, thời gian warm-up và đo, kết quả p50/p95/p99, lỗi và phiên bản công cụ. Nếu có thể, đề xuất ít nhất ba lần đo độc lập và cách đánh giá biến thiên giữa chúng.
+Write a benchmark manifest for a search API covering commit, database size, keyword distribution, arrival load, warm-up and measurement durations, p50/p95/p99 results, errors, and tool versions. If possible, propose at least three independent runs and how to assess variance across them.
 
-**Gợi ý:** Ghi rõ yếu tố nào được giữ cố định và yếu tố nào chủ động thay đổi; lưu script và kết quả từng lượt thay vì chỉ một giá trị cuối.
+**Hint:** Document which factors are held constant and which are intentionally varied; keep scripts and per-run results rather than a single final number.
 
-## 12. Tổng kết
+## 12. Summary
 
-**Tải đại diện** giúp trả lời câu hỏi về tình huống sử dụng thật, thay vì chỉ tốc độ của một trường hợp dễ. **Warm-up** giúp xác định trạng thái đang đo và tách chi phí khởi tạo khỏi trạng thái ổn định khi mục tiêu yêu cầu. **Điều kiện tái lập** cho phép so sánh công bằng, điều tra sai khác và xác minh kết luận. Kết hợp ba yếu tố với kiểm tra tính đúng, thống kê độ trễ đuôi, throughput thực, tỷ lệ lỗi và nhiều lượt đo sẽ tạo ra kết quả benchmark có giá trị để ra quyết định tối ưu hiệu năng và độ tin cậy.
+**Representative load** answers questions about real-world usage rather than just an easy best-case path. **Warm-up** defines the measured system state and separates startup costs from steady state when required. **Reproducible conditions** enable fair comparisons, variance investigation, and verification of conclusions. Combining these three pillars with correctness checks, tail-latency statistics, actual throughput, error rates, and repeated trials yields trustworthy benchmarks for performance and reliability decisions.

@@ -1,572 +1,572 @@
-# Phân biệt làm rõ yêu cầu với mở rộng phạm vi
+# Distinguishing Requirements Clarification from Scope Expansion
 
-## 1. Vì sao cần phân biệt hai việc này?
+## 1. Why Distinguishing These Two Matters
 
-Trong phát triển phần mềm Agile, nhóm thường bắt đầu từ một nhu cầu chưa được mô tả hoàn toàn. Khi trao đổi với người dùng, phân tích dữ liệu hoặc chạy thử phần mềm, nhóm phát hiện thêm các quy tắc, tình huống ngoại lệ và cách sử dụng chưa được nói rõ. Một số phát hiện giúp **làm rõ điều nhóm đã định xây dựng**; một số khác lại đề xuất **thêm điều mới vào phạm vi**.
+In Agile software development, teams often start from a partially described need. While talking with users, analyzing data, or running early software, the team uncovers additional rules, edge cases, and usage patterns that were never spelled out. Some discoveries **clarify what the team already intended to build**; others propose **adding something new to scope**.
 
-Nếu coi mọi câu hỏi mới là “đổi phạm vi”, nhóm sẽ ngại học hỏi và dễ bàn giao chức năng không đáp ứng nhu cầu thật. Nếu coi mọi đề nghị mới là “chỉ làm rõ”, công việc có thể tăng không giới hạn trong khi thời gian, năng lực và mục tiêu vẫn giữ nguyên. Cả hai đều làm giảm khả năng dự báo và giao giá trị.
+If every new question is labeled “scope change,” the team grows afraid to learn and ships features that miss real needs. If every new proposal is labeled “just clarification,” work swells endlessly while time, capacity, and goals stay fixed. Both failures erode predictability and value delivery.
 
-**Phân biệt làm rõ yêu cầu với mở rộng phạm vi** giúp nhóm:
+**Distinguishing requirements clarification from scope expansion** helps a team:
 
-- Giữ chung cách hiểu về mục tiêu, hành vi và tiêu chuẩn chấp nhận.
-- Tiếp nhận thông tin mới mà không mặc nhiên cam kết làm thêm mọi thứ.
-- Minh bạch tác động đến công sức, rủi ro, phụ thuộc và thời gian giao hàng.
-- Chủ động trao đổi với Product Owner và người liên quan để sắp xếp lại backlog.
-- Giao phần mềm tăng dần, nhận phản hồi sớm và điều chỉnh theo giá trị.
+- Keep shared understanding of goals, behavior, and acceptance standards.
+- Welcome new insights without implicitly committing to build everything extra.
+- Make impacts on effort, risk, dependencies, and delivery timing transparent.
+- Proactively collaborate with the Product Owner and stakeholders to reorder the backlog.
+- Deliver software incrementally, gather early feedback, and adapt by value.
 
-Đây là năng lực cốt lõi của **AGILE_DEVELOPMENT**: yêu cầu được thích ứng qua trao đổi và phản hồi, nhưng những thay đổi có tác động vẫn cần được nhìn nhận, ưu tiên và quản lý rõ ràng.
+This is a core capability of **AGILE_DEVELOPMENT**: requirements adapt through conversation and feedback, while impactful changes are still recognized, prioritized, and managed explicitly.
 
-> **Ý chính:** “Mới được nói ra” không tự động có nghĩa là “mở rộng phạm vi”; ngược lại, “người dùng nói rằng ý họ vốn là vậy” cũng không tự động biến một khả năng mới thành yêu cầu đã thống nhất.
+> **Core idea:** “Newly spoken” does not automatically mean “scope expansion”; conversely, “users say that’s what they always meant” does not automatically turn a new capability into an agreed requirement.
 
-## 2. Định nghĩa: làm rõ, mở rộng và thay đổi phạm vi
+## 2. Definitions: Clarification, Expansion, and Scope Change
 
-### 2.1. Làm rõ yêu cầu (requirement clarification)
+### 2.1. Requirement Clarification
 
-**Làm rõ yêu cầu** là bổ sung độ chính xác cho một nhu cầu hoặc hành vi **đã nằm trong mục tiêu và ranh giới công việc được thống nhất**. Nhóm làm rõ thuật ngữ, quy tắc, dữ liệu, trường hợp biên, hành vi lỗi hoặc tiêu chí chấp nhận để biết thế nào là hoàn tất.
+**Requirement clarification** adds precision to a need or behavior **already within the agreed goal and work boundaries**. The team clarifies terms, rules, data, edge cases, error behaviors, or acceptance criteria so everyone knows what complete looks like.
 
-Ví dụ, hạng mục đã thống nhất “học viên đã đăng nhập đăng ký một khóa học còn chỗ”. Khi trao đổi, nhóm cần biết **nút Đăng ký bị bấm hai lần thì xử lý ra sao**. Nếu mục tiêu từ đầu là tạo đúng một đăng ký hợp lệ, việc xác nhận “không tạo hai bản ghi cho cùng một học viên” làm rõ tính đúng đắn của hành vi đã thống nhất.
+For example, an agreed item says “logged-in learners enroll in a course with open spots.” In discussion, the team needs to know **what happens if the Enroll button is clicked twice**. If the goal from the start was creating one valid enrollment, confirming “never create two active records for the same learner” clarifies the correctness of already-agreed behavior.
 
-Làm rõ không nhất thiết là một thao tác nhỏ hoặc miễn phí. Một trường hợp cạnh tranh dữ liệu tưởng đơn giản có thể đòi hỏi thay đổi giao dịch cơ sở dữ liệu, viết kiểm thử mới và điều chỉnh thiết kế. **Không mở rộng giá trị chức năng không có nghĩa là không tăng công sức thực hiện.**
+Clarification is not necessarily small or free. A seemingly simple data concurrency case may require database transaction changes, new tests, and design adjustments. **Not expanding functional value does not mean zero added implementation effort.**
 
-### 2.2. Mở rộng phạm vi (scope expansion)
+### 2.2. Scope Expansion
 
-**Mở rộng phạm vi** xảy ra khi nhóm bổ sung một kết quả, khả năng, đối tượng sử dụng, quy trình, kênh, hệ thống tích hợp hoặc ràng buộc mới **vượt ngoài ranh giới đã thống nhất** cho sản phẩm, bản phát hành, Sprint hay một hạng mục cụ thể.
+**Scope expansion** happens when the team adds a new outcome, capability, user group, workflow, channel, integrated system, or constraint **beyond the agreed boundaries** of the product, release, Sprint, or specific item.
 
-Ví dụ, từ chức năng “học viên đăng ký khóa học còn chỗ”, một bên đề xuất “gửi SMS nhắc lịch học trước 24 giờ”. Đây có thể là ý tưởng mang lại giá trị, nhưng **tạo thêm khả năng khác**: thu thập hoặc sử dụng số điện thoại, tích hợp nhà cung cấp SMS, quản lý lịch gửi, xử lý lỗi và quyền đồng ý nhận tin.
+For example, starting from “learners enroll in an open course,” someone proposes “send SMS class reminders 24 hours ahead.” That may deliver real value, yet it **creates a different capability**: collecting/using phone numbers, integrating an SMS provider, managing send schedules, error handling, and opt-in consent.
 
-Mở rộng phạm vi **không mặc định là xấu**. Agile khuyến khích phản hồi với thay đổi có giá trị. Vấn đề xuất hiện khi thay đổi được đưa vào mà **không xác định tác động, không sắp xếp ưu tiên và không điều chỉnh cam kết**. Kiểu mở rộng âm thầm, liên tục đó thường được gọi là *scope creep*.
+Scope expansion **is not inherently bad**. Agile encourages responding to valuable change. Problems start when additions enter **without assessing impact, reprioritizing, or adjusting commitments**. That silent, continuous growth is commonly called *scope creep*.
 
-### 2.3. Thay đổi phạm vi rộng hơn việc “làm thêm”
+### 2.3. Scope Change Is Broader Than “Doing More”
 
-Không phải mọi thay đổi đều là mở rộng:
+Not every change is expansion:
 
-| Loại thay đổi | Ý nghĩa | Ví dụ |
+| Change Type | Meaning | Example |
 | --- | --- | --- |
-| **Làm rõ** | Giải thích hành vi đã có, giảm mơ hồ. | Xác nhận thế nào là “đăng ký thành công” và cách xử lý nhấn nút nhiều lần. |
-| **Mở rộng** | Thêm khả năng hoặc phạm vi đối tượng chưa thuộc cam kết. | Thêm thanh toán học phí trực tuyến cho luồng đăng ký miễn phí. |
-| **Thu hẹp** | Bỏ hoặc hoãn một phần khả năng đã được dự kiến. | Chỉ hỗ trợ một loại khóa học trong lần giao đầu tiên. |
-| **Thay thế / đổi hướng** | Đổi giải pháp hoặc nhu cầu ưu tiên theo bằng chứng mới. | Thay bước nhập mã lớp thủ công bằng chọn lớp còn chỗ. |
-| **Khắc phục lỗi** | Đưa hành vi trở lại tiêu chí đã thống nhất và chuẩn chất lượng. | Sửa lỗi đăng ký thành công nhưng dữ liệu không được lưu. |
-| **Khám phá kỹ thuật** | Làm thêm phân tích, thử nghiệm hoặc thay đổi thiết kế để đáp ứng mục tiêu. | Thực hiện spike để kiểm tra cơ chế xử lý đồng thời. |
+| **Clarification** | Explaining existing behavior, reducing ambiguity. | Defining “successful enrollment” and handling repeated clicks. |
+| **Expansion** | Adding capabilities or user scope outside current commitment. | Adding online tuition payments to a free enrollment flow. |
+| **Reduction** | Dropping or deferring part of planned capability. | Supporting only one course type in the first release. |
+| **Replacement / pivot** | Swapping solution or priority based on new evidence. | Replacing manual class-code entry with picking from open classes. |
+| **Defect fix** | Restoring behavior to agreed criteria and quality bars. | Fixing a bug where enrollment says success without saving data. |
+| **Technical discovery** | Additional analysis, experiments, or design work to meet the goal. | Running a spike to test concurrency-handling mechanisms. |
 
-Việc thay thế hay thu hẹp có thể hợp lý hơn mở rộng khi nhóm có giới hạn thời gian và muốn giữ mục tiêu chính. Điều quan trọng là mô tả rõ **cái gì thay đổi**, **vì sao** và **ai cần đồng ý**.
+Replacing or trimming scope can make more sense than expanding when time is tight and the main goal must hold. What matters is stating clearly **what changed**, **why**, and **who must agree**.
 
-## 3. Trước khi phân loại: phải biết đang nói về phạm vi nào
+## 3. Before Classifying: Know Which Scope Level Is Under Discussion
 
-Một yêu cầu có thể thuộc phạm vi **sản phẩm dài hạn** nhưng nằm **ngoài Sprint hiện tại**. Nếu không xác định mốc tham chiếu, hai bên có thể tranh luận “đã nằm trong scope hay chưa” mà thực ra đang nói về hai cấp khác nhau.
+A requirement might belong inside **long-term product scope** while sitting **outside the current Sprint**. Without naming the reference boundary, two people can argue “is this in scope or not” while talking about two completely different levels.
 
-| Cấp phạm vi | Câu hỏi đặt ra | Ví dụ |
+| Scope Level | Guiding Question | Example |
 | --- | --- | --- |
-| **Product scope** | Sản phẩm dự định giải quyết những bài toán và nhóm người dùng nào? | Nền tảng hỗ trợ đăng ký và theo dõi khóa học. |
-| **Release / milestone scope** | Lần phát hành hoặc mốc giao hàng này nhắm đến những khả năng nào? | Phiên bản đầu cho đăng ký khóa học miễn phí, chưa có thanh toán. |
-| **Sprint scope** (nếu dùng Scrum) | Nhóm đang dự kiến làm gì để đạt Sprint Goal trong Sprint? | Hoàn tất luồng xem chỗ trống và xác nhận đăng ký. |
-| **Backlog item / user story scope** | Hạng mục cụ thể cam kết hành vi và ranh giới nào? | Một học viên đăng nhập đăng ký một khóa còn chỗ, không trùng. |
-| **Acceptance / quality boundary** | Điều kiện chấp nhận và chuẩn chất lượng là gì? | Xử lý đăng ký lặp, kiểm tra quyền truy cập, chạy kiểm thử bắt buộc. |
+| **Product scope** | Which problems and user groups does the product aim to serve? | Platform supporting course enrollment and tracking. |
+| **Release / milestone scope** | Which capabilities does this release target? | Version one supports free course enrollment, no payments yet. |
+| **Sprint scope** (if using Scrum) | What does the team plan to finish to achieve the Sprint Goal? | Complete availability check and enrollment confirmation flow. |
+| **Backlog item / user story scope** | What behavior and bounds does this specific item commit to? | A logged-in learner enrolls in an open course without duplicates. |
+| **Acceptance / quality boundary** | What are the acceptance conditions and quality bars? | Handle duplicate submissions, check authorization, pass required tests. |
 
-Ví dụ, gửi thông báo email sau đăng ký có thể nằm trong **Product Backlog** từ đầu nhưng chưa được chọn cho Sprint. Khi ai đó đề nghị thêm email vào user story đang triển khai, đây vẫn là **mở rộng phạm vi của hạng mục hoặc Sprint**, dù không mở rộng tầm nhìn tổng thể của sản phẩm.
+For instance, sending post-enrollment emails might sit in the **Product Backlog** from day one without being selected for the Sprint. When someone asks to add emails to the user story currently in progress, that is still **scope expansion for the item or Sprint**, even if it does not expand the overall product vision.
 
-Ngược lại, một nhóm có thể phát hiện yêu cầu chống đăng ký trùng đã ngầm gắn với tính đúng đắn của luồng hiện tại. Dù trước đó backlog item chưa viết rõ, nhóm cần kiểm tra bối cảnh và bổ sung tiêu chí chấp nhận thích hợp. Không thể chỉ dựa vào việc “chưa ghi thành chữ” để bỏ qua một hành vi thiết yếu.
+Conversely, a team might realize preventing duplicate enrollments is implicitly tied to the correctness of the current flow. Even if the backlog card omitted those words, the team inspects context and adds proper acceptance criteria. You cannot skip essential behavior merely because “it wasn’t typed out.”
 
-### 3.1. Ranh giới được hình thành từ những gì?
+### 3.1. What Shapes a Boundary?
 
-Một ranh giới có thể được thể hiện bởi:
+A boundary can be established by:
 
-- Mục tiêu sản phẩm, nhóm người dùng và kết quả mong muốn.
-- User story, mô tả hạng mục, ví dụ nghiệp vụ và tiêu chí chấp nhận.
-- Quy tắc nghiệp vụ đã được xác nhận trong trao đổi.
-- Các loại công việc hoặc đối tượng **được loại trừ rõ ràng**.
-- Hợp đồng API, yêu cầu tích hợp và tiêu chuẩn chất lượng áp dụng.
-- Sprint Goal, mục tiêu bản phát hành, phụ thuộc và nguồn lực dự kiến.
+- Product goals, target user segments, and desired outcomes.
+- User stories, item descriptions, business examples, and acceptance criteria.
+- Business rules confirmed during discussions.
+- Work types or user groups **explicitly excluded**.
+- API contracts, integration requirements, and applicable quality standards.
+- Sprint Goal, release objectives, dependencies, and expected capacity.
 
-Không cần đóng băng một bản đặc tả khổng lồ, nhưng nên giữ **bằng chứng quyết định đủ rõ** để có thể đối chiếu khi phát sinh câu hỏi.
+You do not need to freeze a giant spec, yet should keep **clear enough decision evidence** to reference when questions arise.
 
-### 3.2. Phân biệt nhu cầu, giải pháp và việc triển khai
+### 3.2. Separating Need, Solution, and Implementation Work
 
-Ba tầng này thường bị trộn:
+Three layers get mixed up often:
 
-1. **Nhu cầu/kết quả:** “Học viên đăng ký được khóa học còn chỗ mà không cần nhân viên hỗ trợ”.
-2. **Hành vi/khả năng sản phẩm:** “Học viên xem chỗ trống, xác nhận đăng ký, thấy kết quả”.
-3. **Công việc triển khai:** “Tạo API, thêm ràng buộc dữ liệu, viết test tích hợp”.
+1. **Need / outcome:** “Learners enroll in open courses without needing support staff.”
+2. **Product behavior / capability:** “Learners view open spots, confirm enrollment, see status.”
+3. **Implementation work:** “Create API, add DB constraint, write integration tests.”
 
-Một thay đổi thiết kế từ API A sang API B có thể làm thay đổi công việc triển khai mà **không thêm khả năng sản phẩm**. Ngược lại, yêu cầu bổ sung tính năng “đăng ký hộ người thân” rõ ràng làm đổi nhóm người dùng và hành vi, dù kỹ sư nói chỉ mất vài dòng mã.
+Switching implementation from API A to API B changes engineering tasks **without adding product capability**. Conversely, adding “enroll on behalf of a family member” clearly changes user groups and behavior, even if an engineer says it is only a few lines of code.
 
-Vì vậy, **không phân loại scope bằng số dòng code hay ước lượng nhỏ/lớn**. Hãy xem nó làm thay đổi kết quả và ranh giới nào.
+Therefore, **never classify scope by lines of code or small/large estimates**. Look at which outcomes and boundaries changed.
 
-## 4. Sáu câu hỏi phân biệt làm rõ với mở rộng
+## 4. Six Questions to Separate Clarification from Expansion
 
-Khi nhận được một yêu cầu bổ sung, nhóm có thể cùng Product Owner hoặc người có thẩm quyền đi qua sáu câu hỏi:
+When an additional request arrives, the team and Product Owner or authorized owner can walk through six questions:
 
-1. **Mốc tham chiếu là gì?** Đang xét sản phẩm, release, Sprint hay user story nào? Nội dung nào đã được thống nhất?
-2. **Mục tiêu và đối tượng có đổi không?** Đề nghị phục vụ cùng nhu cầu, cùng người dùng và cùng kết quả, hay thêm một mục tiêu mới?
-3. **Đề nghị làm rõ hành vi bắt buộc hay thêm khả năng tùy chọn?** Nếu không thực hiện, chức năng hiện tại còn đúng tiêu chí chấp nhận và Definition of Done không?
-4. **Có thêm luồng, hệ thống, dữ liệu hoặc trách nhiệm mới không?** Ví dụ thêm loại người dùng, kênh thông báo, tích hợp, chế độ vận hành.
-5. **Tác động thực tế là gì?** Độ phức tạp, ước lượng, kiểm thử, bảo mật, phụ thuộc, thời hạn và chất lượng có thay đổi đáng kể?
-6. **Ai cần quyết định?** Nhóm tự làm rõ trong phạm vi đã thống nhất được không, hay cần Product Owner và bên liên quan thương lượng giá trị, ưu tiên và phạm vi?
+1. **What is the reference boundary?** Are we looking at product, release, Sprint, or user story? What was already agreed?
+2. **Do goals and users change?** Does it serve the same need, same users, and same outcome, or introduce a new objective?
+3. **Does it clarify mandatory behavior or add optional capability?** Without it, does the current feature still meet acceptance criteria and Definition of Done?
+4. **Does it introduce new flows, systems, data, or responsibilities?** E.g., new user roles, notification channels, integrations, operational modes.
+5. **What is the practical impact?** Do complexity, estimates, testing, security, dependencies, deadlines, or quality shift noticeably?
+6. **Who needs to decide?** Can the team clarify within agreed scope, or must the Product Owner and stakeholders negotiate value, priority, and scope?
 
-Sơ đồ hỗ trợ trao đổi:
+Diagram supporting the discussion:
 
 ~~~mermaid
 flowchart TD
-    A["Có yêu cầu/thông tin mới"] --> B["Xác định mục tiêu và ranh giới đã thống nhất"]
-    B --> C{"Thiếu nó thì hành vi đã cam kết còn đúng không?"}
-    C -- "Không" --> D["Làm rõ hành vi hoặc sửa lỗi/đáp ứng chất lượng"]
-    C -- "Có" --> E{"Có thêm khả năng, đối tượng, kênh hoặc kết quả mới?"}
-    E -- "Có" --> F["Đề xuất thay đổi/mở rộng phạm vi"]
-    E -- "Chưa rõ" --> G["Khám phá thêm bằng ví dụ và bằng chứng"]
-    E -- "Không" --> G
+    A["New request / info arrives"] --> B["Identify agreed goal and boundaries"]
+    B --> C{"Without it, is committed behavior still correct?"}
+    C -- "No" --> D["Clarify behavior or fix bug / meet quality"]
+    C -- "Yes" --> E{"Does it add a new capability, user, channel, or outcome?"}
+    E -- "Yes" --> F["Propose scope change / expansion"]
+    E -- "Unclear" --> G["Explore further with examples and evidence"]
+    E -- "No" --> G
     G --> B
-    D --> H["Đánh giá tác động và điều chỉnh kế hoạch"]
-    F --> I["Đánh giá giá trị, chi phí và ưu tiên với người có thẩm quyền"]
-    I --> J["Chọn làm ngay, thay thế, chia nhỏ hoặc đưa vào backlog"]
-    H --> K["Cập nhật tiêu chí và kiểm chứng"]
+    D --> H["Assess impact and adjust plan"]
+    F --> I["Weigh value, cost, and priority with owner"]
+    I --> J["Choose do now, swap, split, or backlog"]
+    H --> K["Update criteria and verify"]
     J --> K
 ~~~
 
-Sơ đồ là **công cụ tư duy**, không phải công thức phân loại tuyệt đối. Một đề nghị có thể vừa phát hiện lỗi trong ranh giới cũ, vừa dẫn tới ý tưởng mới để cải thiện sản phẩm. Khi đó nên **tách riêng phần bắt buộc và phần tùy chọn**, giúp quyết định minh bạch.
+This flowchart is a **thinking tool**, not an absolute sorting machine. One suggestion can expose both a defect in old boundaries and a fresh product idea. In that case, **separate mandatory fixes from optional additions** to keep decisions transparent.
 
-### 4.1. Dấu hiệu làm rõ yêu cầu
+### 4.1. Signs of Requirements Clarification
 
-- Diễn giải thuật ngữ mơ hồ: “đã xác nhận”, “hết chỗ”, “hoàn tất”, “người dùng hợp lệ”.
-- Xác nhận quy tắc nghiệp vụ cần thiết để hành vi đã chọn đúng trong tình huống thường gặp.
-- Làm rõ dữ liệu đầu vào, đầu ra, trạng thái lỗi và ranh giới quyền truy cập.
-- Bổ sung ví dụ hoặc tiêu chí chấp nhận nhằm kiểm chứng một hành vi đã có.
-- Sửa sai lệch giữa phần mềm thực tế và hành vi/chuẩn chất lượng đã thống nhất.
+- Defining ambiguous terms: “confirmed,” “full,” “completed,” “eligible user.”
+- Confirming business rules needed for chosen behavior to work rightly in common cases.
+- Clarifying inputs, outputs, error states, and access boundaries.
+- Adding examples or acceptance criteria to verify existing behavior.
+- Fixing drift between actual software and agreed behavior/quality bars.
 
-Tuy nhiên, một “trường hợp ngoại lệ” rất lớn có thể tiết lộ rằng nhu cầu ban đầu chưa xác định đầy đủ. Khi nó thay đổi mô hình nghiệp vụ hoặc thêm quy trình đáng kể, phải **đánh giá lại phạm vi**, không mặc nhiên ghi vào hạng mục hiện tại.
+However, a massive “edge case” can reveal that the initial need was under-defined. When it alters the domain model or adds substantial workflow, **reassess scope** rather than stuffing it silently into the active item.
 
-### 4.2. Dấu hiệu mở rộng phạm vi
+### 4.2. Signs of Scope Expansion
 
-- Thêm một nhóm người dùng, vai trò hoặc chính sách đặc thù chưa thuộc đối tượng ban đầu.
-- Bổ sung một mục tiêu hoặc lợi ích khác với kết quả đã được ưu tiên.
-- Thêm chức năng độc lập có thể trì hoãn mà vẫn đạt mục tiêu cũ.
-- Mở rộng kênh hỗ trợ: từ web sang ứng dụng di động riêng, từ email sang SMS.
-- Tích hợp thêm nhà cung cấp, hệ thống hoặc một hành trình hoàn toàn mới.
-- Thêm phạm vi dữ liệu, vùng hoạt động, ngôn ngữ, báo cáo hoặc quy trình vận hành chưa cam kết.
+- Adding a user group, role, or special policy outside initial targets.
+- Adding a goal or benefit distinct from the prioritized outcome.
+- Adding standalone functionality deferrable while still achieving the prior goal.
+- Expanding supported channels: web to native mobile app, email to SMS.
+- Integrating additional providers, systems, or an entirely new journey.
+- Adding uncommitted data coverage, regions, languages, reports, or operational workflows.
 
-Đây là **dấu hiệu để hỏi thêm**, không phải kết luận tự động. Nếu sản phẩm ngay từ đầu đã cam kết đa ngôn ngữ hoặc nhiều vai trò, việc hỗ trợ những đối tượng đó có thể là phần làm rõ của cam kết hiện hành.
+These are **cues to probe further**, not automatic verdicts. If the product committed upfront to multilingual or multi-role support, covering those roles may be clarification within current commitments.
 
-## 5. Ví dụ xuyên suốt: đăng ký khóa học trực tuyến
+## 5. End-to-End Example: Online Course Enrollment
 
-Giả sử một nhóm được giao **đưa vào dùng thử luồng đăng ký khóa học miễn phí** cho học viên đã đăng nhập. Giá trị mong muốn là học viên tự đăng ký được mà không phải nhờ nhân viên.
+Suppose a team is tasked with **piloting a free-course enrollment flow** for logged-in learners. Desired value is learners self-enrolling without staff help.
 
-### 5.1. Thỏa thuận ban đầu của hạng mục
+### 5.1. Initial Item Agreement
 
 **User story:**
 
-> Là học viên đã đăng nhập, tôi muốn đăng ký một khóa học còn chỗ để tự tham gia học mà không cần liên hệ bộ phận hỗ trợ.
+> As a logged-in learner, I want to enroll in a course with open spots so that I can start studying without contacting support.
 
-**Mục tiêu:** hoàn tất một lượt đăng ký hợp lệ, trả kết quả rõ ràng và ghi nhận đúng vào hệ thống.
+**Goal:** complete a valid enrollment, return clear status, and persist accurately.
 
-**Các tiêu chí chấp nhận ban đầu:**
+**Initial acceptance criteria:**
 
-1. Học viên hợp lệ đăng ký thành công khi khóa còn chỗ.
-2. Nếu hết chỗ, hệ thống không xác nhận đăng ký và hiển thị trạng thái rõ.
-3. Một học viên không được có hai bản ghi đăng ký hiệu lực trùng nhau cho cùng khóa.
-4. Kết quả lưu trữ và thông báo hiển thị phải nhất quán.
-5. Người không có quyền không được sửa đăng ký của người khác.
+1. Eligible learners enroll successfully when spots remain.
+2. When full, the system does not confirm enrollment and shows clear status.
+3. One learner cannot hold two duplicate active enrollments for the same course.
+4. Persisted state and displayed messaging stay consistent.
+5. Unauthorized users cannot modify someone else’s enrollment.
 
-**Ngoài phạm vi của hạng mục trong lần giao này:** thanh toán, hủy đăng ký, SMS nhắc học, danh sách chờ và đăng ký hộ người khác.
+**Out of scope for this delivery:** payments, unenrollment, SMS reminders, waitlists, and proxy enrollment.
 
-Những ranh giới trên là ví dụ minh họa. Trong dự án thật, chúng phải được người có thẩm quyền nghiệp vụ và nhóm thống nhất, không tự suy đoán từ một user story ngắn.
+These boundaries are illustrative examples. In real projects, business owners and the team must agree on them explicitly rather than guessing from a short story.
 
-### 5.2. Phân loại các đề nghị phát sinh
+### 5.2. Classifying Incoming Suggestions
 
-| Đề nghị phát sinh | Phân loại tham khảo | Lý do và cách xử lý |
+| Incoming Suggestion | Reference Classification | Rationale and Handling |
 | --- | --- | --- |
-| “Đăng ký thành công” nghĩa là tạo đúng một bản ghi và hiển thị mã xác nhận. | **Làm rõ** | Giải thích kết quả đã cam kết; cần xác nhận dữ liệu nào thực sự bắt buộc. |
-| Khi bấm Đăng ký hai lần, không tạo đăng ký trùng. | **Làm rõ / chất lượng** | Trực tiếp phục vụ quy tắc chống trùng đã thống nhất; bổ sung test. |
-| Hai học viên cùng chọn chỗ cuối không được vượt sức chứa. | **Làm rõ / chất lượng** | Cần thiết để khẳng định “còn chỗ”; có thể tăng đáng kể công sức kiểm soát đồng thời. |
-| Hiển thị thông báo có thể hiểu khi khóa đã hết chỗ. | **Làm rõ** | Nằm trong hành vi thất bại đã có; cần trao đổi nội dung và trạng thái. |
-| Gửi SMS nhắc học 24 giờ trước giờ bắt đầu. | **Mở rộng** | Thêm kênh, thời điểm, dữ liệu và tích hợp; đã nằm ngoài phạm vi lần giao. |
-| Cho phép hủy đăng ký và hoàn lại chỗ. | **Mở rộng** | Thêm luồng nghiệp vụ mới, có thể trở thành user story khác. |
-| Thêm thanh toán bằng ví điện tử. | **Mở rộng** | Thay đổi loại giao dịch và các yêu cầu bảo mật, tích hợp, đối soát. |
-| Sửa lỗi UI hiện báo “thành công” dù lưu dữ liệu thất bại. | **Sửa lỗi** | Đưa hệ thống về hành vi đã cam kết; không được đánh dấu Done khi còn lỗi này. |
-| Cần đổi cấu trúc giao dịch dữ liệu để chống tranh chấp chỗ. | **Thay đổi triển khai** | Không thêm chức năng nhưng có thể đổi ước lượng, thiết kế và rủi ro. |
-| Muốn dùng luồng này cho doanh nghiệp đăng ký hàng loạt nhân viên. | **Mở rộng** | Thêm vai trò, dữ liệu và quy trình khác với học viên cá nhân. |
-| Học viên dùng màn hình di động muốn nút hiển thị rõ. | **Phụ thuộc ranh giới** | Nếu đã cam kết hỗ trợ web responsive và chuẩn tiếp cận thì làm rõ/chất lượng; nếu bổ sung ứng dụng di động riêng thì mở rộng. |
-| Phải bảo vệ dữ liệu cá nhân theo chính sách đã áp dụng. | **Nghĩa vụ chất lượng** | Không thể coi là tính năng tùy chọn để cắt nhằm tiết kiệm công. |
+| “Successful enrollment” means creating one record and showing a confirmation ID. | **Clarification** | Explains committed outcome; confirm which fields are truly required. |
+| Clicking Enroll twice creates no duplicate enrollment. | **Clarification / quality** | Directly serves agreed anti-duplication rule; add tests. |
+| Two learners grabbing the last spot never exceed capacity. | **Clarification / quality** | Essential for “spots remain” to hold true; may substantially increase concurrency work. |
+| Show an understandable message when the course is full. | **Clarification** | Part of existing failure behavior; align copy and status. |
+| Send an SMS reminder 24 hours before start time. | **Expansion** | Adds channel, timing, data, and integration; outside delivery scope. |
+| Allow canceling enrollment and freeing the spot. | **Expansion** | Adds a new business flow; becomes a separate user story. |
+| Add e-wallet payment. | **Expansion** | Changes transaction type and adds security, integration, reconciliation needs. |
+| Fix UI bug showing “success” when saving fails. | **Bug fix** | Restores committed behavior; never mark Done while this persists. |
+| Must alter DB transaction design to stop seat races. | **Implementation change** | Adds no user feature yet alters estimates, design, and risk. |
+| Use this flow for corporate bulk employee enrollment. | **Expansion** | Adds roles, data, and workflows beyond individual learners. |
+| Mobile browser users want readable buttons. | **Boundary-dependent** | Clarification/quality if responsive web & accessibility were committed; expansion if adding a native mobile app. |
+| Must protect personal data per applicable policy. | **Quality obligation** | Cannot be treated as an optional feature cut to save time. |
 
-Một trường hợp như **kiểm soát hai yêu cầu đồng thời** có thể không được nhận ra khi lập kế hoạch. Về nghiệp vụ, nó có thể nằm trong yêu cầu chính xác của đăng ký; về triển khai, nó có thể đòi hỏi thiết kế lại cơ chế lưu trữ. Nhóm cần đưa ra **cả hai thông tin**: đây là điều phải làm để đúng hành vi đã nhận, và năng lực/thời gian dự kiến cần được cập nhật.
+A case like **handling two concurrent requests** might go unnoticed during planning. Business-wise, it belongs to accurate enrollment; engineering-wise, it may require redesigning persistence. The team must surface **both facts**: it is mandatory for committed behavior, and remaining effort/time forecasts must update.
 
-### 5.3. Minh họa làm rõ bằng ví dụ có thể kiểm chứng
+### 5.3. Illustrating Clarification with Verifiable Examples
 
-Nhóm có thể dùng kịch bản gần cú pháp Gherkin:
+Teams can write scenarios in near-Gherkin syntax:
 
 ~~~gherkin
-Feature: Đăng ký khóa học miễn phí
+Feature: Free course enrollment
 
-  Scenario: Đăng ký hợp lệ khi còn chỗ
-    Given học viên A đã đăng nhập và chưa đăng ký khóa học X
-    And khóa học X còn ít nhất một chỗ
-    When học viên A xác nhận đăng ký khóa học X
-    Then hệ thống lưu đúng một đăng ký hiệu lực cho A
-    And A thấy kết quả xác nhận thành công
+  Scenario: Valid enrollment when spots are available
+    Given learner A is logged in and not enrolled in course X
+    And course X has at least one spot remaining
+    When learner A confirms enrollment in course X
+    Then the system saves exactly one active enrollment for A
+    And A sees a successful confirmation outcome
 
-  Scenario: Nhấn đăng ký lặp lại
-    Given học viên A đã có đăng ký hiệu lực ở khóa học X
-    When A gửi lại yêu cầu đăng ký cùng khóa học X
-    Then hệ thống không tạo đăng ký hiệu lực thứ hai
-    And A nhận trạng thái đăng ký hiện có
+  Scenario: Repeated enroll click
+    Given learner A already has an active enrollment in course X
+    When A resubmits an enrollment request for course X
+    Then the system does not create a second active enrollment
+    And A receives the existing enrollment status
 
-  Scenario: Hai học viên tranh chỗ cuối
-    Given khóa học X chỉ còn một chỗ
-    When hai học viên hợp lệ cùng xác nhận đăng ký X
-    Then tối đa một đăng ký mới được xác nhận
-    And hệ thống không vượt sức chứa khóa học X
+  Scenario: Two learners compete for the last spot
+    Given course X has only one spot remaining
+    When two eligible learners confirm enrollment in X simultaneously
+    Then at most one new enrollment is confirmed
+    And the system does not exceed capacity for course X
 ~~~
 
-Những kịch bản này **mô tả hành vi**, chưa tự động trở thành kiểm thử chạy được. Nhóm có thể triển khai test tự động ở tầng thích hợp để kiểm chứng cơ chế lưu trữ, giao diện và tích hợp. Một tiêu chí chấp nhận mới được viết ra có thể giúp làm rõ, nhưng việc nó có thuộc phạm vi ban đầu hay không vẫn cần đối chiếu **mục tiêu và ranh giới đã thống nhất**.
+These scenarios **describe behavior**; they do not automatically become runnable tests. Engineering can implement automated tests at appropriate layers to verify storage, UI, and integrations. Newly written acceptance criteria aid clarification, yet whether they fit initial scope still checks against **agreed goals and boundaries**.
 
-### 5.4. Khi đề nghị mới có giá trị cao thì sao?
+### 5.4. What If a New Proposal Has Very High Value?
 
-Giả sử phản hồi của học viên cho thấy họ thường cần **hủy đăng ký**. Đây có thể là một nhu cầu có giá trị rất cao. Nhóm vẫn nên ghi nhận nó như **một thay đổi phạm vi** rồi cùng Product Owner đánh giá:
+Suppose learner feedback shows they frequently need to **cancel enrollment**. That may be a very high-value need. The team should still log it as **a scope change** and evaluate with the Product Owner:
 
-- Có nên ưu tiên chức năng hủy trước các báo cáo quản trị dự kiến?
-- Có thể giao một Increment hủy đơn giản trước khi hỗ trợ hoàn phí không?
-- Những quy tắc về hạn chót, hoàn chỗ và thông báo phải làm rõ trước?
-- Điều gì sẽ không được làm trong lần phát hành hiện tại để có năng lực xử lý?
+- Should cancellation outrank planned admin reports?
+- Can we deliver a simple cancellation Increment before supporting fee refunds?
+- Which rules on deadlines, spot return, and notifications must be clarified first?
+- What gets dropped from the current release to free up capacity?
 
-**Gọi đúng là mở rộng phạm vi không có nghĩa là từ chối thay đổi.** Nó giúp tổ chức quyết định thay đổi một cách chủ động và minh bạch.
+**Correctly naming something as scope expansion does not mean rejecting change.** It lets the organization decide deliberately and transparently.
 
-## 6. Làm rõ yêu cầu hiệu quả bằng trao đổi và ví dụ
+## 6. Clarifying Requirements Effectively with Conversation and Examples
 
-Agile không yêu cầu hoàn tất mọi chi tiết từ ngày đầu. Nhóm thường làm rõ yêu cầu **vừa đủ, gần thời điểm thực hiện** thông qua backlog refinement, trao đổi với người dùng và kiểm chứng bằng phần mềm.
+Agile does not demand finishing every detail on day one. Teams usually clarify requirements **just enough, close to implementation** through backlog refinement, user conversations, and software verification.
 
-### 6.1. Bắt đầu từ giá trị và tình huống sử dụng
+### 6.1. Start from Value and Usage Situations
 
-Trước khi bàn chi tiết giao diện hoặc API, nhóm nên biết:
+Before debating UI details or APIs, the team should know:
 
-- **Ai** sử dụng và gặp khó khăn gì?
-- **Vì sao** hạng mục này quan trọng ngay bây giờ?
-- **Kết quả tối thiểu** nào chứng minh nhu cầu được giải quyết?
-- **Điều kiện bất biến** nào không được vi phạm, ví dụ quyền truy cập hoặc không đăng ký vượt sức chứa?
-- **Phạm vi loại trừ** nào cần nói rõ để tránh suy đoán?
+- **Who** uses it and what pain they face?
+- **Why** does this item matter right now?
+- **What minimum outcome** proves the need is solved?
+- **What invariants** must never break, e.g., authorization or capacity limits?
+- **What exclusions** must be stated upfront to stop guesswork?
 
-Một user story giúp mở cuộc trao đổi, **không phải hợp đồng đủ mọi chi tiết**. Chỉ sao chép khuôn mẫu “Là…, tôi muốn…, để…” mà không trao đổi ví dụ sẽ dễ dẫn đến bất đồng sau khi đã viết mã.
+A user story opens conversation, **not a contract holding every detail**. Simply copying “As a…, I want…, so that…” without discussing examples leads to disagreements after code is written.
 
-### 6.2. Dùng kỹ thuật Three Amigos hoặc trao đổi đa góc nhìn
+### 6.2. Using Three Amigos or Multi-Perspective Discussions
 
-Một nhóm có thể mời đại diện **nghiệp vụ/sản phẩm**, **phát triển** và **kiểm thử/chất lượng** cùng xem các kịch bản chính. Đây là cách thực hành thường được gọi là *Three Amigos*, không bắt buộc phải có đúng ba người hay ba chức danh.
+A team can bring together **business/product**, **development**, and **testing/quality** perspectives to inspect core scenarios. Often called *Three Amigos*, this practice does not strictly require three individuals or three titles.
 
-Mỗi góc nhìn đóng góp câu hỏi khác nhau:
+Each perspective brings distinct questions:
 
-| Góc nhìn | Câu hỏi hữu ích |
+| Perspective | Useful Questions |
 | --- | --- |
-| **Nghiệp vụ / Product Owner** | Người dùng cần kết quả nào? Quy tắc và ngoại lệ nào thật sự quan trọng? |
-| **Kỹ thuật / Developers** | Dữ liệu nào cần có? Phụ thuộc nào, lựa chọn thiết kế nào, rủi ro nào phải kiểm chứng? |
-| **Kiểm thử / chất lượng** | Thế nào là đúng hoặc sai? Có tình huống biên, quyền truy cập hoặc xử lý lỗi nào chưa được nói rõ? |
+| **Business / Product Owner** | What outcome do users need? Which rules and exceptions actually matter? |
+| **Engineering / Developers** | What data is needed? What dependencies, design choices, and risks need testing? |
+| **Testing / Quality** | What counts as right or wrong? What boundary cases, permissions, or error handling remain unspecified? |
 
-Nhóm nên biến những câu trả lời thành **ví dụ quan sát được**. Ví dụ, thay vì “hệ thống phải xử lý tốt đăng ký trùng”, hãy viết “khi cùng học viên gửi hai yêu cầu đăng ký cho một khóa, hệ thống chỉ có một đăng ký hiệu lực”.
+Turn answers into **observable examples**. Instead of “the system handles duplicate enrollments well,” write “when the same learner submits two enrollment requests for one course, the system holds only one active enrollment.”
 
-### 6.3. Ghi lại câu hỏi đang mở
+### 6.3. Logging Open Questions
 
-Với yêu cầu chưa rõ, có thể ghi:
+For unclear items, record:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| **Câu hỏi** | Học viên có được đăng ký cùng khóa từ hai thiết bị đồng thời không? |
-| **Tác động nếu chưa rõ** | Không biết quy tắc chống trùng; có thể thiết kế sai giao dịch. |
-| **Giả định tạm thời** | Mỗi học viên tối đa một đăng ký hiệu lực. |
-| **Người xác nhận** | Product Owner hoặc chủ sở hữu quy tắc nghiệp vụ. |
-| **Cách kiểm chứng** | Ví dụ cạnh tranh được chấp thuận và test tích hợp tương ứng. |
-| **Trạng thái** | Đang chờ làm rõ; chưa dùng giả định như quyết định cuối cùng. |
+| **Question** | Can a learner enroll in the same course from two devices simultaneously? |
+| **Impact if unclear** | Unclear deduplication rule; risks flawed transaction design. |
+| **Temporary assumption** | At most one active enrollment per learner. |
+| **Confirmation owner** | Product Owner or business rule owner. |
+| **Verification method** | Approved concurrency example and matching integration test. |
+| **Status** | Awaiting clarification; do not treat assumption as final decision. |
 
-Giả định cần được **đánh dấu là giả định**. Đối với quy tắc quan trọng, nhóm không nên âm thầm biến giả định thành chính sách bằng cách triển khai rồi mặc định Product Owner sẽ đồng ý.
+Assumptions must be **marked as assumptions**. For major rules, teams should never quietly turn assumptions into policy by coding them and hoping the Product Owner goes along.
 
-### 6.4. “Definition of Ready” có thể hữu ích nhưng không bắt buộc
+### 6.4. “Definition of Ready” Can Help, Yet Is Not Mandatory
 
-Một nhóm có thể tự chọn vài tiêu chí để đánh giá hạng mục đã **đủ rõ để bắt đầu** hay chưa, ví dụ mục tiêu có ích, điều kiện chấp nhận chính, phụ thuộc quan trọng và câu hỏi cần trả lời. Đây thường được gọi là *Definition of Ready (DoR)*.
+A team may define a few criteria to judge if an item is **clear enough to start**, such as clear value, core acceptance conditions, key dependencies, and open questions. Often called *Definition of Ready (DoR)*.
 
-DoR **không phải thành phần bắt buộc của Scrum Guide** và không nên biến thành cổng phê duyệt cứng nhắc khiến nhóm không thể học bằng thử nghiệm. Tương tự, hạng mục “đủ sẵn sàng” vẫn có thể cần làm rõ thêm khi phát triển.
+DoR is **not a mandatory element of the Scrum Guide** and should never harden into a bureaucratic gate blocking experimentation. Likewise, a “ready” item may still require further clarification during development.
 
-**Definition of Done (DoD)** là chuyện khác: nó nêu chuẩn chất lượng cần đáp ứng để Increment được coi là hoàn tất. Không thể đổi hoặc giảm DoD chỉ vì phát hiện phạm vi cần làm rõ lớn hơn dự tính.
+**Definition of Done (DoD)** is different: it sets the quality standards an Increment must meet to count as complete. Never alter or relax DoD simply because clarification revealed more work than expected.
 
-## 7. Xử lý thay đổi đúng lúc trong Scrum
+## 7. Handling Change Timely in Scrum
 
-Trong Scrum, Product Backlog là danh sách công việc nổi lên và được sắp xếp để cải thiện sản phẩm. Product Owner chịu trách nhiệm tối đa hóa giá trị và quản lý Product Backlog hiệu quả; Developers chịu trách nhiệm tạo Increment đáp ứng DoD và lập kế hoạch kỹ thuật để đạt Sprint Goal.
+In Scrum, the Product Backlog is an emergent, ordered list to improve the product. The Product Owner is accountable for maximizing value and effective Product Backlog management; Developers are accountable for creating an Increment meeting DoD and technical planning to achieve the Sprint Goal.
 
-### 7.1. Trước Sprint: refinement và Sprint Planning
+### 7.1. Before the Sprint: Refinement and Sprint Planning
 
-Trong **backlog refinement**, nhóm làm rõ mô tả, thứ tự, kích thước và những câu hỏi của Product Backlog Items. Có thể tách hạng mục lớn thành lát cắt nhỏ, ghi tiêu chí chấp nhận, ranh giới và phụ thuộc.
+During **backlog refinement**, the team clarifies descriptions, ordering, sizing, and open questions on Product Backlog Items. Large items split into smaller slices with acceptance criteria, boundaries, and dependencies recorded.
 
-Trong **Sprint Planning**, Scrum Team tạo Sprint Goal và lựa chọn các hạng mục để hướng đến mục tiêu đó. Developers lập kế hoạch cách thực hiện. Kế hoạch không phải lời tiên tri rằng mọi chi tiết đã biết; Scrum dựa trên kiểm tra và thích ứng.
+During **Sprint Planning**, the Scrum Team crafts a Sprint Goal and selects items advancing that goal. Developers plan how to deliver them. The plan is not a prophecy that every detail is known; Scrum runs on inspection and adaptation.
 
-**Ví dụ:** Sprint Goal là “Học viên có thể tự đăng ký thành công một khóa học miễn phí”. Việc làm rõ chống đăng ký trùng giúp bảo đảm mục tiêu này, còn đề nghị thêm hệ thống SMS có thể được đưa vào Product Backlog để ưu tiên ở thời điểm thích hợp.
+**Example:** Sprint Goal is “Learners can successfully self-enroll in a free course.” Clarifying duplicate-enrollment prevention protects this goal, while adding SMS reminders can go to the Product Backlog for ordering at the right time.
 
-### 7.2. Trong Sprint: làm rõ và thương lượng phạm vi
+### 7.2. During the Sprint: Clarifying and Negotiating Scope
 
-Scrum Guide nêu rằng **phạm vi có thể được làm rõ và thương lượng lại với Product Owner khi nhóm học thêm**, miễn là các thay đổi không làm đe dọa Sprint Goal; chất lượng không được giảm. Vì vậy không đúng khi nói “đã vào Sprint thì tuyệt đối không thay đổi gì”.
+The Scrum Guide states that **scope may be clarified and renegotiated with the Product Owner as more is learned**, provided changes do not endanger the Sprint Goal and quality does not decrease. Thus “once inside a Sprint, absolutely nothing changes” is false.
 
-Một cách xử lý thực tế:
+A practical handling flow:
 
-1. **Nhận diện thông tin mới** và đối chiếu Sprint Goal, hạng mục và tiêu chí hiện tại.
-2. **Phân biệt phần cần thiết để đáp ứng hành vi** với khả năng mới tùy chọn.
-3. **Để Developers đánh giá công việc còn lại**, phụ thuộc, rủi ro và cách chia lát cắt.
-4. **Trao đổi với Product Owner về thay đổi ưu tiên/phạm vi**, đặc biệt nếu ảnh hưởng khả năng đạt Sprint Goal.
-5. **Cập nhật Sprint Backlog hoặc Product Backlog một cách minh bạch**, thống nhất hạng mục nào làm ngay, cái nào hoãn, thay thế hay tách ra.
-6. **Giữ nguyên chuẩn chất lượng**; chỉ đánh dấu Done khi đáp ứng DoD.
+1. **Identify new info** and check against Sprint Goal, active items, and criteria.
+2. **Separate what is needed to fulfill committed behavior** from optional new capabilities.
+3. **Have Developers assess remaining work**, dependencies, risks, and slicing options.
+4. **Collaborate with the Product Owner on priority/scope adjustments**, especially if Sprint Goal attainment is affected.
+5. **Update Sprint Backlog or Product Backlog transparently**, agreeing what happens now, what waits, what swaps, or what splits.
+6. **Keep quality standards intact**; mark Done only when DoD is met.
 
-Khi Sprint Goal không còn giá trị do bối cảnh thay đổi, Scrum có quy định về **hủy Sprint** và chỉ Product Owner có thẩm quyền hủy. Đây là trường hợp đặc biệt, không phải cách xử lý mặc định mỗi khi có yêu cầu bổ sung.
+When a Sprint Goal becomes obsolete due to shifting context, Scrum provides **Sprint cancellation**, solely under the Product Owner’s authority. That is an exceptional measure, not a default response to every extra request.
 
-### 7.3. Các ví dụ quyết định trong Sprint
+### 7.3. Example Mid-Sprint Decisions
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate Action |
 | --- | --- |
-| Làm rõ “đăng ký thành công” cần lưu dữ liệu và trả kết quả nhất quán. | Bổ sung tiêu chí/test cần thiết; Developers cập nhật kế hoạch, báo tác động. |
-| Cần chống đăng ký trùng nhưng thực hiện phức tạp hơn ước tính. | Giữ tiêu chuẩn đúng đắn; phân tích phương án, thương lượng phạm vi khác nếu cần. |
-| Stakeholder muốn thêm SMS nhắc học khi Sprint đang triển khai. | Đưa yêu cầu vào backlog để Product Owner đánh giá; chỉ nhận vào Sprint khi phù hợp và được thương lượng, không đánh đổi Sprint Goal/DoD. |
-| Một luồng nâng cao đã dự kiến nhưng không cần thiết cho Sprint Goal. | Có thể thương lượng tách/hoãn để bảo vệ mục tiêu chính; công bố thay đổi minh bạch. |
-| Vấn đề bảo mật nghiêm trọng mới được phát hiện. | Tuân theo quy trình an toàn phù hợp; điều chỉnh kế hoạch và trao đổi kịp thời, không gọi là “ngoài scope” để bỏ qua. |
+| Clarifying “successful enrollment” requires persisting data and consistent results. | Add needed criteria/tests; Developers update plan and flag impact. |
+| Anti-duplication is required yet concurrency proves harder than estimated. | Keep correctness standard; analyze options, negotiate other scope if needed. |
+| Stakeholder asks for SMS reminders mid-Sprint. | Put request in backlog for Product Owner review; pull into Sprint only if fitting and negotiated without harming Sprint Goal/DoD. |
+| A planned advanced flow turns out unneeded for the Sprint Goal. | Negotiate splitting/deferring it to protect the core goal; announce transparently. |
+| Severe new security flaw discovered. | Follow proper security process; adapt plan and communicate fast—never wave it away as “out of scope.” |
 
-### 7.4. Tránh “scope creep” trong Sprint mà vẫn thích ứng
+### 7.4. Preventing “Scope Creep” in a Sprint While Remaining Adaptive
 
-Không nên nhận lời trực tiếp với từng bên liên quan rồi lặng lẽ thêm việc vào Sprint Backlog. Các yêu cầu có giá trị nhưng chưa cấp thiết có thể được ghi vào Product Backlog, so với công việc hiện tại và sắp xếp lại. Nếu cần làm ngay, nên chỉ rõ **điều gì bị thay thế hoặc điều chỉnh** và kết quả mới được kỳ vọng.
+Never make private promises to stakeholders and quietly slip extra work into the Sprint Backlog. Valuable but non-urgent requests belong in the Product Backlog, weighed and ordered against existing work. If urgent enough to pull now, explicitly show **what gets replaced or adjusted** and the new expected outcome.
 
-Việc **bổ sung công việc cần thiết để đáp ứng DoD** không thể bị biến thành lựa chọn hoãn tùy tiện. Nếu phát hiện Increment chưa an toàn hoặc chưa đúng, nhóm phải xử lý theo chuẩn đã thống nhất hoặc minh bạch rằng hạng mục chưa Done.
+**Adding work needed to meet DoD** cannot be treated as an optional item to defer. If an Increment turns out unsafe or incorrect, the team must resolve it per agreed standards or transparently keep it not Done.
 
-## 8. Xử lý yêu cầu mới trong Kanban và cách làm liên tục
+## 8. Handling New Requests in Kanban and Continuous Flow
 
-Kanban thường hướng đến trực quan hóa công việc và cải thiện luồng, không bắt buộc sử dụng Sprint cố định. Trong bối cảnh đó, ranh giới quan trọng là **cam kết, chính sách nhận việc vào hệ thống và năng lực xử lý hiện tại**.
+Kanban focuses on visualizing work and improving flow without mandating fixed Sprints. Here, the critical boundaries are **commitment points, intake policies, and current capacity**.
 
-Một nhóm có thể công bố chính sách:
+A team can publish explicit policies:
 
-1. Yêu cầu mới cần ghi rõ mục tiêu và người hưởng lợi.
-2. Các đề nghị mở rộng được đưa vào hàng chờ và sắp xếp ưu tiên theo giá trị, rủi ro, mức cấp thiết.
-3. Hạng mục đang làm được cập nhật khi phát hiện phần làm rõ cần thiết.
-4. Nếu đề nghị là khả năng mới, tạo hạng mục riêng khi phù hợp để tránh làm tăng kích thước công việc đang dở.
-5. Chỉ kéo việc mới khi có năng lực theo giới hạn WIP, trừ những ngoại lệ đã được thống nhất.
-6. Theo dõi cycle time, tuổi hạng mục, throughput, chất lượng và tác động tới kết quả người dùng.
+1. New requests state clear goal and beneficiary.
+2. Expansion proposals enter a queue prioritized by value, risk, and urgency.
+3. Active items update when necessary clarifications emerge.
+4. If a proposal adds new capability, create a separate item when appropriate to avoid inflating active work.
+5. Pull new work only when capacity opens under WIP limits, barring agreed exceptions.
+6. Monitor cycle time, item age, throughput, quality, and user outcome impact.
 
-Ví dụ, khi một thẻ “Đăng ký khóa học” đang ở cột “Kiểm thử”, bên liên quan đề nghị thêm khả năng tải hóa đơn. Thay vì đổi thẻ thành “Đăng ký + hóa đơn” rồi giữ nó ở trạng thái đang làm thêm nhiều ngày, nhóm có thể ghi **“Tải hóa đơn”** thành hạng mục mới để đánh giá và ưu tiên riêng.
+For instance, while an “Enroll in course” card sits in “Testing,” a stakeholder asks to add invoice downloads. Rather than morphing the card into “Enrollment + Invoices” and keeping it active for days longer, log **“Download invoice”** as a new item to evaluate and prioritize independently.
 
-Ngược lại, nếu phát hiện trường hợp đăng ký trùng làm sai hành vi đã thống nhất, việc sửa lỗi và kiểm chứng vẫn gắn với chất lượng của chức năng hiện tại. **Không đổi tên hoặc tách thẻ chỉ để làm cho thời gian hoàn thành trông đẹp hơn.**
+Conversely, if duplicate enrollments break agreed behavior, fixing and verifying the bug belongs with current feature quality. **Never rename or split cards merely to make cycle-time metrics look prettier.**
 
-Kanban giúp **thấy tác động của thay đổi phạm vi lên luồng công việc**. Khi nhiều hạng mục bị mở rộng giữa chừng, work item age và cycle time có thể tăng; nhóm cần kiểm tra chính sách nhận việc, cách chia nhỏ và nguồn gốc yêu cầu phát sinh.
+Kanban makes **the flow cost of scope expansion visible**. When many active items swell mid-flight, work item age and cycle time climb; the team should inspect intake policies, slicing practices, and sources of emerging requests.
 
-### 8.1. Vai trò của XP và kiểm thử
+### 8.1. Role of XP and Testing
 
-Các thực hành của Extreme Programming như trao đổi gần với người có hiểu biết nghiệp vụ, kiểm thử tự động, tích hợp liên tục, pairing và refactoring giúp nhóm kiểm chứng cách hiểu yêu cầu.
+Extreme Programming practices—close collaboration with domain experts, automated tests, continuous integration, pairing, and refactoring—help teams validate requirement understanding.
 
-Ví dụ, một test mô tả “đăng ký lặp không tạo bản ghi thứ hai” giúp phản hồi nhanh khi thay đổi mã. Tuy vậy, test không tự quyết **đây có phải quy tắc nghiệp vụ đúng hay không**. Đầu tiên nhóm cần xác nhận mong đợi với người có thẩm quyền, sau đó dùng test để bảo vệ hành vi đã thống nhất.
+For example, a test asserting “duplicate enrollment creates no second record” gives fast feedback during code changes. Still, a test never decides on its own **whether that is the right business rule**. First confirm expectations with authorized owners, then use tests to protect agreed behavior.
 
-## 9. Đánh giá tác động khi phạm vi thay đổi
+## 9. Assessing Impact When Scope Changes
 
-Một yêu cầu mở rộng nên đi kèm **đánh giá tác động đủ để quyết định**, không nhất thiết cần một bộ hồ sơ lớn. Với thay đổi nhỏ, trao đổi ngắn và cập nhật backlog có thể đủ; thay đổi lớn hoặc rủi ro cao cần phân tích kỹ hơn.
+An expansion request should include **an impact check deep enough to decide**, without demanding a heavy dossier. For small changes, a brief chat and backlog update suffice; big or high-risk changes warrant deeper analysis.
 
-| Chiều tác động | Câu hỏi cần hỏi | Ví dụ khi bổ sung SMS nhắc học |
+| Impact Dimension | Questions to Ask | Example: Adding SMS Reminders |
 | --- | --- | --- |
-| **Giá trị người dùng** | Mang lại kết quả gì? Có bằng chứng nhu cầu không? | Học viên ít quên buổi học hơn; cần kiểm chứng. |
-| **Phạm vi hành vi** | Có thêm kênh, vai trò, trạng thái hoặc luồng không? | Đăng ký, quản lý opt-in, lịch gửi, retry. |
-| **Khối lượng và năng lực** | Nhóm cần thêm việc gì, ảnh hưởng hạng mục đang làm ra sao? | UI, backend, cấu hình provider, test và vận hành. |
-| **Chất lượng và rủi ro** | Có rủi ro dữ liệu, bảo mật, tin nhắn gửi nhầm hoặc thất bại không? | Quyền đồng ý nhận tin, xử lý số điện thoại. |
-| **Phụ thuộc** | Cần người nào, hệ thống nào, quy trình phê duyệt nào? | Nhà cung cấp SMS, chủ sở hữu chính sách dữ liệu. |
-| **Thời gian và ưu tiên** | Nếu thêm việc này, điều gì phải hoãn hoặc thay thế? | Hoãn báo cáo thống kê ít quan trọng hơn. |
-| **Đo lường** | Sau khi giao, dựa vào đâu biết tính năng có ích? | Tỷ lệ người dùng bật nhắc, tỷ lệ đến lớp. |
+| **User value** | What outcome does it bring? What evidence of need exists? | Learners forget fewer sessions; needs validation. |
+| **Behavioral scope** | Does it add channels, roles, states, or flows? | Opt-in registration, consent management, scheduling, retries. |
+| **Effort & capacity** | What extra work is needed, and how does it affect active items? | UI, backend, provider setup, testing, operations. |
+| **Quality & risk** | Any data, security, wrong-recipient, or failure risks? | Messaging consent, phone-number privacy handling. |
+| **Dependencies** | Which people, systems, or approvals are needed? | SMS vendor, data-policy owner. |
+| **Timing & priority** | If added now, what gets deferred or replaced? | Defer lower-value analytics reports. |
+| **Measurement** | Post-delivery, how do we tell it helped? | Reminder opt-in rate, session attendance rate. |
 
-Không có quy tắc rằng mọi yêu cầu đều phải được “ước lượng chính xác trước” mới được xem xét. Agile dùng ước lượng và bằng chứng **tương xứng với quyết định cần đưa ra**. Khi chưa chắc chắn, nhóm có thể timebox một spike hoặc giao một thử nghiệm nhỏ để giảm rủi ro.
+No rule says every requirement needs a “precise upfront estimate” before review. Agile matches estimation and evidence **proportionately to the decision at hand**. When uncertain, run a timeboxed spike or small experiment to reduce risk.
 
-### 9.1. Trao đổi bằng lựa chọn có đánh đổi
+### 9.1. Negotiating Through Trade-Off Options
 
-Thay vì nói “không được thêm” hoặc “được thôi” ngay, nhóm có thể trình bày:
+Instead of snapping “no additions” or “sure, we’ll add it,” present clear choices:
 
-| Phương án | Ý nghĩa | Điểm cần cân nhắc |
+| Option | Meaning | Trade-Off to Weigh |
 | --- | --- | --- |
-| **Giữ phạm vi hiện tại** | Giao luồng đăng ký hoàn tất rồi mới xem SMS. | Phản hồi về nhu cầu nhắc học đến muộn hơn. |
-| **Thay thế một hạng mục ít giá trị** | Ưu tiên SMS thay một tính năng đã dự kiến. | Cần thống nhất mục tiêu và cập nhật kế hoạch. |
-| **Chia nhỏ nhu cầu SMS** | Thử thông báo tối thiểu cho một nhóm người dùng phù hợp. | Vẫn cần xử lý dữ liệu/quyền riêng tư và chất lượng bắt buộc. |
-| **Hoãn để khám phá** | Phỏng vấn học viên, thử nội dung nhắc không tự động hoặc phân tích dữ liệu. | Có bằng chứng trước khi đầu tư tích hợp. |
+| **Keep current scope** | Deliver complete enrollment flow first, then review SMS. | Feedback on reminders arrives later. |
+| **Swap out a lower-value item** | Prioritize SMS over a previously planned feature. | Requires aligning goals and updating plans. |
+| **Split SMS need smaller** | Test minimal notifications for one suitable user group. | Still requires mandatory privacy/data and quality checks. |
+| **Defer for discovery** | Interview learners, test non-automated reminders, or analyze data. | Gather evidence before investing in integration. |
 
-**Đánh đổi minh bạch** là điểm khác giữa thích ứng có chủ đích và scope creep.
+**Transparent trade-offs** separate deliberate adaptation from scope creep.
 
-## 10. Mẫu thực hành: nhật ký làm rõ và thay đổi phạm vi
+## 10. Practice Template: Clarification & Scope Change Log
 
-Một bảng ngắn có thể được lưu ngay trong hệ thống quản lý backlog:
+A compact table can live straight inside your backlog tool:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| **Yêu cầu phát sinh** | Mô tả hành vi hoặc câu hỏi mới, tránh diễn giải mơ hồ. |
-| **Nguồn / bằng chứng** | Ai nêu? Dữ liệu sử dụng, phản hồi hay lỗi nào liên quan? |
-| **Mốc tham chiếu** | Hạng mục, Sprint, release hay mục tiêu sản phẩm nào? |
-| **Phân loại tạm thời** | Làm rõ, sửa lỗi, mở rộng, thu hẹp, thay thế hoặc cần khám phá thêm. |
-| **Giá trị và tác động** | Hành vi cần có, công sức/rủi ro/phụ thuộc ước tính, tính cấp thiết. |
-| **Quyết định và người quyết định** | Làm ngay, thay thế, tách backlog hay hoãn; ai chấp thuận trong phạm vi thẩm quyền. |
-| **Điều kiện kiểm chứng** | Tiêu chí chấp nhận, test hoặc bằng chứng thành công. |
-| **Trạng thái** | Đang chờ rõ, đã thống nhất, đang làm, đã kiểm chứng hoặc hoãn. |
+| **Emerging request** | Describe new behavior or question clearly, avoiding vague phrasing. |
+| **Source / evidence** | Who raised it? Related usage data, feedback, or bug? |
+| **Reference boundary** | Which item, Sprint, release, or product goal? |
+| **Tentative classification** | Clarification, bug fix, expansion, reduction, replacement, or needs discovery. |
+| **Value & impact** | Needed behavior, estimated effort/risk/dependencies, urgency. |
+| **Decision & owner** | Do now, swap, split to backlog, or defer; who approved within authority. |
+| **Verification conditions** | Acceptance criteria, tests, or success evidence. |
+| **Status** | Awaiting clarity, agreed, in progress, verified, or deferred. |
 
-**Ví dụ bản ghi:**
+**Example record:**
 
 ~~~text
 ID: REQ-024
-Nguồn: Phản hồi từ 8 học viên dùng thử
-Mốc tham chiếu: User story đăng ký khóa học miễn phí, Sprint hiện tại
-Đề nghị: Gửi SMS nhắc buổi học trước 24 giờ
-Phân loại: Mở rộng phạm vi hạng mục và Sprint
-Giá trị kỳ vọng: Giảm số học viên quên lịch; chưa có số liệu xác nhận
-Tác động: Thêm tích hợp SMS, quản lý đồng ý nhận tin, lịch gửi, kiểm thử
-Quyết định: Tạo Product Backlog Item riêng để Product Owner ưu tiên
-Hành động tiếp: Làm rõ nhu cầu và rủi ro với đại diện học viên
-Điều kiện kiểm chứng: Sẽ xác định khi hạng mục được refinement
+Source: Feedback from 8 pilot learners
+Reference boundary: Free course enrollment user story, current Sprint
+Proposal: Send SMS reminders 24 hours before class
+Classification: Item and Sprint scope expansion
+Expected value: Reduce forgotten classes; not yet backed by quantitative data
+Impact: Adds SMS integration, consent management, send scheduler, tests
+Decision: Create separate Product Backlog Item for Product Owner prioritization
+Next action: Clarify need and risks with learner representatives
+Verification conditions: To be defined when item undergoes refinement
 ~~~
 
-Bảng này là **công cụ hỗ trợ minh bạch**, không bắt buộc mọi trao đổi nhỏ đều phải lập hồ sơ riêng. Với việc chỉnh câu chữ không ảnh hưởng hành vi, cập nhật acceptance criteria và trao đổi trong nhóm có thể đủ.
+This table is a **transparency aid**, not a mandate forcing every small chat into a separate form. For wording edits that leave behavior intact, updating acceptance criteria and aligning within the team suffices.
 
-### 10.1. Mẫu trao đổi ngắn khi phát hiện phạm vi mới
+### 10.1. Short Communication Scripts When New Scope Surfaces
 
-> “Nhóm đã thống nhất luồng đăng ký miễn phí trong lần giao này. Yêu cầu gửi SMS bổ sung một khả năng mới, có thêm tích hợp và quy tắc dữ liệu. Chúng tôi đã ghi đề nghị vào backlog. Đề xuất giữ luồng đăng ký hiện tại để đạt mục tiêu trước; Product Owner có thể quyết định ưu tiên SMS bằng cách thay thế hoặc sắp xếp lại các hạng mục sau khi xem giá trị và tác động.”
+> “The team agreed on the free enrollment flow for this delivery. Sending SMS adds a new capability with new integrations and data rules. We logged the proposal in the backlog. We suggest finishing the current enrollment flow to hit the goal first; the Product Owner can prioritize SMS by swapping or reordering items after reviewing value and impact.”
 
-Với việc làm rõ:
+For clarification:
 
-> “Yêu cầu ban đầu là một học viên không được có đăng ký trùng. Kiểm tra hai yêu cầu gửi gần đồng thời là trường hợp cần xác minh để đáp ứng quy tắc này. Nhóm sẽ bổ sung tiêu chí và test, cập nhật ước lượng phần việc còn lại, đồng thời trao đổi nếu điều đó ảnh hưởng mục tiêu giao hàng.”
+> “The original requirement says one learner cannot hold duplicate enrollments. Checking two near-simultaneous requests is necessary to uphold that rule. We will add criteria and tests, update remaining effort estimates, and discuss immediately if it affects the delivery goal.”
 
-Hai cách diễn đạt trên giúp bên liên quan hiểu **vì sao nhóm đưa ra quyết định** và phần nào vẫn cần làm.
+Both phrasings help stakeholders understand **why the team made its call** and what remains to be done.
 
-## 11. Những nhầm lẫn phổ biến
+## 11. Common Confusions
 
-| Nhầm lẫn | Vì sao không đúng? | Cách xử lý |
+| Confusion | Why Incorrect? | How to Handle |
 | --- | --- | --- |
-| “Chưa được ghi trong user story thì chắc chắn ngoài scope.” | User story là điểm khởi đầu trao đổi; hành vi cần thiết có thể được làm rõ sau. | Đối chiếu mục tiêu, quy tắc nghiệp vụ và DoD. |
-| “Người dùng vừa yêu cầu thì phải thêm ngay.” | Giá trị cần được cân với công sức, rủi ro và ưu tiên khác. | Product Owner xem xét backlog; thương lượng phạm vi phù hợp. |
-| “Chỉ mất một giờ nên không tính thay đổi phạm vi.” | Phạm vi nói về khả năng/kết quả, không phải số giờ. | Ghi nhận nếu thêm hành vi; đánh giá tác động tương xứng. |
-| “Làm rõ thì không cần báo thay đổi ước lượng.” | Trường hợp biên hoặc chất lượng ẩn có thể đòi hỏi nhiều công sức. | Cập nhật dự báo và phụ thuộc minh bạch. |
-| “Agile cho phép thay đổi mọi thứ vào bất kỳ lúc nào, không cần quản lý.” | Thay đổi không được ưu tiên gây WIP tăng, phân tán và rủi ro. | Có chính sách intake và thương lượng mục tiêu/ưu tiên. |
-| “Sprint đã bắt đầu nên không được làm rõ yêu cầu.” | Scrum dựa trên học hỏi; phạm vi có thể làm rõ và thương lượng trong Sprint. | Bảo vệ Sprint Goal và DoD, cập nhật Sprint Backlog. |
-| “Cứ hạ tiêu chí chất lượng để giữ thời hạn.” | Increment không đáp ứng DoD thì chưa Done; có thể gây rủi ro lớn. | Đánh đổi phạm vi tùy chọn, không cắt nghĩa vụ bắt buộc. |
-| “Tách ticket là đã giải quyết scope creep.” | Nếu vẫn làm thêm mọi yêu cầu không xét ưu tiên thì tổng phạm vi vẫn tăng. | Quản lý giá trị, năng lực và quyết định; tách ticket chỉ hỗ trợ minh bạch. |
-| “Chỉ Product Owner mới được đặt câu hỏi làm rõ.” | Developers, người kiểm thử và các bên liên quan cần chủ động phát hiện mơ hồ. | Trao đổi đa góc nhìn; người có thẩm quyền xác nhận quy tắc nghiệp vụ. |
-| “Một bug được gọi là feature mới để chuyển sang Sprint sau.” | Nếu hành vi đã cam kết chưa đúng, việc coi là Done sẽ làm sai sự thật. | Phân loại lỗi và tác động tới DoD; công khai trạng thái chưa hoàn tất khi cần. |
+| “If it wasn’t written in the user story, it’s definitely out of scope.” | User stories start conversation; required behavior can be clarified later. | Check against goals, business rules, and DoD. |
+| “A user just asked for it, so add it immediately.” | Value must be weighed against effort, risk, and competing priorities. | Product Owner reviews backlog; negotiate scope appropriately. |
+| “It only takes an hour so it doesn’t count as scope change.” | Scope is about capability/outcome, not hour count. | Note if it adds behavior; assess proportional impact. |
+| “Clarification doesn’t require updating estimates.” | Edge cases or hidden quality needs can demand major effort. | Update forecasts and dependencies transparently. |
+| “Agile allows changing anything anytime without management.” | Unprioritized changes drive up WIP, scatter focus, and raise risk. | Maintain intake policies and negotiate goals/priorities. |
+| “The Sprint started so we cannot clarify requirements.” | Scrum runs on learning; scope can be clarified and negotiated mid-Sprint. | Protect Sprint Goal and DoD; update Sprint Backlog. |
+| “Just lower quality criteria to hit the deadline.” | Increments failing DoD are not Done and carry severe risk. | Trade optional scope, never cut mandatory obligations. |
+| “Splitting tickets solves scope creep.” | If every request gets done regardless of priority, total scope still grows. | Manage value, capacity, and decisions; splitting tickets only aids visibility. |
+| “Only the Product Owner may ask clarifying questions.” | Developers, testers, and stakeholders must actively spot ambiguity. | Discuss across perspectives; authorized owners confirm business rules. |
+| “Call a bug a new feature to push it to next Sprint.” | If committed behavior is broken, marking it Done misrepresents reality. | Classify defect and DoD impact; surface incomplete status honestly when needed. |
 
-### 11.1. Không biến phân loại thành trò tranh luận từ ngữ
+### 11.1. Do Not Turn Classification into Semantic Battles
 
-Hai người có thể bất đồng liệu một trường hợp là “làm rõ” hay “mở rộng” vì cam kết ban đầu quá mơ hồ. Khi đó, tranh luận tên gọi thường không đủ. Hãy:
+Two people may disagree whether something is “clarification” or “expansion” because the initial commitment was too vague. In that moment, arguing over labels rarely helps. Instead:
 
-1. Tái khẳng định mục tiêu và bằng chứng đã thống nhất.
-2. Viết hành vi cụ thể cần có và những phần mới được đề nghị.
-3. Đánh giá công sức, rủi ro và giá trị thực tế.
-4. Quyết định công khai việc làm ngay hay đưa vào backlog.
-5. Cải thiện cách mô tả ranh giới cho những hạng mục sau.
+1. Reconfirm agreed goals and evidence.
+2. Write out the specific behavior needed and newly proposed parts.
+3. Assess real effort, risk, and value.
+4. Decide openly whether to build now or move to the backlog.
+5. Improve how boundaries are phrased on future items.
 
-**Tên phân loại phục vụ quyết định**, không phải công cụ để đổ trách nhiệm cho người yêu cầu hay người thực hiện.
+**Labels serve decisions**, never tools to pin blame on either requesters or builders.
 
-## 12. Đo lường khả năng quản lý yêu cầu thích ứng
+## 12. Measuring Adaptive Requirements Management
 
-Không nên đo thành công bằng việc “có ít thay đổi yêu cầu nhất”. Một nhóm gần người dùng và học nhanh có thể ghi nhận nhiều thay đổi hữu ích. Cần nhìn đồng thời **giá trị**, **khả năng giao hàng**, **chất lượng** và **mức minh bạch**.
+Success should not be measured by “having the fewest requirement changes.” Teams close to users who learn fast often record many valuable adjustments. Look simultaneously at **value**, **delivery capability**, **quality**, and **transparency**.
 
-| Tín hiệu | Câu hỏi | Cách diễn giải |
+| Signal | Question | Interpretation |
 | --- | --- | --- |
-| **Outcome sản phẩm** | Yêu cầu mới có giúp người dùng đạt kết quả tốt hơn không? | Xem tỷ lệ đăng ký thành công, thời gian thao tác, phản hồi thực tế. |
-| **Thời gian làm rõ** | Từ khi xuất hiện câu hỏi quan trọng đến lúc có quyết định mất bao lâu? | Thời gian chờ dài có thể là nút thắt phối hợp. |
-| **Tần suất thay đổi hạng mục đang làm** | Có nhiều khả năng mới được thêm khi hạng mục đã bắt đầu không? | Xem nguyên nhân: học hỏi có ích, backlog chưa đủ rõ hay ưu tiên bị phân tán? |
-| **Work item age / cycle time** | Hạng mục có bị kéo dài do mở rộng liên tục không? | Dùng mốc đo nhất quán; không đổ lỗi tự động cho người nêu yêu cầu. |
-| **WIP và throughput** | Có quá nhiều việc đang làm và ít việc Done không? | Hỗ trợ điều chỉnh chính sách intake và chia lát cắt nhỏ. |
-| **Lỗi và sửa lại** | Có hành vi bị hiểu sai, thiếu tiêu chí hoặc phải làm lại nhiều lần không? | Cải thiện trao đổi ví dụ và phản hồi sớm. |
-| **Thời gian từ ý tưởng đến phản hồi** | Nhóm có kiểm chứng giả thuyết kịp thời không? | Giao phần nhỏ phù hợp thay vì chờ bộ tính năng lớn. |
+| **Product outcome** | Do new requirements help users achieve better results? | Inspect enrollment completion, task time, real feedback. |
+| **Clarification time** | How long from raising a key question to getting a decision? | Long waits often signal coordination bottlenecks. |
+| **Mid-flight item change rate** | Are many new capabilities added after work starts? | Inspect root cause: useful learning, unclear backlog, or scattered priorities? |
+| **Work item age / cycle time** | Do items drag out due to continuous expansion? | Use consistent measurement bounds; avoid blaming requesters reflexively. |
+| **WIP and throughput** | Is too much work in progress while little reaches Done? | Supports tightening intake policies and slicing smaller. |
+| **Defects and rework** | Are behaviors misunderstood, missing criteria, or reworked repeatedly? | Improve example discussions and early feedback. |
+| **Idea-to-feedback time** | Does the team validate hypotheses in time? | Ship appropriate small slices instead of waiting for huge feature sets. |
 
-Ví dụ, một nhóm thường mở rộng user story “đăng ký khóa học” thành đăng ký + thanh toán + thông báo + báo cáo khiến hạng mục tồn tại 30 ngày. Nhóm thử tách các khả năng theo lát cắt có giá trị, đồng thời kiểm tra các trường hợp bắt buộc của từng lát cắt. Nếu cycle time giảm, phần mềm được kiểm chứng sớm hơn và chất lượng không giảm, đây là dấu hiệu cải tiến hữu ích.
+For example, a team routinely expanded “course enrollment” into enrollment + payment + notifications + reporting, leaving items open for 30 days. The team tried splitting capabilities into valuable slices while testing mandatory edge cases per slice. If cycle time drops, software gets verified earlier, and quality holds steady, that signals meaningful improvement.
 
-Không nên dùng số lượng “change request” hoặc story point để **xếp hạng cá nhân**. Con số dễ bị ảnh hưởng bởi cách chia việc và có thể khiến mọi người ngại báo thông tin mới.
+Never use “change request” counts or story points to **rank individuals**. Numbers skew easily by how work is split and discourage people from surfacing new facts.
 
-## 13. Bài tập phân loại và ra quyết định
+## 13. Classification and Decision Exercises
 
-### Bài tập 1 — Phân loại từng đề nghị
+### Exercise 1 — Classifying Individual Proposals
 
-Hạng mục hiện tại: **“Khách hàng đã đăng nhập đặt một lịch tư vấn còn trống và nhận xác nhận trên web”**. Đã thống nhất rằng không có đặt trùng giờ, dữ liệu được lưu đúng và giao diện phải sử dụng được trên các màn hình web được hỗ trợ. Chưa bao gồm đổi/hủy lịch, thanh toán, SMS và ứng dụng di động riêng.
+Current item: **“Logged-in customers book an available consultation slot and receive confirmation on the web”**. Agreed rules: no double-booking, data persisted accurately, UI usable across supported web viewports. Excluded: rescheduling/canceling, payments, SMS, native mobile apps.
 
-Phân loại các đề nghị sau thành **làm rõ**, **mở rộng**, **sửa lỗi/chất lượng** hoặc **cần hỏi thêm**:
+Classify the following proposals into **clarification**, **expansion**, **bug fix/quality**, or **needs further inquiry**:
 
-1. Khi hai khách bấm giờ trống cuối cùng cùng lúc, chỉ một đặt lịch được xác nhận.
-2. Cho phép khách đổi lịch trong vòng 24 giờ trước cuộc hẹn.
-3. Một khách bấm nút Xác nhận hai lần nhưng thấy hai lịch giống nhau trong dữ liệu.
-4. Nhân viên muốn đặt lịch hộ khách chưa có tài khoản.
-5. Thông báo lỗi phải nói rõ khung giờ vừa bị người khác đặt.
-6. Sản phẩm cần một ứng dụng iOS riêng cho cùng luồng.
-7. Thiết kế cơ sở dữ liệu cần đổi để giữ tính nhất quán của giao dịch.
+1. When two customers click the last open slot simultaneously, only one booking confirms.
+2. Allow customers to reschedule up to 24 hours before the appointment.
+3. A customer clicks Confirm twice and sees two identical bookings in records.
+4. Staff want to book on behalf of walk-in customers without accounts.
+5. Error message must state clearly that the slot was just taken by someone else.
+6. Product needs a dedicated iOS app for the same flow.
+7. Database schema design must change to preserve transaction consistency.
 
-**Gợi ý đáp án:**
+**Suggested answers:**
 
-| Tình huống | Phân loại hợp lý | Giải thích |
+| Case | Reasonable Classification | Explanation |
 | --- | --- | --- |
-| 1 | Làm rõ/chất lượng | Phục vụ ràng buộc không đặt trùng đã cam kết. |
-| 2 | Mở rộng | Thêm luồng thay đổi cuộc hẹn đang ngoài phạm vi. |
-| 3 | Sửa lỗi | Hệ thống đang vi phạm ràng buộc; chưa đáp ứng chuẩn hoàn tất. |
-| 4 | Mở rộng | Thêm vai trò và cách đăng ký mới. |
-| 5 | Làm rõ, cần xác nhận nội dung | Bổ sung cách diễn đạt trạng thái thất bại của luồng hiện tại. |
-| 6 | Mở rộng | Thêm kênh và nền tảng triển khai chưa cam kết. |
-| 7 | Thay đổi công việc triển khai | Cần đánh giá tác động nhưng không tự nó thêm khả năng người dùng. |
+| 1 | Clarification / quality | Upholds committed no-double-booking constraint. |
+| 2 | Expansion | Adds appointment-change flow outside current scope. |
+| 3 | Bug fix | System breaks existing constraint; fails completion bar. |
+| 4 | Expansion | Adds new role and registration mechanism. |
+| 5 | Clarification, needs copy confirmation | Details failure-state phrasing within existing flow. |
+| 6 | Expansion | Adds uncommitted channel and deployment platform. |
+| 7 | Implementation work change | Requires impact review yet adds no user capability itself. |
 
-### Bài tập 2 — Thương lượng phạm vi trong Sprint
+### Exercise 2 — Negotiating Scope Mid-Sprint
 
-**Bối cảnh:** nhóm có Sprint Goal “người dùng hoàn tất một lượt đăng ký khóa học miễn phí”. Giữa Sprint, người phụ trách kinh doanh yêu cầu thêm thanh toán và gửi email tự động. Đồng thời QA phát hiện hai yêu cầu đăng ký đồng thời có thể vượt số chỗ.
+**Context:** the team’s Sprint Goal is “users complete a free course enrollment.” Mid-Sprint, business asks to add payments and automated emails. Meanwhile QA finds two concurrent enrollment requests can exceed seat capacity.
 
-Hãy xây phương án trao đổi với Product Owner gồm:
+Draft a discussion plan with the Product Owner covering:
 
-1. Việc nào cần làm để đạt Sprint Goal và DoD?
-2. Việc nào là yêu cầu bổ sung có thể ưu tiên sau?
-3. Developers cần đánh giá tác động kỹ thuật gì?
-4. Nếu công sức tăng, có thể thương lượng phần nào của Sprint Backlog?
-5. Cần công khai bằng chứng nào để tránh báo sai trạng thái Done?
+1. Which work is required for the Sprint Goal and DoD?
+2. Which requests are additions to prioritize later?
+3. What technical impacts must Developers evaluate?
+4. If effort grows, which parts of the Sprint Backlog can be negotiated?
+5. Which evidence must be shared to avoid falsely reporting Done?
 
-**Hướng giải quyết tham khảo:** chống vượt số chỗ là điều kiện cần cho đăng ký hợp lệ, phải làm rõ và kiểm chứng. Thanh toán và email là khả năng mới, nên được tách và ưu tiên theo giá trị; không tự động đưa vào Sprint. Nếu việc sửa đồng thời tốn công hơn dự kiến, nhóm trao đổi với Product Owner để điều chỉnh phạm vi phù hợp, giữ Sprint Goal và DoD. Sprint Review cần trình diễn hành vi hoàn tất cùng những giới hạn được công bố.
+**Reference direction:** preventing overbooking is mandatory for valid enrollment and must be clarified and verified. Payments and email are new capabilities, best split and ordered by value rather than auto-added to the Sprint. If concurrency fixes cost more than estimated, collaborate with the Product Owner to adjust scope while preserving the Sprint Goal and DoD. Sprint Review should demo completed behavior alongside disclosed boundaries.
 
-### Bài tập 3 — Viết ranh giới cho một user story
+### Exercise 3 — Writing Boundaries for a User Story
 
-Chọn user story **“Học viên xem danh sách khóa học phù hợp”** và viết:
+Pick the user story **“Learners browse a list of suitable courses”** and write:
 
-- Một kết quả người dùng có thể kiểm chứng.
-- Ba tiêu chí chấp nhận (bao gồm ít nhất một trường hợp lỗi hoặc dữ liệu rỗng).
-- Hai khả năng nằm **ngoài phạm vi** của hạng mục.
-- Một câu hỏi chưa rõ cần Product Owner xác nhận.
-- Một dấu hiệu để quyết định rằng yêu cầu phát sinh là **mở rộng**, không chỉ làm rõ.
+- One verifiable user outcome.
+- Three acceptance criteria (including at least one error or empty-data case).
+- Two capabilities explicitly **out of scope** for this item.
+- One open question for Product Owner confirmation.
+- One signal showing an incoming request is **expansion** rather than just clarification.
 
-Sau đó trao đổi với người khác về trường hợp **thêm bộ lọc theo ngôn ngữ**: nếu mục tiêu và tiêu chí ban đầu đã cam kết lọc theo ngôn ngữ thì đó có thể là làm rõ; nếu chỉ cam kết hiển thị danh sách cơ bản thì đây có thể là khả năng mới. Kết luận phải dựa trên **cam kết và ngữ cảnh cụ thể**.
+Then discuss **adding a language filter**: if initial goals and criteria already committed to language filtering, it may be clarification; if only basic list display was committed, it may be a new capability. Conclusions must rest on **specific commitments and context**.
 
-### Bài tập 4 — Tạo chính sách nhận thay đổi trong Kanban
+### Exercise 4 — Designing a Change-Intake Policy in Kanban
 
-Thiết kế chính sách ngắn cho nhóm có các cột **Sẵn sàng → Đang phát triển → Kiểm thử → Done**:
+Design a short policy for a team with columns **Ready → In Development → Testing → Done**:
 
-1. Ai tiếp nhận yêu cầu mới và ghi lại giá trị?
-2. Khi nào cập nhật tiêu chí của hạng mục đang làm?
-3. Khi nào tạo hạng mục mới cho khả năng bổ sung?
-4. Điều gì xảy ra nếu WIP đã đạt giới hạn?
-5. Làm sao đảm bảo một blocker hoặc lỗi chưa đạt DoD không bị chuyển thẳng sang Done?
+1. Who receives new requests and captures their value?
+2. When are active item criteria updated?
+3. When is a new item created for added capabilities?
+4. What happens if WIP is already at its limit?
+5. How do you ensure blockers or defects failing DoD never slide into Done?
 
-**Gợi ý:** có quy tắc phân loại, người chịu trách nhiệm ưu tiên, giới hạn WIP minh bạch, chính sách cho việc khẩn cấp có tiêu chí rõ và điều kiện Done dựa trên sản phẩm được kiểm chứng.
+**Hint:** define classification rules, prioritization owner, clear WIP limits, explicit criteria for expedited work, and Done conditions rooted in verified software.
 
-## 14. Checklist khi một yêu cầu mới xuất hiện
+## 14. Checklist When a New Requirement Surfaces
 
-Trước khi nhận việc hoặc thay đổi kế hoạch, nhóm có thể kiểm tra:
+Before accepting work or altering plans, verify:
 
-- [ ] Đã xác định **mốc phạm vi**: sản phẩm, release, Sprint hay hạng mục.
-- [ ] Đã xem lại **mục tiêu người dùng** và kết quả đã thống nhất.
-- [ ] Đã mô tả hành vi mới bằng ví dụ hoặc tiêu chí có thể kiểm chứng.
-- [ ] Đã tách **điều bắt buộc để đúng/đạt DoD** khỏi **khả năng mới tùy chọn**.
-- [ ] Đã kiểm tra tác động lên công sức, phụ thuộc, chất lượng và thời gian.
-- [ ] Nếu là thay đổi phạm vi, đã trao đổi với người có thẩm quyền về ưu tiên và đánh đổi.
-- [ ] Đã cập nhật Product Backlog/Sprint Backlog hoặc workflow phù hợp.
-- [ ] Đã công bố rõ phần sẽ làm ngay, phần hoãn và phần loại trừ.
-- [ ] Đã xác định bằng chứng để biết thay đổi đạt kết quả mong muốn.
-- [ ] Những yêu cầu bắt buộc về bảo mật, quyền truy cập và chất lượng vẫn được tuân thủ.
+- [ ] **Scope reference level** identified: product, release, Sprint, or item.
+- [ ] Reviewed **user goal** and agreed outcomes.
+- [ ] Described new behavior with verifiable examples or criteria.
+- [ ] Separated **what is mandatory for correctness/DoD** from **optional new capabilities**.
+- [ ] Checked impact on effort, dependencies, quality, and schedule.
+- [ ] If scope changed, aligned with authorized owners on priority and trade-offs.
+- [ ] Updated Product Backlog / Sprint Backlog or workflow accordingly.
+- [ ] Communicated clearly what happens now, what waits, and what stays excluded.
+- [ ] Defined evidence showing the change achieves the desired outcome.
+- [ ] Mandatory security, authorization, and quality requirements remain intact.
 
-Checklist không thay thế trao đổi trực tiếp. Với thay đổi nhỏ, vài câu hỏi là đủ; với thay đổi lớn hoặc rủi ro cao, cần ghi rõ quyết định, người chịu trách nhiệm và kế hoạch kiểm chứng.
+Checklists never replace direct conversation. For tiny changes, a few questions suffice; for big or risky changes, record decisions, owners, and verification plans clearly.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Làm rõ yêu cầu** giúp nhóm hiểu và kiểm chứng chính xác hành vi đã thống nhất. **Mở rộng phạm vi** bổ sung khả năng, đối tượng, kết quả hoặc ranh giới mới. **Thay đổi công việc triển khai** có thể làm tăng công sức ngay cả khi chức năng không mở rộng. **Khắc phục lỗi và đáp ứng Definition of Done** là trách nhiệm chất lượng, không phải hạng mục tùy chọn để cắt nhằm làm đẹp tiến độ.
+**Requirements clarification** helps teams understand and verify agreed behavior accurately. **Scope expansion** adds new capabilities, users, outcomes, or boundaries. **Implementation work changes** can add effort even without expanding features. **Fixing bugs and meeting Definition of Done** are quality duties, never optional items trimmed to polish progress reports.
 
-Trong Agile, mục tiêu không phải ngăn mọi thay đổi mà là **tiếp nhận thay đổi có căn cứ và quyết định minh bạch**: giữ giá trị người dùng làm trọng tâm, làm rõ bằng ví dụ, quản lý backlog theo ưu tiên, bảo vệ chất lượng và giao Increment nhỏ để học nhanh.
+In Agile, the goal is not blocking all change—it is **welcoming change with grounded evidence and transparent decisions**: keep user value central, clarify with examples, manage the backlog by priority, protect quality, and ship small Increments to learn fast.
 
-### Thuật ngữ chính
+### Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Requirement clarification** | Làm rõ hành vi, quy tắc hoặc tiêu chí của nhu cầu đã nằm trong ranh giới được thống nhất. |
-| **Scope expansion** | Thêm khả năng, đối tượng, luồng hay kết quả vượt ranh giới đã thống nhất ở một cấp phạm vi cụ thể. |
-| **Scope creep** | Phạm vi tăng dần không được quản lý và điều chỉnh ưu tiên, chi phí hoặc cam kết minh bạch. |
-| **Product Backlog** | Danh sách công việc nổi lên, có thứ tự ưu tiên nhằm cải thiện sản phẩm. |
-| **Sprint Goal** | Mục tiêu chung của Sprint, giúp Scrum Team lựa chọn và điều chỉnh cách thực hiện. |
-| **Acceptance criteria** | Những điều kiện riêng của hạng mục để xác nhận hành vi được mong đợi. |
-| **Definition of Done (DoD)** | Chuẩn chất lượng chung xác định Increment đã hoàn tất. |
-| **Backlog refinement** | Hoạt động liên tục làm rõ, chia nhỏ và bổ sung hiểu biết cho Product Backlog Items. |
-| **Vertical slice** | Lát cắt khả năng sản phẩm đi qua các thành phần cần thiết để tạo hành vi dùng được. |
-| **WIP (Work in Progress)** | Số hạng mục đã bắt đầu nhưng chưa hoàn tất. |
-| **Cycle time** | Thời gian từ khi bắt đầu xử lý đến khi hoàn tất theo quy ước đo của nhóm. |
-| **Spike** | Hoạt động khám phá/kiểm chứng có phạm vi hoặc thời gian giới hạn nhằm giảm bất định trước quyết định. |
+| **Requirement clarification** | Clarifying behavior, rules, or criteria of a need already within agreed boundaries. |
+| **Scope expansion** | Adding capabilities, users, flows, or outcomes beyond agreed boundaries at a given scope level. |
+| **Scope creep** | Unmanaged scope growth without transparent adjustments to priority, cost, or commitments. |
+| **Product Backlog** | An emergent, ordered list of work needed to improve the product. |
+| **Sprint Goal** | The single overarching objective for a Sprint, guiding Scrum Team selection and adaptation. |
+| **Acceptance criteria** | Item-specific conditions verifying expected behavior. |
+| **Definition of Done (DoD)** | Shared quality standards defining when an Increment is complete. |
+| **Backlog refinement** | Ongoing activity to clarify, break down, and add detail to Product Backlog Items. |
+| **Vertical slice** | A product-capability slice spanning necessary layers to create usable behavior. |
+| **WIP (Work in Progress)** | Count of items started but not yet finished. |
+| **Cycle time** | Elapsed time from starting work to completion per team measurement conventions. |
+| **Spike** | A scope- or time-bounded discovery/verification activity to cut uncertainty before deciding. |

@@ -1,48 +1,48 @@
-# Post Filter và phân biệt bộ lọc kết quả với bộ lọc aggregation
+# Post Filter and Distinguishing Result Filters from Aggregation Filters
 
-## 1. Bài toán: danh sách sản phẩm và bộ lọc dạng facet
+## 1. The Problem: Product Listings and Faceted Filters
 
-Một trang tìm kiếm thương mại điện tử thường hiển thị danh sách sản phẩm cùng các bộ lọc ở cạnh bên:
+An e-commerce search page typically displays a product list alongside sidebar filters:
 
-- Danh mục: Điện thoại, Máy tính bảng, Tai nghe.
-- Thương hiệu: Samsung, Apple, Xiaomi.
-- Màu sắc: Đen, Trắng, Xanh.
-- Khoảng giá: Dưới 1 triệu, 1–5 triệu, Trên 5 triệu.
+- Category: Phones, Tablets, Headphones.
+- Brand: Samsung, Apple, Xiaomi.
+- Color: Black, White, Blue.
+- Price range: Under 1M, 1–5M, Over 5M.
 
-Khi người dùng chọn **Danh mục = Điện thoại** và **Màu = Đen**, danh sách sản phẩm phải chỉ còn những document thỏa cả hai điều kiện. Nhưng các facet có thể cần hiển thị số lượng theo cách khác nhau: danh sách thương hiệu vẫn nên cho biết có bao nhiêu sản phẩm Apple, Samsung hoặc Xiaomi trong nhóm Điện thoại màu Đen; danh sách màu vẫn nên cho biết còn bao nhiêu sản phẩm Điện thoại Samsung màu Trắng nếu người dùng đang chọn Samsung.
+When a user selects **Category = Phones** and **Color = Black**, the product list must contain only documents satisfying both conditions. Yet the facets may need to show counts differently: the brand list should still show how many Apple, Samsung, or Xiaomi products exist among Black Phones; the color list should still show how many White Samsung Phones exist if the user has Samsung selected.
 
-Nếu đưa tất cả điều kiện vào cùng một bộ lọc ở top-level query, các aggregation cũng chỉ nhìn thấy tập document đã bị lọc bởi tất cả điều kiện. Khi đó các lựa chọn facet khác có thể biến mất hoặc chỉ còn một giá trị, khiến người dùng khó thay đổi bộ lọc.
+If all conditions are placed into a single filter in the top-level query, aggregations will also see only the document set filtered by every condition. Other facet choices can disappear or collapse to a single value, making it difficult for users to change filters.
 
-Elasticsearch cung cấp **post_filter** để giải quyết trường hợp này: query và aggregation xử lý một tập document nền, còn post_filter chỉ lọc các search hits sau khi aggregation đã được tính. Khi cần từng facet bỏ qua lựa chọn hiện tại của chính facet đó nhưng vẫn tôn trọng các facet khác, có thể kết hợp post_filter với **filter aggregation** riêng cho từng facet.
+Elasticsearch provides **`post_filter`** to solve this: the query and aggregations process a base document set, while `post_filter` filters only the search hits after aggregations have been computed. When each facet needs to ignore its own current selection while still respecting all other facets, you can combine `post_filter` with a dedicated **`filter` aggregation** per facet.
 
-Bài thuộc chương **Aggregation cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối Query DSL, filter context, terms/filter aggregations, nested documents, response semantics, shard và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Basic Aggregations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Its content connects Query DSL, filter context, `terms`/`filter` aggregations, nested documents, response semantics, shards, and Java/Spring Data Elasticsearch integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt query.bool.filter, post_filter và aggregation filter.
-2. Giải thích vì sao post_filter lọc hits nhưng không lọc top-level aggregations.
-3. Thiết kế faceted navigation để mỗi facet bỏ qua lựa chọn của chính nó.
-4. Dùng filter aggregation và filters aggregation để tính bucket theo điều kiện.
-5. Nhận biết khi nào cần global aggregation và vì sao phải áp dụng lại các điều kiện nền.
-6. Đọc hits.total, doc_count, sum_other_doc_count và sai số của terms aggregation.
-7. Xử lý facet trên nested fields đúng nested scope.
-8. Kiểm thử hit IDs và bucket counts bằng REST API.
-9. Trả response facets và kết quả tìm kiếm với semantics rõ ràng trong Java/Spring Data.
+1. Distinguish `query.bool.filter`, `post_filter`, and aggregation filters.
+2. Explain why `post_filter` filters hits without filtering top-level aggregations.
+3. Design faceted navigation where each facet excludes its own selection.
+4. Use `filter` aggregation and `filters` aggregation to compute conditional buckets.
+5. Recognize when `global` aggregation is needed and why base conditions must be reapplied.
+6. Read `hits.total`, `doc_count`, `sum_other_doc_count`, and `terms` aggregation errors.
+7. Handle facets on `nested` fields with the right nested scope.
+8. Verify hit IDs and bucket counts via the REST API.
+9. Return facet responses and search results with clear semantics in Java/Spring Data.
 
-**Nguyên tắc chính:** đặt các điều kiện luôn phải áp dụng cho cả hits và facets trong top-level query; đặt lựa chọn facet cần chỉ ảnh hưởng danh sách hits vào post_filter; rồi dùng filter aggregation riêng để mỗi facet tính bucket với các lựa chọn của những facet còn lại.
+**Core principle:** place conditions that must always apply to both hits and facets in the top-level query; place facet selections that should narrow only the hits list in `post_filter`; then use dedicated `filter` aggregations so each facet computes its buckets using the selections of the remaining facets.
 
-## 2. Ba lớp lọc có phạm vi khác nhau
+## 2. Three Filter Layers with Different Scopes
 
-### 2.1. Top-level query
+### 2.1. Top-Level Query
 
-Top-level query xác định tập document nền cho search request. Nó ảnh hưởng đến:
+The top-level query determines the base document set for a search request. It affects:
 
 - Search hits.
-- hits.total.
+- `hits.total`.
 - Top-level aggregations.
-- Score của document nếu query có phần scoring.
+- Document scores if the query includes scoring clauses.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -71,13 +71,13 @@ Ví dụ:
 }
 ~~~
 
-Aggregation by_category chỉ đếm document đã qua query: nội dung khớp từ khóa, đang published và thuộc tenant-a.
+The `by_category` aggregation counts only documents that pass the query: matching the keywords, published, and belonging to `tenant-a`.
 
-Các điều kiện bảo mật hoặc phạm vi dữ liệu như tenant, quyền truy cập, trạng thái được phép thường phải được áp dụng ở backend trong query nền. Không được chuyển điều kiện phân quyền thành post_filter nếu điều đó khiến aggregation có thể nhìn thấy dữ liệu mà user không được phép truy cập.
+Security or data-scope conditions such as tenant, access permissions, and allowed statuses must normally be applied by the backend in the base query. Never move authorization checks into `post_filter` if doing so allows aggregations to see data the user is not permitted to access.
 
-### 2.2. post_filter
+### 2.2. `post_filter`
 
-post_filter được áp dụng cho **search hits sau khi aggregations đã được tính**. Nó không thu hẹp tập document mà top-level aggregations nhìn thấy.
+`post_filter` is applied to **search hits after aggregations have been computed**. It does not narrow the document set seen by top-level aggregations.
 
 ~~~json
 {
@@ -102,20 +102,20 @@ post_filter được áp dụng cho **search hits sau khi aggregations đã đư
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Query tìm document liên quan đến “tai nghe bluetooth”.
-- Aggregation đếm brand trên toàn bộ document khớp query.
-- Hits chỉ trả những document có brand = Samsung.
-- hits.total phản ánh số hits sau post_filter khi request hoàn tất và total-hit tracking được bật đủ mức.
+- The query finds documents relevant to "tai nghe bluetooth".
+- The aggregation counts brands across all documents matching the query.
+- Hits return only documents with `brand = Samsung`.
+- `hits.total` reflects the hit count after `post_filter` when the request finishes and total-hit tracking is sufficiently enabled.
 
-Đây là điểm khác biệt cốt lõi: **post_filter không thay đổi aggregation buckets**.
+This is the core difference: **`post_filter` does not change aggregation buckets**.
 
-post_filter là bộ lọc ở cấp search request, không phải một aggregation và không tạo bucket riêng. Nó không làm query scoring của document thay đổi; nó chỉ loại document khỏi tập hits được trả.
+`post_filter` is a search-request-level filter, not an aggregation, and creates no bucket of its own. It does not alter document query scores; it simply removes documents from the returned hits.
 
-### 2.3. Filter aggregation
+### 2.3. Filter Aggregation
 
-Aggregation filter tạo một phạm vi hẹp hơn bên trong aggregation tree. Nó chỉ ảnh hưởng aggregation con của nó, không thay đổi search hits hoặc các aggregation ngang hàng.
+An aggregation `filter` creates a narrower scope inside the aggregation tree. It affects only its child aggregations, leaving search hits and sibling aggregations unchanged.
 
 ~~~json
 {
@@ -143,44 +143,44 @@ Aggregation filter tạo một phạm vi hẹp hơn bên trong aggregation tree.
 }
 ~~~
 
-published_audio đếm document thuộc query nền và category audio. by_brand chỉ đếm trong phạm vi filter đó.
+`published_audio` counts documents belonging to the base query and category `audio`. `by_brand` counts only within that filter scope.
 
-Filter aggregation hữu ích khi cần nhiều thống kê có điều kiện khác nhau trên cùng một tập query nền.
+Filter aggregations are useful when you need multiple conditional statistics over the same base query set.
 
-### 2.4. Bảng so sánh
+### 2.4. Comparison Table
 
-| Cơ chế | Áp dụng ở đâu? | Ảnh hưởng hits? | Ảnh hưởng aggregation? |
+| Mechanism | Applied where? | Affects hits? | Affects aggregations? |
 |---|---|---:|---:|
-| query.bool.filter | Trước hits và aggregation | Có | Có |
-| post_filter | Sau khi aggregation được tính | Có | Không |
-| aggs.<name>.filter | Bên trong một aggregation branch | Không | Chỉ aggregation con |
-| global aggregation | Mở rộng khỏi top-level query | Không | Có, bắt đầu từ toàn bộ document trong index scope |
+| `query.bool.filter` | Before hits and aggregations | Yes | Yes |
+| `post_filter` | After aggregations are computed | Yes | No |
+| `aggs.<name>.filter` | Inside one aggregation branch | No | Only child aggregations |
+| `global` aggregation | Expands outside top-level query | No | Yes, starts from all documents in index scope |
 
-Không dùng post_filter để thay mọi bool.filter. Nếu điều kiện phải giới hạn cả hits lẫn facets, nó thuộc query nền. Nếu điều kiện chỉ giới hạn hits, post_filter phù hợp. Nếu điều kiện chỉ giới hạn một thống kê, dùng filter aggregation.
+Do not use `post_filter` to replace every `bool.filter`. If a condition must restrict both hits and facets, it belongs in the base query. If a condition should restrict only hits, `post_filter` fits. If a condition restricts only one statistic, use a `filter` aggregation.
 
-## 3. Trình tự xử lý ở mức khái niệm
+## 3. Conceptual Processing Sequence
 
-Một search request có query, aggregation và post_filter có thể hiểu theo luồng:
+A search request with `query`, `aggs`, and `post_filter` can be understood as this flow:
 
 ~~~mermaid
 flowchart TD
     A["Search request"] --> B["Top-level query"]
-    B --> C["Tập document nền"]
-    C --> D["Tính top-level aggregations"]
-    C --> E["Áp dụng post_filter"]
-    E --> F["Chọn và trả search hits"]
-    D --> G["Trả aggregation buckets"]
+    B --> C["Base document set"]
+    C --> D["Compute top-level aggregations"]
+    C --> E["Apply post_filter"]
+    E --> F["Select and return search hits"]
+    D --> G["Return aggregation buckets"]
     F --> H["Search response"]
     G --> H
 ~~~
 
-Aggregation và hits cùng bắt đầu từ tập document nền sau query. Aggregation được tính mà không bị post_filter thu hẹp; hits mới bị post_filter áp dụng.
+Both aggregations and hits start from the base document set after the query. Aggregations are computed without being narrowed by `post_filter`; hits then have `post_filter` applied.
 
-Trong thực tế, Elasticsearch có các query/aggregation phases và shard-level execution chi tiết hơn sơ đồ khái niệm này. Sơ đồ chỉ mô tả semantics cần hiểu khi thiết kế request.
+In practice, Elasticsearch has more detailed query/aggregation phases and shard-level execution than this conceptual diagram. The diagram illustrates the semantics needed when designing requests.
 
-## 4. Ví dụ đơn giản: hits lọc theo brand, facet vẫn thấy mọi brand
+## 4. Simple Example: Hits Filtered by Brand, Facet Still Sees All Brands
 
-Giả sử có bốn sản phẩm khớp query:
+Suppose four products match the query:
 
 | ID | title | category | brand |
 |---|---|---|---|
@@ -215,12 +215,12 @@ Request:
 }
 ~~~
 
-Hits kỳ vọng:
+Expected hits:
 
-- p-01
-- p-03
+- `p-01`
+- `p-03`
 
-Aggregation brands vẫn có:
+The `brands` aggregation still shows:
 
 | Brand | doc_count |
 |---|---:|
@@ -228,31 +228,31 @@ Aggregation brands vẫn có:
 | Apple | 1 |
 | Xiaomi | 1 |
 
-Nếu thay post_filter bằng query.bool.filter trên brand Samsung, hits vẫn là p-01 và p-03, nhưng aggregation cũng chỉ thấy Samsung. Hai request trả hits giống nhau nhưng facet khác nhau.
+If you replace `post_filter` with `query.bool.filter` on `brand = Samsung`, hits remain `p-01` and `p-03`, yet the aggregation sees only Samsung. Both requests return the same hits but different facets.
 
-Đây là lý do post_filter hữu ích cho giao diện faceted search.
+This is why `post_filter` is useful for faceted search UIs.
 
-## 5. Faceted navigation: mỗi facet bỏ qua lựa chọn của chính nó
+## 5. Faceted Navigation: Each Facet Excludes Its Own Selection
 
-### 5.1. Vấn đề khi có nhiều facet đã chọn
+### 5.1. The Challenge with Multiple Selected Facets
 
-Giả sử người dùng chọn:
+Suppose the user selects:
 
-- category = phones
-- brand = Samsung
-- color = black
+- `category = phones`
+- `brand = Samsung`
+- `color = black`
 
-Danh sách hits phải thỏa cả ba lựa chọn.
+The hits list must satisfy all three selections.
 
-Nhưng mỗi facet cần một phạm vi riêng:
+Yet each facet needs its own scope:
 
-- **Category facet:** tôn trọng brand=Samsung và color=black, nhưng bỏ qua category=phones để hiển thị các category thay thế.
-- **Brand facet:** tôn trọng category=phones và color=black, nhưng bỏ qua brand=Samsung để hiển thị thương hiệu khác.
-- **Color facet:** tôn trọng category=phones và brand=Samsung, nhưng bỏ qua color=black để hiển thị màu khác.
+- **Category facet:** respects `brand=Samsung` and `color=black`, while excluding `category=phones` to show alternative categories.
+- **Brand facet:** respects `category=phones` and `color=black`, while excluding `brand=Samsung` to show other brands.
+- **Color facet:** respects `category=phones` and `brand=Samsung`, while excluding `color=black` to show other colors.
 
-Đây là mẫu **self-excluding facet**. Không thể chỉ dùng một aggregation chung mà áp dụng mọi lựa chọn facet, vì mỗi facet cần bỏ qua một điều kiện khác nhau.
+This is the **self-excluding facet** pattern. You cannot use a single shared aggregation applying every facet selection, because each facet must exclude a different condition.
 
-### 5.2. Tập dữ liệu minh họa
+### 5.2. Illustrative Dataset
 
 | ID | category | brand | color |
 |---|---|---|---|
@@ -265,16 +265,16 @@ Nhưng mỗi facet cần một phạm vi riêng:
 | p-07 | phones | Samsung | black |
 | p-08 | headphones | Samsung | black |
 
-Các lựa chọn hiện tại: phones + Samsung + black.
+Current selections: `phones` + `Samsung` + `black`.
 
-Hits chỉ còn:
+Hits become only:
 
-- p-01
-- p-07
+- `p-01`
+- `p-07`
 
-Nhưng các facet nên tính:
+Meanwhile, facets should compute:
 
-**Category facet** áp dụng brand Samsung + color black:
+**Category facet** applying `brand=Samsung` + `color=black`:
 
 | Category | Count |
 |---|---:|
@@ -282,7 +282,7 @@ Nhưng các facet nên tính:
 | tablets | 1 |
 | headphones | 1 |
 
-**Brand facet** áp dụng category phones + color black:
+**Brand facet** applying `category=phones` + `color=black`:
 
 | Brand | Count |
 |---|---:|
@@ -290,18 +290,18 @@ Nhưng các facet nên tính:
 | Apple | 1 |
 | Xiaomi | 1 |
 
-**Color facet** áp dụng category phones + brand Samsung:
+**Color facet** applying `category=phones` + `brand=Samsung`:
 
 | Color | Count |
 |---|---:|
 | black | 2 |
 | white | 1 |
 
-Nhờ vậy người dùng có thể nhìn thấy lựa chọn thay thế cùng số lượng tương ứng.
+This lets users see alternative choices along with their corresponding counts.
 
-### 5.3. Query DSL cho self-excluding facets
+### 5.3. Query DSL for Self-Excluding Facets
 
-Đưa điều kiện nền vào query; đưa tất cả lựa chọn facet vào post_filter; mỗi aggregation branch áp dụng các lựa chọn còn lại.
+Place base conditions in `query`; place all facet selections in `post_filter`; each aggregation branch applies the remaining selections.
 
 ~~~json
 {
@@ -382,19 +382,19 @@ Nhờ vậy người dùng có thể nhìn thấy lựa chọn thay thế cùng 
 }
 ~~~
 
-Đọc request theo ba phần:
+Reading the request in three parts:
 
-1. query.bool.filter luôn áp dụng: tenant-a và published. Cả hits lẫn facets đều phải tuân thủ.
-2. post_filter áp dụng mọi lựa chọn hiện tại để thu hẹp hits: phones + Samsung + black.
-3. Mỗi aggs.<facet>.filter áp dụng mọi lựa chọn facet ngoại trừ lựa chọn của chính facet đang tính.
+1. `query.bool.filter` always applies: `tenant-a` and `published`. Both hits and facets must obey these.
+2. `post_filter` applies all current selections to narrow hits: `phones` + `Samsung` + `black`.
+3. Each `aggs.<facet>.filter` applies every facet selection except the selection of the facet currently being computed.
 
-Với dữ liệu minh họa, hits là p-01 và p-07; các bucket có count như bảng phía trên.
+With the illustrative dataset, hits are `p-01` and `p-07`; buckets have the counts shown in the tables above.
 
-Trong ứng dụng thật, cần xây các filter này từ state đã xác thực ở backend. Không cho client bỏ tenant, authorization, soft-delete hoặc các điều kiện bảo mật bằng cách sửa payload aggregation.
+In real applications, construct these filters from authenticated state on the backend. Never allow clients to strip tenant, authorization, soft-delete, or security conditions by tampering with an aggregation payload.
 
-### 5.4. Lựa chọn facet dạng nhiều giá trị
+### 5.4. Multi-Value Facet Selections
 
-Nếu người dùng có thể chọn nhiều brand, dùng terms query:
+If users can select multiple brands, use a `terms` query:
 
 ~~~json
 {
@@ -404,21 +404,21 @@ Nếu người dùng có thể chọn nhiều brand, dùng terms query:
 }
 ~~~
 
-Trong mỗi facet aggregation, phải bỏ qua toàn bộ lựa chọn hiện tại của facet đó, không chỉ một giá trị. Ví dụ category facet vẫn áp dụng tất cả brand đã chọn và các facet khác; brand facet bỏ toàn bộ danh sách brand hiện tại.
+Inside each facet aggregation, exclude that facet's entire current selection, not just a single value. For example, the category facet still applies all selected brands and other facets; the brand facet drops the entire current brand list.
 
-Cần xác định semantics multi-select:
+Clarify multi-select semantics:
 
-- **OR trong cùng facet:** brand Samsung hoặc Apple.
-- **AND giữa các facet:** category phones và color black.
-- **AND giữa các giá trị cùng facet:** chỉ phù hợp khi dữ liệu và UI có semantics giao nhau rõ ràng; thường không phải hành vi của terms query.
+- **OR within the same facet:** brand `Samsung` or `Apple`.
+- **AND across facets:** category `phones` and color `black`.
+- **AND across values within the same facet:** appropriate only when data and UI have explicit intersection semantics; not the typical behavior of a `terms` query.
 
-Nếu người dùng chọn nhiều giá trị trong cùng facet và backend dùng terms, document chỉ cần khớp một trong các giá trị (OR). Hãy làm rõ điều này trong API contract.
+If users select multiple values within the same facet and the backend uses `terms`, a document only needs to match one of the values (OR). Make this clear in the API contract.
 
-## 6. Filter aggregation và filters aggregation
+## 6. Filter Aggregation and Filters Aggregation
 
-### 6.1. Filter aggregation cho một phạm vi
+### 6.1. Filter Aggregation for a Single Scope
 
-filter aggregation nhận một query và tính aggregation con trên document thỏa điều kiện đó:
+A `filter` aggregation takes a query and computes child aggregations over documents matching that condition:
 
 ~~~json
 {
@@ -441,7 +441,7 @@ filter aggregation nhận một query và tính aggregation con trên document t
 }
 ~~~
 
-Response có thể chứa:
+The response may contain:
 
 ~~~json
 {
@@ -456,11 +456,11 @@ Response có thể chứa:
 }
 ~~~
 
-doc_count là số document trong phạm vi filter aggregation; average_price.value tính trên các giá trị phù hợp trong phạm vi đó.
+`doc_count` is the number of documents in the `filter` aggregation's scope; `average_price.value` is computed over valid values within that scope.
 
-### 6.2. Filters aggregation cho nhiều phạm vi có tên
+### 6.2. Filters Aggregation for Multiple Named Scopes
 
-Nếu cần nhiều bucket điều kiện cố định, dùng filters aggregation:
+When you need multiple fixed-condition buckets, use `filters` aggregation:
 
 ~~~json
 {
@@ -497,26 +497,26 @@ Nếu cần nhiều bucket điều kiện cố định, dùng filters aggregatio
 }
 ~~~
 
-Mỗi bucket đếm document thỏa query của bucket. Các khoảng giá được thiết kế nửa mở để không chồng lấn tại ranh giới.
+Each bucket counts documents matching that bucket's query. The price ranges use half-open intervals so they do not overlap at boundaries.
 
-filters aggregation phù hợp cho các nhóm nghiệp vụ đã biết trước như trạng thái đơn hàng, nhóm giá hoặc phân loại thời gian.
+`filters` aggregation is well suited for predefined business groups such as order statuses, price tiers, or time classifications.
 
-### 6.3. Khi nào dùng terms và khi nào dùng filters?
+### 6.3. When to Use `terms` vs. `filters`?
 
-| Aggregation | Dùng khi | Ví dụ |
+| Aggregation | When to use | Example |
 |---|---|---|
-| terms | Muốn lấy các giá trị field phổ biến | Brand, category, tag |
-| filter | Một phạm vi điều kiện và aggregation con | Average price cho published |
-| filters | Nhiều bucket với query định nghĩa riêng | Nhóm giá, trạng thái |
-| global | Cần bỏ qua top-level query rồi tự dựng lại scope | Một thống kê toàn index hoặc so sánh phạm vi nền |
+| `terms` | Want popular field values | Brand, category, tag |
+| `filter` | One conditional scope and child aggregations | Average price for published items |
+| `filters` | Multiple buckets with custom-defined queries | Price tiers, statuses |
+| `global` | Need to ignore the top-level query and rebuild scope manually | Index-wide metric or baseline comparison |
 
-Không dùng filters chỉ để thay terms nếu danh sách giá trị động và số lượng lớn; terms aggregation phù hợp hơn cho facet lấy top values.
+Do not use `filters` merely to replace `terms` when the value list is dynamic and large; `terms` aggregation is better suited for facets retrieving top values.
 
-## 7. global aggregation: mở rộng khỏi top-level query
+## 7. `global` Aggregation: Expanding Beyond the Top-Level Query
 
-### 7.1. global làm gì?
+### 7.1. What Does `global` Do?
 
-global aggregation bỏ qua top-level query và bắt đầu từ tất cả document trong index scope của search request. Nó chỉ dùng ở top-level aggregation.
+The `global` aggregation ignores the top-level query and starts from all documents in the search request's index scope. It can only be used as a top-level aggregation.
 
 ~~~json
 {
@@ -540,20 +540,20 @@ global aggregation bỏ qua top-level query và bắt đầu từ tất cả doc
 }
 ~~~
 
-Hits chỉ thuộc category phones. Aggregation all_brands tính brand trên tất cả document trong index scope, kể cả category khác.
+Hits only belong to category `phones`. The `all_brands` aggregation counts brands across all documents in index scope, including other categories.
 
-### 7.2. global không phải cách tự động giữ filter nền
+### 7.2. `global` Does Not Automatically Preserve Base Filters
 
-Vì global bỏ qua query, nó cũng bỏ qua các điều kiện query nền như:
+Because `global` ignores the query, it also ignores base query conditions such as:
 
-- tenant_id.
-- status.
-- quyền truy cập.
-- language.
-- soft-delete.
-- điều kiện ngày/giá chung.
+- `tenant_id`.
+- `status`.
+- Access permissions.
+- `language`.
+- Soft-delete.
+- Global date/price conditions.
 
-Nếu dùng global để tính facet, phải áp dụng lại tất cả điều kiện bắt buộc bên trong một filter aggregation con:
+If you use `global` to compute facets, you must reapply all mandatory conditions inside a child `filter` aggregation:
 
 ~~~json
 {
@@ -592,24 +592,24 @@ Nếu dùng global để tính facet, phải áp dụng lại tất cả điều
 }
 ~~~
 
-Ví dụ này lặp lại filter nền để minh họa semantics; trong ứng dụng đa tenant, phải xây lại các điều kiện authorization từ server-side context, không tin vào client. Nếu quên reapply tenant/security filters, aggregation có thể tiết lộ số lượng hoặc metadata của document không được phép truy cập.
+This example repeats the base filters to demonstrate semantics; in a multi-tenant application, rebuild authorization conditions from server-side context rather than trusting the client. If you forget to reapply tenant/security filters, the aggregation can leak counts or metadata of unauthorized documents.
 
-### 7.3. So sánh global và post_filter
+### 7.3. Comparing `global` and `post_filter`
 
-| Nhu cầu | Cơ chế |
+| Need | Mechanism |
 |---|---|
-| Hits bị lọc, aggregation vẫn theo query nền | post_filter |
-| Một aggregation branch cần thêm điều kiện | filter aggregation |
-| Aggregation cần bỏ qua toàn bộ top-level query | global aggregation, sau đó tự áp lại scope cần thiết |
-| Mọi hits và aggregations đều phải cùng phạm vi | Top-level query/filter |
+| Hits filtered, aggregations still follow base query | `post_filter` |
+| One aggregation branch needs an extra condition | `filter` aggregation |
+| Aggregation needs to ignore the entire top-level query | `global` aggregation, then manually reapply required scope |
+| All hits and aggregations must share the exact same scope | Top-level `query`/filter |
 
-Thông thường, faceted navigation chỉ cần post_filter + filter aggregations; không cần global nếu query nền đã chứa điều kiện chung đúng.
+Normally, faceted navigation only needs `post_filter` + `filter` aggregations; `global` is unnecessary when the base query already holds the right shared conditions.
 
-## 8. Post Filter và relevance score
+## 8. Post Filter and Relevance Score
 
-post_filter chỉ lọc tập hits sau khi query đã xác định document và score. Nó không cộng điểm, trừ điểm hoặc thay đổi BM25.
+`post_filter` filters hits only after the query has determined matching documents and scores. It does not add points, subtract points, or alter BM25.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -630,20 +630,20 @@ Ví dụ:
 }
 ~~~
 
-Document phải khớp match query và brand filter mới được trả. Score vẫn đến từ match query. Nếu điều kiện brand cần tham gia ranking hoặc phải lọc cả aggregation, hãy đặt điều kiện đó trong query.bool.filter hoặc dùng scoring/query structure phù hợp.
+Documents must match both the `match` query and the `brand` filter to be returned. Scores still come from the `match` query. If the `brand` condition needs to influence ranking or also filter aggregations, place it in `query.bool.filter` or an appropriate scoring/query structure.
 
-Điều kiện trong post_filter không phải scoring clause. Không đưa một query match vào post_filter với kỳ vọng nó làm relevance score tăng.
+Clauses in `post_filter` are not scoring clauses. Do not put a `match` query in `post_filter` expecting it to boost relevance scores.
 
-## 9. Post Filter với nested documents
+## 9. Post Filter with Nested Documents
 
-Nếu facet nằm trong nested field, cần phân biệt:
+If a facet resides in a `nested` field, distinguish:
 
-- Nested query dùng để xác định parent document có nested child phù hợp.
-- Nested aggregation đi vào tập nested child documents.
-- post_filter có thể lọc parent hits sau query.
-- Nested filter aggregation có thể giới hạn child documents cho facet.
+- A `nested` query selects parent documents that have matching nested children.
+- A `nested` aggregation steps into the nested child document set.
+- `post_filter` can filter parent hits after the query.
+- A nested `filter` aggregation can constrain child documents for a facet.
 
-Ví dụ mapping:
+Example mapping:
 
 ~~~json
 {
@@ -663,7 +663,7 @@ Ví dụ mapping:
 }
 ~~~
 
-Query parent products có offer active:
+Query parent products with active offers:
 
 ~~~json
 {
@@ -703,24 +703,24 @@ Query parent products có offer active:
 }
 ~~~
 
-Nested aggregation đếm nested child documents, không phải parent products. Nếu cần đếm parent product duy nhất theo bucket nested, có thể cần reverse_nested để quay lại parent scope. Kiểm tra kỹ doc_count đang đếm loại document nào.
+A `nested` aggregation counts nested child documents, not parent products. If you need to count unique parent products per nested bucket, you may need `reverse_nested` to return to parent scope. Verify carefully which document type `doc_count` is counting.
 
-Với facet self-excluding trên nested data, cần xây nested filter branch cho từng facet và bảo đảm nested path, filter và reverse_nested được đặt đúng cấp. Không áp dụng nguyên xi ví dụ flat fields cho nested arrays.
+For self-excluding facets on nested data, build a nested filter branch for each facet and ensure `nested` path, `filter`, and `reverse_nested` are placed at the right levels. Do not copy flat-field examples verbatim onto nested arrays.
 
-## 10. Terms aggregation và độ chính xác của bucket count
+## 10. Terms Aggregation and Bucket Count Accuracy
 
-### 10.1. Terms aggregation phân tán
+### 10.1. Distributed Terms Aggregation
 
-terms aggregation thường lấy các bucket ứng viên từ từng shard rồi reduce tại coordinating node. Với nhiều shard, top buckets được chọn cục bộ có thể khiến count toàn cục của một bucket không hoàn toàn chính xác nếu shard không gửi đủ ứng viên.
+`terms` aggregation typically collects candidate buckets from each shard and reduces them on the coordinating node. With multiple shards, locally chosen top buckets can leave global bucket counts slightly understated if some shards did not send enough candidates.
 
-Các trường thường gặp:
+Common fields:
 
-- doc_count: số document được báo cho bucket.
-- sum_other_doc_count: số document thuộc các bucket không được trả về trong danh sách top buckets.
-- doc_count_error_upper_bound: cận trên ước lượng sai số đếm của các bucket khi Elasticsearch có thể tính được.
-- show_term_doc_count_error: yêu cầu thêm thông tin sai số theo bucket trong các trường hợp hỗ trợ.
+- `doc_count`: document count reported for the bucket.
+- `sum_other_doc_count`: document count belonging to buckets not returned in the top list.
+- `doc_count_error_upper_bound`: estimated upper bound on bucket count error when Elasticsearch can compute it.
+- `show_term_doc_count_error`: requests per-bucket error info where supported.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -737,32 +737,32 @@ Ví dụ:
 }
 ~~~
 
-shard_size lớn hơn có thể cải thiện độ chính xác của top buckets bằng cách yêu cầu mỗi shard gửi nhiều bucket ứng viên hơn, nhưng tăng memory/network/reduce cost. Nó không phải đảm bảo exact count trong mọi cấu hình.
+A larger `shard_size` can improve top-bucket accuracy by asking each shard for more candidate buckets, though it increases memory, network, and reduce cost. It does not guarantee exact counts in every configuration.
 
-Nếu nghiệp vụ cần đếm chính xác một tập giá trị đã biết, có thể dùng filters aggregation với từng term cụ thể hoặc thiết kế truy vấn/count phù hợp. Đối với số lượng giá trị duy nhất lớn cần duyệt, cân nhắc composite aggregation thay vì tăng terms size vô hạn.
+If the business requires exact counts for a known list of values, use a `filters` aggregation with explicit terms or design an appropriate query/count workflow. When paginating a large number of unique values, consider `composite` aggregation rather than raising `terms.size` unboundedly.
 
-### 10.2. doc_count của terms trên multi-valued field
+### 10.2. `doc_count` of Terms on Multi-Valued Fields
 
-Nếu document có nhiều giá trị trong field, document có thể thuộc nhiều bucket khác nhau. Ví dụ một sản phẩm có tags audio và sale, nó có thể được đếm một lần trong bucket audio và một lần trong bucket sale.
+If a document holds multiple values in a field, it can belong to multiple buckets. For instance, a product with tags `audio` and `sale` can be counted once in the `audio` bucket and once in the `sale` bucket.
 
-Vì vậy, tổng doc_count của tất cả bucket có thể lớn hơn tổng document trong query nền. Đừng cộng bucket counts rồi coi đó là số document duy nhất nếu field multi-valued.
+Therefore, the sum of `doc_count` across all buckets can exceed the total documents in the base query. Do not sum bucket counts and treat them as unique documents when a field is multi-valued.
 
-### 10.3. Facet count và hit count có phạm vi khác nhau
+### 10.3. Facet Counts and Hit Counts Have Different Scopes
 
-Trong post_filter pattern:
+In the `post_filter` pattern:
 
-- hits.total đếm hits sau post_filter theo total-hit tracking.
-- Top-level aggregation đếm document theo query nền.
-- Filter aggregation đếm document theo query nền cộng điều kiện filter của branch.
-- Nested aggregation đếm nested child documents ở scope nested.
+- `hits.total` counts hits after `post_filter` according to total-hit tracking.
+- Top-level aggregations count documents under the base query.
+- `filter` aggregations count documents under the base query plus that branch's filter condition.
+- `nested` aggregations count nested child documents in the nested scope.
 
-Một API có thể trả hits.total = 2 nhưng category facet có bucket count tổng cộng lớn hơn 2. Điều đó không phải lỗi nếu facet cố ý bỏ qua lựa chọn hiện tại.
+An API can return `hits.total = 2` while a category facet has bucket counts summing to more than 2. That is not a bug when the facet intentionally excludes its own current selection.
 
-## 11. REST lab: Post Filter và self-excluding facets
+## 11. REST Lab: Post Filter and Self-Excluding Facets
 
-Lab dùng index riêng và dữ liệu giả. Cần Elasticsearch endpoint HTTPS, API key có quyền tạo index, ghi document và search.
+This lab uses a dedicated index and synthetic data. You need an HTTPS Elasticsearch endpoint and an API key permitted to create indices, write documents, and search.
 
-### 11.1. Chuẩn bị
+### 11.1. Preparation
 
 ~~~bash
 export ES_URL="https://your-elasticsearch-endpoint"
@@ -770,9 +770,9 @@ export ES_API_KEY="your-api-key"
 export INDEX="lab_post_filter_facets_010"
 ~~~
 
-Các giá trị là placeholder. Không commit API key hoặc đưa secret vào URL/log. Nếu index trùng tên đã tồn tại, chọn tên lab khác; không xóa dữ liệu không rõ quyền sở hữu.
+These values are placeholders. Do not commit API keys or put secrets into URLs or logs. If an index with the same name already exists, choose another lab name; do not delete data whose ownership is unclear.
 
-### 11.2. Tạo mapping
+### 11.2. Create the Mapping
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -794,7 +794,7 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-### 11.3. Index tám document
+### 11.3. Index Eight Documents
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -821,9 +821,9 @@ curl --fail-with-body --silent --show-error \
 NDJSON
 ~~~
 
-Nếu bulk response báo không có lỗi và cả tám thao tác thành công, _count dự kiến là 8. Tất cả document trong corpus đều thuộc tenant-a và published để tập trung vào semantics facet.
+If the bulk response reports no errors and all eight operations succeed, `_count` is expected to be 8. All documents in the corpus belong to `tenant-a` and `published` to focus on facet semantics.
 
-### 11.4. Chạy request có post_filter và self-excluding facets
+### 11.4. Run a Request with `post_filter` and Self-Excluding Facets
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -909,13 +909,13 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-**Hits và total:**
+**Hits and total:**
 
-- p-01
-- p-07
-- hits.total.value = 2, relation = eq nếu request hoàn tất bình thường.
+- `p-01`
+- `p-07`
+- `hits.total.value = 2`, `relation = eq` if the request completed normally.
 
 **Category facet:**
 
@@ -940,9 +940,9 @@ Kết quả kỳ vọng:
 | black | 2 |
 | white | 1 |
 
-Nếu hits có 2 document nhưng facet có nhiều bucket với tổng count lớn hơn 2, đó là kết quả đúng theo thiết kế: mỗi facet đang bỏ qua lựa chọn hiện tại của chính nó.
+If hits contain 2 documents while facets have multiple buckets summing to more than 2, that is expected by design: each facet excludes its own current selection.
 
-### 11.5. So sánh: đưa tất cả điều kiện vào query
+### 11.5. Comparison: Putting All Conditions into the Query
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -974,11 +974,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Hits vẫn là p-01 và p-07. Nhưng brand aggregation chỉ còn Samsung với doc_count = 2, vì tất cả điều kiện đã giới hạn tập document nền.
+Hits remain `p-01` and `p-07`. However, the `brands` aggregation now shows only `Samsung` with `doc_count = 2`, because all conditions narrowed the base document set.
 
-Đây là minh chứng trực tiếp vì sao query filter và post_filter không thể thay thế nhau khi thiết kế facet.
+This directly demonstrates why query filters and `post_filter` are not interchangeable when designing facets.
 
-### 11.6. So sánh: filter aggregation cho một thống kê
+### 11.6. Comparison: Filter Aggregation for a Single Statistic
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1012,9 +1012,9 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Hits không được trả vì size=0. Aggregation published_only chỉ tính document published thuộc tenant-a. Đây là ví dụ filter aggregation giới hạn một nhánh thống kê, không phải post_filter.
+No hits are returned because `size=0`. The `published_only` aggregation counts only published documents belonging to `tenant-a`. This illustrates a `filter` aggregation constraining a statistical branch rather than `post_filter`.
 
-### 11.7. Kiểm tra count riêng
+### 11.7. Checking Count Separately
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1036,11 +1036,11 @@ curl --fail-with-body --silent --show-error \
   }'
 ~~~
 
-Count API trong ví dụ tương đương số hits sau khi áp dụng toàn bộ điều kiện, dự kiến là 2. Count API không có post_filter như một thành phần Search API; khi dùng Count API, đưa mọi điều kiện cần đếm vào query của chính request.
+The Count API in this example corresponds to the hit count after applying all conditions, expected to be 2. The Count API has no `post_filter` component like the Search API; when using Count API, place every condition to be counted into the request's `query`.
 
-### 11.8. Dọn index lab
+### 11.8. Clean Up the Lab Index
 
-Chỉ xóa khi xác nhận index do bạn tạo và không còn cần:
+Delete only after confirming you created the index and no longer need it:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -1048,19 +1048,19 @@ curl --fail-with-body --silent --show-error \
   -H "Authorization: ApiKey $ES_API_KEY"
 ~~~
 
-Lệnh này xóa toàn bộ index. Không chạy trên index nghiệp vụ hoặc index dùng chung.
+This command deletes the entire index. Do not run it against business or shared indices.
 
-## 12. Tích hợp Java và Spring Data Elasticsearch
+## 12. Java and Spring Data Elasticsearch Integration
 
-### 12.1. Tách query nền, selected facets và facet definitions
+### 12.1. Separating Base Query, Selected Facets, and Facet Definitions
 
-Ở tầng ứng dụng, nên biểu diễn ba nhóm độc lập:
+In the application layer, model three independent groups:
 
-- **Base constraints:** tenant, quyền truy cập, trạng thái, thời gian chung.
-- **Selected facets:** category, brand, color do người dùng chọn.
-- **Facet definitions:** mỗi facet có tập selected filters cần bỏ qua chính nó.
+- **Base constraints:** tenant, access permissions, status, general time range.
+- **Selected facets:** category, brand, color chosen by the user.
+- **Facet definitions:** each facet has a set of selected filters excluding itself.
 
-Ví dụ model:
+Example models:
 
 ~~~java
 public record SelectedFacets(
@@ -1075,19 +1075,19 @@ public record FacetCount(
 ) {}
 ~~~
 
-Đây là DTO minh họa. Query builder cần dựng:
+These are illustrative DTOs. The query builder should construct:
 
-- Query nền từ base constraints.
-- post_filter từ toàn bộ SelectedFacets.
-- Category aggregation từ base constraints + brands + colors.
-- Brand aggregation từ base constraints + categories + colors.
-- Color aggregation từ base constraints + categories + brands.
+- Base query from base constraints.
+- `post_filter` from all `SelectedFacets`.
+- Category aggregation from base constraints + brands + colors.
+- Brand aggregation from base constraints + categories + colors.
+- Color aggregation from base constraints + categories + brands.
 
-Không nhận base constraints từ client như dữ liệu có thẩm quyền; tenant và authorization phải lấy từ security context phía server.
+Never accept base constraints from the client as authoritative; tenant and authorization must come from the server-side security context.
 
-### 12.2. Query JSON mà Java client cần tạo
+### 12.2. Query JSON the Java Client Should Generate
 
-Request tương đương ví dụ lab:
+Request equivalent to the lab example:
 
 ~~~json
 {
@@ -1131,26 +1131,26 @@ Request tương đương ví dụ lab:
 }
 ~~~
 
-Đoạn JSON rút gọn chỉ minh họa brand facet. Production cần thêm các facet khác và bảo đảm chúng dùng cùng base constraints.
+This abbreviated JSON shows only the brand facet. Production needs the remaining facets and must ensure they share the same base constraints.
 
 ### 12.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có abstraction cho query và aggregation, nhưng API builder thay đổi theo phiên bản. Nếu abstraction hiện tại không biểu diễn đầy đủ post_filter hoặc aggregation tree cần thiết, dùng native query/API tương thích hoặc Elasticsearch Java API Client trong repository adapter.
+Spring Data Elasticsearch offers query and aggregation abstractions, though builder APIs change across versions. If your current abstraction cannot fully express `post_filter` or the required aggregation tree, use a compatible native query/API or the Elasticsearch Java API Client inside a repository adapter.
 
-Cần kiểm tra request JSON thực tế được gửi tới cluster:
+Verify the actual JSON request sent to the cluster:
 
-- query có chỉ chứa base constraints không?
-- post_filter có chứa tất cả selected facets không?
-- Mỗi facet aggregation có bỏ qua đúng lựa chọn của chính nó không?
-- Filter tenant/authorization có được áp dụng trong mọi scope không?
-- doc_count đang đếm parent hay nested child documents?
-- Bucket ordering/size và sai số terms aggregation có phù hợp không?
+- Does `query` contain only base constraints?
+- Does `post_filter` contain all selected facets?
+- Does each facet aggregation exclude its own selection properly?
+- Are tenant/authorization filters applied in every scope?
+- Is `doc_count` counting parent or nested child documents?
+- Are bucket ordering/size and `terms` aggregation errors acceptable?
 
-Không giả định Pageable hoặc CriteriaQuery tự động tạo semantics self-excluding facets.
+Do not assume `Pageable` or `CriteriaQuery` automatically creates self-excluding facet semantics.
 
-### 12.4. API response cho facets
+### 12.4. API Response for Facets
 
-Backend có thể chuẩn hóa response:
+The backend can normalize the response:
 
 ~~~json
 {
@@ -1181,145 +1181,145 @@ Backend có thể chuẩn hóa response:
 }
 ~~~
 
-Đây là API contract ứng dụng minh họa, không phải response JSON nguyên bản của Elasticsearch. Backend chịu trách nhiệm chuyển bucket aggregations thành cấu trúc ổn định cho frontend.
+This is an illustrative application API contract, not raw Elasticsearch response JSON. The backend is responsible for mapping bucket aggregations into a stable structure for the frontend.
 
-## 13. Hiệu năng và vận hành
+## 13. Performance and Operations
 
-### 13.1. Post_filter không miễn phí
+### 13.1. `post_filter` Is Not Free
 
-post_filter làm thay đổi tập hits được trả nhưng Elasticsearch vẫn cần tính aggregation trên tập document nền. Nếu query nền quá rộng, aggregation có thể phải xử lý nhiều document hơn so với trường hợp đưa mọi filter vào query.
+`post_filter` alters the returned hits set, yet Elasticsearch still has to compute aggregations over the base document set. If the base query is overly broad, aggregations may process many more documents than if every filter were placed in the query.
 
-Đây là trade-off có chủ đích: facet cần thấy lựa chọn thay thế nên aggregation phải tính trên phạm vi rộng hơn hits.
+This is an intentional trade-off: facets need to show alternative options, so aggregations must compute over a broader scope than hits.
 
-### 13.2. Đặt điều kiện nền càng sớm càng tốt
+### 13.2. Put Base Conditions as Early as Possible
 
-Các điều kiện áp dụng cho mọi facet nên ở top-level query:
+Conditions applying to all facets belong in the top-level query:
 
-- Tenant và authorization.
-- Trạng thái được phép.
-- Loại document.
-- Phạm vi dữ liệu chung.
-- Query full-text hoặc vector retrieval phù hợp.
+- Tenant and authorization.
+- Allowed statuses.
+- Document type.
+- General data scope.
+- Relevant full-text or vector retrieval query.
 
-Điều này giúp giới hạn tập nền cho cả hits và aggregations. Không đặt điều kiện bảo mật trong một nhánh aggregation riêng hoặc chỉ trong post_filter.
+This narrows the base set for both hits and aggregations. Never place security conditions inside a single aggregation branch or only in `post_filter`.
 
-### 13.3. Giữ facet aggregation vừa đủ
+### 13.3. Keep Facet Aggregations Lean
 
-- Chỉ tạo các facet thực sự hiển thị.
-- Đặt terms.size phù hợp với số lựa chọn UI cần.
-- Cân nhắc shard_size khi cần cải thiện độ chính xác top buckets.
-- Không tạo hàng trăm aggregation branches giống nhau nếu UI không sử dụng.
-- Dùng filters aggregation cho các nhóm cố định.
-- Dùng composite aggregation khi cần duyệt nhiều bucket thay vì yêu cầu terms size rất lớn.
-- Theo dõi bucket count, memory, reduce time và response bytes.
+- Create only facets actually displayed.
+- Set `terms.size` to match the number of options needed by the UI.
+- Consider `shard_size` when top-bucket accuracy needs improvement.
+- Do not create hundreds of similar aggregation branches that the UI does not use.
+- Use `filters` aggregation for fixed groups.
+- Use `composite` aggregation when paginating many buckets instead of requesting a huge `terms` size.
+- Monitor bucket counts, memory, reduce time, and response bytes.
 
-### 13.4. Query filter và request cache
+### 13.4. Query Filters and Request Cache
 
-Filter context có thể tận dụng query cache trong điều kiện phù hợp, nhưng không phải mọi filter đều luôn được cache. Request cache có semantics khác và thường hữu ích cho aggregation-only request lặp lại, chẳng hạn size: 0.
+Filter context can leverage the query cache under suitable conditions, though not every filter is always cached. The request cache has different semantics and is generally useful for repeated aggregation-only requests, such as `size: 0`.
 
-Post_filter không tự biến aggregation thành cache hit. Nếu selected filters thay đổi liên tục, request có thể ít được tái sử dụng. Benchmark bằng query pattern thực tế.
+`post_filter` does not automatically make aggregations a cache hit. When selected filters vary constantly, requests may see lower cache reuse. Benchmark with realistic query patterns.
 
-### 13.5. Shard và distributed aggregation
+### 13.5. Shards and Distributed Aggregations
 
-Terms aggregation được phân phối qua các shard. Khi cardinality lớn hoặc shard phân bố dữ liệu lệch, top buckets và doc_count có thể có sai số. Kiểm tra:
+`terms` aggregation is distributed across shards. When cardinality is high or shard data distribution is skewed, top buckets and `doc_count` can have errors. Check:
 
-- doc_count_error_upper_bound.
-- sum_other_doc_count.
-- shard_size.
-- Số shard tham gia.
+- `doc_count_error_upper_bound`.
+- `sum_other_doc_count`.
+- `shard_size`.
+- Participating shard count.
 - Shard skew.
-- Latency của reduce phase.
+- Reduce-phase latency.
 
-Đừng coi mỗi bucket count là exact chỉ vì response không có lỗi HTTP.
+Do not assume every bucket count is exact simply because the response returned no HTTP error.
 
-### 13.6. Tránh lặp lại cùng một filter quá nhiều
+### 13.6. Avoid Repeating the Same Filters Too Often
 
-Trong self-excluding facets, mỗi facet có filter riêng. Với nhiều facet, request có thể lặp các điều kiện. Điều này là cần thiết cho semantics, nhưng số nhánh aggregation tăng theo số facet.
+In self-excluding facets, each facet has its own filter. With many facets, the request repeats conditions. This is required for semantics, though the number of aggregation branches grows with the number of facets.
 
-Thiết kế query builder để tái sử dụng định nghĩa filter ở code ứng dụng, giữ JSON rõ ràng và test từng nhánh. Đừng tạo script scoring để thay một filter aggregation đơn giản.
+Design your query builder to reuse filter definitions in application code, keep JSON clean, and unit-test each branch. Never write script scoring to replace a simple `filter` aggregation.
 
-## 14. Các lỗi thường gặp
+## 14. Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 |---|---|---|
-| Chọn brand Samsung khiến facet brand chỉ còn Samsung | Brand filter đặt trong top-level query | Đưa selected brand vào post_filter và loại khỏi brand facet filter |
-| Facet vẫn bị thu hẹp bởi tất cả lựa chọn | Filter aggregation branch áp dụng nhầm chính facet đó | Kiểm tra danh sách self-excluded filters |
-| Hits không bị lọc theo selected facets | Chỉ khai báo filter aggregations, thiếu post_filter | Thêm post_filter chứa toàn bộ lựa chọn |
-| Aggregation thấy dữ liệu tenant khác | Dùng global rồi quên reapply tenant filter | Reapply authorization scope trong global branch |
-| Hits total khác bucket count | Hai phạm vi có chủ đích khác nhau | Giải thích semantics trong API/UI |
-| Filter aggregation làm thay đổi hits | Hiểu nhầm aggregation filter là query filter | Nhớ aggregation branch chỉ ảnh hưởng bucket con |
-| doc_count lớn hơn số parent product | Nested aggregation đếm child documents | Dùng reverse_nested nếu cần parent count |
-| Bucket top bị thiếu hoặc count lệch | Terms aggregation phân tán, shard_size thấp | Kiểm tra error bound, tăng shard_size hoặc dùng cách exact phù hợp |
-| Tổng bucket count lớn hơn total hits | Field multi-valued hoặc facet scopes khác nhau | Không cộng bucket như document duy nhất |
-| Post_filter làm query chậm | Aggregation phải xử lý tập nền rộng | Giới hạn base query, tối ưu aggregation và shard |
-| Global aggregation lộ số liệu | Không áp lại filter bảo mật | Tạo authorized scope từ server-side context |
-| Facet multi-select trả count sai | Nhầm OR trong facet với AND giữa facets | Chốt semantics và dùng terms/bool đúng |
-| Count API không phản ánh post_filter | Count API không có post_filter | Đưa mọi điều kiện cần đếm vào query |
+| Selecting brand Samsung leaves only Samsung in the brand facet | Brand filter placed in top-level query | Move selected brand to `post_filter` and exclude it from brand facet filter |
+| Facets remain narrowed by every selection | Aggregation filter branch mistakenly includes the facet itself | Check the self-excluded filters list |
+| Hits are not filtered by selected facets | Declared `filter` aggregations without `post_filter` | Add `post_filter` containing all selections |
+| Aggregation sees another tenant's data | Used `global` and forgot to reapply tenant filter | Reapply authorization scope inside the `global` branch |
+| Hits total differs from bucket counts | Two intentionally different scopes | Document semantics in API/UI |
+| `filter` aggregation changes hits | Mistaking aggregation filter for query filter | Remember aggregation branches affect only child buckets |
+| `doc_count` exceeds parent product count | `nested` aggregation counts child documents | Use `reverse_nested` when parent count is needed |
+| Top buckets missing or counts skewed | Distributed `terms` aggregation with low `shard_size` | Check error bounds, raise `shard_size`, or use an exact method |
+| Sum of bucket counts exceeds total hits | Multi-valued field or differing facet scopes | Do not sum buckets as unique documents |
+| `post_filter` slows down queries | Aggregations must scan a wide base set | Narrow base query, optimize aggregations and shards |
+| `global` aggregation leaks metrics | Security filters not reapplied | Build authorized scope from server-side context |
+| Multi-select facet returns wrong counts | Confusing OR within a facet with AND across facets | Finalize semantics and use `terms`/`bool` properly |
+| Count API does not reflect `post_filter` | Count API has no `post_filter` | Place all conditions to be counted into `query` |
 
-### 14.1. Trình tự chẩn đoán
+### 14.1. Diagnostic Sequence
 
-1. Xác định tập document nền của top-level query.
-2. Xác định tập hits sau post_filter.
-3. Với từng facet, liệt kê filter branch cần áp dụng và điều kiện cần bỏ qua.
-4. Kiểm tra bucket doc_count ở đúng aggregation scope.
-5. Kiểm tra tenant/authorization filters trong query và mọi global branch.
-6. Xác minh nested path nếu facet nằm trong nested fields.
-7. Đọc terms error bound và sum_other_doc_count.
-8. So sánh hit IDs và bucket counts với dữ liệu fixture nhỏ.
-9. Profile/benchmark khi query nền hoặc aggregation branch quá rộng.
+1. Identify the base document set of the top-level query.
+2. Identify the hits set after `post_filter`.
+3. For each facet, list the filter branch applied and the condition excluded.
+4. Check bucket `doc_count` in the right aggregation scope.
+5. Verify tenant/authorization filters in `query` and every `global` branch.
+6. Verify the `nested` path if facets sit in nested fields.
+7. Read `terms` error bounds and `sum_other_doc_count`.
+8. Compare hit IDs and bucket counts against a small fixture dataset.
+9. Profile/benchmark when base queries or aggregation branches are too broad.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. query.bool.filter khác post_filter ở điểm nào?
-2. Vì sao post_filter không làm thay đổi top-level aggregation?
-3. Nếu brand=Samsung nằm trong top-level query, facet brand còn hiển thị Apple không?
-4. Thiết kế self-excluding facets cho category, brand, color khi cả ba đều được chọn.
-5. Trong ví dụ p-01 đến p-08, vì sao hits chỉ có hai document nhưng category facet có ba bucket?
-6. Filter aggregation khác filters aggregation thế nào?
-7. Khi nào cần global aggregation?
-8. Vì sao global aggregation có thể làm lộ dữ liệu tenant nếu quên reapply filter?
-9. hits.total và aggregation doc_count có nhất thiết bằng nhau không?
-10. terms aggregation có thể có sai số distributed count như thế nào?
-11. shard_size tác động tới độ chính xác và chi phí ra sao?
-12. Vì sao tổng doc_count trên multi-valued field có thể lớn hơn tổng document?
-13. Nested aggregation đang đếm nested child hay parent document?
-14. Khi nào cần reverse_nested?
-15. Vì sao Count API không thể nhận semantics post_filter?
-16. Thiết kế query có query nền tenant/status, post_filter ba facet và ba filter aggregations tự loại trừ.
-17. Viết test kiểm tra hits p-01/p-07 và bucket counts category/brand/color.
-18. Đề xuất cách đo latency và memory khi số facet tăng từ 3 lên 12.
+1. How does `query.bool.filter` differ from `post_filter`?
+2. Why does `post_filter` not alter top-level aggregations?
+3. If `brand=Samsung` is in the top-level query, will the `brand` facet still display `Apple`?
+4. Design self-excluding facets for `category`, `brand`, and `color` when all three are selected.
+5. In the `p-01` to `p-08` example, why do hits have only two documents while the `category` facet has three buckets?
+6. How does a `filter` aggregation differ from a `filters` aggregation?
+7. When is a `global` aggregation needed?
+8. Why can a `global` aggregation leak tenant data if you forget to reapply filters?
+9. Must `hits.total` and an aggregation's `doc_count` always be equal?
+10. How can `terms` aggregation suffer distributed count errors?
+11. How does `shard_size` affect accuracy and cost?
+12. Why can the sum of `doc_count` on a multi-valued field exceed total documents?
+13. Does a `nested` aggregation count nested child documents or parent documents?
+14. When is `reverse_nested` needed?
+15. Why cannot the Count API adopt `post_filter` semantics?
+16. Design a query with a tenant/status base query, `post_filter` with three facets, and three self-excluding `filter` aggregations.
+17. Write a test verifying hits `p-01`/`p-07` and `category`/`brand`/`color` bucket counts.
+18. Propose how to measure latency and memory when the number of facets grows from 3 to 12.
 
-## 16. Checklist trước khi phát hành faceted search
+## 16. Pre-Release Faceted Search Checklist
 
-- [ ] Đã phân biệt base query, post_filter và aggregation filters.
-- [ ] Tenant, authorization, status và soft-delete nằm trong query nền tin cậy.
-- [ ] Selected facets ảnh hưởng hits qua post_filter.
-- [ ] Mỗi facet aggregation loại bỏ lựa chọn hiện tại của chính facet đó.
-- [ ] Các facet khác vẫn được áp dụng trong branch aggregation tương ứng.
-- [ ] Multi-select trong một facet có semantics OR/AND rõ ràng.
-- [ ] Không dùng post_filter với kỳ vọng thay đổi aggregation buckets.
-- [ ] Không dùng filter aggregation với kỳ vọng lọc search hits.
-- [ ] Global aggregation chỉ dùng khi thật sự cần và có reapply authorized scope.
-- [ ] Nested facets dùng đúng nested path và hiểu doc_count scope.
-- [ ] Terms aggregation có size/shard_size phù hợp.
-- [ ] Đọc doc_count_error_upper_bound và sum_other_doc_count khi cần.
-- [ ] Không coi mọi terms bucket count là exact mặc định.
-- [ ] API response phân biệt hits total với facet counts.
-- [ ] Có fixture test với hit IDs và bucket counts kỳ vọng.
-- [ ] Đã benchmark query nền, từng aggregation branch và số shard.
-- [ ] Response chỉ trả facets và buckets UI sử dụng.
-- [ ] Có kiểm thử tenant isolation cho mọi facet, kể cả global aggregation.
+- [ ] Distinguished base query, `post_filter`, and aggregation filters.
+- [ ] Tenant, authorization, status, and soft-delete live in the trusted base query.
+- [ ] Selected facets filter hits via `post_filter`.
+- [ ] Each facet aggregation excludes its own current selection.
+- [ ] Other facets remain applied inside each corresponding aggregation branch.
+- [ ] Multi-select within one facet has clear OR/AND semantics.
+- [ ] `post_filter` is not used expecting it to alter aggregation buckets.
+- [ ] `filter` aggregation is not used expecting it to filter search hits.
+- [ ] `global` aggregation is used only when truly necessary and reapplies authorized scope.
+- [ ] Nested facets use the right `nested` path and understand `doc_count` scope.
+- [ ] `terms` aggregations have suitable `size`/`shard_size`.
+- [ ] `doc_count_error_upper_bound` and `sum_other_doc_count` are inspected when needed.
+- [ ] Not every `terms` bucket count is assumed exact by default.
+- [ ] API response distinguishes `hits.total` from facet counts.
+- [ ] Fixture tests cover expected hit IDs and bucket counts.
+- [ ] Benchmarked base query, individual aggregation branches, and shard counts.
+- [ ] Response returns only facets and buckets used by the UI.
+- [ ] Tenant isolation is tested for every facet, including `global` aggregations.
 
-## 17. Tài liệu tham khảo chính thức
+## 17. Official References
 
-- [Elasticsearch — Post filter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/filter-search-results): lọc search hits sau khi aggregations được tính.
-- [Elasticsearch — Filter aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filter-aggregation): giới hạn phạm vi một aggregation branch.
-- [Elasticsearch — Filters aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filters-aggregation): nhiều bucket với filter định nghĩa riêng.
-- [Elasticsearch — Global aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-global-aggregation): bỏ qua top-level query.
-- [Elasticsearch — Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): top buckets, shard_size và doc_count error.
-- [Elasticsearch — Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation): aggregation trên nested documents.
-- [Elasticsearch — Reverse nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation): quay từ nested scope về parent scope.
-- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): query, post_filter, aggregations và response.
-- [Elasticsearch — Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): duyệt bucket theo trang.
+- [Elasticsearch — Post filter](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/filter-search-results): filtering search hits after aggregations are computed.
+- [Elasticsearch — Filter aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filter-aggregation): restricting the scope of one aggregation branch.
+- [Elasticsearch — Filters aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-filters-aggregation): multiple buckets with custom-defined filters.
+- [Elasticsearch — Global aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-global-aggregation): ignoring the top-level query.
+- [Elasticsearch — Terms aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-terms-aggregation): top buckets, `shard_size`, and `doc_count` errors.
+- [Elasticsearch — Nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-nested-aggregation): aggregating over nested documents.
+- [Elasticsearch — Reverse nested aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-reverse-nested-aggregation): returning from nested scope to parent scope.
+- [Elasticsearch — Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search): queries, `post_filter`, aggregations, and responses.
+- [Elasticsearch — Composite aggregation](https://www.elastic.co/docs/reference/aggregations/search-aggregations-bucket-composite-aggregation): paginating buckets.
 
-**Ghi nhớ:** query nền giới hạn cả hits và aggregations; post_filter chỉ thu hẹp hits sau khi aggregation được tính; filter aggregation chỉ giới hạn nhánh thống kê của nó. Với faceted navigation, hãy đặt lựa chọn hiện tại vào post_filter và xây mỗi facet aggregation với các lựa chọn còn lại, đồng thời luôn giữ tenant và authorization trong phạm vi query tin cậy.
+**Takeaway:** The base query restricts both hits and aggregations; `post_filter` narrows only hits after aggregations have been computed; a `filter` aggregation restricts only its own statistical branch. For faceted navigation, place current selections in `post_filter` and build each facet aggregation with the remaining selections, while always keeping tenant and authorization constraints inside the trusted query scope.

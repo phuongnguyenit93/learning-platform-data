@@ -1,14 +1,14 @@
-# Thuộc tính và siêu dữ liệu
+# Attributes and Metadata
 
-Trong mô hình miền, mỗi khái niệm cần được mô tả đủ rõ để người đọc hiểu nó đại diện cho điều gì và hệ thống có thể xử lý nó nhất quán. Một khái niệm như `Order` (đơn hàng) có thể có mã định danh, ngày tạo, trạng thái, tổng tiền và danh sách dòng hàng. Những đặc điểm mô tả đối tượng đó được gọi là **thuộc tính**. Bên cạnh chúng, mô hình có thể lưu thông tin giúp giải thích, quản lý hoặc kiểm soát dữ liệu và định nghĩa, chẳng hạn nguồn gốc, phiên bản, người chịu trách nhiệm hay mức độ nhạy cảm. Những thông tin mô tả dữ liệu hoặc định nghĩa dữ liệu này thường được gọi là **siêu dữ liệu (metadata)**.
+In a domain model, each concept must be described clearly enough for readers to understand what it represents and for the system to process it consistently. A concept such as `Order` can have an identifier, creation date, status, total amount, and list of order lines. Those characteristics describing the object are called **attributes**. Alongside them, the model may store information that helps explain, govern, or control data and definitions—such as provenance, version, owner, or sensitivity level. Information describing data or data definitions is typically called **metadata**.
 
-Trong thiết kế Domain-Specific Language (DSL), phân biệt rõ hai nhóm thông tin giúp ngôn ngữ có mô hình miền chính xác. Thuộc tính diễn tả sự thật hoặc đặc điểm của đối tượng trong miền. Siêu dữ liệu cung cấp ngữ cảnh để con người và công cụ hiểu, quản lý, kiểm tra hoặc xử lý các định nghĩa đó.
+In designing a Domain-Specific Language (DSL), distinguishing these two categories helps give the language an accurate domain model. Attributes describe facts or characteristics of objects in the domain. Metadata provides context for humans and tools to understand, govern, validate, or process those definitions.
 
-## 1. Thuộc tính trong mô hình miền là gì?
+## 1. What Is an Attribute in a Domain Model?
 
-**Thuộc tính (attribute)** là một đặc điểm có tên, được dùng để mô tả một khái niệm miền. Thuộc tính có thể biểu diễn giá trị đơn giản, một tập giá trị, hoặc tham chiếu đến khái niệm khác. Mỗi thuộc tính cần có ý nghĩa xác định trong ngữ cảnh của khái niệm sở hữu nó.
+An **attribute** is a named characteristic used to describe a domain concept. An attribute can represent a simple value, a collection of values, or a reference to another concept. Each attribute must have a well-defined meaning within the context of the concept that owns it.
 
-Ví dụ, mô hình miền bán hàng có thể chứa:
+For example, a sales domain model may contain:
 
 ```text
 Customer
@@ -24,29 +24,29 @@ Order
   totalAmount
 ```
 
-`customerId` định danh khách hàng; `fullName` lưu tên hiển thị; `email` là địa chỉ liên hệ; `placedAt` cho biết thời điểm đặt hàng; `status` biểu diễn trạng thái của đơn; `totalAmount` là tổng tiền theo quy tắc tính toán của miền.
+`customerId` identifies the customer; `fullName` stores the display name; `email` is the contact address; `placedAt` indicates when the order was placed; `status` represents the order's status; `totalAmount` is the total calculated according to domain pricing rules.
 
-Một thuộc tính không chỉ là tên cột trong cơ sở dữ liệu. Nó là một phần của ý nghĩa mô hình. Ví dụ, `totalAmount` có thể được tính từ các dòng hàng, thuế và chiết khấu. Việc lưu nó hay tính tại thời điểm cần dùng là quyết định triển khai; ý nghĩa nghiệp vụ của tổng tiền vẫn phải được định nghĩa rõ.
+An attribute is not merely a column name in a database. It is part of the model's meaning. For example, `totalAmount` can be computed from order lines, taxes, and discounts. Whether to store it or compute it on demand is an implementation decision; the business meaning of the total amount must still be clearly defined.
 
-### 1.1. Thuộc tính gắn với một khái niệm
+### 1.1. Attributes Belong to a Concept
 
-Thuộc tính luôn cần được hiểu trong ngữ cảnh. Tên `status` đứng riêng không cho biết nó là trạng thái đơn hàng, thanh toán hay giao vận. Khi gắn với `Order.status`, mô hình phải định nghĩa những trạng thái hợp lệ và ý nghĩa chuyển đổi của chúng.
+An attribute must always be understood in context. The name `status` standing alone does not indicate whether it is order status, payment status, or shipping status. When attached to `Order.status`, the model must define valid states and their transition meanings.
 
-| Khái niệm | Thuộc tính | Ý nghĩa trong miền |
+| Concept | Attribute | Domain Meaning |
 |---|---|---|
-| `Customer` | `email` | Địa chỉ dùng để liên hệ với khách hàng |
-| `Order` | `placedAt` | Thời điểm đơn hàng được đặt |
-| `Order` | `status` | Trạng thái xử lý của đơn hàng |
-| `OrderLine` | `quantity` | Số lượng sản phẩm trên dòng hàng |
-| `Money` | `currency` | Loại tiền tệ của một khoản tiền |
+| `Customer` | `email` | Address used to contact the customer |
+| `Order` | `placedAt` | Timestamp when the order was placed |
+| `Order` | `status` | Processing status of the order |
+| `OrderLine` | `quantity` | Product quantity on the order line |
+| `Money` | `currency` | Currency type of a monetary amount |
 
-Không nên dùng một thuộc tính có tên chung chung cho nhiều ý nghĩa khác nhau chỉ vì kiểu dữ liệu giống nhau. `createdAt` của khách hàng và `createdAt` của đơn hàng có thể cùng kiểu thời gian, nhưng chúng nói về hai sự kiện khác nhau.
+Do not reuse a generic attribute name for different meanings simply because the data type is the same. A customer's `createdAt` and an order's `createdAt` may share the same timestamp type, yet they refer to two different events.
 
-### 1.2. Thuộc tính và quan hệ
+### 1.2. Attributes and Relationships
 
-Không phải mọi thông tin liên quan đến một đối tượng đều nên được mô hình hóa thành một giá trị đơn. Một đơn hàng thuộc về một khách hàng là **quan hệ** giữa hai khái niệm. Trong một mô hình hướng đối tượng, quan hệ có thể được biểu diễn bằng thuộc tính tham chiếu như `order.customer`. Trong mô hình khái niệm, điều quan trọng là nêu rõ đây là liên kết giữa `Order` và `Customer`, cùng số lượng và quy tắc của liên kết.
+Not every piece of information related to an object should be modeled as a single scalar value. An order belonging to a customer is a **relationship** between two concepts. In an object-oriented model, a relationship may be represented by a reference attribute such as `order.customer`. In a conceptual model, what matters is explicitly stating that this is a link between `Order` and `Customer`, along with its multiplicity and rules.
 
-Ví dụ:
+Example:
 
 ```text
 Order
@@ -55,38 +55,38 @@ Order
   lines: List<OrderLine>
 ```
 
-`customer` tham chiếu đến một khách hàng; `lines` là tập các dòng hàng của đơn. Mô hình cần nói rõ một đơn có đúng một khách hàng hay có thể chưa gắn khách hàng, và danh sách dòng hàng có được phép rỗng hay không.
+`customer` references a customer; `lines` is the set of order lines in the order. The model must clarify whether an order has exactly one customer or can exist without one attached yet, and whether the line list is permitted to be empty.
 
-## 2. Mô tả đầy đủ một thuộc tính
+## 2. Fully Describing an Attribute
 
-Chỉ ghi tên thuộc tính là chưa đủ để triển khai và kiểm tra. Một định nghĩa tốt thường làm rõ kiểu, ý nghĩa, tính bắt buộc, số lượng giá trị, miền giá trị hợp lệ và các quy tắc liên quan.
+Writing down only an attribute's name is insufficient for implementation and validation. A good definition typically clarifies name, meaning, type, optionality, multiplicity, valid value domain, and related rules.
 
-### 2.1. Tên và ý nghĩa
+### 2.1. Name and Meaning
 
-Tên thuộc tính nên thể hiện khái niệm mà nó lưu trữ. Ưu tiên tên rõ nghĩa như `orderDate`, `unitPrice`, `shippingAddress` thay cho `value`, `data` hoặc `info`. Tên cần nhất quán về cách viết và thuật ngữ giữa các phần của mô hình.
+Attribute names should reflect the concept they store. Prefer descriptive names like `orderDate`, `unitPrice`, and `shippingAddress` over `value`, `data`, or `info`. Naming should stay consistent in style and terminology across all parts of the model.
 
-Mỗi thuộc tính nên có định nghĩa ngắn, đặc biệt khi tên có thể được hiểu theo nhiều cách. Ví dụ, `orderDate` có thể là ngày khách đặt hàng, ngày hệ thống ghi nhận đơn hoặc ngày đơn được xác nhận. Nếu những mốc này khác nhau trong nghiệp vụ, hãy mô hình hóa riêng.
+Every attribute should have a brief definition, especially when a name can be interpreted in multiple ways. For example, `orderDate` could mean the date the customer placed the order, the date the system recorded it, or the date the order was confirmed. If those milestones differ in the business, model them separately.
 
-### 2.2. Kiểu dữ liệu
+### 2.2. Data Type
 
-Kiểu dữ liệu cho biết loại giá trị mà thuộc tính có thể nhận. Các kiểu phổ biến gồm:
+The data type specifies what kind of value an attribute can hold. Common categories include:
 
-| Nhóm kiểu | Ví dụ | Lưu ý khi mô hình hóa |
+| Type Category | Examples | Modeling Notes |
 |---|---|---|
-| Văn bản | `String`, `EmailAddress` | Phân biệt văn bản tự do với chuỗi có định dạng hoặc quy tắc miền |
-| Số nguyên | `Integer`, `Quantity` | Xác định đơn vị, dấu âm có hợp lệ không và giới hạn |
-| Số thập phân | `Decimal`, `Percentage` | Quy định độ chính xác và cách làm tròn |
-| Boolean | `Boolean` | Dùng khi chỉ có hai trạng thái có nghĩa; tránh dùng để thay cho nhiều trạng thái |
-| Ngày và thời gian | `Date`, `Instant`, `LocalDateTime` | Phân biệt ngày lịch, thời điểm tuyệt đối và giờ địa phương |
-| Liệt kê | `OrderStatus` | Xác định danh sách giá trị được phép và ý nghĩa của từng giá trị |
-| Kiểu miền | `Money`, `Address`, `CustomerId` | Gói quy tắc và ý nghĩa đặc thù của miền vào một kiểu có tên |
-| Tập hợp | `List<OrderLine>`, `Set<Tag>` | Xác định thứ tự, tính duy nhất và số lượng phần tử |
+| Text | `String`, `EmailAddress` | Distinguish free-form text from formatted strings or domain rules |
+| Integer | `Integer`, `Quantity` | Specify unit, whether negative values are valid, and bounds |
+| Decimal | `Decimal`, `Percentage` | Specify precision and rounding rules |
+| Boolean | `Boolean` | Use when only two meaningful states exist; avoid replacing multi-state fields |
+| Date and time | `Date`, `Instant`, `LocalDateTime` | Distinguish calendar dates, absolute timestamps, and local clock times |
+| Enumeration | `OrderStatus` | Specify allowed values and the meaning of each value |
+| Domain type | `Money`, `Address`, `CustomerId` | Encapsulate domain-specific rules and meaning in a named type |
+| Collection | `List<OrderLine>`, `Set<Tag>` | Specify ordering, uniqueness, and element cardinality |
 
-Kiểu dữ liệu nên phản ánh ý nghĩa, không chỉ cách lưu trữ. Chẳng hạn, mã bưu chính có thể gồm chữ và số, vì vậy không nên mặc định coi nó là số nguyên chỉ vì thường nhìn thấy chữ số. Mã định danh cũng không phải đại lượng để cộng hoặc so sánh theo giá trị số học.
+Data types should reflect meaning, not just storage format. For instance, postal codes can contain letters and digits, so do not default to treating them as integers merely because digits are common. Identifiers are also not quantities meant for arithmetic addition or numerical comparison.
 
-### 2.3. Kiểu miền và kiểu nguyên thủy
+### 2.3. Domain Types vs. Primitive Types
 
-Kiểu nguyên thủy như `String`, `Integer` và `Boolean` tiện dụng nhưng có thể quá rộng. Nếu một giá trị có quy tắc riêng, hãy cân nhắc tạo kiểu miền:
+Primitive types like `String`, `Integer`, and `Boolean` are convenient but can be overly broad. If a value has its own rules, consider creating a domain type:
 
 ```text
 type EmailAddress = String
@@ -101,11 +101,11 @@ type Money = {
 }
 ```
 
-Đây là cú pháp minh họa, không phải chuẩn ngôn ngữ cụ thể. `EmailAddress` có ý nghĩa rõ hơn một chuỗi bất kỳ; `Money` gom số tiền và loại tiền tệ thành một giá trị có cấu trúc. Một hệ thống thực tế cần định nghĩa chính xác các ràng buộc và cách xác thực chúng.
+This is illustrative syntax, not a specific language standard. `EmailAddress` carries clearer meaning than an arbitrary string; `Money` bundles amount and currency into a structured value. A real system must define exact constraints and how they are validated.
 
-### 2.4. Bắt buộc, tùy chọn và giá trị chưa biết
+### 2.4. Required, Optional, and Unknown Values
 
-Mô hình cần phân biệt thuộc tính bắt buộc với thuộc tính tùy chọn. Ví dụ, một đơn hàng phải có mã định danh và thời điểm đặt, nhưng có thể chưa có mã vận đơn nếu chưa được giao cho đơn vị vận chuyển.
+The model must distinguish required attributes from optional attributes. For example, an order must have an identifier and placement timestamp, yet may lack a tracking number before handover to the carrier.
 
 ```text
 Order
@@ -114,37 +114,37 @@ Order
   trackingNumber: String optional
 ```
 
-Không nên đồng nhất các trạng thái sau:
+Do not conflate the following cases:
 
-- Không có giá trị vì thuộc tính không áp dụng.
-- Chưa có giá trị vì thông tin chưa được cung cấp.
-- Không biết giá trị vì không thể xác định.
-- Có giá trị rỗng theo đúng ý nghĩa nghiệp vụ.
+- No value because the attribute does not apply.
+- No value yet because information has not been provided.
+- Unknown value because it cannot be determined.
+- An empty value that carries explicit business meaning.
 
-Ví dụ, `middleName` có thể không áp dụng với một số hồ sơ, trong khi `deliveryDate` có thể chưa biết vì đơn chưa được giao. Nếu hệ thống cần phân biệt các trường hợp này, mô hình phải thể hiện chúng bằng kiểu hoặc trạng thái riêng thay vì dùng chung một giá trị `null` không rõ nghĩa.
+For example, `middleName` may not apply to some profiles, whereas `deliveryDate` may be unknown because the order has not shipped yet. If the system needs to distinguish these cases, the model should express them using explicit types or states rather than sharing an ambiguous `null`.
 
-### 2.5. Số lượng và tính duy nhất
+### 2.5. Cardinality and Uniqueness
 
-Một thuộc tính có thể chứa một giá trị hoặc nhiều giá trị. Mô hình cần làm rõ số lượng tối thiểu và tối đa:
+An attribute can hold a single value or multiple values. The model must clarify minimum and maximum counts:
 
-- `email: EmailAddress` — một địa chỉ email.
-- `aliases: List<String>` — danh sách bí danh, có thứ tự.
-- `tags: Set<Tag>` — tập nhãn không lặp.
-- `lines: List<OrderLine>` — danh sách dòng hàng; thường cần ít nhất một dòng.
+- `email: EmailAddress` — one email address.
+- `aliases: List<String>` — ordered list of aliases.
+- `tags: Set<Tag>` — deduplicated set of tags.
+- `lines: List<OrderLine>` — list of order lines; typically requires at least one line.
 
-`List` và `Set` không tương đương. Danh sách giữ thứ tự và có thể chứa phần tử trùng lặp; tập hợp thường không cho phép trùng lặp và không nhất thiết có thứ tự. Chọn cấu trúc theo ý nghĩa nghiệp vụ.
+`List` and `Set` are not equivalent. A list preserves order and can contain duplicate elements; a set typically disallows duplicates and does not necessarily preserve order. Choose the structure according to business semantics.
 
-### 2.6. Ràng buộc và bất biến
+### 2.6. Constraints and Invariants
 
-Ràng buộc (constraint) quy định điều kiện mà giá trị phải thỏa mãn. Ví dụ:
+Constraints define conditions a value must satisfy. Examples:
 
-- `quantity` phải là số nguyên dương.
-- `discountRate` nằm trong khoảng từ 0 đến 1.
-- `email` phải theo định dạng được chấp nhận.
-- `currency` phải thuộc danh mục tiền tệ mà hệ thống hỗ trợ.
-- `totalAmount` không được âm nếu miền không cho phép hoàn tiền biểu diễn bằng tổng âm.
+- `quantity` must be a positive integer.
+- `discountRate` lies between 0 and 1.
+- `email` must follow an accepted format.
+- `currency` must belong to the catalog of currencies supported by the system.
+- `totalAmount` cannot be negative if the domain does not represent refunds with negative totals.
 
-Có thể biểu diễn một số ràng buộc bằng cú pháp giả định:
+Some constraints can be expressed using hypothetical syntax:
 
 ```text
 attribute quantity: Integer
@@ -156,72 +156,72 @@ attribute discountRate: Decimal
   max 1
 ```
 
-Ràng buộc cũng có thể áp dụng giữa nhiều thuộc tính. Ví dụ, `endDate` phải sau hoặc bằng `startDate`; tổng tiền đơn hàng phải phù hợp với các dòng hàng, thuế và chiết khấu. Các điều kiện này thường là bất biến của khái niệm hoặc quy tắc miền, không chỉ là kiểm tra riêng lẻ trên một trường.
+Constraints can also span multiple attributes. For example, `endDate` must be on or after `startDate`; the order total must align with order lines, taxes, and discounts. Such conditions are usually concept invariants or domain rules rather than isolated single-field checks.
 
-### 2.7. Giá trị mặc định, giá trị dẫn xuất và khả năng thay đổi
+### 2.7. Default Values, Derived Values, and Mutability
 
-Giá trị mặc định được dùng khi người tạo không cung cấp giá trị, nhưng cần phân biệt mặc định kỹ thuật với quy tắc nghiệp vụ. `status = DRAFT` có thể là mặc định hợp lệ khi tạo đơn; tự đặt `discountRate = 0` có thể che giấu trường hợp dữ liệu chiết khấu chưa được tính.
+Default values are used when the creator omits a value, but technical defaults must be distinguished from business rules. `status = DRAFT` can be a valid default when creating an order; automatically setting `discountRate = 0` might mask cases where discount data was never calculated.
 
-Thuộc tính dẫn xuất (derived attribute) được tính từ dữ liệu khác. Ví dụ `totalAmount` có thể bằng tổng thành tiền các dòng hàng cộng thuế và phí rồi trừ chiết khấu. Mô hình cần nêu công thức, thời điểm tính và cách xử lý làm tròn. Nếu giá trị được lưu lại để tăng hiệu năng, phải xác định cách đồng bộ khi dữ liệu nguồn thay đổi.
+Derived attributes are computed from other data. For example, `totalAmount` can equal the sum of order line subtotals plus taxes and fees minus discounts. The model should state the formula, computation timing, and rounding behavior. If the value is persisted for performance, define how it stays synchronized when source data changes.
 
-Ngoài ra, hãy xác định thuộc tính có được sửa sau khi tạo hay không. Mã đơn hàng có thể bất biến; địa chỉ giao hàng có thể được sửa trước khi gửi; trạng thái đơn hàng chỉ được thay đổi qua các chuyển trạng thái hợp lệ.
+Additionally, specify whether an attribute may be modified after creation. An order ID may be immutable; a shipping address may be editable before dispatch; order status may change only through valid state transitions.
 
-## 3. Siêu dữ liệu là gì?
+## 3. What Is Metadata?
 
-**Siêu dữ liệu (metadata)** là dữ liệu cung cấp thông tin về dữ liệu, cấu trúc, định nghĩa hoặc tài nguyên được mô tả. Trong mô hình miền và DSL, siêu dữ liệu có thể giúp con người hiểu một định nghĩa, giúp công cụ tạo tài liệu, xác thực, phân quyền, quản lý phiên bản hoặc theo dõi nguồn gốc.
+**Metadata** is data that provides information about data, structures, definitions, or described resources. In domain models and DSLs, metadata helps humans understand a definition and helps tools generate documentation, validate, enforce access control, manage versions, or track lineage.
 
-Ví dụ, một thuộc tính `email` có thể có siêu dữ liệu cho biết:
+For example, an `email` attribute might have metadata indicating:
 
-- Mô tả: địa chỉ email liên hệ của khách hàng.
-- Chủ sở hữu nghiệp vụ: bộ phận chăm sóc khách hàng.
-- Mức phân loại: dữ liệu cá nhân.
-- Nguồn: hệ thống quản lý khách hàng.
-- Phiên bản định nghĩa: bắt đầu áp dụng từ một phiên bản mô hình cụ thể.
+- Description: customer's contact email address.
+- Business owner: customer support department.
+- Classification level: personal data.
+- Source: customer relationship management system.
+- Definition version: effective starting from a specific model version.
 
-Những thông tin này giúp quản lý thuộc tính nhưng không nhất thiết là giá trị email của từng khách hàng.
+This information helps govern the attribute without necessarily being part of each customer's email value.
 
-### 3.1. Các nhóm siêu dữ liệu thường gặp
+### 3.1. Common Categories of Metadata
 
-| Nhóm siêu dữ liệu | Mô tả | Ví dụ |
+| Metadata Category | Description | Examples |
 |---|---|---|
-| Mô tả (descriptive) | Giải thích ý nghĩa và cách sử dụng | Mô tả, nhãn hiển thị, ví dụ |
-| Cấu trúc (structural) | Mô tả hình dạng và quan hệ của dữ liệu | Kiểu, trường con, số lượng, quan hệ |
-| Nguồn gốc (provenance) | Cho biết dữ liệu đến từ đâu và được biến đổi thế nào | Hệ thống nguồn, tác giả, lịch sử chuyển đổi |
-| Vận hành và kiểm toán | Ghi nhận hoạt động trong vòng đời dữ liệu | Thời điểm tạo, lần cập nhật, tác nhân thay đổi |
-| Quản trị và bảo mật | Hướng dẫn kiểm soát và sử dụng dữ liệu | Mức nhạy cảm, chính sách lưu giữ, quyền truy cập |
-| Phiên bản và vòng đời | Theo dõi sự thay đổi của mô hình hoặc định nghĩa | Phiên bản, ngày hiệu lực, trạng thái ngừng dùng |
-| Ngữ nghĩa | Làm rõ cách diễn giải và quan hệ với thuật ngữ chuẩn | Mã thuật ngữ, đơn vị, từ đồng nghĩa |
+| Descriptive | Explains meaning and usage | Description, display label, examples |
+| Structural | Describes shape and data relationships | Type, subfields, cardinality, relationships |
+| Provenance | Shows where data came from and how it was transformed | Source system, author, transformation history |
+| Operational and audit | Records activity in the data lifecycle | Created timestamp, last updated, modifying actor |
+| Governance and security | Guides control and usage of data | Sensitivity level, retention policy, access permissions |
+| Versioning and lifecycle | Tracks changes to models or definitions | Version, effective date, deprecation status |
+| Semantic | Clarifies interpretation and alignment with standard terms | Glossary code, unit, synonyms |
 
-Các nhóm này có thể chồng lấn. Ví dụ, thông tin chủ sở hữu vừa phục vụ mô tả vừa hỗ trợ quản trị. Điều quan trọng là xác định ai sử dụng siêu dữ liệu và quy tắc nào áp dụng cho nó.
+These categories can overlap. For instance, ownership information serves both descriptive and governance purposes. What matters is identifying who uses the metadata and what rules apply to it.
 
-### 3.2. Siêu dữ liệu của mô hình và siêu dữ liệu của bản ghi
+### 3.2. Model-Level Metadata vs. Record-Level Metadata
 
-Cần phân biệt siêu dữ liệu mô tả **định nghĩa** với siêu dữ liệu mô tả **một bản ghi cụ thể**.
+Distinguish metadata describing a **definition** from metadata describing a **specific record**.
 
-- Siêu dữ liệu của mô hình: mô tả thuộc tính `Customer.email`, ví dụ nhãn, hướng dẫn nhập, phân loại nhạy cảm hoặc phiên bản định nghĩa.
-- Siêu dữ liệu của bản ghi: mô tả một giá trị email cụ thể, ví dụ hệ thống nguồn, thời điểm nhập hoặc trạng thái xác minh của địa chỉ đó.
+- Model-level metadata: describes the `Customer.email` attribute itself—such as label, input hint, sensitivity classification, or definition version.
+- Record-level metadata: describes a specific email value—such as source system, entry timestamp, or verification status of that address.
 
-Ví dụ, `@sensitive(personal)` gắn vào định nghĩa thuộc tính `email` có thể nói rằng mọi giá trị email thuộc loại dữ liệu cá nhân. Trong khi đó, `verifiedAt` của một khách hàng là sự kiện nghiệp vụ về thời điểm địa chỉ của khách hàng đó được xác minh. Hai thông tin này ở hai cấp độ khác nhau.
+For example, `@sensitive(personal)` attached to the `email` attribute definition states that all email values are personal data. By contrast, a customer's `verifiedAt` is a business fact about when that specific customer's address was verified. These two pieces of information sit at two different levels.
 
-### 3.3. Metadata không phải lúc nào cũng là một trường dữ liệu
+### 3.3. Metadata Is Not Always a Data Field
 
-Một số siêu dữ liệu được lưu trong bảng mô tả lược đồ, tệp định nghĩa hoặc phần chú giải của DSL, không nằm trong từng bản ghi nghiệp vụ. Chẳng hạn, mô tả “Địa chỉ email liên hệ của khách hàng” thường là metadata của định nghĩa thuộc tính, không cần lặp lại trong mỗi bản ghi khách hàng.
+Some metadata is stored in schema catalogs, definition files, or DSL annotations rather than inside each business record. For example, the description "Customer's contact email address" is normally metadata on the attribute definition and does not need to be repeated on every customer record.
 
-Ngược lại, một trường như `createdAt` có thể là thuộc tính nghiệp vụ nếu thời điểm tạo là sự thật có ý nghĩa đối với miền, chẳng hạn thời điểm đơn hàng được đặt để xác định thời hạn giao hàng. Nếu thời điểm đó chỉ được hệ thống ghi lại nhằm vận hành hoặc kiểm toán, nó có thể được xem là metadata quản trị. Cách phân loại phụ thuộc vào ngữ nghĩa và mục đích sử dụng, không chỉ dựa vào tên trường.
+Conversely, a field like `createdAt` can be a business attribute if creation time is a meaningful domain fact—such as when an order was placed to determine delivery SLA. If that timestamp is recorded solely for operations or auditing, it may be treated as governance metadata. Classification depends on semantics and intended use, not just field names.
 
-## 4. Phân biệt thuộc tính và siêu dữ liệu
+## 4. Distinguishing Attributes and Metadata
 
-Ranh giới giữa hai khái niệm cần được quyết định theo câu hỏi: thông tin này có mô tả sự thật hoặc đặc điểm của đối tượng trong miền hay chủ yếu mô tả cách dữ liệu/định nghĩa được quản lý và diễn giải?
+The boundary between the two concepts should be decided by asking: does this information describe a fact or characteristic of an object in the domain, or does it primarily describe how data or definitions are governed and interpreted?
 
-| Tiêu chí | Thuộc tính miền | Siêu dữ liệu |
+| Criterion | Domain Attribute | Metadata |
 |---|---|---|
-| Đối tượng được mô tả | Đối tượng, sự kiện hoặc khái niệm nghiệp vụ | Dữ liệu, định nghĩa, lược đồ hoặc tài nguyên |
-| Vai trò | Tham gia vào trạng thái, hành vi hoặc quyết định của miền | Giải thích, phân loại, quản lý, kiểm soát hoặc theo dõi |
-| Ví dụ trên `Customer.email` | Giá trị địa chỉ email | Mô tả trường, mức nhạy cảm, chủ sở hữu dữ liệu |
-| Nơi lưu | Thường nằm trong bản ghi hoặc mô hình miền | Có thể nằm trong lược đồ, annotation, catalog hoặc bản ghi kiểm toán |
-| Người sử dụng | Quy tắc nghiệp vụ và ứng dụng miền | Con người, công cụ thiết kế, quản trị, bảo mật và tích hợp |
+| What is described | Business object, event, or concept | Data, definition, schema, or resource |
+| Role | Participates in domain state, behavior, or decisions | Explains, classifies, governs, controls, or tracks |
+| Example on `Customer.email` | The email address value | Field description, sensitivity level, data owner |
+| Where stored | Usually inside the record or domain model | Can live in schemas, annotations, catalogs, or audit logs |
+| Consumers | Business rules and domain applications | Humans, design tools, governance, security, and integration |
 
-Ví dụ về đơn hàng:
+Order example:
 
 ```text
 Order
@@ -231,14 +231,14 @@ Order
   totalAmount: Money
 ```
 
-Các thuộc tính trên mô tả đơn hàng. Một số metadata có thể gắn với định nghĩa:
+The attributes above describe the order. Metadata can be attached to the definitions:
 
 ```text
-@description("Đơn hàng do khách hàng tạo trong cửa hàng")
+@description("Order created by a customer in the store")
 @owner("Sales Operations")
 @since("2.1")
 entity Order {
-  @description("Mã định danh duy nhất của đơn hàng")
+  @description("Unique identifier of the order")
   orderId: OrderId
 
   @sensitivity("internal")
@@ -246,39 +246,39 @@ entity Order {
 }
 ```
 
-Đây là ví dụ cú pháp giả định. `@description`, `@owner`, `@since` và `@sensitivity` là metadata của định nghĩa; chúng không tự động trở thành các trường `description`, `owner`, `since` hay `sensitivity` trên từng đơn hàng. Muốn metadata tạo ra hành vi thực thi, DSL phải định nghĩa rõ ý nghĩa và bộ xử lý tương ứng.
+This is hypothetical syntax. `@description`, `@owner`, `@since`, and `@sensitivity` are definition metadata; they do not automatically become `description`, `owner`, `since`, or `sensitivity` fields on individual order instances. For metadata to drive runtime behavior, the DSL must explicitly define its semantics and corresponding processor.
 
-## 5. Siêu dữ liệu giúp ích gì trong thiết kế DSL?
+## 5. How Metadata Helps in DSL Design
 
-### 5.1. Làm rõ ý nghĩa cho người đọc
+### 5.1. Clarifying Meaning for Readers
 
-Một định nghĩa thuộc tính với tên và kiểu có thể chưa đủ để người dùng hiểu. Mô tả, nhãn, ví dụ và hướng dẫn giúp người viết DSL chọn đúng khái niệm.
+An attribute definition with only a name and type may not suffice for users to understand. Descriptions, labels, examples, and guidance help DSL authors pick the right concept.
 
-Ví dụ, `amount: Decimal` không cho biết đây là giá trước thuế, tổng thanh toán hay số tiền hoàn lại. Metadata mô tả và đơn vị có thể làm rõ, nhưng nếu sự khác biệt ảnh hưởng đến logic nghiệp vụ thì nên dùng tên hoặc kiểu miền riêng, không chỉ dựa vào chú thích.
+For example, `amount: Decimal` does not specify whether it is pre-tax price, total payable, or refund amount. Descriptive metadata and units can clarify this, though if the distinction affects business logic, use distinct names or domain types rather than relying solely on comments.
 
-### 5.2. Sinh tài liệu và công cụ hỗ trợ
+### 5.2. Generating Documentation and Tooling Support
 
-Các công cụ có thể đọc metadata để tạo tài liệu tham khảo, danh mục thuật ngữ, biểu mẫu nhập liệu, gợi ý trong trình soạn thảo hoặc thông báo lỗi thân thiện. Nhờ đó, cùng một định nghĩa có thể phục vụ cả người viết DSL và công cụ phát triển.
+Tools can read metadata to generate reference docs, glossaries, input forms, editor autocompletion hints, or friendly error messages. Thus, a single definition can serve both DSL authors and development tools.
 
-Ví dụ, metadata `@displayName("Ngày đặt hàng")` và `@description("Thời điểm khách xác nhận đặt hàng")` có thể giúp giao diện quản trị hiển thị nhãn và hướng dẫn nhất quán.
+For example, `@displayName("Order Date")` and `@description("Timestamp when the customer confirmed the order")` help admin UIs render consistent labels and help text.
 
-### 5.3. Quản trị và bảo vệ dữ liệu
+### 5.3. Governance and Data Protection
 
-Metadata về phân loại dữ liệu có thể giúp hệ thống xác định trường nào chứa thông tin cá nhân, trường nào không được ghi vào log hoặc trường nào chỉ một số vai trò được xem. Tuy nhiên, annotation chỉ là khai báo. Bộ thực thi và hạ tầng phải thực sự áp dụng chính sách tương ứng; gắn nhãn `@sensitive` không tự nó bảo vệ dữ liệu.
+Data-classification metadata can help systems identify which fields hold personal information, which fields must be excluded from logs, or which fields only certain roles may view. However, annotations are only declarations. Runtime engines and infrastructure must actually enforce the corresponding policies; attaching `@sensitive` does not protect data by itself.
 
-### 5.4. Theo dõi nguồn gốc và phiên bản
+### 5.4. Tracking Provenance and Versioning
 
-Khi dữ liệu được nhập từ nhiều hệ thống, metadata về nguồn gốc giúp tìm hiểu dữ liệu đến từ đâu và qua bước biến đổi nào. Metadata phiên bản giúp xác định định nghĩa nào được dùng khi tạo một bản ghi hoặc thực thi một quy tắc.
+When data is ingested from multiple systems, provenance metadata helps trace where data originated and which transformations it underwent. Version metadata helps identify which definition applied when a record was created or a rule was executed.
 
-Điều này quan trọng khi DSL thay đổi theo thời gian. Nếu một thuộc tính được đổi kiểu hoặc ý nghĩa, hệ thống cần biết dữ liệu cũ được tạo theo định nghĩa nào để diễn giải và chuyển đổi đúng.
+This matters as a DSL evolves over time. If an attribute's type or meaning changes, the system needs to know which definition governed older data in order to interpret and migrate it accurately.
 
-## 6. Biểu diễn thuộc tính và metadata trong DSL
+## 6. Expressing Attributes and Metadata in a DSL
 
-Một DSL có thể định nghĩa thuộc tính bằng cấu trúc khai báo và metadata bằng annotation, khối mô tả hoặc tệp catalog riêng. Cách chọn phụ thuộc vào người sử dụng, công cụ cần tích hợp và mức độ phức tạp của mô hình.
+A DSL can define attributes via declarative constructs and metadata via annotations, description blocks, or separate catalog files. The choice depends on users, tooling integrations, and model complexity.
 
-### 6.1. Khai báo thuộc tính
+### 6.1. Declaring Attributes
 
-Ví dụ cú pháp giả định:
+Hypothetical syntax example:
 
 ```text
 entity Product {
@@ -289,76 +289,76 @@ entity Product {
 }
 ```
 
-Định nghĩa này nêu tên khái niệm, tên thuộc tính, kiểu và tính bắt buộc. Một DSL đầy đủ còn cần quy định cú pháp, quy tắc phân tích, cách xử lý tên trùng và ngữ nghĩa của `required` hoặc `optional`.
+This definition states the concept name, attribute names, types, and optionality. A complete DSL must also define syntax, parsing rules, duplicate-name handling, and the semantics of `required` and `optional`.
 
-### 6.2. Gắn metadata bằng annotation
+### 6.2. Attaching Metadata with Annotations
 
 ```text
 entity Product {
-  @displayName("Mã sản phẩm")
-  @description("Mã định danh duy nhất trong catalog")
+  @displayName("Product Code")
+  @description("Unique identifier in the catalog")
   @immutable
   productId: ProductId required
 
-  @displayName("Giá bán")
+  @displayName("Selling Price")
   @unit("VND")
   @sensitivity("internal")
   unitPrice: Money required
 }
 ```
 
-Annotation gắn thông tin vào định nghĩa ngay tại nơi khai báo, thuận tiện khi metadata ngắn và gắn trực tiếp với một phần tử. Cần quy định annotation nào được phép, kiểu giá trị của nó, phạm vi gắn và cách xử lý khi lặp lại.
+Annotations attach information directly at the point of declaration, convenient when metadata is concise and bound directly to an element. Specify which annotations are allowed, their value types, valid attachment targets, and handling of repeated annotations.
 
-### 6.3. Tách metadata ra catalog
+### 6.3. Separating Metadata into a Catalog
 
-Khi metadata nhiều hoặc do nhóm quản trị riêng sở hữu, có thể lưu nó trong catalog tách biệt:
+When metadata is extensive or owned by a separate governance team, it can be stored in a separate catalog:
 
 ```yaml
 entity: Product
 attributes:
   unitPrice:
-    displayName: Giá bán
-    description: Giá niêm yết cho một đơn vị sản phẩm
+    displayName: Selling Price
+    description: Listed price for one unit of the product
     sensitivity: internal
     owner: Product Operations
 ```
 
-Đây là YAML minh họa. Khi tách metadata, hệ thống phải có cách liên kết chính xác giữa catalog và định nghĩa gốc, ví dụ bằng tên đầy đủ, định danh ổn định hoặc phiên bản schema. Nếu tên thuộc tính thay đổi mà liên kết không được cập nhật, metadata có thể gắn nhầm hoặc bị mất.
+This is illustrative YAML. When separating metadata, the system needs a reliable link between the catalog and the source definition—such as fully qualified names, stable IDs, or schema versions. If an attribute is renamed without updating the link, metadata can become misattached or lost.
 
-### 6.4. Quy tắc thiết kế annotation
+### 6.4. Guidelines for Designing Annotations
 
-- Dùng tên có ý nghĩa ổn định và thống nhất, chẳng hạn `@description`, `@owner`, `@deprecated`.
-- Định nghĩa kiểu dữ liệu và giá trị hợp lệ cho từng annotation.
-- Quy định phần tử nào được gắn annotation: mô hình, entity, thuộc tính, kiểu, quy tắc hay toàn bộ module.
-- Nêu rõ annotation có được kế thừa hay không; nếu có thì quy tắc ghi đè là gì.
-- Phân biệt annotation chỉ phục vụ tài liệu với annotation làm thay đổi hành vi thực thi.
-- Báo lỗi khi metadata bắt buộc bị thiếu, sai kiểu hoặc tham chiếu đến giá trị không tồn tại.
+- Use stable, consistent, meaningful names such as `@description`, `@owner`, and `@deprecated`.
+- Define data types and valid values for each annotation.
+- Specify which elements can carry each annotation: model, entity, attribute, type, rule, or whole module.
+- Clarify whether annotations are inherited; if so, define override rules.
+- Distinguish documentation-only annotations from annotations that alter execution behavior.
+- Report errors when required metadata is missing, mistyped, or references nonexistent values.
 
-Không nên để metadata có tên giống thuộc tính nghiệp vụ nhưng ý nghĩa mơ hồ. Ví dụ, `@status("active")` có thể nói về trạng thái của định nghĩa schema, trong khi `status: CustomerStatus` là trạng thái của khách hàng. Nên làm rõ phạm vi và dùng tên đủ cụ thể.
+Avoid metadata whose name matches a business attribute yet has ambiguous meaning. For example, `@status("active")` might describe the schema definition's lifecycle status, whereas `status: CustomerStatus` is the customer's status. Clarify scope and use sufficiently specific names.
 
-## 7. Kiểu, đơn vị và ngữ nghĩa của thuộc tính
+## 7. Types, Units, and Semantics of Attributes
 
-Một lỗi phổ biến trong mô hình là coi hai giá trị cùng kiểu lưu trữ là cùng ý nghĩa. `Decimal` có thể biểu diễn giá tiền, tỷ lệ phần trăm, trọng lượng hoặc điểm số. Nếu không mô hình hóa đơn vị và ngữ nghĩa, phép tính có thể hợp lệ về mặt cú pháp nhưng sai trong nghiệp vụ.
+A common modeling error is treating two values with the same storage type as having the same meaning. `Decimal` can represent currency amounts, percentages, weights, or scores. Without modeling units and semantics, calculations may be syntactically valid yet wrong in business terms.
 
-### 7.1. Đơn vị đo
+### 7.1. Units of Measurement
 
-Với thuộc tính số, cần xác định đơn vị: VND, USD, kilogram, gram, mét, giây hay phần trăm. Ví dụ, cộng `500 gram` với `2 kilogram` cần chuyển đổi đơn vị trước. Một giá trị `10` không đủ ý nghĩa nếu không biết nó là 10 đồng, 10 phần trăm hay 10 kilogram.
+For numeric attributes, specify the unit: VND, USD, kilograms, grams, meters, seconds, or percentage. For example, adding `500 grams` to `2 kilograms` requires unit conversion first. A bare value `10` lacks sufficient meaning without knowing whether it means 10 VND, 10 percent, or 10 kilograms.
 
-Với tiền tệ, nên coi số tiền và mã tiền tệ là một cặp có kiểu. Không cộng trực tiếp hai khoản tiền khác loại tiền nếu chưa có quy tắc quy đổi và thời điểm áp dụng tỷ giá.
+For money, treat amount and currency code as a typed pair. Never add two monetary amounts of different currencies directly without conversion rules and an applicable exchange-rate timestamp.
 
-### 7.2. Thời gian và múi giờ
+### 7.2. Time and Time Zones
 
-Các trường ngày giờ cần phân biệt:
+Date and time fields should distinguish:
 
-- `Date`: ngày lịch, không nhất thiết có giờ hoặc múi giờ.
-- `Instant`: một thời điểm xác định trên dòng thời gian, thường lưu theo chuẩn thống nhất.
-- `LocalDateTime`: ngày giờ theo đồng hồ địa phương, chưa tự xác định được một thời điểm toàn cầu nếu thiếu múi giờ hoặc độ lệch.
+- `Date`: calendar date, not necessarily carrying time or time zone.
+- `Instant`: a specific point on the timeline, typically stored in a uniform standard.
+- `LocalDateTime`: wall-clock date and time, which does not identify a global instant without a time zone or offset.
 
-Ví dụ, ngày sinh thường là `Date`; thời điểm một giao dịch được ghi nhận thường cần `Instant`; giờ mở cửa của cửa hàng có thể là giờ địa phương gắn với múi giờ của địa điểm. Chọn sai kiểu có thể tạo lỗi khi so sánh, sắp xếp hoặc tính thời hạn.
+For example, a date of birth is usually a `Date`; the timestamp when a transaction is recorded usually requires an `Instant`; a store's opening hours can be local time tied to the location's time zone. Choosing the wrong type can cause bugs in comparisons, sorting, or deadline calculations.
 
-### 7.3. Giá trị liệt kê và trạng thái
+### 7.3. Enumerations and States
 
-Với một thuộc tính trạng thái, nên dùng kiểu liệt kê có tập giá trị được xác định:
+For a status attribute, use an enumerated type with a well-defined set of values:
 
 ```text
 enum OrderStatus {
@@ -370,29 +370,29 @@ enum OrderStatus {
 }
 ```
 
-Ngoài tập giá trị, miền có thể quy định chuyển trạng thái nào được phép. Ví dụ, đơn hàng đã hủy không thể chuyển sang `SHIPPED` nếu không có quy trình khôi phục rõ ràng. Danh sách enum mô tả giá trị hợp lệ; máy trạng thái hoặc quy tắc miền mô tả chuyển đổi hợp lệ.
+Beyond the value set, the domain may specify which state transitions are allowed. For example, a cancelled order cannot transition to `SHIPPED` without an explicit restoration workflow. The enum lists valid values; a state machine or domain rules specify valid transitions.
 
-## 8. Quản lý thay đổi thuộc tính và metadata
+## 8. Managing Attribute and Metadata Changes
 
-Mô hình miền phát triển theo thời gian. Thuộc tính có thể được thêm, đổi tên, đổi kiểu, tách hoặc ngừng sử dụng. Metadata cũng thay đổi khi chủ sở hữu, chính sách hoặc định nghĩa thuật ngữ thay đổi.
+Domain models evolve over time. Attributes may be added, renamed, retyped, split, or deprecated. Metadata also changes when owners, policies, or glossary definitions evolve.
 
-### 8.1. Thay đổi tương thích và không tương thích
+### 8.1. Compatible and Incompatible Changes
 
-| Thay đổi | Tác động có thể có |
+| Change | Potential Impact |
 |---|---|
-| Thêm thuộc tính tùy chọn | Thường ít ảnh hưởng hơn nếu hệ thống cũ bỏ qua trường chưa biết |
-| Thêm thuộc tính bắt buộc | Có thể khiến dữ liệu và biểu thức cũ không hợp lệ |
-| Đổi tên thuộc tính | Có thể làm hỏng truy vấn, quy tắc và tích hợp đang tham chiếu tên cũ |
-| Đổi kiểu | Có thể cần chuyển đổi dữ liệu và kiểm tra lại phép toán |
-| Thu hẹp miền giá trị | Một số giá trị cũ có thể không còn hợp lệ |
-| Thay đổi ý nghĩa nhưng giữ nguyên tên và kiểu | Nguy hiểm vì hệ thống vẫn chạy nhưng diễn giải dữ liệu khác đi |
-| Thay đổi mô tả hoặc nhãn | Thường ít ảnh hưởng logic, nhưng có thể ảnh hưởng tài liệu và giao diện |
+| Adding an optional attribute | Usually lower impact if legacy systems ignore unknown fields |
+| Adding a required attribute | Can invalidate existing data and older expressions |
+| Renaming an attribute | Can break queries, rules, and integrations referencing the old name |
+| Changing type | May require data migration and re-validating operations |
+| Narrowing value domain | Some historical values may become invalid |
+| Changing meaning while keeping name and type | Dangerous because systems still run yet misinterpret data |
+| Changing description or label | Usually low logic impact, though it may affect docs and UI |
 
-Đổi ý nghĩa là trường hợp đặc biệt cần chú ý. Nếu `totalAmount` trước đây bao gồm thuế nhưng sau đó chỉ còn là tổng trước thuế, giữ nguyên tên và kiểu có thể khiến các quy tắc cũ cho kết quả sai mà không phát hiện lỗi kiểu.
+Changing meaning requires special caution. If `totalAmount` previously included tax and later represents pre-tax subtotal, keeping the same name and type can make legacy rules produce wrong results without triggering any type error.
 
-### 8.2. Phiên bản và thời gian hiệu lực
+### 8.2. Versioning and Effective Dates
 
-Có thể gắn phiên bản cho mô hình hoặc định nghĩa thuộc tính. Nếu quy tắc thay đổi theo thời gian, cần xác định bản ghi dùng định nghĩa nào và định nghĩa có hiệu lực từ khi nào.
+Models or attribute definitions can be versioned. If rules change over time, track which definition each record used and when a definition takes effect.
 
 ```text
 @version("3")
@@ -402,40 +402,40 @@ entity Order {
 }
 ```
 
-Đoạn mã trên chỉ minh họa ý tưởng. Trong hệ thống thực tế, phiên bản schema và thời gian hiệu lực cần có định dạng, quy tắc so sánh và chính sách tương thích được xác định. Không nên dùng một chuỗi version tùy ý nếu công cụ cần hiểu thứ tự phiên bản.
+This snippet illustrates the idea. In real systems, schema versions and effective dates need defined formats, comparison rules, and compatibility policies. Avoid arbitrary version strings if tooling needs to understand version ordering.
 
-### 8.3. Ngừng sử dụng thuộc tính
+### 8.3. Deprecating Attributes
 
-Khi thuộc tính không còn được khuyến nghị, metadata như `@deprecated` có thể thông báo lý do và hướng thay thế:
+When an attribute is no longer recommended, metadata such as `@deprecated` can communicate the reason and replacement path:
 
 ```text
 @deprecated("Use billingAddress instead")
 legacyAddress: String optional
 ```
 
-Ngừng sử dụng không đồng nghĩa xóa ngay. Cần có giai đoạn chuyển đổi, cảnh báo khi tham chiếu, kế hoạch di chuyển dữ liệu và thời điểm loại bỏ. Nếu metadata này được công cụ hiểu, trình biên dịch hoặc trình kiểm tra có thể cảnh báo người viết DSL.
+Deprecation does not mean immediate deletion. Provide a transition period, warnings on reference, a data migration plan, and a removal timeline. If tools understand this metadata, compilers or linters can warn DSL authors.
 
-## 9. Ví dụ tổng hợp: mô hình khách hàng và đơn hàng
+## 9. Comprehensive Example: Customer and Order Model
 
-Ví dụ sau kết hợp thuộc tính miền, kiểu dữ liệu và metadata. Cú pháp chỉ nhằm minh họa cách tổ chức thông tin:
+The following example combines domain attributes, data types, and metadata. Syntax only illustrates how information is organized:
 
 ```text
-@description("Người mua hàng trong hệ thống")
+@description("Buyer in the system")
 @owner("Customer Domain Team")
 entity Customer {
-  @description("Mã định danh khách hàng")
+  @description("Customer identifier")
   @immutable
   customerId: CustomerId required
 
-  @description("Tên đầy đủ dùng để hiển thị")
+  @description("Full name for display")
   fullName: String required
 
-  @description("Địa chỉ email liên hệ")
+  @description("Contact email address")
   @sensitivity("personal")
   email: EmailAddress optional
 }
 
-@description("Đơn hàng do khách hàng đặt")
+@description("Order placed by a customer")
 entity Order {
   orderId: OrderId required
   customer: Customer required
@@ -446,47 +446,47 @@ entity Order {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `customerId`, `fullName`, `email`, `orderId`, `placedAt`, `status`, `lines` và `totalAmount` là thuộc tính của các khái niệm miền.
-- `CustomerId`, `EmailAddress`, `OrderStatus`, `Money` là kiểu miền giúp biểu đạt ý nghĩa và giới hạn giá trị.
-- `@description`, `@owner`, `@immutable` và `@sensitivity` là metadata gắn với định nghĩa.
-- `derived` cho biết `totalAmount` được tính từ dữ liệu khác; công thức chính xác vẫn phải được định nghĩa trong mô hình hoặc quy tắc miền.
+- `customerId`, `fullName`, `email`, `orderId`, `placedAt`, `status`, `lines`, and `totalAmount` are attributes of the domain concepts.
+- `CustomerId`, `EmailAddress`, `OrderStatus`, and `Money` are domain types expressing meaning and restricting values.
+- `@description`, `@owner`, `@immutable`, and `@sensitivity` are metadata attached to definitions.
+- `derived` indicates `totalAmount` is calculated from other data; the exact formula must still be defined in the model or domain rules.
 
-Để DSL thực sự hữu ích, bộ xử lý phải kiểm tra kiểu, tính bắt buộc, số lượng phần tử và annotation. Nó cũng cần hiểu quan hệ giữa `Order` và `Customer`, cũng như quy tắc tính `totalAmount`. Nếu annotation chỉ là chú thích, công cụ có thể hiển thị hoặc tạo tài liệu; nếu annotation điều khiển quyền hoặc hành vi, ngữ nghĩa và cơ chế thực thi phải được quy định rõ.
+For the DSL to be genuinely useful, its processor must validate types, optionality, element counts, and annotations. It must also understand the relationship between `Order` and `Customer`, as well as the calculation rule for `totalAmount`. If annotations are purely comments, tools can display them or build docs; if annotations drive permissions or behavior, their semantics and enforcement mechanisms must be explicitly specified.
 
-## 10. Những lỗi thường gặp khi mô hình hóa
+## 10. Common Modeling Mistakes
 
-| Lỗi | Vì sao gây vấn đề | Cách xử lý |
+| Mistake | Why It Causes Problems | How to Address |
 |---|---|---|
-| Dùng tên chung chung như `value` hoặc `data` | Người đọc không biết giá trị đại diện cho điều gì | Đặt tên theo khái niệm miền và ghi định nghĩa |
-| Dùng kiểu nguyên thủy cho mọi thứ | Mất ràng buộc và ý nghĩa như tiền tệ, mã định danh, địa chỉ email | Tạo kiểu miền khi có quy tắc hoặc ngữ nghĩa riêng |
-| Không xác định đơn vị | Các phép tính có thể đúng cú pháp nhưng sai thực tế | Ghi đơn vị và quy tắc chuyển đổi |
-| Dùng `null` cho nhiều trạng thái | Không phân biệt chưa biết, không áp dụng và chưa cung cấp | Mô hình hóa trạng thái rõ ràng |
-| Lưu giá trị dẫn xuất mà không có quy tắc đồng bộ | Dữ liệu có thể không nhất quán với nguồn | Định nghĩa công thức và thời điểm tính lại |
-| Coi mọi trường thời gian là giống nhau | Có thể sai khi xử lý múi giờ và ngày lịch | Chọn kiểu thời gian theo ý nghĩa |
-| Biến metadata thành trường nghiệp vụ | Bản ghi bị trộn dữ liệu quản trị với sự thật miền | Xác định đúng cấp độ và mục đích của thông tin |
-| Dùng metadata để thay thế mô hình rõ ràng | Chú thích không đủ để định nghĩa logic quan trọng | Đưa quy tắc ảnh hưởng hành vi vào mô hình hoặc DSL có ngữ nghĩa rõ |
-| Annotation không có quy tắc | Các công cụ hiểu cùng metadata theo cách khác nhau | Định nghĩa kiểu, phạm vi, kế thừa và hành vi |
-| Thay đổi ý nghĩa mà không đổi phiên bản | Dữ liệu và quy tắc cũ có thể bị diễn giải sai | Quản lý phiên bản và kế hoạch chuyển đổi |
+| Using generic names like `value` or `data` | Readers cannot tell what the value represents | Name after domain concepts and write definitions |
+| Using primitives for everything | Loses constraints and meaning for money, IDs, or emails | Create domain types when rules or semantics apply |
+| Failing to specify units | Calculations can be syntactically valid yet practically wrong | Record units and conversion rules |
+| Using `null` for multiple states | Fails to distinguish unknown, inapplicable, and not-yet-provided | Model states explicitly |
+| Storing derived values without sync rules | Data can drift out of sync with sources | Define calculation formulas and recomputation timing |
+| Treating all time fields identically | Causes bugs with time zones and calendar dates | Pick temporal types according to meaning |
+| Turning metadata into business fields | Records mix governance data with domain facts | Determine proper level and purpose of information |
+| Using metadata instead of explicit models | Comments are insufficient to define critical logic | Put behavior-affecting rules into the model or DSL with clear semantics |
+| Annotations without rules | Tools interpret the same metadata inconsistently | Define type, scope, inheritance, and behavior |
+| Changing meaning without changing version | Legacy data and rules can be misinterpreted | Manage versions and migration plans |
 
-## 11. Nguyên tắc thiết kế thực tế
+## 11. Practical Design Principles
 
-Khi xây dựng mô hình thuộc tính và metadata cho DSL, có thể áp dụng các nguyên tắc sau:
+When building an attribute and metadata model for a DSL, apply the following principles:
 
-1. **Bắt đầu từ ý nghĩa nghiệp vụ.** Xác định thuộc tính đang mô tả sự thật nào, ai sử dụng nó và quyết định nào phụ thuộc vào nó.
-2. **Chọn kiểu có ý nghĩa.** Dùng kiểu miền khi một giá trị có đơn vị, định dạng, tập giá trị hoặc quy tắc riêng.
-3. **Nêu rõ tính bắt buộc và số lượng.** Đừng để người triển khai tự đoán một trường có thể vắng mặt hoặc chứa bao nhiêu giá trị.
-4. **Mô hình hóa ràng buộc ở đúng cấp.** Ràng buộc đơn trường gắn với thuộc tính; bất biến nhiều trường gắn với khái niệm hoặc quy tắc miền.
-5. **Tách dữ liệu nghiệp vụ khỏi thông tin quản trị.** Chỉ đưa metadata thành thuộc tính bản ghi khi nó thực sự có ý nghĩa trong miền.
-6. **Định nghĩa ngữ nghĩa metadata.** Annotation phải có kiểu, phạm vi, quy tắc kế thừa và hành vi rõ ràng.
-7. **Quản lý nguồn gốc và phiên bản.** Giữ được thông tin về nơi định nghĩa hoặc dữ liệu xuất phát và phiên bản đã áp dụng.
-8. **Kiểm tra bằng ví dụ.** Dùng bản ghi hợp lệ, không hợp lệ, thiếu dữ liệu và trường hợp biên để kiểm chứng mô hình.
-9. **Tránh lặp thông tin.** Nếu cùng một mô tả được ghi ở nhiều nơi, xác định một nguồn chuẩn để tránh sai lệch.
-10. **Thiết kế cho thay đổi có kiểm soát.** Xác định cách thêm, đổi tên, thay kiểu và ngừng dùng thuộc tính mà không làm hỏng dữ liệu hoặc biểu thức cũ.
+1. **Start from business meaning.** Determine which fact the attribute describes, who uses it, and which decisions depend on it.
+2. **Choose meaningful types.** Use domain types when a value has specific units, formats, value sets, or rules.
+3. **Make optionality and cardinality explicit.** Never leave implementers guessing whether a field can be absent or how many values it holds.
+4. **Model constraints at the right level.** Attach single-field constraints to attributes; attach multi-field invariants to concepts or domain rules.
+5. **Separate business data from governance info.** Include metadata in record attributes only when it genuinely carries domain meaning.
+6. **Define metadata semantics.** Annotations must have clear types, scopes, inheritance rules, and behaviors.
+7. **Manage provenance and versions.** Preserve information about where definitions or data originated and which version applied.
+8. **Verify with examples.** Use valid, invalid, incomplete, and boundary records to test the model.
+9. **Avoid duplicating information.** When the same description appears in multiple places, establish a single canonical source to prevent drift.
+10. **Design for controlled evolution.** Define how to add, rename, retype, and deprecate attributes without breaking legacy data or expressions.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Thuộc tính mô tả đặc điểm và sự thật của các khái niệm trong miền. Một định nghĩa thuộc tính cần nêu rõ tên, ý nghĩa, kiểu, tính bắt buộc, số lượng, ràng buộc, đơn vị và cách thay đổi hoặc tính toán giá trị. Siêu dữ liệu cung cấp ngữ cảnh về dữ liệu và định nghĩa, hỗ trợ mô tả, tìm kiếm, quản trị, bảo mật, kiểm toán và quản lý phiên bản.
+Attributes describe the characteristics and facts of domain concepts. An attribute definition should specify name, meaning, type, optionality, cardinality, constraints, unit, and how values change or are computed. Metadata provides context about data and definitions, supporting documentation, discovery, governance, security, auditing, and version management.
 
-Trong DSL, hai nhóm thông tin cần được phân biệt và liên kết có chủ đích. Thuộc tính tạo nên nội dung của mô hình miền; metadata giúp con người và công cụ hiểu, quản lý và sử dụng mô hình đó. Khi ngữ nghĩa, kiểu và phạm vi của cả hai được định nghĩa rõ, DSL sẽ dễ đọc, dễ kiểm tra và có khả năng phát triển theo thay đổi của miền.
+In a DSL, both categories must be deliberately distinguished and linked. Attributes form the content of the domain model; metadata helps humans and tools understand, govern, and use that model. When semantics, types, and scopes of both are clearly defined, the DSL becomes readable, checkable, and capable of evolving alongside domain changes.

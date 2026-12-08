@@ -1,70 +1,70 @@
-# Mức lặp mã và phân biệt lặp cú pháp với lặp tri thức
+# Code Duplication: Distinguishing Syntactic Duplication From Knowledge Duplication
 
-Hai phương thức Java có thể chứa những câu lệnh gần giống nhau. Một công cụ kiểm tra chất lượng đánh dấu cả hai là **duplicated code** và báo tỷ lệ lặp tăng. Phản ứng đầu tiên thường là “tách thành một hàm dùng chung để giảm số dòng”. Nhưng nếu hai phương thức thuộc **hai quy tắc nghiệp vụ độc lập**, việc gom chúng có thể khiến mỗi lần thay đổi một quy tắc đều gây ảnh hưởng tới quy tắc còn lại.
+Two Java methods may contain nearly identical statements. A quality tool flags both as **duplicated code** and reports a rising duplication rate. The knee-jerk reaction is "extract a shared function to cut down lines." Yet if those two methods belong to **two independent business rules**, merging them can cause every change to one rule to affect the other.
 
-Ngược lại, hai đoạn mã có thể khác nhau về vòng lặp, tên biến và cách viết điều kiện, nhưng thực hiện **cùng một chính sách miễn phí giao hàng**. Công cụ dò lặp dựa trên văn bản có thể không nhận ra, trong khi người bảo trì phải sửa cả hai nơi mỗi khi chính sách đổi. Đó là một hình thức lặp nguy hiểm hơn việc có vài dòng giống nhau.
+Conversely, two code blocks may differ in loops, variable names, and conditional syntax while implementing the **exact same free-shipping policy**. Text-based duplication detectors may miss them, while maintainers must update both places whenever the policy changes. That form of duplication is more dangerous than sharing a few similar-looking lines.
 
-Trong chương **Chỉ số chất lượng** của `CODE_QUALITY_FUNDAMENTALS`, chúng ta học cách đo **mức lặp mã**, phân biệt **lặp cú pháp** với **lặp tri thức**, rồi sử dụng chỉ số như tín hiệu để đặt câu hỏi thay vì một mục tiêu phải tối ưu bằng mọi giá. Chủ đề gắn với việc xác định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không.
+In the **Quality Metrics** chapter of `CODE_QUALITY_FUNDAMENTALS`, we learn how to measure **code duplication**, distinguish **syntactic duplication** from **knowledge duplication**, and use metrics as signals to ask questions rather than targets to minimize at all costs. This topic directly supports assessing whether source code is **reliable, understandable, and easy to change**.
 
-Sau bài này, bạn có thể đọc một báo cáo duplication đúng phạm vi, nhận diện quy tắc nghiệp vụ bị sao chép dưới nhiều hình thức, quyết định khi nào nên trích xuất abstraction, viết kiểm thử bảo vệ một lần refactor và giải thích những đánh đổi của mã dùng chung.
+After this lesson, you will be able to read a duplication report in proper scope, spot business rules duplicated across forms, decide when to extract an abstraction, write tests protecting a refactor, and explain the tradeoffs of shared code.
 
-## 1. “Lặp mã” không phải chỉ có một ý nghĩa
+## 1. "Duplication" Does Not Have Only One Meaning
 
-Khi nói mã bị lặp, chúng ta cần phân biệt ít nhất hai góc nhìn:
+When saying code is duplicated, distinguish at least two perspectives:
 
-- **Lặp cú pháp (syntactic duplication):** Hai hoặc nhiều đoạn nguồn giống nhau hoặc có cấu trúc đủ gần để công cụ phát hiện qua văn bản, token hoặc cây cú pháp.
-- **Lặp tri thức (knowledge duplication):** Cùng một **quy tắc, quyết định, bất biến hoặc sự thật có thẩm quyền** được biểu diễn và bảo trì độc lập ở nhiều nơi. Khi sự thật đó đổi, có nguy cơ phải sửa nhiều chỗ và làm chúng sai lệch nhau.
+- **Syntactic duplication:** Two or more source fragments look identical or structurally close enough for a tool to detect via text, tokens, or syntax trees.
+- **Knowledge duplication:** The same **rule, decision, invariant, or authoritative fact** is represented and maintained independently in multiple places. When that fact changes, updating one spot and missing another risks divergence.
 
-Hai góc nhìn có liên hệ nhưng **không tương đương**:
+These perspectives relate, yet **they are not equivalent**:
 
-| Tình huống | Có thể trông lặp về cú pháp? | Có thể lặp tri thức? | Hướng suy nghĩ |
+| Situation | Looks syntactically duplicated? | Knowledge duplication? | Way to think about it |
 | --- | --- | --- | --- |
-| Hai nơi cùng viết “khách VIP miễn phí giao hàng” | Có | Có, nếu cùng chính sách được áp dụng | Tìm chủ sở hữu chính sách và gom quyết định |
-| Hai validator có điều kiện giống nhau nhưng kiểm tra hai định danh độc lập | Có | Không nhất thiết | Xác minh nguồn yêu cầu và lý do thay đổi của từng loại |
-| Một chỗ dùng `if`, chỗ khác dùng toán tử ba ngôi để biểu diễn cùng ngưỡng phí | Có thể không | Có | Ưu tiên loại bỏ nhiều nguồn biểu diễn cùng quy tắc |
-| Code sinh tự động giống nhau trong nhiều file | Có | Thường nguồn tri thức nằm ở generator/schema | Quản lý generator, không nhất thiết sửa các file sinh |
-| Hai test tự chứa cùng tạo dữ liệu mẫu | Có | Chưa chắc | Cân nhắc độ rõ ràng và tính độc lập của test |
-| Hai service giữ bản sao quy tắc tỷ giá không có cơ chế đồng bộ | Không nhất thiết | Có nguy cơ lớn | Làm rõ nguồn có thẩm quyền và hợp đồng đồng bộ dữ liệu |
+| Two places both write "VIP customers get free shipping" | Yes | Yes, if the same policy applies | Find policy owner and centralize the decision |
+| Two validators share condition syntax but check two independent IDs | Yes | Not necessarily | Verify requirement sources and reasons each changes |
+| One place uses `if`, another uses ternary for the same fee threshold | Maybe not | Yes | Prioritize eliminating multiple representations of the same rule |
+| Identical generated code across multiple files | Yes | Knowledge usually lives in generator/schema | Manage the generator, not necessarily the generated files |
+| Two self-contained tests build the same sample data | Yes | Unclear | Weigh clarity and test independence |
+| Two services keep unsynchronized copies of exchange-rate rules | Not necessarily | High risk | Clarify authoritative source and data-sync contract |
 
-Từ “tri thức” không có nghĩa là kiến thức nằm trong đầu lập trình viên. Trong thiết kế phần mềm, nó chỉ **một quyết định hoặc quy tắc mà hệ thống cần phản ánh đúng**, ví dụ:
+Here "knowledge" does not mean facts inside a developer's head. In software design, it means **a decision or rule the system must reflect accurately**, such as:
 
-- Mức phí vận chuyển và điều kiện miễn phí.
-- Giới hạn số lượng được phép đặt.
-- Định nghĩa trạng thái “đơn đã thanh toán”.
-- Quy tắc chuyển đổi đơn vị tiền hoặc múi giờ.
-- Cấu trúc hợp đồng API hoặc quyền truy cập tài nguyên.
+- Shipping fees and free-shipping thresholds.
+- Maximum allowed order quantities.
+- Definition of the "paid order" state.
+- Currency or timezone conversion rules.
+- API contract structures or resource permissions.
 
-**Một nguồn chân lý (single source of truth)** là nơi có thẩm quyền đối với một quyết định cụ thể. Mục tiêu không phải ép mọi thông tin vào một lớp trung tâm, mà là tránh để **cùng một quyết định** có nhiều bản triển khai độc lập không được đồng bộ.
+A **single source of truth** is the authoritative home for a specific decision. The goal is not cramming all data into one central class, but avoiding **multiple unsynchronized implementations of the same decision**.
 
-### DRY nói đến điều gì?
+### What Does DRY Refer To?
 
-Nguyên tắc **Don't Repeat Yourself (DRY)** thường bị hiểu đơn giản là “đừng lặp lại dòng code”. Ý quan trọng hơn là tránh **lặp lại tri thức có thẩm quyền** trong hệ thống. Nếu một quy tắc phải được chỉnh ở ba nơi, nguy cơ bỏ sót một nơi sẽ tăng ngay cả khi ba đoạn mã có hình dạng hoàn toàn khác nhau.
+The **Don't Repeat Yourself (DRY)** principle is often oversimplified as "never repeat lines of code." The deeper point is avoiding **repeating authoritative knowledge** across a system. If one rule must be updated in three places, the chance of missing one rises even if those three snippets look completely different syntactically.
 
-Tuy nhiên, DRY không yêu cầu mọi đoạn giống nhau đều phải dùng một helper. Một abstraction sai có thể làm hai trách nhiệm độc lập **bị buộc phải thay đổi cùng nhau**. Đó cũng là một dạng chi phí chất lượng.
+However, DRY does not demand forcing every similar-looking snippet into a helper. A wrong abstraction can **force two independent responsibilities to change together**, creating its own quality cost.
 
-## 2. Các mức giống nhau mà công cụ có thể nhận diện
+## 2. Levels of Similarity Tools Can Detect
 
-Công cụ dò lặp thường tìm những **code clone** — các đoạn mã giống hoặc gần giống theo quy tắc so sánh. Có nhiều cách phân loại clone trong tài liệu kỹ thuật; tên và thuật toán cụ thể có thể khác nhau giữa các công cụ.
+Duplication detectors typically search for **code clones**—segments matching or closely resembling each other under comparison rules. Technical literature classifies clones in various ways; exact names and algorithms vary by tool.
 
-Một hệ phân loại thường gặp:
+A common classification model:
 
-| Nhóm | Dấu hiệu | Ví dụ | Giới hạn của phép đo |
+| Category | Indicator | Example | Measurement limit |
 | --- | --- | --- | --- |
-| **Giống hệt hoặc gần hệt văn bản (thường gọi Type 1)** | Khác biệt chủ yếu ở khoảng trắng, comment, định dạng | Sao chép cả khối `if` và phép gán | Dễ tìm nhưng không biết vì sao đoạn mã giống |
-| **Cùng cấu trúc, đổi tên hoặc hằng số (thường gọi Type 2)** | Khác định danh/literal nhưng mẫu xử lý tương tự | Hai hàm duyệt danh sách rồi cộng giá trị | Có thể là hai nghiệp vụ độc lập |
-| **Gần giống, có thêm/bớt/chỉnh câu lệnh (thường gọi Type 3)** | Nhiều phần giống, một số câu lệnh khác | Hai luồng kiểm tra đơn với một bước ngoại lệ | Cần điều tra phần khác biệt là chủ đích hay lỗi |
-| **Tương đương về hành vi/ý nghĩa (thường gọi Type 4)** | Cấu trúc khác nhưng thực hiện cùng hành vi | `if/else` và toán tử `?:` cho cùng chính sách | Rất khó xác định chỉ bằng cú pháp; đòi hỏi bối cảnh ngữ nghĩa |
+| **Exact or near-exact text (often called Type 1)** | Differs mainly in whitespace, comments, formatting | Copy-pasting an `if` block and assignments | Easy to spot, doesn't tell why the code matches |
+| **Same structure, renamed identifiers/constants (often called Type 2)** | Different identifiers/literals but same pattern | Two loops summing list values | Might be two independent business rules |
+| **Near-similar with added/removed/edited statements (often called Type 3)** | Most parts match, some statements differ | Two order checks with one extra exception step | Requires checking if differences are intentional or bugs |
+| **Behaviorally/semantically equivalent (often called Type 4)** | Different syntax performing the same behavior | `if/else` vs. `?:` for the same policy | Very hard to detect syntactically; requires semantic context |
 
-**Tên Type 1–4 mang tính mô hình tham khảo, không phải khả năng mặc định của mọi công cụ.** Một bộ dò lặp dựa trên token thường không thể kết luận hai đoạn khác cú pháp là một tri thức nghiệp vụ. Ngay cả bộ phân tích mạnh hơn cũng có thể nhầm hai hành vi tình cờ cho cùng kết quả ở dữ liệu mẫu với hai quy tắc thật sự giống nhau.
+**Type 1–4 labels are a reference model, not default capabilities of every tool.** Token-based detectors cannot usually determine whether two syntactically different snippets represent one business rule. Even stronger analyzers can mistake two behaviors that happen to match on sample data for identical rules.
 
-Ví dụ hai cách viết cùng điều kiện:
+Example of two ways to write the same condition:
 
 ```java
-// Cách A
+// Form A
 long feeVnd = (vip || subtotalVnd >= 300_000L)
         ? 0L : 30_000L;
 
-// Cách B
+// Form B
 long feeVnd = 30_000L;
 if (subtotalVnd >= 300_000L) {
     feeVnd = 0L;
@@ -74,89 +74,89 @@ if (vip) {
 }
 ```
 
-Hai đoạn có thể **khác đủ nhiều về token** để một công cụ không đánh dấu, nhưng nếu đều áp dụng **cùng chính sách giao hàng**, chúng đang lặp tri thức. Ngược lại, hai phương thức dùng chung vòng lặp `for`, `Objects.requireNonNull` hoặc mẫu xử lý `try-with-resources` không tự chứng minh có chính sách cần gom chung.
+These snippets can **differ enough in tokens** to evade a detector, yet if both enforce the **same shipping policy**, they duplicate knowledge. Conversely, two methods sharing `for` loops, `Objects.requireNonNull`, or `try-with-resources` patterns do not prove there is a shared policy to merge.
 
-## 3. Đo mức lặp mã: con số nói gì và không nói gì?
+## 3. Measuring Code Duplication: What the Numbers Say and Miss
 
-Các công cụ có thể báo số khối lặp, nhóm clone, số dòng lặp, số file bị ảnh hưởng hoặc tỷ lệ lặp. Tên chỉ số và cách đếm phụ thuộc công cụ và cấu hình: một số dùng dòng mã, một số dùng token, khoảng giống tối thiểu và quy tắc bỏ qua khác nhau.
+Tools can report duplicated blocks, clone groups, duplicated lines, affected files, or duplication percentages. Metric names and counting depend on the tool and configuration: some count lines, some count tokens, and minimum match lengths and ignore rules vary.
 
-Một định nghĩa **minh họa** về mật độ lặp theo dòng:
+An **illustrative** definition of line-based duplication density:
 
 \[
-\text{Tỷ lệ dòng lặp (\%)} =
-\frac{\text{Số dòng được công cụ xếp vào các khối lặp}}
-{\text{Tổng số dòng thuộc phạm vi được đo}}
+\text{Duplicated line rate (\%)} =
+\frac{\text{Lines classified by the tool into duplicated blocks}}
+{\text{Total lines within the measured scope}}
 \times 100
 \]
 
-Cần biết công cụ đếm những dòng nào và khối được tính thế nào. Không thể lấy số từ hai công cụ khác nhau rồi mặc định chúng có cùng mẫu số và tiêu chí phát hiện.
+You must know which lines the tool counts and how blocks are defined. Never take figures from two different tools and assume identical denominators and detection criteria.
 
-### 3.1. Ví dụ đọc báo cáo
+### 3.1. Example: Reading a Report
 
-Giả sử công cụ phân tích một vùng mã được thống nhất là **2.000 dòng**, trong đó **160 dòng** được xếp là lặp.
+Suppose a tool analyzes an agreed scope of **2,000 lines**, classifying **160 lines** as duplicated:
 
 \[
 \frac{160}{2\,000}\times100 = 8\%
 \]
 
-Kết quả **8%** là một tín hiệu để xem xét các khối mà công cụ đã phát hiện. Nó **không có nghĩa** 8% mã đang chứa bug, cũng không có nghĩa xóa 160 dòng ấy sẽ nâng chất lượng đúng 8%.
+The **8%** result is a signal to inspect the blocks flagged by the tool. It **does not mean** 8% of code contains bugs, nor that deleting 160 lines improves quality by exactly 8%.
 
-Nếu cùng một lần đo sau refactor còn **100 dòng lặp** trên **1.900 dòng**, tỷ lệ xấp xỉ:
+If the same measurement after refactoring reports **100 duplicated lines** out of **1,900 lines**, the rate is roughly:
 
 \[
-\frac{100}{1\,900}\times100 \approx 5{,}26\%
+\frac{100}{1\,900}\times100 \approx 5.26\%
 \]
 
-Sự giảm từ 8% xuống khoảng 5,26% có thể phản ánh việc đã gom mã hữu ích. Nhưng cũng có thể xảy ra do đổi thuật toán dò, loại thư mục khỏi phạm vi phân tích hoặc làm một abstraction phức tạp thay cho hai đoạn độc lập. **Cần xem diff và hành vi, không chỉ xem phần trăm.**
+Dropping from 8% to about 5.26% may reflect useful consolidation. Yet it can also result from changing detection algorithms, excluding a directory, or wrapping two independent snippets in a convoluted abstraction. **Inspect the diff and behavior, not just the percentage.**
 
-### 3.2. Những câu hỏi bắt buộc trước khi so sánh
+### 3.2. Mandatory Questions Before Comparing
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why does it matter? |
 | --- | --- |
-| **Phạm vi đo là gì?** | Production source, test source, file sinh tự động, migration và ví dụ có thể được tính khác nhau |
-| **Đơn vị đo là gì?** | Dòng, token, block hay số nhóm clone không thể cộng hoặc so sánh tùy ý |
-| **Cách chuẩn hóa thế nào?** | Công cụ có bỏ khoảng trắng, comment, tên biến, hằng số hoặc cấu trúc tương tự không? |
-| **Ngưỡng phát hiện là gì?** | Đoạn giống 4 dòng có thể không được báo nếu công cụ yêu cầu một khối tối thiểu lớn hơn |
-| **Có thay đổi phiên bản/cấu hình công cụ không?** | Tỷ lệ có thể thay đổi dù mã không đổi |
-| **Đo toàn bộ code hay chỉ code mới?** | Baseline lịch sử và lặp do thay đổi gần đây trả lời hai câu hỏi khác nhau |
-| **Tỷ lệ tăng do lặp mới hay do mẫu số giảm?** | Xóa mã không lặp có thể làm tỷ lệ lặp tăng dù số dòng lặp giữ nguyên |
-| **Những đoạn lặp có cùng tri thức không?** | Đây mới là câu hỏi quyết định nên refactor hay để nguyên |
+| **What is the scope?** | Production sources, tests, generated files, migrations, and examples may be treated differently |
+| **What is the unit?** | Lines, tokens, blocks, or clone groups cannot be arbitrarily summed or compared |
+| **How is normalization done?** | Does the tool ignore whitespace, comments, variable names, constants, or similar structures? |
+| **What is the detection threshold?** | A 4-line match goes unreported if the tool requires a larger minimum block |
+| **Did tool version/config change?** | Percentages can shift even when code stays untouched |
+| **Whole codebase or only new code?** | Historical baselines and newly introduced duplication answer different questions |
+| **Did rate rise from new clones or a smaller denominator?** | Deleting non-duplicated code raises the percentage even when duplicated lines stay constant |
+| **Do flagged clones share the same knowledge?** | This decides whether to refactor or leave separate |
 
-Vì vậy, một báo cáo tốt nên đi kèm **đường dẫn/khối mã liên quan, tiêu chí đo và diễn giải theo ngữ cảnh**. Số liệu chỉ giúp ưu tiên nơi đọc mã; nó không thể thay phần phán đoán kỹ thuật.
+Thus, a good report includes **affected paths/blocks, measurement criteria, and contextual interpretation**. Numbers only prioritize where to read; they cannot replace engineering judgment.
 
-### 3.3. Chỉ số về lặp cú pháp khác chỉ số về lặp tri thức
+### 3.3. Syntactic Duplication Metrics Differ From Knowledge Duplication Evidence
 
-Có thể tự đo số **điểm biểu diễn một quy tắc** sau khi đã xác định quy tắc đó. Ví dụ:
+Once a rule is identified, you can count **how many places represent that rule**. For example:
 
-- Chính sách “khách VIP được miễn phí giao hàng” xuất hiện trong `QuoteCalculator`, `CheckoutCalculator` và một job báo cáo.
-- Khi ngưỡng phí đổi, cả ba nơi cần sửa.
-- Rủi ro không chỉ là số dòng giống nhau, mà là **ba điểm thay đổi cho một quyết định**.
+- The policy "VIP customers get free shipping" appears in `QuoteCalculator`, `CheckoutCalculator`, and a reporting job.
+- When the fee threshold changes, all three spots need edits.
+- The risk is not matching line counts, but **three change points for one decision**.
 
-Số vị trí chứa một quy tắc được phát hiện qua review không phải metric chuẩn hóa tự động như tỷ lệ dòng lặp; nó là **bằng chứng bảo trì**. Có thể bổ sung lịch sử thay đổi cùng lúc, lỗi do thiếu đồng bộ và mức độ thường xuyên đổi quy tắc để quyết định mức ưu tiên.
+The number of rule locations uncovered in review is not an automated metric like duplicated-line rate; it is **maintenance evidence**. Add co-change history, out-of-sync bug history, and rule-change frequency to set priorities.
 
-## 4. Cách nhận diện lặp tri thức: “có cùng lý do thay đổi không?”
+## 4. How to Spot Knowledge Duplication: "Same Reason to Change?"
 
-Giả sử thấy hai đoạn giống nhau. Trước khi trích xuất helper, hãy hỏi:
+Suppose you see two similar snippets. Before extracting a helper, ask:
 
-1. **Hai đoạn thuộc cùng quy tắc hay hai quy tắc khác nhau?** Ví dụ “đủ điều kiện miễn phí giao hàng” và “đủ điều kiện nhận voucher” có ngưỡng giống nhau hôm nay nhưng có thể do hai chính sách độc lập.
-2. **Ai sở hữu quyết định?** Một nhóm quản lý chính sách giao hàng, hay hai nhóm nghiệp vụ khác nhau?
-3. **Khi yêu cầu đổi, hai nơi có phải luôn đổi cùng nhau không?** Nếu có, đây là dấu hiệu mạnh của một tri thức cần được tập trung.
-4. **Các ngoại lệ có thật sự giống nhau không?** Một nhánh có quy tắc cho đối tác, chiến dịch hoặc lịch sử giao dịch riêng?
-5. **Hai chỗ có cùng tiền điều kiện và đơn vị đo không?** Cùng số tiền VND hay khác tiền tệ, trước hay sau giảm giá?
-6. **Dùng chung sẽ tạo thêm phụ thuộc nào?** Hai module có cần xây dựng và phát hành độc lập không?
+1. **Same rule or two distinct rules?** For example, "free-shipping eligibility" and "voucher eligibility" may share a threshold today while belonging to two independent policies.
+2. **Who owns the decision?** One team managing shipping policy, or two separate business teams?
+3. **When requirements change, must both change together?** If yes, that strongly signals unified knowledge to centralize.
+4. **Are exceptions truly identical?** Does one branch have special rules for partners, campaigns, or transaction history?
+5. **Do both share preconditions and units?** Same VND amount or different currencies, before or after discounts?
+6. **What dependencies will sharing introduce?** Do two modules need to build and release independently?
 
-Câu hỏi **“cùng lý do thay đổi?”** thường hữu ích hơn **“cùng cấu trúc?”**.
+Asking **"same reason to change?"** is usually more helpful than **"same structure?"**.
 
-Một cách kiểm tra thực tế là nhìn lịch sử yêu cầu: nếu trong nhiều lần thay đổi quy tắc, cả hai vị trí đều cần sửa cùng nhau, khả năng có lặp tri thức tăng. Tuy nhiên, **lịch sử thay đổi cùng lúc chưa đủ chứng minh** — chúng có thể tình cờ được sửa trong một đợt refactor lớn. Vẫn cần hiểu ý nghĩa nghiệp vụ.
+A practical check is looking at requirement history: if across multiple policy changes both places needed edits together, knowledge duplication is more likely. Still, **co-change history alone is not proof**—they might have been edited together during a broad refactor. You still need domain understanding.
 
-### 4.1. Hai đoạn giống nhau nhưng không nên vội gom
+### 4.1. Similar Code That Should Not Be Merged Too Quickly
 
-Ví dụ yêu cầu minh họa:
+Illustrative requirements:
 
-- Mã vùng kho `WarehouseZoneCode` hiện có dạng `AA-123`.
-- Mã lô khuyến mãi `CouponBatchCode` hiện cũng có dạng `AA-123`.
+- `WarehouseZoneCode` currently follows pattern `AA-123`.
+- `CouponBatchCode` currently also follows pattern `AA-123`.
 
-Cả hai cùng sử dụng regex:
+Both use the same regex:
 
 ```java
 import java.util.Objects;
@@ -180,39 +180,39 @@ record CouponBatchCode(String value) {
 }
 ```
 
-Cùng một regex **không tự chứng minh** hai quy tắc thuộc một tri thức. Hình dạng mã vùng kho có thể thay do hệ thống quản lý kho, còn mã lô khuyến mãi thay do hệ thống marketing. Nếu gom thành một `CommonCodeValidator` chỉ vì hiện tại hai mẫu giống nhau, thay đổi riêng một định dạng sau này có thể khiến cả hai bị ảnh hưởng.
+Identical regexes **do not prove** two rules share one piece of knowledge. Warehouse zone formats might change due to warehouse operations, while coupon batch formats change due to marketing. Merging them into `CommonCodeValidator` solely because they look alike today means changing one format later risks breaking the other.
 
-Những gì có thể chia sẻ an toàn hơn:
+What can be shared more safely:
 
-- Thư viện hoặc API chuẩn để **so khớp regex**, nếu cần và thật sự tiết kiệm.
-- Một kiểu hằng hoặc validator chung **chỉ khi hợp đồng miền nghiệp vụ tuyên bố cả hai dùng chung một tiêu chuẩn định danh có thẩm quyền**.
+- Standard libraries or APIs for **regex matching**, if genuinely beneficial.
+- A shared constant or validator **only when the domain contract declares both follow one authoritative identifier standard**.
 
-Trong ví dụ, giữ hai constructor riêng có thể là cách thiết kế đúng: **lặp vài ký tự để tránh ghép hai quyết định độc lập**.
+In this example, keeping two separate constructors may be the right design: **repeating a few characters avoids coupling two independent decisions**.
 
-### 4.2. Khi một đoạn code giống nhau lại là kiến thức chung thật sự
+### 4.2. When Similar Code Is Genuine Shared Knowledge
 
-Nếu cùng một schema do một cơ quan có thẩm quyền quy định được dùng cho nhiều loại bản ghi, và **mọi thay đổi schema phải áp dụng đồng thời**, các vị trí tự chép lại quy tắc có thể là lặp tri thức. Khi đó một parser/validator dùng chung có hợp đồng rõ thường đáng cân nhắc.
+If a single schema mandated by an authoritative body governs multiple record types, and **every schema update must apply simultaneously**, copying the rule across places is knowledge duplication. A shared parser/validator with a clear contract is then worth considering.
 
-Vì vậy, **không có kết luận chỉ dựa trên số dòng hoặc regex giống nhau**. Phải hiểu nguồn quyết định và vòng đời thay đổi.
+Therefore, **never decide from line count or matching regexes alone**. Understand the decision owner and change lifecycle.
 
-## 5. Ví dụ Java: hai bản chính sách giao hàng được viết khác nhau
+## 5. Java Example: Two Differently Written Copies of Shipping Policy
 
-Giả sử hệ thống có hai luồng:
+Suppose a system has two flows:
 
-- `QuoteCalculator` tính tổng tiền báo giá.
-- `CheckoutCalculator` tính tổng tiền khi xác nhận mua.
+- `QuoteCalculator` computes total price on a quote.
+- `CheckoutCalculator` computes total price at purchase confirmation.
 
-Cả hai, theo giả định của ví dụ, **phải dùng cùng một chính sách phí giao hàng** do nhóm vận hành bán hàng duy trì:
+By assumption in this example, both **must apply the same shipping fee policy** maintained by sales operations:
 
-- Khách VIP được miễn phí.
-- Khách thường có tổng tiền hàng từ **300.000 VND** được miễn phí.
-- Khách thường dưới ngưỡng chịu **30.000 VND**.
-- Tổng tiền hàng không âm; phép cộng không được âm thầm tràn `long`.
+- VIP customers get free shipping.
+- Standard customers with subtotal from **300,000 VND** get free shipping.
+- Standard customers below threshold pay **30,000 VND**.
+- Subtotal is non-negative; addition must not silently overflow `long`.
 
-### 5.1. Trước: trùng tri thức, dù cú pháp khác nhau
+### 5.1. Before: Duplicated Knowledge Despite Different Syntax
 
 ```java
-// Ví dụ trước refactor: hai lớp đặt trong cùng package.
+// Before refactoring: two classes in the same package.
 final class QuoteCalculator {
     long totalVnd(long subtotalVnd, boolean vip) {
         if (subtotalVnd < 0) {
@@ -245,13 +245,13 @@ final class CheckoutCalculator {
 }
 ```
 
-Hai lớp dùng những **cấu trúc điều kiện khác nhau** để quyết định cùng một mức phí. Công cụ đo lặp cú pháp có thể báo một phần giống hoặc không báo, tùy thuật toán. Nhưng với điều kiện nghiệp vụ đã thống nhất, cả hai đang giữ **bản sao của cùng một chính sách**.
+Both classes use **different conditional structures** to decide the exact same fee. A syntactic detector might flag partial similarity or nothing at all depending on its algorithm. Under the stated business requirements, both hold **copies of the same policy**.
 
-Hệ quả: nếu ngưỡng miễn phí đổi thành 350.000 VND, người bảo trì có thể sửa `QuoteCalculator` mà quên `CheckoutCalculator`. Khi đó, khách nhìn thấy phí trong báo giá khác phí khi checkout. Đây là lỗi **bất nhất tri thức**, không phải vấn đề thẩm mỹ về số dòng code.
+Consequence: if the free threshold rises to 350,000 VND, a maintainer might update `QuoteCalculator` and forget `CheckoutCalculator`. Customers then see one fee in quotes and a different fee at checkout. This is a **knowledge inconsistency bug**, not a cosmetic line-count issue.
 
-### 5.2. Sau: một nơi sở hữu quyết định, nhiều nơi sử dụng
+### 5.2. After: One Owner of the Decision, Multiple Consumers
 
-Trích xuất chính sách về một lớp có trách nhiệm rõ:
+Extract the policy into a class with a clear responsibility:
 
 ```java
 final class ShippingFeePolicy {
@@ -295,32 +295,32 @@ final class CheckoutCalculator {
 }
 ```
 
-Ở phiên bản này:
+In this version:
 
-- `ShippingFeePolicy` **sở hữu điều kiện miễn phí và mức phí chuẩn**.
-- `QuoteCalculator` và `CheckoutCalculator` **sử dụng chính sách**, không sao chép các ngưỡng.
-- Khi đổi chính sách, thay đổi tập trung vào một nơi và các bài kiểm thử của chính sách.
-- Hai calculator có thể vẫn cùng công thức `subtotal + fee`. Trong bài học, phần này có thể xem là **một công thức tổng tiền dùng chung**, nhưng không nên vội tạo thêm abstraction nếu mỗi calculator sắp có trách nhiệm hoặc đầu ra khác nhau. Cần đánh giá việc chúng có cùng hợp đồng thay đổi hay không.
+- `ShippingFeePolicy` **owns the free-shipping condition and standard fee**.
+- `QuoteCalculator` and `CheckoutCalculator` **use the policy** without duplicating thresholds.
+- Policy changes focus on one place and its tests.
+- Both calculators still share `subtotal + fee`. In this lesson, that could be viewed as a **shared total formula**, yet do not rush to abstract it further if each calculator may soon acquire distinct responsibilities or outputs. Assess whether they share a change contract.
 
-**Lưu ý kỹ thuật:** Mã trước và sau là **hai phương án độc lập để so sánh**, không đặt đồng thời trong cùng package với các tên lớp trùng. Ví dụ dùng Java 17 và giả định đơn vị tiền là VND với `long` cho số tiền nguyên. Ứng dụng đa tiền tệ cần mô hình và quy tắc làm tròn riêng.
+**Technical note:** The before and after code are **two independent alternatives for comparison**, not meant to coexist in the same package with colliding class names. The example uses Java 17 and assumes VND integer amounts with `long`. Multi-currency apps require distinct models and rounding rules.
 
-### 5.3. Sơ đồ trước và sau
+### 5.3. Before and After Diagram
 
 ```mermaid
 flowchart LR
-    subgraph BEFORE["Trước: hai nguồn quy tắc"]
-        Q1["QuoteCalculator<br/>ngưỡng 300.000, phí 30.000"]
-        C1["CheckoutCalculator<br/>ngưỡng 300.000, phí 30.000"]
+    subgraph BEFORE["Before: two sources of the rule"]
+        Q1["QuoteCalculator<br/>threshold 300,000, fee 30,000"]
+        C1["CheckoutCalculator<br/>threshold 300,000, fee 30,000"]
     end
-    subgraph AFTER["Sau: một nguồn quy tắc"]
-        Q2["QuoteCalculator"] --> P["ShippingFeePolicy<br/>sở hữu ngưỡng/phí"]
+    subgraph AFTER["After: one source of the rule"]
+        Q2["QuoteCalculator"] --> P["ShippingFeePolicy<br/>owns threshold/fee"]
         C2["CheckoutCalculator"] --> P
     end
 ```
 
-Trước refactor, hai khối chứa cùng thông tin phải cùng thay đổi. Sau refactor, cả hai phụ thuộc vào một hợp đồng chung. **Đây là một sự đánh đổi có chủ đích:** giảm nguy cơ lệch chính sách nhưng tăng sự phụ thuộc của hai luồng vào `ShippingFeePolicy`. Nếu hai luồng thật sự cần áp dụng chính sách khác nhau ở tương lai, phải thiết kế ranh giới khác thay vì ép chúng chia sẻ mọi quy tắc.
+Before refactoring, two blocks holding the same information had to change together. Afterward, both depend on a shared contract. **This is an intentional tradeoff:** lower policy-drift risk in exchange for coupling both flows to `ShippingFeePolicy`. If the two flows genuinely need different policies in the future, design distinct boundaries instead of forcing them to share all rules.
 
-### 5.4. Kiểm thử bảo vệ refactor
+### 5.4. Tests Protecting the Refactor
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -367,89 +367,89 @@ class ShippingFeePolicyTest {
 }
 ```
 
-Các ca JUnit 5 trên kiểm chứng:
+These JUnit 5 cases verify:
 
-- Ranh giới `299_999` và `300_000`, giúp phát hiện việc nhầm `>` với `>=`.
-- Quy tắc VIP được ưu tiên khi tổng tiền dưới ngưỡng.
-- Tổng báo giá và tổng checkout dùng cùng chính sách trong các trường hợp được chọn.
-- Dữ liệu âm bị từ chối.
+- Boundaries `299_999` and `300_000`, catching `>` vs. `>=` mistakes.
+- VIP rule takes precedence below the threshold.
+- Quote and checkout totals apply the same policy across chosen scenarios.
+- Negative input is rejected.
 
-**Giới hạn:** Các test không tự chứng minh hai luồng HTTP thật đã được cấu hình để cùng sử dụng `ShippingFeePolicy`, không xác minh giá được lấy từ catalog đáng tin cậy, và không kiểm thử lưu đơn hoặc thanh toán. Cần integration/contract test ở ranh giới tương ứng.
+**Limitations:** These tests do not prove both real HTTP flows are wired to use `ShippingFeePolicy`, verify prices come from a trusted catalog, or test order persistence and payment. Add integration/contract tests at those boundaries.
 
-### 5.5. Tại sao “giảm số dòng lặp” không phải kết quả duy nhất?
+### 5.5. Why "Fewer Duplicated Lines" Is Not the Only Outcome
 
-Phiên bản sau vẫn có những dòng giống nhau ở hai calculator. Nếu cố loại bỏ **tất cả** đoạn giống, ta có thể đưa logic tính tổng của báo giá và checkout vào một helper chung. Điều này chỉ hữu ích khi **hợp đồng tổng tiền của hai luồng thực sự giống nhau và sẽ thay đổi cùng nhau**.
+The "after" version still has matching lines across both calculators. Trying to eliminate **all** similarity might push quote and checkout total logic into one shared helper. That only pays off if **both flows truly share the same total-calculation contract and will evolve together**.
 
-Một tình huống thực tế có thể khác:
+Real-world requirements often diverge:
 
-- Báo giá cho phép hiển thị tổng tiền ước tính, chưa khóa giá.
-- Checkout cần xác thực lại giá, tồn kho, khuyến mãi, thuế hoặc phí xử lý tại thời điểm cam kết.
+- Quotes display estimated totals without locking prices.
+- Checkout re-validates prices, inventory, promotions, taxes, or processing fees at commit time.
 
-Khi đó ép toàn bộ quy trình vào một helper “đa năng” có nhiều cờ có thể làm ranh giới mờ đi. **Bài học quan trọng là gom quyết định thật sự chung, không gom bằng mọi giá mọi cấu trúc có vẻ tương tự.**
+Forcing both flows into a "one-size-fits-all" helper full of flags blurs boundaries. **The core lesson is consolidating truly shared decisions, not forcibly merging every structurally similar block.**
 
-## 6. Lặp tri thức có thể xuất hiện ngoài các phương thức Java
+## 6. Knowledge Duplication Happens Outside Java Methods Too
 
-Một số dạng lặp có ảnh hưởng lớn **không xuất hiện như hai khối Java giống nhau**:
+Some impactful duplication **never appears as two matching Java blocks**:
 
-### 6.1. Cùng một giới hạn được định nghĩa ở nhiều tầng
+### 6.1. Same Limit Defined Across Multiple Layers
 
-Ví dụ form web giới hạn số lượng mặt hàng ở 20, backend dùng hằng số 30 và database áp đặt một giới hạn khác. Người dùng thấy giao diện cho phép nhưng API từ chối, hoặc hai phía cho phép số lượng khác nhau.
+For example, a web form caps item quantity at 20, the backend uses constant 30, and the database enforces another limit. Users see the UI allow an input that the API rejects, or two tiers allow different quantities.
 
-Nếu cả ba con số là **một quy tắc sản phẩm duy nhất**, chúng phải được đồng bộ theo một hợp đồng có nguồn rõ. Điều này không nhất thiết nghĩa là JavaScript và Java phải import cùng một hằng số; giữa các công nghệ có thể dùng schema, metadata do server công bố, cấu hình sinh từ một nguồn hoặc contract test để ngăn sai lệch.
+If all three numbers represent **one single product rule**, they must stay synchronized under an explicit authoritative contract. This does not mean JavaScript and Java must import the same constant file; across technologies you can use schemas, server-published metadata, config generated from one source, or contract tests to prevent drift.
 
-**Đừng nhầm “một nguồn chân lý” với “chỉ tồn tại đúng một bản sao byte ở runtime”.** Nhiều bản sao dữ liệu có thể tồn tại vì cache, deployment hoặc khác công nghệ, miễn là quy trình tạo, cập nhật và kiểm chứng chúng dựa trên nguồn có thẩm quyền.
+**Do not confuse "single source of truth" with "only one copy of bytes exists at runtime."** Multiple copies can exist for caching, deployment, or cross-tech reasons as long as generation, updates, and verification derive from one authoritative source.
 
-### 6.2. Cùng một trạng thái nghiệp vụ được diễn đạt khác nhau
+### 6.2. Same Business State Expressed Differently
 
-Một service định nghĩa đơn “đã thanh toán” khi `status == PAID`, service khác định nghĩa khi `paidAt != null`. Nếu hệ thống quy định hai tiêu chí phải tương đương, việc duy trì cả hai mà không có hợp đồng kiểm chứng có thể gây lỗi. Nếu chúng có ngữ nghĩa khác nhau, **không nên** ép hợp nhất chỉ vì cả hai thường cùng đúng.
+One service defines an order as "paid" when `status == PAID`, while another checks `paidAt != null`. If the system requires these criteria to match, maintaining both without contract verification invites bugs. If they carry distinct semantics, **do not** force them together simply because they usually agree.
 
-Cần hỏi: quy tắc chính thức nằm ở đâu, cơ chế cập nhật trạng thái là gì, và khi một thao tác thanh toán thất bại giữa chừng thì hai biểu diễn có thể khác nhau không?
+Ask: where is the official rule, how are state transitions updated, and if payment fails midway, can the two checks diverge?
 
-### 6.3. API schema, tài liệu và kiểm thử
+### 6.3. API Schemas, Documentation, and Tests
 
-Một API có DTO Java, đặc tả OpenAPI, tài liệu bảng trường và ví dụ JSON. Những biểu diễn này có thể cần tồn tại vì phục vụ các đối tượng khác nhau, nhưng nếu chỉnh sửa độc lập, chúng dễ không còn nhất quán.
+An API has Java DTOs, an OpenAPI spec, field tables in docs, and JSON examples. These representations serve different audiences, yet editing them independently invites drift.
 
-Những cách giảm lặp tri thức:
+Ways to reduce knowledge duplication:
 
-- Sinh tài liệu hoặc client từ một schema có thẩm quyền khi phù hợp.
-- Dùng contract test kiểm chứng provider thực đáp ứng schema và các kỳ vọng quan trọng.
-- Cập nhật tài liệu, ví dụ và test **trong cùng thay đổi** khi hợp đồng đổi.
-- Ghi rõ phần nào là ví dụ, phần nào là quy tắc bắt buộc.
+- Generate docs or clients from an authoritative schema where appropriate.
+- Use contract tests verifying the real provider satisfies the schema and key expectations.
+- Update docs, examples, and tests **within the same change** when contracts evolve.
+- Clearly distinguish illustrative examples from mandatory rules.
 
-Không nên gom mọi hình thức tài liệu vào một file khổng lồ chỉ để không “lặp câu chữ”. Mục tiêu là giữ **cùng ý nghĩa** được đồng bộ.
+Do not cram all documentation formats into one giant file just to avoid repeating words. The goal is keeping **the same meaning** synchronized.
 
-### 6.4. Quy tắc được sao chép giữa microservice
+### 6.4. Rules Copied Across Microservices
 
-Hai dịch vụ triển khai độc lập có thể cần một phần cùng chính sách, nhưng việc dùng **thư viện chung** cũng tạo coupling về phát hành và phiên bản.
+Two independently deployed services may need part of the same policy, yet using a **shared library** introduces release and version coupling.
 
-Các lựa chọn gồm: thư viện version hóa, một service chuyên trách chính sách, một schema/quy tắc được công bố rồi sinh artefact, hoặc dữ liệu được phân phối có cơ chế cập nhật. Không có lựa chọn nào đúng tuyệt đối. Phải cân nhắc độ trễ mạng, tính khả dụng, quyền sở hữu, khả năng thay đổi độc lập và mức nhất quán mà nghiệp vụ yêu cầu.
+Options include: a versioned library, a dedicated policy service, a published schema/rule generating artifacts, or distributed data with an update mechanism. No choice is universally right. Weigh network latency, availability, ownership, independent deployability, and required consistency.
 
-Nếu một quy tắc bắt buộc phải nhất quán ngay lập tức trong giao dịch tài chính, việc sao chép bản cấu hình tới hai nơi với cập nhật không đồng bộ có thể chưa đủ. Nếu đó là dữ liệu tham khảo ít thay đổi, cache có version và cơ chế làm mới có thể hợp lý hơn.
+If a rule demands immediate consistency in financial transactions, async config replication to two places may fall short. If it is slowly changing reference data, versioned caches with refresh may fit better.
 
-## 7. Khi nào trích xuất abstraction, khi nào giữ mã tách biệt?
+## 7. When to Extract an Abstraction vs. Keep Code Separate?
 
-Một cách ra quyết định là xem **ba yếu tố đồng thời**:
+Make the decision by weighing **three factors together**:
 
-1. **Cùng tri thức:** Hai đoạn có phải hai biểu diễn của **một quyết định**?
-2. **Ranh giới thay đổi:** Mỗi khi quyết định đổi, có cần cập nhật cả hai theo cùng cách?
-3. **Chi phí phụ thuộc:** Dùng chung sẽ khiến các module có phụ thuộc ngoài ý muốn, nhiều tham số đặc biệt hoặc thứ tự triển khai phức tạp không?
+1. **Shared knowledge:** Do the two blocks represent **one single decision**?
+2. **Change boundary:** Whenever that decision changes, must both update identically?
+3. **Dependency cost:** Will sharing introduce unwanted coupling, special-case flags, or tangled deployment order?
 
-Nếu cả hai cùng tri thức, thay đổi cùng nhau và abstraction có thể diễn đạt rõ, **trích xuất có cơ sở**. Nếu mới chỉ giống về hình dạng, giữ riêng và quan sát thêm có thể tốt hơn.
+If both share knowledge, change together, and allow a clean abstraction, **extraction is justified**. If they merely share surface structure, keeping them separate and observing longer is often better.
 
-| Dấu hiệu | Hướng xử lý thường phù hợp |
+| Signal | Usually suitable approach |
 | --- | --- |
-| Cùng công thức phí do một chính sách sở hữu, áp dụng cho nhiều luồng | Tạo `ShippingFeePolicy` có API rõ và test riêng |
-| Hai bộ validator giống regex nhưng thuộc hai chuẩn độc lập | Giữ ranh giới riêng; không gom chỉ vì giống |
-| Một thuật toán biến đổi dữ liệu thuần túy giống hệt, có hợp đồng ổn định | Cân nhắc hàm dùng chung với tên và kiểu rõ |
-| Một helper mới cần hàng loạt cờ `isQuote`, `isCheckout`, `isAdmin` | Xem lại trách nhiệm; abstraction có thể đang gom sai |
-| Hai đoạn giống trong test nhưng mỗi test cần tự chứa để dễ đọc | Có thể giữ một phần lặp; chỉ chia sẻ fixture khi thật sự có ích |
-| Code giống trong nhiều file do generator tạo | Sửa generator/schema hoặc nguồn sinh, không chỉnh tay bản sinh |
-| Migration cũ và migration mới có cấu trúc gần giống | Thận trọng: migration lịch sử có thể cần bất biến để tái hiện hệ thống |
-| Hai service cần cùng quy tắc nhưng triển khai/phát hành khác nhau | Quyết định theo ownership, version, contract và yêu cầu nhất quán |
+| Same fee formula owned by one policy, applied across flows | Extract `ShippingFeePolicy` with clear API and dedicated tests |
+| Two validators share regex syntax but belong to independent standards | Keep separate boundaries; do not merge just for looks |
+| Identical pure data-transformation algorithm with stable contract | Consider a shared function with clear name and types |
+| A proposed helper needs flags like `isQuote`, `isCheckout`, `isAdmin` | Rethink responsibilities; the abstraction may merge unrelated concepts |
+| Two tests build similar setup data but stay readable self-contained | Keep some duplication; share fixtures only when clearly helpful |
+| Matching generated code across many files | Edit the generator/schema source, not hand-editing generated output |
+| Old and new migrations look structurally similar | Be careful: historical migrations may need immutability to reproduce systems |
+| Two services need the same rule but deploy independently | Decide by ownership, versioning, contracts, and consistency needs |
 
-### 7.1. Nguy cơ của abstraction quá sớm
+### 7.1. Risk of Premature Abstraction
 
-Một helper như:
+A helper like:
 
 ```java
 long calculate(
@@ -458,260 +458,260 @@ long calculate(
         boolean useNewRules,
         boolean quoteMode,
         boolean roundUp) {
-    // Nhiều nhánh để phục vụ các nghiệp vụ đang dần khác nhau.
-    return amount; // Chỉ minh họa hình dạng API, không phải triển khai tính tiền.
+    // Many branches serving diverging business flows.
+    return amount; // Illustrates API shape only, not fee calculation.
 }
 ```
 
-có thể giảm số dòng trùng nhưng tăng số tổ hợp hành vi phải hiểu. Caller phải biết ý nghĩa của năm tham số, và mỗi nhánh mới có thể làm thay đổi hành vi những nhánh cũ. **Tỷ lệ lặp thấp hơn không bảo đảm API dễ bảo trì hơn.**
+can cut duplicated lines while multiplying behavioral combinations to reason about. Callers must understand five parameters, and every new branch risks altering existing ones. **Lower duplication percentage does not guarantee a more maintainable API.**
 
-Một thiết kế thường tốt hơn là đặt tên theo trách nhiệm: `ShippingFeePolicy`, `QuoteCalculator`, `CheckoutCalculator` và những hợp đồng nhỏ thực sự chung.
+A better design usually names classes by responsibility: `ShippingFeePolicy`, `QuoteCalculator`, `CheckoutCalculator`, and small genuinely shared contracts.
 
-### 7.2. Không được xóa khác biệt nghiệp vụ chỉ để “deduplicate”
+### 7.2. Never Erase Business Differences Just to "Deduplicate"
 
-Nếu một phiên bản chính sách áp dụng cho đơn hàng đã chốt và một phiên bản áp dụng cho báo giá chưa chốt, chúng có thể cố tình khác nhau vì thời điểm, phiên bản quy tắc hoặc hợp đồng với khách hàng. Việc ép cả hai dùng **chính sách hiện tại** có thể làm sai đơn lịch sử.
+If one policy version applies to committed orders and another applies to open quotes, they may intentionally differ by effective time, rule version, or customer agreement. Forcing both onto the **current policy** can corrupt historical orders.
 
-Trước khi gom, phải kiểm tra:
+Before merging, verify:
 
-- Đơn vị và thời điểm áp dụng quy tắc.
-- Phiên bản chính sách nào được dùng cho dữ liệu cũ.
-- Phương thức có tác dụng phụ hoặc yêu cầu transaction khác nhau không.
-- Có yêu cầu tương thích với API và dữ liệu đã lưu không.
+- Units and effective timing of the rule.
+- Which policy version applies to existing/historical data.
+- Whether methods have distinct side effects or transaction needs.
+- Compatibility requirements with APIs and stored data.
 
-Một abstraction an toàn có thể cần **version rõ ràng hoặc giá trị chính sách được lưu cùng giao dịch**, chứ không chỉ một hằng số toàn cục.
+A safe abstraction may need **explicit versioning or policy snapshots stored with the transaction**, not just a global constant.
 
-## 8. Vì sao lặp mã ảnh hưởng đến chất lượng?
+## 8. How Code Duplication Affects Quality
 
-Lặp mã không tự động là bug, nhưng có thể tăng những rủi ro cụ thể.
+Code duplication is not automatically a bug, yet it raises concrete risks.
 
-### 8.1. Sai lệch khi thay đổi
+### 8.1. Drift During Changes
 
-Khi một quyết định có nhiều bản triển khai, sửa một nơi nhưng quên nơi khác tạo ra hành vi không nhất quán. Điều này đặc biệt nghiêm trọng với chính sách quyền truy cập, tính tiền, trạng thái giao dịch hoặc quy tắc tính hạn.
+When a decision has multiple implementations, editing one spot and forgetting another produces inconsistent behavior. This is especially severe for access policies, billing, transaction state, or expiration rules.
 
-### 8.2. Chi phí hiểu và review
+### 8.2. Comprehension and Review Cost
 
-Người đọc phải so sánh các đoạn gần giống để xác định **chỗ nào là khác biệt có chủ đích**. Nếu khác biệt chỉ là do một nơi chưa được cập nhật, việc đọc tốn thời gian hơn và lỗi khó nhìn hơn.
+Readers must compare near-identical blocks to spot **what differs intentionally**. If a difference is actually a missed update, reading takes longer and bugs hide more easily.
 
-### 8.3. Chi phí kiểm thử và bảo trì
+### 8.3. Testing and Maintenance Cost
 
-Một bug fix áp dụng cho nhiều bản sao có thể cần nhiều test và nhiều thay đổi cùng lúc. Ngược lại, trích xuất vào một module chung có thể giảm test lặp cho quy tắc, nhưng các consumer vẫn cần kiểm chứng rằng chúng **gọi đúng abstraction** và tuân thủ hợp đồng.
+One bug fix across multiple copies can require multiple edits and duplicate test updates. Extracting into a shared module can reduce duplicate rule tests, though consumers still need tests proving they **invoke the right abstraction** and honor its contract.
 
-### 8.4. Nguy cơ coupling khi gom không đúng
+### 8.4. Coupling Risk From Bad Consolidation
 
-Dồn các đoạn giống nhau vào một thư viện chung có thể tạo ra phụ thuộc giữa các module vốn không cần thay đổi cùng nhau. Khi đó vấn đề đã chuyển từ **lặp cú pháp** sang **kết nối trách nhiệm sai**.
+Pushing similar snippets into a shared library can couple modules that have no reason to change together. The problem shifts from **syntactic duplication** to **entangled responsibilities**.
 
-Vì thế, đánh giá duplication phải đi cùng **cohesion, coupling, khả năng kiểm thử và rủi ro thay đổi**. Mục tiêu là thay đổi an toàn, không phải tỷ lệ lặp bằng 0.
+Hence, duplication analysis must accompany **cohesion, coupling, testability, and change risk**. The goal is safe modification, not 0% duplication.
 
-## 9. Cách dùng công cụ dò lặp trong quy trình review
+## 9. Using Duplication Detectors in Code Reviews
 
-Công cụ phân tích có thể rất hữu ích để tìm nhanh những đoạn có dấu hiệu sao chép. Nhưng nên dùng kết quả theo một quy trình điều tra.
+Static tools quickly find snippets showing copy-paste signs. Use their output inside an investigation workflow.
 
-### 9.1. Phân loại phát hiện
+### 9.1. Triaging Findings
 
-Với mỗi clone group, xác định:
+For each clone group, determine:
 
-- **Nó nằm ở đâu?** Cùng một lớp, hai module khác nhau, test, mã sinh hay migration?
-- **Đoạn nào giống?** Chỉ cấu trúc vòng lặp/boilerplate hay cả các hằng số, điều kiện và thông báo lỗi?
-- **Quy tắc nào đang được biểu diễn?** Ai sở hữu quyết định này?
-- **Có khác biệt có chủ đích không?** Ví dụ xử lý tenant, thị trường, phiên bản hợp đồng?
-- **Tần suất thay đổi và mức tác động?** Nếu thay một ngưỡng, bao nhiêu nơi phải chỉnh?
-- **Nên sửa ở đâu?** Trích xuất policy, tạo kiểu dữ liệu, sinh từ schema, hay giữ nguyên?
+- **Where is it?** Same class, two modules, tests, generated files, or migrations?
+- **What matches?** Just loop/boilerplate structure, or also constants, conditions, and error messages?
+- **What rule is expressed?** Who owns this decision?
+- **Are there intentional differences?** Such as tenant, market, or contract version handling?
+- **Change frequency and impact?** If one threshold changes, how many spots must update?
+- **Where should it be fixed?** Extract a policy, introduce a domain type, generate from schema, or keep as is?
 
-Đừng coi công cụ đã “chỉ ra câu trả lời”. Nó chủ yếu **chỉ ra vị trí cần đọc**.
+Do not treat the tool as having "given the answer." It mainly **points to places worth reading**.
 
-### 9.2. Chú ý phát hiện trùng lặp giả và bỏ sót
+### 9.2. Watch Out for False Positives and False Negatives
 
-**False positive theo ý nghĩa bảo trì:** Hai khối `try-with-resources` có hình dạng giống nhau nhưng xử lý hai nguồn dữ liệu khác nhau, có quyền sở hữu và lỗi khác nhau. Công cụ đánh dấu đúng về cú pháp, nhưng chưa chắc chúng là một tri thức cần gom.
+**Maintenance false positive:** Two `try-with-resources` blocks look alike yet handle different data sources, owners, and failure modes. The tool correctly flags matching syntax, yet they are not shared knowledge to merge.
 
-**False negative theo ý nghĩa nghiệp vụ:** Hai công thức dùng cùng ngưỡng nhưng được viết bằng cấu trúc khác hoặc nằm trong hai hệ công nghệ khác nhau. Công cụ không báo, nhưng code review hoặc dữ liệu thay đổi cho thấy chúng cần cùng thay khi chính sách đổi.
+**Business false negative:** Two formulas share a threshold using different structures or technologies. The tool stays silent, while code review or change history reveals both must update together when policy shifts.
 
-Không thể có một công cụ chỉ dựa trên chuỗi token mà hiểu đầy đủ **chủ sở hữu nghiệp vụ, lịch sử và lý do của mọi đoạn mã**.
+No token-matching tool can fully grasp **business ownership, history, and intent behind every piece of code**.
 
-### 9.3. So sánh có cùng nền đo
+### 9.3. Compare Against a Consistent Baseline
 
-Nếu đang theo dõi một chỉ số trên dashboard:
+When tracking duplication on a dashboard:
 
-1. Cố định công cụ, phiên bản và cấu hình hoặc ghi rõ khi thay đổi.
-2. Nêu phạm vi: production, test, mã sinh, file loại trừ.
-3. Theo dõi cả **số dòng lặp** và **tỷ lệ**, vì mẫu số có thể thay đổi.
-4. Phân biệt **legacy** với duplication mới được đưa vào.
-5. Liên kết số liệu với các khối cần review, không chỉ một dấu hiệu màu.
-6. Ghi quyết định khi chấp nhận một đoạn giống nhau có lý do hợp lệ.
-7. Kiểm tra ảnh hưởng của refactor bằng test và thay đổi thực tế.
+1. Fix the tool, version, and configuration—or annotate changes clearly.
+2. State the scope: production, tests, generated files, exclusions.
+3. Track both **duplicated line count** and **percentage**, since the denominator can change.
+4. Distinguish **legacy** duplication from newly introduced duplication.
+5. Link metrics directly to blocks needing review, not just a colored badge.
+6. Document accepted decisions when similar blocks have valid reasons to stay separate.
+7. Verify refactoring effects with tests and real edits.
 
-Một **quality gate** trên code mới có thể giúp ngăn tình trạng lặp tiếp tục tích lũy. Nhưng nếu gate chỉ đo lặp cú pháp, nó không thay thế việc review chính sách nghiệp vụ bị sao chép. Và nếu ngưỡng quá máy móc, nhóm có thể tìm cách làm thay đổi hình dạng mã chỉ để qua gate.
+A **quality gate** on new code helps prevent copy-paste accumulation. Yet if a gate measures only syntactic duplication, it cannot replace reviewing duplicated business rules. And if enforced rigidly, teams may reshape code just to slip past the gate.
 
-## 10. Đo và ưu tiên xử lý: ví dụ một báo cáo giả định
+## 10. Measuring and Prioritizing: A Hypothetical Report Example
 
-Giả sử một module có các phát hiện sau:
+Suppose a module produces these findings:
 
-| Nhóm phát hiện | Mức giống cú pháp | Cùng một tri thức? | Tác động | Quyết định ban đầu |
+| Finding group | Syntactic similarity | Same knowledge? | Impact | Initial decision |
 | --- | --- | --- | --- | --- |
-| A. `QuoteCalculator` và `CheckoutCalculator` có hai ngưỡng phí | Trung bình | **Có**, theo chính sách đã xác nhận | Báo giá lệch checkout khi thay ngưỡng | Ưu tiên gom chính sách và thêm test |
-| B. Hai regex mã vùng kho và mã lô khuyến mãi | Cao | **Không rõ / có thể độc lập** | Nguy cơ coupling nếu dùng chung sai | Xác minh chủ sở hữu; tạm giữ riêng |
-| C. Các file mapper được sinh từ một schema | Cao | Nguồn tri thức đã ở schema/generator | Sửa tay bị ghi đè hoặc tạo lệch bản sinh | Không sửa file sinh; quản lý nguồn sinh |
-| D. Hai đoạn test tạo cùng dữ liệu 3 dòng | Cao | Chưa chắc | Refactor có thể làm test khó đọc | Giữ nếu giúp test tự chứa |
-| E. Hai service cùng tính “đã thanh toán” bằng quy tắc khác | Thấp | Có thể cùng quy tắc | Sai trạng thái tài chính/quyền xử lý | Điều tra hợp đồng, ưu tiên theo rủi ro |
+| A. `QuoteCalculator` and `CheckoutCalculator` fee thresholds | Medium | **Yes**, per confirmed policy | Quote diverges from checkout when threshold updates | Prioritize consolidating policy and adding tests |
+| B. Two regexes for warehouse zone and coupon batch | High | **Unclear / likely independent** | Coupling risk if merged wrongly | Verify owners; keep separate for now |
+| C. Mapper files generated from one schema | High | Knowledge already lives in schema/generator | Manual edits get overwritten or drift | Do not edit generated files; manage the source |
+| D. Two tests building the same 3-line fixture | High | Unclear | Refactoring may hurt test readability | Keep if it keeps tests self-contained |
+| E. Two services computing "paid" via different rules | Low | Likely same rule | Corrupted financial/access state | Investigate contract; prioritize by risk |
 
-**Không có xếp hạng tuyệt đối chỉ từ số dòng.** Nhóm E có thể quan trọng hơn nhóm C dù công cụ phát hiện ít cú pháp giống nhau, vì nó ảnh hưởng tới trạng thái thanh toán. Mức ưu tiên nên kết hợp:
+**There is no absolute ranking by line count alone.** Group E may outrank Group C despite minimal syntactic overlap because it affects payment state. Priority should combine:
 
-- **Tác động nếu sai**: mất tiền, lộ dữ liệu, sai thông báo hay chỉ tăng chi phí bảo trì.
-- **Khả năng thay đổi**: quy tắc có hay được sửa không, có đang mở rộng sản phẩm không.
-- **Số điểm biểu diễn cùng tri thức** và mức lệch hiện có.
-- **Độ khó refactor** và khả năng kiểm thử hồi quy.
-- **Phụ thuộc tạo ra sau khi gom**: package, library version, deployment hoặc hợp đồng API.
+- **Impact if wrong:** lost money, leaked data, wrong notifications, or merely higher maintenance cost.
+- **Likelihood of change:** is the rule edited often or expanding across products?
+- **Number of knowledge locations** and existing drift.
+- **Refactoring difficulty** and regression-testing capability.
+- **Post-merge dependencies:** packages, library versions, deployments, or API contracts.
 
-### Trường hợp không có quyền sửa toàn bộ bản sao
+### When You Lack Permission to Edit All Copies
 
-Nếu hai service do các đội khác nhau quản lý và chưa thể gom chính sách ngay, vẫn có thể giảm rủi ro bằng **contract test, dữ liệu kiểm chứng chung, version hóa quy tắc và quy trình phối hợp thay đổi**. Đây là biện pháp trung gian; nếu một hệ thống đòi nhất quán chặt, cần thiết kế ranh giới sở hữu phù hợp về lâu dài.
+If two services belong to different teams and cannot unify policies right away, reduce risk via **contract tests, shared verification datasets, rule versioning, and coordinated change workflows**. That is an interim measure; if tight consistency is required, establish proper ownership boundaries long-term.
 
-## 11. Quy trình refactor lặp tri thức an toàn
+## 11. Safe Workflow for Refactoring Knowledge Duplication
 
-Khi đã xác nhận nhiều đoạn chứa cùng một quyết định, có thể làm theo các bước:
+Once you confirm multiple spots hold the same decision, proceed as follows:
 
-1. **Xác định quy tắc chính thức.** Viết lại bằng ngôn ngữ nghiệp vụ, làm rõ điều kiện, dữ liệu đầu vào, đơn vị đo, ngoại lệ và nguồn có thẩm quyền.
-2. **Liệt kê mọi điểm sử dụng đã biết.** Không chỉ các clone được công cụ báo: tìm những biểu diễn khác cú pháp, cấu hình, tài liệu và API liên quan trong phạm vi được phép.
-3. **Ghi nhận hành vi hiện tại.** Tạo test đặc trưng cho trường hợp biên, lỗi và những khác biệt cần giữ. Nếu hai bản đã lệch, cần quyết định bản nào đúng thay vì hợp nhất tùy tiện.
-4. **Chọn chỗ sở hữu abstraction.** Một lớp chính sách, module miền nghiệp vụ, schema, nguồn cấu hình hoặc service có thẩm quyền — tùy kiến trúc.
-5. **Thay từng điểm gọi.** Tạo API rõ ý nghĩa, giữ tương thích nếu cần, không lộ chi tiết hạ tầng không liên quan.
-6. **Kiểm thử nhiều cấp.** Unit test cho quy tắc chung; test cho consumer sử dụng đúng; integration/contract test nếu có nhiều ứng dụng, dữ liệu hoặc quy trình triển khai.
-7. **Đo lại và review ranh giới.** Xem giảm lặp cú pháp có đi kèm giảm số nguồn tri thức hay không; kiểm tra coupling, độ phức tạp và hành vi.
-8. **Cập nhật tài liệu và quy trình thay đổi.** Ghi nơi sở hữu chính sách, cách kiểm tra và điều kiện cần xem lại thiết kế.
+1. **Specify the official rule.** Write it in domain language, clarifying conditions, inputs, units, exceptions, and the authoritative owner.
+2. **List all known usage points.** Look beyond tool-flagged clones: check differently structured variants, configs, docs, and related APIs within scope.
+3. **Pin down current behavior.** Write characterization tests for boundaries, failures, and differences to preserve. If copies already drifted, decide which is right rather than merging arbitrarily.
+4. **Choose the abstraction owner.** A policy class, domain module, schema, central config, or authoritative service—depending on architecture.
+5. **Replace call sites incrementally.** Design a clear API, maintain compatibility if needed, and avoid leaking unrelated infrastructure details.
+6. **Test at multiple levels.** Unit tests for the shared rule; consumer tests verifying proper usage; integration/contract tests across apps, data stores, or deployments.
+7. **Re-measure and review boundaries.** Check whether fewer duplicated lines came with fewer knowledge sources; check coupling, complexity, and behavior.
+8. **Update documentation and change procedures.** Record where the policy lives, how to verify it, and when to revisit the design.
 
-Không cần làm đủ tám bước theo một quy trình hành chính cứng cho vài dòng nhỏ. Ý chính là **không sửa hàng loạt chỉ dựa vào hình dạng**, đặc biệt với quy tắc ảnh hưởng dữ liệu, tiền và quyền truy cập.
+You do not need a rigid eight-step ceremony for a few minor lines. The point is **never merging blindly by visual shape**, especially for rules governing data, money, or access control.
 
-### Một sơ đồ quyết định
+### A Decision Flow
 
 ```mermaid
 flowchart TD
-    A["Công cụ/reviewer thấy mã giống nhau"] --> B{"Hai nơi có biểu diễn cùng quyết định?"}
-    B -->|"Không / chưa rõ"| C["Giữ ranh giới, tìm bằng chứng"]
-    B -->|"Có"| D{"Cùng lý do thay đổi và hợp đồng?"}
-    D -->|"Không"| E["Làm rõ khác biệt, tránh abstraction sai"]
-    D -->|"Có"| F{"Có nguồn sở hữu và cách dùng chung phù hợp?"}
-    F -->|"Có"| G["Trích xuất quy tắc + test hồi quy"]
-    F -->|"Chưa"| H["Dùng version/contract test, lập kế hoạch"]
-    G --> I["Đo lại + kiểm tra coupling và hành vi"]
+    A["Tool/reviewer spots similar code"] --> B{"Do both express the same decision?"}
+    B -->|"No / unclear"| C["Keep boundaries, gather evidence"]
+    B -->|"Yes"| D{"Same reason to change and contract?"}
+    D -->|"No"| E["Clarify differences, avoid wrong abstraction"]
+    D -->|"Yes"| F{"Appropriate owner and sharing mechanism?"}
+    F -->|"Yes"| G["Extract rule + regression tests"]
+    F -->|"Not yet"| H["Use versioning/contract tests, plan transition"]
+    G --> I["Re-measure + check coupling and behavior"]
     C --> I
     E --> I
     H --> I
 ```
 
-Các câu hỏi trong hình giúp tránh hai cực đoan: **xem mọi đoạn giống nhau là lỗi** hoặc **bỏ qua mọi hình thức sao chép vì sợ abstraction**.
+These questions help avoid both extremes: **treating all matching code as a bug** or **ignoring all duplication out of fear of abstraction**.
 
-## 12. Các sai lầm khi tối ưu chỉ số lặp
+## 12. Mistakes When Optimizing Duplication Metrics
 
-### 12.1. Dùng “duplication = 0%” làm mục tiêu duy nhất
+### 12.1. Treating "0% Duplication" as the Sole Goal
 
-Tỷ lệ 0% không bảo đảm hệ thống dễ bảo trì. Một lớp helper rất lớn với nhiều cờ và nhánh có thể tránh clone detection nhưng khiến mọi thay đổi tác động đến nhiều consumer. Chỉ số cần được xem cùng chất lượng abstraction và mức độ rõ ràng của hợp đồng.
+A 0% rate does not guarantee maintainability. One bloated helper full of flags and branches can defeat clone detection while making every edit ripple across consumers. Evaluate the metric alongside abstraction quality and contract clarity.
 
-### 12.2. Đổi tên biến hoặc đảo thứ tự câu lệnh để qua gate
+### 12.2. Renaming Variables or Reordering Statements to Pass Gates
 
-Nếu mục đích chỉ là làm công cụ không nhận ra clone, tri thức có thể vẫn bị sao chép. Thay đổi hình dạng mà không thống nhất nguồn chính sách sẽ không giảm nguy cơ sai lệch khi quy tắc đổi.
+If the goal is merely evading the detector, knowledge stays duplicated. Changing surface syntax without unifying the policy source does not lower drift risk when rules evolve.
 
-### 12.3. Sao chép vì “chỉ vài dòng”
+### 12.3. Copying Because "It's Only a Few Lines"
 
-Có thể chấp nhận vài dòng giống nhau nếu chúng thuộc hai trách nhiệm độc lập. Nhưng **kích thước nhỏ không làm một quy tắc trùng trở nên vô hại**. Hai chữ `>=` và `>` ở ngưỡng tiền có thể tạo sai lệch lớn dù chỉ khác một ký tự.
+Repeating a few lines can be fine when they belong to independent responsibilities. Yet **small size does not make duplicated rules harmless**. The two operators `>=` and `>` on a monetary threshold cause major bugs despite a one-character difference.
 
-### 12.4. Trích xuất helper khi chưa hiểu khác biệt
+### 12.4. Extracting Helpers Before Understanding Differences
 
-Nếu hai luồng có ngoại lệ khác nhau mà người sửa chưa nhận diện, refactor có thể xóa mất quy tắc hợp lệ. Hãy kiểm tra các tình huống thực tế, test và chủ sở hữu nghiệp vụ trước.
+If two flows have subtle exceptions the author missed, refactoring can silently delete a valid rule. Check real scenarios, tests, and domain owners first.
 
-### 12.5. Dùng một superclass hoặc generic helper quá rộng
+### 12.5. Overly Broad Base Classes or Generic Helpers
 
-Kế thừa chỉ vì các lớp giống vài dòng có thể đưa đến cấu trúc khó thay đổi. Một hàm chung có quá nhiều tham số hoặc interface mô phỏng toàn bộ hệ thống cũng có chi phí. **Trừu tượng hóa theo hành vi và lý do thay đổi**, không theo số dòng lặp.
+Inheriting just because classes share a few lines creates rigid hierarchies. A shared function with too many parameters or an interface modeling everything carries heavy costs too. **Abstract around behavior and reasons to change**, not line count.
 
-### 12.6. Chỉ nhìn clone report của mã Java
+### 12.6. Inspecting Only Java Clone Reports
 
-Quy tắc có thể bị lặp giữa Java, frontend, SQL, JSON schema, cấu hình và tài liệu. Một báo cáo chỉ quét `.java` không thể thay việc review các nguồn tri thức liên hệ.
+Rules can be duplicated across Java, frontend code, SQL, JSON schemas, configs, and docs. Scanning only `.java` files cannot replace reviewing related knowledge sources.
 
-### 12.7. Bỏ qua rủi ro sau khi gom
+### 12.7. Ignoring Post-Consolidation Coupling Risks
 
-Đưa quy tắc vào module chung cần kiểm tra vòng đời phát hành, quyền sở hữu, cách xử lý lỗi và khả năng tương thích. Nếu sửa một chính sách làm hai dịch vụ phải phát hành đồng thời dù trước đây độc lập, chi phí coupling có thể đã tăng.
+Moving a rule into a shared module requires checking release lifecycles, ownership, error handling, and compatibility. If updating one policy forces two formerly independent services to deploy in lockstep, coupling cost may have risen.
 
-### 12.8. Xóa code sinh hoặc migration lịch sử để giảm tỷ lệ
+### 12.8. Deleting Generated Code or Historical Migrations to Lower Percentages
 
-Đây thường là tối ưu nhầm đối tượng. Mã sinh nên được quản lý từ generator/schema; migration lịch sử cần giữ khả năng tái hiện đúng dữ liệu. Quy tắc loại trừ khỏi metric nên được **ghi rõ, nhất quán và có lý do**, không chỉnh tùy hứng để dashboard đẹp.
+This optimizes the wrong target. Manage generated code via generators/schemas; keep historical migrations immutable to reproduce data states reliably. Metric exclusions should be **documented, consistent, and justified**, not tweaked whimsically to beautify dashboards.
 
-## 13. Checklist code review khi gặp báo cáo duplication
+## 13. Code Review Checklist for Duplication Reports
 
-Với mỗi khối bị đánh dấu, hãy kiểm tra:
+For every flagged block, verify:
 
-1. **Đang so sánh gì?** Cùng ngôn ngữ, cùng phiên bản công cụ, cùng phạm vi và đơn vị đo?
-2. **Khối lặp thuộc loại nào?** Sao chép nguyên văn, đổi tên, gần giống, hay giống về ngữ nghĩa?
-3. **Quy tắc nào được biểu diễn?** Nó là một quyết định có nguồn sở hữu rõ hay chỉ mẫu cú pháp?
-4. **Hai vị trí có cùng lý do thay đổi không?** Có bằng chứng từ yêu cầu và lịch sử sửa đổi không?
-5. **Các trường hợp biên và ngoại lệ có thật sự giống không?** Có khác đơn vị tiền, thời điểm, tenant hoặc phiên bản?
-6. **Dùng chung sẽ tạo phụ thuộc nào?** Hướng import, thư viện chung, phiên bản API hoặc triển khai độc lập?
-7. **Có thể bảo vệ hành vi bằng test không?** Unit test quy tắc, consumer test, integration/contract test khi cần?
-8. **Có phương án tốt hơn xóa code không?** Chẳng hạn sinh từ schema, dùng policy object hoặc quản lý dữ liệu cấu hình?
-9. **Sau thay đổi, ai sở hữu quy tắc?** Người khác có biết cần sửa ở đâu và kiểm tra gì không?
-10. **Tác động chất lượng có thực không?** Số nguồn tri thức giảm, lỗi lệch chính sách giảm, hay chỉ tỷ lệ dòng lặp giảm?
+1. **What is being compared?** Same language, tool version, scope, and measurement unit?
+2. **What kind of clone is it?** Exact copy, renamed, near-similar, or semantically similar?
+3. **What rule is expressed?** Is it an owned decision or merely syntactic boilerplate?
+4. **Do both places share a reason to change?** Is there evidence from requirements and edit history?
+5. **Are boundaries and exceptions truly identical?** Any currency, timing, tenant, or version differences?
+6. **What dependencies will sharing introduce?** Import direction, shared libraries, API versions, or independent deployment?
+7. **Can behavior be protected by tests?** Policy unit tests, consumer tests, integration/contract tests as needed?
+8. **Is there a better alternative to deleting code?** Generating from schema, policy objects, or central config data?
+9. **After editing, who owns the rule?** Will others know where to update and what to check?
+10. **Is quality improvement real?** Fewer knowledge sources and policy-drift bugs, or only a lower duplicated-line percentage?
 
-Một phản hồi code review tốt có thể là:
+A helpful review comment reads:
 
-> “Công cụ báo hai khối giống nhau, nhưng chúng xử lý hai loại định danh khác chủ sở hữu. Trước khi gom validator, ta cần xác nhận hai loại thật sự dùng chung tiêu chuẩn và sẽ đổi cùng nhau.”
+> "The tool flagged these two blocks, but they validate two identifier types with separate owners. Before merging validators, let's confirm whether both genuinely share one standard and change together."
 
-Hoặc:
+Or:
 
-> “Hai chỗ tính phí giao hàng khác cú pháp nhưng cùng áp dụng một ngưỡng do chính sách bán hàng quyết định. Nên đưa ngưỡng và điều kiện miễn phí vào một policy có test ở giá trị biên.”
+> "These two fee calculations differ in syntax yet enforce the same sales-ops threshold. Let's extract the threshold and free-shipping condition into one policy with boundary tests."
 
-Những nhận xét này tập trung vào **quyết định cần bảo trì**, thay vì chỉ yêu cầu giảm chỉ số.
+These comments focus on **decisions to maintain**, not merely demanding a lower score.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-**Câu 1.** Một công cụ báo 12% dòng lặp trong module. Có thể kết luận module “kém chất lượng 12%” không?
+**Question 1.** A tool reports 12% duplicated lines in a module. Can we conclude the module is "12% lower quality"?
 
-*Gợi ý:* Không. Chỉ số nói về một cách đếm lặp cú pháp trong phạm vi và cấu hình cụ thể; không đo tỷ lệ bug hay chất lượng tổng thể. Cần xem các clone group và ngữ cảnh.
+*Hint:* No. The metric reflects one syntactic counting method under specific scope and settings; it measures neither bug rate nor overall quality. Inspect the clone groups and context.
 
-**Câu 2.** Một nhóm đổi tên biến và tách một `if` thành hai `if`, làm công cụ ngừng báo lặp. Tri thức đã hết bị sao chép chưa?
+**Question 2.** A team renames variables and splits one `if` into two `if`s, making the detector stop flagging duplication. Has knowledge duplication disappeared?
 
-*Gợi ý:* Chưa chắc. Nếu hai đoạn vẫn giữ cùng chính sách và phải cùng thay khi chính sách đổi, lặp tri thức vẫn tồn tại dù hình dạng khác.
+*Hint:* Not necessarily. If both snippets still enforce the same policy and must update together when it changes, knowledge duplication persists despite different syntax.
 
-**Câu 3.** Hai regex hiện giống nhau nhưng do hai nhóm nghiệp vụ độc lập quyết định. Có bắt buộc tạo `CommonValidator` không?
+**Question 3.** Two regexes currently match, but two independent business teams own them. Must we create `CommonValidator`?
 
-*Gợi ý:* Không. Cần hiểu tiêu chuẩn có thật sự chung hay chỉ tình cờ giống. Việc gom có thể tạo coupling và khiến thay đổi một quy tắc ảnh hưởng quy tắc khác.
+*Hint:* No. Confirm whether the standard is truly shared or coincidental. Merging can create coupling so changing one rule disrupts the other.
 
-**Câu 4.** `QuoteCalculator` và `CheckoutCalculator` dùng hai cách viết cùng mức phí giao hàng và đã từng lệch ngưỡng khi cập nhật. Đây là dấu hiệu gì?
+**Question 4.** `QuoteCalculator` and `CheckoutCalculator` write the same shipping fee rule differently and once drifted during a threshold update. What does this indicate?
 
-*Gợi ý:* Lặp tri thức mạnh: cùng quyết định có nhiều nơi bảo trì. Nên xác định nguồn chính sách, đưa về một policy/hợp đồng dùng chung phù hợp và bổ sung test biên.
+*Hint:* Strong knowledge duplication: one decision maintained in multiple places. Identify the policy owner, consolidate into an appropriate shared policy/contract, and add boundary tests.
 
-**Câu 5.** Sau refactor, tỷ lệ dòng lặp giảm từ 8% xuống 5%, nhưng helper mới có bảy cờ boolean và nhiều nhánh. Có thể kết luận refactor tốt không?
+**Question 5.** After refactoring, duplication drops from 8% to 5%, yet the new helper has seven boolean flags and many branches. Can we conclude the refactor was good?
 
-*Gợi ý:* Chưa. Cần đánh giá khả năng đọc, cohesion, coupling, số tổ hợp hành vi, chi phí test và những thay đổi có phải đi cùng nhau không.
+*Hint:* Not yet. Assess readability, cohesion, coupling, behavioral combinations, testing cost, and whether consumers actually belong together.
 
-**Câu 6.** Một `List` trong hai test đều chứa ba sản phẩm giống nhau. Có cần tạo một `GlobalTestFixture` cho tất cả test không?
+**Question 6.** A `List` in two tests holds the same three products. Should we extract a `GlobalTestFixture` for every test?
 
-*Gợi ý:* Không nhất thiết. Test tự chứa có thể dễ đọc, ít phụ thuộc vào fixture toàn cục. Chỉ chia sẻ khi nó thể hiện một khái niệm chung ổn định và giúp test rõ hơn.
+*Hint:* Not necessarily. Self-contained tests are often clearer and less coupled to global fixtures. Share only when representing a stable shared concept that improves clarity.
 
-**Câu 7.** Cùng một quy tắc về số lượng tối đa nằm trong Java backend và JavaScript frontend. Vì khác ngôn ngữ nên không thể là lặp tri thức?
+**Question 7.** The same max-quantity rule sits in Java backend and JavaScript frontend. Because they use different languages, can it still be knowledge duplication?
 
-*Gợi ý:* Sai. Nếu đây là một quy tắc sản phẩm duy nhất, vẫn có nguy cơ lệch. Cân nhắc nguồn schema/cấu hình có thẩm quyền và contract test; không nhất thiết phải dùng cùng một file nhị phân.
+*Hint:* Yes—assuming it is not impossible just because of different languages, it is wrong to dismiss it. If it is one product rule, drift risk remains. Consider an authoritative schema/config source and contract tests rather than sharing binaries.
 
-**Câu 8.** Vì sao code generator có thể tạo ra nhiều dòng giống nhau mà người bảo trì không nên sửa từng bản sinh?
+**Question 8.** Why might a code generator emit many matching lines that maintainers should not edit individually?
 
-*Gợi ý:* Nguồn tri thức có thể nằm ở template/schema. Sửa bản sinh dễ bị ghi đè; nên chỉnh nguồn và tái sinh theo quy trình.
+*Hint:* Knowledge lives in the template/schema. Editing generated files risks being overwritten; edit the source and regenerate consistently.
 
-**Câu 9.** Hai service cùng cần chính sách tính phí nhưng triển khai độc lập. Có nên luôn chia sẻ một thư viện Java chung?
+**Question 9.** Two independently deployed services need the same fee policy. Should they always share a common Java library?
 
-*Gợi ý:* Không có đáp án cố định. Cần cân nhắc version, ownership, lịch phát hành, tính nhất quán, coupling và khả năng kiểm thử hợp đồng; thư viện chung chỉ là một phương án.
+*Hint:* No single answer fits all. Weigh versioning, ownership, release schedules, consistency requirements, coupling, and contract testing; a shared library is just one option.
 
-**Câu 10.** Một module có 100 dòng lặp trên 1.900 dòng được đo. Tỷ lệ lặp theo định nghĩa minh họa ở mục 3 là bao nhiêu?
+**Question 10.** A module has 100 duplicated lines out of 1,900 measured lines. What is the duplication rate under Section 3's illustrative definition?
 
-*Gợi ý:* `100 / 1.900 × 100 ≈ 5,26%`. Phải ghi rõ phạm vi/mẫu số và không hiểu con số này là mức độ sai của mã.
+*Hint:* `100 / 1,900 × 100 ≈ 5.26%`. State the scope and denominator, and do not interpret this number as the code's defect level.
 
-**Câu 11.** Một báo cáo không phát hiện hai nơi cùng tính “đơn đã thanh toán” bằng hai điều kiện khác nhau. Điều này chứng minh không có lặp tri thức không?
+**Question 11.** A report does not flag two places computing "paid order" using two different conditions. Does that prove there is no knowledge duplication?
 
-*Gợi ý:* Không. Công cụ dò lặp cú pháp có thể bỏ sót biểu diễn khác cấu trúc; phải phân tích quy tắc và các điểm quyết định dựa trên hợp đồng nghiệp vụ.
+*Hint:* No. Syntactic clone detectors miss structurally different representations; analyze business rules and decision points against domain contracts.
 
-**Câu 12.** Sau khi gom hai nơi tính phí vào một policy, các unit test của policy đều xanh. Có thể bỏ mọi test của quote và checkout không?
+**Question 12.** After centralizing two fee calculations into one policy, all policy unit tests pass. Can we delete all quote and checkout tests?
 
-*Gợi ý:* Không. Cần kiểm tra consumer gọi đúng policy và kết quả được chuyển qua ranh giới thật; unit test của policy không chứng minh wiring và dữ liệu đầu vào đúng trong hệ thống.
+*Hint:* No. Verify consumers invoke the policy properly and pass data across real boundaries; policy unit tests do not prove system wiring or inputs.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Mức lặp mã là chỉ số hữu ích để tìm nơi có dấu hiệu sao chép, nhưng không phải thước đo trực tiếp của lặp tri thức hay chất lượng tổng thể.** Lặp cú pháp là sự giống nhau về hình dạng mã; lặp tri thức là việc cùng một quyết định hoặc quy tắc có nhiều bản biểu diễn cần đồng bộ. Chúng có thể cùng tồn tại, cũng có thể không.
+**Code duplication is a helpful metric for finding copy-paste candidates, not a direct measure of knowledge duplication or overall quality.** Syntactic duplication is similarity in code shape; knowledge duplication is having multiple representations of the same decision or rule that must stay synchronized. They can occur together or separately.
 
-Khi đánh giá một clone, hãy hỏi **“đây có phải cùng một sự thật, do cùng một nơi quyết định và phải đổi cùng nhau không?”**. Nếu đúng, cân nhắc một nguồn chính sách có hợp đồng rõ và kiểm thử bảo vệ. Nếu không, giữ các trách nhiệm tách biệt có thể tốt hơn việc gom chỉ để giảm phần trăm.
+When evaluating a clone, ask **"is this the same fact, owned by the same decision-maker, that must change together?"**. If yes, consider a single policy owner with a clear contract and protective tests. If not, keeping responsibilities separate can beat merging just to lower a percentage.
 
-Sử dụng chỉ số cùng **bối cảnh thay đổi, mức độ ảnh hưởng, cohesion, coupling, kiểm thử và bằng chứng vận hành** sẽ giúp nhóm tránh cả sao chép nguy hiểm lẫn abstraction quá sớm, từ đó làm mã nguồn **đáng tin cậy, dễ hiểu và dễ thay đổi an toàn hơn**.
+Pairing metrics with **change context, impact, cohesion, coupling, tests, and operational evidence** helps teams avoid both risky copy-pasting and premature abstraction—making source code **reliable, understandable, and safer to change**.

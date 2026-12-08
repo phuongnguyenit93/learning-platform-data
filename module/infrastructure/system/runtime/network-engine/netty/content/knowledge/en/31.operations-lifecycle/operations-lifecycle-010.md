@@ -1,55 +1,55 @@
-# Giới hạn CPU, RAM và socket khi chạy trong container
+# CPU, RAM, and Socket Limits When Running in Containers
 
-Một ứng dụng Netty có thể xử lý hàng nghìn kết nối đồng thời, nhưng khả năng đó luôn bị giới hạn bởi tài nguyên mà container được cấp. Khi CPU bị throttling, EventLoop xử lý chậm và độ trễ tăng. Khi bộ nhớ vượt giới hạn cgroup, kernel có thể kết thúc JVM dù heap chưa đầy. Khi hết file descriptor hoặc cổng nguồn, ứng dụng không thể mở thêm kết nối dù máy chủ vẫn còn CPU và RAM.
+A Netty application can handle thousands of concurrent connections, yet that capacity is always bounded by the resources granted to its container. When CPU is throttled, EventLoops process slowly and latency spikes. When memory exceeds cgroup limits, the kernel can kill the JVM even when the heap is not full. When file descriptors or ephemeral source ports run out, the application cannot open additional connections even if the host still has spare CPU and RAM.
 
-Bài học này hướng dẫn cách đọc giới hạn tài nguyên của container, lập ngân sách cho JVM và Netty, cấu hình số EventLoop và socket phù hợp, rồi chẩn đoán sự cố trong môi trường Docker hoặc Kubernetes. Các ví dụ tập trung vào ứng dụng TCP client/server; những nguyên tắc về CPU, bộ nhớ và file descriptor cũng áp dụng cho UDP.
+This lesson explains how to read container resource limits, budget JVM and Netty memory, configure appropriate EventLoop and socket counts, and diagnose incidents in Docker or Kubernetes environments. Examples focus on TCP client/server applications; the principles around CPU, memory, and file descriptors apply to UDP as well.
 
-## 1. Nhìn tài nguyên theo ba lớp
+## 1. Viewing Resources Across Three Layers
 
-Khi vận hành Netty trong container, cần phân biệt ba lớp có liên quan:
+When operating Netty in containers, distinguish three related layers:
 
-| Lớp | Tài nguyên cần theo dõi | Khi cạn tài nguyên |
+| Layer | Resources to Monitor | When Exhausted |
 |---|---|---|
-| JVM và Netty | CPU mà JVM nhìn thấy, heap, direct buffer, thread, hàng đợi tác vụ | EventLoop chậm, cấp phát thất bại, `OutOfMemoryError`, độ trễ tăng |
-| Container và cgroup | CPU quota, memory limit, số process/thread nếu có giới hạn | CPU bị throttling hoặc container bị OOM kill |
-| Kernel và network namespace | File descriptor, socket buffer, hàng đợi TCP, cổng nguồn | Không mở được socket, kết nối bị từ chối hoặc gói tin bị rơi |
+| JVM and Netty | CPU visible to JVM, heap, direct buffers, threads, task queues | Slow EventLoops, allocation failures, `OutOfMemoryError`, rising latency |
+| Container and cgroup | CPU quota, memory limit, process/thread limits if enforced | CPU throttling or container OOM kill |
+| Kernel and network namespace | File descriptors, socket buffers, TCP queues, source ports | Unable to open sockets, connection refusals, or dropped packets |
 
-Các lớp này không có cùng một cách tính. `-Xmx` chỉ đặt trần heap Java; nó không phải giới hạn tổng RAM của container. Số CPU mà `Runtime.availableProcessors()` trả về cũng cần được kiểm chứng với giới hạn CPU thực tế. Tương tự, số kết nối ứng dụng mong muốn phải thấp hơn giới hạn file descriptor và phải tính đến các socket cùng tài nguyên phụ trợ khác.
+These layers are not accounted for identically. `-Xmx` only caps the Java heap; it is not the container's total RAM limit. The CPU count returned by `Runtime.availableProcessors()` must also be verified against actual CPU limits. Likewise, the target connection count must stay below the file descriptor limit while accounting for auxiliary sockets and other resources.
 
-Một quy trình vận hành tốt bắt đầu bằng việc đọc giới hạn từ container đang chạy, sau đó cấu hình JVM/Netty theo các giới hạn đó và cuối cùng quan sát số liệu khi tải tăng.
+A solid operational workflow starts by reading limits from the running container, configuring JVM/Netty to fit those limits, and observing telemetry as load increases.
 
-## 2. Giới hạn CPU và cách chọn EventLoop
+## 2. CPU Limits and Choosing EventLoops
 
-### 2.1 CPU request, CPU limit và throttling
+### 2.1 CPU Request, CPU Limit, and Throttling
 
-Trong Kubernetes, `resources.requests.cpu` giúp scheduler quyết định nơi đặt Pod và là cơ sở cho phân bổ CPU tương đối. `resources.limits.cpu` đặt giới hạn sử dụng CPU. Trong Docker, `--cpus` thường được chuyển thành quota và period của CFS. Vì vậy, container có thể nhìn thấy nhiều CPU trên host nhưng chỉ được dùng một phần thời gian CPU.
+In Kubernetes, `resources.requests.cpu` guides scheduler Pod placement and establishes relative CPU shares. `resources.limits.cpu` sets the cap on CPU usage. In Docker, `--cpus` is typically translated into CFS quota and period. Consequently, a container may see many host CPUs while only being permitted to consume a fraction of CPU time.
 
-Với cgroup v2, các tệp thường gặp ở `/sys/fs/cgroup` gồm:
+With cgroup v2, common files under `/sys/fs/cgroup` include:
 
 ```bash
 cat /sys/fs/cgroup/cpu.max
 cat /sys/fs/cgroup/cpu.stat
 ```
 
-`cpu.max` có dạng `quota period`, tính bằng micro giây. Ví dụ:
+`cpu.max` has the form `quota period`, in microseconds. For example:
 
 ```text
 200000 100000
 ```
 
-Quota 200.000 micro giây trong period 100.000 micro giây tương đương tối đa khoảng hai CPU. Giá trị `max 100000` biểu thị không đặt quota ở cấp cgroup đó. `cpu.stat` có các bộ đếm như `nr_throttled` và `throttled_usec`; nếu các bộ đếm này tăng nhanh trong lúc tải cao, container đang bị giới hạn thời gian CPU.
+A quota of 200,000 microseconds per 100,000-microsecond period corresponds to at most roughly two CPUs. The value `max 100000` indicates no quota is enforced at that cgroup level. `cpu.stat` exposes counters such as `nr_throttled` and `throttled_usec`; if these rise rapidly under load, the container is being throttled for CPU time.
 
-Ở cgroup v1, các tệp tương ứng thường là `cpu.cfs_quota_us`, `cpu.cfs_period_us` và `cpu.stat`. Đường dẫn mount thực tế có thể khác tùy runtime và cấu hình namespace, vì vậy hãy xác định mount cgroup của container trước khi kết luận rằng một tệp không tồn tại.
+On cgroup v1, the corresponding files are typically `cpu.cfs_quota_us`, `cpu.cfs_period_us`, and `cpu.stat`. Actual mount paths vary by runtime and namespace configuration, so identify the container's cgroup mount before concluding a file does not exist.
 
-CPU throttling thường biểu hiện bằng latency tăng theo đợt, throughput không tăng dù thêm request, và thời gian xử lý callback trong EventLoop kéo dài. Một máy chủ vẫn có thể báo CPU tổng thể thấp nếu quan sát ở host, trong khi riêng container đã dùng hết quota được cấp.
+CPU throttling typically manifests as periodic latency spikes, flat throughput despite rising requests, and prolonged EventLoop callback execution times. A host machine may still report low overall CPU utilization while a specific container has exhausted its allocated quota.
 
-### 2.2 Chọn số EventLoop theo quota và loại công việc
+### 2.2 Sizing EventLoops by Quota and Workload Type
 
-Netty dùng EventLoop để xử lý I/O và các callback gắn với Channel. Một EventLoop thường phục vụ nhiều Channel; không cần tạo một thread cho mỗi kết nối. Tuy nhiên, một callback chạy lâu sẽ giữ EventLoop và làm chậm các Channel khác đang được phục vụ bởi thread đó.
+Netty uses EventLoops to process I/O and Channel-bound callbacks. One EventLoop normally serves multiple Channels; there is no need for one thread per connection. However, a long-running callback pins the EventLoop and delays other Channels served by that thread.
 
-Netty có thể chọn số thread mặc định dựa trên số processor JVM nhìn thấy và thuộc tính hệ thống của phiên bản đang dùng. Không nên mặc định rằng con số đó đã khớp với CPU quota. Hãy kiểm tra JDK có hỗ trợ nhận biết cgroup, xác minh `Runtime.getRuntime().availableProcessors()` bên trong chính container, rồi cấu hình rõ ràng khi cần. Với JDK hỗ trợ, `-XX:ActiveProcessorCount=N` có thể dùng để điều chỉnh số processor JVM nhìn thấy; chỉ đặt giá trị này khi đã đối chiếu với quota triển khai.
+Netty chooses its default thread count based on the processor count visible to the JVM and system properties for the version in use. Do not assume that number matches the CPU quota. Verify that the JDK supports cgroup awareness, check `Runtime.getRuntime().availableProcessors()` inside the container itself, and configure explicitly when needed. On supporting JDKs, `-XX:ActiveProcessorCount=N` can adjust the processor count visible to the JVM; set this only after cross-checking against the deployment quota.
 
-Ví dụ cấu hình số thread I/O qua thuộc tính ứng dụng:
+Example configuring I/O thread count via an application property:
 
 ```java
 int ioThreads = Integer.getInteger(
@@ -65,16 +65,16 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .channel(NioServerSocketChannel.class);
 ```
 
-Có thể truyền `-Dapp.netty.io-threads=2` khi chạy ứng dụng để đặt cấu hình theo môi trường. Con số trong ví dụ chỉ minh họa cách cấu hình; số EventLoop phù hợp phải được xác định bằng thử tải với quota, số kết nối và mức độ xử lý CPU thực tế.
+You can pass `-Dapp.netty.io-threads=2` at launch to match the environment. Numbers in this example only illustrate configuration mechanics; appropriate EventLoop counts must be determined via load testing against the real quota, connection count, and CPU processing weight.
 
-Các nguyên tắc lựa chọn:
+Selection guidelines:
 
-- Với tác vụ I/O chủ yếu, một EventLoop có thể quản lý nhiều kết nối. Tăng số thread không tự động làm throughput tăng nếu CPU quota đã bão hòa.
-- Với callback tiêu tốn CPU, thêm EventLoop có thể làm tăng tranh chấp CPU và throttling. Hãy đo thời gian callback và cân nhắc chuyển phần tính toán sang executor riêng có kích thước hữu hạn.
-- Không thực hiện truy vấn đồng bộ, chờ khóa lâu, đọc/ghi file đồng bộ hoặc gọi dịch vụ từ xa theo kiểu blocking trên EventLoop.
-- Giữ hàng đợi của executor ở mức hữu hạn. Một pool lớn với hàng đợi không giới hạn có thể biến tình trạng quá tải CPU thành tăng RAM và latency.
+- For primarily I/O-bound workloads, one EventLoop can manage many connections. Adding threads will not automatically raise throughput if CPU quota is already saturated.
+- For CPU-heavy callbacks, adding EventLoops can worsen CPU contention and throttling. Measure callback duration and consider moving computation to a bounded-size dedicated executor.
+- Never run synchronous queries, long lock waits, synchronous file I/O, or blocking remote calls on the EventLoop.
+- Keep executor queues bounded. A large pool with an unbounded queue can turn CPU overload into growing RAM consumption and latency.
 
-Ví dụ, một handler cần chạy công việc blocking hoặc tính toán nặng có thể được gắn với `DefaultEventExecutorGroup`:
+For instance, a handler needing blocking or heavy computation can be attached to a `DefaultEventExecutorGroup`:
 
 ```java
 DefaultEventExecutorGroup businessGroup =
@@ -83,15 +83,15 @@ DefaultEventExecutorGroup businessGroup =
 pipeline.addLast(businessGroup, new BusinessHandler());
 ```
 
-Kích thước pool và hàng đợi cần được giới hạn theo tải, đồng thời phải đóng group khi ứng dụng dừng. Việc chuyển handler sang executor khác cũng cần xem xét thứ tự xử lý và thread-safety của trạng thái mà handler chia sẻ.
+Pool size and queues must be bounded to match load, and the group must be closed when the application stops. Moving a handler to another executor also requires considering execution ordering and thread safety of any state the handler shares.
 
-## 3. Lập ngân sách RAM cho JVM và Netty
+## 3. Budgeting RAM for JVM and Netty
 
-### 3.1 Memory limit của container khác với heap
+### 3.1 Container Memory Limit Differs from Heap
 
-Container bị giới hạn tổng bộ nhớ bởi cgroup. JVM có thể sử dụng nhiều vùng ngoài heap, còn kernel có thể tính một phần bộ nhớ socket vào ngân sách memory của cgroup. Do đó, container có thể bị OOM kill trong khi heap vẫn còn dung lượng.
+Containers have total memory capped by cgroups. The JVM uses multiple non-heap regions, and the kernel may also charge portions of socket memory against the cgroup memory budget. Thus, a container can be OOM-killed while the heap still has free space.
 
-Với cgroup v2, kiểm tra:
+With cgroup v2, inspect:
 
 ```bash
 cat /sys/fs/cgroup/memory.max
@@ -100,43 +100,43 @@ cat /sys/fs/cgroup/memory.events
 cat /sys/fs/cgroup/memory.stat
 ```
 
-`memory.max` là giới hạn, `memory.current` là mức sử dụng hiện tại. `memory.events` ghi nhận các sự kiện như `oom` và `oom_kill`. `memory.stat` phân rã bộ nhớ theo loại; trên kernel hỗ trợ, trường `sock` giúp quan sát bộ nhớ socket được tính vào cgroup. Với cgroup v1, các tên thường gặp là `memory.limit_in_bytes`, `memory.usage_in_bytes` và `memory.failcnt`.
+`memory.max` is the limit, `memory.current` is current usage. `memory.events` records events like `oom` and `oom_kill`. `memory.stat` breaks memory down by category; on supported kernels, the `sock` field reveals socket memory charged to the cgroup. On cgroup v1, common names are `memory.limit_in_bytes`, `memory.usage_in_bytes`, and `memory.failcnt`.
 
-Khi container bị kết thúc bởi OOM killer, log của JVM có thể không có `OutOfMemoryError` vì tiến trình bị kernel kết thúc trước khi JVM xử lý được lỗi cấp phát. Hãy đối chiếu trạng thái container, sự kiện cgroup và log nền tảng triển khai.
+When a container is terminated by the OOM killer, JVM logs may show no `OutOfMemoryError` because the kernel kills the process before the JVM handles an allocation failure. Correlate container status, cgroup events, and platform logs.
 
-### 3.2 Những thành phần phải đưa vào ngân sách
+### 3.2 Components That Must Enter the Budget
 
-Ngân sách bộ nhớ cần tính ít nhất các thành phần sau:
+Memory budgeting must account for at least the following components:
 
-| Thành phần | Nguồn sử dụng | Cách theo dõi hoặc kiểm soát |
+| Component | Source of Usage | How to Monitor or Control |
 |---|---|---|
-| Java heap | Object, collection, trạng thái phiên và dữ liệu ứng dụng | `-Xms`, `-Xmx`, heap metrics, GC logs |
-| Direct buffer | `ByteBuffer` trực tiếp và các đường cấp phát buffer ngoài heap | Direct memory metrics, `BufferPoolMXBean`, giới hạn JVM phù hợp |
-| Netty `ByteBuf` | Buffer heap hoặc direct do allocator của Netty quản lý | `PooledByteBufAllocator` metrics, cấu hình allocator, leak detection khi debug |
-| Metaspace và code cache | Metadata class, mã JIT | JVM memory metrics, các cờ giới hạn khi có cơ sở |
-| Thread stack | Stack của EventLoop, executor và các thread JVM khác | Số thread, `-Xss`, thread dump |
-| Native memory | JNI, TLS/OpenSSL, thư viện native và cấu trúc nội bộ JVM | Native memory tracking nếu được bật, RSS và công cụ hệ điều hành |
-| Socket buffer | Bộ đệm gửi/nhận TCP hoặc UDP trong kernel | Socket metrics, `ss`, `memory.stat` nếu có |
+| Java heap | Objects, collections, session state, and application data | `-Xms`, `-Xmx`, heap metrics, GC logs |
+| Direct buffers | Direct `ByteBuffer`s and off-heap buffer allocation paths | Direct memory metrics, `BufferPoolMXBean`, appropriate JVM limits |
+| Netty `ByteBuf` | Heap or direct buffers managed by Netty allocators | `PooledByteBufAllocator` metrics, allocator config, leak detection during debugging |
+| Metaspace and code cache | Class metadata, JIT compiled code | JVM memory metrics, limiting flags when justified |
+| Thread stacks | Stacks of EventLoops, executors, and other JVM threads | Thread count, `-Xss`, thread dumps |
+| Native memory | JNI, TLS/OpenSSL, native libraries, and JVM internal structures | Native memory tracking if enabled, RSS, and OS tools |
+| Socket buffers | TCP or UDP send/receive buffers in the kernel | Socket metrics, `ss`, `memory.stat` if available |
 
-`-Xmx` chỉ giới hạn heap. `-XX:MaxDirectMemorySize` áp dụng cho cơ chế direct buffer của JVM; đường cấp phát direct memory của Netty còn phụ thuộc phiên bản Netty và khả năng native/Unsafe của nền tảng. Vì vậy, không được xem một cờ JVM đơn lẻ là trần RSS của toàn bộ ứng dụng. Hãy theo dõi allocator của Netty và xác nhận giới hạn thực tế bằng thử tải trong đúng image triển khai.
+`-Xmx` only bounds heap. `-XX:MaxDirectMemorySize` applies to the JVM's direct buffer mechanism; Netty's direct memory allocation paths also depend on Netty version and platform native/Unsafe capabilities. Therefore, never treat a single JVM flag as the ceiling for total application RSS. Monitor Netty's allocator and confirm actual limits by load testing in the exact deployment image.
 
-Netty thường dùng pooled allocator để tái sử dụng buffer. Bộ nhớ đã được pool giữ lại có thể không giảm ngay khi lưu lượng giảm; điều đó tự nó chưa chứng minh có rò rỉ. Hãy phân biệt bộ nhớ pool đang giữ để tái sử dụng với buffer bị giữ tham chiếu ngoài ý muốn. Nếu `ByteBuf` không được giải phóng đúng vòng đời, direct memory có thể tăng dần và gây áp lực lên container.
+Netty typically uses pooled allocators to reuse buffers. Memory retained by the pool may not shrink immediately when traffic drops; that alone does not prove a leak. Distinguish pool-held memory kept for reuse from buffers with unintended retained references. If `ByteBuf`s are not released along their lifecycle, direct memory can grow steadily and pressure the container.
 
-### 3.3 Chọn heap và direct memory có dự phòng
+### 3.3 Choosing Heap and Direct Memory with Headroom
 
-Không đặt `-Xmx` bằng toàn bộ memory limit. Hãy dành chỗ cho direct buffer, metaspace, code cache, thread stack, native library, socket buffer và khoảng dự phòng cho biến động tải.
+Never set `-Xmx` equal to the entire memory limit. Leave room for direct buffers, metaspace, code cache, thread stacks, native libraries, socket buffers, and headroom for load fluctuations.
 
-Ví dụ minh họa với container có memory limit 1 GiB:
+Illustrative example for a container with a 1 GiB memory limit:
 
-| Khoản ngân sách | Mức dự kiến ban đầu |
+| Budget Item | Initial Estimate |
 |---|---:|
-| Java heap tối đa | 384 MiB |
-| Direct buffer dự kiến | 128 MiB |
-| Phần còn lại | 512 MiB |
+| Maximum Java heap | 384 MiB |
+| Expected direct buffers | 128 MiB |
+| Remaining headroom | 512 MiB |
 
-512 MiB còn lại phải đủ cho metaspace, code cache, thread stack, native memory, socket buffer và headroom. Đây không phải cấu hình mặc định cho mọi ứng dụng; cần điều chỉnh dựa trên số liệu RSS, allocator, số kết nối và GC trong thử tải. Nếu workload có nhiều kết nối hoặc payload lớn, socket buffer và direct `ByteBuf` có thể chiếm phần đáng kể.
+The remaining 512 MiB must cover metaspace, code cache, thread stacks, native memory, socket buffers, and safety margin. This is not a universal default for every app; adjust based on RSS, allocator metrics, connection counts, and GC behavior under load tests. For workloads with many connections or large payloads, socket buffers and direct `ByteBuf`s can take a substantial share.
 
-Một bộ cờ minh họa cho môi trường đã đo đạc có thể là:
+An illustrative flag set for a measured environment could be:
 
 ```bash
 java \
@@ -147,13 +147,13 @@ java \
   -jar application.jar
 ```
 
-Các giá trị phải được kiểm chứng trên đúng JDK, Netty và hệ điều hành. Giảm `-Xss` quá mức có thể gây `StackOverflowError`; tăng số thread làm tăng tổng stack memory. Chỉ điều chỉnh sau khi đo số thread và nhu cầu stack của ứng dụng.
+Values must be verified on your exact JDK, Netty version, and OS. Lowering `-Xss` too aggressively can trigger `StackOverflowError`; adding threads increases total stack memory. Adjust only after measuring thread counts and stack depth requirements.
 
-### 3.4 Kiểm soát buffer và áp lực ngược
+### 3.4 Controlling Buffers and Backpressure
 
-Dung lượng bộ nhớ của một kết nối không chỉ là kích thước payload đang xử lý. Nó còn có thể gồm buffer nhận, buffer gửi, frame đang chờ giải mã, dữ liệu đang nằm trong hàng đợi ứng dụng và các object liên quan. Nếu cho phép hàng đợi tăng vô hạn, một đợt chậm ở phía downstream có thể làm bộ nhớ tăng theo số kết nối.
+Memory consumed by a connection is not just the payload currently being processed. It can include receive buffers, send buffers, frames awaiting decoding, data sitting in application queues, and associated objects. Allowing queues to grow unbounded turns downstream slowness into memory growth proportional to connection count.
 
-Đặt giới hạn kích thước frame khi decode, giới hạn số request đang chờ trên mỗi kết nối và giới hạn hàng đợi công việc. Với ghi dữ liệu, dùng write buffer watermark để phát hiện Channel đang bị dồn dữ liệu:
+Set frame size limits during decoding, cap in-flight requests per connection, and bound work queues. For writes, use write buffer watermarks to detect Channels accumulating data:
 
 ```java
 WriteBufferWaterMark waterMark =
@@ -163,38 +163,38 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, waterMark);
 ```
 
-Giá trị low/high watermark cần phù hợp với kích thước message và số kết nối. Khi `channel.isWritable()` trả về `false`, ứng dụng cần giảm hoặc tạm dừng việc phát sinh thêm dữ liệu; có thể tiếp tục khi nhận `channelWritabilityChanged` và Channel trở lại trạng thái writable. Watermark không tự giới hạn mọi hàng đợi do ứng dụng tạo ra, vì vậy vẫn phải có giới hạn ở tầng business.
+Low/high watermark values must match message sizes and connection counts. When `channel.isWritable()` returns `false`, the application must reduce or pause generating more data; it can resume when `channelWritabilityChanged` fires and the Channel becomes writable again. Watermarks do not automatically bound every queue created by the application, so business-layer bounds are still necessary.
 
-Với TCP, áp lực ngược có thể truyền về phía gửi thông qua việc tạm dừng đọc hoặc điều tiết tốc độ ghi. Với UDP, không có cơ chế điều khiển luồng đầu cuối tương đương TCP; ứng dụng cần giới hạn tốc độ, kích thước datagram và có chiến lược xử lý khi receiver không theo kịp.
+For TCP, backpressure can propagate to the sender by pausing reads or throttling write rates. For UDP, there is no end-to-end flow control equivalent to TCP; applications must rate-limit, cap datagram sizes, and define a policy when receivers fall behind.
 
-## 4. File descriptor và giới hạn socket
+## 4. File Descriptors and Socket Limits
 
-### 4.1 Mỗi kết nối tiêu thụ file descriptor
+### 4.1 Every Connection Consumes a File Descriptor
 
-Trên Linux, socket là một file descriptor. Một server TCP cần descriptor cho socket lắng nghe và thường cần một descriptor cho mỗi kết nối được chấp nhận. Client cũng dùng descriptor cho từng kết nối outbound. Tiến trình còn cần descriptor cho log, file cấu hình, metrics, DNS hoặc các tài nguyên khác.
+On Linux, a socket is a file descriptor. A TCP server needs a descriptor for the listening socket and generally one descriptor per accepted connection. Clients also use descriptors for each outbound connection. The process also needs descriptors for logs, config files, metrics, DNS, or other resources.
 
-Giới hạn quan trọng ở cấp tiến trình là `RLIMIT_NOFILE`, thường được quan sát bằng:
+A key process-level limit is `RLIMIT_NOFILE`, commonly inspected via:
 
 ```bash
 cat /proc/1/limits
 ls /proc/1/fd | wc -l
 ```
 
-Thay `1` bằng PID của JVM nếu JVM không chạy với PID 1. Trên hệ thống có `lsof`, có thể dùng `lsof -p <PID>` để phân loại descriptor. Không dựa riêng vào `ulimit -n` của một shell khác: cần kiểm tra giới hạn của chính tiến trình Java.
+Replace `1` with the JVM's PID if the JVM does not run as PID 1. Where `lsof` is installed, `lsof -p <PID>` helps categorize descriptors. Do not rely solely on `ulimit -n` from another shell: check the limits of the Java process itself.
 
-Hãy lập ngân sách kết nối theo giới hạn descriptor:
+Budget connections against the descriptor limit:
 
 ```text
-FD cần thiết = socket lắng nghe
-            + kết nối TCP/UDP đang mở
-            + kết nối outbound
-            + file và descriptor phụ trợ
-            + phần dự phòng vận hành
+Required FDs = listening sockets
+             + open TCP/UDP connections
+             + outbound connections
+             + files and auxiliary descriptors
+             + operational headroom
 ```
 
-Ví dụ, nếu đặt `nofile` là 8192 thì không nên thiết kế ứng dụng để luôn giữ đủ 8192 socket. Cần chừa chỗ cho log, metrics, DNS, kết nối quản trị và các biến động ngắn hạn. Nếu ứng dụng có cả server lẫn client, phải cộng số socket của cả hai phía.
+For example, if `nofile` is 8192, do not design the application to stay pinned at 8192 sockets. Leave room for logs, metrics, DNS, admin connections, and brief spikes. If the application acts as both server and client, sum sockets on both sides.
 
-Trong Docker, giới hạn có thể được cấu hình khi tạo container:
+In Docker, limits can be configured at container creation:
 
 ```bash
 docker run \
@@ -204,33 +204,33 @@ docker run \
   my-netty-service:latest
 ```
 
-Giá trị trên chỉ là ví dụ. Runtime, chính sách triển khai và giới hạn của host có thể ảnh hưởng đến giá trị thực tế; hãy đọc `/proc/<PID>/limits` sau khi container khởi động.
+These values are examples only. Runtime, deployment policies, and host limits can affect actual values; inspect `/proc/<PID>/limits` after the container starts.
 
-### 4.2 Cổng nguồn và kết nối outbound
+### 4.2 Ephemeral Source Ports and Outbound Connections
 
-Khi mở kết nối TCP outbound, kernel chọn một cổng nguồn tạm thời nếu ứng dụng không bind cổng cụ thể. Dải cổng này có thể xem bằng:
+When opening an outbound TCP connection, the kernel selects an ephemeral source port unless the application explicitly binds one. This port range can be inspected via:
 
 ```bash
 cat /proc/sys/net/ipv4/ip_local_port_range
 ```
 
-Với nhiều kết nối đồng thời đến cùng một đích, số cổng nguồn khả dụng, địa chỉ IP nguồn và cách NAT ánh xạ kết nối có thể trở thành giới hạn. Các kết nối ở trạng thái `TIME_WAIT` cũng có thể làm tăng áp lực lên việc tái sử dụng tuple kết nối. Đây là một nguyên nhân khiến client không mở thêm kết nối được dù số FD chưa chạm giới hạn.
+With many concurrent connections to the same destination, available ephemeral ports, source IP addresses, and how NAT maps connections can become bottlenecks. Connections in `TIME_WAIT` can also pressure connection-tuple reuse. This is a common reason clients fail to open new connections even before hitting the FD limit.
 
-Các biện pháp ở tầng ứng dụng thường hiệu quả hơn việc tùy tiện thay đổi sysctl:
+Application-layer measures are usually more effective than arbitrarily tweaking sysctls:
 
-- Tái sử dụng kết nối và dùng connection pool có giới hạn.
-- Đặt timeout kết nối, timeout request và chính sách đóng kết nối rõ ràng.
-- Tránh tạo rồi đóng liên tục số lượng lớn kết nối ngắn đến cùng một endpoint.
-- Giới hạn số kết nối đồng thời và tốc độ tạo kết nối mới.
-- Kiểm tra giới hạn NAT hoặc conntrack ở hạ tầng khi client chạy sau NAT.
+- Reuse connections and use bounded connection pools.
+- Set explicit connect timeouts, request timeouts, and connection-closing policies.
+- Avoid continuously opening and closing large volumes of short-lived connections to the same endpoint.
+- Bound concurrent connections and connection creation rates.
+- Check NAT or conntrack limits in infrastructure when clients run behind NAT.
 
-Không thay đổi các tham số TCP toàn host như `tcp_tw_reuse` theo một hướng dẫn chung mà chưa hiểu kernel, network namespace và yêu cầu tương thích của hệ thống.
+Do not change host-wide TCP parameters such as `tcp_tw_reuse` based on generic advice without understanding the kernel, network namespaces, and system compatibility requirements.
 
-### 4.3 Backlog và socket buffer
+### 4.3 Backlog and Socket Buffers
 
-`SO_BACKLOG` quy định độ dài hàng đợi kết nối đã hoàn tất handshake đang chờ ứng dụng `accept`. Giá trị hiệu lực còn chịu giới hạn của `net.core.somaxconn`. Hàng đợi SYN có cơ chế và tham số riêng, chẳng hạn `net.ipv4.tcp_max_syn_backlog`. Backlog lớn giúp hấp thụ burst ngắn; nó không làm tăng khả năng xử lý lâu dài của EventLoop và không phải giới hạn số kết nối đang hoạt động.
+`SO_BACKLOG` specifies the queue length of completed-handshake connections waiting for the application to `accept`. The effective value is also bounded by `net.core.somaxconn`. The SYN queue has its own mechanism and parameters, such as `net.ipv4.tcp_max_syn_backlog`. A larger backlog helps absorb short bursts; it does not raise sustained EventLoop processing capacity and does not cap total active connections.
 
-Ví dụ cấu hình server:
+Example server configuration:
 
 ```java
 ServerBootstrap bootstrap = new ServerBootstrap()
@@ -241,13 +241,13 @@ ServerBootstrap bootstrap = new ServerBootstrap()
     .childOption(ChannelOption.SO_SNDBUF, 64 * 1024);
 ```
 
-Các socket option phải được chọn theo workload. Kích thước `SO_RCVBUF` và `SO_SNDBUF` còn chịu ảnh hưởng của kernel và cơ chế autotuning; giá trị ứng dụng yêu cầu không nhất thiết bằng giá trị kernel thực tế. Tăng buffer có thể giúp throughput ở một số đường truyền nhưng cũng làm tăng lượng RAM tiềm năng trên mỗi socket. Với hàng nghìn kết nối, chỉ tăng buffer thêm vài chục KiB trên mỗi kết nối cũng có thể tạo ra mức tiêu thụ bộ nhớ đáng kể.
+Socket options must match the workload. `SO_RCVBUF` and `SO_SNDBUF` sizes are also subject to kernel limits and autotuning; the value requested by the application does not necessarily equal the actual kernel value. Increasing buffers can boost throughput on some links but also raises potential RAM usage per socket. Across thousands of connections, adding even a few dozen KiB per connection can generate substantial memory consumption.
 
-Đối với UDP, `SO_RCVBUF` ảnh hưởng đến lượng datagram có thể đợi ứng dụng đọc. Nếu EventLoop xử lý chậm, receive queue có thể đầy và datagram bị rơi. Cần theo dõi số packet drop, tốc độ đọc và năng lực xử lý của handler.
+For UDP, `SO_RCVBUF` affects how many datagrams can wait for the application to read. If EventLoops fall behind, the receive queue can fill up and drop datagrams. Monitor packet drops, read rates, and handler processing capacity.
 
-## 5. Đưa giới hạn vào cấu hình triển khai
+## 5. Putting Limits into Deployment Configuration
 
-Ví dụ Kubernetes khai báo request và limit:
+Example Kubernetes manifest declaring requests and limits:
 
 ```yaml
 apiVersion: apps/v1
@@ -279,84 +279,84 @@ spec:
               value: "-Xms384m -Xmx384m -XX:MaxDirectMemorySize=128m -Dapp.netty.io-threads=2"
 ```
 
-Đây là manifest minh họa cách liên kết giới hạn container với cấu hình JVM. Cần điều chỉnh request/limit theo tải đo được và chính sách cluster. CPU request không phải cam kết rằng container luôn nhận đúng lượng CPU đó tại mọi thời điểm; CPU limit mới là giới hạn quota. Memory limit là ranh giới quan trọng vì vượt quá có thể khiến container bị OOM kill.
+This manifest illustrates tying container limits to JVM flags. Adjust requests/limits according to measured load and cluster policy. A CPU request does not guarantee the container always gets that exact CPU at every moment; the CPU limit is the quota ceiling. The memory limit is a critical boundary because exceeding it can trigger an OOM kill.
 
-Không nên tăng memory limit hoặc CPU limit chỉ để che một hàng đợi không giới hạn, rò rỉ `ByteBuf`, hoặc callback blocking. Trước khi tăng tài nguyên, hãy xác định thành phần nào đang tiêu thụ tài nguyên và liệu mức tiêu thụ đó có tăng theo số kết nối hay theo thời gian.
+Never raise memory limits or CPU limits merely to mask an unbounded queue, a `ByteBuf` leak, or blocking callbacks. Before raising limits, determine which component consumes the resource and whether usage grows with connection count or over time.
 
-## 6. Quan sát và chẩn đoán trong container
+## 6. Observing and Diagnosing Inside Containers
 
-Các lệnh sau giúp đối chiếu cấu hình với trạng thái thực tế. Tùy image, một số công cụ như `ss`, `ps`, `lsof` hoặc `top` có thể không được cài; khi đó lấy số liệu từ node hoặc công cụ quan sát của nền tảng.
+The following commands help compare configuration against actual state. Depending on the image, tools like `ss`, `ps`, `lsof`, or `top` may not be installed; in that case gather metrics from the node or platform observability tools.
 
-| Câu hỏi | Lệnh hoặc chỉ số | Cách diễn giải |
+| Question | Command or Metric | Interpretation |
 |---|---|---|
-| Container có quota CPU bao nhiêu? | `cat /sys/fs/cgroup/cpu.max` | Đọc quota/period của cgroup v2 |
-| Có bị throttling không? | `cat /sys/fs/cgroup/cpu.stat` | Theo dõi `nr_throttled`, `throttled_usec` qua thời gian |
-| Dùng bao nhiêu RAM? | `cat /sys/fs/cgroup/memory.current` | So sánh với `memory.max` |
-| Có sự kiện OOM không? | `cat /sys/fs/cgroup/memory.events` | Kiểm tra `oom` và `oom_kill` |
-| Có bao nhiêu socket? | `ss -s` | Xem tổng quan trạng thái socket |
-| Có nhiều kết nối TIME_WAIT không? | `ss -tan state time-wait` | Tìm áp lực do vòng đời kết nối outbound |
-| Có bao nhiêu FD? | `ls /proc/<PID>/fd | wc -l` | So sánh với `Max open files` của tiến trình |
-| Kernel có thống kê socket không? | `cat /proc/net/sockstat` | Quan sát socket và bộ nhớ liên quan theo giao thức |
+| What is the container's CPU quota? | `cat /sys/fs/cgroup/cpu.max` | Reads cgroup v2 quota/period |
+| Is CPU throttling happening? | `cat /sys/fs/cgroup/cpu.stat` | Track `nr_throttled`, `throttled_usec` over time |
+| How much RAM is used? | `cat /sys/fs/cgroup/memory.current` | Compare against `memory.max` |
+| Were there OOM events? | `cat /sys/fs/cgroup/memory.events` | Check `oom` and `oom_kill` |
+| How many sockets exist? | `ss -s` | Overview of socket states |
+| Are there many TIME_WAIT connections? | `ss -tan state time-wait` | Spot pressure from outbound connection churn |
+| How many FDs are open? | `ls /proc/<PID>/fd | wc -l` | Compare with process `Max open files` |
+| Does kernel report socket stats? | `cat /proc/net/sockstat` | Inspect sockets and related memory by protocol |
 
-Với container dùng cgroup v2, có thể xem thêm `memory.stat` để tìm trường `sock`. Trên Kubernetes, đối chiếu số liệu trong container với trạng thái Pod và sự kiện từ node. Trên Docker, `docker stats` hữu ích để quan sát tổng quan nhưng không thay thế việc đọc cgroup và số liệu JVM.
+In containers using cgroup v2, also inspect `memory.stat` for the `sock` field. On Kubernetes, correlate in-container metrics with Pod status and node events. In Docker, `docker stats` gives a useful high-level view but does not replace reading cgroup files and JVM metrics.
 
-### Tình huống A: latency tăng và CPU throttling tăng
+### Scenario A: Rising Latency and Increasing CPU Throttling
 
-1. Đọc `cpu.max` để xác nhận quota.
-2. Lấy hai mẫu `cpu.stat` cách nhau một khoảng thời gian trong lúc tải đang tăng; so sánh tốc độ tăng của `nr_throttled` và `throttled_usec`.
-3. Kiểm tra số EventLoop, số executor thread và thời gian callback. Xác định có handler blocking hoặc tính toán nặng trên EventLoop hay không.
-4. Thử tải với quota và số EventLoop được kiểm soát. Chỉ tăng CPU hoặc thay đổi thread count khi số liệu cho thấy CPU là nút thắt.
+1. Read `cpu.max` to confirm the quota.
+2. Sample `cpu.stat` twice over an interval while load grows; compare the growth rate of `nr_throttled` and `throttled_usec`.
+3. Inspect EventLoop counts, executor thread counts, and callback durations. Identify any blocking handlers or heavy computation on EventLoops.
+4. Load test with controlled quota and EventLoop count. Raise CPU or alter thread count only when metrics confirm CPU is the bottleneck.
 
-### Tình huống B: container bị OOM kill dù heap chưa đầy
+### Scenario B: Container OOM-Killed Even Though Heap Is Not Full
 
-1. Kiểm tra `memory.events`, `memory.current` và giới hạn `memory.max`.
-2. Đối chiếu heap, direct buffer, allocator metrics, số thread và RSS của JVM.
-3. Kiểm tra số kết nối, kích thước socket buffer, hàng đợi ghi và số `ByteBuf` đang được giữ.
-4. Nếu memory tăng theo thời gian, kiểm tra vòng đời `ByteBuf` và các hàng đợi ứng dụng. Nếu memory tăng theo số kết nối, đo chi phí bộ nhớ trên mỗi kết nối và giới hạn số kết nối.
-5. Điều chỉnh ngân sách heap/direct/native hoặc memory limit dựa trên kết quả đo, rồi thử tải lại với thời gian đủ dài để quan sát xu hướng.
+1. Check `memory.events`, `memory.current`, and `memory.max`.
+2. Compare heap, direct buffers, allocator metrics, thread count, and JVM RSS.
+3. Check connection counts, socket buffer sizes, write queues, and held `ByteBuf` counts.
+4. If memory grows over time, audit `ByteBuf` lifecycles and application queues. If memory scales with connection count, measure memory cost per connection and bound connection count.
+5. Tune heap/direct/native budgets or memory limits based on measurements, then run sustained load tests to verify trends.
 
-### Tình huống C: không mở được kết nối mới
+### Scenario C: Unable to Open New Connections
 
-1. Đọc `/proc/<PID>/limits` và đếm `/proc/<PID>/fd` để kiểm tra `nofile`.
-2. Dùng `ss -s`, `ss -tan` và `/proc/net/sockstat` để xem số socket cùng trạng thái kết nối.
-3. Với client outbound, kiểm tra dải `ip_local_port_range`, số `TIME_WAIT`, địa chỉ nguồn và giới hạn NAT/conntrack.
-4. Với server, kiểm tra backlog, `somaxconn`, hàng đợi SYN và tốc độ `accept`.
-5. Sửa nguyên nhân ở tầng ứng dụng như connection pool không giới hạn, tạo kết nối quá nhanh hoặc không đóng Channel đúng lúc; sau đó xác minh giới hạn descriptor và cổng nguồn còn đủ headroom.
+1. Read `/proc/<PID>/limits` and count `/proc/<PID>/fd` to verify `nofile`.
+2. Use `ss -s`, `ss -tan`, and `/proc/net/sockstat` to inspect socket counts and states.
+3. For outbound clients, check `ip_local_port_range`, `TIME_WAIT` counts, source IPs, and NAT/conntrack limits.
+4. For servers, check backlog, `somaxconn`, SYN queues, and `accept` rate.
+5. Fix application-level causes such as unbounded connection pools, rapid connection churn, or failing to close Channels promptly; then confirm descriptor and ephemeral port headroom.
 
-## 7. Quy trình đặt giới hạn trước khi phát hành
+## 7. Pre-Release Limit-Setting Workflow
 
-1. **Đo tải mục tiêu:** xác định kết nối đồng thời, tốc độ mở kết nối, throughput, kích thước message, tỷ lệ đọc/ghi và latency mục tiêu.
-2. **Đọc giới hạn container:** ghi lại CPU quota, memory limit, `nofile`, cổng nguồn và các giới hạn socket liên quan.
-3. **Đặt ngân sách JVM:** chọn heap có dự phòng cho direct memory, native memory, thread stack và socket buffer; kiểm tra JVM nhận biết CPU container.
-4. **Cấu hình Netty:** chọn số EventLoop, executor hữu hạn, allocator phù hợp, frame limit, write watermark và giới hạn kết nối.
-5. **Thử tải và thử quá tải:** tăng tải theo từng bước, quan sát throttling, RSS, allocator metrics, FD, socket state, queue depth và latency.
-6. **Kiểm tra khi giảm tải và khởi động lại:** xác nhận hàng đợi được giải phóng, kết nối được đóng, bộ nhớ pool ổn định và ứng dụng phục hồi sau khi container được tạo lại.
-7. **Đặt cảnh báo:** cảnh báo sớm khi CPU throttling, memory usage, FD usage, số kết nối hoặc queue depth tiến gần ngưỡng đã xác định.
+1. **Measure target load:** define concurrent connections, connection open rate, throughput, message sizes, read/write ratios, and target latency.
+2. **Read container limits:** record CPU quota, memory limit, `nofile`, ephemeral ports, and related socket limits.
+3. **Set JVM budget:** size heap with headroom for direct memory, native memory, thread stacks, and socket buffers; verify JVM container-CPU detection.
+4. **Configure Netty:** choose EventLoop count, bounded executors, appropriate allocator, frame limits, write watermarks, and connection caps.
+5. **Load test and overload test:** ramp load in steps while observing throttling, RSS, allocator metrics, FDs, socket states, queue depths, and latency.
+6. **Test recovery on load drop and restart:** confirm queues drain, connections close, pooled memory stabilizes, and the app recovers when containers are recreated.
+7. **Set alerts:** alert early when CPU throttling, memory usage, FD usage, connection count, or queue depth approaches defined thresholds.
 
-Các ngưỡng cảnh báo cần dựa trên headroom và đặc điểm tải của dịch vụ. Không dùng một tỷ lệ phần trăm cố định cho mọi môi trường. Một dịch vụ duy trì nhiều kết nối lâu dài có thể cần cảnh báo theo số FD và socket; dịch vụ xử lý message lớn có thể cần cảnh báo theo direct memory và queue depth.
+Alert thresholds must reflect headroom and service load characteristics. Do not apply one fixed percentage across all environments. A service maintaining many long-lived connections may need alerts on FD and socket counts; a service handling large messages may need alerts on direct memory and queue depths.
 
-## 8. Những lỗi vận hành thường gặp
+## 8. Common Operational Mistakes
 
-- Đặt `-Xmx` bằng memory limit rồi bỏ qua direct buffer, metaspace, thread stack và socket buffer.
-- Để Netty tự chọn quá nhiều EventLoop so với CPU quota, sau đó thấy thread tăng nhưng throughput không cải thiện.
-- Chạy tác vụ blocking trên EventLoop khiến nhiều Channel cùng bị chậm.
-- Tăng `SO_SNDBUF`, `SO_RCVBUF` hoặc backlog mà không tính chi phí bộ nhớ trên số lượng socket thực tế.
-- Đặt `nofile` thấp hơn số kết nối cần thiết, hoặc kiểm tra `ulimit` của shell thay vì tiến trình JVM.
-- Mở/đóng kết nối outbound liên tục và bỏ qua áp lực cổng nguồn, `TIME_WAIT` hoặc giới hạn NAT.
-- Dùng hàng đợi không giới hạn khiến dữ liệu chờ xử lý chiếm RAM khi downstream chậm.
-- Tăng resource limit để che một rò rỉ buffer hoặc lỗi quản lý vòng đời Channel.
+- Setting `-Xmx` equal to the memory limit while ignoring direct buffers, metaspace, thread stacks, and socket buffers.
+- Letting Netty choose too many EventLoops relative to CPU quota, producing more threads without improving throughput.
+- Running blocking tasks on EventLoops, slowing down many Channels together.
+- Increasing `SO_SNDBUF`, `SO_RCVBUF`, or backlog without calculating memory cost across actual socket counts.
+- Setting `nofile` lower than needed connections, or checking shell `ulimit` instead of the JVM process.
+- Continuously opening/closing outbound connections while ignoring ephemeral port pressure, `TIME_WAIT`, or NAT limits.
+- Using unbounded queues so queued data consumes RAM whenever downstream slows down.
+- Raising resource limits to mask a buffer leak or Channel lifecycle bug.
 
-## 9. Checklist vận hành
+## 9. Operational Checklist
 
-- [ ] CPU quota và số processor JVM nhìn thấy đã được xác minh trong container.
-- [ ] Số EventLoop và executor thread phù hợp với quota và workload đã thử tải.
-- [ ] Callback trên EventLoop không thực hiện công việc blocking kéo dài.
-- [ ] Memory budget bao gồm heap, direct buffer, Netty allocator, metaspace, stack, native memory và socket buffer.
-- [ ] `ByteBuf`, frame size và hàng đợi ứng dụng có giới hạn rõ ràng.
-- [ ] `nofile` của tiến trình JVM đủ cho socket và descriptor phụ trợ, có headroom.
-- [ ] Số kết nối outbound và tốc độ tạo kết nối không vượt khả năng cổng nguồn/NAT.
-- [ ] Backlog và socket buffer được cấu hình dựa trên số liệu, không tăng tùy tiện.
-- [ ] Có dashboard hoặc lệnh kiểm tra CPU throttling, memory events, FD, socket state và queue depth.
-- [ ] Đã thử tải ở giới hạn dự kiến và xác minh ứng dụng phục hồi khi tải giảm hoặc container khởi động lại.
+- [ ] CPU quota and processor count visible to the JVM have been verified inside the container.
+- [ ] EventLoop and executor thread counts match the quota and load-tested workload.
+- [ ] Callbacks on EventLoops perform no prolonged blocking work.
+- [ ] Memory budget covers heap, direct buffers, Netty allocator, metaspace, stacks, native memory, and socket buffers.
+- [ ] `ByteBuf`, frame sizes, and application queues have explicit bounds.
+- [ ] JVM `nofile` suffices for sockets and auxiliary descriptors, with headroom.
+- [ ] Outbound connection count and creation rate stay within ephemeral port/NAT capacity.
+- [ ] Backlog and socket buffers are configured from measurements, not arbitrarily raised.
+- [ ] Dashboards or commands exist to inspect CPU throttling, memory events, FDs, socket states, and queue depths.
+- [ ] Load testing covered expected limits and verified recovery when load drops or containers restart.
 
-Khi các giới hạn được đo và cấu hình đồng bộ, Netty có thể tận dụng tốt mô hình I/O bất đồng bộ mà vẫn giữ được giới hạn tài nguyên có thể dự đoán. CPU quota quyết định ngân sách xử lý, memory limit quyết định ngân sách cho heap và các vùng ngoài heap, còn file descriptor cùng giới hạn network quyết định quy mô kết nối thực tế. Vận hành ổn định phụ thuộc vào việc theo dõi cả ba nhóm này trong cùng một bài thử tải.
+When limits are measured and configured together, Netty can leverage its asynchronous I/O model while staying within predictable resource bounds. CPU quota sets the processing budget, memory limit sets the budget for heap and off-heap regions, and file descriptors plus network limits determine practical connection scale. Stable operations depend on tracking all three groups together in the same load test.

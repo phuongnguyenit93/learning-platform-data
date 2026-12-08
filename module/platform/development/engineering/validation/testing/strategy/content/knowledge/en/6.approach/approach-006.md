@@ -1,398 +1,398 @@
-# Sử dụng danh sách kiểm tra hoặc quy trình theo nhu cầu chứng minh
+# Using Checklists or Procedures Based on Evidence Needs
 
-**Chương:** Cách tiếp cận  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Approach  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Khi tổ chức hoạt động kiểm thử, nhóm thường cần hướng dẫn để bảo đảm các bước quan trọng được thực hiện đầy đủ và kết quả có thể được xác minh. Có hai hình thức phổ biến: **danh sách kiểm tra** (checklist) và **quy trình** (procedure). Cả hai đều hỗ trợ tính nhất quán, nhưng phù hợp với những loại công việc và nhu cầu bằng chứng khác nhau.
+When organizing testing activities, a team often needs guidance to ensure critical steps are carried out thoroughly and results can be verified. There are two common formats: **checklists** and **procedures**. Both support consistency, but fit different kinds of tasks and evidence needs.
 
-Danh sách kiểm tra giúp người thực hiện xác nhận những điểm cần xem xét hoặc hoàn tất. Quy trình mô tả cách thực hiện công việc theo trình tự, điều kiện và trách nhiệm cụ thể. Lựa chọn hình thức nào cần dựa trên mức độ phức tạp, rủi ro khi bỏ sót, mức độ phụ thuộc giữa các bước và loại bằng chứng mà bên liên quan cần xem.
+A checklist helps the executor confirm items to review or complete. A procedure describes how to perform work according to a specific sequence, conditions, and responsibilities. Choosing which format to use should depend on complexity, the risk of omission, step interdependencies, and the type of evidence stakeholders need to see.
 
-Bài học này giải thích cách chọn, thiết kế và kết hợp checklist với procedure trong hoạt động kiểm thử. Trọng tâm là bảo đảm công việc có thể thực hiện nhất quán và có bằng chứng phù hợp với mục đích kiểm soát.
+This lesson explains how to choose, design, and combine checklists with procedures in testing activities. The focus is on ensuring work can be performed consistently with evidence matching control objectives.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt mục đích và cấu trúc của checklist và procedure.
-- Chọn hình thức phù hợp theo độ phức tạp, rủi ro và nhu cầu chứng minh.
-- Thiết kế mục kiểm tra và bước quy trình có thể quan sát, xác minh.
-- Xác định bằng chứng, trách nhiệm, ngoại lệ và tiêu chí hoàn thành.
-- Kết hợp checklist và procedure mà không tạo ra tài liệu dư thừa hoặc khó sử dụng.
+- Distinguish the purpose and structure of checklists and procedures.
+- Select the appropriate format based on complexity, risk, and proof requirements.
+- Design observable, verifiable checklist items and procedure steps.
+- Define evidence, responsibilities, exceptions, and completion criteria.
+- Combine checklists and procedures without creating redundant or unwieldy documentation.
 
-## 1. Hai hình thức hỗ trợ thực hiện công việc
+## 1. Two Formats Supporting Work Execution
 
-### 1.1. Danh sách kiểm tra (checklist)
+### 1.1. Checklists
 
-Checklist là danh sách các câu hỏi, điều kiện hoặc hạng mục cần xác nhận trong một hoạt động. Người thực hiện rà soát từng mục và ghi nhận trạng thái, nhận xét hoặc bằng chứng theo yêu cầu.
+A checklist is a list of questions, conditions, or items to confirm during an activity. The executor reviews each item and records status, comments, or evidence as required.
 
-Checklist thường phù hợp khi:
+Checklists are typically suitable when:
 
-- Công việc gồm nhiều điểm cần nhớ nhưng không nhất thiết phải thực hiện theo một thứ tự cố định.
-- Người thực hiện đã có chuyên môn và biết cách xử lý từng mục.
-- Mục tiêu chính là tránh bỏ sót, hỗ trợ rà soát hoặc xác nhận tính đầy đủ.
-- Bên liên quan cần biết từng điều kiện đã được xem xét hay chưa.
+- The task involves multiple points to remember that do not necessarily require a fixed order.
+- Executors already possess expertise and know how to handle each item.
+- The primary goal is preventing omissions, aiding reviews, or confirming completeness.
+- Stakeholders need to know whether each condition has been reviewed.
 
-Ví dụ, trước khi chạy kiểm thử hồi quy, checklist có thể nhắc nhóm xác nhận phiên bản triển khai, dữ liệu kiểm thử, trạng thái dịch vụ phụ thuộc, phạm vi bộ kiểm thử và nơi lưu kết quả.
+For example, before running regression tests, a checklist can remind the team to verify the deployed version, test data, dependent service status, test suite scope, and where results are stored.
 
-Một checklist tốt dùng câu chữ cụ thể, có thể trả lời hoặc quan sát được. Mục “kiểm tra hệ thống hoạt động tốt” quá chung chung. Mục “xác nhận endpoint `/health` trả về trạng thái sẵn sàng trên môi trường kiểm thử” rõ ràng hơn, dù vẫn cần quy định cách ghi bằng chứng nếu hoạt động đó quan trọng.
+A good checklist uses specific, answerable, or observable phrasing. An item like "verify system works well" is too vague. "Confirm `/health` endpoint returns ready status on the test environment" is clearer, though how evidence is recorded still needs specification if the activity is critical.
 
-### 1.2. Quy trình (procedure)
+### 1.2. Procedures
 
-Procedure là hướng dẫn có cấu trúc mô tả cách thực hiện một công việc. Quy trình thường nêu trình tự các bước, vai trò, đầu vào, công cụ, điều kiện trước và sau khi thực hiện, điểm quyết định, cách xử lý lỗi và hồ sơ cần tạo.
+A procedure is a structured guide describing how to perform a task. Procedures typically state step sequence, roles, inputs, tools, preconditions and postconditions, decision points, error handling, and required records.
 
-Procedure phù hợp khi:
+Procedures are suitable when:
 
-- Thứ tự thực hiện có ảnh hưởng đến kết quả hoặc an toàn.
-- Một bước phụ thuộc vào kết quả của bước trước.
-- Có nhiều nhánh xử lý, điều kiện dừng hoặc yêu cầu phê duyệt.
-- Công việc phức tạp, có rủi ro cao hoặc cần người khác có thể lặp lại chính xác.
-- Tổ chức cần chứng minh không chỉ rằng một hạng mục đã được đánh dấu, mà còn cách thức, người thực hiện và kết quả của hoạt động.
+- Execution order affects outcomes or safety.
+- A subsequent step depends on the outcome of a preceding step.
+- Multiple processing branches, stop conditions, or approval requirements exist.
+- Work is complex, high-risk, or needs others to repeat it accurately.
+- The organization must prove not only that an item was checked off, but also how, by whom, and with what result the activity ran.
 
-Ví dụ, quy trình phục hồi môi trường kiểm thử sau sự cố cần xác định thứ tự dừng tác vụ, bảo toàn log, kiểm tra bản sao lưu, khôi phục dữ liệu, xác minh tính nhất quán và cho phép môi trường hoạt động trở lại. Nếu đảo thứ tự hoặc bỏ bước bảo toàn bằng chứng, nhóm có thể làm mất dữ liệu cần điều tra.
+For example, a procedure to recover a test environment after an incident must specify the order of halting tasks, preserving logs, checking backups, restoring data, verifying consistency, and resuming environment operations. Reversing order or skipping evidence preservation could destroy data needed for investigation.
 
-### 1.3. So sánh nhanh
+### 1.3. Quick Comparison
 
-| Tiêu chí | Checklist | Procedure |
+| Criterion | Checklist | Procedure |
 |---|---|---|
-| Mục đích chính | Nhắc và xác nhận các điểm cần kiểm tra | Hướng dẫn cách thực hiện công việc |
-| Cấu trúc | Danh sách câu hỏi hoặc điều kiện | Các bước, vai trò, điều kiện và nhánh xử lý |
-| Thứ tự | Có thể linh hoạt nếu các mục độc lập | Thường quan trọng và cần được nêu rõ |
-| Người sử dụng | Người có thể tự quyết định cách thực hiện từng mục | Người cần hướng dẫn chi tiết hoặc phải tuân thủ cách làm thống nhất |
-| Bằng chứng | Trạng thái, ghi chú, liên kết hoặc kết quả của từng mục | Nhật ký từng bước, đầu vào, đầu ra, phê duyệt và hồ sơ phát sinh |
-| Khi thay đổi | Dễ cập nhật một mục hoặc câu hỏi | Cần đánh giá ảnh hưởng đến trình tự, phụ thuộc và nhánh xử lý |
+| Primary purpose | Remind and confirm items to verify | Guide how to execute work |
+| Structure | List of questions or conditions | Steps, roles, conditions, and handling branches |
+| Order | Can be flexible if items are independent | Usually critical and must be stated explicitly |
+| Target users | Practitioners able to decide how to execute each item | Practitioners needing detailed guidance or uniform execution |
+| Evidence | Status, notes, links, or result of each item | Step-by-step logs, inputs, outputs, approvals, and generated records |
+| On change | Easy to update a single item or question | Requires assessing impacts on sequence, dependencies, and branches |
 
-Hai hình thức có thể cùng xuất hiện trong một tài liệu. Một procedure có thể kết thúc bằng checklist xác nhận sau thực hiện; một checklist có thể liên kết đến procedure để giải thích cách kiểm tra mục phức tạp.
+Both formats can appear in one document. A procedure can end with a post-execution confirmation checklist; a checklist can link to a procedure explaining how to check a complex item.
 
-## 2. “Đã đánh dấu” chưa chắc đã là bằng chứng
+## 2. "Checked Off" Is Not Necessarily Evidence
 
-Nhu cầu chứng minh quyết định mức thông tin cần lưu. Một ô được đánh dấu hoàn tất chỉ cho biết người dùng đã chọn trạng thái đó. Tùy hoạt động, bên liên quan có thể còn cần biết ai thực hiện, thực hiện lúc nào, trên phiên bản nào, dùng dữ liệu gì, kết quả thực tế ra sao và có ngoại lệ nào được chấp nhận.
+Proof needs dictate how much information must be retained. A checked completion box only indicates the user selected that status. Depending on the activity, stakeholders may also need to know who ran it, when, on which version, with what data, what actual results appeared, and which exceptions were accepted.
 
-Hãy phân biệt ba lớp thông tin:
+Distinguish three layers of information:
 
-1. **Yêu cầu cần kiểm tra:** điều kiện hoặc hành vi mà nhóm cần xác minh.
-2. **Hướng dẫn thực hiện:** cách kiểm tra, thứ tự, công cụ và tiêu chí đánh giá.
-3. **Hồ sơ bằng chứng:** dữ liệu cho thấy hoạt động đã được thực hiện và kết quả quan sát được.
+1. **Condition to verify:** the requirement or behavior the team needs to validate.
+2. **Execution guidance:** how to check, sequence, tools, and evaluation criteria.
+3. **Evidence record:** data showing the activity ran and the observed outcome.
 
-Ví dụ, mục checklist “xác nhận kiểm thử phân quyền đã hoàn tất” là một lời nhắc. Để chứng minh, nhóm có thể cần liên kết đến báo cáo kiểm thử, phiên bản ứng dụng, tài khoản hoặc vai trò đã dùng, thời điểm chạy và kết quả. Nếu việc kiểm thử có nhiều bước phụ thuộc hoặc cần phê duyệt, procedure có thể mô tả cách chạy và lưu các thông tin đó.
+For instance, a checklist item "confirm authorization testing is complete" is a reminder. To prove it, the team may need links to test reports, application version, accounts or roles used, execution timestamp, and results. If testing involves dependent steps or approvals, a procedure can describe how to run and store that information.
 
-### 2.1. Chọn mức bằng chứng theo mục đích
+### 2.1. Choosing Evidence Level by Purpose
 
-Không phải hoạt động nào cũng cần cùng mức ghi nhận. Có thể cân nhắc:
+Not every activity requires the same documentation rigor. Consider:
 
-| Nhu cầu | Bằng chứng thường phù hợp |
+| Need | Typically Appropriate Evidence |
 |---|---|
-| Nhắc việc cá nhân hoặc rà soát nhanh | Trạng thái đã kiểm tra, ghi chú ngắn nếu có vấn đề |
-| Phối hợp giữa các thành viên | Người phụ trách, trạng thái, thời điểm và liên kết đến kết quả |
-| Xác minh yêu cầu kỹ thuật | Log, kết quả chạy, ảnh chụp, báo cáo, dữ liệu đầu vào và phiên bản được kiểm tra |
-| Phê duyệt phát hành | Kết quả kiểm thử quan trọng, lỗi còn tồn tại, ngoại lệ được chấp nhận và người phê duyệt |
-| Điều tra sự cố hoặc chứng minh tuân thủ | Hồ sơ có thể truy vết, dấu thời gian, nguồn dữ liệu, lịch sử thay đổi và phê duyệt theo quy định |
+| Personal reminder or quick review | Checked status, brief note if issues exist |
+| Collaboration among team members | Owner, status, timestamp, and link to results |
+| Technical requirement verification | Logs, execution results, screenshots, reports, input data, and tested version |
+| Release approval | Key test results, remaining defects, accepted exceptions, and approver |
+| Incident investigation or compliance proof | Traceable records, timestamps, data sources, change history, and regulatory approvals |
 
-Loại bằng chứng phải phù hợp với câu hỏi cần trả lời. Ảnh chụp màn hình có thể cho thấy một trạng thái tại một thời điểm, nhưng có thể không chứng minh được dữ liệu phía máy chủ hoặc toàn bộ lịch sử thao tác. Log có thể cho thấy sự kiện kỹ thuật, nhưng không tự chứng minh rằng người dùng đã hoàn tất một quy trình nghiệp vụ. Nên kết hợp nguồn bằng chứng khi một nguồn riêng lẻ không đủ.
+Evidence types must fit the question being answered. A screenshot may show state at one moment, yet fail to prove server-side data or full operation history. Logs may show technical events, yet not independently prove a user completed a business workflow. Combine evidence sources when a single source is insufficient.
 
-### 2.2. Bằng chứng cần có khả năng truy vết
+### 2.2. Evidence Must Be Traceable
 
-Một bằng chứng hữu ích thường liên kết được với:
+Useful evidence typically links to:
 
-- Yêu cầu, rủi ro hoặc tiêu chí cần xác minh.
-- Môi trường, cấu hình và phiên bản của đối tượng được kiểm tra.
-- Người hoặc hệ thống thực hiện và thời điểm thực hiện.
-- Dữ liệu đầu vào, bước quan trọng và kết quả thực tế.
-- Trạng thái đạt, không đạt, bị chặn hoặc được chấp nhận ngoại lệ.
-- Mã lỗi, liên kết báo cáo hoặc quyết định xử lý tiếp theo nếu có.
+- The requirement, risk, or criterion being verified.
+- Environment, configuration, and version of the object under test.
+- Executing person or system and execution timestamp.
+- Input data, key steps, and actual outcomes.
+- Passed, failed, blocked, or exception-accepted status.
+- Defect IDs, report links, or follow-up disposition decisions if any.
 
-Không cần lặp lại tất cả thông tin trong từng mục nếu công cụ quản lý đã ghi nhận chúng. Có thể dùng mã lần chạy, liên kết báo cáo hoặc định danh phiên bản để tránh sao chép dữ liệu và giảm nguy cơ thông tin không đồng nhất.
+There is no need to duplicate all information in every item if management tools already capture it. Run IDs, report links, or version identifiers can prevent duplication and reduce the risk of inconsistent information.
 
-## 3. Chọn checklist hay procedure theo nhu cầu chứng minh
+## 3. Choosing a Checklist or Procedure Based on Proof Needs
 
-Quyết định không chỉ dựa vào số lượng bước. Một công việc có nhiều mục độc lập vẫn có thể phù hợp với checklist. Ngược lại, chỉ vài bước cũng có thể cần procedure nếu thứ tự hoặc điều kiện dừng rất quan trọng.
+The decision does not rest solely on step count. A task with many independent items can still fit a checklist. Conversely, just a few steps may require a procedure if sequence or stop conditions are critical.
 
-Hãy đánh giá các yếu tố sau:
+Evaluate the following factors:
 
-### 3.1. Mức độ phụ thuộc và trình tự
+### 3.1. Dependency and Sequence
 
-Nếu các mục có thể thực hiện độc lập, checklist thường đủ. Nếu bước sau chỉ được thực hiện khi bước trước đạt một điều kiện cụ thể, procedure sẽ giúp thể hiện rõ luồng công việc.
+If items can be performed independently, a checklist usually suffices. If a later step runs only when an earlier step meets a specific condition, a procedure makes the workflow explicit.
 
-Ví dụ:
+Examples:
 
-- Rà soát nhiều trình duyệt được hỗ trợ có thể dùng checklist, vì các trình duyệt có thể được kiểm tra độc lập.
-- Triển khai bản dựng vào môi trường kiểm thử có thể cần procedure, vì phải xác nhận bản dựng, sao lưu cấu hình, cập nhật dịch vụ, chạy kiểm tra sức khỏe và xử lý lỗi theo thứ tự.
+- Reviewing multiple supported browsers can use a checklist, since browsers can be tested independently.
+- Deploying a build to a test environment may need a procedure, since one must verify the build, back up config, update services, run health checks, and handle errors in order.
 
-### 3.2. Hậu quả khi bỏ sót hoặc làm sai
+### 3.2. Consequences of Omission or Error
 
-Khi một bước bị bỏ qua có thể gây mất dữ liệu, lộ thông tin, làm hỏng môi trường hoặc ảnh hưởng quyết định phát hành, cần hướng dẫn rõ hơn. Procedure nên nêu bước kiểm soát, điều kiện dừng và cách khôi phục.
+When skipping a step could cause data loss, information disclosure, environment corruption, or impact a release decision, clearer guidance is needed. The procedure should state control steps, stop conditions, and recovery actions.
 
-Với hoạt động có hậu quả thấp, checklist ngắn có thể đủ. Không nên biến mọi thao tác nhỏ thành quy trình nhiều trang nếu không có nhu cầu kiểm soát tương ứng.
+For low-consequence activities, a short checklist suffices. Do not turn every minor task into a multi-page procedure without corresponding control needs.
 
-### 3.3. Mức chuyên môn của người thực hiện
+### 3.3. Executor Expertise Level
 
-Người có kinh nghiệm có thể dùng checklist để nhắc các điểm cần xem xét. Người mới, người thay ca hoặc người ở nhóm khác có thể cần procedure với hướng dẫn cụ thể, ví dụ, tiêu chí kết quả và cách xử lý tình huống bất thường.
+Experienced staff can use a checklist as a reminder of points to review. New hires, shift replacements, or staff from another team may need a procedure with concrete steps, examples, outcome criteria, and anomaly handling.
 
-Nếu một công việc chỉ có thể thực hiện bởi một cá nhân nắm kiến thức không được ghi lại, khả năng lặp lại và bàn giao sẽ thấp. Procedure giúp biến kiến thức quan trọng thành hướng dẫn có thể chuyển giao.
+If a task can only be performed by one individual holding undocumented knowledge, repeatability and handoff capability will be low. Procedures turn critical knowledge into transferable guidance.
 
-### 3.4. Yêu cầu kiểm toán, tuân thủ và phê duyệt
+### 3.4. Audit, Compliance, and Approval Requirements
 
-Khi cần chứng minh một hoạt động được thực hiện theo chính sách, hợp đồng hoặc yêu cầu quản trị, cần xác định hồ sơ phải lưu và người có thẩm quyền xác nhận. Checklist có thể ghi nhận việc rà soát; procedure mô tả cách thực hiện và tạo hồ sơ. Nhiều trường hợp cần kết hợp cả hai.
+When proving an activity followed a policy, contract, or governance requirement, define the records to retain and authorized reviewers. A checklist can log the review; a procedure describes execution and record creation. Many cases need both.
 
-Không nên mặc định rằng có checklist là đã đáp ứng yêu cầu kiểm toán. Hãy xác định cụ thể bên đánh giá cần bằng chứng nào, thời gian lưu bao lâu, ai được phép sửa và cách bảo đảm lịch sử có thể truy vết.
+Do not assume having a checklist automatically satisfies audit requirements. Specify exactly what evidence assessors require, retention duration, edit permissions, and how traceable history is preserved.
 
-### 3.5. Tần suất và mức độ thay đổi
+### 3.5. Frequency and Rate of Change
 
-Checklist thường dễ cập nhật khi danh sách kiểm tra thay đổi. Procedure có thể tốn công duy trì hơn vì một thay đổi ở bước đầu có thể ảnh hưởng đến nhiều bước sau hoặc nhánh ngoại lệ.
+Checklists are usually easier to update when check items change. Procedures can be costlier to maintain because modifying an early step may affect many downstream steps or exception branches.
 
-Tuy nhiên, công việc ít thực hiện nhưng có rủi ro cao vẫn có thể cần procedure chi tiết. Tần suất thấp không làm giảm nhu cầu hướng dẫn; đôi khi người thực hiện càng ít làm thì càng cần quy trình rõ ràng.
+However, infrequent high-risk tasks may still require detailed procedures. Low frequency does not reduce guidance needs; sometimes the less often people do a task, the more they need explicit procedures.
 
-### 3.6. Ma trận lựa chọn
+### 3.6. Selection Matrix
 
-| Điều kiện công việc | Hình thức nên cân nhắc | Lý do |
+| Task Condition | Format to Consider | Rationale |
 |---|---|---|
-| Các mục độc lập, người thực hiện có kinh nghiệm | Checklist | Cần tránh bỏ sót và xác nhận tính đầy đủ |
-| Trình tự có ảnh hưởng đến kết quả | Procedure | Cần kiểm soát thứ tự và điều kiện chuyển bước |
-| Nhiều nhánh hoặc ngoại lệ | Procedure, có thể kèm checklist | Cần hướng dẫn quyết định và xử lý tình huống |
-| Rủi ro thấp, bằng chứng đơn giản | Checklist | Mức kiểm soát nhẹ là đủ |
-| Rủi ro cao hoặc hậu quả khó đảo ngược | Procedure và hồ sơ thực thi | Cần hướng dẫn, điểm kiểm soát và bằng chứng có thể truy vết |
-| Cần rà soát nhiều điều kiện sau một hoạt động phức tạp | Checklist gắn với procedure | Procedure hướng dẫn thực hiện; checklist xác nhận đầu ra |
+| Independent items, experienced executors | Checklist | Prevent omissions and confirm completeness |
+| Sequence affects outcome | Procedure | Control order and step-transition conditions |
+| Many branches or exceptions | Procedure, optionally with checklist | Guide decisions and exception handling |
+| Low risk, simple evidence | Checklist | Lightweight control is sufficient |
+| High risk or hard-to-reverse consequences | Procedure and execution records | Need guidance, checkpoints, and traceable evidence |
+| Need to review many conditions after a complex activity | Checklist paired with procedure | Procedure guides execution; checklist confirms outputs |
 
-Ma trận là gợi ý. Quyết định cuối cùng cần xét các yêu cầu nội bộ, quy định áp dụng và năng lực của người thực hiện.
+The matrix is a guideline. The final choice must consider internal requirements, applicable regulations, and executor capability.
 
-## 4. Thiết kế một checklist hữu ích
+## 4. Designing a Useful Checklist
 
-Checklist cần ngắn gọn, rõ ràng và có thể sử dụng trong bối cảnh thực tế. Nếu danh sách quá dài, trùng lặp hoặc chứa những mục mơ hồ, người dùng dễ đánh dấu theo thói quen mà không thật sự kiểm tra.
+Checklists must be concise, clear, and practical in real contexts. If lists become too long, repetitive, or vague, users easily check boxes out of habit without truly verifying.
 
-### 4.1. Xác định mục đích và phạm vi
+### 4.1. Define Purpose and Scope
 
-Nêu rõ checklist được dùng khi nào, áp dụng cho thành phần hoặc loại hoạt động nào và ai chịu trách nhiệm hoàn tất. Ví dụ: “Checklist trước khi chạy kiểm thử hồi quy cho bản dựng ứng viên trên môi trường staging”. Phạm vi cụ thể giúp tránh dùng nhầm checklist cho môi trường hoặc hoạt động khác.
+State clearly when the checklist is used, which components or activity types it applies to, and who owns completion. Example: "Pre-regression testing checklist for release candidate builds in staging." Specific scope prevents misapplying a checklist to the wrong environment or activity.
 
-### 4.2. Viết mục kiểm tra có thể xác minh
+### 4.2. Write Verifiable Check Items
 
-Mỗi mục nên diễn đạt một điều kiện hoặc câu hỏi cụ thể. Tránh ghép nhiều hành động độc lập vào một dòng. Ví dụ:
+Each item should express a concrete condition or question. Avoid bundling multiple independent actions onto one line. Examples:
 
-| Mục chưa rõ | Mục rõ hơn |
+| Unclear Item | Clearer Item |
 |---|---|
-| Kiểm tra dữ liệu | Xác nhận bộ dữ liệu kiểm thử có đủ đơn hàng ở trạng thái chờ, thành công và thất bại |
-| Kiểm tra API | Gửi yêu cầu đến endpoint thanh toán và xác nhận mã phản hồi cùng cấu trúc dữ liệu theo hợp đồng |
-| Kiểm tra bảo mật | Xác nhận yêu cầu đọc giao dịch của tài khoản khác bị từ chối khi dùng tài khoản không có quyền |
-| Kiểm tra log | Xác nhận log có mã tương quan của giao dịch và không ghi giá trị bí mật theo chính sách |
+| Check data | Confirm test dataset includes orders in pending, succeeded, and failed states |
+| Check API | Send request to payment endpoint and confirm response code and payload structure match contract |
+| Check security | Confirm read request for another account's transaction is rejected when using an unauthorized account |
+| Check logs | Confirm logs include transaction correlation ID and contain no secret values per policy |
 
-Nếu một mục cần hướng dẫn nhiều bước, hãy liên kết đến procedure hoặc tài liệu kỹ thuật có thẩm quyền thay vì nhồi tất cả vào checklist.
+If an item requires multi-step instructions, link to the authoritative procedure or technical doc instead of stuffing everything into the checklist.
 
-### 4.3. Cho phép ghi trạng thái và ngoại lệ
+### 4.3. Allow Recording Status and Exceptions
 
-Một mục kiểm tra không nên chỉ có hai trạng thái “xong” và “chưa xong” nếu thực tế có thể bị chặn hoặc không áp dụng. Tùy mục đích, có thể dùng:
+A check item should not have only "done" and "not done" if blocking or non-applicability can occur in practice. Depending on purpose, use:
 
-- **Đạt:** điều kiện được xác minh và đáp ứng.
-- **Không đạt:** điều kiện đã kiểm tra nhưng kết quả không đáp ứng.
-- **Bị chặn:** chưa thể kiểm tra vì thiếu điều kiện hoặc phụ thuộc.
-- **Không áp dụng:** mục không thuộc phạm vi; cần ghi lý do nếu việc loại trừ có ý nghĩa.
-- **Chờ xem xét:** cần người có thẩm quyền đánh giá hoặc quyết định.
+- **Pass:** condition verified and met.
+- **Fail:** condition checked, outcome not met.
+- **Blocked:** cannot check yet due to missing prerequisite or dependency.
+- **Not Applicable:** item is outside scope; record rationale if exclusion matters.
+- **Pending Review:** requires evaluation or decision by an authorized person.
 
-Không được xem “chưa kiểm tra” là “đạt”. Nếu mục bị chặn, cần nêu ảnh hưởng đến phạm vi và quyết định có được tiếp tục hoạt động hay không.
+Never treat "not checked" as "pass." If an item is blocked, state its scope impact and whether work is allowed to proceed.
 
-### 4.4. Gắn bằng chứng với mục quan trọng
+### 4.4. Attach Evidence to Critical Items
 
-Với mục có ảnh hưởng đến quyết định phát hành hoặc chấp nhận rủi ro, ghi cách lưu bằng chứng: mã lần chạy, liên kết báo cáo, log, ảnh chụp hoặc người xác nhận. Các mục thông thường có thể chỉ cần trạng thái, nhưng nhóm phải thống nhất mức ghi nhận trước khi thực hiện.
+For items influencing release decisions or risk acceptance, record how evidence is stored: run ID, report link, logs, screenshots, or verifier. Routine items may need only a status, yet the team must agree on logging rigor beforehand.
 
-### 4.5. Ví dụ checklist trước khi chạy kiểm thử hồi quy
+### 4.5. Example Pre-Regression Testing Checklist
 
-| # | Mục kiểm tra | Trạng thái / bằng chứng |
+| # | Check Item | Status / Evidence |
 |---:|---|---|
-| 1 | Xác nhận mã phiên bản bản dựng trùng với phiên bản đã được chọn để kiểm thử | Ghi mã phiên bản |
-| 2 | Xác nhận môi trường staging sẵn sàng và các dịch vụ phụ thuộc truy cập được | Liên kết kết quả health check |
-| 3 | Xác nhận dữ liệu kiểm thử đã được chuẩn bị và không chứa dữ liệu thật trái chính sách | Ghi mã bộ dữ liệu hoặc xác nhận của người phụ trách |
-| 4 | Xác nhận bộ kiểm thử hồi quy phù hợp với phạm vi thay đổi | Liên kết danh sách hoặc phiên bản bộ kiểm thử |
-| 5 | Xác nhận các lỗi chặn đã được xử lý hoặc có quyết định chấp nhận rủi ro | Mã lỗi và người phê duyệt |
-| 6 | Xác nhận kết quả chạy được lưu ở nơi nhóm có thể truy cập | Liên kết báo cáo lần chạy |
+| 1 | Confirm build version ID matches the version selected for testing | Record version ID |
+| 2 | Confirm staging environment is ready and dependent services are reachable | Link health check results |
+| 3 | Confirm test data is prepared and contains no unauthorized real data per policy | Record dataset ID or owner confirmation |
+| 4 | Confirm regression suite matches the scope of changes | Link test suite list or version |
+| 5 | Confirm blocking defects are resolved or have risk acceptance decisions | Defect IDs and approver |
+| 6 | Confirm execution results are stored in a team-accessible location | Link run report |
 
-Đây là ví dụ về cấu trúc, không phải điều kiện phát hành mặc định cho mọi sản phẩm. Dự án cần điều chỉnh các mục theo rủi ro và quy trình quản trị của mình.
+This is a structural example, not a default release gate for every product. Projects must tailor items to their own risks and governance processes.
 
-## 5. Thiết kế một procedure có thể thực hiện và truy vết
+## 5. Designing an Executable and Traceable Procedure
 
-Một procedure cần đủ chi tiết để người phù hợp thực hiện công việc một cách nhất quán. Nó không nên mô tả những điều hiển nhiên đến mức gây khó đọc, nhưng phải nêu rõ các bước mà việc làm sai có thể ảnh hưởng đến kết quả hoặc bằng chứng.
+A procedure must be detailed enough for qualified people to execute consistently. It should not over-explain obvious steps to the point of unreadability, yet must clarify steps where mistakes affect outcomes or evidence.
 
-### 5.1. Cấu trúc thường gặp
+### 5.1. Common Structure
 
-Một procedure có thể có các phần sau:
+A procedure may contain the following sections:
 
-1. **Mục đích:** công việc cần hoàn thành và kết quả mong đợi.
-2. **Phạm vi:** hệ thống, môi trường, loại thay đổi hoặc tình huống áp dụng.
-3. **Vai trò và quyền hạn:** ai thực hiện, ai rà soát, ai phê duyệt và ai được phép dừng công việc.
-4. **Điều kiện tiên quyết:** quyền truy cập, phiên bản, dữ liệu, công cụ, môi trường và trạng thái ban đầu.
-5. **Đầu vào và đầu ra:** thông tin cần có trước khi bắt đầu và hồ sơ phải tạo sau khi hoàn tất.
-6. **Các bước thực hiện:** hành động, thứ tự, công cụ, kết quả mong đợi và cách xác minh từng bước quan trọng.
-7. **Điểm quyết định:** điều kiện để tiếp tục, lặp lại, chuyển nhánh hoặc dừng.
-8. **Xử lý ngoại lệ:** cách ứng phó khi bước không đạt, phụ thuộc lỗi hoặc dữ liệu không hợp lệ.
-9. **Bằng chứng và lưu trữ:** loại hồ sơ cần giữ, nơi lưu, quyền truy cập và thời hạn lưu nếu có yêu cầu.
-10. **Lịch sử thay đổi:** phiên bản, ngày hiệu lực, người phê duyệt và lý do sửa đổi.
+1. **Purpose:** work to complete and expected outcome.
+2. **Scope:** applicable systems, environments, change types, or situations.
+3. **Roles and authority:** who executes, reviews, approves, and who can halt work.
+4. **Prerequisites:** access rights, versions, data, tools, environments, and starting state.
+5. **Inputs and outputs:** info needed before starting and records to create upon completion.
+6. **Execution steps:** actions, sequence, tools, expected outcomes, and how to verify key steps.
+7. **Decision points:** conditions to continue, repeat, branch, or stop.
+8. **Exception handling:** how to respond when steps fail, dependencies break, or data is invalid.
+9. **Evidence and retention:** record types to keep, storage location, access rights, and retention period if required.
+10. **Change history:** version, effective date, approver, and reason for revision.
 
-Không phải procedure nào cũng cần đủ mười phần. Mức chi tiết nên tương xứng với rủi ro, độ phức tạp và nhu cầu chứng minh.
+Not every procedure needs all ten sections. Detail level should match risk, complexity, and proof needs.
 
-### 5.2. Viết bước theo hành động và kết quả
+### 5.2. Writing Steps by Action and Outcome
 
-Một bước hữu ích thường có cấu trúc:
+A useful step typically follows the pattern:
 
-**Ai thực hiện + hành động + điều kiện hoặc dữ liệu + kết quả mong đợi + bằng chứng cần lưu.**
+**Actor + action + condition or data + expected outcome + evidence to retain.**
 
-Ví dụ:
+Example:
 
-> Người kiểm thử dùng tài khoản có vai trò `customer_A` gửi yêu cầu đọc giao dịch thuộc `customer_B`. Xác nhận hệ thống từ chối truy cập theo hợp đồng API và không trả về dữ liệu giao dịch. Lưu mã yêu cầu, mã phản hồi và log tương quan vào báo cáo kiểm thử phân quyền.
+> The tester uses an account with role `customer_A` to request reading a transaction belonging to `customer_B`. Confirm the system denies access per the API contract and returns no transaction data. Save the request ID, response code, and correlation log in the authorization test report.
 
-Mô tả này rõ hơn câu “kiểm tra phân quyền” vì nó xác định vai trò, hành động, điều kiện và bằng chứng.
+This description is clearer than "test authorization" because it specifies role, action, condition, and evidence.
 
-### 5.3. Thể hiện điểm quyết định và điều kiện dừng
+### 5.3. Showing Decision Points and Stop Conditions
 
-Nếu kết quả bước kiểm tra không đạt, procedure phải nói rõ phải làm gì tiếp theo. Ví dụ:
+If a check step fails, the procedure must clarify what to do next. Example:
 
 ```mermaid
 flowchart TD
-    A[ Chuẩn bị môi trường kiểm thử ] --> B[ Kiểm tra dịch vụ phụ thuộc ]
-    B --> C{ Tất cả dịch vụ sẵn sàng? }
-    C -- Có --> D[ Chạy bộ kiểm thử đã chọn ]
-    C -- Không --> E[ Ghi nhận lỗi và thông báo người phụ trách ]
-    E --> F{ Có thể khắc phục trong phạm vi? }
-    F -- Có --> G[ Khắc phục và kiểm tra lại ]
+    A[ Prepare test environment ] --> B[ Check dependent services ]
+    B --> C{ All services ready? }
+    C -- Yes --> D[ Run selected test suite ]
+    C -- No --> E[ Log failure and notify owner ]
+    E --> F{ Fixable within scope? }
+    F -- Yes --> G[ Remediate and recheck ]
     G --> B
-    F -- Không --> H[ Dừng hoạt động và đánh giá ảnh hưởng ]
-    D --> I[ Lưu báo cáo và đánh giá kết quả ]
+    F -- No --> H[ Halt activity and assess impact ]
+    D --> I[ Save report and evaluate results ]
 ```
 
-Sơ đồ chỉ là ví dụ. Procedure thực tế cần xác định ai có quyền quyết định tiếp tục, điều kiện nào cho phép chạy lại và cách ghi nhận nếu hoạt động bị dừng.
+The diagram is an example. Real procedures must specify who holds authority to proceed, conditions permitting reruns, and how halted runs are logged.
 
-### 5.4. Ví dụ procedure: thực hiện kiểm thử tích hợp thanh toán
+### 5.4. Procedure Example: Executing Payment Integration Testing
 
-**Mục đích:** xác minh cửa hàng xử lý đúng phản hồi từ cổng thanh toán, bao gồm thành công, thất bại, hết thời gian chờ và callback gửi lại.
+**Purpose:** verify the storefront properly handles payment gateway responses, including success, failure, timeouts, and duplicate callbacks.
 
-**Phạm vi:** môi trường kiểm thử tích hợp với cổng thanh toán sandbox; dùng tài khoản và dữ liệu thử nghiệm được phê duyệt.
+**Scope:** integration test environment with sandbox payment gateway; using approved test accounts and data.
 
-**Vai trò:** người kiểm thử thực hiện và lưu bằng chứng; người phụ trách tích hợp hỗ trợ khi dịch vụ phụ thuộc lỗi; người rà soát đánh giá kết quả và ngoại lệ.
+**Roles:** tester executes and stores evidence; integration owner assists when dependent services fail; reviewer evaluates results and exceptions.
 
-| Bước | Hành động | Kết quả cần xác minh / bằng chứng |
+| Step | Action | Outcome to Verify / Evidence |
 |---:|---|---|
-| 1 | Xác nhận phiên bản cửa hàng, cấu hình sandbox và thông tin tài khoản thử nghiệm | Ghi mã phiên bản và mã môi trường; không lưu bí mật truy cập trong báo cáo |
-| 2 | Tạo đơn hàng thử nghiệm ở trạng thái chờ thanh toán | Ghi mã đơn hàng và dữ liệu cần thiết để tái lập |
-| 3 | Gửi yêu cầu thanh toán theo kịch bản đã chọn | Lưu mã tương quan, phản hồi và thời điểm gửi |
-| 4 | Kích hoạt phản hồi thành công hoặc thất bại từ sandbox | Đối chiếu trạng thái giao dịch, đơn hàng và phản hồi API với kết quả mong đợi |
-| 5 | Với kịch bản timeout, làm gián đoạn phản hồi rồi gửi lại theo cùng khóa định danh yêu cầu | Xác nhận không tạo giao dịch trùng; lưu log và mã giao dịch |
-| 6 | Gửi lại callback hoặc phát callback đến sai thứ tự nếu kịch bản yêu cầu | Xác nhận trạng thái không bị ghi đè sai và thao tác lặp được xử lý an toàn |
-| 7 | Đối chiếu bản ghi cửa hàng với trạng thái giao dịch trong sandbox | Ghi kết quả đối soát và mọi sai lệch |
-| 8 | Tổng hợp kết quả, mở lỗi nếu cần và gửi rà soát | Liên kết báo cáo, mã lỗi và quyết định xử lý ngoại lệ |
+| 1 | Confirm storefront version, sandbox config, and test account details | Record version ID and environment ID; do not store access secrets in reports |
+| 2 | Create a test order in pending-payment state | Record order ID and data needed for reproduction |
+| 3 | Submit payment request per selected scenario | Save correlation ID, response, and send timestamp |
+| 4 | Trigger success or failure response from sandbox | Compare transaction state, order state, and API response against expected results |
+| 5 | For timeout scenarios, drop the response and resend with the same idempotency key | Confirm no duplicate transaction is created; save logs and transaction ID |
+| 6 | Resend callbacks or deliver callbacks out of order if scenario requires | Confirm state is not overwritten erroneously and repeated operations are handled safely |
+| 7 | Reconcile storefront records with transaction status in sandbox | Record reconciliation outcome and any discrepancies |
+| 8 | Summarize results, file defects if needed, and submit for review | Link reports, defect IDs, and exception disposition decisions |
 
-**Điều kiện dừng:** dừng kiểm thử nếu môi trường không còn đáng tin cậy, dữ liệu thử nghiệm có nguy cơ ảnh hưởng dữ liệu thật hoặc xuất hiện hành vi có thể gây giao dịch ngoài dự kiến. Người kiểm thử thông báo người phụ trách và ghi lại trạng thái tại thời điểm dừng.
+**Stop conditions:** halt testing if the environment becomes unreliable, test data risks affecting live data, or behavior appears that could trigger unintended transactions. The tester notifies the owner and records state at the time of stopping.
 
-Procedure này là ví dụ học tập. Khi áp dụng, nhóm cần điều chỉnh theo hợp đồng API, công cụ, cơ chế bảo vệ dữ liệu và quyền hạn thực tế.
+This procedure is a learning example. When applying it, teams must adapt to actual API contracts, tools, data protection mechanisms, and permissions.
 
-## 6. Kết hợp checklist và procedure
+## 6. Combining Checklists and Procedures
 
-Trong nhiều hoạt động, cách hiệu quả là dùng procedure để hướng dẫn phần phức tạp và checklist để xác nhận các điều kiện hoặc đầu ra. Ví dụ:
+In many activities, an effective approach uses procedures to guide complex parts and checklists to confirm conditions or outputs. Examples:
 
-- Procedure mô tả cách triển khai môi trường kiểm thử; checklist xác nhận phiên bản, cấu hình, dịch vụ và dữ liệu sau triển khai.
-- Procedure mô tả cách thực hiện kiểm thử phục hồi; checklist xác nhận các mục tiêu thời gian, tính toàn vẹn dữ liệu và trạng thái dịch vụ.
-- Procedure mô tả cách đánh giá lỗi bảo mật; checklist hỗ trợ rà soát phạm vi, mức độ nghiêm trọng, bằng chứng và người phê duyệt.
+- A procedure describes how to deploy a test environment; a checklist confirms version, config, services, and data post-deployment.
+- A procedure describes how to perform recovery testing; a checklist confirms time objectives, data integrity, and service status.
+- A procedure describes how to triage security bugs; a checklist aids reviewing scope, severity, evidence, and approvers.
 
-Một checklist có thể đứng độc lập cho các mục đơn giản, nhưng khi một mục yêu cầu nhiều bước, hãy liên kết đến procedure tương ứng. Ngược lại, procedure có thể kết thúc bằng một checklist ngắn để xác nhận không bỏ sót đầu ra.
+A checklist can stand alone for simple items, while linking to corresponding procedures whenever an item requires multiple steps. Conversely, a procedure can end with a brief checklist confirming no outputs were missed.
 
-### 6.1. Tránh trùng lặp và mâu thuẫn
+### 6.1. Avoiding Duplication and Conflicts
 
-Khi cùng một thông tin xuất hiện trong nhiều tài liệu, có nguy cơ một bản được cập nhật còn bản kia đã lỗi thời. Để giảm vấn đề:
+When identical information appears in multiple documents, one copy risks being updated while the other grows stale. To reduce this issue:
 
-- Chỉ định một nguồn có thẩm quyền cho hướng dẫn chi tiết.
-- Dùng liên kết hoặc mã tham chiếu thay vì sao chép toàn bộ nội dung.
-- Ghi phiên bản procedure mà checklist đang tham chiếu nếu khác phiên bản có thể làm thay đổi kết quả.
-- Khi sửa bước hoặc tiêu chí, đánh giá các checklist, biểu mẫu và báo cáo có liên quan.
-- Xác định người sở hữu và chu kỳ rà soát tài liệu.
+- Designate a single authoritative source for detailed instructions.
+- Use links or reference IDs instead of copying full contents.
+- Record which procedure version the checklist references if version differences could alter results.
+- When modifying steps or criteria, evaluate related checklists, forms, and reports.
+- Assign document owners and review cadences.
 
-### 6.2. Không biến checklist thành procedure thu nhỏ
+### 6.2. Do Not Turn Checklists into Mini-Procedures
 
-Nếu mỗi mục checklist chứa nhiều đoạn hướng dẫn, nhánh điều kiện và thao tác kỹ thuật, người dùng khó rà soát nhanh. Hãy tách hướng dẫn thực hiện ra procedure, giữ checklist ở dạng câu hỏi hoặc điều kiện cần xác nhận.
+If every checklist item packs paragraphs of instructions, conditional branches, and technical commands, users cannot scan quickly. Separate execution instructions into procedures and keep checklists as questions or conditions to confirm.
 
-Tương tự, procedure không nên trở thành danh sách các câu “đã kiểm tra chưa?” mà thiếu hành động, kết quả và cách xử lý. Cần giữ đúng vai trò của từng hình thức.
+Similarly, a procedure should not become a list of "have you checked?" questions lacking actions, outcomes, and exception handling. Preserve the distinct role of each format.
 
-## 7. Kiểm soát phiên bản, quyền sửa đổi và tính nhất quán
+## 7. Version Control, Edit Permissions, and Consistency
 
-Checklist và procedure là một phần của hệ thống quản lý công việc. Tài liệu chỉ hữu ích khi người dùng biết phiên bản nào đang có hiệu lực và có thể xác định thay đổi đã ảnh hưởng đến hoạt động ra sao.
+Checklists and procedures are part of the work management system. Documents are useful only when users know which version is active and can tell how changes affect activities.
 
-Với tài liệu quan trọng, nên quản lý:
+For important documents, manage:
 
-- Mã định danh, tên, phạm vi và chủ sở hữu.
-- Phiên bản hiện hành và ngày hiệu lực.
-- Người soạn, người rà soát và người phê duyệt theo vai trò.
-- Lý do và nội dung thay đổi.
-- Các tài liệu, biểu mẫu, bộ kiểm thử hoặc hệ thống chịu ảnh hưởng.
-- Nơi lưu bản có hiệu lực và cách ngăn việc sử dụng nhầm bản cũ.
+- Identifier, title, scope, and owner.
+- Active version and effective date.
+- Author, reviewer, and approver by role.
+- Reason and content of changes.
+- Affected documents, forms, test suites, or systems.
+- Storage location for active versions and safeguards against using stale copies.
 
-Không phải mọi checklist cá nhân đều cần quy trình phê duyệt chính thức. Mức quản trị phải tương xứng với hậu quả nếu dùng sai nội dung. Một checklist cá nhân để ghi nhớ thao tác có thể chỉ cần người sở hữu; procedure phục vụ phục hồi dữ liệu hoặc phát hành sản phẩm có thể cần rà soát và phê duyệt rõ ràng.
+Not every personal checklist needs formal approval workflows. Governance rigor must match the consequences of misusing the content. A personal reminder checklist may need only an owner; a procedure for data recovery or product release may require formal review and approval.
 
-## 8. Đánh giá hiệu quả sau khi áp dụng
+## 8. Evaluating Effectiveness After Adoption
 
-Checklist và procedure cần được đánh giá bằng kết quả thực tế. Một tài liệu dài hoặc được phê duyệt đầy đủ chưa chắc giúp giảm lỗi hoặc tăng khả năng truy vết.
+Checklists and procedures should be judged by real-world outcomes. A lengthy or thoroughly approved document does not automatically reduce bugs or improve traceability.
 
-Có thể theo dõi các chỉ số sau:
+Metrics to monitor include:
 
-- Tỷ lệ mục bị bỏ sót hoặc phát hiện muộn.
-- Số lần phải làm lại do hướng dẫn không rõ hoặc bước bị thực hiện sai.
-- Tỷ lệ hoạt động có đủ bằng chứng theo yêu cầu.
-- Số ngoại lệ, mục bị chặn và lý do thường gặp.
-- Thời gian hoàn tất công việc và thời gian cần để người mới làm quen.
-- Số lỗi phát sinh do sử dụng phiên bản tài liệu không còn hiệu lực.
-- Mức độ nhất quán giữa những người hoặc nhóm thực hiện khác nhau.
+- Rate of missed or late-detected items.
+- Rework count caused by unclear instructions or misexecuted steps.
+- Rate of activities containing sufficient required evidence.
+- Number of exceptions, blocked items, and common reasons.
+- Task completion time and onboarding time for new staff.
+- Number of defects arising from using outdated document versions.
+- Consistency across different executors or teams.
 
-Không nên chỉ tối ưu tỷ lệ hoàn thành checklist. Nếu mọi mục đều được đánh dấu đạt nhưng bằng chứng không đủ hoặc lỗi vẫn lọt qua, checklist chưa hỗ trợ đúng mục đích. Hãy kết hợp chỉ số quy trình với kết quả chất lượng và phản hồi của người sử dụng.
+Do not optimize solely for checklist completion rate. If every item is checked off as passed yet evidence is weak or defects still escape, the checklist is not serving its purpose. Combine process metrics with quality outcomes and user feedback.
 
-### 8.1. Rà soát khi có thay đổi
+### 8.1. Reviewing When Changes Occur
 
-Hãy xem xét lại tài liệu khi:
+Revisit documents when:
 
-- Yêu cầu, kiến trúc, công cụ hoặc môi trường thay đổi.
-- Có sự cố hoặc lỗi cho thấy một điểm kiểm soát còn thiếu.
-- Người dùng hiểu sai một mục hoặc thực hiện một bước theo nhiều cách khác nhau.
-- Có thay đổi về quy định, chính sách, quyền hạn hoặc yêu cầu lưu bằng chứng.
-- Chỉ số cho thấy checklist gây quá tải hoặc procedure khó thực hiện.
+- Requirements, architecture, tools, or environments change.
+- An incident or defect reveals a missing checkpoint.
+- Users misinterpret an item or execute a step inconsistently.
+- Regulations, policies, permissions, or evidence retention rules change.
+- Metrics show checklists cause overload or procedures are hard to follow.
 
-Khi một mục không còn phù hợp, cần xác định liệu nó nên được sửa, bỏ, chuyển sang procedure khác hay giữ lại như một kiểm soát bắt buộc. Ghi lại lý do để tránh loại bỏ một điểm kiểm soát quan trọng chỉ vì nó ít được sử dụng.
+When an item becomes unsuitable, determine whether to revise, remove, move it into another procedure, or keep it as a mandatory control. Record the reason to avoid dropping a vital control simply because it is triggered rarely.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-### 9.1. Cho rằng checklist tự chứng minh công việc đã hoàn thành
+### 9.1. Assuming a Checklist Proves Work Was Done
 
-Một dấu kiểm không cho biết cách thực hiện hoặc kết quả. Với mục quan trọng, hãy yêu cầu bằng chứng hoặc liên kết đến hồ sơ có thể truy vết.
+A checkmark shows neither how it was done nor the outcome. For critical items, require evidence or links to traceable records.
 
-### 9.2. Dùng procedure cho mọi hoạt động
+### 9.2. Using Procedures for Everything
 
-Quy trình quá chi tiết cho công việc đơn giản làm tăng chi phí duy trì và khiến người dùng bỏ qua hướng dẫn. Chỉ mô tả trình tự và kiểm soát cần thiết theo mức rủi ro.
+Overly detailed processes for simple tasks raise maintenance overhead and lead users to ignore guidance. Document only sequences and controls warranted by risk.
 
-### 9.3. Dùng checklist cho công việc có nhánh phức tạp
+### 9.3. Using Checklists for Complex Branching Tasks
 
-Danh sách phẳng không thể hiện rõ điều kiện tiếp tục, dừng hoặc quay lại bước trước. Khi trình tự và nhánh xử lý ảnh hưởng đến kết quả, hãy dùng procedure hoặc sơ đồ luồng.
+Flat lists cannot clearly express conditions to proceed, halt, or loop back. When sequence and branching impact results, use a procedure or flowchart.
 
-### 9.4. Mục kiểm tra quá chung chung
+### 9.4. Overly Vague Check Items
 
-Các từ như “đúng”, “tốt”, “đầy đủ” cần được gắn với tiêu chí quan sát. Người thực hiện phải hiểu điều kiện nào cho phép đánh dấu đạt.
+Words like "correct," "good," or "complete" must tie to observable criteria. Executors must understand what condition permits marking pass.
 
-### 9.5. Không định nghĩa trạng thái bị chặn và không áp dụng
+### 9.5. Not Defining Blocked and Not Applicable States
 
-Nếu chỉ có “đạt/không đạt”, người thực hiện có thể đánh dấu đạt để kết thúc dù thực tế chưa thể kiểm tra. Hãy có trạng thái phản ánh đúng tình hình và yêu cầu lý do cho ngoại lệ quan trọng.
+With only "pass/fail," executors may mark pass just to finish even when checking was impossible. Include states reflecting reality and require reasons for significant exceptions.
 
-### 9.6. Lưu bằng chứng không có ngữ cảnh
+### 9.6. Saving Evidence Without Context
 
-Một log hoặc ảnh chụp không có phiên bản, môi trường, thời điểm hoặc mã lần chạy có thể khó sử dụng khi điều tra. Hãy liên kết bằng chứng với đối tượng và hoạt động đã tạo ra nó.
+A log or screenshot lacking version, environment, timestamp, or run ID is hard to use during investigations. Link evidence to the object and activity that produced it.
 
-### 9.7. Không cập nhật tài liệu sau sự cố
+### 9.7. Failing to Update Documents After Incidents
 
-Nếu một lỗi cho thấy hướng dẫn thiếu bước hoặc tiêu chí, hãy cập nhật tài liệu và kiểm tra xem các tài liệu liên quan có bị ảnh hưởng không. Nếu không, cùng lỗi có thể lặp lại ở lần thực hiện sau.
+If a defect shows guidance missed a step or criterion, update the document and check whether related documents are affected. Otherwise, the same mistake can recur next time.
 
-## 10. Danh sách lựa chọn và rà soát
+## 10. Selection and Review Checklist
 
-Trước khi tạo hoặc chọn checklist/procedure, hãy trả lời:
+Before creating or choosing a checklist/procedure, answer:
 
-- [ ] Mục đích, phạm vi và người sử dụng đã rõ.
-- [ ] Các mục kiểm tra có độc lập hay phụ thuộc thứ tự?
-- [ ] Hậu quả khi bỏ sót hoặc thực hiện sai đã được đánh giá.
-- [ ] Người thực hiện có đủ chuyên môn để tự quyết định cách làm không?
-- [ ] Có nhánh xử lý, điều kiện dừng hoặc phê duyệt cần hướng dẫn không?
-- [ ] Bên liên quan cần chứng minh điều gì và cần lưu bằng chứng nào?
-- [ ] Trạng thái đạt, không đạt, bị chặn và không áp dụng được định nghĩa phù hợp.
-- [ ] Tài liệu tham chiếu có nguồn có thẩm quyền và phiên bản rõ ràng.
-- [ ] Có chủ sở hữu, người rà soát và cách cập nhật khi bối cảnh thay đổi.
-- [ ] Tài liệu đã được thử với người sử dụng thực tế và điều chỉnh theo phản hồi.
+- [ ] Purpose, scope, and target users are clear.
+- [ ] Are check items independent or sequence-dependent?
+- [ ] Consequences of omission or misexecution have been assessed.
+- [ ] Do executors have enough expertise to decide how to proceed themselves?
+- [ ] Are there branching steps, stop conditions, or approvals needing guidance?
+- [ ] What must stakeholders prove and which evidence must be saved?
+- [ ] Pass, fail, blocked, and not-applicable states are defined appropriately.
+- [ ] Reference documents have authoritative sources and clear versions.
+- [ ] An owner, reviewer, and update mechanism exist when context changes.
+- [ ] The document has been piloted with real users and adjusted per feedback.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Checklist phù hợp để nhắc và xác nhận các điều kiện cần kiểm tra, đặc biệt khi các mục tương đối độc lập và người thực hiện đã biết cách làm. Procedure phù hợp khi cần hướng dẫn trình tự, vai trò, điều kiện, nhánh xử lý và bằng chứng thực thi. Công việc phức tạp hoặc có rủi ro cao thường cần procedure kết hợp checklist xác nhận kết quả.
+Checklists fit reminding and confirming conditions to verify, especially when items are relatively independent and executors already know how to perform them. Procedures fit when sequence, roles, conditions, branches, and execution evidence need guidance. Complex or high-risk tasks commonly require a procedure paired with a confirmation checklist for outputs.
 
-Hãy bắt đầu từ câu hỏi cần chứng minh, xác định bằng chứng đủ để trả lời câu hỏi đó, rồi chọn hình thức tài liệu phù hợp. Thiết kế rõ ràng, có thể truy vết và được cập nhật theo thực tế sẽ giúp hoạt động kiểm thử nhất quán mà vẫn giữ được mức kiểm soát tương xứng với rủi ro.
+Start from the question needing proof, determine sufficient evidence to answer that question, then select the suitable document format. Clear, traceable design maintained alongside reality keeps testing activities consistent while preserving controls commensurate with risk.

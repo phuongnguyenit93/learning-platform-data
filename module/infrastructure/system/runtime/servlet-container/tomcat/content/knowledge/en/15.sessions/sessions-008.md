@@ -1,14 +1,14 @@
-# Kích thước dữ liệu session và áp lực bộ nhớ
+# Session Data Size and Memory Pressure
 
-Một ứng dụng Java web có thể xử lý rất tốt vài trăm người dùng nhưng chậm dần, tăng thời gian Garbage Collection (GC) hoặc gặp `OutOfMemoryError: Java heap space` khi số người dùng đồng thời tăng. Đôi khi nguyên nhân không nằm ở thuật toán xử lý request hay connection pool: mỗi phiên HTTP (session) đang giữ hàng chục, hàng trăm kilobyte hoặc cả megabyte dữ liệu trong bộ nhớ JVM. Khi nhân kích thước ấy với hàng nghìn session, chi phí có thể vượt xa phần heap dành cho nghiệp vụ.
+A Java web application can serve a few hundred users smoothly yet gradually slow down, experience rising Garbage Collection (GC) pauses, or hit `OutOfMemoryError: Java heap space` as concurrency grows. Sometimes the bottleneck is neither request-processing algorithms nor connection pools: each HTTP session retains tens or hundreds of kilobytes—or even megabytes—inside the JVM heap. Multiplied across thousands of sessions, that cost can exceed the heap budget reserved for business logic.
 
-Apache Tomcat quản lý session qua đối tượng `Manager` gắn với một web application `Context`. Với `StandardManager` mặc định, các session hoạt động được quản lý trong bộ nhớ; mỗi session có thể tham chiếu tới một mạng lưới object do ứng dụng đặt vào `HttpSession`. Việc session còn tồn tại làm các object này có thể tiếp tục được JVM giữ lại, kể cả khi request đã kết thúc. Vì vậy, tối ưu bộ nhớ session là bài toán gồm **số lượng session**, **kích thước object graph**, **thời gian sống**, **cách phân phối/khôi phục session** và **hành vi truy cập thực tế**.
+Apache Tomcat manages sessions through a `Manager` bound to a web application `Context`. With the default `StandardManager`, active sessions reside in memory; each session can retain an entire object graph placed into `HttpSession` by the application. While a session stays alive, the JVM keeps those objects reachable even after individual requests finish. Consequently, optimizing session memory involves **session count**, **object graph size**, **lifetime**, **distribution/restoration strategy**, and **actual access patterns**.
 
-Bài học tập trung vào cách ước lượng dung lượng, đo và giới hạn áp lực bộ nhớ, tránh lưu sai dữ liệu vào session, lựa chọn cơ chế persistence/replication của Tomcat và xử lý sự cố production. Các cấu hình được minh họa theo Apache Tomcat 11 và Jakarta Servlet 6.1; khi vận hành Tomcat 9 hoặc 10.1, hãy đối chiếu tài liệu đúng nhánh.
+This lesson covers estimating footprint, measuring and bounding memory pressure, avoiding anti-patterns in session storage, selecting Tomcat persistence/replication options, and handling production incidents. Configurations follow Apache Tomcat 11 and Jakarta Servlet 6.1; when operating Tomcat 9 or 10.1, cross-check documentation for your exact branch.
 
-## 1. Session thực sự lưu ở đâu?
+## 1. Where Are Sessions Actually Stored?
 
-Client thường chỉ giữ một **session identifier** qua cookie như `JSESSIONID`. Cookie không tự mang toàn bộ Map, giỏ hàng, dữ liệu người dùng hay Java object nằm trong `HttpSession`. Với session phía máy chủ, Tomcat dùng session ID để tìm trạng thái tương ứng trong `Manager` của Context.
+Clients usually hold only a **session identifier** in a cookie such as `JSESSIONID`. The cookie does not carry the full Map, shopping cart, user profile, or Java objects inside `HttpSession`. For server-side sessions, Tomcat uses the session ID to locate corresponding state in the Context's `Manager`.
 
 ~~~mermaid
 sequenceDiagram
@@ -18,50 +18,50 @@ sequenceDiagram
     participant S as Servlet
 
     B->>T: GET /shop/cart + JSESSIONID
-    T->>M: Tìm session theo ID
-    M-->>T: Session và các attribute
-    T->>S: Xử lý request
-    S->>S: Đọc/ghi session attributes
+    T->>M: Look up session by ID
+    M-->>T: Session and attributes
+    T->>S: Process request
+    S->>S: Read/write session attributes
     S-->>T: HTTP response
-    T-->>B: Response (có thể cập nhật cookie)
+    T-->>B: Response (may update cookie)
 ~~~
 
-Nếu một request cần tạo session, code thường dùng:
+When a request needs to create a session, code typically calls:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setAttribute("cart", cart);
 ~~~
 
-Nếu chỉ cần **đọc session đã có** mà không muốn tạo thêm, nên dùng:
+When only **reading an existing session** without creating a new one, use:
 
 ~~~java
 HttpSession session = request.getSession(false);
 if (session != null) {
     Object cart = session.getAttribute("cart");
-    // Xử lý khi client thực sự có session.
+    // Process only when the client actually has a session.
 }
 ~~~
 
-Việc vô tình gọi `getSession()` ở một Filter, JSP hoặc endpoint truy cập thường xuyên có thể làm phát sinh rất nhiều session không cần thiết. Không phải request nào cũng cần state phía server.
+Carelessly calling `getSession()` inside a Filter, JSP, or high-traffic endpoint spawns floods of unnecessary sessions. Not every request needs server-side state.
 
-### Một session gồm những gì?
+### What Does a Session Contain?
 
-Tomcat không chỉ giữ Map attribute:
+Tomcat stores more than just an attribute Map:
 
-- Session ID và metadata thời gian tạo, lần truy cập trước, thời gian hết hạn.
-- Cấu trúc quản lý session của container và các tham chiếu nội bộ.
-- Tên attribute cùng những object mà ứng dụng đưa vào session.
-- Những object được tham chiếu gián tiếp bởi attribute, ví dụ List, Map, String, ảnh, DTO và cache.
-- Trong một số cơ chế đặc biệt: dữ liệu phục vụ authentication, serialization, replication hoặc persistence.
+- Session ID and metadata: creation time, last accessed time, expiration interval.
+- Container session management structures and internal references.
+- Attribute names and the object references stored by the application.
+- Objects indirectly referenced by attributes: Lists, Maps, Strings, images, DTOs, and caches.
+- Under specialized setups: data supporting authentication, serialization, replication, or persistence.
 
-Một session rỗng vẫn có overhead; một session chứa vài attribute có thể giữ object graph lớn gấp hàng trăm lần overhead này. Để tối ưu, không nên chỉ đếm số key từ `getAttributeNames()`.
+Even an empty session incurs overhead; a session holding a few attributes can retain an object graph hundreds of times larger than that baseline overhead. To optimize, never rely solely on counting keys returned by `getAttributeNames()`.
 
-## 2. Sự khác nhau giữa kích thước object và retained heap
+## 2. Object Size vs. Retained Heap
 
-Java quản lý bộ nhớ theo object graph. Kích thước một giá trị session không đơn thuần bằng dung lượng của chuỗi được hiển thị hoặc kích thước JSON tương ứng.
+Java manages memory by object graphs. A session value's footprint is not merely the length of a displayed string or its serialized JSON size.
 
-Ví dụ:
+Example:
 
 ~~~text
 HttpSession
@@ -75,116 +75,116 @@ HttpSession
                                                   └── 500 Product objects
 ~~~
 
-Giữ một tham chiếu `CheckoutState` có thể khiến cả cây dữ liệu được giữ lại. Một `byte[]` 256 KiB đã lớn hơn nhiều so với vài String định danh; List và Map còn có object/header, capacity và reference overhead.
+Holding a single `CheckoutState` reference can pin this entire tree in memory. A single 256 KiB `byte[]` dwarfs a few identifier strings; Lists and Maps also carry object headers, backing-array capacity, and reference overhead.
 
-### Shallow size, graph size và retained size
+### Shallow Size, Graph Size, and Retained Size
 
-| Khái niệm | Mô tả | Dùng để làm gì? |
+| Concept | Description | What Is It Used For? |
 |---|---|---|
-| Shallow size | Bộ nhớ trực tiếp của một object, không cộng mọi object được nó tham chiếu | Xem overhead của class/object |
-| Reachable graph size | Tổng object có thể đi tới từ một gốc tham chiếu; có thể chứa các object được chia sẻ | Xem session có thể tham chiếu tới những gì |
-| Retained size | Lượng heap có thể được giải phóng nếu object/gốc được loại bỏ, theo quan hệ dominator trong heap dump | Đánh giá tác động giữ bộ nhớ của session hoặc Manager |
-| Serialized size | Số byte sau serialization theo một định dạng cụ thể | Ước lượng dữ liệu truyền replication hoặc ghi store |
+| Shallow size | Direct memory of a single object, excluding objects it references | Checking per-class/per-object overhead |
+| Reachable graph size | Total objects reachable from a root reference; may include shared objects | Seeing everything a session points to |
+| Retained size | Heap freed if an object/root were removed, per dominator relationships in a heap dump | Assessing memory retention impact of sessions or Manager |
+| Serialized size | Byte count after serialization in a specific format | Estimating replication network payload or store size |
 
-**Serialized size không phải heap size.** Một object graph 150 KiB trong Java có thể serialize nhỏ hơn hoặc lớn hơn đáng kể vì định dạng, object header, compression, string representation và reference sharing khác nhau.
+**Serialized size is not heap size.** A 150 KiB object graph in Java may serialize substantially smaller or larger due to encoding format, object headers, pointer compression, string representation, and shared references.
 
-Ngoài ra, một object có thể được tham chiếu đồng thời từ session, cache dùng chung hoặc một static field. Xóa session khi đó chưa chắc giải phóng object vì còn root khác giữ lại. Muốn ước lượng **retained memory thực sự**, cần công cụ heap analysis và hiểu quan hệ giữ object.
+Moreover, an object can be referenced simultaneously by a session, a shared cache, or a static field. Deleting the session alone will not free that object while another root retains it. To measure **true retained memory**, use heap analysis tools and understand dominator paths.
 
-## 3. Mô hình tính áp lực bộ nhớ session
+## 3. Modeling Session Memory Pressure
 
-Để lập kế hoạch capacity, có thể dùng xấp xỉ đầu tiên:
+For capacity planning, start with a first-order approximation:
 
 \[
 M_{\text{sessions}} \approx N_{\text{active}} \times S_{\text{average}}
 \]
 
-Trong đó:
+Where:
 
-- `N_active` là số session đang được giữ bởi Manager trên node.
-- `S_average` là lượng heap trung bình mà mỗi session khiến hệ thống giữ lại, bao gồm metadata và object graph thuộc session.
-- `M_sessions` là tổng heap ước lượng dùng cho session.
+- `N_active` is the number of active sessions held by the Manager on a node.
+- `S_average` is the average heap retained per session, covering metadata and session-owned object graphs.
+- `M_sessions` is the estimated total heap consumed by sessions.
 
-Đây là **mô hình capacity planning**, không phải cách đo chính xác toàn bộ heap. Trường hợp object chia sẻ và nhiều root tham chiếu làm cho phép cộng đơn giản có thể sai lệch. Với cluster, cần tính thêm những bản sao trên các node khác.
+This is a **capacity planning model**, not an exact measurement of total heap. Shared objects and multiple GC roots cause simple multiplication to diverge from actual behavior. In clusters, also account for replicas across peer nodes.
 
-### Ví dụ 1: Session nhỏ
+### Example 1: Small Sessions
 
-Một node có 9.000 session hoạt động, trung bình mỗi session giữ lại 60 KiB:
+A node holds 9,000 active sessions retaining 60 KiB each on average:
 
 \[
 9{,}000 \times 60\ \text{KiB} = 540{,}000\ \text{KiB}
 \approx 527\ \text{MiB}
 \]
 
-Gần 527 MiB chỉ dành cho session là lượng đáng kể trên một JVM có heap 2 GiB, đặc biệt khi còn request objects, framework cache, application cache, buffer và bộ nhớ dùng cho GC.
+Nearly 527 MiB dedicated solely to sessions is substantial on a 2 GiB heap JVM, especially alongside request allocations, framework caches, application caches, buffers, and GC headroom.
 
-### Ví dụ 2: Tăng dữ liệu mà không tăng số session
+### Example 2: Data Growth Without More Sessions
 
-Giữ nguyên 9.000 session nhưng thêm dữ liệu khiến trung bình mỗi session lên 240 KiB:
+Keep 9,000 sessions, but extra stored data raises the average to 240 KiB per session:
 
 \[
 9{,}000 \times 240\ \text{KiB} = 2{,}160{,}000\ \text{KiB}
 \approx 2.06\ \text{GiB}
 \]
 
-Chỉ riêng dữ liệu session ước lượng đã vượt một heap 2 GiB. Tăng `-Xmx` có thể làm triệu chứng xuất hiện muộn hơn nhưng không giải quyết nguyên nhân: object graph quá lớn trên mỗi session.
+Estimated session data alone now exceeds a 2 GiB heap. Raising `-Xmx` delays the crash yet leaves the root cause untouched: oversized per-session object graphs.
 
-### Phân bố quan trọng hơn một giá trị trung bình
+### Distribution Matters More Than Averages
 
-Không nên chỉ thu thập average. Session phổ biến có thể giữ 10 KiB nhưng 1% session của người dùng đặc biệt lại giữ vài MiB. Nên quan sát cả:
+Do not collect averages alone. Typical sessions might retain 10 KiB while the top 1% of power-user sessions retain several MiB each. Track:
 
-- Median (p50) kích thước session.
-- p90, p95 và p99.
-- Session lớn nhất và các nhóm attribute tạo ra phần lớn dữ liệu.
-- Số session mới mỗi giây, số session hết hạn mỗi giây.
-- Số session theo từng web application và từng node.
+- Median (p50) session size.
+- p90, p95, and p99 sizes.
+- Largest sessions and the attribute groups driving most memory usage.
+- New sessions per second and expired sessions per second.
+- Session counts per web application and per node.
 
-Phân bố dài đuôi (long-tail) có thể gây memory spike bất ngờ khi một nhóm request thêm file, báo cáo hoặc danh sách sản phẩm lớn vào session.
+Long-tail distributions trigger sudden memory spikes when specific requests stash uploaded files, reports, or large product lists in sessions.
 
-## 4. Số session hoạt động phụ thuộc vòng đời và traffic
+## 4. Active Session Count Depends on Lifetime and Traffic
 
-Session có thể tồn tại lâu hơn một request hàng nghìn lần. Ví dụ một request HTTP kết thúc sau 50 ms, nhưng session có idle timeout 30 phút. Trong khoảng thời gian ấy, Java object trong session vẫn có thể được giữ trong bộ nhớ dù client đã đóng tab.
+A session outlives an individual HTTP request by orders of magnitude. A request may finish in 50 ms while its session has a 30-minute idle timeout. Throughout that interval, Java objects inside the session can stay in memory even after the user closes the tab.
 
-Trong trạng thái ổn định, có thể ước lượng:
+In steady state, you can approximate:
 
 \[
 N_{\text{active}} \approx \lambda_{\text{new sessions}} \times T_{\text{lifetime}}
 \]
 
-Trong đó `lambda` là tốc độ tạo session trung bình và `T_lifetime` là thời gian tồn tại trung bình của session. Đây là ứng dụng gần đúng của Little's Law; nó **không đồng nghĩa** lifetime của mọi session luôn bằng idle timeout, vì mỗi request có thể làm mới thời điểm truy cập.
+Where `lambda` is the average session creation rate and `T_lifetime` is average session lifetime. This applies Little's Law approximately; it **does not mean** every session's lifetime equals the idle timeout, since subsequent requests refresh last-access timestamps.
 
-Ví dụ tạo trung bình 5 session mới/giây, mỗi session tồn tại 30 phút:
+For example, creating 5 new sessions/second on average, each living 30 minutes:
 
 ~~~text
-5 session/giây × 30 phút × 60 giây/phút = 9.000 session
+5 sessions/sec × 30 minutes × 60 sec/minute = 9,000 sessions
 ~~~
 
-Nếu ứng dụng tăng timeout từ 30 lên 120 phút, số session đang tồn tại có thể tăng đáng kể ngay cả khi traffic không đổi. Hành vi thực tế còn phụ thuộc tần suất user quay lại, login/logout và những request nào thực sự tham gia session.
+Raising timeout from 30 to 120 minutes can multiply active session counts dramatically even at constant traffic. Actual counts also depend on user return rates, login/logout habits, and which requests participate in sessions.
 
-### Một số nguồn làm session tăng bất thường
+### Common Sources of Abnormal Session Growth
 
-- Mỗi request từ bot hoặc health checker vô tình gọi `getSession()`.
-- Endpoint public tạo session trước khi biết client có cần login không.
-- Client không gửi lại cookie đúng nên request nào cũng tạo session mới.
-- Cookie path/domain sai sau khi chuyển reverse proxy hoặc context path.
-- Session timeout quá dài hoặc bị đặt bằng giá trị không dương.
-- Ứng dụng không invalidate session lúc logout hoặc sau khi hoàn tất workflow.
-- Sticky session ở proxy không ổn định khiến session phân bố lệch giữa các node.
-- Một node nhận quá nhiều request/session do cân bằng tải thiếu đồng đều.
+- Bot or health-check requests accidentally calling `getSession()`.
+- Public endpoints creating sessions before knowing whether clients need login.
+- Clients failing to send cookies back, creating a brand-new session on every hit.
+- Wrong cookie path/domain after reverse proxy or context path changes.
+- Excessive timeouts or non-positive timeout settings.
+- Application failing to invalidate sessions on logout or workflow completion.
+- Unstable sticky sessions in proxies skewing session distribution across nodes.
+- Uneven load balancing overloading one node with sessions/requests.
 
-Trong cluster, “user đồng thời” khác với “session đang được giữ”. Một người có thể có nhiều session do nhiều trình duyệt, thiết bị, profile hoặc lỗi quản lý cookie.
+In clusters, "concurrent users" differs from "retained sessions." One user can spawn multiple sessions across browsers, devices, profiles, or cookie-handling bugs.
 
-## 5. Quản lý thời gian sống của session
+## 5. Managing Session Lifetime
 
-Servlet cung cấp cơ chế timeout và invalidate:
+Servlet provides timeout and invalidation controls:
 
 ~~~java
 HttpSession session = request.getSession(false);
 if (session != null) {
-    session.setMaxInactiveInterval(900); // 900 giây = 15 phút.
+    session.setMaxInactiveInterval(900); // 900 seconds = 15 minutes.
 }
 ~~~
 
-`HttpSession.setMaxInactiveInterval(int)` nhận **giây**, trong khi `<session-timeout>` của `web.xml` và `ServletContext.setSessionTimeout(int)` dùng **phút**.
+`HttpSession.setMaxInactiveInterval(int)` takes **seconds**, whereas `<session-timeout>` in `web.xml` and `ServletContext.setSessionTimeout(int)` take **minutes**.
 
 ~~~xml
 <session-config>
@@ -192,7 +192,7 @@ if (session != null) {
 </session-config>
 ~~~
 
-Để kết thúc session khi logout:
+To terminate a session on logout:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -201,19 +201,19 @@ if (session != null) {
 }
 ~~~
 
-Theo Jakarta Servlet, giá trị `setMaxInactiveInterval(0)` hoặc số âm có nghĩa session không hết hạn do không hoạt động. Đây là lựa chọn rất nguy hiểm nếu ứng dụng không có cơ chế dọn session khác, vì session có thể tích lũy mãi.
+Per Jakarta Servlet, `setMaxInactiveInterval(0)` or negative values mean the session never expires from inactivity. That is dangerous unless another cleanup mechanism exists, because sessions accumulate indefinitely.
 
-### Hết hạn không phải luôn giải phóng đúng từng giây
+### Expiration Does Not Always Free Memory to the Exact Second
 
-Tomcat có thể phát hiện session không còn hợp lệ khi request truy cập hoặc trong quá trình background processing của Manager. Do đó, vượt qua idle timeout không có nghĩa toàn bộ object được giải phóng tức thì đúng thời điểm trên đồng hồ.
+Tomcat detects invalid sessions on access or during the Manager's background processing. Passing the idle timeout does not instantaneously reclaim all objects at that exact wall-clock second.
 
-Tomcat `StandardManager` có `processExpiresFrequency`, quy định sau bao nhiêu lần gọi background process thì Manager thực hiện vòng kiểm tra hết hạn; mặc định trong Tomcat 11 là `6`. Tốc độ gọi background process còn phụ thuộc Container. Không nên tự suy ra một tần suất dọn cố định chỉ từ thông số này.
+Tomcat's `StandardManager` has `processExpiresFrequency`, defining after how many background-process ticks the Manager sweeps for expirations; in Tomcat 11 the default is `6`. Background tick frequency also depends on the Container. Never infer an exact fixed sweep interval from this parameter alone.
 
-Khi session không còn được Manager và các root khác giữ lại, object có thể được Garbage Collector thu hồi vào những chu kỳ GC sau; `invalidate()` cũng không bảo đảm JVM lập tức giảm heap-used đo tại thời điểm gọi.
+Once the Manager and any other roots release a session, GC reclaims the objects on subsequent collection cycles; calling `invalidate()` does not immediately reduce used heap measured at that instant either.
 
-### Cleanup attribute không còn cần thiết
+### Cleaning Up Unneeded Attributes
 
-Khi giỏ hàng đã checkout hoặc wizard hoàn tất, có thể xóa đúng attribute:
+Once a cart checks out or a wizard completes, remove just that attribute:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -222,52 +222,52 @@ if (session != null) {
 }
 ~~~
 
-Lựa chọn xóa attribute hay invalidate toàn session phụ thuộc nghiệp vụ. Xóa tất cả session khi một bước kết thúc có thể vô tình làm mất login state; giữ nguyên mọi attribute sau khi hoàn tất lại gây giữ bộ nhớ không cần thiết.
+Choosing between removing an attribute and invalidating the whole session depends on business rules. Wiping the entire session after one workflow step can accidentally log the user out; keeping every completed draft indefinitely wastes memory.
 
-## 6. Dữ liệu nào nên và không nên lưu trong session?
+## 6. What Data Should and Should Not Live in Sessions?
 
-Một session lý tưởng chỉ chứa **trạng thái ngắn hạn, nhỏ, cần thiết** giữa các request.
+An ideal session holds only **short-lived, small, essential state** between requests.
 
-| Dữ liệu | Nên lưu thế nào? | Lý do |
+| Data | How to Store? | Reason |
 |---|---|---|
-| User ID hoặc mã định danh phiên đăng nhập | Giá trị nhỏ, cần thiết, có kiểm soát | Tránh duplicate toàn bộ hồ sơ |
-| CSRF token hoặc state xác thực ngắn hạn | Giá trị nhỏ với vòng đời rõ ràng | Phục vụ bảo mật |
-| Current step của form nhiều bước | Mã step và key đến dữ liệu bên ngoài | Không nhân bản form lớn |
-| Cart ID hoặc danh sách ID sản phẩm nhỏ | Có thể lưu ngắn hạn; cân nhắc database/cache khi lớn | Giới hạn object graph |
-| Toàn bộ danh sách hàng nghìn sản phẩm | Không nên | Memory và replication cost cao |
-| Ảnh/file upload dạng `byte[]` | Không nên | Dữ liệu nhị phân lớn, khó dự đoán |
-| JPA Entity/Hibernate session | Không nên | Có thể kéo theo graph lazy relation và tài nguyên |
-| JDBC Connection, ResultSet, stream | Không nên | Resource không serializable, gắn với request/connection |
-| HttpServletRequest/HttpServletResponse | Không nên | Chỉ hợp lệ trong vòng đời request |
-| Secret/password/token dài hạn | Tránh tối đa | Rủi ro lộ dữ liệu trong heap dump/replication |
-| Kết quả query/báo cáo hàng MB | Đưa vào cache/store với TTL và quyền riêng | Tránh duplicate mỗi người dùng |
+| User ID or login session identifier | Small, essential, controlled value | Avoids duplicating entire user profile |
+| CSRF token or short-lived auth state | Small value with clear lifecycle | Supports security controls |
+| Current step of a multi-step form | Step code and key to external data | Avoids duplicating large forms |
+| Cart ID or small product ID list | Acceptable short-term; prefer DB/cache as size grows | Bounds object graph |
+| Full list of thousands of products | Avoid | High memory and replication cost |
+| Uploaded images/files as `byte[]` | Avoid | Large, unpredictable binary payloads |
+| JPA Entity / Hibernate session | Avoid | Can pull in lazy relation graphs and resources |
+| JDBC Connection, ResultSet, streams | Avoid | Non-serializable, bound to request/connection |
+| `HttpServletRequest` / `HttpServletResponse` | Avoid | Valid only for a single request lifecycle |
+| Secrets / passwords / long-lived tokens | Minimize/avoid | Risk of leakage in heap dumps/replication |
+| Multi-MB query results or reports | Place in cache/store with TTL and authorization | Avoids per-user duplication |
 
-### Anti-pattern: lưu toàn bộ dữ liệu nghiệp vụ
+### Anti-Pattern: Storing Entire Business Datasets
 
 ~~~java
-// KHÔNG NÊN: mỗi session giữ bản sao dữ liệu catalog lớn.
+// DO NOT DO THIS: every session retains a copy of large catalog data.
 List<Product> products = productRepository.findAll();
 request.getSession().setAttribute("allProducts", products);
 ~~~
 
-Với 10.000 session, cùng một catalog có thể bị giữ thành nhiều object graph khác nhau. Nếu tất cả người dùng đọc cùng dữ liệu, nên có cache dùng chung với cơ chế giới hạn kích thước/TTL hoặc truy xuất theo page.
+Across 10,000 sessions, the same catalog can be pinned across separate object graphs. If all users read shared data, use a bounded shared cache with TTL/eviction or paginated queries.
 
-### Anti-pattern: lưu file upload vào session
+### Anti-Pattern: Storing File Uploads in Sessions
 
 ~~~java
-// KHÔNG NÊN: payload có thể lên vài MB hoặc hơn.
+// DO NOT DO THIS: payload can reach several MB or more.
 request.getSession().setAttribute("uploadedFile", uploadedBytes);
 ~~~
 
-Thay bằng cách đưa file vào object storage hoặc vùng lưu trữ an toàn bên ngoài Tomcat, rồi chỉ lưu key hoặc upload token ngắn hạn. Phải giới hạn quyền truy cập, TTL, kích thước file và cleanup file lỗi.
+Instead, write uploads to object storage or secure storage external to Tomcat, keeping only a key or short-lived upload token in the session. Enforce access controls, TTLs, file size limits, and cleanup for failed uploads.
 
-### Anti-pattern: dùng session thay cho database
+### Anti-Pattern: Treating Sessions as a Database
 
-Nếu session chứa toàn bộ dữ liệu nghiệp vụ cần sống lâu, deployment có thể mất dữ liệu khi timeout, invalidate, shutdown hoặc failover. `HttpSession` không phải database có durability transaction và backup theo nghiệp vụ.
+If long-lived business data lives solely in sessions, deployments risk losing data on timeout, invalidation, shutdown, or failover. `HttpSession` is not a durable transactional database with business backups.
 
-## 7. Thiết kế session nhỏ: chỉ giữ định danh và DTO tối thiểu
+## 7. Designing Small Sessions: Identifiers and Minimal DTOs
 
-Thay vì lưu cả một graph `UserProfile` với mọi lịch sử mua hàng, recommendation, avatar và quyền, ta có thể giữ identifier cùng trạng thái tối thiểu:
+Instead of retaining a full `UserProfile` graph with purchase history, recommendations, avatars, and permissions, store an identifier and minimal state:
 
 ~~~java
 import java.io.Serializable;
@@ -280,7 +280,7 @@ public record SessionPrincipal(
 }
 ~~~
 
-Khi người dùng login thành công:
+When the user logs in successfully:
 
 ~~~java
 HttpSession session = request.getSession(true);
@@ -290,7 +290,7 @@ session.setAttribute(
 );
 ~~~
 
-Khi request cần dữ liệu mới:
+When a request needs fresh data:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -307,55 +307,55 @@ if (principal == null) {
 }
 
 UserProfile profile = userService.loadProfile(principal.userId());
-// Chỉ dùng profile trong request, không tự động nhét vào session.
+// Use profile solely within this request; never stash it back into the session.
 ~~~
 
-Ví dụ giả định `userService` và `UserProfile` do ứng dụng cung cấp. DTO implements `Serializable` chỉ minh họa khả năng tương thích với cơ chế session serialization; việc dùng một record nhỏ không tự đảm bảo an toàn xác thực hay bảo mật.
+The example assumes `userService` and `UserProfile` are provided by the application. Implementing `Serializable` on the DTO illustrates compatibility with session serialization; using a small record does not by itself guarantee authentication or security.
 
-### Những đánh đổi cần cân nhắc
+### Trade-Offs to Weigh
 
-Lưu chỉ identifier có thể tạo thêm lượt đọc database/cache trên mỗi request. Không vì thế mà đưa toàn bộ dữ liệu ngược vào session. Thay vào đó:
+Storing only identifiers can increase database/cache reads per request. Even so, do not dump everything back into the session. Instead:
 
-- Dùng cache dùng chung có bounded size, TTL và eviction policy.
-- Dùng batch request hoặc load theo nhu cầu.
-- Chỉ giữ dữ liệu có kích thước ổn định, thật sự cần giữa các request.
-- Dùng key để tham chiếu đến dữ liệu ngoài session.
-- Đo chi phí query, cache hit rate và heap trước khi tối ưu.
+- Use a shared cache with bounded size, TTL, and eviction policies.
+- Batch queries or load on demand.
+- Retain only fixed-size data genuinely required across requests.
+- Use keys to reference external data.
+- Measure query cost, cache hit rates, and heap usage before optimizing prematurely.
 
-Mục tiêu là chuyển từ **trạng thái nhân bản theo số session** sang **dữ liệu được quản lý có giới hạn**, đồng thời giữ hiệu năng và tính đúng đắn nghiệp vụ.
+The goal is shifting from **state duplicated per session** to **bounded managed data**, preserving both performance and business correctness.
 
-## 8. Một vấn đề khác: concurrency và thay đổi session attribute
+## 8. Another Pitfall: Concurrency and Attribute Mutation
 
-Các request cùng session có thể chạy đồng thời. Chẳng hạn người dùng mở hai tab hoặc browser gửi AJAX song song. Container quản lý cấu trúc session nhưng **không tự làm mọi object ứng dụng đặt vào session trở nên thread-safe**.
+Requests sharing a session can run concurrently—for instance, across two browser tabs or parallel AJAX calls. The container manages the session structure, yet **does not make application objects stored in sessions thread-safe**.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Có race condition nếu nhiều request sửa cùng một ArrayList.
+// Race condition if concurrent requests mutate the same ArrayList.
 List<String> items =
         (List<String>) session.getAttribute("cartItems");
 items.add(productId);
 ~~~
 
-Ngoài race condition, cấu trúc Mutable List/Map có thể lớn dần nếu ứng dụng chỉ append, không có giới hạn số phần tử. Việc mutation in-place có thể khiến cơ chế replication dựa trên thay đổi attribute không quan sát được đúng những thay đổi cần truyền, tùy manager và cấu hình.
+Beyond race conditions, mutable Lists/Maps grow unboundedly when code only appends without item caps. In-place mutations may also go undetected by attribute-change replication mechanisms, depending on Manager and configuration.
 
-Nên:
+Best practices:
 
-- Áp đặt giới hạn số phần tử và tổng kích thước cart/history.
-- Thiết kế object bất biến hoặc cập nhật có kiểm soát.
-- Khi dùng cluster replication, hiểu cơ chế đánh dấu attribute thay đổi, `setAttribute()` và quy ước đồng bộ của manager.
-- Với dữ liệu có tính cạnh tranh cao, cân nhắc đưa vào store có concurrency semantics rõ ràng.
+- Enforce caps on item counts and total cart/history size.
+- Use immutable objects or controlled updates.
+- When using cluster replication, understand dirty-attribute tracking, `setAttribute()`, and manager sync rules.
+- For high-contention data, move it to a store with explicit concurrency semantics.
 
-Không khóa đồng bộ toàn bộ Servlet chỉ để bảo vệ session; điều đó có thể làm nghẽn request của mọi người dùng.
+Never synchronize an entire Servlet just to guard a session; doing so stalls requests across all users.
 
-## 9. Manager mặc định của Tomcat và giới hạn session
+## 9. Tomcat's Default Manager and Session Limits
 
-Một `Context` có một `Manager` quản lý session của web application. Nếu không cấu hình riêng, Tomcat dùng `org.apache.catalina.session.StandardManager`. Tài liệu Tomcat 11 nêu hai điểm cần nhớ:
+Each `Context` has one `Manager` governing its web application's sessions. Without custom settings, Tomcat defaults to `org.apache.catalina.session.StandardManager`. Tomcat 11 documentation highlights two key behaviors:
 
-- Active sessions được StandardManager giữ trong bộ nhớ.
-- `maxActiveSessions` mặc định là `-1` (không giới hạn số session được tạo).
+- Active sessions are held in memory by `StandardManager`.
+- `maxActiveSessions` defaults to `-1` (unlimited session creation).
 
-Khai báo ví dụ trong Context descriptor do quản trị viên quản lý:
+Example declaration in an administrator-managed Context descriptor:
 
 ~~~xml
 <Context>
@@ -365,33 +365,33 @@ Khai báo ví dụ trong Context descriptor do quản trị viên quản lý:
 </Context>
 ~~~
 
-**10.000 chỉ là ví dụ**, không phải ngưỡng khuyến nghị chung. Trước khi đặt giới hạn, hãy đo số session peak, kích thước, tình trạng cân bằng tải, chi phí request và heap thực tế.
+**10,000 is an example only**, not a universal threshold. Before setting a cap, measure peak session counts, sizes, load balancing, request overhead, and real heap headroom.
 
-Khi đạt giới hạn, Tomcat sẽ từ chối **tạo session mới**; lệnh như `request.getSession()` có thể ném `IllegalStateException`. Những session đang tồn tại không tự bị xóa chỉ vì chạm trần. Giới hạn này không giải quyết trường hợp một session giữ object graph cực lớn và không bảo đảm JVM sẽ không OOM vì heap còn được dùng cho nhiều việc khác.
+Once the limit is reached, Tomcat rejects **new session creations**; calls such as `request.getSession()` may throw `IllegalStateException`. Existing sessions are not evicted simply upon hitting the ceiling. This limit neither stops an individual session from retaining a massive graph nor prevents OOM errors, because heap serves many other components too.
 
-### Không lấy maxActiveSessions làm cơ chế duy nhất
+### Never Rely on maxActiveSessions Alone
 
-Một chiến lược an toàn hơn cần đồng thời:
+A stronger strategy combines:
 
-1. Hạn chế số session mới vô ích.
-2. Giảm dung lượng giữ lại trong mỗi session.
-3. Chọn timeout và chính sách logout hợp lý.
-4. Định tuyến và phân phối tải đều.
-5. Theo dõi ngưỡng cảnh báo trước khi vượt capacity.
-6. Giới hạn/rate-limit ở proxy hoặc application layer khi traffic bất thường.
-7. Chuẩn bị cách xử lý khi không tạo thêm session: response phù hợp, log và bảo vệ dịch vụ.
+1. Avoiding unnecessary new sessions.
+2. Shrinking memory retained per session.
+3. Setting balanced timeouts and logout policies.
+4. Routing and balancing load evenly.
+5. Alerting before capacity thresholds are hit.
+6. Rate-limiting at the proxy or application layer during traffic spikes.
+7. Handling session-creation rejection cleanly with proper responses, logging, and service protection.
 
-`maxActiveSessions` là guardrail, không thay thế kiến trúc session tốt.
+`maxActiveSessions` is a guardrail, not a substitute for good session architecture.
 
-## 10. Session persistence có loại bỏ áp lực bộ nhớ không?
+## 10. Does Session Persistence Eliminate Memory Pressure?
 
-Tomcat có hai cơ chế cần phân biệt:
+Tomcat offers two mechanisms to distinguish:
 
-### StandardManager và lưu session qua restart
+### StandardManager and Persistence Across Restarts
 
-`StandardManager` có thuộc tính `pathname` dùng để lưu session state qua restart khi được cấu hình cho phép. Trong Tomcat 11, mặc định của `pathname` là `null`, nên không mặc định có file lưu session qua restart chỉ vì sử dụng StandardManager.
+`StandardManager` has a `pathname` attribute to save session state across restarts when explicitly configured. In Tomcat 11, `pathname` defaults to `null`, so sessions are not automatically persisted to disk across restarts by default.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Context>
@@ -400,222 +400,224 @@ Ví dụ:
 </Context>
 ~~~
 
-File tương đối được xử lý theo work directory của Context. Cấu hình này phục vụ khả năng lưu/khôi phục theo vòng đời ứng dụng, **không phải cơ chế liên tục chuyển session nhàn rỗi khỏi heap** khi ứng dụng đang chạy. Không dùng nó như một giải pháp tức thời cho heap pressure.
+Continuing `sessions-008.md`:
 
-### PersistentManager và Store
+Relative paths resolve against the Context work directory. This setting supports save/restore across application lifecycle transitions, **not continuous eviction of idle sessions out of heap** during normal runtime. Do not treat it as an instant fix for heap pressure.
 
-`org.apache.catalina.session.PersistentManager` có thể chuyển các session đủ điều kiện ra persistent Store, chẳng hạn `FileStore` hoặc `DataSourceStore` trong Tomcat 11. Khi session sau đó được truy cập, manager có thể phải load lại từ store.
+### PersistentManager and Store
 
-Những thuộc tính cần hiểu:
+`org.apache.catalina.session.PersistentManager` can swap eligible sessions out to a persistent `Store`, such as `FileStore` or `DataSourceStore` in Tomcat 11. When an evicted session is subsequently accessed, the manager reloads it from the store.
 
-| Thuộc tính | Ý nghĩa tổng quát |
+Attributes to understand:
+
+| Attribute | General Meaning |
 |---|---|
-| `maxIdleSwap` | Số giây idle trước khi một session có thể được chuyển khỏi bộ nhớ |
-| `minIdleSwap` | Mức idle tối thiểu cần xét khi swap dưới áp lực số session |
-| `maxIdleBackup` | Số giây idle trước khi session đủ điều kiện ghi bản sao xuống store |
-| `maxActiveSessions` | Giới hạn active sessions theo Manager |
-| `saveOnRestart` | Điều khiển lưu session khi manager dừng |
-| `Store` | Nơi lưu vật lý, ví dụ file hoặc database |
+| `maxIdleSwap` | Idle seconds before a session may be swapped out of memory |
+| `minIdleSwap` | Minimum idle time considered when swapping under session count pressure |
+| `maxIdleBackup` | Idle seconds before a session is eligible for backup to the store |
+| `maxActiveSessions` | Active session limit per Manager |
+| `saveOnRestart` | Controls saving sessions when the manager stops |
+| `Store` | Physical storage backend, e.g., file or database |
 
-Với Tomcat 11, tài liệu Manager yêu cầu bật cơ chế session activity check thích hợp để PersistentManager hoạt động đúng. Cần đọc đầy đủ tài liệu và kiểm thử behavior khi request đồng thời trước khi đưa vào production.
+In Tomcat 11, Manager docs require enabling appropriate session activity checking for `PersistentManager` to behave properly. Read the full documentation and test behavior under concurrent requests before adopting it in production.
 
-**Swapping không làm dữ liệu biến mất**: bộ nhớ heap có thể giảm, nhưng chi phí chuyển sang disk/database I/O, serialization, latency và khả năng lỗi khi store không sẵn sàng. Không nên lựa chọn PersistentManager chỉ bằng cách đặt vài thuộc tính rồi bỏ qua capacity và monitoring của Store.
+**Swapping does not make data vanish**: heap usage may drop, yet costs shift to disk/database I/O, serialization, latency, and store unavailability failures. Never adopt `PersistentManager` merely by setting a few attributes while ignoring Store capacity and monitoring.
 
-## 11. Session replication có thể nhân áp lực bộ nhớ
+## 11. Session Replication Can Multiply Memory Pressure
 
-Trong môi trường nhiều node, Tomcat có thể dùng cluster manager:
+In multi-node deployments, Tomcat can use cluster managers:
 
-- `DeltaManager`: replicate dữ liệu session tới **mọi** member trong cluster.
-- `BackupManager`: replicate dữ liệu session tới **một** backup node tương ứng.
+- `DeltaManager`: replicates session data to **every** cluster member.
+- `BackupManager`: replicates session data to **one** designated backup node.
 
-Theo tài liệu Tomcat, DeltaManager phù hợp cluster nhỏ; số node càng nhiều, overhead bộ nhớ và traffic replication càng đáng kể.
+Per Tomcat documentation, `DeltaManager` suits small clusters; as node counts rise, memory and replication traffic overhead grow significantly.
 
-Ví dụ một node primary có 9.000 session, mỗi session 60 KiB, phần session ước lượng khoảng 527 MiB. Với cơ chế all-to-all, mỗi node tham gia có thể phải giữ một bản trạng thái cho nhiều session, khiến tổng bộ nhớ **toàn cluster** lớn hơn rất nhiều so với chỉ một bản trên primary. Chi phí serialization/network còn tăng mỗi khi session thay đổi.
+For instance, if one primary node holds 9,000 sessions at 60 KiB each, session data is roughly 527 MiB. Under all-to-all replication, every participating node can hold state copies for many sessions, making **cluster-wide** memory consumption far higher than a single primary copy. Serialization/network overhead also rises whenever sessions change.
 
 ~~~mermaid
 flowchart LR
-    A["Request thay đổi session"] --> B["Primary Tomcat"]
+    A["Request mutates session"] --> B["Primary Tomcat"]
     B -->|"DeltaManager"| C["Replica Node 2"]
     B -->|"DeltaManager"| D["Replica Node 3"]
     B -->|"DeltaManager"| E["Replica Node N"]
-    B -.->|"BackupManager: một backup"| F["Backup Node"]
+    B -.->|"BackupManager: single backup"| F["Backup Node"]
 ~~~
 
-Sơ đồ minh họa hai lựa chọn riêng biệt, không đề xuất bật cả hai manager cùng lúc.
+The diagram contrasts two distinct options; never enable both managers simultaneously.
 
-### Serializable không đồng nghĩa với nhẹ
+### Serializable Does Not Mean Lightweight
 
-Khi cần replication hoặc persistence, session attributes phải đáp ứng yêu cầu serialization của cơ chế đang dùng; Tomcat clustering hướng dẫn các attribute phải triển khai `java.io.Serializable`. Nhưng một object Serializable có thể vẫn chứa hàng megabyte dữ liệu.
+When replication or persistence is required, session attributes must satisfy the active mechanism's serialization rules; Tomcat clustering docs require attributes to implement `java.io.Serializable`. Yet a `Serializable` object can still carry megabytes of data.
 
-Ngoài heap, replication có chi phí:
+Beyond heap, replication incurs:
 
-- Byte được serialize và truyền trên mạng.
-- CPU để serialize/deserialize.
-- Buffer/queue tạm trong lúc gửi nhận.
-- Heap được giữ trên node backup.
-- Thời gian failover và đồng bộ nhất quán.
+- Bytes serialized and transmitted over the network.
+- CPU spent serializing/deserializing.
+- Temporary send/receive buffers and queues.
+- Heap retained on backup nodes.
+- Failover latency and consistency coordination.
 
-Đừng chuyển toàn bộ session thành Serializable rồi mặc định cơ chế cluster sẽ chịu tải tốt. Hãy benchmark với kích thước thực và tỷ lệ cập nhật attribute thực tế.
+Do not simply slap `Serializable` onto every session class and assume clustering will scale effortlessly. Benchmark with realistic object sizes and attribute update rates.
 
-### Sticky session không loại bỏ nhu cầu thiết kế state
+### Sticky Sessions Do Not Eliminate State Design
 
-Load balancer có thể dùng sticky session để request của cùng người dùng thường về một node. Điều này giảm truy cập chéo node nhưng không bảo đảm dữ liệu session vẫn còn khi node lỗi. Nếu cần failover, vẫn phải thiết kế replication, persistence hoặc external session store.
+Load balancers can use sticky sessions so a user's requests generally hit one node. This reduces cross-node lookups yet does not preserve session data if that node crashes. If failover is required, you still need replication, persistence, or an external session store.
 
-External store có thể giảm giữ object trong heap của Tomcat nhưng đặt thêm áp lực lên network, cache/database, latency và cơ chế TTL. Cần mô hình hóa capacity của cả store, không chỉ của JVM.
+External stores reduce Tomcat heap retention while shifting load onto the network, cache/database, latency, and TTL policies. Model capacity for the store itself, not just the JVM.
 
-## 12. Đo lường qua JMX và JVM
+## 12. Measuring via JMX and the JVM
 
-Tomcat expose các MBean để quan sát session Manager, ví dụ object name dạng:
+Tomcat exposes session Manager MBeans with object names shaped like:
 
 ~~~text
 Catalina:type=Manager,host=localhost,context=/shop
 ~~~
 
-Tên thực tế phụ thuộc Engine/Host/Context của hệ thống; hãy query danh sách MBean thay vì hardcode tất cả giá trị. Có thể dùng JConsole/JMC, exporter giám sát hoặc công cụ JMX khác.
+Actual names depend on your Engine/Host/Context; query the MBean list rather than hardcoding everything. You can use JConsole/JMC, monitoring exporters, or other JMX tooling.
 
-Những thuộc tính Manager thường hữu ích:
+Useful Manager attributes typically include:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `activeSessions` | Số session hiện được Manager quản lý |
-| `maxActive` | Giá trị peak active session từng ghi nhận |
-| `maxActiveSessions` | Giới hạn tạo session đã cấu hình |
-| `sessionCounter` | Tổng session đã tạo kể từ khi thống kê bắt đầu |
-| `expiredSessions` | Số session đã hết hạn |
-| `rejectedSessions` | Số lần tạo session bị từ chối do giới hạn |
-| `sessionAverageAliveTime` | Thời gian sống trung bình của session đã hết hạn nếu manager expose |
-| `sessionMaxAliveTime` | Thời gian sống dài nhất của session đã hết hạn nếu manager expose |
+| `activeSessions` | Number of sessions currently managed by the Manager |
+| `maxActive` | Peak active session count ever observed |
+| `maxActiveSessions` | Configured session creation limit |
+| `sessionCounter` | Total sessions created since stats began |
+| `expiredSessions` | Number of expired sessions |
+| `rejectedSessions` | Number of session creations rejected due to limits |
+| `sessionAverageAliveTime` | Average lifetime of expired sessions if exposed by manager |
+| `sessionMaxAliveTime` | Longest lifetime of expired sessions if exposed by manager |
 
-Không phải mọi Manager implementation hoặc phiên bản đều expose bộ thuộc tính giống nhau. Với cluster, activeSessions và cách tính có thể bao gồm session được replica giữ. Cần biết manager nào đang chạy trước khi dùng chỉ số để tính “số người dùng”.
+Not all Manager implementations or versions expose the exact same set of attributes. In clusters, `activeSessions` and accounting may include replicated sessions. Know which manager is running before equating its metrics to "user counts."
 
-### Kết hợp Manager metrics với JVM metrics
+### Combining Manager Metrics with JVM Metrics
 
-| Nhóm | Chỉ số cần theo dõi | Tín hiệu |
+| Category | Metrics to Monitor | Signal |
 |---|---|---|
-| Session | activeSessions, session creation/expiration | Tăng số session hoặc không dọn được |
-| Heap | used/committed/max heap, old-generation usage | Heap bị chiếm giữ lâu |
-| GC | pause time, frequency, allocation rate, promotion | Áp lực GC tăng |
-| Thread/requests | busy threads, request latency, error rate | Tác động đến phục vụ client |
-| Container | restart/OOM count, CPU, RSS | Rủi ro tiến trình hoặc pod bị kill |
-| Persistence/cluster | Store latency, replication bytes, queue, failover | Chi phí chuyển từ heap sang IO/mạng |
+| Session | `activeSessions`, session creation/expiration | Rising session count or stalled cleanup |
+| Heap | used/committed/max heap, old-generation usage | Long-lived heap retention |
+| GC | pause time, frequency, allocation rate, promotion | Rising GC pressure |
+| Threads/requests | busy threads, request latency, error rate | Impact on client responsiveness |
+| Container | restart/OOM counts, CPU, RSS | Risk of process or pod termination |
+| Persistence/cluster | Store latency, replication bytes, queues, failover | Cost shifted from heap to I/O/network |
 
-Một mối tương quan cần tìm là **activeSessions tăng trong khi old-generation heap sau GC cũng tăng**, và heap không giảm theo tỷ lệ mong đợi khi session expire. Đây là tín hiệu tốt để điều tra nhưng chưa chứng minh root cause; cần phân tích object graph/retained paths.
+One key correlation to watch is **`activeSessions` rising alongside post-GC old-generation heap**, without heap dropping proportionally as sessions expire. That is a strong investigation trigger, though not standalone proof of root cause; inspect object graphs and retained paths.
 
-### Giữ an toàn cho JMX
+### Securing JMX
 
-JMX có thể expose thao tác quản trị session và thông tin nhạy cảm. Không mở JMX remote không xác thực ra Internet. Với remote access, dùng TLS, authentication, network ACL, quyền tối thiểu và tài khoản giám sát riêng. Trên cùng máy, có thể dùng công cụ local với quyền hệ điều hành phù hợp.
+JMX can expose session management operations and sensitive data. Never expose unauthenticated remote JMX to the Internet. For remote access, enforce TLS, authentication, network ACLs, least privilege, and dedicated monitoring accounts. Locally, use local tools under appropriate OS permissions.
 
-## 13. Xem heap dump và đo session thật
+## 13. Inspecting Heap Dumps and Measuring Real Sessions
 
-Một cách chắc chắn hơn để hiểu session memory là phân tích heap dump bằng công cụ như Eclipse Memory Analyzer (MAT), JDK tooling hoặc Java Mission Control.
+A definitive way to understand session memory is analyzing a heap dump with Eclipse Memory Analyzer (MAT), JDK tooling, or Java Mission Control.
 
-Ví dụ với JDK và quyền phù hợp:
+Example using JDK tooling with appropriate permissions:
 
 ~~~bash
 jcmd <PID> GC.class_histogram
 ~~~
 
-Class histogram cho biết số instance và shallow bytes theo class, hữu ích để tìm `byte[]`, `char[]`, `HashMap`, DTO, session class hoặc object bất thường. Nó **không** trực tiếp trả lời “mỗi session chiếm bao nhiêu heap” vì chưa thể hiện retained graph và đường tham chiếu.
+A class histogram lists instance counts and shallow bytes by class—useful for spotting `byte[]`, `char[]`, `HashMap`, DTOs, session classes, or anomalies. It does **not** directly tell you "how much heap each session retains," because it lacks dominator graphs and reference chains.
 
-Khi cần heap dump:
+When a heap dump is warranted:
 
 ~~~bash
 jcmd <PID> GC.heap_dump /secure-diagnostics/tomcat-heap.hprof
 ~~~
 
-**Thận trọng:** lệnh có thể gây pause đáng kể, thực hiện GC và tạo file rất lớn. Chỉ chạy khi được phép, đủ disk, có phương án xử lý tác động trên production và nơi lưu có quyền bảo vệ phù hợp.
+**Caution:** this command can trigger a noticeable pause, run a full GC, and produce a massive file. Run it only when authorized, with ample disk space, an impact plan for production, and tightly restricted output directory permissions.
 
-### Các bước phân tích trong MAT
+### Analysis Steps in MAT
 
-1. Mở heap dump trong môi trường kiểm soát.
-2. Xem histogram các class lớn như `byte[]`, String, List/Map, DTO.
-3. Xem Dominator Tree để tìm nhóm object giữ phần lớn retained heap.
-4. Truy vết tới Manager và các Session được giữ trong Map.
-5. Mở rộng session attribute để tìm key và class gây dung lượng lớn.
-6. Kiểm tra object bị chia sẻ bởi cache/static field, không gán mọi bộ nhớ cho session.
-7. So sánh với heap dump ở thời điểm ít session hơn hoặc sau khi session expire.
-8. Ghi nhận số session, p95/p99 size, class/root lớn nhất để lập backlog tối ưu.
+1. Open the heap dump in a secure environment.
+2. Inspect the histogram for large classes such as `byte[]`, `String`, Lists/Maps, and DTOs.
+3. Open the Dominator Tree to find roots holding the largest retained heap.
+4. Trace to the `Manager` and sessions stored in its Map.
+5. Expand session attributes to identify keys and classes driving footprint.
+6. Check whether objects are shared by caches or static fields instead of attributing everything to sessions.
+7. Compare against a heap dump taken during lower session counts or post-expiration.
+8. Record session counts, p95/p99 sizes, and top classes/roots to build an optimization backlog.
 
-Heap dump có thể chứa session ID, user profile, token, password hoặc dữ liệu cá nhân còn nằm trong RAM. Cần mã hóa lúc lưu/chuyển, giới hạn truy cập, xóa sau thời gian điều tra và không gửi dump qua kênh chat/ticket công khai.
+Heap dumps can contain session IDs, user profiles, tokens, passwords, or personal data in RAM. Encrypt them at rest and in transit, restrict access, delete them once investigation ends, and never send dumps through public chat or tickets.
 
-### Đo bằng serialization chỉ là một phép đo phụ
+### Measuring via Serialization Is Only a Secondary Metric
 
-Có thể serialize một session DTO trong test để ước lượng chi phí truyền qua cluster/store. Tuy nhiên, kết quả serialized bytes không thể được lấy làm heap footprint. Cách serialization cũng có thể fail nếu object không hỗ trợ, thay đổi giữa phiên bản class hoặc có rủi ro deserialize dữ liệu không tin cậy.
+You can serialize a session DTO in tests to estimate cluster/store payload cost. However, serialized bytes cannot substitute for heap footprint. Serialization can also fail on unsupported objects, class version mismatches, or untrusted-deserialization constraints.
 
-Nếu dùng session replication/persistence, có thể kết hợp **serialized bytes per session** và **heap retained bytes per session** để tối ưu cả mạng lẫn bộ nhớ.
+When using session replication/persistence, track both **serialized bytes per session** and **heap retained bytes per session** to optimize network and memory together.
 
-## 14. Kế hoạch load test cho session
+## 14. Load Testing Plan for Sessions
 
-Để đánh giá bộ nhớ session, không chỉ gửi một lượng lớn request vô trạng thái. Bài test cần mô phỏng cách người dùng thật tạo, dùng và kết thúc session.
+Evaluating session memory requires more than blasting stateless requests. Load tests must mimic how real users create, update, and finish sessions.
 
-### Kịch bản gợi ý
+### Recommended Scenario
 
-1. Khởi động Tomcat với phiên bản và JVM flags giống staging/production.
-2. Cho nhóm virtual users login, tạo session và giữ cookie ổn định.
-3. Mô phỏng duyệt sản phẩm, thêm/xóa cart, sử dụng form nhiều bước.
-4. Tạo nhóm user có session nhỏ, trung bình và lớn theo phân bố thực.
-5. Tạo spike login hoặc traffic từ client không giữ cookie để kiểm tra số session phát sinh.
-6. Cho một phần user logout, một phần không logout và đợi idle timeout.
-7. Ghi nhận activeSessions, used heap sau GC, GC pauses, response latency.
-8. Nếu dùng cluster, bật đúng replication/sticky-session và đo băng thông/backup heap.
-9. So sánh kết quả với mục tiêu heap headroom và SLO.
+1. Start Tomcat with the exact version and JVM flags used in staging/production.
+2. Have virtual users log in, establish sessions, and maintain cookies consistently.
+3. Simulate browsing products, adding/removing cart items, and walking multi-step forms.
+4. Model small, medium, and heavy session cohorts matching real distributions.
+5. Inject login spikes or cookie-less client traffic to observe session creation spikes.
+6. Have some users log out while others abandon sessions to trigger idle timeouts.
+7. Record `activeSessions`, post-GC used heap, GC pauses, and response latency.
+8. In clustered topologies, enable replication/sticky sessions and measure bandwidth and backup heap.
+9. Compare results against heap headroom targets and SLOs.
 
-### Các câu hỏi test phải trả lời
+### Questions the Test Must Answer
 
-- Khi tăng gấp đôi activeSessions, heap sau GC tăng gần tuyến tính hay có điểm gãy?
-- Sau khi user logout và session expire, heap có giảm tương ứng hay còn root khác giữ object?
-- Có session nào giữ hàng MB do file upload, cache hoặc ORM entity không?
-- Số session mới/giây có tăng khi cookie hoặc proxy mapping lỗi không?
-- GC pause, CPU và p99 latency tăng như thế nào?
-- Một node trong cluster có nhiều session hơn các node khác không?
-- Khi giới hạn `maxActiveSessions` bị chạm, người dùng thấy response gì và hệ thống có cảnh báo không?
+- When `activeSessions` doubles, does post-GC heap grow roughly linearly or hit a cliff?
+- After users log out and sessions expire, does heap drop accordingly or do other roots retain objects?
+- Are any sessions holding megabytes due to uploads, caches, or ORM entities?
+- Do new sessions/second spike when cookies or proxy mappings break?
+- How do GC pauses, CPU, and p99 latency scale?
+- Does one cluster node accumulate disproportionately more sessions than peers?
+- When `maxActiveSessions` is hit, what responses do users receive and do alerts fire?
 
-Nên chạy nhiều chu kỳ để quan sát cả **ổn định dài hạn**. Một thử nghiệm vài phút có thể bỏ sót memory leak, idle timeout chưa tới hạn và session accumulation.
+Run extended cycles to verify **long-term stability**. A test lasting only a few minutes misses slow memory leaks, unreached idle timeouts, and gradual session accumulation.
 
-## 15. Xử lý sự cố khi heap bị session chiếm
+## 15. Troubleshooting When Sessions Consume Heap
 
-Một số triệu chứng dễ gặp:
+Common symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Heap tăng cùng activeSessions | Mỗi session giữ dữ liệu đáng kể | Tính N × S, kiểm tra heap dump/MAT |
-| Heap cao dù activeSessions thấp | Static cache, thread-local, object đã thoát khỏi session hoặc leak classloader | Dominator Tree và GC roots |
-| Session không giảm dù user rời hệ thống | Timeout dài, session non-expiring, bot tạo nhiều session | web.xml, API timeout, Manager metrics |
-| OOM khi nhiều người login | Lưu profile/permission graph lớn, session creation spike | Phân tích attribute, login code và cookie flow |
-| OOM khi upload file | Đưa `byte[]` hoặc file vào session | Bỏ dữ liệu nhị phân khỏi session |
-| GC pause tăng sau khi bật cluster | Replica session, serialize buffers và object churn | DeltaManager/BackupManager, bytes replicated và heap |
-| Database chậm sau khi bật external session store | Store overload, round-trip per request, serialization cost | Store metrics, latency, caching và network |
-| `IllegalStateException` khi tạo session | `maxActiveSessions` bị chạm | rejectedSessions và giới hạn Manager |
-| Log khó đọc, không biết session nào lớn | Không có telemetry attribute size hoặc heap analysis | Lập phép đo an toàn theo lớp attribute |
-| Heap dump chứa nhiều Principal/UserProfile | Object graph được giữ bởi session hoặc framework security | Kiểm tra scope principal và cách lưu state |
-| Redeploy xong heap không giảm | Classloader cũ còn bị listener/thread/static giữ | Kiểm tra thread leak, JNDI/driver cleanup và root paths |
+| Heap grows alongside `activeSessions` | Each session retains substantial data | Compute N × S; inspect heap dump in MAT |
+| Heap high while `activeSessions` is low | Static caches, ThreadLocals, escaped objects, or classloader leaks | Dominator Tree and GC roots |
+| Sessions never drop after users leave | Long timeout, non-expiring sessions, bots spawning sessions | `web.xml`, API timeouts, Manager metrics |
+| OOM during login spikes | Large profile/permission graphs stored, session creation burst | Inspect attributes, login code, and cookie flow |
+| OOM during file uploads | Placing `byte[]` or files in sessions | Remove binary payloads from sessions |
+| GC pauses spike after enabling cluster | Replicated sessions, serialization buffers, object churn | `DeltaManager`/`BackupManager`, replicated bytes, and heap |
+| Database slows down after enabling external session store | Store overloaded, per-request round-trips, serialization cost | Store metrics, latency, caching, and network |
+| `IllegalStateException` creating sessions | `maxActiveSessions` reached | `rejectedSessions` and Manager caps |
+| Hard to tell which sessions are bloated | Lacking attribute-size telemetry or heap analysis | Add safe per-attribute-class sizing diagnostics |
+| Heap dump full of `Principal`/`UserProfile` | Object graphs retained by sessions or security framework | Review principal scope and state storage |
+| Heap fails to drop after redeploy | Old classloader pinned by listeners/threads/statics | Check thread leaks, JNDI/driver cleanup, and GC root paths |
 
-### Thứ tự ứng phó production
+### Production Incident Response Order
 
-1. **Bảo vệ tính sẵn sàng:** giảm lưu lượng mới, rate-limit, cân bằng tải hoặc thêm node nếu phù hợp.
-2. **Ghi nhận bằng chứng:** chụp metrics hiện tại, activeSessions, heap/GC, error rate và thời điểm thay đổi.
-3. **Phân biệt leak với tăng tải hợp lệ:** so sánh session count và retained heap qua thời gian.
-4. **Tìm nhóm session/attribute quá lớn:** xem heap dump hoặc instrumentation được kiểm soát.
-5. **Giảm mức độ nghiêm trọng:** tạm rút timeout hợp lý, tránh tạo session vô ích, giới hạn workload nặng; đánh giá tác động tới user đang đăng nhập.
-6. **Sửa gốc:** đổi object graph lớn thành ID/DTO, đưa dữ liệu ra store có quota/TTL, dọn attribute khi workflow kết thúc.
-7. **Kiểm tra regression:** test memory sau GC, latency và session preservation/failover.
+1. **Protect availability:** shed traffic, rate-limit, rebalance load, or add capacity if appropriate.
+2. **Capture evidence:** snapshot current metrics, `activeSessions`, heap/GC stats, error rates, and recent changes.
+3. **Separate leaks from legitimate load:** correlate session counts with retained heap over time.
+4. **Identify oversized session/attribute groups:** inspect heap dumps or controlled instrumentation.
+5. **Mitigate severity:** adjust timeouts carefully, stop unnecessary session creation, throttle heavy flows; weigh impact on logged-in users.
+6. **Fix the root cause:** replace large object graphs with IDs/DTOs, move payloads to quota/TTL-bounded stores, clear attributes after workflows complete.
+7. **Regression test:** verify post-GC memory, latency, and session preservation/failover.
 
-Không tùy tiện gọi invalidate mọi session đang hoạt động chỉ để hạ heap: người dùng sẽ bị đăng xuất và có thể mất trạng thái công việc. Không chỉ tăng `-Xmx` mà bỏ qua phân tích dữ liệu được giữ lại.
+Never blindly invalidate all active sessions just to drop heap usage: users get logged out and lose in-progress work. Never simply raise `-Xmx` while ignoring what data is being retained.
 
-## 16. Ví dụ tính capacity cho một hệ thống đặt hàng
+## 16. Capacity Calculation Example for an Ordering System
 
-Giả sử một cửa hàng trực tuyến triển khai Tomcat 11 với một Context `/shop`. Đội vận hành ghi nhận:
+Suppose an online store deploys Tomcat 11 with Context `/shop`. Operations records:
 
-| Đầu vào | Giá trị minh họa |
+| Input | Illustrative Value |
 |---|---:|
-| Heap tối đa của JVM | 4 GiB |
-| Peak active sessions trên node | 12.000 |
-| Trung bình heap giữ bởi một session | 45 KiB |
+| Max JVM heap | 4 GiB |
+| Peak active sessions per node | 12,000 |
+| Average heap retained per session | 45 KiB |
 | p99 session footprint | 400 KiB |
-| Chế độ session | StandardManager, không cluster |
-| Idle timeout | 20 phút |
+| Session mode | StandardManager, non-clustered |
+| Idle timeout | 20 minutes |
 
-Theo mô hình trung bình:
+Using the average model:
 
 \[
 12{,}000 \times 45\ \text{KiB}
@@ -623,7 +625,7 @@ Theo mô hình trung bình:
 \approx 527\ \text{MiB}
 \]
 
-Tổng ước lượng này chưa bao gồm mọi object và overhead ứng dụng; p99 cho thấy có session lớn cần kiểm tra. Giả sử một chức năng báo cáo vô tình thêm 300 KiB vào **mọi** session, phần heap bổ sung:
+This estimate excludes other application objects and overhead; p99 indicates large outlier sessions worth inspecting. Now suppose a reporting feature accidentally stores 300 KiB in **every** session; additional heap required:
 
 \[
 12{,}000 \times 300\ \text{KiB}
@@ -631,40 +633,40 @@ Tổng ước lượng này chưa bao gồm mọi object và overhead ứng dụ
 \approx 3.43\ \text{GiB}
 \]
 
-Heap 4 GiB có thể rơi vào tình trạng rất nguy hiểm vì request objects, thread stacks (ngoài heap), class metadata (ngoài heap), cache và GC còn cần nguồn lực.
+A 4 GiB heap enters severe danger because request objects, off-heap thread stacks, class metadata, caches, and GC headroom all compete for memory.
 
-Một phương án cải tiến là lưu `reportId` và metadata ngắn hạn trong session; nội dung báo cáo được lưu ở object storage hoặc cache có TTL và giới hạn dung lượng. Sau khi đổi thiết kế, đo lại retained heap/session, độ trễ truy xuất report và chi phí store để xác nhận tổng thể hệ thống tốt lên.
+An improved design stores only `reportId` and short-lived metadata in the session; the report payload resides in object storage or a TTL- and size-bounded cache. After redesigning, re-measure retained heap per session, report retrieval latency, and store cost to verify overall system improvement.
 
-## 17. Checklist tối ưu bộ nhớ session
+## 17. Session Memory Optimization Checklist
 
-- [ ] Phân biệt rõ cookie `JSESSIONID` với object data nằm ở server.
-- [ ] Ghi nhận `activeSessions`, `sessionCounter`, `expiredSessions`, `rejectedSessions` cho từng Context.
-- [ ] Có baseline heap sau GC và GC pause ở tải bình thường và peak.
-- [ ] Đã đo hoặc ước lượng kích thước session trung bình cùng p95/p99.
-- [ ] Không lưu file upload, ảnh, binary payload hoặc danh sách lớn trong `HttpSession`.
-- [ ] Không lưu `HttpServletRequest`, JDBC connection, ORM session hoặc resource gắn với request.
-- [ ] Không vô tình tạo session ở endpoint public, health check hoặc Filter không cần state.
-- [ ] Dùng `getSession(false)` cho luồng chỉ cần đọc state.
-- [ ] Idle timeout được chọn theo nghiệp vụ và cân đối memory/security.
-- [ ] Không dùng timeout 0/âm nếu không có yêu cầu rất rõ và cơ chế cleanup khác.
-- [ ] Xóa attribute khi workflow kết thúc; invalidate session đúng lúc logout.
-- [ ] Hiểu session concurrency và cơ chế change tracking khi replication.
-- [ ] `maxActiveSessions` được cấu hình có chủ đích, có giám sát và hành vi từ chối rõ ràng.
-- [ ] Không nhầm StandardManager persistence với swapping của PersistentManager.
-- [ ] Nếu dùng DeltaManager/BackupManager, đã tính thêm bộ nhớ bản sao và network cost.
-- [ ] Session attributes cần replication/persistence phù hợp serialization và versioning.
-- [ ] Heap dump và JMX được bảo vệ vì có thể chứa dữ liệu nhạy cảm.
-- [ ] Test load bao gồm login/logout, session timeout, traffic không giữ cookie và nhóm session lớn.
-- [ ] Đã có runbook xử lý memory spike, GC pause và OOM.
-- [ ] Không dùng session làm database lâu dài hoặc làm cache dữ liệu lớn không giới hạn.
+- [ ] Clearly distinguish the `JSESSIONID` cookie from server-side object data.
+- [ ] Track `activeSessions`, `sessionCounter`, `expiredSessions`, and `rejectedSessions` per Context.
+- [ ] Establish post-GC heap and GC pause baselines under normal and peak loads.
+- [ ] Measure or estimate average as well as p95/p99 session sizes.
+- [ ] Never store uploads, images, binary payloads, or large lists in `HttpSession`.
+- [ ] Never store `HttpServletRequest`, JDBC connections, ORM sessions, or request-scoped resources.
+- [ ] Avoid accidental session creation on public endpoints, health checks, or stateless Filters.
+- [ ] Use `getSession(false)` in read-only flows.
+- [ ] Choose idle timeouts balancing business needs, memory, and security.
+- [ ] Never use `0` or negative timeouts without an explicit requirement and alternate cleanup.
+- [ ] Remove attributes when workflows complete; invalidate sessions cleanly on logout.
+- [ ] Understand session concurrency and change tracking under replication.
+- [ ] Configure `maxActiveSessions` deliberately with monitoring and explicit rejection handling.
+- [ ] Do not confuse `StandardManager` shutdown persistence with `PersistentManager` swapping.
+- [ ] When using `DeltaManager`/`BackupManager`, budget replica memory and network overhead.
+- [ ] Ensure attributes needing replication/persistence support safe serialization and versioning.
+- [ ] Protect heap dumps and JMX since they can contain sensitive user data.
+- [ ] Load tests cover login/logout, timeouts, cookie-less traffic, and heavy-session cohorts.
+- [ ] Maintain runbooks for memory spikes, GC pauses, and OOM incidents.
+- [ ] Never use sessions as a long-term database or unbounded data cache.
 
-## Kết luận
+## Conclusion
 
-Áp lực bộ nhớ session không chỉ phụ thuộc số người dùng đang online. Nó là kết quả của **bao nhiêu session đang được giữ**, **mỗi session giữ những object nào**, **các object tồn tại bao lâu**, và **có bao nhiêu bản sao state trên các node hoặc store**. Trong Tomcat, `StandardManager` giữ session hoạt động trong bộ nhớ, còn cơ chế persistence/cluster có đánh đổi riêng về serialization, I/O, mạng và thời gian đáp ứng.
+Session memory pressure is not driven solely by online user counts. It is the product of **how many sessions stay open**, **which objects each session retains**, **how long those objects live**, and **how many state copies exist across nodes or stores**. In Tomcat, `StandardManager` holds active sessions in RAM, whereas persistence and clustering carry distinct trade-offs in serialization, I/O, network bandwidth, and response times.
 
-Cách bền vững để tối ưu là tạo session đúng lúc, giữ attribute nhỏ và có vòng đời rõ ràng, chuyển dữ liệu lớn sang nguồn lưu trữ được giới hạn, đo cả Manager metrics lẫn JVM retained heap, và kiểm thử dưới workload thật. Giới hạn `maxActiveSessions`, giảm timeout hoặc tăng `-Xmx` chỉ là các công cụ phụ trợ; chất lượng thiết kế session mới quyết định hệ thống có mở rộng ổn định hay không.
+The sustainable way to optimize is creating sessions only when needed, keeping attributes tiny with explicit lifecycles, moving large payloads to bounded storage, measuring both Manager metrics and JVM retained heap, and testing under realistic workloads. Capping `maxActiveSessions`, shortening timeouts, or raising `-Xmx` are supporting tools; sound session design is what enables stable scaling.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — The Manager Component](https://tomcat.apache.org/tomcat-11.0-doc/config/manager.html)
 - [Apache Tomcat 11 — Monitoring and Managing Tomcat](https://tomcat.apache.org/tomcat-11.0-doc/monitoring.html)

@@ -1,333 +1,333 @@
-# Đánh giá công sức bảo trì và chi phí hạ tầng
+# Evaluating Maintenance Effort and Infrastructure Costs
 
-Một bộ kiểm thử có thể chạy nhanh nhưng vẫn tốn kém nếu cần nhiều giờ để cập nhật fixture, sửa test không ổn định, nâng cấp framework hoặc xử lý thay đổi môi trường. Ngược lại, một bộ kiểm thử có thời gian chạy dài chưa chắc có chi phí cao nếu nó chạy trên hạ tầng dùng chung hiệu quả và cần ít công sức bảo trì. Nếu chỉ nhìn hóa đơn runner hoặc số phút pipeline, nhóm sẽ bỏ qua phần công sức con người; nếu chỉ nhìn giờ kỹ sư, nhóm sẽ không thấy chi phí máy chạy, môi trường tạm, lưu trữ, mạng và dịch vụ bên ngoài.
+A test suite can run fast yet still be expensive if it takes many hours to update fixtures, fix unstable tests, upgrade frameworks, or handle environment drift. Conversely, a long-running test suite is not necessarily costly if it runs efficiently on shared infrastructure and requires minimal maintenance effort. Looking only at runner bills or pipeline minutes misses human effort; looking only at engineering hours misses compute runners, ephemeral environments, storage, networking, and external service costs.
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, đánh giá công sức bảo trì và chi phí hạ tầng là việc đo toàn bộ nguồn lực cần để duy trì khả năng xác thực của sản phẩm qua thời gian. Mục tiêu là hiểu chi phí trực tiếp và gián tiếp, xác định nơi phát sinh lãng phí, so sánh các lựa chọn theo tổng chi phí sở hữu và đầu tư tối ưu mà vẫn giữ mức bảo vệ phù hợp với rủi ro. Đánh giá cần phân biệt chi phí thực tế, chi phí phân bổ và lợi ích giảm rủi ro; không dùng một chỉ số đơn lẻ để kết luận bộ kiểm thử đắt hay rẻ.
+Within **VALIDATION_TESTING_STRATEGY**, evaluating maintenance effort and infrastructure costs means measuring all resources required to sustain product validation capability over time. The goal is to understand direct and indirect costs, pinpoint where waste occurs, compare options by total cost of ownership, and invest optimally while preserving risk-appropriate protection. Evaluation must separate actual costs, allocated costs, and risk-reduction benefits; never use a single metric to conclude a test suite is expensive or cheap.
 
-## 1. Xác định phạm vi chi phí cần đo
+## 1. Define the scope of costs to measure
 
-### Chi phí kiểm thử là chi phí của cả vòng đời
+### Testing costs span the entire lifecycle
 
-Chi phí của một bộ kiểm thử không chỉ phát sinh lúc chạy test. Vòng đời thường gồm:
+A test suite's cost does not occur only during test execution. The lifecycle typically includes:
 
-- Thiết kế chiến lược, tiêu chí và cấu trúc kiểm thử.
-- Viết test, fixture, factory, helper và adapter.
-- Chuẩn bị dữ liệu, seed, snapshot và môi trường.
-- Chạy test, theo dõi pipeline và thu thập bằng chứng.
-- Điều tra test fail, flaky, timeout và sai lệch môi trường.
-- Sửa test, framework, dữ liệu hoặc cấu hình.
-- Nâng cấp runtime, trình duyệt, thư viện và công cụ.
-- Bảo trì runner, container, database, broker và sandbox.
-- Lưu log, trace, report, video và artifact.
-- Dọn dữ liệu, thu hồi môi trường và xử lý tài nguyên mồ côi.
-- Đào tạo, review, tài liệu hóa và hỗ trợ các nhóm sử dụng.
+- Designing strategy, criteria, and test architecture.
+- Writing tests, fixtures, factories, helpers, and adapters.
+- Preparing data, seeds, snapshots, and environments.
+- Running tests, monitoring pipelines, and collecting evidence.
+- Investigating test failures, flakiness, timeouts, and environment drift.
+- Fixing tests, frameworks, data, or configurations.
+- Upgrading runtimes, browsers, libraries, and tools.
+- Maintaining runners, containers, databases, brokers, and sandboxes.
+- Storing logs, traces, reports, videos, and artifacts.
+- Cleaning data, reclaiming environments, and handling orphaned resources.
+- Training, reviewing, documenting, and supporting consumer teams.
 
-Một ước lượng chỉ tính thời gian thực thi sẽ bỏ qua chi phí duy trì test suite và nền tảng. Một ước lượng chỉ tính giờ viết test sẽ bỏ qua hóa đơn hạ tầng và chi phí vận hành.
+An estimate counting only execution time misses suite and platform upkeep. An estimate counting only test-authoring hours misses infrastructure bills and operational costs.
 
-### Phân loại chi phí theo nguồn
+### Categorize costs by source
 
-| Nhóm chi phí | Ví dụ | Cách ghi nhận |
+| Cost category | Examples | How recorded |
 |---|---|---|
-| Công sức xây dựng | Viết test, framework, fixture, test data builder | Giờ kỹ sư theo loại công việc |
-| Công sức bảo trì | Sửa test, nâng cấp dependency, xử lý flaky | Giờ xử lý và số lần phát sinh |
-| Công sức điều tra | Triage, tái hiện, đọc log/trace, xác định owner | Giờ đến khi có nguyên nhân |
-| Hạ tầng thực thi | Runner, CPU, memory, container, máy ảo | Giờ sử dụng, phút runner, đơn giá |
-| Môi trường kiểm thử | Database, cache, broker, dịch vụ ứng dụng, sandbox | Giờ tồn tại và số lượng tài nguyên |
-| Dữ liệu và lưu trữ | Snapshot, seed, artifact, log, trace, video | GB-tháng, request và thời hạn lưu |
-| Mạng và dịch vụ ngoài | Egress, registry, API sandbox, license | Lưu lượng, lượt gọi, phí định kỳ |
-| Vận hành nền tảng | CI/CD, monitoring, backup, quản trị quota | Giờ vận hành và chi phí dịch vụ |
-| Chi phí gián tiếp | Chờ runner, chờ môi trường, phối hợp, gián đoạn | Elapsed time và thời gian bị chặn |
+| Build effort | Writing tests, frameworks, fixtures, test data builders | Engineering hours by work type |
+| Maintenance effort | Fixing tests, upgrading dependencies, resolving flakiness | Handling hours and occurrence count |
+| Investigation effort | Triage, reproduction, reading logs/traces, finding owners | Hours until root cause is found |
+| Execution infrastructure | Runners, CPU, memory, containers, VMs | Usage hours, runner minutes, unit cost |
+| Test environments | Databases, caches, brokers, app services, sandboxes | Uptime hours and resource count |
+| Data and storage | Snapshots, seeds, artifacts, logs, traces, videos | GB-months, requests, retention window |
+| Network and external services | Egress, registries, sandbox APIs, licenses | Traffic, call count, recurring fees |
+| Platform operations | CI/CD, monitoring, backups, quota management | Operational hours and service fees |
+| Indirect costs | Waiting for runners, environments, coordination, interruptions | Elapsed time and blocked hours |
 
-Có thể phân loại thêm theo module, sản phẩm, nhóm sở hữu, loại test, môi trường và giai đoạn phát hành. Các chiều phân loại phải nhất quán để so sánh qua nhiều kỳ.
+You can further categorize by module, product, owning team, test type, environment, and release phase. Categorization dimensions must stay consistent to compare across periods.
 
-### Phân biệt chi phí, công sức và thời gian
+### Distinguish cost, effort, and elapsed time
 
-Ba đại lượng liên quan nhưng không đồng nhất:
+Three related yet distinct quantities:
 
-- **Công sức (effort):** thời gian con người trực tiếp làm việc, thường đo bằng giờ kỹ sư.
-- **Thời gian đồng hồ (elapsed time):** khoảng thời gian từ lúc bắt đầu đến lúc hoàn tất, bao gồm chờ đợi.
-- **Chi phí (cost):** giá trị tiền tệ của nhân lực, hạ tầng, dịch vụ và tài nguyên được tiêu thụ hoặc phân bổ.
+- **Effort:** time humans spend working directly, usually measured in engineering hours.
+- **Elapsed time:** wall-clock duration from start to finish, including waiting.
+- **Cost:** monetary value of labor, infrastructure, services, and resources consumed or allocated.
 
-Ví dụ, một pipeline chạy 30 phút có thể chỉ cần 5 phút công sức giám sát nhưng sử dụng 4 runner trong thời gian đó. Một lỗi flaky có thể mất 2 giờ elapsed time để xác định nhưng chỉ có 50 phút công sức tập trung. Không quy đổi elapsed time thành effort bằng cách nhân trực tiếp với đơn giá nhân sự.
+For instance, a 30-minute pipeline run may require only 5 minutes of monitoring effort yet consume 4 runners during that span. A flaky failure may take 2 hours of elapsed time to pinpoint yet only 50 minutes of focused effort. Do not convert elapsed time into effort by multiplying directly by labor rates.
 
-### Phân biệt chi phí trực tiếp và chi phí gián tiếp
+### Distinguish direct and indirect costs
 
-Chi phí trực tiếp có thể gắn tương đối rõ với một run hoặc nhóm test: runner-minute, môi trường preview, storage artifact hay giờ sửa test. Chi phí gián tiếp gồm quản trị nền tảng dùng chung, đào tạo, review, hỗ trợ, thời gian chờ và phần hạ tầng dự phòng.
+Direct costs tie relatively clearly to a run or test group: runner-minutes, preview environments, artifact storage, or test-fix hours. Indirect costs include shared platform administration, training, reviews, support, wait times, and standby capacity.
 
-Không nên bỏ qua chi phí gián tiếp, nhưng cũng không phân bổ chúng nhiều lần cho cùng một hoạt động. Quy tắc phân bổ cần minh bạch để tổng chi phí không bị đếm trùng.
+Do not ignore indirect costs, yet do not allocate them multiple times to the same activity. Allocation rules must be transparent so total costs are not double-counted.
 
-## 2. Xác định công sức bảo trì bộ kiểm thử
+## 2. Identify test suite maintenance effort
 
-### Những công việc tạo ra công sức bảo trì
+### Activities generating maintenance effort
 
-Công sức bảo trì gồm nhiều loại việc khác nhau:
+Maintenance effort covers many types of work:
 
-- Cập nhật test khi yêu cầu hoặc hành vi nghiệp vụ thay đổi.
-- Sửa assertion, selector và oracle khi hợp đồng thay đổi.
-- Sửa fixture, factory, seed và dữ liệu mẫu.
-- Khắc phục flaky test, timeout và race condition.
-- Cập nhật helper, framework, runner và thư viện.
-- Nâng cấp trình duyệt, driver, runtime và image.
-- Sửa pipeline, report, retry và cơ chế thu thập artifact.
-- Điều tra test fail do môi trường hoặc phụ thuộc.
-- Dọn test trùng lặp, lỗi thời hoặc không còn giá trị.
-- Review, tài liệu hóa và hỗ trợ người dùng framework.
+- Updating tests when requirements or business behaviors change.
+- Fixing assertions, selectors, and oracles when contracts change.
+- Fixing fixtures, factories, seeds, and sample data.
+- Fixing flaky tests, timeouts, and race conditions.
+- Updating helpers, frameworks, runners, and libraries.
+- Upgrading browsers, drivers, runtimes, and images.
+- Fixing pipelines, reports, retries, and artifact collection mechanisms.
+- Investigating test failures caused by environments or dependencies.
+- Cleaning up duplicate, obsolete, or low-value tests.
+- Reviewing, documenting, and supporting framework users.
 
-Nên ghi nhận theo loại công việc. Nếu tất cả được ghi thành “QA maintenance”, nhóm sẽ khó xác định nguyên nhân làm chi phí tăng.
+Record work by activity category. If everything is logged as “QA maintenance,” the team will struggle to pinpoint what drives cost increases.
 
-### Phân biệt bảo trì sản phẩm và bảo trì test
+### Distinguish product-driven maintenance from test-driven maintenance
 
-Khi sản phẩm thay đổi, test có thể cần cập nhật. Tuy nhiên, nếu một thay đổi nội bộ không ảnh hưởng hợp đồng nghiệp vụ khiến hàng trăm test phải sửa, đó có thể là dấu hiệu ranh giới test phụ thuộc quá sâu vào chi tiết triển khai.
+When the product changes, tests may need updates. However, if an internal change that does not affect business contracts forces hundreds of tests to be edited, it signals that test boundaries are coupled too tightly to implementation details.
 
-Phân loại:
+Classification:
 
-| Loại thay đổi | Ví dụ | Cách đánh giá |
+| Change type | Example | How evaluated |
 |---|---|---|
-| Thay đổi yêu cầu | Quy tắc phí hoặc quyền mới | Công sức cập nhật test là chi phí thích ứng cần thiết |
-| Thay đổi hợp đồng | API hoặc event schema đổi | Đo phạm vi consumer và chi phí chuyển đổi |
-| Thay đổi nội bộ | Refactor không đổi hành vi bên ngoài | Test cần ổn định nếu phụ thuộc đúng hợp đồng |
-| Thay đổi môi trường | Runtime, browser hoặc image mới | Đo chi phí tương thích và nâng cấp |
-| Sửa lỗi test | Selector, fixture hoặc đồng bộ sai | Ghi nhận như nợ chất lượng của suite |
-| Cải tiến framework | Helper hoặc reporter dùng chung | Đánh giá chi phí đầu tư và mức tái sử dụng |
+| Requirement change | New fee or authorization rule | Test update effort is necessary adaptation cost |
+| Contract change | API or event schema changes | Measure consumer scope and migration cost |
+| Internal change | Refactoring without changing external behavior | Tests should stay stable if coupled to proper contracts |
+| Environment change | New runtime, browser, or image | Measure compatibility and upgrade cost |
+| Test bug fix | Broken selector, fixture, or synchronization | Record as suite quality debt |
+| Framework improvement | Shared helper or reporter | Assess investment cost and reuse level |
 
-Không xem mọi công sức cập nhật test là lãng phí. Một phần là chi phí cần thiết để phản ánh yêu cầu mới; phần đáng giảm là công việc lặp lại do thiết kế test kém, phụ thuộc không ổn định hoặc thiếu chuẩn dùng chung.
+Do not view every test update effort as waste. Part of it is necessary cost to reflect new requirements; the reducible part is repetitive work caused by poor test design, unstable dependencies, or lack of shared standards.
 
-### Đo công sức theo loại hoạt động
+### Measure effort by activity type
 
-Có thể dùng các nhóm mã công việc:
+Usable work-item codes include:
 
-- Phát triển test mới.
-- Bảo trì test hiện có.
-- Sửa flaky và điều tra.
-- Nâng cấp framework/toolchain.
-- Bảo trì dữ liệu và môi trường.
-- Điều tra lỗi sản phẩm.
-- Vận hành pipeline.
-- Review, tài liệu và đào tạo.
+- Developing new tests.
+- Maintaining existing tests.
+- Fixing flakiness and investigating.
+- Upgrading frameworks/toolchains.
+- Maintaining data and environments.
+- Investigating product defects.
+- Operating pipelines.
+- Reviewing, documenting, and training.
 
-Ghi thời gian theo work item hoặc ticket ở mức đủ chi tiết để phân tích. Không yêu cầu ghi từng phút cho mọi thao tác nếu chi phí thu thập dữ liệu lớn hơn lợi ích. Mục tiêu là tìm xu hướng và nhóm công việc chiếm nguồn lực, không giám sát vi mô từng cá nhân.
+Log time by work item or ticket at a level granular enough for analysis. Do not require minute-by-minute logging for every action if collection overhead outweighs benefits. The goal is spotting trends and resource-heavy categories, not micromanaging individuals.
 
-### Đo nợ bảo trì
+### Measure maintenance debt
 
-Nợ bảo trì thể hiện qua các dấu hiệu:
+Maintenance debt manifests through signs such as:
 
-- Test flaky lặp lại và phải retry.
-- Helper có nhiều bản sao hoặc hành vi không nhất quán.
-- Fixture phụ thuộc thứ tự hoặc dữ liệu dùng chung.
-- Test cần sửa mỗi khi cấu trúc giao diện nội bộ đổi.
-- Nhiều test bị bỏ qua hoặc cách ly lâu.
-- Framework và dependency lỗi thời.
-- Thời gian điều tra dài do thiếu log hoặc trace.
-- Suite tăng nhanh hơn năng lực chạy và bảo trì.
+- Recurring flaky tests requiring retries.
+- Duplicated helpers or inconsistent behavior.
+- Order-dependent fixtures or shared data.
+- Tests breaking whenever internal UI structure changes.
+- Many tests skipped or long-quarantined.
+- Outdated frameworks and dependencies.
+- Long investigation times due to missing logs or traces.
+- Suite growing faster than execution and maintenance capacity.
 
-Có thể theo dõi tuổi của test flaky, số giờ bảo trì, tỷ lệ test bị cách ly, số lần sửa lặp và số test không còn liên kết với yêu cầu. Các chỉ số này cần được đọc cùng rủi ro mà test bảo vệ.
+You can track flaky test age, maintenance hours, quarantined test rate, repeated fix counts, and tests no longer linked to requirements. Read these metrics alongside the risks the tests protect.
 
-## 3. Đo công sức theo vòng đời và mức độ tái sử dụng
+## 3. Measure effort by lifecycle and real reuse
 
-### Tách chi phí ban đầu và chi phí lặp lại
+### Separate initial cost and recurring cost
 
-Một framework hoặc bộ fixture dùng chung có thể tốn nhiều công sức ban đầu nhưng giảm chi phí lặp lại. Khi đánh giá, tách:
+A shared framework or fixture set may take heavy initial effort yet cut recurring costs. When evaluating, separate:
 
-- **Chi phí đầu tư ban đầu:** thiết kế, triển khai, tích hợp và chuyển đổi.
-- **Chi phí vận hành định kỳ:** cập nhật, chạy, hỗ trợ, nâng cấp và sửa lỗi.
-- **Chi phí thay đổi:** thích ứng với module, yêu cầu và nền tảng mới.
-- **Chi phí kết thúc:** di chuyển hoặc loại bỏ công cụ, dữ liệu và môi trường.
+- **Initial investment cost:** design, implementation, integration, and migration.
+- **Recurring operational cost:** updating, running, supporting, upgrading, and bug fixing.
+- **Change cost:** adapting to new modules, requirements, and platforms.
+- **Decommissioning cost:** migrating away from or retiring tools, data, and environments.
 
-Không so sánh một giải pháp chỉ bằng chi phí triển khai ban đầu. Cần xem xét tổng chi phí trong khoảng thời gian phù hợp với vòng đời sản phẩm.
+Do not compare options solely by initial setup cost. Evaluate total cost over a period suited to the product lifecycle.
 
-### Đo mức tái sử dụng có thực chất
+### Measure substantive reuse
 
-Một helper được nhiều test gọi chưa chắc giảm chi phí nếu nó quá phức tạp hoặc tạo lỗi lan rộng. Đánh giá:
+A helper called by many tests does not automatically cut costs if it is overly complex or causes cascading failures. Evaluate:
 
-- Số module và suite thực sự sử dụng.
-- Số bản sao được loại bỏ.
-- Thời gian tạo test mới trước và sau.
-- Số lần cần sửa helper chung.
-- Số test bị ảnh hưởng khi helper thay đổi.
-- Tỷ lệ lỗi do helper hoặc fixture chung.
-- Mức độ tài liệu và khả năng tự phục vụ.
+- Number of modules and suites actually using it.
+- Number of duplicates eliminated.
+- Time to create new tests before and after.
+- Frequency of edits needed to the shared helper.
+- Number of tests impacted when the helper changes.
+- Failure rate caused by shared helpers or fixtures.
+- Documentation quality and self-service capability.
 
-Tái sử dụng tốt làm giảm lặp lại nhưng không tạo coupling quá lớn. Helper cần có giao diện ổn định, phạm vi trách nhiệm rõ và kiểm thử riêng.
+Good reuse reduces duplication without creating excessive coupling. Helpers need stable interfaces, clear responsibility boundaries, and dedicated tests.
 
-### Đo độ ổn định của test trước khi tối ưu
+### Measure test stability before optimizing
 
-Một suite có tỷ lệ pass cao nhờ retry không nhất thiết có chi phí thấp. Hãy đo:
+A suite with a high pass rate achieved through retries is not necessarily low-cost. Measure:
 
-- Tỷ lệ pass ở lần chạy đầu.
-- Tỷ lệ test phải retry.
-- Số lần test bị cách ly.
-- Giờ điều tra flaky.
-- Tỷ lệ lỗi tái xuất hiện sau sửa.
-- Tỷ lệ test có thể chạy độc lập và song song.
+- First-run pass rate.
+- Percentage of tests requiring retries.
+- Frequency of tests being quarantined.
+- Hours spent investigating flakiness.
+- Post-fix failure recurrence rate.
+- Percentage of tests able to run standalone and in parallel.
 
-Chi phí flaky gồm runner time, điều tra, trì hoãn review và giảm niềm tin vào kết quả. Cần tính cả các lần chạy lại do pipeline tự động.
+Flakiness costs include runner time, investigation, delayed reviews, and eroded trust in results. Include automated pipeline retries in the calculation.
 
-### Đo hiệu quả bảo trì theo kết quả
+### Measure maintenance effectiveness by outcomes
 
-Không đánh giá hiệu suất nhóm chỉ bằng số test được tạo hoặc số ticket đã đóng. Có thể xem:
+Do not judge team performance solely by tests created or tickets closed. Examine:
 
-- Thời gian từ yêu cầu đến test có thể chạy.
-- Thời gian từ test fail đến khi xác định nguyên nhân.
-- Thời gian sửa và xác minh flaky.
-- Tỷ lệ test bắt được lỗi đã biết.
-- Tỷ lệ test còn liên kết với yêu cầu hiện hành.
-- Chi phí bảo trì trên mỗi suite hoặc hành trình.
-- Mức giảm lỗi lọt qua các tầng kiểm thử.
+- Time from requirement to runnable test.
+- Time from test failure to root-cause identification.
+- Time to fix and verify flakiness.
+- Percentage of known defects caught by tests.
+- Percentage of tests still linked to current requirements.
+- Maintenance cost per suite or journey.
+- Reduction in defects escaping across testing layers.
 
-Các chỉ số này phản ánh chất lượng hệ thống kiểm thử tốt hơn số lượng đầu việc.
+These metrics reflect testing system quality better than task counts.
 
-## 4. Đo chi phí hạ tầng thực thi
+## 4. Measure execution infrastructure costs
 
-### Các tài nguyên cần ghi nhận
+### Resources to track
 
-Chi phí hạ tầng thường gồm:
+Infrastructure costs typically include:
 
-- Runner hoặc máy ảo theo thời gian sử dụng.
-- CPU, memory và GPU nếu có.
-- Container, orchestration và cluster.
-- Database, cache, broker và search service.
-- Object storage, block storage và snapshot.
-- Network egress, load balancer và DNS.
-- Container/image registry và dependency cache.
-- Log, metric, trace và hệ thống quan sát.
-- Sandbox, API quota và dịch vụ bên ngoài.
-- License hoặc phí nền tảng CI/CD.
+- Runners or VMs by usage duration.
+- CPU, memory, and GPU if applicable.
+- Containers, orchestration, and clusters.
+- Databases, caches, brokers, and search services.
+- Object storage, block storage, and snapshots.
+- Network egress, load balancers, and DNS.
+- Container/image registries and dependency caches.
+- Logs, metrics, traces, and observability systems.
+- Sandboxes, API quotas, and external services.
+- CI/CD platform fees or licenses.
 
-Một tài nguyên có thể được tính theo giờ, phút, request, dung lượng, throughput hoặc phí cố định. Cần dùng đơn vị tính thực tế của nhà cung cấp.
+Resources may be billed by hour, minute, request, volume, throughput, or flat fee. Use the provider's actual billing units.
 
-### Phân biệt runner time và elapsed time
+### Distinguish runner time and elapsed time
 
-Một pipeline có elapsed time 20 phút nhưng chạy 6 shard song song có thể tiêu thụ khoảng 120 runner-minute, chưa tính runner cho setup và cleanup. Ngược lại, một runner có thể chờ dịch vụ ngoài trong nhiều phút với CPU thấp nhưng vẫn chiếm tài nguyên tính phí.
+A pipeline with 20 minutes of elapsed time running 6 parallel shards may consume around 120 runner-minutes, excluding setup and cleanup runners. Conversely, a runner waiting several minutes on an external service with low CPU still occupies billable capacity.
 
-Ghi nhận riêng:
+Record separately:
 
-- Thời gian đồng hồ của pipeline.
-- Runner-minute hoặc runner-hour.
-- CPU và memory thực dùng.
-- Thời gian môi trường phụ trợ tồn tại.
-- Thời gian chờ và thời gian xử lý.
-- Số lần retry và số shard.
+- Pipeline wall-clock duration.
+- Runner-minutes or runner-hours.
+- Actual CPU and memory utilized.
+- Lifetime of supporting environments.
+- Waiting time and processing time.
+- Retry counts and shard counts.
 
-Không dùng thời gian đồng hồ làm đại diện trực tiếp cho chi phí compute.
+Do not use wall-clock time as a direct proxy for compute cost.
 
-### Đo môi trường theo vòng đời
+### Measure environments across their lifecycle
 
-Một môi trường tạm có thể tiêu tốn chi phí ở các giai đoạn:
+An ephemeral environment can incur costs across stages:
 
-1. Provision và cấu hình.
-2. Warm-up và seed dữ liệu.
-3. Chờ test hoặc người review.
-4. Thực thi và thu thập bằng chứng.
-5. Chờ cleanup.
-6. Tồn tại sau khi run kết thúc do lỗi thu hồi.
+1. Provisioning and configuration.
+2. Warm-up and data seeding.
+3. Waiting for tests or reviewers.
+4. Execution and evidence collection.
+5. Waiting for cleanup.
+6. Persisting after the run finishes due to reclamation failures.
 
-Đặc biệt theo dõi tài nguyên mồ côi. Một preview environment không còn được dùng nhưng vẫn giữ database và load balancer có thể tạo chi phí lớn hơn thời gian chạy test.
+Pay special attention to orphaned resources. An unused preview environment still holding a database and load balancer can cost more than the test execution itself.
 
-### Tính chi phí lưu trữ và quan sát
+### Calculate storage and observability costs
 
-Artifact, log và trace có thể tăng nhanh theo số lần chạy. Đo:
+Artifacts, logs, and traces can grow rapidly with run volume. Measure:
 
-- Dung lượng lưu theo loại artifact.
-- Thời gian retention.
-- Số bản sao và snapshot.
-- Tỷ lệ nén và dung lượng thực tế.
-- Chi phí truy vấn hoặc ingest log.
-- Số trace và sampling rate.
-- Egress khi tải artifact về hoặc sao chép giữa vùng.
+- Storage volume by artifact type.
+- Retention period.
+- Number of copies and snapshots.
+- Compression ratio and actual footprint.
+- Log ingestion or query costs.
+- Trace counts and sampling rates.
+- Egress when downloading artifacts or replicating across regions.
 
-Chính sách retention nên dựa trên mục đích: artifact pass có thể giữ ngắn, artifact fail cần đủ lâu để điều tra, audit record tuân theo chính sách bắt buộc. Không giữ tất cả vô thời hạn.
+Retention policies should align with purpose: passing run artifacts can be kept briefly, failing run artifacts long enough for investigation, and audit records per mandatory policies. Do not retain everything indefinitely.
 
-## 5. Xây dựng mô hình chi phí tổng thể
+## 5. Build a comprehensive cost model
 
-### Công thức tổng chi phí theo kỳ
+### Period total cost formula
 
-Một mô hình đơn giản cho một kỳ đo:
+A simple model for a measurement period:
 
 \[
 C_{total}=C_{labor}+C_{compute}+C_{environment}+C_{storage}+C_{network}+C_{tools}+C_{operations}
 \]
 
-Trong đó:
+Where:
 
-- \(C_{labor}\): công sức xây dựng, bảo trì, điều tra và vận hành.
-- \(C_{compute}\): runner, CPU, memory, container và máy ảo.
-- \(C_{environment}\): database, cache, broker, sandbox và môi trường tạm.
-- \(C_{storage}\): artifact, log, trace, snapshot và backup.
-- \(C_{network}\): egress, transfer và dịch vụ mạng.
-- \(C_{tools}\): license và phí nền tảng.
-- \(C_{operations}\): phần vận hành hoặc overhead được phân bổ.
+- \(C_{labor}\): build, maintenance, investigation, and operational effort.
+- \(C_{compute}\): runners, CPU, memory, containers, and VMs.
+- \(C_{environment}\): databases, caches, brokers, sandboxes, and ephemeral environments.
+- \(C_{storage}\): artifacts, logs, traces, snapshots, and backups.
+- \(C_{network}\): egress, data transfer, and network services.
+- \(C_{tools}\): licenses and platform fees.
+- \(C_{operations}\): allocated operational or overhead share.
 
-Cần quy định rõ những khoản đã nằm trong đơn giá nhân lực hoặc hóa đơn nền tảng để tránh tính hai lần.
+Clearly define which items are already baked into labor rates or platform bills to avoid double counting.
 
-### Tính chi phí nhân lực
+### Calculate labor cost
 
-Có thể ước lượng:
+You can estimate:
 
 \[
 C_{labor}=\sum_i H_i\times R_i
 \]
 
-Trong đó \(H_i\) là số giờ công của nhóm công việc hoặc vai trò \(i\), \(R_i\) là đơn giá nhân lực đã thống nhất. Đơn giá có thể là chi phí đầy đủ gồm lương, phúc lợi và overhead hoặc chỉ là mức quy đổi nội bộ. Phải ghi rõ cách tính và không trộn hai cơ sở khác nhau khi so sánh.
+Where \(H_i\) is labor hours for work category or role \(i\), and \(R_i\) is the agreed labor rate. The rate may be fully loaded (salary, benefits, overhead) or an internal conversion rate. Document the calculation method and do not mix different bases when comparing.
 
-Nếu dùng giờ công theo nhóm, tránh suy diễn năng suất cá nhân từ số giờ ghi nhận. Dữ liệu nhằm hiểu chi phí quy trình và cơ hội tự động hóa.
+If tracking hours by team, avoid inferring individual productivity from logged hours. Data aims to uncover process costs and automation opportunities.
 
-### Phân biệt chi phí cố định và biến đổi
+### Distinguish fixed and variable costs
 
-- **Cố định hoặc bán cố định:** license nền tảng, cluster tối thiểu, đội vận hành, phí cam kết.
-- **Biến đổi:** runner-hour, storage, egress, request, môi trường theo run.
-- **Theo mức sử dụng:** gói dịch vụ có quota hoặc bậc giá.
-- **Chi phí đầu tư:** xây dựng framework, migration dữ liệu và thiết lập nền tảng.
+- **Fixed or semi-fixed:** platform licenses, minimum cluster footprint, operations staff, committed spend.
+- **Variable:** runner-hours, storage, egress, requests, per-run environments.
+- **Tiered/quota-based:** service plans with quotas or pricing tiers.
+- **Investment costs:** building frameworks, migrating data, and setting up platforms.
 
-Chi phí cố định không biến mất ngay khi giảm số lần chạy. Khi tối ưu, cần xác định khoản nào thực sự giảm được trong kỳ và khoản nào chỉ giải phóng năng lực.
+Fixed costs do not vanish immediately when run counts drop. When optimizing, identify which items actually yield savings within the period and which merely free up capacity.
 
-### Tính chi phí đơn vị
+### Calculate unit costs
 
-Các đơn vị hữu ích có thể gồm:
+Useful units can include:
 
-- Chi phí trên mỗi pipeline run.
-- Chi phí trên mỗi lần xác thực thành công.
-- Chi phí trên mỗi pull request.
-- Chi phí trên mỗi module hoặc hành trình.
-- Chi phí trên mỗi release.
-- Chi phí trên mỗi giờ kiểm thử hữu ích.
-- Chi phí trên mỗi defect được phát hiện trước phát hành.
+- Cost per pipeline run.
+- Cost per successful validation.
+- Cost per pull request.
+- Cost per module or journey.
+- Cost per release.
+- Cost per useful testing hour.
+- Cost per defect detected pre-release.
 
-Không dùng chi phí trên mỗi test đơn lẻ làm thước đo duy nhất vì một test nhỏ và một E2E xuyên hệ thống có giá trị và mức tài nguyên rất khác nhau. Đơn vị chi phí cần gắn với mục tiêu và rủi ro được bảo vệ.
+Do not use cost per individual test as the sole metric, because a tiny unit test and a cross-system E2E test differ drastically in value and resource footprint. Cost units must align with protected goals and risks.
 
-### Phân bổ chi phí dùng chung
+### Allocate shared costs
 
-Khi nhiều nhóm dùng chung runner, cluster, database hoặc license, có thể phân bổ theo:
+When multiple teams share runners, clusters, databases, or licenses, allocate by:
 
-- Runner-minute hoặc CPU-hour.
-- Dung lượng và thời gian môi trường.
-- Số lần chạy hoặc số job.
-- Storage GB-tháng.
-- Request hoặc throughput.
-- Tỷ lệ sử dụng đo được.
-- Một phần cố định cộng phần biến đổi.
+- Runner-minutes or CPU-hours.
+- Environment size and duration.
+- Run counts or job counts.
+- Storage GB-months.
+- Requests or throughput.
+- Measured utilization share.
+- Fixed base plus variable usage.
 
-Nếu không có số liệu chính xác, dùng quy tắc phân bổ đơn giản, nhất quán và ghi rõ giả định. Không phân bổ cùng một hóa đơn đầy đủ cho nhiều nhóm. Có thể báo cáo riêng chi phí trực tiếp và chi phí dùng chung được phân bổ.
+If exact telemetry is unavailable, use a simple, consistent allocation rule and state assumptions. Do not charge the same full bill to multiple teams. Direct costs and allocated shared costs can be reported separately.
 
-## 6. Thiết lập dữ liệu đo và quy tắc gắn nhãn
+## 6. Establish measurement data and tagging rules
 
-### Gắn định danh cho mọi lần chạy
+### Attach identifiers to every run
 
-Mỗi lần chạy nên có run ID và metadata tối thiểu:
+Each run should carry a run ID and minimum metadata:
 
-- Dự án, module hoặc dịch vụ.
-- Nhánh, commit và build.
-- Pipeline, stage, job và test suite.
-- Loại môi trường.
-- Nhóm hoặc owner.
-- Run ID, shard ID và retry index.
-- Thời điểm bắt đầu/kết thúc.
-- Kết quả và trạng thái cleanup.
+- Project, module, or service.
+- Branch, commit, and build.
+- Pipeline, stage, job, and test suite.
+- Environment type.
+- Team or owner.
+- Run ID, shard ID, and retry index.
+- Start/end timestamps.
+- Result and cleanup status.
 
-Metadata giúp nối dữ liệu CI với hóa đơn cloud, log, artifact và ticket bảo trì.
+Metadata joins CI data with cloud billing, logs, artifacts, and maintenance tickets.
 
-### Gắn nhãn tài nguyên
+### Tag resources
 
-Tài nguyên tạm cần tag hoặc label nhất quán, ví dụ:
+Ephemeral resources need consistent tags or labels, for example:
 
 ~~~yaml
 project: validation-testing-strategy
@@ -339,502 +339,501 @@ expires_at: 2026-11-16T12:00:00Z
 cost_center: engineering
 ~~~
 
-Đây là ví dụ minh họa. Tên trường phải khớp hệ thống cloud hoặc công cụ nội bộ. Không đặt secret hoặc dữ liệu cá nhân trong tag. Tài nguyên không có owner hoặc thời hạn cần được phát hiện và xử lý.
+This is an illustrative example. Field names must match cloud systems or internal tools. Never put secrets or personal data inside tags. Resources lacking owners or expiration timestamps must be detected and handled.
 
-### Thu thập telemetry chi phí
+### Collect cost telemetry
 
-Kết hợp dữ liệu từ:
+Combine data from:
 
-- CI/CD: thời gian job, runner, shard và retry.
-- Cloud billing: compute, storage, network và managed services.
-- Container/orchestrator: request, limit và mức sử dụng thực tế.
-- Test reporter: số test, thời gian, pass/fail và flaky.
-- Issue tracker: giờ bảo trì, điều tra và sửa.
-- Artifact store: dung lượng, retention và tải xuống.
-- License dashboard: seat, mức sử dụng và phí định kỳ.
+- CI/CD: job durations, runners, shards, and retries.
+- Cloud billing: compute, storage, network, and managed services.
+- Container/orchestrator: requests, limits, and actual usage.
+- Test reporter: test counts, durations, pass/fail, and flakiness.
+- Issue tracker: maintenance, investigation, and fix hours.
+- Artifact store: volume, retention, and downloads.
+- License dashboard: seats, usage levels, and recurring fees.
 
-Cần đồng bộ timestamp, project ID và tag để ghép dữ liệu. Nếu dữ liệu nguồn thiếu, ghi rõ phần ước lượng thay vì trình bày như chi phí đo trực tiếp.
+Synchronize timestamps, project IDs, and tags to join data. Where source data is missing, mark estimates clearly instead of presenting them as directly measured costs.
 
-### Kiểm tra chất lượng dữ liệu đo
+### Audit measurement data quality
 
-Trước khi dùng cho quyết định, kiểm tra:
+Before using data for decisions, check:
 
-- Tài nguyên có tag đầy đủ không?
-- Có chi phí chưa phân bổ hoặc không rõ owner không?
-- Retry có bị tính trùng run không?
-- Thời gian runner có bao gồm provisioning không?
-- Chi phí cố định có bị phân bổ lặp không?
-- Dữ liệu công sức có cùng quy tắc đơn giá không?
-- Hóa đơn có độ trễ hoặc điều chỉnh cuối kỳ không?
-- Tỷ lệ tài nguyên mồ côi có được ghi nhận không?
+- Are resources completely tagged?
+- Are there unallocated or unowned costs?
+- Are retries double-counted as distinct runs?
+- Does runner time include provisioning?
+- Are fixed costs double-allocated?
+- Does effort data share the same rate basis?
+- Are invoices delayed or subject to period-end adjustments?
+- Is the orphaned resource rate tracked?
 
-Dữ liệu đo không đầy đủ có thể khiến nhóm tối ưu sai chỗ.
+Incomplete measurement data can push the team to optimize in the wrong place.
 
-## 7. Đo hiệu quả bảo trì và chi phí theo chất lượng
+## 7. Measure maintenance and cost effectiveness alongside quality
 
-### Chỉ số công sức bảo trì
+### Maintenance effort metrics
 
-Có thể theo dõi:
+Track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Giờ bảo trì trên suite mỗi tháng | Nguồn lực duy trì suite |
-| Giờ điều tra flaky | Chi phí do kết quả không ổn định |
-| Tỷ lệ test retry | Mức độ phải chạy lại |
-| Tuổi test bị cách ly | Thời gian vùng bảo vệ bị giảm |
-| Thời gian cập nhật fixture | Chi phí thích ứng dữ liệu |
-| Tỷ lệ test cần sửa sau thay đổi nội bộ | Mức phụ thuộc vào chi tiết triển khai |
-| Thời gian đến nguyên nhân | Hiệu quả chẩn đoán |
-| Tỷ lệ test có owner và liên kết yêu cầu | Khả năng quản trị suite |
+| Monthly maintenance hours per suite | Resources needed to sustain the suite |
+| Flaky investigation hours | Cost driven by unstable outcomes |
+| Test retry rate | Frequency of reruns needed |
+| Quarantined test age | Duration of reduced protection coverage |
+| Fixture update duration | Data adaptation cost |
+| Tests broken by internal changes (%) | Coupling to implementation details |
+| Time to root cause | Diagnostic effectiveness |
+| Tests with owner and requirement link (%) | Suite governability |
 
-Nên xem xu hướng theo module và loại test. Một suite có nhiều test nhưng ít thay đổi và ít lỗi có thể tốn ít công sức hơn một suite nhỏ nhưng phụ thuộc nhiều dịch vụ.
+Inspect trends by module and test type. A large suite with stable requirements and few bugs may cost less effort than a small suite coupled to many volatile services.
 
-### Chỉ số chi phí hạ tầng
+### Infrastructure cost metrics
 
-Theo dõi:
+Track:
 
-- Chi phí compute trên run và theo tháng.
-- Runner-minute trên pull request.
-- Chi phí môi trường tạm theo giờ.
-- Tỷ lệ sử dụng CPU và memory.
-- Chi phí storage và retention.
-- Chi phí network egress.
-- Chi phí sandbox và API.
-- Tỷ lệ tài nguyên không có owner hoặc quá TTL.
-- Chi phí retry và chạy lại.
-- Chi phí theo module, suite hoặc release.
+- Compute cost per run and per month.
+- Runner-minutes per pull request.
+- Ephemeral environment cost per hour.
+- CPU and memory utilization rates.
+- Storage and retention costs.
+- Network egress costs.
+- Sandbox and API costs.
+- Percentage of unowned or expired-TTL resources.
+- Retry and rerun costs.
+- Cost by module, suite, or release.
 
-Không chỉ nhìn tổng hóa đơn. Một hóa đơn tăng có thể do số lần chạy tăng, sản phẩm có thêm test quan trọng hoặc đơn giá thay đổi; cần phân rã nguyên nhân.
+Do not look solely at total invoices. A rising bill could reflect higher run volume, new critical tests, or vendor price changes; decompose the cause.
 
-### Đặt chỉ số chất lượng song song
+### Pair with quality metrics
 
-Chi phí thấp không có ý nghĩa nếu bộ kiểm thử bỏ sót lỗi quan trọng. Đo cùng lúc:
+Low cost means nothing if the test suite misses critical bugs. Measure concurrently:
 
-- Lỗi hồi quy được phát hiện trước phát hành.
-- Lỗi lọt production và mức độ nghiêm trọng.
-- Tỷ lệ pass lần đầu.
-- Độ bao phủ theo yêu cầu hoặc rủi ro.
-- Tỷ lệ test bị skip hoặc cách ly.
-- Thời gian phản hồi của pipeline.
-- Độ tin cậy của test impact analysis.
-- Thời gian khôi phục và điều tra.
+- Regression defects caught pre-release.
+- Production escapes and severity.
+- First-run pass rate.
+- Coverage by requirement or risk.
+- Percentage of skipped or quarantined tests.
+- Pipeline feedback time.
+- Reliability of test impact analysis.
+- Recovery and investigation duration.
 
-Khi so sánh hai phương án, cần xem chi phí trên mức bảo vệ tương đương. Giảm chi phí bằng cách loại bỏ kiểm thử bắt buộc không phải tối ưu hiệu quả.
+When comparing two options, evaluate cost at equivalent protection levels. Cutting costs by dropping mandatory checks is not efficiency optimization.
 
-### Tránh dùng chỉ số sai mục đích
+### Avoid misusing metrics
 
-Không dùng số test hoặc số giờ công làm thước đo năng suất cá nhân. Không khuyến khích nhóm giảm số lượng defect ghi nhận, bỏ test chậm hoặc giảm log để đạt ngân sách. Chỉ số cần hỗ trợ cải tiến hệ thống và quyết định phân bổ nguồn lực, không tạo động cơ che giấu rủi ro.
+Do not use test counts or logged hours to measure individual productivity. Do not incentivize teams to log fewer defects, drop slow tests, or strip logs to hit budgets. Metrics must guide system improvements and resource allocation, not hide risks.
 
-## 8. Phân tích nguyên nhân chi phí tăng
+## 8. Analyze causes of rising costs
 
-### Tách biến động theo số lượng, mức sử dụng và đơn giá
+### Separate variance by volume, utilization, and unit price
 
-Chi phí có thể tăng vì:
+Costs can climb because:
 
-- Số pipeline run hoặc pull request tăng.
-- Mỗi run chạy nhiều test hơn.
-- Concurrency cao hơn.
-- Test chậm hoặc retry nhiều.
-- Môi trường tồn tại lâu hơn.
-- Dataset và artifact lớn hơn.
-- Đơn giá cloud hoặc license thay đổi.
-- Chi phí nhân lực tăng do flaky hoặc thay đổi yêu cầu.
+- Pipeline runs or pull requests increased.
+- Each run executes more tests.
+- Concurrency increased.
+- Tests slowed down or retried often.
+- Environments stayed alive longer.
+- Datasets and artifacts grew larger.
+- Cloud or license unit prices changed.
+- Labor costs rose due to flakiness or requirement churn.
 
-Phân tích riêng từng yếu tố để biết tăng trưởng là do quy mô sử dụng, hiệu quả kém hay giá dịch vụ. Không kết luận nền tảng kém hiệu quả chỉ vì tổng hóa đơn tăng khi số lần chạy tăng gấp đôi.
+Isolate each driver to see whether growth comes from usage scale, poor efficiency, or vendor pricing. Do not conclude the platform is inefficient just because total bills rose when run volume doubled.
 
-### Tìm nút thắt công sức
+### Locate effort bottlenecks
 
-Một số dấu hiệu:
+Signs include:
 
-- Giờ sửa selector tăng sau mỗi thay đổi giao diện.
-- Giờ điều tra flaky tăng dù số test không đổi.
-- Nhiều suite cùng duy trì helper tương tự.
-- Fixture thay đổi thường xuyên do thiếu dữ liệu nền ổn định.
-- Chỉ một nhóm có thể vận hành môi trường.
-- Nâng cấp dependency bị trì hoãn và tạo bước nhảy chi phí lớn.
-- Test bị cách ly nhưng không có thời hạn xử lý.
+- Hours fixing selectors rise after every UI change.
+- Flaky investigation hours climb even when test counts stay flat.
+- Multiple suites maintain similar helpers independently.
+- Fixtures break frequently due to unstable baseline data.
+- Only one team can operate the test environment.
+- Delayed dependency upgrades trigger massive cost spikes later.
+- Tests sit in quarantine with no resolution deadline.
 
-Phân tích nguyên nhân gốc và phạm vi tái sử dụng trước khi tăng nhân lực.
+Analyze root causes and reuse scope before adding headcount.
 
-### Tìm nút thắt hạ tầng
+### Locate infrastructure bottlenecks
 
-Các dấu hiệu:
+Signs include:
 
-- Runner chờ lâu hoặc CPU thấp trong khi elapsed time cao.
-- Database quá tải khi chạy nhiều shard.
-- Môi trường tạm không được thu hồi.
-- Snapshot hoặc artifact chiếm dung lượng tăng nhanh.
-- Egress cao do tải image hoặc dữ liệu lặp.
-- Sandbox quota khiến test retry.
-- Cache hit thấp hoặc cache key sai.
-- Runner lớn hơn nhu cầu thực tế.
+- Long runner waits or low CPU despite high elapsed time.
+- Overloaded databases when running multiple shards.
+- Unreclaimed ephemeral environments.
+- Rapidly growing snapshot or artifact storage.
+- High egress from repeated image or dataset downloads.
+- Sandbox quotas forcing test retries.
+- Low cache hit rates or misconfigured cache keys.
+- Runners provisioned far larger than actual demand.
 
-Tách thời gian xử lý khỏi thời gian chờ để chọn đúng giải pháp.
+Separate processing time from waiting time to choose the right fix.
 
-### Phân tích chi phí thất bại
+### Analyze failure costs
 
-Một lần test fail có thể gây:
+A single test failure can trigger:
 
-- Runner time của lần đầu và retry.
-- Chi phí môi trường vẫn tiếp tục chạy.
-- Giờ điều tra và phối hợp.
-- Giờ sửa test hoặc sản phẩm.
-- Chi phí giữ artifact và dữ liệu.
-- Trì hoãn review hoặc release.
+- Runner time for the initial run and retries.
+- Ongoing environment runtime costs.
+- Investigation and coordination hours.
+- Hours fixing tests or product code.
+- Artifact and data retention costs.
+- Delayed code reviews or releases.
 
-Có thể tính chi phí trung bình của một lần thất bại theo nhóm nguyên nhân. Dữ liệu này giúp ưu tiên sửa flaky hoặc cải thiện quan sát ở nơi có tác động lớn.
+Estimate the average cost per failure by root-cause category. This prioritizes fixing flakiness or boosting observability where impact is largest.
 
-## 9. Tối ưu công sức bảo trì
+## 9. Optimize maintenance effort
 
-### Chuẩn hóa helper và fixture
+### Standardize helpers and fixtures
 
-Các thành phần dùng chung có thể giảm lặp lại nếu được quản trị tốt:
+Shared components cut duplication if well governed:
 
-- Factory và builder theo ngữ nghĩa nghiệp vụ.
-- Fixture có version và dữ liệu nền bất biến.
-- Clock và random seed có thể kiểm soát.
-- Hàm chờ theo điều kiện với timeout rõ.
-- Assertion helper có expected/actual dễ đọc.
-- Client sandbox và adapter cho phụ thuộc.
-- Cơ chế namespace, cleanup và registry tài nguyên.
-- Reporter thống nhất log, trace và metadata.
+- Business-semantic factories and builders.
+- Versioned fixtures and immutable baseline data.
+- Controllable clocks and random seeds.
+- Conditional wait functions with clear timeouts.
+- Assertion helpers with readable expected/actual output.
+- Sandbox clients and dependency adapters.
+- Namespacing, cleanup, and resource registry mechanisms.
+- Reporters standardizing logs, traces, and metadata.
 
-Mỗi helper cần owner, tài liệu và kiểm thử. Tránh tạo framework quá tổng quát khiến mọi thay đổi phải đi qua một lớp phức tạp.
+Every helper needs an owner, documentation, and tests. Avoid building overly generic frameworks that force every change through a complex abstraction layer.
 
-### Giảm coupling giữa test và chi tiết nội bộ
+### Reduce coupling between tests and internal details
 
-Ưu tiên kiểm tra hợp đồng và hành vi có ý nghĩa. Nếu test phải truy vấn bảng nội bộ hoặc dựa vào cấu trúc DOM không ổn định, xem xét cung cấp API quan sát hoặc selector có ngữ nghĩa.
+Prioritize testing contracts and meaningful behaviors. If tests must query internal tables or rely on brittle DOM layouts, consider exposing observability APIs or semantic selectors.
 
-Tuy nhiên, không thay mọi kiểm tra nội bộ bằng E2E. Unit và component test vẫn cần kiểm tra logic gần nơi phát sinh. Mục tiêu là đặt test ở ranh giới phù hợp để thay đổi nội bộ ít làm tăng công sức sửa.
+However, do not replace all internal checks with E2E tests. Unit and component tests still need to check logic close to its source. Place tests at appropriate boundaries so internal refactorings rarely trigger widespread test edits.
 
-### Xử lý flaky theo chi phí và rủi ro
+### Triage flakiness by cost and risk
 
-Ưu tiên sửa test có:
+Prioritize fixing tests with:
 
-- Tần suất chạy cao.
-- Tỷ lệ retry lớn.
-- Rủi ro nghiệp vụ cao.
-- Nhiều nhóm phụ thuộc.
-- Thời gian điều tra dài.
-- Tuổi cách ly lớn.
+- High execution frequency.
+- High retry rates.
+- High business risk.
+- Multiple dependent teams.
+- Long investigation times.
+- High quarantine age.
 
-Không chỉ cách ly test để giảm thời gian pipeline. Ghi owner, lý do, kiểm soát bù và ngày xem xét. Retry cần lưu kết quả ban đầu để không che giấu chi phí flaky.
+Do not just quarantine tests to shrink pipeline times. Record owner, reason, compensating controls, and review date. Retries must retain initial results so flakiness costs are not hidden.
 
-### Loại bỏ test trùng hoặc lỗi thời có kiểm soát
+### Remove duplicate or obsolete tests under control
 
-Có thể giảm chi phí bằng cách loại test trùng lặp, test không còn yêu cầu hoặc test có oracle không còn giá trị. Trước khi xóa, kiểm tra:
+Cut costs by pruning duplicate tests, orphaned tests lacking requirements, or tests with valueless oracles. Before deleting, check:
 
-- Yêu cầu nào đang được test bảo vệ?
-- Có test khác bao phủ cùng rủi ro không?
-- Test có kiểm tra nhánh hoặc dữ liệu đặc biệt không?
-- Lịch sử defect cho thấy test từng bắt lỗi quan trọng không?
-- Test có thuộc nghĩa vụ compliance hoặc release gate không?
+- Which requirement does the test protect?
+- Do other tests cover the same risk?
+- Does the test exercise a unique branch or edge data?
+- Does defect history show this test caught critical bugs?
+- Is the test part of compliance obligations or release gates?
 
-Ghi lại quyết định và cập nhật traceability. Không xóa chỉ vì test chậm hoặc ít khi fail.
+Document the decision and update traceability. Never delete a test solely because it is slow or rarely fails.
 
-## 10. Tối ưu chi phí hạ tầng mà vẫn giữ chất lượng
+## 10. Optimize infrastructure costs while preserving quality
 
-### Chọn runner theo đặc tính công việc
+### Match runners to workload traits
 
-- Test CPU-bound cần đủ CPU và không nên bị oversubscribe.
-- Test memory-bound cần giới hạn bộ nhớ phù hợp.
-- Test chờ mạng có thể dùng runner nhỏ hơn nếu có thể giải phóng tài nguyên khi chờ.
-- Browser/E2E cần tính cả browser, driver và service phụ trợ.
-- Performance test cần môi trường có năng lực và độ ổn định đủ để kết quả có ý nghĩa.
+- CPU-bound tests need adequate CPU and should not be oversubscribed.
+- Memory-bound tests need proper memory limits.
+- Network-waiting tests can use smaller runners if idle resources can be yielded.
+- Browser/E2E tests must budget for browser, driver, and supporting services together.
+- Performance tests need sufficiently capable, stable environments for meaningful results.
 
-Đo mức sử dụng thực tế trước khi đổi loại runner. Runner quá lớn lãng phí; runner quá nhỏ kéo dài thời gian và có thể tạo lỗi giả do cạn tài nguyên.
+Measure actual resource utilization before resizing runners. Oversized runners waste money; undersized runners drag out execution and cause false failures from resource exhaustion.
 
-### Tối ưu concurrency và sharding
+### Optimize concurrency and sharding
 
-Chạy song song có thể giảm elapsed time nhưng tăng tổng tài nguyên. Hãy:
+Parallel execution cuts elapsed time yet increases total resource consumption. Do:
 
-- Cân bằng shard theo thời gian lịch sử.
-- Đặt giới hạn theo database, broker và sandbox quota.
-- Cô lập dữ liệu theo run/shard.
-- Tránh chạy đồng thời các test tranh chấp cùng tài nguyên.
-- Đo p95 của shard chậm nhất.
-- Theo dõi chi phí trên mỗi run thành công.
+- Balance shards using historical duration data.
+- Cap concurrency based on database, broker, and sandbox quotas.
+- Isolate data per run/shard.
+- Avoid running tests concurrently that contend for the same shared resource.
+- Measure p95 of the slowest shard.
+- Track cost per successful run.
 
-Không tối đa hóa số runner nếu bottleneck nằm ở database hoặc dịch vụ ngoài.
+Do not maximize runner count if the bottleneck sits in a shared database or external service.
 
-### Tái sử dụng cache và snapshot an toàn
+### Safely reuse caches and snapshots
 
-Cache dependency, image hoặc snapshot có thể giảm thời gian và network cost. Cần khóa cache theo:
+Caching dependencies, images, or snapshots cuts duration and network cost. Key caches by:
 
-- Commit hoặc hash đầu vào.
-- Phiên bản toolchain và dependency.
-- Cấu hình, feature flag và nền tảng.
-- Phiên bản schema, seed và fixture.
-- Các yếu tố ảnh hưởng kết quả test.
+- Commit or input hash.
+- Toolchain and dependency versions.
+- Configuration, feature flags, and platform.
+- Schema, seed, and fixture versions.
+- Factors affecting test outcomes.
 
-Cache sai có thể khiến test chạy với dependency hoặc dữ liệu cũ. Cần đo hit rate, thời gian tiết kiệm và chi phí lưu cache; xóa cache không còn giá trị.
+Stale caches can run tests against outdated dependencies or data. Measure hit rates, time saved, and cache storage costs; prune caches that no longer deliver value.
 
-### Quản lý môi trường tạm và TTL
+### Manage ephemeral environments and TTLs
 
-Mỗi môi trường cần owner, run ID, thời điểm tạo và thời hạn hết hạn. Tự động thu hồi khi:
+Every environment needs an owner, run ID, creation timestamp, and expiration deadline. Reclaim automatically when:
 
-- Run hoàn tất.
-- Pull request đóng.
-- Lease hết hạn và đã xác minh không còn run hoạt động.
-- Môi trường vượt thời gian giữ tối đa.
-- Tài nguyên không còn được tham chiếu.
+- The run completes.
+- The pull request closes.
+- The lease expires and no active run is verified.
+- The environment exceeds max retention.
+- Resources are no longer referenced.
 
-Giữ artifact điều tra riêng theo retention, không giữ cả môi trường tốn kém chỉ để lưu bằng chứng. Cleanup phải kiểm tra ownership để không xóa môi trường của run khác.
+Keep investigation artifacts separately per retention policy rather than keeping costly live environments running just to preserve evidence. Cleanup jobs must check ownership to avoid deleting active runs' environments.
 
-### Tối ưu artifact, log và trace
+### Optimize artifacts, logs, and traces
 
-- Giữ report và log cần thiết cho mọi run.
-- Lưu video/screenshot theo chính sách hoặc khi fail.
-- Đặt sampling cho trace khi tải cao.
-- Nén artifact lớn.
-- Dùng retention khác nhau theo pass/fail và mức rủi ro.
-- Khử dữ liệu nhạy cảm trước khi lưu.
-- Tránh lưu bản sao không cần thiết ở nhiều hệ thống.
+- Keep essential reports and logs for every run.
+- Save videos/screenshots by policy or on failure.
+- Apply trace sampling under heavy load.
+- Compress large artifacts.
+- Apply tiered retention by pass/fail and risk level.
+- Scrub sensitive data before storage.
+- Avoid storing redundant copies across multiple systems.
 
-Không giảm khả năng điều tra đến mức lỗi production hoặc lỗi hồi quy không thể truy vết.
+Never degrade diagnostic capability to the point where production or regression bugs become untraceable.
 
-### Dùng tài nguyên có chi phí thấp khi phù hợp
+### Use lower-cost capacity when appropriate
 
-Có thể cân nhắc runner spot/preemptible hoặc môi trường có thể bị thu hồi cho test có khả năng retry an toàn. Không dùng cho công việc không idempotent, migration quan trọng hoặc kiểm thử cần môi trường ổn định nếu việc thu hồi làm sai kết quả.
+Consider spot/preemptible runners or reclaimable environments for safely retriable tests. Avoid using them for non-idempotent tasks, critical migrations, or stability-sensitive tests where preemption invalidates results.
 
-Tính cả chi phí retry và thời gian khởi động lại. Giá mỗi giờ thấp hơn chưa chắc làm tổng chi phí thấp hơn.
+Factor in retry costs and restart overhead. A lower hourly rate does not guarantee a lower total cost.
 
-## 11. So sánh phương án theo tổng chi phí sở hữu
+## 11. Compare options by Total Cost of Ownership (TCO)
 
-### Dùng khoảng thời gian đánh giá phù hợp
+### Use an appropriate evaluation horizon
 
-Tổng chi phí sở hữu (TCO) cần tính cả:
+Total Cost of Ownership (TCO) should include:
 
-- Đầu tư ban đầu.
-- Chi phí license và hạ tầng định kỳ.
-- Công sức vận hành và bảo trì.
-- Chi phí nâng cấp và chuyển đổi.
-- Chi phí dữ liệu và lưu trữ.
-- Chi phí tích hợp và đào tạo.
-- Chi phí kết thúc hoặc di chuyển khỏi giải pháp.
+- Initial investment.
+- Recurring license and infrastructure costs.
+- Operational and maintenance effort.
+- Upgrade and migration costs.
+- Data and storage costs.
+- Integration and training costs.
+- Exit or migration-off costs.
 
-Chọn khoảng thời gian phù hợp với vòng đời sản phẩm và hợp đồng công cụ. Một lựa chọn rẻ trong tháng đầu có thể đắt hơn sau một năm nếu cần nhiều công sức vận hành.
+Pick a horizon matching product lifecycle and tool contracts. An option that is cheap in month one can cost far more after a year if operational overhead is heavy.
 
-### So sánh giải pháp tự quản lý và dịch vụ quản lý
+### Compare self-managed vs. managed services
 
-| Tiêu chí | Tự quản lý | Dịch vụ quản lý |
+| Criterion | Self-managed | Managed service |
 |---|---|---|
-| Chi phí ban đầu | Có thể cao do thiết lập và tích hợp | Có thể thấp hơn nếu dùng sẵn |
-| Chi phí định kỳ | Hạ tầng, nhân lực vận hành và nâng cấp | License, usage và phí dịch vụ |
-| Kiểm soát | Chủ động cấu hình và dữ liệu | Phụ thuộc tính năng và chính sách nhà cung cấp |
-| Khả năng mở rộng | Cần dự trù năng lực và vận hành | Có thể co giãn theo gói hoặc usage |
-| Bảo trì | Nhóm chịu trách nhiệm trực tiếp | Một phần do nhà cung cấp đảm nhận |
-| Rủi ro | Năng lực vận hành và tính sẵn sàng | Vendor lock-in, quota, thay đổi giá và phụ thuộc dịch vụ |
+| Initial cost | Can be high due to setup and integration | Can be lower if turnkey |
+| Recurring cost | Infra, ops staffing, and upgrades | Licenses, usage, and service fees |
+| Control | Full control over config and data | Dependent on vendor features and policies |
+| Scalability | Requires capacity planning and ops | Elastic by tier or usage |
+| Maintenance | Team owns directly | Partly handled by vendor |
+| Risks | Operational capacity and availability | Vendor lock-in, quotas, pricing changes, service dependencies |
 
-Không có lựa chọn tốt nhất cho mọi tổ chức. Cần so sánh trên cùng phạm vi, mức tải, yêu cầu bảo mật và SLA.
+No single option fits every organization. Compare across identical scope, load, security requirements, and SLAs.
 
-### Đánh giá lợi ích và rủi ro
+### Weigh benefits and risks
 
-Một giải pháp có chi phí cao hơn có thể đáng đầu tư nếu giảm thời gian điều tra, phát hiện lỗi sớm hoặc tăng độ tin cậy cho release. Hãy lượng hóa khi có dữ liệu:
+A higher-cost solution can be worth the investment if it cuts investigation time, catches defects earlier, or increases release confidence. Quantify where data exists:
 
-- Giờ bảo trì giảm mỗi tháng.
-- Runner-hour hoặc môi trường-hour giảm.
-- Thời gian đến nguyên nhân giảm.
-- Tỷ lệ flaky giảm.
-- Lỗi quan trọng được phát hiện sớm hơn.
-- Số nhóm có thể tự phục vụ.
-- Thời gian phát hành hoặc khôi phục được cải thiện.
+- Monthly maintenance hours saved.
+- Runner-hours or environment-hours saved.
+- Reduction in time to root cause.
+- Reduction in flaky rate.
+- Earlier detection of critical defects.
+- Number of self-serving teams.
+- Improved release or recovery lead times.
 
-Không gán một giá trị tiền tệ giả cho mọi lợi ích. Nếu khó quy đổi, trình bày chỉ số vận hành và mức rủi ro giảm riêng với chi phí tiền tệ.
+Do not invent artificial dollar values for every benefit. If hard to monetize, present operational metrics and risk reductions separately from monetary costs.
 
-## 12. Ví dụ: tính chi phí kiểm thử trong một tháng
+## 12. Example: calculating monthly testing costs
 
-Giả sử một nhóm chạy 1.200 pipeline regression trong tháng. Các số dưới đây chỉ minh họa cách tính:
+Suppose a team runs 1,200 regression pipelines in a month. Figures below are purely illustrative:
 
-| Hạng mục | Cách tính | Chi phí minh họa |
+| Line item | Calculation | Illustrative cost |
 |---|---|---:|
-| Runner | 1.200 run × 18 runner-minute = 360 runner-hour; 0,30 USD/giờ | 108 USD |
-| Môi trường tạm | 300 environment-hour × 1,20 USD/giờ | 360 USD |
-| Database và cache dùng chung | Phân bổ theo mức sử dụng | 180 USD |
-| Artifact storage | 300 GB-tháng × 0,10 USD/GB-tháng | 30 USD |
-| Log, trace và network | Phân bổ theo ingest và egress | 70 USD |
-| Bảo trì và điều tra | 48 giờ × 50 USD/giờ | 2.400 USD |
-| **Tổng** | Cộng các khoản trên | **3.148 USD** |
+| Runners | 1,200 runs × 18 runner-min = 360 runner-hrs; \$0.30/hr | \$108 |
+| Ephemeral environments | 300 environment-hrs × \$1.20/hr | \$360 |
+| Shared database and cache | Allocated by usage | \$180 |
+| Artifact storage | 300 GB-months × \$0.10/GB-month | \$30 |
+| Logs, traces, and network | Allocated by ingest and egress | \$70 |
+| Maintenance and investigation | 48 hrs × \$50/hr | \$2,400 |
+| **Total** | Sum of items above | **\$3,148** |
 
-Chi phí trung bình theo pipeline run là:
+Average cost per pipeline run is:
 
 \[
 C_{run}=\frac{3148}{1200}\approx 2.62\ \text{USD/run}
 \]
 
-Con số này chỉ có ý nghĩa khi phạm vi phân bổ nhất quán. Ví dụ, chi phí database dùng chung phải được phân bổ một lần theo quy tắc đã chọn; không cộng lại toàn bộ hóa đơn database vào từng nhóm.
+This figure is only meaningful if allocation scope is consistent. For instance, shared database bills must be allocated once per chosen rules; do not add the entire database bill to every team.
 
-### Đọc kết quả
+### Reading the results
 
-Trong ví dụ, công sức bảo trì và điều tra chiếm phần lớn chi phí. Chỉ giảm runner-minute có thể không tạo ra mức tiết kiệm đáng kể bằng việc xử lý flaky, chuẩn hóa fixture hoặc cải thiện chẩn đoán.
+In this example, maintenance and investigation effort dominate total costs. Cutting runner-minutes alone will not yield savings comparable to fixing flakiness, standardizing fixtures, or improving diagnostics.
 
-Nhóm có thể khảo sát:
+The team can investigate:
 
-- 48 giờ bảo trì gồm bao nhiêu giờ sửa flaky?
-- Bao nhiêu pipeline chạy lại do test không ổn định?
-- Môi trường tạm có bị giữ sau khi run kết thúc không?
-- Artifact có được lưu quá lâu hoặc sao chép nhiều lần không?
-- Database dùng chung có bị quá tải do shard không?
-- Có thể giảm công sức bằng helper hoặc API setup dùng chung không?
+- How many of the 48 maintenance hours went to flaky fixes?
+- How many pipelines reran due to unstable tests?
+- Do ephemeral environments linger after runs complete?
+- Are artifacts stored too long or duplicated repeatedly?
+- Are shared databases overloaded by sharding?
+- Can shared helpers or setup APIs cut effort?
 
-### So sánh một phương án cải tiến
+### Comparing an improvement proposal
 
-Giả sử đầu tư 20 giờ kỹ sư để cải thiện fixture, cleanup và retry policy, giúp tiết kiệm 12 giờ bảo trì mỗi tháng và giảm 25% chi phí môi trường tạm. Với đơn giá minh họa 50 USD/giờ:
+Suppose investing 20 engineering hours to improve fixtures, cleanup, and retry policies saves 12 maintenance hours per month and cuts ephemeral environment costs by 25%. At an illustrative rate of \$50/hr:
 
-- Chi phí đầu tư ban đầu: 20 × 50 = 1.000 USD.
-- Tiết kiệm công sức mỗi tháng: 12 × 50 = 600 USD.
-- Tiết kiệm môi trường mỗi tháng: 360 × 25% = 90 USD.
-- Tổng tiết kiệm định lượng mỗi tháng: 690 USD.
+- Initial investment: 20 × 50 = \$1,000.
+- Monthly labor savings: 12 × 50 = \$600.
+- Monthly environment savings: 360 × 25% = \$90.
+- Total quantifiable monthly savings: \$690.
 
-Thời gian hoàn vốn đơn giản xấp xỉ:
+Simple payback period is approximately:
 
 \[
-T_{payback}=\frac{1000}{690}\approx 1.45\ \text{tháng}
+T_{payback}=\frac{1000}{690}\approx 1.45\ \text{months}
 \]
 
-Đây là phép tính minh họa, chưa tính chi phí duy trì thay đổi, biến động tải hoặc lợi ích giảm rủi ro. Trước khi quyết định, cần xác minh mức tiết kiệm thực tế qua một vài chu kỳ.
+This is an illustrative calculation, excluding maintenance of the change itself, load variance, or risk-reduction gains. Before deciding, verify actual savings over a few cycles.
 
-## 13. Quản trị ngân sách và trách nhiệm chi phí
+## 13. Budget governance and cost accountability
 
-### Thiết lập ngân sách theo mục đích
+### Set budgets by purpose
 
-Có thể phân bổ ngân sách theo:
+Allocate budgets by:
 
-- Dự án hoặc sản phẩm.
-- Nhóm sở hữu.
-- Module hoặc dịch vụ.
-- Loại test.
-- Môi trường.
-- Release hoặc giai đoạn phát triển.
-- Chi phí nền tảng dùng chung.
+- Project or product.
+- Owning team.
+- Module or service.
+- Test type.
+- Environment.
+- Release or development phase.
+- Shared platform costs.
 
-Tách ngân sách chạy thường xuyên, hồi quy trước release, performance/resilience và điều tra sự cố nếu cách sử dụng khác nhau đáng kể.
+Separate budgets for frequent CI runs, pre-release regressions, performance/resilience, and incident investigation if usage profiles differ widely.
 
-### Đặt cảnh báo và ngưỡng
+### Set alerts and thresholds
 
-Cảnh báo nên dựa trên xu hướng và hành động có thể thực hiện:
+Alerts should reflect trends and actionable conditions:
 
-- Chi phí runner tăng bất thường.
-- Môi trường tạm tồn tại quá TTL.
-- Storage hoặc log ingest tăng nhanh.
-- Retry rate hoặc flaky rate vượt ngưỡng.
-- Sandbox quota gần hết.
-- Tỷ lệ tài nguyên không có owner tăng.
-- Chi phí theo run tăng dù phạm vi test không đổi.
+- Unusual spikes in runner costs.
+- Ephemeral environments living past TTL.
+- Rapid growth in storage or log ingestion.
+- Retry or flaky rates breaching thresholds.
+- Sandbox quotas nearing exhaustion.
+- Rising share of unowned resources.
+- Cost per run climbing despite unchanged test scope.
 
-Ngưỡng cần xét đến chu kỳ phát hành và biến động tải. Không cảnh báo quá nhiều cho dao động bình thường khiến nhóm bỏ qua tín hiệu quan trọng.
+Thresholds must account for release cycles and load variance. Avoid noisy alerts for normal fluctuations that cause teams to tune out critical signals.
 
-### Xác định owner cho từng loại chi phí
+### Assign owners for each cost category
 
-Có thể phân vai:
+Roles can be divided as:
 
-- Nhóm sản phẩm chịu trách nhiệm về phạm vi test và rủi ro được bảo vệ.
-- Nhóm quality/platform quản lý framework và công cụ dùng chung.
-- Nhóm nền tảng quản lý runner, cluster và quota.
-- Nhóm sở hữu dịch vụ quản lý môi trường phụ trợ và sandbox.
-- Tài chính hoặc FinOps hỗ trợ đơn giá, phân bổ và dự báo.
+- Product teams own test scope and protected risks.
+- Quality/platform teams manage shared frameworks and tooling.
+- Infrastructure/platform teams manage runners, clusters, and quotas.
+- Service owners manage supporting environments and sandboxes.
+- Finance or FinOps assists with unit rates, allocation, and forecasting.
 
-Một chi phí dùng chung cần có owner và quy tắc phân bổ. Không để mọi nhóm đều nghĩ nhóm khác đang quản lý.
+Every shared cost needs an owner and allocation rule. Never leave every team assuming another team is managing it.
 
-### Review chi phí định kỳ
+### Periodic cost reviews
 
-Trong review:
+During reviews:
 
-1. So sánh thực tế với ngân sách và kỳ trước.
-2. Phân rã biến động theo số lần chạy, mức sử dụng và đơn giá.
-3. Xác định chi phí flaky, retry và tài nguyên mồ côi.
-4. Kiểm tra mức bảo vệ có thay đổi không.
-5. Chọn một số hành động tối ưu có owner.
-6. Đo lại sau khi thay đổi.
+1. Compare actuals against budget and prior periods.
+2. Decompose variance by run count, utilization, and unit price.
+3. Identify costs of flakiness, retries, and orphaned resources.
+4. Verify whether protection coverage changed.
+5. Select a few high-impact optimizations with owners.
+6. Re-measure after changes.
 
-Review không nên chỉ tập trung vào cắt giảm. Cần xem chi phí có đang tạo ra bằng chứng cần thiết cho quyết định phát hành không.
+Reviews should not focus solely on cuts. Verify whether spending produces the evidence needed for release decisions.
 
-## 14. Đưa chi phí vào quyết định chiến lược kiểm thử
+## 14. Incorporate costs into testing strategy decisions
 
-### So sánh theo mức bảo vệ tương đương
+### Compare at equivalent protection levels
 
-Khi lựa chọn giữa hai bộ test hoặc hai nền tảng, so sánh:
+When choosing between two test suites or platforms, compare:
 
-- Rủi ro và yêu cầu được bao phủ.
-- Độ tin cậy và tỷ lệ flaky.
-- Thời gian phản hồi.
-- Công sức bảo trì.
-- Chi phí hạ tầng.
-- Khả năng tái sử dụng.
-- Khả năng chẩn đoán.
-- Khả năng mở rộng và phục hồi.
+- Covered risks and requirements.
+- Reliability and flaky rate.
+- Feedback time.
+- Maintenance effort.
+- Infrastructure cost.
+- Reusability.
+- Diagnosability.
+- Scalability and recoverability.
 
-Không so sánh chi phí của suite rộng với suite nhỏ mà bỏ qua khác biệt về phạm vi. Cần nêu rõ phần rủi ro nào không còn được kiểm tra nếu chọn phương án rẻ hơn.
+Do not compare the cost of a broad suite with a tiny suite while ignoring scope differences. Explicitly document which risks go untested if choosing a cheaper option.
 
-### Ưu tiên tối ưu có lợi ích dài hạn
+### Prioritize long-term value optimizations
 
-Các khoản đầu tư thường đáng xem xét:
+Investments often worth considering:
 
-- Cải thiện testability để giảm thao tác thủ công.
-- Chuẩn hóa fixture và data lifecycle.
-- Tăng khả năng quan sát để giảm thời gian điều tra.
-- Giảm test flaky và retry.
-- Tối ưu runner và sharding theo dữ liệu đo.
-- Tự động cleanup môi trường tạm.
-- Quản lý artifact và retention.
-- Loại test trùng sau khi phân tích traceability.
-- Nâng cấp framework theo lộ trình thay vì trì hoãn lâu.
+- Improving testability to eliminate manual steps.
+- Standardizing fixtures and data lifecycles.
+- Boosting observability to cut investigation time.
+- Reducing flaky tests and retries.
+- Tuning runners and sharding from measured data.
+- Automating ephemeral environment cleanup.
+- Managing artifacts and retention.
+- Pruning redundant tests after traceability analysis.
+- Upgrading frameworks incrementally rather than deferring indefinitely.
 
-Ưu tiên thay đổi có tác động rộng và nguyên nhân rõ. Đo cả chi phí đầu tư lẫn tiết kiệm sau triển khai.
+Prioritize changes with wide impact and clear root causes. Measure both investment cost and post-rollout savings.
 
-### Bảo vệ mức kiểm thử bắt buộc
+### Protect mandatory checks
 
-Không giảm test quan trọng chỉ để đạt ngân sách ngắn hạn. Với kiểm tra bảo mật, dữ liệu, migration, phân quyền hoặc hành trình cốt lõi, cần có người có thẩm quyền đánh giá rủi ro nếu muốn thay đổi phạm vi.
+Do not trim critical tests just to meet short-term budgets. For security, data integrity, migrations, authorization, or core journeys, require authorized risk assessment before altering scope.
 
-Nếu cần giảm chi phí, trước tiên xem xét cách chạy, môi trường, dữ liệu, caching, concurrency và cấp test. Có thể chuyển một số kiểm tra sang vòng phù hợp hơn nhưng phải duy trì bằng chứng trước các cổng release cần thiết.
+To cut costs, first optimize execution patterns, environments, data, caching, concurrency, and test layers. Certain checks can shift to more appropriate cadences, provided required evidence exists ahead of release gates.
 
-## 15. Những sai lầm thường gặp
+## 15. Common mistakes
 
-- **Chỉ đo hóa đơn cloud:** bỏ qua công sức bảo trì và điều tra.
-- **Chỉ đo giờ kỹ sư:** bỏ qua runner, môi trường, storage và network.
-- **Đồng nhất elapsed time với effort:** phân bổ sai nguồn lực.
-- **Đếm trùng chi phí dùng chung:** tổng chi phí bị phóng đại.
-- **Không gắn tag tài nguyên:** không xác định được owner hoặc mục đích.
-- **Dùng runner-minute thay cho tổng chi phí:** bỏ qua môi trường phụ trợ và retry.
-- **Giảm test để giảm hóa đơn:** làm mất bảo vệ hồi quy.
-- **Tối đa hóa concurrency:** tăng tranh chấp và chi phí tổng.
-- **Giữ môi trường tạm quá lâu:** phát sinh chi phí mồ côi.
-- **Lưu artifact vô thời hạn:** tăng storage và rủi ro dữ liệu.
-- **Retry để đạt pass:** che giấu flaky và tăng chi phí.
-- **Đánh giá helper chỉ bằng số lần sử dụng:** bỏ qua coupling và lỗi lan rộng.
-- **So sánh giải pháp theo chi phí ban đầu:** bỏ qua TCO và công sức vận hành.
-- **Không đo chất lượng cùng chi phí:** tối ưu sai mục tiêu.
-- **Dùng chỉ số để đánh giá cá nhân:** tạo động cơ ghi thiếu công sức hoặc che giấu vấn đề.
+- **Measuring only cloud bills:** misses maintenance and investigation effort.
+- **Measuring only engineering hours:** misses runners, environments, storage, and networking.
+- **Equating elapsed time with effort:** misallocates resources.
+- **Double-counting shared costs:** inflates total costs.
+- **Failing to tag resources:** prevents identifying owners or purposes.
+- **Using runner-minutes as total cost:** misses supporting environments and retries.
+- **Deleting tests to cut bills:** destroys regression protection.
+- **Maximizing concurrency:** increases contention and total cost.
+- **Keeping ephemeral environments too long:** incurs orphaned resource costs.
+- **Storing artifacts indefinitely:** drives up storage and data risks.
+- **Retrying to pass:** masks flakiness and inflates costs.
+- **Judging helpers solely by call count:** misses coupling and cascading breakage.
+- **Comparing options by initial cost:** ignores TCO and operational effort.
+- **Omitting quality metrics alongside costs:** optimizes the wrong objective.
+- **Using metrics to evaluate individuals:** incentivizes underreporting effort or hiding issues.
 
-## 16. Đầu ra cần có trước khi chốt mô hình đo chi phí
+## 16. Required outputs before finalizing a cost model
 
-Một mô hình đủ dùng nên có:
+A practical model should establish:
 
-1. **Phạm vi chi phí:** xây dựng, bảo trì, điều tra, thực thi, môi trường, dữ liệu và vận hành.
-2. **Từ điển chỉ số:** effort, elapsed time, runner-minute, environment-hour, storage và đơn vị tiền.
-3. **Quy tắc phân loại công sức:** nhóm công việc, owner và mức chi tiết ghi nhận.
-4. **Mô hình chi phí hạ tầng:** đơn giá, tài nguyên, fixed/variable và chi phí dùng chung.
-5. **Quy tắc phân bổ:** theo run, module, nhóm, suite hoặc mức sử dụng.
-6. **Metadata và tag:** project, environment, owner, run ID, shard và thời hạn.
-7. **Nguồn dữ liệu:** CI/CD, cloud billing, issue tracker, artifact store và license.
-8. **Kiểm tra chất lượng dữ liệu:** đếm trùng, thiếu tag, độ trễ hóa đơn và phần chưa phân bổ.
-9. **Chỉ số chất lượng song song:** flaky, retry, coverage theo rủi ro và lỗi lọt.
-10. **Mô hình TCO:** đầu tư ban đầu, vận hành, nâng cấp, chuyển đổi và kết thúc.
-11. **Ngân sách và cảnh báo:** ngưỡng, owner, hành động và chu kỳ review.
-12. **Kế hoạch tối ưu:** baseline, giả thuyết, chi phí thay đổi và cách đo lợi ích.
+1. **Cost scope:** building, maintenance, investigation, execution, environments, data, and operations.
+2. **Metric dictionary:** effort, elapsed time, runner-minutes, environment-hours, storage, and currency units.
+3. **Effort categorization rules:** work types, owners, and logging granularity.
+4. **Infrastructure cost model:** unit rates, resources, fixed/variable split, and shared costs.
+5. **Allocation rules:** by run, module, team, suite, or utilization.
+6. **Metadata and tags:** project, environment, owner, run ID, shard, and expiration.
+7. **Data sources:** CI/CD, cloud billing, issue tracker, artifact store, and licenses.
+8. **Data quality checks:** double counting, missing tags, billing lags, and unallocated spend.
+9. **Paired quality metrics:** flakiness, retries, risk coverage, and escaped defects.
+10. **TCO model:** initial investment, operations, upgrades, migrations, and retirement.
+11. **Budgets and alerts:** thresholds, owners, actions, and review cadence.
+12. **Optimization plan:** baseline, hypotheses, change cost, and benefit measurement method.
 
-Trước khi áp dụng, hãy rà soát:
+Before rollout, review:
 
-- Chi phí có bao gồm toàn bộ vòng đời kiểm thử không?
-- Công sức con người và thời gian đồng hồ có được tách riêng không?
-- Chi phí hạ tầng có gắn được với run, nhóm và môi trường không?
-- Chi phí dùng chung có quy tắc phân bổ rõ và không bị đếm trùng không?
-- Retry, flaky và tài nguyên mồ côi có được tính đến không?
-- Dữ liệu đo có đủ chính xác và cùng một cơ sở đơn giá không?
-- Có đo mức bảo vệ và chất lượng song song với chi phí không?
-- Các phương án có được so sánh theo TCO và rủi ro tương đương không?
-- Tối ưu có owner, baseline và tiêu chí đo sau thay đổi không?
-- Ngân sách có cơ chế cảnh báo và review định kỳ không?
+- Do costs cover the full testing lifecycle?
+- Are human effort and wall-clock time separated?
+- Can infrastructure costs be tied to runs, teams, and environments?
+- Do shared costs have clear, non-duplicative allocation rules?
+- Are retries, flakiness, and orphaned resources accounted for?
+- Is measurement data accurate and on a consistent unit-rate basis?
+- Are protection levels and quality measured alongside costs?
+- Are alternatives compared by TCO and equivalent risk?
+- Do optimizations have owners, baselines, and post-change measurement criteria?
+- Do budgets have alerting mechanisms and periodic reviews?
 
-Đánh giá công sức bảo trì và chi phí hạ tầng giúp nhóm hiểu nguồn lực thực sự cần để duy trì bộ kiểm thử đáng tin cậy. Khi kết hợp dữ liệu công sức, mức sử dụng hạ tầng, chi phí vòng đời và chỉ số chất lượng, quyết định tối ưu có thể dựa trên bằng chứng thay vì chỉ cắt giảm thời gian chạy hoặc hóa đơn. Hãy cập nhật mô hình đo khi quy mô test, kiến trúc, công cụ, cách phân bổ hoặc yêu cầu rủi ro thay đổi.
-
+Evaluating maintenance effort and infrastructure costs helps teams understand the real resources needed to sustain a reliable test suite. Combining effort data, infrastructure utilization, lifecycle costs, and quality metrics grounds optimization decisions in evidence instead of blind cuts to runtime or bills. Update the measurement model whenever test scale, architecture, tooling, allocation rules, or risk requirements change.

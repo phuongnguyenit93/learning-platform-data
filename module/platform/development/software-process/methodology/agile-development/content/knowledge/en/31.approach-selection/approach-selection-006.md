@@ -1,1183 +1,1177 @@
-# Vận dụng Lean để nhận diện lãng phí và cải thiện dòng giá trị
+# Applying Lean to Identify Waste and Improve the Value Stream
 
-## 1. Vì sao cần nhìn dòng giá trị thay vì chỉ nhìn tiến độ từng nhóm?
+## 1. Why Look at the Value Stream Instead of Only Individual Team Progress?
 
-Một nhóm phát triển có thể liên tục tạo Pull Request, hoàn tất nhiều task và không có ai “rảnh”, nhưng người học vẫn phải chờ nhiều tuần để sử dụng được chức năng đăng ký khóa học. Một PBI được bàn giao qua phân tích, thiết kế, frontend, backend, kiểm thử, phê duyệt rồi phát hành. Thời gian viết mã chỉ chiếm một phần nhỏ; phần còn lại có thể nằm trong hàng đợi hoặc những vòng làm lại.
+A development team can constantly open Pull Requests, close many tasks, and keep nobody "idle," yet learners still wait weeks to use a course-enrollment feature. A PBI passes through analysis, design, frontend, backend, testing, approval, and release. Coding time accounts for only a small slice; the rest often sits in queues or rework loops.
 
-Ví dụ: sau khi Product Owner làm rõ yêu cầu **học viên đăng ký khóa miễn phí còn chỗ**, nhóm có thể làm những việc sau:
+For example, after the Product Owner clarifies **learners enrolling in an available free course**, the team may spend time:
 
-- Chờ một cuộc họp tuần sau để thống nhất thông báo khi hết chỗ.
-- Chờ một chuyên gia duy nhất chấp thuận thay đổi API.
-- Làm đồng thời tám user stories rồi mới tích hợp từng cái.
-- Chờ môi trường kiểm thử có dữ liệu phù hợp.
-- Phát hiện cuối đợt rằng retry sau timeout tạo đăng ký trùng.
-- Chuyển sang vận hành một Increment chưa có cách theo dõi lỗi.
+- Waiting for next week's meeting to agree on the full-course notice.
+- Waiting for a single specialist to approve an API change.
+- Working on eight user stories in parallel before integrating any one of them.
+- Waiting for a test environment with valid data.
+- Discovering at period end that timeout retries create duplicate enrollments.
+- Handing into operations an Increment lacking error observability.
 
-Không phải tất cả các bước trên đều vô ích. Việc kiểm tra quyền, nhất quán dữ liệu hoặc phê duyệt bắt buộc có giá trị bảo vệ người dùng. Tuy nhiên, **chờ vì chưa làm rõ hợp đồng, làm việc dở quá nhiều hoặc phát hiện lỗi muộn** là những cơ hội cải tiến.
+Not all those steps are useless. Checking permissions, data consistency, or mandatory approvals protects users. However, **waiting on unclarified contracts, excessive unfinished work, or late bug discovery** represent clear improvement opportunities.
 
-**Lean** là một cách tư duy về giá trị, luồng công việc và cải tiến liên tục: hiểu điều khách hàng cần, nhìn toàn bộ dòng giá trị, giảm những hoạt động không tạo giá trị hoặc không bắt buộc, xây chất lượng vào quá trình và liên tục học từ thực tế.
+**Lean** is a way of thinking about value, workflow, and continuous improvement: understanding what customers need, viewing the whole value stream, reducing non-value-adding or non-mandatory activities, building quality in, and learning continuously from reality.
 
-Trong module **AGILE_DEVELOPMENT**, việc vận dụng Lean giúp lựa chọn cách phối hợp phù hợp giữa **user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc**, thay vì mặc định bổ sung thêm quy trình chỉ vì một nhóm đang chậm.
+In the **AGILE_DEVELOPMENT** module, applying Lean helps select the right mix of **user stories, backlogs, Scrum, Kanban, XP, and flow metrics**, rather than adding more process by default when a team slows down.
 
-> **Nguyên tắc cốt lõi:** Không tối ưu riêng tốc độ của từng người hoặc số task được đóng. Hãy cải thiện **thời gian, chất lượng và mức giá trị** từ lúc xuất hiện nhu cầu thực tới khi người dùng nhận được kết quả đáng tin cậy.
+> **Core principle:** Do not optimize individual speed or closed task counts in isolation. Improve **lead time, quality, and value** from when a real need emerges until users receive a trustworthy outcome.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích giá trị, dòng giá trị và những nguyên tắc Lean trong phát triển phần mềm.
-2. Nhận diện **Muda (lãng phí)**, **Mura (không đều)** và **Muri (quá tải)** mà không quy lỗi cá nhân.
-3. Phân biệt bảy dạng lãng phí truyền thống và dạng **không khai thác năng lực con người** thường được bổ sung trong mô hình tám loại.
-4. Lập **Value Stream Map (VSM)** từ nhu cầu tới kết quả, đo thời gian thực hiện và chờ đợi.
-5. Dùng WIP, work item age, throughput, cycle time và flow efficiency để đặt câu hỏi và thử cải tiến.
-6. Chọn đối sách như giảm batch size, giới hạn WIP, làm rõ sớm, tự động hóa kiểm chứng, giảm bàn giao hoặc cải tiến kiến trúc.
-7. Liên hệ Lean với **Scrum, Kanban, XP**, đồng thời giữ Definition of Done, bảo mật, dữ liệu và an toàn.
-8. Thiết kế một thử nghiệm cải tiến có baseline, giả thuyết, thước đo và guardrails.
+1. Explain value, value streams, and Lean principles in software development.
+2. Identify **Muda (waste)**, **Mura (unevenness)**, and **Muri (overburden)** without blaming individuals.
+3. Distinguish the seven classic wastes plus the **unused human capability** waste often added in an eight-waste model.
+4. Build a **Value Stream Map (VSM)** from need to outcome, measuring active and wait times.
+5. Use WIP, work item age, throughput, cycle time, and flow efficiency to ask questions and test improvements.
+6. Choose countermeasures such as shrinking batch sizes, limiting WIP, clarifying early, automating verification, cutting handoffs, or improving architecture.
+7. Connect Lean to **Scrum, Kanban, and XP**, while preserving Definition of Done, security, data, and safety.
+8. Design an improvement experiment with baseline, hypothesis, measures, and guardrails.
 
-### 1.2. Lean không phải “cắt người, cắt kiểm thử, cắt tài liệu”
+### 1.2. Lean Does Not Mean "Cutting People, Testing, or Documentation"
 
-Nhiều lãng phí tồn tại vì hệ thống tổ chức công việc, không phải vì một người nào đó thiếu cố gắng. Đúng tinh thần cải tiến:
+Much waste stems from how work is organized, not from individuals lacking effort. True improvement means:
 
-- **Loại bỏ chờ đợi không cần thiết**, không phải loại bỏ thời gian nghĩ và học.
-- **Giảm làm lại**, không phải bỏ review/test để báo Done sớm.
-- **Giảm tài liệu không ai dùng**, không phải bỏ tài liệu quyết định, bảo mật, vận hành hoặc hợp đồng cần thiết.
-- **Giảm công việc dở**, không phải ép một người làm liên tục với công suất tối đa.
-- **Tôn trọng con người**, tạo điều kiện phản hồi và cải tiến, không dùng “waste” làm nhãn tiêu cực cho nhân viên.
+- **Eliminating unnecessary waiting**, not cutting time to think and learn.
+- **Reducing rework**, not skipping reviews/tests to mark Done early.
+- **Cutting unused documents**, not deleting vital decision, security, operational, or contract records.
+- **Reducing unfinished work**, not forcing people to run continuously at 100% capacity.
+- **Respecting people**, enabling feedback and improvement rather than using "waste" as a negative label against staff.
 
-Một thay đổi khiến số task Done tăng nhưng đồng thời **tăng lỗi dữ liệu đăng ký, tăng giờ trực đêm hoặc đẩy việc kiểm thử sang support** không thể được gọi là cải tiến chỉ vì dashboard đẹp hơn.
+A change that increases Done task counts while **raising enrollment data errors, on-call hours, or support testing burden** cannot be called an improvement just because dashboards look prettier.
 
-## 2. Giá trị, dòng giá trị và năm nguyên tắc Lean
+## 2. Value, Value Streams, and Five Lean Principles
 
-### 2.1. Giá trị được xác định từ góc nhìn người nhận
+### 2.1. Value Is Defined from the Recipient's Perspective
 
-Với nền tảng học trực tuyến, người học thường không yêu cầu “ba endpoint mới” hay “mười hai bảng dữ liệu”. Họ muốn **xem khóa phù hợp, đăng ký thành công và biết chắc mình có thể tham gia**.
+On an online learning platform, learners rarely ask for "three new endpoints" or "twelve database tables." They want to **find a fitting course, enroll successfully, and know for sure they can join**.
 
-| Việc nhóm thực hiện | Output | Giá trị/nguy cơ cần kiểm chứng |
-| --- | --- | --- |
-| Tạo API ghi đăng ký | Endpoint và code | Có giúp học viên đăng ký chính xác không? |
-| Viết test hai người tranh chỗ cuối | Test cases và kết quả CI | Có bảo vệ dữ liệu không vượt sức chứa không? |
-| Làm màn hình tra trạng thái | Giao diện | Sau timeout người học có biết tình trạng thật không? |
-| Thêm cuộc họp trạng thái | Biên bản/cuộc họp | Có gỡ quyết định hoặc phụ thuộc nào không? |
-| Chạy lại test bằng tay nhiều lần vì flaky | Giờ công và log | Có đang che nguyên nhân không ổn định? |
+| Team Activity | Output | Value / Risk to Verify |
+|---|---|---|
+| Build enrollment API | Endpoint and code | Does it enroll learners accurately? |
+| Write test for two users racing for last seat | Test cases and CI results | Does it prevent over-capacity data corruption? |
+| Build status lookup screen | UI | After a timeout, do learners see true status? |
+| Add status meeting | Meeting notes/session | Did it unblock any decision or dependency? |
+| Re-run flaky tests manually multiple times | Labor hours and logs | Is it masking underlying instability? |
 
-**Output không đồng nghĩa outcome**. Một tính năng được phát hành là output; người học tự hoàn tất tác vụ đáng tin cậy mới là outcome cần quan sát.
+**Output does not equal outcome.** A shipped feature is an output; learners reliably completing the task themselves is the outcome to observe.
 
-### 2.2. Năm nguyên tắc Lean thường dùng
+### 2.2. Five Commonly Used Lean Principles
 
-| Nguyên tắc | Ý nghĩa thực hành | Câu hỏi cho đội Agile |
-| --- | --- | --- |
-| **Specify value – Xác định giá trị** | Hiểu nhu cầu, kết quả và những điều kiện bảo vệ người dùng. | Giá trị nào khiến PBI này đáng làm? |
-| **Identify the value stream – Nhận diện dòng giá trị** | Xem mọi bước từ nhu cầu tới việc tạo giá trị, kể cả chờ và làm lại. | Người học phải chờ qua những điểm nào? |
-| **Create flow – Tạo dòng chảy** | Giảm ngắt quãng, chuyển giao thừa, batch lớn và blocker. | Có thể đưa phần giá trị qua hệ thống đều hơn không? |
-| **Establish pull – Thiết lập kéo việc theo năng lực** | Chỉ bắt đầu việc mới khi có năng lực và điều kiện tiếp nhận phù hợp. | Vì sao ta mở việc mới khi item đang dở chưa Done? |
-| **Pursue perfection – Liên tục cải tiến** | Lặp vòng quan sát, giả thuyết, thử nghiệm, học hỏi. | Kết quả thay đổi có thực sự tốt hơn không? |
+| Principle | Practical Meaning | Question for Agile Teams |
+|---|---|---|
+| **Specify value** | Understand needs, outcomes, and user-protection conditions. | What value makes this PBI worth doing? |
+| **Identify the value stream** | See every step from demand to value delivery, including waits and rework. | Where do learners have to wait? |
+| **Create flow** | Reduce interruptions, redundant handoffs, big batches, and blockers. | Can value move more smoothly through the system? |
+| **Establish pull** | Start new work only when capacity and intake conditions align. | Why start new items while current items are not Done? |
+| **Pursue perfection** | Repeat cycles of observation, hypothesis, experiment, and learning. | Did the change genuinely improve outcomes? |
 
-“Perfection” là **hướng cải tiến liên tục**, không phải lời hứa hệ thống sẽ không bao giờ có lỗi. Không đợi mọi vấn đề được giải quyết mới giao Increment hữu ích, nhưng cũng không hợp thức hóa lỗi nghiêm trọng.
+"Perfection" is **a direction of continuous improvement**, not a promise the system will never have bugs. Do not wait to solve every problem before shipping a useful Increment, yet never normalize severe defects.
 
-### 2.3. Dòng giá trị và workflow khác nhau ở đâu?
+### 2.3. How Value Stream Differs from Workflow
 
-- **Workflow** mô tả các bước xử lý công việc, ví dụ Ready → Developing → Review → Verify → Done.
-- **Value stream** nối chuỗi hoạt động rộng hơn tới nhu cầu và giá trị, ví dụ người học gặp vấn đề → ghi nhận nhu cầu → chọn giải pháp → xây/kiểm chứng → phát hành → người dùng sử dụng → học từ phản hồi.
-- **Value Stream Mapping (VSM)** là kỹ thuật trực quan hóa các bước, thời gian, hàng đợi, chuyển giao, thông tin và vấn đề để tìm cơ hội cải tiến.
+- **Workflow** describes steps for processing work, e.g., Ready → Developing → Review → Verify → Done.
+- **Value stream** spans the broader chain connecting demand to value—e.g., learner faces a problem → demand logged → solution picked → built/verified → released → user uses it → feedback learned.
+- **Value Stream Mapping (VSM)** visualizes steps, times, queues, handoffs, information flows, and problems to locate improvement opportunities.
 
-Một nhóm có thể có bảng Kanban rất rõ nhưng chỉ đo từ **lúc bắt đầu code tới lúc merge**. Nó có thể bỏ lỡ hàng tuần chờ quyết định nghiệp vụ ở đầu hoặc chờ release ở cuối. VSM giúp hỏi: **ranh giới nào cần nhìn để hiểu giá trị thật?**
+A team can have a crisp Kanban board measuring only **start of coding to merge**, missing weeks spent waiting on business decisions beforehand or release gates afterward. VSM helps ask: **which boundaries must we see to understand real value?**
 
-### 2.4. Ba loại hoạt động trong VSM
+### 2.4. Three Activity Categories in VSM
 
-Một cách phân loại thực dụng:
+A pragmatic classification:
 
-1. **Tạo giá trị trực tiếp:** thay đổi mà người dùng/khách hàng đánh giá có ích, ví dụ tạo hành vi đăng ký đúng.
-2. **Không trực tiếp tạo giá trị nhưng hiện bắt buộc/cần thiết:** kiểm thử bảo mật, đối chiếu dữ liệu, phê duyệt pháp lý hay ghi log theo rủi ro và điều kiện thực.
-3. **Lãng phí có thể giảm hoặc loại bỏ:** chờ một thông tin đã có nhưng không được chia sẻ, nhập lại cùng dữ liệu nhiều lần, sửa lỗi do hợp đồng không rõ, hoặc xử lý hàng đợi thừa.
+1. **Direct value-adding:** changes valued by users/customers, e.g., accurate enrollment behavior.
+2. **Non-direct yet currently necessary/mandatory:** security testing, data reconciliation, legal approvals, or risk-based logging.
+3. **Reducible or removable waste:** waiting for existing information nobody shared, re-entering identical data repeatedly, fixing unclear-contract bugs, or managing unnecessary queues.
 
-Không phải mọi công việc kỹ thuật **không hiển thị với người dùng** là lãng phí. Refactoring, kiểm thử, observability, bảo trì và học kỹ năng có thể là **đầu tư thiết yếu giúp giá trị được giao tin cậy trong tương lai**.
+Not every technical task **invisible to users** is waste. Refactoring, testing, observability, maintenance, and skill-building are often **essential investments enabling reliable future value**.
 
-## 3. Ba nguồn vấn đề của Lean: Muda, Mura, Muri
+## 3. Three Sources of Lean Problems: Muda, Mura, Muri
 
-### 3.1. Muda – lãng phí
+### 3.1. Muda — Waste
 
-**Muda** là hoạt động tiêu tốn nguồn lực mà không tạo giá trị hoặc không cần thiết trong bối cảnh. Trong phát triển phần mềm, nhiều dạng muda khó thấy:
+**Muda** is activity consuming resources without creating value or without being necessary in context. In software, many forms of muda are subtle:
 
-- Thời gian chờ người khác review.
-- Test bị chạy lại vì môi trường không ổn định.
-- Tạo tính năng mà không ai sử dụng.
-- Tài liệu chép tay từ nguồn dữ liệu tự động đã có.
-- Quay lại sửa hợp đồng API do không trao đổi sớm.
+- Waiting for someone else to review.
+- Re-running tests due to unstable environments.
+- Building features nobody uses.
+- Manually copying docs from automated sources that already exist.
+- Reworking API contracts because nobody aligned early.
 
-Khi nhận diện muda cần hỏi **“vì sao hệ thống tạo ra nó?”** thay vì **“ai đã gây ra lãng phí?”**.
+When spotting muda, ask **"why did the system produce it?"** instead of **"who caused the waste?"**
 
-### 3.2. Mura – công việc không đều, biến động
+### 3.2. Mura — Unevenness, Fluctuation
 
-**Mura** là sự không đều trong dòng công việc hoặc nhu cầu:
+**Mura** is unevenness in workflow or demand:
 
-- Đầu Sprint PBI chờ refinement; cuối Sprint test/merge dồn cục.
-- Mọi nhóm gửi yêu cầu review vào chiều thứ Sáu.
-- Nhiều incident khẩn chen vào khi công việc thường ngày đã đầy WIP.
-- Vendor chỉ cấp sandbox một ngày/tháng, tạo batch tích hợp lớn.
+- PBIs wait for refinement early in the Sprint, then pile into test/merge at Sprint end.
+- Every team sends review requests Friday afternoon.
+- Urgent incidents cut in when regular WIP is already maxed.
+- Vendors grant sandbox access one day a month, creating huge integration batches.
 
-Mura có thể góp phần tạo hàng đợi và áp lực. Nhưng không phải mọi biến động đều tránh được: khối lượng công việc tri thức và nhu cầu người dùng có yếu tố bất định. Mục tiêu là **làm biến động có thể nhìn thấy và điều chỉnh công suất, batch, policy và mức dự phòng hợp lý**.
+Mura drives queues and stress. Yet not all variability is avoidable: knowledge work and user demand carry uncertainty. The goal is **making unevenness visible and tuning capacity, batches, policies, and appropriate reserves**.
 
-### 3.3. Muri – quá tải
+### 3.3. Muri — Overburden
 
-**Muri** là tình trạng yêu cầu vượt khả năng xử lý bền vững của hệ thống hoặc con người:
+**Muri** is demanding more than the sustainable capacity of people or systems:
 
-- Một reviewer duy nhất phải duyệt tất cả PR của ba nhóm.
-- Kỹ sư trực sự cố cả đêm nhưng vẫn bị ép hoàn tất nguyên Sprint plan.
-- CI runner liên tục xếp hàng vì mức tải vượt công suất.
-- Một nhóm mở đồng thời nhiều PBI và đổi ngữ cảnh liên tục.
+- One single reviewer must approve PRs for three teams.
+- On-call engineer fights outages all night yet is forced to finish the full Sprint plan.
+- CI runners queue endlessly under excess load.
+- A team opens many PBIs simultaneously and constantly context-switches.
 
-Tăng công suất sử dụng lên gần 100% **không bảo đảm hoàn tất nhanh hơn**. Khi dòng việc biến động, thiếu khoảng trống để xử lý biến động thường làm hàng đợi lớn, phản hồi chậm và áp lực tăng.
+Pushing utilization near 100% **never guarantees faster completion**. Under variable flow, lacking slack to absorb variation enlarges queues, slows feedback, and raises pressure.
 
-### 3.4. Ba khái niệm liên quan nhưng không đồng nhất
+### 3.4. Three Related Yet Distinct Concepts
 
 ~~~mermaid
 flowchart LR
-    A["Mura: công việc dồn cục / biến động"] --> B["Muri: quá tải tại một điểm"]
-    B --> C["Muda: chờ đợi / làm lại / chuyển ngữ cảnh"]
-    C -. "Phản hồi yếu làm tích tụ thêm" .-> A
-    D["Cải tiến flow, WIP, capacity và chất lượng"] -. "Giảm cả ba" .-> A
-    D -. "Giảm cả ba" .-> B
-    D -. "Giảm cả ba" .-> C
+    A["Mura: lumpy work / variability"] --> B["Muri: overload at a point"]
+    B --> C["Muda: waiting / rework / context switching"]
+    C -. "Weak feedback compounds buildup" .-> A
+    D["Improve flow, WIP, capacity, and quality"] -. "Reduces all three" .-> A
+    D -. "Reduces all three" .-> B
+    D -. "Reduces all three" .-> C
 ~~~
 
-Đây là sơ đồ **quan hệ có thể xảy ra**, không phải quy luật rằng cứ có mura thì luôn sinh muri. Một đội nên **quan sát dữ liệu và điều kiện thực** trước khi quy nguyên nhân.
+This shows **plausible relationships**, not an iron law that mura always causes muri. A team must **observe real data and conditions** before assigning causes.
 
-### 3.5. Tôn trọng con người là một giới hạn của cải tiến
+### 3.5. Respect for People Is a Boundary on Improvement
 
-Một thử nghiệm “giảm waste” nhưng buộc Developers bỏ nghỉ, liên tục làm thêm giờ hoặc che đi khả năng nêu lỗi đã **chuyển chi phí từ một chỉ số sang sức khỏe và chất lượng**. Đánh giá cải tiến cần chú ý tải công việc, khả năng xin giúp, thời gian tập trung và chất lượng lâu dài.
+A "waste-cutting" experiment forcing Developers to skip breaks, work continuous overtime, or suppress defect reports merely **shifts cost from one metric onto health and quality**. Evaluate improvements alongside workload, safety to ask for help, focus time, and long-term quality.
 
-## 4. Bảy dạng lãng phí truyền thống và dạng thứ tám thường dùng
+## 4. The Seven Classic Wastes and the Commonly Added Eighth
 
-Lean sản xuất thường nói tới **bảy dạng lãng phí**: transportation, inventory, motion, waiting, overproduction, overprocessing và defects. Trong nhiều chương trình cải tiến, một dạng thứ tám được bổ sung là **không khai thác tài năng/năng lực con người**. Cách ánh xạ sang phần mềm là **công cụ thảo luận**, không phải phân loại chuẩn duy nhất.
+Lean manufacturing names **seven wastes**: transportation, inventory, motion, waiting, overproduction, overprocessing, and defects. Many improvement programs add an eighth: **unused human talent/capability**. Mapping these to software is **a discussion tool**, not a single mandatory standard.
 
-| Loại lãng phí | Biểu hiện trong phát triển phần mềm | Dấu hiệu cần quan sát | Ví dụ đối sách |
-| --- | --- | --- | --- |
-| **Transportation – Chuyển giao** | PBI qua nhiều nhóm, thông tin qua nhiều hệ thống, mỗi bên phải giải thích lại bối cảnh. | Nhiều handoff, ticket trả đi trả lại. | Nhóm liên chức năng, hợp đồng rõ, cùng refinement. |
-| **Inventory – Tồn kho** | Backlog chưa kiểm chứng quá lớn, PR mở lâu, nhiều feature dở, code chờ release. | WIP, item age, số việc làm dở, nhánh sống lâu. | Giới hạn WIP, ưu tiên hoàn tất, giảm batch size. |
-| **Motion – Thao tác/tìm kiếm không cần thiết** | Dev tìm log, quyền, tài liệu, build, hỏi nhiều nơi để biết trạng thái. | Thời gian tìm thông tin, nhiều chuyển ngữ cảnh. | Tăng khả năng truy vết, tài liệu đúng chỗ, self-service. |
-| **Waiting – Chờ đợi** | Chờ review, CI, môi trường, quyết định, đối tác. | Blocked time, queue age, thời gian idle của PBI. | Làm rõ sớm, capacity dự phòng, policies rõ. |
-| **Overproduction – Sản xuất vượt nhu cầu** | Xây tính năng chưa được xác minh cần thiết, tạo hàng loạt báo cáo không ai đọc. | Feature ít sử dụng, backlog tăng không gắn outcome. | Phản hồi sớm, MVP/lát cắt có mục đích, ưu tiên giá trị. |
-| **Overprocessing – Xử lý quá mức** | Nhiều vòng phê duyệt tương đương, định dạng lại dữ liệu thủ công, test trùng lặp không tăng phát hiện. | Nhiều bước không có quyết định mới hoặc bằng chứng mới. | Làm rõ mục đích kiểm soát, tự động hóa phù hợp. |
-| **Defects – Sai lỗi/làm lại** | Sai nghiệp vụ, lỗi API contract, test flaky, đăng ký trùng, quyền sai. | Rework, escaped defects, sự cố, vòng trả lại. | TDD, CI, test theo rủi ro, DoD, review sớm. |
-| **Unused talent – Chưa tận dụng năng lực** | Người thấy lỗi không được nêu, chuyên môn không được dùng, quyết định áp từ trên xuống. | Ý tưởng bị bỏ, skill bottleneck, thiếu tiếng nói người làm. | Tự quản lý, pairing, học hỏi, lãnh đạo phục vụ. |
+| Waste | Software Expression | Signals to Watch | Example Countermeasure |
+|---|---|---|---|
+| **Transportation** | PBIs bounce across teams; info hops systems; each group re-explains context. | Many handoffs, ping-ponged tickets. | Cross-functional teams, clear contracts, shared refinement. |
+| **Inventory** | Oversized unvalidated backlog, stale PRs, many half-done features, code awaiting release. | WIP, item age, unfinished count, long-lived branches. | Limit WIP, finish before starting, shrink batch sizes. |
+| **Motion** | Devs hunt logs, permissions, docs, builds, asking multiple places for status. | Info-search time, frequent context switches. | Better traceability, colocated docs, self-service. |
+| **Waiting** | Waiting on reviews, CI, environments, decisions, partners. | Blocked time, queue age, PBI idle time. | Early clarification, buffer capacity, clear policies. |
+| **Overproduction** | Building unverified features, generating reports nobody reads. | Unused features, backlog growing untied to outcomes. | Early feedback, purposeful MVP/slices, value ordering. |
+| **Overprocessing** | Redundant approval loops, manual data reformatting, duplicate tests adding zero detection. | Steps adding no new decision or evidence. | Clarify control goals, automate fittingly. |
+| **Defects** | Wrong business logic, contract bugs, flaky tests, duplicate enrollments, broken auth. | Rework, escaped defects, outages, bounce-backs. | TDD, CI, risk-based tests, DoD, early reviews. |
+| **Unused talent** | Staff spotting bugs stay silent; skills go unused; top-down decrees. | Ignored ideas, skill bottlenecks, unheard builders. | Self-management, pairing, learning, servant leadership. |
 
-### 4.1. Transportation khác Motion
+### 4.1. Transportation Differs from Motion
 
-Trong môi trường phần mềm:
+In software contexts:
 
-- **Transportation** chủ yếu liên quan **bàn giao đầu ra, dữ liệu hoặc trách nhiệm giữa các bộ phận/địa điểm xử lý**.
-- **Motion** tập trung **những thao tác không cần thiết để tìm, di chuyển, chuyển công cụ hoặc lấy thông tin khi đang làm việc**.
+- **Transportation** mainly concerns **handing off outputs, data, or ownership between groups/locations**.
+- **Motion** focuses on **unnecessary effort searching, navigating, switching tools, or hunting info while working**.
 
-Ví dụ, chuyển một ticket giữa QA → backend → DBA → support là **transportation/handoff**. Developer mất 40 phút tìm đúng dashboard, quyền truy cập và log để điều tra một lỗi là **motion/search overhead**. Hai loại có thể cùng xuất hiện.
+For instance, passing a ticket QA → backend → DBA → support is **transportation/handoff**. A Developer spending 40 minutes hunting the right dashboard, access, and logs to debug an error is **motion/search overhead**. Both can appear together.
 
-### 4.2. Inventory trong phần mềm không chỉ là “code chưa dùng”
+### 4.2. Inventory in Software Is Not Just "Unused Code"
 
-Những thứ đang chờ hoàn tất có thể gồm:
+Unfinished items waiting include:
 
-- PBI đã bắt đầu nhưng chưa đạt DoD.
-- Nhánh mã dài ngày chưa tích hợp.
-- PR chờ reviewer.
-- Những giả định sản phẩm chưa được kiểm chứng.
-- Tính năng đã hoàn thiện nhưng chưa thể release theo điều kiện thực.
-- Hàng đợi sửa lỗi hồi quy.
+- PBIs started yet not meeting DoD.
+- Long-lived unintegrated code branches.
+- PRs awaiting reviewers.
+- Unvalidated product assumptions.
+- Finished features unable to release due to conditions.
+- Queues of regression bugs.
 
-Không nên đếm **mọi PBI chưa chọn trong Product Backlog** là WIP như nhau; **Product Backlog** phản ánh các nhu cầu và lựa chọn được sắp thứ tự, còn **WIP** phải có mốc bắt đầu/kết thúc theo workflow được định nghĩa. Một backlog lớn có thể có chi phí duy trì và rủi ro lỗi thời, nhưng cần phân biệt với item đã bắt đầu.
+Do not treat **every unselected PBI in the Product Backlog** identically to WIP; the **Product Backlog** reflects ordered needs and options, whereas **WIP** requires defined workflow start/finish boundaries. A huge backlog carries maintenance costs and staleness risk, yet stays distinct from started work.
 
-### 4.3. Overproduction và overprocessing có thể bị nhầm
+### 4.3. Overproduction and Overprocessing Can Be Confused
 
-- **Overproduction:** tạo *thứ chưa có nhu cầu tương ứng* hoặc quá sớm. Ví dụ xây mười biến thể trang đăng ký chưa có bằng chứng người dùng cần.
-- **Overprocessing:** làm *quá nhiều bước/độ hoàn thiện* cho một nhu cầu đã chọn mà không tăng giá trị hoặc đảm bảo cần thiết. Ví dụ tạo ba báo cáo giống nhau từ cùng dữ liệu vì ba bộ phận dùng định dạng khác nhưng không cần.
+- **Overproduction:** building *something lacking matching demand* or too early—e.g., building ten registration-page variants with zero evidence users need them.
+- **Overprocessing:** adding *excessive steps/polish* to an already chosen demand without adding needed value or assurance—e.g., building three identical reports from the same data because departments want different layouts unnecessarily.
 
-Một hệ thống an toàn có thể cần nhiều lớp kiểm chứng; **không đánh dấu kiểm thử bảo mật là overprocessing chỉ vì mất thời gian**. Cần hỏi liệu bước đó có phát hiện/giảm rủi ro độc lập và là nghĩa vụ bắt buộc hay không.
+A secure system may require layered checks; **do not label security testing overprocessing merely because it takes time**. Ask whether the step independently detects/cuts risk and is a mandatory obligation.
 
-### 4.4. Defects thường kéo theo các lãng phí khác
+### 4.4. Defects Often Trigger Other Wastes
 
-Một lỗi **đăng ký trùng** có thể tạo:
+One **duplicate enrollment** bug can generate:
 
-1. Ticket support và điều tra (**motion/waiting**).
-2. Bản sửa và kiểm thử lại (**defect/rework**).
-3. PR mới chờ review (**inventory/waiting**).
-4. Đội vận hành phải sửa dữ liệu (**handoff/overprocessing**).
-5. Người học mất tin tưởng, không hoàn tất đăng ký (**outcome xấu**).
+1. Support tickets and debugging (**motion/waiting**).
+2. Fixes and retesting (**defect/rework**).
+3. New PRs waiting for review (**inventory/waiting**).
+4. Operations manually fixing records (**handoff/overprocessing**).
+5. Learners losing trust and abandoning enrollment (**poor outcome**).
 
-Do đó giảm lỗi tại nguồn nhiều khi **cắt cả chuỗi lãng phí phía sau**, không phải chỉ làm xanh một báo cáo chất lượng.
+Stopping defects at the source often **eliminates an entire downstream waste chain**, not merely turning one quality report green.
 
-## 5. Khi nào một hoạt động là cần thiết, không phải lãng phí?
+## 5. When Is an Activity Necessary Rather Than Waste?
 
-### 5.1. Kiểm soát bắt buộc phải được phân tích đúng
+### 5.1. Mandatory Controls Must Be Analyzed Accurately
 
-| Hoạt động | Có thể cần thiết vì | Cách cải thiện đúng |
-| --- | --- | --- |
-| Kiểm tra phân quyền | Bảo vệ dữ liệu học viên. | Tự động hóa auth tests, làm rõ policy sớm; **không bỏ kiểm tra**. |
-| Kiểm thử concurrency | Bảo vệ sức chứa và tính toàn vẹn giao dịch. | Tạo môi trường/test dữ liệu tin cậy, kiểm tra sớm. |
-| Review thay đổi nhạy cảm | Giảm rủi ro bảo mật/tuân thủ. | Làm rõ đầu vào, người có quyền, phản hồi kịp thời. |
-| Ghi decision log | Truy vết quyết định có ảnh hưởng lâu dài. | Ghi ngắn, dùng link, không lặp dữ liệu không cần. |
-| Đào tạo kỹ thuật khó | Giảm phụ thuộc và sai lỗi dài hạn. | Pairing theo việc thật, học theo nhu cầu. |
-| Dành năng lực xử lý incident | Bảo đảm vận hành và khôi phục. | Dự phòng công suất, kênh hỗ trợ và runbook rõ. |
-| Refactoring | Giữ khả năng thay đổi an toàn. | Làm nhỏ, có test, gắn rủi ro và giá trị về sau. |
+| Activity | Potentially Necessary Because | Right Way to Improve |
+|---|---|---|
+| Authorization checks | Protects learner data. | Automate auth tests, clarify policy early; **never skip checks**. |
+| Concurrency testing | Protects seat capacity and transaction integrity. | Build reliable test envs/data, test early. |
+| Reviewing sensitive changes | Reduces security/compliance risk. | Clarify inputs, authorized owners, timely feedback. |
+| Recording decision logs | Traces long-impacting decisions. | Keep brief, link sources, avoid duplicate text. |
+| Hard technical training | Reduces long-term dependencies and bugs. | Pair on real work, learn on demand. |
+| Reserving incident capacity | Protects operations and recovery. | Reserve capacity, clear support channels and runbooks. |
+| Refactoring | Preserves safe changeability. | Keep small, test-backed, tied to risk and future value. |
 
-“Không trực tiếp tạo feature” **không đồng nghĩa lãng phí**. Lean xem **giá trị của toàn hệ thống và chi phí rủi ro**, không chỉ số giờ bàn phím.
+"Not directly building a feature" **does not equal waste**. Lean looks at **whole-system value and risk costs**, not raw keyboard hours.
 
-### 5.2. Phân loại cần bối cảnh thực
+### 5.2. Classification Requires Real Context
 
-Một cuộc họp refinement có thể:
+A refinement session can be:
 
-- **Tạo giá trị hỗ trợ** nếu giúp phát hiện quy tắc hết chỗ và tránh lỗi đắt đỏ.
-- **Là overprocessing** nếu nội dung đã được chốt và không có vấn đề mới.
-- **Là waiting** nếu quyết định luôn hoãn sang cuộc họp kế tiếp chỉ vì thiếu người có quyền.
+- **Value-enabling** if it catches full-seat rules early and prevents costly bugs.
+- **Overprocessing** if content is already settled and nothing new arose.
+- **Waiting** if decisions keep slipping to the next meeting simply because an authorized person is absent.
 
-Vì vậy, cần xem **bằng chứng hoạt động đó thực sự đóng góp** và thay đổi nào có thể giảm chi phí mà vẫn giữ lợi ích.
+Inspect **evidence of what the activity actually contributes** and what changes cut overhead while preserving benefits.
 
-## 6. Chọn một dòng giá trị để lập bản đồ (Value Stream Mapping)
+## 6. Selecting a Value Stream to Map (Value Stream Mapping)
 
-### 6.1. Đặt ranh giới bắt đầu và kết thúc
+### 6.1. Define Start and End Boundaries
 
-Nếu mục tiêu là cải thiện khả năng giao giá trị đăng ký khóa học, ranh giới có thể là:
+If the goal is improving course-enrollment value delivery, boundaries might be:
 
-**Bắt đầu:** nhóm chọn một nhu cầu đã hiểu đủ để bắt đầu làm.
+**Start:** team selects a demand understood well enough to begin work.
 
-**Kết thúc:** người dùng đủ điều kiện có thể thực hiện hành vi đăng ký chính xác trên sản phẩm được phát hành theo policy.
+**End:** eligible users can execute enrollment accurately on the released product per policy.
 
-Đây chỉ là một lựa chọn. Để điều tra **idea-to-value lead time**, cần bắt đầu sớm hơn từ lúc vấn đề được ghi nhận. Để điều tra **development cycle time**, có thể dùng Started → Done theo Definition of Workflow. Không được so số liệu từ hai ranh giới khác nhau rồi tuyên bố năng suất tăng.
+This is only one option. To study **idea-to-value lead time**, start earlier when the problem is logged. To study **development cycle time**, use Started → Done per Definition of Workflow. Never compare metrics across mismatched boundaries and claim productivity rose.
 
-### 6.2. Đơn vị đo phải đồng nhất
+### 6.2. Units of Measurement Must Be Consistent
 
-Chọn một loại đơn vị:
+Pick one unit type:
 
-- PBI **lát cắt dọc** liên quan cùng hành trình.
-- Yêu cầu sửa lỗi có severity tương đương.
-- Một thay đổi phần mềm từ code commit tới production.
-- Một yêu cầu support từ tiếp nhận tới giải quyết.
+- **Vertical-slice** PBIs on the same journey.
+- Defect fixes of comparable severity.
+- Software changes from code commit to production.
+- Support requests from intake to resolution.
 
-**Không trộn không phân loại** một PBI nhỏ một ngày với dự án đổi dữ liệu ba tháng rồi dùng một trung bình duy nhất để mô tả “dòng giá trị”.
+**Never mix unclassified** one-day small PBIs with three-month data migrations into one average describing "the value stream."
 
-### 6.3. Theo dõi một hạng mục thật qua các bước
+### 6.3. Follow a Real Item Through Every Step
 
-Một VSM nên ghi:
+A VSM should capture:
 
-1. Hoạt động tạo kết quả ở bước nào?
-2. Khi nào hạng mục **vào hàng đợi** và khi nào có người bắt đầu?
-3. Thời gian làm việc trực tiếp (**touch/process time**) bao lâu?
-4. Thời gian chờ theo định nghĩa bao lâu?
-5. Ai nhận đầu ra hoặc có quyền quyết định?
-6. Có vòng trả lại/defect/rework nào?
-7. Bao nhiêu hạng mục đang chờ tại bước ấy?
-8. Có chính sách hoặc ràng buộc an toàn nào cần giữ?
+1. Where value-creating activity happens at each step?
+2. When an item **enters a queue** and when someone starts it?
+3. How long direct work (**touch/process time**) takes?
+4. How long waiting takes by definition?
+5. Who receives the output or holds decision authority?
+6. Which bounce-backs/defects/rework loops occur?
+7. How many items sit waiting at each step?
+8. Which safety policies or constraints must hold?
 
-Hãy quan sát lịch sử ticket, PR, CI, môi trường, log và trao đổi với người thực hiện. Một bản đồ dựa toàn bộ vào **mô tả quy trình trên giấy** có thể bỏ qua hàng đợi thực tế.
+Check ticket history, PRs, CI, environments, logs, and interview builders. A map drawn solely from **idealized process docs** often misses real queues.
 
-### 6.4. Gemba trong phát triển phần mềm
+### 6.4. Gemba in Software Development
 
-**Gemba** thường được hiểu là tới nơi công việc thực sự diễn ra. Trong phần mềm, điều đó có thể là:
+**Gemba** means going to where work actually happens. In software, that can mean:
 
-- Theo một PBI từ khi được chọn tới lúc kiểm chứng trên bản tích hợp.
-- Quan sát Developers tìm thông tin khi test bị đỏ.
-- Cùng QA xem vì sao một kịch bản phải kiểm tra lại nhiều lần.
-- Xem support xử lý ticket “đăng ký thành công chưa?” với dữ liệu được phép.
-- Xem người học thực hiện tác vụ trong phiên quan sát có sự đồng ý.
+- Following one PBI from selection to verification on an integrated build.
+- Watching Developers hunt information when a test turns red.
+- Sitting with QA to see why a scenario gets retested repeatedly.
+- Observing support handle "did enrollment succeed?" using permitted data.
+- Observing learners perform tasks in consented usability sessions.
 
-Mục đích là **hiểu hệ thống và giúp người làm giải quyết vấn đề**, không tìm cá nhân “làm lãng phí” để xử phạt.
+The purpose is **understanding the system and helping builders solve problems**, not hunting "wasteful individuals" to blame.
 
-## 7. Value Stream Map trạng thái hiện tại: nhìn cả thời gian làm và thời gian chờ
+## 7. Current-State Value Stream Map: Seeing Both Work Time and Wait Time
 
-### 7.1. Một dòng giá trị minh họa
+### 7.1. An Illustrative Value Stream
 
-Xét một lát cắt nghiệp vụ: **học viên đã đăng nhập có thể đăng ký khóa học miễn phí còn chỗ, với trạng thái chính xác và các kiểm tra chất lượng cần thiết**.
+Consider a business slice: **logged-in learners can enroll in an available free course, with accurate status and required quality checks**.
 
-Một nhóm đã khảo sát một số hạng mục tương đương và dựng **một ví dụ minh họa** về luồng tuần tự như sau. Những số liệu này **không phải dữ liệu dự án thật**; mục đích là học cách lập bản đồ và tính toán.
+A team inspected several similar items and built **an illustrative example** of a sequential flow below. These figures are **not real project data**; they teach mapping and calculation.
 
-| Bước | Touch/process time | Waiting/queue time | Vì sao phải chờ trong ví dụ? |
-| --- | ---: | ---: | --- |
-| **1. Làm rõ nhu cầu** | 0,5 ngày | 2 ngày | Chờ đúng người ra quyết định hoặc cuộc họp refinement. |
-| **2. Thống nhất hợp đồng/thiết kế** | 0,5 ngày | 2,5 ngày | Web và API chuyển yêu cầu nhiều vòng. |
-| **3. Phát triển lát cắt** | 1,5 ngày | 2 ngày | Nhiều item cùng mở, đổi ngữ cảnh và thiếu môi trường. |
-| **4. Review và CI** | 0,5 ngày | 1,5 ngày | PR chờ người review, CI runner xếp hàng. |
-| **5. Tích hợp và kiểm chứng** | 1 ngày | 3 ngày | Sandbox/test data chưa sẵn; lỗi hợp đồng phát hiện muộn. |
-| **6. Release và xác minh** | 0,5 ngày | 2 ngày | Chờ cửa sổ được phép và người có quyền quyết. |
-| **Tổng, theo giả định tuần tự** | **4,5 ngày** | **13 ngày** | **17,5 ngày lịch/đơn vị thời gian được quy ước**. |
+| Step | Touch/Process Time | Waiting/Queue Time | Why Waiting Occurs in Example |
+|---|---:|---:|---|
+| **1. Clarify demand** | 0.5 days | 2 days | Waiting for right decision-maker or refinement session. |
+| **2. Align contract/design** | 0.5 days | 2.5 days | Web and API bounce questions multiple rounds. |
+| **3. Develop slice** | 1.5 days | 2 days | Too many open items, context switches, missing env. |
+| **4. Review and CI** | 0.5 days | 1.5 days | PR waits for reviewer; CI runners queue. |
+| **5. Integrate and verify** | 1 day | 3 days | Sandbox/test data unready; contract bugs caught late. |
+| **6. Release and verify** | 0.5 days | 2 days | Waiting for allowed window and release approver. |
+| **Total, assuming sequential** | **4.5 days** | **13 days** | **17.5 calendar days / agreed time unit**. |
 
-Trong ví dụ, các khoảng **không chồng lấn** và dùng cùng một đơn vị. Nếu thực tế nhóm có làm song song, các khoảng chờ và active không được cộng trực tiếp thành lead time nếu chúng trùng nhau.
+In this example, intervals **do not overlap** and share one unit. In real life if steps run concurrently, active and wait durations cannot simply sum into lead time where they overlap.
 
-### 7.2. Bản đồ dòng giá trị với hai loại thời gian
+### 7.2. Value Stream Map with Both Time Types
 
 ~~~mermaid
 flowchart LR
-    A["Làm rõ nhu cầu<br/>Làm 0,5 | Chờ 2"] -->
-    B["Hợp đồng<br/>Làm 0,5 | Chờ 2,5"] -->
-    C["Phát triển<br/>Làm 1,5 | Chờ 2"] -->
-    D["Review / CI<br/>Làm 0,5 | Chờ 1,5"] -->
-    E["Tích hợp / kiểm chứng<br/>Làm 1 | Chờ 3"] -->
-    F["Release / xác minh<br/>Làm 0,5 | Chờ 2"]
+    A["Clarify demand<br/>Work 0.5 | Wait 2"] -->
+    B["Contract<br/>Work 0.5 | Wait 2.5"] -->
+    C["Develop<br/>Work 1.5 | Wait 2"] -->
+    D["Review / CI<br/>Work 0.5 | Wait 1.5"] -->
+    E["Integrate / verify<br/>Work 1 | Wait 3"] -->
+    F["Release / verify<br/>Work 0.5 | Wait 2"]
 ~~~
 
-Trong Markdown/Mermaid, sơ đồ ở đây chỉ thể hiện **thứ tự và thời gian minh họa**, không chứng minh mọi thay đổi thực sẽ đi lần lượt như thế. VSM thực tế nên ghi thêm điểm **quay lại sửa**, số item trong hàng đợi, ai quyết, các ràng buộc và bất định.
+In Markdown/Mermaid, this diagram shows **illustrative order and times**, not proof every real change travels purely linearly. Real VSMs should also annotate **rework loops**, queue counts, decision-makers, constraints, and uncertainty.
 
-### 7.3. Tính flow efficiency (hiệu suất dòng chảy)
+### 7.3. Calculating Flow Efficiency
 
-Một cách diễn giải thường dùng:
+A common formulation:
 
 \[
 \text{Flow efficiency}
 =\frac{\text{Active/process time}}{\text{Total elapsed time}}\times100\%.
 \]
 
-Áp dụng cho ví dụ **tuần tự với định nghĩa active time nhất quán**:
+Applying to the **sequential example with consistent active-time definitions**:
 
 \[
-\frac{4,5}{4,5+13}\times100\%
-=\frac{4,5}{17,5}\times100\%
-\approx25,7\%.
+\frac{4.5}{4.5+13}\times100\%
+=\frac{4.5}{17.5}\times100\%
+\approx25.7\%.
 \]
 
-Nghĩa là trong **mô hình minh họa**, khoảng một phần tư thời gian từ bắt đầu tới kết thúc là thời gian trực tiếp xử lý hạng mục, còn lại ở trạng thái chờ theo cách chia đã chọn.
+In this **illustrative model**, roughly one-quarter of elapsed time from start to finish is direct hands-on work, while the remainder sits waiting under the chosen breakdown.
 
-**Cảnh báo khi diễn giải:**
+**Cautions when interpreting:**
 
-- Con số 25,7% **không phải chỉ số năng suất nhân viên**.
-- Một khoảng “active” có thể gồm test hoặc kiểm soát bắt buộc; không nên xóa nó để tăng tỉ số.
-- Khi có hoạt động song song, cần quy ước cách tính **elapsed time**, không cộng nhân công song song thành thời gian lịch.
-- Tỉ số tăng không tự chứng minh **khách hàng nhận giá trị hơn**; phải xem chất lượng, độ tin cậy và outcome.
-- Các luồng công việc khác nhau không thể so flow efficiency công bằng nếu định nghĩa thời gian khác.
+- The 25.7% figure is **not an employee productivity score**.
+- An "active" window may include testing or mandatory controls; never delete them to boost the ratio.
+- When steps overlap, define **elapsed time** cleanly rather than summing parallel person-days into calendar days.
+- A higher ratio alone does not prove **customers get more value**; verify quality, reliability, and outcomes.
+- Different workflows cannot compare flow efficiency fairly if time definitions differ.
 
-### 7.4. Chọn điểm nghẽn bằng bằng chứng thay vì cảm giác
+### 7.4. Pick Bottlenecks with Evidence, Not Gut Feel
 
-Từ bảng trên, nhóm có thể đặt giả thuyết:
+From the table, the team can form hypotheses:
 
-1. **Chờ kiểm thử tích hợp 3 ngày** có phải do sandbox/test data?
-2. **Chờ hợp đồng 2,5 ngày** có phải do quyết định hoặc ví dụ nghiệp vụ chưa rõ?
-3. **Chờ release 2 ngày** có phải là cửa sổ bắt buộc hay lịch duyệt có thể cải tiến?
-4. **Chờ phát triển 2 ngày** có liên quan WIP cao và chuyển ngữ cảnh?
+1. Is **3-day integration wait** caused by sandbox/test data?
+2. Is **2.5-day contract wait** caused by unclear decisions or business examples?
+3. Is **2-day release wait** a mandatory window or an improvable approval schedule?
+4. Is **2-day development wait** tied to high WIP and context switching?
 
-Không nên kết luận “người kiểm thử là bottleneck” chỉ vì bước Verify có waiting lớn. Có thể nguyên nhân thực là **môi trường, cách chia PBI hoặc việc ghép muộn**.
+Never conclude "testers are the bottleneck" simply because Verify shows high wait time. The real cause may be **environments, PBI slicing, or late merging**.
 
-### 7.5. Xem vòng làm lại trên bản đồ
+### 7.5. Show Rework Loops on the Map
 
 ~~~mermaid
 flowchart LR
     A["Refinement"] --> B["Code + review"]
     B --> C["Integration test"]
-    C --> D{"Đạt hành vi và DoD?"}
-    D -- "Chưa: lệch contract, lỗi dữ liệu" --> B
-    D -- "Đạt" --> E["Increment đủ điều kiện"]
+    C --> D{"Meets behavior and DoD?"}
+    D -- "No: contract mismatch, data bug" --> B
+    D -- "Yes" --> E["Qualifying Increment"]
 ~~~
 
-Nếu một PBI đi qua vòng **Code → Verify → Rework** ba lần, chỉ tính “lần đi cuối” sẽ bỏ qua chi phí học muộn. VSM cần thể hiện các vòng tái xử lý và nguyên nhân, không chỉ chuỗi lý tưởng.
+If a PBI loops through **Code → Verify → Rework** three times, timing only "the final pass" hides the cost of late learning. VSM must show rework loops and causes, not just the sunny-day path.
 
-## 8. Thiết kế VSM trạng thái tương lai: cải thiện ở cấp hệ thống
+## 8. Designing a Future-State VSM: System-Level Improvement
 
-### 8.1. Không được vẽ trạng thái tương lai bằng cách xóa bước bắt buộc
+### 8.1. Do Not Draw a Future State by Deleting Mandatory Steps
 
-Một future-state map tốt cần trả lời:
+A good future-state map answers:
 
-1. Bước nào **không tạo giá trị và không bắt buộc**, có thể bỏ?
-2. Bước nào cần **giữ** vì chất lượng, dữ liệu, quyền hoặc compliance?
-3. Có thể **tự động hóa/đưa kiểm chứng tới sớm** thay vì làm lại sau?
-4. Có thể **giảm hàng đợi** bằng cách kéo ít việc hơn và giúp hoàn tất?
-5. Có thể **giảm batch size** hoặc thiết kế nhóm/hợp đồng cho ít bàn giao hơn?
-6. Nếu giảm chờ một bước, có dồn WIP sang bước khác không?
+1. Which steps **add no value and are non-mandatory** and can be removed?
+2. Which steps must **stay** for quality, data, permissions, or compliance?
+3. Can we **automate/shift verification earlier** instead of reworking later?
+4. Can we **shrink queues** by pulling fewer items and helping finish?
+5. Can we **cut batch size** or adjust team/contract design for fewer handoffs?
+6. If wait drops at one step, will WIP pile up at another?
 
-Không cần áp một “quy trình Lean chuẩn” bất biến. Trạng thái tương lai là **giả thuyết cải tiến có thể thử và điều chỉnh**.
+You do not need an immutable "standard Lean process." A future state is **an improvement hypothesis to test and adjust**.
 
-### 8.2. Một phương án tương lai có kiểm soát
+### 8.2. A Controlled Future-State Proposal
 
-Ví dụ nhóm thử:
+For example, the team tries:
 
-- Có phiên làm rõ **Three Amigos** ngắn đúng người trước khi bắt đầu một PBI nhiều rủi ro.
-- Viết ví dụ nghiệp vụ và hợp đồng API sớm, dùng **contract tests**.
-- Giới hạn WIP, ưu tiên giúp hoàn tất item đang chờ.
-- Chạy test theo rủi ro và tích hợp thường xuyên, cấp test data/môi trường qua template được phép.
-- Tự động hóa review/checks phù hợp nhưng **giữ review bắt buộc**.
-- Chuẩn bị release readiness trong quá trình xây, không đợi tới ngày cuối.
+- Short **Three Amigos** clarification with the right people before starting risky PBIs.
+- Writing business examples and API contracts early, backed by **contract tests**.
+- Limiting WIP, prioritizing finishing waiting items.
+- Risk-based tests and frequent integration, provisioning test data/envs via approved templates.
+- Automating fitting review checks while **keeping mandatory reviews**.
+- Preparing release readiness during construction, not on the final day.
 
-Một **trạng thái mục tiêu giả định** (không phải dự báo chắc chắn) có thể là:
+A **hypothetical target state** (not a guaranteed forecast) could be:
 
-| Bước | Active time mục tiêu | Waiting time mục tiêu | Cải tiến thử |
-| --- | ---: | ---: | --- |
-| **1. Làm rõ** | 0,5 ngày | 0,5 ngày | Quyết định và acceptance examples được làm rõ sớm. |
-| **2. Hợp đồng** | 0,5 ngày | 0,5 ngày | Contract rõ, ít vòng hỏi lại. |
-| **3. Phát triển** | 1,25 ngày | 1 ngày | Lát cắt nhỏ, WIP thấp và ít đổi ngữ cảnh. |
-| **4. Review/CI** | 0,5 ngày | 0,5 ngày | PR nhỏ, người review dự phòng đủ quyền, CI tin cậy. |
-| **5. Tích hợp/test** | 0,75 ngày | 1,5 ngày | Kiểm chứng từ sớm, test tự động và môi trường ổn định. |
-| **6. Release/xác minh** | 0,5 ngày | 1,5 ngày | Readiness từ đầu, vẫn tôn trọng cửa sổ/quyền bắt buộc. |
-| **Tổng mục tiêu, giả định tuần tự** | **4 ngày** | **5,5 ngày** | **9,5 ngày**. |
+| Step | Target Active Time | Target Waiting Time | Trial Improvement |
+|---|---:|---:|---|
+| **1. Clarify** | 0.5 days | 0.5 days | Decisions and acceptance examples settled early. |
+| **2. Contract** | 0.5 days | 0.5 days | Crisp contracts, fewer follow-up loops. |
+| **3. Develop** | 1.25 days | 1 day | Smaller slices, lower WIP, fewer context switches. |
+| **4. Review/CI** | 0.5 days | 0.5 days | Small PRs, authorized backup reviewers, reliable CI. |
+| **5. Integrate/test** | 0.75 days | 1.5 days | Early verification, automated tests, stable envs. |
+| **6. Release/verify** | 0.5 days | 1.5 days | Readiness upfront while honoring mandatory windows/approvals. |
+| **Target total, sequential assumption** | **4 days** | **5.5 days** | **9.5 days**. |
 
-Flow efficiency mục tiêu theo cùng cách tính:
-
-\[
-\frac{4}{9,5}\times100\%\approx42,1\%.
-\]
-
-Và lead time mô hình giảm:
+Target flow efficiency under the same formula:
 
 \[
-17,5-9,5=8\text{ ngày}.
+\frac{4}{9.5}\times100\%\approx42.1\%.
 \]
 
-Đây **là những con số thiết kế giả định để đặt mục tiêu học hỏi**, không phải cam kết rằng chỉ cần giới hạn WIP và làm contract tests sẽ giảm đúng tám ngày. Khi thử thực tế, cần quan sát nhiều item có đặc điểm tương đương và guardrails.
+And modeled lead-time reduction:
 
-### 8.3. Nhận diện cải thiện thực hay “dời hàng đợi”
+\[
+17.5-9.5=8\text{ days}.
+\]
 
-Ví dụ:
+These **are hypothetical design targets for learning goals**, not promises that capping WIP and adding contract tests automatically shaves off exactly eight days. In real trials, observe many comparable items and guardrails.
 
-- Frontend giảm chờ review từ 2 ngày xuống 0,5 ngày.
-- Backend lại phải review tất cả contract gấp và tồn hàng đợi 5 ngày.
-- Tổng thời gian từ nhu cầu tới sản phẩm sử dụng được **không giảm**.
+### 8.3. Tell Real Improvement from "Shifting the Queue"
 
-Đó có thể là **tối ưu cục bộ**, không phải Lean cải thiện value stream. Nên đo cả **đầu–cuối**, xem gánh nặng provider, quality và support, rồi mới quyết định duy trì thay đổi.
+Example:
 
-### 8.4. Lộ trình cải tiến theo rủi ro
+- Frontend cuts review wait from 2 days to 0.5 days.
+- Backend must rush-review every contract and builds a 5-day queue.
+- Total time from need to usable product **does not fall**.
 
-Không thay đồng thời mọi bước nếu không cần. Có thể đi từ:
+That may be **local optimization**, not Lean value-stream improvement. Measure **end-to-end**, watch provider burden, quality, and support before keeping a change.
 
-1. Quan sát dữ liệu thật.
-2. Chọn một hàng đợi lớn, lặp lại và có thể cải thiện.
-3. Đặt giả thuyết cơ chế.
-4. Thử ở phạm vi nhỏ với DoD không đổi.
-5. So kết quả và yếu tố gây nhiễu.
-6. Duy trì/điều chỉnh/hoàn tác, rồi chọn điểm nghẽn tiếp theo.
+### 8.4. Risk-Ordered Improvement Roadmap
 
-Một hệ thống cải thiện ở bước này có thể làm **bước khác trở thành bottleneck mới**. Đó là điều bình thường khi phát triển năng lực hệ thống.
+Do not alter every step at once if unnecessary. Move from:
 
-## 9. WIP, hàng đợi và giới hạn năng lực
+1. Observing real data.
+2. Picking one large, recurring, improvable queue.
+3. Formulating a mechanism hypothesis.
+4. Testing in a small scope with unchanged DoD.
+5. Comparing outcomes and confounders.
+6. Keeping/adjusting/reverting, then picking the next bottleneck.
 
-### 9.1. Vì sao mọi người bận chưa chắc công việc hoàn tất nhanh?
+Improving one step often causes **another step to emerge as the new bottleneck**. That is normal as system capability evolves.
 
-Giả sử một team có 4 Developers và 12 PBI đang dở:
+## 9. WIP, Queues, and Capacity Limits
 
-- Mỗi người chuyển qua nhiều item mỗi ngày.
-- Review nhận batch PR cuối tuần.
-- Test tích hợp chờ nhiều phiên bản cùng thay đổi.
-- Khi một item bị chặn, người làm kéo item mới thay vì giúp gỡ blocker.
+### 9.1. Why Everyone Being Busy Does Not Mean Work Finishes Fast
 
-**Số việc mở nhiều** tạo cảm giác luôn bận nhưng giá trị chỉ xuất hiện khi **các hạng mục đáp ứng điều kiện Finished/Done**. WIP cao có thể kéo dài chờ, tăng đổi ngữ cảnh và phát hiện lỗi muộn.
+Suppose a team of 4 Developers has 12 open PBIs:
 
-### 9.2. Push và Pull
+- Each person switches across several items daily.
+- Reviews get a giant PR batch at week's end.
+- Integration tests wait for multiple changing versions together.
+- When one item blocks, the builder pulls a new item instead of unblocking.
 
-- **Push:** giao thêm việc vào một bước dù bước tiếp theo chưa có năng lực nhận. Ví dụ cứ mở user story mới khi Verify đã tồn 10 item.
-- **Pull:** bước có năng lực phù hợp **kéo** hạng mục tiếp theo theo chính sách rõ. Khi WIP đầy, nhóm ưu tiên giúp hoàn tất, xử lý blocker và cải thiện chất lượng thay vì mở thêm.
+**High open counts** create an illusion of productivity, yet value arrives only when **items meet Finished/Done conditions**. High WIP lengthens queues, raises context switching, and delays defect discovery.
 
-**Pull không có nghĩa Developers không bao giờ được làm việc mới khi có một item bị chặn**. Nhóm cần policy cho blocker, mức khẩn, loại việc, phụ thuộc và công suất; mục tiêu là hạn chế quá tải, không tạo ra chờ không cần thiết.
+### 9.2. Push and Pull
 
-### 9.3. Giới hạn WIP là một giả thuyết điều hành, không phải con số thần kỳ
+- **Push:** pushing more work into a step regardless of whether downstream capacity exists—e.g., opening new user stories while Verify holds 10 items.
+- **Pull:** a step with fitting capacity **pulls** the next item under explicit policy. When WIP is full, the team helps finish, unblocks, and improves quality instead of opening more.
 
-Ví dụ một nhóm thử **WIP limit = 4** cho vùng Developing + Verify:
+**Pull does not mean Developers can never touch new work if one item is blocked.** Teams need policies covering blockers, urgency, work types, dependencies, and capacity; the aim is preventing overload, not creating idle waits.
 
-1. Định nghĩa rõ item nào được đếm vào vùng.
-2. Khi đầy, ưu tiên giúp review/test hoặc gỡ blocker đang tồn tại.
-3. Có quy tắc xử lý incident hoặc công việc cấp bách theo thẩm quyền.
-4. Công khai trường hợp vượt giới hạn và vì sao.
-5. Theo dõi work item age, cycle time, throughput, chất lượng và tải người làm.
-6. Điều chỉnh nếu giả thuyết không được dữ liệu ủng hộ.
+### 9.3. WIP Limits Are Operational Hypotheses, Not Magic Numbers
 
-Số **4** chỉ minh họa, không phải mức Kanban áp dụng cho mọi đội. Việc giới hạn WIP có thể làm **điểm nghẽn hiện ra** trước khi các chỉ số bắt đầu cải thiện.
+Suppose a team trials **WIP limit = 4** across Developing + Verify:
 
-### 9.4. Cách xử lý khi WIP đầy
+1. Define explicitly which items count inside the zone.
+2. When full, prioritize helping reviews/tests or unblocking existing items.
+3. Keep authorized rules for incidents or urgent work.
+4. Make limit breaches and reasons visible.
+5. Track work item age, cycle time, throughput, quality, and workload.
+6. Adjust if data fails to support the hypothesis.
+
+The number **4** is illustrative, not a universal Kanban level. Capping WIP often makes **bottlenecks surface** before metrics start improving.
+
+### 9.4. What to Do When WIP Is Full
 
 ~~~mermaid
 flowchart TD
-    A["Có người sẵn sàng làm việc"] --> B{"WIP vùng liên quan còn chỗ?"}
-    B -- "Có" --> C["Kéo item ưu tiên theo chính sách"]
-    B -- "Không" --> D["Xem item dở/blocked/đang chờ"]
-    D --> E{"Có thể giúp hoàn tất an toàn?"}
-    E -- "Có" --> F["Review, pair, test, gỡ blocker"]
-    E -- "Chưa" --> G["Nêu trở ngại, cải tiến năng lực; xử lý ngoại lệ hợp lệ"]
-    F --> H["Item đạt điều kiện Finished"]
+    A["Someone is ready to work"] --> B{"Is there space in relevant WIP zone?"}
+    B -- "Yes" --> C["Pull priority item per policy"]
+    B -- "No" --> D["Inspect open/blocked/waiting items"]
+    D --> E{"Can we help finish safely?"}
+    E -- "Yes" --> F["Review, pair, test, clear blockers"]
+    E -- "Not yet" --> G["Surface impediment, improve capability; handle valid exceptions"]
+    F --> H["Item reaches Finished criteria"]
     H --> C
     G --> B
 ~~~
 
-Sơ đồ định hướng hành động, **không ép nhân viên làm ngoài năng lực hoặc bỏ quy trình an toàn** để “dọn bảng”.
+This guides action; **never pressure staff beyond capacity or skip safety steps** just to "clear the board."
 
-### 9.5. Little's Law và các điều kiện áp dụng
+### 9.5. Little's Law and Conditions for Applicability
 
-Trong một hệ thống dòng công việc ổn định tương đối, nếu dùng cùng ranh giới và thoả các giả định áp dụng, **Little's Law** liên hệ WIP trung bình, tốc độ hoàn tất trung bình và thời gian trong hệ thống trung bình:
+In a relatively stable workflow system sharing consistent boundaries and meeting applicability assumptions, **Little's Law** relates average WIP, average completion rate, and average time in system:
 
 \[
 \overline{\text{WIP}}\approx
 \text{Throughput rate}\times\overline{\text{Cycle time}}.
 \]
 
-Nếu một luồng ổn định có trung bình **8 PBI đang dở** và hoàn tất trung bình **4 PBI/tuần**, cycle time trung bình có thể xấp xỉ:
+If a steady stream averages **8 open PBIs** and finishes **4 PBIs/week**, average cycle time approximates:
 
 \[
-\overline{\text{Cycle time}}\approx\frac{8}{4}=2\text{ tuần}.
+\overline{\text{Cycle time}}\approx\frac{8}{4}=2\text{ weeks}.
 \]
 
-Điều này **không** có nghĩa mọi PBI sẽ xong đúng hai tuần, hoặc cứ giảm một nửa WIP thì mọi PBI lập tức nhanh gấp đôi. Hệ thống cần thỏa điều kiện về ổn định, ranh giới tính, luồng vào/ra và cách đo. Đừng lấy một Sprint ngắn có incident để ngoại suy như định luật dự báo chắc chắn.
+This **does not** mean every PBI finishes in exactly two weeks, or cutting WIP in half immediately doubles speed. Stability, boundary consistency, arrival/departure balance, and consistent measurement must hold. Never extrapolate a short incident-heavy Sprint as a rigid delivery law.
 
-### 9.6. Chú ý cả item chưa Done
+### 9.6. Watch Unfinished Items Too
 
-**Cycle time** thường đo những item đã Finished. Nếu có một item rất già bị chặn vẫn chưa Finished, nó chưa nằm trong tập cycle time của các item hoàn tất. Vì thế cần thêm:
+**Cycle time** typically measures Finished items. If a very old blocked item sits unfinished, it stays absent from completed cycle-time stats. Add:
 
-- **Work item age:** tuổi của những item đã Started nhưng chưa Finished.
-- **Blocked time:** thời gian chờ có điều kiện/nguồn được ghi rõ.
-- **WIP:** số item đang dở theo trạng thái.
-- **Throughput:** lượng hoàn tất trong khoảng đo.
+- **Work item age:** age of Started items not yet Finished.
+- **Blocked time:** duration unable to progress per logged conditions/sources.
+- **WIP:** count of open items across states.
+- **Throughput:** completions in a measurement window.
 
-Một nhóm có thể tạo nhiều item nhỏ Done và báo cycle time đẹp, trong khi bỏ quên một PBI quan trọng lâu ngày. Lean yêu cầu nhìn **toàn hệ thống**, không chọn mẫu chỉ gồm item đẹp.
+A team can close lots of tiny items to brag about pretty cycle times while leaving a major PBI rotting. Lean looks at **the whole system**, not cherry-picked easy items.
 
-## 10. Giảm batch size, handoff và chuyển ngữ cảnh
+## 10. Shrinking Batch Size, Handoffs, and Context Switching
 
-### 10.1. Batch lớn làm phản hồi đến muộn
+### 10.1. Big Batches Delay Feedback
 
-Một nhóm gom tám PBI vào một nhánh, chờ tất cả backend xong rồi mới merge/frontend/test có thể gặp:
+A team bundling eight PBIs onto one branch, waiting for all backend work before merging/frontend/testing, risks:
 
-- Khó biết thay đổi nào phá hợp đồng.
-- Review mất nhiều công vì PR lớn.
-- Lỗi tích hợp chỉ xuất hiện sau nhiều tuần.
-- Sửa một lỗi làm va chạm mã của những phần khác.
-- Người dùng chỉ nhìn thấy giá trị khi toàn bộ batch qua hết quy trình.
+- Hard to pinpoint which change broke a contract.
+- Heavy review burden on huge PRs.
+- Integration bugs appearing weeks later.
+- Bug fixes colliding with code from other features.
+- Users seeing value only after the entire batch clears the pipeline.
 
-Nếu chia thành các **lát cắt dọc nhỏ**, nhóm có thể tích hợp và kiểm chứng từng hành vi sớm hơn. Nhưng **nhỏ không có nghĩa bỏ một nửa yêu cầu an toàn**. Lát cắt người dùng được coi hoàn tất phải đáp ứng DoD và ràng buộc nghiệp vụ.
+Splitting into **small vertical slices** enables earlier integration and verification. Yet **small never means dropping half the safety rules**. User slices marked complete must satisfy DoD and business constraints.
 
-### 10.2. Ví dụ chia user story theo giá trị
+### 10.2. Example of Slicing a User Story by Value
 
-Một epic quá lớn:
+An oversized epic:
 
-> “Xây hệ thống quản lý đăng ký, thanh toán, email, thống kê và lịch học hoàn chỉnh.”
+> "Build complete registration, payments, emails, analytics, and study-schedule system."
 
-Có thể xem các lát cắt:
+Candidate slices:
 
-| Lát cắt | Giá trị và rủi ro | Lưu ý chất lượng |
-| --- | --- | --- |
-| **Xem khóa còn chỗ** | Người học ra quyết định dựa trên thông tin. | Dữ liệu không gây hiểu nhầm; quyền công khai phù hợp. |
-| **Đăng ký khóa miễn phí** | Người học có thể giữ chỗ hợp lệ. | Không vượt sức chứa, không trùng, phân quyền và transaction. |
-| **Xác minh trạng thái sau timeout** | Người học không phải mở ticket chỉ để biết kết quả. | Không trả thành công giả hoặc lộ dữ liệu. |
-| **Thông báo email khi được xác nhận** | Người học có thêm kênh thông tin. | Idempotent delivery, đúng địa chỉ/riêng tư và handling failures. |
-| **Thanh toán khóa có phí** | Mở mô hình giá trị khác. | Rủi ro giao dịch và nghĩa vụ liên quan cần thiết kế riêng. |
+| Slice | Value and Risk | Quality Notes |
+|---|---|---|
+| **View available courses** | Learners make informed decisions. | Data cannot mislead; public permissions aligned. |
+| **Enroll in free course** | Learners reserve valid seats. | Prevent over-capacity, duplicates; proper permissions and transactions. |
+| **Check status after timeout** | Learners avoid opening support tickets just to check results. | Never report false success or leak data. |
+| **Confirmation email upon approval** | Gives learners another channel. | Idempotent delivery, correct address/privacy, failure handling. |
+| **Paid course checkout** | Opens another value model. | Transaction risks and compliance obligations need dedicated design. |
 
-Nếu **email xác nhận** là một nghĩa vụ bắt buộc của sản phẩm thật, không thể đơn giản tách nó ra để báo Increment đã Done. Phải làm rõ Product Goal, acceptance criteria, DoD và chính sách áp dụng.
+If **confirmation emails** are mandatory in the real product, you cannot casually split them off to call an Increment Done. Clarify Product Goal, acceptance criteria, DoD, and applicable policies.
 
-### 10.3. Giảm handoff bằng cộng tác liên chức năng
+### 10.3. Cut Handoffs Through Cross-Functional Collaboration
 
-Những thay đổi có thể thử:
+Improvements to test:
 
-- Product Owner, Developers và kiểm thử làm rõ ví dụ trước coding.
-- API và UI thống nhất contract và dữ liệu lỗi sớm.
-- Pairing/swarming với một PBI có rủi ro cao thay vì nhiều task rời.
-- Một người thực hiện được nhiều bước trong phạm vi đủ năng lực, có review tương xứng.
-- Đưa CI/contract/integration tests vào sớm, không “ném sang QA” ở cuối.
-- Working agreement giải thích ai quyết và khi nào cần escalation.
+- Product Owner, Developers, and testers align examples before coding.
+- API and UI settle contracts and error payloads early.
+- Pair/swarm on one high-risk PBI rather than many separate tasks.
+- One capable person handles multiple steps with proportionate review.
+- Bring CI/contract/integration tests early instead of "tossing to QA" at the end.
+- Working agreements specify decision rights and escalation paths.
 
-Không loại bỏ **kiểm tra độc lập bắt buộc** chỉ để giảm số lần bàn giao. Với kiểm soát dữ liệu/bảo mật quan trọng, có thể cải thiện **đầu vào, công cụ, khả năng truy vết và lịch phản hồi**, không xóa trách nhiệm.
+Never eliminate **mandatory independent checks** just to reduce handoff counts. For critical data/security gates, improve **inputs, tooling, traceability, and response schedules** rather than deleting accountability.
 
-### 10.4. Giảm chuyển ngữ cảnh không phải cấm giúp người khác
+### 10.4. Cutting Context Switching Does Not Mean Refusing to Help Others
 
-**Chuyển ngữ cảnh** có thể tốn công khi một người phải giữ nhiều vấn đề phức tạp trong đầu. Nhưng phối hợp đúng lúc có thể **giảm tổng thời gian hoàn tất**. Khác biệt nằm ở:
+**Context switching** hurts when someone juggles multiple complex tasks mentally. Yet timely collaboration can **shorten total completion time**. The contrast lies between:
 
-- Chuyển không chủ đích giữa nhiều task đang dở vì hàng đợi (thường là tín hiệu Muri/Muda).
-- Tập trung ngắn để **giúp hoàn tất một item đang bị chặn**, giúp toàn nhóm bớt WIP (có thể có ích).
+- Unintentional thrashing across multiple half-done tasks due to queues (typically Muri/Muda).
+- Brief focus to **help finish a blocked item**, lowering overall team WIP (often helpful).
 
-Nhìn vào kết quả toàn luồng và mức tải bền vững, không mặc định mọi hình thức chuyển ngữ cảnh đều xấu.
+Judge by whole-flow outcomes and sustainable workload rather than labeling every collaboration switch bad.
 
-## 11. Tạo chất lượng tại nguồn thay vì chuyển lỗi xuống cuối
+## 11. Build Quality at the Source Rather Than Pushing Defects Downstream
 
-### 11.1. Quality at the source
+### 11.1. Quality at the Source
 
-Trong Lean, một quan điểm quan trọng là **ngăn hoặc phát hiện sai lỗi ngay nơi chúng phát sinh**, thay vì cho lỗi đi qua hàng loạt bước rồi sửa khi đã đắt.
+A core Lean idea is **preventing or catching defects right where they arise**, rather than letting them travel downstream to be fixed expensively later.
 
-Trong phần mềm, ví dụ:
+Software examples:
 
-- Làm rõ ví dụ nghiệp vụ trước khi code.
-- Viết test cho quy tắc không đăng ký trùng.
-- Dùng type/validation và kiểm tra dữ liệu phù hợp.
-- Chạy CI trên thay đổi nhỏ và sửa mainline đỏ sớm.
-- Làm contract/integration tests trước khi phát hành.
-- Quan sát tín hiệu production và lỗi dữ liệu theo quyền.
+- Clarifying business examples before coding.
+- Writing tests for duplicate-enrollment prevention.
+- Using strong types/validation and proper data constraints.
+- Running CI on small edits and fixing red mainline fast.
+- Running contract/integration tests before release.
+- Monitoring production signals and permission-related data errors.
 
-### 11.2. TDD, CI và refactoring làm ngắn vòng phản hồi
+### 11.2. TDD, CI, and Refactoring Protect Flow
 
-Trong XP, một số thực hành phù hợp Lean:
+If every edit breaks existing features, flow stops even with strict WIP limits. **TDD/unit tests** guard local rules, **CI** checks integration, and **refactoring** keeps code changeable.
 
-1. **TDD – Red:** viết test hành vi quan trọng rồi xác minh nó thất bại vì lý do mong đợi.
-2. **Green:** triển khai thay đổi nhỏ để test đạt.
-3. **Refactor:** cải thiện thiết kế mà test vẫn bảo vệ hành vi.
-4. **Continuous Integration:** tích hợp thường xuyên, chạy kiểm chứng tự động để phát hiện xung đột sớm.
-5. **Pairing/collective code ownership khi phù hợp:** giúp chia sẻ kiến thức, giảm thời gian chờ một chuyên gia.
+They never replace **integration, concurrency, or permission testing**: unit tests alone cannot prove two concurrent DB requests will not double-book the last seat.
 
-Unit tests xanh không chứng minh toàn hệ thống đúng. Với đăng ký khóa, vẫn cần kiểm thử **database transaction, concurrency, idempotency, authn/authz và các tình huống thất bại của mạng** khi liên quan.
-
-### 11.3. Gherkin minh họa kiểm chứng hành vi đăng ký
+### 11.3. Illustrative Gherkin Verifying Enrollment Behavior
 
 ~~~gherkin
-Feature: Đăng ký khóa miễn phí đáng tin cậy
+Feature: Reliable free course enrollment
 
-  Scenario: Một học viên đăng ký khóa còn chỗ
-    Given học viên A đã đăng nhập và đủ điều kiện
-    And khóa X còn chỗ
-    When A đăng ký khóa X
-    Then hệ thống lưu đúng một đăng ký hiệu lực của A
-    And A nhận thông tin xác nhận từ trạng thái đã ghi thật
+  Scenario: Learner enrolls in a course with open seats
+    Given learner A is logged in and eligible
+    And course X has open seats
+    When A enrolls in course X
+    Then the system persists exactly one active enrollment for A
+    And A receives confirmation matching persisted state
 
-  Scenario: Gửi lại yêu cầu sau khi mất phản hồi
-    Given yêu cầu đăng ký ban đầu của A đã commit thành công
-    And phản hồi tới A bị gián đoạn
-    When A gửi lại yêu cầu theo cơ chế hệ thống
-    Then không tạo đăng ký hiệu lực trùng của A cho khóa X
-    And A có thể xác minh trạng thái thật
+  Scenario: Resubmitting request after lost response
+    Given A's initial enrollment request committed successfully
+    And the response to A was interrupted
+    When A retries via the system's mechanism
+    Then no duplicate active enrollment is created for A in course X
+    And A can verify the true state
 
-  Scenario: Hai học viên cùng tranh chỗ cuối
-    Given khóa X còn đúng một chỗ
-    When hai học viên đủ điều kiện cùng đăng ký
-    Then tối đa một đăng ký mới được xác nhận
-    And số đăng ký hiệu lực không vượt sức chứa khóa X
+  Scenario: Two learners race for the last seat
+    Given course X has exactly one remaining seat
+    When two eligible learners enroll concurrently
+    Then at most one new enrollment is confirmed
+    And active enrollments never exceed course X's capacity
 
-  Scenario: Một học viên tra trạng thái của người khác
-    Given học viên B không có quyền đọc đăng ký riêng của A
-    When B yêu cầu trạng thái đăng ký của A
-    Then hệ thống từ chối truy cập ở phía server
-    And không tiết lộ dữ liệu riêng của A
+  Scenario: Learner looks up another user's status
+    Given learner B lacks permission to read A's private enrollment
+    When B requests A's enrollment status
+    Then the server denies access
+    And exposes none of A's private data
 ~~~
 
-Đây là **đặc tả hành vi minh họa**, không tự trở thành test có thể chạy. Developers cần hiện thực test với hệ thống, dữ liệu và môi trường phù hợp, giữ test bắt buộc trong Definition of Done.
+This is an **illustrative behavior spec**, not an executable test on its own. Developers implement tests against suitable systems, data, and environments, preserving mandatory checks in Definition of Done.
 
-### 11.4. Giảm defect không chỉ bằng tăng số test
+### 11.4. Reducing Defects Takes More Than Adding Test Counts
 
-Một nguyên nhân lỗi đăng ký trùng có thể do:
+Duplicate enrollments can stem from:
 
-- Yêu cầu chưa nói rõ thao tác lặp.
-- DB không có ràng buộc hợp lệ.
-- Mã xử lý concurrency không có transaction an toàn.
-- UI diễn giải timeout thành thất bại chắc chắn.
-- Kiểm thử chỉ có happy path.
+- Specs omitting retry behavior.
+- Missing DB uniqueness constraints.
+- Concurrency logic lacking safe transactions.
+- UI treating timeouts as guaranteed failures.
+- Testing covering happy paths only.
 
-**Thêm hàng trăm unit test giống nhau** có thể không cải thiện rủi ro thực. Cần **xác định cơ chế sai**, chọn test/thiết kế phù hợp và xác minh trên bản tích hợp.
+**Adding hundreds of identical unit tests** may leave real risks untouched. Identify **failure mechanisms**, pick fitting designs/tests, and verify on integrated builds.
 
-## 12. Lean không chỉ tối ưu delivery: tránh xây đúng cách một tính năng vô giá trị
+## 12. Lean Is Not Just Delivery Optimization: Avoid Building Worthless Features Well
 
-### 12.1. Một luồng delivery hoàn hảo vẫn có thể làm sai sản phẩm
+### 12.1. A Perfect Delivery Pipeline Can Still Build the Wrong Product
 
-Giả sử nhóm giao một dashboard thống kê học viên chỉ trong ba ngày, không lỗi. Nhưng người quản trị không dùng dashboard vì họ cần cảnh báo khóa học sắp đầy. Nếu không hiểu nhu cầu, nhóm đã **tối ưu làm nhanh một output ít giá trị**.
+Suppose a team ships an analytics dashboard in three days with zero bugs. Yet admins ignore it because they needed alerts for nearly full courses. Without understanding demand, the team **optimized shipping low-value output fast**.
 
-Đây là **overproduction** ở góc nhìn sản phẩm, dù flow của delivery tốt.
+That is **overproduction** from a product lens, despite smooth delivery flow.
 
-### 12.2. Khám phá giá trị bằng phản hồi sớm
+### 12.2. Discover Value Through Early Feedback
 
-Một vòng có thể là:
+A loop can look like:
 
 ~~~mermaid
 flowchart LR
-    A["Quan sát vấn đề người dùng"] --> B["Giả thuyết giá trị"]
-    B --> C["Lát cắt / prototype / thí nghiệm an toàn"]
-    C --> D["Đo hành vi và phản hồi"]
-    D --> E{"Giả thuyết được ủng hộ?"}
-    E -- "Một phần / chưa rõ" --> B
-    E -- "Có" --> F["Mở rộng có kiểm soát"]
+    A["Observe user problem"] --> B["Value hypothesis"]
+    B --> C["Slice / prototype / safe experiment"]
+    C --> D["Measure behavior and feedback"]
+    D --> E{"Hypothesis supported?"}
+    E -- "Partially / unclear" --> B
+    E -- "Yes" --> F["Controlled expansion"]
     F --> A
 ~~~
 
-Ví dụ trước khi xây một màn hình đăng ký phức tạp, nhóm có thể:
+For example, before building a complex enrollment UI, the team can:
 
-- Quan sát người học thực sự gặp khó ở bước nào.
-- Phỏng vấn không dẫn dắt và xem ticket support đã được bảo vệ dữ liệu.
-- Thử prototype để hiểu thông báo sau timeout.
-- Đưa một lát cắt đã kiểm chứng vào sử dụng trong phạm vi được phép.
-- Theo dõi tỷ lệ tự hoàn tất, lỗi, số lần phải nhờ support và phản hồi định tính.
+- Observe where learners actually struggle step by step.
+- Run non-leading interviews and inspect privacy-protected support tickets.
+- Test a prototype to refine timeout messaging.
+- Ship one verified slice within permitted scope.
+- Track self-completion rate, errors, support contacts, and qualitative feedback.
 
-**Prototype không được phép thay bằng chứng hệ thống production an toàn**, đặc biệt với quyền, dữ liệu và thanh toán.
+**Prototypes never replace safe production system evidence**, especially for permissions, data, and payments.
 
-### 12.3. Product Goal và Cost of Delay
+### 12.3. Product Goal and Cost of Delay
 
-Một Product Backlog dài có thể có nhiều nhu cầu. Lean khuyến khích hỏi **giá trị và thời gian chờ**:
+A long Product Backlog holds diverse demands. Lean asks about **value and wait impact**:
 
-- Nếu việc sửa đăng ký trùng chậm thêm, thiệt hại/rủi ro là gì?
-- Nếu dashboard chưa có người dùng chậm thêm hai tuần, tác động thực là gì?
-- Nếu không làm CI reliability, chi phí làm lại và incident tiếp tục bao nhiêu?
-- Có phụ thuộc nào cần chuẩn bị sớm để không chặn mục tiêu sau này?
+- If fixing duplicate enrollments slips further, what damage/risk grows?
+- If an unused dashboard slips two weeks, what real impact occurs?
+- Without CI reliability, how much rework and outage cost keeps accruing?
+- Which dependencies need early prep so future goals do not stall?
 
-**Cost of Delay** là một cách tư duy về hậu quả kinh tế của trì hoãn. Không cần giả vờ có số tiền chính xác khi dữ liệu chưa có. Có thể dùng mức ước lượng minh bạch, so sánh rủi ro và cập nhật khi học thêm.
+**Cost of Delay** frames the economic impact of waiting. Do not invent fake exact dollar figures lacking data; use transparent estimates, compare risks, and update as you learn.
 
-### 12.4. Dùng thực hành thay vì biến Lean thành một framework đóng
+### 12.4. Use Practices Rather Than Turning Lean into a Closed Framework
 
-Lean có thể dùng để **chọn vấn đề cần cải tiến**. Scrum, Kanban hoặc XP cung cấp một số thực hành cụ thể:
+Lean helps **pick which problems to improve**. Scrum, Kanban, or XP supply concrete practices:
 
-- Scrum: vòng kiểm tra–thích ứng và trách nhiệm tạo Increment.
-- Kanban: nhìn WIP, flow, policies, giới hạn hàng đợi.
-- XP: kỹ thuật giảm defect và phản hồi tích hợp.
+- Scrum: inspect–adapt cycles and accountability for Increments.
+- Kanban: WIP visibility, flow, policies, queue limits.
+- XP: practices cutting defects and integration delay.
 
-Không cần “chuyển sang Lean” như đổi logo framework nếu nhóm có thể **áp dụng nguyên tắc Lean vào cách làm đang hiệu quả**.
+No need to "convert to Lean" like swapping a framework logo when the team can **apply Lean principles to practices already working**.
 
-## 13. Tình huống xuyên suốt: cải thiện dòng giá trị đăng ký khóa học
+## 13. End-to-End Scenario: Improving the Course-Enrollment Value Stream
 
-### 13.1. Bối cảnh: mỗi nhóm đều bận nhưng học viên chờ lâu
+### 13.1. Context: Everyone Busy Yet Learners Wait Long
 
-Một nhóm sản phẩm giáo dục quản lý hành trình học viên đăng ký khóa miễn phí. Sau một số đợt phát hành, họ ghi nhận:
+An edtech product team owns free-course enrollment journeys. After several releases, they observe:
 
-- User stories mở nhiều hơn số đạt Done.
-- API và UI thường ghép ở cuối Sprint.
-- Nhiều PR chờ reviewer có quyền.
-- Bộ kiểm thử tích hợp thường xuyên thiếu dữ liệu hợp lệ.
-- Sau khi release, support nhận ticket “không biết đăng ký thành công chưa”.
-- Product Owner khó biết **khi nào một hành vi thật sự sẵn sàng cho người dùng**.
+- More user stories started than reach Done.
+- APIs and UI frequently merge at Sprint end.
+- Many PRs wait on one authorized reviewer.
+- Integration suites often lack valid test data.
+- Post-release, support gets tickets asking "did my enrollment go through?"
+- Product Owner struggles to tell **when behavior is genuinely user-ready**.
 
-Đây là **tình huống minh họa**, không phải dữ liệu thật của một tổ chức. Nhóm cần phân biệt triệu chứng đang quan sát và nguyên nhân chưa được kiểm chứng.
+This is an **illustrative scenario**, not real company data. Separate observed symptoms from unverified causes.
 
-### 13.2. Bắt đầu từ kết quả người dùng
+### 13.2. Start from User Outcomes
 
-**Trạng thái mong muốn:**
+**Desired state:**
 
-> Học viên đủ điều kiện có thể tự đăng ký khóa miễn phí còn chỗ, nhận trạng thái chính xác trong điều kiện mạng thông thường, và tự xác minh kết quả khi phản hồi bị gián đoạn; không phát sinh đăng ký trùng, vượt sức chứa hoặc truy cập trái quyền.
+> Eligible learners can self-enroll in available free courses, see accurate status under normal network conditions, and self-verify results if responses drop—without duplicate enrollments, overbooking, or unauthorized access.
 
-Một số chỉ báo **outcome**:
+Candidate **outcome indicators**:
 
-- Tỷ lệ học viên hoàn tất tác vụ tự đăng ký theo định nghĩa.
-- Số ticket hỏi trạng thái trên một mẫu người dùng có thao tác, cùng quy tắc đo.
-- Sự cố sai dữ liệu/vượt chỗ hoặc truy cập trái quyền.
-- Mức người học hiểu thông báo, qua quan sát hoặc phản hồi được phép.
+- Rate of learners completing self-enrollment as defined.
+- Status-inquiry tickets across a defined sample of active attempts.
+- Data corruption/overbooking or unauthorized-access incidents.
+- How well learners understand notices, via consents/observations.
 
-Những chỉ báo này không đồng nghĩa flow metrics nội bộ. Nhóm cần **cả hai** để biết mình tạo giá trị sớm **và** đáng tin cậy.
+These differ from internal flow metrics. Teams need **both** to verify they deliver value **both early and reliably**.
 
-### 13.3. Theo một PBI từ lúc được chọn tới lúc người dùng sử dụng
+### 13.3. Follow a PBI from Selection to User Adoption
 
-Một dòng giá trị có thể được mô tả:
+A value stream might trace:
 
 ~~~mermaid
 flowchart LR
-    A["PBI được chọn"] --> B["Refinement"]
-    B --> C["Contract UI/API"]
+    A["PBI selected"] --> B["Refinement"]
+    B --> C["UI/API contract"]
     C --> D["Develop & CI"]
     D --> E["Review"]
     E --> F["Integrated verification"]
     F --> G["Release"]
-    G --> H["Học viên sử dụng"]
+    G --> H["Learner usage"]
     H --> I["Support / feedback"]
-    F -. "Lỗi nghiệp vụ / API" .-> C
-    H -. "Lỗi thực tế" .-> I
-    I -. "Backlog / cải tiến" .-> B
+    F -. "Business / API bug" .-> C
+    H -. "Real-world bug" .-> I
+    I -. "Backlog / improvement" .-> B
 ~~~
 
-Nhóm không chỉ ghi thời gian ở từng cột, mà còn theo:
+Watch not just column times, but also:
 
-| Phần luồng | Quan sát thực cần tìm | Câu hỏi Lean |
-| --- | --- | --- |
-| PBI được chọn → làm rõ | Thời gian chờ quyết định, số câu hỏi quay lại | Vì sao bắt đầu trước khi có ví dụ rõ? |
-| Contract → code | Số vòng đổi schema, người chịu trách nhiệm | Có thể giảm bàn giao bằng ví dụ chung không? |
-| Code → review | PR size, thời gian chờ reviewer, số lần trả lại | Reviewer là bottleneck hay PR quá lớn? |
-| Review → test tích hợp | Sẵn môi trường, tỷ lệ flaky, thời điểm test thật lần đầu | Vì sao bằng chứng tích hợp đến muộn? |
-| Done → release | Cửa sổ bắt buộc, việc bàn giao vận hành | Chờ này có thể giảm qua readiness sớm không? |
-| Release → người dùng | Tỷ lệ hoàn tất, lỗi thực, ticket support | Có giao đúng thứ người dùng cần không? |
+| Stream Segment | Real Observations to Gather | Lean Question |
+|---|---|---|
+| PBI selected → clarified | Decision wait times, follow-up question counts | Why start before examples are clear? |
+| Contract → code | Schema-change rounds, owners | Can shared examples reduce handoffs? |
+| Code → review | PR size, reviewer wait, bounce-backs | Is the reviewer overloaded or PRs too huge? |
+| Review → integration test | Environment readiness, flake rate, first real test timing | Why does integration evidence arrive so late? |
+| Done → release | Mandatory windows, ops handoff work | Can early readiness cut this wait? |
+| Release → users | Completion rate, real errors, support tickets | Did we ship what users actually needed? |
 
-### 13.4. Phát hiện nguyên nhân phải có bằng chứng
+### 13.4. Root Causes Require Evidence
 
-Giả sử ban đầu nhóm cho rằng **“QA chậm”** vì thẻ ở Verify lâu. Khi quan sát thực:
+Suppose the team initially blames **"slow QA"** because cards linger in Verify. Real observation reveals:
 
-- QA nhận một batch lớn vào cuối Sprint.
-- Nhiều PBI chưa có test data phù hợp.
-- API response chưa thống nhất khi hết chỗ.
-- Các test điều kiện đồng thời chỉ được thiết kế sau khi triển khai.
-- Chỉ một môi trường staging được nhiều nhóm chia sẻ.
+- QA gets one huge batch at Sprint end.
+- Many PBIs lack proper test data.
+- Full-course API error responses vary inconsistently.
+- Concurrency tests get designed only after coding.
+- One shared staging environment serves multiple teams.
 
-Giả thuyết hợp lý hơn là **kích thước batch lớn, làm rõ muộn và hạ tầng test không sẵn** gây chờ và rework. Nhưng ngay cả giả thuyết ấy vẫn cần kiểm chứng bằng lịch sử hạng mục, CI và thử nghiệm.
+A sharper hypothesis is that **large batches, late clarification, and unready test infrastructure** cause waiting and rework. Even that hypothesis must be checked against item history, CI logs, and trials.
 
-### 13.5. Lãng phí liên quan các triệu chứng
+### 13.5. Wastes Linked to Symptoms
 
-| Triệu chứng | Dạng lãng phí có thể liên quan | Cơ chế cần kiểm tra |
-| --- | --- | --- |
-| UI và API hiểu khác nhau về lỗi hết chỗ | Defects, transportation, overprocessing | Contract/acceptance examples đến muộn. |
-| Nhiều PBI dở và cuối Sprint mới test | Inventory, waiting, mura/muri | WIP cao, không có chính sách tập trung hoàn tất. |
-| Mỗi người phải tự tìm dashboard/build | Motion | Tài liệu/observability phân tán, quyền truy cập thiếu rõ. |
-| Mọi PR phải chờ một chuyên gia | Waiting, muri | Quyền review và khả năng dự phòng không phù hợp. |
-| Người dùng hỏi support sau timeout | Defects/rework và có thể overprocessing | Trạng thái kết quả chưa rõ hoặc thiếu đường tra an toàn. |
-| Tính năng bổ sung không có bằng chứng dùng | Overproduction | Product discovery chưa kiểm chứng giá trị. |
+| Symptom | Potentially Linked Wastes | Mechanism to Check |
+|---|---|---|
+| UI and API disagree on full-course errors | Defects, transportation, overprocessing | Contracts/acceptance examples arrived late. |
+| High open PBIs and late Sprint-end testing | Inventory, waiting, mura/muri | High WIP, no finish-first policy. |
+| Everyone hunts dashboards/builds | Motion | Scattered docs/observability, unclear permissions. |
+| Every PR waits on one specialist | Waiting, muri | Review rights and backup coverage misaligned. |
+| Users ask support after timeouts | Defects/rework and possibly overprocessing | Unclear status or missing safe lookup path. |
+| Extra features lack usage evidence | Overproduction | Discovery failed to verify value. |
 
-**Một triệu chứng có thể liên quan nhiều dạng waste.** Bảng chỉ giúp nêu câu hỏi, không thay việc phân tích nguyên nhân.
+**One symptom can involve multiple wastes.** The table prompts inquiry; it does not replace root-cause analysis.
 
-### 13.6. Chọn một thử nghiệm cải tiến nhỏ
+### 13.6. Pick One Small Improvement Experiment
 
-Nhóm đặt giả thuyết:
+The team hypothesizes:
 
-> Nếu **làm rõ trạng thái đăng ký, retry và hết chỗ trước coding**, đồng thời viết contract/integration examples từ refinement, thời gian chờ và làm lại tại Verify sẽ giảm vì sai khác giữa các thành phần được phát hiện sớm; **DoD và kiểm thử quyền/dữ liệu không được hạ**.
+> If we **clarify enrollment, retry, and full-seat states before coding**, and write contract/integration examples during refinement, waiting and rework at Verify will drop because component mismatches surface early; **DoD and permission/data tests must not be lowered**.
 
-Một thử nghiệm trên **hai PBI cùng loại**, nếu có đủ điều kiện:
+An experiment across **two comparable PBIs**, when conditions permit:
 
-1. PO, Developers, người kiểm thử và đầu mối API chọn ví dụ chấp nhận quan trọng.
-2. Ghi contract cho success, already enrolled, no seats, unauthorized, timeout.
-3. Viết contract tests và chuẩn bị test data/môi trường sớm.
-4. Chia thay đổi thành PR nhỏ, tích hợp thường xuyên.
-5. Theo dõi waiting time ở Verify và vòng rework vì lệch hợp đồng.
-6. Xem security/concurrency tests và lỗi sau release như **guardrails**.
+1. PO, Developers, tester, and API lead pick key acceptance examples.
+2. Document contracts for success, already enrolled, no seats, unauthorized, timeout.
+3. Write contract tests and prepare test data/envs early.
+4. Slice work into small PRs and integrate frequently.
+5. Track Verify wait time and contract-mismatch rework loops.
+6. Monitor security/concurrency tests and post-release bugs as **guardrails**.
 
-Không thay toàn bộ tổ chức hoặc dựng công cụ mới ngay để giải quyết giả thuyết này.
+Do not reorganize the whole company or buy new tools immediately to test this hypothesis.
 
-### 13.7. Bằng chứng giả định sau thử
+### 13.7. Hypothetical Post-Trial Evidence
 
-| Dấu hiệu | Kỳ nền (giả định) | Kỳ thử (giả định) | Cách hiểu thận trọng |
-| --- | ---: | ---: | --- |
-| Số PBI tương tự đã Finished | 8 | 9 | Số lượng nhỏ, chưa thể suy năng suất toàn đội. |
-| Thời gian chờ Verify trung vị | 3 ngày | 1,5 ngày | Có tín hiệu giảm hàng đợi; cần kiểm tra loại việc và môi trường. |
-| Số vòng sửa contract đã ghi | 6 | 2 | Có thể contract-first hữu ích, nhưng còn yếu tố gây nhiễu. |
-| Cycle time trung vị | 12 ngày | 9 ngày | Gợi ý kết quả toàn luồng cải thiện trong mẫu. |
-| Lỗi dữ liệu nghiêm trọng quan sát | 0 | 0 | Không chứng minh không còn rủi ro với mẫu nhỏ. |
+| Signal | Baseline Period (Hypothetical) | Trial Period (Hypothetical) | Cautious Reading |
+|---|---|---|---|
+| Comparable PBIs Finished | 8 | 9 | Small count; cannot infer whole-team speed. |
+| Median Verify wait time | 3 days | 1.5 days | Signal of smaller queue; verify work type and env. |
+| Logged contract-fix rounds | 6 | 2 | Contract-first may help, though confounders exist. |
+| Median cycle time | 12 days | 9 days | Suggests end-to-end improvement within sample. |
+| Severe data bugs observed | 0 | 0 | Small sample cannot prove zero remaining risk. |
 
-Đây là **dữ liệu tạo để học cách phân tích**. Cần hỏi có thay đổi công suất, lịch nghỉ, loại PBI, cách đếm, mức hỗ trợ của các nhóm hay không. Nếu chỉ hai PBI được áp dụng thực sự, không thể coi cả bảng kỳ thử là hiệu ứng riêng của hai PBI mà không phân loại; phải **giữ phạm vi quan sát và phạm vi thử nhất quán**.
+This is **teaching data to practice analysis**. Check whether capacity, holidays, PBI types, counting rules, or neighbor-team support changed. If only two PBIs used the new practice, do not treat the entire trial period table as the effect of two PBIs without filtering; keep **observation scope and intervention scope aligned**.
 
-### 13.8. Quyết định sau thử
+### 13.8. Post-Trial Decisions
 
-Có thể:
+Options:
 
-- **Duy trì** làm rõ bằng ví dụ và contract tests nếu bằng chứng hữu ích, rủi ro chấp nhận và chi phí hợp lý.
-- **Điều chỉnh** nếu mất quá nhiều thời gian họp hoặc cùng một vấn đề vẫn lặp lại.
-- **Thử tiếp trên nhóm PBI khác** nếu còn bất định.
-- **Hoàn tác một bước không hiệu quả** nếu nó chỉ tăng quá trình mà không giảm chờ hoặc sai lỗi.
+- **Keep** example clarification and contract tests if evidence holds, risk stays acceptable, and overhead fits.
+- **Adjust** if meetings run too long or the same mismatch recurs.
+- **Trial on another PBI group** if uncertainty persists.
+- **Revert an ineffective step** if it adds process without cutting waits or bugs.
 
-Sau đó xem **điểm nghẽn mới**: nếu Verify nhanh hơn nhưng release vẫn chờ hai tuần vì môi trường, nhóm chuyển vòng cải tiến sang điều kiện release thay vì tiếp tục tối ưu một bước đã đủ tốt.
+Then inspect the **next bottleneck**: if Verify speeds up while releases still stall two weeks on environments, shift the next improvement cycle to release readiness instead of over-optimizing a step that is already healthy.
 
-## 14. Tổ chức một buổi Value Stream Mapping có giá trị
+## 14. Running a Valuable Value Stream Mapping Session
 
-### 14.1. Chọn đúng người và đúng phạm vi
+### 14.1. Invite the Right People and Scope
 
-Một buổi VSM có thể mời những người **thực sự nhìn thấy các phần của luồng**:
+A VSM session benefits from people who **actually see each segment of the flow**:
 
-- Product Owner/người hiểu mục tiêu và phản hồi người dùng.
-- Developers tham gia code, review, tích hợp.
-- Kiểm thử hoặc người phụ trách chất lượng.
-- Nền tảng/CI/vận hành nếu hàng đợi ở môi trường hoặc release.
-- Support/đại diện người dùng nếu flow cần nhìn tới kết quả sau phát hành.
-- Người có thẩm quyền về rủi ro/đối tác nếu một điều kiện quan trọng nằm ngoài nhóm.
+- Product Owner / someone knowing goals and user feedback.
+- Developers writing, reviewing, integrating code.
+- Testers or quality leads.
+- Platform/CI/ops if queues sit at environments or releases.
+- Support/user reps if post-release outcomes need visibility.
+- Risk/partner owners if critical constraints sit outside the team.
 
-Không cần mọi quản lý tham dự mọi buổi. **Thiếu người trực tiếp làm công việc** thường gây sai lệch lớn hơn thiếu một bảng biểu đẹp.
+Every manager need not attend every session. **Missing the people doing the actual work** skews reality far worse than lacking pretty charts.
 
-### 14.2. Quy trình workshop tham khảo
+### 14.2. Reference Workshop Flow
 
-**Bước 1 — Chốt câu hỏi:** ví dụ “vì sao lát cắt đăng ký từ Started tới được sử dụng mất lâu?” Không bắt đầu bằng “chứng minh QA đang là bottleneck”.
+**Step 1 — Lock the question:** e.g., "why does an enrollment slice take so long from Started to usable?" Never start with "prove QA is the bottleneck."
 
-**Bước 2 — Chọn item mẫu:** lấy hạng mục thực có đặc điểm tương tự, gồm cả item bị chặn hoặc làm lại, không chỉ những item đẹp.
+**Step 2 — Pick real sample items:** grab representative items including blocked or reworked ones, not just smooth ones.
 
-**Bước 3 — Vẽ bước và mốc:** xác định đầu vào, đầu ra, chính sách chuyển, người quyết, nơi ghi dữ liệu.
+**Step 3 — Map steps and milestones:** identify inputs, outputs, transition rules, decision-makers, and data sources.
 
-**Bước 4 — Ghi hoạt động và chờ:** touch time, queue time, WIP, blocked, vòng rework; nêu phần chưa có dữ liệu.
+**Step 4 — Capture work and wait times:** touch time, queue time, WIP, blockers, rework loops; flag missing data.
 
-**Bước 5 — Chỉ ra Muda/Mura/Muri:** phân loại như giả thuyết, hỏi nguồn gốc hệ thống và điều kiện bắt buộc.
+**Step 5 — Spot Muda/Mura/Muri:** tag as hypotheses, asking for systemic roots and mandatory controls.
 
-**Bước 6 — Tìm một hướng cải tiến:** so mức tác động giá trị, chi phí/rủi ro và khả năng thử nhỏ.
+**Step 6 — Pick one improvement direction:** weigh value impact, cost/risk, and small-test feasibility.
 
-**Bước 7 — Vẽ future state có điều kiện:** mô tả cách làm mới, nguyên tắc bảo vệ và tín hiệu sẽ thay đổi.
+**Step 7 — Sketch a conditional future state:** describe new ways, safeguards, and expected changing signals.
 
-**Bước 8 — Chọn thử nghiệm và owner:** đặt baseline, giả thuyết, metric, guardrails, thời điểm xem lại.
+**Step 8 — Assign experiment and owner:** set baseline, hypothesis, metrics, guardrails, review date.
 
-**Bước 9 — Theo dõi bằng dữ liệu thật:** không kết thúc ở việc đã “tổ chức VSM”.
+**Step 9 — Track with real data:** never stop merely because "we held a VSM."
 
-### 14.3. Một mẫu VSM có thể dùng ngay
+### 14.3. Ready-to-Use VSM Template
 
 ~~~text
-Value stream: [Tên hành trình giá trị]
-Người nhận giá trị: [Ai?]
-Kết quả mong muốn: [Hành vi/outcome]
-Bắt đầu: [Mốc/điều kiện Started]
-Kết thúc: [Mốc/điều kiện nhận giá trị]
-Loại item: [PBI / defect / service request ...]
-Khoảng quan sát: [Từ ... tới ...]
-Nguồn dữ liệu: [Bảng/CI/log/phỏng vấn ...]
+Value stream: [Value journey name]
+Value recipient: [Who?]
+Desired outcome: [Behavior/outcome]
+Start: [Started milestone/condition]
+End: [Value-received milestone/condition]
+Item type: [PBI / defect / service request ...]
+Observation window: [From ... to ...]
+Data sources: [Board/CI/logs/interviews ...]
 
-Bước | Bên chịu trách nhiệm | Active time | Waiting time
-     | WIP | Điều kiện chuyển | Rework / blocker / ràng buộc
+Step | Owner | Active time | Waiting time
+     | WIP | Transition criteria | Rework / blocker / constraints
 ...
 
-Tổng elapsed time: [...]
-Tổng active time theo định nghĩa: [...]
-Phần chờ / giới hạn đo: [...]
-Những giả thuyết lãng phí chính: [...]
-Những kiểm soát bắt buộc phải giữ: [...]
-Các câu hỏi còn thiếu bằng chứng: [...]
+Total elapsed time: [...]
+Total defined active time: [...]
+Wait share / measurement limits: [...]
+Primary waste hypotheses: [...]
+Mandatory controls to keep: [...]
+Questions still lacking evidence: [...]
 
 Future state hypothesis: [...]
-Experiment nhỏ: [...]
-Metric chính: [...]
+Small experiment: [...]
+Primary metric: [...]
 Guardrails: [...]
 Owner: [...]
-Ngày xem lại: [...]
-Quyết định: Giữ / Chỉnh / Hoàn tác / Tiếp tục kiểm tra
+Review date: [...]
+Decision: Keep / Adjust / Revert / Continue testing
 ~~~
 
-### 14.4. Bốn lỗi thường gặp khi làm VSM
+### 14.4. Four Common VSM Mistakes
 
-- **Dùng quy trình lý tưởng**, không theo hạng mục thật, bỏ qua hàng đợi ngầm.
-- **Vẽ sơ đồ phòng ban**, không thể hiện luồng nhu cầu tới kết quả người dùng.
-- **Không phân biệt thời gian làm/chờ và các mốc đo**, khiến số liệu không so được.
-- **Không dẫn tới thử nghiệm**, chỉ dán ảnh bản đồ lên tài liệu rồi để đó.
+- **Mapping an ideal process**, ignoring real items and hidden queues.
+- **Drawing org charts**, failing to trace demand through to user outcomes.
+- **Blurring active/wait times and boundaries**, making numbers incomparable.
+- **Producing zero experiments**, pinning a diagram into docs and forgetting it.
 
-Một VSM đơn giản nhưng cập nhật từ công việc thực thường hữu ích hơn sơ đồ phức tạp không có owner hoặc dữ liệu.
+A simple VSM updated from real work beats a complex map lacking owners or data.
 
-## 15. Chọn đối sách Lean: loại bỏ, giảm, đơn giản hóa hay tự động hóa?
+## 15. Choosing Lean Countermeasures: Eliminate, Reduce, Simplify, or Automate?
 
-### 15.1. Đừng tự động hóa một bước không cần tồn tại
+### 15.1. Never Automate a Step That Should Not Exist
 
-Thứ tự câu hỏi có ích:
+Useful question order:
 
-1. **Có cần bước này không?** Nếu không tạo giá trị, không bảo vệ rủi ro và không bắt buộc, thử loại bỏ.
-2. **Có thể giảm yêu cầu/batch size không?** Nếu cần, giữ mức tối thiểu đủ kiểm chứng.
-3. **Có thể làm sớm và tự phục vụ không?** Đưa feedback về gần điểm tạo công việc.
-4. **Có thể tự động hóa an toàn không?** Chỉ khi quy tắc đủ rõ và có kiểm chứng.
-5. **Có thể giảm việc quay lại không?** Thiết kế test/hợp đồng làm rõ trước.
-6. **Có thể thay ranh giới sở hữu/kiến trúc không?** Khi phụ thuộc lặp lại và đủ bằng chứng.
+1. **Is this step needed?** If it adds no value, guards no risk, and is non-mandatory, try removing it.
+2. **Can scope/batch size shrink?** Keep only the minimum verifiable slice.
+3. **Can it move earlier and self-serve?** Shift feedback closer to where work happens.
+4. **Can it be automated safely?** Only once rules are clear and verifiable.
+5. **Can bounce-backs shrink?** Design upfront tests/contracts.
+6. **Should ownership/architecture boundaries shift?** When dependencies repeat with sufficient proof.
 
-Ví dụ, tự động gửi ba email nhắc một bước phê duyệt trùng lặp có thể **tăng output thông báo** nhưng không rút ngắn luồng. Hãy hỏi trước liệu bước phê duyệt đó **có phải điều kiện cần hoặc có thể thay bằng kiểm soát tự động hợp lệ** không.
+For instance, automating three reminder emails for a redundant approval step **increases notification output** without shortening flow. Ask first whether that approval **is truly required or replaceable by valid automated checks**.
 
-### 15.2. Ma trận đối sách theo dạng waste
+### 15.2. Countermeasure Matrix by Waste Pattern
 
-| Dấu hiệu | Nguyên nhân cần xác minh | Thử nghiệm ưu tiên |
-| --- | --- | --- |
-| PR chờ review lâu | Reviewer duy nhất, PR lớn, tiêu chí mơ hồ. | Reviewer dự phòng đủ quyền; chia PR hẹp và rõ rủi ro. |
-| Integration lỗi cuối Sprint | Ghép muộn, contract thiếu test, test data yếu. | Contract-first, CI liên tục, test từ refinement. |
-| WIP tăng, throughput không tăng | Mở nhiều item khi bước Verify đã nghẽn. | Giới hạn WIP, swarming hoàn tất, xem blocker. |
-| Support hỏi cùng câu sau timeout | Thông báo UI mơ hồ hoặc thiếu tra trạng thái. | Quan sát người dùng, cải thiện trạng thái và test retry an toàn. |
-| Dashboard ít ai dùng | Không kiểm chứng nhu cầu thực. | Phỏng vấn tác vụ, prototype, thử outcome nhỏ. |
-| Lặp ghi dữ liệu giữa công cụ | Nhiều bản sao thủ công và quy trình bàn giao. | Một nguồn sự thật, tự động hóa truyền dữ liệu hợp lệ. |
-| Một môi trường test bị tranh chấp | Công suất, quyền hoặc cách cấp môi trường. | Self-service có guardrails, cách ly và lịch phù hợp. |
-| Một chuyên gia liên tục quá tải | Kiến thức và quyền tập trung. | Pairing, documentation theo việc, người dự phòng có thẩm quyền. |
+| Signal | Cause to Verify | Priority Experiment |
+|---|---|---|
+| PRs wait long in review | Single reviewer, oversized PRs, vague criteria. | Authorized backup reviewers; smaller, risk-clear PRs. |
+| Sprint-end integration failures | Late merging, untested contracts, weak test data. | Contract-first, continuous CI, tests from refinement. |
+| WIP grows while throughput stalls | Opening items while Verify is clogged. | Limit WIP, swarm to finish, inspect blockers. |
+| Support gets repeat timeout questions | Confusing UI notice or missing status lookup. | Observe users, improve statuses, test safe retries. |
+| Dashboards go unused | Never validated real demand. | Task interviews, prototypes, test small outcomes. |
+| Duplicate data entry across tools | Manual copies and handoff chores. | Single source of truth, valid data-sync automation. |
+| Test environment contention | Capacity, access, or provisioning model. | Guardrailed self-service, isolation, scheduling. |
+| One specialist constantly overloaded | Siloed knowledge and permissions. | Pairing, task docs, authorized backups. |
 
-Một đối sách phải có **cơ chế tác động**. Không nên mua công cụ chỉ vì “có vẻ Lean”.
+A countermeasure needs **a clear causal mechanism**. Do not buy tools just because they "sound Lean."
 
-### 15.3. Chọn thử nghiệm bằng giá trị, rủi ro và khả năng học
+### 15.3. Select Experiments by Value, Risk, and Learnability
 
-Giả sử nhóm có ba ý tưởng:
+Suppose a team considers three ideas:
 
-| Ý tưởng | Giá trị nếu đúng | Rủi ro/chi phí | Khả năng thử nhỏ |
-| --- | --- | --- | --- |
-| Chốt contract API bằng ví dụ sớm | Có thể giảm rework và waiting | Thấp–vừa, cần đúng người | Cao |
-| Mua nền tảng quản lý công việc mới toàn công ty | Chưa rõ có xử lý bottleneck | Chi phí và gián đoạn lớn | Thấp |
-| Bỏ hết integration tests để giảm CI time | Tăng tốc báo cáo nhưng có nguy cơ lỗi | Rủi ro chất lượng cao, có thể không hợp lệ | **Không chấp nhận** |
+| Idea | Value If Right | Risk / Cost | Small-Test Feasibility |
+|---|---|---|---|
+| Lock API contracts with early examples | May cut rework and waiting | Low–medium, needs right people | High |
+| Buy new company-wide work-tracking platform | Unclear if it fixes bottleneck | Huge cost and disruption | Low |
+| Delete all integration tests to speed CI | Speeds reports while risking defects | High quality risk, likely invalid | **Unacceptable** |
 
-Thường nên thử thay đổi nhỏ có **lý do rõ, bằng chứng quan sát được và guardrails**, thay vì cố thực hiện một chương trình tái cấu trúc lớn khi chưa có giả thuyết tốt.
+Prefer small changes with **clear rationale, observable evidence, and guardrails**, over massive reorganizations lacking solid hypotheses.
 
-### 15.4. Theory of Constraints hỗ trợ nhìn nút thắt
+### 15.4. Theory of Constraints Complements Viewing Bottlenecks
 
-**Theory of Constraints (TOC)** là một cách nhìn liên quan nhưng **không đồng nhất Lean**: hệ thống có ràng buộc chi phối khả năng tạo ra thông lượng. Có thể dùng tư duy này để:
+**Theory of Constraints (TOC)** is a related yet **not identical perspective to Lean**: a system has a constraint governing overall throughput. Use this lens to:
 
-1. Nhận diện **ràng buộc hiện tại** dựa trên quan sát.
-2. Tận dụng nó hợp lý, tránh lãng phí năng lực khan hiếm.
-3. Điều chỉnh các bước khác theo khả năng hệ thống, không đẩy hàng đợi vô hạn vào ràng buộc.
-4. Cân nhắc nâng năng lực ràng buộc khi có đủ bằng chứng.
-5. Quan sát ràng buộc mới khi hệ thống thay đổi.
+1. Identify the **current constraint** from observation.
+2. Exploit it sensibly without wasting scarce capacity.
+3. Subordinate other steps to system pace rather than flooding the constraint with queues.
+4. Consider elevating constraint capacity once evidence warrants.
+5. Watch for the next constraint once the system shifts.
 
-Ví dụ nếu một môi trường integration là bottleneck, **tăng gấp đôi số PR mới** không làm môi trường test xử lý nhanh hơn. Cần giảm hàng đợi, ưu tiên test theo rủi ro hoặc cải thiện khả năng cấp môi trường an toàn.
+For example, if one integration environment is the bottleneck, **doubling new PRs** will not speed testing up. Cut queues, prioritize risk-based tests, or safely expand environment provisioning.
 
-### 15.5. Không nên tối ưu từng bước một cách mù quáng
+### 15.5. Do Not Optimize Steps Blindly
 
-Khi review nhanh gấp đôi nhưng bộ kiểm thử tích hợp chậm thêm, **cycle time toàn luồng** có thể không cải thiện. Hãy kiểm tra:
+Doubling review speed while slowing integration testing may leave **whole-flow cycle time** unchanged. Inspect:
 
-- VSM từ đầu tới cuối.
-- WIP và tuổi ở các bước liền kề.
-- Lỗi, rework và thời gian phục hồi.
-- Tải của các nhóm cung cấp.
-- Outcome người dùng sau khi phát hành.
+- End-to-end VSM.
+- WIP and age in adjacent steps.
+- Defects, rework, and recovery times.
+- Load on supplying teams.
+- Post-release user outcomes.
 
-Lean cần **tối ưu hệ thống**, không chỉ làm đẹp một cột hoặc một nhóm.
+Lean demands **optimizing the system**, not polishing one column or team.
 
-## 16. PDCA/Kaizen: biến quan sát lãng phí thành thử nghiệm có kiểm chứng
+## 16. PDCA/Kaizen: Turning Waste Observations into Verified Experiments
 
-### 16.1. Chu trình PDCA
+### 16.1. PDCA Cycle
 
-| Bước | Câu hỏi | Đầu ra |
-| --- | --- | --- |
-| **Plan** | Vấn đề nào? Baseline nào? Cơ chế giả thuyết? Cách thử và rủi ro? | Bản ghi thử nghiệm, metric và guardrails. |
-| **Do** | Thực hiện thay đổi nhỏ ở đâu, ai làm và điều gì xảy ra? | Bằng chứng thực thi, sai lệch kế hoạch. |
-| **Check** | Kết quả có khớp dự đoán? Tác động phụ? Giới hạn dữ liệu? | So sánh quan sát với giả thuyết, bất định. |
-| **Act** | Giữ, điều chỉnh, hoàn tác hay thử giả thuyết khác? | Quyết định và bước học kế tiếp. |
+| Step | Question | Output |
+|---|---|---|
+| **Plan** | What problem? What baseline? Causal hypothesis? Test and risks? | Experiment brief, metrics, guardrails. |
+| **Do** | Where did small change run, who acted, what happened? | Execution evidence, plan deviations. |
+| **Check** | Did results match predictions? Side effects? Data limits? | Observation vs. hypothesis comparison, uncertainty. |
+| **Act** | Keep, adjust, revert, or test another hypothesis? | Decision and next learning step. |
 
-Biến thể **PDSA (Plan–Do–Study–Act)** nhấn mạnh việc **nghiên cứu điều quan sát được** thay vì chỉ tích dấu thành công/thất bại. Một vòng cải tiến có thể dùng tên PDCA hay PDSA miễn là kiểm chứng giả thuyết thực sự.
+The **PDSA (Plan–Do–Study–Act)** variant emphasizes **studying observations** rather than rubber-stamping pass/fail. Either PDCA or PDSA works as long as hypotheses get genuinely tested.
 
-### 16.2. Mẫu giả thuyết
+### 16.2. Hypothesis Template
 
 ~~~text
-Chúng tôi quan sát: [sự kiện, phạm vi, thời gian, nguồn]
-Khoảng cách cần cải thiện: [trạng thái hiện tại -> trạng thái mục tiêu]
-Chúng tôi giả định: [cơ chế có thể sai]
+We observed: [events, scope, timeframe, source]
+Gap to improve: [current state -> target state]
+We hypothesize: [mechanism that may be wrong]
 
-Nếu thử [thay đổi nhỏ, có quyền, phạm vi rõ],
-thì [metric chính] sẽ thay đổi theo [dự đoán],
-vì [cơ chế kỳ vọng].
+If we try [small authorized change, clear scope],
+then [primary metric] will shift as [prediction],
+because [expected mechanism].
 
 Baseline: [...]
-Metric chính: [...]
-Guardrails: [DoD, lỗi, bảo mật, riêng tư, workload...]
-Yếu tố có thể gây nhiễu: [...]
-Người thực hiện / người quyết: [...]
-Thời điểm xem: [...]
-Điều kiện dừng / hoàn tác: [...]
+Primary metric: [...]
+Guardrails: [DoD, defects, security, privacy, workload...]
+Potential confounders: [...]
+Executor / decision-maker: [...]
+Review date: [...]
+Stop / revert conditions: [...]
 
-Kết quả: [...]
-Điều còn chưa chắc: [...]
-Quyết định và việc tiếp: [...]
+Results: [...]
+Remaining uncertainties: [...]
+Decision and next action: [...]
 ~~~
 
-### 16.3. Ví dụ: giảm review waiting time
+### 16.3. Example: Cutting Review Waiting Time
 
-**Quan sát giả định:** Trong hai tuần, 7/12 PR đủ điều kiện review chờ hơn một ngày làm việc.
+**Hypothetical observation:** over two weeks, 7/12 review-ready PRs waited more than one working day.
 
-**Giả thuyết:** Nếu có người review dự phòng đủ chuyên môn và PR được mở nhỏ sớm, thời gian chờ tới review có ích sẽ giảm vì bớt phụ thuộc một người và giảm chi phí nhận ngữ cảnh.
+**Hypothesis:** if qualified backup reviewers exist and small PRs open early, wait time to useful review will drop by reducing single-person queues and context-reading overhead.
 
-**Thử:** áp dụng trên một loại PR có rủi ro vừa trong hai tuần; giữ quy tắc review bắt buộc.
+**Trial:** apply to medium-risk PRs for two weeks while preserving mandatory review rules.
 
-**Metric:** thời gian Ready for Review → review có ích.
+**Metric:** Ready for Review → useful review timestamp.
 
-**Guardrails:** lỗi sau merge, mức độ review, tải reviewer và giờ làm thêm.
+**Guardrails:** post-merge defects, review thoroughness, reviewer load, overtime.
 
-**Cách học:** Nếu thời gian chờ không giảm nhưng log cho thấy phần lớn thời gian là **chờ CI**, đổi giả thuyết sang CI capacity thay vì ép reviewer trả lời nhanh hơn.
+**Learning:** if wait time stays flat while logs show most delay is **waiting on CI**, pivot the hypothesis to CI capacity instead of pressuring reviewers to reply faster.
 
-### 16.4. Giả thuyết có thể thất bại vẫn hữu ích
+### 16.4. Falsified Hypotheses Still Deliver Value
 
-Một nhóm thử thêm buổi họp để “giảm lệch thông tin” nhưng:
+A team tries adding a sync meeting to "cut miscommunication," yet:
 
-- Thời gian chờ vẫn như cũ.
-- Người tham gia mất thời gian tập trung.
-- Contract mismatch chỉ giảm khi nhóm bắt đầu có test.
+- Wait times stay unchanged.
+- Participants lose focus time.
+- Contract mismatches drop only after adding automated tests.
 
-Đó là một **bài học có giá trị**: buổi họp không phải cơ chế chính. Nhóm có thể ngừng họp thử và tập trung vào hợp đồng/tích hợp. Cần phân biệt **thử nghiệm được kiểm soát, có học hỏi** với thay đổi bất cẩn gây hại cho người dùng.
+That is a **valuable lesson**: meetings were not the core mechanism. Drop the trial meeting and focus on contracts/integration. Distinguish **controlled, learning-focused experiments** from reckless edits harming users.
 
-### 16.5. Kaizen và tôn trọng người làm
+### 16.5. Kaizen and Respect for Builders
 
-**Kaizen** nhấn mạnh cải tiến thường xuyên từ hiểu biết của người trực tiếp làm việc. Nhân viên support, QA, Developers, Product Owner và vận hành đều có thể nhìn thấy những lãng phí mà dashboard chưa thể hiện.
+**Kaizen** emphasizes continuous improvement powered by insights from those doing the work. Support, QA, Developers, Product Owners, and ops spot waste dashboards miss.
 
-Cải tiến tốt không nên:
+Good improvement never:
 
-- Yêu cầu người báo lỗi phải tự gánh toàn bộ việc sửa.
-- Biến chỉ số lãng phí thành danh sách người “kém năng suất”.
-- Giữ một quy trình chỉ vì cấp trên từng chọn nó.
-- Buộc mọi cải tiến nhỏ xin thêm một tầng phê duyệt không cần thiết.
+- Forces whoever reports a bug to fix everything alone.
+- Turns waste metrics into lists of "low-productivity" individuals.
+- Keeps a bad process just because leadership picked it earlier.
+- Forces tiny improvements through extra unnecessary approval gates.
 
-Cần có **quyền nêu vấn đề, sự minh bạch, trách nhiệm và điều kiện thử nghiệm an toàn**. Tôn trọng con người không loại bỏ trách nhiệm chuyên môn hay nghĩa vụ giải quyết lỗi.
+Provide **voice to raise problems, transparency, accountability, and safe experiment bounds**. Respecting people never removes professional responsibility or duty to fix defects.
 
-## 17. Đo lường Lean: tránh tối ưu chỉ số thay vì giá trị
+## 17. Lean Measurement: Avoid Optimizing Metrics Over Value
 
-### 17.1. Ba lớp chỉ số
+### 17.1. Three Metric Layers
 
-| Lớp | Câu hỏi | Ví dụ |
-| --- | --- | --- |
-| **Activity/output** | Chúng ta đã làm gì? | Viết contract tests, giảm số cuộc họp, tạo automation. |
-| **Flow/process** | Giá trị đi qua hệ thống có tốt hơn không? | Cycle time, blocked time, WIP, work item age. |
-| **Outcome/quality** | Người dùng có được lợi và hệ thống có đáng tin cậy hơn không? | Hoàn tất tự đăng ký, ít lỗi dữ liệu, ít phải nhờ support. |
+| Layer | Question | Examples |
+|---|---|---|
+| **Activity/output** | What did we do? | Wrote contract tests, cut meetings, built automation. |
+| **Flow/process** | Is value flowing better through the system? | Cycle time, blocked time, WIP, work item age. |
+| **Outcome/quality** | Do users benefit and is the system more reliable? | Self-enrollment completion, fewer data errors, fewer support contacts. |
 
-Một thử nghiệm có thể tăng số integration tests (**output**) nhưng không cải thiện chất lượng vì test trùng hoặc flaky. Một thay đổi có thể giảm cycle time (**flow**) bằng cách bỏ test, nhưng làm outcome/quality xấu đi. Cần đo các lớp **đúng với giả thuyết** và có guardrails.
+An experiment can raise integration test counts (**output**) without boosting quality if tests are redundant or flaky. A tweak can slash cycle time (**flow**) by dropping tests while degrading outcomes/quality. Measure layers **aligned to the hypothesis** alongside guardrails.
 
-### 17.2. Định nghĩa metrics nhất quán
+### 17.2. Consistent Metric Definitions
 
 ~~~text
-Value stream: Đăng ký khóa miễn phí
-Loại item: PBI lát cắt dọc đã chọn
-Started: Khi Developers bắt đầu xử lý item
-Finished: Khi item đạt chính sách Done đã công bố
-Lead time người dùng: Từ một mốc nhu cầu xác định tới khả năng sử dụng
-Cycle time: Started tới Finished theo Definition of Workflow
-Work item age: Started tới hiện tại cho item chưa Finished
-Throughput: Số item Finished trong một khoảng đo
-Blocked time: Các khoảng không thể tiến triển do blocker đã ghi
-Flow efficiency: Active time / elapsed time theo cách đếm thống nhất
-Quality guardrails: DoD, lỗi hậu phát hành, dữ liệu, phân quyền
-User outcome: Học viên tự hoàn tất/tra trạng thái theo định nghĩa
+Value stream: Free course enrollment
+Item type: Selected vertical-slice PBIs
+Started: When Developers begin working the item
+Finished: When item meets published Done policy
+User lead time: From defined demand milestone to usability
+Cycle time: Started to Finished per Definition of Workflow
+Work item age: Started to now for unfinished items
+Throughput: Finished items per measurement window
+Blocked time: Intervals unable to progress due to logged blockers
+Flow efficiency: Active time / elapsed time under consistent counting
+Quality guardrails: DoD, post-release bugs, data, permissions
+User outcome: Learners self-complete/check status as defined
 ~~~
 
-**Mốc Started/Finished không nên thay trong quá trình đo chỉ để số tốt hơn**. Nếu chính sách Done đổi (ví dụ từ “code merge” thành “đạt test tích hợp”), phải ghi đây là **đứt gãy định nghĩa**; dữ liệu hai kỳ không so trực tiếp.
+**Never shift Started/Finished milestones mid-measurement to make numbers look prettier.** If Done policy changes (e.g., from "code merged" to "passes integration tests"), log a **definition break**; before–after numbers are not directly comparable.
 
-### 17.3. Ví dụ dashboard đủ gọn để quyết định
+### 17.3. Compact Decision-Focused Dashboard Example
 
-| Metric | Mục đích | Cách dùng hợp lý |
-| --- | --- | --- |
-| Work item age lớn nhất | Phát hiện item mắc kẹt lâu | Hỏi vì sao, giúp gỡ blocker, không phạt người sở hữu. |
-| WIP theo bước | Thấy hàng đợi và quá tải | Thử pull policies hoặc tăng năng lực ở bottleneck. |
-| Cycle time phân bố | Thấy thời gian hoàn tất và biến động | Phân loại loại việc, tránh chỉ nhìn trung bình. |
-| Throughput theo thời gian | Thấy nhịp hoàn tất | Xem cùng WIP, tuổi item, giá trị và chất lượng. |
-| Blocked time theo nguyên nhân | Chọn lãng phí ưu tiên | Xác minh điểm nghẽn thay vì quy lỗi cá nhân. |
-| Rework/escaped defects | Bảo vệ chất lượng | Kiểm tra liệu cải tiến tốc độ có tạo lỗi mới. |
-| Tỷ lệ học viên tự hoàn tất | Đo giá trị sản phẩm | Kết hợp với hiểu hành vi, hỗ trợ và quyền riêng tư. |
-| Tải công việc và hỗ trợ | Bảo vệ tính bền vững | Tránh đẩy work sang QA/on-call hoặc giờ làm thêm. |
+| Metric | Purpose | Sensible Use |
+|---|---|---|
+| Max work item age | Catch long-stuck items | Ask why, help unblock, never punish owner. |
+| WIP by step | Spot queues and overload | Test pull policies or add capacity at bottleneck. |
+| Cycle time distribution | See completion times and variability | Segment by work type; avoid mean-only views. |
+| Throughput over time | Watch completion cadence | Read alongside WIP, age, value, and quality. |
+| Blocked time by cause | Prioritize top waste | Verify bottlenecks rather than blaming people. |
+| Rework/escaped defects | Guard quality | Check whether speed tweaks introduce new bugs. |
+| Self-completion rate | Measure product value | Pair with behavioral insight, support, and privacy. |
+| Workload and support load | Protect sustainability | Avoid dumping work onto QA/on-call or overtime. |
 
-Không cần dựng tất cả dashboard cùng lúc. Chọn **chỉ số chính, một vài chỉ báo nguyên nhân và guardrails**, rồi cập nhật khi học thêm.
+Do not build every chart at once. Pick **primary metric, a few causal indicators, and guardrails**, updating as learning grows.
 
-### 17.4. Các kiểu lệch metric
+### 17.4. Ways Metrics Get Distorted
 
-- **Velocity thành quota:** nhóm tăng story points bằng đổi cách ước lượng, không tăng giá trị.
-- **Số ticket Done thành năng suất:** tách task giả nhỏ, bỏ item khó.
-- **CI speed thành mục tiêu đơn:** tắt test chậm nhưng quan trọng.
-- **Flow efficiency tăng bằng cách bỏ active time cần thiết:** bỏ security review rồi báo “ít process hơn”.
-- **Không đếm item dở:** cycle time của item Done đẹp nhưng các item chờ vendor già đi.
-- **So nhóm khác nhau như một bảng xếp hạng:** bỏ qua loại việc, quy tắc Done, rủi ro và bối cảnh.
+- **Velocity becomes a quota:** teams inflate story points without increasing value.
+- **Done tickets equal productivity:** splitting fake tiny tasks, dodging hard items.
+- **CI speed as sole goal:** disabling slow yet vital tests.
+- **Boosting flow efficiency by cutting vital active time:** dropping security reviews to report "less process."
+- **Ignoring unfinished items:** Done cycle time looks sweet while vendor-waiting items rot.
+- **Ranking dissimilar teams on one leaderboard:** ignoring work types, Done rules, risks, and context.
 
-Metrics dùng để **hỏi và học**, không thay đánh giá chuyên môn hoặc dùng như thước đo phẩm chất con người.
+Metrics exist to **ask questions and learn**, never replacing professional judgment or measuring human worth.
 
-### 17.5. Yếu tố gây nhiễu và dữ liệu nhỏ
+### 17.5. Confounders and Small Data
 
-Nếu cycle time giảm từ 12 ngày xuống 8 ngày sau thử WIP limit, có thể:
+If cycle time drops from 12 days to 8 days after a WIP limit trial:
 
-- WIP limit góp phần giảm chờ.
-- PBI ở kỳ sau nhỏ hơn.
-- Một reviewer vừa trở lại sau nghỉ.
-- Môi trường kiểm thử đã được sửa cùng lúc.
-- DoD hoặc quy tắc ghi thời gian đã đổi.
+- The WIP limit may have cut waiting.
+- Later PBIs may have been smaller.
+- A reviewer may have returned from leave.
+- Test environments may have been fixed concurrently.
+- DoD or timestamp rules may have changed.
 
-Kết luận trung thực:
+Honest conclusion:
 
-> “Cycle time quan sát giảm trong mẫu theo cách đo đã công bố. Biện pháp WIP limit có thể góp phần, nhưng cần xem loại việc, thay đổi môi trường và chất lượng trước khi khẳng định tác dụng ổn định.”
+> "Observed cycle time dropped within the sample under published rules. The WIP limit may have contributed, yet work types, environment changes, and quality must be weighed before claiming a stable effect."
 
-Một mẫu nhỏ **có thể đủ để nhận thấy tín hiệu và chọn thử nghiệm kế tiếp**, nhưng không chứng minh quan hệ nhân quả tuyệt đối. Nếu quyết định có hậu quả lớn, cần bằng chứng và đánh giá tương xứng.
+Small samples **can reveal signals to pick the next experiment**, yet never prove absolute causality. When decisions carry heavy consequences, gather proportionate evidence.
 
-## 18. Áp dụng Lean trong Scrum mà không làm sai Scrum
+## 18. Applying Lean Inside Scrum Without Breaking Scrum
 
-### 18.1. Scrum và Lean có thể bổ sung nhau
+### 18.1. Scrum and Lean Reinforce Each Other
 
-**Scrum** là framework nhẹ nhằm giúp con người/nhóm/tổ chức tạo giá trị qua giải pháp thích ứng cho vấn đề phức tạp. **Lean** hỗ trợ nhìn giá trị và lãng phí trong toàn hệ thống. Scrum dựa trên thực nghiệm và tư duy Lean; hai cách nhìn không cạnh tranh trong mọi bối cảnh.
+**Scrum** is a lightweight framework helping people, teams, and organizations generate value through adaptive solutions for complex problems. **Lean** helps spot value and waste across the whole system. Scrum rests on empiricism and lean thinking; the two do not compete in most contexts.
 
-| Thành phần Scrum | Cơ hội dùng tư duy Lean | Cạm bẫy cần tránh |
-| --- | --- | --- |
-| **Product Goal** | Đảm bảo nhóm không tối ưu tốc độ xây thứ ít giá trị. | Thay goal bằng KPI số task hoặc story points. |
-| **Product Backlog** | Sắp thứ tự theo giá trị, rủi ro, thời gian chờ và chi phí trì hoãn. | Làm tất cả item chỉ vì đã được yêu cầu từ lâu. |
-| **Sprint Planning** | Chọn mục tiêu có thể tạo Increment, xem WIP/phụ thuộc, chia lát cắt. | Đổ đầy “công suất” bằng task bất chấp khả năng Done. |
-| **Sprint Backlog** | Minh bạch kế hoạch và điều chỉnh cách đạt Sprint Goal khi học thêm. | Dùng backlog như danh sách nhiệm vụ cố định do quản lý áp. |
-| **Daily Scrum** | Nhìn blocker, phối hợp hoàn tất, giảm hàng đợi. | Biến thành cuộc họp báo cáo trạng thái cho cấp trên. |
-| **Sprint Review** | Kiểm tra Increment và phản hồi thực tế về giá trị. | Chỉ trình diễn slide về số việc đã làm. |
-| **Sprint Retrospective** | Chọn một thử nghiệm loại lãng phí có thể đo. | Ghi danh sách ý tưởng nhưng không theo dõi kết quả. |
-| **Definition of Done** | Giữ chất lượng tại nguồn và tránh đẩy lỗi về sau. | Hạ DoD để “giảm bước thừa” và tăng velocity. |
+| Scrum Element | Lean Thinking Opportunity | Pitfall to Avoid |
+|---|---|---|
+| **Product Goal** | Ensure teams do not rush building low-value output. | Replacing goal with task or story-point KPIs. |
+| **Product Backlog** | Order by value, risk, wait time, and Cost of Delay. | Building every old request merely because it sat long. |
+| **Sprint Planning** | Pick Increment-capable goals, watch WIP/dependencies, slice small. | Cramming "capacity" with tasks regardless of Done ability. |
+| **Sprint Backlog** | Keep plans visible and adapt toward Sprint Goal as learning grows. | Treating backlog as rigid manager-assigned task list. |
+| **Daily Scrum** | Spot blockers, coordinate finishing, shrink queues. | Turning into status reporting to superiors. |
+| **Sprint Review** | Inspect real Increments and value feedback. | Reading slides about closed tasks. |
+| **Sprint Retrospective** | Pick one measurable waste-cutting experiment. | Listing ideas with zero follow-through. |
+| **Definition of Done** | Build quality at the source; prevent downstream bugs. | Lowering DoD to "cut steps" and boost velocity. |
 
-### 18.2. Ví dụ Retrospective theo PDCA
+### 18.2. PDCA Retrospective Example
 
-**Quan sát:** cuối ba Sprint liên tiếp, nhiều PBI ở Verify chưa đạt DoD.
+**Observation:** across three straight Sprints, multiple PBIs in Verify missed DoD.
 
-**Giả thuyết:** những PBI này được chia theo backend–frontend–QA và tích hợp muộn.
+**Hypothesis:** PBIs were split backend–frontend–QA and integrated late.
 
-**Thử nghiệm Sprint kế:** chọn hai PBI có thể chia lát cắt dọc; người hiểu API và test làm rõ ví dụ trước khi bắt đầu; chạy smoke integration test từ sớm.
+**Next-Sprint trial:** pick two vertically sliceable PBIs; API and test owners align examples upfront; run early smoke integration tests.
 
-**Đo:** thời điểm test đầu tiên chạy trên bản tích hợp, blocked time, work item age, số lần rework.
+**Measures:** time to first test on integrated build, blocked time, work item age, rework count.
 
-**Guardrails:** không bỏ test quyền/nhất quán dữ liệu, không tăng lỗi sau release hoặc tải QA.
+**Guardrails:** keep permission/data consistency tests; no rise in post-release bugs or QA burden.
 
-**Kiểm tra ở Retro sau:** xem giả thuyết có được ủng hộ không; nếu bottleneck thực là staging hỏng, thử cải tiến môi trường thay vì mở thêm cuộc họp.
+**Next Retro check:** see if evidence supports the hypothesis; if real bottlenecks trace to broken staging, improve environments rather than adding meetings.
 
-Một thử nghiệm có giá trị **không cần phải chờ một Sprint mới để xử lý blocker nghiêm trọng**. Developers có thể điều chỉnh kế hoạch trong Sprint và xử lý sự cố theo rủi ro ngay khi cần.
+Valuable experiments **need not wait for a new Sprint to fix severe blockers**. Developers can adapt Sprint plans and handle urgent risks right when needed.
 
-### 18.3. Sprint Goal khác mục tiêu làm đầy lịch
+### 18.3. Sprint Goals Differ from Schedule-Filling Quotas
 
-Một Sprint Goal hữu ích:
+Useful Sprint Goal:
 
-> “Học viên có thể tự đăng ký khóa miễn phí còn chỗ trên Increment đã tích hợp, không ghi trùng hoặc vượt sức chứa.”
+> "Learners can self-enroll in available free courses on an integrated Increment, with zero duplicates or overbooking."
 
-Một “mục tiêu” dễ làm sai:
+Misleading "goal":
 
-> “Mỗi Developer hoàn tất tối thiểu tám task và sử dụng đủ 100% thời gian.”
+> "Every Developer finishes at least eight tasks at 100% utilization."
 
-Câu thứ hai khuyến khích tối ưu **mức độ bận và số đầu ra cục bộ**, không định nghĩa giá trị. Nhóm có thể tạo nhiều task Done trong khi không có Increment dùng được.
+The second incentivizes **busyness and local output**, defining zero value. Teams can close dozens of tasks while holding zero usable Increments.
 
-### 18.4. DoD là tiêu chuẩn chất lượng, không phải một hàng đợi nên xóa
+### 18.4. DoD Is a Quality Standard, Not a Queue to Delete
 
-Nếu một PBI chờ kiểm thử tính nhất quán dữ liệu, Lean yêu cầu xem **vì sao kiểm thử bị chờ** và cách làm sớm hơn, chứ không nói “để cải thiện flow efficiency, bỏ test concurrency”.
+If a PBI waits for data-consistency testing, Lean asks **why verification waits** and how to run it earlier—never "to boost flow efficiency, drop concurrency tests."
 
-Khi nhiều Scrum Team cùng làm một sản phẩm, họ phải chia sẻ **một Product Goal, một Product Backlog, một Product Owner và một Definition of Done**. Việc nhiều nhóm đóng task riêng **không tự cộng thành Increment Done** nếu chưa tích hợp đáp ứng tiêu chuẩn chung.
+When multiple Scrum Teams work on one product, they must share **one Product Goal, one Product Backlog, one Product Owner, and one Definition of Done**. Teams closing isolated tasks **never sums to a Done Increment** without meeting shared integration standards.
 
-## 19. Áp dụng Lean trong Kanban: từ trực quan hóa tới dòng công việc ổn định
+## 19. Applying Lean Inside Kanban: From Visualization to Steady Flow
 
-### 19.1. Kanban là công cụ nhìn thấy flow, không chỉ bảng cột
+### 19.1. Kanban Sees Flow, Not Just Columns
 
-Một Definition of Workflow (DoW) có thể xác định:
+A Definition of Workflow (DoW) can specify:
 
-- **Work item type:** PBI, defect, incident, service request.
-- **Started và Finished:** ranh giới để tính cycle time/WIP.
-- **Trạng thái:** bước nào đang thực hiện, bước nào đang chờ.
-- **Explicit policies:** điều kiện kéo việc, chuyển trạng thái, xử lý blocked.
-- **WIP control:** giới hạn/điều chỉnh lượng việc dở.
-- **Service Level Expectation (SLE):** kỳ vọng thời gian hoàn tất theo dữ liệu phù hợp.
+- **Work item types:** PBIs, defects, incidents, service requests.
+- **Started and Finished:** boundaries for cycle time/WIP.
+- **States:** active steps vs. waiting steps.
+- **Explicit policies:** pull criteria, transitions, blocked handling.
+- **WIP control:** capping/tuning unfinished work.
+- **Service Level Expectation (SLE):** data-backed completion expectation.
 
-Một bảng có nhiều cột chưa chắc cho biết flow nếu item liên tục bị kéo sang bảng khác hoặc cột Done chỉ nghĩa là “code merge”.
+Many columns reveal little flow if items keep hopping boards or Done means "merged code."
 
-### 19.2. Vẽ workflow có điểm chờ và rework
+### 19.2. Map Workflows Including Waits and Rework
 
 ~~~mermaid
 flowchart LR
@@ -1190,598 +1184,593 @@ flowchart LR
     D -. "Blocked environment" .-> D
 ~~~
 
-Vòng rework và trạng thái blocked cần được **ghi rõ nguyên nhân**, không chỉ chuyển thẻ qua lại khiến dữ liệu lịch sử khó phân tích.
+Rework loops and blocked states need **logged causes**, rather than sliding cards back and forth and corrupting history.
 
-### 19.3. Work item age dùng để hành động sớm
+### 19.3. Use Work Item Age for Early Action
 
-Giả sử một PBI đã dở 11 ngày, trong khi nhiều item cùng loại thường hoàn tất sớm hơn theo lịch sử. Thay vì chỉ hỏi “bao giờ xong?”:
+Suppose a PBI sits open 11 days while similar items historically finish sooner. Instead of asking only "when will it finish?":
 
-1. Item đang ở bước nào và có blocked thật không?
-2. Phụ thuộc nào chưa đáp ứng, ai có quyền quyết định?
-3. Có thể giúp hoàn tất mà không mở thêm WIP không?
-4. Test/DoD nào đang chờ, có thể chuẩn bị môi trường ngay?
-5. Có cần chia scope hợp lệ hoặc xem rủi ro Product Goal không?
+1. Which step holds it and is it truly blocked?
+2. Which dependency is unmet, and who can decide?
+3. Can we help finish without adding new WIP?
+4. Which tests/DoD criteria wait; can environments prep now?
+5. Should scope split validly or Product Goal risk be reviewed?
 
-**SLE** là kỳ vọng có tính xác suất từ dữ liệu, không tự là **SLA hợp đồng** hay thời hạn cứng để bỏ kiểm thử. Cần tránh dùng SLE như một cây gậy trừng phạt thành viên.
+**SLE** is a probabilistic data-backed expectation, not a **contractual SLA** or hard excuse to drop testing. Never wield SLE as a stick against team members.
 
-### 19.4. Cumulative Flow Diagram giúp nhìn tích lũy
+### 19.4. Cumulative Flow Diagrams Spot Accumulation
 
-Một **Cumulative Flow Diagram (CFD)** thể hiện lượng item ở các trạng thái theo thời gian. Nếu dải của bước Verify nở rộng, đó có thể là tín hiệu hàng đợi/tích lũy. Nhưng cần xem:
+A **Cumulative Flow Diagram (CFD)** plots item counts across workflow states over time. If the Verify band widens, queues may be piling up. Check:
 
-- Quy tắc chuyển trạng thái có thay đổi không?
-- Có item khẩn chen vào?
-- Có tắc nghẽn thật hay chỉ nhiều item được ghi lại rõ hơn?
-- Có batch từ bước trước đổ dồn xuống không?
+- Did transition rules shift?
+- Did urgent items cut in?
+- Is there a real clog or merely better logging of items?
+- Did a giant batch arrive from upstream?
 
-CFD là **bằng chứng trực quan cần diễn giải**, không tự xác định nguyên nhân.
+CFD is **visual evidence requiring interpretation**, not automatic root-cause proof.
 
-### 19.5. Kanban phù hợp khi công việc đến không đều
+### 19.5. Kanban Fits Uneven Arrivals
 
-Một đội xử lý lỗi vận hành, yêu cầu tích hợp API hoặc support có thể nhận công việc không theo nhịp Sprint rõ. **Kanban với pull, policies, WIP và flow metrics** giúp quản lý hàng đợi. Đội vẫn có thể dùng PDCA/Kaizen và các kỹ thuật XP.
+Teams handling operational bugs, API integration requests, or support receive demand outside tidy Sprint beats. **Kanban with pull, policies, WIP, and flow metrics** manages those queues while still supporting PDCA/Kaizen and XP engineering.
 
-Không nhất thiết bỏ Scrum nếu tổ chức đang có Sprint Goal/feedback loop phù hợp. Có thể áp dụng **Kanban practices trong một Scrum Team** để cải thiện flow. Chọn cách làm dựa trên loại giá trị và nhu cầu phối hợp, không dựa vào tên framework.
+No need to drop Scrum if Sprint Goals and feedback loops work well. Apply **Kanban practices inside a Scrum Team** to improve flow. Pick ways of working from value types and coordination needs, not framework brands.
 
-## 20. Lean kết hợp XP: tối ưu tốc độ học hỏi kỹ thuật
+## 20. Lean Combined with XP: Optimizing Technical Learning Speed
 
-### 20.1. Phản hồi kỹ thuật ngắn làm giảm chi phí sai lỗi
+### 20.1. Short Technical Feedback Cuts Defect Costs
 
-**XP (Extreme Programming)** có các thực hành phù hợp với dòng giá trị:
+**XP (Extreme Programming)** supplies practices aligned with value streams:
 
-| Thực hành | Lãng phí có thể giảm | Điều cần giữ |
-| --- | --- | --- |
-| **TDD** | Phát hiện lỗi muộn, rework. | Test đúng hành vi, không chỉ làm xanh unit tests giả. |
-| **Continuous Integration** | Tích hợp dồn cục, xung đột nhánh, waiting. | Check bắt buộc có ý nghĩa, pipeline tin cậy. |
-| **Refactoring** | Thiết kế gây sửa nhiều nơi, overprocessing dài hạn. | Test hồi quy và kiểm soát rủi ro thay đổi. |
-| **Pair programming** | Hàng đợi review, hiểu sai kiến trúc, phụ thuộc một người. | Năng lực, sự đồng thuận và chi phí phù hợp. |
-| **Small releases** | Batch lớn, chậm feedback người dùng. | DoD, rollout và khả năng khôi phục. |
-| **Collective code ownership khi phù hợp** | Phụ thuộc chuyên gia duy nhất. | Trách nhiệm chất lượng và quyền/kiểm soát hợp lệ. |
-| **Simple design** | Xây quá nhiều khả năng chưa cần. | Không hy sinh yêu cầu phi chức năng quan trọng. |
+| Practice | Wastes Potentially Reduced | What Must Be Preserved |
+|---|---|---|
+| **TDD** | Late defect detection, rework. | Test real behavior, not fake green unit tests. |
+| **Continuous Integration** | Batched integration, branch clashes, waiting. | Meaningful mandatory checks, reliable pipelines. |
+| **Refactoring** | Designs forcing multi-file edits, long-term overprocessing. | Regression safety nets and risk-controlled edits. |
+| **Pair programming** | Review queues, design misunderstandings, single-person dependency. | Capacity, consent, and fitting cost. |
+| **Small releases** | Huge batches, slow user feedback. | DoD, rollout safety, and rollback paths. |
+| **Collective ownership where fitting** | Single-specialist waits. | Quality ownership and valid permission controls. |
+| **Simple design** | Building unneeded speculative capability. | Never sacrifice vital non-functional needs. |
 
-### 20.2. Ví dụ: tối ưu CI 35 phút nhưng vẫn giữ chất lượng
+### 20.2. Example: Cutting a 35-Minute CI Pipeline Safely
 
-Một nhóm thấy pipeline bắt buộc mất **35 phút** từ push tới kết quả; Developers phải chờ hoặc chuyển ngữ cảnh. Họ cân nhắc bỏ integration tests. Đây là **cách giảm thời gian báo cáo nhưng tăng rủi ro**.
+A team sees mandatory CI taking **35 minutes** from push to result; Developers wait or context-switch. They consider deleting integration tests—a move that **speeds reporting while raising risk**.
 
-Thử nghiệm hợp lý hơn:
+A sounder experiment:
 
-1. Tách **queue time chờ runner**, setup time và test execution time.
-2. Chạy unit/static checks nhanh sớm.
-3. Chạy song song những integration tests thực sự độc lập với dữ liệu test cách ly.
-4. Cache những thành phần cho phép cache mà không làm sai tính tái lập.
-5. Sửa flaky tests dựa trên nguyên nhân thay vì rerun tới khi xanh.
-6. Giữ mọi test bắt buộc trước merge/release theo chính sách.
+1. Separate **runner queue wait**, setup time, and test execution time.
+2. Run fast unit/static checks early.
+3. Parallelize truly independent integration tests with isolated test data.
+4. Cache cacheable layers without breaking reproducibility.
+5. Fix flaky tests at root causes instead of rerunning to green.
+6. Preserve all mandatory pre-merge/release tests per policy.
 
-Metric chính: thời gian từ push tới kết quả kiểm chứng cần thiết.
+Primary metric: time from push to required verification outcome.
 
-Guardrails: test bắt buộc vẫn chạy; tỷ lệ lỗi sau merge, mainline đỏ, flaky rate và chi phí runner không vượt mức chấp nhận.
+Guardrails: mandatory tests still run; post-merge bugs, red mainline rate, flake rate, and runner costs stay acceptable.
 
-Nếu kết quả giả định giảm từ **35 xuống 19 phút**, đó là **tín hiệu feedback time cải thiện**, chưa tự là bằng chứng sản phẩm có ít lỗi hơn. Cần xem chất lượng dài hạn.
+If a hypothetical drop from **35 to 19 minutes** occurs, that signals **faster feedback time**, not automatically fewer product defects. Watch long-term quality.
 
-### 20.3. Lean và kỹ thuật phải song hành
+### 20.3. Lean and Engineering Must Move Together
 
-Giới hạn WIP mà không có test tích hợp đáng tin cậy có thể làm ít task đang dở hơn nhưng các PBI vẫn mắc kẹt trước Done. Ngược lại, CI rất nhanh mà Product Owner liên tục chọn tính năng không có giá trị có thể tạo **overproduction nhanh hơn**.
+Limiting WIP without reliable integration tests may shrink active tasks while PBIs still stall before Done. Conversely, blazing-fast CI while the Product Owner picks worthless features creates **faster overproduction**.
 
-Lean giúp chọn **đúng điểm nghẽn và giá trị**, XP giúp cải tiến **độ tin cậy của vòng phản hồi kỹ thuật**, Kanban giúp thấy luồng và Scrum giúp tổ chức vòng kiểm tra–thích ứng quanh giá trị.
+Lean picks **the right bottlenecks and value**, XP strengthens **technical feedback reliability**, Kanban exposes flow, and Scrum structures value-centered inspect–adapt loops.
 
-## 21. Khi nào nên chọn Lean làm cách tiếp cận cải tiến?
+## 21. When Should You Pick Lean as an Improvement Approach?
 
-### 21.1. Nhận diện hoàn cảnh phù hợp
+### 21.1. Spot Fitting Situations
 
-Lean đặc biệt hữu ích như **lăng kính cải tiến hệ thống** khi:
+Lean excels as a **systemic improvement lens** when:
 
-- Một nhu cầu phải đi qua **nhiều bước và nhiều nhóm**.
-- Hầu hết thời gian là **waiting/handoff/rework**, không phải làm trực tiếp.
-- Có WIP cao, nhiều việc chưa Done hoặc nhiều điểm nghẽn lặp.
-- Thành viên liên tục bận nhưng người dùng không nhận kết quả sớm.
-- Defects sau release tạo nhiều vòng hỗ trợ/sửa lại.
-- Có công suất không đều, batch lớn và quá tải.
-- Tổ chức cần chọn cải tiến **có bằng chứng** thay vì áp thêm quy trình.
+- Demands cross **many steps and groups**.
+- Most elapsed time goes to **waiting/handoffs/rework**, not direct work.
+- WIP is high, unfinished items pile up, or bottlenecks recur.
+- Members stay constantly busy while users wait for results.
+- Post-release defects trigger heavy support/rework loops.
+- Capacity fluctuates unevenly with big batches and overload.
+- The organization wants **evidence-backed improvements** rather than piling on process.
 
-Lean cũng có ích trong **Product Discovery** để tránh xây những khả năng không có nhu cầu, nhưng cần kết hợp với hiểu người dùng, đánh giá giá trị và thực nghiệm sản phẩm.
+Lean also helps **Product Discovery** avoid building unwanted features when paired with user understanding, value assessment, and product experiments.
 
-### 21.2. Lean không thay thế những năng lực gì?
+### 21.2. What Lean Does Not Replace
 
-| Nhu cầu | Lean đóng góp gì? | Cần bổ sung gì? |
-| --- | --- | --- |
-| Điều phối một Scrum Team | Nhận diện waste và cải thiện flow/quality. | Scrum accountabilities, events, artifacts/commitments nếu dùng Scrum. |
-| Quản lý yêu cầu đến liên tục | Nhìn hàng đợi và giả thuyết cải tiến. | Kanban DoW, policies, WIP và flow metrics. |
-| Giảm lỗi code/tích hợp | Xác định chi phí rework và chậm feedback. | TDD, CI, review, contract/integration/security tests. |
-| Quyết định feature có giá trị không | Tránh overproduction, xem outcome. | Product discovery, nghiên cứu người dùng, quyết định Product Goal/backlog. |
-| Hệ thống cần kiểm soát an toàn/pháp lý | Tìm cách giảm chờ không cần thiết trong kiểm chứng. | Chuyên môn, nghĩa vụ và thẩm quyền bảo mật/pháp lý. |
-| Nhiều vendor có nhịp khác nhau | Nhìn dependency/queue end-to-end. | Hợp đồng, versioning, vận hành, escalation và chiến lược tích hợp. |
-| Tổ chức thiếu niềm tin/tự chủ | Khuyến khích gemba và tôn trọng con người. | Lãnh đạo, thay đổi hành vi, xây năng lực và quyền phù hợp. |
+| Need | What Lean Contributes | What Must Complement It |
+|---|---|---|
+| Coordinating a Scrum Team | Spots waste and improves flow/quality. | Scrum accountabilities, events, artifacts/commitments if using Scrum. |
+| Managing continuous demand | Exposes queues and improvement hypotheses. | Kanban DoW, policies, WIP, and flow metrics. |
+| Cutting code/integration bugs | Quantifies rework and slow-feedback costs. | TDD, CI, reviews, contract/integration/security tests. |
+| Deciding whether features have value | Guards against overproduction; watches outcomes. | Product discovery, user research, Product Goal/backlog choices. |
+| Safety/compliance-bound systems | Cuts needless waits inside verification. | Security/legal domain expertise, obligations, authority. |
+| Vendors on distinct cadences | Maps end-to-end dependencies/queues. | Contracts, versioning, ops, escalation, integration strategy. |
+| Low-trust/low-autonomy orgs | Encourages gemba and respect for people. | Leadership, behavioral shifts, capability and authority building. |
 
-Lean **không phải một bộ vai trò, sự kiện hoặc tool duy nhất bắt buộc**. Có thể vận dụng tốt với Scrum, Kanban, XP hoặc một cách phối hợp khác khi dựa trên bối cảnh thực.
-
-### 21.3. Bảng chọn hướng xử lý dựa trên triệu chứng
-
-| Triệu chứng chính | Góc nhìn ưu tiên | Thực hành có thể thử |
-| --- | --- | --- |
-| Không rõ người dùng cần gì | **Giá trị/outcome** | Phỏng vấn, prototype, user story mapping, kiểm chứng giả thuyết. |
-| Nhiều hạng mục bị chặn và già | **Dòng công việc** | Kanban visualization, WIP limits, work item age, blocker policy. |
-| Sai lỗi chỉ xuất hiện khi ghép cuối | **Chất lượng tại nguồn** | XP/TDD, CI, contract/integration tests, vertical slices. |
-| Cuộc họp Retro không dẫn tới cải thiện | **Vòng học hỏi** | PDCA/PDSA, thử nghiệm nhỏ có owner và guardrails. |
-| Nhiều nhóm bàn giao qua lại | **Cấu trúc value stream** | VSM, đội liên chức năng, hợp đồng rõ, giảm coupling. |
-| Người thực hiện quá tải liên tục | **Muri/Mura/công suất** | Giới hạn WIP, chia sẻ kỹ năng, dự phòng năng lực và ưu tiên. |
-| Nhiều đợt phê duyệt gây chờ | **Kiểm soát và overprocessing** | Phân biệt bắt buộc với thừa, làm rõ quyền, tự động hóa an toàn. |
-| Feature được giao nhanh nhưng không ai dùng | **Overproduction** | Đo usage/outcome, dừng hoặc điều chỉnh Product Backlog. |
+Lean **is not one mandatory set of roles, events, or tools**. It pairs smoothly with Scrum, Kanban, XP, or other mixes grounded in real context.
+
+### 21.3. Symptom-to-Action Selection Table
+
+| Primary Symptom | Priority Lens | Candidate Practices to Trial |
+|---|---|---|
+| Unclear what users need | **Value/outcome** | Interviews, prototypes, user story mapping, hypothesis tests. |
+| Many blocked and aging items | **Workflow** | Kanban visualization, WIP limits, work item age, blocker policies. |
+| Bugs caught only at final merge | **Quality at source** | XP/TDD, CI, contract/integration tests, vertical slices. |
+| Retros never yield improvements | **Learning loop** | PDCA/PDSA, small experiments with owners and guardrails. |
+| Heavy cross-team handoffs | **Value-stream structure** | VSM, cross-functional teams, clear contracts, lower coupling. |
+| Chronic builder overload | **Muri/Mura/capacity** | WIP caps, skill sharing, capacity reserve, clear priority. |
+| Multi-step approvals stall work | **Controls vs. overprocessing** | Separate mandatory vs. redundant, clarify authority, safe automation. |
+| Features ship fast yet go unused | **Overproduction** | Measure usage/outcomes, pause or pivot Product Backlog. |
 
-Đây là **gợi ý để bắt đầu điều tra**, không phải kết luận nguyên nhân từ một biểu hiện. Ví dụ cycle time dài chưa đủ để khẳng định WIP cao là nguyên nhân duy nhất.
+These are **investigation starting points**, not automatic causal conclusions from one symptom. Long cycle time alone never proves high WIP is the sole cause.
 
-### 21.4. Chọn theo đặc điểm hệ thống, không theo phong trào
+### 21.4. Choose by System Traits, Not Fads
 
-Một đội tạo sản phẩm mới với nhiều bất định cần học về **giá trị người dùng**; một đội bảo trì dịch vụ quan trọng cần ưu tiên **flow, reliability, incident response**; một đội nhiều vấn đề kỹ thuật cần **chất lượng tại nguồn**. Cả ba đều có thể dùng Lean nhưng chọn thử nghiệm khác nhau.
+A greenfield team under high uncertainty needs to learn **user value**; a team running critical live services prioritizes **flow, reliability, and incident response**; an engineering-strained team needs **quality at the source**. All three can apply Lean while choosing completely different experiments.
 
-**Đừng áp WIP limit cực thấp hoặc xóa mọi tài liệu** cho một hệ thống cần kiểm chứng nghiêm ngặt chỉ vì muốn mô phỏng một công ty nổi tiếng.
+**Never impose ultra-low WIP limits or wipe out all documentation** in a high-rigor system just to mimic a famous tech company.
 
-## 22. Những ràng buộc cần bảo vệ khi loại lãng phí
+## 22. Constraints to Protect While Eliminating Waste
 
-### 22.1. Phân biệt công việc bắt buộc với quy trình được thêm do thói quen
+### 22.1. Separate Mandatory Work from Habit-Driven Process
 
-Trong môi trường có bảo mật, dữ liệu học viên, giao dịch hoặc đối tác:
+In environments handling security, learner data, transactions, or partners:
 
-| Câu hỏi | Ví dụ |
-| --- | --- |
-| Bước nào bảo vệ người dùng hoặc là nghĩa vụ? | Kiểm tra phân quyền trước khi mở API tra đăng ký. |
-| Bước nào được tạo để thực hiện nghĩa vụ ấy? | Review thay đổi đặc biệt bởi người có thẩm quyền. |
-| Bước nào có thể đơn giản hóa mà vẫn giữ mục tiêu? | Chuẩn hóa đầu vào review, test tự động và người dự phòng hợp lệ. |
-| Bước nào là chờ không có giá trị mới? | Yêu cầu đủ thông tin nhưng phải đợi lịch họp định kỳ không cần thiết. |
-| Ai có quyền quyết định thay đổi bước đó? | Service/security owner, người phụ trách hợp đồng hoặc Product Owner theo đúng phạm vi. |
+| Question | Example |
+|---|---|
+| Which step protects users or fulfills obligations? | Checking authorization before exposing private enrollment APIs. |
+| Which step implements that obligation? | Authorized specialist review of sensitive edits. |
+| Which step can simplify while keeping the goal? | Standardized review inputs, automated checks, valid backups. |
+| Which step is waiting adding zero value? | Fully ready requests idling for an unnecessary scheduled meeting. |
+| Who holds authority to change that step? | Service/security owner, contract lead, or Product Owner within bounds. |
 
-Không phải Scrum Master hay Developers có thể tự tuyên bố một yêu cầu pháp lý **“không Lean”** rồi bỏ nó.
+Neither Scrum Masters nor Developers may declare a legal mandate **"non-Lean"** and delete it.
 
-### 22.2. Rủi ro chuyển lãng phí sang đối tác hoặc vận hành
+### 22.2. Risk of Shifting Waste onto Partners or Operations
 
-Một đội có thể:
+A team could:
 
-- Bỏ một bước kiểm thử nội bộ và bắt QA xử lý sau release.
-- Merge nhanh nhưng đẩy lỗi sang on-call.
-- Tăng throughput bằng cách đưa mọi yêu cầu nhỏ tới Platform team không còn công suất.
-- Giảm số ticket trực tiếp bằng cách làm người dùng bỏ cuộc trước khi mở ticket.
+- Drop internal testing and force QA to clean up post-release.
+- Merge fast while dumping outages onto on-call.
+- Boost throughput by shoving small requests onto an overloaded Platform team.
+- Shrink direct ticket counts by making contact forms frustrating so users give up.
 
-Các thay đổi ấy có thể làm **metric cục bộ tốt hơn trong khi tổng chi phí hệ thống tăng**. Hãy quan sát người dùng, support, công suất liên nhóm và sự cố sau phát hành.
+Such moves make **local metrics shine while total system costs climb**. Monitor users, support, cross-team loads, and post-release outages.
 
-### 22.3. Vendor có nhịp riêng cũng là một phần của value stream
+### 22.3. Vendors on Separate Cadences Belong to the Value Stream Too
 
-Nếu nhóm phụ thuộc dịch vụ định danh bên ngoài có lịch nâng cấp theo quý, có thể:
+If dependent on an external identity service upgrading quarterly:
 
-- Chốt hợp đồng API/version hiện hành.
-- Làm contract tests và adapter để giảm coupling.
-- Đặt lịch sandbox trước mốc cần biết.
-- Tách tính năng tương lai nếu nó không bắt buộc cho giá trị hiện tại.
-- Duy trì khả năng rollback/forward fix và support.
+- Lock current API/version contracts.
+- Build contract tests and adapters to cut coupling.
+- Book sandboxes before milestones.
+- Decouple future features unnecessary for current value.
+- Maintain rollback/forward-fix and support readiness.
 
-Nhưng không ép vendor bỏ phê duyệt an toàn hoặc tự dùng một version hết hỗ trợ để “giảm wait time”. Cần hợp đồng và quyền quyết định phù hợp.
+Never pressure vendors into skipping safety reviews or run unsupported versions just to "cut wait time." Use proper contracts and authority.
 
-### 22.4. Bảo vệ năng lực và sự phát triển của con người
+### 22.4. Protect Human Capacity and Growth
 
-Mục tiêu không phải có 100% thời gian “productive” theo biểu mẫu. Cần có năng lực cho:
+The aim is not 100% "productive" calendar utilization. Reserve capacity for:
 
-- Học kỹ thuật mới và pairing.
-- Quan sát người dùng/support.
-- Sửa nợ kỹ thuật gây rủi ro.
-- Phân tích incident, thử nghiệm và cải tiến hệ thống.
-- Hỗ trợ review, test, gỡ blocker.
-- Nghỉ ngơi và làm việc bền vững.
+- Learning new skills and pairing.
+- Observing users/support.
+- Fixing risky technical debt.
+- Incident analysis, experiments, and system improvements.
+- Helping reviews, tests, and unblocking.
+- Rest and sustainable work.
 
-Nếu không dành năng lực cho những hoạt động này, hệ thống có thể **tối ưu quá ngắn hạn, tích lũy defects và giảm khả năng thích ứng**.
+Starving these activities leads to **short-term local optimization, defect buildup, and brittle adaptability**.
 
-## 23. Các phản mẫu khi vận dụng Lean
+## 23. Anti-Patterns When Applying Lean
 
-| Phản mẫu | Vì sao nguy hiểm? | Hướng sửa |
-| --- | --- | --- |
-| **“Lean nghĩa là cắt bớt nhân sự”** | Bỏ qua lãng phí hệ thống, làm người làm giấu vấn đề. | Tập trung flow, chất lượng, cải tiến và tôn trọng con người. |
-| **Coi mọi test/review/tài liệu là lãng phí** | Hạ chuẩn, tăng lỗi và rủi ro sau release. | Phân biệt kiểm soát cần thiết với bước không tạo giá trị. |
-| **Tối ưu số task cá nhân** | Có nhiều Done cục bộ nhưng Increment không dùng được. | Đo toàn chuỗi giá trị và chất lượng. |
-| **Làm VSM trên sơ đồ quy trình lý tưởng** | Không phát hiện waiting/rework thực. | Theo một số item thật, xem lịch sử và gemba. |
-| **Đo lead time và cycle time cùng tên** | So số liệu sai ranh giới. | Công bố Started/Finished, loại item và phạm vi. |
-| **Flow efficiency thành KPI cá nhân** | Khuyến khích bỏ hoạt động cần thiết hoặc ghi active tùy tiện. | Dùng chỉ số để thảo luận cải tiến hệ thống. |
-| **Tăng WIP vì muốn ai cũng bận** | Tăng đổi ngữ cảnh, hàng đợi, rework. | Pull, WIP policies, giúp hoàn tất item già. |
-| **Đặt WIP limit mà không có cách xử lý blocked** | Người làm không biết nên làm gì, bottleneck bị che. | Explicit policies, owner và escalation. |
-| **Chỉ nhìn item Done** | Bỏ quên item đang dở lớn/quan trọng. | Theo dõi work item age và blocked time. |
-| **Lấy một trung vị để dự báo mọi loại PBI** | Trộn item nhỏ/lớn và rủi ro không tương đồng. | Phân loại, xem phân bố và mức bất định. |
-| **Giảm waiting một bước bằng chuyển sang nhóm khác** | Tối ưu cục bộ, tổng lead time không cải thiện. | VSM end-to-end, xem tải provider/support. |
-| **Mua công cụ trước khi biết nguyên nhân** | Tạo thêm chi phí và chuyển đổi mà không giảm waste. | Quan sát, giả thuyết và thử đối sách nhỏ. |
-| **Automate một quy trình không cần thiết** | Lãng phí chạy nhanh hơn, tăng complexity. | Xem mục đích và loại bỏ bước thừa trước. |
-| **PR thật nhỏ nhưng chẻ giả** | Số PR đẹp, tăng rework/handoff. | Chia theo thay đổi có thể kiểm chứng, không theo KPI số dòng. |
-| **Mock xanh được coi là Increment tích hợp** | Không có bằng chứng provider thật/data integrity. | Contract/integration/E2E tests theo rủi ro. |
-| **Xóa blocked state khỏi bảng** | WIP giảm giả, item bị lãng quên. | Giữ tuổi item và lý do chờ minh bạch. |
-| **Đổi tiêu chí Done để cycle time đẹp** | Không còn so được chất lượng/metric. | Giữ DoD/định nghĩa công bố; ghi thay đổi nếu hợp lệ. |
-| **Retrospective tạo 30 action items** | WIP cải tiến lớn, không theo dõi hiệu quả. | Chọn ít thử nghiệm có owner, metric và mốc xem. |
-| **Tuyên bố thành công sau một tuần ít dữ liệu** | Ngẫu nhiên hoặc loại việc khác có thể gây chênh lệch. | Ghi yếu tố gây nhiễu, xem nhiều chu kỳ phù hợp. |
-| **Tối ưu delivery mà không hỏi người dùng** | Giao nhanh những tính năng ít giá trị. | Product discovery và outcome. |
-| **Giảm support ticket bằng làm kênh liên hệ khó dùng** | Người dùng bị bỏ rơi, số liệu đẹp giả. | Đo khả năng hoàn tất tác vụ và tác động tới người dùng. |
-| **Xem mura/muri là lỗi cá nhân** | Thiếu an toàn tâm lý, khó tìm bottleneck thật. | Tìm nguyên nhân hệ thống và bảo vệ năng lực bền vững. |
-| **Ép nhà cung cấp chạy đúng Sprint đội mình** | Không giải quyết giới hạn hợp đồng/quyền. | Tách nhịp, contract tests, milestones và phương án thích ứng. |
-| **Coi công thức Little's Law là dự báo chắc chắn** | Bỏ qua bất ổn, loại việc và mốc đo. | Chỉ dùng khi điều kiện áp dụng phù hợp, kiểm tra dữ liệu. |
-| **Không cập nhật future-state map sau thử nghiệm** | Sơ đồ thành tài liệu lỗi thời. | Theo dõi điều đã học, thay giả thuyết và chính sách. |
+| Anti-Pattern | Why Dangerous? | Fix |
+|---|---|---|
+| **"Lean means cutting headcount."** | Ignores systemic waste; forces staff to hide issues. | Focus on flow, quality, improvement, respect for people. |
+| **Treating all tests/reviews/docs as waste.** | Erodes standards, spikes post-release bugs. | Separate vital controls from non-value steps. |
+| **Optimizing individual task counts.** | Lots of local Done while Increments stay unusable. | Measure whole value stream and quality. |
+| **Building VSM on ideal process charts.** | Misses real waits and rework. | Trace real items, check history and gemba. |
+| **Conflating lead time and cycle time names.** | Compares mismatched boundaries. | Publish Started/Finished, item types, and scope. |
+| **Flow efficiency as personal KPI.** | Tempts cutting vital checks or faking active time. | Use metrics to guide systemic improvements. |
+| **Raising WIP to keep everyone busy.** | Boosts context switching, queues, rework. | Pull, WIP policies, finish aging work first. |
+| **Setting WIP limits without blocked rules.** | Staff stall; bottlenecks stay masked. | Explicit policies, owners, and escalation. |
+| **Looking only at Done items.** | Leaves big/critical open items neglected. | Track work item age and blocked time. |
+| **Using one median for all PBI types.** | Mixes tiny and huge items with uneven risks. | Segment types; watch distributions and uncertainty. |
+| **Cutting local wait by dumping onto others.** | Local optimization; total lead time stalls. | End-to-end VSM; check provider/support load. |
+| **Buying tools before finding causes.** | Adds cost and churn without cutting waste. | Observe, hypothesize, test small countermeasures. |
+| **Automating an unneeded step.** | Runs waste faster, adds complexity. | Question purpose and drop bloat first. |
+| **Artificially tiny split PRs.** | Pretty PR counts, higher rework/handoffs. | Split by verifiable behavior, not line-count KPIs. |
+| **Green mocks treated as integrated Increments.** | Zero proof of real providers or data integrity. | Risk-based contract/integration/E2E tests. |
+| **Hiding Blocked state off the board.** | Fake lower WIP; items forgotten. | Keep item age and wait causes transparent. |
+| **Shifting Done rules to polish cycle time.** | Breaks quality and comparability. | Keep DoD/published definitions; log valid changes. |
+| **Retro creates 30 action items.** | High improvement WIP, zero follow-through. | Pick few experiments with owners, metrics, review dates. |
+| **Declaring victory after one sparse week.** | Randomness or work mix can skew numbers. | Note confounders; observe across suitable cycles. |
+| **Optimizing delivery without user research.** | Ships useless features faster. | Product discovery and outcomes. |
+| **Cutting support tickets by hiding contact links.** | Abandons users, fakes clean stats. | Measure task completion and user impact. |
+| **Blaming mura/muri on individuals.** | Kills psychological safety; hides bottlenecks. | Find systemic causes and guard sustainable capacity. |
+| **Forcing vendors onto your Sprint cadence.** | Ignores contract/authority reality. | Decouple cadences, contract tests, milestones, fallbacks. |
+| **Treating Little's Law as fixed forecast.** | Ignores instability, work mix, boundaries. | Apply only when conditions hold; verify data. |
+| **Never updating future-state maps post-trial.** | Maps turn stale. | Capture learnings, update hypotheses and policies. |
 
-## 24. Bài tập thực hành và đáp án gợi ý
+## 24. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Giá trị, output và outcome
+### Exercise 1 — Value, Output, and Outcome
 
-Một đội giao ba endpoint API đăng ký mới, thêm hai dashboard nội bộ và đóng 18 task. Trong kỳ quan sát, học viên vẫn hỏi support “đã đăng ký thành công chưa?” với số lượng không giảm.
+A team ships three new enrollment API endpoints, adds two internal dashboards, and closes 18 tasks. During the observation window, learners still ask support "did my enrollment succeed?" at the same rate.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nêu ba output trong tình huống.
-2. Viết một outcome gắn với hành trình người học.
-3. Đề xuất hai cách lấy bằng chứng về outcome mà không vi phạm riêng tư.
-4. Giải thích vì sao output tăng không chứng minh giá trị tăng.
+1. Identify three outputs in the scenario.
+2. Write one outcome tied to the learner journey.
+3. Propose two ways to gather outcome evidence without violating privacy.
+4. Explain why rising output does not prove rising value.
 
-**Gợi ý:** API, dashboard và task Done là output/hoạt động. Outcome có thể là tỷ lệ học viên **tự xác minh trạng thái đúng** sau timeout tăng, số yêu cầu hỗ trợ cùng loại giảm **trên tập người dùng thao tác được định nghĩa**, không tăng đăng ký trùng. Có thể dùng số liệu aggregate được phép và quan sát tác vụ với sự đồng ý; không thu thêm dữ liệu cá nhân chỉ để làm báo cáo đẹp.
+**Hint:** APIs, dashboards, and closed tasks are outputs/activities. An outcome might be rising rates of learners **self-verifying accurate status** post-timeout and dropping repeat status tickets **across a defined active-user cohort**, with zero duplicate increase. Use permitted aggregate stats and consented task observation without collecting extra personal data just for prettier reports.
 
-### Bài tập 2 — Phân loại tám dạng lãng phí
+### Exercise 2 — Classifying Eight Wastes
 
-Xét các tình huống:
+Consider these scenarios:
 
-1. Một PBI được chuyển qua năm nhóm, mỗi nhóm hỏi lại bối cảnh.
-2. Có 16 PR mở chờ review.
-3. Một Developer phải mở bảy hệ thống để tìm đúng log.
-4. QA chờ dữ liệu tích hợp ba ngày.
-5. Đội tạo tính năng xuất file không có bằng chứng nhu cầu.
-6. Hai bộ phận yêu cầu hai mẫu báo cáo giống nhau, nhập thủ công.
-7. Retry gây ghi hai đăng ký hiệu lực.
-8. Người thấy rủi ro DB nhưng không được tham gia thảo luận.
+1. One PBI passes through five teams, each re-asking context.
+2. 16 open PRs sit awaiting review.
+3. A Developer opens seven tools to find the right log.
+4. QA waits three days for integration data.
+5. Team builds a file-export feature with zero demand evidence.
+6. Two departments request two similar manually entered reports.
+7. Retries write two active enrollments.
+8. Someone spotting a DB risk is left out of discussions.
 
-**Yêu cầu:** ghép với transportation, inventory, motion, waiting, overproduction, overprocessing, defects và unused talent.
+**Task:** match to transportation, inventory, motion, waiting, overproduction, overprocessing, defects, and unused talent.
 
-**Đáp án gợi ý:** (1) chuyển giao, (2) tồn kho, (3) thao tác/tìm kiếm, (4) chờ, (5) sản xuất vượt nhu cầu, (6) xử lý quá mức, (7) lỗi và làm lại, (8) chưa khai thác năng lực. Một tình huống có thể thuộc nhiều nhóm; mục đích là **mở giả thuyết điều tra**, không tranh luận nhãn cho đúng một ô.
+**Suggested answers:** (1) transportation, (2) inventory, (3) motion, (4) waiting, (5) overproduction, (6) overprocessing, (7) defects and rework, (8) unused talent. One scenario can span multiple wastes; the goal is **opening investigation hypotheses**, not arguing over single-box labels.
 
-### Bài tập 3 — Muda, Mura và Muri
+### Exercise 3 — Muda, Mura, and Muri
 
-Nhóm đang rảnh tương đối trong ba ngày đầu Sprint. Ngày cuối, 12 PR vào Review cùng lúc, một chuyên gia phải duyệt và test team nhận nhiều hạng mục chưa tích hợp.
+A team stays fairly light during the first three Sprint days. On the last day, 12 PRs hit Review at once, overloading one specialist reviewer while test teams receive unintegrated pieces.
 
-**Yêu cầu:** chỉ ra ví dụ của Mura, Muri, Muda. Đề xuất một cách cải tiến **không yêu cầu làm thêm giờ**.
+**Task:** identify examples of Mura, Muri, and Muda. Propose one improvement **requiring zero overtime**.
 
-**Gợi ý:** công việc dồn cuối Sprint là Mura; một reviewer và nhóm test bị quá tải là Muri; chờ review/test, làm lại và chuyển ngữ cảnh là Muda. Có thể thử PR nhỏ, tích hợp/test sớm, làm rõ acceptance examples và giới hạn WIP. Cần đo tuổi item, blocked time, lỗi và tải người.
+**Hint:** Sprint-end bunching is Mura; overloaded reviewer and test team are Muri; review/test waits, rework, and context switching are Muda. Try smaller PRs, early integration/testing, upfront acceptance examples, and WIP caps. Watch item age, blocked time, defects, and workload.
 
-### Bài tập 4 — Tính thời gian và flow efficiency hiện tại
+### Exercise 4 — Computing Current Active Time and Flow Efficiency
 
-Một Value Stream Map giả định có:
+A hypothetical Value Stream Map shows:
 
-| Bước | Active time | Waiting time |
-| --- | ---: | ---: |
-| Làm rõ | 0,5 ngày | 2 ngày |
-| Hợp đồng | 0,5 ngày | 2,5 ngày |
-| Code | 1,5 ngày | 2 ngày |
-| Review/CI | 0,5 ngày | 1,5 ngày |
-| Integration | 1 ngày | 3 ngày |
-| Release | 0,5 ngày | 2 ngày |
+| Step | Active Time | Waiting Time |
+|---|---:|---:|
+| Clarify | 0.5 days | 2 days |
+| Contract | 0.5 days | 2.5 days |
+| Code | 1.5 days | 2 days |
+| Review/CI | 0.5 days | 1.5 days |
+| Integration | 1 day | 3 days |
+| Release | 0.5 days | 2 days |
 
-**Giả sử tất cả khoảng tuần tự, không chồng lấn.** Tính total active time, total waiting time, lead time theo ranh giới đã chọn và flow efficiency.
+**Assume all intervals are sequential with no overlap.** Compute total active time, total waiting time, boundary lead time, and flow efficiency.
 
-**Đáp án:**
+**Answer:**
 
 \[
-\text{Active}=0,5+0,5+1,5+0,5+1+0,5=4,5\text{ ngày}.
+\text{Active}=0.5+0.5+1.5+0.5+1+0.5=4.5\text{ days}.
 \]
 
 \[
-\text{Waiting}=2+2,5+2+1,5+3+2=13\text{ ngày}.
+\text{Waiting}=2+2.5+2+1.5+3+2=13\text{ days}.
 \]
 
 \[
-\text{Lead time}=4,5+13=17,5\text{ ngày}.
+\text{Lead time}=4.5+13=17.5\text{ days}.
 \]
 
 \[
-\text{Flow efficiency}=4,5/17,5\times100\%\approx25,7\%.
+\text{Flow efficiency}=4.5/17.5\times100\%\approx25.7\%.
 \]
 
-Nếu các hoạt động chồng lấn, không được cộng active person-days thành elapsed days; cần xem dữ liệu thời gian thực.
+If steps overlap, never add active person-days into elapsed days; inspect actual timestamps.
 
-### Bài tập 5 — So sánh current state và future state
+### Exercise 5 — Comparing Current State and Future State
 
-Một future-state map đặt mục tiêu **4 ngày active + 5,5 ngày chờ**, vẫn giữ DoD và kiểm soát bắt buộc. Current state theo bài 4 là **17,5 ngày**.
+A future-state map targets **4 active days + 5.5 waiting days**, keeping DoD and mandatory controls intact. Current state from Exercise 4 is **17.5 days**.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Tính total time và flow efficiency tương lai.
-2. Tính mức giảm tổng thời gian trong mô hình.
-3. Giải thích vì sao chưa thể cam kết chắc chắn các con số này.
-4. Nêu ít nhất ba guardrails.
+1. Compute future total time and flow efficiency.
+2. Compute modeled total-time reduction.
+3. Explain why these numbers cannot yet be promised with certainty.
+4. Name at least three guardrails.
 
-**Đáp án gợi ý:** total = **9,5 ngày**; flow efficiency \(\approx42,1\%\); mức giảm mô hình = **8 ngày**. Future state mới là **giả thuyết**, phụ thuộc loại việc, WIP, môi trường, rework và rủi ro. Guardrails gồm DoD không giảm, không tăng lỗi đăng ký trùng, không lộ dữ liệu, không tăng giờ làm thêm/support burden.
+**Suggested answer:** total = **9.5 days**; flow efficiency \(\approx42.1\%\); modeled drop = **8 days**. Future state remains a **hypothesis** depending on work mix, WIP, environments, rework, and risks. Guardrails include unchanged DoD, zero duplicate-enrollment rise, zero data leaks, and no rise in overtime/support load.
 
-### Bài tập 6 — Phân biệt lead time và cycle time
+### Exercise 6 — Distinguishing Lead Time and Cycle Time
 
-Một nhu cầu được ghi nhận ngày 1, chọn bắt đầu phát triển ngày 8, code merge ngày 12, đạt DoD ngày 15, phát hành cho người dùng ngày 18.
+A demand is logged day 1, pulled into development day 8, code merges day 12, meets DoD day 15, and releases to users day 18.
 
-**Yêu cầu:** xác định ba khoảng thời gian có thể được gọi là **idea-to-user lead time**, **development cycle time** và **merge-to-release wait**, nếu định nghĩa phù hợp. Vì sao phải ghi mốc?
+**Task:** determine the three durations callable as **idea-to-user lead time**, **development cycle time**, and **merge-to-release wait** under consistent definitions. Why log exact milestones?
 
-**Gợi ý:** nếu dùng **chênh lệch thời điểm** theo đơn vị ngày, idea-to-user = ngày 18 trừ ngày 1 = **17 ngày**, development cycle = ngày 15 trừ ngày 8 = **7 ngày**, merge-to-release = ngày 18 trừ ngày 12 = **6 ngày**. Đây là quy ước **elapsed time giữa mốc**, không đếm số ngày theo lịch bao gồm cả ngày đầu/cuối. Không nên so những chu kỳ đo khác nhau mà không nêu định nghĩa, lịch làm việc, timezone và loại item.
+**Hint:** using **timestamp differences** in days, idea-to-user = day 18 minus day 1 = **17 days**, development cycle = day 15 minus day 8 = **7 days**, merge-to-release = day 18 minus day 12 = **6 days**. This uses **elapsed time between milestones**, not inclusive calendar-day counts. Never compare mismatched windows without stating definitions, calendars, time zones, and item types.
 
-### Bài tập 7 — Little's Law trong phạm vi áp dụng
+### Exercise 7 — Little's Law Within Applicability Bounds
 
-Một workflow ổn định tương đối có trung bình **8 PBI đang dở** và hoàn tất trung bình **4 PBI/tuần**.
+A relatively stable workflow averages **8 open PBIs** and finishes **4 PBIs/week**.
 
-**Yêu cầu:** suy ra thời gian trung bình theo Little's Law và nêu ba điều kiện khiến không thể dùng nó như dự báo chắc chắn một PBI.
+**Task:** derive average time via Little's Law and name three conditions preventing its use as a guaranteed forecast for one PBI.
 
-**Gợi ý:**
+**Hint:**
 
 \[
-\text{Cycle time trung bình}\approx8/(4\text{ PBI/tuần})=2\text{ tuần}.
+\text{Average cycle time}\approx8/(4\text{ PBIs/week})=2\text{ weeks}.
 \]
 
-Giới hạn: hệ thống không ổn định do incident, thay ranh giới Started/Finished, loại PBI quá khác nhau, dữ liệu chưa đủ, hoặc luồng vào–ra không cân bằng trong kỳ ngắn. Không kết luận mọi PBI xong sau hai tuần.
+Limits: instability from incidents, shifting Started/Finished boundaries, heterogeneous PBIs, small data, or unbalanced inflow–outflow over short windows. Never promise every PBI finishes in two weeks.
 
-### Bài tập 8 — Đánh giá bottleneck khi WIP tăng
+### Exercise 8 — Evaluating Bottlenecks Under Rising WIP
 
-Developing có hai item chờ Review, trong khi Review đang có sáu item chờ một reviewer. Người làm Development định mở bốn PBI mới để không bị “rảnh”.
+Developing has two items waiting for Review while Review holds six items stuck on one reviewer. Developers plan to start four new PBIs so they are not "idle."
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao mở thêm việc có thể làm tổng flow xấu hơn?
-2. Những hành động nào nhóm có thể thử trước?
-3. Cần những metrics nào để kiểm tra hiệu quả?
+1. Why can starting more work worsen whole-system flow?
+2. Which actions should the team try first?
+3. Which metrics should track effectiveness?
 
-**Gợi ý:** mở thêm tăng WIP và chuyển ngữ cảnh, không giải quyết năng lực review. Có thể giúp chuẩn bị review, chia PR nhỏ, người review dự phòng **đủ thẩm quyền**, cải thiện CI hoặc xử lý blockers. Xem work item age, blocked time, cycle time, throughput, lỗi review và tải nhân sự.
+**Hint:** opening more raises WIP and context switching without adding review capacity. Try prepping reviews, smaller PRs, **authorized backup reviewers**, better CI, or clearing blockers. Watch work item age, blocked time, cycle time, throughput, review defects, and staff workload.
 
-### Bài tập 9 — Một bước kiểm soát có phải lãng phí?
+### Exercise 9 — Is a Control Step Waste?
 
-Nhóm muốn bỏ test phân quyền vì nó chạy lâu và “người dùng không nhìn thấy”. PBI liên quan API tra lịch sử đăng ký riêng.
+A team wants to drop authorization tests because they run slowly and "users don't see them." The PBI touches an API looking up private enrollment history.
 
-**Yêu cầu:** phân loại kiểm thử đó, phân biệt **cải tiến quá trình kiểm thử** và **loại bỏ kiểm soát**, đề xuất hai cách giảm thời gian mà vẫn an toàn.
+**Task:** classify those tests, separate **improving the test process** from **deleting the control**, and propose two safe ways to cut runtime.
 
-**Gợi ý:** kiểm tra quyền là hoạt động cần thiết bảo vệ dữ liệu và DoD. Có thể tối ưu setup/dữ liệu giả, chạy song song khi độc lập, cải thiện CI runner hoặc đưa contract/security tests sớm. Không bỏ phép kiểm chứng quyền để chỉ số flow tốt hơn.
+**Hint:** authorization checks are necessary to protect data and DoD. Optimize setup/fixtures, parallelize independent suites, upgrade CI runners, or shift contract/security checks earlier. Never delete authorization verification just for prettier flow metrics.
 
-### Bài tập 10 — Viết giả thuyết PDCA
+### Exercise 10 — Writing a PDCA Hypothesis
 
-Nhóm quan sát **7/12 PR** trong hai tuần chờ reviewer hơn một ngày. Một người đề nghị mua một công cụ quản lý PR mới.
+A team observes **7/12 PRs** over two weeks waiting more than a day for reviewers. Someone proposes buying a new PR management tool.
 
-**Yêu cầu:** viết giả thuyết theo mẫu **Nếu… thì… vì…**; nêu baseline, metric chính, hai guardrails và điều kiện làm nhóm thay đổi giả thuyết.
+**Task:** write a hypothesis using **If… then… because…**; name baseline, primary metric, two guardrails, and what would change the hypothesis.
 
-**Ví dụ:**
+**Example:**
 
-> “Nếu một reviewer dự phòng đủ chuyên môn cùng chính sách chọn PR nhỏ được áp dụng cho các thay đổi API rủi ro vừa, thời gian chờ review sẽ giảm so với kỳ nền, vì bớt hàng đợi ở một người và giảm chi phí đọc ngữ cảnh.”
+> "If a qualified backup reviewer alongside a small-PR policy applies to medium-risk API changes, review wait time will drop relative to baseline by shrinking single-person queues and context-reading cost."
 
-Metric chính: thời gian ready-to-useful-review. Guardrails: escaped defects và tải/giờ làm thêm reviewer. Nếu lịch sử cho thấy phần lớn thời gian thực là chờ CI, cần chuyển giả thuyết sang CI chứ không vội mua công cụ.
+Primary metric: ready-to-useful-review time. Guardrails: escaped defects and reviewer load/overtime. If logs reveal most real wait was spent waiting on CI, shift the hypothesis toward CI rather than rushing to buy tools.
 
-### Bài tập 11 — Lean và Scrum
+### Exercise 11 — Lean and Scrum
 
-Một Scrum Team đóng 32 task trong Sprint nhưng không có Increment tích hợp đáp ứng DoD. Sprint Review chỉ có slide. Retrospective ghi “QA chậm” nhưng không có dữ liệu.
+A Scrum Team closes 32 tasks in a Sprint without an integrated DoD-compliant Increment. Sprint Review shows only slides. Retrospective notes "QA is slow" with zero data.
 
-**Yêu cầu:** đề xuất ba thay đổi cụ thể liên quan **Sprint Goal, Sprint Review và Retrospective**, kèm bằng chứng kiểm chứng.
+**Task:** propose three concrete changes touching **Sprint Goal, Sprint Review, and Retrospective**, plus verification evidence.
 
-**Gợi ý:**
+**Hint:**
 
-- Sprint Goal hướng **một kết quả người dùng** thay vì số task.
-- Review kiểm tra Increment thực và lấy phản hồi về Product Goal, không chỉ slide.
-- Retro theo một PBI qua flow, xem blocked/rework, thử contract-first/CI sớm.
+- Orient Sprint Goal around **one user outcome** rather than task counts.
+- Review inspects real Increments and gathers Product Goal feedback, not slides alone.
+- Retro traces one PBI through flow, inspects blocked/rework data, and trials early contract-first/CI.
 
-Không hạ DoD hoặc biến Daily Scrum thành báo cáo quản lý để cải thiện “tiến độ”.
+Never lower DoD or turn Daily Scrum into management reporting just to boost "progress."
 
-### Bài tập 12 — Lean và Kanban
+### Exercise 12 — Lean and Kanban
 
-Bảng có Ready → Developing → Verify → Done. Một PBI ở Verify **12 ngày** chưa Finished, nhưng median cycle time của các item Done gần đây chỉ **3 ngày**.
+Board shows Ready → Developing → Verify → Done. One PBI sits in Verify **12 days** unfinished, while median cycle time of recent Done items is only **3 days**.
 
-**Câu hỏi:** vì sao median đẹp không bảo đảm flow tốt? Chỉ số nào giúp nhóm hành động sớm, và điều nên làm là gì?
+**Questions:** why does a pretty median not prove healthy flow? Which metrics let the team act earlier, and what should they do?
 
-**Gợi ý:** PBI chưa Done chưa có trong median cycle time item hoàn tất, có thể bị bỏ quên. Cần **work item age, blocked reason, WIP, throughput và phân bố cycle time**. Tìm điều kiện chặn và giúp hoàn tất an toàn, không chuyển Done giả.
+**Hint:** the unfinished PBI is excluded from Done-item median cycle time and risks abandonment. Watch **work item age, blocked reasons, WIP, throughput, and cycle time distributions**. Clear blocking conditions and finish safely instead of faking Done.
 
-### Bài tập 13 — Lean và XP: CI nhanh nhưng mất chất lượng
+### Exercise 13 — Lean and XP: Fast CI That Loses Quality
 
-Một nhóm giảm pipeline từ 35 xuống 12 phút bằng cách bỏ toàn bộ integration tests. Sau đó lỗi ghi đăng ký trùng tăng.
+A team cuts pipeline time from 35 to 12 minutes by deleting all integration tests. Duplicate enrollment bugs promptly spike.
 
-**Yêu cầu:** giải thích sự đánh đổi bị bỏ qua và đề xuất một thí nghiệm cải tiến khác.
+**Task:** explain the ignored trade-off and propose a better improvement experiment.
 
-**Gợi ý:** giảm thời gian chờ CI nhưng chuyển lỗi sang production, tăng rework/support và phá mục tiêu chất lượng. Thử parallelization phù hợp, isolate data, test phân tầng, sửa flaky tests và tăng runner capacity theo bằng chứng; giữ test bắt buộc. Đo feedback time cùng escaped defects và mainline reliability.
+**Hint:** cutting CI wait pushed bugs into production, inflating rework/support and breaking quality goals. Try safe parallelization, isolated test data, layered suites, fixing flaky tests, and data-backed runner scaling while keeping mandatory tests. Measure feedback time alongside escaped defects and mainline reliability.
 
-### Bài tập 14 — VSM qua nhiều nhóm và vendor
+### Exercise 14 — Cross-Team and Vendor VSM
 
-PBI phải qua Web, API, DB, kiểm thử, provider Identity và Release. Một vendor chỉ có sandbox hai ngày/tháng. Tất cả nhóm báo hoàn tất task trước ngày mở sandbox nhưng lúc đó contract mismatch xuất hiện.
+PBIs cross Web, API, DB, QA, Identity provider, and Release. One vendor grants sandbox access two days/month. All teams finish tasks before sandbox day only for contract mismatches to erupt then.
 
-**Yêu cầu:** đề xuất một kế hoạch giảm chờ mà không yêu cầu vendor chạy cùng Sprint.
+**Task:** propose a plan reducing waits without forcing the vendor onto your Sprint schedule.
 
-**Gợi ý:** chốt version/contract sớm, viết contract tests, mock có ghi giới hạn, đặt sandbox trước, giữ adapter, tích hợp bản provider thật trong cửa sổ được phép, chuẩn bị test data, có đường fallback/đổi phạm vi khi an toàn. Không coi mock xanh là chứng cứ cuối; không đổi lịch vendor bằng lời hứa trong Sprint Planning.
+**Hint:** lock versions/contracts early, build contract tests, document mock limits, book sandboxes ahead, keep adapters, verify against real providers in allowed windows, prep test data, and hold safe fallbacks/scope options. Never treat green mocks as final proof or pretend Sprint Planning controls vendor calendars.
 
-### Bài tập 15 — Tranh luận về overproduction
+### Exercise 15 — Debating Overproduction
 
-Team Product muốn xây ngay 20 báo cáo mới dù chỉ có hai báo cáo được người dùng truy cập thường xuyên. Engineering cho rằng có thể làm nhanh bằng code generator.
+Product wants 20 new reports immediately even though users access only two regularly. Engineering says a code generator can build them fast.
 
-**Yêu cầu:** phân biệt **chi phí xây thấp** với **giá trị được kiểm chứng**. Thiết kế một cách học sớm trước khi làm cả 20.
+**Task:** distinguish **low build cost** from **verified value**. Design an early learning check before building all 20.
 
-**Gợi ý:** code generator không làm tính năng vô giá trị trở nên có giá trị. Hãy hỏi tác vụ người dùng, kiểm tra mức sử dụng theo quyền được phép, phỏng vấn, thử một báo cáo có mục tiêu và đo outcome. Nếu nhiều báo cáo bắt buộc theo pháp lý/hợp đồng, cần xác minh nghĩa vụ trước khi kết luận đó là waste.
+**Hint:** code generators do not turn valueless features into valuable ones. Ask about user tasks, inspect permitted usage logs, interview users, pilot one targeted report, and measure outcomes. If some reports are legal/contract mandates, verify those obligations before labeling them waste.
 
-### Bài tập 16 — Đọc cải tiến trước–sau có yếu tố gây nhiễu
+### Exercise 16 — Reading a Confounded Before–After Improvement
 
-Trong hai kỳ cùng dài hai tuần, nhóm ghi:
+Over two matching two-week periods, a team logs:
 
-| Kỳ | PBI Finished | Cycle time trung vị | Lỗi hậu phát hành |
-| --- | ---: | ---: | ---: |
-| Trước WIP limit | 10 | 9 ngày | 1 |
-| Sau WIP limit | 12 | 6 ngày | 2 |
+| Period | PBIs Finished | Median Cycle Time | Post-Release Bugs |
+|---|---:|---:|---:|
+| Before WIP limit | 10 | 9 days | 1 |
+| After WIP limit | 12 | 6 days | 2 |
 
-Kỳ thứ hai còn có một người review trở lại sau nghỉ và tập PBI nhỏ hơn.
+In period two, a reviewer also returned from leave and PBIs were smaller.
 
-**Yêu cầu:** viết một kết luận đúng, nêu hai dữ liệu cần thu thêm và cách xử lý nếu hai lỗi mới nghiêm trọng.
+**Task:** write an accurate conclusion, list two extra data points to gather, and state how to respond if the two new bugs are severe.
 
-**Gợi ý:** có tín hiệu cycle time giảm và số item Finished tăng, nhưng chưa thể quy hoàn toàn cho WIP limit do loại việc và năng lực review đã thay đổi. Cần xem work item age/blocked time và mức độ lỗi/DoD, phân bố loại item. Nếu lỗi nghiêm trọng, ưu tiên khắc phục và bảo vệ người dùng, dừng mở rộng biện pháp có liên quan theo đánh giá rủi ro.
+**Hint:** signals show shorter cycle time and more Finished items, yet gains cannot be credited solely to WIP limits given changing work size and review capacity. Inspect work item age/blocked time, defect severity/DoD, and item distribution. If bugs are severe, mitigate and protect users immediately, halting expansion of related changes per risk review.
 
-### Bài tập 17 — Vẽ VSM cho tình huống thật
+### Exercise 17 — Mapping a VSM for a Real Situation
 
-Chọn một hành trình có thể quan sát trong dự án hoặc tình huống học tập, ví dụ:
+Pick an observable journey from a project or study scenario, e.g.:
 
-- Từ báo lỗi đăng nhập tới bản sửa được sử dụng.
-- Từ user story đăng ký tới Increment Done/release.
-- Từ ticket hỗ trợ “trạng thái khóa học không rõ” tới giải quyết.
-- Từ thay đổi API tới kiểm chứng với nhà cung cấp bên ngoài.
-
-**Yêu cầu tạo một bản VSM đủ dùng:**
-
-1. Định nghĩa rõ **bắt đầu, kết thúc, loại item và người nhận giá trị**.
-2. Vẽ ít nhất năm bước và các vòng rework nếu có.
-3. Ghi touch time, waiting time, WIP và phần **chưa có dữ liệu**.
-4. Phân loại ít nhất ba dấu hiệu Muda/Mura/Muri **với lý do và nguồn**.
-5. Chọn **một** đối sách nhỏ, cơ chế kỳ vọng và guardrails.
-6. Vẽ future state giả định, không trình bày như dự báo chắc chắn.
-7. Thiết kế PDCA có owner, mốc xem và nhánh quyết định giữ/điều chỉnh/hoàn tác.
-
-**Tiêu chí đánh giá bài làm:**
-
-| Tiêu chí | Bài làm đạt khi |
-| --- | --- |
-| **Giá trị rõ** | Có người nhận giá trị và outcome, không chỉ task kỹ thuật. |
-| **Ranh giới đúng** | Started/Finished, loại item, đơn vị thời gian nhất quán. |
-| **Bằng chứng thật/giả định rõ** | Không biến con số đoán thành dữ liệu thực. |
-| **Nhìn toàn luồng** | Có waiting/handoff/rework, không chỉ coding time. |
-| **Phân loại có lý do** | Waste gắn với điều kiện hệ thống, không đổ lỗi cá nhân. |
-| **Giải pháp có cơ chế** | Có giả thuyết có thể kiểm chứng và thử nhỏ. |
-| **Giữ guardrails** | Không bỏ DoD, bảo mật, dữ liệu hoặc nghĩa vụ bắt buộc. |
-| **Biết học từ kết quả** | Có cách thu bằng chứng và hành động sau thử. |
-
-## 25. Checklist vận dụng Lean trong một dòng giá trị Agile
-
-### A. Hiểu giá trị trước khi tối ưu
-
-- [ ] Xác định được **người nhận giá trị** và hành vi/kết quả mong muốn.
-- [ ] Phân biệt **activity, output, outcome** trong mục tiêu cải tiến.
-- [ ] Biết Product Goal hoặc mục tiêu nghiệp vụ mà cải tiến sẽ phục vụ.
-- [ ] Có bằng chứng người dùng thực sự cần khả năng định xây, thay vì chỉ giả định.
-- [ ] Xác định các điều kiện **không được đánh đổi**: dữ liệu, bảo mật, an toàn, vận hành, nghĩa vụ.
-- [ ] Không dùng số ticket/commit/story points thay outcome người dùng.
-- [ ] Nếu chưa đủ bằng chứng giá trị, cân nhắc khám phá/kiểm chứng sớm trước khi xây batch lớn.
-
-### B. Vẽ Value Stream Map hiện tại
-
-- [ ] Chọn **một loại hạng mục** đủ đồng nhất để phân tích.
-- [ ] Định nghĩa mốc **bắt đầu, kết thúc và đơn vị thời gian**.
-- [ ] Theo công việc thực qua phân tích, code, test, review, release và phản hồi khi phù hợp.
-- [ ] Có đầu vào/đầu ra, owner và điều kiện chuyển của từng bước.
-- [ ] Ghi **active/process time** và **waiting/queue time** theo định nghĩa.
-- [ ] Ghi những vòng **rework**, retry, lỗi hợp đồng và phụ thuộc.
-- [ ] Thấy WIP/blocked work, không chỉ những item Done đẹp.
-- [ ] Biết phần nào là quan sát thực, phần nào mới là giả định.
-- [ ] Dữ liệu từ bảng công việc, CI, vận hành và người trực tiếp làm được đối chiếu khi cần.
-- [ ] Không cộng khoảng chồng lấn như thể thời gian lịch tuần tự.
-
-### C. Nhận diện lãng phí và nguyên nhân
-
-- [ ] Xét transportation, inventory, motion, waiting, overproduction, overprocessing, defects và unused talent trong đúng ngữ cảnh.
-- [ ] Xem Muda cùng **Mura (không đều)** và **Muri (quá tải)**.
-- [ ] Phân biệt **bước bắt buộc/cần thiết** với lãng phí có thể bỏ.
-- [ ] Hỏi vì sao quy trình tạo hàng đợi, không kết luận do cá nhân “lười” hoặc “chậm”.
-- [ ] Xem contract, kiến trúc, test, quyền, công suất, chính sách và mục tiêu sản phẩm.
-- [ ] Kiểm tra các **nguyên nhân thay thế**, không coi phân loại waste là chứng minh nhân quả.
-- [ ] Ưu tiên bottleneck ảnh hưởng flow/outcome thật, không chỉ bước có nhiều task.
-
-### D. Thiết kế trạng thái tương lai
-
-- [ ] Vẽ **future state như giả thuyết** có điều kiện, không hứa chính xác thời gian.
-- [ ] Cân nhắc loại bỏ bước thừa **trước** khi tự động hóa.
-- [ ] Xem khả năng giảm WIP, batch size, chuyển giao và đổi ngữ cảnh.
-- [ ] Đưa làm rõ nghiệp vụ/contract/test sớm hơn trong dòng giá trị.
-- [ ] Thử capability tự phục vụ có phân quyền thay các hàng đợi cấp tài nguyên lặp lại.
-- [ ] Chọn cách tích hợp/release tương thích để giảm chờ mà không tăng rủi ro.
-- [ ] Giữ những phép kiểm tra bắt buộc và Definition of Done tương ứng.
-- [ ] Xem khả năng công việc dồn sang nhóm/vendor/support khác.
-
-### E. Thử nghiệm cải tiến
-
-- [ ] Có **problem statement** gắn với sự kiện quan sát.
-- [ ] Giả thuyết có cấu trúc **Nếu… thì… vì…** và có thể sai.
-- [ ] Thử nghiệm đủ nhỏ, có phạm vi, owner và mốc xem kết quả.
-- [ ] Có **baseline** theo cách đo nhất quán.
-- [ ] Có **metric chính** đúng với vấn đề và một số guardrails cần thiết.
-- [ ] Có điều kiện dừng/điều chỉnh hoặc hoàn tác cho tác động bất lợi.
-- [ ] Không thay thước đo sau thử chỉ để gọi kết quả là “thành công”.
-- [ ] Ghi yếu tố gây nhiễu: loại PBI, kỳ nghỉ, môi trường, mức tải, DoD thay đổi.
-- [ ] Không thí nghiệm vô trách nhiệm trên dữ liệu thật hoặc người dùng khi chưa đáp ứng quyền/điều kiện.
-
-### F. Đo lường theo luồng và bảo vệ chất lượng
-
-- [ ] Theo dõi WIP, work item age, cycle time, throughput theo **Definition of Workflow** phù hợp.
-- [ ] Dùng blocked time/queue time để tìm điểm nghẽn có cơ chế rõ.
-- [ ] Biết phân biệt **lead time từ nhu cầu** với **cycle time từ Started**.
-- [ ] Chỉ tính flow efficiency với định nghĩa active/elapsed và giả định thích hợp.
-- [ ] Khi dùng Little's Law, ghi các giả định về ổn định và mốc đo.
-- [ ] Xem quality guardrails: DoD, escaped defects, rework, dữ liệu và bảo mật.
-- [ ] Xem outcome người dùng, không chỉ delivery speed.
-- [ ] Đừng bỏ quên item chưa Done hoặc item rủi ro cao trong thống kê.
-- [ ] Không dùng metric để xếp hạng cá nhân khác loại công việc.
-- [ ] Xem mức tải của QA, reviewer, support, on-call và các nhóm ngoài.
-
-### G. Kết thúc một vòng cải tiến
-
-- [ ] Đối chiếu kết quả với **dự đoán ban đầu**, không chọn lại tiêu chí cho đẹp.
-- [ ] Phân biệt tín hiệu quan sát với khẳng định nhân quả.
-- [ ] Ghi hạn chế dữ liệu và những trường hợp chưa được kiểm chứng.
-- [ ] Quyết định **duy trì, điều chỉnh, hoàn tác hoặc thử tiếp**.
-- [ ] Nếu hữu ích, cập nhật working agreement, DoW, CI, test, runbook hoặc backlog đúng quyền.
-- [ ] Có người theo dõi sau khi chuẩn hóa, nhất là khi loại việc hoặc quy mô đổi.
-- [ ] Nhóm biết **vì sao chính sách hiện tại tồn tại**, không chỉ làm theo thói quen.
-- [ ] Chọn điểm nghẽn hoặc giả thuyết tiếp theo dựa trên giá trị còn thiếu.
-
-Checklist nhằm hỗ trợ **học hỏi và quyết định**, không cần biến thành một tầng phê duyệt thủ công mới. Với thay đổi nhỏ, một thẻ thử nghiệm có thể đủ; với hệ thống rủi ro cao, cần bằng chứng và thẩm quyền tương xứng.
-
-## 26. Tổng kết
-
-**Vận dụng Lean để nhận diện lãng phí và cải thiện dòng giá trị** là cách giúp đội Agile hiểu vì sao nhiều hoạt động được thực hiện nhưng giá trị vẫn tới người dùng chậm, khó kiểm chứng hoặc thiếu tin cậy.
-
-Thực hành tốt cần nhớ:
-
-1. **Bắt đầu từ giá trị:** người dùng cần kết quả gì, không chỉ nhóm đang bận việc gì.
-2. **Nhìn dòng giá trị đầu–cuối:** nhu cầu → lựa chọn → triển khai → tích hợp/kiểm chứng → sử dụng/phản hồi; ghi cả chờ và làm lại.
-3. **Nhận diện lãng phí có bối cảnh:** bảy/tám dạng Muda và tác động của Mura/Muri, không dùng chúng để quy lỗi con người.
-4. **Giữ hoạt động bảo vệ chất lượng:** DoD, kiểm thử phân quyền/dữ liệu và nghĩa vụ là những điều kiện cần cải tiến cách làm, không phải bỏ đi.
-5. **Giảm WIP, batch size và thời gian chờ:** tạo khả năng hoàn tất, tích hợp thường xuyên và phát hiện rủi ro sớm.
-6. **Đo đúng ranh giới:** lead time, cycle time, blocked time, work item age, throughput, flow efficiency và chất lượng không thay thế nhau.
-7. **Chỉ chọn biện pháp có cơ chế:** contract-first, pull policies, self-service, automation hoặc đội liên chức năng tùy nguyên nhân.
-8. **Thử nhỏ, học thật:** baseline, giả thuyết, metric chính, guardrails, yếu tố gây nhiễu, quyết định tiếp theo.
-9. **Không tối ưu cục bộ:** giảm hàng đợi ở frontend nhưng chuyển quá tải sang QA hoặc support chưa phải cải thiện hệ thống.
-10. **Kết hợp cách tiếp cận:** Scrum tạo vòng kiểm tra–thích ứng theo mục tiêu, Kanban giúp nhìn flow, XP tạo phản hồi kỹ thuật nhanh, Lean giữ trọng tâm giá trị và hệ thống.
-
-Một nhóm thành công với Lean không nhất thiết có **ít bước nhất, nhiều tự động hóa nhất hoặc mọi người bận nhất**. Họ có khả năng **tạo giá trị đúng, sớm, đáng tin cậy và bền vững hơn**, đồng thời liên tục thay đổi cách làm khi bằng chứng cho thấy điều gì chưa hiệu quả.
-
-### Bảng thuật ngữ
-
-| Thuật ngữ | Ý nghĩa |
-| --- | --- |
-| **Lean** | Tư duy xác định giá trị, nhìn dòng giá trị, tạo flow, pull và cải tiến liên tục. |
-| **Value** | Lợi ích/khả năng đáp ứng nhu cầu của người nhận giá trị trong bối cảnh. |
-| **Value stream** | Toàn chuỗi hoạt động từ nhu cầu tới kết quả người dùng theo phạm vi xác định. |
-| **Value Stream Mapping (VSM)** | Kỹ thuật trực quan hóa hoạt động, hàng đợi, thời gian và rework trong chuỗi giá trị. |
-| **Current state / Future state** | Bản đồ hiện trạng / trạng thái mục tiêu giả định cần kiểm chứng. |
-| **Muda** | Lãng phí, hoạt động không tạo giá trị hoặc không cần thiết theo bối cảnh. |
-| **Mura** | Sự không đều/biến động của luồng công việc và nhu cầu. |
-| **Muri** | Quá tải của người hoặc năng lực xử lý hệ thống. |
+- Login bug report to usable fix.
+- Enrollment user story to Done/released Increment.
+- Support ticket "unclear course status" to resolution.
+- API change to verification with an external provider.
+
+**Requirements for a solid VSM:**
+
+1. Define **Start, End, item type, and value recipient** clearly.
+2. Map at least five steps plus rework loops where present.
+3. Record touch time, wait time, WIP, and **missing data**.
+4. Classify at least three Muda/Mura/Muri signs **with system reasons and sources**.
+5. Pick **one** small countermeasure, expected mechanism, and guardrails.
+6. Sketch a hypothetical future state without presenting it as guaranteed.
+7. Design PDCA with owner, review date, and keep/adjust/revert branches.
+
+**Evaluation Rubric:**
+
+| Criterion | Passing Standard |
+|---|---|
+| **Clear value** | Names value recipient and outcome, not merely technical tasks. |
+| **Sound boundaries** | Consistent Started/Finished, item type, time units. |
+| **Facts vs. assumptions clear** | Never passes guessed numbers off as real data. |
+| **End-to-end view** | Includes waiting/handoffs/rework, not coding time alone. |
+| **Reasoned classification** | Ties waste to systemic conditions without blaming people. |
+| **Mechanism-backed fix** | Has a testable hypothesis and small trial. |
+| **Protects guardrails** | Never drops DoD, security, data, or mandatory obligations. |
+| **Learns from outcomes** | Specifies evidence gathering and post-trial actions. |
+
+## 25. Checklist for Applying Lean in an Agile Value Stream
+
+### A. Understand Value Before Optimizing
+
+- [ ] Identified **value recipient** and desired behavior/outcome.
+- [ ] Separated **activity, output, and outcome** in improvement goals.
+- [ ] Know which Product Goal or business objective the improvement serves.
+- [ ] Have evidence users genuinely need the planned capability rather than guessing.
+- [ ] Identified **non-negotiable conditions**: data, security, safety, operations, obligations.
+- [ ] Never substitute ticket/commit/story-point counts for user outcomes.
+- [ ] If value evidence is missing, consider early discovery/validation before large batches.
+
+### B. Map the Current Value Stream
+
+- [ ] Picked **one reasonably homogeneous item type** to analyze.
+- [ ] Defined **Start, End, and time units**.
+- [ ] Followed real work across analysis, code, test, review, release, and feedback where applicable.
+- [ ] Captured inputs/outputs, owners, and transition criteria per step.
+- [ ] Recorded **active/process time** and **waiting/queue time** by definition.
+- [ ] Recorded **rework**, retries, contract bugs, and dependencies.
+- [ ] Included WIP/blocked work, not only smooth Done items.
+- [ ] Separated real observations from unverified assumptions.
+- [ ] Cross-checked board data, CI, ops, and actual builders where needed.
+- [ ] Avoided summing overlapping intervals as sequential calendar time.
+
+### C. Identify Waste and Causes
+
+- [ ] Examined transportation, inventory, motion, waiting, overproduction, overprocessing, defects, and unused talent in proper context.
+- [ ] Examined Muda alongside **Mura (unevenness)** and **Muri (overburden)**.
+- [ ] Distinguished **mandatory/necessary steps** from removable waste.
+- [ ] Asked why the process creates queues instead of labeling individuals "lazy" or "slow."
+- [ ] Inspected contracts, architecture, tests, permissions, capacity, policies, and product goals.
+- [ ] Checked **alternative causes** rather than treating waste labels as causal proof.
+- [ ] Prioritized bottlenecks harming real flow/outcomes, not merely busy-looking steps.
+
+### D. Design the Future State
+
+- [ ] Sketched **future state as a conditional hypothesis**, without guaranteeing exact durations.
+- [ ] Considered removing needless steps **before** automating them.
+- [ ] Checked opportunities to cut WIP, batch size, handoffs, and context switching.
+- [ ] Shifted business clarification/contracts/tests earlier in the value stream.
+- [ ] Tested authorized self-service capabilities to replace repetitive resource queues.
+- [ ] Picked compatible integration/release paths cutting waits without raising risk.
+- [ ] Preserved mandatory checks and Definition of Done.
+- [ ] Checked whether work would pile up on another team, vendor, or support.
+
+### E. Improvement Experimentation
+
+- [ ] Wrote a **problem statement** anchored in observed events.
+- [ ] Hypothesis follows **If… then… because…** and is falsifiable.
+- [ ] Experiment is small enough, scoped, owned, with a review milestone.
+- [ ] Established a **baseline** using consistent measurement rules.
+- [ ] Picked a problem-aligned **primary metric** plus essential guardrails.
+- [ ] Set stop/adjust/revert triggers for adverse effects.
+- [ ] Never altered metrics mid-trial just to declare "success."
+- [ ] Logged confounders: PBI mix, holidays, environments, load, DoD shifts.
+- [ ] Never ran reckless experiments on real data or users lacking permissions/readiness.
+
+### F. Measure Flow and Protect Quality
+
+- [ ] Tracked WIP, work item age, cycle time, and throughput per a clear **Definition of Workflow**.
+- [ ] Used blocked/queue times to find mechanism-backed bottlenecks.
+- [ ] Distinguished **lead time from demand** vs. **cycle time from Started**.
+- [ ] Computed flow efficiency only with consistent active/elapsed definitions and assumptions.
+- [ ] Documented stability and boundary assumptions whenever applying Little's Law.
+- [ ] Monitored quality guardrails: DoD, escaped defects, rework, data, security.
+- [ ] Tracked user outcomes, not delivery speed alone.
+- [ ] Never excluded unfinished or high-risk items from reporting.
+- [ ] Never used metrics to rank individuals doing differing work.
+- [ ] Watched workload on QA, reviewers, support, on-call, and external groups.
+
+### G. Closing an Improvement Loop
+
+- [ ] Compared results against **initial predictions**, without shifting goalposts.
+- [ ] Distinguished observed signals from causal claims.
+- [ ] Recorded data limits and untested cases.
+- [ ] Decided to **keep, adjust, revert, or continue testing**.
+- [ ] Where helpful, updated working agreements, DoW, CI, tests, runbooks, or backlogs under proper authority.
+- [ ] Assigned ongoing monitoring after standardizing, especially when work types or scale shift.
+- [ ] Ensured the team knows **why policies exist**, not just following habits blindly.
+- [ ] Picked the next bottleneck or hypothesis based on remaining value gaps.
+
+This checklist supports **learning and decisions**, without becoming a new manual approval gate. Small changes may need just an experiment card; high-risk systems need proportionate evidence and authority.
+
+## 26. Summary
+
+**Applying Lean to identify waste and improve the value stream** helps Agile teams understand why plenty of activity still yields slow, hard-to-verify, or unreliable user value.
+
+Key practices to remember:
+
+1. **Start from value:** what outcome users need, not just how busy the team looks.
+2. **See the end-to-end value stream:** demand → selection → build → integration/verification → usage/feedback; track waiting and rework too.
+3. **Spot waste in context:** seven/eight forms of Muda plus Mura/Muri effects, never used to blame individuals.
+4. **Preserve quality safeguards:** DoD, permission/data tests, and obligations must be improved in how we work, never deleted.
+5. **Shrink WIP, batch sizes, and wait times:** enable finishing, frequent integration, and early risk detection.
+6. **Measure consistent boundaries:** lead time, cycle time, blocked time, work item age, throughput, flow efficiency, and quality cannot replace each other.
+7. **Pick countermeasures with mechanisms:** contract-first, pull policies, self-service, automation, or cross-functional teams matching root causes.
+8. **Test small, learn honestly:** baseline, hypothesis, primary metric, guardrails, confounders, next decision.
+9. **Avoid local optimization:** shrinking frontend queues by overloading QA or support does not improve the system.
+10. **Blend approaches:** Scrum provides goal-driven inspect–adapt loops, Kanban exposes flow, XP speeds technical feedback, and Lean keeps focus on value and the whole system.
+
+A team succeeding with Lean does not necessarily have **the fewest steps, maximum automation, or everyone busy 100% of the time**. It delivers **the right value earlier, more reliably, and more sustainably**, continually adapting ways of working whenever evidence reveals gaps.
+
+### Glossary
+
+| Term | Meaning |
+|---|---|
+| **Lean** | Mindset focused on specifying value, seeing the value stream, creating flow, pull, and continuous improvement. |
+| **Value** | Benefit / capability meeting the recipient's needs in context. |
+| **Value stream** | Entire chain of activities from demand to user outcome within defined boundaries. |
+| **Value Stream Mapping (VSM)** | Technique visualizing steps, queues, durations, and rework across a value stream. |
+| **Current state / Future state** | Map of present reality / hypothetical target state to be tested. |
+| **Muda** | Waste—activity consuming resources without adding value or necessity in context. |
+| **Mura** | Unevenness or fluctuation in workflow and demand. |
+| **Muri** | Overburden of people or system processing capacity. |
 | **Seven wastes** | Transportation, inventory, motion, waiting, overproduction, overprocessing, defects. |
-| **Unused talent** | Dạng lãng phí thứ tám thường được bổ sung: không khai thác ý tưởng/năng lực con người. |
-| **Transportation / Motion** | Chuyển giao công việc/đầu ra / thao tác, tìm kiếm và di chuyển không cần thiết. |
-| **Inventory / WIP** | Tồn kho/việc đang dở theo phạm vi đã định nghĩa. |
-| **Waiting / Blocked time** | Chờ đợi / thời gian hạng mục không thể tiến triển theo điều kiện đã ghi. |
-| **Overproduction / Overprocessing** | Tạo quá nhiều/quá sớm điều không cần / xử lý quá mức không tăng giá trị. |
-| **Defects / Rework** | Sai lỗi / công việc phải làm lại để đáp ứng điều đúng. |
-| **Touch time / Process time** | Thời gian thực hiện công việc trực tiếp theo cách đo đã chọn. |
-| **Queue time** | Thời gian item chờ trước hoặc giữa các bước xử lý. |
-| **Flow efficiency** | Tỷ lệ active/process time trên elapsed time theo ranh giới đo phù hợp. |
-| **Lead time** | Thời gian từ mốc nhu cầu/đặt yêu cầu được xác định tới mốc kết thúc tương ứng. |
-| **Cycle time** | Thời gian Started → Finished của item theo Definition of Workflow. |
-| **Work item age** | Thời gian một item đang dở đã tồn tại từ Started tới hiện tại. |
-| **Throughput** | Số item Finished trong một khoảng thời gian. |
-| **Pull system** | Cách nhận/kéo việc dựa trên năng lực hiện có và policy thay vì đẩy việc bất chấp hàng đợi. |
-| **WIP limit** | Chính sách giới hạn lượng công việc dở trong một vùng workflow. |
-| **Batch size** | Kích thước nhóm thay đổi/hạng mục được thực hiện hoặc chuyển tiếp cùng một đợt. |
-| **Bottleneck / Constraint** | Điểm giới hạn năng lực hoặc điều kiện ràng buộc khả năng hoàn tất toàn hệ thống. |
-| **Little's Law** | Quan hệ giữa WIP, throughput và thời gian trung bình khi các điều kiện áp dụng được thỏa. |
-| **Gemba** | Quan sát nơi công việc/giá trị thực sự diễn ra để hiểu hệ thống. |
-| **Kaizen** | Cải tiến liên tục có sự tham gia và tôn trọng người làm. |
-| **PDCA / PDSA** | Plan–Do–Check/Study–Act: lập kế hoạch, thử, kiểm tra/học và điều chỉnh. |
-| **Quality at the source** | Ngăn/phát hiện sai lỗi gần nơi phát sinh thay vì đẩy lỗi qua nhiều bước. |
-| **Definition of Done (DoD)** | Cam kết chất lượng để một Increment được coi hoàn tất trong Scrum. |
-| **Product Goal / Sprint Goal** | Mục tiêu dài hạn sản phẩm / mục tiêu thống nhất của Sprint. |
-| **Definition of Workflow (DoW)** | Ranh giới và policy điều hành luồng công việc trong Kanban. |
-| **Service Level Expectation (SLE)** | Kỳ vọng thời gian hoàn tất có tính xác suất dựa trên dữ liệu workflow. |
+| **Unused talent** | Commonly added eighth waste: failing to engage human ideas and capabilities. |
+| **Transportation / Motion** | Moving work/outputs between groups / unnecessary searching, switching, and motion while working. |
+| **Inventory / WIP** | Unfinished inventory / work in progress within defined bounds. |
+| **Waiting / Blocked time** | Idle queue time / duration an item cannot advance due to logged impediments. |
+| **Overproduction / Overprocessing** | Building unneeded/premature things / excessive steps adding no value. |
+| **Defects / Rework** | Errors / extra work needed to make outputs right. |
+| **Touch time / Process time** | Direct hands-on work duration under chosen measurement rules. |
+| **Queue time** | Time an item waits before or between processing steps. |
+| **Flow efficiency** | Ratio of active/process time to elapsed time across matching boundaries. |
+| **Lead time** | Elapsed time from defined demand/request milestone to corresponding completion milestone. |
+| **Cycle time** | Elapsed time Started → Finished per Definition of Workflow. |
+| **Work item age** | Elapsed time an open item has spent from Started until now. |
+| **Throughput** | Count of Finished items within a time period. |
+| **Pull system** | Pulling work based on available capacity and policy instead of pushing regardless of queues. |
+| **WIP limit** | Policy capping unfinished work inside a workflow zone. |
+| **Batch size** | Size of change/item group built or handed off together. |
+| **Bottleneck / Constraint** | Capacity limit or condition governing whole-system throughput. |
+| **Little's Law** | Average relationship connecting WIP, throughput, and average cycle time when conditions hold. |
+| **Gemba** | Observing where real work/value happens to understand the system. |
+| **Kaizen** | Continuous improvement engaging and respecting builders. |
+| **PDCA / PDSA** | Plan–Do–Check/Study–Act: plan, test, check/study, and adjust. |
+| **Quality at the source** | Preventing/catching bugs near origin rather than passing errors downstream. |
+| **Definition of Done (DoD)** | Quality commitment defining when a Scrum Increment is complete. |
+| **Product Goal / Sprint Goal** | Long-term product objective / unifying Sprint objective. |
+| **Definition of Workflow (DoW)** | Boundaries and policies governing Kanban workflow. |
+| **Service Level Expectation (SLE)** | Probabilistic completion-time expectation derived from workflow data. |
 | **TDD / CI / XP** | Test-driven development / continuous integration / Extreme Programming. |
-| **Vertical slice** | Lát cắt đi qua các tầng cần thiết để tạo hành vi có giá trị và kiểm chứng được. |
-| **Contract test** | Kiểm tra kỳ vọng giao tiếp giữa những thành phần/consumer–provider. |
-| **Outcome / Output** | Kết quả thực tế người dùng / sản phẩm hoặc khả năng được tạo ra. |
-| **Cost of Delay** | Hậu quả kinh tế hoặc giá trị bị mất khi trì hoãn một kết quả. |
-| **Theory of Constraints (TOC)** | Cách tư duy về ràng buộc chi phối thông lượng hệ thống, có liên quan nhưng không đồng nhất Lean. |
-| **Guardrail metric** | Chỉ số/điều kiện bảo vệ an toàn, chất lượng hoặc tác động phụ của một cải tiến. |
-| **Confounder** | Yếu tố khác có thể khiến cách diễn giải kết quả trước–sau bị sai lệch. |
-
-
-
-
-
+| **Vertical slice** | Slice cutting across needed layers to deliver valuable, verifiable behavior. |
+| **Contract test** | Test verifying communication expectations between consumer and provider components. |
+| **Outcome / Output** | Real user result / product artifact or capability built. |
+| **Cost of Delay** | Economic impact or value lost by delaying an outcome. |
+| **Theory of Constraints (TOC)** | Thinking around constraints governing system throughput; related to yet distinct from Lean. |
+| **Guardrail metric** | Metric/condition safeguarding safety, quality, or side effects of an improvement. |
+| **Confounder** | External factor potentially distorting before–after result interpretation. |

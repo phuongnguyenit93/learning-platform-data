@@ -1,14 +1,14 @@
-# Tự động kiểm tra phụ thuộc bị cấm, chu trình và rò rỉ kiểu dữ liệu
+# Automatically Checking Forbidden Dependencies, Cycles, and Data Type Leaks
 
-Bài học này thuộc chương **Chiến lược kiểm thử** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Một kiến trúc phân tầng chỉ giữ được ý nghĩa khi mã nguồn tuân theo các ranh giới đã thiết kế: presentation không tự truy cập persistence nếu quy tắc yêu cầu đi qua application; domain không phụ thuộc framework web; các package/module không tạo chu trình; và kiểu dữ liệu của một tầng không rò rỉ qua hợp đồng của tầng khác.
+This lesson belongs to the **Testing Strategy** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, in the **Learning to Organize Software with Layered Architecture** curriculum. A layered architecture retains its value only when source code respects the designed boundaries: presentation does not access persistence directly if rules require going through application; domain does not depend on web frameworks; packages/modules do not form cycles; and data types from one layer do not leak through another layer's contract.
 
-Review thủ công có thể phát hiện vi phạm, nhưng khi codebase lớn dần, một import sai hoặc một kiểu framework lọt vào public API rất dễ bị bỏ sót. **Architecture test** biến các quyết định kiến trúc thành quy tắc tự động, chạy cùng bộ kiểm thử và báo lỗi khi dependency graph thay đổi theo hướng bị cấm. Bài học này dùng Java và ArchUnit để minh họa cách kiểm tra phụ thuộc giữa tầng, phát hiện chu trình và ngăn kiểu dữ liệu persistence/web rò rỉ vào hợp đồng application/domain.
+Manual code reviews can catch violations, but as a codebase grows, a misplaced import or a framework type slipping into a public API is easy to overlook. **Architecture tests** turn architectural decisions into automated rules that run alongside the test suite and fail when the dependency graph changes in a forbidden direction. This lesson uses Java and ArchUnit to illustrate checking inter-layer dependencies, detecting cycles, and preventing persistence/web types from leaking into application/domain contracts.
 
-Sau bài học, bạn có thể mô hình hóa quy tắc kiến trúc bằng test, chọn phạm vi kiểm tra phù hợp, đọc kết quả vi phạm và xử lý ngoại lệ có chủ đích mà không biến test thành một bộ luật cứng nhắc cho mọi ứng dụng.
+After this lesson, you will be able to model architectural rules as tests, choose appropriate verification scopes, read violation reports, and handle intentional exceptions without turning tests into rigid dogma for every application.
 
-## 1. Kiến trúc có thể được kiểm tra như một hợp đồng
+## 1. Architecture can be tested as a contract
 
-Một sơ đồ kiến trúc thường mô tả những điều được phép và không được phép xảy ra. Ví dụ, một ứng dụng có các package:
+An architecture diagram usually describes what is allowed and what is forbidden. For instance, an application might have these packages:
 
 ```text
 com.example.orders
@@ -20,28 +20,28 @@ com.example.orders
     └── jdbc
 ```
 
-Nhóm có thể thống nhất các quy tắc sau:
+The team can agree on the following rules:
 
-- `presentation` gọi `application`; controller không gọi trực tiếp `dataaccess.jdbc`.
-- `application` được dùng `domain` và hợp đồng lưu trữ đã chọn; nó không phụ thuộc vào chi tiết JDBC/JPA hoặc Spring MVC.
-- `domain` không phụ thuộc `presentation`, `dataaccess` hay framework của tầng ngoài.
-- `dataaccess.jdbc` không gọi ngược lên presentation/application.
-- Các package đại diện cho những phần độc lập không được phụ thuộc vòng tròn.
-- Kiểu `HttpServletRequest`, `ResponseEntity`, `EntityManager`, `JpaRepository` hoặc persistence entity không xuất hiện trong hợp đồng công khai của application/domain.
+- `presentation` calls `application`; controllers do not call `dataaccess.jdbc` directly.
+- `application` may use `domain` and chosen storage contracts; it does not depend on JDBC/JPA details or Spring MVC.
+- `domain` does not depend on `presentation`, `dataaccess`, or outer-layer frameworks.
+- `dataaccess.jdbc` does not call back up into presentation/application.
+- Packages representing independent areas must not form circular dependencies.
+- Types such as `HttpServletRequest`, `ResponseEntity`, `EntityManager`, `JpaRepository`, or persistence entities do not appear in application/domain public contracts.
 
-Đây là một chính sách ví dụ, không phải sơ đồ bắt buộc cho mọi dự án. Ứng dụng có thể chọn application phụ thuộc trực tiếp vào DAO theo kiểu phân tầng truyền thống, hoặc đặt interface ở phía application/core để adapter triển khai. Architecture test phải phản ánh quyết định thực tế của dự án; nếu kiến trúc cho phép một dependency, test không được cấm dependency đó chỉ vì một mẫu tham khảo khác.
+This is an example policy, not a mandatory diagram for every project. An application may allow application to depend directly on DAOs in a traditional layered style, or place interfaces on the application/core side for adapters to implement. Architecture tests must reflect actual project decisions; if the architecture permits a dependency, tests must not forbid it merely because of another reference pattern.
 
-## 2. Dependency graph và ba loại vi phạm
+## 2. The dependency graph and three kinds of violations
 
-### Phụ thuộc bị cấm
+### Forbidden dependencies
 
-Một dependency tồn tại khi mã nguồn tham chiếu đến kiểu hoặc thành phần khác. Nó có thể xuất hiện qua import, field, tham số, kiểu trả về, constructor, kế thừa, annotation hoặc lời gọi phương thức. Ví dụ, `OrderController` gọi `JdbcOrderDao` trực tiếp sẽ tạo dependency từ presentation đến implementation data access.
+A dependency exists whenever source code references another type or component. It can arise via imports, fields, parameters, return types, constructors, inheritance, annotations, or method calls. For example, `OrderController` calling `JdbcOrderDao` directly creates a dependency from presentation to a data access implementation.
 
-Một vi phạm có thể không gây lỗi biên dịch hay làm ứng dụng ngừng chạy ngay. Vấn đề nằm ở việc code đã phá quy tắc trách nhiệm: controller có thể tự viết SQL, domain bị gắn với Spring hoặc application khó thay đổi adapter. Architecture test giúp phát hiện các cạnh dependency đó ngay trong quá trình phát triển.
+A violation may not cause a compile error or immediately break the application at runtime. The issue is that code broke responsibility rules: controllers might start writing SQL, domain becomes tied to Spring, or application becomes hard to swap adapters. Architecture tests catch those dependency edges during development.
 
-### Chu trình phụ thuộc
+### Dependency cycles
 
-Chu trình xuất hiện khi một nhóm mã phụ thuộc trực tiếp hoặc gián tiếp quay lại chính nó. Ví dụ:
+A cycle occurs when a group of modules/packages depends directly or indirectly back on itself. For example:
 
 ```mermaid
 flowchart LR
@@ -50,31 +50,31 @@ flowchart LR
     C --> A
 ```
 
-Khi có chu trình, khó xác định ranh giới sở hữu và hướng thay đổi. Một thay đổi trong `application` có thể kéo theo `shared`, rồi quay lại ảnh hưởng `application`. Chu trình giữa package cũng có thể làm việc tách module hoặc kiểm thử riêng trở nên khó khăn.
+When cycles exist, ownership boundaries and change directions become unclear. A change in `application` can ripple into `shared` and bounce back to affect `application`. Cycles between packages can also make splitting modules or testing in isolation difficult.
 
-Chu trình có thể xuất hiện ở nhiều mức:
+Cycles can appear at multiple levels:
 
-- **Class-level:** hai hoặc nhiều class tham chiếu vòng tròn.
-- **Package/slice-level:** các package được xem là đơn vị kiến trúc phụ thuộc vòng tròn qua một hoặc nhiều class.
-- **Build-module-level:** Gradle/Maven/JPMS module tạo dependency graph có chu trình hoặc cấu hình build không thể phân giải.
+- **Class-level:** two or more classes reference each other circularly.
+- **Package/slice-level:** packages treated as architectural units depend circularly via one or more classes.
+- **Build-module-level:** Gradle/Maven/JPMS modules form a cyclic dependency graph or an unresolvable build configuration.
 
-Một số hệ thống build đã từ chối module dependency cycle ngay khi cấu hình hoặc build. Architecture test vẫn hữu ích ở mức package/class, nơi build tool không biết các ranh giới logic mà nhóm muốn bảo vệ.
+Some build systems reject module dependency cycles at configuration or build time. Architecture tests remain useful at the package/class level, where build tools do not know the logical boundaries the team wants to protect.
 
-### Rò rỉ kiểu dữ liệu qua ranh giới
+### Data type leaks across boundaries
 
-Rò rỉ kiểu xảy ra khi hợp đồng của một tầng để lộ kiểu thuộc tầng khác. Ví dụ:
+Type leakage happens when one layer's contract exposes types belonging to another layer. For example:
 
 ```java
-// Hợp đồng application bị gắn với Spring MVC và JPA
+// Application contract coupled to Spring MVC and JPA
 public interface OrderQuery {
     ResponseEntity<Page<OrderEntity>> findOrders(
             HttpServletRequest request);
 }
 ```
 
-Interface này buộc caller biết Spring MVC, Servlet API, Spring Data và entity persistence. Nếu sau này use case được gọi từ CLI, message consumer hoặc một adapter khác, caller vẫn phải mang các dependency web/JPA dù không cần chúng.
+This interface forces callers to know Spring MVC, Servlet API, Spring Data, and persistence entities. If the use case is later invoked from a CLI, message consumer, or another adapter, callers must still drag in web/JPA dependencies they do not need.
 
-Một hợp đồng ít rò rỉ hơn có thể dùng kiểu của application:
+A less leaky contract can use application types:
 
 ```java
 public interface OrderQuery {
@@ -95,13 +95,13 @@ public record OrderPageResult(
         long totalItems) {}
 ```
 
-HTTP adapter có thể chuyển `OrderPageResult` thành JSON hoặc `ResponseEntity`; adapter persistence chuyển entity/JDBC row thành kiểu mà application yêu cầu. Hợp đồng ở giữa không cần biết framework nào đang dùng.
+The HTTP adapter can translate `OrderPageResult` into JSON or `ResponseEntity`; the persistence adapter translates entities/JDBC rows into the types required by application. The contract in between needs no knowledge of which frameworks are used.
 
-## 3. Architecture test với ArchUnit
+## 3. Architecture tests with ArchUnit
 
-ArchUnit là thư viện kiểm tra cấu trúc mã Java bằng cách phân tích bytecode đã biên dịch. Nó cho phép viết quy tắc gần với ngôn ngữ tự nhiên: class nào được phụ thuộc vào package nào, tầng nào được gọi tầng nào, hoặc các slice có chu trình hay không.
+ArchUnit is a library for checking Java code structure by analyzing compiled bytecode. It lets you write rules close to natural language: which classes may depend on which packages, which layers may call which layers, or whether slices are cycle-free.
 
-Trong dự án dùng JUnit 5, có thể thêm ArchUnit vào test scope theo dependency management của dự án. Ví dụ Gradle Kotlin DSL:
+In a JUnit 5 project, add ArchUnit to test scope following your project's dependency management. Example Gradle Kotlin DSL:
 
 ```kotlin
 dependencies {
@@ -109,11 +109,11 @@ dependencies {
 }
 ```
 
-Thay `<version>` bằng phiên bản ArchUnit đã được dự án lựa chọn và quản lý tập trung. Không nên sao chép một phiên bản cố định vào mọi module nếu dự án đã có version catalog hoặc dependency constraints.
+Replace `<version>` with the ArchUnit version selected and centrally managed by your project. Avoid hardcoding a fixed version in every module if the project already uses a version catalog or dependency constraints.
 
-### Kiểm tra package không phụ thuộc tầng bị cấm
+### Checking that packages do not depend on forbidden layers
 
-Ví dụ dưới đây cấm domain phụ thuộc presentation và data access implementation:
+The example below forbids domain from depending on presentation and data access implementations:
 
 ```java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -132,13 +132,13 @@ class DomainDependencyTest {
 }
 ```
 
-`@AnalyzeClasses` chỉ định package được import để phân tích. `noClasses()` tạo một quy tắc phủ định; `that()` chọn nhóm class cần kiểm tra; `should()` mô tả điều nhóm đó không được làm. Khi một class trong domain tham chiếu đến một class ở package bị cấm, ArchUnit làm test thất bại và liệt kê dependency vi phạm.
+`@AnalyzeClasses` specifies the package imported for analysis. `noClasses()` creates a negated rule; `that()` selects the target classes; `should()` states what they must not do. When a class in domain references a class in a forbidden package, ArchUnit fails the test and lists the offending dependencies.
 
-Quy tắc trên cố ý nghiêm ngặt: nó cấm domain phụ thuộc cả package data access. Nếu dự án cho phép domain dùng một abstraction cụ thể, hãy đặt abstraction đó ở package phù hợp và điều chỉnh danh sách cấm. Tránh cấm cả một namespace rộng khi namespace đó đang chứa cả interface hợp lệ lẫn implementation bị cấm.
+The rule above is intentionally strict: it forbids domain from depending on the entire data access package. If the project allows domain to use a specific abstraction, place that abstraction in an appropriate package and adjust the forbidden list. Avoid banning an entire broad namespace when it contains both valid interfaces and forbidden implementations.
 
-### Kiểm tra hướng truy cập giữa các tầng
+### Checking access direction between layers
 
-ArchUnit cung cấp `layeredArchitecture()` để mô tả tầng và hướng truy cập. Ví dụ sau thể hiện một chính sách trong đó presentation chỉ gọi application; application gọi domain và data access; domain và data access không gọi ngược các tầng đã khai báo:
+ArchUnit provides `layeredArchitecture()` to describe layers and access directions. The following example expresses a policy where presentation calls only application; application calls domain and data access; domain and data access do not call back into declared outer layers:
 
 ```java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -163,13 +163,13 @@ class LayerDependencyTest {
 }
 ```
 
-Quy tắc này minh họa mô hình cụ thể, không phải cách duy nhất để chia tầng. Nếu application cần gọi một `dataaccess.api` nhưng không được gọi `dataaccess.jdbc`, hãy khai báo package API thành một abstraction riêng hoặc viết quy tắc `noClasses()` nhắm đúng implementation. Nếu nhóm chọn dependency inversion, có thể đặt port trong application/core và để adapter phụ thuộc vào port; khi đó sơ đồ layer và điều kiện cho phép cần phản ánh hướng mới.
+This rule illustrates one concrete model, not the only way to layer code. If application should call `dataaccess.api` without calling `dataaccess.jdbc`, declare the API package separately or write a `noClasses()` rule targeting the implementation. If the team uses dependency inversion, ports can live in application/core while adapters depend on ports; the layer diagram and allowed directions must then reflect that inverted direction.
 
-`consideringAllDependencies()` yêu cầu ArchUnit xét các dependency mà nó nhận diện được, không chỉ lời gọi method. Hãy đọc thông báo lỗi và xác nhận package pattern khớp đúng cấu trúc mã; một pattern quá rộng hoặc quá hẹp có thể làm quy tắc không có tác dụng như mong đợi.
+`consideringAllDependencies()` instructs ArchUnit to evaluate all dependencies it detects, not just method calls. Read error messages carefully and verify package patterns match actual code structure; an overly broad or overly narrow pattern can make a rule ineffective.
 
-## 4. Phát hiện chu trình giữa package/slice
+## 4. Detecting cycles between packages/slices
 
-Khi các package đại diện cho những phần kiến trúc độc lập, có thể nhóm chúng thành *slices* và yêu cầu không có chu trình:
+When packages represent independent architectural parts, you can group them into *slices* and require them to be cycle-free:
 
 ```java
 @AnalyzeClasses(packages = "com.example")
@@ -183,26 +183,26 @@ class PackageCycleTest {
 }
 ```
 
-Pattern `com.example.orders.(*)..` gom các package con trực tiếp của `orders` thành slice. Ví dụ `application`, `domain`, `presentation` và `dataaccess` trở thành các slice riêng. Nếu `application` phụ thuộc `domain`, `domain` phụ thuộc `shared`, còn `shared` lại phụ thuộc `application`, test sẽ báo chu trình.
+The pattern `com.example.orders.(*)..` groups direct subpackages of `orders` into slices. For instance, `application`, `domain`, `presentation`, and `dataaccess` become separate slices. If `application` depends on `domain`, `domain` depends on `shared`, and `shared` depends back on `application`, the test reports a cycle.
 
-Pattern phải phù hợp với cấu trúc package thực tế. Nếu các class nằm trực tiếp trong `com.example.orders` hoặc có thêm cấp package, hãy điều chỉnh pattern và xác minh danh sách slice được tạo ra. Đừng giả định rằng test có hiệu lực chỉ vì nó chạy xanh: có thể pattern không gom class nào.
+Patterns must match the actual package layout. If classes sit directly in `com.example.orders` or use deeper nesting, adjust the pattern and verify which slices are matched. Do not assume a test is effective merely because it passes: the pattern might match zero classes.
 
-### Khi nào chu trình là dấu hiệu cần sửa?
+### When is a cycle a sign to fix?
 
-Không phải mọi dependency hai chiều đều cần được giải quyết bằng cách tạo thêm interface. Trước hết, xem hai package có thật sự là hai đơn vị trách nhiệm độc lập không. Nếu chúng luôn thay đổi cùng nhau và thuộc một khái niệm, có thể ranh giới package đang bị chia sai. Nếu một package chỉ cần một phần dữ liệu hoặc hành vi của package kia, hãy xem xét:
+Not every bidirectional dependency must be resolved by creating extra interfaces. First, inspect whether the two packages truly represent independent units of responsibility. If they always change together and belong to one concept, package boundaries may be drawn poorly. If one package only needs part of the data or behavior from the other, consider:
 
-- Di chuyển kiểu dùng chung đến package có chủ sở hữu rõ ràng.
-- Định nghĩa interface/port ở phía cần sử dụng và để implementation phụ thuộc vào hợp đồng.
-- Thay lời gọi trực tiếp bằng event hoặc callback khi có lý do về vòng đời và giao tiếp bất đồng bộ.
-- Gộp hai phần nếu chúng không có lý do tồn tại như hai đơn vị độc lập.
+- Moving the shared type to a package with clear ownership.
+- Defining an interface/port on the consuming side and letting the implementation depend on the contract.
+- Replacing direct calls with events or callbacks when lifecycle and asynchronous communication justify it.
+- Merging the two parts if they have no reason to exist as separate units.
 
-Không nên tạo package `common` hoặc `shared` để chứa mọi kiểu nhằm xóa chu trình. Một package dùng chung không có ranh giới rõ có thể trở thành nơi tích tụ dependency mới và làm vấn đề khó nhìn thấy hơn.
+Avoid creating a `common` or `shared` dump package just to break cycles. A shared package without clear boundaries can become a magnet for new dependencies and make problems harder to see.
 
-## 5. Kiểm tra rò rỉ kiểu dữ liệu của framework và persistence
+## 5. Checking for framework and persistence type leaks
 
-### Cấm application phụ thuộc kiểu web/persistence
+### Forbidding application from depending on web/persistence types
 
-Một cách kiểm tra thực tế là cấm package application tham chiếu đến các kiểu chỉ thuộc adapter:
+A practical check forbids the application package from referencing adapter-only types:
 
 ```java
 @AnalyzeClasses(packages = "com.example.orders")
@@ -223,108 +223,108 @@ class ApplicationApiBoundaryTest {
 }
 ```
 
-Quy tắc này không chỉ kiểm tra tên tham số/kiểu trả về. Dependency của class có thể đến từ field, constructor, annotation, kiểu cha, interface hoặc lời gọi. Vì thế nó giúp phát hiện nhiều dạng rò rỉ mà review một vài method signature có thể bỏ sót.
+This rule checks more than parameter and return type names. Class dependencies can enter via fields, constructors, annotations, supertypes, interfaces, or calls. Therefore, it catches leaks that manual checks of a few method signatures would miss.
 
-Nếu ứng dụng chủ động dùng Spring Data repository trực tiếp trong application, quy tắc trên sẽ thất bại. Đó không tự động chứng minh ứng dụng sai; nó cho biết code hiện tại không tuân theo chính sách “application độc lập với adapter” đã viết trong test. Nhóm cần quyết định giữ thiết kế trực tiếp và sửa quy tắc, hay tách port/adapter để đạt mức độc lập mong muốn.
+If the application intentionally uses Spring Data repositories directly in application, the rule above will fail. That does not automatically mean the application is broken; it means the code does not match the "application is adapter-independent" policy written in the test. The team must decide whether to keep the direct design and update the rule, or extract ports/adapters to achieve the desired independence.
 
-### Phân biệt DTO, domain model và persistence entity
+### Distinguishing DTOs, domain models, and persistence entities
 
-Một ranh giới thường bị rò rỉ là kiểu dữ liệu được dùng cho mục đích khác nhau:
+A common leaky boundary involves data types serving different purposes:
 
-| Loại kiểu | Chủ sở hữu/trách nhiệm | Ví dụ | Không nên để lộ sang |
+| Type category | Owner / Responsibility | Example | Should not leak into |
 |---|---|---|---|
-| HTTP DTO | Giao thức và định dạng API | `CreateOrderRequest`, `OrderResponse` | Domain và application contract |
-| Domain model | Khái niệm, trạng thái và quy tắc nghiệp vụ | `Order`, `OrderId`, `OrderStatus` | Không phụ thuộc framework web/persistence |
-| Persistence entity/row | Mapping với bảng/cột hoặc schema lưu trữ | `OrderEntity`, `OrderRow` | HTTP API và domain contract nếu cần độc lập |
-| Application command/result | Đầu vào/đầu ra của use case | `PlaceOrderCommand`, `PlaceOrderResult` | Không phụ thuộc servlet, response hoặc ORM |
+| HTTP DTO | API protocol and format | `CreateOrderRequest`, `OrderResponse` | Domain and application contracts |
+| Domain model | Business concepts, state, and rules | `Order`, `OrderId`, `OrderStatus` | Should not depend on web/persistence frameworks |
+| Persistence entity/row | Mapping to tables/columns or storage schema | `OrderEntity`, `OrderRow` | HTTP API and domain contracts when independence is needed |
+| Application command/result | Use case inputs/outputs | `PlaceOrderCommand`, `PlaceOrderResult` | Should not depend on servlets, HTTP responses, or ORM |
 
-Không bắt buộc mọi dự án phải có bốn nhóm class riêng biệt. Một ứng dụng nhỏ có thể dùng chung domain object và JPA entity nếu điều đó giữ code đơn giản và nhóm chấp nhận dependency. Architecture test cần kiểm tra các ranh giới đã chọn, không yêu cầu tạo mapper hoặc DTO chỉ để tăng số lớp.
+Not every project must maintain four separate sets of classes. A small application can share domain objects and JPA entities if doing so keeps code simple and the team accepts the dependency. Architecture tests should verify the chosen boundaries, not demand mappers or DTOs just to multiply classes.
 
-### Kiểm tra kiểu dữ liệu trong chữ ký API
+### Checking data types in API signatures
 
-Quy tắc cấm dependency ở trên thường đủ để phát hiện kiểu framework rò rỉ. Nếu cần một kiểm tra hẹp hơn, hãy tạo quy tắc nhắm vào package contract và các package bị cấm, thay vì cố viết một bộ phản chiếu riêng để duyệt mọi generic signature. ArchUnit phân tích bytecode và các dependency đã nhận diện; với reflection, tên class được ghép từ string, cấu hình XML hoặc dữ liệu runtime, cần thêm kiểm tra cấu hình hay integration test phù hợp vì dependency đó có thể không xuất hiện như tham chiếu bytecode thông thường.
+The dependency bans above usually suffice to catch leaking framework types. If a narrower check is needed, write rules targeting contract packages and forbidden packages rather than building custom reflection crawlers over generic signatures. ArchUnit analyzes bytecode and statically detectable dependencies; for reflection, class names assembled from strings, XML configs, or runtime wiring, add appropriate configuration or integration tests because those dependencies may not show up as ordinary bytecode references.
 
-## 6. Kiểm tra dependency giữa module build
+## 6. Checking dependencies across build modules
 
-Package test không thay thế hoàn toàn việc kiểm tra Gradle/Maven/JPMS module graph. Hai module có thể không có package cycle trong một phần mã được phân tích nhưng build dependency vẫn tạo chu trình hoặc module phụ thuộc sai thư viện.
+Package tests do not completely replace checking the Gradle/Maven/JPMS module graph. Two modules might have no package cycles inside one analyzed slice while build dependencies still form a cycle or pull in unwanted libraries.
 
-Hãy dùng cơ chế của build system để kiểm soát ranh giới module:
+Use build system mechanisms to enforce module boundaries:
 
-- **Gradle:** khai báo project dependency tối thiểu; không thêm dependency từ domain vào application/boot; xem dependency insight khi một thư viện framework xuất hiện ngoài dự kiến.
-- **Maven:** giữ dependency giữa các artifact theo hướng đã thiết kế; reactor build phát hiện các quan hệ module không thể sắp xếp do cycle.
-- **JPMS:** dùng `requires` và `exports` để kiểm soát module nào đọc module nào và package nào được công khai; module graph phải hợp lệ.
+- **Gradle:** declare minimal project dependencies; do not add dependencies from domain to application/boot; inspect dependency insight when unexpected framework libraries appear.
+- **Maven:** keep artifact dependencies aligned with the designed direction; reactor builds detect unorderable module graphs caused by cycles.
+- **JPMS:** use `requires` and `exports` to control which modules read which and which packages are public; the module graph must be valid.
 
-Ví dụ, nếu `orders-domain` là module độc lập, không nên thêm dependency đến `spring-boot-starter-web` chỉ để dùng annotation hoặc kiểu HTTP. Nếu một thư viện xuất hiện gián tiếp, kiểm tra dependency tree và loại bỏ hoặc giới hạn transitive dependency theo cơ chế build phù hợp. Architecture test ở mức class/package giúp phát hiện nơi sử dụng; build dependency report giúp tìm nguồn đưa thư viện vào classpath.
+For example, if `orders-domain` is a standalone module, do not add a dependency on `spring-boot-starter-web` just to borrow an annotation or HTTP type. If a library appears transitively, inspect the dependency tree and exclude or constrain transitive dependencies using the proper build mechanism. Class/package architecture tests pinpoint usage sites; build dependency reports trace what brought the library onto the classpath.
 
-## 7. Tổ chức architecture test để có tín hiệu tốt
+## 7. Organizing architecture tests for high signal
 
-### Chạy cùng test suite
+### Run with the test suite
 
-Đặt architecture test trong source set test của module hoặc một module test kiến trúc riêng. Chúng nên chạy trong CI cùng unit/integration test để một dependency mới bị cấm được phát hiện trước khi merge. Với codebase lớn, có thể phân vùng test theo module để thời gian chạy dễ kiểm soát.
+Place architecture tests in a module's test source set or a dedicated architecture test module. They should run in CI alongside unit/integration tests so a newly introduced forbidden dependency is caught before merge. For large codebases, partition tests by module to keep runtimes manageable.
 
-Một test architecture tốt có tên diễn đạt quyết định:
+A good architecture test name expresses the decision:
 
 - `domain_must_not_depend_on_web_or_persistence`
 - `presentation_must_call_application_only`
 - `order_slices_must_be_free_of_cycles`
 - `application_contracts_must_not_expose_jpa_entities`
 
-Tên test nên giúp reviewer hiểu lý do một dependency bị cấm, thay vì chỉ ghi `architectureTest1`.
+Test names should help reviewers understand why a dependency is forbidden, instead of generic names like `architectureTest1`.
 
-### Tránh quy tắc quá rộng hoặc không còn đúng
+### Avoid overly broad or outdated rules
 
-Một số lưu ý:
+Keep these points in mind:
 
-- Pattern package phải được kiểm tra với package thực tế; sai pattern có thể khiến test xanh dù không phân tích đúng class.
-- Không cấm một thư viện toàn cục nếu chỉ một tầng cần dùng nó. Hãy nhắm vào package hoặc module có ranh giới cần bảo vệ.
-- Không bỏ qua toàn bộ package chỉ vì có vài class generated; dùng điều kiện loại trừ hẹp và ghi rõ lý do.
-- Tránh allowlist vĩnh viễn cho các vi phạm cũ mà không có người sở hữu hoặc kế hoạch xử lý.
-- Nếu kiến trúc có ngoại lệ hợp lệ, biểu diễn ngoại lệ trong rule cụ thể hoặc test riêng để nó được review.
-- Đừng viết test chỉ để xác nhận tên package; hãy kiểm tra dependency thực sự cần kiểm soát.
+- Verify package patterns against real packages; wrong patterns can let tests pass while analyzing no classes.
+- Do not ban a library globally if one layer legitimately needs it. Target the specific package or module whose boundary needs protection.
+- Do not exclude an entire package just because of a few generated classes; use narrow exclusions and document why.
+- Avoid permanent allowlists for legacy violations with no owner or remediation plan.
+- If the architecture has valid exceptions, express them in specific rules or dedicated tests so they get reviewed.
+- Do not write tests solely to assert package names; verify actual dependencies that need control.
 
-### Xử lý codebase đã có vi phạm
+### Handling codebases with existing violations
 
-Khi thêm architecture test vào một hệ thống cũ, có thể phát hiện nhiều vi phạm ngay lần đầu. Không nên âm thầm làm test luôn xanh bằng cách bỏ qua toàn bộ code. Có thể chia theo phạm vi:
+When adding architecture tests to a legacy system, many violations may appear immediately. Do not silently make tests green by ignoring everything. Instead, scope incrementally:
 
-1. Ghi nhận baseline và phân loại vi phạm theo mức ảnh hưởng.
-2. Bắt đầu bằng các ranh giới có ý nghĩa cao, ví dụ domain không phụ thuộc web/persistence hoặc không có cycle giữa module chính.
-3. Thêm rule cho package mới hoặc phần đã được làm sạch trước.
-4. Dùng danh sách ngoại lệ nhỏ, có lý do và người chịu trách nhiệm; tránh mở rộng ngoại lệ theo thời gian.
-5. Khi sửa từng nhóm, thu hẹp hoặc xóa ngoại lệ và giữ test làm hàng rào chống tái diễn.
+1. Record a baseline and categorize violations by impact.
+2. Start with high-value boundaries, such as domain not depending on web/persistence or cycle-free core modules.
+3. Add rules for new packages or cleaned-up areas first.
+4. Use a small allowlist with justification and an owner; avoid letting the allowlist grow over time.
+5. As groups are fixed, narrow or remove allowlist entries and keep tests as regression guards.
 
-Một architecture test có giá trị khi nó phát hiện được thay đổi kiến trúc ngoài ý muốn và tạo thông báo đủ rõ để nhóm biết phải sửa ở đâu.
+An architecture test is valuable when it catches unintended architectural changes and produces clear messages telling the team where to fix them.
 
-## 8. Đọc và xử lý kết quả test thất bại
+## 8. Interpreting and fixing test failures
 
-Giả sử test báo `OrderController` phụ thuộc `JdbcOrderDao`. Đừng chỉ xóa dependency hoặc chuyển class để test xanh. Hãy xác định vì sao controller cần DAO: nó đang điều phối nghiệp vụ, truy vấn một read model hay chỉ lấy dữ liệu? Sau đó chọn cách sửa phù hợp:
+Suppose a test reports `OrderController` depends on `JdbcOrderDao`. Do not merely delete the dependency or move the class to make the test green. Identify why the controller needed the DAO: is it orchestrating business logic, querying a read model, or simply fetching data? Then pick the right fix:
 
-- Nếu đây là thao tác nghiệp vụ, chuyển lời gọi qua application use case.
-- Nếu là truy vấn đọc, tạo query service/port rõ ràng và để controller gọi qua application boundary.
-- Nếu quy tắc dự án cho phép presentation dùng data access trực tiếp cho một loại truy vấn, sửa architecture rule có phạm vi hẹp và ghi nhận quyết định.
+- If it is a business operation, route the call through an application use case.
+- If it is a read query, create an explicit query service/port and have the controller call across the application boundary.
+- If project policy permits presentation to use data access directly for certain queries, narrow the architecture rule and document the decision.
 
-Nếu test báo chu trình `application -> domain -> shared -> application`, hãy xem `shared` có đang chứa kiểu thuộc application hay không. Di chuyển kiểu về nơi sở hữu, định nghĩa một hợp đồng nhỏ hơn hoặc gộp các phần không có ranh giới độc lập. Không nên tạo thêm một package `common2` để né cảnh báo.
+If a test reports a cycle `application -> domain -> shared -> application`, inspect whether `shared` holds types belonging to application. Move types to their true owner, define a smaller contract, or merge parts that lack independent boundaries. Never create a `common2` package to dodge warnings.
 
-Nếu test báo application dùng `OrderEntity` trong chữ ký method, hãy xác định entity đang bị lộ qua repository hay response. Có thể map entity thành domain model hoặc application result tại adapter. Nhưng nếu ứng dụng chủ động dùng entity làm mô hình chính, hãy ghi rõ trade-off và thay rule tương ứng thay vì duy trì một test thất bại không có ý nghĩa.
+If a test reports application uses `OrderEntity` in a method signature, identify whether the entity leaks from a repository or into a response. Map the entity to a domain model or application result at the adapter. However, if the application deliberately uses entities as its primary model, document the trade-off and adjust the rule rather than keeping a meaningless failing test.
 
-## 9. Những sai lầm thường gặp
+## 9. Common mistakes
 
-1. **Chỉ kiểm tra dependency trong source code bằng review.** Import mới có thể lọt qua review; architecture test giúp quy tắc được chạy lặp lại.
-2. **Cấm cả package lớn mà không phân biệt API và implementation.** Điều này có thể cấm một abstraction hợp lệ cùng với adapter cụ thể. Tách namespace hoặc viết rule hẹp hơn.
-3. **Nhầm package cycle với build-module cycle.** Chúng là hai đồ thị khác nhau và cần kiểm tra ở mức tương ứng.
-4. **Chỉ kiểm tra import tường minh.** Kiểu có thể rò qua field, method signature, annotation, generic, inheritance hoặc lời gọi; dùng dependency analysis thay vì grep import đơn thuần.
-5. **Cho rằng architecture test phát hiện mọi dependency runtime.** Reflection, tên class trong string, cấu hình và wiring động có thể cần kiểm tra bổ sung.
-6. **Tạo quá nhiều abstraction để làm test xanh.** Interface mới chỉ có giá trị khi nó tạo ranh giới hoặc hợp đồng có ý nghĩa.
-7. **Bỏ qua toàn bộ package legacy.** Việc đó làm mất khả năng phát hiện vi phạm mới; dùng baseline/allowlist hẹp và có kế hoạch giảm dần.
-8. **Coi mọi dependency ngược là sai.** Có những quan hệ hợp lệ theo kiến trúc đã chọn. Test phải phản ánh chính sách, không áp đặt một hướng phụ thuộc phổ quát.
+1. **Checking source dependencies only through code review.** New imports slip through reviews; architecture tests make rules repeatable.
+2. **Banning large packages without separating API from implementation.** This can ban valid abstractions alongside concrete adapters. Split namespaces or write narrower rules.
+3. **Confusing package cycles with build-module cycles.** They are two distinct graphs and must be verified at their respective levels.
+4. **Checking only explicit imports.** Types leak via fields, method signatures, annotations, generics, inheritance, or calls; use dependency analysis rather than simple import grepping.
+5. **Assuming architecture tests catch all runtime dependencies.** Reflection, class names in strings, configs, and dynamic wiring may need additional checks.
+6. **Adding excessive abstractions just to make tests pass.** A new interface adds value only when it establishes a meaningful boundary or contract.
+7. **Ignoring entire legacy packages.** Doing so loses detection of new violations; use narrow baselines/allowlists with a reduction plan.
+8. **Treating every upward/reverse dependency as wrong.** Valid relationships exist depending on the chosen architecture. Tests must reflect actual policy rather than enforcing one universal dependency direction.
 
-## 10. Quy trình đưa architecture test vào dự án
+## 10. Process for introducing architecture tests to a project
 
-1. **Viết ra quy tắc trước:** xác định package/module nào được phép phụ thuộc vào đâu, những kiểu nào không được xuất hiện qua ranh giới.
-2. **Chọn đúng mức kiểm tra:** class/package bằng ArchUnit; slice cycle bằng `slices()`; build module bằng Gradle/Maven/JPMS.
-3. **Tạo test nhỏ, có tên rõ:** bắt đầu với một quy tắc quan trọng như domain không phụ thuộc web hoặc presentation không gọi JDBC implementation.
-4. **Xác minh test thực sự bao phủ mã:** kiểm tra package pattern, class được import và thử một vi phạm có chủ đích trong môi trường phát triển nếu cần.
-5. **Chạy trong CI:** bảo đảm test được thực thi như một phần của pipeline thông thường.
-6. **Xử lý vi phạm theo nguyên nhân:** chuyển trách nhiệm, di chuyển kiểu về đúng chủ sở hữu, tách port/adapter hoặc điều chỉnh rule khi kiến trúc thực sự cho phép.
-7. **Duy trì quy tắc:** review ngoại lệ, cập nhật test khi ranh giới kiến trúc thay đổi và loại bỏ baseline cũ khi không còn cần.
+1. **Write down the rules first:** define which packages/modules may depend on what, and which types must not cross boundaries.
+2. **Choose the right check level:** classes/packages with ArchUnit; slice cycles with `slices()`; build modules with Gradle/Maven/JPMS.
+3. **Start with small, clearly named tests:** begin with high-impact rules such as domain not depending on web or presentation not calling JDBC implementations.
+4. **Verify tests actually cover code:** check package patterns, imported classes, and test an intentional violation locally if needed.
+5. **Run in CI:** ensure tests execute as part of the standard pipeline.
+6. **Resolve violations by root cause:** move responsibilities, relocate types to their rightful owners, extract ports/adapters, or refine rules when the architecture intentionally allows it.
+7. **Maintain the rules:** review exceptions, update tests when architectural boundaries evolve, and remove old baselines once no longer needed.
 
-Tự động kiểm tra phụ thuộc bị cấm, chu trình và rò rỉ kiểu dữ liệu giúp kiến trúc phân tầng trở thành một hợp đồng có thể kiểm chứng. ArchUnit có thể bảo vệ các quan hệ class/package/slice; build system bảo vệ dependency giữa module; các test tích hợp bổ sung cho những wiring hoặc dependency chỉ xuất hiện lúc chạy. Chọn đúng mức kiểm tra và diễn đạt đúng chính sách giúp nhóm phát hiện vi phạm sớm mà vẫn giữ được sự linh hoạt cần thiết cho ứng dụng.
+Automatically checking forbidden dependencies, cycles, and data type leaks turns a layered architecture into a verifiable contract. ArchUnit can guard class/package/slice relationships; build systems guard inter-module dependencies; integration tests cover wiring or runtime-only dependencies. Selecting the right verification levels and encoding actual policies helps teams catch violations early while keeping the flexibility an application needs.

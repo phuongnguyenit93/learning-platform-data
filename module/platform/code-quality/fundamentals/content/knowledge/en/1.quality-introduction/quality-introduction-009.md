@@ -1,68 +1,68 @@
-# Vì sao một điểm số không thể mô tả toàn bộ chất lượng?
+# Why Can't a Single Score Describe All of Quality?
 
-Một công cụ phân tích thông báo dự án đạt **86/100 điểm chất lượng mã nguồn**. Con số này có thể hữu ích để theo dõi xu hướng, nhưng chưa trả lời được câu hỏi quan trọng hơn: **mã có đủ an toàn, đúng đắn và dễ thay đổi cho mục đích sử dụng hiện tại hay không?** Một ứng dụng có cấu trúc rõ ràng, chạy nhanh và nhiều bài kiểm thử vẫn có thể để lộ dữ liệu vì một lỗi phân quyền.
+An analysis tool reports that a project achieved an **86/100 code quality score**. That number can be useful for tracking trends, yet it fails to answer a more important question: **is the code secure, correct, and easy enough to change for its current purpose?** An application with clean structure, fast execution, and many tests can still leak data because of one authorization bug.
 
-Trong phần nhập môn của module **CODE_QUALITY_FUNDAMENTALS** (Code Quality Fundamentals), chúng ta sẽ tìm hiểu vì sao chất lượng cần được xem xét qua nhiều khía cạnh, một điểm số tổng hợp đã làm mất những thông tin nào và cách sử dụng số liệu để đưa ra quyết định kỹ thuật.
+In this introduction to **CODE_QUALITY_FUNDAMENTALS** (Code Quality Fundamentals), we explore why quality must be viewed across multiple dimensions, what information a composite score hides, and how to use metrics to make technical decisions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao chất lượng phần mềm và chất lượng mã nguồn là các khái niệm **đa chiều**, phụ thuộc vào mục đích và bối cảnh.
-- Phân biệt **chỉ số đo lường**, **điểm tổng hợp** và **điều kiện bắt buộc** khi đánh giá chất lượng.
-- Nhận diện những rủi ro bị che khuất bởi điểm trung bình, tỷ lệ bao phủ kiểm thử hoặc số lượng cảnh báo của công cụ.
-- Lập bảng đánh giá ngắn gọn gồm nhiều khía cạnh, bằng chứng và mức độ ưu tiên xử lý.
+- Explain why software quality and code quality are **multidimensional** concepts that depend on purpose and context.
+- Distinguish **individual metrics**, **composite scores**, and **mandatory conditions (quality gates)** when assessing quality.
+- Spot risks masked by averages, test coverage percentages, or tool warning counts.
+- Build a concise multi-dimensional scorecard listing dimensions, evidence, and remediation priorities.
 
-## 1. Chất lượng không phải một đặc tính duy nhất
+## 1. Quality Is Not a Single Property
 
-Chất lượng mã nguồn liên quan đến việc mã **thực hiện đúng yêu cầu**, **không tạo rủi ro không chấp nhận được** và **có thể được hiểu, kiểm tra, sửa đổi một cách bền vững**. Khi xét một hệ thống đang hoạt động, ta còn cần bằng chứng từ hành vi thực tế như độ trễ, tỷ lệ lỗi và khả năng phục hồi. Không thể quan sát tất cả những điều này chỉ bằng cách đọc mã hoặc chạy một công cụ phân tích tĩnh.
+Code quality involves code **fulfilling requirements**, **introducing no unacceptable risks**, and **being sustainably understandable, testable, and modifiable**. For a running system, we also need evidence from real behavior such as latency, error rate, and recoverability. None of this can be observed solely by reading code or running a single static analyzer.
 
-| Khía cạnh | Câu hỏi cần trả lời | Bằng chứng thường dùng |
+| Dimension | Question to Answer | Common Evidence |
 | --- | --- | --- |
-| Tính đúng đắn | Hệ thống có làm đúng yêu cầu, kể cả trường hợp biên? | Kiểm thử theo yêu cầu, kiểm thử tích hợp, đối chiếu kết quả |
-| Bảo mật | Người dùng có chỉ truy cập được dữ liệu và thao tác được phép? | Kiểm thử phân quyền, rà soát luồng dữ liệu, phân tích lỗ hổng |
-| Độ tin cậy | Hệ thống xử lý lỗi, thử lại và sự cố như thế nào? | Kiểm thử lỗi, kiểm thử phục hồi, tỷ lệ lỗi thực tế |
-| Khả năng bảo trì | Người khác có thể hiểu và thay đổi mã với rủi ro hợp lý? | Code review, độ phức tạp, mức độ phụ thuộc, lịch sử thay đổi |
-| Khả năng kiểm thử | Có thể kiểm tra hành vi quan trọng một cách ổn định? | Thiết kế kiểm thử, kiểm thử tự động, mức độ cô lập phụ thuộc |
-| Hiệu năng | Hệ thống có đáp ứng mục tiêu về thời gian và tài nguyên? | Độ trễ p95, thông lượng, bộ nhớ dưới tải đại diện |
+| Correctness | Does the system meet requirements, including edge cases? | Requirement-based tests, integration tests, output reconciliation |
+| Security | Can users access only permitted data and actions? | Authorization tests, data-flow review, vulnerability analysis |
+| Reliability | How does the system handle errors, retries, and incidents? | Fault tests, recovery tests, production error rates |
+| Maintainability | Can others understand and change code at reasonable risk? | Code reviews, complexity, coupling, change history |
+| Testability | Can critical behaviors be verified reliably? | Test design, automated tests, dependency isolation |
+| Performance | Does the system meet time and resource goals? | p95 latency, throughput, memory under representative load |
 
-Các khía cạnh này **có liên quan nhưng không thay thế được nhau**. Mã ngắn gọn không tự động bảo mật; nhiều bài kiểm thử không tự động chứng minh đúng yêu cầu; hiệu năng tốt không bù được cho việc tính tiền hai lần.
+These dimensions **relate to one another yet cannot substitute for one another**. Concise code is not automatically secure; many tests do not automatically prove requirement correctness; strong performance does not compensate for double-charging customers.
 
-Giá trị của mỗi khía cạnh còn tùy bối cảnh. Với hệ thống thanh toán, tính đúng đắn và khả năng xử lý giao dịch lặp lại có thể là điều kiện không được vi phạm. Với công cụ nội bộ phục vụ vài người, một số tối ưu hiệu năng có thể ít cấp thiết hơn sự rõ ràng và dễ bảo trì. Vì vậy, muốn đánh giá chất lượng cần biết **hệ thống dùng để làm gì, hậu quả khi lỗi xảy ra là gì và mức độ chấp nhận rủi ro ra sao**.
+Each dimension's weight also depends on context. In a payment system, correctness and idempotent transaction handling may be non-negotiable conditions. In a small internal tool serving a few staff, some performance micro-optimizations matter less than clarity and maintainability. Therefore, evaluating quality requires knowing **what the system is for, what happens when it fails, and what risk tolerance applies**.
 
-## 2. Điểm tổng hợp che giấu điều gì?
+## 2. What Does a Composite Score Hide?
 
-Giả sử một hệ thống chấm điểm bằng trung bình có trọng số. Ví dụ dưới đây hoàn toàn mang tính minh họa; các mức điểm và trọng số không phải chuẩn chung của ngành.
+Suppose a system calculates a weighted average score. The example below is purely illustrative; these scores and weights are not industry standards.
 
-| Khía cạnh | Trọng số | Điểm thành phần (0–100) | Đóng góp |
+| Dimension | Weight | Component Score (0–100) | Contribution |
 | --- | ---: | ---: | ---: |
-| Tính đúng đắn | 40% | 95 | 38,0 |
-| Bảo mật | 10% | 30 | 3,0 |
-| Khả năng bảo trì | 25% | 90 | 22,5 |
-| Hiệu năng | 15% | 92 | 13,8 |
-| Khả năng kiểm thử | 10% | 90 | 9,0 |
-| **Tổng** | **100%** | | **86,3/100** |
+| Correctness | 40% | 95 | 38.0 |
+| Security | 10% | 30 | 3.0 |
+| Maintainability | 25% | 90 | 22.5 |
+| Performance | 15% | 92 | 13.8 |
+| Testability | 10% | 90 | 9.0 |
+| **Total** | **100%** | | **86.3/100** |
 
-Công thức tính:
+Formula:
 
 \[
 S = \sum_{i=1}^{n} w_i s_i,\qquad \sum_{i=1}^{n}w_i=1
 \]
 
-Trong đó `s_i` là điểm của từng khía cạnh, còn `w_i` là trọng số tương ứng. Kết quả **86,3/100** trông khá tốt, nhưng điểm bảo mật chỉ **30/100**. Nếu tồn tại lỗi cho phép người dùng đọc tài liệu của người khác, đây có thể là lý do phải **dừng phát hành**, bất kể điểm tổng hợp cao bao nhiêu.
+Where `s_i` is each dimension's score and `w_i` is its weight. **86.3/100** looks fairly strong, yet security is only **30/100**. If a bug allows users to read other users' documents, that can be grounds to **block release**, regardless of how high the composite score is.
 
-Điểm tổng hợp làm mất ít nhất bốn loại thông tin:
+A composite score loses at least four kinds of information:
 
-1. **Điểm yếu nghiêm trọng:** điểm mạnh ở một mặt có thể bù số học cho điểm yếu ở mặt khác, dù rủi ro thực tế không thể bù như vậy.
-2. **Nguồn gốc và độ tin cậy của phép đo:** số liệu có thể đến từ bài kiểm thử thiếu tình huống, dữ liệu tải không đại diện hoặc quy tắc phân tích tĩnh chưa phù hợp.
-3. **Mức độ ưu tiên theo bối cảnh:** nếu đổi trọng số thành đúng đắn 30%, bảo mật 30%, bảo trì 20%, hiệu năng 10% và kiểm thử 10%, cùng hệ thống ví dụ chỉ còn **73,7/100**; mã không hề thay đổi.
-4. **Xu hướng và phân bố:** hai nhóm cùng đạt 85 điểm có thể khác hẳn nhau: một nhóm ổn định ở mọi khía cạnh, nhóm kia rất tốt ở phần lớn tiêu chí nhưng có một rủi ro đặc biệt nghiêm trọng.
+1. **Critical weaknesses:** high scores in one area arithmetically offset low scores in another, even though real-world risk cannot be averaged away like that.
+2. **Measurement source and reliability:** numbers might come from tests missing key scenarios, unrepresentative load data, or ill-suited static rules.
+3. **Context-dependent priorities:** changing weights to 30% correctness, 30% security, 20% maintainability, 10% performance, and 10% testability drops the exact same example system to **73.7/100**; not a single line of code changed.
+4. **Trends and distribution:** two teams scoring 85 can look totally different: one steady across every dimension, the other strong on most criteria while hiding one severe risk.
 
-Vì vậy, **điểm số tổng hợp là một bản tóm tắt có mất thông tin**, không phải chứng nhận hệ thống đã đạt chất lượng. Cần luôn nhìn được các điểm thành phần, cách đo, trọng số và vấn đề còn tồn tại.
+Therefore, **a composite score is a lossy summary**, not certification that a system meets quality standards. Always inspect component scores, measurement methods, weights, and open issues.
 
-## 3. Ví dụ Java: mã đơn giản vẫn có thể sai nghiêm trọng
+## 3. Java Example: Simple Code Can Still Fail Severely
 
-Xét chức năng xem tài liệu. Yêu cầu nghiệp vụ giả định là: *chỉ chủ sở hữu có tài khoản đang hoạt động mới được xem tài liệu*. Đoạn mã dưới đây trông đơn giản và dễ đọc:
+Consider a document-viewing feature. Assume the business requirement is: *only an active-account owner may view a document*. The snippet below looks simple and readable:
 
 ```java
 boolean canView(User user, Document document) {
@@ -70,9 +70,9 @@ boolean canView(User user, Document document) {
 }
 ```
 
-Hàm có ít nhánh, thực thi nhanh và có thể đạt 100% bao phủ dòng lệnh với các bài kiểm thử cho người dùng đang hoạt động và đã bị vô hiệu hóa. Tuy nhiên, tham số `document` chưa hề được sử dụng. Một người dùng đang hoạt động có thể xem **mọi tài liệu**, kể cả tài liệu không thuộc quyền sở hữu của mình.
+The method has few branches, executes fast, and can reach 100% line coverage with tests for active and deactivated users. Yet the `document` parameter is never used. Any active user can view **every document**, including documents they do not own.
 
-Với **quy tắc chỉ chủ sở hữu được xem** trong ví dụ này, một bản sửa có thể là:
+Under the **owner-only viewing rule** in this example, a fix might be:
 
 ```java
 boolean canView(User user, Document document) {
@@ -84,79 +84,79 @@ boolean canView(User user, Document document) {
 }
 ```
 
-Bộ kiểm thử phải xuất phát từ yêu cầu và rủi ro, chẳng hạn:
+Tests must derive from requirements and risks, such as:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected Result |
 | --- | --- |
-| Người dùng đang hoạt động xem tài liệu của chính mình | Cho phép |
-| Người dùng đang hoạt động xem tài liệu của người khác | Từ chối |
-| Chủ sở hữu có tài khoản bị vô hiệu hóa | Từ chối |
-| Người dùng hoặc tài liệu là `null` | Từ chối |
+| Active user views their own document | Allow |
+| Active user views someone else's document | Deny |
+| Owner with deactivated account | Deny |
+| User or document is `null` | Deny |
 
-Đây là ví dụ tối giản về kiểm tra quyền sở hữu. Một hệ thống thực tế có thể cần chính sách vai trò, chia sẻ tài liệu hoặc phân quyền ở nhiều tầng. Điểm chính là: **độ phức tạp thấp, mã dễ đọc, tốc độ cao và tỷ lệ bao phủ cao vẫn không thay thế được kiểm thử đúng tình huống bảo mật**.
+This is a minimal ownership check example. Real systems may need role policies, document sharing, or multi-layer authorization. The takeaway is: **low complexity, readable code, high speed, and high line coverage still do not replace testing security scenarios**.
 
-## 4. Vì sao từng chỉ số riêng lẻ cũng có giới hạn?
+## 4. Why Do Individual Metrics Also Have Limits?
 
-Chỉ số rất hữu ích khi trả lời **đúng câu hỏi mà nó đo**. Vấn đề xuất hiện khi diễn giải một chỉ số thành tuyên bố về toàn bộ chất lượng.
+A metric is very helpful when answering **the exact question it measures**. Trouble begins when interpreting one metric as a claim about all of quality.
 
-| Chỉ số | Cho biết điều gì | Không tự chứng minh được điều gì |
+| Metric | What It Tells You | What It Does Not Prove on Its Own |
 | --- | --- | --- |
-| Line coverage | Tỷ lệ dòng mã được thực thi khi chạy kiểm thử | Các lời khẳng định trong test đúng và đã xét đủ tình huống nghiệp vụ |
-| Số bài kiểm thử thành công | Các kịch bản đã viết đang qua kiểm tra | Các kịch bản còn thiếu cũng đúng |
-| Độ phức tạp của hàm | Một dấu hiệu về mức khó hiểu hoặc khó kiểm tra luồng điều khiển | Hàm có làm đúng yêu cầu hay bảo mật hay không |
-| Số cảnh báo phân tích tĩnh | Những mẫu rủi ro mà bộ quy tắc phát hiện được | Không còn lỗi khác, hoặc mọi cảnh báo đều nghiêm trọng như nhau |
-| Số lỗi được báo cáo | Số vấn đề đã được phát hiện và ghi nhận | Tổng số lỗi thực tế; dự án ít lỗi báo cáo có thể đơn giản là ít được kiểm thử |
-| Độ trễ p95 | 95% số lần đo có độ trễ không vượt giá trị đó trong tập dữ liệu đo | Hiệu năng ở mọi loại tải, thiết bị hay thời điểm |
+| Line coverage | Percentage of lines executed during tests | That test assertions are accurate and business scenarios are covered |
+| Passing test count | Written scenarios currently pass checks | That missing scenarios also work properly |
+| Function complexity | A hint at control-flow comprehension or testing difficulty | Whether the function meets requirements or is secure |
+| Static analysis warnings | Risk patterns caught by the configured ruleset | That no other bugs exist, or that all warnings have equal severity |
+| Reported bug count | Issues discovered and logged so far | True total bugs; projects with few logged bugs may simply lack testing |
+| p95 latency | 95% of measurements stayed below this value in the measured dataset | Performance across all loads, devices, or times |
 
-Ví dụ, **90% line coverage** có thể tốt hơn 40% trong cùng điều kiện, nhưng không có nghĩa xác suất hệ thống đúng là 90%. Tương tự, **không phát hiện lỗ hổng** nghĩa là công cụ và quy trình hiện tại chưa tìm thấy lỗ hổng, chứ không chứng minh lỗ hổng không tồn tại.
+For example, **90% line coverage** may be better than 40% under identical conditions, yet does not mean a 90% probability of system correctness. Likewise, **no vulnerabilities found** means current tools and reviews have not detected one, not that none exist.
 
-Một số chỉ số còn có thể xung đột. Tách một hàm lớn thành nhiều hàm nhỏ thường giúp dễ hiểu hơn, nhưng nếu tách quá mức sẽ tạo thêm tầng gián tiếp và gây khó theo dõi. Tối ưu để giảm thời gian đáp ứng có thể khiến logic khó bảo trì hơn. Người đánh giá cần hiểu **đánh đổi** thay vì tối đa hóa mọi con số.
+Metrics can also conflict. Splitting a large function into smaller ones often aids reading, yet over-splitting adds indirection and makes flow harder to trace. Optimizing response time can make logic harder to maintain. Evaluators must understand **trade-offs** instead of blindly maximizing every number.
 
-## 5. Cách đánh giá có ích hơn cho quyết định kỹ thuật
+## 5. A More Useful Assessment Approach for Technical Decisions
 
-Một cách thực tế là dùng **bảng đánh giá đa chiều (scorecard)**, kết hợp điều kiện bắt buộc với những chỉ số có thể cải thiện dần.
+A practical method is a **multidimensional scorecard**, combining mandatory gates with metrics that improve over time.
 
-**Bước 1 — Xác định mục đích và rủi ro.** Hệ thống phục vụ ai? Điều gì xảy ra nếu sai? Với tài liệu riêng tư, lỗi truy cập trái phép là rủi ro trọng yếu; với xử lý đơn hàng, tính đúng đắn và việc chống xử lý trùng có thể cần ưu tiên.
+**Step 1 — Define purpose and risks.** Who does the system serve? What happens if it fails? For private documents, unauthorized access is a critical risk; for order processing, correctness and duplicate-processing prevention may take priority.
 
-**Bước 2 — Đặt điều kiện bắt buộc (quality gates).** Một số vấn đề phải được giải quyết trước khi phát hành, không phụ thuộc điểm trung bình. Ví dụ: không còn lỗi phân quyền nghiêm trọng đã xác nhận, các luồng nghiệp vụ trọng yếu vượt qua kiểm thử và yêu cầu hiệu năng đã cam kết được kiểm chứng. Điều kiện phải phù hợp bối cảnh và được thống nhất trước.
+**Step 2 — Set mandatory conditions (quality gates).** Certain issues must be resolved before release regardless of average score. Examples: zero confirmed critical authorization flaws, key business flows passing tests, and committed performance targets verified. Gates must fit the context and be agreed upon upfront.
 
-**Bước 3 — Thu thập bằng chứng theo từng khía cạnh.** Kết hợp code review, kiểm thử theo yêu cầu, phân tích tĩnh, đánh giá bảo mật và đo lường vận hành khi cần. Ghi rõ môi trường, phạm vi và thời điểm đo để tránh so sánh lệch.
+**Step 3 — Gather evidence per dimension.** Combine code reviews, requirement-based tests, static analysis, security evaluations, and operational measurements as needed. Record environment, scope, and measurement time to avoid skewed comparisons.
 
-**Bước 4 — Ghi nhận cả điểm mạnh lẫn rủi ro tồn đọng.** Ví dụ bảng dưới đây dùng dữ liệu giả định cho chức năng xem tài liệu:
+**Step 4 — Record both strengths and remaining risks.** The table below uses hypothetical data for the document-viewing feature:
 
-| Khía cạnh | Bằng chứng | Nhận định / Hành động |
+| Dimension | Evidence | Assessment / Action |
 | --- | --- | --- |
-| Đúng chức năng | 24/24 bài kiểm thử hiện có vượt qua | Bổ sung kiểm thử truy cập chéo người dùng |
-| Bảo mật | Người dùng B xem được tài liệu riêng của A | **Chặn phát hành**, sửa kiểm tra quyền và viết regression test |
-| Khả năng bảo trì | Hàm ngắn, dễ đọc; ít nhánh | Đạt ở phạm vi đoạn mã được xem |
-| Hiệu năng | p95 = 80 ms tại tải thử 100 request/giây; mục tiêu giả định 200 ms | Đạt trong điều kiện tải đã đo |
-| Khả năng kiểm thử | Có test tự động nhưng thiếu tình huống phân quyền | Cập nhật ma trận kiểm thử theo yêu cầu |
+| Functional correctness | 24/24 existing tests pass | Add cross-user access tests |
+| Security | User B can view User A's private document | **Block release**, fix permission check, write regression test |
+| Maintainability | Short methods, readable, low branching | Satisfactory within reviewed code scope |
+| Performance | p95 = 80 ms at 100 req/s test load; hypothetical target 200 ms | Met under measured load conditions |
+| Testability | Automated tests exist, missing authorization cases | Update test matrix per requirements |
 
-**Bước 5 — Ra quyết định và theo dõi xu hướng.** Nếu một điều kiện bắt buộc chưa đạt, ưu tiên khắc phục và xác minh lại. Nếu mọi điều kiện quan trọng đã đạt, điểm thành phần và xu hướng có thể giúp chọn nơi đầu tư cải thiện tiếp theo. Đừng chỉ hỏi “điểm có tăng không?”, mà hãy hỏi “**rủi ro nào đã giảm, có bằng chứng gì và điều gì vẫn chưa được kiểm chứng?**”.
+**Step 5 — Decide and track trends.** If a mandatory gate fails, prioritize fixing and re-verifying. Once critical gates pass, component scores and trends help pick where to invest next. Do not ask only "did the score go up?"—ask "**which risks decreased, what evidence proves it, and what remains unverified?**"
 
-## 6. Khi nào điểm số tổng hợp vẫn hữu ích?
+## 6. When Is a Composite Score Still Useful?
 
-Một điểm số có thể giúp **theo dõi biến động theo thời gian**, **phát hiện khu vực cần xem xét** hoặc **trao đổi nhanh** với người không trực tiếp đọc mã. Để dùng có trách nhiệm:
+A score can help **track variation over time**, **spot areas needing inspection**, or **communicate briefly** with people who do not read code directly. To use it responsibly:
 
-- Giữ nhất quán quy tắc tính điểm khi so sánh các lần đo; nếu thay đổi trọng số, phải nói rõ.
-- Cho phép xem chi tiết điểm thành phần và bằng chứng gốc.
-- Không cho phép điểm cao “xóa” một điều kiện bắt buộc đang thất bại.
-- Xem điểm là tín hiệu để điều tra, không phải mục tiêu duy nhất. Nếu nhóm chỉ cố nâng điểm, họ có thể tối ưu những gì công cụ đếm được và bỏ qua rủi ro công cụ chưa đo.
-- Đánh giá lại chỉ số khi sản phẩm, lượng người dùng hoặc mức độ nhạy cảm của dữ liệu thay đổi.
+- Keep scoring rules consistent when comparing measurements; if weights change, state so explicitly.
+- Allow drilling down into component scores and underlying evidence.
+- Never let a high score "cancel out" a failing mandatory gate.
+- Treat scores as signals to investigate, not the sole goal. If a team chases points, they optimize what tools count while ignoring unmeasured risks.
+- Re-evaluate metrics when the product, user base, or data sensitivity changes.
 
-Ví dụ, tăng coverage từ 70% lên 90% là một tín hiệu đáng xem xét. Nhưng cần kiểm tra những test mới có bảo vệ luồng quan trọng và phát hiện lỗi khi hành vi thay đổi hay chỉ thực thi thêm dòng mã.
+For instance, increasing coverage from 70% to 90% is worth noting. Still, verify whether new tests protect key flows and fail on behavioral changes, or merely execute extra lines.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-**Tình huống:** Hai phiên bản của một dịch vụ có kết quả sau:
+**Scenario:** Two versions of a service report these results:
 
-- **Phiên bản A:** 92/100 điểm tổng hợp, chạy nhanh và ít cảnh báo style; quá trình rà soát phát hiện lỗi cho phép truy cập dữ liệu của người dùng khác.
-- **Phiên bản B:** 81/100 điểm tổng hợp, một số hàm cần tái cấu trúc; chưa phát hiện lỗi truy cập trái phép trong bộ kiểm thử và rà soát hiện có.
+- **Version A:** 92/100 composite score, fast execution, few style warnings; review uncovers a bug allowing access to other users' data.
+- **Version B:** 81/100 composite score, several methods need refactoring; no unauthorized access bugs found in current tests and reviews.
 
-**Câu hỏi:** Có nên phát hành ngay phiên bản A vì điểm cao hơn B không? Điều gì cần kiểm tra trước khi quyết định?
+**Question:** Should you release Version A right away because its score is higher than B? What must be checked before deciding?
 
-**Gợi ý trả lời:** Không. Lỗi truy cập trái phép đã xác nhận ở A là rủi ro có thể chặn phát hành. Với B, kết quả “chưa phát hiện” cũng chưa phải bảo đảm tuyệt đối; cần kiểm tra mức độ bao phủ của các tình huống quan trọng, kết quả rà soát bảo mật, tính đúng đắn và các điều kiện phát hành đã thống nhất. Sau khi rủi ro trọng yếu được xử lý, điểm số mới hỗ trợ ưu tiên những cải tiến tiếp theo.
+**Suggested answer:** No. The confirmed unauthorized access bug in A is a potential release blocker. For B, "none found" is not an absolute guarantee either; verify coverage of critical scenarios, security review thoroughness, correctness, and agreed release gates. Only after top risks are addressed should scores guide subsequent improvements.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Chất lượng là một tập hợp nhiều thuộc tính và bằng chứng, không phải một con số duy nhất.** Điểm tổng hợp làm gọn thông tin để dễ theo dõi, nhưng có thể che khuất vấn đề nghiêm trọng, phụ thuộc vào trọng số và không phản ánh những điều chưa đo. Một đánh giá hữu ích cần nêu rõ **bối cảnh sử dụng, điều kiện bắt buộc, từng khía cạnh chất lượng, bằng chứng và rủi ro còn lại**.
+**Quality is a collection of attributes and evidence, not a single number.** Composite scores condense information for trend tracking, yet can mask severe flaws, shift with weights, and omit unmeasured aspects. A useful assessment clearly states **usage context, mandatory gates, individual quality dimensions, supporting evidence, and remaining risks**.

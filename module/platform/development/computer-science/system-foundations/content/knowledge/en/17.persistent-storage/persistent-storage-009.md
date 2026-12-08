@@ -1,656 +1,656 @@
-# Snapshot, sao lưu và bản sao dự phòng phục vụ các mục đích khác nhau
+# Snapshots, Backups, and Replicas Serve Different Purposes
 
-Một hệ thống lưu trữ cần giữ dữ liệu an toàn trước nhiều loại sự cố: thao tác xóa nhầm, cập nhật phần mềm lỗi, hỏng thiết bị, lỗi ứng dụng, ransomware hoặc mất cả một trung tâm dữ liệu. Ba kỹ thuật thường được nhắc tới là **snapshot**, **backup** và **replica**. Cả ba đều tạo ra một dạng bản sao hoặc trạng thái có thể quay lại, nhưng chúng giải quyết những vấn đề khác nhau.
+A storage system must keep data safe across many failure types: accidental deletion, faulty software updates, hardware failure, application bugs, ransomware, or loss of an entire data center. Three frequently mentioned techniques are **snapshots**, **backups**, and **replicas**. All three create some form of copy or revertible state, yet they solve different problems.
 
-**Snapshot** ghi lại trạng thái dữ liệu tại một thời điểm để có thể xem hoặc quay lại trạng thái đó nhanh chóng. **Backup** tạo bản sao được quản lý để khôi phục dữ liệu sau khi bản chính bị mất, hỏng hoặc bị xâm phạm. **Replica** duy trì một bản dữ liệu khác được cập nhật từ nguồn nhằm tăng tính sẵn sàng, hỗ trợ chuyển đổi dự phòng hoặc mở rộng đọc. Snapshot không mặc nhiên là backup; replica không mặc nhiên bảo vệ khỏi xóa nhầm hay dữ liệu hỏng.
+A **snapshot** records data state at a point in time so it can be inspected or rolled back quickly. A **backup** creates a managed copy for restoring data after the primary copy is lost, corrupted, or compromised. A **replica** maintains another copy updated from the source to boost availability, support failover, or scale reads. Snapshots are not automatically backups; replicas do not automatically protect against accidental deletion or corrupted data.
 
-Bài học thuộc chương **Lưu trữ bền vững** của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**. Nội dung kết nối filesystem, storage, database, replication và khôi phục thảm họa để chọn đúng cơ chế theo mục tiêu. Một thiết kế bền vững thường kết hợp cả ba, đồng thời kiểm tra khả năng restore thay vì chỉ đếm số bản sao đang tồn tại.
+This lesson belongs to the **Persistent Storage** chapter of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module. It connects filesystems, storage, databases, replication, and disaster recovery to select the right mechanism for each goal. A resilient design usually combines all three while testing restorability rather than merely counting existing copies.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt snapshot, backup và replica theo mục đích, thời điểm và failure domain.
-- Giải thích snapshot copy-on-write, redirect-on-write và các giới hạn về tính nhất quán.
-- Phân biệt crash-consistent, filesystem-consistent và application-consistent snapshot.
-- Mô tả backup full, incremental, differential và point-in-time recovery.
-- Phân biệt synchronous replication và asynchronous replication.
-- Giải thích replication lag, failover, split-brain và quorum ở mức khái niệm.
-- Định nghĩa RPO và RTO từ yêu cầu nghiệp vụ.
-- Thiết kế retention, immutable/offline/offsite backup và quy tắc 3-2-1-1-0.
-- Lập kế hoạch khôi phục dữ liệu và kiểm thử restore định kỳ.
-- Chọn cách phối hợp snapshot, backup và replica cho một hệ thống cụ thể.
+- Distinguish snapshots, backups, and replicas by purpose, timing, and failure domain.
+- Explain copy-on-write and redirect-on-write snapshots along with consistency limits.
+- Distinguish crash-consistent, filesystem-consistent, and application-consistent snapshots.
+- Describe full, incremental, and differential backups and point-in-time recovery.
+- Distinguish synchronous replication and asynchronous replication.
+- Explain replication lag, failover, split-brain, and quorum conceptually.
+- Define RPO and RTO from business requirements.
+- Design retention, immutable/offline/offsite backups, and the 3-2-1-1-0 rule.
+- Plan data recovery and run periodic restore tests.
+- Choose how to combine snapshots, backups, and replicas for a given system.
 
-## 1. Ba kỹ thuật, ba mục tiêu
+## 1. Three Techniques, Three Goals
 
-Snapshot, backup và replica đều tạo ra trạng thái dữ liệu thứ hai, nhưng khác nhau ở câu hỏi mà chúng trả lời.
+Snapshots, backups, and replicas all produce a second data state, yet differ in the question they answer.
 
-| Kỹ thuật | Câu hỏi chính | Mục tiêu điển hình |
+| Technique | Core Question | Typical Goal |
 | --- | --- | --- |
-| Snapshot | Có thể quay lại trạng thái tại thời điểm trước không? | Rollback nhanh, tạo checkpoint, kiểm tra thay đổi |
-| Backup | Có thể khôi phục sau khi bản chính hoặc môi trường chính bị mất không? | Phục hồi do xóa, hỏng, ransomware hoặc thảm họa |
-| Replica | Có bản đang cập nhật để tiếp tục phục vụ khi nguồn gặp sự cố không? | Availability, failover, phân phối tải đọc |
+| Snapshot | Can we revert to the state at an earlier moment? | Fast rollback, checkpointing, inspecting changes |
+| Backup | Can we restore after the primary copy or primary environment is lost? | Recovery from deletion, corruption, ransomware, or disaster |
+| Replica | Is there an up-to-date copy ready to keep serving if the source fails? | Availability, failover, read load distribution |
 
-### 1.1. Snapshot lưu lại một điểm trong thời gian
+### 1.1. Snapshots Capture a Point in Time
 
-Snapshot biểu diễn trạng thái của một volume, filesystem, máy ảo, database hoặc tập dữ liệu tại một thời điểm xác định. Nó thường được tạo nhanh nhờ ghi lại metadata và chỉ giữ các block thay đổi thay vì sao chép toàn bộ dữ liệu ngay lập tức.
+A snapshot represents the state of a volume, filesystem, virtual machine, database, or dataset at a specific moment. It is usually created quickly by recording metadata and retaining only changed blocks rather than immediately copying the full dataset.
 
-Snapshot hữu ích trước khi nâng cấp hệ điều hành, thay đổi schema, triển khai ứng dụng hoặc chạy một thao tác có rủi ro. Nếu thay đổi thất bại, có thể quay về trạng thái trước đó nhanh hơn việc phục hồi từ một bản backup lớn.
+Snapshots are useful before OS upgrades, schema migrations, application deployments, or risky operations. If a change fails, reverting to the prior state is much faster than restoring from a large backup.
 
-### 1.2. Backup là bản sao để phục hồi
+### 1.2. Backups Are Copies for Recovery
 
-Backup là bản sao được tạo, lưu giữ và quản lý theo chính sách phục hồi. Một backup tốt có thể được khôi phục ngay cả khi hệ thống nguồn, storage pool hoặc tài khoản quản trị của nguồn đã bị xâm phạm.
+A backup is a copy created, retained, and managed under a recovery policy. A sound backup can be restored even if the source system, storage pool, or source administrative account is compromised.
 
-Backup cần có lịch chạy, retention, kiểm tra tính toàn vẹn, quyền truy cập riêng và quy trình restore đã thử nghiệm. Chỉ có một file được copy nhưng không biết cách giải mã, không có catalog hoặc thiếu một phần phụ thuộc thì chưa phải chiến lược backup đáng tin cậy.
+Backups require schedules, retention policies, integrity verification, separate access controls, and tested restore procedures. Merely copying a file without knowing how to decrypt it, lacking a catalog, or missing a dependency is not a reliable backup strategy.
 
-### 1.3. Replica giữ bản dữ liệu cập nhật
+### 1.3. Replicas Keep Up-to-Date Data Copies
 
-Replica nhận các thay đổi từ nguồn theo cơ chế đồng bộ hoặc bất đồng bộ. Nó có thể phục vụ đọc, trở thành primary khi failover hoặc giúp hệ thống tiếp tục hoạt động khi một node/zone gặp sự cố.
+A replica receives changes from a source synchronously or asynchronously. It can serve reads, become primary during failover, or keep a system running when a node or zone fails.
 
-Replica thường nhận cả thay đổi hợp lệ lẫn thay đổi không mong muốn. Nếu người dùng xóa nhầm bảng, ứng dụng ghi dữ liệu sai hoặc ransomware mã hóa file, thay đổi đó có thể được truyền sang replica.
+Replicas typically receive both valid changes and unwanted ones. If a user drops a table by mistake, an app writes bad data, or ransomware encrypts files, those changes can propagate to replicas.
 
-### 1.4. Một bản sao có thể phục vụ nhiều mục tiêu, nhưng phải chứng minh được
+### 1.4. One Copy Can Serve Multiple Goals, Yet Must Be Proven
 
-Snapshot có thể được dùng làm nguồn tạo backup. Replica có thể được backup độc lập. Một snapshot lưu ở storage khác có thể góp phần vào kế hoạch phục hồi. Tuy nhiên, tên gọi hoặc việc có thêm một bản dữ liệu không tự chứng minh rằng nó độc lập, nhất quán hay có thể restore.
+Snapshots can serve as sources for creating backups. Replicas can be backed up independently. A snapshot shipped to separate storage can contribute to a recovery plan. Still, a label or having an extra copy does not automatically prove it is independent, consistent, or restorable.
 
-## 2. Snapshot hoạt động như thế nào?
+## 2. How Do Snapshots Work?
 
-Snapshot ghi nhận trạng thái dữ liệu tại một thời điểm logic. Cách triển khai phụ thuộc storage array, filesystem, volume manager, hypervisor hoặc database.
+Snapshots capture data state at a logical point in time. Implementation depends on the storage array, filesystem, volume manager, hypervisor, or database.
 
-### 2.1. Copy-on-write
+### 2.1. Copy-on-Write
 
-Với **copy-on-write (COW)**, snapshot giữ lại nội dung block cũ trước khi block đó bị ghi đè. Sau khi snapshot được tạo, khi nguồn muốn thay đổi block:
+With **copy-on-write (COW)**, a snapshot preserves old block contents before overwriting them. After creating a snapshot, when the source modifies a block:
 
-1. Hệ thống đọc hoặc bảo toàn nội dung cũ của block.
-2. Ghi bản cũ vào vùng lưu trữ snapshot.
-3. Cập nhật block hiện hành.
-4. Metadata snapshot tiếp tục trỏ tới nội dung cũ tại thời điểm chụp.
+1. The system reads or preserves the block's old contents.
+2. Writes the old version to snapshot storage space.
+3. Updates the live block.
+4. Snapshot metadata keeps pointing to the old contents from capture time.
 
 ```text
-Trước snapshot:
+Before snapshot:
   Volume: [A] [B] [C] [D]
 
-Tạo snapshot S1:
-  S1 tham chiếu trạng thái [A] [B] [C] [D]
+Create snapshot S1:
+  S1 references state [A] [B] [C] [D]
 
-Sau đó ứng dụng ghi block B:
-  Snapshot S1: [A] [B-cũ] [C] [D]
-  Volume hiện tại: [A] [B-mới] [C] [D]
+Application later writes block B:
+  Snapshot S1:    [A] [B-old] [C] [D]
+  Live volume:    [A] [B-new] [C] [D]
 ```
 
-COW có thể làm tăng chi phí ghi khi lần đầu thay đổi một block sau snapshot, vì cần bảo toàn bản cũ trước. Hiệu năng phụ thuộc thiết kế metadata, kích thước block, số snapshot và tốc độ thay đổi dữ liệu.
+COW can add write overhead the first time a block changes after a snapshot, since the old version must be preserved first. Performance depends on metadata design, block size, snapshot count, and data churn rate.
 
-### 2.2. Redirect-on-write
+### 2.2. Redirect-on-Write
 
-Với **redirect-on-write (ROW)**, hệ thống không ghi đè block cũ. Thay đổi được ghi vào block mới, rồi metadata được cập nhật để trạng thái hiện tại trỏ tới vị trí mới; snapshot vẫn trỏ tới block cũ.
+With **redirect-on-write (ROW)**, the system does not overwrite the old block. Changes are written to a new block, and live metadata is updated to point to the new location while the snapshot still points to the old block.
 
 ```text
-Trạng thái ban đầu:
-  Metadata hiện tại -> [A] [B] [C] [D]
-  Snapshot S1      -> [A] [B] [C] [D]
+Initial state:
+  Live metadata -> [A] [B] [C] [D]
+  Snapshot S1   -> [A] [B] [C] [D]
 
-Ghi block B mới:
-  Metadata hiện tại -> [A] [B-mới] [C] [D]
-  Snapshot S1      -> [A] [B-cũ]  [C] [D]
+Write new block B:
+  Live metadata -> [A] [B-new] [C] [D]
+  Snapshot S1   -> [A] [B-old] [C] [D]
 ```
 
-ROW tránh bước copy block cũ trước khi ghi, nhưng có thể tạo phân mảnh hoặc yêu cầu metadata phức tạp. COW và ROW là hai họ kỹ thuật phổ biến; triển khai cụ thể có thể kết hợp nhiều cơ chế.
+ROW avoids copying the old block before writing, though it can create fragmentation or require more complex metadata. COW and ROW are two major families; concrete implementations may combine multiple mechanisms.
 
-### 2.3. Snapshot thường không phải bản sao độc lập hoàn chỉnh
+### 2.3. Snapshots Are Usually Not Fully Independent Copies
 
-Nhiều snapshot chỉ giữ metadata và các block thay đổi trong cùng storage pool hoặc cùng hệ thống với nguồn. Nếu thiết bị, pool hoặc tài khoản quản trị bị mất, cả volume lẫn snapshot có thể cùng mất.
+Many snapshots store only metadata and changed blocks inside the same storage pool or system as the source. If the device, pool, or admin account is lost, both the volume and its snapshots can be lost together.
 
-Snapshot phụ thuộc vào:
+Snapshots depend on:
 
-- Storage pool hoặc filesystem chứa block.
-- Metadata và chuỗi snapshot trước đó.
-- Hệ thống điều khiển snapshot.
-- Khả năng đọc định dạng và khóa mã hóa.
-- Quyền truy cập của tài khoản quản trị.
+- The storage pool or filesystem holding the blocks.
+- Metadata and preceding snapshot chains.
+- The snapshot control plane.
+- Format readability and encryption keys.
+- Administrative account permissions.
 
-Vì vậy, snapshot cục bộ rất hữu ích cho rollback nhanh nhưng không thay thế một bản backup độc lập ở failure domain khác.
+Therefore, local snapshots excel at rapid rollback but do not replace independent backups in a separate failure domain.
 
-### 2.4. Snapshot chain và retention
+### 2.4. Snapshot Chains and Retention
 
-Một số hệ thống lưu snapshot theo chuỗi hoặc theo quan hệ cha-con. Xóa snapshot cũ có thể làm hệ thống phải hợp nhất block, cập nhật metadata hoặc giữ lại dữ liệu được snapshot mới tham chiếu.
+Some systems store snapshots in chains or parent-child relationships. Deleting an old snapshot may force the system to merge blocks, update metadata, or retain data referenced by newer snapshots.
 
-Không nên xóa file hoặc block nền bằng thao tác thủ công. Hãy dùng giao diện quản lý của storage và hiểu tác động của việc xóa, merge hoặc consolidate snapshot.
+Never manually delete underlying files or backing blocks. Use the storage management interface and understand the impact of deleting, merging, or consolidating snapshots.
 
-Snapshot giữ càng lâu thì lượng block khác biệt có thể càng lớn. Nếu workload thay đổi nhiều, snapshot lâu ngày có thể chiếm dung lượng đáng kể và làm tăng chi phí quản lý.
+The longer snapshots are retained, the larger the delta of changed blocks can grow. Under high-churn workloads, long-lived snapshots can consume substantial capacity and add management overhead.
 
-## 3. Tính nhất quán của snapshot
+## 3. Snapshot Consistency
 
-Snapshot tại một thời điểm vật lý chưa chắc là trạng thái hợp lệ ở mức ứng dụng. Cần xác định snapshot được chụp ở cấp nào và ứng dụng đã được chuẩn bị ra sao.
+A snapshot at a physical instant is not automatically valid at the application layer. Identify at what level the snapshot was taken and how applications were prepared.
 
-### 3.1. Crash-consistent
+### 3.1. Crash-Consistent
 
-**Crash-consistent snapshot** giống trạng thái có thể còn lại nếu máy mất điện đột ngột tại thời điểm chụp. Các block được ghi ở một thời điểm gần nhau, nhưng ứng dụng có thể chưa hoàn tất transaction hoặc chưa flush toàn bộ dữ liệu liên quan.
+A **crash-consistent snapshot** resembles the state left behind if a machine lost power abruptly at capture time. Blocks reflect roughly the same moment, yet applications may not have finished transactions or flushed all related data.
 
-Filesystem hoặc database có thể cần journal/WAL recovery khi khởi động. Cơ chế này có thể đưa dữ liệu về trạng thái nhất quán theo quy tắc riêng, nhưng không bảo đảm snapshot đại diện cho một transaction boundary do ứng dụng chủ động chọn.
+Filesystems or databases may require journal/WAL recovery on startup. That brings structures to a consistent state under their own rules, but does not guarantee the snapshot aligns with an application-chosen transaction boundary.
 
-### 3.2. Filesystem-consistent
+### 3.2. Filesystem-Consistent
 
-Filesystem-consistent snapshot được phối hợp với filesystem để dữ liệu và metadata ở trạng thái có thể mount hoặc phục hồi theo cơ chế filesystem. Có thể cần freeze/quiesce filesystem trong thời gian ngắn để tạo điểm chụp nhất quán.
+A filesystem-consistent snapshot coordinates with the filesystem so data and metadata can be cleanly mounted or recovered under filesystem mechanisms. The filesystem may briefly be frozen/quiesced to create a consistent capture point.
 
-Filesystem-consistent không đồng nghĩa mọi ứng dụng đang ghi lên filesystem đều đã hoàn tất transaction. Database hoặc ứng dụng riêng vẫn có thể cần hook hoặc checkpoint.
+Filesystem-consistent does not mean every application writing to the filesystem finished its transactions. Databases or custom apps may still require hooks or checkpoints.
 
-### 3.3. Application-consistent
+### 3.3. Application-Consistent
 
-**Application-consistent snapshot** được tạo sau khi ứng dụng phối hợp để đưa dữ liệu về điểm nhất quán. Ví dụ:
+An **application-consistent snapshot** is created after applications coordinate to reach a consistent point. Examples:
 
-- Database flush/checkpoint hoặc dùng backup API.
-- Ứng dụng tạm dừng ghi trong khoảng ngắn.
-- Filesystem được freeze sau khi application đã flush.
-- Các volume liên quan được snapshot trong một nhóm có tính nguyên tử theo khả năng nền tảng.
+- Databases flush/checkpoint or invoke backup APIs.
+- Applications briefly pause writes.
+- Filesystems freeze after applications finish flushing.
+- Related volumes are snapshotted atomically as a group where supported by the platform.
 
-Với database, snapshot ở mức volume có thể cần kết hợp WAL hoặc transaction log để phục hồi đúng. Cần tuân theo quy trình backup/snapshot của database thay vì giả định chụp ổ đĩa là đủ.
+For databases, volume-level snapshots may still need WAL or transaction logs for clean recovery. Follow the database's documented backup/snapshot workflow rather than assuming snapshotting disks alone suffices.
 
-### 3.4. Snapshot nhiều volume
+### 3.4. Multi-Volume Snapshots
 
-Một ứng dụng có thể lưu data file, log và metadata trên nhiều volume. Nếu từng volume được snapshot tại các thời điểm khác nhau, tập snapshot có thể không tương ứng với cùng một thời điểm logic.
+An application may store data files, logs, and metadata across multiple volumes. If individual volumes are snapshotted at different instants, the snapshot set may not match a single logical point in time.
 
-Hãy dùng cơ chế group snapshot hoặc application quiescing được nền tảng hỗ trợ, và xác minh cách phục hồi toàn bộ tập volume.
+Use platform-supported group snapshots or application quiescing, and verify how to restore the entire volume set together.
 
-## 4. Backup: bản sao để khôi phục
+## 4. Backups: Copies for Recovery
 
-Backup nhằm khôi phục dữ liệu sau khi dữ liệu nguồn bị xóa, ghi sai, hỏng hoặc không còn truy cập được. Bản backup cần được quản lý như một tài sản độc lập.
+Backups exist to restore data after source data is deleted, miswritten, corrupted, or becomes unreachable. Backups must be managed as independent assets.
 
-### 4.1. Full backup
+### 4.1. Full Backups
 
-**Full backup** sao chép toàn bộ phạm vi dữ liệu được chọn tại thời điểm chạy. Restore thường đơn giản hơn vì không cần ghép nhiều bản tăng dần.
+A **full backup** copies the entire selected data scope at run time. Restores are usually simpler because multiple incremental layers do not need stitching together.
 
-Đổi lại, full backup tiêu tốn thời gian, băng thông và dung lượng. Nhiều hệ thống dùng full backup định kỳ rồi xen kẽ incremental hoặc differential.
+In exchange, full backups consume time, bandwidth, and storage. Many systems take periodic full backups interspersed with incremental or differential backups.
 
-### 4.2. Incremental backup
+### 4.2. Incremental Backups
 
-**Incremental backup** lưu những thay đổi kể từ lần backup trước đó, có thể là full hoặc incremental gần nhất tùy công cụ.
+An **incremental backup** stores changes since the previous backup—either the last full or last incremental, depending on the tool.
 
-Ưu điểm:
+Advantages:
 
-- Mỗi lần chạy thường nhỏ hơn full backup.
-- Giảm lượng dữ liệu phải truyền và lưu cho các chu kỳ thường xuyên.
+- Each run is typically smaller than a full backup.
+- Reduces data transferred and stored for frequent schedules.
 
-Nhược điểm:
+Drawbacks:
 
-- Restore có thể cần full backup và tất cả incremental trong chuỗi.
-- Một mắt xích bị hỏng hoặc thiếu có thể làm điểm phục hồi phía sau không dùng được.
-- Cần quản lý catalog và thứ tự ghép chuỗi chính xác.
+- Restores may require the full backup plus every incremental in the chain.
+- A single missing or corrupted link can render later restore points unusable.
+- Requires careful catalog and chain-order management.
 
-### 4.3. Differential backup
+### 4.3. Differential Backups
 
-**Differential backup** lưu các thay đổi kể từ full backup gần nhất. Mỗi differential sau đó có thể lớn dần cho tới lần full tiếp theo.
+A **differential backup** stores all changes since the most recent full backup. Each subsequent differential grows until the next full backup.
 
-Restore thường cần full backup và differential được chọn, nên chuỗi phụ thuộc ít mắt xích hơn incremental liên tiếp. Đổi lại, dung lượng differential có thể tăng theo thời gian.
+Restores typically need only the full backup and the chosen differential, yielding fewer chain dependencies than consecutive incrementals. Conversely, differential sizes grow over the cycle.
 
-### 4.4. So sánh các kiểu backup
+### 4.4. Comparing Backup Types
 
-| Kiểu | Dữ liệu lưu | Thành phần thường cần khi restore | Đánh đổi |
+| Type | Data Stored | Components Needed on Restore | Trade-Off |
 | --- | --- | --- | --- |
-| Full | Toàn bộ phạm vi | Một full set | Dễ restore hơn, tốn tài nguyên tạo |
-| Incremental | Thay đổi kể từ backup trước | Full + chuỗi incremental cần thiết | Tiết kiệm khi backup, restore phức tạp hơn |
-| Differential | Thay đổi kể từ full gần nhất | Full + differential được chọn | Restore ít mắt xích hơn, bản differential lớn dần |
+| Full | Entire scope | One full set | Simpler restore, resource-intensive to create |
+| Incremental | Changes since previous backup | Full + required incremental chain | Efficient backups, more complex restores |
+| Differential | Changes since last full | Full + chosen differential | Fewer restore links, growing differentials |
 
-Tên gọi và cách tính thay đổi có thể khác giữa các sản phẩm. Cần đọc tài liệu công cụ và kiểm tra chuỗi restore thực tế.
+Naming and change-tracking mechanics differ across products. Read tool documentation and test actual restore chains.
 
-### 4.5. Logical và physical backup
+### 4.5. Logical vs. Physical Backups
 
-Với database:
+For databases:
 
-- **Logical backup** xuất schema và dữ liệu ở mức đối tượng hoặc câu lệnh logic. Nó linh hoạt khi chuyển phiên bản hoặc nền tảng, nhưng restore lớn có thể chậm.
-- **Physical backup** sao chép file dữ liệu hoặc block ở định dạng của database engine. Nó thường phù hợp khôi phục hệ thống lớn nhanh hơn, nhưng phụ thuộc phiên bản, cấu trúc và quy trình engine.
+- **Logical backups** export schemas and data as logical objects or statements. They offer flexibility across versions or platforms, though large restores can be slow.
+- **Physical backups** copy data files or blocks in the database engine's native format. They usually restore large systems faster, yet depend on engine versions, layouts, and procedures.
 
-Một số hệ quản trị hỗ trợ backup online và point-in-time recovery bằng cách kết hợp full/base backup với transaction log hoặc WAL. Hãy dùng công cụ native của database để bảo đảm consistency.
+Some DBMSs support online backups and point-in-time recovery by combining full/base backups with transaction logs or WAL. Use native database tools to ensure consistency.
 
-## 5. Point-in-time recovery
+## 5. Point-in-Time Recovery
 
-**Point-in-time recovery (PITR)** khôi phục hệ thống về một thời điểm cụ thể thay vì chỉ về thời điểm của bản full backup gần nhất.
+**Point-in-time recovery (PITR)** restores a system to a specific moment rather than only to the timestamp of the latest full backup.
 
-### 5.1. Cách hoạt động khái quát
+### 5.1. How It Works Conceptually
 
-Một quy trình database PITR thường kết hợp:
+A database PITR workflow typically combines:
 
-1. Một base/full backup hợp lệ.
-2. Các transaction log hoặc WAL phát sinh sau base backup.
-3. Khôi phục base backup.
-4. Phát lại log tới thời điểm mục tiêu.
-5. Mở database ở trạng thái đã chọn và xác minh dữ liệu.
+1. A valid base/full backup.
+2. Transaction logs or WAL generated after the base backup.
+3. Restoring the base backup.
+4. Replaying logs up to the target timestamp.
+5. Opening the database at the chosen state and verifying data.
 
 ```mermaid
 flowchart LR
     A["Full/base backup"] --> B["WAL / transaction logs"]
-    B --> C["Khôi phục base"]
-    C --> D["Replay log tới thời điểm T"]
-    D --> E["Database tại T"]
+    B --> C["Restore base"]
+    C --> D["Replay logs to time T"]
+    D --> E["Database at T"]
 ```
 
-PITR hữu ích khi một thao tác xóa hoặc cập nhật sai xảy ra lúc 14:35 và cần khôi phục dữ liệu tới ngay trước sự kiện đó. Phải có log liên tục và được lưu giữ đầy đủ từ base backup tới thời điểm mục tiêu.
+PITR shines when an erroneous delete or update occurs at 14:35 and data must be recovered right before that event. Continuous, complete logs must be retained from the base backup through the target time.
 
-### 5.2. Chọn thời điểm phục hồi
+### 5.2. Choosing the Recovery Point
 
-Khôi phục toàn bộ database tới thời điểm trước lỗi có thể làm mất các transaction hợp lệ xảy ra sau thời điểm đó. Trong một số trường hợp, có thể restore vào môi trường riêng, trích xuất các record cần thiết rồi đưa trở lại hệ thống hiện hành theo quy trình nghiệp vụ.
+Restoring an entire database to before an error can discard valid transactions that occurred afterward. In some cases, teams restore into a separate environment, extract affected records, and merge them back into production under business procedures.
 
-Không nên replay log qua một transaction gây lỗi nếu mục tiêu là tránh chính thay đổi đó. Cần xác định thời điểm và transaction boundary chính xác.
+Avoid replaying logs past the faulty transaction if the goal is to exclude that change. Identify exact timestamps and transaction boundaries.
 
-### 5.3. PITR không thay thế backup
+### 5.3. PITR Does Not Replace Backups
 
-Log không tự đủ để khôi phục nếu base backup bị hỏng hoặc thiếu. Cần kiểm tra cả base backup, log chain, catalog, khóa và phiên bản công cụ.
+Logs alone cannot recover if the base backup is corrupted or missing. Verify base backups, log chains, catalogs, keys, and tool versions together.
 
-## 6. Replica và replication
+## 6. Replicas and Replication
 
-**Replication** là quá trình truyền thay đổi từ nguồn sang một hoặc nhiều bản sao. Replica có thể nằm trên cùng máy, cùng rack, khác zone hoặc khác region; vị trí quyết định loại sự cố mà nó có thể chịu được.
+**Replication** transmits changes from a source to one or more copies. Replicas may live on the same host, same rack, different zones, or different regions; placement dictates which failures they survive.
 
-### 6.1. Mục đích của replica
+### 6.1. Purpose of Replicas
 
-- Duy trì khả năng phục vụ khi node chính gặp sự cố.
-- Tăng availability bằng failover.
-- Phân phối truy vấn đọc sang read replica.
-- Đưa dữ liệu tới vị trí địa lý gần người dùng.
-- Hỗ trợ bảo trì hoặc nâng cấp với thời gian gián đoạn thấp hơn.
+- Maintain service availability when the primary node fails.
+- Increase availability via failover.
+- Offload read queries to read replicas.
+- Bring data geographically closer to users.
+- Support maintenance or upgrades with reduced downtime.
 
-Replica được thiết kế để theo kịp dữ liệu nguồn, vì vậy nó thường không giữ lịch sử độc lập đủ lâu để quay về trước một thao tác sai.
+Replicas are built to stay current with source data, so they generally do not keep independent history long enough to undo an old mistake.
 
-### 6.2. Synchronous replication
+### 6.2. Synchronous Replication
 
-Với **synchronous replication**, thao tác ghi chỉ được xác nhận sau khi điều kiện đồng bộ đã được đáp ứng ở replica hoặc quorum theo thiết kế.
+With **synchronous replication**, a write is acknowledged only after synchronization conditions are met on the replica or quorum as designed.
 
-Ưu điểm:
+Advantages:
 
-- Có thể giảm lượng dữ liệu mất khi primary gặp sự cố đột ngột.
-- Có thể bảo đảm các write đã được xác nhận tồn tại trên số bản sao yêu cầu, theo semantics của hệ thống.
+- Can reduce data loss when the primary fails abruptly.
+- Can guarantee acknowledged writes exist on the required number of copies per system semantics.
 
-Đánh đổi:
+Trade-offs:
 
-- Thêm độ trễ mạng và thời gian chờ xác nhận.
-- Nếu replica hoặc liên kết không sẵn sàng, write có thể bị chặn hoặc hệ thống giảm availability.
-- Phải xác định rõ ack có nghĩa dữ liệu đã bền vững ở đâu và bao nhiêu bản sao.
+- Adds network latency and acknowledgment wait time.
+- If replicas or links are unavailable, writes may stall or availability may drop.
+- Must define precisely where and on how many copies ack means data is durable.
 
-Synchronous không tự động bảo đảm zero data loss trong mọi tình huống. Kết quả phụ thuộc quorum, failure domain, durability của từng node và cách hệ thống xử lý split-brain.
+Synchronous replication does not automatically guarantee zero data loss in every failure. Outcomes depend on quorum, failure domains, per-node durability, and split-brain handling.
 
-### 6.3. Asynchronous replication
+### 6.3. Asynchronous Replication
 
-Với **asynchronous replication**, primary có thể xác nhận write trước khi replica nhận hoặc lưu bền vững thay đổi đó.
+With **asynchronous replication**, the primary can acknowledge writes before replicas receive or durably store those changes.
 
-Ưu điểm:
+Advantages:
 
-- Giảm độ trễ write so với chờ replica từ xa.
-- Có thể tiếp tục ghi khi replica hoặc liên kết tạm thời chậm.
+- Lowers write latency compared to waiting on remote replicas.
+- Allows writes to proceed when replicas or links are temporarily slow.
 
-Đánh đổi:
+Trade-offs:
 
-- Replica có thể bị trễ (*replication lag*).
-- Nếu primary mất trước khi log được truyền, các write gần nhất có thể mất khi promote replica.
-- Read từ replica có thể trả dữ liệu cũ hơn primary.
+- Replicas can fall behind (*replication lag*).
+- If the primary is lost before logs ship, recent writes can be lost on replica promotion.
+- Reads from replicas may return older data than the primary.
 
-### 6.4. So sánh
+### 6.4. Comparison
 
-| Đặc điểm | Synchronous | Asynchronous |
+| Characteristic | Synchronous | Asynchronous |
 | --- | --- | --- |
-| Xác nhận write | Chờ điều kiện replica/quorum | Có thể xác nhận trước khi replica bắt kịp |
-| Write latency | Thường cao hơn | Thường thấp hơn |
-| Rủi ro mất write mới nhất khi primary hỏng | Có thể thấp hơn theo semantics đã cấu hình | Có thể cao hơn do replication lag |
-| Availability khi link/replica lỗi | Có thể bị ảnh hưởng | Primary thường vẫn có thể tiếp tục ghi |
-| Read replica | Có thể gần primary hơn nhưng vẫn phụ thuộc hệ thống | Có thể stale do lag |
+| Write acknowledgment | Waits for replica/quorum condition | Can ack before replica catches up |
+| Write latency | Typically higher | Typically lower |
+| Risk of losing latest writes on primary failure | Can be lower per configured semantics | Can be higher due to replication lag |
+| Availability on link/replica failure | Can be impacted | Primary can usually keep accepting writes |
+| Read replicas | Closer to primary, yet system-dependent | Can serve stale reads due to lag |
 
-### 6.5. Replication lag
+### 6.5. Replication Lag
 
-Replication lag là khoảng trễ giữa thay đổi ở nguồn và thời điểm replica áp dụng hoặc hiển thị thay đổi đó. Lag có thể tăng do network, tốc độ ghi, apply throughput, lock hoặc replica quá tải.
+Replication lag is the delay between a change occurring at the source and the replica applying or exposing it. Lag can grow from network issues, write bursts, apply throughput limits, locks, or overloaded replicas.
 
-Nếu ứng dụng đọc ngay sau khi ghi nhưng đọc từ replica bất đồng bộ, nó có thể chưa thấy thay đổi vừa thực hiện. Ứng dụng cần chính sách read-your-writes, sticky session, đọc từ primary hoặc chờ replica catch up tùy yêu cầu consistency.
+If an application reads immediately after writing from an asynchronous replica, it may miss its own recent write. Applications need read-your-writes policies, sticky sessions, primary reads, or waiting for replica catch-up depending on consistency needs.
 
-## 7. Failover, quorum và split-brain
+## 7. Failover, Quorum, and Split-Brain
 
-Replica hỗ trợ availability khi có sự cố, nhưng chuyển đổi dự phòng phải tránh hai node cùng nhận quyền ghi primary.
+Replicas aid availability during outages, yet failover must prevent two nodes from simultaneously acting as writable primaries.
 
 ### 7.1. Failover
 
-**Failover** là chuyển vai trò phục vụ từ node chính sang node dự phòng khi điều kiện kích hoạt được thỏa mãn. Có thể là:
+**Failover** shifts the serving role from the primary node to a standby node when trigger conditions are met. It can be:
 
-- Manual failover do người vận hành chủ động.
-- Automatic failover do hệ thống giám sát phát hiện primary không còn khả dụng.
+- Manual failover initiated by an operator.
+- Automatic failover triggered when monitoring detects the primary is unavailable.
 
-Failover cần kiểm tra replica có đủ dữ liệu, đã apply log tới đâu, có thể nhận traffic và có đủ capacity không.
+Failover requires checking whether the replica has sufficient data, how far logs applied, whether it can accept traffic, and whether it has enough capacity.
 
 ### 7.2. Failback
 
-**Failback** đưa hệ thống trở lại topology hoặc node ban đầu sau khi sự cố được xử lý. Việc này cần đồng bộ dữ liệu ngược, xác định node nào là nguồn sự thật và thực hiện chuyển vai trò có kiểm soát.
+**Failback** returns the system to its original topology or node once the outage is resolved. This requires resynchronizing data in reverse, clarifying which node is the source of truth, and executing a controlled role switch.
 
-Không nên đơn giản khởi động lại primary cũ rồi cho nó nhận write ngay; nó có thể đã stale so với primary mới.
+Never simply restart an old primary and let it accept writes immediately; it may be stale relative to the new primary.
 
 ### 7.3. Quorum
 
-Trong một cụm nhiều node, **quorum** là số phiếu tối thiểu cần có để đưa ra quyết định hoặc xác nhận trạng thái theo giao thức. Quorum giúp tránh một nhóm node nhỏ tự nhận quyền lãnh đạo khi mạng bị phân vùng.
+In a multi-node cluster, **quorum** is the minimum number of votes needed to make a decision or confirm state under a protocol. Quorum prevents a minority partition from electing itself leader during network splits.
 
-Ví dụ cụm 3 node có thể yêu cầu 2 phiếu để bầu leader. Nếu mạng chia thành nhóm 2 và nhóm 1, nhóm có 2 node có quorum; nhóm đơn lẻ không thể tự hợp thức hóa một leader khác theo quy tắc đó.
+For example, a 3-node cluster might require 2 votes to elect a leader. If a network split creates groups of 2 and 1, the 2-node group holds quorum; the isolated node cannot legitimately elect a second leader under that rule.
 
-Quorum chỉ có ý nghĩa trong một giao thức được thiết kế đúng; không phải cứ có ba bản sao là tự động an toàn.
+Quorum is meaningful only within a properly designed protocol; having three copies does not automatically guarantee safety.
 
-### 7.4. Split-brain
+### 7.4. Split-Brain
 
-**Split-brain** xảy ra khi hai node hoặc hai nhóm node cùng tin rằng mình là primary và nhận ghi độc lập. Khi kết nối được khôi phục, dữ liệu có thể xung đột và khó hợp nhất.
+**Split-brain** occurs when two nodes or groups both believe they are primary and accept independent writes. Once connectivity returns, data conflicts and is hard to reconcile.
 
-Các biện pháp phòng ngừa có thể gồm:
+Preventive measures include:
 
-- Quorum/consensus để bầu một leader.
-- Fencing hoặc STONITH để ngăn node cũ tiếp tục ghi.
-- Lease/epoch/term để phân biệt quyền lãnh đạo cũ và mới.
-- Quy trình failover có xác minh trạng thái và fencing.
+- Quorum/consensus to elect a single leader.
+- Fencing or STONITH to stop old nodes from writing.
+- Leases/epochs/terms to distinguish old and new leadership.
+- Failover procedures that verify state and enforce fencing.
 
-Fencing rất quan trọng trong một số hệ thống shared storage: chỉ chuyển quyền primary sau khi chắc chắn node cũ không còn khả năng ghi vào dữ liệu dùng chung.
+Fencing is vital in shared-storage systems: promote a new primary only after ensuring the old node can no longer write to shared storage.
 
-## 8. Vì sao replica không thay thế backup?
+## 8. Why Replicas Do Not Replace Backups
 
-Replication ưu tiên giữ bản sao gần với trạng thái hiện tại. Đó là điều tốt cho failover nhưng cũng là rủi ro khi thay đổi sai được truyền sang bản sao.
+Replication prioritizes keeping copies close to current state. That helps failover, yet creates risk when bad changes propagate to copies.
 
-### 8.1. Xóa nhầm được nhân bản
+### 8.1. Accidental Deletions Replicate
 
-Nếu người quản trị xóa một bảng trên primary, lệnh xóa có thể được replica áp dụng gần như ngay sau đó. Khi failover sang replica, bảng vẫn đã bị xóa.
+If an administrator drops a table on the primary, the drop can replicate almost instantly. Failing over to the replica still leaves the table deleted.
 
-### 8.2. Dữ liệu hỏng logic được nhân bản
+### 8.2. Logical Corruption Replicates
 
-Một bug ghi sai dữ liệu hoặc migration làm biến đổi hàng loạt record có thể được replication chuyển tới tất cả replica. Replica vẫn khỏe về mặt hạ tầng nhưng nội dung đã sai.
+A bug writing corrupted values or a migration altering rows en masse replicates across all replicas. Replicas remain infrastructure-healthy while holding wrong data.
 
-### 8.3. Ransomware và credential bị xâm phạm
+### 8.3. Ransomware and Compromised Credentials
 
-Nếu attacker có quyền ghi hoặc xóa trên nguồn và replica dùng cùng miền quyền, thao tác mã hóa hoặc xóa có thể lan sang replica. Replica cùng tài khoản quản trị hoặc cùng vùng mạng có thể không bảo vệ được trước việc xâm phạm credential.
+If an attacker gains write/delete access on the source and replicas share the same permission domain, encryption or deletion can spread to replicas. Replicas under the same admin account or network zone may fail to stop credential compromise.
 
-### 8.4. Bảng so sánh theo sự cố
+### 8.4. Failure Comparison Table
 
-| Sự cố | Snapshot gần nhất | Backup độc lập | Replica đang cập nhật |
+| Incident | Latest Snapshot | Independent Backup | Live Replica |
 | --- | --- | --- | --- |
-| Deploy lỗi cần rollback nhanh | Thường hữu ích | Có thể khôi phục nhưng chậm hơn | Không nhất thiết giúp |
-| Xóa nhầm được phát hiện muộn | Hữu ích nếu còn snapshot trước khi xóa | Hữu ích nếu retention còn bản sạch | Thường đã nhân bản thao tác xóa |
-| Storage nguồn hỏng hoàn toàn | Có thể mất cùng nguồn | Hữu ích nếu ở failure domain khác | Hữu ích nếu replica độc lập và có thể promote |
-| Ransomware có quyền vào cả nguồn và replica | Có thể bị xóa/mã hóa cùng nguồn | Có thể bảo vệ nếu immutable/offline và quyền tách biệt | Có nguy cơ nhận dữ liệu đã mã hóa |
-| Primary ngừng hoạt động đột ngột | Không tự động phục vụ thay primary | Dùng để restore | Hỗ trợ failover |
+| Bad deployment needing fast rollback | Usually helpful | Can restore, though slower | Does not necessarily help |
+| Accidental deletion discovered days later | Helpful if pre-delete snapshot still exists | Helpful if retention holds a clean copy | Usually already replicated the deletion |
+| Total source storage failure | May be lost with source | Helpful if in another failure domain | Helpful if replica is independent and promotable |
+| Ransomware with access to source and replica | May be deleted/encrypted with source | Can protect if immutable/offline with separate credentials | Risks receiving encrypted data |
+| Sudden primary outage | Cannot automatically serve instead of primary | Used for restore | Supports failover |
 
-## 9. Failure domain và vị trí lưu bản sao
+## 9. Failure Domains and Copy Placement
 
-Một bản sao chỉ bảo vệ được trước loại sự cố mà nó độc lập với nguồn.
+A copy protects only against failures from which it is independent of the source.
 
-### 9.1. Failure domain
+### 9.1. Failure Domains
 
-Failure domain là phạm vi mà một sự cố có thể ảnh hưởng đồng thời tới nhiều thành phần. Ví dụ:
+A failure domain is the blast radius within which a single fault can affect multiple components at once. Examples:
 
-- Một ổ đĩa.
-- Một storage array hoặc storage pool.
-- Một máy chủ hoặc rack.
-- Một availability zone.
-- Một region hoặc trung tâm dữ liệu.
-- Một tài khoản cloud hoặc miền quản trị.
-- Một bộ credential hoặc hệ thống danh tính.
+- A single drive.
+- A storage array or pool.
+- A host or rack.
+- An availability zone.
+- A region or data center.
+- A cloud account or administrative boundary.
+- A credential set or identity provider.
 
-Snapshot trên cùng storage array có thể bảo vệ khỏi lỗi ứng dụng nhưng không nhất thiết bảo vệ khỏi mất array. Replica ở cùng zone có thể giúp khi một node hỏng nhưng không đủ khi cả zone mất.
+Snapshots on the same storage array protect against application bugs, not array loss. Replicas in the same zone survive single-node loss, not zone-wide outages.
 
 ### 9.2. Offsite
 
-Offsite backup được lưu ở vị trí vật lý hoặc vùng hạ tầng khác để giảm rủi ro mất cùng nguồn. Tuy nhiên, khác region nhưng dùng cùng tài khoản và cùng credential quản trị vẫn có thể bị xóa bởi một sự cố bảo mật.
+Offsite backups sit in a different physical site or infrastructure region to reduce shared-loss risk. However, a different region sharing the same account and admin credentials can still be wiped during a security breach.
 
-### 9.3. Offline và immutable
+### 9.3. Offline and Immutable
 
-- **Offline backup:** bản sao được ngắt kết nối hoặc không thể truy cập thường xuyên từ hệ thống nguồn.
-- **Immutable backup:** bản sao bị khóa chống sửa/xóa trong một thời gian hoặc theo chính sách lưu trữ.
+- **Offline backup:** a copy disconnected from or inaccessible routinely from the source system.
+- **Immutable backup:** a copy locked against modification or deletion for a configured retention period.
 
-Immutable không có nghĩa dữ liệu không thể bị mất trong mọi tình huống. Cần bảo vệ quyền thay đổi retention, tài khoản quản trị, khóa mã hóa và quy trình xóa sau khi hết thời hạn.
+Immutability does not mean data can never be lost in any scenario. Protect permissions to alter retention, admin accounts, encryption keys, and post-expiration deletion workflows.
 
 ### 9.4. 3-2-1-1-0
 
-Quy tắc thực hành phổ biến:
+A widely used guideline:
 
-- 3 bản dữ liệu: bản chính và ít nhất hai bản sao.
-- 2 loại phương tiện hoặc hệ thống lưu trữ khác nhau.
-- 1 bản ở offsite.
-- 1 bản offline hoặc immutable.
-- 0 lỗi backup chưa được phát hiện thông qua kiểm tra/verify và thử restore.
+- 3 copies of data: primary plus at least two copies.
+- 2 different media types or storage systems.
+- 1 copy offsite.
+- 1 copy offline or immutable.
+- 0 undetected backup errors via verification and restore tests.
 
-Đây là hướng dẫn thiết kế, không phải công thức bảo đảm tuyệt đối. Hệ thống cần điều chỉnh theo mức quan trọng, chi phí, compliance và khả năng phục hồi.
+This is a design guideline, not an absolute guarantee. Adapt it to data criticality, budget, compliance, and recovery requirements.
 
-## 10. RPO và RTO
+## 10. RPO and RTO
 
-Backup và replica cần được đánh giá bằng mục tiêu phục hồi, không chỉ dung lượng hay số lượng bản sao.
+Backups and replicas must be judged against recovery objectives, not merely capacity or copy counts.
 
 ### 10.1. RPO — Recovery Point Objective
 
-**RPO** là lượng dữ liệu tối đa mà tổ chức chấp nhận mất, thường biểu diễn bằng thời gian tính từ thời điểm sự cố tới điểm dữ liệu phục hồi gần nhất.
+**RPO** is the maximum data loss an organization accepts, usually expressed as the time between an outage and the most recent recoverable data point.
 
-Ví dụ RPO 15 phút nghĩa là kế hoạch cần cho phép khôi phục dữ liệu với khoảng mất dữ liệu không vượt quá 15 phút trong kịch bản đã xác định.
+For example, a 15-minute RPO means the plan must allow recovering data with at most 15 minutes of data loss under defined scenarios.
 
-RPO ảnh hưởng tới:
+RPO drives:
 
-- Tần suất backup.
-- Tần suất hoặc kiểu replication.
-- Tần suất archive transaction log.
-- Khả năng lưu trữ log liên tục.
-- Cách kiểm tra replication lag.
+- Backup frequency.
+- Replication frequency or mode.
+- Transaction log archiving frequency.
+- Continuous log retention capability.
+- How replication lag is monitored.
 
 ### 10.2. RTO — Recovery Time Objective
 
-**RTO** là thời gian tối đa mục tiêu để khôi phục dịch vụ hoặc quy trình nghiệp vụ sau sự cố.
+**RTO** is the target maximum time to restore a service or business process after an outage.
 
-RTO bao gồm nhiều bước: phát hiện, quyết định, cấp tài nguyên, restore hoặc failover, kiểm tra tính đúng đắn, chuyển traffic và xác nhận ứng dụng hoạt động.
+RTO covers multiple steps: detection, decision-making, provisioning, restore or failover, validation, traffic cutover, and confirming application functionality.
 
-Replica có thể rút ngắn RTO khi failover tự động và đã kiểm thử. Restore từ backup lớn có thể cần nhiều thời gian để truyền, giải nén, replay log và xác minh.
+Replicas can shorten RTO when automated failover is tested. Restoring large backups can take substantial time to transfer, decompress, replay logs, and validate.
 
-### 10.3. Ví dụ yêu cầu
+### 10.3. Example Requirements
 
-| Hệ thống | RPO giả định | RTO giả định | Hướng thiết kế |
+| System | Assumed RPO | Assumed RTO | Design Direction |
 | --- | ---: | ---: | --- |
-| Cache có thể tái tạo | 1 giờ | 2 giờ | Snapshot tùy nhu cầu, tái tạo từ nguồn |
-| File nội bộ | 4 giờ | 8 giờ | Backup định kỳ, bản offsite |
-| Database đơn hàng | 5 phút | 30 phút | Backup + log/PITR + replica |
-| Giao dịch thanh toán | Gần 0 theo yêu cầu đã định nghĩa | Vài phút | Replication/quorum phù hợp + backup độc lập + quy trình đối soát |
+| Regenerable cache | 1 hour | 2 hours | On-demand snapshots, rebuild from source |
+| Internal file shares | 4 hours | 8 hours | Periodic backups, offsite copy |
+| Orders database | 5 minutes | 30 minutes | Backups + logs/PITR + replica |
+| Payment transactions | Near 0 per defined requirement | Minutes | Suitable replication/quorum + independent backups + reconciliation workflow |
 
-Các giá trị là ví dụ. RPO/RTO phải được thống nhất với chủ sở hữu nghiệp vụ và kiểm chứng bằng diễn tập.
+Values are illustrative. RPO/RTO must be agreed with business owners and validated through drills.
 
-### 10.4. RPO/RTO không tự nói lên tính đúng đắn
+### 10.4. RPO/RTO Alone Do Not Prove Correctness
 
-Khôi phục trong 5 phút nhưng đưa dữ liệu sai trở lại không phải phục hồi thành công. Tiêu chí phục hồi cần bao gồm tính toàn vẹn, consistency, quyền truy cập và khả năng tiếp tục nghiệp vụ.
+Restoring in 5 minutes only to bring back corrupted data is not a successful recovery. Recovery criteria must include integrity, consistency, access controls, and business continuity.
 
-## 11. Chính sách backup và retention
+## 11. Backup Policies and Retention
 
-Một bản backup chỉ hữu ích khi còn tồn tại tại thời điểm cần phục hồi và có thể truy cập được.
+A backup is only useful if it still exists when needed and remains accessible.
 
-### 11.1. Lịch backup
+### 11.1. Backup Schedules
 
-Chọn lịch theo tốc độ thay đổi dữ liệu và RPO:
+Choose schedules based on data churn and RPO:
 
-- Full backup theo ngày/tuần tùy kích thước và khả năng vận hành.
-- Incremental hoặc differential theo chu kỳ ngắn hơn.
-- Transaction log/WAL archive liên tục hoặc thường xuyên cho PITR.
-- Snapshot ngắn hạn trước thay đổi lớn để rollback nhanh.
+- Daily/weekly full backups depending on size and operational window.
+- Incremental or differential backups at shorter intervals.
+- Continuous or frequent transaction log/WAL archiving for PITR.
+- Short-term snapshots before major changes for fast rollback.
 
-Không nên dùng lịch backup theo thói quen nếu nó không đáp ứng RPO. Dữ liệu thay đổi nhanh có thể cần log liên tục thay vì chỉ full backup mỗi đêm.
+Avoid habitual schedules that fail to meet RPO. Fast-changing data may need continuous log shipping rather than nightly full backups alone.
 
 ### 11.2. Retention
 
-Retention quy định thời gian giữ từng loại bản sao:
+Retention defines how long each copy tier is kept:
 
-- Snapshot theo giờ/ngày để rollback gần.
-- Backup ngày/tuần để phục hồi sự cố gần đây.
-- Backup tháng/quý để đáp ứng kiểm toán hoặc yêu cầu lưu trữ dài hạn.
-- Bản archive theo thời hạn pháp lý hoặc nghiệp vụ.
+- Hourly/daily snapshots for near-term rollback.
+- Daily/weekly backups for recovering recent incidents.
+- Monthly/quarterly backups for audits or long-term needs.
+- Archive copies for legal or business retention periods.
 
-Retention quá ngắn có thể không còn bản sạch khi phát hiện lỗi muộn. Retention quá dài làm tăng chi phí và phạm vi dữ liệu nhạy cảm cần bảo vệ.
+Too short a retention window leaves no clean copy when defects are discovered late. Too long a window raises cost and widens the sensitive data footprint requiring protection.
 
-### 11.3. GFS retention
+### 11.3. GFS Retention
 
-Một cách tổ chức phổ biến là Grandfather-Father-Son (GFS):
+A common scheme is Grandfather-Father-Son (GFS):
 
-- Son: bản theo ngày.
-- Father: bản theo tuần.
-- Grandfather: bản theo tháng hoặc năm.
+- Son: daily backups.
+- Father: weekly backups.
+- Grandfather: monthly or yearly backups.
 
-GFS giúp giữ nhiều độ phân giải thời gian khác nhau. Cần xác định lịch, ngày hết hạn, bản nào immutable và cách kiểm soát chi phí.
+GFS retains multiple time granularities. Define schedules, expirations, which copies are immutable, and cost controls.
 
-### 11.4. Mã hóa và quản lý khóa
+### 11.4. Encryption and Key Management
 
-Backup thường chứa dữ liệu nhạy cảm. Cần mã hóa khi truyền và khi lưu, giới hạn quyền đọc/ghi, audit truy cập và quản lý khóa độc lập với nơi lưu backup.
+Backups often hold sensitive data. Encrypt in transit and at rest, restrict read/write permissions, audit access, and manage keys independently from backup storage.
 
-Nếu chỉ có một bản backup mã hóa nhưng mất khóa, dữ liệu vẫn không thể phục hồi. Nếu attacker chiếm quyền của cả nguồn và khóa backup, bản sao có thể bị xóa hoặc mã hóa lại. Cần bảo vệ key, credential và retention policy theo failure domain riêng.
+If you have an encrypted backup yet lose the key, data cannot be recovered. If an attacker compromises both the source and backup keys, copies can be deleted or re-encrypted. Isolate keys, credentials, and retention policies in separate failure domains.
 
-## 12. Quy trình restore và kiểm thử
+## 12. Restore Procedures and Testing
 
-Backup chưa được kiểm thử restore chỉ chứng minh rằng một thao tác ghi đã chạy, không chứng minh hệ thống có thể phục hồi.
+Untested backups only prove a write job ran; they do not prove the system can recover.
 
-### 12.1. Kiểm tra tính toàn vẹn
+### 12.1. Integrity Verification
 
-Có thể kiểm tra:
+Checks may include:
 
-- Checksum hoặc hash của file/segment.
-- Catalog và metadata backup.
-- Khả năng giải mã.
-- Sự đầy đủ của full/incremental/differential chain.
-- WAL/transaction log liên tục.
-- Phiên bản database engine và công cụ restore.
+- Checksums or hashes of files/segments.
+- Backup catalogs and metadata.
+- Decryption capability.
+- Completeness of full/incremental/differential chains.
+- Continuous WAL/transaction logs.
+- Database engine and restore tool compatibility.
 
-Checksum phát hiện một số dạng hỏng dữ liệu nhưng không chứng minh database logic hợp lệ hoặc ứng dụng có thể sử dụng dữ liệu.
+Checksums detect storage-level corruption yet do not prove database logic is valid or applications can run on the data.
 
-### 12.2. Restore test
+### 12.2. Restore Tests
 
-Thực hiện restore vào môi trường cô lập:
+Restore into an isolated environment:
 
-1. Chọn một recovery point cụ thể.
-2. Lấy đầy đủ backup, log, catalog và key.
-3. Khôi phục vào storage/máy đích.
-4. Replay log nếu cần.
-5. Kiểm tra filesystem/database consistency.
-6. Chạy truy vấn hoặc kiểm tra nghiệp vụ mẫu.
-7. Đo thời gian restore và ghi lại sai lệch so với RTO.
+1. Select a specific recovery point.
+2. Retrieve all required backups, logs, catalogs, and keys.
+3. Restore onto target storage/hosts.
+4. Replay logs if needed.
+5. Verify filesystem/database consistency.
+6. Run sample queries or business checks.
+7. Measure restore duration and note gaps versus RTO.
 
-### 12.3. Recovery drill
+### 12.3. Recovery Drills
 
-Recovery drill mô phỏng một sự cố thực tế: mất volume, xóa nhầm dữ liệu, hỏng database hoặc mất một zone. Bài diễn tập cần có vai trò, checklist, quyền truy cập, thứ tự hành động và tiêu chí kết thúc.
+A recovery drill simulates a realistic outage: volume loss, accidental deletion, database corruption, or zone loss. Drills require defined roles, checklists, access rights, action sequences, and exit criteria.
 
-### 12.4. Kiểm tra restore có chọn lọc và toàn hệ thống
+### 12.4. Selective and Full-System Restore Tests
 
-- File-level restore kiểm tra khả năng lấy lại một file hoặc thư mục.
-- Database object restore kiểm tra bảng/schema hoặc record theo quy trình phù hợp.
-- Full-system restore kiểm tra khả năng phục hồi toàn bộ dịch vụ cùng dependency.
+- File-level restores test recovering individual files or directories.
+- Database object restores test recovering tables/schemas or records per supported procedures.
+- Full-system restores test rebuilding entire services along with dependencies.
 
-Một file restore thành công không bảo đảm hệ thống phân tán có thể phục hồi đầy đủ. Cần thử theo mức độ quan trọng của hệ thống.
+A successful single-file restore does not guarantee a distributed system recovers cleanly. Test proportionally to system criticality.
 
-## 13. Ví dụ thiết kế: database đơn hàng
+## 13. Design Example: Orders Database
 
-Giả sử một dịch vụ đơn hàng có database chính, read replica và yêu cầu RPO 5 phút, RTO 30 phút. Nhóm vận hành cũng cần rollback nhanh trước khi triển khai migration.
+Suppose an order service has a primary database, a read replica, and targets of 5-minute RPO and 30-minute RTO. Operations also needs fast rollback before schema migrations.
 
-### 13.1. Snapshot cho rollback
+### 13.1. Snapshots for Rollback
 
-Trước migration, tạo application-consistent snapshot theo quy trình database/storage hỗ trợ. Snapshot giúp quay lại trạng thái trước migration nếu migration thất bại ngay sau triển khai.
+Before migrations, take an application-consistent snapshot using database/storage-supported procedures. Snapshots allow rolling back rapidly if a migration fails right after deployment.
 
-Snapshot này được giữ ngắn hạn và không được xem là bản bảo vệ duy nhất trước mất storage hoặc ransomware.
+These snapshots are kept short-term and are never treated as sole protection against storage loss or ransomware.
 
-### 13.2. Backup cho phục hồi dữ liệu
+### 13.2. Backups for Data Recovery
 
-- Full/physical backup định kỳ.
-- Incremental hoặc differential theo chính sách.
-- WAL/transaction log được archive đủ thường xuyên để đạt RPO.
-- Bản backup được copy tới failure domain khác, có immutable retention.
-- Catalog, khóa và hướng dẫn restore được bảo vệ riêng.
+- Periodic full/physical backups.
+- Incremental or differential backups per policy.
+- WAL/transaction logs archived frequently enough to meet RPO.
+- Backup copies replicated to another failure domain with immutable retention.
+- Catalogs, keys, and restore runbooks protected separately.
 
-Nếu cần khôi phục về trước một transaction lỗi, dùng base backup cùng log để PITR tới thời điểm phù hợp.
+If recovery before a bad transaction is required, combine base backups and logs for PITR to the target instant.
 
-### 13.3. Replica cho availability
+### 13.3. Replicas for Availability
 
-Read replica nhận dữ liệu để phân phối truy vấn đọc. Một standby có thể được dùng cho failover theo cơ chế đồng bộ hoặc bất đồng bộ đã chọn.
+Read replicas offload read queries. A standby can serve failover under the chosen synchronous or asynchronous mode.
 
-Nhóm vận hành giám sát replication lag, trạng thái apply log, quorum và khả năng promote. Khi primary lỗi, failover cần xác định node có dữ liệu phù hợp và ngăn primary cũ tiếp tục ghi.
+Operations monitors replication lag, log apply state, quorum, and promotion readiness. When the primary fails, failover selects a suitable node and fences the old primary from writing.
 
-### 13.4. Ba cơ chế bổ trợ
+### 13.4. Three Complementary Mechanisms
 
 ```mermaid
 flowchart TD
-    P["Primary database"] --> S["Snapshot trước thay đổi"]
+    P["Primary database"] --> S["Pre-change snapshot"]
     P --> B["Backup + WAL archive"]
     P --> R["Standby / read replica"]
-    S --> RS["Rollback nhanh"]
-    B --> RB["Restore / PITR sau mất hoặc hỏng dữ liệu"]
-    R --> RF["Failover / phân phối đọc"]
+    S --> RS["Fast rollback"]
+    B --> RB["Restore / PITR after data loss or corruption"]
+    R --> RF["Failover / read scaling"]
 ```
 
-Mỗi nhánh cần kiểm tra riêng: snapshot có consistency không, backup có restore được không, replica có thể promote mà không split-brain không.
+Verify each branch independently: are snapshots consistent, are backups restorable, and can replicas promote without split-brain?
 
-## 14. Chọn kỹ thuật theo tình huống
+## 14. Choosing Techniques by Scenario
 
-| Tình huống | Cơ chế ưu tiên | Lý do |
+| Scenario | Preferred Mechanism | Reason |
 | --- | --- | --- |
-| Cần quay lại trước khi cài bản cập nhật | Snapshot | Tạo điểm rollback nhanh |
-| Người dùng xóa file và phát hiện sau vài ngày | Backup có retention phù hợp | Có lịch sử độc lập |
-| Một node database hỏng và cần tiếp tục phục vụ | Replica + failover | Có bản cập nhật để chuyển vai trò |
-| Ransomware chiếm quyền trên hệ thống nguồn | Immutable/offline backup, credential tách biệt | Giảm khả năng attacker sửa/xóa mọi bản |
-| Cần khôi phục database trước một transaction lỗi | Backup + WAL/PITR | Chọn recovery point chính xác |
-| Cần đọc gần người dùng ở nhiều vùng | Read replica | Phân phối truy vấn đọc |
-| Mất cả availability zone | Replica/DR ở zone hoặc region khác và backup độc lập | Tách failure domain |
+| Need to revert before installing an update | Snapshot | Provides rapid rollback point |
+| User deleted files discovered days later | Backup with suitable retention | Provides independent history |
+| Database node fails and service must stay up | Replica + failover | Maintains up-to-date copy for role switch |
+| Ransomware compromises source system | Immutable/offline backups, separate credentials | Prevents attackers altering/deleting all copies |
+| Need database recovery right before a bad transaction | Backup + WAL/PITR | Selects exact recovery point |
+| Need low-latency reads across regions | Read replica | Distributes read queries |
+| Entire availability zone lost | Cross-zone/region replica/DR and independent backups | Separates failure domains |
 
-### 14.1. Câu hỏi quyết định
+### 14.1. Decision Questions
 
-Trước khi chọn, hãy hỏi:
+Before choosing, ask:
 
-1. Cần rollback thay đổi hay phục hồi sau mất dữ liệu?
-2. Sự cố nào cần chịu được: process, host, storage, zone, region hay credential compromise?
-3. RPO và RTO là bao nhiêu?
-4. Dữ liệu có cần application-consistent không?
-5. Bản sao có độc lập với nguồn về storage, network, identity và quyền xóa không?
-6. Có thể restore hoặc promote trong thời gian mục tiêu không?
-7. Ai được phép tạo, xóa và thay đổi retention?
+1. Do we need fast change rollback or recovery after data loss?
+2. Which failures must we survive: process, host, storage, zone, region, or credential compromise?
+3. What are our RPO and RTO?
+4. Does data require application consistency?
+5. Are copies independent from the source across storage, network, identity, and delete rights?
+6. Can we restore or promote within target times?
+7. Who can create, delete, and alter retention policies?
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Snapshot chính là backup.” | Snapshot thường phụ thuộc storage/metadata nguồn; backup cần bản sao và quy trình phục hồi độc lập. |
-| “Replica bảo vệ khỏi xóa nhầm.” | Thay đổi xóa nhầm có thể được replication truyền sang replica. |
-| “Có ba bản sao là đủ an toàn.” | Cần xét failure domain, quyền truy cập, tính nhất quán, retention và khả năng restore. |
-| “Snapshot luôn nhất quán với ứng dụng.” | Có thể chỉ crash-consistent; database có thể cần checkpoint, WAL hoặc quiescing. |
-| “Synchronous replication luôn không mất dữ liệu.” | Còn phụ thuộc quorum, durability, failure domain và semantics xác nhận write. |
-| “Asynchronous replica luôn có thể promote ngay.” | Có thể lag và mất các write chưa được truyền; cần đánh giá recovery point. |
-| “Backup chạy thành công nghĩa là restore được.” | Phải kiểm tra chain, key, catalog và thử restore thực tế. |
-| “Incremental backup chỉ cần bản gần nhất.” | Thường cần full/base cùng chuỗi incremental phụ thuộc. |
-| “Immutable backup không cần bảo vệ tài khoản.” | Credential và quyền thay đổi retention vẫn cần được tách biệt, kiểm soát. |
-| “Failover và backup giải quyết cùng một việc.” | Failover ưu tiên availability; backup phục hồi dữ liệu sau mất/hỏng hoặc thay đổi sai. |
-| “RPO là thời gian khôi phục dịch vụ.” | RPO giới hạn lượng dữ liệu có thể mất; RTO là thời gian mục tiêu để phục hồi dịch vụ. |
-| “Restore một file là đủ chứng minh DR.” | Cần diễn tập toàn hệ thống và các dependency quan trọng theo kịch bản. |
+| "A snapshot is a backup." | Snapshots usually depend on source storage/metadata; backups require independent copies and recovery workflows. |
+| "Replicas protect against accidental deletion." | Accidental deletions can propagate via replication to replicas. |
+| "Three copies are enough for safety." | Must consider failure domains, access rights, consistency, retention, and restorability. |
+| "Snapshots are always application-consistent." | They may only be crash-consistent; databases may need checkpoints, WAL, or quiescing. |
+| "Synchronous replication never loses data." | Depends on quorum, durability, failure domains, and write-ack semantics. |
+| "Asynchronous replicas can always promote immediately." | Lag may drop unshipped writes; evaluate the recovery point. |
+| "A successful backup job means it can restore." | Must check chains, keys, catalogs, and run actual restore tests. |
+| "Incremental backups only need the latest file." | Usually require the full/base backup plus the dependent incremental chain. |
+| "Immutable backups need no account protection." | Credentials and retention-change permissions still need separation and control. |
+| "Failover and backups solve the same problem." | Failover prioritizes availability; backups recover data after loss/corruption or bad changes. |
+| "RPO is service recovery time." | RPO bounds acceptable data loss; RTO is target service recovery time. |
+| "Restoring one file proves DR works." | Rehearse full systems and critical dependencies per scenarios. |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Snapshot, backup và replica khác nhau ở mục tiêu nào?
+**Question 1.** How do snapshots, backups, and replicas differ in purpose?
 
-**Trả lời:** Snapshot tạo điểm trạng thái để rollback nhanh; backup tạo bản sao phục hồi độc lập; replica duy trì dữ liệu cập nhật để availability, failover hoặc read scaling.
+**Answer:** Snapshots capture state for fast rollback; backups provide independent recovery copies; replicas maintain up-to-date copies for availability, failover, or read scaling.
 
-**Câu 2.** Vì sao snapshot trên cùng storage array không đủ thay backup?
+**Question 2.** Why are snapshots on the same storage array not enough to replace backups?
 
-**Trả lời:** Sự cố array hoặc quyền quản trị có thể làm mất cả volume lẫn snapshot; snapshot không nhất thiết độc lập về failure domain.
+**Answer:** Array failure or admin-credential compromise can destroy both volumes and snapshots; snapshots are not inherently independent across failure domains.
 
-**Câu 3.** Copy-on-write bảo toàn block cũ như thế nào?
+**Question 3.** How does copy-on-write preserve old blocks?
 
-**Trả lời:** Trước khi ghi đè block sau snapshot, hệ thống lưu nội dung cũ vào vùng snapshot rồi mới cập nhật block hiện tại.
+**Answer:** Before overwriting a block after a snapshot, the system saves the old contents into snapshot space and only then updates the live block.
 
-**Câu 4.** Phân biệt crash-consistent và application-consistent snapshot.
+**Question 4.** Distinguish crash-consistent and application-consistent snapshots.
 
-**Trả lời:** Crash-consistent giống trạng thái sau mất điện đột ngột; application-consistent được phối hợp với ứng dụng để tạo điểm chụp tại trạng thái logic hợp lệ hơn.
+**Answer:** Crash-consistent resembles state after sudden power loss; application-consistent coordinates with applications to capture a cleaner logical boundary.
 
-**Câu 5.** Incremental và differential backup khác nhau thế nào?
+**Question 5.** How do incremental and differential backups differ?
 
-**Trả lời:** Incremental lưu thay đổi kể từ lần backup trước; differential lưu thay đổi kể từ full backup gần nhất.
+**Answer:** Incremental saves changes since the previous backup; differential saves changes since the last full backup.
 
-**Câu 6.** Synchronous và asynchronous replication khác nhau về thời điểm xác nhận write ra sao?
+**Question 6.** How do synchronous and asynchronous replication differ on write acknowledgment?
 
-**Trả lời:** Synchronous chờ điều kiện replica/quorum; asynchronous có thể xác nhận trước khi replica áp dụng thay đổi, nên có replication lag.
+**Answer:** Synchronous waits for replica/quorum conditions; asynchronous can ack before replicas apply changes, introducing replication lag.
 
-**Câu 7.** Vì sao replica không bảo vệ tốt trước ransomware hoặc xóa nhầm?
+**Question 7.** Why do replicas not protect well against ransomware or accidental deletion?
 
-**Trả lời:** Vì thay đổi sai có thể được replication truyền sang replica; cần backup có lịch sử, immutable/offline và quyền tách biệt.
+**Answer:** Because bad changes can replicate to replicas; versioned, immutable/offline backups with separate credentials are required.
 
-**Câu 8.** RPO và RTO là gì?
+**Question 8.** What are RPO and RTO?
 
-**Trả lời:** RPO giới hạn lượng dữ liệu có thể mất; RTO là thời gian mục tiêu để khôi phục dịch vụ hoặc quy trình.
+**Answer:** RPO bounds acceptable data loss; RTO is the target time to restore a service or process.
 
-**Câu 9.** Quorum giúp hạn chế split-brain như thế nào?
+**Question 9.** How does quorum curb split-brain?
 
-**Trả lời:** Quorum yêu cầu đủ phiếu để xác nhận quyết định hoặc leader, giúp một nhóm node thiếu đa số không tự nhận quyền ghi độc lập.
+**Answer:** Quorum requires enough votes to validate decisions or leaders, preventing a minority group of nodes from claiming independent write authority.
 
-**Câu 10.** Điều gì chứng minh một backup có thể sử dụng khi sự cố xảy ra?
+**Question 10.** What proves a backup is usable when an incident hits?
 
-**Trả lời:** Có thể truy cập catalog và key, xác minh dữ liệu, khôi phục đầy đủ trong môi trường thử nghiệm, kiểm tra consistency và đạt mục tiêu RPO/RTO.
+**Answer:** Accessible catalogs and keys, verified data, successful full restore in a test environment, consistency checks, and meeting RPO/RTO targets.
 
-## Ghi nhớ
+## Takeaways
 
-Snapshot, backup và replica phục vụ ba mục tiêu khác nhau. Snapshot tạo điểm trạng thái để rollback nhanh nhưng có thể phụ thuộc storage nguồn và cần consistency phù hợp. Backup là bản sao được giữ theo retention, tách failure domain và có quy trình restore được kiểm thử. Replica giữ dữ liệu cập nhật để failover hoặc phân phối đọc, nhưng có thể truyền cả thao tác xóa nhầm và dữ liệu hỏng.
+Snapshots, backups, and replicas serve three distinct purposes. Snapshots create state checkpoints for fast rollback, yet may depend on source storage and require suitable consistency. Backups are copies managed under retention policies, isolated across failure domains, and backed by tested restore procedures. Replicas keep up-to-date data for failover or read scaling, yet can replicate accidental deletions and corrupted data.
 
-Hãy thiết kế theo failure domain, consistency, RPO và RTO. Kết hợp snapshot ngắn hạn, backup độc lập có offline/immutable protection và replica phù hợp với yêu cầu availability. Bảo vệ catalog, khóa và credential; theo dõi replication lag; dùng quorum/fencing để tránh split-brain; kiểm thử restore và diễn tập phục hồi định kỳ. Một hệ thống chỉ thực sự có khả năng phục hồi khi bản sao có thể được khôi phục đúng dữ liệu trong thời gian đã cam kết.
+Design around failure domains, consistency, RPO, and RTO. Combine short-term snapshots, independent backups with offline/immutable protection, and replicas matched to availability needs. Protect catalogs, keys, and credentials; monitor replication lag; use quorum/fencing to prevent split-brain; and run periodic restore tests and recovery drills. A system is truly resilient only when copies can restore valid data within committed timelines.

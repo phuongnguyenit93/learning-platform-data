@@ -1,24 +1,24 @@
-# Cây 2–3, cây 2–3–4 và quy tắc số con
+# 2–3 Trees, 2–3–4 Trees, and the Child-Count Rule
 
-Một cây tìm kiếm nhị phân chỉ có tối đa hai nhánh ở mỗi nút. Khi dữ liệu lớn, ta có thể cho một nút giữ nhiều khóa và có nhiều cây con hơn. Cách tổ chức đó tạo thành **cây tìm kiếm nhiều nhánh** (*multiway search tree*). Hai cấu trúc nền tảng là **cây 2–3** và **cây 2–3–4**.
+A binary search tree has at most two branches at each node. When data grows large, we can let a single node hold multiple keys and have more subtrees. That organization forms a **multiway search tree**. Two foundational structures are the **2–3 tree** and the **2–3–4 tree**.
 
-Tên gọi của chúng mô tả số con có thể có ở một nút trong, chứ không phải số tầng hay số khóa của toàn cây. Một nút có `k` khóa được sắp xếp tăng dần sẽ có đúng `k+1` cây con nếu nó là nút trong. Quy tắc này giúp chia miền khóa thành các khoảng không giao nhau, giữ thứ tự tìm kiếm và là nền tảng của họ cây B-tree.
+Their names describe the number of children an internal node can have, not the number of levels or total keys in the tree. A node with `k` keys sorted in ascending order has exactly `k+1` subtrees if it is an internal node. This rule partitions the key domain into disjoint intervals, preserves search ordering, and forms the foundation of the B-tree family.
 
-Bài học thuộc chương **Cây nhiều nhánh** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **cây 2–3, cây 2–3–4 và quy tắc số con**, gồm giới hạn khóa, phân hoạch khoảng giá trị, chiều cao, tách nút và xử lý thiếu khóa.
+This lesson belongs to the **Multiway Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; it emphasizes invariants, operations, and time/space complexity for choosing the right structure. This lesson focuses on **2–3 trees, 2–3–4 trees, and the child-count rule**, covering key bounds, value interval partitioning, height, node splitting, and handling key underflow.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phát biểu quy tắc `k` khóa thì `k+1` cây con ở nút trong.
-- Phân biệt cây 2–3 và cây 2–3–4 qua số khóa, số con tối thiểu/tối đa.
-- Giải thích ngoại lệ của gốc và điều kiện các lá ở cùng độ sâu.
-- Xác định đúng khoảng khóa thuộc về từng cây con.
-- Tính cận số khóa theo chiều cao và suy ra tìm kiếm `O(log K)`.
-- Mô tả tách nút khi chèn và mượn/gộp khi xóa.
-- Cài đặt tìm kiếm, kiểm tra bất biến và phát hiện nút có số con sai.
+- State the rule of `k` keys requiring `k+1` subtrees at an internal node.
+- Distinguish 2–3 trees and 2–3–4 trees by their minimum/maximum key and child counts.
+- Explain the root exception and the condition that all leaves sit at the same depth.
+- Determine the exact key interval belonging to each subtree.
+- Compute key bounds by height and deduce `O(log K)` search time.
+- Describe node splitting on insertion and borrowing/merging on deletion.
+- Implement search, validate invariants, and detect nodes with invalid child counts.
 
-## 1. Cây tìm kiếm nhiều nhánh là gì?
+## 1. What Is a Multiway Search Tree?
 
-Trong cây nhị phân tìm kiếm (BST), một nút thường chứa một khóa và có tối đa hai cây con:
+In a binary search tree (BST), a node typically holds one key and has at most two subtrees:
 
 ```text
           40
@@ -26,31 +26,31 @@ Trong cây nhị phân tìm kiếm (BST), một nút thường chứa một khó
        <40  >40
 ```
 
-Trong cây tìm kiếm nhiều nhánh, một nút có thể chứa một dãy khóa đã sắp xếp. Những khóa đó đóng vai trò **dấu phân cách** để chia miền giá trị thành nhiều khoảng.
+In a multiway search tree, a node can contain a sorted sequence of keys. Those keys act as **separators** to partition the value domain into multiple intervals.
 
-Ví dụ một nút có hai khóa `20` và `50`:
+For example, a node with two keys `20` and `50`:
 
 ```text
              [20 | 50]
              /   |   \
             C0  C1   C2
 
-C0: khóa < 20
-C1: 20 < khóa < 50
-C2: khóa > 50
+C0: key < 20
+C1: 20 < key < 50
+C2: key > 50
 ```
 
-Nếu khóa được tìm thấy đúng bằng `20` hoặc `50`, ta dừng tại nút hiện tại. Nếu không, chỉ đi xuống cây con thuộc khoảng tương ứng.
+If the searched key equals `20` or `50`, we stop at the current node. Otherwise, we descend only into the subtree belonging to the matching interval.
 
-### 1.1. Quan hệ giữa số khóa và số con
+### 1.1. Relationship Between Key Count and Child Count
 
-Giả sử một nút trong chứa các khóa phân biệt:
+Suppose an internal node contains distinct keys:
 
 `k1 < k2 < ... < kr`.
 
-Nút cần `r+1` cây con để đại diện cho các khoảng:
+The node needs `r+1` subtrees to represent the intervals:
 
-| Vị trí cây con | Khoảng khóa |
+| Subtree position | Key interval |
 | --- | --- |
 | `C0` | `key < k1` |
 | `C1` | `k1 < key < k2` |
@@ -58,73 +58,73 @@ Nút cần `r+1` cây con để đại diện cho các khoảng:
 | ... | ... |
 | `Cr` | `key > kr` |
 
-Vì vậy:
+Therefore:
 
 ```text
-Số cây con = Số khóa + 1
-Số khóa = Số cây con - 1
+Number of subtrees = Number of keys + 1
+Number of keys = Number of subtrees - 1
 ```
 
-Đây là quy tắc cấu trúc cho **nút trong**. Một nút lá không có cây con thực, dù về mặt khái niệm nó có các vị trí con rỗng. Không được nhìn một lá chứa hai khóa rồi kết luận nó phải có ba nút con thực.
+This is a structural rule for **internal nodes**. A leaf node has no real subtrees, even though conceptually it has empty child slots. Never look at a leaf containing two keys and conclude it must have three actual child nodes.
 
-### 1.2. Vì sao các khoảng phải đúng?
+### 1.2. Why Must the Intervals Be Exact?
 
-Nếu nút chứa `[20 | 50]`, cây con giữa chỉ được chứa khóa nằm giữa `20` và `50`. Nếu một khóa `60` xuất hiện trong cây con giữa, tìm kiếm khóa `60` có thể rẽ nhánh sai và bỏ qua giá trị cần tìm.
+If a node contains `[20 | 50]`, the middle subtree may only contain keys between `20` and `50`. If a key `60` appears in the middle subtree, searching for `60` will branch the wrong way and miss the target value.
 
-Với mọi nút:
+For every node:
 
-- Các khóa trong nút phải được sắp xếp tăng nghiêm ngặt.
-- Mọi khóa của một cây con phải nằm trong khoảng được hai khóa phân cách xác định.
-- Các cây con phải giữ nguyên bất biến này ở mọi mức.
+- Keys inside the node must be strictly increasing.
+- Every key in a subtree must fall within the interval defined by the two bounding separator keys.
+- Subtrees must preserve this invariant at every level.
 
-Các quy tắc ấy bảo đảm một khóa có thể được tìm theo đúng một đường từ gốc xuống.
+These rules guarantee that a key can be found along a unique path from the root down.
 
-## 2. Quy ước thuật ngữ: order là số con tối đa
+## 2. Terminology Convention: Order Means Maximum Number of Children
 
-Trong bài này, **order `m` của cây B-tree được hiểu là số cây con tối đa của một nút trong**. Theo quy ước này, một nút có tối đa `m-1` khóa.
+In this lesson, the **order `m` of a B-tree is understood as the maximum number of subtrees of an internal node**. Under this convention, a node has at most `m-1` keys.
 
-Một số tài liệu dùng từ “order” theo quy ước khác. Để tránh nhầm, khi mô tả một cấu trúc, hãy nói rõ **số con tối đa** và **số khóa tối đa**.
+Some texts use the word "order" under different conventions. To avoid confusion when describing a structure, explicitly state the **maximum number of children** and **maximum number of keys**.
 
-- Cây 2–3 có tối đa **3 con** và tối đa **2 khóa** mỗi nút.
-- Cây 2–3–4 có tối đa **4 con** và tối đa **3 khóa** mỗi nút.
+- A 2–3 tree has at most **3 children** and at most **2 keys** per node.
+- A 2–3–4 tree has at most **4 children** and at most **3 keys** per node.
 
-Với cây 2–3–4, một cách gọi khác là B-tree có bậc tối thiểu `t=2`: nút không phải gốc có tối thiểu `t-1=1` khóa, tối đa `2t-1=3` khóa; nếu là nút trong thì có từ `t=2` đến `2t=4` con.
+For a 2–3–4 tree, another way to refer to it is a B-tree of minimum degree `t=2`: a non-root node has at least `t-1=1` key and at most `2t-1=3` keys; if internal, it has from `t=2` to `2t=4` children.
 
-## 3. Cây 2–3: một hoặc hai khóa mỗi nút
+## 3. 2–3 Trees: One or Two Keys per Node
 
-**Cây 2–3** (*2–3 tree*) là cây tìm kiếm nhiều nhánh cân bằng, trong đó mỗi nút giữ một hoặc hai khóa.
+A **2–3 tree** is a balanced multiway search tree in which each node holds one or two keys.
 
-### 3.1. Quy tắc khóa và số con
+### 3.1. Key and Child-Count Rules
 
-| Loại nút | Số khóa | Số con thực |
+| Node type | Key count | Actual child count |
 | --- | ---: | ---: |
-| Nút trong không phải gốc | 1–2 | 2–3 |
-| Gốc là nút trong | 1–2 | 2–3 |
-| Nút lá | 1–2 | 0 |
-| Cây rỗng | 0 | 0 |
+| Non-root internal node | 1–2 | 2–3 |
+| Internal root | 1–2 | 2–3 |
+| Leaf node | 1–2 | 0 |
+| Empty tree | 0 | 0 |
 
-Ở một nút trong:
+At an internal node:
 
-- Một khóa tạo hai khoảng và cần hai cây con.
-- Hai khóa tạo ba khoảng và cần ba cây con.
+- One key creates two intervals and needs two subtrees.
+- Two keys create three intervals and need three subtrees.
 
-Ví dụ:
+Example:
 
 ```text
                 [30 | 60]
                /    |    \
           [10 | 20] [40] [70 | 80]
 
-Tất cả lá ở cùng độ sâu 1.
+All leaves are at the same depth 1.
 ```
 
-Nút gốc có hai khóa nên có ba con. Các lá không có con thực và đều nằm ở cùng một mức. Đây là một cây 2–3 hợp lệ.
+The root node has two keys and thus three children. The leaves have no actual children and all sit at the same level. This is a valid 2–3 tree.
 
-### 3.2. Điều kiện cân bằng
+### 3.2. Balance Condition
 
-Không chỉ số con được giới hạn. Một cây 2–3 còn phải bảo đảm **mọi lá nằm ở cùng độ sâu**. Nếu một nhánh kết thúc sớm hơn nhánh khác, cây không còn thỏa bất biến cân bằng.
+Not only is the child count bounded. A 2–3 tree must also ensure **all leaves lie at the same depth**. If one branch terminates earlier than another, the tree no longer satisfies the balance invariant.
 
-Ví dụ không hợp lệ:
+Invalid example:
 
 ```text
               [30]
@@ -134,32 +134,32 @@ Ví dụ không hợp lệ:
                 [40] [60]
 ```
 
-Lá `[10]` ở độ sâu 1, còn `[40]` và `[60]` ở độ sâu 2. Dù số khóa và số con tại từng nút có vẻ hợp lệ, điều kiện cùng độ sâu của lá đã bị vi phạm.
+Leaf `[10]` is at depth 1, while `[40]` and `[60]` are at depth 2. Even though the key and child counts at each node look valid, the equal-leaf-depth condition is violated.
 
-### 3.3. Cây 2–3 có thể là một nút lá
+### 3.3. A 2–3 Tree Can Be a Single Leaf Node
 
-Một cây 2–3 chỉ có gốc lá chứa một hoặc hai khóa vẫn hợp lệ:
+A 2–3 tree consisting only of a leaf root containing one or two keys is still valid:
 
 ```text
       [12 | 25]
 ```
 
-Chiều cao theo số cạnh là `0`. Trường hợp này quan trọng khi tính cận chiều cao: không phải cây nào cũng có nút trong.
+The height measured in edges is `0`. This case is important when computing height bounds: not every tree has internal nodes.
 
-## 4. Cây 2–3–4: một, hai hoặc ba khóa mỗi nút
+## 4. 2–3–4 Trees: One, Two, or Three Keys per Node
 
-**Cây 2–3–4** (*2–3–4 tree*) mở rộng cây 2–3 bằng cách cho một nút chứa tối đa ba khóa.
+A **2–3–4 tree** extends the 2–3 tree by allowing a node to hold up to three keys.
 
-### 4.1. Quy tắc khóa và số con
+### 4.1. Key and Child-Count Rules
 
-| Loại nút | Số khóa | Số con thực |
+| Node type | Key count | Actual child count |
 | --- | ---: | ---: |
-| Nút trong không phải gốc | 1–3 | 2–4 |
-| Gốc là nút trong | 1–3 | 2–4 |
-| Nút lá | 1–3 | 0 |
-| Cây rỗng | 0 | 0 |
+| Non-root internal node | 1–3 | 2–4 |
+| Internal root | 1–3 | 2–4 |
+| Leaf node | 1–3 | 0 |
+| Empty tree | 0 | 0 |
 
-Một nút có ba khóa `[20 | 40 | 60]` phải có bốn cây con:
+A node with three keys `[20 | 40 | 60]` must have four subtrees:
 
 ```text
                 [20 | 40 | 60]
@@ -172,7 +172,7 @@ C2: 40 < key < 60
 C3: key > 60
 ```
 
-Ví dụ cây 2–3–4 hợp lệ:
+Example of a valid 2–3–4 tree:
 
 ```text
              [30 | 60 | 90]
@@ -180,75 +180,75 @@ Ví dụ cây 2–3–4 hợp lệ:
         [10|20] [40|50] [70|80] [100|110]
 ```
 
-Gốc có ba khóa và bốn con. Bốn lá đều ở độ sâu 1; mỗi lá có hai khóa, nằm trong đúng khoảng của nó.
+The root has three keys and four children. All four leaves are at depth 1; each leaf has two keys, falling inside its proper interval.
 
-### 4.2. So sánh nhanh 2–3 và 2–3–4
+### 4.2. Quick Comparison of 2–3 and 2–3–4
 
-| Thuộc tính | Cây 2–3 | Cây 2–3–4 |
+| Property | 2–3 Tree | 2–3–4 Tree |
 | --- | ---: | ---: |
-| Số khóa tối đa mỗi nút | 2 | 3 |
-| Số con tối đa của nút trong | 3 | 4 |
-| Số khóa tối thiểu ở nút không phải gốc | 1 | 1 |
-| Số con tối thiểu của nút trong không phải gốc | 2 | 2 |
-| Số khoảng do nút có `k` khóa tạo ra | `k+1` | `k+1` |
-| Điều kiện lá | Mọi lá cùng độ sâu | Mọi lá cùng độ sâu |
+| Max keys per node | 2 | 3 |
+| Max children of internal node | 3 | 4 |
+| Min keys in non-root node | 1 | 1 |
+| Min children of non-root internal node | 2 | 2 |
+| Intervals created by node with `k` keys | `k+1` | `k+1` |
+| Leaf condition | All leaves at same depth | All leaves at same depth |
 
-Cây 2–3–4 có thể chứa nhiều khóa hơn trong mỗi nút và phân nhánh rộng hơn. Khi số khóa tổng thể bằng nhau, nó có thể có chiều cao nhỏ hơn cây 2–3.
+A 2–3–4 tree can hold more keys in each node and branch wider. With the same total number of keys, it can have a smaller height than a 2–3 tree.
 
-## 5. Ngoại lệ của gốc và quy tắc occupancy
+## 5. Root Exception and Occupancy Rules
 
-Trong họ B-tree, gốc có quy tắc riêng. Nếu áp dụng máy móc điều kiện tối thiểu của nút không phải gốc cho gốc, ta dễ loại nhầm cây hợp lệ.
+In the B-tree family, the root has its own rule. Mechanically applying non-root minimum conditions to the root makes it easy to mistakenly reject valid trees.
 
-### 5.1. Nút không phải gốc
+### 5.1. Non-Root Nodes
 
-Trong cả cây 2–3 và cây 2–3–4:
+In both 2–3 trees and 2–3–4 trees:
 
-- Mỗi nút không phải gốc có ít nhất **một khóa**.
-- Nếu là nút trong, nó có ít nhất **hai con**.
-- Số con luôn bằng số khóa cộng một.
-- Số khóa không vượt giới hạn của loại cây.
+- Each non-root node has at least **one key**.
+- If internal, it has at least **two children**.
+- Child count always equals key count plus one.
+- Key count does not exceed the tree type's limit.
 
-### 5.2. Gốc
+### 5.2. The Root
 
-- Nếu cây chỉ có một nút, gốc là lá và có từ một khóa trở lên, tối đa theo loại cây.
-- Nếu gốc có con, gốc có ít nhất một khóa và ít nhất hai con.
-- Khi xóa làm gốc không còn khóa và chỉ còn một con, con đó trở thành gốc mới.
-- Nếu gốc mất khóa và không còn con, cây trở thành rỗng.
+- If the tree has only one node, the root is a leaf and has at least one key, up to the maximum for the tree type.
+- If the root has children, the root has at least one key and at least two children.
+- When deletion leaves the root with no keys and only one child, that child becomes the new root.
+- If the root loses its last key and has no children, the tree becomes empty.
 
-Gốc không cần đáp ứng mức tối thiểu số khóa như một nút không phải gốc trong mọi giai đoạn trung gian của thuật toán. Đây là ngoại lệ cần nhớ khi kiểm tra cây sau split/merge.
+The root does not need to meet the minimum key count of a non-root node during all intermediate algorithm stages. This exception must be remembered when validating trees after split/merge.
 
-### 5.3. Bảng tổng hợp quy tắc số con
+### 5.3. Summary Table of Child-Count Rules
 
-| Cấu trúc | Nút trong không phải gốc | Gốc trong | Lá |
+| Structure | Non-root internal | Internal root | Leaf |
 | --- | --- | --- | --- |
-| 2–3 | 2–3 con, 1–2 khóa | 2–3 con, 1–2 khóa | 0 con, 1–2 khóa |
-| 2–3–4 | 2–4 con, 1–3 khóa | 2–4 con, 1–3 khóa | 0 con, 1–3 khóa |
+| 2–3 | 2–3 children, 1–2 keys | 2–3 children, 1–2 keys | 0 children, 1–2 keys |
+| 2–3–4 | 2–4 children, 1–3 keys | 2–4 children, 1–3 keys | 0 children, 1–3 keys |
 
-**Đừng áp dụng `k+1` cho số con thực của lá.** Quy tắc `k+1` nói về các cây con phân khoảng ở nút trong; lá không có cây con thực.
+**Do not apply `k+1` to the actual child count of a leaf.** The `k+1` rule describes the interval-partitioning subtrees at internal nodes; leaves have no actual subtrees.
 
-## 6. Cách tìm kiếm trong nút nhiều khóa
+## 6. How to Search Inside a Multi-Key Node
 
-Giả sử nút chứa `r` khóa đã sắp xếp:
+Suppose a node contains `r` sorted keys:
 
 `k1 < k2 < ... < kr`.
 
-Tìm khóa `x`:
+Search for key `x`:
 
-1. So sánh `x` với các khóa trong nút.
-2. Nếu bằng một khóa, trả về vị trí tìm thấy.
-3. Nếu nhỏ hơn `k1`, đi vào `C0`.
-4. Nếu nằm giữa `ki` và `k(i+1)`, đi vào `Ci`.
-5. Nếu lớn hơn `kr`, đi vào `Cr`.
-6. Nếu đang ở lá mà không tìm thấy, khóa không có trong cây.
+1. Compare `x` against the keys in the node.
+2. If equal to a key, return the found position.
+3. If less than `k1`, go into `C0`.
+4. If between `ki` and `k(i+1)`, go into `Ci`.
+5. If greater than `kr`, go into `Cr`.
+6. If at a leaf and not found, the key is not in the tree.
 
-Ví dụ nút `[20 | 50]`:
+Example for node `[20 | 50]`:
 
-| Khóa cần tìm | Hành động |
+| Search key | Action |
 | --- | --- |
-| `20` | Tìm thấy tại nút hiện tại |
-| `10` | Đi vào `C0` |
-| `35` | Đi vào `C1` |
-| `70` | Đi vào `C2` |
+| `20` | Found at current node |
+| `10` | Descend into `C0` |
+| `35` | Descend into `C1` |
+| `70` | Descend into `C2` |
 
 ### 6.1. Pseudocode
 
@@ -257,22 +257,22 @@ SEARCH(node, x):
     if node == null:
         return NOT_FOUND
 
-    i = vị trí đầu tiên mà node.keys[i] >= x
+    i = first index where node.keys[i] >= x
 
-    if i < số khóa and node.keys[i] == x:
+    if i < key count and node.keys[i] == x:
         return FOUND(node, i)
 
-    if node là lá:
+    if node is leaf:
         return NOT_FOUND
 
     return SEARCH(node.children[i], x)
 ```
 
-Trong cây 2–3, mỗi nút có tối đa hai khóa; trong cây 2–3–4, tối đa ba khóa. Vì số khóa mỗi nút là hằng số nhỏ, việc tìm vị trí trong nút tốn `O(1)` phép so sánh theo mô hình này. Chi phí chính là số mức phải đi qua.
+In a 2–3 tree, each node has at most two keys; in a 2–3–4 tree, at most three keys. Because the key count per node is a small constant, finding the position inside a node takes `O(1)` comparisons under this model. The primary cost is the number of levels traversed.
 
-### 6.2. Python: tìm kiếm trong nút nhiều khóa
+### 6.2. Python: Searching Inside a Multi-Key Node
 
-Đoạn mã dưới đây dùng danh sách khóa đã sắp xếp và danh sách con. `children=[]` biểu thị nút lá.
+The code below uses a sorted key list and a child list. `children=[]` denotes a leaf node.
 
 ```python
 from bisect import bisect_left
@@ -297,7 +297,7 @@ def search(root: MultiwayNode | None, key: int):
             return node, i
         if node.is_leaf:
             return None
-        # Bất biến yêu cầu len(children) == len(keys) + 1.
+        # Invariant requires len(children) == len(keys) + 1.
         node = node.children[i]
     return None
 
@@ -315,113 +315,113 @@ assert search(tree23, 40) == (tree23.children[1], 0)
 assert search(tree23, 55) is None
 ```
 
-Hàm trên minh họa tìm kiếm, giả định cây đầu vào đã hợp lệ. Một parser hoặc cấu trúc dữ liệu dùng trong ứng dụng thật nên kiểm tra số con và thứ tự khóa khi xây dựng hoặc nạp cây.
+The function above illustrates search assuming the input tree is already valid. A parser or data structure used in a real application should check child counts and key ordering when building or loading the tree.
 
-## 7. Chiều cao và số khóa: vì sao tìm kiếm là logarithm?
+## 7. Height and Key Count: Why Is Search Logarithmic?
 
-Gọi:
+Let:
 
-- `h`: chiều cao theo số cạnh; gốc ở độ sâu `0`.
-- `K`: tổng số khóa thực trong cây, không phải số nút.
-- `m`: số con tối đa của một nút trong.
+- `h`: height measured in edges; root is at depth `0`.
+- `K`: total number of actual keys in the tree, not node count.
+- `m`: maximum number of children of an internal node.
 
-Với cây 2–3, `m=3`; với cây 2–3–4, `m=4`. Trong cả hai loại, mỗi nút trong có ít nhất hai con và mỗi nút không rỗng có ít nhất một khóa.
+For a 2–3 tree, `m=3`; for a 2–3–4 tree, `m=4`. In both types, every internal node has at least two children and every non-empty node has at least one key.
 
-### 7.1. Cận dưới số khóa theo chiều cao
+### 7.1. Lower Bound on Keys by Height
 
-Muốn có chiều cao `h`, tất cả lá phải nằm ở độ sâu `h`. Gốc có ít nhất một khóa và ít nhất hai con nếu có con. Mỗi nút ở các mức tiếp theo cũng có ít nhất một khóa; mỗi nút trong có ít nhất hai con.
+To have height `h`, all leaves must be at depth `h`. The root has at least one key and at least two children if it has children. Each node at subsequent levels also has at least one key; each internal node has at least two children.
 
-Số nút ít nhất ở các mức lần lượt là:
+The minimum number of nodes at each level is:
 
 ```text
-Mức 0: 1 nút
-Mức 1: 2 nút
-Mức 2: 4 nút
+Level 0: 1 node
+Level 1: 2 nodes
+Level 2: 4 nodes
 ...
-Mức h: 2^h nút (lá)
+Level h: 2^h nodes (leaves)
 ```
 
-Mỗi nút có ít nhất một khóa, do đó:
+Each node has at least one key, so:
 
 `K >= 1 + 2 + 4 + ... + 2^h`
 
-Suy ra:
+Therefore:
 
 `K >= 2^(h+1) - 1`.
 
-### 7.2. Cận trên số khóa theo chiều cao
+### 7.2. Upper Bound on Keys by Height
 
-Khi mọi nút trong có đủ `m` con, số nút ở mức `d` nhiều nhất là `m^d`. Mỗi nút có nhiều nhất `m-1` khóa.
+When every internal node has all `m` children, the number of nodes at level `d` is at most `m^d`. Each node has at most `m-1` keys.
 
-Vậy tổng số khóa tối đa:
+Thus the maximum total number of keys is:
 
 ```text
 K <= (m-1) * (1 + m + m^2 + ... + m^h)
   <= m^(h+1) - 1
 ```
 
-### 7.3. Kết hợp hai cận
+### 7.3. Combining Both Bounds
 
-Với cây 2–3 hoặc 2–3–4 không rỗng:
+For a non-empty 2–3 or 2–3–4 tree:
 
 ```text
 2^(h+1) - 1 <= K <= m^(h+1) - 1
 ```
 
-Do đó:
+Hence:
 
 `ceil(log_m(K+1)) - 1 <= h <= floor(log_2(K+1)) - 1`.
 
-Chiều cao tăng theo `O(log K)`. Tìm kiếm đi qua tối đa `h+1` nút; mỗi nút chỉ có tối đa 2 hoặc 3 khóa, nên:
+Height grows as `O(log K)`. Search visits at most `h+1` nodes; each node has at most 2 or 3 keys, so:
 
 `T_search(K) = O(log K)`.
 
-### 7.4. Bảng cận minh họa
+### 7.4. Illustrative Bounds Table
 
-| Chiều cao `h` | Số khóa tối thiểu (cả hai loại) | Tối đa của 2–3 (`m=3`) | Tối đa của 2–3–4 (`m=4`) |
+| Height `h` | Min keys (both types) | Max for 2–3 (`m=3`) | Max for 2–3–4 (`m=4`) |
 | ---: | ---: | ---: | ---: |
 | 0 | 1 | 2 | 3 |
 | 1 | 3 | 8 | 15 |
 | 2 | 7 | 26 | 63 |
 | 3 | 15 | 80 | 255 |
 
-Cận trên đạt khi mọi nút ở mọi mức chứa số khóa tối đa và các mức được lấp đầy theo số con tối đa. Cận dưới đạt khi mỗi nút chỉ có một khóa và mỗi nút trong có hai con.
+The upper bound is reached when every node at every level holds its maximum keys and levels are filled with the maximum children. The lower bound is reached when every node has only one key and every internal node has two children.
 
-## 8. Chèn: tách nút khi vượt giới hạn khóa
+## 8. Insertion: Splitting Nodes When Key Limits Are Exceeded
 
-Chèn bắt đầu bằng cách tìm lá mà khóa mới thuộc về. Nếu lá còn chỗ, thêm khóa vào đúng vị trí tăng dần. Nếu nút đã đầy, việc thêm khóa tạm thời tạo ra một **nút tràn**; ta tách nút và đẩy khóa trung vị lên cha.
+Insertion begins by finding the leaf where the new key belongs. If the leaf has room, insert the key in ascending position. If the node is full, adding the key temporarily creates an **overflow node**; we split the node and push the median key up to the parent.
 
-### 8.1. Tách nút trong cây 2–3
+### 8.1. Splitting a Node in a 2–3 Tree
 
-Một nút 2–3 có tối đa hai khóa. Khi chèn vào nút đầy, ta có ba khóa tạm thời:
+A 2–3 node has at most two keys. Inserting into a full node temporarily yields three keys:
 
-`[a | b | c]`, với `a < b < c`.
+`[a | b | c]`, with `a < b < c`.
 
-Tách:
+Split:
 
 ```text
              [a | b | c]
                   |
-              đẩy b lên cha
+              push b to parent
                 /   \
               [a]   [c]
 ```
 
-Nếu nút là nút trong, bốn cây con ở nút tạm thời sau khi tràn được chia:
+If the node is an internal node, the four subtrees on the temporary overflow node are distributed:
 
-- Nút trái `[a]` nhận hai cây con đầu.
-- Nút phải `[c]` nhận hai cây con cuối.
-- Khóa `b` được chèn vào nút cha, cùng với hai liên kết cây con mới.
+- Left node `[a]` receives the first two subtrees.
+- Right node `[c]` receives the last two subtrees.
+- Key `b` is inserted into the parent node, along with the two new subtree links.
 
-Nếu cha cũng tràn, quá trình tách tiếp tục lên trên. Nếu gốc tràn, tạo một gốc mới chứa khóa trung vị; chiều cao tăng một.
+If the parent also overflows, splitting continues upward. If the root overflows, create a new root holding the median key; height increases by one.
 
-### 8.2. Tách nút trong cây 2–3–4
+### 8.2. Splitting a Node in a 2–3–4 Tree
 
-Một nút đầy có ba khóa:
+A full node has three keys:
 
 `[a | b | c]`.
 
-Khi tách, khóa giữa `b` được đưa lên cha; hai nút con giữ `[a]` và `[c]`:
+When splitting, the middle key `b` is promoted to the parent; two child nodes hold `[a]` and `[c]`:
 
 ```text
               [b]
@@ -429,10 +429,10 @@ Khi tách, khóa giữa `b` được đưa lên cha; hai nút con giữ `[a]` v�
            [a]   [c]
 ```
 
-Nếu nút cũ có bốn cây con `C0,C1,C2,C3`, phân phối:
+If the old node had four subtrees `C0,C1,C2,C3`, distribute:
 
 ```text
-       [a | b | c] với C0,C1,C2,C3
+       [a | b | c] with C0,C1,C2,C3
 
                  |
                [b]
@@ -442,23 +442,23 @@ Nếu nút cũ có bốn cây con `C0,C1,C2,C3`, phân phối:
       C0  C1       C2  C3
 ```
 
-Một chiến lược thường dùng cho 2–3–4 là **top-down split**: trước khi đi xuống một nút con đã đầy, tách nó để cha có chỗ nhận khóa trung vị. Nhờ vậy khi đến lá, nút đích không bị tràn theo cách phải quay lui qua nhiều tầng.
+A common strategy for 2–3–4 trees is **top-down split**: before descending into a full child node, split it so the parent has room to receive the median key. Consequently, upon reaching a leaf, the target node will not overflow in a way that requires backtracking through multiple levels.
 
-### 8.3. Ví dụ chèn vào cây 2–3–4
+### 8.3. Insertion Example in a 2–3–4 Tree
 
-Giả sử gốc là nút đầy `[20 | 40 | 60]`, và ta chèn `10`. Tách gốc trước:
+Suppose the root is a full node `[20 | 40 | 60]`, and we insert `10`. Split the root first:
 
 ```text
-Trước:
+Before:
              [20 | 40 | 60]
 
-Sau khi tách gốc:
+After splitting root:
                   [40]
                  /    \
                [20]   [60]
 ```
 
-Khóa `10` nhỏ hơn `40`, nên đi vào nút trái `[20]` và trở thành `[10 | 20]`:
+Key `10` is less than `40`, so it goes into the left node `[20]` and becomes `[10 | 20]`:
 
 ```text
                   [40]
@@ -466,105 +466,105 @@ Khóa `10` nhỏ hơn `40`, nên đi vào nút trái `[20]` và trở thành `[1
            [10 | 20]  [60]
 ```
 
-Tất cả lá vẫn cùng độ sâu; gốc có một khóa và hai con.
+All leaves remain at the same depth; the root has one key and two children.
 
-## 9. Xóa: mượn khóa hoặc gộp nút khi thiếu
+## 9. Deletion: Borrowing Keys or Merging Nodes on Underflow
 
-Sau xóa, một nút không phải gốc có thể không còn khóa nào. Đây là **underflow** (thiếu khóa), vi phạm quy tắc tối thiểu một khóa.
+After deletion, a non-root node may have zero keys left. This is **underflow**, violating the minimum one-key rule.
 
-Nếu xóa khóa ở nút trong, trước tiên thay bằng predecessor hoặc successor ở một lá, rồi sửa underflow tại vị trí lá đó.
+If deleting a key from an internal node, first replace it with its predecessor or successor in a leaf, then fix underflow at that leaf position.
 
-### 9.1. Trường hợp nút lá còn khóa sau khi xóa
+### 9.1. Case Where Leaf Still Has Keys After Deletion
 
-Nếu nút lá có hai khóa và xóa một khóa, nó còn một khóa:
+If a leaf has two keys and one is deleted, one key remains:
 
 ```text
-Trước: [10 | 20]
-Xóa 10
-Sau:   [20]
+Before: [10 | 20]
+Delete 10
+After:  [20]
 ```
 
-Nút vẫn hợp lệ; không cần mượn hoặc gộp.
+The node remains valid; no borrowing or merging is needed.
 
-### 9.2. Mượn từ anh em có khóa dư (redistribution)
+### 9.2. Borrowing from a Sibling with Extra Keys (Redistribution)
 
-Nếu nút bị thiếu khóa có anh em kề bên chứa nhiều hơn số khóa tối thiểu, có thể **mượn qua khóa phân cách ở cha**:
+If an underflowing node has an adjacent sibling containing more than the minimum keys, it can **borrow through the parent's separator key**:
 
 ```text
-Cha trước:             Cha sau:
+Parent before:         Parent after:
      [30]                   [40]
     /    \                 /    \
    []    [40 | 50]        [30]  [50]
 
-Mô tả:
-  - 40 từ anh em đi lên cha.
-  - 30 từ cha đi xuống nút đang thiếu.
+Description:
+  - 40 moves from sibling up to parent.
+  - 30 moves from parent down to underflowing node.
 ```
 
-Trong ví dụ, nút trái thiếu khóa; anh em phải có hai khóa. Ta đưa khóa `40` lên thay khóa phân cách `30`, rồi đưa `30` xuống nút trái. Kết quả mỗi nút có ít nhất một khóa và thứ tự khoảng vẫn đúng: khóa ở nhánh trái nhỏ hơn `40`, khóa ở nhánh phải lớn hơn `40`.
+In the example, the left node is underflowing; the right sibling has two keys. We move key `40` up to replace separator `30`, then bring `30` down to the left node. As a result, each node has at least one key and interval order remains valid: keys in the left branch are less than `40`, and keys in the right branch are greater than `40`.
 
-Nếu nút là nút trong, phải chuyển thêm một cây con từ anh em sang nút nhận để quan hệ số con = số khóa + 1 vẫn được giữ.
+If the node is an internal node, an additional subtree must also be transferred from the sibling to the receiving node so that the relation child count = key count + 1 holds.
 
-### 9.3. Gộp khi anh em cũng ở mức tối thiểu
+### 9.3. Merging When the Sibling Is Also at Minimum
 
-Nếu anh em chỉ có một khóa, không thể cho mượn. Ta gộp nút thiếu, khóa phân cách của cha và anh em thành một nút:
+If the sibling has only one key, it cannot lend. We merge the underflowing node, the parent's separator key, and the sibling into one node:
 
 ```text
-Cha: [30]
+Parent: [30]
 
-Trước:
+Before:
        [30]
       /    \
      []    [40]
 
-Gộp:
+Merge:
       [30 | 40]
 ```
 
-Cha mất một khóa và mất một liên kết con. Nếu cha vẫn còn ít nhất một khóa, cây hợp lệ. Nếu cha trở thành nút rỗng không phải gốc, underflow tiếp tục lan lên.
+The parent loses one key and one child link. If the parent still has at least one key, the tree is valid. If the parent becomes an empty non-root node, underflow continues propagating upward.
 
-### 9.4. Thu hẹp gốc
+### 9.4. Shrinking the Root
 
-Nếu gốc mất khóa cuối cùng và chỉ còn một cây con, cây con đó trở thành gốc mới:
+If the root loses its last key and has only one subtree left, that subtree becomes the new root:
 
 ```text
-Trước:             Sau:
+Before:            After:
        []           [20 | 30]
         \
        [20 | 30]
 ```
 
-Chiều cao giảm một. Nếu gốc rỗng và không có cây con, toàn bộ cây trở thành cây rỗng.
+Height decreases by one. If the root is empty and has no subtrees, the entire tree becomes an empty tree.
 
-### 9.5. Tóm tắt sửa underflow
+### 9.5. Summary of Fixing Underflow
 
-1. Kiểm tra anh em kề trái/phải có khóa dư hay không.
-2. Nếu có, mượn qua khóa phân cách của cha và chuyển cây con tương ứng nếu là nút trong.
-3. Nếu không có anh em dư, gộp với một anh em và kéo khóa phân cách từ cha xuống.
-4. Nếu cha bị thiếu khóa, tiếp tục sửa từ cha.
-5. Nếu gốc rỗng và còn một con, thay gốc bằng con đó.
+1. Check if the left or right adjacent sibling has spare keys.
+2. If so, borrow via the parent's separator key and transfer the corresponding subtree if internal.
+3. If no sibling has spare keys, merge with a sibling and pull the separator key down from the parent.
+4. If the parent underflows, continue fixing from the parent.
+5. If the root becomes empty with one child left, replace the root with that child.
 
-Quy tắc mượn/gộp giống nhau về nguyên tắc ở cây 2–3 và 2–3–4; số khóa tối đa của mỗi nút khác nhau.
+The borrow/merge rules are identical in principle for 2–3 and 2–3–4 trees; only the maximum key count per node differs.
 
-## 10. Kiểm tra cây nhiều nhánh bằng Python
+## 10. Validating Multiway Trees in Python
 
-Một cấu trúc nút có thể biểu diễn bằng:
+A node structure can be represented by:
 
-- `keys`: danh sách khóa tăng dần.
-- `children`: danh sách cây con theo thứ tự khoảng.
-- Nút lá có `children=[]`.
-- Nút trong phải có `len(children) == len(keys) + 1`.
+- `keys`: list of keys in ascending order.
+- `children`: list of subtrees in interval order.
+- Leaf nodes have `children=[]`.
+- Internal nodes must have `len(children) == len(keys) + 1`.
 
-### 10.1. Validator cho cây 2–3 và 2–3–4
+### 10.1. Validator for 2–3 and 2–3–4 Trees
 
-Hàm sau kiểm tra:
+The following function checks:
 
-- Số khóa tối thiểu/tối đa.
-- Khóa trong mỗi nút được sắp xếp tăng nghiêm ngặt.
-- Nút trong có đúng `k+1` con.
-- Các con nằm đúng khoảng khóa.
-- Mọi lá có cùng độ sâu.
-- Gốc tuân theo ngoại lệ của gốc.
+- Minimum/maximum key counts.
+- Keys in each node are strictly increasing.
+- Internal nodes have exactly `k+1` children.
+- Children fall within the proper key intervals.
+- All leaves share the same depth.
+- The root obeys the root exception.
 
 ```python
 def validate_multiway(
@@ -572,7 +572,7 @@ def validate_multiway(
     max_children: int,
 ) -> bool:
     if max_children not in (3, 4):
-        raise ValueError("Chỉ hỗ trợ cây 2-3 hoặc 2-3-4")
+        raise ValueError("Only 2-3 or 2-3-4 trees are supported")
     if root is None:
         return True
 
@@ -640,117 +640,117 @@ tree234 = MultiwayNode(
 assert validate_multiway(tree234, max_children=4)
 ```
 
-Validator này giả định khóa là số nguyên và không có khóa trùng. Nó kiểm tra cấu trúc và độ sâu lá, nhưng không tự sửa cây. Nếu đầu vào không đáng tin cậy, hãy kiểm tra trước khi dùng các thao tác tìm/chèn/xóa.
+This validator assumes integer keys and no duplicates. It verifies structure and leaf depth, but does not fix the tree itself. If inputs are untrusted, validate before invoking search/insert/delete operations.
 
-### 10.2. Kiểm tra riêng quy tắc số con
+### 10.2. Checking the Child-Count Rule Specifically
 
-Nếu một nút có `k` khóa và là nút trong:
+If a node has `k` keys and is internal:
 
 `len(node.children) == k + 1`.
 
-Ví dụ:
+Example:
 
-| Khóa của nút | Số con bắt buộc |
+| Node keys | Required child count |
 | --- | ---: |
 | `[10]` | 2 |
 | `[10, 20]` | 3 |
 | `[10, 20, 30]` | 4 |
 
-Nút `[10,20]` có bốn con là sai; nút `[10,20,30]` có ba con cũng sai. Một lá có một, hai hoặc ba khóa vẫn có `0` con thực.
+A node `[10,20]` with four children is invalid; a node `[10,20,30]` with three children is also invalid. A leaf with one, two, or three keys still has `0` actual children.
 
-## 11. Quan hệ với B-tree và ứng dụng
+## 11. Relationship to B-trees and Applications
 
-Cây 2–3 và 2–3–4 là những trường hợp nhỏ giúp học cách B-tree duy trì số khóa và số con trong giới hạn.
+2–3 and 2–3–4 trees are small special cases for learning how B-trees keep key and child counts within bounds.
 
-### 11.1. Tổng quát hóa
+### 11.1. Generalization
 
-Nếu một nút trong có tối đa `m` con thì tối đa `m-1` khóa. Trong B-tree theo quy ước order `m` của bài:
+If an internal node has at most `m` children, it has at most `m-1` keys. In a B-tree under this lesson's order `m` convention:
 
-- Nút không phải gốc có ít nhất `ceil(m/2)` con nếu là nút trong.
-- Nút không phải gốc có ít nhất `ceil(m/2)-1` khóa.
-- Nút có tối đa `m` con và `m-1` khóa.
-- Gốc có quy tắc ngoại lệ.
-- Mọi lá cùng độ sâu.
+- A non-root node has at least `ceil(m/2)` children if internal.
+- A non-root node has at least `ceil(m/2)-1` keys.
+- A node has at most `m` children and `m-1` keys.
+- The root has exception rules.
+- All leaves have the same depth.
 
-Với `m=3`, ta có cây 2–3. Với `m=4`, ta có cây 2–3–4.
+With `m=3`, we get a 2–3 tree. With `m=4`, we get a 2–3–4 tree.
 
-### 11.2. Vì sao lưu trữ ngoài bộ nhớ cần nhiều nhánh?
+### 11.2. Why Does External Storage Need Multiway Branching?
 
-Trong bộ nhớ, việc theo một con trỏ có chi phí nhỏ. Nhưng khi dữ liệu nằm trên SSD hoặc đĩa, mỗi lần đọc một trang có thể đắt hơn nhiều so với vài phép so sánh trong RAM.
+In RAM, following a pointer has low cost. But when data sits on SSD or disk, each page read can be much more expensive than a few comparisons in RAM.
 
-Nút B-tree thường được thiết kế để chứa nhiều khóa và con trỏ trong một trang dữ liệu. Một nút có fan-out lớn làm cây thấp hơn, giảm số lần đọc trang để tìm khóa.
+A B-tree node is usually designed to hold many keys and pointers within one data page. A node with high fanout makes the tree shallower, reducing the number of page reads to find a key.
 
-Cây 2–3 và 2–3–4 dùng fan-out nhỏ để minh họa bất biến. Cấu trúc thực tế cho cơ sở dữ liệu thường dùng B-tree/B+ tree với số con lớn hơn nhiều và kích thước nút được chọn theo kích thước trang.
+2–3 and 2–3–4 trees use small fanout to illustrate the invariants. Real-world structures for databases usually use B-trees/B+ trees with much higher child counts and node sizes chosen based on page size.
 
-### 11.3. Quan hệ với cây đỏ-đen
+### 11.3. Relationship to Red–Black Trees
 
-Cây 2–3–4 có thể được biểu diễn bằng cây đỏ-đen nhị phân thông qua việc mã hóa các khóa cùng một nút nhiều khóa thành các liên kết đỏ trong cây nhị phân. Cách biểu diễn này giúp cài đặt một cấu trúc nhiều nhánh bằng nút nhị phân và phép xoay.
+A 2–3–4 tree can be represented as a binary red–black tree by encoding keys within the same multi-key node as red links inside a binary tree. This representation allows implementing a multiway structure using binary nodes and rotations.
 
-Đây là quan hệ biểu diễn, không có nghĩa mọi cây đỏ-đen đều được vẽ trực tiếp như một cây 2–3–4 mà không cần quy ước màu và cách gộp nút.
+This is a representational correspondence; it does not mean every red–black tree can be drawn directly as a 2–3–4 tree without specifying color conventions and node-merging rules.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách tránh |
+| Mistake | Why is it wrong? | How to avoid |
 | --- | --- | --- |
-| Nghĩ cây 2–3 có hai hoặc ba khóa | Tên gọi nói về số con; nút có 1–2 khóa | Nhớ 2–3 con tương ứng 1–2 khóa ở nút trong |
-| Nghĩ cây 2–3–4 có 2–4 khóa | Nút có tối đa 3 khóa, 4 con | Tối đa `m` con, `m-1` khóa |
-| Cho nút `k` khóa có `k` con | Thiếu một khoảng cho khóa lớn nhất hoặc nhỏ nhất | Nút trong phải có `k+1` con |
-| Áp quy tắc `k+1` cho lá | Lá không có con thực | Chỉ áp dụng cho nút trong |
-| Bỏ qua ngoại lệ của gốc | Có thể đánh dấu nhầm cây hợp lệ là sai | Kiểm tra gốc riêng |
-| Không giữ các lá cùng độ sâu | Cây không còn cân bằng | Kiểm tra độ sâu của mọi lá |
-| Đưa khóa vào sai cây con | Vi phạm khoảng phân hoạch | So sánh với các khóa phân cách |
-| Split nhưng quên đẩy khóa giữa lên cha | Mất thứ tự hoặc mất khóa | Tách thành hai nút và đưa median lên cha |
-| Gộp nhưng quên kéo khóa cha xuống | Mất khóa phân cách | Gộp sibling với separator của cha |
-| Mượn khóa nhưng không chuyển con | Số con không còn bằng số khóa cộng một | Chuyển cả cây con biên nếu là nút trong |
-| Dùng “order” mà không định nghĩa | Có tài liệu dùng quy ước khác | Ghi rõ số con tối đa |
-| Chỉ kiểm tra số con, không kiểm tra khoảng khóa | Cấu trúc có thể đủ con nhưng vẫn sai thứ tự | Kiểm tra bounds đệ quy |
+| Thinking a 2–3 tree has two or three keys | The name refers to child counts; nodes have 1–2 keys | Remember 2–3 children correspond to 1–2 keys at an internal node |
+| Thinking a 2–3–4 tree has 2–4 keys | Nodes have at most 3 keys, 4 children | At most `m` children, `m-1` keys |
+| Giving a node with `k` keys `k` children | Missing an interval for the smallest or largest key | Internal nodes must have `k+1` children |
+| Applying the `k+1` rule to leaves | Leaves have no actual children | Apply only to internal nodes |
+| Ignoring the root exception | May misclassify a valid tree as invalid | Check the root separately |
+| Failing to keep all leaves at the same depth | The tree is no longer balanced | Check the depth of every leaf |
+| Placing a key in the wrong subtree | Violates partition intervals | Compare against separator keys |
+| Splitting without pushing the middle key to parent | Loses ordering or loses a key | Split into two nodes and promote median to parent |
+| Merging without pulling the parent key down | Loses the separator key | Merge sibling with parent's separator |
+| Borrowing a key without transferring a child | Child count no longer equals key count plus one | Also transfer the boundary subtree if internal |
+| Using "order" without defining it | Literature uses varying conventions | Explicitly state max children |
+| Checking only child counts without key bounds | Structure may have right child count yet wrong order | Check bounds recursively |
 
-## 13. Bài tập vận dụng
+## 13. Practice Exercises
 
-**Bài 1 — Số con.** Một nút trong chứa hai khóa `[15, 40]`. Nó cần bao nhiêu cây con? Mỗi cây con chứa khoảng khóa nào?
+**Exercise 1 — Child count.** An internal node contains two keys `[15, 40]`. How many subtrees does it need? What key interval does each subtree hold?
 
-**Bài 2 — Phân loại.** Nút `[10,20]` có bốn con. Nó có hợp lệ trong cây 2–3 không? Nút `[10,20,30]` có bốn con có hợp lệ trong cây 2–3–4 không?
+**Exercise 2 — Classification.** Node `[10,20]` has four children. Is it valid in a 2–3 tree? Is node `[10,20,30]` with four children valid in a 2–3–4 tree?
 
-**Bài 3 — Ngoại lệ gốc.** Vì sao một gốc lá chỉ có một khóa vẫn hợp lệ? Nếu gốc có một khóa và là nút trong, tối thiểu phải có bao nhiêu con?
+**Exercise 3 — Root exception.** Why is a leaf root with only one key still valid? If a root has one key and is internal, what is its minimum number of children?
 
-**Bài 4 — Cây 2–3.** Vẽ một cây 2–3 cao 2 cạnh với gốc hai khóa, ba cây con và tất cả lá ở cùng độ sâu. Ghi rõ khoảng khóa của từng nhánh.
+**Exercise 4 — 2–3 tree.** Draw a 2–3 tree of height 2 edges with a two-key root, three subtrees, and all leaves at the same depth. Label the key interval of each branch.
 
-**Bài 5 — Cây 2–3–4.** Một nút có ba khóa `[20,40,60]`. Viết bốn khoảng khóa và giải thích vì sao cần đúng bốn cây con.
+**Exercise 5 — 2–3–4 tree.** A node has three keys `[20,40,60]`. Write the four key intervals and explain why exactly four subtrees are needed.
 
-**Bài 6 — Cận chiều cao.** Cây 2–3–4 cao `h=2`. Số khóa tối thiểu và tối đa là bao nhiêu? Nêu hình dạng đạt hai cận.
+**Exercise 6 — Height bounds.** A 2–3–4 tree has height `h=2`. What are the minimum and maximum numbers of keys? Describe the shapes achieving both bounds.
 
-**Bài 7 — Tìm kiếm.** Trong nút `[25,50,75]`, khóa `62` đi vào cây con nào? Khóa `50` được xử lý ở đâu?
+**Exercise 7 — Search.** In node `[25,50,75]`, which subtree does key `62` enter? Where is key `50` handled?
 
-**Bài 8 — Split.** Tách nút đầy `[12, 25, 40]`. Khóa nào được đưa lên cha? Hai nút mới giữ khóa nào? Nếu nút có bốn cây con, chúng được chia ra sao?
+**Exercise 8 — Split.** Split the full node `[12, 25, 40]`. Which key is pushed up to the parent? Which keys do the two new nodes hold? If the node has four subtrees, how are they divided?
 
-**Bài 9 — Underflow.** Một nút lá bị rỗng sau khi xóa. Khi anh em có hai khóa, sửa thế nào? Khi anh em chỉ có một khóa, sửa thế nào?
+**Exercise 9 — Underflow.** A leaf node becomes empty after deletion. When its sibling has two keys, how is it fixed? When its sibling has only one key, how is it fixed?
 
-**Bài 10 — Validator.** Nêu ít nhất năm điều kiện cần kiểm tra để xác nhận một cây 2–3–4 hợp lệ.
+**Exercise 10 — Validator.** List at least five conditions that must be checked to confirm a 2–3–4 tree is valid.
 
-**Bài 11 — Độ phức tạp.** Vì sao tìm kiếm trong cây 2–3–4 có `O(log K)` dù mỗi nút phải so sánh tối đa ba khóa?
+**Exercise 11 — Complexity.** Why is search in a 2–3–4 tree `O(log K)` even though each node compares up to three keys?
 
-**Bài 12 — Ứng dụng.** Vì sao B-tree dùng fan-out lớn khi dữ liệu nằm trên đĩa? Điều gì làm cây thấp hơn khi số khóa tăng?
+**Exercise 12 — Application.** Why do B-trees use large fanout when data resides on disk? What makes the tree shallower as key count grows?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer Hints</summary>
 
-1. Ba cây con: `C0` chứa khóa nhỏ hơn 15; `C1` chứa khóa giữa 15 và 40; `C2` chứa khóa lớn hơn 40.
-2. `[10,20]` với bốn con sai trong cây 2–3 vì hai khóa chỉ cần ba con. `[10,20,30]` với bốn con đúng trong cây 2–3–4.
-3. Gốc lá là toàn bộ cây nên không cần phân nhánh; gốc trong có một khóa phải có hai con để chia hai khoảng.
-4. Ví dụ: gốc `[30|60]` có ba con trong lần lượt là `[10]`, `[40]` và `[70]`. Mỗi nút trong này có hai con lá: `[10]` có `[5]` và `[20]`; `[40]` có `[35]` và `[50]`; `[70]` có `[65]` và `[80]`. Tất cả lá ở độ sâu 2 và đều nằm trong khoảng của tổ tiên.
-5. Bốn khoảng: `<20`, `(20,40)`, `(40,60)`, `>60`; mỗi khoảng cần một cây con.
-6. Tối thiểu `2^(2+1)-1=7` khóa; tối đa `4^(2+1)-1=63` khóa. Cận dưới có hai con và một khóa ở mỗi nút; cận trên có bốn con và ba khóa ở mỗi nút.
-7. `62` thuộc cây con giữa khoảng `(50,75)` tức `C2` nếu đánh chỉ số từ 0; `50` được tìm ngay trong nút.
-8. Đẩy `25` lên cha; hai nút mới là `[12]` và `[40]`. Bốn con cũ chia thành hai con đầu cho `[12]`, hai con cuối cho `[40]`.
-9. Nếu anh em có khóa dư, mượn qua separator của cha và chuyển cây con biên nếu là nút trong. Nếu anh em ở mức tối thiểu, gộp nút thiếu, separator và anh em; sau đó kiểm tra underflow ở cha.
-10. Khóa trong nút tăng nghiêm ngặt; số khóa trong giới hạn; nút trong có `k+1` con; số con trong giới hạn; các khoảng khóa đúng; mọi lá cùng độ sâu; gốc theo ngoại lệ.
-11. Mỗi nút có tối đa ba khóa nên chi phí so sánh trong một nút là hằng số. Chiều cao cây là `O(log K)` do mỗi nút trong có ít nhất hai con và mọi lá cùng độ sâu.
-12. Fan-out lớn giúp mỗi nút chứa nhiều khóa/con trỏ, giảm số mức và số lần đọc trang để đến khóa cần tìm.
+1. Three subtrees: `C0` contains keys less than 15; `C1` contains keys between 15 and 40; `C2` contains keys greater than 40.
+2. `[10,20]` with four children is invalid in a 2–3 tree because two keys only require three children. `[10,20,30]` with four children is valid in a 2–3–4 tree.
+3. A leaf root is the entire tree so it needs no branching; an internal root with one key must have two children to divide two intervals.
+4. Example: root `[30|60]` has three internal children `[10]`, `[40]`, and `[70]`. Each of these internal nodes has two leaf children: `[10]` has `[5]` and `[20]`; `[40]` has `[35]` and `[50]`; `[70]` has `[65]` and `[80]`. All leaves are at depth 2 and fall within ancestor intervals.
+5. Four intervals: `<20`, `(20,40)`, `(40,60)`, `>60`; each interval requires one subtree.
+6. Minimum `2^(2+1)-1=7` keys; maximum `4^(2+1)-1=63` keys. The lower bound has two children and one key per node; the upper bound has four children and three keys per node.
+7. `62` belongs to the subtree for interval `(50,75)`, i.e., `C2` under 0-based indexing; `50` is found directly in the node.
+8. Promote `25` to the parent; the two new nodes are `[12]` and `[40]`. The four old children split into the first two for `[12]` and the last two for `[40]`.
+9. If the sibling has spare keys, borrow via the parent's separator and transfer the boundary subtree if internal. If the sibling is at minimum, merge the underflowing node, separator, and sibling; then check for underflow at the parent.
+10. Keys in nodes strictly increasing; key counts within bounds; internal nodes have `k+1` children; child counts within bounds; key intervals valid; all leaves at same depth; root follows exception.
+11. Each node has at most three keys so in-node comparison cost is constant. Tree height is `O(log K)` because every internal node has at least two children and all leaves share the same depth.
+12. Large fanout lets each node hold many keys/pointers, reducing levels and page reads needed to reach the target key.
 
 </details>
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Nút trong có `k` khóa phải có đúng `k+1` cây con.** Cây 2–3 cho phép 1–2 khóa và 2–3 con; cây 2–3–4 cho phép 1–3 khóa và 2–4 con. Lá có 0 con thực, còn gốc có ngoại lệ riêng khi cây co lại hoặc chỉ còn một nút. Cả hai loại đều yêu cầu khóa trong nút tăng dần, cây con nằm đúng khoảng phân cách và mọi lá ở cùng độ sâu.
+**An internal node with `k` keys must have exactly `k+1` subtrees.** A 2–3 tree allows 1–2 keys and 2–3 children; a 2–3–4 tree allows 1–3 keys and 2–4 children. Leaves have 0 actual children, and the root has its own exception when the tree shrinks or contains only one node. Both types require keys inside a node to be ascending, subtrees to reside within the proper separator intervals, and all leaves to be at the same depth.
 
-Khi chèn, nút tràn được tách và khóa giữa đi lên cha. Khi xóa, nút thiếu khóa có thể mượn qua separator hoặc gộp với anh em; underflow có thể lan lên và làm gốc giảm một mức. Nhờ mỗi nút trong có ít nhất hai con, chiều cao là `O(log K)`; tìm kiếm chỉ cần đi qua `O(log K)` nút và so sánh số khóa hằng số trong mỗi nút.
+On insertion, an overflowing node is split and the middle key moves up to the parent. On deletion, an underflowing node can borrow via a separator or merge with a sibling; underflow can propagate upward and shrink the root by one level. Because every internal node has at least two children, height is `O(log K)`; search only needs to traverse `O(log K)` nodes and perform a constant number of key comparisons in each node.

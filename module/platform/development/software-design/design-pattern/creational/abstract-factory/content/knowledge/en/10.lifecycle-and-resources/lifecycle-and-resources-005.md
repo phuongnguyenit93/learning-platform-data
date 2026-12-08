@@ -1,42 +1,42 @@
-# Đánh giá tính an toàn luồng của factory không trạng thái và factory có cache
+# Evaluating Thread Safety of Stateless and Cached Factories
 
-## 1. Bài toán: một factory được nhiều luồng sử dụng
+## 1. The Problem: One Factory Used by Multiple Threads
 
-Trong **Abstract Factory** thuộc nhóm *Creational Design Patterns*, client yêu cầu nhiều loại sản phẩm liên quan thông qua một factory chung. Ví dụ, ứng dụng giao diện Light cần một cặp `Button` và `Checkbox` có cùng phong cách hiển thị. Trong ứng dụng máy chủ, nhiều request có thể đồng thời gọi một factory được chia sẻ để tạo các sản phẩm này.
+In **Abstract Factory** from the *Creational Design Patterns* group, clients request multiple related product types through a shared factory. For instance, a Light-themed application needs a `Button` and `Checkbox` pair sharing the same visual style. In a server application, multiple requests can concurrently invoke a shared factory to create these products.
 
-Giả sử một `LightGUIFactory` được sử dụng bởi tám luồng. Chúng cùng yêu cầu thông tin giao diện theo ngôn ngữ `vi` và sau đó tạo nút, ô chọn. Ban đầu factory có thể chỉ gọi `new`. Sau một thời gian, lập trình viên thêm cache để tránh nạp lại bộ thông số giao diện nhiều lần. **Thay đổi tưởng như chỉ nhằm tối ưu hiệu năng có thể làm thay đổi tính an toàn luồng của factory.**
+Suppose a `LightGUIFactory` is used by eight threads. They all request theme tokens for locale `vi` and then create buttons and checkboxes. Initially, the factory may simply call `new`. Over time, a developer adds a cache to avoid reloading theme tokens repeatedly. **A change intended purely for performance optimization can alter the factory's thread safety.**
 
-Bài này tập trung trả lời bốn câu hỏi:
+This lesson focuses on answering four questions:
 
-1. Khi nào **factory không trạng thái** có thể dùng chung an toàn giữa nhiều luồng?
-2. Vì sao đưa `HashMap` làm cache vào factory có thể gây race condition dù `HashMap` được khai báo `final`?
-3. Dùng `ConcurrentHashMap` và dữ liệu bất biến như thế nào để vừa chia sẻ cache vừa tránh chia sẻ trạng thái UI giữa các request?
-4. Khi cache có giới hạn bộ nhớ, thời hạn sử dụng hoặc tài nguyên cần đóng, ai chịu trách nhiệm với vòng đời của chúng?
+1. When can a **stateless factory** be safely shared across multiple threads?
+2. Why can adding a `HashMap` cache to a factory introduce race conditions even when the `HashMap` is declared `final`?
+3. How do we use `ConcurrentHashMap` and immutable data to share the cache while avoiding shared UI state across requests?
+4. When a cache has memory bounds, expiration, or closeable resources, who is responsible for their lifecycle?
 
-**Phạm vi mô phỏng:** Ví dụ Java bên dưới dùng chuỗi ký tự làm kết quả hiển thị để tập trung vào đồng thời và vòng đời. Nó không tạo cửa sổ Swing/JavaFX thật. Các nguyên tắc kiểm tra trạng thái dùng chung vẫn áp dụng khi concrete product là đối tượng GUI, bộ mã hóa, trình kết xuất hay adapter I/O.
+**Simulation scope:** The Java example below uses strings as rendered output to focus on concurrency and lifecycle. It does not open real Swing/JavaFX windows. The same principles for auditing shared state apply when concrete products are GUI widgets, codecs, renderers, or I/O adapters.
 
-## 2. Phân biệt ba đối tượng cần đánh giá
+## 2. Distinguishing Three Objects to Evaluate
 
-Không nên gộp câu hỏi “factory có an toàn luồng không?” với câu hỏi “mọi product do factory trả về đều an toàn luồng không?”.
+Do not conflate “is the factory thread-safe?” with “is every product returned by the factory thread-safe?”.
 
-| Đối tượng | Chứa hoặc chia sẻ gì? | Rủi ro điển hình |
+| Object | What does it hold or share? | Typical risks |
 | --- | --- | --- |
-| **Factory** | Phương thức tạo `Button`, `Checkbox`; có thể có cache hoặc collaborator dùng chung. | Hai luồng cập nhật cùng trạng thái cache không đồng bộ. |
-| **Dữ liệu trong cache** | Bộ thông số giao diện, tài nguyên tải sẵn, instance product. | Bị sửa đồng thời, quan sát giá trị thiếu nhất quán, bị đóng khi còn người sử dụng. |
-| **Product** | Thông số hiển thị, trạng thái chọn, thông tin theo phiên hoặc request. | Product có trạng thái bị dùng chung và ghi đè giữa các luồng. |
+| **Factory** | Creation methods `Button`, `Checkbox`; possibly a cache or shared collaborators. | Two threads updating the same cache state without synchronization. |
+| **Data inside the cache** | Theme token sets, preloaded resources, product instances. | Mutated concurrently, inconsistent values observed, closed while still in use. |
+| **Product** | Display properties, selection state, session- or request-specific data. | Stateful product gets shared and overwritten across threads. |
 
-Về vai trò mẫu thiết kế:
+Regarding design-pattern roles:
 
-- `GUIFactory` là **Abstract Factory**, khai báo `createButton()` và `createCheckbox()`.
-- `LightGUIFactory` là **Concrete Factory**, cung cấp cả hai product thuộc họ Light.
-- `Button` và `Checkbox` là **Abstract Product**; `LightButton` và `LightCheckbox` là **Concrete Product**.
-- `SettingsPanel` là **Client**, sử dụng hai product qua interface.
+- `GUIFactory` is the **Abstract Factory**, declaring `createButton()` and `createCheckbox()`.
+- `LightGUIFactory` is the **Concrete Factory**, providing both products of the Light family.
+- `Button` and `Checkbox` are **Abstract Products**; `LightButton` and `LightCheckbox` are **Concrete Products**.
+- `SettingsPanel` is the **Client**, using both products through interfaces.
 
-Trách nhiệm bảo đảm **cùng họ sản phẩm** của Abstract Factory và trách nhiệm bảo đảm **an toàn truy cập đồng thời** là hai yêu cầu song song. Một factory có thể cấp đúng Light theme nhưng vẫn bị lỗi tranh chấp cache. Ngược lại, một cache an toàn luồng cũng không tự ngăn factory trả về nút Light và checkbox Dark.
+Abstract Factory's responsibility to ensure **same-family products** and the responsibility to ensure **concurrent access safety** are two parallel requirements. A factory can issue the right Light theme yet still suffer cache contention bugs. Conversely, a thread-safe cache does not automatically prevent a factory from returning a Light button with a Dark checkbox.
 
-## 3. Mô hình factory không trạng thái
+## 3. The Stateless Factory Model
 
-Factory **không trạng thái** (*stateless factory*) thường không giữ biến instance có thể thay đổi sau khi khởi tạo. Trong phương thức tạo sản phẩm, nó dùng dữ liệu tham số và biến cục bộ rồi trả đối tượng mới:
+A **stateless factory** typically holds no instance fields that change after initialization. Inside its creation methods, it uses parameter data and local variables and then returns new objects:
 
 ```java
 final class StatelessLightGUIFactory implements GUIFactory {
@@ -54,22 +54,22 @@ final class StatelessLightGUIFactory implements GUIFactory {
 }
 ```
 
-Hai lời gọi đồng thời có các biến cục bộ `tokens` riêng. Factory không sửa trạng thái dùng chung nên **bản thân phần logic này không tạo ra data race**. Nhưng kết luận “stateless luôn thread-safe” là quá rộng. Vẫn phải kiểm tra:
+Two concurrent calls have separate local `tokens` variables. Because the factory modifies no shared state, **this logic itself creates no data race**. Yet concluding “stateless is always thread-safe” is too broad. You still must check:
 
-- `LightTokensLoader.load(...)` có dùng biến static mutable, bộ đệm không đồng bộ hoặc thư viện không an toàn luồng không?
-- Factory có được công bố (*safely published*) cho các luồng sau khi hoàn tất khởi tạo không, và có để `this` thoát khỏi constructor quá sớm không?
-- Product mới trả về có bị client chia sẻ cho nhiều luồng hay chứa tham chiếu tới dữ liệu mutable dùng chung không?
-- Nguồn dữ liệu ở ngoài, chẳng hạn cấu hình đang được thay đổi, có được đọc bằng cơ chế nhất quán phù hợp không?
+- Does `LightTokensLoader.load(...)` use mutable static fields, an unsynchronized buffer, or a non-thread-safe library?
+- Is the factory **safely published** to threads after construction completes, without leaking `this` prematurely from the constructor?
+- Will the newly returned product be shared by clients across multiple threads or hold references to shared mutable data?
+- Are external data sources, such as a configuration being updated, read with an appropriate consistency mechanism?
 
-**Kết luận có điều kiện:** Factory không trạng thái dễ dùng chung an toàn khi đường đi tạo product không truy cập trạng thái mutable không được bảo vệ, dữ liệu được công bố đúng cách và các product/collaborator tuân thủ hợp đồng đồng thời của chúng.
+**Conditional conclusion:** A stateless factory is easy to share safely when the product-creation path accesses no unprotected mutable state, data is published properly, and products/collaborators obey their concurrency contracts.
 
-## 4. Thêm cache sẽ thay đổi bản chất việc chia sẻ
+## 4. Adding a Cache Changes the Nature of Sharing
 
-Một tối ưu hóa thường gặp là cache bộ thông số Light theo mã ngôn ngữ để khỏi dựng lại nhiều lần. Cách viết sau **không an toàn** nếu nhiều luồng dùng chung instance factory:
+A common optimization is caching Light tokens by locale code to avoid rebuilding them repeatedly. The following code is **unsafe** if multiple threads share the factory instance:
 
 ```java
-// Ví dụ minh họa lỗi: các kiểu GUIFactory, LightTokens, LightTokensLoader
-// được định nghĩa ở mục 5 bên dưới.
+// Bug illustration: types GUIFactory, LightTokens, and LightTokensLoader
+// are defined in section 5 below.
 import java.util.HashMap;
 import java.util.Map;
 
@@ -94,20 +94,20 @@ final class UnsafeCachedLightGUIFactory implements GUIFactory {
 }
 ```
 
-`HashMap` và việc thực hiện `computeIfAbsent` trên `HashMap` **không có bảo đảm an toàn luồng**. Khi hai luồng cùng thấy một key chưa tồn tại, chúng có thể đồng thời tạo giá trị và thay đổi cấu trúc map. Kết quả có thể là tính toán lặp, mất cập nhật, trạng thái quan sát không nhất quán hoặc các lỗi đồng thời khác; việc chương trình đôi khi vẫn chạy bình thường không chứng minh thiết kế đúng.
+`HashMap` and calling `computeIfAbsent` on a `HashMap` carry **no thread-safety guarantees**. When two threads simultaneously see an absent key, they can concurrently compute values and mutate the map structure. Consequences can include duplicate computation, lost updates, inconsistent observed states, or other concurrency errors; the program occasionally running without crashing does not prove the design is correct.
 
-Từ khóa `final` chỉ ngăn **gán lại tham chiếu** `cache` sau khi khởi tạo; nó không biến nội dung `HashMap` thành bất biến và cũng không khóa các thao tác đọc/ghi. Tương tự, đặt `volatile` lên tham chiếu map không làm cho các thao tác phức hợp trên `HashMap` trở nên atomic.
+The `final` keyword only prevents **reassigning the `cache` reference** after construction; it does not make `HashMap` contents immutable nor lock read/write operations. Similarly, marking the map reference `volatile` does not make compound operations on `HashMap` atomic.
 
-Trong ví dụ này, `LightTokens` nên là đối tượng bất biến, nhưng **giá trị bất biến không tự khiến cấu trúc cache mutable trở thành an toàn luồng**. Cả hai lớp trách nhiệm đều cần được xét riêng.
+In this example, `LightTokens` should be immutable, yet **immutable values do not by themselves make a mutable cache structure thread-safe**. Both layers of responsibility must be evaluated independently.
 
-## 5. Hiện thực hoàn chỉnh: stateless và cached factory
+## 5. Complete Implementation: Stateless and Cached Factory
 
-Đoạn dưới đây có thể lưu thành **`Main.java`** và chạy bằng **JDK 17+**. Nó so sánh:
+The snippet below can be saved as **`Main.java`** and run on **JDK 17+**. It compares:
 
-1. `StatelessLightGUIFactory`: tạo một bộ `LightTokens` mỗi lần client yêu cầu product.
-2. `CachedLightGUIFactory`: chia sẻ các `LightTokens` bất biến qua `ConcurrentHashMap`.
+1. `StatelessLightGUIFactory`: creates a `LightTokens` object each time a client requests a product.
+2. `CachedLightGUIFactory`: shares immutable `LightTokens` through a `ConcurrentHashMap`.
 
-Cả hai đều thực hiện cùng hợp đồng `GUIFactory` và **tạo product mới** mỗi lần gọi. Cache chỉ chứa thông số giao diện dùng chung, không chứa trạng thái chọn checkbox của người dùng.
+Both implement the same `GUIFactory` contract and **create fresh products** on every call. The cache holds only shared theme tokens, never a user's checkbox selection state.
 
 ```java
 // Main.java — Java 17+
@@ -131,13 +131,13 @@ interface Checkbox {
     String render(String caption, boolean checked);
 }
 
-// Abstract Factory: cung cấp một bộ GUI cùng Light theme, theo locale.
+// Abstract Factory: provides a GUI set with the Light theme, by locale.
 interface GUIFactory {
     Button createButton(String locale);
     Checkbox createCheckbox(String locale);
 }
 
-// Dữ liệu immutable: các thành phần chỉ giữ tham chiếu đến tokens.
+// Immutable data: components hold references only to tokens.
 record LightTokens(String locale, String background, String foreground) {
     LightTokens {
         Objects.requireNonNull(locale, "locale");
@@ -146,7 +146,7 @@ record LightTokens(String locale, String background, String foreground) {
     }
 }
 
-// Nguồn tạo tokens thuần, không truy cập biến mutable dùng chung.
+// Pure token loader, accesses no shared mutable fields.
 final class LightTokensLoader {
     private LightTokensLoader() {}
 
@@ -160,7 +160,7 @@ final class LightTokensLoader {
     }
 
     static LightTokens loadNormalized(String key) {
-        // Trong ứng dụng thật có thể là đọc cấu hình hoặc dựng bảng style.
+        // In a real app this could read configuration or build style tables.
         return new LightTokens(key, "white", "black");
     }
 
@@ -169,7 +169,7 @@ final class LightTokensLoader {
     }
 }
 
-// Concrete Products: không có trạng thái mutable.
+// Concrete Products: hold no mutable state.
 final class LightButton implements Button {
     private final LightTokens tokens;
 
@@ -199,7 +199,7 @@ final class LightCheckbox implements Checkbox {
     }
 }
 
-// Concrete Factory không trạng thái.
+// Stateless Concrete Factory.
 final class StatelessLightGUIFactory implements GUIFactory {
     @Override
     public Button createButton(String locale) {
@@ -212,7 +212,7 @@ final class StatelessLightGUIFactory implements GUIFactory {
     }
 }
 
-// Concrete Factory có cache dùng chung an toàn luồng.
+// Concrete Factory with a thread-safe shared cache.
 final class CachedLightGUIFactory implements GUIFactory {
     private final ConcurrentMap<String, LightTokens> cache =
             new ConcurrentHashMap<>();
@@ -238,7 +238,7 @@ final class CachedLightGUIFactory implements GUIFactory {
     }
 }
 
-// Client: giữ hai product được cấp từ cùng factory và cùng locale.
+// Client: holds two products supplied by the same factory and same locale.
 final class SettingsPanel {
     private final Button button;
     private final Checkbox checkbox;
@@ -275,7 +275,7 @@ public class Main {
         System.out.println("Cached locales: " + cached.cacheEntries());
     }
 
-    // Một phép thử đồng thời nhỏ, không thay thế kiểm thử stress chuyên sâu.
+    // A small concurrency check; does not replace thorough stress testing.
     private static void checkConcurrentCalls(GUIFactory factory)
             throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(8);
@@ -305,16 +305,16 @@ public class Main {
 }
 ```
 
-### Chạy và quan sát
+### Running and Observing
 
-Từ thư mục chứa `Main.java`:
+From the directory containing `Main.java`:
 
 ```bash
 javac Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [Light/vi bg=white] Button [Save]
@@ -323,13 +323,13 @@ Concurrent checks: PASS
 Cached locales: 1
 ```
 
-Kiểm tra chạy 24 tác vụ trên pool tám luồng đối với mỗi factory. Tất cả tác vụ đều tạo cặp product Light cho ngôn ngữ `vi` (dữ liệu đầu vào `VI` được chuẩn hóa thành `vi`). Với factory có cache, chỉ có **một key** `vi` tồn tại sau các lời gọi nên `cacheEntries() == 1`.
+The test runs 24 tasks across an eight-thread pool for each factory. Every task creates a Light product pair for locale `vi` (input `"VI"` is normalized to `"vi"`). For the cached factory, only **one key** `vi` exists after the calls, so `cacheEntries() == 1`.
 
-**Giới hạn của phép thử:** Test đồng thời có thể phát hiện lỗi nhưng **không chứng minh** một implementation an toàn trong mọi lịch xen kẽ luồng. Cơ sở để đánh giá an toàn nằm ở cấu trúc dữ liệu, thao tác truy cập, tính bất biến của giá trị và các quy tắc *happens-before* trong Java; chạy thử chỉ bổ sung bằng chứng thực nghiệm. Không nên dùng kết quả “PASS” để hợp thức hóa một `HashMap` bị chia sẻ mà không đồng bộ.
+**Limits of the test:** A concurrency test can catch bugs, yet **cannot prove** an implementation is safe under every thread interleaving. The basis for assessing safety lies in data structures, access operations, value immutability, and Java's *happens-before* rules; running tests only provides empirical evidence. Never use a “PASS” result to justify an unsynchronized shared `HashMap`.
 
-## 6. Vì sao bản cached factory an toàn hơn?
+## 6. Why Is the Cached Factory Safer?
 
-Trong `CachedLightGUIFactory`, cache dùng:
+In `CachedLightGUIFactory`, the cache uses:
 
 ```java
 private final ConcurrentMap<String, LightTokens> cache =
@@ -342,20 +342,20 @@ private LightTokens tokens(String locale) {
 }
 ```
 
-Có bốn điểm cần đánh giá:
+Four aspects must be evaluated:
 
-1. **Cấu trúc dữ liệu:** `ConcurrentHashMap` hỗ trợ truy cập đồng thời; `computeIfAbsent` thực hiện thao tác xác định hoặc thêm ánh xạ theo key một cách atomic theo hợp đồng của nó. Các thread không tự cập nhật một `HashMap` thông thường.
-2. **Giá trị được chia sẻ:** `LightTokens` là `record` chỉ chứa `String` bất biến, không giữ một `List` mutable hoặc tham chiếu có thể bị sửa qua nơi khác. Các product chỉ đọc tokens.
-3. **Product mới cho mỗi lời gọi:** Factory có thể chia sẻ tokens nhưng vẫn tạo `new LightButton(...)` và `new LightCheckbox(...)`. Trạng thái dành riêng cho từng màn hình, nếu được bổ sung về sau, không bị dùng chung chỉ vì có cache.
-4. **Công bố đối tượng:** Factory và cache được tạo xong trước khi các tác vụ dùng chung; trong ví dụ, việc gửi công việc cho `ExecutorService` và các primitive đồng bộ bảo đảm chuyển giao tham chiếu theo cơ chế đồng thời của Java. Không công bố một factory chưa khởi tạo xong.
+1. **Data structure:** `ConcurrentHashMap` supports concurrent access; `computeIfAbsent` performs the keyed lookup-or-insert operation atomically according to its contract. Threads do not mutate an ordinary `HashMap` directly.
+2. **Shared value:** `LightTokens` is a `record` containing only immutable `String`s, holding no mutable `List` or reference modifiable elsewhere. Products only read tokens.
+3. **Fresh product per call:** The factory can share tokens while still creating `new LightButton(...)` and `new LightCheckbox(...)`. Screen-specific state, if added later, is not shared merely because a cache exists.
+4. **Object publication:** The factory and cache finish constructing before tasks share them; in the example, submitting work to `ExecutorService` and synchronization primitives establish reference handoff under Java's concurrency rules. Never publish an incompletely constructed factory.
 
-Với một key đang vắng mặt, `ConcurrentHashMap.computeIfAbsent` phối hợp phép tính theo key để các lời gọi cạnh tranh không tự ghi đè cache không an toàn. Tuy nhiên, **không nên suy rộng thành “loader chắc chắn chỉ được gọi đúng một lần trong mọi hoàn cảnh”**: key có thể bị xóa hoặc bị hủy cache; hàm tạo có thể ném exception hay trả `null`; các yêu cầu sau đó có thể phải tính lại. `ConcurrentHashMap` không lưu giá trị `null`.
+For an absent key, `ConcurrentHashMap.computeIfAbsent` coordinates per-key computation so racing calls do not unsafely overwrite the cache. However, **do not overgeneralize this to “the loader is guaranteed to be called only once in all situations”**: keys can be removed or invalidated; the mapping function can throw an exception or return `null`; subsequent requests may have to recompute. `ConcurrentHashMap` does not store `null` values.
 
-Hàm dùng trong `computeIfAbsent` nên ngắn, rõ ràng, không sửa lại chính map theo cách đệ quy. Nếu quá trình dựng giá trị cần I/O chậm, tải nhiều tài nguyên hoặc có thể thất bại, hãy đánh giá việc chờ của các luồng cùng key, chính sách retry, timeout và có nên dùng một cấu trúc cache chuyên dụng.
+The function passed to `computeIfAbsent` should be brief, clear, and must not recursively modify the same map. If building a value requires slow I/O, heavy resource loading, or can fail, evaluate thread contention on the same key, retry policies, timeouts, and whether a dedicated caching library is warranted.
 
-### Khi chỉ cần khóa thay cho concurrent map
+### When a Lock Suffices Instead of a Concurrent Map
 
-Có thể giữ `HashMap` nếu **mọi đường truy cập** được bảo vệ bằng cùng một cơ chế đồng bộ:
+You can keep `HashMap` if **every access path** is protected by the same synchronization mechanism:
 
 ```java
 private final Map<String, LightTokens> cache = new HashMap<>();
@@ -367,16 +367,16 @@ private synchronized LightTokens tokens(String locale) {
 }
 ```
 
-Đây là **phương án thay thế** cho phần cache, không phải đoạn cần ghép đồng thời với `ConcurrentHashMap` ở ví dụ đầy đủ. Vì khóa `this` bảo vệ toàn bộ phương thức, hai luồng không cùng thao tác trên `HashMap` qua phương thức đó. Tuy nhiên, tính an toàn chỉ còn đúng nếu **không có đường đọc/ghi cache khác bỏ qua khóa**; khóa toàn bộ phương thức cũng làm các key độc lập phải chờ nhau và có thể thành nút thắt hiệu năng.
+This is an **alternative** for the cache portion, not something to combine alongside `ConcurrentHashMap` in the full example. Because the `this` lock guards the entire method, two threads cannot concurrently operate on the `HashMap` through that method. However, safety holds only if **no other cache read/write path bypasses the lock**; locking the entire method also forces independent keys to wait for each other and can become a performance bottleneck.
 
-## 7. Cache product mutable: lỗi dù map đã an toàn
+## 7. Caching Mutable Products: Broken Even When the Map Is Safe
 
-Một hiểu nhầm khác là: “Chỉ cần chuyển `HashMap` sang `ConcurrentHashMap` thì sản phẩm trả về cũng an toàn luồng”. Concurrent map bảo vệ **thao tác trên map**, không tự bảo vệ trạng thái của **object value**.
+Another misconception is: “Simply switching `HashMap` to `ConcurrentHashMap` makes the returned products thread-safe too.” A concurrent map protects **map operations**, not the state of **value objects**.
 
-Ví dụ product có trạng thái checkbox dùng chung:
+Example of a product with shared checkbox state:
 
 ```java
-// Ví dụ phản diện: mutable product, không dùng trong chương trình mục 5.
+// Counter-example: mutable product, not used in the section 5 program.
 final class MutableCheckbox {
     private boolean checked;
 
@@ -386,46 +386,46 @@ final class MutableCheckbox {
     }
 }
 
-// Nguy hiểm nếu client A và B cùng nhận một instance từ cache:
+// Dangerous if clients A and B receive the same instance from the cache:
 // Thread A: checkbox.render(true)
 // Thread B: checkbox.render(false)
 ```
 
-Hai lời gọi có thể xen kẽ giữa bước gán `checked` và bước đọc lại trường. Thread A yêu cầu `true` nhưng có thể nhận `[ ]` sau khi thread B ghi `false`. Đặt object này làm **value trong `ConcurrentHashMap`** không loại bỏ data race bên trong `MutableCheckbox`.
+Two calls can interleave between assigning `checked` and reading the field back. Thread A passes `true` yet might receive `[ ]` after thread B writes `false`. Placing this object as a **value in `ConcurrentHashMap`** does not eliminate the data race inside `MutableCheckbox`.
 
-Trong bài toán UI, trạng thái “đang được chọn” thường thuộc từng thành phần hoặc từng phiên, không nên cache và chia sẻ toàn cục một instance mutable như vậy. Hướng xử lý thường là:
+In UI problems, “currently checked” state usually belongs to each component or session and should not be cached and shared globally as a mutable instance. Typical solutions are:
 
-- **Cache dữ liệu bất biến** dùng chung, chẳng hạn `LightTokens`, bộ định dạng không trạng thái hoặc metadata đã chuẩn hóa.
-- **Tạo product mới** cho client có trạng thái riêng; truyền tokens bất biến vào constructor.
-- Nếu thật sự phải chia sẻ một product có trạng thái, thiết kế rõ quyền sở hữu, đồng bộ hóa thao tác trên product hoặc dùng cấu trúc đồng thời phù hợp; kiểm tra lại việc chia sẻ đó có đúng yêu cầu nghiệp vụ không.
+- **Cache immutable data** that is shared, such as `LightTokens`, stateless formatters, or normalized metadata.
+- **Create fresh products** for clients requiring isolated state; pass immutable tokens into the constructor.
+- If a stateful product truly must be shared, explicitly design ownership, synchronize operations on the product, or use an appropriate concurrent structure; verify that such sharing matches business requirements.
 
-Không nên áp dụng `synchronized` một cách máy móc lên toàn bộ product nếu bản chất mỗi client cần trạng thái riêng: khóa giúp tránh race ở một số thao tác nhưng **không sửa được lỗi nhiều client vô tình dùng chung trạng thái**.
+Do not mechanically slap `synchronized` onto an entire product when each client inherently needs separate state: locking prevents races on some operations, yet **does not fix the bug of multiple clients accidentally sharing state**.
 
-## 8. Tính nhất quán của cặp product khi cấu hình thay đổi
+## 8. Pairwise Product Consistency When Configuration Changes
 
-Trong `SettingsPanel`, cả `Button` và `Checkbox` được tạo bằng cùng một `GUIFactory` và mã ngôn ngữ. Khi cache chỉ thêm giá trị và tokens là bất biến, hai product dùng bộ thông số Light tương ứng với key đó.
+In `SettingsPanel`, both `Button` and `Checkbox` are created using the same `GUIFactory` and locale code. When the cache only adds entries and tokens are immutable, both products use the Light tokens corresponding to that key.
 
-Nhưng nếu hệ thống có tính năng **reload theme theo thời gian thực**, cần xét tình huống:
+Yet if the system supports **real-time theme reloading**, consider this scenario:
 
-1. Thread A lấy tokens phiên bản 1 để tạo `Button`.
-2. Thread B cập nhật hoặc thay cache bằng tokens phiên bản 2.
-3. Thread A lấy tokens phiên bản 2 để tạo `Checkbox`.
+1. Thread A reads version 1 tokens to create `Button`.
+2. Thread B updates or replaces the cache with version 2 tokens.
+3. Thread A reads version 2 tokens to create `Checkbox`.
 
-Cả hai product có thể vẫn là Light, nhưng chúng dùng hai **phiên bản cấu hình** khác nhau. Cache an toàn luồng ở cấp map **không đủ để bảo đảm tính nhất quán nhiều phép đọc qua thời gian**.
+Both products may still be Light, yet they use two different **configuration versions**. Thread-safe caching at the map level **is insufficient to guarantee consistency across multiple reads over time**.
 
-Nếu nghiệp vụ cần hai thành phần sử dụng **chính xác cùng một snapshot**, có thể:
+If business logic requires both components to use **the exact same snapshot**, you can:
 
-- Lấy một `LightTokens` **duy nhất** trước khi tạo cả hai product và truyền nó tới cả hai.
-- Hoặc cung cấp một phương thức tạo **bộ sản phẩm** `createFamily(locale)` trả một object bất biến giữ cả `Button` lẫn `Checkbox` từ cùng một phiên bản tokens.
-- Khi reload, thay **nguyên snapshot bất biến** bằng cơ chế công bố an toàn, thay vì sửa từng thuộc tính bên trong object dùng chung.
+- Fetch a **single** `LightTokens` before creating both products and pass it to both.
+- Or provide a **product-set** creation method `createFamily(locale)` returning an immutable object holding both `Button` and `Checkbox` from the same token version.
+- On reload, swap the **entire immutable snapshot** via safe publication, rather than mutating fields inside a shared object.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
-// Trích đoạn thiết kế thay thế; không thuộc Main.java ở mục 5.
+// Alternative design snippet; not part of Main.java in section 5.
 record GuiPair(Button button, Checkbox checkbox) {}
 
-// Một phương thức trong factory có thể giữ cùng một snapshot:
+// A method on the factory can preserve the same snapshot:
 GuiPair createPair(String locale) {
     LightTokens snapshot = tokens(locale);
     return new GuiPair(
@@ -434,81 +434,81 @@ GuiPair createPair(String locale) {
 }
 ```
 
-Hợp đồng tạo cả cặp không phải yêu cầu bắt buộc của mọi Abstract Factory; nó là một lựa chọn bổ sung khi **tính nhất quán theo thời điểm** thực sự quan trọng. Phải phân biệt quy tắc “cùng họ Light” với quy tắc mạnh hơn “cùng phiên bản cấu hình Light”.
+A pair-creation contract is not mandatory for every Abstract Factory; it is an extra option when **point-in-time consistency** genuinely matters. Distinguish the rule “same Light family” from the stronger rule “same Light configuration version”.
 
-## 9. Chi phí hiệu năng, bộ nhớ và vòng đời cache
+## 9. Performance Cost, Memory, and Cache Lifecycle
 
-Thêm cache có thể giảm công việc lặp lại nhưng cũng tạo **trạng thái tồn tại lâu hơn mỗi lời gọi**. Trước khi cache product hoặc metadata, cần cân nhắc:
+Adding a cache can reduce repeated work, yet it also creates **state that outlives individual calls**. Before caching products or metadata, weigh:
 
-| Yếu tố | Factory không trạng thái | Factory có cache |
+| Factor | Stateless factory | Cached factory |
 | --- | --- | --- |
-| Tạo đối tượng | Có thể tính/dựng lại thông số mỗi lần gọi. | Tái sử dụng giá trị đã có theo key. |
-| Bộ nhớ dài hạn | Ít giữ dữ liệu giữa các lời gọi. | Giữ tham chiếu theo số key, có thể tăng không giới hạn nếu key không giới hạn. |
-| Tranh chấp luồng | Không có lock nội bộ nếu logic thuần. | Cần concurrent map, lock hoặc cơ chế bất biến/snapshot phù hợp. |
-| Dữ liệu cũ | Mỗi lần đọc có thể thấy cấu hình mới tùy nguồn dữ liệu. | Cần chính sách refresh/invalidate khi nguồn cấu hình thay đổi. |
-| Kiểm thử | Chủ yếu kiểm tra hợp đồng tạo sản phẩm. | Kiểm tra thêm hit/miss, concurrency, key, refresh và tài nguyên. |
-| Vòng đời | Product có thể tồn tại theo client, factory không cần giữ. | Giá trị cache sống theo factory/cache; phải có quy tắc giới hạn và giải phóng khi cần. |
+| Object creation | May compute/rebuild parameters on each call. | Reuses existing values by key. |
+| Long-term memory | Retains little data across calls. | Retains references per key; can grow unbounded if keys are unbounded. |
+| Thread contention | No internal locks if logic is pure. | Needs concurrent map, locks, or proper immutability/snapshot mechanisms. |
+| Stale data | Each read can observe updated configuration depending on data source. | Requires refresh/invalidation policies when configuration sources change. |
+| Testing | Primarily tests product-creation contracts. | Also tests hits/misses, concurrency, keys, refresh, and resources. |
+| Lifecycle | Products can live per client; factory needs no retention. | Cached values live with the factory/cache; needs bounds and release rules when needed. |
 
-### 9.1. Kích thước và khóa cache
+### 9.1. Cache Size and Keys
 
-Mẫu trong mục 5 chỉ chấp nhận hai locale `vi` và `en` nên số key có giới hạn nhỏ. Trong ứng dụng thực tế, khóa có thể là mã khách hàng, URL, kích thước ảnh hoặc bộ tham số tùy ý. Lúc đó `ConcurrentHashMap` **không tự đuổi các entry cũ** và cache có thể tăng bộ nhớ lâu dài.
+The sample in section 5 accepts only two locales `vi` and `en`, so the key space is tightly bounded. In real applications, keys might be customer IDs, URLs, image dimensions, or arbitrary parameter combinations. Then `ConcurrentHashMap` **does not automatically evict old entries**, and the cache can grow memory indefinitely.
 
-Nên xem xét giới hạn dung lượng, thời gian hết hạn (TTL), chính sách loại bỏ entry hoặc cache library có eviction phù hợp. Một cache có đồng bộ hóa tốt nhưng không có giới hạn vẫn có thể gây thiếu bộ nhớ.
+Consider capacity bounds, expiration times (TTL), entry-eviction policies, or a caching library with suitable eviction. A well-synchronized cache without bounds can still cause out-of-memory errors.
 
-Cũng cần xác định rõ cache key bao gồm đủ những dữ liệu quyết định kết quả. Nếu style thay đổi theo theme, locale và phiên bản cấu hình thì chỉ dùng mỗi locale làm key có thể khiến cache trả lại **giá trị sai ngữ cảnh**.
+Also make sure cache keys include all data that determines the result. If styles vary by theme, locale, and config version, using only locale as the key can cause the cache to return **a value from the wrong context**.
 
-### 9.2. Cache giữ tài nguyên cần đóng
+### 9.2. Caches Holding Closeable Resources
 
-Với `LightTokens` bất biến chỉ chứa chuỗi, việc loại bỏ khỏi map không có công việc đóng tài nguyên riêng. Nhưng nếu giá trị là kết nối, file handle, font native hay đối tượng chứa `AutoCloseable`, cache hoặc một thành phần sở hữu rõ ràng phải quyết định:
+For immutable `LightTokens` containing only strings, removing an entry from the map requires no special resource-closing work. However, if values are connections, file handles, native fonts, or objects holding `AutoCloseable`, the cache or an explicit owner must decide:
 
-- Ai **tạo** và ai **đóng** tài nguyên?
-- Khi entry bị thay thế hoặc xóa, có client nào còn đang dùng tài nguyên cũ không?
-- Khi ứng dụng dừng, ai đóng các entry còn sống?
-- Khi một thread đang dùng tài nguyên, việc eviction có thể khiến thread khác đóng nó giữa chừng không?
+- Who **creates** and who **closes** the resource?
+- When an entry is replaced or removed, are any clients still using the old resource?
+- When the application stops, who closes surviving entries?
+- While one thread is using a resource, could eviction cause another thread to close it mid-use?
 
-**Không đóng một tài nguyên chỉ vì vừa xóa entry khỏi map nếu vẫn có người dùng giữ tham chiếu tới nó.** Các cơ chế có thể cần đến bao gồm reference counting, lease, lifecycle coordinator hoặc thiết kế product mở/đóng tài nguyên trong phạm vi tác vụ. Việc chọn cơ chế phụ thuộc vào mức độ chia sẻ và hợp đồng sử dụng tài nguyên.
+**Never close a resource simply because an entry was just removed from the map if users still hold references to it.** Mechanisms that may be needed include reference counting, leases, lifecycle coordinators, or designing products that open/close resources per task scope. Choosing a mechanism depends on sharing intensity and the resource-usage contract.
 
-Nếu factory được quản lý bởi DI container, container thường có thể gọi callback hủy của **factory bean** khi đóng context, nhưng nó **không tự suy ra** cách đóng tất cả sản phẩm tạo thủ công bằng `new` và lưu trong map của factory. Cần bổ sung logic cleanup tại chủ sở hữu cache hoặc dùng tài nguyên được container quản lý với vòng đời phù hợp.
+If a factory is managed by a DI container, the container can usually invoke the **factory bean's** destroy callback when closing the context, yet it **cannot infer** how to close all products manually instantiated with `new` and stored in the factory's map. Add cleanup logic at the cache owner or use container-managed resources with appropriate lifecycles.
 
-## 10. Những dấu hiệu cần xem lại trong code review
+## 10. Red Flags to Check in Code Reviews
 
-| Dấu hiệu | Cần kiểm tra |
+| Red flag | What to check |
 | --- | --- |
-| `private final HashMap<...> cache` trong một singleton factory | `final` chỉ bảo vệ tham chiếu; mọi access có được đồng bộ không? |
-| `cache.computeIfAbsent(...)` trên map thông thường | Có nhiều luồng gọi đồng thời và làm thay đổi map không? |
-| `ConcurrentHashMap<K, MutableProduct>` | Product có mutable state bị nhiều client chia sẻ không? |
-| `static` mutable field trong loader | Factory tưởng stateless nhưng đường đi tạo product vẫn có state dùng chung không? |
-| `ThreadLocal` thay cho cache đồng bộ | Có thật cần dữ liệu riêng từng luồng? Với thread pool, dữ liệu có được dọn dẹp và tránh rò giữa request không? |
-| Dùng `volatile Map` để “sửa race” | Các thao tác trên nội dung map vẫn thiếu đồng bộ không? |
-| Product giữ kết nối/file handle từ cache | Có chính sách sở hữu, đóng và tránh đóng khi còn đang dùng không? |
-| Cache key là một chuỗi tùy ý | Đã chuẩn hóa key và giới hạn số lượng entry chưa? |
-| Nút và checkbox lấy tokens bằng hai lần đọc | Có cần **một snapshot** khi cấu hình reload giữa hai lần đọc không? |
-| Kiểm thử đồng thời đôi lần đều PASS | Có chứng minh được dựa trên hợp đồng cấu trúc đồng thời và safe publication không? |
+| `private final HashMap<...> cache` in a singleton factory | `final` only protects the reference; is every access synchronized? |
+| `cache.computeIfAbsent(...)` on an ordinary map | Do multiple threads call concurrently and mutate the map? |
+| `ConcurrentHashMap<K, MutableProduct>` | Does the product have mutable state shared across multiple clients? |
+| `static` mutable field inside loader | Factory looks stateless, yet does the creation path still hold shared state? |
+| `ThreadLocal` instead of a synchronized cache | Is per-thread data genuinely needed? With thread pools, is data cleaned up to avoid cross-request leaks? |
+| Using `volatile Map` to “fix a race” | Are operations on the map's contents still unsynchronized? |
+| Product holds a connection/file handle from cache | Are ownership, closing, and protection against closing while in use defined? |
+| Cache key is an arbitrary string | Are keys normalized and entry counts bounded? |
+| Button and checkbox fetch tokens in two separate reads | Is **a single snapshot** needed if configuration reloads between the two reads? |
+| Concurrency tests pass a few times | Is safety proven from concurrent data-structure contracts and safe publication? |
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Assessment Exercises
 
-**Câu 1.** `StatelessLightGUIFactory` có một biến `static HashMap` dùng trong `LightTokensLoader.load()` nhưng không đồng bộ. Có thể gọi factory này là an toàn luồng chỉ vì nó không có trường instance không?
+**Question 1.** `StatelessLightGUIFactory` uses a `static HashMap` inside `LightTokensLoader.load()` without synchronization. Can this factory be called thread-safe simply because it has no instance fields?
 
-**Gợi ý:** Không. Cần kiểm tra toàn bộ đường đi tạo product, bao gồm trạng thái static và collaborator dùng chung. “Không trạng thái” ở vỏ factory không bảo đảm các thành phần được gọi đều an toàn.
+**Hint:** No. Check the entire product-creation path, including static state and shared collaborators. Being “stateless” on the factory shell does not guarantee called components are safe.
 
-**Câu 2.** Chuyển `HashMap` sang `ConcurrentHashMap`, nhưng cache lưu cùng một `MutableCheckbox` cho mọi request. Đã đủ an toàn chưa?
+**Question 2.** You switch `HashMap` to `ConcurrentHashMap`, yet the cache stores the same `MutableCheckbox` for every request. Is it safe enough?
 
-**Gợi ý:** Chưa. Map an toàn ở cấp truy cập key/value, nhưng dữ liệu mutable bên trong cùng một object có thể bị dùng chéo giữa các luồng. Nên tách cache metadata bất biến khỏi product có trạng thái theo client.
+**Hint:** Not yet. The map is safe at the key/value-access level, yet mutable data inside the same object can be cross-corrupted across threads. Separate caching immutable metadata from per-client stateful products.
 
-**Câu 3.** Vì sao `private final Map<K,V> cache` không đủ để biến các thao tác `put` và `computeIfAbsent` thành atomic?
+**Question 3.** Why is `private final Map<K,V> cache` insufficient to make `put` and `computeIfAbsent` atomic?
 
-**Gợi ý:** `final` ngăn đổi tham chiếu tới map, không thay đổi hợp đồng đồng thời của các thao tác bên trong map. Cần bảo vệ mọi truy cập bằng lock hoặc dùng cấu trúc concurrent phù hợp.
+**Hint:** `final` prevents reassigning the reference to the map; it does not alter the concurrency contract of operations inside the map. Every access must be guarded by a lock or use a suitable concurrent structure.
 
-**Câu 4.** Nếu `LightTokensLoader.loadNormalized()` cần truy cập API chậm và có thể ném exception, nên cân nhắc thêm những vấn đề nào?
+**Question 4.** If `LightTokensLoader.loadNormalized()` must call a slow API and can throw exceptions, what extra concerns should you consider?
 
-**Gợi ý:** Thread chờ cùng key, thất bại và retry, timeout, có cần cache kết quả lỗi hay không, giới hạn tải đồng thời, và liệu việc dựng giá trị có nên tách khỏi thao tác atomic ngắn của cache.
+**Hint:** Threads waiting on the same key, failures and retries, timeouts, whether to cache error results, concurrency limits on loading, and whether building the value should be separated from the short atomic cache operation.
 
-**Câu 5.** Khi người dùng chuyển theme trong lúc màn hình đang được dựng, cần bảo đảm điều gì để cặp `Button` và `Checkbox` không dùng hai phiên bản cấu hình?
+**Question 5.** When a user switches themes while a screen is being built, what must be guaranteed so the `Button` and `Checkbox` pair do not use two different configuration versions?
 
-**Gợi ý:** Một snapshot cấu hình được lấy và chia sẻ cho cả cặp product, hoặc factory cung cấp một thao tác tạo trọn bộ từ cùng snapshot, với cơ chế công bố/cập nhật snapshot an toàn.
+**Hint:** Fetch and share a single configuration snapshot for the whole product pair, or have the factory provide an operation that builds the complete set from the same snapshot, with safe publication/updating of snapshots.
 
-### Tổng kết kiến thức cần nắm
+### Summary of Key Knowledge
 
-Một **factory không trạng thái** thường dễ chia sẻ giữa các luồng nếu toàn bộ đường đi tạo product không chứa trạng thái mutable không được bảo vệ. Một **factory có cache** cần bảo đảm an toàn ở **cả cấu trúc cache, dữ liệu cache và product được trả về**; `ConcurrentHashMap` chỉ giải quyết một phần của bài toán. Quyết định cache còn phải xét tính nhất quán theo phiên bản, chi phí tạo đối tượng, giới hạn bộ nhớ và quyền sở hữu tài nguyên.
+A **stateless factory** is typically easy to share across threads if the entire product-creation path contains no unprotected mutable state. A **cached factory** must guarantee safety across **the cache structure, cached data, and returned products**; `ConcurrentHashMap` solves only part of the problem. Caching decisions must also account for version consistency, object-creation cost, memory limits, and resource ownership.
 
-Trong Abstract Factory, hãy luôn đánh giá hai yêu cầu độc lập nhưng cùng cần thiết: **factory cung cấp đúng họ sản phẩm** và **factory thực hiện việc cấp sản phẩm an toàn theo mô hình đồng thời/vòng đời của ứng dụng**.
+In Abstract Factory, always evaluate two independent yet equally essential requirements: **the factory provides the right product family** and **the factory issues products safely under the application's concurrency and lifecycle model**.

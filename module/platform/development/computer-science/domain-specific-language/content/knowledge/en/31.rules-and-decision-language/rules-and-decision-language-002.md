@@ -1,33 +1,33 @@
-# Độ ưu tiên luật trong DSL luật và quyết định
+# Rule Priority in Rules and Decision DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích độ ưu tiên luật (rule priority) trong một DSL luật và phân biệt nó với thứ tự khai báo.
-- Mô tả cách rule engine tạo activation, conflict set và agenda trước khi thực thi luật.
-- Thiết kế cơ chế ưu tiên tĩnh hoặc động và xác định quy ước giá trị cao/thấp.
-- Kết hợp priority với specificity, recency, thứ tự kích hoạt và các chiến lược phân giải xung đột khác.
-- Tổ chức luật theo agenda group, activation group, ruleflow group hoặc phase.
-- Hiểu ảnh hưởng của priority đến forward chaining, cập nhật fact, tác dụng phụ và thứ tự thực thi.
-- Ngăn vòng lặp luật và kiểm soát việc một luật được kích hoạt lại.
-- Thiết kế hành vi xác định khi nhiều luật cùng đủ điều kiện.
-- Áp dụng priority trong decision table và các chính sách ra quyết định.
-- Kiểm thử, ghi log, giải thích và quản lý phiên bản của cơ chế ưu tiên.
+- Explain rule priority in a rule DSL and distinguish it from declaration order.
+- Describe how a rule engine builds activations, the conflict set, and the agenda before executing rules.
+- Design static or dynamic priority mechanisms and define high/low value conventions.
+- Combine priority with specificity, recency, activation order, and other conflict resolution strategies.
+- Organize rules using agenda groups, activation groups, ruleflow groups, or phases.
+- Understand the impact of priority on forward chaining, fact updates, side effects, and execution order.
+- Prevent rule loops and control rule reactivation.
+- Design deterministic behavior when multiple rules are simultaneously eligible.
+- Apply priority in decision tables and decision-making policies.
+- Test, log, explain, and version priority mechanisms.
 
-## 1. Độ ưu tiên luật là gì?
+## 1. What Is Rule Priority?
 
-Trong một DSL luật (rule DSL), một tập luật có thể cùng thỏa điều kiện tại một thời điểm. Rule engine cần quyết định luật nào được thực thi trước, luật nào chờ và luật nào bị loại khỏi lượt xử lý. Độ ưu tiên luật (rule priority) là một trong những cơ chế giúp engine đưa ra quyết định đó.
+In a rule DSL, a set of rules may simultaneously satisfy their conditions at a given moment. The rule engine must decide which rule executes first, which rules wait, and which rules are excluded from the processing pass. Rule priority is one of the mechanisms that helps the engine make that decision.
 
-Ví dụ, một hệ thống xử lý yêu cầu vay có các luật:
+For example, a loan request processing system has the following rules:
 
-- Khách hàng có hồ sơ đầy đủ thì chuyển sang bước đánh giá.
-- Khách hàng có dấu hiệu gian lận thì chặn yêu cầu.
-- Khách hàng thuộc nhóm ưu tiên thì đưa vào hàng xử lý nhanh.
+- If a customer has a complete profile, move to the evaluation step.
+- If a customer shows signs of fraud, block the request.
+- If a customer belongs to the priority tier, place the request in the fast-track queue.
 
-Một hồ sơ có thể đồng thời thỏa điều kiện “đầy đủ”, “có dấu hiệu gian lận” và “khách hàng ưu tiên”. Nếu engine chạy tất cả luật theo một thứ tự không được xác định, kết quả có thể không nhất quán. Cơ chế priority giúp quy định luật nào được xem xét trước hoặc luật nào có quyền thắng khi các luật xung đột.
+An application may simultaneously satisfy the conditions "complete", "signs of fraud", and "priority customer". If the engine runs all rules in an unspecified order, the result may be inconsistent. The priority mechanism defines which rule is considered first or which rule wins when rules conflict.
 
-Một khai báo DSL minh họa:
+An illustrative DSL declaration:
 
 ~~~text
 rule "block_suspicious_request" {
@@ -49,51 +49,51 @@ rule "validate_complete_profile" {
 }
 ~~~
 
-Trong ví dụ này, giả sử engine quy định số priority lớn hơn được xét trước. Khi cả ba luật cùng đủ điều kiện, luật chặn yêu cầu được chọn trước.
+In this example, assuming the engine specifies that larger priority numbers are considered first, when all three rules are eligible, the request-blocking rule is selected first.
 
-Priority không tự động có nghĩa là luật có priority cao sẽ luôn thắng trong mọi trường hợp. Nó chỉ có tác dụng theo semantics mà DSL và engine đã công bố. Các luật có thể thuộc nhóm khác nhau, chạy ở phase khác nhau hoặc bị loại bởi activation group. Vì vậy, cần hiểu toàn bộ cơ chế điều phối trước khi thiết kế thứ tự luật.
+Priority does not automatically mean that a high-priority rule will always win in every case. It only takes effect according to the semantics published by the DSL and engine. Rules may belong to different groups, run in different phases, or be eliminated by an activation group. Therefore, the entire orchestration mechanism must be understood before designing rule ordering.
 
-## 2. Vòng đời thực thi luật
+## 2. Rule Execution Lifecycle
 
-Để hiểu priority, trước hết cần hiểu cách rule engine xử lý luật.
+To understand priority, we must first understand how a rule engine processes rules.
 
-Một vòng đời phổ biến:
+A common lifecycle:
 
 ~~~text
-Tập luật + Fact hiện tại
+Rule set + Current facts
           |
           v
      Pattern matching
           |
           v
-  Các luật thỏa điều kiện
+  Rules matching conditions
           |
           v
-     Activations
+      Activations
           |
           v
   Conflict set / Agenda
           |
           v
-  Chọn activation theo priority
+  Select activation by priority
           |
           v
-     Thực thi luật
+     Execute rule
           |
           v
-  Cập nhật / thêm / xóa fact
+  Update / insert / retract facts
           |
           v
-  Đánh giá lại các điều kiện
+  Re-evaluate conditions
           |
-          +------> Agenda mới
+          +------> New agenda
 ~~~
 
 ### 2.1. Fact
 
-Fact là dữ liệu mà rule engine dùng để đánh giá điều kiện. Fact có thể là object, record, event hoặc dữ liệu miền nghiệp vụ.
+A fact is data that the rule engine uses to evaluate conditions. A fact can be an object, record, event, or business domain data.
 
-Ví dụ:
+Example:
 
 ~~~text
 Request {
@@ -110,31 +110,31 @@ Customer {
 }
 ~~~
 
-### 2.2. Pattern matching
+### 2.2. Pattern Matching
 
-Engine so khớp điều kiện của từng luật với tập fact. Khi một bộ fact làm điều kiện luật đúng, engine có thể tạo một activation.
+The engine matches each rule's condition against the set of facts. When a tuple of facts makes a rule's condition true, the engine can create an activation.
 
 ### 2.3. Activation
 
-Activation là một cơ hội thực thi cụ thể của một luật với một tổ hợp fact và binding cụ thể. Một luật có thể tạo nhiều activation nếu nhiều bộ fact cùng khớp.
+An activation is a specific execution opportunity of a rule with a specific fact combination and binding. A single rule can create multiple activations if multiple fact tuples match simultaneously.
 
-Ví dụ, luật tính phí có thể được kích hoạt một lần cho mỗi đơn hàng phù hợp.
+For example, a fee-calculation rule may be activated once for each matching order.
 
-### 2.4. Conflict set và agenda
+### 2.4. Conflict Set and Agenda
 
-Conflict set là tập activation đang đủ điều kiện nhưng chưa được thực thi. Agenda là cấu trúc engine dùng để quản lý và chọn activation tiếp theo. Một số engine dùng hai thuật ngữ gần như đồng nghĩa; một số engine phân biệt tập xung đột với hàng đợi ưu tiên.
+The conflict set is the set of activations that are currently eligible but not yet executed. The agenda is the structure the engine uses to manage and select the next activation. Some engines use the two terms almost synonymously; others distinguish the conflict set from the priority queue.
 
-### 2.5. Thực thi và tái đánh giá
+### 2.5. Execution and Re-Evaluation
 
-Sau khi một activation chạy, luật có thể thay đổi fact. Thay đổi đó làm một số activation cũ không còn hợp lệ và có thể tạo activation mới. Engine phải cập nhật agenda theo semantics của mình.
+After an activation runs, the rule may change facts. Those changes invalidate some existing activations and may create new activations. The engine must update the agenda according to its semantics.
 
-Do đó, priority thường được áp dụng trên activation đang chờ tại một thời điểm, không chỉ đơn giản là sắp xếp danh sách rule một lần ở đầu chương trình.
+Therefore, priority is usually applied to pending activations at a given moment, rather than simply sorting the rule list once at program startup.
 
-## 3. Phân biệt priority với thứ tự khai báo
+## 3. Distinguishing Priority from Declaration Order
 
-Thứ tự luật xuất hiện trong file DSL không nhất thiết là thứ tự thực thi.
+The order in which rules appear in a DSL file is not necessarily the execution order.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "rule_a" {
@@ -150,21 +150,21 @@ rule "rule_b" {
 }
 ~~~
 
-Nếu engine ưu tiên số lớn, rule_b được chọn trước dù được khai báo sau rule_a.
+If the engine prioritizes larger numbers, `rule_b` is selected first even though it is declared after `rule_a`.
 
-Một DSL có thể chọn thứ tự khai báo làm tie-breaker, nhưng cần phân biệt:
-- Thứ tự khai báo là vị trí luật trong nguồn.
-- Priority là thuộc tính điều phối được khai báo hoặc tính toán.
-- Thứ tự activation là thời điểm các điều kiện trở thành đúng.
-- Thứ tự thực thi là kết quả cuối cùng của conflict resolution.
+A DSL may choose declaration order as a tie-breaker, but it is necessary to distinguish:
+- Declaration order is the rule's position in source.
+- Priority is a declared or computed orchestration attribute.
+- Activation order is the moment conditions become true.
+- Execution order is the final result of conflict resolution.
 
-Nếu DSL không quy định rõ, người dùng có thể nhầm rằng luật được viết trước sẽ chạy trước. Điều này đặc biệt nguy hiểm khi các action có tác dụng phụ hoặc cùng cập nhật một fact.
+If the DSL does not specify this clearly, users may mistakenly assume that rules written earlier will run earlier. This is especially dangerous when actions have side effects or update the same fact.
 
-## 4. Priority tĩnh và thuộc tính salience
+## 4. Static Priority and the Salience Attribute
 
-Nhiều rule engine cung cấp một thuộc tính số để thể hiện mức ưu tiên. Một số hệ thống gọi thuộc tính này là salience.
+Many rule engines provide a numeric attribute to express priority level. Some systems call this attribute `salience`.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "fraud_check" {
@@ -174,49 +174,49 @@ rule "fraud_check" {
 }
 ~~~
 
-Salience thường được đánh giá khi tạo activation hoặc khi engine xây agenda. Quy tắc cụ thể tùy engine.
+Salience is typically evaluated when creating activations or when the engine builds the agenda. Exact rules depend on the engine.
 
-### 4.1. Quy ước giá trị
+### 4.1. Value Conventions
 
-Có hai quy ước phổ biến:
+There are two common conventions:
 
-| Quy ước | Ý nghĩa |
+| Convention | Meaning |
 |---|---|
-| Số lớn hơn được ưu tiên | 100 đứng trước 50 |
-| Số nhỏ hơn được ưu tiên | 1 đứng trước 10 |
+| Larger number is prioritized | 100 comes before 50 |
+| Smaller number is prioritized | 1 comes before 10 |
 
-Không có quy ước chung cho mọi DSL. Tài liệu ngôn ngữ phải nêu rõ chiều ưu tiên, giá trị mặc định và cách xử lý khi thiếu thuộc tính.
+There is no universal convention across all DSLs. Language documentation must clearly state the priority direction, default value, and how missing attributes are handled.
 
-### 4.2. Giá trị mặc định
+### 4.2. Default Value
 
-Nếu luật không khai báo priority, engine có thể:
-- Dùng một giá trị mặc định như 0.
-- Gán priority theo nhóm.
-- Dùng thứ tự khai báo làm tie-breaker.
-- Xếp luật vào một agenda group mặc định.
+If a rule does not declare a priority, the engine may:
+- Use a default value such as 0.
+- Assign priority by group.
+- Use declaration order as a tie-breaker.
+- Place the rule in a default agenda group.
 
-Cần công bố hành vi mặc định để luật cũ không thay đổi cách chạy khi bổ sung luật mới.
+Default behavior must be published so existing rules do not change execution behavior when new rules are added.
 
-### 4.3. Miền giá trị
+### 4.3. Value Domain
 
-Nên quy định:
-- Kiểu dữ liệu là integer hay decimal.
-- Giới hạn nhỏ nhất và lớn nhất.
-- Có chấp nhận số âm không.
-- Cách xử lý overflow.
-- Giá trị có thể là null hay không.
+It should be specified:
+- Whether the data type is integer or decimal.
+- Minimum and maximum bounds.
+- Whether negative numbers are accepted.
+- How overflow is handled.
+- Whether the value can be null.
 
-Với priority mang tính điều phối, một miền số hữu hạn thường dễ kiểm soát và giải thích hơn một biểu thức tùy ý.
+For orchestration-oriented priority, a finite numeric domain is usually easier to control and explain than an arbitrary expression.
 
-### 4.4. Priority không phải mức độ quan trọng nghiệp vụ duy nhất
+### 4.4. Priority Is Not the Sole Measure of Business Importance
 
-Một luật có priority 100 không nhất thiết quan trọng hơn mọi luật priority 50 trong mọi ngữ cảnh. Priority có thể chỉ áp dụng trong cùng một agenda. Quyền chặn giao dịch, quyền bảo mật hoặc quy tắc bắt buộc có thể được thực thi bằng phase hoặc policy riêng.
+A rule with priority 100 is not necessarily more important than every rule with priority 50 in every context. Priority may apply only within a single agenda. Transaction-blocking authority, security authority, or mandatory rules may be enforced via separate phases or policies.
 
-## 5. Xung đột luật và chiến lược phân giải
+## 5. Rule Conflicts and Resolution Strategies
 
-Xung đột xuất hiện khi nhiều activation cùng đủ điều kiện và engine cần chọn activation tiếp theo.
+A conflict arises when multiple activations are simultaneously eligible and the engine must select the next activation.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "apply_standard_discount" {
@@ -232,41 +232,41 @@ rule "apply_vip_discount" {
 }
 ~~~
 
-Nếu khách hàng VIP và đơn hàng đủ giá trị, cả hai luật đều được kích hoạt. Nếu cả hai cùng ghi order.discount, thứ tự thực thi có thể quyết định giá trị cuối cùng.
+If the customer is VIP and the order meets the value threshold, both rules are activated. If both write to `order.discount`, execution order can determine the final value.
 
 ### 5.1. Priority
 
-Engine chọn activation có priority cao hơn theo quy ước của DSL.
+The engine selects the activation with higher priority according to the DSL's convention.
 
 ### 5.2. Specificity
 
-Specificity là mức độ cụ thể của điều kiện. Một luật yêu cầu nhiều điều kiện hoặc ràng buộc hẹp hơn có thể được xem là cụ thể hơn.
+Specificity is how specific a condition is. A rule requiring more conditions or narrower constraints may be considered more specific.
 
-Ví dụ:
-- Luật A: khách hàng đang hoạt động.
-- Luật B: khách hàng đang hoạt động, là VIP và có lịch sử thanh toán tốt.
+Example:
+- Rule A: customer is active.
+- Rule B: customer is active, is VIP, and has a good payment history.
 
-Một engine có thể dùng specificity làm tie-breaker khi priority bằng nhau. Tuy nhiên, số lượng điều kiện nhiều hơn không phải lúc nào cũng có nghĩa là luật phù hợp hơn về nghiệp vụ. Specificity cần được định nghĩa chính xác, không nên suy ra bằng cảm tính.
+An engine may use specificity as a tie-breaker when priorities are equal. However, having more conditions does not always mean a rule is more business-appropriate. Specificity must be precisely defined rather than inferred intuitively.
 
 ### 5.3. Recency
 
-Recency ưu tiên activation liên quan đến fact mới được thêm hoặc cập nhật gần đây. Cơ chế này có thể hữu ích trong hệ thống xử lý sự kiện, nhưng có thể làm thứ tự thực thi phụ thuộc thời điểm dữ liệu đến.
+Recency prioritizes activations associated with recently inserted or updated facts. This mechanism can be useful in event-processing systems, but it can make execution order depend on data arrival timing.
 
-### 5.4. Activation age
+### 5.4. Activation Age
 
-Một chiến lược có thể ưu tiên activation đã chờ lâu hơn để tránh bị bỏ đói (starvation). Nếu chỉ chọn activation mới hoặc priority cao nhất, activation thấp hơn có thể không bao giờ được chạy.
+A strategy may prioritize activations that have waited longer to prevent starvation. If only new or highest-priority activations are picked, lower-priority activations might never run.
 
-### 5.5. Thứ tự khai báo
+### 5.5. Declaration Order
 
-Nếu mọi tiêu chí trước đó bằng nhau, engine có thể dùng thứ tự khai báo hoặc một thứ tự ổn định theo rule ID.
+If all preceding criteria are equal, the engine may use declaration order or a stable ordering by rule ID.
 
-### 5.6. Chiến lược ngẫu nhiên
+### 5.6. Random Strategy
 
-Một số hệ thống có thể chọn ngẫu nhiên giữa activation tương đương để phân phối tải hoặc phục vụ thử nghiệm. Cách này không phù hợp nếu cần kết quả tái hiện được, trừ khi seed và semantics được ghi lại.
+Some systems may pick randomly among equivalent activations to distribute load or support experimentation. This is unsuitable when reproducible results are required, unless the seed and semantics are recorded.
 
-### 5.7. Kết hợp nhiều tiêu chí
+### 5.7. Combining Multiple Criteria
 
-Một engine có thể định nghĩa thứ tự so sánh dạng tuple:
+An engine may define a tuple-based comparison order:
 
 ~~~text
 (priority descending,
@@ -275,17 +275,17 @@ Một engine có thể định nghĩa thứ tự so sánh dạng tuple:
  activationSequence ascending)
 ~~~
 
-Đây chỉ là một ví dụ. Engine khác có thể dùng thứ tự tiêu chí khác. Điểm quan trọng là quy tắc phải xác định, ổn định và được tài liệu hóa.
+This is only an example. Other engines may use different criteria orders. The key is that the rule must be deterministic, stable, and documented.
 
-## 6. Agenda và thứ tự chọn activation
+## 6. Agenda and Activation Selection Order
 
-Agenda là trung tâm của cơ chế điều phối luật.
+The agenda is central to the rule orchestration mechanism.
 
-### 6.1. Priority queue
+### 6.1. Priority Queue
 
-Một cách triển khai là dùng priority queue. Mỗi activation được đưa vào với một khóa sắp xếp. Khi engine cần chạy luật tiếp theo, nó lấy activation đứng đầu.
+One implementation approach is using a priority queue. Each activation is inserted with a sort key. When the engine needs to run the next rule, it pops the head activation.
 
-Khóa có thể bao gồm:
+The key may include:
 - Rule priority.
 - Group priority.
 - Specificity.
@@ -293,35 +293,35 @@ Khóa có thể bao gồm:
 - Sequence number.
 - Rule identifier.
 
-### 6.2. Cập nhật activation
+### 6.2. Updating Activations
 
-Khi fact thay đổi, activation có thể:
-- Được tạo mới.
-- Bị hủy vì điều kiện không còn đúng.
-- Được cập nhật binding.
-- Được giữ lại nếu engine xác định nó vẫn hợp lệ.
+When a fact changes, an activation may be:
+- Newly created.
+- Cancelled because the condition is no longer true.
+- Updated with new bindings.
+- Retained if the engine determines it remains valid.
 
-Nếu priority là động, engine cần xác định có tính lại priority khi fact liên quan thay đổi hay không.
+If priority is dynamic, the engine must specify whether priority is recomputed when relevant facts change.
 
-### 6.3. Activation bị stale
+### 6.3. Stale Activations
 
-Một activation được tạo từ fact snapshot cũ có thể không còn phù hợp tại thời điểm chạy. Engine cần xác nhận activation vẫn hợp lệ trước khi thực thi hoặc dùng cơ chế version để phát hiện dữ liệu đã thay đổi.
+An activation created from an old fact snapshot may no longer be appropriate at execution time. The engine must verify that the activation is still valid before execution or use versioning to detect changed data.
 
-### 6.4. Thực thi từng activation
+### 6.4. Single-Activation Execution
 
-Trong mô hình tuần tự, engine thường chọn một activation, chạy action, cập nhật working memory rồi đánh giá lại agenda. Điều này làm thứ tự priority có thể ảnh hưởng đến những activation tiếp theo.
+In a sequential model, the engine typically selects one activation, runs its action, updates working memory, and then re-evaluates the agenda. This allows priority order to affect subsequent activations.
 
-### 6.5. Không nhầm agenda order với kết quả cuối
+### 6.5. Do Not Confuse Agenda Order with Final Outcome
 
-Ngay cả khi luật ưu tiên cao chạy trước, một luật chạy sau có thể cập nhật lại fact. Nếu không có cơ chế loại trừ hoặc kiểm soát ghi, giá trị cuối cùng vẫn có thể do luật sau quyết định.
+Even if a high-priority rule runs first, a rule running later may overwrite the fact. Without exclusion mechanisms or write controls, the final value can still be determined by the later rule.
 
-## 7. Nhóm luật và phạm vi priority
+## 7. Rule Groups and Priority Scope
 
-Một hệ thống lớn thường có nhiều nhóm luật. Priority trong một nhóm không nhất thiết so sánh trực tiếp với priority ở nhóm khác.
+A large system often has many rule groups. Priority in one group does not necessarily compare directly with priority in another group.
 
-### 7.1. Agenda group
+### 7.1. Agenda Group
 
-Agenda group phân chia các activation theo nhóm công việc. Engine có thể chỉ tập trung một nhóm tại một thời điểm.
+Agenda groups partition activations by work group. The engine may focus on only one group at a time.
 
 ~~~text
 rule "validate_request" {
@@ -332,19 +332,19 @@ rule "validate_request" {
 }
 ~~~
 
-Các nhóm có thể đại diện cho validation, eligibility, pricing hoặc notification.
+Groups may represent validation, eligibility, pricing, or notification.
 
-### 7.2. Focus stack
+### 7.2. Focus Stack
 
-Một số engine dùng focus stack để xác định agenda group đang được ưu tiên xử lý. Nhóm được focus có thể chạy cho đến khi rỗng hoặc đến khi engine chuyển focus.
+Some engines use a focus stack to determine which agenda group currently has processing priority. The focused group may run until empty or until the engine switches focus.
 
-Priority bên trong group và thứ tự focus giữa các group là hai cơ chế khác nhau.
+Priority within a group and focus order between groups are two distinct mechanisms.
 
-### 7.3. Activation group
+### 7.3. Activation Group
 
-Activation group thường thể hiện lựa chọn loại trừ: khi một activation trong nhóm được thực thi, các activation khác trong cùng nhóm bị hủy.
+Activation groups typically express exclusive choice: when one activation in the group executes, the other activations in the same group are cancelled.
 
-Ví dụ, quyết định duyệt hoặc từ chối:
+For example, an approval or rejection decision:
 
 ~~~text
 rule "approve_request" {
@@ -360,15 +360,15 @@ rule "reject_request" {
 }
 ~~~
 
-Cơ chế này giúp tránh cả hai quyết định cùng được thực thi. Cần xác định activation group có hủy activation ngay khi một luật chạy hay chỉ hủy các activation đang chờ.
+This mechanism helps prevent both decisions from executing together. It must be specified whether the activation group cancels activations immediately when a rule runs or only cancels pending activations.
 
-### 7.4. Ruleflow group
+### 7.4. Ruleflow Group
 
-Ruleflow group liên kết luật với một bước hoặc node trong quy trình. Luật chỉ được kích hoạt khi flow đến đúng node hoặc group được mở.
+A ruleflow group binds rules to a step or node in a process. Rules are only activated when the flow reaches the corresponding node or the group is opened.
 
-### 7.5. Phase và stage
+### 7.5. Phases and Stages
 
-Một DSL có thể dùng phase rõ ràng:
+A DSL can use explicit phases:
 
 ~~~text
 phase VALIDATE {
@@ -384,59 +384,59 @@ phase NOTIFY {
 }
 ~~~
 
-Cách tổ chức theo phase giúp tránh phải dùng một con số priority rất lớn để mô phỏng toàn bộ trình tự nghiệp vụ.
+Organizing by phases avoids using huge priority numbers to simulate the entire business sequence.
 
-### 7.6. Priority toàn cục và priority cục bộ
+### 7.6. Global Priority vs. Local Priority
 
-Cần xác định:
-- Priority so sánh trong cùng group hay toàn engine?
-- Group priority có cao hơn rule priority không?
-- Một group đang inactive có thể có activation không?
-- Khi đổi focus, activation cũ được giữ hay bị hủy?
-- Có thể chuyển activation giữa các group không?
+Specify:
+- Is priority compared within the same group or engine-wide?
+- Does group priority take precedence over rule priority?
+- Can an inactive group accumulate activations?
+- When focus changes, are existing activations retained or cancelled?
+- Can activations move between groups?
 
-Không nên để người dùng suy đoán phạm vi từ tên thuộc tính.
+Users should not have to guess scope from attribute names.
 
-## 8. Thực thi tuần tự, forward chaining và priority
+## 8. Sequential Execution, Forward Chaining, and Priority
 
-Rule engine kiểu forward chaining liên tục áp dụng luật khi dữ liệu thay đổi.
+A forward-chaining rule engine continuously applies rules as data changes.
 
-### 8.1. Forward chaining
+### 8.1. Forward Chaining
 
-Luồng xử lý:
+Processing flow:
 
-1. Nạp fact ban đầu.
-2. Tìm các luật thỏa điều kiện.
-3. Tạo activation.
-4. Chọn activation theo agenda.
-5. Thực thi action.
-6. Cập nhật fact.
-7. Tạo hoặc hủy activation.
-8. Tiếp tục đến khi agenda rỗng hoặc đạt điều kiện dừng.
+1. Load initial facts.
+2. Find rules matching conditions.
+3. Create activations.
+4. Select an activation from the agenda.
+5. Execute action.
+6. Update facts.
+7. Create or cancel activations.
+8. Continue until the agenda is empty or a termination condition is met.
 
-Priority tác động ở bước chọn activation.
+Priority takes effect at the activation selection step.
 
-### 8.2. Một luật có thể chạy nhiều lần
+### 8.2. A Rule Can Run Multiple Times
 
-Nếu fact thay đổi làm điều kiện của luật đúng trở lại, luật có thể tạo activation mới. Vì vậy, “luật đã chạy” không nhất thiết có nghĩa “luật không bao giờ chạy lại”.
+If a fact change makes a rule's condition true again, the rule can create a new activation. Therefore, "the rule has run" does not necessarily mean "the rule will never run again".
 
 ### 8.3. Refraction
 
-Refraction là cơ chế ngăn cùng một luật chạy lặp lại với cùng một tổ hợp fact trong một chu kỳ hoặc trạng thái nhất định. Phạm vi và thời điểm reset refraction tùy engine.
+Refraction is a mechanism preventing the same rule from firing repeatedly on the same fact combination within a given cycle or state. The scope and reset timing of refraction depend on the engine.
 
-### 8.4. Sequential mode
+### 8.4. Sequential Mode
 
-Một số engine có chế độ tuần tự: thứ tự luật hoặc rule agenda được xác định trước và engine không liên tục tạo lại activation theo cùng cách forward chaining. Priority có thể không được áp dụng giống chế độ reactive. Tài liệu DSL cần phân biệt các execution mode.
+Some engines have a sequential mode: rule order or the rule agenda is predetermined and the engine does not continuously recreate activations in the same way as forward chaining. Priority may not apply the same way as in reactive mode. DSL documentation must distinguish execution modes.
 
-### 8.5. Stateless evaluation
+### 8.5. Stateless Evaluation
 
-Một số rule set được đánh giá một lần trên input rồi trả kết quả. Trong chế độ này, priority có thể xác định thứ tự đánh giá hoặc chọn kết quả, nhưng không nhất thiết tồn tại agenda lâu dài.
+Some rule sets are evaluated once over inputs and return a result. In this mode, priority may determine evaluation order or result selection, without necessarily maintaining a long-lived agenda.
 
-## 9. Priority và cập nhật fact
+## 9. Priority and Fact Updates
 
-Priority trở nên quan trọng khi các luật có thể thay đổi cùng một fact hoặc tạo fact mới.
+Priority becomes critical when rules can modify the same fact or insert new facts.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "mark_high_risk" {
@@ -452,13 +452,13 @@ rule "mark_eligible" {
 }
 ~~~
 
-Nếu cả hai điều kiện đúng, luật BLOCK chạy trước. Nhưng nếu luật REVIEW vẫn còn activation và chạy sau, nó có thể ghi đè decision thành REVIEW.
+If both conditions are true, the `BLOCK` rule runs first. However, if the `REVIEW` rule still has an activation and runs afterward, it can overwrite `decision` to `REVIEW`.
 
-Do đó, chỉ đặt priority cao cho luật BLOCK có thể chưa đủ.
+Therefore, simply assigning high priority to the `BLOCK` rule may not be enough.
 
-### 9.1. Guard trên trạng thái hiện tại
+### 9.1. Guard on Current State
 
-Có thể thêm điều kiện để luật thường không ghi đè quyết định đã chốt:
+Conditions can be added so ordinary rules do not overwrite a finalized decision:
 
 ~~~text
 rule "mark_eligible" {
@@ -469,19 +469,19 @@ rule "mark_eligible" {
 }
 ~~~
 
-### 9.2. Trạng thái terminal
+### 9.2. Terminal States
 
-Một số quyết định nên là trạng thái terminal:
+Certain decisions should be terminal states:
 
 ~~~text
 decisionState = oneOf("PENDING", "APPROVED", "REJECTED", "BLOCKED")
 ~~~
 
-Khi đã chuyển sang BLOCKED, các luật khác không được phép quay lại PENDING hoặc APPROVED nếu không có một luồng override riêng.
+Once transitioned to `BLOCKED`, other rules must not be allowed to revert to `PENDING` or `APPROVED` without a separate override flow.
 
-### 9.3. Decision fact
+### 9.3. Decision Facts
 
-Có thể tách kết quả quyết định thành fact riêng và dùng một luật commit cuối cùng. Các luật đánh giá chỉ tạo đề xuất (recommendation), còn một bước arbitration chọn quyết định hợp lệ.
+Decision outcomes can be separated into dedicated facts with a final commit rule. Evaluation rules only produce recommendations, while an arbitration step selects the valid decision.
 
 ~~~text
 Recommendation {
@@ -492,21 +492,21 @@ Recommendation {
 }
 ~~~
 
-Cách này giảm việc nhiều luật ghi trực tiếp cùng một field.
+This approach reduces multiple rules writing directly to the same field.
 
-### 9.4. Update và retraction
+### 9.4. Update and Retraction
 
-Khi một luật cập nhật hoặc xóa fact, engine cần loại bỏ activation phụ thuộc fact cũ. Nếu không, luật có thể chạy trên dữ liệu đã lỗi thời.
+When a rule updates or deletes a fact, the engine must eliminate activations depending on the old fact. Otherwise, rules may run on stale data.
 
-### 9.5. Idempotent action
+### 9.5. Idempotent Actions
 
-Nếu luật được phép chạy lại, action nên idempotent khi có thể. Ví dụ, “đặt trạng thái thành REVIEW” thường an toàn hơn “tăng số lần gửi thông báo” nếu engine có thể tạo activation lặp.
+If a rule is allowed to run again, actions should be idempotent whenever possible. For example, "set status to REVIEW" is generally safer than "increment notification count" if the engine can produce repeated activations.
 
-## 10. Priority động
+## 10. Dynamic Priority
 
-Priority tĩnh được khai báo cố định trong rule. Priority động được tính từ context hoặc dữ liệu tại thời điểm kích hoạt.
+Static priority is declared as a fixed value in the rule. Dynamic priority is computed from context or data at activation time.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 rule "urgent_case" {
@@ -516,41 +516,41 @@ rule "urgent_case" {
 }
 ~~~
 
-### 10.1. Khi nào cần priority động?
+### 10.1. When Is Dynamic Priority Needed?
 
-- Mức khẩn cấp khác nhau giữa các yêu cầu.
-- Hàng đợi cần điều chỉnh theo SLA.
-- Một loại khách hàng có trọng số xử lý riêng.
-- Tác vụ sắp hết hạn cần được đẩy lên trước.
+- Urgency levels vary across requests.
+- Queues need adjustment according to SLA.
+- A customer segment has a dedicated processing weight.
+- Tasks nearing expiration need to be promoted.
 
-### 10.2. Thời điểm tính priority
+### 10.2. When Priority Is Computed
 
-Cần xác định priority được tính:
-- Khi compile rule.
-- Khi match điều kiện.
-- Khi tạo activation.
-- Mỗi lần agenda chọn activation.
-- Khi một fact phụ thuộc thay đổi.
+Specify whether priority is computed:
+- When compiling the rule.
+- When matching conditions.
+- When creating the activation.
+- Every time the agenda selects an activation.
+- When a dependent fact changes.
 
-Tính quá thường xuyên có thể gây chi phí và làm thứ tự thay đổi khó giải thích.
+Recomputing too frequently can incur overhead and make ordering changes hard to explain.
 
-### 10.3. Snapshot của priority
+### 10.3. Priority Snapshot
 
-Một cách dễ dự đoán là tính priority khi tạo activation và lưu giá trị đó trong activation. Nếu dữ liệu làm priority thay đổi, engine hủy activation cũ và tạo activation mới.
+A predictable approach is computing priority when creating the activation and storing that value in the activation. If data affecting priority changes, the engine cancels the old activation and creates a new one.
 
-### 10.4. Giới hạn giá trị động
+### 10.4. Bounding Dynamic Values
 
-Priority động nên có miền giá trị được giới hạn. Không nên để input người dùng tự do cung cấp một con số rất lớn rồi vượt qua mọi luật hệ thống.
+Dynamic priority should have a bounded value range. Arbitrary user input must not supply a massive number that overrides all system rules.
 
-### 10.5. Tránh ưu tiên không công bằng
+### 10.5. Avoiding Unfair Prioritization
 
-Nếu priority dựa trên dữ liệu thay đổi liên tục, một số activation có thể bị đẩy xuống mãi. Có thể kết hợp age-based promotion, deadline hoặc quota để giảm starvation.
+If priority is based on continuously changing data, some activations may be pushed down indefinitely. Age-based promotion, deadlines, or quotas can be combined to reduce starvation.
 
-## 11. Ngăn vòng lặp và kiểm soát việc kích hoạt lại
+## 11. Preventing Loops and Controlling Reactivation
 
-Một tập luật có thể tạo vòng lặp nếu action của luật làm điều kiện của chính nó hoặc luật khác luôn đúng.
+A rule set can create a loop if a rule's action keeps its own condition or another rule's condition true.
 
-Ví dụ:
+Example:
 
 ~~~text
 rule "increase_level" {
@@ -564,23 +564,23 @@ rule "normalize_level" {
 }
 ~~~
 
-Hai luật có thể kích hoạt lẫn nhau và khiến engine không bao giờ kết thúc.
+The two rules can trigger each other and prevent the engine from ever terminating.
 
 ### 11.1. No-loop
 
-Một số engine hỗ trợ no-loop để ngăn luật kích hoạt lại chính nó do thay đổi mà chính luật đó tạo ra. No-loop không nhất thiết ngăn một luật khác kích hoạt lại luật này.
+Some engines support `no-loop` to prevent a rule from reactivating itself due to changes made by its own action. `no-loop` does not necessarily prevent another rule from reactivating this rule.
 
-### 11.2. Lock-on-active
+### 11.2. Lock-on-Active
 
-Một số engine hỗ trợ lock-on-active để ngăn tái kích hoạt trong khi agenda group đang active. Semantics cụ thể tùy engine và có thể ảnh hưởng các update hợp lệ.
+Some engines support `lock-on-active` to prevent reactivation while an agenda group is active. Exact semantics depend on the engine and may affect valid updates.
 
-### 11.3. Activation group
+### 11.3. Activation Group
 
-Nếu chỉ một luật trong nhóm được chạy, activation group có thể hủy các lựa chọn còn lại sau khi một activation thắng.
+If only one rule in a group should run, an activation group can cancel the remaining choices after one activation wins.
 
-### 11.4. Fired marker
+### 11.4. Fired Marker
 
-Có thể lưu marker cho biết một hành động đã được thực hiện với một fact version cụ thể:
+A marker can be stored indicating that an action has been executed for a specific fact version:
 
 ~~~text
 Processed {
@@ -590,81 +590,81 @@ Processed {
 }
 ~~~
 
-Marker cần được invalidated hoặc thay đổi khi fact version mới xuất hiện nếu luật được phép chạy lại.
+The marker must be invalidated or updated when a new fact version appears if the rule is allowed to run again.
 
-### 11.5. Điều kiện chuyển trạng thái
+### 11.5. State Transition Conditions
 
-Thay vì chỉ kiểm tra dữ liệu, luật có thể yêu cầu trạng thái nguồn cụ thể:
+Instead of checking data alone, a rule can require a specific source state:
 
 ~~~text
 when request.status == "PENDING"
 then transition request.status to "APPROVED"
 ~~~
 
-State transition rõ ràng giúp hạn chế việc luật chạy lặp hoặc ghi đè.
+Explicit state transitions help limit repeated rule runs or overwrites.
 
-### 11.6. Giới hạn số lần firing
+### 11.6. Firing Limits
 
-Engine có thể có max firing count, max execution time hoặc giới hạn số lần kích hoạt. Đây là hàng rào bảo vệ khi rule set có lỗi, không thay thế việc thiết kế logic kết thúc đúng.
+The engine can enforce `max firing count`, `max execution time`, or activation count limits. These are safety guardrails when a rule set has bugs, not substitutes for designing proper termination logic.
 
-### 11.7. Monotonic rules
+### 11.7. Monotonic Rules
 
-Một hệ thống có thể thiết kế luật theo hướng chỉ bổ sung kết luận hoặc tiến trạng thái theo một chiều. Nếu luật không liên tục rút lại kết quả cũ, nguy cơ vòng lặp và xung đột có thể giảm. Tuy nhiên, không phải mọi nghiệp vụ đều có thể mô hình hóa theo cách monotonic.
+A system can design rules to only add conclusions or advance state in one direction. If rules do not continuously retract prior results, loop and conflict risks decrease. However, not every business domain can be modeled monotonically.
 
-## 12. Priority trong decision table
+## 12. Priority in Decision Tables
 
-Decision table biểu diễn các điều kiện và hành động theo hàng hoặc cột. Khi nhiều hàng cùng khớp, cần một hit policy hoặc cơ chế ưu tiên.
+Decision tables express conditions and actions in rows or columns. When multiple rows match, a hit policy or priority mechanism is needed.
 
-Ví dụ:
+Example:
 
-| Rule | Risk score | VIP | Kết quả | Priority |
+| Rule | Risk score | VIP | Outcome | Priority |
 |---|---:|---|---|---:|
 | R1 | >= 90 | Any | BLOCK | 100 |
 | R2 | >= 50 | Yes | MANUAL_REVIEW | 60 |
 | R3 | < 50 | Yes | FAST_TRACK | 40 |
 | R4 | < 70 | No | STANDARD_REVIEW | 10 |
 
-Nếu một request có riskScore = 95 và VIP = true, cả R1 và R2 có thể khớp. Priority giúp R1 được chọn nếu policy quy định số lớn hơn thắng.
+If a request has `riskScore = 95` and `VIP = true`, both R1 and R2 can match. Priority lets R1 be chosen if the policy specifies that larger numbers win.
 
-### 12.1. Hit policy FIRST
+### 12.1. Hit Policy FIRST
 
-FIRST chọn hàng khớp đầu tiên theo thứ tự bảng. Thứ tự dòng trở thành một phần của semantics.
+`FIRST` selects the first matching row according to table order. Row order becomes part of the semantics.
 
-### 12.2. Hit policy UNIQUE
+### 12.2. Hit Policy UNIQUE
 
-UNIQUE yêu cầu chỉ có một hàng khớp. Nếu nhiều hàng cùng khớp, engine báo lỗi hoặc conflict.
+`UNIQUE` requires only one row to match. If multiple rows match, the engine reports an error or conflict.
 
-### 12.3. Hit policy ANY
+### 12.3. Hit Policy ANY
 
-ANY cho phép nhiều hàng khớp nếu tất cả tạo ra cùng một kết quả theo quy tắc so sánh của engine.
+`ANY` allows multiple rows to match if all produce the same outcome according to the engine's equality rules.
 
-### 12.4. Hit policy PRIORITY
+### 12.4. Hit Policy PRIORITY
 
-PRIORITY chọn kết quả có mức ưu tiên cao nhất theo thứ tự output hoặc thuộc tính được định nghĩa.
+`PRIORITY` selects the outcome with the highest priority according to defined output order or priority attributes.
 
-### 12.5. Hit policy COLLECT
+### 12.5. Hit Policy COLLECT
 
-COLLECT thu thập kết quả từ tất cả hàng khớp. Có thể kết hợp với aggregate như sum, min, max hoặc list.
+`COLLECT` gathers results from all matching rows. It can be combined with aggregates such as `sum`, `min`, `max`, or `list`.
 
-### 12.6. Hit policy RULE ORDER
+### 12.6. Hit Policy RULE ORDER
 
-RULE ORDER trả kết quả theo thứ tự các hàng khớp trong bảng. Nó không nhất thiết giống FIRST vì FIRST chỉ chọn một kết quả.
+`RULE ORDER` returns results in the order of matching rows in the table. It is not necessarily the same as `FIRST` because `FIRST` selects only one result.
 
-### 12.7. Không nhầm hit policy với salience
+### 12.7. Do Not Confuse Hit Policy with Salience
 
-Hit policy quyết định cách kết hợp kết quả của các hàng khớp trong decision table. Salience hoặc rule priority điều phối activation trong rule engine. Hai cơ chế có thể phối hợp nhưng không nên xem là một khái niệm.
+Hit policy determines how to combine results of matching rows in a decision table. Salience or rule priority orchestrates activations in a rule engine. The two mechanisms can work together, but they should not be treated as the same concept.
 
-## 13. Priority theo giai đoạn quyết định
+## 13. Priority by Decision Stage
 
-Một quyết định nghiệp vụ thường có nhiều lớp:
-1. Điều kiện loại trừ hoặc an toàn.
-2. Kiểm tra hợp lệ.
-3. Phân loại.
-4. Tính điểm hoặc đề xuất.
-5. Chọn kết quả.
-6. Ghi nhận và thông báo.
+A business decision often has multiple layers:
+1. Exclusion or safety conditions.
+2. Validity checks.
+3. Classification.
+4. Scoring or recommendation.
+5. Outcome selection.
+6. Recording and notification.
 
-Có thể mô hình hóa bằng phase:
+This can be modeled using phases:
 
 ~~~text
 decision "loan_review" {
@@ -689,74 +689,74 @@ decision "loan_review" {
 }
 ~~~
 
-### 13.1. Vì sao phase hữu ích?
+### 13.1. Why Are Phases Useful?
 
-Phase thể hiện trình tự nghiệp vụ rõ hơn việc gán số priority rất lớn cho mọi luật. Các luật trong phase hiện tại có thể được giải quyết theo priority nội bộ, sau đó mới chuyển phase.
+Phases express business sequence more clearly than assigning huge priority numbers to every rule. Rules in the current phase can be resolved by internal priority before transitioning to the next phase.
 
-### 13.2. Luật chặn và luật thông thường
+### 13.2. Blocking Rules and Regular Rules
 
-Luật chặn có thể tạo kết quả terminal hoặc chuyển sang phase kết thúc. Khi đó, các luật phân loại thông thường không còn quyền sửa quyết định.
+A blocking rule can produce a terminal outcome or transition to an ending phase. At that point, regular classification rules no longer have permission to alter the decision.
 
-### 13.3. Điều kiện chuyển phase
+### 13.3. Phase Transition Conditions
 
-Cần xác định phase chuyển khi:
-- Agenda của phase rỗng.
-- Có luật tạo kết quả terminal.
-- Một điều kiện flow được thỏa.
-- Có lỗi hoặc timeout.
+Define when a phase transitions:
+- The phase's agenda is empty.
+- A rule produces a terminal outcome.
+- A flow condition is satisfied.
+- An error or timeout occurs.
 
-### 13.4. Không dùng priority để thay thế quy trình
+### 13.4. Do Not Use Priority to Replace Process Flow
 
-Nếu nghiệp vụ yêu cầu “xác thực trước, định giá sau, thông báo cuối cùng”, phase hoặc workflow thường diễn đạt tốt hơn một danh sách priority toàn cục.
+If business requirements dictate "validate first, price second, notify last", phases or workflows usually express this better than a global priority list.
 
-## 14. Thực thi đồng thời và priority
+## 14. Concurrent Execution and Priority
 
-Priority queue tuần tự dễ giải thích vì mỗi lần chỉ có một activation được chọn. Nhưng hệ thống lớn có thể chạy nhiều activation đồng thời.
+A sequential priority queue is easy to explain because only one activation is selected at a time. However, large systems may run multiple activations concurrently.
 
-### 14.1. Priority trong single-thread engine
+### 14.1. Priority in Single-Threaded Engines
 
-Trong mô hình một luồng, engine có thể chọn activation cao nhất, thực thi, cập nhật fact rồi chọn tiếp. Thứ tự tương đối khá rõ nếu conflict resolution xác định.
+In a single-threaded model, the engine can pick the highest-priority activation, execute it, update facts, and then pick the next. Relative ordering is fairly clear if conflict resolution is deterministic.
 
-### 14.2. Priority trong parallel engine
+### 14.2. Priority in Parallel Engines
 
-Trong engine đa luồng, một nhóm activation có thể được phân phát cho nhiều worker. Priority có thể chỉ quyết định thứ tự đưa vào worker queue, không bảo đảm activation có priority cao hoàn tất trước.
+In a multi-threaded engine, a batch of activations may be dispatched to multiple workers. Priority may only determine insertion order into the worker queue, without guaranteeing that higher-priority activations finish first.
 
-### 14.3. Race condition
+### 14.3. Race Conditions
 
-Hai luật có thể cùng đọc một fact rồi ghi giá trị khác nhau. Nếu chạy song song, kết quả có thể phụ thuộc thời điểm commit.
+Two rules may read the same fact and write different values. When run in parallel, the outcome may depend on commit timing.
 
-Cần:
-- Transaction hoặc compare-and-set.
-- Phân vùng fact theo instance.
-- Lock hoặc actor khi cần tuần tự.
-- Xác định luật nào có thể chạy song song.
-- Tách action thuần khỏi tác dụng phụ.
+Needed:
+- Transactions or compare-and-set.
+- Partitioning facts by instance.
+- Locks or actors when serialization is needed.
+- Identifying which rules can run in parallel.
+- Separating pure actions from side effects.
 
-### 14.4. Priority và fairness
+### 14.4. Priority and Fairness
 
-Nếu worker luôn lấy activation priority cao nhất, activation thấp có thể bị starvation. Có thể dùng aging, quota, deadline hoặc weighted scheduling.
+If workers always pull the highest-priority activation, low-priority activations may suffer starvation. Aging, quotas, deadlines, or weighted scheduling can be used.
 
-### 14.5. Priority không phải khóa bảo vệ
+### 14.5. Priority Is Not a Lock
 
-Priority không bảo đảm hai luật không cùng cập nhật một fact. Nếu cần loại trừ, dùng activation group, transaction, state transition hoặc cơ chế đồng bộ phù hợp.
+Priority does not guarantee two rules will not update the same fact concurrently. If exclusion is required, use activation groups, transactions, state transitions, or appropriate synchronization mechanisms.
 
-### 14.6. Kết quả xác định
+### 14.6. Deterministic Outcomes
 
-Nếu cần cùng input tạo cùng kết quả, phải kiểm soát cả:
-- Thứ tự conflict resolution.
-- Thứ tự commit.
-- Cách xử lý fact update.
-- Thứ tự event đến.
-- Tính thuần của action.
-- Retry và concurrency.
+If the same input must produce the same outcome, control all of:
+- Conflict resolution order.
+- Commit order.
+- How fact updates are handled.
+- Event arrival order.
+- Action purity.
+- Retries and concurrency.
 
-Chỉ có priority tĩnh là chưa đủ để bảo đảm deterministic execution trong hệ thống phân tán.
+Static priority alone is insufficient to guarantee deterministic execution in distributed systems.
 
-## 15. Ưu tiên theo SLA, deadline và tuổi chờ
+## 15. Prioritizing by SLA, Deadlines, and Waiting Age
 
-Trong hệ thống xử lý hàng đợi, priority có thể phản ánh deadline hoặc thời gian chờ.
+In queue-processing systems, priority can reflect deadlines or waiting time.
 
-Ví dụ:
+Example:
 
 ~~~text
 priority = basePriority
@@ -765,29 +765,29 @@ priority = basePriority
          + waitingAgeBonus
 ~~~
 
-### 15.1. Deadline-based priority
+### 15.1. Deadline-Based Priority
 
-Yêu cầu gần hết hạn có thể được ưu tiên để đáp ứng SLA. Cần xác định deadline được tính theo timezone nào và cách xử lý khi deadline đã qua.
+Requests approaching expiration can be prioritized to meet SLAs. Specify which timezone deadlines use and how expired deadlines are handled.
 
 ### 15.2. Aging
 
-Aging tăng priority theo thời gian chờ. Điều này giúp activation có priority thấp không bị bỏ đói vô hạn.
+Aging increases priority over waiting time. This prevents low-priority activations from starving indefinitely.
 
-### 15.3. Giới hạn bonus
+### 15.3. Capping Bonuses
 
-Nếu bonus không có giới hạn, một request chờ rất lâu có thể vượt qua luật chặn hoặc luật bảo mật. Nên chia priority theo tier hoặc tách policy bắt buộc khỏi queue scheduling.
+If bonuses are unbounded, a request waiting for a very long time could bypass blocking or security rules. Priority should be split into tiers or mandatory policies separated from queue scheduling.
 
-### 15.4. Ưu tiên không đồng nghĩa với cam kết thời gian
+### 15.4. Priority Does Not Guarantee Timing
 
-Priority chỉ ảnh hưởng thứ tự tương đối. Nó không bảo đảm một activation được chạy trước một thời điểm nhất định nếu tài nguyên thiếu hoặc worker gặp lỗi. SLA cần thêm capacity planning và monitoring.
+Priority only affects relative order. It does not guarantee an activation runs before a specific time if resources are scarce or workers fail. SLAs also require capacity planning and monitoring.
 
-## 16. Priority và độ tin cậy của tác dụng phụ
+## 16. Priority and Side-Effect Reliability
 
-Action của luật có thể gửi email, tạo đơn hàng, thu tiền hoặc gọi dịch vụ ngoài. Thứ tự luật ảnh hưởng đến thời điểm tác dụng phụ xảy ra.
+Rule actions may send emails, create orders, charge payments, or call external services. Rule order affects when side effects occur.
 
-### 16.1. Tách đánh giá khỏi thực thi
+### 16.1. Separating Evaluation from Execution
 
-Một cách thiết kế là luật chỉ tạo đề xuất hoặc command. Một bước riêng chọn kết quả rồi thực thi action.
+One design approach is for rules to only create recommendations or commands. A separate step selects the outcome and executes the action.
 
 ~~~text
 rule "suggest_approval" {
@@ -801,27 +801,27 @@ rule "suggest_rejection" {
 }
 ~~~
 
-Một decision resolver chọn recommendation hợp lệ, sau đó mới thực hiện tác dụng phụ.
+A decision resolver picks the valid recommendation before executing side effects.
 
-### 16.2. Transaction boundary
+### 16.2. Transaction Boundaries
 
-Nếu nhiều action cần cập nhật cùng dữ liệu, dùng transaction để tránh commit một phần.
+If multiple actions must update the same data, use transactions to avoid partial commits.
 
-### 16.3. Outbox và idempotency
+### 16.3. Outbox and Idempotency
 
-Với thông báo hoặc service call, có thể ghi command vào outbox trong cùng transaction với quyết định. Consumer xử lý command bằng idempotency key để retry an toàn.
+For notifications or service calls, commands can be written to an outbox within the same transaction as the decision. Consumers process commands using an idempotency key for safe retries.
 
-### 16.4. Không dùng priority làm cơ chế rollback
+### 16.4. Do Not Use Priority as a Rollback Mechanism
 
-Nếu luật priority thấp đã chạy và gửi email, việc một luật priority cao chạy sau không thể tự động thu hồi email. Cần thiết kế phase, decision arbitration hoặc action trì hoãn cho đến khi quyết định cuối cùng được chốt.
+If a low-priority rule has already run and sent an email, a high-priority rule running later cannot automatically recall the email. Design phases, decision arbitration, or defer actions until the final decision is committed.
 
-## 17. Debug và giải thích vì sao một luật được chạy trước
+## 17. Debugging and Explaining Why a Rule Ran First
 
-Một DSL luật cần khả năng giải thích thứ tự thực thi. Khi kết quả không như mong đợi, người vận hành cần biết activation nào đã cạnh tranh và tiêu chí nào quyết định.
+A rule DSL needs the ability to explain execution order. When results are unexpected, operators need to know which activations competed and which criteria decided the winner.
 
-### 17.1. Agenda trace
+### 17.1. Agenda Trace
 
-Một trace có thể ghi:
+A trace can record:
 
 ~~~text
 10:00:00.010 Activation created: block_suspicious_request
@@ -833,178 +833,178 @@ Một trace có thể ghi:
 10:00:00.019 Cancelled: validate_complete_profile (decision became terminal)
 ~~~
 
-### 17.2. Giải thích tiêu chí chọn
+### 17.2. Explaining Selection Criteria
 
-Debugger có thể hiển thị:
-- Priority của activation.
-- Group hiện tại.
-- Các tiêu chí tie-break.
-- Activation nào đứng trước.
-- Activation nào bị hủy.
-- Fact nào làm điều kiện thay đổi.
+A debugger can display:
+- Activation priority.
+- Current group.
+- Tie-break criteria.
+- Which activations ranked ahead.
+- Which activations were cancelled.
+- Which facts caused conditions to change.
 
-### 17.3. Audit record
+### 17.3. Audit Records
 
-Với quyết định quan trọng, nên ghi:
-- Rule ID và version.
-- Input hoặc fact version.
-- Priority được dùng.
-- Kết quả rule.
-- Người hoặc service khởi tạo.
-- Thời điểm và correlation ID.
+For critical decisions, record:
+- Rule ID and version.
+- Input or fact version.
+- Priority used.
+- Rule outcome.
+- Initiating user or service.
+- Timestamp and correlation ID.
 
-Không nên log toàn bộ dữ liệu nhạy cảm nếu không cần.
+Do not log full sensitive data unnecessarily.
 
 ### 17.4. Reproducibility
 
-Để tái hiện quyết định, cần lưu phiên bản rule set, configuration, input snapshot và policy điều phối. Chỉ lưu tên luật cuối cùng có thể không đủ để giải thích kết quả.
+To reproduce a decision, store the rule set version, configuration, input snapshot, and orchestration policy. Storing only the final rule name may not be enough to explain the outcome.
 
-## 18. Quản lý phiên bản và thay đổi priority
+## 18. Versioning and Changing Priority
 
-Thay đổi priority có thể làm thay đổi kết quả nghiệp vụ dù điều kiện và action của luật không đổi.
+Changing priority can alter business outcomes even when rule conditions and actions remain unchanged.
 
-Ví dụ, tăng priority của luật VIP có thể khiến nó chạy trước luật giảm giá chung. Nếu hai luật ghi cùng field, giá trị cuối có thể thay đổi.
+For example, raising the priority of a VIP rule may cause it to run before a general discount rule. If both rules write to the same field, the final value may change.
 
-### 18.1. Priority là một phần semantics
+### 18.1. Priority Is Part of Semantics
 
-Không nên coi priority chỉ là metadata trình bày. Trong nhiều hệ thống, nó ảnh hưởng trực tiếp đến hành vi chương trình.
+Do not treat priority merely as presentation metadata. In many systems, it directly affects program behavior.
 
-### 18.2. Review thay đổi
+### 18.2. Reviewing Changes
 
-Một thay đổi priority nên được review cùng:
-- Luật bị ảnh hưởng.
-- Các luật có điều kiện giao nhau.
-- Fact được đọc và ghi.
-- Activation group hoặc agenda group.
-- Kết quả với dữ liệu đại diện.
+A priority change should be reviewed alongside:
+- Affected rules.
+- Rules with overlapping conditions.
+- Facts read and written.
+- Activation groups or agenda groups.
+- Outcomes on representative data.
 
 ### 18.3. Versioning
 
-Có thể version rule set hoặc decision model. Audit nên ghi phiên bản đã được dùng cho từng quyết định.
+Rule sets or decision models can be versioned. Audits should record the exact version used for each decision.
 
 ### 18.4. Migration
 
-Khi đổi semantics priority, cần xem xét các rule set cũ. Ví dụ, trước đây số nhỏ hơn được ưu tiên nhưng version mới dùng số lớn hơn. Chuyển đổi phải có migration rõ, tránh đảo ngược thứ tự ngoài ý muốn.
+When changing priority semantics, review older rule sets. For instance, previously smaller numbers had priority, whereas the new version prioritizes larger numbers. Transitions require explicit migration to prevent unintended order reversals.
 
 ### 18.5. Rollback
 
-Nếu thay đổi priority gây kết quả sai, có thể rollback rule version hoặc config. Với workflow đang chạy, cần xác định instance tiếp tục dùng version cũ hay chuyển sang version mới.
+If a priority change causes incorrect results, rule versions or configs can be rolled back. For in-flight workflows, specify whether instances continue with the old version or migrate to the new version.
 
-## 19. Kiểm thử độ ưu tiên luật
+## 19. Testing Rule Priority
 
-Kiểm thử priority cần tập trung vào những trường hợp nhiều luật cùng đủ điều kiện và có thể xung đột.
+Priority testing should focus on cases where multiple rules are simultaneously eligible and may conflict.
 
-### 19.1. Kiểm thử luật đơn
+### 19.1. Single-Rule Tests
 
-Xác nhận:
-- Luật đủ điều kiện được kích hoạt.
-- Luật không đủ điều kiện không tạo activation.
-- Priority mặc định đúng.
-- Priority âm hoặc ngoài miền bị xử lý đúng.
+Verify:
+- Eligible rules activate.
+- Ineligible rules do not create activations.
+- Default priority is correct.
+- Negative or out-of-range priorities are handled properly.
 
-### 19.2. Kiểm thử hai luật cạnh tranh
+### 19.2. Two Competing Rules Tests
 
-Tạo input làm hai luật cùng match. Xác nhận luật có priority cao hơn được chọn theo quy ước.
+Create inputs where two rules match simultaneously. Verify the higher-priority rule is selected per convention.
 
-### 19.3. Kiểm thử tie-break
+### 19.3. Tie-Break Tests
 
-Cho hai activation có cùng priority. Xác nhận tiêu chí tiếp theo như specificity, recency hoặc sequence number được áp dụng đúng.
+Provide two activations with equal priority. Verify the next criterion such as specificity, recency, or sequence number is applied correctly.
 
-### 19.4. Kiểm thử group
+### 19.4. Group Tests
 
-Xác nhận:
-- Priority trong cùng agenda group.
-- Thứ tự focus giữa group.
-- Activation group hủy các activation còn lại.
-- Ruleflow group chỉ chạy khi được kích hoạt.
+Verify:
+- Priority within the same agenda group.
+- Focus order across groups.
+- Activation group cancels remaining activations.
+- Ruleflow group runs only when activated.
 
-### 19.5. Kiểm thử fact update
+### 19.5. Fact Update Tests
 
-Luật đầu tiên thay đổi fact làm luật khác được kích hoạt hoặc hủy. Xác nhận agenda được cập nhật và activation stale không chạy.
+The first rule updates a fact causing another rule to activate or cancel. Verify the agenda updates and stale activations do not run.
 
-### 19.6. Kiểm thử vòng lặp
+### 19.6. Loop Tests
 
-Tạo tập luật có khả năng kích hoạt qua lại. Xác nhận no-loop, refraction, giới hạn firing hoặc state transition ngăn vòng lặp theo thiết kế.
+Create a rule set capable of mutual triggering. Verify `no-loop`, refraction, firing limits, or state transitions prevent loops as designed.
 
-### 19.7. Kiểm thử priority động
+### 19.7. Dynamic Priority Tests
 
-Thay đổi urgency, deadline hoặc fact liên quan. Xác nhận thời điểm tính lại priority đúng và giá trị được giới hạn.
+Change urgency, deadlines, or related facts. Verify priority recomputation timing is correct and values remain bounded.
 
-### 19.8. Kiểm thử đồng thời
+### 19.8. Concurrency Tests
 
-Cho nhiều activation cùng cập nhật một fact. Kiểm tra transaction, conflict detection, lock hoặc actor bảo vệ trạng thái.
+Have multiple activations concurrently update a fact. Check transactions, conflict detection, locks, or actors protecting state.
 
-### 19.9. Kiểm thử xác định
+### 19.9. Determinism Tests
 
-Chạy lại cùng input snapshot, rule version và config nhiều lần. Kết quả và trace cần giống nhau nếu DSL cam kết deterministic execution.
+Re-run the same input snapshot, rule version, and config multiple times. Outcomes and traces must match if the DSL promises deterministic execution.
 
-### 19.10. Kiểm thử hồi quy
+### 19.10. Regression Tests
 
-Khi thay priority, chạy lại tập tình huống nghiệp vụ đại diện để phát hiện quyết định bị thay đổi ngoài dự kiến.
+When changing priority, re-run representative business scenarios to detect unexpectedly altered decisions.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common Design Mistakes
 
-### 20.1. Nghĩ rằng priority cao luôn thắng
+### 20.1. Assuming High Priority Always Wins
 
-Priority có thể chỉ áp dụng trong một agenda group hoặc một phase. Activation group và flow state có thể loại activation trước khi so sánh priority.
+Priority may apply only within an agenda group or phase. Activation groups and flow states may eliminate activations before priority is compared.
 
-### 20.2. Không quy định chiều ưu tiên
+### 20.2. Not Specifying Priority Direction
 
-Nếu người viết không biết 100 hay 1 được ưu tiên trước, lỗi cấu hình rất dễ xảy ra. Tài liệu DSL và validator phải công bố quy ước.
+If authors do not know whether 100 or 1 comes first, configuration errors easily occur. DSL documentation and validators must publish the convention.
 
-### 20.3. Dùng priority để mô tả toàn bộ quy trình
+### 20.3. Using Priority to Model the Entire Workflow
 
-Một quy trình nhiều giai đoạn nên được mô tả bằng phase hoặc ruleflow. Dùng priority 10000, 9000, 8000 để giả lập workflow làm cấu hình khó hiểu.
+A multi-stage process should be modeled with phases or ruleflows. Using priorities like 10000, 9000, 8000 to emulate workflows makes configurations hard to understand.
 
-### 20.4. Cho nhiều luật ghi cùng một field
+### 20.4. Letting Multiple Rules Write the Same Field
 
-Luật ưu tiên cao chạy trước nhưng luật thấp hơn ghi đè sau. Hãy dùng guard, terminal state, activation group hoặc decision resolver.
+A high-priority rule runs first, only to be overwritten by a lower-priority rule afterward. Use guards, terminal states, activation groups, or a decision resolver.
 
-### 20.5. Không có tie-break xác định
+### 20.5. Lacking a Deterministic Tie-Breaker
 
-Hai activation cùng priority có thể được chọn theo thứ tự nội bộ không ổn định. Cần một tiêu chí cuối cùng như sequence number hoặc rule ID.
+Two activations with equal priority might be selected in an unstable internal order. A final criterion such as sequence number or rule ID is required.
 
-### 20.6. Priority động không giới hạn
+### 20.6. Unbounded Dynamic Priority
 
-Input có thể làm priority tăng bất thường, vượt qua luật hệ thống hoặc gây starvation. Cần range và policy kiểm soát.
+Inputs can inflate priority abnormally, bypassing system rules or causing starvation. Bounds and control policies are required.
 
-### 20.7. Dùng side effect trong điều kiện
+### 20.7. Using Side Effects in Conditions
 
-Nếu điều kiện có thể gửi request hoặc thay đổi dữ liệu, việc engine đánh giá lại hay reorder predicate có thể gây tác dụng phụ lặp. Điều kiện nên thuần.
+If conditions send requests or mutate data, engine re-evaluation or predicate reordering can cause repeated side effects. Conditions should be pure.
 
-### 20.8. Không xử lý activation stale
+### 20.8. Not Handling Stale Activations
 
-Activation tạo từ fact cũ có thể chạy sau khi quyết định đã chốt. Cần kiểm tra version hoặc hủy activation khi fact thay đổi.
+Activations created from old facts might run after a decision is finalized. Check versions or cancel activations when facts change.
 
-### 20.9. Bỏ qua concurrency
+### 20.9. Ignoring Concurrency
 
-Priority không ngăn hai worker cùng ghi dữ liệu. Cần cơ chế transaction và đồng bộ riêng.
+Priority does not prevent two workers from writing data simultaneously. Separate transaction and synchronization mechanisms are needed.
 
-### 20.10. Không lưu trace
+### 20.10. Not Recording Traces
 
-Khi kết quả bất ngờ, thiếu agenda trace và rule version khiến việc điều tra rất khó. Nên lưu đủ thông tin giải thích quyết định.
+When unexpected outcomes occur, lacking an agenda trace and rule version makes investigation very difficult. Store sufficient information to explain decisions.
 
-## 21. Quy trình thiết kế priority cho DSL luật
+## 21. Workflow for Designing Priority in a Rule DSL
 
-Một quy trình có thể thực hiện như sau:
+A workflow may follow these steps:
 
-1. Xác định execution model: forward chaining, sequential, stateless hay ruleflow.
-2. Xác định khái niệm activation, conflict set và agenda.
-3. Chọn quy ước priority, giá trị mặc định và miền giá trị.
-4. Xác định phạm vi so sánh: toàn cục, theo agenda group hay theo phase.
-5. Chọn tie-breaker và thứ tự ưu tiên giữa các tiêu chí.
-6. Xác định cách xử lý priority động và thời điểm tính lại.
-7. Phân nhóm luật bằng agenda group, activation group hoặc phase nếu cần.
-8. Xác định luật nào được phép ghi cùng một fact.
-9. Thiết kế guard, terminal state, refraction và giới hạn firing để ngăn vòng lặp.
-10. Quy định hành vi khi chạy song song và khi có conflict cập nhật.
-11. Thiết kế agenda trace, audit và versioning.
-12. Kiểm thử các trường hợp nhiều luật cùng match, tie, stale activation và concurrency.
-13. Đánh giá thay đổi priority bằng regression scenarios trước khi phát hành.
+1. Define the execution model: forward chaining, sequential, stateless, or ruleflow.
+2. Define activation, conflict set, and agenda concepts.
+3. Choose the priority convention, default value, and value domain.
+4. Define comparison scope: global, per agenda group, or per phase.
+5. Choose tie-breakers and precedence among criteria.
+6. Define dynamic priority handling and recomputation timing.
+7. Group rules using agenda groups, activation groups, or phases if needed.
+8. Identify which rules are permitted to write to the same fact.
+9. Design guards, terminal states, refraction, and firing limits to prevent loops.
+10. Specify behavior under parallel execution and update conflicts.
+11. Design agenda traces, auditing, and versioning.
+12. Test multi-rule matches, ties, stale activations, and concurrency.
+13. Evaluate priority changes against regression scenarios before release.
 
-## 22. Ví dụ tổng hợp: quyết định yêu cầu vay
+## 22. Comprehensive Example: Loan Application Decision
 
-Giả sử hệ thống đánh giá yêu cầu vay có các luật sau:
+Suppose a loan application evaluation system has the following rules:
 
 ~~~text
 decision "loan_application" {
@@ -1059,74 +1059,74 @@ decision "loan_application" {
 }
 ~~~
 
-### 22.1. Screening trước assessment
+### 22.1. Screening Before Assessment
 
-Nếu application có fraudScore >= 90, luật block_fraud được kích hoạt. Quy trình có thể kết thúc ở trạng thái BLOCKED hoặc chuyển thẳng đến phase notify tùy flow.
+If an application has `fraudScore >= 90`, `block_fraud` is activated. The process can terminate in the `BLOCKED` state or jump directly to the `notify` phase depending on the flow.
 
-### 22.2. Priority trong cùng phase
+### 22.2. Priority Within the Same Phase
 
-Trong assessment, nếu nhiều recommendation cùng được tạo, priority có thể xác định đề xuất được chọn trước. Tuy nhiên, cần policy resolve rõ ràng: chọn một recommendation, kết hợp nhiều recommendation hay yêu cầu UNIQUE.
+In `assessment`, if multiple recommendations are generated simultaneously, priority can determine which recommendation is selected first. However, an explicit resolve policy is needed: select one recommendation, combine multiple recommendations, or require `UNIQUE`.
 
-### 22.3. Tách recommendation và quyết định cuối
+### 22.3. Separating Recommendations from the Final Decision
 
-Các luật assessment không ghi trực tiếp application.decision. Chúng phát recommendation. Phase resolve chọn một kết quả và commit một lần, giảm nguy cơ luật sau ghi đè kết quả trước.
+`assessment` rules do not write directly to `application.decision`. They emit recommendations. The `resolve` phase picks one result and commits once, reducing the risk of later rules overwriting earlier results.
 
-### 22.4. Notify sau khi quyết định chốt
+### 22.4. Notifying After the Decision Is Finalized
 
-Luật gửi thông báo chỉ chạy sau khi phase resolve đã commit decision. Điều này tránh gửi thông báo dựa trên một kết quả tạm thời.
+The notification rule only runs after the `resolve` phase has committed the decision. This avoids sending notices based on an intermediate result.
 
 ### 22.5. Trace
 
-Một trace có thể giải thích:
-- Luật nào đã match.
-- Priority từng activation.
-- Phase đang chạy.
-- Luật nào được chọn.
-- Recommendation nào bị loại.
-- Vì sao quyết định cuối cùng được commit.
+A trace can explain:
+- Which rules matched.
+- Priority of each activation.
+- Which phase was running.
+- Which rule was selected.
+- Which recommendations were discarded.
+- Why the final decision was committed.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Exercises
 
-### Bài 1: Quy ước priority
+### Exercise 1: Priority Convention
 
-Một DSL quy định số lớn hơn được ưu tiên trước và priority mặc định bằng 0. Hãy xác định thứ tự của bốn luật có priority lần lượt là 10, 0, 50 và -5. Giải thích vì sao phải có tie-break khi hai luật cùng priority.
+A DSL specifies that larger numbers take precedence and the default priority is 0. Determine the order of four rules with priorities 10, 0, 50, and -5. Explain why a tie-breaker is needed when two rules share the same priority.
 
-### Bài 2: Conflict set
+### Exercise 2: Conflict Set
 
-Ba luật cùng match một fact. Hãy mô tả các bước từ pattern matching đến activation, conflict set, agenda và firing.
+Three rules match the same fact simultaneously. Describe the steps from pattern matching to activation, conflict set, agenda, and firing.
 
-### Bài 3: Priority và specificity
+### Exercise 3: Priority and Specificity
 
-Luật A có priority 20 với một điều kiện rộng. Luật B có priority 20 với ba điều kiện cụ thể. Hãy đề xuất semantics tie-break và nêu giới hạn của việc dùng số điều kiện để đo specificity.
+Rule A has priority 20 with one broad condition. Rule B has priority 20 with three specific conditions. Propose tie-break semantics and state the limitations of using condition count to measure specificity.
 
-### Bài 4: Ghi đè fact
+### Exercise 4: Overwriting Facts
 
-Hai luật cùng cập nhật trường decision. Luật A có priority cao hơn nhưng luật B vẫn chạy sau và ghi đè. Hãy đề xuất ít nhất hai cách thiết kế để bảo vệ quyết định.
+Two rules update the `decision` field. Rule A has higher priority, but Rule B still runs afterward and overwrites it. Propose at least two design approaches to protect the decision.
 
-### Bài 5: Agenda group và activation group
+### Exercise 5: Agenda Group and Activation Group
 
-Giải thích khác nhau giữa nhóm agenda dùng để điều phối giai đoạn xử lý và activation group dùng để loại trừ các activation cạnh tranh.
+Explain the difference between an agenda group used to orchestrate processing stages and an activation group used to mutually exclude competing activations.
 
-### Bài 6: Priority động
+### Exercise 6: Dynamic Priority
 
-Một hàng đợi tính priority từ urgency và thời gian chờ. Hãy thiết kế công thức có giới hạn và giải thích cách tránh starvation hoặc để request không đáng tin tự nâng priority.
+A queue computes priority from urgency and waiting time. Design a bounded formula and explain how to avoid starvation or prevent untrusted requests from inflating their own priority.
 
-### Bài 7: Vòng lặp luật
+### Exercise 7: Rule Loops
 
-Hai luật cập nhật qua lại cùng một fact. Hãy phân tích cách dùng no-loop, refraction, guard và terminal state. Nêu giới hạn của từng cơ chế.
+Two rules mutually update the same fact. Analyze how to use `no-loop`, refraction, guards, and terminal states. State the limitations of each mechanism.
 
-### Bài 8: Decision table
+### Exercise 8: Decision Table
 
-Một decision table có nhiều hàng cùng match. Hãy so sánh FIRST, UNIQUE, PRIORITY và COLLECT, rồi chọn hit policy cho một trường hợp cụ thể.
+A decision table has multiple matching rows. Compare `FIRST`, `UNIQUE`, `PRIORITY`, and `COLLECT`, then select a hit policy for a specific scenario.
 
-### Bài 9: Thực thi song song
+### Exercise 9: Parallel Execution
 
-Hai activation cùng đọc và ghi một trạng thái. Hãy giải thích vì sao priority không ngăn race condition và đề xuất cơ chế đồng bộ phù hợp.
+Two activations read and write the same state simultaneously. Explain why priority does not prevent race conditions and propose an appropriate synchronization mechanism.
 
-### Bài 10: Audit và regression
+### Exercise 10: Audit and Regression
 
-Khi thay priority của một luật từ 20 lên 80, hãy lập danh sách thông tin cần ghi trong audit và tình huống hồi quy cần chạy trước khi phát hành.
+When changing a rule's priority from 20 to 80, list the information to record in the audit and the regression scenarios to run before release.
 
-## Kết luận
+## Conclusion
 
-Độ ưu tiên luật giúp rule engine lựa chọn activation khi nhiều luật cùng thỏa điều kiện. Để cơ chế này đáng tin cậy, DSL cần quy định rõ chiều priority, giá trị mặc định, phạm vi so sánh và tie-breaker. Priority phải được hiểu cùng agenda, activation group, agenda group, phase, fact update và execution mode. Khi nhiều luật có thể ghi cùng dữ liệu, cần guard, terminal state hoặc bước arbitration để tránh ghi đè. Với hệ thống có tác dụng phụ hoặc chạy song song, phải bổ sung transaction, idempotency và concurrency control; priority tự nó không bảo đảm loại trừ hay thứ tự hoàn tất. Agenda trace, versioning và kiểm thử các tình huống xung đột giúp người vận hành giải thích được vì sao một luật chạy trước và kiểm soát tác động khi chính sách ưu tiên thay đổi.
+Rule priority helps a rule engine select activations when multiple rules satisfy their conditions simultaneously. For this mechanism to be reliable, the DSL must clearly define priority direction, default values, comparison scope, and tie-breakers. Priority must be understood alongside the agenda, activation groups, agenda groups, phases, fact updates, and execution modes. When multiple rules can write to the same data, guards, terminal states, or an arbitration step are required to prevent overwrites. For systems with side effects or parallel execution, transactions, idempotency, and concurrency control must be added; priority alone does not guarantee mutual exclusion or completion order. Agenda traces, versioning, and conflict-scenario testing enable operators to explain why a rule ran first and control the impact when priority policies change.

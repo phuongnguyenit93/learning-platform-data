@@ -1,23 +1,23 @@
-# Kết hợp Factory Method hoặc Prototype bên trong một ConcreteFactory
+# Combining Factory Method or Prototype Inside a ConcreteFactory
 
-**Abstract Factory**, **Factory Method** và **Prototype** đều thuộc nhóm mẫu thiết kế khởi tạo (*creational design patterns*), nhưng chúng giải quyết những câu hỏi khác nhau. Abstract Factory xác định **những loại sản phẩm nào phải được tạo theo cùng một họ**. Factory Method cung cấp **một điểm mở rộng thông qua kế thừa để quyết định đối tượng cụ thể được tạo ra**. Prototype tạo sản phẩm mới bằng **sao chép một đối tượng mẫu**.
+**Abstract Factory**, **Factory Method**, and **Prototype** all belong to *creational design patterns*, yet they answer different questions. Abstract Factory determines **which product types must be created together in the same family**. Factory Method provides **an extension point via inheritance to decide which concrete object is created**. Prototype creates new products by **copying a template object**.
 
-Ba mẫu này có thể **kết hợp**, bởi việc chọn **họ sản phẩm** và cơ chế **tạo từng sản phẩm** là hai quyết định độc lập. Một ConcreteFactory trong Abstract Factory có thể trực tiếp gọi `new`, sử dụng Factory Method qua các phương thức được override, hoặc sao chép những prototype đã cấu hình. Client vẫn dùng cùng một interface Abstract Factory.
+These three patterns can be **combined**, because choosing a **product family** and choosing the mechanism for **creating each product** are two independent decisions. A `ConcreteFactory` in Abstract Factory can directly call `new`, use Factory Method via overridden methods, or copy pre-configured prototypes. The client still uses the exact same Abstract Factory interface.
 
-Bài thuộc chương **So sánh mẫu thiết kế** của module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` trong lộ trình **Học về abstract factory trong design pattern**. Trọng tâm là lựa chọn và hiện thực hai cách kết hợp **Factory Method hoặc Prototype bên trong một ConcreteFactory**, hiểu lợi ích, chi phí, giới hạn và cách kiểm chứng kết quả trong Java.
+This lesson belongs to the **Design Pattern Comparison** chapter of module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` in the **Learning Abstract Factory in Design Patterns** track. The focus is choosing and implementing two combinations—**Factory Method or Prototype inside a ConcreteFactory**—and understanding their benefits, costs, limitations, and verification in Java.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **vai trò tạo họ sản phẩm** của Abstract Factory với **cơ chế tạo một sản phẩm** của Factory Method và Prototype.
-- Viết một Abstract Factory sử dụng các **factory method được lớp con override** để khởi tạo từng sản phẩm.
-- Viết một ConcreteFactory **lưu prototype và trả về bản sao độc lập** qua phương thức `copy()`.
-- Nhận biết vì sao **không phải mọi phương thức tên `create...` đều cấu thành mẫu Factory Method** theo nghĩa đầy đủ.
-- Giữ tính nhất quán của họ, kiểm soát trạng thái mutable, tham số constructor và vòng đời.
-- Đánh giá khi nào nên kết hợp mẫu thiết kế và khi nào gọi constructor trực tiếp là đủ.
+- Distinguish Abstract Factory's **role of creating a product family** from Factory Method's and Prototype's **mechanism for creating an individual product**.
+- Write an Abstract Factory that uses **factory methods overridden by subclasses** to instantiate each product.
+- Write a `ConcreteFactory` that **stores prototypes and returns independent copies** via a `copy()` method.
+- Recognize why **not every method named `create...` constitutes the Factory Method pattern** in the full sense.
+- Preserve family consistency and control mutable state, constructor parameters, and lifecycles.
+- Evaluate when combining patterns is worthwhile and when calling constructors directly is enough.
 
-## 1. Ba mẫu giải quyết ba câu hỏi khác nhau
+## 1. Three Patterns Answer Three Different Questions
 
-Giả sử ứng dụng có hai loại sản phẩm `Button` và `Checkbox`, với hai họ giao diện **Windows** và **macOS**:
+Suppose an application has two product types `Button` and `Checkbox`, with two UI families **Windows** and **macOS**:
 
 ~~~java
 interface GUIFactory {
@@ -26,26 +26,26 @@ interface GUIFactory {
 }
 ~~~
 
-| Mẫu thiết kế | Câu hỏi chính | Vai trò trong ví dụ GUI |
+| Design pattern | Core question | Role in the GUI example |
 | --- | --- | --- |
-| **Abstract Factory** | Làm sao tạo **nhiều loại sản phẩm liên quan** thuộc một họ mà client không phụ thuộc lớp cụ thể? | `GUIFactory` định nghĩa `createButton()` và `createCheckbox()`; Windows/Mac factory tạo sản phẩm tương ứng |
-| **Factory Method** | Làm sao cho lớp con quyết định **implementation nào được khởi tạo**, trong khi lớp cha giữ quy trình chung? | Một lớp cha cài đặt luồng tạo, gọi `protected createRawButton()` để lớp Windows/Mac override |
-| **Prototype** | Làm sao tạo đối tượng bằng **sao chép từ một mẫu đã cấu hình**? | ConcreteFactory giữ `Button`/`Checkbox` mẫu và gọi `copy()` để cung cấp sản phẩm |
+| **Abstract Factory** | How do we create **multiple related product types** belonging to a family without coupling the client to concrete classes? | `GUIFactory` defines `createButton()` and `createCheckbox()`; Windows/Mac factories create the corresponding products |
+| **Factory Method** | How do we let subclasses decide **which implementation is instantiated** while the superclass holds the shared workflow? | A superclass implements the creation flow and calls `protected createRawButton()` for Windows/Mac subclasses to override |
+| **Prototype** | How do we create objects by **copying from a configured template**? | `ConcreteFactory` holds template `Button`/`Checkbox` instances and calls `copy()` to supply products |
 
-Điểm cần nắm: **Abstract Factory chọn bộ sản phẩm về mặt hợp đồng**, còn Factory Method hay Prototype là một lựa chọn **hiện thực hóa** quá trình tạo đối tượng. Chúng không buộc phải xuất hiện cùng nhau.
+Key point to grasp: **Abstract Factory selects the product suite at the contract level**, whereas Factory Method or Prototype is an **implementation** choice for the object-creation process. They do not have to appear together.
 
-### Hai trục độc lập
+### Two Independent Axes
 
-| Trục | Lựa chọn | Thay đổi ở đâu? |
+| Axis | Options | Where does it change? |
 | --- | --- | --- |
-| **Họ sản phẩm** | Windows, macOS, Linux... | Chọn `ConcreteFactory` phù hợp |
-| **Cơ chế tạo sản phẩm** | Gọi `new`, Factory Method, Prototype, DI provider... | Chi tiết bên trong factory |
+| **Product family** | Windows, macOS, Linux... | Choose the appropriate `ConcreteFactory` |
+| **Product creation mechanism** | Direct `new`, Factory Method, Prototype, DI provider... | Internal details inside the factory |
 
-Một `WindowsGUIFactory` có thể thay cách tạo `WindowsButton` từ constructor sang Factory Method mà `GUIFactory` không đổi. Tương tự, một `MacGUIFactory` có thể dùng prototype vì mỗi widget có cấu hình ban đầu phức tạp. **Client không nhất thiết biết hay quan tâm cơ chế nào được sử dụng**.
+A `WindowsGUIFactory` can switch how `WindowsButton` is created from a constructor to Factory Method without changing `GUIFactory`. Likewise, a `MacGUIFactory` can use prototypes because each widget has complex initial configuration. **The client does not need to know or care which mechanism is used**.
 
-## 2. Cấu trúc tối thiểu: Abstract Factory với constructor trực tiếp
+## 2. Minimal Structure: Abstract Factory with Direct Constructors
 
-Trước khi kết hợp thêm mẫu, cần có một cấu trúc nền rõ ràng:
+Before combining additional patterns, we need a clear baseline structure:
 
 ~~~java
 interface Button {
@@ -74,7 +74,7 @@ final class WindowsGUIFactory implements GUIFactory {
 }
 ~~~
 
-`WindowsButton` và `WindowsCheckbox` ở đoạn trên được giả định đã có và cùng triển khai các product interface. Client chỉ phụ thuộc `GUIFactory`:
+`WindowsButton` and `WindowsCheckbox` in the snippet above are assumed to already exist and implement the product interfaces. The client depends only on `GUIFactory`:
 
 ~~~java
 final class Screen {
@@ -93,17 +93,17 @@ final class Screen {
 }
 ~~~
 
-Cách này đã là một triển khai **Abstract Factory hợp lệ**. Nếu constructor đơn giản, không có logic chung cần tái sử dụng và không có cấu hình mẫu phức tạp, **không nhất thiết cần thêm Factory Method hoặc Prototype**.
+This is already a **valid Abstract Factory** implementation. If constructors are simple, there is no shared logic to reuse, and there is no complex template configuration, **there is no need to add Factory Method or Prototype**.
 
-Khi nào một cơ chế khác có giá trị? Chẳng hạn:
+When does another mechanism add value? For instance:
 
-- Mọi factory phải làm chung một quy trình **kiểm tra kết quả**, chuẩn hóa thuộc tính hoặc ghi nhận số liệu, nhưng lớp con cần quyết định sản phẩm cụ thể.
-- Sản phẩm có một **trạng thái cấu hình mẫu** tốn công xây dựng; mỗi lần tạo sản phẩm cần bắt đầu từ trạng thái đó rồi có thể thay đổi độc lập.
-- Có nhiều cách tạo sản phẩm trong cùng một họ và cần một điểm mở rộng rõ ràng để thay đổi cơ chế tạo mà không sửa quy trình chung.
+- Every factory must run a shared workflow of **result validation**, attribute normalization, or metric recording, while subclasses decide the concrete product.
+- Products have a **template configuration state** that is costly to build; each product creation needs to start from that state and then vary independently.
+- There are multiple ways to create products within a family and you need a clear extension point to swap creation mechanics without editing the shared workflow.
 
-## 3. Kết hợp với Factory Method: lớp cha giữ quy trình, lớp con chọn sản phẩm
+## 3. Combining with Factory Method: Superclass Holds Workflow, Subclasses Pick Products
 
-Trong **Factory Method**, một lớp creator thường có một thao tác chung và gọi một **phương thức có thể được override** để lấy sản phẩm cụ thể. Khi áp dụng cùng Abstract Factory, ta có thể tạo lớp nền `ValidatingGUIFactory`:
+In **Factory Method**, a creator class typically has a shared operation and calls an **overridable method** to obtain the concrete product. When applied alongside Abstract Factory, we can introduce a base class `ValidatingGUIFactory`:
 
 ~~~java
 abstract class ValidatingGUIFactory implements GUIFactory {
@@ -126,14 +126,14 @@ abstract class ValidatingGUIFactory implements GUIFactory {
 }
 ~~~
 
-Ở đây:
+Here:
 
-1. `GUIFactory` vẫn là **Abstract Factory**: mô tả hai **loại sản phẩm** mà mọi factory phải tạo.
-2. `ValidatingGUIFactory.createButton()` và `createCheckbox()` giữ **quy trình chung**, trong ví dụ là kiểm tra khác `null`.
-3. `createRawButton()` và `createRawCheckbox()` là các **Factory Method hook**: lớp con override để lựa chọn cách tạo một sản phẩm cụ thể.
-4. Hai phương thức public được đánh dấu `final` để lớp con không vô tình bỏ qua bước kiểm tra chung. Đây là một quyết định thiết kế, không phải yêu cầu bắt buộc của mẫu.
+1. `GUIFactory` remains the **Abstract Factory**: it describes the two **product types** every factory must create.
+2. `ValidatingGUIFactory.createButton()` and `createCheckbox()` hold the **shared workflow**, which in this example is checking for non-`null`.
+3. `createRawButton()` and `createRawCheckbox()` are **Factory Method hooks**: subclasses override them to decide how each concrete product is created.
+4. Both public methods are marked `final` so subclasses cannot accidentally bypass the shared validation step. This is a design choice, not a mandatory requirement of the pattern.
 
-ConcreteFactory Windows chỉ cần định nghĩa các điểm mở rộng:
+The Windows `ConcreteFactory` only needs to define the extension points:
 
 ~~~java
 final class WindowsGUIFactory extends ValidatingGUIFactory {
@@ -149,7 +149,7 @@ final class WindowsGUIFactory extends ValidatingGUIFactory {
 }
 ~~~
 
-Mac factory hiện thực tương ứng:
+The Mac factory implements them analogously:
 
 ~~~java
 final class MacGUIFactory extends ValidatingGUIFactory {
@@ -165,13 +165,13 @@ final class MacGUIFactory extends ValidatingGUIFactory {
 }
 ~~~
 
-Đây là sự kết hợp rõ ràng giữa **Abstract Factory** và cơ chế **Factory Method**: các factory tạo **bộ sản phẩm**, còn các hook trong từng ConcreteFactory chọn **cách tạo mỗi thành viên**.
+This is a clean combination of **Abstract Factory** and the **Factory Method** mechanism: the factories produce **a product suite**, while hooks in each `ConcreteFactory` pick **how each member is created**.
 
-### Một nhầm lẫn thường gặp về tên gọi
+### A Common Naming Confusion
 
-Vì `GUIFactory` có phương thức `createButton()`, đôi khi người học kết luận rằng “Abstract Factory tự động là Factory Method”. Các mẫu có quan hệ gần gũi, nhưng trong thiết kế cụ thể **chỉ đặt tên `create...` chưa đủ để chứng minh cấu trúc Factory Method**. Điểm quan trọng của ví dụ là **lớp cha khai báo phương thức tạo có thể override và một thao tác chung gọi phương thức ấy**, trao quyền chọn sản phẩm cho lớp con.
+Because `GUIFactory` has a `createButton()` method, learners sometimes conclude that "Abstract Factory is automatically Factory Method". The patterns are closely related, yet in a concrete design **simply naming a method `create...` is not enough to prove the Factory Method structure**. What matters in the example is that **a superclass declares an overridable creation method and a shared operation calls it**, delegating product selection to subclasses.
 
-Ngược lại, việc một concrete factory đơn giản viết `return new WindowsButton()` đã hoàn toàn đáp ứng Abstract Factory mà không cần thêm một tầng creator riêng.
+Conversely, a concrete factory simply writing `return new WindowsButton()` already satisfies Abstract Factory completely without needing an extra creator layer.
 
 ~~~mermaid
 classDiagram
@@ -200,9 +200,9 @@ classDiagram
     ValidatingGUIFactory <|-- MacGUIFactory
 ~~~
 
-## 4. Ví dụ Java hoàn chỉnh cho cách kết hợp Factory Method
+## 4. Complete Java Example for Combining with Factory Method
 
-Toàn bộ mã sau thuộc **một file độc lập `FactoryMethodDemo.java`**, có thể biên dịch bằng Java 8 trở lên. Chỉ lớp `FactoryMethodDemo` được khai báo `public`. Các đoạn ở mục trước chỉ để giải thích, không dán lại vào cùng file.
+All code below belongs to **a single standalone file `FactoryMethodDemo.java`**, compilable with Java 8 or later. Only class `FactoryMethodDemo` is declared `public`. The snippets from the previous section were for explanation only and should not be pasted into the same file.
 
 ~~~java
 import java.util.Objects;
@@ -248,7 +248,7 @@ final class MacCheckbox implements Checkbox {
     }
 }
 
-// Quy trình tạo chung + các Factory Method hook.
+// Shared creation workflow + Factory Method hooks.
 abstract class ValidatingGUIFactory implements GUIFactory {
     @Override
     public final Button createButton() {
@@ -314,14 +314,14 @@ public final class FactoryMethodDemo {
 }
 ~~~
 
-Các lệnh chạy nếu lưu file ở thư mục làm việc dành riêng cho ví dụ:
+Commands to run if saved in a dedicated working directory for the example:
 
 ~~~bash
 javac FactoryMethodDemo.java
 java FactoryMethodDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 Windows button
@@ -330,25 +330,25 @@ macOS button
 macOS checkbox
 ~~~
 
-**Quan sát:** `Screen` không biết Windows/Mac cũng không biết các hook `createRaw...()`. Nó chỉ gọi hai phương thức của `GUIFactory`. Lớp `ValidatingGUIFactory` kiểm tra `null` một lần cho mọi họ; lớp con quyết định implementation cụ thể cho từng sản phẩm.
+**Observation:** `Screen` knows neither Windows/Mac nor the `createRaw...()` hooks. It only calls the two methods of `GUIFactory`. `ValidatingGUIFactory` performs the `null` check once for every family; subclasses decide the concrete implementation for each product.
 
-### Khi nào cách này có ích?
+### When Is This Approach Helpful?
 
-- Nhiều ConcreteFactory cần **cùng một quy trình tạo**: validation, cấp mã định danh, ghi nhận số liệu hoặc kiểm tra cấu hình, và mỗi lớp con chỉ khác bước khởi tạo.
-- Quy tắc chung đủ ổn định để kế thừa; các hook có ranh giới rõ ràng, không buộc lớp con hiểu quá nhiều chi tiết nội bộ.
-- Ứng dụng đã dùng một **lớp cơ sở** cho các factory và cần điểm mở rộng tạo sản phẩm nhất quán.
+- Multiple ConcreteFactories share **the same creation workflow**—validation, ID assignment, metric recording, or configuration checks—and each subclass differs only in the instantiation step.
+- The shared rules are stable enough for inheritance; hooks have clear boundaries and do not force subclasses to understand excessive internal details.
+- The application already uses a **base class** for factories and needs a consistent product-creation extension point.
 
-### Đánh đổi
+### Trade-offs
 
-Phương án này bổ sung **kế thừa** và thêm các phương thức hook. Nếu việc tạo chỉ có một lệnh `new` và không có quy trình chung đáng kể, lớp `ValidatingGUIFactory` có thể là một abstraction thừa. Nếu các bước tạo rất khác nhau theo biến thể, một quy trình chung duy nhất có thể trở nên rối rắm hoặc ép lớp con vào luồng xử lý không phù hợp.
+This option adds **inheritance** and extra hook methods. If creation is just a single `new` call with no meaningful shared workflow, `ValidatingGUIFactory` can become an unnecessary abstraction. If creation steps vary widely across variants, a single shared workflow can grow tangled or force subclasses into an awkward flow.
 
-Ngoài ra, kiểm tra `null` **không tự bảo đảm** cả hai sản phẩm thuộc đúng họ: `WindowsGUIFactory.createRawCheckbox()` vẫn có thể nhầm trả `new MacCheckbox()`. Cần có kiểm thử riêng theo họ sản phẩm.
+Additionally, a `null` check **does not automatically guarantee** both products belong to the right family: `WindowsGUIFactory.createRawCheckbox()` could still mistakenly return `new MacCheckbox()`. Dedicated per-family tests are required.
 
-## 5. Kết hợp với Prototype: ConcreteFactory sao chép đối tượng mẫu
+## 5. Combining with Prototype: ConcreteFactory Copies Template Objects
 
-**Prototype** sử dụng một đối tượng được cấu hình sẵn làm **mẫu**. Khi cần sản phẩm mới, factory gọi một thao tác như `copy()` trên mẫu thay vì tự dựng lại mọi thuộc tính từ đầu.
+**Prototype** uses a pre-configured object as a **template**. When a new product is needed, the factory calls an operation like `copy()` on the template instead of reconstructing all attributes from scratch.
 
-Ví dụ, một ô chọn mang theme, trạng thái mặc định và nhiều thuộc tính trình bày. Một ConcreteFactory có thể giữ hai mẫu:
+For example, a checkbox carries a theme, a default state, and multiple presentation attributes. A ConcreteFactory can hold two templates:
 
 ~~~java
 final class DarkGUIFactory implements GUIFactory {
@@ -369,7 +369,7 @@ final class DarkGUIFactory implements GUIFactory {
 }
 ~~~
 
-Ở đây interface sản phẩm phải công bố `copy()` (hoặc ConcreteFactory phụ thuộc vào một interface prototype riêng):
+Here, the product interfaces must expose `copy()` (or ConcreteFactory depends on a separate prototype interface):
 
 ~~~java
 interface Button {
@@ -385,7 +385,7 @@ interface Checkbox {
 }
 ~~~
 
-Factory vẫn thực hiện hợp đồng **Abstract Factory** là tạo `Button` và `Checkbox` thuộc họ Dark; cách làm cụ thể của nó là **sao chép prototype**. `LightGUIFactory` có thể giữ hai mẫu Light và dùng đúng cơ chế đó.
+The factory still fulfills the **Abstract Factory** contract of creating Dark-family `Button` and `Checkbox` objects; its concrete approach is **copying prototypes**. `LightGUIFactory` can hold two Light templates and use the exact same mechanism.
 
 ~~~mermaid
 flowchart TD
@@ -393,19 +393,19 @@ flowchart TD
     B --> C["DarkGUIFactory"]
     C --> D["buttonPrototype.copy()"]
     C --> E["checkboxPrototype.copy()"]
-    D --> F["Button Dark mới"]
-    E --> G["Checkbox Dark mới"]
+    D --> F["New Dark Button"]
+    E --> G["New Dark Checkbox"]
 ~~~
 
-### Vì sao copy phải được thiết kế rõ ràng?
+### Why Copy Must Be Designed Explicitly
 
-Trong Java, `Object.clone()` là cơ chế cũ có nhiều góc cạnh: `Cloneable` là marker interface, `clone()` của `Object` có quyền truy cập `protected` và việc sao chép mặc định theo trường là **shallow copy**. Với sản phẩm có dữ liệu mutable, sao chép nông có thể làm các đối tượng chia sẻ state không mong muốn.
+In Java, `Object.clone()` is an older mechanism with many rough edges: `Cloneable` is a marker interface, `Object.clone()` has `protected` visibility, and default field-by-field copying is a **shallow copy**. For products with mutable data, shallow copying can cause objects to share unintended state.
 
-Với ví dụ học tập, sử dụng **phương thức `copy()` và copy constructor tường minh** thường dễ đọc và kiểm tra hơn. Điều này không có nghĩa `clone()` bị cấm, mà là ngữ nghĩa sao chép cần được thiết kế cụ thể.
+For learning examples, using an **explicit `copy()` method and copy constructor** is usually easier to read and test. This does not mean `clone()` is forbidden, but rather that copy semantics must be designed deliberately.
 
-## 6. Ví dụ Java hoàn chỉnh cho cách kết hợp Prototype
+## 6. Complete Java Example for Combining with Prototype
 
-Ví dụ này **độc lập** với `FactoryMethodDemo.java` ở mục 4. Hãy chạy trong thư mục riêng hoặc project riêng vì các ví dụ dùng lại tên `Button`, `Checkbox`, `GUIFactory`. Lưu đoạn sau thành `PrototypeDemo.java` (Java 8+):
+This example is **independent** of `FactoryMethodDemo.java` in section 4. Run it in a separate directory or project because both examples reuse the names `Button`, `Checkbox`, and `GUIFactory`. Save the following as `PrototypeDemo.java` (Java 8+):
 
 ~~~java
 import java.util.Objects;
@@ -550,14 +550,14 @@ public final class PrototypeDemo {
 }
 ~~~
 
-Chạy bằng:
+Run with:
 
 ~~~bash
 javac PrototypeDemo.java
 java PrototypeDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 DARK button: Confirm
@@ -567,25 +567,25 @@ Same checkbox instance: false
 LIGHT button: Confirm
 ~~~
 
-**Điểm cần quan sát:** hai lần gọi `createCheckbox()` từ cùng `DarkGUIFactory` cho ra **hai instance khác nhau**, nhưng cả hai vẫn thuộc theme Dark. Thay đổi trạng thái `first` không làm `second` chuyển sang `checked`.
+**Key observation:** two calls to `createCheckbox()` on the same `DarkGUIFactory` yield **two distinct instances**, yet both belong to the Dark theme. Changing the state of `first` does not flip `second` to `checked`.
 
-Đó là một ví dụ nhỏ về hợp đồng sao chép: bản sao giữ **cấu hình ban đầu cần thiết** (theme và trạng thái mặc định), đồng thời có **trạng thái độc lập** ở những trường được phép thay đổi.
+This is a small example of a copy contract: copies preserve **required initial configuration** (theme and default state) while having **independent state** for fields permitted to mutate.
 
-### Khi nào Prototype đáng cân nhắc?
+### When Is Prototype Worth Considering?
 
-- Đối tượng mẫu có **cấu hình mặc định phức tạp** (theme, style, cấu trúc cây, nhiều tùy chọn) và muốn nhân bản cấu hình nhất quán.
-- Loại sản phẩm cụ thể có thể thay đổi theo runtime hoặc cấu hình; factory chỉ cần biết interface `copy()` thay vì mọi tham số khởi tạo.
-- Cần sinh nhiều instance từ cùng một mẫu, sau đó cho mỗi instance thay đổi trạng thái độc lập.
+- Template objects have **complex default configurations** (themes, styles, tree structures, many options) and you want to clone consistent setups.
+- Concrete product types can vary by runtime or configuration; the factory only needs the `copy()` interface rather than every initialization parameter.
+- Many instances must be spawned from the same template, after which each instance changes state independently.
 
-### Prototype không tự động nhanh hơn constructor
+### Prototype Is Not Automatically Faster Than a Constructor
 
-Ở ví dụ `ThemedCheckbox`, `copy()` thực chất vẫn gọi `new ThemedCheckbox(...)`. Đây là cơ chế nhân bản cấu hình, **không chứng minh lợi ích hiệu năng**. Với đối tượng nhỏ, tạo mới trực tiếp có thể ngắn gọn và nhanh tương đương hoặc tốt hơn. Chỉ khẳng định Prototype cải thiện hiệu suất nếu đã xác định chi phí khởi tạo được tiết kiệm và có đo đạc thực tế.
+In the `ThemedCheckbox` example, `copy()` actually still calls `new ThemedCheckbox(...)`. This is a mechanism for cloning configuration, **not proof of a performance gain**. For small objects, direct instantiation can be just as concise and equally fast or faster. Claim that Prototype improves performance only after identifying saved initialization cost and measuring in practice.
 
-## 7. Shallow copy, deep copy và nguy cơ chia sẻ trạng thái
+## 7. Shallow Copy, Deep Copy, and the Risk of Shared State
 
-Một số sản phẩm có các trường tham chiếu đến đối tượng mutable, chẳng hạn `List<String>` lưu phím tắt hoặc `Map<String, String>` lưu thiết lập. Nếu sao chép chỉ chuyển tham chiếu, sửa bản sao có thể làm mẫu và những bản sao khác cùng thay đổi.
+Some products have fields referencing mutable objects, such as a `List<String>` holding keyboard shortcuts or a `Map<String, String>` holding settings. If copying only passes the reference, mutating a copy can mutate the template and other copies as well.
 
-**Ví dụ sai về sao chép danh sách mutable**:
+**Wrong example of copying a mutable list**:
 
 ~~~java
 final class WidgetConfig {
@@ -596,13 +596,13 @@ final class WidgetConfig {
     }
 
     WidgetConfig copyWrong() {
-        // Hai đối tượng vẫn chia sẻ cùng danh sách.
+        // Both objects still share the same list.
         return new WidgetConfig(shortcuts);
     }
 }
 ~~~
 
-Nếu danh sách được phép thay đổi, cần xác định chính sách:
+If the list is allowed to be modified, establish a clear policy:
 
 ~~~java
 final class WidgetConfig {
@@ -618,54 +618,54 @@ final class WidgetConfig {
 }
 ~~~
 
-Trong phiên bản sau, constructor tạo một danh sách mới và `copy()` cũng xây dựng đối tượng có danh sách riêng. Đây là **sao chép sâu đến cấp độ danh sách** khi phần tử là `String` bất biến. Nếu phần tử là đối tượng mutable, phải tiếp tục quyết định cách sao chép từng phần tử; `new ArrayList<>(...)` chỉ sao chép danh sách, không tự nhân bản toàn bộ đồ thị đối tượng.
+In the second version, the constructor allocates a new list and `copy()` also builds an object with its own list. This is a **deep copy down to the list level** when elements are immutable `String` values. If elements are mutable objects, you must further decide how each element is copied; `new ArrayList<>(...)` only copies the list itself, not the entire object graph.
 
-### Đối tượng nào thường không nên sao chép nguyên trạng?
+### Which Objects Should Generally Not Be Copied As-Is?
 
-- **Listener, callback, subscription:** bản sao có thể vô tình giữ handler trỏ về widget hoặc màn hình cũ.
-- **Socket, file handle, connection:** copy tham chiếu không tạo một tài nguyên độc lập và dễ gây lỗi đóng tài nguyên.
-- **Lock hoặc state đa luồng:** chia sẻ sai có thể phá vỡ tính độc lập hoặc thứ tự đồng bộ.
-- **Mã định danh duy nhất:** bản sao có thể cần ID mới thay vì sao chép ID của mẫu.
-- **Cache gắn với instance:** cần xem có nên dùng chung, đặt lại hay sao chép theo chính sách riêng.
+- **Listeners, callbacks, subscriptions:** a copy could accidentally retain handlers pointing back to an old widget or screen.
+- **Sockets, file handles, connections:** copying references does not create independent resources and easily causes resource-closing bugs.
+- **Locks or multithreaded state:** improper sharing can break independence or synchronization ordering.
+- **Unique identifiers:** a copy may require a fresh ID rather than copying the template's ID.
+- **Instance-bound caches:** decide whether they should be shared, reset, or copied under a dedicated policy.
 
-Một phương thức `copy()` tốt cần nêu rõ **những phần được sao chép**, **những phần được tạo mới** và **những dependency được chia sẻ có chủ đích**. Prototype giữ cấu hình; không nên hiểu “copy” là sao chép mù quáng toàn bộ trạng thái chạy.
+A good `copy()` method states clearly **what is copied**, **what is created fresh**, and **which dependencies are intentionally shared**. Prototype preserves configuration; "copy" should not be misunderstood as blindly duplicating all runtime state.
 
-## 8. Giữ sự tương thích của họ sản phẩm khi phối hợp các mẫu
+## 8. Preserving Product Family Compatibility When Combining Patterns
 
-Tại sao **Abstract Factory** vẫn cần thiết nếu đã có Factory Method hoặc Prototype? Vì chỉ biết cách tạo từng đối tượng **không bảo đảm chúng thuộc cùng họ**.
+Why is **Abstract Factory** still necessary if you already have Factory Method or Prototype? Because knowing how to create individual objects **does not guarantee they belong to the same family**.
 
 ~~~java
-// Có thể biên dịch nếu các lớp đều thực hiện đúng interface:
+// Compiles if the classes implement the right interfaces:
 Button button = new WindowsButton();
 Checkbox checkbox = new MacCheckbox();
 ~~~
 
-Tương tự, concrete factory sử dụng Prototype vẫn có thể gắn nhầm:
+Likewise, a concrete factory using Prototype can still misconfigure a pair:
 
 ~~~java
-// Ví dụ lỗi: factory Dark giữ một mẫu Checkbox Light.
+// Bug example: Dark factory holds a Light Checkbox template.
 private final Checkbox checkboxPrototype =
         new ThemedCheckbox(Theme.LIGHT, false);
 ~~~
 
-Khi đó `createCheckbox()` vẫn trả về `Checkbox` hợp lệ, và bản sao vẫn độc lập về trạng thái, **nhưng sai họ** so với `DarkGUIFactory`.
+In that case `createCheckbox()` still returns a valid `Checkbox`, and copies are still state-independent, **yet from the wrong family** relative to `DarkGUIFactory`.
 
-Ba lớp bảo đảm nên tách bạch:
+Three layers of guarantees should be kept distinct:
 
-1. **Kiểu sản phẩm:** `createButton()` trả đối tượng thực hiện `Button`.
-2. **Cơ chế tạo:** Factory Method gọi hook thích hợp hoặc Prototype trả bản sao đúng theo quy ước.
-3. **Họ sản phẩm:** mọi sản phẩm do một concrete factory cung cấp thuộc cùng biến thể, thỏa mãn tính tương thích.
+1. **Product type:** `createButton()` returns an object implementing `Button`.
+2. **Creation mechanism:** Factory Method calls the right hook or Prototype returns a copy per convention.
+3. **Product family:** all products provided by a concrete factory belong to the same variant and satisfy compatibility.
 
-Không cơ chế nào ở hai mục đầu **tự động chứng minh** mục thứ ba. Cần thiết kế ranh giới factory rõ ràng và kiểm thử mỗi concrete factory.
+Neither of the first two mechanisms **automatically proves** the third. You must design clear factory boundaries and test each concrete factory.
 
-## 9. Kiểm thử hai cách kết hợp
+## 9. Testing Both Combinations
 
-### 9.1. Test cho ConcreteFactory dùng Factory Method
+### 9.1. Tests for a ConcreteFactory Using Factory Method
 
-Với ví dụ `FactoryMethodDemo.java`, ta có thể kiểm tra rằng hai factory trả sản phẩm đúng loại và không trả `null`:
+For `FactoryMethodDemo.java`, we can verify that both factories return products of the right classes and never return `null`:
 
 ~~~java
-// Ví dụ JUnit Jupiter 5, dùng các kiểu của FactoryMethodDemo.java.
+// JUnit Jupiter 5 example, using types from FactoryMethodDemo.java.
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -686,11 +686,11 @@ class FactoryMethodContractTest {
 }
 ~~~
 
-`assertInstanceOf` có trong JUnit Jupiter từ phiên bản 5.8; dự án cần dùng phiên bản hỗ trợ phép kiểm tra này. Nếu hợp đồng cho phép decorator hoặc proxy thay thế các lớp cụ thể, nên kiểm tra **hành vi và biến thể** thay vì luôn khóa cứng tên lớp.
+`assertInstanceOf` has been in JUnit Jupiter since version 5.8; the project must use a version supporting this assertion. If the contract permits decorators or proxies to substitute for concrete classes, test **behavior and variant** rather than locking down concrete class names.
 
-### 9.2. Test cho ConcreteFactory dùng Prototype
+### 9.2. Tests for a ConcreteFactory Using Prototype
 
-Với ví dụ `PrototypeDemo.java`:
+For `PrototypeDemo.java`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -729,83 +729,83 @@ class PrototypeFactoryContractTest {
 }
 ~~~
 
-Test thứ hai phát hiện tình huống `copy()` trả về **chính prototype** hoặc chia sẻ trạng thái checked giữa các bản sao. Nó cũng xác minh prototype không bị thay đổi do client sửa một sản phẩm đã cấp.
+The second test catches situations where `copy()` returns **the prototype itself** or shares checked state across copies. It also verifies that the prototype is not mutated when the client modifies a supplied product.
 
-**Lưu ý về hợp đồng vòng đời:** chỉ dùng `assertNotSame` khi factory thực sự **cam kết tạo sản phẩm độc lập**. Abstract Factory không mặc định yêu cầu mỗi lần gọi phải có instance mới; trong hệ thống cho phép singleton sản phẩm bất biến, việc bắt buộc `assertNotSame` sẽ là test quá chặt.
+**Lifecycle contract note:** only use `assertNotSame` when the factory genuinely **promises to create independent products**. Abstract Factory does not by default require a new instance per call; in systems allowing immutable product singletons, forcing `assertNotSame` would be an overly strict test.
 
-### 9.3. Kiểm thử điều gì ở mỗi lớp?
+### 9.3. What to Test at Each Layer?
 
-| Đối tượng kiểm thử | Nên xác minh | Không nên suy diễn |
+| Subject under test | Should verify | Should not infer |
 | --- | --- | --- |
-| `GUIFactory` và từng concrete factory | Đầy đủ loại sản phẩm, đúng họ, kết quả hợp lệ | Kiểu trả về của Java bảo đảm đúng họ |
-| Factory Method hook | Lớp con chọn đúng implementation; quy trình chung được chạy | Mọi phương thức tên `create` đều là mẫu Factory Method riêng |
-| `copy()` của Prototype | Giữ cấu hình cần thiết; state mutable được tách đúng mức | `clone()`/copy luôn là deep copy |
-| Client dùng `GUIFactory` | Không cần biết họ hoặc cơ chế tạo sản phẩm | Client phải biết factory đang dùng `new` hay prototype |
+| `GUIFactory` and each concrete factory | Complete product types, matching family, valid output | That Java return types guarantee the right family |
+| Factory Method hook | Subclass picks the right implementation; shared workflow executes | That every method named `create` is a separate Factory Method pattern |
+| Prototype `copy()` | Preserves required config; mutable state is properly isolated | That `clone()`/copy is always a deep copy |
+| Client using `GUIFactory` | Needs no knowledge of family or creation mechanism | That the client must know whether the factory uses `new` or prototypes |
 
-## 10. Chọn cơ chế theo nguyên nhân thay đổi
+## 10. Choosing a Mechanism by Reason for Change
 
-| Điều kiện trong dự án | Lựa chọn thường hợp lý | Lý do |
+| Project condition | Typically reasonable choice | Reason |
 | --- | --- | --- |
-| Constructor đơn giản, ít quy tắc khởi tạo | `new` trực tiếp trong ConcreteFactory | Ít lớp, dễ đọc, đáp ứng đủ Abstract Factory |
-| Nhiều họ dùng chung quy trình tạo nhưng khác bước khởi tạo sản phẩm | Factory Method hook | Giữ quy trình chung, cho lớp con quyết định từng sản phẩm |
-| Mẫu sản phẩm có cấu hình phức tạp và cần nhiều bản sao | Prototype | Nhân bản trạng thái mẫu qua `copy()` có quy ước |
-| Cần chọn nhà cung cấp ở runtime và framework DI đã hỗ trợ | DI/provider | Giữ Abstract Factory khi nó thể hiện nhóm sản phẩm tương thích thực sự |
-| Mỗi loại sản phẩm có constructor khác nhau, không có luồng chung | Direct creation hoặc helper nhỏ | Kế thừa Factory Method có thể gây phức tạp |
-| Sản phẩm sở hữu tài nguyên không sao chép được | Constructor/builder/factory specialized | Prototype cần quy tắc sao chép phức tạp và dễ lỗi |
-| Các họ không còn hỗ trợ cùng tập loại sản phẩm | Xem lại interface Abstract Factory | Factory Method/Prototype không sửa được hợp đồng họ quá rộng |
+| Simple constructors, few initialization rules | Direct `new` inside ConcreteFactory | Fewer classes, readable, fully satisfies Abstract Factory |
+| Multiple families share a creation workflow but differ in instantiation step | Factory Method hook | Keeps shared workflow, lets subclasses decide each product |
+| Product templates have complex config and need many copies | Prototype | Clones template state via a defined `copy()` convention |
+| Need runtime provider selection and DI framework already supports it | DI/provider | Keep Abstract Factory when it represents a genuine suite of compatible products |
+| Each product type has different constructors with no shared flow | Direct creation or small helpers | Factory Method inheritance can add unnecessary complexity |
+| Products own non-copyable resources | Specialized constructor/builder/factory | Prototype requires complex and error-prone copy rules |
+| Families no longer support the same set of product types | Revisit the Abstract Factory interface | Factory Method/Prototype cannot fix an overly broad family contract |
 
-### Ba câu hỏi để tránh kết hợp thừa
+### Three Questions to Avoid Over-Combining
 
-1. **Quy trình tạo có thực sự cần tái sử dụng bằng kế thừa?** Nếu không, Factory Method hook có thể chỉ làm tăng số phương thức.
-2. **Đối tượng mẫu có mang cấu hình đáng sao chép không?** Nếu không, dùng `new` có thể đơn giản hơn Prototype.
-3. **Cả hai loại sản phẩm có thật sự cần đi theo cùng một họ không?** Nếu không, việc ghép thành Abstract Factory có thể tạo coupling không cần thiết.
+1. **Does the creation workflow genuinely need reuse via inheritance?** If not, Factory Method hooks may only add more methods.
+2. **Do template objects carry configuration worth copying?** If not, `new` can be simpler than Prototype.
+3. **Do both product types truly need to travel together in one family?** If not, bundling them into an Abstract Factory can introduce unnecessary coupling.
 
-Hãy chọn cơ chế đơn giản nhất đáp ứng hợp đồng và khả năng thay đổi của hệ thống. “Kết hợp càng nhiều design pattern càng tốt” không phải mục tiêu thiết kế.
+Choose the simplest mechanism that satisfies the contract and the system's change requirements. "Combining as many design patterns as possible" is not a design goal.
 
-## 11. Rủi ro khi phối hợp các mẫu
+## 11. Risks When Combining Patterns
 
-### 11.1. Quá nhiều tầng lớp và phương thức
+### 11.1. Too Many Layers and Methods
 
-Nếu với mỗi sản phẩm đều có `ProductCreator`, `ConcreteProductCreator`, `PrototypeProvider`, `ConcreteFactory`, `FactoryRegistry` nhưng hệ thống chỉ có vài constructor đơn giản, developer phải đi qua nhiều file mới tìm thấy một lệnh tạo đối tượng. Chi phí bảo trì và review có thể tăng hơn lợi ích trừu tượng hóa.
+If every product has `ProductCreator`, `ConcreteProductCreator`, `PrototypeProvider`, `ConcreteFactory`, and `FactoryRegistry` while the system only has a few simple constructors, developers must jump through many files just to find a single instantiation. Maintenance and review overhead can outweigh the benefit of abstraction.
 
-### 11.2. Kế thừa không thích hợp với biến thể
+### 11.2. Inheritance Ill-Suited for Variants
 
-Factory Method dựa vào override. Nếu một họ cần logic tạo hoàn toàn khác hoặc nhiều tổ hợp hành vi tại runtime, ép tất cả vào một lớp cha có thể dẫn đến hook trống, override nhiều phương thức không liên quan, hoặc `if/else` phức tạp trong lớp cha. Khi đó, composition bằng collaborator hoặc provider có thể phù hợp hơn kế thừa.
+Factory Method relies on overriding. If one family needs completely different creation logic or multiple runtime behavior combinations, forcing everything into one superclass can result in empty hooks, overriding unrelated methods, or tangled `if/else` blocks in the superclass. In such cases, composition with collaborators or providers may fit better than inheritance.
 
-### 11.3. Copy không tách đúng state
+### 11.3. Copy Failing to Isolate State Properly
 
-Một `Checkbox` có trạng thái mutable không nên được trả về cùng một instance cho nhiều màn hình nếu các màn hình cần độc lập. Sao chép nông một đối tượng chứa `List` hoặc listener cũng dễ rò rỉ trạng thái. Test phải phản ánh **hợp đồng cụ thể về state**, không chỉ kiểm tra kiểu.
+A `Checkbox` with mutable state must not be returned as the same instance to multiple screens if screens must remain independent. Shallow-copying an object holding a `List` or listeners also easily leaks state. Tests must reflect **the specific state contract**, not just type checks.
 
-### 11.4. Cấu hình prototype bị sửa sau khi tạo factory
+### 11.4. Prototype Configuration Mutated After Creating the Factory
 
-Nếu ConcreteFactory cho client giữ tham chiếu đến prototype mutable, một nơi có thể sửa mẫu và khiến các sản phẩm tạo sau thay đổi ngoài ý muốn. Nên giữ prototype ở trạng thái ổn định hoặc **sao chép phòng vệ** khi nhận prototype từ bên ngoài.
+If a ConcreteFactory lets clients retain references to mutable prototypes, one caller could mutate a template and unintentionally alter all subsequently created products. Keep prototypes stable or perform **defensive copies** when accepting external prototypes.
 
-### 11.5. Nhầm phạm vi sống và tài nguyên
+### 11.5. Confusing Live Scope and Resources
 
-Prototype phù hợp với state sao chép được. Copy kết nối mạng đang mở hoặc một GUI widget đang gắn vào event loop có thể không hợp lệ. Nếu sản phẩm phải đăng ký callback hoặc mở tài nguyên mới, cơ chế `copy()` cần tạo lại những thành phần theo đúng vòng đời; nếu quá khó, nên quay về factory chuyên dụng hoặc builder.
+Prototype fits copyable state. Copying an open network connection or a GUI widget already attached to an event loop may be invalid. If a product must register callbacks or open fresh resources, `copy()` must recreate those parts following the proper lifecycle; if that is too hard, fall back to a dedicated factory or builder.
 
-### 11.6. Hợp đồng factory vẫn có thể bị vi phạm
+### 11.6. Factory Contracts Can Still Be Violated
 
-Dù dùng Factory Method hay Prototype, concrete factory vẫn có thể trả `null` hoặc sản phẩm sai họ. Đừng dùng tên mẫu như một sự bảo đảm; phải có test hợp đồng đúng như client kỳ vọng.
+Whether using Factory Method or Prototype, a concrete factory can still return `null` or a wrong-family product. Do not treat pattern names as guarantees; write contract tests matching what clients expect.
 
-## 12. Quy trình áp dụng vào codebase Java hiện hữu
+## 12. Workflow for Applying This to an Existing Java Codebase
 
-Khi nhận nhiệm vụ thay đổi cơ chế tạo sản phẩm trong Abstract Factory, nên thực hiện theo trình tự:
+When tasked with changing the product-creation mechanism inside Abstract Factory, proceed in order:
 
-1. **Ghi hợp đồng hiện tại:** `GUIFactory` cần trả những loại sản phẩm nào, biến thể ra sao, có quy tắc vòng đời hay `null` không.
-2. **Phân loại chi phí tạo:** constructor trực tiếp đủ dùng, có quy trình kiểm tra lặp, hay có cấu hình mẫu cần sao chép?
-3. **Chọn một cơ chế bên trong factory:** Factory Method nếu cần template + hook; Prototype nếu cần copy state mẫu; `new` trực tiếp nếu không cần lớp bổ sung.
-4. **Giữ API client ổn định:** cố gắng để `GUIFactory.createButton()`/`createCheckbox()` giữ cùng hợp đồng; tránh rò rỉ `clone()`, constructor hoặc tên subclass vào code khách hàng.
-5. **Xác định dữ liệu dùng chung có chủ đích:** đối với Prototype, ghi rõ trường nào được chia sẻ, trường nào phải deep copy, trường nào khởi tạo lại.
-6. **Kiểm tra tính nhất quán của họ:** mỗi ConcreteFactory tạo đúng nhóm sản phẩm, kể cả khi phần khởi tạo được ủy quyền cho hook hoặc prototype.
-7. **Test từng lớp trách nhiệm:** test hợp đồng factory, test hook khi có quy trình chung, test copy independence với state mutable.
-8. **Đánh giá khả năng đọc và chi phí bảo trì:** nếu việc điều hướng giữa lớp cha, subclass và prototype nhiều hơn lợi ích mang lại, thu gọn thiết kế.
+1. **Document the current contract:** which product types `GUIFactory` must return, what variants exist, and any lifecycle or `null` rules.
+2. **Classify creation cost:** are direct constructors enough, is there a repeated validation workflow, or is there template configuration to copy?
+3. **Pick one mechanism inside the factory:** Factory Method if template + hooks are needed; Prototype if copying template state is needed; direct `new` if no extra classes are needed.
+4. **Keep the client API stable:** strive to preserve the `GUIFactory.createButton()`/`createCheckbox()` contract; avoid leaking `clone()`, constructors, or subclass names into client code.
+5. **Identify intentionally shared data:** for Prototype, specify which fields are shared, which require deep copying, and which are re-initialized.
+6. **Verify family consistency:** each ConcreteFactory must produce the right group of products, even when instantiation is delegated to hooks or prototypes.
+7. **Test each layer of responsibility:** test the factory contract, test hooks when a shared workflow exists, and test copy independence for mutable state.
+8. **Evaluate readability and maintenance cost:** if navigating among superclass, subclasses, and prototypes costs more than it helps, simplify the design.
 
-Ví dụ, khi thay `new DarkCheckbox()` bằng `checkboxPrototype.copy()`, không nên chỉ kiểm tra màn hình vẫn hiển thị Dark. Cần kiểm tra **hai checkbox ở hai màn hình không chia sẻ trạng thái** và factory vẫn trả đúng loại sản phẩm.
+For example, when replacing `new DarkCheckbox()` with `checkboxPrototype.copy()`, do not only check that the screen still renders Dark. Verify that **two checkboxes on two screens do not share state** and that the factory still returns the right product types.
 
-## 13. Bài tập phân tích
+## 13. Analysis Exercises
 
-### Bài tập A — Xác định mẫu nào đang hoạt động
+### Exercise A — Identify Which Patterns Are Active
 
 ~~~java
 interface GUIFactory {
@@ -828,17 +828,17 @@ final class DarkFactory implements GUIFactory {
 }
 ~~~
 
-**Hỏi:** Thiết kế dùng mẫu nào ở mức hợp đồng? Trong các phương thức tạo sản phẩm, phương thức nào áp dụng Prototype? Có bắt buộc cả hai phương thức phải dùng Prototype mới được gọi là Abstract Factory không?
+**Question:** Which pattern is this design using at the contract level? Among the product-creation methods, which one applies Prototype? Must both methods use Prototype for it to qualify as Abstract Factory?
 
-*Gợi ý:* `DarkFactory` vẫn là một ConcreteFactory trong Abstract Factory. Cơ chế tạo từng loại sản phẩm có thể khác nhau nếu hợp đồng về họ và hành vi được giữ.
+*Hint:* `DarkFactory` is still a ConcreteFactory in Abstract Factory. Creation mechanisms per product type can differ as long as the family and behavior contracts are upheld.
 
-### Bài tập B — Có thật sự cần Factory Method?
+### Exercise B — Is Factory Method Really Needed?
 
-Hai factory chỉ khác nhau ở `new WindowsButton()` và `new MacButton()`, không có bước xử lý chung khác. Nhóm đề xuất lớp `AbstractButtonCreator`, hai lớp con và một `GUIFactory` chỉ để gọi creator.
+Two factories differ only in `new WindowsButton()` and `new MacButton()`, with no other shared processing step. The team proposes an `AbstractButtonCreator` class, two subclasses, and a `GUIFactory` just to call the creator.
 
-**Hỏi:** Lợi ích cụ thể nào đủ để trả chi phí thêm ba lớp? Khi không có lợi ích rõ ràng, bạn có giữ constructor trực tiếp không?
+**Question:** What concrete benefit justifies paying the cost of three extra classes? Without a clear benefit, would you keep direct constructors?
 
-### Bài tập C — Phát hiện lỗi copy
+### Exercise C — Spot the Copy Bug
 
 ~~~java
 final class CheckboxState {
@@ -854,33 +854,33 @@ final class CheckboxState {
 }
 ~~~
 
-**Hỏi:** Hai bản sao có chia sẻ cùng `List` không? Nếu sửa danh sách của một bản sao, bản còn lại có bị ảnh hưởng không? Khi nào nên tạo danh sách mới và khi nào việc sao chép listener vẫn chưa đủ an toàn?
+**Question:** Do two copies share the same `List`? If one copy's list is modified, is the other affected? When should a new list be created, and when is copying listeners still unsafe?
 
-### Bài tập D — Kiểm thử họ sản phẩm
+### Exercise D — Testing the Product Family
 
-Một `DarkGUIFactory` dùng Prototype tạo `Button` và `Checkbox`. `Button` có `theme() == DARK` nhưng `Checkbox` có `theme() == LIGHT`. Test hiện tại chỉ kiểm tra `assertNotNull`.
+A `DarkGUIFactory` uses Prototype to create `Button` and `Checkbox`. `Button` has `theme() == DARK` while `Checkbox` has `theme() == LIGHT`. Existing tests check only `assertNotNull`.
 
-**Hỏi:** Những assertion nào cần bổ sung để phát hiện sai họ? Nếu checkbox có state mutable, cần test thêm điều gì về hai lần gọi `createCheckbox()`?
+**Question:** Which assertions should be added to catch the wrong family? If checkbox has mutable state, what else must be tested across two calls to `createCheckbox()`?
 
-### Bài tập E — So sánh chi phí thay đổi
+### Exercise E — Comparing Change Costs
 
-Ứng dụng cần tạo các widget có hàng chục thuộc tính trình bày nhưng chỉ ba loại cấu hình chuẩn. Nhóm đang gọi một constructor với nhiều tham số tại mỗi factory. Đề xuất dùng Prototype.
+An application needs to create widgets with dozens of presentation attributes but only three standard configurations. The team currently calls a multi-parameter constructor in each factory and proposes using Prototype.
 
-**Hỏi:** Những thuộc tính nào phải được copy, phần nào phải khởi tạo lại, test nào chứng minh hai bản sao độc lập? Lợi ích gì nếu cấu hình thường xuyên thay đổi? Khi nào Builder có thể phù hợp hơn?
+**Question:** Which attributes must be copied, which should be re-initialized, and what tests prove two copies are independent? What benefit appears if configurations change frequently? When might Builder be a better fit?
 
-## 14. Checklist trước khi kết hợp mẫu thiết kế
+## 14. Checklist Before Combining Design Patterns
 
-- [ ] Đã xác định đúng **trách nhiệm của Abstract Factory** là tạo một họ gồm những loại sản phẩm liên quan.
-- [ ] Đã tách bạch **chọn họ sản phẩm** và **cơ chế tạo từng sản phẩm**.
-- [ ] Chỉ dùng Factory Method khi có quy trình chung và hook kế thừa tạo giá trị thực tế.
-- [ ] Chỉ dùng Prototype khi có cấu hình mẫu cần tái sử dụng và ngữ nghĩa sao chép được định nghĩa rõ.
-- [ ] Không coi mọi phương thức tên `create...` là bằng chứng đủ cho mẫu Factory Method.
-- [ ] Mã khách hàng chỉ sử dụng `GUIFactory` và product interface, không phụ thuộc `new`, hook hay prototype.
-- [ ] Mỗi ConcreteFactory tạo **đủ loại sản phẩm, cùng họ, đúng hợp đồng**.
-- [ ] Với sản phẩm mutable, `copy()` không làm rò rỉ trạng thái giữa mẫu và các bản sao.
-- [ ] Không copy mù quáng socket, listener, lock, ID hoặc tài nguyên có vòng đời đặc biệt.
-- [ ] Không khẳng định Prototype nhanh hơn nếu chưa có phép đo với trường hợp thực tế.
-- [ ] Có unit test cho từng concrete factory, cơ chế tạo và các bất biến quan trọng.
-- [ ] Đã so sánh chi phí abstraction mới với cách tạo trực tiếp đơn giản hơn.
+- [ ] Clearly identified **Abstract Factory's responsibility** as creating a family of related product types.
+- [ ] Separated **selecting the product family** from **the creation mechanism for each product**.
+- [ ] Used Factory Method only when a shared workflow and inheritance hooks add real value.
+- [ ] Used Prototype only when reusable template configurations exist and copy semantics are well defined.
+- [ ] Did not treat every method named `create...` as sufficient proof of the Factory Method pattern.
+- [ ] Client code uses only `GUIFactory` and product interfaces, without depending on `new`, hooks, or prototypes.
+- [ ] Every ConcreteFactory produces **all product types, in the same family, obeying the contract**.
+- [ ] For mutable products, `copy()` does not leak state between the template and copies.
+- [ ] Did not blindly copy sockets, listeners, locks, IDs, or resources with special lifecycles.
+- [ ] Did not claim Prototype is faster without real-world measurements.
+- [ ] Added unit tests for each concrete factory, creation mechanism, and key invariants.
+- [ ] Compared the cost of the new abstraction against simpler direct creation.
 
-**Ghi nhớ:** Abstract Factory trả lời **“lấy một bộ sản phẩm thuộc họ nào?”**; Factory Method trả lời **“lớp con nào quyết định từng sản phẩm được khởi tạo?”**; Prototype trả lời **“làm thế nào sinh sản phẩm từ một mẫu có sẵn?”**. Khi kết hợp, hãy giữ hợp đồng tạo họ sản phẩm ổn định và chỉ dùng cơ chế bổ sung khi nó thật sự giúp quản lý thay đổi, cấu hình hoặc vòng đời của đối tượng.
+**Key Takeaway:** Abstract Factory answers **"a product suite from which family?"**; Factory Method answers **"which subclass decides each instantiated product?"**; Prototype answers **"how do we spawn a product from an existing template?"**. When combining them, keep the product-family contract stable and introduce additional mechanisms only when they genuinely help manage change, configuration, or object lifecycle.

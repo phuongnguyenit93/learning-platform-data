@@ -1,84 +1,84 @@
-# Tính khả chuyển của cache giữa thư mục, máy và hệ điều hành
+# Cache portability across directories, machines, and operating systems
 
-Build cache giúp tái sử dụng output của task khi các đầu vào tương đương. Lợi ích lớn nhất xuất hiện khi một task có thể dùng lại kết quả từ lần build trước, kể cả khi source được checkout ở thư mục khác hoặc build chạy trên một máy khác. Tuy nhiên, cache chỉ an toàn khi task được thiết kế để kết quả không phụ thuộc vào những khác biệt không được khai báo.
+The build cache helps reuse task outputs when inputs are equivalent. Its greatest benefit appears when a task can reuse results from an earlier build even if sources are checked out in a different directory or the build runs on a different machine. However, caching is safe only when tasks are designed so results do not depend on undeclared differences.
 
-Ví dụ, hai lập trình viên checkout cùng commit vào:
+For example, two developers check out the same commit to:
 
 ```text
-Máy A: /home/linh/work/order-service
-Máy B: /workspace/ci/job-42/order-service
+Machine A: /home/linh/work/order-service
+Machine B: /workspace/ci/job-42/order-service
 ```
 
-Nếu task chỉ đọc source và tạo một file index chứa đường dẫn tương đối, kết quả có thể giống nhau và được chia sẻ qua build cache. Nếu task ghi đường dẫn tuyệt đối của workspace vào output, hai lần build sẽ tạo nội dung khác nhau. Nếu task biên dịch native library, output còn có thể phụ thuộc hệ điều hành và kiến trúc CPU.
+If a task only reads sources and produces an index file containing relative paths, results can be identical and shared via the build cache. If the task writes the workspace's absolute path into the output, the two builds produce different contents. If the task compiles native libraries, outputs can also depend on the operating system and CPU architecture.
 
-Tính khả chuyển của cache phụ thuộc vào ba điều:
+Cache portability depends on three things:
 
-- **Input được mô tả đầy đủ:** mọi giá trị ảnh hưởng đến output đều phải được khai báo.
-- **Input được chuẩn hóa đúng:** đường dẫn và nội dung file được fingerprint theo mức cần thiết, không phụ thuộc vị trí checkout nếu vị trí đó không có ý nghĩa.
-- **Output thực sự tương thích:** task không tạo output phụ thuộc máy/hệ điều hành mà cache key lại không phân biệt các môi trường đó.
+- **Fully described inputs:** every value affecting outputs must be declared.
+- **Properly normalized inputs:** file paths and contents are fingerprinted at the needed granularity, independent of checkout location when location is not meaningful.
+- **Genuinely compatible outputs:** tasks do not generate machine/OS-dependent outputs while cache keys fail to distinguish those environments.
 
-## 1. Build cache là gì?
+## 1. What is the build cache?
 
-Gradle build cache lưu output của các task có thể cache. Khi một task được yêu cầu chạy, Gradle tính toán key dựa trên task implementation, action, input properties, file inputs đã chuẩn hóa và các thông tin liên quan. Nếu cache có output cho key đó, Gradle có thể khôi phục output thay vì thực thi lại task.
+The Gradle build cache stores outputs of cacheable tasks. When a task is requested to run, Gradle computes a key from the task implementation, actions, input properties, normalized file inputs, and related information. If the cache has outputs for that key, Gradle can restore outputs rather than re-executing the task.
 
-Luồng khái quát:
+General flow:
 
 ```text
-Task được yêu cầu
+Task is requested
        |
        v
-Thu thập task implementation và input
+Collect task implementation and inputs
        |
        v
 Fingerprint / build cache key
        |
        v
-Tìm output trong cache
+Look up outputs in cache
        |
-       +---- Có entry ----> Khôi phục output (FROM-CACHE)
+       +---- Entry exists ----> Restore outputs (FROM-CACHE)
        |
-       +---- Không có ----> Thực thi task
-                               |
-                               v
-                         Lưu output vào cache
+       +---- Missing ---------> Execute task
+                                  |
+                                  v
+                            Store outputs in cache
 ```
 
-Cache key chỉ hữu ích nếu phản ánh đúng mọi thứ có thể làm output thay đổi. Nếu task âm thầm đọc hostname, biến môi trường, đường dẫn tuyệt đối hoặc file ngoài mà không khai báo, Gradle có thể dùng lại output cũ cho một môi trường khác và tạo kết quả sai.
+A cache key is useful only if it accurately reflects everything that can change outputs. If a task silently reads hostnames, environment variables, absolute paths, or external files without declaring them, Gradle may reuse old outputs for a different environment and produce wrong results.
 
-### 1.1. `UP-TO-DATE` khác `FROM-CACHE`
+### 1.1. `UP-TO-DATE` vs. `FROM-CACHE`
 
-Gradle có hai cơ chế thường bị nhầm:
+Gradle has two mechanisms that are often confused:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `UP-TO-DATE` | Output hiện có trong project vẫn khớp với input đã ghi nhận; task không cần chạy lại |
-| `FROM-CACHE` | Output được khôi phục từ build cache vì cache key phù hợp |
-| `SUCCESS` | Task đã thực thi và hoàn thành thành công trong lần chạy này |
-| `NO-SOURCE` | Task không có source input phù hợp để xử lý |
+| `UP-TO-DATE` | Existing outputs in the project still match recorded inputs; task need not rerun |
+| `FROM-CACHE` | Outputs were restored from the build cache because the cache key matched |
+| `SUCCESS` | Task executed and completed successfully in this run |
+| `NO-SOURCE` | Task had no matching source inputs to process |
 
-`UP-TO-DATE` thường dùng output đã có trong workspace hiện tại. `FROM-CACHE` có thể lấy output từ cache cục bộ hoặc cache từ xa, kể cả khi workspace mới chưa có output.
+`UP-TO-DATE` typically uses outputs already present in the current workspace. `FROM-CACHE` can pull outputs from local or remote caches, even in a fresh workspace lacking prior outputs.
 
-Lệnh `clean` xóa output trong thư mục build của project, nhưng không xóa toàn bộ Gradle build cache trong Gradle User Home. Sau `clean`, task vẫn có thể được khôi phục từ cache.
+The `clean` command deletes outputs inside the project's build directory, but does not delete the entire Gradle build cache in Gradle User Home. After `clean`, tasks can still be restored from cache.
 
-## 2. Phân biệt các loại cache của Gradle
+## 2. Distinguishing Gradle's cache types
 
-Gradle có nhiều loại cache phục vụ các mục đích khác nhau.
+Gradle has multiple cache types serving different purposes.
 
-| Loại cache | Lưu gì? | Có chia sẻ output task giữa workspace/máy không? |
+| Cache type | What does it store? | Shares task outputs across workspaces/machines? |
 |---|---|---|
-| Build cache | Output của task cacheable | Có thể, qua local cache dùng chung hoặc remote build cache |
-| Dependency cache | Metadata và artifact dependency đã phân giải | Có thể tái sử dụng trong Gradle User Home của máy; CI cũng có thể lưu/khôi phục thư mục này |
-| Configuration cache | Trạng thái configuration để tránh cấu hình lại build | Không phải cache output task; không thay thế remote build cache |
-| Wrapper distribution cache | Bản Gradle distribution đã tải | Có thể tái sử dụng trên máy có cùng Gradle User Home |
-| Project `.gradle/` state | Trạng thái build riêng của project | Thường gắn với project/build và không phải nơi chia sẻ output task tổng quát |
+| Build cache | Outputs of cacheable tasks | Possible, via shared local cache or remote build cache |
+| Dependency cache | Resolved dependency metadata and artifacts | Reusable within a machine's Gradle User Home; CI can also save/restore this directory |
+| Configuration cache | Configuration state to avoid reconfiguring builds | Not a task output cache; does not replace remote build cache |
+| Wrapper distribution cache | Downloaded Gradle distributions | Reusable on machines sharing Gradle User Home |
+| Project `.gradle/` state | Project-specific build state | Typically tied to project/build and not a general task output sharing store |
 
-Trong bài này, “cache khả chuyển” chủ yếu nói về Gradle build cache. Dependency cache có thể giúp không tải lại JAR, nhưng không có nghĩa task compile/package được tái sử dụng. Configuration cache lưu trạng thái cấu hình, không lưu output của `compileJava` hay task archive.
+In this lesson, "cache portability" refers primarily to the Gradle build cache. The dependency cache can avoid re-downloading JARs, yet does not mean compile/package tasks are reused. The configuration cache stores configuration state, not outputs of `compileJava` or archive tasks.
 
-## 3. Cache giữa các thư mục checkout
+## 3. Caching across checkout directories
 
-Một task có thể chạy ở thư mục khác nhưng vẫn tạo cùng output nếu nó chỉ phụ thuộc vào nội dung và cấu trúc tương đối của input.
+A task can run in a different directory yet produce identical outputs if it depends solely on input contents and relative structure.
 
-Ví dụ cùng source tree:
+Example with the same source tree:
 
 ```text
 Workspace A:
@@ -88,13 +88,13 @@ Workspace B:
 /agent/work/order-service/src/main/resources/app.yml
 ```
 
-Nếu task chỉ cần biết file `src/main/resources/app.yml` và nội dung của nó, đường dẫn tương đối từ project root giống nhau. Task có thể được thiết kế để cache key không phụ thuộc absolute workspace path.
+If a task needs to know only the file `src/main/resources/app.yml` and its contents, the relative path from the project root is identical. The task can be designed so its cache key is independent of absolute workspace paths.
 
-Ngược lại, nếu task ghi `/home/linh/work/order-service` vào output hoặc dùng absolute path làm input có ý nghĩa, cache entry có thể không dùng được ở workspace khác hoặc thậm chí được dùng sai nếu đường dẫn không được fingerprint phù hợp.
+Conversely, if the task writes `/home/linh/work/order-service` into outputs or treats absolute paths as meaningful inputs, cache entries may become unusable in another workspace—or even reused wrongly if paths are not properly fingerprinted.
 
-### 3.1. Không để absolute path trở thành nội dung output
+### 3.1. Do not let absolute paths become output content
 
-Ví dụ task không khả chuyển:
+Example of a non-portable task:
 
 ```groovy
 tasks.register('writeBuildLocation') {
@@ -109,7 +109,7 @@ tasks.register('writeBuildLocation') {
 }
 ```
 
-Task trên tạo output khác nhau ở từng checkout path. Nếu mục tiêu chỉ là định danh project, hãy ghi dữ liệu logic ổn định:
+This task produces different outputs for each checkout path. If the goal is simply identifying the project, write stable logical data:
 
 ```groovy
 tasks.register('writeBuildLocation') {
@@ -124,11 +124,11 @@ tasks.register('writeBuildLocation') {
 }
 ```
 
-`project.path` là định danh logic của project trong build, không phải vị trí filesystem. Nếu task thực sự cần đường dẫn tuyệt đối để thực hiện một thao tác, hãy dùng nó nội bộ nhưng tránh ghi vào output hoặc khai báo nó như input nếu output phụ thuộc vào nó. Việc khai báo absolute path sẽ làm cache phụ thuộc vị trí đó và giảm khả năng chia sẻ giữa workspace.
+`project.path` is the logical identifier of the project within the build, not a filesystem location. If a task genuinely needs an absolute path to perform an operation, use it internally without writing it to outputs, or declare it as an input if outputs depend on it. Declaring absolute paths ties the cache to that location and reduces sharing across workspaces.
 
-### 3.2. Dùng project-relative path
+### 3.2. Use project-relative paths
 
-Khi tạo danh sách file, hãy chuyển đường dẫn thành relative path từ một root đã xác định:
+When creating file lists, convert paths to paths relative to a defined root:
 
 ```groovy
 def root = layout.projectDirectory.dir('src/main/resources').asFile
@@ -138,26 +138,26 @@ def relativeNames = fileTree(root).files.collect { file ->
 }
 ```
 
-Nếu nội dung output phải giống giữa Windows và Linux, cần chuẩn hóa dấu phân cách thành `/` trước khi ghi. `Path.toString()` dùng dấu phân cách của hệ điều hành, vì vậy không nên ghi trực tiếp nếu định dạng output yêu cầu thống nhất.
+If output contents must match between Windows and Linux, normalize separators to `/` before writing. `Path.toString()` uses the OS separator, so avoid writing it directly when a uniform output format is required.
 
-## 4. Path sensitivity và chuẩn hóa file input
+## 4. Path sensitivity and normalizing file inputs
 
-Gradle cần fingerprint file input để xác định task có thể tái sử dụng output hay không. Với file input, đường dẫn có thể là một phần của fingerprint. Annotation `@PathSensitive` xác định Gradle nên xem xét đường dẫn ở mức nào.
+Gradle needs to fingerprint file inputs to decide whether a task can reuse outputs. For file inputs, paths can be part of the fingerprint. The `@PathSensitive` annotation defines how thoroughly Gradle inspects paths.
 
-Các lựa chọn chính:
+Primary options:
 
-| Path sensitivity | Gradle xem xét gì? | Khi nào dùng? |
+| Path sensitivity | What does Gradle consider? | When to use? |
 |---|---|---|
-| `ABSOLUTE` | Đường dẫn tuyệt đối cùng nội dung file | Khi vị trí tuyệt đối thực sự ảnh hưởng kết quả |
-| `RELATIVE` | Đường dẫn tương đối với root input cùng nội dung file | Khi cấu trúc tương đối có ý nghĩa nhưng checkout root có thể đổi |
-| `NAME_ONLY` | Tên file và nội dung, bỏ qua các thư mục cha | Khi chỉ tên file có ý nghĩa và tên không bị trùng theo cách gây mơ hồ |
-| `NONE` | Nội dung file, không xem đường dẫn là input | Khi task chỉ quan tâm bytes và không phụ thuộc vị trí/tên file |
+| `ABSOLUTE` | Absolute path along with file contents | When the absolute location genuinely affects results |
+| `RELATIVE` | Relative path from input root along with file contents | When relative structure matters yet checkout roots can vary |
+| `NAME_ONLY` | File name and contents, ignoring parent directories | When only file names matter and names do not collide ambiguously |
+| `NONE` | File contents only, excluding paths from inputs | When tasks care only about bytes and not file locations/names |
 
-Không nên chọn `NONE` chỉ để tăng cache hit nếu task thực sự dùng tên hoặc cấu trúc thư mục để quyết định output. Path sensitivity phải mô tả đúng ngữ nghĩa của task.
+Do not choose `NONE` solely to boost cache hits if the task genuinely uses file names or directory structure to decide outputs. Path sensitivity must reflect the task's actual semantics.
 
-### 4.1. Dùng `@PathSensitive(PathSensitivity.RELATIVE)`
+### 4.1. Using `@PathSensitive(PathSensitivity.RELATIVE)`
 
-Ví dụ task cacheable đọc một thư mục resource và tạo index từ đường dẫn tương đối:
+Example of a cacheable task reading a resource directory and creating an index of relative paths:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -208,31 +208,31 @@ tasks.register('generateResourceIndex', GenerateResourceIndex) {
 }
 ```
 
-Task này:
+This task:
 
-- Khai báo source directory là input.
-- Dùng relative path sensitivity để workspace root không ảnh hưởng fingerprint.
-- Khai báo file index là output.
-- Sắp xếp danh sách file trước khi ghi.
-- Chuẩn hóa dấu phân cách thành `/` và encoding UTF-8.
-- Không ghi absolute path hoặc timestamp của máy vào output.
+- Declares the source directory as an input.
+- Uses relative path sensitivity so workspace roots do not affect fingerprints.
+- Declares the index file as an output.
+- Sorts the file list before writing.
+- Normalizes path separators to `/` and uses UTF-8 encoding.
+- Avoids writing absolute machine paths or timestamps to outputs.
 
-Nếu cùng task implementation và cùng input tree được build ở hai checkout path khác nhau, Gradle có thể dùng lại output từ build cache.
+If the same task implementation and input tree are built in two different checkout paths, Gradle can reuse outputs from the build cache.
 
-### 4.2. Khi nào cần `ABSOLUTE`?
+### 4.2. When is `ABSOLUTE` needed?
 
-Một task có thể thực sự cần vị trí tuyệt đối. Ví dụ, task tạo cấu hình cho một công cụ chỉ hoạt động với một installation path cố định hoặc tạo file chứa đường dẫn triển khai cụ thể. Khi vị trí đó ảnh hưởng đến output, hãy khai báo nó là input và dùng path sensitivity phù hợp.
+A task may genuinely require an absolute location. For example, a task generating configuration for a tool that works only with a fixed installation path or writing files containing specific deployment paths. When that location affects output, declare it as an input and use appropriate path sensitivity.
 
-Đổi sang `RELATIVE` trong trường hợp này có thể làm Gradle coi hai input khác nhau là tương đương và khôi phục output sai. Cache hit cao hơn không có ý nghĩa nếu kết quả không đúng.
+Switching to `RELATIVE` in such cases can cause Gradle to treat two distinct inputs as equivalent and restore wrong outputs. Higher cache hit rates mean nothing if results are incorrect.
 
-## 5. Chuẩn hóa classpath input
+## 5. Normalizing classpath inputs
 
-Task compile hoặc công cụ phân tích bytecode thường nhận một classpath gồm nhiều JAR. Gradle cung cấp annotation chuyên biệt:
+Compilation tasks or bytecode analysis tools often receive a classpath of many JARs. Gradle provides specialized annotations:
 
-- `@Classpath`: fingerprint classpath theo quy tắc chuẩn hóa classpath, phù hợp khi task cần nội dung runtime classpath.
-- `@CompileClasspath`: chuẩn hóa classpath theo thông tin có ý nghĩa cho compile, giúp tránh cache miss do thay đổi implementation không ảnh hưởng API compile.
+- `@Classpath`: fingerprints classpaths using classpath normalization rules, suitable when tasks need runtime classpath contents.
+- `@CompileClasspath`: normalizes classpaths by information meaningful to compilation, avoiding cache misses caused by implementation changes that do not affect compile ABI.
 
-Ví dụ:
+Example:
 
 ```groovy
 import org.gradle.api.file.ConfigurableFileCollection
@@ -244,15 +244,15 @@ abstract class AnalyzeLibraries extends DefaultTask {
 }
 ```
 
-Không nên thay `@Classpath` bằng `@InputFiles` với `ABSOLUTE` chỉ vì dễ viết hơn. Path tuyệt đối của JAR trong Gradle cache có thể khác giữa máy; annotation classpath giúp Gradle áp dụng chuẩn hóa phù hợp với ý nghĩa của classpath.
+Do not replace `@Classpath` with `@InputFiles` using `ABSOLUTE` simply because it feels easier to write. Absolute paths of JARs in Gradle caches differ across machines; classpath annotations let Gradle apply normalization suited to classpath semantics.
 
-Nếu task cần phân biệt thứ tự classpath, cần bảo đảm API/annotation và implementation mô tả đúng ngữ nghĩa đó. Không tự sắp xếp classpath nếu thứ tự có thể ảnh hưởng class loading.
+If a task needs to distinguish classpath order, ensure the API/annotation and implementation preserve those semantics. Do not sort classpaths manually if order can affect class loading.
 
-## 6. Cache giữa các máy
+## 6. Caching across machines
 
-Local build cache thường nằm trong Gradle User Home của một người dùng. Hai checkout trên cùng máy có thể dùng chung cache cục bộ nếu chúng chạy với cùng Gradle User Home và build cache được bật.
+The local build cache usually lives in a single user's Gradle User Home. Two checkouts on the same machine can share the local cache if they run with the same Gradle User Home and build caching is enabled.
 
-Để chia sẻ giữa nhiều máy hoặc giữa developer và CI, có thể dùng **remote build cache**. Remote cache là dịch vụ lưu output task theo cache key; máy build có thể tải output đã có hoặc đẩy output mới lên nếu được cấp quyền.
+To share across multiple machines or between developers and CI, use a **remote build cache**. A remote cache is a service storing task outputs by cache key; build machines can download existing outputs or push new outputs if permitted.
 
 ```text
 Developer A                 CI worker                 Developer B
@@ -265,11 +265,11 @@ Developer A                 CI worker                 Developer B
                          task key -> outputs
 ```
 
-Remote build cache hữu ích khi nhiều build dùng cùng task implementation và input. Ví dụ, CI đã compile và tạo code generation output; developer checkout cùng revision có thể lấy output đó thay vì thực thi lại task.
+A remote build cache helps when multiple builds share task implementations and inputs. For example, CI has compiled and produced code generation outputs; developers checking out the same revision can pull those outputs rather than re-running tasks.
 
-### 6.1. Cấu hình remote build cache trong Gradle
+### 6.1. Configuring a remote build cache in Gradle
 
-Trong `settings.gradle` (Groovy DSL), có thể cấu hình:
+In `settings.gradle` (Groovy DSL), you can configure:
 
 ```groovy
 buildCache {
@@ -284,66 +284,66 @@ buildCache {
 }
 ```
 
-URL trên là ví dụ. Cần thay bằng endpoint build cache tương thích với Gradle và cấu hình authentication/TLS theo dịch vụ thực tế. `push` chỉ cho phép build đẩy entry lên remote cache; build vẫn có thể đọc entry nếu quyền đọc được cấp.
+The URL above is an example. Replace it with a Gradle-compatible build cache endpoint and configure authentication/TLS per the real service. `push` allows the build to upload entries to the remote cache; builds can still read entries when read access is granted.
 
-Một chính sách phổ biến:
+A common policy:
 
-- CI đáng tin cậy được phép push output đã tạo.
-- Máy lập trình viên được phép read để tăng tốc nhưng không nhất thiết được push.
-- Job từ fork hoặc pull request không đáng tin cậy không được push vào cache dùng chung của release.
+- Trusted CI is allowed to push generated outputs.
+- Developer machines are allowed to read for speed without necessarily pushing.
+- Jobs from forks or untrusted pull requests cannot push to shared release caches.
 
-### 6.2. Bật build cache
+### 6.2. Enabling the build cache
 
-Có thể bật bằng command line:
+Can be enabled via command line:
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-Hoặc trong `gradle.properties`:
+Or in `gradle.properties`:
 
 ```properties
 org.gradle.caching=true
 ```
 
-Nếu không bật build cache, Gradle vẫn có up-to-date checking cho task phù hợp, nhưng không sử dụng build cache theo cách thông thường.
+Without enabling the build cache, Gradle still performs up-to-date checking for eligible tasks, but does not use the build cache in the standard way.
 
-### 6.3. Cache remote cần chính sách tin cậy
+### 6.3. Remote caches require trust policies
 
-Remote build cache chứa output được một build khác tạo ra. Nếu một build không đáng tin cậy có quyền push, nó có thể đưa output không an toàn hoặc không đúng vào cache dùng chung. Build khác có thể khôi phục output đó khi cache key khớp.
+A remote build cache holds outputs created by another build. If an untrusted build has push permission, it can put unsafe or wrong outputs into the shared cache. Other builds may restore those outputs when cache keys match.
 
-Vì vậy:
+Therefore:
 
-- Chỉ cấp quyền push cho CI/job đáng tin cậy.
-- Dùng HTTPS và authentication.
-- Tách cache cho branch/release hoặc trust boundary nếu cần.
-- Không cấp credential push cho mã từ fork không đáng tin cậy.
-- Xác định retention và cách xóa entry sai.
-- Theo dõi task nào được cache và nguồn output được khôi phục khi điều tra lỗi.
+- Grant push permission only to trusted CI/jobs.
+- Use HTTPS and authentication.
+- Partition caches by branch/release or trust boundary if needed.
+- Never grant push credentials to code from untrusted forks.
+- Define retention and ways to delete bad entries.
+- Track which tasks were cached and where outputs were restored from when investigating bugs.
 
-Cache không thay thế kiểm tra nguồn gốc artifact hoặc dependency verification. Nó là cơ chế tối ưu build; quyền ghi cache cần được bảo vệ như quyền cung cấp đầu vào cho các build khác.
+Caching does not replace artifact provenance checks or dependency verification. It is a build optimization mechanism; cache write access must be protected like write access supplying inputs to other builds.
 
-## 7. Điều kiện để task cache được an toàn
+## 7. Conditions for safe task caching
 
-Gradle không thể tự biết mọi thứ mà task đọc hoặc mọi tác dụng phụ task thực hiện. Một task chỉ nên cache khi output có thể được xác định từ các input được khai báo.
+Gradle cannot automatically detect everything a task reads or every side effect it performs. A task should be cached only when outputs are determinable from declared inputs.
 
-Task cacheable cần:
+A cacheable task must:
 
-- Khai báo đầy đủ input bằng `@Input`, `@InputFile`, `@InputFiles`, `@InputDirectory`, `@Classpath` hoặc property phù hợp.
-- Khai báo output bằng `@OutputFile`, `@OutputDirectory` hoặc output property tương ứng.
-- Không đọc trạng thái bên ngoài mà không khai báo, như current time, hostname, username hoặc file tùy ý ngoài project.
-- Không tạo tác dụng phụ không thể khôi phục chỉ bằng output task, như publish ra server hoặc gửi email.
-- Tạo output xác định cho cùng input.
-- Dùng path normalization phù hợp.
-- Không phụ thuộc thứ tự iteration không xác định.
+- Fully declare inputs with `@Input`, `@InputFile`, `@InputFiles`, `@InputDirectory`, `@Classpath`, or suitable properties.
+- Declare outputs with `@OutputFile`, `@OutputDirectory`, or corresponding output properties.
+- Not read undeclared external state such as current time, hostname, username, or arbitrary files outside the project.
+- Not cause side effects unrestorable solely via task outputs, such as publishing to servers or sending emails.
+- Produce deterministic outputs for identical inputs.
+- Use appropriate path normalization.
+- Not depend on non-deterministic iteration order.
 
-Task custom có thể được đánh dấu `@CacheableTask` khi thỏa các điều kiện. Nếu task không an toàn để cache, không đánh dấu cacheable hoặc dùng cơ chế tắt caching phù hợp.
+Custom tasks can be annotated with `@CacheableTask` when meeting these conditions. If a task is unsafe to cache, omit cacheability or use appropriate caching-disable mechanisms.
 
-### 7.1. Input bị thiếu làm cache trả kết quả sai
+### 7.1. Missing inputs make caches return wrong results
 
-Giả sử task tạo file cấu hình dựa trên biến môi trường `DEPLOYMENT_REGION`, nhưng chỉ khai báo source file là input. Khi region thay đổi từ `ap-southeast-1` sang `eu-west-1`, cache key có thể không thay đổi vì Gradle không biết biến đó ảnh hưởng output.
+Suppose a task creates a config file based on the `DEPLOYMENT_REGION` environment variable, yet declares only the source file as an input. When the region changes from `ap-southeast-1` to `eu-west-1`, the cache key may remain unchanged because Gradle does not know that variable affects outputs.
 
-Khi đó, Gradle có thể khôi phục file cấu hình của region trước. Cách đúng là biểu diễn region thành task input:
+Gradle may then restore the config file from the previous region. The right approach is representing region as a task input:
 
 ```groovy
 import org.gradle.api.provider.Property
@@ -353,11 +353,11 @@ abstract class GenerateRegionConfig extends DefaultTask {
     @Input
     abstract Property<String> getRegion()
 
-    // Các input/output khác...
+    // Other inputs/outputs...
 }
 ```
 
-Đăng ký task với giá trị provider phù hợp:
+Register the task with an appropriate provider value:
 
 ```groovy
 tasks.register('generateRegionConfig', GenerateRegionConfig) {
@@ -365,53 +365,53 @@ tasks.register('generateRegionConfig', GenerateRegionConfig) {
 }
 ```
 
-Nếu region không nên ảnh hưởng đến artifact chung, hãy chuyển cấu hình đó sang runtime thay vì đưa vào task build.
+If region should not affect shared build artifacts, move that configuration to runtime rather than baking it into build tasks.
 
-### 7.2. Output không xác định làm cache trở nên nguy hiểm
+### 7.2. Non-deterministic outputs make caching dangerous
 
-Nếu task ghi timestamp hiện tại, random UUID hoặc absolute workspace path nhưng các giá trị đó không được khai báo, cache có thể trả output được tạo ở môi trường khác. Kết quả có thể chứa timestamp hoặc đường dẫn không phù hợp với máy hiện tại.
+If a task writes the current timestamp, a random UUID, or an absolute workspace path without declaring those values, the cache can return outputs generated in another environment. Results may contain timestamps or paths unsuitable for the current machine.
 
-Giải pháp tốt nhất thường là loại bỏ thông tin không cần thiết khỏi output. Nếu giá trị thực sự là một phần hợp đồng output, hãy khai báo nó là input; điều này có thể làm cache key khác nhau giữa các môi trường.
+The best fix is usually omitting unnecessary information from outputs. If a value is genuinely part of the output contract, declare it as an input; this will distinguish cache keys across environments.
 
-## 8. Khả chuyển giữa các hệ điều hành
+## 8. Portability across operating systems
 
-Khác biệt giữa Windows, Linux và macOS có thể ảnh hưởng output:
+Differences across Windows, Linux, and macOS can affect outputs:
 
-| Khác biệt | Ảnh hưởng có thể xảy ra |
+| Difference | Possible impact |
 |---|---|
-| Path separator | Output chứa `\\` trên Windows và `/` trên Unix-like |
-| Case sensitivity | `Config.yml` và `config.yml` có thể là hai file trên Linux nhưng trùng tên trên filesystem Windows mặc định |
-| Line ending | CRLF và LF làm nội dung text khác byte |
-| File permission | Executable bit và mode có thể khác hoặc không được bảo toàn giống nhau |
-| Symlink | Cách tạo/đọc symbolic link và quyền tạo link khác nhau |
-| Native binary | DLL, `.so`, `.dylib` và kiến trúc CPU không tương thích lẫn nhau |
-| Toolchain | JDK vendor/version, compiler hoặc công cụ hệ thống có thể tạo output khác |
-| Locale/timezone | Format ngày, số và tên tháng có thể thay đổi |
-| Filesystem ordering | Thứ tự duyệt file có thể khác |
+| Path separator | Outputs contain `\\` on Windows and `/` on Unix-like systems |
+| Case sensitivity | `Config.yml` and `config.yml` can be two distinct files on Linux yet collide on default Windows filesystems |
+| Line endings | CRLF and LF make text contents differ at the byte level |
+| File permissions | Executable bits and modes may differ or not be preserved identically |
+| Symlinks | Creating/reading symbolic links and link-creation permissions differ |
+| Native binaries | DLL, `.so`, `.dylib`, and CPU architectures are mutually incompatible |
+| Toolchain | JDK vendor/version, compilers, or system tools may yield differing outputs |
+| Locale/timezone | Date, number, and month-name formatting may vary |
+| Filesystem ordering | File traversal order may differ |
 
-Một task tạo file text chuẩn hóa UTF-8/LF có thể dùng chung output giữa hệ điều hành nếu nội dung không chứa dữ liệu platform-specific. Một task biên dịch native executable thường không thể dùng output Linux trên Windows.
+A task producing UTF-8/LF normalized text files can share outputs across operating systems if contents include no platform-specific data. A task compiling native executables generally cannot reuse Linux outputs on Windows.
 
-### 8.1. Không phải cache nào cũng nên dùng chung giữa OS
+### 8.1. Not every cache should be shared across OSes
 
-Build cache key phản ánh các input mà task khai báo và cách chúng được chuẩn hóa. Nếu task output phụ thuộc OS nhưng OS không được khai báo, Gradle có thể xem hai lần chạy là tương đương và trả output không phù hợp.
+Build cache keys reflect the inputs declared by the task and how they are normalized. If task outputs depend on the OS yet the OS is not declared, Gradle may treat two runs as equivalent and return incompatible outputs.
 
-Ví dụ task tạo script:
+Example of a script-generating task:
 
 ```text
 Windows output: launch.bat
 Linux output:   launch.sh
 ```
 
-Nếu cùng một task key được dùng trên cả hai OS nhưng task không khai báo platform là input, cache có thể trả output của OS khác. Có hai hướng:
+If the same task key is used on both OSes without declaring platform as an input, the cache can return another OS's output. There are two options:
 
-1. Tạo output đa nền tảng giống nhau, ví dụ script portable hoặc hai file script luôn được tạo cùng một cấu trúc.
-2. Khai báo OS/architecture/toolchain là input để cache key phân biệt output theo platform.
+1. Produce identical cross-platform outputs, e.g., a portable script or always generating both script files identically.
+2. Declare OS/architecture/toolchain as inputs so cache keys distinguish outputs by platform.
 
-Không nên thêm OS vào mọi task một cách máy móc. Chỉ thêm khi platform thực sự ảnh hưởng output. Nếu task tạo một file index UTF-8/LF độc lập OS, thêm OS không cần thiết sẽ làm giảm cache hit giữa các máy.
+Do not mechanically add OS to every task. Add it only when the platform genuinely affects outputs. If a task creates an OS-independent UTF-8/LF index file, adding OS unnecessarily lowers cache hits across machines.
 
-### 8.2. Khai báo platform là input
+### 8.2. Declaring platform as an input
 
-Ví dụ task tạo output khác nhau theo hệ điều hành:
+Example of a task creating outputs varying by operating system:
 
 ```groovy
 import org.gradle.api.provider.Property
@@ -421,7 +421,7 @@ abstract class GenerateLaunchFiles extends DefaultTask {
     @Input
     abstract Property<String> getTargetOs()
 
-    // Input/output properties và TaskAction được khai báo ở đây.
+    // Input/output properties and TaskAction declared here.
 }
 
 tasks.register('generateLaunchFiles', GenerateLaunchFiles) {
@@ -429,73 +429,73 @@ tasks.register('generateLaunchFiles', GenerateLaunchFiles) {
 }
 ```
 
-`targetOs` là input nên cache key có thể phân biệt Windows, Linux và macOS. Với native compilation, thường cần khai báo thêm architecture, ABI, compiler version và các flag có ảnh hưởng output.
+`targetOs` is an input, so the cache key distinguishes Windows, Linux, and macOS. For native compilation, architecture, ABI, compiler version, and output-affecting flags usually also need to be declared.
 
-Nếu dùng toolchain API, hãy để task nhận compiler/toolchain được cấu hình và khai báo input classpath/tool version theo đúng task type thay vì chỉ dựa vào `os.name`.
+When using the toolchain API, pass the configured compiler/toolchain to the task and declare tool classpaths/versions per the task type rather than relying solely on `os.name`.
 
-### 8.3. Case sensitivity và tên file
+### 8.3. Case sensitivity and file names
 
-Một source tree có hai file:
+A source tree contains two files:
 
 ```text
 src/main/resources/Config.yml
 src/main/resources/config.yml
 ```
 
-Trên filesystem phân biệt hoa/thường, hai file có thể cùng tồn tại. Trên filesystem không phân biệt hoa/thường, chúng có thể xung đột hoặc một file không thể checkout đúng. Nếu archive chứa cả hai entry, consumer giải nén trên Windows có thể gặp vấn đề.
+On case-sensitive filesystems, both files can coexist. On case-insensitive filesystems, they can collide or one file may fail to check out properly. If an archive contains both entries, consumers extracting on Windows may encounter issues.
 
-Đối với sản phẩm cần chạy đa nền tảng, nên tránh tên file chỉ khác chữ hoa/thường và kiểm tra cấu trúc archive trên filesystem đích.
+For cross-platform deliverables, avoid filenames differing only by letter case and verify archive structure on target filesystems.
 
-## 9. Cache giữa máy developer và CI
+## 9. Caching between developer machines and CI
 
-Chia sẻ cache giữa developer và CI có thể giảm đáng kể thời gian build, nhưng cần kiểm soát khác biệt môi trường.
+Sharing caches between developers and CI can cut build times significantly, though environmental differences must be controlled.
 
-Một cấu hình thường gặp:
+A common setup:
 
 ```text
 Developer laptop
-  - đọc remote build cache
-  - dùng local build cache
-  - thường không push vào cache release
+  - reads remote build cache
+  - uses local build cache
+  - typically does not push to release cache
 
 Trusted CI
-  - đọc remote build cache
-  - chạy test và verification
-  - push output đã xác minh
+  - reads remote build cache
+  - runs tests and verification
+  - pushes verified outputs
 
 Untrusted pull request
-  - có thể đọc cache công khai/được phép
-  - không được push vào cache tin cậy
+  - may read public/permitted cache
+  - must not push to trusted cache
 ```
 
-### 9.1. Cùng source revision và cùng task inputs
+### 9.1. Same source revision and same task inputs
 
-Cache hit giữa developer và CI có khả năng cao khi:
+Cache hits between developers and CI are highly likely when:
 
-- Cùng commit/source tree.
-- Cùng build logic và plugin implementation.
-- Cùng dependency versions và normalized classpath.
-- Cùng task properties và toolchain cần thiết.
-- Task được thiết kế relocatable và không phụ thuộc máy.
+- Same commit/source tree.
+- Same build logic and plugin implementations.
+- Same dependency versions and normalized classpaths.
+- Same task properties and required toolchains.
+- Tasks are designed to be relocatable and machine-independent.
 
-Nếu CI dùng JDK khác developer, task compile có thể có input/toolchain khác và không nên buộc dùng output cache từ môi trường khác khi kết quả không tương thích.
+If CI uses a different JDK than developers, compile tasks may have different inputs/toolchains and must not force reusing cached outputs across environments when results are incompatible.
 
-### 9.2. CI cache của Gradle User Home khác remote build cache
+### 9.2. CI cache of Gradle User Home vs. remote build cache
 
-Nhiều CI platform có chức năng lưu thư mục như `~/.gradle/caches` giữa các job. Đây là **CI workspace cache**: pipeline lưu/khôi phục thư mục local của Gradle để giảm tải dependency và các dữ liệu khác.
+Many CI platforms offer caching of directories such as `~/.gradle/caches` between jobs. This is a **CI workspace cache**: the pipeline saves/restores Gradle's local directory to cut dependency downloads and other local data.
 
-Remote build cache là dịch vụ chuyên lưu task outputs theo build cache key. Hai cơ chế có thể cùng được dùng nhưng không thay thế nhau.
+A remote build cache is a dedicated service storing task outputs by build cache key. Both mechanisms can be used together without replacing each other.
 
-| Cơ chế | Cách hoạt động | Dữ liệu chính |
+| Mechanism | How it works | Primary data |
 |---|---|---|
-| CI cache Gradle User Home | CI lưu rồi khôi phục thư mục cache | Dependency cache, wrapper distribution, local build cache và một số state khác |
-| Gradle remote build cache | Gradle trao đổi task output theo cache key | Output của task cacheable |
+| CI cache of Gradle User Home | CI saves and restores the cache directory | Dependency cache, wrapper distribution, local build cache, and certain state |
+| Gradle remote build cache | Gradle exchanges task outputs by cache key | Outputs of cacheable tasks |
 
-CI cache thường cần key dựa trên OS, Gradle version, JDK hoặc lockfile tùy dữ liệu được lưu. Không nên khôi phục một Gradle User Home tùy tiện từ một OS khác nếu cache chứa dữ liệu phụ thuộc nền tảng.
+CI caches usually need keys based on OS, Gradle version, JDK, or lockfiles depending on stored data. Do not arbitrarily restore a Gradle User Home from another OS if the cache holds platform-dependent data.
 
-## 10. Cấu hình cache remote và chính sách push/pull
+## 10. Configuring remote caching and push/pull policies
 
-Một số dự án cho phép mọi developer đọc cache nhưng chỉ CI đáng tin cậy được push. Ví dụ trong `settings.gradle`:
+Some projects allow all developers to read the cache while permitting only trusted CI to push. Example in `settings.gradle`:
 
 ```groovy
 buildCache {
@@ -510,209 +510,209 @@ buildCache {
 }
 ```
 
-Đoạn cấu hình minh họa chính sách push khi biến `CI` có giá trị `true`. Mỗi nền tảng CI có cách đặt biến khác nhau; trong hệ thống thực tế nên dùng một biến được kiểm soát và xác thực nguồn job trước khi cho phép push.
+This snippet illustrates a push policy when `CI` equals `true`. Each CI platform sets variables differently; in real systems use a protected variable and verify job provenance before permitting pushes.
 
-Khi cần credential, cấu hình authentication theo loại cache server và Gradle version. Không ghi username/password trực tiếp vào file settings được commit. Dùng secret store hoặc cơ chế credential của tổ chức.
+When credentials are needed, configure authentication according to the cache server type and Gradle version. Do not hard-code usernames/passwords directly in committed settings files. Use secret stores or organizational credential mechanisms.
 
-## 11. Kiểm tra cache portability bằng build ở hai workspace
+## 11. Testing cache portability by building in two workspaces
 
-Một cách kiểm tra thực tế là build cùng revision trong hai thư mục khác nhau và quan sát trạng thái task.
+A practical test is building the same revision in two different directories and observing task statuses.
 
-Ví dụ:
+Example:
 
 ```text
 Workspace A: /tmp/project-a
 Workspace B: /tmp/project-b
 ```
 
-Quy trình:
+Procedure:
 
-1. Checkout cùng commit vào hai workspace.
-2. Dùng cùng Gradle Wrapper và toolchain.
-3. Bật build cache.
-4. Build task trong workspace A để tạo cache entry.
-5. Xóa output project ở workspace B hoặc dùng checkout mới.
-6. Chạy cùng task ở workspace B.
-7. Kiểm tra log xem task có trạng thái `FROM-CACHE` hay không.
-8. So sánh output được khôi phục với output mong đợi.
+1. Check out the same commit into both workspaces.
+2. Use the same Gradle Wrapper and toolchain.
+3. Enable the build cache.
+4. Build the task in workspace A to create the cache entry.
+5. Delete project outputs in workspace B or use a fresh checkout.
+6. Run the same task in workspace B.
+7. Check logs to see whether the task has `FROM-CACHE` status.
+8. Compare restored outputs against expected outputs.
 
-Lệnh ví dụ:
+Example commands:
 
 ```bash
 ./gradlew clean generateResourceIndex --build-cache --info
 ```
 
-Sau đó ở workspace thứ hai:
+Then in the second workspace:
 
 ```bash
 ./gradlew generateResourceIndex --build-cache --info
 ```
 
-Nếu remote cache được cấu hình đúng, task có thể khôi phục output. Với local cache, hai workspace phải dùng chung Gradle User Home hoặc cache directory. `--info` giúp quan sát trạng thái task và thông tin cache.
+If the remote cache is configured properly, the task can restore outputs. With a local cache, both workspaces must share the same Gradle User Home or cache directory. `--info` helps inspect task statuses and caching details.
 
-### 11.1. Kiểm tra output sau cache restore
+### 11.1. Verifying outputs after cache restoration
 
-Không chỉ nhìn dòng `FROM-CACHE`. Hãy kiểm tra file được khôi phục:
+Do not look solely at the `FROM-CACHE` line. Inspect restored files:
 
-- Nội dung có đúng không?
-- File path nằm trong workspace hiện tại hay còn chứa path cũ?
-- Line ending/encoding có phù hợp không?
-- File permission có đúng trên OS đích không?
-- Ứng dụng/test có dùng output đó thành công không?
+- Are contents accurate?
+- Are file paths inside the current workspace or still containing old paths?
+- Are line endings/encodings appropriate?
+- Are file permissions right on the target OS?
+- Do the application and tests successfully use those outputs?
 
-Một cache hit không chứng minh task đã khai báo input đúng. Nếu task bỏ sót input, cache có thể trả một output cũ nhưng không phù hợp. Cần kiểm tra hành vi và tính đúng đắn của task.
+A cache hit does not prove the task declared inputs correctly. If a task omitted an input, the cache can return an old, unsuitable output. Verify task behavior and correctness.
 
-## 12. Kiểm tra khả chuyển giữa các hệ điều hành
+## 12. Testing portability across operating systems
 
-Để kiểm tra cross-OS cache, cần xác định task output có thực sự tương thích giữa các hệ điều hành.
+To test cross-OS caching, determine whether task outputs are genuinely compatible across operating systems.
 
-Ví dụ task sinh một file JSON UTF-8 với key được sắp xếp và line ending LF có thể tạo output giống nhau trên Windows và Linux. Nếu task sinh script `.bat` hoặc `.sh`, native binary, symlink hay file mode, output có thể phụ thuộc OS.
+For example, a task generating a UTF-8 JSON file with sorted keys and LF line endings can produce identical outputs on Windows and Linux. If a task generates `.bat` or `.sh` scripts, native binaries, symlinks, or file modes, outputs may depend on the OS.
 
-Ma trận kiểm tra:
+Verification matrix:
 
-| Nguồn cache | Máy nhận | Có thể chia sẻ? | Điều kiện |
+| Cache source | Receiving machine | Shareable? | Conditions |
 |---|---|---|---|
-| Linux x86_64 | Linux x86_64 | Thường có | Cùng task implementation/input/toolchain tương thích |
-| Linux x86_64 | Windows x86_64 | Có điều kiện | Output phải độc lập OS hoặc platform phải được đưa vào cache key |
-| Windows x86_64 | macOS ARM64 | Có điều kiện | Native output/toolchain/architecture phải tương thích hoặc được phân biệt |
-| Developer laptop | CI cùng OS/JDK | Thường thuận lợi | Cùng input, build logic và cache policy |
-| CI trusted | Developer | Có thể | Developer có quyền read và output được tạo từ input tương đương |
+| Linux x86_64 | Linux x86_64 | Usually yes | Same task implementation/inputs/compatible toolchain |
+| Linux x86_64 | Windows x86_64 | Conditional | Outputs must be OS-independent or platform must be in cache key |
+| Windows x86_64 | macOS ARM64 | Conditional | Native outputs/toolchain/architecture must be compatible or distinguished |
+| Developer laptop | CI with same OS/JDK | Usually favorable | Same inputs, build logic, and cache policy |
+| Trusted CI | Developer | Possible | Developer has read access and outputs came from equivalent inputs |
 
-Không nên kết luận rằng remote build cache luôn có thể chia sẻ mọi task giữa mọi OS. Gradle hỗ trợ remote cache giữa các máy, nhưng tính đúng đắn của việc dùng lại output vẫn phụ thuộc task và môi trường.
+Do not assume a remote build cache can always share every task across every OS. Gradle supports remote caching across machines, but correctness of output reuse still depends on the task and environment.
 
-## 13. Khi nào nên tắt cache cho task?
+## 13. When should caching be disabled for a task?
 
-Một task không nên cache nếu output không thể được mô tả đầy đủ bằng input hoặc có tác dụng phụ không thể tái tạo an toàn.
+A task should not be cached if outputs cannot be fully described by inputs or it has side effects that cannot be safely reproduced.
 
-Ví dụ task:
+Task examples:
 
-- Publish artifact lên repository.
-- Gửi email/thông báo.
-- Deploy ứng dụng lên server.
-- Gọi API bên ngoài để thay đổi trạng thái.
-- Tạo output chứa dữ liệu bí mật hoặc phụ thuộc trạng thái không thể khai báo.
-- Tạo native output mà task không khai báo target platform/toolchain.
+- Publishing artifacts to repositories.
+- Sending emails/notifications.
+- Deploying applications to servers.
+- Calling external APIs to change state.
+- Generating outputs containing secret data or undeclarable state dependencies.
+- Generating native outputs where the task does not declare target platform/toolchain.
 
-Với task custom, có thể không đánh dấu `@CacheableTask` hoặc dùng annotation `@DisableCachingByDefault` để thể hiện task không nên cache theo mặc định. Nếu chỉ một số điều kiện cho phép cache, có thể dùng `outputs.cacheIf(...)` với điều kiện rõ ràng.
+For custom tasks, omit `@CacheableTask` or use `@DisableCachingByDefault` to express that the task should not cache by default. If caching is safe only under certain conditions, use `outputs.cacheIf(...)` with explicit conditions.
 
-Không nên tắt cache cho mọi task chỉ vì một task có vấn đề. Hãy sửa input/output model hoặc giới hạn caching đúng task.
+Do not disable caching for all tasks just because one task has a problem. Fix the input/output model or restrict caching on the right task.
 
-## 14. Cache và output path
+## 14. Caching and output paths
 
-Task cần khai báo output property bằng Gradle `DirectoryProperty`, `RegularFileProperty` hoặc annotation output phù hợp. Gradle khôi phục output vào vị trí được cấu hình của task hiện tại.
+Tasks must declare output properties using Gradle `DirectoryProperty`, `RegularFileProperty`, or suitable output annotations. Gradle restores outputs into the configured location of the current task.
 
-Ví dụ output:
+Output example:
 
 ```groovy
 @OutputDirectory
 abstract DirectoryProperty getGeneratedDirectory()
 ```
 
-Nếu task ghi thêm file ngoài output directory đã khai báo, file đó không được quản lý đầy đủ bởi Gradle. Điều này có thể gây:
+If a task writes additional files outside its declared output directory, those files are not fully managed by Gradle. This can cause:
 
-- Output cũ còn sót lại sau cache restore.
-- Build khác nhau tùy trạng thái workspace.
-- Task bị đánh giá `UP-TO-DATE` dù có file ngoài chưa được cập nhật.
-- Cache entry không chứa đủ file cần thiết.
+- Stale outputs remaining after cache restoration.
+- Builds differing based on workspace state.
+- Tasks evaluated `UP-TO-DATE` even though external files were not updated.
+- Cache entries missing needed files.
 
-Hãy ghi toàn bộ output vào các vị trí đã khai báo và tránh thay đổi file source hoặc file ngoài build directory trong task action.
+Write all outputs into declared locations and avoid modifying source files or files outside the build directory inside task actions.
 
-## 15. Maven và khả năng chia sẻ cache
+## 15. Maven and cache sharing
 
-Maven có local repository để cache dependency và plugin đã tải. Nó giúp nhiều build trên cùng máy không phải tải lại cùng artifact. CI cũng có thể lưu/khôi phục local repository giữa các job.
+Maven has a local repository for caching downloaded dependencies and plugins. It prevents multiple builds on the same machine from re-downloading the same artifacts. CI can also save/restore the local repository across jobs.
 
-Tuy nhiên, Maven core không cung cấp một remote task output build cache tổng quát tương đương Gradle build cache theo cùng mô hình `@CacheableTask` và cache key. Maven có incremental behavior của compiler/plugin và có thể dùng extension/plugin bên thứ ba cho các nhu cầu build cache cụ thể.
+However, Maven core does not provide a general-purpose remote task-output build cache equivalent to Gradle's build cache with `@CacheableTask` and cache keys. Maven has incremental behaviors in compilers/plugins and can use third-party extensions/plugins for specific build caching needs.
 
-Điều này có nghĩa:
+This means:
 
-- Dùng Maven local repository trên hai máy giúp tái sử dụng dependency đã tải nếu cache được chia sẻ/copy phù hợp.
-- Nó không tự động chia sẻ output `target/classes` hoặc kết quả của mọi plugin giữa các máy.
-- `mvn clean` xóa output project trong `target/`, không xóa toàn bộ `~/.m2/repository`.
-- Remote Maven repository chủ yếu lưu artifact đã publish và metadata, không phải một task output cache chung cho mọi lần build.
+- Using a Maven local repository on two machines reuses downloaded dependencies if the cache is properly shared/copied.
+- It does not automatically share `target/classes` outputs or results of every plugin across machines.
+- `mvn clean` deletes project outputs in `target/`, not all of `~/.m2/repository`.
+- Remote Maven repositories primarily store published artifacts and metadata, not a shared task-output cache across all builds.
 
-Nếu dùng plugin/extension cache cho Maven, cần đọc hợp đồng cache của công cụ đó: input nào được fingerprint, có hỗ trợ relocation không, có phân biệt OS/JDK không và cache được bảo vệ thế nào.
+If using a cache plugin/extension for Maven, read that tool's caching contract: which inputs are fingerprinted, whether relocation is supported, whether OS/JDK are distinguished, and how the cache is secured.
 
-## 16. Phân biệt cache portability với dependency portability
+## 16. Distinguishing cache portability from dependency portability
 
-Một dependency có thể tải được trên nhiều máy nhưng task sử dụng dependency đó chưa chắc có output cache portable.
+A dependency may be downloadable across machines while tasks using that dependency do not necessarily have portable output caches.
 
-Ví dụ:
+Example:
 
-- Cùng một JAR Java thuần có thể được tải trên Windows và Linux.
-- Task biên dịch Java có thể tạo class file tương thích giữa các hệ điều hành nếu toolchain và input tương đương.
-- Task tạo native executable cần output riêng theo OS/architecture.
-- Task package script có thể cần line ending và permission khác nhau theo nền tảng.
+- The same pure Java JAR can be downloaded on Windows and Linux.
+- A Java compilation task can produce class files compatible across operating systems if toolchains and inputs match.
+- A task producing native executables needs separate outputs by OS/architecture.
+- A script-packaging task may need different line endings and permissions by platform.
 
-Dependency cache trả lời câu hỏi “có artifact dependency nào để build dùng không?”. Build cache trả lời “có output task đã tạo từ input tương đương để dùng lại không?”. Hai câu hỏi khác nhau.
+The dependency cache answers "Which dependency artifacts are available for the build to use?". The build cache answers "Are there already task outputs built from equivalent inputs to reuse?". These are two different questions.
 
-## 17. Những lỗi thường gặp
+## 17. Common pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Build ở workspace khác không có cache hit | File input fingerprint dùng absolute path hoặc task không relocatable | Dùng `@PathSensitive(RELATIVE)` nếu cấu trúc tương đối có ý nghĩa |
-| Cache hit nhưng output chứa đường dẫn workspace cũ | Task ghi absolute path vào output mà không khai báo như input | Loại absolute path khỏi output hoặc khai báo nó nếu thực sự cần |
-| Windows nhận script Linux từ cache | OS ảnh hưởng output nhưng không được khai báo là input | Khai báo platform input hoặc tạo output đa nền tảng ổn định |
-| Native binary bị khôi phục sai máy | Thiếu OS/architecture/compiler input hoặc cache key không phân biệt target | Phân biệt target platform và toolchain; tách cache khi cần |
-| Task không cache dù input không đổi | Task không cacheable, thiếu output declaration hoặc input fingerprint khác | Kiểm tra annotation, task properties và log `--info` |
-| Cache trả output cũ sau khi đổi biến môi trường | Biến môi trường ảnh hưởng output nhưng chưa khai báo là input | Đưa giá trị vào `@Input` hoặc Provider property |
-| `clean` xong task vẫn `FROM-CACHE` | `clean` chỉ xóa project output, build cache vẫn còn | Đây là hành vi bình thường; dùng `--no-build-cache` khi cần kiểm tra thực thi lại |
-| Cache remote bị ghi output không tin cậy | Job không đáng tin cậy có quyền push | Chỉ cấp push cho CI đáng tin cậy và bảo vệ credential |
-| CI cache Gradle User Home không dùng được trên OS khác | Cache chứa dữ liệu phụ thuộc nền tảng hoặc version | Chọn cache key CI theo OS/Gradle/JDK và kiểm soát dữ liệu được lưu |
-| Maven build trên máy khác vẫn compile lại | Local repository chỉ cache dependency, không phải remote task output cache tổng quát | Dùng CI cache dependency hoặc công cụ build-cache chuyên biệt nếu cần |
+| Build in another workspace gets no cache hit | File input fingerprint uses absolute paths or task is non-relocatable | Use `@PathSensitive(RELATIVE)` if relative structure matters |
+| Cache hit yet outputs contain old workspace paths | Task wrote absolute paths into outputs without declaring them as inputs | Remove absolute paths from outputs or declare them if genuinely needed |
+| Windows receives Linux scripts from cache | OS affects outputs without being declared as an input | Declare platform input or produce stable cross-platform outputs |
+| Native binary restored to wrong machine | Missing OS/architecture/compiler inputs or cache key fails to distinguish targets | Distinguish target platform and toolchain; separate caches when needed |
+| Task does not cache despite unchanged inputs | Task not cacheable, missing output declaration, or differing input fingerprints | Check annotations, task properties, and `--info` logs |
+| Cache returns stale outputs after changing env var | Env var affects outputs without being declared as an input | Expose value via `@Input` or Provider property |
+| Task still shows `FROM-CACHE` after `clean` | `clean` deletes only project outputs; build cache remains | Normal behavior; use `--no-build-cache` when testing re-execution |
+| Untrusted outputs pushed to remote cache | Untrusted job has push permission | Grant push only to trusted CI and protect credentials |
+| CI cache of Gradle User Home unusable on another OS | Cache holds platform-dependent or version-specific data | Key CI caches by OS/Gradle/JDK and control stored data |
+| Maven build on another machine still recompiles | Local repository caches dependencies, not a general remote task output cache | Cache dependencies in CI or use dedicated build-cache tools if needed |
 
-## 18. Quy trình thiết kế task cacheable và relocatable
+## 18. Workflow for designing a cacheable and relocatable task
 
-Khi viết một task có thể chia sẻ giữa nhiều thư mục/máy, hãy thực hiện theo trình tự:
+When writing a task meant to share across directories/machines, follow this sequence:
 
-1. **Xác định mọi input:** file, directory, property, classpath, toolchain, environment và platform có ảnh hưởng output.
-2. **Khai báo input có kiểu:** dùng `@Input`, `@InputDirectory`, `@InputFiles`, `@Classpath` hoặc annotation phù hợp.
-3. **Chọn path sensitivity:** dùng `RELATIVE` khi root checkout không có ý nghĩa; dùng `ABSOLUTE` khi vị trí thật sự ảnh hưởng; dùng `NAME_ONLY`/`NONE` chỉ khi ngữ nghĩa cho phép.
-4. **Khai báo output:** dùng output property và ghi tất cả output vào vị trí được quản lý.
-5. **Chuẩn hóa output:** sắp xếp file, chuẩn hóa path separator, encoding, line ending, timestamp và locale.
-6. **Loại bỏ trạng thái ngầm:** không đọc current time, hostname, username hoặc biến môi trường tùy tiện.
-7. **Phân biệt platform:** nếu OS/architecture/JDK làm output thay đổi, khai báo chúng là input hoặc không chia sẻ task output giữa các nền tảng.
-8. **Xác nhận task cacheable:** chỉ bật cache khi output xác định từ input và không có side effect không thể khôi phục.
-9. **Kiểm tra relocation:** build cùng input ở hai checkout path khác nhau và quan sát `FROM-CACHE`.
-10. **Kiểm tra cross-machine/OS:** xác nhận output được khôi phục vẫn đúng và chạy được trên máy nhận.
-11. **Bảo vệ remote cache:** giới hạn quyền push, dùng TLS/authentication và tách trust boundary.
-12. **Theo dõi cache behavior:** dùng `--info` và build scan nếu tổ chức sử dụng để hiểu cache hit/miss.
+1. **Identify all inputs:** files, directories, properties, classpaths, toolchains, environments, and platforms affecting outputs.
+2. **Declare typed inputs:** use `@Input`, `@InputDirectory`, `@InputFiles`, `@Classpath`, or appropriate annotations.
+3. **Choose path sensitivity:** use `RELATIVE` when checkout root does not matter; use `ABSOLUTE` when location genuinely matters; use `NAME_ONLY`/`NONE` only when semantics allow.
+4. **Declare outputs:** use output properties and write all outputs to managed locations.
+5. **Normalize outputs:** sort files, normalize path separators, encoding, line endings, timestamps, and locale.
+6. **Eliminate hidden state:** do not arbitrarily read current time, hostname, username, or environment variables.
+7. **Distinguish platforms:** if OS/architecture/JDK changes outputs, declare them as inputs or do not share task outputs across platforms.
+8. **Verify task cacheability:** enable caching only when outputs are deterministic from inputs and there are no unrestorable side effects.
+9. **Test relocation:** build identical inputs in two different checkout paths and observe `FROM-CACHE`.
+10. **Test cross-machine/OS:** confirm restored outputs remain valid and runnable on the receiving machine.
+11. **Secure remote cache:** restrict push permissions, use TLS/authentication, and isolate trust boundaries.
+12. **Monitor cache behavior:** use `--info` and build scans if used by the organization to understand cache hits/misses.
 
-## 19. Ví dụ cấu hình kiểm tra cache portability
+## 19. Example setup for testing cache portability
 
-Giả sử đã đăng ký task `generateResourceIndex` như phần trước. Có thể kiểm tra theo hai workspace:
+Suppose `generateResourceIndex` is registered as shown earlier. You can test across two workspaces:
 
 ```bash
-# Workspace A: tạo output và cache entry
+# Workspace A: produce outputs and cache entry
 ./gradlew clean generateResourceIndex --build-cache --info
 
-# Workspace B: cùng commit, cùng Gradle User Home hoặc remote cache
+# Workspace B: same commit, same Gradle User Home or remote cache
 ./gradlew clean generateResourceIndex --build-cache --info
 ```
 
-Ở workspace B, nếu task được cacheable, input normalized giống nhau và cache có entry, log có thể cho thấy `FROM-CACHE`.
+In workspace B, if the task is cacheable, normalized inputs match, and the cache holds an entry, logs can show `FROM-CACHE`.
 
-Để thử khi không muốn lấy cache:
+To test without fetching from cache:
 
 ```bash
 ./gradlew clean generateResourceIndex --no-build-cache --rerun-tasks
 ```
 
-Lệnh này giúp xác nhận task có thực sự thực thi và tạo output mới. Có thể so sánh nội dung với output đã được khôi phục từ cache.
+This command verifies the task actually executes and generates fresh outputs. You can compare contents against outputs restored from cache.
 
-Với cross-OS, chạy cùng quy trình trên runner Windows và Linux. Nếu output khác do platform, cần quyết định task có nên dùng cache riêng theo platform hay chuẩn hóa output để dùng chung. Không ép cache hit bằng cách bỏ qua input platform khi output không tương thích.
+For cross-OS testing, run the same procedure on Windows and Linux runners. If outputs differ due to platform, decide whether the task should use per-platform caching or normalize outputs to share. Never force cache hits by omitting platform inputs when outputs are incompatible.
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Principles to remember
 
-- Build cache lưu output của task; dependency cache lưu dependency đã tải; configuration cache lưu trạng thái configuration.
-- Task chỉ portable khi mọi input ảnh hưởng output được khai báo và fingerprint phù hợp.
-- Absolute path thường làm giảm khả năng chia sẻ giữa workspace; dùng relative path nếu root checkout không có ý nghĩa.
-- `@PathSensitive(RELATIVE)` phù hợp với input file/directory có cấu trúc tương đối quan trọng.
-- `@Classpath` và `@CompileClasspath` cung cấp chuẩn hóa phù hợp cho classpath input.
-- Output không được chứa timestamp, hostname, username hoặc path máy nếu những giá trị đó không phải input có chủ đích.
-- Khác biệt OS, architecture, JDK, line ending, permission và native binary có thể yêu cầu cache key riêng.
-- Remote cache có thể chia sẻ output giữa developer và CI nhưng cần kiểm soát quyền push và nguồn tin cậy.
-- `clean` không xóa build cache; `FROM-CACHE` là hành vi bình thường khi task có output phù hợp.
-- Maven local repository cache dependency; Maven core không có remote task output cache tổng quát tương đương Gradle build cache.
-- Kiểm tra cache hit phải đi kèm xác nhận output đúng và chạy được trên môi trường nhận.
+- The build cache stores task outputs; the dependency cache stores downloaded dependencies; the configuration cache stores configuration state.
+- Tasks are portable only when every input affecting outputs is declared and properly fingerprinted.
+- Absolute paths usually hinder sharing across workspaces; use relative paths when checkout roots are irrelevant.
+- `@PathSensitive(RELATIVE)` fits input files/directories whose relative structure matters.
+- `@Classpath` and `@CompileClasspath` provide appropriate normalization for classpath inputs.
+- Outputs must not contain timestamps, hostnames, usernames, or machine paths unless intentionally modeled as inputs.
+- Differences in OS, architecture, JDK, line endings, permissions, and native binaries may require separate cache keys.
+- Remote caches can share outputs between developers and CI, but require push permission controls and trusted sources.
+- `clean` does not delete the build cache; `FROM-CACHE` is expected behavior when tasks have matching outputs.
+- Maven local repositories cache dependencies; Maven core has no general-purpose remote task output cache equivalent to Gradle's build cache.
+- Verifying cache hits must go hand in hand with verifying outputs are accurate and work in the receiving environment.
 
-Cache khả chuyển giúp nhiều workspace và máy build tận dụng cùng kết quả, nhưng chỉ khi task được mô hình hóa đúng. Hãy khai báo input/output đầy đủ, chuẩn hóa đường dẫn và nội dung, phân biệt khác biệt nền tảng, rồi kiểm tra output sau khi khôi phục. Khi đó build cache vừa tăng tốc vừa giữ được tính đúng đắn của artifact.
+Portable caching enables multiple workspaces and build machines to leverage shared results, but only when tasks are modeled properly. Declare inputs/outputs completely, normalize paths and contents, distinguish platform differences, and verify outputs after restoration. Then the build cache both accelerates builds and preserves artifact correctness.

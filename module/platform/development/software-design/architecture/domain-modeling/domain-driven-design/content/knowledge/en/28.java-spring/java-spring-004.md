@@ -1,18 +1,18 @@
-# Cổng Repository và bộ chuyển đổi Spring Data
+# Repository Ports and Spring Data Adapters
 
-Trong Domain-Driven Design (DDD), Repository cung cấp cách truy xuất và lưu Aggregate mà không buộc mô hình miền phụ thuộc vào database hoặc framework persistence. Với Java và Spring, Spring Data JPA giúp giảm lượng code truy vấn và triển khai thao tác lưu trữ. Tuy nhiên, nếu cho domain model kế thừa trực tiếp `JpaRepository`, dùng `Pageable` trong interface miền hoặc để entity JPA lan khắp ứng dụng, ranh giới giữa nghiệp vụ và hạ tầng sẽ nhanh chóng bị mờ.
+In Domain-Driven Design (DDD), a Repository provides a way to retrieve and save Aggregates without forcing the domain model to depend on a database or persistence framework. With Java and Spring, Spring Data JPA reduces boilerplate query code and implements persistence operations. However, if the domain model extends `JpaRepository` directly, uses `Pageable` inside domain interfaces, or lets JPA entities spread across the application, the boundary between business logic and infrastructure quickly blurs.
 
-Một cách tổ chức rõ ràng là định nghĩa **cổng Repository (repository port)** theo nhu cầu của mô hình hoặc use case, sau đó triển khai cổng đó bằng **bộ chuyển đổi persistence (Spring Data adapter)**. Adapter dùng Spring Data JPA để truy vấn database, ánh xạ dữ liệu sang Aggregate và lưu thay đổi trở lại. Application service điều phối use case và transaction; Aggregate bảo vệ invariant; Spring Data thực hiện chi tiết lưu trữ.
+A clear organization is to define a **repository port** according to the needs of the model or use cases, then implement that port with a **persistence adapter (Spring Data adapter)**. The adapter uses Spring Data JPA to query the database, maps data to Aggregates, and persists changes back. Application services orchestrate use cases and transactions; Aggregates protect invariants; Spring Data handles storage details.
 
-Bài này trình bày vai trò Repository trong DDD, cách phân chia port và adapter, thiết kế interface miền, triển khai bằng Spring Data JPA, ánh xạ Aggregate, quản lý transaction và concurrency, tách truy vấn đọc, cùng cách kiểm thử. Ví dụ dùng Java và Spring Data JPA theo phong cách phổ biến; package, ID và mapping cần điều chỉnh theo domain thực tế.
+This lesson covers the role of Repositories in DDD, separating ports and adapters, designing domain interfaces, implementing with Spring Data JPA, mapping Aggregates, managing transactions and concurrency, separating read queries, and testing. Examples use Java and Spring Data JPA in common idioms; packages, IDs, and mappings should be adapted to your actual domain.
 
-`DOMAIN_DRIVEN_DESIGN` sử dụng Entity, Value Object, Aggregate, Repository và Domain Event để mô hình hóa nghiệp vụ. Repository phục vụ Aggregate Root, còn Spring Data là một cơ chế hạ tầng để thực hiện việc lưu và truy xuất. Mô hình miền cần diễn đạt ngôn ngữ nghiệp vụ; adapter chịu trách nhiệm chuyển đổi giữa ngôn ngữ đó và cấu trúc lưu trữ.
+`DOMAIN_DRIVEN_DESIGN` uses Entities, Value Objects, Aggregates, Repositories, and Domain Events to model business domains. Repositories serve Aggregate Roots, whereas Spring Data is an infrastructure mechanism for executing saves and lookups. The domain model should express business language; adapters are responsible for translating between that language and storage structures.
 
-## 1. Repository trong Domain-Driven Design
+## 1. Repositories in Domain-Driven Design
 
-### 1.1. Repository cung cấp tập hợp Aggregate có thể truy xuất
+### 1.1. Repositories Provide a Retrievable Collection of Aggregates
 
-Repository tạo cảm giác như đang làm việc với một tập hợp các Aggregate trong miền. Application service có thể yêu cầu tìm một đơn hàng theo ID hoặc lưu một đơn hàng sau khi thay đổi, mà không cần biết dữ liệu nằm trong bảng nào, query SQL ra sao hoặc ORM dùng cơ chế nào.
+A Repository gives the impression of working with an in-memory collection of Aggregates in the domain. An application service can ask to find an order by ID or save an order after modification, without needing to know which tables store the data, what SQL queries run, or what ORM mechanisms are used.
 
 ```java
 public interface OrderRepository {
@@ -22,13 +22,13 @@ public interface OrderRepository {
 }
 ```
 
-Interface trên mô tả nhu cầu nghiệp vụ ở mức Aggregate `Order`. Nó không để lộ `EntityManager`, `JpaRepository`, `Pageable` hoặc class entity persistence.
+The interface above describes business needs at the `Order` Aggregate level. It does not expose `EntityManager`, `JpaRepository`, `Pageable`, or persistence entity classes.
 
-### 1.2. Repository thường được định nghĩa cho Aggregate Root
+### 1.2. Repositories Are Usually Defined for Aggregate Roots
 
-Một Aggregate là ranh giới nhất quán của một nhóm đối tượng. Repository thường được cung cấp cho Aggregate Root vì root là cổng truy cập và bảo vệ invariant của toàn bộ Aggregate.
+An Aggregate is the consistency boundary of a group of objects. Repositories are normally provided for Aggregate Roots because the root is the entry point and protects invariants across the entire Aggregate.
 
-Ví dụ:
+Example:
 
 ```text
 Order Aggregate
@@ -38,36 +38,36 @@ Order Aggregate
     Money (Value Object)
 ```
 
-Ứng dụng tải `Order` qua `OrderRepository`, sau đó thay đổi `OrderLine` thông qua hành vi của root. Thông thường không cần `OrderLineRepository` độc lập nếu `OrderLine` chỉ có vòng đời bên trong `Order`.
+The application loads `Order` through `OrderRepository`, then modifies `OrderLine` through the root's behavior. An independent `OrderLineRepository` is usually unnecessary if `OrderLine` only has a lifecycle inside `Order`.
 
-### 1.3. Repository không phải nơi đặt quy tắc nghiệp vụ
+### 1.3. Repositories Are Not Places for Business Rules
 
-Repository chịu trách nhiệm truy xuất và lưu trạng thái. Nó không nên quyết định một đơn hàng có được hủy hay không, giá nào được áp dụng hoặc khách hàng có đủ điều kiện nhận ưu đãi không.
+A Repository is responsible for retrieving and storing state. It should not decide whether an order may be cancelled, which price applies, or whether a customer qualifies for a promotion.
 
-Những quy tắc đó thuộc Aggregate, Domain Service hoặc Domain Policy. Repository có thể cung cấp dữ liệu để policy đánh giá, nhưng không thay thế hành vi miền.
+Those rules belong to Aggregates, Domain Services, or Domain Policies. A Repository can supply data for a policy to evaluate, but it does not replace domain behavior.
 
-### 1.4. Repository khác DAO và Spring Data Repository
+### 1.4. Repositories Differ from DAOs and Spring Data Repositories
 
-Các khái niệm có liên quan nhưng không đồng nhất:
+These concepts are related but not identical:
 
-| Khái niệm | Trách nhiệm chính |
+| Concept | Primary Responsibility |
 |---|---|
-| DDD Repository | Trừu tượng hóa việc truy xuất/lưu Aggregate theo ngôn ngữ miền |
-| DAO (Data Access Object) | Đóng gói thao tác truy cập dữ liệu ở mức kỹ thuật |
-| Spring Data Repository | Cơ chế framework sinh triển khai truy vấn và thao tác persistence |
-| Persistence Adapter | Hiện thực cổng của ứng dụng/miền bằng DAO, Spring Data, SQL hoặc API lưu trữ |
+| DDD Repository | Abstracts retrieving/saving Aggregates in the domain language |
+| DAO (Data Access Object) | Encapsulates technical-level data access operations |
+| Spring Data Repository | Framework mechanism generating query and persistence operation implementations |
+| Persistence Adapter | Implements an application/domain port using DAO, Spring Data, SQL, or storage APIs |
 
-Một interface Spring Data có thể được dùng trực tiếp trong ứng dụng đơn giản. Nhưng khi cần giữ dependency direction và tách domain model khỏi JPA, thường nên đặt một cổng riêng và dùng adapter để nối với Spring Data.
+A Spring Data interface can be used directly in simple applications. However, when preserving dependency direction and isolating the domain model from JPA, it is usually better to define a dedicated port and connect to Spring Data via an adapter.
 
-## 2. Cổng Repository và bộ chuyển đổi Persistence
+## 2. Repository Ports and Persistence Adapters
 
-### 2.1. Dependency direction
+### 2.1. Dependency Direction
 
-Trong kiến trúc Ports and Adapters (Hexagonal Architecture), application hoặc domain định nghĩa port mô tả khả năng cần có. Infrastructure cung cấp adapter thực hiện khả năng đó.
+In Ports and Adapters (Hexagonal Architecture), application or domain defines a port describing a required capability. Infrastructure supplies an adapter implementing that capability.
 
 ```mermaid
 flowchart LR
-    subgraph Core[Domain và Application]
+    subgraph Core[Domain and Application]
         U[Application Use Case]
         P[OrderRepository Port]
         A[Order Aggregate]
@@ -87,33 +87,33 @@ flowchart LR
     AD --> A
 ```
 
-Domain/Application định nghĩa abstraction; adapter phụ thuộc vào abstraction đó. Chi tiết Spring Data không cần được import vào Aggregate.
+Domain/Application defines the abstraction; the adapter depends on that abstraction. Spring Data details do not need to be imported into the Aggregate.
 
-### 2.2. Port đặt ở Domain hay Application?
+### 2.2. Should the Port Live in Domain or Application?
 
-Có hai cách tổ chức phổ biến:
+Two common organizations exist:
 
-- Đặt `OrderRepository` trong domain layer khi nó là một khái niệm của mô hình miền và ngôn ngữ của domain expert.
-- Đặt port trong application layer khi nó chỉ diễn tả nhu cầu truy xuất cụ thể của một use case hoặc một nhóm use case.
+- Place `OrderRepository` in the domain layer when it is a concept of the domain model and part of the domain experts' language.
+- Place the port in the application layer when it only expresses retrieval needs specific to a use case or group of use cases.
 
-Không có quy tắc cứng buộc mọi dự án phải chọn cùng một package. Điều quan trọng là domain/application không phụ thuộc ngược vào Spring Data hoặc database implementation.
+There is no rigid rule forcing every project into the same package choice. What matters is that domain/application do not depend backward on Spring Data or database implementations.
 
-### 2.3. Adapter chuyển đổi giữa hai mô hình
+### 2.3. Adapters Convert Between Two Models
 
-Adapter có thể ánh xạ:
+An adapter may map:
 
-- `OrderJpaEntity` sang `Order` khi đọc.
-- `Order` sang `OrderJpaEntity` khi ghi.
-- Kiểu dữ liệu database sang Value Object.
-- Persistence exception sang lỗi phù hợp với application boundary.
+- `OrderJpaEntity` to `Order` when reading.
+- `Order` to `OrderJpaEntity` when writing.
+- Database data types to Value Objects.
+- Persistence exceptions to errors suited for the application boundary.
 
-Việc có hai mô hình (domain và persistence) làm tăng code mapping, nhưng giúp mỗi mô hình phục vụ đúng mục tiêu. Với hệ thống nhỏ, có thể dùng chung class nếu trade-off được chấp nhận; cần tránh để annotation và lifecycle ORM chi phối thiết kế miền.
+Having two models (domain and persistence) adds mapping code, but allows each model to serve its own purpose cleanly. In small systems, sharing a class may be acceptable if the trade-offs are understood; avoid letting ORM annotations and lifecycles dictate domain design.
 
-## 3. Thiết kế interface Repository theo nhu cầu miền
+## 3. Designing Repository Interfaces Around Domain Needs
 
-### 3.1. Dùng kiểu ID và kiểu miền rõ ràng
+### 3.1. Use Explicit ID and Domain Types
 
-Thay vì truyền chuỗi tùy ý:
+Instead of passing arbitrary strings:
 
 ```java
 public interface OrderRepository {
@@ -121,7 +121,7 @@ public interface OrderRepository {
 }
 ```
 
-`OrderId` giúp tránh nhầm ID đơn hàng với `CustomerId`, `ProductId` hoặc ID của context khác. Nó cũng cho phép kiểm soát định dạng và equality tại một nơi.
+`OrderId` helps prevent mixing up order IDs with `CustomerId`, `ProductId`, or IDs from other contexts. It also allows format validation and equality to be controlled in one place.
 
 ```java
 public record OrderId(UUID value) {
@@ -131,9 +131,9 @@ public record OrderId(UUID value) {
 }
 ```
 
-### 3.2. Chọn tên method theo ngôn ngữ nghiệp vụ
+### 3.2. Name Methods Using Business Language
 
-Tên method nên diễn đạt điều use case cần:
+Method names should express what the use case needs:
 
 ```java
 public interface OrderRepository {
@@ -148,37 +148,37 @@ public interface OrderRepository {
 }
 ```
 
-Tránh đưa tên bảng, tên cột hoặc cấu trúc query vào interface miền như `selectOrderByStatusAndCreatedAtDescFromOrdersTable`. Chi tiết đó thuộc adapter.
+Avoid putting table names, column names, or query structures into domain interfaces, such as `selectOrderByStatusAndCreatedAtDescFromOrdersTable`. Those details belong to the adapter.
 
-### 3.3. Không đưa API framework vào port miền
+### 3.3. Do Not Put Framework APIs into Domain Ports
 
-Không nên để domain repository phụ thuộc vào:
+Do not make domain repositories depend on:
 
-- `JpaRepository` hoặc `CrudRepository`.
-- `Pageable`, `Page` hoặc `Sort`.
-- `Specification`, `EntityGraph` hoặc `EntityManager`.
-- `PageableExecutionUtils` hoặc projection nội bộ Spring.
-- `DataAccessException` hoặc Hibernate exception.
+- `JpaRepository` or `CrudRepository`.
+- `Pageable`, `Page`, or `Sort`.
+- `Specification`, `EntityGraph`, or `EntityManager`.
+- `PageableExecutionUtils` or Spring-internal projections.
+- `DataAccessException` or Hibernate exceptions.
 
-Các kiểu này gắn port với framework hoặc persistence. Nếu use case cần phân trang, hãy định nghĩa một kiểu truy vấn/response ở application layer, rồi adapter chuyển nó sang API Spring Data.
+These types tie the port to a framework or persistence mechanism. If a use case needs pagination, define a query/response type at the application layer and translate it to Spring Data APIs in the adapter.
 
-### 3.4. Trả kết quả phù hợp với ý nghĩa
+### 3.4. Return Results That Fit the Meaning
 
-`Optional<Order>` diễn đạt khả năng không tìm thấy. Nếu use case yêu cầu bắt buộc phải tồn tại, application service có thể chuyển trường hợp rỗng thành `OrderNotFound`.
+`Optional<Order>` expresses the possibility of not finding a match. If a use case requires the entity to exist, the application service can translate the empty result into `OrderNotFound`.
 
-Không nên trả `null` để biểu diễn không tìm thấy. Cũng không nên trả `Optional` cho method `save` nếu thao tác lưu luôn phải tạo hoặc cập nhật một Aggregate theo contract.
+Do not return `null` to represent not found. Nor should `save` return `Optional` if the save contract always creates or updates an Aggregate.
 
-### 3.5. Tránh Repository tổng quát quá mức
+### 3.5. Avoid Overly Generic Repositories
 
-Interface kiểu `GenericRepository<T, ID>` với hàng chục method `findAll`, `save`, `delete`, `findByExample`, `search` có thể khiến domain không diễn đạt được nhu cầu thực tế. Một Repository cụ thể theo Aggregate thường rõ ràng hơn.
+An interface like `GenericRepository<T, ID>` with dozens of methods—`findAll`, `save`, `delete`, `findByExample`, `search`—can keep the domain from expressing real needs. A dedicated Repository per Aggregate is usually clearer.
 
-Tạo abstraction chung chỉ khi nhiều Repository thực sự chia sẻ semantics và abstraction đó làm code đơn giản hơn, không chỉ để giảm vài dòng khai báo.
+Create shared abstractions only when multiple Repositories truly share semantics and the abstraction simplifies the code, not simply to save a few declaration lines.
 
-## 4. Spring Data JPA nằm ở đâu?
+## 4. Where Does Spring Data JPA Live?
 
-### 4.1. Spring Data sinh triển khai cho interface persistence
+### 4.1. Spring Data Generates Implementations for Persistence Interfaces
 
-Spring Data JPA cho phép khai báo interface kế thừa `JpaRepository`:
+Spring Data JPA allows declaring interfaces extending `JpaRepository`:
 
 ```java
 public interface SpringDataOrderRepository
@@ -191,17 +191,17 @@ public interface SpringDataOrderRepository
 }
 ```
 
-Spring Data tạo implementation lúc runtime dựa trên interface và metadata mapping. Method query có thể được suy ra từ tên, khai báo bằng `@Query`, Criteria/Specification hoặc custom repository fragment tùy nhu cầu.
+Spring Data generates implementations at runtime from the interface and mapping metadata. Query methods can be derived from names, declared with `@Query`, or built with Criteria/Specifications or custom repository fragments as needed.
 
-Interface này là chi tiết persistence vì nó thao tác `OrderJpaEntity`, UUID và các API Spring Data.
+This interface is a persistence detail because it operates on `OrderJpaEntity`, `UUID`, and Spring Data APIs.
 
-### 4.2. Không nhất thiết phải tạo adapter nếu domain model và persistence model được dùng chung
+### 4.2. An Adapter Is Not Mandatory If Domain and Persistence Models Are Shared
 
-Một ứng dụng CRUD nhỏ có thể cho service dùng trực tiếp `JpaRepository<OrderEntity, UUID>`. Đây là lựa chọn đơn giản, có thể phù hợp khi domain model không cần tách biệt và coupling framework được chấp nhận.
+A small CRUD application may let services use `JpaRepository<OrderEntity, UUID>` directly. This is a simple option that can work when the domain model does not need separation and framework coupling is acceptable.
 
-Khi mô hình có Aggregate phức tạp, nhiều invariant, nhiều persistence technology hoặc cần test domain độc lập, adapter riêng giúp bảo vệ ranh giới tốt hơn.
+When models have complex Aggregates, numerous invariants, multiple persistence technologies, or need independent domain testing, a dedicated adapter protects boundaries much better.
 
-### 4.3. Cấu trúc package tham khảo
+### 4.3. Reference Package Structure
 
 ```text
 com.example.orders
@@ -228,13 +228,13 @@ com.example.orders
         OrderPersistenceMapper.java
 ```
 
-Đây là một cách bố trí tham khảo. Có dự án đặt port trong `application.port.out`, có dự án gom theo feature hoặc bounded context. Hãy giữ dependency direction rõ và không để package structure trở thành mục tiêu tự thân.
+This is a reference layout. Some projects place ports in `application.port.out`, while others group by feature or bounded context. Keep dependency direction clear and do not treat package structure as an end in itself.
 
-## 5. Ví dụ Domain Model và Persistence Model
+## 5. Domain Model and Persistence Model Example
 
-### 5.1. Value Object và Aggregate miền
+### 5.1. Domain Value Objects and Aggregate
 
-Một mô hình rút gọn:
+A simplified model:
 
 ```java
 public record OrderId(UUID value) {
@@ -327,11 +327,11 @@ public final class Order {
 }
 ```
 
-Đoạn code tập trung vào minh họa Aggregate và invariant. Trong dự án thật, cần factory, hành vi thêm/xóa dòng hàng, event và kiểm soát sửa đổi collection phù hợp.
+The snippet focuses on demonstrating the Aggregate and invariants. In real projects, include factories, methods to add/remove order lines, events, and proper control over collection mutation.
 
-### 5.2. JPA Entity là mô hình lưu trữ
+### 5.2. JPA Entity as the Storage Model
 
-Persistence entity có thể được thiết kế để phù hợp ORM và schema:
+A persistence entity can be designed to suit the ORM and schema:
 
 ```java
 @Entity
@@ -384,11 +384,11 @@ public class OrderJpaEntity {
 }
 ```
 
-`OrderLineJpaEntity` sẽ giữ foreign key `order_id` và các field cần lưu. `cascade = ALL` và `orphanRemoval = true` chỉ phù hợp nếu dòng hàng thực sự thuộc vòng đời của Order. Không áp dụng cascade xóa sang Aggregate khác như Customer hoặc Product.
+`OrderLineJpaEntity` holds the `order_id` foreign key and fields to persist. `cascade = ALL` and `orphanRemoval = true` are only appropriate if order lines truly belong to the lifecycle of `Order`. Do not apply delete cascades to other Aggregates such as `Customer` or `Product`.
 
-`Long version` nullable cho phép Spring Data JPA nhận diện entity mới qua version property khi version còn null. Nếu dùng ID được gán sẵn mà version là kiểu primitive, cần xem lại chiến lược `isNew` hoặc triển khai `Persistable` để `save` không bị phân loại nhầm là entity đã tồn tại.
+A nullable `Long version` allows Spring Data JPA to detect new entities via the version property while `version` is still null. If using pre-assigned IDs with a primitive version type, review the `isNew` strategy or implement `Persistable` so `save` does not misclassify new entities as existing ones.
 
-Entity con có thể có dạng:
+The child entity can look like:
 
 ```java
 @Entity
@@ -441,24 +441,24 @@ public class OrderLineJpaEntity {
 }
 ```
 
-### 5.3. Vì sao không để JPA entity tự động trở thành Domain Model?
+### 5.3. Why Not Let JPA Entities Automatically Become the Domain Model?
 
-Có thể dùng một class cho cả domain và persistence, nhưng cần cân nhắc:
+You can use a single class for both domain and persistence, but consider the trade-offs:
 
-- JPA yêu cầu một số quy ước constructor, field access hoặc proxy.
-- Lazy loading có thể khiến truy cập thuộc tính kích hoạt query ngoài dự kiến.
-- Annotation ORM làm domain phụ thuộc persistence technology.
-- `equals/hashCode` của entity có thể khó xử lý khi ID được sinh sau persist.
-- Collection có thể bị ORM thay thế hoặc theo dõi thay đổi.
-- Schema và domain model thay đổi theo nhịp khác nhau.
+- JPA imposes certain conventions on constructors, field access, or proxies.
+- Lazy loading can cause attribute accesses to trigger unexpected queries.
+- ORM annotations make the domain depend on persistence technology.
+- Entity `equals/hashCode` can be tricky when IDs are generated upon persist.
+- Collections may be replaced or dirty-checked by the ORM.
+- Schemas and domain models evolve at different rates.
 
-Nếu dùng chung class, hãy chủ động kiểm soát những trade-off này. Tách persistence entity không phải mục tiêu bắt buộc; bảo vệ mô hình và invariant mới là mục tiêu.
+If sharing a class, actively manage these trade-offs. Separating persistence entities is not mandatory; protecting the model and invariants is the actual goal.
 
-## 6. Mapping giữa Aggregate và JPA Entity
+## 6. Mapping Between Aggregates and JPA Entities
 
-### 6.1. Mapper giữ chuyển đổi tập trung
+### 6.1. Mappers Keep Translation Centralized
 
-Adapter không nên chứa hàng loạt đoạn chuyển đổi field lặp lại. Có thể dùng mapper riêng:
+Adapters should not contain repetitive field-conversion code everywhere. A dedicated mapper can be used:
 
 ```java
 @Component
@@ -540,31 +540,31 @@ public class OrderPersistenceMapper {
 }
 ```
 
-Ví dụ giả định các kiểu miền và persistence entity đã có những constructor/getter/setter được minh họa. `synchronizeLines` cập nhật child theo ID, thêm child mới và loại bỏ child không còn thuộc Aggregate; cách này tránh thay toàn bộ collection bằng object mới có cùng ID. Nếu Aggregate cần khôi phục thêm version, snapshot, event hoặc trạng thái phức tạp, mapper phải chuyển đủ dữ liệu cần thiết để domain object sau khi hydrate vẫn hợp lệ.
+The example assumes domain types and persistence entities already have the illustrated constructors, getters, and setters. `synchronizeLines` updates children by ID, adds new children, and removes children no longer belonging to the Aggregate; this avoids replacing the entire collection with new objects sharing the same IDs. If an Aggregate needs to restore versions, snapshots, events, or complex state, the mapper must pass sufficient data so the hydrated domain object remains valid.
 
-Trong ví dụ, `OrderStatus.name()` được dùng làm mã lưu trữ để minh họa. Nếu tên enum có thể thay đổi độc lập với dữ liệu, hãy dùng mã persistence ổn định và converter tường minh; việc đổi tên constant khi đó không buộc phải đổi nghĩa dữ liệu đã lưu.
+In the example, `OrderStatus.name()` is used as the storage code for illustration. If enum constant names can change independently of stored data, use stable persistence codes and an explicit converter; renaming a constant then will not force changing the meaning of stored data.
 
-### 6.2. Mapping khi ghi cần cập nhật Aggregate hiện có
+### 6.2. Write Mapping Must Update Existing Aggregates Properly
 
-Một lỗi thường gặp là luôn tạo `OrderJpaEntity` mới từ domain object rồi gọi `save`, dù entity đã tồn tại trong persistence context. Điều này có thể gây mất quan hệ, ghi đè field hoặc làm phức tạp orphan removal.
+A common mistake is always instantiating a new `OrderJpaEntity` from the domain object and calling `save`, even when the entity already exists in the persistence context. This can lose relationships, overwrite fields, or complicate orphan removal.
 
-Adapter có thể tìm entity hiện tại rồi cập nhật các field do Aggregate sở hữu:
+The adapter can locate the existing entity and update fields owned by the Aggregate:
 
-`copyToEntity` cần đồng bộ child theo ID, cập nhật owning side và xử lý orphan theo semantics của Aggregate. Đừng chỉ gán một list object mới nếu entity hiện tại đang được JPA quản lý; việc thay cả collection có thể làm phức tạp identity và orphan removal.
+`copyToEntity` should synchronize children by ID, update the owning side, and handle orphans per the Aggregate's semantics. Do not simply assign a new list object if the current entity is managed by JPA; replacing the whole collection can complicate identity tracking and orphan removal.
 
-### 6.3. Lưu mới và cập nhật là hai tình huống khác nhau
+### 6.3. Saving New vs. Updating Existing Are Different Situations
 
-Với entity mới, adapter tạo persistence graph mới. Với entity đã tồn tại, adapter có thể tải entity đang managed và cập nhật trạng thái. Thiết kế cụ thể phụ thuộc ID generation, JPA lifecycle, version và cách mapping.
+For a new entity, the adapter builds a new persistence graph. For an existing entity, the adapter can load the managed entity and update its state. The exact design depends on ID generation, JPA lifecycle, versioning, and mapping strategy.
 
-Không giả định `save` luôn đồng nghĩa với SQL `INSERT` hoặc luôn `UPDATE`. Spring Data JPA dùng `EntityInformation` để xác định entity mới hay cũ; `SimpleJpaRepository.save` thường gọi `persist` cho entity mới và `merge` cho entity được coi là đã tồn tại. Chi tiết này ảnh hưởng tới object instance được quản lý và cần được hiểu khi thiết kế adapter.
+Do not assume `save` always means SQL `INSERT` or always `UPDATE`. Spring Data JPA uses `EntityInformation` to decide whether an entity is new or existing; `SimpleJpaRepository.save` typically calls `persist` for new entities and `merge` for those considered existing. This detail affects managed object instances and should be understood when designing adapters.
 
-### 6.4. Không để mapper phá invariant
+### 6.4. Do Not Let Mappers Break Invariants
 
-Mapper phải khôi phục một Aggregate hợp lệ. Không dùng setter công khai để lắp ghép trạng thái bất kỳ rồi bỏ qua constructor/factory. Nếu dữ liệu cũ không đáp ứng invariant mới, cần migration hoặc một quy tắc khôi phục rõ ràng thay vì âm thầm tạo object sai.
+A mapper must restore a valid Aggregate. Do not use public setters to assemble arbitrary state while bypassing constructors or factories. If legacy data fails new invariants, use migrations or an explicit restoration rule rather than silently creating invalid objects.
 
-## 7. Triển khai Repository Adapter với Spring Data
+## 7. Implementing a Repository Adapter with Spring Data
 
-### 7.1. Spring Data interface
+### 7.1. Spring Data Interface
 
 ```java
 public interface SpringDataOrderRepository
@@ -577,9 +577,9 @@ public interface SpringDataOrderRepository
 }
 ```
 
-Đây là persistence repository. Nó có thể dùng derived query, `@Query`, projection hoặc custom fragment tùy truy vấn.
+This is the persistence repository. It can use derived queries, `@Query`, projections, or custom fragments depending on the query needs.
 
-### 7.2. Adapter hiện thực port miền
+### 7.2. Adapter Implementing the Domain Port
 
 ```java
 @Repository
@@ -612,21 +612,21 @@ public class OrderRepositoryAdapter implements OrderRepository {
 }
 ```
 
-Đây là khung minh họa; mapper cần cung cấp `toNewEntity`, và chiến lược cập nhật phải xử lý đúng entity mới/managed, collection và optimistic version. Trong adapter thật, có thể tránh query tồn tại trước bằng cách dùng ID/version hoặc phương thức persistence riêng, miễn semantics rõ và không tạo round-trip thừa.
+This is an illustrative skeleton; the mapper needs to provide `toNewEntity`, and the update strategy must properly handle new/managed entities, collections, and optimistic versions. In a real adapter, you can avoid a pre-existence query by using ID/version tracking or dedicated persistence methods, provided semantics stay clear and unnecessary round-trips are avoided.
 
-### 7.3. Không tạo thêm lớp chỉ để chuyển tiếp một lời gọi
+### 7.3. Do Not Create Extra Layers Merely to Forward a Single Call
 
-Nếu adapter chỉ gọi `jpaRepository.findById` và không thêm chuyển đổi, kiểm soát lỗi hoặc bảo vệ boundary, nó có thể không mang lại giá trị. Cấu trúc port/adapter nên giải quyết một nhu cầu thật: tách domain model, thay đổi persistence, cô lập query framework hoặc chuyển đổi dữ liệu.
+If an adapter only calls `jpaRepository.findById` without adding conversion, error handling, or boundary protection, it may add little value. A port/adapter structure should solve a real need: isolating the domain model, swapping persistence, isolating query frameworks, or translating data.
 
-### 7.4. Dùng constructor injection
+### 7.4. Use Constructor Injection
 
-Constructor injection làm dependency rõ ràng, hỗ trợ test và tránh object được tạo trong trạng thái thiếu dependency. Tránh field injection cho adapter và application service.
+Constructor injection makes dependencies explicit, supports testing, and avoids objects being instantiated missing dependencies. Avoid field injection in adapters and application services.
 
-## 8. Transaction boundary và Application Service
+## 8. Transaction Boundaries and Application Services
 
-### 8.1. Transaction thường bao quanh một use case
+### 8.1. Transactions Usually Wrap a Use Case
 
-Application service điều phối việc tải Aggregate, gọi hành vi miền và lưu thay đổi. Với Spring, `@Transactional` thường được đặt ở application service hoặc một lớp use case tương đương:
+The application service coordinates loading the Aggregate, invoking domain behavior, and saving changes. With Spring, `@Transactional` is usually placed on the application service or an equivalent use case class:
 
 ```java
 @Service
@@ -648,71 +648,71 @@ public class CancelOrderService {
 }
 ```
 
-Transaction giữ các thao tác persistence của use case trong một đơn vị commit/rollback. Aggregate bảo vệ invariant trong bộ nhớ; transaction bảo vệ tính nguyên tử của các thao tác lưu trong database.
+Transactions keep a use case's persistence operations within a single commit/rollback unit. Aggregates protect invariants in memory; transactions protect atomicity of database writes.
 
-### 8.2. `save`, `flush` và `commit` không giống nhau
+### 8.2. `save`, `flush`, and `commit` Are Not the Same
 
-- `save` yêu cầu Spring Data persist hoặc merge entity.
-- `flush` đồng bộ persistence context xuống database, có thể khiến constraint/SQL error xuất hiện sớm.
-- `commit` kết thúc transaction và làm thay đổi trở thành bền vững theo transaction semantics.
+- `save` asks Spring Data to persist or merge an entity.
+- `flush` synchronizes the persistence context to the database, which may surface constraint/SQL errors early.
+- `commit` finishes the transaction and makes changes durable per transaction semantics.
 
-Gọi `save` không có nghĩa dữ liệu đã commit. Nếu method chạy trong transaction do caller mở, commit xảy ra khi transaction boundary bên ngoài hoàn tất. Nếu không có transaction rõ ràng, repository method có thể tự dùng transaction theo cấu hình framework, nhưng đó thường không phải transaction boundary mong muốn cho một use case nhiều thao tác.
+Calling `save` does not mean data has committed. If a method runs within a caller-opened transaction, commit occurs when the outer transaction boundary completes. Without an explicit transaction, a repository method may use a framework-configured transaction per call, which is rarely the desired boundary for a multi-step use case.
 
-### 8.3. Không đặt transaction ở mọi method mà không hiểu propagation
+### 8.3. Do Not Put Transactions on Every Method Without Understanding Propagation
 
-Spring Data repository có transaction behavior mặc định cho nhiều thao tác CRUD. Application service vẫn nên xác định transaction boundary nghiệp vụ để nhiều repository operation cùng thuộc một transaction. Hiểu `REQUIRED`, `REQUIRES_NEW`, read-only và propagation trước khi thêm annotation lồng nhau.
+Spring Data repositories carry default transaction behavior for many CRUD operations. Application services should still define business transaction boundaries so multiple repository operations belong to the same transaction. Understand `REQUIRED`, `REQUIRES_NEW`, `readOnly`, and propagation before nesting annotations.
 
-### 8.4. Domain Model không nên phụ thuộc annotation transaction
+### 8.4. The Domain Model Should Not Depend on Transaction Annotations
 
-Không đặt `@Transactional` lên Aggregate hoặc Value Object. Transaction là cơ chế application/infrastructure. Aggregate chỉ thể hiện hành vi và invariant.
+Do not place `@Transactional` on Aggregates or Value Objects. Transactions are an application/infrastructure mechanism. Aggregates only express behavior and invariants.
 
-### 8.5. Domain Event và Outbox
+### 8.5. Domain Events and Outbox
 
-Nếu hành vi miền phát sinh event cần publish sau commit, application/persistence boundary có thể ghi Outbox cùng transaction với Aggregate. Không publish trực tiếp ra broker giữa transaction database nếu cần bảo đảm không mất event khi một phía commit còn phía kia thất bại.
+If domain behavior emits events that must be published after commit, the application/persistence boundary can record an Outbox entry within the same transaction as the Aggregate. Do not publish directly to a broker mid-database transaction if you need to guarantee no lost or phantom events when one side commits and the other fails.
 
-Repository adapter có thể tham gia lưu Aggregate và Outbox theo cơ chế Unit of Work, nhưng không nên biến Repository thành nơi điều phối toàn bộ workflow tích hợp.
+A repository adapter can participate in saving the Aggregate and Outbox under a Unit of Work mechanism, but should not turn the Repository into an orchestrator for the entire integration workflow.
 
-## 9. Aggregate boundary, fetch và quan hệ JPA
+## 9. Aggregate Boundaries, Fetching, and JPA Relationships
 
-### 9.1. Nạp đủ Aggregate để bảo vệ invariant
+### 9.1. Load Enough of the Aggregate to Protect Invariants
 
-Khi tải Aggregate cho use case ghi, Repository cần cung cấp trạng thái cần thiết để thực hiện hành vi miền đúng. Nếu invariant phụ thuộc vào toàn bộ OrderLine, không thể chỉ tải root mà bỏ collection rồi cho phép hành vi tính tổng hoặc kiểm tra số lượng.
+When loading an Aggregate for a write use case, the Repository must supply the state required to execute domain behavior accurately. If invariants depend on all `OrderLine` items, you cannot load only the root without its collection and then allow behaviors that calculate totals or verify quantities.
 
-### 9.2. Không kéo toàn bộ Aggregate khác vào graph
+### 9.2. Do Not Pull Entire Other Aggregates into the Graph
 
-Aggregate nên tham chiếu Aggregate khác bằng ID khi phù hợp. Ví dụ Order giữ `CustomerId` và `ProductId`, không nhất thiết giữ object graph JPA tới toàn bộ Customer và Product.
+Aggregates should reference other Aggregates by ID when appropriate. For example, `Order` holds `CustomerId` and `ProductId`, not necessarily JPA object graphs pointing to full `Customer` and `Product` entities.
 
-Điều này giúp tránh:
+This helps avoid:
 
-- Query graph quá lớn.
-- Lazy loading bất ngờ.
-- Cascade sai vòng đời.
-- Locking và transaction xuyên nhiều Aggregate.
-- Phụ thuộc chặt giữa các context.
+- Overly large query graphs.
+- Unexpected lazy loading.
+- Incorrect lifecycle cascades.
+- Cross-Aggregate locking and transactions.
+- Tight coupling between contexts.
 
-### 9.3. Lazy loading và N+1
+### 9.3. Lazy Loading and N+1
 
-`LAZY` giúp tránh tải quan hệ không cần thiết, nhưng nếu mapper truy cập từng association trong vòng lặp, ORM có thể phát sinh N+1 queries. `EAGER` có thể tải quá nhiều dữ liệu hoặc tạo join phức tạp.
+`LAZY` avoids loading unnecessary relationships, yet if a mapper accesses associations inside a loop, the ORM can trigger N+1 queries. `EAGER` can load too much data or generate complex joins.
 
-Hãy chọn fetch plan theo use case bằng `@EntityGraph`, fetch join, projection hoặc query riêng ở adapter. Kiểm tra SQL thực tế và số query trong integration test.
+Choose a fetch plan per use case using `@EntityGraph`, fetch joins, projections, or dedicated adapter queries. Inspect actual SQL and query counts in integration tests.
 
-### 9.4. Không dùng `FetchType.EAGER` để chữa mọi N+1
+### 9.4. Do Not Use `FetchType.EAGER` to Fix Every N+1
 
-EAGER không bảo đảm một query duy nhất và có thể gây tải dư thừa ở những use case khác. Một Repository có thể có các phương thức truy xuất khác nhau theo nhu cầu, miễn chúng vẫn trả Aggregate hợp lệ và không để lộ persistence detail ra domain.
+`EAGER` does not guarantee a single query and can cause over-fetching in other use cases. A Repository can offer different retrieval methods as needed, as long as they still return valid Aggregates and do not leak persistence details to the domain.
 
-### 9.5. Delete và orphan removal
+### 9.5. Deletes and Orphan Removal
 
-Xóa một child khỏi Aggregate có thể có nghĩa child không còn tồn tại và cần bị xóa khỏi database. `orphanRemoval = true` có thể phù hợp với thành phần sở hữu vòng đời, nhưng không được dùng cho đối tượng độc lập hoặc Aggregate khác.
+Removing a child from an Aggregate may mean that child no longer exists and should be deleted from the database. `orphanRemoval = true` fits lifecycle-owned components, but must not be used for independent objects or other Aggregates.
 
-Hãy kiểm tra hành vi xóa trong transaction thật; mapping hai chiều phải đồng bộ cả collection ở root lẫn reference ở child.
+Test deletion behavior inside real transactions; bidirectional mappings must synchronize both the root's collection and the child's back-reference.
 
-## 10. Truy vấn đọc và mô hình ghi
+## 10. Read Queries and Write Models
 
-### 10.1. Repository Aggregate không phải công cụ cho mọi báo cáo
+### 10.1. Aggregate Repositories Are Not Tools for Every Report
 
-Repository phục vụ việc tải và lưu Aggregate. Một màn hình báo cáo cần tổng doanh thu theo tháng, số lượng đơn theo trạng thái hoặc danh sách phân trang không nhất thiết phải hydrate hàng nghìn Aggregate.
+Repositories serve loading and saving Aggregates. A reporting screen needing monthly revenue totals, order counts by status, or paginated lists does not need to hydrate thousands of Aggregates.
 
-Có thể dùng query service/read port riêng trả projection:
+You can use a dedicated query service/read port returning projections:
 
 ```java
 public interface OrderSummaryQuery {
@@ -723,9 +723,9 @@ public interface OrderSummaryQuery {
 }
 ```
 
-`PageRequestSpec` và `PageResult` trong ví dụ là kiểu application-level do dự án định nghĩa; không nhất thiết là kiểu Spring Data.
+`PageRequestSpec` and `PageResult` in the example are application-level types defined by the project; they do not have to be Spring Data types.
 
-### 10.2. Adapter đọc projection bằng Spring Data
+### 10.2. Reading Projections with Spring Data Adapters
 
 ```java
 public interface OrderSummaryProjection {
@@ -736,80 +736,80 @@ public interface OrderSummaryProjection {
 }
 ```
 
-Spring Data có thể tạo projection từ query. Adapter chuyển projection thành `OrderSummary` cho application layer. Projection không cần được chuyển thành Aggregate nếu use case chỉ hiển thị dữ liệu.
+Spring Data can populate projections from queries. The adapter translates projections into `OrderSummary` for the application layer. Projections do not need to be converted into Aggregates when a use case only displays data.
 
-### 10.3. CQRS ở mức vừa đủ
+### 10.3. Right-Sized CQRS
 
-Tách command model và query model có thể hữu ích khi yêu cầu đọc khác xa yêu cầu ghi. Không cần triển khai full CQRS hoặc event sourcing chỉ vì có hai interface Repository và Query Service.
+Separating command models and query models can help when read requirements differ significantly from write requirements. You do not need full CQRS or event sourcing merely because you have both a Repository and a Query Service interface.
 
-Điều quan trọng là Aggregate ghi vẫn bảo vệ invariant; query path được tối ưu cho việc đọc mà không tạo một đường ghi lách qua mô hình.
+What matters is that write Aggregates still protect invariants, while query paths are optimized for reading without creating a write backdoor that bypasses the model.
 
-### 10.4. Pagination và sorting ở đúng layer
+### 10.4. Pagination and Sorting at the Right Layer
 
-Spring Data dùng `Pageable`, `Page`, `Slice` và `Sort`. Nếu port application cần phân trang, hãy định nghĩa kiểu của mình rồi chuyển đổi trong adapter. Không để `Pageable` xuất hiện trong domain model.
+Spring Data uses `Pageable`, `Page`, `Slice`, and `Sort`. If an application port needs pagination, define your own types and convert them inside the adapter. Do not let `Pageable` appear in the domain model.
 
-Với dữ liệu lớn, `Slice` hoặc keyset/scrolling có thể phù hợp hơn `Page` nếu không cần tổng số bản ghi. Cần đánh giá query count và chi phí `COUNT(*)`.
+For large datasets, `Slice` or keyset/cursor pagination may suit better than `Page` when total row counts are unnecessary. Evaluate query counts and `COUNT(*)` cost.
 
-## 11. Optimistic Locking và cạnh tranh cập nhật
+## 11. Optimistic Locking and Concurrent Updates
 
-### 11.1. Repository không thể giả định một Aggregate chỉ có một writer
+### 11.1. A Repository Cannot Assume a Single Writer Per Aggregate
 
-Hai request có thể cùng tải một Order, sau đó cùng thay đổi và lưu. Nếu không có concurrency control, cập nhật sau có thể ghi đè cập nhật trước.
+Two requests can load the same `Order`, modify it, and save concurrently. Without concurrency control, the later update can overwrite the earlier update.
 
-### 11.2. Dùng `@Version`
+### 11.2. Using `@Version`
 
-Trong JPA entity:
+In the JPA entity:
 
 ```java
 @Version
 private Long version;
 ```
 
-Trong ví dụ trước, `Long` nullable còn hỗ trợ Spring Data nhận diện entity mới khi ID được gán sẵn. Nếu dùng kiểu primitive, hãy cấu hình cơ chế nhận diện entity mới phù hợp, chẳng hạn triển khai `Persistable`.
+In the earlier example, a nullable `Long` also helps Spring Data detect new entities when IDs are pre-assigned. If using a primitive type, configure an appropriate new-entity detection mechanism, such as implementing `Persistable`.
 
-Hibernate/JPA dùng version để phát hiện cập nhật dựa trên trạng thái cũ. Nếu version trong database đã thay đổi, transaction có thể gặp optimistic locking failure thay vì ghi đè âm thầm.
+Hibernate/JPA uses the version to detect updates based on stale state. If the database version has changed, the transaction can fail with an optimistic locking failure instead of silently overwriting.
 
-Transaction của use case cần bao trùm cả lần tải Aggregate, hành vi miền và lần lưu. Trong ví dụ `CancelOrderService`, `@Transactional` giữ JPA entity được tải ở cùng persistence context; nếu transaction khác cập nhật trước, câu lệnh update khi flush sẽ dùng version cũ và thất bại. Nếu đọc Aggregate ở transaction này rồi lưu trong transaction khác, adapter không được tải bản ghi mới nhất rồi âm thầm chép trạng thái cũ lên đó; cần mang expected version qua port (ví dụ một wrapper `Versioned<Order>`) và so sánh với version vừa tải trước khi cập nhật. `@Version` tiếp tục bảo vệ khoảng thời gian từ lúc so sánh đến lúc commit.
+The use case transaction should span loading the Aggregate, domain execution, and saving. In the `CancelOrderService` example, `@Transactional` keeps the loaded JPA entity in the same persistence context; if another transaction updates first, the flushed update uses the stale version and fails. If an Aggregate is read in one transaction and saved in another, the adapter must not load the latest record and blindly overwrite it with stale state; carry the expected version across the port (e.g., via a `Versioned<Order>` wrapper) and compare against the freshly loaded version before updating. `@Version` continues protecting the window between that comparison and commit.
 
-### 11.3. Chuyển lỗi concurrency thành behavior phù hợp
+### 11.3. Translating Concurrency Errors into Appropriate Behavior
 
-Adapter hoặc application boundary có thể chuyển `OptimisticLockException`/`ObjectOptimisticLockingFailureException` thành lỗi ứng dụng như `ConcurrentOrderModification`. Không để exception Hibernate rò vào domain.
+Adapters or application boundaries can translate `OptimisticLockException`/`ObjectOptimisticLockingFailureException` into application errors such as `ConcurrentOrderModification`. Do not let Hibernate exceptions leak into the domain.
 
-Use case có thể yêu cầu người dùng tải lại, retry có giới hạn hoặc áp dụng chính sách giải quyết xung đột. Không retry mù quáng nếu hành động không idempotent hoặc dữ liệu đầu vào đã lỗi thời.
+The use case can ask the user to reload, perform bounded retries, or apply a conflict-resolution policy. Do not retry blindly if the action is non-idempotent or input data is stale.
 
-### 11.4. Optimistic locking không thay thế invariant
+### 11.4. Optimistic Locking Does Not Replace Invariants
 
-Version kiểm soát xung đột ghi; Aggregate kiểm tra hành vi có hợp lệ theo nghiệp vụ hay không. Hai cơ chế bổ sung nhau.
+Versions detect write conflicts; Aggregates check whether behavior is valid under business rules. The two mechanisms complement each other.
 
-### 11.5. Pessimistic locking chỉ dùng khi có lý do
+### 11.5. Use Pessimistic Locking Only with Good Reason
 
-JPA hỗ trợ lock mode như `PESSIMISTIC_WRITE`, nhưng khóa database có thể giảm throughput và tạo deadlock. Chỉ dùng khi yêu cầu đồng thời và semantics nghiệp vụ cần, đồng thời thiết kế timeout và thứ tự lấy khóa.
+JPA supports lock modes such as `PESSIMISTIC_WRITE`, but database locks can reduce throughput and introduce deadlocks. Use them only when concurrency demands and business semantics require them, while designing timeouts and lock ordering.
 
-## 12. Xử lý exception và ranh giới persistence
+## 12. Exception Handling and Persistence Boundaries
 
-### 12.1. Phân biệt không tìm thấy với lỗi truy cập dữ liệu
+### 12.1. Distinguishing Not Found from Data Access Failures
 
-Không tìm thấy Order có thể là kết quả hợp lệ của query. Database unavailable, timeout, constraint violation hoặc deadlock là lỗi khác. Repository port cần có contract rõ về `Optional`, exception hoặc result type.
+Not finding an `Order` can be a valid query outcome. Database unavailability, timeouts, constraint violations, or deadlocks are different errors. Repository ports need clear contracts regarding `Optional`, exceptions, or result types.
 
-### 12.2. Không để Hibernate exception lan khắp domain
+### 12.2. Do Not Let Hibernate Exceptions Spread Across the Domain
 
-Spring dịch một số persistence exception thành `DataAccessException`. Adapter/application boundary có thể ánh xạ những lỗi cần semantics riêng:
+Spring translates many persistence exceptions into `DataAccessException`. Adapters/application boundaries can map exceptions needing specific semantics:
 
-- Unique constraint vi phạm → `DuplicateExternalOrderReference`.
+- Unique constraint violation → `DuplicateExternalOrderReference`.
 - Optimistic lock → `ConcurrentOrderModification`.
-- Database unavailable → lỗi hạ tầng có thể retry theo chính sách.
+- Database unavailable → infrastructure error eligible for retry per policy.
 
-Không bắt mọi exception rồi trả `Optional.empty()`. Điều đó làm mất thông tin và biến lỗi hệ thống thành “không tìm thấy”.
+Do not catch every exception and return `Optional.empty()`. That loses information and turns system failures into "not found."
 
-### 12.3. Giữ chi tiết kỹ thuật ở hạ tầng
+### 12.3. Keep Technical Details in Infrastructure
 
-Domain có thể định nghĩa lỗi nghiệp vụ như `OrderCannotBeCancelled`. Nó không nên biết tên constraint `uk_orders_tenant_external_ref` hoặc mã SQLState cụ thể.
+The domain can define business errors such as `OrderCannotBeCancelled`. It should not know constraint names like `uk_orders_tenant_external_ref` or specific SQLState codes.
 
-## 13. Kiểm thử Repository Port và Spring Data Adapter
+## 13. Testing Repository Ports and Spring Data Adapters
 
-### 13.1. Unit test cho Domain Model
+### 13.1. Unit Tests for the Domain Model
 
-Kiểm thử Aggregate và Value Object độc lập với Spring và database:
+Test Aggregates and Value Objects independently of Spring and databases:
 
 ```java
 @Test
@@ -829,11 +829,11 @@ void draftOrderCannotBeCancelled() {
 }
 ```
 
-Những test này xác minh invariant và behavior miền, không xác minh SQL hay mapping JPA.
+These tests verify domain invariants and behavior, not SQL or JPA mappings.
 
-### 13.2. Slice test với `@DataJpaTest`
+### 13.2. Slice Tests with `@DataJpaTest`
 
-Spring Boot cung cấp `@DataJpaTest` để kiểm thử JPA slice: entity mapping, repository query và database behavior với test configuration.
+Spring Boot provides `@DataJpaTest` to test the JPA slice: entity mappings, repository queries, and database behavior under test configuration.
 
 ```java
 @DataJpaTest
@@ -848,160 +848,160 @@ class SpringDataOrderRepositoryTest {
 }
 ```
 
-Đây là khung minh họa. Cần dùng database test phù hợp với database production nếu query, collation, locking hoặc dialect có khác biệt đáng kể. H2 có thể hữu ích cho test nhanh nhưng không chứng minh mọi hành vi PostgreSQL/MySQL.
+This is an illustrative skeleton. Use a test database compatible with production if queries, collations, locking, or dialects differ significantly. H2 can be useful for fast tests, but it does not prove all PostgreSQL/MySQL behaviors.
 
-### 13.3. Integration test cho adapter
+### 13.3. Integration Tests for Adapters
 
-Kiểm thử `OrderRepositoryAdapter` với mapper và Spring Data thật:
+Test `OrderRepositoryAdapter` with the real mapper and Spring Data:
 
-- Lưu Aggregate mới rồi tải lại.
-- Thay đổi Aggregate rồi lưu lại.
-- Kiểm tra collection con và orphan removal.
-- Kiểm tra Value Object được mapping đúng.
-- Kiểm tra version và optimistic lock.
-- Kiểm tra query theo tenant/business key.
+- Save a new Aggregate and reload it.
+- Modify an Aggregate and save it again.
+- Verify child collections and orphan removal.
+- Verify Value Objects map properly.
+- Verify versioning and optimistic locking.
+- Verify queries by tenant/business key.
 
-Test này phát hiện lỗi mapping mà unit test domain không thể phát hiện.
+These tests catch mapping bugs that domain unit tests cannot see.
 
-### 13.4. Kiểm thử transaction boundary
+### 13.4. Testing Transaction Boundaries
 
-Kiểm tra use case có nhiều thao tác persistence: nếu thao tác cuối thất bại, các thay đổi trước đó phải rollback khi nghiệp vụ yêu cầu tính nguyên tử. Không chỉ assert object trong bộ nhớ; cần đọc lại database sau transaction.
+Test use cases involving multiple persistence operations: if the final step fails, prior changes must roll back when atomicity is required. Do not assert only in-memory objects; read back from the database after the transaction.
 
-### 13.5. Contract test cho port implementation
+### 13.5. Contract Tests for Port Implementations
 
-Nếu có nhiều adapter thực hiện cùng `OrderRepository` (JPA, document database, in-memory test), có thể dùng một bộ contract test chung để xác minh semantics: `findById`, `save`, identity, không tìm thấy và concurrency behavior được hỗ trợ.
+If multiple adapters implement the same `OrderRepository` (JPA, document database, in-memory test double), a shared contract test suite can verify supported semantics: `findById`, `save`, identity, not-found handling, and concurrency behavior.
 
-In-memory fake hữu ích cho application unit test, nhưng không thay thế integration test với adapter thật.
+In-memory fakes are helpful for application unit tests, but they do not replace integration tests against the real adapter.
 
-## 14. Khi nào nên dùng domain entity trực tiếp làm JPA entity?
+## 14. When Should a Domain Entity Serve Directly as a JPA Entity?
 
-### 14.1. Dùng chung model có thể hợp lý
+### 14.1. Sharing Models Can Make Sense
 
-Với CRUD đơn giản, ít invariant, một bounded context nhỏ và schema ổn định, dùng chung class domain/JPA có thể giảm mapping code và tăng tốc phát triển.
+For simple CRUD with few invariants, a small bounded context, and a stable schema, sharing a domain/JPA class can cut mapping code and speed up development.
 
-### 14.2. Tách model khi lợi ích lớn hơn chi phí
+### 14.2. Separate Models When Benefits Outweigh Costs
 
-Nên cân nhắc tách khi:
+Consider separating when:
 
-- Domain model có invariant và constructor bất biến phức tạp.
-- ORM proxy/lazy loading gây rò rỉ hành vi persistence.
-- Một Aggregate được lưu qua nhiều bảng hoặc nhiều nguồn.
-- Cần thay database hoặc thêm adapter.
-- API/query model khác đáng kể với Aggregate.
-- Domain model được dùng trong nhiều application adapter.
+- The domain model has complex invariants and immutable constructors.
+- ORM proxies/lazy loading cause persistence behavior leaks.
+- One Aggregate persists across multiple tables or data sources.
+- You need to swap databases or add adapters.
+- API/query models differ substantially from Aggregates.
+- The domain model is used across multiple application adapters.
 
-### 14.3. Không tách chỉ vì sơ đồ kiến trúc
+### 14.3. Do Not Separate Solely for an Architecture Diagram
 
-Tách domain và persistence model làm tăng mapper, code và test. Nếu hai mô hình luôn giống nhau và không có nhu cầu bảo vệ boundary, có thể đang tạo abstraction không cần thiết.
+Separating domain and persistence models adds mappers, code, and tests. If the two models are always identical and there is no boundary to protect, you may be introducing unnecessary abstraction.
 
-Hãy quyết định theo độ phức tạp miền, tốc độ thay đổi, khả năng kiểm thử và chi phí bảo trì.
+Decide based on domain complexity, rate of change, testability, and maintenance cost.
 
-## 15. Những sai lầm thường gặp
+## 15. Common Mistakes
 
-**Cho domain interface kế thừa `JpaRepository`.** Domain bị phụ thuộc Spring Data. Định nghĩa port bằng kiểu miền và để adapter triển khai.
+**Making domain interfaces extend `JpaRepository`.** The domain becomes coupled to Spring Data. Define ports with domain types and implement via adapters.
 
-**Tạo Repository cho mọi Entity.** Điều đó phá vỡ ranh giới Aggregate và cho phép cập nhật child ngoài root. Thường chỉ tạo Repository cho Aggregate Root.
+**Creating a Repository for every Entity.** That breaks Aggregate boundaries and allows updating children outside the root. Normally create Repositories only for Aggregate Roots.
 
-**Đưa `Pageable`, `Page` hoặc `Specification` vào domain.** Đây là API framework. Chuyển đổi ở application/infrastructure boundary.
+**Putting `Pageable`, `Page`, or `Specification` into the domain.** These are framework APIs. Translate at application/infrastructure boundaries.
 
-**Dùng JPA entity trực tiếp trong domain service.** Persistence concern có thể rò vào logic nghiệp vụ. Dùng mapper/adapter khi cần tách.
+**Using JPA entities directly in domain services.** Persistence concerns can leak into business logic. Use mappers/adapters when separation is needed.
 
-**Để Repository chứa business rule.** Repository nên truy xuất/lưu; Aggregate và Domain Policy quyết định hành vi.
+**Putting business rules in Repositories.** Repositories retrieve and save; Aggregates and Domain Policies decide behavior.
 
-**Tạo generic repository quá tổng quát.** Abstraction không diễn đạt nhu cầu miền và tạo method không cần. Thiết kế interface theo Aggregate/use case.
+**Creating overly generic repositories.** The abstraction fails to express domain needs and exposes unwanted methods. Design interfaces per Aggregate/use case.
 
-**Load toàn bộ object graph.** Query quá lớn, N+1 và phụ thuộc xuyên Aggregate. Chỉ tải trạng thái cần thiết cho use case.
+**Loading entire object graphs.** Leads to huge queries, N+1 issues, and cross-Aggregate coupling. Load only the state needed for the use case.
 
-**Dùng EAGER để chữa N+1.** EAGER có thể tải dư và vẫn không bảo đảm một query. Thiết kế fetch plan theo use case.
+**Using `EAGER` to cure N+1.** `EAGER` can over-fetch and still does not guarantee a single query. Design fetch plans per use case.
 
-**Mapping Aggregate bỏ qua child hoặc invariant.** Aggregate hydrate không đầy đủ có thể thực hiện hành vi sai. Mapper phải khôi phục trạng thái hợp lệ.
+**Mapping Aggregates while omitting children or invariants.** Partially hydrated Aggregates can execute invalid behavior. Mappers must restore valid state.
 
-**Luôn tạo entity mới khi update.** Có thể làm mất state managed, quan hệ hoặc orphan semantics. Xác định rõ create/update và lifecycle JPA.
+**Always instantiating a new entity on update.** This can lose managed state, relationships, or orphan semantics. Clearly handle create/update and JPA lifecycles.
 
-**Coi `save` là commit.** Save/flush/commit là các bước khác nhau. Đặt transaction boundary ở use case.
+**Treating `save` as `commit`.** Save, flush, and commit are distinct steps. Place transaction boundaries on use cases.
 
-**Bỏ qua optimistic locking.** Hai writer có thể ghi đè nhau. Dùng version hoặc cơ chế concurrency phù hợp.
+**Ignoring optimistic locking.** Concurrent writers can overwrite each other. Use versions or appropriate concurrency controls.
 
-**Bắt mọi persistence exception thành not found.** Lỗi database bị che giấu. Phân biệt absence, conflict, constraint và infrastructure failure.
+**Catching every persistence exception as not found.** Database errors get hidden. Distinguish absence, conflict, constraints, and infrastructure failures.
 
-**Chỉ test bằng mock repository.** Mock không xác minh mapping, query, transaction hoặc locking. Bổ sung adapter integration tests.
+**Testing only with mock repositories.** Mocks do not verify mappings, queries, transactions, or locking. Add adapter integration tests.
 
-## 16. Quy trình thiết kế Repository với Spring Data
+## 16. Workflow for Designing Repositories with Spring Data
 
 ```mermaid
 flowchart TD
-    A[Xác định Aggregate Root và use case] --> B[Định nghĩa Repository Port theo ngôn ngữ miền]
-    B --> C[Thiết kế Persistence Entity và schema]
-    C --> D[Định nghĩa Spring Data Repository]
-    D --> E[Viết Mapper giữa entity và Aggregate]
+    A[Identify Aggregate Root and use cases] --> B[Define Repository Port in domain language]
+    B --> C[Design Persistence Entities and schema]
+    C --> D[Define Spring Data Repository]
+    D --> E[Write Mapper between entity and Aggregate]
     E --> F[Implement Persistence Adapter]
-    F --> G[Đặt transaction boundary ở Application Service]
-    G --> H[Thiết kế fetch plan và concurrency]
-    H --> I[Test domain, adapter và use case]
+    F --> G[Place transaction boundaries in Application Service]
+    G --> H[Design fetch plans and concurrency]
+    H --> I[Test domain, adapter, and use cases]
 ```
 
-Các bước thực hiện:
+Implementation steps:
 
-1. Xác định Aggregate Root và invariant cần bảo vệ.
-2. Liệt kê use case cần tìm, lưu hoặc truy vấn dữ liệu.
-3. Định nghĩa port bằng ID, Value Object và kiểu kết quả của ứng dụng/miền.
-4. Thiết kế persistence entity và mapping phù hợp schema.
-5. Tạo Spring Data interface cho thao tác database.
-6. Implement adapter và mapper hai chiều.
-7. Đặt transaction boundary ở application use case.
-8. Xác định fetch plan, optimistic locking và exception translation.
-9. Tách query/read model khi không cần hydrate Aggregate.
-10. Kiểm thử domain behavior, JPA mapping, adapter và transaction.
+1. Identify the Aggregate Root and invariants to protect.
+2. List use cases needing lookup, save, or query operations.
+3. Define ports using domain/application IDs, Value Objects, and result types.
+4. Design persistence entities and mappings suited to the schema.
+5. Create Spring Data interfaces for database operations.
+6. Implement the adapter and bidirectional mapper.
+7. Place transaction boundaries at application use cases.
+8. Determine fetch plans, optimistic locking, and exception translation.
+9. Separate query/read models when Aggregate hydration is unnecessary.
+10. Test domain behavior, JPA mappings, adapters, and transactions.
 
 ## 17. Checklist
 
-Trước khi hoàn thiện Repository và Spring Data adapter, hãy kiểm tra:
+Before finalizing a Repository and Spring Data adapter, verify:
 
-- [ ] Repository được thiết kế cho Aggregate Root phù hợp.
-- [ ] Port không phụ thuộc Spring Data, JPA hoặc Hibernate.
-- [ ] Tên method diễn đạt nhu cầu miền/use case.
-- [ ] ID và Value Object có kiểu rõ ràng.
-- [ ] Không dùng `null` để biểu diễn không tìm thấy.
-- [ ] Persistence entity được tách khi cần bảo vệ domain model.
-- [ ] Spring Data interface chỉ xuất hiện trong infrastructure.
-- [ ] Mapper khôi phục Aggregate đầy đủ và hợp lệ.
-- [ ] Update xử lý đúng entity managed, child collection và orphan removal.
-- [ ] Cascade phản ánh quyền sở hữu vòng đời, không xóa Aggregate khác.
-- [ ] Fetch plan tránh N+1 và tải dư.
-- [ ] Transaction bao quanh use case cần tính nguyên tử.
-- [ ] Hiểu rõ khác biệt `save`, `flush` và `commit`.
-- [ ] Optimistic/pessimistic locking phù hợp với concurrency requirement.
-- [ ] Persistence exception được phân loại và chuyển đổi ở đúng boundary.
-- [ ] Query/report dùng projection khi không cần Aggregate.
-- [ ] Có unit test cho domain và integration test cho adapter.
-- [ ] Có kiểm thử transaction rollback, mapping và concurrency.
+- [ ] Repositories are designed for appropriate Aggregate Roots.
+- [ ] Ports do not depend on Spring Data, JPA, or Hibernate.
+- [ ] Method names express domain/use-case intent.
+- [ ] IDs and Value Objects have explicit types.
+- [ ] `null` is not used to represent not found.
+- [ ] Persistence entities are separated when needed to protect the domain model.
+- [ ] Spring Data interfaces appear only in infrastructure.
+- [ ] Mappers restore Aggregates completely and validly.
+- [ ] Updates properly handle managed entities, child collections, and orphan removal.
+- [ ] Cascades reflect lifecycle ownership and do not delete other Aggregates.
+- [ ] Fetch plans avoid N+1 queries and over-fetching.
+- [ ] Transactions wrap use cases requiring atomicity.
+- [ ] Differences between `save`, `flush`, and `commit` are understood.
+- [ ] Optimistic/pessimistic locking fits concurrency requirements.
+- [ ] Persistence exceptions are categorized and translated at proper boundaries.
+- [ ] Queries/reports use projections when Aggregates are unnecessary.
+- [ ] Domain unit tests and adapter integration tests exist.
+- [ ] Transaction rollback, mappings, and concurrency are tested.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Repository trong DDD khác Spring Data Repository như thế nào?
-2. Vì sao thường chỉ tạo Repository cho Aggregate Root?
-3. Port nên được đặt ở domain hay application layer?
-4. Vì sao không nên để domain interface kế thừa `JpaRepository`?
-5. Persistence Adapter và Mapper có trách nhiệm gì?
-6. Khi nào có thể dùng chung Domain Model và JPA Entity?
-7. `save`, `flush` và `commit` khác nhau như thế nào?
-8. Vì sao `@Transactional` thường nằm ở application service?
-9. Optimistic locking giải quyết vấn đề gì và có thay thế invariant không?
-10. Khi nào nên dùng projection/query service thay vì tải Aggregate?
+1. How does a DDD Repository differ from a Spring Data Repository?
+2. Why are Repositories typically created only for Aggregate Roots?
+3. Should a port live in the domain or application layer?
+4. Why should a domain interface not extend `JpaRepository`?
+5. What are the responsibilities of Persistence Adapters and Mappers?
+6. When does sharing a Domain Model and JPA Entity make sense?
+7. How do `save`, `flush`, and `commit` differ?
+8. Why does `@Transactional` usually live on application services?
+9. What problem does optimistic locking solve, and does it replace invariants?
+10. When should you use a projection/query service instead of loading Aggregates?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-- Câu 1: DDD Repository là abstraction theo Aggregate và ngôn ngữ miền; Spring Data Repository là cơ chế framework tạo thao tác persistence.
-- Câu 2: Aggregate Root là cổng truy cập và bảo vệ invariant của các object bên trong Aggregate.
-- Câu 3: Tùy ownership: domain nếu Repository là khái niệm miền; application nếu chỉ là output port phục vụ use case. Cả hai đều phải tránh phụ thuộc infrastructure.
-- Câu 4: Vì nó làm domain phụ thuộc Spring Data và lộ API persistence như `Pageable`, `Sort`, `EntityManager`.
-- Câu 5: Adapter gọi Spring Data và hiện thực port; Mapper chuyển đổi persistence entity và Aggregate/Value Object.
-- Câu 6: Khi domain đơn giản, ít invariant và coupling ORM được chấp nhận; cần tách khi domain phức tạp hoặc persistence concern làm méo mô hình.
-- Câu 7: `save` yêu cầu persist/merge; `flush` đồng bộ persistence context xuống database; `commit` hoàn tất transaction.
-- Câu 8: Vì use case thường gồm nhiều thao tác cần nguyên tử; application service biết ranh giới nghiệp vụ và điều phối chúng.
-- Câu 9: Optimistic locking phát hiện cập nhật cạnh tranh; nó không kiểm tra hành vi có hợp lệ theo quy tắc miền hay không.
-- Câu 10: Khi màn hình/báo cáo chỉ cần một phần dữ liệu, phân trang hoặc tổng hợp; projection tránh hydrate Aggregate không cần thiết.
+- Q1: A DDD Repository is an Aggregate-level abstraction in domain language; a Spring Data Repository is a framework mechanism generating persistence operations.
+- Q2: The Aggregate Root is the entry point and protects invariants of objects inside the Aggregate.
+- Q3: Depends on ownership: domain if the Repository is a domain concept; application if it is purely an output port serving use cases. Both must avoid infrastructure dependencies.
+- Q4: Because it couples the domain to Spring Data and leaks persistence APIs such as `Pageable`, `Sort`, and `EntityManager`.
+- Q5: The Adapter calls Spring Data and implements the port; the Mapper translates between persistence entities and Aggregates/Value Objects.
+- Q6: When the domain is simple with few invariants and ORM coupling is acceptable; separate when the domain is complex or persistence concerns distort the model.
+- Q7: `save` requests persist/merge; `flush` synchronizes the persistence context to the database; `commit` completes the transaction.
+- Q8: Because use cases often involve multiple operations requiring atomicity; application services know business boundaries and coordinate them.
+- Q9: Optimistic locking detects concurrent updates; it does not check whether behavior is valid under business rules.
+- Q10: When screens/reports need only a subset of data, pagination, or aggregations; projections avoid unnecessary Aggregate hydration.
 
-## Kết luận
+## Conclusion
 
-Repository trong DDD là abstraction giúp application làm việc với Aggregate mà không phụ thuộc cách lưu trữ. Spring Data JPA có thể hiện thực chi tiết persistence qua một adapter; mapper chuyển đổi giữa JPA entity và domain model. Thiết kế tốt giữ Repository ở ranh giới Aggregate Root, để Aggregate bảo vệ invariant, đặt transaction ở use case, xử lý concurrency và exception rõ ràng, đồng thời dùng query projection cho nhu cầu đọc không cần Aggregate. Không phải dự án nào cũng cần tách hai mô hình, nhưng khi đã chọn port/adapter, hãy giữ dependency direction nhất quán và để Spring Data ở infrastructure.
+A Repository in DDD is an abstraction that lets the application work with Aggregates without depending on storage mechanisms. Spring Data JPA can implement persistence details behind an adapter; mappers translate between JPA entities and the domain model. Good design keeps Repositories at Aggregate Root boundaries, lets Aggregates protect invariants, places transactions on use cases, handles concurrency and exceptions explicitly, and uses query projections for reads that do not need Aggregates. Not every project needs separate models, but once ports/adapters are chosen, keep dependency direction consistent and leave Spring Data in infrastructure.

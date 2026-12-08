@@ -1,25 +1,25 @@
-# Truy vấn miền chữ nhật trên cây k-d
+# Rectangular Range Queries on k-d Trees
 
-Khi lưu nhiều điểm trong không gian, ta thường cần tìm tất cả điểm nằm trong một miền chữ nhật hoặc hộp chữ nhật. Nếu kiểm tra từng điểm, một truy vấn tốn `O(n)` thời gian. **Cây k-d** (*k-dimensional tree*) tổ chức các điểm theo nhiều trục tọa độ, giúp loại bỏ cả vùng dữ liệu mà ta biết chắc nằm ngoài miền truy vấn.
+When storing many points in space, we often need to find all points lying inside a rectangle or rectangular box. Checking every point takes `O(n)` time per query. A **k-d tree** (*k-dimensional tree*) organizes points across multiple coordinate axes, helping eliminate entire regions of data that are guaranteed to lie outside the query range.
 
-Với truy vấn báo cáo điểm trong hình chữ nhật 2D, mỗi nút của cây đại diện cho một điểm và một phép chia theo trục `x` hoặc `y`. Một cây con còn có thể lưu **bounding box** bao tất cả điểm bên dưới nó. Khi hộp này không giao với hình chữ nhật truy vấn, ta bỏ qua toàn bộ cây con; khi hộp nằm hoàn toàn bên trong miền truy vấn, ta có thể lấy toàn bộ điểm trong cây con mà không cần kiểm tra từng tọa độ.
+For reporting points in a 2D rectangle, each tree node represents a point and a split along the `x` or `y` axis. A subtree can also store a **bounding box** enclosing all points beneath it. When this box does not intersect the query rectangle, we skip the entire subtree; when the box lies completely inside the query range, we can collect all points in the subtree without checking individual coordinates.
 
-Bài học thuộc chương **Chỉ mục không gian** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; nhấn mạnh bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này tập trung vào **truy vấn miền chữ nhật trên cây k-d**, gồm cách xây cây, bounding box cho cây con, cắt tỉa không gian, truy vấn báo cáo và đếm điểm, xử lý biên/điểm trùng, cài đặt Python và các giới hạn thực tế.
+This lesson belongs to the **Spatial Indexes** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** course. The course builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, emphasizing invariants, operations, and time/space complexity to choose suitable structures. This lesson focuses on **rectangular range queries on k-d trees**, including tree construction, subtree bounding boxes, spatial pruning, reporting and counting queries, boundary/duplicate handling, Python implementation, and practical limitations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả cách cây k-d chia không gian theo từng trục tọa độ.
-- Xây một cây k-d cân bằng bằng cách chọn median luân phiên các trục.
-- Tính bounding box bao tất cả điểm trong một cây con.
-- Cắt tỉa cây con khi bounding box không giao với hình chữ nhật truy vấn.
-- Thu thập nhanh một cây con khi bounding box nằm hoàn toàn trong miền truy vấn.
-- Cài đặt truy vấn báo cáo điểm và truy vấn đếm điểm.
-- Xử lý đúng biên đóng, điểm trùng tọa độ và cây rỗng.
-- Phân tích chi phí xây dựng, truy vấn, bộ nhớ và trường hợp suy giảm.
+- Describe how a k-d tree partitions space along coordinate axes.
+- Build a balanced k-d tree by selecting medians along alternating axes.
+- Compute the bounding box enclosing all points in a subtree.
+- Prune a subtree when its bounding box does not intersect the query rectangle.
+- Rapidly collect a subtree when its bounding box lies completely inside the query range.
+- Implement point reporting queries and point counting queries.
+- Correctly handle closed boundaries, duplicate coordinates, and empty trees.
+- Analyze construction, query, and memory costs as well as degradation cases.
 
-## 1. Bài toán truy vấn miền chữ nhật
+## 1. The Rectangular Range Query Problem
 
-Cho tập điểm 2D:
+Given a 2D point set:
 
 ```text
 P = {
@@ -28,23 +28,23 @@ P = {
 }
 ```
 
-Ta cần trả lời truy vấn: tìm tất cả điểm `(x,y)` thỏa mãn:
+We want to answer the query: find all points `(x,y)` satisfying:
 
-`x_min <= x <= x_max` và `y_min <= y <= y_max`.
+`x_min <= x <= x_max` and `y_min <= y <= y_max`.
 
-Ví dụ, hình chữ nhật:
+For example, the rectangle:
 
 `[4,8] × [2,6]`
 
-chứa các điểm:
+contains the points:
 
 `(5,4), (5,4), (7,2)`.
 
-Điểm `(5,4)` xuất hiện hai lần trong dữ liệu, vì vậy kết quả cũng phải giữ hai bản sao nếu đầu vào có hai bản ghi như vậy.
+The point `(5,4)` appears twice in the data, so the result must also keep both copies if the input contains two such records.
 
-### 1.1. Quét tuyến tính
+### 1.1. Linear Scan
 
-Cách đơn giản nhất:
+The simplest approach:
 
 ```python
 def range_query_linear(points, lower, upper):
@@ -58,32 +58,32 @@ def range_query_linear(points, lower, upper):
     return result
 ```
 
-Với `n` điểm và `d` chiều, thời gian là `O(dn)`. Nếu số chiều `d` cố định (chẳng hạn 2 hoặc 3), ta thường viết gọn là `O(n)`.
+With `n` points and `d` dimensions, time complexity is `O(dn)`. When dimension `d` is fixed (such as 2 or 3), we often write `O(n)` for brevity.
 
-Quét tuyến tính có ưu điểm là đơn giản, không cần chỉ mục phụ và phù hợp với tập dữ liệu nhỏ hoặc thay đổi liên tục. Khi có nhiều truy vấn trên cùng một tập điểm tĩnh, chi phí quét lại toàn bộ dữ liệu có thể quá lớn.
+Linear scan has the advantage of being simple, requiring no auxiliary index, and suiting small or frequently changing datasets. When many queries run against the same static point set, scanning all data repeatedly can be too expensive.
 
-## 2. Cây k-d chia không gian như thế nào?
+## 2. How Does a k-d Tree Partition Space?
 
-Cây k-d là cây tìm kiếm nhị phân tổng quát hóa cho `d` chiều. Mỗi nút lưu:
+A k-d tree is a binary search tree generalized to `d` dimensions. Each node stores:
 
-- Một điểm có `d` tọa độ.
-- Trục phân chia `axis`.
-- Cây con trái và cây con phải.
+- A point with `d` coordinates.
+- A splitting `axis`.
+- A left subtree and a right subtree.
 
-Ở độ sâu `0`, ta có thể chia theo trục `x`; độ sâu `1` chia theo `y`; độ sâu `2` lại chia theo `x`, rồi tiếp tục luân phiên. Trong `d` chiều, trục thường là `depth % d`.
+At depth `0`, we can split along the `x` axis; at depth `1` along `y`; at depth `2` along `x` again, alternating continuously. In `d` dimensions, the axis is commonly `depth % d`.
 
-Với nút có điểm `p` và trục `axis`:
+For a node with point `p` and axis `axis`:
 
-- Các điểm ở cây trái có tọa độ trên trục đó không lớn hơn tọa độ của `p`.
-- Các điểm ở cây phải có tọa độ trên trục đó không nhỏ hơn tọa độ của `p`.
+- Points in the left subtree have coordinates along that axis no greater than `p`'s coordinate.
+- Points in the right subtree have coordinates along that axis no less than `p`'s coordinate.
 
-Khi tọa độ trùng tại mặt phẳng chia, hai phía có thể cùng chứa điểm có tọa độ bằng nhau. Việc chọn median theo số lượng phần tử vẫn giúp cây cân bằng về số nút.
+When coordinates coincide at the splitting plane, both sides may contain points with equal coordinates. Selecting the median by element count still keeps the tree balanced in node count.
 
-### 2.1. Ví dụ chia hai chiều
+### 2.1. Two-Dimensional Split Example
 
-Giả sử gốc chia theo `x` tại `x=5`. Các điểm có `x` nhỏ hơn hoặc bằng `5` được xếp về phía trái; các điểm có `x` lớn hơn hoặc bằng `5` được xếp về phía phải, theo quy tắc xử lý điểm trùng đã chọn.
+Suppose the root splits along `x` at `x=5`. Points with `x` less than or equal to `5` are placed on the left; points with `x` greater than or equal to `5` are placed on the right, according to the chosen duplicate-handling rule.
 
-Ở tầng kế tiếp, mỗi cây con chia theo `y`. Các vùng không gian được chia thành các ô chữ nhật; đi xuống cây tương ứng với việc đi vào một vùng con.
+At the next level, each subtree splits along `y`. Space is divided into rectangular cells; descending the tree corresponds to entering a subregion.
 
 ```text
                     split x
@@ -91,155 +91,155 @@ Giả sử gốc chia theo `x` tại `x=5`. Các điểm có `x` nhỏ hơn ho�
              x <= pivot   x >= pivot
                 split y     split y
                 /   \       /   \
-              vùng  vùng  vùng  vùng
+             region region region region
 ```
 
-Khác với BST một chiều, một nút k-d không có một thứ tự toàn phần duy nhất trên mọi tọa độ. Việc so sánh ở mỗi nút phụ thuộc vào trục chia tại nút đó.
+Unlike a one-dimensional BST, a k-d node does not have a single total ordering across all coordinates. Comparisons at each node depend on the split axis at that node.
 
-## 3. Xây cây cân bằng bằng median
+## 3. Building a Balanced Tree Using the Median
 
-Một cách xây cây tĩnh phổ biến:
+A common static construction approach:
 
-1. Chọn trục `axis = depth % d`.
-2. Sắp xếp các điểm theo tọa độ trên trục đó.
-3. Chọn điểm median làm nút hiện tại.
-4. Đệ quy xây cây trái từ nửa dưới và cây phải từ nửa trên.
+1. Select `axis = depth % d`.
+2. Sort points by their coordinate on that axis.
+3. Choose the median point as the current node.
+4. Recursively build the left subtree from the lower half and the right subtree from the upper half.
 
-Vì mỗi lần chia theo số lượng điểm gần bằng nhau, chiều cao cây là `O(log n)`, kể cả khi nhiều điểm có cùng tọa độ trên trục đang chia. Tính cân bằng về số nút không bảo đảm các vùng hình học tách rời hoặc có hình dạng đẹp; các điểm trùng có thể làm bounding box của hai nhánh chồng lấn mạnh.
+Because each split divides point counts nearly evenly, tree height is `O(log n)`, even when many points share identical coordinates on the splitting axis. Balance in node count does not guarantee geometrically disjoint or well-shaped regions; duplicate points can cause bounding boxes of the two branches to overlap heavily.
 
-### 3.1. Vì sao chọn median?
+### 3.1. Why Choose the Median?
 
-Nếu luôn chọn điểm đầu tiên làm nút, dữ liệu đã sắp xếp có thể tạo cây lệch như danh sách liên kết. Chọn median chia số lượng điểm thành hai phần gần bằng nhau:
+Always picking the first point as the node can turn sorted input into a degenerate tree like a linked list. Picking the median divides the number of points into two nearly equal halves:
 
 ```text
                  median
                 /      \
-          nửa trái    nửa phải
+          left half    right half
              /            \
-        chia tiếp       chia tiếp
+       split further  split further
 ```
 
-Do đó, chiều cao theo số nút là `O(log n)`. Đây là lợi thế cấu trúc quan trọng khi truy vấn.
+Thus, height in terms of node count is `O(log n)`. This is an important structural advantage for queries.
 
-### 3.2. Chi phí xây dựng
+### 3.2. Construction Cost
 
-Trong cài đặt minh họa của bài, mỗi lời gọi đệ quy sắp xếp lại danh sách điểm của nó. Ở mỗi tầng, tổng số điểm được sắp xếp là `n`, nhưng mỗi điểm tham gia sắp xếp ở khoảng `log n` tầng. Vì vậy tổng thời gian là `O(n log² n)` với `d` cố định.
+In this lesson's illustrative implementation, each recursive call re-sorts its point list. At each level, the total number of points sorted is `n`, and each point participates in sorting across roughly `log n` levels. Hence total time is `O(n log² n)` for fixed `d`.
 
-Có thể tối ưu xuống `O(n log n)` bằng cách sắp xếp trước theo từng trục rồi phân hoạch các danh sách đã sắp xếp trong thời gian tuyến tính ở mỗi tầng. Cách đó cần mã xây dựng phức tạp hơn; bài này ưu tiên phiên bản dễ kiểm tra.
+This can be optimized to `O(n log n)` by pre-sorting along each axis and partitioning sorted lists in linear time at each level. That approach requires more complex build code; this lesson prioritizes a version that is easy to verify.
 
-## 4. Bounding box của cây con
+## 4. Bounding Box of a Subtree
 
-Để truy vấn hình chữ nhật hiệu quả, mỗi nút lưu một **bounding box** bao tất cả điểm trong cây con có gốc tại nút đó.
+To make rectangular queries efficient, each node stores a **bounding box** enclosing all points in the subtree rooted at that node.
 
-Trong 2D, bounding box được mô tả bằng:
+In 2D, a bounding box is described by:
 
 - `min_x`, `max_x`.
 - `min_y`, `max_y`.
 
-Trong `d` chiều, lưu hai vector:
+In `d` dimensions, two vectors are stored:
 
-- `min_coords[i]`: tọa độ nhỏ nhất trên chiều `i`.
-- `max_coords[i]`: tọa độ lớn nhất trên chiều `i`.
+- `min_coords[i]`: minimum coordinate along dimension `i`.
+- `max_coords[i]`: maximum coordinate along dimension `i`.
 
-Với nút `v`, bounding box được hợp từ:
+For node `v`, the bounding box is merged from:
 
-1. Chính điểm tại `v`.
-2. Bounding box của cây trái nếu có.
-3. Bounding box của cây phải nếu có.
+1. The point at `v` itself.
+2. The left subtree's bounding box, if present.
+3. The right subtree's bounding box, if present.
 
-### 4.1. Bất biến bounding box
+### 4.1. Bounding Box Invariant
 
-Với mọi nút `v` và mọi điểm `p` nằm trong cây con của `v`:
+For every node `v` and every point `p` in `v`'s subtree:
 
 `v.min_coords[i] <= p[i] <= v.max_coords[i]`
 
-cho mọi chiều `i`.
+for every dimension `i`.
 
-Bounding box có thể chứa những vị trí không có điểm nào. Nó là hình chữ nhật bao ngoài, không phải vùng dữ liệu đặc chính xác.
+A bounding box may contain positions with no points. It is an outer enclosing rectangle, not an exact dense data region.
 
-### 4.2. Bất biến kích thước cây con
+### 4.2. Subtree Size Invariant
 
-Ta lưu thêm:
+We also store:
 
 `subtree_size(v) = 1 + subtree_size(v.left) + subtree_size(v.right)`.
 
-Với quy ước cây rỗng có kích thước `0`, metadata này cho phép đếm ngay số điểm trong một cây con nếu biết toàn bộ bounding box của nó nằm trong miền truy vấn.
+With the convention that an empty tree has size `0`, this metadata allows counting points in a subtree immediately whenever its entire bounding box lies inside the query range.
 
-### 4.3. Ví dụ bounding box
+### 4.3. Bounding Box Example
 
-Giả sử cây con chứa:
+Suppose a subtree contains:
 
 `(2,3), (5,4), (4,7), (7,2)`.
 
-Bounding box của cây con là:
+The bounding box of the subtree is:
 
 `[2,7] × [2,7]`.
 
-Nếu truy vấn là `[10,12] × [1,5]`, hai miền không giao nhau; có thể bỏ qua cả cây con mà không xét bốn điểm.
+If the query is `[10,12] × [1,5]`, the two regions do not intersect; the entire subtree can be skipped without examining the four points.
 
-Nếu truy vấn là `[1,8] × [1,8]`, bounding box nằm hoàn toàn bên trong truy vấn; tất cả điểm trong cây con đều là kết quả.
+If the query is `[1,8] × [1,8]`, the bounding box lies completely inside the query; all points in the subtree belong to the result.
 
-## 5. Ba tình huống khi duyệt truy vấn
+## 5. Three Cases When Traversing a Query
 
-Gọi `Q` là hình chữ nhật truy vấn và `B(v)` là bounding box của cây con tại nút `v`.
+Let `Q` be the query rectangle and `B(v)` be the bounding box of the subtree at node `v`.
 
-### 5.1. Bounding box không giao với truy vấn
+### 5.1. Bounding Box Disjoint from Query
 
-Hai hình chữ nhật không giao nhau nếu tồn tại ít nhất một chiều mà chúng tách rời:
+Two rectangles do not intersect if there is at least one dimension along which they are separated:
 
-`B.max[i] < Q.min[i]` hoặc `B.min[i] > Q.max[i]`.
+`B.max[i] < Q.min[i]` or `B.min[i] > Q.max[i]`.
 
-Với miền đóng, dấu bằng có nghĩa là hai miền vẫn chạm nhau, nên không được cắt tỉa khi chỉ vừa chạm biên.
+With closed ranges, equality means the two regions still touch, so do not prune when merely touching the boundary.
 
-Nếu API dùng miền nửa mở `[lower, upper)`, phải đổi nhất quán cả ba phép kiểm tra: điểm thỏa `lower <= p < upper`; bounding box tách rời khi `box.max < lower` hoặc `box.min >= upper`; và bounding box được bao trọn khi `lower <= box.min` và `box.max < upper`. Không nên chỉ đổi phép kiểm tra điểm mà giữ nguyên điều kiện cắt tỉa.
+If an API uses half-open ranges `[lower, upper)`, all three checks must be updated consistently: a point satisfies `lower <= p < upper`; bounding boxes are disjoint when `box.max < lower` or `box.min >= upper`; and a bounding box is fully contained when `lower <= box.min` and `box.max < upper`. Never change only the point check while leaving pruning conditions unchanged.
 
-Nếu bounding box không giao, mọi điểm trong cây con đều nằm ngoài truy vấn. Ta trả về ngay.
+If the bounding box is disjoint, all points in the subtree lie outside the query. Return immediately.
 
-### 5.2. Bounding box nằm hoàn toàn trong truy vấn
+### 5.2. Bounding Box Completely Inside Query
 
-Nếu với mọi chiều:
+If for every dimension:
 
-`Q.min[i] <= B.min[i]` và `B.max[i] <= Q.max[i]`,
+`Q.min[i] <= B.min[i]` and `B.max[i] <= Q.max[i]`,
 
-thì mọi điểm trong cây con đều nằm trong miền truy vấn.
+then every point in the subtree lies inside the query range.
 
-- Với truy vấn báo cáo, thu thập toàn bộ điểm trong cây con.
-- Với truy vấn đếm, cộng trực tiếp `subtree_size(v)`.
+- For reporting queries, collect all points in the subtree.
+- For counting queries, directly add `subtree_size(v)`.
 
-Không cần kiểm tra từng tọa độ của các điểm trong cây con.
+There is no need to check individual coordinates of points in the subtree.
 
-### 5.3. Bounding box giao một phần
+### 5.3. Bounding Box Partially Intersects Query
 
-Nếu hai miền giao nhau nhưng bounding box không nằm hoàn toàn trong truy vấn:
+If the two regions intersect but the bounding box does not lie completely inside the query:
 
-1. Kiểm tra điểm tại nút hiện tại có thuộc truy vấn không.
-2. Đệ quy sang cây trái.
-3. Đệ quy sang cây phải.
+1. Check whether the point at the current node belongs to the query.
+2. Recurse into the left subtree.
+3. Recurse into the right subtree.
 
-Mỗi cây con sẽ được cắt tỉa hoặc tiếp tục duyệt theo cùng quy tắc.
+Each subtree will then be pruned or traversed further under the same rules.
 
-### 5.4. Sơ đồ quyết định
+### 5.4. Decision Diagram
 
 ```text
-                 thăm nút v
+                 visit node v
                       |
-             B(v) giao Q không?
+             Does B(v) intersect Q?
                 /          \
-              Không         Có
+              No            Yes
                |             |
-             bỏ qua     B(v) nằm trọn trong Q?
+             skip     Is B(v) inside Q?
                             /       \
-                          Có        Không
-                           |           |
-                    lấy cả cây con   kiểm tra điểm v
-                    hoặc cộng size   rồi thăm con
+                          Yes        No
+                           |          |
+                    collect subtree  check node v's point
+                    or add size      then visit children
 ```
 
-## 6. Cài đặt Python: cây k-d có bounding box
+## 6. Python Implementation: k-d Tree with Bounding Boxes
 
-Ta cài đặt cây k-d tĩnh cho điểm có tọa độ số nguyên hoặc số thực hữu hạn. Mỗi bản ghi điểm được giữ riêng, kể cả khi hai bản ghi có tọa độ giống hệt nhau.
+We implement a static k-d tree for points with finite integer or floating-point coordinates. Each point record is kept separately, even if two records have identical coordinates.
 
-Miền truy vấn dùng hai vector `lower` và `upper`, đều có `d` tọa độ. Bài này dùng **miền đóng**: điểm nằm đúng trên cạnh hoặc góc hình chữ nhật vẫn được tính.
+Query ranges use two vectors `lower` and `upper`, each with `d` coordinates. This lesson uses **closed ranges**: points lying directly on a rectangle edge or corner are included.
 
 ```python
 import math
@@ -373,7 +373,7 @@ class KDTree:
         KDTree._collect_subtree(node.right, output)
 
     def range_query(self, lower, upper):
-        """Trả mọi điểm trong hộp đóng [lower, upper], giữ cả bản sao."""
+        """Return all points in the closed box [lower, upper], preserving duplicates."""
         lower, upper = self._validate_box(lower, upper)
         result = []
 
@@ -398,7 +398,7 @@ class KDTree:
         return result
 
     def range_count(self, lower, upper):
-        """Đếm điểm trong hộp đóng mà không tạo danh sách kết quả."""
+        """Count points in the closed box without building a result list."""
         lower, upper = self._validate_box(lower, upper)
 
         def visit(node):
@@ -417,7 +417,7 @@ class KDTree:
         return visit(self.root)
 ```
 
-### 6.1. Kiểm tra bằng ví dụ
+### 6.1. Verifying with Examples
 
 ```python
 points = [
@@ -427,7 +427,7 @@ points = [
     (4, 7),
     (8, 1),
     (7, 2),
-    (5, 4),  # bản ghi trùng vẫn được giữ
+    (5, 4),  # duplicate records are preserved
 ]
 
 tree = KDTree(points)
@@ -436,277 +436,277 @@ found = tree.range_query((4, 2), (8, 6))
 assert sorted(found) == [(5, 4), (5, 4), (7, 2)]
 assert tree.range_count((4, 2), (8, 6)) == 3
 
-# Điểm nằm đúng trên biên được tính vì miền là miền đóng.
+# Points on the boundary are included because the range is closed.
 assert sorted(tree.range_query((5, 4), (5, 4))) == [
     (5, 4), (5, 4)
 ]
 
-# Hộp bao trọn tất cả điểm: trả đủ số bản ghi.
+# Box enclosing all points: returns full record count.
 assert tree.range_count((0, 0), (10, 10)) == 7
 
-# Miền không giao với dữ liệu.
+# Range disjoint from data.
 assert tree.range_query((20, 20), (30, 30)) == []
 assert tree.range_count((20, 20), (30, 30)) == 0
 
-# Cây rỗng vẫn nhận truy vấn hợp lệ.
+# Empty tree still accepts valid queries.
 empty_tree = KDTree([], dimensions=2)
 assert empty_tree.range_query((0, 0), (1, 1)) == []
 assert empty_tree.range_count((0, 0), (1, 1)) == 0
 ```
 
-Kết quả của `range_query` theo thứ tự duyệt cây, không được bảo đảm đã sắp xếp theo `x` hoặc `y`. Nếu cần thứ tự từ điển, có thể gọi `sorted(found)` với chi phí thêm `O(k log k)`, trong đó `k` là số điểm được trả về.
+Results of `range_query` follow tree traversal order and are not guaranteed to be sorted by `x` or `y`. If lexicographical order is needed, call `sorted(found)` at an additional cost of `O(k log k)`, where `k` is the number of returned points.
 
-## 7. Vì sao bounding box giúp cắt tỉa?
+## 7. Why Do Bounding Boxes Help Prune?
 
-Xét cây con có bounding box:
+Consider a subtree with bounding box:
 
 `B = [2,7] × [2,7]`.
 
-### 7.1. Truy vấn nằm hoàn toàn bên phải
+### 7.1. Query Completely to the Right
 
-Truy vấn:
+Query:
 
 `Q = [10,12] × [1,5]`.
 
-Theo trục `x`, `B.max_x=7 < Q.min_x=10`. Hai miền không giao. Không điểm nào trong cây con có thể nằm trong `Q`; bỏ cả cây con.
+Along the `x` axis, `B.max_x=7 < Q.min_x=10`. The two regions are disjoint. No point in the subtree can lie inside `Q`; skip the entire subtree.
 
-### 7.2. Truy vấn bao trọn cây con
+### 7.2. Query Enclosing the Subtree
 
-Truy vấn:
+Query:
 
 `Q = [0,10] × [0,10]`.
 
-Ta có:
+We have:
 
 - `Q.min_x <= B.min_x`.
 - `B.max_x <= Q.max_x`.
-- Tương tự trên trục `y`.
+- Similarly along the `y` axis.
 
-Mọi điểm của cây con đều thuộc `Q`. Với `range_count`, chỉ cần cộng `subtree_size`; với `range_query`, duyệt thu thập điểm mà không cần kiểm tra từng tọa độ.
+Every point in the subtree belongs to `Q`. For `range_count`, simply add `subtree_size`; for `range_query`, traverse and collect points without checking individual coordinates.
 
-### 7.3. Truy vấn giao một phần
+### 7.3. Partially Intersecting Query
 
-Truy vấn:
+Query:
 
 `Q = [4,8] × [4,6]`.
 
-Bounding box giao với `Q` nhưng không nằm trọn trong `Q`. Ta phải kiểm tra điểm tại nút và tiếp tục xét các cây con. Các bounding box con sẽ quyết định nhánh nào được bỏ qua.
+The bounding box intersects `Q` but does not lie completely inside `Q`. We must check the node's point and continue examining its subtrees. Child bounding boxes will determine which branches can be skipped.
 
-Bounding box càng chặt thì khả năng cắt tỉa càng cao. Nếu bounding box quá rộng hoặc chồng lấn mạnh, thuật toán có thể phải thăm nhiều nút.
+Tighter bounding boxes give stronger pruning. If bounding boxes are overly wide or overlap heavily, the algorithm may need to visit many nodes.
 
-## 8. Truy vấn báo cáo và truy vấn đếm
+## 8. Reporting Queries and Counting Queries
 
-Hai truy vấn có thể dùng cùng quy tắc hình học nhưng khác hành động khi một cây con được bao trọn.
+Both queries can use the same geometric rules while taking different actions when a subtree is fully contained.
 
-### 8.1. Range reporting
+### 8.1. Range Reporting
 
-Mục tiêu: trả danh sách mọi điểm thuộc miền.
+Goal: return a list of all points inside the range.
 
-- Nếu cây con nằm ngoài: không làm gì.
-- Nếu cây con nằm trọn trong: thu thập toàn bộ điểm bên dưới.
-- Nếu giao một phần: kiểm tra nút hiện tại và tiếp tục với hai con.
+- If the subtree is outside: do nothing.
+- If the subtree is fully inside: collect all points underneath.
+- If partially intersecting: check the current node and continue with both children.
 
-Nếu có `k` kết quả, riêng việc xuất kết quả đã cần `Ω(k)` thời gian. Không thể có thuật toán báo cáo `k` điểm mà không trả ít nhất `k` bản ghi.
+If there are `k` results, simply emitting the output requires `Ω(k)` time. No algorithm can report `k` points without outputting at least `k` records.
 
-### 8.2. Range counting
+### 8.2. Range Counting
 
-Mục tiêu: chỉ trả số lượng điểm, không cần danh sách.
+Goal: return only the count of points, without building a list.
 
-Nếu bounding box cây con nằm trọn trong miền truy vấn, cộng ngay:
+If a subtree's bounding box lies completely inside the query range, immediately add:
 
 `subtree_size(node)`.
 
-Nếu giao một phần, cộng `1` nếu điểm tại nút nằm trong miền rồi đệ quy hai con.
+If partially intersecting, add `1` if the node's point lies in the range and recurse on both children.
 
-Với truy vấn đếm, metadata `subtree_size` tránh phải duyệt tất cả điểm ở những cây con đã được bao trọn.
+For counting queries, `subtree_size` metadata avoids traversing all points in fully enclosed subtrees.
 
-### 8.3. Range existence
+### 8.3. Range Existence
 
-Nếu chỉ cần biết có ít nhất một điểm trong miền:
+If you only need to know whether at least one point lies inside the range:
 
-- Bỏ qua cây con không giao.
-- Trả `True` ngay khi gặp điểm nằm trong miền.
-- Dừng duyệt khi một nhánh đã tìm thấy kết quả.
+- Skip disjoint subtrees.
+- Return `True` immediately upon encountering a point inside the range.
+- Stop traversing once one branch finds a result.
 
-Truy vấn tồn tại có thể kết thúc sớm, nhưng trường hợp xấu vẫn phải thăm nhiều nút nếu không có điểm nào trong miền và bounding box không cắt tỉa được.
+Existence queries can terminate early, though the worst case still visits many nodes if no point lies inside the range and bounding boxes fail to prune.
 
-## 9. Độ phức tạp và giới hạn
+## 9. Complexity and Limitations
 
-Gọi:
+Let:
 
-- `n`: số điểm.
-- `d`: số chiều.
-- `k`: số điểm thuộc miền truy vấn.
-- `v`: số nút thực tế được thuật toán thăm.
+- `n`: number of points.
+- `d`: number of dimensions.
+- `k`: number of points inside the query range.
+- `v`: number of nodes actually visited by the algorithm.
 
-### 9.1. Xây dựng
+### 9.1. Construction
 
-Với cách sắp xếp lại ở từng lời gọi:
+With re-sorting at each call:
 
-- Thời gian: `O(n log² n)` khi `d` cố định.
-- Số nút: `O(n)`.
-- Chiều cao: `O(log n)` nhờ chọn median.
-- Metadata bounding box: `O(dn)` tọa độ; với `d` cố định là `O(n)`.
+- Time: `O(n log² n)` for fixed `d`.
+- Nodes: `O(n)`.
+- Height: `O(log n)` due to median selection.
+- Bounding box metadata: `O(dn)` coordinates; `O(n)` for fixed `d`.
 
-### 9.2. Truy vấn
+### 9.2. Queries
 
-Thời gian thực tế của cài đặt là:
+Actual time of the implementation is:
 
-- `O(dv + k)` cho báo cáo điểm, tính cả việc thu thập kết quả.
-- `O(dv)` cho đếm điểm.
+- `O(dv + k)` for reporting points, including collecting results.
+- `O(dv)` for counting points.
 
-`v` phụ thuộc hình dạng phân bố điểm, kích thước miền truy vấn và độ chặt của bounding box.
+`v` depends on point distribution shape, query range size, and bounding box tightness.
 
-Với cây k-d cân bằng, số chiều cố định `d >= 2` và các giả định hình học chuẩn cho phân hoạch điểm, cận kinh điển thường được nêu cho truy vấn miền trực giao là `O(n^(1-1/d) + k)`. Trong 2D, biểu thức này là `O(sqrt(n) + k)`. Trường hợp một chiều có thể xử lý như tìm khoảng trên BST cân bằng, với cận `O(log n + k)`.
+For a balanced k-d tree, fixed dimension `d >= 2`, and standard geometric assumptions on point partitioning, the classic bound commonly cited for orthogonal range queries is `O(n^(1-1/d) + k)`. In 2D, this expression is `O(sqrt(n) + k)`. The one-dimensional case can be handled like interval search on a balanced BST with an `O(log n + k)` bound.
 
-Đây không phải lời hứa rằng mọi dữ liệu thực tế đều đạt cận đó. Khi các điểm trùng nhiều, nằm trên một đường/thấp chiều, hoặc bounding box của nhiều nhánh chồng lấn mạnh, truy vấn có thể thăm `Θ(n)` nút. Cận worst-case tổng quát của cách duyệt này là `O(n+k)`, tức `O(n)` vì `k <= n`.
+This is not a promise that every real dataset achieves that bound. When many points coincide, lie on a line/lower-dimensional subspace, or bounding boxes of multiple branches overlap heavily, a query may visit `Θ(n)` nodes. The general worst-case bound of this traversal is `O(n+k)`, which is `O(n)` since `k <= n`.
 
-### 9.3. Bộ nhớ
+### 9.3. Memory
 
-- Mỗi điểm tương ứng một nút: `O(n)`.
-- Mỗi nút lưu điểm `d` chiều và hai vector biên `d` chiều: `O(dn)` tọa độ.
-- Với số chiều cố định, bộ nhớ là `O(n)`.
-- Ngăn xếp đệ quy khi xây hoặc truy vấn cây cân bằng: `O(log n)` trong cách cài đặt này; thao tác thu thập một cây con cũng có độ sâu `O(log n)`.
+- One node per point: `O(n)`.
+- Each node stores a `d`-dimensional point and two `d`-dimensional bound vectors: `O(dn)` coordinates.
+- For fixed dimensionality, space is `O(n)`.
+- Recursion stack during construction or querying of a balanced tree: `O(log n)` in this implementation; collecting a subtree also has depth `O(log n)`.
 
-Bounding box giúp cắt tỉa nhưng làm tăng bộ nhớ và chi phí xây dựng. Nếu chỉ lưu mặt phẳng chia, metadata ít hơn nhưng truy vấn có thể khó cắt tỉa mạnh bằng bounding box thực tế.
+Bounding boxes aid pruning at the cost of extra memory and construction work. Storing only splitting planes uses less metadata, though queries may not prune as strongly as with actual bounding boxes.
 
-## 10. Số chiều và hiện tượng suy giảm
+## 10. Dimensionality and Degradation Phenomena
 
-Cây k-d thường hữu ích trong 2D hoặc 3D. Khi số chiều tăng, nhiều bounding box có thể giao với truy vấn dù phần lớn điểm nằm ngoài. Khi đó thuật toán phải thăm nhiều nhánh.
+K-d trees are typically useful in 2D or 3D. As dimensionality rises, many bounding boxes may intersect the query even when most points lie outside. The algorithm must then visit many branches.
 
-Đây là một dạng **curse of dimensionality**:
+This is a form of the **curse of dimensionality**:
 
-- Số chiều tăng làm bounding box có nhiều trục cần kiểm tra.
-- Thể tích miền truy vấn có thể chiếm phần lớn không gian.
-- Các vùng bao ngoài của nhánh có thể chồng lấn mạnh.
-- Lợi ích cắt tỉa giảm và truy vấn tiến gần quét tuyến tính.
+- Increasing dimensions gives bounding boxes more axes to test.
+- The query range volume may cover a large portion of the space.
+- Enclosing regions of branches may overlap heavily.
+- Pruning benefits drop and queries approach linear scans.
 
-Không có một ngưỡng số chiều cố định đúng cho mọi dữ liệu. Cần đo trên phân bố điểm và loại truy vấn thực tế.
+There is no single fixed dimension threshold valid for all datasets. Measure on actual point distributions and query patterns.
 
-### 10.1. Điểm trùng và tọa độ suy biến
+### 10.1. Duplicate Points and Degenerate Coordinates
 
-Chọn median theo số lượng giúp chiều cao cây vẫn cân bằng, ngay cả khi nhiều điểm có cùng tọa độ chia. Tuy nhiên:
+Selecting the median by count keeps tree height balanced even when many points share the splitting coordinate. However:
 
-- Các điểm cùng tọa độ có thể nằm ở cả hai nhánh.
-- Bounding box của hai nhánh có thể có cùng biên trên một chiều.
-- Một truy vấn cắt qua vùng chồng lấn có thể phải đi sâu cả hai phía.
+- Points with identical coordinates may appear in both branches.
+- Bounding boxes of both branches may share the same bound along a dimension.
+- A query intersecting the overlapping region may have to descend both sides.
 
-Không được giả định “cây cân bằng về số nút” đồng nghĩa “các vùng không gian tách biệt tốt”.
+Do not assume "balanced by node count" means "spatially well-separated regions".
 
-### 10.2. Điểm có trọng số hoặc ID
+### 10.2. Points with Weights or IDs
 
-Nếu nhiều bản ghi có cùng tọa độ nhưng mang ID hoặc trọng số khác nhau, hãy lưu payload cùng điểm:
+If multiple records share identical coordinates but carry different IDs or weights, store payloads alongside points:
 
 `(coordinates, record_id, payload)`.
 
-Bounding box chỉ dùng `coordinates`; khi báo cáo, trả lại toàn bộ bản ghi. Nếu hai điểm có tọa độ giống nhau, không được gộp chúng trừ khi nghiệp vụ định nghĩa chúng là cùng một thực thể.
+Bounding boxes use only `coordinates`; when reporting, return the full records. If two points have identical coordinates, do not merge them unless domain logic defines them as the same entity.
 
-## 11. Cập nhật động
+## 11. Dynamic Updates
 
-Cây k-d được xây bằng median rất phù hợp với tập điểm tĩnh hoặc cập nhật theo lô. Thêm/xóa điểm thường xuyên có thể làm cây mất cân bằng hoặc làm bounding box ở nhiều tổ tiên phải cập nhật.
+A k-d tree built by medians is well suited to static point sets or batch updates. Frequent point insertions/deletions can unbalance the tree or require updating bounding boxes across many ancestors.
 
-### 11.1. Thêm điểm
+### 11.1. Point Insertion
 
-Một cách đơn giản là đi theo các trục chia để tìm vị trí lá, thêm nút mới rồi cập nhật bounding box và `subtree_size` trên đường quay lên. Tuy nhiên, nếu chèn theo một mẫu dữ liệu bất lợi, chiều cao có thể tăng đáng kể.
+A simple method follows split axes to find a leaf position, adds the new node, and updates bounding boxes and `subtree_size` on the way back up. However, adverse insertion patterns can increase height significantly.
 
-### 11.2. Xóa điểm
+### 11.2. Point Deletion
 
-Xóa một điểm cần tìm nút tương ứng, xử lý thay thế nút theo quy tắc của k-d tree và cập nhật lại metadata. Việc thay thế phức tạp hơn BST một chiều vì thứ tự phân chia luân phiên theo trục.
+Deleting a point requires locating its node, handling node replacement according to k-d tree rules, and updating metadata. Replacement is more complex than in a 1D BST because splitting alternates across axes.
 
 ### 11.3. Rebuild
 
-Một chiến lược thực tế:
+A practical strategy:
 
-- Gom các cập nhật trong một buffer nhỏ.
-- Truy vấn trên cây nền và kiểm tra thêm buffer.
-- Khi buffer đủ lớn hoặc cây mất cân bằng, xây lại cây từ tập điểm hiện hành.
+- Buffer updates in a small delta buffer.
+- Query the base tree and check the buffer as well.
+- When the buffer grows large enough or the tree becomes unbalanced, rebuild the tree from the current point set.
 
-Rebuild tốn `O(n log² n)` với cách xây trong bài, nhưng có thể khôi phục cân bằng và bounding box chặt. Chiến lược này đổi chi phí cập nhật tức thời lấy các lần xây lại theo lô.
+Rebuilding costs `O(n log² n)` with the construction method in this lesson, but restores balance and tight bounding boxes. This strategy trades immediate update cost for batched rebuilds.
 
-## 12. So sánh với các chỉ mục không gian khác
+## 12. Comparison with Other Spatial Indexes
 
-| Cấu trúc | Mô hình dữ liệu | Điểm mạnh | Hạn chế |
+| Structure | Data Model | Strengths | Limitations |
 | --- | --- | --- | --- |
-| Quét tuyến tính | Danh sách điểm | Đơn giản, cập nhật dễ | Mỗi truy vấn `O(n)` |
-| K-d tree | Điểm trong `d` chiều | Truy vấn hộp tốt ở số chiều thấp | Suy giảm khi chiều cao hoặc phân bố suy biến |
-| Quadtree | Chia vùng 2D thành bốn ô | Hợp với không gian 2D và phân hoạch theo vùng | Độ sâu phụ thuộc độ phân giải/phân bố |
-| Grid/spatial hash | Chia không gian thành ô cố định | Truy cập ô nhanh, dễ cập nhật | Chọn kích thước ô khó; truy vấn phải xét nhiều ô |
-| R-tree | Bounding box của đối tượng hình học | Hợp với vùng, đường, polygon và GIS | Có thể chồng lấn nhánh, cần quản lý split |
-| Range tree | Cấu trúc nhiều tầng theo thứ tự tọa độ | Cận truy vấn trực giao mạnh hơn trong một số chiều | Bộ nhớ và xây dựng lớn hơn |
+| Linear scan | List of points | Simple, easy updates | `O(n)` per query |
+| K-d tree | Points in `d` dimensions | Good box queries in low dimensions | Degrades at high dimensions or degenerate distributions |
+| Quadtree | Splits 2D region into four cells | Suits 2D space and region-based partitioning | Depth depends on resolution/distribution |
+| Grid/spatial hash | Partitions space into fixed cells | Fast cell lookup, easy updates | Hard to choose cell size; queries must check many cells |
+| R-tree | Bounding boxes of geometric objects | Suits regions, lines, polygons, and GIS | Branches may overlap, requires split management |
+| Range tree | Multi-level structure ordered by coordinates | Stronger orthogonal query bounds in some dimensions | Higher memory and build cost |
 
-K-d tree lưu điểm; nếu dữ liệu là hình học có diện tích như polygon hoặc đường, R-tree thường là mô hình phù hợp hơn vì nó chỉ mục bounding box của cả đối tượng.
+A k-d tree stores points; if data consists of geometry with extent such as polygons or lines, an R-tree is usually a better model because it indexes the bounding box of the entire object.
 
-## 13. Lỗi thường gặp và cách kiểm tra
+## 13. Common Mistakes and Testing
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 | --- | --- | --- |
-| Cắt tỉa khi bounding box chỉ vừa chạm biên truy vấn | Bỏ sót điểm nằm trên biên | Với miền đóng, chỉ loại khi `max < lower` hoặc `min > upper` |
-| Chỉ kiểm tra trục chia tại nút mà không xét cây con | Có thể bỏ sót điểm ở vùng có tọa độ trùng | Dùng bounding box bao toàn cây con |
-| Chọn median nhưng cho rằng mọi nhánh tách rời hình học | Hai nhánh có thể chồng lấn khi tọa độ trùng | Phân biệt cân bằng số nút với chất lượng phân hoạch |
-| Không cập nhật bounding box sau thay đổi | Cắt tỉa sai, làm mất kết quả | Recompute từ điểm nút và bounding box hai con |
-| Không cập nhật `subtree_size` | Range count trả số lượng sai | Duy trì `1 + size(left) + size(right)` |
-| Gộp điểm trùng ngoài ý muốn | Mất bản ghi hoặc trọng số | Giữ mỗi bản ghi riêng hoặc định nghĩa rõ phép gộp |
-| Cho rằng range query luôn `O(log n + k)` | Cận không đúng cho k-d tree tổng quát | Nêu rõ số chiều, phân bố và cận truy vấn |
-| Dùng k-d tree cho số chiều rất cao mà không benchmark | Hiệu quả cắt tỉa giảm | So sánh với scan, vectorized scan hoặc chỉ mục khác |
-| Kỳ vọng thứ tự kết quả đã sắp xếp | Kết quả theo thứ tự duyệt cây | Sắp xếp riêng nếu API cần thứ tự |
-| Dùng cây median tĩnh cho workload cập nhật liên tục | Cây có thể mất cân bằng và box lỏng | Buffer cập nhật và rebuild theo lô |
+| Pruning when bounding box merely touches query boundary | Drops points lying on boundaries | For closed ranges, exclude only when `max < lower` or `min > upper` |
+| Checking only the split axis at the node without inspecting subtrees | May miss points in regions with duplicate coordinates | Use bounding boxes covering the entire subtree |
+| Selecting median and assuming branches are geometrically disjoint | Two branches may overlap when coordinates coincide | Distinguish node-count balance from partition quality |
+| Not updating bounding boxes after changes | Wrong pruning, losing results | Recompute from node point and both child bounding boxes |
+| Not updating `subtree_size` | Range count returns wrong counts | Maintain `1 + size(left) + size(right)` |
+| Accidentally merging duplicate points | Loss of records or weights | Keep each record separate or define merging explicitly |
+| Claiming range queries are always `O(log n + k)` | Inaccurate bound for general k-d trees | Specify dimensions, distribution, and query bounds |
+| Using k-d trees for very high dimensions without benchmarking | Pruning effectiveness drops | Compare with scan, vectorized scan, or other indexes |
+| Expecting sorted output order | Output follows tree traversal order | Sort separately if the API requires ordering |
+| Using a static median tree for continuous update workloads | Tree can become unbalanced with loose boxes | Buffer updates and rebuild in batches |
 
-Khi kiểm tra một triển khai, nên so sánh kết quả cây k-d với quét tuyến tính trên nhiều miền ngẫu nhiên và các ca biên:
+When testing an implementation, compare k-d tree results against linear scan across many random boxes and edge cases:
 
-- Hộp không giao với điểm nào.
-- Hộp bao toàn bộ dữ liệu.
-- Hộp chỉ chạm một cạnh hoặc một góc.
-- Hộp chứa một điểm duy nhất.
-- Nhiều điểm trùng tọa độ.
-- Tập điểm rỗng.
-- Một chiều có tọa độ giống nhau ở mọi điểm.
+- Box intersecting no points.
+- Box enclosing the entire dataset.
+- Box touching only a single edge or corner.
+- Box containing a single point.
+- Many duplicate-coordinate points.
+- Empty point set.
+- One dimension with identical coordinates across all points.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-**Bài 1 — Truy vấn.** Với tập điểm trong ví dụ đầu bài, liệt kê các điểm thuộc hình chữ nhật `[4,8] × [2,6]`.
+**Exercise 1 — Query.** With the point set in the opening example, list the points inside rectangle `[4,8] × [2,6]`.
 
-**Bài 2 — Bounding box.** Tính bounding box của các điểm `(2,3)`, `(5,4)`, `(4,7)`, `(7,2)`.
+**Exercise 2 — Bounding Box.** Compute the bounding box of points `(2,3)`, `(5,4)`, `(4,7)`, `(7,2)`.
 
-**Bài 3 — Cắt tỉa.** Bounding box `[2,7] × [2,7]` có giao với truy vấn `[10,12] × [1,5]` không? Nêu chiều đủ để kết luận.
+**Exercise 3 — Pruning.** Does bounding box `[2,7] × [2,7]` intersect query `[10,12] × [1,5]`? State a dimension sufficient to conclude.
 
-**Bài 4 — Bao trọn.** Nếu bounding box của cây con nằm hoàn toàn trong miền truy vấn, `range_count` có thể làm gì?
+**Exercise 4 — Full Containment.** If a subtree's bounding box lies completely inside the query range, what can `range_count` do?
 
-**Bài 5 — Biên.** Với miền đóng `[4,8] × [2,6]`, điểm `(8,6)` có thuộc miền không? Vì sao điều kiện cắt tỉa dùng `<` và `>` thay vì `<=` và `>=`?
+**Exercise 5 — Boundary.** For closed range `[4,8] × [2,6]`, does point `(8,6)` belong to the range? Why do pruning conditions use `<` and `>` instead of `<=` and `>=`?
 
-**Bài 6 — Cân bằng.** Vì sao chọn median theo số lượng điểm vẫn tạo cây có chiều cao `O(log n)` khi mọi điểm có cùng tọa độ `x`?
+**Exercise 6 — Balance.** Why does median selection by point count still yield a tree of height `O(log n)` when all points have the same `x` coordinate?
 
-**Bài 7 — Độ phức tạp xây dựng.** Vì sao việc sắp xếp lại ở mỗi mức đệ quy tạo thời gian `O(n log² n)`?
+**Exercise 7 — Build Complexity.** Why does re-sorting at each recursive level yield `O(n log² n)` time?
 
-**Bài 8 — Range reporting.** Nếu có `k` điểm trong miền, vì sao thời gian báo cáo không thể nhỏ hơn `Ω(k)`?
+**Exercise 8 — Range Reporting.** If there are `k` points inside the range, why cannot reporting time be less than `Ω(k)`?
 
-**Bài 9 — Range counting.** Metadata nào cho phép đếm nhanh khi cả bounding box của một cây con nằm trong truy vấn?
+**Exercise 9 — Range Counting.** Which metadata enables fast counting when an entire subtree's bounding box lies inside the query?
 
-**Bài 10 — Số chiều.** Vì sao cây k-d thường suy giảm khi số chiều tăng?
+**Exercise 10 — Dimensionality.** Why do k-d trees often degrade as dimensionality increases?
 
-**Bài 11 — Chọn cấu trúc.** Dữ liệu là các polygon trên bản đồ, không phải các điểm rời rạc. Vì sao R-tree thường phù hợp hơn k-d tree?
+**Exercise 11 — Structure Choice.** Data consists of polygons on a map rather than discrete points. Why is an R-tree usually better suited than a k-d tree?
 
-**Bài 12 — Cập nhật.** Đề xuất chiến lược cho tập điểm chủ yếu tĩnh nhưng thỉnh thoảng có batch thêm/xóa.
+**Exercise 12 — Updates.** Propose a strategy for a mostly static point set that occasionally receives batch insertions/deletions.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested Answers</summary>
 
-1. `(5,4)`, `(5,4)` và `(7,2)`; điểm trùng được trả hai lần.
+1. `(5,4)`, `(5,4)`, and `(7,2)`; the duplicate point is returned twice.
 2. `[2,7] × [2,7]`.
-3. Không. Theo trục `x`, `7 < 10`, nên hai hộp tách rời.
-4. Cộng ngay `subtree_size` của nút mà không duyệt từng điểm để kiểm tra miền.
-5. Có, vì cả hai tọa độ nằm đúng trên biên và miền là miền đóng. Chỉ loại khi có khoảng cách nghiêm ngặt; chạm biên vẫn là giao.
-6. Median chia số lượng phần tử thành hai nửa gần bằng nhau; chiều cao phụ thuộc số nút mỗi nhánh chứ không phụ thuộc các tọa độ có phân biệt hay không.
-7. Mỗi tầng xử lý tổng cộng `O(n)` phần tử, có `O(log n)` tầng; mỗi lời gọi sắp xếp các phần tử của nó, nên tổng chi phí là `O(n log² n)`.
-8. Thuật toán phải xuất từng bản ghi trong kết quả; việc ghi `k` điểm cần ít nhất `Ω(k)` thời gian.
-9. `subtree_size`, được duy trì bằng `1 + size(left) + size(right)`.
-10. Bounding box dễ giao với truy vấn hơn, khiến nhiều nhánh không thể bị cắt tỉa; số nút phải thăm có thể tiến gần `n`.
-11. R-tree chỉ mục bounding box của đối tượng hình học, phù hợp với polygon/đường/vùng có kích thước; k-d tree chủ yếu tổ chức điểm.
-12. Giữ cây k-d nền, gom thay đổi vào buffer/delta, truy vấn cả hai và rebuild cây theo lô khi buffer lớn hoặc chất lượng cây giảm.
+3. No. Along the `x` axis, `7 < 10`, so the two boxes are disjoint.
+4. Immediately add the node's `subtree_size` without scanning points individually to check the range.
+5. Yes, because both coordinates lie right on the boundary and the range is closed. Exclude only on strict separation; touching a boundary still counts as intersecting.
+6. Median divides element count into two nearly equal halves; height depends on node count per branch, not whether coordinates are distinct.
+7. Each level processes `O(n)` total elements and there are `O(log n)` levels; each call sorts its elements, so total cost is `O(n log² n)`.
+8. The algorithm must output every record in the result; writing `k` points requires at least `Ω(k)` time.
+9. `subtree_size`, maintained as `1 + size(left) + size(right)`.
+10. Bounding boxes intersect queries more easily, preventing many branches from being pruned; visited node counts can approach `n`.
+11. R-trees index bounding boxes of geometric objects, suiting polygons/lines/regions with extent; k-d trees primarily organize points.
+12. Keep a base k-d tree, batch changes in a buffer/delta, query both, and rebuild the tree in batches when the buffer grows large or tree quality degrades.
 
 </details>
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-**Cây k-d tăng tốc truy vấn miền chữ nhật bằng cách tổ chức điểm theo các trục và cắt tỉa cả cây con.** Bounding box của mỗi cây con cho biết vùng bao tất cả điểm bên dưới: không giao thì bỏ qua; nằm trọn trong truy vấn thì thu thập cả cây con hoặc cộng `subtree_size`; giao một phần thì kiểm tra nút và tiếp tục xuống hai nhánh.
+**A k-d tree speeds up rectangular range queries by organizing points across axes and pruning entire subtrees.** Each subtree's bounding box indicates the region enclosing all points beneath it: disjoint means skip; completely inside the query means collect the subtree or add `subtree_size`; partially intersecting means check the node and continue into both branches.
 
-Cây xây bằng median có chiều cao `O(log n)`, nhưng chiều cao cân bằng không bảo đảm bounding box luôn chặt. Với số chiều thấp và dữ liệu phù hợp, truy vấn có thể nhanh hơn quét tuyến tính; trong trường hợp xấu vẫn có thể thăm `Θ(n)` nút. Hãy xác định rõ miền đóng/mở, giữ điểm trùng theo đúng ngữ nghĩa dữ liệu, benchmark trên phân bố thực tế và cân nhắc rebuild theo lô khi dữ liệu thay đổi.
+A median-built tree has height `O(log n)`, yet balanced height does not guarantee bounding boxes are always tight. In low dimensions with suitable data, queries can be much faster than linear scans; in the worst case, a query may still visit `Θ(n)` nodes. Define closed/open ranges clearly, preserve duplicate points per data semantics, benchmark on real distributions, and consider batched rebuilds when data changes.

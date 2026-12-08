@@ -1,25 +1,25 @@
-# Thay giao tiếp nội bộ bằng hợp đồng và cơ chế phục hồi trong Microservices
+# Replacing Internal Communication with Contracts and Resilience Mechanisms in Microservices
 
-Khi một hệ thống chuyển từ kiến trúc đơn khối sang microservices, hoặc khi các thành phần nội bộ được tách thành những dịch vụ triển khai độc lập, cách các thành phần gọi nhau cần thay đổi. Một lời gọi hàm trong cùng process có thể được thực hiện ngay lập tức và chia sẻ bộ nhớ; một lời gọi qua mạng có thể chậm, mất kết nối, bị thực hiện nhiều lần, trả kết quả không rõ ràng hoặc gặp phiên bản service không tương thích.
+When a system transitions from a monolith to microservices, or when internal components are extracted into independently deployed services, how components call each other must change. An in-process function call executes immediately and shares memory; a network call can be slow, drop connections, execute multiple times, return ambiguous outcomes, or hit incompatible service versions.
 
-**Thay giao tiếp nội bộ bằng hợp đồng và cơ chế phục hồi** là quá trình chuyển các phụ thuộc ngầm giữa module/service thành những hợp đồng giao tiếp được định nghĩa rõ, có versioning, validation, quyền truy cập, timeout, retry policy, idempotency, quan sát và hành vi khi dependency gặp lỗi.
+**Replacing internal communication with contracts and resilience mechanisms** is the process of converting implicit dependencies between modules/services into explicitly defined communication contracts with versioning, validation, access control, timeouts, retry policies, idempotency, observability, and defined behavior when dependencies fail.
 
-Mục tiêu không chỉ là đổi một lời gọi nội bộ thành HTTP hoặc message. Mục tiêu là làm cho mỗi thành phần có thể phát triển và triển khai độc lập trong khi vẫn giữ đúng nghiệp vụ, giới hạn ảnh hưởng của lỗi và cung cấp hành vi có thể dự đoán cho consumer.
+The goal is not merely swapping an internal call for HTTP or messaging. The goal is enabling each component to evolve and deploy independently while preserving business correctness, limiting failure blast radius, and providing predictable behavior for consumers.
 
-Bài học tập trung vào:
+This lesson focuses on:
 
-- Xác định ranh giới giao tiếp và trách nhiệm của provider/consumer.
-- Chọn API đồng bộ hay event/message bất đồng bộ.
-- Thiết kế contract, schema, versioning và compatibility.
-- Xử lý timeout, retry, circuit breaker, bulkhead và fallback.
-- Bảo đảm idempotency, ordering và consistency.
-- Chuyển đổi dần từ giao tiếp cũ sang contract mới.
-- Kiểm thử lỗi mạng, lỗi dependency và các phiên bản triển khai khác nhau.
-- Theo dõi latency, lỗi, saturation và chất lượng phục hồi.
+- Defining communication boundaries and provider/consumer responsibilities.
+- Choosing synchronous APIs vs. asynchronous events/messages.
+- Designing contracts, schemas, versioning, and compatibility.
+- Handling timeouts, retries, circuit breakers, bulkheads, and fallbacks.
+- Ensuring idempotency, ordering, and consistency.
+- Incrementally migrating from legacy communication to new contracts.
+- Testing network failures, dependency failures, and skewed deployment versions.
+- Monitoring latency, errors, saturation, and recovery quality.
 
-## 1. Vì sao giao tiếp nội bộ cần được thay đổi?
+## 1. Why Must Internal Communication Change?
 
-Trong một ứng dụng đơn khối, các module có thể gọi trực tiếp nhau:
+In a monolithic application, modules can invoke one another directly:
 
     OrderController
         -> OrderService
@@ -27,9 +27,9 @@ Trong một ứng dụng đơn khối, các module có thể gọi trực tiếp
             -> InventoryService
             -> PaymentService
 
-Các lời gọi thường chạy trong cùng process hoặc cùng database. Một module có thể truy cập class, object, transaction và cấu trúc dữ liệu nội bộ của module khác. Cách này đơn giản lúc đầu, nhưng tạo coupling khi các thành phần cần được tách thành service độc lập.
+Calls typically execute in the same process or database. One module can access classes, objects, transactions, and internal data structures of another. This is simple initially, yet creates coupling when components must separate into independent services.
 
-Sau khi tách:
+After extraction:
 
     Order Service
         -> Customer Profile API
@@ -37,38 +37,38 @@ Sau khi tách:
         -> Payment API
         -> Event Broker
 
-Các phụ thuộc trở thành network boundaries. Một lời gọi có thể:
+Dependencies become network boundaries. A call may:
 
-- Không kết nối được do DNS, routing, TLS hoặc service restart.
-- Chờ quá lâu vì provider bị nghẽn.
-- Timeout sau khi provider đã thực hiện side effect nhưng response bị mất.
-- Trả 429/503 vì quota hoặc overload.
-- Trả schema mới mà consumer cũ không hiểu.
-- Được retry và thực hiện nhiều lần.
-- Đến sai thứ tự khi đi qua nhiều queue/partition.
-- Thành công ở một service nhưng thất bại ở service tiếp theo.
+- Fail to connect due to DNS, routing, TLS, or service restarts.
+- Stall indefinitely when the provider is congested.
+- Time out after the provider executed a side effect yet the response was lost.
+- Return 429/503 due to quotas or overload.
+- Return a new schema an older consumer cannot parse.
+- Be retried and execute multiple times.
+- Arrive out of order across multiple queues/partitions.
+- Succeed in one service yet fail in the next service.
 
-Nếu chỉ thay direct method call bằng HTTP call mà không thay đổi cách xử lý lỗi, hệ thống có thể trở nên mong manh hơn. Mỗi network dependency bổ sung một failure mode và một phần latency.
+Replacing direct method calls with HTTP calls without changing failure handling makes systems more fragile. Every network dependency adds a failure mode and a latency budget item.
 
-## 2. Phân biệt implementation detail với contract
+## 2. Distinguishing Implementation Details from Contracts
 
-Một service không nên yêu cầu consumer biết cách provider lưu dữ liệu hoặc tổ chức code nội bộ.
+A service should not require consumers to know how the provider stores data or organizes internal code.
 
-**Implementation detail** có thể thay đổi mà không báo trước: tên bảng, ORM entity, package Java, class nội bộ, cache key, cấu trúc thread pool, index hoặc cách provider phân vùng dữ liệu.
+**Implementation details** can change without notice: table names, ORM entities, Java packages, internal classes, cache keys, thread pool layouts, indexes, or data partitioning schemes.
 
-**Contract** là phần provider cam kết với consumer: endpoint hoặc event type, schema, semantics, validation, authorization, lỗi có thể trả, timeout expectation, consistency, ordering và các quy tắc tương thích.
+**Contracts** are what the provider commits to consumers: endpoints or event types, schemas, semantics, validation, authorization, possible errors, timeout expectations, consistency, ordering, and compatibility rules.
 
-Ví dụ không nên để Order Service truy vấn trực tiếp:
+For example, do not let Order Service query directly:
 
     SELECT id, name, phone
       FROM customer_profiles
      WHERE customer_id = ?
 
-Một hợp đồng rõ hơn:
+A clearer contract:
 
     GET /customers/{customerId}/checkout-profile
 
-Response có thể chứa những trường consumer được phép sử dụng:
+The response contains fields consumers are permitted to use:
 
     {
       "customerId": "customer-123",
@@ -77,103 +77,103 @@ Response có thể chứa những trường consumer được phép sử dụng:
       "profileVersion": 42
     }
 
-Ví dụ JSON trên chỉ minh họa payload; không phải yêu cầu lưu dữ liệu hoặc định danh thật. Consumer phụ thuộc vào semantics của contract, không phụ thuộc bảng customer_profiles.
+The JSON above is solely an illustrative payload; it is not a requirement to store real data or identifiers. Consumers depend on contract semantics, not the `customer_profiles` table.
 
-**Contract phải thể hiện ý nghĩa nghiệp vụ, không chỉ kiểu dữ liệu.** Ví dụ field status có giá trị ACTIVE có nghĩa gì? phone có thể null không? profileVersion tăng khi thay đổi nào? response có phải dữ liệu mới nhất hay một projection có thể trễ?
+**Contracts must express business meaning, not just data types.** For instance, what does `status: ACTIVE` mean? Can `phone` be null? Which changes increment `profileVersion`? Is the response the latest canonical data or a potentially lagging projection?
 
-## 3. Xác định provider, consumer và trách nhiệm
+## 3. Defining Providers, Consumers, and Responsibilities
 
-Trong giao tiếp service-to-service:
+In service-to-service communication:
 
-- **Provider** sở hữu dữ liệu/quy tắc và cung cấp operation hoặc event.
-- **Consumer** sử dụng contract và chịu trách nhiệm xử lý kết quả, lỗi và version compatibility.
-- **Gateway/adapter** có thể xác thực, định tuyến hoặc chuyển đổi giao thức, nhưng không nên âm thầm sở hữu logic nghiệp vụ của cả hai bên.
-- **Broker** vận chuyển message; nó không thay thế trách nhiệm của producer/consumer đối với schema, retry, idempotency và business semantics.
+- **Provider** owns the data/rules and exposes operations or events.
+- **Consumer** uses the contract and is responsible for handling outcomes, errors, and version compatibility.
+- **Gateways/adapters** can authenticate, route, or translate protocols, yet should not silently absorb business logic from both sides.
+- **Brokers** transport messages; they do not replace producer/consumer accountability for schemas, retries, idempotency, and business semantics.
 
-Một ma trận ownership:
+An ownership matrix:
 
-| Nội dung | Provider chịu trách nhiệm | Consumer chịu trách nhiệm |
+| Concern | Provider responsibility | Consumer responsibility |
 | --- | --- | --- |
-| Schema/semantics | Công bố và giữ tương thích | Deserialize và hiểu đúng |
-| Authentication | Xác minh caller | Gửi credential hợp lệ |
-| Authorization | Kiểm tra quyền trên tài nguyên | Không giả định quyền từ ID |
-| Validation | Kiểm tra invariant của domain | Gửi dữ liệu đúng contract |
-| Timeout | Công bố đặc tính/giới hạn | Đặt deadline phù hợp |
-| Retry | Trả lỗi có semantics rõ | Retry có giới hạn và an toàn |
-| Idempotency | Hỗ trợ key nếu operation cần | Gửi và giữ key ổn định |
-| Observability | Trace/metrics phía provider | Trace context và outcome phía consumer |
-| Versioning | Quản lý thay đổi contract | Nâng cấp consumer theo compatibility |
-| Data consistency | Công bố mức nhất quán | Chấp nhận/đối soát đúng mức |
+| Schema/semantics | Publish and preserve compatibility | Deserialize and interpret properly |
+| Authentication | Verify callers | Supply valid credentials |
+| Authorization | Enforce resource permissions | Never assume access from an ID |
+| Validation | Enforce domain invariants | Send contract-compliant data |
+| Timeouts | Publish characteristics/limits | Set appropriate deadlines |
+| Retries | Return errors with clear semantics | Perform bounded, safe retries |
+| Idempotency | Support keys where operations need them | Send and preserve stable keys |
+| Observability | Provider-side traces/metrics | Consumer-side trace context and outcomes |
+| Versioning | Manage contract changes | Upgrade consumers per compatibility rules |
+| Data consistency | Publish consistency guarantees | Accept/reconcile appropriately |
 
-Không để consumer bypass provider bằng cách đọc database trực tiếp khi gặp API chậm. Điều đó tạo một contract thứ hai không được quản lý.
+Never allow consumers to bypass the provider by reading the database directly when APIs seem slow. That creates an unmanaged second contract.
 
-## 4. Chọn giao tiếp đồng bộ hay bất đồng bộ
+## 4. Choosing Synchronous vs. Asynchronous Communication
 
-Không phải mọi tương tác đều nên dùng REST hoặc message broker.
+Not every interaction belongs on REST or a message broker.
 
-### 4.1. API đồng bộ
+### 4.1. Synchronous APIs
 
-Dùng khi caller cần câu trả lời ngay để tiếp tục quyết định:
+Use when callers need an immediate answer to decide next steps:
 
-- Kiểm tra địa chỉ có thể sử dụng lúc checkout.
-- Lấy báo giá hiện tại.
-- Xác minh quyền hoặc trạng thái cần thiết.
-- Yêu cầu provider thực hiện một command và nhận kết quả theo contract.
+- Checking address eligibility at checkout.
+- Fetching current price quotes.
+- Verifying required permissions or states.
+- Asking a provider to execute a command and receiving a contracted outcome.
 
-Ưu điểm: luồng điều khiển rõ, response trực tiếp, dễ hiểu với thao tác ngắn.
+Pros: clear control flow, direct responses, easy to reason about for short operations.
 
-Đánh đổi: caller phụ thuộc availability và latency của provider; lỗi có thể lan truyền; chuỗi nhiều API call làm tăng tail latency.
+Trade-offs: caller couples to provider availability and latency; failures propagate; chains of calls inflate tail latency.
 
-### 4.2. Event/message bất đồng bộ
+### 4.2. Asynchronous Events/Messages
 
-Dùng khi producer thông báo một sự kiện đã xảy ra hoặc yêu cầu xử lý có thể hoàn thành sau:
+Use when producers announce facts that occurred or request work that can finish later:
 
-- OrderPlaced.
-- PaymentAuthorized.
-- InventoryReserved.
-- ReportRequested.
-- CustomerProfileChanged.
-- EmailDeliveryRequested.
+- `OrderPlaced`.
+- `PaymentAuthorized`.
+- `InventoryReserved`.
+- `ReportRequested`.
+- `CustomerProfileChanged`.
+- `EmailDeliveryRequested`.
 
-Ưu điểm: giảm phụ thuộc trực tiếp về thời điểm hoạt động, hấp thụ burst bằng queue và cho phép consumer scale độc lập.
+Pros: decouples temporal availability, absorbs bursts via queues, lets consumers scale independently.
 
-Đánh đổi: eventual consistency, duplicate delivery, ordering, backlog, schema evolution, DLQ và khả năng quan sát workflow phức tạp hơn.
+Trade-offs: eventual consistency, duplicate delivery, ordering, backlogs, schema evolution, DLQs, and harder workflow observability.
 
-### 4.3. Command và event không giống nhau
+### 4.3. Commands and Events Are Not the Same
 
-**Command** yêu cầu một hành động: ReserveInventory, AuthorizePayment.
+A **Command** requests an action: `ReserveInventory`, `AuthorizePayment`.
 
-**Event** thông báo điều đã xảy ra: InventoryReserved, PaymentAuthorized.
+An **Event** announces what already happened: `InventoryReserved`, `PaymentAuthorized`.
 
-Command có thể bị từ chối; event mô tả sự kiện đã được xác nhận theo semantics của producer. Đặt tên và thiết kế payload lẫn lộn có thể khiến consumer hiểu nhầm một yêu cầu chưa hoàn thành thành kết quả thành công.
+Commands can be rejected; events describe confirmed occurrences under producer semantics. Mixing naming and payload design can trick consumers into treating an uncompleted request as a successful outcome.
 
-| Nhu cầu | Cơ chế thường phù hợp |
+| Need | Typically suitable mechanism |
 | --- | --- |
-| Cần kết quả ngay | Request/response API |
-| Thông báo sự kiện đã xảy ra | Event |
-| Xử lý lâu, có thể chờ | Durable queue/job |
-| Broadcast thay đổi cho nhiều consumer | Event topic |
-| Đảm bảo một thao tác nghiệp vụ do owner thực hiện | Command API hoặc command message có trạng thái |
-| Query đọc lớn, chấp nhận trễ | Read model/projection |
+| Immediate outcome required | Request/response API |
+| Announcing a fact that occurred | Event |
+| Long-running work that can wait | Durable queue/job |
+| Broadcasting changes to many consumers | Event topic |
+| Ensuring an owner executes a business action | Command API or stateful command message |
+| Heavy read queries tolerating lag | Read model/projection |
 
-## 5. Thiết kế contract API
+## 5. Designing API Contracts
 
-Một API contract cần định nghĩa tối thiểu:
+An API contract must minimally specify:
 
-1. Method, path và operation semantics.
-2. Request/response schema và content type.
-3. Required/optional fields, constraints và default behavior.
-4. Authentication, authorization và tenant context.
+1. Method, path, and operation semantics.
+2. Request/response schemas and content types.
+3. Required/optional fields, constraints, and default behaviors.
+4. Authentication, authorization, and tenant context.
 5. HTTP status/error model.
-6. Idempotency và concurrency behavior.
-7. Pagination/filter/sort nếu có.
-8. Timeout/deadline expectation.
-9. Rate/concurrency limit.
-10. Consistency và freshness.
-11. Deprecation/versioning policy.
-12. Observability và correlation/trace context.
+6. Idempotency and concurrency behavior.
+7. Pagination/filtering/sorting if applicable.
+8. Timeout/deadline expectations.
+9. Rate/concurrency limits.
+10. Consistency and freshness.
+11. Deprecation/versioning policies.
+12. Observability and correlation/trace context.
 
-Ví dụ contract cho lệnh tạo reservation:
+Example contract for creating a reservation:
 
     POST /inventory/reservations
 
@@ -202,29 +202,29 @@ Ví dụ contract cho lệnh tạo reservation:
         "message": "Requested quantity is unavailable"
       }
 
-Payload chỉ là ví dụ. Không nên để client tự quyết định tenantId nếu danh tính đã xác thực cung cấp tenant context đáng tin cậy. Provider phải kiểm tra caller được phép thao tác với order/tenant tương ứng.
+The payload is an example only. Clients should not self-assert `tenantId` when authenticated identity supplies a trusted tenant context. Providers must verify callers are authorized for the given order/tenant.
 
-### 5.1. Error model ổn định
+### 5.1. Stable Error Models
 
-Không trả stack trace hoặc tên class Java nội bộ cho consumer. Dùng error code có semantics ổn định:
+Never return stack traces or internal Java class names to consumers. Use semantic error codes:
 
-| Status | Ý nghĩa thường gặp | Hành vi consumer |
+| Status | Common meaning | Consumer behavior |
 | --- | --- | --- |
-| 400 | Request không hợp lệ | Sửa request, không retry y nguyên |
-| 401 | Chưa xác thực | Làm mới credential theo policy |
-| 403 | Không có quyền | Không retry tự động |
-| 404 | Tài nguyên không tồn tại hoặc không được tiết lộ | Xử lý theo nghiệp vụ |
-| 409 | Xung đột trạng thái/version | Đọc lại hoặc xử lý conflict |
-| 422 | Vi phạm quy tắc nghiệp vụ | Không retry nếu input không đổi |
-| 429 | Vượt quota/rate limit | Backoff, tôn trọng Retry-After |
-| 500 | Lỗi provider không xác định | Retry có giới hạn nếu operation an toàn |
-| 502/503/504 | Gateway/dependency/availability issue | Retry có điều kiện và deadline |
+| 400 | Invalid request | Fix request, do not retry verbatim |
+| 401 | Unauthenticated | Refresh credentials per policy |
+| 403 | Forbidden | Do not auto-retry |
+| 404 | Resource missing or undisclosed | Handle per business logic |
+| 409 | State/version conflict | Re-read or handle conflict |
+| 422 | Business rule violation | Do not retry with identical input |
+| 429 | Quota/rate limit exceeded | Back off, respect `Retry-After` |
+| 500 | Unknown provider error | Bounded retry if operation is safe |
+| 502/503/504 | Gateway/dependency/availability issue | Conditional, deadline-bound retry |
 
-Không dùng status code một cách máy móc. Contract phải định nghĩa mã lỗi và semantics cụ thể, vì 409 có thể là xung đột version, duplicate idempotency key hoặc một trạng thái domain khác nhau.
+Do not treat status codes mechanically. Contracts must specify exact error codes and semantics, since 409 could indicate a version conflict, duplicate idempotency key, or distinct domain state.
 
-### 5.2. Không rò rỉ implementation detail
+### 5.2. Never Leak Implementation Details
 
-Một error response an toàn có thể có:
+A safe error response might look like:
 
     {
       "code": "INVENTORY_UNAVAILABLE",
@@ -232,76 +232,76 @@ Một error response an toàn có thể có:
       "correlationId": "trace-reference"
     }
 
-Không trả SQL, host nội bộ, credential, stack trace hoặc dữ liệu của tenant khác. Correlation ID nên giúp tìm log/trace nhưng không được dùng làm bí mật xác thực.
+Never return SQL, internal hostnames, credentials, stack traces, or other tenants' data. Correlation IDs aid log/trace lookup and must never serve as authentication secrets.
 
-## 6. Versioning và compatibility
+## 6. Versioning and Compatibility
 
-Consumer và provider không được triển khai đồng thời trong mọi hệ thống. Có lúc provider v2 chạy trong khi một số consumer vẫn ở v1.
+Consumers and providers do not deploy simultaneously across every system. Provider v2 often runs while some consumers remain on v1.
 
-### 6.1. Expand-contract
+### 6.1. Expand-Contract
 
-Một quy trình an toàn:
+A safe evolution workflow:
 
-1. Thêm field mới theo hướng optional hoặc có default tương thích.
-2. Provider phát hành schema/API hỗ trợ cả consumer cũ và mới.
-3. Consumer nâng cấp để đọc field mới.
-4. Chuyển dần producer sang semantics mới.
-5. Theo dõi usage của field cũ.
-6. Chỉ loại bỏ field cũ sau thời gian deprecation và xác nhận không còn consumer.
+1. Add new fields as optional or with compatible defaults.
+2. Provider releases schema/API supporting both old and new consumers.
+3. Consumers upgrade to read new fields.
+4. Gradually shift producers to the new semantics.
+5. Monitor usage of old fields.
+6. Remove old fields only after deprecation windows and confirming zero remaining consumers.
 
-Tránh đổi tên hoặc đổi kiểu field bắt buộc ngay trong một lần deploy nếu có consumer cũ.
+Avoid renaming or retyping mandatory fields in a single deployment while old consumers exist.
 
-### 6.2. Backward, forward và full compatibility
+### 6.2. Backward, Forward, and Full Compatibility
 
-- **Backward compatibility:** consumer mới đọc được dữ liệu/contract cũ.
-- **Forward compatibility:** consumer cũ vẫn xử lý được dữ liệu mới trong phạm vi thiết kế.
-- **Full compatibility:** hai chiều đáp ứng theo chính sách schema registry/công nghệ.
+- **Backward compatibility:** new consumers can read old data/contracts.
+- **Forward compatibility:** old consumers can still process new data within design limits.
+- **Full compatibility:** both directions satisfied under schema registry/technology policies.
 
-Thêm một field optional thường dễ tương thích hơn xóa field hoặc đổi kiểu. Tuy vậy enum mới, thay semantics của field cũ hoặc đổi default có thể phá consumer dù schema vẫn parse được.
+Adding optional fields is usually more compatible than removing fields or changing types. Still, new enums, altered field semantics, or changed defaults can break consumers even when schemas parse cleanly.
 
-### 6.3. URL version hay schema version?
+### 6.3. URL Versioning vs. Schema Versioning
 
-API có thể dùng path version như /v1 và /v2, hoặc quản lý thay đổi compatible trong cùng major version. Event thường cần schema version/registry và chính sách compatibility. Không cần tạo version mới cho mọi field; nhưng thay đổi breaking phải có lộ trình rõ.
+APIs can use path versions like `/v1` and `/v2`, or manage compatible evolution within one major version. Events typically need schema versions/registries and compatibility policies. You do not need a new version for every field; yet breaking changes require an explicit migration path.
 
-**Version số không tự giải quyết compatibility.** Contract tests và rollout order mới chứng minh các phiên bản có thể hoạt động cùng nhau.
+**Version numbers do not solve compatibility on their own.** Contract tests and rollout ordering prove versions interoperate.
 
-## 7. Contract-first và schema governance
+## 7. Contract-First and Schema Governance
 
-Contract-first nghĩa là định nghĩa interface trước khi triển khai provider/consumer:
+Contract-first means defining interfaces before implementing providers/consumers:
 
-- OpenAPI cho HTTP API.
-- AsyncAPI hoặc schema registry cho message/event.
-- Protobuf/gRPC IDL cho RPC.
-- JSON Schema/Avro/Protobuf schema cho payload.
-- Error catalog và semantics trong tài liệu API.
+- OpenAPI for HTTP APIs.
+- AsyncAPI or schema registries for messages/events.
+- Protobuf/gRPC IDL for RPCs.
+- JSON Schema/Avro/Protobuf schemas for payloads.
+- Error catalogs and semantics in API documentation.
 
-Một contract tốt nên được review cùng domain owner, security và consumer đại diện. Cần kiểm tra naming, nullability, units, timezone, identifier, tenant scope, error cases, pagination, ordering và data retention.
+A strong contract is reviewed alongside domain owners, security, and representative consumers. Verify naming, nullability, units, timezones, identifiers, tenant scopes, error cases, pagination, ordering, and data retention.
 
-Không biến contract thành bản sao của database entity. Một API public không nên lộ hết các cột chỉ vì entity đang có chúng. Payload nên tối thiểu theo use case và có semantics ổn định.
+Do not turn contracts into mirrors of database entities. Public APIs should not expose all columns merely because an entity has them. Payloads should be minimal per use case with stable semantics.
 
-### 7.1. Consumer-driven contract tests
+### 7.1. Consumer-Driven Contract Tests
 
-Consumer có thể khai báo kỳ vọng thực tế của mình, ví dụ:
+Consumers can declare concrete expectations, such as:
 
-- Field orderId luôn có.
-- Reservation status có tập giá trị được hỗ trợ.
-- Provider trả 409 khi version không khớp.
-- Một response thành công có reservationId hợp lệ.
+- Field `orderId` is always present.
+- Reservation `status` stays within supported values.
+- Provider returns 409 on version mismatches.
+- Successful responses carry a valid `reservationId`.
 
-Provider chạy các contract tests trước release. Cách này giảm rủi ro provider thay đổi mà consumer không biết. Tuy nhiên không thay thế integration tests, security tests và load tests; contract test thường không chứng minh latency hay khả năng chịu lỗi.
+Providers run contract tests prior to release. This reduces provider changes silently breaking consumers. However, it does not replace integration, security, and load tests; contract tests typically do not verify latency or resilience.
 
-## 8. Timeout và deadline: không chờ vô hạn
+## 8. Timeouts and Deadlines: Never Wait Forever
 
-Một network call cần timeout. Nếu không, thread, connection và request context có thể bị giữ vô hạn, gây cạn tài nguyên.
+Every network call needs timeouts. Without them, threads, connections, and request contexts hang indefinitely, exhausting resources.
 
-Có thể phân biệt:
+Distinguish:
 
-- **Connection timeout:** thời gian thiết lập kết nối.
-- **TLS/handshake timeout:** thời gian thương lượng bảo mật.
-- **Response/read timeout:** thời gian chờ dữ liệu phản hồi.
-- **Request deadline:** tổng thời gian caller cho phép operation hoàn tất, bao gồm các bước con và retry.
+- **Connection timeout:** time to establish the connection.
+- **TLS/handshake timeout:** time for security negotiation.
+- **Response/read timeout:** time waiting for response data.
+- **Request deadline:** total time the caller permits for the operation, including sub-steps and retries.
 
-Ví dụ request có tổng deadline 800 ms:
+Example request with an 800 ms total deadline:
 
     Gateway budget:       800 ms
     Order local work:     100 ms
@@ -310,67 +310,67 @@ Ví dụ request có tổng deadline 800 ms:
     Response reserve:     100 ms
     Safety margin:         50 ms
 
-Đây là phân bổ minh họa. Các budget phải được đo theo p95/p99 và SLO thực. Nếu mỗi service tự đặt timeout 2 giây, tổng chuỗi có thể vượt deadline gateway rất nhiều.
+These allocations are illustrative. Budgets must derive from real p95/p99 and SLOs. If each service independently configures a 2-second timeout, total chain latency can far exceed the gateway deadline.
 
-**Propagate deadline** qua downstream khi giao thức hỗ trợ; nếu không, truyền một deadline/correlation context phù hợp và tính thời gian còn lại. Không khởi động lại full timeout cho mỗi bước con.
+**Propagate deadlines** downstream when protocols support it; otherwise pass deadline/correlation context and compute remaining time. Never reset a full timeout for every downstream hop.
 
-### 8.1. Timeout không chứng minh operation thất bại
+### 8.1. A Timeout Does Not Prove the Operation Failed
 
-Một trường hợp quan trọng:
+An important scenario:
 
-    Client gửi AuthorizePayment.
-    Provider đã gọi payment gateway và charge thành công.
-    Response bị mất trên mạng.
-    Caller timeout.
+    Client sends AuthorizePayment.
+    Provider calls payment gateway and charges successfully.
+    Response is lost on the network.
+    Caller times out.
 
-Caller không biết chắc payment đã thành công hay chưa. Nếu retry bằng key mới, có thể charge hai lần.
+The caller does not know whether payment succeeded. Retrying with a new key risks charging twice.
 
-Đối với command có side effect, trạng thái sau timeout có thể là **UNKNOWN/PENDING**. Dùng idempotency key ổn định, query trạng thái hoặc reconciliation trước khi gửi command mới.
+For side-effecting commands, post-timeout state can be **UNKNOWN/PENDING**. Use stable idempotency keys, status lookups, or reconciliation before issuing a new command.
 
-## 9. Retry có giới hạn và có hiểu biết về nghiệp vụ
+## 9. Bounded, Business-Aware Retries
 
-Retry giúp vượt qua lỗi tạm thời, nhưng retry sai có thể khuếch đại overload hoặc lặp side effect.
+Retries overcome transient errors, yet bad retries amplify overloads or duplicate side effects.
 
-### 9.1. Chỉ retry khi phù hợp
+### 9.1. Retry Only When Appropriate
 
-Thường có thể retry có điều kiện:
+Often conditionally retryable:
 
-- Lỗi kết nối trước khi gửi request.
-- 503/504 tạm thời nếu operation an toàn.
-- 429 theo Retry-After.
-- Lỗi transient được contract phân loại rõ.
+- Connection failures before sending the request.
+- Transient 503/504 if the operation is safe.
+- 429 honoring `Retry-After`.
+- Transient errors explicitly classified by contract.
 
-Không retry mù:
+Never blindly retry:
 
 - 400/401/403/422.
-- Vi phạm nghiệp vụ không thay đổi khi gửi lại.
-- Timeout của command không idempotent.
-- 409 cần đọc lại version/trạng thái.
-- Lỗi do quota toàn hệ thống khi chưa có capacity.
+- Business violations that will not change on resend.
+- Timeouts on non-idempotent commands.
+- 409 requiring state/version refresh.
+- System-wide quota errors when capacity is absent.
 
-### 9.2. Exponential backoff và jitter
+### 9.2. Exponential Backoff and Jitter
 
-Một công thức minh họa:
+Illustrative formula:
 
     delay = random(0, min(cap, base * 2^attempt))
 
-Ví dụ base 100 ms, cap 2 giây, số lần retry tối đa 3. Jitter phân tán thời điểm retry, tránh hàng nghìn client cùng gọi lại một lúc.
+For example, base 100 ms, cap 2 seconds, max attempts 3. Jitter spreads retry timing, preventing thousands of clients from storming back simultaneously.
 
-Không retry vô hạn. Mỗi request có deadline, retry budget và số lần tối đa. Retry ở gateway, client, service và broker có thể nhân lên: ba lớp, mỗi lớp ba lần, có thể tạo nhiều request hơn dự tính.
+Never retry infinitely. Every request needs a deadline, retry budget, and max attempts. Retries at gateway, client, service, and broker layers multiply: three layers with three retries each produce far more requests than expected.
 
-### 9.3. Retry budget
+### 9.3. Retry Budgets
 
-Có thể giới hạn retry theo tỷ lệ so với traffic gốc hoặc theo thời gian. Khi dependency lỗi diện rộng, ngừng retry thêm và chuyển sang fallback/503 hoặc trạng thái pending theo nghiệp vụ.
+Cap retries as a ratio of baseline traffic or over time. During widespread dependency outages, stop adding retries and switch to fallbacks/503s or business pending states.
 
-Retry nên có metric riêng: attempts, exhausted, duplicate, retry delay và kết quả cuối cùng.
+Instrument retries specifically: attempts, exhausted, duplicates, retry delay, and final outcomes.
 
-## 10. Circuit breaker: ngừng gọi dependency đang lỗi
+## 10. Circuit Breakers: Stop Calling Failing Dependencies
 
-Circuit breaker theo dõi kết quả lời gọi và chuyển trạng thái:
+A circuit breaker monitors call outcomes and transitions states:
 
-- **Closed:** cho phép request đi qua, ghi nhận failure/latency.
-- **Open:** từ chối nhanh hoặc dùng fallback khi tỷ lệ lỗi vượt điều kiện.
-- **Half-open:** cho một số probe giới hạn thử lại; nếu phục hồi thì đóng circuit, nếu còn lỗi thì mở lại.
+- **Closed:** lets requests pass, tracking failures/latency.
+- **Open:** fails fast or invokes fallback when failure thresholds trip.
+- **Half-open:** permits limited probe calls; closes if healthy, re-opens if still failing.
 
     Closed
       | failure threshold reached
@@ -382,22 +382,22 @@ Circuit breaker theo dõi kết quả lời gọi và chuyển trạng thái:
       | probe success -> Closed
       | probe failure -> Open
 
-Circuit breaker tránh giữ thread chờ một provider đang lỗi và giảm áp lực khi provider hồi phục. Nhưng cấu hình sai có thể:
+Circuit breakers avoid tying up threads waiting on failing providers and relieve pressure during recovery. Yet misconfiguration can:
 
-- Mở circuit do một số lỗi nghiệp vụ không phải dependency failure.
-- Đóng/mở liên tục (flapping).
-- Tạo burst probe khi provider vừa hồi phục.
-- Che giấu lỗi lâu nếu fallback trả kết quả sai.
+- Trip the circuit on business errors that are not dependency failures.
+- Rapidly flap open/closed.
+- Send burst probes when a provider barely recovers.
+- Hide ongoing failures behind bad fallback outputs.
 
-Chỉ tính các failure phù hợp: network, timeout, 5xx/transient; không coi 400/validation error là lỗi availability của provider. Ngưỡng, sliding window, minimum calls và open duration cần dựa trên traffic và SLO.
+Count only relevant failures: network, timeouts, 5xx/transient; never treat 400/validation errors as provider availability failures. Size thresholds, sliding windows, minimum calls, and open durations to match traffic and SLOs.
 
-**Circuit breaker không phải retry và không phải rate limiter.** Mỗi pattern xử lý một vấn đề khác.
+**A circuit breaker is neither a retry nor a rate limiter.** Each pattern solves a different problem.
 
-## 11. Bulkhead: giới hạn blast radius
+## 11. Bulkheads: Limiting Blast Radius
 
-Bulkhead tách tài nguyên theo dependency hoặc nhóm nghiệp vụ để một nhóm lời gọi chậm không chiếm mọi worker.
+Bulkheads isolate resources by dependency or business group so slow calls to one dependency do not starve all workers.
 
-Ví dụ:
+Example:
 
     Order Service
       |
@@ -407,159 +407,159 @@ Ví dụ:
       |
       +--> Profile executor (max 20 in-flight)
 
-Nếu Inventory chậm, các worker của Payment vẫn có cơ hội xử lý. Có thể dùng semaphore hoặc thread pool riêng, bounded queue và rejection policy.
+If Inventory slows down, Payment workers still retain capacity to run. Use semaphores or isolated thread pools, bounded queues, and rejection policies.
 
-Cần lưu ý:
+Watch out for:
 
-- Semaphore phải được release khi operation thực sự hoàn tất.
-- Async task không được trả permit ngay sau khi tạo Future.
-- Queue phải có giới hạn; queue vô hạn chỉ chuyển lỗi thành memory pressure.
-- Tổng concurrency vẫn phải phù hợp DB/API provider.
-- Bulkhead trong một JVM không phải quota toàn cluster.
-- Pool quá nhỏ làm throughput thấp; quá lớn có thể làm dependency quá tải.
+- Semaphores must release only when the operation actually finishes.
+- Async tasks must not release permits immediately upon creating a `Future`.
+- Queues must be bounded; unbounded queues merely turn failures into memory pressure.
+- Aggregate concurrency must still fit DB/API provider capacity.
+- An in-JVM bulkhead is not a cluster-wide quota.
+- Overly small pools throttle throughput; overly large pools overload dependencies.
 
-Bulkhead phải đặt gần tài nguyên cần bảo vệ, không chỉ ở controller.
+Place bulkheads close to the protected resource, not solely at controllers.
 
-## 12. Fallback và graceful degradation
+## 12. Fallbacks and Graceful Degradation
 
-Fallback là hành vi thay thế khi dependency không sẵn sàng hoặc kết quả không thể lấy đúng hạn.
+A fallback is an alternative behavior when a dependency is unavailable or cannot respond in time.
 
-Ví dụ phù hợp:
+Appropriate examples:
 
-- Recommendation lỗi thì bỏ phần gợi ý, vẫn hiển thị sản phẩm.
-- Catalog search lỗi thì dùng cache gần nhất nếu policy cho phép.
-- Report service lỗi thì trả trạng thái đang chờ hoặc cho người dùng tải sau.
-- Profile display có thể dùng read projection đã đánh dấu freshness nếu use case chấp nhận.
+- Recommendation fails → omit suggestions while still rendering the product.
+- Catalog search fails → serve recent cache if policy permits.
+- Report service fails → return pending status or let users download later.
+- Profile display → use a read projection marked with freshness if the use case tolerates it.
 
-Ví dụ nguy hiểm:
+Dangerous examples:
 
-- Payment timeout thì tự đánh dấu thanh toán thất bại hoặc thành công khi chưa xác định.
-- Inventory không trả lời thì mặc định còn hàng.
-- Authorization lỗi thì cho phép truy cập.
-- Dữ liệu giá cũ được dùng cho giao dịch nếu nghiệp vụ yêu cầu giá mới.
+- Payment times out → mark payment failed or succeeded while outcome is unknown.
+- Inventory fails to respond → default to in-stock.
+- Authorization fails → grant access.
+- Stale pricing used on transactions requiring live prices.
 
-Fallback cần có **staleness policy**: dữ liệu cũ bao lâu thì còn dùng được, hiển thị thế nào và use case nào không được phép dùng. Không dùng fallback để che một lỗi làm sai invariant.
+Fallbacks require a **staleness policy**: how old data may be, how it is displayed, and which use cases forbid fallback. Never use a fallback to mask failures that break invariants.
 
-## 13. Idempotency cho command có side effect
+## 13. Idempotency for Side-Effecting Commands
 
-Một request có thể được gửi nhiều lần do client retry, gateway retry, message redelivery hoặc response mất.
+Requests may arrive multiple times due to client retries, gateway retries, message redelivery, or lost responses.
 
-**Idempotent operation** bảo đảm nhiều lần thực hiện cùng một logical command không tạo nhiều tác động nghiệp vụ hơn một lần.
+An **idempotent operation** ensures executing the same logical command multiple times produces no more than one business effect.
 
-Ví dụ API:
+API example:
 
     POST /payments/authorizations
     Idempotency-Key: order-123-payment-attempt-1
 
-Provider có thể lưu:
+Providers can store:
 
 - Idempotency key.
 - Caller/tenant scope.
-- Request hash để phát hiện cùng key nhưng payload khác.
-- Trạng thái processing/succeeded/failed/unknown.
-- Kết quả cuối và external reference.
-- Thời gian retention phù hợp.
+- Request hash to catch identical keys with differing payloads.
+- Status: processing/succeeded/failed/unknown.
+- Final result and external reference.
+- Appropriate retention duration.
 
-Nếu nhận lại cùng key và payload, trả kết quả đã biết hoặc trạng thái đang xử lý. Nếu cùng key nhưng payload khác, trả lỗi conflict theo contract.
+Upon receiving an identical key and payload, return the known result or in-progress status. On identical key with a different payload, return a conflict error per contract.
 
-Không dùng key ngẫu nhiên mới mỗi lần retry. Key phải ổn định cho cùng một logical operation, nhưng khác nhau cho lần thử nghiệp vụ mới được phép.
+Never generate a new random key on every retry. Keys must remain stable for one logical operation, yet differ for a distinct newly authorized business attempt.
 
-### 13.1. Exactly-once và giới hạn thực tế
+### 13.1. Exactly-Once and Practical Limits
 
-Trong hệ phân tán, thường khó đảm bảo exactly-once side effect xuyên database, broker và API ngoài. Mục tiêu thực tế là:
+In distributed systems, guaranteeing exactly-once side effects across databases, brokers, and external APIs is difficult. Practical targets:
 
-- Delivery có thể at-least-once.
-- Consumer idempotent.
-- Event ID ổn định.
-- Inbox/outbox hoặc deduplication có transaction boundary rõ.
-- External API dùng idempotency nếu hỗ trợ.
-- Có reconciliation cho trạng thái không rõ.
+- Delivery may be at-least-once.
+- Consumers are idempotent.
+- Event IDs are stable.
+- Inbox/outbox or deduplication sits inside clear transaction boundaries.
+- External APIs use idempotency where supported.
+- Reconciliation handles uncertain states.
 
-Không tuyên bố exactly-once chỉ vì broker có một chế độ producer transaction; business side effect còn nằm ngoài broker.
+Never claim exactly-once merely because a broker has a producer transaction flag; business side effects live outside the broker.
 
-## 14. Ordering, concurrency và consistency
+## 14. Ordering, Concurrency, and Consistency
 
-Nếu các event cùng aggregate cần giữ thứ tự, phải xác định ordering key và phạm vi đảm bảo.
+When events for the same aggregate require ordering, define ordering keys and guarantee boundaries.
 
-Kafka bảo đảm thứ tự trong một partition; key theo aggregate có thể đưa các event liên quan về cùng partition nếu partitioner được cấu hình phù hợp. Điều đó không bảo đảm thứ tự toàn topic hoặc giữa nhiều topic.
+Kafka guarantees order within one partition; keying by aggregate routes related events to one partition if partitioners are configured properly. This does not guarantee global ordering across a topic or across topics.
 
-RabbitMQ có ordering semantics phụ thuộc queue, consumer concurrency, redelivery và topology; không giả định nhiều consumer vẫn xử lý xong theo thứ tự gửi.
+RabbitMQ ordering semantics depend on queues, consumer concurrency, redeliveries, and topology; never assume multiple consumers finish in send order.
 
-Các biện pháp:
+Safeguards:
 
-- Event có aggregate ID và sequence/version.
-- Consumer kiểm tra version, phát hiện gap và stale event.
-- Partition/queue key theo đơn vị cần ordering.
-- Chỉ dùng serial processing khi invariant yêu cầu; nó giảm concurrency.
-- Dùng idempotency cho redelivery.
-- Có replay và reconciliation khi phát hiện gap.
+- Events carry `aggregateId` and `sequence`/`version`.
+- Consumers check versions, detecting gaps and stale events.
+- Partition/queue keys align with the unit needing ordering.
+- Restrict to serial processing only when invariants demand it; it caps concurrency.
+- Use idempotency for redeliveries.
+- Provide replay and reconciliation when gaps appear.
 
-Eventual consistency cần được phản ánh trong UI và API: có thể trả PENDING hoặc version/lastUpdated, không hiển thị một projection stale như dữ liệu canonical mới nhất.
+Eventual consistency must surface in UIs and APIs: return `PENDING` or `version`/`lastUpdated` rather than displaying a stale projection as canonical live data.
 
-## 15. Giao tiếp bất đồng bộ: durable messaging
+## 15. Asynchronous Communication: Durable Messaging
 
-Một message broker giúp producer không cần biết consumer đang online ngay lúc publish, nhưng phải xác định:
+A message broker frees producers from needing consumers online at publish time, yet requires clarifying:
 
-- Message có được lưu bền vững trước khi producer nhận acknowledgment không?
-- Producer retry có thể tạo duplicate không?
-- Consumer ack ở thời điểm nào?
-- Poison message được xử lý ra sao?
-- Retry queue/DLQ có retention và alert không?
-- Ordering cần ở mức nào?
-- Consumer scale có làm downstream quá tải không?
-- Schema version và replay compatibility thế nào?
+- Are messages durably persisted before producers receive acknowledgments?
+- Can producer retries create duplicates?
+- When do consumers ack?
+- How are poison messages handled?
+- Do retry queues/DLQs have retention and alerts?
+- What level of ordering is required?
+- Can consumer scaling overload downstream dependencies?
+- How are schema versions and replay compatibility managed?
 
-### 15.1. Transactional outbox
+### 15.1. Transactional Outbox
 
-Nếu business record được ghi vào DB và event phải publish, ghi cả hai trong cùng transaction:
+When business records write to a DB and events must publish, write both in the same transaction:
 
     BEGIN
       UPDATE orders SET status = 'CONFIRMED' WHERE id = ...;
       INSERT INTO outbox(event_id, aggregate_id, event_type, payload);
     COMMIT
 
-Publisher đọc outbox và gửi broker. Nếu publisher crash sau publish nhưng trước mark sent, event có thể được gửi lại. Consumer phải idempotent.
+A publisher reads the outbox and sends to the broker. If the publisher crashes after sending yet before marking sent, events redeliver. Consumers must be idempotent.
 
-Outbox giải quyết khoảng trống giữa commit database và publish event; nó không đảm bảo consumer đã hoàn tất mọi side effect.
+Outbox closes the gap between database commit and event publishing; it does not ensure consumers completed all side effects.
 
-### 15.2. Inbox/deduplication
+### 15.2. Inbox/Deduplication
 
-Consumer có thể ghi event ID đã xử lý trong cùng transaction với business update. Nếu event được giao lại, unique constraint ngăn xử lý business lần hai.
+Consumers can record processed event IDs in the same transaction as business updates. On redelivery, unique constraints prevent repeating business mutations.
 
-Nếu consumer gọi external provider, inbox transaction không bao phủ side effect ngoài; cần idempotency key và trạng thái đối soát.
+If a consumer calls an external provider, the inbox transaction does not cover external side effects; idempotency keys and reconciliation states are still needed.
 
-### 15.3. Dead-letter queue
+### 15.3. Dead-Letter Queues
 
-Poison message không được retry vô hạn. DLQ cần:
+Poison messages must not retry endlessly. DLQs need:
 
-- Alert khi message vào.
-- Lưu reason/code và metadata cần thiết.
-- Bảo vệ PII.
-- Quy trình inspect, sửa dữ liệu/schema và replay có kiểm soát.
-- Giới hạn quyền replay để tránh duplicate side effect.
-- Metric về oldest message và backlog.
+- Alerts when messages arrive.
+- Recorded reasons/codes and essential metadata.
+- PII protection.
+- Controlled procedures to inspect, fix data/schemas, and replay.
+- Restricted replay permissions to prevent duplicate side effects.
+- Metrics for oldest message age and backlog size.
 
-DLQ không phải thùng rác có thể bỏ quên; message quan trọng bị chuyển vào DLQ vẫn là công việc chưa hoàn tất.
+A DLQ is not a trash bin to forget; important messages landing in a DLQ represent unfinished work.
 
-## 16. Propagate trace context và correlation ID
+## 16. Propagating Trace Context and Correlation IDs
 
-Một request có thể đi qua Gateway, Order, Inventory, Payment và Broker. Nếu mỗi service tạo log riêng mà không giữ trace context, khó tìm nguyên nhân latency hoặc duplicate.
+A request may traverse Gateway, Order, Inventory, Payment, and a Broker. If each service writes disconnected logs without trace context, diagnosing latency or duplicates becomes hard.
 
-Cần:
+Provide:
 
-- Distributed tracing theo chuẩn được tổ chức chọn (ví dụ W3C Trace Context).
-- Propagate traceparent/tracestate qua HTTP hoặc message headers.
-- Correlation ID cho business workflow nếu cần.
-- Business IDs như orderId/paymentId được log theo policy.
-- Không dùng PII hoặc credential làm trace baggage.
-- Đo span của network call, queue wait và xử lý consumer.
-- Giữ trace context khi publish event và khi consumer xử lý.
+- Distributed tracing using an org-chosen standard (e.g., W3C Trace Context).
+- Propagate `traceparent`/`tracestate` across HTTP and message headers.
+- Correlation IDs for business workflows where needed.
+- Business IDs like `orderId`/`paymentId` logged per policy.
+- Never place PII or credentials in trace baggage.
+- Measure spans for network calls, queue waits, and consumer processing.
+- Preserve trace context across event publish and consumer execution.
 
-Correlation ID không thay authentication và không phải idempotency key. Mỗi khái niệm có mục đích riêng.
+Correlation IDs do not replace authentication and are not idempotency keys. Each serves a separate purpose.
 
-## 17. Java/Spring Boot: HTTP client với timeout
+## 17. Java/Spring Boot: HTTP Client with Timeouts
 
-Ví dụ sử dụng Spring WebClient; cấu hình chính xác phụ thuộc phiên bản Spring Boot/Reactor Netty:
+Example using Spring `WebClient`; exact configuration depends on Spring Boot/Reactor Netty versions:
 
     @Configuration
     public class InventoryClientConfig {
@@ -583,13 +583,13 @@ Ví dụ sử dụng Spring WebClient; cấu hình chính xác phụ thuộc phi
         }
     }
 
-Cần thêm imports và dependency phù hợp trong dự án thực. Connect timeout và response timeout không nhất thiết bao phủ toàn bộ thời gian của business operation; caller vẫn cần tổng deadline.
+Add appropriate imports and dependencies in real projects. Connect and response timeouts do not necessarily cover total business operation duration; callers still need overall deadlines.
 
-Không đặt timeout tùy tiện theo một con số cho mọi service. Dùng latency distribution, SLO và phần thời gian dành cho các bước còn lại để phân bổ.
+Never assign one arbitrary timeout across every service. Allocate budgets from latency distributions, SLOs, and remaining step allowances.
 
-## 18. Java/Spring Boot: gọi API có deadline và error mapping
+## 18. Java/Spring Boot: Calling APIs with Deadlines and Error Mapping
 
-Một service có thể dùng WebClient:
+A service can use `WebClient`:
 
     public Mono<InventoryResult> reserve(
             ReservationRequest request) {
@@ -610,15 +610,15 @@ Một service có thể dùng WebClient:
             .timeout(Duration.ofMillis(700));
     }
 
-Đoạn code minh họa, cần bổ sung import, exception mapping, tracing, authentication và retry policy phù hợp. Timeout ở đây không chứng minh provider chưa thực hiện reservation. Với command có side effect, request cần idempotency key và khả năng tra trạng thái.
+This snippet is illustrative; add imports, exception mapping, tracing, authentication, and suitable retry policies. A timeout here does not prove the provider did not reserve stock. Side-effecting commands require idempotency keys and status lookups.
 
-Không bắt mọi exception rồi trả empty result: điều đó có thể biến lỗi dependency thành dữ liệu nghiệp vụ sai.
+Never catch all exceptions and return empty results: that turns dependency failures into corrupted business data.
 
-## 19. Java: retry có giới hạn
+## 19. Java: Bounded Retries
 
-Có thể dùng Resilience4j Retry hoặc cơ chế tương đương. Policy phải phân loại lỗi transient và loại trừ business rejection.
+You can use Resilience4j Retry or an equivalent mechanism. Policies must isolate transient failures and exclude business rejections.
 
-Pseudo-configuration minh họa:
+Illustrative pseudo-configuration:
 
     maxAttempts: 3
     waitDuration: 100ms
@@ -634,13 +634,13 @@ Pseudo-configuration minh họa:
       - 422
       - business validation rejection
 
-Với HTTP command, chỉ retry khi operation idempotent hoặc có key. Nếu timeout xảy ra sau khi request có thể đã được gửi, cần coi outcome là uncertain và dùng cùng key.
+For HTTP commands, retry only when operations are idempotent or carry keys. If a timeout occurs after the request may have been sent, treat the outcome as uncertain and reuse the same key.
 
-Kết hợp tổng retry deadline để không giữ request lâu hơn SLO. Không cấu hình retry ở nhiều tầng mà không tính tổng số lần gọi.
+Pair with an overall retry deadline so requests do not exceed SLOs. Never configure retries at multiple layers without computing total attempts.
 
-## 20. Java: circuit breaker và bulkhead
+## 20. Java: Circuit Breakers and Bulkheads
 
-Resilience4j có thể cung cấp các pattern:
+Resilience4j can supply these patterns:
 
     CircuitBreaker:
       slidingWindowSize: 20
@@ -652,29 +652,29 @@ Resilience4j có thể cung cấp các pattern:
       maxConcurrentCalls: 20
       maxWaitDuration: 50ms
 
-Các số chỉ là ví dụ. Cần đánh giá traffic volume, minimum number of calls, latency, failure types và provider capacity. Nếu một dependency có traffic thấp, cửa sổ quá nhỏ có thể mở circuit do vài lỗi ngẫu nhiên.
+Numbers are illustrative only. Size against traffic volume, minimum call counts, latencies, failure types, and provider capacity. For low-traffic dependencies, an overly small window can trip circuits from a few random errors.
 
-Circuit breaker có thể kết hợp bulkhead và timeout, nhưng phải tránh retry bên trong circuit tạo vòng lặp. Chọn một lớp sở hữu retry chính và đo toàn bộ downstream attempts.
+Circuit breakers combine well with bulkheads and timeouts, yet avoid retries inside circuits creating feedback loops. Designate one primary retry layer and measure total downstream attempts.
 
-## 21. Fallback theo từng loại nghiệp vụ
+## 21. Fallbacks by Business Category
 
-Ví dụ:
+Examples:
 
-| Dependency | Fallback có thể phù hợp | Fallback nguy hiểm |
+| Dependency | Potentially suitable fallback | Dangerous fallback |
 | --- | --- | --- |
-| Recommendation | Ẩn khu vực gợi ý | Hiển thị dữ liệu sai như mới |
-| Catalog search | Cache có giới hạn freshness | Dùng giá cũ để xác nhận giao dịch |
-| Profile display | Projection cũ có nhãn stale nếu được phép | Dùng địa chỉ cũ cho giao dịch bắt buộc xác nhận mới |
-| Reporting | Trả job pending | Trả báo cáo chưa hoàn chỉnh như đầy đủ |
-| Payment | Giữ trạng thái UNKNOWN/PENDING và đối soát | Tự đánh dấu paid/failed sau timeout |
-| Inventory | Tạm từ chối hoặc chờ xác minh | Mặc định còn hàng |
-| Authorization | Fail closed | Cho phép khi auth service lỗi |
+| Recommendation | Hide suggestions section | Show stale/wrong data as live |
+| Catalog search | Cache with freshness bounds | Use stale prices to confirm orders |
+| Profile display | Stale-labeled projection if allowed | Use stale address for flows requiring confirmation |
+| Reporting | Return pending job | Return incomplete reports as complete |
+| Payment | Hold `UNKNOWN`/`PENDING` and reconcile | Mark paid/failed automatically after timeout |
+| Inventory | Temporarily reject or await check | Default to in-stock |
+| Authorization | Fail closed | Permit access when auth service fails |
 
-Fallback phải gắn với business invariant, freshness và mức rủi ro. Không dùng một fallback chung cho mọi endpoint.
+Fallbacks must align with business invariants, freshness, and risk levels. Never apply one blanket fallback across all endpoints.
 
-## 22. Chống cascading failure trong call chain
+## 22. Preventing Cascading Failures in Call Chains
 
-Một request có thể đi qua nhiều dependency:
+A request may traverse multiple dependencies:
 
     Client
       -> Gateway
@@ -684,77 +684,77 @@ Một request có thể đi qua nhiều dependency:
       -> Payment
       -> Notification
 
-Nếu mỗi tầng giữ worker và retry khi downstream chậm, lượng công việc chờ có thể tăng nhanh.
+If each layer holds workers and retries when downstream slows, queued work piles up rapidly.
 
-Các biện pháp:
+Safeguards:
 
-- Tổng deadline xuyên chuỗi.
-- Timeout ngắn phù hợp ở từng hop.
-- Concurrency cap/bulkhead theo dependency.
-- Retry budget và jitter.
-- Circuit breaker cho lỗi availability.
-- Bounded queue và load shedding.
-- Không gọi service không thiết yếu trong critical path.
-- Idempotency cho command.
-- Graceful degradation có policy.
-- Capacity budget tổng thể cho downstream.
+- End-to-end total deadlines.
+- Tight per-hop timeouts.
+- Concurrency caps/bulkheads per dependency.
+- Retry budgets and jitter.
+- Circuit breakers for availability errors.
+- Bounded queues and load shedding.
+- Keep non-essential services off critical paths.
+- Idempotency for commands.
+- Policy-driven graceful degradation.
+- Holistic downstream capacity budgets.
 
-Một service có thể khỏe về CPU nhưng vẫn cạn thread do chờ network. Cần theo dõi thread pool queue, connection pool wait và in-flight requests.
+A service can look healthy on CPU while exhausting threads waiting on networks. Monitor thread-pool queues, connection-pool waits, and in-flight requests.
 
-## 23. Security của service-to-service contract
+## 23. Security of Service-to-Service Contracts
 
-Giao tiếp nội bộ không mặc nhiên đáng tin. Cần:
+Internal communication is not implicitly trusted. Enforce:
 
-- Authentication service identity (OAuth2 client credentials, mTLS hoặc cơ chế phù hợp).
-- Authorization theo action/resource/tenant.
-- Least privilege cho service account.
-- Credential rotation và secret management.
-- TLS cho traffic nội bộ khi policy yêu cầu.
-- Kiểm tra payload, size limit và schema.
-- Chống replay nếu operation hoặc protocol cần.
-- Audit cho các lệnh nhạy cảm.
-- Không tin X-Tenant-ID hoặc user identity từ header chưa được xác thực.
-- Phân loại PII/secrets trong event, log và trace.
+- Service identity authentication (OAuth2 client credentials, mTLS, or equivalent).
+- Authorization by action/resource/tenant.
+- Least privilege for service accounts.
+- Credential rotation and secret management.
+- TLS for internal traffic where policy requires.
+- Payload validation, size limits, and schemas.
+- Replay protection where operations or protocols require.
+- Audits for sensitive commands.
+- Never trust unverified `X-Tenant-ID` or user identity headers.
+- Classify PII/secrets in events, logs, and traces.
 
-Một service được phép gọi Inventory API không có nghĩa nó được phép reserve hàng cho mọi tenant hoặc mọi order. Provider vẫn phải kiểm tra quyền và ownership.
+Being authorized to call the Inventory API does not mean a service may reserve stock for any tenant or order. Providers must still verify caller permissions and ownership.
 
-## 24. Rate limit và admission control
+## 24. Rate Limiting and Admission Control
 
-Rate limit giới hạn tốc độ; concurrency limit giới hạn số operation đang chạy. Cần kết hợp khi một request giữ tài nguyên lâu.
+Rate limits cap request velocity; concurrency limits cap simultaneous in-flight operations. Combine both when requests hold resources for long durations.
 
-Các lớp:
+Layers:
 
-- Per-client/per-tenant quota.
-- Global emergency cap.
-- Per-route weighted cost.
-- Concurrency cap trước DB/provider.
-- Queue capacity hữu hạn cho async work.
-- Retry budget riêng.
+- Per-client/per-tenant quotas.
+- Global emergency caps.
+- Per-route weighted costs.
+- Concurrency caps in front of DBs/providers.
+- Bounded queue capacities for async work.
+- Separate retry budgets.
 
-Nếu mỗi Pod có local rate limit, quota có thể bị nhân theo số replicas. Muốn quota toàn cluster cần shared state hoặc phân chia budget có chủ đích.
+If each pod enforces local rate limits, quotas scale by replica count. Cluster-wide quotas require shared state or deliberate budget partitioning.
 
-429 thường phù hợp khi consumer vượt quota của mình; 503 có thể phù hợp khi nền tảng thiếu capacity. Contract phải phân biệt để caller không retry sai cách.
+429 usually suits consumers exceeding quotas; 503 suits platforms lacking capacity. Contracts must distinguish them so callers do not retry inappropriately.
 
-## 25. Migration từ direct call sang contract
+## 25. Migrating from Direct Calls to Contracts
 
-Không nên đổi tất cả consumer cùng một lúc. Một lộ trình:
+Do not switch every consumer simultaneously. A phased path:
 
-1. **Inventory:** tìm mọi direct dependency, shared table và class import.
-2. **Define contract:** API/event schema, error model, auth, consistency và SLO.
-3. **Implement provider:** service đích sở hữu logic và dữ liệu, contract tests.
-4. **Adapter/facade:** tạo một interface rõ để thay đổi consumer từng bước.
-5. **Shadow/read comparison:** nếu phù hợp, gọi đường mới ở chế độ read-only và so kết quả.
-6. **Canary consumer:** chuyển một nhóm nhỏ traffic hoặc tenant.
-7. **Observe:** latency, errors, mismatches, retry, downstream saturation.
-8. **Expand:** chuyển thêm consumers sau khi đạt tiêu chí.
-9. **Fence old path:** ngừng direct DB access hoặc legacy call.
-10. **Contract:** xóa adapter/old schema sau khi hết consumer và hết thời gian deprecation.
+1. **Inventory:** locate all direct dependencies, shared tables, and class imports.
+2. **Define contracts:** API/event schemas, error models, auth, consistency, and SLOs.
+3. **Implement provider:** target service owns logic, data, and contract tests.
+4. **Adapter/facade:** introduce a clean interface to migrate consumers step by step.
+5. **Shadow/read comparison:** where appropriate, call the new path read-only and compare results.
+6. **Canary consumers:** shift a small slice of traffic or tenants.
+7. **Observe:** latencies, errors, mismatches, retries, downstream saturation.
+8. **Expand:** migrate additional consumers after criteria pass.
+9. **Fence old paths:** stop direct DB access or legacy calls.
+10. **Contract:** remove adapters/old schemas once zero consumers remain and deprecation expires.
 
-Không để compatibility adapter tồn tại vĩnh viễn mà không có owner, metrics và ngày kết thúc. Nếu adapter chứa nhiều business logic, nó có thể trở thành service trung gian khó bảo trì.
+Never leave compatibility adapters permanently without owners, metrics, and end dates. If adapters accumulate business logic, they turn into hard-to-maintain middleware services.
 
-### 25.1. Strangler pattern
+### 25.1. Strangler Pattern
 
-Có thể định tuyến dần:
+Route incrementally:
 
     Client
       |
@@ -766,118 +766,118 @@ Có thể định tuyến dần:
        \             /
         \-- controlled migration
 
-Router cần routing rule versioned, audit và fallback an toàn. Với command có side effect, không gửi đồng thời sang old và new chỉ để so sánh. Shadow chỉ nên áp dụng với read không side effect hoặc môi trường test.
+Routers need versioned routing rules, audits, and safe fallbacks. For side-effecting commands, never send simultaneously to both old and new just to compare. Restrict shadowing to side-effect-free reads or test environments.
 
-## 26. Kiểm thử contract và khả năng phục hồi
+## 26. Testing Contracts and Resilience
 
-Một bộ kiểm thử đầy đủ gồm:
+A thorough test suite covers:
 
 **Schema/contract tests**
-- Required/optional field.
-- Enum và unknown field.
-- Version cũ/mới.
-- Error code và status.
+- Required/optional fields.
+- Enums and unknown fields.
+- Old/new versions.
+- Error codes and statuses.
 - Tenant/auth context.
 
-**Consumer-driven contract**
-- Consumer mô tả kỳ vọng thật.
-- Provider xác minh contract trước release.
-- Kiểm tra rollout khi consumer/provider khác phiên bản.
+**Consumer-driven contracts**
+- Consumers express real expectations.
+- Providers verify contracts prior to release.
+- Test rollouts with skewed consumer/provider versions.
 
 **Integration tests**
-- HTTP client, TLS/auth, serialization.
+- HTTP clients, TLS/auth, serialization.
 - Broker publish/consume, ack/retry/DLQ.
 - Transactional outbox/inbox.
-- Idempotency và duplicate message.
+- Idempotency and duplicate messages.
 
 **Resilience tests**
-- Provider timeout.
+- Provider timeouts.
 - Connection refused.
-- DNS/TLS failure.
-- 429/503.
-- Response mất sau side effect.
-- Circuit open/half-open.
-- Bulkhead đầy.
-- Queue full.
-- Dependency hồi phục sau outage.
+- DNS/TLS failures.
+- 429/503 responses.
+- Lost responses after side effects.
+- Circuit open/half-open states.
+- Full bulkheads.
+- Full queues.
+- Dependency recovery after outages.
 
 **Performance tests**
-- p95/p99 latency dưới tải.
+- p95/p99 latency under load.
 - Retry amplification.
 - Thread/connection pool saturation.
-- Throughput khi một dependency chậm.
-- Backlog drain rate sau phục hồi.
+- Throughput when one dependency degrades.
+- Backlog drain rate post-recovery.
 
 **Business tests**
-- Payment timeout không tạo double charge.
-- Inventory unavailable không xác nhận order sai.
-- Fallback không vi phạm invariant.
-- Event replay không gửi side effect trùng.
+- Payment timeouts never double-charge.
+- Unavailable inventory never falsely confirms orders.
+- Fallbacks never violate invariants.
+- Event replays never fire duplicate side effects.
 
-Không chỉ mock mọi network call. Mock hữu ích cho unit test, nhưng contract/integration/resilience cần môi trường provider hoặc broker thực tương ứng.
+Do not mock every network call. Mocks aid unit tests, while contract/integration/resilience tests need real provider or broker environments.
 
-## 27. Chaos engineering và failure injection
+## 27. Chaos Engineering and Failure Injection
 
-Có thể mô phỏng:
+Simulate:
 
-- Tăng latency của Inventory API.
-- Drop một tỷ lệ response.
-- Restart một consumer.
-- Tạm dừng broker hoặc làm tăng consumer lag.
-- Làm DNS lookup thất bại trong môi trường test.
-- Trả 429/503 theo burst.
-- Làm database connection pool cạn.
-- Đưa event duplicate/out-of-order.
-- Cho provider hồi phục sau thời gian circuit open.
+- Added latency on Inventory API.
+- Dropping a percentage of responses.
+- Restarting a consumer.
+- Pausing a broker or inflating consumer lag.
+- Failing DNS lookups in test environments.
+- Bursts of 429/503 errors.
+- Exhausting database connection pools.
+- Injecting duplicate/out-of-order events.
+- Recovering a provider after circuits remain open.
 
-Mục tiêu không phải tạo lỗi để chứng minh hệ thống “không bao giờ hỏng”. Mục tiêu là xác nhận failure mode đã dự đoán, blast radius, alert, fallback và recovery đúng như thiết kế.
+The goal is not causing failures to claim the system "never breaks." The goal is verifying predicted failure modes, blast radii, alerts, fallbacks, and recovery match designs.
 
-Chỉ thực hiện trên môi trường và phạm vi đã được kiểm soát; bắt đầu từ test/staging hoặc game day có kế hoạch, có stop conditions và rollback.
+Execute only in controlled environments and scopes; start in test/staging or planned game days with explicit stop conditions and rollbacks.
 
-## 28. Observability cho contract và resilience
+## 28. Observability for Contracts and Resilience
 
-Các metric quan trọng:
+Key metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| client_request_duration_seconds | Latency của lời gọi downstream |
-| client_requests_total | Số lời gọi theo dependency/status |
-| client_timeouts_total | Số timeout |
-| client_retries_total | Số retry |
-| circuit_breaker_state | Trạng thái breaker |
-| circuit_breaker_rejections_total | Số call bị từ chối nhanh |
-| bulkhead_in_flight | Số call đang chiếm permit |
-| bulkhead_rejections_total | Số call không lấy được slot |
-| connection_pool_pending | Request chờ connection |
-| queue_oldest_message_age | Tuổi message lâu nhất |
-| consumer_lag | Độ trễ consumer |
-| idempotency_replays_total | Request/message lặp được nhận diện |
-| fallback_total | Số lần fallback |
-| contract_version_usage | Consumer/provider version đang dùng |
+| `client_request_duration_seconds` | Downstream call latency |
+| `client_requests_total` | Call counts by dependency/status |
+| `client_timeouts_total` | Timeout counts |
+| `client_retries_total` | Retry counts |
+| `circuit_breaker_state` | Breaker state |
+| `circuit_breaker_rejections_total` | Fast-rejected call counts |
+| `bulkhead_in_flight` | Calls currently holding permits |
+| `bulkhead_rejections_total` | Calls failing to acquire slots |
+| `connection_pool_pending` | Requests waiting for connections |
+| `queue_oldest_message_age` | Age of oldest queued message |
+| `consumer_lag` | Consumer lag |
+| `idempotency_replays_total` | Recognized duplicate requests/messages |
+| `fallback_total` | Fallback invocation counts |
+| `contract_version_usage` | Active consumer/provider versions |
 
-Tên metric chỉ là ví dụ. Dùng labels có cardinality giới hạn như service, operation, status class, region, version major; tránh user ID/order ID/trace ID làm metric label.
+Metric names are illustrative. Use bounded-cardinality labels such as service, operation, status class, region, and major version; avoid user ID/order ID/trace ID labels.
 
-Trace nên cho biết span nào chiếm thời gian, có retry bao nhiêu lần, queue wait bao lâu và dependency nào gây lỗi. Log có correlation ID nhưng không chứa credential hoặc PII ngoài policy.
+Traces should reveal which spans consume time, retry counts, queue wait times, and failing dependencies. Logs carry correlation IDs without exposing credentials or out-of-policy PII.
 
-### 28.1. Alert theo SLO
+### 28.1. SLO-Based Alerting
 
-- p95/p99 dependency latency vượt budget.
-- Timeout/error rate tăng.
-- Circuit breaker mở kéo dài.
-- Bulkhead rejection tăng.
-- Retry rate cao hơn baseline.
-- Queue oldest age hoặc consumer lag vượt deadline.
-- DLQ tăng.
-- Idempotency conflict hoặc unknown payment state tăng.
-- Consumer version cũ sắp hết deprecation window.
+- Downstream p95/p99 latency exceeds budgets.
+- Timeout/error rates climb.
+- Circuit breakers stay open persistently.
+- Bulkhead rejections rise.
+- Retry rates exceed baselines.
+- Oldest queued message age or consumer lag breaches deadlines.
+- DLQ depth grows.
+- Idempotency conflicts or unknown payment states rise.
+- Old consumer versions approach deprecation sunset.
 
-Một service có thể vẫn trả 200 nhờ fallback nhưng business success rate đang giảm. Cần đo kết quả nghiệp vụ, không chỉ HTTP success.
+A service can keep returning HTTP 200 via fallbacks while business success rates drop. Measure business outcomes, not just HTTP success.
 
-## 29. SLO và ngân sách latency xuyên service
+## 29. SLOs and Cross-Service Latency Budgets
 
-Ví dụ checkout có SLO p95 800 ms:
+Example checkout p95 SLO of 800 ms:
 
-| Thành phần | Budget minh họa |
+| Component | Illustrative budget |
 | --- | ---: |
 | Gateway/auth | 80 ms |
 | Order local validation | 70 ms |
@@ -885,19 +885,19 @@ Ví dụ checkout có SLO p95 800 ms:
 | Pricing API | 120 ms |
 | Payment authorization | 250 ms |
 | Serialization/network reserve | 100 ms |
-| **Tổng** | **800 ms** |
+| **Total** | **800 ms** |
 
-Đây là phân bổ giả định. Tổng p95 của từng span không nhất thiết bằng p95 của end-to-end do tương quan và phân phối latency. Cần đo transaction thật.
+This is a hypothetical breakdown. The sum of individual span p95s does not necessarily equal end-to-end p95 due to correlations and latency distributions. Measure actual transactions.
 
-Nếu một dependency chiếm phần lớn budget, cân nhắc cache/projection, parallelism an toàn, giảm số network hops hoặc chuyển bước không thiết yếu sang async. Không song song hóa các operation có phụ thuộc thứ tự hoặc side effect nếu không có protocol đúng.
+If one dependency consumes most of the budget, consider caches/projections, safe parallelism, reducing network hops, or moving non-essential steps async. Never parallelize operations with ordering dependencies or side effects without proper protocols.
 
-## 30. Khi nào nên dùng event thay cho chain API?
+## 30. When to Use Events Instead of API Chains?
 
-Một chuỗi đồng bộ:
+A synchronous chain:
 
     Order -> Inventory -> Payment -> Notification
 
-có thể tạo latency và failure propagation. Một workflow event-driven:
+creates latency and failure propagation. An event-driven workflow:
 
     Order Service
        -> OrderPlaced event
@@ -905,38 +905,38 @@ có thể tạo latency và failure propagation. Một workflow event-driven:
             -> Payment workflow
             -> Notification consumer
 
-giảm coupling thời điểm nhưng cần state machine và saga/workflow orchestration nếu nhiều bước phải phối hợp.
+reduces temporal coupling yet requires state machines and saga/workflow orchestration when multiple steps must coordinate.
 
-Không phải mọi API call đều nên đổi thành event. Nếu caller cần biết ngay inventory reservation thành công để chốt order, một command/response có thể phù hợp. Nếu notification chỉ cần gửi sau khi order confirmed, event async phù hợp hơn.
+Not every API call should become an event. If callers need immediate confirmation of stock reservation before closing an order, synchronous command/response fits. If notifications only need to fire after order confirmation, async events fit better.
 
-Chọn theo business semantics, deadline, consistency và khả năng xử lý pending/compensation.
+Choose by business semantics, deadlines, consistency, and capacity to handle pending/compensation states.
 
-## 31. Saga và compensation trong giao tiếp phân tán
+## 31. Sagas and Compensation in Distributed Communication
 
-Một workflow có nhiều side effects:
+A workflow with multiple side effects:
 
     Create Order
        -> Reserve Inventory
        -> Authorize Payment
        -> Confirm Order
 
-Nếu payment bị từ chối sau khi inventory đã reserve, cần hành động bù trừ ReleaseInventory. Đây là ví dụ saga.
+If payment declines after inventory reserved stock, compensating action `ReleaseInventory` is needed. This is a saga.
 
-Một saga có thể dùng orchestration (một coordinator quản lý state) hoặc choreography (các service phản ứng với events). Dù chọn cách nào, cần:
+Sagas can use orchestration (a coordinator managing state) or choreography (services reacting to events). Either way, provide:
 
-- Workflow ID và correlation.
-- Trạng thái bền vững cho từng bước.
-- Timeout/deadline cho bước.
-- Retry và idempotency.
+- Workflow IDs and correlation.
+- Durable per-step state.
+- Step timeouts/deadlines.
+- Retries and idempotency.
 - Compensation semantics.
-- Reconciliation khi kết quả không rõ.
-- Quan sát workflow đang pending/stuck.
+- Reconciliation on uncertain outcomes.
+- Visibility into pending/stuck workflows.
 
-Compensation không phải rollback database transaction. Một payment đã authorize có thể cần void/refund theo API provider; không thể giả định đảo ngược hoàn toàn như chưa từng xảy ra.
+Compensation is not a database transaction rollback. An authorized payment may require void/refund provider APIs; never assume actions undo cleanly as if they never happened.
 
-## 32. Java/Spring Boot: xử lý trạng thái UNKNOWN
+## 32. Java/Spring Boot: Handling the UNKNOWN State
 
-Ví dụ domain state:
+Example domain states:
 
     enum PaymentStatus {
         REQUESTED,
@@ -947,117 +947,117 @@ Ví dụ domain state:
         RECONCILIATION_REQUIRED
     }
 
-Khi timeout sau khi gửi lệnh, có thể lưu UNKNOWN hoặc PROCESSING tùy contract, rồi truy vấn trạng thái theo idempotency key/external reference. Không đổi thành DECLINED chỉ vì client không nhận được response.
+On post-send timeouts, store `UNKNOWN` or `PROCESSING` per contract, then query status by idempotency key/external reference. Never flip to `DECLINED` merely because the client missed a response.
 
-Một endpoint tra cứu:
+A status lookup endpoint:
 
     GET /payments/operations/{idempotencyKey}
 
-có thể trả PROCESSING, AUTHORIZED, DECLINED hoặc UNKNOWN theo semantics. Client phải hiểu UNKNOWN là chưa thể kết luận, không phải thất bại cuối cùng.
+can return `PROCESSING`, `AUTHORIZED`, `DECLINED`, or `UNKNOWN` per semantics. Clients must understand `UNKNOWN` means inconclusive, not terminal failure.
 
-## 33. Contract deprecation và consumer inventory
+## 33. Contract Deprecation and Consumer Inventories
 
-Trước khi xóa field/endpoint cũ:
+Before removing old fields/endpoints:
 
-- Xác định toàn bộ consumers theo access logs, registry và team ownership.
-- Thông báo deprecation với ngày sunset và migration guide.
-- Phát hành provider hỗ trợ cả old/new contract trong thời gian chuyển.
-- Theo dõi usage theo version/consumer.
-- Có consumer contract tests và cảnh báo consumer cũ.
-- Chỉ xóa khi hết usage hoặc có ngoại lệ được owner chấp thuận.
-- Giữ tài liệu và cách xử lý nếu client không thể nâng cấp đúng hạn.
+- Identify all consumers via access logs, registries, and team ownership.
+- Announce deprecation with sunset dates and migration guides.
+- Release providers supporting both old/new contracts during transition.
+- Monitor usage by version/consumer.
+- Run consumer contract tests and warn lagging consumers.
+- Remove only when usage hits zero or owners approve exceptions.
+- Document escalation/handling for clients unable to upgrade on time.
 
-Không suy ra “không còn consumer” từ việc một tuần không thấy request nếu batch job chạy theo tháng/quý. Cần biết lịch và các consumer offline.
+Do not assume "zero consumers" from one week of zero requests when batch jobs run monthly/quarterly. Know schedules and offline consumers.
 
-## 34. Bài tập thực hành: thay direct calls bằng contract
+## 34. Practical Exercise: Replacing Direct Calls with Contracts
 
-Một Order Service đang gọi class InventoryService trực tiếp trong cùng codebase và đọc bảng inventory bằng shared repository. Hệ thống được tách Inventory thành deployment riêng. Các thông tin giả định:
+Order Service currently calls `InventoryService` directly in the same codebase and reads the inventory table via a shared repository. Inventory is being split into a separate deployment. Assumptions:
 
-- Checkout cần xác nhận reservation trước khi order được confirmed.
-- Inventory API có p95 120 ms bình thường nhưng có thể chậm 2 giây khi peak.
-- Client có thể retry khi gateway timeout.
-- Message broker giao event at-least-once.
-- Một số consumer cũ vẫn đọc bảng inventory trong giai đoạn rollout.
-- Order/Payment có side effect và không được lặp.
+- Checkout must confirm reservation before confirming the order.
+- Inventory API averages 120 ms p95 normally yet spikes to 2 seconds at peak.
+- Clients may retry when gateways time out.
+- The message broker delivers events at-least-once.
+- Some legacy consumers still read the inventory table during rollout.
+- Order/Payment have side effects that must not repeat.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Xác định Inventory là provider và Order là consumer; mô tả owner của stock.
-2. Định nghĩa API command ReserveInventory, response và error codes.
-3. Chọn timeout/deadline phù hợp với checkout SLO.
-4. Thiết kế idempotency key cho một lần reserve theo order.
-5. Phân biệt timeout với business rejection và trạng thái UNKNOWN.
-6. Thiết kế retry/backoff và circuit breaker không retry mọi lỗi.
-7. Chọn bulkhead/concurrency limit để bảo vệ Inventory.
-8. Xác định phần nào chuyển sang event async và phần nào cần response đồng bộ.
-9. Lập kế hoạch chuyển direct DB read sang API/projection.
-10. Thiết kế version compatibility khi provider và consumer deploy lệch thời điểm.
-11. Kiểm thử duplicate command, response mất sau side effect, broker redelivery và Inventory outage.
-12. Định nghĩa metrics/alerts để biết khi contract đang vi phạm SLO.
-13. Mô tả saga/compensation nếu Payment bị decline sau khi reserve.
-14. Nêu điều kiện an toàn để ngừng quyền truy cập shared table.
+1. Designate Inventory as provider and Order as consumer; define stock ownership.
+2. Specify the `ReserveInventory` API command, responses, and error codes.
+3. Choose timeouts/deadlines aligned with the checkout SLO.
+4. Design an idempotency key for an order's reservation attempt.
+5. Distinguish timeouts from business rejections and `UNKNOWN` states.
+6. Design retries/backoff and circuit breakers that avoid retrying all errors.
+7. Choose bulkhead/concurrency limits to protect Inventory.
+8. Identify what moves to async events vs. synchronous responses.
+9. Plan migrating direct DB reads to APIs/projections.
+10. Design version compatibility when providers and consumers deploy out of sync.
+11. Test duplicate commands, lost responses post-side-effect, broker redeliveries, and Inventory outages.
+12. Define metrics/alerts showing contract SLO violations.
+13. Describe saga/compensation if Payment declines post-reservation.
+14. State safe conditions to revoke shared table access.
 
-**Hướng giải:** Inventory giữ single writer cho stock/reservation; Order gửi command với key ổn định; provider trả reservation result theo contract; timeout tạo trạng thái chưa rõ và cần query/reconcile; retry giới hạn và dùng cùng key; circuit breaker/bulkhead bảo vệ dependency; chuyển consumers theo cohort, dùng adapter/projection; chỉ thu hồi shared DB access sau khi inventory reader/writer cũ đã được chuyển.
+**Solution hints:** Inventory stays single writer for stock/reservations; Order sends commands with stable keys; provider returns contracted reservation results; timeouts yield uncertain state requiring lookup/reconciliation; retries stay bounded with identical keys; circuit breakers/bulkheads protect dependencies; migrate consumers by cohort using adapters/projections; revoke shared DB access only once legacy readers/writers have migrated.
 
-## 35. Những sai lầm thường gặp
+## 35. Common Mistakes
 
-**“Đổi method call thành HTTP là đã tách service.”** Nếu vẫn dùng shared database và phụ thuộc implementation, coupling chưa biến mất.
+**"Changing method calls to HTTP means services are split."** Shared databases and implementation coupling leave real coupling intact.
 
-**“Timeout nghĩa là provider chưa xử lý.”** Response có thể mất sau khi side effect đã xảy ra.
+**"Timeouts mean the provider never processed the request."** Responses can drop after side effects occurred.
 
-**“Retry mọi lỗi 5xx và timeout.”** Có thể nhân tải hoặc tạo duplicate side effect.
+**"Retry all 5xx errors and timeouts."** Amplifies load or duplicates side effects.
 
-**“Circuit breaker thay được retry.”** Breaker ngăn gọi dependency đang lỗi; retry xử lý transient failures trong budget.
+**"Circuit breakers replace retries."** Breakers stop calling failing dependencies; retries handle bounded transient failures.
 
-**“Queue làm hệ thống không mất message.”** Còn durability, acknowledgment, retention, DLQ và consumer idempotency.
+**"Queues guarantee zero lost messages."** Durability, acknowledgments, retention, DLQs, and consumer idempotency still matter.
 
-**“HTTP 200 nghĩa nghiệp vụ thành công.”** Có thể response là fallback/stale hoặc workflow vẫn pending.
+**"HTTP 200 means business success."** Responses may be stale fallbacks or pending workflows.
 
-**“API versioning giải quyết mọi breaking change.”** Consumer cũ, semantics và rollout order vẫn cần compatibility tests.
+**"API versioning solves all breaking changes."** Old consumers, semantics, and rollout order still need compatibility tests.
 
-**“Internal network đáng tin nên không cần auth.”** Service-to-service vẫn cần identity, authorization và tenant boundary.
+**"Internal networks are trusted so auth isn't needed."** Service-to-service traffic still needs identities, authorization, and tenant boundaries.
 
-**“Mỗi service tự đặt timeout 5 giây.”** Tổng call chain có thể vượt deadline người dùng.
+**"Every service picks a 5-second timeout."** Combined call chains exceed user deadlines.
 
-**“Một semaphore trong JVM là global limit.”** Replica tăng thì tổng concurrency có thể tăng theo.
+**"One JVM semaphore is a global limit."** Adding replicas scales total concurrency proportionally.
 
-**“Fallback luôn tốt hơn lỗi.”** Fallback sai có thể vi phạm tiền, tồn kho hoặc quyền truy cập.
+**"Fallbacks are always better than errors."** Bad fallbacks break money, stock, or access control.
 
-**“Exactly-once của broker bảo đảm exactly-once business.”** Side effect nằm ngoài broker và cần idempotency/reconciliation.
+**"Broker exactly-once guarantees business exactly-once."** Side effects live outside brokers and require idempotency/reconciliation.
 
-**“DLQ là nơi có thể bỏ quên message lỗi.”** Message quan trọng vẫn là công việc chưa hoàn thành và cần alert/replay policy.
+**"DLQs are places to ignore failed messages."** Critical messages in DLQs remain unfinished business needing alerts and replay policies.
 
-## 36. Checklist triển khai
+## 36. Implementation Checklist
 
-### Contract
+### Contracts
 
-- Provider và consumer ownership rõ?
-- API/event schema có semantics, error model và version?
-- Authn/authz và tenant context được kiểm tra?
-- Nullability, enum, timezone, ID và consistency được định nghĩa?
-- Có deprecation và compatibility policy?
+- Provider and consumer ownership clear?
+- API/event schemas include semantics, error models, and versions?
+- Authn/authz and tenant contexts verified?
+- Nullability, enums, timezones, IDs, and consistency defined?
+- Deprecation and compatibility policies in place?
 
 ### Resilience
 
-- Timeout/deadline tổng và từng hop?
-- Retry có giới hạn, backoff, jitter và budget?
-- Command có side effect dùng idempotency?
-- Circuit breaker phân loại đúng lỗi?
-- Bulkhead và bounded queue bảo vệ resource?
-- Fallback có staleness và business policy?
-- DLQ/replay và reconciliation được quản trị?
+- End-to-end and per-hop timeouts/deadlines set?
+- Bounded retries with backoff, jitter, and budgets?
+- Side-effecting commands enforce idempotency?
+- Circuit breakers classify errors accurately?
+- Bulkheads and bounded queues protect resources?
+- Fallbacks obey staleness and business policies?
+- DLQs/replays and reconciliation governed?
 
 ### Operations
 
-- Trace context và correlation được propagate?
-- Metrics latency, error, retry, circuit, queue và business outcome?
-- Alert theo SLO và backlog?
-- Contract tests/provider-consumer integration tests?
-- Failure injection/chaos test có kiểm soát?
-- Legacy callers và direct database access đã được kiểm kê?
-- Có rollout/canary/rollback plan?
-- Có owner chịu trách nhiệm contract và sunset?
+- Trace context and correlation propagated?
+- Metrics cover latency, errors, retries, circuits, queues, and business outcomes?
+- Alerts tied to SLOs and backlogs?
+- Contract tests/provider-consumer integration tests running?
+- Controlled failure injection/chaos tests run?
+- Legacy callers and direct database access inventoried?
+- Rollout/canary/rollback plans ready?
+- Owners assigned for contracts and sunsetting?
 
 ---
 
-**Điểm cốt lõi:** Thay giao tiếp nội bộ bằng hợp đồng và cơ chế phục hồi nghĩa là chuyển phụ thuộc ngầm thành **contract rõ ràng, có version và có hành vi xác định khi lỗi**. API/event cần semantics, security và compatibility; network calls cần deadline, timeout, retry có giới hạn, circuit breaker, bulkhead và idempotency; workflow phân tán cần ordering, trạng thái pending, reconciliation và quan sát. Một kiến trúc chỉ thực sự độc lập khi provider và consumer có thể triển khai lệch thời điểm, chịu được dependency failure và vẫn bảo vệ đúng các bất biến nghiệp vụ.
+**Core takeaway:** Replacing internal communication with contracts and resilience means turning implicit dependencies into **explicit, versioned contracts with deterministic failure behavior**. APIs/events require semantics, security, and compatibility; network calls require deadlines, timeouts, bounded retries, circuit breakers, bulkheads, and idempotency; distributed workflows require ordering, pending states, reconciliation, and observability. An architecture becomes truly independent only when providers and consumers can deploy out of sync, withstand dependency failures, and still uphold business invariants.

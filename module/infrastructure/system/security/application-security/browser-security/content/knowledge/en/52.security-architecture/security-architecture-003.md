@@ -1,25 +1,25 @@
 # Content delivery network
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích CDN đứng ở đâu trong luồng browser, edge, origin và các lớp cache.
-- Thiết kế cache policy để phân phối tài nguyên public hiệu quả mà không làm lộ response cá nhân.
-- Rà soát cache key, `Vary`, cookie, Authorization và các header ảnh hưởng representation.
-- Phát hiện nguy cơ web cache poisoning, cache deception và cache mix-up giữa các user hoặc tenant.
-- Triển khai TLS, origin lockdown, security headers, CORS và CSP nhất quán qua CDN.
-- Bảo vệ signed URL/cookie, purge và quy trình invalidation khi nội dung hoặc quyền thay đổi.
-- Kết hợp WAF, rate limit, bot control và logging ở edge với authorization ở origin.
-- Kiểm thử hành vi CDN/browser thực tế, bao gồm cache hit/miss, cross-origin response và dữ liệu nhạy cảm.
+- Explain where a CDN sits in the browser, edge, origin, and caching layer flow.
+- Design cache policies to deliver public resources efficiently without leaking personal responses.
+- Audit cache keys, `Vary`, cookies, Authorization, and headers affecting representation.
+- Detect risks of web cache poisoning, cache deception, and cache mix-up across users or tenants.
+- Implement consistent TLS, origin lockdown, security headers, CORS, and CSP through a CDN.
+- Protect signed URLs/cookies, purging, and invalidation workflows when content or permissions change.
+- Combine WAF, rate limiting, bot control, and logging at the edge with authorization at the origin.
+- Test actual CDN/browser behavior, including cache hit/miss, cross-origin responses, and sensitive data.
 
-## 1. CDN trong kiến trúc browser security
+## 1. CDN in browser security architecture
 
-Content Delivery Network (CDN) là mạng lưới máy chủ edge phân phối nội dung gần người dùng. Browser gửi request đến hostname public; DNS, anycast hoặc cơ chế định tuyến của nhà cung cấp đưa request đến edge phù hợp. Edge có thể trả response từ cache, thực thi policy, lọc request hoặc chuyển tiếp về origin server.
+A Content Delivery Network (CDN) is a network of edge servers delivering content close to users. The browser sends requests to a public hostname; DNS, anycast, or the provider's routing mechanism directs requests to an appropriate edge. The edge can serve responses from cache, enforce policies, filter requests, or forward them to the origin server.
 
-CDN thường giúp giảm latency, giảm tải origin, hấp thụ traffic lớn và cung cấp các lớp bảo vệ như DDoS mitigation, WAF, bot detection và TLS termination. Tuy nhiên, CDN cũng trở thành một thành phần có thể nhìn thấy hoặc thay đổi HTTP request/response. Nếu cache key, header forwarding hoặc origin trust được cấu hình sai, CDN có thể làm rò dữ liệu giữa người dùng, làm sai CORS/CSP hoặc tạo đường truy cập vòng qua lớp bảo vệ.
+CDNs typically reduce latency, offload the origin, absorb large traffic spikes, and provide protective layers such as DDoS mitigation, WAF, bot detection, and TLS termination. However, a CDN also becomes a component that can inspect or alter HTTP requests/responses. If cache keys, header forwarding, or origin trust are misconfigured, the CDN can leak data across users, break CORS/CSP, or create paths that bypass protective layers.
 
-Một luồng điển hình:
+A typical flow:
 
 ```mermaid
 flowchart LR
@@ -36,52 +36,52 @@ flowchart LR
   E --> B
 ```
 
-Luồng thực tế có thể đặt WAF trước hoặc sau cache, có origin shield, load balancer, API gateway hoặc nhiều origin. Cần xác định thứ tự xử lý trong cấu hình đang dùng vì nó ảnh hưởng request nào được cache, request nào được kiểm tra và response header nào được sửa.
+Actual flows may place the WAF before or after the cache, include an origin shield, load balancer, API gateway, or multiple origins. You must determine the exact processing order in the active configuration because it affects which requests are cached, which are inspected, and which response headers are modified.
 
-### 1.1. Các lớp cache khác nhau
+### 1.1. Different cache layers
 
-Browser security cần phân biệt:
+Browser security requires distinguishing between:
 
-| Lớp | Ai quản lý? | Phạm vi | Câu hỏi bảo mật |
+| Layer | Who manages it? | Scope | Security question |
 | --- | --- | --- | --- |
-| Browser HTTP cache | Browser | Theo HTTP caching rules và browser profile | Response có được lưu cục bộ và dùng lại sau logout không? |
-| CDN/shared cache | Nhà cung cấp CDN hoặc reverse proxy | Có thể dùng chung cho nhiều người dùng | Cache key có phân biệt mọi yếu tố làm thay đổi response không? |
-| Origin/reverse proxy cache | Hạ tầng của ứng dụng | Theo cấu hình proxy/cache | Cache có dùng đúng auth context và tenant không? |
-| Service Worker Cache Storage | Code của website | Theo origin/storage partition | Service worker có lưu response riêng tư ngoài policy không? |
-| Back/Forward Cache (BFCache) | Browser | Snapshot của document trong history | Trang cũ có hiển thị dữ liệu nhạy cảm sau logout hoặc account switch không? |
+| Browser HTTP cache | Browser | Per HTTP caching rules and browser profile | Is the response stored locally and reused after logout? |
+| CDN/shared cache | CDN provider or reverse proxy | Can be shared across multiple users | Does the cache key distinguish every factor that changes the response? |
+| Origin/reverse proxy cache | Application infrastructure | Per proxy/cache configuration | Does the cache use the correct auth context and tenant? |
+| Service Worker Cache Storage | Website code | Per origin/storage partition | Does the service worker store private responses outside policy? |
+| Back/Forward Cache (BFCache) | Browser | Snapshot of document in history | Does an old page display sensitive data after logout or account switch? |
 
-Các lớp này độc lập. `Cache-Control: no-store` là chỉ thị cho HTTP caches; nó không phải lệnh xóa Cache Storage do service worker ghi thủ công, không purge CDN đã cấu hình sai và không nên được hiểu là cơ chế quản lý mọi trạng thái BFCache. Mỗi lớp cần policy và test riêng.
+These layers are independent. `Cache-Control: no-store` is a directive for HTTP caches; it is not a command to delete Cache Storage manually written by a service worker, does not purge a misconfigured CDN, and should not be treated as a mechanism managing all BFCache states. Each layer requires its own policy and tests.
 
-## 2. Trust boundary giữa browser, edge và origin
+## 2. Trust boundaries between browser, edge, and origin
 
-CDN thường kết thúc TLS public, đọc request, có thể giải mã body, xử lý cookie và thêm hoặc xóa header. Điều đó có nghĩa edge nằm trong trust boundary của ứng dụng.
+A CDN typically terminates public TLS, reads requests, may decrypt bodies, processes cookies, and adds or removes headers. This means the edge lies inside the application's trust boundary.
 
-Trước khi cấu hình, xác định:
+Before configuring, determine:
 
-- Browser kết nối TLS đến hostname nào và certificate nào được trình bày?
-- CDN có kết thúc TLS hay truyền TLS xuyên suốt đến origin?
-- CDN kết nối origin bằng HTTPS và có xác minh certificate/hostname không?
-- Origin có thể bị truy cập trực tiếp qua IP hoặc hostname nội bộ không?
-- Header nào do client gửi, header nào do edge tạo và header nào origin được phép tin?
-- Cache, WAF, bot rule và response transform chạy theo thứ tự nào?
-- Log nào ở edge và origin có chứa URL, cookie, token hoặc body không?
+- Which hostname does the browser establish TLS with, and which certificate is presented?
+- Does the CDN terminate TLS or pass TLS through to the origin?
+- Does the CDN connect to the origin over HTTPS, and does it verify certificates/hostnames?
+- Can the origin be accessed directly via IP or internal hostname?
+- Which headers come from the client, which are generated by the edge, and which is the origin allowed to trust?
+- In what order do cache, WAF, bot rules, and response transforms execute?
+- Do edge and origin logs contain URLs, cookies, tokens, or bodies?
 
-Một CDN được tin cậy có thể thực thi policy, nhưng không làm cho request từ browser trở nên đáng tin. Header như `X-Forwarded-For`, `X-Forwarded-Proto` hoặc custom client IP chỉ đáng tin nếu origin chỉ nhận request từ proxy được xác thực và proxy ghi đè giá trị do client gửi.
+A trusted CDN can enforce policies, yet it does not make requests from the browser trustworthy. Headers like `X-Forwarded-For`, `X-Forwarded-Proto`, or custom client IP headers are trustworthy only if the origin accepts requests exclusively from an authenticated proxy and the proxy overwrites client-supplied values.
 
-### 2.1. TLS từ browser đến edge và từ edge đến origin
+### 2.1. TLS from browser to edge and edge to origin
 
-TLS public bảo vệ request giữa browser và CDN edge. Nếu edge kết thúc TLS rồi gửi HTTP không mã hóa đến origin qua mạng không tin cậy, dữ liệu có thể bị đọc hoặc sửa trên chặng thứ hai.
+Public TLS protects requests between the browser and CDN edge. If the edge terminates TLS and then sends unencrypted HTTP to the origin over an untrusted network, data can be read or modified on the second leg.
 
-Yêu cầu vận hành:
+Operational requirements:
 
-- Dùng HTTPS cho mọi hostname public.
-- Edge kết nối origin bằng HTTPS; bật certificate validation và hostname verification.
-- Dùng certificate origin có hostname/SAN đúng; không tắt kiểm tra certificate để xử lý lỗi kết nối.
-- Cân nhắc mTLS hoặc authenticated origin pull nếu nhà cung cấp và kiến trúc hỗ trợ.
-- Chặn truy cập trực tiếp vào origin từ Internet nếu chỉ CDN được phép phục vụ traffic public.
-- Quản lý rotation certificate và theo dõi ngày hết hạn ở cả edge lẫn origin.
+- Use HTTPS for all public hostnames.
+- Connect from edge to origin over HTTPS; enable certificate validation and hostname verification.
+- Use origin certificates with valid hostnames/SANs; do not disable certificate checks to resolve connection errors.
+- Consider mTLS or authenticated origin pulls if supported by the provider and architecture.
+- Block direct Internet access to the origin if only the CDN is permitted to serve public traffic.
+- Manage certificate rotation and monitor expiration dates at both edge and origin.
 
-Ví dụ response public:
+Example public response:
 
 ```http
 HTTP/1.1 200 OK
@@ -90,46 +90,46 @@ Content-Type: text/html; charset=utf-8
 X-Content-Type-Options: nosniff
 ```
 
-Chỉ bật `includeSubDomains` hoặc HSTS preload sau khi mọi subdomain nằm trong phạm vi đã sẵn sàng HTTPS. HSTS có thể khiến browser không thể quay lại HTTP trong thời hạn policy; cấu hình sai trên domain có nhiều hệ thống cũ có thể gây gián đoạn.
+Enable `includeSubDomains` or HSTS preload only after all subdomains in scope are HTTPS-ready. HSTS can prevent browsers from falling back to HTTP for the policy duration; misconfiguration on domains with legacy systems can cause outages.
 
-### 2.2. Khóa origin khỏi truy cập vòng qua CDN
+### 2.2. Locking down the origin against bypassing the CDN
 
-Nếu attacker gọi trực tiếp origin, họ có thể bỏ qua WAF, rate limit, bot rule, header normalization hoặc access control tại edge. Origin nên chỉ nhận traffic từ CDN/gateway được tin cậy.
+If attackers call the origin directly, they can bypass the WAF, rate limits, bot rules, header normalization, or edge access controls. The origin should accept traffic only from trusted CDNs/gateways.
 
-Các biện pháp có thể kết hợp:
+Measures that can be combined:
 
-- Firewall/security group chỉ cho phép dải IP edge được cập nhật từ nhà cung cấp.
-- Authenticated origin pull hoặc mTLS để xác minh kết nối đến từ CDN.
-- Origin hostname riêng, không công khai trong nội dung hoặc DNS không cần thiết.
-- Xác minh `Host` và TLS SNI; từ chối hostname không thuộc danh sách.
-- Dùng network ACL và identity của gateway nội bộ khi có nhiều tầng proxy.
-- Giám sát request đến origin không có dấu hiệu CDN hợp lệ.
+- Firewall/security groups allowing only updated edge IP ranges from the provider.
+- Authenticated origin pull or mTLS to verify connections come from the CDN.
+- Dedicated origin hostname, not exposed in content or unnecessary DNS records.
+- Verification of `Host` and TLS SNI; rejecting unlisted hostnames.
+- Network ACLs and internal gateway identities when multiple proxy tiers exist.
+- Monitoring requests arriving at the origin without valid CDN indicators.
 
-Chỉ allowlist IP CDN có thể phức tạp khi dải IP thay đổi hoặc dùng chung cho nhiều tenant. Chỉ kiểm tra một header bí mật do edge thêm cũng chưa đủ nếu origin vẫn truy cập được và attacker có thể đoán/đọc header đó. Ưu tiên xác thực kết nối ở tầng network/TLS và giới hạn header trust.
+Allowlisting CDN IPs alone can be complex when IP ranges change or are shared across multiple tenants. Checking only a secret header added by the edge is insufficient if the origin remains reachable and attackers can guess or read that header. Prefer connection authentication at the network/TLS layer and limit header trust.
 
-### 2.3. Trust proxy headers
+### 2.3. Trusting proxy headers
 
-Origin có thể cần biết IP client hoặc scheme gốc để tạo redirect, audit hoặc rate limit. Không tin `X-Forwarded-For` hay `X-Forwarded-Proto` từ mọi kết nối.
+The origin may need the client IP or original scheme to construct redirects, audit logs, or rate limits. Do not trust `X-Forwarded-For` or `X-Forwarded-Proto` from arbitrary connections.
 
-Thiết kế đúng:
+Proper design:
 
-1. Firewall chỉ cho proxy đáng tin kết nối vào origin.
-2. Proxy loại bỏ header forwarding do client gửi.
-3. Proxy tạo lại header từ kết nối thực tế và chain proxy đã xác minh.
-4. Application chỉ tin số hop hoặc proxy cụ thể đã cấu hình.
-5. Log cả nguồn kết nối trực tiếp và client IP đã chuẩn hóa theo trust chain.
+1. Firewall allows only trusted proxies to connect to the origin.
+2. Proxies strip client-supplied forwarding headers.
+3. Proxies recreate headers from actual connections and verified proxy chains.
+4. The application trusts only the configured hop count or specific proxies.
+5. Log both the direct connection source and the client IP normalized along the trust chain.
 
-Nếu origin nhận trực tiếp từ Internet, attacker có thể tự đặt `X-Forwarded-Proto: https` hoặc `X-Forwarded-For` để làm sai redirect, secure-cookie logic hoặc audit. Không dùng header forwarding làm authentication.
+If the origin accepts direct traffic from the Internet, attackers can forge `X-Forwarded-Proto: https` or `X-Forwarded-For` to manipulate redirects, secure-cookie logic, or audits. Never use forwarding headers as authentication.
 
-## 3. Cache key và cache policy
+## 3. Cache keys and cache policies
 
-CDN dùng cache key để xác định response nào có thể được dùng lại cho request khác. Cache key thường dựa trên URL và có thể bổ sung query, header, cookie hoặc các yếu tố tùy cấu hình.
+A CDN uses a cache key to determine which response can be reused for another request. The cache key is typically based on the URL and may include queries, headers, cookies, or other configurable factors.
 
-Nguyên tắc quan trọng: nếu response thay đổi theo một yếu tố đầu vào, cache phải phân biệt yếu tố đó hoặc bypass cache. Nếu không, request của user A có thể nhận response được tạo cho user B.
+Key principle: if the response varies based on an input factor, the cache must distinguish that factor or bypass caching. Otherwise, user A's request could receive a response generated for user B.
 
 ### 3.1. Public static assets
 
-Tài nguyên có tên chứa content hash, ví dụ `app.8a4c1d.js`, thường phù hợp với cache dài hạn:
+Resources whose filenames include a content hash, such as `app.8a4c1d.js`, are usually well suited for long-term caching:
 
 ```http
 HTTP/1.1 200 OK
@@ -138,100 +138,100 @@ Cache-Control: public, max-age=31536000, immutable
 X-Content-Type-Options: nosniff
 ```
 
-Khi nội dung thay đổi, build tạo URL mới. `immutable` giúp browser không cần revalidate trong thời hạn freshness. Chỉ dùng cache dài cho asset thực sự bất biến; không tái sử dụng cùng URL cho nội dung đã thay đổi.
+When content changes, the build produces a new URL. `immutable` tells browsers they do not need to revalidate during the freshness lifetime. Use long caching only for truly immutable assets; never reuse the same URL for modified content.
 
-### 3.2. HTML và response động
+### 3.2. HTML and dynamic responses
 
-HTML có thể chứa dữ liệu theo user, nonce CSP, feature flag hoặc cấu hình tenant. Nếu CDN cache chung HTML đó, response có thể bị dùng lại cho người khác.
+HTML can contain user-specific data, CSP nonces, feature flags, or tenant configurations. If a CDN caches that HTML in a shared cache, the response may be served to someone else.
 
-Với trang cá nhân hoặc response chứa dữ liệu nhạy cảm, cấu hình rõ:
+For personal pages or responses containing sensitive data, configure explicitly:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-Đồng thời cấu hình CDN bypass cache cho route/session tương ứng. Không chỉ dựa vào một rule mặc định hoặc giả định CDN tự bypass khi thấy cookie.
+Simultaneously configure CDN cache bypass for the corresponding routes/sessions. Do not rely solely on a default rule or assume the CDN automatically bypasses when cookies are present.
 
-`private` ngăn shared cache lưu response theo HTTP caching semantics; `no-store` yêu cầu cache không lưu response. Nhưng cấu hình CDN có thể có custom rule ghi đè hoặc cache cưỡng bức. Cần kiểm tra behavior ở edge, không chỉ nhìn header origin.
+`private` prevents shared caches from storing responses under HTTP caching semantics; `no-store` instructs caches not to store responses. However, CDN configurations may have custom rules that override or force caching. Verify behavior at the edge, not just by inspecting origin headers.
 
-### 3.3. Bảng cache policy tham khảo
+### 3.3. Reference cache policy table
 
-| Loại nội dung | Policy thường dùng | Ghi chú |
+| Content type | Common policy | Notes |
 | --- | --- | --- |
-| JS/CSS/ảnh có content hash | `public, max-age=31536000, immutable` | URL mới cho mỗi build. |
-| Public image/font không đổi thường xuyên | `public, max-age` phù hợp | Có purge hoặc versioning khi thay đổi. |
-| HTML public không cá nhân hóa | `public, max-age` ngắn hoặc revalidate | Kiểm tra feature flag, locale và cookie có làm đổi body không. |
-| API public, dữ liệu chung | Cache có TTL ngắn và key rõ | Phân tích query/header làm thay đổi response. |
-| API cá nhân hoặc tenant-specific | `private, no-store` và CDN bypass | Không cache dùng chung theo session trừ khi có thiết kế partition rõ. |
-| Login, token, callback | Thường `no-store`, CDN bypass | Tránh cache redirect, state, code hoặc response xác thực. |
-| Response chứa `Set-Cookie` | Policy tường minh, thường bypass/no-store nếu session | Không dựa vào `Set-Cookie` một mình để ngăn cache. |
-| Download riêng tư | `private, no-store` hoặc signed delivery có scope | Xác minh cache key, authorization và TTL. |
+| Content-hashed JS/CSS/images | `public, max-age=31536000, immutable` | New URL per build. |
+| Infrequently changing public images/fonts | Appropriate `public, max-age` | Include purge or versioning on updates. |
+| Non-personalized public HTML | Short `public, max-age` or revalidate | Check whether feature flags, locale, and cookies alter the body. |
+| Public API, shared data | Short TTL cache with explicit key | Analyze queries/headers that alter the response. |
+| Personal or tenant-specific API | `private, no-store` and CDN bypass | Do not share-cache by session unless clearly partitioned by design. |
+| Login, token, callback | Usually `no-store`, CDN bypass | Avoid caching redirects, state, codes, or auth responses. |
+| Responses with `Set-Cookie` | Explicit policy, usually bypass/no-store if session-related | Do not rely on `Set-Cookie` alone to prevent caching. |
+| Private downloads | `private, no-store` or scoped signed delivery | Verify cache key, authorization, and TTL. |
 
-## 4. Cookie và Authorization qua CDN
+## 4. Cookies and Authorization through a CDN
 
-CDN có thể nhận request chứa `Cookie` hoặc `Authorization`. Nếu cache key không phân biệt user mà response phụ thuộc credential, cache shared có nguy cơ trả nhầm nội dung.
+A CDN may receive requests containing `Cookie` or `Authorization`. If the cache key does not distinguish users while the response depends on credentials, a shared cache risks serving the wrong content.
 
-### 4.1. Authenticated route
+### 4.1. Authenticated routes
 
-Với endpoint cần session cookie:
+For endpoints requiring a session cookie:
 
-- Bypass CDN cache theo route hoặc policy rõ.
-- Giữ authorization ở origin/application; không tin rằng request qua CDN đã được xác thực.
-- Trả `Cache-Control: private, no-store` cho dữ liệu cá nhân.
-- Không xóa `Cookie` trước khi origin cần nó để xác thực.
-- Không thêm cookie/session vào cache key như giải pháp mặc định; điều đó tạo cardinality cao và dễ gây lưu dữ liệu nhạy cảm trong shared cache.
-- Kiểm tra response `Set-Cookie` và mọi redirect trong luồng login.
+- Bypass CDN cache by explicit route or policy.
+- Keep authorization at the origin/application; never assume requests arriving through the CDN are authenticated.
+- Return `Cache-Control: private, no-store` for personal data.
+- Do not strip `Cookie` before the origin needs it for authentication.
+- Do not add cookies/sessions to the cache key as a default workaround; that creates high cardinality and risks storing sensitive data in shared caches.
+- Inspect `Set-Cookie` responses and all redirects in login flows.
 
-Không phải mọi CDN đều xử lý `Set-Cookie` giống nhau. Có cấu hình có thể cache response dù có `Set-Cookie`, có cấu hình bypass hoặc strip header. Phải kiểm tra tài liệu và rule cụ thể của nhà cung cấp.
+Not all CDNs handle `Set-Cookie` identically. Some configurations may cache responses despite `Set-Cookie`, while others bypass or strip the header. Check the specific provider's documentation and rules.
 
-### 4.2. Authorization header
+### 4.2. Authorization headers
 
-Response cho request có `Authorization` có các quy tắc shared-cache riêng theo HTTP semantics, nhưng CDN có thể có custom cache rule. Với API cá nhân, cấu hình bypass/no-store tường minh thay vì dựa vào default behavior.
+Responses to requests with `Authorization` have specific shared-cache rules under HTTP semantics, yet CDNs may have custom cache rules. For personal APIs, configure explicit bypass/no-store instead of relying on default behavior.
 
-Không loại bỏ `Authorization` ở edge trước khi origin kiểm tra. Nếu edge xác thực token thay origin, cần xác định rõ identity assertion được ký hoặc bảo vệ như thế nào và origin chỉ tin edge đã xác thực.
+Do not strip `Authorization` at the edge before origin checks. If the edge validates tokens on behalf of the origin, explicitly define how identity assertions are signed or protected and ensure the origin trusts only the authenticated edge.
 
-### 4.3. Không cache response cá nhân bằng Vary: Cookie một cách tùy tiện
+### 4.3. Do not cache personal responses arbitrarily with Vary: Cookie
 
-`Vary: Cookie` có thể làm cache phân biệt response theo toàn bộ Cookie header. Điều này dễ tạo nhiều cache variant, tăng chi phí và vẫn có thể sai nếu cookie không phải yếu tố duy nhất ảnh hưởng response. Với dữ liệu cá nhân, bypass cache thường dễ kiểm soát hơn.
+`Vary: Cookie` can cause caches to distinguish responses by the entire Cookie header. This easily explodes cache variants, increases costs, and can still fail if cookies are not the sole factor affecting the response. For personal data, bypassing cache is usually easier to control.
 
-Nếu có use case cache theo một segment công khai, hãy tạo cache key rõ với field không nhạy cảm, giới hạn số variant và chứng minh không thể trộn user/tenant. Không đưa session ID hoặc token vào cache key có thể bị log hoặc quan sát ở edge.
+If there is a use case to cache by a public segment, build an explicit cache key with non-sensitive fields, bound the number of variants, and prove users/tenants cannot be mixed. Do not include session IDs or tokens in cache keys that could be logged or observed at the edge.
 
-## 5. Vary và response thay đổi theo request header
+## 5. Vary and responses varying by request headers
 
-`Vary` thông báo response phụ thuộc vào request header nào. Shared cache cần dùng các header đó để phân biệt variant.
+`Vary` informs caches which request headers the response depends on. Shared caches must use those headers to distinguish variants.
 
-Ví dụ content negotiation:
+Example content negotiation:
 
 ```http
 Vary: Accept-Encoding
 ```
 
-Nếu response CORS phản chiếu origin đã allowlist:
+If a CORS response reflects an allowlisted origin:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Vary: Origin
 ```
 
-Nếu response thay đổi theo `Accept-Language`, cần cân nhắc `Vary: Accept-Language`. Với preflight được cache, response có thể phụ thuộc `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers`; cache key phải phản ánh các yếu tố liên quan hoặc bypass cache OPTIONS.
+If a response varies by `Accept-Language`, consider `Vary: Accept-Language`. For cached preflight responses, the response may depend on `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`; the cache key must reflect relevant factors or bypass OPTIONS caching.
 
-Không thêm `Vary: *` như một cách sửa cache key thông thường; nó có semantics riêng và có thể làm response không tái sử dụng được. Hãy xác định đúng request header làm thay đổi representation.
+Do not add `Vary: *` as a casual fix for cache keys; it carries specific semantics and can render responses un-reusable. Identify the exact request headers that alter representation.
 
-### 5.1. CORS và CDN
+### 5.1. CORS and CDN
 
-Giả sử API chỉ cho phép hai origin. Origin server có thể phản chiếu origin sau khi kiểm tra allowlist. Khi response được cache, nếu CDN không phân biệt Origin, response cho `app.example.com` có thể được trả cho `partner.example.net` với `Access-Control-Allow-Origin` sai.
+Suppose an API permits only two origins. The origin server may reflect the origin after checking an allowlist. When responses are cached, if the CDN does not distinguish Origin, a response for `app.example.com` could be served to `partner.example.net` with the wrong `Access-Control-Allow-Origin`.
 
-Yêu cầu:
+Requirements:
 
-- Chỉ phản chiếu origin sau khi kiểm tra allowlist chính xác.
-- Gửi `Vary: Origin` khi response thay đổi theo Origin.
-- Đảm bảo CDN tôn trọng `Vary` hoặc cấu hình cache key tương đương.
-- Với credentialed CORS, không dùng `Access-Control-Allow-Origin: *`.
-- Kiểm soát `Access-Control-Allow-Credentials`, method và allowed headers.
-- Xem xét bypass cache cho preflight hoặc tạo cache key đủ `Origin`, method và requested headers.
-- Không cho CDN tự thêm wildcard CORS header vào mọi response.
+- Reflect an origin only after exact allowlist validation.
+- Send `Vary: Origin` when responses vary by Origin.
+- Ensure the CDN honors `Vary` or configures an equivalent cache key.
+- For credentialed CORS, never use `Access-Control-Allow-Origin: *`.
+- Control `Access-Control-Allow-Credentials`, methods, and allowed headers.
+- Consider bypassing cache for preflight or building a cache key covering `Origin`, method, and requested headers.
+- Do not allow the CDN to automatically inject wildcard CORS headers onto every response.
 
-Ví dụ preflight response:
+Example preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -242,380 +242,380 @@ Access-Control-Allow-Headers: Authorization, Content-Type
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Đây là ví dụ cho một allowlisted origin. Nếu không cần credentialed cross-origin request, tránh bật credentials. CORS không thay authorization và không ngăn mọi cross-site request được gửi.
+This is an example for an allowlisted origin. If credentialed cross-origin requests are not needed, avoid enabling credentials. CORS does not replace authorization and does not prevent cross-site requests from being sent.
 
-## 6. CSP và security headers ở edge
+## 6. CSP and security headers at the edge
 
-CDN có thể thêm, sửa hoặc xóa response headers. Nếu origin và edge cùng phát security header, có thể xuất hiện nhiều giá trị hoặc policy mâu thuẫn. Browser sẽ xử lý theo semantics của từng header; không giả định header sau cùng luôn ghi đè header trước.
+A CDN can add, modify, or remove response headers. If both origin and edge emit security headers, multiple values or conflicting policies can appear. Browsers process each header according to its own semantics; do not assume the last header always overrides the first.
 
 ### 6.1. CSP
 
-Một CSP có thể được phát từ origin hoặc edge:
+A CSP may be emitted from the origin or the edge:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Rà soát:
+Review:
 
-- Một nơi có ownership rõ cho policy enforcing.
-- CDN không thêm CSP thứ hai làm policy vô tình chặt hơn hoặc không tương thích.
-- HTML và CSP header được cập nhật đồng bộ.
-- Nonce CSP không bị tái sử dụng do cache shared.
-- Report endpoint và CSP report không bị cache sai hoặc làm lộ dữ liệu.
-- `frame-ancestors` áp dụng cho document response ở edge thực tế.
+- Clear single ownership for the enforcing policy.
+- The CDN does not add a second CSP that unintentionally tightens or breaks compatibility.
+- HTML and CSP headers are updated in sync.
+- CSP nonces are not reused due to shared caching.
+- Report endpoints and CSP reports are not mis-cached or leaking data.
+- `frame-ancestors` actually applies to document responses at the edge.
 
-### 6.2. CSP nonce và HTML caching
+### 6.2. CSP nonces and HTML caching
 
-Nonce phải khó đoán và gắn với response cụ thể. Nếu CDN cache HTML có nonce trong body cùng CSP header, nhiều người dùng có thể nhận cùng nonce trong thời gian cache. Điều này làm suy yếu mục đích của nonce và có thể tạo vấn đề khi HTML/header bị tách phiên bản.
+Nonces must be unpredictable and bound to a specific response. If a CDN caches HTML containing a nonce in the body along with the CSP header, multiple users may receive the same nonce during the cache lifetime. This weakens the purpose of nonces and can cause issues if HTML and headers become version-mismatched.
 
-Các lựa chọn:
+Options:
 
-- Không cache shared HTML có nonce; dùng `private, no-store` hoặc bypass cache.
-- Sinh nonce mới ở edge cho mỗi response và đồng bộ nonce giữa HTML/header sau khi transform.
-- Với nội dung tĩnh, cân nhắc hash-based CSP khi phù hợp.
-- Không dùng `unsafe-inline` để xử lý lỗi nonce do cache.
+- Do not share-cache HTML containing nonces; use `private, no-store` or bypass cache.
+- Generate a fresh nonce at the edge per response and synchronize the nonce between HTML and header after transformation.
+- For static content, consider hash-based CSP when appropriate.
+- Do not use `unsafe-inline` to work around cache-related nonce errors.
 
-Nếu CDN có HTML rewrite hoặc edge function, test body và CSP header sau transform trên nhiều request riêng biệt, không chỉ kiểm tra response origin.
+If the CDN performs HTML rewrites or edge functions, test both the body and CSP header after transformation across multiple separate requests, not just the origin response.
 
-### 6.3. Các header khác
+### 6.3. Other headers
 
-Header nên được kiểm tra tại browser-facing response:
+Headers to verify on browser-facing responses:
 
-| Header | Mục đích | Điểm cần rà soát ở CDN |
+| Header | Purpose | Points to review at CDN |
 | --- | --- | --- |
-| `Strict-Transport-Security` | Yêu cầu browser dùng HTTPS cho host. | Chỉ phát trên HTTPS; `includeSubDomains`/preload phải phù hợp toàn bộ domain. |
-| `X-Content-Type-Options: nosniff` | Hạn chế MIME sniffing trong các context được chuẩn hóa. | Không bị xóa hoặc áp dụng sai loại response. |
-| `Content-Security-Policy` | Giới hạn resource/script/frame. | Không duplicate hoặc ghi đè sai; nonce/hash nhất quán. |
-| `Referrer-Policy` | Giới hạn referrer gửi đi. | Áp dụng cho HTML/document; không để edge rule yếu hơn policy origin ngoài dự kiến. |
-| `Cross-Origin-Opener-Policy` | Cô lập browsing context/opener. | Giữ header trên document response; kiểm tra popup/SSO. |
-| `Cross-Origin-Embedder-Policy` | Điều kiện embed tài nguyên cross-origin cho cross-origin isolation. | Kiểm tra tài nguyên bên thứ ba và response header tương ứng. |
-| `Cross-Origin-Resource-Policy` | Giới hạn context được tải resource. | Đảm bảo policy phù hợp CDN asset và embed use case. |
-| `Permissions-Policy` | Giới hạn browser features trong document/frame. | Không thêm quyền rộng hoặc xóa policy tại edge. |
-| `X-Frame-Options` | Legacy framing control. | Không mâu thuẫn với CSP `frame-ancestors`; ưu tiên policy CSP hiện đại. |
-| `Cache-Control` | Điều khiển HTTP cache. | CDN custom rule không được vô tình override cho response riêng tư. |
+| `Strict-Transport-Security` | Instructs browser to use HTTPS for the host. | Emit only over HTTPS; `includeSubDomains`/preload must fit the entire domain. |
+| `X-Content-Type-Options: nosniff` | Restricts MIME sniffing in standardized contexts. | Not stripped or applied to the wrong response types. |
+| `Content-Security-Policy` | Restricts resources/scripts/frames. | Not duplicated or improperly overridden; nonces/hashes consistent. |
+| `Referrer-Policy` | Restricts outgoing referrers. | Applied to HTML/documents; edge rules must not weaken origin policy unexpectedly. |
+| `Cross-Origin-Opener-Policy` | Isolates browsing contexts/openers. | Preserved on document responses; test popups/SSO. |
+| `Cross-Origin-Embedder-Policy` | Governs cross-origin resource embedding for cross-origin isolation. | Check third-party resources and corresponding response headers. |
+| `Cross-Origin-Resource-Policy` | Limits contexts permitted to load a resource. | Ensure policy suits CDN assets and embedding use cases. |
+| `Permissions-Policy` | Restricts browser features in documents/frames. | Do not grant broad permissions or strip policy at edge. |
+| `X-Frame-Options` | Legacy framing control. | Does not conflict with CSP `frame-ancestors`; prefer modern CSP policy. |
+| `Cache-Control` | Controls HTTP caching. | CDN custom rules must not accidentally override private responses. |
 
 ## 7. Web cache poisoning
 
-Web cache poisoning xảy ra khi attacker khiến cache lưu response bị ảnh hưởng bởi input không được đưa vào cache key, sau đó response đó được phục vụ cho request khác.
+Web cache poisoning occurs when an attacker causes a cache to store a response influenced by inputs excluded from the cache key, and that response is subsequently served to other requests.
 
-Ví dụ khái quát:
+High-level example:
 
-- Application tạo link tuyệt đối hoặc redirect dựa trên `Host`/forwarded host.
-- CDN cache response theo path nhưng không phân biệt header host/variant làm thay đổi body.
-- Attacker gửi header bất thường khiến origin tạo nội dung bị ảnh hưởng.
-- CDN lưu response đó và phục vụ lại cho user khác cùng cache key.
+- An application builds absolute links or redirects based on `Host`/forwarded host.
+- The CDN caches responses by path without distinguishing the host/variant headers that alter the body.
+- An attacker sends unusual headers causing the origin to generate influenced content.
+- The CDN stores that response and serves it to other users sharing the same cache key.
 
-### 7.1. Unkeyed input
+### 7.1. Unkeyed inputs
 
-Một request header hoặc query có thể ảnh hưởng response nhưng không nằm trong cache key. Các ứng viên cần rà soát:
+A request header or query parameter may influence the response while absent from the cache key. Candidates to audit:
 
-- `Host` và forwarded host/proto.
-- `Origin` nếu response CORS thay đổi theo origin.
+- `Host` and forwarded host/proto.
+- `Origin` if CORS responses vary by origin.
 - `Accept`, `Accept-Language`, `Accept-Encoding`.
-- Custom header được dùng để chọn tenant, locale, experiment hoặc feature.
-- Query parameter có ảnh hưởng body nhưng bị bỏ khỏi cache key.
-- Cookie hoặc Authorization khi response phụ thuộc user/session.
+- Custom headers used to select tenant, locale, experiment, or feature.
+- Query parameters affecting the body yet stripped from the cache key.
+- Cookies or Authorization when responses depend on user/session.
 
-Không phải mọi header đều cần thêm vào cache key. Hãy loại bỏ hoặc chuẩn hóa input không cần thiết ở edge/origin, hoặc bypass cache cho route có response phụ thuộc input đó.
+Not every header belongs in the cache key. Strip or normalize unnecessary inputs at edge/origin, or bypass caching for routes whose responses depend on those inputs.
 
 ### 7.2. Cache key normalization
 
-CDN và origin cần diễn giải URL nhất quán. Các khác biệt như thứ tự query, percent-encoding, dấu slash, path case, duplicate parameter hoặc encoded path separator có thể khiến edge và origin chọn resource khác nhau.
+CDN and origin must interpret URLs consistently. Differences such as query order, percent-encoding, slashes, path case, duplicate parameters, or encoded path separators can cause edge and origin to select different resources.
 
-Rà soát:
+Audit:
 
-- Quy tắc canonicalization path/query ở edge và application.
-- Cách xử lý duplicate query parameter.
-- Percent-encoding và double encoding.
-- Trailing slash, path case và dot segment.
-- Host header và alternate hostname.
-- Query parameter tracking có thể bỏ khỏi key chỉ khi chắc chắn không ảnh hưởng response.
+- Path/query canonicalization rules at edge and application.
+- Handling of duplicate query parameters.
+- Percent-encoding and double encoding.
+- Trailing slashes, path case, and dot segments.
+- Host headers and alternate hostnames.
+- Tracking query parameters may be dropped from the key only when guaranteed not to affect responses.
 
-Không bỏ query khỏi cache key hàng loạt. Nếu query điều khiển nội dung hoặc quyền, việc bỏ nó có thể trả nhầm response. Cache key cần đủ chính xác nhưng tránh chứa token hoặc dữ liệu nhạy cảm không cần thiết.
+Do not strip queries from cache keys indiscriminately. If a query controls content or permissions, dropping it can serve wrong responses. Cache keys must be sufficiently precise while avoiding unnecessary tokens or sensitive data.
 
-### 7.3. Phòng vệ
+### 7.3. Defenses
 
-- Cache allowlist theo route/resource thay vì cache mọi response mặc định.
-- Chỉ cache GET/HEAD và loại response đã xác định là public; không cache unsafe method.
-- Validate `Host` và forwarded headers tại edge/origin.
-- Chuẩn hóa URL nhất quán trước khi cache và trước khi route đến origin.
-- Không để untrusted header/query điều khiển redirect hoặc nội dung response.
-- Dùng `Vary` hoặc cache key tùy chỉnh cho yếu tố thực sự làm thay đổi representation.
-- Bypass cache cho authenticated/dynamic route.
-- Kiểm tra response sau nhiều request với input khác nhau để xác nhận không bị trộn.
+- Cache allowlist by route/resource rather than caching all responses by default.
+- Cache only GET/HEAD and responses explicitly classified as public; never cache unsafe methods.
+- Validate `Host` and forwarded headers at edge/origin.
+- Normalize URLs consistently before caching and before routing to origin.
+- Never allow untrusted headers/queries to control redirects or response content.
+- Use `Vary` or custom cache keys for factors that genuinely alter representation.
+- Bypass cache for authenticated/dynamic routes.
+- Test responses across multiple requests with varying inputs to confirm no mix-up.
 
 ## 8. Web cache deception
 
-Web cache deception là tình huống attacker khiến một URL chứa dữ liệu cá nhân bị xử lý như tài nguyên tĩnh bởi cache, trong khi origin vẫn trả nội dung tài khoản. Ví dụ khái quát là thêm một suffix có vẻ giống file tĩnh vào route cá nhân, trong khi application routing bỏ qua suffix đó nhưng CDN cache rule lại coi URL là asset.
+Web cache deception is a situation where an attacker causes a URL containing personal data to be treated as a static resource by a cache, while the origin still returns account content. A high-level example is appending a static-looking suffix to a personal route where application routing ignores the suffix while CDN cache rules treat the URL as an asset.
 
-Rủi ro xuất hiện khi:
+Risks arise when:
 
-- CDN cache dựa trên phần mở rộng `.css`, `.jpg`, `.js` mà không xác minh resource thực sự public.
-- Application route linh hoạt hoặc bỏ qua phần path không mong đợi.
-- Response riêng tư không có `private, no-store`.
-- Cache key/route normalization khác giữa edge và origin.
+- The CDN caches based on extensions like `.css`, `.jpg`, `.js` without verifying the resource is genuinely public.
+- Application routing is permissive or ignores unexpected trailing path segments.
+- Private responses lack `private, no-store`.
+- Cache key/route normalization differs between edge and origin.
 
-Phòng vệ:
+Defenses:
 
-- Không cache theo phần mở rộng đơn thuần nếu origin có dynamic route.
-- Bypass cache cho route account/API/session bất kể suffix.
-- Origin trả `Cache-Control: private, no-store` cho response cá nhân.
-- Dùng route allowlist rõ cho static asset.
-- Kiểm thử URL biến thể có suffix, duplicate slash, encoded path và query.
-- Kiểm tra response cache status từ edge sau request đầu tiên và request thứ hai.
+- Never cache purely by file extension if the origin has dynamic routes.
+- Bypass cache for account/API/session routes regardless of suffix.
+- Origin returns `Cache-Control: private, no-store` for personal responses.
+- Use explicit route allowlists for static assets.
+- Test URL variants with suffixes, duplicate slashes, encoded paths, and queries.
+- Inspect edge response cache status after first and second requests.
 
-## 9. Redirect, error response và status code
+## 9. Redirects, error responses, and status codes
 
-CDN có thể cache redirect hoặc error response theo default TTL hoặc custom rule. Redirect login, callback, 404 và 5xx cần được xem xét riêng.
+CDNs may cache redirects or error responses per default TTLs or custom rules. Login redirects, callbacks, 404s, and 5xx responses require separate review.
 
-- Không cache redirect chứa `state`, authorization code, session context hoặc URL cá nhân.
-- Không cache 401/403 theo user chung nếu response phụ thuộc session.
-- Không cache 404/500 dài hạn khi deployment hoặc origin có thể phục hồi nhanh.
-- Kiểm tra `Location` không phản chiếu untrusted Host hoặc open redirect parameter.
-- Đảm bảo redirect HTTP → HTTPS không tạo vòng lặp do edge/origin hiểu sai `X-Forwarded-Proto`.
-- Kiểm tra CDN không biến response riêng tư thành trang lỗi public có chứa thông tin nội bộ.
+- Do not cache redirects containing `state`, authorization codes, session context, or personal URLs.
+- Do not cache 401/403 generically across users if responses depend on session.
+- Do not cache 404/500 long-term when deployments or origins can recover quickly.
+- Verify `Location` does not reflect untrusted Host headers or open redirect parameters.
+- Ensure HTTP → HTTPS redirects do not loop due to edge/origin misinterpreting `X-Forwarded-Proto`.
+- Verify the CDN does not convert private responses into public error pages exposing internal details.
 
-Nếu dùng stale-if-error hoặc serve-stale, chỉ áp dụng cho nội dung public đã xác định. Không dùng stale cache để tiếp tục phục vụ dữ liệu riêng tư sau khi session hoặc quyền đã bị thu hồi.
+If using stale-if-error or serve-stale, apply only to defined public content. Never use stale cache to keep serving private data after sessions or permissions have been revoked.
 
-## 10. Signed URL và signed cookie
+## 10. Signed URLs and signed cookies
 
-Signed URL/cookie thường được dùng để cấp quyền tải asset hoặc file private qua CDN mà không phải chuyển toàn bộ byte qua application server. Chúng là bearer credential: ai có URL/cookie hợp lệ đều có thể sử dụng trong phạm vi chữ ký cho phép.
+Signed URLs/cookies are commonly used to grant permission to download private assets or files via CDN without routing every byte through application servers. They are bearer credentials: anyone holding a valid URL/cookie can use it within the signature's permitted scope.
 
-Một thiết kế an toàn cần giới hạn:
+A secure design must constrain:
 
-- Resource/object cụ thể hoặc path hẹp.
-- HTTP method được phép.
-- Thời gian hết hạn ngắn phù hợp nhu cầu.
-- IP/device binding chỉ khi phù hợp và không gây lỗi cho mạng di động/proxy.
-- Content disposition và loại response nếu cần.
-- Quyền download/read, không vô tình cấp write/list.
-- Khả năng revoke hoặc rotate key khi nghi ngờ bị lộ.
+- Specific resource/object or narrow path.
+- Permitted HTTP methods.
+- Short expiration suited to the need.
+- IP/device binding only when appropriate and without breaking mobile/proxy networks.
+- Content disposition and response type if needed.
+- Download/read permission, without unintentionally granting write/list.
+- Ability to revoke or rotate keys if compromise is suspected.
 
-Không đưa token vào log, analytics, referrer hoặc error message. Query string của signed URL có thể xuất hiện trong browser history, CDN log, proxy log và screenshot. Dùng `Referrer-Policy: no-referrer` hoặc policy phù hợp cho trang chứa link; hạn chế third-party resource trên trang đó.
+Never place tokens in logs, analytics, referrers, or error messages. Signed URL query strings can appear in browser history, CDN logs, proxy logs, and screenshots. Use `Referrer-Policy: no-referrer` or an appropriate policy on pages containing links; minimize third-party resources on those pages.
 
-### 10.1. Cache signed content
+### 10.1. Caching signed content
 
-CDN có thể cache file theo object URL trong khi kiểm tra chữ ký trước khi phục vụ. Cần bảo đảm chữ ký được xác minh cho mỗi request trước khi trả cache hit, hoặc cache key/policy thực thi đúng thời hạn và scope. Không giả định cache hit bỏ qua authorization an toàn.
+A CDN may cache files by object URL while checking the signature before serving. Ensure signatures are verified on every request prior to serving a cache hit, or that cache keys/policies accurately enforce expiration and scope. Never assume cache hits bypass authorization safely.
 
-Kiểm thử:
+Testing:
 
-- URL hết hạn không truy cập được dù object còn trong cache.
-- Token cho object A không tải được object B.
-- Method không được ký bị từ chối.
-- Token bị revoke hoặc signing key rotate có hiệu lực theo SLA đã công bố.
-- Cache không phục vụ response đã hết quyền sau TTL/invalidation.
-- Log edge không lưu đầy đủ chữ ký.
+- Expired URLs cannot be accessed even if the object remains in cache.
+- A token for object A cannot download object B.
+- Unsigned methods are rejected.
+- Revoked tokens or rotated signing keys take effect within published SLAs.
+- Cache does not serve expired-authorization responses after TTL/invalidation.
+- Edge logs do not store full signatures.
 
-## 11. Purge và cache invalidation
+## 11. Purging and cache invalidation
 
-Khi nội dung thay đổi hoặc quyền bị thu hồi, hệ thống cần biết cache nào phải xóa và mất bao lâu để thay đổi có hiệu lực.
+When content changes or permissions are revoked, the system must know which caches must be cleared and how long changes take to take effect.
 
-Các cơ chế:
+Mechanisms:
 
-- Versioned URL/content hash: tạo URL mới cho asset mới.
-- Purge theo URL: xóa một object hoặc route cụ thể.
-- Purge theo tag/surrogate key: xóa nhóm nội dung liên quan.
-- TTL: chờ cache tự hết hạn.
-- Revalidation với ETag/Last-Modified: cache hỏi origin trước khi dùng lại.
-- Browser cache policy: kiểm soát lưu và revalidate ở client.
-- Service worker update/cache cleanup: xóa cache do ứng dụng quản lý.
+- Versioned URLs/content hashes: generate new URLs for new assets.
+- Purge by URL: delete a specific object or route.
+- Purge by tag/surrogate key: delete groups of related content.
+- TTL: wait for cache expiration.
+- Revalidation with ETag/Last-Modified: cache checks origin before reusing.
+- Browser cache policy: controls client-side storage and revalidation.
+- Service worker updates/cache cleanup: deletes application-managed caches.
 
-Purge CDN không xóa browser HTTP cache, Cache Storage, dữ liệu IndexedDB hoặc BFCache. Khi logout/account switch, cần dọn state ở application/browser và revoke session phía server; không trông chờ purge CDN xử lý mọi lớp.
+CDN purging does not clear browser HTTP caches, Cache Storage, IndexedDB data, or BFCache. Upon logout/account switching, clean up application/browser state and revoke sessions server-side; do not expect CDN purging to handle every layer.
 
-### 11.1. Purge cho nội dung nhạy cảm
+### 11.1. Purging sensitive content
 
-Nếu response riêng tư vô tình bị cache:
+If a private response is accidentally cached:
 
-1. Bypass cache ngay cho route liên quan.
-2. Purge object/tag và kiểm tra edge POP cần thiết.
-3. Xác minh origin trả `private, no-store`.
-4. Kiểm tra browser/service worker cache và account state.
-5. Xác định response có thể đã được phục vụ cho user khác không.
-6. Giữ log metadata phục vụ điều tra nhưng không xuất credential.
-7. Sửa cache key/rule gốc và thêm regression test.
+1. Immediately bypass cache for the affected route.
+2. Purge objects/tags and verify across necessary edge POPs.
+3. Verify the origin returns `private, no-store`.
+4. Check browser/service worker caches and account state.
+5. Determine whether the response could have been served to other users.
+6. Retain log metadata for investigation without exporting credentials.
+7. Fix the root cache key/rule and add regression tests.
 
-Không chỉ purge một URL nếu cùng lỗi áp dụng cho nhiều biến thể query, host, encoding hoặc path. Xác định phạm vi cache key bị ảnh hưởng.
+Do not purge only a single URL if the same bug applies across query, host, encoding, or path variants. Identify the full affected cache key scope.
 
-## 12. WAF, DDoS và rate limiting ở edge
+## 12. WAF, DDoS, and rate limiting at the edge
 
-CDN có thể giảm tác động của volumetric DDoS và lọc một số request độc hại trước origin. WAF có thể kiểm tra URL, header, body, bot signal và rate pattern.
+A CDN can absorb volumetric DDoS impact and filter some malicious requests before the origin. A WAF can inspect URLs, headers, bodies, bot signals, and rate patterns.
 
-Nhưng edge security có giới hạn:
+However, edge security has limits:
 
-- WAF không thay thế authorization ở application.
-- Rate limit theo IP có thể ảnh hưởng người dùng chung NAT hoặc mobile carrier.
-- Bot detection có thể tạo false positive với crawler hợp lệ, accessibility tool hoặc client privacy.
-- WAF không hiểu đầy đủ business state và không thể xác minh mọi CSRF token/session binding nếu không tích hợp application.
-- Cache có thể hấp thụ request nhưng không bảo vệ endpoint động nếu bypass cache.
+- WAF does not replace application authorization.
+- IP-based rate limiting can impact users sharing NAT or mobile carriers.
+- Bot detection can generate false positives for legitimate crawlers, accessibility tools, or privacy-focused clients.
+- WAF does not understand full business state and cannot verify all CSRF tokens/session bindings without application integration.
+- Caching absorbs requests yet does not protect dynamic endpoints that bypass cache.
 
-Thiết kế rate limit theo nhiều chiều:
+Design multi-dimensional rate limits:
 
-- IP/network ở mức edge.
-- Session/principal/tenant ở application.
-- Route và action risk.
-- Request rate, concurrency, bytes và thời gian xử lý.
-- Login, password reset, export, download và endpoint tốn tài nguyên.
+- IP/network at the edge.
+- Session/principal/tenant at the application.
+- Route and action risk.
+- Request rate, concurrency, bytes, and processing time.
+- Login, password reset, export, download, and resource-intensive endpoints.
 
-Khi edge chặn request, trả response ổn định, không tiết lộ rule nội bộ và ghi event có request ID. Đảm bảo request ID được chuyển đến origin khi request được forward.
+When the edge blocks a request, return a stable response without exposing internal rules and log an event with a request ID. Ensure request IDs are forwarded to the origin when requests pass through.
 
-## 13. Edge functions và header transformation
+## 13. Edge functions and header transformation
 
-Một số CDN hỗ trợ edge worker/function để rewrite URL, thay header, xác thực signed request, xử lý redirect hoặc render response gần người dùng. Code chạy ở edge trở thành một phần của security-critical application path.
+Some CDNs support edge workers/functions to rewrite URLs, modify headers, validate signed requests, handle redirects, or render responses near users. Code running at the edge becomes part of the security-critical application path.
 
-Rà soát:
+Audit:
 
-- Source code, dependency và release của edge function có owner không?
-- Có kiểm tra input URL/header/query và giới hạn body size không?
-- Function có xóa header do client giả mạo trước khi tạo trusted header không?
-- Có thể vô tình đưa cookie/token vào cache key hoặc log không?
-- Có giữ nguyên `Cache-Control`, `Vary`, `Set-Cookie`, CSP và CORS semantics không?
-- Có timeout, CPU/memory limit và fallback an toàn không?
-- Có test trên nhiều POP hoặc staging environment không?
-- Rollback có thể thực hiện nhanh khi edge deployment lỗi không?
+- Do edge function source code, dependencies, and releases have owners?
+- Are URL/header/query inputs validated and body sizes bounded?
+- Does the function strip client-spoofed headers before generating trusted headers?
+- Could cookies/tokens accidentally enter cache keys or logs?
+- Are `Cache-Control`, `Vary`, `Set-Cookie`, CSP, and CORS semantics preserved?
+- Are timeouts, CPU/memory limits, and safe fallbacks configured?
+- Are tests run across multiple POPs or staging environments?
+- Can rollbacks be executed quickly if an edge deployment fails?
 
-Không đặt secret dài hạn trong code hoặc biến môi trường không được bảo vệ. Dùng secret management của nhà cung cấp, hạn chế scope và có quy trình rotation.
+Do not store long-lived secrets in code or unprotected environment variables. Use the provider's secret management, restrict scope, and maintain a rotation process.
 
-## 14. Logging và quyền riêng tư ở CDN
+## 14. Logging and privacy at the CDN
 
-CDN log thường thấy hostname, path, query, IP, user agent, status, cache status và đôi khi request/response header. Các dữ liệu này có thể chứa thông tin cá nhân hoặc credential.
+CDN logs typically capture hostnames, paths, queries, IPs, user agents, status codes, cache status, and sometimes request/response headers. Such data can contain personal information or credentials.
 
-Thiết kế logging:
+Logging design:
 
-- Loại bỏ hoặc redact Authorization, Cookie, Set-Cookie và signed query parameter.
-- Không log body mặc định; nếu cần forensic, dùng allowlist field và retention ngắn.
-- Chuẩn hóa path/route để tránh ghi email, account ID hoặc dữ liệu cá nhân trong URL.
-- Giới hạn quyền truy cập log edge; phân tách quyền vận hành và quyền đọc dữ liệu nhạy cảm.
-- Đồng bộ request ID giữa edge, gateway và application.
-- Thiết lập retention, region/data residency và quy trình export theo chính sách tổ chức.
-- Kiểm tra vendor support, subprocessor và quyền truy cập support của nhà cung cấp.
-- Không gửi URL có signed token đến analytics hoặc third-party monitoring.
+- Strip or redact Authorization, Cookie, Set-Cookie, and signed query parameters.
+- Do not log bodies by default; if needed for forensics, use field allowlists and short retention.
+- Normalize paths/routes to avoid recording emails, account IDs, or personal data in URLs.
+- Restrict access to edge logs; separate operational permissions from sensitive-data read permissions.
+- Correlate request IDs across edge, gateway, and application.
+- Set retention, region/data residency, and export processes per organizational policy.
+- Review vendor support, subprocessors, and provider support access permissions.
+- Never send URLs with signed tokens to analytics or third-party monitoring.
 
-Edge log nên đủ để điều tra cache hit/miss, rule ID, status và latency mà không lưu credential. Nếu cần xác định user, dùng pseudonymous key được quản lý ở application thay vì ghi session cookie.
+Edge logs should suffice to investigate cache hit/miss, rule IDs, statuses, and latencies without storing credentials. When user identification is needed, use application-managed pseudonymous keys instead of logging session cookies.
 
-## 15. Monitoring và cảnh báo CDN security
+## 15. CDN security monitoring and alerting
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Cache hit ratio theo route class | Phát hiện cache behavior thay đổi bất thường. |
-| Cache status của route private | Xác minh endpoint riêng tư luôn bypass hoặc không cache. |
-| Origin request rate | Nhận biết cache miss spike hoặc traffic bypass. |
-| 4xx/5xx theo edge/origin | Phân biệt edge block với lỗi application. |
-| WAF rule hit theo rule ID | Theo dõi pattern bị chặn và false positive. |
-| TLS handshake/certificate errors | Phát hiện certificate hết hạn hoặc cấu hình origin TLS sai. |
-| CORS preflight/response failures | Phát hiện header bị thiếu hoặc cache variant sai. |
-| CSP violation/report rate | Phát hiện header drift hoặc script/resource mới. |
-| Purge latency/failure | Đo thời gian nội dung cũ còn có thể được phục vụ. |
-| Signed URL expiry/rejection | Phát hiện token reuse, hết hạn hoặc sai scope. |
-| Origin direct-access attempts | Phát hiện traffic đi vòng qua CDN. |
+| Cache hit ratio by route class | Detect abnormal changes in caching behavior. |
+| Cache status of private routes | Verify private endpoints always bypass or remain uncached. |
+| Origin request rate | Identify cache miss spikes or traffic bypasses. |
+| 4xx/5xx by edge/origin | Distinguish edge blocks from application errors. |
+| WAF rule hits by rule ID | Track blocked patterns and false positives. |
+| TLS handshake/certificate errors | Detect expired certificates or misconfigured origin TLS. |
+| CORS preflight/response failures | Detect missing headers or wrong cache variants. |
+| CSP violation/report rate | Detect header drift or new scripts/resources. |
+| Purge latency/failure | Measure how long stale content might still be served. |
+| Signed URL expiry/rejection | Detect token reuse, expiration, or wrong scope. |
+| Origin direct-access attempts | Detect traffic bypassing the CDN. |
 
-Không dùng raw URL/query, token, cookie hoặc IP đầy đủ làm metric label. Phân nhóm theo route template, POP, rule ID, cache policy và origin class để hạn chế cardinality.
+Do not use raw URLs/queries, tokens, cookies, or full IPs as metric labels. Group by route template, POP, rule ID, cache policy, and origin class to bound cardinality.
 
-### 15.1. Alert gợi ý
+### 15.1. Suggested alerts
 
-- Route private có cache hit hoặc edge cache status không phải bypass.
-- CORS response cho một origin khác với allowlist hoặc cache variant bị trộn.
-- CSP/HSTS/security header biến mất sau deploy CDN.
-- Origin nhận traffic trực tiếp không có authenticated proxy context.
-- Tăng đột biến WAF block trên endpoint login hoặc payment sau thay đổi rule.
-- Signed URL hết hạn vẫn tải được file từ cache.
-- Purge thất bại hoặc vượt SLA với nội dung bị thu hồi.
-- TLS origin validation failure hoặc certificate sắp hết hạn.
+- Private route records cache hits or an edge cache status other than bypass.
+- CORS response returns an origin outside the allowlist or mixed cache variants.
+- CSP/HSTS/security headers disappear after a CDN deployment.
+- Origin receives direct traffic lacking authenticated proxy context.
+- Sudden spike in WAF blocks on login or payment endpoints after rule changes.
+- Expired signed URLs still successfully download files from cache.
+- Purges fail or exceed SLA for revoked content.
+- TLS origin validation failures or expiring certificates.
 
-Ngưỡng alert cần dựa trên baseline và impact. Một cache hit trên static asset là bình thường; cache hit trên route trả dữ liệu cá nhân có thể là sự cố nghiêm trọng.
+Alert thresholds should be grounded in baselines and impact. A cache hit on a static asset is normal; a cache hit on a route returning personal data can be a critical incident.
 
-## 16. Kiểm thử CDN và browser security
+## 16. Testing CDN and browser security
 
-Kiểm thử cần đi qua hostname public/CDN thật của staging, không chỉ gọi origin trực tiếp. So sánh response từ edge với response origin để phát hiện header rewrite, cache key mismatch và policy drift.
+Testing must go through the real public/CDN hostname in staging, not just call the origin directly. Compare edge responses against origin responses to catch header rewrites, cache key mismatches, and policy drift.
 
-### 16.1. Kiểm tra cache hit/miss
+### 16.1. Checking cache hit/miss
 
-Gửi cùng request hai lần và quan sát header do nhà cung cấp cung cấp, ví dụ `Age`, `Via`, `X-Cache` hoặc cache status tương đương. Tên header phụ thuộc CDN.
+Send the same request twice and observe provider headers such as `Age`, `Via`, `X-Cache`, or equivalent cache status headers. Header names vary by CDN.
 
-Test nên xác minh:
+Tests should verify:
 
-- Static asset public có thể cache và trả hit sau request đầu.
-- HTML/API cá nhân luôn bypass hoặc không được shared-cache lưu.
-- Request user A không thể nhận response của user B.
-- Query/header làm thay đổi response được đưa vào cache key hoặc route bị bypass.
-- CDN không cache response `Set-Cookie` theo cách làm lộ session.
-- Redirect/error response không giữ dữ liệu cá nhân hoặc state nhạy cảm.
+- Public static assets are cacheable and return hits after the first request.
+- Personal HTML/APIs always bypass or are never stored in shared caches.
+- User A's request cannot receive user B's response.
+- Queries/headers altering responses are included in the cache key or the route bypasses cache.
+- The CDN does not cache `Set-Cookie` responses in ways that leak sessions.
+- Redirects/error responses do not retain personal data or sensitive state.
 
-Không kết luận cache hit chỉ từ `Age` hoặc một header đơn lẻ nếu nhà cung cấp có semantics khác. Dùng log/analytics của CDN và response marker test để xác nhận.
+Do not conclude a cache hit solely from `Age` or a single header if the provider has different semantics. Use CDN logs/analytics and test response markers to confirm.
 
-### 16.2. Kiểm tra CORS qua edge
+### 16.2. Testing CORS through the edge
 
-Gửi request từ origin được phép và origin không được phép. Kiểm tra:
+Send requests from permitted origins and disallowed origins. Verify:
 
-- `Access-Control-Allow-Origin` khớp allowlist.
-- `Vary: Origin` hiện diện khi response thay đổi theo Origin.
-- CDN cache không trả CORS header của origin A cho origin B.
-- Credentialed CORS không dùng wildcard.
-- Preflight cache key hoặc bypass xử lý đúng Origin/method/headers.
-- Actual request không được gửi sau preflight fail trong trường hợp cần preflight.
+- `Access-Control-Allow-Origin` matches the allowlist.
+- `Vary: Origin` is present when responses vary by Origin.
+- CDN cache does not serve origin A's CORS headers to origin B.
+- Credentialed CORS does not use wildcards.
+- Preflight cache keys or bypass handle Origin/method/headers accurately.
+- Actual requests are not sent after failed preflights where preflight is required.
 
-Kiểm tra bằng browser `fetch()` từ các trang có origin khác nhau; API client trực tiếp không thực thi CORS giống browser.
+Test using browser `fetch()` from pages on different origins; direct API clients do not enforce CORS like browsers.
 
-### 16.3. Kiểm tra CSP và security headers
+### 16.3. Testing CSP and security headers
 
-Tải document qua CDN và đọc response headers trong browser DevTools. So sánh nhiều request và nhiều POP nếu staging hỗ trợ.
+Load documents through the CDN and inspect response headers in browser DevTools. Compare across multiple requests and multiple POPs if staging supports it.
 
-- CSP có đúng policy, không duplicate ngoài dự kiến.
-- Nonce trong HTML khớp CSP header và thay đổi theo response nếu thiết kế yêu cầu nonce per response.
-- HSTS chỉ xuất hiện trên HTTPS và scope phù hợp.
-- `nosniff`, Referrer-Policy, Permissions-Policy, COOP/COEP/CORP không bị mất.
-- CDN không thay đổi Content-Type hoặc Content-Disposition ngoài policy.
+- CSP has the right policy with no unexpected duplicates.
+- Nonces in HTML match CSP headers and change per response if the design requires per-response nonces.
+- HSTS appears only over HTTPS with proper scope.
+- `nosniff`, Referrer-Policy, Permissions-Policy, and COOP/COEP/CORP are preserved.
+- The CDN does not alter Content-Type or Content-Disposition outside policy.
 
-### 16.4. Kiểm tra cache poisoning/deception
+### 16.4. Testing cache poisoning/deception
 
-Trong staging, dùng marker vô hại để thử header/query/path variants. Không thử trên cache production dùng chung.
+In staging, use benign markers to probe header/query/path variants. Do not test against shared production caches.
 
-- Gửi hai request cùng URL nhưng khác `Origin`, `Host` hoặc custom header có thể ảnh hưởng response.
-- Xác nhận cache key phân biệt hoặc edge/origin từ chối input không hợp lệ.
-- Thử route cá nhân với suffix giống file tĩnh và xác nhận cache bypass.
-- Thử duplicate query, percent-encoding, trailing slash và path case.
-- Xác nhận response của một test user không xuất hiện trong request của test user khác.
-- Kiểm tra purge làm mất response ở các edge cần thiết.
+- Send two requests to the same URL with different `Origin`, `Host`, or custom headers that could affect responses.
+- Confirm the cache key distinguishes them or edge/origin rejects invalid inputs.
+- Probe personal routes with static-like suffixes and confirm cache bypass.
+- Probe duplicate queries, percent-encoding, trailing slashes, and path case.
+- Confirm one test user's response does not appear in another test user's request.
+- Verify purging clears responses across required edges.
 
-### 16.5. Ma trận test
+### 16.5. Test matrix
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to test | Expected result |
 | --- | --- | --- |
-| Static asset | Gọi URL content-hash hai lần. | Cache hit hợp lệ; nội dung cùng hash. |
-| Private API | Gọi bằng user A rồi user B. | Không có shared cache hit; mỗi user chỉ nhận dữ liệu của mình. |
-| Cookie response | Login/refresh trên staging. | Không cache shared response xác thực; Set-Cookie đúng scope. |
-| Authorization response | Gọi API bằng hai token test. | Không trộn response theo cache key. |
-| CORS allow | Fetch từ origin allowlisted. | Browser đọc được response; `Vary: Origin` đúng. |
-| CORS deny | Fetch từ attacker origin. | Browser không đọc được response; CDN không phát nhầm allow header. |
-| Preflight | Gửi method/header cần OPTIONS. | Edge/origin trả policy đúng; cache không trộn variant. |
-| CSP nonce | Tải document nhiều lần. | Nonce/header/body nhất quán và không bị dùng chung ngoài thiết kế. |
-| Origin lockdown | Gọi origin trực tiếp trong lab từ nguồn không được phép. | Kết nối bị chặn hoặc xác thực thất bại. |
-| Forwarded header spoof | Gửi X-Forwarded-For/Proto giả qua edge. | Edge xóa/ghi đè; origin dùng giá trị từ trust chain. |
-| Cache deception | Thêm suffix tĩnh vào route account. | Route vẫn bypass cache; không có private response hit. |
-| Signed URL | Dùng URL hết hạn/sai object/sai method. | CDN từ chối kể cả khi object đã nằm trong cache. |
-| Purge | Purge marker asset hoặc private route fixture. | Cache cũ bị loại bỏ theo SLA; browser/SW được test riêng. |
-| Header drift | So sánh origin và edge response. | Security headers đúng và không duplicate/mất ngoài thiết kế. |
+| Static asset | Request content-hashed URL twice. | Valid cache hit; content matches hash. |
+| Private API | Call as user A then user B. | No shared cache hit; each user receives only their own data. |
+| Cookie response | Login/refresh in staging. | Authentication responses not share-cached; Set-Cookie scoped properly. |
+| Authorization response | Call API with two test tokens. | Responses not mixed across cache keys. |
+| CORS allow | Fetch from allowlisted origin. | Browser can read response; `Vary: Origin` correct. |
+| CORS deny | Fetch from attacker origin. | Browser cannot read response; CDN does not emit wrong allow header. |
+| Preflight | Send method/headers requiring OPTIONS. | Edge/origin returns correct policy; cache does not mix variants. |
+| CSP nonce | Load document multiple times. | Nonce/header/body consistent and not shared outside design. |
+| Origin lockdown | Call origin directly in lab from unauthorized source. | Connection blocked or authentication fails. |
+| Forwarded header spoof | Send forged X-Forwarded-For/Proto through edge. | Edge strips/overwrites; origin uses trust-chain values. |
+| Cache deception | Append static suffix to account route. | Route still bypasses cache; no private response hit. |
+| Signed URL | Use expired/wrong-object/wrong-method URL. | CDN rejects even when object is already cached. |
+| Purge | Purge marker asset or private route fixture. | Stale cache removed per SLA; browser/SW tested separately. |
+| Header drift | Compare origin and edge responses. | Security headers accurate with no unintended duplication/loss. |
 
-## 17. Ví dụ kiểm tra bằng command line
+## 17. Command-line testing examples
 
-`curl` hữu ích để quan sát header và cache behavior qua hostname CDN. Nó không mô phỏng SOP/CORS enforcement của browser.
+`curl` is useful for observing headers and cache behavior through the CDN hostname. It does not simulate browser SOP/CORS enforcement.
 
-Kiểm tra header:
+Check headers:
 
 ```bash
 curl -sS -D - -o /dev/null https://static.example.test/assets/app.8a4c1d.js
 ```
 
-Gửi hai request để so sánh cache status:
+Send two requests to compare cache status:
 
 ```bash
 curl -sS -D first.headers -o first.body https://static.example.test/assets/app.8a4c1d.js
 curl -sS -D second.headers -o second.body https://static.example.test/assets/app.8a4c1d.js
 ```
 
-Thử Origin khác nhau trên staging:
+Test different Origins in staging:
 
 ```bash
 curl -sS -D - -o /dev/null \
@@ -627,80 +627,80 @@ curl -sS -D - -o /dev/null \
   https://api.example.test/public-data
 ```
 
-Các lệnh trên chỉ quan sát server/edge response. `curl` có thể tự đặt header `Origin`; server không được coi header đó là bằng chứng browser hoặc người dùng. Dùng Playwright/browser thật để xác minh CORS.
+These commands observe only server/edge responses. `curl` can set arbitrary `Origin` headers; servers must not treat that header as proof of a browser or user. Use Playwright/real browsers to verify CORS.
 
-Không lưu header/body chứa `Set-Cookie`, Authorization hoặc signed URL vào artifact chia sẻ. Với endpoint riêng tư, dùng account fixture và output đã redact.
+Do not save headers/bodies containing `Set-Cookie`, Authorization, or signed URLs in shared artifacts. For private endpoints, use fixture accounts and redacted outputs.
 
-## 18. Những lỗi thường gặp
+## 18. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Cache mọi GET mặc định | GET có thể trả profile hoặc dữ liệu cá nhân. | Cache allowlist theo route và response class. |
-| Nghĩ có Cookie là CDN tự bypass | Rule custom có thể vẫn cache response hoặc strip cookie. | Bypass rõ cho route auth/private và kiểm tra edge behavior. |
-| Dùng `Vary: Cookie` cho mọi API | Cache variant bùng nổ và có thể vẫn sai theo tenant/auth context. | Bypass private response; chỉ vary theo field public cần thiết. |
-| Phản chiếu Origin mà thiếu `Vary: Origin` | CDN có thể trả CORS header của origin khác. | Allowlist origin, `Vary: Origin` và cache key đúng. |
-| Cache HTML có CSP nonce | Nonce có thể bị dùng lại giữa response hoặc lệch header/body. | Không shared-cache nonce HTML hoặc tạo nonce mới tại edge mỗi response. |
-| Chỉ khóa origin bằng header bí mật | Header có thể bị lộ/giả mạo nếu origin public. | Kết hợp firewall, authenticated origin pull/mTLS và header trust. |
-| Tin X-Forwarded-For từ client | IP spoof làm sai rate limit/audit. | Chỉ tin proxy chain đã xác minh; edge ghi đè header. |
-| Dựa vào `Set-Cookie` để bypass cache | CDN có thể có semantics/config khác. | Dùng Cache-Control và CDN bypass rule tường minh. |
-| Purge CDN nhưng bỏ browser/SW cache | Người dùng vẫn thấy nội dung cũ hoặc dữ liệu đã logout. | Xử lý từng lớp cache và account state riêng. |
-| Dùng stale-if-error cho response riêng tư | Dữ liệu cũ có thể tiếp tục được phục vụ sau revoke. | Chỉ stale public content; private route bypass. |
-| Log toàn bộ query signed URL | Token có thể bị replay. | Redact query, giới hạn log và dùng TTL/revoke phù hợp. |
-| Dùng WAF thay authorization | Request hợp lệ về cú pháp vẫn có thể truy cập resource trái quyền. | Authorization ở application cho từng action/resource. |
+| Caching all GET requests by default | GET may return profiles or personal data. | Cache allowlist by route and response class. |
+| Assuming Cookie causes CDN auto-bypass | Custom rules may still cache responses or strip cookies. | Explicitly bypass auth/private routes and verify edge behavior. |
+| Using `Vary: Cookie` for all APIs | Cache variants explode and can still fail across tenant/auth contexts. | Bypass private responses; vary only on necessary public fields. |
+| Reflecting Origin without `Vary: Origin` | CDN may return another origin's CORS headers. | Origin allowlist, `Vary: Origin`, and proper cache key. |
+| Caching HTML with CSP nonces | Nonces may be reused across responses or mismatch header/body. | Do not share-cache nonce HTML or generate fresh edge nonces per response. |
+| Locking origin only with a secret header | Header can be leaked/forged if origin is public. | Combine firewalls, authenticated origin pull/mTLS, and header trust. |
+| Trusting client X-Forwarded-For | IP spoofing breaks rate limits/audits. | Trust only verified proxy chains; edge overwrites header. |
+| Relying on `Set-Cookie` to bypass cache | CDNs may have differing semantics/configs. | Use explicit Cache-Control and CDN bypass rules. |
+| Purging CDN while ignoring browser/SW cache | Users still see old content or post-logout data. | Handle each cache layer and account state separately. |
+| Using stale-if-error for private responses | Stale data may continue being served after revocation. | Serve stale only for public content; bypass private routes. |
+| Logging full signed URL queries | Tokens may be replayed. | Redact queries, limit logs, and use appropriate TTL/revocation. |
+| Using WAF instead of authorization | Syntactically valid requests can still access unauthorized resources. | Enforce application authorization per action/resource. |
 
-## 19. Checklist kiến trúc và vận hành CDN
+## 19. CDN architecture and operations checklist
 
-### Network và origin trust
+### Network and origin trust
 
-- [ ] TLS browser-to-edge và edge-to-origin được bật, certificate được xác minh.
-- [ ] Origin chỉ nhận traffic từ proxy/CDN được xác thực.
-- [ ] Host/SNI được allowlist; request hostname lạ bị từ chối.
-- [ ] Forwarded headers được edge ghi đè và origin chỉ tin proxy chain hợp lệ.
-- [ ] Có monitoring cho origin direct-access và certificate expiry.
+- [ ] Browser-to-edge and edge-to-origin TLS enabled, certificates verified.
+- [ ] Origin accepts traffic only from authenticated proxies/CDNs.
+- [ ] Host/SNI allowlisted; unknown hostname requests rejected.
+- [ ] Forwarded headers overwritten by edge and origin trusts only valid proxy chains.
+- [ ] Monitoring configured for direct-access attempts to origin and certificate expiry.
 
 ### Cache isolation
 
-- [ ] Static assets có content hash và cache policy dài hạn phù hợp.
-- [ ] HTML/API cá nhân có `private, no-store` và CDN bypass.
-- [ ] Cache key phản ánh mọi input làm thay đổi public representation.
-- [ ] Không cache authenticated response theo shared key.
-- [ ] CORS dynamic response có `Vary: Origin` và cache key đúng.
-- [ ] Preflight cache hoặc bypass được cấu hình rõ.
-- [ ] Không có cache rule chỉ dựa vào phần mở rộng file cho dynamic route.
-- [ ] Signed URL được xác minh trước cache delivery và có TTL/scope hẹp.
+- [ ] Static assets use content hashes and appropriate long-term cache policies.
+- [ ] Personal HTML/APIs carry `private, no-store` and CDN bypass.
+- [ ] Cache keys reflect all inputs altering public representations.
+- [ ] Authenticated responses are never cached under shared keys.
+- [ ] Dynamic CORS responses carry `Vary: Origin` and proper cache keys.
+- [ ] Preflight caching or bypass is explicitly configured.
+- [ ] No cache rules relying solely on file extensions for dynamic routes.
+- [ ] Signed URLs verified prior to cache delivery with narrow TTL/scope.
 
 ### Browser security headers
 
-- [ ] CSP có owner, policy nhất quán và nonce/hash không bị cache sai.
-- [ ] HSTS chỉ bật với domain đã sẵn sàng HTTPS.
-- [ ] `nosniff`, Referrer-Policy, Permissions-Policy và COOP/COEP/CORP được giữ đúng.
-- [ ] Content-Type và Content-Disposition không bị edge transform sai.
-- [ ] Header không bị duplicate hoặc override ngoài dự kiến.
+- [ ] CSP has an owner, consistent policy, and nonces/hashes are not mis-cached.
+- [ ] HSTS enabled only on HTTPS-ready domains.
+- [ ] `nosniff`, Referrer-Policy, Permissions-Policy, and COOP/COEP/CORP preserved accurately.
+- [ ] Content-Type and Content-Disposition not mis-transformed by edge.
+- [ ] Headers not duplicated or unexpectedly overridden.
 
-### Operations và monitoring
+### Operations and monitoring
 
-- [ ] Có purge/invalidation process và SLA.
-- [ ] Có dashboard cache status, origin traffic, WAF, TLS, CORS/CSP và purge.
-- [ ] Log edge redact credential và query nhạy cảm.
-- [ ] Edge function có code owner, review, test và rollback.
-- [ ] Có test từ hostname CDN public của staging trên browser thật.
-- [ ] Có quy trình incident khi phát hiện private response bị cache shared.
+- [ ] Purge/invalidation process and SLA defined.
+- [ ] Dashboards cover cache status, origin traffic, WAF, TLS, CORS/CSP, and purges.
+- [ ] Edge logs redact credentials and sensitive queries.
+- [ ] Edge functions have code owners, reviews, tests, and rollbacks.
+- [ ] Tests executed against staging public CDN hostname in real browsers.
+- [ ] Incident response process defined when private responses are found share-cached.
 
-## 20. Bài thực hành
+## 20. Hands-on exercise
 
-Xây dựng staging architecture gồm `app.example.test`, `api.example.test`, `static.example.test` và một CDN test distribution. Dùng hai test account, marker riêng và nội dung không nhạy cảm.
+Build a staging architecture with `app.example.test`, `api.example.test`, `static.example.test`, and a test CDN distribution. Use two test accounts, distinct markers, and non-sensitive content.
 
-1. Vẽ request path từ browser qua CDN, WAF, origin gateway đến application; ghi rõ nơi TLS kết thúc.
-2. Khóa origin để chỉ CDN/gateway được xác thực có thể kết nối.
-3. Cấu hình static content-hash asset với cache dài hạn và HTML/API cá nhân với `private, no-store` cùng CDN bypass.
-4. Gọi private API bằng user A rồi user B; xác nhận không có cache hit dùng chung và không trộn response.
-5. Cấu hình CORS allowlist cho app origin, `Vary: Origin` và preflight policy; thử origin attacker.
-6. Kiểm tra CSP, HSTS, `nosniff`, Referrer-Policy và Permissions-Policy tại response qua edge.
-7. Nếu dùng CSP nonce, tải nhiều response và xác minh body/header được ghép đúng, nonce không bị cache reuse ngoài thiết kế.
-8. Thử cache key với Origin, query, forwarded host và path variants bằng marker vô hại; xác nhận không cache poisoning/deception.
-9. Tạo signed URL test với scope object/method/TTL; xác minh URL hết hạn hoặc sai scope bị từ chối ngay cả khi cache đã có object.
-10. Thực hiện purge và đo thời gian invalidation ở edge; kiểm tra browser HTTP cache và service worker riêng.
-11. Kiểm tra edge logs đã redact cookie, Authorization và signed query; đối chiếu request ID với origin.
-12. Viết báo cáo gồm cache policy, trust boundary, test evidence, browser/CDN behavior, exception và owner.
+1. Diagram the request path from browser through CDN, WAF, and origin gateway to application; mark where TLS terminates.
+2. Lock down the origin so only the authenticated CDN/gateway can connect.
+3. Configure content-hashed static assets with long-term caching and personal HTML/APIs with `private, no-store` plus CDN bypass.
+4. Call a private API as user A then user B; confirm no shared cache hit and no response mix-up.
+5. Configure a CORS allowlist for the app origin, `Vary: Origin`, and preflight policy; test an attacker origin.
+6. Verify CSP, HSTS, `nosniff`, Referrer-Policy, and Permissions-Policy on responses through the edge.
+7. If using CSP nonces, load multiple responses and verify body/header alignment and that nonces are not cached/reused outside design.
+8. Probe cache keys with Origin, query, forwarded host, and path variants using benign markers; confirm no cache poisoning/deception.
+9. Generate test signed URLs with object/method/TTL scope; verify expired or wrong-scope URLs are rejected even if the object is cached.
+10. Execute purges and measure invalidation time at the edge; test browser HTTP cache and service workers separately.
+11. Inspect edge logs to confirm cookies, Authorization, and signed queries are redacted; correlate request IDs with origin.
+12. Write a report covering cache policies, trust boundaries, test evidence, browser/CDN behavior, exceptions, and owners.
 
-Hoàn thành bài thực hành khi CDN chỉ cache nội dung public theo cache key có thể giải thích, response cá nhân không bị dùng chung, origin không thể bị truy cập vòng qua edge, security headers/CORS được browser nhận đúng và các thay đổi nội dung/quyền có quy trình invalidation được kiểm chứng.
+The exercise is complete when the CDN caches only public content under explainable cache keys, personal responses are never shared, the origin cannot be accessed bypassing the edge, security headers/CORS are received accurately by the browser, and content/permission changes have a verified invalidation workflow.

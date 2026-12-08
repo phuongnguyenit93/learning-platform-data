@@ -1,89 +1,89 @@
-# Quyền sở hữu sau khi chuyển tiếp hoặc ghi thông điệp
+# Ownership After Forwarding or Writing Messages
 
-> **Chương:** Quản lý tham chiếu  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** Reference Management  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients and servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP; managing ByteBuf, reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding blocking the EventLoop.
 
-Một `ByteBuf` được truyền vào `channelRead(...)` không nhất thiết thuộc về handler đó mãi mãi. Ngay khi handler gọi `ctx.fireChannelRead(msg)`, quyền **xử lý** message được chuyển sang inbound handler tiếp theo; khi gọi `ctx.writeAndFlush(msg)`, message được giao cho outbound pipeline. Từ thời điểm bàn giao, handler gửi **không được tự ý release hoặc tiếp tục sử dụng reference đã giao**. Nếu vẫn cần giữ dữ liệu, handler phải tạo một reference hoặc bản sao riêng **trước khi chuyển giao**.
+A `ByteBuf` passed into `channelRead(...)` does not necessarily belong to that handler forever. As soon as a handler calls `ctx.fireChannelRead(msg)`, the right to **process** the message transfers to the next inbound handler; when calling `ctx.writeAndFlush(msg)`, the message is handed to the outbound pipeline. From the moment of handoff, the sending handler **must not arbitrarily release or continue using the transferred reference**. If it still needs to keep the data, the handler must create a separate reference or copy **before the handoff**.
 
-Đây là nguyên nhân của hai nhóm lỗi khó chẩn đoán trong Netty: **memory leak** do message bị bỏ quên sau khi chặn, và `IllegalReferenceCountException` hoặc dữ liệu sai do release quá sớm hay dùng lại buffer đã giao cho một thao tác bất đồng bộ. Bài này xây dựng một quy ước ownership rõ ràng, từ inbound đến outbound, gồm những trường hợp auto-release, nhiều bên nhận, scheduled task, kết nối đóng và kiểm thử.
+This is the root cause of two hard-to-diagnose bug classes in Netty: **memory leaks** caused by forgotten messages after interception, and `IllegalReferenceCountException` or corrupted data caused by premature release or reusing a buffer already handed off to an asynchronous operation. This lesson establishes a clear ownership convention from inbound to outbound, covering auto-release, multiple receivers, scheduled tasks, connection closure, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích `refCnt()`, `retain()`, `release()` và khác biệt giữa reference-counting với Java Garbage Collector.
-2. Xác định **chủ sở hữu hiện tại** sau `ctx.fireChannelRead(msg)`, `ctx.write(msg)`, `ctx.writeAndFlush(msg)` và khi outbound handler chặn message.
-3. Phân biệt `ChannelInboundHandlerAdapter` với `SimpleChannelInboundHandler<I>` về cơ chế tự release.
-4. Chọn đúng `retain()`, `retainedDuplicate()`, `retainedSlice()`, `copy()` khi dùng cùng dữ liệu ở nhiều nơi.
-5. Áp dụng ownership cho `ByteBufHolder` như `DatagramPacket` hoặc `HttpContent` và các encoder/decoder.
-6. Thiết kế bàn giao sang tác vụ bất đồng bộ, xử lý nhánh reject/cancel/close mà không leak hoặc double-release.
-7. Kiểm thử thành công, từ chối ghi và thời điểm giải phóng bằng `EmbeddedChannel`.
+1. Explain `refCnt()`, `retain()`, `release()`, and the difference between reference counting and the Java Garbage Collector.
+2. Identify the **current owner** after `ctx.fireChannelRead(msg)`, `ctx.write(msg)`, `ctx.writeAndFlush(msg)`, and when an outbound handler intercepts a message.
+3. Distinguish `ChannelInboundHandlerAdapter` from `SimpleChannelInboundHandler<I>` regarding auto-release behavior.
+4. Choose properly among `retain()`, `retainedDuplicate()`, `retainedSlice()`, and `copy()` when using the same data in multiple places.
+5. Apply ownership rules to `ByteBufHolder` types such as `DatagramPacket` or `HttpContent`, and to encoders/decoders.
+6. Design handoffs to asynchronous tasks, handling reject/cancel/close branches without leaks or double releases.
+7. Test write success, write rejection, and release timing using `EmbeddedChannel`.
 
-## 2. Mô hình ownership: ai đang có nghĩa vụ giải phóng?
+## 2. Ownership model: who is obligated to release?
 
-`ByteBuf` có thể dùng **heap** hoặc **direct memory**. Reference counting giúp Netty biết khi nào có thể thu hồi vùng nhớ được quản lý; nó không được thay thế bằng việc chờ Garbage Collector thu gom object Java. Một buffer reference-counted mới thường bắt đầu với `refCnt()==1`.
+A `ByteBuf` can use **heap** or **direct memory**. Reference counting tells Netty when managed memory can be reclaimed; it cannot be replaced by waiting for the Garbage Collector to collect Java objects. A new reference-counted buffer typically starts with `refCnt()==1`.
 
 ~~~text
-Tạo ByteBuf:        refCnt = 1   (một quyền sở hữu)
-retain():          refCnt = 2   (thêm một quyền sở hữu)
-release():         refCnt = 1   (trả một quyền sở hữu)
-release():         refCnt = 0   (vùng nhớ không còn sử dụng hợp lệ)
-truy cập sau đó:    KHÔNG HỢP LỆ
+Create ByteBuf:     refCnt = 1   (one ownership)
+retain():           refCnt = 2   (one additional ownership)
+release():          refCnt = 1   (one ownership returned)
+release():          refCnt = 0   (memory region no longer valid for use)
+access afterward:   INVALID
 ~~~
 
-| API | Ý nghĩa | Điều cần lưu ý |
+| API | Meaning | Points to note |
 | --- | --- | --- |
-| `buf.refCnt()` | Số reference còn được giữ theo bộ đếm của vùng nhớ. | Dùng khi debug/test; không nên viết business logic phụ thuộc con số thay đổi bởi thread khác. |
-| `buf.retain()` | Tăng số reference còn sống; trả lại buffer. | Chỉ gọi khi cần sở hữu thêm một reference, không phải để sửa lỗi leak một cách tùy tiện. |
-| `buf.release()` | Trả một reference; trả `true` khi việc release làm bộ đếm về 0. | Không gọi nhiều hơn số reference thực sự sở hữu. |
-| `ReferenceCountUtil.retain(msg)` | Thao tác retain khi đối tượng có reference counting; với loại khác áp dụng ngữ nghĩa tiện ích. | Hữu ích khi message type tổng quát `Object`. |
-| `ReferenceCountUtil.release(msg)` | Thao tác release có điều kiện đối với message reference-counted. | Thường dùng trong handler nhận nhiều loại message hoặc nhánh từ chối outbound. |
-| `ReferenceCountUtil.touch(msg, hint)` | Đánh dấu gợi ý truy vết leak trên đối tượng hỗ trợ. | Không tăng/giảm reference count và không thay thế release. |
+| `buf.refCnt()` | Number of references still held according to the storage counter. | Use for debugging/testing; do not write business logic depending on a number mutated by another thread. |
+| `buf.retain()` | Increments remaining live references; returns the buffer. | Only call when needing to own an additional reference, not to arbitrarily mask leaks. |
+| `buf.release()` | Returns one reference; returns `true` when releasing brings the counter to 0. | Do not call more times than references actually owned. |
+| `ReferenceCountUtil.retain(msg)` | Performs retain if the object is reference-counted; applies utility semantics for other types. | Useful when message type is generic `Object`. |
+| `ReferenceCountUtil.release(msg)` | Conditional release for reference-counted messages. | Commonly used in handlers accepting multiple message types or outbound rejection branches. |
+| `ReferenceCountUtil.touch(msg, hint)` | Marks a leak-tracing hint on supported objects. | Does not increment/decrement reference count and does not replace release. |
 
-**Ownership là hợp đồng**, không phải biến Java: mỗi nơi nhận trách nhiệm xử lý message hoặc phải bàn giao tiếp cho nơi khác, hoặc phải giải phóng reference mình đang giữ. Một `ByteBuf` có `refCnt()==2` nhưng không ai biết **ai phải release hai quyền sở hữu** vẫn có thể leak.
+**Ownership is a contract**, not a Java variable: every party taking responsibility for handling a message must either hand it off onward or release the reference it holds. A `ByteBuf` with `refCnt()==2` where no one knows **who must release the two ownerships** can still leak.
 
-### Ba động tác nền tảng
+### Three fundamental actions
 
-| Hành động | Kết quả đối với trách nhiệm ownership |
+| Action | Effect on ownership responsibility |
 | --- | --- |
-| **Consume and release** | Handler dùng xong rồi release reference của chính mình. |
-| **Forward / hand off** | Handler giao message đi; bên nhận tiếp theo chịu trách nhiệm xử lý hoặc bàn giao tiếp. **Không release lại reference đã chuyển đi.** |
-| **Retain / copy before handoff** | Handler có một reference hoặc bản sao riêng để dùng sau khi đã giao reference khác cho nơi nhận. |
+| **Consume and release** | The handler finishes using it and releases its own reference. |
+| **Forward / hand off** | The handler passes the message along; the next receiver takes responsibility for processing or forwarding further. **Do not release the transferred reference again.** |
+| **Retain / copy before handoff** | The handler keeps a separate reference or copy to use after handing off another reference to the receiver. |
 
 ~~~mermaid
 flowchart LR
-    S["Inbound ByteBuf<br/>1 ownership"] --> H{"Handler xử lý"}
-    H -->|Consume| R["Xử lý + release"]
-    H -->|Forward| N["ctx.fireChannelRead(msg)<br/>handler sau quản lý"]
-    H -->|Outbound| W["ctx.writeAndFlush(msg)<br/>outbound pipeline quản lý"]
-    H -->|Cần giữ thêm| T["retain hoặc copy TRƯỚC"]
+    S["Inbound ByteBuf<br/>1 ownership"] --> H{"Handler processes"}
+    H -->|Consume| R["Process + release"]
+    H -->|Forward| N["ctx.fireChannelRead(msg)<br/>downstream handler manages"]
+    H -->|Outbound| W["ctx.writeAndFlush(msg)<br/>outbound pipeline manages"]
+    H -->|Need to keep extra| T["retain or copy BEFORE"]
     T --> N
     T --> W
 ~~~
 
-**Quan trọng:** sơ đồ thể hiện **chuyển quyền xử lý**, không có nghĩa `fireChannelRead` hoặc `writeAndFlush` sẽ tự tăng bộ đếm. Khi chỉ bàn giao một reference thì `refCnt` thường **không tăng** tại điểm bàn giao.
+**Important:** the diagram illustrates **transferring handling rights**, which does not mean `fireChannelRead` or `writeAndFlush` automatically increments the counter. When handing off a single reference, `refCnt` normally **does not increase** at the handoff point.
 
-## 3. Bảng quyết định: sau khi chuyển tiếp hoặc ghi, ai release?
+## 3. Decision table: after forwarding or writing, who releases?
 
-| Tình huống | Mã xử lý | Ai release reference đã chuyển? | Bên gửi còn được dùng cùng reference? |
+| Scenario | Handler code | Who releases the transferred reference? | Can sender still use the same reference? |
 | --- | --- | --- | --- |
-| Inbound handler chỉ quan sát | `ctx.fireChannelRead(msg)` | Downstream handler / đầu cuối pipeline theo contract. | **Không**. |
-| Handler tiêu thụ inbound, không forward | `ReferenceCountUtil.release(msg)` | Chính handler hiện tại. | Không, sau release về 0. |
-| Handler echo inbound bằng outbound pipeline | `ctx.writeAndFlush(msg)` | Outbound pipeline / transport sau khi nhận ownership. | **Không**. |
-| Handler gửi nhiều lần cùng dữ liệu | Tạo retained reference hoặc copy cho **mỗi** lần handoff. | Mỗi consumer trả reference được giao; bên tạo trả reference giữ riêng. | Có, **chỉ** nếu còn reference/instance riêng hợp lệ và không truy cập đồng thời thiếu an toàn. |
-| `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release | `ctx.writeAndFlush(msg.retain())` | Handler base trả inbound ref; outbound trả retained ref. | Không dùng lại sau callback nếu không giữ reference riêng. |
-| Outbound handler từ chối message, không forward | `ReferenceCountUtil.release(msg); promise.tryFailure(cause);` | Chính outbound handler từ chối. | Không. |
-| Outbound handler forward | `ctx.write(msg, promise)` | Outbound handler trước / transport. | Không release hoặc hoàn tất promise tùy tiện. |
-| Worker bất đồng bộ cần dùng dữ liệu sau callback | `msg.copy()` hoặc `msg.retain()` trước khi submit. | Worker release **reference riêng** trong mọi nhánh. | Callback chỉ có thể dùng reference mà nó vẫn sở hữu. |
-| `EmbeddedChannel.readOutbound()` | Test lấy `ByteBuf` khỏi outbound queue. | **Test** trở thành bên sở hữu và phải release. | Channel không release thay message đã bị lấy ra. |
+| Inbound handler observes only | `ctx.fireChannelRead(msg)` | Downstream handler / pipeline tail per contract. | **No**. |
+| Handler consumes inbound, no forward | `ReferenceCountUtil.release(msg)` | Current handler itself. | No, after releasing to 0. |
+| Handler echoes inbound via outbound pipeline | `ctx.writeAndFlush(msg)` | Outbound pipeline / transport after taking ownership. | **No**. |
+| Handler sends the same data multiple times | Create a retained reference or copy for **each** handoff. | Each consumer returns its handed-over reference; creator returns its own retained reference. | Yes, **only** if a separate valid reference/instance remains and concurrent access is safe. |
+| `SimpleChannelInboundHandler<ByteBuf>` with default auto-release | `ctx.writeAndFlush(msg.retain())` | Base handler returns inbound ref; outbound returns retained ref. | Do not reuse after callback unless holding a separate reference. |
+| Outbound handler rejects message, no forward | `ReferenceCountUtil.release(msg); promise.tryFailure(cause);` | Rejecting outbound handler itself. | No. |
+| Outbound handler forwards | `ctx.write(msg, promise)` | Earlier outbound handler / transport. | Do not arbitrarily release or complete promise. |
+| Async worker needs data after callback | `msg.copy()` or `msg.retain()` before submitting. | Worker releases **its own reference** on all branches. | Callback can only use the reference it still owns. |
+| `EmbeddedChannel.readOutbound()` | Test dequeues `ByteBuf` from outbound queue. | **Test** becomes owner and must release. | Channel does not release a message already read out. |
 
-Chỉ nên nói “Netty sẽ release” khi message đã **được bàn giao đúng cho một thành phần Netty có hợp đồng xử lý phù hợp**. Nếu tự viết handler bỏ dở message thì **Netty không tự đoán** rằng handler đó muốn release.
+Only say "Netty will release it" when the message has been **properly handed off to a Netty component with an appropriate handling contract**. If you write a handler that abandons a message mid-way, **Netty will not guess** that the handler meant to release it.
 
-## 4. Inbound: fireChannelRead chuyển ownership đi đâu?
+## 4. Inbound: where does fireChannelRead transfer ownership?
 
-`ChannelInboundHandlerAdapter.channelRead(...)` mặc định chuyển tiếp message. Khi override, handler phải chọn **forward**, **consume** hoặc **giữ lại bằng một ownership rõ ràng**.
+`ChannelInboundHandlerAdapter.channelRead(...)` forwards messages by default. When overriding, the handler must choose to **forward**, **consume**, or **keep using explicit ownership**.
 
-### Mẫu đúng: chỉ đọc metadata rồi forward
+### Correct pattern: read metadata only then forward
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -97,26 +97,26 @@ final class ObserveInbound extends ChannelInboundHandlerAdapter {
             ByteBuf data = (ByteBuf) msg;
             System.out.println("Readable bytes: " + data.readableBytes());
         }
-        ctx.fireChannelRead(msg); // Handoff; không release msg sau đây.
+        ctx.fireChannelRead(msg); // Handoff; do not release msg afterward.
     }
 }
 ~~~
 
-`ctx.fireChannelRead(msg)` đi tiếp qua các **inbound context phía sau**. Nó không hứa rằng message đã được xử lý nghiệp vụ hoặc được giải phóng ngay khi lời gọi trả về: downstream có thể giữ để xử lý sau theo đúng hợp đồng. Điều người forward biết chắc là **mình không còn sở hữu reference đã giao**.
+`ctx.fireChannelRead(msg)` continues through the **subsequent inbound contexts**. It does not promise the message has been processed at business level or freed immediately when the call returns: downstream may hold it for later processing per contract. What the forwarder knows for sure is **it no longer owns the handed-over reference**.
 
-### Mẫu sai: forward rồi release lại
+### Wrong pattern: forward then release again
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ctx.fireChannelRead(msg);
-    ReferenceCountUtil.release(msg); // SAI: release reference đã giao đi.
+    ReferenceCountUtil.release(msg); // WRONG: releasing a handed-off reference.
 }
 ~~~
 
-Đường xử lý phía sau có thể giữ message để decode, ghi ra socket hoặc xử lý async. Nếu một handler upstream release thêm, downstream có thể gặp `IllegalReferenceCountException`, đọc dữ liệu không còn hợp lệ hoặc double-release. Không “chữa” bằng cách thêm `retain()` bừa bãi; hãy sửa **phạm vi ownership**.
+Downstream processing may hold the message for decoding, socket writing, or async execution. If an upstream handler also releases it, downstream may hit `IllegalReferenceCountException`, read invalid data, or double-release. Do not "fix" this by sprinkling `retain()` indiscriminately; fix **the ownership scope**.
 
-### Mẫu đúng: consume và tự release
+### Correct pattern: consume and release manually
 
 ~~~java
 import io.netty.util.ReferenceCountUtil;
@@ -124,35 +124,35 @@ import io.netty.util.ReferenceCountUtil;
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     try {
-        // Xử lý toàn bộ msg tại đây; KHÔNG forward.
-        handleMessage(msg); // Hàm do ứng dụng cung cấp.
+        // Process all of msg here; DO NOT forward.
+        handleMessage(msg); // Application-provided function.
     } finally {
         ReferenceCountUtil.release(msg);
     }
 }
 ~~~
 
-Nếu handler không xử lý được mọi kiểu message, hãy forward kiểu chưa nhận thay vì âm thầm release. Nếu handler tạo **message mới** gửi downstream, phải xác định rõ ownership của message cũ và message mới độc lập.
+If the handler cannot handle every message type, forward unrecognized types instead of silently releasing them. If the handler creates a **new message** to send downstream, define ownership of the old and new messages independently.
 
-## 5. SimpleChannelInboundHandler: auto-release thay đổi phép tính
+## 5. SimpleChannelInboundHandler: auto-release changes the math
 
-`SimpleChannelInboundHandler<I>` giúp xử lý inbound message của một kiểu. Theo mặc định nó **auto-release** message đã được chấp nhận sau khi `channelRead0(...)` kết thúc. Đó là điểm khác biệt quan trọng với `ChannelInboundHandlerAdapter`.
+`SimpleChannelInboundHandler<I>` helps process inbound messages of a given type. By default, it **auto-releases** accepted messages after `channelRead0(...)` completes. That is the key difference from `ChannelInboundHandlerAdapter`.
 
-### Echo sai: gửi msg mà không retain
+### Wrong echo: writing msg without retaining
 
 ~~~java
 final class WrongEcho extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        ctx.writeAndFlush(msg); // SAI theo ownership của auto-release.
-        // Cuối callback, base class còn auto-release msg.
+        ctx.writeAndFlush(msg); // WRONG under auto-release ownership.
+        // At end of callback, base class also auto-releases msg.
     }
 }
 ~~~
 
-Một reference được giao cho outbound rồi bị auto-release thêm ở cuối callback; khi outbound chưa hoàn tất việc dùng message, buffer có thể hết reference hoặc bị release lặp. Đừng suy rằng `writeAndFlush` luôn đồng bộ đã gửi xong trước khi `channelRead0` trả về.
+One reference is handed to outbound and then auto-released at the end of the callback; if outbound has not finished using the message, the buffer may run out of references or be double-released. Do not assume `writeAndFlush` always finishes synchronously before `channelRead0` returns.
 
-### Echo đúng: dành một reference cho outbound
+### Correct echo: reserve a reference for outbound
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -167,29 +167,29 @@ final class RetainingEcho extends SimpleChannelInboundHandler<ByteBuf> {
 }
 ~~~
 
-| Thời điểm | `refCnt` điển hình | Ai đang có trách nhiệm? |
+| Point in time | Typical `refCnt` | Who is responsible? |
 | --- | --- | --- |
-| Trước `channelRead0` | 1 | Inbound handler. |
-| Sau `msg.retain()` | 2 | Inbound ownership + outbound ownership mới. |
-| Sau `ctx.writeAndFlush(...)` | 2 (có thể thay đổi khi I/O xử lý) | Reference outbound đã được giao cho pipeline. |
-| Sau auto-release ở cuối callback | 1 (nếu outbound chưa release) | Outbound pipeline. |
-| Sau khi outbound hoàn tất giải phóng | 0 | Không còn ai được truy cập buffer. |
+| Before `channelRead0` | 1 | Inbound handler. |
+| After `msg.retain()` | 2 | Inbound ownership + new outbound ownership. |
+| After `ctx.writeAndFlush(...)` | 2 (may change as I/O executes) | Outbound reference has been handed to pipeline. |
+| After auto-release at end of callback | 1 (if outbound hasn't released yet) | Outbound pipeline. |
+| After outbound finishes releasing | 0 | No one may access the buffer anymore. |
 
-Bảng là **diễn tiến khái niệm**: outbound có thể hoàn tất hoặc thất bại rất nhanh, nên không phụ thuộc vào đúng giá trị `refCnt` tại mỗi dòng khi chạy đồng thời. Bất biến là **mỗi quyền sở hữu được release đúng một lần**.
+This table shows a **conceptual progression**: outbound can complete or fail very quickly, so do not depend on exact `refCnt` values at each line under concurrency. The invariant is **each ownership is released exactly once**.
 
-### Nếu muốn tự quản lý release
+### If you want to manage release manually
 
-Có constructor `SimpleChannelInboundHandler(boolean autoRelease)` hoặc dạng phù hợp với matcher để tắt auto-release. Khi `autoRelease=false`, người viết handler **tự chịu trách nhiệm** forward hoặc release message được chấp nhận. Đừng tắt cơ chế chỉ để né lỗi; nhiều handler giữ mặc định và `retain()` khi handoff là cách dễ hiểu hơn.
+There is a `SimpleChannelInboundHandler(boolean autoRelease)` constructor (or matcher variants) to turn off auto-release. When `autoRelease=false`, the handler author **takes responsibility** for forwarding or releasing accepted messages. Do not disable the mechanism merely to avoid errors; keeping the default and calling `retain()` at handoffs is usually clearer.
 
-## 6. Outbound: write và flush chuyển ownership thế nào?
+## 6. Outbound: how do write and flush transfer ownership?
 
-`ctx.write(msg)` là yêu cầu ghi bất đồng bộ; `flush` điều khiển đẩy các write pending qua outbound pipeline. `ctx.writeAndFlush(msg)` kết hợp cả hai. **Việc bàn giao ownership xảy ra khi đưa message vào đường ghi**, không phải khi future báo success.
+`ctx.write(msg)` is an asynchronous write request; `flush` triggers pushing pending writes through the outbound pipeline. `ctx.writeAndFlush(msg)` combines both. **Ownership handoff occurs when placing the message onto the write path**, not when the future reports success.
 
 ~~~java
-// Trong handler có msg thuộc quyền sở hữu hiện tại:
+// Inside a handler currently owning msg:
 ChannelFuture write = ctx.writeAndFlush(msg);
-// Từ đây không release msg, không tiếp tục mutate/read nếu không giữ
-// reference hoặc bản sao riêng hợp lệ từ trước.
+// From here do not release msg, and do not continue mutating/reading
+// unless holding a separate valid reference or copy from earlier.
 write.addListener(future -> {
     if (!future.isSuccess()) {
         System.err.println("Write failure: " + future.cause());
@@ -197,29 +197,29 @@ write.addListener(future -> {
 });
 ~~~
 
-`ChannelFuture` mô tả trạng thái **thao tác ghi được Netty quản lý**, không chứng minh peer đã đọc, giải mã hoặc commit request. **Write failure cũng không tự trả quyền sở hữu message về cho code gọi**; đừng release lần nữa trong listener khi reference đã được giao cho Netty.
+`ChannelFuture` describes the status of the **Netty-managed write operation**, not proof that the peer read, decoded, or committed the request. **A write failure also does not return message ownership to the caller**; do not release again inside the listener when the reference has already been handed to Netty.
 
-### Sai: tự release ngay sau write
+### Wrong: releasing immediately after write
 
 ~~~java
 ctx.writeAndFlush(msg);
-ReferenceCountUtil.release(msg); // SAI: ownership đã chuyển.
+ReferenceCountUtil.release(msg); // WRONG: ownership was transferred.
 ~~~
 
-### Sai: release trong listener của writeFuture
+### Wrong: releasing inside the writeFuture listener
 
 ~~~java
 ChannelFuture f = ctx.writeAndFlush(msg);
-f.addListener(done -> ReferenceCountUtil.release(msg)); // SAI.
+f.addListener(done -> ReferenceCountUtil.release(msg)); // WRONG.
 ~~~
 
-Trong hai mẫu này, outbound pipeline có trách nhiệm release reference nhận được. Listener chỉ nên ghi nhận kết quả, đóng kết nối theo chính sách hoặc hoàn tất **state ứng dụng độc lập**. Nếu ứng dụng cố ý giữ **một reference bổ sung** cho mục đích khác, nó phải quản lý reference đó riêng và giải phóng đúng một lần, không nhầm với reference đã giao cho write.
+In both patterns, the outbound pipeline is responsible for releasing the reference it received. Listeners should only record results, close the connection per policy, or complete **independent application state**. If the application intentionally kept **an extra reference** for another purpose, it must manage that reference separately and release it once, without confusing it with the reference handed to write.
 
-## 7. Outbound handler: forward thì bàn giao, chặn thì release và fail promise
+## 7. Outbound handler: hand off on forward, release and fail promise on block
 
-Outbound handler nhận `msg` cùng `ChannelPromise`. Nó phải **chuyển tiếp**, hoặc **tự xử lý và hoàn tất promise**, hoặc **từ chối và dọn message**.
+An outbound handler receives `msg` together with `ChannelPromise`. It must either **forward**, **handle itself and complete the promise**, or **reject and clean up the message**.
 
-### Chuyển tiếp đúng
+### Correct forwarding
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -231,14 +231,14 @@ final class OutboundObserver extends ChannelOutboundHandlerAdapter {
     public void write(
             ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
         System.out.println("Outbound type=" + msg.getClass().getSimpleName());
-        ctx.write(msg, promise); // Chuyển cả msg và promise.
+        ctx.write(msg, promise); // Forward both msg and promise.
     }
 }
 ~~~
 
-Sau `ctx.write(msg, promise)`, handler này **không** release message và **không** tự `promise.setSuccess()`: đường ghi phía trước/transport sẽ quyết định completion.
+After `ctx.write(msg, promise)`, this handler **does not** release the message and **does not** call `promise.setSuccess()`: the upstream write path/transport determines completion.
 
-### Từ chối đúng
+### Correct rejection
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -255,7 +255,7 @@ final class RejectOversizeOutbound extends ChannelOutboundHandlerAdapter {
             ChannelHandlerContext ctx, Object msg, ChannelPromise promise) {
         if (msg instanceof ByteBuf
                 && ((ByteBuf) msg).readableBytes() > MAX_BYTES) {
-            ReferenceCountUtil.release(msg); // Không forward => tự dọn.
+            ReferenceCountUtil.release(msg); // Not forwarding => clean up here.
             promise.tryFailure(new IllegalArgumentException(
                 "Message exceeds " + MAX_BYTES + " bytes"));
             return;
@@ -265,86 +265,86 @@ final class RejectOversizeOutbound extends ChannelOutboundHandlerAdapter {
 }
 ~~~
 
-Nếu chỉ `return` mà không forward/release, buffer có thể leak và `ChannelPromise` có thể không bao giờ complete. Nếu release rồi vẫn forward thì downstream nhận buffer không hợp lệ. Nếu fail promise rồi vẫn forward cùng request, promise có thể đã terminal trước khi transport ghi xong.
+If you merely `return` without forwarding/releasing, the buffer can leak and `ChannelPromise` may never complete. If you release and still forward, downstream receives an invalid buffer. If you fail the promise and still forward the same request, the promise may already be terminal before the transport finishes writing.
 
-**Thứ tự handler:** outbound event đi từ vị trí phát lệnh về `HEAD`; nếu `RejectOversizeOutbound` nằm sau vị trí gọi `ctx.writeAndFlush`, nó có thể **không được gọi**. Kiểm tra pipeline và kiểu message tại điểm đặt filter: một `StringEncoder` có thể biến String thành ByteBuf trước hoặc sau filter tùy thứ tự.
+**Handler ordering:** outbound events travel from the call site toward `HEAD`; if `RejectOversizeOutbound` is placed behind the `ctx.writeAndFlush` call site, it may **not be invoked**. Check pipeline ordering and message types at the filter location: a `StringEncoder` may convert a String into a ByteBuf before or after the filter depending on order.
 
-## 8. Nhiều nơi nhận cùng một buffer: retain hoặc copy *trước* mọi handoff
+## 8. Multiple receivers of one buffer: retain or copy *before* any handoff
 
-Giả sử cần gửi cùng một payload tới hai Channel. **Không** đưa cùng một reference vào hai write mà không cấp quyền sở hữu riêng:
+Suppose you need to send the same payload to two Channels. **Do not** pass the same reference into two writes without granting separate ownership:
 
 ~~~java
-// SAI: cùng một ownership bị giao cho hai outbound paths.
+// WRONG: the same ownership is handed to two outbound paths.
 channelA.writeAndFlush(payload);
 channelB.writeAndFlush(payload);
 ~~~
 
-Cách làm rõ ràng khi nội dung buffer là **bất biến trong suốt hai lần ghi**:
+Clear approach when the buffer contents are **immutable across both writes**:
 
 ~~~java
-// payload thuộc quyền sở hữu caller, refCnt ban đầu thường bằng 1.
-ByteBuf toA = payload.retainedDuplicate(); // Thêm một quyền sở hữu.
-ByteBuf toB = payload.retainedDuplicate(); // Thêm một quyền sở hữu.
+// payload belongs to caller, initial refCnt typically equals 1.
+ByteBuf toA = payload.retainedDuplicate(); // Add one ownership.
+ByteBuf toB = payload.retainedDuplicate(); // Add one ownership.
 
-payload.release();           // Caller trả reference gốc.
-channelA.writeAndFlush(toA); // Ownership toA chuyển sang outbound A.
-channelB.writeAndFlush(toB); // Ownership toB chuyển sang outbound B.
+payload.release();           // Caller returns original reference.
+channelA.writeAndFlush(toA); // Ownership of toA transfers to outbound A.
+channelB.writeAndFlush(toB); // Ownership of toB transfers to outbound B.
 ~~~
 
-Đoạn này minh họa **happy path**: code production phải xử lý trường hợp lỗi giữa các bước tạo bản xem và submit, release reference chưa giao. `retainedDuplicate()` cho hai buffer có **reader/writer indexes độc lập**, nhưng chúng **chia sẻ nội dung bộ nhớ**. Không mutate bytes ở vùng nhớ chung trong khi bất kỳ bên nhận nào đang ghi/đọc.
+This snippet illustrates the **happy path**: production code must handle errors between creating views and submitting, releasing any unhanded references. `retainedDuplicate()` yields two buffers with **independent reader/writer indices**, yet they **share underlying memory contents**. Do not mutate bytes in shared memory while any receiver is writing/reading.
 
-Nếu yêu cầu mỗi bên có dữ liệu có thể thay đổi độc lập, dùng `payload.copy()` để tạo **vùng nhớ riêng** thay vì dùng retained duplicate. Chi phí là cấp phát và copy bytes.
+If each party requires independently mutable data, use `payload.copy()` to allocate **separate memory** rather than using a retained duplicate. The cost is allocating and copying bytes.
 
-## 9. duplicate, slice, retainedSlice, retainedDuplicate và copy
+## 9. duplicate, slice, retainedSlice, retainedDuplicate, and copy
 
-Một nguồn lỗi ownership thường gặp là **nhầm view dùng chung reference count với một reference được retain thêm**.
+A common source of ownership bugs is **confusing a view that shares a reference count with an additionally retained reference**.
 
-| API | Chia sẻ nội dung với nguồn? | Tăng reference count? | Index/offset | Khi nào dùng |
+| API | Shares content with source? | Increments reference count? | Index/offset | When to use |
 | --- | --- | --- | --- | --- |
-| `buf.duplicate()` | **Có** | **Không** | Reader/writer index của view độc lập. | Xem cùng bytes trong **cùng khoảng lifetime**, không tạo quyền sở hữu độc lập. |
-| `buf.retainedDuplicate()` | Có | **Có** | Reader/writer index độc lập. | Bàn giao bản xem cho consumer khác và giữ lifetime riêng. |
-| `buf.slice(index, length)` | Có | **Không** | View trên một vùng dữ liệu con, index theo slice. | Xử lý đồng bộ khi chủ sở hữu gốc còn sống. |
-| `buf.retainedSlice(index, length)` | Có | **Có** | View theo vùng con. | Chuyển một phần message sang consumer riêng. |
-| `buf.readSlice(length)` | Có | **Không** | Tạo slice và dịch readerIndex của nguồn. | Parse đồng bộ trong cùng ownership. |
-| `buf.readRetainedSlice(length)` | Có | **Có** | Tạo retained slice và dịch readerIndex của nguồn. | Parser cần giao một frame con cho handler khác. |
-| `buf.copy()` | **Không**, bộ nhớ độc lập | Buffer mới có ownership riêng | Dữ liệu được sao chép. | Cần độc lập lifetime **và** độc lập nội dung; chấp nhận tốn copy. |
+| `buf.duplicate()` | **Yes** | **No** | Independent reader/writer indices on view. | View same bytes within **the same lifetime**, without creating independent ownership. |
+| `buf.retainedDuplicate()` | Yes | **Yes** | Independent reader/writer indices. | Hand off a view to another consumer and keep a separate lifetime. |
+| `buf.slice(index, length)` | Yes | **No** | View over a sub-region, indices relative to slice. | Synchronous processing while original owner is still alive. |
+| `buf.retainedSlice(index, length)` | Yes | **Yes** | View over sub-region. | Hand off a portion of a message to a separate consumer. |
+| `buf.readSlice(length)` | Yes | **No** | Creates slice and advances source `readerIndex`. | Synchronous parsing within the same ownership. |
+| `buf.readRetainedSlice(length)` | Yes | **Yes** | Creates retained slice and advances source `readerIndex`. | Parser needs to hand a sub-frame to another handler. |
+| `buf.copy()` | **No**, independent memory | New buffer has its own ownership | Data is copied. | Need independent lifetime **and** independent content; copy cost acceptable. |
 
-Các view dùng chung vùng nhớ cũng **chia sẻ cơ chế reference counting của vùng nhớ đó**. Một lời gọi `duplicate()` không tăng bộ đếm; không thể release `buf` rồi vẫn tiếp tục dùng view như một buffer độc lập.
+Views sharing memory also **share that memory's reference-counting mechanism**. A `duplicate()` call does not increment the counter; you cannot release `buf` and still use the view as an independent buffer.
 
 ~~~java
 ByteBuf source = Unpooled.copiedBuffer("abcdef", StandardCharsets.UTF_8);
 
-ByteBuf borrowed = source.slice(0, 3);          // Không retain.
-ByteBuf owned = source.retainedSlice(3, 3);     // Thêm một reference.
+ByteBuf borrowed = source.slice(0, 3);          // No retain.
+ByteBuf owned = source.retainedSlice(3, 3);     // Adds one reference.
 
-source.release();  // Borrowed không có lifetime riêng; đừng dùng nữa.
+source.release();  // Borrowed has no separate lifetime; do not use anymore.
 try {
     System.out.println(owned.toString(StandardCharsets.UTF_8)); // "def"
 } finally {
-    owned.release(); // Trả reference của retained slice.
+    owned.release(); // Return retained slice's reference.
 }
 ~~~
 
-Trong đoạn mã này `borrowed` chỉ minh họa view **không sở hữu reference riêng**. Sau khi `source.release()`, bộ đếm vùng nhớ vẫn có thể lớn hơn 0 vì `owned` đã retain; tuy nhiên, quyền sử dụng `borrowed` **không được tự động gia hạn**: người tạo view chưa được cấp ownership riêng cho nó.
+In this code `borrowed` only illustrates a view **not owning a separate reference**. After `source.release()`, the backing storage counter may still be greater than 0 because `owned` retained it; however, the right to use `borrowed` **was not automatically extended**: the view creator was never granted separate ownership for it.
 
-**Đừng nhầm memory safety với thread safety:** `retain()` chỉ bảo đảm lifetime, **không** đồng bộ thao tác thay đổi bytes, readerIndex, writerIndex hoặc metadata khác. Nếu hai thread cần tự do sửa dữ liệu, copy hoặc thiết kế immutable handoff; nếu chỉ đọc shared memory, cũng phải bảo đảm không thread nào còn ghi cùng vùng bytes.
+**Do not confuse memory safety with thread safety:** `retain()` only guarantees lifetime; it **does not** synchronize operations mutating bytes, `readerIndex`, `writerIndex`, or other metadata. If two threads need to freely modify data, copy or design an immutable handoff; if only reading shared memory, ensure no thread is still writing to the same byte region.
 
-## 10. Async handoff: buffer có thể bị auto-release trước khi worker chạy
+## 10. Async handoff: buffer may be auto-released before the worker runs
 
-Trong `SimpleChannelInboundHandler<ByteBuf>`, callback `channelRead0` sẽ trả về trước khi một worker khác nhận task. Nếu worker giữ nguyên tham chiếu `msg` mà không retain/copy, message có thể đã bị auto-release.
+In `SimpleChannelInboundHandler<ByteBuf>`, `channelRead0` will return before another worker picks up the task. If the worker holds onto the `msg` reference directly without retaining/copying, the message may already have been auto-released.
 
-### Anti-pattern: giữ msg qua callback
+### Anti-pattern: holding msg across the callback
 
 ~~~java
 @Override
 protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-    workerPool.execute(() -> process(msg)); // SAI: msg có thể bị release.
+    workerPool.execute(() -> process(msg)); // WRONG: msg may be released.
 }
 ~~~
 
-### Phương án 1: copy sang dữ liệu Java độc lập
+### Option 1: copy to independent Java data
 
-Đây thường là cách dễ kiểm soát nhất khi input có kích thước **được giới hạn**:
+This is usually the easiest approach to control when input size is **bounded**:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -364,8 +364,8 @@ final class CopyBeforeAsync extends SimpleChannelInboundHandler<ByteBuf> {
     }
 
     private static byte[] calculate(byte[] input) {
-        // Minh họa echo dữ liệu độc lập với ByteBuf.
-        // Có thể thay bằng công việc ứng dụng phù hợp với worker.
+        // Illustrates echoing data independent of ByteBuf.
+        // Can be replaced with application work suitable for a worker.
         return input;
     }
 
@@ -373,26 +373,26 @@ final class CopyBeforeAsync extends SimpleChannelInboundHandler<ByteBuf> {
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
         if (msg.readableBytes() > MAX_INPUT) {
             ctx.close();
-            return; // Base class vẫn auto-release inbound.
+            return; // Base class still auto-releases inbound.
         }
 
         byte[] copy = new byte[msg.readableBytes()];
-        msg.getBytes(msg.readerIndex(), copy); // Không đổi readerIndex.
+        msg.getBytes(msg.readerIndex(), copy); // Does not change readerIndex.
 
         try {
             workers.execute(() -> {
                 try {
-                    byte[] response = calculate(copy); // Hàm ứng dụng.
+                    byte[] response = calculate(copy); // Application function.
                     ctx.executor().execute(() -> {
                         if (ctx.channel().isActive()) {
-                            // Phải có outbound encoder phù hợp với byte[].
+                            // Must have appropriate outbound encoder for byte[].
                             ctx.writeAndFlush(Unpooled.wrappedBuffer(response));
                         }
                     });
                 } catch (RejectedExecutionException shuttingDown) {
-                    // Không còn executor để ghi response; byte[] do GC dọn.
+                    // No executor left to write response; byte[] is collected by GC.
                 } catch (RuntimeException failure) {
-                    // Ứng dụng chọn chính sách báo lỗi/close thích hợp.
+                    // Application chooses appropriate error/close policy.
                 }
             });
         } catch (RejectedExecutionException tooBusy) {
@@ -402,13 +402,13 @@ final class CopyBeforeAsync extends SimpleChannelInboundHandler<ByteBuf> {
 }
 ~~~
 
-Đây là **mẫu handler minh họa** với phép echo byte đơn giản; ứng dụng cung cấp `ExecutorService` được quản lý ở vòng đời service và có thể thay `calculate(...)` bằng công việc thật. Vì worker chỉ giữ `byte[]`, vòng đời inbound `ByteBuf` không bị kéo dài qua callback. Tuy nhiên, copy có chi phí memory/CPU, worker pool cần queue có giới hạn, và ứng dụng phải định nghĩa thứ tự phản hồi nếu một Channel gửi nhiều request đồng thời.
+This is an **illustrative handler pattern** with a simple byte echo; the application supplies an `ExecutorService` managed at the service lifecycle level and can replace `calculate(...)` with real work. Because the worker only holds `byte[]`, the inbound `ByteBuf` lifetime is not extended past the callback. However, copying has memory/CPU overhead, the worker pool needs a bounded queue, and the application must define response ordering if one Channel sends multiple concurrent requests.
 
-**Lưu ý:** `Unpooled.wrappedBuffer(response)` chỉ được tạo **bên trong nhánh Channel còn active** và giao ngay cho `writeAndFlush`. Nếu tạo ByteBuf trước rồi executor không nhận task, chính code ứng dụng phải release nó. Cách đặt thời điểm tạo như ví dụ giảm rủi ro này.
+**Note:** `Unpooled.wrappedBuffer(response)` is created only **inside the branch where the Channel is active** and handed straight to `writeAndFlush`. If you create a ByteBuf earlier and the executor rejects the task, application code itself must release it. Placing allocation where shown reduces this risk.
 
-### Phương án 2: retained reference cho tác vụ cần ByteBuf
+### Option 2: retained reference for tasks needing ByteBuf
 
-Khi cần zero-copy và một worker chỉ đọc dữ liệu, có thể giữ thêm reference:
+When zero-copy is required and a worker only reads the data, you can retain an additional reference:
 
 ~~~java
 @Override
@@ -417,33 +417,33 @@ protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
     try {
         workers.execute(() -> {
             try {
-                processReadOnly(workerView); // Không mutate shared bytes.
+                processReadOnly(workerView); // Do not mutate shared bytes.
             } finally {
-                workerView.release(); // Worker trả reference của mình.
+                workerView.release(); // Worker returns its own reference.
             }
         });
     } catch (RejectedExecutionException rejected) {
-        workerView.release(); // Task chưa được nhận: caller tự dọn.
+        workerView.release(); // Task was not accepted: caller cleans up.
         ctx.fireExceptionCaught(rejected);
     }
 }
 ~~~
 
-`workers` và `processReadOnly(...)` là thành phần ứng dụng. **Có một rủi ro bổ sung so với phương án copy:** nếu task được **nhận vào queue rồi bị hủy trước khi chạy**, khối `finally` của worker có thể **không bao giờ thực hiện**. Production phải thiết kế cơ chế ownership cho cả **queued-but-never-started**: dọn từng item khi remove/cancel khỏi queue, hoặc gói task trong một đối tượng có cleanup idempotent và trạng thái chuyển quyền rõ ràng.
+`workers` and `processReadOnly(...)` are application components. **There is an additional risk compared to copying:** if a task is **accepted into the queue and then cancelled before running**, the worker's `finally` block may **never execute**. Production must design an ownership mechanism for **queued-but-never-started**: clean up each item when removed/cancelled from the queue, or wrap the task in an object with idempotent cleanup and explicit ownership state transitions.
 
-Vì vậy, `retain()` không phải phương pháp “miễn phí và luôn an toàn” cho async. Nó giảm copy nhưng đòi hỏi quản lý cancellation, worker rejection, Channel close và executor shutdown cẩn thận hơn.
+Thus, `retain()` is not a "free and always safe" method for async work. It avoids copying yet demands much more careful handling of cancellation, worker rejection, Channel closure, and executor shutdown.
 
-## 11. ByteBufHolder: DatagramPacket và HttpContent
+## 11. ByteBufHolder: DatagramPacket and HttpContent
 
-Không phải mọi message reference-counted đều xuất hiện trực tiếp dưới dạng `ByteBuf`. Ví dụ:
+Not every reference-counted message appears directly as a `ByteBuf`. Examples:
 
-- `DatagramPacket` chứa nội dung `ByteBuf` và thông tin địa chỉ gửi/nhận.
-- `HttpContent`/`LastHttpContent` chứa `ByteBuf` trong HTTP pipeline.
-- Những lớp triển khai `ByteBufHolder` thường có `content()`, `retain()` và `release()`; lifetime của holder và nội dung được liên kết theo contract.
+- `DatagramPacket` holds a `ByteBuf` payload and sender/recipient address metadata.
+- `HttpContent`/`LastHttpContent` hold a `ByteBuf` in an HTTP pipeline.
+- Classes implementing `ByteBufHolder` normally provide `content()`, `retain()`, and `release()`; the lifetimes of the holder and content are linked per contract.
 
-**Forward nguyên holder:** nếu một inbound handler chỉ quan sát, dùng `ctx.fireChannelRead(msg)`, không release thêm. **Tiêu thụ holder:** release holder theo hợp đồng. Đừng đồng thời gọi `packet.release()` và `packet.content().release()` trên **cùng ownership**, vì holder đã giải phóng phần nội dung tương ứng.
+**Forwarding the whole holder:** if an inbound handler only observes, use `ctx.fireChannelRead(msg)`, do not release additionally. **Consuming the holder:** release the holder per contract. Never call both `packet.release()` and `packet.content().release()` for **the same ownership**, because the holder already frees the corresponding content.
 
-Ví dụ UDP echo đúng với `SimpleChannelInboundHandler<DatagramPacket>`:
+Correct UDP echo example with `SimpleChannelInboundHandler<DatagramPacket>`:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -454,25 +454,25 @@ final class UdpEcho extends SimpleChannelInboundHandler<DatagramPacket> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx,
                                 DatagramPacket packet) {
-        // packet được base class auto-release sau callback.
-        // Tạo holder MỚI với retained reference của content.
+        // packet is auto-released by base class after callback.
+        // Create a NEW holder with a retained reference to content.
         DatagramPacket reply = new DatagramPacket(
             packet.content().retain(),
             packet.sender());
-        ctx.writeAndFlush(reply); // Outbound sở hữu reply.
+        ctx.writeAndFlush(reply); // Outbound owns reply.
     }
 }
 ~~~
 
-Nếu muốn forward **nguyên holder** sang nơi khác trong `SimpleChannelInboundHandler` mặc định auto-release, phải `packet.retain()` trước khi bàn giao. Nếu tạo holder mới với cùng content, phải retain content trước và xử lý ownership của holder mới riêng. Địa chỉ `sender()`/`recipient()` trong UDP là metadata; chúng không thay thế reference count của payload.
+If you want to forward **the entire holder** elsewhere inside a default auto-release `SimpleChannelInboundHandler`, you must call `packet.retain()` before handoff. If creating a new holder with the same content, retain the content first and handle the new holder's ownership separately. `sender()`/`recipient()` addresses in UDP are metadata; they do not replace the payload's reference count.
 
-### HTTP body và TLS không miễn trừ ownership
+### HTTP body and TLS are not exempt from ownership
 
-Khi dùng HTTP codecs, `HttpContent` có thể bị handler tiêu thụ và release, hoặc được giữ để aggregate/stream. Với `SslHandler`, dữ liệu TLS được giải mã thành message cho các handler phía sau; app không được giữ `ByteBuf` sau khi callback tiêu thụ mà chưa retain. Các handler TLS/codec quản lý phần buffer nội bộ theo contract riêng; **không tự giải phóng một lần nữa những buffer đã chuyển cho chúng**.
+When using HTTP codecs, `HttpContent` may be consumed and released by a handler, or retained for aggregation/streaming. With `SslHandler`, TLS data is decrypted into messages for subsequent handlers; the app must not keep a `ByteBuf` after a consuming callback without retaining. TLS/codec handlers manage their own internal buffers under their own contracts; **do not manually re-release buffers already transferred to them**.
 
-## 12. Codec tự động quản lý input: đọc hợp đồng class cụ thể
+## 12. Codecs that auto-manage input: read the specific class contract
 
-Các codec như `MessageToMessageDecoder<I>` và `MessageToMessageEncoder<I>` thường quản lý việc release input phù hợp sau khi decode/encode. Ví dụ trong một `MessageToMessageDecoder<ByteBuf>`, nếu muốn phát cùng buffer nguồn ra `out`, phải cấp retained reference trước khi base class release input.
+Codecs such as `MessageToMessageDecoder<I>` and `MessageToMessageEncoder<I>` normally manage releasing input appropriately after decode/encode. For instance, in a `MessageToMessageDecoder<ByteBuf>`, if you want to emit the same source buffer into `out`, you must supply a retained reference before the base class releases the input.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -485,96 +485,96 @@ final class PassThroughDecoder extends MessageToMessageDecoder<ByteBuf> {
     @Override
     protected void decode(
             ChannelHandlerContext ctx, ByteBuf msg, List<Object> out) {
-        out.add(msg.retain()); // Base class sẽ release input.
+        out.add(msg.retain()); // Base class will release input.
     }
 }
 ~~~
 
-**Không** viết `out.add(msg)` khi base class sẽ release input sau callback; downstream có thể nhận buffer hết reference. Nếu tạo một `ByteBuf` mới từ copy, output có ownership độc lập và **không cần retain input** chỉ để giữ output sống.
+**Do not** write `out.add(msg)` when the base class will release the input after the callback; downstream could receive an unreferenced buffer. If creating a new `ByteBuf` via copy, the output has independent ownership and **does not need to retain input** just to keep the output alive.
 
-`ByteToMessageDecoder` lại có mô hình **cumulation**: nó quản lý byte nhận chưa đủ frame và việc release buffer nội bộ theo logic decoder. Trong `decode(...)`, một `readRetainedSlice(length)` có thể hữu ích khi muốn giao một frame vào `out`; `readSlice(length)` không cấp reference riêng. Không tự release buffer input của `ByteToMessageDecoder` bừa bãi, vì decoder framework đang sở hữu và có thể tiếp tục dùng buffer đó.
+`ByteToMessageDecoder` uses a **cumulation** model instead: it manages incomplete received bytes and internal buffer releases per decoder logic. Inside `decode(...)`, `readRetainedSlice(length)` is useful when passing a frame to `out`; `readSlice(length)` does not grant an independent reference. Do not arbitrarily release `ByteToMessageDecoder`'s input buffer yourself, because the decoder framework owns it and may continue using it.
 
 ~~~java
-// Bên trong ByteToMessageDecoder.decode(...):
+// Inside ByteToMessageDecoder.decode(...):
 if (in.readableBytes() >= frameLength) {
     out.add(in.readRetainedSlice(frameLength));
-    // Frame có retained ownership; downstream phải xử lý/release.
+    // Frame has retained ownership; downstream must process/release it.
 }
 ~~~
 
-Đoạn này chỉ minh họa cách cắt frame khi đã biết `frameLength` và đã kiểm tra đủ bytes; codec thực tế phải xử lý length prefix, giới hạn frame, input không hợp lệ và các trạng thái tích lũy. **Không chia sẻ** cùng một instance decoder có state giữa nhiều TCP Channel.
+This snippet only illustrates slicing a frame once `frameLength` is known and sufficient bytes are verified; real codecs must handle length prefixes, frame limits, invalid input, and cumulation states. **Do not share** a single stateful decoder instance across multiple TCP Channels.
 
-## 13. Handler đặt nhiều chỗ, ownership vẫn phải duy nhất
+## 13. Multiple handlers in place, ownership must still be unique
 
-Xét pipeline TCP:
+Consider a TCP pipeline:
 
 ~~~text
 Socket -> [FrameDecoder] -> [StringDecoder] -> [BusinessHandler]
-       -> [OutboundEncoder] -> Socket    (hướng outbound đi ngược)
+       -> [OutboundEncoder] -> Socket    (outbound goes in reverse)
 ~~~
 
-Các codec có thể **thay đổi kiểu message**, nên phải xác định **tại từng vị trí** đang giữ `ByteBuf`, `String` hay `ByteBufHolder`:
+Codecs can **change message types**, so you must identify **at each position** whether a `ByteBuf`, `String`, or `ByteBufHolder` is held:
 
-| Vị trí | Message ví dụ | Quy tắc |
+| Position | Example message | Rule |
 | --- | --- | --- |
-| Đầu inbound | `ByteBuf` từ socket | Không retain để “phòng xa”; forward hoặc consume có chủ đích. |
-| Frame decoder | `ByteBuf` / frame derived buffer | Framework codec quản lý cumulation; output có ownership riêng theo codec. |
-| String decoder | `String` | Không có refCnt của `ByteBuf` trên String; codec quản lý ByteBuf input theo contract. |
-| Business handler | `String` hoặc DTO | Trả về `String`/DTO mới, hoặc nếu dùng ByteBuf thì áp đúng retain/release. |
-| Outbound encoder | `ByteBuf` mới hoặc message khác | Khi output được giao outbound, encoder không release lại cùng reference. |
-| Socket outbound | ByteBuf đang chờ transport | Netty outbound buffer quản lý, bao gồm khi write bị lỗi hoặc Channel đóng. |
+| Inbound start | `ByteBuf` from socket | Do not retain "just in case"; forward or consume intentionally. |
+| Frame decoder | `ByteBuf` / derived frame buffer | Codec framework manages cumulation; output has own ownership per codec. |
+| String decoder | `String` | No `ByteBuf` refCnt on `String`; codec manages input ByteBuf per contract. |
+| Business handler | `String` or DTO | Return new `String`/DTO, or if using `ByteBuf` apply retain/release properly. |
+| Outbound encoder | New `ByteBuf` or other message | Once output is handed outbound, encoder does not re-release the same reference. |
+| Outbound socket | ByteBuf awaiting transport | Netty outbound buffer manages it, including on write error or Channel close. |
 
-**Handler non-sharable / sharable:** một handler `@Sharable` chỉ an toàn nếu không giữ `ByteBuf` của Channel A trong field rồi bị Channel B ghi đè. Reference counting đúng **không** thay thế cách ly state của từng Channel. Mỗi `ChannelHandlerContext` là một vị trí riêng; luôn dùng `ctx` của message hiện tại.
+**Non-sharable / sharable handlers:** a `@Sharable` handler is only safe if it never stores Channel A's `ByteBuf` in a field where Channel B could overwrite it. Valid reference counting **does not** replace per-Channel state isolation. Each `ChannelHandlerContext` is a separate position; always use the `ctx` for the current message.
 
-## 14. Write và ChannelFuture: thành công, thất bại, đóng kết nối
+## 14. Write and ChannelFuture: success, failure, connection close
 
-Một Channel write có thể ở một trong các tình huống:
+A Channel write can be in one of these states:
 
-1. Write thành công: outbound buffer có thể giải phóng message khi transport xử lý xong.
-2. Write thất bại: outbound pipeline/transport có trách nhiệm xử lý message đã nhận; listener chỉ quan sát lỗi và đưa ra quyết định tiếp theo.
-3. Channel bị đóng khi còn message pending: Netty xử lý outbound pending theo vòng đời Channel, nhưng **message do ứng dụng tự giữ ở queue khác** vẫn do ứng dụng cleanup.
-4. Việc gọi write bị chặn bởi một outbound handler ứng dụng: handler đó phải release hoặc tiếp tục handoff và hoàn tất promise phù hợp.
+1. Write succeeds: the outbound buffer can release the message when transport finishes processing it.
+2. Write fails: the outbound pipeline/transport is responsible for handling the received message; the listener only observes the error and decides the next action.
+3. Channel closes with pending messages: Netty handles pending outbound per Channel lifecycle, yet **messages held by the application in another queue** must still be cleaned up by the application.
+4. Write intercepted by an application outbound handler: that handler must release or forward onward and complete the promise appropriately.
 
 ~~~java
-// Ghi message đã có ownership để bàn giao:
+// Write a message whose ownership is ready to hand off:
 ChannelFuture future = ctx.writeAndFlush(msg);
 future.addListener(done -> {
     if (!done.isSuccess()) {
         System.err.println("Write failed: " + done.cause());
-        done.channel().close(); // Chỉ theo chính sách lỗi ứng dụng.
+        done.channel().close(); // Strictly per application error policy.
     }
-    // KHÔNG release(msg) ở đây.
+    // DO NOT release(msg) here.
 });
 ~~~
 
-Future thành công chỉ mô tả completion của I/O mà Netty theo dõi. Nếu ứng dụng cần biết phía kia **xử lý** yêu cầu, phải có phản hồi/ACK từ protocol, không dùng `future.isSuccess()` làm bằng chứng giao dịch thành công.
+A successful future only describes completion of the I/O tracked by Netty. If the application needs to know the peer **processed** the request, there must be a protocol-level response/ACK; do not use `future.isSuccess()` as proof of business transaction success.
 
-## 15. Backpressure và quyền sở hữu queue nghiệp vụ
+## 15. Backpressure and business queue ownership
 
-`WRITE_BUFFER_WATER_MARK` và `Channel.isWritable()` giúp ứng dụng phát hiện một mức pending outbound của Netty. Tuy nhiên, dữ liệu do **queue nghiệp vụ** của ứng dụng tự giữ **nằm ngoài** vùng trách nhiệm của Netty outbound buffer cho đến khi được bàn giao.
+`WRITE_BUFFER_WATER_MARK` and `Channel.isWritable()` help the application detect Netty's pending outbound level. However, data held by the application's **business queue** sits **outside** Netty's outbound buffer responsibility until handed off.
 
 ~~~text
-Producer ứng dụng
+Application producer
    |
    v
-Queue ứng dụng (ownership: ứng dụng)
+Application queue (ownership: application)
    |
-   +-- drop/cancel --> ứng dụng phải release pending ByteBuf
+   +-- drop/cancel --> application must release pending ByteBuf
    |
-   +-- ctx.write --> chuyển ownership sang Netty outbound buffer
+   +-- ctx.write --> transfer ownership to Netty outbound buffer
                         |
-                        +-- flush/write/close --> Netty quản lý reference đã nhận
+                        +-- flush/write/close --> Netty manages received reference
 ~~~
 
-Nếu queue bị đầy và bạn chọn bỏ message, **phải release** reference chưa từng handoff. Nếu queue drain vào `ctx.write(...)` thành công, **không release lại** từ queue. Phải thiết kế thao tác lấy phần tử ra khỏi queue và chuyển quyền sở hữu đủ nguyên tử theo concurrency policy để không có hai thread cùng release hoặc cùng write một reference.
+If the queue becomes full and you choose to drop a message, you **must release** the never-handed-off reference. If the queue drains successfully into `ctx.write(...)`, **do not release it again** from the queue. Dequeuing an item and transferring ownership must be designed atomically enough per your concurrency policy so two threads never release or write the same reference concurrently.
 
-**Không dùng `isWritable()` như lời hứa rằng mọi write đều sẽ thành công.** Tín hiệu writable có thể đổi khi peer chậm; giới hạn cả queue và số request đang xử lý, đồng thời dùng future listener để biết kết quả write. Khi tạm dừng đọc bằng `AUTO_READ=false`, phải tính tới control frames/ACK và cách bật đọc lại, tránh tự gây deadlock tầng ứng dụng.
+**Do not treat `isWritable()` as a promise that every write will succeed.** Writability can change when peers slow down; limit both queues and in-flight requests, and use future listeners to observe write results. When pausing reads via `AUTO_READ=false`, account for control frames/ACKs and how reads are resumed to avoid application-level deadlocks.
 
-## 16. Kiểm thử ownership với EmbeddedChannel
+## 16. Testing ownership with EmbeddedChannel
 
-`EmbeddedChannel` chạy pipeline trong bộ nhớ, phù hợp để kiểm tra **ai đang sở hữu ByteBuf sau mỗi lần handoff**. Các kiểm thử sau không cần mở TCP port hoặc tạo `EventLoopGroup` mạng.
+`EmbeddedChannel` runs the pipeline in memory, suitable for verifying **who owns a ByteBuf after each handoff**. The following tests require no open TCP ports or network `EventLoopGroup`.
 
-### Bộ test Java: forward, echo và reject
+### Java test suite: forward, echo, and reject
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -594,14 +594,14 @@ public final class OwnershipContractTest {
     static final class Forward extends ChannelInboundHandlerAdapter {
         @Override
         public void channelRead(ChannelHandlerContext ctx, Object msg) {
-            ctx.fireChannelRead(msg); // Không release sau handoff.
+            ctx.fireChannelRead(msg); // Do not release after handoff.
         }
     }
 
     static final class Echo extends SimpleChannelInboundHandler<ByteBuf> {
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-            // Auto-release inbound: outbound phải có reference riêng.
+            // Auto-release inbound: outbound must have its own reference.
             ctx.writeAndFlush(msg.retain());
         }
     }
@@ -630,16 +630,16 @@ public final class OwnershipContractTest {
 
             ch.writeInbound(source);
             ByteBuf received = ch.readInbound();
-            check(received != null, "Forwarded message bị mất");
+            check(received != null, "Forwarded message was lost");
             try {
-                check(received.refCnt() == 1, "Forward không được retain thêm");
+                check(received.refCnt() == 1, "Forward must not retain extra");
                 check("forward".equals(
                     received.toString(StandardCharsets.UTF_8)),
-                    "Sai nội dung inbound");
+                    "Wrong inbound content");
             } finally {
-                received.release(); // Test đã lấy ownership khỏi inbound queue.
+                received.release(); // Test took ownership from inbound queue.
             }
-            check(source.refCnt() == 0, "Test chưa release message");
+            check(source.refCnt() == 0, "Test has not released message");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -653,16 +653,16 @@ public final class OwnershipContractTest {
 
             ch.writeInbound(source);
             ByteBuf out = ch.readOutbound();
-            check(out != null, "Không có outbound echo");
+            check(out != null, "Missing outbound echo");
             try {
                 check("echo".equals(out.toString(StandardCharsets.UTF_8)),
-                    "Sai nội dung echo");
+                    "Wrong echo content");
                 check(out.refCnt() > 0,
-                    "Buffer đã release trước khi outbound consumer dùng");
+                    "Buffer released before outbound consumer used it");
             } finally {
-                out.release(); // Test sở hữu outbound message đã lấy ra.
+                out.release(); // Test owns the dequeued outbound message.
             }
-            check(source.refCnt() == 0, "Echo còn leaked reference");
+            check(source.refCnt() == 0, "Echo has leaked reference");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -675,13 +675,13 @@ public final class OwnershipContractTest {
                 "reject", StandardCharsets.UTF_8);
 
             ChannelFuture future = ch.writeAndFlush(source);
-            check(future.isDone(), "Promise không được hoàn tất");
+            check(future.isDone(), "Promise was not completed");
             check(!future.isSuccess() && future.cause() != null,
-                "Promise phải thất bại");
+                "Promise must fail");
             check(source.refCnt() == 0,
-                "Outbound handler từ chối phải release");
+                "Rejecting outbound handler must release");
             check(ch.readOutbound() == null,
-                "Message từ chối không được xuất hiện trong outbound queue");
+                "Rejected message must not appear in outbound queue");
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -696,118 +696,118 @@ public final class OwnershipContractTest {
 }
 ~~~
 
-**Diễn giải kết quả:**
+**Interpreting the results:**
 
-1. `testForward` chứng minh handler A giao message cho inbound queue phía sau; khi test lấy ra bằng `readInbound()`, **test** chịu trách nhiệm release.
-2. `testEchoWithRetain` chứng minh `SimpleChannelInboundHandler` có thể auto-release inbound mà outbound vẫn giữ reference nhờ `retain()`. Khi test lấy outbound và release, bộ đếm cuối về 0.
-3. `testRejectedWrite` chứng minh outbound handler tự release message bị từ chối và đánh dấu `ChannelPromise` thất bại. Không có message nào được gửi ra outbound queue.
+1. `testForward` proves handler A hands the message to the downstream inbound queue; when the test retrieves it with `readInbound()`, **the test** is responsible for releasing it.
+2. `testEchoWithRetain` proves `SimpleChannelInboundHandler` can auto-release inbound while outbound still retains a reference thanks to `retain()`. When the test reads outbound and releases it, the final count reaches 0.
+3. `testRejectedWrite` proves the outbound handler releases the rejected message itself and marks `ChannelPromise` as failed. No message is sent to the outbound queue.
 
-`finishAndReleaseAll()` giúp giải phóng các message **còn nằm trong queue** của `EmbeddedChannel`. Nó **không thay thế** nghĩa vụ release message mà test đã lấy ra bằng `readInbound()/readOutbound()`, hay buffer bị giữ trong một field hoặc executor của ứng dụng.
+`finishAndReleaseAll()` frees messages **still remaining in the queues** of `EmbeddedChannel`. It **does not replace** the obligation to release messages the test already retrieved via `readInbound()/readOutbound()`, or buffers held in an application field or executor.
 
-**Giới hạn kiểm thử:** `EmbeddedChannel` không mô phỏng chính xác áp lực send buffer kernel, socket TCP thật, epoll/kqueue/io_uring hay TLS handshake. Nó rất phù hợp để kiểm tra ownership local, nhưng vẫn cần integration test dưới tải thật để phát hiện race khi request bị cancel/Channel đóng.
+**Testing limitations:** `EmbeddedChannel` does not accurately simulate kernel send buffer pressure, real TCP sockets, epoll/kqueue/io_uring, or TLS handshakes. It is well suited for verifying local ownership, yet integration tests under real load are still needed to catch races when requests are cancelled or Channels close.
 
-## 17. Leak detector, refCnt assertions và xử lý lỗi
+## 17. Leak detector, refCnt assertions, and error handling
 
-Netty có `ResourceLeakDetector` để tìm những buffer reference-counted bị quên release. Trong **môi trường test**, có thể bật mức kiểm tra cao:
+Netty has `ResourceLeakDetector` to find reference-counted buffers forgotten without release. In **test environments**, a high check level can be enabled:
 
 ~~~bash
-# Ví dụ JVM option cho test (có overhead lớn):
+# Example JVM option for tests (high overhead):
 -Dio.netty.leakDetection.level=paranoid
 ~~~
 
-Ở production, chọn mức leak detection phù hợp với hiệu năng và nhu cầu quan sát. Mức `PARANOID` có thể làm hệ thống chậm đáng kể, nên không xem đó là thiết lập mặc định cho server tải cao.
+In production, pick a leak detection level matching performance and observability needs. `PARANOID` level can slow systems down considerably, so do not treat it as a default setting for high-load servers.
 
-Khi cần lần theo ownership:
+When tracing ownership is needed:
 
 ~~~java
-ByteBuf msg = ...; // Một buffer còn sống, ứng dụng thực sự sở hữu.
+ByteBuf msg = ...; // A live buffer genuinely owned by the application.
 msg.touch("received before handing off to async worker");
-// Khi bàn giao, không truy cập/release cùng reference nữa.
+// Once handed off, do not access/release the same reference anymore.
 ~~~
 
-`touch(hint)` hỗ trợ gắn dấu truy vết cho leak detector, nhưng **không thay đổi refCnt** và không giải phóng buffer. Đừng đưa nội dung mật khẩu, token, khóa mã hóa hoặc dữ liệu cá nhân vào log/hint chỉ để điều tra leak.
+`touch(hint)` helps attach tracing markers for the leak detector, yet **does not change `refCnt`** and does not release the buffer. Do not put passwords, tokens, encryption keys, or personal data into logs/hints just to investigate leaks.
 
-### RefCnt checks cần dùng đúng chỗ
+### Using refCnt checks in the right places
 
-- Trong test sở hữu message, có thể assert `refCnt()==1` trước handoff và `refCnt()==0` sau khi **mọi** reference được release.
-- Không assert những con số trung gian của một write bất đồng bộ khi EventLoop khác có thể thay đổi chúng ngay giữa các câu lệnh.
-- `IllegalReferenceCountException` thường báo đã sử dụng message không còn quyền truy cập, hoặc release quá số lần retain. Trước khi thêm `retain()`, vẽ lại ownership thay vì che giấu lỗi.
-- Java GC không thay thế `release()`. Chạy không thấy exception cũng không chứng minh không leak; nhiều lỗi chỉ bộc lộ khi bộ nhớ direct tăng hoặc dưới tải lâu.
+- In tests owning the message, you can assert `refCnt()==1` before handoff and `refCnt()==0` after **all** references are released.
+- Do not assert intermediate values of an asynchronous write when another EventLoop can change them between statements.
+- `IllegalReferenceCountException` typically indicates using a message with no remaining access rights, or releasing more times than retained. Before adding `retain()`, redraw ownership rather than masking the bug.
+- Java GC does not replace `release()`. Running without exceptions does not prove there are no leaks; many bugs only appear as direct memory climbs or under sustained load.
 
-## 18. Các lỗi thường gặp và cách sửa
+## 18. Common bugs and how to fix them
 
-| Triệu chứng / anti-pattern | Nguyên nhân | Cách sửa |
+| Symptom / anti-pattern | Cause | Fix |
 | --- | --- | --- |
-| `ctx.fireChannelRead(msg); msg.release();` | Release reference đã chuyển cho downstream. | Bỏ release; nếu cần giữ riêng, retain/copy **trước** handoff. |
-| `ctx.writeAndFlush(msg); msg.release();` | Double ownership/early release sau write. | Không release reference đã giao outbound. |
-| `writeFuture.addListener(f -> msg.release())` | Nghĩ caller vẫn sở hữu buffer khi write kết thúc. | Listener xử lý result; Netty quản lý message đã nhận. |
-| `SimpleChannelInboundHandler<ByteBuf>` echo không `retain()` | Auto-release inbound và outbound cùng dùng một reference. | `ctx.writeAndFlush(msg.retain())`. |
-| Handler override `channelRead` rồi return không forward/release | Bỏ quên message. | Forward đúng kiểu hoặc consume và release. |
-| Outbound handler chặn write nhưng không release/`tryFailure` | Leak và future bị treo. | Release message còn sở hữu và fail promise. |
-| `out.add(msg)` trong `MessageToMessageDecoder` tự release input | Output không có reference riêng. | `out.add(msg.retain())` hoặc tạo output mới. |
-| `buf.slice()` hoặc `buf.duplicate()` dùng sau khi vùng nhớ hết ref | View không tăng refCnt. | `retainedSlice/retainedDuplicate` hoặc `copy()`. |
-| Một `ByteBuf` gửi cho hai Channel mà không cấp thêm reference | Hai outbound path đều sẽ release cùng ownership. | Cấp một retained reference/bản sao cho **mỗi** consumer. |
-| Worker async dùng `msg` sau khi callback kết thúc | Base handler đã auto-release hoặc upstream đã chuyển quyền. | Copy/retain trước khi submit; cleanup mọi nhánh. |
-| Cancel queued task làm leak retained ByteBuf | Task chưa chạy nên `finally` trong body không được gọi. | Có cleanup khi hủy item đang chờ; cân nhắc copy sang `byte[]`. |
-| `DatagramPacket.release()` rồi còn `content().release()` | Release trùng cùng ownership. | Chọn hợp đồng holder, không release cả hai bừa bãi. |
-| Queue ứng dụng drop message nhưng không release | Message chưa được giao cho Netty nên app vẫn sở hữu. | Release tại đường drop/cancel/overflow. |
-| Channel đóng nhưng memory vẫn tăng | Queue riêng, retained buffer, timer hoặc worker còn giữ message. | Xem lại ownership ngoài Netty outbound buffer và cleanup lifecycle. |
-| Shared handler giữ `ByteBuf` của Channel A trong field | State/lifetime của các connection bị trộn, có thể race. | Dùng handler per Channel hoặc state cô lập theo Channel. |
-| `future.isSuccess()` được dùng làm application ACK | Write completion khác peer xử lý. | Thêm ACK/correlation ID theo giao thức. |
+| `ctx.fireChannelRead(msg); msg.release();` | Releasing a reference already transferred downstream. | Remove release; if keeping separately, retain/copy **before** handoff. |
+| `ctx.writeAndFlush(msg); msg.release();` | Double ownership / early release after write. | Do not release a reference already handed to outbound. |
+| `writeFuture.addListener(f -> msg.release())` | Assuming caller still owns buffer when write completes. | Listener handles result; Netty manages received message. |
+| `SimpleChannelInboundHandler<ByteBuf>` echo without `retain()` | Auto-release inbound and outbound use the same reference. | `ctx.writeAndFlush(msg.retain())`. |
+| Handler overrides `channelRead` and returns without forward/release | Message forgotten. | Forward matching types or consume and release. |
+| Outbound handler blocks write without release/`tryFailure` | Leak and hung future. | Release still-owned message and fail promise. |
+| `out.add(msg)` inside `MessageToMessageDecoder` that auto-releases input | Output has no separate reference. | `out.add(msg.retain())` or create a new output. |
+| `buf.slice()` or `buf.duplicate()` used after memory runs out of refs | View does not increment `refCnt`. | `retainedSlice/retainedDuplicate` or `copy()`. |
+| One `ByteBuf` sent to two Channels without extra references | Both outbound paths will release the same ownership. | Provide a retained reference/copy for **each** consumer. |
+| Async worker uses `msg` after callback returns | Base handler auto-released or upstream transferred rights. | Copy/retain before submitting; clean up every branch. |
+| Cancelling queued task leaks retained ByteBuf | Task never ran so `finally` in body was never invoked. | Clean up when cancelling queued items; consider copying to `byte[]`. |
+| `DatagramPacket.release()` followed by `content().release()` | Duplicate release of the same ownership. | Follow holder contract, do not arbitrarily release both. |
+| Application queue drops message without releasing | Message was never handed to Netty so app still owns it. | Release on drop/cancel/overflow paths. |
+| Channel closed yet memory keeps growing | Custom queue, retained buffer, timer, or worker still holds message. | Review ownership outside Netty outbound buffer and lifecycle cleanup. |
+| Shared handler stores Channel A's `ByteBuf` in a field | Connection state/lifetimes mix, possible races. | Use per-Channel handlers or Channel-isolated state. |
+| `future.isSuccess()` used as application ACK | Write completion differs from peer processing. | Add protocol-level ACK/correlation ID. |
 
-## 19. Tình huống áp dụng thực tế
+## 19. Real-world application scenarios
 
-**Tình huống A — TCP echo:** `SimpleChannelInboundHandler<ByteBuf>` nhận 1024 bytes, cần echo nguyên buffer. Vì base class auto-release, phải retain trước `writeAndFlush`. Nếu sử dụng `ChannelInboundHandlerAdapter` và chuyển trực tiếp qua outbound mà không auto-release, thường không cần retain vì đang chuyển **cùng một ownership** từ inbound sang outbound.
+**Scenario A — TCP echo:** `SimpleChannelInboundHandler<ByteBuf>` receives 1024 bytes and needs to echo the entire buffer. Because the base class auto-releases, you must retain before `writeAndFlush`. If using `ChannelInboundHandlerAdapter` and passing directly to outbound without auto-release, retaining is normally unnecessary because you transfer **the exact same ownership** from inbound to outbound.
 
-**Tình huống B — gateway ghi log rồi forward:** Handler logging chỉ đọc `readableBytes()`/metadata, gọi `ctx.fireChannelRead(msg)`. Nó không được release; logger cũng không được lưu `msg` trong queue async khi không có copy/retain. Nếu cần log nội dung, phải kiểm soát dữ liệu nhạy cảm và giới hạn kích thước.
+**Scenario B — gateway logs then forwards:** A logging handler only reads `readableBytes()`/metadata and calls `ctx.fireChannelRead(msg)`. It must not release; the logger must also not store `msg` in an async queue without copying/retaining. If logging contents is required, control sensitive data and size limits.
 
-**Tình huống C — fan-out nhiều client:** Một snapshot read-only được gửi tới ba Channel. Cấp một retained duplicate cho từng outbound path hoặc tạo bản sao độc lập; người tạo trả reference gốc. Nếu một Channel chậm, theo dõi `isWritable()` và hạn chế queue; không mutate shared backing bytes trong khi writes còn pending.
+**Scenario C — fan-out to multiple clients:** A read-only snapshot is sent to three Channels. Give a retained duplicate to each outbound path or create independent copies; the creator returns the original reference. If one Channel is slow, monitor `isWritable()` and limit queues; never mutate shared backing bytes while writes are pending.
 
-**Tình huống D — UDP telemetry:** `SimpleChannelInboundHandler<DatagramPacket>` nhận gói rồi gửi phản hồi. Tạo `DatagramPacket` outbound mới với `packet.content().retain()` và địa chỉ người gửi, hoặc giữ nguyên holder bằng `packet.retain()` khi forward. Không release holder inbound thủ công thêm nếu auto-release đã bật.
+**Scenario D — UDP telemetry:** `SimpleChannelInboundHandler<DatagramPacket>` receives a packet and sends a reply. Create a new outbound `DatagramPacket` with `packet.content().retain()` and the sender address, or retain the entire holder via `packet.retain()` when forwarding. Do not manually release the inbound holder again if auto-release is enabled.
 
-**Tình huống E — worker bị timeout:** Handler có thể sao chép tối đa 8 KiB input sang `byte[]` và offload. Nếu chọn retain ByteBuf thay copy, phải xác định ai release khi worker chạy xong, khi submit bị từ chối, khi Channel đóng hoặc khi task bị hủy **trước khi chạy**. Timeout của Future không tự release buffer.
+**Scenario E — worker timeout:** A handler can copy up to 8 KiB of input into `byte[]` and offload it. If choosing to retain the ByteBuf instead of copying, define who releases when the worker finishes, when submission is rejected, when the Channel closes, or when the task is cancelled **before running**. A Future timeout does not automatically release the buffer.
 
-**Tình huống F — TLS/HTTP server:** `SslHandler` và codec chuyển đổi message qua các tầng. Đừng giải phóng trực tiếp một input mà decoder đang sở hữu. Với `HttpContent` hoặc `ByteBufHolder`, release theo hợp đồng holder. TLS write future thành công không thay thế ACK từ hệ thống nghiệp vụ.
+**Scenario F — TLS/HTTP server:** `SslHandler` and codecs transform messages across layers. Never directly free an input owned by a decoder. With `HttpContent` or `ByteBufHolder`, release according to the holder contract. A successful TLS write future does not replace an ACK from the business system.
 
-## 20. Bài tập thực hành
+## 20. Hands-on exercises
 
-1. **Vẽ ownership:** với `ChannelInboundHandlerAdapter`, mô tả người sở hữu sau `fireChannelRead`, sau `ctx.write` và sau `writeAndFlush`; giải thích tại sao `refCnt` không cần tăng khi chỉ chuyển một reference.
-2. **Sửa echo:** viết hai handler echo `ByteBuf`: một kế thừa `ChannelInboundHandlerAdapter` chuyển message qua outbound; một kế thừa `SimpleChannelInboundHandler<ByteBuf>`. Làm rõ khi nào cần `retain()`.
-3. **Derived buffers:** tạo `slice`, `retainedSlice`, `duplicate` và `copy` từ cùng nguồn; thử release nguồn, đo `refCnt` và giải thích cách quản lý ownership của từng view. Chỉ thực hiện truy cập khi reference còn hợp lệ.
-4. **Outbound reject:** sửa `RejectOversizeOutbound` để từ chối message vượt giới hạn; dùng `EmbeddedChannel` assert future failed và `refCnt()==0`.
-5. **Fan-out:** gửi một payload tới ba `EmbeddedChannel` bằng retained duplicate hoặc copy; thử đóng một Channel sớm rồi kiểm tra hai Channel còn lại không bị lỗi refCnt.
-6. **Async cleanup:** dùng bounded executor với hai nhánh: task được chạy và task bị reject. Thử cả việc hủy task khi còn trong queue; chứng minh không còn reference giữ lại sau mỗi nhánh.
-7. **UDP holder:** nhận `DatagramPacket` và echo tới sender. So sánh cách tạo holder mới từ `packet.content().retain()` với forward nguyên holder bằng `packet.retain()`.
-8. **Backpressure:** tạo queue ứng dụng có giới hạn byte; khi queue drop phần tử chưa handoff, phải release; khi write đã handoff, không release lại từ queue. Kiểm thử race giữa producer, consumer và Channel close.
-9. **Leak diagnosis:** bật leak detector mức `paranoid` trong test, cố tình tạo một handler nuốt `ByteBuf` mà không release, quan sát cảnh báo rồi sửa contract ownership. Không giữ thiết lập nặng đó làm mặc định production.
+1. **Trace ownership:** with `ChannelInboundHandlerAdapter`, describe the owner after `fireChannelRead`, after `ctx.write`, and after `writeAndFlush`; explain why `refCnt` does not need to increase when merely transferring a single reference.
+2. **Fix echo:** write two `ByteBuf` echo handlers: one extending `ChannelInboundHandlerAdapter` transferring the message to outbound; one extending `SimpleChannelInboundHandler<ByteBuf>`. Clarify when `retain()` is needed.
+3. **Derived buffers:** create `slice`, `retainedSlice`, `duplicate`, and `copy` from the same source; try releasing the source, measure `refCnt`, and explain how ownership of each view is managed. Only access when references are still valid.
+4. **Outbound reject:** modify `RejectOversizeOutbound` to reject messages over the limit; use `EmbeddedChannel` to assert the future failed and `refCnt()==0`.
+5. **Fan-out:** send a payload to three `EmbeddedChannel`s using retained duplicates or copies; try closing one Channel early and verify the remaining two Channels suffer no `refCnt` errors.
+6. **Async cleanup:** use a bounded executor with two branches: task run and task rejected. Also try cancelling a task while still queued; prove no reference remains held after every branch.
+7. **UDP holder:** receive a `DatagramPacket` and echo to the sender. Compare creating a new holder from `packet.content().retain()` with forwarding the original holder via `packet.retain()`.
+8. **Backpressure:** build an application queue with a byte limit; when the queue drops an unhanded item, release it; once a write has handed off, do not release from the queue again. Test races between producer, consumer, and Channel close.
+9. **Leak diagnosis:** enable leak detector at `paranoid` level in tests, intentionally write a handler that swallows a `ByteBuf` without releasing, observe the warning, and fix the ownership contract. Do not keep that heavy setting as a production default.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **`fireChannelRead(msg)` có tự `retain()` không?** Không; thường chỉ chuyển ownership của reference hiện có.
-2. **Sau `ctx.writeAndFlush(msg)` có được `release(msg)` không?** Không, khi reference đó đã được giao cho outbound pipeline.
-3. **Vì sao `SimpleChannelInboundHandler<ByteBuf>` cần `retain()` khi echo cùng buffer?** Vì base class tự release inbound reference sau callback; outbound cần reference riêng.
-4. **`duplicate()` có tăng `refCnt` không?** Không; `retainedDuplicate()` mới cấp thêm reference.
-5. **`copy()` khác `retainedSlice()` thế nào?** Copy cấp bộ nhớ độc lập; retained slice chia sẻ backing bytes nhưng có quyền sở hữu lifetime riêng.
-6. **Handler outbound từ chối ghi phải làm gì?** Release message chưa forward và fail `ChannelPromise`.
-7. **Khi `ChannelFuture` ghi thành công, peer đã commit nghiệp vụ chưa?** Không; cần ACK theo protocol.
-8. **Nếu worker giữ `ByteBuf` nhưng Future bị cancel trước khi task chạy, ai release?** Thành phần quản lý task/queue phải có cleanup độc lập; `finally` trong task không chạy nếu task chưa bắt đầu.
-9. **`DatagramPacket.release()` có thể release content không?** Có, theo contract holder; không release lại cùng ownership tùy tiện.
-10. **Khi lấy `ByteBuf` từ `EmbeddedChannel.readOutbound()`, ai phải release?** Test/code lấy message.
-11. **`retain()` có tự làm ByteBuf thread-safe không?** Không; nó chỉ giữ lifetime, không đồng bộ hóa thao tác trên vùng bytes dùng chung.
-12. **Queue ứng dụng drop message chưa write thì ai release?** Ứng dụng vẫn sở hữu message, phải release tại đường drop.
+1. **Does `fireChannelRead(msg)` automatically `retain()`?** No; it normally only transfers ownership of the existing reference.
+2. **After `ctx.writeAndFlush(msg)`, may you call `release(msg)`?** No, once that reference has been handed off to the outbound pipeline.
+3. **Why does `SimpleChannelInboundHandler<ByteBuf>` need `retain()` when echoing the same buffer?** Because the base class auto-releases the inbound reference after the callback; outbound needs a separate reference.
+4. **Does `duplicate()` increment `refCnt`?** No; `retainedDuplicate()` grants an additional reference.
+5. **How does `copy()` differ from `retainedSlice()`?** Copy allocates independent memory; retained slice shares backing bytes while holding its own lifetime ownership.
+6. **What must an outbound handler rejecting a write do?** Release the unforwarded message and fail `ChannelPromise`.
+7. **When a write `ChannelFuture` succeeds, has the peer committed business work?** No; a protocol-level ACK is required.
+8. **If a worker holds a `ByteBuf` yet the Future is cancelled before the task runs, who releases?** The task/queue management component must have independent cleanup; `finally` in the task never runs if the task never starts.
+9. **Can `DatagramPacket.release()` release its content?** Yes, per the holder contract; do not arbitrarily release the same ownership again.
+10. **When retrieving a `ByteBuf` from `EmbeddedChannel.readOutbound()`, who must release it?** The test/code that retrieved the message.
+11. **Does `retain()` make a ByteBuf thread-safe?** No; it only preserves lifetime, not synchronizing operations on shared byte regions.
+12. **If an application queue drops an unwritten message, who releases it?** The application still owns the message and must release on the drop path.
 
-**Tiêu chí hoàn thành:** Bạn theo dõi được một message từ inbound handler đến outbound transport, xác định đúng owner sau mỗi lần forward/write, cấp và trả reference khi cần nhiều consumer hoặc async, hiểu auto-release của các base handler/codec, và có test chứng minh không leak/double-release cả khi thành công lẫn khi từ chối ghi.
+**Completion criteria:** You can trace a message from inbound handler to outbound transport, pinpoint the exact owner after every forward/write, allocate and return references when multiple consumers or async tasks are needed, understand auto-release on base handlers/codecs, and write tests proving neither leaks nor double-releases on both write success and write rejection.
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official references
 
-- [Netty 4.2 — `ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html): `refCnt`, `retain`, `release`, `slice`, `retainedSlice`, `duplicate` và `copy`.
-- [Netty 4.2 — `ReferenceCounted`](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html) và [`ReferenceCountUtil`](https://netty.io/4.2/api/io/netty/util/ReferenceCountUtil.html): hợp đồng release và tiện ích cho message tổng quát.
-- [Netty Wiki — Reference counted objects](https://netty.io/wiki/reference-counted-objects.html): ownership, transfer, derived buffers và leak detection.
-- [Netty 4.2 — `ChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandler.html), [`ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html): `channelRead`, `fireChannelRead`, `write` và `writeAndFlush`.
-- [Netty 4.2 — `SimpleChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/SimpleChannelInboundHandler.html): `autoRelease` trong `channelRead0`.
-- [Netty 4.2 — `ChannelOutboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundHandler.html), [`ChannelPromise`](https://netty.io/4.2/api/io/netty/channel/ChannelPromise.html): cách xử lý `write` và kết quả thao tác.
-- [Netty 4.2 — `ByteBufHolder`](https://netty.io/4.2/api/io/netty/buffer/ByteBufHolder.html) và [`DatagramPacket`](https://netty.io/4.2/api/io/netty/channel/socket/DatagramPacket.html): reference count của holder và UDP payload.
-- [Netty 4.2 — `MessageToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/MessageToMessageDecoder.html), [`MessageToMessageEncoder`](https://netty.io/4.2/api/io/netty/handler/codec/MessageToMessageEncoder.html), [`ByteToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/ByteToMessageDecoder.html): ownership và release qua codec.
-- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html), [`ResourceLeakDetector`](https://netty.io/4.2/api/io/netty/util/ResourceLeakDetector.html): kiểm thử và điều tra memory leak.
+- [Netty 4.2 — `ByteBuf`](https://netty.io/4.2/api/io/netty/buffer/ByteBuf.html): `refCnt`, `retain`, `release`, `slice`, `retainedSlice`, `duplicate`, and `copy`.
+- [Netty 4.2 — `ReferenceCounted`](https://netty.io/4.2/api/io/netty/util/ReferenceCounted.html) and [`ReferenceCountUtil`](https://netty.io/4.2/api/io/netty/util/ReferenceCountUtil.html): release contracts and utilities for generic messages.
+- [Netty Wiki — Reference counted objects](https://netty.io/wiki/reference-counted-objects.html): ownership, transfer, derived buffers, and leak detection.
+- [Netty 4.2 — `ChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelInboundHandler.html), [`ChannelHandlerContext`](https://netty.io/4.2/api/io/netty/channel/ChannelHandlerContext.html): `channelRead`, `fireChannelRead`, `write`, and `writeAndFlush`.
+- [Netty 4.2 — `SimpleChannelInboundHandler`](https://netty.io/4.2/api/io/netty/channel/SimpleChannelInboundHandler.html): `autoRelease` in `channelRead0`.
+- [Netty 4.2 — `ChannelOutboundHandler`](https://netty.io/4.2/api/io/netty/channel/ChannelOutboundHandler.html), [`ChannelPromise`](https://netty.io/4.2/api/io/netty/channel/ChannelPromise.html): handling `write` and operation outcomes.
+- [Netty 4.2 — `ByteBufHolder`](https://netty.io/4.2/api/io/netty/buffer/ByteBufHolder.html) and [`DatagramPacket`](https://netty.io/4.2/api/io/netty/channel/socket/DatagramPacket.html): holder reference counts and UDP payloads.
+- [Netty 4.2 — `MessageToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/MessageToMessageDecoder.html), [`MessageToMessageEncoder`](https://netty.io/4.2/api/io/netty/handler/codec/MessageToMessageEncoder.html), [`ByteToMessageDecoder`](https://netty.io/4.2/api/io/netty/handler/codec/ByteToMessageDecoder.html): ownership and release across codecs.
+- [Netty 4.2 — `EmbeddedChannel`](https://netty.io/4.2/api/io/netty/channel/embedded/EmbeddedChannel.html), [`ResourceLeakDetector`](https://netty.io/4.2/api/io/netty/util/ResourceLeakDetector.html): testing and investigating memory leaks.
 
-> **Quy tắc cốt lõi:** **Forward hoặc write là bàn giao ownership; consume thì release; muốn dùng sau handoff thì retain hoặc copy trước.** Mỗi reference phải có đúng một trách nhiệm cleanup, kể cả khi worker bị hủy, outbound promise thất bại, Channel đóng hoặc ứng dụng drop message vì backpressure.
+> **Core rule:** **Forwarding or writing is handing over ownership; consuming means releasing; wanting to use after handoff means retaining or copying beforehand.** Every reference must have exactly one cleanup responsibility, including when a worker is cancelled, an outbound promise fails, the Channel closes, or the application drops messages due to backpressure.

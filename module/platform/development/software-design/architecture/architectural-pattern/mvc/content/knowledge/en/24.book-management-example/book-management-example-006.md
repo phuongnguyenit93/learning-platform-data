@@ -1,106 +1,106 @@
-# Luồng hiển thị danh sách có phân trang và lọc
+# Paginated and Filtered List Display Flow
 
-Trong ứng dụng quản lý sách, trang danh sách thường là nơi người dùng bắt đầu tìm kiếm và chọn một cuốn sách để xem chi tiết. Khi số lượng sách tăng lên, trả toàn bộ bản ghi trong một request sẽ làm chậm truy vấn, tăng bộ nhớ và khiến giao diện khó sử dụng. Phân trang giới hạn số kết quả mỗi lần tải; bộ lọc giúp thu hẹp tập dữ liệu theo từ khóa, thể loại hoặc trạng thái.
+In a book management application, the list page is usually where users start searching and select a book to view details. As the number of books grows, returning all records in a single request slows down queries, increases memory usage, and makes the interface hard to use. Pagination limits the number of results loaded per request; filters narrow the dataset by keyword, category, or status.
 
-Đây là một luồng MVC điển hình: Controller nhận query parameter, chuẩn hóa điều kiện tìm kiếm và gọi use case; Model/query service lấy một trang dữ liệu từ repository; View trình bày danh sách, trạng thái rỗng và các liên kết điều hướng. Các tham số tìm kiếm được đặt trong URL để người dùng có thể tải lại, đánh dấu trang hoặc chia sẻ kết quả.
+This is a classic MVC flow: the Controller receives query parameters, normalizes search criteria, and invokes the use case; the Model/query service fetches a page of data from the repository; the View renders the list, empty states, and navigation links. Search parameters are placed in the URL so users can reload, bookmark, or share results.
 
-Bài học xây dựng luồng này bằng Spring MVC và Thymeleaf. Trọng tâm là hợp đồng request/response, phân trang ổn định, lọc an toàn, giữ nguyên điều kiện khi chuyển trang và kiểm thử những trường hợp quan trọng.
+This lesson builds this flow using Spring MVC and Thymeleaf. The focus is on request/response contracts, stable pagination, safe filtering, preserving criteria across page navigation, and testing key scenarios.
 
-## 1. Hành vi mong muốn của trang danh sách sách
+## 1. Desired Behavior of the Book List Page
 
-Giả sử hệ thống quản lý các trường thông tin:
+Suppose the system manages the following information fields:
 
-- Mã sách và tiêu đề.
-- Tác giả.
-- Thể loại.
-- Trạng thái lưu hành, ví dụ đang có, đang mượn hoặc ngừng lưu hành.
-- Ngày xuất bản.
+- Book code and title.
+- Author.
+- Category.
+- Circulation status, such as available, borrowed, or withdrawn.
+- Publication date.
 
-Người dùng mở trang danh sách, nhập từ khóa, chọn thể loại hoặc trạng thái, rồi chuyển qua các trang kết quả. Một hợp đồng giao diện hợp lý có thể là:
+Users open the list page, enter a keyword, select a category or status, and navigate through result pages. A sensible UI contract might be:
 
-| Thành phần | Hành vi |
+| Component | Behavior |
 |---|---|
-| GET /books | Hiển thị trang đầu tiên với bộ lọc mặc định |
-| keyword | Tìm trong tiêu đề hoặc tên tác giả |
-| categoryId | Chỉ lấy sách thuộc thể loại được chọn |
-| status | Chỉ lấy sách có trạng thái được chọn |
-| page | Số trang, bắt đầu từ 0 trong API nội bộ |
-| size | Số dòng mỗi trang, có giới hạn tối đa |
-| sort | Trường sắp xếp thuộc danh sách cho phép |
-| direction | asc hoặc desc |
-| Kết quả | Danh sách sách, tổng số kết quả và thông tin điều hướng |
+| GET /books | Display the first page with default filters |
+| keyword | Search in title or author name |
+| categoryId | Return only books in the selected category |
+| status | Return only books with the selected status |
+| page | Page number, 0-based in the internal API |
+| size | Number of rows per page, with a maximum cap |
+| sort | Sort field from an allowed list |
+| direction | asc or desc |
+| Result | Book list, total result count, and navigation metadata |
 
-Ví dụ URL:
+Example URL:
 
 ~~~text
 /books?keyword=clean&categoryId=3&status=AVAILABLE&page=0&size=20&sort=title&direction=asc
 ~~~
 
-GET phù hợp với tìm kiếm và lọc vì thao tác chỉ đọc dữ liệu. URL thể hiện trạng thái tìm kiếm nên có thể bookmark, refresh hoặc chia sẻ. Không đưa thông tin bí mật như access token, mật khẩu hoặc dữ liệu cá nhân nhạy cảm vào query string.
+GET is appropriate for searching and filtering because the operation only reads data. The URL represents the search state so it can be bookmarked, refreshed, or shared. Do not put secrets such as access tokens, passwords, or sensitive personal data into the query string.
 
-## 2. Luồng request qua MVC
+## 2. Request Flow Through MVC
 
-Một request danh sách có thể đi qua các bước:
+A list request can pass through the following steps:
 
-1. Trình duyệt gửi GET với các query parameter.
-2. Spring MVC ánh xạ request đến BookController.
-3. Controller đọc và chuẩn hóa bộ lọc, trang, kích thước và kiểu sắp xếp.
-4. Application service gọi repository port để tìm dữ liệu.
-5. Persistence adapter tạo truy vấn có điều kiện và phân trang tại database.
-6. Kết quả trang được chuyển thành dữ liệu trình bày.
-7. Controller đưa danh sách, bộ lọc và metadata phân trang vào Model của Spring.
-8. Thymeleaf render HTML gồm form, bảng sách, trạng thái rỗng và liên kết trang.
+1. The browser sends GET with query parameters.
+2. Spring MVC maps the request to BookController.
+3. The Controller reads and normalizes filters, page, size, and sort direction.
+4. The application service calls the repository port to search data.
+5. The persistence adapter constructs a filtered and paginated database query.
+6. The page result is converted into presentation data.
+7. The Controller puts the list, filters, and pagination metadata into Spring's Model.
+8. Thymeleaf renders HTML containing the form, book table, empty state, and page links.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as BookController
     participant S as BookSearchService
     participant R as BookRepository
     participant DB as Database
     participant V as Thymeleaf View
     U->>C: GET /books?keyword=clean&page=0
-    C->>C: Chuẩn hóa query parameters
+    C->>C: Normalize query parameters
     C->>S: BookSearchCriteria
     S->>R: search(criteria)
     R->>DB: Query + ORDER BY + LIMIT/OFFSET
-    DB-->>R: Một trang kết quả và tổng số
+    DB-->>R: One page of results and total count
     R-->>S: BookPage
     S-->>C: BookPage
     C->>V: Model + books/list
-    V-->>U: HTML danh sách và điều hướng
+    V-->>U: List HTML and navigation
 ~~~
 
-Controller không nên tải tất cả sách rồi mới lọc trong bộ nhớ. Database cần thực hiện WHERE, ORDER BY và giới hạn số dòng để ứng dụng chỉ nhận dữ liệu cần cho trang hiện tại.
+The Controller should not load all books and then filter in memory. The database needs to execute WHERE, ORDER BY, and row limits so the application receives only the data needed for the current page.
 
-## 3. Thiết kế query parameter và quy tắc mặc định
+## 3. Designing Query Parameters and Default Rules
 
-Một bộ lọc nên có giá trị mặc định rõ ràng và được chuẩn hóa trước khi tạo truy vấn:
+A filter should have explicit defaults and be normalized before building a query:
 
-| Tham số | Mặc định | Quy tắc |
+| Parameter | Default | Rules |
 |---|---|---|
-| keyword | null | trim khoảng trắng, chuỗi rỗng thành null, giới hạn độ dài |
-| categoryId | null | chỉ nhận ID hợp lệ; kiểm tra quyền/phạm vi nếu cần |
-| status | null | chỉ nhận enum đã công bố |
-| page | 0 | không cho giá trị âm |
-| size | 20 | tối thiểu 1, tối đa 100 hoặc mức phù hợp |
-| sort | title | ánh xạ qua allowlist |
-| direction | asc | chỉ chấp nhận asc hoặc desc |
+| keyword | null | trim whitespace, empty string to null, length limit |
+| categoryId | null | accept only valid IDs; check permission/scope if needed |
+| status | null | accept only published enum values |
+| page | 0 | disallow negative values |
+| size | 20 | minimum 1, maximum 100 or an appropriate cap |
+| sort | title | map through an allowlist |
+| direction | asc | accept only asc or desc |
 
-Giới hạn kích thước trang giúp tránh một request yêu cầu hàng trăm nghìn bản ghi. Nếu client gửi size=100000, server nên clamp về giới hạn hoặc trả lỗi validation theo hợp đồng. Không dùng nguyên giá trị tùy ý.
+Capping page size prevents a request from asking for hundreds of thousands of records. If a client sends size=100000, the server should clamp it to the cap or return a validation error per the contract. Do not use arbitrary raw values as-is.
 
-Khi người dùng thay đổi bộ lọc, cần quay về trang đầu tiên. Ví dụ đang ở page=4 mà đổi category, kết quả mới có thể chỉ có một trang; giữ page=4 sẽ tạo trang rỗng dù vẫn có sách phù hợp.
+When the user changes filters, reset to the first page. For instance, if the user is on page=4 and changes category, the new result may have only one page; keeping page=4 would show an empty page even though matching books exist.
 
-Phân biệt số trang nội bộ và số trang hiển thị:
+Distinguish internal page numbers from displayed page numbers:
 
-- Spring Data thường dùng page index bắt đầu từ 0.
-- Giao diện thường hiển thị trang đầu là 1.
-- Khi tạo URL điều hướng, dùng lại index bắt đầu từ 0.
-- Khi hiển thị cho người dùng, cộng 1.
+- Spring Data typically uses 0-based page indices.
+- UIs typically display the first page as 1.
+- When generating navigation URLs, use the 0-based index.
+- When displaying to users, add 1.
 
-## 4. Request model cho bộ lọc
+## 4. Request Model for Filters
 
-Có thể gom các query parameter thành một form object để binding. Ví dụ đơn giản:
+Query parameters can be grouped into a form object for binding. Simple example:
 
 ~~~java
 public class BookListFilter {
@@ -122,13 +122,13 @@ public class BookListFilter {
 }
 ~~~
 
-Đây là request model của web adapter. Nó mô tả những gì người dùng có thể gửi, không phải domain entity Book. Nếu một giá trị không bind được, ví dụ status không thuộc enum, Spring có thể tạo binding error; Controller cần xử lý theo hợp đồng thay vì để exception bất ngờ xuất hiện.
+This is the web adapter's request model. It describes what users can submit, not the Book domain entity. If a value fails to bind, such as a status not in the enum, Spring may produce a binding error; the Controller must handle it per contract instead of letting an unexpected exception surface.
 
-Một lựa chọn khác là khai báo từng tham số bằng @RequestParam. Cách này rõ ràng với endpoint ít trường; form object thuận tiện khi bộ lọc có nhiều trường và cần đưa trạng thái hiện tại trở lại View.
+Another option is declaring individual parameters with @RequestParam. This is clear for endpoints with few fields; a form object is convenient when the filter has many fields and the current state must be passed back to the View.
 
-### 4.1. Chuẩn hóa dữ liệu trước khi tìm kiếm
+### 4.1. Normalizing Data Before Searching
 
-Không nên đưa trực tiếp mọi giá trị từ request vào Pageable hoặc truy vấn. Tạo một đối tượng tiêu chí đã được chuẩn hóa:
+Do not pass all values directly from the request into Pageable or queries. Create a normalized criteria object:
 
 ~~~java
 public enum BookSort {
@@ -191,25 +191,25 @@ public record BookSearchCriteria(
 }
 ~~~
 
-Đoạn mã minh họa chính sách chuẩn hóa. Trong dự án thực tế, cần quyết định rõ có trả lỗi cho tham số sai hay tự dùng giá trị mặc định. Không nên âm thầm cắt hoặc sửa dữ liệu theo cách làm người dùng khó hiểu nếu đó là lỗi cần thông báo.
+The snippet illustrates a normalization policy. In a real project, clearly decide whether to return errors for invalid parameters or fall back to defaults. Do not silently truncate or alter data in confusing ways when the user expects an error message.
 
-Nếu dùng Bean Validation, hãy xử lý BindingResult ngay cạnh tham số được validate. Nếu chọn chính sách clamp, kiểm tra null và giới hạn trước khi tạo Pageable để tránh lỗi runtime. Với categoryId, cần xác minh thể loại tồn tại và thuộc phạm vi mà người dùng được phép xem.
+If using Bean Validation, place BindingResult right next to the validated parameter. If using a clamping policy, check for nulls and bounds before building Pageable to avoid runtime errors. For categoryId, verify that the category exists and falls within the scope the user is permitted to view.
 
-Trong ví dụ này, keyword dài hơn 100 ký tự và categoryId không hợp lệ bị Bean Validation từ chối; page âm được đưa về 0 và size được giới hạn trong khoảng 1–100. Controller trả trang báo lỗi khi binding/validation thất bại. Nhờ vậy, quy tắc xử lý sai đầu vào nhất quán với code minh họa.
+In this example, keywords longer than 100 characters and invalid categoryIds are rejected by Bean Validation; negative pages are clamped to 0 and size is bounded between 1 and 100. The Controller returns an error page when binding/validation fails. This keeps invalid-input handling consistent with the illustrative code.
 
-## 5. Allowlist cho trường sắp xếp
+## 5. Allowlist for Sort Fields
 
-Sắp xếp là một phần của query contract, nhưng tên cột hoặc thuộc tính không thể được bind như một giá trị SQL thông thường. Không nối trực tiếp chuỗi sort do client gửi vào câu SQL.
+Sorting is part of the query contract, yet column or property names cannot be bound like ordinary SQL values. Never concatenate client-supplied sort strings directly into SQL queries.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 String sql = "select * from books order by " + requestSort;
 ~~~
 
-Nếu requestSort được nối thẳng vào SQL, người dùng có thể đưa biểu thức ngoài dự kiến vào câu truy vấn. Ngay cả khi dùng ORM, không nên cho client tùy ý chọn mọi property vì có thể làm lộ trường nội bộ hoặc tạo truy vấn rất tốn kém.
+If requestSort is concatenated directly into SQL, users can inject unexpected expressions into the query. Even with an ORM, do not let clients pick arbitrary properties because that can expose internal fields or trigger expensive queries.
 
-Hãy ánh xạ tên công khai sang thuộc tính được phép:
+Map public names to allowed properties:
 
 ~~~java
 private Sort toSpringSort(BookSearchCriteria criteria) {
@@ -229,15 +229,15 @@ private Sort toSpringSort(BookSearchCriteria criteria) {
 }
 ~~~
 
-Thêm ID làm tiêu chí phụ tạo thứ tự ổn định khi nhiều sách có cùng tiêu đề, tác giả hoặc ngày xuất bản. Nếu không có tie-breaker, các bản ghi cùng giá trị sort có thể đổi vị trí giữa những lần request và xuất hiện trùng hoặc bị bỏ sót khi chuyển trang.
+Adding ID as a secondary criterion establishes a deterministic order when multiple books share the same title, author, or publication date. Without a tie-breaker, records with equal sort values can shift positions between requests, causing duplicates or skipped rows during pagination.
 
-Allowlist cũng giúp API có thể dùng tên thân thiện như publishedAt trong khi entity/database dùng một tên khác. Không trả tên property nội bộ hoặc câu SQL cho client.
+An allowlist also lets the API use friendly names like publishedAt while the entity/database uses another name. Never return internal property names or SQL statements to clients.
 
-## 6. Phân trang ở tầng database
+## 6. Database-Level Pagination
 
-Phân trang nên được thực hiện trong truy vấn. Với Spring Data JPA, Pageable chứa page index, page size và sort; repository có thể trả Page để có danh sách hiện tại cùng tổng số phần tử.
+Pagination should be executed inside the query. With Spring Data JPA, Pageable holds the page index, page size, and sort; the repository can return Page to provide the current list along with the total element count.
 
-Ví dụ repository:
+Repository example:
 
 ~~~java
 public interface BookJpaRepository
@@ -282,7 +282,7 @@ public interface BookJpaRepository
 }
 ~~~
 
-BookListItem là projection chỉ chứa dữ liệu cần cho hàng trong danh sách:
+BookListItem is a projection containing only the data needed for each row in the list:
 
 ~~~java
 public record BookListItem(
@@ -296,25 +296,25 @@ public record BookListItem(
 }
 ~~~
 
-JPQL constructor projection cần constructor/record signature khớp thứ tự và kiểu dữ liệu trong select. Tên package trong ví dụ là minh họa; thay bằng package thực tế. Nếu quan hệ tác giả hoặc thể loại có thể thiếu, hãy điều chỉnh join và kiểu dữ liệu tương ứng.
+JPQL constructor projections require the constructor/record signature to match the order and types in the select clause. Package names in the example are illustrative; replace them with your actual packages. If the author or category relationship can be absent, adjust the join and types accordingly.
 
-### 6.1. Vì sao cần count query?
+### 6.1. Why Is a Count Query Needed?
 
-Page thường cần biết tổng số kết quả để tính tổng số trang và hiển thị “đang xem 1–20 trong 235 sách”. Spring Data có thể tạo count query tự động, nhưng với truy vấn có join hoặc projection phức tạp, khai báo countQuery rõ giúp kiểm soát chi phí và tính đúng.
+Page usually needs the total result count to calculate total pages and display "Showing 1–20 of 235 books". Spring Data can generate count queries automatically, but for queries with joins or complex projections, declaring countQuery explicitly helps control cost and correctness.
 
-Nếu giao diện chỉ cần nút “Tiếp theo” và không cần tổng số trang, cân nhắc Slice. Slice chỉ cần biết có trang kế tiếp hay không và có thể tránh truy vấn COUNT riêng.
+If the UI only needs a "Next" button and does not need the total page count, consider Slice. Slice only needs to know whether a next page exists and can avoid a separate COUNT query.
 
-### 6.2. Không tải toàn bộ entity khi chỉ cần danh sách
+### 6.2. Do Not Load Full Entities When Only a List Is Needed
 
-Trang danh sách thường không cần nội dung mô tả dài, ảnh nhị phân, lịch sử mượn hoặc toàn bộ quan hệ của Book. Projection giảm lượng dữ liệu truyền từ database và tránh tải quan hệ không cần thiết.
+The list page typically does not need long descriptions, binary images, loan history, or all Book relationships. Projections reduce the amount of data transferred from the database and avoid loading unnecessary relationships.
 
-Nếu dùng entity và template truy cập author hoặc category lazy, có thể phát sinh N+1 query. Hãy kiểm tra SQL thực tế, dùng projection, fetch join phù hợp hoặc entity graph cho dữ liệu cần thiết.
+If using entities and the template accesses lazy author or category associations, N+1 queries can occur. Inspect actual SQL, use projections, appropriate fetch joins, or entity graphs for required data.
 
-## 7. Repository port và kết quả phân trang
+## 7. Repository Port and Paginated Result
 
-Trong ứng dụng đơn giản, application service có thể trực tiếp dùng Page của Spring Data. Nếu muốn giữ application layer độc lập Spring, hãy định nghĩa kiểu kết quả trang riêng và để persistence adapter chuyển đổi.
+In a simple application, the application service can use Spring Data's Page directly. If you want to keep the application layer independent of Spring, define a dedicated page result type and let the persistence adapter convert it.
 
-Kiểu kết quả độc lập:
+Independent result type:
 
 ~~~java
 public record BookPage(
@@ -342,7 +342,7 @@ public interface BookSearchRepository {
 }
 ~~~
 
-Persistence adapter chuyển tiêu chí sang Pageable và Page:
+The persistence adapter converts criteria to Pageable and Page:
 
 ~~~java
 @Repository
@@ -393,7 +393,7 @@ public class JpaBookSearchAdapter implements BookSearchRepository {
 }
 ~~~
 
-Application service giữ vai trò điều phối:
+The application service retains the orchestration role:
 
 ~~~java
 @Service
@@ -410,11 +410,11 @@ public class BookSearchService {
 }
 ~~~
 
-Đây là cấu trúc có nhiều lớp hơn mức tối thiểu. Với một ứng dụng nhỏ, có thể dùng trực tiếp Spring Data Page trong service. Tách port và BookPage có ích khi muốn kiểm thử application logic độc lập framework hoặc có nhiều adapter persistence.
+This structure has more layers than the bare minimum. For a small application, Spring Data's Page can be used directly in the service. Separating a port and BookPage is helpful when you want to test application logic independently of the framework or support multiple persistence adapters.
 
-## 8. Controller điều phối trang danh sách
+## 8. Controller Coordinating the List Page
 
-Controller nhận filter, tạo tiêu chí tìm kiếm, gọi service và chuẩn bị dữ liệu cho View:
+The Controller receives filters, constructs search criteria, invokes the service, and prepares data for the View:
 
 ~~~java
 @Controller
@@ -470,7 +470,7 @@ public class BookController {
 }
 ~~~
 
-ViewModel giữ các giá trị đã chuẩn hóa để form hiển thị đúng trạng thái tìm kiếm:
+The ViewModel retains normalized values so the form displays the exact current search state:
 
 ~~~java
 public record BookFilterView(
@@ -496,134 +496,134 @@ public record BookFilterView(
 }
 ~~~
 
-Controller trong ví dụ kiểm tra BindingResult trước khi chạy tìm kiếm; View books/invalid-filter trình bày lỗi binding/validation cùng form đã nhập. Nếu category list phụ thuộc tenant hoặc quyền, CategoryQueryService phải trả đúng phạm vi người dùng được phép xem. Không để Controller tự lấy danh sách category bằng truy vấn database.
+The Controller in the example checks BindingResult before running the search; the books/invalid-filter View presents binding/validation errors along with the entered form. If the category list depends on tenant or permissions, CategoryQueryService must return only the scope the user is permitted to view. Do not let the Controller fetch categories via a direct database query.
 
-### 8.1. Khi page vượt quá trang cuối
+### 8.1. When Page Exceeds the Last Page
 
-Nếu người dùng gửi page rất lớn, truy vấn có thể trả danh sách rỗng dù bộ lọc vẫn có kết quả. Có vài chính sách:
+If the user sends a very large page number, the query may return an empty list even when matching results exist for the filter. There are several policies:
 
-- Trả trang rỗng và giữ nguyên page index.
-- Chuyển về trang cuối hợp lệ.
-- Redirect về trang đầu tiên với thông báo.
-- Trả lỗi validation nếu page nằm ngoài giới hạn.
+- Return an empty page while preserving the page index.
+- Redirect to the last valid page.
+- Redirect to the first page with a notice.
+- Return a validation error if page is out of bounds.
 
-Chọn một chính sách nhất quán. Với trang tìm kiếm thông thường, trả trang rỗng hoặc chuyển về trang cuối thường dễ hiểu; tránh âm thầm hiển thị dữ liệu của trang khác mà URL vẫn ghi page cũ.
+Pick one consistent policy. For typical search pages, returning an empty page or redirecting to the last page is usually clear; avoid silently displaying another page's data while the URL still shows the old page number.
 
-Trong ví dụ Controller, pageOutOfRange cho phép View hiển thị thông báo và liên kết quay về trang đầu. Nếu sản phẩm muốn tự chuyển về trang cuối, hãy thực hiện redirect với toàn bộ filter/sort được giữ nguyên và page được thay bằng index hợp lệ.
+In the Controller example, pageOutOfRange allows the View to display a message and a link back to the first page. If the product wants to automatically redirect to the last page, perform a redirect preserving all filters/sorts and replacing page with the valid index.
 
-## 9. View: form lọc, bảng kết quả và điều hướng
+## 9. View: Filter Form, Results Table, and Navigation
 
-View cần trình bày cả dữ liệu hiện tại và trạng thái tìm kiếm. Một form GET cơ bản:
+The View needs to present both the current data and the search state. A basic GET form:
 
 ~~~html
 <form method="get" action="/books">
-  <label for="keyword">Từ khóa</label>
+  <label for="keyword">Keyword</label>
   <input id="keyword" name="keyword" type="search" />
 
-  <label for="categoryId">Thể loại</label>
+  <label for="categoryId">Category</label>
   <select id="categoryId" name="categoryId">
-    <option value="">Tất cả thể loại</option>
-    <!-- Các option được render từ danh sách category -->
+    <option value="">All categories</option>
+    <!-- Options rendered from category list -->
   </select>
 
-  <label for="status">Trạng thái</label>
+  <label for="status">Status</label>
   <select id="status" name="status">
-    <option value="">Tất cả trạng thái</option>
-    <option value="AVAILABLE">Đang có</option>
-    <option value="BORROWED">Đang mượn</option>
-    <option value="WITHDRAWN">Ngừng lưu hành</option>
+    <option value="">All statuses</option>
+    <option value="AVAILABLE">Available</option>
+    <option value="BORROWED">Borrowed</option>
+    <option value="WITHDRAWN">Withdrawn</option>
   </select>
 
-  <button type="submit">Lọc sách</button>
-  <a href="/books">Xóa bộ lọc</a>
+  <button type="submit">Filter books</button>
+  <a href="/books">Clear filters</a>
 </form>
 ~~~
 
-Đây là cấu trúc HTML minh họa. Trong Thymeleaf, dùng form binding hoặc thuộc tính động để giữ giá trị hiện tại của keyword, category và status sau mỗi lần tải trang. Nút xóa bộ lọc dẫn về URL gốc, đưa page và điều kiện tìm kiếm về mặc định.
+This is an illustrative HTML structure. In Thymeleaf, use form binding or dynamic attributes to preserve the current values of keyword, category, and status across page loads. The clear filters link navigates back to the base URL, resetting page and search criteria to defaults.
 
-### 9.1. Bảng danh sách
+### 9.1. List Table
 
-Một bảng thường hiển thị:
+A table typically displays:
 
-| Mã | Tiêu đề | Tác giả | Thể loại | Trạng thái | Ngày xuất bản |
+| Code | Title | Author | Category | Status | Publication Date |
 |---|---|---|---|---|---|
-| BK-001 | Clean Code | Robert C. Martin | Lập trình | Đang có | 2008-08-01 |
-| BK-002 | Refactoring | Martin Fowler | Lập trình | Đang mượn | 2018-11-19 |
+| BK-001 | Clean Code | Robert C. Martin | Programming | Available | 2008-08-01 |
+| BK-002 | Refactoring | Martin Fowler | Programming | Borrowed | 2018-11-19 |
 
-Các giá trị trên chỉ là dữ liệu minh họa. View nên dùng dữ liệu đã được chuẩn bị trong BookListItem hoặc ViewModel; không gọi repository từ template.
+The values above are illustrative sample data. The View should use data prepared in BookListItem or the ViewModel; do not call repositories from templates.
 
-Nếu có thao tác xem chi tiết, liên kết nên dùng ID của sách. Nút sửa/xóa chỉ xuất hiện theo capability hoặc quyền được cung cấp, nhưng endpoint tương ứng vẫn phải kiểm tra authorization ở server.
+If there is a view-details action, links should use the book's ID. Edit/delete buttons should appear only per provided capabilities or permissions, while the corresponding endpoints must still check authorization on the server.
 
-### 9.2. Thông tin phân trang
+### 9.2. Pagination Information
 
-Người dùng cần biết:
+Users need to know:
 
-- Trang hiện tại.
-- Số kết quả trong trang.
-- Tổng số kết quả nếu hệ thống cung cấp.
-- Có trang trước hoặc trang sau hay không.
+- Current page.
+- Number of results on the page.
+- Total number of results if provided by the system.
+- Whether a previous or next page exists.
 
-Ví dụ hiển thị:
+Display example:
 
 ~~~text
-Đang xem 21–40 trong 235 cuốn sách
-Trang 2 / 12
-< Trước     1     2     3     ...     12     Sau >
+Showing 21–40 of 235 books
+Page 2 / 12
+< Previous     1     2     3     ...     12     Next >
 ~~~
 
-Nếu tổng số kết quả bằng 0, không hiển thị “Trang 1 / 0”. Hãy hiển thị thông báo không có sách phù hợp và giữ nguyên bộ lọc để người dùng dễ điều chỉnh.
+If the total result count is 0, do not display "Page 1 / 0". Display a message indicating no matching books were found and preserve filters so the user can adjust them easily.
 
-### 9.3. Giữ nguyên bộ lọc khi chuyển trang
+### 9.3. Preserving Filters When Navigating Pages
 
-Một liên kết phân trang phải giữ keyword, categoryId, status, size, sort và direction. Chỉ page thay đổi.
+A pagination link must preserve keyword, categoryId, status, size, sort, and direction. Only page changes.
 
-Ví dụ URL của trang kế tiếp:
+Example URL for the next page:
 
 ~~~text
 /books?keyword=clean&categoryId=3&status=AVAILABLE&page=1&size=20&sort=title&direction=asc
 ~~~
 
-Khi người dùng đổi sort hoặc filter, reset page về 0. Nếu không giữ các điều kiện, người dùng có thể mất ngữ cảnh tìm kiếm khi bấm “Sau”.
+When the user changes sort or filter, reset page to 0. Failing to preserve criteria makes users lose their search context when clicking "Next".
 
-Trong Thymeleaf, có thể tạo URL bằng link expression với các query parameter hiện tại. Cần kiểm tra URL được encode đúng, đặc biệt khi keyword có dấu cách, dấu tiếng Việt, ký tự &, dấu + hoặc ký tự đặc biệt.
+In Thymeleaf, URLs can be built using link expressions with the current query parameters. Verify that URLs are properly encoded, especially when keyword contains spaces, Vietnamese diacritics, `&`, `+`, or special characters.
 
-## 10. Trạng thái rỗng, lỗi và dữ liệu lớn
+## 10. Empty States, Errors, and Large Datasets
 
-Trang danh sách cần phân biệt các trạng thái:
+The list page needs to distinguish different states:
 
-| Trạng thái | Nội dung View |
+| State | View Content |
 |---|---|
-| Có kết quả | Hiển thị bảng và điều hướng |
-| Không có sách trong hệ thống | Thông báo chưa có sách, có thể đưa nút thêm sách |
-| Không có kết quả phù hợp bộ lọc | Thông báo thử từ khóa hoặc điều kiện khác |
-| Tham số không hợp lệ | Thông báo lỗi có thể hiểu và giá trị đã nhập nếu an toàn |
-| Lỗi dịch vụ/database | Trang lỗi hoặc response lỗi theo hợp đồng |
-| Người dùng không có quyền | 403 hoặc 404 theo chính sách |
+| Results found | Display table and navigation |
+| No books in the system | Notice that no books exist yet, optionally with an add-book button |
+| No results matching filter | Notice suggesting trying another keyword or criteria |
+| Invalid parameters | Understandable error message and entered values if safe |
+| Service/database error | Error page or error response per contract |
+| Unauthorized user | 403 or 404 per policy |
 
-Không nên hiển thị cùng một thông báo “Không tìm thấy sách” cho cả hệ thống trống và bộ lọc không khớp nếu người dùng cần hành động khác nhau.
+Do not show the exact same "No books found" message for both an empty catalog and an unmatched filter if users need different next actions.
 
-Với tập dữ liệu lớn, tránh hiển thị hàng nghìn số trang. Có thể hiển thị trang trước/sau, một cửa sổ nhỏ quanh trang hiện tại và trang đầu/cuối. Cần đảm bảo nút bị vô hiệu hóa có trạng thái dễ hiểu và có thể truy cập bằng bàn phím.
+For large datasets, avoid rendering thousands of page numbers. Display previous/next buttons, a small window around the current page, and first/last pages. Ensure disabled buttons have clear states and remain keyboard-accessible.
 
-## 11. Hiệu năng của truy vấn lọc và phân trang
+## 11. Performance of Filtering and Pagination Queries
 
-Phân trang giảm lượng dữ liệu truyền về ứng dụng, nhưng không tự động làm mọi truy vấn nhanh. Hiệu năng phụ thuộc bộ lọc, sắp xếp, join, index và số trang.
+Pagination reduces the amount of data sent to the application, but it does not automatically make every query fast. Performance depends on filters, sorting, joins, indexes, and page depth.
 
-### 11.1. Index theo điều kiện thường dùng
+### 11.1. Indexing Frequently Used Criteria
 
-Nếu người dùng thường lọc theo categoryId và status rồi sắp xếp theo title, cần xem xét query plan và index phù hợp. Index ghép phải dựa trên thứ tự và độ chọn lọc của điều kiện thực tế; không tạo index cho mọi tổ hợp tham số.
+If users frequently filter by categoryId and status and then sort by title, examine the query plan and add appropriate indexes. Composite indexes must match the order and selectivity of actual predicates; do not create indexes for every parameter combination.
 
-Tìm kiếm dạng contains với pattern bắt đầu bằng wildcard như %clean% thường không tận dụng B-tree index thông thường hiệu quả. Với dữ liệu lớn, có thể cân nhắc:
+Contains searches with a leading wildcard such as %clean% typically cannot use standard B-tree indexes efficiently. For large datasets, consider:
 
-- Prefix search nếu trải nghiệm cho phép.
-- Full-text search của database.
-- Trigram hoặc index tìm kiếm phù hợp hệ quản trị.
-- Search engine riêng khi nhu cầu thực sự cần.
+- Prefix search if UX allows.
+- Database full-text search.
+- Trigrams or search indexes supported by the DBMS.
+- A dedicated search engine when genuinely needed.
 
-### 11.2. Offset pagination và keyset pagination
+### 11.2. Offset Pagination vs. Keyset Pagination
 
-PageRequest thường dùng offset/limit. Cách này dễ hiểu và hỗ trợ nhảy đến trang bất kỳ, nhưng truy vấn ở offset rất sâu có thể tốn kém vì database phải đi qua nhiều dòng trước khi trả kết quả.
+PageRequest normally uses offset/limit. This is easy to understand and supports jumping to arbitrary pages, but queries at very deep offsets can be expensive because the database must scan through many rows before returning results.
 
-Keyset pagination (seek pagination) dùng giá trị của bản ghi cuối trang trước làm mốc, ví dụ title và id:
+Keyset pagination (seek pagination) uses values from the last record of the previous page as a cursor, such as title and id:
 
 ~~~sql
 select id, title, author_name
@@ -633,45 +633,45 @@ order by title asc, id asc
 limit :pageSize
 ~~~
 
-Đây là cú pháp minh họa; hỗ trợ so sánh tuple phụ thuộc database. Có thể thay bằng điều kiện tương đương:
+This is illustrative syntax; tuple comparison support depends on the database. It can be replaced by the equivalent predicate:
 
 ~~~sql
 where title > :lastTitle
    or (title = :lastTitle and id > :lastId)
 ~~~
 
-Keyset pagination phù hợp danh sách rất lớn, cuộn liên tục và không cần nhảy tới trang số bất kỳ. Nó yêu cầu thứ tự ổn định, cursor được mã hóa/kiểm tra phù hợp và cần xác định hành vi khi dữ liệu thay đổi giữa các lần tải.
+Keyset pagination suits very large lists, infinite scrolling, and workflows that do not need arbitrary page jumps. It requires a deterministic order, properly encoded/validated cursors, and defined behavior when data changes between loads.
 
-### 11.3. Tổng số bản ghi và count query
+### 11.3. Total Record Count and Count Queries
 
-Count query có thể đắt với bộ lọc nhiều join hoặc bảng lớn. Nếu UX không cần tổng số trang, dùng Slice hoặc cursor để chỉ biết còn dữ liệu tiếp theo. Nếu cần tổng số chính xác, hãy đo chi phí count query và tối ưu theo query plan.
+Count queries can be costly for filters with multiple joins or large tables. If UX does not need total pages, use Slice or cursors merely to know whether more data exists. If exact totals are needed, measure count query cost and optimize according to the query plan.
 
-Không nên cache tổng số lượng mà không tính đến điều kiện lọc, tenant và thời điểm cập nhật. Cache key phải bao gồm toàn bộ yếu tố làm thay đổi kết quả; authorization vẫn cần được kiểm tra cho từng request.
+Do not cache total counts without accounting for filter criteria, tenant, and update timing. Cache keys must include every factor affecting the result, and authorization must still be checked per request.
 
-## 12. Bảo mật trong tìm kiếm và phân trang
+## 12. Security in Search and Pagination
 
-Một trang chỉ đọc vẫn có các rủi ro cần kiểm soát:
+Even a read-only page has risks that must be controlled:
 
-- **SQL injection:** dùng parameter binding cho keyword, categoryId và status; không nối chuỗi request vào SQL.
-- **LIKE wildcard:** nếu muốn tìm chuỗi literal, xử lý/escape ký tự % và _ trong keyword theo cú pháp ESCAPE của database; parameter binding không tự biến wildcard thành ký tự thường.
-- **Sort injection:** chỉ cho phép các trường sắp xếp đã định nghĩa.
-- **IDOR/tenant leakage:** lọc dữ liệu theo tenant hoặc phạm vi người dùng ở server.
-- **Thông tin nhạy cảm:** không đưa token hoặc dữ liệu riêng tư vào URL.
-- **Output encoding:** render tiêu đề/tên tác giả như dữ liệu, không diễn giải chúng thành HTML tùy ý.
-- **Resource exhaustion:** giới hạn size, độ dài keyword và độ phức tạp truy vấn.
-- **Authorization:** kiểm tra quyền xem sách hoặc danh mục ở phía server.
+- **SQL injection:** use parameter binding for keyword, categoryId, and status; do not concatenate request strings into SQL.
+- **LIKE wildcards:** if literal matching is desired, escape `%` and `_` characters in keyword using the database's ESCAPE syntax; parameter binding does not automatically turn wildcards into literal characters.
+- **Sort injection:** allow only predefined sort fields.
+- **IDOR/tenant leakage:** filter data by tenant or user scope on the server.
+- **Sensitive data:** do not put tokens or private information into URLs.
+- **Output encoding:** render titles/author names as data rather than interpreting them as arbitrary HTML.
+- **Resource exhaustion:** cap size, keyword length, and query complexity.
+- **Authorization:** check permission to view books or categories on the server side.
 
-Nếu hệ thống đa tenant, tenantId nên được lấy từ ngữ cảnh đã xác thực và đưa vào tiêu chí truy vấn. Không dùng tenantId tùy ý do client gửi để quyết định phạm vi dữ liệu.
+In multi-tenant systems, tenantId must be taken from the authenticated context and included in query criteria. Never rely on a client-supplied tenantId to determine data scope.
 
-Khi có dữ liệu mà người dùng không được xem, hãy áp dụng policy ở query/service hoặc repository adapter theo thiết kế. Không tải toàn bộ dữ liệu rồi chỉ ẩn một số hàng ở View.
+When some data is off-limits to the user, enforce the policy in the query/service or repository adapter by design. Do not load all records and merely hide certain rows in the View.
 
-## 13. Kiểm thử luồng danh sách
+## 13. Testing the List Flow
 
-Kiểm thử cần bao phủ cả bộ lọc, phân trang, sắp xếp và quyền truy cập.
+Tests must cover filters, pagination, sorting, and access permissions.
 
-### 13.1. MVC slice test
+### 13.1. MVC Slice Test
 
-Ví dụ kiểm tra request GET có filter và page:
+Example testing a GET request with filter and page:
 
 ~~~java
 @WebMvcTest(BookController.class)
@@ -714,48 +714,48 @@ class BookControllerTest {
 }
 ~~~
 
-Các fixture như bookListItem cần được định nghĩa trong test. Annotation MockitoBean có trong các phiên bản Spring Framework mới; với phiên bản cũ, dùng cơ chế mock bean tương ứng. Nếu Controller yêu cầu principal hoặc bảo mật, cấu hình test authentication đúng theo ứng dụng.
+Fixtures like bookListItem must be defined in the test. The MockitoBean annotation exists in newer Spring Framework versions; in older versions, use the corresponding mock bean mechanism. If the Controller requires a principal or security setup, configure test authentication to match the application.
 
-### 13.2. Kiểm thử chuẩn hóa tiêu chí
+### 13.2. Testing Criteria Normalization
 
-Unit test cho BookSearchCriteria nên xác nhận:
+Unit tests for BookSearchCriteria should verify:
 
-- Keyword được trim và chuỗi rỗng thành null.
-- Page âm trở về 0 hoặc bị từ chối theo chính sách.
-- Size vượt giới hạn được clamp hoặc báo lỗi.
-- Sort không hợp lệ rơi về mặc định hoặc bị từ chối.
-- Direction chỉ nhận asc/desc.
-- Bộ lọc category/status được giữ nguyên khi chuyển trang.
+- Keyword is trimmed and blank strings become null.
+- Negative page falls back to 0 or is rejected per policy.
+- Oversized page size is clamped or fails validation.
+- Invalid sort falls back to default or is rejected.
+- Direction accepts only asc/desc.
+- Category/status filters are preserved when navigating pages.
 
-### 13.3. Repository integration test
+### 13.3. Repository Integration Tests
 
-Dùng database test để xác nhận:
+Use a test database to verify:
 
-- Keyword tìm được tiêu đề và tác giả theo quy tắc.
-- Kết hợp category và status bằng AND như hợp đồng.
-- Sắp xếp có tie-breaker ID ổn định.
-- Trang đầu và trang tiếp theo không trùng bản ghi khi dữ liệu không đổi.
-- Count query trả đúng tổng số.
-- Không có dữ liệu ngoài tenant/phạm vi được phép.
+- Keyword matches title and author according to rules.
+- Category and status combine with AND per contract.
+- Sorting has a stable ID tie-breaker.
+- First page and next page have no overlapping records when data is unchanged.
+- Count query returns the accurate total.
+- No data outside the permitted tenant/scope is returned.
 
-Không chỉ mock repository rồi kết luận truy vấn JPQL đúng. Query, join, count và sort cần được kiểm thử với database phù hợp.
+Do not mock the repository and conclude the JPQL query is correct. Queries, joins, counts, and sorting must be tested against an appropriate database.
 
-### 13.4. Kiểm thử giao diện và điều hướng
+### 13.4. Testing UI and Navigation
 
-Browser test có thể xác nhận:
+Browser tests can verify:
 
-- Form giữ giá trị filter sau khi submit.
-- Link trang tiếp theo giữ keyword, category, status và sort.
-- Khi đổi filter, page trở về đầu.
-- Trạng thái rỗng được hiển thị đúng.
-- Nút trước/sau có trạng thái phù hợp.
-- Người dùng có thể thao tác bằng bàn phím và label có ý nghĩa.
+- The form retains filter values after submission.
+- Next page links preserve keyword, category, status, and sort.
+- Changing filters resets page back to the beginning.
+- Empty states render accurately.
+- Previous/next buttons have appropriate states.
+- Users can operate via keyboard with meaningful labels.
 
-Không cần snapshot toàn bộ HTML nếu chỉ cần xác nhận các hành vi này. Dùng locator theo role, label và accessible name.
+You do not need to snapshot the entire HTML if you only need to verify these behaviors. Use locators by role, label, and accessible name.
 
-## 14. Ví dụ tổng hợp luồng dữ liệu
+## 14. End-to-End Data Flow Example
 
-Giả sử người dùng tìm sách có từ khóa “clean”, thuộc thể loại lập trình, đang có sẵn, sắp xếp theo tiêu đề tăng dần và xem trang thứ hai.
+Suppose a user searches for books with keyword "clean", in the programming category, currently available, sorted ascending by title, and views the second page.
 
 Request:
 
@@ -763,7 +763,7 @@ Request:
 GET /books?keyword=clean&categoryId=3&status=AVAILABLE&page=1&size=20&sort=title&direction=asc
 ~~~
 
-Controller chuyển request thành criteria đã chuẩn hóa:
+The Controller converts the request into normalized criteria:
 
 ~~~text
 keyword = "clean"
@@ -775,7 +775,7 @@ sort = TITLE
 direction = ASC
 ~~~
 
-Repository thực hiện điều kiện lọc, sắp xếp ổn định và lấy 20 dòng:
+The repository applies filter conditions, deterministic sorting, and fetches 20 rows:
 
 ~~~sql
 select ...
@@ -787,55 +787,55 @@ order by title asc, id asc
 limit 20 offset 20
 ~~~
 
-View nhận:
+The View receives:
 
-- Danh sách 20 sách của trang hiện tại.
-- Tổng số kết quả và tổng số trang.
-- Bộ lọc đang áp dụng.
-- Sort và direction hiện tại.
-- Cờ hasPrevious và hasNext.
+- List of 20 books for the current page.
+- Total results and total pages.
+- Active filters.
+- Current sort and direction.
+- hasPrevious and hasNext flags.
 
-Khi người dùng bấm trang tiếp theo, URL mới thay page thành 2 và giữ nguyên các điều kiện khác. Khi đổi category, page quay về 0.
+When the user clicks the next page, the new URL replaces page with 2 while keeping all other criteria intact. When changing category, page resets to 0.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tải toàn bộ sách rồi lọc trong Java | Tốn bộ nhớ và thời gian | Lọc/phân trang tại database |
-| Không giới hạn page size | Request có thể yêu cầu lượng dữ liệu rất lớn | Clamp hoặc validate size |
-| Sort theo chuỗi client gửi trực tiếp | Rủi ro injection và truy vấn ngoài dự kiến | Allowlist trường sort |
-| Không có tie-breaker | Thứ tự không ổn định giữa các trang | Thêm ID hoặc khóa duy nhất |
-| Đổi filter nhưng giữ page cũ | Kết quả có thể rỗng ngoài ý muốn | Reset page về 0 |
-| Link phân trang làm mất filter | Người dùng mất ngữ cảnh tìm kiếm | Giữ tất cả query parameter |
-| Template truy cập lazy relation | N+1 query | Projection hoặc fetch dữ liệu có kiểm soát |
-| Dùng Page cho UX không cần tổng số | Count query tốn kém | Cân nhắc Slice/cursor |
-| Không xử lý page vượt phạm vi | Trang rỗng khó hiểu | Chọn chính sách nhất quán |
-| Dùng entity JPA làm ViewModel | Lộ field nội bộ, lazy loading, coupling | Dùng projection/DTO phù hợp |
-| Chỉ ẩn hàng ở View | Có thể rò dữ liệu qua request khác | Lọc quyền ở server |
-| Cache không đủ filter/tenant | Trả nhầm kết quả | Cache key chứa đủ ngữ cảnh và kiểm tra quyền |
+| Loading all books and filtering in Java | Wastes memory and time | Filter/paginate at the database |
+| Not capping page size | Requests can demand huge amounts of data | Clamp or validate size |
+| Sorting by raw client-supplied string | Injection risk and unexpected queries | Allowlist sort fields |
+| Missing tie-breaker | Unstable ordering across pages | Add ID or unique key |
+| Changing filter while keeping old page | Results can be unexpectedly empty | Reset page to 0 |
+| Pagination links dropping filters | Users lose search context | Preserve all query parameters |
+| Templates accessing lazy relations | N+1 queries | Use projections or controlled fetching |
+| Using Page when UX needs no total count | Costly count queries | Consider Slice/cursor |
+| Not handling out-of-range pages | Confusing empty pages | Choose a consistent policy |
+| Using JPA entity as ViewModel | Exposes internal fields, lazy loading, coupling | Use appropriate projections/DTOs |
+| Only hiding rows in the View | Data can leak via direct requests | Filter permissions on the server |
+| Caching without all filters/tenant | Serves wrong results | Include full context in cache key and check permissions |
 
-## 16. Checklist review trang danh sách
+## 16. List Page Review Checklist
 
-Trước khi hoàn thiện trang danh sách có lọc và phân trang, hãy kiểm tra:
+Before finalizing a paginated and filtered list page, verify:
 
-- URL GET thể hiện trạng thái filter và có thể bookmark không?
-- Giá trị mặc định của page, size, sort và direction đã rõ chưa?
-- Keyword đã được trim và giới hạn độ dài chưa?
-- Page size có giới hạn tối đa không?
-- Trường sort có allowlist và tie-breaker ổn định không?
-- Filter có được thực hiện tại database không?
-- Projection chỉ lấy các trường cần cho danh sách không?
-- Count query có thực sự cần thiết không?
-- Link trước/sau có giữ mọi filter và sort không?
-- Khi thay filter, page có reset về 0 không?
-- Trang rỗng, filter không khớp và lỗi tham số có thông báo phù hợp không?
-- Query có áp dụng tenant và authorization ở server không?
-- Dữ liệu người dùng được escape khi render không?
-- Có kiểm thử Controller, criteria, repository và điều hướng không?
-- Đã đo query plan và kiểm tra N+1 với dữ liệu đủ lớn chưa?
+- Does the GET URL represent filter state and support bookmarking?
+- Are defaults for page, size, sort, and direction clear?
+- Is keyword trimmed and length-limited?
+- Does page size have a maximum cap?
+- Does the sort field have an allowlist and stable tie-breaker?
+- Is filtering executed at the database?
+- Does the projection fetch only fields needed for the list?
+- Is the count query actually necessary?
+- Do previous/next links preserve all filters and sorting?
+- Does page reset to 0 when filters change?
+- Do empty catalogs, unmatched filters, and parameter errors have appropriate messages?
+- Does the query enforce tenant and authorization on the server?
+- Is user data escaped when rendered?
+- Are Controller, criteria, repository, and navigation tested?
+- Have query plans and N+1 behavior been checked with sufficient data?
 
-## 17. Kết luận
+## 17. Conclusion
 
-Trang danh sách có phân trang và lọc là một ví dụ rõ ràng về cách MVC phối hợp trong ứng dụng quản lý sách. Controller nhận query parameter và điều phối use case; Model/query service chuẩn hóa tiêu chí, truy vấn repository và trả một trang kết quả; View trình bày danh sách, filter hiện tại và điều hướng.
+A paginated and filtered list page is a clear example of how MVC coordinates in a book management application. The Controller receives query parameters and orchestrates the use case; the Model/query service normalizes criteria, queries the repository, and returns a page of results; and the View renders the list, current filters, and navigation.
 
-Một luồng tốt thực hiện lọc và phân trang ở database, giới hạn kích thước request, dùng allowlist cho sort, giữ thứ tự ổn định và bảo toàn điều kiện tìm kiếm trong URL. Khi kết hợp kiểm tra quyền, trạng thái rỗng, xử lý lỗi và kiểm thử ở đúng ranh giới, trang danh sách vẫn dễ sử dụng và có thể mở rộng khi số lượng sách tăng lên.
+A solid flow filters and paginates at the database, bounds request sizes, uses an allowlist for sorting, maintains deterministic ordering, and preserves search criteria in the URL. Combined with permission checks, empty states, error handling, and boundary-specific testing, the list page stays user-friendly and scales as the catalog grows.

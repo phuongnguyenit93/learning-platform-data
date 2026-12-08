@@ -1,36 +1,36 @@
-# Cờ tính năng và thay đổi hành vi độc lập với triển khai
+# Feature Flags and Behavioral Changes Independent of Deployment
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Cấu hình và bí mật.  
-> **Mục tiêu:** hiểu cách dùng **feature flags** để bật, tắt hoặc điều chỉnh hành vi của microservice mà không cần build và triển khai lại mã nguồn cho từng thay đổi; triển khai theo nhóm người dùng, theo dõi rủi ro và thu hồi có kiểm soát.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Configuration and Secrets.  
+> **Objective:** Understand how to use **feature flags** to enable, disable, or tune microservice behavior without rebuilding and redeploying source code for every change; roll out to targeted user cohorts, monitor risks, and roll back cleanly.
 
-## 1. Vì sao cần tách triển khai khỏi phát hành tính năng?
+## 1. Why Decouple Deployment from Feature Release?
 
-Trong hệ thống microservices, một thay đổi thường đi qua nhiều bước: phát triển, kiểm thử, build image, triển khai, khởi động và kiểm tra sức khỏe. Nếu mỗi lần muốn bật một chức năng đều phải triển khai thêm một phiên bản, nhóm vận hành phải gắn quyết định **khi nào đưa code lên môi trường** với quyết định **ai được dùng chức năng và lúc nào**.
+In a microservices system, a change usually passes through development, testing, image building, deployment, startup, and health verification. If enabling every feature required deploying another release, teams would couple **when code reaches an environment** with **who can use the feature and when**.
 
-Ví dụ **Order Service** có thuật toán tính chiết khấu mới. Code đã vượt qua kiểm thử và được triển khai trên 20 pod, nhưng doanh nghiệp muốn mở cho nhân viên nội bộ, sau đó 5% khách hàng và cuối cùng toàn bộ hệ thống. Triển khai lại tất cả pod cho mỗi bước làm tăng rủi ro, thời gian và việc phối hợp.
+For example, **Order Service** implements a new discount algorithm. The code passes tests and deploys across 20 Pods, yet the business wants to enable it first for internal staff, then 5% of customers, and finally all users. Redeploying all Pods for each step increases risk, time, and coordination overhead.
 
-**Feature flag** giải quyết bài toán bằng cách đặt một quyết định runtime tại điểm rẽ hành vi:
+**Feature flags** solve this by placing a runtime decision at the behavioral branch point:
 
-- Code của cả đường **cũ** và **mới** đã có trong bản triển khai.
-- Một cơ chế cấu hình hoặc dịch vụ đánh giá flag cho biết request hiện tại được phép đi theo đường nào.
-- Có thể tăng tỷ lệ người dùng, giới hạn theo tenant, dừng phát hành hoặc chuyển về đường cũ mà không cần thay binary.
-- Mỗi thay đổi được đo đạc và có người chịu trách nhiệm.
+- Code for both **old** and **new** paths is already present in the deployed artifact.
+- A configuration mechanism or flag evaluation service decides which path the current request takes.
+- Teams can ramp user percentages, restrict by tenant, pause rollout, or revert to the old path without swapping binaries.
+- Every change is measured and has a clear owner.
 
-Tách biệt hai sự kiện:
+Separate two distinct events:
 
-- **Deployment:** đưa phiên bản phần mềm lên môi trường.
-- **Release/activation:** quyết định lúc nào và cho đối tượng nào tính năng có hiệu lực.
+- **Deployment:** placing a software artifact into an environment.
+- **Release/activation:** deciding when and for whom a feature takes effect.
 
-Một flag chỉ thay đổi hành vi **đã tồn tại trong code đang chạy**. Nó không thể tự thêm code chưa triển khai, tự khôi phục schema bị xóa, thu hồi giao dịch đã hoàn thành hoặc làm cho hai phiên bản không tương thích trở nên tương thích.
+A flag only toggles behavior **already compiled into the running code**. It cannot inject undeployed code, restore dropped schemas, undo completed transactions, or make incompatible versions compatible.
 
-## 2. Feature flag là gì?
+## 2. What Is a Feature Flag?
 
-**Feature flag**, còn gọi là **feature toggle**, là một chính sách được đánh giá tại runtime để chọn một biến thể hành vi. Flag đơn giản nhất có hai giá trị:
+A **feature flag**, also called a **feature toggle**, is a runtime-evaluated policy selecting a behavioral variant. The simplest flag has two values:
 
-- **OFF:** dùng đường hành vi hiện hành/ổn định.
-- **ON:** dùng hành vi mới.
+- **OFF:** execute the existing/stable behavior path.
+- **ON:** execute the new behavior path.
 
-Thực tế một flag có thể có nhiều biến thể như **legacy**, **new-v1**, **new-v2**, hoặc giá trị tham số được kiểm soát như giới hạn page size. Điều quan trọng là **định nghĩa ý nghĩa nghiệp vụ** của từng biến thể trước khi bật.
+In practice, a flag can offer multiple variations—such as `legacy`, `new-v1`, `new-v2`—or bounded parameter values like page size limits. What matters is **defining the business semantics** of each variation before enabling it.
 
 ~~~mermaid
 flowchart LR
@@ -45,73 +45,73 @@ flowchart LR
     SDK --> F
 ~~~
 
-Thành phần thường gặp:
+Common components:
 
-1. **Flag definition:** tên, loại, biến thể, mô tả, default, owner và thời hạn dự kiến.
-2. **Targeting rule:** môi trường, nhóm người dùng, tenant, region, điều kiện thuộc tính và percentage rollout.
-3. **Evaluation context:** chủ thể và thông tin tối thiểu cần thiết để chọn biến thể.
-4. **Control plane:** nơi người có quyền thay đổi chính sách và lưu lịch sử.
-5. **Runtime client/SDK:** lấy cấu hình, giữ snapshot/cache và đánh giá flag trong ứng dụng.
-6. **Telemetry/audit:** ghi việc thay đổi chính sách, sử dụng biến thể, số liệu nghiệp vụ và lỗi.
+1. **Flag definition:** name, type, variations, description, default, owner, and planned expiration.
+2. **Targeting rules:** environment, user segments, tenant, region, attribute conditions, and percentage rollout.
+3. **Evaluation context:** subject and minimal attributes needed to choose a variation.
+4. **Control plane:** where authorized users modify policies and preserve audit history.
+5. **Runtime client/SDK:** fetches config, holds snapshots/caches, and evaluates flags inside the application.
+6. **Telemetry/audit:** records policy edits, variation usage, business outcomes, and errors.
 
-Không có nghĩa mọi hệ thống đều cần mua nền tảng flag riêng. Một ứng dụng nhỏ có thể đọc cấu hình từ một kho quản lý tập trung; hệ thống lớn cần targeting, cache, audit, phân quyền thay đổi và kiểm soát rollout tốt hơn.
+Not every system needs a dedicated commercial flag platform. Small applications can read flags from a centrally managed config store; large systems benefit from richer targeting, caching, auditing, change permissions, and rollout controls.
 
-## 3. Cờ tính năng khác gì so với cấu hình và bí mật?
+## 3. How Do Feature Flags Differ from Config and Secrets?
 
-| Khái niệm | Mục đích chính | Ví dụ | Cách quản lý |
+| Concept | Primary Purpose | Examples | Management Approach |
 | --- | --- | --- | --- |
-| **Cấu hình thông thường** | Tham số vận hành hoặc thiết lập môi trường | Connection timeout, endpoint, pool size | Versioned config hoặc config service, kiểm tra hợp lệ |
-| **Feature flag** | Chọn hành vi hoặc đối tượng được trải nghiệm | Bật thuật toán giảm giá mới cho 10% user | Targeting, rollout, audit, đo lường, có kế hoạch dọn dẹp |
-| **Secret** | Dữ liệu xác thực hoặc mã hóa cần giữ kín | API key, DB password, signing key | Secret manager, encryption, least privilege, rotation |
-| **Quyền truy cập** | Xác định người dùng/workload có được thao tác tài nguyên | User A được xem order của A | Authorization policy bắt buộc tại service/data layer |
+| **General configuration** | Operational parameters or environment setup | Connection timeout, endpoint, pool size | Versioned config or config service with validation |
+| **Feature flag** | Select behavior or targeted audience | Enable new discount algorithm for 10% of users | Targeting, rollout, auditing, metrics, cleanup plan |
+| **Secret** | Sensitive authentication or encryption material | API key, DB password, signing key | Secret manager, encryption, least privilege, rotation |
+| **Access permissions** | Control whether users/workloads may access resources | User A can view User A's orders | Mandatory authorization policies in service/data layers |
 
-Một flag có thể được lưu trong hệ thống cấu hình, nhưng **quy trình thay đổi flag** thường cần linh hoạt hơn vì nó trực tiếp ảnh hưởng luồng nghiệp vụ và cohort người dùng.
+A flag may live in a configuration store, yet **flag change workflows** are often more agile because they directly affect business flows and user cohorts.
 
-**Không lưu secret trong flag payload, targeting context, SDK phía client hoặc response trả về browser.** Một số nền tảng phát flag cho frontend; mọi cấu hình ở client phải được coi là có thể bị người dùng xem và thay đổi.
+**Never store secrets in flag payloads, targeting contexts, client-side SDKs, or browser responses.** Some platforms deliver flags to frontends; any client-side config must be assumed inspectable and modifiable by users.
 
-**Feature flag không thay thế authorization.** Ẩn nút “Admin” sau flag chỉ cải thiện trải nghiệm; API vẫn phải kiểm tra token, role, ownership, tenant và chính sách truy cập, kể cả khi người dùng tự gọi endpoint.
+**Feature flags do not replace authorization.** Hiding an "Admin" button behind a flag only shapes UX; the backend API must still verify tokens, roles, ownership, tenants, and access policies even if a caller invokes the endpoint directly.
 
-## 4. Các nhóm feature flag và vòng đời
+## 4. Feature Flag Categories and Lifecycles
 
-### 4.1. Release flag
+### 4.1. Release Flags
 
-Dùng để triển khai code trước, sau đó cho phép nhóm người dùng được chọn trải nghiệm tính năng. Ví dụ **new-checkout-flow** bật cho nhân viên trước khi mở toàn bộ traffic.
+Used to deploy code ahead of time and gradually expose it to selected users—for instance, enabling `new-checkout-flow` for employees before public traffic.
 
-Đặc trưng: thời gian tồn tại ngắn đến trung bình. Khi tính năng ổn định và được phát hành 100%, nên bỏ điều kiện và xóa đường cũ theo kế hoạch.
+Characteristics: short-to-medium lifespan. Once stable at 100% rollout, remove the conditional and delete the legacy path on schedule.
 
-### 4.2. Experiment flag
+### 4.2. Experiment Flags
 
-Dùng để so sánh các biến thể của một giả thuyết, chẳng hạn giao diện A/B. Cần **phân nhóm ổn định, đo exposure đúng, chỉ số kết quả, guardrail và tiêu chí dừng**. Không thay đổi quy tắc phân nhóm tùy tiện giữa chừng vì làm sai kết quả.
+Used to compare variants of a hypothesis, such as A/B UI tests. Requires **stable cohort assignment, accurate exposure tracking, outcome metrics, guardrails, and stopping criteria**. Never alter bucketing rules mid-experiment, as that skews results.
 
-Đừng coi việc chạy A/B test đồng nghĩa với có thể mở behavior thay đổi tiền, quyền hoặc dữ liệu mà chưa có kiểm soát nghiệp vụ.
+Never assume running an A/B test authorizes exposing logic that alters money, permissions, or data without business controls.
 
-### 4.3. Operational flag / kill switch
+### 4.3. Operational Flags / Kill Switches
 
-Cho phép giảm tải hoặc tắt phần xử lý phụ khi gặp sự cố. Ví dụ **enable-recommendations** hoặc **enable-bulk-imports** để bảo vệ checkout trước một dependency suy giảm.
+Allow shedding load or disabling non-essential work during incidents—for example, `enable-recommendations` or `enable-bulk-imports` to protect checkout when a downstream dependency degrades.
 
-Kill switch chỉ hiệu quả nếu hệ thống nhận được giá trị mới đủ nhanh, nhánh OFF thực sự an toàn và không có tác vụ đã khởi chạy nằm ngoài khả năng điều khiển.
+A kill switch is effective only if updates propagate fast enough, the OFF path is genuinely safe, and already-started tasks do not remain outside control.
 
-### 4.4. Permissioning/entitlement flag
+### 4.4. Permissioning / Entitlement Flags
 
-Bật chức năng dựa trên gói dịch vụ, tenant hoặc hợp đồng, chẳng hạn chỉ tenant doanh nghiệp được dùng API export. Có thể tồn tại lâu dài.
+Enable capabilities based on subscription tier, tenant, or contract—for example, granting export APIs only to enterprise tenants. These can be long-lived.
 
-Cần phân biệt **entitlement** (người dùng có quyền theo hợp đồng) và **security authorization** (được phép trên tài nguyên cụ thể). Nếu entitlement là điều kiện bắt buộc, service phải thực thi bằng chính sách tin cậy phía server, không dựa vào frontend toggle.
+Distinguish **entitlement** (contractual feature eligibility) from **security authorization** (permission on specific resources). When entitlement is mandatory, enforce it via trusted server-side policy rather than frontend toggles.
 
-### 4.5. Configuration/parameter flag
+### 4.5. Configuration / Parameter Flags
 
-Chọn một tham số đã được giới hạn, ví dụ **max-page-size** có các biến thể 50, 100, 200. Phải có kiểu dữ liệu, miền giá trị, schema và validation. Không chấp nhận một số bất kỳ chỉ vì control plane trả về.
+Select among bounded parameter values, such as `max-page-size` options `50`, `100`, or `200`. Must enforce data types, value ranges, schemas, and validation. Never blindly trust an arbitrary number returned by the control plane.
 
-### 4.6. Phân loại theo tuổi thọ
+### 4.6. Classification by Longevity
 
-- **Transient:** cờ phát hành tạm thời, có owner và ngày dự kiến xóa.
-- **Long-lived:** cờ điều hành hoặc entitlement có lý do tồn tại lâu dài, vẫn cần review định kỳ.
-- **Expired/stale:** cờ không còn biến thể thực sự hoặc không còn được đọc. Cần dọn để tránh tích lũy technical debt.
+- **Transient:** temporary release flags with an owner and planned removal date.
+- **Long-lived:** operational or entitlement flags with legitimate long-term reasons to exist, still requiring periodic review.
+- **Expired/stale:** flags no longer offering meaningful variation or no longer evaluated. Clean these up to avoid accumulating technical debt.
 
-Mỗi flag nên được tạo cùng với **kế hoạch xóa hoặc lý do duy trì**. Một nhánh ON/OFF tồn tại mãi làm tăng không gian trạng thái, rủi ro test và độ khó đọc code.
+Every flag should be created with a **removal plan or justification for longevity**. Permanent ON/OFF branches expand state space, test complexity, and code clutter.
 
-## 5. Thiết kế một flag đủ rõ để vận hành
+## 5. Designing an Operationally Clear Flag
 
-Ví dụ bản mô tả cho cờ chọn chính sách chiết khấu:
+Example descriptor for a discount-policy flag:
 
 ~~~yaml
 key: checkout.discount-engine-v2
@@ -138,87 +138,87 @@ lifecycle:
   removeAfter: "post-rollout-cleanup"
 ~~~
 
-Đây là **cấu trúc mô tả minh họa**, không phải schema mặc định của một sản phẩm flag cụ thể. Khi triển khai cần map sang SDK/nền tảng đã chọn.
+This is an **illustrative descriptor structure**, not the exact schema of any particular flag platform. Map it to your chosen SDK/platform when implementing.
 
-Những thông tin nên có:
+Essential fields to capture:
 
-- **Key duy nhất, có namespace rõ:** ví dụ checkout.discount-engine-v2.
-- **Mục đích và tiêu chí thành công:** thay đổi hành vi nào, đo bằng gì.
-- **Default/fallback an toàn:** khi chưa nhận rule hoặc evaluation thất bại.
-- **Owner và approver:** ai được sửa rollout, ai phản ứng khi xảy ra sự cố.
-- **Environments:** development, staging, production; mặc định không tự đồng bộ ON giữa môi trường.
-- **Targeting:** dùng thuộc tính có nguồn xác thực đáng tin và quy tắc phân nhóm ổn định.
-- **Dependencies:** các phiên bản service/schema, endpoint hoặc dữ liệu nào phải sẵn sàng.
-- **Cleanup trigger:** khi nào xóa cờ, code legacy và cấu hình thừa.
+- **Unique, clearly namespaced key:** e.g., `checkout.discount-engine-v2`.
+- **Purpose and success criteria:** what behavior changes and how it is measured.
+- **Safe default/fallback:** when no rule matches or evaluation fails.
+- **Owner and approvers:** who can alter rollout and who responds during incidents.
+- **Environments:** development, staging, production; never auto-sync ON states across environments by default.
+- **Targeting:** rely on verified attributes and deterministic cohort assignment.
+- **Dependencies:** which service/schema versions, endpoints, or data must already be ready.
+- **Cleanup trigger:** when to remove the flag, legacy code, and obsolete config.
 
-Tên cờ thể hiện **điều kiện có ý nghĩa**. Tránh tên mơ hồ như tempFix1, newFeature hoặc toggle123.
+Flag names should describe **meaningful conditions**. Avoid vague names like `tempFix1`, `newFeature`, or `toggle123`.
 
-## 6. Luồng đánh giá flag trong một request
+## 6. Flag Evaluation Flow Within a Request
 
-Một quy trình điển hình:
+Typical flow:
 
-1. Service đã có **snapshot cấu hình** được kiểm soát và kiểm chứng kiểu.
-2. Request đi qua authentication và lấy **subject/tenant context** từ identity đáng tin.
-3. Tại một điểm rẽ được định nghĩa rõ, ứng dụng gọi **flag evaluator** cùng context tối thiểu.
-4. Evaluator trả **variation**, **revision** và tùy chọn **reason** (target rule, default, fallback).
-5. Service **đóng băng quyết định cho request hoặc transaction** khi cần nhất quán; không đánh giá lại giữa chừng chỉ vì snapshot được cập nhật.
-6. Service chạy đường code tương ứng và phát telemetry; sau cùng trả response hoặc xử lý exception theo contract.
-7. Khi flag bị thay đổi, các instance nhận snapshot mới theo cơ chế push/poll/cache đã cấu hình.
+1. The service holds a governed, type-checked **configuration snapshot**.
+2. Incoming requests pass authentication and extract **subject/tenant context** from verified identity.
+3. At a clearly defined branch point, the app calls the **flag evaluator** with minimal context.
+4. The evaluator returns **variation**, **revision**, and optional **reason** (target rule, default, fallback).
+5. The service **pins the decision for the request or transaction** where consistency is required; never re-evaluate mid-transaction just because a background snapshot updated.
+6. The service executes the chosen path and emits telemetry, then returns the response or handles exceptions per contract.
+7. When a flag changes, instances receive updated snapshots via configured push/poll/cache mechanisms.
 
-Một flag không nên được gọi như remote HTTP request cho **mỗi lần kiểm tra trong mỗi request** nếu điều đó biến service flag thành dependency đồng bộ nằm trên critical path. Phổ biến hơn là client dùng snapshot local được cập nhật nền hoặc cache có giới hạn.
+Flag checks should not trigger a remote HTTP call **for every check inside every request**, which puts the flag service synchronously on the critical path. Far more commonly, clients evaluate against a local background-updated snapshot or bounded cache.
 
-### 6.1. Client-side versus server-side evaluation
+### 6.1. Client-Side vs. Server-Side Evaluation
 
-| Vị trí đánh giá | Ưu điểm | Giới hạn/rủi ro |
+| Evaluation Location | Advantages | Limitations / Risks |
 | --- | --- | --- |
-| **Server-side SDK** | Giữ rule nhạy cảm bên server, gắn với identity, phù hợp nghiệp vụ | Cần quản lý snapshot, cache, đồng bộ đa instance |
-| **Gateway-level evaluation** | Chính sách route chung và canary traffic | Không thay thế quyết định sâu trong domain service |
-| **Browser/mobile SDK** | Cập nhật UI nhanh, giảm gọi server cho trình bày | Flag và context có thể bị quan sát/sửa; không dùng làm security boundary |
-| **Batch/consumer evaluation** | Có thể kiểm soát workflow mới trên message | Phải giữ quyết định ổn định qua retry/replay |
+| **Server-side SDK** | Keeps sensitive rules server-side; binds to verified identity; fits business logic | Requires snapshot, cache, and multi-instance sync management |
+| **Gateway-level evaluation** | Unified routing policies and canary traffic | Does not replace fine-grained domain decisions |
+| **Browser/mobile SDK** | Fast UI updates; fewer server calls for presentation | Flags and contexts can be inspected/tampered with; not a security boundary |
+| **Batch/consumer evaluation** | Controls new workflows on queued messages | Must keep decisions stable across retries/replays |
 
-Nếu rule dùng thông tin nhạy cảm, ưu tiên đánh giá phía server hoặc chỉ gửi kết quả tối thiểu tới client.
+If rules use sensitive attributes, evaluate server-side or send only the minimal evaluated result to clients.
 
-## 7. Targeting: bật tính năng cho đúng đối tượng
+## 7. Targeting: Enabling Features for the Right Audience
 
-Cách phổ biến:
+Common mechanisms:
 
-- **Allowlist nội bộ:** email hoặc user ID nhân viên đã được xác minh, dành cho thử nghiệm sớm.
-- **Tenant/organization:** mở cho khách hàng thí điểm được chọn theo contract.
-- **Region:** chọn vùng địa lý triển khai, chú ý pháp lý, độ trễ và hạ tầng riêng theo region.
-- **Application version:** chỉ bật nếu mobile app hoặc client hỗ trợ protocol mới.
-- **Percentage rollout:** bật cho phần trăm chủ thể ổn định.
-- **Attribute rules:** ví dụ plan, loại account hoặc nhu cầu use case; thuộc tính phải có nguồn tin cậy.
+- **Internal allowlists:** verified employee emails or user IDs for early validation.
+- **Tenant/organization:** enabled for pilot customers under agreement.
+- **Region:** geographic rollout respecting compliance, latency, and per-region infrastructure.
+- **Application version:** enabled only when mobile/client versions support the new protocol.
+- **Percentage rollout:** enabled for a deterministic percentage of subjects.
+- **Attribute rules:** e.g., plan tier, account type, or use-case flags using trusted attributes.
 
-**Không tin thuộc tính targeting do client tự khai** nếu nó ảnh hưởng chi phí, dữ liệu hoặc quyền. Ví dụ header X-Tenant-Plan: enterprise do client gửi không đủ để quyết định entitlement.
+**Never trust client-asserted targeting attributes** when cost, data, or permissions are involved. A client-sent `X-Tenant-Plan: enterprise` header is not sufficient to grant enterprise entitlements.
 
-### 7.1. Percentage rollout cần phân nhóm ổn định
+### 7.1. Percentage Rollouts Need Deterministic Bucketing
 
-Bật “10% traffic” không có nghĩa mỗi request có 10% xác suất ON bằng cách gọi random. Nếu random mỗi request, cùng một user có thể thấy hai hành vi khác nhau trong cùng session, gây kết quả khó kiểm soát.
+Enabling "10% of traffic" does not mean giving each request a 10% random chance of being ON. Per-request randomness causes the same user to flip between behaviors within one session, producing erratic results.
 
-Một kỹ thuật là **deterministic bucketing**:
+One standard technique is **deterministic bucketing**:
 
-1. Chọn khóa chủ thể ổn định như subjectId đã xác thực hoặc tenantId.
-2. Kết hợp với flag key và salt/version ổn định.
-3. Hash thành bucket cố định, ví dụ 0 đến 9.999.
-4. Với rollout 10%, ON cho bucket 0–999.
-5. Tăng lên 20% sẽ bao gồm nhóm 10% cũ nếu các quy tắc không đổi.
+1. Pick a stable subject key such as an authenticated `subjectId` or `tenantId`.
+2. Combine it with the flag key and a stable salt/version.
+3. Hash into a fixed bucket range, e.g., `0` to `9,999`.
+4. For a 10% rollout, turn ON for buckets `0–999`.
+5. Increasing to 20% preserves the initial 10% cohort if rules stay unchanged.
 
-**Lưu ý thiết kế:** 10% user không bảo đảm 10% request. Nếu một số user phát sinh traffic lớn hơn nhiều, cần đo tải thực tế theo request, tenant hoặc workload. Bật theo **tenant** cũng có thể tạo bước tăng tải rất lớn khi một tenant lớn chuyển sang ON.
+**Design caveat:** 10% of users does not guarantee 10% of requests. If power users generate disproportionately high traffic, measure actual load per request, tenant, or workload. Enabling by **tenant** can also trigger sharp load jumps when a large tenant flips ON.
 
 ~~~mermaid
 flowchart TD
-    X[subjectId + flagKey + salt] --> H[Hash ổn định]
-    H --> B[Bucket 0 đến 9999]
-    B --> C{Bucket nhỏ hơn ngưỡng?}
-    C -->|Có| V2[variation v2]
-    C -->|Không| OLD[variation legacy]
+    X[subjectId + flagKey + salt] --> H[Deterministic hash]
+    H --> B[Bucket 0 to 9999]
+    B --> C{Bucket below threshold?}
+    C -->|Yes| V2[variation v2]
+    C -->|No| OLD[variation legacy]
 ~~~
 
-Cùng một key và context phải trả cùng biến thể trong khi chính sách chưa đổi. Khi thay đổi salt/hash algorithm, cohort có thể đảo; cần tránh nếu cần rollout tăng dần ổn định.
+The same key and context must yield the same variation while policy stays unchanged. Changing salts or hash algorithms reshuffles cohorts; avoid doing so during monotonic progressive rollouts.
 
-### 7.2. Ví dụ Java 21: bucketing ổn định
+### 7.2. Java 21 Example: Deterministic Bucketing
 
-Đây là thuật toán minh họa để hiểu nguyên lý. Trong sản phẩm thật nên ưu tiên SDK đã được kiểm chứng, đồng thời giữ ổn định thuật toán và encoding qua các ngôn ngữ service.
+This algorithm illustrates the principle. In production, prefer battle-tested SDKs while keeping hash algorithms and encodings consistent across services and languages.
 
 ~~~java
 import java.nio.ByteBuffer;
@@ -229,7 +229,7 @@ import java.security.NoSuchAlgorithmException;
 public final class PercentageRollout {
     private PercentageRollout() {}
 
-    // Bật cho percentage phần trăm chủ thể.
+    // Enables for `percentage` percent of subjects.
     public static boolean enabled(
             String flagKey,
             String subjectId,
@@ -247,7 +247,7 @@ public final class PercentageRollout {
         }
         if (flagKey == null || flagKey.isBlank()
                 || subjectId == null || subjectId.isBlank()) {
-            return false; // Ví dụ mặc định an toàn khi thiếu identity.
+            return false; // Safe default example when identity is missing.
         }
 
         String stableKey = flagKey + "|" + salt + "|" + subjectId;
@@ -265,15 +265,15 @@ public final class PercentageRollout {
 }
 ~~~
 
-Mọi instance dùng cùng flagKey/salt/subjectId sẽ ra quyết định giống nhau. Với percentage=10, các bucket 0–999 trả true. Phép modulo tạo sai lệch thống kê cực nhỏ nếu dùng nguồn hash 64 bit đều; với yêu cầu phân nhóm thử nghiệm nghiêm ngặt, dùng quy tắc bucketing của nền tảng thống nhất.
+All instances evaluating the same `flagKey`, `salt`, and `subjectId` reach the same decision. At `percentage = 10`, buckets `0–999` return `true`. Modulo bias is negligible over uniform 64-bit hashes; for strict experimentation guarantees, follow your platform's unified bucketing specification.
 
-**Không đưa secret, password hay PII không cần thiết vào chuỗi hash.** Nếu subjectId là dữ liệu nhạy cảm, có thể dùng định danh nội bộ/pseudonymous ổn định và quản lý quyền đọc context. Salt ở đây phục vụ tách cohort; không được coi mặc nhiên là cơ chế bảo mật mật mã.
+**Never embed secrets, passwords, or unnecessary PII in the hash input.** If `subjectId` is sensitive, use an internal stable pseudonymous identifier and restrict context read access. Here `salt` separates cohorts and must not be mistaken for cryptographic security.
 
-## 8. Cài đặt tại ranh giới nghiệp vụ trong Spring Boot
+## 8. Implementing at Business Boundaries in Spring Boot
 
-Ví dụ **Order Service** muốn chọn cách tính giá sau giảm giá. Quyết định phải nhất quán xuyên suốt một request để không báo tổng tiền theo v2 nhưng ghi cơ sở tính tiền theo legacy.
+Suppose **Order Service** selects a post-discount pricing engine. The decision must remain consistent throughout a request so it never displays a v2 quote while billing under legacy rules.
 
-Xây dựng abstraction:
+Define abstractions:
 
 ~~~java
 public record FlagContext(
@@ -293,7 +293,7 @@ public interface FeatureFlagEvaluator {
 }
 ~~~
 
-Service đánh giá một lần rồi truyền quyết định xuống domain operation:
+The service evaluates once and passes the decision into the domain operation:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -331,8 +331,8 @@ public class CheckoutService {
 
         PriceQuote quote = engine.quote(command);
 
-        // Ghi version/decision cần thiết vào record giao dịch.
-        // Không tính lại theo một lần evaluate khác trong cùng transaction.
+        // Persist required version/decision metadata on the transaction record.
+        // Do not re-evaluate mid-transaction.
         return repository.createCheckout(
             command,
             quote,
@@ -343,21 +343,21 @@ public class CheckoutService {
 }
 ~~~
 
-Các interface **DiscountEngine**, **CheckoutRepository**, **CheckoutCommand**, **CheckoutResult** và **PriceQuote** là thành phần domain được minh họa; cần hiện thực và kiểm soát transaction theo hệ thống thực tế.
+`DiscountEngine`, `CheckoutRepository`, `CheckoutCommand`, `CheckoutResult`, and `PriceQuote` are illustrative domain types; implement them with transactional guarantees suited to your system.
 
-Điểm quan trọng:
+Key principles:
 
-- **Một quyết định cho một transaction:** nếu snapshot thay đổi giữa tính giá và thanh toán, không được âm thầm đổi engine.
-- **Default legacy có chủ đích:** chỉ đúng khi hành vi legacy còn an toàn và tương thích. Không dùng mặc định đó cho mọi loại flag.
-- **Giá cuối cùng do server tính:** flag chỉ chọn thuật toán đã được kiểm thử; không chấp nhận tổng tiền do client khai.
-- **Persist decision metadata** khi cần đối soát, hỗ trợ khách hàng, xử lý idempotency và kiểm tra tranh chấp.
-- **Không tự retry bằng engine khác** sau khi đã có side effect (đã giữ hàng, ghi order hoặc bắt đầu thanh toán). Việc chuyển nhánh ở giữa giao dịch có thể tạo sai lệch trạng thái.
+- **One decision per transaction:** if a snapshot updates between pricing and payment, never silently swap engines.
+- **Intentional legacy fallback:** valid only while legacy remains safe and compatible. Never apply that fallback blindly to every flag.
+- **Server calculates final prices:** flags select tested algorithms; never accept client-submitted totals.
+- **Persist decision metadata** when needed for reconciliation, customer support, idempotency, and dispute resolution.
+- **Never retry using a different engine** after side effects occur (inventory reserved, order persisted, or payment initiated). Switching paths mid-transaction creates inconsistent state.
 
-Controller gọi service với **FlagContext** được xây dựng từ principal/tenant đã xác thực và cấu hình môi trường, không từ header tùy ý do client kiểm soát.
+Controllers build `FlagContext` from verified principals/tenants and environment config, never from arbitrary client headers.
 
-### 8.1. Feature flag provider và cache
+### 8.1. Feature Flag Providers and Caching
 
-Evaluator có thể được triển khai bằng SDK của một nền tảng quản lý flag, hoặc một provider nội bộ:
+An evaluator can wrap a feature-flag platform SDK or an internal provider:
 
 ~~~java
 public interface FlagSnapshotProvider {
@@ -369,102 +369,102 @@ public interface FlagSnapshot {
 }
 ~~~
 
-Đây là pseudocode có hình thức Java. Provider cần thực thi **snapshot nhất quán**, không đọc nhiều phiên bản rule không đồng bộ. Các chi tiết về polling/streaming, storage, auth và metrics thuộc adapter hạ tầng, tách khỏi domain service.
+This is Java-style pseudocode. Providers must guarantee a **consistent snapshot**, never reading mismatched rule versions concurrently. Polling/streaming, storage, auth, and metrics live in infrastructure adapters separated from domain services.
 
-## 9. Luồng phát hành an toàn: từ OFF đến 100%
+## 9. Safe Release Progression: From OFF to 100%
 
-Một quy trình rollout mẫu:
+Sample rollout progression:
 
-| Giai đoạn | Targeting | Mục tiêu |
+| Phase | Targeting | Objective |
 | --- | --- | --- |
-| 0. Deploy dark | OFF với khách hàng; có thể ON trong test | Đưa code mới lên mọi instance an toàn |
-| 1. Internal | Nhân viên/tenant test | Kiểm tra hành vi thật với dữ liệu kiểm soát |
-| 2. Canary | 1% hoặc vài tenant nhỏ | Quan sát lỗi và hiệu năng trên traffic thực |
-| 3. Mở rộng | 5% → 10% → 25% → 50% | Xác nhận guardrail qua từng bước |
-| 4. General availability | 100% đối tượng đủ điều kiện | Tính năng trở thành đường hành vi chuẩn |
-| 5. Cleanup | Xóa flag và legacy khi đủ điều kiện | Giảm nhánh code và nợ kỹ thuật |
+| 0. Dark deploy | OFF for customers; optionally ON in test | Safely deploy new code to all instances |
+| 1. Internal | Employees / test tenants | Verify real behavior with controlled data |
+| 2. Canary | 1% or a few small tenants | Observe errors and performance on live traffic |
+| 3. Ramp up | 5% → 10% → 25% → 50% | Confirm guardrails at every step |
+| 4. General availability | 100% of eligible audience | Feature becomes the standard path |
+| 5. Cleanup | Remove flag and legacy path when safe | Reduce branching and technical debt |
 
-Tỷ lệ trên chỉ minh họa, không phải quy tắc bắt buộc. Với một tính năng nhạy cảm như tính tiền hoặc cấp quyền, nên dùng cohort có thể đối soát, giới hạn blast radius và tiêu chí chấp nhận nghiêm ngặt hơn.
+Percentages are illustrative, not rigid rules. For sensitive features like billing or permissions, use reconcilable cohorts, tight blast radius limits, and stricter acceptance gates.
 
-**Mỗi bước tăng rollout là một thay đổi vận hành có rủi ro.** Tăng 5% lên 10% thường an toàn hơn nhảy thẳng 5% lên 100%, nhưng quyết định phải dựa trên metric, traffic và đặc tính failure mode.
+**Every rollout increase is an operational change with risk.** Stepping 5% to 10% is generally safer than jumping from 5% to 100%, though exact pacing should reflect metrics, traffic volume, and failure modes.
 
-### 9.1. Guardrails trước khi tăng tỷ lệ
+### 9.1. Guardrails Before Expanding Percentage
 
-Định nghĩa trước các ngưỡng như:
+Predefine thresholds such as:
 
-- Tỷ lệ request lỗi 5xx và tỷ lệ thất bại nghiệp vụ.
-- p95/p99 latency, timeouts, saturation của thread/connection/CPU.
-- Tỷ lệ tính giá bất thường, sai lệch giữa quote và charge.
-- Số event lỗi, backlog consumer, DLQ và tỷ lệ giao dịch bị bỏ dở.
-- Chỉ số sản phẩm như conversion, nhưng không đánh đổi tính đúng đắn hoặc bảo mật.
+- 5xx request error rates and business failure rates.
+- p95/p99 latency, timeouts, and thread/connection/CPU saturation.
+- Pricing anomaly rates and mismatches between quoted and charged amounts.
+- Failed events, consumer lag, DLQ counts, and abandoned transaction rates.
+- Product metrics like conversion, without sacrificing correctness or security.
 
-Cần **so sánh biến thể theo cohort** nếu có thể. Chỉ xem tổng số liệu có thể che giấu lỗi ở 5% người dùng bật v2.
+**Compare variations per cohort** whenever possible. Aggregate metrics alone can mask failures occurring inside the 5% v2 cohort.
 
-### 9.2. Quy tắc dừng/rollback
+### 9.2. Stop / Rollback Rules
 
-Ví dụ:
+Examples:
 
-- Nếu số lỗi tính giá > 0 đối với bất biến “tổng tiền đã cam kết phải khớp thanh toán”, dừng rollout và điều tra.
-- Nếu checkout p95 tăng vượt ngân sách SLO ở cohort v2, giữ tỷ lệ hiện tại hoặc thu hồi theo runbook.
-- Nếu dependency mới gây tăng timeout hàng loạt, chuyển cohort mới về legacy khi phương án fallback vẫn hợp lệ.
+- If pricing discrepancies exceed `0` on the invariant "committed total must match charged amount," halt rollout and investigate.
+- If checkout p95 exceeds the SLO budget in the v2 cohort, freeze percentage or revert per runbook.
+- If a new dependency causes widespread timeouts, shift the cohort back to legacy if fallback remains valid.
 
-Ngưỡng cụ thể phải được phê duyệt theo nghiệp vụ, tải và SLO. **Rollback một flag không tự khôi phục các giao dịch hoặc dữ liệu đã thay đổi.**
+Specific thresholds must be approved against business requirements, load, and SLOs. **Rolling back a flag does not automatically undo already-mutated transactions or data.**
 
-## 10. Rollback, kill switch và giới hạn của việc tắt flag
+## 10. Rollback, Kill Switches, and Limits of Turning Flags OFF
 
-Flag **OFF** có thể dừng các request tương lai đi vào đường mới nếu:
+Setting a flag **OFF** stops future requests from entering the new path provided:
 
-1. Tất cả instance nhận được thay đổi trong thời gian chấp nhận.
-2. Các lời gọi hiện tại dùng quyết định nhất quán và có chính sách kết thúc.
-3. Đường legacy vẫn tồn tại, chạy đúng với dữ liệu hiện tại.
-4. Không có tác vụ nền hoặc consumer tiếp tục dùng phiên bản cũ của flag ngoài tầm kiểm soát.
+1. All instances receive the update within an acceptable window.
+2. In-flight calls honor consistent pinned decisions and finish cleanly.
+3. The legacy path still exists and works correctly with current data.
+4. No background tasks or consumers continue running the old flag state uncontrollably.
 
-Những việc **không thể hoàn tác chỉ bằng OFF**:
+Actions **turning OFF cannot undo**:
 
-- Một email/SMS đã gửi.
-- Một giao dịch thanh toán đã settle.
-- Dữ liệu đã được ghi theo schema mới không thể đọc bởi code cũ.
-- Sự kiện đã phát tới hệ thống bên ngoài hoặc consumer độc lập.
-- Một quyền truy cập nhạy cảm đã được thực hiện.
+- An email or SMS already sent.
+- A payment transaction already settled.
+- Data already persisted in a new format unreadable by legacy code.
+- Events already published to external systems or independent consumers.
+- Sensitive access grants already exercised.
 
-Trong các trường hợp này cần compensation, reconciliation, data migration, trạng thái nghiệp vụ và vận hành thủ công phù hợp.
+In those cases, rely on compensation, reconciliation, data migrations, business state handling, and manual operations.
 
-**Kill switch thật sự** phải được diễn tập: người trực vận hành có quyền đổi flag, cấu hình lan đến pod trong ngân sách thời gian, metrics xác nhận request mới đi nhánh OFF, và runbook giải quyết giao dịch đang xử lý.
+**Real kill switches** must be rehearsed: on-call operators hold permission to flip the flag, updates reach Pods within budget, metrics confirm new traffic shifts OFF, and runbooks address in-flight transactions.
 
-Không thiết kế đường OFF mang nghĩa **bỏ qua kiểm tra bảo mật** hoặc **bỏ qua validation** để hệ thống “chạy được” trong sự cố.
+Never design an OFF path that means **skipping security checks** or **bypassing validation** just to keep the system "up" during an incident.
 
-## 11. Feature flags trong microservices: nhất quán xuyên service
+## 11. Feature Flags in Microservices: Cross-Service Consistency
 
-Một người dùng đi qua Gateway → Order → Payment → Inventory. Nếu mỗi service tự đánh giá cùng một flag vào thời điểm khác nhau, sẽ có nguy cơ:
+A user request traverses Gateway → Order → Payment → Inventory. If each service evaluates the same flag independently at slightly different times, risks emerge:
 
-- Order chọn thuật toán v2 nhưng Payment xử lý theo contract legacy.
-- Request đến hai replica khác nhau nhận snapshot chưa đồng bộ.
-- Consumer xử lý message sau nhiều phút, khi cờ đã bị tắt.
-- Retry của cùng giao dịch chạy sang biến thể khác.
-- Một service đã triển khai v2 trong khi service khác chưa hỗ trợ.
+- Order selects v2 pricing while Payment processes under the legacy contract.
+- Requests hitting two different replicas observe unsynchronized snapshots.
+- A consumer processes a message minutes later after the flag was turned OFF.
+- Retries of the same transaction execute under a different variation.
+- One service has deployed v2 while another does not yet support it.
 
-Các cách xử lý:
+Mitigations:
 
-### 11.1. Đặt flag tại đúng owner
+### 11.1. Place Flags at the Right Owner
 
-Flag kiểm soát thuật toán tính giá nên do **checkout domain owner** chịu trách nhiệm. Đừng để các service tự diễn giải một flag toàn cục có tên chung nhưng ý nghĩa khác nhau.
+A flag governing pricing algorithms belongs to the **checkout domain owner**. Avoid letting multiple services interpret one global flag with ambiguous cross-service semantics.
 
-### 11.2. Truyền decision hoặc contract version khi cần
+### 11.2. Propagate Decisions or Contract Versions When Necessary
 
-Với thao tác xuyên service có tính nhất quán cao, service khởi tạo có thể xác định **contract version, calculation version hoặc workflow variant** rồi gửi thành field có kiểu rõ ràng trong request/event.
+For tightly coupled cross-service operations, the initiating service can select a **contract version, calculation version, or workflow variant** and transmit it as an explicit typed field in requests/events.
 
-Phía nhận phải:
+Receivers must:
 
-- Xác thực nguồn và quyền.
-- Kiểm tra biến thể nằm trong tập version hỗ trợ.
-- Áp dụng đúng contract và bảo vệ invariants.
-- Không coi raw header hoặc variation do client tự cung cấp là nguồn tin cậy.
+- Authenticate the caller and authorization.
+- Verify the variant is within the supported set.
+- Enforce the matching contract and protect invariants.
+- Never trust raw client-supplied headers or variation overrides.
 
-**Không truyền toàn bộ bộ rule hoặc secret flag context** qua message. Chỉ chia sẻ quyết định cần thiết cho xử lý.
+**Never forward entire rule sets or secret flag contexts** inside messages. Share only the specific decision required for processing.
 
-### 11.3. Ghi version vào sự kiện và trạng thái bền vững
+### 11.3. Persist Versions in Events and Durable State
 
-Ví dụ sự kiện phát ra:
+Example emitted event:
 
 ~~~json
 {
@@ -478,111 +478,111 @@ Ví dụ sự kiện phát ra:
 }
 ~~~
 
-**Giá trị là minh họa.** Consumer dùng schemaVersion và pricingPolicyVersion theo contract nghiệp vụ; không bắt buộc consumer phải gọi lại feature flag service để “đoán” logic mà producer đã dùng.
+**Values are illustrative.** Consumers honor `schemaVersion` and `pricingPolicyVersion` per the business contract rather than calling back to the feature flag service to "guess" what logic the producer ran.
 
-### 11.4. Tránh cờ toàn cục cho một thay đổi liên service không tương thích
+### 11.4. Avoid Global Flags for Incompatible Cross-Service Changes
 
-Nếu một flag bật protocol hoàn toàn mới cho toàn bộ cụm, nó có thể phá service chưa triển khai. Dùng **expand-contract migration** và khả năng tương thích giữa version trước khi bật flag:
+If one flag switches the entire cluster to an incompatible protocol, it breaks un-upgraded services. Use **expand–contract migrations** and cross-version compatibility before enabling the flag:
 
-1. Triển khai consumer đọc được cả dữ liệu/contract cũ và mới.
-2. Triển khai producer có khả năng viết bản mới nhưng mặc định vẫn dùng bản cũ.
-3. Bật producer mới cho cohort nhỏ, theo dõi.
-4. Mở rộng và chuyển toàn bộ traffic khi tương thích được chứng minh.
-5. Dọn field/code cũ sau khi xác nhận không còn consumer legacy.
+1. Deploy consumers capable of reading both old and new data/contracts.
+2. Deploy producers capable of writing the new format while defaulting to the old one.
+3. Enable the new producer path for a small cohort and monitor.
+4. Expand and shift all traffic once compatibility is proven.
+5. Remove legacy fields/code after confirming zero legacy consumers remain.
 
-Flag hỗ trợ **kiểm soát thứ tự đổi hành vi**, không thay thế versioning, schema migration hoặc contract testing.
+Flags help **control behavioral activation order**; they do not replace versioning, schema migration, or contract testing.
 
-## 12. Cấu hình, đồng bộ và failure mode của flag service
+## 12. Configuration, Synchronization, and Flag Service Failure Modes
 
-Một quyết định flag cần khả năng hoạt động kể cả khi control plane suy giảm. Một số mô hình:
+Flag evaluation must keep functioning even when the control plane degrades. Common models:
 
-| Mô hình | Ưu điểm | Rủi ro cần kiểm soát |
+| Model | Advantages | Risks to Control |
 | --- | --- | --- |
-| Local config khi khởi động | Đơn giản, ít phụ thuộc runtime | Đổi flag thường cần restart/redeploy |
-| Poll định kỳ | Có thể cache, hoạt động khi mất kết nối ngắn | Có độ trễ phản ánh config và tải lên control plane |
-| Streaming/push | Thay đổi nhanh, hữu ích cho kill switch | Mất kết nối, duplicate/reordered updates |
-| Sidecar/relay/cache | Giảm call trực tiếp từ nhiều service | Thành phần phụ và nguy cơ cache stale |
-| Per-request remote evaluation | Chính sách đồng bộ tại một nơi | Latency và availability của flag service trên critical path |
+| Local config at startup | Simple, minimal runtime dependencies | Changing flags usually requires restart/redeploy |
+| Periodic polling | Cacheable, survives brief disconnects | Propagation lag and load on control plane |
+| Streaming/push | Fast propagation, great for kill switches | Connection drops, duplicate/reordered updates |
+| Sidecar/relay/cache | Offloads direct calls from many services | Extra component and stale-cache risks |
+| Per-request remote evaluation | Instant centralized consistency | Flag service latency and availability on critical path |
 
-### 12.1. Định nghĩa rõ stale/fallback policy
+### 12.1. Define Explicit Stale and Fallback Policies
 
-Nếu service flag không truy cập được:
+If the flag service is unreachable:
 
-- **Cờ release thông thường:** có thể dùng snapshot đã biết tốt gần nhất; khi khởi động mới thiếu snapshot, sử dụng default an toàn.
-- **Cờ điều hành/kill switch:** độ trễ đồng bộ phải được đo; nếu outage khiến kill switch không thể cập nhật, cần đường điều khiển khẩn cấp đã được thiết kế trước.
-- **Cờ liên quan quyền/entitlement:** không “fail open” để cấp thêm quyền. Authorization bắt buộc phải tiếp tục kiểm tra theo nguồn tin cậy.
-- **Cờ chọn phương thức ghi dữ liệu:** lựa chọn fallback phải tương thích với trạng thái dữ liệu thực. Nếu đường legacy không đọc được dữ liệu mới, cần từ chối có kiểm soát thay vì tự chọn legacy.
+- **Standard release flags:** use the last-known-good snapshot; on cold start without a snapshot, use safe defaults.
+- **Operational flags / kill switches:** measure sync latency; if an outage prevents updating kill switches, maintain a pre-designed emergency control path.
+- **Entitlement/permission flags:** never fail open to grant extra privileges. Authorization must continue checking authoritative sources.
+- **Data-writing mode flags:** fallbacks must match actual data compatibility. If legacy code cannot read newly written data, fail in a controlled manner instead of falling back blindly.
 
-Đặt một **maximum staleness** phù hợp từng loại flag. Không có một TTL chung đúng cho cả cờ giao diện và cờ giao dịch quan trọng.
+Set **maximum staleness** limits appropriate to each flag category. No single TTL fits both UI tweaks and critical transaction flags.
 
-### 12.2. Atomic snapshot và thứ tự cập nhật
+### 12.2. Atomic Snapshots and Update Ordering
 
-Một bundle gồm nhiều rule hoặc các flag phụ thuộc nhau cần được phát hành dưới dạng snapshot có revision. Tránh đọc từng rule từ những thời điểm khác nhau rồi ghép thành cấu hình không tồn tại trong control plane.
+A bundle of related rules or interdependent flags must be published as a revisioned snapshot. Never read rules from different timestamps and assemble a hybrid configuration that never existed in the control plane.
 
-Service cần:
+Services must:
 
-- Chỉ thay snapshot sau khi đã parse, validate schema và kiểm tra version.
-- Không áp dụng update cũ đè lên update mới.
-- Giữ snapshot cũ hợp lệ khi bản cập nhật bị lỗi.
-- Có log/metric thể hiện active revision và thời điểm cập nhật.
-- Đánh giá flag trên một snapshot nhất quán trong phạm vi thao tác.
+- Swap snapshots only after parsing, schema validation, and version verification.
+- Reject older updates attempting to overwrite newer revisions.
+- Retain the prior valid snapshot if an update fails.
+- Emit logs/metrics showing active revision and update timestamp.
+- Evaluate flags against one consistent snapshot throughout an operation.
 
-## 13. Phân quyền đổi flag và audit
+## 13. Access Control for Flag Changes and Auditing
 
-Khả năng sửa flag trong production là **quyền thay đổi hành vi hệ thống**, gần với quyền triển khai. Người đổi cờ có thể khiến nhiều khách hàng dùng một đường code mới ngay lập tức.
+Modifying a flag in production is **permission to alter production system behavior**, akin to deployment access. An editor can route large numbers of customers onto a new code path instantaneously.
 
-Một hệ thống vận hành nên có:
+Operational controls should include:
 
-- **Role-based access control:** phân quyền theo project, environment, loại flag và mức rủi ro.
-- **Separation of duties:** với flag quan trọng, có thể yêu cầu review hoặc approval trước khi tăng rollout.
-- **Audit trail:** ai tạo/sửa cờ, trước/sau là gì, thời điểm nào, lý do/change ticket và môi trường bị ảnh hưởng.
-- **Emergency path:** có quyền tắt nhanh flag rủi ro và kiểm tra hiệu lực mà vẫn có log.
-- **Least privilege:** application SDK có quyền **đọc/evaluate**, không được có quyền chỉnh rule production.
-- **Secret separation:** SDK key hoặc token được lưu trong secret manager, rotation và giới hạn scope.
-- **Environment isolation:** thao tác ở staging không được tự vô tình bật production.
+- **Role-based access control:** scope permissions by project, environment, flag type, and risk level.
+- **Separation of duties:** require review or approval before ramping critical flags.
+- **Audit trails:** who created/modified a flag, before/after states, timestamp, ticket/reason, and affected environments.
+- **Emergency path:** ability to quickly disable risky flags and verify effect while preserving audit logs.
+- **Least privilege:** application SDKs receive **read/evaluate** permissions only, never production rule-write rights.
+- **Secret separation:** SDK keys/tokens reside in a secret manager, rotate, and have narrow scopes.
+- **Environment isolation:** changes in staging must never accidentally flip production.
 
-Không ghi raw PII, access token, secret targeting hay nội dung nhạy cảm vào audit/event log. Lưu thông tin đủ để truy vết, có retention và access control phù hợp.
+Never write raw PII, access tokens, targeting secrets, or sensitive payloads into audit or event logs. Retain sufficient traceability with appropriate retention and access controls.
 
-## 14. Đo lường hiệu quả theo biến thể
+## 14. Measuring Impact per Variation
 
-Chỉ biết flag ON hay OFF chưa đủ. Cần phân biệt:
+Knowing whether a flag is ON or OFF is insufficient. Distinguish:
 
-1. **Assignment:** hệ thống quyết định user nằm trong cohort nào.
-2. **Exposure:** user/request thực sự tiếp xúc và đi qua hành vi đó.
-3. **Outcome:** kết quả nghiệp vụ và kỹ thuật sau exposure.
+1. **Assignment:** which cohort the system assigned to the user.
+2. **Exposure:** users/requests that actually reached and executed that behavior.
+3. **Outcome:** technical and business results following exposure.
 
-Ví dụ 10.000 user được assign vào v2 nhưng chỉ 1.000 người vào màn checkout; nếu đếm toàn bộ 10.000 là đã trải nghiệm, chỉ số A/B có thể bị méo.
+For example, 10,000 users are assigned to v2, yet only 1,000 reach checkout; counting all 10,000 as exposed distorts A/B metrics.
 
-Các tín hiệu nên theo dõi:
+Signals to track:
 
-| Nhóm | Metric/event | Ý nghĩa |
+| Group | Metrics/Events | Meaning |
 | --- | --- | --- |
-| Distribution | Tỷ lệ assignment theo variation | Targeting có đúng không |
-| Actual exposure | Số request/user thực sự chạy v2 | Lưu lượng thay đổi thực |
-| Technical health | 5xx, latency p95/p99, timeout, saturation | Phát hiện hồi quy kỹ thuật |
-| Domain invariants | Sai lệch giá, duplicate charge, trạng thái đơn bất thường | Phát hiện sai nghiệp vụ |
-| Product | Conversion, abandonment, engagement | Đánh giá mục tiêu phát hành/thí nghiệm |
-| Operations | Config age, active revision, evaluation error/fallback | Quan sát hạ tầng flag |
-| Control | Số lần thay rule, actor, thời gian propagation | Vận hành và tuân thủ thay đổi |
+| Distribution | Assignment share per variation | Verifies targeting rules |
+| Actual exposure | Requests/users executing v2 | True affected traffic |
+| Technical health | 5xx, p95/p99 latency, timeouts, saturation | Detects technical regressions |
+| Domain invariants | Price discrepancies, duplicate charges, abnormal order states | Detects business logic bugs |
+| Product | Conversion, abandonment, engagement | Evaluates release/experiment goals |
+| Operations | Config age, active revision, evaluation errors/fallbacks | Monitors flag infrastructure |
+| Control | Rule edits, actors, propagation latency | Governance and change compliance |
 
-Dùng **flag key/variation/revision** có tập giá trị nhỏ trong metrics. Không đưa trực tiếp userId, email, orderId hoặc tenantId có cardinality lớn làm label Prometheus. Dữ liệu phân nhóm chi tiết có thể được ghi vào hệ thống event analytics đã có chính sách privacy và sampling.
+Keep metric labels low-cardinality—**flag key, variation, revision**. Never attach `userId`, email, `orderId`, or high-cardinality `tenantId` as Prometheus labels. Send detailed cohort analytics to event pipelines governed by privacy and sampling policies.
 
-### 14.1. Những sai lệch dễ gặp trong thử nghiệm A/B
+### 14.1. Common Pitfalls in A/B Experimentation
 
-- Người dùng bị chuyển biến thể giữa phiên làm nhiễu kết quả.
-- Biến thể v2 có traffic địa lý khác A vì rule targeting; so sánh tổng thể không công bằng.
-- Một user có nhiều thiết bị hoặc anonymous ID thay đổi, dẫn đến assignment không ổn định.
-- Đổi tỷ lệ rollout trong khi đang đo mà không lưu mốc hoặc thiết kế phân tích.
-- Chỉ xem conversion, bỏ qua p99 latency hoặc lỗi thanh toán hiếm nhưng nghiêm trọng.
-- Không xác định **đơn vị ngẫu nhiên hóa** (user, tenant, device, request) phù hợp đơn vị tác động.
+- Users flipping variations mid-session pollutes results.
+- v2 receives different geographic traffic than A due to targeting rules, making raw totals incomparable.
+- Multi-device users or changing anonymous IDs break stable assignment.
+- Adjusting rollout percentages mid-test without recording markers or adjusting analysis.
+- Watching conversion while ignoring p99 latency or rare but severe payment errors.
+- Failing to align the **randomization unit** (user, tenant, device, request) with the unit of measurement.
 
-Feature flag cung cấp cơ chế phân nhóm; thiết kế thử nghiệm và diễn giải thống kê vẫn cần phương pháp riêng.
+Feature flags provide bucketing mechanics; experimental design and statistical interpretation still require sound methodology.
 
-## 15. Vòng đời dọn cờ và kiểm soát nợ kỹ thuật
+## 15. Flag Cleanup Lifecycle and Technical Debt Control
 
-Nếu mỗi sprint thêm 5 flag mà không xóa, sau một năm service có nhiều nhánh phải hỗ trợ và nhiều tổ hợp khó kiểm thử. Với N flag độc lập có thể có tới **2^N tổ hợp trạng thái**, dù không phải mọi tổ hợp đều có thể xảy ra.
+Adding 5 flags per sprint without cleanup leaves services buried in branches and untestable combinations after a year. With $N$ independent flags, there are up to **$2^N$ state combinations**, even if not all are reachable.
 
-Đề xuất metadata và quy trình:
+Recommended metadata and workflow:
 
 ~~~yaml
 flagKey: checkout.discount-engine-v2
@@ -596,40 +596,40 @@ rollbackDependencies:
   - "legacy pricing must still read historical orders"
 ~~~
 
-Đây là manifest minh họa. Khi v2 đã ổn định:
+This is an illustrative manifest. Once v2 stabilizes:
 
-1. Xác nhận tất cả production instance và client/consumer liên quan hỗ trợ v2.
-2. Xác nhận không còn cohort yêu cầu legacy và không có luồng lịch sử buộc giữ cách tính cũ.
-3. Đưa quyết định v2 thành hành vi chuẩn trong code.
-4. Xóa if/else cũ, rule và cấu hình flag không còn dùng.
-5. Kiểm thử regression và triển khai cleanup.
-6. Chỉ xóa cấu hình ở control plane sau khi chắc chắn không còn runtime/SDK cũ gọi flag; thứ tự tùy chính sách fallback.
+1. Confirm all production instances and relevant clients/consumers support v2.
+2. Confirm no cohorts still require legacy and no historical flows depend on the old calculation path.
+3. Promote v2 to the standard path in code.
+4. Delete legacy `if`/`else` branches, rules, and obsolete flag configurations.
+5. Run regression tests and deploy the cleanup.
+6. Delete the flag from the control plane only after confirming no legacy runtimes/SDKs still query it; order depends on fallback policy.
 
-Với operational flag dài hạn, có thể không xóa; nhưng phải định kỳ kiểm tra nhu cầu, owner, runbook, fallback và quyền thay đổi.
+Long-lived operational flags need not be deleted, yet still require periodic reviews of necessity, owners, runbooks, fallbacks, and permissions.
 
-### 15.1. Dấu hiệu một flag đã “stale”
+### 15.1. Signs a Flag Has Gone "Stale"
 
-- Đã ON 100% nhiều tháng, không có kế hoạch cần OFF.
-- Không còn đường code nào evaluate flag.
-- Owner không còn rõ, release ticket đóng lâu nhưng chưa cleanup.
-- Có thể xóa một biến thể mà không thay đổi behavior ở bất kỳ client nào đang chạy.
-- Flag bị lưu trong dashboard nhưng không có usage/metrics.
+- At 100% ON for months with no plan to ever turn OFF.
+- No code paths evaluate the flag anymore.
+- Owner is unclear and the release ticket closed long ago without cleanup.
+- Removing one variation changes behavior for zero running clients.
+- Flag remains in dashboards with zero evaluation metrics.
 
-Đừng tự động xóa cờ chỉ vì không thấy request trong 24 giờ; có workflow chạy hàng tháng hoặc thiết bị lâu không cập nhật.
+Never auto-delete a flag just because zero requests hit it in 24 hours; monthly batch jobs or infrequently updated clients may still rely on it.
 
-## 16. Testing strategy cho feature flags
+## 16. Testing Strategy for Feature Flags
 
-### 16.1. Unit test đường ON và OFF
+### 16.1. Unit Testing ON and OFF Paths
 
-Kiểm thử mỗi hành vi hợp lệ và bất biến nghiệp vụ:
+Test every valid behavior and business invariant:
 
-- Legacy tạo đúng kết quả như trước.
-- V2 tạo đúng kết quả với case thường và các boundary.
-- Evaluation thất bại trả về fallback đúng contract.
-- Không có nhánh nào bỏ qua authentication, authorization, validation.
-- Request có cùng flag decision trong toàn transaction.
+- Legacy produces the exact same output as before.
+- V2 produces correct outputs for normal and boundary cases.
+- Evaluation failures return the contracted fallback.
+- Neither branch bypasses authentication, authorization, or validation.
+- A request keeps the same flag decision throughout its transaction.
 
-Ví dụ với stub evaluator:
+Example with a stub evaluator:
 
 ~~~java
 final class FixedFlagEvaluator implements FeatureFlagEvaluator {
@@ -646,232 +646,232 @@ final class FixedFlagEvaluator implements FeatureFlagEvaluator {
 }
 ~~~
 
-Mỗi test ép variation rồi kiểm tra domain output. Không cần khởi chạy hệ thống flag production trong unit test để chứng minh routing đơn giản.
+Each test forces a variation and verifies domain outputs. Unit tests do not need a live production flag service to prove routing logic.
 
-### 16.2. Contract/integration test
+### 16.2. Contract and Integration Tests
 
-- Producer v2 với consumer cũ nếu cần duy trì backward compatibility.
-- Event gửi khi ON, sau đó được xử lý khi OFF.
-- Nhiều replica với snapshot revision không đồng bộ trong thời gian ngắn.
-- Restart service khi control plane unreachable: fallback/snapshot đúng.
-- DB migration đang ở trạng thái expand, write path cũ và mới cùng tồn tại.
-- Retry và idempotency của giao dịch khi flag đổi giữa các lần gọi.
-- Cache staleness, missing flag, biến thể không nhận diện và rule target sai kiểu.
+- V2 producer interacting with older consumers when backward compatibility is required.
+- Event emitted while ON, then processed after toggling OFF.
+- Multiple replicas temporarily holding unsynchronized snapshot revisions.
+- Service restart while control plane is unreachable: verify fallback/snapshot behavior.
+- DB migration in expand phase with both old and new write paths active.
+- Transaction retries and idempotency when a flag changes between attempts.
+- Cache staleness, missing flags, unrecognized variations, and mistyped targeting rules.
 
-### 16.3. Load/chaos test
+### 16.3. Load and Chaos Tests
 
-- Bật v2 cho cohort tăng dần; quan sát CPU, connection pool, latency và downstream capacity.
-- Mất control plane, mất mạng đến relay, nhận update lỗi hoặc update cũ.
-- Kiểm tra kill switch có lan đến tất cả pod trong ngân sách thời gian.
-- Thử request cao độ đồng thời khi phần trăm rollout thay đổi.
-- Kiểm tra không có memory leak hoặc SDK evaluation tạo remote call trên hot path.
+- Ramp v2 across growing cohorts while observing CPU, connection pools, latency, and downstream capacity.
+- Drop control-plane connectivity, break relay links, inject malformed or stale updates.
+- Verify kill switches propagate to all Pods within budget.
+- Hammer concurrent requests while rollout percentages shift.
+- Verify no memory leaks or unintended remote SDK calls on hot paths.
 
-**Không cần test mọi 2^N tổ hợp** nếu N lớn. Ưu tiên các tổ hợp thực sự được phép theo dependency, cờ tương tác mạnh, ranh giới phiên bản, đường fallback và invariants quan trọng. Giảm số cờ đồng thời bằng cleanup và thiết kế ranh giới tốt.
+**There is no need to test all $2^N$ combinations** when $N$ is large. Prioritize legal combinations per dependencies, strongly interacting flags, version boundaries, fallback paths, and core invariants. Keep active flag counts low through disciplined cleanup and clean boundaries.
 
-## 17. Feature flags và CI/CD
+## 17. Feature Flags and CI/CD
 
-Cấu trúc pipeline tham khảo:
+Reference pipeline structure:
 
 ~~~mermaid
 flowchart LR
-    CODE[Merge code mới] --> CI[Build + test]
-    CI --> DEPLOY[Deploy code ON/OFF compatible]
+    CODE[Merge new code] --> CI[Build + test]
+    CI --> DEPLOY[Deploy ON/OFF compatible code]
     DEPLOY --> HEALTH[Health / contract checks]
     HEALTH --> ALLOW[Internal cohort]
     ALLOW --> CANARY[Canary rollout]
     CANARY --> FULL[Full rollout]
     FULL --> CLEAN[Remove temporary flag]
-    OBS[Metrics + alert] --> CANARY
+    OBS[Metrics + alerts] --> CANARY
     OBS --> FULL
 ~~~
 
-Đường phát hành an toàn thường cần:
+Safe release pipelines generally require:
 
-- **Code đã triển khai trên toàn bộ target** trước khi cờ chọn v2, trừ khi gateway/routing có cơ chế bảo đảm request chỉ tới instance hỗ trợ v2.
-- Build immutable image; thay đổi config/flag có audit riêng với code deployment.
-- Có khả năng giữ deployment hiện tại và rollback riêng variation, khi backward compatibility cho phép.
-- Đặt **release gate** dựa trên metric thực tế và phê duyệt thay đổi phù hợp mức rủi ro.
-- Không coi flag ON là bằng chứng đủ để xóa ngay code cũ nếu vẫn còn consumer/client lâu chưa cập nhật.
+- **Code deployed across all targets** before selecting v2, unless gateways/routing guarantee requests reach only v2-capable instances.
+- Immutable artifact builds; config/flag changes carry audit trails separate from code deploys.
+- Ability to keep the current deployment intact while reverting only the variation when backward compatibility holds.
+- **Release gates** grounded in live metrics and risk-appropriate approvals.
+- Never treating flag ON as sufficient reason to delete old code immediately while un-updated consumers/clients remain.
 
-**Dark launch** có thể chạy logic mới mà chưa ảnh hưởng user, nhưng phải cân nhắc chi phí và side effect. Chỉ được “shadow” tính toán thuần túy hoặc đường đi đã bảo đảm không ghi dữ liệu/gọi bên thứ ba; không gửi thanh toán thật hai lần để so sánh.
+**Dark launches** can run new logic invisibly, yet cost and side effects must be weighed. Only "shadow" pure calculations or paths guaranteed not to mutate data or call third parties; never charge real payments twice for comparison.
 
-## 18. Thiết kế flag khi có thay đổi dữ liệu
+## 18. Designing Flags When Data Changes Are Involved
 
-Một nguy cơ lớn: cờ OFF không rollback được dữ liệu đã ghi theo định dạng mới.
+A major hazard: turning a flag OFF cannot undo data already written in a new format.
 
-### 18.1. Expand–migrate–contract
+### 18.1. Expand–Migrate–Contract
 
-Giả sử muốn đổi order status từ một cột chuỗi sang một state machine mới:
+Suppose you migrate `order_status` from a single string column to a new state machine:
 
-1. **Expand:** bổ sung schema mới mà code cũ vẫn hoạt động; triển khai code đọc được cả hai representation.
-2. **Migrate/backfill:** chuyển đổi dữ liệu, xử lý case lịch sử và kiểm tra tính nhất quán.
-3. **Release flag:** bật đường ghi mới khi mọi consumer đã hỗ trợ.
-4. **Observe:** đo độ lệch dữ liệu, consistency và lỗi theo variant.
-5. **Contract:** khi mọi version cũ ngừng dùng, loại bỏ field hoặc đường ghi legacy theo migration có kế hoạch.
+1. **Expand:** add the new schema while old code keeps working; deploy code capable of reading both representations.
+2. **Migrate/backfill:** convert existing data, handle historical edge cases, and verify consistency.
+3. **Release flag:** enable the new write path once all consumers understand it.
+4. **Observe:** monitor data skew, consistency, and errors per variation.
+5. **Contract:** once all older versions are retired, drop legacy fields or write paths via planned migration.
 
-Không đặt flag ON ngay khi DB vừa có cột mới nếu các pod/consumer chưa hỗ trợ format đó.
+Never flip a flag ON the moment a new DB column appears if Pods or consumers cannot yet handle the new format.
 
-### 18.2. State machine và dữ liệu lịch sử
+### 18.2. State Machines and Historical Data
 
-Khi một order được tạo theo pricing policy v2, các lần hủy, hoàn tiền hoặc đối soát sau này phải dựa trên **giá trị đã cam kết và version phù hợp**, không được tính lại bằng variation hiện tại. Lưu thông tin cần thiết vào domain record hoặc event để tái dựng nghiệp vụ.
+When an order is created under pricing policy v2, subsequent cancellations, refunds, or reconciliations must rely on **the committed amounts and policy version**, never recalculating using whatever variation is currently live. Persist necessary metadata on domain records or events to reconstruct business logic accurately.
 
-### 18.3. Side effect và “shadow traffic”
+### 18.3. Side Effects and "Shadow Traffic"
 
-Nếu shadow path phát email, tạo hóa đơn hoặc ghi payment, đó không còn là thử nghiệm không ảnh hưởng. Thiết kế shadow bằng pure function, sandbox downstream hoặc ghi nhận kết quả so sánh không có side effect. Mọi thao tác ghi phải có idempotency và ownership rõ.
+If a shadow path sends emails, generates invoices, or writes payments, it is no longer side-effect-free experimentation. Implement shadows via pure functions, sandboxed downstreams, or non-mutating comparison logs. All write paths require clear idempotency and ownership.
 
-## 19. Cờ tính năng, canary deployment và blue-green deployment
+## 19. Feature Flags, Canary Deployments, and Blue-Green Deployments
 
-| Cơ chế | Đơn vị điều khiển | Phù hợp | Giới hạn |
+| Mechanism | Unit of Control | Best Suited For | Limitations |
 | --- | --- | --- | --- |
-| **Feature flag** | Người dùng, tenant, request hoặc biến thể nghiệp vụ | Bật/tắt đường code trong version đang chạy | Đòi hỏi hai nhánh tương thích, quản lý cờ |
-| **Canary deployment** | Tỷ lệ request đến một tập instance/version | Kiểm tra binary mới với traffic nhỏ | Không nhất thiết giữ user ở cùng đường logic nếu route không sticky |
-| **Blue-green deployment** | Chuyển traffic giữa hai môi trường/version | Đổi release và rollback infrastructure nhanh | Vẫn phải xử lý DB/schema compatibility |
-| **Rolling deployment** | Thay từng instance dần | Triển khai không ngắt dịch vụ | Một thời gian có nhiều version đồng thời |
+| **Feature flag** | User, tenant, request, or business variant | Toggling code paths inside running versions | Requires both branches compatible; flag lifecycle overhead |
+| **Canary deployment** | Percentage of requests routed to a subset of instances/versions | Validating a new binary on limited traffic | Does not keep a user on the same logic path without sticky routing |
+| **Blue-green deployment** | Switching traffic between two environments/versions | Fast release cutovers and infrastructure rollbacks | Still requires DB/schema compatibility |
+| **Rolling deployment** | Replacing instances gradually | Zero-downtime deployments | Mixed versions coexist temporarily |
 
-Các chiến lược kết hợp được. Ví dụ deploy rolling một build chứa v2 nhưng flag OFF; khi toàn bộ pod sẵn sàng, bật v2 cho cohort 1%, rồi tăng dần. Nếu muốn canary cả thay đổi runtime/JDK/dependency, chỉ flag logic có thể chưa đủ để thử rủi ro binary mới.
+These strategies compose well. You can rolling-deploy a build containing v2 with the flag OFF; once all Pods are ready, enable v2 for a 1% cohort and ramp up. To canary runtime, JDK, or dependency upgrades, feature flags alone cannot validate binary-level risks.
 
-Cần kiểm tra tính tương thích khi có đồng thời **old instance + new instance**, **flag ON + OFF** và message trễ.
+Always verify compatibility when **old + new instances**, **flag ON + OFF**, and delayed messages coexist.
 
-## 20. Các lỗi thiết kế phổ biến
+## 20. Common Design Mistakes
 
-### Lỗi 1: Dùng flag để bỏ qua bảo mật
+### Mistake 1: Using Flags to Bypass Security
 
-Ví dụ: enable-auth=false hoặc skip-ownership-check=true được bật trong production để “giải quyết sự cố”.
+For example, setting `enable-auth=false` or `skip-ownership-check=true` in production to "mitigate an incident."
 
-**Hậu quả:** biến thao tác vận hành thành lỗ hổng truy cập. Authorization phải tồn tại độc lập với flag; các cờ dùng cho công cụ nội bộ vẫn phải được bảo vệ bằng identity và policy thật.
+**Consequence:** turns operational toggles into access-control vulnerabilities. Authorization must exist independently of feature flags; internal tool flags still require real identity and policy enforcement.
 
-### Lỗi 2: Mỗi lần evaluate đều gọi remote
+### Mistake 2: Remote Call on Every Evaluation
 
-Request checkout phụ thuộc vào flag service ở mọi bước; khi flag service chậm, checkout cũng chậm.
+Checkout requests depend on the flag service at every step; when the flag service slows down, checkout stalls.
 
-**Hướng xử lý:** SDK local snapshot/cache, kiểm soát TTL, timeout, giới hạn tài nguyên và fallback có chủ đích.
+**Fix:** SDK local snapshots/caches with bounded TTLs, timeouts, resource caps, and intentional fallbacks.
 
-### Lỗi 3: Random cho mỗi request
+### Mistake 3: Randomizing Per Request
 
-User thấy hành vi v2 khi xem giỏ nhưng legacy khi thanh toán, hoặc retry chạy sang thuật toán khác.
+Users see v2 in their cart and legacy at checkout, or retries execute a different algorithm.
 
-**Hướng xử lý:** deterministic subject bucketing, decision snapshot và persist version khi nghiệp vụ cần.
+**Fix:** deterministic subject bucketing, pinned decision snapshots, and persisted policy versions where business requires.
 
-### Lỗi 4: Không giới hạn quyền chỉnh cờ
+### Mistake 4: Unrestricted Flag Edit Permissions
 
-Bất kỳ developer nào cũng có thể bật v2 cho 100% traffic production, không có audit.
+Any developer can flip v2 to 100% of production traffic without auditing.
 
-**Hướng xử lý:** RBAC, owner, approval cho thay đổi nhạy cảm, log actor/revision và emergency path.
+**Fix:** RBAC, owners, approvals for high-risk edits, actor/revision logging, and audited emergency paths.
 
-### Lỗi 5: Tắt flag được coi như hoàn tác toàn bộ
+### Mistake 5: Assuming Turning OFF Undoes Everything
 
-Payment đã xử lý, event đã phát, database đã migrate; OFF không khôi phục được.
+Payments settled, events emitted, databases migrated—turning OFF reverts none of them.
 
-**Hướng xử lý:** ghi version vào state, idempotency, compensation, reconciliation và kế hoạch migration/rollback.
+**Fix:** persist versions in state, use idempotency, compensation, reconciliation, and migration/rollback plans.
 
-### Lỗi 6: Kết hợp quá nhiều flag không kiểm soát
+### Mistake 6: Uncontrolled Flag Combinations
 
-Code có nhiều if lồng nhau, các biến thể mâu thuẫn và khó test.
+Deeply nested `if` statements create conflicting variants and untestable code.
 
-**Hướng xử lý:** đặt một flag điều khiển một quyết định có ý nghĩa, định nghĩa dependencies rõ, có expiration và dọn release flag khi ổn định.
+**Fix:** bind one flag to one meaningful decision, declare dependencies explicitly, set expirations, and clean up stable release flags.
 
-### Lỗi 7: Targeting dựa trên dữ liệu không đáng tin
+### Mistake 7: Targeting on Untrusted Data
 
-Client tự gửi plan=enterprise để được bật nghiệp vụ đặc quyền.
+Clients self-report `plan=enterprise` to unlock privileged features.
 
-**Hướng xử lý:** dùng identity/tenant attributes lấy từ nguồn server đã xác thực; enforcement vẫn ở authorization layer.
+**Fix:** read identity/tenant attributes from verified server sources, while enforcing permissions at the authorization layer.
 
-### Lỗi 8: Không quan sát được snapshot ở production
+### Mistake 8: Zero Visibility into Production Snapshots
 
-Một số pod chạy revision cũ nhưng dashboard chỉ hiển thị cờ “ON”.
+Some Pods still run an old revision while the dashboard claims the flag is "ON."
 
-**Hướng xử lý:** xuất active revision, config age, evaluation errors, propagation latency và metric theo variation.
+**Fix:** expose active revisions, config age, evaluation errors, propagation latency, and per-variation metrics.
 
-### Lỗi 9: Flag drift giữa môi trường
+### Mistake 9: Flag Drift Across Environments
 
-Staging bật v2 nhưng production cùng tên flag lại có biến thể/config khác mà không biết.
+Staging enables v2 while production has the same flag configured differently without visibility.
 
-**Hướng xử lý:** quản lý môi trường rõ ràng, review diff, quy trình promotion hoặc GitOps phù hợp, tránh đồng bộ tự động không kiểm soát.
+**Fix:** explicit environment governance, diff reviews, promotion workflows or GitOps, avoiding uncontrolled auto-sync.
 
-### Lỗi 10: Cleanup quá sớm hoặc quá muộn
+### Mistake 10: Cleaning Up Too Early or Too Late
 
-Xóa ngay OFF branch khi còn client cũ; hoặc để flag ON 100% nhiều năm.
+Deleting the OFF branch while old clients remain, or leaving a flag at 100% ON for years.
 
-**Hướng xử lý:** xác nhận deployment/consumer/contract compatibility rồi cleanup theo kế hoạch, owner và ngày review.
+**Fix:** verify deployment/consumer/contract compatibility first, then clean up per schedule, owner, and review dates.
 
-## 21. Kịch bản thực tế: phát hành thuật toán giảm giá mới
+## 21. Real-World Scenario: Releasing a New Discount Algorithm
 
-Giả sử hệ thương mại điện tử muốn áp dụng thuật toán **Discount Engine V2**. Một số promotion trước đây có quy tắc thứ tự áp dụng chưa nhất quán. Nhóm sản phẩm muốn phát hành dần, nhưng mọi checkout phải giữ nguyên tính đúng đắn của số tiền thanh toán.
+Suppose an e-commerce platform wants to roll out **Discount Engine V2**. Previously, certain promotions applied in inconsistent order. Product wants a gradual rollout while every checkout preserves payment-amount integrity.
 
-### Giai đoạn chuẩn bị
+### Preparation Phase
 
-- Xác định input/output contract cho cả V1 và V2.
-- Tạo flag **checkout.discount-engine-v2** mặc định legacy.
-- Viết test cho các tình huống giảm giá, thuế, làm tròn, currency, expired promotion và refund.
-- Tách pure calculation khỏi thao tác ghi đơn/charge tiền.
-- Lưu **pricingPolicyVersion** và quote đã chốt vào record để sử dụng sau này.
-- Tạo dashboard so sánh invariant **order.totalAmount == chargedAmount** và rate checkout failure.
-- Kiểm tra Payment hiểu số tiền đã chốt, không tự tính lại bằng policy hiện tại.
+- Define input/output contracts for both V1 and V2.
+- Create flag `checkout.discount-engine-v2` defaulting to `legacy`.
+- Write tests covering discounts, taxes, rounding, currencies, expired promotions, and refunds.
+- Separate pure calculation from order persistence and payment charging.
+- Persist `pricingPolicyVersion` and the locked quote on order records for future reference.
+- Build dashboards tracking the invariant `order.totalAmount == chargedAmount` and checkout failure rates.
+- Ensure Payment trusts the locked amount instead of recalculating under live policies.
 
-### Giai đoạn phát hành
+### Release Phase
 
-1. Deploy build chứa cả V1 và V2, flag OFF.
-2. Cho phép một nhóm nhân viên hoặc test tenant dùng v2.
-3. Mở 1% người dùng theo bucket ổn định; không chọn random mỗi request.
-4. Theo dõi sai lệch tiền, p95 latency, refund flow và trạng thái abandoned checkout.
-5. Nếu guardrail ổn, tăng 5%, 25%, 50%, 100% theo kế hoạch.
-6. Nếu phát sinh sai lệch tiền, ngừng phân bổ request mới vào v2, giữ record đã xử lý để đối soát và sửa dữ liệu theo quy trình nghiệp vụ.
-7. Sau khi các đơn lịch sử và luồng hoàn tiền đã hỗ trợ version mới, lên kế hoạch dọn nhánh V1/flag.
+1. Deploy a build containing both V1 and V2 with the flag OFF.
+2. Enable v2 for internal staff or test tenants.
+3. Open to 1% of users via deterministic bucketing—never per-request random.
+4. Monitor amount discrepancies, p95 latency, refund flows, and abandoned checkouts.
+5. While guardrails hold, ramp 5% → 25% → 50% → 100% on schedule.
+6. If discrepancies arise, stop routing new requests to v2 and retain processed records for reconciliation and business remediation.
+7. Once historical orders and refund paths support the new version, schedule cleanup of V1 and the flag.
 
-### Khi flag service mất kết nối
+### When the Flag Service Disconnects
 
-Nếu Order Service đang có snapshot đã biết tốt, có thể dùng snapshot theo chính sách stale đã định. Nếu khởi động không có snapshot, chọn **default đã phê duyệt** hoặc từ chối thao tác nếu không thể bảo đảm tính đúng đắn; không đoán ngẫu nhiên biến thể.
+If Order Service holds a valid last-known-good snapshot, use it within defined staleness rules. On cold start without a snapshot, use the **approved default** or reject operations if correctness cannot be guaranteed—never guess variations randomly.
 
-Nếu rollout bị dừng giữa luồng thanh toán, thao tác đã bắt đầu phải hoàn tất hoặc chuyển sang trạng thái điều tra theo cùng quote/decision, không đổi engine giữa chừng.
+If rollout halts mid-checkout, already-initiated flows must complete or enter investigation using their pinned quote/decision rather than switching engines mid-flight.
 
-## 22. Checklist thiết kế trước khi mở một flag production
+## 22. Design Checklist Before Enabling a Production Flag
 
-1. **Ý nghĩa:** flag chọn chính xác hành vi nào? ON/OFF/variation có bất biến nào?
-2. **Owner:** ai phụ trách code, rollout, hỗ trợ sự cố và cleanup?
-3. **Người được bật:** rule dựa trên subject/tenant đáng tin? Cohort có ổn định không?
-4. **Default:** khi thiếu config hoặc service flag lỗi, hệ thống làm gì?
-5. **Tương thích:** phiên bản service, schema và event có thể hoạt động đồng thời không?
-6. **Side effects:** có transaction, thanh toán, email, ghi data không thể hoàn tác không?
-7. **Metrics:** đánh giá exposure, lỗi kỹ thuật, guardrail nghiệp vụ bằng gì?
-8. **Sức chứa:** 10% user tương đương bao nhiêu traffic/cpu/calls downstream?
-9. **Quyền thay đổi:** ai có thể nâng tỷ lệ, dừng hoặc bật 100%?
-10. **Propagation:** update mất bao lâu tới tất cả instance; kill switch có được diễn tập?
-11. **Kiểm thử:** ON, OFF, fallback, flag drift, retry, consumer cũ và DB migration?
-12. **Dọn dẹp:** khi nào xóa cờ và đường legacy?
+1. **Meaning:** what exact behavior does the flag select? What invariants hold for ON/OFF/variations?
+2. **Owner:** who owns the code, rollout, incident response, and cleanup?
+3. **Targeting:** are rules built on trusted subject/tenant attributes? Are cohorts stable?
+4. **Default:** what happens when config is missing or the flag service fails?
+5. **Compatibility:** do service versions, schemas, and events work concurrently?
+6. **Side effects:** are there irreversible transactions, payments, emails, or data writes?
+7. **Metrics:** how are exposure, technical errors, and business guardrails measured?
+8. **Capacity:** how much traffic, CPU, and downstream call volume does 10% of users generate?
+9. **Change permissions:** who can ramp percentages, halt, or enable at 100%?
+10. **Propagation:** how long do updates take to reach every instance, and is the kill switch rehearsed?
+11. **Testing:** are ON, OFF, fallbacks, flag drift, retries, older consumers, and DB migrations tested?
+12. **Cleanup:** when will the flag and legacy path be removed?
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1. Có feature flag thì mọi thay đổi đều không cần triển khai lại sao?**  
-Không. Code của hành vi mới vẫn phải được build và deploy trước. Flag chỉ điều khiển hành vi mà binary đang chạy đã hỗ trợ.
+**1. With feature flags, do changes never require redeployment?**  
+No. New behavioral code must still be built and deployed first. Flags only select behavior already supported by the running binary.
 
-**2. Khác nhau giữa rollout 10% user và 10% request là gì?**  
-10% user chọn một nhóm người dùng ổn định, mỗi người có thể tạo số request khác nhau. 10% request là tỷ lệ traffic và có thể đưa cùng user qua hai biến thể nếu không sticky. Chọn đơn vị phù hợp mục tiêu.
+**2. What is the difference between a 10% user rollout and a 10% request rollout?**  
+10% of users selects a stable user cohort, where individual users may generate varying request counts. 10% of requests splits raw traffic and can send the same user down two paths unless sticky. Choose the unit matching your goal.
 
-**3. Tại sao không random ở mỗi lần gọi flag?**  
-Vì request của cùng user/transaction có thể đổi biến thể, làm sai trải nghiệm và dữ liệu; deterministic bucketing giữ hành vi ổn định.
+**3. Why not randomize on every flag evaluation?**  
+Because requests from the same user or transaction can switch variations, corrupting UX and data; deterministic bucketing keeps behavior stable.
 
-**4. Vì sao phải lưu pricingPolicyVersion vào đơn hàng?**  
-Vì refund, dispute và đối soát diễn ra sau này, khi flag đã thay đổi. Các thao tác phải dựa trên policy và giá trị đã áp dụng tại thời điểm tạo giao dịch.
+**4. Why store `pricingPolicyVersion` on orders?**  
+Because refunds, disputes, and reconciliations happen later after the flag has changed. Downstream operations must follow the policy and values active when the transaction was created.
 
-**5. Flag OFF có thể rollback migration xóa cột DB không?**  
-Không. Cần migration tương thích, expand-contract, backfill và kế hoạch data rollback riêng.
+**5. Can flipping a flag OFF roll back a migration that dropped a DB column?**  
+No. You need backward-compatible migrations, expand–contract, backfills, and dedicated data rollback plans.
 
-**6. Feature flag có thể dùng để “ẩn” một API quản trị không?**  
-Có thể ẩn UI hoặc tính năng khỏi nhóm user, nhưng không thay thế server-side authentication, authorization và kiểm tra resource.
+**6. Can a feature flag be used to "hide" an admin API?**  
+It can hide UI elements or features from segments, but never replaces server-side authentication, authorization, and resource checks.
 
-**7. Một service nhận update flag mới còn service khác dùng snapshot cũ: cần làm gì?**  
-Thiết kế contract tương thích, đo config age/revision, tránh để logic xuyên service phụ thuộc đồng thời vào hai decision khác nhau; truyền workflow/contract version khi cần.
+**7. One service receives a flag update while another uses an older snapshot: what should happen?**  
+Design compatible contracts, monitor config age/revisions, avoid coupling cross-service logic to simultaneous independent evaluations, and pass workflow/contract versions when required.
 
-**8. Khi control plane hỏng, mọi flag nên mặc định OFF?**  
-Không có default chung đúng cho tất cả. Release flag có thể dùng legacy, entitlement cần tránh mở quyền sai, còn dữ liệu đã ghi theo format mới có thể không tương thích với legacy. Fallback phải được thiết kế theo từng flag.
+**8. When the control plane fails, should all flags default to OFF?**  
+No universal default fits all flags. Release flags may use legacy, entitlements must avoid granting extra access, and newly written data formats may be unreadable by legacy paths. Design fallbacks per flag.
 
-**9. Khi nào nên xóa release flag?**  
-Sau khi mục tiêu rollout đã đạt, không còn caller/consumer cần biến thể cũ và việc xóa code cũ không phá backward compatibility hoặc xử lý dữ liệu lịch sử.
+**9. When should a release flag be removed?**  
+Once rollout goals are met, no callers/consumers require the old variation, and deleting legacy code breaks neither backward compatibility nor historical data handling.
 
-**10. Vì sao cần audit việc đổi flag?**  
-Vì thay đổi flag có thể ảnh hưởng production ngay lập tức. Audit cho phép biết người thay, môi trường, revision, lý do và thời điểm để ứng phó sự cố.
+**10. Why audit flag changes?**  
+Because flag edits can alter production behavior immediately. Audits identify who changed what, in which environment, at which revision, why, and when—essential for incident response.
 
-## Tài liệu tham khảo
+## References
 
 - Martin Fowler — Feature Toggles (aka Feature Flags): https://martinfowler.com/articles/feature-toggles.html
 - OpenFeature — Specification: https://openfeature.dev/specification/
@@ -880,4 +880,4 @@ Vì thay đổi flag có thể ảnh hưởng production ngay lập tức. Audit
 - Microsoft Azure Architecture Center — Feature flags: https://learn.microsoft.com/en-us/azure/architecture/patterns/feature-flags
 - AWS AppConfig — Feature flags and safe deployment: https://docs.aws.amazon.com/appconfig/latest/userguide/appconfig-creating-configuration-and-profile-feature-flags.html
 
-**Ghi nhớ:** Feature flags là công cụ **kiểm soát thời điểm và phạm vi thay đổi hành vi**. Chúng mang lại phát hành có kiểm soát khi đi cùng code tương thích, cohort ổn định, default an toàn, telemetry theo variation, phân quyền thay đổi và kế hoạch dọn cờ. Sự an toàn của giao dịch, authorization và migration dữ liệu vẫn là trách nhiệm kiến trúc độc lập.
+**Takeaway:** Feature flags are tools for **controlling when and where behavioral changes take effect**. They deliver safe progressive delivery when paired with compatible code, stable cohorts, safe defaults, per-variation telemetry, governed edit permissions, and disciplined cleanup. Transaction safety, authorization, and data migrations remain independent architectural responsibilities.

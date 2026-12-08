@@ -1,21 +1,21 @@
-# Pipeline, Valve và chuỗi xử lý của container
+# Pipeline, Valve, and the Container Processing Chain
 
-Apache Tomcat tổ chức việc xử lý request bằng hệ thống Container phân cấp và một chuỗi xử lý gọi là Pipeline tại mỗi cấp. Mỗi Pipeline chứa các Valve, tức những thành phần mở rộng cho phép kiểm tra, biến đổi hoặc chặn request trước khi chuyển nó sang bước kế tiếp. Ở cuối chuỗi có một Basic Valve đảm nhiệm công việc cốt lõi của Container đó, chẳng hạn chuyển request từ Engine xuống Host hoặc từ Context đến Servlet.
+Apache Tomcat organizes request processing using a hierarchical Container system and a processing chain called a Pipeline at each level. Every Pipeline contains Valves—extension components that inspect, transform, or block a request before passing it to the next step. At the end of the chain sits a Basic Valve responsible for the core work of that Container, such as forwarding the request from Engine down to Host or from Context to Servlet.
 
-Hiểu Pipeline và Valve giúp người vận hành biết một request đi qua những thành phần nào, vì sao một request có thể bị từ chối trước khi đến ứng dụng, và nên đặt logging, xử lý địa chỉ proxy hoặc kiểm soát truy cập ở cấp nào.
+Understanding Pipelines and Valves helps operators know which components a request traverses, why a request might be rejected before reaching an application, and at which level to place logging, proxy address handling, or access controls.
 
-## 1. Container trong kiến trúc Catalina
+## 1. Containers in Catalina's Architecture
 
-Tomcat chia máy chủ thành các Container lồng nhau. Cấu trúc phổ biến có bốn cấp:
+Tomcat divides the server into nested Containers. The standard structure has four levels:
 
-| Container | Phạm vi | Vai trò |
+| Container | Scope | Role |
 |---|---|---|
-| Engine | Một Service | Tiếp nhận request đã được Connector chuyển vào và điều phối đến Host |
-| Host | Một máy chủ ảo | Chọn web application theo hostname |
-| Context | Một web application | Quản lý ứng dụng được triển khai, cấu hình và vòng đời của ứng dụng |
-| Wrapper | Một Servlet | Quản lý việc khởi tạo và gọi Servlet cụ thể |
+| Engine | One Service | Receives requests passed by Connectors and dispatches to a Host |
+| Host | One virtual host | Selects web applications by hostname |
+| Context | One web application | Manages the deployed application, configuration, and application lifecycle |
+| Wrapper | One Servlet | Manages instantiating and invoking a specific Servlet |
 
-Một Engine có thể chứa nhiều Host; một Host có thể chứa nhiều Context; một Context có thể chứa nhiều Wrapper. Mỗi cấp có thể có Pipeline riêng, vì vậy một request có thể đi qua nhiều Valve ở các phạm vi khác nhau trước khi đến Servlet.
+One Engine can contain multiple Hosts; one Host can contain multiple Contexts; one Context can contain multiple Wrappers. Each level can have its own Pipeline, so a request can pass through multiple Valves at different scopes before reaching a Servlet.
 
 ```mermaid
 flowchart TB
@@ -37,20 +37,20 @@ flowchart TB
     FILTER --> SERVLET
 ```
 
-Connector thuộc Service và đảm nhiệm kết nối mạng, giao thức HTTP và chuyển request vào Catalina. Engine, Host, Context và Wrapper là các Container trong Catalina. Pipeline là cơ chế mở rộng của từng Container; nó không thay thế Connector và cũng không phải Servlet Filter Chain.
+Connector belongs to Service and handles network connections, HTTP protocol, and forwarding requests into Catalina. Engine, Host, Context, and Wrapper are Containers within Catalina. Pipeline is each Container's extension mechanism; it neither replaces the Connector nor serves as the Servlet Filter Chain.
 
-Trong quá trình định tuyến, Tomcat phân tích thông tin request và xác định Host, Context, Wrapper phù hợp. Sau đó chuỗi Container xử lý request theo thứ tự. Việc ánh xạ đường dẫn Servlet và việc thực thi các Valve là hai công việc liên quan nhưng có vai trò khác nhau: Mapper xác định đích đến, còn Pipeline thực thi các bước xử lý tại từng Container.
+During routing, Tomcat parses request information and determines the matching Host, Context, and Wrapper. Afterward, the Container chain processes the request in order. Mapping the Servlet path and executing Valves are related yet distinct responsibilities: Mapper determines the destination, whereas Pipeline executes processing steps at each Container.
 
-## 2. Pipeline và Valve hoạt động như thế nào?
+## 2. How Do Pipeline and Valve Work?
 
-Pipeline là chuỗi các Valve gắn với một Container. Mỗi Valve có thể thực hiện công việc trước khi gọi Valve tiếp theo, sau khi Valve tiếp theo trả về, hoặc kết thúc xử lý ngay tại vị trí của nó.
+A Pipeline is a chain of Valves attached to a Container. Each Valve can perform work before calling the next Valve, after the next Valve returns, or terminate processing right at its own position.
 
-Một Pipeline có hai thành phần quan trọng:
+A Pipeline has two key parts:
 
-- **Valve chain:** danh sách Valve được nối theo thứ tự xử lý.
-- **Basic Valve:** Valve cuối chuỗi, thực hiện hành vi mặc định của Container tương ứng.
+- **Valve chain:** the list of Valves linked in processing order.
+- **Basic Valve:** the final Valve in the chain, implementing the default behavior of the corresponding Container.
 
-Khi Pipeline bắt đầu xử lý, Valve đầu tiên nhận request và response. Nếu cần tiếp tục, Valve gọi Valve kế tiếp thông qua liên kết getNext(). Valve cuối cùng trong chuỗi là Basic Valve. Nếu một Valve không gọi Valve tiếp theo, request không đi xa hơn trong Pipeline đó; đây là cách Valve có thể từ chối request hoặc trả response sớm.
+When a Pipeline begins processing, the first Valve receives the request and response. To continue, the Valve invokes the next Valve via the `getNext()` link. The last Valve in the chain is the Basic Valve. If a Valve does not invoke the next Valve, the request advances no further in that Pipeline; this is how a Valve can reject a request or return an early response.
 
 ```mermaid
 flowchart LR
@@ -59,7 +59,7 @@ flowchart LR
     V2["Valve B"]
     V3["Valve C"]
     BASIC["Basic Valve"]
-    NEXT["Container kế tiếp<br/>hoặc Servlet"]
+    NEXT["Next Container<br/>or Servlet"]
     REQ --> V1
     V1 -->|"invoke next"| V2
     V2 -->|"invoke next"| V3
@@ -67,30 +67,30 @@ flowchart LR
     BASIC --> NEXT
 ```
 
-Một Valve thường có thể thực hiện các bước sau:
+A Valve can typically perform the following steps:
 
-1. Đọc thông tin request, chẳng hạn method, URI, địa chỉ client hoặc header.
-2. Kiểm tra điều kiện hoặc ghi nhận số liệu.
-3. Nếu request được phép tiếp tục, gọi Valve kế tiếp.
-4. Sau khi Valve kế tiếp trả về, đọc status hoặc thông tin response nếu cần.
-5. Giải phóng tài nguyên hoặc ghi nhận thời gian trong khối finally.
+1. Read request details, such as method, URI, client address, or headers.
+2. Check conditions or record metrics.
+3. If the request is allowed to proceed, invoke the next Valve.
+4. After the next Valve returns, read the status or response metadata if needed.
+5. Release resources or record elapsed time in a `finally` block.
 
-Thứ tự gọi có ý nghĩa. Nếu Valve A ghi thời điểm bắt đầu rồi gọi Valve B, khi B hoàn tất thì A mới tiếp tục phần hậu xử lý. Vì vậy một Valve ở phía ngoài có thể đo thời gian của toàn bộ phần xử lý phía sau nó trong cùng Pipeline.
+Call order matters. If Valve A records a start timestamp and then calls Valve B, Valve A only resumes post-processing once B completes. Thus, an outer Valve can measure the duration of all downstream processing within the same Pipeline.
 
-### Basic Valve là gì?
+### What is a Basic Valve?
 
-Basic Valve là điểm kết thúc chuỗi Valve của một Container và thực hiện nhiệm vụ mặc định để request tiếp tục đi xuống cấp phù hợp. Ví dụ:
+The Basic Valve is the terminal point of a Container's Valve chain and performs the default task to pass the request down to the appropriate tier. For example:
 
-- Basic Valve của Engine chọn Host đã được ánh xạ và gọi Pipeline của Host.
-- Basic Valve của Host chuyển request đến Context tương ứng.
-- Basic Valve của Context chuyển request đến Wrapper tương ứng.
-- Basic Valve của Wrapper thực thi Servlet Filter Chain và gọi Servlet.
+- Engine's Basic Valve selects the mapped Host and invokes the Host's Pipeline.
+- Host's Basic Valve forwards the request to the matching Context.
+- Context's Basic Valve forwards the request to the matching Wrapper.
+- Wrapper's Basic Valve executes the Servlet Filter Chain and invokes the Servlet.
 
-Basic Valve không phải một Valve dùng chung cho toàn Tomcat. Mỗi loại Container có Basic Valve phù hợp với nhiệm vụ của cấp đó.
+A Basic Valve is not a single Valve shared across all of Tomcat. Each Container type has a Basic Valve tailored to that tier's task.
 
-## 3. Một request đi qua các Pipeline ra sao?
+## 3. How Does a Request Traverse the Pipelines?
 
-Giả sử client gửi request:
+Suppose a client sends the request:
 
 ```http
 GET /orders/42 HTTP/1.1
@@ -98,17 +98,17 @@ Host: shop.example.com
 Accept: application/json
 ```
 
-Tomcat xử lý request theo luồng khái quát:
+Tomcat processes the request in the following general flow:
 
-1. Connector nhận kết nối và phân tích HTTP.
-2. Adapter chuyển request từ tầng Coyote sang Catalina.
-3. Mapper sử dụng thông tin host và URI để xác định Host, Context và Wrapper tương ứng.
-4. Request được đưa vào Pipeline của Engine.
-5. Các Engine Valve chạy theo thứ tự; Engine Basic Valve chuyển request đến Pipeline của Host.
-6. Host Valve chạy; Host Basic Valve chuyển request đến Pipeline của Context.
-7. Context Valve chạy; Context Basic Valve chuyển request đến Pipeline của Wrapper.
-8. Wrapper Valve chạy; Wrapper Basic Valve thực thi Filter Chain và Servlet.
-9. Response quay trở lại các lớp xử lý trước đó rồi được Connector ghi về client.
+1. Connector accepts the connection and parses HTTP.
+2. Adapter converts the request from Coyote to Catalina.
+3. Mapper uses host and URI information to determine the matching Host, Context, and Wrapper.
+4. The request enters the Engine's Pipeline.
+5. Engine Valves execute in order; Engine Basic Valve passes the request to the Host's Pipeline.
+6. Host Valves execute; Host Basic Valve passes the request to the Context's Pipeline.
+7. Context Valves execute; Context Basic Valve passes the request to the Wrapper's Pipeline.
+8. Wrapper Valves execute; Wrapper Basic Valve executes the Filter Chain and Servlet.
+9. The response travels back through the preceding layers and is written by the Connector to the client.
 
 ```mermaid
 sequenceDiagram
@@ -139,52 +139,52 @@ sequenceDiagram
     CO-->>C: HTTP response
 ```
 
-Sơ đồ mô tả luồng thông thường để hiểu cấu trúc Container. Một số nhánh như request không tìm thấy Context, không tìm thấy Servlet, lỗi trong quá trình deploy hoặc xử lý error page có thể kết thúc ở một cấp khác. Khi một Valve từ chối request, các Pipeline phía dưới nó và Servlet có thể không được gọi.
+This diagram illustrates the normal flow to understand Container structure. Certain branches—such as Context not found, Servlet not found, deployment errors, or error page handling—can terminate at a different level. When a Valve rejects a request, downstream Pipelines and the Servlet may never be called.
 
-Ví dụ, nếu một Valve ở Engine trả về HTTP 403 mà không gọi Valve tiếp theo, request sẽ không đi đến Host, Context, Filter hoặc Servlet. Nếu lỗi xảy ra ở Servlet, các Valve bên ngoài đã được gọi trước đó vẫn có cơ hội quan sát response sau khi lời gọi phía trong trả về.
+For instance, if an Engine Valve returns HTTP 403 without invoking the next Valve, the request never reaches Host, Context, Filters, or Servlet. If an error occurs inside the Servlet, outer Valves already invoked still get a chance to observe the response when the inner call returns.
 
-## 4. Nhiệm vụ của Valve tại từng cấp
+## 4. Roles of Valves at Each Level
 
-Đặt Valve ở đúng cấp giúp phạm vi tác động dễ dự đoán hơn.
+Placing a Valve at the right level makes its blast radius predictable.
 
-| Vị trí | Phạm vi ảnh hưởng | Ví dụ sử dụng |
+| Placement | Impact Scope | Example Use Case |
 |---|---|---|
-| Engine | Toàn bộ Host và ứng dụng thuộc Engine | Chính sách hoặc ghi nhận request áp dụng toàn máy chủ |
-| Host | Mọi ứng dụng trên một virtual host | Access log theo hostname, xử lý thông tin proxy cho Host |
-| Context | Một web application | Ghi nhận hoặc áp dụng quy tắc riêng cho ứng dụng |
-| Wrapper | Một Servlet cụ thể | Hành vi gắn với một endpoint hoặc Servlet cụ thể |
+| Engine | All Hosts and applications under the Engine | Server-wide request policies or recording |
+| Host | All applications on a virtual host | Per-hostname access logs, proxy header handling for the Host |
+| Context | A single web application | Application-specific recording or rules |
+| Wrapper | A specific Servlet | Behavior tied to a specific endpoint or Servlet |
 
-Ví dụ, nếu cần ghi access log riêng cho từng virtual host, đặt Valve ở Host thường phù hợp. Nếu cần một chính sách quan sát chung cho tất cả Host, có thể cân nhắc Engine. Nếu chỉ một ứng dụng cần xử lý đặc biệt, đặt ở Context giúp tránh ảnh hưởng đến các ứng dụng khác.
+For instance, if separate access logs per virtual host are needed, placing the Valve on Host is usually appropriate. If a common observation policy is needed across all Hosts, Engine can be considered. If only one application needs special handling, placing it on Context avoids affecting other applications.
 
-Việc chọn vị trí còn phụ thuộc thông tin cần dùng. Một Valve ở Engine có thể quan sát request trước khi đi vào Host, trong khi Valve ở Context có ngữ cảnh ứng dụng cụ thể hơn. Hãy cân nhắc phạm vi, khả năng bảo trì và thứ tự gọi khi quyết định vị trí.
+Placement also depends on what data is needed. An Engine Valve can observe a request before it enters a Host, whereas a Context Valve has richer application-specific context. Weigh scope, maintainability, and invocation order when choosing placement.
 
-## 5. Valve khác Filter và Servlet Interceptor như thế nào?
+## 5. How Does Valve Differ from Filter and Servlet Interceptor?
 
-Valve và Filter đều có thể thực hiện công việc trước/sau phần xử lý tiếp theo, nhưng chúng nằm ở các lớp kiến trúc khác nhau.
+Valves and Filters can both perform work before and after downstream processing, yet they reside at different architectural layers.
 
-| Tiêu chí | Tomcat Valve | Servlet Filter | Interceptor của framework |
+| Criterion | Tomcat Valve | Servlet Filter | Framework Interceptor |
 |---|---|---|---|
-| Thuộc lớp | Catalina / Tomcat | Servlet API | Framework ứng dụng |
-| Phạm vi | Engine, Host, Context, Wrapper | Web application và URL mapping | Theo cấu hình framework |
-| Phụ thuộc Tomcat | Có | Không, theo chuẩn Servlet container | Phụ thuộc framework |
-| Có thể chặn xử lý tiếp theo | Có, bằng cách không gọi Valve kế tiếp | Có, bằng cách không gọi chain.doFilter() | Tùy framework |
-| Ví dụ | Access log, Remote IP, Rewrite | Authentication, CORS, request wrapping | Kiểm tra quyền, ghi nhận nghiệp vụ |
+| Layer | Catalina / Tomcat | Servlet API | Application framework |
+| Scope | Engine, Host, Context, Wrapper | Web application and URL mapping | Per framework configuration |
+| Tomcat dependency | Yes | No, per Servlet container standard | Depends on framework |
+| Can block downstream execution | Yes, by not calling the next Valve | Yes, by not calling `chain.doFilter()` | Depends on framework |
+| Examples | Access log, Remote IP, Rewrite | Authentication, CORS, request wrapping | Permission checks, business logging |
 
-**Valve** hữu ích khi cần can thiệp ở tầng container, trước khi request đến Servlet hoặc ở phạm vi nhiều ứng dụng. Valve thuộc API riêng của Tomcat nên có thể giảm tính di động nếu chuyển sang một Servlet container khác.
+**Valve** is useful when intervening at the container layer, before a request reaches a Servlet or across multiple applications. Valves belong to Tomcat's proprietary API, which can reduce portability if migrating to another Servlet container.
 
-**Filter** là thành phần chuẩn của Servlet API. Filter thường được ứng dụng đăng ký qua annotation hoặc deployment descriptor và có thể thao tác với Servlet request/response thông qua wrapper. Filter phù hợp với logic web application như xác thực, CORS, encoding hoặc logging theo endpoint.
+**Filter** is a standard Servlet API component. Filters are normally registered by applications via annotations or deployment descriptors and can wrap Servlet requests/responses. Filters suit web application logic such as authentication, CORS, encoding, or per-endpoint logging.
 
-**Interceptor** thường nằm sâu hơn trong framework, chẳng hạn quanh lời gọi controller hoặc handler. Nó có thể hiểu metadata của framework và logic nghiệp vụ, nhưng không thay thế được khả năng can thiệp ở cấp Engine/Host của Valve.
+**Interceptors** usually sit deeper inside a framework, such as around controller or handler calls. They understand framework metadata and business logic, yet cannot replace a Valve's ability to intercept at the Engine/Host level.
 
-Không nên đưa toàn bộ logic nghiệp vụ vào Valve chỉ vì nó có thể chặn request. Quy tắc nghiệp vụ thường nên nằm trong ứng dụng; Valve phù hợp hơn với các chính sách và quan sát ở tầng Tomcat.
+Do not push all business logic into a Valve simply because it can intercept requests. Business rules generally belong inside the application; Valves are better suited for Tomcat-layer policies and observability.
 
-## 6. Cấu hình Valve trong server.xml
+## 6. Configuring Valves in server.xml
 
-Valve được khai báo bên trong phần tử Container mà nó thuộc về. Cấu hình sau minh họa một Engine có một Valve và một Host có access log riêng:
+A Valve is declared inside the Container element to which it belongs. The configuration below shows an Engine with one Valve and a Host with its own access log:
 
 ```xml
 <Engine name="Catalina" defaultHost="localhost">
-    <!-- Valve ở cấp Engine -->
+    <!-- Engine-level Valve -->
     <Valve className="org.apache.catalina.valves.RemoteIpValve"
            remoteIpHeader="x-forwarded-for"
            protocolHeader="x-forwarded-proto" />
@@ -194,7 +194,7 @@ Valve được khai báo bên trong phần tử Container mà nó thuộc về. 
           unpackWARs="true"
           autoDeploy="true">
 
-        <!-- Valve ở cấp Host -->
+        <!-- Host-level Valve -->
         <Valve className="org.apache.catalina.valves.AccessLogValve"
                directory="logs"
                prefix="localhost_access_log"
@@ -204,27 +204,27 @@ Valve được khai báo bên trong phần tử Container mà nó thuộc về. 
 </Engine>
 ```
 
-Đây là ví dụ cấu hình để giải thích vị trí. Trước khi áp dụng, cần xác minh class và thuộc tính có trong phiên bản Tomcat đang chạy, bảo đảm file cấu hình hợp lệ và kiểm tra log sau khi khởi động.
+This is a configuration example illustrating placement. Before applying, verify that the class and attributes exist in your running Tomcat version, validate the configuration file, and inspect logs after startup.
 
-Các điểm cần nhớ:
+Points to remember:
 
-- className chỉ định lớp Valve mà Tomcat sẽ khởi tạo.
-- Valve nằm trực tiếp trong Engine, Host hoặc Context sẽ thuộc Pipeline của Container đó.
-- Thứ tự khai báo các Valve ảnh hưởng đến thứ tự xử lý trong chuỗi.
-- Basic Valve do Container quản lý và nằm ở cuối Pipeline; không cần tự khai báo Basic Valve trong cấu hình thông thường.
-- Một số Valve có thuộc tính riêng để giới hạn phạm vi, định dạng log hoặc cấu hình hành vi.
+- `className` specifies the Valve class Tomcat will instantiate.
+- A Valve directly inside Engine, Host, or Context belongs to that Container's Pipeline.
+- Declaration order of Valves dictates processing order in the chain.
+- The Basic Valve is managed by the Container and sits at the end of the Pipeline; you do not declare a Basic Valve manually in normal configurations.
+- Some Valves have dedicated attributes to narrow scope, log format, or behavior.
 
-Khi sửa server.xml, nên lưu bản cấu hình trước thay đổi, kiểm tra XML, khởi động lại hoặc reload theo yêu cầu của thành phần, sau đó xác minh log và request thực tế. Cấu hình sai có thể khiến Tomcat không khởi động hoặc làm thay đổi hành vi của nhiều ứng dụng cùng lúc.
+When editing `server.xml`, back up the prior configuration, validate XML syntax, restart or reload as required by the component, and then verify logs and live requests. Misconfiguration can prevent Tomcat from starting or alter the behavior of multiple applications simultaneously.
 
-## 7. Một số Valve tích hợp thường gặp
+## 7. Common Built-In Valves
 
-Tomcat cung cấp các Valve phục vụ logging, điều chỉnh thông tin request và các nhu cầu vận hành khác. Danh sách cụ thể và thuộc tính có thể thay đổi theo phiên bản.
+Tomcat provides Valves for logging, adjusting request metadata, and other operational needs. Exact lists and attributes can vary across versions.
 
 ### AccessLogValve
 
-AccessLogValve ghi lại request theo định dạng cấu hình. Log thường chứa địa chỉ client, thời gian, request line, status code và số byte response.
+`AccessLogValve` logs requests in a configured format. Logs typically include client address, timestamp, request line, status code, and response byte count.
 
-Ví dụ:
+Example:
 
 ```xml
 <Valve className="org.apache.catalina.valves.AccessLogValve"
@@ -234,33 +234,33 @@ Ví dụ:
        pattern="%h %t &quot;%r&quot; %s %b %D" />
 ```
 
-Các trường như %h, %t, %r, %s, %b và %D biểu diễn các thông tin access log theo cú pháp pattern của Tomcat. Hãy kiểm tra tài liệu phiên bản đang dùng trước khi xây dựng parser hoặc dashboard phụ thuộc vào pattern.
+Fields such as `%h`, `%t`, `%r`, `%s`, `%b`, and `%D` represent access log details per Tomcat's pattern syntax. Check documentation for your version before building parsers or dashboards tied to a pattern.
 
-Access log hữu ích để tìm endpoint lỗi, request chậm và thay đổi lưu lượng. Tuy nhiên, access log không thay thế application log, trace hoặc metrics: nó không giải thích đầy đủ vì sao code bên trong Servlet bị chậm.
+Access logs help spot failing endpoints, slow requests, and traffic shifts. However, access logs do not replace application logs, traces, or metrics: they do not fully explain why code inside a Servlet is slow.
 
 ### RemoteIpValve
 
-Khi Tomcat nằm sau reverse proxy hoặc load balancer, địa chỉ kết nối mà Tomcat nhìn thấy có thể là địa chỉ của proxy. RemoteIpValve có thể diễn giải các header chuyển tiếp như X-Forwarded-For và X-Forwarded-Proto để cập nhật thông tin client/protocol mà ứng dụng nhìn thấy.
+When Tomcat sits behind a reverse proxy or load balancer, the connection address Tomcat sees may be the proxy's address. `RemoteIpValve` can interpret forwarded headers like `X-Forwarded-For` and `X-Forwarded-Proto` to update the client/protocol metadata visible to the application.
 
-Cần giới hạn proxy nào được tin cậy. Nếu Tomcat nhận header từ client bất kỳ và coi đó là thông tin đáng tin, client có thể giả mạo địa chỉ IP hoặc giao thức. Cấu hình phải phù hợp với topology thực tế, dải IP của proxy và việc proxy có ghi đè header đầu vào hay không.
+Restrict which proxies are trusted. If Tomcat accepts headers from arbitrary clients and treats them as trustworthy, clients can spoof IP addresses or protocols. Configuration must align with actual topology, proxy IP ranges, and whether the proxy overwrites incoming headers.
 
 ### RewriteValve
 
-RewriteValve cho phép áp dụng quy tắc viết lại URL tại tầng Tomcat theo cấu hình rewrite. Nó có thể hữu ích khi cần chuyển hướng hoặc điều chỉnh URI trước khi ứng dụng xử lý. Quy tắc rewrite ảnh hưởng đến định tuyến và cần được kiểm thử với URL hợp lệ, URL biên, query string và phương thức HTTP.
+`RewriteValve` enables applying URL rewrite rules at the Tomcat layer according to rewrite configuration. It can be helpful when redirecting or adjusting URIs before the application processes them. Rewrite rules affect routing and must be tested with valid URLs, edge-case URLs, query strings, and HTTP methods.
 
-Không nên dùng rewrite để che giấu một cấu hình routing sai hoặc tạo ra chuỗi chuyển hướng không giới hạn. Hãy kiểm tra cả status code và Location header của response.
+Do not use rewrites to mask a broken routing configuration or create unbounded redirect loops. Inspect both status codes and `Location` headers in responses.
 
 ### StuckThreadDetectionValve
 
-StuckThreadDetectionValve theo dõi các request có thời gian xử lý vượt ngưỡng được cấu hình và ghi nhận thông tin về thread bị mắc kẹt lâu. Valve này giúp phát hiện request kéo dài bất thường, nhưng không tự giải quyết deadlock hoặc dừng request đang chạy.
+`StuckThreadDetectionValve` tracks requests whose execution exceeds a configured threshold and logs information about long-stuck threads. This Valve helps detect abnormally long-running requests, though it does not automatically resolve deadlocks or terminate running requests.
 
-Khi phát hiện request kéo dài, cần kết hợp thread dump, log ứng dụng và thời gian chờ dependency để tìm nguyên nhân. Một request chậm có thể do database, dịch vụ ngoài, lock hoặc xử lý CPU nặng.
+When long-running requests are detected, combine thread dumps, application logs, and dependency wait times to find the root cause. A slow request can stem from databases, external services, locks, or heavy CPU work.
 
-## 8. Viết một Custom Valve
+## 8. Writing a Custom Valve
 
-Khi các Valve tích hợp không đáp ứng yêu cầu, có thể phát triển một Valve riêng bằng API Catalina. Valve tùy chỉnh thường được triển khai dưới dạng Java class, đóng gói vào vị trí classloader mà Tomcat có thể nạp, sau đó khai báo trong cấu hình Container.
+When built-in Valves do not meet requirements, you can develop a custom Valve using Catalina's API. A custom Valve is usually implemented as a Java class, packaged where Tomcat's classloader can load it, and declared in the Container configuration.
 
-Một Valve đơn giản có thể đo thời gian xử lý của các Valve phía sau:
+A simple Valve can measure the processing time of downstream Valves:
 
 ```java
 package com.example.tomcat;
@@ -290,16 +290,16 @@ public class TimingValve extends ValveBase {
         } finally {
             long elapsedNanos = System.nanoTime() - startedAt;
 
-            // Gửi elapsedNanos đến metrics/logging đã cấu hình.
-            // Tránh ghi log đồng bộ quá nặng trên request thread.
+            // Send elapsedNanos to configured metrics/logging.
+            // Avoid heavy synchronous logging on the request thread.
         }
     }
 }
 ```
 
-Ví dụ này minh họa cấu trúc của Valve. Phần ghi metrics cần được triển khai theo thư viện quan sát mà hệ thống sử dụng. Nếu Valve không có Valve kế tiếp, ví dụ kết thúc mà không thực hiện công việc; trong Pipeline thông thường, Basic Valve là thành phần cuối chuỗi.
+This example illustrates Valve structure. Metric recording should be implemented using your system's observability library. If a Valve has no next Valve, the example exits without doing work; in a normal Pipeline, the Basic Valve sits at the end of the chain.
 
-Khai báo Valve tùy chỉnh trong Engine hoặc Host:
+Declaring a custom Valve in Engine or Host:
 
 ```xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -308,29 +308,29 @@ Khai báo Valve tùy chỉnh trong Engine hoặc Host:
 </Engine>
 ```
 
-Khi phát triển Custom Valve, cần chú ý:
+When developing a Custom Valve, pay attention to:
 
-- Biên dịch với API Tomcat tương ứng và giữ tương thích phiên bản.
-- Đặt class ở nơi classloader của Tomcat có thể nạp, không đóng gói trùng lặp API container vào WAR một cách tùy tiện.
-- Không lưu trạng thái request vào field dùng chung nếu chưa có thiết kế thread-safe; cùng một Valve instance có thể xử lý nhiều request đồng thời.
-- Không giữ tham chiếu đến request/response sau khi xử lý xong.
-- Luôn xử lý exception và giải phóng tài nguyên phù hợp.
-- Không gọi Valve kế tiếp nhiều lần và không vô tình bỏ qua nó.
-- Đo chi phí của Valve; logging đồng bộ hoặc truy cập mạng trong Valve có thể làm tăng latency của mọi request trong phạm vi Pipeline.
+- Compile against the matching Tomcat API and maintain version compatibility.
+- Place classes where Tomcat's classloader can load them; avoid arbitrarily duplicating container APIs inside WARs.
+- Do not store request state in shared fields without thread-safe design; a single Valve instance can handle many concurrent requests.
+- Do not retain references to requests/responses after processing finishes.
+- Always handle exceptions and release resources appropriately.
+- Never invoke the next Valve multiple times or accidentally skip it.
+- Measure the cost of the Valve; synchronous logging or network calls inside a Valve can add latency to every request in the Pipeline's scope.
 
-Các lớp Catalina là API đặc thù của Tomcat. Khi nâng cấp Tomcat, cần kiểm tra lại binary compatibility, package Servlet API (javax.servlet hoặc jakarta.servlet) và cách triển khai class tùy chỉnh theo phiên bản.
+Catalina classes are Tomcat-specific APIs. When upgrading Tomcat, re-verify binary compatibility, Servlet API package (`javax.servlet` vs. `jakarta.servlet`), and version-specific custom class deployment.
 
-## 9. Thứ tự Valve, short-circuit và xử lý response
+## 9. Valve Order, Short-Circuiting, and Response Handling
 
-Thứ tự Valve quyết định request được quan sát và thay đổi ở giai đoạn nào. Ví dụ, một Valve ghi log request trước khi gọi Valve tiếp theo có thể nhìn thấy request ngay cả khi một Valve phía trong từ chối. Nếu nó ghi log sau khi lời gọi tiếp theo trả về, nó có thể ghi nhận status cuối cùng do phần xử lý phía trong tạo ra.
+Valve order determines at which stage a request is observed and modified. For example, a Valve that logs a request before invoking the next Valve sees the request even if an inner Valve rejects it. If it logs after the next call returns, it can capture the final status produced by inner processing.
 
-Mẫu xử lý phổ biến:
+Common processing pattern:
 
 ```java
 public void invoke(Request request, Response response)
         throws IOException, ServletException {
 
-    // Phần trước: kiểm tra hoặc ghi nhận request.
+    // Pre-processing: validate or record request.
 
     if (shouldReject(request)) {
         response.sendError(403);
@@ -340,62 +340,62 @@ public void invoke(Request request, Response response)
     try {
         getNext().invoke(request, response);
     } finally {
-        // Phần sau: ghi nhận status, latency hoặc giải phóng tài nguyên.
+        // Post-processing: record status, latency, or release resources.
     }
 }
 ```
 
-Trong ví dụ, return kết thúc xử lý tại Valve hiện tại, nên Valve phía sau không được gọi. Đây là hành vi có chủ đích khi từ chối request. Nếu chỉ muốn quan sát request và cho phép xử lý bình thường, Valve phải gọi Valve kế tiếp.
+In the example, `return` terminates processing at the current Valve, so downstream Valves are not called. This is intentional when rejecting requests. If you only want to observe a request and allow normal processing, the Valve must invoke the next Valve.
 
-Một số lỗi thiết kế thường gặp:
+Common design mistakes:
 
-- Không gọi Valve kế tiếp khiến request không đến được Container hoặc ứng dụng.
-- Gọi Valve kế tiếp hai lần có thể dẫn đến xử lý trùng, response đã commit hoặc lỗi trạng thái.
-- Ghi response sau khi response đã commit có thể gây lỗi hoặc không còn tác dụng.
-- Ném exception mà không hiểu cơ chế xử lý lỗi của Container có thể tạo response 500 ngoài ý muốn.
-- Chỉ ghi log trước khi gọi next sẽ không có status cuối cùng hoặc thời gian hoàn tất.
-- Chỉ ghi log sau khi gọi next có thể bỏ qua trường hợp lỗi phát sinh trước khi vào đoạn hậu xử lý nếu không dùng finally.
+- Failing to invoke the next Valve, preventing the request from reaching the Container or application.
+- Invoking the next Valve twice, causing duplicate processing, committed-response errors, or corrupted state.
+- Writing to the response after it has already been committed, which can cause errors or have no effect.
+- Throwing exceptions without understanding the Container's error-handling mechanism, generating unexpected 500 responses.
+- Logging only before calling `next`, missing the final status or completion time.
+- Logging only after calling `next` without a `finally` block, missing cases where errors occur before reaching post-processing.
 
-Không phải mọi Valve đều nên có quyền thay đổi request hoặc response. Hãy xác định rõ trách nhiệm, thứ tự và phạm vi của từng Valve để tránh hai thành phần cùng sửa một header hoặc cùng áp dụng một chính sách.
+Not every Valve should have authority to mutate requests or responses. Clearly define each Valve's responsibility, order, and scope to prevent two components from modifying the same header or applying conflicting policies.
 
-## 10. Quan sát và xử lý sự cố Pipeline
+## 10. Observing and Troubleshooting Pipelines
 
-Khi một request không đến được Servlet, hãy xác định nó đã dừng ở cấp nào. Cấu trúc Pipeline cho phép khoanh vùng theo thứ tự từ Engine xuống Wrapper.
+When a request fails to reach a Servlet, determine which level stopped it. The Pipeline structure allows isolating issues in order from Engine down to Wrapper.
 
-| Triệu chứng | Nơi cần kiểm tra |
+| Symptom | Where to Check |
 |---|---|
-| Request bị từ chối trước khi vào ứng dụng | Engine/Host Valve, proxy metadata, chính sách chặn request |
-| Host hoặc ứng dụng được chọn sai | Host header, Mapper, cấu hình virtual host và Context path |
-| Access log thiếu hoặc ghi sai địa chỉ client | Vị trí AccessLogValve, pattern và cấu hình RemoteIpValve |
-| URI chuyển hướng hoặc thay đổi ngoài dự kiến | RewriteValve, thứ tự Valve và reverse proxy |
-| Request không đến Filter/Servlet | Valve short-circuit, Basic Valve, mapping và trạng thái deploy |
-| Request chậm trên nhiều ứng dụng cùng Host | Engine/Host Valve, thread pool và tài nguyên dùng chung |
-| Chỉ một ứng dụng gặp vấn đề | Context/Wrapper Valve, Filter, Servlet và dependency của ứng dụng |
-| Tomcat không khởi động sau khi thêm Valve | Class không tìm thấy, lỗi khởi tạo, thuộc tính cấu hình sai hoặc binary không tương thích |
+| Request rejected before entering application | Engine/Host Valves, proxy metadata, request blocking policies |
+| Wrong Host or application selected | Host header, Mapper, virtual host config, and Context path |
+| Access log missing or recording wrong client address | `AccessLogValve` placement, pattern, and `RemoteIpValve` config |
+| Unexpected URI redirect or alteration | `RewriteValve`, Valve order, and reverse proxy |
+| Request does not reach Filter/Servlet | Valve short-circuit, Basic Valve, mappings, and deployment state |
+| Slow requests across multiple apps on the same Host | Engine/Host Valves, thread pool, and shared resources |
+| Only one application experiences issues | Context/Wrapper Valves, Filters, Servlets, and app dependencies |
+| Tomcat fails to start after adding a Valve | Class not found, initialization error, invalid attributes, or binary incompatibility |
 
-Một quy trình điều tra thực tế:
+A practical investigation workflow:
 
-1. Ghi nhận request cụ thể: thời điểm, hostname, URI, method, client IP và correlation ID nếu có.
-2. Kiểm tra access log và log Tomcat để biết request đã được nhận và response status nào được trả.
-3. Xác minh request đã được ánh xạ đến đúng Host, Context và Servlet.
-4. Kiểm tra các Valve ở Engine, Host, Context và Wrapper theo đúng thứ tự khai báo.
-5. Tạm thời thu hẹp phạm vi quan sát bằng log/metrics phù hợp, tránh bật logging quá chi tiết trên toàn bộ lưu lượng production.
-6. Nếu request bị chậm, lấy thread dump và đối chiếu thời gian ở từng lớp với database hoặc dịch vụ phụ thuộc.
-7. Sau khi sửa cấu hình, kiểm tra lại một request thành công, một request bị từ chối và một request lỗi để xác nhận thứ tự xử lý mong muốn.
+1. Record the specific request: timestamp, hostname, URI, method, client IP, and correlation ID if available.
+2. Inspect access logs and Tomcat logs to confirm whether the request was received and which response status was returned.
+3. Verify the request was mapped to the right Host, Context, and Servlet.
+4. Inspect Valves on Engine, Host, Context, and Wrapper in exact declaration order.
+5. Temporarily narrow observability scope using targeted logs/metrics; avoid enabling verbose logging across all production traffic.
+6. If the request is slow, take thread dumps and compare layer timings against databases or dependent services.
+7. After fixing configuration, test a successful request, a rejected request, and an error request to verify the intended processing order.
 
-Không nên kết luận một Valve gây lỗi chỉ vì lỗi xuất hiện sau khi thêm Valve. Hãy xác minh class được nạp, vị trí khai báo, thứ tự gọi và log trước/sau lời gọi kế tiếp. Với Valve tùy chỉnh, có thể thêm metric thời gian và bộ đếm số lần short-circuit để biết nó có thực sự tham gia vào request đang điều tra hay không.
+Do not conclude a Valve caused a bug solely because errors began after adding it. Verify the loaded class, declaration placement, invocation order, and logs before/after calling `next`. For custom Valves, timing metrics and short-circuit counters can confirm whether it actually participated in the request under investigation.
 
-## 11. Nguyên tắc thiết kế Pipeline dễ vận hành
+## 11. Principles for Designing Operable Pipelines
 
-Một Pipeline tốt nên có trách nhiệm rõ ràng và chi phí xử lý có thể đo được.
+A well-designed Pipeline should have clear responsibilities and measurable overhead.
 
-- Đặt Valve ở cấp nhỏ nhất đáp ứng phạm vi cần xử lý; chỉ đặt ở Engine khi thực sự cần áp dụng toàn Service.
-- Giữ Valve ngắn gọn, tránh truy cập database hoặc gọi dịch vụ mạng đồng bộ trên mỗi request.
-- Dùng metrics có cardinality hợp lý; không dùng URI tùy ý hoặc user ID làm nhãn metric không giới hạn.
-- Không ghi dữ liệu nhạy cảm như token, cookie hoặc thông tin xác thực vào access log.
-- Cấu hình RemoteIpValve chỉ tin cậy proxy đã xác minh và bảo đảm proxy chuẩn hóa các header chuyển tiếp.
-- Kiểm thử thứ tự Valve, nhánh short-circuit, status code và response header.
-- Theo dõi thời gian xử lý và lỗi của Valve tùy chỉnh qua tải thực tế.
-- Đọc tài liệu đúng phiên bản Tomcat trước khi dùng thuộc tính hoặc Valve mới.
+- Place a Valve at the smallest scope that satisfies the requirement; place at Engine only when genuinely needed across the entire Service.
+- Keep Valves concise; avoid database queries or synchronous network calls on every request.
+- Use metrics with bounded cardinality; avoid unbounded labels such as arbitrary URIs or user IDs.
+- Never log sensitive data such as tokens, cookies, or credentials into access logs.
+- Configure `RemoteIpValve` to trust only verified proxies and ensure proxies sanitize incoming forwarded headers.
+- Test Valve ordering, short-circuit branches, status codes, and response headers.
+- Monitor execution time and errors of custom Valves under realistic load.
+- Consult documentation for your exact Tomcat version before using new attributes or Valves.
 
-Pipeline và Valve là cơ chế mở rộng mạnh ở tầng Catalina. Pipeline xác định chuỗi xử lý của từng Container; Valve thực hiện công việc tại một mắt xích; Basic Valve chuyển request xuống Container con hoặc đến Servlet. Khi kết hợp đúng vị trí với logging và metrics, người vận hành có thể quan sát request xuyên suốt Engine, Host, Context và Wrapper, đồng thời tìm ra chính xác nơi request bị thay đổi, từ chối hoặc xử lý chậm.
+Pipelines and Valves provide a powerful extension mechanism at the Catalina layer. The Pipeline defines each Container's processing chain; Valves execute work at individual links; the Basic Valve forwards requests down to child Containers or to the Servlet. When combined at the right placement with logging and metrics, operators can observe requests across Engine, Host, Context, and Wrapper, and pinpoint exactly where a request was altered, rejected, or delayed.

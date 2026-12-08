@@ -1,72 +1,72 @@
-# Nhân chuỗi ma trận với chi phí nhỏ nhất
+# Matrix Chain Multiplication with Minimum Cost
 
-**Nhân chuỗi ma trận với chi phí nhỏ nhất** (*Matrix Chain Multiplication / Matrix Chain Order*) là bài toán kinh điển của **quy hoạch động cấu trúc**. Cho các ma trận \(A_1,A_2,\ldots,A_n\) có kích thước tương thích, cần xác định **cách đặt dấu ngoặc** khi nhân chúng theo đúng thứ tự ban đầu sao cho **tổng số phép nhân vô hướng** là ít nhất.
+**Matrix Chain Multiplication** (*Matrix Chain Order*) is a classic problem in **structural dynamic programming**. Given matrices \(A_1,A_2,\ldots,A_n\) with compatible dimensions, we must find a **parenthesization** for multiplying them in their original order such that the **total number of scalar multiplications** is minimized.
 
-Điều dễ gây nhầm lẫn: phép nhân ma trận **có tính kết hợp về mặt đại số**, tức \((AB)C=A(BC)\) khi kích thước hợp lệ, nhưng **chi phí thực hiện hai cách đặt ngoặc có thể rất khác nhau**. Thuật toán không được hoán đổi vị trí các ma trận. Nó chỉ chọn **thứ tự nhóm phép nhân**, và trong phiên bản chuẩn còn không cần nhân các ma trận thật: chỉ cần biết **dãy kích thước**.
+A common point of confusion: matrix multiplication **is algebraically associative**, i.e., \((AB)C=A(BC)\) whenever dimensions are compatible, yet **the computational cost of different parenthesizations can differ enormously**. The algorithm may not reorder the matrices. It only chooses the **grouping order**, and in the standard version does not even multiply actual matrices: only the **sequence of dimensions** is needed.
 
-Bài học này trình bày cách biểu diễn dữ liệu, công thức chọn điểm tách, thứ tự tính bảng DP, chứng minh đúng, khôi phục chuỗi dấu ngoặc tối ưu, độ phức tạp, các lỗi thường gặp và chương trình Java 17 có kiểm thử đối chiếu vét cạn.
+This lesson covers data representation, the split-point recurrence, DP table evaluation order, correctness proof, reconstructing optimal parenthesization, complexity, common pitfalls, and a Java 17+ program verified against brute force.
 
-## 1. Phát biểu bài toán và mô hình chi phí
+## 1. Problem Statement and Cost Model
 
-Có \(n\ge 1\) ma trận:
+There are \(n\ge 1\) matrices:
 
 \[
 A_1,A_2,\ldots,A_n.
 \]
 
-Mỗi \(A_i\) có kích thước:
+Each \(A_i\) has dimensions:
 
 \[
 A_i:\ p_{i-1}\times p_i
 \]
 
-với một dãy **\(n+1\) số nguyên dương**:
+specified by a sequence of **\(n+1\) positive integers**:
 
 \[
 p=(p_0,p_1,\ldots,p_n).
 \]
 
-Ví dụ, dãy kích thước `p=[10,30,5,60]` biểu diễn **ba ma trận**:
+For example, the dimension array `p=[10,30,5,60]` describes **three matrices**:
 
-| Ma trận | Số hàng | Số cột |
+| Matrix | Rows | Columns |
 | --- | ---: | ---: |
 | \(A_1\) | 10 | 30 |
 | \(A_2\) | 30 | 5 |
 | \(A_3\) | 5 | 60 |
 
-Do số cột của \(A_i\) bằng số hàng của \(A_{i+1}\), phép nhân theo thứ tự \(A_1A_2\cdots A_n\) là hợp lệ.
+Because the column count of \(A_i\) equals the row count of \(A_{i+1}\), multiplying in the order \(A_1A_2\cdots A_n\) is valid.
 
-### Chi phí nhân hai ma trận
+### Cost of Multiplying Two Matrices
 
-Theo cách nhân ma trận cổ điển, nếu \(X\) có kích thước \(a\times b\) và \(Y\) có kích thước \(b\times c\), tích \(XY\) có kích thước \(a\times c\). Để tính tích này, số phép **nhân vô hướng** là:
+Under classical matrix multiplication, if \(X\) is \(a\times b\) and \(Y\) is \(b\times c\), their product \(XY\) is \(a\times c\). Computing this product requires the following number of **scalar multiplications**:
 
 \[
 cost(XY)=a\cdot b\cdot c.
 \]
 
-Ví dụ: ma trận \(10\times30\) nhân với ma trận \(30\times5\) cần `10×30×5=1500` phép nhân vô hướng.
+For example, multiplying a \(10\times30\) matrix by a \(30\times5\) matrix takes `10×30×5=1500` scalar multiplications.
 
-**Hàm mục tiêu** là tối thiểu tổng các chi phí \(a\cdot b\cdot c\) tại những nút nhân của một cây đặt ngoặc. Mô hình chuẩn giả định dùng thuật toán nhân cổ điển và chỉ đếm phép **nhân**; không tính riêng số phép cộng, cấp phát bộ nhớ, bộ nhớ đệm, truy xuất đĩa hoặc các tối ưu khác của thư viện đại số tuyến tính.
+The **objective function** minimizes the sum of \(a\cdot b\cdot c\) across all multiplication nodes in a parenthesization tree. The standard model assumes classical multiplication and counts only **multiplications**; it does not separately account for additions, memory allocation, caching, disk access, or linear-algebra library optimizations.
 
-Với cùng một cây đặt ngoặc, kết quả cuối luôn có kích thước \(p_0\times p_n\). Đầu ra của bài toán **không phải ma trận tích**; nó là **chi phí nhỏ nhất** và, nếu đề yêu cầu, **một cách đặt ngoặc đạt chi phí ấy**.
+Regardless of the parenthesization tree, the final product always has dimensions \(p_0\times p_n\). The problem's output is **not the product matrix**; it is the **minimum cost** and, if requested, **a parenthesization achieving that cost**.
 
-### Những thao tác được và không được phép
+### Permitted and Forbidden Operations
 
-Được phép:
-- Thay đổi cách nhóm các phép nhân: \(((A_1A_2)A_3)\) hoặc \(A_1(A_2A_3)\).
-- Chọn bất kỳ cây nhị phân đầy đủ nào mà các lá theo thứ tự vẫn là \(A_1,A_2,\ldots,A_n\).
+Permitted:
+- Changing grouping with parentheses: \(((A_1A_2)A_3)\) or \(A_1(A_2A_3)\).
+- Choosing any full binary tree whose leaves from left to right remain \(A_1,A_2,\ldots,A_n\).
 
-Không được phép:
-- Đổi \(A_1A_2A_3\) thành \(A_2A_1A_3\): phép nhân ma trận **không giao hoán** nói chung.
-- Thêm, xóa hay nhân lặp một ma trận.
-- Chọn một thứ tự không tương thích về kích thước.
-- Tối ưu chi phí bằng cách thay **thuật toán nhân hai ma trận** nếu đề đã quy định mô hình \(abc\).
+Forbidden:
+- Reordering \(A_1A_2A_3\) to \(A_2A_1A_3\): matrix multiplication is **not commutative** in general.
+- Adding, removing, or duplicating a matrix.
+- Picking a grouping with incompatible dimensions.
+- Changing the **two-matrix multiplication algorithm** when the problem specifies the \(abc\) cost model.
 
-**Lưu ý số học:** với số thực dấu phẩy động, thứ tự nhân có thể ảnh hưởng sai số làm tròn và đôi khi khác biệt rất nhỏ ở các phần tử kết quả. Bài này xét tính kết hợp **đại số** và tối ưu số phép nhân theo mô hình chuẩn, không bảo đảm mọi kiểu số máy cho ra bit kết quả giống hệt giữa các thứ tự thực hiện.
+**Numerical note:** with floating-point numbers, multiplication order can affect rounding errors and occasionally produce tiny differences in output entries. This problem relies on **algebraic** associativity and minimizes operation count under the standard model, without guaranteeing bitwise-identical floating-point results across execution orders.
 
-## 2. Ví dụ ba ma trận: cùng kết quả nhưng chi phí khác
+## 2. Three-Matrix Example: Same Result, Different Cost
 
-Với `p=[10,30,5,60]` có:
+With `p=[10,30,5,60]`:
 
 ~~~text
 A1: 10 x 30
@@ -74,44 +74,44 @@ A2: 30 x 5
 A3:  5 x 60
 ~~~
 
-Chỉ có **hai** cách đặt ngoặc hợp lệ cho ba ma trận theo đúng thứ tự.
+There are only **two** valid parenthesizations for three matrices in order.
 
-### Cách 1: \((A_1A_2)A_3\)
+### Option 1: \((A_1A_2)A_3\)
 
-- Nhân \(A_1A_2\): `10×30×5 = 1500` phép nhân, tạo ma trận \(10\times5\).
-- Nhân kết quả với \(A_3\): `10×5×60 = 3000` phép nhân, tạo ma trận \(10\times60\).
+- Multiply \(A_1A_2\): `10×30×5 = 1500` multiplications, yielding a \(10\times5\) matrix.
+- Multiply that result by \(A_3\): `10×5×60 = 3000` multiplications, yielding a \(10\times60\) matrix.
 
-Tổng:
+Total:
 
 \[
 1500+3000=\boxed{4500}.
 \]
 
-### Cách 2: \(A_1(A_2A_3)\)
+### Option 2: \(A_1(A_2A_3)\)
 
-- Nhân \(A_2A_3\): `30×5×60 = 9000` phép nhân, tạo ma trận \(30\times60\).
-- Nhân \(A_1\) với kết quả: `10×30×60 = 18000` phép nhân.
+- Multiply \(A_2A_3\): `30×5×60 = 9000` multiplications, yielding a \(30\times60\) matrix.
+- Multiply \(A_1\) by that result: `10×30×60 = 18000` multiplications.
 
-Tổng:
+Total:
 
 \[
 9000+18000=\boxed{27000}.
 \]
 
-Hai cách đều cho tích cuối \(10\times60\), nhưng cách thứ hai tốn **sáu lần** số phép nhân vô hướng so với cách thứ nhất.
+Both produce a \(10\times60\) matrix, yet the second takes **six times** as many scalar multiplications as the first.
 
-**Đáp án:** chi phí tối ưu **4500**, đặt ngoặc **\(((A_1A_2)A_3)\)**.
+**Answer:** optimal cost **4500**, parenthesization **\(((A_1A_2)A_3)\)**.
 
-Ví dụ cho thấy không thể tùy tiện gọi phép nhân ma trận theo thứ tự từ trái sang phải hoặc từ phải sang trái mà bỏ qua chi phí. Khi n lớn, số cây ngoặc tăng rất nhanh nên cần một phương pháp có hệ thống hơn.
+This shows we cannot casually multiply left-to-right or right-to-left while ignoring cost. As `n` grows, the number of parenthesizations explodes, calling for a systematic method.
 
-## 3. Vì sao bài toán có cấu trúc cây?
+## 3. Why Does This Problem Have Tree Structure?
 
-Một cách đặt ngoặc hoàn chỉnh tương ứng với một **cây nhị phân đầy đủ**:
-- Mỗi **lá** là một ma trận gốc \(A_i\).
-- Mỗi **nút trong** là một phép nhân hai tích ma trận con.
-- Dãy lá theo thứ tự trái sang phải phải luôn là \(A_1,A_2,\ldots,A_n\).
+A full parenthesization corresponds to a **full binary tree**:
+- Each **leaf** is an original matrix \(A_i\).
+- Each **internal node** represents multiplying two child matrix products.
+- Reading leaves from left to right always gives \(A_1,A_2,\ldots,A_n\).
 
-Ví dụ với ba ma trận:
+Example for three matrices:
 
 ~~~text
        (A1 A2) A3                  A1 (A2 A3)
@@ -122,15 +122,15 @@ Ví dụ với ba ma trận:
       A1   A2                            A2 A3
 ~~~
 
-Nếu có n ma trận, số cách đặt ngoặc hợp lệ là **số Catalan \(C_{n-1}\)**:
+For `n` matrices, the number of valid parenthesizations is the **Catalan number \(C_{n-1}\)**:
 
 \[
 C_{n-1}=\frac{1}{n}\binom{2n-2}{n-1}.
 \]
 
-Một vài giá trị:
+A few values:
 
-| n ma trận | Số cách đặt ngoặc |
+| n matrices | Number of parenthesizations |
 | ---: | ---: |
 | 1 | 1 |
 | 2 | 1 |
@@ -141,79 +141,79 @@ Một vài giá trị:
 | 7 | 132 |
 | 10 | 4862 |
 
-Số cách tăng rất nhanh. Liệt kê tất cả cây đặt ngoặc rồi tính chi phí từng cây là một lời giải đúng về nguyên tắc, nhưng không phù hợp khi n lớn. Điểm mấu chốt của quy hoạch động là nhiều cây khác nhau chứa cùng những **đoạn con liên tiếp** \(A_i\cdots A_j\), nên có thể tính chi phí tối ưu của đoạn đó **một lần** và dùng lại.
+The count grows rapidly. Enumerating every tree and summing its cost is correct in principle, but impractical for large `n`. The key to dynamic programming is that many different trees share the exact same **contiguous subsegments** \(A_i\cdots A_j\), allowing us to compute each segment's optimal cost **once** and reuse it.
 
-### Vì sao trạng thái là một đoạn liên tiếp?
+### Why Is the State a Contiguous Interval?
 
-Bất kỳ nút nào trong cây giữ nguyên thứ tự lá đều bao phủ một đoạn liên tiếp của chuỗi ma trận. Nút gốc của đoạn \(A_i\cdots A_j\) phải tách thành:
+Any node in a leaf-order-preserving tree covers a contiguous subsegment of the matrix chain. The root of subsegment \(A_i\cdots A_j\) must split into:
 
 \[
 (A_i\cdots A_k)\ (A_{k+1}\cdots A_j)
 \]
 
-với **một vị trí tách \(k\)** thỏa \(i\le k<j\).
+at **some split point \(k\)** satisfying \(i\le k<j\).
 
-Không có trường hợp “lấy \(A_i\) ghép với \(A_j\) rồi xử lý phần giữa” nếu các lá phải giữ thứ tự. Chính đặc tính **đoạn liên tiếp** tạo ra cấu trúc DP theo khoảng (*interval DP*).
+There is no case where "\(A_i\) is paired with \(A_j\) while saving the middle for later" when leaf order must be preserved. This **contiguous-subsegment** property creates **interval DP** structure.
 
-## 4. Trạng thái DP và bất biến kích thước tích
+## 4. DP State and Product-Dimension Invariant
 
-Dùng chỉ số ma trận **bắt đầu từ 1** trong công thức toán học:
-
-\[
-m[i][j]=\text{số phép nhân vô hướng nhỏ nhất cần để tính }A_iA_{i+1}\cdots A_j.
-\]
-
-Điều kiện `1 <= i <= j <= n`.
-
-Ta cũng lưu:
+Using **1-based** matrix indices in mathematical formulas:
 
 \[
-split[i][j]=\text{vị trí tách }k\text{ tạo ra chi phí tối ưu cho đoạn }[i,j].
+m[i][j]=\text{minimum scalar multiplications needed to compute }A_iA_{i+1}\cdots A_j.
 \]
 
-Một bất biến kích thước rất quan trọng là:
+Condition: `1 <= i <= j <= n`.
 
-> Dù đoạn \(A_i\cdots A_j\) được đặt ngoặc ra sao, tích cuối của đoạn ấy luôn có kích thước \(p_{i-1}\times p_j\).
+We also store:
 
-Chứng minh bằng tính tương thích kích thước của các ma trận, không cần biết giá trị phần tử trong chúng. Điều này có nghĩa **chi phí của phép nhân ở nút gốc** chỉ phụ thuộc vào **hai đầu đoạn và vị trí tách**, không phụ thuộc vào cách đặt ngoặc bên trong hai nửa.
+\[
+split[i][j]=\text{split position }k\text{ achieving optimal cost for interval }[i,j].
+\]
 
-### Trạng thái cơ sở
+A crucial dimension invariant is:
 
-Một ma trận đứng riêng không cần phép nhân ma trận nào:
+> Regardless of how \(A_i\cdots A_j\) is parenthesized, its resulting product always has dimensions \(p_{i-1}\times p_j\).
+
+This follows from dimension compatibility alone, independent of matrix entries. Consequently, **the cost of the root multiplication** depends only on **the interval endpoints and the split index**, not on how the two halves are parenthesized internally.
+
+### Base Cases
+
+A single matrix needs no matrix multiplication:
 
 \[
 m[i][i]=0.
 \]
 
-Nếu đoạn chỉ có hai ma trận, không có lựa chọn điểm tách:
+When an interval has two matrices, there is no choice of split:
 
 \[
 m[i][i+1]=p_{i-1}\,p_i\,p_{i+1}.
 \]
 
-Chi phí này là số phép **nhân vô hướng** để nhân hai ma trận, không phải số phép nhân ma trận ở cấp cao (luôn bằng một cho đoạn hai ma trận).
+This cost counts **scalar** multiplications to multiply two matrices, not the high-level count of matrix multiplications (always 1 for two matrices).
 
-## 5. Công thức chuyển: thử tất cả điểm tách k
+## 5. Recurrence: Trying Every Split Point k
 
-Xét đoạn có ít nhất hai ma trận \([i,j]\). Phép nhân cuối cùng của một cây đặt ngoặc hợp lệ phải tách tại một chỉ số \(k\) giữa i và j−1:
+Consider an interval \([i,j]\) with at least two matrices. The final multiplication of any valid parenthesization must split at some index \(k\) between `i` and `j−1`:
 
 \[
 (A_i\cdots A_k)(A_{k+1}\cdots A_j).
 \]
 
-Theo bất biến kích thước:
-- Tích bên trái có kích thước \(p_{i-1}\times p_k\).
-- Tích bên phải có kích thước \(p_k\times p_j\).
-- Nhân hai tích này cần \(p_{i-1}p_kp_j\) phép nhân vô hướng.
+By the dimension invariant:
+- Left product has size \(p_{i-1}\times p_k\).
+- Right product has size \(p_k\times p_j\).
+- Multiplying those two products takes \(p_{i-1}p_kp_j\) scalar multiplications.
 
-Nếu bên trái và bên phải được tính bằng phương án tối ưu của riêng chúng, chi phí tổng là:
+If both left and right halves use their own optimal parenthesizations, the total cost is:
 
 \[
 candidate(i,k,j)
 =m[i][k]+m[k+1][j]+p_{i-1}p_kp_j.
 \]
 
-Vì chưa biết điểm tách nào tốt nhất, ta thử **mọi \(k=i,i+1,\ldots,j-1\)**:
+Since we do not know upfront which split is best, try **all \(k=i,i+1,\ldots,j-1\)**:
 
 \[
 \boxed{
@@ -222,32 +222,32 @@ m[i][j]=\min_{i\le k<j}
 }
 \]
 
-Đồng thời:
+At the same time:
 
 \[
 split[i][j]=\arg\min_{i\le k<j} candidate(i,k,j).
 \]
 
-Có thể có **nhiều k đồng tối ưu**. Nếu muốn kết quả tái lập được, hãy quy định chính sách phá hòa. Chương trình Java phía dưới duyệt k tăng dần và **chỉ cập nhật khi chi phí mới nhỏ hơn nghiêm ngặt**, nên chọn **k nhỏ nhất** trong những điểm tách đạt cùng chi phí.
+Multiple `k` may tie for the optimum. For reproducible results, specify a tie-breaking policy. The Java program below scans `k` in ascending order and **updates only on a strictly smaller cost**, thereby picking the **smallest `k`** among tied optimal splits.
 
-### Tại sao không cần duyệt mọi cách đặt ngoặc?
+### Why Don't We Need to Enumerate All Parenthesizations?
 
-Với một điểm tách k đã cố định, nếu bên trái không dùng phương án tối ưu của đoạn \([i,k]\), thay nó bằng phương án tối ưu sẽ **không tăng** chi phí cuối, vì kích thước tích bên trái vẫn là \(p_{i-1}\times p_k\). Điều tương tự đúng với bên phải.
+For a fixed split `k`, if the left half were not using an optimal parenthesization for \([i,k]\), replacing it with an optimal one **cannot increase** total cost, because the left product's size remains \(p_{i-1}\times p_k\). The same holds for the right half.
 
-Vì vậy ta không cần giữ mọi cách đặt ngoặc của hai đoạn con: chỉ cần **chi phí tối ưu** của mỗi đoạn, rồi thử các điểm tách k. Đây là **cấu trúc con tối ưu**, nền tảng của công thức DP.
+Hence we never need to track all parenthesizations of subintervals: keeping only each subinterval's **optimal cost** and trying every `k` suffices. This is **optimal substructure**, the foundation of the DP recurrence.
 
-## 6. Tính bảng theo độ dài đoạn tăng dần
+## 6. Filling the Table by Increasing Chain Length
 
-Do `m[i][j]` phụ thuộc các đoạn \([i,k]\) và \([k+1,j]\), cả hai đều **ngắn hơn** đoạn \([i,j]\). Vậy một thứ tự tính đúng là tăng độ dài đoạn (*chain length*):
+Because `m[i][j]` depends on `[i,k]` and `[k+1,j]`, both of which are **strictly shorter** than `[i,j]`, a valid evaluation order is increasing **chain length**:
 
-1. Khởi tạo `m[i][i]=0` cho mọi i.
-2. Với độ dài `length=2,3,...,n`:
-   - Duyệt mọi đoạn \([i,j]\) có `j=i+length-1`.
-   - Thử mọi k từ i đến j−1.
-   - Tính `candidate`, cập nhật `m[i][j]` và `split[i][j]`.
-3. Trả `m[1][n]`, truy ngược từ `split[1][n]` nếu cần dấu ngoặc.
+1. Initialize `m[i][i]=0` for all `i`.
+2. For `length=2,3,...,n`:
+   - For every interval \([i,j]\) with `j=i+length-1`:
+   - Try all `k` from `i` to `j−1`.
+   - Compute `candidate`, update `m[i][j]` and `split[i][j]`.
+3. Return `m[1][n]`, and reconstruct from `split[1][n]` if parentheses are needed.
 
-Giả mã dùng chỉ số ma trận từ 1:
+Pseudocode using 1-based matrix indices:
 
 ~~~text
 for i = 1 .. n:
@@ -269,17 +269,17 @@ for length = 2 .. n:
 answer = m[1][n]
 ~~~
 
-**Vì sao không tính theo i tăng rồi j tăng một cách tùy tiện?** Nếu chưa đảm bảo các đoạn con đã tính trước, công thức có thể đọc giá trị **mặc định 0** từ một ô chưa tính và tạo chi phí sai. Thứ tự **độ dài tăng dần** tạo ra một thứ tự tô pô rõ ràng cho đồ thị phụ thuộc các đoạn.
+**Why not iterate `i` increasing then `j` increasing arbitrarily?** Without guaranteeing shorter subintervals are computed first, the recurrence can read a **default 0** from an uncomputed cell and produce bogus costs. Iterating by **increasing length** enforces a valid topological order over the subinterval dependency DAG.
 
-Một cách khác là **top-down + memoization**: gọi `solve(i,j)`, nếu i=j trả 0; nếu trạng thái đã tính thì trả memo; nếu chưa, thử k và gọi đệ quy hai đoạn con. Khi mỗi lời gọi chỉ dùng đoạn ngắn hơn, có bảo đảm kết thúc. Top-down có cùng cận O(n³) thời gian và O(n²) bộ nhớ khi tính mọi trạng thái, cộng stack đệ quy O(n) trong trường hợp chuỗi phân tách lệch. Bottom-up thuận tiện để minh họa thứ tự phụ thuộc và tránh stack đệ quy khi điền bảng.
+An alternative is **top-down + memoization**: call `solve(i,j)`, returning 0 if `i=j`, returning the memoized value if computed, otherwise testing all `k` and recursing on both subintervals. Because every recursive call reduces interval length, termination is guaranteed. Top-down shares the same O(n³) time and O(n²) table space when all states are computed, plus O(n) call stack for skewed splits. Bottom-up makes dependency order explicit and avoids call-stack overhead.
 
-## 7. Mô phỏng bảng DP cho ba ma trận
+## 7. Tracing the DP Table for Three Matrices
 
-Trở lại ví dụ `p=[10,30,5,60]`, tức n=3.
+Returning to `p=[10,30,5,60]`, where `n=3`.
 
-### Độ dài 1
+### Length 1
 
-Không có phép nhân cho một ma trận:
+No multiplication for a single matrix:
 
 ~~~text
 m[1][1] = 0
@@ -287,28 +287,28 @@ m[2][2] = 0
 m[3][3] = 0
 ~~~
 
-### Độ dài 2
+### Length 2
 
-Có đúng một cách cho mỗi đoạn:
+Each two-matrix interval has only one way:
 - `m[1][2] = 10×30×5 = 1500`.
 - `m[2][3] = 30×5×60 = 9000`.
 
-### Độ dài 3
+### Length 3
 
-Xét đoạn \([1,3]\), thử hai điểm tách:
+Consider `[1,3]`, trying both splits:
 
-| k | Cấu trúc | Chi phí trái | Chi phí phải | Chi phí nhân cuối | Tổng |
+| k | Structure | Left cost | Right cost | Final multiply cost | Total |
 | ---: | --- | ---: | ---: | ---: | ---: |
 | 1 | \(A_1(A_2A_3)\) | 0 | 9000 | `10×30×60 = 18000` | **27000** |
 | 2 | \((A_1A_2)A_3\) | 1500 | 0 | `10×5×60 = 3000` | **4500** |
 
-Chọn k=2:
+Choose `k=2`:
 
 \[
 m[1][3]=4500,\qquad split[1][3]=2.
 \]
 
-Bảng chi phí dạng tam giác trên (ô i>j không dùng):
+Upper-triangular cost table (entries with `i>j` are unused):
 
 | i \ j | 1 | 2 | 3 |
 | ---: | ---: | ---: | ---: |
@@ -316,19 +316,19 @@ Bảng chi phí dạng tam giác trên (ô i>j không dùng):
 | 2 | — | 0 | 9000 |
 | 3 | — | — | 0 |
 
-Mấu chốt của cách lập bảng: trước khi tính `m[1][3]`, cả `m[1][2]` và `m[2][3]` đều đã được tính khi `length=2`. Không ô nào phải dùng lại phép tính chưa hoàn tất.
+Key point of tabulation: before computing `m[1][3]`, both `m[1][2]` and `m[2][3]` were already computed during `length=2`. No entry ever reads an incomplete subproblem.
 
-## 8. Ví dụ sáu ma trận: kết quả chuẩn 15125
+## 8. Six-Matrix Example: Classic Result 15125
 
-Xét dãy kích thước thường dùng:
+Consider the classic dimension sequence:
 
 ~~~text
 p = [30, 35, 15, 5, 10, 20, 25]
 ~~~
 
-Nó mô tả sáu ma trận:
+It describes six matrices:
 
-| Ma trận | Kích thước |
+| Matrix | Dimensions |
 | --- | --- |
 | A1 | 30×35 |
 | A2 | 35×15 |
@@ -337,7 +337,7 @@ Nó mô tả sáu ma trận:
 | A5 | 10×20 |
 | A6 | 20×25 |
 
-Sau khi điền bảng, các giá trị m[i][j] là:
+After filling the table, the `m[i][j]` values are:
 
 | i \ j | 1 | 2 | 3 | 4 | 5 | 6 |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -348,128 +348,128 @@ Sau khi điền bảng, các giá trị m[i][j] là:
 | 5 | — | — | — | — | 0 | 5000 |
 | 6 | — | — | — | — | — | 0 |
 
-Tại đoạn [1,6], điểm tách tối ưu là **k=3**, tức chia thành \((A_1A_2A_3)\) và \((A_4A_5A_6)\):
+For `[1,6]`, the optimal split is **k=3**, dividing into \((A_1A_2A_3)\) and \((A_4A_5A_6)\):
 
-- Bên trái có chi phí `m[1][3]=7875` và thứ tự \(A_1(A_2A_3)\).
-- Bên phải có chi phí `m[4][6]=3500` và thứ tự \((A_4A_5)A_6\).
-- Kích thước tích trái \(30\times5\), tích phải \(5\times25\), nên phép nhân cuối cần `30×5×25=3750`.
+- Left half has cost `m[1][3]=7875` with grouping \(A_1(A_2A_3)\).
+- Right half has cost `m[4][6]=3500` with grouping \((A_4A_5)A_6\).
+- Left product is \(30\times5\), right product is \(5\times25\), so the final multiplication costs `30×5×25=3750`.
 
-Cộng lại:
+Summing:
 
 \[
 7875+3500+3750=\boxed{15125}.
 \]
 
-Một cách đặt ngoặc tối ưu là:
+An optimal parenthesization is:
 
 ~~~text
 ((A1(A2A3))((A4A5)A6))
 ~~~
 
-Có thể kiểm tra chi tiết:
-- \(A_2A_3\) tốn `35×15×5 = 2625`.
-- \(A_1(A_2A_3)\) tốn thêm `30×35×5 = 5250`, nên phần trái là `7875`.
-- \(A_4A_5\) tốn `5×10×20 = 1000`.
-- \((A_4A_5)A_6\) tốn thêm `5×20×25 = 2500`, nên phần phải là `3500`.
-- Nhân hai tích tốn `30×5×25 = 3750`.
+Detailed check:
+- \(A_2A_3\) costs `35×15×5 = 2625`.
+- \(A_1(A_2A_3)\) adds `30×35×5 = 5250`, giving left cost `7875`.
+- \(A_4A_5\) costs `5×10×20 = 1000`.
+- \((A_4A_5)A_6\) adds `5×20×25 = 2500`, giving right cost `3500`.
+- Multiplying the two halves costs `30×5×25 = 3750`.
 
-**Tổng = 15125**. Việc có cả chi phí và cây dấu ngoặc cho phép đối chiếu độc lập: cây được chọn phải có chi phí đúng bằng giá trị DP, không chỉ có hình thức dấu ngoặc đúng.
+**Total = 15125**. Having both the cost and the parenthesization tree enables independent verification: the reconstructed tree's evaluated cost must equal the DP value, not merely have balanced syntax.
 
-## 9. Chứng minh tính tối ưu bằng quy nạp trên độ dài
+## 9. Proof of Optimality by Induction on Length
 
-Ta chứng minh mệnh đề:
+We prove the claim:
 
-> Với mọi đoạn \([i,j]\), `m[i][j]` bằng số phép nhân vô hướng nhỏ nhất có thể đạt được bởi một cách đặt ngoặc hợp lệ của chuỗi \(A_i\cdots A_j\).
+> For every interval \([i,j]\), `m[i][j]` equals the minimum number of scalar multiplications achievable by any valid parenthesization of \(A_i\cdots A_j\).
 
-### Cơ sở: độ dài 1
+### Base Case: Length 1
 
-Đoạn chỉ có \(A_i\) không yêu cầu phép nhân nào, nên chi phí tối ưu đúng bằng 0. Công thức `m[i][i]=0` là chính xác.
+A single matrix \(A_i\) needs no multiplications, so the optimal cost is 0. `m[i][i]=0` is exact.
 
-### Giả thiết quy nạp
+### Inductive Hypothesis
 
-Giả sử mọi đoạn có độ dài **nhỏ hơn L** đã được tính tối ưu theo công thức DP.
+Assume every interval of length **strictly less than L** has been computed optimally by the DP recurrence.
 
-### Bước quy nạp cho độ dài L
+### Inductive Step for Length L
 
-Xét một cách đặt ngoặc **tối ưu bất kỳ** của đoạn \(A_i\cdots A_j\) dài L. Phép nhân cuối cùng của nó phải tách tại một k nào đó, với \(i\le k<j\), thành:
-- Một cây cho đoạn \([i,k]\).
-- Một cây cho đoạn \([k+1,j]\).
-- Một phép nhân hai tích ở gốc.
+Consider **any optimal parenthesization** of \(A_i\cdots A_j\) of length `L`. Its final multiplication must split at some `k` with \(i\le k<j\) into:
+- A tree for \([i,k]\).
+- A tree for \([k+1,j]\).
+- A root multiplication of the two resulting products.
 
-Nếu cây bên trái không tối ưu, có thể thay bằng cây tối ưu của chính đoạn ấy mà vẫn giữ kích thước tích \(p_{i-1}\times p_k\) và không ảnh hưởng tính hợp lệ ở gốc. Điều này **không làm tăng chi phí**. Lập luận tương tự cho cây bên phải. Theo giả thiết quy nạp, chi phí hai cây con tối ưu là `m[i][k]` và `m[k+1][j]`; phép nhân cuối luôn có chi phí \(p_{i-1}p_kp_j\).
+If the left subtree were not optimal for `[i,k]`, replacing it with an optimal tree for `[i,k]` preserves product dimensions \(p_{i-1}\times p_k\) and keeps the root multiplication valid while **not increasing total cost**. The same applies to the right subtree. By the inductive hypothesis, those two optimal subtrees cost `m[i][k]` and `m[k+1][j]`, and the final multiplication always costs \(p_{i-1}p_kp_j\).
 
-Vì thế, mọi cây có điểm tách gốc k có chi phí **ít nhất**:
+Therefore, every tree with root split `k` costs **at least**:
 
 \[
 m[i][k]+m[k+1][j]+p_{i-1}p_kp_j.
 \]
 
-Ngược lại, ghép hai cây con tối ưu tại k **thực sự tạo được** một cách đặt ngoặc hợp lệ có đúng chi phí ấy. Bởi vậy giá trị nhỏ nhất trên mọi k chính là chi phí tối ưu của đoạn [i,j].
+Conversely, combining the two optimal subtrees at `k` **actually produces** a valid parenthesization achieving that exact cost. Thus the minimum over all `k` is the exact optimal cost for `[i,j]`.
 
-Quy nạp hoàn tất, suy ra `m[1][n]` là **chi phí nhỏ nhất toàn chuỗi**.
+By induction, `m[1][n]` is the **minimum cost for the whole chain**.
 
-**Hai ý quan trọng trong chứng minh:** mọi phương án đều có một điểm tách k, nên công thức **không bỏ sót** trường hợp; và mỗi phương án mà công thức tính đều tương ứng với cây hợp lệ, nên **không tạo chi phí ảo**.
+**Two key parts of the proof:** every valid solution has some split `k`, so the recurrence **never misses** a solution; and every candidate evaluated corresponds to a valid tree, so it **never invents fake costs**.
 
-## 10. Khôi phục dấu ngoặc tối ưu bằng bảng split
+## 10. Reconstructing Optimal Parenthesization via `split`
 
-Bảng `m` cho chi phí, nhưng nếu đề yêu cầu in thứ tự nhân, phải lưu **vị trí tách tối ưu**.
+Table `m` gives the cost, but if the problem asks for the multiplication order, we must store **optimal split points**.
 
-Với `split[i][j]=k`, việc khôi phục thực hiện đệ quy:
+Given `split[i][j]=k`, reconstruction runs recursively:
 
 ~~~text
 printOrder(i, j):
     if i == j:
-        in "A" + i
+        print "A" + i
         return
 
     k = split[i][j]
-    in "("
+    print "("
     printOrder(i, k)
     printOrder(k+1, j)
-    in ")"
+    print ")"
 ~~~
 
-Hàm không thực hiện phép nhân ma trận; nó chỉ dựng **cú pháp biểu diễn một cây nhị phân**. Mỗi ma trận xuất hiện đúng một lần, từ trái sang phải theo thứ tự gốc.
+This function performs no matrix multiplications; it builds the **syntax representing a binary tree**. Each matrix appears once, left to right in its original order.
 
-Ví dụ với ba ma trận, `split[1][3]=2`, nên dấu ngoặc gốc chia \([1,2]\) và \([3,3]\). Đoạn [1,2] có điểm tách k=1; kết quả là:
+For three matrices, `split[1][3]=2`, so the outer grouping splits `[1,2]` and `[3,3]`. Interval `[1,2]` splits at `k=1`, producing:
 
 ~~~text
 ((A1A2)A3)
 ~~~
 
-Với dãy sáu ma trận, bảng split cho dấu ngoặc:
+For the six-matrix chain, `split` produces:
 
 ~~~text
 ((A1(A2A3))((A4A5)A6))
 ~~~
 
-Nếu có **nhiều thứ tự đạt cùng chi phí**, bảng split có thể lưu một trong chúng. Cách phá hòa quyết định thứ tự được in, nhưng không làm thay đổi giá trị tối ưu. Nếu bài yêu cầu **đếm tất cả thứ tự tối ưu** hoặc **liệt kê tất cả**, đó là một biến thể khác; bảng chỉ lưu một điểm tách tại mỗi đoạn là chưa đủ để đáp ứng.
+When **multiple parenthesizations achieve the same minimum cost**, `split` stores one of them. Tie-breaking determines which string is printed without affecting the optimal cost. If a problem asks to **count all optimal parenthesizations** or **list all of them**, that is a different variant; storing one split per interval is not enough.
 
-### Phân biệt chỉ số 1-based và 0-based
+### Distinguishing 1-Based and 0-Based Indexing
 
-Trong công thức sách giáo khoa: ma trận `A1..An`, kích thước `p[0..n]`, đoạn `[i,j]` với i bắt đầu từ 1:
+In textbook formulas: matrices `A1..An`, dimensions `p[0..n]`, interval `[i,j]` with `i` starting at 1:
 
 \[
 p_{i-1}\cdot p_k\cdot p_j.
 \]
 
-Trong mã Java dùng ma trận **0-based** `A1` ứng với chỉ số i=0, thì đoạn `[i,j]` với i,j từ 0 có:
-- Kích thước tích trái: `p[i] × p[k+1]`.
-- Kích thước tích phải: `p[k+1] × p[j+1]`.
-- Chi phí nút gốc: `p[i] * p[k+1] * p[j+1]`.
+In **0-based** Java code where `A1` has index `i=0`, interval `[i,j]` (with `i,j` from 0) has:
+- Left product dimensions: `p[i] × p[k+1]`.
+- Right product dimensions: `p[k+1] × p[j+1]`.
+- Root node cost: `p[i] * p[k+1] * p[j+1]`.
 
-Đây là một trong những vị trí dễ mắc lỗi **off-by-one** nhất. Trước khi triển khai, nên ghi chú quy ước chỉ số trực tiếp bên cạnh công thức.
+This is one of the easiest places to introduce **off-by-one** bugs. Before coding, annotate the index convention right beside the recurrence.
 
-## 11. Java 17: tối ưu thứ tự nhân và kiểm thử vét cạn
+## 11. Java 17: Order Optimization and Brute-Force Verification
 
-Chương trình sau thực hiện:
-1. Kiểm tra dãy kích thước hợp lệ.
-2. Tính bảng chi phí `cost[i][j]` theo độ dài đoạn tăng dần.
-3. Lưu `split[i][j]` để dựng một chuỗi dấu ngoặc tối ưu.
-4. So sánh kết quả với một hàm brute force **liệt kê tất cả cây tách** trên các chuỗi nhỏ.
-5. In kết quả các ví dụ có đáp án xác định.
+The program below:
+1. Validates the dimension sequence.
+2. Computes `cost[i][j]` in increasing interval-length order.
+3. Saves `split[i][j]` to build an optimal parenthesization string.
+4. Compares results against a brute-force oracle **enumerating all split trees** on small chains.
+5. Prints deterministic results for illustrative test cases.
 
-Trong mã, `i,j,k` là **chỉ số ma trận từ 0**, còn nhãn in ra là **A1, A2, ...** để dễ đọc. Chi phí dùng `long` và `Math.multiplyExact`/`Math.addExact` để tránh tính ra giá trị sai do tràn số im lặng.
+In code, `i, j, k` are **0-based matrix indices**, while printed labels are **A1, A2, ...** for readability. Costs use `long` with `Math.multiplyExact`/`Math.addExact` to avoid silent wrap-around on overflow.
 
 ~~~java
 import java.util.Arrays;
@@ -517,7 +517,7 @@ public class MatrixChainOrderDemo {
             Arrays.fill(row, -1);
         }
 
-        // Mỗi ma trận đơn lẻ không cần phép nhân: cost[i][i]=0.
+        // A single matrix needs no multiplication: cost[i][i]=0.
         for (int length = 2; length <= n; length++) {
             for (int i = 0; i + length <= n; i++) {
                 int j = i + length - 1;
@@ -531,7 +531,7 @@ public class MatrixChainOrderDemo {
                     long candidate = Math.addExact(
                             children, rootCost(dimensions, i, k, j));
 
-                    // Chỉ dùng <, hòa thì giữ k nhỏ nhất.
+                    // Strict < only; on ties, keep smallest k.
                     if (!found || candidate < best) {
                         best = candidate;
                         bestSplit = k;
@@ -547,8 +547,8 @@ public class MatrixChainOrderDemo {
                 parentheses(split, 0, n - 1));
     }
 
-    // Oracle: xét mọi điểm tách theo đệ quy, KHÔNG memo hóa.
-    // Chỉ dùng cho chuỗi rất ngắn vì số cây tăng nhanh.
+    // Oracle: recursively tries all splits WITHOUT memoization.
+    // Use only for very short chains as tree counts grow fast.
     static long brute(int[] p, int i, int j) {
         if (i == j) {
             return 0;
@@ -569,8 +569,8 @@ public class MatrixChainOrderDemo {
     static int verifySmall() {
         int checked = 0;
 
-        // Với n=1..5, sinh mọi dãy kích thước dài n+1
-        // với mỗi phần tử thuộc {1, 2, 3}.
+        // For n=1..5, generate all dimension arrays of length n+1
+        // with each entry in {1, 2, 3}.
         for (int n = 1; n <= 5; n++) {
             int combinations = 1;
             for (int t = 0; t <= n; t++) {
@@ -616,14 +616,14 @@ public class MatrixChainOrderDemo {
 }
 ~~~
 
-Lưu tệp **MatrixChainOrderDemo.java** và chạy bằng **JDK 17 trở lên**:
+Save as **`MatrixChainOrderDemo.java`** and run with **JDK 17 or later**:
 
 ~~~bash
 javac MatrixChainOrderDemo.java
 java MatrixChainOrderDemo
 ~~~
 
-**Đầu ra mong đợi:**
+**Expected output:**
 
 ~~~text
 simple=4500 order=((A1A2)A3)
@@ -633,30 +633,30 @@ tie=2000 order=(A1(A2A3))
 verified=1089
 ~~~
 
-### Giải thích các trường hợp chương trình in
+### Explaining the Printed Cases
 
-- **simple:** dãy `[10,30,5,60]` có hai cách đặt ngoặc; chọn `((A1A2)A3)` với chi phí 4500, nhỏ hơn 27000.
-- **classic:** dãy sáu ma trận có chi phí tối ưu 15125, dấu ngoặc như ví dụ ở phần 8.
-- **one:** chỉ có ma trận A1 kích thước \(7\times11\); không có phép nhân ma trận nào, chi phí 0, dấu ngoặc là `A1`.
-- **tie:** ba ma trận đều có kích thước \(10\times10\). Cả `((A1A2)A3)` và `(A1(A2A3))` đều tốn 2000. Do các k được thử tăng dần và không thay nghiệm khi bằng nhau, bản cài in `(A1(A2A3))` theo chính sách **k nhỏ nhất**.
-- **verified:** tổng số dãy kích thước thử là `3²+3³+3⁴+3⁵+3⁶=9+27+81+243+729=1089`. Mỗi dãy được giải bằng DP và brute force trên **mọi cách tách hợp lệ**; hai chi phí phải bằng nhau.
+- **simple:** `[10,30,5,60]` has two parenthesizations; chooses `((A1A2)A3)` with cost 4500 instead of 27000.
+- **classic:** six-matrix chain with optimal cost 15125 and parenthesization matching Section 8.
+- **one:** single \(7\times11\) matrix A1; zero matrix multiplications needed, cost 0, expression `A1`.
+- **tie:** three \(10\times10\) matrices. Both `((A1A2)A3)` and `(A1(A2A3))` cost 2000. Because `k` is tried in ascending order and ties are not replaced, the implementation prints `(A1(A2A3))` under the **smallest `k`** policy.
+- **verified:** total tested dimension sequences equal `3²+3³+3⁴+3⁵+3⁶=9+27+81+243+729=1089`. Each is solved by DP and brute force over **all valid splits**, requiring identical costs.
 
-Phép kiểm thử vét cạn là công cụ kiểm tra cài đặt, đặc biệt hữu ích để bắt lỗi chỉ số k, chiều mảng p, đoạn dài 1 và hòa chi phí. Nó **không thay thế** chứng minh quy nạp về tối ưu cho mọi dãy kích thước hợp lệ.
+Brute-force cross-checking is a great implementation check, especially for catching off-by-one `k` errors, `p` length bugs, length-1 intervals, and tied costs. It **does not replace** the inductive proof of optimality for all valid inputs.
 
-### Vì sao dùng boolean found thay cho chỉ Long.MAX_VALUE?
+### Why Use `boolean found` Instead of Only `Long.MAX_VALUE`?
 
-Trong bài có kích thước lớn, chi phí có thể bằng chính `Long.MAX_VALUE` nếu phép tính vẫn nằm trong miền `long`. Nếu khởi tạo `best=Long.MAX_VALUE` rồi chỉ cập nhật với điều kiện `candidate<best`, trường hợp bằng hẳn giá trị ấy sẽ **không ghi split**. Sử dụng cờ `found` bảo đảm ứng viên đầu tiên luôn được ghi; sau đó chỉ thay khi tốt hơn nghiêm ngặt.
+For huge dimensions, a valid cost could actually equal `Long.MAX_VALUE` while still fitting in `long`. If we initialize `best=Long.MAX_VALUE` and update only on `candidate<best`, an exact `Long.MAX_VALUE` candidate would **fail to record `split`**. Using a `found` flag ensures the first candidate is always recorded, and subsequent candidates replace it only when strictly smaller.
 
-**Giới hạn số học:** `Math.multiplyExact` hoặc `Math.addExact` có thể ném `ArithmeticException` khi kết quả trung gian vượt miền long, thay vì tạo đáp án sai. Khi cần xử lý kích thước cực lớn, có thể cân nhắc `BigInteger` với chi phí bộ nhớ và thời gian lớn hơn.
+**Arithmetic limits:** `Math.multiplyExact` or `Math.addExact` throws `ArithmeticException` when intermediate values exceed `long`, rather than silently returning corrupt numbers. For enormous dimensions, `BigInteger` can be used at higher time and memory cost.
 
-Tuy nhiên, chú ý một chi tiết nâng cao: trong cách cài dùng `long`, có thể một cách tách k không phù hợp vì chi phí **vượt long** dù tồn tại một cách tách khác có chi phí hợp lệ. Mã minh họa sẽ **báo lỗi ngay** khi gặp phép tính tràn; nó **không phải bộ giải BigInteger đầy đủ** có thể bỏ qua riêng một ứng viên tràn. Với đầu vào cần bảo đảm trên miền số rất lớn, phải chuyển **toàn bộ phép tính chi phí** sang kiểu hỗ trợ đủ độ lớn hoặc giới hạn đầu vào để mọi ứng viên vừa long.
+One subtle detail: in a `long`-based implementation, a non-optimal split `k` might overflow `long` even when another split fits within `long`. The demo code **fails fast** on any overflow; it is **not a full `BigInteger` solver** that skips overflowing non-optimal candidates. Inputs with huge ranges must either move **all cost arithmetic** to a sufficiently wide numeric type or bound input sizes so every candidate fits in `long`.
 
-## 12. Phân tích độ phức tạp
+## 12. Complexity Analysis
 
-Với n ma trận:
-- Có **\(n(n+1)/2 = Θ(n²)\)** đoạn \([i,j]\) không rỗng.
-- Với một đoạn dài \(L\), phải thử \(L-1\) điểm tách.
-- Tổng số ứng viên là:
+For `n` matrices:
+- There are **\(n(n+1)/2 = Θ(n²)\)** nonempty intervals \([i,j]\).
+- An interval of length \(L\) tests \(L-1\) split points.
+- Total candidates evaluated:
 
 \[
 \sum_{L=2}^{n}(n-L+1)(L-1)
@@ -664,26 +664,26 @@ Với n ma trận:
 =\Theta(n^3).
 \]
 
-Vì mỗi ứng viên tốn O(1) phép toán trên số có kích thước cố định trong mô hình chuẩn, **thời gian DP là Θ(n³)**. Nếu dùng BigInteger, phép toán trên số lớn không còn nhất thiết O(1), phải tính thêm chi phí theo độ dài bit.
+Because each candidate uses O(1) operations on fixed-width numbers in the standard model, **DP time is Θ(n³)**. With `BigInteger`, arithmetic is no longer O(1), adding a bit-length factor.
 
-**Bộ nhớ:** hai bảng `cost[n][n]` và `split[n][n]` tốn **Θ(n²)** ô. Hàm khôi phục dấu ngoặc gọi đệ quy theo cây, sâu nhiều nhất O(n) trong trường hợp lệch; chuỗi kết quả chứa n nhãn và \(n-1\) cặp ngoặc. Nếu coi độ dài nhãn `A1000` là nhiều ký tự, độ dài string tổng là O(n log n), còn theo số lượng ký hiệu ma trận là O(n).
+**Space:** the two tables `cost[n][n]` and `split[n][n]` use **Θ(n²)** cells. Parenthesization reconstruction recurses over the tree up to depth O(n) in skewed cases; the output string has `n` labels and \(n-1\) pairs of parentheses. Counting multi-digit labels like `A1000`, string length is O(n log n), or O(n) in matrix-symbol count.
 
-Trong Java, việc nối chuỗi bằng toán tử `+` qua các lời gọi đệ quy có thể làm công việc xây chuỗi lớn hơn tuyến tính vì tạo nhiều chuỗi trung gian. Điều này **không thay đổi độ phức tạp Θ(n³) tổng quát của bước DP** trong bài học, nhưng nếu tối ưu phần in kết quả có thể dùng `StringBuilder` được truyền chung để tránh sao chép chuỗi nhiều lần.
+In Java, concatenating strings with `+` across recursive calls can take super-linear work due to intermediate copies. That **does not change the overall Θ(n³) DP bound** in this lesson, though sharing a `StringBuilder` avoids repeated string copying when optimizing output construction.
 
-### Vì sao không thể nói có O(n) thời gian?
+### Why Can't We Claim O(n) Time?
 
-Bài có n ma trận, nhưng phải quyết định cách nhóm **nhiều đoạn con** với **nhiều điểm tách**. Quy hoạch động giúp tránh việc duyệt số Catalan cây ngoặc, nhưng với công thức chuẩn vẫn có Θ(n³) phép thử. Đừng lẫn với:
-- **Số phép nhân ma trận ở mọi cây đầy đủ:** luôn là n−1.
-- **Số phép nhân vô hướng:** thay đổi theo kích thước trung gian, chính là giá trị muốn tối ưu.
-- **Thời gian tìm thứ tự tối ưu:** số phép thử DP, thường Θ(n³) theo công thức trên.
+There are `n` matrices, yet we must choose how to group **many subintervals** across **many split points**. DP avoids checking Catalan-many trees, but the standard recurrence still inspects Θ(n³) split candidates. Do not confuse:
+- **Number of matrix multiplications in any full tree:** always `n−1`.
+- **Number of scalar multiplications:** varies by intermediate sizes, which is what we minimize.
+- **Time to find the optimal order:** number of DP evaluations, Θ(n³) under this recurrence.
 
-Một cây luôn có đúng n−1 **nút nhân ma trận**, nhưng mỗi nút có thể tốn hàng nghìn hoặc hàng triệu phép nhân vô hướng khác nhau; vì vậy tối thiểu hóa **số nút** là vô nghĩa trong bài này.
+Every tree has exactly `n−1` **matrix-multiplication nodes**, yet each node can cost thousands or millions of different scalar operations; minimizing **node count** is meaningless here.
 
-## 13. Không thể chọn cặp rẻ nhất ngay lúc này rồi kỳ vọng tối ưu
+## 13. You Cannot Pick the Cheapest Immediate Pair and Expect Optimality
 
-Một heuristic dễ nghĩ: “tại mỗi bước, hãy nhân **hai ma trận kề nhau có chi phí thấp nhất** trước”. Nó có thể đúng trên một số ví dụ nhưng **không tối ưu tổng quát**.
+A tempting heuristic: "at each step, multiply the **two adjacent matrices with the smallest immediate cost** first." It works on some inputs, yet **is not optimal in general**.
 
-Phản ví dụ ba ma trận với:
+Three-matrix counterexample:
 
 ~~~text
 p = [4, 1, 100, 5]
@@ -693,25 +693,25 @@ A2: 1 x 100
 A3: 100 x 5
 ~~~
 
-Chi phí **nhân cặp ban đầu**:
+**Initial pairwise multiplication** costs:
 - \(A_1A_2\): `4×1×100 = 400`.
 - \(A_2A_3\): `1×100×5 = 500`.
 
-Heuristic “chọn cặp rẻ nhất trước” chọn \(A_1A_2\) vì 400 < 500. Nhưng:
-- \((A_1A_2)A_3\): bước đầu 400; bước sau `4×100×5=2000` → **tổng 2400**.
-- \(A_1(A_2A_3)\): bước đầu 500; bước sau `4×1×5=20` → **tổng 520**.
+The "cheapest pair first" heuristic picks \(A_1A_2\) because `400 < 500`. However:
+- \((A_1A_2)A_3\): first step 400; second step `4×100×5=2000` → **total 2400**.
+- \(A_1(A_2A_3)\): first step 500; second step `4×1×5=20` → **total 520**.
 
-**520 < 2400**, nên heuristic chọn cặp có chi phí nhân ngay thấp nhất là **sai**.
+**520 < 2400**, so picking the cheapest immediate adjacent pair is **wrong**.
 
-Lý do: một phép nhân rẻ ở hiện tại có thể tạo ra **ma trận trung gian rất rộng hoặc cao**, khiến các phép nhân sau đắt hơn nhiều. Quy hoạch động phải cân nhắc cả chi phí các đoạn con **và chi phí nhân kết quả trung gian**, không chỉ một phép nhân kế cận.
+Reason: a locally cheap multiplication can produce a **very wide or tall intermediate matrix**, making later multiplications far costlier. DP balances subinterval costs **together with the cost of multiplying intermediate results**, not just one adjacent pair.
 
-Ví dụ này cũng nhấn mạnh: một chiến lược “có vẻ hợp lý” không thể được gọi là tối ưu nếu không có chứng minh. Một phản ví dụ hợp lệ đủ bác bỏ khẳng định “mọi chuỗi đều tối ưu”.
+This also underscores that a "plausible-looking" strategy cannot be claimed optimal without proof. One valid counterexample refutes optimality across all inputs.
 
-## 14. Điều kiện tiền đề và những biến thể dễ nhầm
+## 14. Preconditions and Easily Confused Variants
 
-### 14.1. Chuỗi ma trận phải tương thích
+### 14.1. Matrix Chain Must Be Compatible
 
-Mô hình p gồm n+1 số dương tự bảo đảm kích thước:
+Representing dimensions as `n+1` positive integers `p` enforces compatibility:
 
 ~~~text
 A1: p0 x p1
@@ -720,133 +720,133 @@ A2: p1 x p2
 An: p(n-1) x pn
 ~~~
 
-Nếu đầu vào là danh sách các cặp `(rows[i],cols[i])` riêng biệt, phải kiểm tra `cols[i]==rows[i+1]` cho mọi i. Chẳng hạn \(10\times20\) và \(30\times5\) **không thể nhân trực tiếp**; không được gán bừa thành một dãy p liên tục.
+If input is given as separate `(rows[i],cols[i])` pairs, validate `cols[i]==rows[i+1]` for all `i`. For example, \(10\times20\) and \(30\times5\) **cannot be multiplied directly**; never pack them blindly into a continuous `p` array.
 
-### 14.2. Chỉ một ma trận, hoặc không có ma trận
+### 14.2. Single Matrix or Zero Matrices
 
-- **n=1:** một ma trận duy nhất, chi phí nhân vô hướng là 0; in `A1`.
-- **n=2:** chỉ có một cách tách, chi phí `p0*p1*p2`.
-- **n=0:** không có chuỗi nhân theo định nghĩa bài này. Mã Java từ chối `dimensions.length < 2`, thay vì truy cập `cost[0][-1]`.
+- **n=1:** single matrix, scalar multiplication cost is 0; output `A1`.
+- **n=2:** only one grouping, cost `p0*p1*p2`.
+- **n=0:** no multiplication chain under this problem's definition. The Java code rejects `dimensions.length < 2` rather than accessing `cost[0][-1]`.
 
-### 14.3. Kích thước 0, âm hoặc rất lớn
+### 14.3. Zero, Negative, or Huge Dimensions
 
-Trong bài học, mọi kích thước phải **dương**. Giá trị 0 hoặc âm không thuộc mô hình đã chọn; hàm validate từ chối. Trong các hệ thống toán học có thể định nghĩa ma trận suy biến với chiều 0, nhưng đó là quy ước khác, không nên tự động suy ra chi phí và trường hợp cơ sở của bài này.
+In this lesson, all dimensions must be **positive**. Zero or negative values lie outside the model; `validate` rejects them. Some mathematical systems define degenerate 0-dimension matrices, which use a different convention and should not be conflated with the base cases here.
 
-Nếu `p[i]` lớn, tích ba kích thước có thể vượt `int`, nên không được tính bằng int rồi gán vào long sau. Phải nâng sang long **trước** phép nhân và xử lý tràn long khi cần. Dữ liệu đủ lớn có thể đòi BigInteger hoặc một giới hạn tài nguyên riêng.
+If `p[i]` is large, the product of three dimensions can overflow `int`, so never multiply in `int` and assign to `long` afterward. Cast to `long` **before** multiplying and check `long` overflow. Massive inputs may require `BigInteger` or tighter constraints.
 
-### 14.4. Nhiều thứ tự cùng tối ưu
+### 14.4. Multiple Optimal Orders
 
-Với `p=[10,10,10,10]`, cả hai cách cho ba ma trận đều có tổng 2000. Không thể kết luận kết quả phải in đúng **một** chuỗi ngoặc nếu đề chỉ yêu cầu chi phí tối ưu. Khi kiểm thử, nên tách:
-- **Kiểm tra chi phí:** đúng một giá trị min.
-- **Kiểm tra cây:** hợp lệ, giữ thứ tự và có chi phí đúng bằng min.
-- **Kiểm tra chuỗi in chính xác:** chỉ áp dụng nếu quy tắc phá hòa đã được định nghĩa.
+For `p=[10,10,10,10]`, both groupings of three matrices cost 2000. Do not assert a **single** fixed parenthesization unless the specification defines a tie-breaking rule. In testing, separate:
+- **Cost check:** exact unique minimum value.
+- **Tree check:** valid grouping, preserves order, evaluates to the exact minimum cost.
+- **Exact string check:** apply only when tie-breaking is explicitly specified.
 
-### 14.5. Chi phí thời gian thực không nhất thiết tỷ lệ tuyệt đối số phép nhân
+### 14.5. Wall-Clock Runtime Need Not Scale Strictly with Scalar Multiplications
 
-Khi dùng CPU/GPU, nhân block, thư viện BLAS, nhân ma trận thưa hoặc thuật toán nhân nhanh, hai thứ tự có thể khác nhau về chi phí đọc/ghi, bộ nhớ đệm, song song hóa và lượng phép cộng. Bài DP chuẩn chỉ tối ưu **tổng số phép nhân vô hướng theo mô hình \(a b c\)**.
+On real CPUs/GPUs with blocking, BLAS libraries, sparse matrices, or fast matrix multiplication algorithms, two parenthesizations can differ in memory traffic, cache locality, parallelism, and additions. Standard DP optimizes only **scalar multiplications under the \(a b c\) model**.
 
-Nếu muốn tối ưu **đỉnh bộ nhớ**, **thời gian wall-clock**, **trung gian thưa** hoặc **kích thước tensor**, trạng thái và hàm mục tiêu có thể thay đổi. Không thể tự khẳng định chuỗi ngoặc tối thiểu phép nhân cũng luôn tối thiểu RAM hay chạy nhanh nhất trên mọi phần cứng.
+If you instead optimize **peak memory**, **wall-clock time**, **sparse intermediates**, or **tensor shapes**, states and objectives may change. Never claim the multiplication-minimal parenthesization always uses minimum RAM or runs fastest on all hardware.
 
-### 14.6. Cách đặt ngoặc khác việc đổi thứ tự ma trận
+### 14.6. Parenthesization vs. Reordering Matrices
 
-Tính kết hợp \((AB)C=A(BC)\) cho phép thay **vị trí dấu ngoặc**, không cho phép đổi thứ tự \((BA)C\). Đối với ma trận nói chung, \(AB\ne BA\), và đôi khi \(BA\) còn không xác định nếu kích thước không khớp. Trạng thái DP theo đoạn giữ nguyên thứ tự lá là bắt buộc.
+Associativity \((AB)C=A(BC)\) allows changing **parentheses**, not reordering to \((BA)C\). For matrices in general, \(AB\ne BA\), and \(BA\) might not even be defined when dimensions do not match. Contiguous-interval DP states preserving leaf order are mandatory.
 
-## 15. Các lỗi lập trình thường gặp và cách tránh
+## 15. Common Programming Bugs and How to Avoid Them
 
-| Lỗi | Hậu quả | Cách kiểm tra |
+| Bug | Consequence | Check |
 | --- | --- | --- |
-| Nhầm số ma trận n với số kích thước p | Sai kích thước bảng hoặc vượt chỉ số | `n=p.length-1` |
-| Dùng `p[i]*p[k]*p[j]` trong mã 0-based | Sai chi phí ở nút gốc | Mã 0-based dùng `p[i]*p[k+1]*p[j+1]` |
-| Đọc `cost[i][j]` trước khi đoạn con sẵn sàng | Chi phí sai do ô 0 mặc định | Điền theo `length` tăng |
-| Quên `m[i][i]=0` | Tính sai base case | Một ma trận không cần nhân |
-| Chỉ thử k ở giữa | Bỏ qua thứ tự tối ưu lệch | Thử tất cả `i<=k<j` |
-| Chọn phép nhân cặp rẻ nhất tại thời điểm hiện tại | Có thể không tối ưu | Dùng phản ví dụ p=[4,1,100,5] |
-| Không lưu split | Có chi phí nhưng không thể in một thứ tự tối ưu từ bảng cuối | Lưu `split[i][j]` lúc cập nhật |
-| Dùng `<=` khi muốn giữ k nhỏ nhất | Dấu ngoặc đổi khi hòa | Chỉ cập nhật với `<` |
-| Lấy `Long.MAX_VALUE` làm sentinel rồi không ghi ứng viên bằng nó | split có thể chưa có giá trị | Dùng cờ `found` |
-| Tính phép nhân trong int | Tràn trước khi gán long | Ép long trước và kiểm tra overflow |
-| Khôi phục dấu ngoặc sai khoảng | Lặp lá, bỏ lá hoặc đệ quy vô hạn | [i,k] và [k+1,j] |
-| Giả định DP tính ma trận tích | Hiểu sai đầu ra | DP chỉ tìm chi phí + thứ tự |
-| Tối ưu số bước nhân ma trận n−1 | Đại lượng không thay đổi giữa các cây | Tối ưu số phép nhân **vô hướng** |
-| Tuyên bố luôn nhanh nhất khi chạy thật | Bỏ qua mô hình bộ nhớ và thư viện | Nói rõ giả thiết mô hình \(abc\) |
+| Confusing matrix count `n` with length of `p` | Wrong table size or out-of-bounds | `n=p.length-1` |
+| Using `p[i]*p[k]*p[j]` in 0-based code | Wrong root cost | 0-based code uses `p[i]*p[k+1]*p[j+1]` |
+| Reading `cost[i][j]` before subintervals are ready | Wrong cost from default 0s | Fill by increasing `length` |
+| Forgetting `m[i][i]=0` | Broken base cases | One matrix requires zero multiplications |
+| Testing only midpoint `k` | Misses skewed optimal groupings | Try all `i<=k<j` |
+| Picking cheapest immediate pair | Non-optimal globally | Test counterexample `p=[4,1,100,5]` |
+| Not saving `split` | Have cost but cannot print optimal order | Save `split[i][j]` on updates |
+| Using `<=` when keeping smallest `k` | Breaks tie-breaking policy | Update only on strict `<` |
+| Using `Long.MAX_VALUE` sentinel without tracking `found` | Drops valid candidate equal to `Long.MAX_VALUE` | Use a `found` flag |
+| Multiplying in `int` | Overflows before widening to `long` | Cast to `long` first and check overflow |
+| Reconstructing wrong subintervals | Duplicate/missing leaves or infinite recursion | `[i,k]` and `[k+1,j]` |
+| Thinking DP computes the product matrix | Misunderstands output | DP only finds cost + order |
+| Minimizing the `n−1` matrix multiplications | Constant across all trees | Minimize **scalar** multiplications |
+| Claiming always fastest at runtime | Ignores memory hierarchy and libraries | State the \(abc\) cost-model assumption |
 
-### Một lỗi phụ thuộc ít được chú ý
+### An Overlooked Dependency Bug
 
-Có người viết vòng `i` tăng từ 0 đến n−1, rồi `j` tăng từ i đến n−1, và tin rằng hai đoạn con của mọi điểm tách đã được điền. Điều này **không được bảo đảm**, vì `cost[k+1][j]` có thể nằm ở hàng lớn hơn i **chưa được tính**. Cần dùng vòng **length** tăng dần, hoặc một thứ tự có chứng minh khác, thay vì dựa vào thứ tự duyệt bảng tùy ý.
+People sometimes loop `i` from `0` to `n−1`, then `j` from `i` to `n−1`, assuming both subintervals of every split are already filled. That is **not guaranteed**, because `cost[k+1][j]` sits in a row greater than `i` that **has not yet been computed**. Always loop by increasing **length** or another proven topological order, rather than an arbitrary table scan.
 
-## 16. Kiểm thử tính đúng và đối chiếu bằng brute force
+## 16. Testing Correctness and Brute-Force Verification
 
-Bộ kiểm thử nên gồm:
-- **Một ma trận:** chi phí 0, dấu ngoặc chỉ là A1.
-- **Hai ma trận:** chi phí đúng bằng tích ba kích thước.
-- **Ba ma trận lệch kích thước:** xác minh hai cách ngoặc có chi phí khác nhau.
-- **Mọi chiều bằng nhau:** có nhiều cách tối ưu, kiểm tra chính sách phá hòa.
-- **Kích thước bằng 1:** bắt lỗi lập chỉ số và xử lý các chi phí nhỏ.
-- **Dãy dài hơn:** kiểm tra đoạn con nhiều tầng, như p có bảy số cho sáu ma trận.
-- **Dữ liệu không hợp lệ:** null, p chỉ có một phần tử, chiều 0 hoặc âm, từ chối theo hợp đồng.
-- **Chi phí lớn:** kiểm tra overflow long hoặc chọn dùng BigInteger, không để im lặng thành số âm.
-- **Vị trí tách không ở giữa:** ví dụ phản ví dụ greedy hoặc chuỗi có kích thước rất khác nhau.
+A test suite should include:
+- **One matrix:** cost 0, parenthesization `A1`.
+- **Two matrices:** cost equals product of all three dimensions.
+- **Three skewed matrices:** verifies both groupings have different costs.
+- **All equal dimensions:** multiple optimal groupings, verifies tie-breaking.
+- **Dimension 1:** catches indexing bugs and tiny products.
+- **Longer chains:** tests multi-level subintervals, e.g., 7 dimensions for 6 matrices.
+- **Invalid inputs:** null, single-element `p`, zero/negative dimensions rejected per contract.
+- **Large costs:** verifies `long` overflow detection or `BigInteger`, never silent wrap-around.
+- **Off-center splits:** greedy counterexamples or wildly varying dimensions.
 
-Một oracle đơn giản trên n rất nhỏ là **đệ quy thử mọi điểm tách** mà không ghi nhớ kết quả. Vì mỗi điểm tách sinh hai cây con, oracle liệt kê mọi cấu trúc cây ngoặc; lấy min các chi phí là đáp án chuẩn cho miền nhỏ.
+A simple oracle for tiny `n` **recursively tests every split** without memoization. Because each split spawns two subtrees, the oracle enumerates every valid parenthesization tree; taking the minimum cost gives ground truth on small inputs.
 
-Chương trình Java đi kèm đã đối chiếu **1089 dãy kích thước** với oracle này. Một phép kiểm thử mạnh hơn có thể tái tính chi phí trực tiếp từ **chuỗi split** và xác nhận:
-1. Mọi ma trận xuất hiện đúng một lần theo thứ tự.
-2. Mọi phép nhân có kích thước hợp lệ.
-3. Tổng chi phí của cây khớp `minMultiplications`.
+The accompanying Java program verifies **1089 dimension sequences** against this oracle. An even stronger check recomputes cost directly from the **split tree** and verifies:
+1. Every matrix appears once in order.
+2. Every multiplication has compatible dimensions.
+3. The tree's total cost equals `minMultiplications`.
 
-**Một triệu ca đúng không thay thế chứng minh tổng quát**, nhưng cùng với bất biến, kiểm thử giúp phát hiện bug cài đặt và các trường hợp biên.
+**A million passing tests do not replace a general proof**, yet together with invariants they catch implementation bugs and edge cases.
 
-## 17. Bài tập tự luyện và đáp án
+## 17. Practice Exercises and Answers
 
-**Bài 1 — hai cách đặt ngoặc.** Cho p=[10,30,5,60]. Tính chi phí của \((A_1A_2)A_3\) và \(A_1(A_2A_3)\).
+**Exercise 1 — Two parenthesizations.** Given `p=[10,30,5,60]`, compute the costs of \((A_1A_2)A_3\) and \(A_1(A_2A_3)\).
 
-*Đáp án:* Cách trái là `10×30×5 + 10×5×60 = 4500`; cách phải là `30×5×60 + 10×30×60 = 27000`. Tối ưu là 4500.
+*Answer:* Left grouping costs `10×30×5 + 10×5×60 = 4500`; right grouping costs `30×5×60 + 10×30×60 = 27000`. Optimal is 4500.
 
-**Bài 2 — điền bảng hai độ dài.** Cho p=[5,10,3,12]. Tính `m[1][2]` và `m[2][3]`.
+**Exercise 2 — Filling length-2 entries.** Given `p=[5,10,3,12]`, compute `m[1][2]` and `m[2][3]`.
 
-*Đáp án:* `m[1][2]=5×10×3=150`; `m[2][3]=10×3×12=360`.
+*Answer:* `m[1][2]=5×10×3=150`; `m[2][3]=10×3×12=360`.
 
-**Bài 3 — chọn điểm tách.** Với p=[5,10,3,12], tính `m[1][3]` qua hai giá trị k.
+**Exercise 3 — Choosing the split.** For `p=[5,10,3,12]`, compute `m[1][3]` over both `k` values.
 
-*Đáp án:* k=1: `0+360+5×10×12=960`. k=2: `150+0+5×3×12=330`. Vậy `m[1][3]=330`, thứ tự `((A1A2)A3)`.
+*Answer:* `k=1`: `0+360+5×10×12=960`. `k=2`: `150+0+5×3×12=330`. Hence `m[1][3]=330`, order `((A1A2)A3)`.
 
-**Bài 4 — hiểu base case.** Nếu có đúng một ma trận A1 kích thước 7×11, vì sao chi phí tối ưu là 0 chứ không phải 77?
+**Exercise 4 — Understanding the base case.** With one matrix `A1` of size `7×11`, why is the optimal cost 0 rather than 77?
 
-*Đáp án:* Không cần nhân A1 với ma trận nào. Số 77 là số phần tử trong ma trận, không phải số phép nhân vô hướng để tính chuỗi.
+*Answer:* `A1` does not need to be multiplied by any other matrix. 77 is the element count of the matrix, not the scalar multiplications to compute the chain.
 
-**Bài 5 — mô phỏng split.** Dãy sáu ma trận với p=[30,35,15,5,10,20,25] có `split[1][6]=3`, `split[1][3]=1`, `split[4][6]=5`. Viết dấu ngoặc đầy đủ.
+**Exercise 5 — Tracing `split`.** A six-matrix chain with `p=[30,35,15,5,10,20,25]` has `split[1][6]=3`, `split[1][3]=1`, `split[4][6]=5`. Write the full parenthesization.
 
-*Đáp án:* `((A1(A2A3))((A4A5)A6))`. Chi phí tổng tối ưu 15125.
+*Answer:* `((A1(A2A3))((A4A5)A6))`. Total optimal cost 15125.
 
-**Bài 6 — phản ví dụ greedy.** Với p=[4,1,100,5], việc chọn cặp kề có chi phí nhân ngay nhỏ nhất trước cho đáp án gì? Tối ưu là gì?
+**Exercise 6 — Greedy counterexample.** For `p=[4,1,100,5]`, what does picking the cheapest immediate adjacent pair give? What is optimal?
 
-*Đáp án:* Greedy chọn A1A2 tốn 400 rồi nhân với A3 tốn 2000, tổng 2400. Chọn A2A3 trước tốn 500 rồi A1 nhân kết quả tốn 20, tổng tối ưu 520.
+*Answer:* Greedy picks `A1A2` costing 400, then multiplies by `A3` costing 2000, total 2400. Picking `A2A3` first costs 500, then `A1` times that result costs 20, optimal total 520.
 
-**Bài 7 — độ phức tạp.** Vì sao số trạng thái O(n²) nhưng thời gian lại O(n³)?
+**Exercise 7 — Complexity.** Why are there O(n²) states yet O(n³) runtime?
 
-*Đáp án:* Mỗi đoạn [i,j] cần thử tới j−i điểm tách k. Tổng số ứng viên trên mọi độ dài là \((n^3-n)/6\), nên thời gian Θ(n³).
+*Answer:* Each interval `[i,j]` tests `j−i` split points `k`. Summing candidates over all lengths gives \((n^3-n)/6\), so runtime is Θ(n³).
 
-**Bài 8 — 0-based với Java.** Cho dimensions=[10,30,5,60], đoạn `i=0, j=2`, tách `k=1`. Chi phí nút gốc theo công thức 0-based là gì?
+**Exercise 8 — 0-based Java indexing.** Given `dimensions=[10,30,5,60]`, interval `i=0, j=2`, split `k=1`, what is the root node cost under the 0-based formula?
 
-*Đáp án:* `p[0]*p[2]*p[3] = 10×5×60 = 3000`. Kết hợp với đoạn trái tốn 1500 được tổng 4500.
+*Answer:* `p[0]*p[2]*p[3] = 10×5×60 = 3000`. Combined with the left interval cost 1500, total is 4500.
 
-**Bài 9 — hòa chi phí.** Ba ma trận 10×10 có mấy cách đặt ngoặc, và chi phí của chúng?
+**Exercise 9 — Tied costs.** Three `10×10` matrices have how many parenthesizations, and what are their costs?
 
-*Đáp án:* Hai cách, cả hai đều có chi phí \(1000+1000=2000\). Nếu duyệt k tăng và cập nhật khi nhỏ hơn nghiêm ngặt, chọn k=1 trong hệ 1-based, in `(A1(A2A3))`.
+*Answer:* Two parenthesizations, both costing \(1000+1000=2000\). When trying `k` in ascending order and updating only on strict inequality, `k=1` (1-based) is kept, printing `(A1(A2A3))`.
 
-**Bài 10 — biến thể mục tiêu.** Nếu đề yêu cầu ít bộ nhớ trung gian nhất thay vì ít phép nhân vô hướng nhất, có thể dùng nguyên m[i][j] và công thức min chi phí như trên không?
+**Exercise 10 — Alternative objective.** If a problem asks to minimize intermediate memory instead of scalar multiplications, can you reuse `m[i][j]` and the same min-cost formula unchanged?
 
-*Đáp án:* Không tự động. Kích thước và thời gian sống của các trung gian phụ thuộc lịch thực thi; có thể cần trạng thái hoặc hàm mục tiêu mới, thậm chí phải xét đánh đổi nhiều tiêu chí.
+*Answer:* Not automatically. Intermediate buffer sizes and lifetimes depend on execution scheduling; a new state or objective—or multi-criteria trade-offs—may be needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Bài toán:** tìm cách đặt ngoặc cho \(A_1A_2\cdots A_n\) theo **thứ tự cố định**, giảm tổng số phép nhân vô hướng.
-- **Dữ liệu:** \(A_i\) có kích thước \(p_{i-1}\times p_i\), nên chỉ cần dãy kích thước p dài n+1.
-- **Trạng thái:** `m[i][j]` là chi phí tối ưu của đoạn \(A_i\cdots A_j\); `m[i][i]=0`.
-- **Chuyển:** thử mọi k giữa i và j−1, lấy `m[i][k]+m[k+1][j]+p[i-1]*p[k]*p[j]`.
-- **Thứ tự tính:** tăng **độ dài đoạn**, vì các đoạn con ngắn hơn phải có giá trị trước.
-- **Khôi phục:** lưu `split[i][j]`, đệ quy in hai cây con theo dấu ngoặc.
-- **Độ phức tạp chuẩn:** Θ(n³) thời gian, Θ(n²) bộ nhớ cho hai bảng.
-- **Đúng đắn:** chứng minh quy nạp theo độ dài đoạn và tính tối ưu của hai cây con.
-- **Không dùng greedy tùy ý:** cặp rẻ nhất ở bước hiện tại có thể dẫn tới chi phí toàn chuỗi rất lớn.
-- **Không đánh đồng mô hình:** min phép nhân vô hướng không mặc nhiên là min bộ nhớ, I/O hoặc wall-clock; Java 0-based cần công thức chỉ số đúng và kiểm tra tràn số.
+- **Problem:** find a parenthesization of \(A_1A_2\cdots A_n\) in **fixed order** minimizing scalar multiplications.
+- **Input:** \(A_i\) has size \(p_{i-1}\times p_i\), so only the `n+1`-length dimension array `p` is needed.
+- **State:** `m[i][j]` is the optimal cost for \(A_i\cdots A_j\); `m[i][i]=0`.
+- **Transition:** test every `k` from `i` to `j−1`, taking `m[i][k]+m[k+1][j]+p[i-1]*p[k]*p[j]`.
+- **Evaluation order:** increasing **chain length**, ensuring shorter subintervals are already computed.
+- **Reconstruction:** store `split[i][j]` and recursively parenthesize both subtrees.
+- **Standard complexity:** Θ(n³) time, Θ(n²) space for the two tables.
+- **Correctness:** induction on chain length using optimal substructure of both subtrees.
+- **No naive greedy:** the cheapest immediate pair can cause huge total chain costs.
+- **Do not conflate models:** minimum scalar multiplications need not minimize memory, I/O, or wall-clock time; 0-based Java requires exact index offsets and overflow checks.

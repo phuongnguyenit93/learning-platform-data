@@ -1,19 +1,19 @@
-# Ánh xạ JSON bằng Jackson hoặc JSON-B và kiểu document
+# JSON Mapping with Jackson or JSON-B and Document Types
 
-Khi dùng Elasticsearch Java API Client, ứng dụng thường làm việc với các đối tượng Java như Product, Order hoặc Customer, trong khi Elasticsearch lưu document dưới dạng JSON trong trường _source. Lớp chuyển đổi giữa hai thế giới này quyết định một object Java được serialize thành JSON như thế nào và JSON được deserialize trở lại thành kiểu Java nào.
+When using the Elasticsearch Java API Client, applications typically work with Java objects such as `Product`, `Order`, or `Customer`, while Elasticsearch stores documents as JSON in the `_source` field. The conversion layer between these two worlds determines how a Java object is serialized into JSON and what Java type JSON is deserialized back into.
 
-Java API Client dùng abstraction **JsonpMapper** để ánh xạ object Java và JSON. Hai lựa chọn phổ biến là **JacksonJsonpMapper** và **JsonbJsonpMapper**. Chọn mapper phù hợp giúp kiểm soát tên field, kiểu ngày giờ, số thập phân, enum, collection và các field mở rộng. Cần phân biệt việc ánh xạ JSON của client với mapping của Elasticsearch: một bên quyết định cách chuyển đổi object, bên còn lại quyết định cách Elasticsearch index và tìm kiếm từng field.
+The Java API Client uses the **JsonpMapper** abstraction to map between Java objects and JSON. Two common options are **JacksonJsonpMapper** and **JsonbJsonpMapper**. Choosing the right mapper helps control field names, date/time types, decimals, enums, collections, and extension fields. It is important to distinguish client-side JSON mapping from Elasticsearch server-side mapping: one determines how objects are converted, while the other determines how Elasticsearch indexes and searches each field.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Java API Client**, bài này tập trung vào Jackson, JSON-B và cách thiết kế kiểu document Java khớp với schema Elasticsearch.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search; it also covers practical shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Within the **Java API Client** chapter, this lesson focuses on Jackson, JSON-B, and designing Java document types that match the Elasticsearch schema.
 
-## 1. Phân biệt JSON mapper và Elasticsearch mapping
+## 1. Distinguishing JSON Mapper and Elasticsearch Mapping
 
-Có hai lớp ánh xạ khác nhau trong một lần index document:
+There are two distinct mapping layers involved in indexing a document:
 
-1. **JSON mapper ở phía Java:** chuyển object Java thành JSON để gửi qua REST API; khi đọc response, mapper chuyển JSON trong _source thành object Java.
-2. **Elasticsearch mapping ở phía server:** quy định cách mỗi field được index, lưu trữ, phân tích và truy vấn, ví dụ keyword, text, date, long, double, object hoặc nested.
+1. **Java-side JSON mapper:** converts Java objects to JSON to send over the REST API; when reading responses, the mapper converts JSON in `_source` into Java objects.
+2. **Elasticsearch server-side mapping:** defines how each field is indexed, stored, analyzed, and queried—for example `keyword`, `text`, `date`, `long`, `double`, `object`, or `nested`.
 
-Ví dụ, Java object có field **createdAt**. Jackson có thể serialize field đó thành JSON key **created_at**. Elasticsearch mapping vẫn cần khai báo **created_at** là date nếu ứng dụng muốn range query và sort theo thời gian.
+For example, a Java object has a field **createdAt**. Jackson can serialize that field into the JSON key **created_at**. Elasticsearch mapping still needs to declare **created_at** as `date` if the application wants range queries and sorting by time.
 
 ~~~json
 PUT products
@@ -44,29 +44,29 @@ PUT products
 }
 ~~~
 
-Mapper không tự tạo ra mapping Elasticsearch theo mọi quy tắc của ứng dụng. Nếu Java serialize price thành chuỗi trong khi Elasticsearch mapping price là số, document có thể bị từ chối hoặc tạo ra dữ liệu không như mong muốn. Nếu tên JSON là createdAt nhưng mapping và query dùng created_at, ứng dụng có thể lưu field sai tên và không truy vấn được như thiết kế.
+The mapper does not automatically create an Elasticsearch mapping conforming to every application rule. If Java serializes `price` as a string while Elasticsearch maps `price` as numeric, documents may be rejected or produce unintended data. If the JSON key is `createdAt` while the mapping and queries use `created_at`, the application may store the field under the wrong name and fail to query it as designed.
 
-Vì vậy, cần thống nhất ba thứ: tên property trong Java, tên key trong JSON và tên field trong Elasticsearch mapping.
+Therefore, three things must align: the property name in Java, the key name in JSON, and the field name in the Elasticsearch mapping.
 
-## 2. JsonpMapper trong Java API Client
+## 2. JsonpMapper in the Java API Client
 
-Java API Client dùng JSON-P làm lớp giao tiếp JSON ở mức thấp. **JsonpMapper** cung cấp cách chuyển đổi các kiểu Java tùy chỉnh sang JSON-P và ngược lại. Các kiểu request/response do client sinh ra đã có serializer/deserializer riêng; mapper đặc biệt quan trọng khi ứng dụng gửi hoặc nhận object domain của chính mình.
+The Java API Client uses JSON-P as its low-level JSON interface layer. **JsonpMapper** provides a way to convert custom Java types to JSON-P and vice versa. Request/response types generated by the client already have their own serializers/deserializers; the mapper is especially important when the application sends or receives its own domain objects.
 
-Các implementation thường dùng:
+Common implementations:
 
-- **JacksonJsonpMapper:** dùng Jackson ObjectMapper và hệ sinh thái annotation/module của Jackson.
-- **JsonbJsonpMapper:** dùng Jakarta JSON Binding (JSON-B) và cấu hình Jsonb.
-- **JsonpMapper tùy chỉnh:** có thể dùng khi ứng dụng cần một cơ chế serialize/deserialize khác hoặc có quy tắc đặc thù.
+- **JacksonJsonpMapper:** uses Jackson's `ObjectMapper` and Jackson's ecosystem of annotations/modules.
+- **JsonbJsonpMapper:** uses Jakarta JSON Binding (JSON-B) and `Jsonb` configuration.
+- **Custom JsonpMapper:** can be used when the application needs a different serialization/deserialization mechanism or specialized rules.
 
-Cần chọn một mapper nhất quán cho transport. Không nên serialize một kiểu document bằng quy tắc riêng của ứng dụng, rồi deserialize bằng một mapper khác với cấu hình khác mà không có kiểm thử round-trip.
+Choose one consistent mapper for the transport. Do not serialize a document type with application-specific custom rules and then deserialize it with another mapper configured differently without round-trip tests.
 
-## 3. Cấu hình JacksonJsonpMapper
+## 3. Configuring JacksonJsonpMapper
 
-Jackson thường được chọn trong ứng dụng Java vì hỗ trợ phong phú cho POJO, annotation, module Java Time, custom serializer/deserializer và cấu hình tương thích schema.
+Jackson is commonly chosen in Java applications for its rich support for POJOs, annotations, Java Time modules, custom serializers/deserializers, and schema-compatibility settings.
 
-### Dependency cần thiết
+### Required dependencies
 
-Ví dụ Maven với Elasticsearch Java API Client và Jackson:
+Maven example with the Elasticsearch Java API Client and Jackson:
 
 ~~~xml
 <dependencies>
@@ -87,11 +87,11 @@ Ví dụ Maven với Elasticsearch Java API Client và Jackson:
 </dependencies>
 ~~~
 
-Ví dụ giả định dự án quản lý phiên bản bằng BOM hoặc dependency management. Sử dụng phiên bản Elasticsearch Java API Client tương thích với phiên bản cluster và dependency Jackson được quản lý nhất quán. Tránh khai báo nhiều phiên bản Jackson khác nhau do các thư viện kéo theo.
+The example assumes the project manages versions via a BOM or dependency management. Use an Elasticsearch Java API Client version compatible with the cluster version and manage Jackson dependencies consistently. Avoid pulling in multiple differing Jackson versions transitively via other libraries.
 
-### Tạo ObjectMapper và transport
+### Creating ObjectMapper and transport
 
-Ví dụ cấu hình Jackson cho Java Time và tên ngày giờ:
+Example configuring Jackson for Java Time and date/time formatting:
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -124,19 +124,19 @@ ElasticsearchTransport transport = new RestClientTransport(
 ElasticsearchClient client = new ElasticsearchClient(transport);
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- **JavaTimeModule** hỗ trợ các kiểu ngày giờ thuộc java.time.
-- **WRITE_DATES_AS_TIMESTAMPS** được tắt để ngày giờ thường được serialize thành chuỗi ISO thay vì số timestamp.
-- **FAIL_ON_UNKNOWN_PROPERTIES** được tắt để Jackson bỏ qua property không có trong POJO khi đọc document cũ hoặc document có field mới. Đây là lựa chọn tương thích schema; nếu cần phát hiện schema drift nghiêm ngặt, giữ chế độ strict hoặc kiểm tra riêng thay vì âm thầm bỏ qua field.
+- **JavaTimeModule** supports date/time types in `java.time`.
+- **WRITE_DATES_AS_TIMESTAMPS** is disabled so dates/times are serialized as ISO strings rather than numeric timestamps.
+- **FAIL_ON_UNKNOWN_PROPERTIES** is disabled so Jackson ignores properties absent from the POJO when reading older documents or documents with new fields. This is a schema-compatibility choice; if strict schema drift detection is needed, keep strict mode or validate separately instead of silently ignoring fields.
 
-Đoạn kết nối dùng RestClientTransport phổ biến trong các phiên bản Java API Client tương ứng. Với phiên bản client mới hoặc kiến trúc kết nối khác, hãy dùng transport được tài liệu phiên bản đó khuyến nghị. Trong production, cấu hình TLS, xác thực, timeout và connection pool phù hợp; không dùng HTTP không mã hóa như ví dụ localhost.
+The connection snippet uses `RestClientTransport`, which is common in the corresponding Java API Client versions. For newer client versions or different connection architectures, use the transport recommended by that version's documentation. In production, configure TLS, authentication, timeouts, and connection pools properly; do not use unencrypted HTTP like the `localhost` example.
 
-ObjectMapper có thể được chia sẻ giữa các request sau khi đã cấu hình xong. Không thay đổi cấu hình mapper liên tục khi client đang xử lý đồng thời.
+`ObjectMapper` can be shared across requests once configured. Do not continuously mutate mapper configuration while the client is processing requests concurrently.
 
-## 4. Thiết kế kiểu document Java
+## 4. Designing Java Document Types
 
-Một kiểu document nên phản ánh schema nghiệp vụ và mapping Elasticsearch. Ví dụ sản phẩm có SKU, tên, giá, trạng thái, thời điểm tạo và danh sách tag.
+A document type should reflect the business schema and Elasticsearch mapping. For example, a product has an SKU, name, price, status, creation timestamp, and list of tags.
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -189,30 +189,30 @@ public enum ProductStatus {
 }
 ~~~
 
-Các public field giúp ví dụ ngắn gọn. Trong dự án thực tế, có thể dùng private field với getter/setter, constructor hoặc record nếu phiên bản Jackson/JSON-B và cấu hình ứng dụng hỗ trợ. Dùng annotation tương ứng để giữ tên JSON nhất quán.
+Public fields keep the example concise. In real projects, you can use private fields with getters/setters, constructors, or records if the Jackson/JSON-B version and application configuration support them. Use the appropriate annotations to keep JSON names consistent.
 
-Với Jackson, **JsonProperty** chỉ định tên property trong JSON. Với JSON-B, **JsonbProperty** thực hiện vai trò tương tự. Có thể đặt cả hai annotation trên cùng property nếu một model được dùng bởi cả hai mapper; nếu không, nên giữ model tách biệt theo chuẩn serialize của dự án.
+With Jackson, **JsonProperty** specifies the property name in JSON. With JSON-B, **JsonbProperty** serves the same role. Both annotations can be placed on the same property if a model is used by both mappers; otherwise, keep models aligned with the project's single serialization standard.
 
-### Vì sao dùng BigDecimal cho tiền?
+### Why use BigDecimal for money?
 
-Giá trị tiền thường cần quy tắc chính xác về thập phân. **BigDecimal** giữ biểu diễn thập phân ở phía Java tốt hơn double. Ở Elasticsearch, có thể chọn scaled_float với scaling_factor phù hợp, hoặc một kiểu số khác theo yêu cầu truy vấn và độ chính xác.
+Monetary values typically require exact decimal rules. **BigDecimal** preserves decimal representation on the Java side better than `double`. In Elasticsearch, you can choose `scaled_float` with an appropriate `scaling_factor`, or another numeric type depending on query and precision requirements.
 
-Ví dụ mapping scaled_float với hệ số 100 biểu diễn hai chữ số thập phân. Ứng dụng cần quy định rõ cách làm tròn trước khi index; không dựa vào phép chuyển đổi ngầm để quyết định nghiệp vụ tài chính.
+For example, a `scaled_float` mapping with a factor of `100` represents two decimal places. The application must explicitly define rounding rules before indexing; do not rely on implicit conversions to govern financial business logic.
 
-### Kiểu ngày giờ
+### Date and time types
 
-- **Instant:** phù hợp cho một thời điểm tuyệt đối, thường serialize thành ISO-8601 UTC, ví dụ 2026-11-29T10:30:00Z.
-- **LocalDate:** phù hợp cho ngày lịch không có thời gian hoặc timezone, ví dụ ngày sinh hoặc ngày hiệu lực.
-- **OffsetDateTime:** giữ offset đi kèm thời điểm; cần thống nhất việc chuẩn hóa trước khi lưu.
-- **LocalDateTime:** không chứa timezone, do đó cần quy ước rõ nếu dùng làm thời điểm trong hệ thống phân tán.
+- **Instant:** suitable for an absolute point in time, typically serialized as UTC ISO-8601, e.g., `2026-11-29T10:30:00Z`.
+- **LocalDate:** suitable for calendar dates without time or timezone, e.g., date of birth or effective date.
+- **OffsetDateTime:** preserves the offset alongside the instant; standardize normalization before storing.
+- **LocalDateTime:** contains no timezone, so establish a clear convention if used for timestamps in a distributed system.
 
-Elasticsearch date lưu giá trị thời gian dưới dạng số nội bộ và hỗ trợ các format đầu vào được khai báo. Nên dùng Instant cho timestamp sự kiện, thống nhất UTC và khai báo format date rõ ràng.
+Elasticsearch `date` fields store time values internally as numbers and support declared input formats. Use `Instant` for event timestamps, standardize on UTC, and declare date formats explicitly.
 
-## 5. Ánh xạ tên field và cấu trúc JSON
+## 5. Mapping Field Names and JSON Structure
 
-Tên property Java thường dùng camelCase, trong khi index có thể dùng snake_case. Cần đảm bảo mapper tạo đúng key JSON.
+Java property names typically use `camelCase`, whereas indices may use `snake_case`. Ensure the mapper produces the exact JSON keys expected.
 
-Ví dụ model có property **createdAt** nhưng JSON cần **created_at**:
+For example, the model has property **createdAt** while JSON needs **created_at**:
 
 ~~~java
 public class OrderDocument {
@@ -225,7 +225,7 @@ public class OrderDocument {
 }
 ~~~
 
-JSON mong đợi:
+Expected JSON:
 
 ~~~json
 {
@@ -235,15 +235,15 @@ JSON mong đợi:
 }
 ~~~
 
-Nếu schema dùng snake_case cho mọi field, có thể cấu hình naming strategy của Jackson thay vì annotate từng property. Tuy nhiên, naming strategy cũng phải được kiểm tra với các acronym, tên viết tắt và field ngoại lệ. Không đổi naming strategy sau khi đã có dữ liệu mà chưa kiểm tra tác động tới index và query.
+If the schema uses `snake_case` for all fields, you can configure Jackson's naming strategy instead of annotating every property. However, naming strategies must also be tested against acronyms, abbreviations, and exception fields. Do not change the naming strategy after data already exists without checking its impact on the index and queries.
 
-JSON-B hỗ trợ naming strategy thông qua cấu hình tương ứng của provider, nhưng cách đặt tên và khả năng tùy chỉnh phụ thuộc implementation. Khi tên field là hợp đồng dữ liệu quan trọng, annotation tường minh giúp tránh thay đổi ngoài ý muốn.
+JSON-B supports naming strategies through provider-specific configuration, though naming behavior and customization depend on the implementation. When field names are critical data contracts, explicit annotations prevent unintended changes.
 
-## 6. Cấu hình JSON-B bằng JsonbJsonpMapper
+## 6. Configuring JSON-B with JsonbJsonpMapper
 
-JSON-B là chuẩn binding JSON của Jakarta. **JsonbJsonpMapper** cho phép Java API Client sử dụng một instance **Jsonb** để chuyển đổi kiểu Java tùy chỉnh.
+JSON-B is Jakarta's JSON binding standard. **JsonbJsonpMapper** allows the Java API Client to use a **Jsonb** instance to convert custom Java types.
 
-Dependency minh họa:
+Illustrative dependencies:
 
 ~~~xml
 <dependency>
@@ -257,7 +257,7 @@ Dependency minh họa:
 </dependency>
 ~~~
 
-Tạo Jsonb và mapper:
+Creating `Jsonb` and the mapper:
 
 ~~~java
 import co.elastic.clients.json.JsonpMapper;
@@ -281,11 +281,11 @@ ElasticsearchTransport transport = new RestClientTransport(
 ElasticsearchClient client = new ElasticsearchClient(transport);
 ~~~
 
-Ví dụ bật **withNullValues(true)** để yêu cầu JSON-B ghi cả property null trong JSON. Nếu ứng dụng muốn bỏ field null, có thể cấu hình ngược lại. Cần chọn một quy ước thống nhất vì JSON không có field, field có giá trị null và field có giá trị mặc định có thể mang ý nghĩa nghiệp vụ khác nhau.
+The example enables **withNullValues(true)** to instruct JSON-B to write null properties into JSON as well. If the application prefers omitting null fields, configure the opposite. Choose a consistent convention because a missing field, a field with `null`, and a field with a default value can carry different business meanings.
 
-### Adapter cho kiểu ngày giờ
+### Adapter for date/time types
 
-Khi provider JSON-B hoặc phiên bản thư viện chưa hỗ trợ kiểu java.time theo định dạng mong muốn, có thể đăng ký adapter tường minh. Ví dụ chuyển Instant thành chuỗi ISO:
+When the JSON-B provider or library version does not support `java.time` types in the desired format, you can register an explicit adapter. For example, converting `Instant` to an ISO string:
 
 ~~~java
 import jakarta.json.bind.adapter.JsonbAdapter;
@@ -306,7 +306,7 @@ public class InstantAdapter
 }
 ~~~
 
-Đăng ký adapter:
+Registering the adapter:
 
 ~~~java
 Jsonb jsonb = JsonbBuilder.create(
@@ -316,24 +316,24 @@ Jsonb jsonb = JsonbBuilder.create(
 );
 ~~~
 
-Adapter giúp định nghĩa rõ format và cách parse. Cần kiểm thử dữ liệu có timezone, dữ liệu thiếu timezone, null và chuỗi không hợp lệ. Không dùng adapter để âm thầm sửa ngày giờ sai nếu nghiệp vụ cần từ chối dữ liệu đó.
+Adapters make the format and parsing behavior explicit. Test data with timezones, data missing timezones, nulls, and invalid strings. Do not use adapters to silently fix malformed dates if business rules require rejecting that data.
 
-### Chọn Jackson hay JSON-B?
+### Choosing Jackson or JSON-B?
 
-| Tiêu chí | Jackson | JSON-B |
+| Criterion | Jackson | JSON-B |
 |---|---|---|
-| Hệ sinh thái | Phổ biến trong ứng dụng Java, nhiều module và extension | Chuẩn Jakarta JSON Binding |
-| Cấu hình | ObjectMapper, module, serializer/deserializer | JsonbConfig, adapter và provider |
-| Annotation | JsonProperty, JsonFormat, JsonIgnore | JsonbProperty, JsonbDateFormat, JsonbTransient |
-| Java Time | Hỗ trợ qua JavaTimeModule | Tùy provider và adapter |
-| Tùy biến sâu | Nhiều lựa chọn | Theo API chuẩn và implementation |
-| Phù hợp | Dự án đã dùng Jackson hoặc cần tùy biến rộng | Ứng dụng Jakarta muốn theo chuẩn JSON-B |
+| Ecosystem | Widely used in Java applications, many modules and extensions | Jakarta JSON Binding standard |
+| Configuration | `ObjectMapper`, modules, serializers/deserializers | `JsonbConfig`, adapters, and provider |
+| Annotations | `JsonProperty`, `JsonFormat`, `JsonIgnore` | `JsonbProperty`, `JsonbDateFormat`, `JsonbTransient` |
+| Java Time | Supported via `JavaTimeModule` | Depends on provider and adapters |
+| Deep customization | Many options | Follows standard API and implementation |
+| Best suited for | Projects already using Jackson or needing extensive customization | Jakarta applications wanting to follow the JSON-B standard |
 
-Không có mapper nào tự động làm mapping Elasticsearch đúng. Hãy chọn theo hệ sinh thái ứng dụng, khả năng kiểm soát format, hiệu năng và cách đội ngũ đang quản lý schema.
+Neither mapper automatically guarantees a correct Elasticsearch mapping. Choose based on the application ecosystem, format control, performance, and how the team manages schemas.
 
-## 7. Index document bằng kiểu Java
+## 7. Indexing Documents with Java Types
 
-Sau khi cấu hình client và kiểu document, có thể index object trực tiếp bằng **document(...)**.
+After configuring the client and document type, you can index an object directly using **document(...)**.
 
 ~~~java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -362,13 +362,13 @@ IndexResponse response = client.index(i -> i
 System.out.println(response.result());
 ~~~
 
-Java API Client gọi JsonpMapper để serialize ProductDocument thành JSON rồi gửi đến Elasticsearch. ID document được truyền riêng qua request; không bắt buộc phải có field id trong _source nếu ứng dụng không cần lưu nó như một property.
+The Java API Client calls `JsonpMapper` to serialize `ProductDocument` into JSON and sends it to Elasticsearch. The document ID is passed separately via the request; there is no requirement to include an `id` field in `_source` if the application does not need to store it as a property.
 
-Nếu field sku vừa là document ID vừa là dữ liệu nghiệp vụ, có thể lưu cả hai. Khi đó cần hiểu rằng _id là metadata của Elasticsearch, còn sku là field trong _source và mapping.
+If `sku` is both the document ID and business data, you can store both. In that case, understand that `_id` is Elasticsearch metadata, whereas `sku` is a field in `_source` and the mapping.
 
-### Cập nhật document
+### Updating documents
 
-Index API với cùng ID sẽ thay thế nội dung document hiện tại theo semantics của thao tác index. Nếu cần cập nhật một phần field, dùng Update API:
+The Index API with the same ID replaces the existing document content according to index operation semantics. If you need to update a subset of fields, use the Update API:
 
 ~~~java
 import java.math.BigDecimal;
@@ -386,11 +386,11 @@ client.update(u -> u
 );
 ~~~
 
-Kiểu generic của Update API cần được chọn theo response và cách ứng dụng sử dụng kết quả. Nếu update chỉ gửi một phần document, không deserialize phần kết quả thành một object đầy đủ khi response không chứa source đầy đủ.
+The generic type of the Update API should be chosen based on the response and how the application uses the result. If an update sends only a partial document, do not deserialize the result into a full object when the response does not contain the complete source.
 
-## 8. Đọc document thành kiểu Java
+## 8. Reading Documents into Java Types
 
-Search API cho phép chỉ định class đích để Java API Client deserialize _source.
+The Search API lets you specify a target class so the Java API Client deserializes `_source`.
 
 ~~~java
 import co.elastic.clients.elasticsearch.core.SearchResponse;
@@ -418,15 +418,15 @@ for (Hit<ProductDocument> hit : response.hits().hits()) {
 }
 ~~~
 
-Tham số **ProductDocument.class** xác định kiểu _source cần deserialize. Response còn chứa metadata như _id, _index, _score và sort values ở cấp Hit. Các metadata này không tự động trở thành property của ProductDocument.
+The **ProductDocument.class** parameter specifies the target type for deserializing `_source`. The response also contains metadata such as `_id`, `_index`, `_score`, and sort values at the `Hit` level. This metadata does not automatically become properties on `ProductDocument`.
 
-Nếu ứng dụng cần ID cùng document, có thể dùng **hit.id()**. Không nên giả định field sku luôn bằng _id trừ khi logic ghi dữ liệu bảo đảm điều đó.
+If the application needs the ID alongside the document, use **hit.id()**. Do not assume the `sku` field always equals `_id` unless write logic guarantees it.
 
-### Khi không cần POJO cố định
+### When a fixed POJO is not needed
 
-Với dữ liệu linh hoạt hoặc index có schema thay đổi, có thể dùng **Map** hoặc **JsonData** thay vì POJO cụ thể.
+For flexible data or indices with evolving schemas, you can use **Map** or **JsonData** instead of a concrete POJO.
 
-Ví dụ index một Map:
+Example indexing a `Map`:
 
 ~~~java
 import java.util.HashMap;
@@ -447,13 +447,13 @@ client.index(i -> i
 );
 ~~~
 
-Map linh hoạt nhưng giảm khả năng kiểm tra kiểu tại compile time. Khi deserialize thành Map, kiểu số có thể phụ thuộc mapper và cấu hình. Nếu cần độ chính xác hoặc kiểu cụ thể, hãy dùng POJO hoặc chuyển đổi rõ ràng thay vì ép kiểu tùy tiện.
+`Map` is flexible but reduces compile-time type checking. When deserializing into a `Map`, numeric types can depend on the mapper and its configuration. If precision or specific types are needed, use a POJO or explicit conversion instead of arbitrary casting.
 
-**JsonData** hữu ích khi cần giữ một JSON value linh hoạt và chuyển đổi sang kiểu Java khi cần. Với các cấu trúc động, hãy giữ schema và quy tắc chuyển đổi ở một nơi có thể kiểm tra.
+**JsonData** is useful when you need to hold a flexible JSON value and convert it to a Java type when needed. For dynamic structures, keep the schema and conversion rules in one testable place.
 
-## 9. Ánh xạ object lồng nhau, array và nested
+## 9. Mapping Nested Objects, Arrays, and Nested Types
 
-Document thực tế thường có object lồng nhau và danh sách phần tử. Ví dụ đơn hàng chứa danh sách item:
+Real-world documents often contain nested objects and lists of elements. For example, an order containing a list of items:
 
 ~~~json
 {
@@ -473,7 +473,7 @@ Document thực tế thường có object lồng nhau và danh sách phần tử
 }
 ~~~
 
-Mapping có thể dùng object hoặc nested tùy semantics truy vấn:
+The mapping can use `object` or `nested` depending on query semantics:
 
 ~~~json
 PUT orders
@@ -502,7 +502,7 @@ PUT orders
 }
 ~~~
 
-Kiểu Java:
+Java types:
 
 ~~~java
 public class OrderItem {
@@ -523,66 +523,66 @@ public class OrderDocument {
 }
 ~~~
 
-Elasticsearch mapping nested bảo toàn mối quan hệ giữa các object trong array khi truy vấn nested. Mapper Java chỉ chuyển List<OrderItem> thành JSON array; nó không quyết định field đó là object hay nested. Đây là quyết định của mapping server.
+Elasticsearch's `nested` mapping preserves relationships among objects inside an array during nested queries. The Java mapper only converts `List<OrderItem>` into a JSON array; it does not decide whether the field is `object` or `nested`. That is a server-side mapping decision.
 
-## 10. Kiểm soát null, field thiếu và field không biết
+## 10. Controlling Nulls, Missing Fields, and Unknown Fields
 
-Ba trạng thái sau không giống nhau:
+The following three states are not equivalent:
 
-- **Field không xuất hiện:** ứng dụng không gửi property.
-- **Field có giá trị null:** JSON chứa key với giá trị null.
-- **Field có giá trị mặc định:** ví dụ quantity bằng 0 hoặc status bằng UNKNOWN.
+- **Missing field:** the application does not send the property.
+- **Field with null value:** JSON contains the key with value `null`.
+- **Field with a default value:** for example `quantity` equal to `0` or `status` equal to `UNKNOWN`.
 
-Elasticsearch thường không index giá trị null như một term thông thường. Có thể dùng mapping **null_value** cho một số kiểu field để thay null bằng giá trị index thay thế, nhưng giá trị _source gốc vẫn là null. Cần hiểu khác biệt giữa dữ liệu trong _source và giá trị dùng cho truy vấn.
+Elasticsearch typically does not index `null` values as normal terms. You can use the **null_value** mapping parameter for certain field types to substitute `null` with a searchable indexed value, while the original `_source` remains `null`. Understand the difference between data in `_source` and values used for querying.
 
-Ở phía Java, cấu hình Jackson hoặc JSON-B quyết định property null có được ghi ra JSON hay không. Nếu bỏ null, document có thể không chứa field đó; nếu ghi null, _source thể hiện rõ giá trị null. Hãy thống nhất semantics với API và logic update.
+On the Java side, Jackson or JSON-B settings decide whether `null` properties are written to JSON. If nulls are omitted, the document may not contain the field; if nulls are written, `_source` explicitly reflects the `null` value. Align these semantics with your API and update logic.
 
-### Field mới xuất hiện trong _source
+### New fields appearing in `_source`
 
-Khi POJO không có property tương ứng với một field mới, mapper có thể bỏ qua hoặc báo lỗi tùy cấu hình. Bỏ qua field giúp client cũ đọc document mới, nhưng cũng có thể che giấu schema drift. Báo lỗi giúp phát hiện thay đổi sớm, nhưng có thể làm client cũ không đọc được dữ liệu mới.
+When a POJO lacks a property corresponding to a new field, the mapper can ignore it or throw an error depending on configuration. Ignoring unknown fields allows older clients to read newer documents, but it can also hide schema drift. Throwing an error surfaces changes early, but can prevent older clients from reading newer data.
 
-Chọn chính sách theo chiến lược tương thích:
+Choose a policy according to your compatibility strategy:
 
-- Với ứng dụng cần backward compatibility, cho phép bỏ qua field chưa biết nhưng theo dõi schema version.
-- Với hợp đồng nghiêm ngặt, từ chối field lạ và yêu cầu cập nhật model.
-- Với dữ liệu cần giữ nguyên, dùng JsonData hoặc Map có schema validation riêng.
-- Không dùng cấu hình bỏ qua field lạ như lý do để bỏ qua kiểm thử tương thích.
+- For applications requiring backward compatibility, allow ignoring unknown fields while tracking schema versions.
+- For strict contracts, reject unknown fields and require model updates.
+- For data that must be preserved verbatim, use `JsonData` or a `Map` with separate schema validation.
+- Do not use an ignore-unknown-fields setting as a reason to skip compatibility testing.
 
-## 11. Kiểu số, enum và các lỗi serialize phổ biến
+## 11. Numeric Types, Enums, and Common Serialization Pitfalls
 
-### Số nguyên và số thập phân
+### Integers and decimals
 
-Mapping số cần tương thích với kiểu Java:
+Numeric mappings must be compatible with Java types:
 
-| Java | Kiểu Elasticsearch thường dùng | Lưu ý |
+| Java | Common Elasticsearch type | Notes |
 |---|---|---|
-| Integer | integer | Kiểm tra giới hạn 32-bit |
-| Long | long | Dùng cho giá trị nguyên lớn |
-| Float | float | Độ chính xác thấp hơn double |
-| Double | double | Phù hợp nhiều phép tính số thực |
-| BigDecimal | scaled_float hoặc kiểu số phù hợp | Xác định scale và quy tắc làm tròn |
+| `Integer` | `integer` | Check 32-bit limits |
+| `Long` | `long` | Use for large integer values |
+| `Float` | `float` | Lower precision than `double` |
+| `Double` | `double` | Suitable for many floating-point calculations |
+| `BigDecimal` | `scaled_float` or an appropriate numeric type | Define scale and rounding rules |
 
-Tránh serialize số nghiệp vụ thành chuỗi nếu mapping là numeric. Với tiền, nên dùng BigDecimal và quy tắc scale rõ ràng.
+Avoid serializing business numbers as strings if the mapping is numeric. For money, use `BigDecimal` and explicit scaling rules.
 
-### Enum
+### Enums
 
-Jackson và JSON-B thường serialize enum thành tên enum nếu không cấu hình khác. Ví dụ ProductStatus.ACTIVE trở thành chuỗi "ACTIVE". Do đó, field Elasticsearch thường nên map keyword.
+Jackson and JSON-B typically serialize enums to the enum constant name unless configured otherwise. For example, `ProductStatus.ACTIVE` becomes the string `"ACTIVE"`. Therefore, the Elasticsearch field should usually be mapped as `keyword`.
 
-Không đổi tên enum trong Java một cách tùy tiện nếu dữ liệu cũ đã lưu tên đó. Có thể dùng annotation hoặc adapter để giữ giá trị JSON ổn định khi tên constant trong code thay đổi.
+Do not arbitrarily rename enum constants in Java if existing data already stores those names. You can use annotations or adapters to keep the JSON value stable when code constant names change.
 
-### UUID và ID
+### UUIDs and IDs
 
-UUID thường có thể serialize thành chuỗi. Nếu dùng UUID làm _id, truyền qua request id; nếu lưu thêm trong _source, mapping field đó thường là keyword. Giữ định dạng chuẩn và thống nhất chữ hoa/chữ thường nếu ứng dụng so sánh exact match.
+UUIDs can usually be serialized as strings. If using a UUID as `_id`, pass it through the request ID; if also storing it in `_source`, map that field as `keyword`. Keep a canonical format and consistent casing if the application performs exact matches.
 
-### Polymorphic document
+### Polymorphic documents
 
-Nếu một index chứa nhiều loại document, cần có discriminator rõ ràng, ví dụ document_type. Không dựa vào tên class Java tùy ý lấy từ payload để khởi tạo object. Khi deserialize dữ liệu không tin cậy, polymorphic typing thiếu kiểm soát có thể tạo rủi ro bảo mật.
+If an index holds multiple document types, include an explicit discriminator, such as `document_type`. Do not rely on arbitrary Java class names taken from payloads to instantiate objects. When deserializing untrusted data, uncontrolled polymorphic typing can introduce security risks.
 
-Dùng một DTO chung với các field tùy chọn, hoặc một bộ adapter/deserializer được allowlist theo discriminator đã xác định. Mapping Elasticsearch cũng cần thiết kế cho các loại document cùng tồn tại trong một index.
+Use a common DTO with optional fields, or an adapter/deserializer allowlisted by a known discriminator. The Elasticsearch mapping must also be designed for multiple document types coexisting in one index.
 
-## 12. Kiểm tra serialize và deserialize độc lập
+## 12. Testing Serialization and Deserialization Independently
 
-Khi gặp lỗi mapping hoặc dữ liệu sai kiểu, kiểm tra JSON được mapper tạo ra trước khi gửi request. Có thể serialize object bằng ObjectMapper của Jackson để xem kết quả:
+When encountering mapping errors or wrong data types, inspect the JSON produced by the mapper before sending requests. You can serialize the object using Jackson's `ObjectMapper` to inspect the output:
 
 ~~~java
 String json = objectMapper
@@ -592,27 +592,27 @@ String json = objectMapper
 System.out.println(json);
 ~~~
 
-Với JSON-B:
+With JSON-B:
 
 ~~~java
 String json = jsonb.toJson(product);
 System.out.println(json);
 ~~~
 
-Đối chiếu JSON này với mapping:
+Compare this JSON against the mapping:
 
-- Tên key có đúng không?
-- Số được gửi dưới dạng JSON number hay string?
-- Ngày giờ có format và timezone đúng không?
-- Enum có đúng giá trị keyword không?
-- Object và array có cấu trúc đúng không?
-- Null và field thiếu có đúng semantics không?
+- Are the key names exact?
+- Are numbers sent as JSON numbers or strings?
+- Do dates/times have the expected format and timezone?
+- Do enums match the expected keyword values?
+- Do objects and arrays have the expected structure?
+- Do nulls and missing fields match the intended semantics?
 
-Có thể kiểm tra ngược bằng deserialize JSON mẫu thành class Java. Đây là cách tách lỗi mapper khỏi lỗi kết nối hoặc lỗi mapping server.
+You can also test in reverse by deserializing sample JSON into Java classes. This separates mapper issues from connection or server-side mapping errors.
 
-### Round-trip test
+### Round-trip testing
 
-Round-trip kiểm tra serialize rồi deserialize lại object:
+Round-trip tests verify serializing an object and deserializing it back:
 
 ~~~java
 String json = objectMapper.writeValueAsString(product);
@@ -626,60 +626,59 @@ if (!product.sku.equals(restored.sku)) {
 }
 ~~~
 
-Không chỉ kiểm tra một field. Nên có test cho ngày giờ, BigDecimal, enum, null, danh sách, object lồng nhau và field mới. Với số thập phân, so sánh bằng BigDecimal.compareTo nếu muốn so sánh giá trị thay vì scale biểu diễn.
+Do not test only a single field. Include tests for dates/times, `BigDecimal`, enums, nulls, lists, nested objects, and new fields. For decimals, compare with `BigDecimal.compareTo` if you want to compare numeric value rather than representation scale.
 
-Round-trip qua mapper không chứng minh Elasticsearch mapping đúng. Cần thêm integration test index document vào index kiểm thử rồi đọc lại qua Java API Client.
+A round-trip through the mapper does not prove the Elasticsearch mapping is correct. Add an integration test that indexes a document into a test index and reads it back via the Java API Client.
 
-## 13. Xử lý lỗi thường gặp
+## 13. Troubleshooting Common Errors
 
-| Dấu hiệu | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| mapper_parsing_exception | JSON không khớp Elasticsearch mapping | Xem field, reason và caused_by; kiểm tra JSON serialize |
-| UnrecognizedPropertyException | Jackson không biết field mới trong JSON | Kiểm tra schema version và FAIL_ON_UNKNOWN_PROPERTIES |
-| Ngày giờ bị sai hoặc không parse | Thiếu JavaTimeModule, adapter hoặc format không khớp | In JSON, kiểm tra timezone và mapping date |
-| Field bị lưu sai tên | Naming strategy hoặc annotation không đồng nhất | So sánh key JSON với GET _mapping |
-| Số thành chuỗi | Serializer hoặc kiểu property là String | Kiểm tra JSON token và mapping numeric |
-| Enum không khớp | Giá trị enum khác keyword trong index | Kiểm tra tên serialize và dữ liệu đã lưu |
-| List/object không deserialize | Kiểu generic hoặc cấu trúc JSON không đúng | Kiểm tra generic type, nested class và payload |
-| Field mới biến mất sau khi đọc | Mapper bỏ qua property không có trong POJO | Kiểm tra unknown-property policy hoặc dùng Map/JsonData |
-| BigDecimal thay đổi scale | Quy tắc serialize/deserialize hoặc scaled_float | Kiểm tra scale, rounding và scaling_factor |
+| `mapper_parsing_exception` | JSON does not match Elasticsearch mapping | Inspect field, reason, and `caused_by`; check serialized JSON |
+| `UnrecognizedPropertyException` | Jackson encounters an unknown new field in JSON | Check schema version and `FAIL_ON_UNKNOWN_PROPERTIES` |
+| Wrong or unparseable dates/times | Missing `JavaTimeModule`, adapter, or mismatched format | Print JSON, check timezone and `date` mapping |
+| Field stored under wrong name | Inconsistent naming strategy or annotations | Compare JSON keys with `GET _mapping` |
+| Numbers stored as strings | Serializer or property type is `String` | Check JSON tokens and numeric mapping |
+| Enum mismatch | Enum value differs from stored keyword in index | Check serialized name and existing stored data |
+| List/object fails to deserialize | Wrong generic type or JSON structure | Check generic type, nested class, and payload |
+| New field disappears after reading | Mapper ignores properties absent from POJO | Check unknown-property policy or use `Map`/`JsonData` |
+| `BigDecimal` scale changes | Serialization/deserialization rules or `scaled_float` | Check scale, rounding, and `scaling_factor` |
 
-Khi lỗi xảy ra trong Bulk API, kiểm tra từng item trong response. Một bulk request có thể chứa document thành công và document thất bại. Không kết luận toàn bộ batch thành công chỉ vì request HTTP đã được xử lý.
+When errors occur in the Bulk API, inspect each item in the response. A bulk request can contain both successful and failed documents. Do not conclude the entire batch succeeded simply because the HTTP request was processed.
 
-## 14. Quy trình thiết kế kiểu document
+## 14. Process for Designing a Document Type
 
-Khi thêm một loại document mới, nên làm theo trình tự:
+When adding a new document type, follow this sequence:
 
-1. Xác định schema nghiệp vụ và field nào cần exact match, full-text, range, sort hoặc aggregation.
-2. Thiết kế Elasticsearch mapping tương ứng.
-3. Thiết kế POJO/record với kiểu Java phù hợp.
-4. Quy định tên JSON bằng annotation hoặc naming strategy.
-5. Chọn Jackson hoặc JSON-B và cấu hình module/adapter.
-6. Kiểm tra JSON serialize và deserialize bằng dữ liệu đại diện.
-7. Tạo index thử nghiệm và index một document typed.
-8. Đọc lại bằng Search API với class đích.
-9. Kiểm tra null, field mới, enum, ngày giờ, số thập phân và object lồng.
-10. Đưa model và mapping vào quy trình version hóa cùng template hoặc migration.
+1. Define the business schema and which fields need exact match, full-text, range, sort, or aggregation.
+2. Design the corresponding Elasticsearch mapping.
+3. Design the POJO/record with appropriate Java types.
+4. Specify JSON field names via annotations or a naming strategy.
+5. Choose Jackson or JSON-B and configure modules/adapters.
+6. Test JSON serialization and deserialization with representative data.
+7. Create a test index and index a typed document.
+8. Read it back via the Search API with the target class.
+9. Test nulls, new fields, enums, dates/times, decimals, and nested objects.
+10. Bring the model and mapping into versioning alongside templates or migrations.
 
-Không để mapping và Java class phát triển độc lập. Khi schema thay đổi, cập nhật cả mapping, DTO, serializer, query và dữ liệu kiểm thử. Nếu thay đổi kiểu field không tương thích, tạo index mới và chuyển dữ liệu theo kế hoạch thay vì mong mapper tự điều chỉnh mapping hiện tại.
+Do not let mappings and Java classes evolve independently. When the schema changes, update the mapping, DTO, serializer, queries, and test data together. If a field type change is incompatible, create a new index and migrate data systematically rather than expecting the mapper to alter the existing mapping.
 
-## 15. Checklist trước khi đưa Java document model vào production
+## 15. Checklist Before Taking a Java Document Model to Production
 
-- [ ] Đã phân biệt JsonpMapper với Elasticsearch mapping.
-- [ ] Phiên bản Java API Client tương thích với cluster.
-- [ ] Chỉ dùng một mapper nhất quán cho transport.
-- [ ] Jackson đã đăng ký JavaTimeModule nếu dùng java.time.
-- [ ] JSON-B đã cấu hình adapter cho kiểu cần format đặc biệt.
-- [ ] Tên JSON khớp chính xác với field trong mapping.
-- [ ] Numeric, BigDecimal và scaled_float có quy tắc scale rõ ràng.
-- [ ] Enum có giá trị JSON ổn định.
-- [ ] Object, nested và array có cấu trúc tương thích mapping.
-- [ ] Null, field thiếu và field lạ có chính sách rõ.
-- [ ] Đã kiểm tra serialize/deserialize và round-trip.
-- [ ] Đã integration test index và search typed trên index thử.
-- [ ] Bulk response được kiểm tra theo từng item.
-- [ ] TLS, authentication, timeout và connection pool được cấu hình cho production.
-- [ ] Có quy trình version hóa schema và reindex khi cần đổi kiểu field.
+- [ ] Distinguished `JsonpMapper` from Elasticsearch mapping.
+- [ ] Java API Client version is compatible with the cluster.
+- [ ] Only one consistent mapper is used for the transport.
+- [ ] Jackson registers `JavaTimeModule` if using `java.time`.
+- [ ] JSON-B configures adapters for types requiring special formats.
+- [ ] JSON key names match mapping field names exactly.
+- [ ] Numeric types, `BigDecimal`, and `scaled_float` have explicit scaling rules.
+- [ ] Enums produce stable JSON values.
+- [ ] Objects, `nested`, and arrays have structures compatible with the mapping.
+- [ ] Nulls, missing fields, and unknown fields have clear policies.
+- [ ] Tested serialization/deserialization and round-trips.
+- [ ] Ran integration tests for typed indexing and searching on a test index.
+- [ ] Bulk responses are inspected per item.
+- [ ] TLS, authentication, timeouts, and connection pools are configured for production.
+- [ ] Schema versioning and reindex procedures exist for field type changes.
 
-Jackson và JSON-B là hai lựa chọn để chuyển đổi JSON với kiểu document Java trong Elasticsearch Java API Client. Điều quyết định độ tin cậy là mapper được cấu hình nhất quán, kiểu Java phản ánh đúng dữ liệu nghiệp vụ và JSON tạo ra khớp với Elasticsearch mapping. Hãy kiểm tra cả chiều ghi lẫn chiều đọc bằng dữ liệu thực tế, đặc biệt với ngày giờ, số thập phân, enum, null và object lồng nhau.
-
+Jackson and JSON-B are two options for converting JSON with Java document types in the Elasticsearch Java API Client. Reliability comes from configuring the mapper consistently, having Java types accurately reflect business data, and ensuring the generated JSON matches the Elasticsearch mapping. Test both write and read paths with realistic data, especially dates/times, decimals, enums, nulls, and nested objects.

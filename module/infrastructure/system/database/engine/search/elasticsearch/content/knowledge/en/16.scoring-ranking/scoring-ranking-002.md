@@ -1,106 +1,106 @@
-# Boost theo trường, truy vấn và tiêu chí nghiệp vụ
+# Boosting by Field, Query, and Business Criteria
 
-## 1. Vì sao cần boost khi xếp hạng kết quả?
+## 1. Why Do We Need Boosting When Ranking Results?
 
-Trong chương **Điểm và xếp hạng** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`, chúng ta tìm hiểu cách Elasticsearch chấm điểm document và sắp xếp kết quả. Một truy vấn có thể tìm được nhiều document phù hợp, nhưng người dùng thường muốn những kết quả **phù hợp hơn với ý định tìm kiếm** xuất hiện trước.
+In the **Scoring and Ranking** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module, we examine how Elasticsearch scores documents and orders results. A query may find many matching documents, yet users usually want results **better aligned with their search intent** to appear first.
 
-Ví dụ, người dùng tìm `"tai nghe bluetooth chống ồn"` trên cửa hàng:
+For example, when a user searches `"tai nghe bluetooth chống ồn"` on a store:
 
-- Sản phẩm có cụm từ trong tên nên thường liên quan hơn sản phẩm chỉ nhắc đến trong mô tả dài.
-- Thương hiệu khớp chính xác có thể là tín hiệu hữu ích.
-- Sản phẩm đang được ưu tiên giới thiệu có thể được đẩy lên trong một chiến dịch.
-- Sản phẩm phổ biến có thể được ưu tiên khi mức độ liên quan văn bản tương đương.
-- Sản phẩm mới có thể được ưu tiên trong một trang khám phá hàng mới.
+- Products with the phrase in their name are usually more relevant than products that only mention it in a long description.
+- An exact brand match can be a useful signal.
+- Products currently promoted can be lifted during a campaign.
+- Popular products can be favored when textual relevance is comparable.
+- New products can be prioritized on a new-arrivals discovery page.
 
-Elasticsearch tính `_score` dựa trên query và các tín hiệu được cấu hình. **Boost** là cách thay đổi mức đóng góp của một query hoặc một tín hiệu vào điểm cuối cùng.
+Elasticsearch computes `_score` based on the query and configured signals. **Boosting** is how you adjust the contribution of a query or a signal to the final score.
 
-Có ba phạm vi cần phân biệt:
+There are three scopes to distinguish:
 
-1. **Boost theo trường:** ưu tiên một field như `name` hơn `description`.
-2. **Boost theo query:** tăng/giảm trọng số của một nhánh query hoặc một loại bằng chứng.
-3. **Boost theo tiêu chí nghiệp vụ:** đưa tín hiệu như độ phổ biến, sản phẩm nổi bật hoặc độ mới vào xếp hạng.
+1. **Field-level boost:** prioritizing a field such as `name` over `description`.
+2. **Query-level boost:** increasing/decreasing the weight of a query branch or type of evidence.
+3. **Business-criteria boost:** incorporating signals such as popularity, featured status, or freshness into ranking.
 
-Một nguyên tắc quan trọng: **điều kiện bắt buộc phải dùng filter/validation; boost chỉ điều chỉnh thứ tự của những document vốn được phép xuất hiện**. Ví dụ, nếu sản phẩm hết hàng không được bán, hãy loại bằng filter. Đừng chỉ giảm điểm sản phẩm hết hàng rồi vẫn để nó xuất hiện.
+An important principle: **mandatory conditions must use filters/validation; boosts only adjust the ordering of documents that are already allowed to appear**. For example, if out-of-stock products cannot be sold, exclude them with a filter. Do not merely lower the score of out-of-stock items and still leave them in the results.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích boost và tác động của nó lên `_score`.
-2. Boost field bằng cú pháp `field^N` trong `multi_match` hoặc thuộc tính `boost` của query.
-3. Boost một nhánh trong `bool.should` và phân biệt nó với điều kiện bắt buộc.
-4. Kết hợp nhiều field bằng `best_fields` hoặc `dis_max` khi cần ưu tiên nguồn khớp tốt nhất.
-5. Dùng `function_score` để đưa tiêu chí nghiệp vụ vào điểm tìm kiếm.
-6. Sử dụng `field_value_factor`, decay functions và `rank_feature` cho tín hiệu số.
-7. Phân biệt soft ranking với hard filtering và authorization.
-8. Kiểm tra điểm bằng Explain API, Profile API và bộ truy vấn đánh giá.
-9. Tránh các lỗi như boost quá mạnh, cộng lặp tín hiệu, score không ổn định và thiên lệch dữ liệu.
+1. Explain boosting and its effect on `_score`.
+2. Boost fields using the `field^N` syntax in `multi_match` or the query `boost` property.
+3. Boost a branch in `bool.should` and distinguish it from mandatory conditions.
+4. Combine multiple fields using `best_fields` or `dis_max` when prioritizing the best matching source.
+5. Use `function_score` to incorporate business criteria into search scores.
+6. Use `field_value_factor`, decay functions, and `rank_feature` for numeric signals.
+7. Distinguish soft ranking from hard filtering and authorization.
+8. Inspect scores using the Explain API, Profile API, and evaluation query sets.
+9. Avoid pitfalls such as excessive boosting, double-counting signals, unstable scores, and data bias.
 
-## 2. _score và boost: khái niệm nền tảng
+## 2. `_score` and Boost: Core Concepts
 
-Trong query context, Elasticsearch có thể tính điểm relevance cho document. Với full-text query, điểm thường phụ thuộc vào các yếu tố như:
+In query context, Elasticsearch can compute relevance scores for documents. For full-text queries, the score typically depends on factors such as:
 
-- Mức độ khớp với từ khóa.
-- Tần suất term trong document và trong tập dữ liệu.
-- Độ dài field.
-- Analyzer và các term được tạo ra.
-- Thuật toán scoring, thường là BM25 trong cấu hình phổ biến.
-- Boost được khai báo trong query.
+- Keyword match degree.
+- Term frequency in the document and across the dataset.
+- Field length.
+- Analyzers and generated tokens.
+- Scoring algorithm, typically BM25 in common configurations.
+- Boosts declared in the query.
 
-`_score` là **điểm xếp hạng tương đối do query tạo ra**, không phải xác suất document đúng và cũng không mặc định nằm trong khoảng 0 đến 1.
+`_score` is a **relative ranking score produced by the query**, not the probability that a document is correct and not bounded by default between 0 and 1.
 
-### 2.1. Boost thay đổi trọng số như thế nào?
+### 2.1. How Does Boost Change Weight?
 
-Giả sử một query con có điểm cơ sở `Q` và được gắn boost `b`. Có thể hình dung đơn giản:
+Suppose a sub-query has a base score `Q` and is assigned a boost `b`. You can picture this simply as:
 
 \[
 S_{boosted} \approx Q \times b
 \]
 
-Ví dụ:
+Example:
 
-- Query A có điểm cơ sở 4 và boost 2, đóng góp khoảng 8.
-- Query B có điểm cơ sở 6 và boost 1, đóng góp khoảng 6.
+- Query A has a base score of 4 and boost 2, contributing roughly 8.
+- Query B has a base score of 6 and boost 1, contributing roughly 6.
 
-Trong ví dụ đơn giản này, A có thể được xếp trên B dù điểm cơ sở thấp hơn. Đây chỉ là cách giải thích vai trò của boost; compound query, BM25 và các hàm scoring có thể kết hợp điểm theo quy tắc riêng.
+In this simplified example, A can rank above B despite having a lower base score. This only illustrates the role of boost; compound queries, BM25, and scoring functions may combine scores according to their own rules.
 
-### 2.2. Giá trị boost có ý nghĩa gì?
+### 2.2. What Do Boost Values Mean?
 
-| Boost | Cách hiểu |
+| Boost | Interpretation |
 | ---: | --- |
-| `1` | Giữ trọng số mặc định |
-| `2` | Tăng trọng số của query theo hệ số 2 |
-| `3` | Tăng trọng số mạnh hơn |
-| `0.5` | Giảm đóng góp của query còn một nửa |
-| `0.1` | Giảm đóng góp đáng kể |
+| `1` | Keeps the default weight |
+| `2` | Increases the query's weight by a factor of 2 |
+| `3` | Increases weight more strongly |
+| `0.5` | Reduces the query's contribution by half |
+| `0.1` | Reduces contribution significantly |
 
-Boost là **hệ số tương đối**, không phải phần trăm độ liên quan. Boost 2 không có nghĩa document liên quan 200%, và boost 0.5 không có nghĩa xác suất còn 50%.
+Boost is a **relative multiplier**, not a relevance percentage. A boost of 2 does not mean the document is 200% relevant, and a boost of 0.5 does not mean a 50% probability.
 
-Không chọn boost chỉ theo trực giác. Cần xem phân bố score, chất lượng top-k và các truy vấn đại diện.
+Do not pick boosts by intuition alone. Examine score distributions, top-k quality, and representative queries.
 
-### 2.3. Boost được đặt ở đâu?
+### 2.3. Where Can Boost Be Placed?
 
-Boost có thể xuất hiện trong nhiều query:
+Boost can appear in many queries:
 
-- `match`, `term` và nhiều query khác hỗ trợ thuộc tính `boost`.
-- `multi_match` có thể boost từng field bằng ký hiệu `^`.
-- `bool.should` có thể boost riêng từng clause.
-- `dis_max` có thể kết hợp boost ở query con và `tie_breaker`.
-- `function_score` có thể kết hợp điểm truy vấn với tín hiệu nghiệp vụ.
-- `constant_score` có thể gán điểm cố định cho một điều kiện lọc.
+- `match`, `term`, and many other queries support the `boost` property.
+- `multi_match` can boost individual fields with the `^` notation.
+- `bool.should` can boost each clause individually.
+- `dis_max` can combine sub-query boosts with `tie_breaker`.
+- `function_score` can combine query scores with business signals.
+- `constant_score` can assign a fixed score to a filter condition.
 
-Không nên nhầm query-time boost với một thuộc tính mapping dùng để tăng điểm tại index time. Thiết kế relevance hiện đại nên đặt trọng số ở query/scoring layer, không dựa vào giả định rằng khai báo `boost` tùy ý trong mapping field sẽ tự thay đổi score.
+Do not confuse query-time boost with a mapping property used to inflate scores at index time. Modern relevance design places weights at the query/scoring layer rather than assuming arbitrary `boost` declarations on field mappings will automatically alter scores.
 
-## 3. Boost theo trường bằng multi_match
+## 3. Field Boosting with `multi_match`
 
-Một sản phẩm có thể có nhiều field văn bản:
+A product may have multiple text fields:
 
-- `name`: tên sản phẩm.
-- `brand`: thương hiệu.
-- `short_description`: mô tả ngắn.
-- `description`: mô tả chi tiết.
+- `name`: product name.
+- `brand`: brand.
+- `short_description`: short description.
+- `description`: detailed description.
 
-Thông thường tên sản phẩm là tín hiệu quan trọng hơn mô tả dài. Có thể boost field bằng cú pháp `field^boost` trong `multi_match`.
+Usually the product name is a stronger signal than a long description. You can boost fields using `field^boost` syntax in `multi_match`.
 
 ```http
 POST /products/_search
@@ -120,44 +120,44 @@ POST /products/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `name^4` ưu tiên tên sản phẩm.
-- `brand^2` ưu tiên thương hiệu.
-- `short_description^1.5` tăng nhẹ trọng số mô tả ngắn.
-- `description` giữ boost mặc định 1.
+- `name^4` prioritizes the product name.
+- `brand^2` prioritizes the brand.
+- `short_description^1.5` slightly increases the short description's weight.
+- `description` keeps the default boost of 1.
 
-Đây là một điểm bắt đầu để thử nghiệm. Không có quy tắc chung rằng tên phải luôn boost 4 hay thương hiệu phải boost 2. Hệ số phù hợp phụ thuộc dữ liệu, cách người dùng tìm và mục tiêu ranking.
+This is a starting point for experimentation. There is no universal rule that name must always be boosted by 4 or brand by 2. Appropriate weights depend on data, how users search, and ranking goals.
 
-### 3.1. Boost field không thay đổi mapping
+### 3.1. Field Boost Does Not Change Mapping
 
-Cú pháp `name^4` chỉ áp dụng trong query. Nó không đổi kiểu field, analyzer, dữ liệu `_source` hoặc cấu trúc index.
+The `name^4` syntax only applies within the query. It does not alter field type, analyzer, `_source` data, or index structure.
 
-Nếu `name` đang là `keyword` mà nghiệp vụ cần full-text search, tăng boost không biến nó thành `text`. Trước hết phải có mapping và analyzer đúng.
+If `name` is currently `keyword` while the business requires full-text search, increasing boost will not turn it into `text`. You must have the proper mapping and analyzer first.
 
-### 3.2. Chọn field thực sự hữu ích
+### 3.2. Select Truly Useful Fields
 
-Không nên thêm mọi field vào `multi_match`. Một field rỗng, chứa dữ liệu lặp hoặc ít liên quan có thể làm query tốn kém mà không cải thiện ranking.
+Do not add every field into `multi_match`. An empty field, one with duplicated data, or a weakly relevant field can make queries expensive without improving ranking.
 
-Trước khi boost, hãy xác định:
+Before boosting, check:
 
-- Field có được ingest đầy đủ không?
-- Field có nội dung trùng với field khác không?
-- Field có analyzer phù hợp ngôn ngữ không?
-- Người dùng có thực sự tìm theo field đó không?
-- Field có mang thông tin đáng tin cậy hay do người dùng tự nhập?
+- Is the field consistently ingested?
+- Does the field duplicate content from another field?
+- Does the field have an analyzer appropriate for the language?
+- Do users actually search against that field?
+- Does the field carry reliable information or uncurated user input?
 
-### 3.3. best_fields, most_fields và cross_fields
+### 3.3. `best_fields`, `most_fields`, and `cross_fields`
 
-Ba kiểu `multi_match` có cách kết hợp nhiều field khác nhau:
+The three `multi_match` types combine multiple fields differently:
 
-| Type | Cách hiểu | Trường hợp thường gặp |
+| Type | Interpretation | Common Use Case |
 | --- | --- | --- |
-| `best_fields` | Ưu tiên field có điểm khớp tốt nhất; có thể dùng `tie_breaker` cho field khác | Một field riêng lẻ thường chứa phần lớn bằng chứng |
-| `most_fields` | Cho nhiều biểu diễn của cùng nội dung cùng đóng góp | Một giá trị được index bằng nhiều analyzer/subfield |
-| `cross_fields` | Tìm theo từng term xuyên qua nhóm field có analyzer tương thích | Tên người hoặc dữ liệu chia thành nhiều field |
+| `best_fields` | Prioritizes the best-scoring field; can use `tie_breaker` for others | A single field usually holds most of the evidence |
+| `most_fields` | Lets multiple representations of the same content contribute together | A single value indexed with multiple analyzers/subfields |
+| `cross_fields` | Searches term-by-term across a group of fields with compatible analyzers | Person names or data split across multiple fields |
 
-Ví dụ `best_fields`:
+`best_fields` example:
 
 ```http
 POST /products/_search
@@ -177,13 +177,13 @@ POST /products/_search
 }
 ```
 
-Ở đây `tie_breaker` cho các field phụ khớp đóng góp một phần score của chúng. Nó khác boost: boost thay đổi trọng số của từng field, còn tie breaker quyết định phần đóng góp của các nhánh khớp thêm trong cách kết hợp best-fields/dis_max.
+Here `tie_breaker` allows secondary matching fields to contribute a fraction of their score. It differs from boost: boost changes each field's weight, whereas `tie_breaker` determines how much additional matching branches contribute in `best_fields`/`dis_max` combination.
 
-## 4. Boost theo query trong bool
+## 4. Query Boosting in `bool`
 
-`bool` cho phép kết hợp các điều kiện bắt buộc, filter và tín hiệu ranking tùy chọn.
+`bool` allows combining mandatory conditions, filters, and optional ranking signals.
 
-Ví dụ: tìm sản phẩm theo tên, nhưng ưu tiên thương hiệu Acme Audio và sản phẩm được đánh dấu nổi bật:
+Example: search products by name, while prioritizing the Acme Audio brand and featured products:
 
 ```http
 POST /products/_search
@@ -230,30 +230,30 @@ POST /products/_search
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `must` yêu cầu tên sản phẩm khớp và score của match query đóng góp vào ranking.
-- `should` bổ sung điểm cho thương hiệu hoặc sản phẩm nổi bật khi điều kiện tương ứng khớp.
-- `filter` chỉ giữ sản phẩm còn hàng, không cộng score.
+- `must` requires the product name to match and its match score contributes to ranking.
+- `should` adds score for brand or featured status when the corresponding condition matches.
+- `filter` keeps only in-stock products without adding score.
 
-Do bool có `must` và `filter`, các clause `should` mặc định thường là tùy chọn. Nếu muốn bắt buộc ít nhất một clause should khớp, hãy đặt `minimum_should_match` rõ ràng. Trong ví dụ này, ta muốn thương hiệu/featured là tín hiệu ưu tiên chứ không phải điều kiện bắt buộc.
+Because `bool` has `must` and `filter`, `should` clauses are optional by default. If you want to require at least one `should` clause to match, set `minimum_should_match` explicitly. In this example, we want brand/featured to be preference signals rather than mandatory requirements.
 
-### 4.1. Khi nào nên boost một query con?
+### 4.1. When Should You Boost a Sub-Query?
 
-Boost query con phù hợp khi một loại match có ý nghĩa quan trọng hơn loại khác:
+Sub-query boosting fits when one type of match is more meaningful than another:
 
-- Tên khớp cụm từ có thể quan trọng hơn mô tả khớp từng từ.
-- Mã thương hiệu khớp chính xác có thể quan trọng hơn nội dung mô tả.
-- Một synonym chính thức có thể quan trọng hơn từ gần nghĩa.
-- Một tiêu đề tài liệu có thể quan trọng hơn đoạn trích trong body.
+- A phrase match in the name can be more important than individual-word matches in the description.
+- An exact brand code match can be more important than description text.
+- An official synonym can be more important than a loose near-synonym.
+- A document title can be more important than a snippet in the body.
 
-Nếu query con là điều kiện bắt buộc, hãy dùng `must`. Nếu chỉ cần tăng thứ hạng khi có thêm tín hiệu, dùng `should` có boost.
+If a sub-query is mandatory, use `must`. If you only want to raise rank when extra signals exist, use a boosted `should`.
 
-### 4.2. Boost không làm document đủ điều kiện
+### 4.2. Boost Does Not Make a Document Eligible
 
-Giả sử sản phẩm không còn hàng. Nếu query đặt `available=true` trong `should` với boost 10, sản phẩm hết hàng vẫn có thể xuất hiện nếu match các nhánh khác.
+Suppose a product is out of stock. If a query puts `available=true` in `should` with a boost of 10, out-of-stock products can still appear if they match other branches.
 
-Nếu không được phép bán, phải đặt điều kiện vào `filter`:
+If an item must not be sold, put the condition in `filter`:
 
 ```json
 {
@@ -276,13 +276,13 @@ Nếu không được phép bán, phải đặt điều kiện vào `filter`:
 }
 ```
 
-Không dùng ranking để thay thế quy tắc eligibility, tenant isolation hoặc authorization.
+Do not use ranking to replace eligibility rules, tenant isolation, or authorization.
 
-## 5. Kết hợp exact match và full-text match
+## 5. Combining Exact Match and Full-Text Match
 
-Một truy vấn có thể ưu tiên SKU hoặc tên khớp chính xác, đồng thời vẫn cho phép tìm full-text.
+A query can prioritize an exact SKU or exact name match while still allowing full-text search.
 
-Ví dụ:
+Example:
 
 ```http
 POST /products/_search
@@ -329,15 +329,15 @@ POST /products/_search
 }
 ```
 
-Khi người dùng nhập đúng SKU, nhánh exact match được boost mạnh. Khi không có SKU khớp, các nhánh full-text vẫn có thể trả kết quả.
+When a user enters the exact SKU, the exact-match branch receives a strong boost. When no SKU matches, the full-text branches can still return results.
 
-Trong ứng dụng thực, nên xác định input là SKU hay câu tìm kiếm bằng logic rõ ràng nếu hai kiểu có semantics khác nhau. Đừng phụ thuộc duy nhất vào một boost rất lớn để thay thế định tuyến intent.
+In real applications, detect whether input is an SKU or a search phrase with explicit logic if the two modes have different semantics. Do not rely solely on a huge boost to replace intent routing.
 
-## 6. Boost và dis_max: hai cách kết hợp khác nhau
+## 6. Boost and `dis_max`: Two Different Combination Mechanisms
 
-`dis_max` lấy score cao nhất trong các query con khớp, rồi cộng thêm một phần score của những nhánh còn lại theo `tie_breaker`.
+`dis_max` takes the highest score among matching sub-queries, then adds a fraction of the remaining branches' scores via `tie_breaker`.
 
-`boost` thay đổi trọng số của một query/field. Hai khái niệm có thể dùng cùng nhau:
+`boost` changes the weight of a query/field. Both concepts can be used together:
 
 ```http
 POST /products/_search
@@ -376,51 +376,51 @@ POST /products/_search
 }
 ```
 
-Ở đây:
+Here:
 
-- Tên được tăng trọng số bằng boost 4.
-- Mô tả ngắn được tăng trọng số bằng 1.5.
-- Mô tả chi tiết giữ mặc định.
-- Nếu nhiều field cùng khớp, điểm các field phụ chỉ đóng góp 15%.
+- Name is weighted by a boost of 4.
+- Short description is weighted by 1.5.
+- Detailed description stays at the default.
+- If multiple fields match, secondary fields contribute only 15% of their scores.
 
-Dùng cách này khi các field là những nguồn thay thế/bổ trợ cho cùng ý định và muốn tránh cộng toàn bộ điểm như một `bool.should` thông thường.
+Use this pattern when fields are alternative/complementary sources for the same intent and you want to avoid summing all scores like a regular `bool.should`.
 
-## 7. Boost theo tiêu chí nghiệp vụ
+## 7. Boosting by Business Criteria
 
-Text relevance không phải tín hiệu duy nhất. Một hệ thống có thể muốn ưu tiên sản phẩm phổ biến, nổi bật, mới cập nhật hoặc phù hợp một chiến dịch.
+Text relevance is not the only signal. A system may want to prioritize popular, featured, recently updated, or campaign-relevant products.
 
-Các tín hiệu thường gặp:
+Common signals:
 
-| Tín hiệu | Ý nghĩa | Cách dùng gợi ý |
+| Signal | Meaning | Suggested Approach |
 | --- | --- | --- |
-| `popularity` | Mức độ phổ biến | `field_value_factor` hoặc `rank_feature` |
-| `sales_30d` | Số lượt bán gần đây | `field_value_factor`, thường cần log/saturation |
-| `featured` | Được biên tập đánh dấu nổi bật | Filtered weight hoặc bool.should |
-| `created_at` | Độ mới | Decay function |
-| `rating` | Đánh giá người dùng | Field value factor sau khi xử lý số lượt đánh giá |
-| `inventory` | Mức tồn kho | Filter nếu là điều kiện bắt buộc; boost nhỏ nếu có mục tiêu kinh doanh rõ |
-| `margin` | Biên lợi nhuận | Chỉ dùng khi chính sách ranking cho phép, có kiểm soát thiên lệch |
+| `popularity` | Popularity level | `field_value_factor` or `rank_feature` |
+| `sales_30d` | Recent sales count | `field_value_factor`, usually needing log/saturation |
+| `featured` | Editorially marked as featured | Filtered weight or `bool.should` |
+| `created_at` | Freshness | Decay function |
+| `rating` | User rating | Field value factor after accounting for review count |
+| `inventory` | Stock level | Filter if mandatory; small boost if backed by a clear business goal |
+| `margin` | Profit margin | Only use when ranking policy allows, with bias controls |
 
-Không phải tín hiệu nào cũng nên đưa vào score. Ví dụ tồn kho bằng 0 thường là điều kiện loại bỏ, còn số lượng tồn kho 5 so với 50 không nhất thiết cần làm thay đổi relevance.
+Not every signal belongs in the score. For instance, zero inventory is typically an exclusion condition, whereas stock of 5 versus 50 does not necessarily need to alter relevance.
 
-### 7.1. Hard filter và soft boost
+### 7.1. Hard Filter vs. Soft Boost
 
-| Nhu cầu | Cách thể hiện | Vì sao |
+| Need | How to Express | Why |
 | --- | --- | --- |
-| Chỉ hiển thị sản phẩm còn bán | `bool.filter` | Không đủ điều kiện thì không xuất hiện |
-| Chỉ xem dữ liệu của tenant hiện tại | Authorization + filter/routing phù hợp | Không thể dùng boost để bảo vệ dữ liệu |
-| Giá không vượt ngân sách | `range` trong filter | Đây là điều kiện nghiệp vụ bắt buộc |
-| Sản phẩm nổi bật được ưu tiên | Boost/weight | Vẫn cho sản phẩm khác xuất hiện nếu phù hợp |
-| Phổ biến được ưu tiên nhẹ | `rank_feature` hoặc field_value_factor | Tín hiệu mềm bổ sung cho text relevance |
-| Sản phẩm mới được ưu tiên | Decay function | Điểm giảm dần theo tuổi dữ liệu |
+| Show only sellable products | `bool.filter` | Ineligible items must not appear |
+| View only current tenant's data | Authorization + appropriate filter/routing | Boost cannot be used to protect data |
+| Price within budget | `range` in filter | Mandatory business constraint |
+| Prioritize featured products | Boost/weight | Still lets other relevant items appear |
+| Slightly favor popularity | `rank_feature` or `field_value_factor` | Soft signal complementing text relevance |
+| Prioritize new products | Decay function | Score decreases gradually with data age |
 
-**Quy tắc quan trọng:** nếu vi phạm điều kiện có thể gây sai giao dịch, sai quyền truy cập hoặc sai tính hợp lệ, hãy filter/authorize. Chỉ dùng boost cho sở thích hoặc ưu tiên có thể thay đổi thứ hạng.
+**Key rule:** if violating a condition could cause an invalid transaction, unauthorized access, or invalid eligibility, filter/authorize. Only use boosts for preferences or ranking priorities.
 
-## 8. function_score: kết hợp relevance với logic nghiệp vụ
+## 8. `function_score`: Combining Relevance with Business Logic
 
-`function_score` cho phép tính điểm từ query chính và một hoặc nhiều function. Nó hữu ích khi cần đưa các tín hiệu như popularity, featured, recency vào ranking.
+`function_score` lets you compute scores from a main query and one or more functions. It is useful when incorporating signals like popularity, featured status, or recency into ranking.
 
-Cấu trúc khái quát:
+General structure:
 
 ```json
 {
@@ -444,36 +444,36 @@ Cấu trúc khái quát:
 }
 ```
 
-Có hai bước kết hợp:
+There are two combination steps:
 
-1. `score_mode` kết hợp điểm của các function áp dụng cho document.
-2. `boost_mode` kết hợp function score với score của query chính.
+1. `score_mode` combines the scores of functions applied to a document.
+2. `boost_mode` combines the combined function score with the main query's score.
 
-Các chế độ thường dùng:
+Common modes:
 
-| Tham số | Giá trị | Ý nghĩa khái quát |
+| Parameter | Value | General Meaning |
 | --- | --- | --- |
-| `score_mode` | `multiply` | Nhân các function score |
-| | `sum` | Cộng các function score |
-| | `avg` | Lấy trung bình |
-| | `first` | Dùng function đầu tiên áp dụng |
-| | `max` | Lấy function score lớn nhất |
-| | `min` | Lấy function score nhỏ nhất |
-| `boost_mode` | `multiply` | Nhân function score với query score |
-| | `replace` | Dùng function score thay query score |
-| | `sum` | Cộng query score và function score |
-| | `avg` | Lấy trung bình |
-| | `max` | Lấy giá trị lớn nhất |
-| | `min` | Lấy giá trị nhỏ nhất |
+| `score_mode` | `multiply` | Multiplies function scores |
+| | `sum` | Sums function scores |
+| | `avg` | Takes the average |
+| | `first` | Uses the first matching function |
+| | `max` | Takes the largest function score |
+| | `min` | Takes the smallest function score |
+| `boost_mode` | `multiply` | Multiplies function score with query score |
+| | `replace` | Uses function score instead of query score |
+| | `sum` | Adds query score and function score |
+| | `avg` | Takes the average |
+| | `max` | Takes the larger value |
+| | `min` | Takes the smaller value |
 
-Nếu không chỉ định, các chế độ mặc định thường là `multiply`; hãy kiểm tra tài liệu phiên bản đang dùng khi cần dựa vào default.
+If omitted, the default modes are typically `multiply`; check the documentation for your version when relying on defaults.
 
-### 8.1. Ví dụ: popularity và featured
+### 8.1. Example: Popularity and Featured
 
-Giả sử document có field:
+Suppose documents have fields:
 
-- `popularity`: số lượt tương tác tổng hợp, không âm.
-- `featured`: có được đánh dấu nổi bật hay không.
+- `popularity`: non-negative aggregated interaction count.
+- `featured`: whether marked as featured.
 
 Query:
 
@@ -526,22 +526,22 @@ POST /products/_search
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Query chính xác định các sản phẩm có tên phù hợp và còn hàng.
-- Function đầu tiên cộng một trọng số 1.5 cho sản phẩm nổi bật.
-- Function thứ hai dùng popularity sau phép biến đổi logarit để hạn chế giá trị lớn áp đảo.
-- `score_mode: "sum"` cộng các function score.
-- `boost_mode: "sum"` cộng phần nghiệp vụ vào điểm query.
-- `max_boost` giới hạn function score tổng hợp trước khi kết hợp với query score.
+- The main query selects in-stock products whose name matches.
+- The first function adds a weight of 1.5 for featured products.
+- The second function uses `popularity` after a logarithmic transform to prevent huge values from dominating.
+- `score_mode: "sum"` adds the function scores.
+- `boost_mode: "sum"` adds the business component to the query score.
+- `max_boost` caps the combined function score before combining with the query score.
 
-Ví dụ này là cấu hình minh họa, không phải công thức ranking mặc định cho mọi cửa hàng. Cần hiệu chỉnh factor, weight và max_boost trên dữ liệu thật.
+This example is an illustrative configuration, not a default ranking formula for every store. You must calibrate `factor`, `weight`, and `max_boost` on real data.
 
-### 8.2. Vì sao dùng log1p cho popularity?
+### 8.2. Why Use `log1p` for Popularity?
 
-Nếu popularity tăng từ 10 lên 20 và từ 10.000 lên 10.010, tác động nghiệp vụ không nhất thiết tuyến tính. Modifier `log1p` giúp giảm mức tăng biên khi giá trị lớn.
+If popularity grows from 10 to 20 versus from 10,000 to 10,010, the business impact is not necessarily linear. The `log1p` modifier dampens marginal increases at large values.
 
-Với `field_value_factor`:
+With `field_value_factor`:
 
 ```json
 {
@@ -554,11 +554,11 @@ Với `field_value_factor`:
 }
 ```
 
-Hãy bảo đảm dữ liệu đầu vào phù hợp modifier. Các phép log trên giá trị không hợp lệ có thể gây lỗi hoặc score không mong muốn. Nếu field có thể âm, hãy xử lý/chuẩn hóa trước khi index.
+Ensure input values fit the modifier. Logarithms on invalid values can cause errors or unexpected scores. If a field can be negative, clean/normalize it before indexing.
 
-### 8.3. Function có filter
+### 8.3. Functions with Filters
 
-Một function có thể chỉ áp dụng khi document thỏa filter. Ví dụ chỉ cộng điểm cho sản phẩm featured:
+A function can apply only when a document satisfies a filter. For example, adding points only for featured products:
 
 ```json
 {
@@ -571,20 +571,20 @@ Một function có thể chỉ áp dụng khi document thỏa filter. Ví dụ c
 }
 ```
 
-Filter trong function xác định document nào nhận function score. Nó không tự loại các document không featured khỏi kết quả; chúng vẫn có thể match query chính và nhận score từ các function khác.
+A filter inside a function determines which documents receive that function score. It does not exclude non-featured documents from the results; they can still match the main query and receive scores from other functions.
 
-### 8.4. Chọn boost_mode cẩn thận
+### 8.4. Choosing `boost_mode` Carefully
 
-- `sum` dễ hiểu khi muốn cộng một bonus nghiệp vụ vào text score.
-- `multiply` phù hợp khi muốn tín hiệu nghiệp vụ nhân/chỉnh cường độ của relevance, nhưng function score bằng 0 có thể khiến điểm cuối bằng 0.
-- `replace` phù hợp khi muốn score hoàn toàn do function quyết định, nhưng có thể bỏ qua relevance text nếu không kết hợp lại.
-- `avg`, `max`, `min` dùng khi chính sách cần phép kết hợp tương ứng.
+- `sum` is intuitive when adding a business bonus to a text score.
+- `multiply` fits when a business signal scales relevance up or down, though a function score of 0 can zero out the final score.
+- `replace` fits when functions should determine the entire score, though it discards text relevance unless explicitly combined back in.
+- `avg`, `max`, `min` are used when policy calls for those combination operations.
 
-Không chọn `multiply` chỉ vì nghĩ mọi tín hiệu phải nhân với nhau. Hãy kiểm tra trường hợp popularity thiếu, bằng 0 hoặc cực lớn.
+Do not pick `multiply` merely assuming all signals should be multiplied together. Check edge cases where popularity is missing, zero, or extremely large.
 
-## 9. field_value_factor: dùng giá trị số để điều chỉnh score
+## 9. `field_value_factor`: Using Numeric Values to Adjust Score
 
-`field_value_factor` đọc một trường số và biến đổi thành function score. Cấu trúc:
+`field_value_factor` reads a numeric field and transforms it into a function score. Structure:
 
 ```json
 {
@@ -597,50 +597,50 @@ Không chọn `multiply` chỉ vì nghĩ mọi tín hiệu phải nhân với nh
 }
 ```
 
-Các thành phần:
+Components:
 
-- `field`: trường số.
-- `factor`: hệ số nhân trước/sau phép biến đổi theo quy tắc function.
-- `modifier`: hàm biến đổi như `log1p`, `sqrt`, `reciprocal`.
-- `missing`: giá trị thay thế nếu document thiếu field.
+- `field`: numeric field.
+- `factor`: multiplier applied before transformation according to function rules.
+- `modifier`: transformation function such as `log1p`, `sqrt`, `reciprocal`.
+- `missing`: fallback value if the document lacks the field.
 
-Một số modifier thường gặp:
+Common modifiers:
 
-| Modifier | Ý nghĩa |
+| Modifier | Meaning |
 | --- | --- |
-| `none` | Không biến đổi |
-| `log`, `log1p`, `log2p` | Logarit |
-| `ln`, `ln1p`, `ln2p` | Logarit tự nhiên |
-| `square` | Bình phương |
-| `sqrt` | Căn bậc hai |
-| `reciprocal` | Nghịch đảo |
+| `none` | No transformation |
+| `log`, `log1p`, `log2p` | Base-10 logarithm |
+| `ln`, `ln1p`, `ln2p` | Natural logarithm |
+| `square` | Square |
+| `sqrt` | Square root |
+| `reciprocal` | Reciprocal |
 
-Hãy xác minh danh sách modifier và điều kiện giá trị đầu vào theo phiên bản. Một số modifier không phù hợp với giá trị âm hoặc 0.
+Verify the modifier list and valid input domain for your version. Some modifiers do not support negative or zero values.
 
-### 9.1. Giá trị missing cần có chủ đích
+### 9.1. `missing` Values Should Be Intentional
 
-Nếu document không có `popularity`, `missing` quyết định function nhận giá trị nào. Đặt missing bằng 0 có nghĩa document không nhận điểm popularity; đặt một giá trị dương có thể tạo baseline bonus.
+If a document lacks `popularity`, `missing` determines what value the function receives. Setting `missing` to 0 means the document receives no popularity boost; setting a positive value can create a baseline bonus.
 
-Đừng để field thiếu dữ liệu vô tình được ưu tiên hơn document có giá trị thực. Kiểm tra tỷ lệ missing và quy trình cập nhật field.
+Do not let documents with missing data accidentally outrank documents with real values. Monitor missing rates and field update pipelines.
 
-### 9.2. Không để popularity áp đảo relevance
+### 9.2. Do Not Let Popularity Overwhelm Relevance
 
-Nếu popularity có phạm vi từ 0 đến hàng triệu, dùng trực tiếp có thể khiến score nghiệp vụ lớn hơn rất nhiều so với score text. Dùng factor, modifier hoặc rank_feature để kiểm soát thang điểm.
+If popularity spans from 0 to millions, using it directly can make the business score dwarf the text score. Use `factor`, `modifier`, or `rank_feature` to control the score scale.
 
-Hãy so sánh phân phối score trước và sau function score, đặc biệt các document có popularity cực lớn.
+Compare score distributions before and after applying `function_score`, especially for documents with huge popularity.
 
-## 10. Decay functions: ưu tiên theo độ mới hoặc khoảng cách
+## 10. Decay Functions: Prioritizing by Freshness or Distance
 
-Elasticsearch hỗ trợ các decay function như `gauss`, `exp` và `linear` để điểm giảm dần khi giá trị field cách xa một origin.
+Elasticsearch supports decay functions such as `gauss`, `exp`, and `linear` to gradually lower scores as a field value moves away from an `origin`.
 
-Các trường hợp ứng dụng:
+Applications:
 
-- Sản phẩm mới được ưu tiên nhẹ.
-- Bài viết mới xuất hiện trước trong mục tin gần đây.
-- Địa điểm gần vị trí tìm kiếm được ưu tiên.
-- Sự kiện sắp diễn ra được ưu tiên hơn sự kiện đã qua, theo chính sách thời gian.
+- Slightly prioritizing new products.
+- Showing newer articles first in a recent news section.
+- Prioritizing stores near the search location.
+- Prioritizing upcoming events over past events according to time policy.
 
-Ví dụ dùng ngày tạo:
+Example using creation date:
 
 ```http
 POST /products/_search
@@ -670,34 +670,34 @@ POST /products/_search
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `origin` là mốc thời gian tham chiếu.
-- `scale` xác định khoảng cách tại đó score giảm theo mức `decay`.
-- `offset` xác định vùng không bị giảm điểm theo cách decay function quy định.
-- `decay` là mức điểm tại khoảng cách scale, thường nhỏ hơn 1 và lớn hơn 0.
+- `origin` is the reference point in time.
+- `scale` defines the distance at which the score decays to `decay`.
+- `offset` defines the region around origin with no decay according to the decay function rules.
+- `decay` is the score level at distance `scale`, typically between 0 and 1.
 
-### 10.1. gauss, exp và linear
+### 10.1. `gauss`, `exp`, and `linear`
 
-| Function | Đặc điểm khái quát |
+| Function | General Characteristics |
 | --- | --- |
-| `gauss` | Giảm theo đường cong Gaussian, giảm nhẹ gần origin rồi giảm dần theo khoảng cách |
-| `exp` | Giảm theo hàm mũ |
-| `linear` | Giảm tuyến tính theo khoảng cách đến khi chạm ngưỡng |
+| `gauss` | Decays along a Gaussian curve, gentle near origin then tapering off with distance |
+| `exp` | Exponential decay |
+| `linear` | Linear decay with distance until hitting a floor |
 
-Cả ba đều cần chọn `origin`, `scale`, có thể có `offset` và `decay`. Không chọn chỉ vì tên hàm; hãy hình dung đường cong score theo tuổi document hoặc khoảng cách.
+All three require choosing `origin`, `scale`, and optionally `offset` and `decay`. Do not pick one by name alone; visualize the score curve against document age or distance.
 
-### 10.2. Recency không phải lúc nào cũng tốt
+### 10.2. Recency Is Not Always Better
 
-Nếu luôn ưu tiên document mới, nội dung cũ nhưng chính xác có thể bị đẩy xuống. Với sản phẩm, ngày tạo mới không đồng nghĩa chất lượng tốt. Với tài liệu kỹ thuật, một bài cũ nhưng còn đúng có thể hữu ích hơn bài mới nhưng sai.
+Always favoring newer documents can push older, accurate content down. For products, a newer creation date does not imply better quality. For technical documentation, an older accurate guide may be far more helpful than a newer flawed article.
 
-Hãy dùng decay khi độ mới thực sự liên quan tới ý định tìm kiếm và đặt giới hạn để relevance văn bản vẫn có vai trò.
+Use decay when freshness genuinely aligns with search intent, and bound it so textual relevance still plays its part.
 
-## 11. rank_feature: tín hiệu xếp hạng số chuyên dụng
+## 11. `rank_feature`: Dedicated Numeric Ranking Signals
 
-Nếu một field số chủ yếu dùng để xếp hạng, mapping type `rank_feature` có thể phù hợp hơn việc coi nó là field số thông thường rồi luôn tính bằng script.
+If a numeric field is primarily used for ranking, the `rank_feature` mapping type can be better suited than treating it as an ordinary numeric field evaluated repeatedly via scripts.
 
-Ví dụ mapping:
+Mapping example:
 
 ```http
 PUT /products-rank-feature-lab
@@ -715,7 +715,7 @@ PUT /products-rank-feature-lab
 }
 ```
 
-Index document với giá trị dương:
+Index a document with a positive value:
 
 ```http
 PUT /products-rank-feature-lab/_doc/1
@@ -755,41 +755,41 @@ POST /products-rank-feature-lab/_search
 }
 ```
 
-`rank_feature` được thiết kế để dùng giá trị feature trong ranking. Giá trị phải đáp ứng yêu cầu của field type (thông thường là số dương); không dùng nó cho số âm hoặc dữ liệu không hợp lệ. Nếu feature có thể bằng 0, hãy xác định cách biểu diễn và mapping phù hợp trước khi ingest.
+`rank_feature` is designed to use feature values in ranking. Values must meet the field type's constraints (typically positive numbers); do not use it for negative numbers or invalid data. If a feature can be zero, decide on an appropriate representation and mapping before ingestion.
 
-### 11.1. saturation, log và sigmoid
+### 11.1. `saturation`, `log`, and `sigmoid`
 
-Rank feature query hỗ trợ các hàm chuyển đổi để hạn chế tín hiệu lớn áp đảo:
+The `rank_feature` query supports transformation functions to prevent large signals from dominating:
 
-- `saturation`: score tăng rồi dần bão hòa quanh một pivot.
-- `log`: score tăng theo logarit.
-- `sigmoid`: đường cong bão hòa có thể điều chỉnh.
+- `saturation`: score increases and gradually saturates around a pivot.
+- `log`: score increases logarithmically.
+- `sigmoid`: tunable S-shaped saturation curve.
 
-Ví dụ saturation:
+Saturation example:
 
 \[
 score \propto \frac{S}{S + pivot}
 \]
 
-Trong đó `S` là giá trị feature. Công thức cho thấy khi `S` tăng rất lớn so với pivot, score tiến dần tới giới hạn thay vì tăng không kiểm soát.
+Where `S` is the feature value. The formula shows that as `S` grows much larger than `pivot`, the score approaches an upper bound instead of growing unchecked.
 
-### 11.2. rank_feature hay field_value_factor?
+### 11.2. `rank_feature` or `field_value_factor`?
 
-| Tiêu chí | `rank_feature` | `field_value_factor` |
+| Criterion | `rank_feature` | `field_value_factor` |
 | --- | --- | --- |
-| Mục đích | Feature số phục vụ ranking | Biến đổi field số trong function_score |
-| Mapping | Cần field type rank_feature | Dùng field số thông thường |
-| Hàm scoring | saturation/log/sigmoid theo query | factor và modifier đa dạng |
-| Tính linh hoạt | Tập trung vào ranking feature | Linh hoạt hơn trong function_score |
-| Dữ liệu | Feature phù hợp ràng buộc rank_feature | Số có thể cần xử lý 0/âm/missing |
+| Purpose | Numeric feature dedicated to ranking | Transform a numeric field inside `function_score` |
+| Mapping | Requires `rank_feature` field type | Uses ordinary numeric fields |
+| Scoring functions | Query-level saturation/log/sigmoid | Various factors and modifiers |
+| Flexibility | Focused on ranking features | More flexible inside `function_score` |
+| Data | Features meeting `rank_feature` constraints | Numbers that may need 0/negative/missing handling |
 
-Nếu popularity là tín hiệu ranking thường xuyên, rank_feature là lựa chọn đáng cân nhắc. Nếu cần công thức kết hợp nhiều field hoặc giá trị số linh hoạt, field_value_factor có thể phù hợp hơn.
+If popularity is a frequent ranking signal, `rank_feature` is worth considering. If you need formulas combining multiple fields or flexible numeric transformations, `field_value_factor` may fit better.
 
-## 12. Boosting query: hạ điểm một nhóm kết quả
+## 12. `boosting` Query: Demoting a Group of Results
 
-`boosting` query cho phép giữ document khớp điều kiện tích cực nhưng giảm điểm nếu đồng thời khớp điều kiện tiêu cực.
+The `boosting` query lets you keep documents matching a positive condition while lowering their scores if they also match a negative condition.
 
-Ví dụ: vẫn tìm sản phẩm phù hợp, nhưng giảm điểm sản phẩm đã ngừng kinh doanh:
+Example: still match relevant products, but demote discontinued ones:
 
 ```http
 POST /products/_search
@@ -812,21 +812,21 @@ POST /products/_search
 }
 ```
 
-Document khớp positive và negative được giảm điểm theo `negative_boost`. Document không khớp negative giữ điểm positive.
+Documents matching both `positive` and `negative` have their scores reduced by `negative_boost`. Documents not matching `negative` keep their positive score.
 
-**Nếu sản phẩm discontinued tuyệt đối không được xuất hiện**, hãy dùng `must_not` hoặc filter phù hợp. Boosting query chỉ demote; nó không phải hard exclusion.
+**If discontinued products must never appear**, use `must_not` or an appropriate filter. The `boosting` query only demotes; it is not a hard exclusion.
 
-### 12.1. Khi nào dùng boosting query?
+### 12.1. When to Use the `boosting` Query?
 
-- Ưu tiên nội dung hiện hành nhưng vẫn giữ nội dung cũ trong kết quả.
-- Giảm thứ hạng tài liệu ít được khuyến nghị.
-- Hạ điểm kết quả có một đặc tính không mong muốn nhưng vẫn có giá trị tìm kiếm.
+- Prioritizing current content while keeping older content in results.
+- Lowering the rank of less-recommended documents.
+- Demoting results with an undesirable trait that still retain search value.
 
-Không dùng negative boost để thay thế quy tắc pháp lý, bảo mật, tồn kho hoặc trạng thái giao dịch bắt buộc.
+Do not use `negative_boost` to replace legal, security, stock, or mandatory transaction status rules.
 
-## 13. constant_score và weight cho ưu tiên cố định
+## 13. `constant_score` and `weight` for Fixed Priorities
 
-Nếu một điều kiện không cần tính relevance nhưng muốn tạo một mức điểm cố định, có thể dùng `constant_score`:
+If a condition does not need relevance scoring but should produce a fixed score level, you can use `constant_score`:
 
 ```http
 POST /products/_search
@@ -857,23 +857,23 @@ POST /products/_search
 }
 ```
 
-Sản phẩm featured nhận một điểm cố định từ nhánh này nếu filter khớp. Đây là cách đơn giản khi chỉ cần bonus cố định, không cần một function score phức tạp.
+Featured products receive a fixed score from this branch when the filter matches. This is a simple approach when you only want a fixed bonus without a complex function score.
 
-Trong `function_score`, `weight` cũng có thể tạo một trọng số cố định, có thể kết hợp với filter để áp dụng cho một nhóm document.
+Inside `function_score`, `weight` can also provide a fixed weight, optionally paired with a filter to target a group of documents.
 
-Không cộng một bonus cố định quá lớn nếu nó có thể khiến một document không liên quan vượt lên trên kết quả có relevance cao.
+Do not add a fixed bonus so large that an irrelevant document can jump ahead of highly relevant results.
 
-## 14. Kết hợp text relevance và tiêu chí nghiệp vụ
+## 14. Combining Text Relevance and Business Criteria
 
-Một truy vấn thực tế có thể cần:
+A real-world query may need:
 
-- Tên và mô tả để xác định relevance.
-- Category và giá để giới hạn tập kết quả.
-- Tồn kho để loại sản phẩm không bán được.
-- Popularity và featured để ưu tiên mềm.
-- Độ mới để tăng nhẹ độ phù hợp trong trang khám phá.
+- Name and description to determine relevance.
+- Category and price to constrain the result set.
+- Stock availability to exclude unsellable items.
+- Popularity and featured status for soft prioritization.
+- Freshness to slightly lift relevance on discovery pages.
 
-Ví dụ hoàn chỉnh:
+Complete example:
 
 ```http
 POST /products/_search
@@ -973,46 +973,46 @@ POST /products/_search
 }
 ```
 
-Cách đọc:
+How to read this:
 
-1. `multi_match` xác định relevance văn bản và ưu tiên tên.
-2. `filter` loại sản phẩm không còn hàng, sai category hoặc vượt giá.
-3. Function weight cộng bonus cho sản phẩm featured.
-4. `field_value_factor` thêm tín hiệu popularity đã log-scale.
-5. `gauss` thêm tín hiệu độ mới.
-6. `score_mode` cộng các function score.
-7. `boost_mode` cộng phần function score vào score văn bản.
-8. `max_boost` giới hạn phần function score trước khi kết hợp.
-9. Sort theo score giảm dần, sau đó SKU tăng dần để ổn định thứ tự khi score bằng nhau.
+1. `multi_match` determines textual relevance and prioritizes `name`.
+2. `filter` excludes out-of-stock items, wrong categories, or items above the price cap.
+3. The `weight` function adds a bonus for featured products.
+4. `field_value_factor` adds a log-scaled popularity signal.
+5. `gauss` adds a freshness signal.
+6. `score_mode` sums the function scores.
+7. `boost_mode` adds the function score to the text score.
+8. `max_boost` caps the function score before combination.
+9. Sorting by `_score` descending then `sku` ascending ensures deterministic tie-breaking.
 
-Đây là cấu hình minh họa cần hiệu chỉnh. Nếu score function quá lớn, popularity hoặc recency có thể áp đảo relevance. Hãy đo phân phối điểm, kiểm tra top-k và hiệu chỉnh hệ số.
+This is an illustrative configuration that requires tuning. If the function score is too large, popularity or recency can overwhelm relevance. Measure score distributions, inspect top-k results, and tune coefficients.
 
-### 14.1. Tại sao filter phải nằm trong query chính?
+### 14.1. Why Must Filters Be Inside the Main Query?
 
-Nếu đặt `available=true` như một function filter, nó chỉ quyết định function đó có áp dụng hay không; nó không tự loại sản phẩm hết hàng. Điều kiện eligibility cần nằm trong `bool.filter` của query chính.
+If you place `available=true` as a function filter, it only decides whether that function applies; it does not exclude out-of-stock products. Eligibility conditions belong in `bool.filter` of the main query.
 
-Đây là khác biệt quan trọng giữa:
+This is a critical distinction between:
 
-- Filter của query chính: giới hạn document được phép xuất hiện.
-- Filter bên trong function: chỉ chọn document nhận một tín hiệu score cụ thể.
+- Main query filter: restricts which documents are eligible to appear.
+- Filter inside a function: only selects which documents receive a specific score signal.
 
-### 14.2. Tín hiệu nghiệp vụ cần được kiểm soát nguồn dữ liệu
+### 14.2. Business Signals Require Data Governance
 
-Popularity, sales, rating và featured có thể được cập nhật từ nhiều hệ thống. Hãy xác định:
+Popularity, sales, rating, and featured flags may come from multiple systems. Define:
 
-- Nguồn dữ liệu chuẩn.
-- Tần suất cập nhật.
-- Giá trị missing/default.
-- Quy tắc chống thao túng hoặc gian lận.
-- Phạm vi theo tenant/thị trường/kênh bán.
-- Thời gian giữ dữ liệu cũ.
-- Cách xử lý giá trị cực lớn hoặc bất thường.
+- Authoritative data source.
+- Update cadence.
+- Missing/default values.
+- Anti-manipulation or anti-fraud rules.
+- Scope by tenant/market/sales channel.
+- Retention window for historical interaction data.
+- Handling of extreme or anomalous values.
 
-Một field score sai có thể làm ranking sai dù Query DSL hoàn toàn hợp lệ.
+A corrupted score field can break ranking even when the Query DSL is completely valid.
 
-## 15. Sorting theo field hay theo _score?
+## 15. Sorting by Field vs. `_score`
 
-Mặc định, kết quả có query scoring thường được sắp xếp theo `_score` giảm dần. Có thể khai báo sort:
+By default, queries with scoring sort by `_score` descending. You can declare sorting explicitly:
 
 ```http
 POST /products/_search
@@ -1033,9 +1033,9 @@ POST /products/_search
 }
 ```
 
-Trong ví dụ, relevance là tiêu chí chính; giá chỉ phân định các kết quả có score bằng nhau.
+In this example, relevance is the primary criterion; price only breaks ties when scores are equal.
 
-Nếu đảo thứ tự:
+If you reverse the order:
 
 ```json
 {
@@ -1046,21 +1046,21 @@ Nếu đảo thứ tự:
 }
 ```
 
-thì giá trở thành tiêu chí ưu tiên chính. Kết quả rẻ hơn có thể đứng trên kết quả liên quan hơn. Đây là quyết định nghiệp vụ, không chỉ là cú pháp.
+then price becomes the primary sort criterion. Cheaper items can rank above more relevant ones. This is a business decision, not merely syntax.
 
-### 15.1. Track scores khi sort theo field
+### 15.1. Tracking Scores When Sorting by Field
 
-Khi sort theo field thay vì score, Elasticsearch có thể không tính score nếu không cần thiết. Nếu ứng dụng vẫn cần hiển thị hoặc phân tích score, có thể dùng `track_scores` phù hợp.
+When sorting by a field instead of `_score`, Elasticsearch may skip score computation when unnecessary. If the application still needs to display or analyze scores, you can use `track_scores` appropriately.
 
-Không yêu cầu score nếu ứng dụng chỉ cần sắp xếp theo giá/ngày; tính thêm score có thể tốn tài nguyên.
+Do not request scores if the application only needs sorting by price/date; computing extra scores consumes resources.
 
-### 15.2. Tie-breaker cho thứ tự ổn định
+### 15.2. Tie-Breakers for Stable Ordering
 
-Nếu nhiều document có cùng score hoặc cùng giá, thêm một field sort phụ ổn định như SKU hoặc ID nghiệp vụ. Điều này giúp pagination dễ dự đoán hơn. Với phân trang sâu và dữ liệu thay đổi, cân nhắc `search_after` kết hợp PIT.
+If multiple documents share the same score or price, add a deterministic secondary sort field such as SKU or business ID. This makes pagination more predictable. For deep pagination over changing data, consider `search_after` combined with PIT.
 
-## 16. Explain API: biết boost nào đã tác động
+## 16. Explain API: Knowing Which Boost Took Effect
 
-Khi một document đứng đầu hoặc tụt hạng bất ngờ, dùng Explain API:
+When a document unexpectedly jumps to the top or drops down, use the Explain API:
 
 ```http
 GET /products/_explain/product-101
@@ -1098,102 +1098,102 @@ GET /products/_explain/product-101
 }
 ```
 
-Explain có thể cho biết:
+Explain can show:
 
-- Document có match query chính không.
-- Score text đến từ đâu.
-- Function nào áp dụng.
-- Giá trị popularity được biến đổi ra sao.
-- Function score được kết hợp với query score thế nào.
-- Boost nào ảnh hưởng kết quả.
+- Whether the document matched the main query.
+- Where the text score came from.
+- Which functions applied.
+- How the popularity value was transformed.
+- How the function score combined with the query score.
+- Which boosts influenced the result.
 
-### 16.1. Explain nhiều hit trong Search API
+### 16.1. Explaining Multiple Hits in the Search API
 
-Có thể thêm `"explain": true` vào Search API để nhận giải thích score cho từng hit được trả về. Response sẽ lớn và việc tính explain có overhead.
+You can add `"explain": true` to the Search API to receive score explanations for each returned hit. Responses will be large and computing explanations adds overhead.
 
-Chỉ bật khi debug một số document cụ thể. Không bật mặc định trên endpoint có lượng truy cập cao.
+Enable it only when debugging specific documents. Do not enable it by default on high-traffic endpoints.
 
-### 16.2. Profile API khác Explain API
+### 16.2. Profile API vs. Explain API
 
-- **Explain:** giải thích vì sao một document có score hoặc không match.
-- **Profile:** cung cấp thông tin thời gian và cấu trúc thực thi query trên shard.
+- **Explain:** explains why a document received its score or did not match.
+- **Profile:** provides timing and execution breakdown of queries per shard.
 
-Profile không thay thế việc hiểu công thức score; Explain không phải công cụ benchmark latency toàn hệ thống. Khi điều tra ranking và hiệu năng, có thể cần cả hai ở môi trường kiểm thử.
+Profile does not replace understanding the scoring formula; Explain is not a system-wide latency benchmark tool. When investigating both ranking and performance, you may need both in a test environment.
 
-## 17. Đánh giá chất lượng ranking
+## 17. Evaluating Ranking Quality
 
-Boost đúng cú pháp chưa chắc ranking tốt. Cần một tập truy vấn có đánh giá liên quan.
+Syntactically valid boosts do not guarantee good ranking. You need an evaluation query set with relevance judgments.
 
-### 17.1. Tạo relevance judgment
+### 17.1. Creating Relevance Judgments
 
-Với mỗi query, ghi nhận document nào:
+For each query, record which documents are:
 
-- Rất phù hợp.
-- Phù hợp.
-- Có liên quan một phần.
-- Không liên quan.
+- Highly relevant.
+- Relevant.
+- Partially relevant.
+- Not relevant.
 
-Ví dụ query `tai nghe bluetooth chống ồn` có thể có các sản phẩm được đánh giá mức 3, 2, 1 hoặc 0 theo tiêu chí thống nhất của đội sản phẩm.
+For instance, the query `tai nghe bluetooth chống ồn` can have products rated 3, 2, 1, or 0 according to consistent criteria agreed upon by the product team.
 
-Không dùng dữ liệu click đơn thuần làm nhãn tuyệt đối: vị trí hiển thị ảnh hưởng xác suất click, sản phẩm được quảng cáo có thể nhận nhiều click hơn dù không phù hợp nhất.
+Do not rely solely on click data as ground-truth labels: display position biases click probability, and promoted products may receive more clicks even when they are not the best match.
 
-### 17.2. Chỉ số thường dùng
+### 17.2. Common Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Precision@k | Tỷ lệ kết quả phù hợp trong top k |
-| Recall@k | Tỷ lệ document phù hợp được tìm thấy trong top k |
-| MRR | Vị trí của kết quả phù hợp đầu tiên |
-| nDCG@k | Chất lượng thứ tự xếp hạng có xét mức độ liên quan |
-| CTR/conversion | Tín hiệu hành vi người dùng, cần kiểm soát bias |
+| Precision@k | Share of relevant results in the top k |
+| Recall@k | Share of relevant documents found in the top k |
+| MRR | Position of the first relevant result |
+| nDCG@k | Quality of ranking order accounting for graded relevance |
+| CTR/conversion | User behavior signals, requiring bias control |
 
-Khi tune boost, nDCG@k thường hữu ích nếu relevance judgment có nhiều mức. MRR phù hợp khi kết quả phù hợp đầu tiên đặc biệt quan trọng.
+When tuning boosts, nDCG@k is especially useful when relevance judgments have multiple grades. MRR fits when the very first relevant result is critical.
 
-### 17.3. So sánh baseline và biến thể
+### 17.3. Comparing Baseline and Variants
 
-Một quy trình đánh giá:
+An evaluation workflow:
 
-1. Lưu cấu hình query baseline.
-2. Tạo một thay đổi duy nhất, ví dụ tăng `name` boost từ 2 lên 3.
-3. Chạy cùng bộ query và relevance judgment.
-4. So sánh Precision@k, MRR hoặc nDCG@k.
-5. Kiểm tra các nhóm query bị giảm chất lượng.
-6. Đo latency và tài nguyên.
-7. Chọn cấu hình cân bằng relevance, hiệu năng và mục tiêu kinh doanh.
+1. Save the baseline query configuration.
+2. Make a single change, e.g., raise `name` boost from 2 to 3.
+3. Run the same query set and relevance judgments.
+4. Compare Precision@k, MRR, or nDCG@k.
+5. Inspect query cohorts where quality regressed.
+6. Measure latency and resource usage.
+7. Select a configuration balancing relevance, performance, and business goals.
 
-Không thay đổi cùng lúc boost field, tie breaker, popularity factor và decay scale nếu muốn biết yếu tố nào tạo ra khác biệt.
+Do not change field boosts, `tie_breaker`, popularity factor, and decay scale all at once if you want to know which factor caused the difference.
 
-## 18. Những lỗi thường gặp khi dùng boost
+## 18. Common Mistakes When Using Boosts
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Boost quá lớn | Tín hiệu phụ lấn át relevance văn bản | Kiểm tra phân phối score, giảm hệ số |
-| Dùng boost để loại sản phẩm không hợp lệ | Document vẫn có thể xuất hiện | Dùng filter hoặc authorization |
-| Dùng popularity thô | Giá trị lớn áp đảo query score | log/saturation hoặc rank_feature |
-| Field thiếu giá trị không được xử lý | Score khác nhau bất ngờ | Xác định missing/default |
-| Cộng điểm nhiều field chứa nội dung trùng | Một bằng chứng bị thưởng nhiều lần | dis_max/tie_breaker hoặc giảm field |
-| Nhầm boost với tie_breaker | Điều chỉnh sai chỗ | Boost trọng số; tie_breaker cộng phần nhánh phụ |
-| Nhầm boost với minimum_should_match | Document xuất hiện dù không đủ điều kiện | Đặt điều kiện match rõ ràng |
-| Đặt filter trong function_score | Chỉ áp dụng function, không loại document | Đặt eligibility filter trong query chính |
-| Dùng sort theo giá trước _score | Relevance không còn là ưu tiên chính | Xác định thứ tự sort theo nghiệp vụ |
-| Dùng score như xác suất | Ngưỡng nghiệp vụ thiếu căn cứ | Đánh giá ranking bằng tập judgment |
-| Tune theo một truy vấn | Ranking lệch ở nhóm truy vấn khác | Dùng tập query đại diện |
-| Dữ liệu popularity bị thao túng | Kết quả bị đẩy lên bất thường | Kiểm soát nguồn, chống gian lận, giới hạn |
+| Boost too large | Secondary signals overwhelm text relevance | Inspect score distribution, reduce multipliers |
+| Using boost to exclude invalid items | Documents can still appear | Use filters or authorization |
+| Using raw popularity | Huge values dwarf query scores | Use log/saturation or `rank_feature` |
+| Missing field values unhandled | Unexpected score disparities | Define `missing`/default behavior |
+| Summing scores across duplicate-content fields | One piece of evidence rewarded multiple times | Use `dis_max`/`tie_breaker` or reduce fields |
+| Confusing `boost` with `tie_breaker` | Tuning the wrong knob | Boost scales weights; `tie_breaker` adds secondary branches |
+| Confusing `boost` with `minimum_should_match` | Documents appear without meeting match requirements | Set explicit match conditions |
+| Putting eligibility filter inside `function_score` | Only gates the function, does not exclude documents | Put eligibility filters in the main query |
+| Sorting by price before `_score` | Relevance is no longer the primary criterion | Define sort order according to business requirements |
+| Treating score as probability | Unfounded business thresholds | Evaluate ranking with a judgment set |
+| Tuning on a single query | Ranking degrades on other query groups | Use a representative query set |
+| Manipulated popularity data | Results artificially pushed up | Control sources, add anti-fraud and caps |
 
-### 18.1. Không để tiêu chí doanh thu phá hỏng relevance
+### 18.1. Do Not Let Revenue Criteria Break Relevance
 
-Nếu hệ thống luôn ưu tiên sản phẩm có biên lợi nhuận cao, người dùng có thể thấy kết quả kém liên quan. Điều này có thể làm giảm niềm tin và trải nghiệm tìm kiếm.
+If the system always prioritizes high-margin products, users may see poorly matching results. This erodes trust and degrades the search experience.
 
-Nếu sử dụng tín hiệu thương mại, hãy đặt giới hạn đóng góp, đo tác động tới relevance và minh bạch chính sách ở cấp sản phẩm. Các yêu cầu về an toàn, pháp lý và quyền truy cập phải được xử lý bằng điều kiện bắt buộc riêng.
+If commercial signals are used, cap their contribution, measure relevance impact, and keep product-level policies transparent. Safety, legal, and access-control requirements must be enforced via separate mandatory conditions.
 
-## 19. Tích hợp Java và Spring Data Elasticsearch
+## 19. Java and Spring Data Elasticsearch Integration
 
-Trong Java, có thể xây boost qua Elasticsearch Java API Client hoặc Spring Data Elasticsearch. Cấu trúc cụ thể phụ thuộc phiên bản thư viện; nên dùng query builder thay vì ghép JSON string thủ công.
+In Java, boosts can be constructed via the Elasticsearch Java API Client or Spring Data Elasticsearch. Specific APIs depend on the library version; use query builders instead of concatenating JSON strings manually.
 
-Mã giả:
+Pseudocode:
 
 ```java
-// Pseudocode: tên builder/API thay đổi theo phiên bản client.
+// Pseudocode: builder names/APIs vary by client version.
 Query textQuery = multiMatchQuery(
     "tai nghe bluetooth",
     Map.of(
@@ -1213,33 +1213,33 @@ Query businessQuery = functionScoreQuery(
     "sum"
 );
 
-// Thêm eligibility filter như available=true ở query chính.
+// Add eligibility filters such as available=true in the main query.
 ```
 
-Đây là mã giả mô tả ý tưởng, không phải API có sẵn dùng nguyên trạng. Khi triển khai:
+This pseudocode illustrates the idea, not a drop-in API to use verbatim. When implementing:
 
-- Dùng builder đúng phiên bản.
-- Xác minh mapping và kiểu dữ liệu của các field score.
-- Kiểm soát giá trị boost/factor ở backend.
-- Đặt eligibility filter tách biệt.
-- Kiểm tra response và score trong integration test.
-- Không để frontend gửi tùy ý script hoặc query function.
-- Không log toàn bộ document chứa dữ liệu cá nhân.
+- Use builders matching your library version.
+- Verify mappings and data types of score fields.
+- Control boost/factor values on the backend.
+- Keep eligibility filters separate.
+- Verify responses and scores in integration tests.
+- Never allow the frontend to submit arbitrary scripts or query functions.
+- Avoid logging full documents containing personal data.
 
-### 19.1. Cấu hình boost theo use case
+### 19.1. Configuring Boosts Per Use Case
 
-Có thể quản lý cấu hình riêng cho từng loại tìm kiếm:
+You can maintain separate configurations per search type:
 
-- Product search: ưu tiên name, brand; popularity là tín hiệu phụ.
-- Document search: ưu tiên title và nội dung, recency có thể hỗ trợ.
-- Support ticket search: ưu tiên mã ticket chính xác, trạng thái và nội dung liên quan.
-- Catalog search: exact identifier có thể được xử lý bằng nhánh riêng với boost cao.
+- Product search: prioritize `name`, `brand`; popularity as a secondary signal.
+- Document search: prioritize `title` and body; recency may help.
+- Support ticket search: prioritize exact ticket ID, status, and relevant content.
+- Catalog search: exact identifiers can be handled via a dedicated high-boost branch.
 
-Không dùng một bộ hệ số cho mọi index hoặc mọi ngôn ngữ mà không kiểm tra analyzer và phân bố dữ liệu.
+Do not reuse one set of multipliers across every index or language without inspecting analyzers and data distributions.
 
-## 20. Bài lab tổng hợp
+## 20. Comprehensive Lab
 
-Lab sử dụng index `products-dismax-lab` ở bài trước hoặc tạo index mới với mapping bổ sung các field nghiệp vụ. Ví dụ mapping:
+This lab uses the `products-dismax-lab` index from the previous lesson or creates a new index whose mapping includes business fields. Example mapping:
 
 ```http
 PUT /products-ranking-lab
@@ -1281,45 +1281,45 @@ PUT /products-ranking-lab
 }
 ```
 
-Nạp ít nhất bốn sản phẩm với giá trị popularity khác nhau, có sản phẩm featured và thời điểm tạo khác nhau. Bảo đảm một sản phẩm hết hàng để kiểm tra filter.
+Index at least four products with varying popularity values, some featured items, and varying creation timestamps. Ensure one product is out of stock to test filtering.
 
-### Bài A — Baseline không boost
+### Task A — Unboosted Baseline
 
-Dùng `multi_match` trên name, short_description và description với boost mặc định. Ghi lại top hits và score.
+Use `multi_match` across `name`, `short_description`, and `description` with default boosts. Record top hits and scores.
 
-### Bài B — Boost theo field
+### Task B — Field Boosting
 
-Thử `name^4`, `short_description^1.5`, `description`. So sánh thứ hạng với baseline.
+Try `name^4`, `short_description^1.5`, `description`. Compare rankings against the baseline.
 
-### Bài C — Boost theo query
+### Task C — Query Boosting
 
-Thêm một nhánh `term` exact SKU có boost cao và một nhánh `featured` có boost vừa. Xác minh SKU chính xác được ưu tiên và featured chỉ ảnh hưởng thứ tự.
+Add a high-boost `term` branch for exact SKU and a moderate-boost `featured` branch. Verify that exact SKU is prioritized and `featured` only affects ordering.
 
-### Bài D — function_score
+### Task D — `function_score`
 
-Thêm popularity bằng `field_value_factor` với `log1p`. So sánh khi:
+Add popularity using `field_value_factor` with `log1p`. Compare when:
 
 - `factor = 0.01`.
 - `factor = 0.1`.
 - `factor = 1`.
 
-Không kết luận từ một document; xem top-k và các query khác nhau.
+Do not draw conclusions from a single document; check top-k and different queries.
 
-### Bài E — Decay theo thời gian
+### Task E — Time Decay
 
-Thêm `gauss` trên `created_at`. Thử scale 7 ngày, 30 ngày và 90 ngày. Xác định độ mới có làm sản phẩm cũ nhưng liên quan tụt quá sâu không.
+Add `gauss` on `created_at`. Test scales of 7 days, 30 days, and 90 days. Determine whether freshness pushes older relevant products down too far.
 
-### Bài F — Hard filter
+### Task F — Hard Filter
 
-Đặt `available=true` trong filter. Xác minh sản phẩm hết hàng không xuất hiện kể cả khi có boost popularity hoặc featured cao.
+Put `available=true` in `filter`. Verify out-of-stock products never appear even when they have high popularity or featured boosts.
 
-### Bài G — Explain
+### Task G — Explain
 
-Chạy Explain API cho một sản phẩm có nhiều tín hiệu. Ghi lại query score, function score và cách kết hợp.
+Run the Explain API for a product receiving multiple signals. Record the query score, function score, and combination logic.
 
-### Bài H — Ghi kết quả đánh giá
+### Task H — Recording Evaluation Results
 
-| Cấu hình | Top 1 | Top 2 | Top 3 | Precision@3/nDCG@3 | Ghi chú |
+| Configuration | Top 1 | Top 2 | Top 3 | Precision@3/nDCG@3 | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Baseline | … | … | … | … | … |
 | Field boost | … | … | … | … | … |
@@ -1328,29 +1328,29 @@ Chạy Explain API cho một sản phẩm có nhiều tín hiệu. Ghi lại que
 | Recency | … | … | … | … | … |
 | Combined | … | … | … | … | … |
 
-Điền số đo từ cluster thật. Ghi kèm query, mapping, số document, phiên bản và hệ số đã dùng để có thể lặp lại.
+Fill in measurements from a real cluster. Record the query, mapping, document count, version, and multipliers used for repeatability.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-1. Boost tác động đến `_score` theo ý tưởng nào?
-2. Vì sao boost 2 không có nghĩa xác suất relevance tăng gấp đôi?
-3. Cú pháp `name^4` trong multi_match có tác dụng gì?
-4. Boost theo query khác boost theo field ở phạm vi áp dụng thế nào?
-5. `bool.should` có thể dùng làm tín hiệu ranking ra sao?
-6. Khi nào nên dùng filter thay vì boost?
-7. `tie_breaker` khác boost thế nào?
-8. `function_score` có hai bước kết hợp điểm nào?
-9. `score_mode` khác `boost_mode` ra sao?
-10. `field_value_factor` và modifier `log1p` giải quyết vấn đề gì?
-11. Vì sao cần xử lý giá trị missing?
-12. Decay function phù hợp với tín hiệu nào?
-13. `rank_feature` khác field số thông thường ra sao?
-14. Khi nào dùng `boosting` query để hạ điểm?
-15. Vì sao filter bên trong function không loại document khỏi kết quả?
-16. Explain API và Profile API khác nhau thế nào?
-17. Những metric nào giúp đánh giá chất lượng ranking?
-18. Vì sao phải dùng nhiều truy vấn đánh giá thay vì một ví dụ?
-19. Vì sao popularity hoặc margin không nên áp đảo text relevance?
-20. Khi nào sort theo field làm score không còn là tiêu chí ưu tiên?
+1. Conceptually, how does boost affect `_score`?
+2. Why does a boost of 2 not mean relevance probability doubles?
+3. What does the `name^4` syntax in `multi_match` do?
+4. How does query boost differ from field boost in scope?
+5. How can `bool.should` be used as a ranking signal?
+6. When should you use a filter instead of a boost?
+7. How does `tie_breaker` differ from boost?
+8. What are the two score combination steps in `function_score`?
+9. How does `score_mode` differ from `boost_mode`?
+10. What problem do `field_value_factor` and the `log1p` modifier solve?
+11. Why must missing values be handled?
+12. Which signals are decay functions suited for?
+13. How does `rank_feature` differ from ordinary numeric fields?
+14. When should you use a `boosting` query to demote results?
+15. Why does a filter inside a function not exclude documents from results?
+16. How do the Explain API and Profile API differ?
+17. Which metrics help evaluate ranking quality?
+18. Why must you use multiple evaluation queries instead of one example?
+19. Why should popularity or margin not overwhelm text relevance?
+20. When does sorting by a field make `_score` no longer the primary criterion?
 
-**Ghi nhớ:** Boost giúp điều chỉnh mức đóng góp của field, query và tín hiệu nghiệp vụ vào `_score`. Dùng field/query boost để thể hiện tầm quan trọng của nội dung; dùng `function_score`, `field_value_factor`, decay hoặc `rank_feature` cho tín hiệu số và business signals. Giữ điều kiện bắt buộc trong filter/authorization, chỉ dùng boost cho ưu tiên mềm. Hãy kiểm tra Explain API, đánh giá top-k trên tập truy vấn đại diện và điều chỉnh hệ số dựa trên bằng chứng thay vì cảm tính.
+**Key Takeaway:** Boosting adjusts the contribution of fields, queries, and business signals to `_score`. Use field/query boosts to reflect content importance; use `function_score`, `field_value_factor`, decay, or `rank_feature` for numeric and business signals. Keep mandatory conditions in filters/authorization and reserve boosts for soft preferences. Inspect the Explain API, evaluate top-k on representative query sets, and tune multipliers based on evidence rather than intuition.

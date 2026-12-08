@@ -1,26 +1,26 @@
-# Chọn clean build để phát hiện lớp cũ và tài nguyên còn sót
+# Choosing Clean Builds to Detect Stale Classes and Leftover Resources
 
-Apache Ant hỗ trợ build tăng dần để rút ngắn thời gian biên dịch: task `<javac>` có thể chỉ biên dịch những tệp nguồn cần cập nhật, còn các task sao chép tài nguyên thường chỉ xử lý những tệp phù hợp với cấu hình hiện tại. Cách làm này nhanh khi phát triển hằng ngày, nhưng có một rủi ro: đầu ra cũ có thể vẫn nằm trong thư mục build dù tệp nguồn tương ứng đã bị xóa, đổi tên hoặc không còn được chọn.
+Apache Ant supports incremental builds to shorten compilation time: the `<javac>` task can compile only source files that need updating, while resource-copying tasks usually process only files matching the current configuration. This is fast for daily development, but carries a risk: old outputs may remain in the build directory even after the corresponding source file has been deleted, renamed, or excluded.
 
-Một **clean build** bắt đầu bằng việc xóa các đầu ra được sinh từ lần build trước rồi tạo lại chúng từ nguồn hiện tại. Nhờ đó, build có thể phát hiện những lớp `.class`, tài nguyên, mã nguồn sinh tự động hoặc tệp đóng gói còn sót. Đây là bước quan trọng trước khi phát hành, khi thay đổi cấu trúc source set hoặc khi kết quả build tăng dần có dấu hiệu khác với một lần build sạch.
+A **clean build** starts by deleting outputs generated from previous builds and then recreating them from current sources. As a result, the build can detect leftover `.class` files, resources, auto-generated sources, or packaged files. This is an important step before releasing, when changing source set structure, or whenever incremental build results show signs of differing from a clean run.
 
-## 1. Build tăng dần và clean build
+## 1. Incremental Builds and Clean Builds
 
-Build tăng dần tái sử dụng đầu ra đã có. Ví dụ, nếu chỉ sửa `Main.java`, Ant có thể biên dịch lại tệp đó thay vì biên dịch lại toàn bộ dự án. Clean build xóa đầu ra cũ trước, sau đó chạy lại các bước cần thiết.
+Incremental builds reuse existing outputs. For example, if only `Main.java` is edited, Ant can recompile just that file instead of recompiling the entire project. Clean builds delete old outputs first, then re-run the required steps.
 
-| Đặc điểm | Build tăng dần | Clean build |
+| Characteristic | Incremental Build | Clean Build |
 |---|---|---|
-| Đầu ra cũ | Được giữ lại và tái sử dụng khi phù hợp | Được xóa trước khi tạo đầu ra mới |
-| Thời gian chạy | Thường nhanh hơn | Thường lâu hơn vì phải tạo lại đầu ra |
-| Lớp từ source đã xóa | Có thể còn trong thư mục classes | Không còn nếu thư mục classes được xóa và build lại đúng cách |
-| Tài nguyên đã bị loại khỏi nguồn | Có thể còn trong thư mục tài nguyên đích | Được loại bỏ khi thư mục đầu ra được tạo lại |
-| Phù hợp | Vòng lặp phát triển thường ngày | Kiểm tra tính nhất quán, CI, phát hành và điều tra đầu ra cũ |
+| Old outputs | Retained and reused when appropriate | Deleted before creating new outputs |
+| Execution time | Usually faster | Usually slower because outputs must be regenerated |
+| Classes from deleted sources | May remain in the classes directory | Gone if the classes directory is deleted and rebuilt properly |
+| Resources removed from source | May remain in the destination resources directory | Removed when the output directory is recreated |
+| Best suited for | Daily development loops | Consistency checks, CI, releases, and investigating stale outputs |
 
-Ant không tự động chạy một target tên `clean` trước mọi lần build. `clean` là target do buildfile định nghĩa. Nếu người dùng chạy `ant compile`, Ant chỉ thực hiện target `compile` và các dependency của nó; việc có xóa đầu ra hay không phụ thuộc vào cấu hình buildfile.
+Ant does not automatically run a target named `clean` before every build. `clean` is a target defined by the buildfile. If a user runs `ant compile`, Ant executes only the `compile` target and its dependencies; whether outputs are deleted depends on the buildfile configuration.
 
-## 2. Vì sao lớp cũ có thể còn sau build tăng dần?
+## 2. Why Can Old Classes Remain After an Incremental Build?
 
-Giả sử dự án có hai lớp:
+Suppose a project initially has two classes:
 
 ```text
 src/main/java/
@@ -29,7 +29,7 @@ src/main/java/
     └── LegacyExporter.java
 ```
 
-Sau khi biên dịch, thư mục đầu ra có:
+After compilation, the output directory has:
 
 ```text
 build/classes/
@@ -38,20 +38,20 @@ build/classes/
     └── LegacyExporter.class
 ```
 
-Sau đó nhóm phát triển xóa `LegacyExporter.java` khỏi source. Nếu chỉ chạy lại target compile mà target không xóa thư mục classes, `LegacyExporter.class` cũ có thể vẫn tồn tại. Tệp `.class` đó không còn được tạo từ nguồn hiện tại, nhưng vẫn có thể được classloader tìm thấy nếu thư mục `build/classes` nằm trên classpath.
+Later, the development team deletes `LegacyExporter.java` from source. If the compile target is simply re-run without deleting the classes directory, the old `LegacyExporter.class` can still remain. That `.class` file is no longer produced from current sources, yet it can still be found by the classloader if `build/classes` is on the classpath.
 
-Điều này có thể gây ra một số tình huống khó chẩn đoán:
+This can cause hard-to-diagnose situations:
 
-- Một lớp đã xóa vẫn được chạy hoặc được một lớp khác nạp thành công trên máy developer.
-- Một JAR mới vô tình chứa lớp đã bị loại khỏi source.
-- Build trên máy sạch thất bại vì lớp cũ không tồn tại ở đó.
-- Một package hoặc source root đã đổi tên nhưng bytecode theo cấu trúc cũ vẫn còn.
+- A deleted class still runs or gets loaded successfully by another class on a developer's machine.
+- A new JAR inadvertently contains a class removed from source.
+- A build on a clean machine fails because the old class does not exist there.
+- A package or source root was renamed, yet bytecode under the old structure remains.
 
-Không chỉ lớp top-level mới có nguy cơ tồn tại cũ. Một tệp Java có thể tạo ra nhiều class file, ví dụ lớp lồng nhau, anonymous class hoặc inner class. Khi mã nguồn thay đổi và một lớp lồng bị xóa, các file như `Main$LegacyHandler.class` từ lần biên dịch trước cũng có thể còn nếu thư mục output không được làm sạch.
+Not only top-level classes risk lingering. A single Java file can produce multiple class files, such as nested classes, anonymous classes, or inner classes. When source code changes and a nested class is removed, files like `Main$LegacyHandler.class` from a prior compilation can also remain if the output directory is not cleaned.
 
-## 3. Lớp cũ do thay đổi include/exclude
+## 3. Stale Classes Caused by include/exclude Changes
 
-Ant `<javac>` có thể giới hạn nguồn bằng `includes` và `excludes`:
+Ant `<javac>` can restrict sources using `includes` and `excludes`:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -62,13 +62,13 @@ Ant `<javac>` có thể giới hạn nguồn bằng `includes` và `excludes`:
 </javac>
 ```
 
-Giả sử lần build trước đã biên dịch `src/main/java/com/example/experimental/Preview.java`. Sau đó buildfile thêm exclude `**/experimental/**`. Từ lần build mới, Ant không còn chọn `Preview.java`; tuy nhiên, việc không chọn một nguồn không đồng nghĩa với việc task tự xóa `Preview.class` đã có trong `destdir`.
+Suppose a previous build compiled `src/main/java/com/example/experimental/Preview.java`. Later the buildfile adds the exclude `**/experimental/**`. From the new build onward, Ant no longer selects `Preview.java`; however, deselecting a source does not mean the task automatically deletes `Preview.class` already sitting in `destdir`.
 
-Tương tự, nếu thay include từ `**/*.java` sang chỉ `com/example/api/**/*.java`, các class nằm ngoài package `api` có thể còn lại. Vì vậy, khi thay đổi source set hoặc pattern include/exclude, clean build là cách rõ ràng để bảo đảm thư mục classes chỉ chứa đầu ra của tập nguồn hiện tại.
+Similarly, if `include` is changed from `**/*.java` to only `com/example/api/**/*.java`, classes outside the `api` package may remain behind. Therefore, when changing source sets or include/exclude patterns, a clean build is the clear way to guarantee the classes directory contains only outputs from the current source set.
 
-## 4. Tài nguyên cũ cũng có thể còn trong thư mục output
+## 4. Stale Resources Can Also Remain in the Output Directory
 
-Build thường sao chép resource như `.properties`, XML, JSON, template, ảnh hoặc file cấu hình từ `src/main/resources` sang thư mục output. Ví dụ:
+Builds often copy resources such as `.properties`, XML, JSON, templates, images, or configuration files from `src/main/resources` to an output directory. For example:
 
 ```xml
 <copy todir="build/resources">
@@ -76,9 +76,9 @@ Build thường sao chép resource như `.properties`, XML, JSON, template, ản
 </copy>
 ```
 
-Task copy đưa các tệp nguồn phù hợp vào thư mục đích. Nếu một tệp nguồn bị xóa hoặc không còn khớp fileset, tệp đích đã được copy từ lần trước có thể vẫn tồn tại. Việc copy các tệp hiện có không tự động đồng nghĩa với việc đồng bộ chính xác toàn bộ nội dung thư mục đích.
+The `copy` task places matching source files into the destination directory. If a source file is deleted or no longer matches the fileset, the destination file copied on an earlier run may still exist. Copying currently present files does not automatically mean synchronizing the entire contents of the destination directory.
 
-Ví dụ:
+Example:
 
 ```text
 src/main/resources/
@@ -86,13 +86,13 @@ src/main/resources/
     └── application.properties
 ```
 
-Ở lần build trước, `src/main/resources/config/legacy.properties` cũng từng tồn tại và được copy. Sau khi xóa tệp nguồn đó, thư mục `build/resources/config/legacy.properties` có thể vẫn còn nếu không xóa hoặc đồng bộ thư mục đích.
+On an earlier build, `src/main/resources/config/legacy.properties` also existed and was copied. After deleting that source file, `build/resources/config/legacy.properties` may still remain unless the destination directory is deleted or synchronized.
 
-Tài nguyên cũ có thể gây ra lỗi tương tự lớp cũ: ứng dụng nạp nhầm cấu hình, đọc template đã bị loại bỏ hoặc đóng gói một file không còn được quản lý trong source.
+Stale resources can cause problems similar to stale classes: the application loads the wrong configuration, reads a removed template, or packages a file no longer managed in source.
 
-## 5. Target `clean` cơ bản
+## 5. A Basic `clean` Target
 
-Một buildfile Ant thường định nghĩa target `clean` để xóa các thư mục đầu ra có thể tạo lại:
+An Ant buildfile typically defines a `clean` target to delete regenerable output directories:
 
 ```xml
 <project name="inventory-app" default="compile" basedir=".">
@@ -116,15 +116,15 @@ Một buildfile Ant thường định nghĩa target `clean` để xóa các thư
 </project>
 ```
 
-`<delete dir="..."/>` xóa thư mục được chỉ định cùng nội dung bên trong. Sau đó target compile tạo lại thư mục cần thiết bằng `<mkdir>`.
+`<delete dir="..."/>` deletes the specified directory and its contents. Afterward, the compile target recreates the required directory with `<mkdir>`.
 
-Chỉ xóa các thư mục đầu ra mà dự án sở hữu và có thể tạo lại, chẳng hạn `build/`, `dist/` hoặc thư mục generated output. Không đặt thư mục source, thư mục chứa dữ liệu đầu vào của người dùng hoặc thư mục cấu hình cần giữ vào danh sách clean.
+Delete only output directories that the project owns and can regenerate, such as `build/`, `dist/`, or generated-output directories. Never place source directories, user input directories, or configuration directories that must be preserved into the clean list.
 
-Nếu dự án có nhiều output directory riêng, cần khai báo và xóa từng thư mục đó. Ví dụ `build/classes`, `build/resources`, `build/generated-sources`, `build/test-classes` và `build/reports` có thể được quản lý dưới một `build.dir` chung để target clean đơn giản hơn.
+If a project has multiple separate output directories, declare and delete each one. For instance, `build/classes`, `build/resources`, `build/generated-sources`, `build/test-classes`, and `build/reports` can be organized under a shared `build.dir` to keep the clean target simple.
 
-## 6. Tổ chức thư mục đầu ra để clean dễ dàng
+## 6. Organizing Output Directories for Easy Cleaning
 
-Clean build sẽ an toàn và dễ dự đoán hơn nếu tất cả đầu ra được sinh nằm dưới một hoặc vài thư mục được quy ước rõ.
+Clean builds are safer and more predictable when all generated outputs reside under one or a few clearly established directories.
 
 ```text
 project/
@@ -142,16 +142,16 @@ project/
 └── dist/
 ```
 
-Một số nguyên tắc hữu ích:
+Useful principles:
 
-- Không biên dịch `.class` trực tiếp vào thư mục source.
-- Không ghi resource đã xử lý đè lên resource gốc.
-- Đặt generated source và generated resource trong thư mục output riêng.
-- Giữ test output tách khỏi main output nếu chúng có vòng đời khác nhau.
-- Dùng property như `build.dir`, `classes.dir`, `resources.dir` để các target cùng tham chiếu một cấu trúc.
-- Clean target chỉ xóa những thư mục đã xác định là đầu ra có thể tái tạo.
+- Do not compile `.class` files directly into source directories.
+- Do not write processed resources over original resources.
+- Place generated sources and generated resources in dedicated output directories.
+- Keep test outputs separate from main outputs if they have different lifecycles.
+- Use properties such as `build.dir`, `classes.dir`, and `resources.dir` so targets reference a single consistent structure.
+- The clean target should delete only directories identified as regenerable outputs.
 
-Ví dụ property:
+Example properties:
 
 ```xml
 <property name="build.dir" location="build"/>
@@ -163,11 +163,11 @@ Ví dụ property:
 <property name="dist.dir" location="dist"/>
 ```
 
-Khi mọi output được gom theo quy ước, một lệnh xóa `build.dir` có thể loại bỏ phần lớn trạng thái cũ của quá trình build.
+When all outputs are grouped by convention, a single command deleting `build.dir` clears most stale build state.
 
-## 7. Tạo target `clean-build`
+## 7. Creating a `clean-build` Target
 
-Có thể định nghĩa target chuyên dùng để chạy clean trước một build hoàn chỉnh:
+A dedicated target can be defined to run clean before a full build:
 
 ```xml
 <target name="clean-build"
@@ -175,25 +175,25 @@ Có thể định nghĩa target chuyên dùng để chạy clean trước một 
         description="Run a complete build from clean output"/>
 ```
 
-Ant thực hiện các dependency theo thứ tự được liệt kê, đồng thời tôn trọng dependency của từng target. Vì `clean` đứng trước `compile`, `process-resources` và `package`, các bước tạo output chạy sau khi thư mục cũ đã bị xóa.
+Ant executes dependencies in the order listed, while respecting each target's own dependencies. Because `clean` precedes `compile`, `process-resources`, and `package`, output-generating steps run after old directories have been deleted.
 
-Có thể gọi target:
+You can invoke the target:
 
 ```sh
 ant clean-build
 ```
 
-Hoặc chạy các target theo thứ tự từ command line:
+Or run targets sequentially from the command line:
 
 ```sh
 ant clean compile process-resources package
 ```
 
-Target `clean-build` giúp nhóm và CI có một tên target rõ ràng cho build sạch. Không nên thêm `clean` làm dependency của mọi target compile nếu muốn giữ lợi ích build tăng dần trong quá trình phát triển.
+The `clean-build` target gives teams and CI a clear target name for a clean build. Avoid adding `clean` as a dependency of every compile target if you want to keep incremental build benefits during development.
 
-## 8. Ví dụ buildfile có compile, process resources và package
+## 8. Buildfile Example with compile, process-resources, and package
 
-Ví dụ sau tách lớp, tài nguyên và JAR thành các bước riêng. Target `clean-build` xóa đầu ra rồi tạo lại toàn bộ:
+The following example separates classes, resources, and JAR creation into distinct steps. The `clean-build` target deletes outputs and then rebuilds everything:
 
 ```xml
 <project name="inventory-app" default="compile" basedir=".">
@@ -250,21 +250,21 @@ Ví dụ sau tách lớp, tài nguyên và JAR thành các bước riêng. Targe
 </project>
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `clean` xóa toàn bộ thư mục build và dist.
-- `compile` biên dịch mã Java vào `build/classes`.
-- `process-resources` xóa resource output cũ rồi copy lại từ source hiện tại.
-- `package` tạo lại JAR từ lớp và resource vừa tạo.
-- `clean-build` chạy clean trước package; dependency của package tiếp tục chạy compile và process-resources.
+- `clean` deletes the entire `build` and `dist` directories.
+- `compile` compiles Java code into `build/classes`.
+- `process-resources` deletes old resource outputs and then copies current sources again.
+- `package` recreates the JAR from the newly produced classes and resources.
+- `clean-build` runs `clean` before `package`; `package`'s dependencies continue running `compile` and `process-resources`.
 
-Việc xóa riêng `resources.out` trong `process-resources` còn bảo đảm target này có thể chạy độc lập sau khi source resource thay đổi. Nếu muốn giữ incremental copy, có thể dùng chiến lược đồng bộ phù hợp, nhưng cần có cách loại bỏ file đích đã không còn nguồn tương ứng.
+Deleting `resources.out` separately inside `process-resources` also ensures that target can run standalone after resource sources change. To preserve incremental copying, an appropriate synchronization strategy can be used, provided there is a way to remove destination files that no longer have matching sources.
 
-## 9. Vì sao clean build quan trọng khi xóa hoặc đổi tên lớp?
+## 9. Why Are Clean Builds Important When Deleting or Renaming Classes?
 
-Một ví dụ cụ thể:
+A concrete example:
 
-Lần đầu dự án có:
+Initially the project has:
 
 ```text
 src/main/java/com/example/
@@ -272,7 +272,7 @@ src/main/java/com/example/
 └── OldService.java
 ```
 
-Sau compile:
+After compiling:
 
 ```text
 build/classes/com/example/
@@ -280,7 +280,7 @@ build/classes/com/example/
 └── OldService.class
 ```
 
-Sau refactor, `OldService.java` bị xóa và chức năng được chuyển sang `NewService.java`. Nếu chỉ chạy compile tăng dần, output có thể trở thành:
+After refactoring, `OldService.java` is deleted and functionality moves to `NewService.java`. If only incremental compile is run, the output can become:
 
 ```text
 build/classes/com/example/
@@ -289,7 +289,7 @@ build/classes/com/example/
 └── NewService.class
 ```
 
-Khi chạy `ant clean-build`, thư mục classes cũ bị xóa. Compiler chỉ tạo các lớp từ source còn lại:
+When running `ant clean-build`, the old classes directory is deleted. The compiler creates classes only from the remaining sources:
 
 ```text
 build/classes/com/example/
@@ -297,13 +297,13 @@ build/classes/com/example/
 └── NewService.class
 ```
 
-Kết quả sạch cho thấy `OldService.class` không còn được tạo ra. Điều này đặc biệt quan trọng khi target package lấy toàn bộ nội dung `build/classes` để đưa vào JAR.
+The clean result shows that `OldService.class` is no longer produced. This is especially important when the `package` target pulls the entire contents of `build/classes` into the JAR.
 
-## 10. Phát hiện tài nguyên cũ sau khi thay đổi source set
+## 10. Detecting Stale Resources After Changing a Source Set
 
-Tương tự lớp Java, resource output có thể còn file đã bị xóa khỏi source hoặc bị loại bởi pattern.
+Like Java classes, resource outputs can retain files deleted from source or excluded by patterns.
 
-Ví dụ source resource:
+Example source resources:
 
 ```text
 src/main/resources/
@@ -312,9 +312,9 @@ src/main/resources/
     └── legacy-email.html
 ```
 
-Sau khi xóa `legacy-email.html`, một lần copy thông thường không nhất thiết xóa bản đích cũ. Nếu package dùng toàn bộ `build/resources`, JAR mới có thể vẫn chứa template đã bỏ.
+After deleting `legacy-email.html`, a normal copy does not necessarily remove the old destination copy. If `package` uses all of `build/resources`, the new JAR may still contain the removed template.
 
-Một cách xử lý là xóa resource output trước khi copy:
+One approach is deleting resource outputs before copying:
 
 ```xml
 <target name="process-resources">
@@ -329,13 +329,13 @@ Một cách xử lý là xóa resource output trước khi copy:
 </target>
 ```
 
-Khi source resource hoặc include/exclude thay đổi, output mới sẽ chỉ gồm những file còn được chọn. Nếu thư mục đích chứa dữ liệu do người dùng tạo hoặc file không được tái tạo từ source, không xóa cả thư mục đó; hãy tách dữ liệu cần giữ khỏi thư mục output có thể tái tạo.
+When source resources or includes/excludes change, the new output contains only currently selected files. If the destination directory holds user-generated data or files not regenerated from source, do not delete that entire directory; separate preserved data from regenerable output directories.
 
-## 11. Lớp và resource sinh tự động
+## 11. Auto-Generated Classes and Resources
 
-Một số build tạo mã Java hoặc resource từ schema, WSDL, OpenAPI, database model, template hoặc file cấu hình. Đầu ra sinh tự động cũng có thể bị cũ khi nguồn generator thay đổi.
+Some builds generate Java code or resources from schemas, WSDL, OpenAPI, database models, templates, or configuration files. Auto-generated outputs can also become stale when generator inputs change.
 
-Ví dụ target tạo source:
+Example source-generation target:
 
 ```xml
 <property name="generated.src.dir" location="build/generated-sources"/>
@@ -343,7 +343,7 @@ Ví dụ target tạo source:
 <target name="generate-sources">
     <delete dir="${generated.src.dir}"/>
     <mkdir dir="${generated.src.dir}"/>
-    <!-- Gọi generator để ghi các tệp .java mới vào generated.src.dir. -->
+    <!-- Invoke generator to write new .java files into generated.src.dir. -->
 </target>
 
 <target name="compile" depends="generate-sources">
@@ -356,24 +356,24 @@ Ví dụ target tạo source:
 </target>
 ```
 
-Xóa generated output trước khi chạy generator giúp loại bỏ các tệp được sinh ở phiên bản trước nhưng không còn được tạo trong lần hiện tại. Nếu không làm sạch, source sinh cũ có thể tiếp tục được biên dịch dù schema hoặc cấu hình generator đã thay đổi.
+Deleting generated outputs before running the generator removes files generated in earlier versions that are no longer produced on the current run. Without cleaning, old generated sources may continue to be compiled even after schemas or generator configurations changed.
 
-Không xóa thư mục chứa schema, file OpenAPI hoặc input generator. Chỉ xóa thư mục output dành riêng cho kết quả được sinh.
+Do not delete directories containing schemas, OpenAPI files, or generator inputs. Only delete the output directory dedicated to generated results.
 
-## 12. Thay đổi classpath hoặc compiler có thể cần clean build
+## 12. Classpath or Compiler Changes May Require a Clean Build
 
-Build tăng dần thường dựa trên thông tin về tệp nguồn và thời điểm sửa đổi để quyết định biên dịch lại. Một số thay đổi của môi trường build không thể hiện như một thay đổi nội dung trong từng file `.java`, ví dụ:
+Incremental builds typically rely on source file information and modification times to decide recompilation. Several build environment changes do not manifest as content edits inside individual `.java` files, for example:
 
-- Nâng hoặc thay phiên bản JDK/compiler.
-- Thay đổi `source`, `target` hoặc `release`.
-- Thay đổi annotation processor hoặc generator.
-- Thay JAR trên compile classpath bằng một phiên bản khác.
-- Thay đổi compiler arguments hoặc encoding.
-- Thay đổi source root, include/exclude hoặc cấu hình module.
+- Upgrading or switching the JDK/compiler version.
+- Changing `source`, `target`, or `release`.
+- Changing annotation processors or generators.
+- Replacing a JAR on the compile classpath with a different version.
+- Changing compiler arguments or encoding.
+- Changing source roots, includes/excludes, or module configuration.
 
-Tùy compiler và cấu hình Ant, các thay đổi này không phải lúc nào cũng khiến mọi lớp liên quan được biên dịch lại theo cách mong muốn. Clean build tạo lại bytecode dưới cấu hình hiện tại và là cách đơn giản để loại trừ ảnh hưởng của output được tạo bởi môi trường trước.
+Depending on the compiler and Ant configuration, these changes do not always cause all affected classes to be recompiled as desired. A clean build regenerates bytecode under the current configuration and is a straightforward way to eliminate effects from outputs produced by a prior environment.
 
-Ví dụ, nếu thay đổi JDK release:
+For example, if changing the JDK release:
 
 ```xml
 <javac srcdir="src/main/java"
@@ -382,59 +382,59 @@ Ví dụ, nếu thay đổi JDK release:
        includeantruntime="false"/>
 ```
 
-Sau khi thay từ release cũ sang `21`, nên chạy clean build ít nhất một lần để chắc chắn toàn bộ output được tạo theo cấu hình mới. Điều này cũng áp dụng khi thay dependency có ảnh hưởng tới API mà mã nguồn biên dịch dựa vào.
+After switching from an older release to `21`, run a clean build at least once to ensure all outputs are produced under the new configuration. This also applies when changing dependencies that affect APIs against which source code compiles.
 
-## 13. Clean build trước khi đóng gói và phát hành
+## 13. Clean Builds Before Packaging and Releasing
 
-JAR thường được tạo từ thư mục classes hoặc từ một staging directory. Nếu những thư mục đó còn file cũ, artifact phát hành có thể chứa nội dung không còn tồn tại trong source.
+JARs are usually built from a classes directory or a staging directory. If those directories still contain stale files, release artifacts can include content that no longer exists in source.
 
-Ví dụ package:
+Package example:
 
 ```xml
 <jar destfile="dist/application.jar" basedir="build/classes"/>
 ```
 
-Nếu `build/classes` còn `LegacyService.class`, task JAR có thể đưa lớp đó vào archive. Clean build trước package giúp giảm nguy cơ phát hành class cũ.
+If `build/classes` still contains `LegacyService.class`, the JAR task can pack that class into the archive. A clean build before packaging reduces the risk of releasing stale classes.
 
-Một quy trình phát hành có thể chạy:
+A release workflow can run:
 
 ```sh
 ant clean-build
 ```
 
-Sau đó kiểm tra archive:
+Then inspect the archive:
 
 ```sh
 jar tf dist/application.jar
 ```
 
-Nếu artifact chứa nhiều loại đầu ra như classes, resource, generated metadata và thư viện, hãy bảo đảm từng thư mục staging cũng được tái tạo hoặc đồng bộ đúng cách trước khi đóng gói.
+If an artifact contains multiple kinds of outputs such as classes, resources, generated metadata, and libraries, ensure each staging directory is also recreated or properly synchronized before packaging.
 
-## 14. Dùng clean build trong CI
+## 14. Using Clean Builds in CI
 
-CI thường chạy trên workspace mới hoặc workspace được tái sử dụng tùy cấu hình agent. Nếu agent tái sử dụng workspace, output của build trước có thể còn lại. Vì vậy, pipeline cần quy định rõ việc clean.
+CI often runs on a fresh workspace or a reused workspace depending on agent configuration. If an agent reuses a workspace, outputs from a previous build may remain. Therefore, the pipeline should specify cleaning explicitly.
 
-Ví dụ:
+Example:
 
 ```sh
 ant clean-build test package
 ```
 
-Hoặc nếu `clean-build` đã bao gồm package:
+Or if `clean-build` already includes `package`:
 
 ```sh
 ant clean-build test
 ```
 
-Không chạy lặp cả hai cách nếu target `clean-build` đã tạo artifact và target `package` lại thực hiện công việc tương tự mà không có lý do. Hãy định nghĩa dependency giữa target rõ ràng để CI không vô tình chạy package trước clean hoặc chạy lại bước tốn thời gian không cần thiết.
+Do not run both redundantly if `clean-build` already builds the artifact and `package` repeats the same work unnecessarily. Define clear target dependencies so CI does not accidentally run `package` before `clean` or repeat expensive steps without reason.
 
-Một số pipeline có thể dùng workspace mới cho mỗi job; trong trường hợp đó, rủi ro stale output thấp hơn. Tuy nhiên, target clean vẫn hữu ích vì nó làm rõ quy trình và cho phép chạy cùng cách trên máy developer, CI và môi trường phát hành.
+Some pipelines use a fresh workspace per job; in that case, stale-output risk is lower. Even so, a `clean` target remains valuable because it clarifies the workflow and allows running the exact same process on developer machines, CI, and release environments.
 
-## 15. Không nên clean mọi lần build
+## 15. Do Not Clean on Every Build
 
-Clean build có chi phí vì phải biên dịch lại và tái tạo toàn bộ output. Nếu dự án lớn, chạy clean trước mọi target compile sẽ làm mất lợi ích của build tăng dần.
+Clean builds have a cost because they recompile and regenerate all outputs. In large projects, running clean before every compile target eliminates the benefits of incremental builds.
 
-Một cách tổ chức hợp lý là cung cấp cả hai đường đi:
+A sensible organization is providing both paths:
 
 ```xml
 <target name="compile">
@@ -444,51 +444,51 @@ Một cách tổ chức hợp lý là cung cấp cả hai đường đi:
 <target name="clean-build" depends="clean,package"/>
 ```
 
-Trong vòng lặp phát triển, developer có thể chạy:
+During the development loop, developers can run:
 
 ```sh
 ant compile
 ```
 
-Khi cần xác minh output sạch hoặc chuẩn bị phát hành:
+When verifying clean outputs or preparing a release:
 
 ```sh
 ant clean-build
 ```
 
-Khi nghi ngờ một lớp hoặc resource cũ, có thể chạy clean rồi build lại để xác định vấn đề có đến từ output cũ hay không. Nếu lỗi biến mất sau clean, cần xem lại target incremental và cách quản lý output thay vì chỉ coi clean là cách sửa lâu dài.
+When suspecting a stale class or resource, you can run clean and rebuild to determine whether the issue comes from stale outputs. If the error disappears after cleaning, review incremental targets and output management rather than treating clean as a permanent workaround.
 
-## 16. Kiểm tra output để nhận diện lớp cũ và resource cũ
+## 16. Inspecting Outputs to Identify Stale Classes and Stale Resources
 
-Clean build là một cách loại bỏ stale output; việc kiểm tra thư mục và archive cũng giúp xác định file nào đang được tạo.
+Clean builds are one way to remove stale outputs; inspecting directories and archives also helps identify which files are being produced.
 
-### Liệt kê lớp trong JAR
+### Listing classes inside a JAR
 
 ```sh
 jar tf dist/application.jar
 ```
 
-Tìm những class không còn trong source hoặc package đã được đổi tên. Có thể so sánh danh sách entry với source set hiện tại nếu dự án có script hỗ trợ.
+Look for classes no longer in source or packages that were renamed. Entry lists can be compared against the current source set if the project has helper scripts.
 
-### Liệt kê output trên Windows PowerShell
+### Listing outputs on Windows PowerShell
 
 ```powershell
 Get-ChildItem -Recurse -File build\classes
 Get-ChildItem -Recurse -File build\resources
 ```
 
-### Liệt kê output trên Linux/macOS
+### Listing outputs on Linux/macOS
 
 ```sh
 find build/classes -type f
 find build/resources -type f
 ```
 
-Nếu output được tạo trong một workspace cũ, hãy xem thời gian sửa đổi và đường dẫn tương đối của file. Một class có tên tương ứng với source đã xóa là dấu hiệu cần kiểm tra, nhưng không phải mọi class file đều có tên trùng trực tiếp với một tệp `.java`: inner class và generated class có thể có tên riêng.
+If outputs were produced in an older workspace, inspect modification times and relative file paths. A class whose name corresponds to a deleted source is a sign to investigate, though not every class file shares a direct one-to-one name with a `.java` file: inner classes and generated classes can have distinct names.
 
-## 17. Clean target cho nhiều module
+## 17. Clean Targets for Multi-Module Projects
 
-Trong dự án nhiều module, mỗi module có thể có thư mục output riêng:
+In multi-module projects, each module may have its own output directory:
 
 ```text
 project/
@@ -504,7 +504,7 @@ project/
     └── build/
 ```
 
-Project cha có thể gọi target clean của từng sub-build:
+The parent project can invoke each sub-build's clean target:
 
 ```xml
 <target name="clean-all">
@@ -514,36 +514,36 @@ Project cha có thể gọi target clean của từng sub-build:
 </target>
 ```
 
-Mỗi module chịu trách nhiệm xóa output của chính nó. Điều này giúp project cha không phải biết mọi thư mục trung gian bên trong từng module. Nếu dùng `<import>` thay cho sub-build, hãy nhớ các target được nhập chạy trong project chính và chịu ảnh hưởng bởi `basedir` của project chính.
+Each module is responsible for deleting its own outputs. This frees the parent project from needing to know every intermediate directory inside each module. If `<import>` is used instead of sub-builds, remember imported targets run in the main project and are affected by the main project's `basedir`.
 
-Khi clean nhiều module, cần xác định rõ output dùng chung. Không để hai module cùng ghi vào một thư mục rồi một module xóa thư mục đó trong khi module kia vẫn cần dùng.
+When cleaning multiple modules, clearly define shared outputs. Do not let two modules write to the same directory and have one module delete that directory while the other module still needs it.
 
-## 18. Các lỗi thường gặp
+## 18. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Class đã xóa khỏi source vẫn nằm trong JAR | `.class` cũ còn trong `destdir` và package lấy toàn bộ thư mục classes | Chạy clean build hoặc quản lý output theo source set được tái tạo |
-| Lớp inner cũ vẫn được nạp | File `Outer$OldInner.class` còn từ lần biên dịch trước | Xóa thư mục classes trước khi biên dịch lại |
-| Resource đã xóa vẫn có trong JAR | Task copy không xóa file đích không còn nguồn | Xóa resource output trước khi copy hoặc dùng cơ chế đồng bộ có kiểm soát |
-| Class thuộc package đã exclude vẫn xuất hiện | Exclude chỉ ngừng chọn source, không xóa output cũ | Clean `destdir` khi source selection thay đổi |
-| Máy developer build được nhưng CI thất bại | Developer có stale class hỗ trợ vô tình, CI bắt đầu từ output sạch | Chạy clean build và sửa dependency/source thực sự còn thiếu |
-| Thay JDK nhưng bytecode không đồng nhất | Output cũ được tạo bằng compiler/options trước | Clean rồi biên dịch bằng JDK và tùy chọn mới |
-| Generated source cũ vẫn được biên dịch | Generator không xóa file output đã bỏ | Xóa generated output trước khi chạy generator |
-| Target clean xóa nhầm dữ liệu | Output và input được đặt chung thư mục hoặc property sai | Tách thư mục output khỏi source/data và chỉ xóa path đã xác định |
-| Clean build chạy quá lâu | Target clean bị thêm vào mọi lần compile hoặc package | Tách target incremental và clean-build; chỉ clean khi cần |
-| JAR vẫn chứa entry cũ dù classes đã sạch | Archive hoặc staging resource còn sót, hoặc package không tạo lại archive | Xóa JAR đích và tái tạo staging/output trước khi đóng gói |
+| Class deleted from source still appears in JAR | Old `.class` remained in `destdir` and `package` takes the whole classes directory | Run a clean build or manage outputs from recreated source sets |
+| Old inner class is still loaded | `Outer$OldInner.class` remained from an earlier compilation | Delete the classes directory before recompiling |
+| Deleted resource still appears in JAR | `copy` task does not delete destination files lacking sources | Delete resource output before copying or use controlled synchronization |
+| Class from excluded package still appears | Exclude only stops selecting sources, it does not delete old outputs | Clean `destdir` when source selection changes |
+| Developer machine builds succeed while CI fails | Developer has accidental leftover helper classes; CI starts from clean output | Run a clean build and fix the genuinely missing dependencies/sources |
+| JDK changed yet bytecode is inconsistent | Old outputs were created by prior compiler/options | Clean then compile with the new JDK and options |
+| Old generated sources still get compiled | Generator does not delete obsolete output files | Delete generated outputs before running the generator |
+| Clean target deletes wrong data | Outputs and inputs share a directory or property is misconfigured | Separate output directories from sources/data and delete only defined paths |
+| Clean build takes too long | `clean` target was added to every compile or package | Separate incremental and `clean-build` targets; clean only when needed |
+| JAR still contains old entries even though classes are clean | Stale archive or staging resources remained, or `package` did not recreate the archive | Delete target JAR and recreate staging/output before packaging |
 
-## 19. Checklist lựa chọn clean build
+## 19. Checklist for Choosing a Clean Build
 
-- [ ] Có thay đổi source root, package, include hoặc exclude không?
-- [ ] Có xóa hoặc đổi tên lớp, inner class hay generated source không?
-- [ ] Có xóa hoặc đổi tên resource, template hay file cấu hình không?
-- [ ] Có thay đổi JDK, compiler option, classpath hoặc annotation processor không?
-- [ ] Có dấu hiệu class/resource cũ vẫn nằm trong output hoặc JAR không?
-- [ ] Các thư mục output đã được tách khỏi source và dữ liệu cần giữ chưa?
-- [ ] Target `clean` chỉ xóa output có thể tái tạo chưa?
-- [ ] Target `clean-build` bảo đảm clean chạy trước compile, resource processing và package chưa?
-- [ ] CI hoặc quy trình phát hành có một đường chạy từ output sạch chưa?
-- [ ] Đã kiểm tra nội dung JAR và thư mục resource sau clean build khi cần chưa?
+- [ ] Were source roots, packages, includes, or excludes changed?
+- [ ] Were classes, inner classes, or generated sources deleted or renamed?
+- [ ] Were resources, templates, or configuration files deleted or renamed?
+- [ ] Were the JDK, compiler options, classpath, or annotation processors changed?
+- [ ] Are there signs of stale classes/resources remaining in outputs or JARs?
+- [ ] Are output directories separated from sources and data that must be kept?
+- [ ] Does the `clean` target delete only regenerable outputs?
+- [ ] Does the `clean-build` target ensure clean runs before compile, resource processing, and packaging?
+- [ ] Does CI or the release workflow have a path running from clean outputs?
+- [ ] Were JAR contents and resource directories inspected after a clean build when needed?
 
-Clean build là cách tạo lại đầu ra từ source hiện tại thay vì tiếp tục dùng những gì còn sót từ lần trước. Trong Ant, hãy định nghĩa target `clean` để xóa output có thể tái tạo, tổ chức các thư mục classes/resources/generated riêng và tạo target `clean-build` chạy clean trước khi biên dịch, xử lý tài nguyên và đóng gói. Dùng build tăng dần cho vòng lặp nhanh; dùng clean build khi thay đổi source set, môi trường compiler, chuẩn bị phát hành hoặc cần xác nhận rằng artifact không chứa lớp và tài nguyên cũ.
+A clean build is a way to regenerate outputs from current sources instead of continuing to use leftovers from previous runs. In Ant, define a `clean` target to delete regenerable outputs, organize separate classes/resources/generated directories, and create a `clean-build` target that runs clean before compiling, processing resources, and packaging. Use incremental builds for fast iteration; use clean builds when changing source sets, compiler environments, preparing releases, or verifying that artifacts contain no stale classes and resources.

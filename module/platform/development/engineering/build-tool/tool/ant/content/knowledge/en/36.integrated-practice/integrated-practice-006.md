@@ -1,49 +1,49 @@
-# Tách build chung bằng macrodef, import và extension-point trong Apache Ant
+# Modularizing Shared Builds with macrodef, import, and extension-point in Apache Ant
 
-## 1. Bài toán: nhiều buildfile lặp cùng một quy trình
+## 1. The Problem: Multiple Buildfiles Repeating the Same Workflow
 
-Khi mới học Apache Ant, chúng ta thường viết toàn bộ công việc vào một **build.xml**: tạo thư mục, chạy **javac**, chép resources, đóng JAR và kiểm tra artifact. Cách này dễ hiểu với một dự án nhỏ. Nhưng khi có nhiều ứng dụng Java cùng dùng Ant, việc sao chép nguyên các target sang từng ứng dụng nhanh chóng tạo ra vấn đề:
+When first learning Apache Ant, we usually write everything inside a single **build.xml**: creating directories, running **javac**, copying resources, packaging JARs, and checking artifacts. That is straightforward for a small project. Once multiple Java applications use Ant, however, copying entire target blocks across each application quickly creates problems:
 
-- Một dự án quên đặt **encoding** trong **javac**, dự án khác lại dùng nhầm JDK hoặc classpath.
-- Khi cần sửa cách copy resources hoặc đóng gói, người bảo trì phải thay nhiều buildfile.
-- Thêm một bước kiểm tra cho riêng ứng dụng A có nguy cơ làm ảnh hưởng cả ứng dụng B.
-- Các target và property trùng tên bị ghi đè khó phát hiện khi tách file thiếu kế hoạch.
+- One project forgets to set **encoding** in **javac**, while another picks the wrong JDK or classpath.
+- Whenever resource copying or packaging logic changes, maintainers have to update multiple buildfiles.
+- Adding a verification step specifically for application A risks breaking application B.
+- Duplicate target and property names get silently overridden in hard-to-trace ways when files are split without a plan.
 
-Ant có ba cơ chế bổ trợ rất phù hợp để giải quyết bài toán:
+Ant offers three complementary mechanisms well suited to solving this problem:
 
-| Cơ chế | Mục đích | Trả lời câu hỏi |
+| Mechanism | Purpose | Question Answered |
 |---|---|---|
-| **macrodef** | Định nghĩa một *thao tác* có tham số, có thể gọi nhiều nơi | “Làm sao dùng lại cùng chuỗi task với đầu vào khác?” |
-| **import** | Ghép các định nghĩa từ buildfile chung vào project đang thực thi | “Làm sao dùng chung các macro, target và hook giữa nhiều buildfile?” |
-| **extension-point** | Khai báo điểm móc để project hoặc file import khác đóng góp target riêng | “Làm sao thêm hành vi vào một giai đoạn mà không sửa trực tiếp buildfile chung?” |
+| **macrodef** | Defines a parameterized *operation* callable in multiple places | "How do we reuse the same sequence of tasks with different inputs?" |
+| **import** | Merges definitions from a shared buildfile into the executing project | "How do we share macros, targets, and hooks across buildfiles?" |
+| **extension-point** | Declares a hook where the main project or other imported files can contribute custom targets | "How do we add behavior to a build phase without editing the shared buildfile?" |
 
-Ba cơ chế có vai trò khác nhau. **macrodef** giống một thao tác dùng lại; **import** chia sẻ định nghĩa giữa file; **extension-point** tạo điểm mở rộng trong đồ thị target. Dùng chúng đúng chỗ giúp giữ một quy trình chung nhưng vẫn cho phép mỗi ứng dụng có phần tùy biến.
+Each mechanism plays a different role. **macrodef** acts like a reusable operation; **import** shares definitions across files; **extension-point** creates extension hooks in the target graph. Used properly together, they preserve a unified workflow while allowing each application to customize specific steps.
 
-Trong bài thực hành, ta sẽ tách một buildfile đơn thành ba file XML mà vẫn giữ giao diện:
+In this exercise, we will split a single buildfile into three XML files while keeping the interface:
 
 ~~~text
 ant clean verify
 ~~~
 
-và vẫn tạo artifact:
+and still producing the artifact:
 
 ~~~text
 out/dist/demo.jar
 ~~~
 
-## 2. Thiết kế trước: hợp đồng đầu ra và ranh giới dùng chung
+## 2. Design First: Output Contract and Shared Boundaries
 
-Giả sử một ứng dụng Java đơn giản cần:
+Suppose a simple Java application needs to:
 
-1. Biên dịch Java source bằng JDK 17, encoding UTF-8.
-2. Copy resource từ **src/main/resources** vào cùng gốc class directory.
-3. Sinh một file thông tin ứng dụng vào **META-INF/build-info.txt**.
-4. Đóng **build/classes** thành **build/dist/demo.jar**.
-5. Xác nhận file JAR tồn tại; khi cần có thể nối thêm kiểm thử riêng.
+1. Compile Java sources with JDK 17 and UTF-8 encoding.
+2. Copy resources from **src/main/resources** into the same root as compiled classes.
+3. Generate an application info file at **META-INF/build-info.txt**.
+4. Package **build/classes** into **build/dist/demo.jar**.
+5. Verify the JAR exists; optionally plug in custom checks when needed.
 
-Người hoặc pipeline gọi Ant chỉ cần biết **clean**, **compile**, **stage**, **package**, **verify**. Ta sẽ giữ những tên target công khai này, giữ đường dẫn JAR, dữ liệu class/resource và thứ tự xử lý.
+Users or pipelines invoking Ant only need to know **clean**, **compile**, **stage**, **package**, and **verify**. We will preserve those public target names, the JAR path, class/resource contents, and execution order.
 
-Ranh giới tách phần chung được chọn như sau:
+The shared boundary is drawn as follows:
 
 ~~~text
 build/common.xml
@@ -56,17 +56,17 @@ build/checks.xml
   └── target check-jar
         extensionOf="after-package"
 
-build.xml của ứng dụng
-  ├── đường dẫn và tên artifact riêng
+Application's build.xml
+  ├── application-specific paths and artifact name
   ├── import common.xml
   ├── import checks.xml
   └── target write-app-metadata
         extensionOf="before-package"
 ~~~
 
-**common.xml** sẽ không biết application name hay output path cụ thể. Nó lấy các giá trị này từ project chính. Project chính lựa chọn **tên artifact, thư mục mã nguồn, thư mục output** và đóng góp metadata của ứng dụng vào điểm mở rộng trước khi đóng JAR.
+**common.xml** will have no hardcoded knowledge of a specific application name or output path. It obtains those values from the main project. The main project chooses the **artifact name, source directories, output directories**, and contributes application metadata to the pre-packaging extension hook.
 
-## 3. Chuẩn bị cấu trúc dự án thực hành
+## 3. Preparing the Practice Project Structure
 
 ~~~text
 ant-modular-demo/
@@ -83,11 +83,11 @@ ant-modular-demo/
             └── config.properties
 ~~~
 
-Ở cấu trúc trên, thư mục **build/** ban đầu chứa *build definitions* (**common.xml**, **checks.xml**). Để tránh xóa nhầm các file này, output do Ant sinh sẽ được đặt vào **out/** trong các ví dụ hoàn chỉnh bên dưới. Đường dẫn artifact chính thức của bài thực hành là **out/dist/demo.jar**.
+In this layout, **build/** initially holds *build definitions* (**common.xml**, **checks.xml**). To avoid accidentally deleting these files, outputs generated by Ant will be placed under **out/** in the complete examples below. The official artifact path for this exercise is **out/dist/demo.jar**.
 
-Đây là một quyết định quan trọng về **quyền sở hữu file**: không nên dùng target **clean** xóa một thư mục vừa chứa đầu ra sinh tự động, vừa chứa XML nguồn phải được giữ lại.
+This is a critical **file ownership** decision: never let the **clean** target delete a directory that holds both generated outputs and source XML build definitions that must be preserved.
 
-Vì vậy, cấu trúc khi đã build thành công sẽ là:
+Accordingly, the structure after a successful build will be:
 
 ~~~text
 ant-modular-demo/
@@ -97,7 +97,7 @@ ant-modular-demo/
 │   └── checks.xml
 ├── src/
 │   └── main/...
-└── out/                        # Ant sinh ra, có thể xóa bằng clean
+└── out/                        # Generated by Ant, safely deleted by clean
     ├── classes/
     │   ├── example/Main.class
     │   ├── config.properties
@@ -128,17 +128,17 @@ application.name=ant-modular-demo
 application.mode=example
 ~~~
 
-Bài thực hành dùng cú pháp XML tiêu chuẩn của **Apache Ant 1.10.x** và JDK 17 trở lên. **extension-point** được hỗ trợ trong Ant từ dòng 1.8; các task thông dụng khác đã có từ trước. Ví dụ không cần thư viện bên ngoài JDK/Ant.
+This exercise uses standard XML syntax for **Apache Ant 1.10.x** and JDK 17 or higher. **extension-point** has been supported in Ant since 1.8; the other standard tasks are older. The example needs no external libraries beyond JDK and Ant.
 
-## 4. macrodef: tách những thao tác thường lặp
+## 4. macrodef: Extracting Repeated Operations
 
-### 4.1. Macro khác target ở điểm nào?
+### 4.1. How Does a Macro Differ from a Target?
 
-Một **target** là nút của đồ thị build. Nó có tên, có thể được gọi qua lệnh **ant target-name**, và có thể khai báo **depends**, **if** hoặc **unless**.
+A **target** is a node in the build graph. It has a name, can be invoked via **ant target-name**, and can declare **depends**, **if**, or **unless**.
 
-Một **macrodef** lại định nghĩa một *loại task mới* gồm nhiều task con trong **sequential**. Nó có **attribute** để nhận giá trị khác nhau mỗi lần gọi. Macro thường được sử dụng **bên trong target**; nó không tạo một target public mới và không có đồ thị **depends** riêng.
+A **macrodef**, by contrast, defines a *new task type* wrapping multiple child tasks inside **sequential**. It accepts **attributes** to receive different values on each call. Macros are normally used **inside targets**; they do not create new public targets and do not have their own **depends** graph.
 
-Ví dụ, hai ứng dụng khác nhau đều cần **mkdir** rồi **javac**; điểm thay đổi chỉ là source path và output path. Đó là ứng viên tốt cho macrodef:
+For example, two applications both need **mkdir** followed by **javac**; only the source and output paths change. That makes a good candidate for macrodef:
 
 ~~~xml
 <macrodef name="compile-java">
@@ -156,7 +156,7 @@ Ví dụ, hai ứng dụng khác nhau đều cần **mkdir** rồi **javac**; đ
 </macrodef>
 ~~~
 
-Khi sử dụng:
+Usage:
 
 ~~~xml
 <compile-java source="src/main/java"
@@ -164,16 +164,16 @@ Khi sử dụng:
               java-version="17"/>
 ~~~
 
-Ant sẽ thực thi chuỗi **mkdir → javac** theo các giá trị được truyền.
+Ant runs **mkdir → javac** using the supplied attribute values.
 
-### 4.2. Phân biệt @{attribute} và property của Ant
+### 4.2. Distinguishing `@{attribute}` from Ant Properties
 
-Trong macrodef:
+Inside a macrodef:
 
-- **@{source}** là tham chiếu **attribute của macro**. Giá trị được truyền riêng cho từng lần gọi.
-- **${source.dir}** là tham chiếu **property của Ant project**. Giá trị đến từ buildfile, file properties hoặc tham số **-D** theo quy tắc của Ant.
+- **@{source}** references a **macro attribute**. Its value is passed per invocation.
+- **${source.dir}** references an **Ant project property**. Its value comes from the buildfile, properties files, or `-D` arguments according to Ant's rules.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property name="source.dir" location="src/main/java"/>
@@ -182,9 +182,9 @@ Ví dụ:
               destination="out/classes"/>
 ~~~
 
-Ở đây project quyết định **source.dir**, sau đó truyền giá trị vào attribute **source**. Tách hai loại tham chiếu giúp macro không phụ thuộc vào tên property của một ứng dụng cụ thể.
+Here, the project resolves **source.dir** and passes its value into the **source** attribute. Separating these two references keeps the macro independent of any specific application's property names.
 
-Một macro thứ hai copy resources:
+A second macro copies resources:
 
 ~~~xml
 <macrodef name="stage-resources">
@@ -199,13 +199,13 @@ Một macro thứ hai copy resources:
 </macrodef>
 ~~~
 
-Macro này giữ cấu trúc thư mục resource tính từ **from**, và đưa chúng vào **to**. Với ví dụ, **config.properties** sẽ có mặt ở gốc output classes.
+This macro preserves directory structure relative to **from** and places resources into **to**. In our example, **config.properties** lands at the root of the compiled classes output.
 
-### 4.3. Khi macro có quá nhiều tham số
+### 4.3. When a Macro Has Too Many Parameters
 
-Không nên biến mọi bước build thành một macro lớn với hàng chục attribute và nhánh điều kiện. Một macro có trách nhiệm rõ, như **compile-java** hay **stage-resources**, thường dễ kiểm tra hơn. Những quyết định lớn về **target nào chạy trước**, **khi nào đóng gói** và **khi nào kiểm tra** nên nằm ở đồ thị target thay vì ẩn trong macro.
+Avoid turning an entire build workflow into one giant macro with dozens of attributes and conditionals. Focused macros with clear responsibilities—such as **compile-java** or **stage-resources**—are much easier to verify. High-level decisions about **which target runs first**, **when to package**, and **when to verify** belong in the target graph rather than hidden inside macros.
 
-Nếu macro cần nhận một nhóm task con tùy biến, Ant còn hỗ trợ nested element trong **macrodef**. Ví dụ minh họa:
+If a macro must accept a customizable block of child tasks, Ant also supports nested elements in **macrodef**. Illustrative example:
 
 ~~~xml
 <macrodef name="with-output-dir">
@@ -225,18 +225,18 @@ Nếu macro cần nhận một nhóm task con tùy biến, Ant còn hỗ trợ n
 </with-output-dir>
 ~~~
 
-Đây là cách truyền một phần tử con có cấu trúc; nó hữu ích khi cần chèn một chuỗi task tùy chọn vào một thao tác chung. Không cần dùng nested element cho mọi macro nếu vài attribute đã diễn đạt đủ nhiệm vụ.
+This passes a structured block of tasks; it is helpful when inserting optional steps into a shared operation. Avoid using nested elements for every macro when a few attributes suffice.
 
-## 5. import: chia sẻ định nghĩa giữa nhiều buildfile
+## 5. import: Sharing Definitions Across Multiple Buildfiles
 
-### 5.1. File build/common.xml
+### 5.1. File `build/common.xml`
 
-Tạo **build/common.xml** với nội dung đầy đủ:
+Create **build/common.xml** with the full contents:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="common">
-    <!-- Các thao tác chia sẻ -->
+    <!-- Shared operations -->
     <macrodef name="compile-java">
         <attribute name="source"/>
         <attribute name="destination"/>
@@ -262,7 +262,7 @@ Tạo **build/common.xml** với nội dung đầy đủ:
         </sequential>
     </macrodef>
 
-    <!-- Các hook mở rộng được khai báo trước khi sử dụng. -->
+    <!-- Extension hooks declared before use. -->
     <extension-point name="before-package"
                      description="Optional tasks before packaging"/>
     <extension-point name="after-package"
@@ -297,17 +297,17 @@ Tạo **build/common.xml** với nội dung đầy đủ:
 </project>
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-**common.xml không tự quyết định source.dir hoặc jar.name.** Nó khai báo các target chung nhưng chờ project nhập nó cung cấp property. Điều đó giúp cùng file chung phục vụ nhiều ứng dụng.
+**common.xml does not decide `source.dir` or `jar.name` itself.** It defines shared targets and expects the importing project to provide those properties. That enables the same shared file to serve multiple applications.
 
-**stage depends="compile"** bảo đảm Java class đã được biên dịch trước khi resources được copy vào classes directory. **package depends="stage,before-package"** bảo đảm resources và các phần mở rộng trước đóng gói đã được thực thi. **verify depends="package,after-package"** chỉ chạy hook kiểm tra sau khi có JAR.
+**stage depends="compile"** ensures Java classes are compiled before resources are copied into the classes directory. **package depends="stage,before-package"** ensures resources and pre-package extensions have completed. **verify depends="package,after-package"** runs verification hooks only after the JAR exists.
 
-Target **clean** xóa duy nhất **output.dir**, được project chính đặt là **out**. Nó không xóa **build/common.xml** hay **build/checks.xml**.
+The **clean** target deletes only **output.dir**, which the main project sets to **out**. It does not delete **build/common.xml** or **build/checks.xml**.
 
-### 5.2. File build/checks.xml
+### 5.2. File `build/checks.xml`
 
-Tạo **build/checks.xml**:
+Create **build/checks.xml**:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -324,18 +324,18 @@ Tạo **build/checks.xml**:
 </project>
 ~~~
 
-Trong file này, **extensionOf="after-package"** đăng ký **check-jar** là một target mở rộng cho extension point có tên **after-package**. Khi Ant thực thi **after-package** trong đồ thị phụ thuộc của **verify**, target **check-jar** được chạy như một phần của hook đó.
+In this file, **extensionOf="after-package"** registers **check-jar** as an extension target contributing to the extension point named **after-package**. When Ant evaluates **after-package** in **verify**'s dependency graph, **check-jar** runs as part of that hook.
 
-Đây là kiểm tra file tồn tại để minh họa cơ chế extension-point; nó chưa phải bộ unit test hay kiểm chứng toàn bộ nội dung JAR.
+This is a file-existence check illustrating the extension-point mechanism; it is not a full unit test suite or exhaustive JAR content validation.
 
-### 5.3. File build.xml của ứng dụng
+### 5.3. The Application's `build.xml`
 
-File **build.xml** ở root:
+File **build.xml** at root:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="demo-app" default="verify" basedir=".">
-    <!-- Cấu hình thuộc sở hữu của ứng dụng -->
+    <!-- Application-owned configuration -->
     <property name="source.dir" location="src/main/java"/>
     <property name="resources.dir" location="src/main/resources"/>
     <property name="output.dir" location="out"/>
@@ -344,11 +344,11 @@ File **build.xml** ở root:
     <property name="jar.name" value="demo.jar"/>
     <property name="java.release" value="17"/>
 
-    <!-- Đưa các định nghĩa chung vào project hiện tại -->
+    <!-- Bring shared definitions into the current project -->
     <import file="build/common.xml"/>
     <import file="build/checks.xml"/>
 
-    <!-- Tùy biến riêng của ứng dụng, không sửa common.xml -->
+    <!-- Application-specific customization without editing common.xml -->
     <target name="write-app-metadata" extensionOf="before-package">
         <mkdir dir="${classes.dir}/META-INF"/>
         <echo file="${classes.dir}/META-INF/build-info.txt"
@@ -358,15 +358,15 @@ File **build.xml** ở root:
 </project>
 ~~~
 
-Đây là file mà người dùng gọi:
+This is the file users invoke:
 
 ~~~bash
 ant -f build.xml clean verify
 ~~~
 
-Lệnh **clean** xóa output đã sinh, còn **verify** sử dụng các target từ **common.xml** và các hook do ứng dụng/ **checks.xml** đóng góp. Các property ở project chính được chia sẻ cho các định nghĩa đã import trong cùng project Ant.
+**clean** removes generated outputs, while **verify** executes targets from **common.xml** plus hooks contributed by the application and **checks.xml**. Properties defined in the main project are visible to imported definitions within the same Ant project.
 
-### 5.4. Luồng thực thi của ví dụ
+### 5.4. Execution Flow of the Example
 
 ~~~mermaid
 flowchart TD
@@ -383,28 +383,28 @@ flowchart TD
     Check --> Result["Check artifact exists"]
 ~~~
 
-Đồ thị này biểu diễn các quan hệ quan trọng; trong Ant, **target** là đơn vị được lập lịch theo **depends** còn macrodef là chuỗi task chạy bên trong target gọi nó. Thứ tự dự kiến khi gọi **verify** là:
+This graph shows the key relationships; in Ant, **targets** are the units scheduled via **depends**, while a macrodef runs as an inline sequence of tasks inside the calling target. Expected execution order for **verify**:
 
-1. **compile** tạo các file class.
-2. **stage** copy config.properties vào classes directory.
-3. **before-package** kích hoạt **write-app-metadata** tạo META-INF/build-info.txt.
-4. **package** đóng các nội dung đó thành out/dist/demo.jar.
-5. **after-package** kích hoạt **check-jar** kiểm tra artifact tồn tại.
-6. **verify** hoàn tất vì mọi target phụ thuộc đã đạt.
+1. **compile** produces class files.
+2. **stage** copies config.properties into the classes directory.
+3. **before-package** triggers **write-app-metadata**, creating META-INF/build-info.txt.
+4. **package** archives those contents into out/dist/demo.jar.
+5. **after-package** triggers **check-jar** to confirm the artifact exists.
+6. **verify** completes once all dependent targets succeed.
 
-Khi một target phụ thuộc được nhiều target tham chiếu trong cùng lần Ant execution, Ant thường chỉ chạy target đó một lần. Điều này giúp chia sẻ các bước chuẩn bị mà không phải gọi lại chúng thủ công.
+When a dependent target is referenced by multiple targets within a single Ant execution, Ant normally executes it only once. This allows shared setup steps without manually re-invoking them.
 
-## 6. extension-point: tạo hook mà không sửa target chung
+## 6. extension-point: Creating Hooks Without Modifying Shared Targets
 
-### 6.1. Điểm khác biệt giữa extension-point và target thông thường
+### 6.1. Difference Between an extension-point and a Regular Target
 
-Một **extension-point** là điểm nối trong đồ thị phụ thuộc. Nó được khai báo bằng:
+An **extension-point** is a join point in the dependency graph. It is declared as:
 
 ~~~xml
 <extension-point name="before-package"/>
 ~~~
 
-Extension point **không chứa task XML thực thi trực tiếp** như mkdir hay copy. Thay vào đó, các target khác đăng ký tham gia:
+An extension point **does not directly contain executable XML tasks** like mkdir or copy. Instead, other targets attach themselves to it:
 
 ~~~xml
 <target name="generate-build-info" extensionOf="before-package">
@@ -412,11 +412,11 @@ Extension point **không chứa task XML thực thi trực tiếp** như mkdir h
 </target>
 ~~~
 
-Khi một target khác phụ thuộc **before-package**, Ant chạy những target đã mở rộng điểm đó. Nhờ vậy, **common.xml** có thể định nghĩa thời điểm tùy biến được phép xảy ra mà không cần biết mỗi dự án sẽ làm gì tại thời điểm ấy.
+When another target depends on **before-package**, Ant executes every target extending that point. Thus, **common.xml** defines *when* customization is allowed to happen without needing to know what each project will do at that point.
 
-### 6.2. Nhiều target cùng nối vào một hook
+### 6.2. Multiple Targets Attaching to the Same Hook
 
-Giả sử cần thêm kiểm tra resource trước khi đóng JAR:
+Suppose you want to add a resource check before packaging the JAR:
 
 ~~~xml
 <target name="check-config" extensionOf="before-package">
@@ -428,23 +428,23 @@ Giả sử cần thêm kiểm tra resource trước khi đóng JAR:
 </target>
 ~~~
 
-Lúc này **before-package** có ít nhất hai target mở rộng: **write-app-metadata** và **check-config**. Điều quan trọng là **không nên dựa vào thứ tự ngẫu nhiên của các target đóng góp cùng một extension point** để triển khai chuỗi thao tác có phụ thuộc ngữ nghĩa.
+Now **before-package** has at least two extension targets: **write-app-metadata** and **check-config**. Crucially, **never rely on arbitrary ordering among targets contributing to the same extension point** when semantic ordering matters.
 
-Nếu **check-config** cần chạy sau **write-app-metadata**, hãy khai báo quan hệ rõ ràng:
+If **check-config** must run after **write-app-metadata**, declare the dependency explicitly:
 
 ~~~xml
 <target name="check-config"
         depends="write-app-metadata"
         extensionOf="before-package">
-    <!-- Kiểm tra ở đây -->
+    <!-- Perform check here -->
 </target>
 ~~~
 
-Nếu hai target độc lập, có thể cùng mở rộng mà không cần phụ thuộc nhau. Nếu không thể biểu đạt phụ thuộc một cách rõ và ổn định, hãy tạo một target điều phối thay vì dùng thứ tự xuất hiện trong file import làm quy tắc ngầm.
+If two targets are independent, both can extend the hook without depending on each other. If you cannot express ordering clearly and reliably, introduce a coordinating target instead of relying on import file order as an implicit rule.
 
-### 6.3. Hook trước và sau khác nhau ở đâu?
+### 6.3. Where Do Pre-Hooks and Post-Hooks Differ?
 
-Trong ví dụ:
+In our example:
 
 ~~~xml
 <target name="package" depends="stage,before-package">
@@ -454,47 +454,47 @@ Trong ví dụ:
 <target name="verify" depends="package,after-package"/>
 ~~~
 
-**before-package** chạy trước phần thân của target **package**; nó phù hợp để tạo hoặc kiểm tra file cần được đóng vào JAR.
+**before-package** executes before the body of **package**; it is suited for generating or checking files that must be included in the JAR.
 
-**after-package** chạy khi **package** đã là một dependency được hoàn thành; nó phù hợp để kiểm tra artifact đã tạo, sinh checksum, đọc manifest hoặc chạy kiểm tra chỉ cần JAR.
+**after-package** runs once **package** has completed as a dependency; it is suited for inspecting the created artifact, generating checksums, reading the manifest, or running checks requiring the JAR.
 
-Điểm quan trọng: Ant không tự biết “before” hay “after” qua tên. Chính **quan hệ depends** đặt các hook vào đúng thời điểm. Nếu đổi **verify depends="after-package,package"**, một extension sau đóng gói có thể chạy quá sớm, trước khi JAR tồn tại.
+Crucial point: Ant does not infer "before" or "after" from target names. It is **the `depends` relationship** that places hooks at the right moment. Changing to **verify depends="after-package,package"** would allow post-package extensions to run too early, before the JAR even exists.
 
-## 7. Import không giống gọi Ant project con
+## 7. Import Is Not Calling an Ant Subproject
 
-### 7.1. Cơ chế import
+### 7.1. How Import Works
 
-Phần tử:
+The element:
 
 ~~~xml
 <import file="build/common.xml"/>
 ~~~
 
-đưa các định nghĩa của **common.xml** vào **project Ant hiện tại**. Các target từ file chung có thể được gọi như target của project chính, và thường dùng cùng project properties. Đây là lý do bản thực hành có thể gọi **ant verify** dù target **verify** được định nghĩa trong **common.xml**.
+merges definitions from **common.xml** into the **current Ant project**. Targets from the shared file can be invoked just like main project targets and generally share the same project properties. That is why this exercise can run **ant verify** even though **verify** is defined inside **common.xml**.
 
-Import không phải chạy một tiến trình Ant riêng, cũng không tự tạo một module build độc lập có output/classpath tách biệt. Nếu mục tiêu là điều phối nhiều dự án độc lập, Ant còn có các task như **ant** và **subant**, nhưng đó là một quyết định kiến trúc khác với import.
+Import does not spawn a separate Ant execution, nor does it create an isolated sub-module build with separate outputs and classpaths. If the goal is orchestrating independent projects, Ant provides tasks like **ant** and **subant**, which represent a different architectural choice than import.
 
-### 7.2. Nếu target trùng tên
+### 7.2. When Target Names Collide
 
-Giả sử **common.xml** đã định nghĩa:
+Suppose **common.xml** defines:
 
 ~~~xml
 <target name="package" depends="stage,before-package">
-    <!-- Đóng gói mặc định -->
+    <!-- Default packaging -->
 </target>
 ~~~
 
-Project chính cũng có thể định nghĩa một target **package**. Với cơ chế **import**, target trong project nhập có thể **override** target cùng tên của file được import. Ant cung cấp cách gọi target gốc bằng tên có tiền tố project import, ví dụ **common.package**, tùy tên project/prefix được khai báo.
+The main project may also define a **package** target. With **import**, a target in the importing project **overrides** a same-named target in the imported file. Ant lets you invoke the original imported target via a prefixed name using the imported project's name, such as **common.package**, depending on the declared project name or prefix.
 
-Cơ chế đó hữu ích khi cần thay thế hành vi có chủ đích, nhưng **không nên override chỉ để thêm một bước nhỏ**. Nếu build chung đã có **before-package** và **after-package**, đăng ký target với **extensionOf** thường rõ ràng hơn, vì không cần nhân bản toàn bộ thân của target **package**.
+Overriding is useful when intentionally replacing behavior, but **avoid overriding just to insert a small step**. When the shared build already provides **before-package** and **after-package**, registering a target with **extensionOf** is much cleaner because you do not duplicate the body of **package**.
 
-Đồng thời, nếu bạn đổi tên **project name="common"** trong file dùng chung hoặc cấu hình **as** khi import, những tên có prefix mà caller dựa vào có thể thay đổi. Đây cũng là một phần hợp đồng của hệ thống build nếu đã được các script sử dụng.
+Also note that renaming **project name="common"** in the shared file or configuring **as** on import changes the prefixed names callers might depend on. That prefix is part of the build contract if scripts reference it.
 
-### 7.3. Đường dẫn tương đối khi import
+### 7.3. Relative Paths in Imported Files
 
-Một điểm dễ mắc lỗi là **đường dẫn tương đối bên trong file import**. Không nên giả định rằng mọi **location="lib/tool.jar"** trong **build/common.xml** đều được giải tương đối với thư mục **build/**. Với import, nhiều thao tác file/property vẫn làm việc trong ngữ cảnh và **basedir của project chính**.
+A common pitfall involves **relative paths inside imported files**. Never assume that `location="lib/tool.jar"` inside **build/common.xml** resolves relative to the **build/** directory. With import, many file and property operations execute in the context and **basedir of the main project**.
 
-Nếu thư viện dùng chung cần đọc một file nằm cạnh chính nó, có thể dùng thuộc tính Ant cung cấp cho file được import. Với **project name="common"**, Ant đặt property **ant.file.common** trỏ tới file đã import. Từ đó tính thư mục của file:
+If a shared library needs to read a file located next to itself, Ant sets a property for each imported file. For **project name="common"**, Ant sets **ant.file.common** pointing to the imported file. From that, compute its directory:
 
 ~~~xml
 <dirname property="common.home" file="${ant.file.common}"/>
@@ -504,23 +504,23 @@ Nếu thư viện dùng chung cần đọc một file nằm cạnh chính nó, c
 </path>
 ~~~
 
-Đoạn này phù hợp khi đường dẫn tương đối với **vị trí common.xml** là điều mong muốn. Còn source code và output của mỗi ứng dụng nên đi theo property do project chính truyền vào, tránh việc file chung giả định một thư mục **src/** cố định cho tất cả dự án.
+This works when paths relative to **common.xml's location** are intended. Meanwhile, each application's sources and outputs should come from properties supplied by the main project, avoiding assuming a fixed **src/** directory across all projects.
 
-### 7.4. Vì sao không dùng antcall thay cho extension-point?
+### 7.4. Why Not Use `antcall` Instead of `extension-point`?
 
-**antcall** gọi một target trong ngữ cảnh thực thi Ant con và có quy tắc truyền/nhận property khác với quan hệ target **depends** trong cùng execution. Nó không đơn giản là một từ đồng nghĩa với **extensionOf**.
+**antcall** invokes a target in a child Ant execution context with different property propagation rules than **depends** within a single execution. It is not simply a synonym for **extensionOf**.
 
-Nếu thay đồ thị:
+Replacing:
 
 ~~~text
 verify -> package -> before-package -> app hooks
 ~~~
 
-bằng nhiều **antcall** rải rác để gọi từng hook, người bảo trì phải xử lý thêm property scope, trình tự thực thi và khả năng target bị chạy lại. Sử dụng **extension-point** khi cần cho nhiều buildfile đóng góp target vào một phase chung thường giữ đồ thị dễ đọc hơn.
+with scattered **antcall** invocations for each hook forces maintainers to deal with property scoping, execution order, and targets running multiple times. Using **extension-point** when multiple buildfiles contribute targets to a shared phase keeps the dependency graph far easier to read.
 
-## 8. Mở rộng ví dụ cho ứng dụng thứ hai
+## 8. Extending the Example to a Second Application
 
-Giả sử repository có hai ứng dụng **catalog** và **billing**. Cả hai đều cần compile, copy resource, package, verify; nhưng package riêng có tên JAR và metadata khác nhau:
+Suppose a repository has two applications, **catalog** and **billing**. Both need compilation, resource copying, packaging, and verification, while each packages a different JAR name and metadata:
 
 ~~~text
 repo/
@@ -535,7 +535,7 @@ repo/
     └── src/main/...
 ~~~
 
-Ở **catalog/build.xml**:
+In **catalog/build.xml**:
 
 ~~~xml
 <project name="catalog" default="verify" basedir=".">
@@ -558,7 +558,7 @@ repo/
 </project>
 ~~~
 
-Ở **billing/build.xml**:
+In **billing/build.xml**:
 
 ~~~xml
 <project name="billing" default="verify" basedir=".">
@@ -581,40 +581,40 @@ repo/
 </project>
 ~~~
 
-Khi chạy từ từng thư mục:
+When running from each directory:
 
 ~~~bash
 ant -f build.xml clean verify
 ~~~
 
-thì **catalog** sinh **catalog/out/dist/catalog.jar**, còn **billing** sinh **billing/out/dist/billing.jar**. Mỗi project có output và classloader/configuration riêng theo lệnh Ant được gọi; cả hai dùng định nghĩa chung trong **ant-common**.
+**catalog** generates **catalog/out/dist/catalog.jar**, and **billing** generates **billing/out/dist/billing.jar**. Each project maintains isolated outputs and configuration per Ant invocation while sharing definitions from **ant-common**.
 
-Ví dụ này còn lặp một số property — việc lặp *cấu hình riêng của ứng dụng* có thể chấp nhận được. Chỉ nên trừu tượng hóa thêm khi đã xác định được một quy ước ổn định thay vì tạo một hệ thống cấu hình phức tạp mới.
+This example still repeats a few properties—repeating *application-specific configuration* is acceptable. Abstract further only after a stable convention emerges, rather than prematurely inventing a complex configuration layer.
 
-## 9. Các vấn đề dễ gặp khi tách build chung
+## 9. Common Issues When Modularizing Shared Builds
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 |---|---|---|
-| **Cannot find imported file** | Đường dẫn trong import giải từ nơi không mong đợi | Kiểm tra vị trí build.xml, basedir và đường dẫn import |
-| **Unknown element compile-java** | Macro chưa được định nghĩa/import trước khi được dùng | Kiểm tra file import, tên macro và phạm vi khai báo |
-| **Property not found / file path sai** | Property ứng dụng chưa được đặt hoặc bị đặt quá sớm | Kiểm tra nguồn, ưu tiên và thứ tự khởi tạo property |
-| **JAR thiếu resource** | Hook tạo file chạy sau package, copy resources sai thời điểm | Đối chiếu depends và entry trong JAR |
-| **Extension target không chạy** | target không dùng extensionOf đúng tên hoặc extension-point không nằm trong dependencies | Kiểm tra khai báo hook, URI/tên và đường đi tới verify |
-| **Hook chạy trước file cần kiểm tra** | Thứ tự depends bị đảo, các extension phụ thuộc ngầm vào nhau | Thêm depends tường minh và đặt hook đúng phase |
-| **Một target bị override bất ngờ** | File import và project chính cùng định nghĩa target name | Kiểm tra target collision, tên có prefix, dùng hook khi chỉ cần bổ sung |
-| **Build sạch xóa cả XML chung** | output directory trùng thư mục source build definitions | Tách out/ khỏi build/ chứa file import |
-| **Hai module sinh cùng một JAR** | Output path hoặc jar.name bị hard-code trong file chung | Di chuyển cấu hình đường dẫn/naming sang project từng module |
-| **Thay macro làm hỏng nhiều dự án** | Macro là hợp đồng chia sẻ, thiếu kiểm thử consumer | Kiểm tra đầu ra của từng project dùng macro trước khi đổi |
+| **Cannot find imported file** | Import path resolved from an unexpected base | Check `build.xml` location, `basedir`, and import path |
+| **Unknown element compile-java** | Macro not defined/imported before use | Verify imported file, macro name, and scope |
+| **Property not found / wrong file path** | Application property unset or set too late/early | Check property source, precedence, and initialization order |
+| **JAR missing resources** | Generating hook ran after packaging, or wrong copy timing | Compare `depends` and JAR entries |
+| **Extension target did not run** | Target misspelled `extensionOf` or extension-point is not in dependencies | Check hook declaration, URI/name, and path to `verify` |
+| **Hook runs before the file it inspects** | Inverted `depends` order or implicit ordering between extensions | Add explicit `depends` and place hooks in the proper phase |
+| **Target unexpectedly overridden** | Imported file and main project share a target name | Check target collisions, prefixed names, or switch to hooks |
+| **Clean build deletes shared XML files** | Output directory overlaps build definition directory | Separate `out/` from `build/` containing imported files |
+| **Two modules overwrite the same JAR** | Output path or `jar.name` hardcoded in shared file | Move path and naming config to each module's project |
+| **Macro change breaks multiple projects** | Macro is a shared contract lacking consumer checks | Test each consuming project's outputs before modifying |
 
-### Tình huống A: extension-point trống
+### Scenario A: Empty extension-point
 
-Không phải ứng dụng nào cũng cần **write-app-metadata**. Nếu project chỉ import **common.xml** nhưng không đóng góp target cho **before-package**, hook đó có thể không làm gì. Đây là hành vi có chủ đích: định nghĩa chung có một chỗ mở rộng nhưng không bắt buộc module nào cũng phải có tính năng bổ sung.
+Not every application needs **write-app-metadata**. If a project imports **common.xml** without contributing any target to **before-package**, that hook simply does nothing. This is intentional: shared definitions provide an extension slot without forcing every module to supply extra steps.
 
-Nếu việc tạo metadata là bắt buộc cho mọi ứng dụng, hãy đưa nó vào target chung hoặc thiết lập một target kiểm tra bắt buộc. Đừng dùng một hook hoàn toàn tùy chọn để ngầm đảm bảo một đầu ra thiết yếu.
+If generating metadata is mandatory for every application, place it in a shared target or add a mandatory verification target. Never rely on a purely optional hook to guarantee an essential output.
 
-### Tình huống B: file chung tham chiếu tên property không đồng nhất
+### Scenario B: Shared File References Inconsistent Property Names
 
-Một ứng dụng dùng **src.main**, ứng dụng khác dùng **source.dir**, nhưng common.xml chỉ biết **source.dir**. Nếu quên khai báo property đó, Ant có thể xử lý giá trị chưa giải được hoặc thất bại ở đường dẫn. Nên **quy ước bộ property bắt buộc** cho file chung và kiểm tra sớm trong một target chuẩn bị, ví dụ:
+One application uses **src.main**, another uses **source.dir**, yet common.xml expects **source.dir**. If that property is omitted, Ant may evaluate an unresolved string or fail on the path. Standardize **the required property contract** for shared files and validate early in a setup target, e.g.:
 
 ~~~xml
 <target name="validate-config">
@@ -625,25 +625,25 @@ Một ứng dụng dùng **src.main**, ứng dụng khác dùng **source.dir**, 
 </target>
 
 <target name="compile" depends="validate-config">
-    <!-- Gọi compile-java -->
+    <!-- Invoke compile-java -->
 </target>
 ~~~
 
-Trong bài thực hành hoàn chỉnh ở trên, **compile** chưa phụ thuộc vào target kiểm tra này để phần ví dụ tập trung vào ba cơ chế chính. Với nhiều consumer và CI, việc thêm **validate-config** là một bước tăng khả năng chẩn đoán rõ ràng.
+In the complete exercise above, **compile** omitted this validation target to keep the focus on the three core mechanisms. With multiple consumers and CI, adding **validate-config** greatly improves diagnostics.
 
-### Tình huống C: nhiều hook cần thứ tự xác định
+### Scenario C: Multiple Hooks Requiring Deterministic Ordering
 
-Nếu phải sinh **version.properties** trước khi **sign-artifact** đọc file đó, nên khai báo **depends** giữa các target thay vì trông đợi thứ tự import. Với thao tác ký JAR, cần đặt extension sau khi đóng gói chứ không trộn vào hook trước package; đồng thời cần xem xét lại đường dẫn/identity của artifact nếu ký làm thay đổi byte.
+If **version.properties** must be generated before **sign-artifact** reads it, declare **depends** between those targets instead of relying on import order. For JAR signing, place the extension after packaging rather than inside a pre-package hook, and reconsider artifact paths/identities if signing modifies bytes.
 
-### Tình huống D: target được override không còn gọi triển khai gốc
+### Scenario D: Overridden Target No Longer Calls Original Implementation
 
-Khi project chính định nghĩa lại **package**, target có thể che định nghĩa mặc định trong common.xml. Nếu chỉ định làm thêm một bước kiểm tra mà vô tình override **package** bằng target không đóng JAR, các script vẫn gọi đúng tên **ant package** nhưng mất output.
+When the main project redefines **package**, it shadows the default definition in common.xml. If someone meant only to add a check but accidentally overrode **package** with a target that does not build a JAR, scripts calling **ant package** will run without producing an output archive.
 
-Phương án phù hợp nhất cho việc *bổ sung* là sử dụng extension point. Chỉ override có chủ đích khi thực sự muốn *thay thế* hành vi, và xác định cách gọi target gốc qua prefix khi cần.
+The cleanest option for *adding* steps is an extension point. Only override intentionally when you truly mean to *replace* behavior, and explicitly call the prefixed original target when needed.
 
-## 10. Quan sát và kiểm tra kết quả bài thực hành
+## 10. Observing and Verifying Practice Results
 
-Với các file đã tạo, chạy tại root **ant-modular-demo**:
+With all files created, run from the **ant-modular-demo** root:
 
 ~~~bash
 ant -version
@@ -652,19 +652,19 @@ ant -f build.xml -projecthelp
 ant -f build.xml clean verify
 ~~~
 
-Khi cần xem các target được chạy và file đã xử lý:
+To inspect executed targets and processed files:
 
 ~~~bash
 ant -f build.xml -verbose clean verify
 ~~~
 
-Sau một lần build thành công, có thể xem nội dung JAR:
+After a successful build, inspect the JAR contents:
 
 ~~~bash
 jar tf out/dist/demo.jar
 ~~~
 
-Những entry cần xuất hiện:
+Expected entries:
 
 ~~~text
 example/Main.class
@@ -672,80 +672,80 @@ config.properties
 META-INF/build-info.txt
 ~~~
 
-Với manifest do Ant thêm, cũng có thể thấy **META-INF/MANIFEST.MF**. Danh sách này mô tả kết quả được mong đợi từ cấu hình ví dụ; không phải output đã được thực thi trong tài liệu.
+With Ant's generated manifest, **META-INF/MANIFEST.MF** should also appear. This listing describes the expected outcome of the example configuration, not captured output from a live execution.
 
-Kiểm tra khả năng chạy ứng dụng bằng classpath:
+Verify running the application via classpath:
 
 ~~~bash
 java -cp out/dist/demo.jar example.Main
 ~~~
 
-Ví dụ không tự thêm **Main-Class** vào manifest nên không mặc định yêu cầu lệnh **java -jar out/dist/demo.jar** hoạt động. Nếu dự án có hợp đồng dùng java -jar, cần bổ sung Main-Class trong bước đóng gói và giữ hợp đồng đó khi tách file.
+This example does not add **Main-Class** to the manifest, so `java -jar out/dist/demo.jar` is not expected to run out of the box. If a project contract requires `java -jar`, add `Main-Class` during packaging and preserve that contract when modularizing.
 
-### So sánh đầu ra trước và sau khi tách
+### Comparing Outputs Before and After Splitting
 
-Khi chuyển một dự án đang tồn tại sang cấu trúc này, cần ghi nhận và so sánh **hợp đồng trước refactor**. Những mục quan trọng:
+When refactoring an existing project into this layout, document and compare its **pre-refactor contract**. Key items:
 
-| Hạng mục | Ví dụ quan sát |
+| Item | Example Observation |
 |---|---|
-| Lệnh công khai | **ant clean verify**, **ant package** |
-| Đường dẫn artifact | **out/dist/demo.jar** |
-| Nội dung archive | Class, resources, META-INF/build-info.txt |
-| Java compatibility | Bytecode phù hợp với runtime công bố |
+| Public commands | **ant clean verify**, **ant package** |
+| Artifact path | **out/dist/demo.jar** |
+| Archive contents | Classes, resources, META-INF/build-info.txt |
+| Java compatibility | Bytecode matching the declared runtime |
 | Target order | compile → stage → hook → jar → check |
-| Trạng thái khi lỗi | Compile hoặc check thất bại phải khiến build thất bại |
-| Property được caller truyền | **-Djar.name=...**, đường dẫn nguồn/đích nếu được hỗ trợ |
+| Failure behavior | Compile or check failures must fail the build |
+| Caller-passed properties | **-Djar.name=...**, source/destination paths if supported |
 
-Với build có timestamp động hoặc khác biệt về phiên bản JDK/Ant, checksum JAR có thể thay đổi dù logic không thay đổi. Nếu cam kết yêu cầu **byte-for-byte reproducibility**, cần chốt toolchain, dependency và metadata archive một cách riêng biệt. Không kết luận tách build thành công chỉ từ thông báo **BUILD SUCCESSFUL**; hãy kiểm tra output mà consumer sử dụng.
+With dynamic timestamps or differing JDK/Ant versions, JAR checksums may differ even when logic is unchanged. If **byte-for-byte reproducibility** is required, pin toolchains, dependencies, and archive metadata separately. Never conclude a build split succeeded merely from **BUILD SUCCESSFUL**; inspect the actual outputs consumed downstream.
 
-## 11. Cách tổ chức code Ant để bảo trì lâu dài
+## 11. Structuring Ant Code for Long-Term Maintenance
 
-Một cấu trúc tốt thường có ba lớp:
+A clean architecture typically has three layers:
 
-**Lớp thao tác — macrodef.** Chứa các thao tác nhỏ có trách nhiệm rõ ràng, nhận attribute thay vì đọc những property mang tính riêng tư của một ứng dụng. Ví dụ: compile-java, stage-resources, tạo checksum, kiểm tra đường dẫn.
+**Operations layer — macrodef.** Small, single-purpose operations accepting attributes rather than reading private application properties. Examples: compile-java, stage-resources, checksum generation, path checks.
 
-**Lớp luồng thực thi — target và extension-point.** Tổ chức quan hệ depends, quy định phase: chuẩn bị, biên dịch, xử lý resource, trước package, package, sau package. Hook chỉ nên xuất hiện ở những chỗ thực sự có nhu cầu mở rộng.
+**Execution flow layer — targets and extension-points.** Manages `depends` relationships and defines phases: prepare, compile, resource processing, before-package, package, after-package. Hooks should appear only where genuine extension points are needed.
 
-**Lớp cấu hình project — build.xml chính.** Chọn source path, artifact name, compiler release, import common.xml và khai báo các target mở rộng. Đây là nơi mỗi dự án ghi rõ khác biệt của mình.
+**Project configuration layer — main `build.xml`.** Chooses source paths, artifact names, compiler release, imports `common.xml`, and declares extension targets. Each project records its specifics here.
 
-Một số quy tắc thực hành:
+Practical guidelines:
 
-1. Giữ **target public** ổn định nếu CI và developer đã dùng chúng.
-2. Đưa logic chung vào file import, nhưng giữ **input/output của mỗi module** do module sở hữu.
-3. Dùng **macrodef** khi nhiều chuỗi task chỉ khác tham số; dùng **extension-point** khi muốn thêm một target vào phase có sẵn.
-4. Tránh dùng **target override** cho các mở rộng nhỏ; nếu override cần thiết, mô tả rõ hành vi thay thế và cách giữ tương thích.
-5. Quản lý đường dẫn tương đối theo chủ ý: **basedir của caller** cho mã nguồn/output, đường dẫn gắn với **ant.file.<project>** cho tài nguyên nằm cạnh file chung.
-6. Khi nhiều extension target có thứ tự phụ thuộc, khai báo **depends** tường minh.
-7. Không để **clean** xóa file nguồn hoặc file XML dùng để định nghĩa build.
-8. Sau thay đổi macro/import/hook, kiểm tra các project cùng sử dụng file chung và output mà chúng đã cam kết.
+1. Keep **public targets** stable once CI and developers rely on them.
+2. Put shared logic in imported files, while letting **each module own its inputs and outputs**.
+3. Use **macrodef** when task sequences differ only in parameters; use **extension-point** when inserting targets into an existing phase.
+4. Avoid **target overrides** for small additions; when overriding is necessary, document the replacement behavior and compatibility plan.
+5. Manage relative paths deliberately: **caller's `basedir`** for sources/outputs, and paths anchored to **ant.file.<project>** for files shipped alongside shared buildfiles.
+6. When extension targets have ordering dependencies, declare **depends** explicitly.
+7. Never let **clean** delete source files or XML files defining the build.
+8. After changing shared macros, imports, or hooks, test all consuming projects against their committed output contracts.
 
-## 12. Bài tập tự thực hành
+## 12. Self-Practice Exercises
 
-**Bài tập 1 — Thay tên artifact.** Trong build.xml chính, đổi **jar.name** từ **demo.jar** sang **demo-tools.jar**. Dự đoán output mới, sau đó chạy **ant clean verify** và kiểm tra file **out/dist/demo-tools.jar**. Phần code trong common.xml không cần sửa vì tên JAR là input của project.
+**Exercise 1 — Changing the artifact name.** In the main `build.xml`, change **jar.name** from **demo.jar** to **demo-tools.jar**. Predict the new output, then run **ant clean verify** and check **out/dist/demo-tools.jar**. Nothing in `common.xml` needs editing because the JAR name is a project input.
 
-**Bài tập 2 — Thêm hook kiểm tra resource.** Khai báo target **check-config** với **extensionOf="before-package"**; dùng **available** và **fail** để bảo đảm **config.properties** đã có trong classes directory. Xóa tạm resource khỏi workspace thử nghiệm rồi quan sát thông báo lỗi. Khôi phục file sau bài tập.
+**Exercise 2 — Adding a resource-check hook.** Declare a **check-config** target with **extensionOf="before-package"**; use **available** and **fail** to verify **config.properties** exists in the classes directory. Temporarily remove the resource in a test workspace and observe the error message. Restore the file afterward.
 
-**Bài tập 3 — Thêm kiểm tra sau package.** Trong checks.xml, thêm target dùng **jar tf** qua task **exec** để in entry của JAR sau khi đóng gói. Đặt **failonerror="true"** nếu muốn lỗi lệnh ngoài làm build thất bại. Cân nhắc tính khả chuyển của lệnh và JDK trên các runner khác nhau.
+**Exercise 3 — Adding a post-package check.** In `checks.xml`, add a target using **jar tf** via **exec** to list JAR entries after packaging. Set **failonerror="true"** so external command errors fail the build. Consider command and JDK portability across different runners.
 
-**Bài tập 4 — Tạo module thứ hai.** Tạo project billing theo mẫu ở phần 8, đặt tên **billing.jar**, module metadata riêng và import cùng file chung. Quan sát rằng cả hai project vẫn tạo artifact đúng thư mục riêng mà không cần sao chép macrodef.
+**Exercise 4 — Creating a second module.** Create the `billing` project following Section 8, naming it **billing.jar** with its own module metadata, importing the same shared files. Observe how both projects generate artifacts in their own directories without duplicating macrodefs.
 
-**Bài tập 5 — Phân tích một thay đổi không tương thích.** Thử tưởng tượng một người đổi **package depends="stage,before-package"** thành **package depends="before-package,stage"**. Hãy nêu điều gì có thể xảy ra nếu hook cần đọc resource do target stage tạo. Sau đó trả quan hệ depends về thứ tự đúng.
+**Exercise 5 — Analyzing a breaking change.** Imagine someone changes **package depends="stage,before-package"** to **package depends="before-package,stage"**. Explain what can happen if a hook reads a resource copied by `stage`. Then restore the correct dependency order.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Trong Apache Ant, **macrodef**, **import** và **extension-point** là ba công cụ khác nhau để tổ chức build có thể tái sử dụng:
+In Apache Ant, **macrodef**, **import**, and **extension-point** are three distinct tools for organizing reusable builds:
 
-- **macrodef** đóng gói *cách thực hiện một thao tác* và nhận tham số qua **@{attribute}**.
-- **import** đưa *các định nghĩa chung* vào project chính, nhưng cần quản lý namespace, target trùng tên và đường dẫn tương đối.
-- **extension-point** cho phép *gắn target riêng vào một phase* mà không phải sửa hoặc override target chung.
+- **macrodef** encapsulates *how an operation runs* and accepts parameters via **@{attribute}**.
+- **import** brings *shared definitions* into the main project, requiring attention to namespaces, target collisions, and relative paths.
+- **extension-point** lets projects *attach custom targets to a phase* without editing or overriding shared targets.
 
-Khi kết hợp đúng, file chung sở hữu các bước compile/copy/package; ứng dụng sở hữu cấu hình và extension; CI tiếp tục gọi target công khai và nhận đúng artifact. Chính việc giữ **hợp đồng đầu ra** cùng đồ thị dependencies rõ ràng làm cho cấu trúc modular có giá trị lâu dài, không chỉ số dòng XML được giảm đi.
+Combined properly, shared files own compilation, copying, and packaging steps; applications own configuration and extensions; CI continues calling public targets and receiving the expected artifacts. Preserving the **output contract** and a clear dependency graph is what gives a modular structure lasting value—far more than simply reducing lines of XML.
 
-### Tài liệu tham khảo
+### References
 
-- [Apache Ant Manual — MacroDef](https://ant.apache.org/manual/Tasks/macrodef.html): attribute, sequential và nested element.
-- [Apache Ant Manual — Import](https://ant.apache.org/manual/Tasks/import.html): cơ chế đưa target từ file khác vào project, override và tên target có prefix.
-- [Apache Ant Manual — Extension-Point](https://ant.apache.org/manual/extension.html): khai báo extension-point, extensionOf và quan hệ với depends.
-- [Apache Ant Manual — Using Ant](https://ant.apache.org/manual/using.html): project, target, property, path và import.
-- [Apache Ant Manual — Property](https://ant.apache.org/manual/Tasks/property.html): khai báo và mức ưu tiên property.
-- [Apache Ant Manual — Javac](https://ant.apache.org/manual/Tasks/javac.html), [Copy](https://ant.apache.org/manual/Tasks/copy.html) và [Jar](https://ant.apache.org/manual/Tasks/jar.html): task nền tảng trong ví dụ.
+- [Apache Ant Manual — MacroDef](https://ant.apache.org/manual/Tasks/macrodef.html): attributes, sequential, and nested elements.
+- [Apache Ant Manual — Import](https://ant.apache.org/manual/Tasks/import.html): importing targets from external files, overrides, and prefixed target names.
+- [Apache Ant Manual — Extension-Point](https://ant.apache.org/manual/extension.html): declaring extension-points, `extensionOf`, and interaction with `depends`.
+- [Apache Ant Manual — Using Ant](https://ant.apache.org/manual/using.html): projects, targets, properties, paths, and imports.
+- [Apache Ant Manual — Property](https://ant.apache.org/manual/Tasks/property.html): property declarations and precedence.
+- [Apache Ant Manual — Javac](https://ant.apache.org/manual/Tasks/javac.html), [Copy](https://ant.apache.org/manual/Tasks/copy.html), and [Jar](https://ant.apache.org/manual/Tasks/jar.html): foundational tasks used in this example.

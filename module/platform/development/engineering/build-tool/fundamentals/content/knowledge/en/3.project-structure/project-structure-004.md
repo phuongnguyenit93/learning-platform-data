@@ -1,50 +1,50 @@
-# Thư mục chứa mã được sinh tự động và thời điểm tạo mã
+# Generated Source Directories and When Code Is Generated
 
-Trong một dự án Java, không phải mọi tệp mã nguồn đều do lập trình viên viết trực tiếp. Một số tệp được tạo từ schema, API specification, file cấu hình, annotation hoặc metadata của quá trình build. Ví dụ, công cụ có thể sinh Java class từ OpenAPI, Protocol Buffers, Avro, hoặc annotation processor có thể tạo implementation cho một interface.
+In a Java project, not every source file is written directly by developers. Some files are generated from schemas, API specifications, configuration files, annotations, or build metadata. For example, a tool might generate Java classes from OpenAPI, Protocol Buffers, or Avro, or an annotation processor might generate an implementation for an interface.
 
-Những tệp này được gọi là **generated source** — mã nguồn được sinh tự động. Chúng vẫn có thể được compiler biên dịch như mã Java thông thường, nhưng cách quản lý và thời điểm xuất hiện phụ thuộc vào công cụ sinh mã và build tool.
+These files are called **generated source**. They can still be compiled by the compiler just like regular Java code, but how they are managed and when they appear depend on the code generator and the build tool.
 
-Hiểu vị trí lưu trữ và thời điểm tạo mã giúp trả lời các câu hỏi thực tế:
+Understanding where generated code is stored and when it is created helps answer practical questions:
 
-- Vì sao một package chỉ xuất hiện sau khi chạy Gradle hoặc Maven?
-- Vì sao IDE báo không tìm thấy một lớp được sinh tự động dù mã nguồn đã khai báo sử dụng lớp đó?
-- Khi nào cần chạy tác vụ generate riêng, khi nào chỉ cần compile?
-- Có nên sửa trực tiếp một tệp trong `build/generated` hoặc `target/generated-sources` không?
-- Vì sao thư mục chứa mã được sinh tự động biến mất sau khi chạy `clean`?
+- Why does a package only appear after running Gradle or Maven?
+- Why does the IDE report that a generated class cannot be found even though source code already references it?
+- When do you need to run a dedicated generate task, and when is just compiling enough?
+- Should you directly edit a file inside `build/generated` or `target/generated-sources`?
+- Why does the generated source directory disappear after running `clean`?
 
-## 1. Mã được sinh tự động là gì?
+## 1. What Is Generated Code?
 
-Mã được sinh tự động là đầu ra của một công cụ hoặc một bước xử lý dựa trên đầu vào có cấu trúc. Thay vì tự viết mọi class, method hoặc resource, lập trình viên khai báo thông tin ở một dạng phù hợp hơn; công cụ sẽ chuyển thông tin đó thành tệp mà ứng dụng có thể sử dụng.
+Generated code is the output of a tool or processing step based on structured inputs. Instead of manually writing every class, method, or resource, developers declare information in a more suitable format; a tool then transforms that information into files the application can use.
 
-Một số ví dụ phổ biến:
+Some common examples:
 
-| Đầu vào | Công cụ hoặc cơ chế | Đầu ra có thể được tạo |
+| Input | Tool or Mechanism | Output That May Be Generated |
 |---|---|---|
-| OpenAPI specification | OpenAPI Generator hoặc plugin tương ứng | Java client, model, interface hoặc server stub |
-| `.proto` schema | Protocol Buffers compiler/plugin | Java message class và service stub |
-| Avro schema | Avro code generator | Java class biểu diễn record |
-| Java annotation | Annotation processor như MapStruct hoặc Dagger | Implementation class, factory hoặc component |
-| Database schema | Công cụ như jOOQ code generation | Java class biểu diễn bảng, record và kiểu dữ liệu |
-| Template và thông tin build | Tác vụ Gradle/Maven tự định nghĩa | Java class chứa version, build metadata hoặc cấu hình đã chuẩn hóa |
-| Resource/configuration | Plugin hoặc tác vụ build | Tệp resource, metadata hoặc descriptor |
+| OpenAPI specification | OpenAPI Generator or corresponding plugin | Java clients, models, interfaces, or server stubs |
+| `.proto` schema | Protocol Buffers compiler/plugin | Java message classes and service stubs |
+| Avro schema | Avro code generator | Java classes representing records |
+| Java annotations | Annotation processors such as MapStruct or Dagger | Implementation classes, factories, or components |
+| Database schema | Tools such as jOOQ code generation | Java classes representing tables, records, and data types |
+| Templates and build info | Custom Gradle/Maven tasks | Java classes containing versions, build metadata, or normalized configuration |
+| Resources/configuration | Build plugins or tasks | Resource files, metadata, or descriptors |
 
-Ví dụ, một dự án có thể định nghĩa API trong `api/openapi.yml`. Công cụ đọc specification rồi sinh ra các class Java tương ứng. Khi API thay đổi, lập trình viên sửa specification và chạy lại bước generate. Các class được sinh sẽ phản ánh specification mới.
+For example, a project might define an API in `api/openapi.yml`. A tool reads the specification and generates the corresponding Java classes. When the API changes, developers edit the specification and rerun the generation step. The generated classes reflect the updated specification.
 
-Điểm quan trọng là mã nguồn được sinh có **nguồn đầu vào có thể tái tạo**. Nguồn đó có thể là schema, specification, annotation, template, cấu hình hoặc dữ liệu của dự án. Khi cần thay đổi hành vi của mã được sinh, thông thường phải sửa đầu vào hoặc cấu hình công cụ sinh mã, rồi chạy lại quá trình generate.
+The key point is that generated source code has **reproducible input sources**. That source may be a schema, specification, annotation, template, configuration, or project data. When you need to change the behavior of generated code, you typically must edit the input or the generator configuration, then rerun the generation process.
 
-## 2. Phân biệt mã nguồn, mã nguồn được sinh và bytecode
+## 2. Distinguishing Source Code, Generated Source, and Bytecode
 
-Ba loại tệp thường xuất hiện cạnh nhau trong dự án Java nhưng có mục đích khác nhau:
+Three kinds of files often appear side by side in a Java project, each serving a different purpose:
 
-| Loại | Ví dụ | Vai trò |
+| Kind | Example | Role |
 |---|---|---|
-| Mã nguồn do lập trình viên viết | `src/main/java/com/example/OrderService.java` | Đầu vào trực tiếp cho compiler |
-| Mã nguồn được sinh | `build/generated/sources/.../OrderMapperImpl.java` | Đầu ra của generator hoặc annotation processor; sau đó có thể được compiler biên dịch |
-| Bytecode đã biên dịch | `build/classes/java/main/com/example/OrderService.class` | Đầu ra `.class` mà JVM có thể nạp và thực thi |
+| Developer-written source code | `src/main/java/com/example/OrderService.java` | Direct input to the compiler |
+| Generated source code | `build/generated/sources/.../OrderMapperImpl.java` | Output of a generator or annotation processor; can then be compiled by the compiler |
+| Compiled bytecode | `build/classes/java/main/com/example/OrderService.class` | `.class` output that the JVM can load and execute |
 
-Mã nguồn được sinh vẫn là mã nguồn. Tệp `OrderMapperImpl.java` có thể được mở và đọc như một tệp Java, nhưng nó thường được tạo lại từ annotation hoặc cấu hình. Tệp `OrderMapperImpl.class` là kết quả của bước biên dịch mã nguồn đó.
+Generated source code is still source code. A file like `OrderMapperImpl.java` can be opened and read like any Java file, though it is typically regenerated from annotations or configuration. `OrderMapperImpl.class` is the result of compiling that source code.
 
-Không nên nhầm thư mục chứa mã nguồn được sinh với thư mục chứa class file. Ví dụ, trong Gradle Java plugin, hai vị trí thường gặp là:
+Do not confuse the directory containing generated source code with the directory containing class files. For example, with the Gradle Java plugin, two common locations are:
 
 ```text
 build/
@@ -60,68 +60,68 @@ build/
             └── com/example/OrderMapperImpl.class
 ```
 
-Đường dẫn cụ thể có thể khác khi dự án dùng plugin hoặc generator khác. Cần xem cấu hình build và output của tác vụ thực tế để xác định chính xác.
+Exact paths may differ when a project uses different plugins or generators. Check the build configuration and actual task output to determine the exact paths.
 
-Ngoài mã nguồn và bytecode, build còn có thể sinh resource, metadata, file cấu hình, báo cáo, descriptor hoặc artifact đóng gói. Những loại đầu ra này cũng cần được đặt ở vị trí và gắn với tác vụ phù hợp.
+In addition to source code and bytecode, a build can also generate resources, metadata, configuration files, reports, descriptors, or packaged artifacts. These outputs must also be placed in appropriate locations and tied to the appropriate tasks.
 
-## 3. Những vị trí thường chứa mã được sinh tự động
+## 3. Common Locations for Generated Code
 
-### 3.1. Trong dự án Gradle
+### 3.1. In a Gradle Project
 
-Với dự án sử dụng Java plugin của Gradle, thư mục `build/` là vùng lưu sản phẩm build mặc định. Đây là nơi phù hợp để đặt đầu ra do các tác vụ build tạo ra, vì `clean` có thể xóa vùng này và các lần build sau có thể tái tạo đầu ra.
+For projects using Gradle's Java plugin, the `build/` directory is the default storage area for build products. This is an appropriate place for outputs produced by build tasks because `clean` can delete this area and subsequent builds can regenerate the outputs.
 
-Một số đường dẫn thường gặp:
+Some common paths:
 
-| Đường dẫn | Nội dung thường gặp |
+| Path | Typical Contents |
 |---|---|
-| `build/generated/sources/` | Java source hoặc source của ngôn ngữ khác được sinh bởi plugin/tác vụ |
-| `build/generated/sources/annotationProcessor/java/main/` | Java source được sinh trong quá trình annotation processing cho source set `main` |
-| `build/generated/sources/annotationProcessor/java/test/` | Java source được sinh trong quá trình annotation processing cho source set `test` |
-| `build/generated/resources/main/` | Resource được sinh cho source set `main`, nếu dự án cấu hình vị trí này |
-| `build/classes/java/main/` | Bytecode của mã nguồn chính sau khi biên dịch |
-| `build/classes/java/test/` | Bytecode của mã nguồn kiểm thử sau khi biên dịch |
-| `build/libs/` | JAR hoặc artifact đóng gói |
+| `build/generated/sources/` | Java source or source in other languages generated by plugins/tasks |
+| `build/generated/sources/annotationProcessor/java/main/` | Java source generated during annotation processing for the `main` source set |
+| `build/generated/sources/annotationProcessor/java/test/` | Java source generated during annotation processing for the `test` source set |
+| `build/generated/resources/main/` | Resources generated for the `main` source set, if the project configures this location |
+| `build/classes/java/main/` | Compiled bytecode of main source code |
+| `build/classes/java/test/` | Compiled bytecode of test source code |
+| `build/libs/` | JARs or packaged artifacts |
 
-Đây là các quy ước thường dùng của Gradle Java plugin và các plugin liên quan, không phải quy tắc bắt buộc cho mọi generator. Một plugin có thể sử dụng thư mục con riêng bên dưới `build/`; dự án cũng có thể cấu hình một output directory khác.
+These are common conventions of the Gradle Java plugin and related plugins, not mandatory rules for every generator. A plugin may use its own subdirectory under `build/`; a project may also configure a different output directory.
 
-### 3.2. Trong dự án Maven
+### 3.2. In a Maven Project
 
-Maven thường đặt sản phẩm build dưới thư mục `target/`. Một số vị trí phổ biến:
+Maven typically places build products under the `target/` directory. Some common locations:
 
-| Đường dẫn | Nội dung thường gặp |
+| Path | Typical Contents |
 |---|---|
-| `target/generated-sources/` | Mã nguồn được sinh cho source set chính |
-| `target/generated-sources/annotations/` | Mã nguồn được sinh bởi annotation processing trong cấu hình Maven Compiler Plugin thông thường |
-| `target/generated-test-sources/` | Mã nguồn được sinh cho kiểm thử |
-| `target/classes/` | Bytecode và resource đã xử lý của ứng dụng chính |
-| `target/test-classes/` | Bytecode và resource của kiểm thử |
-| `target/` | JAR, WAR, báo cáo và các sản phẩm build khác |
+| `target/generated-sources/` | Generated source code for the main source set |
+| `target/generated-sources/annotations/` | Source code generated by annotation processing in typical Maven Compiler Plugin configurations |
+| `target/generated-test-sources/` | Generated source code for tests |
+| `target/classes/` | Compiled bytecode and processed resources of the main application |
+| `target/test-classes/` | Compiled bytecode and resources of tests |
+| `target/` | JARs, WARs, reports, and other build products |
 
-Tên thư mục và cách tích hợp source root phụ thuộc plugin Maven. Khi một plugin sinh mã, plugin thường đăng ký thư mục output để Maven compiler biết cần biên dịch những tệp nào.
+Directory names and how source roots are integrated depend on the Maven plugin. When a plugin generates code, it typically registers the output directory so the Maven compiler knows which files to compile.
 
-### 3.3. Thư mục do IDE hoặc plugin riêng tạo ra
+### 3.3. Directories Created by IDEs or Separate Plugins
 
-IDE có thể đánh dấu một thư mục là **Generated Sources Root** để hỗ trợ autocomplete, điều hướng và phân tích kiểu. Một số plugin cũng có thể tạo mã vào thư mục riêng trong dự án hoặc trong vùng build của IDE.
+An IDE may mark a directory as a **Generated Sources Root** to support autocomplete, navigation, and type analysis. Some plugins can also generate code into a dedicated directory in the project or inside the IDE's build area.
 
-Việc IDE đánh dấu thư mục là generated source chỉ giúp IDE hiểu vai trò của thư mục. Điều đó không tự động chứng minh rằng Gradle hoặc Maven cũng đã đưa thư mục ấy vào source set khi build từ command line. Build tool vẫn cần được cấu hình đúng để quá trình biên dịch độc lập với IDE.
+Having an IDE mark a directory as generated source only helps the IDE understand the directory's role. It does not automatically prove that Gradle or Maven has also included that directory in the source set when building from the command line. The build tool still must be configured properly so compilation works independently of the IDE.
 
-Không có một tên thư mục duy nhất áp dụng cho mọi loại generated source. Khi điều tra, hãy tìm cấu hình của plugin/tác vụ và kiểm tra output thực tế thay vì suy luận chỉ từ tên package hoặc tên thư mục trong IDE.
+There is no single directory name that applies to every type of generated source. When investigating, locate the plugin/task configuration and inspect the actual output rather than inferring solely from package names or folder names in the IDE.
 
-## 4. Thời điểm mã được sinh ra trong quy trình build
+## 4. When Is Code Generated During the Build Process?
 
-Mã được sinh có thể xuất hiện ở nhiều thời điểm. Cần phân biệt tác vụ sinh mã độc lập với annotation processing được thực hiện bên trong lần biên dịch Java.
+Generated code can appear at different times. You should distinguish a standalone code-generation task from annotation processing performed inside Java compilation.
 
-### 4.1. Sinh mã trước khi biên dịch
+### 4.1. Code Generation Before Compilation
 
-Một generator có thể chạy thành tác vụ riêng. Ví dụ, generator đọc OpenAPI specification và ghi các tệp `.java` vào `build/generated/sources/openapi/main`.
+A generator can run as a separate task. For example, a generator reads an OpenAPI specification and writes `.java` files into `build/generated/sources/openapi/main`.
 
-Luồng khái quát:
+General flow:
 
 ```text
 OpenAPI specification / schema / template
                  |
                  v
-           Tác vụ generate
+           generate task
                  |
                  v
      build/generated/sources/...
@@ -133,38 +133,38 @@ OpenAPI specification / schema / template
        build/classes/java/main
 ```
 
-Trong trường hợp này, tác vụ generate phải hoàn tất trước khi `compileJava` đọc các source file được sinh. Build tool cần biết quan hệ phụ thuộc giữa hai tác vụ. Nếu chạy compile mà không có quan hệ đó, compiler có thể bắt đầu trước khi tệp nguồn được tạo và báo lỗi không tìm thấy lớp hoặc package.
+In this case, the generate task must finish before `compileJava` reads the generated source files. The build tool needs to know the dependency relationship between the two tasks. If compilation runs without that relationship, the compiler may start before the source files are created and report missing classes or packages.
 
-### 4.2. Sinh mã trong quá trình annotation processing
+### 4.2. Code Generation During Annotation Processing
 
-Annotation processor là cơ chế mở rộng của Java compiler. Processor đọc annotation và thông tin kiểu trong quá trình biên dịch, sau đó có thể tạo thêm tệp nguồn hoặc resource.
+An annotation processor is an extension mechanism of the Java compiler. The processor reads annotations and type information during compilation, and can then generate additional source files or resources.
 
-Ví dụ, MapStruct đọc mapper interface và annotation liên quan, rồi tạo implementation class. Tệp implementation có thể xuất hiện trong thư mục generated source của annotation processor khi `compileJava` đang chạy.
+For example, MapStruct reads a mapper interface and related annotations, then generates an implementation class. The implementation file may appear in the annotation processor's generated source directory while `compileJava` is running.
 
-Luồng xử lý khái quát:
+General processing flow:
 
 ```text
-Java source + annotation + annotation processor
+Java source + annotations + annotation processor
                     |
                     v
                 compileJava
                     |
                     v
-           Java compiler gọi processor
+         Java compiler invokes processor
                     |
                     v
-       Processor tạo thêm Java source
+       Processor generates additional Java source
                     |
                     v
-      Compiler xử lý các source được sinh
+      Compiler processes the generated sources
                     |
                     v
               .class files
 ```
 
-Trong Java compiler, annotation processing có thể diễn ra qua nhiều vòng. Một processor tạo source ở vòng hiện tại; compiler có thể đưa source mới vào các vòng xử lý tiếp theo. Vì vậy, với annotation processor, không nhất thiết phải có một tác vụ Gradle riêng mang tên `generateSources` chạy trước `compileJava`.
+In the Java compiler, annotation processing can occur over multiple rounds. A processor generates sources in the current round; the compiler can feed the new sources into subsequent processing rounds. Therefore, with annotation processors, there does not necessarily need to be a separate Gradle task named `generateSources` running before `compileJava`.
 
-Với Java plugin của Gradle, processor thường được khai báo qua cấu hình `annotationProcessor` cho mã chính và `testAnnotationProcessor` cho mã kiểm thử. Ví dụ cấu trúc khai báo:
+With Gradle's Java plugin, processors are typically declared via the `annotationProcessor` configuration for main code and `testAnnotationProcessor` for test code. Example declaration structure:
 
 ```groovy
 dependencies {
@@ -173,16 +173,16 @@ dependencies {
 }
 ```
 
-Các tọa độ dependency ở trên là chỗ giữ chỗ để thể hiện cấu trúc khai báo. Dự án cần thay bằng processor artifact và version thực tế. Annotation processor cần nằm trên processor path tương ứng; chỉ thêm một thư viện vào compile classpath không phải lúc nào cũng đủ để kích hoạt nó.
+The dependency coordinates above are placeholders showing the declaration structure. Projects must replace them with actual processor artifacts and versions. An annotation processor must be on the corresponding processor path; merely adding a library to the compile classpath is not always enough to activate it.
 
-### 4.3. Sinh resource và đóng gói
+### 4.3. Resource Generation and Packaging
 
-Không phải generator nào cũng tạo `.java`. Một tác vụ có thể tạo resource như file properties, JSON, certificate metadata hoặc descriptor. Những tệp này cần được tạo trước tác vụ xử lý/đóng gói resource tương ứng.
+Not every generator creates `.java` files. A task may generate resources such as properties files, JSON, certificate metadata, or descriptors. These files must be generated before the corresponding resource processing/packaging task.
 
-Ví dụ luồng tổng quát:
+Example general flow:
 
 ```text
-Thông tin đầu vào
+Input information
        |
        v
 generateResources
@@ -197,27 +197,27 @@ processResources
 build/resources/main
        |
        v
-JAR chứa resource đã xử lý
+JAR containing processed resources
 ```
 
-Thứ tự thực tế phụ thuộc cấu hình tác vụ và plugin. Nếu resource được sinh nhưng không được khai báo là đầu vào của `processResources`, tệp có thể tồn tại trên đĩa nhưng không xuất hiện trong JAR.
+Actual ordering depends on task and plugin configuration. If a resource is generated but not declared as an input to `processResources`, the file may exist on disk yet not appear inside the JAR.
 
-### 4.4. Sinh mã trong lúc chạy ứng dụng
+### 4.4. Code Generation at Application Runtime
 
-Một số thư viện tạo class hoặc proxy trong lúc ứng dụng đang chạy. Ví dụ, framework có thể tạo proxy cho dependency injection, lazy loading hoặc interception. Những class này có thể được tạo trong bộ nhớ hoặc ghi ra một thư mục tạm tùy triển khai.
+Some libraries generate classes or proxies while the application is running. For example, frameworks may generate proxies for dependency injection, lazy loading, or interception. These classes may be generated in memory or written to a temporary directory depending on the implementation.
 
-Đây là **runtime code generation**, khác với source generation trong quá trình build. Không nên mặc định rằng class được tạo lúc runtime sẽ xuất hiện trong `build/generated/sources`. Nếu cần chẩn đoán, phải xem cơ chế của framework và log/runtime configuration tương ứng.
+This is **runtime code generation**, which differs from source generation during the build. Do not assume that classes generated at runtime will appear in `build/generated/sources`. If diagnostics are needed, inspect the framework's mechanism and corresponding logs/runtime configuration.
 
-## 5. Gradle xác định khi nào cần sinh mã như thế nào?
+## 5. How Does Gradle Determine When Code Generation Is Needed?
 
-Gradle tổ chức build bằng task graph. Mỗi task biểu diễn một công việc; task có thể khai báo đầu vào, đầu ra và phụ thuộc vào task khác.
+Gradle organizes a build as a task graph. Each task represents a unit of work; a task can declare inputs, outputs, and dependencies on other tasks.
 
-Ví dụ quan hệ:
+Example relationship:
 
 ```text
 generateApiSources
         |
-        | compileJava phụ thuộc vào task này
+        | compileJava depends on this task
         v
     compileJava
         |
@@ -228,13 +228,13 @@ generateApiSources
         jar
 ```
 
-Khi người dùng yêu cầu `jar`, Gradle xác định các task cần chạy để tạo JAR. Nếu `compileJava` phụ thuộc vào `generateApiSources`, task generate sẽ được đưa vào task graph và chạy trước khi compile cần sử dụng đầu ra của nó.
+When a user requests `jar`, Gradle determines the tasks required to produce the JAR. If `compileJava` depends on `generateApiSources`, the generate task is included in the task graph and runs before compilation needs its outputs.
 
-Gradle không chạy mọi task có tên bắt đầu bằng `generate` trong mọi lần build. Một task chỉ chạy khi được yêu cầu trực tiếp hoặc cần thiết thông qua quan hệ phụ thuộc của task khác.
+Gradle does not run every task starting with `generate` in every build. A task only runs when requested directly or when needed through another task's dependency relationship.
 
-### 5.1. Đăng ký đầu ra và quan hệ phụ thuộc
+### 5.1. Registering Outputs and Task Dependencies
 
-Ví dụ dưới đây minh họa một task Gradle tạo một Java class từ version của dự án. Đây là generator đơn giản để thể hiện cách khai báo đầu vào, đầu ra và thứ tự; trong dự án thực tế, phần thân task có thể gọi OpenAPI Generator, Protocol Buffers compiler hoặc công cụ chuyên dụng khác.
+The example below illustrates a Gradle task that creates a Java class from the project's version. This is a simple generator to demonstrate declaring inputs, outputs, and ordering; in real-world projects, the task body might invoke OpenAPI Generator, the Protocol Buffers compiler, or another specialized tool.
 
 ```groovy
 plugins {
@@ -278,256 +278,256 @@ tasks.named('compileJava') {
 }
 ```
 
-Các phần quan trọng:
+Key parts:
 
-- `generatedSourcesDir` xác định thư mục chứa Java source được sinh bên dưới `build/`.
-- `inputs.property(...)` khai báo version là đầu vào của generator. Khi version thay đổi, Gradle có thể xác định task cần chạy lại.
-- `outputs.dir(...)` khai báo thư mục mà task tạo ra. Gradle dùng thông tin này cho kiểm tra up-to-date và cơ chế build cache khi task đáp ứng các điều kiện tương ứng.
-- `doLast` thực hiện việc ghi tệp trong giai đoạn thực thi task, không phải ngay khi Gradle đọc build script.
-- `sourceSets.main.java.srcDir(...)` thêm thư mục generated source vào Java source set chính.
-- `compileJava.dependsOn(...)` bảo đảm task generate chạy trước khi biên dịch.
+- `generatedSourcesDir` defines the directory holding generated Java sources under `build/`.
+- `inputs.property(...)` declares the version as an input to the generator. When the version changes, Gradle can determine that the task needs to rerun.
+- `outputs.dir(...)` declares the directory produced by the task. Gradle uses this information for up-to-date checks and the build cache mechanism when the task meets the corresponding conditions.
+- `doLast` performs the file writing during the task execution phase, not immediately when Gradle reads the build script.
+- `sourceSets.main.java.srcDir(...)` adds the generated source directory to the main Java source set.
+- `compileJava.dependsOn(...)` ensures the generate task runs before compilation.
 
-Sau khi cấu hình, có thể chạy:
+Once configured, you can run:
 
 ```bash
 ./gradlew generateBuildInfo
 ./gradlew compileJava
 ```
 
-Lệnh đầu chỉ yêu cầu generator. Lệnh thứ hai cũng kéo generator vào task graph do `compileJava` phụ thuộc vào nó. Trong dự án thật, thường chỉ cần yêu cầu task cấp cao như `classes`, `build` hoặc tác vụ chạy ứng dụng; Gradle sẽ tự tính các dependency cần thiết.
+The first command requests only the generator. The second command also pulls the generator into the task graph because `compileJava` depends on it. In real projects, you usually only need to request a higher-level task such as `classes`, `build`, or the task that runs the application; Gradle will compute the necessary dependencies automatically.
 
-Khi một task có kiểu dữ liệu riêng, nên khai báo input/output bằng các property chuyên dụng như `RegularFileProperty`, `DirectoryProperty`, `Property` và annotation `@Input`, `@OutputDirectory`. Cách đó giúp hợp đồng task rõ ràng hơn và hỗ trợ incremental build, configuration cache hoặc build cache tốt hơn so với một task chỉ có logic tùy ý trong `doLast`.
+When a task has custom data types, declare inputs/outputs using dedicated properties such as `RegularFileProperty`, `DirectoryProperty`, `Property`, and annotations `@Input`, `@OutputDirectory`. That approach makes the task contract clearer and better supports incremental builds, configuration cache, or build cache compared to a task with arbitrary logic in `doLast`.
 
-### 5.2. Không tạo mã ngay trong configuration phase
+### 5.2. Do Not Generate Code During the Configuration Phase
 
-Gradle có giai đoạn cấu hình và giai đoạn thực thi. Trong configuration phase, Gradle đọc build script, tạo mô hình project và xác định các task liên quan. Task action mới chạy trong execution phase khi task thực sự được chọn để thực thi.
+Gradle has a configuration phase and an execution phase. During the configuration phase, Gradle evaluates build scripts, constructs the project model, and determines relevant tasks. Task actions only run during the execution phase when the task is actually selected to execute.
 
-Với generator, nên khai báo vị trí output và hành động tạo tệp trong task action. Nếu ghi tệp ngay khi build script được đánh giá, mã có thể bị sinh cả khi người dùng chỉ yêu cầu một tác vụ không liên quan, làm build khó dự đoán và ảnh hưởng khả năng cache.
+For generators, declare the output location and perform file creation inside a task action. If files are written immediately when the build script is evaluated, code may be generated even when the user only requests an unrelated task, making builds unpredictable and hurting cacheability.
 
-Một build script được cấu hình tốt có thể được đọc để lập task graph mà chưa cần tạo bất kỳ generated source nào. Mã chỉ xuất hiện khi task tạo nó được thực thi.
+A well-configured build script can be evaluated to construct the task graph without generating any generated source yet. Code only appears when the task that creates it is executed.
 
-### 5.3. Up-to-date check, build cache và clean
+### 5.3. Up-to-Date Checks, Build Cache, and Clean
 
-Gradle theo dõi đầu vào và đầu ra đã khai báo của task. Nếu đầu vào không thay đổi và đầu ra vẫn tồn tại, task có thể được đánh dấu `UP-TO-DATE` và không cần chạy lại. Nếu đầu ra bị xóa, task cần chạy để tái tạo nó. Nếu đầu vào thay đổi, task thường phải thực thi lại.
+Gradle tracks a task's declared inputs and outputs. If inputs have not changed and outputs still exist, the task can be marked `UP-TO-DATE` and skipped. If outputs are deleted, the task must run to recreate them. If inputs change, the task generally must re-execute.
 
-Build cache có thể cho phép Gradle khôi phục đầu ra của một task tương thích từ cache thay vì chạy lại generator. Điều này phụ thuộc task có khai báo input/output đầy đủ và được thiết kế để có kết quả xác định hay không.
+The build cache can allow Gradle to restore a compatible task's outputs from cache instead of rerunning the generator. This depends on whether the task declares complete inputs/outputs and is designed to produce deterministic results.
 
-Lệnh:
+The command:
 
 ```bash
 ./gradlew clean
 ```
 
-sẽ xóa thư mục build mặc định của project. Các generated source được đặt trong `build/` vì vậy cũng bị xóa. Chúng sẽ được tạo lại khi task generate tương ứng chạy trong một build tiếp theo.
+deletes the project's default build directory. Generated sources placed inside `build/` are therefore deleted as well. They will be regenerated when the corresponding generate task runs in a subsequent build.
 
-Nếu generator không khai báo input/output đúng, Gradle có thể không nhận ra khi nào cần chạy lại, hoặc có thể bỏ qua việc tạo mã trong trường hợp cần thiết. Đây là lý do hợp đồng input/output của task quan trọng đối với tính đúng đắn của build, không chỉ để tăng tốc.
+If a generator does not declare its inputs/outputs accurately, Gradle may fail to detect when it needs to rerun, or skip code generation when it is actually needed. This is why a task's input/output contract matters for build correctness, not just speed.
 
-## 6. Maven xác định thời điểm sinh mã như thế nào?
+## 6. How Does Maven Determine When Code Is Generated?
 
-Maven tổ chức build theo lifecycle và các phase. Plugin có thể gắn goal vào một phase để Maven thực hiện goal đó ở đúng thời điểm.
+Maven organizes builds into lifecycles and phases. Plugins can bind goals to a phase so Maven executes that goal at the appropriate time.
 
-Một số phase liên quan đến việc chuẩn bị và biên dịch source:
+Some phases related to preparing and compiling sources:
 
-| Phase | Ý nghĩa khái quát |
+| Phase | General Meaning |
 |---|---|
-| `generate-sources` | Sinh mã nguồn chính |
-| `process-sources` | Xử lý mã nguồn trước khi biên dịch |
-| `generate-resources` | Sinh resource chính |
-| `process-resources` | Xử lý và sao chép resource |
-| `compile` | Biên dịch mã nguồn chính |
-| `generate-test-sources` | Sinh mã nguồn kiểm thử |
-| `process-test-sources` | Xử lý mã nguồn kiểm thử |
-| `generate-test-resources` | Sinh resource kiểm thử |
-| `test-compile` | Biên dịch mã nguồn kiểm thử |
+| `generate-sources` | Generate main source code |
+| `process-sources` | Process source code before compilation |
+| `generate-resources` | Generate main resources |
+| `process-resources` | Process and copy resources |
+| `compile` | Compile main source code |
+| `generate-test-sources` | Generate test source code |
+| `process-test-sources` | Process test source code |
+| `generate-test-resources` | Generate test resources |
+| `test-compile` | Compile test source code |
 
-Ví dụ, một plugin sinh Java source có thể gắn goal vào phase `generate-sources`. Khi người dùng chạy:
+For example, a plugin that generates Java source can bind a goal to the `generate-sources` phase. When a user runs:
 
 ```bash
 mvn generate-sources
 ```
 
-Maven thực hiện các goal được gắn vào phase đó và các phase trước nó trong lifecycle tương ứng. Khi chạy:
+Maven executes goals bound to that phase and all preceding phases in the corresponding lifecycle. When running:
 
 ```bash
 mvn compile
 ```
 
-Maven đi qua các phase trước `compile`, vì vậy bước generate được gắn vào `generate-sources` cũng được thực hiện trước khi biên dịch.
+Maven steps through phases prior to `compile`, so the generation step bound to `generate-sources` is also executed before compilation.
 
-Với annotation processing qua Maven Compiler Plugin, processor có thể chạy trong lần compiler thực hiện goal `compile` hoặc `testCompile`, tương tự cơ chế annotation processing của `javac`. Khi đó, không nhất thiết phải có một goal generate độc lập gắn vào `generate-sources`.
+For annotation processing via the Maven Compiler Plugin, processors can run during the compiler's execution of the `compile` or `testCompile` goal, similar to `javac`'s annotation processing mechanism. In that case, there does not necessarily have to be a standalone generation goal bound to `generate-sources`.
 
-Maven thường đặt đầu ra generated source trong `target/generated-sources/`, nhưng plugin có thể dùng vị trí khác và cần đăng ký source root tương ứng. `mvn clean` xóa `target/`, do đó generated source trong vùng này sẽ được tái tạo ở build tiếp theo.
+Maven typically places generated source outputs in `target/generated-sources/`, though plugins can use other locations and must register the corresponding source root. `mvn clean` deletes `target/`, so generated sources in this area are recreated on the next build.
 
-## 7. Cấu trúc thư mục minh họa cho một dự án Gradle
+## 7. Illustrative Directory Structure for a Gradle Project
 
-Một dự án Java có cả mã nguồn do lập trình viên viết, mã nguồn từ generator, resource và bytecode có thể được tổ chức như sau:
+A Java project with developer-written code, generator-produced code, resources, and bytecode might be organized as follows:
 
 ```text
 sample-app/
 ├── src/
 │   ├── main/
 │   │   ├── java/
-│   │   │   └── com/example/          # Mã nguồn do lập trình viên viết
-│   │   └── resources/                # Resource do lập trình viên quản lý
+│   │   │   └── com/example/          # Developer-written source code
+│   │   └── resources/                # Developer-managed resources
 │   └── test/
 │       ├── java/
 │       └── resources/
 ├── api/
-│   └── openapi.yml                   # Đầu vào của API generator
+│   └── openapi.yml                   # Input to the API generator
 ├── build/
 │   ├── generated/
 │   │   ├── sources/
-│   │   │   ├── openapi/main/         # Java source do generator tạo
+│   │   │   ├── openapi/main/         # Java source created by generator
 │   │   │   └── annotationProcessor/
-│   │   │       └── java/main/        # Java source do processor tạo
-│   │   └── resources/main/           # Resource được sinh
+│   │   │       └── java/main/        # Java source created by processor
+│   │   └── resources/main/           # Generated resources
 │   ├── classes/
-│   │   └── java/main/                # Bytecode sau compile
-│   ├── resources/main/               # Resource sau processResources
-│   └── libs/                          # Artifact đã đóng gói
+│   │   └── java/main/                # Compiled bytecode
+│   ├── resources/main/               # Resources after processResources
+│   └── libs/                         # Packaged artifacts
 ├── build.gradle
 └── settings.gradle
 ```
 
-Đây là cấu trúc minh họa, không phải cây thư mục bắt buộc. Một dự án chỉ có một loại generator sẽ không có đủ mọi thư mục trên. Tên thư mục con cũng có thể được cấu hình bởi plugin.
+This is an illustrative layout, not a mandatory directory tree. A project with only one kind of generator will not have all of these directories. Subdirectory names can also be configured by plugins.
 
-Điểm cần nhận ra là `src/` thường chứa đầu vào do dự án quản lý lâu dài; `build/` chứa đầu ra có thể tái tạo. Generator đọc đầu vào trong `api/` hoặc `src/`, ghi kết quả vào `build/generated/`, compiler đọc cả source root thông thường lẫn generated source root, rồi ghi bytecode vào `build/classes/`.
+The key takeaway is that `src/` typically contains inputs managed long-term by the project; `build/` contains reproducible outputs. Generators read inputs in `api/` or `src/`, write outputs to `build/generated/`, the compiler reads both standard source roots and generated source roots, and then writes bytecode into `build/classes/`.
 
-## 8. Có nên commit mã được sinh vào Git không?
+## 8. Should Generated Code Be Committed to Git?
 
-Không có một câu trả lời đúng cho mọi dự án. Quyết định phụ thuộc vào việc mã có thể tái tạo ổn định hay không, generator có sẵn trong môi trường build hay không, và quy trình phát hành yêu cầu gì.
+There is no single answer that fits every project. The decision depends on whether the code can be reliably regenerated, whether the generator is available in the build environment, and what the release process requires.
 
-### 8.1. Trường hợp thường không commit
+### 8.1. Cases Usually Not Committed
 
-Với generated source có thể tạo lại từ schema, annotation, template hoặc dependency đã khai báo, thông thường nên đặt đầu ra trong `build/` hoặc `target/` và không commit. Ví dụ:
+For generated sources that can be recreated from schemas, annotations, templates, or declared dependencies, it is generally best to place outputs in `build/` or `target/` and not commit them. For example:
 
-- Implementation do annotation processor tạo.
-- Java model sinh từ OpenAPI specification.
-- Java message class sinh từ `.proto` file.
-- Resource hoặc metadata chỉ cần trong quá trình build.
+- Implementations created by annotation processors.
+- Java models generated from OpenAPI specifications.
+- Java message classes generated from `.proto` files.
+- Resources or metadata needed only during the build.
 
-Lợi ích là repository tránh chứa nhiều tệp dẫn xuất, giảm nguy cơ source được sinh bị lệch so với schema và tránh merge conflict ở các tệp mà con người không trực tiếp quản lý.
+The benefits are avoiding cluttering the repository with derived files, reducing the risk of generated sources drifting out of sync with schemas, and avoiding merge conflicts in files not directly maintained by humans.
 
-### 8.2. Trường hợp có thể cần commit
+### 8.2. Cases Where Committing May Be Needed
 
-Một số dự án chủ động commit generated source, chẳng hạn:
+Some projects intentionally commit generated sources, such as when:
 
-- Môi trường phát hành không cài hoặc không thể chạy generator.
-- Generated source là artifact được phân phối như một phần API công khai.
-- Quy trình review yêu cầu kiểm tra diff của mã được sinh.
-- Generator hoặc đầu vào không còn khả dụng để tái tạo một phiên bản lịch sử.
-- Chính sách của dự án yêu cầu lưu kết quả sinh để hỗ trợ người tiêu thụ source.
+- The release environment does not install or cannot run the generator.
+- Generated source is an artifact distributed as part of a public API.
+- The review process requires inspecting diffs of the generated code.
+- The generator or input is no longer available to reproduce a historical version.
+- Project policy requires storing generated outputs to support source consumers.
 
-Nếu commit generated source, cần ghi rõ nguồn đầu vào, phiên bản generator, lệnh tái tạo và quy tắc đồng bộ. Nếu không, người sửa schema có thể quên cập nhật mã đã commit hoặc người sửa mã được sinh có thể tạo ra khác biệt không thể tái tạo.
+If committing generated sources, clearly document the input source, generator version, regeneration command, and synchronization rules. Otherwise, someone editing a schema might forget to update the committed code, or someone editing generated code might introduce non-reproducible differences.
 
-### 8.3. Quy tắc khi sửa lỗi trong generated source
+### 8.3. Rule When Fixing Bugs in Generated Source
 
-Giả sử `OrderMapperImpl.java` được sinh từ `OrderMapper.java` và annotation mapping. Nếu implementation có logic sai, trước tiên hãy xem annotation, mapping expression, cấu hình processor hoặc version processor. Sửa trực tiếp `OrderMapperImpl.java` có thể giải quyết tạm thời lỗi ở lần build hiện tại, nhưng lần generate tiếp theo có thể ghi đè thay đổi.
+Suppose `OrderMapperImpl.java` is generated from `OrderMapper.java` and mapping annotations. If the implementation has incorrect logic, first check the annotations, mapping expressions, processor configuration, or processor version. Editing `OrderMapperImpl.java` directly may temporarily fix the error for the current build, but the next generation pass may overwrite your changes.
 
-Với mã được sinh từ schema, hãy sửa schema hoặc cấu hình generator. Với mã được sinh từ template, hãy sửa template. Với mã do annotation processor tạo, hãy sửa annotation hoặc đầu vào mà processor sử dụng. Chỉ sửa trực tiếp output khi dự án có chủ đích quản lý output đó như source được commit và quy định rõ cách cập nhật.
+For code generated from a schema, edit the schema or generator configuration. For code generated from a template, edit the template. For code created by an annotation processor, edit the annotations or inputs the processor consumes. Only edit outputs directly when the project intentionally manages that output as committed source and defines clear update procedures.
 
-## 9. Làm sao để biết mã được sinh khi nào và ở đâu?
+## 9. How to Find Out When and Where Code Is Generated
 
-Khi một lớp xuất hiện hoặc biến mất bất ngờ, hãy lần theo tác vụ tạo nó thay vì chỉ tìm tên lớp trong thư mục source.
+When a class unexpectedly appears or disappears, trace the task that creates it rather than only searching for the class name in source folders.
 
-### 9.1. Xem danh sách task Gradle
+### 9.1. List Gradle Tasks
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Lệnh này hiển thị các task có thể được gọi. Tìm tên task liên quan đến `generate`, `openapi`, `proto`, `jooq`, `compileJava` hoặc tên plugin được dự án sử dụng.
+This command displays tasks that can be invoked. Look for task names related to `generate`, `openapi`, `proto`, `jooq`, `compileJava`, or the names of plugins used by the project.
 
-### 9.2. Xem task graph mà không thực thi
+### 9.2. Inspect the Task Graph Without Executing
 
 ```bash
 ./gradlew compileJava --dry-run
 ```
 
-`--dry-run` cho biết các task Gradle dự kiến thực thi theo thứ tự mà không thực hiện task action. Có thể dùng để kiểm tra task generate có được nối vào `compileJava` hay không.
+`--dry-run` shows the tasks Gradle plans to execute in order without running task actions. You can use this to verify whether a generate task is wired into `compileJava`.
 
-Nếu generator không xuất hiện trong task graph, hãy kiểm tra xem task đó có được gắn làm dependency của compile task hoặc source output hay không. Nếu nó được gọi bởi một plugin khác hoặc diễn ra bên trong compiler, cách quan sát sẽ khác.
+If the generator does not appear in the task graph, check whether that task is attached as a dependency of the compile task or source output. If it is invoked by another plugin or occurs inside the compiler, the way to observe it will differ.
 
-### 9.3. Xem log thực thi
+### 9.3. Inspect Execution Logs
 
 ```bash
 ./gradlew compileJava --info
 ```
 
-Log mức `--info` giúp quan sát task được thực thi, bị bỏ qua hay được đánh dấu `UP-TO-DATE`. Nếu cần chi tiết hơn, có thể dùng `--debug`, nhưng log có thể rất dài và chứa nhiều thông tin môi trường.
+`--info` level logs let you observe whether tasks are executed, skipped, or marked `UP-TO-DATE`. If more detail is needed, you can use `--debug`, though the log can be very verbose and contain extensive environmental information.
 
-### 9.4. Kiểm tra output sau khi task chạy
+### 9.4. Inspect Outputs After the Task Runs
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 find build/generated -type f
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-ChildItem -Path build/generated -Recurse -File
 ```
 
-Nếu thư mục chưa tồn tại, có thể task generate chưa chạy, generator không tạo đầu ra cho cấu hình hiện tại, hoặc plugin sử dụng một output directory khác. Kiểm tra cấu hình task và log để phân biệt các trường hợp này.
+If the directory does not exist yet, the generate task may not have run, the generator may not produce output under the current configuration, or the plugin may use a different output directory. Check the task configuration and logs to distinguish these cases.
 
-### 9.5. Kiểm tra source set và compiler output
+### 9.5. Inspect Source Sets and Compiler Output
 
-Với Gradle, hãy kiểm tra `sourceSets`, `compileJava` và các task generator trong build script hoặc plugin convention. Cần xác nhận hai điều:
+With Gradle, check `sourceSets`, `compileJava`, and generator tasks in the build script or plugin conventions. Verify two things:
 
-1. Generated source directory có được đưa vào source set mà compiler sử dụng không?
-2. Task tạo directory đó có chạy trước khi compiler cần đọc nó không?
+1. Is the generated source directory included in the source set the compiler uses?
+2. Does the task creating that directory run before the compiler needs to read it?
 
-Một file có tồn tại trên ổ đĩa không có nghĩa nó đã thuộc source set. Ngược lại, một source directory có thể được khai báo dù thư mục chưa tồn tại; nó chỉ có nội dung sau khi task tạo mã thực thi.
+Having a file exist on disk does not mean it belongs to a source set. Conversely, a source directory can be declared even when the folder does not yet exist; it only gets populated after the code-generating task executes.
 
-## 10. Những lỗi thường gặp khi quản lý generated source
+## 10. Common Errors When Managing Generated Source
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| `cannot find symbol` với lớp được sinh | Generator chưa chạy hoặc generated source chưa thuộc source set | Kiểm tra task graph, source set và output directory |
-| Build từ IDE thành công nhưng command line thất bại | IDE tự chạy generator hoặc đánh dấu source root mà build script chưa cấu hình | Chạy Gradle/Maven từ terminal và kiểm tra cấu hình build thực tế |
-| Lỗi chỉ xuất hiện sau `clean` | Output trước đó còn sót lại, nhưng task generate chưa được nối vào compile | Chạy `compileJava --dry-run`, kiểm tra dependency và chạy lại từ trạng thái sạch |
-| Generated source không cập nhật khi schema đổi | Input của generator chưa được khai báo hoặc task không nhận ra thay đổi | Kiểm tra task inputs và cấu hình plugin |
-| Sửa generated source nhưng thay đổi biến mất | Generator ghi đè output ở lần chạy sau | Sửa schema, annotation, template hoặc cấu hình gốc |
-| Java source đã được sinh nhưng không có `.class` | Source chưa được compile hoặc compile thất bại | Kiểm tra source set, log `compileJava` và lỗi compiler |
-| `.class` có trong output nhưng ứng dụng không nạp được | Runtime classpath hoặc artifact đóng gói thiếu lớp | Kiểm tra runtime classpath và nội dung JAR |
-| Resource được sinh nhưng không có trong JAR | Resource output chưa được nối với `processResources` hoặc cấu hình đóng gói | Kiểm tra resource source set và task dependency |
-| Generator chạy ở mọi build dù đầu vào không đổi | Input/output khai báo thiếu hoặc task không tương thích up-to-date/cache | Khai báo đầy đủ input/output và kiểm tra task implementation |
+| `cannot find symbol` for a generated class | Generator has not run or generated source is not in a source set | Check task graph, source sets, and output directory |
+| IDE build succeeds, but command-line build fails | IDE runs the generator itself or marks a source root that the build script has not configured | Run Gradle/Maven from the terminal and inspect actual build configuration |
+| Error appears only after `clean` | Previous output was left behind, while the generate task is not wired into compile | Run `compileJava --dry-run`, check dependencies, and rerun from a clean state |
+| Generated source does not update when schema changes | Generator inputs are not declared or task does not detect changes | Check task inputs and plugin configuration |
+| Edits to generated source disappear | Generator overwrites outputs on a subsequent run | Edit the schema, annotations, templates, or original configuration |
+| Java source is generated, but there is no `.class` | Source was not compiled or compilation failed | Check source sets, `compileJava` logs, and compiler errors |
+| `.class` exists in output, but application cannot load it | Runtime classpath or packaged artifact is missing the class | Check runtime classpath and JAR contents |
+| Resource is generated, but missing from the JAR | Resource output is not connected to `processResources` or packaging configuration | Check resource source set and task dependencies |
+| Generator runs on every build even when inputs are unchanged | Missing input/output declarations or task is not up-to-date/cache compatible | Declare complete inputs/outputs and inspect task implementation |
 
-Một quy tắc chẩn đoán hữu ích là đi theo thứ tự: **đầu vào generator → task tạo mã → generated source root → compiler → class output → runtime classpath**. Mỗi mắt xích có một loại lỗi riêng.
+A useful diagnostic rule is to follow the chain in order: **generator inputs -> generation task -> generated source root -> compiler -> class output -> runtime classpath**. Each link has its own distinct failure modes.
 
-## 11. Các nguyên tắc thiết kế thư mục và tác vụ sinh mã
+## 11. Principles for Designing Directories and Code Generation Tasks
 
-Khi cấu hình một generator mới, nên giữ các nguyên tắc sau:
+When configuring a new generator, follow these principles:
 
-1. **Đặt output vào vùng build có thể xóa và tái tạo.** Với Gradle thường là bên dưới `build/generated/`; với Maven thường là bên dưới `target/generated-sources/` hoặc thư mục tương ứng.
-2. **Phân biệt input với output.** Schema, specification, template và cấu hình là đầu vào; Java source hoặc resource được tạo ra là đầu ra.
-3. **Khai báo task dependency rõ ràng.** Compile hoặc process resource phải chờ generator hoàn thành khi cần dùng output của nó.
-4. **Đăng ký generated source/resource root.** Tệp đã được tạo chỉ được compiler hoặc resource processor sử dụng nếu nó nằm trong source set/đường dẫn đầu vào tương ứng.
-5. **Khai báo input/output đầy đủ.** Build tool cần biết khi nào output còn hợp lệ và khi nào phải tạo lại.
-6. **Giữ generator có thể tái tạo.** Cùng một đầu vào và phiên bản công cụ nên tạo ra kết quả ổn định trong phạm vi mà công cụ hỗ trợ.
-7. **Không để mã do task sinh bị trộn với mã con người quản lý.** Việc tách thư mục giúp `clean`, IDE, review và source control xử lý đúng vai trò của từng tệp.
-8. **Ghi lại cách tái tạo khi output được commit.** Người khác cần biết lệnh, phiên bản generator và đầu vào tương ứng.
+1. **Place outputs in a deletable and reproducible build area.** In Gradle, typically under `build/generated/`; in Maven, typically under `target/generated-sources/` or an equivalent directory.
+2. **Separate inputs from outputs.** Schemas, specifications, templates, and configurations are inputs; generated Java sources or resources are outputs.
+3. **Declare task dependencies explicitly.** Compilation or resource processing must wait for the generator to finish when consuming its outputs.
+4. **Register generated source/resource roots.** Generated files are only used by the compiler or resource processor if they reside in the corresponding source set/input path.
+5. **Declare complete inputs/outputs.** The build tool needs to know when outputs remain valid and when they must be regenerated.
+6. **Keep generators reproducible.** The same inputs and tool version should produce consistent output within what the tool supports.
+7. **Do not mix task-generated code with human-maintained code.** Separating directories helps `clean`, IDEs, code reviews, and source control treat each file according to its role.
+8. **Document regeneration steps when outputs are committed.** Others need to know the command, generator version, and corresponding inputs.
 
-## 12. Lần theo một generated source từ đầu vào đến JVM
+## 12. Tracing a Generated Source from Input to JVM
 
-Giả sử ứng dụng dùng một OpenAPI specification để tạo Java client. Có thể lần theo quy trình theo các bước sau:
+Suppose an application uses an OpenAPI specification to generate a Java client. You can trace the workflow through these steps:
 
-1. **Xác định đầu vào:** tìm file `openapi.yml` và cấu hình generator.
-2. **Xác định tác vụ:** tìm task hoặc Maven goal chịu trách nhiệm chạy generator.
-3. **Xác định output:** tìm thư mục chứa các `.java` được sinh, ví dụ `build/generated/sources/openapi/main`.
-4. **Xác định source root:** kiểm tra Gradle source set hoặc Maven generated source registration.
-5. **Xác định thời điểm:** kiểm tra generator chạy độc lập trước compile hay chạy trong annotation processing.
-6. **Xác định bytecode:** sau compile, tìm class tương ứng trong `build/classes/java/main` hoặc output directory đã cấu hình.
-7. **Xác định runtime:** kiểm tra class và dependency có nằm trong runtime classpath hoặc artifact được đóng gói hay không.
+1. **Identify inputs:** locate `openapi.yml` and the generator configuration.
+2. **Identify the task:** find the Gradle task or Maven goal responsible for running the generator.
+3. **Identify outputs:** locate the directory holding generated `.java` files, such as `build/generated/sources/openapi/main`.
+4. **Identify the source root:** verify the Gradle source set or Maven generated source registration.
+5. **Identify timing:** check whether the generator runs standalone before compilation or runs during annotation processing.
+6. **Identify bytecode:** after compiling, locate the corresponding class in `build/classes/java/main` or the configured output directory.
+7. **Identify runtime:** check whether the class and dependencies are present on the runtime classpath or inside the packaged artifact.
 
-Nếu bước 3 có source nhưng bước 4 chưa được cấu hình, compiler có thể không biên dịch source đó. Nếu bước 4 đúng nhưng bước 2/5 thiếu dependency, compiler có thể chạy trước generator. Nếu bước 6 thành công nhưng ứng dụng vẫn lỗi khi chạy, cần kiểm tra classpath và nội dung artifact.
+If step 3 has sources but step 4 is not configured, the compiler may not compile those sources. If step 4 is right but step 2/5 lacks a dependency, the compiler may run before the generator. If step 6 succeeds yet the application still fails at runtime, inspect the classpath and artifact contents.
 
-## 13. Tổng kết luồng xử lý
+## 13. Processing Flow Summary
 
-Mã được sinh tự động là một phần của cấu trúc dự án và quy trình build. Nó có thể được tạo bởi task độc lập trước khi biên dịch, bởi annotation processor ngay trong quá trình compiler chạy, hoặc bởi framework trong lúc ứng dụng đang thực thi. Mỗi trường hợp có thời điểm, thư mục và cơ chế quản lý riêng.
+Automatically generated code is part of the project structure and build workflow. It can be created by a standalone task before compilation, by an annotation processor during compiler execution, or by a framework while the application is running. Each case has its own timing, directories, and management mechanisms.
 
-Trong dự án Gradle, generated source thường được lưu bên dưới `build/generated/`; trong Maven, thường nằm dưới `target/generated-sources/`. Các thư mục này là vùng output có thể được xóa và tái tạo. Compiler chỉ sử dụng generated source khi thư mục được đăng ký vào source set hoặc được tích hợp qua cơ chế annotation processing phù hợp.
+In Gradle projects, generated sources are typically stored under `build/generated/`; in Maven, usually under `target/generated-sources/`. These directories are output areas that can be deleted and regenerated. The compiler only uses generated sources when the directory is registered in a source set or integrated via an appropriate annotation processing mechanism.
 
-Khi build tool biết đầy đủ đầu vào, đầu ra và quan hệ phụ thuộc, nó có thể tạo mã đúng thời điểm, biên dịch đúng source và bỏ qua những công việc không cần chạy lại. Vì vậy, muốn hiểu một tệp Java được sinh từ đâu, hãy lần theo đầu vào và task tạo nó trước, rồi kiểm tra cách generated source được nối vào quá trình biên dịch.
+When the build tool knows the full inputs, outputs, and dependency relationships, it can generate code at the right time, compile the right sources, and skip unnecessary work. Therefore, to understand where a generated Java file comes from, trace its inputs and generating task first, then verify how the generated source is wired into the compilation process.

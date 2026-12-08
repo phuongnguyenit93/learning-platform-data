@@ -1,89 +1,89 @@
-# Trạng thái đang tải, thành công và thất bại
+# Loading, Success, and Error States
 
-Một View trong ứng dụng web không chỉ trình bày dữ liệu khi mọi thứ diễn ra thuận lợi. Khi người dùng mở trang, gửi biểu mẫu, tìm kiếm hoặc cập nhật một bản ghi, ứng dụng cần thời gian để xử lý request. Trong khoảng thời gian đó, dữ liệu có thể chưa sẵn sàng; request có thể hoàn tất thành công, trả về kết quả rỗng hoặc thất bại vì dữ liệu không hợp lệ, người dùng không có quyền hay dịch vụ tạm thời không hoạt động.
+A View in a web application does not only present data when everything goes smoothly. When a user opens a page, submits a form, searches, or updates a record, the application needs time to process the request. During that time, data may not yet be ready; the request may complete successfully, return an empty result, or fail due to invalid data, missing permissions, or a temporarily unavailable service.
 
-View cần thể hiện đúng trạng thái của quá trình này để người dùng hiểu ứng dụng đang làm gì và biết bước tiếp theo. Ba trạng thái thường gặp là **đang tải** (loading), **thành công** (success) và **thất bại** (error). Trong thực tế, nên phân biệt thêm trạng thái ban đầu chưa gửi request, trạng thái thành công nhưng không có dữ liệu và trạng thái đang làm mới dữ liệu cũ.
+The View must accurately reflect the state of this process so users understand what the application is doing and what step comes next. Three common states are **loading**, **success**, and **error**. In practice, you should also distinguish an initial state before any request is sent, a success state with no data, and a state where stale data is being refreshed.
 
-Trong MVC (Model–View–Controller), Model hoặc dịch vụ nghiệp vụ cung cấp dữ liệu và kết quả xử lý; Controller tiếp nhận tương tác, điều phối request và quyết định phản hồi; View trình bày trạng thái cùng dữ liệu phù hợp. Với thao tác bất đồng bộ ở trình duyệt, một bộ điều khiển phía client có thể quản lý vòng đời request và cập nhật View. Dù tổ chức theo cách nào, trạng thái hiển thị phải phản ánh kết quả thực tế từ phía ứng dụng, không được tự suy đoán rằng thao tác đã thành công chỉ vì người dùng đã bấm nút.
+In MVC (Model–View–Controller), the Model or business service provides data and processing results; the Controller receives interactions, coordinates requests, and decides the response; the View presents the appropriate state and data. For asynchronous operations in the browser, a client-side controller may manage the request lifecycle and update the View. Regardless of how it is organized, displayed state must reflect actual outcomes from the application—never assume an operation succeeded merely because the user clicked a button.
 
-## 1. Vì sao View cần thể hiện trạng thái?
+## 1. Why Does the View Need to Represent State?
 
-Giả sử người dùng mở trang danh sách đơn hàng. Trình duyệt gửi request đến server, server kiểm tra quyền, truy vấn dữ liệu và trả về kết quả. Quá trình này có thể mất vài mili giây hoặc vài giây. Nếu vùng nội dung để trống trong lúc chờ, người dùng khó biết trang đang tải, bị treo hay không có dữ liệu. Nếu request lỗi nhưng giao diện vẫn giữ nguyên, người dùng có thể tiếp tục thao tác dựa trên thông tin cũ.
+Suppose a user opens an order list page. The browser sends a request to the server, and the server checks permissions, queries data, and returns a response. This may take a few milliseconds or several seconds. If the content area stays blank while waiting, users cannot tell whether the page is loading, frozen, or empty. If a request fails while the UI stays unchanged, users may keep acting on stale information.
 
-Trạng thái giao diện giải quyết một số nhu cầu:
+UI states address several needs:
 
-- **Tạo phản hồi tức thời:** cho người dùng biết request đã được gửi và ứng dụng đang xử lý.
-- **Giải thích kết quả:** cho biết dữ liệu đã sẵn sàng, không có bản ghi phù hợp hay thao tác không thể hoàn tất.
-- **Hướng dẫn bước tiếp theo:** cho phép thử lại, sửa dữ liệu, đăng nhập lại hoặc quay về màn hình phù hợp.
-- **Ngăn thao tác lặp ngoài ý muốn:** thể hiện nút đang xử lý và tránh gửi cùng một biểu mẫu nhiều lần khi request vẫn đang chạy.
-- **Hỗ trợ khả năng tiếp cận:** thông báo trạng thái để người dùng dùng trình đọc màn hình hoặc điều hướng bằng bàn phím cũng nhận biết được tiến trình.
+- **Provide immediate feedback:** let users know the request was sent and is being processed.
+- **Explain the outcome:** indicate whether data is ready, no matching records exist, or the operation could not complete.
+- **Guide the next step:** allow retrying, fixing input, signing in again, or returning to an appropriate screen.
+- **Prevent unintended duplicate actions:** show a busy button state and prevent submitting the same form multiple times while a request is still running.
+- **Support accessibility:** announce state changes so screen reader or keyboard users also perceive progress.
 
-Trạng thái là một phần của hợp đồng tương tác. Nếu giao diện báo thành công trước khi server xác nhận, người dùng có thể tin rằng dữ liệu đã được lưu dù giao dịch thực tế thất bại. Nếu giao diện báo lỗi chung chung cho mọi trường hợp, người dùng không biết nên sửa biểu mẫu, xin quyền hay thử lại sau.
+State is part of the interaction contract. If the UI reports success before server confirmation, users may believe data was saved even when the transaction actually failed. If the UI shows one generic error for every failure, users will not know whether to fix form fields, request access, or try again later.
 
-## 2. Mô hình hóa vòng đời trạng thái
+## 2. Modeling the State Lifecycle
 
-Một request đọc dữ liệu thường đi qua chuỗi trạng thái sau:
+A data-read request typically transitions through the following states:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Idle
-    Idle --> Loading: Gửi request
-    Loading --> Success: Nhận dữ liệu
-    Loading --> Empty: Thành công, không có dữ liệu
-    Loading --> Error: Request thất bại
-    Success --> Loading: Tải lại từ đầu
-    Empty --> Loading: Tải lại hoặc đổi bộ lọc
-    Error --> Loading: Thử lại
-    Success --> Refreshing: Làm mới nền
-    Refreshing --> Success: Có dữ liệu mới
-    Refreshing --> Success: Làm mới lỗi, giữ dữ liệu cũ
+    Idle --> Loading: Send request
+    Loading --> Success: Data received
+    Loading --> Empty: Succeeded, no data
+    Loading --> Error: Request failed
+    Success --> Loading: Full reload
+    Empty --> Loading: Reload or change filters
+    Error --> Loading: Retry
+    Success --> Refreshing: Background refresh
+    Refreshing --> Success: Fresh data received
+    Refreshing --> Success: Refresh failed, keep stale data
 ```
 
-Các tên trạng thái có thể khác nhau giữa framework và dự án. Điều quan trọng là mỗi trạng thái có ý nghĩa rõ ràng và các chuyển đổi được điều khiển bởi kết quả thực tế.
+State names may vary across frameworks and projects. What matters is that each state has a clear meaning and transitions are driven by actual outcomes.
 
-| Trạng thái | Ý nghĩa | Cách View thường phản hồi |
+| State | Meaning | How the View typically responds |
 |---|---|---|
-| Idle (ban đầu) | Chưa gửi request hoặc chưa cần tải dữ liệu | Hiển thị hướng dẫn, bộ lọc hoặc vùng nội dung ban đầu |
-| Loading (đang tải) | Request đã bắt đầu nhưng chưa có kết quả cuối cùng | Hiển thị spinner, skeleton hoặc thông báo đang xử lý |
-| Success (thành công) | Request hoàn tất và có dữ liệu để trình bày | Hiển thị nội dung, kết quả và thao tác phù hợp |
-| Empty (rỗng) | Request thành công nhưng không có dữ liệu phù hợp | Hiển thị thông báo rỗng và gợi ý hành động hữu ích |
-| Error (thất bại) | Không thể hoàn tất request theo yêu cầu | Hiển thị thông báo an toàn, nguyên nhân ở mức phù hợp và cách khắc phục |
-| Refreshing (đang làm mới) | Đang tải dữ liệu mới trong khi dữ liệu cũ vẫn có thể xem | Giữ nội dung cũ, biểu thị đang cập nhật và thông báo nếu làm mới thất bại |
+| Idle | No request sent yet or no data load needed yet | Show guidance, filters, or initial content area |
+| Loading | Request has started but no final result yet | Show spinner, skeleton, or processing message |
+| Success | Request completed and has data to present | Show content, results, and valid actions |
+| Empty | Request succeeded but no matching data exists | Show empty message and helpful suggested actions |
+| Error | Request could not be completed as asked | Show safe message, appropriate-level cause, and recovery option |
+| Refreshing | Loading fresh data while stale data remains viewable | Keep existing content, indicate updating, and notify if refresh fails |
 
-`Empty` là một kết quả thành công, không phải lỗi. Một danh sách tìm kiếm không có kết quả có thể là điều hoàn toàn bình thường. `Refreshing` cũng khác `Loading`: ở lần tải đầu, chưa có dữ liệu để hiển thị; khi làm mới, có thể giữ dữ liệu hiện có để tránh làm màn hình nhấp nháy hoặc biến mất không cần thiết.
+`Empty` is a successful outcome, not an error. A search list returning zero matches can be completely normal. `Refreshing` also differs from `Loading`: on initial load, there is no data to show yet; during refresh, existing data can remain visible to prevent unnecessary screen flicker or disappearance.
 
-### 2.1. Trạng thái của request và trạng thái của toàn trang
+### 2.1. Request State vs. Full-Page State
 
-Không phải lúc nào cả trang cũng chỉ có một trạng thái. Một trang quản trị có thể hiển thị thông tin tài khoản đã tải xong trong khi bảng lịch sử vẫn đang tải. Nếu gom tất cả thành một biến `isLoading`, một request nhỏ có thể làm ẩn toàn bộ trang hoặc khiến trạng thái của vùng này ghi đè vùng khác.
+An entire page does not always share a single state. An admin page may display already-loaded account info while a history table is still loading. Collapsing everything into one `isLoading` flag can make a minor request hide the whole page or let one area's state overwrite another's.
 
-Hãy xác định phạm vi trạng thái theo vùng dữ liệu hoặc thao tác:
+Scope state by data region or operation:
 
-- Trang có thể có trạng thái tải ban đầu cho dữ liệu cốt lõi.
-- Bảng kết quả có trạng thái riêng khi người dùng đổi bộ lọc.
-- Biểu mẫu có trạng thái gửi riêng khi lưu.
-- Một nút thao tác có thể có trạng thái đang xử lý riêng với phần còn lại của trang.
+- The page may have an initial loading state for core data.
+- A results table has its own state when the user changes filters.
+- A form has its own submitting state when saving.
+- An action button can have its own in-progress state independent of the rest of the page.
 
-Mỗi trạng thái cần có chủ sở hữu rõ ràng. Controller phía server chịu trách nhiệm kết quả request phía server; thành phần tương tác phía client quản lý tiến trình của request bất đồng bộ do nó khởi tạo. Không nên để nhiều thành phần cùng ghi vào một trạng thái toàn cục mà không có quy tắc phối hợp.
+Each state needs a clear owner. Server-side Controllers own server request outcomes; client-side interactive components manage the progress of asynchronous requests they initiate. Avoid letting multiple components write to one global state without coordination rules.
 
-## 3. Trạng thái đang tải (Loading)
+## 3. Loading State
 
-Loading bắt đầu khi ứng dụng đã khởi tạo một request và chưa nhận được kết quả cuối cùng. View cần cho người dùng biết nội dung đang được tải hoặc thao tác đang được xử lý.
+Loading begins once the application initiates a request and has not yet received a final response. The View needs to let users know content is loading or an operation is in progress.
 
-### 3.1. Chọn cách biểu thị phù hợp
+### 3.1. Choosing an Appropriate Indicator
 
-Có một số cách phổ biến:
+Several common options exist:
 
-- **Spinner:** phù hợp với thao tác ngắn hoặc một vùng nhỏ, chẳng hạn nút lưu đang xử lý.
-- **Skeleton:** mô phỏng bố cục nội dung sắp xuất hiện, hữu ích khi tải trang chi tiết hoặc danh sách có cấu trúc ổn định.
-- **Progress bar:** phù hợp khi ứng dụng có thể ước lượng tiến độ, ví dụ tải tệp lớn. Không nên hiển thị phần trăm giả nếu không có dữ liệu tiến độ.
-- **Thông báo bằng chữ:** như “Đang tải danh sách đơn hàng…” hoặc “Đang lưu thay đổi…”, đặc biệt hữu ích khi thao tác có thể kéo dài.
+- **Spinner:** suitable for short operations or small areas, such as a saving button.
+- **Skeleton:** mimics the layout of incoming content, helpful when loading detail pages or lists with stable structure.
+- **Progress bar:** suitable when progress can be estimated, such as uploading a large file. Avoid showing fake percentages when no progress data exists.
+- **Text status message:** such as “Loading order list…” or “Saving changes…”, especially helpful when operations may take longer.
 
-Ví dụ HTML cho một vùng nội dung đang tải:
+Example HTML for a loading content region:
 
 ```html
 <section id="orders-panel" aria-busy="true">
   <p role="status" aria-live="polite">
-    Đang tải danh sách đơn hàng…
+    Loading order list…
   </p>
   <div class="orders-skeleton" aria-hidden="true">
     <div class="skeleton-row"></div>
@@ -93,105 +93,105 @@ Ví dụ HTML cho một vùng nội dung đang tải:
 </section>
 ```
 
-`aria-busy="true"` cho công nghệ hỗ trợ biết vùng đang được cập nhật. Nội dung có `role="status"` và `aria-live="polite"` giúp thông báo trạng thái mà không ngắt lời người dùng một cách đột ngột. Các khối skeleton chỉ mang tính trang trí nên được ẩn khỏi cây trợ năng.
+`aria-busy="true"` tells assistive technologies the region is updating. Content with `role="status"` and `aria-live="polite"` announces status without abruptly interrupting the user. Decorative skeleton blocks should be hidden from the accessibility tree.
 
-### 3.2. Giữ giao diện ổn định trong khi chờ
+### 3.2. Keeping the UI Stable While Waiting
 
-Loading nên xuất hiện ở đúng phạm vi request. Nếu người dùng đang làm mới bảng đơn hàng, có thể giữ tiêu đề và bộ lọc, đồng thời hiển thị tiến trình trong vùng bảng. Không nhất thiết xóa toàn bộ nội dung trang.
+Loading indicators should appear within the exact scope of the request. If the user is refreshing an order table, keep the heading and filters visible while showing progress inside the table region. You do not need to wipe the entire page.
 
-Với biểu mẫu gửi đi, có thể tạm vô hiệu hóa nút gửi để tránh thao tác lặp. Cần giữ thông báo rõ ràng về việc đang xử lý và khôi phục nút nếu request thất bại. Nếu biểu mẫu có nhiều hành động độc lập, chỉ khóa hành động đang thực hiện thay vì vô hiệu hóa toàn bộ trang.
+For form submissions, you can temporarily disable the submit button to avoid duplicate submissions. Keep a clear processing message and restore the button if the request fails. If a form has multiple independent actions, lock only the active action rather than disabling the whole page.
 
-Ví dụ:
+Example:
 
 ```html
 <form id="profile-form">
-  <label for="display-name">Tên hiển thị</label>
+  <label for="display-name">Display name</label>
   <input id="display-name" name="displayName" required>
-  <button id="save-button" type="submit">Lưu thay đổi</button>
+  <button id="save-button" type="submit">Save changes</button>
   <p id="save-status" role="status" aria-live="polite"></p>
 </form>
 ```
 
-Khi submit bắt đầu, View có thể đổi nhãn nút thành “Đang lưu…” và đặt `disabled`. Sau khi nhận kết quả, View phải khôi phục trạng thái tương tác phù hợp. Với thao tác có thể mất nhiều thời gian, cần cân nhắc cho phép người dùng rời trang hoặc thông báo rõ rằng thao tác vẫn đang chạy.
+When submission starts, the View can change the button label to “Saving…” and set `disabled`. Once a result arrives, the View must restore appropriate interactivity. For long-running operations, consider letting users navigate away or clearly stating the operation continues running.
 
-### 3.3. Tránh loading vô hạn
+### 3.3. Avoiding Infinite Loading
 
-Request có thể bị treo do mất mạng, server chậm hoặc kết nối bị đóng. View không nên giữ trạng thái loading vô hạn mà không có phản hồi. Client có thể đặt timeout phù hợp, hỗ trợ hủy request khi người dùng rời vùng nội dung và chuyển sang trạng thái lỗi khi biết request không thể tiếp tục.
+Requests can stall due to network drops, slow servers, or closed connections. The View should never stay stuck in loading indefinitely without feedback. Clients can set appropriate timeouts, support canceling requests when users leave the view, and transition to an error state once it is clear the request cannot continue.
 
-Timeout phía client chỉ có nghĩa là client ngừng chờ. Nó không chứng minh server chưa thực hiện thao tác. Đối với thao tác ghi dữ liệu như tạo đơn hàng hoặc thanh toán, khi kết quả không rõ ràng cần kiểm tra trạng thái giao dịch hoặc dùng cơ chế idempotency phù hợp trước khi gửi lại để tránh tạo tác động trùng lặp.
+A client-side timeout only means the client stopped waiting. It does not prove the server did not execute the operation. For write operations such as creating orders or processing payments, check transaction status or use an appropriate idempotency mechanism before retrying when outcomes are uncertain, avoiding duplicate side effects.
 
-## 4. Trạng thái thành công (Success)
+## 4. Success State
 
-Success có nghĩa là request đã hoàn tất và ứng dụng có kết quả hợp lệ để trình bày. View nên đưa dữ liệu vào đúng cấu trúc, thể hiện trạng thái hiện tại và cho phép những thao tác tiếp theo phù hợp.
+Success means the request completed and the application has a valid result to present. The View should place data into the right structure, reflect the current state, and enable appropriate next actions.
 
-Ví dụ, khi tải chi tiết đơn hàng thành công, View có thể hiển thị mã đơn, các dòng hàng, tổng tiền và trạng thái giao hàng. Khi lưu biểu mẫu thành công, View có thể thông báo “Đã lưu thay đổi” và cập nhật dữ liệu vừa lưu.
+For instance, when loading order details succeeds, the View can show the order number, line items, total amount, and shipping status. When saving a form succeeds, the View can announce “Changes saved” and update the displayed data.
 
-### 4.1. Phân biệt có dữ liệu và không có dữ liệu
+### 4.1. Distinguishing Populated Data from Empty Data
 
-Request trả về thành công không có nghĩa là luôn có bản ghi. Ví dụ:
+A successful request does not always mean records are present. For example:
 
-- Danh sách đơn hàng trả về `[]` vì khách hàng chưa từng đặt hàng.
-- Tìm kiếm trả về danh sách rỗng vì không có kết quả khớp từ khóa.
-- Trang báo cáo trả về dữ liệu hợp lệ nhưng tất cả chỉ số đều bằng 0 trong khoảng thời gian đã chọn.
+- An order list returns `[]` because the customer has never placed an order.
+- A search returns an empty list because no records match the keyword.
+- A report page returns valid data where every metric is 0 in the selected date range.
 
-Đây là các trường hợp Empty. View nên giải thích trạng thái và gợi ý hành động như thay đổi bộ lọc, xóa từ khóa hoặc tạo bản ghi đầu tiên. Không nên hiển thị thông báo “Đã xảy ra lỗi” cho một kết quả rỗng hợp lệ.
+These are Empty cases. The View should explain the state and suggest actions such as adjusting filters, clearing keywords, or creating the first record. Do not display “An error occurred” for a valid empty result.
 
-### 4.2. Thông báo thành công phải đúng với tác động đã xác nhận
+### 4.2. Success Messages Must Match Confirmed Effects
 
-Thông báo như “Đã lưu thành công” chỉ nên xuất hiện sau khi server xác nhận thao tác đã được thực hiện. Nếu client dùng optimistic update để cập nhật giao diện ngay khi người dùng thao tác, cần có cơ chế hoàn tác hoặc điều chỉnh giao diện khi server từ chối.
+Messages like “Saved successfully” should appear only after the server confirms the operation took effect. If the client uses optimistic updates to update the UI immediately upon interaction, it must support rolling back or adjusting the UI if the server rejects the change.
 
-Ví dụ, khi người dùng đánh dấu một công việc đã hoàn thành, giao diện có thể cập nhật trạng thái ngay để phản hồi nhanh. Nếu server trả về lỗi do công việc đã bị người khác thay đổi hoặc người dùng không còn quyền, View phải đồng bộ lại dữ liệu và thông báo rằng thao tác chưa được lưu.
+For example, when a user marks a task complete, the UI can update status right away for responsiveness. If the server returns an error because someone else modified the task or the user lost permission, the View must resynchronize data and notify the user that the change was not saved.
 
-### 4.3. Hiển thị dữ liệu đúng ngữ cảnh
+### 4.3. Displaying Data in Context
 
-View Model có thể cung cấp các trường đã được chuẩn bị cho giao diện, chẳng hạn nhãn trạng thái, ngày giờ theo múi giờ phù hợp và số tiền theo locale. View không nên tự tính lại quy tắc nghiệp vụ từ dữ liệu thô. Nếu nhiều màn hình cần cùng một phép tính có ý nghĩa nghiệp vụ, phép tính đó cần được thực hiện ở Model hoặc dịch vụ nghiệp vụ; View chỉ trình bày kết quả.
+The View Model can supply fields prepared for the UI, such as status labels, timestamps in the right time zone, and locale-formatted money. The View should not recalculate business rules from raw data itself. If multiple screens need the same calculation with business meaning, perform it in the Model or business service; the View simply presents the result.
 
-## 5. Trạng thái thất bại (Error)
+## 5. Error State
 
-Error xuất hiện khi request không thể hoàn tất theo yêu cầu. Nguyên nhân có thể đến từ dữ liệu đầu vào, quyền truy cập, trạng thái nghiệp vụ, dữ liệu không tồn tại, giới hạn dịch vụ hoặc sự cố hạ tầng. View cần chuyển lỗi kỹ thuật thành thông tin có ích và an toàn cho người dùng.
+Error occurs when a request cannot complete as asked. Causes may stem from invalid input, access permissions, business state, missing records, rate limits, or infrastructure outages. The View must translate technical failures into helpful, safe information for users.
 
-### 5.1. Phân loại lỗi trước khi hiển thị
+### 5.1. Classifying Errors Before Display
 
-Không nên gom mọi lỗi thành một thông báo duy nhất. Cần phân biệt lỗi có thể khắc phục bằng cách người dùng sửa dữ liệu, lỗi cần thay đổi quyền hoặc ngữ cảnh, và lỗi có thể thử lại sau.
+Do not lump every error into one message. Distinguish errors users can fix by editing input, errors requiring permission or context changes, and errors worth retrying later.
 
-| Kết quả hoặc mã HTTP thường gặp | Ý nghĩa | Cách View có thể phản hồi |
+| Common outcome or HTTP status | Meaning | How the View can respond |
 |---|---|---|
-| `400 Bad Request` | Request sai cấu trúc hoặc không hợp lệ ở mức giao thức | Thông báo request không hợp lệ; không yêu cầu người dùng thử lại nguyên trạng |
-| `401 Unauthorized` | Chưa xác thực hoặc phiên đăng nhập không còn hiệu lực | Hướng dẫn đăng nhập lại theo luồng của ứng dụng |
-| `403 Forbidden` | Đã xác thực nhưng không có quyền thực hiện | Thông báo không đủ quyền; không hiển thị dữ liệu bị hạn chế |
-| `404 Not Found` | Tài nguyên không tồn tại hoặc không được phép tiết lộ | Hiển thị trang không tìm thấy hoặc thông báo phù hợp |
-| `409 Conflict` | Trạng thái hiện tại xung đột với thao tác | Yêu cầu tải lại dữ liệu hoặc giải quyết xung đột |
-| `422 Unprocessable Content` | Dữ liệu có cấu trúc nhưng không vượt qua kiểm tra nghiệp vụ/validation | Hiển thị lỗi tại trường hoặc khu vực liên quan |
-| `429 Too Many Requests` | Request vượt giới hạn cho phép | Thông báo chờ trước khi thử lại; tôn trọng `Retry-After` nếu có |
-| `5xx` | Server hoặc dịch vụ phía sau gặp sự cố | Thông báo sự cố tạm thời và hướng dẫn thử lại khi phù hợp |
+| `400 Bad Request` | Malformed request or protocol-level invalidity | Notify that the request is invalid; do not tell users to retry unchanged |
+| `401 Unauthorized` | Unauthenticated or session expired | Guide user to sign in again per application flow |
+| `403 Forbidden` | Authenticated but lacks permission | Notify insufficient permission; do not display restricted data |
+| `404 Not Found` | Resource does not exist or may not be disclosed | Display a not-found page or appropriate message |
+| `409 Conflict` | Current state conflicts with operation | Prompt user to reload data or resolve conflict |
+| `422 Unprocessable Content` | Structurally valid data failed business/validation checks | Display error at the relevant field or region |
+| `429 Too Many Requests` | Request exceeded rate limit | Advise waiting before retrying; honor `Retry-After` if present |
+| `5xx` | Server or downstream service encountered an error | Display temporary outage message and retry guidance when appropriate |
 
-Mã HTTP chỉ là tín hiệu ở ranh giới giao thức. Nội dung và cách xử lý cụ thể cần dựa vào hợp đồng API hoặc quy ước của ứng dụng. Không phải mọi `400` đều là lỗi người dùng có thể sửa trên biểu mẫu; cũng không phải mọi lỗi `5xx` đều an toàn để tự động gửi lại thao tác ghi.
+HTTP status codes are signals at the protocol boundary. Specific copy and handling should follow the API contract or application conventions. Not every `400` is a user-fixable form error; nor is every `5xx` safe to automatically retry for write operations.
 
-### 5.2. Thông báo hữu ích nhưng không làm lộ thông tin nội bộ
+### 5.2. Helpful Messages Without Leaking Internal Details
 
-Người dùng cần biết điều gì đã xảy ra và có thể làm gì tiếp theo. Họ không cần stack trace, câu SQL, tên máy chủ, đường dẫn file hoặc thông tin xác thực.
+Users need to know what happened and what they can do next. They do not need stack traces, SQL statements, hostnames, file paths, or credentials.
 
-Ví dụ:
+Example:
 
-| Không nên hiển thị | Nên hiển thị |
+| Do not display | Display instead |
 |---|---|
-| `NullPointerException at OrderService.java:87` | “Chưa thể tải thông tin đơn hàng. Vui lòng thử lại sau.” |
-| `SQLState 23505: duplicate key` | “Mã đơn hàng đã tồn tại. Vui lòng kiểm tra lại thông tin.” |
-| `AccessDeniedException: /admin/orders` | “Bạn không có quyền xem nội dung này.” |
-| `Connection refused: db.internal:5432` | “Dịch vụ đang tạm thời không khả dụng.” |
+| `NullPointerException at OrderService.java:87` | “Unable to load order details right now. Please try again later.” |
+| `SQLState 23505: duplicate key` | “This order code already exists. Please check your details.” |
+| `AccessDeniedException: /admin/orders` | “You do not have permission to view this content.” |
+| `Connection refused: db.internal:5432` | “The service is temporarily unavailable.” |
 
-Chi tiết kỹ thuật nên được ghi vào log phía server với mã tương quan (correlation ID) hoặc mã lỗi có thể tra cứu. Nếu cần hỗ trợ, View có thể hiển thị mã tham chiếu không nhạy cảm để người dùng cung cấp cho bộ phận hỗ trợ.
+Technical details should be logged server-side with a correlation ID or look-up error code. If support assistance is needed, the View can show a non-sensitive reference code for the user to share with support.
 
-### 5.3. Lỗi xác thực biểu mẫu và lỗi hệ thống cần hiển thị khác nhau
+### 5.3. Form Validation Errors vs. System Errors Should Display Differently
 
-Lỗi xác thực dữ liệu đầu vào thường gắn với một hoặc nhiều trường. View nên chỉ rõ trường nào có vấn đề, lý do và cách sửa. Ví dụ, “Email không đúng định dạng” nên xuất hiện gần trường email và được liên kết bằng `aria-describedby`.
+Input validation errors usually belong to one or more fields. The View should pinpoint which field has an issue, why, and how to fix it. For instance, “Invalid email format” should appear near the email field and be linked via `aria-describedby`.
 
-Lỗi hệ thống hoặc lỗi không gắn với trường, chẳng hạn server không khả dụng, nên xuất hiện ở vùng thông báo chung. Không nên xóa các giá trị người dùng đã nhập khi request thất bại; họ có thể cần sửa và gửi lại.
+System errors or non-field errors, such as server unavailability, should appear in a general notification region. Do not clear values the user already entered when a request fails; they may need to edit and resubmit.
 
-Ví dụ cấu trúc thông báo lỗi trường:
+Example field error markup:
 
 ```html
-<label for="email">Địa chỉ email</label>
+<label for="email">Email address</label>
 <input
   id="email"
   name="email"
@@ -200,65 +200,65 @@ Ví dụ cấu trúc thông báo lỗi trường:
   aria-describedby="email-error"
 >
 <p id="email-error" class="field-error">
-  Vui lòng nhập địa chỉ email hợp lệ.
+  Please enter a valid email address.
 </p>
 ```
 
-`aria-invalid` cho biết trường đang có lỗi; `aria-describedby` liên kết trường với thông báo tương ứng để công nghệ hỗ trợ đọc được ngữ cảnh.
+`aria-invalid` signals the field currently has an error; `aria-describedby` links the field to its message so assistive technologies announce the context.
 
-### 5.4. Retry phải có điều kiện
+### 5.4. Retries Must Be Conditional
 
-Nút “Thử lại” phù hợp với lỗi tạm thời như mất kết nối hoặc dịch vụ chưa sẵn sàng. Nó không giải quyết được lỗi dữ liệu không hợp lệ, thiếu quyền hoặc tài nguyên không tồn tại. View nên cung cấp retry khi thao tác có khả năng thành công nếu thực hiện lại và không gây tác động ngoài ý muốn.
+A “Retry” button suits transient failures like dropped connections or temporary service unavailability. It will not solve invalid input, missing permissions, or non-existent resources. The View should offer retry only when repeating the operation has a reasonable chance of succeeding without unintended side effects.
 
-Với request đọc dữ liệu, retry thường an toàn hơn. Với request ghi dữ liệu, cần xem xét tính idempotent, mã idempotency, trạng thái giao dịch và thông tin phản hồi. Nếu client mất kết nối sau khi gửi lệnh tạo đơn, server có thể đã tạo đơn thành công dù client chưa nhận được phản hồi. Gửi lại một cách mù quáng có thể tạo đơn trùng.
+For read requests, retrying is usually safer. For write requests, consider idempotency, idempotency keys, transaction status, and response details. If the client loses connectivity after sending an order-creation command, the server may have created the order even though the client never received the reply. Blindly retrying can create duplicate orders.
 
-## 6. Vai trò của Model, Controller và View trong quản lý trạng thái
+## 6. Roles of Model, Controller, and View in Managing State
 
-Trạng thái hiển thị không nên trở thành nơi thực thi quy tắc nghiệp vụ. Mỗi phần của MVC có trách nhiệm riêng:
+Display state should not become the place where business rules are enforced. Each MVC part has its own responsibility:
 
-| Thành phần | Trách nhiệm liên quan đến trạng thái |
+| Component | State-related responsibility |
 |---|---|
-| Model và dịch vụ nghiệp vụ | Quản lý trạng thái miền, kiểm tra điều kiện hợp lệ, thực hiện hoặc từ chối thao tác |
-| Controller phía server | Nhận request, xác thực đầu vào và quyền, gọi ca sử dụng, ánh xạ kết quả hoặc lỗi sang phản hồi HTTP/View |
-| View | Trình bày loading, success, empty và error; hiển thị dữ liệu, thông báo và thao tác phù hợp |
-| Bộ điều khiển phía client (nếu có) | Bắt đầu/hủy request bất đồng bộ, theo dõi tiến trình và cập nhật View theo phản hồi |
+| Model and business services | Manage domain state, validate eligibility, execute or reject operations |
+| Server-side Controller | Receive requests, validate input and permissions, invoke use cases, map results or errors to HTTP/View responses |
+| View | Present loading, success, empty, and error states; display appropriate data, messages, and actions |
+| Client-side controller (if any) | Start/cancel async requests, track progress, and update the View based on responses |
 
-Ví dụ, View có thể ẩn nút hủy đơn khi `canCancel` là `false`. Tuy nhiên, khi nhận request hủy, Controller và tầng nghiệp vụ vẫn phải kiểm tra quyền và trạng thái đơn hàng. Người dùng có thể tự tạo request mà không thông qua nút trên giao diện.
+For example, the View may hide the cancel-order button when `canCancel` is `false`. Yet upon receiving a cancel request, the Controller and business layer must still check permissions and order state. Users can craft requests directly without clicking the UI button.
 
-### 6.1. Server-rendered MVC
+### 6.1. Server-Rendered MVC
 
-Trong ứng dụng server-rendered, mỗi request thường nhận một phản hồi HTML hoàn chỉnh. Controller gọi dịch vụ, sau đó chọn View thành công hoặc View lỗi phù hợp. Nếu dữ liệu chưa tải xong, trình duyệt thường hiển thị trạng thái chờ tải trang ở cấp trình duyệt; ứng dụng có thể dùng trang trung gian cho tác vụ dài hoặc dùng JavaScript để cập nhật một vùng riêng.
+In server-rendered applications, each request typically receives a complete HTML response. The Controller invokes a service and selects an appropriate success or error View. While data is loading, the browser generally shows page-level navigation progress; applications can use intermediate pages for long tasks or JavaScript to update a specific region.
 
-Ví dụ luồng xử lý:
+Example processing flow:
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant C as Controller
     participant S as Application Service
     participant V as View
-    User->>Browser: Mở trang đơn hàng
+    User->>Browser: Open order page
     Browser->>C: GET /orders/42
-    C->>S: Lấy chi tiết đơn hàng
-    alt Xử lý thành công
-        S-->>C: Dữ liệu đơn hàng
-        C->>V: View Model thành công
-        V-->>Browser: HTML trang chi tiết
-    else Xử lý thất bại
-        S-->>C: Kết quả lỗi
-        C->>V: Model lỗi phù hợp
-        V-->>Browser: HTML thông báo lỗi
+    C->>S: Fetch order details
+    alt Processing succeeds
+        S-->>C: Order data
+        C->>V: Success View Model
+        V-->>Browser: Detail page HTML
+    else Processing fails
+        S-->>C: Error result
+        C->>V: Appropriate error Model
+        V-->>Browser: Error message HTML
     end
 ```
 
-Trong server-rendered MVC, không nên cố nhồi mọi trạng thái vào cùng một template nếu trang lỗi có mục đích và bố cục khác hẳn trang thành công. Có thể dùng layout chung để giữ điều hướng và phong cách nhất quán, đồng thời chọn View hoặc fragment riêng cho từng kết quả.
+In server-rendered MVC, avoid cramming all states into one template if an error page has an entirely different purpose and layout from a success page. Use a shared layout to keep navigation and styling consistent while selecting distinct Views or fragments for each outcome.
 
-### 6.2. Giao diện cập nhật bất đồng bộ
+### 6.2. Asynchronously Updated UIs
 
-Với tìm kiếm tức thời, tải thêm dữ liệu hoặc cập nhật một phần trang, trình duyệt gửi request sau khi trang đã hiển thị. Bộ điều khiển phía client theo dõi trạng thái request rồi yêu cầu View render vùng tương ứng.
+For instant search, load-more pagination, or partial page updates, the browser sends requests after the initial page has rendered. A client-side controller tracks request state and tells the View to render the corresponding region.
 
-Ví dụ bằng JavaScript thuần:
+Plain JavaScript example:
 
 ```javascript
 const panel = document.querySelector("#orders-panel");
@@ -267,7 +267,7 @@ const list = document.querySelector("#orders-list");
 
 async function loadOrders() {
   panel.setAttribute("aria-busy", "true");
-  status.textContent = "Đang tải danh sách đơn hàng…";
+  status.textContent = "Loading order list…";
   list.replaceChildren();
 
   try {
@@ -280,7 +280,7 @@ async function loadOrders() {
     const orders = await response.json();
 
     if (orders.length === 0) {
-      status.textContent = "Chưa có đơn hàng phù hợp.";
+      status.textContent = "No matching orders found.";
       return;
     }
 
@@ -290,25 +290,25 @@ async function loadOrders() {
       list.append(item);
     }
 
-    status.textContent = `Đã tải ${orders.length} đơn hàng.`;
+    status.textContent = `Loaded ${orders.length} orders.`;
   } catch (error) {
     status.textContent =
-      "Chưa thể tải danh sách đơn hàng. Vui lòng thử lại.";
+      "Unable to load order list. Please try again.";
   } finally {
     panel.setAttribute("aria-busy", "false");
   }
 }
 ```
 
-Đây là ví dụ rút gọn về chuyển trạng thái. Trong ứng dụng thực tế, cần xử lý riêng lỗi xác thực, quyền truy cập, validation và lỗi server theo hợp đồng API; có thể bổ sung nút retry và hủy request khi cần. Mã sử dụng `textContent` để đưa dữ liệu vào văn bản, tránh diễn giải dữ liệu server như HTML tùy ý. Không nên ghép dữ liệu không tin cậy vào `innerHTML` nếu chưa được xử lý an toàn.
+This is a simplified example of state transitions. Real applications should handle authentication, authorization, validation, and server errors separately per the API contract; retry buttons and request cancellation can be added as needed. The code uses `textContent` to insert text, avoiding interpreting server data as arbitrary HTML. Never inject untrusted data into `innerHTML` without safe handling.
 
-`finally` bảo đảm vùng được đánh dấu không còn bận dù request thành công hay thất bại. Nếu hàm có thể được gọi nhiều lần liên tiếp, cần thêm kiểm soát request cũ để kết quả đến muộn không ghi đè dữ liệu mới.
+`finally` ensures the region is unmarked as busy whether the request succeeds or fails. If the function can be invoked repeatedly in succession, add stale-request handling so late responses do not overwrite newer results.
 
-## 7. Xử lý request đồng thời và dữ liệu cũ
+## 7. Handling Concurrent Requests and Stale Data
 
-Một lỗi thường gặp ở giao diện bất đồng bộ là người dùng thay đổi bộ lọc liên tục. Request A được gửi trước, request B được gửi sau, nhưng B có thể hoàn tất trước A. Nếu A hoàn tất muộn và cập nhật View sau B, màn hình sẽ hiển thị kết quả của bộ lọc cũ.
+A common bug in async UIs occurs when a user changes filters rapidly. Request A is sent first and Request B second, yet B finishes before A. If A arrives late and updates the View after B, the screen displays stale results for the old filter.
 
-Có thể xử lý bằng cách hủy request trước hoặc gắn mã phiên bản cho mỗi lần tải. Ví dụ với `AbortController`:
+Handle this by canceling the prior request or attaching a version token to each load. Example using `AbortController`:
 
 ```javascript
 let activeController;
@@ -323,106 +323,106 @@ async function searchOrders(query) {
   );
 
   if (!response.ok) {
-    throw new Error("Không thể tìm đơn hàng");
+    throw new Error("Unable to search orders");
   }
 
   return response.json();
 }
 ```
 
-Ứng dụng cần bắt riêng lỗi do `AbortController` chủ động hủy để không hiển thị nhầm thông báo lỗi cho người dùng. Hủy request ở trình duyệt cũng không bảo đảm server đã dừng xử lý; thao tác ghi vẫn cần quy tắc giao dịch và idempotency ở phía server.
+Catch deliberate `AbortController` cancellations separately so you do not mistakenly show error messages to users. Canceling a browser request also does not guarantee the server stopped processing; write operations still require transaction rules and server-side idempotency.
 
-Khi làm mới dữ liệu nền, có thể giữ nội dung cũ và hiển thị chỉ báo “Đang cập nhật”. Nếu lần làm mới thất bại, giao diện nên nói rõ dữ liệu đang hiển thị là dữ liệu cũ hoặc thời điểm cập nhật gần nhất. Tránh để người dùng hiểu nhầm rằng nội dung cũ phản ánh trạng thái hiện tại.
+When refreshing data in the background, you can keep stale content visible and display an “Updating” indicator. If the refresh fails, clearly tell users the displayed content is older or show the last updated timestamp. Avoid misleading users into assuming stale content reflects current state.
 
-## 8. Trạng thái cho biểu mẫu và thao tác ghi
+## 8. States for Forms and Write Operations
 
-Biểu mẫu thường có vòng đời riêng: sẵn sàng nhập, đang gửi, gửi thành công hoặc gửi thất bại. Trạng thái lỗi có thể bao gồm lỗi validation ở từng trường, lỗi nghiệp vụ và lỗi hệ thống.
+Forms often carry their own lifecycle: ready for input, submitting, succeeded, or failed. Error states may include field-level validation errors, business errors, and system errors.
 
-Một quy trình cập nhật hồ sơ có thể là:
+A profile update flow might look like:
 
-1. Người dùng nhập dữ liệu; View hiển thị các giá trị hiện tại.
-2. Người dùng gửi biểu mẫu; Controller nhận request và xác thực dữ liệu đầu vào.
-3. Dịch vụ nghiệp vụ kiểm tra quyền và điều kiện cập nhật, sau đó lưu thay đổi.
-4. Nếu thành công, Controller trả về redirect hoặc phản hồi thành công; View hiển thị dữ liệu mới và thông báo xác nhận.
-5. Nếu thất bại do validation, View giữ lại dữ liệu phù hợp và hiển thị lỗi tại trường; nếu thất bại do sự cố hệ thống, View hiển thị thông báo chung và cho phép thử lại khi an toàn.
+1. User enters data; View displays current values.
+2. User submits form; Controller receives request and validates input data.
+3. Business service checks permissions and update conditions, then saves changes.
+4. On success, Controller returns a redirect or success response; View shows updated data and confirmation notice.
+5. On validation failure, View preserves valid input and shows field errors; on system failure, View displays a general notice and allows safe retry.
 
-Trong mô hình Post/Redirect/Get (PRG), sau khi xử lý POST thành công, server chuyển hướng sang GET để tránh trình duyệt gửi lại biểu mẫu khi người dùng refresh. Thông báo thành công có thể được lưu tạm trong session/flash attribute theo cơ chế framework. Với API bất đồng bộ, client cập nhật giao diện theo response và cần xử lý trường hợp kết quả không rõ ràng do mất kết nối.
+In the Post/Redirect/Get (PRG) pattern, after handling a POST successfully, the server redirects to GET so refreshing does not resubmit the form. Success notices can be stored temporarily in session/flash attributes per framework support. With async APIs, the client updates UI based on the response and must handle uncertain outcomes caused by dropped connections.
 
-Không nên chỉ dựa vào việc nút gửi đã bị vô hiệu hóa để chống gửi trùng. Server vẫn cần kiểm tra dữ liệu, trạng thái, quyền và tính lặp an toàn của thao tác vì client có thể gửi request trực tiếp hoặc gửi nhiều lần.
+Do not rely solely on disabling the submit button to prevent duplicate submissions. The server must still validate data, state, permissions, and safe repeatability because clients can send requests directly or repeatedly.
 
-## 9. Khả năng tiếp cận và chất lượng thông báo
+## 9. Accessibility and Message Quality
 
-Trạng thái không chỉ cần đẹp mắt; nó phải có thể nhận biết và hiểu được. Một số nguyên tắc:
+States do not just need to look clean; they must be perceivable and understandable. Key principles:
 
-- Dùng văn bản để truyền đạt trạng thái, không chỉ dùng màu sắc hoặc biểu tượng.
-- Đặt thông báo gần vùng nội dung hoặc thao tác liên quan.
-- Dùng `role="status"` hoặc `aria-live="polite"` cho cập nhật thông thường; dùng vùng cảnh báo phù hợp cho lỗi cần chú ý ngay.
-- Giữ tiêu điểm bàn phím hợp lý khi mở hộp thoại lỗi hoặc chuyển sang trang lỗi.
-- Liên kết lỗi biểu mẫu với trường tương ứng và cung cấp phần tóm tắt lỗi khi có nhiều trường.
-- Không xóa nội dung người dùng đã nhập khi request thất bại, trừ khi có lý do rõ ràng và đã thông báo.
-- Không nhấp nháy hoặc thay đổi bố cục quá mạnh khi chuyển giữa loading và success.
+- Use text to convey state, not color or icons alone.
+- Place notices near the related content or action.
+- Use `role="status"` or `aria-live="polite"` for routine updates; use appropriate alert regions for errors needing immediate attention.
+- Maintain logical keyboard focus when opening error dialogs or moving to error pages.
+- Associate form errors with their respective fields and include an error summary when multiple fields fail.
+- Preserve user-entered data on failure unless there is a clear reason and notice.
+- Avoid flickering or jarring layout shifts when transitioning between loading and success.
 
-Thông báo nên ngắn gọn, cụ thể và có hành động tiếp theo. “Có lỗi” không giúp người dùng giải quyết vấn đề. “Mã bưu chính cần có 5 chữ số” hoặc “Phiên đăng nhập đã hết hạn; hãy đăng nhập lại để tiếp tục” hữu ích hơn.
+Messages should be brief, specific, and actionable. “Error” does not help users fix anything. “Postal code must be 5 digits” or “Your session has expired; please sign in again to continue” is far more helpful.
 
-## 10. Kiểm thử các trạng thái của View
+## 10. Testing View States
 
-Kiểm thử cần bao phủ cả đường đi thành công lẫn những trạng thái ít gặp. Một trang chỉ được kiểm tra khi API trả về dữ liệu bình thường có thể vẫn gặp lỗi nghiêm trọng khi server chậm, danh sách rỗng hoặc người dùng không có quyền.
+Tests should cover both happy paths and less frequent states. A page tested only when the API returns normal data may still fail badly when the server is slow, lists are empty, or users lack access.
 
-| Trường hợp | Điều cần kiểm tra |
+| Scenario | What to verify |
 |---|---|
-| Bắt đầu request | Loading xuất hiện đúng vùng và trạng thái bận được thông báo |
-| Request thành công có dữ liệu | Nội dung và thao tác được hiển thị đúng |
-| Request thành công nhưng rỗng | Empty state xuất hiện, không bị coi là lỗi |
-| Validation thất bại | Lỗi được gắn với trường và dữ liệu người dùng không bị mất ngoài ý muốn |
-| Không có quyền hoặc hết phiên | Thông báo phù hợp, không lộ dữ liệu hạn chế |
-| Server hoặc mạng lỗi | Thông báo an toàn, retry chỉ xuất hiện khi phù hợp |
-| Request bị hủy hoặc đến muộn | Không hiển thị lỗi giả và không ghi đè kết quả mới |
-| Gửi biểu mẫu nhiều lần | UI phản hồi rõ ràng; server bảo vệ thao tác khỏi tác động trùng lặp |
-| Làm mới nền thất bại | Dữ liệu cũ được nhận diện đúng, không bị trình bày như dữ liệu mới |
+| Request starts | Loading indicator appears in the right region and busy state is announced |
+| Request succeeds with data | Content and actions display properly |
+| Request succeeds but empty | Empty state appears and is not treated as an error |
+| Validation fails | Errors attach to fields and user input is not lost unexpectedly |
+| Unauthorized or session expired | Appropriate message appears without exposing restricted data |
+| Server or network failure | Safe message shown; retry appears only when suitable |
+| Request canceled or late | No spurious error displayed and newer results are not overwritten |
+| Repeated form submissions | UI responds clearly; server guards against duplicate effects |
+| Background refresh fails | Stale data is clearly identified rather than presented as fresh |
 
-Nên kết hợp các mức kiểm thử:
+Combine testing layers:
 
-- **Unit test cho View Model hoặc hàm trình bày:** xác minh dữ liệu được ánh xạ thành trạng thái, nhãn và thông báo đúng.
-- **Component test:** xác minh View render đúng khi nhận `loading`, `success`, `empty` hoặc `error`.
-- **Kiểm thử Controller/API:** xác minh mã HTTP và hợp đồng lỗi/thành công mà View dựa vào.
-- **Kiểm thử tích hợp hoặc đầu-cuối:** mô phỏng request chậm, dữ liệu rỗng, mất kết nối, hết phiên và thao tác gửi biểu mẫu.
+- **Unit tests for View Models or presenters:** verify data maps to the right states, labels, and messages.
+- **Component tests:** verify the View renders properly for `loading`, `success`, `empty`, and `error`.
+- **Controller/API tests:** verify HTTP status codes and error/success contracts relied upon by the View.
+- **Integration or end-to-end tests:** simulate slow requests, empty data, lost connectivity, expired sessions, and form submissions.
 
-Không nên kiểm thử chỉ bằng cách so sánh toàn bộ HTML nếu điều đó khiến bài kiểm thử dễ vỡ khi bố cục thay đổi. Ưu tiên kiểm tra nội dung, vai trò trợ năng, trạng thái tương tác và hành vi quan sát được.
+Avoid testing solely via full-HTML snapshots if that makes tests brittle against minor layout tweaks. Focus on content, accessibility roles, interactive states, and observable behavior.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-**Chỉ có trạng thái loading và success.** Khi request thất bại, giao diện có thể bị kẹt hoặc không giải thích được điều gì đã xảy ra. Hãy xác định rõ đường đi lỗi và cách khôi phục.
+**Having only loading and success states.** When a request fails, the UI may hang or fail to explain what happened. Define explicit error paths and recovery mechanisms.
 
-**Coi danh sách rỗng là lỗi.** Không có dữ liệu có thể là kết quả hợp lệ. Hãy phân biệt Empty với Error để người dùng biết có nên đổi bộ lọc hay thử lại.
+**Treating an empty list as an error.** Zero records can be a valid outcome. Separate Empty from Error so users know whether to adjust filters or retry.
 
-**Dùng một `isLoading` cho toàn trang.** Một request ở vùng nhỏ có thể làm ẩn hoặc khóa toàn bộ giao diện. Hãy giới hạn trạng thái theo vùng dữ liệu hoặc thao tác.
+**Using a single page-wide `isLoading`.** A request in a small region can hide or lock the entire UI. Scope state to the specific data area or operation.
 
-**Báo thành công trước khi server xác nhận.** Điều này khiến người dùng tin rằng dữ liệu đã được lưu dù thao tác có thể thất bại. Nếu dùng optimistic update, phải có cơ chế đồng bộ và hoàn tác.
+**Reporting success before server confirmation.** Leads users to believe changes were saved even when the operation may fail. If using optimistic updates, implement synchronization and rollback.
 
-**Hiển thị thông báo kỹ thuật thô.** Stack trace, SQL hoặc tên máy chủ không giúp người dùng và có thể tiết lộ thông tin nội bộ. Hãy ánh xạ lỗi sang thông báo an toàn và ghi chi tiết ở server.
+**Showing raw technical errors.** Stack traces, SQL, or hostnames do not help users and can leak internal information. Map errors to safe messages and log details on the server.
 
-**Retry mọi lỗi.** Retry không sửa được dữ liệu sai hoặc quyền bị từ chối; retry mù quáng thao tác ghi có thể tạo dữ liệu trùng. Hãy phân loại lỗi và xem xét idempotency.
+**Retrying every error.** Retrying will not fix bad input or denied permissions; blindly retrying writes can duplicate data. Classify errors and check idempotency.
 
-**Không kiểm soát request cũ.** Kết quả đến muộn có thể ghi đè dữ liệu mới. Hãy hủy request không còn cần thiết hoặc kiểm tra mã phiên bản trước khi cập nhật View.
+**Ignoring stale requests.** Late responses can overwrite fresher results. Cancel obsolete requests or check version tokens before updating the View.
 
-**Chỉ dùng màu sắc để biểu thị trạng thái.** Người dùng không phân biệt được nếu thiếu chữ hoặc thông tin trợ năng. Hãy kết hợp văn bản, biểu tượng và cấu trúc ngữ nghĩa.
+**Using color alone to signal state.** Users may not perceive the difference without text or accessibility metadata. Combine text, icons, and semantic markup.
 
-## 12. Checklist thiết kế trạng thái View
+## 12. View State Design Checklist
 
-Khi xây dựng một màn hình hoặc thao tác bất đồng bộ, hãy kiểm tra:
+When building a screen or asynchronous operation, verify:
 
-1. Trạng thái ban đầu, loading, success, empty và error đã được xác định chưa?
-2. Trạng thái thuộc về toàn trang, một vùng nội dung hay một thao tác cụ thể?
-3. Loading có thông báo rõ ràng và tránh thao tác lặp ngoài ý muốn không?
-4. Success chỉ xuất hiện sau khi kết quả được xác nhận chưa?
-5. Empty có được phân biệt với Error không?
-6. Lỗi có được phân loại để hướng dẫn người dùng sửa, đăng nhập, xin quyền hoặc thử lại không?
-7. Thông báo có tránh lộ stack trace, câu truy vấn và dữ liệu nhạy cảm không?
-8. Biểu mẫu có giữ dữ liệu hợp lệ khi thất bại và liên kết lỗi với trường không?
-9. Request cũ, timeout và retry có thể gây cập nhật sai hoặc tác động trùng lặp không?
-10. Người dùng bàn phím và trình đọc màn hình có nhận biết được thay đổi trạng thái không?
-11. Có kiểm thử các nhánh thành công, rỗng, validation, quyền, lỗi server và request bị hủy không?
+1. Are idle, loading, success, empty, and error states defined?
+2. Is state scoped to the whole page, a content region, or a specific action?
+3. Does loading provide clear feedback and prevent unintended duplicate actions?
+4. Does success appear only after the outcome is confirmed?
+5. Is Empty distinguished from Error?
+6. Are errors classified to guide users to edit input, sign in, request permission, or retry?
+7. Do messages avoid leaking stack traces, queries, and sensitive data?
+8. Do forms preserve valid input on failure and link errors to fields?
+9. Could stale requests, timeouts, or retries cause wrong updates or duplicate effects?
+10. Can keyboard and screen reader users perceive state transitions?
+11. Are success, empty, validation, permission, server error, and canceled request paths tested?
 
-## Kết luận
+## Conclusion
 
-Loading, success và error là những trạng thái cơ bản giúp View phản ánh vòng đời request một cách rõ ràng. Một thiết kế tốt còn phân biệt trạng thái ban đầu, kết quả rỗng và làm mới dữ liệu cũ; xác định phạm vi trạng thái theo từng vùng hoặc thao tác; cung cấp thông báo an toàn, có ích và hỗ trợ khôi phục. Trong MVC, Model và dịch vụ nghiệp vụ quyết định tính hợp lệ của dữ liệu và thao tác, Controller điều phối và ánh xạ kết quả, còn View trình bày trạng thái mà người dùng cần biết. Khi các trách nhiệm này được giữ rõ ràng và các nhánh được kiểm thử, giao diện trở nên đáng tin cậy ngay cả khi request chậm hoặc thất bại.
+Loading, success, and error are core states enabling the View to reflect request lifecycles clearly. A solid design also distinguishes idle states, empty results, and background refreshes of stale data; scopes state by region or action; and supplies safe, helpful notices with recovery options. In MVC, the Model and business services decide data and action validity, the Controller coordinates and maps outcomes, and the View presents the states users need to see. Keeping these responsibilities clear and testing all branches makes the UI dependable even when requests are slow or fail.

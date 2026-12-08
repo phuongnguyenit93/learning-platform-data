@@ -1,10 +1,10 @@
-# Sticky session, jvmRoute và định tuyến phiên
+# Sticky Sessions, `jvmRoute`, and Session Routing
 
-## 1. Bài toán khi nhiều Tomcat cùng phục vụ một ứng dụng
+## 1. The problem when multiple Tomcats serve one application
 
-Một ứng dụng web Java trên Apache Tomcat có thể chạy nhiều bản sao phía sau reverse proxy hoặc load balancer để chia tải, triển khai cuốn chiếu và giảm tác động khi một máy ngừng hoạt động. Tuy nhiên, khi ứng dụng sử dụng `HttpSession` lưu trạng thái trong bộ nhớ JVM, request thứ hai của một người dùng có thể đến **node khác** với node đã tạo session.
+A Java web application on Apache Tomcat often runs multiple instances behind a reverse proxy or load balancer to share load, perform rolling deployments, and limit outage impact when one machine stops. However, when an application stores state inside JVM-memory `HttpSession`s, a user's second request may land on **a different node** than the one that created the session.
 
-Ví dụ:
+Example:
 
 ~~~text
                          Browser
@@ -16,40 +16,40 @@ Ví dụ:
                     v             v
               Tomcat A          Tomcat B
               /shop             /shop
-              Session S         Không có S
+              Session S         No S
 ~~~
 
-Nếu request đầu tiên tạo session S trong bộ nhớ của Tomcat A nhưng request tiếp theo đến Tomcat B, node B có thể không tìm thấy S. Người dùng có thể mất trạng thái giỏ hàng, phiên đăng nhập hoặc dữ liệu màn hình dù cả hai node đều đang khỏe.
+If the first request creates session `S` in Tomcat A's memory while the next request reaches Tomcat B, node B cannot find `S`. Users may lose shopping cart contents, login sessions, or screen state even though both nodes are healthy.
 
-**Sticky session** (*session affinity*) là chính sách giúp load balancer cố gắng chuyển các request thuộc cùng một phiên đến cùng backend. **`jvmRoute`** là một định danh node trong cấu hình Tomcat, thường được thêm vào session ID, giúp proxy hỗ trợ route-aware stickiness biết phiên đó thuộc node nào.
+**Sticky sessions** (*session affinity*) is a routing policy where the load balancer attempts to send requests belonging to the same session back to the same backend. **`jvmRoute`** is a node identifier in Tomcat's configuration, typically appended to session IDs, allowing route-aware proxies to know which node owns that session.
 
-Bài học tập trung vào cách phối hợp Tomcat, proxy và session; phân biệt sticky routing với replication/persistence; thiết kế failover, rollout và khả năng quan sát trong production.
+This lesson focuses on coordinating Tomcat, proxies, and sessions; distinguishing sticky routing from replication/persistence; and designing failover, rollouts, and production observability.
 
-## 2. Những khái niệm cần tách biệt
+## 2. Concepts to keep separate
 
-| Khái niệm | Mục tiêu | Thành phần chính | Điều không bảo đảm |
+| Concept | Objective | Primary component | What it does NOT guarantee |
 |---|---|---|---|
-| Load balancing | Phân phối request giữa nhiều backend | Reverse proxy/load balancer | Request cùng phiên luôn đến một node |
-| Sticky session / affinity | Ưu tiên đưa cùng phiên đến một backend | Proxy với cookie/hash/route | Giữ session khi node chết |
-| `jvmRoute` | Gắn tên route của Tomcat Engine vào session ID | Tomcat Engine/Session Manager | Proxy tự hiểu route nếu chưa cấu hình |
-| Session replication | Sao chép trạng thái session tới node khác | Tomcat cluster/session manager | Mọi attribute đều tương thích hoặc cập nhật tức thì |
-| Persistent/external session store | Lưu trạng thái bên ngoài heap một node | Manager/Redis/database/hệ thống session | Không cần chiến lược concurrency hay bảo mật |
-| Stateless application | Hạn chế trạng thái người dùng phụ thuộc vào một node | Ứng dụng/IAM/kho dữ liệu | Mọi request không còn cần xác thực/phân quyền |
+| Load balancing | Distribute requests across backends | Reverse proxy / load balancer | Same-session requests always hit one node |
+| Sticky sessions / affinity | Prefer sending same session to one backend | Proxy via cookie/hash/route | Preserving sessions if that node dies |
+| `jvmRoute` | Attaches Tomcat `Engine` route name to session IDs | Tomcat Engine / Session Manager | Proxy understands the route without configuration |
+| Session replication | Copies session state to peer nodes | Tomcat cluster / session manager | All attributes are compatible or updated instantaneously |
+| Persistent/external session store | Stores state outside a single node's heap | Manager / Redis / database / session service | Zero need for concurrency strategy or security |
+| Stateless application | Minimizes user state tied to a single node | App / IAM / data store | Requests no longer need authentication/authorization |
 
-Sticky session giải quyết bài toán **request đến đúng nơi đang giữ phiên**. Replication hoặc shared store giải quyết bài toán **node khác có thể tìm được trạng thái khi cần**. Hai mục tiêu liên quan nhưng không đồng nhất.
+Sticky sessions solve **routing requests to where the session currently lives**. Replication or shared stores solve **allowing another node to retrieve that state when needed**. Those two goals are related, not identical.
 
-Một ứng dụng chỉ đọc dữ liệu từ database, không dùng session server-side hoặc chỉ sử dụng token đã được xác thực đúng cách, có thể không cần affinity. Đừng bật sticky routing theo thói quen nếu hệ thống không sử dụng trạng thái gắn với node.
+An application that only reads from a database, uses no server-side sessions, or relies exclusively on properly verified tokens may not need affinity at all. Do not turn on sticky routing out of habit when nothing depends on node-local state.
 
-## 3. Session ID và cookie JSESSIONID
+## 3. Session IDs and the `JSESSIONID` cookie
 
-Khi Servlet gọi:
+When a Servlet calls:
 
 ~~~java
 HttpSession session = request.getSession();
 session.setAttribute("cartId", "cart-42");
 ~~~
 
-Tomcat tạo hoặc lấy `HttpSession` hiện có. Client thường giữ một cookie `JSESSIONID`, ví dụ minh họa:
+Tomcat creates or retrieves the existing `HttpSession`. Clients usually retain a `JSESSIONID` cookie, illustrated here:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -59,7 +59,7 @@ Content-Type: text/plain
 OK
 ~~~
 
-Request tiếp theo:
+Subsequent request:
 
 ~~~http
 GET /shop/cart HTTP/1.1
@@ -68,21 +68,21 @@ Cookie: JSESSIONID=4F0A8B23C5.tomcatA
 
 ~~~
 
-Trong mẫu này, phần trước dấu chấm là chuỗi định danh phiên opaque, phần sau `.tomcatA` là **route suffix** minh họa do Tomcat thiết lập khi Engine có `jvmRoute="tomcatA"`. Session ID thực tế cần đủ ngẫu nhiên và khó đoán; chuỗi trên đã được rút ngắn chỉ để dễ đọc.
+In this example, the portion before the dot is an opaque session identifier, and `.tomcatA` is the **route suffix** set by Tomcat when its `Engine` has `jvmRoute="tomcatA"`. Real session IDs must be sufficiently random and unpredictable; the string above is shortened strictly for readability.
 
-Các điểm quan trọng:
+Key points:
 
-- Cookie thường chỉ chứa session identifier, **không chứa object giỏ hàng hoặc thông tin phân quyền**.
-- Giá trị cookie là thông tin xác thực phiên nhạy cảm, không được in vào log hoặc dashboard công khai.
-- Route suffix chỉ là gợi ý điều hướng, **không phải bằng chứng quyền truy cập**.
-- Nếu browser xóa cookie, đổi Path/Domain hoặc không gửi vì SameSite/Secure, proxy không thể dùng route đó để giữ affinity.
-- Servlet container có thể hỗ trợ session ID trong URL qua `;jsessionid=...` khi cookie không dùng được, nhưng cách này cần cân nhắc bảo mật riêng.
+- Cookies usually carry only the session identifier—**not cart objects or authorization roles**.
+- Cookie values are sensitive session credentials; never print them in logs or public dashboards.
+- The route suffix is only a routing hint—**not proof of access rights**.
+- If a browser clears cookies, changes `Path`/`Domain`, or blocks them due to `SameSite`/`Secure`, the proxy loses the route hint needed for affinity.
+- Servlet containers can support URL-embedded session IDs via `;jsessionid=...` when cookies fail, though that carries distinct security trade-offs.
 
-Trong mô hình nhiều ứng dụng trên cùng Host, Path và cookie naming cần được thiết kế để tránh nhầm session giữa các Context.
+When multiple applications share one `Host`, design cookie `Path` and naming carefully to avoid session collisions across Contexts.
 
-## 4. jvmRoute được cấu hình ở cấp Engine
+## 4. `jvmRoute` is configured at the `Engine` level
 
-`jvmRoute` là thuộc tính của **Tomcat Engine**, thường đặt trong `conf/server.xml`. Ví dụ node A:
+`jvmRoute` is an attribute of the **Tomcat `Engine`**, usually set in `conf/server.xml`. Node A example:
 
 ~~~xml
 <Service name="Catalina">
@@ -101,7 +101,7 @@ Trong mô hình nhiều ứng dụng trên cùng Host, Path và cookie naming c�
 </Service>
 ~~~
 
-Node B tương ứng:
+Matching Node B:
 
 ~~~xml
 <Engine name="Catalina"
@@ -114,89 +114,89 @@ Node B tương ứng:
 </Engine>
 ~~~
 
-Các fragment chỉ minh họa cấu trúc; phải đặt đúng trong file server.xml hiện có, không tạo nhiều Engine/Service trùng nhau một cách tùy tiện.
+These fragments illustrate structure only; place `jvmRoute` inside your existing `server.xml` rather than creating duplicate `Engine`/`Service` blocks arbitrarily.
 
-Quy tắc vận hành:
+Operational rules:
 
-1. Mỗi Tomcat Engine tham gia **cùng backend pool** cần có route ID phân biệt và ổn định.
-2. Giá trị `jvmRoute` của node phải khớp route mà proxy dùng để ánh xạ backend.
-3. Nếu chạy nhiều instance trên một host, đừng lấy hostname vật lý chung làm route cho mọi instance.
-4. Nếu tạo Pod mới thay Pod cũ, cần chính sách route ID theo vòng đời Pod/backend; không dùng cùng route cho hai backend đang chạy nếu proxy không có cơ chế xác định duy nhất.
-5. Đổi `jvmRoute` khi session còn sống có thể gây thay đổi định tuyến; hãy xem đây là thay đổi triển khai cần kiểm thử.
+1. Every Tomcat `Engine` sharing **the same backend pool** needs a distinct, stable route ID.
+2. Each node's `jvmRoute` must match the route name used by the proxy to map that backend.
+3. If running multiple instances on one host, never assign the same physical hostname as everyone's route.
+4. When replacing Pods dynamically, establish a per-Pod/backend route ID lifecycle policy; never share one route across two live backends unless the proxy disambiguates them uniquely.
+5. Changing `jvmRoute` while sessions remain active alters routing; treat it as a deployment change requiring testing.
 
-**Cấu hình jvmRoute không tự biến Tomcat thành một load balancer.** Nó cung cấp định danh để một thành phần phía trước có thể hiểu và sử dụng. Proxy phải được cấu hình tương ứng.
+**Configuring `jvmRoute` does not turn Tomcat into a load balancer.** It simply supplies an identifier for an upstream component to read and act upon. The proxy must be configured to match.
 
-## 5. Tên route phải nhất quán ở hai đầu
+## 5. Route names must match on both ends
 
-Một ánh xạ đơn giản:
+Simple mapping:
 
-| Tomcat backend | Engine `jvmRoute` | Route trong proxy | Context |
+| Tomcat backend | Engine `jvmRoute` | Proxy route | Context |
 |---|---|---|---|
-| 10.20.10.11:8080 | `tomcatA` | `tomcatA` | /shop |
-| 10.20.10.12:8080 | `tomcatB` | `tomcatB` | /shop |
-| 10.20.10.13:8080 | `tomcatC` | `tomcatC` | /shop |
+| `10.20.10.11:8080` | `tomcatA` | `tomcatA` | `/shop` |
+| `10.20.10.12:8080` | `tomcatB` | `tomcatB` | `/shop` |
+| `10.20.10.13:8080` | `tomcatC` | `tomcatC` | `/shop` |
 
-Nếu Tomcat A sinh `JSESSIONID=...tomcatA` nhưng proxy chỉ biết một backend có route `node01`, affinity route-based có thể thất bại hoặc fallback theo policy của proxy.
+If Tomcat A issues `JSESSIONID=...tomcatA` while the proxy knows only a backend named `node01`, route-based affinity fails or falls back per proxy policy.
 
-Không nên coi route suffix là một địa chỉ IP hay DNS record. Đây là **nhãn định tuyến**; cách ánh xạ nhãn sang backend thuộc proxy. Nó có thể là tên ngắn không liên quan đến IP, miễn sao được quản lý nhất quán và không trùng không mong muốn.
+Do not treat the route suffix as an IP address or DNS record. It is a **routing label**; how labels map to backends belongs to the proxy. Short names unrelated to IPs work fine as long as they stay consistent and free of unintended collisions.
 
-Với một instance chứa nhiều Host và Context dưới cùng Engine, `jvmRoute` vẫn là thuộc tính ở Engine, không phải cấu hình riêng cho từng Servlet hoặc WAR.
+If one instance hosts multiple `Host`s and `Context`s under the same `Engine`, `jvmRoute` still lives on the `Engine`, not per Servlet or WAR.
 
-## 6. Ai quyết định backend cho request đầu tiên?
+## 6. Who selects the backend for the very first request?
 
-Một request đầu tiên chưa có `JSESSIONID`, nên proxy không có route suffix để tra cứu. Proxy cần chọn backend theo thuật toán cân bằng tải như round robin, least connections, weighted hoặc một chính sách phù hợp.
+An initial request has no `JSESSIONID`, so the proxy has no route suffix to look up. The proxy selects a backend using a load-balancing algorithm such as round robin, least connections, weighted selection, or another policy.
 
-Ví dụ:
+Flow:
 
 ~~~text
-Request #1, chưa có cookie
+Request #1, no cookie yet
       |
       v
-Proxy chọn Tomcat B theo load balancing
+Proxy selects Tomcat B via load balancing
       |
       v
-Tomcat B tạo session S.tomcatB
+Tomcat B creates session S.tomcatB
       |
       v
 Response Set-Cookie: JSESSIONID=S.tomcatB
       |
       v
-Browser lưu cookie
+Browser stores cookie
 
-Request #2, có cookie S.tomcatB
+Request #2, carries cookie S.tomcatB
       |
       v
-Proxy nhận ra route tomcatB
+Proxy recognizes route tomcatB
       |
       v
-Tomcat B xử lý và đọc cùng session S
+Tomcat B processes and reads same session S
 ~~~
 
-Đây là điểm khác biệt giữa **chọn backend lần đầu** và **duy trì affinity**. Một thuật toán round robin có thể hoàn toàn hợp lý cho request đầu tiên; sticky policy mới quyết định các request tiếp theo có ưu tiên backend cũ hay không.
+This highlights the difference between **initial backend selection** and **maintaining affinity**. Round robin works perfectly well for first requests; sticky policy then governs whether follow-up requests prefer the original backend.
 
-Nếu request đầu tiên không tạo session vì Servlet không gọi `getSession()`, có thể chưa có cookie để định tuyến. Proxy có thể gửi request tiếp theo đến node khác mà không gây mất state, vì state server-side chưa tồn tại. Khi ứng dụng tạo session ở request sau, route sẽ bắt đầu có ý nghĩa.
+If the first request creates no session because the Servlet never calls `getSession()`, no routing cookie is issued yet. The proxy may send the next request to a different node without losing state, because no server-side session exists yet. Once a later request creates a session, route affinity kicks in.
 
-## 7. Proxy phải thực sự đọc được session route
+## 7. The proxy must actually parse the session route
 
-Một proxy hỗ trợ session affinity theo route có thể:
+A route-aware sticky proxy typically:
 
-1. Nhận header `Cookie`.
-2. Tìm `JSESSIONID` của Context tương ứng.
-3. Trích phần route từ session ID hoặc đọc routing token riêng.
-4. Tra route trong danh sách backend.
-5. Chuyển request đến backend còn sẵn sàng, hoặc áp dụng chính sách failover nếu không thể.
+1. Reads the `Cookie` header.
+2. Locates `JSESSIONID` for the matching Context.
+3. Extracts the route suffix from the session ID or reads a dedicated routing token.
+4. Looks up that route in its backend table.
+5. Sends the request to that backend if available, or applies failover policy if unavailable.
 
-Không phải proxy nào cũng hiểu cú pháp `JSESSIONID=...tomcatA` theo mặc định. Một cấu hình “sticky sessions enabled” có thể sử dụng **cookie riêng do proxy cấp** thay vì đọc suffix của Tomcat. Hai cơ chế cần được phân biệt để không triển khai nhầm.
+Not every proxy understands `JSESSIONID=...tomcatA` out of the box. A "sticky sessions enabled" toggle in some proxies issues **its own separate persistence cookie** instead of parsing Tomcat's suffix. Distinguish those two mechanisms to avoid deploying a broken configuration.
 
-Cũng không thể dựa vào IP affinity để chứng minh route suffix đang được sử dụng: cùng một IP có thể được giữ vào node A trong khi cookie chỉ ra tomcatB, và kết quả phụ thuộc cấu hình proxy.
+Nor can IP affinity prove suffix routing works: requests from one IP may stick to node A even while a cookie points to `tomcatB`, depending on proxy configuration.
 
-Cần kiểm thử trực tiếp bằng node marker và access logs được bảo vệ, không chỉ nhìn thấy cookie có dấu chấm rồi kết luận cấu hình đúng.
+Verify directly with a node marker and protected access logs rather than assuming a dot inside the cookie means routing works.
 
-## 8. Ví dụ Apache HTTP Server với mod_proxy_balancer
+## 8. Apache HTTP Server example with `mod_proxy_balancer`
 
-Apache HTTP Server có thể cân bằng tải HTTP tới nhiều Tomcat và gắn route của thành viên backend bằng thuộc tính `route`.
+Apache HTTP Server can load-balance HTTP across multiple Tomcats and label each backend member via `route`.
 
-Ví dụ cấu hình **minh họa**:
+**Illustrative** configuration example:
 
 ~~~apache
 <Proxy "balancer://shopcluster">
@@ -211,7 +211,7 @@ ProxyPass        "/shop/" "balancer://shopcluster/shop/"
 ProxyPassReverse "/shop/" "balancer://shopcluster/shop/"
 ~~~
 
-Phối hợp với:
+Paired with:
 
 ~~~xml
 <!-- Node A -->
@@ -227,23 +227,23 @@ Phối hợp với:
 </Engine>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `BalancerMember` khai báo từng backend và tên route.
-- `lbmethod=byrequests` đưa ra cách chọn backend khi không có stickiness.
-- `stickysession=JSESSIONID|jsessionid` là cú pháp thường dùng với Apache mod_proxy_balancer để đọc session ID từ cookie hoặc URL path parameter tương ứng.
-- `ProxyPass` và `ProxyPassReverse` định tuyến URL cùng cập nhật một số redirect từ backend.
-- `ProxyPreserveHost On` có thể chuyển tiếp Host gốc, nhưng phải phù hợp virtual host và chính sách tin cậy của môi trường.
+- `BalancerMember` declares each backend and its route name.
+- `lbmethod=byrequests` picks backends when no stickiness applies.
+- `stickysession=JSESSIONID|jsessionid` is the common Apache `mod_proxy_balancer` syntax reading session IDs from cookies or URL path parameters respectively.
+- `ProxyPass` and `ProxyPassReverse` route URLs and rewrite certain backend redirect headers.
+- `ProxyPreserveHost On` forwards the original `Host`, subject to virtual-host and trust policies.
 
-Các module Apache cần thiết phải được bật, và cú pháp/chức năng cụ thể phải đối chiếu phiên bản HTTP Server, mod_proxy, mod_proxy_balancer và các module balancing. Đây chưa phải file vhost hoàn chỉnh: TLS, logging, timeout, firewall, header controls và quyền truy cập Manager cần được cấu hình riêng.
+Required Apache modules must be loaded, and exact syntax/capabilities must match your HTTP Server, `mod_proxy`, `mod_proxy_balancer`, and balancer method versions. This is not a complete vhost file: TLS, logging, timeouts, firewalls, header sanitization, and Manager restrictions must be configured separately.
 
-**Bảo mật:** Backend 8080 trong ví dụ phải chỉ chấp nhận kết nối từ proxy hoặc các nguồn nội bộ được phê duyệt. Không cho phép người dùng Internet bỏ qua proxy và gửi request trực tiếp khi policy bảo mật chỉ đặt ở proxy.
+**Security:** Backend port 8080 in this example must accept connections only from the proxy or approved internal sources. Never let Internet clients bypass the proxy and hit Tomcat directly when security controls sit at the proxy.
 
-## 9. mod_jk và AJP: cùng nguyên lý nhưng khác giao thức
+## 9. `mod_jk` and AJP: same principle, different protocol
 
-Trong hệ thống Tomcat cũ hoặc các kiến trúc chủ động dùng AJP, Apache HTTP Server có thể sử dụng **mod_jk** và file cấu hình worker.
+In legacy Tomcat deployments or systems deliberately using AJP, Apache HTTP Server can use **`mod_jk`** with a worker configuration file.
 
-Ví dụ khái niệm trong `workers.properties`:
+Conceptual `workers.properties` example:
 
 ~~~properties
 worker.list=shoplb
@@ -261,75 +261,75 @@ worker.shoplb.balance_workers=tomcatA,tomcatB
 worker.shoplb.sticky_session=1
 ~~~
 
-Các ví dụ về lệnh mount ở Apache:
+Example Apache mount directives:
 
 ~~~apache
 JkWorkersFile "/etc/httpd/conf/workers.properties"
 JkMount "/shop/*" shoplb
 ~~~
 
-Trong cơ chế mod_jk phổ biến, tên worker tham gia load balancer được phối hợp với `jvmRoute` của Tomcat để xử lý phiên. Vì thế các tên worker `tomcatA`, `tomcatB` ở ví dụ khớp với route của Engine.
+In standard `mod_jk` setups, worker names inside the load balancer pair with Tomcat's `jvmRoute` for session stickiness. Hence worker names `tomcatA` and `tomcatB` match the Engine routes.
 
-AJP cần chính sách bảo mật riêng: giới hạn mạng, bind Connector đúng interface, cấu hình secret theo yêu cầu của phiên bản và kiểm soát request attributes. Ví dụ trên **không** thể dùng nguyên trạng trong production nếu AJP Connector yêu cầu secret mà proxy chưa cấu hình tương ứng.
+AJP carries its own security requirements: network isolation, binding Connectors to specific interfaces, configuring secrets required by your Tomcat version, and restricting request attributes. The snippet above **cannot** be copied as-is into production if the AJP Connector requires a `secret` not configured on the proxy.
 
-Không bật AJP chỉ để có sticky session. HTTP reverse proxy cũng có thể duy trì affinity, thường đơn giản hơn về ranh giới giao thức. Chọn AJP khi có nhu cầu kỹ thuật được đánh giá và có đội vận hành hiểu cấu hình của nó.
+Do not enable AJP solely to get sticky sessions. HTTP reverse proxies also support affinity while keeping cleaner protocol boundaries. Choose AJP only when backed by an evaluated technical need and operational familiarity.
 
-## 10. Nginx và HAProxy: không nhầm các kiểu affinity
+## 10. Nginx and HAProxy: do not confuse affinity modes
 
-Nginx, HAProxy và các bộ cân bằng tải cloud có nhiều cơ chế định tuyến, nhưng không nên coi chúng đều đọc `jvmRoute` từ `JSESSIONID` như Apache mod_proxy_balancer.
+Nginx, HAProxy, and cloud load balancers support various routing modes, yet you must not assume they all read `jvmRoute` out of `JSESSIONID` like Apache `mod_proxy_balancer`.
 
-Một số cơ chế thường gặp:
+Common mechanisms:
 
-| Cơ chế | Dữ liệu dùng để định tuyến | Quan hệ với jvmRoute |
+| Mechanism | Data used for routing | Relationship to `jvmRoute` |
 |---|---|---|
-| IP hash | IP client nhìn thấy ở proxy | Không tự sử dụng `jvmRoute` |
-| Hash theo cookie | Một hoặc nhiều giá trị cookie | Có thể giữ lựa chọn backend theo hash nhưng chưa chắc hiểu suffix route |
-| Persistence cookie do load balancer cấp | Cookie route riêng của proxy | Có thể không cần `jvmRoute` |
-| Route extraction từ JSESSIONID | Suffix được backend gắn vào session ID | Cần proxy hỗ trợ hoặc rule rõ ràng |
-| Application-provided route token | Cookie/header do ứng dụng cấp cho proxy | Cần kiểm soát bảo mật và lifecycle riêng |
+| IP hash | Client IP observed at proxy | Does not read `jvmRoute` automatically |
+| Cookie hashing | One or more cookie values | May keep backend pinned by hash without parsing route suffix |
+| Proxy-issued persistence cookie | Separate route cookie set by proxy | May not need `jvmRoute` at all |
+| Route extraction from `JSESSIONID` | Suffix attached by backend to session ID | Needs explicit proxy support or parsing rules |
+| Application-provided route token | Cookie/header issued by app for proxy | Requires separate security and lifecycle controls |
 
-Ví dụ Nginx OSS có thể dùng một số chiến lược `ip_hash` hoặc `hash` trên upstream, nhưng đó **không đồng nghĩa** với đọc route `tomcatA` trong JSESSIONID. Trong môi trường NAT lớn, IP hash có thể làm nhiều người dùng cùng dồn vào một node; khi IP client thay đổi, affinity cũng có thể thay đổi.
+For example, Nginx OSS supports `ip_hash` or generic `hash` on upstreams, which is **not equivalent** to parsing `tomcatA` from `JSESSIONID`. Behind large NATs, IP hash collapses many users onto one node; when mobile IPs shift, affinity shifts too.
 
-HAProxy có các kỹ thuật persistence qua cookie và stick table, nhưng cách cấu hình còn phụ thuộc phiên bản, mode HTTP/TCP và cách chọn cookie. Không sao chép một policy `cookie prefix` hoặc `stick on` khi chưa kiểm thử cơ chế đặt cookie và route thực tế.
+HAProxy offers cookie persistence and stick tables, though configuration varies by version, HTTP/TCP mode, and cookie strategy. Never copy a `cookie prefix` or `stick on` rule without testing actual cookie emission and routing.
 
-**Quy tắc:** viết rõ trong tài liệu vận hành “Proxy đang dính phiên bằng cái gì?” và kiểm thử bằng cookie jar/node marker; không dùng từ “sticky” chung chung.
+**Rule:** document explicitly in operations docs "What is the proxy sticking on?" and prove it using a cookie jar and node marker—never rely on the vague label "sticky."
 
-## 11. Sticky session theo route và sticky theo cookie proxy
+## 11. Route-suffix stickiness vs. proxy-cookie stickiness
 
-Hai ví dụ khái niệm:
+Two conceptual patterns:
 
 **A. Tomcat route suffix**
 
 ~~~text
-Tomcat A sinh cookie:
+Tomcat A sets cookie:
 JSESSIONID=session123.tomcatA
 
-Proxy đọc tomcatA -> gửi về backend A.
+Proxy reads tomcatA -> routes to backend A.
 ~~~
 
-**B. Cookie riêng do proxy tạo**
+**B. Separate cookie issued by proxy**
 
 ~~~text
-Tomcat sinh:
+Tomcat sets:
 JSESSIONID=session123
 
-Proxy sinh thêm:
+Proxy also sets:
 BACKEND_ROUTE=tomcatA
 
-Proxy đọc BACKEND_ROUTE -> gửi về backend A.
+Proxy reads BACKEND_ROUTE -> routes to backend A.
 ~~~
 
-Cả hai có thể giữ request cùng phiên ở một backend nếu được cấu hình đúng. Nhưng trường hợp B không yêu cầu Tomcat thêm suffix nếu proxy quản lý route theo cách khác. Một hệ thống cũng có thể dùng hai lớp cookie, nhưng cần đánh giá việc chúng xung đột khi failover hoặc rotation.
+Either pattern keeps same-session requests on one backend when properly configured. Case B does not require Tomcat to append a suffix if the proxy tracks routes independently. Systems can also run both layers, though you must evaluate conflicts during failover or session rotation.
 
-Nếu proxy dùng cookie riêng, thiết lập `Secure`, `HttpOnly`, `SameSite`, Path và Domain phải tương thích với kiến trúc HTTPS. Các giá trị route không cần là secret, nhưng vẫn không nên để client điều khiển khả năng truy cập backend vượt qua policy bảo mật.
+When the proxy issues its own cookie, align `Secure`, `HttpOnly`, `SameSite`, `Path`, and `Domain` with your HTTPS architecture. Route labels need not be cryptographic secrets, yet clients must never be able to manipulate route cookies to bypass security policies.
 
-Dù dùng kiểu nào, backend phải tự thực hiện authentication và authorization. Cookie route không phải credential cấp quyền; nó chỉ định hướng.
+Under either approach, the backend must enforce authentication and authorization itself. A route cookie is not an authorization credential; it is only a routing hint.
 
-## 12. Session affinity có phải là một dạng caching không?
+## 12. Is session affinity a form of caching?
 
-Không. Affinity là quyết định **chọn backend**. Session data vẫn nằm ở đâu tùy Session Manager và kiến trúc.
+No. Affinity is a **backend selection** decision. Where session data resides still depends on the Session Manager and architecture.
 
-Ví dụ:
+Example:
 
 ~~~text
 Client -> Proxy -> Tomcat A (session memory)
@@ -339,118 +339,118 @@ Client -> Proxy -> Tomcat A (session memory)
                         +-- preference
 ~~~
 
-Nếu Tomcat A restart, các attribute có thể biến mất dù proxy vẫn giữ route tomcatA. Nếu proxy tiếp tục chuyển request đến A sau khi nó khởi động lại, session cũ chỉ được phục hồi nếu có cơ chế persistence/replication khác và các điều kiện phù hợp.
+If Tomcat A restarts, in-memory attributes vanish even if the proxy keeps routing `tomcatA` back to A. When requests hit A again after restart, old sessions survive only if persistence or replication exists under compatible conditions.
 
-Một mô hình lý tưởng cho ứng dụng có thể tái tạo trạng thái là lưu trong session **ID nhỏ** chứ không lưu toàn bộ object graph, còn dữ liệu nghiệp vụ nằm trong database hoặc service bền vững.
+An ideal pattern for resilient applications stores only **small identifiers** in the session rather than large object graphs, keeping core business state in durable databases or services.
 
-Không dùng sticky session để thay thế transaction, distributed locking hoặc idempotency. Hai request của cùng user có thể chạy đồng thời trên **cùng node** nhưng vẫn đua cập nhật một `HttpSession`; affinity không giải quyết vấn đề thread safety.
+Never treat sticky sessions as a replacement for transactions, distributed locking, or idempotency. Two concurrent requests from the same user can hit **the same node** at once and race while mutating `HttpSession`; affinity does not solve thread safety.
 
-## 13. Failover khi không có replication
+## 13. Failover without replication
 
-Giả sử Browser có `JSESSIONID=S.tomcatA`, A đang giữ session S. Khi A ngừng hoạt động:
+Suppose the browser holds `JSESSIONID=S.tomcatA` while A owns session `S`. When A stops:
 
 ~~~text
 Browser cookie: S.tomcatA
           |
           v
-Proxy thấy tomcatA đang DOWN
+Proxy sees tomcatA is DOWN
           |
-          +--> Policy 1: trả lỗi / không fail over
+          +--> Policy 1: return error / no failover
           |
-          +--> Policy 2: gửi request sang Tomcat B
+          +--> Policy 2: route request to Tomcat B
                                     |
                                     v
-                             Không có session S
+                             No session S
                                     |
                                     v
-                         Tạo session mới hoặc
-                         yêu cầu login lại
+                         Create new session or
+                         prompt re-login
 ~~~
 
-Cách phản ứng tùy balancer policy và ứng dụng:
+Response depends on balancer policy and application design:
 
-- **Strict stickiness:** nếu backend được đánh dấu không khả dụng, proxy có thể từ chối chuyển phiên sang node khác để tránh mất trạng thái hoặc các hệ quả khó đoán.
-- **Failover allowed:** proxy gửi sang backend còn sống; nếu không có session S, ứng dụng phải xử lý tình trạng session không còn.
-- **Externalized state:** node B có thể truy vấn kho chung và tạo/đọc phiên theo cơ chế được thiết kế riêng.
-- **Replication:** B có thể có bản sao session theo cơ chế cluster, với giới hạn đồng bộ và tương thích.
+- **Strict stickiness:** if the pinned backend is unavailable, the proxy refuses to shift the session elsewhere to avoid state loss or unpredictable side effects.
+- **Failover allowed:** proxy sends to a healthy backend; missing session `S`, the app handles the uninitialized session cleanly.
+- **Externalized state:** node B queries the shared store and resumes the session per shared design.
+- **Replication:** B already holds a replicated copy via cluster sync, subject to sync lag and compatibility limits.
 
-Không diễn giải “load balancer có failover” thành “user không bao giờ bị logout”. Nếu state chỉ ở heap của A, không có cách nào để B tự suy ra đầy đủ attribute của A từ một chuỗi cookie.
+Never equate "load balancer supports failover" with "users never get logged out." If state lived only on A's heap, B cannot reconstruct A's session attributes from a cookie string alone.
 
-## 14. Affinity, availability và trade-off
+## 14. Affinity, availability, and trade-offs
 
-Đánh giá hai mục tiêu riêng:
+Evaluate separate goals:
 
-| Mục tiêu | Sticky-only | Replicated/shared session | Thiết kế ít state |
+| Goal | Sticky-only | Replicated / shared session | Minimal-state design |
 |---|---|---|---|
-| Giảm chuyển node giữa request | Tốt khi route ổn định | Có thể vẫn dùng affinity để giảm load | Có thể không cần |
-| Node chết nhưng giữ session | Không bảo đảm | Có khả năng, tùy cách đồng bộ và dữ liệu | Có thể tái tạo trạng thái |
-| Dễ vận hành | Tương đối đơn giản | Phức tạp hơn | Yêu cầu ứng dụng thiết kế lại |
-| Chi phí network/state | Thấp ở tầng session copy | Có overhead replication/store | Dịch chuyển chi phí sang token/DB/cache |
-| Scale-out/scale-in linh hoạt | Hạn chế do phiên dính node | Tốt hơn khi thiết kế đúng | Thường linh hoạt hơn |
-| Rủi ro khi route đổi | Mất session nếu không có state chung | Giảm nhưng không hết | Thấp hơn nếu logic stateless |
+| Avoid bouncing nodes mid-session | Good when route stays stable | Can still pair affinity to cut load | Often unnecessary |
+| Keep sessions when a node crashes | Not guaranteed | Possible depending on sync & data | State reconstructible |
+| Operational simplicity | Relatively simple | Higher complexity | Requires app redesign |
+| Network/state overhead | Low session-copy cost | Replication/store overhead | Shifts cost to tokens/DB/cache |
+| Elastic scale-out/scale-in | Constrained by pinned sessions | Better when cleanly architected | Usually most flexible |
+| Risk when routes shift | Session lost without shared state | Reduced, though not zero | Lower when logic is stateless |
 
-Sticky-only có thể là lựa chọn hợp lệ nếu ứng dụng chấp nhận người dùng đăng nhập lại khi node lỗi và có cơ chế tái tạo dữ liệu quan trọng. Với dịch vụ có yêu cầu HA cao hoặc quy trình dài, cần đánh giá replication, shared session store hay chuyển trạng thái nghiệp vụ ra nơi bền vững.
+Sticky-only is a valid choice if the app tolerates re-login on node failure and recovers critical workflow state from durable storage. For strict HA SLAs or long-running workflows, evaluate replication, shared session stores, or moving business state into durable stores.
 
-## 15. Session replication trong Tomcat
+## 15. Session replication in Tomcat
 
-Tomcat có các cơ chế clustering/session manager hỗ trợ sao chép trạng thái session giữa node trong những cấu hình thích hợp. Những implementation quen thuộc trong các nhánh Tomcat là `DeltaManager` và `BackupManager`, nhưng cách sử dụng/khả năng phụ thuộc version và topology.
+Tomcat offers clustering and session managers capable of replicating session state across nodes in suitable setups. Well-known implementations across Tomcat branches include `DeltaManager` and `BackupManager`, though exact usage and behavior depend on version and topology.
 
-Nguyên tắc:
+Principles:
 
-- Một thay đổi session trên node A có thể được truyền sang node B theo cơ chế cluster.
-- Thuộc tính session cần được serialization/marshalling theo yêu cầu của Manager.
-- Độ trễ mạng, node membership, phân mảnh cluster và thay đổi không tương thích có thể làm replication thất bại hoặc chậm.
-- Đồng bộ không biến session thành cơ sở dữ liệu transaction ACID.
-- Sticky session vẫn có thể hữu ích để giảm lưu lượng và tranh chấp khi có replication.
+- Session mutations on node A propagate to node B over the cluster channel.
+- Session attributes must support serialization/marshalling required by the Manager.
+- Network latency, cluster membership changes, split-brains, and incompatible classes can slow or break replication.
+- Replication does not turn `HttpSession` into an ACID transactional database.
+- Sticky sessions often remain beneficial alongside replication to reduce sync chatter and write contention.
 
-Không bật clustering bằng cách copy một fragment cấu hình cũ mà không biết multicast/unicast membership, transport security, bind interface, Manager type và cấu hình firewall của cluster hiện tại.
+Never turn on clustering by copying an old XML snippet without understanding multicast/unicast membership, transport security, bind interfaces, Manager type, and cluster firewall rules.
 
-Một cluster có session replication cũng cần kế hoạch failover test; không chỉ kiểm tra app khởi động thành công.
+A session-replicated cluster still requires real failover drills—do not stop testing after confirming the app boots.
 
-## 16. jvmRouteBinderValve và đổi route sau failover
+## 16. `JvmRouteBinderValve` and rewriting routes after failover
 
-Trong một số cấu hình Tomcat clustering, `JvmRouteBinderValve` có thể được dùng để điều chỉnh phần route của session ID khi request được chuyển sang node khác sau failover. Mục đích là giảm hiện tượng client cứ mang route cũ rồi lại phải fallback qua load balancer.
+In some Tomcat cluster setups, `JvmRouteBinderValve` updates the route suffix on a session ID when requests fail over to another node. This stops clients from repeatedly presenting the dead node's route and forcing proxy fallbacks on every request.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
-Ban đầu:
+Initially:
   Cookie = S.tomcatA
-  Node A quản lý session S.
+  Node A owns session S.
 
-Node A lỗi; proxy fail over đến Node B.
-  Node B có thể tiếp cận session S nhờ replication.
-  Route binder có thể thay đổi ID/route phù hợp:
+Node A fails; proxy fails over to Node B.
+  Node B accesses session S via replication.
+  Route binder updates ID/route accordingly:
     S.tomcatA -> S.tomcatB
 
-Client dùng cookie đã cập nhật.
-  Các request sau được định tuyến trực tiếp tới Node B.
+Client adopts updated cookie.
+  Subsequent requests route directly to Node B.
 ~~~
 
-Đây là cơ chế **có điều kiện** và phụ thuộc topology, Manager/cluster Valve, phiên bản Tomcat và cách proxy xử lý cookie. Không mặc định Tomcat đơn node hoặc một cấu hình `jvmRoute` đơn thuần đã có route binder.
+This mechanism is **conditional** and depends on topology, Manager/cluster Valves, Tomcat version, and proxy cookie handling. Never assume single-node Tomcat or bare `jvmRoute` includes automatic route rebinding.
 
-Việc đổi session identifier là sự kiện nhạy cảm. Hãy kiểm tra khả năng ứng dụng nhận diện session cũ, các session ID trong URL, sticky routing, logout/login và audit. Không ghi raw session ID vào log chỉ để xác minh route binder hoạt động.
+Changing session identifiers is security-sensitive. Test compatibility with old-session detection, URL session IDs, sticky routing, login/logout, and auditing. Never log raw session IDs just to verify route rebinding works.
 
-Nếu proxy có cơ chế sửa route/session cookie riêng, tránh để cả proxy và Tomcat độc lập sửa cùng giá trị mà không có hợp đồng.
+If the proxy also rewrites route/session cookies on its own, avoid letting both proxy and Tomcat mutate the same cookie independently without a unified contract.
 
-## 17. Session persistence trên disk không đồng nghĩa failover
+## 17. Disk session persistence is not failover
 
-`StandardManager` có thể hỗ trợ lưu session qua shutdown/startup bình thường trong những điều kiện nhất định; `PersistentManager` có thể dùng Store. Nhưng các cơ chế này **không tự có nghĩa một node B khác có bản sao session của A**.
+`StandardManager` can persist sessions across clean shutdown/startup cycles under certain conditions; `PersistentManager` supports pluggable Stores. Yet neither **automatically gives another node B a copy of A's sessions**.
 
-Phân biệt:
+Distinguish:
 
-- **Restart cùng instance:** session có thể được nạp lại nếu shutdown sạch, dữ liệu đã lưu, file còn, class tương thích và session chưa timeout.
-- **Failover sang instance khác:** cần replication/shared store hoặc ứng dụng thiết kế theo trạng thái chung, không chỉ một file local của A.
-- **Crash/mất volume:** dữ liệu session trong heap/file cục bộ có thể mất.
-- **Redeploy WAR mới:** class session attribute có thể không deserialize được dù dữ liệu đã được copy.
+- **Same-instance restart:** sessions can reload after a clean shutdown if serialized cleanly, files remain intact, classes stay compatible, and sessions have not expired.
+- **Failover to a different instance:** requires replication/shared storage or shared-state app design—not a local file sitting on A.
+- **Crash or lost volume:** heap and local file state can vanish.
+- **Deploying a new WAR:** serialized session attribute classes may fail deserialization even if copied over.
 
-Sticky routing chỉ cải thiện việc **gửi đúng node** khi node còn sống; nó không làm dữ liệu trên disk thành distributed state.
+Sticky routing helps **hit the right node** while it stays alive; it does not turn local disk files into distributed state.
 
-Nếu cần lưu trạng thái bền vững, tránh để thông tin thanh toán, đơn hàng hoặc giao dịch chính chỉ nằm trong HttpSession.
+For critical durability, never keep primary payment, order, or core transaction state solely inside `HttpSession`.
 
-## 18. Alternative: external session store và thiết kế stateless
+## 18. Alternatives: external session stores and stateless design
 
-Một hướng kiến trúc khác là đưa session data ra kho dùng chung, chẳng hạn giải pháp session store được hỗ trợ bởi framework, hoặc giảm phụ thuộc vào server-side session.
+Another architectural path moves session data into a shared store—such as framework-backed external session stores—or minimizes server-side session reliance.
 
 ~~~text
            Browser
@@ -468,36 +468,36 @@ Một hướng kiến trúc khác là đưa session data ra kho dùng chung, ch�
         Durable business data
 ~~~
 
-Cần phân biệt **shared session store** với **database nghiệp vụ**. Hai kho có vòng đời, TTL và mức nhất quán khác nhau. Một store chung có thể yêu cầu atomic updates, optimistic concurrency, session expiration, eviction, encryption và khả năng chịu lỗi.
+Distinguish **shared session stores** from **business databases**: they have distinct lifecycles, TTLs, and consistency needs. Shared stores must address atomic updates, optimistic concurrency, expiration, eviction, encryption, and store availability.
 
-Nếu sử dụng token stateless như JWT:
+If adopting stateless tokens such as JWT:
 
-- Mỗi request vẫn phải kiểm tra chữ ký, thời hạn, audience, issuer và authorization.
-- Revocation/logout, rotation và token replay cần thiết kế.
-- Không nhúng nhiều dữ liệu nhạy cảm hoặc biến đổi thường xuyên vào token.
-- Token stateless không có nghĩa toàn hệ thống không cần database/cache.
+- Every request must still verify signatures, expiration, audience, issuer, and authorization.
+- Revocation/logout, key rotation, and replay defenses must be designed explicitly.
+- Never pack large sensitive or fast-changing state into tokens.
+- Stateless tokens do not mean the overall architecture needs no database or cache.
 
-Không đổi từ session stateful sang JWT chỉ vì thiếu cấu hình sticky; đó là thay đổi bảo mật và kiến trúc cần phân tích riêng.
+Never swap stateful sessions for JWTs merely to avoid configuring sticky sessions; that is a major security and architectural shift requiring its own analysis.
 
-## 19. Vì sao route không phải yếu tố xác thực người dùng?
+## 19. Why are routes not user authentication?
 
-Suffix `.tomcatA` có thể bị client sửa trong Cookie header. Proxy có thể chọn route khác dựa trên giá trị đó nếu cấu hình tin cookie. Vì thế:
+Clients can edit the `.tomcatA` suffix in their `Cookie` header. Proxies may route elsewhere based on that modified suffix if configured to trust cookies. Therefore:
 
-- Không gắn vai trò, quyền hoặc user ID vào route.
-- Không coi “được định tuyến đến backend A” là bằng chứng user đã đăng nhập.
-- Backend phải kiểm tra session ID đủ ngẫu nhiên và trạng thái xác thực chính xác.
-- Không cấp quyền nội bộ chỉ vì request đến qua một backend route riêng.
-- Network firewall vẫn phải chặn client truy cập thẳng Tomcat và bypass proxy security controls.
+- Never embed roles, permissions, or user IDs into the route.
+- Never treat "routed to backend A" as proof the user is logged in.
+- Backends must still enforce high-entropy session IDs and real auth checks.
+- Never grant internal privileges because a request arrived via a specific backend route.
+- Network firewalls must still prevent clients from hitting Tomcat directly and bypassing proxy security controls.
 
-Nếu client đổi suffix từ `.tomcatA` sang `.tomcatB` nhưng session thực tế chỉ có ở A, B không được tự suy ra người dùng hợp lệ từ phần ID còn lại. Phản hồi an toàn thường là session không hợp lệ/mới và yêu cầu xác thực lại theo quy tắc ứng dụng.
+If a client changes `.tomcatA` to `.tomcatB` while the session exists only on A, B must never treat the remaining ID prefix as a valid user. Safe behavior treats the session as nonexistent/new and prompts re-authentication per application rules.
 
-Một kẻ tấn công có thể gửi cookie với route không tồn tại để cố gây lỗi routing hoặc tải bất thường. Proxy cần có fallback/error policy rõ ràng và không đưa route không hợp lệ thành tên host tùy ý (tránh biến route thành cơ chế SSRF).
+Attackers may also send cookies with bogus routes to trigger routing errors or uneven load. Proxies need clear fallback/error handling and must never interpolate unvalidated routes into hostnames (preventing route-based SSRF).
 
-## 20. Session fixation, ID rotation và login/logout
+## 20. Session fixation, ID rotation, and login/logout
 
-Khi một người dùng được xác thực thành công, ứng dụng nên chống **session fixation** bằng cách đổi session ID theo API phù hợp và chính sách của framework.
+Upon successful user authentication, prevent **session fixation** by rotating the session ID via container/framework APIs.
 
-Ví dụ với Jakarta Servlet:
+Jakarta Servlet example:
 
 ~~~java
 HttpSession session = request.getSession();
@@ -505,9 +505,9 @@ request.changeSessionId();
 session.setAttribute("userId", authenticatedUserId);
 ~~~
 
-`changeSessionId()` thay đổi session identifier của session hiện có theo container. Khi Tomcat dùng `jvmRoute`, session ID mới cần tiếp tục phù hợp với routing của node đang xử lý; phải kiểm thử cả proxy routing khi login, logout và nâng cấp framework.
+`changeSessionId()` replaces the identifier of the active session through the container. When Tomcat uses `jvmRoute`, the new session ID should preserve the node's route suffix; test proxy routing across login, logout, and framework upgrades.
 
-Khi logout, hủy session theo chính sách:
+On logout, invalidate the session per policy:
 
 ~~~java
 HttpSession session = request.getSession(false);
@@ -516,80 +516,80 @@ if (session != null) {
 }
 ~~~
 
-Lưu ý:
+Notes:
 
-- Xóa cookie trên client và hủy server-side session là các công việc khác nhau.
-- Rotation có thể làm đổi giá trị `JSESSIONID`; proxy không được cache route cũ trái với hợp đồng.
-- Suffix route không được xem là secret, nhưng phần session ID **là** secret.
-- Không ghi header `Cookie` hoặc `Set-Cookie` đầy đủ vào access log, distributed trace hoặc hệ thống thống kê.
+- Deleting a cookie client-side and invalidating the server-side session are separate actions.
+- Rotation changes the `JSESSIONID` value; proxies must not cache stale route bindings contrary to contract.
+- The route suffix is not a secret, whereas the session ID itself **is** a secret.
+- Never record full `Cookie` or `Set-Cookie` headers in access logs, distributed traces, or analytics.
 
-Một luồng login có thể phát sinh nhiều request đồng thời; hãy kiểm thử khi có AJAX/WebSocket và request cũ đang sử dụng cookie trước rotation.
+Login flows often fire concurrent requests; test AJAX/WebSocket calls and overlapping requests carrying pre-rotation cookies.
 
-## 21. Cookie Path, Domain, Secure, HttpOnly và SameSite
+## 21. Cookie `Path`, `Domain`, `Secure`, `HttpOnly`, and `SameSite`
 
-Sticky routing phụ thuộc vào việc browser thực sự gửi cookie đúng request. Ví dụ:
+Sticky routing relies on browsers actually sending the cookie on matching requests. Example:
 
 ~~~http
 Set-Cookie: JSESSIONID=opaque.tomcatA; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ~~~
 
-| Thuộc tính | Ý nghĩa | Tác động tới affinity |
+| Attribute | Meaning | Impact on affinity |
 |---|---|---|
-| `Path` | Phạm vi URL gửi cookie | Sai Path có thể khiến request không mang session ID |
-| `Domain` | Phạm vi hostname gửi cookie | Chuyển hostname hoặc cấu hình Domain sai có thể mất cookie |
-| `Secure` | Chỉ gửi cookie qua kết nối an toàn theo semantics browser | Cần HTTPS đúng ở phía client |
-| `HttpOnly` | Giảm khả năng JavaScript đọc cookie | Không ảnh hưởng proxy đọc Cookie header nhưng bảo vệ session ID |
-| `SameSite` | Hạn chế việc gửi cookie cross-site theo ngữ cảnh | Có thể ảnh hưởng SSO hoặc luồng nhúng/cross-site |
-| `Max-Age`/`Expires` | Thời gian lưu cookie | Cookie có thể mất trước khi session server hết hạn |
+| `Path` | URL path scope for sending cookie | Wrong `Path` stops browsers from sending session ID |
+| `Domain` | Hostname scope for sending cookie | Host changes or wrong `Domain` drops cookies |
+| `Secure` | Send only over secure connections per browser rules | Requires accurate client-facing HTTPS |
+| `HttpOnly` | Restricts JavaScript access to cookie | Does not block proxies from reading `Cookie`, protects session ID |
+| `SameSite` | Restricts cross-site cookie transmission | Can affect SSO or embedded/cross-site flows |
+| `Max-Age`/`Expires` | Cookie persistence lifetime | Cookie may expire before server session expires |
 
-Tomcat và framework có thể quản lý cookie session bằng `SessionCookieConfig`, Context CookieProcessor hoặc chính sách riêng theo phiên bản. Không hardcode `Set-Cookie` cho cùng `JSESSIONID` ở Servlet khác nếu chưa hiểu việc container cũng đang sinh cookie; dễ tạo trùng cookie cùng tên nhưng khác Path/Domain.
+Tomcat and frameworks manage session cookies via `SessionCookieConfig`, Context `CookieProcessor`, or version-specific settings. Do not manually emit `Set-Cookie` for `JSESSIONID` in another Servlet without coordinating with container cookie generation, or duplicate cookies with conflicting `Path`/`Domain` can appear.
 
-Khi TLS kết thúc ở reverse proxy, cần cấu hình proxy-aware scheme và security flags phù hợp. Một backend HTTP nội bộ không nên làm ứng dụng phát hành cookie thiếu `Secure` nếu người dùng bên ngoài luôn dùng HTTPS.
+When TLS terminates at a reverse proxy, configure proxy-aware scheme and security flags accurately. Internal backend HTTP must never cause the app to issue session cookies without `Secure` when external users connect over HTTPS.
 
-## 22. URL rewriting và ;jsessionid
+## 22. URL rewriting and `;jsessionid`
 
-Servlet API hỗ trợ cơ chế URL rewriting khi cần mang session ID trong URL, ví dụ:
+The Servlet API supports URL rewriting to embed session IDs in URLs when needed, for example:
 
 ~~~text
 https://shop.example.com/shop/cart;jsessionid=opaque.tomcatA
 ~~~
 
-Cơ chế này có những bất lợi:
+Downsides of URL rewriting:
 
-- Session ID có thể xuất hiện trong browser history, referrer, proxy/access logs và link được chia sẻ.
-- Có thể gây khó khăn cho cache/CDN và canonical URL.
-- Route có thể được proxy đọc từ path parameter nếu hỗ trợ.
-- Khi URL được bookmark hoặc chia sẻ, session ID có nguy cơ rò rỉ.
+- Session IDs leak into browser history, `Referer` headers, proxy/access logs, and shared links.
+- Complicates CDN/proxy caching and canonical URLs.
+- Proxies must specifically support parsing routes from path parameters.
+- Bookmarking or sharing URLs leaks active session credentials.
 
-Với ứng dụng web hiện đại, nên ưu tiên cookie session an toàn và **tắt URL-based session tracking** nếu không có yêu cầu đặc biệt. Khi đó proxy chỉ cần xử lý cookie hoặc cơ chế affinity tương ứng.
+For modern web apps, prefer secure session cookies and **disable URL-based session tracking** unless strictly required. Proxies then deal solely with cookies or equivalent affinity tokens.
 
-Nếu ứng dụng bắt buộc dùng URL rewriting vì client không có cookie, phải rà soát bảo mật, proxy routing, link generation, encoding và chính sách log. Không coi URL rewriting là cách chữa mặc định khi cookie bị thiếu.
+If legacy cookie-less clients force URL rewriting, audit security, proxy routing, link generation, encoding, and log redaction carefully. Never treat URL rewriting as a quick workaround when cookies fail due to misconfiguration.
 
-## 23. Reverse proxy headers và bảo mật đường backend
+## 23. Reverse proxy headers and backend path security
 
-Trong kiến trúc:
+In this topology:
 
 ~~~text
 Browser --HTTPS--> Proxy --HTTP/HTTPS--> Tomcat
 ~~~
 
-Proxy có thể gửi `X-Forwarded-For`, `X-Forwarded-Proto` và `Host`. Nhưng header forwarded **có thể bị client giả mạo** nếu proxy không ghi đè dữ liệu đầu vào và Tomcat tin mọi nguồn.
+Proxies may pass `X-Forwarded-For`, `X-Forwarded-Proto`, and `Host`. Yet forwarded headers **can be spoofed by clients** unless the proxy overwrites inbound headers and Tomcat trusts only authorized sources.
 
-Các yêu cầu:
+Requirements:
 
-1. Chỉ nguồn proxy được phép truy cập backend Tomcat.
-2. Proxy chuẩn hóa hoặc loại bỏ forwarded header do client gửi ngoài policy.
-3. Tomcat cấu hình `RemoteIpValve` hoặc proxy-aware settings để tin đúng proxy được phép.
-4. Redirect URL và cookie flags phải phản ánh HTTPS/hostname bên ngoài.
-5. Không để public client gọi thẳng 8080/8009 nếu các lớp bảo vệ chỉ nằm ở proxy.
+1. Only approved proxies can reach Tomcat backend ports.
+2. Proxies normalize or strip client-supplied forwarded headers outside policy.
+3. Tomcat configures `RemoteIpValve` or proxy-aware settings trusting strictly approved proxies.
+4. Redirect URLs and cookie flags reflect external HTTPS and hostnames.
+5. Never let public clients connect directly to 8080/8009 when security enforcement lives on the proxy.
 
-Một proxy route đúng nhưng header `X-Forwarded-Proto` sai có thể gây redirect vòng hoặc cookie session bị browser từ chối, khiến affinity có vẻ lỗi dù cấu hình `jvmRoute` không sai.
+Even with accurate proxy routing, a wrong `X-Forwarded-Proto` triggers redirect loops or causes browsers to drop `Secure` cookies—making affinity appear broken even though `jvmRoute` was fine.
 
-Nếu triển khai AJP, cần giới hạn mạng và cấu hình secret của Connector phù hợp. Sticky session không làm AJP trở nên an toàn khi cổng bị phơi ra mạng không tin cậy.
+When using AJP, enforce network isolation and Connector `secret`s. Sticky sessions do not make an AJP port safe if exposed to untrusted networks.
 
-## 24. Một Tomcat có nhiều Context và nhiều session
+## 24. One Tomcat with multiple Contexts and multiple sessions
 
-Một Engine có thể chứa:
+One `Engine` can host:
 
 ~~~text
 Tomcat A, jvmRoute=tomcatA
@@ -598,135 +598,135 @@ Tomcat A, jvmRoute=tomcatA
   /reports
 ~~~
 
-Các Context có Session Manager và namespace session riêng. Việc các session ID cùng mang suffix `.tomcatA` **không chứng minh** session của `/shop` có thể dùng để truy cập `/billing`. Cookie Path và scope của từng Context phải được xác định phù hợp.
+Each Context maintains its own Session Manager and session namespace. Sharing the `.tomcatA` suffix **does not mean** a `/shop` session grants access to `/billing`. Cookie `Path` and Context scoping must stay properly isolated.
 
-Cần chú ý nếu nhiều Context cùng đặt `JSESSIONID` ở Path rộng `/` và trùng Domain: browser có thể gửi nhiều cookie cùng tên hoặc gửi một cookie không phù hợp cho application. Đây là nguồn lỗi khó chẩn đoán.
+Watch out if multiple Contexts set `JSESSIONID` with broad `Path=/` on the same Domain: browsers may send multiple cookies with the same name or the wrong cookie to an app—producing subtle bugs that are hard to trace.
 
-Các ứng dụng có thể có yêu cầu khác nhau về affinity:
+Applications under one Engine can have differing affinity needs:
 
-- `/shop` dùng session memory và cần sticky.
-- `/billing` stateless, có thể không cần sticky.
-- `/reports` chạy tác vụ dài hạn, cần worker queue hơn là dựa vào session.
+- `/shop` keeps state in session memory and needs stickiness.
+- `/billing` is stateless and may not need stickiness.
+- `/reports` runs async jobs and relies on worker queues rather than sessions.
 
-Không bật hoặc buộc affinity cho toàn bộ Host chỉ để giải quyết một Context nếu proxy có thể phân biệt route theo ứng dụng và policy vận hành cho phép.
+Do not force affinity across an entire Host just for one Context if your proxy supports per-application route policies.
 
-## 25. WebSocket, Server-Sent Events và request dài
+## 25. WebSocket, Server-Sent Events, and long-lived requests
 
-Session affinity liên quan đến HTTP request routing, nhưng với WebSocket và streaming cần phân biệt:
+Session affinity governs HTTP request routing, whereas WebSockets and streaming behave differently:
 
-- **WebSocket:** sau khi handshake thành công, một kết nối TCP/WebSocket thường gắn với backend đã được chọn trong suốt thời gian tồn tại. Nếu backend chết, kết nối mất; sticky session không tự phục hồi trạng thái WebSocket.
-- **Server-Sent Events (SSE):** kết nối HTTP dài; khi đứt client có thể tự kết nối lại. Request mới cần chọn backend phù hợp nếu ứng dụng giữ stream state theo node.
-- **Long polling:** nhiều request nối tiếp, có thể cần affinity để truy cập state nội bộ.
-- **Upload/download dài:** drain cần đủ thời gian hoặc chính sách chấm dứt rõ ràng.
+- **WebSocket:** once the handshake succeeds, a TCP/WebSocket connection stays pinned to the chosen backend for its lifetime. If that node dies, the socket breaks; sticky sessions cannot resurrect a live WebSocket tunnel.
+- **Server-Sent Events (SSE):** long-lived HTTP stream; browsers reconnect automatically on drops. New connections need an appropriate backend if stream state lives per node.
+- **Long polling:** sequential HTTP requests that may need affinity to read node-local state.
+- **Long uploads/downloads:** draining needs sufficient grace time or explicit close handling.
 
-Nếu hệ thống dùng WebSocket cho trạng thái tương tác, cần có cơ chế reconnect và đồng bộ trạng thái nghiệp vụ riêng. Không kỳ vọng suffix `jvmRoute` trong JSESSIONID đảm bảo quá trình tái kết nối khôi phục được mọi tin nhắn chưa xử lý.
+When using WebSockets for interactive state, implement dedicated reconnect and state-sync protocols. Never assume a `jvmRoute` suffix in `JSESSIONID` guarantees reconnections recover missed messages.
 
-## 26. Health check và readiness ảnh hưởng routing thế nào?
+## 26. How do health checks and readiness affect routing?
 
-Load balancer cần biết backend nào có thể nhận request mới. Có thể sử dụng:
+Load balancers need to know which backends accept new requests. Example:
 
 ~~~text
 GET /shop/internal/health/ready
 Expected: 200 when READY; 503 when NOT_READY
 ~~~
 
-Một backend được chọn theo sticky route nhưng đang NOT_READY tạo ra quyết định:
+When a sticky-routed backend turns `NOT_READY`, the proxy faces a choice:
 
-- Fail over sang backend khác: có thể mất session nếu state không chia sẻ.
-- Trả lỗi hoặc chờ: giữ nguyên state nhưng gây gián đoạn trải nghiệm.
-- Retry sau một khoảng: chỉ an toàn với request có thể retry; tránh retry mù quáng POST không idempotent.
-- Drain có kiểm soát: ngừng cấp phiên mới, cho phiên cũ kết thúc theo policy nếu backend còn khỏe.
+- Fail over to another backend: risks losing sessions if state is not shared.
+- Return an error or wait: preserves local-state semantics but disrupts user experience.
+- Retry after delay: safe only for retryable requests; never blindly retry non-idempotent `POST`s.
+- Controlled drain: stop assigning new sessions while letting existing sessions wrap up if the node remains healthy.
 
-Do đó, **health policy và affinity policy phải được thiết kế cùng nhau**. Không chỉ cấu hình `failureThreshold` của health probe mà bỏ qua việc xử lý cookie đang trỏ vào node bị loại khỏi pool.
+Therefore, **health policy and affinity policy must be designed together**. Never tune probe `failureThreshold` without deciding how cookies pinned to an ejected node behave.
 
-Readiness nên kiểm tra đúng Context và điều kiện thiết yếu; không dùng Tomcat Manager có quyền quản trị chỉ để kiểm tra socket hoặc trạng thái ứng dụng.
+Readiness should probe the exact Context and critical prerequisites—never misuse admin-privileged Tomcat Manager endpoints merely to check port/app liveness.
 
-## 27. Draining và rolling deployment
+## 27. Draining and rolling deployments
 
-Khi đưa node A ra để cập nhật:
+When taking node A out for updates:
 
 ~~~text
         Proxy pool: A, B, C
                   |
              A -> DRAINING
                   |
-    Ngừng cấp session mới cho A
+     Stop assigning new sessions to A
                   |
-      Xử lý các request đang chạy
+       Finish in-flight requests
                   |
-    Session cũ của A cần chiến lược:
-      - chờ kết thúc,
-      - migration/replication,
-      - hoặc chấp nhận tạo session lại
+     Existing sessions on A need a plan:
+       - wait out completion,
+       - migration/replication,
+       - or accept re-creating sessions
                   |
              Stop / deploy A
                   |
              A -> READY
 ~~~
 
-Điểm khó: nếu sticky-only và session timeout 30 phút, việc chờ **mọi** phiên tự kết thúc có thể làm rollout kéo dài. Trong nhiều hệ thống, không thể đồng thời đạt rollout rất nhanh, không sao chép session và không gián đoạn bất kỳ phiên nào.
+Trade-off: with sticky-only sessions and a 30-minute timeout, waiting for **every** session to expire naturally makes rollouts drag on forever. In most systems, you cannot simultaneously achieve instant rollouts, zero session replication, and zero session interruptions.
 
-Các lựa chọn thực tế:
+Practical choices:
 
-1. **Rolling restart có thời gian drain hữu hạn:** chấp nhận một số user phải đăng nhập lại.
-2. **Replication/external session store:** giảm mất session khi dịch chuyển.
-3. **Blue/green:** duy trì môi trường cũ trong một khoảng chuyển tiếp, nhưng cần định tuyến session/version rõ ràng.
-4. **Canary theo nhóm người dùng:** chuyển dần phiên mới; tránh chuyển phiên đang hoạt động tùy ý.
-5. **Thiết kế ít state:** giảm nhu cầu phiên phải gắn với một node.
+1. **Rolling restarts with bounded drain windows:** accept that some idle users re-authenticate.
+2. **Replication / external session stores:** minimize session loss during shifts.
+3. **Blue/green:** keep old environments alive across a transition window with clear session/version routing.
+4. **User-cohort canarying:** shift new sessions gradually instead of bouncing active sessions arbitrarily.
+5. **Minimal-state design:** reduce dependence on node-bound session memory.
 
-Trước khi cập nhật phiên bản ứng dụng, cần thử tính tương thích của session attribute giữa WAR cũ và mới. Replication thành công ở tầng byte không đảm bảo một object đã serialize có thể được ứng dụng mới diễn giải đúng.
+Before upgrading app versions, verify session attribute compatibility between old and new WARs. Byte-level replication succeeding does not prove the updated app can deserialize and interpret old session classes safely.
 
-## 28. Scale-out, scale-in và tính ổn định của route
+## 28. Scale-out, scale-in, and route stability
 
-Autoscaling làm backend xuất hiện và biến mất theo nhu cầu. Nếu route ID được gán ngẫu nhiên mỗi lần startup nhưng proxy chưa cập nhật ánh xạ tương ứng, session route cũ sẽ không tìm thấy.
+Autoscaling adds and removes backends dynamically. If route IDs are generated randomly on every boot without updating proxy mappings, existing session routes break.
 
-Các nguyên tắc:
+Principles:
 
-- Route ID là danh tính **của backend trong pool tại một thời điểm**, cần duy nhất và được đăng ký đồng bộ với proxy.
-- Proxy service discovery phải cập nhật route mapping khi node join/leave.
-- Không tái sử dụng một route cho hai node đang phục vụ đồng thời.
-- Nếu route được tái sử dụng sau khi node cũ biến mất, phải xét nguy cơ request mang session ID cũ đến node mới không có state.
-- Thời gian giữ session/cookie, drain time và tốc độ scale-in phải được điều phối.
+- A route ID represents **a backend's identity inside the pool**, needing uniqueness and sync with proxy service discovery.
+- Proxy discovery must update route mappings as nodes join and leave.
+- Never reuse the same route across two concurrently active nodes.
+- If a route name is recycled after an old node dies, consider that stale session cookies may land on a fresh node lacking old state.
+- Coordinate session/cookie TTLs, drain durations, and scale-in speeds.
 
-Trong Kubernetes, Pod IP hoặc tên Pod có thể thay đổi. Không đặt `jvmRoute="tomcatA"` cứng vào cùng một image rồi chạy 10 replica giống hệt nếu affinity phụ thuộc route duy nhất. Có thể dùng một cơ chế cấu hình route per-Pod/instance hoặc lựa chọn một cơ chế stickiness khác phù hợp Service/Gateway đang dùng.
+In Kubernetes, Pod IPs and names are ephemeral. Never bake a static `jvmRoute="tomcatA"` into a container image scaled to 10 replicas if affinity expects unique routes. Use per-Pod/instance route injection or select an affinity mode suited to your Service/Gateway.
 
-Kubernetes Service `sessionAffinity: ClientIP` là **IP-based affinity**, không tự đọc suffix của JSESSIONID; có giới hạn khi nhiều người dùng cùng NAT và khi Pod thay đổi. Không gọi đó là jvmRoute routing.
+Kubernetes Service `sessionAffinity: ClientIP` is **IP-based affinity**, not `JSESSIONID` suffix parsing; it struggles when users share NAT or Pods churn. Do not confuse it with `jvmRoute` routing.
 
-## 29. Quan sát affinity: cần đo gì?
+## 29. Observing affinity: what should you measure?
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Tín hiệu | Câu hỏi |
+| Signal | Question answered |
 |---|---|
-| Requests theo backend | Load có phân phối cân bằng hay không? |
-| Affinity hit/miss | Request có đúng route/session backend mong đợi không? |
-| Fallback/failover count | Bao nhiêu phiên phải chuyển khi backend không sẵn sàng? |
-| New session rate | Có đột biến tạo session mới sau deploy/failover? |
-| HTTP 401/403/login redirect | Người dùng có bị logout/mất trạng thái? |
-| Session count theo node | Một node có bị dồn state bất thường không? |
-| Backend readiness và latency | Node dính phiên có đang quá tải không? |
-| Route không nhận diện được | Proxy còn thấy route cũ/không tồn tại không? |
-| Session serialization/replication errors | Node dự phòng có thực sự nạp được state? |
-| Proxy 502/503 và retry | Request failover có bị lỗi hay thực hiện trùng? |
+| Requests per backend | Is load distributed fairly? |
+| Affinity hit/miss | Are requests hitting their intended route/session backend? |
+| Fallback/failover count | How many sessions shifted when backends turned unavailable? |
+| New session rate | Did session creation spike right after deploys/failovers? |
+| HTTP `401`/`403`/login redirects | Are users getting logged out or losing state? |
+| Session count per node | Is one node accumulating disproportionate state? |
+| Backend readiness & latency | Are sticky-loaded nodes saturating? |
+| Unrecognized routes | Are proxies receiving stale or invalid route suffixes? |
+| Session serialization/replication errors | Can standby nodes actually load replicated state? |
+| Proxy `502`/`503` and retries | Are failover requests failing or duplicating work? |
 
-**Không ghi session ID đầy đủ** để phân tích affinity. Có thể ghi nhãn backend, route ID, trạng thái affinity, correlation ID độc lập và timestamp; nếu cần đối chiếu session trong một phiên điều tra đã được phê duyệt, phải che/hash theo chính sách bảo vệ thông tin và thời gian lưu.
+**Never log full session IDs** to analyze affinity. Record backend labels, route IDs, affinity status, independent correlation IDs, and timestamps; if session correlation is needed for an approved investigation, mask or hash IDs per privacy and retention rules.
 
-Route labels thường có cardinality vừa phải khi số backend được kiểm soát. Tránh dùng raw cookie, user ID hoặc request ID làm nhãn metric; các giá trị này có thể tạo lượng chuỗi thời gian rất lớn và làm lộ dữ liệu.
+Route labels keep low cardinality when backend counts are controlled. Never use raw cookies, user IDs, or request IDs as metric labels—that causes cardinality explosions and leaks sensitive data.
 
-## 30. Bài thực hành: hai node Tomcat và cookie jar
+## 30. Hands-on exercise: two Tomcat nodes and a cookie jar
 
-**Mục tiêu:** chứng minh route suffix và affinity bằng một ứng dụng lab nhỏ. Chỉ chạy trên môi trường staging do bạn quản lý.
+**Objective:** verify route suffixes and affinity with a small lab app. Run only on staging environments you manage.
 
-### Chuẩn bị
+### Setup
 
-1. Có Tomcat A và B dùng cùng bản WAR thử nghiệm `shop.war`.
-2. Đặt `jvmRoute="tomcatA"` ở Engine A và `jvmRoute="tomcatB"` ở Engine B.
-3. Cấu hình proxy balancer có route mapping tương ứng và health check đúng.
-4. Không bật session replication ban đầu, để quan sát sự khác biệt giữa sticky và failover.
-5. Chặn truy cập backend từ mạng không thuộc phạm vi thử nghiệm.
-6. Có một cách xác định node xử lý request mà **không phải in toàn bộ session ID**.
+1. Provision Tomcat A and B running the same test `shop.war`.
+2. Set `jvmRoute="tomcatA"` on Engine A and `jvmRoute="tomcatB"` on Engine B.
+3. Configure a proxy balancer with matching route mappings and valid health checks.
+4. Leave session replication disabled initially so sticky vs. failover behavior is obvious.
+5. Block backend access from networks outside the test scope.
+6. Provide a way to identify which node served each request **without printing the full session ID**.
 
-Ví dụ Servlet lab:
+Lab Servlet example:
 
 ~~~java
 package com.example.lab;
@@ -747,8 +747,8 @@ public class AffinityLabServlet extends HttpServlet {
         HttpSession session = request.getSession();
         Integer visits = (Integer) session.getAttribute("visits");
 
-        // Chỉ dành cho lab với request tuần tự; code này không atomic
-        // nếu nhiều request đồng thời dùng chung HttpSession.
+        // Lab-only for sequential requests; not atomic
+        // if concurrent requests share the same HttpSession.
         int next = (visits == null) ? 1 : visits + 1;
         session.setAttribute("visits", next);
 
@@ -766,9 +766,9 @@ public class AffinityLabServlet extends HttpServlet {
 }
 ~~~
 
-Trong môi trường VM, biến `HOSTNAME` có thể không có hoặc khác với route ID của Tomcat; hãy đặt một biến node marker chuyên dụng nếu cần. Giá trị header `X-Lab-Node` ở ví dụ **không phải bằng chứng xác thực** và không nên dùng để quyết định quyền người dùng.
+On VMs, `HOSTNAME` may be unset or differ from Tomcat's route ID; set a dedicated node-marker env var if needed. Header `X-Lab-Node` in this example **is not authentication evidence** and must never drive authorization decisions.
 
-### Gửi request với cùng cookie jar
+### Sending requests with the same cookie jar
 
 ~~~bash
 curl -i -c lab-cookies.txt -b lab-cookies.txt \
@@ -781,82 +781,82 @@ curl -i -c lab-cookies.txt -b lab-cookies.txt \
     https://shop.example.com/shop/lab/affinity
 ~~~
 
-Kỳ vọng khi cấu hình sticky session đúng và không có sự cố:
+Expected results with working sticky sessions and healthy nodes:
 
-- Request đầu được proxy chọn A hoặc B.
-- Cookie được browser/curl giữ theo đúng Path, Secure và Domain.
-- `X-Lab-Node` ở các lần sau giữ nguyên cùng backend.
-- `visits` tăng dần 1, 2, 3 nếu test tuần tự và session giữ ở memory.
-- `isNew` chỉ true ở lúc session mới được tạo, còn các lần sau là false.
+- First request hits proxy-selected A or B.
+- Cookie is saved by browser/curl under matching `Path`, `Secure`, and `Domain`.
+- `X-Lab-Node` stays pinned to the same backend on subsequent requests.
+- `visits` increments 1, 2, 3 across sequential calls as memory retains the session.
+- `isNew` is `true` only on the initial call, then `false`.
 
-**Bảo vệ lab-cookies.txt:** file chứa session ID. Không commit, không chia sẻ và xóa theo quy trình sau khi lab. Không sao chép raw `Set-Cookie` vào ticket hoặc dashboard chỉ để báo cáo kết quả.
+**Protect `lab-cookies.txt`:** it contains a live session ID. Never commit it, never share it, and delete it per procedure after the lab. Never paste raw `Set-Cookie` headers into tickets or dashboards to report results.
 
-### Thử failover
+### Testing failover
 
-1. Chọn node đang giữ phiên, đưa nó khỏi pool theo cách được phép.
-2. Gửi request tiếp theo bằng cùng cookie jar.
-3. Ghi nhận proxy trả lỗi hay chuyển sang node còn sống.
-4. Nếu chuyển sang node không có session replication, kiểm tra `isNew` và `visits`.
-5. Bật một cơ chế state sharing/replication được thiết kế đúng trên staging, lặp lại và so sánh.
-6. Kiểm tra khi node quay lại pool, route suffix/cookie/affinity được xử lý thế nào.
+1. Pick the node currently holding the session and remove it from the pool cleanly.
+2. Send the next request using the same cookie jar.
+3. Observe whether the proxy returns an error or fails over to the surviving node.
+4. When shifted to a node lacking session replication, observe `isNew` and `visits`.
+5. Enable a properly designed state-sharing/replication mechanism in staging, repeat, and compare.
+6. Verify how route suffixes/cookies/affinity behave once the original node rejoins the pool.
 
-Đừng tắt node production đang phục vụ người dùng chỉ để thử session affinity. Mọi bài test cần giới hạn phạm vi và có rollback.
+Never shut down a production node serving real users just to test session affinity. Keep every drill scoped and reversible.
 
-## 31. Bảng chẩn đoán lỗi thường gặp
+## 31. Common error diagnosis table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Mỗi request đến node khác dù có JSESSIONID | Proxy không bật sticky hoặc không nhận route suffix | Cấu hình route và cookie parsing; node marker |
-| Cookie có `.tomcatA` nhưng proxy gửi sang B | Route mapping sai, A bị down hoặc fallback policy | So sánh Engine jvmRoute và BalancerMember route |
-| Không thấy suffix trong JSESSIONID | Engine chưa đặt jvmRoute, app tạo cookie khác hoặc route được proxy cấp riêng | Kiểm tra server.xml, session creation và cookie thực |
-| Thấy cookie nhưng session mới liên tục | Cookie Path/Domain/Secure/SameSite sai hoặc ID không khớp Manager | Dùng cookie jar, kiểm tra Context/cookie và Tomcat session logs |
-| Login xong mất session | Session ID rotation, redirect/proxy scheme hoặc route sai | Theo dõi luồng login và cookie flags an toàn |
-| Khi A chết, mọi user A bị logout | Sticky-only, session chỉ trong memory của A | Đánh giá replication/store hoặc fallback UX |
-| Khi A chết, proxy trả 503 thay vì chuyển B | Strict affinity hoặc B không READY | Kiểm tra failover policy và readiness |
-| Hai node cùng route | Image/config tạo trùng jvmRoute | Gán route duy nhất theo instance |
-| Tải dồn vào một node | IP hash/NAT, long-lived sessions hoặc weighted policy lệch | Đo session count, request distribution và balancing method |
-| Sau autoscale không tìm được route cũ | Backend route bị xóa hoặc Pod mới không có state | Service discovery, cookie TTL, failover |
-| Cookie route đúng nhưng user bị 403 | Authorization thiếu role, không nhất thiết mất session | Kiểm tra Realm/security constraint và Principal |
-| WebSocket đứt khi rollout | Kết nối gắn backend bị đóng | Thiết kế reconnect, drain timeout và state recovery |
-| AJP không kết nối được | Firewall/secret/bind config không khớp | Kiểm tra mạng, Connector và proxy mod_jk |
-| Proxy tạo redirect về HTTP | Forwarded scheme/host sai | Kiểm tra trusted proxy/RemoteIpValve |
-| Replication bật nhưng session vẫn mất | Attribute không serializable, cluster communication lỗi, version lệch | Kiểm tra Manager, cluster logs, class compatibility |
+| Every request hits a different node despite `JSESSIONID` | Stickiness disabled on proxy or route suffix unsupported | Route config, cookie parsing, node marker |
+| Cookie carries `.tomcatA` yet proxy routes to B | Route mismatch, A is down, or fallback policy triggered | Compare Engine `jvmRoute` and `BalancerMember` `route` |
+| No suffix appears on `JSESSIONID` | Engine missing `jvmRoute`, app sets custom cookie, or proxy issues own cookie | Check `server.xml`, session creation, and live cookies |
+| Cookie present yet every request creates a new session | Wrong cookie `Path`/`Domain`/`Secure`/`SameSite`, or ID missing in Manager | Test with cookie jar, check Context/cookies and Tomcat session logs |
+| Session lost right after login | Session ID rotation, wrong redirect/proxy scheme, or wrong route | Trace login sequence and cookie flags safely |
+| When A dies, all users on A log out | Sticky-only with RAM-only sessions on A | Consider replication/store or UX handling |
+| When A dies, proxy returns `503` instead of B | Strict affinity or B is `NOT_READY` | Check failover policy and readiness probes |
+| Two nodes share the same route | Image/config emits duplicate `jvmRoute` | Assign unique per-instance route IDs |
+| Load piles onto one node | IP hash/NAT, long-lived sessions, or skewed weights | Measure session counts, request distribution, and balancing mode |
+| Stale routes fail after autoscale | Old backend route deleted or new Pod lacks state | Service discovery, cookie TTL, failover |
+| Route cookie right yet user gets `403` | Authorization lacks role—not necessarily lost session | Check Realm, security constraints, and `Principal` |
+| WebSockets drop during rollout | Upgraded tunnel bound to closing backend | Design reconnect, drain timeout, and state recovery |
+| AJP fails to connect | Firewall/secret/bind mismatch | Check network, Connector, and `mod_jk`/proxy config |
+| Proxy redirects back to HTTP | Wrong forwarded scheme/host | Check trusted proxies and `RemoteIpValve` |
+| Replication enabled yet sessions still vanish | Non-serializable attributes, cluster comm failure, version skew | Check Manager, cluster logs, class compatibility |
 
-Trình tự điều tra: **client cookie → public proxy → route mapping → backend health → Engine jvmRoute → đúng Host/Context → Session Manager → replication/store → nghiệp vụ**. Một HTTP 401 hoặc 403 không tự chứng minh sticky session lỗi; cần phân biệt mất session với thiếu quyền.
+Investigation order: **client cookie → public proxy → route mapping → backend health → Engine `jvmRoute` → exact Host/Context → Session Manager → replication/store → business logic**. An HTTP `401` or `403` does not automatically mean sticky sessions broke; distinguish lost sessions from missing permissions.
 
-## 32. Checklist production
+## 32. Production checklist
 
-**Thiết kế và cấu hình**
+**Design and configuration**
 
-- Xác định ứng dụng có thực sự cần server-side session affinity không.
-- Chọn một cơ chế sticky rõ ràng: route suffix, proxy persistence cookie, IP hash hoặc policy khác.
-- Nếu dùng `jvmRoute`, gán duy nhất và ổn định ở cấp Engine cho từng backend.
-- Đồng bộ route ID Tomcat với cấu hình proxy/mod_jk.
-- Đảm bảo health/readiness và failover policy có hợp đồng rõ ràng.
-- Xác định hành vi khi node không thể phục vụ session đã dính vào nó.
-- Kiểm tra đúng Host, Context path và cookie Path/Domain/Secure/SameSite.
+- Determine whether the app truly requires server-side session affinity.
+- Pick one clear sticky mechanism: route suffix, proxy persistence cookie, IP hash, or explicit alternative.
+- If using `jvmRoute`, configure a unique, stable value per Engine on each backend.
+- Keep Tomcat route IDs aligned with proxy/`mod_jk` configurations.
+- Ensure health/readiness and failover policies share a clear contract.
+- Define behavior when a session's pinned node becomes unavailable.
+- Verify `Host`, Context path, and cookie `Path`/`Domain`/`Secure`/`SameSite`.
 
-**Bảo mật và dữ liệu**
+**Security and data**
 
-- Không coi route suffix là authentication hoặc authorization.
-- Dùng HTTPS ở biên, bảo vệ chặng backend theo mô hình đe dọa.
-- Chặn client bypass proxy và tránh tin forwarded headers từ nguồn lạ.
-- Bảo vệ `JSESSIONID`; không log/truyền session ID trong ticket hoặc metric label.
-- Thực hiện session ID rotation khi login theo chính sách chống fixation.
-- Không lưu dữ liệu nghiệp vụ quan trọng chỉ trong session memory.
+- Never treat route suffixes as authentication or authorization.
+- Enforce HTTPS at the edge and protect backend hops per threat model.
+- Block clients from bypassing proxies and distrust unauthorized forwarded headers.
+- Protect `JSESSIONID`; never log or paste session IDs into tickets or metric labels.
+- Rotate session IDs on login to prevent fixation.
+- Never store critical business data solely inside session memory.
 
-**Vận hành và kiểm thử**
+**Operations and testing**
 
-- Test ba request liên tiếp với một cookie jar và node marker.
-- Test node failover có và không có replication/shared state.
-- Test login/logout, URL rewriting (nếu được bật), session timeout và cookie rotation.
-- Test rollout, draining, autoscale và route ID khi node bị thay thế.
-- Theo dõi session mới bất thường, affinity hit/miss, fallback, error rate và tải từng node.
-- Có kịch bản rollback khi cấu hình proxy và Engine jvmRoute không còn khớp.
-- Xem xét loại bỏ sticky khi ứng dụng đã có kiến trúc stateless hoặc session store dùng chung đáp ứng yêu cầu.
+- Test three sequential requests using a cookie jar and node marker.
+- Test node failover both with and without replication/shared state.
+- Test login/logout, URL rewriting (if enabled), session timeouts, and cookie rotation.
+- Test rollouts, draining, autoscaling, and route ID stability during node replacement.
+- Monitor abnormal new-session spikes, affinity hit/miss, fallbacks, error rates, and per-node load.
+- Maintain a rollback plan when proxy and Engine `jvmRoute` configs fall out of sync.
+- Consider eliminating stickiness once stateless architecture or shared session stores meet requirements.
 
-## 33. Kết luận
+## 33. Conclusion
 
-**Sticky session** là một chính sách định tuyến giúp các request thuộc cùng một phiên quay lại backend đang giữ trạng thái. Trên Tomcat, **`jvmRoute`** cung cấp nhãn định tuyến ở cấp Engine, thường xuất hiện sau dấu chấm trong `JSESSIONID`. Để cơ chế này có tác dụng, proxy phải được cấu hình để hiểu đúng route và ánh xạ tới backend còn phục vụ.
+**Sticky sessions** are a routing policy that steers same-session requests back to the backend holding their state. In Tomcat, **`jvmRoute`** supplies an Engine-level routing label typically appended after a dot in `JSESSIONID`. For this to work, the proxy must be explicitly configured to parse that route and map it to healthy backends.
 
-Sticky routing **không phải session replication, session persistence, authentication hay bảo đảm high availability**. Khi node chết hoặc bị thay thế, ứng dụng có thể mất session trừ khi có cơ chế state sharing hoặc thiết kế phục hồi khác. Vì vậy, hãy phối hợp route mapping, cookie security, proxy health/readiness, chính sách failover, draining và kiểm thử trên nhiều node trước khi đưa vào production. Một hệ thống có khả năng mở rộng tốt là hệ thống biết rõ **trạng thái phiên được lưu ở đâu, ai quyết định đường đi của request và điều gì xảy ra khi backend đó không còn sẵn sàng**.
+Sticky routing **is not session replication, session persistence, authentication, or a guarantee of high availability**. When a node dies or gets replaced, applications lose local sessions unless paired with state sharing or other recovery mechanisms. Combine accurate route mapping, cookie security, proxy health/readiness, failover policies, draining, and multi-node testing before going to production. A scalable system knows precisely **where session state lives, who routes requests, and what happens when that backend disappears**.

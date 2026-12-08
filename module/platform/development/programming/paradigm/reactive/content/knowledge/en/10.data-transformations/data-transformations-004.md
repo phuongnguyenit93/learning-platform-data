@@ -1,29 +1,29 @@
-# Lấy, bỏ qua và giới hạn phần tử theo số lượng hoặc điều kiện
+# Taking, Skipping, and Limiting Elements by Count or Condition
 
-Trong một pipeline reactive, không phải lúc nào ta cũng cần tiêu thụ toàn bộ dữ liệu từ nguồn. Một màn hình có thể chỉ hiển thị vài kết quả đầu tiên, một tác vụ chỉ cần bỏ phần tiêu đề rồi xử lý phần còn lại, hoặc một luồng cần dừng khi gặp một sự kiện đánh dấu ranh giới. Project Reactor cung cấp các toán tử như take, skip, takeWhile, takeUntil, skipWhile và skipUntil để diễn đạt những quy tắc này trực tiếp trong pipeline.
+In a reactive pipeline, we do not always need to consume all data from a source. A screen may only display the first few results, a task may only need to skip a header section and process the remainder, or a stream may need to stop when encountering a boundary-marking event. Project Reactor provides operators such as `take`, `skip`, `takeWhile`, `takeUntil`, `skipWhile`, and `skipUntil` to express these rules directly in the pipeline.
 
-Bài học thuộc chương **Biến đổi dữ liệu** của module **REACTIVE_PROGRAMMING**. Module giúp người học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; các toán tử trong bài được vận dụng cùng Mono, Flux, scheduler, xử lý lỗi và kiểm thử pipeline Java.
+This lesson belongs to the **Data Transformations** chapter of the **REACTIVE_PROGRAMMING** module. The module helps learners think reactively through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; the operators in this lesson are applied alongside `Mono`, `Flux`, schedulers, error handling, and Java pipeline testing.
 
-Các ví dụ sử dụng Project Reactor. Những tên như orderRepository, log hoặc Order đại diện cho thành phần của ứng dụng; hãy thay bằng kiểu và bean thực tế của dự án.
+The examples use Project Reactor. Names such as `orderRepository`, `log`, or `Order` represent application components; replace them with actual types and beans from your project.
 
-Các đoạn mã tập trung vào phần pipeline nên lược bỏ một số import và khai báo miền. Khi đưa vào dự án, cần bổ sung các kiểu như Flux, Mono, Duration, StepVerifier và những lớp nghiệp vụ tương ứng.
+The code snippets focus on the pipeline itself and therefore omit some imports and domain declarations. When integrating into a project, add the corresponding types such as `Flux`, `Mono`, `Duration`, `StepVerifier`, and domain classes.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giới hạn số phần tử đầu ra bằng take(n) và bỏ qua một số phần tử đầu vào bằng skip(n).
-- Phân biệt takeWhile với takeUntil, cũng như skipWhile với skipUntil.
-- Xác định phần tử tại ranh giới điều kiện có được phát ra hay bị loại bỏ.
-- Giải thích ảnh hưởng của take và skip đến demand, cancellation và công việc của upstream.
-- Dự đoán kết quả khi kết hợp các toán tử theo thứ tự khác nhau.
-- Kiểm thử luồng dữ liệu, điều kiện dừng và hành vi hủy bằng StepVerifier.
+- Limit the number of output elements with `take(n)` and skip a number of input elements with `skip(n)`.
+- Distinguish `takeWhile` from `takeUntil`, as well as `skipWhile` from `skipUntil`.
+- Determine whether the element at a condition boundary is emitted or discarded.
+- Explain the impact of `take` and `skip` on demand, cancellation, and upstream work.
+- Predict the result when combining operators in different orders.
+- Test data streams, stop conditions, and cancellation behavior with `StepVerifier`.
 
-## 1. Lấy và bỏ qua theo số lượng
+## 1. Taking and Skipping by Count
 
-### take(n): chỉ nhận tối đa n phần tử
+### take(n): receive at most n elements
 
-take(n) giới hạn số phần tử mà Flux phát xuống downstream. Khi đã phát đủ n phần tử, toán tử hủy subscription upstream vì không cần thêm dữ liệu:
+`take(n)` limits the number of elements a `Flux` emits downstream. Once `n` elements have been emitted, the operator cancels the upstream subscription because no more data is needed:
 
 ~~~java
 Flux<Integer> firstThree =
@@ -31,9 +31,9 @@ Flux<Integer> firstThree =
         .take(3);
 ~~~
 
-Kết quả là 1, 2, 3, sau đó Flux hoàn tất. Nguồn ban đầu có mười phần tử, nhưng downstream chỉ nhận tối đa ba phần tử.
+The result is 1, 2, 3, and then the `Flux` completes. The original source has ten elements, but downstream receives at most three elements.
 
-Một ví dụ thường gặp là chỉ hiển thị một số kết quả đầu tiên:
+A common example is displaying only the first few results:
 
 ~~~java
 Flux<Order> featuredOrders =
@@ -41,20 +41,20 @@ Flux<Order> featuredOrders =
         .take(5);
 ~~~
 
-Nếu repository phát nhiều đơn hàng, subscriber chỉ nhận tối đa năm đơn đầu tiên. Với nguồn hỗ trợ cancellation, take báo cho upstream rằng không cần tiếp tục truy vấn hoặc phát thêm dữ liệu cho subscription đó. Khả năng dừng công việc thực tế còn phụ thuộc vào cách nguồn và driver triển khai việc hủy.
+If the repository emits many orders, the subscriber receives at most the first five. For sources that support cancellation, `take` signals upstream that it no longer needs to continue querying or emitting data for that subscription. How much work actually stops depends on how the source and driver implement cancellation.
 
-Một số trường hợp biên:
+Some edge cases:
 
-- take(0) không phát phần tử nào.
-- Nếu nguồn chỉ có hai phần tử và dùng take(5), cả hai phần tử được phát rồi nguồn hoàn tất tự nhiên.
-- Nếu downstream chỉ request một phần tử, take không thể phát vượt quá demand đó dù giới hạn của nó là năm.
-- Khi đã phát đủ số lượng giới hạn, take hủy upstream; subscriber cuối vẫn nhận tín hiệu hoàn tất bình thường từ toán tử take.
+- `take(0)` emits no elements.
+- If the source only has two elements and `take(5)` is used, both elements are emitted and then the source completes naturally.
+- If downstream only requests one element, `take` cannot emit beyond that demand even if its limit is five.
+- Once the limit is reached, `take` cancels upstream; the final subscriber still receives a normal completion signal from the `take` operator.
 
-Không nên nhầm take với việc lấy một danh sách bằng chỉ số. take không cần chờ toàn bộ nguồn hoàn tất để biết kết quả; nó có thể phát từng phần tử ngay khi nhận được và dừng khi đủ số lượng.
+Do not confuse `take` with indexing into a list. `take` does not need to wait for the entire source to complete to know the result; it can emit each element as soon as it arrives and stop once the count is met.
 
-### skip(n): bỏ qua n phần tử đầu tiên
+### skip(n): discard the first n elements
 
-skip(n) tiêu thụ và loại bỏ n phần tử đầu tiên, sau đó chuyển tiếp các phần tử còn lại:
+`skip(n)` consumes and discards the first `n` elements, then forwards the remaining elements:
 
 ~~~java
 Flux<Integer> afterHeader =
@@ -62,9 +62,9 @@ Flux<Integer> afterHeader =
         .skip(3);
 ~~~
 
-Kết quả là 4, 5, 6, 7, 8. Toán tử bỏ 1, 2, 3 rồi phát phần còn lại.
+The result is 4, 5, 6, 7, 8. The operator discards 1, 2, 3 and emits the rest.
 
-Một ứng dụng có thể bỏ qua một số bản ghi đầu để xử lý phần dữ liệu mới hơn:
+An application might skip a number of initial records to process newer data:
 
 ~~~java
 Flux<AuditEvent> events =
@@ -72,13 +72,13 @@ Flux<AuditEvent> events =
         .skip(100);
 ~~~
 
-skip không hủy nguồn sau khi bỏ đủ n phần tử. Nó tiếp tục chuyển tiếp dữ liệu cho đến khi nguồn hoàn tất, phát lỗi hoặc bị downstream hủy.
+`skip` does not cancel the source after skipping `n` elements. It continues forwarding data until the source completes, emits an error, or is cancelled by downstream.
 
-Nếu nguồn kết thúc trước khi có đủ n phần tử, skip sẽ không phát gì và chuyển tín hiệu hoàn tất xuống downstream. Ví dụ Flux.range(1, 2).skip(5) tạo một Flux rỗng.
+If the source ends before `n` elements are emitted, `skip` emits nothing and forwards the completion signal downstream. For example, `Flux.range(1, 2).skip(5)` produces an empty `Flux`.
 
-### take và skip không giống filter
+### take and skip are not the same as filter
 
-take và skip làm việc theo vị trí trong chuỗi phần tử. filter đánh giá từng phần tử theo một điều kiện và có thể loại bỏ nhiều phần tử ở bất kỳ vị trí nào.
+`take` and `skip` operate by position in the sequence of elements. `filter` evaluates each element against a condition and can drop multiple elements at any position.
 
 ~~~java
 Flux<Integer> firstThree =
@@ -90,15 +90,15 @@ Flux<Integer> evenNumbers =
         .filter(number -> number % 2 == 0);
 ~~~
 
-firstThree phát 1, 2, 3 rồi dừng. evenNumbers phát 2, 4, 6, 8, 10 và tiếp tục cho đến khi nguồn hoàn tất. filter không tự dừng sau một số lần loại bỏ hay sau lần khớp đầu tiên.
+`firstThree` emits 1, 2, 3 and stops. `evenNumbers` emits 2, 4, 6, 8, 10 and continues until the source completes. `filter` does not automatically stop after a certain number of removals or after the first match.
 
-## 2. Lấy phần tử theo điều kiện
+## 2. Taking Elements by Condition
 
-Các toán tử điều kiện đánh giá từng phần tử bằng Predicate. Khác biệt quan trọng nằm ở thời điểm dừng và việc phần tử làm điều kiện đúng có được phát xuống downstream hay không.
+Conditional operators evaluate each element with a `Predicate`. The key difference lies in when they stop and whether the element that triggers the condition is emitted downstream.
 
-### takeWhile(predicate): phát khi điều kiện còn đúng
+### takeWhile(predicate): emit while the condition remains true
 
-takeWhile phát các phần tử liên tiếp từ đầu luồng miễn là predicate trả về true. Ngay khi gặp phần tử đầu tiên làm predicate trả về false, toán tử loại bỏ phần tử đó và dừng nhận dữ liệu từ upstream:
+`takeWhile` emits consecutive elements from the start of the stream as long as the predicate returns `true`. As soon as it encounters the first element for which the predicate returns `false`, the operator drops that element and stops receiving data from upstream:
 
 ~~~java
 Flux<Integer> belowFour =
@@ -106,9 +106,9 @@ Flux<Integer> belowFour =
         .takeWhile(number -> number < 4);
 ~~~
 
-Kết quả là 1, 2, 3. Phần tử 4 làm điều kiện sai nên không được phát. Các phần tử 5, 6, 7, 8 cũng không được xử lý tiếp vì takeWhile đã kết thúc subscription upstream.
+The result is 1, 2, 3. Element 4 makes the condition `false`, so it is not emitted. Elements 5, 6, 7, 8 are also not processed because `takeWhile` has terminated the upstream subscription.
 
-Hãy dùng takeWhile khi dữ liệu được sắp theo một ranh giới liên tục, chẳng hạn đọc các bản ghi cho đến khi gặp bản ghi đầu tiên nằm ngoài khoảng thời gian:
+Use `takeWhile` when data is ordered along a contiguous boundary, such as reading records until encountering the first record outside a time range:
 
 ~~~java
 Flux<Reading> currentWindow =
@@ -117,11 +117,11 @@ Flux<Reading> currentWindow =
     );
 ~~~
 
-Ví dụ này chỉ phù hợp nếu các bản ghi đến theo thứ tự thời gian. Nếu một bản ghi không thỏa điều kiện xuất hiện rồi sau đó có bản ghi khác lại thỏa, takeWhile vẫn đã dừng tại phần tử sai đầu tiên.
+This example is only suitable if records arrive in chronological order. If a record that fails the condition appears and later another record satisfies it, `takeWhile` will already have stopped at the first failing element.
 
-### takeUntil(predicate): phát cả phần tử làm điều kiện đúng
+### takeUntil(predicate): also emit the element that makes the condition true
 
-takeUntil cũng dừng khi predicate trả về true, nhưng nó phát luôn phần tử làm điều kiện đúng rồi mới kết thúc:
+`takeUntil` also stops when the predicate returns `true`, but it emits the element that satisfied the condition before terminating:
 
 ~~~java
 Flux<Integer> throughFour =
@@ -129,9 +129,9 @@ Flux<Integer> throughFour =
         .takeUntil(number -> number == 4);
 ~~~
 
-Kết quả là 1, 2, 3, 4. Phần tử 4 được giữ lại vì nó đánh dấu phần tử cuối cùng cần phát.
+The result is 1, 2, 3, 4. Element 4 is kept because it marks the last element to be emitted.
 
-Toán tử này phù hợp khi phần tử đánh dấu ranh giới cũng cần được xử lý, ví dụ nhận các sự kiện cho đến và bao gồm sự kiện SESSION_CLOSED:
+This operator is suited when the boundary-marking element also needs to be processed, for example receiving events up to and including the `SESSION_CLOSED` event:
 
 ~~~java
 Flux<SessionEvent> sessionEvents =
@@ -140,22 +140,22 @@ Flux<SessionEvent> sessionEvents =
     );
 ~~~
 
-Nếu sự kiện đóng phiên cần được ghi nhận, takeUntil giữ lại nó. Dùng takeWhile với điều kiện ngược lại có thể làm mất chính phần tử ranh giới đó.
+If the session-close event needs to be recorded, `takeUntil` retains it. Using `takeWhile` with the negated condition would drop that boundary element itself.
 
-### So sánh ranh giới
+### Boundary Comparison
 
-| Toán tử | Khi predicate trả về true | Phần tử làm điều kiện đúng |
+| Operator | When predicate returns true | Element making condition true |
 |---|---|---|
-| takeWhile | Tiếp tục phát | Chỉ phát khi predicate còn true; phần tử false đầu tiên bị loại và luồng dừng |
-| takeUntil | Dừng sau phần tử hiện tại | Được phát rồi luồng dừng |
+| `takeWhile` | Continues emitting | Emits only while predicate remains `true`; the first `false` element is dropped and the stream stops |
+| `takeUntil` | Stops after current element | Emitted and then the stream stops |
 
-Có thể nhớ bằng cách đặt câu hỏi: điều kiện mô tả các phần tử cần giữ (takeWhile) hay mô tả sự kiện kết thúc cần bao gồm (takeUntil)?
+You can remember this by asking: does the condition describe the elements to keep (`takeWhile`) or the ending event to include (`takeUntil`)?
 
-## 3. Bỏ qua phần tử theo điều kiện
+## 3. Skipping Elements by Condition
 
-### skipWhile(predicate): bỏ liên tiếp khi điều kiện còn đúng
+### skipWhile(predicate): skip consecutively while the condition remains true
 
-skipWhile bỏ các phần tử từ đầu luồng trong khi predicate trả về true. Khi gặp phần tử đầu tiên làm predicate trả về false, toán tử phát phần tử đó và tất cả phần tử tiếp theo:
+`skipWhile` drops elements from the beginning of the stream while the predicate returns `true`. When it encounters the first element for which the predicate returns `false`, the operator emits that element and all subsequent elements:
 
 ~~~java
 Flux<Integer> fromFour =
@@ -163,9 +163,9 @@ Flux<Integer> fromFour =
         .skipWhile(number -> number < 4);
 ~~~
 
-Kết quả là 4, 5, 6, 7, 8. Sau khi gặp 4, skipWhile ngừng kiểm tra điều kiện để quyết định bỏ qua. Vì vậy, nếu 5 hoặc 6 sau đó thỏa lại điều kiện ban đầu thì chúng vẫn được phát.
+The result is 4, 5, 6, 7, 8. After encountering 4, `skipWhile` stops checking the condition for skipping decisions. Therefore, if 5 or 6 later satisfied the original condition again, they would still be emitted.
 
-Ví dụ dùng để bỏ các bản ghi chưa đến thời điểm bắt đầu của một cửa sổ:
+Example for skipping records that have not yet reached the start time of a window:
 
 ~~~java
 Flux<Reading> window =
@@ -174,11 +174,11 @@ Flux<Reading> window =
     );
 ~~~
 
-Cách dùng này giả định nguồn đã được sắp theo thời gian. skipWhile không tìm kiếm mọi phần tử thỏa điều kiện để loại bỏ; nó chỉ bỏ một đoạn liên tục ở đầu luồng.
+This usage assumes the source is sorted by time. `skipWhile` does not search for every matching element to discard; it only skips a contiguous prefix at the beginning of the stream.
 
-### skipUntil(predicate): bỏ cho đến khi gặp phần tử khớp
+### skipUntil(predicate): skip until a matching element is found
 
-skipUntil bỏ các phần tử đầu cho đến khi predicate trả về true. Phần tử đầu tiên khớp điều kiện được phát, sau đó tất cả phần tử tiếp theo cũng được phát:
+`skipUntil` discards initial elements until the predicate returns `true`. The first element matching the condition is emitted, followed by all subsequent elements:
 
 ~~~java
 Flux<Integer> fromMarker =
@@ -186,9 +186,9 @@ Flux<Integer> fromMarker =
         .skipUntil(number -> number == 4);
 ~~~
 
-Kết quả là 4, 5, 6, 7, 8. Khác với skipWhile, điều kiện ở đây diễn đạt sự kiện đánh dấu điểm bắt đầu cần giữ.
+The result is 4, 5, 6, 7, 8. Unlike `skipWhile`, the condition here expresses the event marking the starting point to keep.
 
-Một ví dụ là bỏ các sự kiện trước khi nhận tín hiệu bắt đầu phiên:
+An example is skipping events before receiving a session-start signal:
 
 ~~~java
 Flux<SessionEvent> activeEvents =
@@ -197,20 +197,20 @@ Flux<SessionEvent> activeEvents =
     );
 ~~~
 
-Sự kiện SESSION_STARTED được phát xuống downstream. Nếu nguồn hoàn tất mà chưa gặp sự kiện này, skipUntil hoàn tất mà không phát phần tử nào.
+The `SESSION_STARTED` event is emitted downstream. If the source completes without ever encountering this event, `skipUntil` completes without emitting any elements.
 
-### So sánh skipWhile và skipUntil
+### Comparing skipWhile and skipUntil
 
-| Toán tử | Quy tắc bỏ qua | Phần tử đầu tiên được phát |
+| Operator | Skipping rule | First element emitted |
 |---|---|---|
-| skipWhile | Bỏ khi predicate còn true | Phần tử đầu tiên làm predicate false |
-| skipUntil | Bỏ cho đến khi predicate true | Phần tử đầu tiên làm predicate true |
+| `skipWhile` | Skips while predicate remains `true` | First element making predicate `false` |
+| `skipUntil` | Skips until predicate is `true` | First element making predicate `true` |
 
-Cả hai chỉ áp dụng điều kiện ở đoạn đầu luồng. Chúng không quay lại bỏ phần tử ở giữa luồng sau khi đã bắt đầu phát dữ liệu.
+Both only apply the condition at the beginning of the stream. They do not go back to dropping elements in the middle of the stream once emission has started.
 
-## 4. Kết hợp các toán tử và ảnh hưởng của thứ tự
+## 4. Combining Operators and the Effect of Order
 
-Các toán tử take, skip và filter có thể kết hợp để diễn đạt quy tắc lấy dữ liệu. Tuy nhiên, đổi thứ tự toán tử có thể làm thay đổi kết quả.
+The `take`, `skip`, and `filter` operators can be combined to express data-retrieval rules. However, changing the order of operators can change the result.
 
 ~~~java
 Flux<Integer> firstThenSkip =
@@ -224,14 +224,14 @@ Flux<Integer> skipThenTake =
         .take(10);
 ~~~
 
-| Pipeline | Kết quả |
+| Pipeline | Result |
 |---|---|
-| take(10).skip(5) | 6, 7, 8, 9, 10 |
-| skip(5).take(10) | 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 |
+| `take(10).skip(5)` | 6, 7, 8, 9, 10 |
+| `skip(5).take(10)` | 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 |
 
-Ở pipeline thứ nhất, take giới hạn nguồn còn mười phần tử rồi skip bỏ năm phần tử trong số đó. Ở pipeline thứ hai, skip bỏ năm phần tử đầu rồi take lấy tối đa mười phần tử tiếp theo.
+In the first pipeline, `take` limits the source to ten elements and then `skip` drops five of them. In the second pipeline, `skip` drops the first five elements and then `take` takes up to the next ten elements.
 
-Thứ tự với filter cũng quan trọng:
+Order relative to `filter` is also important:
 
 ~~~java
 Flux<Integer> filterThenTake =
@@ -245,16 +245,16 @@ Flux<Integer> takeThenFilter =
         .filter(number -> number % 2 == 0);
 ~~~
 
-filterThenTake phát 2, 4, 6: nó lọc số chẵn trước rồi lấy ba kết quả. takeThenFilter chỉ xem ba số đầu 1, 2, 3, sau đó lọc và chỉ phát 2. Khi thiết kế pipeline, hãy xác định giới hạn áp dụng lên phần tử nguồn hay lên phần tử đã biến đổi/lọc.
+`filterThenTake` emits 2, 4, 6: it filters even numbers first and then takes three results. `takeThenFilter` only looks at the first three numbers 1, 2, 3, then filters and emits only 2. When designing a pipeline, determine whether the limit applies to the source elements or to the transformed/filtered elements.
 
-Một cách thực hành tốt là đọc pipeline từ trên xuống và ghi rõ mỗi bước thay đổi tập phần tử nào. Điều này đặc biệt hữu ích khi có nhiều bước filter, skip và take liên tiếp.
+A good practice is to read the pipeline from top to bottom and note which set of elements each step changes. This is especially helpful when several `filter`, `skip`, and `take` steps appear in sequence.
 
-## 5. Lấy hoặc bỏ các phần tử ở cuối luồng
+## 5. Taking or Skipping Elements at the End of a Stream
 
-Ngoài các toán tử làm việc từ đầu nguồn, Reactor còn có takeLast và skipLast:
+In addition to operators working from the start of the source, Reactor also has `takeLast` and `skipLast`:
 
-- takeLast(n) giữ lại tối đa n phần tử cuối và chỉ phát chúng khi nguồn hoàn tất.
-- skipLast(n) giữ một vùng đệm gồm n phần tử gần nhất để chắc chắn phần tử nào thuộc cuối luồng; khi có phần tử mới đến, phần tử cũ hơn được phát xuống downstream.
+- `takeLast(n)` retains up to the last `n` elements and only emits them when the source completes.
+- `skipLast(n)` keeps a buffer of the most recent `n` elements to be sure which elements belong to the end of the stream; when a new element arrives, the older element is emitted downstream.
 
 ~~~java
 Flux<Integer> lastThree =
@@ -266,19 +266,19 @@ Flux<Integer> withoutLastTwo =
         .skipLast(2);
 ~~~
 
-lastThree phát 6, 7, 8 sau khi nguồn hoàn tất. withoutLastTwo phát 1, 2, 3, 4, 5, 6, bỏ 7, 8.
+`lastThree` emits 6, 7, 8 after the source completes. `withoutLastTwo` emits 1, 2, 3, 4, 5, 6, dropping 7 and 8.
 
-Các toán tử này cần lưu dữ liệu ở cuối luồng. takeLast(n) phải giữ các phần tử cuối cùng cho đến khi biết nguồn đã hoàn tất; skipLast(n) phải giữ lại n phần tử gần nhất để biết chúng có thật sự là phần tử cuối hay không. Với nguồn vô hạn, takeLast không thể phát kết quả cuối vì nguồn chưa hoàn tất; skipLast vẫn có thể phát các phần tử cũ hơn vùng đệm khi có dữ liệu mới đến.
+These operators need to buffer data at the end of the stream. `takeLast(n)` must hold the last elements until it knows the source has completed; `skipLast(n)` must hold the most recent `n` elements to know whether they truly are the last elements. For an infinite source, `takeLast` can never emit final results because the source never completes; `skipLast` can still emit elements older than the buffer as new data arrives.
 
-Vì có lưu đệm, hãy cân nhắc kích thước n và kích thước từng phần tử. Không nên dùng takeLast hoặc skipLast với vùng đệm lớn trên nguồn vô hạn nếu không có một điều kiện kết thúc hoặc giới hạn khác.
+Because buffering is involved, consider the size of `n` and the size of each element. Do not use `takeLast` or `skipLast` with a large buffer on an infinite source without another termination condition or bound.
 
-## 6. Demand, backpressure và cancellation
+## 6. Demand, Backpressure, and Cancellation
 
-Các toán tử lấy/bỏ không chỉ ảnh hưởng đến giá trị đầu ra; chúng còn tác động đến cách pipeline tiêu thụ upstream.
+Taking/skipping operators do not only affect output values; they also affect how the pipeline consumes upstream.
 
-### take giới hạn nhu cầu tổng thể
+### take limits overall demand
 
-take(n) không phát quá n phần tử. Khi đã đạt giới hạn, nó hủy subscription upstream để ngừng nhận thêm dữ liệu. Điều này đặc biệt hữu ích với nguồn vô hạn:
+`take(n)` emits no more than `n` elements. Once the limit is reached, it cancels the upstream subscription to stop receiving more data. This is especially useful with infinite sources:
 
 ~~~java
 Flux<Long> sample =
@@ -286,40 +286,40 @@ Flux<Long> sample =
         .take(5);
 ~~~
 
-Flux.interval có thể phát vô hạn, nhưng take(5) khiến pipeline chỉ phát năm giá trị rồi kết thúc. Subscriber cuối nhận onComplete. Toán tử take hủy nguồn interval để không tiếp tục tạo tick cho subscription này.
+`Flux.interval` can emit indefinitely, but `take(5)` makes the pipeline emit only five values and then terminate. The final subscriber receives `onComplete`. The `take` operator cancels the interval source so it does not keep producing ticks for this subscription.
 
-Với nguồn nóng được chia sẻ cho nhiều subscriber, cancellation của một subscriber không nhất thiết dừng nguồn cho các subscriber khác. Nó chỉ hủy subscription hiện tại; việc nguồn nóng có dừng hay không phụ thuộc cách nguồn được chia sẻ và quản lý.
+With a hot source shared across multiple subscribers, cancellation by one subscriber does not necessarily stop the source for other subscribers. It only cancels the current subscription; whether the hot source stops depends on how the source is shared and managed.
 
-### skip vẫn cần tiêu thụ phần tử bị bỏ
+### skip still needs to consume dropped elements
 
-skip(n) không phát n phần tử đầu nhưng vẫn cần nhận chúng từ upstream để biết khi nào đã bỏ đủ số lượng. Vì vậy, skip không đồng nghĩa với việc nguồn không phải tạo hoặc đọc các phần tử bị bỏ.
+`skip(n)` does not emit the first `n` elements, yet still must receive them from upstream to know when enough elements have been skipped. Therefore, `skip` does not mean the source avoids producing or reading the skipped elements.
 
-Nếu nguồn có thể đáp ứng demand, toán tử sẽ phối hợp request để tiêu thụ cả phần bị bỏ và phần cần phát. Với nguồn đọc từ tệp hoặc cơ sở dữ liệu, việc bỏ các phần tử ở tầng reactive có thể vẫn cần đọc qua dữ liệu đó. Nếu mục tiêu là tối ưu truy vấn hoặc giảm I/O nguồn, hãy cân nhắc đẩy điều kiện phân trang/lọc xuống tầng database hoặc API khi phù hợp.
+If the source can satisfy demand, the operator coordinates requests to consume both the skipped portion and the portion to emit. For sources reading from files or databases, skipping elements at the reactive layer may still require reading through that data. If the goal is to optimize queries or reduce source I/O, consider pushing pagination or filtering conditions down to the database or API layer when appropriate.
 
-### Điều kiện dừng cũng hủy upstream
+### Stop conditions also cancel upstream
 
-takeWhile dừng ở phần tử đầu tiên không thỏa điều kiện; takeUntil dừng sau phần tử đầu tiên thỏa điều kiện. Cả hai đều không cần chờ nguồn hoàn tất tự nhiên. Khi điều kiện dừng được xác định, toán tử hủy upstream để tránh tiêu thụ dữ liệu không cần thiết.
+`takeWhile` stops at the first element failing the condition; `takeUntil` stops after the first element matching the condition. Neither needs to wait for the source to complete naturally. Once the stop condition is determined, the operator cancels upstream to avoid consuming unnecessary data.
 
-Ngược lại, skipWhile và skipUntil không dừng nguồn sau khi tìm được ranh giới. Chúng chuyển sang chế độ phát phần tử và tiếp tục cho đến khi nguồn hoàn tất, lỗi hoặc downstream hủy.
+Conversely, `skipWhile` and `skipUntil` do not stop the source after finding the boundary. They switch into element-emitting mode and continue until the source completes, errors, or downstream cancels.
 
-### Không phải nguồn nào cũng dừng tức thì
+### Not every source stops instantaneously
 
-Cancellation là tín hiệu điều khiển bất đồng bộ. Nó không thể đảo ngược một thao tác đã hoàn tất và không bảo đảm mọi API bên ngoài dừng ngay lập tức. Với HTTP client, database driver hoặc callback adapter, hãy kiểm tra cách thư viện hỗ trợ hủy và đặt timeout phù hợp. Không nên dựa vào take như cơ chế thay thế mọi giới hạn thời gian của hệ thống phụ thuộc.
+Cancellation is an asynchronous control signal. It cannot undo an operation that has already finished and does not guarantee that every external API stops immediately. With HTTP clients, database drivers, or callback adapters, check how the library supports cancellation and configure appropriate timeouts. Do not rely on `take` as a substitute for all timeout limits on dependent systems.
 
-## 7. Xử lý nguồn rỗng, lỗi và điều kiện không bao giờ khớp
+## 7. Handling Empty Sources, Errors, and Conditions That Never Match
 
-Các toán tử lấy/bỏ vẫn tuân theo vòng đời Reactive Streams:
+Taking/skipping operators still obey the Reactive Streams lifecycle:
 
-- Nếu nguồn hoàn tất trước khi đủ số lượng, các phần tử đã có được phát theo quy tắc toán tử rồi pipeline hoàn tất.
-- Nếu nguồn lỗi trước khi toán tử đạt điều kiện dừng, lỗi được truyền xuống downstream.
-- Nếu takeWhile gặp phần tử đầu tiên không thỏa, phần tử đó bị loại và pipeline hoàn tất.
-- Nếu takeUntil gặp phần tử đầu tiên thỏa, phần tử đó được phát rồi pipeline hoàn tất.
-- Nếu skipUntil không bao giờ gặp điều kiện true và nguồn hoàn tất, downstream nhận một luồng rỗng hoàn tất bình thường.
-- Nếu downstream hủy trước khi điều kiện dừng xảy ra, upstream nhận cancellation.
+- If the source completes before reaching the count, the available elements are emitted according to the operator's rules and then the pipeline completes.
+- If the source errors before the operator reaches its stop condition, the error is propagated downstream.
+- If `takeWhile` encounters the first non-matching element, that element is dropped and the pipeline completes.
+- If `takeUntil` encounters the first matching element, that element is emitted and then the pipeline completes.
+- If `skipUntil` never encounters a `true` condition and the source completes, downstream receives an empty stream that completes normally.
+- If downstream cancels before the stop condition occurs, upstream receives cancellation.
 
-Predicate có thể được gọi nhiều lần, một lần cho mỗi phần tử đi qua toán tử cho đến khi có quyết định dừng. Predicate nên là hàm thuần, nhanh và không có tác dụng phụ. Nếu predicate ném exception, pipeline kết thúc bằng onError. Tránh dùng predicate để cập nhật trạng thái nghiệp vụ hoặc gọi I/O chặn.
+The predicate may be called multiple times, once per element passing through the operator until a stop decision is made. The predicate should be a pure, fast function with no side effects. If the predicate throws an exception, the pipeline terminates with `onError`. Avoid using predicates to update business state or perform blocking I/O.
 
-Ví dụ, nên viết điều kiện xác định từ chính phần tử:
+For example, write conditions determined directly from the element itself:
 
 ~~~java
 Flux<Order> validPrefix =
@@ -328,13 +328,13 @@ Flux<Order> validPrefix =
     );
 ~~~
 
-Nếu điều kiện cần truy vấn dịch vụ bên ngoài, hãy biến đổi thành Publisher và dùng toán tử kết hợp bất đồng bộ phù hợp. Predicate của takeWhile/takeUntil là hàm đồng bộ, không nhận Mono<Boolean> hoặc Flux<Boolean>.
+If the condition requires querying an external service, transform it into a `Publisher` and use an appropriate asynchronous composition operator. The predicate of `takeWhile`/`takeUntil` is a synchronous function and does not accept `Mono<Boolean>` or `Flux<Boolean>`.
 
-## 8. Kiểm thử với StepVerifier
+## 8. Testing with StepVerifier
 
-StepVerifier giúp xác nhận chính xác phần tử được phát, tín hiệu kết thúc và cancellation.
+`StepVerifier` helps verify exact emitted elements, terminal signals, and cancellation.
 
-### Kiểm thử take và skip theo số lượng
+### Testing take and skip by count
 
 ~~~java
 StepVerifier.create(Flux.range(1, 10).take(3))
@@ -346,9 +346,9 @@ StepVerifier.create(Flux.range(1, 8).skip(3))
     .verifyComplete();
 ~~~
 
-Hai kiểm thử xác nhận take giới hạn đầu ra còn skip loại bỏ đoạn đầu.
+The two tests confirm that `take` limits the output while `skip` discards the leading portion.
 
-### Kiểm thử ranh giới của điều kiện
+### Testing condition boundaries
 
 ~~~java
 StepVerifier.create(
@@ -364,9 +364,9 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Kiểm thử này làm rõ sự khác nhau ở phần tử ranh giới: takeWhile loại phần tử đầu tiên không thỏa, còn takeUntil phát phần tử đầu tiên thỏa.
+This test clarifies the difference at the boundary element: `takeWhile` drops the first non-matching element, whereas `takeUntil` emits the first matching element.
 
-### Kiểm thử skipWhile và skipUntil
+### Testing skipWhile and skipUntil
 
 ~~~java
 StepVerifier.create(
@@ -382,9 +382,9 @@ StepVerifier.create(
     .verifyComplete();
 ~~~
 
-Trong ví dụ này hai toán tử có cùng kết quả, nhưng ý nghĩa khác nhau: một toán tử dừng bỏ khi điều kiện false đầu tiên xuất hiện, toán tử còn lại dừng bỏ khi điều kiện true đầu tiên xuất hiện.
+In this example the two operators produce the same output, but their meanings differ: one stops skipping when the first `false` condition appears, while the other stops skipping when the first `true` condition appears.
 
-### Kiểm thử take hủy nguồn sau khi đủ số lượng
+### Testing that take cancels the source after reaching the count
 
 ~~~java
 AtomicBoolean upstreamCancelled = new AtomicBoolean();
@@ -400,37 +400,37 @@ StepVerifier.create(source.take(3))
 assertTrue(upstreamCancelled.get());
 ~~~
 
-Khi take đã phát đủ ba phần tử, nó hủy subscription upstream. Hook doOnCancel giúp xác nhận hành vi đó. Với nguồn hữu hạn, take có thể hủy trước khi nguồn phát hết; với nguồn chỉ có đúng ba phần tử, việc hoàn tất tự nhiên có thể xảy ra cùng ranh giới, nên ví dụ dùng một nguồn dài hơn để kiểm tra rõ việc hủy.
+Once `take` has emitted three elements, it cancels the upstream subscription. The `doOnCancel` hook confirms that behavior. With a finite source, `take` can cancel before the source finishes emitting; with a source containing exactly three elements, natural completion can occur at the same boundary, so the example uses a longer source to clearly test cancellation.
 
-Trong dự án, hãy đặt các đoạn kiểm thử trong test class phù hợp và thêm import cần thiết, chẳng hạn reactor.test.StepVerifier, reactor.core.publisher.Flux và java.util.concurrent.atomic.AtomicBoolean.
+In a project, place these test snippets inside an appropriate test class and add the necessary imports, such as `reactor.test.StepVerifier`, `reactor.core.publisher.Flux`, and `java.util.concurrent.atomic.AtomicBoolean`.
 
-## 9. Chọn toán tử theo yêu cầu
+## 9. Choosing an Operator by Requirement
 
-| Nhu cầu | Toán tử |
+| Requirement | Operator |
 |---|---|
-| Chỉ lấy tối đa n phần tử đầu | take(n) |
-| Bỏ n phần tử đầu, phát phần còn lại | skip(n) |
-| Phát đoạn đầu khi điều kiện còn đúng | takeWhile(predicate) |
-| Phát đến và bao gồm phần tử đầu tiên thỏa điều kiện | takeUntil(predicate) |
-| Bỏ đoạn đầu khi điều kiện còn đúng | skipWhile(predicate) |
-| Bỏ cho đến và bắt đầu phát từ phần tử đầu tiên thỏa điều kiện | skipUntil(predicate) |
-| Chỉ phát n phần tử cuối sau khi nguồn hoàn tất | takeLast(n) |
-| Bỏ n phần tử cuối | skipLast(n) |
+| Take at most the first `n` elements | `take(n)` |
+| Skip the first `n` elements, emit the rest | `skip(n)` |
+| Emit the leading segment while condition holds | `takeWhile(predicate)` |
+| Emit up to and including the first element matching condition | `takeUntil(predicate)` |
+| Skip the leading segment while condition holds | `skipWhile(predicate)` |
+| Skip until and start emitting from the first element matching condition | `skipUntil(predicate)` |
+| Emit only the last `n` elements after the source completes | `takeLast(n)` |
+| Skip the last `n` elements | `skipLast(n)` |
 
-Trước khi chọn toán tử, hãy tự hỏi:
+Before choosing an operator, ask yourself:
 
-1. Quy tắc áp dụng cho đoạn đầu, đoạn cuối hay toàn bộ luồng?
-2. Phần tử làm điều kiện đúng có cần được phát không?
-3. Khi đạt ranh giới, có cần dừng upstream ngay không?
-4. Nguồn có hữu hạn hay có thể phát vô hạn?
-5. Việc bỏ phần tử ở tầng reactive có đủ hiệu quả hay cần đẩy điều kiện xuống nguồn dữ liệu?
-6. Phần tử bị bỏ có tác dụng phụ hoặc yêu cầu audit nào cần được xử lý không?
+1. Does the rule apply to the beginning, the end, or the entire stream?
+2. Does the element that makes the condition true need to be emitted?
+3. When reaching the boundary, should upstream be stopped immediately?
+4. Is the source finite or potentially infinite?
+5. Is skipping elements at the reactive layer efficient enough, or should the condition be pushed down to the data source?
+6. Do skipped elements have any side effects or audit requirements that need handling?
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Một luồng sự kiện của thiết bị gồm các phần tử CONNECTED, MEASUREMENT và DISCONNECTED. Dữ liệu có thể chứa nhiều sự kiện trước khi thiết bị kết nối và sau khi thiết bị ngắt kết nối. Yêu cầu của ứng dụng là bỏ mọi sự kiện trước CONNECTED, phát từ chính sự kiện CONNECTED, lấy các phép đo cho đến và bao gồm DISCONNECTED, rồi kết thúc subscription.
+A device event stream consists of `CONNECTED`, `MEASUREMENT`, and `DISCONNECTED` elements. The data may contain multiple events before the device connects and after the device disconnects. The application requirement is to skip all events before `CONNECTED`, emit starting from the `CONNECTED` event itself, take measurements up to and including `DISCONNECTED`, and then end the subscription.
 
-Hãy xây dựng pipeline bằng skipUntil và takeUntil:
+Build the pipeline using `skipUntil` and `takeUntil`:
 
 ~~~java
 Flux<DeviceEvent> session =
@@ -439,17 +439,17 @@ Flux<DeviceEvent> session =
         .takeUntil(event -> event.type() == EventType.DISCONNECTED);
 ~~~
 
-Sau đó trả lời:
+Then answer:
 
-1. Vì sao skipUntil giữ lại sự kiện CONNECTED?
-2. Vì sao takeUntil giữ lại sự kiện DISCONNECTED?
-3. Nếu luồng không bao giờ có CONNECTED nhưng hoàn tất, subscriber nhận tín hiệu gì?
-4. Nếu luồng có CONNECTED nhưng không có DISCONNECTED, pipeline sẽ tiếp tục như thế nào?
-5. Nếu subscriber hủy khi đang nhận MEASUREMENT, upstream được thông báo ra sao?
-6. Nếu cần bỏ cả hai sự kiện ranh giới, bạn sẽ đặt filter ở vị trí nào và điều đó thay đổi kết quả thế nào?
+1. Why does `skipUntil` keep the `CONNECTED` event?
+2. Why does `takeUntil` keep the `DISCONNECTED` event?
+3. If the stream never contains `CONNECTED` and completes, what signals does the subscriber receive?
+4. If the stream has `CONNECTED` but no `DISCONNECTED`, how will the pipeline continue?
+5. If the subscriber cancels while receiving `MEASUREMENT`, how is upstream notified?
+6. If both boundary events needed to be dropped, where would you place `filter` and how would that change the result?
 
-Hãy viết kiểm thử StepVerifier cho ít nhất ba trường hợp: phiên có đủ hai sự kiện ranh giới, nguồn hoàn tất trước CONNECTED và subscriber hủy giữa phiên. Mục tiêu là xác nhận cả dữ liệu đầu ra lẫn vòng đời subscription.
+Write `StepVerifier` tests for at least three cases: a session with both boundary events, a source completing before `CONNECTED`, and a subscriber cancelling mid-session. The goal is to verify both the output data and the subscription lifecycle.
 
-## Kết luận
+## Conclusion
 
-take và skip giới hạn hoặc bỏ phần tử theo số lượng. takeWhile và takeUntil dừng luồng theo điều kiện nhưng khác nhau ở việc phần tử ranh giới có được phát hay không. skipWhile và skipUntil bỏ một đoạn liên tục ở đầu luồng rồi chuyển sang phát dữ liệu. Thứ tự kết hợp các toán tử quyết định tập kết quả, còn take và các toán tử điều kiện dừng có thể hủy upstream khi không cần thêm dữ liệu. Khi hiểu rõ ranh giới phần tử, demand và cancellation, bạn có thể xây dựng pipeline Flux dễ đọc và kiểm thử chính xác hơn.
+`take` and `skip` limit or discard elements by count. `takeWhile` and `takeUntil` stop the stream based on a condition, differing in whether the boundary element is emitted. `skipWhile` and `skipUntil` discard a contiguous prefix at the beginning of the stream before switching to emitting data. The order in which operators are combined determines the resulting set, while `take` and conditional stopping operators can cancel upstream when no further data is needed. Understanding element boundaries, demand, and cancellation clearly enables you to build `Flux` pipelines that are easy to read and accurately tested.

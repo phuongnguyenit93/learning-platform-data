@@ -1,1318 +1,1317 @@
-# Tổ chức nhóm theo khả năng tạo giá trị xuyên suốt
+# Organizing Teams Around End-to-End Value Delivery
 
-## 1. Khi nhiều nhóm cùng bận nhưng người dùng vẫn chờ
+## 1. When Multiple Teams Are Busy Yet Users Still Wait
 
-Một doanh nghiệp đang xây dựng nền tảng học trực tuyến. Để phát hành chức năng **đăng ký khóa học miễn phí và bắt đầu học ngay**, họ chia công việc theo ba nhóm chuyên môn:
+An enterprise is building an online learning platform. To release the feature **free course enrollment and immediate lesson start**, they split the work across three specialist teams:
 
-- **Nhóm Giao diện:** Thiết kế màn hình, nút đăng ký và thông báo.
-- **Nhóm Dịch vụ:** Xây API đăng ký, kiểm tra điều kiện nghiệp vụ.
-- **Nhóm Dữ liệu:** Tạo bảng đăng ký, migration và truy vấn.
+- **UI Team:** Designs screens, the enroll button, and notifications.
+- **Service Team:** Builds the enrollment API and checks business conditions.
+- **Data Team:** Creates enrollment tables, migrations, and queries.
 
-Từng nhóm báo cáo tiến độ khá tốt. Nhóm Giao diện hoàn tất màn hình, nhóm Dịch vụ đã có endpoint, nhóm Dữ liệu cũng tạo xong schema. Nhưng người học vẫn **không thể đăng ký rồi mở bài đầu tiên** vì:
+Each team reports solid progress. The UI team finishes the screens, the Service team has the endpoint, and the Data team completes the schema. Yet learners still **cannot enroll and open their first lesson** because:
 
-1. API trả trạng thái khác với giả định của giao diện.
-2. Tài khoản chưa được liên kết chính xác với dữ liệu đăng ký.
-3. Kiểm thử tích hợp phải chờ cả ba nhóm.
-4. Khi lỗi xuất hiện, không rõ nhóm nào có trách nhiệm theo tới kết quả cuối.
-5. Một thay đổi nhỏ về thông báo lại phải đi qua nhiều backlog và nhiều lần ưu tiên.
+1. The API returns statuses different from what the UI assumed.
+2. Accounts are not yet linked accurately to enrollment data.
+3. Integration testing has to wait for all three teams.
+4. When a bug appears, it is unclear which team owns following through to the end result.
+5. A minor change to notifications must travel through multiple backlogs and multiple prioritization passes.
 
-Vấn đề không nhất thiết nằm ở chuyên môn hay nỗ lực cá nhân. **Cấu trúc phối hợp có thể khiến công việc phải chờ và bàn giao nhiều lần trước khi tạo giá trị thật.**
+The problem does not necessarily lie in individual expertise or effort. **The coordination structure itself can force work to wait and be handed off repeatedly before creating real value.**
 
-Tổ chức nhóm theo khả năng tạo giá trị xuyên suốt (*end-to-end value delivery*) nghĩa là thiết kế ranh giới và năng lực nhóm sao cho một nhóm, hoặc một tập nhóm có phối hợp tối thiểu và rõ ràng, có thể đưa một nhu cầu người dùng từ **ý tưởng → kiểm chứng → phát triển → tích hợp → kết quả có thể sử dụng → phản hồi**.
+Organizing teams around *end-to-end value delivery* means designing team boundaries and capabilities so that a single team—or a small set of teams with minimal, clear coordination—can take a user need from **idea → validation → development → integration → usable outcome → feedback**.
 
-Trong chương **Phối hợp nhiều nhóm** của module **AGILE_DEVELOPMENT**, cách tư duy này liên hệ với các giá trị và nguyên tắc Agile: phản hồi sớm, giao Increment tăng dần, thiết kế thích ứng, phát huy cộng tác và cải tiến liên tục. Các thực hành **user story, Product Backlog, Scrum, Kanban, XP** sẽ giúp tổ chức và vận hành các nhóm sao cho công việc tới người dùng thật sự chảy.
+In the **Multi-Team Coordination** chapter of the **AGILE_DEVELOPMENT** module, this mindset connects to Agile values and principles: early feedback, incremental delivery, adaptive design, fostering collaboration, and continuous improvement. **User stories, Product Backlog, Scrum, Kanban, and XP** practices help organize and operate teams so work actually flows to users.
 
-**Thông điệp của bài:** *Không chỉ hỏi mỗi nhóm làm xong phần kỹ thuật của mình chưa; hãy hỏi người dùng đã nhận được kết quả nào và có bao nhiêu ranh giới tổ chức còn cản kết quả đó.*
+**Lesson takeaway:** *Do not merely ask whether each team finished its technical piece; ask what outcome users received and how many organizational boundaries still stand in the way.*
 
-## 2. Hiểu đúng “giá trị xuyên suốt” và “năng lực đa chức năng”
+## 2. Understanding “End-to-End Value” and “Cross-Functional Capability”
 
-### 2.1. Giá trị là kết quả của một hành trình, không phải một tầng kỹ thuật
+### 2.1. Value Is the Outcome of a Journey, Not a Technical Layer
 
-Đối với người học, những kết quả có thể có giá trị là:
+For learners, potentially valuable outcomes include:
 
-- Tìm được khóa phù hợp.
-- Đăng ký khóa miễn phí thành công và nhận xác nhận đáng tin cậy.
-- Mở được bài đầu tiên bằng đúng tài khoản.
-- Tiếp tục học trên thiết bị khác mà không mất tiến độ.
-- Nhận biết và giải quyết được lỗi hoặc tình trạng chưa đồng bộ.
+- Finding a suitable course.
+- Successfully enrolling in a free course and receiving reliable confirmation.
+- Opening the first lesson under the right account.
+- Resuming learning on another device without losing progress.
+- Understanding and resolving errors or out-of-sync states.
 
-Người dùng hiếm khi cần riêng một API, một bảng database hay một thành phần giao diện. Những phần ấy là **phương tiện tạo ra hành vi có giá trị**.
+Users rarely need an API, a database table, or a UI component in isolation. Those parts are **means to produce valuable behavior**.
 
-### 2.2. Chuỗi giá trị (*value stream*) là gì?
+### 2.2. What Is a Value Stream?
 
-Trong bài này, **dòng giá trị** là chuỗi các bước và quyết định cần thiết để biến một nhu cầu thành kết quả người dùng có thể trải nghiệm. Dòng này có thể gồm nghiên cứu nhu cầu, ưu tiên backlog, thiết kế, xây dựng, kiểm thử, tích hợp, phát hành, vận hành và thu nhận phản hồi.
+In this lesson, a **value stream** is the sequence of steps and decisions required to turn a need into an outcome users can experience. This stream may include need discovery, backlog prioritization, design, building, testing, integration, release, operations, and gathering feedback.
 
-Một dòng giá trị có thể kéo qua nhiều hệ thống và chuyên môn. **Ranh giới dòng giá trị không nhất thiết trùng ranh giới repository, microservice hay phòng ban**.
+A value stream can span multiple systems and disciplines. **Value stream boundaries do not necessarily match repository, microservice, or department boundaries**.
 
-### 2.3. “Cross-functional” không có nghĩa ai cũng làm mọi việc
+### 2.3. “Cross-Functional” Does Not Mean Everyone Does Everything
 
-Một **nhóm đa chức năng** có tổng thể các kỹ năng và năng lực cần thiết để tạo Increment có giá trị theo trách nhiệm của nhóm. Không yêu cầu từng cá nhân đồng thời là chuyên gia giao diện, backend, dữ liệu, bảo mật, kiểm thử và vận hành.
+A **cross-functional team** holds the collective skills and capabilities needed to create a valuable Increment within the team’s scope of responsibility. It does not require every individual to simultaneously be an expert in UI, backend, data, security, testing, and operations.
 
-Ví dụ một Scrum Team tạo luồng đăng ký có thể có những thành viên với chuyên môn sâu khác nhau, cùng làm rõ công việc, thiết kế giải pháp và đạt Definition of Done. Họ có thể được hỗ trợ bởi nhóm nền tảng hoặc chuyên gia bảo mật, nhưng **không biến mỗi chuyên môn thành một hàng chờ bàn giao mặc định**.
+For example, a Scrum Team building the enrollment flow may have members with different deep specializations who jointly refine work, design solutions, and meet the Definition of Done. They may be supported by a platform team or security specialists, while **avoiding turning each specialty into a default handoff queue**.
 
-### 2.4. Năng lực tạo giá trị xuyên suốt là thuộc tính của hệ thống
+### 2.4. End-to-End Value Delivery Is a System Property
 
-| Điều cần có | Biểu hiện thực tế | Khi còn yếu |
+| Necessary Element | Practical Manifestation | When Weak |
 | --- | --- | --- |
-| **Mục tiêu người dùng rõ** | Nhóm biết kết quả cần tạo và kiểm chứng | Tối ưu số task thay vì giá trị |
-| **Năng lực liên chức năng** | UI, API, test, dữ liệu và vận hành phối hợp từ đầu | Bàn giao tuần tự |
-| **Quyền quyết định phù hợp** | Quyết định kỹ thuật gần nơi có thông tin | Mọi việc đều chờ phê duyệt mơ hồ |
-| **Hợp đồng và ranh giới kỹ thuật rõ** | Thay đổi không phá dịch vụ khác bất ngờ | Tích hợp cuối kỳ mới phát hiện xung đột |
-| **Chuẩn chất lượng chung** | Increment đạt Definition of Done | Nhiều phần “xong” nhưng chưa dùng được |
-| **Quan sát outcome** | Nhìn thấy hành vi người dùng và lỗi | Giao hàng nhưng không biết kết quả |
-| **Năng lực cải tiến** | Giảm lặp lại dependency, blocker và làm lại | Mỗi Sprint tái diễn cùng trở ngại |
+| **Clear user goal** | Team knows the outcome to build and verify | Optimizes task count instead of value |
+| **Cross-functional capability** | UI, API, test, data, and ops collaborate from the start | Sequential handoffs |
+| **Appropriate decision rights** | Technical decisions sit close to where information lives | Everything waits on ambiguous approvals |
+| **Clear contracts and technical boundaries** | Changes do not unexpectedly break other services | Conflicts surface only at late integration |
+| **Shared quality standard** | Increment meets Definition of Done | Many pieces “done” yet unusable |
+| **Outcome observability** | User behavior and errors are visible | Shipping without knowing results |
+| **Improvement capability** | Repeated dependencies, blockers, and rework shrink | Same obstacles recur every Sprint |
 
-**Nhóm tạo giá trị không đồng nghĩa được tự ý bỏ các điều kiện về an toàn, pháp lý hoặc quyền dữ liệu.** Quyền và trách nhiệm phải được thiết kế sao cho vừa có tốc độ thích ứng, vừa giữ kiểm soát cần thiết.
+**Value-delivery teams do not have license to bypass safety, legal, or data-access rules.** Authority and accountability must be designed to balance adaptive speed with necessary controls.
 
-## 3. Vì sao cơ cấu theo thành phần thường làm tăng chờ đợi?
+## 3. Why Component-Based Structures Often Increase Waiting
 
-Một cách chia theo công nghệ có thể phù hợp với một số hệ thống, nhưng khi một chức năng người dùng phải đi qua nhiều nhóm, **số bước chuyển giao (handoff)** và **hàng chờ** có thể tăng.
+Organizing by technology can fit some systems, yet when a user feature must cross multiple teams, **handoffs** and **queues** tend to grow.
 
-### 3.1. Mô hình bàn giao tuần tự
+### 3.1. Sequential Handoff Model
 
 ~~~mermaid
 flowchart LR
-    A["Nhu cầu người học"] --> B["Nhóm UI<br/>Thiết kế và xây màn hình"]
-    B --> C["Chờ nhóm API"]
-    C --> D["Nhóm API<br/>Nghiệp vụ"]
-    D --> E["Chờ nhóm dữ liệu"]
-    E --> F["Nhóm dữ liệu<br/>Schema/transaction"]
-    F --> G["Chờ kiểm thử tích hợp"]
-    G --> H["Nhóm kiểm thử/triển khai"]
-    H --> I["Người học dùng được"]
+    A["Learner need"] --> B["UI Team<br/>Design and build screens"]
+    B --> C["Wait for API team"]
+    C --> D["API Team<br/>Business logic"]
+    D --> E["Wait for Data team"]
+    E --> F["Data Team<br/>Schema/transactions"]
+    F --> G["Wait for integration testing"]
+    G --> H["Testing/Deployment Team"]
+    H --> I["Usable by learner"]
 ~~~
 
-Sơ đồ chỉ mô tả **một hệ thống tổ chức điển hình có nhiều handoff**, không có nghĩa mọi nhóm chuyên môn đều luôn làm việc tuần tự hoặc thiếu năng lực.
+The diagram illustrates **a typical organizational setup with many handoffs**, not that all specialist teams always work sequentially or lack skill.
 
-### 3.2. Ví dụ tính thời gian một lát cắt
+### 3.2. Example Calculating One Slice’s Duration
 
-Giả sử một user story đăng ký khóa đi qua các bước **không chồng lắp**, với số ngày làm việc giả định:
+Suppose a course enrollment user story passes through **non-overlapping** steps with hypothetical working-day durations:
 
-| Bước | Thực hiện | Chờ/bàn giao |
+| Step | Execution | Wait/Handoff |
 | --- | ---: | ---: |
-| Làm rõ hành vi và thiết kế UI | 2 | 1 |
-| Xây và kiểm chứng API | 3 | 3 |
-| Thay đổi dữ liệu và migration thử | 2 | 2 |
-| Tích hợp, kiểm thử và sửa khác biệt | 3 | 2 |
-| **Tổng** | **10** | **8** |
+| Clarify behavior and design UI | 2 | 1 |
+| Build and verify API | 3 | 3 |
+| Data changes and test migration | 2 | 2 |
+| Integrate, test, and fix discrepancies | 3 | 2 |
+| **Total** | **10** | **8** |
 
-Nếu các khoảng được đo nối tiếp và cùng ranh giới, **Cycle Time minh họa là 18 ngày làm việc**. Tỷ lệ thời gian chờ trong trường hợp này:
+If intervals are measured consecutively within the same boundary, the **illustrative Cycle Time is 18 working days**. The wait-time share in this case is:
 
 \[
-\frac{8}{18}\times100\%\approx44{,}4\%
+\frac{8}{18}\times100\%\approx44.4\%
 \]
 
-Đây là **tỷ trọng thời gian của một item**, không phải tỷ lệ nhân sự nhàn rỗi hay bằng chứng có thể tiết kiệm chính xác 44,4% ngân sách. Trong thực tế, hoạt động có thể song song, phải sửa lại hoặc chờ ở nhiều trạng thái chồng lắp.
+This is the **time proportion of one item**, not a staff idle-time percentage or proof that exactly 44.4% of budget can be saved. In practice, activities may overlap, require rework, or wait in multiple concurrent states.
 
-Giảm thời gian gõ mã từ 10 xuống 9 ngày chỉ giúp tối đa một ngày trong mô hình này; **xử lý hàng chờ, vòng tích hợp và quyền ra quyết định** có thể tạo cơ hội lớn hơn. Cần đo thực tế trước khi kết luận nút nghẽn nào quan trọng nhất.
+Cutting coding time from 10 to 9 days saves at most one day in this model; **addressing queues, integration cycles, and decision authority** can unlock larger gains. Real data must be measured before concluding which bottleneck matters most.
 
-### 3.3. “Local optimization” làm kết quả toàn dòng kém hơn
+### 3.3. “Local Optimization” Worsens Whole-Stream Results
 
-Nếu nhóm UI được đánh giá bằng **số màn hình hoàn tất**, họ có thể đẩy nhiều giao diện mới sang hàng chờ API. Nhóm API tăng hiệu suất riêng bằng cách ưu tiên endpoint dễ, còn nhóm Dữ liệu gom migration vào một đợt. Mỗi nhóm đều trông bận rộn nhưng **luồng hoàn tất đến người dùng chậm**.
+If the UI team is evaluated on **screens completed**, they may push many new screens into the API queue. The API team boosts its own efficiency by prioritizing easy endpoints, while the Data team batches migrations. Every team looks busy, yet **completion flow to users is slow**.
 
-Nguyên tắc Lean hữu ích: **tối ưu toàn dòng giá trị thay vì tối ưu mức sử dụng từng bộ phận**. Phải xét thời gian người dùng chờ và chất lượng Increment, không chỉ số output địa phương.
+A useful Lean principle: **optimize the entire value stream rather than local utilization of each part**. User wait time and Increment quality must be considered, not just local output counts.
 
-## 4. Bắt đầu thiết kế tổ chức bằng bản đồ dòng giá trị
+## 4. Starting Organizational Design with a Value Stream Map
 
-Đừng quyết định sơ đồ tổ chức chỉ từ danh sách kỹ năng hiện có. Trước hết hãy quan sát **người dùng cần gì, công việc đi qua đâu, các bước nào tạo giá trị và bước nào chờ**.
+Do not decide the org chart purely from a list of existing skills. First observe **what users need, where work flows, which steps create value, and which steps wait**.
 
-### 4.1. Bảy câu hỏi bản đồ hóa
+### 4.1. Seven Mapping Questions
 
-1. **Ai là người nhận giá trị?** Người học, giảng viên, quản trị chương trình hay bộ phận vận hành?
-2. **Kết quả cụ thể là gì?** Đăng ký xong, mở bài, nhận đánh giá, hoàn thành bài kiểm tra?
-3. **Dòng công việc bắt đầu và kết thúc ở đâu?** Từ nhu cầu được chấp nhận vào backlog tới Increment Done hay tới người dùng sử dụng?
-4. **Các bước thực tế là gì?** Nghiên cứu, thiết kế, mã, review, test, tích hợp, phê duyệt, phát hành?
-5. **Những chỗ chờ nằm đâu?** Review, dữ liệu thử, CI, quyền API, thiết kế chung, quyết định sản phẩm?
-6. **Ai có quyền quyết định ở mỗi điểm?** Có ranh giới thẩm quyền nào cần giữ?
-7. **Kết quả được đo thế nào?** Người dùng có thành công và hệ thống có đủ an toàn?
+1. **Who receives the value?** Learners, instructors, program admins, or operations?
+2. **What is the concrete outcome?** Enrollment finished, lesson opened, assessment received, quiz completed?
+3. **Where does the workflow start and end?** From a need accepted into the backlog to a Done Increment or to user adoption?
+4. **What are the actual steps?** Discovery, design, coding, review, testing, integration, approval, release?
+5. **Where are the waits?** Reviews, test data, CI, API permissions, shared design, product decisions?
+6. **Who holds decision authority at each point?** What authority boundaries must be preserved?
+7. **How is the outcome measured?** Do users succeed and is the system safe enough?
 
-### 4.2. Value Stream Map tối giản
+### 4.2. Minimal Value Stream Map
 
-| Giai đoạn | Chủ thể đang làm | Tín hiệu thường gặp | Điểm điều tra |
+| Stage | Current Actor | Common Signal | Investigation Point |
 | --- | --- | --- | --- |
-| Làm rõ nhu cầu | Product Owner, Developers, người dùng | User story chưa đủ ví dụ | Đã hiểu outcome và rủi ro? |
-| Thiết kế lát cắt | Nhóm UI/API/data | Nhiều giao thức chưa thống nhất | Có thể thiết kế xuyên ranh giới sớm? |
-| Phát triển | Developers | Nhiều nhánh dài | Có PR nhỏ và CI thường xuyên? |
-| Review | Người có quyền review | PR tồn lâu | Có quyền dự phòng và giới hạn WIP? |
-| Kiểm thử tích hợp | Developers/kiểm thử | Test flaky, môi trường chung | Có thể tự phục vụ test data và môi trường? |
-| Đạt DoD | Scrum Team | “Code xong” bị nhầm với Done | Bằng chứng chất lượng đã đủ? |
-| Phát hành và quan sát | Vận hành/nhóm sản phẩm | Chờ cấu hình, rollback khó | Có đường phát hành rõ và an toàn? |
-| Phản hồi người dùng | Nhóm sản phẩm | Không biết người học đã mở bài | Có outcome metric và nghiên cứu? |
+| Need clarification | Product Owner, Developers, users | User stories lack examples | Are outcome and risks understood? |
+| Slice design | UI/API/data teams | Multiple unaligned protocols | Can cross-boundary design happen earlier? |
+| Development | Developers | Many long-lived branches | Are PRs small and CI frequent? |
+| Review | Authorized reviewers | Stale open PRs | Are backup reviewers and WIP limits in place? |
+| Integration testing | Developers/testers | Flaky tests, shared environment | Can test data and environments be self-service? |
+| Meeting DoD | Scrum Team | “Code done” mistaken for Done | Is quality evidence sufficient? |
+| Release and observation | Ops/product team | Waiting on config, hard rollbacks | Is there a clear, safe release path? |
+| User feedback | Product team | Unknown if learners opened lesson | Are outcome metrics and research present? |
 
-Đây là **bản đồ quan sát**, không phải quy trình bắt buộc cho mọi nhóm. Một nhóm có thể tích hợp, kiểm thử, triển khai song song; hãy vẽ theo cách công việc thật diễn ra.
+This is an **observational map**, not a mandatory process for every team. A team may integrate, test, and deploy in parallel; draw it according to how work truly flows.
 
-### 4.3. Phân loại bước chờ để tránh chẩn đoán sai
+### 4.3. Classifying Waits to Avoid Misdiagnosis
 
-- **Chờ năng lực:** Người review hoặc chuyên gia không đủ thời gian.
-- **Chờ quyết định:** Chưa rõ ưu tiên, tiêu chí nghiệp vụ hoặc quyền phê duyệt.
-- **Chờ kỹ thuật:** CI, dữ liệu test, môi trường, hợp đồng API.
-- **Chờ phụ thuộc:** Nhóm khác phải giao một phần hoặc thay đổi hợp đồng.
-- **Chờ an toàn bắt buộc:** Kiểm soát bảo mật, quyền dữ liệu hay phê duyệt pháp lý theo chính sách.
+- **Capacity wait:** Reviewers or specialists lack available time.
+- **Decision wait:** Unclear priorities, business criteria, or approval authority.
+- **Technical wait:** CI, test data, environments, API contracts.
+- **Dependency wait:** Another team must deliver a part or change a contract.
+- **Mandatory safety wait:** Security controls, data permissions, or legal approvals required by policy.
 
-Không phải mọi chờ đợi đều là lãng phí cần xóa. **Một phê duyệt an toàn thực sự bắt buộc phải được đáp ứng**; cơ hội cải tiến có thể là chuẩn bị sớm, làm rõ yêu cầu và tự động hóa các bước được phép, không bỏ kiểm soát.
+Not every wait is waste to be deleted. **A genuinely mandatory safety approval must be honored**; improvement opportunities lie in early preparation, clarifying requirements, and automating permitted steps without dropping controls.
 
-## 5. Phân biệt nhóm thành phần và nhóm theo dòng giá trị
+## 5. Distinguishing Component Teams and Value-Stream Teams
 
-### 5.1. Component team
+### 5.1. Component Team
 
-**Component team** thường tập trung sở hữu một lớp hoặc một thành phần kỹ thuật cụ thể: frontend, backend, database hoặc một thư viện chung.
+A **component team** typically focuses on owning a specific layer or technical component: frontend, backend, database, or a shared library.
 
-**Điểm mạnh có thể có:**
+**Potential strengths:**
 
-- Chuyên môn sâu về khu vực kỹ thuật khó.
-- Quản trị và nâng cấp thành phần dùng chung nhất quán.
-- Phù hợp khi hệ thống có công nghệ chuyên biệt, rủi ro cao hoặc cần kiểm soát tập trung.
+- Deep expertise in hard technical areas.
+- Consistent governance and upgrades for shared components.
+- Suitable when the system involves specialized technology, high risk, or requires centralized control.
 
-**Rủi ro khi áp dụng máy móc:**
+**Risks when applied mechanically:**
 
-- Hầu hết user story cần qua nhiều backlog.
-- Nhóm bàn giao “phần mình xong” trước khi người dùng có thể dùng.
-- Thứ tự ưu tiên khác nhau giữa các nhóm.
-- Chờ người có quyền tích hợp hoặc kiểm thử.
-- Trách nhiệm với outcome và lỗi xuyên hệ thống bị mờ.
+- Most user stories must cross multiple backlogs.
+- Teams hand off “our part is done” before users can use anything.
+- Priorities diverge across teams.
+- Waiting for people authorized to integrate or test.
+- Accountability for outcomes and cross-system bugs blurs.
 
-### 5.2. Nhóm theo dòng giá trị, tính năng hoặc miền sản phẩm
+### 5.2. Value-Stream, Feature, or Product-Domain Teams
 
-**Value-stream/feature-aligned team** được tổ chức để hoàn tất một lớp nhu cầu người dùng/khả năng sản phẩm với đủ kỹ năng hỗ trợ, thay vì chỉ sở hữu một tầng công nghệ.
+A **value-stream/feature-aligned team** is organized to complete a class of user needs or product capabilities with sufficient supporting skills, rather than owning only one technology layer.
 
-Ví dụ:
+Examples:
 
-- **Nhóm Tiếp cận và Đăng ký:** Tìm khóa, xem thông tin, đăng ký, xác nhận và quyền bắt đầu.
-- **Nhóm Trải nghiệm học:** Mở bài, theo dõi tiến độ, tiếp tục học và tình trạng offline.
-- **Nhóm Đánh giá học tập:** Nộp bài, kiểm tra kết quả và phản hồi cho người học.
+- **Discovery & Enrollment Team:** Course search, viewing info, enrollment, confirmation, and access to start.
+- **Learning Experience Team:** Opening lessons, tracking progress, resuming learning, and offline state.
+- **Learning Assessment Team:** Submitting assignments, checking results, and learner feedback.
 
-Mỗi nhóm có thể có UI, API, dữ liệu, test và khả năng vận hành tương ứng **trong phạm vi hợp lý**. Các nhóm vẫn dùng những nền tảng và tiêu chuẩn chung; không phải nhóm nào cũng xây hạ tầng của riêng mình.
+Each team can have appropriate UI, API, data, testing, and operational capabilities **within a reasonable scope**. Teams still use shared platforms and standards; not every team builds its own infrastructure.
 
-### 5.3. So sánh theo mục đích
+### 5.3. Purpose-Based Comparison
 
-| Tiêu chí | Nhóm theo thành phần | Nhóm theo giá trị xuyên suốt |
+| Criterion | Component Team | End-to-End Value Team |
 | --- | --- | --- |
-| Đầu ra dễ được theo dõi | Thành phần, API, schema, giao diện | Hành vi người dùng và Increment |
-| Phụ thuộc của một user story | Có thể nhiều nhóm | Nỗ lực giảm phụ thuộc thường kỳ |
-| Năng lực được phát triển | Chuyên sâu một thành phần | Chuyên sâu theo miền + cộng tác nhiều kỹ năng |
-| Điều dễ tối ưu sai | Mức bận và output riêng từng lớp | Tự chủ cục bộ nhưng tách khỏi tiêu chuẩn chung |
-| Rủi ro chính | Handoff, hàng chờ và ưu tiên lệch | Trùng năng lực, ranh giới miền chưa rõ |
-| Phù hợp nhất khi | Thành phần đặc thù, chuyên môn hoặc hạ tầng chung khó chia | Dòng giá trị đủ ổn định để giao end-to-end |
+| Easily tracked output | Components, APIs, schemas, UIs | User behavior and Increment |
+| Dependencies of one user story | Potentially many teams | Ongoing effort to reduce dependencies |
+| Capabilities developed | Deep in one component | Deep in domain + multi-skill collaboration |
+| Easy mis-optimization | Utilization and layer-local output | Local autonomy detached from shared standards |
+| Primary risk | Handoffs, queues, and misaligned priorities | Duplicated capability, unclear domain boundaries |
+| Best suited when | Specialized components or shared infra are hard to split | Value stream is stable enough for end-to-end delivery |
 
-**Không có nghĩa component team luôn sai, feature team luôn đúng.** Mục tiêu là chọn cấu trúc làm giảm chi phí phối hợp và rủi ro cho những dòng giá trị quan trọng.
+**This does not mean component teams are always wrong and feature teams always right.** The goal is choosing a structure that reduces coordination cost and risk for critical value streams.
 
-## 6. Những loại nhóm hỗ trợ khi sản phẩm lớn
+## 6. Supporting Team Types as Products Grow
 
-Khi sản phẩm và tổ chức phát triển, một nhóm đa chức năng không thể tự vận hành mọi nền tảng, công nghệ chuyên sâu và chính sách tuân thủ. Có thể tham khảo các khái niệm trong **Team Topologies** để phân biệt mục đích hỗ trợ.
+As products and organizations scale, one cross-functional team cannot self-operate every platform, deep specialty, and compliance policy. **Team Topologies** concepts can help distinguish supporting purposes.
 
-| Kiểu nhóm tham khảo | Mục đích chính | Ví dụ | Điều phải tránh |
+| Reference Team Type | Primary Purpose | Example | What to Avoid |
 | --- | --- | --- | --- |
-| **Stream-aligned team** | Giao và cải tiến một dòng giá trị với phản hồi trực tiếp | Tiếp cận và Đăng ký | Biến nhóm thành tập hợp frontend/backend rời rạc bên trong |
-| **Platform team** | Cung cấp năng lực chung tự phục vụ, giảm gánh nặng cho nhóm dòng giá trị | Môi trường CI, đăng nhập, quan sát vận hành, công cụ phát hành | Trở thành đội ticket trung gian phê duyệt mọi thao tác |
-| **Enabling team** | Giúp các nhóm khác học năng lực khó, giảm khoảng trống kỹ thuật | Hỗ trợ test hợp đồng, performance, accessibility | Giữ nhóm phụ thuộc chuyên gia mãi mãi |
-| **Complicated-subsystem team** | Sở hữu một phần chuyên môn phức tạp mà các nhóm khác không nên phải hiểu hết | Công cụ xử lý video chuyên sâu, thuật toán chấm phức tạp khi thực sự cần | Tách tùy tiện mọi backend thành “subsystem” mới |
+| **Stream-aligned team** | Deliver and improve a value stream with direct feedback | Discovery & Enrollment | Turning the team into disconnected frontend/backend silos inside |
+| **Platform team** | Provide self-service shared capabilities reducing burden on value-stream teams | CI environments, login, operational observability, release tools | Becoming an intermediary ticket team approving every action |
+| **Enabling team** | Help other teams learn hard capabilities, closing technical gaps | Support for contract testing, performance, accessibility | Keeping teams permanently dependent on specialists |
+| **Complicated-subsystem team** | Own a complex specialty area other teams should not need to master fully | Specialized video processing engine, complex grading algorithm when truly needed | Arbitrarily splitting every backend into a new “subsystem” |
 
-**Đây là một mô hình thiết kế tổ chức có thể tham khảo, không phải những vai trò hoặc nhóm bắt buộc của Scrum Guide.** Cần kiểm tra tải nhận thức, ranh giới sản phẩm và mức phụ thuộc thực tế.
+**This is a reference organizational design model, not mandatory roles or teams from the Scrum Guide.** Cognitive load, product boundaries, and real dependencies must be checked.
 
-### 6.1. Platform team thành công khi giảm chờ, không tạo hàng chờ mới
+### 6.1. A Platform Team Succeeds by Reducing Waits, Not Creating New Queues
 
-Ví dụ nhóm Đăng ký thường mất ba ngày để xin môi trường tích hợp. Nhóm Platform có thể xây **môi trường test tự phục vụ** với dữ liệu giả, cấu hình phù hợp và hướng dẫn rõ. Khi đó nhóm sản phẩm không cần chờ ticket cho mỗi lần kiểm thử.
+For instance, the Enrollment team normally waits three days to request an integration environment. The Platform team can build **self-service test environments** with synthetic data, proper config, and clear guidance. Then product teams do not wait on tickets for every test run.
 
-Nhưng nếu Platform biến việc chạy pipeline thành quy trình xin phép thủ công, nhóm sản phẩm có thể còn chậm hơn. **Giá trị của nền tảng phải được đánh giá qua hiệu quả của các nhóm dùng nó**, không chỉ số ticket Platform đóng.
+However, if Platform turns running a pipeline into a manual permission-request workflow, product teams can become even slower. **Platform value should be judged by the effectiveness of the teams using it**, not by how many tickets Platform closes.
 
-### 6.2. Enabling team khác bộ phận làm hộ
+### 6.2. An Enabling Team Differs from a “Do-It-For-You” Department
 
-Chuyên gia security hỗ trợ nhóm sản phẩm xây threat model, thêm kiểm tra quyền và hiểu cách giữ secret. Sau giai đoạn phối hợp, nhóm sản phẩm cần **tự thực hiện phần thường ngày trong năng lực được cho phép**, còn chuyên gia tập trung rủi ro khó.
+Security specialists help product teams build threat models, add permission checks, and learn secret handling. After the collaboration phase, product teams should **handle routine work within permitted capabilities**, while specialists focus on hard risks.
 
-Nếu mọi thay đổi nhỏ vẫn phải chờ chuyên gia “làm thay”, khả năng tự chủ chưa được hình thành. Ngược lại, các phê duyệt bảo mật/pháp lý bắt buộc vẫn phải ở đúng thẩm quyền; “trao quyền” không đồng nghĩa bỏ kiểm soát.
+If every small change still waits for specialists to “do it for them,” autonomy has not formed. Conversely, mandatory security/legal approvals must stay with proper authority; “empowerment” does not mean dropping controls.
 
-### 6.3. Nhóm chuyên môn sâu chỉ nên tạo ở nơi thực sự cần
+### 6.3. Specialized Teams Should Only Exist Where Truly Needed
 
-Một hệ thống mã hóa video chuyên sâu, xử lý chống gian lận hoặc một mô hình tính toán phức tạp có thể cần nhóm chuyên gia riêng vì tải nhận thức quá lớn. Ranh giới dịch vụ/hợp đồng phải rõ, mức tương tác với các nhóm dòng giá trị được xác định và mục tiêu phục vụ toàn sản phẩm được minh bạch.
+A specialized video-encoding system, anti-fraud engine, or complex computation model may require a dedicated team because cognitive load is too high. Service/contract boundaries must be clear, interaction modes with stream-aligned teams defined, and the goal of serving the whole product kept transparent.
 
-Không nên biến mỗi thư viện, microservice hay bảng dữ liệu thành một nhóm có backlog riêng.
+Do not turn every library, microservice, or database table into a team with its own backlog.
 
-## 7. Thiết kế ranh giới nhóm theo kết quả, miền và tải nhận thức
+## 7. Designing Team Boundaries Around Outcomes, Domains, and Cognitive Load
 
-Tổ chức theo dòng giá trị không chỉ là đổi tên “Frontend Team” thành “Learner Journey Team”. Cần xem **quyết định, kỹ năng, kiến trúc và khả năng hoàn tất** có thật sự nằm gần nhau không.
+Organizing around value streams is not just renaming “Frontend Team” to “Learner Journey Team.” One must check whether **decisions, skills, architecture, and completion capability** truly sit close together.
 
-### 7.1. Ba tiêu chí đầu tiên
+### 7.1. First Three Criteria
 
-**Giá trị rõ:** Nhóm có thể nói người dùng nào hưởng lợi, outcome mong muốn và phản hồi có thể đo.
+**Clear value:** The team can state which users benefit, what outcome is sought, and what feedback is measurable.
 
-**Ranh giới miền tương đối ổn định:** Những quy tắc liên quan nên có điểm sở hữu rõ. Ví dụ đăng ký khóa và quyền bắt đầu có quan hệ mật thiết, còn tính toán điểm thi chuyên sâu có thể là miền khác.
+**Relatively stable domain boundaries:** Related rules should have clear ownership points. For instance, course enrollment and start entitlement are closely coupled, while deep exam scoring may belong to another domain.
 
-**Tải nhận thức hợp lý:** Một nhóm không thể đồng thời hiểu mọi lớp của sản phẩm lớn. Ranh giới phải cho phép nhóm nắm đủ kiến thức để ra quyết định nhanh và an toàn mà không quá tải.
+**Reasonable cognitive load:** One team cannot simultaneously master every layer of a large product. Boundaries must let the team hold enough knowledge to decide quickly and safely without overload.
 
-### 7.2. Những câu hỏi kiểm tra ranh giới
+### 7.2. Boundary-Testing Questions
 
-1. Bao nhiêu PBI của nhóm có thể đạt DoD mà **không cần chờ một nhóm khác viết mã cho cùng lát cắt**?
-2. Những thay đổi nào thường phải sửa đồng thời ở hai nhóm?
-3. Câu hỏi nghiệp vụ nào liên tục bị chuyển qua lại?
-4. Nhóm có tiếp cận được kết quả sử dụng và lỗi sản phẩm trong phạm vi mình chịu trách nhiệm?
-5. Những năng lực nào nên được **chia sẻ bằng nền tảng tự phục vụ**?
-6. Có thành phần kỹ thuật chuyên sâu nào cần nhóm chuyên gia riêng?
-7. Các yêu cầu bảo mật, vận hành và dữ liệu có thể được đáp ứng trong cấu trúc mới?
-8. Nhân sự có đủ hiểu biết và thời gian học cách làm mới hay chỉ thay sơ đồ nhân sự?
+1. How many of the team’s PBIs can reach DoD **without waiting on another team to write code for the same slice**?
+2. Which changes routinely require simultaneous edits across two teams?
+3. Which business questions keep bouncing back and forth?
+4. Can the team access usage results and product defects within its area of responsibility?
+5. Which capabilities should be **shared via a self-service platform**?
+6. Are there deep technical components needing a dedicated specialist team?
+7. Can security, operational, and data requirements be satisfied in the new structure?
+8. Do staff have enough understanding and time to learn the new way of working, or is it merely an org-chart shuffle?
 
-### 7.3. Ranh giới nhóm và kiến trúc tác động qua lại
+### 7.3. Team Boundaries and Architecture Influence Each Other
 
-Cấu trúc giao tiếp tổ chức có ảnh hưởng tới thiết kế hệ thống; đây là ý tưởng thường được thảo luận dưới tên **Conway's Law**. Không nên coi nó là phép dự đoán cứng hoặc cho rằng cứ đổi sơ đồ tổ chức là kiến trúc tự tốt lên.
+Organizational communication structure influences system design—an idea widely discussed as **Conway’s Law**. It should not be treated as a rigid prophecy or an excuse to think merely changing the org chart automatically improves architecture.
 
-Nếu hai nhóm liên tục phải cùng sửa một bảng dữ liệu và chung nhiều quy tắc, đó có thể là tín hiệu:
+If two teams constantly have to edit the same database table and share many rules, that may signal:
 
-- Ranh giới nhóm chưa khớp với ranh giới miền nghiệp vụ.
-- Ranh giới dịch vụ/API đang quá chặt.
-- Cần một hợp đồng rõ hoặc tái thiết kế dữ liệu.
-- Một nhóm nên sở hữu trọn luồng thay đổi, nhóm khác tiêu thụ qua giao diện ổn định.
+- Team boundaries do not yet align with business domain boundaries.
+- Service/API boundaries are too tight.
+- A clearer contract or data redesign is needed.
+- One team should own the full change flow while the other consumes via a stable interface.
 
-**Cơ cấu nhóm và cấu trúc mã nên được cải tiến cùng nhau theo bằng chứng**, không cần tái kiến trúc lớn chỉ để làm đúng một mẫu tổ chức.
+**Team structure and code structure should evolve together based on evidence**, without needing a massive re-architecture just to match an org pattern.
 
-## 8. Tính tự chủ của nhóm có những giới hạn cần thiết
+## 8. Team Autonomy Has Necessary Boundaries
 
-**Tự chủ** nghĩa là nhóm có khả năng ra quyết định trong phạm vi trách nhiệm để tạo giá trị, không phải mỗi nhóm được tự đặt mọi chuẩn riêng.
+**Autonomy** means a team can make decisions within its scope of responsibility to create value—not that each team invents every standard independently.
 
-| Quyền tự chủ hữu ích | Tiêu chuẩn hoặc trách nhiệm cần phối hợp |
+| Useful Autonomy | Standards or Responsibilities Requiring Alignment |
 | --- | --- |
-| Chọn cách chia lát cắt và thực hiện kỹ thuật | Product Goal, ưu tiên Product Backlog và giá trị sản phẩm |
-| Thiết kế bên trong ranh giới sở hữu | Hợp đồng API/dữ liệu dùng chung, tương thích consumer |
-| Tổ chức review, pair, test theo năng lực | Definition of Done và những chuẩn tổ chức áp dụng |
-| Đo và cải tiến workflow | Cách biểu diễn dữ liệu đo nhất quán khi cần so sánh |
-| Phát hành theo cơ chế được phê duyệt | Quyền production, security, privacy, release policy |
-| Quyết định refactoring trong phạm vi | Các thay đổi kiến trúc làm ảnh hưởng nhiều nhóm |
+| Choosing how to slice and execute technically | Product Goal, Product Backlog order, and product value |
+| Designing inside owned boundaries | Shared API/data contracts, consumer compatibility |
+| Organizing reviews, pairing, tests by capacity | Definition of Done and applicable organizational standards |
+| Measuring and improving workflow | Consistent metric definitions when comparisons are needed |
+| Releasing via approved mechanisms | Production rights, security, privacy, release policies |
+| Deciding refactoring within scope | Architectural changes impacting multiple teams |
 
-Một nhóm độc lập quá mức có thể tự chọn API, cơ chế đăng nhập và tiêu chuẩn dữ liệu riêng, khiến việc tích hợp thành sản phẩm chung khó hơn. Một tổ chức tập trung quá mức lại khiến mọi thay đổi nhỏ phải chờ nhiều cấp phê duyệt.
+An overly independent team might invent its own API conventions, login mechanism, and data standards, making integration into a unified product harder. An overly centralized organization forces every tiny change through multiple approval layers.
 
-Mục tiêu là **có quyền quyết định gần nơi có kiến thức, cùng các ranh giới an toàn rõ và hợp đồng phối hợp ổn định**.
+The goal is **decision rights close to where knowledge resides, paired with clear safety boundaries and stable coordination contracts**.
 
-### 8.1. Ownership khác độc quyền mã
+### 8.1. Ownership Differs from Code Exclusivity
 
-Nhóm chịu trách nhiệm một khả năng sản phẩm nghĩa là họ theo dõi chất lượng, hành vi, kết quả và cải tiến của khả năng đó. **Không nhất thiết là chỉ thành viên nhóm mới được phép đọc hoặc đóng góp mã.**
+A team owning a product capability means they monitor its quality, behavior, outcomes, and improvement. **It does not necessarily mean only team members may read or contribute code.**
 
-Chính sách review, quyền truy cập, bảo mật và quy trình đóng góp cần rõ để tránh hai cực đoan:
+Review policies, access rights, security, and contribution workflows must be clear to avoid two extremes:
 
-- **Không ai chịu trách nhiệm:** Lỗi xuyên hệ thống bị đẩy vòng quanh.
-- **Silo tuyệt đối:** Mọi thay đổi nhỏ đều phải chờ nhóm sở hữu, dù nhóm khác có đủ năng lực và quyền hỗ trợ.
+- **Nobody accountable:** Cross-system bugs get passed around in circles.
+- **Absolute silos:** Every minor change waits on the owning team even when another team has the skill and authority to help.
 
-### 8.2. “You build it, you run it” cần điều chỉnh đúng bối cảnh
+### 8.2. “You Build It, You Run It” Must Be Adapted to Context
 
-Nhóm tạo thay đổi nên hiểu khả năng vận hành và quan sát kết quả. Nhưng điều đó không có nghĩa mọi Developer được cấp quyền production hoặc trực hệ thống 24/7. Tổ chức có thể có SRE, vận hành hoặc cơ chế bảo mật chuyên trách; điều quan trọng là **đường phối hợp và trách nhiệm với chất lượng không bị đứt gãy**.
+Teams making changes should understand operability and observe outcomes. Yet that does not mean every Developer gets production access or 24/7 on-call duty. An organization may have SREs, ops, or dedicated security mechanisms; what matters is that **coordination paths and quality accountability do not break**.
 
-## 9. Scrum khi nhiều nhóm cùng làm một sản phẩm
+## 9. Scrum When Multiple Teams Build One Product
 
-Scrum Guide định nghĩa Scrum Team nhỏ, tự quản và đa chức năng. Khi **nhiều Scrum Teams cùng làm trên một sản phẩm**, chúng **cùng chia sẻ Product Goal, Product Backlog và Product Owner**, và cần **cùng xác định, tuân thủ một Definition of Done** của sản phẩm.
+The Scrum Guide defines a Scrum Team as small, self-managing, and cross-functional. When **multiple Scrum Teams work together on the same product**, they **share a Product Goal, a Product Backlog, and a Product Owner**, and must **mutually define and adhere to one Definition of Done** for the product.
 
-Đây là điểm then chốt: cấu trúc nhiều nhóm không được làm biến sản phẩm thành một tập backlog kỹ thuật rời rạc, mỗi nhóm “Done theo chuẩn của mình”.
+This is pivotal: a multi-team setup must not turn the product into a collection of disconnected technical backlogs, each team “Done by its own standard.”
 
-### 9.1. Điều gì chung và điều gì thuộc từng Scrum Team?
+### 9.1. What Is Shared and What Belongs to Each Scrum Team?
 
-| Yếu tố Scrum | Khi nhiều Scrum Teams cùng sản phẩm |
+| Scrum Element | When Multiple Scrum Teams Share One Product |
 | --- | --- |
-| **Product Goal** | Chung, thể hiện hướng giá trị dài hạn của sản phẩm |
-| **Product Backlog** | Chung và minh bạch, được Product Owner quản lý hiệu quả |
-| **Product Owner** | Một Product Owner chịu trách nhiệm cho sản phẩm |
-| **Definition of Done** | Chung cho sản phẩm, mọi Scrum Team tuân thủ |
-| **Sprint Goal** | Mỗi Scrum Team có Sprint Goal của mình trong Sprint |
-| **Sprint Backlog** | Mỗi Scrum Team có kế hoạch do Developers của nhóm tạo/điều chỉnh |
-| **Increment** | Công việc của các nhóm phải tích hợp thành Increment đáp ứng DoD của sản phẩm |
-| **Scrum events** | Được tổ chức phục vụ mục đích Scrum; có thể thêm cách đồng bộ khi hữu ích |
+| **Product Goal** | Shared, expressing the product’s long-term value direction |
+| **Product Backlog** | Shared and transparent, effectively managed by the Product Owner |
+| **Product Owner** | One Product Owner accountable for the product |
+| **Definition of Done** | Shared for the product, adhered to by every Scrum Team |
+| **Sprint Goal** | Each Scrum Team has its own Sprint Goal within the Sprint |
+| **Sprint Backlog** | Each Scrum Team has a plan created/adapted by its Developers |
+| **Increment** | Teams’ work must integrate into an Increment meeting the product’s DoD |
+| **Scrum events** | Held to serve Scrum’s purpose; extra syncs may be added when useful |
 
-Không nên ép tất cả nhóm phải có **một Sprint Goal chung duy nhất** vì như vậy dễ lẫn cam kết của Sprint Backlog từng Scrum Team với Product Goal của sản phẩm. Các Sprint Goals có thể **căn chỉnh về một hướng sản phẩm** nhưng vẫn thuộc từng Scrum Team.
+Teams should not be forced into **one identical Sprint Goal** across all teams, as that blurs each Scrum Team’s Sprint Backlog commitment with the overall Product Goal. Sprint Goals can **align toward one product direction** while still belonging to each Scrum Team.
 
-### 9.2. Một sản phẩm không biến thành nhiều Product Backlogs vì có nhiều nhóm
+### 9.2. One Product Does Not Become Multiple Product Backlogs Because There Are Multiple Teams
 
-Trong ví dụ nền tảng học, nhóm Đăng ký và nhóm Trải nghiệm học có thể cùng đóng góp một sản phẩm theo một Product Goal. Nếu mỗi nhóm duy trì một Product Backlog không liên hệ và một người “Product Owner của tầng kỹ thuật” riêng, nhóm có thể tạo sự ưu tiên xung đột.
+In the learning platform example, the Enrollment and Learning Experience teams can contribute to one product under one Product Goal. If each team maintains an unrelated Product Backlog and a separate “technical-layer Product Owner,” teams can create conflicting priorities.
 
-Có thể dùng các **góc nhìn lọc** backlog theo vùng sản phẩm để hỗ trợ thực hiện, nhưng không nên nhầm chúng với các Product Backlogs độc lập cho **cùng một sản phẩm** trong cách áp dụng Scrum.
+Filtered **backlog views** by product area can support execution, but must not be mistaken for independent Product Backlogs for **the same product** in Scrum.
 
-Nếu tổ chức có **nhiều sản phẩm thực sự khác nhau**, mỗi sản phẩm có ranh giới giá trị và trách nhiệm riêng. Không nên áp công thức “mọi hệ thống đều một PO” mà không xác định sản phẩm.
+If the organization has **genuinely distinct products**, each has its own value boundary and accountability. Do not apply a blanket “one PO for every system” rule without defining the product.
 
-### 9.3. Tích hợp là trách nhiệm chung, không phải việc làm ở “Sprint tích hợp”
+### 9.3. Integration Is a Shared Responsibility, Not Work for an “Integration Sprint”
 
-Nếu nhóm A đã hoàn tất UI, nhóm B hoàn tất API nhưng hai phần chưa chạy cùng nhau, **không có Increment người dùng sử dụng được cho luồng ấy**. Công việc chưa đạt DoD không trở thành Done vì mỗi nhóm đã hoàn thành task địa phương.
+If Team A finishes UI and Team B finishes API but the two never run together, **there is no usable user Increment for that flow**. Work short of the DoD does not become Done just because each team completed local tasks.
 
-Nhiều Scrum Teams cùng sản phẩm cần **tích hợp thay đổi thường xuyên**, có tiêu chuẩn chung và kiểm chứng ảnh hưởng xuyên ranh giới. Không nên tạo một “Sprint tích hợp” cố định ở cuối chuỗi như giải pháp mặc định cho việc nhiều nhóm không ghép mã sớm.
+Multiple Scrum Teams on the same product must **integrate changes frequently**, share standards, and verify cross-boundary effects. A fixed “Integration Sprint” at the end of a chain should not be the default fix for teams failing to merge code early.
 
-### 9.4. Scrum of Scrums là lựa chọn phối hợp, không phải sự kiện bắt buộc
+### 9.4. Scrum of Scrums Is a Coordination Option, Not a Mandatory Event
 
-Một số tổ chức dùng **Scrum of Scrums** hoặc đồng bộ đại diện các nhóm để xem phụ thuộc, integration và trở ngại. Đây là **cách phối hợp có thể hữu ích**, không phải Scrum event bắt buộc.
+Some organizations use **Scrum of Scrums** or representative syncs to track dependencies, integration, and impediments. This is a **potentially useful coordination practice**, not a mandatory Scrum event.
 
-Nếu cuộc họp chỉ tạo thêm báo cáo tầng lớp mà không làm giảm phụ thuộc, tăng khả năng ra quyết định hay khôi phục build chung, nên điều chỉnh nó.
+If the meeting only adds reporting layers without reducing dependencies, improving decision-making, or restoring broken builds, adapt it.
 
-## 10. Product Backlog theo giá trị, không theo phòng ban
+## 10. Product Backlogs Ordered by Value, Not Department
 
-Một Product Backlog hữu ích thể hiện **nhu cầu, giá trị, rủi ro và thứ tự ưu tiên** hơn là tập các yêu cầu chuyển giao giữa nhóm công nghệ.
+A useful Product Backlog expresses **needs, value, risks, and priority order** rather than a set of handoff requests between technology teams.
 
-### 10.1. Cách viết backlog gây chia cắt
+### 10.1. Fragmented Backlog Writing
 
 ~~~text
-Frontend: xây màn hình đăng ký.
-Backend: tạo API đăng ký.
-Database: tạo bảng enrollment.
-QA: kiểm thử sau khi các nhóm khác hoàn thành.
-Operations: triển khai khi được yêu cầu.
+Frontend: build enrollment screen.
+Backend: create enrollment API.
+Database: create enrollment table.
+QA: test after other teams finish.
+Operations: deploy when requested.
 ~~~
 
-Những việc trên có thể là **technical tasks**, nhưng nếu mỗi task được coi là PBI độc lập để báo Done, Product Backlog dễ mất liên hệ với kết quả người học.
+Those items may be **technical tasks**, yet treating each task as an independent PBI to report Done easily disconnects the Product Backlog from learner outcomes.
 
-### 10.2. Cách thể hiện nhu cầu xuyên suốt
+### 10.2. Expressing End-to-End Needs
 
-> “Là người học đã đăng nhập, tôi muốn đăng ký khóa miễn phí và thấy xác nhận đáng tin, để có thể bắt đầu học mà không phải đoán trạng thái.”
+> “As a logged-in learner, I want to enroll in a free course and see reliable confirmation so I can start learning without guessing the state.”
 
-Các nhiệm vụ UI, API, database, test và triển khai có thể thuộc kế hoạch thực hiện PBI đó. **PBI là đơn vị hướng tới kết quả có giá trị; technical tasks giúp Developers tổ chức How.**
+UI, API, database, test, and deployment tasks can belong to that PBI’s execution plan. **A PBI is the unit oriented toward a valuable outcome; technical tasks help Developers organize the How.**
 
-### 10.3. Một tập hạng mục theo lát cắt
+### 10.3. A Sliced Set of Items
 
-| PBI | Kết quả người dùng | Phụ thuộc cần giảm | Ví dụ kiểm chứng |
+| PBI | User Outcome | Dependencies to Reduce | Verification Examples |
 | --- | --- | --- | --- |
-| A — Đăng ký khóa miễn phí | Lưu đăng ký hợp lệ và xác nhận đúng | UI/API/DB được phối hợp trong một lát cắt | Không tạo đăng ký Active trùng; lỗi không báo thành công giả |
-| B — Xem khóa đã đăng ký | Người học thấy danh sách đúng | Hợp đồng với dữ liệu đăng ký | Truy cập đúng tài khoản |
-| C — Mở bài đầu | Người học bắt đầu bài sau đăng ký | Quyền truy cập nội dung và tiến độ | Link bài hợp lệ, phân quyền đúng |
-| D — Tiếp tục học | Giữ và khôi phục tiến độ | Đồng bộ nhiều thiết bị, dữ liệu | Không ghi đè âm thầm cập nhật mới |
+| A — Enroll in free course | Valid enrollment saved and properly confirmed | UI/API/DB coordinated in one slice | No duplicate Active enrollment; errors never report false success |
+| B — View enrolled courses | Learner sees accurate list | Contract with enrollment data | Access scoped to right account |
+| C — Open first lesson | Learner starts lesson after enrolling | Content access and progress permissions | Valid lesson link, correct authorization |
+| D — Resume learning | Preserve and restore progress | Multi-device sync, data | Never silently overwrite newer updates |
 
-Việc chia thực tế cần xét **DoD, dependency, năng lực và rủi ro**. Một lát cắt nhỏ vẫn phải đáp ứng những điều kiện chất lượng áp dụng; không tách “bảo mật để làm sau” nếu đó là ranh giới bắt buộc cho chức năng hiện tại.
+Practical slicing must factor in **DoD, dependencies, capacity, and risk**. A small slice must still meet applicable quality criteria; do not split “security for later” if it is a mandatory boundary for the current feature.
 
-## 11. Chia nhóm theo outcome nhưng đừng bỏ qua kiến trúc
+## 11. Organize Around Outcomes, Yet Do Not Ignore Architecture
 
-Thay cơ cấu tổ chức có thể cải thiện phối hợp, nhưng nếu thiết kế phần mềm vẫn tạo phụ thuộc chặt thì các nhóm tiếp tục chờ nhau.
+Changing the org chart can improve coordination, yet if software design remains tightly coupled, teams will continue waiting on one another.
 
-### 11.1. Dấu hiệu ranh giới kiến trúc đang cản giao hàng
+### 11.1. Signs Architectural Boundaries Are Blocking Delivery
 
-- Một thay đổi ở luồng đăng ký luôn yêu cầu sửa nhiều dịch vụ do nhóm khác sở hữu.
-- Hợp đồng API không được phiên bản hóa hoặc kiểm chứng với consumer.
-- Nhiều nhóm ghi trực tiếp vào cùng dữ liệu nhưng không có quy tắc quyền sở hữu.
-- Không thể tạo môi trường tích hợp độc lập hoặc thử dữ liệu an toàn.
-- Cấu hình chung khiến một nhóm triển khai làm hỏng luồng nhóm khác.
-- Release phải gom tất cả thay đổi vào một đợt lớn dù phần người dùng đã sẵn sàng.
+- A change in the enrollment flow always requires editing multiple services owned by other teams.
+- API contracts are unversioned or unverified against consumers.
+- Multiple teams write directly to the same data without ownership rules.
+- Impossible to spin up independent integration environments or test safely with synthetic data.
+- Shared configs cause one team’s deployment to break another team’s flow.
+- Releases must bundle all changes into one big batch even when user-facing parts are ready.
 
-### 11.2. Thiết kế cải tiến theo từng bước
+### 11.2. Designing Incremental Improvements
 
-1. Xác định **ranh giới nghiệp vụ**: đăng ký, quyền học, nội dung, đánh giá.
-2. Làm rõ **trách nhiệm dữ liệu** và hợp đồng giữa ranh giới.
-3. Bổ sung **contract/integration tests** ở nơi nhiều nhóm phụ thuộc.
-4. Khuyến khích **PR nhỏ và CI thường xuyên**, tránh nhánh dài.
-5. Chọn refactoring hoặc migration theo rủi ro, có kế hoạch tương thích và phục hồi.
-6. Tạo dịch vụ tự phục vụ cho những phụ thuộc vận hành chung.
-7. Quan sát kết quả và điều chỉnh ranh giới nhóm hoặc kiến trúc khi có bằng chứng.
+1. Define **business boundaries**: enrollment, learning entitlement, content, assessment.
+2. Clarify **data ownership** and contracts across boundaries.
+3. Add **contract/integration tests** where multiple teams depend on one another.
+4. Encourage **small PRs and frequent CI**, avoiding long-lived branches.
+5. Choose risk-based refactoring or migrations with compatibility and recovery plans.
+6. Create self-service offerings for common operational dependencies.
+7. Observe outcomes and adjust team boundaries or architecture with evidence.
 
-**Không có yêu cầu rằng tổ chức Agile phải dùng microservices.** Một modular monolith với ranh giới rõ có thể dễ thay đổi và tích hợp hơn nhiều microservice phụ thuộc chặt.
+**There is no requirement that Agile organizations must use microservices.** A modular monolith with clear boundaries can be easier to change and integrate than tightly coupled microservices.
 
-### 11.3. API contract là điểm phối hợp, không phải giấy phép bỏ giao tiếp
+### 11.3. API Contracts Are Coordination Points, Not Licenses to Stop Communicating
 
-Hợp đồng API rõ có thể giảm nhu cầu đồng bộ liên tục. Tuy nhiên, khi thay đổi hành vi hoặc ý nghĩa dữ liệu, chỉ kiểm tra kiểu trường chưa đủ. Nhóm cần trao đổi về **semantics**: khi đăng ký lại sau hủy thì trạng thái nào, lỗi timeout có chắc đã ghi dữ liệu chưa, quyền truy cập bị từ chối thể hiện ra sao.
+Clear API contracts reduce constant sync needs. However, when changing behavior or data meaning, checking field types alone is insufficient. Teams must discuss **semantics**: what state applies when re-enrolling after cancellation, whether a timeout guarantees data was saved, and how denied access is represented.
 
-### 11.4. Dữ liệu chung là ranh giới nhạy cảm
+### 11.4. Shared Data Is a Sensitive Boundary
 
-Một bảng dữ liệu do nhiều nhóm ghi trực tiếp dễ gây thay đổi lan truyền. Có thể thiết kế quyền sở hữu rõ hơn hoặc API/service boundary phù hợp. Nhưng tái cấu trúc dữ liệu phải xét giao dịch, dữ liệu lịch sử, tính nhất quán và rollback. **Không tự cắt một database thành nhiều database chỉ vì muốn mỗi nhóm có “database riêng”**.
+A table written directly by multiple teams easily causes cascading changes. Stronger ownership or proper API/service boundaries can be designed. Yet data restructuring must consider transactions, historical data, consistency, and rollbacks. **Do not split one database into many just so each team gets “its own database”**.
 
-## 12. CI, kiểm thử và Definition of Done tạo nền tảng cho nhiều nhóm
+## 12. CI, Testing, and Definition of Done Form the Multi-Team Foundation
 
-Khi nhiều nhóm cùng sản phẩm, **tích hợp liên tục** là điều kiện quan trọng để giảm việc “các phần đều xanh nhưng ghép lại thất bại”.
+When multiple teams share a product, **continuous integration** is crucial for reducing “all parts are green yet fail when combined.”
 
-### 12.1. Vòng tích hợp cho một lát cắt xuyên nhóm
+### 12.1. Integration Loop for a Cross-Team Slice
 
 ~~~mermaid
 flowchart TD
-    A["PBI theo giá trị, acceptance criteria rõ"] --> B["Các chuyên môn thiết kế ranh giới sớm"]
-    B --> C["Thay đổi nhỏ và kiểm thử tại nguồn"]
-    C --> D["CI: build, unit, contract, integration phù hợp"]
-    D --> E{"Có tương thích và đạt chuẩn?"}
-    E -->|"Chưa"| F["Sửa hoặc hoàn nguyên sớm"]
+    A["Value-based PBI, clear acceptance criteria"] --> B["Specialties design boundaries early"]
+    B --> C["Small changes and source-level tests"]
+    C --> D["CI: build, unit, contract, relevant integration"]
+    D --> E{"Compatible and meets standards?"}
+    E -->|"Not yet"| F["Fix or revert early"]
     F --> C
-    E -->|"Có"| G["Tích hợp vào Increment sản phẩm"]
-    G --> H{"Đáp ứng Definition of Done chung?"}
-    H -->|"Chưa"| I["Làm rõ phần chất lượng còn thiếu"]
+    E -->|"Yes"| G["Integrate into product Increment"]
+    G --> H{"Meets shared Definition of Done?"}
+    H -->|"Not yet"| I["Clarify missing quality items"]
     I --> C
-    H -->|"Có"| J["Có thể sử dụng và nhận phản hồi theo chính sách"]
+    H -->|"Yes"| J["Usable and gather feedback per policy"]
 ~~~
 
-Một pipeline xanh **không thay toàn bộ DoD**: kiểm thử bảo mật, trải nghiệm, dữ liệu hoặc yêu cầu vận hành có thể cần bằng chứng ngoài CI. Nhưng CI đáng tin giúp phát hiện sớm nhiều xung đột.
+A green pipeline **does not replace the entire DoD**: security, UX, data, or operational requirements may need evidence outside CI. Yet reliable CI catches many conflicts early.
 
-### 12.2. Rủi ro của “mỗi nhóm có DoD riêng”
+### 12.2. Risks of “Each Team Having Its Own DoD”
 
-Giả sử:
+Suppose:
 
-- Nhóm UI gọi Done khi màn hình hiển thị theo mock.
-- Nhóm API gọi Done khi unit tests xanh.
-- Nhóm Dữ liệu gọi Done khi migration chạy trên máy phát triển.
+- The UI team calls Done when screens render with mocks.
+- The API team calls Done when unit tests pass.
+- The Data team calls Done when migrations run on a dev laptop.
 
-Không điều kiện nào riêng lẻ chứng minh **người học có thể đăng ký thành công, không tạo dữ liệu trùng và được phân quyền đúng**. Nếu là nhiều Scrum Teams cùng sản phẩm, cần **DoD chung** và công việc đạt chuẩn của Increment sản phẩm.
+None of these alone proves **learners can enroll successfully, avoid duplicate records, and receive right permissions**. When multiple Scrum Teams share one product, a **shared DoD** is required and work must meet the product Increment’s standard.
 
-### 12.3. Kiểm thử cần tập trung vào ranh giới gây rủi ro
+### 12.3. Testing Must Focus on Risky Boundaries
 
-| Ranh giới | Kiểm tra nên cân nhắc | Điều không thể suy ra |
+| Boundary | Checks to Consider | What Cannot Be Inferred |
 | --- | --- | --- |
-| UI–API | Contract tests, kiểm thử luồng thành công/thất bại | UI mock xanh nghĩa API thật đúng |
-| API–DB | Integration/concurrency tests, migration thử | Unit test nghĩa DB không có race |
-| Đăng ký–quyền học | Kiểm thử phân quyền, hành vi sau đăng ký | API trả 200 nghĩa người học có quyền đúng |
-| Client–mạng | Timeout/retry/idempotency phù hợp | Chặn double-click nghĩa không có request trùng |
-| CI–môi trường | Test data cô lập, kết quả đáng tin | Rerun xanh nghĩa không còn flaky |
-| Runtime–vận hành | Metrics/logs/alert theo rủi ro và quyền dữ liệu | Deploy thành công nghĩa người dùng đạt outcome |
+| UI–API | Contract tests, success/failure flow tests | Green UI mocks mean real API is right |
+| API–DB | Integration/concurrency tests, trial migrations | Unit tests mean DB has no race conditions |
+| Enrollment–entitlement | Authorization checks, post-enrollment behavior | HTTP 200 means learner has right access |
+| Client–network | Appropriate timeouts/retries/idempotency | Disabling double-click means no duplicate requests |
+| CI–environment | Isolated test data, reliable results | Rerun turning green means flakiness is gone |
+| Runtime–operations | Metrics/logs/alerts matching risk and data rights | Successful deploy means users achieved outcome |
 
-**Không bắt buộc mỗi thay đổi chạy cùng một bộ kiểm tra**, nhưng các yêu cầu bắt buộc và chuẩn chất lượng không được giảm chỉ vì muốn giao nhanh.
+**Not every change must run the exact same test suite**, yet mandatory requirements and quality standards must not be dropped merely to ship faster.
 
-## 13. Quản lý phụ thuộc giữa nhóm như một phần của dòng công việc
+## 13. Managing Cross-Team Dependencies as Part of Workflow
 
-Khi nhiều nhóm cùng sản phẩm, **không thể loại bỏ mọi phụ thuộc**. Cần phân biệt:
+When multiple teams share a product, **not all dependencies can be eliminated**. Distinguish:
 
-- **Phụ thuộc nội tại của sản phẩm:** Tính năng mở bài cần quyền đăng ký hợp lệ.
-- **Phụ thuộc kỹ thuật do cấu trúc:** UI phải đợi một nhóm khác sửa hợp đồng API.
-- **Phụ thuộc nguồn lực:** Mọi migration đều chờ một chuyên gia duy nhất.
-- **Phụ thuộc quyết định:** Chưa rõ Product Owner muốn quy tắc nào.
-- **Phụ thuộc kiểm soát:** Phê duyệt dữ liệu hoặc bảo mật bắt buộc.
+- **Intrinsic product dependency:** Opening a lesson requires valid enrollment entitlement.
+- **Structural technical dependency:** UI must wait on another team to change an API contract.
+- **Resource dependency:** Every migration waits on a single specialist.
+- **Decision dependency:** Unclear which rule the Product Owner wants.
+- **Control dependency:** Mandatory data or security approval.
 
-Mỗi loại cần cách xử lý khác nhau. Một số có thể **giảm bằng thiết kế**, một số cần **phối hợp sớm**, và những kiểm soát bắt buộc cần đáp ứng đúng quy trình.
+Each type requires a different response. Some can be **reduced by design**, some need **early coordination**, and mandatory controls must be satisfied through proper process.
 
-### 13.1. Ma trận phụ thuộc gọn
+### 13.1. Concise Dependency Matrix
 
-| Nhu cầu | Nhóm/khả năng phụ thuộc | Tại sao cần | Bước giảm chờ |
+| Need | Dependent Team/Capability | Why Needed | Steps to Reduce Wait |
 | --- | --- | --- | --- |
-| Đăng ký khóa miễn phí | Xác thực dùng chung | Xác nhận tài khoản | Hợp đồng rõ, môi trường test tự phục vụ |
-| Xác nhận đăng ký | Dịch vụ enrollment | Trạng thái ghi dữ liệu | Contract test và kịch bản lỗi chung |
-| Mở bài đầu | Quyền truy cập nội dung | Kiểm tra quyền học | Định nghĩa sớm bất biến và dữ liệu thử |
-| Gửi email | Dịch vụ thông báo | Kênh liên lạc thêm | Quyết định email có là phần cốt lõi không |
-| Phát hành | Nền tảng/Operations | Pipeline, quyền production | Release policy, tự động hóa bước được phép |
+| Free course enrollment | Shared authentication | Verify account | Clear contract, self-service test environment |
+| Enrollment confirmation | Enrollment service | Persisted state | Contract tests and shared failure scenarios |
+| Open first lesson | Content access rights | Check study entitlement | Define invariants and test data early |
+| Send email | Notification service | Additional communication channel | Decide if email is part of the core slice |
+| Release | Platform/Operations | Pipeline, production rights | Release policy, automate permitted steps |
 
-Nên ghi **người phối hợp, thời điểm cần và điều kiện kết thúc phụ thuộc**, không chỉ vẽ đường nối giữa hai nhóm.
+Record **coordinators, needed-by timing, and dependency exit criteria**, rather than merely drawing lines between two teams.
 
-### 13.2. Dependency Board không chỉ để báo cáo
+### 13.2. A Dependency Board Is Not Just for Reporting
 
 ~~~text
-Phụ thuộc: CONTRACT-17 — trạng thái đăng ký sau timeout
-Luồng người dùng: Đăng ký -> Xác nhận -> Mở bài
-Người/nhóm cần quyết định: Product Owner + đại diện kỹ thuật liên quan
-Nhóm cần kết quả: Tiếp cận & Đăng ký
-Giới hạn thời gian: Trước khi hoàn thiện contract test của lát cắt A
-Rủi ro nếu chậm: UI có thể báo thành công giả
-Bằng chứng cần có: Ví dụ hành vi + contract test + phản hồi API
-Phương án tạm an toàn: Hiển thị trạng thái chưa xác nhận,
-                    chưa gọi feature Done nếu chưa đạt DoD
-Tình trạng: Đang làm rõ; thời điểm xem lại được thống nhất
+Dependency: CONTRACT-17 — enrollment status after timeout
+User flow: Enroll -> Confirm -> Open lesson
+Decision owners: Product Owner + relevant technical representatives
+Needing team: Discovery & Enrollment
+Timeframe: Before finalizing contract tests for slice A
+Risk if delayed: UI may show false success
+Required evidence: Behavioral examples + contract test + API response
+Safe interim option: Display unconfirmed state,
+                     do not call feature Done without DoD
+Status: Clarifying; review time agreed
 ~~~
 
-**Đừng biến dependency board thành một tầng phê duyệt mới.** Nó phải giúp tìm người ra quyết định, hành động tiếp theo và giảm hàng chờ.
+**Do not turn a dependency board into a new approval layer.** It must help locate decision-makers, next actions, and shrink queues.
 
-### 13.3. Giảm phụ thuộc theo thứ tự chi phí hợp lý
+### 13.3. Reducing Dependencies in Reasonable Cost Order
 
-1. **Làm rõ sớm:** Thống nhất contract và quy tắc nghiệp vụ trước khi code nhiều.
-2. **Chia lát cắt:** Có thể hoàn tất phần giá trị ít phụ thuộc trước?
-3. **Tăng tự phục vụ:** Test data, CI, môi trường, tài liệu/hướng dẫn phù hợp.
-4. **Chia sẻ kỹ năng:** Pair, trao đổi chuyên môn, reviewer dự phòng.
-5. **Cải thiện giao diện kỹ thuật:** API ổn định, contract tests, versioning.
-6. **Đổi ownership hoặc ranh giới:** Khi một loại phụ thuộc lặp lại và chi phí đủ lớn.
-7. **Tái tổ chức đội:** Chỉ sau khi hiểu ảnh hưởng tới con người, sản phẩm và tổ chức.
+1. **Clarify early:** Align on contracts and business rules before heavy coding.
+2. **Slice work:** Can a lower-dependency valuable part finish first?
+3. **Increase self-service:** Test data, CI, environments, appropriate docs/guides.
+4. **Share skills:** Pairing, cross-skilling, backup reviewers.
+5. **Improve technical interfaces:** Stable APIs, contract tests, versioning.
+6. **Shift ownership or boundaries:** When a dependency type recurs at high enough cost.
+7. **Reorganize teams:** Only after understanding impacts on people, product, and organization.
 
-Không nên bắt đầu bằng sơ đồ tổ chức mới khi **một contract test hoặc chính sách review phù hợp** đã có thể xử lý phần lớn trở ngại.
+Do not start with a new org chart when **a contract test or better review policy** could already remove most friction.
 
-## 14. Phối hợp giữa nhóm: đủ đồng bộ, ít bàn giao
+## 14. Cross-Team Coordination: Enough Sync, Fewer Handoffs
 
-Một tổ chức nhiều nhóm thường cần cả **cơ chế làm rõ chung** lẫn **quyền tự quyết trong nhóm**.
+A multi-team organization usually needs both **shared clarification mechanisms** and **within-team decision authority**.
 
-### 14.1. Những hoạt động phối hợp có thể hữu ích
+### 14.1. Potentially Useful Coordination Activities
 
-| Hoạt động | Mục đích | Khi nên dùng |
+| Activity | Purpose | When to Use |
 | --- | --- | --- |
-| **Refinement nhiều chuyên môn** | Làm rõ một lát cắt xuyên nhóm, rủi ro và dependencies | Trước khi bắt đầu PBI có tích hợp |
-| **Technical design hẹp** | Chốt hợp đồng API, dữ liệu, tương thích | Khi ranh giới có nguy cơ phá nhau |
-| **Đồng bộ tích hợp ngắn** | Xem CI đỏ, PR chờ và blockers liên nhóm | Khi dòng chung đang nghẽn |
-| **Review Increment có tích hợp** | Nhận phản hồi từ stakeholder về kết quả thật | Khi có phần sản phẩm đạt DoD |
-| **Platform feedback** | Biết self-service đang tạo hay loại hàng chờ | Khi nhiều nhóm dùng dịch vụ chung |
-| **Retrospective liên nhóm có chọn lọc** | Xử lý nguyên nhân lặp ở ranh giới nhóm | Khi một vấn đề không nhóm nào tự giải được |
+| **Multi-disciplinary refinement** | Clarify a cross-team slice, risks, and dependencies | Before starting PBIs requiring integration |
+| **Narrow technical design** | Lock API, data, and compatibility contracts | When boundaries risk breaking each other |
+| **Short integration sync** | Review red CI, waiting PRs, and cross-team blockers | When shared flow is congested |
+| **Integrated Increment review** | Get stakeholder feedback on real results | When product parts meet DoD |
+| **Platform feedback** | Learn whether self-service removes or creates queues | When multiple teams use shared services |
+| **Selective cross-team retrospective** | Address recurring boundary root causes | When an issue cannot be solved by one team alone |
 
-Không nhất thiết tất cả nhóm tham gia mọi cuộc họp. **Đúng người, đúng rủi ro và có quyết định/hành động** thường tốt hơn nhiều lịch họp cố định.
+Every team does not need to attend every meeting. **Right people, right risk, and concrete decisions/actions** usually beat numerous fixed recurring meetings.
 
-### 14.2. Dấu hiệu cuộc họp đang tạo thêm hàng chờ
+### 14.2. Signs Meetings Are Creating Extra Queues
 
-- Đại diện về báo cáo nhưng không có quyền quyết định.
-- Câu hỏi lặp lại vì không có contract hoặc nguồn thông tin chung.
-- Mỗi nhóm chỉ đọc status; không ai gỡ dependency.
-- Cuộc họp xuất hiện sau khi thay đổi đã viết xong và không còn dễ điều chỉnh.
-- Các vấn đề phải đợi họp tuần kế tiếp dù đang chặn CI hoặc gây lỗi dữ liệu.
+- Representatives attend to report status without decision authority.
+- Questions repeat because there is no shared contract or source of truth.
+- Teams merely read status; nobody unblocks dependencies.
+- Meetings occur after changes are already written and hard to adjust.
+- Issues must wait for next week’s meeting even while blocking CI or corrupting data.
 
-**Cải tiến:** Giao tiếp trực tiếp giữa những người chịu trách nhiệm cho quyết định cụ thể; dùng tài liệu/hợp đồng/ticket minh bạch; chỉ họp khi cần tháo gỡ điều không giải quyết được bất đồng bộ.
+**Improvement:** Direct communication among people responsible for specific decisions; transparent docs/contracts/tickets; meet only when resolving issues unsuited for asynchronous coordination.
 
-## 15. Trường hợp xuyên suốt: từ ba nhóm chức năng tới dòng giá trị học tập
+## 15. End-to-End Case: From Three Functional Teams to Learning Value Streams
 
-### 15.1. Hiện trạng giả định
+### 15.1. Hypothetical Current State
 
-Doanh nghiệp có 18 người làm sản phẩm:
+The enterprise has 18 product staff:
 
-- 6 người tập trung giao diện và ứng dụng.
-- 7 người tập trung dịch vụ và tích hợp API.
-- 5 người tập trung dữ liệu, kiểm thử tích hợp và hạ tầng.
+- 6 focused on UI and applications.
+- 7 focused on services and API integration.
+- 5 focused on data, integration testing, and infrastructure.
 
-**Con số chỉ là giả định để làm bài học**, không phải tỷ lệ nhân sự đề nghị hay mô hình nhân sự chuẩn của Scrum.
+**Numbers are hypothetical for learning**, not a recommended staffing ratio or standard Scrum headcount model.
 
-Trong một đợt phát hành:
+In one release cycle:
 
-| Luồng người dùng | Số nhóm phải sửa mã | Trở ngại đáng chú ý |
+| User Flow | Teams Required to Edit Code | Notable Obstacles |
 | --- | ---: | --- |
-| Tìm và đăng ký khóa | 3 | Hợp đồng UI/API lệch; migration chờ |
-| Mở bài đầu | 3 | Quyền học phụ thuộc dữ liệu đăng ký |
-| Xem tiến độ học | 3 | Client/backend không thống nhất phiên bản |
-| Báo cáo quản trị | 2 | Truy vấn cần phê duyệt dữ liệu |
+| Search and enroll in course | 3 | UI/API contract drift; pending migrations |
+| Open first lesson | 3 | Study access depends on enrollment data |
+| View learning progress | 3 | Client/backend version mismatch |
+| Admin reporting | 2 | Queries require data approval |
 
-Tổ chức nhận thấy các hành trình người học phải đi qua nhiều nhóm và deadline của từng nhóm khác nhau.
+The organization notices learner journeys cross multiple teams with differing team deadlines.
 
-### 15.2. Đề xuất thử mô hình theo khả năng sản phẩm
+### 15.2. Proposal to Trial a Product-Capability Model
 
-Thay vì ngay lập tức thay toàn bộ tổ chức, có thể **thử một lát cắt xuyên suốt** trước. Mô hình đích tham khảo:
+Rather than restructuring the entire organization overnight, **trial one end-to-end slice** first. Reference target model:
 
 ~~~mermaid
 flowchart TD
-    U["Người học và Product Goal"] --> T1["Nhóm Tiếp cận và Đăng ký<br/>Tìm khóa → đăng ký → xác nhận"]
-    U --> T2["Nhóm Trải nghiệm học<br/>Mở bài → học → tiếp tục"]
-    U --> T3["Nhóm Đánh giá và kết quả<br/>Kiểm tra → phản hồi"]
-    P["Nền tảng chung<br/>CI, xác thực, quan sát, môi trường"] --> T1
+    U["Learners and Product Goal"] --> T1["Discovery & Enrollment Team<br/>Find course → enroll → confirm"]
+    U --> T2["Learning Experience Team<br/>Open lesson → study → resume"]
+    U --> T3["Assessment & Outcomes Team<br/>Test → feedback"]
+    P["Shared Platform<br/>CI, auth, observability, environments"] --> T1
     P --> T2
     P --> T3
-    E["Chuyên gia hỗ trợ có mục tiêu<br/>Bảo mật, dữ liệu, accessibility"] -.-> T1
+    E["Targeted Enabling Specialists<br/>Security, data, accessibility"] -.-> T1
     E -.-> T2
     E -.-> T3
-    T1 <-->|"Hợp đồng và dữ liệu rõ"| T2
-    T2 <-->|"Hợp đồng nghiệp vụ rõ"| T3
+    T1 <-->|"Clear contracts and data"| T2
+    T2 <-->|"Clear business contracts"| T3
 ~~~
 
-Sơ đồ là **phương án giả định cần thử và điều chỉnh**, không phải khuyến nghị luôn phải chia thành đúng ba nhóm. Nếu 18 người không đủ duy trì ba nhóm cross-functional ổn định, cần chọn cấu trúc nhỏ hơn hoặc lộ trình phát triển năng lực phù hợp.
+The diagram is a **hypothetical option to trial and adapt**, not a recommendation to always split into exactly three teams. If 18 people cannot sustain three stable cross-functional teams, pick a smaller structure or phased capability roadmap.
 
-### 15.3. Dòng giá trị đầu tiên được thử
+### 15.3. First Value Stream Trialed
 
-Chọn:
+Select:
 
-> “Người học đã đăng nhập đăng ký khóa miễn phí, thấy xác nhận chính xác và mở bài đầu tiên theo quyền truy cập hợp lệ.”
+> “A logged-in learner enrolls in a free course, sees accurate confirmation, and opens the first lesson under valid access permissions.”
 
-Thử giao một **PBI/lát cắt có giá trị** với nhóm gồm các kỹ năng cần thiết, thay vì gửi ba “ticket bàn giao” cho UI, API và dữ liệu.
+Trial delivering a **valuable PBI/slice** with a team holding the needed skills, instead of sending three “handoff tickets” across UI, API, and data.
 
-**Hành vi quan trọng:**
+**Key behaviors:**
 
 ~~~gherkin
-Tính năng: Đăng ký khóa và bắt đầu học
+Feature: Course enrollment and starting study
 
-  Tình huống: Đăng ký hợp lệ và mở bài đầu
-    Cho trước người học đã đăng nhập
-    Và khóa "Java nhập môn" đang cho phép đăng ký miễn phí
-    Khi người học gửi yêu cầu đăng ký khóa
-    Thì hệ thống lưu một đăng ký hợp lệ
-    Và giao diện hiển thị đúng trạng thái đã đăng ký
-    Và người học có thể mở bài đầu theo quyền hợp lệ
+  Scenario: Valid enrollment and opening first lesson
+    Given a logged-in learner
+    And course "Intro to Java" allows free enrollment
+    When the learner submits an enrollment request
+    Then the system persists one valid enrollment
+    And the UI displays the accurate enrolled state
+    And the learner can open the first lesson with valid access
 
-  Tình huống: Hai yêu cầu đăng ký gần đồng thời
-    Cho trước người học đã đăng nhập
-    Và người học chưa có đăng ký đang có hiệu lực cho khóa
-    Khi hai yêu cầu đăng ký cùng khóa đến gần đồng thời
-    Thì hệ thống không tạo hai đăng ký đang có hiệu lực trùng nhau
-    Và phản hồi mỗi yêu cầu tuân theo hợp đồng đã thống nhất
+  Scenario: Two near-simultaneous enrollment requests
+    Given a logged-in learner
+    And the learner has no active enrollment for the course
+    When two enrollment requests for the same course arrive nearly simultaneously
+    Then the system does not create two duplicate active enrollments
+    And each response follows the agreed contract
 
-  Tình huống: Không xác nhận được kết quả lưu
-    Cho trước dịch vụ chưa thể xác nhận đăng ký đã được ghi
-    Khi người học yêu cầu đăng ký khóa
-    Thì giao diện không báo chắc chắn rằng đăng ký thành công
-    Và có cách kiểm tra trạng thái hoặc thử lại phù hợp
+  Scenario: Persistence outcome cannot be confirmed
+    Given the service cannot yet confirm enrollment persistence
+    When the learner requests course enrollment
+    Then the UI does not definitively report enrollment succeeded
+    And appropriate status-checking or retry options exist
 
-  Tình huống: Truy cập dữ liệu của tài khoản khác
-    Cho trước người học A đã đăng nhập
-    Và dữ liệu khóa đã đăng ký thuộc tài khoản B
-    Khi A cố xem hoặc sử dụng dữ liệu đăng ký của B
-    Thì hệ thống từ chối theo chính sách phân quyền
-    Và không tiết lộ thông tin riêng của B
+  Scenario: Accessing another account's data
+    Given learner A is logged in
+    And enrolled course data belongs to account B
+    When A attempts to view or use B's enrollment data
+    Then the system denies access per authorization policy
+    And discloses none of B's private information
 ~~~
 
-Các bước Gherkin là **mô tả hành vi minh họa**. Cần mã kiểm thử, dữ liệu, môi trường và kiểm tra phân quyền, tính đồng thời thực tế để biến chúng thành bằng chứng đạt DoD.
+Gherkin steps are **illustrative behavioral descriptions**. Real test code, data, environments, and actual authorization/concurrency verification are needed to turn them into DoD evidence.
 
-### 15.4. Quy tắc nào thuộc nhóm nào?
+### 15.4. Which Rules Belong to Which Team?
 
-Nhóm Đăng ký có thể chịu trách nhiệm quy tắc enrollment và xác nhận, nhóm Trải nghiệm học có thể sở hữu cách mở nội dung và tiến độ. **Quyền học** là ranh giới hai nhóm cần làm rõ sớm: hợp đồng nào cho biết người học được mở bài, cách xử lý khi đăng ký bị hủy hoặc dữ liệu chậm đồng bộ?
+The Enrollment team can own enrollment and confirmation rules, while Learning Experience owns content opening and progress. **Study entitlement** is the two-team boundary needing early clarity: which contract states a learner may open a lesson, and how are cancellations or delayed data syncs handled?
 
-Không nên để cả hai nhóm viết riêng một quy tắc quyền học rồi tự cho rằng sẽ thống nhất. Cần **một nguồn trách nhiệm và hợp đồng tiêu thụ rõ** theo kiến trúc/bối cảnh đã chọn.
+Do not let both teams independently code separate entitlement rules assuming they will align. **One source of accountability and clear consumption contracts** are needed per chosen architecture/context.
 
-### 15.5. Vai trò của nền tảng và kiểm soát chuyên môn
+### 15.5. Role of Platform and Specialist Controls
 
-Nhóm nền tảng có thể cung cấp CI, môi trường thử tự phục vụ và xác thực dùng chung; chuyên gia bảo mật hỗ trợ các trường hợp nhạy cảm. Nhóm tạo luồng người dùng **vẫn phải tích hợp, kiểm chứng và sở hữu chất lượng của phần mình**.
+The platform team can provide CI, self-service test environments, and shared auth; security specialists assist on sensitive cases. Teams building user flows **still must integrate, verify, and own the quality of their work**.
 
-Đặc biệt, nếu có dữ liệu cá nhân hoặc quyền học, không được tự ý bỏ phê duyệt bắt buộc để “làm nhóm end-to-end hơn”.
+Especially with personal data or study access, mandatory approvals must never be bypassed just to make a team “more end-to-end.”
 
-## 16. Chuyển đổi có trách nhiệm: thử một dòng giá trị trước khi đổi cả tổ chức
+## 16. Responsible Transition: Trial One Value Stream Before Reorganizing Everything
 
-Tái tổ chức là một thay đổi lớn đối với con người, kiến thức miền, hệ thống và các mối quan hệ. **Không nên đổi tên hàng loạt team, chuyển repository và đổi sơ đồ quản lý cùng lúc** rồi kỳ vọng phụ thuộc biến mất.
+Reorganizing is a major change for people, domain knowledge, systems, and relationships. **Do not rename every team, move repositories, and rewrite reporting lines at once** expecting dependencies to vanish.
 
-Một lộ trình thử nghiệm có thể đi theo sáu giai đoạn:
+A trial roadmap can follow six phases:
 
-### 16.1. Giai đoạn 1 — Lấy đường cơ sở
+### 16.1. Phase 1 — Establish a Baseline
 
-Trong những tuần đầu, quan sát một số PBI xuyên nhóm:
+Over initial weeks, observe several cross-team PBIs:
 
-- **Cycle Time:** Từ khi bắt đầu đến khi đạt Done theo cùng ranh giới.
-- **Work Item Age:** Các item chưa Done đang già đi ở đâu?
-- **WIP:** Có bao nhiêu việc cùng mở?
-- **Blocked Time:** Chờ review, dữ liệu, môi trường và nhóm khác bao lâu?
-- **Số và loại handoff:** Chuyển trách nhiệm vì kỹ năng, quyền hay thiết kế?
-- **Defect sau tích hợp/phát hành:** Có lỗi hợp đồng, phân quyền hoặc dữ liệu không?
-- **Outcome người dùng:** Đăng ký có thành công và người học có mở bài đầu không?
+- **Cycle Time:** Start to Done within the same boundary.
+- **Work Item Age:** Where are un-Done items aging?
+- **WIP:** How many items are open concurrently?
+- **Blocked Time:** How long waiting on reviews, data, environments, and other teams?
+- **Count and type of handoffs:** Transfers due to skill, authority, or design?
+- **Post-integration/release defects:** Any contract, permission, or data bugs?
+- **User outcome:** Did enrollments succeed and did learners open the first lesson?
 
-Chỉ đếm số handoff chưa đủ: một handoff có thể cần thiết để kiểm soát an toàn, trong khi một thay đổi hợp đồng kéo dài nhiều ngày mới đáng ưu tiên giải quyết.
+Counting handoffs alone is insufficient: one handoff may be a necessary safety check, while a multi-day contract stall deserves priority attention.
 
-### 16.2. Giai đoạn 2 — Chọn một lát cắt giá trị
+### 16.2. Phase 2 — Pick One Value Slice
 
-Chọn luồng có giá trị rõ, đủ nhỏ để thử và có những trở ngại thực tế cần học. Ví dụ đăng ký khóa miễn phí và mở bài đầu. Không bắt đầu từ một dự án kiến trúc nội bộ không có người dùng hay quyết định sản phẩm rõ ràng, trừ khi rủi ro kỹ thuật chính là vấn đề cần giải quyết.
+Pick a flow with clear value, small enough to trial, containing real obstacles to learn from—such as free enrollment and opening the first lesson. Do not start with an internal architecture project lacking users or clear product decisions, unless technical risk itself is the main issue to solve.
 
-### 16.3. Giai đoạn 3 — Gom đủ năng lực trong nhóm thử
+### 16.3. Phase 3 — Assemble Sufficient Capability in the Trial Team
 
-Chọn những người cần thiết cho UI, API, dữ liệu, kiểm thử và hiểu biết vận hành để cùng hoàn tất lát cắt. Có thể **pairing, trao đổi chuyên môn, hỗ trợ theo thời gian ngắn** khi chưa thể tạo nhóm ổn định ngay.
+Include people needed for UI, API, data, testing, and operational awareness to finish the slice together. **Pairing, cross-skilling, or short-term support** can bridge gaps before stable teams form.
 
-Đừng biến thử nghiệm thành “đội dự án tạm mượn người” kéo dài mà mọi thành viên vẫn bị đánh giá và ưu tiên theo phòng ban cũ. Nếu nhân sự chỉ được cấp 10% thời gian và luôn bị gọi về, hàng chờ vẫn còn.
+Do not turn the trial into a prolonged “borrowed-staff project team” where members are still evaluated and prioritized by old departments. If people get only 10% allocation and keep getting pulled back, queues remain.
 
-### 16.4. Giai đoạn 4 — Làm rõ quyền và hợp đồng
+### 16.4. Phase 4 — Clarify Rights and Contracts
 
-Trước khi bắt đầu, cần rõ:
+Before starting, make clear:
 
-- Ai làm rõ Product Backlog và thứ tự ưu tiên?
-- Ai có quyền thay đổi API/dữ liệu và ai review?
-- Những tiêu chí DoD chung áp dụng?
-- Khi có incident, ai ứng cứu và ai phối hợp?
-- Dịch vụ platform nào tự phục vụ, dịch vụ nào bắt buộc cần phê duyệt?
-- Quy tắc nào được chia sẻ giữa nhóm Đăng ký và nhóm Trải nghiệm học?
+- Who clarifies the Product Backlog and priority order?
+- Who has authority to change APIs/data and who reviews?
+- Which shared DoD criteria apply?
+- When an incident hits, who responds and who coordinates?
+- Which platform services are self-service and which require mandatory approval?
+- Which rules are shared between Enrollment and Learning Experience?
 
-Những câu trả lời này có thể ghi trong **working agreement/Team API** ngắn. Đó là công cụ tự chọn, không phải một artifact bắt buộc của Scrum.
+Answers can sit in a concise **working agreement/Team API**. That is an optional tool, not a mandatory Scrum artifact.
 
-### 16.5. Giai đoạn 5 — Giao một vài lát cắt và đo
+### 16.5. Phase 5 — Deliver a Few Slices and Measure
 
-Thực hiện PR nhỏ, tích hợp thường xuyên, xem blocker sớm, thu phản hồi của người học và đối chiếu DoD. Không cần chờ tái tổ chức hoàn tất mới đưa một Increment đủ chất lượng vào sử dụng theo chính sách.
+Use small PRs, integrate frequently, inspect blockers early, gather learner feedback, and check against DoD. There is no need to wait for a full reorganization to put a quality-compliant Increment into use per policy.
 
-### 16.6. Giai đoạn 6 — Quyết định mở rộng, điều chỉnh hoặc dừng
+### 16.6. Phase 6 — Decide to Expand, Adjust, or Stop
 
-Sau một vài chu kỳ phù hợp:
+After a suitable number of cycles:
 
-- **Giữ/mở rộng** nếu nhóm giảm chờ và đạt chất lượng/outcome tốt mà không tạo thêm rủi ro.
-- **Điều chỉnh** nếu thiếu kỹ năng hoặc ranh giới product khiến phụ thuộc chưa giảm.
-- **Dừng hoặc đổi cách thử** nếu chi phí chuyển đổi quá lớn, tác dụng phụ xấu hoặc giả định ban đầu không đúng.
+- **Keep/expand** if the team cuts wait times and hits quality/outcomes without adding risk.
+- **Adjust** if skill gaps or product boundaries kept dependencies high.
+- **Stop or pivot** if transition cost is excessive, side effects harm delivery, or initial assumptions fail.
 
-Không nên xem việc dừng một mô hình tổ chức chưa hiệu quả là “Agile thất bại”. **Học từ thử nghiệm và thay đổi quyết định theo bằng chứng chính là tính thích ứng**.
+Stopping an ineffective organizational model should not be viewed as “Agile failed.” **Learning from experiments and changing decisions based on evidence is adaptability itself.**
 
-## 17. Working agreement và Team API giảm chi phí phối hợp
+## 17. Working Agreements and Team APIs Lower Coordination Costs
 
-Khi tổ chức có nhiều nhóm, một **Team API** hoặc thỏa thuận cộng tác ngắn có thể giúp người khác biết nhóm phục vụ luồng nào, cung cấp gì và tương tác thế nào. Đây là **kỹ thuật quản lý tự chọn**.
+When an organization has multiple teams, a concise **Team API** or collaboration agreement helps others know which stream a team serves, what it provides, and how to interact. This is an **optional management technique**.
 
-### 17.1. Mẫu Team API cho nhóm Đăng ký
+### 17.1. Sample Team API for the Enrollment Team
 
 ~~~text
-Nhóm: Tiếp cận và Đăng ký
+Team: Discovery & Enrollment
 
-Người dùng/luồng giá trị:
-  Người học tìm khóa -> đăng ký -> xác nhận trạng thái.
+Users/value stream:
+  Learner finds course -> enrolls -> confirms status.
 
-Kết quả đang theo đuổi:
-  Người học có thể đăng ký hợp lệ, không thấy thành công giả,
-  và biết cách bắt đầu bài đầu tiên.
+Outcome pursued:
+  Learners can validly enroll, never see false success,
+  and know how to start the first lesson.
 
-Ranh giới chịu trách nhiệm:
-  Quy tắc enrollment, trạng thái đăng ký, hợp đồng API liên quan;
-  phối hợp với nhóm Trải nghiệm học về quyền mở nội dung.
+Scope of responsibility:
+  Enrollment rules, enrollment states, related API contracts;
+  coordinate with Learning Experience on content-opening permissions.
 
-Những gì nhóm cung cấp cho nhóm khác:
-  Hợp đồng đăng ký, trạng thái theo quyền phù hợp;
-  tài liệu ví dụ nghiệp vụ và contract tests.
+What the team provides to others:
+  Enrollment contracts, properly authorized statuses;
+  business example docs and contract tests.
 
-Phụ thuộc nền tảng:
-  Xác thực, CI, môi trường test, quan sát và phát hành chung.
+Platform dependencies:
+  Shared authentication, CI, test environments, observability, and release.
 
-Chất lượng:
-  Tuân thủ DoD của sản phẩm và chuẩn tổ chức áp dụng.
+Quality:
+  Adheres to product DoD and applicable organizational standards.
 
-Cách yêu cầu hỗ trợ:
-  Nêu câu hỏi/đầu ra cần, mức khẩn, người liên quan;
-  trao đổi trực tiếp khi quyết định xuyên ranh giới.
+How to request support:
+  State question/output needed, urgency, stakeholders;
+  talk directly for cross-boundary decisions.
 
-Chính sách thay đổi hợp đồng:
-  Đánh giá consumer, kiểm thử tương thích;
-  thống nhất migration khi có dữ liệu hoặc API thay đổi.
+Contract change policy:
+  Assess consumers, test compatibility;
+  align migrations when data or APIs change.
 
-Ứng cứu và escalation:
-  Theo quy trình incident, quyền vận hành và người chịu trách nhiệm.
+Incident response and escalation:
+  Follow incident process, operational rights, and accountable owners.
 
-Điểm xem lại:
-  Khi thay đổi ranh giới sản phẩm hoặc phát sinh dependency lặp lại.
+Review trigger:
+  When product boundaries shift or recurring dependencies appear.
 ~~~
 
-### 17.2. Team API không được biến thành hàng rào
+### 17.2. Team APIs Must Not Become Fences
 
-Nếu nhóm sản phẩm phải tạo ticket chờ ba ngày chỉ để hỏi nghĩa một trạng thái API, bản thỏa thuận có thể đang tạo thêm bureaucracy. Team API nên làm **liên hệ dễ hơn và giới hạn kỳ vọng rõ hơn**, không thay thế cộng tác trực tiếp khi cần.
+If a product team must file a ticket and wait three days just to ask what an API status means, the agreement may be adding bureaucracy. A Team API should make **contact easier and expectations clearer**, not replace direct collaboration when needed.
 
-### 17.3. Thống nhất chính sách “hỗ trợ hay bàn giao?”
+### 17.3. Aligning on “Support or Handoff?” Policies
 
-| Tình huống | Cách tương tác nên cân nhắc |
+| Situation | Interaction Approach to Consider |
 | --- | --- |
-| Một lần làm rõ hợp đồng API nhỏ | Trao đổi trực tiếp với người liên quan, cập nhật contract test |
-| Thiếu kỹ năng test đồng thời | Pair/enablement có thời hạn và chuyển giao kiến thức |
-| Nền tảng cung cấp môi trường | Self-service có tài liệu và hỗ trợ khi lỗi |
-| Vấn đề bảo mật nghiêm trọng | Phối hợp chuyên gia và quy trình có thẩm quyền |
-| Thay đổi schema dùng chung nhiều nhóm | Thiết kế tương thích, migration và kiểm thử phối hợp |
-| Một thay đổi phải chờ đi chờ lại cùng nhóm | Phân tích ranh giới sở hữu và quyết định tổ chức/kỹ thuật |
+| Small API contract clarification | Direct talk with relevant people, update contract test |
+| Missing concurrency testing skill | Timeboxed pairing/enablement and knowledge transfer |
+| Platform environment provisioning | Self-service with docs and support on failures |
+| Severe security concern | Collaborate with specialists and authorized process |
+| Schema change shared across teams | Compatible design, migration, and coordinated testing |
+| Repeated waits on the same team | Analyze ownership boundaries and org/tech decisions |
 
-## 18. Quản lý năng lực và kỹ năng trong nhóm đa chức năng
+## 18. Managing Capabilities and Skills in Cross-Functional Teams
 
-Một nhóm hướng giá trị cần đủ năng lực, nhưng không thể biến mọi người thành chuyên gia mọi thứ trong một Sprint.
+A value-aligned team needs sufficient capability, yet cannot turn everyone into an expert in everything inside one Sprint.
 
-### 18.1. Lập bản đồ năng lực thay vì chỉ đếm chức danh
+### 18.1. Map Capabilities Rather Than Only Counting Job Titles
 
-| Năng lực | Có người thực hiện ổn định? | Có người hỗ trợ/học tiếp? | Rủi ro |
+| Capability | Stable Practitioner? | Backup/Learning in Progress? | Risk |
 | --- | --- | --- | --- |
-| Trải nghiệm và accessibility | Có | Cần tăng kỹ năng kiểm thử tự động | Người mới gặp rào cản sử dụng |
-| API và quy tắc đăng ký | Có | Có người học qua pairing | Phụ thuộc một người với logic khó |
-| Tính nhất quán dữ liệu | Có nhưng phân tán | Chuyên gia DB hỗ trợ theo rủi ro | Migration và concurrency test chờ |
-| Kiểm thử tích hợp | Chưa đủ ổn định | Cần test fixtures và CI | Bug lộ muộn |
-| Quan sát vận hành | Có công cụ chung | Cần hiểu tín hiệu sản phẩm | Không biết kết quả sau deploy |
-| Bảo mật/quyền dữ liệu | Có chính sách tổ chức | Chuyên gia hỗ trợ và phê duyệt | Rủi ro truy cập trái phép |
+| UX and accessibility | Yes | Needs stronger automated testing skills | New users hit usability barriers |
+| API and enrollment rules | Yes | Someone learning via pairing | Single-person dependency on complex logic |
+| Data consistency | Yes, distributed | DB specialist supports by risk | Migrations and concurrency tests wait |
+| Integration testing | Not yet stable | Needs test fixtures and CI | Bugs surface late |
+| Operational observability | Shared tools exist | Need to understand product signals | Post-deploy impact unknown |
+| Security/data rights | Org policy exists | Specialist support and approvals | Unauthorized access risk |
 
-Đây là bảng **đánh giá giả định** để thảo luận, không phải chấm điểm cá nhân. Không nên lưu thông tin năng lực nhạy cảm ngoài phạm vi được phép hoặc dùng ma trận để công khai xếp hạng con người.
+This is a **hypothetical assessment table** for discussion, not individual grading. Sensitive capability data must not be stored outside authorized scope or used to publicly rank people.
 
-### 18.2. Phát triển kỹ năng hình chữ T
+### 18.2. Developing T-Shaped Skills
 
-**T-shaped skills** thường được hiểu là một người có chuyên môn sâu ở một vùng và đủ hiểu biết rộng để phối hợp với các lĩnh vực lân cận.
+**T-shaped skills** generally mean deep expertise in one area combined with broad enough understanding to collaborate across adjacent domains.
 
-Ví dụ Developer backend có thể hiểu cách chạy integration test và đọc lỗi giao diện, nhưng không cần thay thế chuyên gia thiết kế trải nghiệm trong mọi tình huống.
+For instance, a backend Developer can understand how to run integration tests and read UI errors without needing to replace a UX designer in every scenario.
 
-Cách phát triển năng lực:
+Ways to build capability:
 
-1. Pair ở những thay đổi xuyên ranh giới.
-2. Tham gia review và thiết kế API cùng nhau.
-3. Ghi tài liệu ngắn về bất biến dữ liệu quan trọng.
-4. Luân phiên xử lý công việc phù hợp dưới sự hỗ trợ.
-5. Dùng enabling team trong thời gian giới hạn.
-6. Đầu tư công cụ self-service để giảm lệ thuộc chuyên môn không cần thiết.
+1. Pair on cross-boundary changes.
+2. Join API reviews and design together.
+3. Keep concise notes on critical data invariants.
+4. Rotate suitable work under guidance.
+5. Use enabling teams for bounded periods.
+6. Invest in self-service tools to reduce needless specialist bottlenecks.
 
-### 18.3. Tránh tối ưu mức sử dụng 100% của mọi chuyên gia
+### 18.3. Avoid Optimizing 100% Utilization of Every Specialist
 
-Nếu một chuyên gia data luôn có 100% lịch đầy, mọi thay đổi cần dữ liệu sẽ phải chờ. Nhóm có thể cần **năng lực dự phòng cho review, sự cố và hỗ trợ**.
+If a data specialist has a 100% packed schedule, every change touching data must wait. Teams may need **buffer capacity for reviews, incidents, and support**.
 
-Điều này không có nghĩa cố ý để người khác nhàn rỗi; mục tiêu là **dòng giá trị có khả năng phản hồi**, không chỉ tối đa hóa thời gian bận của từng cá nhân.
+This does not mean deliberately keeping people idle; the goal is a **responsive value stream**, not maximizing each individual’s busy time.
 
-### 18.4. Nhóm ổn định thường thuận lợi cho học hỏi lâu dài
+### 18.4. Stable Teams Usually Support Long-Term Learning
 
-Luân chuyển nhân sự liên tục qua các dự án có thể khiến tri thức sản phẩm, quan hệ cộng tác và khả năng làm việc chung không tích lũy được. Nhóm tương đối ổn định có thể cải thiện việc dự báo, hiểu người dùng và chất lượng. Tuy nhiên, không nên giữ cấu trúc bất biến khi sản phẩm đã thay đổi hướng lớn.
+Constantly shuffling staff across projects prevents product knowledge, working trust, and shared fluency from accumulating. Relatively stable teams improve forecasting, user understanding, and quality. However, structures should not stay frozen once the product shifts major direction.
 
-**Ưu tiên ổn định đủ để học, linh hoạt đủ để thích ứng** thay vì xem một trong hai là mục tiêu tuyệt đối.
+**Prioritize enough stability to learn and enough flexibility to adapt**, rather than treating either as an absolute goal.
 
-## 19. Phụ thuộc nào cần loại bỏ, phụ thuộc nào cần quản lý?
+## 19. Which Dependencies to Eliminate and Which to Manage?
 
-Không phải mọi dạng chia sẻ đều xấu. Một nhóm tự xây lại xác thực, pipeline và observability sẽ tạo trùng lặp và rủi ro lớn.
+Not every form of sharing is bad. Having every team rebuild authentication, pipelines, and observability creates huge duplication and risk.
 
-### 19.1. Bốn lựa chọn ứng xử
+### 19.1. Four Response Options
 
-| Phụ thuộc | Cách xử lý có thể hợp lý | Bằng chứng để đánh giá |
+| Dependency | Potentially Reasonable Approach | Evidence to Evaluate |
 | --- | --- | --- |
-| **Có thể loại bỏ bằng ranh giới nhóm** | Đưa kỹ năng và trách nhiệm gần cùng dòng giá trị | Handoff và blocked time giảm |
-| **Có thể loại bỏ bằng nền tảng tự phục vụ** | Xây khả năng dùng chung qua API/tool rõ | Ít yêu cầu hỗ trợ thủ công hơn |
-| **Cần phối hợp tạm thời** | Pair/collaboration để học hoặc chuyển đổi | Sau một thời gian nhóm có thể tự xử lý phần thường ngày |
-| **Bắt buộc vì rủi ro/quy định** | Làm sớm, chuẩn hóa đầu vào và dùng quyền đúng | Tuân thủ mà không tạo chờ đợi không cần thiết |
+| **Removable via team boundaries** | Bring skills and ownership closer to the same value stream | Handoffs and blocked time decline |
+| **Removable via self-service platform** | Build shared capability behind clear APIs/tools | Fewer manual support tickets |
+| **Needs temporary collaboration** | Pair/collaborate to learn or transition | Over time, the team handles routine cases independently |
+| **Mandatory due to risk/regulation** | Engage early, standardize inputs, use proper authority | Compliance without needless waiting |
 
-### 19.2. Đừng dùng “không phụ thuộc nhóm khác” làm KPI tuyệt đối
+### 19.2. Do Not Make “Zero Dependencies on Other Teams” an Absolute KPI
 
-Một nhóm dòng giá trị tốt vẫn phụ thuộc nền tảng xác thực, mạng, dữ liệu hoặc bên cung cấp dịch vụ ngoài. Mục tiêu là **giảm những tương tác chờ đợi gây cản trở việc giao giá trị**, đồng thời quản trị đúng các phụ thuộc cần thiết.
+A healthy value-stream team still relies on shared auth, networks, data, or external service providers. The goal is **reducing waiting interactions that impede value delivery**, while properly governing necessary dependencies.
 
-### 19.3. Đặt câu hỏi về chi phí phối hợp
+### 19.3. Question Coordination Costs
 
-Với mỗi dependency lặp lại:
+For each recurring dependency:
 
-- Nó xảy ra bao nhiêu lần một tháng?
-- Mỗi lần gây chờ bao lâu và chặn bao nhiêu item?
-- Nếu loại bỏ cần thay kiến trúc hoặc quyền sở hữu bao nhiêu?
-- Rủi ro an toàn hoặc dữ liệu khi phân tán trách nhiệm là gì?
-- Có giải pháp trung gian rẻ hơn, ví dụ contract test hay training?
-- Khi nào chi phí tổ chức thay đổi sẽ được bù bởi giá trị tăng?
+- How many times per month does it occur?
+- How long does each wait last and how many items does it block?
+- How much architecture or ownership change would removing it cost?
+- What safety or data risks arise if responsibility is split?
+- Is there a cheaper middle ground, like contract tests or training?
+- When would organizational change costs pay back via increased value?
 
-Không nên bịa **ROI chắc chắn** từ vài số liệu rời rạc. Có thể lập giả thuyết, thử nhỏ rồi đo trước/sau.
+Do not fabricate a **certain ROI** from scattered numbers. Form a hypothesis, run a small trial, and measure before/after.
 
-## 20. Đo hiệu quả tổ chức theo giá trị xuyên suốt
+## 20. Measuring Organizational Effectiveness by End-to-End Value
 
-Nếu nhóm chỉ được thưởng theo **số PBI mỗi nhóm Done**, họ có thể chia việc thành nhiều phần nhỏ để tăng số. Nếu được thưởng theo **số deploy**, họ có thể deploy những thay đổi không có giá trị. Chỉ số phải hướng tới kết quả sản phẩm, dòng công việc và chất lượng.
+If teams are rewarded solely on **PBIs Done per team**, they may split work into tiny pieces to inflate numbers. If rewarded on **deployment counts**, they may deploy valueless changes. Metrics must point toward product outcomes, workflow, and quality.
 
-### 20.1. Nhóm chỉ số theo câu hỏi
+### 20.1. Grouping Metrics by Question
 
-| Câu hỏi | Chỉ số/tín hiệu nên cân nhắc | Guardrail |
+| Question | Metrics/Signals to Consider | Guardrails |
 | --- | --- | --- |
-| Người học có nhận giá trị sớm hơn? | Lead time từ nhu cầu được chọn tới Increment Done hoặc sử dụng theo ranh giới rõ | Chất lượng, giá trị thật |
-| Công việc có bớt chờ? | Blocked time, Work Item Age, Cycle Time theo loại PBI | Không đổi nhãn để loại WIP |
-| Phụ thuộc giữa nhóm đã giảm? | Số lần chờ nhóm khác, thời gian chờ, tỷ lệ PBI cần handoff | Không bỏ kiểm soát bắt buộc |
-| Khả năng hoàn tất có ổn định? | Throughput, phân bố Cycle Time, WIP | DoD được giữ nhất quán |
-| Tích hợp có đáng tin? | CI lead time, contract test failures, integration defects | Không bỏ test bắt buộc |
-| Người dùng có bắt đầu học? | Activation 7 ngày theo cohort phù hợp | Lỗi mở bài, dữ liệu, quyền truy cập |
-| Có tạo rủi ro vận hành? | Incident, thời gian phát hiện/khôi phục, lỗi dữ liệu | Không giảm nghĩa vụ an toàn |
-| Nhóm có năng lực bền vững? | Nút nghẽn chuyên gia, phản hồi định tính, mức gián đoạn | Không biến metric thành giám sát cá nhân |
+| Do learners get value sooner? | Lead time from need selection to Increment Done or usage within clear boundary | Quality, real value |
+| Is work waiting less? | Blocked time, Work Item Age, Cycle Time by PBI type | No relabeling to exclude WIP |
+| Have cross-team dependencies shrunk? | Cross-team waits, wait duration, % PBIs needing handoffs | No dropping mandatory controls |
+| Is completion capability steady? | Throughput, Cycle Time distribution, WIP | DoD held consistent |
+| Is integration trustworthy? | CI lead time, contract test failures, integration defects | No skipping critical tests |
+| Are users starting study? | 7-day activation by appropriate cohort | Lesson-open errors, data, permissions |
+| Is operational risk rising? | Incidents, detection/recovery time, data errors | No lowering safety obligations |
+| Is team capacity sustainable? | Specialist bottlenecks, qualitative feedback, interruption rate | Never turn metrics into personal surveillance |
 
-### 20.2. Ví dụ so sánh một thử nghiệm theo dòng giá trị
+### 20.2. Example Comparing a Value-Stream Experiment
 
-Giả sử nhóm chọn **10 PBI tương đồng trước** và **10 PBI tương đồng sau** khi thử cách phối hợp, với cách tính ngày làm việc và DoD giống nhau.
+Suppose the team picks **10 comparable PBIs before** and **10 comparable PBIs after** trying the new coordination approach, using identical working-day rules and DoD.
 
-| Chỉ số minh họa | Trước | Sau | Giới hạn diễn giải |
+| Illustrative Metric | Before | After | Interpretation Limits |
 | --- | ---: | ---: | --- |
-| Trung vị Cycle Time | 12 ngày | 8 ngày | Cần kiểm tra kích thước/loại item và WIP còn dở |
-| Trung vị thời gian chờ nhóm khác | 5 ngày | 2 ngày | Kiểm tra trạng thái blocked được ghi nhất quán |
-| Số nhóm phải cùng sửa mã cho một PBI điển hình | 3 | 1–2 | Số nhóm không tự biểu thị độ phức tạp |
-| PBI đã Done trong mẫu | 10 | 10 | Không chứng minh throughput tăng nếu kỳ quan sát khác |
-| Lỗi tích hợp được phát hiện muộn | 4 | 1 | Mẫu nhỏ; cần kiểm tra mức độ nghiêm trọng |
-| Activation người học sau đăng ký | Chưa đo | Chưa đo | Không thể kết luận đã tăng giá trị người dùng |
+| Median Cycle Time | 12 days | 8 days | Must check item size/type and remaining WIP |
+| Median cross-team wait time | 5 days | 2 days | Verify blocked status is logged consistently |
+| Teams editing code per typical PBI | 3 | 1–2 | Team count alone does not indicate complexity |
+| Done PBIs in sample | 10 | 10 | Does not prove higher throughput if period differs |
+| Late-found integration defects | 4 | 1 | Small sample; must check severity |
+| Post-enrollment learner activation | Not measured | Not measured | Cannot conclude user value increased |
 
-**Các số chỉ là giả định phục vụ bài học**, không phải kết quả đo trong hệ thống thực. Dù Cycle Time giảm 4 ngày và thời gian chờ giảm 3 ngày, chưa thể tuyên bố việc đổi mô hình nhóm là **nguyên nhân duy nhất**. Đồng thời, chưa có outcome người dùng thì chưa khẳng định giá trị sản phẩm tăng.
+**Numbers are hypothetical for learning**, not measurements from a real system. Even though Cycle Time fell by 4 days and waits by 3 days, one cannot claim the team-model change was the **sole cause**. Moreover, without user outcomes, higher product value is not yet proven.
 
-### 20.3. Từ đo tốc độ tới học hỏi sản phẩm
+### 20.3. From Measuring Speed to Product Learning
 
-Giả sử sau thay đổi, người học đăng ký dễ hơn nhưng không mở bài đầu. Nhóm có thể đã tối ưu luồng phát triển mà **giải quyết sai vấn đề người dùng**. Product Owner và Developers cần xem activation, phản hồi và lỗi mở bài để điều chỉnh Product Backlog.
+Suppose after the change, learners enroll more easily yet still do not open the first lesson. Teams may have optimized the delivery flow while **solving the wrong user problem**. The Product Owner and Developers must examine activation, feedback, and lesson-opening errors to adjust the Product Backlog.
 
-Đo end-to-end nghĩa là nhìn **cả kết quả giao phần mềm lẫn kết quả sử dụng**, không nhầm một trong hai với toàn bộ giá trị.
+Measuring end-to-end means looking at **both software delivery results and usage outcomes**, never mistaking either one for total value.
 
-### 20.4. Cẩn trọng khi dùng flow metrics
+### 20.4. Caution When Using Flow Metrics
 
-Work Item Age và Cycle Time cần định nghĩa **điểm bắt đầu, Done, loại item, đơn vị thời gian và trạng thái Blocked**. Nếu trước/sau tổ chức lại làm thay đổi workflow, có thể không so sánh trực tiếp.
+Work Item Age and Cycle Time require defining **start point, Done point, item type, time unit, and Blocked states**. If a reorganization alters the workflow, before/after numbers may not compare directly.
 
-**SLE** là kỳ vọng thời gian hoàn tất theo cách định nghĩa, không phải SLA hợp đồng hoặc lời hứa mọi item xong đúng hạn. **Little's Law** nối các đại lượng trung bình trong điều kiện phù hợp, không dự báo chắc chắn một item cụ thể hoặc phần trăm hoàn thành.
+**SLE** is an expected completion timeframe as defined—not a contractual SLA or promise every item finishes on time. **Little’s Law** links long-run averages under valid conditions—not a guarantee for any single item or completion percentile.
 
-## 21. Theo dõi kết quả sản phẩm để kiểm tra ranh giới nhóm
+## 21. Tracking Product Outcomes to Validate Team Boundaries
 
-Tổ chức theo dòng giá trị nên giúp nhóm nhận phản hồi về phần họ tạo ra.
+Value-stream organization should help teams receive feedback on what they build.
 
-### 21.1. Ví dụ hành trình và tín hiệu
+### 21.1. Journey and Signal Example
 
 ~~~text
-Xem danh mục khóa
-  -> Xem chi tiết
-  -> Đăng ký hợp lệ
-  -> Mở bài đầu
-  -> Tiếp tục học
-  -> Hoàn thành mục tiêu học
+Browse course catalog
+  -> View details
+  -> Valid enrollment
+  -> Open first lesson
+  -> Resume learning
+  -> Achieve learning goal
 ~~~
 
-| Giai đoạn | Câu hỏi outcome | Tín hiệu có thể dùng |
+| Stage | Outcome Question | Potential Signals |
 | --- | --- | --- |
-| Tìm khóa | Người học có tìm đúng khóa phù hợp? | Task success/usability test |
-| Đăng ký | Có hoàn tất đăng ký hợp lệ, không báo sai? | Conversion và lỗi đăng ký |
-| Mở bài | Người học đã bắt đầu học thực sự? | Activation trong khoảng đã định nghĩa |
-| Tiếp tục học | Trải nghiệm có ổn định qua nhiều thiết bị? | Lỗi khôi phục tiến độ, phản hồi |
-| Hoàn thành mục tiêu | Người học có đạt kết quả mong muốn? | Retention/learning outcome theo bối cảnh |
+| Find course | Do learners find the right course? | Task success/usability tests |
+| Enroll | Do valid enrollments finish without false messages? | Conversion and enrollment errors |
+| Open lesson | Do learners actually start studying? | Activation within a defined window |
+| Resume learning | Is the experience stable across devices? | Progress-recovery errors, feedback |
+| Achieve goal | Do learners reach desired learning results? | Contextual retention/learning outcomes |
 
-**Một nhóm có thể góp phần vào nhiều outcome và một outcome có thể chịu ảnh hưởng từ nhiều nhóm.** Không nên biến attribution thành trò chơi phân chia điểm công.
+**One team may contribute to multiple outcomes, and one outcome may be shaped by multiple teams.** Attribution should never become a game of splitting credit points.
 
-### 21.2. Tránh chia chỉ số khiến trải nghiệm bị cắt đoạn
+### 21.2. Avoid Splitting Metrics in Ways That Fragment Experience
 
-Nếu nhóm Đăng ký chỉ theo conversion và nhóm Trải nghiệm học chỉ theo số lượt mở bài, khoảng giữa hai bước có thể bị bỏ quên: người học đăng ký xong nhưng không biết mở bài ở đâu.
+If Enrollment tracks only conversion and Learning Experience tracks only lesson opens, the gap between the two steps can be forgotten: learners finish enrolling yet cannot figure out where to open the lesson.
 
-Giải pháp có thể là **cùng nhìn một hành trình** và thống nhất hợp đồng giữa nhóm, thay vì ép một metric chung để xếp hạng. Product Goal và nghiên cứu người dùng giúp giữ hướng.
+A solution is **viewing one shared journey together** and aligning inter-team contracts rather than forcing one shared metric for ranking. The Product Goal and user research keep alignment.
 
-## 22. Quy trình phối hợp khi một user story thực sự cần nhiều nhóm
+## 22. Coordination Process When a User Story Truly Spans Multiple Teams
 
-Dù tổ chức đã theo giá trị, vẫn có PBI trải qua hai hoặc ba nhóm. Ví dụ thay đổi quy tắc **đăng ký lại sau khi hủy** có thể ảnh hưởng dịch vụ enrollment, quyền mở bài và thông báo.
+Even in value-aligned organizations, some PBIs cross two or three teams. For instance, changing rules for **re-enrolling after cancellation** can touch enrollment, lesson-opening permissions, and notifications.
 
-Một quy trình phối hợp gọn:
+A lean coordination flow:
 
 ~~~mermaid
 flowchart TD
-    A["PBI và kết quả người dùng"] --> B["Làm rõ ví dụ nghiệp vụ chung"]
-    B --> C["Nhận diện ranh giới, quyền và rủi ro"]
-    C --> D["Thống nhất hợp đồng nhỏ/đường tích hợp"]
-    D --> E["Các thay đổi tương thích được tích hợp sớm"]
-    E --> F{"Kiểm thử ranh giới và DoD đạt?"}
-    F -->|"Chưa"| G["Cùng điều tra, sửa phần tương tác"]
+    A["PBI and user outcome"] --> B["Clarify shared business examples"]
+    B --> C["Identify boundaries, permissions, and risks"]
+    C --> D["Agree on small contract/integration path"]
+    D --> E["Compatible changes integrated early"]
+    E --> F{"Boundary tests and DoD passed?"}
+    F -->|"Not yet"| G["Investigate together, fix interactions"]
     G --> E
-    F -->|"Có"| H["Increment có thể dùng"]
-    H --> I["Quan sát outcome và cải tiến"]
+    F -->|"Yes"| H["Usable Increment"]
+    H --> I["Observe outcomes and improve"]
 ~~~
 
-### 22.1. Bước 1 — Cùng hiểu hành vi
+### 22.1. Step 1 — Shared Behavioral Understanding
 
-Tổ chức trao đổi ngắn với người hiểu nghiệp vụ, Developers ở các ranh giới cần thiết và kiểm thử. Dùng ví dụ cụ thể:
+Hold a brief session with business domain owners, Developers at relevant boundaries, and testers. Use concrete examples:
 
-- Người học hủy rồi đăng ký lại: quyền mở bài phải phản ánh trạng thái nào?
-- Hai yêu cầu gần đồng thời: dữ liệu có tạo đăng ký trùng?
-- Dịch vụ chậm xác nhận: UI có báo thành công giả không?
-- Một tài khoản có đọc dữ liệu của tài khoản khác không?
+- Learner cancels then re-enrolls: what state must lesson-opening permission reflect?
+- Two near-simultaneous requests: could data create duplicate enrollments?
+- Service slow to confirm: does UI show false success?
+- Can one account read another account’s data?
 
-Đây là lúc **giảm bất định trước khi mỗi nhóm xây theo giả định riêng**.
+This is where **uncertainty shrinks before each team codes on private assumptions**.
 
-### 22.2. Bước 2 — Chọn một đường tích hợp có thể kiểm tra
+### 22.2. Step 2 — Choose One Testable Integration Path
 
-Có thể xác định contract API, phiên bản trạng thái, test data và môi trường chung. Các nhóm làm thay đổi nhỏ theo thiết kế tương thích, không đợi mọi phần xong rồi mới thử.
+Define API contracts, status versions, test data, and a shared environment. Teams make small compatible changes rather than waiting until everything is finished to test.
 
-### 22.3. Bước 3 — Một nơi minh bạch trạng thái end-to-end
+### 22.3. Step 3 — One Transparent Place for End-to-End Status
 
-Dù có subtask theo nhóm, vẫn nên nhìn trạng thái **PBI/lát cắt giá trị**: đang làm, blocked, kiểm chứng, Done. Đừng cộng ba task Done thành một Increment nếu luồng chưa hoạt động.
+Even with team subtasks, keep visibility on the **PBI/value slice status**: in progress, blocked, verifying, Done. Do not add up three Done tasks into an Increment if the flow does not work yet.
 
-### 22.4. Bước 4 — Giải quyết phụ thuộc ngay khi phát hiện
+### 22.4. Step 4 — Resolve Dependencies as Soon as Found
 
-Nếu contract test thất bại, người liên quan nên cùng xem thay vì tạo ticket rồi chờ cuộc họp hai tuần tới. Nếu liên quan dữ liệu nhạy cảm hoặc quyết định ngoài quyền, cần escalation đúng thẩm quyền.
+If a contract test fails, involved people look together instead of filing a ticket for a meeting two weeks later. If sensitive data or out-of-scope authority is involved, escalate to proper authority.
 
-### 22.5. Bước 5 — Bài học quay lại cấu trúc nhóm
+### 22.5. Step 5 — Feed Lessons Back into Team Structure
 
-Nếu nhiều PBI liên tiếp cần cùng hai nhóm sửa quy tắc quyền học, cần hỏi **ranh giới trách nhiệm có hợp lý không**. Một vài cuộc đồng bộ có thể giải quyết tạm, nhưng nguyên nhân cấu trúc nên được xem xét.
+If several consecutive PBIs require the same two teams to edit study-access rules together, ask **whether ownership boundaries make sense**. A few syncs can patch the moment, while structural causes merit examination.
 
-## 23. Chia sẻ nền tảng và kỹ thuật mà không làm tăng coupling
+## 23. Sharing Platforms and Engineering Without Increasing Coupling
 
-Nhiều nhóm thường cần tái sử dụng những năng lực chung như xác thực, telemetry, CI, môi trường và dịch vụ gửi thông báo.
+Teams often need to reuse shared capabilities such as authentication, telemetry, CI, environments, and notification services.
 
-### 23.1. “Dùng chung” có nhiều hình thức
+### 23.1. “Shared” Takes Multiple Forms
 
-| Hình thức | Khi hữu ích | Rủi ro |
+| Form | Helpful When | Risks |
 | --- | --- | --- |
-| **Thư viện chung** | Logic kỹ thuật ổn định và dễ version | Nâng version đồng loạt, coupling |
-| **Dịch vụ chung/API** | Chức năng được nhiều luồng dùng và cần ownership rõ | Mạng, SLA, team phụ thuộc |
-| **Nền tảng tự phục vụ** | Pipeline, môi trường test, secrets policy, observability | Đầu tư ban đầu và vận hành nền tảng |
-| **Chuẩn/hướng dẫn dùng chung** | Hợp đồng, DoD, security, data governance | Quy định quá chi tiết gây khó đổi |
-| **Cộng đồng thực hành (community of practice)** | Chia sẻ kỹ năng test, UX, bảo mật, kiến trúc | Họp nhiều nhưng ít hành động |
+| **Shared library** | Stable, easily versioned technical logic | Coordinated version bumps, coupling |
+| **Shared service/API** | Capability used across flows needing clear ownership | Network, SLAs, team dependencies |
+| **Self-service platform** | Pipelines, test environments, secrets policies, observability | Upfront investment and platform operations |
+| **Shared standards/guides** | Contracts, DoD, security, data governance | Overly rigid rules slowing change |
+| **Community of practice** | Sharing testing, UX, security, architecture skills | Lots of meetings, little action |
 
-### 23.2. Tránh “shared everything”
+### 23.2. Avoid “Shared Everything”
 
-Nếu mọi nhóm viết trực tiếp vào cùng một module và database mà không có ranh giới, việc đổi một quy tắc có thể cần kiểm tra cả sản phẩm. Phân tách đúng mức giúp giảm ảnh hưởng lan truyền.
+If every team writes directly to the same module and database without boundaries, changing one rule can force testing the whole product. Proper separation reduces blast radius.
 
-Nhưng “tách hết thành service” cũng có thể làm giao dịch và tương thích phức tạp. **Ưu tiên ranh giới phù hợp nghiệp vụ và khả năng kiểm chứng**, không chạy theo số lượng microservice.
+Yet “splitting everything into services” can complicate transactions and compatibility. **Prioritize boundaries matching business domains and testability**, not microservice counts.
 
-### 23.3. Dịch vụ nền tảng nên có trải nghiệm người dùng nội bộ
+### 23.3. Platform Services Need an Internal User Experience
 
-Một Platform Team có thể theo dõi:
+A Platform Team can track:
 
-- Nhóm sản phẩm có tự tạo môi trường thử được không?
-- Từ yêu cầu hợp lệ tới môi trường sẵn mất bao lâu?
-- Tỷ lệ thao tác tự phục vụ và lỗi của công cụ?
-- Thời gian phản hồi hỗ trợ ở những trường hợp cần người?
-- Các nhóm có tin tưởng và muốn dùng nền tảng không?
-- Có giảm thời gian từ PBI bắt đầu tới DoD mà không giảm chất lượng?
+- Can product teams spin up test environments themselves?
+- How long from valid request to ready environment?
+- Self-service success rate and tooling failure rate?
+- Support response time when human help is needed?
+- Do teams trust and want to use the platform?
+- Does time from PBI start to DoD drop without losing quality?
 
-Không nên chỉ đo **số endpoint nền tảng được viết** hoặc **số ticket nội bộ đóng**, vì mục tiêu là **giảm gánh nặng và chờ đợi của nhóm tạo giá trị**.
+Do not measure only **platform endpoints written** or **internal tickets closed**, since the goal is **reducing burden and wait time for value-delivery teams**.
 
-## 24. Tổ chức bảo mật, chất lượng và vận hành trong dòng giá trị
+## 24. Organizing Security, Quality, and Operations in the Value Stream
 
-“End-to-end” không có nghĩa một nhóm được tùy ý cấp quyền, bỏ review bảo mật hoặc triển khai production ngoài chính sách.
+“End-to-end” does not mean a team can arbitrarily grant access, skip security reviews, or deploy to production outside policy.
 
-### 24.1. Shift-left đúng nghĩa
+### 24.1. Meaningful Shift-Left
 
-Các yêu cầu chất lượng và an toàn nên được đưa vào quá trình làm rõ PBI và thiết kế:
+Quality and safety requirements belong in PBI refinement and design:
 
-- Quyền truy cập dữ liệu và tài nguyên người học.
-- Xác thực, phân quyền và bảo vệ secret.
-- Tính nhất quán dữ liệu, idempotency và migration.
-- Bằng chứng kiểm thử tích hợp và hợp đồng.
-- Accessibility và hành vi lỗi trên giao diện.
-- Quan sát vận hành, phản ứng khi có sự cố.
-- Những nghĩa vụ hợp đồng/pháp lý khi áp dụng.
+- Learner data and resource access permissions.
+- Authentication, authorization, and secret protection.
+- Data consistency, idempotency, and migrations.
+- Integration and contract test evidence.
+- Accessibility and UI error behavior.
+- Operational observability and incident response.
+- Applicable contractual/legal obligations.
 
-Điều này giảm việc “cuối Sprint mới biết không được phát hành”. **Không chuyển hết trách nhiệm chuyên môn lên một Developer không được đào tạo**, mà thiết kế cơ chế hỗ trợ/đánh giá phù hợp.
+This reduces “finding out at Sprint end that we cannot release.” **Do not dump specialist responsibility onto an untrained Developer**; design proper support and review mechanisms instead.
 
-### 24.2. Chuyên gia hỗ trợ và quyền phê duyệt
+### 24.2. Specialist Support and Approval Rights
 
-| Hoạt động | Nhóm dòng giá trị có thể tự làm? | Khi cần hỗ trợ/ủy quyền |
+| Activity | Can Value-Stream Team Do It? | When Specialist Support/Authority Is Needed |
 | --- | --- | --- |
-| Kiểm thử quy tắc nghiệp vụ | Có, với năng lực phù hợp | Khi rủi ro đặc thù vượt chuyên môn |
-| Chạy CI và môi trường test được cấp phép | Nên tự phục vụ khi có thể | Platform hỗ trợ hạ tầng lỗi |
-| Review thay đổi dịch vụ | Theo quyền và chính sách | Chuyên gia khi có ảnh hưởng phức tạp |
-| Thay đổi dữ liệu production | Không tự suy đoán quyền | DBA/operations và người có thẩm quyền |
-| Đánh giá quyền dữ liệu pháp lý | Không tự kết luận bằng code | Chuyên gia privacy/legal khi cần |
-| Khôi phục incident | Theo runbook và quyền được cấp | Incident commander/operations khi bắt buộc |
+| Testing business rules | Yes, with appropriate skills | When specialized risk exceeds team expertise |
+| Running CI and authorized test envs | Should be self-service where feasible | Platform supports broken infrastructure |
+| Reviewing service changes | Per permissions and policy | Specialists when complex impact arises |
+| Changing production data | Never guess permissions | DBA/operations and authorized owners |
+| Assessing legal data rights | Never conclude solely via code | Privacy/legal specialists as needed |
+| Incident recovery | Per runbooks and granted rights | Incident commander/operations when mandatory |
 
-### 24.3. “Chất lượng chung” cần giữ nghĩa của DoD
+### 24.3. “Shared Quality” Must Preserve DoD Meaning
 
-Với nhiều Scrum Teams cùng sản phẩm, tất cả phải dùng **DoD chung**. Khi một luồng đăng ký chưa đạt kiểm thử phân quyền hoặc còn lỗi dữ liệu, không được gọi “Done phần nhóm A” rồi tính nó như Increment sản phẩm.
+When multiple Scrum Teams share one product, all must use a **shared DoD**. When an enrollment flow still fails authorization tests or has data bugs, never call it “Team A’s part is Done” and count it toward the product Increment.
 
-Các hoạt động kỹ thuật có thể hoàn tất ở mức task, nhưng **trạng thái sản phẩm** phải trung thực.
+Technical activities can finish at the task level, yet **product status** must stay honest.
 
-### 24.4. Vận hành tạo phản hồi, không chỉ là bước cuối
+### 24.4. Operations Generates Feedback, Not Just the Final Step
 
-Nhóm sản phẩm nên biết sau khi phát hành:
+Product teams should know post-release:
 
-- Tỷ lệ đăng ký thất bại thực và nguyên nhân.
-- Người học có mở bài được không?
-- Dữ liệu có bị trùng hoặc mất tính nhất quán?
-- Khi có sự cố, thời gian phát hiện và khôi phục?
-- Những phản hồi nào cần đổi Product Backlog?
+- Real enrollment failure rates and causes.
+- Can learners actually open lessons?
+- Is data duplicated or losing consistency?
+- When incidents occur, what are detection and recovery times?
+- Which feedback requires changing the Product Backlog?
 
-**Một pipeline deploy thành công không chứng minh người dùng nhận giá trị.** Observability và nghiên cứu người dùng bổ sung nhau.
+**A successful deploy pipeline does not prove users received value.** Observability and user research complement each other.
 
-## 25. Phản ví dụ: chia nhóm “theo tính năng” nhưng vẫn giữ silo
+## 25. Counter-Example: Renaming Teams “by Feature” While Keeping Silos
 
-Tổ chức đổi tên:
+An organization renames:
 
-- Frontend Team → “Learner Experience Team”.
-- Backend Team → “Core Learning Team”.
-- Database Team → “Learning Data Team”.
+- Frontend Team → “Learner Experience Team.”
+- Backend Team → “Core Learning Team.”
+- Database Team → “Learning Data Team.”
 
-Nhưng mỗi nhóm vẫn sở hữu đúng tầng kỹ thuật cũ; mọi user story đăng ký vẫn đi qua cả ba nhóm. Mỗi nhóm có backlog và ưu tiên riêng, giao nhau ở cuối Sprint.
+Yet each team still owns its old technical layer; every enrollment user story still traverses all three teams. Each team keeps its own backlog and priorities, meeting only at Sprint end.
 
-**Tên mới không đổi flow.** Một cách kiểm tra đơn giản:
+**New names do not change flow.** A simple test:
 
-> “Nếu Product Owner chọn PBI đăng ký khóa miễn phí ngay hôm nay, nhóm nào có khả năng đưa nó tới DoD mà không cần xếp hàng chờ nhóm khác thực hiện phần cốt lõi?”
+> “If the Product Owner selects the free-enrollment PBI today, which team can bring it to DoD without queuing on another team to build core parts?”
 
-Nếu câu trả lời vẫn là “không nhóm nào”, cần xem cơ cấu năng lực, quyền quyết định, ranh giới kiến trúc và policy, chứ không chỉ sửa sơ đồ.
+If the answer remains “no team,” examine capability structure, decision rights, architectural boundaries, and policies—not just the org chart.
 
-### 25.1. Khi tất cả nhóm đều “end-to-end” trên giấy
+### 25.1. When Every Team Is “End-to-End” on Paper
 
-Có tổ chức tuyên bố mọi nhóm đều đầy đủ kỹ năng nhưng thực tế:
+Some organizations claim every team holds every skill, yet in reality:
 
-- Chỉ một chuyên gia biết migration dữ liệu.
-- Chỉ một reviewer có quyền merge.
-- Chỉ một tester có môi trường cần thiết.
-- Chỉ một người chịu trách nhiệm phối hợp với Product Owner.
+- Only one specialist knows data migrations.
+- Only one reviewer holds merge rights.
+- Only one tester has the required environment.
+- Only one person coordinates with the Product Owner.
 
-Khi những người này vắng, mọi nhóm dừng. Cần **đầu tư học hỏi, tự phục vụ và quyền hạn phù hợp**, không chỉ tuyên bố cross-functional.
+When those people are away, every team stalls. **Invest in learning, self-service, and appropriate authority**, rather than merely declaring teams cross-functional.
 
-### 25.2. Khi tự chủ làm mất tiêu chuẩn sản phẩm
+### 25.2. When Autonomy Erodes Product Standards
 
-Mỗi nhóm xây hệ thống log, trạng thái API và cơ chế đăng nhập riêng. Người học nhận trải nghiệm rời rạc và security phải rà soát nhiều cách. Trong trường hợp ấy, một nền tảng/chuẩn chung có thể **tăng** khả năng thích ứng, miễn không biến thành điểm chặn mọi thay đổi.
+Each team builds its own logging, API statuses, and login flow. Learners get a disjointed experience and security must review multiple mechanisms. Here, a shared platform or standard can **increase** adaptability, provided it does not block every change.
 
-## 26. Các hiểu lầm thường gặp khi phối hợp nhiều nhóm
+## 26. Common Misconceptions in Multi-Team Coordination
 
-**1. “Mọi nhóm theo thành phần đều sai.”** Có thành phần đặc thù cần chuyên môn sâu; câu hỏi là chi phí phụ thuộc và giá trị toàn dòng.
+**1. “All component teams are wrong.”** Specialized components need deep expertise; the question is dependency cost and whole-stream value.
 
-**2. “Chỉ cần đổi tên nhóm thành feature team.”** Quyền, kỹ năng, backlog và kiến trúc không đổi thì handoff vẫn tồn tại.
+**2. “Just rename teams to feature teams.”** Without changing rights, skills, backlogs, and architecture, handoffs persist.
 
-**3. “Cross-functional nghĩa là mỗi người biết tất cả.”** Cần đủ năng lực ở cấp nhóm và mạng hỗ trợ, không đòi cá nhân đa năng tuyệt đối.
+**3. “Cross-functional means every person knows everything.”** Sufficient capability is needed at the team level with a support network, not superhuman generalists.
 
-**4. “End-to-end nghĩa là không cần bảo mật hoặc vận hành chuyên trách.”** Chuyên gia và quyền phê duyệt vẫn cần ở rủi ro thích hợp.
+**4. “End-to-end means no dedicated security or ops.”** Specialists and approvals remain necessary at appropriate risk levels.
 
-**5. “Cứ chia thành càng nhiều microservice càng dễ lập nhiều nhóm.”** Ranh giới kỹ thuật sai có thể làm tích hợp khó hơn.
+**5. “Splitting into more microservices automatically makes multi-team work easier.”** Wrong technical boundaries can make integration harder.
 
-**6. “Một repository phải tương ứng đúng một nhóm.”** Repo là lựa chọn kỹ thuật; ranh giới giá trị và ownership cần xem riêng.
+**6. “One repository must map 1:1 to one team.”** Repositories are technical choices; value boundaries and ownership should be evaluated separately.
 
-**7. “Một nhóm phải tự xây mọi năng lực chung để gọi là độc lập.”** Nền tảng tự phục vụ và dịch vụ chung ổn định thường giúp giảm trùng lặp.
+**7. “A team must build all shared capabilities itself to be independent.”** Self-service platforms and stable shared services reduce duplication.
 
-**8. “Platform team đóng nhiều ticket nghĩa là thành công.”** Cần xem nó giảm chờ và gánh nặng cho nhóm sản phẩm hay chưa.
+**8. “Platform team closing lots of tickets means success.”** Check whether it reduced waits and burden for product teams.
 
-**9. “Enabling team làm hộ mọi việc khó vĩnh viễn.”** Mục tiêu là phát triển năng lực của nhóm khác; hỗ trợ có điểm kết thúc.
+**9. “Enabling teams do hard work permanently for others.”** Their goal is building others’ capability; support has an end point.
 
-**10. “Mỗi tầng công nghệ là một complicated-subsystem team.”** Chỉ tách khi có chuyên môn phức tạp thực sự và chi phí nhận thức rõ.
+**10. “Every tech layer is a complicated-subsystem team.”** Split only when genuine technical complexity and cognitive load justify it.
 
-**11. “Tự chủ nghĩa mỗi nhóm tự đặt DoD và tiêu chuẩn bảo mật.”** Nhiều Scrum Teams cùng sản phẩm cần DoD chung và tuân chuẩn tổ chức.
+**11. “Autonomy means each team sets its own DoD and security standards.”** Multiple Scrum Teams on one product need a shared DoD and organizational compliance.
 
-**12. “Mỗi nhóm cùng sản phẩm có Product Owner riêng.”** Trong Scrum, các Scrum Teams cùng sản phẩm chia sẻ một Product Owner và một Product Backlog.
+**12. “Each team on the same product gets its own Product Owner.”** In Scrum, Scrum Teams on one product share one Product Owner and one Product Backlog.
 
-**13. “Mọi Scrum Teams phải có cùng một Sprint Goal.”** Mỗi Scrum Team có Sprint Goal; cần căn chỉnh với Product Goal và tích hợp sản phẩm.
+**13. “All Scrum Teams must share the exact same Sprint Goal.”** Each Scrum Team has its own Sprint Goal; alignment toward the Product Goal and product integration are what matter.
 
-**14. “Scrum bắt buộc Scrum of Scrums.”** Đây là hình thức đồng bộ tự chọn, không phải Scrum event bắt buộc.
+**14. “Scrum mandates Scrum of Scrums.”** It is an optional synchronization practice, not a required Scrum event.
 
-**15. “Đến cuối Sprint mới tích hợp là bình thường khi nhiều nhóm.”** Tích hợp muộn làm tăng rủi ro; cần kiểm chứng trạng thái sản phẩm thường xuyên.
+**15. “Waiting until Sprint end to integrate is normal with multiple teams.”** Late integration raises risk; product state should be verified frequently.
 
-**16. “Frontend/API/DB mỗi phần Done tức user story Done.”** Nếu luồng chưa đạt DoD, không được tính là Increment hoàn tất.
+**16. “Frontend/API/DB each Done means the user story is Done.”** Until the flow meets DoD, it does not count as a completed Increment.
 
-**17. “Hợp đồng API có kiểu dữ liệu đúng là đủ.”** Ý nghĩa nghiệp vụ, xử lý lỗi, quyền và trạng thái cần thống nhất.
+**17. “Matching data types in an API contract is enough.”** Business semantics, error handling, permissions, and states must align.
 
-**18. “Tách database cho mỗi nhóm luôn tốt.”** Migration, giao dịch và dữ liệu lịch sử có thể làm điều này rủi ro, tốn kém.
+**18. “Splitting databases per team is always good.”** Migrations, transactions, and historical data can make this risky and costly.
 
-**19. “Không được có bất kỳ dependency nào.”** Phụ thuộc bắt buộc và dịch vụ nền tảng có ích; mục tiêu là giảm chờ/làm lại không cần thiết.
+**19. “Zero dependencies allowed.”** Mandatory dependencies and platform services have value; the aim is cutting needless waiting and rework.
 
-**20. “Mọi quyết định phải đưa lên cuộc họp liên nhóm.”** Nên phân quyền rõ, chỉ phối hợp khi ranh giới hoặc rủi ro cần.
+**20. “Every decision must go to a cross-team meeting.”** Clarify decision rights and coordinate only when boundaries or risks require it.
 
-**21. “Nhiều họp đồng bộ nghĩa là phối hợp tốt.”** Nếu không gỡ blocker hoặc giảm dependency, chúng có thể thành hàng chờ mới.
+**21. “More sync meetings mean better coordination.”** Without unblocking impediments or shrinking dependencies, meetings become new queues.
 
-**22. “Số nhóm chạm một PBI giảm thì outcome chắc tăng.”** Cần nhìn giá trị người dùng, chất lượng và kết quả giao hàng.
+**22. “Fewer teams touching a PBI guarantees better outcomes.”** Look at user value, quality, and delivery results.
 
-**23. “Cycle Time giảm nghĩa cấu trúc mới chắc chắn tốt hơn.”** Phải kiểm tra loại việc, cách đo, WIP, lỗi và nhân quả.
+**23. “Lower Cycle Time proves the new structure is better.”** Check work types, measurement rules, WIP, defects, and causality.
 
-**24. “Story points giữa các nhóm so được trực tiếp.”** Cách ước lượng, context và DoD khác nhau; không dùng để xếp hạng nhóm.
+**24. “Story points can be compared directly across teams.”** Estimation scales, context, and DoD differ; never rank teams by points.
 
-**25. “Người ta phải bận 100% để tối ưu tổ chức.”** Thiếu năng lực phản hồi và hỗ trợ làm hàng chờ có thể tăng.
+**25. “People must be 100% busy to optimize the organization.”** Without slack for responsiveness and support, queues grow.
 
-**26. “Có thể tái tổ chức toàn công ty cùng lúc mà không cần thử.”** Cần xét chi phí chuyển đổi và phản hồi; thử nhỏ thường an toàn hơn.
+**26. “Reorganize the whole company at once without trialing.”** Factor in switching costs and feedback; small trials are usually safer.
 
-**27. “Cứ luân chuyển nhân sự nhiều là chia sẻ kiến thức.”** Thay đổi người liên tục có thể làm nhóm mất ngữ cảnh; cần cách học ổn định.
+**27. “Rotating people constantly spreads knowledge.”** Frequent turnover strips context; use stable learning practices instead.
 
-**28. “Quyền sở hữu nghĩa nhóm khác không được đọc hoặc đóng góp mã.”** Ownership và chính sách đóng góp có thể cùng rõ ràng mà không tạo silo tuyệt đối.
+**28. “Ownership means other teams cannot read or contribute code.”** Ownership and contribution policies can both be clear without absolute silos.
 
-**29. “DevOps nghĩa Developer phải có mọi quyền production.”** Trách nhiệm vận hành phải phù hợp security, quyền và quy trình.
+**29. “DevOps means Developers get all production permissions.”** Operational accountability must fit security, access rights, and processes.
 
-**30. “Chúng ta đã có Product Goal nên không cần đo người dùng.”** Product Goal cần được kiểm tra và thích ứng theo phản hồi thật.
+**30. “We have a Product Goal so we do not need user metrics.”** The Product Goal must be tested and adapted against real feedback.
 
-**31. “Mỗi nhóm đo conversion riêng là đủ.”** Các bước rơi giữa nhóm có thể bị bỏ quên; cần nhìn hành trình tổng thể.
+**31. “Each team measuring its own conversion is enough.”** Steps falling between teams get overlooked; track the whole journey.
 
-**32. “Trở ngại nhiều là do một nhóm chậm.”** Cần nhìn workflow, hàng chờ, sự phụ thuộc và cơ chế hệ thống trước khi kết luận.
+**32. “Many impediments mean one team is slow.”** Inspect workflow, queues, dependencies, and system mechanics before blaming.
 
-## 27. Bài tập tình huống A: Chuyển một tổ chức theo tầng thành nhóm theo giá trị
+## 27. Case Exercise A: Shifting a Layer-Based Org to Value-Based Teams
 
-Một doanh nghiệp có ba nhóm cố định:
+An enterprise has three fixed teams:
 
-- **UI Team:** 6 người, chịu trách nhiệm toàn bộ giao diện.
-- **API Team:** 7 người, chịu trách nhiệm toàn bộ backend.
-- **Data & Testing Team:** 5 người, chịu trách nhiệm migration và kiểm thử tích hợp.
+- **UI Team:** 6 people, responsible for all user interfaces.
+- **API Team:** 7 people, responsible for all backend services.
+- **Data & Testing Team:** 5 people, responsible for migrations and integration testing.
 
-Một PBI “đăng ký khóa miễn phí và thấy xác nhận” thường mất 18 ngày làm việc, gồm **10 ngày thực hiện** và **8 ngày chờ** theo các khoảng không chồng lắp. Các nhóm tự theo dõi số ticket Done, nhưng không có đo lường từ PBI bắt đầu tới Increment dùng được.
+A PBI “enroll in free course and see confirmation” typically takes 18 working days: **10 days of execution** and **8 days of waiting** across non-overlapping intervals. Teams track Done ticket counts individually, with no measurement from PBI start to usable Increment.
 
-Product Owner muốn giảm thời gian đưa cải tiến tới người học. Tổ chức cân nhắc tạo các nhóm giá trị “Tiếp cận & Đăng ký”, “Trải nghiệm học”, và một nền tảng hỗ trợ. Tuy nhiên, chỉ một người hiểu migration và chỉ nhóm API có quyền review service enrollment.
+The Product Owner wants to deliver improvements to learners faster. The organization considers forming value teams “Discovery & Enrollment,” “Learning Experience,” and a supporting platform. However, only one person understands migrations and only the API team holds review rights for the enrollment service.
 
-### Câu hỏi
+### Questions
 
-1. Vấn đề là **thiếu người** hay có thể là **thiết kế dòng công việc**? Cần thêm bằng chứng gì?
-2. Tính tỷ trọng thời gian chờ trong ví dụ 18 ngày. Có được coi đó là tỷ lệ nhân sự nhàn rỗi không?
-3. Chọn một dòng giá trị đầu tiên để thử và viết **outcome** rõ.
-4. Những kỹ năng nào cần cùng hiện diện để lát cắt đăng ký đạt DoD?
-5. Phụ thuộc nào có thể giảm bằng **self-service platform**, phụ thuộc nào cần **quyết định nghiệp vụ**?
-6. Nếu chỉ đổi tên ba nhóm, điều gì vẫn khiến handoff tồn tại?
-7. Phân biệt **Product Goal, Sprint Goal, Product Backlog và DoD** khi nhiều Scrum Teams cùng sản phẩm.
-8. Chọn ít nhất **ba chỉ số** để theo dõi thử nghiệm, gồm một guardrail.
-9. Nếu chuyên gia migration vẫn là nút nghẽn, đề xuất hai biện pháp không bỏ yêu cầu an toàn dữ liệu.
-10. Khi nào nên mở rộng mô hình và khi nào cần điều chỉnh?
+1. Is the problem **understaffing** or potentially **workflow design**? What additional evidence is needed?
+2. Calculate the wait-time share in the 18-day example. Can it be treated as staff idle-time percentage?
+3. Pick a first value stream to trial and write a clear **outcome**.
+4. Which skills must be present together for the enrollment slice to reach DoD?
+5. Which dependencies can shrink via a **self-service platform**, and which need **business decisions**?
+6. If the three teams are merely renamed, what will keep handoffs alive?
+7. Distinguish **Product Goal, Sprint Goal, Product Backlog, and DoD** when multiple Scrum Teams share a product.
+8. Pick at least **three metrics** to monitor the experiment, including one guardrail.
+9. If the migration specialist remains a bottleneck, propose two measures that preserve data safety rules.
+10. When should the model expand, and when should it be adjusted?
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-**Câu 1:** Chưa đủ kết luận thiếu người. Cần bản đồ dòng giá trị, WIP, thời gian chờ review/dữ liệu, lượng PBI chạm nhiều nhóm, trạng thái kỹ năng và chất lượng tích hợp. Tăng nhân sự mà không đổi dependency có thể chỉ làm hàng chờ dài hơn.
+**Q1:** Insufficient evidence to conclude understaffing. A value stream map, WIP, review/data wait times, cross-team PBI counts, skill availability, and integration quality are needed. Adding people without changing dependencies may just lengthen queues.
 
-**Câu 2:** \(8/18\times100\%\approx44{,}4\%\) Cycle Time của item là chờ. **Không** được suy thành tỷ lệ nhân sự không làm việc, vì người có thể đang làm PBI khác và tạo thêm WIP.
+**Q2:** \(8/18\times100\%\approx44.4\%\) of the item’s Cycle Time is waiting. It must **not** be inferred as staff idle time, as people may be working on other PBIs and inflating WIP.
 
-**Câu 3:** Thử “người học đã đăng nhập đăng ký khóa miễn phí, thấy xác nhận đúng và có thể mở bài đầu theo quyền hợp lệ”. Outcome có thể là **hoàn tất thao tác đăng ký và bắt đầu học thành công**, được định nghĩa bằng sự kiện và phản hồi người dùng đáng tin.
+**Q3:** Trial “a logged-in learner enrolls in a free course, sees accurate confirmation, and can open the first lesson with valid permissions.” The outcome can be **completing enrollment and successfully starting learning**, defined by reliable events and user feedback.
 
-**Câu 4:** Cần năng lực hiểu nghiệp vụ, UX/frontend, API, dữ liệu/giao dịch, kiểm thử tích hợp, phân quyền và vận hành phù hợp. Không phải một cá nhân phải thực hiện tất cả; chuyên gia và nền tảng có thể hỗ trợ có chủ đích.
+**Q4:** Requires domain understanding, UX/frontend, API, data/transactions, integration testing, authorization, and appropriate operations. One individual does not need to do all of it; specialists and platforms can provide targeted support.
 
-**Câu 5:** Platform có thể cung cấp CI, môi trường test, dữ liệu giả và công cụ deploy được phép tự phục vụ. Quy tắc đăng ký lại sau hủy hoặc khi nào được mở bài cần Product Owner/người hiểu nghiệp vụ làm rõ.
+**Q5:** Platform can provide CI, test environments, synthetic data, and permitted self-service deploy tools. Rules for re-enrolling after cancellation or when lessons unlock require clarification by the Product Owner/domain experts.
 
-**Câu 6:** Nếu mỗi người vẫn làm tầng cũ, mọi ticket vẫn chuyển qua nhiều backlog và quyền review không đổi, luồng người dùng không được tự hoàn tất. Tên nhóm không xóa cơ chế chờ.
+**Q6:** If everyone stays in old layers, tickets still cross multiple backlogs, and review rights do not change, user flows cannot finish autonomously. Team names do not remove queues.
 
-**Câu 7:** Cùng sản phẩm: **một Product Goal, một Product Backlog, một Product Owner và một DoD chung**; mỗi Scrum Team có Sprint Goal và Sprint Backlog riêng, nhưng Increment cần tích hợp và đạt DoD sản phẩm.
+**Q7:** For one product: **one Product Goal, one Product Backlog, one Product Owner, and one shared DoD**; each Scrum Team has its own Sprint Goal and Sprint Backlog, while Increments must integrate and meet the product DoD.
 
-**Câu 8:** Cycle Time của PBI xuyên luồng, thời gian blocked theo dependency, Work Item Age, WIP hoặc số PBI cần chờ nhóm khác. Guardrail: lỗi tích hợp, chất lượng dữ liệu, sự cố phân quyền và DoD. Nên theo dõi outcome người học để tránh chỉ tối ưu nội bộ.
+**Q8:** Cross-stream PBI Cycle Time, dependency blocked time, Work Item Age, WIP, or PBIs waiting on other teams. Guardrails: integration defects, data quality, authorization incidents, and DoD. Learner outcomes should also be tracked to avoid pure internal optimization.
 
-**Câu 9:** Pair/chia sẻ kỹ năng migration với người đủ năng lực; xây môi trường thử và hướng dẫn migration có kiểm chứng. Với production data, vẫn giữ review/phê duyệt và kế hoạch khôi phục theo chính sách.
+**Q9:** Pair/share migration skills with qualified staff; build test environments and verified migration guides. For production data, keep policy-required reviews/approvals and recovery plans intact.
 
-**Câu 10:** Mở rộng nếu sau nhiều chu kỳ tương đồng, chờ giảm, DoD giữ, lỗi không tăng và kết quả người dùng cải thiện hoặc có bằng chứng phù hợp. Điều chỉnh nếu tăng tải nhận thức, trùng quyền sở hữu, mất chuyên gia hay phải chờ nhiều như trước.
+**Q10:** Expand if across multiple comparable cycles, waits drop, DoD holds, defects do not rise, and user outcomes improve or show supporting evidence. Adjust if cognitive load rises, ownership overlaps, specialists burn out, or waits remain as high as before.
 
-## 28. Bài tập tình huống B: Hai Scrum Teams cùng phát triển một sản phẩm
+## 28. Case Exercise B: Two Scrum Teams Building One Product
 
-Một sản phẩm học trực tuyến có:
+An online learning product has:
 
-- **Scrum Team A — Đăng ký:** Đang cải thiện đăng ký khóa và trạng thái xác nhận.
-- **Scrum Team B — Học tập:** Đang cải thiện mở bài đầu và lưu tiến độ.
-- Cả hai cùng cần xác thực, quyền học và một API enrollment.
+- **Scrum Team A — Enrollment:** Improving course enrollment and confirmation statuses.
+- **Scrum Team B — Learning:** Improving first-lesson access and progress saving.
+- Both need authentication, study permissions, and an enrollment API.
 
-Hiện mỗi nhóm có một backlog riêng, một người gọi là “Product Owner của nhóm”, một DoD riêng. Nhóm A coi Done khi API trả thành công; nhóm B coi Done khi giao diện hoạt động với mock. Sau Sprint, khi ghép lại, người học đăng ký xong nhưng vẫn không mở được bài đầu.
+Currently each team has its own backlog, someone called the “team Product Owner,” and its own DoD. Team A calls Done when the API returns success; Team B calls Done when the UI works with mocks. After the Sprint, when combined, learners enroll yet still cannot open the first lesson.
 
-### Câu hỏi
+### Questions
 
-1. Những điểm nào chưa phù hợp nếu **đây là nhiều Scrum Teams cùng một sản phẩm**?
-2. Cần chia sẻ những commitments/artifacts nào? Cái gì vẫn có ở từng Scrum Team?
-3. Vì sao cả hai nhóm có nhiều task Done mà chức năng người học vẫn chưa Done?
-4. Đề xuất cách làm rõ **hợp đồng quyền học** trước khi nhiều mã được viết.
-5. Có nhất thiết lập Scrum of Scrums hằng ngày không? Khi nào một cuộc đồng bộ kỹ thuật hữu ích hơn?
-6. Nếu Team A phải đổi trạng thái API, nên dùng những kiểm tra nào để giảm xung đột ngữ nghĩa?
-7. Nếu Team B phải đợi Team A một tuần, nhóm cần làm gì trước khi thêm cuộc họp mới?
-8. Nếu Team A đã đạt một Sprint Goal riêng nhưng Team B chưa, Product Goal và DoD chung giúp đánh giá thế nào?
-9. Khi Product Owner cần ưu tiên khắc phục lỗi phân quyền, việc này được xử lý trong backlog ra sao?
-10. Viết một **working agreement 5 dòng** cho việc tích hợp hai nhóm.
+1. What is misaligned if **these are multiple Scrum Teams sharing one product**?
+2. Which commitments/artifacts must be shared? What remains per Scrum Team?
+3. Why did both teams have many Done tasks yet the learner feature is still not Done?
+4. Propose how to clarify the **study-entitlement contract** before heavy coding.
+5. Is a daily Scrum of Scrums strictly required? When is a targeted technical sync more useful?
+6. If Team A must change API statuses, which checks reduce semantic conflicts?
+7. If Team B has to wait a week on Team A, what should teams do before adding new meetings?
+8. If Team A hits its own Sprint Goal while Team B misses theirs, how do the shared Product Goal and DoD guide evaluation?
+9. When the Product Owner needs to prioritize fixing an authorization bug, how is it handled in the backlog?
+10. Write a **5-line working agreement** for integrating both teams.
 
-### Gợi ý lời giải
+### Suggested Solutions
 
-**Câu 1:** Với cùng sản phẩm Scrum, hai nhóm nên dùng chung **Product Owner, Product Backlog, Product Goal và DoD**. Có thể có các góc nhìn backlog theo nhóm, nhưng không tạo hai nguồn ưu tiên sản phẩm độc lập. Một định nghĩa Done chỉ cho mock hoặc unit test riêng là chưa đủ cho Increment chung nếu những kiểm tra chất lượng áp dụng chưa đạt.
+**Q1:** For the same Scrum product, both teams should share **Product Owner, Product Backlog, Product Goal, and DoD**. Team-filtered backlog views can exist, but not two independent sources of product priority. A Done definition covering only mocks or isolated unit tests is inadequate for a shared Increment if applicable quality checks fail.
 
-**Câu 2:** Product Goal, Product Backlog, Product Owner và DoD chung; mỗi Scrum Team có Sprint Goal, Sprint Backlog và cách tự quản riêng. Những phần sản phẩm phải tích hợp thành Increment đạt DoD.
+**Q2:** Shared Product Goal, Product Backlog, Product Owner, and DoD; each Scrum Team holds its own Sprint Goal, Sprint Backlog, and self-management. Product pieces must integrate into a DoD-compliant Increment.
 
-**Câu 3:** Task UI/API đã xong không chứng minh quyền học hoạt động xuyên hệ thống. Acceptance criteria, kiểm thử hợp đồng, integration và DoD cần được đánh giá trên phần kết quả thật.
+**Q3:** Finished UI/API tasks do not prove study permissions work across the system. Acceptance criteria, contract tests, integration, and DoD must be assessed on the real combined result.
 
-**Câu 4:** Làm rõ trạng thái đăng ký, quy tắc quyền mở bài sau khi đăng ký/hủy, lỗi timeout và phân quyền. Viết ví dụ hành vi, contract tests và phân định nguồn dữ liệu đáng tin.
+**Q4:** Clarify enrollment statuses, rules for lesson access after enrollment/cancellation, timeout errors, and authorization. Write behavioral examples, contract tests, and establish the authoritative data source.
 
-**Câu 5:** Không. Scrum of Scrums là lựa chọn. Một cuộc đồng bộ nhỏ giữa người liên quan tới contract, CI hoặc quyết định sản phẩm có thể hữu ích hơn một tầng báo cáo cố định.
+**Q5:** No. Scrum of Scrums is optional. A small sync among people directly tied to contracts, CI, or product decisions often beats a fixed reporting layer.
 
-**Câu 6:** Contract tests consumer–provider, integration tests với dữ liệu thật ở môi trường thử, kiểm tra semantic status, các điều kiện lỗi và tương thích phiên bản; phối hợp review trước khi merge.
+**Q6:** Consumer–provider contract tests, integration tests with real data in test environments, semantic status checks, error conditions, and version compatibility; joint reviews before merging.
 
-**Câu 7:** Xem dependency có thể giảm bằng contract rõ, feature slicing, hỗ trợ trực tiếp hoặc thay đổi ownership. Minh bạch blocked time và người quyết định, không chỉ đặt họp để đọc status.
+**Q7:** Check whether dependencies can shrink via clear contracts, feature slicing, direct pairing, or shifting ownership. Make blocked time and decision owners transparent rather than scheduling status-reading meetings.
 
-**Câu 8:** Sprint Goal từng nhóm phản ánh mục tiêu cục bộ có giá trị; Product Goal giữ hướng sản phẩm. Nếu một hành trình xuyên nhóm còn thiếu và chưa đạt DoD, không được mô tả nó như Increment hoàn tất dù một nhóm đạt nhiều task.
+**Q8:** Each team’s Sprint Goal reflects a valuable local objective; the Product Goal preserves product direction. If a cross-team journey remains broken and misses DoD, it must not be described as a completed Increment even if one team finished many tasks.
 
-**Câu 9:** Product Owner quản lý thứ tự ưu tiên Product Backlog bằng thông tin rủi ro. Developers nêu tác động và phương án kỹ thuật; nếu có sự cố đang gây hại, áp dụng ứng cứu và quyền bảo mật ngay, không chờ chu kỳ ưu tiên thông thường.
+**Q9:** The Product Owner manages Product Backlog order using risk input. Developers state impacts and technical options; if an active harming incident occurs, apply incident response and security authority immediately rather than waiting for routine prioritization cycles.
 
-**Câu 10 — Thỏa thuận minh họa:**
+**Q10 — Illustrative agreement:**
 
-> 1. Chúng tôi làm rõ hành vi xuyên nhóm và ranh giới dữ liệu trước khi triển khai lớn.  
-> 2. Contract API thay đổi phải có ví dụ nghiệp vụ và kiểm tra tương thích.  
-> 3. Các nhóm tích hợp thường xuyên và cùng xử lý build chung đỏ.  
-> 4. Phần chưa đạt DoD chung không được báo là Increment Done.  
-> 5. Dependency bị chặn được báo sớm với người có quyền xử lý và mốc kiểm tra lại.
+> 1. We clarify cross-team behavior and data boundaries before heavy implementation.  
+> 2. API contract changes require business examples and compatibility checks.  
+> 3. Teams integrate frequently and jointly fix red shared builds.  
+> 4. Work short of the shared DoD is never reported as an Increment Done.  
+> 5. Blocked dependencies are surfaced early with an empowered owner and a re-check date.
 
-## 29. Bài tập thiết kế Team API và thử nghiệm 2 Sprint
+## 29. Team API and 2-Sprint Experiment Design Exercise
 
-Hãy chọn luồng **“Đăng ký → Xác nhận → Mở bài đầu”** và tự đề xuất:
+Pick the **“Enroll → Confirm → Open First Lesson”** flow and propose:
 
-1. Tên nhóm và **outcome** mà nhóm chịu trách nhiệm theo đuổi.
-2. Ranh giới nghiệp vụ/dữ liệu của nhóm và những dịch vụ dùng chung.
-3. Kỹ năng tối thiểu phải có trong nhóm hoặc đường hỗ trợ tin cậy.
-4. Ba loại dependency lặp lại mà nhóm muốn giảm.
-5. Hai chính sách cộng tác liên nhóm, ví dụ contract tests và review khi đổi schema.
-6. Cách giữ **DoD chung** khi nhiều Scrum Teams cùng sản phẩm.
-7. Metric chính cho việc giảm chờ, metric outcome người dùng và guardrail chất lượng.
-8. Thời gian thử và thời điểm nhìn lại.
-9. Tiêu chí quyết định giữ, sửa hoặc dừng mô hình.
+1. Team name and the **outcome** the team is accountable for pursuing.
+2. Team’s business/data boundaries and shared services used.
+3. Minimum internal team skills or reliable support paths.
+4. Three recurring dependency types the team wants to reduce.
+5. Two cross-team collaboration policies, e.g., contract tests and schema-change reviews.
+6. How to preserve a **shared DoD** when multiple Scrum Teams share a product.
+7. Primary wait-reduction metric, user outcome metric, and quality guardrail.
+8. Trial duration and review points.
+9. Criteria to keep, revise, or stop the model.
 
-### Một ví dụ thử nghiệm minh họa
+### Illustrative Experiment Example
 
-| Thành phần | Phương án |
+| Component | Plan |
 | --- | --- |
-| **Vấn đề** | PBI đăng ký mất nhiều ngày do phải chờ nhóm khác thực hiện UI/API/DB |
-| **Giả thuyết** | Nếu nhóm thử có năng lực xuyên ranh giới và contract rõ, blocked time giảm |
-| **Phạm vi thử** | Hai Sprint, một chuỗi PBI đăng ký tương đồng; không chuyển toàn tổ chức cùng lúc |
-| **Can thiệp** | Pair UI–API–data, PR nhỏ, CI/contract tests, reviewer dự phòng |
-| **Metric dòng công việc** | Age, Cycle Time và blocked time theo cùng định nghĩa |
-| **Outcome** | Đăng ký và mở bài thành công theo cohort/luồng đủ điều kiện |
-| **Guardrails** | DoD, lỗi phân quyền, dữ liệu trùng, incident và tải của thành viên |
-| **Điểm xem lại** | Sau mỗi Sprint và sau khi có dữ liệu người dùng đủ điều kiện |
-| **Quyết định** | Giữ, điều chỉnh hoặc mở rộng theo bằng chứng và rủi ro |
+| **Problem** | Enrollment PBIs take many days waiting on other teams for UI/API/DB work |
+| **Hypothesis** | If a trial team has cross-boundary skills and clear contracts, blocked time drops |
+| **Trial scope** | Two Sprints, one series of comparable enrollment PBIs; not shifting the whole org at once |
+| **Intervention** | UI–API–data pairing, small PRs, CI/contract tests, backup reviewers |
+| **Flow metrics** | Age, Cycle Time, and blocked time under identical definitions |
+| **Outcome** | Successful enrollment and lesson opening by eligible cohort/flow |
+| **Guardrails** | DoD, permission bugs, duplicate data, incidents, and member workload |
+| **Review points** | After each Sprint and once eligible user data arrives |
+| **Decision** | Keep, adjust, or expand based on evidence and risk |
 
-**Không có tỷ lệ cải thiện cố định được bảo đảm.** Hai Sprint có thể đủ để thấy nút nghẽn ban đầu, nhưng chưa đủ chứng minh outcome dài hạn; tiếp tục theo dõi khi cần.
+**No fixed improvement percentage is guaranteed.** Two Sprints may reveal initial bottlenecks, yet are insufficient to prove long-term outcomes; continue observing as needed.
 
-## 30. Checklist thiết kế và vận hành nhóm theo dòng giá trị
+## 30. Checklist for Designing and Operating Value-Stream Teams
 
-### A. Xác định giá trị và ranh giới
+### A. Defining Value and Boundaries
 
-1. **Người dùng:** Có biết ai nhận giá trị và nhu cầu nào được giải quyết?
-2. **Outcome:** Có kết quả quan sát được ngoài số task kỹ thuật?
-3. **Dòng giá trị:** Có bản đồ từ nhu cầu tới Increment và phản hồi?
-4. **Handoff:** Đã thấy nơi chờ và bàn giao lặp lại?
-5. **Miền nghiệp vụ:** Ranh giới nhóm có khớp với những quy tắc cần thay đổi cùng nhau?
-6. **Cognitive load:** Phạm vi có vừa năng lực hiểu và vận hành của nhóm?
-7. **Đổi cấu trúc:** Có bằng chứng thực tế trước khi tái tổ chức lớn?
+1. **Users:** Is it clear who receives value and what need is solved?
+2. **Outcome:** Is there an observable result beyond technical task counts?
+3. **Value stream:** Is there a map from need to Increment and feedback?
+4. **Handoffs:** Have recurring waits and handoffs been surfaced?
+5. **Business domain:** Do team boundaries match rules that must change together?
+6. **Cognitive load:** Does scope fit the team’s capacity to understand and operate?
+7. **Structural change:** Is there real evidence before a major reorganization?
 
-### B. Năng lực và trách nhiệm
+### B. Capabilities and Accountability
 
-8. **Đa chức năng:** Nhóm có đủ kỹ năng để đưa lát cắt tới DoD?
-9. **Học hỏi:** Có cơ chế pairing và hỗ trợ để giảm phụ thuộc một chuyên gia?
-10. **Ownership:** Ai theo dõi chất lượng và kết quả xuyên hệ thống?
-11. **Quyền:** Các quyết định kỹ thuật, dữ liệu, bảo mật và production có thẩm quyền rõ?
-12. **Platform:** Năng lực nào có thể dùng chung theo self-service?
-13. **Enabling:** Chuyên gia hỗ trợ có giúp nhóm khác tự chủ dần?
-14. **Ổn định nhóm:** Có đủ ổn định để tích lũy hiểu biết sản phẩm?
-15. **Bền vững:** Review, vận hành và cải tiến có năng lực thực tế, không ép 100% bận rộn?
+8. **Cross-functional:** Does the team hold enough skills to bring slices to DoD?
+9. **Learning:** Are pairing and support in place to reduce single-specialist reliance?
+10. **Ownership:** Who tracks cross-system quality and outcomes?
+11. **Authority:** Are technical, data, security, and production decision rights clear?
+12. **Platform:** Which capabilities can become self-service?
+13. **Enabling:** Do supporting specialists help teams grow independent over time?
+14. **Team stability:** Is there enough stability to accumulate product knowledge?
+15. **Sustainability:** Is there real capacity for reviews, ops, and improvement instead of forcing 100% utilization?
 
-### C. Scrum và phối hợp nhiều nhóm
+### C. Scrum and Multi-Team Coordination
 
-16. **Product Goal:** Nếu nhiều Scrum Teams cùng sản phẩm, có mục tiêu sản phẩm chung?
-17. **Product Backlog:** Có một nguồn ưu tiên sản phẩm minh bạch, do Product Owner chịu trách nhiệm?
-18. **Sprint Goal:** Mỗi Scrum Team có mục tiêu riêng căn chỉnh về giá trị?
-19. **Definition of Done:** Các Scrum Teams cùng sản phẩm đã dùng DoD chung?
-20. **Increment:** Có tích hợp thành phần sử dụng được, không chỉ task mỗi nhóm?
-21. **Dependency:** Có chủ sở hữu trao đổi, điều kiện kết thúc và mốc xem lại?
-22. **Đồng bộ:** Cuộc họp có giúp ra quyết định và gỡ blocker hay chỉ thêm báo cáo?
-23. **Hợp đồng:** API, dữ liệu, lỗi và hành vi xuyên nhóm đã được làm rõ?
+16. **Product Goal:** When multiple Scrum Teams share a product, is there a shared Product Goal?
+17. **Product Backlog:** Is there one transparent product priority source accountable to the Product Owner?
+18. **Sprint Goal:** Does each Scrum Team have its own value-aligned Sprint Goal?
+19. **Definition of Done:** Do Scrum Teams on the same product share one DoD?
+20. **Increment:** Are usable parts integrated rather than just per-team tasks?
+21. **Dependencies:** Are there coordination owners, exit criteria, and review dates?
+22. **Syncing:** Do meetings resolve decisions and blockers rather than merely add reporting?
+23. **Contracts:** Are cross-team APIs, data, errors, and behaviors clarified?
 
-### D. Kỹ thuật và an toàn
+### D. Engineering and Safety
 
-24. **CI:** Có tích hợp thay đổi nhỏ thường xuyên vào trạng thái chung?
-25. **Tests:** Ranh giới UI/API/DB và dữ liệu quan trọng được kiểm chứng?
-26. **Dữ liệu:** Migration và phân quyền có người chịu trách nhiệm và kế hoạch an toàn?
-27. **Release:** Có đường phát hành/khôi phục phù hợp quyền và chính sách?
-28. **Observability:** Nhóm biết chức năng có hoạt động trong sử dụng thật?
-29. **Không lạm quyền:** “End-to-end” không bị dùng để bỏ kiểm soát bắt buộc?
+24. **CI:** Are small changes integrated frequently into a shared state?
+25. **Tests:** Are UI/API/DB boundaries and critical data invariants verified?
+26. **Data:** Do migrations and permissions have accountable owners and safety plans?
+27. **Release:** Is there a policy- and authority-compliant release/recovery path?
+28. **Observability:** Do teams know whether features work in real usage?
+29. **No overreach:** Is “end-to-end” kept from bypassing mandatory controls?
 
-### E. Đo lường và cải tiến
+### E. Measurement and Improvement
 
-30. **Flow metrics:** WIP, Work Item Age, Cycle Time, Throughput có được định nghĩa đúng?
-31. **Blocked time:** Có biết nhóm chờ đâu và vì sao, không đếm trùng?
-32. **Chất lượng:** Tốc độ có được đọc cùng lỗi và DoD?
-33. **Outcome:** Có đo kết quả người dùng theo cohort/định nghĩa phù hợp?
-34. **Guardrail:** Có quan sát tác dụng phụ về dữ liệu, bảo mật, vận hành, con người?
-35. **Thử nghiệm nhỏ:** Có thể thay chính sách một luồng trước khi đổi toàn tổ chức?
-36. **Điểm xem lại:** Có điều kiện giữ, điều chỉnh hoặc dừng mô hình?
-37. **Nhân quả:** Có tránh khẳng định tái tổ chức là nguyên nhân duy nhất của một kết quả trước/sau?
+30. **Flow metrics:** Are WIP, Work Item Age, Cycle Time, and Throughput properly defined?
+31. **Blocked time:** Is it clear where and why teams wait without double-counting?
+32. **Quality:** Is speed read alongside defects and DoD?
+33. **Outcome:** Are user outcomes measured by suitable cohorts/definitions?
+34. **Guardrails:** Are side effects on data, security, operations, and people watched?
+35. **Small trials:** Can policies change on one flow before changing the whole org?
+36. **Review triggers:** Are criteria defined to keep, adjust, or stop the model?
+37. **Causality:** Do teams avoid claiming reorganization alone caused a before/after result?
 
-## 31. Tổng kết: tối ưu khả năng hoàn tất giá trị, không tối ưu sơ đồ tổ chức
+## 31. Summary: Optimize Value Completion, Not Org Charts
 
-Phối hợp nhiều nhóm trong Agile không chỉ là tăng số cuộc họp, liên kết kế hoạch hay yêu cầu các nhóm gửi status đều hơn. Vấn đề sâu hơn là **cách tổ chức năng lực, quyền quyết định và kiến trúc có giúp tạo một kết quả người dùng xuyên suốt hay không**.
+Multi-team coordination in Agile is not merely adding meetings, linking plans, or demanding more regular status updates. The deeper question is **whether capabilities, decision rights, and architecture are organized to produce an end-to-end user outcome**.
 
-| Khi cấu trúc tạo nhiều handoff | Khi tổ chức hướng dòng giá trị |
+| When Structure Creates Many Handoffs | When Organization Aligns to Value Streams |
 | --- | --- |
-| Nhiều nhóm hoàn tất từng tầng nhưng người dùng chưa làm được việc | Nhóm theo dõi PBI/Increment tới kết quả có thể sử dụng |
-| Mỗi nhóm tối ưu output riêng | Cả hệ thống quan tâm lead time, chất lượng và outcome |
-| API và dữ liệu được làm rõ sau khi code | Các ranh giới được làm rõ và kiểm chứng sớm |
-| Quyền review, test, deployment thành hàng chờ | Tự phục vụ ở nơi phù hợp, chuyên gia hỗ trợ đúng rủi ro |
-| Mỗi nhóm có mục tiêu và DoD tách biệt cho cùng sản phẩm | Chung Product Goal, Product Backlog, Product Owner và DoD khi áp dụng Scrum |
-| Tích hợp chỉ diễn ra cuối kỳ | CI, contract test và Increment tích hợp thường xuyên |
-| Nhiều lịch họp để báo phụ thuộc | Người liên quan cùng giải quyết những phụ thuộc có tác động |
-| Cải tiến chỉ là đổi tên hoặc sơ đồ nhân sự | Thử nhỏ ranh giới mới, quan sát và điều chỉnh theo bằng chứng |
-| Chỉ đo số ticket hoặc story points | Đo dòng giá trị, chất lượng, người dùng và năng lực bền vững |
-| “Độc lập” bị hiểu là bỏ chuẩn chung | Tự chủ trong ranh giới minh bạch và giữ an toàn sản phẩm |
+| Multiple teams finish layers while users still cannot complete tasks | Teams track PBIs/Increments to usable outcomes |
+| Each team optimizes local output | The whole system cares about lead time, quality, and outcomes |
+| APIs and data get clarified after coding | Boundaries are clarified and verified early |
+| Review, test, and deploy rights become queues | Self-service where appropriate, specialists aligned to real risk |
+| Separate goals and DoDs for the same product | Shared Product Goal, Product Backlog, Product Owner, and DoD in Scrum |
+| Integration happens only at cycle end | Frequent CI, contract tests, and integrated Increments |
+| Heavy meeting schedules just to report dependencies | Involved people resolve high-impact dependencies together |
+| Improvement means renaming or reshuffling org charts | Small boundary trials, observation, and evidence-based tuning |
+| Measuring only ticket counts or story points | Measuring value stream, quality, users, and sustainable capacity |
+| “Independence” misread as dropping shared standards | Autonomy inside transparent boundaries preserving product safety |
 
-**Ghi nhớ:** Bắt đầu từ **người dùng và hành trình tạo giá trị**, quan sát những lần chuyển giao, hàng chờ và phụ thuộc, rồi xây năng lực **đa chức năng ở cấp nhóm** đủ để đưa lát cắt nhỏ tới **Definition of Done**. Khi nhiều Scrum Teams cùng một sản phẩm, **Product Goal, Product Backlog, Product Owner và DoD chung** giữ sự thống nhất; mỗi Scrum Team vẫn tự quản việc thực hiện và Sprint Goal của mình. Nhóm nền tảng, enabling và chuyên gia phức tạp có thể hỗ trợ khi thực sự giảm tải nhận thức và chờ đợi, không phải trở thành tầng bàn giao mới. Kết hợp Kanban để nhìn WIP/age, XP để tích hợp và kiểm thử sớm, Lean để tối ưu toàn dòng, và phản hồi người dùng để điều chỉnh Product Backlog sẽ giúp tổ chức **giao phần mềm tăng dần đáng tin, giảm chi phí phối hợp và thích ứng tốt hơn trước thay đổi**.
-
+**Remember:** Start from **users and the value-delivery journey**, observe handoffs, queues, and dependencies, then build **team-level cross-functional capability** sufficient to bring small slices to the **Definition of Done**. When multiple Scrum Teams share one product, a **shared Product Goal, Product Backlog, Product Owner, and DoD** preserve alignment; each Scrum Team still self-manages its execution and Sprint Goal. Platform, enabling, and complicated-subsystem teams help when they genuinely cut cognitive load and waits rather than becoming new handoff layers. Combining Kanban to see WIP/age, XP for early integration and testing, Lean to optimize the whole stream, and user feedback to adapt the Product Backlog enables organizations to **deliver reliable incremental software, lower coordination costs, and adapt better to change**.

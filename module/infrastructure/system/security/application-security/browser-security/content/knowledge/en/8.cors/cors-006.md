@@ -1,63 +1,63 @@
-# Allowed methods trong CORS
+# Allowed Methods in CORS
 
-Trong CORS, **Access-Control-Allow-Methods** là response header cho biết server cho phép browser thực hiện những HTTP method nào trong một yêu cầu cross-origin cần **preflight**. Header này tham gia vào quyết định của browser trước khi gửi request chính; nó **không phải** danh sách phân quyền nghiệp vụ, không thay thế việc server giới hạn method theo từng endpoint và cũng không ngăn mọi request cross-origin.
+In CORS, **`Access-Control-Allow-Methods`** is a response header indicating which HTTP methods a server permits a browser to use in a cross-origin request requiring a **preflight**. This header participates in the browser's decision before sending the main request; it is **not** a business authorization allowlist, does not replace server-side method restrictions per endpoint, and does not prevent all cross-origin requests.
 
-Bài học thuộc chương **CORS** của module **Browser Security** (SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY). Nội dung tập trung vào quan hệ giữa method, preflight OPTIONS, request thực tế và response headers; từ đó hiểu đúng ranh giới giữa browser, origin, cookie và ứng dụng web. Khi triển khai, cần kết hợp CORS allowlist với xác thực, phân quyền và phòng CSRF ở server.
+This lesson belongs to the **CORS** chapter of the **Browser Security** module (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`). It focuses on the relationship between methods, `OPTIONS` preflights, actual requests, and response headers, clarifying the security boundaries between browsers, origins, cookies, and web applications. In implementation, combine CORS allowlists with server-side authentication, authorization, and CSRF defenses.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vai trò của Access-Control-Allow-Methods trong quy trình CORS preflight.
-2. Phân biệt Access-Control-Allow-Methods với HTTP Allow, Access-Control-Request-Method và method allowlist ở server.
-3. Nhận diện khi nào GET, HEAD, POST được gửi mà không cần preflight do method; khi nào PUT, PATCH, DELETE hoặc method khác làm phát sinh preflight.
-4. Đọc và tạo phản hồi OPTIONS đúng với method và request headers mà browser yêu cầu.
-5. Cấu hình CORS theo allowlist origin và tập method tối thiểu, có xét credentials, cache preflight và response lỗi.
-6. Giải thích vì sao CORS không phải cơ chế authentication, authorization hay CSRF protection.
-7. Dùng DevTools và Node.js để kiểm chứng request chính có được gửi sau preflight hay không.
+1. Explain the role of `Access-Control-Allow-Methods` in the CORS preflight process.
+2. Distinguish `Access-Control-Allow-Methods` from HTTP `Allow`, `Access-Control-Request-Method`, and server-side route method allowlists.
+3. Identify when `GET`, `HEAD`, and `POST` are sent without method-triggered preflight, and when `PUT`, `PATCH`, `DELETE`, or other methods trigger preflight.
+4. Read and generate `OPTIONS` responses matching the method and request headers requested by the browser.
+5. Configure CORS with an origin allowlist and minimal method set, accounting for credentials, preflight caching, and error responses.
+6. Explain why CORS is not an authentication, authorization, or CSRF protection mechanism.
+7. Use DevTools and Node.js to verify whether the main request is sent after preflight.
 
-## 2. HTTP method và CORS method là hai lớp kiểm soát
+## 2. HTTP Methods and CORS Methods Are Two Separate Control Layers
 
-HTTP method mô tả loại hành động mà client muốn thực hiện trên tài nguyên. Các method phổ biến:
+An HTTP method describes the type of action a client wants to perform on a resource. Common methods:
 
-| Method | Ý nghĩa thường gặp | Ví dụ |
+| Method | Common Meaning | Example |
 | --- | --- | --- |
-| GET | Lấy biểu diễn tài nguyên | Đọc hồ sơ, danh sách đơn hàng |
-| HEAD | Như GET nhưng chỉ lấy headers, không có response body | Kiểm tra metadata tài nguyên |
-| POST | Gửi dữ liệu để xử lý hoặc tạo hành động/tài nguyên | Tạo đơn hàng, gửi biểu mẫu |
-| PUT | Tạo hoặc thay thế biểu diễn tài nguyên tại URI | Thay thế cấu hình hồ sơ |
-| PATCH | Cập nhật một phần tài nguyên | Đổi một số trường hồ sơ |
-| DELETE | Xóa tài nguyên | Xóa một phiên hoặc mục dữ liệu |
-| OPTIONS | Hỏi về các tùy chọn giao tiếp của tài nguyên/server; cũng được browser dùng cho CORS preflight | Preflight hoặc khám phá khả năng endpoint |
+| GET | Retrieve a representation of a resource | Read a profile or order list |
+| HEAD | Like GET, but retrieve headers only with no response body | Check resource metadata |
+| POST | Submit data for processing or create an action/resource | Create an order, submit a form |
+| PUT | Create or replace a resource representation at a URI | Replace profile configuration |
+| PATCH | Partially update a resource | Modify specific profile fields |
+| DELETE | Delete a resource | Delete a session or data item |
+| OPTIONS | Query communication options for a resource/server; also used by browsers for CORS preflight | Preflight or endpoint capability discovery |
 
-Server định nghĩa endpoint nào chấp nhận method nào và hành động đó cần quyền gì. CORS bổ sung một câu hỏi khác: **mã JavaScript từ origin này có được browser cho phép gửi và đọc kết quả của request cross-origin theo method đã định hay không?**
+The server defines which endpoint accepts which methods and what permissions an action requires. CORS adds a different question: **does the browser allow JavaScript from this origin to send and read the result of a cross-origin request using the specified method?**
 
-### Sơ đồ các lớp kiểm soát
+### Diagram of Control Layers
 
 ```mermaid
 flowchart TD
-    A["JavaScript muốn gọi API cross-origin"] --> B["Browser kiểm tra CORS"]
-    B --> C{"Có cần preflight?"}
-    C -->|Không| D["Gửi request thực tế"]
-    C -->|Có| E["OPTIONS: Access-Control-Request-Method"]
-    E --> F["Server trả Access-Control-Allow-Methods"]
-    F --> G{"Method được cho phép<br/>và các kiểm tra preflight hợp lệ?"}
-    G -->|Không| H["Browser không gửi request chính"]
-    G -->|Có| D
-    D --> I["Server kiểm tra method của route"]
-    I --> J["Authentication + Authorization + CSRF khi cần"]
-    J --> K["Xử lý hoặc trả lỗi HTTP"]
-    K --> L["Browser kiểm tra CORS trên response"]
-    L --> M["JavaScript được đọc response nếu hợp lệ"]
+    A["JavaScript wants to call cross-origin API"] --> B["Browser checks CORS"]
+    B --> C{"Is preflight needed?"}
+    C -->|No| D["Send actual request"]
+    C -->|Yes| E["OPTIONS: Access-Control-Request-Method"]
+    E --> F["Server returns Access-Control-Allow-Methods"]
+    F --> G{"Method allowed<br/>and preflight checks pass?"}
+    G -->|No| H["Browser does not send main request"]
+    G -->|Yes| D
+    D --> I["Server checks route method"]
+    I --> J["Authentication + Authorization + CSRF as needed"]
+    J --> K["Process or return HTTP error"]
+    K --> L["Browser checks CORS on response"]
+    L --> M["JavaScript may read response if valid"]
 ```
 
-Sơ đồ phân biệt **quyền của browser** với **quyền nghiệp vụ ở server**. Browser có thể chặn một request trước khi gửi vì preflight thất bại; nhưng nếu request được gửi, server vẫn phải kiểm tra method, danh tính, quyền và dữ liệu.
+The diagram separates **browser permission** from **server-side business permission**. A browser can block a request before sending if preflight fails; once a request is sent, the server must still verify the method, identity, permissions, and data.
 
-## 3. Access-Control-Allow-Methods là gì?
+## 3. What Is `Access-Control-Allow-Methods`?
 
-Đây là **HTTP response header** dùng trong phản hồi CORS preflight. Giá trị của nó là danh sách HTTP method mà server cho phép đối với request cross-origin được hỏi.
+It is an **HTTP response header** used in CORS preflight responses. Its value is the list of HTTP methods the server permits for the queried cross-origin request.
 
-Ví dụ browser đang chạy JavaScript từ https://app.example.com và muốn gửi PATCH tới https://api.example.com/profile. Browser có thể gửi:
+For example, a browser running JavaScript from `https://app.example.com` wants to send `PATCH` to `https://api.example.com/profile`. The browser may send:
 
 ```http
 OPTIONS /profile HTTP/1.1
@@ -66,7 +66,7 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: content-type, authorization
 ```
 
-Server có thể trả:
+The server can respond:
 
 ```http
 HTTP/1.1 204 No Content
@@ -76,19 +76,19 @@ Access-Control-Allow-Headers: Content-Type, Authorization
 Vary: Origin
 ```
 
-Browser kiểm tra method dự định là PATCH có nằm trong tập method được phép không, đồng thời kiểm tra origin và các request headers. Nếu các điều kiện cần thiết đều hợp lệ, browser mới gửi request PATCH chính.
+The browser checks whether the intended method `PATCH` is in the permitted method set, while also checking origin and request headers. If all required conditions pass, the browser sends the main `PATCH` request.
 
-**Lưu ý:** Access-Control-Allow-Methods là header do server trả lời cho browser. Nó không phải header để frontend tự khai báo rằng mình muốn dùng method nào. Method được hỏi nằm trong request header **Access-Control-Request-Method**.
+**Note:** `Access-Control-Allow-Methods` is a header returned by the server to the browser. It is not a header for the frontend to declare which method it wants to use. The requested method appears in the **`Access-Control-Request-Method`** request header.
 
-### 3.1. Cách đọc ba header method
+### 3.1. Reading the Three Method Headers
 
-| Header | Hướng truyền | Ý nghĩa |
+| Header | Direction | Meaning |
 | --- | --- | --- |
-| Access-Control-Request-Method | Browser → server, trong preflight | Method mà browser dự định dùng ở request chính |
-| Access-Control-Allow-Methods | Server → browser, trong response preflight | Các method server cho phép qua CORS |
-| Allow | Server → client, trong response HTTP thông thường (đặc biệt 405) | Các method mà tài nguyên/route hỗ trợ theo HTTP |
+| Access-Control-Request-Method | Browser → server, in preflight | Method the browser intends to use in the main request |
+| Access-Control-Allow-Methods | Server → browser, in preflight response | Methods the server allows via CORS |
+| Allow | Server → client, in standard HTTP responses (especially 405) | Methods supported by the resource/route under HTTP |
 
-Ví dụ route chỉ hỗ trợ GET và PATCH có thể trả lỗi method không được hỗ trợ:
+For example, a route supporting only `GET` and `PATCH` may return an unsupported-method error:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -96,63 +96,63 @@ Allow: GET, PATCH
 Content-Type: application/json
 ```
 
-Header Allow không thay thế Access-Control-Allow-Methods. Ngược lại, khai báo PATCH trong Access-Control-Allow-Methods cũng không bắt buộc route phải thực hiện PATCH; server vẫn có thể từ chối bằng 405 hoặc 403 theo chính sách.
+The `Allow` header does not replace `Access-Control-Allow-Methods`. Conversely, declaring `PATCH` in `Access-Control-Allow-Methods` does not force the route to execute `PATCH`; the server can still reject with `405` or `403` according to policy.
 
-Tên HTTP method là token phân biệt chữ hoa/chữ thường theo ngữ nghĩa HTTP. Các method chuẩn thường được viết hoa (GET, POST, PATCH); nếu ứng dụng hỗ trợ method mở rộng, hãy so sánh đúng token mà giao thức sử dụng thay vì tự ý chuẩn hóa mọi tên method.
+HTTP method names are case-sensitive tokens under HTTP semantics. Standard methods are uppercase (`GET`, `POST`, `PATCH`); if an application supports extension methods, compare the exact protocol token rather than arbitrarily normalizing all method names.
 
-### 3.2. Access-Control-Allow-Methods không phải firewall method
+### 3.2. `Access-Control-Allow-Methods` Is Not a Method Firewall
 
-Giả sử server trả:
+Suppose a server returns:
 
 ```http
 Access-Control-Allow-Methods: GET, PATCH
 ```
 
-Điều đó không có nghĩa server đã chặn POST, PUT hoặc DELETE trên toàn hệ thống. Header được browser sử dụng trong CORS preflight. Client ngoài browser như curl, backend service hoặc script tự viết có thể gửi method trực tiếp; server phải tự kiểm tra method tại route.
+That does not mean the server has blocked `POST`, `PUT`, or `DELETE` system-wide. The header is used by browsers during CORS preflight. Non-browser clients such as `curl`, backend services, or custom scripts can send methods directly; the server must enforce method checks on the route itself.
 
-Đồng thời, request cross-origin dùng method CORS-safelisted như GET, HEAD hoặc POST có thể được gửi mà không cần preflight chỉ vì method. Nếu response không có CORS header phù hợp, browser có thể chặn JavaScript đọc response **sau khi server đã nhận request**.
+At the same time, cross-origin requests using CORS-safelisted methods such as `GET`, `HEAD`, or `POST` can be sent without needing preflight due to the method alone. If the response lacks valid CORS headers, the browser can block JavaScript from reading the response **after the server has already received the request**.
 
-Đây là lý do không được dùng Access-Control-Allow-Methods làm biện pháp duy nhất để ngăn hành động trái phép hoặc CSRF.
+This is why `Access-Control-Allow-Methods` must never be used as the sole control against unauthorized actions or CSRF.
 
-## 4. Khi nào browser gửi preflight?
+## 4. When Does the Browser Send a Preflight?
 
-Browser dùng preflight để hỏi server trước khi gửi một số request cross-origin. Một request có thể cần preflight vì method, request headers hoặc Content-Type không thuộc nhóm được CORS-safelisted.
+Browsers use preflight to query the server before sending certain cross-origin requests. A request may require preflight because its method, request headers, or `Content-Type` fall outside the CORS-safelisted group.
 
-### 4.1. Ba method CORS-safelisted
+### 4.1. Three CORS-Safelisted Methods
 
-Các method được xem là CORS-safelisted method là:
+The methods considered CORS-safelisted methods are:
 
 - GET
 - HEAD
 - POST
 
-Với các điều kiện CORS-safelisted khác được thỏa mãn, method tự nó không làm phát sinh preflight. POST không tự động đồng nghĩa với preflight.
+Provided other CORS-safelisted conditions are satisfied, the method itself does not trigger a preflight. `POST` does not automatically mean preflight.
 
-Ngược lại, PUT, PATCH, DELETE và các method không nằm trong nhóm trên thường cần preflight khi dùng trong request CORS.
+By contrast, `PUT`, `PATCH`, `DELETE`, and methods outside that group normally require preflight when used in a CORS request.
 
-| Request | Preflight do method? | Ghi chú |
+| Request | Preflight Due to Method? | Notes |
 | --- | :---: | --- |
-| GET /items | Không | GET là method safelisted |
-| HEAD /items/1 | Không | HEAD là method safelisted |
-| POST /contact với form-urlencoded | Không | Nếu Content-Type và headers cũng thỏa điều kiện safelisted |
-| POST /api với application/json | Không do method, nhưng thường **có** preflight do Content-Type | application/json không phải CORS-safelisted Content-Type |
-| PUT /profile/1 | Có | PUT không phải method safelisted |
-| PATCH /profile/1 | Có | PATCH không phải method safelisted |
-| DELETE /sessions/1 | Có | DELETE không phải method safelisted |
-| GET có header X-Client-Version | Có | Header tùy chỉnh không nằm trong safelisted request headers |
+| GET /items | No | GET is a safelisted method |
+| HEAD /items/1 | No | HEAD is a safelisted method |
+| POST /contact with form-urlencoded | No | If Content-Type and headers also satisfy safelist conditions |
+| POST /api with application/json | Not due to method, but usually **yes** due to Content-Type | application/json is not a CORS-safelisted Content-Type |
+| PUT /profile/1 | Yes | PUT is not a safelisted method |
+| PATCH /profile/1 | Yes | PATCH is not a safelisted method |
+| DELETE /sessions/1 | Yes | DELETE is not a safelisted method |
+| GET with X-Client-Version header | Yes | Custom header is not in safelisted request headers |
 
-Một request có thể phát sinh preflight vì nhiều lý do cùng lúc. Khi điều tra, hãy xem cả method, Content-Type và danh sách headers; không kết luận chỉ dựa trên method.
+A request can trigger preflight for multiple reasons simultaneously. When investigating, inspect the method, `Content-Type`, and full header list; do not draw conclusions from the method alone.
 
-### 4.2. Ví dụ GET không cần preflight do method
+### 4.2. Example: `GET` Without Method-Triggered Preflight
 
 ```js
 const response = await fetch('https://api.example.com/products');
 const products = await response.json();
 ```
 
-Nếu request đáp ứng điều kiện safelisted, browser gửi GET trực tiếp. API vẫn cần trả Access-Control-Allow-Origin phù hợp để JavaScript đọc response. Không có preflight **không có nghĩa** request đã được cấp quyền đọc response.
+If the request satisfies safelist conditions, the browser sends `GET` directly. The API still needs to return a matching `Access-Control-Allow-Origin` for JavaScript to read the response. Having no preflight **does not mean** the request has been granted permission to read the response.
 
-### 4.3. Ví dụ POST có thể không cần preflight
+### 4.3. Example: `POST` Without Preflight
 
 ```js
 const body = new URLSearchParams({
@@ -165,11 +165,11 @@ const response = await fetch('https://api.example.com/contact', {
 });
 ```
 
-URLSearchParams thường tạo Content-Type application/x-www-form-urlencoded, thuộc nhóm safelisted Content-Type. Nếu không thêm header không safelisted và các điều kiện khác phù hợp, browser có thể gửi POST trực tiếp mà không hỏi OPTIONS trước.
+`URLSearchParams` typically produces `Content-Type: application/x-www-form-urlencoded`, which belongs to the safelisted `Content-Type` group. If no non-safelisted headers are added and other conditions match, the browser can send `POST` directly without asking `OPTIONS` first.
 
-Đây là ví dụ quan trọng khi phân tích CSRF: form HTML và một số POST đơn giản có thể được gửi xuyên origin mà không cần preflight. Server không thể dựa vào việc “browser sẽ hỏi CORS trước” để bảo vệ hành động.
+This is a critical example when analyzing CSRF: HTML forms and certain simple `POST` requests can be sent across origins without preflight. The server cannot rely on "the browser will ask CORS first" to protect actions.
 
-### 4.4. Ví dụ PATCH làm phát sinh preflight
+### 4.4. Example: `PATCH` Triggering Preflight
 
 ```js
 const response = await fetch('https://api.example.com/profile', {
@@ -181,13 +181,13 @@ const response = await fetch('https://api.example.com/profile', {
 });
 ```
 
-Browser cần xác nhận API cho phép PATCH và Content-Type trước. Nếu preflight không thành công, browser không gửi PATCH chính.
+The browser needs confirmation that the API permits `PATCH` and `Content-Type` first. If preflight fails, the browser does not send the main `PATCH` request.
 
-## 5. Cấu trúc CORS preflight đầy đủ
+## 5. Structure of a Full CORS Preflight
 
-### 5.1. Request OPTIONS
+### 5.1. `OPTIONS` Request
 
-Một preflight request thường có dạng:
+A preflight request typically looks like:
 
 ```http
 OPTIONS /profile HTTP/1.1
@@ -197,15 +197,15 @@ Access-Control-Request-Method: PATCH
 Access-Control-Request-Headers: content-type, x-request-id
 ```
 
-Các trường cần hiểu:
+Fields to understand:
 
-- Origin: origin của tài liệu khởi tạo request.
-- Access-Control-Request-Method: method dự định dùng trong request chính.
-- Access-Control-Request-Headers: các header không safelisted mà request chính muốn gửi.
+- `Origin`: origin of the document initiating the request.
+- `Access-Control-Request-Method`: method intended for the main request.
+- `Access-Control-Request-Headers`: non-safelisted headers the main request wants to send.
 
-Preflight là request do browser tự tạo. Nó không phải request PATCH chính và không nên làm thay đổi dữ liệu nghiệp vụ.
+Preflight is generated automatically by the browser. It is not the main `PATCH` request and should not mutate business data.
 
-### 5.2. Response OPTIONS
+### 5.2. `OPTIONS` Response
 
 ```http
 HTTP/1.1 204 No Content
@@ -216,18 +216,18 @@ Access-Control-Max-Age: 600
 Vary: Origin
 ```
 
-Browser kiểm tra:
+The browser verifies:
 
-1. Origin được cho phép.
-2. Method trong Access-Control-Request-Method được bao gồm trong Access-Control-Allow-Methods.
-3. Những header được yêu cầu được bao gồm trong Access-Control-Allow-Headers.
-4. Các điều kiện credentials và chính sách CORS khác phù hợp nếu request cần credentials.
+1. The origin is allowed.
+2. The method in `Access-Control-Request-Method` is included in `Access-Control-Allow-Methods`.
+3. The requested headers are included in `Access-Control-Allow-Headers`.
+4. Credentials conditions and other CORS policies match if the request requires credentials.
 
-204 No Content là status thường dùng cho preflight thành công. Server cũng có thể dùng một status 2xx phù hợp; không cần response body.
+`204 No Content` is the status commonly used for successful preflights. Servers may also return another suitable `2xx` status; no response body is needed.
 
-### 5.3. Request chính chỉ được gửi sau preflight thành công
+### 5.3. Main Request Sent Only After Successful Preflight
 
-Nếu preflight hợp lệ, browser mới gửi:
+If preflight is valid, the browser then sends:
 
 ```http
 PATCH /profile HTTP/1.1
@@ -238,34 +238,34 @@ X-Request-Id: 12345
 {"displayName":"Lan"}
 ```
 
-Response của request chính cũng cần CORS headers phù hợp để JavaScript đọc được. Việc preflight thành công không tự động cho phép đọc response cuối cùng nếu response đó thiếu hoặc sai CORS headers.
+The main request's response also needs matching CORS headers for JavaScript to read it. A successful preflight does not automatically allow reading the final response if that response lacks or has invalid CORS headers.
 
-### 5.4. Preflight thất bại thì chuyện gì xảy ra?
+### 5.4. What Happens When Preflight Fails?
 
-Ví dụ browser hỏi PATCH nhưng server chỉ trả:
+For example, the browser asks for `PATCH`, yet the server only returns:
 
 ```http
 Access-Control-Allow-Methods: GET, POST
 ```
 
-Browser từ chối preflight và không gửi PATCH chính. JavaScript thường nhận lỗi mạng chung từ fetch; chi tiết CORS xuất hiện trong Console/Network tùy browser.
+The browser rejects the preflight and does not send the main `PATCH` request. JavaScript typically receives a generic network error from `fetch`; CORS details appear in Console/Network depending on the browser.
 
-Nếu request chính không xuất hiện trong Network hoặc server log chỉ ghi OPTIONS, đó là dấu hiệu preflight đã ngăn request chính. Hãy phân biệt tình huống này với GET/POST safelisted đã đến server nhưng response bị chặn đọc.
+If the main request does not appear in Network or server logs only record `OPTIONS`, that indicates preflight prevented the main request. Distinguish this scenario from a safelisted `GET`/`POST` that reached the server while its response was blocked from being read.
 
-## 6. Access-Control-Allow-Methods và HTTP Allow
+## 6. `Access-Control-Allow-Methods` vs. HTTP `Allow`
 
-Hai header có tên gần giống nhau nhưng có phạm vi khác:
+These two headers have similar names yet different scopes:
 
-| Tiêu chí | Access-Control-Allow-Methods | Allow |
+| Criterion | Access-Control-Allow-Methods | Allow |
 | --- | --- | --- |
-| Chuẩn/ngữ cảnh | CORS | HTTP |
-| Mục đích | Cho browser biết method nào được phép trong CORS preflight | Nêu method mà tài nguyên hỗ trợ |
-| Thường xuất hiện | Response preflight OPTIONS | Response OPTIONS hoặc 405 |
-| Đối tượng sử dụng | Browser CORS implementation | HTTP client và người vận hành API |
-| Có thay authorization không? | Không | Không |
-| Có thay method routing ở server không? | Không | Không |
+| Standard / context | CORS | HTTP |
+| Purpose | Tells the browser which methods are permitted in CORS preflight | Lists methods supported by the resource |
+| Typical occurrence | `OPTIONS` preflight responses | `OPTIONS` or `405` responses |
+| Consumer | Browser CORS implementation | HTTP clients and API operators |
+| Replaces authorization? | No | No |
+| Replaces server method routing? | No | No |
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -274,51 +274,51 @@ Content-Type: application/json
 Access-Control-Allow-Origin: https://app.example.com
 ```
 
-Nếu response 405 cần được JavaScript cross-origin đọc, server còn phải gửi CORS headers phù hợp. Nếu thiếu, browser có thể chỉ báo lỗi CORS thay vì cung cấp status 405 cho script.
+If a `405` response needs to be readable by cross-origin JavaScript, the server must also include appropriate CORS headers. Without them, the browser may report only a CORS error instead of exposing the `405` status to script.
 
-Không phải mọi response 405 đều bắt buộc phải có CORS; điều đó phụ thuộc client và chính sách. Nhưng khi frontend hợp lệ cần đọc lỗi HTTP, hãy cấu hình CORS nhất quán cả cho response lỗi.
+Not every `405` response is required to include CORS headers; that depends on clients and policy. However, when a valid frontend needs to read HTTP errors, configure CORS consistently on error responses too.
 
-## 7. Cấu hình method allowlist an toàn
+## 7. Configuring a Secure Method Allowlist
 
-### 7.1. Chỉ cho phép method mà frontend thực sự cần
+### 7.1. Allow Only Methods the Frontend Actually Needs
 
-Ví dụ API chỉ cần đọc hồ sơ và cập nhật một phần:
+For example, an API that only reads profiles and performs partial updates:
 
 ```http
 Access-Control-Allow-Methods: GET, PATCH
 ```
 
-Không nên khai báo mọi method chỉ để “cho chắc”. Tập method rộng làm tăng bề mặt tích hợp và có thể vô tình mở khả năng gọi các endpoint không cần thiết. Tuy nhiên, giảm danh sách CORS cũng không thay thế kiểm soát method ở server.
+Do not declare every method "just to be safe." A broad method set increases integration surface area and can unintentionally expose unnecessary endpoints. Still, shrinking the CORS list does not replace server-side method enforcement.
 
-### 7.2. Cấu hình theo route
+### 7.2. Per-Route Configuration
 
-Không phải mọi endpoint đều cần cùng một tập method:
+Not every endpoint needs the same set of methods:
 
-| Route | Method nghiệp vụ | Method ngoài ý muốn |
+| Route | Business Methods | Unintended Methods |
 | --- | --- | --- |
 | /api/profile | GET, PATCH | POST, DELETE |
 | /api/sessions/current | GET, DELETE | PUT, PATCH |
 | /api/orders | GET, POST | PATCH, DELETE |
-| /api/reports/export | POST | GET nếu export tạo tác vụ hoặc có side effect |
+| /api/reports/export | POST | GET if export creates a job or has side effects |
 
-Server nên định nghĩa method allowlist theo route, trả 405 khi method không được hỗ trợ và thực thi authorization theo người dùng/tài nguyên. CORS policy có thể được cấu hình theo route hoặc nhóm API để browser chỉ dùng đúng các method cần thiết.
+The server should define a method allowlist per route, return `405` for unsupported methods, and enforce per-user/per-resource authorization. CORS policy can be configured per route or API group so browsers only use the exact methods needed.
 
-### 7.3. Xử lý OPTIONS đúng cách
+### 7.3. Handling `OPTIONS` Properly
 
-Một số framework hoặc reverse proxy xử lý OPTIONS tự động; một số ứng dụng cần route middleware riêng. Dù dùng cách nào, hãy đảm bảo:
+Some frameworks or reverse proxies handle `OPTIONS` automatically; some applications need dedicated route middleware. Either way, ensure:
 
-- OPTIONS preflight được nhận diện qua Origin và Access-Control-Request-Method.
-- Trả các CORS headers phù hợp với origin/method/headers đã allowlist.
-- Không chạy nghiệp vụ POST/PATCH/DELETE trong handler preflight.
-- Không yêu cầu session cookie ở preflight như thể đó là request nghiệp vụ; browser thường không gửi credentials trong preflight.
-- Request chính vẫn xác thực, phân quyền, kiểm tra CSRF và validation bình thường.
-- Không trả Access-Control-Allow-Methods từ dữ liệu client gửi lên một cách phản chiếu tùy tiện.
+- `OPTIONS` preflight is identified via `Origin` and `Access-Control-Request-Method`.
+- Appropriate CORS headers are returned for allowlisted origins/methods/headers.
+- No `POST`/`PATCH`/`DELETE` business logic executes inside the preflight handler.
+- Session cookies are not required on preflight as though it were a business request; browsers normally do not send credentials in preflight.
+- The main request still undergoes authentication, authorization, CSRF checks, and validation as usual.
+- `Access-Control-Allow-Methods` is never returned by arbitrarily reflecting client-supplied data.
 
-Nếu endpoint hỗ trợ OPTIONS như một method nghiệp vụ thực sự, hãy phân biệt nó với preflight dựa trên các header CORS. Không phải cứ nhận OPTIONS là mặc nhiên được phép mọi method khác.
+If an endpoint supports `OPTIONS` as a genuine business method, distinguish it from preflight using the CORS headers. Receiving `OPTIONS` never implies every other method is permitted by default.
 
-### 7.4. CORS allowlist và credentials
+### 7.4. CORS Allowlist and Credentials
 
-Ví dụ response preflight và response thực tế khi frontend dùng cookie:
+Example preflight and actual response headers when the frontend uses cookies:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
@@ -328,60 +328,60 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Với request có credentials, Access-Control-Allow-Origin phải là origin cụ thể; không dùng wildcard *. Nếu server phản hồi origin động theo allowlist, thêm Vary: Origin để cache phân biệt response theo Origin.
+For credentialed requests, `Access-Control-Allow-Origin` must be a specific origin; never use wildcard `*`. If the server returns dynamic origins from an allowlist, add `Vary: Origin` so caches differentiate responses by `Origin`.
 
-Wildcard trong Access-Control-Allow-Methods cũng có quy tắc đặc biệt: khi request có credentials mode include, dấu * không hoạt động như wildcard bao trùm mọi method mà được xem như một method tên dấu sao. Vì vậy hãy liệt kê rõ method cần thiết, đặc biệt khi API hỗ trợ cookie/session.
+Wildcards in `Access-Control-Allow-Methods` also have a special rule: when a request has credentials mode `include`, `*` does not act as a wildcard covering all methods, but is treated as a literal method named `*`. Always list required methods explicitly, especially when the API supports cookies/sessions.
 
-Preflight request thông thường không mang cookie phiên, dù request thực tế có thể dùng credentials: include. Server cần xử lý OPTIONS để trả chính sách CORS mà không dựa vào cookie của request chính. Các kiểm tra danh tính và quyền truy cập dữ liệu được thực hiện trên request thực tế.
+A typical preflight request carries no session cookies, even when the actual request uses `credentials: include`. The server needs to handle `OPTIONS` to return CORS policy without relying on the main request's cookies. Identity and data-access checks are performed on the actual request.
 
-## 8. Access-Control-Max-Age và cache preflight
+## 8. `Access-Control-Max-Age` and Preflight Caching
 
-Server có thể chỉ định thời gian browser được cache kết quả preflight bằng:
+A server can specify how long the browser may cache a preflight result using:
 
 ```http
 Access-Control-Max-Age: 600
 ```
 
-Giá trị tính bằng giây. Trong ví dụ, browser có thể tái sử dụng kết quả preflight trong một khoảng thời gian thay vì gửi OPTIONS cho mọi request tương tự. Trình duyệt có thể áp dụng giới hạn tối đa riêng.
+The value is in seconds. In this example, the browser can reuse the preflight result for a period instead of sending `OPTIONS` for every similar request. Browsers may enforce their own upper cap.
 
-**Lợi ích:** giảm số request OPTIONS, độ trễ và tải cho API.
+**Benefit:** reduces the number of `OPTIONS` requests, latency, and API load.
 
-**Đánh đổi:** khi thay đổi CORS policy, browser có thể còn cache quyết định cũ đến khi hết hạn hoặc bị xóa. Do đó:
+**Trade-off:** when CORS policy changes, browsers may keep using the old cached decision until expiration or eviction. Therefore:
 
-- Chọn TTL dựa trên tần suất thay đổi policy và mức chấp nhận độ trễ.
-- Trong giai đoạn phát triển có thể dùng TTL thấp.
-- Khi thu hồi quyền origin/method, vẫn phải kiểm soát nghiệp vụ ở server; không trông đợi cache preflight tự chặn request đã được cho phép trước đó.
-- Không nhầm preflight cache với HTTP response cache thông thường.
+- Choose a TTL based on how often policies change and acceptable revocation latency.
+- During development, a low TTL can be helpful.
+- When revoking origin/method access, still enforce business controls on the server; do not expect preflight caches to immediately block previously permitted requests.
+- Do not confuse the preflight cache with regular HTTP response caching.
 
-## 9. CORS methods không thay thế bảo vệ CSRF
+## 9. CORS Methods Do Not Replace CSRF Protection
 
-Đây là một trong những nhầm lẫn nguy hiểm nhất.
+This is one of the most dangerous misconceptions.
 
-Giả sử một website khác tạo form POST gửi tới endpoint cập nhật email. POST với content type form-urlencoded có thể là request đơn giản, không cần preflight. Browser có thể gửi request và cookie phiên có thể được đính kèm nếu cookie policy cho phép. Website gây ra request không nhất thiết đọc được response, nhưng server vẫn có thể xử lý.
+Suppose another website builds a `POST` form targeting an email-update endpoint. A `POST` with `form-urlencoded` content type can be a simple request requiring no preflight. The browser can send the request and attach session cookies if cookie policy permits. The originating website does not necessarily read the response, yet the server may still process the action.
 
-Vì vậy:
+Therefore:
 
-1. **Không dựa vào Access-Control-Allow-Methods** để chặn form POST hoặc request ngoài browser.
-2. Dùng CSRF token hoặc cơ chế chống CSRF phù hợp với kiến trúc cookie/session.
-3. Cấu hình cookie Secure, HttpOnly và SameSite phù hợp; hiểu rằng same-site không đồng nghĩa same-origin.
-4. Kiểm tra Origin/Referer và Fetch Metadata khi thích hợp, kết hợp token chứ không coi một header là bằng chứng tuyệt đối.
-5. Không dùng GET cho hành động thay đổi trạng thái.
-6. Xác thực, phân quyền và kiểm tra quyền sở hữu tài nguyên trên server cho mọi request.
+1. **Do not rely on `Access-Control-Allow-Methods`** to block form POSTs or non-browser requests.
+2. Use CSRF tokens or anti-CSRF defenses matching your cookie/session architecture.
+3. Configure `Secure`, `HttpOnly`, and `SameSite` cookies properly; understand that same-site does not mean same-origin.
+4. Check `Origin`/`Referer` and Fetch Metadata where appropriate, combined with tokens rather than treating a single header as absolute proof.
+5. Never use `GET` for state-changing actions.
+6. Enforce server-side authentication, authorization, and resource ownership checks on every request.
 
-**CORS kiểm soát quyền đọc response của JavaScript trong browser; CSRF defense xác minh request thay đổi trạng thái có xuất phát từ luồng được phép hay không.** Hai mục tiêu liên quan nhưng không thay thế nhau.
+**CORS governs JavaScript's permission to read responses in the browser; CSRF defense verifies whether a state-changing request came from an authorized flow.** The two goals are related but do not replace each other.
 
-## 10. Ví dụ Node.js: CORS method allowlist và route method allowlist
+## 10. Node.js Example: CORS Method Allowlist and Route Method Allowlist
 
-Bài thực hành dùng Node.js 18 trở lên, không cần package ngoài. Hai origin:
+This lab uses Node.js 18+ with no external packages. Two origins:
 
-- http://localhost:3000: frontend.
-- http://localhost:3001: API.
+- `http://localhost:3000`: frontend.
+- `http://localhost:3001`: API.
 
-Khác port nên khác origin. Mục tiêu là quan sát preflight cho PATCH, response cho phép method và phản hồi 405 khi method không được route hỗ trợ.
+Different ports mean different origins. The goal is to observe preflight for `PATCH`, method-allowance responses, and `405` responses when a method is not supported by the route.
 
-### 10.1. Tạo API
+### 10.1. Create the API
 
-Tạo file api.mjs trong một thư mục thực hành riêng:
+Create `api.mjs` in a dedicated practice directory:
 
 ```js
 import { createServer } from 'node:http';
@@ -391,7 +391,7 @@ const allowedCorsMethods = ['GET', 'PATCH'];
 const allowedCorsHeaders = ['content-type', 'x-request-id'];
 
 function setCorsHeaders(req, res) {
-  // Response thay đổi theo Origin nên cache phải phân biệt biến thể.
+  // Response varies by Origin so caches must key variants.
   res.setHeader('Vary', 'Origin');
   if (req.headers.origin === allowedOrigin) {
     res.setHeader('Access-Control-Allow-Origin', allowedOrigin);
@@ -402,7 +402,7 @@ createServer((req, res) => {
   setCorsHeaders(req, res);
   res.setHeader('Cache-Control', 'no-store');
 
-  // CORS preflight: hỏi method và headers trước request chính.
+  // CORS preflight: query method and headers before main request.
   if (req.method === 'OPTIONS' &&
       req.headers.origin &&
       req.headers['access-control-request-method']) {
@@ -461,11 +461,11 @@ createServer((req, res) => {
 }).listen(3001, () => console.log('API: http://localhost:3001'));
 ```
 
-Đây là demo tối giản, chưa có authentication, authorization, CSRF hoặc kiểm tra JSON đầy đủ. Không dùng làm API production. Điểm quan trọng là server có **hai lớp riêng**: xử lý preflight CORS và kiểm tra method của route.
+This is a minimal demo lacking authentication, authorization, CSRF, or full JSON validation. Never use it as a production API. The key point is that the server has **two separate layers**: CORS preflight handling and route method checking.
 
-### 10.2. Tạo frontend
+### 10.2. Create the Frontend
 
-Tạo file app.mjs:
+Create `app.mjs`:
 
 ```js
 import { createServer } from 'node:http';
@@ -518,7 +518,7 @@ createServer((_req, res) => {
 }).listen(3000, () => console.log('App: http://localhost:3000'));
 ```
 
-Chạy hai terminal riêng:
+Run in two separate terminals:
 
 ```bash
 node api.mjs
@@ -528,17 +528,17 @@ node api.mjs
 node app.mjs
 ```
 
-Mở http://localhost:3000, nhấn F12 và chọn Network. Nếu DevTools có bộ lọc, chọn Fetch/XHR và bật Preserve log.
+Open `http://localhost:3000`, press F12, and select Network. If DevTools has filters, select Fetch/XHR and enable Preserve log.
 
-### 10.3. Quan sát từng method
+### 10.3. Observe Each Method
 
-| Nút | Request trong Network | Kết quả mong đợi |
+| Button | Request in Network | Expected Outcome |
 | --- | --- | --- |
-| GET | GET /profile, không cần preflight do method | JavaScript đọc JSON 200 |
-| PATCH | OPTIONS trước, sau đó PATCH /profile | OPTIONS cho phép PATCH; request chính trả JSON 200 |
-| DELETE | OPTIONS trước; response preflight không cho DELETE | Browser không gửi DELETE chính; fetch bị reject vì CORS |
+| GET | GET /profile, no method-triggered preflight | JavaScript reads JSON 200 |
+| PATCH | OPTIONS first, then PATCH /profile | OPTIONS allows PATCH; main request returns JSON 200 |
+| DELETE | OPTIONS first; preflight response does not allow DELETE | Browser does not send main DELETE; fetch rejects due to CORS |
 
-Khi nhấn PATCH, mở request OPTIONS và quan sát:
+When clicking `PATCH`, open the `OPTIONS` request and observe:
 
 ```http
 Access-Control-Request-Method: PATCH
@@ -552,73 +552,73 @@ Access-Control-Allow-Methods: GET, PATCH
 Access-Control-Allow-Headers: Content-Type, X-Request-Id
 ```
 
-Sau đó kiểm tra request PATCH chính. Khi nhấn DELETE, API nhận OPTIONS nhưng không có DELETE trong Access-Control-Allow-Methods nên browser không gửi DELETE chính.
+Then inspect the main `PATCH` request. When clicking `DELETE`, the API receives `OPTIONS`, but `DELETE` is absent from `Access-Control-Allow-Methods`, so the browser does not send the main `DELETE` request.
 
-### 10.4. Phân biệt CORS từ chối và server trả 405
+### 10.4. Distinguishing CORS Rejection from Server `405`
 
-Thử thêm method POST vào frontend (hoặc dùng một HTTP client) để gọi /profile. Server không cho phép POST và trả 405 cùng Allow. Nếu gọi từ browser cross-origin và response 405 có CORS headers hợp lệ, JavaScript có thể đọc status 405. Nếu CORS headers không hợp lệ, browser có thể che response khỏi script và chỉ báo lỗi CORS.
+Try adding `POST` to the frontend (or using an HTTP client) to call `/profile`. The server does not allow `POST` and returns `405` with `Allow`. If called from a cross-origin browser and the `405` response includes valid CORS headers, JavaScript can read status `405`. If CORS headers are invalid, the browser may hide the response from script and report only a CORS error.
 
-Thí nghiệm cho thấy:
+The experiment demonstrates:
 
-- **CORS preflight từ chối:** browser không gửi request chính.
-- **Server method allowlist từ chối:** request chính đã tới server, server trả 405.
-- **CORS response check thất bại:** server có thể đã trả response nhưng browser không cho script đọc.
+- **CORS preflight rejection:** the browser does not send the main request.
+- **Server method allowlist rejection:** the main request reached the server, and the server returned `405`.
+- **CORS response check failure:** the server may have returned a response, but the browser does not let script read it.
 
-## 11. Checklist triển khai CORS methods
+## 11. CORS Methods Implementation Checklist
 
-Trước khi đưa API vào production:
+Before deploying an API to production:
 
-1. **Liệt kê method theo route:** xác định GET/POST/PUT/PATCH/DELETE nào thực sự cần; không mở toàn bộ method theo mặc định.
-2. **Tách CORS policy và route policy:** Access-Control-Allow-Methods phục vụ browser preflight; route vẫn phải kiểm tra method và trả 405 đúng.
-3. **Allowlist origin:** chỉ chấp nhận origin tin cậy; không phản chiếu tùy tiện header Origin.
-4. **Allowlist request headers:** chỉ cho phép header cần thiết; kiểm tra Access-Control-Request-Headers.
-5. **Xử lý OPTIONS:** trả preflight không side effect, không yêu cầu cookie phiên như request nghiệp vụ.
-6. **Cấu hình credentials chính xác:** nếu cần cookie, dùng origin cụ thể và Access-Control-Allow-Credentials; kiểm tra cookie policy riêng.
-7. **CORS trên response thực:** gồm response thành công và lỗi nếu frontend cần đọc status/body.
-8. **Cache preflight có chủ đích:** đặt Access-Control-Max-Age theo khả năng thay đổi policy và chấp nhận độ trễ thu hồi.
-9. **CSRF và authorization:** bảo vệ request thay đổi trạng thái độc lập với CORS; kiểm tra quyền trên server.
-10. **Kiểm thử client khác browser:** dùng curl hoặc backend client để xác minh server vẫn từ chối method trái phép; CORS không áp dụng cho các client đó.
+1. **Enumerate methods per route:** determine which `GET`/`POST`/`PUT`/`PATCH`/`DELETE` methods are genuinely needed; never open all methods by default.
+2. **Separate CORS policy from route policy:** `Access-Control-Allow-Methods` serves browser preflight; routes must still validate methods and return `405` properly.
+3. **Origin allowlist:** accept only trusted origins; never reflect the `Origin` header arbitrarily.
+4. **Request header allowlist:** allow only needed headers; validate `Access-Control-Request-Headers`.
+5. **Handle `OPTIONS`:** respond to preflight with no side effects and without requiring session cookies as for business requests.
+6. **Configure credentials accurately:** if cookies are needed, use a specific origin and `Access-Control-Allow-Credentials`; verify cookie policies separately.
+7. **CORS on actual responses:** include both success and error responses if the frontend needs to read statuses/bodies.
+8. **Intentional preflight caching:** set `Access-Control-Max-Age` based on policy change frequency and acceptable revocation delay.
+9. **CSRF and authorization:** protect state-changing requests independently of CORS; enforce permissions on the server.
+10. **Test with non-browser clients:** use `curl` or backend clients to verify the server still rejects unauthorized methods; CORS does not apply to those clients.
 
-## 12. Những nhầm lẫn cần tránh
+## 12. Common Misconceptions to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Access-Control-Allow-Methods là danh sách method server hỗ trợ.” | Nó là danh sách method cho CORS preflight; HTTP Allow và routing server có mục đích riêng. |
-| “Không khai báo POST trong Access-Control-Allow-Methods thì browser không gửi POST.” | POST safelisted có thể được gửi không cần preflight; response có thể bị chặn đọc sau đó. |
-| “Mọi POST đều cần OPTIONS.” | POST có thể không cần preflight nếu method, Content-Type và headers thỏa điều kiện safelisted. |
-| “Preflight OPTIONS chính là request PATCH/DELETE.” | OPTIONS chỉ hỏi trước; request nghiệp vụ được gửi sau khi preflight thành công. |
-| “Preflight thành công nghĩa là API cho phép người dùng cập nhật dữ liệu.” | Server vẫn phải xác thực, phân quyền, validate và chống CSRF. |
-| “CORS từ chối nghĩa là server không xử lý request.” | Với request không cần preflight, server có thể đã xử lý trước khi browser chặn đọc response. |
-| “HTTP Allow thay thế Access-Control-Allow-Methods.” | Allow mô tả method của tài nguyên theo HTTP; ACA-Methods phục vụ CORS preflight. |
-| “Cho phép method trong CORS là đã an toàn.” | Method allowlist ở server, authorization và kiểm soát side effect vẫn cần thiết. |
+| "`Access-Control-Allow-Methods` is the list of methods the server supports." | It is the list of methods for CORS preflight; HTTP `Allow` and server routing serve separate purposes. |
+| "If `POST` is omitted from `Access-Control-Allow-Methods`, browsers cannot send `POST`." | Safelisted `POST` requests can be sent without preflight; reading the response may be blocked afterward. |
+| "Every `POST` requires `OPTIONS`." | `POST` can skip preflight if method, `Content-Type`, and headers meet safelist conditions. |
+| "Preflight `OPTIONS` is the actual `PATCH`/`DELETE` request." | `OPTIONS` only queries beforehand; the business request is sent after preflight succeeds. |
+| "Successful preflight means the API authorizes the user to update data." | The server must still authenticate, authorize, validate, and defend against CSRF. |
+| "CORS rejection means the server did not process the request." | For non-preflighted requests, the server may have processed the request before the browser blocked response reading. |
+| "HTTP `Allow` replaces `Access-Control-Allow-Methods`." | `Allow` describes resource methods under HTTP; ACA-Methods serves CORS preflight. |
+| "Permitting a method in CORS makes it secure." | Server-side method allowlists, authorization, and side-effect controls are still required. |
 
-## 13. Câu hỏi tự đánh giá
+## 13. Self-Assessment Questions
 
-**Câu 1.** Browser gọi PATCH cross-origin. Header nào cho biết method dự định gửi trong preflight và header nào server dùng để cho phép?
+**Question 1.** A browser sends a cross-origin `PATCH`. Which header announces the intended method in preflight, and which header does the server use to permit it?
 
-**Gợi ý trả lời:** Browser gửi Access-Control-Request-Method: PATCH; server trả Access-Control-Allow-Methods chứa PATCH.
+**Answer hint:** The browser sends `Access-Control-Request-Method: PATCH`; the server returns `Access-Control-Allow-Methods` containing `PATCH`.
 
-**Câu 2.** API không khai báo POST trong Access-Control-Allow-Methods. Website khác có thể gửi POST form tới API không?
+**Question 2.** An API omits `POST` from `Access-Control-Allow-Methods`. Can another website still submit a `POST` form to the API?
 
-**Gợi ý trả lời:** Có thể. POST với loại nội dung safelisted có thể được gửi mà không cần preflight. Server phải tự bảo vệ endpoint và CSRF.
+**Answer hint:** Possibly yes. A `POST` with a safelisted content type can be sent without preflight. The server must protect the endpoint and enforce CSRF defenses itself.
 
-**Câu 3.** Preflight cho phép PATCH nhưng request chính trả 405. Có mâu thuẫn không?
+**Question 3.** Preflight permits `PATCH`, yet the main request returns `405`. Is this a contradiction?
 
-**Gợi ý trả lời:** Không. CORS policy cho phép browser gửi PATCH, còn route server có thể từ chối method theo HTTP hoặc chính sách nghiệp vụ. Hai lớp độc lập.
+**Answer hint:** No. CORS policy permits the browser to send `PATCH`, while the server route may reject the method under HTTP or business policy. They are two independent layers.
 
-**Câu 4.** Vì sao server nên trả CORS headers trên response lỗi 405/403?
+**Question 4.** Why should a server return CORS headers on `405`/`403` error responses?
 
-**Gợi ý trả lời:** Để frontend origin được phép có thể đọc status và body lỗi. Nếu thiếu CORS headers, browser có thể che response và khiến frontend chỉ thấy lỗi CORS.
+**Answer hint:** So an allowed frontend origin can read the error status and body. Without CORS headers, the browser may conceal the response and make the frontend see only a CORS error.
 
-**Câu 5.** Access-Control-Max-Age có thể làm thay đổi việc server kiểm tra quyền method không?
+**Question 5.** Can `Access-Control-Max-Age` alter how the server checks method permissions?
 
-**Gợi ý trả lời:** Không. Nó cache kết quả preflight trong thời gian nhất định; server vẫn phải kiểm tra method và authorization cho request thực tế.
+**Answer hint:** No. It caches preflight results for a period; the server must still verify the method and authorization on the actual request.
 
-**Câu 6.** Preflight có mang cookie phiên không? Điều này ảnh hưởng thiết kế API thế nào?
+**Question 6.** Does preflight carry session cookies? How does this affect API design?
 
-**Gợi ý trả lời:** Preflight thông thường không mang credentials của request chính. Handler OPTIONS cần trả chính sách CORS mà không yêu cầu session cookie; request thực tế vẫn cần xác thực và phân quyền.
+**Answer hint:** Preflight normally does not carry the main request's credentials. The `OPTIONS` handler must return CORS policy without demanding session cookies; the actual request still needs authentication and authorization.
 
-## Tài liệu tham khảo
+## References
 
 - MDN — [Cross-Origin Resource Sharing (CORS)](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS).
 - MDN — [Access-Control-Allow-Methods](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Allow-Methods), [Access-Control-Request-Method](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Request-Method), [Allow](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Allow).

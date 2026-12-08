@@ -1,735 +1,735 @@
-# Cộng tác với bên liên quan và chuyên gia ngoài Scrum Team
+# Collaborating with Stakeholders and Specialists Outside the Scrum Team
 
-> **Ý tưởng cốt lõi:** Scrum Team chịu trách nhiệm tạo ra Increment có giá trị trong mỗi Sprint, nhưng không thể và không cần sở hữu mọi kiến thức về khách hàng, pháp lý, bảo mật, hạ tầng, dữ liệu hoặc nghiệp vụ. Cộng tác tốt nghĩa là **mời đúng người đóng góp đúng lúc, đưa bằng chứng vào quyết định và giữ rõ trách nhiệm của Scrum Team**. Cộng tác không đồng nghĩa với trao quyền điều hành Sprint cho tất cả người có ý kiến.
+> **Core idea:** The Scrum Team is accountable for creating a valuable Increment every Sprint, yet cannot and need not hold every piece of customer, legal, security, infrastructure, data, or domain expertise inside itself. Strong collaboration means **inviting the right contributors at the right moment, bringing evidence into decisions, and keeping Scrum Team accountabilities clear**. Collaboration does not mean handing Sprint control to everyone with an opinion.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **thành viên Scrum Team**, **stakeholder (bên liên quan)** và **chuyên gia bên ngoài Scrum Team**.
-2. Giải thích trách nhiệm của **Product Owner**, **Scrum Master** và **Developers** khi tiếp nhận phản hồi hoặc hỗ trợ chuyên môn.
-3. Xác định **ai cần được tham vấn, ai ra quyết định, ai cần được thông báo** mà không biến mô hình Scrum thành chuỗi phê duyệt cồng kềnh.
-4. Lựa chọn thời điểm phối hợp phù hợp: khám phá vấn đề, làm rõ Product Backlog, Sprint Planning, thực hiện trong Sprint và Sprint Review.
-5. Làm việc với chuyên gia về bảo mật, UX, vận hành, dữ liệu, pháp lý hoặc hệ thống tích hợp để giảm rủi ro mà vẫn bảo vệ **Sprint Goal** và **Definition of Done**.
-6. Dùng user story, acceptance criteria, ví dụ Gherkin, thỏa thuận giao tiếp và quản lý phụ thuộc để chuyển ý kiến thành hành động có thể kiểm chứng.
-7. Nhận diện các sai lầm như stakeholder giao việc trực tiếp cho Developer, chuyên gia trở thành nút phê duyệt duy nhất, hoặc Sprint Review chỉ còn là báo cáo thành tích.
+1. Distinguish **Scrum Team members**, **stakeholders**, and **specialists outside the Scrum Team**.
+2. Explain the responsibilities of the **Product Owner**, **Scrum Master**, and **Developers** when taking in feedback or specialist help.
+3. Identify **who should be consulted, who decides, and who needs to be informed** without turning Scrum into a sluggish approval chain.
+4. Choose the right timing for collaboration: problem discovery, Product Backlog refinement, Sprint Planning, Sprint execution, and Sprint Review.
+5. Work with specialists in security, UX, operations, data, legal, or integration systems to cut risk while protecting the **Sprint Goal** and **Definition of Done**.
+6. Use user stories, acceptance criteria, Gherkin examples, communication agreements, and dependency tracking to turn feedback into verifiable action.
+7. Spot mistakes such as stakeholders assigning tasks directly to Developers, specialists acting as single-person approval bottlenecks, or Sprint Reviews collapsing into status showcases.
 
-## 2. Vì sao một Scrum Team vẫn cần cộng tác bên ngoài?
+## 2. Why does a Scrum Team still need external collaboration?
 
-Hãy tưởng tượng một nhóm phát triển nền tảng học trực tuyến đang bổ sung đăng nhập dành cho khách hàng doanh nghiệp. Nhóm có thể xây giao diện, backend và kiểm thử, nhưng vẫn cần thông tin từ:
+Imagine a team building an online learning platform adding login for enterprise customers. The team can build UI, backend, and tests, yet still needs input from:
 
-- **Người học và quản trị viên doanh nghiệp:** quy trình đăng nhập thực tế, lỗi họ thường gặp và yêu cầu sử dụng.
-- **Đối tác cung cấp hệ thống định danh:** hợp đồng API, giới hạn môi trường thử, cách xử lý phiên đăng nhập.
-- **Chuyên gia bảo mật và quyền riêng tư:** những kiểm soát bắt buộc khi nhận hoặc lưu thông tin tài khoản.
-- **Chuyên gia UX và khả năng tiếp cận:** hành trình đăng nhập, thông báo lỗi, người dùng sử dụng công nghệ hỗ trợ.
-- **Đội vận hành và hỗ trợ:** giám sát lỗi, phương án xử lý sự cố, hướng dẫn khi kết nối bên ngoài bị gián đoạn.
-- **Bộ phận kinh doanh hoặc pháp lý:** điều kiện hợp đồng, mốc bàn giao, cam kết với khách hàng và việc tuân thủ liên quan.
+- **Enterprise learners and administrators:** real login workflows, common errors, and usability needs.
+- **Identity-provider partners:** API contracts, staging limits, and session handling.
+- **Security and privacy specialists:** mandatory controls when receiving or storing account data.
+- **UX and accessibility specialists:** login journeys, error messages, and assistive-technology users.
+- **Operations and support teams:** error monitoring, incident playbooks, and guidance when external connections drop.
+- **Commercial or legal teams:** contract terms, delivery milestones, customer commitments, and compliance rules.
 
-Nếu chỉ phát triển theo giả định nội bộ, Scrum Team có thể giao đúng số lượng chức năng nhưng sai nhu cầu hoặc gặp rủi ro khi tích hợp. Ngược lại, nếu từng bên ngoài được quyền thêm việc và đổi ưu tiên bất kỳ lúc nào, nhóm khó duy trì Sprint Goal.
+Building solely on internal assumptions risks shipping lots of features that miss real needs or break during integration. Conversely, letting every outside group inject work and change priorities anytime destroys focus on the Sprint Goal.
 
-Mục đích của cộng tác là tạo **vòng phản hồi sớm**: làm rõ vấn đề → chọn việc có giá trị → xây một Increment đủ chất lượng → kiểm tra với người có hiểu biết phù hợp → điều chỉnh theo kết quả.
+Collaboration aims to create an **early feedback loop**: clarify the problem → select valuable work → build an Increment meeting quality standards → inspect with informed people → adapt based on results.
 
-## 3. Ai là ai trong và ngoài Scrum Team?
+## 3. Who is who inside and outside the Scrum Team?
 
-### 3.1. Cấu trúc chính thức của Scrum Team
+### 3.1. Formal structure of the Scrum Team
 
-Theo *Scrum Guide (2020)*, Scrum Team nhỏ, có tính gắn kết và gồm **một Scrum Master, một Product Owner và Developers**. Scrum Team không có tiểu nhóm hoặc cấp bậc nội bộ; các thành viên cùng tập trung vào **một mục tiêu tại một thời điểm: Product Goal**.
+Per the *Scrum Guide (2020)*, a Scrum Team is small, cohesive, and consists of **one Scrum Master, one Product Owner, and Developers**. Within a Scrum Team, there are no sub-teams or hierarchies; members focus on **one objective at a time: the Product Goal**.
 
-| Trách nhiệm trong Scrum | Trọng tâm | Khi làm việc với người ngoài |
+| Scrum accountability | Core focus | When working with outsiders |
 |---|---|---|
-| **Product Owner** | Chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog | Thu thập nhu cầu, trao đổi đánh đổi, làm rõ thứ tự ưu tiên và Product Goal |
-| **Scrum Master** | Chịu trách nhiệm thiết lập Scrum theo Scrum Guide và giúp Scrum Team nâng cao hiệu quả | Hỗ trợ cách cộng tác, tạo điều kiện cho trao đổi hiệu quả, hỗ trợ loại bỏ trở ngại giữa stakeholders và Scrum Team |
-| **Developers** | Chịu trách nhiệm tạo kế hoạch Sprint Backlog, bảo đảm chất lượng theo DoD, thích ứng kế hoạch từng ngày và chịu trách nhiệm nghề nghiệp với nhau | Trao đổi trực tiếp yêu cầu kỹ thuật/nghiệp vụ, kiểm chứng khả thi, đề xuất giải pháp và tích hợp thành Increment |
-| **Scrum Team nói chung** | Chịu trách nhiệm với mọi hoạt động liên quan sản phẩm như hợp tác với stakeholders, kiểm chứng, vận hành, nghiên cứu và phát triển | Tổ chức công việc để tạo Increment có giá trị mà không bị chia thành các tuyến trách nhiệm tách rời cứng nhắc |
+| **Product Owner** | Accountable for maximizing product value and effective Product Backlog management | Gathers needs, weighs trade-offs, clarifies priority order and Product Goal |
+| **Scrum Master** | Accountable for establishing Scrum per Scrum Guide and improving Scrum Team effectiveness | Supports collaboration practices, facilitates productive dialogue, helps remove barriers between stakeholders and Scrum Team |
+| **Developers** | Accountable for creating Sprint Backlog plan, instilling quality per DoD, adapting daily, holding each other professionally accountable | Discuss technical/business requirements directly, check feasibility, propose solutions, and integrate into Increments |
+| **Scrum Team overall** | Responsible for all product-related activities including stakeholder collaboration, verification, operation, research, and development | Organizes work to build valuable Increments without splitting into rigid disconnected lines |
 
-**Scrum không định nghĩa một vai trò chính thức thứ tư tên là “stakeholder”, “business analyst”, “architect” hoặc “QA approver”.** Những người có kỹ năng phân tích, kiểm thử, thiết kế, kiến trúc có thể là Developers nếu họ là thành viên Scrum Team và cùng chịu trách nhiệm tạo Increment. Tên chức danh trong tổ chức không tự quyết định họ ở trong hay ngoài Scrum Team.
+**Scrum defines no fourth formal role named "stakeholder," "business analyst," "architect," or "QA approver."** People bringing analysis, testing, design, or architecture skills can be Developers if they are Scrum Team members sharing accountability for the Increment. Organizational job titles do not determine whether someone sits inside or outside the Scrum Team.
 
-Product Owner là **một người, không phải một ủy ban**. Người này có thể ủy quyền thực hiện một số công việc quản lý Product Backlog nhưng vẫn giữ **trách nhiệm cuối cùng (accountability)**. Những người muốn thay đổi Product Backlog cần thuyết phục Product Owner bằng vấn đề, bằng chứng và giá trị, không tự ý thay thứ tự công việc.
+The Product Owner is **one person, not a committee**. They may delegate certain Product Backlog management work while keeping **final accountability**. Anyone wishing to change the Product Backlog must convince the Product Owner with problems, evidence, and value rather than reordering work unilaterally.
 
-### 3.2. Stakeholder là ai?
+### 3.2. Who are stakeholders?
 
-**Stakeholder** là cá nhân hoặc nhóm có nhu cầu, chịu tác động bởi sản phẩm, có thông tin hoặc ảnh hưởng đến quyết định về sản phẩm. Ví dụ:
+A **stakeholder** is an individual or group with needs, impacted by the product, holding information, or influencing product decisions. Examples:
 
-| Nhóm stakeholder | Quan tâm chính | Thông tin hữu ích |
+| Stakeholder group | Primary concern | Useful input |
 |---|---|---|
-| Người dùng cuối | Tác vụ hoàn thành dễ, đúng và an toàn | Hành vi sử dụng, vấn đề, phản hồi về Increment |
-| Khách hàng trả tiền/đại diện doanh nghiệp | Kết quả kinh doanh, khả năng sử dụng, điều kiện hợp đồng | Mục tiêu, mức ưu tiên, hạn bắt buộc, quy tắc nghiệm thu |
-| Hỗ trợ khách hàng | Sự cố và câu hỏi người dùng thường gặp | Mẫu khiếu nại, điểm khó hiểu, chi phí hỗ trợ |
-| Kinh doanh/marketing | Phân khúc khách hàng, cơ hội thị trường, mốc chiến dịch | Bối cảnh và giả thuyết về nhu cầu |
-| Quản lý vận hành | Độ ổn định, khả năng quan sát, an toàn khi triển khai | Rủi ro phát hành, nhu cầu giám sát và ứng cứu |
-| Tài chính/pháp lý | Chi phí, nghĩa vụ và mức rủi ro chấp nhận | Điều khoản, thời điểm, giới hạn cần tôn trọng |
+| End users | Completing tasks easily, accurately, and safely | Usage behavior, friction, feedback on Increments |
+| Paying customers / enterprise buyers | Business results, usability, contract terms | Goals, priorities, hard deadlines, acceptance rules |
+| Customer support | Frequent user errors and questions | Complaint patterns, confusing flows, support costs |
+| Business / marketing | Customer segments, market timing, campaign dates | Demand context and hypotheses |
+| Operations management | Stability, observability, safe deployment | Release risks, monitoring and recovery needs |
+| Finance / legal | Cost, obligations, acceptable risk | Terms, timing, boundaries that must be respected |
 
-Một người có thể đồng thời là **stakeholder và chuyên gia**. Chẳng hạn người quản lý vận hành vừa chịu ảnh hưởng bởi các bản phát hành vừa có chuyên môn quan trọng về khôi phục dịch vụ.
+One person can be both a **stakeholder and a specialist**. For example, an operations lead is impacted by releases while holding vital expertise in service recovery.
 
-### 3.3. Chuyên gia ngoài Scrum Team là ai?
+### 3.3. Who are specialists outside the Scrum Team?
 
-Đây là những người có tri thức hoặc thẩm quyền cần thiết cho một vấn đề, nhưng **không phải thành viên của Scrum Team đang chịu trách nhiệm tạo Increment**.
+These are people holding knowledge or authority needed for a specific issue, yet **not members of the Scrum Team directly accountable for building the Increment**.
 
-Ví dụ: chuyên gia bảo mật được mời đánh giá thiết kế đăng nhập; kỹ sư từ đối tác định danh giải thích giao thức tích hợp; nhà nghiên cứu UX hỗ trợ quan sát người dùng; chuyên viên pháp lý xác nhận nghĩa vụ xử lý dữ liệu.
+Examples: a security specialist invited to review login design; an identity partner's engineer explaining integration protocols; a UX researcher assisting user testing; a legal specialist confirming data-processing rules.
 
-Nhóm có thể nhờ chuyên gia tư vấn, cùng phân tích rủi ro hoặc thực hiện công việc theo thỏa thuận. Tuy nhiên, việc họ tham gia **không tự động chuyển trách nhiệm của Product Owner, Scrum Master hay Developers** sang họ.
+The team can consult specialists, analyze risks together, or agree on specific work. However, their involvement **never automatically transfers the accountability of the Product Owner, Scrum Master, or Developers** to them.
 
-### 3.4. Một nguyên tắc phân biệt thực dụng
+### 3.4. A pragmatic rule of thumb
 
-Hãy hỏi:
+Ask:
 
-> “Người này có thuộc Scrum Team và cùng chịu trách nhiệm liên tục với Increment, hay chỉ cung cấp nhu cầu, bằng chứng, chuyên môn hoặc chấp thuận theo một thẩm quyền bên ngoài?”
+> "Is this person part of the Scrum Team continuously sharing accountability for the Increment, or do they supply needs, evidence, specialist advice, or approvals under an external authority?"
 
-Điều này giúp tránh hiểu nhầm:
+This prevents common confusion:
 
-- Một chuyên gia an ninh thuộc Scrum Team có thể là **Developer** theo nghĩa trách nhiệm Scrum, dù chức danh hành chính là Security Engineer.
-- Một chuyên gia an ninh từ bộ phận khác là **người hỗ trợ bên ngoài**, không phải Scrum Master hay Product Owner thứ hai.
-- Một giám đốc sản phẩm ở cấp tổ chức không mặc nhiên là Product Owner của Scrum Team, nếu trách nhiệm Product Owner đã thuộc người khác.
+- A security specialist embedded on the Scrum Team can be a **Developer** in Scrum terms, even if their HR title is Security Engineer.
+- A security specialist from another department is an **external collaborator**, not a second Scrum Master or Product Owner.
+- An organization-level Product Director is not automatically the Scrum Team's Product Owner if Product Owner accountability already belongs to someone else.
 
-## 4. Ranh giới cộng tác và quyền quyết định
+## 4. Collaboration boundaries and decision authority
 
-Nhóm tự quản lý không có nghĩa tự miễn trừ mọi chính sách của tổ chức. Ngược lại, việc tham vấn chuyên gia hoặc stakeholder không có nghĩa ai tham gia cũng được phân công trực tiếp cho Developers.
+A self-managing team is never exempt from organizational policies. Conversely, consulting specialists or stakeholders does not give every participant license to assign tasks directly to Developers.
 
-| Câu hỏi/quyết định | Trách nhiệm chính | Người cần cung cấp thông tin |
+| Question / decision | Primary accountability | Who supplies information |
 |---|---|---|
-| Product Goal và thứ tự Product Backlog | **Product Owner** | Người dùng, khách hàng, Developers, chuyên gia, các stakeholder |
-| Sprint Goal và kế hoạch của Sprint | **Scrum Team** hình thành Sprint Goal trong Sprint Planning; **Developers** chọn PBI và lập kế hoạch | Product Owner cung cấp bối cảnh, chuyên gia được mời khi cần lời khuyên |
-| Cách xây dựng, chia nhỏ, kiểm thử, tích hợp | **Developers** | Chuyên gia kỹ thuật/nghiệp vụ, Product Owner về hành vi mong muốn |
-| Chuẩn chất lượng và xác nhận đạt DoD | **Scrum Team** chịu trách nhiệm tạo Increment đạt DoD; Developers cam kết tuân thủ DoD | Chuyên gia chất lượng, bảo mật, vận hành; chuẩn tổ chức khi áp dụng |
-| Cải thiện cách áp dụng Scrum và gỡ trở ngại | **Scrum Master** chịu trách nhiệm hiệu quả Scrum Team, cùng Scrum Team thực hiện thay đổi | Tổ chức, quản lý, chuyên gia hỗ trợ phối hợp |
-| Chấp thuận ngoại lệ bảo mật, hợp đồng hoặc pháp lý | **Người có thẩm quyền theo chính sách hiện hành** | Product Owner, Developers, chuyên gia và đơn vị liên quan |
-| Điều chỉnh phạm vi trong Sprint | Developers thương lượng với **Product Owner**, bảo vệ Sprint Goal | Stakeholder được thông tin khi phạm vi cam kết bị ảnh hưởng |
-| Hủy Sprint khi Sprint Goal trở nên lỗi thời | **Product Owner** | Scrum Team và stakeholder cung cấp thông tin về bối cảnh |
+| Product Goal and Product Backlog order | **Product Owner** | Users, customers, Developers, specialists, stakeholders |
+| Sprint Goal and Sprint plan | **Scrum Team** crafts Sprint Goal in Sprint Planning; **Developers** select PBIs and plan | Product Owner gives context; specialists invited when advice is needed |
+| How to build, slice, test, integrate | **Developers** | Technical/domain specialists; Product Owner on desired behavior |
+| Quality standards and DoD verification | **Scrum Team** accountable for Increments meeting DoD; Developers adhere to DoD | Quality, security, ops specialists; org standards where applicable |
+| Improving Scrum adoption and removing impediments | **Scrum Master** accountable for Scrum Team effectiveness; acts with Scrum Team | Organization, managers, specialists supporting alignment |
+| Approving security, contractual, or legal exceptions | **Authorized owner under active policy** | Product Owner, Developers, specialists, relevant units |
+| Adjusting scope mid-Sprint | Developers negotiate with **Product Owner**, protecting Sprint Goal | Stakeholders informed when committed scope changes |
+| Cancelling a Sprint when Sprint Goal becomes obsolete | **Product Owner** | Scrum Team and stakeholders provide context |
 
-**Lưu ý:** bảng phân công trên là cách diễn giải trách nhiệm để phối hợp, không phải ma trận RACI chính thức bắt buộc của Scrum. Nhiều quyết định sản phẩm đòi hỏi hợp tác; thẩm quyền về an toàn, pháp lý, hợp đồng hoặc phát hành có thể được tổ chức quy định riêng. Scrum không cho phép một cá nhân tự bỏ qua những nghĩa vụ đó.
+**Note:** this mapping interprets accountabilities to aid coordination; it is not a mandatory formal Scrum RACI matrix. Many product choices require collaboration, and safety, legal, contract, or release authority may be governed separately by the organization. Scrum never permits individuals to bypass those obligations.
 
-### Ví dụ về việc vượt ranh giới
+### Example of crossing boundaries
 
-Một stakeholder gửi thẳng cho Developer: “Thêm đăng nhập Google vào Sprint hiện tại, việc này phải xong trước thứ Sáu.”
+A stakeholder messages a Developer directly: "Add Google login to this Sprint; it has to be done by Friday."
 
-Phản ứng tốt không phải luôn từ chối trao đổi với stakeholder. Developer có thể hỏi về vấn đề người dùng và đánh giá kỹ thuật. Nhưng **quyết định đổi thứ tự Product Backlog và tác động lên Sprint Goal** cần được xử lý cùng Product Owner và Developers theo trách nhiệm của Scrum Team. Không nên tạo một backlog bí mật qua tin nhắn cá nhân.
+The right response is not always refusing to talk with the stakeholder. The Developer can ask about the user problem and assess technical effort. Yet **Product Backlog ordering and Sprint Goal impact** must be resolved with the Product Owner and Developers per Scrum Team accountabilities. Never build a hidden backlog via direct messages.
 
-Ngược lại, Product Owner có thể thống nhất giá trị của tính năng, nhưng không nên tự quyết định mọi chi tiết lập trình và áp đặt giải pháp kỹ thuật mà không trao đổi với Developers.
+Conversely, the Product Owner aligns on feature value, yet should not dictate coding details or impose technical architectures without working with Developers.
 
-## 5. Cộng tác dựa trên ba trụ cột Scrum và các giá trị
+## 5. Collaboration anchored in Scrum's three pillars and values
 
-Scrum dựa trên **minh bạch, kiểm tra và thích ứng**. Làm việc với stakeholder và chuyên gia tạo thêm góc nhìn để ba trụ cột trở nên hữu ích.
+Scrum builds on **transparency, inspection, and adaptation**. Working with stakeholders and specialists adds critical perspectives that make all three pillars work.
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal và nhu cầu người dùng"] --> B["Phản hồi stakeholder / bằng chứng chuyên gia"]
-    B --> C["Product Owner và Scrum Team làm rõ quyết định"]
-    C --> D["Product Backlog và Sprint Goal"]
-    D --> E["Developers tạo Increment đạt DoD"]
-    E --> F["Kiểm tra kết quả với người liên quan"]
-    F --> G["Học, điều chỉnh backlog hoặc cách làm"]
+    A["Product Goal and user needs"] --> B["Stakeholder feedback / specialist evidence"]
+    B --> C["Product Owner and Scrum Team clarify decisions"]
+    C --> D["Product Backlog and Sprint Goal"]
+    D --> E["Developers build Increment meeting DoD"]
+    E --> F["Inspect results with relevant people"]
+    F --> G["Learn, adapt backlog or ways of working"]
     G --> B
 ~~~
 
-### 5.1. Minh bạch: thông tin nào cần được chia sẻ?
+### 5.1. Transparency: what information should be shared?
 
-- **Mục tiêu:** người dùng sẽ được lợi gì; Product Goal và Sprint Goal liên quan thế nào?
-- **Trạng thái:** phần nào đã đạt Definition of Done, phần nào đang thử hoặc bị chặn?
-- **Rủi ro và giả định:** điều gì đã được xác nhận, điều gì chưa chắc chắn?
-- **Phụ thuộc:** đang chờ ai, cần quyết định gì và hậu quả nếu chậm?
-- **Giới hạn chuyên môn:** những trường hợp bắt buộc phải tham vấn hoặc kiểm chứng trước khi phát hành?
+- **Goals:** how do users benefit; how do the Product Goal and Sprint Goal connect?
+- **Status:** what meets the Definition of Done, what is in test, and what is blocked?
+- **Risks and assumptions:** what has been validated and what stays uncertain?
+- **Dependencies:** whom are we waiting on, what decision is needed, and what happens if delayed?
+- **Specialist boundaries:** where is consultation or verification mandatory prior to release?
 
-Minh bạch không có nghĩa chia sẻ tài liệu nhạy cảm, thông tin nhận dạng cá nhân hoặc bí mật thương mại cho tất cả người tham gia. Cần dùng **quyền truy cập phù hợp và dữ liệu tối thiểu cần thiết**.
+Transparency does not mean sharing sensitive documents, personally identifiable information, or trade secrets with everyone. Use **proper access controls and least-necessary data**.
 
-### 5.2. Kiểm tra: hỏi gì để cuộc trao đổi có ích?
+### 5.2. Inspection: what questions make conversations worthwhile?
 
-Ví dụ, khi chuyên gia bảo mật xem luồng đăng nhập, nhóm không chỉ hỏi “Thiết kế này ổn không?”. Câu hỏi tốt hơn:
+For example, when a security specialist reviews the login flow, do not merely ask "Does this design look okay?". Better questions:
 
-> “Nếu token hết hạn giữa lúc người học mở bài, trạng thái nào phải được xử lý? Nếu hệ thống đối tác từ chối xác thực, người học nhận thông điệp gì? Điều kiện nào khiến việc phát hành không được chấp nhận?”
+> "If a token expires mid-lesson, which state must be handled? If the partner rejects authentication, what message should the learner see? What condition makes releasing unacceptable?"
 
-Kiểm tra cần có **một đối tượng cụ thể**: Increment, kịch bản sử dụng, thiết kế tích hợp, hợp đồng API, lỗi tái hiện hoặc số liệu. Những nhận định khác nhau cần được đưa về ví dụ hoặc bằng chứng có thể xác nhận.
+Inspection requires **a concrete object**: an Increment, usage scenario, integration design, API contract, reproducible bug, or metrics. Divergent opinions should be anchored to verifiable examples or evidence.
 
-### 5.3. Thích ứng: phản hồi phải dẫn đến quyết định rõ
+### 5.3. Adaptation: feedback must lead to clear decisions
 
-Sau buổi trao đổi, nhóm có thể:
+After a session, the team may:
 
-- Chỉnh **Product Backlog** vì phát hiện vấn đề người dùng quan trọng hơn.
-- Bổ sung **acceptance criteria** cho tình huống lỗi, quyền truy cập hoặc khả năng tiếp cận.
-- Thực hiện một **spike** giới hạn thời gian để kiểm tra tính khả thi tích hợp.
-- Thương lượng **phạm vi trong Sprint** với Product Owner để bảo vệ Sprint Goal.
-- Đổi cách phối hợp để giảm thời gian chờ chuyên gia.
+- Adjust the **Product Backlog** after spotting a higher-value user problem.
+- Add **acceptance criteria** for error handling, access control, or accessibility.
+- Run a timeboxed **spike** to verify integration feasibility.
+- Negotiate **Sprint scope** with the Product Owner to protect the Sprint Goal.
+- Change collaboration habits to cut specialist wait times.
 
-Không phải mọi phản hồi đều phải trở thành PBI ngay. Có thể giữ nguyên quyết định nếu bằng chứng mới chưa đủ, nhưng cần nói rõ lý do và điều kiện xem lại.
+Not every piece of feedback must turn into an immediate PBI. Staying the course is valid if new evidence is weak, provided the team states its reasoning and review triggers clearly.
 
-### 5.4. Năm giá trị Scrum giúp cộng tác an toàn
+### 5.4. Five Scrum Values keep collaboration safe
 
-| Scrum Value | Biểu hiện khi làm việc với người ngoài |
+| Scrum Value | How it shows when working with outsiders |
 |---|---|
-| **Commitment – Cam kết** | Cùng hướng tới mục tiêu sản phẩm, không chỉ bảo vệ quyền lợi cục bộ |
-| **Focus – Tập trung** | Ưu tiên thông tin giúp đạt Sprint Goal và Product Goal; tránh thêm việc không kiểm soát |
-| **Openness – Cởi mở** | Nêu vấn đề, trạng thái chưa Done và giả định còn thiếu, kể cả khi không thuận tai |
-| **Respect – Tôn trọng** | Tôn trọng chuyên môn, vai trò, dữ liệu và thời gian của người khác |
-| **Courage – Can đảm** | Đặt câu hỏi khó, từ chối rủi ro không chấp nhận được, nói rõ khi deadline chưa khả thi |
+| **Commitment** | Focusing together on product goals, not merely defending local turf |
+| **Focus** | Prioritizing inputs serving Sprint Goal and Product Goal; resisting uncontrolled scope creep |
+| **Openness** | Surfacing problems, unfinished states, and missing assumptions even when unwelcome |
+| **Respect** | Respecting others' expertise, roles, data, and time |
+| **Courage** | Asking tough questions, refusing unacceptable risks, speaking plainly when deadlines are unfeasible |
 
-## 6. Xác định stakeholder cần phối hợp mà không tạo bộ máy quan liêu
+## 6. Identifying stakeholders without creating bureaucracy
 
-Không cần mời mọi stakeholder vào mọi cuộc họp. Hãy lập bản đồ đơn giản theo **điều họ biết**, **quyết định họ có thể tác động** và **thời điểm nhóm cần thông tin**.
+Never invite every stakeholder to every meeting. Map them simply by **what they know**, **which decisions they affect**, and **when the team needs their input**.
 
-### 6.1. Bảng cộng tác mẫu
+### 6.1. Sample collaboration map
 
-| Bên liên quan/chuyên gia | Cần họ giúp gì? | Thời điểm phù hợp | Kênh phù hợp |
+| Stakeholder / specialist | What help is needed? | Right timing | Right channel |
 |---|---|---|---|
-| Người dùng thử | Xác nhận vấn đề, thử luồng, phản hồi hành vi | Khám phá và sau Increment phù hợp | Quan sát tác vụ, phỏng vấn, phiên thử |
-| Product Owner | Làm rõ giá trị và thứ tự PBI | Liên tục khi có thông tin mới | Trao đổi ngắn, cập nhật backlog |
-| Chuyên gia bảo mật | Xác định rủi ro và kiểm soát thiết yếu | Sớm trước thiết kế rủi ro cao, khi kiểm chứng | Review threat model, kịch bản, PR cần thiết |
-| Chuyên gia UX/accessibility | Kiểm tra hành trình người dùng và tiếp cận | Trước khi khóa quyết định UX, khi có prototype | Prototype review, thử nghiệm |
-| Đối tác API | Xác nhận hợp đồng giao tiếp, lỗi, môi trường thử | Trước và trong tích hợp | API contract, phiên kỹ thuật tập trung |
-| Vận hành/SRE | Giám sát, rollback, độ ổn định, cảnh báo | Từ lúc thiết kế đến trước phát hành | Kịch bản sự cố, kế hoạch triển khai |
-| Pháp lý/quyền riêng tư | Điều kiện thu thập và xử lý dữ liệu | Trước xử lý dữ liệu có rủi ro | Danh sách câu hỏi cụ thể, bằng chứng kiểm soát |
-| Hỗ trợ khách hàng | Tình huống lỗi thực tế và cách hướng dẫn | Khi chọn vấn đề và chuẩn bị ra mắt | Tổng hợp ticket, hướng dẫn xử lý |
+| Pilot users | Validate problems, test flows, give behavior feedback | Discovery and after usable Increments | Task observation, interviews, usability tests |
+| Product Owner | Clarify value and PBI order | Continuously as new info arrives | Quick syncs, backlog updates |
+| Security specialist | Identify risks and essential controls | Early on high-risk designs and during verification | Threat-model review, test cases, targeted PRs |
+| UX / accessibility specialist | Review user journeys and accessibility | Before locking UX choices and on prototypes | Prototype review, user tests |
+| API partner | Confirm interface contracts, errors, test environments | Before and during integration | API contracts, focused tech sync |
+| Operations / SRE | Monitoring, rollback, reliability, alerts | From design through pre-release | Incident scenarios, rollout plans |
+| Legal / privacy | Data-collection and processing conditions | Before handling sensitive data | Specific question list, control evidence |
+| Customer support | Real error patterns and support guidance | When picking problems and preparing launch | Ticket summaries, support runbooks |
 
-Đây là **mẫu minh họa**, cần thay bằng vai trò và chính sách thực tế của tổ chức. Nếu chuyên môn đã có trong Scrum Team, không cần tạo tuyến tham vấn ngoài riêng chỉ để đủ biểu mẫu.
+This is an **illustrative example**; replace entries with your organization's actual roles and policies. If a capability already lives inside the Scrum Team, do not invent an external consultation loop just to fill out a form.
 
-### 6.2. Phân biệt “cần tham vấn” với “cần phê duyệt”
+### 6.2. Separating "needs consultation" from "needs approval"
 
-- **Tham vấn (consultation):** chuyên gia góp bằng chứng, chỉ ra rủi ro hoặc đề xuất phương án.
-- **Quyết định sản phẩm:** Product Owner quyết định thứ tự và tính hiệu quả của Product Backlog sau khi xem thông tin liên quan.
-- **Quyết định triển khai:** Developers quyết định cách thực hiện, kiểm thử và điều chỉnh Sprint Backlog.
-- **Phê duyệt bắt buộc:** áp dụng khi có chính sách hoặc nghĩa vụ cụ thể về an toàn, tuân thủ, hợp đồng, phát hành.
+- **Consultation:** specialists supply evidence, flag risks, or propose options.
+- **Product decision:** Product Owner decides Product Backlog order and effectiveness after weighing relevant inputs.
+- **Implementation decision:** Developers decide how to build, test, and update the Sprint Backlog.
+- **Mandatory approval:** applies where specific safety, compliance, contractual, or release policies require sign-off.
 
-Không gọi mọi cuộc trao đổi là “approval” nếu thực tế chỉ cần tư vấn. Cũng không được bỏ một phê duyệt thực sự bắt buộc bằng cách nói “Scrum tự quản lý”.
+Never label a discussion an "approval" when only consultation is needed. Conversely, never skip a genuinely mandatory approval under the excuse of "Scrum self-management."
 
-### 6.3. Câu hỏi lựa chọn người tham gia
+### 6.3. Questions to pick meeting attendees
 
-Trước một buổi trao đổi, hỏi:
+Before scheduling a sync, ask:
 
-1. **Quyết định** nào cần đưa ra?
-2. **Kiến thức** nào nhóm đang thiếu?
-3. Ai có **bằng chứng trực tiếp** hoặc chịu tác động quan trọng?
-4. Ai có **thẩm quyền ngoài Scrum** cần được xem xét?
-5. Những ai chỉ cần đọc **kết luận bất đồng bộ** thay vì tham gia thời gian thực?
+1. Which **decision** needs to be made?
+2. Which **knowledge** is the team missing?
+3. Who holds **direct evidence** or faces major impact?
+4. Who holds **external authority** that must be respected?
+5. Who only needs to read an **async summary** rather than attend live?
 
-Nếu không có quyết định hoặc rủi ro cụ thể cần giải quyết, một tài liệu ngắn hay câu hỏi trên issue có thể hiệu quả hơn một cuộc họp đông người.
+If there is no concrete decision or risk to resolve, a short note or issue question often beats a crowded meeting.
 
-## 7. Cộng tác qua các giai đoạn và sự kiện Scrum
+## 7. Collaborating across Scrum stages and events
 
-### 7.1. Khám phá vấn đề và quản lý Product Backlog
+### 7.1. Problem discovery and Product Backlog management
 
-Product Owner có trách nhiệm quản lý Product Backlog hiệu quả, bao gồm phát triển và truyền đạt Product Goal, tạo và làm rõ PBI, sắp thứ tự PBI, bảo đảm backlog minh bạch và dễ hiểu.
+The Product Owner is accountable for effective Product Backlog management, including developing and communicating the Product Goal, creating and clarifying PBIs, ordering PBIs, and ensuring transparency and understanding.
 
-Product Owner cần **tìm hiểu người dùng và stakeholder**, nhưng không nhất thiết tự thực hiện mọi cuộc phỏng vấn hoặc viết mọi tiêu chí. Scrum Team có thể cùng nghiên cứu và làm rõ công việc. Khi nhiều stakeholder đề xuất giải pháp, cần đưa các ý kiến về câu hỏi: **“Vấn đề thực tế là gì và ảnh hưởng tới Product Goal ra sao?”**
+The Product Owner must **engage users and stakeholders**, yet need not run every interview or write every criterion personally. The Scrum Team can co-research and clarify work together. When stakeholders propose competing solutions, bring them back to: **"What is the real problem and how does it affect the Product Goal?"**
 
-Ví dụ: doanh nghiệp đề nghị thêm một hệ thống báo cáo mới. Thay vì tạo ngay epic lớn, nhóm hỏi họ đang khó ra quyết định gì, số liệu nào thiếu và liệu một báo cáo đơn giản có đủ kiểm chứng nhu cầu trước không.
+Example: enterprise sales asks for a brand-new reporting system. Rather than immediately creating a massive epic, ask what decisions they struggle to make, which metrics are missing, and whether a simple report can validate demand first.
 
-### 7.2. Backlog refinement: chuyên gia giúp làm rõ trước khi làm
+### 7.2. Backlog refinement: specialists clarify before work starts
 
-**Product Backlog refinement** là hoạt động làm rõ và chia nhỏ PBI thường xuyên khi cần, không phải một sự kiện Scrum chính thức với thời lượng bắt buộc.
+**Product Backlog refinement** is the ongoing activity of clarifying and breaking down PBIs as needed — not a formal Scrum event with a mandatory duration.
 
-Một phiên làm rõ với chuyên gia có thể tập trung:
+A refinement conversation with specialists can cover:
 
-- Ví dụ nghiệp vụ thường gặp và trường hợp biên.
-- Rủi ro tích hợp, bảo mật, tính sẵn có hoặc quyền riêng tư.
-- Cách nhận biết hành vi đúng qua acceptance criteria.
-- Điều gì chưa biết, nên làm spike hay nghiên cứu trước?
-- Những phụ thuộc cần giải quyết để PBI đủ rõ cho Sprint gần.
+- Typical business examples and edge cases.
+- Integration, security, availability, or privacy risks.
+- How to recognize right behavior via acceptance criteria.
+- Unknowns warranting a spike or upfront research.
+- Dependencies that must be resolved before an item is ready for a near-term Sprint.
 
-Không biến refinement thành buổi phê duyệt thiết kế chi tiết của toàn bộ sản phẩm nhiều tháng trước. Cần đủ hiểu biết để đưa ra **quyết định tiếp theo**, không phải giả định tương lai sẽ không đổi.
+Never turn refinement into detailed upfront sign-off for the whole product months ahead. Aim for enough clarity to take **the next step**, without assuming the future stays frozen.
 
-### 7.3. Sprint Planning: mời lời khuyên, không giao quyền lập kế hoạch
+### 7.3. Sprint Planning: invite advice, keep planning authority
 
-Scrum Team xác định vì sao Sprint có giá trị, điều gì có thể được thực hiện và làm như thế nào. **Scrum Guide cho phép mời người khác tham dự Sprint Planning để đưa ra lời khuyên**.
+The Scrum Team determines why the Sprint is valuable, what can be Done, and how. **The Scrum Guide allows inviting others to Sprint Planning to provide advice**.
 
-Ví dụ, chuyên gia hệ thống định danh giải thích rằng môi trường thử của đối tác chưa hỗ trợ tình huống hết hạn token. Thông tin này ảnh hưởng tới rủi ro và lựa chọn PBI. Nhưng chuyên gia không tự quyết định Sprint Goal hoặc phân công cho Developers.
+For instance, an identity-system specialist explains the partner's staging environment does not support expired tokens yet. That shapes risk and PBI selection. Still, the specialist neither dictates the Sprint Goal nor assigns tasks to Developers.
 
-### 7.4. Daily Scrum: Developers kiểm tra tiến độ
+### 7.4. Daily Scrum: Developers inspect progress
 
-**Daily Scrum là sự kiện 15 phút cho Developers** kiểm tra tiến độ đối với Sprint Goal và điều chỉnh Sprint Backlog. Nó không phải phiên báo cáo trạng thái bắt buộc cho stakeholder hoặc quản lý.
+**The Daily Scrum is a 15-minute event for Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog. It is not a mandatory status briefing for stakeholders or managers.
 
-Nếu Product Owner hoặc Scrum Master trực tiếp làm việc trên các hạng mục Sprint Backlog, họ tham gia Daily Scrum với tư cách Developers cho phần công việc đó. Scrum Team vẫn có thể trao đổi với chuyên gia **ngoài Daily Scrum** khi cần xử lý vấn đề; không phải cứ có câu hỏi cho người ngoài là mời họ dự hằng ngày.
+If the Product Owner or Scrum Master is actively working on Sprint Backlog items, they participate as Developers for those items. The Scrum Team can still meet specialists **outside the Daily Scrum** whenever solving issues requires it; having questions for outsiders does not mean inviting them every morning.
 
-Ví dụ: Developers nhận ra lỗi SSO phải nhờ kỹ sư đối tác xác nhận. Nhóm nêu điểm tắc trong Daily Scrum rồi bố trí **một phiên kỹ thuật riêng** với người đối tác phù hợp.
+Example: Developers find an SSO error needing partner confirmation. The team flags the blocker at Daily Scrum, then books **a focused technical call** with the right partner engineer afterward.
 
-### 7.5. Sprint Review: không chỉ trình diễn, mà kiểm tra cùng stakeholder
+### 7.5. Sprint Review: inspect together with stakeholders, not just demo
 
-Trong Sprint Review, Scrum Team trình bày kết quả công việc và **các stakeholder quan trọng** cùng kiểm tra Increment, tiến độ Product Goal và bối cảnh thay đổi. Đây là **phiên làm việc** nhằm xem bước tiếp theo phù hợp, không chỉ là buổi trình chiếu slide.
+In the Sprint Review, the Scrum Team presents its work results and **key stakeholders** inspect the Increment, Product Goal progress, and shifting context together. It is a **working session** to decide next steps, not just a slide presentation.
 
-Một Sprint Review tốt:
+A strong Sprint Review:
 
-- Cho thấy **Increment thực sự đạt Definition of Done**.
-- Nêu điều đã học từ dữ liệu sử dụng, phản hồi hoặc thử nghiệm.
-- Cho stakeholder cơ hội xem **hành vi thật** và nêu vấn đề.
-- Đối chiếu kết quả với mục tiêu, thảo luận những thay đổi có thể cần trong Product Backlog.
+- Shows **Increments genuinely meeting the Definition of Done**.
+- Shares lessons from usage data, feedback, or experiments.
+- Gives stakeholders hands-on exposure to **real behavior** to surface issues.
+- Compares outcomes against goals and discusses possible Product Backlog updates.
 
-**Sprint Review không phải cổng phê duyệt phát hành bắt buộc.** Một Increment có thể được bàn giao trước khi Sprint kết thúc; phần chưa đạt DoD không được gọi là Increment đã hoàn thành để đem trình bày như Done.
+**The Sprint Review is not a mandatory release gate.** An Increment can be delivered before the Sprint ends; unfinished items missing DoD must never be presented as Done.
 
-### 7.6. Sprint Retrospective: trọng tâm là cải tiến của Scrum Team
+### 7.6. Sprint Retrospective: focus on Scrum Team improvement
 
-Scrum Team kiểm tra cách phối hợp, công cụ, chất lượng và hiệu quả để chọn cải tiến. Nếu quá nhiều công việc bị chặn vì chờ chuyên gia, Retrospective có thể đưa ra thử nghiệm về thỏa thuận phản hồi, cách chuẩn bị câu hỏi hoặc cách giảm phụ thuộc.
+The Scrum Team inspects collaboration, tools, quality, and effectiveness to select improvements. If work stalls repeatedly waiting on specialists, the Retrospective might yield experiments around response agreements, question prep, or reducing dependencies.
 
-Retrospective là sự kiện của Scrum Team. **Không phải mặc định mời tất cả stakeholder** vào đây, đặc biệt nếu điều đó khiến thành viên không dám thảo luận vấn đề thực tế. Nhóm có thể thu thập đầu vào từ bên ngoài trước hoặc tổ chức phiên làm việc phù hợp riêng nếu cần.
+The Retrospective is a Scrum Team event. **Do not automatically invite all stakeholders**, especially if their presence keeps members from speaking candidly. The team can collect external input beforehand or hold a separate cross-team session if useful.
 
-## 8. Cách đặt câu hỏi để khai thác chuyên môn hiệu quả
+## 8. Framing questions to tap specialist expertise effectively
 
-Một yêu cầu mơ hồ khiến chuyên gia khó phản hồi, mất nhiều lượt hỏi đáp. Hãy chuẩn bị **bối cảnh, quyết định cần hỗ trợ, phương án và bằng chứng**.
+Vague asks leave specialists guessing and trigger endless back-and-forth. Prepare **context, the decision needing support, options, and evidence**.
 
-### 8.1. Mẫu câu hỏi cho chuyên gia
+### 8.1. Specialist question template
 
 ~~~text
-Bối cảnh:
-  Scrum Team phát triển luồng đăng nhập doanh nghiệp qua SSO.
+Context:
+  The Scrum Team is building enterprise SSO login.
 
-Mục tiêu:
-  Người học được xác thực an toàn và vào bài đầu tiên thuận lợi.
+Goal:
+  Learners authenticate safely and reach lesson one smoothly.
 
-Vấn đề cụ thể:
-  Hệ thống đối tác trả lỗi khi token hết hạn giữa hai bước.
+Specific issue:
+  Partner system returns an error when a token expires mid-flow.
 
-Điều đã quan sát:
-  Mã phản hồi và thời điểm lỗi trong môi trường thử, không chứa token thật.
+Observed facts:
+  Response codes and error timestamps in staging (zero real tokens included).
 
-Điều còn chưa biết:
-  Cách xác nhận trạng thái, xử lý thử lại và trải nghiệm người dùng phù hợp.
+Unknowns:
+  Proper status validation, retry handling, and user experience.
 
-Phương án đang cân nhắc:
-  (A) Yêu cầu đăng nhập lại; (B) làm mới phiên nếu an toàn và được hỗ trợ.
+Options under review:
+  (A) Prompt re-login; (B) refresh session if safe and supported.
 
-Câu hỏi cần chuyên gia hỗ trợ:
-  Điều kiện bảo mật nào loại trừ một phương án?
-  Có tài liệu/hợp đồng API nào xác nhận không?
+Questions for specialist:
+  Which security rules rule out either option?
+  Is there an API doc/contract confirming behavior?
 
-Mốc cần phản hồi:
-  Trước thời điểm nhóm chốt kịch bản tích hợp quan trọng trong Sprint.
+Response needed by:
+  Before the team finalizes critical integration scenarios this Sprint.
 
-Người liên hệ và nơi ghi quyết định:
-  Liên kết PBI / quyết định kỹ thuật / tài liệu tích hợp được kiểm soát quyền.
+Contact and decision log:
+  Linked PBI / technical decision record / access-controlled integration doc.
 ~~~
 
-Tránh gửi dữ liệu định danh cá nhân, token, mật khẩu hoặc nội dung bí mật qua kênh không phù hợp. Dùng dữ liệu thử, che thông tin nhạy cảm và tuân thủ chính sách của tổ chức.
+Never paste PII, live tokens, passwords, or secrets into insecure channels. Use sanitized test data and follow company policies.
 
-### 8.2. Trao đổi đồng bộ hay bất đồng bộ?
+### 8.2. Synchronous or asynchronous communication?
 
-| Tình huống | Kênh thường phù hợp | Lý do |
+| Situation | Usually suitable channel | Rationale |
 |---|---|---|
-| Câu hỏi ngắn về một điều kiện API đã có tài liệu | Issue, bình luận PR hoặc thông điệp có ngữ cảnh | Dễ lưu lại, không cần làm gián đoạn nhiều người |
-| Hai bên hiểu khác nhau về quy tắc nghiệp vụ quan trọng | Cuộc trao đổi ngắn theo ví dụ, ghi kết luận sau | Phản hồi hai chiều giúp sửa hiểu nhầm nhanh |
-| Cần quan sát người dùng gặp khó | Phiên thử khả dụng hoặc demo có nhiệm vụ rõ | Xem hành vi thay vì chỉ hỏi ý kiến |
-| Thay đổi kiến trúc có nhiều đánh đổi | Workshop tập trung, quyết định bằng văn bản | Cần so sánh lựa chọn và lưu lý do |
-| Thông báo trạng thái đã có quyết định | Bản cập nhật ngắn tại nguồn chung | Tránh họp chỉ để chuyển tiếp thông tin |
-| Sự cố khẩn, rủi ro an toàn cao | Kênh ứng cứu theo chính sách, sau đó ghi hậu kiểm | Cần phản ứng nhanh, không chờ chu kỳ họp thông thường |
+| Short question on a documented API condition | Issue, PR comment, or contextual message | Preserves record without interrupting several people |
+| Two sides interpret a key business rule differently | Quick example-based call, write down conclusion afterward | Real-time dialogue clears misunderstandings quickly |
+| Need to see where users get stuck | Usability test or task-based demo | Observe real behavior instead of asking opinions |
+| Architecture change with major trade-offs | Focused workshop with written decision | Compare options and record rationale |
+| Broadcasting a finalized decision | Short update in shared source of truth | Avoid meetings just to relay announcements |
+| Urgent incident, high safety risk | Policy-defined incident channel, followed by postmortem | Rapid response without waiting for regular meeting cycles |
 
-Nguyên tắc **“nói để hiểu, viết để nhớ”**: dùng đối thoại khi cần làm rõ nhanh; ghi lại quyết định, tiêu chí và phụ thuộc để người không tham gia vẫn có thông tin đúng.
+Rule of thumb: **"talk to understand, write to remember"** — use conversation for quick alignment, then document decisions, criteria, and dependencies so absentees stay accurately informed.
 
-### 8.3. Một phiên làm rõ 30 phút có cấu trúc
+### 8.3. A structured 30-minute clarification session
 
-Ví dụ cách điều phối linh hoạt, không phải timebox bắt buộc của Scrum:
+Example of flexible facilitation, not a mandatory Scrum timebox:
 
-1. **5 phút:** nêu Product Goal/Sprint Goal liên quan và trường hợp người dùng.
-2. **10 phút:** chuyên gia giải thích ràng buộc, nhóm đặt câu hỏi qua ví dụ.
-3. **10 phút:** cùng xem các tình huống chính, lỗi, lựa chọn và rủi ro.
-4. **5 phút:** chốt điều đã rõ, người chịu trách nhiệm tìm phần chưa rõ và nơi lưu kết quả.
+1. **5 minutes:** state the related Product Goal/Sprint Goal and user scenario.
+2. **10 minutes:** specialist explains constraints; team asks example-based questions.
+3. **10 minutes:** walk through key scenarios, failure modes, options, and risks.
+4. **5 minutes:** confirm what is clear, who owns resolving unknowns, and where notes live.
 
-Nếu vấn đề không được giải quyết trong thời gian này, không ép một quyết định thiếu căn cứ chỉ để đúng lịch. Ghi phần chưa biết và chọn cách giảm bất định tiếp theo.
+If unresolved within 30 minutes, never force a baseless choice just to stick to a schedule. Record unknowns and pick the next step to reduce uncertainty.
 
-## 9. User story, acceptance criteria và Three Amigos
+## 9. User stories, acceptance criteria, and Three Amigos
 
-### 9.1. Vì sao cần ví dụ cụ thể?
+### 9.1. Why concrete examples matter
 
-Một stakeholder có thể nói “Đăng nhập phải mượt mà”, còn chuyên gia bảo mật nói “Phải an toàn”. Hai nhận định đều quan trọng nhưng chưa đủ để Developers lập trình và kiểm thử. Scrum Team cần làm rõ **hành vi có thể kiểm chứng**.
+A stakeholder might say "Login must feel seamless," while a security specialist says "It must be secure." Both matter, yet neither suffices for Developers to code and test. The Scrum Team needs **verifiable behavior**.
 
-**User story minh họa:**
+**Illustrative user story:**
 
-> “Là người học thuộc doanh nghiệp đã được cấp quyền, tôi muốn đăng nhập bằng tài khoản doanh nghiệp để truy cập các khóa học được phép mà không phải tạo mật khẩu mới.”
+> "As an authorized enterprise learner, I want to sign in using my company account so I can access permitted courses without creating another password."
 
-**Ba góc nhìn thường dùng trong kỹ thuật Three Amigos:**
+**Three perspectives in Three Amigos:**
 
-- **Nghiệp vụ/sản phẩm:** ai được quyền truy cập, giá trị và trường hợp cần hỗ trợ?
-- **Phát triển:** thiết kế luồng, trạng thái lỗi, phụ thuộc API có gì cần xác minh?
-- **Kiểm thử/chất lượng:** ví dụ nào sẽ chứng minh đúng hoặc phát hiện trường hợp sai?
+- **Business / product:** who gets access, what value, and which cases must be supported?
+- **Development:** flow design, error states, and API dependencies to verify.
+- **Testing / quality:** which examples prove right behavior or catch failure modes?
 
-Three Amigos là **thực hành cộng tác có thể chọn dùng**, không phải một sự kiện hay ba vai trò mới bắt buộc trong Scrum. Người có góc nhìn kiểm thử hoặc nghiệp vụ có thể là Developers trong Scrum Team; chuyên gia bên ngoài có thể được mời khi kiến thức của họ cần thiết.
+Three Amigos is an **optional collaboration practice**, not a mandatory Scrum event or three new roles. Testing and business perspectives can come from Developers on the Scrum Team; outside specialists join when their expertise is needed.
 
-### 9.2. Acceptance criteria qua ví dụ Gherkin
+### 9.2. Acceptance criteria via Gherkin examples
 
 ~~~gherkin
-Tính năng: Đăng nhập bằng hệ thống định danh doanh nghiệp
+Feature: Sign in with enterprise identity provider
 
-Kịch bản: Người học hợp lệ đăng nhập thành công
-  Cho trước người học thuộc doanh nghiệp được phép sử dụng SSO
-  Và tài khoản doanh nghiệp đang hợp lệ
-  Khi người học hoàn tất xác thực qua nhà cung cấp định danh được cấu hình
-  Thì hệ thống chỉ cấp quyền vào tài nguyên học tập phù hợp
-  Và người học được chuyển tới trạng thái đăng nhập hợp lệ
+  Scenario: Authorized learner signs in successfully
+    Given the learner belongs to an enterprise enabled for SSO
+    And their enterprise account is active
+    When the learner completes authentication via the configured identity provider
+    Then the system grants access only to permitted learning resources
+    And transitions the learner to a valid signed-in state
 
-Kịch bản: Tài khoản không được cấp quyền
-  Cho trước danh tính không có quyền vào sản phẩm
-  Khi có yêu cầu đăng nhập bằng hệ thống doanh nghiệp
-  Thì hệ thống không cấp quyền truy cập khóa học được bảo vệ
-  Và phản hồi lỗi phù hợp, không để lộ thông tin nội bộ nhạy cảm
+  Scenario: Unauthorized account
+    Given an identity lacks permission to enter the product
+    When an enterprise sign-in request arrives
+    Then the system denies access to protected courses
+    And returns an appropriate error without leaking sensitive internal details
 
-Kịch bản: Dịch vụ định danh bên ngoài không khả dụng
-  Cho trước dịch vụ định danh không thể hoàn tất yêu cầu
-  Khi người học thử đăng nhập
-  Thì hệ thống không báo đăng nhập thành công khi chưa được xác thực
-  Và cung cấp hướng dẫn thử lại hoặc liên hệ hỗ trợ phù hợp
+  Scenario: External identity service unavailable
+    Given the identity provider cannot complete the request
+    When a learner tries to sign in
+    Then the system does not report sign-in success while unauthenticated
+    And provides retry guidance or appropriate support contact
 
-Kịch bản: Phiên đăng nhập hết hiệu lực
-  Cho trước phiên của người học đã hết hiệu lực theo chính sách áp dụng
-  Khi người học yêu cầu nội dung cần xác thực
-  Thì hệ thống không cho phép sử dụng phiên đã hết hiệu lực
-  Và hướng người học tới cách xác thực lại phù hợp
+  Scenario: Expired session
+    Given the learner's session has expired under active policy
+    When the learner requests authenticated content
+    Then the system rejects using the expired session
+    And guides the learner through proper re-authentication
 ~~~
 
-Các kịch bản này minh họa hành vi, **không phải bản đặc tả đầy đủ cho một giao thức định danh cụ thể**. Chuyên gia bảo mật và đối tác cung cấp dịch vụ cần xác nhận yêu cầu về token, giao thức, phiên, quyền và điều kiện kiểm thử theo hệ thống thực tế. Không đưa dữ liệu xác thực thật vào ví dụ hoặc log.
+These scenarios illustrate behavior; **they are not a complete spec for a specific identity protocol**. Security specialists and the identity provider must confirm token, protocol, session, authorization, and test requirements against real systems. Never place real credentials in examples or logs.
 
-### 9.3. Definition of Done và chuẩn ngoài Scrum Team
+### 9.3. Definition of Done and standards beyond the Scrum Team
 
-Các acceptance criteria mô tả **hành vi riêng của PBI**. **Definition of Done (DoD)** là mô tả chính thức về trạng thái Increment khi đáp ứng các tiêu chuẩn chất lượng sản phẩm.
+Acceptance criteria describe **PBI-specific behavior**. The **Definition of Done (DoD)** formally describes the Increment's state when meeting product quality standards.
 
-Ví dụ DoD liên quan:
+Related DoD examples:
 
-- Đã tích hợp và kiểm thử hành vi chính, lỗi quan trọng, quyền truy cập và hồi quy.
-- Mã và cấu hình đáp ứng quy chuẩn an toàn, quyền riêng tư và quản lý bí mật áp dụng.
-- Có cơ chế theo dõi sự cố thích hợp mà không ghi dữ liệu nhạy cảm không cần thiết.
-- Các ràng buộc vận hành/phát hành được kiểm tra theo chính sách của tổ chức.
-- Những phần đã hoàn thành tạo thành Increment có thể sử dụng được.
+- Integrated and tested across main flows, critical errors, access rights, and regressions.
+- Code and config comply with applicable security, privacy, and secrets policies.
+- Appropriate incident observability without logging sensitive data unnecessarily.
+- Operational/release constraints checked per organizational policy.
+- Completed work forms a usable Increment.
 
-Nếu tổ chức có chuẩn Definition of Done áp dụng cho sản phẩm, Scrum Team phải tuân theo **mức tối thiểu đó**; Scrum Team có thể xây DoD phù hợp và nghiêm ngặt hơn. Không được gọi PBI là Done chỉ vì một chuyên gia “đã xem qua” trong khi chất lượng và tích hợp còn thiếu.
+If the organization defines a DoD for the product, the Scrum Team must adhere to **that minimum standard**; the Scrum Team may adopt a stricter DoD where appropriate. Never call a PBI Done simply because a specialist "glanced at it" while integration and quality remain unfinished.
 
-## 10. Tình huống xuyên suốt: tích hợp đăng nhập doanh nghiệp
+## 10. End-to-end scenario: enterprise login integration
 
-### 10.1. Bối cảnh
+### 10.1. Context
 
-Một Scrum Team phát triển nền tảng học trực tuyến cho nhân viên doanh nghiệp. Product Owner đặt **Product Goal** là giúp nhân viên của khách hàng doanh nghiệp bắt đầu học nhanh và truy cập đúng khóa được cấp quyền.
+A Scrum Team develops an online learning platform for corporate employees. The Product Owner sets the **Product Goal** to help enterprise learners start studying quickly and access authorized courses accurately.
 
-Trong một Sprint hai tuần, **Sprint Goal** được hình thành:
+For a two-week Sprint, the **Sprint Goal** is crafted:
 
-> “Có một luồng đăng nhập doanh nghiệp tích hợp cơ bản cho nhóm người dùng thử, xử lý đúng các trường hợp xác thực thành công và thất bại, đạt DoD và có thể quan sát lỗi.”
+> "Deliver a basic integrated enterprise login flow for pilot users that handles valid and failed authentication properly, meets DoD, and surfaces observable errors."
 
-Để đạt mục tiêu, nhóm cần hợp tác với ba đối tượng ngoài Scrum Team:
+To reach this goal, the team needs three external collaborators:
 
-1. **Kỹ sư đối tác định danh:** giải thích hợp đồng API, cung cấp môi trường thử và dữ liệu kiểm thử.
-2. **Chuyên gia bảo mật nội bộ:** xác định kiểm soát truy cập, xử lý phiên và yêu cầu log.
-3. **Đại diện khách hàng doanh nghiệp:** mô tả quyền học tập, hành vi khi tài khoản bị vô hiệu hóa và cách hỗ trợ người học.
+1. **Identity-partner engineer:** explains API contracts, provides staging and test accounts.
+2. **Internal security specialist:** defines access controls, session handling, and logging rules.
+3. **Enterprise customer representative:** clarifies learning permissions, deactivated-account behavior, and learner support.
 
-### 10.2. Trước Sprint: làm rõ để tránh phụ thuộc ẩn
+### 10.2. Before the Sprint: clarifying to prevent hidden dependencies
 
-Product Owner trao đổi với khách hàng về nhu cầu: doanh nghiệp không muốn nhân viên phải quản lý thêm mật khẩu; nhưng chỉ những người được cấp quyền mới được học.
+The Product Owner aligns with the customer on the core need: employees should avoid managing extra passwords, yet only licensed learners gain access.
 
-Developers đề nghị một phiên ngắn với đối tác và chuyên gia bảo mật để hiểu:
+Developers request a short sync with the partner and security specialist to clarify:
 
-- Môi trường thử có hỗ trợ các trường hợp thành công, thất bại và phiên hết hạn không?
-- Danh tính và vai trò được ánh xạ vào tài khoản học thế nào?
-- Có yêu cầu về thời gian phản hồi, quyền truy cập hoặc dữ liệu nhạy cảm nào không?
-- Có phần nào nên thử bằng một **spike kỹ thuật** trước khi cam kết phạm vi lớn?
+- Does staging support success, failure, and expired-session cases?
+- How do external identities and roles map to learner accounts?
+- Are there latency, authorization, or sensitive-data constraints?
+- Should any part run as a **technical spike** before committing heavy scope?
 
-Nhóm ghi các câu trả lời vào PBI và quyết định tích hợp, không cần sao chép toàn bộ tài liệu của đối tác sang backlog.
+The team links answers into the PBI and integration notes rather than copying the partner's entire manual into the backlog.
 
-### 10.3. Trong Sprint: phụ thuộc ngoài nhóm trở thành điểm tắc
+### 10.3. During the Sprint: an external dependency becomes a bottleneck
 
-Sau một số ngày, Developers phát hiện API trả lỗi khác tài liệu khi phiên hết hạn. Kỹ sư đối tác chưa trả lời câu hỏi; một stakeholder đề nghị bỏ qua tình huống đó để kịp demo.
+Days later, Developers discover the API returns undocumented errors on expired sessions. The partner engineer has not replied; one stakeholder suggests skipping that case to hit the demo date.
 
-**Minh bạch:** nhóm ghi rõ PBI đang bị chặn một phần, điều đã kiểm chứng, điều chưa rõ, người cần phối hợp và ảnh hưởng có thể tới Sprint Goal.
+**Transparency:** the team logs the PBI as partially blocked, noting what is verified, what stays unknown, who needs to engage, and potential Sprint Goal impact.
 
-**Kiểm tra:** nhóm xem lại DoD và rủi ro truy cập; hỏi chuyên gia bảo mật liệu có phương án tạm thời an toàn được phép sử dụng trong phạm vi thử hay không.
+**Inspection:** the team checks DoD and access risks, asking the security specialist whether any safe fallback is allowed for the pilot.
 
-**Thích ứng:** Developers cùng Product Owner cân nhắc phạm vi. Có thể giảm một thành phần giao diện không thiết yếu, tập trung xử lý trường hợp lỗi và chỉ phát hành luồng đáp ứng chất lượng. Nếu vấn đề an toàn chưa được giải quyết, **không công bố chức năng chưa bảo đảm là đã hoàn thành**.
+**Adaptation:** Developers and the Product Owner evaluate scope. They might drop a secondary UI polish piece, focus on handling the error path, and release only flows meeting quality bars. If safety stays unresolved, **never declare unverified behavior complete**.
 
-### 10.4. Một nhật ký quyết định ngắn
+### 10.4. A short decision log
 
 ~~~markdown
-Mã minh họa: DEC-SSO-04
-Mục tiêu: Nhóm người dùng thử đăng nhập an toàn và vào đúng khóa học
-Tín hiệu: API đối tác trả lỗi chưa thống nhất khi phiên hết hạn
-Điều đã biết: Luồng thành công chạy được; một trường hợp lỗi chưa đạt DoD
-Lựa chọn:
-  A. Bỏ qua tình huống lỗi để demo
-  B. Giữ kiểm soát, chờ xác nhận hợp đồng API và hoàn thiện xử lý lỗi
-  C. Giảm phạm vi dùng thử nếu điều kiện an toàn và hợp đồng cho phép
-Quyết định: Không chọn A; làm rõ B, cân nhắc C theo quyền phê duyệt
-Người tham vấn: Chuyên gia bảo mật, kỹ sư đối tác, Product Owner, Developers
-Đánh đổi: Hoãn hiệu ứng giao diện phụ và cập nhật dự báo nếu bị chặn
-Tiêu chí kiểm chứng: PBI-SSO, các kịch bản lỗi, kiểm thử quyền truy cập, DoD
-Theo dõi: Phản hồi đối tác, lỗi thử nghiệm, điều kiện phát hành
-Điểm xem lại: Ngay khi có câu trả lời và kiểm thử tích hợp mới
+Illustrative ID: DEC-SSO-04
+Goal: Pilot users sign in safely and reach permitted courses
+Signal: Partner API returns inconsistent errors on expired sessions
+Known facts: Happy path works; one error case fails DoD
+Options:
+  A. Skip the error case for the demo
+  B. Hold controls, await API contract confirmation, and finish error handling
+  C. Narrow pilot scope if safety and contract rules allow
+Decision: Reject A; clarify B, consider C with proper approval
+Consulted: Security specialist, partner engineer, Product Owner, Developers
+Trade-offs: Defer minor UI polish and update forecast if blocked
+Verification criteria: PBI-SSO, error scenarios, access-control tests, DoD
+Monitoring: Partner response, pilot errors, release conditions
+Review point: As soon as partner replies and new integration tests run
 ~~~
 
-Đây là ví dụ **ghi quyết định theo rủi ro**, không phải biểu mẫu chính thức của Scrum. Quyết định sản phẩm thuộc trách nhiệm Product Owner; kiểm soát kỹ thuật do Developers thực hiện; ngoại lệ bảo mật hoặc điều khoản đối tác phải được xử lý bởi người có thẩm quyền theo chính sách.
+This exemplifies **risk-aware decision logging**, not a formal Scrum form. Product decisions belong to the Product Owner; technical safeguards to Developers; security exceptions or partner terms to policy-authorized owners.
 
-### 10.5. Sprint Review: stakeholder tham gia kiểm tra Increment
+### 10.5. Sprint Review: stakeholders inspect the Increment
 
-Scrum Team trình bày **phần đã đạt DoD**, cho khách hàng thấy tình huống người học truy cập đúng khóa và tình huống từ chối không hợp lệ. Stakeholder có thể phản hồi rằng một số tài khoản của khách hàng có nhiều vai trò, dẫn đến yêu cầu kiểm tra quyền truy cập mới.
+The Scrum Team presents **only what meets DoD**, letting the customer see authorized learners enter courses and unauthorized users get rejected. Stakeholders reveal some customer accounts hold multiple roles, introducing a new authorization requirement.
 
-Product Owner cùng nhóm xem giá trị và rủi ro của thông tin đó để điều chỉnh Product Backlog. Nhóm không tự biến mọi góp ý cuối Review thành **cam kết chắc chắn cho Sprint kế tiếp** trước khi làm rõ.
+The Product Owner and team weigh the value and risk of that insight to adapt the Product Backlog. They do not turn every end-of-Review comment into a **hard commitment for next Sprint** before refining it.
 
-### 10.6. Retrospective: cải tiến cách làm việc với chuyên gia
+### 10.6. Retrospective: improving specialist collaboration
 
-Nhóm nhận thấy câu hỏi cho đối tác thường được gửi quá muộn và thiếu ví dụ. Một cải tiến được đề xuất:
+The team notices questions reached the partner too late and lacked examples. They propose an improvement:
 
-- Với PBI phụ thuộc API bên ngoài, xác định sớm **người liên hệ, hợp đồng API, tình huống lỗi quan trọng và môi trường thử**.
-- Gửi câu hỏi có trạng thái tái hiện, ví dụ dữ liệu thử và thời điểm cần phản hồi.
-- Công khai tuổi công việc bị chặn; khi cần, Scrum Master hỗ trợ gỡ trở ngại giữa Scrum Team và đơn vị khác.
-- Đánh giá thời gian chờ và số lần phải làm lại do hiểu sai ở Sprint kế tiếp.
+- For PBIs touching external APIs, identify **contacts, API contracts, critical errors, and test environments** early.
+- Send questions with reproduction states, test-data examples, and needed response dates.
+- Make blocked work item age visible; engage the Scrum Master when cross-team impediments need clearing.
+- Check wait times and misunderstanding-driven rework next Sprint.
 
-**Điều học được:** Scrum Team không cần tự làm mọi chuyên môn, nhưng phải **chủ động quản lý luồng thông tin và chịu trách nhiệm với Increment**.
+**Takeaway:** the Scrum Team need not own every specialty internally, yet must **actively manage information flow and own Increment quality**.
 
-## 11. Quản lý phụ thuộc bên ngoài mà không đánh mất tự quản lý
+## 11. Managing external dependencies without losing self-management
 
-Phụ thuộc có thể là yêu cầu dữ liệu từ phòng ban khác, một API do đối tác cung cấp, quyết định nghiệp vụ của khách hàng hoặc môi trường triển khai chung.
+Dependencies may involve data from another department, a partner API, customer business rules, or shared deployment environments.
 
-### 11.1. Bảng phụ thuộc minh bạch
+### 11.1. Transparent dependency tracker
 
-| Phụ thuộc | Tác động nếu chậm | Người phối hợp | Bằng chứng hoàn tất | Cách giảm rủi ro |
+| Dependency | Impact if delayed | Collaborator | Completion evidence | Risk mitigation |
 |---|---|---|---|---|
-| Tài liệu API SSO còn thiếu trường hợp lỗi | Không thể kiểm thử xử lý phiên hết hạn | Kỹ sư tích hợp và đầu mối đối tác | Hợp đồng API hoặc kịch bản đã xác nhận | Thử spike, mock dựa trên hợp đồng được kiểm chứng |
-| Quy tắc quyền học tập chưa rõ | Có nguy cơ cho truy cập sai khóa | Product Owner và đại diện khách hàng | Ví dụ nghiệp vụ cùng acceptance criteria | Làm rõ trước khi xây phần phân quyền phức tạp |
-| Chính sách log bảo mật | Có thể lộ thông tin nhạy cảm hoặc không điều tra được lỗi | Developers và chuyên gia bảo mật | Chính sách và kiểm thử ghi nhận phù hợp | Thiết kế telemetry tối thiểu, review sớm |
-| Môi trường thử chưa sẵn sàng | Tích hợp bị dồn cuối Sprint | Developers và đội vận hành/đối tác | Môi trường dùng được theo kịch bản chính | Kiểm thử hợp đồng sớm, kế hoạch thử thay thế |
+| SSO API docs missing error codes | Cannot test expired-session handling | Integration engineer & partner lead | Confirmed API contract or test cases | Run spike; mock off verified contract |
+| Course-permission rules unclear | Risk of granting wrong access | Product Owner & customer rep | Business examples plus acceptance criteria | Clarify before building complex RBAC |
+| Security logging policy | Risks leaking secrets or failing forensics | Developers & security specialist | Policy plus verified logging tests | Design minimal telemetry; review early |
+| Test environment unready | Integration piles up at Sprint end | Developers & ops/partner team | Environment handles main scenarios | Early contract tests; fallback test plan |
 
-Không nên quản lý phụ thuộc bằng cách **mở hàng chục cuộc họp** nhưng không biết ai trả lời câu hỏi nào. Hãy lưu liên kết trong công cụ chung, xác định bước kế tiếp và làm hiển thị blocker.
+Never manage dependencies by **booking dozens of meetings** where nobody knows who owns which question. Link facts in a shared tool, clarify next steps, and surface blockers visibly.
 
-### 11.2. Khi chuyên gia không có thời gian
+### 11.2. When specialists lack bandwidth
 
-Các lựa chọn có thể gồm:
+Options include:
 
-1. **Thu hẹp và làm rõ câu hỏi** để chuyên gia trả lời bất đồng bộ.
-2. **Chốt lịch phối hợp ngắn** cho vấn đề rủi ro cao có nhiều cách hiểu.
-3. **Thử spike có giới hạn** cho giả định kỹ thuật không cần chờ quyết định ngoài.
-4. **Thương lượng phạm vi** với Product Owner nếu điều chưa rõ không trực tiếp cần cho Sprint Goal.
-5. **Nâng rủi ro qua kênh phù hợp**, có dữ liệu về tác động và phương án, thay vì đổ lỗi cho người đang bận.
+1. **Narrow and sharpen questions** so specialists can reply asynchronously.
+2. **Schedule a brief focused session** for high-risk, ambiguous topics.
+3. **Run a timeboxed spike** on technical assumptions without waiting on external rulings.
+4. **Negotiate scope** with the Product Owner if an unknown is non-essential to the Sprint Goal.
+5. **Escalate risks through proper channels** with impact data and options rather than blaming busy individuals.
 
-Scrum Master hỗ trợ gỡ trở ngại và nâng cao khả năng phối hợp của Scrum Team; điều đó không đồng nghĩa Scrum Master phải là **người chuyển tiếp mọi câu hỏi** hoặc là người duy nhất được phép liên hệ stakeholder. Developers và Product Owner có thể nói chuyện trực tiếp với người cần thiết trong phạm vi trách nhiệm.
+The Scrum Master helps clear impediments and improve Scrum Team collaboration; that never means the Scrum Master must **relay every message** or serve as the sole person allowed to talk to stakeholders. Developers and the Product Owner speak directly with needed collaborators within their responsibilities.
 
-### 11.3. Tránh phụ thuộc “chuyên gia duy nhất”
+### 11.3. Avoiding the "single specialist bottleneck"
 
-Nếu mỗi PR hoặc thay đổi nhỏ đều phải chờ một người ngoài duyệt, quy trình dễ tạo điểm tắc và rủi ro kiến thức tập trung. Có thể cải thiện bằng:
+If every PR or minor edit waits on one external reviewer, queues grow and knowledge concentrates dangerously. Improve by:
 
-- Làm rõ **tiêu chuẩn nào thật sự cần phê duyệt bắt buộc**.
-- Đưa các nguyên tắc phổ biến vào checklist, kiểm thử hoặc hướng dẫn dễ dùng.
-- Tổ chức chia sẻ kiến thức hoặc cùng làm việc trong những phần rủi ro cao.
-- Thiết lập người thay thế hoặc đầu mối phù hợp khi chính sách cho phép.
-- Mời chuyên gia tham gia **sớm để phòng lỗi**, thay vì chỉ xem ở cuối khi chi phí sửa cao.
+- Clarifying **which criteria genuinely require mandatory approval**.
+- Turning common rules into checklists, automated checks, or easy self-service guides.
+- Pairing or sharing knowledge on high-risk areas.
+- Designating backup reviewers where policy allows.
+- Involving specialists **early to prevent defects** instead of late-stage gatekeeping when fixes cost most.
 
-Không loại bỏ review hoặc quyền chấp thuận có tính bắt buộc; mục tiêu là **giảm việc chờ không tạo thêm giá trị**.
+Never drop mandatory reviews or approvals; aim to **cut non-value waiting**.
 
-## 12. Cộng tác xuyên nhóm, từ xa và khác múi giờ
+## 12. Collaborating across teams, remotely, and across time zones
 
-Nhiều sản phẩm có các Scrum Team hoặc đội hỗ trợ hoạt động tại địa điểm khác nhau. Nhịp trao đổi cần tôn trọng múi giờ, tính bất đồng bộ và sự khác nhau về ngữ cảnh.
+Many products span distributed Scrum Teams or support squads across locations. Communication habits must respect time zones, async work, and differing contexts.
 
-### 12.1. Thỏa thuận phối hợp thực dụng
+### 12.1. Pragmatic working agreements
 
-Một thỏa thuận làm việc có thể bao gồm:
+A working agreement can cover:
 
-- Nơi lưu **mục tiêu, PBI, quyết định và phụ thuộc**, tránh tài liệu rời ở nhiều kênh.
-- Kênh dành cho **câu hỏi khẩn** và kênh dành cho việc bình thường.
-- Cách mô tả lỗi: hành vi mong đợi/thực tế, bước tái hiện, điều kiện, log đã loại bỏ dữ liệu nhạy cảm.
-- Khi nào dùng cuộc gọi ngắn và khi nào chỉ cần nhận xét trên issue.
-- Ai thông báo thay đổi hợp đồng API, ai xác nhận người nhận đã hiểu.
-- Thời gian phản hồi **được thỏa thuận theo nhu cầu thực**, không mặc định chuyên gia ngoài nhóm luôn trực tuyến.
-- Cách xử lý khi người chịu trách nhiệm vắng mặt hoặc một mốc quan trọng có nguy cơ trễ.
+- Where **goals, PBIs, decisions, and dependencies** live, avoiding scattered chats.
+- Separate channels for **urgent questions** versus routine items.
+- Bug reporting format: expected/actual behavior, repro steps, conditions, sanitized logs.
+- When to jump on a quick call vs. leave an issue comment.
+- Who announces API contract changes and who confirms receipt.
+- Response-time expectations **aligned with real need**, never assuming external specialists sit online 24/7.
+- Fallback steps when an owner is away or a milestone slips.
 
-Không nên biến thỏa thuận thành KPI “phải trả lời trong năm phút” cho mọi câu hỏi; các SLA/SLO hỗ trợ chỉ nên được thiết lập khi có nhu cầu vận hành hoặc cam kết thực tế.
+Never turn agreements into "must reply in five minutes" KPIs for every question; formal SLAs/SLOs belong only where real operations or commitments demand them.
 
-### 12.2. Quy tắc cuộc họp tập trung
+### 12.2. Rules for focused meetings
 
-Với những người ngoài Scrum Team có lịch bận:
+When meeting busy people outside the Scrum Team:
 
-- Gửi **mục đích, bối cảnh và câu hỏi** trước cuộc họp.
-- Chỉ mời người có thông tin hoặc trách nhiệm cần thiết.
-- Dùng ví dụ thật/giả lập an toàn, nguyên mẫu hoặc Increment thay cho tranh luận trừu tượng.
-- Phân biệt **điều đã thống nhất**, **điều còn bất định** và **quyết định cần người khác**.
-- Kết thúc bằng kết luận ngắn và liên kết tới backlog hoặc quyết định liên quan.
+- Share **purpose, context, and questions** beforehand.
+- Invite only those holding needed knowledge or authority.
+- Anchor discussion in real/safe-mock examples, prototypes, or Increments rather than abstract debate.
+- Separate **agreed facts**, **open uncertainties**, and **decisions needing external owners**.
+- Close with crisp conclusions linked back to the backlog or decision log.
 
-### 12.3. Khả năng tiếp cận và sự an toàn khi góp ý
+### 12.3. Accessibility and psychological safety for feedback
 
-Đừng mặc định mọi người đều có thể tham gia cuộc họp nói liên tục hoặc theo một múi giờ. Cho phép gửi câu hỏi trước, đóng góp bằng văn bản và chia sẻ bản tóm tắt sau giúp nhiều góc nhìn được tiếp nhận hơn.
+Never assume everyone thrives in rapid-fire voice calls or one time zone. Allowing pre-submitted questions, written input, and shared summaries invites richer perspectives.
 
-Đặc biệt trong buổi Review, người dùng hoặc chuyên gia cần có không gian **nêu phản hồi trái chiều**. Nếu mọi góp ý tiêu cực bị coi là làm chậm nhóm, vòng kiểm tra sẽ mất thông tin quan trọng.
+Especially in Sprint Reviews, users and specialists need room to **raise critical feedback**. If negative feedback gets treated as slowing the team down, inspection loses vital truth.
 
-## 13. Đo hiệu quả cộng tác bằng kết quả, không bằng số cuộc họp
+## 13. Measuring collaboration by outcomes, not meeting counts
 
-Nhiều cuộc họp chưa chắc có nghĩa là phối hợp tốt. Nên dùng cả tín hiệu **thời gian, chất lượng, giá trị và độ rõ quyết định**.
+Lots of meetings rarely equal effective collaboration. Watch signals across **time, quality, value, and decision clarity**.
 
-| Tín hiệu | Câu hỏi giúp trả lời | Hạn chế cần nhớ |
+| Signal | Question it helps answer | Limits to remember |
 |---|---|---|
-| Thời gian chờ quyết định/chuyên gia | PBI quan trọng có bị chặn lâu vì thiếu thông tin không? | Cần tách thời gian phân tích cần thiết khỏi việc chờ không cần |
-| Work item age và WIP | Có nhiều việc mở nhưng không hoàn tất vì phụ thuộc không? | Không kết luận chỉ từ một số trung bình |
-| Số lần làm lại do hiểu sai yêu cầu | Các bên có cùng hiểu acceptance criteria trước khi phát triển không? | Phân biệt hiểu sai với thay đổi hợp lý nhờ phản hồi mới |
-| Lỗi tích hợp phát hiện muộn | Chuyên gia/đối tác có được tham gia đủ sớm không? | Xem mức độ lỗi, loại việc và thay đổi môi trường |
-| Tỷ lệ PBI đạt DoD | Nhóm có giao Increment thực sự hoàn thành không? | Số lượng PBI không tự đo giá trị |
-| Phản hồi người dùng và outcome | Increment có giải quyết mục tiêu sản phẩm không? | Cần xem mẫu, phân khúc, thời gian và yếu tố gây nhiễu |
-| Khả năng tìm lại quyết định | Người mới có hiểu vì sao chọn phương án và ai chấp thuận không? | Không biến thành yêu cầu ghi hồ sơ quá mức |
-| Cảm nhận của các bên về độ rõ | Họ có biết khi nào, vì sao và cách đưa thông tin vào nhóm không? | Kết hợp quan sát hành vi, không chỉ khảo sát hài lòng |
+| Wait time for decisions / specialists | Are key PBIs stalling over missing info? | Separate necessary analysis from avoidable waiting |
+| Work item age and WIP | Is work piling up unfinished due to dependencies? | Never judge solely on one average number |
+| Rework from misunderstood rules | Did everyone understand acceptance criteria before coding? | Distinguish misunderstanding from healthy adaptation to new feedback |
+| Late integration defects | Were specialists/partners engaged early enough? | Consider bug severity, task type, and environment shifts |
+| Rate of PBIs meeting DoD | Is the team delivering truly complete Increments? | PBI count alone does not measure value |
+| User feedback and outcomes | Are Increments advancing product goals? | Account for sample size, segments, timing, and noise |
+| Decision traceability | Can newcomers see why an option won and who approved it? | Avoid heavy bureaucratic documentation |
+| Stakeholder clarity | Do collaborators know when, why, and how to give input? | Pair behavior observation with satisfaction surveys |
 
-### Thử nghiệm cải tiến minh họa
+### Illustrative improvement experiment
 
-**Quan sát:** nhiều PBI tích hợp bị chờ chuyên gia tới cuối Sprint.
+**Observation:** multiple integration PBIs wait on specialists until Sprint end.
 
-**Giả thuyết:** nếu nhóm xác định sớm các trường hợp lỗi quan trọng và đặt câu hỏi với đối tác trước khi bắt đầu PBI, thời gian chờ và số lỗi tích hợp phát hiện muộn sẽ giảm.
+**Hypothesis:** identifying critical error paths and messaging partner contacts before starting a PBI will cut wait times and late integration bugs.
 
-**Thử nghiệm:** trong hai Sprint, với các PBI có phụ thuộc ngoài nhóm đáng kể, Developers ghi một danh sách câu hỏi/rủi ro ngắn và liên hệ đầu mối thích hợp sớm. Không yêu cầu thủ tục tương tự cho mọi PBI đơn giản.
+**Experiment:** for two Sprints, on PBIs with significant external dependencies, Developers write a brief list of questions/risks and contact owners early. Skip the ritual on simple self-contained PBIs.
 
-**Kiểm tra:** xem work item age, thời gian chờ, lỗi phải làm lại, mức công sức trao đổi và khả năng đạt Sprint Goal.
+**Inspection:** watch work item age, wait times, rework bugs, communication overhead, and Sprint Goal attainment.
 
-**Quyết định:** giữ, điều chỉnh hoặc dừng cách làm dựa trên quan sát. Thời lượng hai Sprint là ví dụ, không phải quy định chính thức.
+**Decision:** keep, tweak, or drop based on observation. Two Sprints is an illustrative window, not a fixed rule.
 
-## 14. Những sai lầm cộng tác thường gặp
+## 14. Common collaboration mistakes
 
-| Sai lầm | Vì sao gây hại | Cách làm phù hợp hơn |
+| Mistake | Why it hurts | Better approach |
 |---|---|---|
-| Stakeholder tự thêm task vào Sprint Backlog | Có thể phá Sprint Goal và gây quá tải | Đưa nhu cầu vào trao đổi với Product Owner/Developers, nêu giá trị và đánh đổi |
-| Product Owner phải tự trả lời mọi câu hỏi kỹ thuật | Quyết định bị tắc, chuyên môn không được dùng đúng | Developers trao đổi trực tiếp chuyên gia kỹ thuật và giữ PO hiểu tác động lên sản phẩm |
-| Scrum Master là thư ký chuyển toàn bộ tin nhắn | Tạo điểm nghẽn và giảm tự quản lý | Scrum Master hỗ trợ cộng tác; các thành viên trao đổi trực tiếp phù hợp |
-| Chuyên gia ngoài nhóm quyết định thay toàn bộ thiết kế | Không rõ trách nhiệm tích hợp, giải pháp có thể thiếu bối cảnh | Chuyên gia cung cấp ràng buộc/bằng chứng, Developers chịu trách nhiệm cách thực hiện |
-| Coi mọi ý kiến của khách hàng là cam kết phải làm ngay | Backlog mất thứ tự, Sprint Goal bị phân tán | Hỏi vấn đề, giá trị, bằng chứng, hạn thực sự và chi phí cơ hội |
-| Chỉ hỏi chuyên gia trước khi release | Phát hiện lỗi muộn, chi phí sửa lớn | Tham vấn sớm ở điểm rủi ro, kiểm thử tích hợp tăng dần |
-| Mọi PR đều cần một chuyên gia hiếm thời gian duyệt | Tích tụ chờ và phụ thuộc cá nhân | Phân biệt review thiết yếu với hướng dẫn tự phục vụ; tuân thủ chính sách bắt buộc |
-| Sprint Review chỉ trình diễn slide | Stakeholder khó kiểm tra hành vi sản phẩm và góp ý | Dùng Increment thật, câu hỏi về Product Goal và bối cảnh |
-| Mời mọi stakeholder vào Daily Scrum | Biến thành báo cáo trạng thái thay vì kế hoạch của Developers | Daily Scrum cho Developers; tổ chức trao đổi riêng khi cần |
-| Mời stakeholder vào mọi Retrospective | Có thể làm giảm sự cởi mở, mất trọng tâm cải tiến Scrum Team | Thu thập dữ kiện trước; giữ không gian cho Scrum Team phản tư |
-| Tin nhắn riêng là nguồn sự thật duy nhất | Người khác không thấy quyết định và phụ thuộc | Ghi kết luận ở backlog/decision record dùng chung |
-| Vì “Agile” nên bỏ phê duyệt bảo mật bắt buộc | Có thể vi phạm ràng buộc và gây rủi ro lớn | Làm rõ quyền quyết định, kết hợp kiểm soát vào DoD/quy trình phù hợp |
-| Đếm số buổi họp làm thước đo cộng tác | Khuyến khích nghi thức mà không tăng giá trị | Quan sát thời gian chờ, lỗi, chất lượng quyết định và outcome |
+| Stakeholders push tasks directly into Sprint Backlog | Breaks Sprint Goal and overloads team | Discuss value and trade-offs with Product Owner / Developers |
+| Product Owner answers every technical question alone | Bottlenecks decisions; wastes engineering insight | Developers engage technical specialists directly while keeping PO informed of product impact |
+| Scrum Master relays every single message as a secretary | Creates a bottleneck and weakens self-management | Scrum Master enables collaboration; members communicate directly as appropriate |
+| Outside specialists dictate the entire design | Blurs integration ownership; misses product context | Specialists supply constraints/evidence; Developers own implementation |
+| Treating every customer remark as an immediate promise | Scrambles backlog order and fragments Sprint Goal | Probe problem, value, evidence, real deadlines, and opportunity cost |
+| Consulting specialists only right before release | Catches defects late when fixes are costly | Engage early on risk hotspots; run incremental integration tests |
+| Every PR awaits one overbooked specialist's sign-off | Accumulates queues and single-person risk | Separate mandatory sign-off from self-service guides; follow required policies |
+| Sprint Review shows only slide decks | Stakeholders struggle to inspect real behavior and give input | Inspect real Increments; ask about Product Goal and context |
+| Inviting all stakeholders to Daily Scrum | Turns planning into status reporting | Daily Scrum stays for Developers; hold separate syncs when needed |
+| Inviting stakeholders to every Retrospective | Chills candor and derails Scrum Team improvement | Collect input beforehand; protect safe reflection space for the team |
+| Keeping decisions solely in private chats | Others miss dependencies and context | Record outcomes in shared backlog or decision logs |
+| Skipping mandatory security checks in the name of "Agile" | Violates obligations and creates severe risk | Clarify decision rights; bake controls into DoD and workflows |
+| Counting meetings to measure collaboration | Rewards ceremony without adding value | Track wait times, defects, decision quality, and outcomes |
 
-## 15. Checklist cho Scrum Team khi cần người ngoài
+## 15. Checklist for the Scrum Team when engaging outsiders
 
-Trước khi yêu cầu hỗ trợ:
+Before asking for help:
 
-1. **Mục tiêu:** vấn đề này cản Product Goal hay Sprint Goal như thế nào?
-2. **Chuyên môn:** nhóm thiếu kiến thức gì, ai có bằng chứng hoặc thẩm quyền phù hợp?
-3. **Phạm vi:** điều nào đang cần làm rõ, điều nào có thể để sau hoặc thử nhỏ?
-4. **Định nghĩa câu hỏi:** có ví dụ, dữ kiện, phương án và quyết định cần hỗ trợ chưa?
-5. **Rủi ro:** có liên quan bảo mật, dữ liệu, vận hành, hợp đồng hoặc khả năng tiếp cận không?
+1. **Goal:** how does this issue block the Product Goal or Sprint Goal?
+2. **Expertise:** what knowledge is missing, and who holds relevant evidence or authority?
+3. **Scope:** what needs answering now vs. what can wait or be tested small?
+4. **Question prep:** have examples, data, options, and the needed decision been framed?
+5. **Risk:** does it touch security, privacy, operations, contracts, or accessibility?
 
-Trong khi phối hợp:
+During collaboration:
 
-6. **Vai trò:** ai tư vấn, ai quyết định backlog, ai quyết định cách triển khai và ai phê duyệt điều bắt buộc?
-7. **Thông tin:** có chia sẻ vừa đủ, đúng quyền truy cập và không tiết lộ dữ liệu nhạy cảm không?
-8. **Tập trung:** trao đổi có đưa nhóm tới hành vi/acceptance criteria hoặc quyết định rõ hơn không?
-9. **Phụ thuộc:** ai đang thực hiện bước tiếp theo, khi nào cần xem lại và rủi ro nếu chậm?
+6. **Roles:** who advises, who orders the backlog, who decides implementation, and who approves mandatory controls?
+7. **Information:** are we sharing just enough, with proper access and zero leaked secrets?
+8. **Focus:** is the conversation moving toward concrete behavior, acceptance criteria, or clearer decisions?
+9. **Dependencies:** who owns the next step, when do we check back, and what is the delay risk?
 
-Sau khi phối hợp:
+After collaboration:
 
-10. **Dấu vết:** Product Backlog, tiêu chí chấp nhận hoặc quyết định liên quan đã được cập nhật chưa?
-11. **Chất lượng:** kiểm thử và Definition of Done có phản ánh ràng buộc được làm rõ không?
-12. **Phản hồi:** khi nào kiểm tra Increment với stakeholder và đo kết quả thực tế?
-13. **Cải tiến:** có điểm tắc phối hợp nào cần đưa vào Retrospective không?
+10. **Traceability:** are the Product Backlog, acceptance criteria, or decision records updated?
+11. **Quality:** do tests and Definition of Done reflect newly clarified constraints?
+12. **Feedback:** when will we inspect the Increment with stakeholders and verify real outcomes?
+13. **Improvement:** did coordination bottlenecks surface that belong in the Retrospective?
 
-Checklist phục vụ **ra quyết định có trách nhiệm**, không phải một biểu mẫu phải ký cho mọi câu hỏi nhỏ.
+This checklist supports **responsible decision-making**, not mandatory paperwork for every minor question.
 
-## 16. Bài tập thực hành
+## 16. Practice exercises
 
-### Bài tập 1 — Phân biệt người trong và ngoài Scrum Team
+### Exercise 1 — Distinguish inside vs. outside the Scrum Team
 
-Một Scrum Team phát triển hệ thống thanh toán gồm Product Owner, Scrum Master, ba lập trình viên, một Tester và một chuyên gia UX làm việc toàn thời gian cùng nhóm. Ngoài nhóm có chuyên gia bảo mật được mời theo vụ việc, đại diện khách hàng và quản lý dự án của đối tác thanh toán.
+A Scrum Team building a payments system has a Product Owner, Scrum Master, three programmers, one Tester, and one UX specialist working full-time on the team. Externally, there is an on-call security specialist, a customer representative, and a payment partner's project manager.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định các **accountabilities** trong Scrum Team. Tester và UX có thể nằm trong Developers theo nghĩa trách nhiệm Scrum không?
-2. Ai là stakeholder/chuyên gia ngoài Scrum Team trong tình huống?
-3. Ai chịu trách nhiệm thứ tự Product Backlog?
-4. Ai quyết định giải pháp tích hợp kỹ thuật và bảo đảm DoD?
-5. Nếu cần phê duyệt giao dịch theo chính sách, ai cần xác nhận thẩm quyền?
+1. Identify the **accountabilities** inside the Scrum Team. Can the Tester and UX specialist count as Developers under Scrum?
+2. Who are stakeholders or external specialists here?
+3. Who is accountable for Product Backlog ordering?
+4. Who decides technical integration solutions and upholds DoD?
+5. If policy mandates transaction approval, whose authority must be confirmed?
 
-**Gợi ý:** Scrum không định nghĩa các tiểu nhóm QA/UX riêng bên trong Scrum Team. Người có kỹ năng chuyên môn nhưng là thành viên cùng tạo Increment thuộc Developers theo trách nhiệm Scrum.
+**Hint:** Scrum defines no separate QA/UX sub-teams inside a Scrum Team. Specialists working on the team to build the Increment hold Developer accountability in Scrum.
 
-### Bài tập 2 — Stakeholder yêu cầu thêm việc giữa Sprint
+### Exercise 2 — Stakeholder inserts work mid-Sprint
 
-Sprint Goal là **“Người dùng có thể thanh toán bằng thẻ trong một luồng an toàn và đáng tin”**. Giữa Sprint, stakeholder kinh doanh yêu cầu thêm ví điện tử mới; chuyên gia bảo mật phát hiện lỗi xác thực giao dịch nghiêm trọng.
+The Sprint Goal is **"Users can pay by card through a safe, reliable flow."** Mid-Sprint, a business stakeholder demands adding a new e-wallet, while a security specialist uncovers a severe transaction-auth vulnerability.
 
-**Yêu cầu:** đề xuất cách Product Owner, Developers, Scrum Master và chuyên gia phối hợp. Nêu:
+**Tasks:** propose how the Product Owner, Developers, Scrum Master, and specialist collaborate. Specify:
 
-- Câu hỏi cần hỏi stakeholder kinh doanh.
-- Cách ứng phó rủi ro bảo mật.
-- Điều kiện xem xét thay đổi Sprint Backlog và phạm vi.
-- Việc cần ghi để người khác hiểu quyết định.
+- Questions to ask the business stakeholder.
+- How to respond to the security risk.
+- Conditions for adjusting the Sprint Backlog and scope.
+- What to record so others understand the decision.
 
-**Gợi ý:** lỗi nghiêm trọng có thể phải xử lý theo chính sách ứng cứu; không được giảm DoD để giữ số ticket. Ví điện tử có thể vào Product Backlog để làm rõ giá trị và ưu tiên.
+**Hint:** severe vulnerabilities may trigger incident policy; never cut DoD to keep ticket counts up. The e-wallet can enter the Product Backlog to clarify value and priority.
 
-### Bài tập 3 — Chuẩn bị buổi trao đổi với chuyên gia API
+### Exercise 3 — Prepare a session with an API specialist
 
-Nhóm đang tích hợp API giao hàng, nhưng trạng thái “đã giao” đôi khi xuất hiện trước khi bên vận chuyển xác nhận.
+The team is integrating a shipping API, yet "delivered" status occasionally appears before the carrier confirms delivery.
 
-Viết một lời mời hoặc tài liệu chuẩn bị ngắn gồm: **bối cảnh, mục tiêu, dữ kiện đã thấy, điều chưa chắc, ba câu hỏi cụ thể, người tham gia và kết quả mong muốn**.
+Write an invite or short prep brief containing: **context, goal, observed facts, unknowns, three specific questions, attendees, and desired outcome**.
 
-**Gợi ý:** cần hỏi về ý nghĩa trạng thái, thứ tự sự kiện, khả năng gửi lặp và cách đối soát. Không chỉ hỏi “API có lỗi gì không?”.
+**Hint:** ask about status semantics, event ordering, duplicate webhooks, and reconciliation — never just "is your API buggy?".
 
-### Bài tập 4 — Thiết kế Three Amigos và acceptance criteria
+### Exercise 4 — Design Three Amigos and acceptance criteria
 
-Product Goal là **giảm số đơn hàng bị thanh toán lặp**. Product Owner đề nghị chức năng kiểm tra yêu cầu gửi lại khi người dùng nhấn nút thanh toán nhiều lần.
+The Product Goal is **reducing duplicate-charged orders**. The Product Owner proposes handling repeated clicks on the Pay button.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết user story nêu nhu cầu và lợi ích người dùng.
-2. Nêu ba góc nhìn cần có trong cuộc trao đổi nghiệp vụ–phát triển–kiểm thử.
-3. Viết ba kịch bản acceptance criteria: thành công, nhấn lặp, lỗi mạng khi chưa biết kết quả giao dịch.
-4. Xác định chuyên gia ngoài Scrum Team cần mời khi có ràng buộc của đơn vị thanh toán.
-5. Chọn một chỉ số outcome và hai tín hiệu bảo vệ.
+1. Write a user story stating the user's need and benefit.
+2. List the three perspectives needed in the business–dev–test conversation.
+3. Write three acceptance-criteria scenarios: success, repeated click, and network failure with unknown transaction result.
+4. Identify which external specialist to invite when payment-processor constraints apply.
+5. Pick one outcome metric and two guardrail signals.
 
-**Gợi ý:** không được báo thanh toán thành công nếu chưa có bằng chứng, nhưng cũng phải tránh tạo giao dịch trùng khi thử lại.
+**Hint:** never claim payment succeeded without proof, while preventing duplicate charges during retries.
 
-### Bài tập 5 — Cải tiến cách làm việc với chuyên gia
+### Exercise 5 — Improve specialist collaboration
 
-Trong ba Sprint gần đây, nhiều PBI bị chặn trung bình vài ngày vì phải chờ review từ cùng một chuyên gia kiến trúc. Một số review là bắt buộc, nhiều trường hợp chỉ là hỏi về quy ước kỹ thuật.
+Over three recent Sprints, several PBIs stalled for days awaiting review by a single architect. Some reviews were mandatory; many merely asked about coding conventions.
 
-**Yêu cầu:** phân biệt phần bắt buộc với tư vấn, đề xuất một thỏa thuận mới và thiết kế phép thử cải tiến gồm:
+**Tasks:** separate mandatory checks from advisory input, propose a new agreement, and design an improvement experiment:
 
 ~~~text
-Vấn đề và bằng chứng:
-Giả thuyết:
-Thay đổi nhỏ sẽ thử:
-Chuyên gia/người có thẩm quyền cần tham gia:
-Phạm vi thử:
-Tín hiệu: thời gian chờ, work item age, lỗi và làm lại
-Tín hiệu bảo vệ: chất lượng, tuân thủ, tải của chuyên gia
-Thời điểm xem lại:
-Quyết định tiếp theo:
+Problem and evidence:
+Hypothesis:
+Small change to test:
+Specialists / owners to involve:
+Pilot scope:
+Signals: wait time, work item age, defects and rework
+Guardrails: quality, compliance, specialist load
+Review date:
+Next decision:
 ~~~
 
-**Gợi ý:** có thể tạo hướng dẫn tự phục vụ cho trường hợp phổ biến, dành thời gian review cho phần rủi ro cao và thiết lập đầu mối thay thế khi chính sách cho phép.
+**Hint:** build self-service guides for routine patterns, reserve specialist reviews for high-risk areas, and name backups where policy allows.
 
-### Bài tập 6 — Nhận diện cơ hội cộng tác trong sự kiện Scrum
+### Exercise 6 — Spot collaboration opportunities in Scrum events
 
-Hãy chọn sự kiện phù hợp cho các tình huống sau:
+Match each situation to the right event or activity:
 
-1. Nhóm muốn cùng khách hàng kiểm tra Increment vừa hoàn thành và điều chỉnh ưu tiên sản phẩm.
-2. Developers cần kiểm tra tiến độ Sprint Goal và thống nhất cách phối hợp hôm nay.
-3. Scrum Team cần hiểu một yêu cầu nghiệp vụ chưa rõ và muốn mời chuyên gia góp ý trước khi lựa chọn PBI.
-4. Scrum Team cần xem vì sao liên tục có blocker với đội vận hành và thử một thay đổi quy trình.
-5. Scrum Team cần lời khuyên chuyên gia trước khi lập kế hoạch Sprint.
+1. Team wants to inspect the completed Increment with the customer and adapt product priorities.
+2. Developers need to check Sprint Goal progress and align today's teamwork.
+3. Scrum Team needs to clarify an ambiguous business rule with a specialist before selecting a PBI.
+4. Scrum Team wants to inspect why ops blockers keep recurring and try a process tweak.
+5. Scrum Team needs specialist advice right before planning the Sprint.
 
-**Gợi ý:** (1) Sprint Review; (2) Daily Scrum; (3) refinement/trao đổi làm rõ khi cần, không phải sự kiện chính thức bắt buộc; (4) Sprint Retrospective; (5) Sprint Planning có thể mời người ngoài tư vấn.
+**Hint:** (1) Sprint Review; (2) Daily Scrum; (3) refinement / clarification sync as needed, not a mandatory formal event; (4) Sprint Retrospective; (5) Sprint Planning allows inviting outsiders for advice.
 
-### Bài tập 7 — Mẫu lập kế hoạch cộng tác cho dự án thật
+### Exercise 7 — Real-project collaboration template
 
-Chọn một Product Backlog Item có phụ thuộc ngoài nhóm và điền:
+Pick a Product Backlog Item with an external dependency and fill out:
 
 ~~~text
-Product Goal/Sprint Goal liên quan:
-Vấn đề người dùng hoặc rủi ro:
-PBI/Increment dự kiến:
-Người dùng hoặc stakeholder cần kiểm tra:
-Chuyên gia còn thiếu và phần kiến thức cần họ:
-Ai quyết định backlog / cách thực hiện / ngoại lệ bắt buộc:
-Ba câu hỏi cụ thể và bằng chứng hiện có:
-Cách và thời điểm liên hệ:
-Acceptance criteria hoặc kiểm thử bị ảnh hưởng:
-Phụ thuộc, người theo dõi, điểm xem lại:
-Thông tin nào cần lưu ở nguồn chung:
-Dữ liệu sau phát hành để kiểm chứng giá trị:
+Related Product Goal / Sprint Goal:
+User problem or risk:
+Planned PBI / Increment:
+Users or stakeholders to validate:
+Missing expertise and specific knowledge needed:
+Who decides backlog / implementation / mandatory exceptions:
+Three specific questions and current evidence:
+How and when to reach out:
+Affected acceptance criteria or tests:
+Dependencies, owner, review checkpoint:
+What needs saving in the shared source of truth:
+Post-release data to verify value:
 ~~~
 
-**Tự đánh giá:** nếu người ngoài vắng mặt một tuần, Scrum Team có biết phần nào đang bị chặn, ai cần được liên hệ, quyết định nào chưa có và phần công việc nào vẫn có thể tiến triển một cách an toàn hay không?
+**Self-check:** if an external collaborator disappears for a week, can the Scrum Team tell what is blocked, whom to contact, which decisions are pending, and what work can proceed safely?
 
-## 17. Tổng kết
+## 17. Summary
 
-Scrum Team tự quản lý và chịu trách nhiệm tạo Increment có giá trị, **nhưng không làm việc trong một “ốc đảo” tách khỏi khách hàng, tổ chức và hệ thống kỹ thuật**. Cộng tác với stakeholder và chuyên gia là phần thiết yếu để Agile thích ứng thông qua phản hồi sớm và giao phần mềm tăng dần.
+A Scrum Team self-manages and shares accountability for creating valuable Increments, **yet never works on an "island" cut off from customers, the organization, and technical systems**. Collaborating with stakeholders and specialists is essential for Agile adaptation through early feedback and incremental delivery.
 
-Hãy ghi nhớ:
+Keep in mind:
 
-1. **Rõ trách nhiệm Scrum:** Product Owner tối đa hóa giá trị và quản lý Product Backlog; Developers lập kế hoạch, tạo Increment và giữ DoD; Scrum Master giúp Scrum được hiểu và Scrum Team hiệu quả hơn.
-2. **Phân biệt vai trò với chức danh:** chuyên gia có thể ở trong hoặc ngoài Scrum Team; stakeholder không tự trở thành Product Owner hay có quyền đổi Sprint Backlog.
-3. **Mời đúng người vào đúng thời điểm:** lấy phản hồi người dùng và chuyên môn cần thiết trước khi rủi ro trở thành lỗi đắt đỏ.
-4. **Đưa trao đổi về vấn đề và bằng chứng:** một ví dụ có thể kiểm chứng thường hữu ích hơn nhiều lời nhận xét chung.
-5. **Giữ ranh giới quyết định:** Product Owner và Developers làm theo trách nhiệm Scrum; nghĩa vụ bảo mật, hợp đồng và pháp lý vẫn phải tuân thủ đúng thẩm quyền.
-6. **Minh bạch phụ thuộc và quyết định:** ghi rõ blocker, người phối hợp, lý do và acceptance criteria tại nguồn dùng chung, không phụ thuộc vào lời nói của một người.
-7. **Dùng Scrum events theo mục đích:** Sprint Planning có thể mời lời khuyên; Daily Scrum cho Developers; Sprint Review làm việc với stakeholder; Retrospective tập trung cải tiến Scrum Team.
-8. **Khép vòng học hỏi:** xem Increment đạt DoD, phản hồi người dùng, kết quả sản phẩm và mức hiệu quả phối hợp để quyết định bước tiếp theo.
+1. **Clear Scrum accountabilities:** Product Owner maximizes value and manages the Product Backlog; Developers plan, build Increments, and uphold DoD; Scrum Master ensures Scrum is understood and strengthens Scrum Team effectiveness.
+2. **Distinguish roles from titles:** specialists may sit inside or outside the Scrum Team; stakeholders do not automatically act as Product Owner or alter the Sprint Backlog.
+3. **Engage the right people at the right time:** gather user feedback and specialist input before risks turn into expensive failures.
+4. **Anchor discussions in problems and evidence:** one verifiable example beats pages of vague opinions.
+5. **Respect decision boundaries:** Product Owner and Developers act within Scrum accountabilities; security, contractual, and legal obligations remain governed by authorized owners.
+6. **Keep dependencies and decisions transparent:** record blockers, owners, rationale, and acceptance criteria in a shared place rather than relying on one person's memory.
+7. **Use Scrum events purposefully:** Sprint Planning can invite advice; Daily Scrum serves Developers; Sprint Review engages stakeholders; Retrospective focuses on Scrum Team improvement.
+8. **Close the learning loop:** inspect Increments meeting DoD, user feedback, product outcomes, and collaboration effectiveness to decide next steps.
 
-> **Câu hỏi ghi nhớ:** “Chúng ta đã mời đủ góc nhìn cần thiết để ra quyết định tốt hơn, đồng thời vẫn biết rõ ai chịu trách nhiệm về giá trị, cách thực hiện và chất lượng của Increment chưa?”
+> **Guiding question:** "Have we invited enough diverse perspectives to make better decisions, while keeping total clarity on who is accountable for value, execution, and Increment quality?"
 
-### Tài liệu tham khảo
+### References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Scrum Team accountabilities, tự quản lý, Product Backlog, Sprint Goal, Scrum Events, Increment và Definition of Done.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — cộng tác khách hàng, giao tiếp trực tiếp, giao phần mềm thường xuyên và thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/) — minh bạch workflow, Work in Progress, work item age và cycle time để quan sát phụ thuộc và điểm tắc.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — thực hành kỹ thuật và cộng tác giúp tạo phản hồi sớm và đổi hướng an toàn.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Scrum Team accountabilities, self-management, Product Backlog, Sprint Goal, Scrum Events, Increment, and Definition of Done.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — customer collaboration, face-to-face communication, frequent software delivery, and adaptation.
+- [The Kanban Guide](https://kanbanguides.org/) — workflow transparency, Work in Progress, work item age, and cycle time for spotting dependencies and bottlenecks.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — engineering and collaborative practices supporting early feedback and safe adaptation.

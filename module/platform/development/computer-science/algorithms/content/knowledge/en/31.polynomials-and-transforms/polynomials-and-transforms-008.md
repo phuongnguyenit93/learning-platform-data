@@ -1,36 +1,36 @@
-# NTT và điều kiện của môđun, căn đơn vị
+# NTT and Requirements on the Modulus and Roots of Unity
 
-**NTT (Number Theoretic Transform)** là một phép biến đổi kiểu Fourier được tính hoàn toàn trong **số học modulo**. Thay vì dùng số phức và chấp nhận sai số làm tròn như FFT số thực, NTT dùng các **căn đơn vị** có đúng bậc trong một trường hữu hạn để biến phép **nhân đa thức** từ tích chập bậc hai thành các phép biến đổi có độ phức tạp gần tuyến tính.
+**NTT (Number Theoretic Transform)** is a Fourier-like transform computed entirely in **modular arithmetic**. Rather than using complex numbers and tolerating floating-point rounding error as in real/complex FFT, NTT uses **roots of unity** of exact order in a finite field to turn **polynomial multiplication** from quadratic convolution into near-linear transforms.
 
-Vấn đề quan trọng nhất trong bài **“NTT và điều kiện của môđun, căn đơn vị”** thuộc nhóm **Đa thức và biến đổi** của Computer Science Algorithms không phải là học thuộc một đoạn mã butterfly. Mấu chốt là hiểu **vì sao không thể chọn tùy ý môđun**: phải có căn đơn vị bậc bằng độ dài biến đổi, và phép chia cho độ dài biến đổi trong phép nghịch đảo phải hợp lệ. Chỉ khi các điều kiện đại số này được thỏa mãn, công thức NTT thuận, nghịch và định lý tích chập mới đúng.
+The most important takeaway in **"NTT and Requirements on the Modulus and Roots of Unity"** (part of **Polynomials and Transforms** in Computer Science Algorithms) is not memorizing a butterfly snippet. The core issue is understanding **why you cannot pick an arbitrary modulus**: there must exist a root of unity whose order equals the transform length, and division by the transform length in the inverse transform must be valid. Only when these algebraic conditions hold do the forward NTT, inverse NTT, and convolution theorem work.
 
-Bài trình bày từ định nghĩa đa thức, tích chập, trường hữu hạn, căn nguyên thủy bậc n, cách kiểm tra phần tử sinh, môđun nổi tiếng **998244353 = 119·2^23+1**, tính NTT theo radix-2 với đảo bit, công thức nghịch đảo, giới hạn độ dài, chứng minh tính đúng, xử lý hệ số âm/long, cho đến **CRT để khôi phục tích chập số nguyên chính xác**. Phần Java 17+ cuối bài đã được chạy với 14.641 cặp đa thức vét cạn, 1.500 cặp có seed và 500 phép đối chiếu DFT trực tiếp.
+This lesson progresses from polynomial definitions, convolution, finite fields, n-th primitive roots of unity, primitive-root checks, the famous modulus **`998244353 = 119·2^23+1`**, radix-2 NTT with bit-reversal, the inverse formula, length limits, correctness proofs, handling negative/`long` coefficients, up to **CRT for recovering exact integer convolution**. The Java 17+ program at the end has been tested across 14,641 exhaustive polynomial pairs, 1,500 seeded pairs, and 500 direct DFT cross-checks.
 
-## 1. Bài toán nhân đa thức
+## 1. The Polynomial Multiplication Problem
 
-Cho hai đa thức:
+Given two polynomials:
 
 ~~~text
 A(x) = a[0] + a[1]x + ... + a[n-1]x^(n-1).
 B(x) = b[0] + b[1]x + ... + b[m-1]x^(m-1).
 ~~~
 
-Tích C(x)=A(x)B(x) có hệ số:
+The product `C(x)=A(x)B(x)` has coefficients:
 
 ~~~text
-c[k] = tổng a[i]*b[j] trên mọi i+j=k.
+c[k] = sum of a[i]*b[j] over all i+j=k.
 
-Nếu cả hai mảng hệ số khác rỗng:
-số hệ số kết quả = n+m-1.
+If both coefficient arrays are non-empty:
+number of result coefficients = n+m-1.
 ~~~
 
-Đây là **tích chập tuyến tính** (linear convolution). Cài đặt ngây thơ dùng hai vòng lặp qua i và j, cập nhật c[i+j], tốn **O(nm)** phép nhân/cộng modulo.
+This is **linear convolution**. A naive implementation uses two loops over `i` and `j`, updating `c[i+j]`, taking **O(nm)** modular multiplications and additions.
 
-Nếu n và m đều xấp xỉ một triệu, phép nhân trực tiếp có số cặp hệ số rất lớn. NTT giúp đưa đa thức về **các giá trị tại những điểm đặc biệt**, nhân từng giá trị tương ứng, rồi biến đổi ngược để thu hệ số.
+When n and m are around one million, direct multiplication evaluates a massive number of pairs. NTT converts polynomials into **point-values at special points**, multiplies corresponding values pointwise, and transforms back to recover coefficients.
 
-## 2. Ví dụ tích chập nhỏ
+## 2. A Small Convolution Example
 
-Với:
+With:
 
 ~~~text
 A(x)=1+2x+3x².
@@ -44,118 +44,118 @@ c[3]=3*5=15.
 C=[4,13,22,15].
 ~~~
 
-Với môđun 998244353, mọi hệ số trên đều nhỏ hơn môđun nên biểu diễn theo modulo không thay đổi. NTT và phép nhân schoolbook phải cho **cùng mảng [4,13,22,15]**.
+Modulo `998244353`, all these coefficients are smaller than the modulus, so modular representation leaves them unchanged. NTT and schoolbook multiplication must yield **the exact same `[4,13,22,15]`**.
 
-Nhưng nếu hệ số có số âm, ví dụ A=[1,−2,3], B=[−4,5], kết quả nguyên là [−4,13,−22,15]. Theo modulo 998244353, kết quả chuẩn không âm là:
+However, if negative coefficients are present—e.g., `A=[1,−2,3]`, `B=[−4,5]`—the exact integer result is `[−4,13,−22,15]`. Modulo `998244353`, the canonical non-negative result is:
 
 ~~~text
 [998244349, 13, 998244331, 15].
 ~~~
 
-**NTT modulo không trả lại số âm nguyên gốc**; nó trả đại diện [0,p−1] của từng hệ số. Khi cần kết quả nguyên chính xác, phải biết cách khôi phục hoặc dùng nhiều môđun, được trình bày ở phần CRT.
+**Modular NTT does not return original negative integers directly**; it returns representatives in `[0,p−1]`. When exact unreduced integers are needed, you need magnitude bounds or multiple moduli via CRT, covered later.
 
-## 3. Trường hữu hạn là điều kiện cơ sở
+## 3. Finite Fields Are the Foundational Requirement
 
-Nếu p là **số nguyên tố**, tập các phần dư:
+When `p` is **prime**, the set of residues:
 
 ~~~text
 F_p = {0,1,2,...,p-1}
 ~~~
 
-tạo thành **trường hữu hạn**: cộng, trừ, nhân theo p và mọi phần tử khác 0 đều có nghịch đảo nhân.
+forms a **finite field**: addition, subtraction, and multiplication are defined modulo p, and every non-zero element has a multiplicative inverse.
 
-Nhóm các phần tử khác 0, viết F_p^×, có **p−1 phần tử** và là một nhóm nhân **cyclic**. Do đó tồn tại **phần tử sinh (primitive root modulo p)** g với mọi phần tử khác 0 là một lũy thừa của g.
+The multiplicative group of non-zero elements, denoted `F_p^×`, has **p−1 elements** and is **cyclic**. Hence there exists a **generator (primitive root modulo p)** `g` such that every non-zero element is a power of `g`.
 
-Nhờ cấu trúc này, ta có thể xây những căn đơn vị có đúng bậc n, sử dụng phép chia cho n qua nghịch đảo modulo p, và chứng minh tính trực giao cần thiết của NTT.
+Because of this structure, we can construct roots of unity of exact order n, divide by n via modular inversion modulo p, and prove the orthogonality identity required for NTT.
 
-Cần phân biệt **môđun bất kỳ** với **môđun nguyên tố**. Với số hợp m, phần dư modulo m thường **không tạo trường**; một phần tử khác 0 có thể không có nghịch đảo, và chỉ kiểm tra rằng một số có bậc nhân n chưa đủ để dùng công thức nghịch đảo DFT thông thường.
+Distinguish an **arbitrary modulus** from a **prime modulus**. Modulo a composite number m, residues generally **do not form a field**; non-zero elements may lack inverses, and merely checking that a number has multiplicative order n is insufficient to validate standard inverse DFT formulas.
 
-## 4. Căn đơn vị bậc n là gì?
+## 4. What Is an n-th Root of Unity?
 
-Trong trường F_p, một số ω là **căn đơn vị bậc n** nếu:
+In `F_p`, an element `ω` is an **n-th root of unity** if:
 
 ~~~text
 ω^n ≡ 1 (mod p).
 ~~~
 
-Nhưng điều kiện ấy **chưa đủ**. Chẳng hạn ω=1 thỏa ω^n=1 với mọi n, nhưng không mang đủ thông tin để phân biệt n vị trí của biến đổi.
+That condition alone is **insufficient**. For example, `ω=1` satisfies `ω^n=1` for all n, yet carries no information to distinguish the n transform positions.
 
-Cần ω là **căn nguyên thủy bậc n**: bậc nhân của ω **chính xác bằng n**. Tức:
+We require `ω` to be a **primitive n-th root of unity**: its multiplicative order must be **exactly n**. That is:
 
 ~~~text
 ω^n = 1 (mod p),
-và ω^k != 1 (mod p) với mọi 1 <= k < n.
+and ω^k != 1 (mod p) for all 1 <= k < n.
 ~~~
 
-Khi n là lũy thừa của 2 và n>1, từ ω^n=1 chỉ cần kiểm tra thêm ω^(n/2) != 1 để kết luận bậc đúng n. Với n tổng quát, có thể kiểm tra ω^(n/q) != 1 cho mọi ước nguyên tố phân biệt q của n.
+When n is a power of 2 and `n>1`, given `ω^n=1` it suffices to verify `ω^(n/2) != 1` to prove exact order n. For general n, check `ω^(n/q) != 1` for every distinct prime divisor `q` of n.
 
-**Căn đơn vị nguyên thủy khác với phần tử sinh g**: g có bậc p−1, còn ω thường có bậc n nhỏ hơn, được tạo từ g. Chúng không phải hai tên gọi có thể thay thế tùy ý.
+**A primitive n-th root of unity differs from a primitive root (generator) g**: `g` has order `p−1`, whereas `ω` typically has smaller order n derived from `g`. Do not treat the two terms as interchangeable.
 
-## 5. Điều kiện để tồn tại căn nguyên thủy bậc n
+## 5. Condition for a Primitive n-th Root of Unity to Exist
 
-Vì nhóm F_p^× có bậc p−1 và cyclic, một phần tử có bậc n tồn tại **khi và chỉ khi**:
+Because `F_p^×` is cyclic of order `p−1`, an element of exact order n exists **if and only if**:
 
 ~~~text
-n chia hết p−1? KHÔNG.
-Điều kiện đúng: (p−1) % n == 0.
-Tức: n | (p−1).
+Does n divide p−1? Check carefully:
+Correct condition: (p−1) % n == 0.
+i.e.: n | (p−1).
 ~~~
 
-Nói cách khác, **n phải là một ước của p−1**, không phải p−1 là ước của n.
+In other words, **n must be a divisor of `p−1`**, not `p−1` dividing n.
 
-Nếu n | (p−1) và g là phần tử sinh modulo p, ta đặt:
+If `n | (p−1)` and `g` is a primitive root modulo p, set:
 
 ~~~text
 ω_n = g^((p−1)/n) mod p.
 ~~~
 
-Khi đó ω_n có bậc đúng n. Chứng minh: g có bậc p−1, nên bậc của g^d bằng (p−1)/gcd(p−1,d). Với d=(p−1)/n, kết quả là n.
+Then `ω_n` has exact order n. Proof: `g` has order `p−1`, so `g^d` has order `(p−1)/gcd(p−1,d)`. Setting `d=(p−1)/n` gives exact order n.
 
-Vì n≤p−1<p, nên n không đồng dư 0 modulo p, và **n có nghịch đảo modulo p**. Điều kiện này quan trọng đối với NTT nghịch đảo: cần nhân kết quả với n^(−1).
+Since `n≤p−1<p`, n is non-zero modulo p, so **n has a modular inverse modulo p**. This is essential for inverse NTT, which multiplies by `n^(−1)`.
 
-## 6. Vì sao môđun 998244353 thích hợp cho NTT?
+## 6. Why Is `998244353` Ideal for NTT?
 
-Môđun thường dùng:
+The standard competitive-programming / algorithmic modulus:
 
 ~~~text
-p = 998244353 (số nguyên tố).
+p = 998244353 (prime).
 
 p−1 = 998244352
     = 119 * 2^23
     = 7 * 17 * 2^23.
 ~~~
 
-Vì vậy các kích thước n=1,2,4,8,...,2^23 đều là ước của p−1. NTT radix-2 có thể dùng **độ dài tối đa 2^23 = 8.388.608** với môđun này.
+Therefore all sizes `n=1,2,4,8,...,2^23` divide `p−1`. Radix-2 NTT supports **lengths up to `2^23 = 8,388,608`** with this modulus.
 
-Một phần tử sinh của F_p^× là:
+A primitive root of `F_p^×` is:
 
 ~~~text
 g = 3.
 ~~~
 
-Muốn NTT độ dài n=2^k, đặt ω_n=3^((p−1)/n) modulo p. Chỉ dùng n≤2^23. Không thể dùng cùng môđun này cho NTT radix-2 độ dài 2^24 theo công thức chuẩn, vì 2^24 không chia p−1.
+For radix-2 NTT of length `n=2^k`, set `ω_n=3^((p−1)/n) mod p`. Only use `n≤2^23`. You cannot run radix-2 NTT of length `2^24` with this modulus and standard formula, because `2^24` does not divide `p−1`.
 
-Lưu ý đây là **giới hạn đại số**, chưa phải giới hạn bộ nhớ. Trên máy có RAM ít, cấp phát hai mảng cỡ 2^23 cùng các mảng tạm có thể khó; dự án thực tế cần kiểm tra thêm bộ nhớ và giới hạn độ dài input.
+Note that this is an **algebraic limit**, not a memory limit. On low-RAM systems, allocating two arrays of size `2^23` plus scratch arrays can be demanding; production code must enforce memory and input-length limits as well.
 
-## 7. Chứng minh g=3 là phần tử sinh
+## 7. Proving `g=3` Is a Primitive Root
 
-Trong nhóm cyclic bậc p−1, một phần tử g có bậc p−1 khi:
+In a cyclic group of order `p−1`, an element `g` has order `p−1` when:
 
 ~~~text
 g^(p−1) = 1 (mod p)
 
-và với mọi ước nguyên tố q của p−1:
+and for every prime divisor q of p−1:
 g^((p−1)/q) != 1 (mod p).
 ~~~
 
-Ở đây:
+Here:
 
 ~~~text
 p−1=2^23*7*17.
-Các ước nguyên tố phân biệt: {2,7,17}.
+Distinct prime divisors: {2,7,17}.
 ~~~
 
-Vì vậy chỉ cần kiểm tra:
+Hence it suffices to verify:
 
 ~~~text
 3^((p−1)/2)  != 1 (mod p).
@@ -164,43 +164,43 @@ Vì vậy chỉ cần kiểm tra:
 3^(p−1)       = 1 (mod p).
 ~~~
 
-Chương trình Java thực hiện đúng các phép thử này bằng **modPow**. Khi xác định bậc của một ứng viên g với một môđun nguyên tố khác, phải phân tích **đầy đủ p−1** và kiểm tra mọi ước nguyên tố phân biệt. Không được chỉ thấy g^n=1 với một n nào đó rồi kết luận g là phần tử sinh.
+The Java program verifies these exact checks via **`modPow`**. When validating a candidate generator `g` for another prime modulus, you must factor **`p−1` completely** and test every distinct prime factor. Never conclude `g` is a primitive root just because `g^n=1` for some n.
 
-## 8. Môđun 1.000.000.007 có dùng NTT radix-2 dài được không?
+## 8. Can `1,000,000,007` Support Long Radix-2 NTT?
 
-Số 1.000.000.007 cũng là số nguyên tố phổ biến trong bài lập trình, nhưng:
+`1,000,000,007` is another ubiquitous prime in programming, yet:
 
 ~~~text
-1.000.000.007 − 1 = 1.000.000.006
-                    = 2 * 500.000.003.
+1,000,000,007 − 1 = 1,000,000,006
+                  = 2 * 500,000,003.
 ~~~
 
-Phần lũy thừa 2 lớn nhất chia được p−1 chỉ là **2^1**. Do đó với p=1.000.000.007, ta có thể có căn nguyên thủy bậc 1 hoặc 2, nhưng **không có căn nguyên thủy bậc 4,8,16,...**.
+The largest power of 2 dividing `p−1` is merely **`2^1`**. Thus for `p=1,000,000,007`, primitive roots of order 1 or 2 exist, **but no primitive roots of order 4, 8, 16, ... exist**.
 
-Nếu hai đa thức cần NTT độ dài 8, không thể giữ nguyên môđun này và chỉ thay g một cách tùy ý; bất đẳng thức n | (p−1) **không đạt**.
+If two polynomials require length-8 NTT, you cannot keep this modulus and merely pick a different `g`; the divisibility condition `n | (p−1)` **fails**.
 
-Các lựa chọn:
+Alternatives:
 
-- Dùng một hoặc nhiều **môđun thân thiện với NTT**, rồi nếu bài cần môđun khác, tái tạo kết quả bằng CRT hoặc một phương pháp được chứng minh đúng.
-- Dùng phép nhân đa thức ngây thơ nếu kích thước nhỏ.
-- Dùng thuật toán tích chập khác phù hợp yêu cầu chính xác và miền dữ liệu.
+- Use one or more **NTT-friendly moduli**, then reconstruct modulo `10^9+7` via CRT or another proven method.
+- Use naive polynomial multiplication if sizes are small.
+- Choose another convolution technique matching precision and domain requirements.
 
-Đừng nhầm việc một số nguyên tố “đẹp, hay dùng” với việc nó tự hỗ trợ mọi kích thước NTT radix-2.
+Do not confuse a "nice, popular prime" with one that supports arbitrary power-of-2 NTT sizes.
 
-## 9. Ví dụ căn nguyên thủy dễ tính tay: modulo 17
+## 9. Hand-Computable Primitive Root Example: Modulo 17
 
-Để hiểu cơ chế trước khi dùng môđun lớn, xét:
+To see the mechanics before scaling up to large moduli, consider:
 
 ~~~text
-p=17 là số nguyên tố.
+p=17 (prime).
 p−1=16.
-g=3 là phần tử sinh modulo 17.
+g=3 is a primitive root modulo 17.
 
-Chọn n=8.
+Choose n=8.
 ω = 3^((17−1)/8) = 3² = 9 (mod 17).
 ~~~
 
-Ta kiểm tra:
+Check:
 
 ~~~text
 9^2 = 81 ≡ 13 (mod17).
@@ -208,7 +208,7 @@ Ta kiểm tra:
 9^8 ≡ 16² = 256 ≡ 1 (mod17).
 ~~~
 
-Vì ω^8=1 nhưng ω^4=16≠1, số 9 có đúng bậc 8. Khi n=4, ω_4=3^4=13; với dãy [1,2,3,4], DFT modulo 17 theo ω_4 cho:
+Since `ω^8=1` and `ω^4=16≠1`, 9 has exact order 8. For `n=4`, `ω_4=3^4=13`; on `[1,2,3,4]`, DFT modulo 17 using `ω_4` gives:
 
 ~~~text
 A[0]=10.
@@ -217,52 +217,52 @@ A[2]=15.
 A[3]=7.
 ~~~
 
-Những phép tính chỉ dùng cộng/nhân modulo 17, không có số phức. Dùng p=17 để học thì dễ, nhưng p−1 chỉ có 2^4 nên NTT radix-2 hỗ trợ tối đa n=16; không đủ cho nhân đa thức lớn.
+Every calculation uses addition/multiplication modulo 17, with zero complex numbers. `p=17` is convenient for learning, but `p−1` only has `2^4`, limiting radix-2 NTT to `n=16`—far too small for large polynomials.
 
-## 10. Công thức NTT thuận
+## 10. Forward NTT Formula
 
-Giả sử có một mảng a dài n và ω là căn nguyên thủy bậc n modulo p. NTT thuận định nghĩa:
+Given an array `a` of length n and a primitive n-th root of unity `ω` modulo p, forward NTT is defined as:
 
 ~~~text
 A[k] = Σ a[j] * ω^(j*k) (mod p)
-       với j=0..n−1, k=0..n−1.
+       for j=0..n−1, k=0..n−1.
 ~~~
 
-Đây là DFT trên trường F_p. Điểm đánh giá tương ứng là các lũy thừa của ω:
+This is the DFT over `F_p`. The evaluation points are the powers of `ω`:
 
 ~~~text
 A[k] = a(ω^k),
-nếu a(x)=Σ a[j] x^j.
+where a(x)=Σ a[j] x^j.
 ~~~
 
-Dãy [1,ω,ω²,...,ω^(n−1)] gồm **n phần tử khác nhau** vì ω có bậc đúng n. Nếu chọn ω=1, tất cả điểm đánh giá trùng nhau, nên không thể khôi phục toàn bộ hệ số từ các giá trị ấy.
+The sequence `[1,ω,ω²,...,ω^(n−1)]` contains **n distinct elements** because `ω` has exact order n. Picking `ω=1` collapses all evaluation points onto 1, making it impossible to recover the coefficients from those values.
 
-Bản NTT tính trực tiếp công thức trên cần O(n²) phép nhân/cộng. Thuật toán butterfly radix-2 tận dụng sự lặp lại của các lũy thừa ω để giảm xuống **O(n log n)**.
+Evaluating the definition directly costs O(n²) modular operations. The radix-2 butterfly algorithm exploits symmetries among powers of `ω` to reduce this to **O(n log n)**.
 
-## 11. NTT nghịch đảo và hệ số n^(−1)
+## 11. Inverse NTT and the `n^(−1)` Factor
 
-NTT nghịch đảo đưa dãy giá trị A[k] về hệ số a[j]:
+Inverse NTT recovers coefficients `a[j]` from evaluations `A[k]`:
 
 ~~~text
 a[j] = n^(-1) *
        Σ A[k] * ω^(-j*k) (mod p),
-       với k=0..n−1.
+       for k=0..n−1.
 ~~~
 
-Trong trường F_p, vì n không chia hết p nên n có nghịch đảo nhân modulo p. Với p nguyên tố, công thức Fermat cho:
+In `F_p`, since `p ∤ n`, n has a modular multiplicative inverse modulo p. By Fermat's Little Theorem:
 
 ~~~text
 n^(-1) ≡ n^(p−2) (mod p).
 ω^(-1) ≡ ω^(p−2) (mod p).
 ~~~
 
-Đó là lý do chương trình dùng **modPow(n, MOD−2)** và khi inverse dùng **modPow(omega, MOD−2)**.
+That is why the program calls **`modPow(n, MOD−2)`** and, for inverse butterflies, **`modPow(omega, MOD−2)`**.
 
-Nếu quên nhân **n^(-1)** ở cuối NTT nghịch, kết quả bị nhân thêm n, không phải mảng hệ số ban đầu. Nếu dùng ω cùng chiều ở cả NTT thuận và nghịch mà không đảo căn, cũng không thu lại dãy ban đầu.
+Forgetting **`n^(-1)`** at the end of inverse NTT scales the result by n instead of restoring the original coefficients. Reusing forward `ω` in both transforms without inverting it also fails to restore the input.
 
-## 12. Chứng minh phép nghịch đảo bằng tính trực giao
+## 12. Proof of Invertibility via Orthogonality
 
-Thay công thức NTT thuận vào NTT nghịch:
+Substitute the forward NTT formula into the inverse NTT:
 
 ~~~text
 reconstructed[j]
@@ -270,9 +270,9 @@ reconstructed[j]
  = n^(-1) * Σ_t a[t] * Σ_k ω^((t−j)*k).
 ~~~
 
-Nếu t=j, tổng trong là n vì mọi số hạng bằng 1.
+If `t=j`, the inner sum equals n because every term is 1.
 
-Nếu t≠j, đặt z=ω^(t−j). Vì ω có **đúng bậc n**, z≠1 nhưng z^n=1. Trong **trường** F_p, 1−z≠0 nên có nghịch đảo. Tổng cấp số nhân:
+If `t≠j`, set `z=ω^(t−j)`. Since `ω` has **exact order n**, `z≠1` while `z^n=1`. In the **field** `F_p`, `1−z≠0` is invertible. The geometric sum evaluates to:
 
 ~~~text
 1+z+z²+...+z^(n−1)
@@ -280,111 +280,111 @@ Nếu t≠j, đặt z=ω^(t−j). Vì ω có **đúng bậc n**, z≠1 nhưng z^
  = 0.
 ~~~
 
-Vậy mọi hệ số a[t] với t≠j bị triệt tiêu, còn a[j] được nhân n rồi nhân n^(-1), trả đúng a[j].
+Thus every coefficient `a[t]` with `t≠j` cancels out, while `a[j]` is multiplied by n and then `n^(-1)`, returning `a[j]` identically.
 
-Chứng minh này lý giải **cả hai điều kiện**: cần ω có đúng bậc n để không lẫn các hệ số, và cần n khả nghịch để chia n. Với môđun nguyên tố và n | (p−1), cả hai đều thỏa.
+This proof clarifies **both requirements**: `ω` must have exact order n so coefficients don't mix, and n must be invertible to divide by n. Over a prime modulus with `n | (p−1)` and primitive `ω`, both hold automatically.
 
-## 13. Môđun hợp số cần thận trọng hơn
+## 13. Composite Moduli Require Extra Care
 
-Với môđun hợp số, các phần dư không tạo trường và một phần tử khác 0 có thể là **ước của 0**. Vì vậy lập luận chia cho 1−z ở tổng cấp số nhân không còn tự động hợp lệ.
+Modulo a composite number, residues do not form a field, and non-zero elements can be **zero divisors**. Thus dividing by `1−z` in the geometric series argument is no longer automatically valid.
 
-Một ví dụ:
+Example:
 
 ~~~text
 m=15.
-z=4 có bậc nhân đúng 2 modulo 15:
+z=4 has exact multiplicative order 2 modulo 15:
 4² ≡ 1 (mod15), 4 != 1.
 
-Nhưng 1+4=5 != 0 (mod15).
+Yet 1+4=5 != 0 (mod15).
 ~~~
 
-Dù độ dài 2 có nghịch đảo modulo 15 (vì gcd(2,15)=1), tính trực giao cần thiết vẫn không tự xảy ra nếu chỉ chọn một phần tử có bậc 2. Với vành hợp số phải dùng định nghĩa **principal root of unity** và các điều kiện bổ sung để bảo đảm tổng trực giao.
+Even though length 2 is invertible modulo 15 (since `gcd(2,15)=1`), orthogonality still fails if you only pick an arbitrary element of order 2. Over composite rings, one needs **principal roots of unity** and stronger ring conditions to guarantee orthogonal sums.
 
-Bài và mã Java cố ý dùng trường **F_p với p nguyên tố**, nơi điều kiện n | (p−1) cùng ω nguyên thủy giải quyết vấn đề rõ ràng.
+This lesson and its Java code deliberately use **field `F_p` for prime p**, where `n | (p−1)` with a primitive root resolves everything cleanly.
 
-## 14. Định lý tích chập: nhân điểm rồi biến đổi ngược
+## 14. Convolution Theorem: Multiply Pointwise, Then Invert
 
-Nếu A(x), B(x) là hai đa thức, C(x)=A(x)B(x), thì với mọi điểm t:
+For polynomials `A(x)` and `B(x)` with `C(x)=A(x)B(x)`, at every point `t`:
 
 ~~~text
 C(t) = A(t) * B(t).
 ~~~
 
-Vì NTT là phép **đánh giá đa thức** tại các ω^k, ta có:
+Because NTT is **polynomial evaluation** at `ω^k`, we get:
 
 ~~~text
 NTT(C)[k] = NTT(A)[k] * NTT(B)[k] (mod p).
 ~~~
 
-Nhân hai đa thức bằng:
+Multiply two polynomials via:
 
 ~~~text
-1. Đệm a,b lên cùng độ dài N hợp lệ.
+1. Pad a and b to the same valid length N.
 2. Fa = NTT(a).
 3. Fb = NTT(b).
 4. Fc[k] = Fa[k]*Fb[k] mod p.
 5. c = INTT(Fc).
-6. Trả L hệ số đầu của c.
+6. Return the first L coefficients of c.
 ~~~
 
-Nếu N đủ lớn để chứa tất cả hệ số của tích, không xảy ra hiện tượng quấn vòng của tích chập tuần hoàn. Kết quả chính là **tích chập tuyến tính modulo p**.
+When N is large enough to hold all product terms, circular wrap-around cannot occur. The output is **linear convolution modulo p**.
 
-## 15. Vì sao phải zero-padding tới N ≥ n+m−1?
+## 15. Why Zero-Pad to `N ≥ n+m−1`?
 
-NTT độ dài N trên vector độ dài N thực chất mô tả tích trong vành đa thức modulo **x^N−1**. Nếu tích có bậc ít nhất N, các hệ số bậc cao **quấn về** chỉ số thấp:
+Length-N NTT on length-N vectors actually computes multiplication in the polynomial ring modulo **`x^N−1`**. If the product has degree `≥N`, high-degree terms **wrap around** to low indices:
 
 ~~~text
 x^N ≡ 1 (mod x^N−1).
 ~~~
 
-Vì vậy phải chọn N≥L, với L=n+m−1 cho hai đa thức khác rỗng, để đa thức tích có bậc nhỏ hơn N.
+Therefore choose `N≥L`, where `L=n+m−1` for two non-empty polynomials, keeping the product degree strictly below N.
 
-Cách chọn đơn giản:
+Simple selection rule:
 
 ~~~text
 L = length(a)+length(b)-1.
-N = lũy thừa 2 nhỏ nhất sao cho N >= L.
+N = smallest power of 2 such that N >= L.
 ~~~
 
-Nếu L=4, N=4; nếu L=5, N=8. Không phải cứ dùng N=max(length(a),length(b)) là đúng.
+If `L=4`, `N=4`; if `L=5`, `N=8`. Simply using `N=max(length(a),length(b))` is wrong.
 
-Mã kiểm tra L bằng phép cộng kiểu **long** trước khi ép về int, và từ chối nếu L>2^23. Nếu một trong hai mảng rỗng, quy ước của API là đa thức zero và trả mảng rỗng; không cố NTT kích thước 0.
+The code computes L using **`long`** arithmetic before casting to `int`, and rejects `L>2^23`. If either array is empty, the API treats it as zero and returns an empty array rather than attempting size-0 NTT.
 
-## 16. Butterfly của NTT radix-2
+## 16. Radix-2 NTT Butterfly
 
-Giả sử ta chia tổng DFT thành hai phần ứng với chỉ số chẵn và lẻ:
+Split the DFT sum into even and odd indices:
 
 ~~~text
-E[k] = NTT của a[0],a[2],a[4],...
-O[k] = NTT của a[1],a[3],a[5],...
+E[k] = NTT of a[0],a[2],a[4],...
+O[k] = NTT of a[1],a[3],a[5],...
 ~~~
 
-Với một căn ω của bậc N:
+For a primitive N-th root `ω`:
 
 ~~~text
 A[k]       = E[k] + ω^k * O[k].
 A[k+N/2]   = E[k] − ω^k * O[k].
 ~~~
 
-Một **butterfly** nhận u và v đã nhân twiddle factor w, rồi tạo:
+A **butterfly** takes `u` and `v` scaled by twiddle factor `w`, producing:
 
 ~~~text
 newLeft  = (u+v) mod p.
 newRight = (u−v) mod p.
 ~~~
 
-Hai kết quả chia sẻ phần tính w*v. Nhờ phép biến đổi ở mỗi tầng chỉ tốn O(N) và có log2 N tầng, toàn bộ NTT chạy trong **O(N log N)**.
+Both outputs share the `w*v` product. Because each stage costs O(N) across `log2 N` stages, total NTT runtime is **O(N log N)**.
 
-Với NTT nghịch, dùng ω^(−1) và cuối cùng nhân N^(−1). Công thức butterfly tương tự, chỉ thay chiều căn. Không thay dấu bằng cách tùy tiện mà phải dựa vào hướng biến đổi đã định nghĩa.
+For inverse NTT, use `ω^(−1)` and scale by `N^(−1)` at the end. The butterfly structure is identical, differing only in root direction. Never flip signs ad hoc; always follow the transform direction definition.
 
-## 17. Đảo bit trước khi chạy các tầng butterfly
+## 17. Bit-Reversal Before Butterfly Stages
 
-Bản radix-2 **decimation-in-time** lặp sử dụng thứ tự chỉ số **bit-reversal permutation** để các nhóm butterfly ở mỗi tầng có thể cập nhật ngay tại chỗ.
+Iterative **decimation-in-time** (DIT) radix-2 NTT uses **bit-reversal permutation** so butterfly groups at every stage update in place.
 
-Với N=8, chỉ số có 3 bit:
+For `N=8`, indices have 3 bits:
 
 ~~~text
-i    nhị phân    đảo 3 bit    vị trí mới
+i    binary      3-bit rev    new index
 0    000         000          0
 1    001         100          4
 2    010         010          2
@@ -395,19 +395,19 @@ i    nhị phân    đảo 3 bit    vị trí mới
 7    111         111          7
 ~~~
 
-Mã Java hoán đổi a[i] và a[j] chỉ khi i<j, tránh đổi một cặp hai lần. Sau đó xử lý các nhóm độ dài len=2,4,8,...,N.
+The Java code swaps `a[i]` and `a[j]` only when `i<j` so pairs aren't swapped twice. It then runs stages for group lengths `len=2,4,8,...,N`.
 
-Nếu bỏ bước đảo bit nhưng giữ nguyên vòng butterfly DIT này, kết quả thường không còn khớp định nghĩa NTT của mảng input theo thứ tự gốc. Một triển khai DIF có thể có thứ tự khác, nhưng phải thiết kế đồng bộ cả biến đổi thuận, nghịch và vị trí hoán đổi.
+Omitting bit-reversal while keeping this DIT butterfly loop breaks correspondence with the original-order DFT. A DIF (decimation-in-frequency) layout uses a different order, requiring consistent design across forward, inverse, and permutation placement.
 
-## 18. Chọn ω cho từng tầng
+## 18. Selecting `ω` for Each Stage
 
-Trong mỗi tầng xử lý block độ dài len là lũy thừa 2, cần căn nguyên thủy **bậc len**:
+At each stage processing power-of-2 blocks of length `len`, we need a primitive root of **exact order `len`**:
 
 ~~~text
 omegaLen = g^((p−1)/len) mod p.
 ~~~
 
-Tại nhóm block:
+Inside each block:
 
 ~~~text
 w = 1.
@@ -421,13 +421,13 @@ for j=0..len/2−1:
     w = w*omegaLen mod p.
 ~~~
 
-Với NTT nghịch, thay omegaLen bằng **nghịch đảo modulo p của omegaLen**. Mã triển khai bằng modPow(omegaLen, p−2). Có thể tối ưu bằng tiền tính bảng căn/twiddle nếu gọi nhiều lần cùng N, nhưng bản học thuật chọn cách rõ ràng và bảo đảm đúng.
+For inverse NTT, replace `omegaLen` with its **modular inverse modulo p**, implemented via `modPow(omegaLen, p−2)`. Precomputing root/twiddle tables optimizes repeated calls for the same N, though this educational version favors clarity and correctness.
 
-Trong phép biến đổi, mỗi tầng có N/len block, mỗi block có len/2 butterfly, tổng số butterfly mỗi tầng bằng N/2. Số tầng log2 N, nên đúng là O(N log N).
+Across the transform, each stage has `N/len` blocks of `len/2` butterflies, totaling `N/2` butterflies per stage. Across `log2 N` stages, complexity is `O(N log N)`.
 
-## 19. An toàn số học Java với môđun 998244353
+## 19. Java Arithmetic Safety with Modulus `998244353`
 
-Môđun được chọn nhỏ hơn 2^31. Với u,v∈[0,p), tổng tối đa 2(p−1):
+The chosen modulus is below `2^31`. For `u,v∈[0,p)`, their maximum sum is `2(p−1)`:
 
 ~~~text
 2*(998244353−1)
@@ -435,9 +435,9 @@ Môđun được chọn nhỏ hơn 2^31. Với u,v∈[0,p), tổng tối đa 2(p
  < Integer.MAX_VALUE = 2147483647.
 ~~~
 
-Vì vậy **int sum=u+v** trong code không tràn, rồi nếu sum≥p thì trừ p. Hiệu u−v thuộc [−(p−1),p−1], cũng vừa int; nếu âm thì cộng p.
+Thus **`int sum=u+v`** cannot overflow, and subtracting p when `sum≥p` normalizes it. The difference `u−v` lies in `[−(p−1),p−1]`, fitting in `int`; adding p if negative normalizes it.
 
-Riêng phép nhân **w * a[right]** có thể gần 10^18, vượt int nhưng **vẫn nhỏ hơn Long.MAX_VALUE ≈9.22·10^18**. Do đó mã ép toán hạng sang long trước khi nhân, rồi `% MOD`, sau đó mới ép về int:
+By contrast, **`w * a[right]`** approaches `10^18`, exceeding `int` yet **remaining well under `Long.MAX_VALUE ≈ 9.22·10^18`**. Therefore the code widens operands to `long` before multiplying, reduces `% MOD`, and casts back to `int`:
 
 ~~~java
 int v = (int) (w * a[right] % MOD);
@@ -447,45 +447,45 @@ int diff = u - v;
 if (diff < 0) diff += MOD;
 ~~~
 
-Không được viết nhân giữa hai int rồi `% MOD` vì phép nhân int tràn từ rất sớm. Khi thay MOD bằng một số nguyên tố khác, phải **tính lại cận an toàn** cho cả phép cộng int lẫn phép nhân long, không sao chép khẳng định trên.
+Never multiply two `int`s before `% MOD`, as `int` overflows immediately. When changing `MOD` to another prime, **re-verify safety bounds** for both `int` addition and `long` multiplication rather than assuming these properties still hold.
 
-## 20. Hệ số âm, hệ số long và nghĩa của kết quả
+## 20. Negative Coefficients, `long` Inputs, and Output Meaning
 
-API nhận **long[]** cho hai đa thức, kể cả các giá trị Long.MIN_VALUE và Long.MAX_VALUE. Trước khi NTT, mỗi hệ số được chuẩn hóa:
+The API accepts **`long[]`** for both polynomials, including `Long.MIN_VALUE` and `Long.MAX_VALUE`. Before NTT, each coefficient is normalized:
 
 ~~~java
 (int) Math.floorMod(coefficient, (long) MOD)
 ~~~
 
-Điều này không tràn khi coefficient âm, khác với việc dùng Math.abs(Long.MIN_VALUE). Mảng làm việc nội bộ là **int[]** vì mỗi giá trị đã nằm trong [0,MOD).
+This never overflows on negative inputs, unlike `Math.abs(Long.MIN_VALUE)`. Internal working arrays use **`int[]`** because all residues stay in `[0,MOD)`.
 
-Kết quả luôn là **hệ số modulo 998244353** dưới dạng int chuẩn, không phải tích các hệ số long trong số nguyên chính xác.
+Outputs are always **coefficients modulo 998244353** as canonical `int`s, not unreduced products of `long` coefficients.
 
-Ví dụ:
+Example:
 
 ~~~text
 A=[1,-2,3], B=[-4,5].
-Tích nguyên chính xác=[-4,13,-22,15].
-NTT theo MOD trả:
+Exact integer product=[-4,13,-22,15].
+NTT modulo MOD returns:
 [998244349,13,998244331,15].
 ~~~
 
-Nếu đầu bài muốn c[k] nguyên có dấu, không được chỉ coi mọi số dư lớn hơn MOD/2 là số âm **mà không có một cận độ lớn bảo đảm**. Việc khôi phục cần đủ thông tin, đặc biệt khi c[k] có thể vượt MOD nhiều lần.
+If signed integer `c[k]` values are needed, never blindly treat every residue above `MOD/2` as negative **without a proven magnitude bound**. Full recovery requires enough information, especially if `c[k]` can exceed `MOD` multiple times.
 
-## 21. Mã Java 17+ hoàn chỉnh
+## 21. Complete Java 17+ Program
 
-Chương trình **NttRootsLesson.java** cài toàn bộ quy trình:
+**`NttRootsLesson.java`** implements the full workflow:
 
-- **modPow:** lũy thừa modulo dùng nhân long, an toàn ở môđun cố định 998244353.
-- **requireNttLength:** kiểm tra N là lũy thừa 2, 1≤N≤2^23 và N chia p−1.
-- **transform:** NTT thuận/nghịch tại chỗ, bit reversal, butterfly các tầng len=2..N; inverse dùng omega nghịch đảo và chia N bằng N^(p−2).
-- **convolution:** nhận hai mảng long, chuẩn hóa hệ số, zero-pad, hai NTT thuận, nhân từng điểm, một NTT nghịch, cắt đúng n+m−1 hệ số.
-- **schoolbookOracle:** nhân đa thức O(nm) độc lập để kiểm chứng kết quả.
-- **directDft:** tính trực tiếp DFT định nghĩa O(N²), không dùng butterfly, để đối chiếu cả NTT thuận/nghịch.
-- **checkPrimitiveRoots:** xác nhận 998244353−1=119·2^23, g=3 là phần tử sinh theo các ước nguyên tố {2,7,17}, và ω có đúng bậc 2^k với k=0..23.
-- **verify:** kiểm thử cặp đa thức vét cạn, dữ liệu long có seed, DFT trực tiếp, hệ số cực trị và input lỗi.
+- **`modPow`:** modular exponentiation using `long` multiplication, safe for fixed modulus `998244353`.
+- **`requireNttLength`:** checks N is a power of 2, `1≤N≤2^23`, and `N | (p−1)`.
+- **`transform`:** in-place forward/inverse NTT with bit-reversal and `len=2..N` butterflies; inverse uses inverse `omega` and divides by N via `N^(p−2)`.
+- **`convolution`:** takes two `long[]` arrays, normalizes coefficients, zero-pads, runs two forward NTTs, multiplies pointwise, runs inverse NTT, and returns `n+m−1` coefficients.
+- **`schoolbookOracle`:** independent O(nm) multiplier for verification.
+- **`directDft`:** computes O(N²) DFT by definition without butterflies to cross-check both forward and inverse NTT.
+- **`checkPrimitiveRoots`:** verifies `998244353−1=119·2^23`, checks `g=3` is a primitive root via prime factors `{2,7,17}`, and confirms `ω` has exact order `2^k` for `k=0..23`.
+- **`verify`:** tests exhaustive polynomial pairs, seeded `long` inputs, direct DFT, extreme values, and invalid inputs.
 
-Mã giả định đúng sự thật toán học rằng **998244353 là số nguyên tố**; kiểm tra generator được thực hiện với phân tích p−1 của chính môđun này. Không coi hàm requireNttLength là một chứng minh tính nguyên tố cho mọi modulus do người dùng nhập.
+The code assumes the mathematical fact that **`998244353` is prime**; generator checks use the known factorization of `p−1` for this modulus. Do not treat `requireNttLength` as a primality test for arbitrary user-supplied moduli.
 
 ~~~java
 import java.util.*;
@@ -793,16 +793,17 @@ public final class NttRootsLesson {
         System.out.println("Max supported transform length: " + MAX_SIZE);
         verify();
     }
+}
 ~~~
 
-Lưu mã vào **NttRootsLesson.java**, rồi chạy trên JDK 17 hoặc mới hơn:
+Save as **`NttRootsLesson.java`** and run on JDK 17 or newer:
 
 ~~~bash
 javac NttRootsLesson.java
 java NttRootsLesson
 ~~~
 
-**Stdout chính xác từ lần chạy kiểm thử:**
+**Exact stdout from verification run:**
 
 ~~~text
 Modulus: 998244353
@@ -819,18 +820,18 @@ Direct DFT and inverse checks: 500 PASS
 Long extremes and invalid inputs: PASS
 ~~~
 
-Hai dòng NTT thuận [1,2,3,4] và NTT nghịch khôi phục là minh chứng trực tiếp cho phép biến đổi khả nghịch. Các dòng PASS được in sau khi những phép kiểm tra tương ứng đã chạy; nếu sai, chương trình ném AssertionError.
+The forward NTT of `[1,2,3,4]` and its inverse restoration directly demonstrate transform invertibility. The `PASS` lines print only after all corresponding assertions pass; any mismatch throws `AssertionError`.
 
-## 22. Kiểm thử vét cạn 14.641 cặp đa thức
+## 22. Exhaustive Testing on 14,641 Polynomial Pairs
 
-Mã sinh tất cả mảng hệ số theo bảng giá trị:
+The code generates all coefficient arrays over:
 
 ~~~text
 alphabet = {-1,0,2}.
-độ dài = 0..4.
+length = 0..4.
 ~~~
 
-Số mảng khác nhau:
+Number of distinct arrays:
 
 ~~~text
 3^0 + 3^1 + 3^2 + 3^3 + 3^4
@@ -838,73 +839,73 @@ Số mảng khác nhau:
  = 121.
 ~~~
 
-Chọn mọi cặp có thứ tự giữa hai tập mảng, tổng:
+Taking all ordered pairs from both sets gives:
 
 ~~~text
-121*121 = 14641 cặp đa thức.
+121*121 = 14641 polynomial pairs.
 ~~~
 
-Mỗi cặp được nhân theo hai cách: NTT và schoolbook O(nm) độc lập. Danh sách hệ số phải bằng nhau **đúng từng ô**, không chỉ có cùng tổng, cùng checksum hay có số phần tử tương đương.
+Each pair is multiplied two ways: via NTT and via independent O(nm) schoolbook multiplication. Coefficient lists must match **element-for-element**, not merely by sum, checksum, or length.
 
-Tập vét cạn chứa đa thức rỗng, một hệ số, toàn 0, nhiều hệ số âm, tích có nhiều lần cộng vào cùng c[k] và các độ dài NTT nhỏ 1,2,4,8. Đây là cách phát hiện sai padding, butterfly, căn nghịch đảo hoặc cắt length.
+This exhaustive suite covers empty polynomials, singletons, all-zeros, multiple negatives, products accumulating many terms into the same `c[k]`, and small NTT lengths 1, 2, 4, and 8. It readily exposes padding, butterfly, inverse-root, and length-slicing errors.
 
-## 23. Kiểm thử 1.500 cặp có seed và giá trị 64-bit
+## 23. Testing 1,500 Seeded Pairs and 64-Bit Values
 
-Chương trình dùng Random(4142026L) để tạo **1.500** cặp mảng:
+The program uses `Random(4142026L)` to generate **1,500** array pairs:
 
 ~~~text
-length(a), length(b) được chọn từ 0..60.
+length(a), length(b) chosen from 0..60.
 a[i], b[j] = random.nextLong().
 ~~~
 
-Nội dung có thể chứa cả số âm/dương rất lớn; các hệ số được chuẩn hóa modulo trước khi NTT. Oracle schoolbook cũng chuẩn hóa độc lập và cộng/tích với miền số được chứng minh an toàn cho môđun cố định.
+Entries span huge positive and negative values; coefficients are reduced modulo p prior to NTT. The schoolbook oracle independently reduces and accumulates safely within `long` for the fixed modulus.
 
-Ngoài các cặp random, mã thử riêng:
+In addition to random pairs, the code explicitly tests:
 
 ~~~text
 [Long.MIN_VALUE,Long.MAX_VALUE]
-  nhân
+  times
 [Long.MAX_VALUE,Long.MIN_VALUE];
 
-[MOD−1,MOD−1] nhân [MOD−1,MOD−1];
+[MOD−1,MOD−1] times [MOD−1,MOD−1];
 
-[1,2,3] nhân [4,5].
+[1,2,3] times [4,5].
 ~~~
 
-Bộ kiểm thử đảm bảo không âm thầm dùng trực tiếp phép nhân hai hệ số long rất lớn ở lõi tính tích chập. Các kết quả NTT phải nằm trong [0,MOD).
+These tests confirm no unreduced `long * long` multiplication sneaks into the convolution core. All NTT results must lie in `[0,MOD)`.
 
-## 24. Kiểm tra NTT với DFT định nghĩa độc lập
+## 24. Verifying NTT Against Independent Direct DFT
 
-So NTT với schoolbook chỉ kiểm chứng **tích chập**, nhưng chưa trực tiếp xác nhận NTT thuận/nghịch đã khớp công thức DFT. Do đó mã bổ sung phép thử **directDft**:
+Comparing NTT against schoolbook tests **convolution**, but does not directly check that forward/inverse NTT matches the DFT definition. Thus the code adds **`directDft`**:
 
 ~~~text
-Dãy đầu vào ngẫu nhiên đã chuẩn hóa.
-Tính transform(...,false).
-Tính DFT trực tiếp bằng tổng Σ a[j]*ω^(j*k).
-So từng phần tử.
+Random normalized input sequence.
+Compute transform(...,false).
+Compute direct DFT via Σ a[j]*ω^(j*k).
+Compare element-by-element.
 
-Tính transform(...,true) trên ảnh NTT.
-So với dãy ban đầu.
-So tiếp với công thức inverse DFT trực tiếp.
+Compute transform(...,true) on the NTT output.
+Compare against original sequence.
+Compare against direct inverse DFT formula.
 ~~~
 
-Độ dài N=1,2,4,8,16. Với **100 dãy cho mỗi N**, có 5·100=**500 lượt đối chiếu**; mỗi lượt kiểm tra cả chiều thuận lẫn nghịch.
+Tested at `N=1,2,4,8,16`, with **100 arrays per N**, yielding `5·100 = 500` checks covering both directions.
 
-Nhờ có hai oracle khác kiểu (schoolbook tích chập và direct DFT O(N²)), những lỗi đảo bit, thiếu n^(-1), dùng sai ω ở tầng hoặc sai quy ước dấu có nhiều cơ hội bị phát hiện.
+Having two structurally distinct oracles (schoolbook convolution and O(N²) direct DFT) catches bit-reversal errors, missing `n^(-1)`, wrong stage `ω`, or sign-convention mismatches.
 
-## 25. Điều kiện để nhân đa thức chính xác trên số nguyên
+## 25. Conditions for Exact Integer Polynomial Multiplication
 
-NTT với một môđun p chỉ biết từng hệ số c[k] **modulo p**. Nếu c[k] nguyên có thể lớn hơn p, thông tin một modulo **không đủ** để phân biệt c[k], c[k]+p, c[k]−p,...
+Single-modulus NTT modulo p gives each `c[k]` only **modulo p**. Whenever true integer `c[k]` can exceed p, one modulus **cannot** distinguish `c[k]` from `c[k]+p`, `c[k]−p`, etc.
 
-Muốn khôi phục hệ số nguyên chính xác, có thể dùng **nhiều môđun nguyên tố thân thiện NTT** p1,p2,...,pr sao cho đôi một nguyên tố cùng nhau, rồi kết hợp phần dư bằng **Chinese Remainder Theorem (CRT)**. Đặt:
+To recover exact integer coefficients, use **multiple pairwise-coprime NTT-friendly primes** `p1,p2,...,pr` and recombine residues via the **Chinese Remainder Theorem (CRT)**. Set:
 
 ~~~text
 M = p1*p2*...*pr.
 ~~~
 
-CRT khôi phục duy nhất một lớp đồng dư modulo M. Nếu hệ số thật **không âm** và có cận 0≤c[k]<M, ta xác định được đúng c[k]. Nếu hệ số có dấu và biết |c[k]|≤B, cần **M>2B** để chọn đại diện có dấu duy nhất trong khoảng [−B,B].
+CRT uniquely recovers one residue class modulo M. If true coefficients are **non-negative** and bounded by `0≤c[k]<M`, `c[k]` is uniquely determined. If coefficients are signed and `|c[k]|≤B`, we need **`M>2B`** to pick the unique signed representative in `[−B,B]`.
 
-Một cận đủ cho |c[k]| là:
+A sufficient bound on `|c[k]|` is:
 
 ~~~text
 B <= min(length(a),length(b))
@@ -912,83 +913,83 @@ B <= min(length(a),length(b))
      * maxAbs(b).
 ~~~
 
-Đây là cận trên thô, có thể tính bằng BigInteger nếu hệ số gần Long.MIN_VALUE/Long.MAX_VALUE để tránh tràn khi ước lượng B. Mọi môđun trong CRT phải **tự hỗ trợ độ dài biến đổi N đã chọn**, chứ không thể lấy bất kỳ vài số nguyên tố rồi mặc định NTT cùng N đều hợp lệ.
+This is a coarse upper bound, computable with `BigInteger` when coefficients approach `Long.MIN_VALUE`/`Long.MAX_VALUE` to avoid overflow while estimating B. Every modulus in CRT must **individually support the chosen transform length N**—you cannot pick arbitrary primes and assume the same N works for all of them.
 
-Bài hiện tại **không cài CRT**: kết quả API được nêu rõ là tích chập **modulo 998244353**. Khi yêu cầu xuất hệ số nguyên chính xác, cần bổ sung CRT hoặc dùng một thuật toán số nguyên lớn tương ứng.
+The current program **does not implement CRT**: its API explicitly returns convolution **modulo `998244353`**. When exact unreduced integers are required, add CRT or switch to an appropriate big-integer multiplication algorithm.
 
-## 26. So sánh NTT với FFT
+## 26. Comparing NTT and FFT
 
-| Tiêu chí | FFT số phức | NTT trên F_p |
+| Criterion | Complex FFT | NTT over `F_p` |
 | --- | --- | --- |
-| Giá trị tính toán | Số thực/số phức | Phần dư trong trường hữu hạn |
-| Vấn đề sai số | Sai số làm tròn khi dùng floating point | Chính xác modulo p khi thao tác nguyên không tràn |
-| Điểm biến đổi | Căn đơn vị phức | Căn đơn vị có bậc đúng N modulo p |
-| Điều kiện N radix-2 | Dùng căn phức cho 2^k | Phải có 2^k | (p−1) |
-| Kết quả tích chập | Thường cần làm tròn/kiểm soát lỗi | Kết quả modulo p chính xác |
-| Khôi phục số nguyên lớn | Cần kiểm soát độ chính xác | CRT với nhiều modulus và cận hệ số |
-| Cài đặt radix-2 | Butterfly cộng/trừ/nhân phức | Butterfly cộng/trừ/nhân modulo |
+| Computed values | Real / complex numbers | Residues in a finite field |
+| Error behavior | Floating-point rounding error | Exact modulo p when integer ops don't overflow |
+| Evaluation points | Complex roots of unity | Roots of unity of exact order N mod p |
+| Radix-2 N condition | Complex roots exist for all `2^k` | Requires `2^k | (p−1)` |
+| Convolution result | Typically needs rounding/error analysis | Exact result modulo p |
+| Recovering large integers | Requires precision control | Multi-modulus CRT with magnitude bound |
+| Radix-2 implementation | Complex add/sub/multiply butterflies | Modular add/sub/multiply butterflies |
 
-Không nên kết luận NTT luôn nhanh hơn FFT: tốc độ thực tế phụ thuộc cài đặt, phần cứng, kiểu dữ liệu, phương pháp nhân modulo và kích thước. Lợi thế quan trọng của NTT trong bài lập trình là **không có sai số floating point của phép biến đổi**, nhưng có ràng buộc đại số về môđun và độ dài.
+Do not conclude NTT is always faster than FFT: actual throughput depends on implementation, hardware, data types, modular multiplication cost, and size. NTT's main algorithmic benefit is **zero transform-induced floating-point error**, traded against algebraic restrictions on modulus and length.
 
-## 27. Các lỗi triển khai phổ biến
+## 27. Common Implementation Pitfalls
 
-1. **Dùng môđun nguyên tố bất kỳ**, không kiểm tra N | (p−1).
-2. **Chọn ω=1** vì thấy ω^N=1, bỏ qua điều kiện **bậc đúng N**.
-3. **Nhầm phần tử sinh g với căn ω_N**: g thường có bậc p−1, không phải N.
-4. **Không phân tích p−1** khi chứng minh g là phần tử sinh.
-5. **Dùng p=1.000.000.007 cho radix-2 N=8**, dù p−1 chỉ chia hết cho 2.
-6. **Coi một số có bậc N trong môđun hợp số là đủ**, không kiểm tra tính trực giao/principal root.
-7. **Không nhân N^(-1) khi inverse NTT**, kết quả bị nhân N.
-8. **Dùng ω cùng chiều ở forward và inverse**, không đổi sang ω^(-1).
-9. **Không đệm tới N≥lenA+lenB−1**, nhận tích chập quấn vòng.
-10. **Dùng N không là lũy thừa của 2** trong mã radix-2 đang học.
-11. **Vượt 2^23 với môđun 998244353**, thiếu căn bậc N cần thiết.
-12. **Bỏ bit-reversal** khi dùng vòng butterfly DIT in-place như trong mã.
-13. **Sai twiddle factor ở từng tầng len**, dùng căn bậc N thay vì căn bậc len mà không điều chỉnh số mũ.
-14. **Nhân hai int rồi lấy %MOD**, tích int đã tràn.
-15. **Thay MOD bằng số lớn hơn mà không tính lại an toàn int sum**, gây tràn cộng.
-16. **Không chuẩn hóa hệ số âm** trước khi dùng butterfly.
-17. **Cho rằng NTT trả hệ số nguyên âm/gốc**, dù kết quả đang ở [0,p).
-18. **Không kiểm tra độ dài trước khi cấp phát**, gây lỗi kích thước hoặc độ dài không hợp lệ.
-19. **Đổi dấu trực tiếp của Long.MIN_VALUE**, làm tràn trước khi mod.
-20. **Chỉ so tổng hệ số** khi test convolution, bỏ qua lỗi vị trí c[k].
-21. **Chỉ test tích chập mà không test DFT thuận/nghịch**, thiếu một lớp oracle độc lập.
-22. **Lấy một modulo làm đủ cho tích chập nguyên không giới hạn**, không có cận CRT.
-23. **Suy diễn phép chia modulo luôn hợp lệ**, dù n hoặc mẫu số có thể không khả nghịch.
-24. **Nhầm convolution tuyến tính và tuần hoàn**; hai bài có yêu cầu padding khác nhau.
-25. **Khẳng định bộ nhớ luôn nhỏ**, quên rằng n=2^23 cần nhiều mảng dài hàng triệu phần tử.
-26. **Không nêu quy ước đa thức rỗng**, dẫn đến công thức n+m−1 âm hoặc khó hiểu.
+1. **Picking an arbitrary prime modulus** without checking `N | (p−1)`.
+2. **Choosing `ω=1`** because `ω^N=1`, ignoring the **exact order N** requirement.
+3. **Confusing primitive root `g` with root of unity `ω_N`**: `g` has order `p−1`, not N.
+4. **Skipping factorization of `p−1`** when proving `g` is a primitive root.
+5. **Using `p=1,000,000,007` for radix-2 `N=8`**, when `p−1` is divisible only by 2.
+6. **Assuming an element of order N in a composite modulus suffices**, without checking orthogonality / principal roots.
+7. **Omitting `N^(-1)` in inverse NTT**, scaling results by N.
+8. **Using the same `ω` direction in forward and inverse**, failing to invert to `ω^(-1)`.
+9. **Not padding to `N≥lenA+lenB−1`**, producing wrapped circular convolution.
+10. **Passing non-power-of-2 N** into radix-2 code.
+11. **Exceeding `2^23` with modulus `998244353`**, lacking the needed N-th root.
+12. **Skipping bit-reversal** with an in-place DIT butterfly loop.
+13. **Using wrong twiddle factors per `len` stage**, e.g., using an N-th root without scaling its exponent.
+14. **Multiplying two `int`s before `%MOD`**, overflowing `int`.
+15. **Changing `MOD` to a larger value without rechecking `int sum` overflow**.
+16. **Not normalizing negative coefficients** before entering butterflies.
+17. **Assuming NTT returns original negative/unreduced integers** instead of residues in `[0,p)`.
+18. **Not validating lengths before allocation**, risking invalid sizes or negative arithmetic.
+19. **Negating `Long.MIN_VALUE` directly**, overflowing before `%`.
+20. **Checking only the sum of coefficients** in convolution tests, missing mispositioned `c[k]`.
+21. **Testing only convolution without testing forward/inverse DFT directly**, missing an independent oracle layer.
+22. **Treating one modulus as sufficient for unbounded integer convolution** without CRT bounds.
+23. **Assuming modular division is always valid** when `n` or a denominator is non-invertible.
+24. **Conflating linear and circular convolution**, which have distinct padding rules.
+25. **Assuming memory is negligible**, forgetting `n=2^23` allocates multi-million-element arrays.
+26. **Failing to specify an empty-polynomial convention**, leading to negative `n+m−1` calculations.
 
-## 28. Bài tập và hướng nghiên cứu
+## 28. Exercises and Further Exploration
 
-**Bài 1 — Chọn môđun:** tính v2(p−1) của p=17, p=998244353 và p=1.000.000.007; kết luận NTT radix-2 tối đa của mỗi môđun.
+**Exercise 1 — Choosing a modulus:** Compute `v2(p−1)` for `p=17`, `p=998244353`, and `p=1,000,000,007`; determine the maximum radix-2 NTT size for each.
 
-**Bài 2 — Bậc căn:** với p=17,g=3,n=8, tính ω=9, kiểm tra ω^8=1 và ω^4≠1; vì sao ω=1 không thể dùng?
+**Exercise 2 — Root order:** For `p=17, g=3, n=8`, compute `ω=9` and verify `ω^8=1` and `ω^4≠1`. Why can't `ω=1` be used?
 
-**Bài 3 — Sinh ω từ g:** chứng minh nếu g có bậc p−1 và n chia p−1 thì g^((p−1)/n) có bậc n.
+**Exercise 3 — Deriving `ω` from `g`:** Prove that if `g` has order `p−1` and `n | (p−1)`, then `g^((p−1)/n)` has exact order n.
 
-**Bài 4 — Test phần tử sinh:** phân tích 998244352 thành thừa số nguyên tố, giải thích vì sao chỉ kiểm tra các số mũ (p−1)/2, (p−1)/7 và (p−1)/17.
+**Exercise 4 — Primitive root test:** Factor `998244352` into primes and explain why checking only exponents `(p−1)/2`, `(p−1)/7`, and `(p−1)/17` suffices.
 
-**Bài 5 — DFT tay:** với modulo 17, n=4, căn ω=13, tính DFT của [1,2,3,4] và kiểm tra [10,6,15,7].
+**Exercise 5 — Manual DFT:** Modulo 17 with `n=4` and `ω=13`, compute the DFT of `[1,2,3,4]` and verify `[10,6,15,7]`.
 
-**Bài 6 — Inverse:** chứng minh tổng Σω^(k·d) bằng N khi d≡0(mod N) và bằng 0 ở trường hợp khác, rồi suy ra công thức NTT nghịch.
+**Exercise 6 — Inverse proof:** Prove `Σω^(k·d)` equals N when `d≡0 (mod N)` and 0 otherwise, then derive the inverse NTT formula.
 
-**Bài 7 — Butterfly:** viết các cặp chỉ số được ghép khi N=8 và len=2,4,8; tính số butterfly mỗi tầng.
+**Exercise 7 — Butterflies:** List the paired indices for `N=8` at `len=2,4,8` and count butterflies per stage.
 
-**Bài 8 — Bit reversal:** liệt kê hoán vị đảo 3 bit cho các chỉ số 0..7; so với bảng ở mục 17.
+**Exercise 8 — Bit-reversal:** Write out the 3-bit reversal permutation for indices `0..7` and compare against the table in Section 17.
 
-**Bài 9 — Padding:** nhân [1,2,3] với [4,5]. Vì sao N=4 đủ còn N=2 không đủ? Nêu hệ quả của modulo x^N−1.
+**Exercise 9 — Padding:** Multiply `[1,2,3]` by `[4,5]`. Why is `N=4` enough while `N=2` fails? Describe the effect modulo `x^N−1`.
 
-**Bài 10 — Hệ số âm:** nhân [1,−2,3] và [−4,5], kiểm tra kết quả integer [−4,13,−22,15] và phần dư NTT [998244349,13,998244331,15].
+**Exercise 10 — Negative coefficients:** Multiply `[1,−2,3]` and `[−4,5]`, verifying integer `[−4,13,−22,15]` and NTT residues `[998244349,13,998244331,15]`.
 
-**Bài 11 — Vét cạn:** sinh mọi mảng dài 0..4 với hệ số −1,0,2 rồi so NTT với schoolbook; tự suy ra 14.641 cặp.
+**Exercise 11 — Exhaustive testing:** Generate all arrays of length `0..4` over `{-1,0,2}` and compare NTT against schoolbook; derive the count 14,641 yourself.
 
-**Bài 12 — DFT độc lập:** viết công thức O(N²) để so biến đổi thuận/nghịch với butterfly trên N=1,2,4,8,16. Vì sao test cả hai chiều cần thiết?
+**Exercise 12 — Independent DFT:** Write the O(N²) DFT formula to compare forward/inverse against butterflies for `N=1,2,4,8,16`. Why test both directions?
 
-**Bài 13 — CRT:** giả sử c[k] có dấu và |c[k]|≤B. Chứng minh M>2B đủ để khôi phục duy nhất từ CRT; giải thích vì sao phải biết các modulus đều hỗ trợ độ dài N.
+**Exercise 13 — CRT:** Suppose `c[k]` is signed with `|c[k]|≤B`. Prove `M>2B` suffices for unique CRT recovery, and explain why all moduli must support length N.
 
-**Bài 14 — Môđun hợp số:** với m=15, z=4, chứng minh z có bậc 2 nhưng 1+z≠0 modulo 15. Bài học này phá giả định nào của inverse NTT?
+**Exercise 14 — Composite modulus:** For `m=15, z=4`, show `z` has order 2 yet `1+z≠0 (mod 15)`. Which assumption of inverse NTT breaks here?
 
-**Bài 15 — Hiệu năng:** đo thời gian schoolbook và NTT trên nhiều kích thước, gồm input rất nhỏ. Giải thích vì sao overhead tiền xử lý/biến đổi có thể khiến NTT chậm hơn ở n nhỏ.
+**Exercise 15 — Performance:** Time schoolbook vs. NTT across multiple sizes, including very small inputs. Explain why setup/transform overhead can make NTT slower at small n.
 
-**Kết luận:** **NTT không chỉ là FFT thay số phức bằng phép %**. Nền tảng của NTT là trường hữu hạn, căn đơn vị có **đúng bậc N**, và nghịch đảo của N. Với p=998244353, g=3 và N=2^k≤2^23, các điều kiện này được đáp ứng; ta có thể dùng butterfly radix-2, đảo bit và biến đổi ngược để nhân đa thức **O(N log N)** chính xác modulo p. Khi chọn môđun khác phải kiểm tra lại n | (p−1), căn và phép nghịch đảo; khi cần hệ số nguyên chính xác ngoài phạm vi một modulo cần CRT với cận hệ số rõ ràng.
+**Conclusion:** **NTT is not merely FFT with `%` swapped in for complex numbers.** Its foundation rests on a finite field, roots of unity of **exact order N**, and invertibility of N. With `p=998244353`, `g=3`, and `N=2^k≤2^23`, all conditions hold; radix-2 butterflies, bit-reversal, and inverse NTT multiply polynomials in **O(N log N)** exact modulo p. Whenever choosing another modulus, re-verify `n | (p−1)`, root orders, and inverses; whenever exact integers beyond one modulus are required, use CRT with an explicit magnitude bound.

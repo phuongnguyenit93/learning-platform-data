@@ -1,448 +1,448 @@
-# Tổ chức trao đổi giữa nghiệp vụ, phát triển và kiểm thử
+# Organizing Discussions Across Business, Development, and Testing
 
-## 1. Vì sao trao đổi liên chức năng là nền tảng của yêu cầu thích ứng?
+## 1. Why Cross-Functional Discussion Is the Foundation of Adaptive Requirements
 
-Trong phát triển phần mềm theo **Agile**, yêu cầu không phải lúc nào cũng được hiểu đầy đủ ngay khi dự án bắt đầu. Người làm nghiệp vụ thường hiểu mục tiêu khách hàng và quy tắc vận hành; người phát triển hiểu khả năng của hệ thống, dữ liệu và các ràng buộc kỹ thuật; người kiểm thử hiểu cách đặt câu hỏi để tìm trường hợp thiếu, mâu thuẫn hoặc rủi ro đối với người sử dụng. Nếu ba góc nhìn chỉ gặp nhau ở cuối quá trình, nhóm dễ xây dựng một chức năng chạy đúng theo cách lập trình viên hiểu nhưng chưa đáp ứng nhu cầu thực tế.
+In **Agile** software development, requirements are not always fully understood when a project begins. Business people usually understand customer goals and operational rules; developers understand system capabilities, data, and technical constraints; testers understand how to ask questions that expose missing cases, contradictions, or user risks. If those three perspectives only meet at the end of the process, the team risks building a feature that works as developers assumed without meeting real needs.
 
-Ví dụ, yêu cầu ban đầu là: “Cho khách hàng hủy đơn hàng trước khi gửi đi”. Câu này nghe có vẻ rõ, nhưng thực tế còn nhiều câu hỏi:
+For example, consider the initial requirement: “Allow customers to cancel an order before it is shipped.” That sounds clear, yet leaves many open questions:
 
-- “Trước khi gửi đi” tính từ lúc xác nhận đơn, lúc bắt đầu đóng gói hay lúc bàn giao cho đơn vị vận chuyển?
-- Đơn đã thanh toán được hoàn tiền ngay hay cần chờ bên thanh toán xác nhận?
-- Nếu nhân viên bắt đầu đóng gói đúng lúc khách bấm hủy thì bên nào được ưu tiên?
-- Nếu khách nhấn nút hủy hai lần, hệ thống có tạo hai yêu cầu hoàn tiền không?
-- Nếu người khác cố hủy một đơn không thuộc tài khoản của mình thì sao?
+- Does “before it is shipped” count from order confirmation, start of packing, or handover to the carrier?
+- Should a paid order be refunded immediately or wait for payment provider confirmation?
+- If warehouse staff start packing at the exact moment the customer clicks cancel, which action wins?
+- If the customer clicks cancel twice, does the system create two refund requests?
+- What if someone tries to cancel an order belonging to another account?
 
-Không một vai trò riêng lẻ nào nhất thiết nắm đủ câu trả lời. **Tổ chức trao đổi giữa nghiệp vụ, phát triển và kiểm thử** là cách nhóm tạo ra sự hiểu biết chung, phát hiện bất định sớm, ra quyết định có thể kiểm chứng và cập nhật yêu cầu khi học được điều mới.
+No single role holds all the answers. **Organizing discussions across business, development, and testing** is how a team builds shared understanding, surfaces uncertainties early, makes verifiable decisions, and updates requirements as new insights emerge.
 
-Điều này phục vụ trực tiếp mục tiêu của module **AGILE_DEVELOPMENT**: thích ứng qua phản hồi sớm, bàn giao sản phẩm tăng dần và cải tiến liên tục. Trong bối cảnh đó, **user story** giúp khơi gợi cuộc trao đổi, **backlog** biểu thị thứ tự ưu tiên, còn Scrum, Kanban và XP cung cấp những cách phối hợp phù hợp với công việc và luồng phản hồi.
+This directly serves the goal of module **AGILE_DEVELOPMENT**: adapting through early feedback, delivering incremental software, and continuous improvement. In this context, **user stories** spark conversation, the **backlog** expresses priority order, and Scrum, Kanban, and XP provide coordination mechanisms matched to the work and feedback flow.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt trách nhiệm và đóng góp của nghiệp vụ, phát triển và kiểm thử khi làm rõ yêu cầu.
-2. Tổ chức một cuộc trao đổi ngắn dựa trên user story, ví dụ cụ thể, câu hỏi chưa rõ và rủi ro.
-3. Chuyển hiểu biết chung thành tiêu chí chấp nhận, các trường hợp kiểm thử và quyết định được ghi lại.
-4. Phối hợp khi yêu cầu thay đổi, khi xuất hiện phụ thuộc hoặc khi ba bên bất đồng.
-5. Đánh giá hiệu quả trao đổi qua kết quả bàn giao và chất lượng dòng công việc, thay vì chỉ đếm cuộc họp.
+1. Distinguish the responsibilities and contributions of business, development, and testing when clarifying requirements.
+2. Facilitate a short discussion grounded in a user story, concrete examples, open questions, and risks.
+3. Turn shared understanding into acceptance criteria, test cases, and recorded decisions.
+4. Coordinate when requirements change, dependencies appear, or the three perspectives disagree.
+5. Evaluate discussion effectiveness via delivery outcomes and workflow quality rather than simply counting meetings.
 
-## 2. Mỗi góc nhìn đóng góp điều gì?
+## 2. What Does Each Perspective Contribute?
 
-**Nghiệp vụ, phát triển và kiểm thử là ba góc nhìn cần có trong cuộc trao đổi**, không nhất thiết là ba phòng ban tách biệt hay đúng ba cá nhân. Một thành viên có thể đảm nhiệm nhiều năng lực; một câu chuyện phức tạp có thể cần thêm chuyên gia bảo mật, vận hành, thiết kế, pháp chế hoặc đại diện người dùng.
+**Business, development, and testing are three perspectives needed in the discussion**, not necessarily three separate departments or exactly three individuals. One team member may wear multiple hats; a complex story may also require security, operations, design, legal, or user representatives.
 
-| Góc nhìn | Thông tin và quyết định thường đóng góp | Câu hỏi tiêu biểu |
+| Perspective | Information and Decisions Typically Contributed | Typical Questions |
 |---|---|---|
-| **Nghiệp vụ / sản phẩm** | Vấn đề của người dùng, mục tiêu sản phẩm, quy tắc kinh doanh, thứ tự ưu tiên, phạm vi được phép, tiêu chí giá trị. | “Người dùng cần đạt điều gì?”, “Trường hợp nào phải được phục vụ?”, “Ngoại lệ nào ảnh hưởng doanh thu hoặc cam kết?” |
-| **Phát triển / kỹ thuật** | Cách hệ thống hoạt động, dữ liệu, tích hợp, tính khả thi, phụ thuộc, chất lượng kỹ thuật và cách chia nhỏ phần giao. | “Trạng thái đơn được ghi ở đâu?”, “Có xử lý cạnh tranh không?”, “Làm sao giảm rủi ro khi triển khai?” |
-| **Kiểm thử / chất lượng** | Kịch bản biên, giả định chưa rõ, rủi ro về hành vi, phương án kiểm tra, khả năng quan sát và tiêu chí xác nhận. | “Nếu thanh toán thất bại?”, “Nếu người dùng thao tác lặp?”, “Làm sao chứng minh hành vi đã đúng?” |
+| **Business / Product** | User problem, product goals, business rules, priority order, allowed scope, value criteria. | “What must the user achieve?”, “Which cases must be supported?”, “Which exceptions affect revenue or commitments?” |
+| **Development / Engineering** | How the system works, data, integrations, feasibility, dependencies, technical quality, and how to slice delivery. | “Where is order status stored?”, “Is concurrency control needed?”, “How do we reduce deployment risk?” |
+| **Testing / Quality** | Boundary scenarios, hidden assumptions, behavioral risks, verification approaches, observability, and confirmation criteria. | “What if payment fails?”, “What if the user retries repeatedly?”, “How do we prove behavior is correct?” |
 
-Ở đây, **“nghiệp vụ”** có thể là Product Owner, nhà phân tích nghiệp vụ, chuyên gia miền nghiệp vụ hoặc người đại diện người dùng phù hợp. Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog; điều đó không ngăn Developers hoặc người có kỹ năng kiểm thử tham gia thảo luận về nhu cầu và thứ tự ưu tiên.
+Here, **“business”** can mean a Product Owner, business analyst, domain expert, or appropriate user representative. In Scrum, the Product Owner is accountable for maximizing product value and effective Product Backlog management; that does not prevent Developers or people with testing skills from participating in discussions about needs and ordering.
 
-Người kiểm thử không chỉ nhận phần mềm ở cuối chu kỳ rồi tìm lỗi. Khi tham gia từ đầu, họ giúp nhóm **ngăn lỗi hiểu nhầm**, chẳng hạn phát hiện yêu cầu thiếu quy tắc cho đơn hàng đã đóng gói trước khi viết mã.
+Testers do not merely receive software at the end of a cycle to hunt for bugs. By joining early, they help the team **prevent misunderstanding defects**, such as spotting a missing rule for already-packed orders before code is written.
 
-Ngược lại, người phát triển cần đặt câu hỏi về giá trị và cách sử dụng, thay vì chỉ hỏi giao diện có bao nhiêu trường. Người làm nghiệp vụ cũng cần lắng nghe rủi ro kỹ thuật và chi phí thay đổi để ra quyết định ưu tiên thực tế.
+Conversely, developers need to ask about value and usage rather than only asking how many fields are on a screen. Business stakeholders also need to listen to technical risks and change costs so prioritization decisions stay realistic.
 
-### 2.1. Trách nhiệm cùng tạo hiểu biết, không phải chuyển giao tài liệu
+### 2.1. Shared Responsibility for Understanding, Not Document Handoffs
 
-Một kiểu phối hợp dễ gặp là nghiệp vụ viết yêu cầu, phát triển thực hiện, kiểm thử xác nhận, rồi khi không khớp thì tài liệu được gửi ngược qua các bước. Mỗi điểm bàn giao làm tăng thời gian chờ và nguy cơ giải thích sai.
+A common pattern is business writes requirements, development implements them, testing verifies them, and when things mismatch, documents get bounced back through the stages. Every handoff increases wait time and the risk of misinterpretation.
 
-Cách làm thích ứng tạo **vòng trao đổi ngắn xuyên suốt**:
+An adaptive approach creates **short continuous discussion loops**:
 
 ~~~mermaid
 flowchart TD
-    A[Nhu cầu và mục tiêu người dùng] --> B[Ba góc nhìn cùng làm rõ]
-    B --> C[Ví dụ, quy tắc và câu hỏi còn mở]
-    C --> D[Ưu tiên và chọn phần việc nhỏ]
-    D --> E[Phát triển, kiểm tra và tích hợp]
-    E --> F[Phần mềm có thể đánh giá]
-    F --> G[Phản hồi từ người dùng và vận hành]
+    A[User needs and goals] --> B[Three perspectives clarify together]
+    B --> C[Examples, rules, and open questions]
+    C --> D[Prioritize and select small slice]
+    D --> E[Build, test, and integrate]
+    E --> F[Evaluable software]
+    F --> G[Feedback from users and operations]
     G --> B
 ~~~
 
-Sơ đồ không đòi hỏi một buổi họp ở mỗi mũi tên. Câu hỏi nhỏ có thể giải quyết ngay trong trao đổi trực tiếp hoặc bất đồng bộ; vấn đề phức tạp mới cần thảo luận nhiều bên.
+This diagram does not demand a meeting at every arrow. Small questions can be settled via quick direct or asynchronous chat; only complex topics need multi-party discussion.
 
-## 3. Chuẩn bị trước khi trao đổi
+## 3. Preparing Before the Discussion
 
-Một cuộc trao đổi hữu ích bắt đầu bằng **mục tiêu rõ và thông tin tối thiểu**, tránh yêu cầu mọi người đọc hàng chục trang đặc tả trước khi được đặt câu hỏi.
+A productive discussion starts with **a clear goal and minimal sufficient context**, avoiding asking everyone to read dozens of spec pages before they can ask a question.
 
-### 3.1. Chọn hạng mục phù hợp
+### 3.1. Choosing the Right Item
 
-Nhóm nên tập trung vào một hạng mục đang có khả năng được làm trong tương lai gần, đủ quan trọng và còn những điểm cần làm rõ. Các hạng mục có nhiều rủi ro, tích hợp hoặc quy tắc ngoại lệ thường hưởng lợi rõ từ trao đổi ba góc nhìn.
+The team should focus on an item likely to be worked on in the near future, important enough to matter, and still containing points needing clarification. Items with high risk, integrations, or exception rules benefit noticeably from three-perspective discussion.
 
-Đầu vào có thể gồm:
+Inputs may include:
 
-- **Vấn đề người dùng và giá trị mong muốn:** ai gặp khó khăn, trong ngữ cảnh nào, điều gì sẽ tốt lên?
-- **User story hoặc mô tả công việc:** đủ để biết mục đích, không bắt buộc đúng một mẫu câu.
-- **Quy tắc đang biết:** chính sách kinh doanh, quyền truy cập, giới hạn dữ liệu, quy trình liên quan.
-- **Bằng chứng hiện có:** phản hồi người dùng, dữ liệu sử dụng, sự cố hoặc thông tin từ vận hành.
-- **Các ràng buộc quan trọng:** an toàn, bảo mật, tính sẵn sàng, thời hạn, hệ thống phụ thuộc.
+- **User problem and desired value:** who faces difficulty, in what context, and what improves?
+- **User story or job description:** enough to convey intent, without forcing one rigid sentence template.
+- **Known rules:** business policies, access permissions, data limits, related workflows.
+- **Existing evidence:** user feedback, usage data, incidents, or operational insights.
+- **Key constraints:** safety, security, availability, deadlines, dependent systems.
 
-Nếu chưa biết yêu cầu có giá trị hay không, hoạt động phù hợp trước mắt có thể là **khám phá hoặc thử nghiệm**, thay vì cam kết phát triển một tính năng đầy đủ.
+If it is not yet clear whether the requirement has value, the right immediate activity may be **discovery or experimentation** rather than committing to build a full feature.
 
-### 3.2. Mời đúng người, đúng thời điểm
+### 3.2. Inviting the Right People at the Right Time
 
-Một buổi trao đổi thường cần người có khả năng làm rõ **quy tắc nghiệp vụ**, người hiểu **ảnh hưởng kỹ thuật** và người có thể đặt câu hỏi về **hành vi cần xác minh**. Người có quyền quyết định cần tham gia hoặc có đường phản hồi rõ ràng khi phát sinh vấn đề không thể tự giải quyết.
+A discussion typically needs someone who can clarify **business rules**, someone who understands **technical impact**, and someone who can probe **behavior to verify**. Decision makers must either attend or provide a clear escalation path for issues the group cannot settle alone.
 
-Đừng cố mời mọi bên liên quan vào mọi cuộc trao đổi. Với một câu chuyện liên quan hoàn tiền, có thể mời thêm đại diện tài chính hoặc tích hợp thanh toán; với một thay đổi liên quan dữ liệu cá nhân, có thể cần ý kiến bảo mật. Việc chọn người dựa trên **rủi ro và quyết định cần đưa ra**, không dựa trên sơ đồ tổ chức.
+Do not invite every stakeholder to every discussion. For a refund story, bring in finance or payment integration; for a personal-data change, consult security. Select participants based on **risk and required decisions**, not the org chart.
 
-Thông tin đầu vào nên được chia sẻ trước ở mức vừa đủ để các bên chuẩn bị câu hỏi, đặc biệt khi làm việc từ xa hoặc khác múi giờ.
+Inputs should be shared lightly in advance so participants can prepare questions, especially for remote teams or across time zones.
 
-## 4. Thực hành “Three Amigos”: trao đổi bằng ví dụ
+## 4. Practicing “Three Amigos”: Discussing Through Examples
 
-**Three Amigos** là một thực hành cộng tác phổ biến, trong đó các góc nhìn nghiệp vụ, phát triển và kiểm thử cùng xem xét một hạng mục trước hoặc trong quá trình thực hiện. Đây **không phải sự kiện bắt buộc của Scrum** và cũng không có yêu cầu cố định về đúng ba người, thời lượng hay công cụ.
+**Three Amigos** is a popular collaborative practice where business, development, and testing perspectives review an item together before or during implementation. It is **not a mandatory Scrum event** and has no fixed rule on having exactly three people, duration, or tooling.
 
-Điểm mạnh của phương pháp là cả nhóm sử dụng **ví dụ cụ thể** để phát hiện điều chưa rõ, thay vì chỉ tranh luận trên mô tả tổng quát.
+Its strength lies in using **concrete examples** to expose ambiguities instead of debating abstract descriptions.
 
-### 4.1. Mục đích và đầu ra của cuộc trao đổi
+### 4.1. Purpose and Outputs of the Discussion
 
-Một phiên trao đổi có thể đi theo trình tự:
+A session can follow this flow:
 
-1. **Nêu mục tiêu:** hạng mục giúp ai, giải quyết việc gì và thành công được nhận biết ra sao?
-2. **Mô tả hành vi thông thường:** lấy ví dụ đầu vào và kết quả mong đợi.
-3. **Tìm ngoại lệ và ranh giới:** trạng thái sai, quyền hạn, dữ liệu thiếu, xung đột, tích hợp không phản hồi.
-4. **Làm rõ quy tắc:** nghiệp vụ quyết định điều gì được phép; kỹ thuật và kiểm thử nêu tác động.
-5. **Chốt phần đủ rõ để thực hiện:** ghi tiêu chí chấp nhận, ví dụ, vấn đề mở và người chịu trách nhiệm giải đáp.
-6. **Quyết định bước tiếp:** làm ngay, chia nhỏ, thử nghiệm thêm, hoặc đưa về backlog vì còn bất định.
+1. **State the goal:** who does the item help, what problem does it solve, and how is success recognized?
+2. **Walk through normal behavior:** give sample inputs and expected outputs.
+3. **Probe exceptions and boundaries:** invalid states, permissions, missing data, concurrency conflicts, unresponsive integrations.
+4. **Clarify rules:** business decides what is allowed; engineering and testing highlight impacts.
+5. **Lock in what is clear enough to build:** record acceptance criteria, examples, open issues, and question owners.
+6. **Decide the next step:** build now, split smaller, experiment further, or return to backlog due to high uncertainty.
 
-Không phải mọi câu hỏi đều phải được trả lời trong một lần họp. Điều quan trọng là **không che giấu bất định**: một quy tắc chưa rõ cần được đánh dấu, gắn với người quyết định và theo dõi đến khi được xử lý.
+Not every question has to be answered in one session. What matters is **not hiding uncertainty**: an unclear rule must be flagged, assigned to a decision maker, and tracked until resolved.
 
-### 4.2. Example Mapping để nhìn thấy phần chưa rõ
+### 4.2. Example Mapping to Make Unknowns Visible
 
-**Example Mapping** giúp nhóm tổ chức suy nghĩ quanh một câu chuyện bằng các loại thông tin:
+**Example Mapping** helps teams structure thinking around a story using four information types:
 
-| Thành phần | Mục đích | Ví dụ hủy đơn hàng |
+| Element | Purpose | Order Cancellation Example |
 |---|---|---|
-| **Story** | Vấn đề hoặc lợi ích của hạng mục. | Khách hàng muốn hủy đơn trước khi đóng gói để tránh nhận hàng không còn cần. |
-| **Rules** | Quy tắc nghiệp vụ phải đúng. | Chỉ chủ đơn được yêu cầu hủy; không hủy khi đóng gói đã bắt đầu. |
-| **Examples** | Tình huống cụ thể minh họa quy tắc. | Đơn đã thanh toán nhưng chưa đóng gói có thể hủy, và chờ hoàn tiền. |
-| **Questions** | Điểm còn mơ hồ hoặc quyết định đang thiếu. | Nếu hệ thống thanh toán không trả lời, thông báo nào hiển thị? |
+| **Story** | Problem or benefit of the item. | Customer wants to cancel an order before packing to avoid receiving unwanted goods. |
+| **Rules** | Business rules that must hold. | Only the order owner may request cancellation; cannot cancel once packing begins. |
+| **Examples** | Concrete scenarios illustrating rules. | Paid but unpacked order can be canceled, triggering refund processing. |
+| **Questions** | Ambiguities or missing decisions. | If the payment system does not respond, what message is displayed? |
 
-Nhiều quy tắc khó diễn đạt, ví dụ mâu thuẫn hoặc câu hỏi quan trọng chưa có câu trả lời là tín hiệu rằng hạng mục cần được làm rõ hoặc chia nhỏ. Không nên cố ép những phần chưa chắc chắn vào một tiêu chí chấp nhận có vẻ chính xác.
+Too many rules, hard-to-express rules, conflicting examples, or critical unanswered questions signal that the item needs further clarification or splitting. Never force uncertain parts into fake-precise acceptance criteria.
 
-### 4.3. Dẫn dắt bằng câu hỏi mở
+### 4.3. Leading with Open Questions
 
-Ví dụ những câu hỏi mỗi góc nhìn có thể đặt cho nhau:
+Sample questions each perspective can ask the others:
 
-**Nghiệp vụ hỏi phát triển và kiểm thử:** “Nếu chỉ triển khai hủy trước khi đóng gói, phần nào đủ tạo giá trị?”, “Người dùng cần được thông báo khi hoàn tiền đang chờ không?”
+**Business asks development and testing:** “If we only implement cancellation before packing, is that enough to deliver value?”, “Do users need notifications while a refund is pending?”
 
-**Phát triển hỏi nghiệp vụ:** “Chúng ta lấy trạng thái đóng gói từ đâu?”, “Nếu đơn đổi trạng thái khi yêu cầu đang được xử lý thì quy tắc nào thắng?”, “Chúng ta có thể giảm phạm vi hoàn tiền từng phần ở đợt đầu không?”
+**Development asks business:** “Where is packing status sourced from?”, “If status changes while a cancel request is in flight, which rule wins?”, “Can we defer partial refunds in the first slice?”
 
-**Kiểm thử hỏi cả hai bên:** “Khách không đăng nhập thì sao?”, “Nếu nhấn hủy nhiều lần thì sao?”, “Nếu đơn đã được nhân viên đóng gói thì thông báo thế nào?”, “Dựa vào đâu kiểm tra tiền không bị hoàn hai lần?”
+**Testing asks both:** “What if the customer is not logged in?”, “What if they click cancel repeatedly?”, “If warehouse staff already packed it, what message appears?”, “How do we verify a refund isn’t issued twice?”
 
-Câu hỏi nên hướng tới **hành vi và rủi ro của sản phẩm**; tránh biến cuộc trao đổi thành truy tìm người viết thiếu yêu cầu.
+Questions should target **product behavior and risk**; avoid turning the discussion into blame-hunting over who wrote incomplete requirements.
 
-## 5. Ví dụ xuyên suốt: chức năng hủy đơn hàng
+## 5. End-to-End Example: Order Cancellation Feature
 
-Tình huống dưới đây là **ví dụ giả định**, không phải chính sách áp dụng cho mọi hệ thống thương mại điện tử. Nó cho thấy cách ba góc nhìn cùng làm rõ một user story có nhiều trường hợp biên.
+The scenario below is a **hypothetical example**, not a policy applicable to every e-commerce platform. It demonstrates how three perspectives collaboratively clarify a user story rich in edge cases.
 
-### 5.1. User story ban đầu
+### 5.1. Initial User Story
 
-> Với vai trò là khách hàng đã đặt hàng, tôi muốn hủy đơn trước khi đơn được xử lý giao hàng, để có thể thay đổi quyết định mua mà không phải liên hệ hỗ trợ.
+> As a customer who placed an order, I want to cancel my order before it is processed for delivery, so that I can change my mind without contacting support.
 
-Story này có giá trị dễ hiểu nhưng còn mơ hồ ở khái niệm “được xử lý giao hàng”. Nếu đưa thẳng cho lập trình viên, người đó có thể cho phép hủy mọi đơn chưa ở trạng thái “đã giao”. Kiểm thử có thể hiểu rằng đơn đang đóng gói vẫn được hủy. Nghiệp vụ lại có thể cho rằng hủy chỉ được thực hiện trước khi kho bắt đầu đóng gói.
+This story has clear value but is ambiguous around “processed for delivery.” Handed straight to a developer, they might allow canceling any order not yet marked “delivered.” Testing might assume orders currently being packed can still be canceled. Business might intend cancellation only before the warehouse starts packing.
 
-### 5.2. Cuộc trao đổi mẫu
+### 5.2. Sample Discussion
 
-| Vai trò | Trao đổi | Điều được làm rõ |
+| Role | Discussion | What Was Clarified |
 |---|---|---|
-| **Nghiệp vụ** | “Chúng ta muốn khách tự hủy khi kho chưa bắt đầu đóng gói. Nếu đã bắt đầu đóng gói, họ cần liên hệ hỗ trợ.” | Ranh giới hủy nằm ở **bắt đầu đóng gói**, không phải bàn giao vận chuyển. |
-| **Phát triển** | “Kho và khách có thể thay đổi trạng thái gần cùng lúc. Cần xác định một giao dịch thay đổi trạng thái duy nhất, có xử lý cạnh tranh.” | Cần kiểm soát đồng thời, tránh hai thao tác cùng được chấp nhận. |
-| **Kiểm thử** | “Đơn đã trả tiền được hủy rồi thì hoàn tiền thế nào? Nếu hoàn tiền chậm, khách nhìn thấy trạng thái gì?” | Phải phân biệt hủy đơn thành công với hoàn tiền hoàn tất. |
-| **Nghiệp vụ** | “Trong phạm vi đợt này, cho hủy toàn bộ đơn trước đóng gói, tạo yêu cầu hoàn tiền nếu đã thanh toán; tiền về theo quy trình nhà cung cấp.” | Đợt đầu không xử lý hủy một phần; quy tắc hoàn tiền được xác định. |
-| **Phát triển** | “Nếu khách gửi yêu cầu hai lần, cần tránh tạo hai lệnh hoàn tiền; mã yêu cầu phải xử lý lặp an toàn.” | Cần cơ chế tránh tác động lặp và ghi nhận trạng thái xử lý. |
-| **Kiểm thử** | “Cần kiểm tra người dùng chỉ thao tác trên đơn của mình, trạng thái kho thay đổi cùng lúc và nhà cung cấp hoàn tiền lỗi.” | Có kịch bản quyền truy cập, cạnh tranh và lỗi tích hợp. |
+| **Business** | “We want customers to self-cancel before the warehouse begins packing. Once packing starts, they must contact support.” | Cancellation boundary is **start of packing**, not carrier handover. |
+| **Development** | “Warehouse and customer could change state at almost the same moment. We need a single atomic state transition with concurrency handling.” | Concurrency control is required so two conflicting actions never both succeed. |
+| **Testing** | “When a paid order is canceled, how does refunding work? If refunds are slow, what status does the customer see?” | Must separate order cancellation success from refund completion. |
+| **Business** | “For this slice, allow full-order cancellation before packing and create a refund request if paid; payout follows provider timelines.” | No partial cancellations in slice one; refund rule defined. |
+| **Development** | “If a customer submits twice, we must avoid creating two refund jobs; request handling must be idempotent.” | Need duplicate-prevention mechanism and processing state tracking. |
+| **Testing** | “We need to verify users can only act on their own orders, concurrent warehouse updates, and refund-provider failures.” | Covers authorization, race conditions, and integration failures. |
 
-Sau trao đổi, nhóm thống nhất **quy tắc minh họa**: người đã xác thực chỉ được hủy toàn bộ đơn của mình khi kho chưa bắt đầu đóng gói. Hủy đơn đã thanh toán tạo một yêu cầu hoàn tiền, quá trình hoàn tiền có thể hoàn tất sau. Khi trạng thái kho đã sang “đang đóng gói”, thao tác hủy trực tuyến bị từ chối và người dùng nhận giải thích phù hợp.
+After the discussion, the team agrees on **illustrative rules**: an authenticated user can only cancel their own entire order before packing begins. Canceling a paid order creates one refund request, which may complete asynchronously. Once warehouse status is “packing,” online cancellation is rejected with a helpful explanation.
 
-Nhóm vẫn cần làm rõ với đơn dùng nhiều phương thức thanh toán, đơn có hàng đặc biệt, phí dịch vụ hoặc luật hoàn tiền áp dụng. Nếu ngoài phạm vi đợt đầu, những trường hợp đó phải được **đánh dấu có chủ đích**, không ngầm hiểu rằng chúng đã được hỗ trợ.
+The team still needs clarification on multi-payment-method orders, special items, service fees, or applicable refund laws. If outside slice-one scope, those cases must be **explicitly flagged**, not silently assumed supported.
 
-### 5.3. Bảng ví dụ giúp kiểm tra quy tắc
+### 5.3. Example Table to Verify Rules
 
-| Tình huống | Trạng thái đơn trước thao tác | Người yêu cầu | Kết quả mong đợi |
+| Scenario | Order State Before Action | Requester | Expected Outcome |
 |---|---|---|---|
-| A — Chưa thanh toán, chưa đóng gói | Đã xác nhận, chờ đóng gói | Chủ đơn | Hủy thành công, không tạo lệnh hoàn tiền. |
-| B — Đã thanh toán, chưa đóng gói | Đã thanh toán, chờ đóng gói | Chủ đơn | Hủy thành công, tạo **một** yêu cầu hoàn tiền; hiển thị đang xử lý hoàn tiền nếu chưa có kết quả. |
-| C — Kho đã bắt đầu đóng gói | Đang đóng gói | Chủ đơn | Không hủy qua chức năng này; giải thích lý do và chỉ dẫn cách liên hệ hỗ trợ. |
-| D — Người khác muốn hủy | Bất kỳ | Không phải chủ đơn, không có quyền phù hợp | Không cho phép; không tiết lộ dữ liệu đơn hàng không thuộc quyền truy cập. |
-| E — Gửi yêu cầu hủy lặp | Đã hủy từ yêu cầu trước | Chủ đơn | Trả trạng thái nhất quán; không tạo thêm lệnh hoàn tiền. |
-| F — Kho và khách thao tác đồng thời | Chờ đóng gói ngay trước thao tác | Chủ đơn và nhân viên kho | Chỉ một chuyển trạng thái hợp lệ thành công theo quy tắc đã thiết kế; không xuất hiện đơn vừa đóng gói vừa được hủy thành công. |
+| A — Unpaid, unpacked | Confirmed, awaiting packing | Order owner | Canceled successfully, no refund request created. |
+| B — Paid, unpacked | Paid, awaiting packing | Order owner | Canceled successfully, **one** refund request created; shows refund pending if incomplete. |
+| C — Warehouse started packing | Packing | Order owner | Cannot self-cancel here; explain why and show how to contact support. |
+| D — Different user attempts cancel | Any | Not owner, lacks permission | Rejected; do not leak unauthorized order details. |
+| E — Duplicate cancel request | Already canceled from prior request | Order owner | Return consistent status; do not create another refund request. |
+| F — Warehouse and customer act together | Awaiting packing right before action | Owner and warehouse staff | Only one valid transition succeeds per designed rules; order is never both packed and canceled. |
 
-Ví dụ A–F làm rõ ranh giới nghiệp vụ và rủi ro kỹ thuật. Chúng cũng cung cấp đầu vào cho kiểm thử, nhưng **chưa thay thế toàn bộ chiến lược kiểm thử**, chẳng hạn hiệu năng, bảo mật, lỗi mạng và khả năng tiếp cận.
+Examples A–F clarify business boundaries and technical risks. They also inform testing, though they **do not replace the full testing strategy**, such as performance, security, network errors, and accessibility.
 
-### 5.4. Tiêu chí chấp nhận từ cuộc trao đổi
+### 5.4. Acceptance Criteria from the Discussion
 
-**Acceptance criteria (tiêu chí chấp nhận)** mô tả điều kiện để hạng mục được xem là đáp ứng yêu cầu nghiệp vụ. Có thể viết dưới dạng bảng, câu ngắn hoặc cấu trúc Given–When–Then. Định dạng không quan trọng bằng sự rõ ràng và khả năng kiểm chứng.
+**Acceptance criteria** describe conditions for an item to meet business expectations. They can be written as tables, short statements, or Given–When–Then structure. Format matters less than clarity and verifiability.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Feature: Hủy toàn bộ đơn hàng trước khi kho bắt đầu đóng gói
+Feature: Cancel entire order before warehouse begins packing
 
-  Scenario: Chủ đơn hủy đơn đã thanh toán và chưa đóng gói
-    Given khách hàng đã đăng nhập và sở hữu đơn O-123
-    And đơn O-123 đã thanh toán nhưng kho chưa bắt đầu đóng gói
-    When khách hàng yêu cầu hủy đơn O-123
-    Then đơn được ghi nhận là đã hủy
-    And hệ thống tạo đúng một yêu cầu hoàn tiền
-    And khách hàng thấy trạng thái hoàn tiền đang được xử lý
+  Scenario: Order owner cancels a paid, unpacked order
+    Given customer is logged in and owns order O-123
+    And order O-123 is paid and warehouse has not started packing
+    When customer requests to cancel order O-123
+    Then order is recorded as canceled
+    And the system creates exactly one refund request
+    And customer sees refund status as processing
 
-  Scenario: Kho đã bắt đầu đóng gói
-    Given khách hàng sở hữu đơn O-124
-    And kho đã bắt đầu đóng gói đơn O-124
-    When khách hàng yêu cầu hủy đơn O-124
-    Then hệ thống không hủy đơn
-    And khách hàng thấy lý do và hướng dẫn liên hệ hỗ trợ
+  Scenario: Warehouse has started packing
+    Given customer owns order O-124
+    And warehouse has started packing order O-124
+    When customer requests to cancel order O-124
+    Then the system does not cancel the order
+    And customer sees the reason and instructions to contact support
 
-  Scenario: Khách gửi lại yêu cầu hủy thành công
-    Given đơn O-123 đã được hủy từ một yêu cầu trước
-    And đã có một yêu cầu hoàn tiền tương ứng
-    When khách hàng gửi lại yêu cầu hủy O-123
-    Then hệ thống không tạo yêu cầu hoàn tiền thứ hai
-    And khách hàng nhận được trạng thái hiện tại của đơn
+  Scenario: Customer resends cancel request
+    Given order O-123 was already canceled by a prior request
+    And one corresponding refund request already exists
+    When customer resends cancel request for O-123
+    Then the system does not create a second refund request
+    And customer receives the current order status
 ~~~
 
-Các bước trong ví dụ là mô tả hành vi; không bắt buộc dùng Cucumber hoặc viết tự động hóa theo đúng cú pháp này. Nếu tự động hóa, nhóm cần lựa chọn mức kiểm thử phù hợp và bảo đảm kết quả không phụ thuộc vào dữ liệu thử thiếu ổn định.
+These steps describe behavior; using Cucumber or automating this exact syntax is optional. If automating, choose the right test level and ensure stability independent of brittle test data.
 
-### 5.5. Phân biệt tiêu chí chấp nhận và thiết kế kiểm thử
+### 5.5. Distinguishing Acceptance Criteria from Test Design
 
-Tiêu chí chấp nhận trả lời **“người dùng và nghiệp vụ mong đợi hành vi nào?”**; thiết kế kiểm thử đi sâu vào **“làm thế nào kiểm tra và tìm sai sót của hành vi đó?”**.
+Acceptance criteria answer **“what behavior do users and the business expect?”**; test design goes deeper into **“how do we probe and find flaws in that behavior?”**
 
-Ví dụ, tiêu chí “người không có quyền không thể hủy đơn” có thể dẫn đến nhiều kiểm thử: người dùng chưa đăng nhập, người dùng đăng nhập nhưng thuộc tài khoản khác, mã đơn không tồn tại, dữ liệu truy cập qua API thay vì giao diện, và thông tin trả về không làm lộ dữ liệu cá nhân. Những kiểm thử bổ sung cần bám vào mức rủi ro, không nhất thiết phải ghi từng trường hợp thành tiêu chí nghiệp vụ riêng.
+For example, the criterion “unauthorized users cannot cancel orders” leads to multiple tests: unauthenticated users, logged-in users from another account, nonexistent order IDs, direct API access bypassing the UI, and ensuring error responses do not leak personal data. Such additional checks should follow risk levels without bloating business criteria with every test permutation.
 
-## 6. Xác định đầu ra chung của cuộc trao đổi
+## 6. Defining Shared Outputs of the Discussion
 
-Sau phiên trao đổi, nhóm nên có một **nguồn thông tin chung, ngắn gọn và có thể cập nhật**. Đầu ra không cần thành tài liệu dài nhưng phải giảm được các câu hỏi lặp lại.
+After a session, the team should have a **shared, concise, updatable source of truth**. Outputs need not be lengthy documents, yet must cut down repeated questions.
 
-| Đầu ra | Nội dung tối thiểu | Vì sao hữu ích? |
+| Output | Minimum Content | Why Useful? |
 |---|---|---|
-| **Mục tiêu/story** | Ai cần gì, tại sao, kết quả mong muốn. | Giữ trọng tâm vào giá trị thay vì danh sách thao tác. |
-| **Quy tắc nghiệp vụ** | Điều kiện cho phép, từ chối và các trường hợp đặc biệt. | Tránh lập trình hoặc kiểm thử theo cách hiểu riêng. |
-| **Ví dụ cụ thể** | Đầu vào, trạng thái ban đầu, hành động, kết quả kỳ vọng. | Phát hiện mâu thuẫn và hỗ trợ kiểm chứng. |
-| **Tiêu chí chấp nhận** | Điều kiện có thể kiểm tra để xác nhận hạng mục. | Tạo cơ sở trao đổi và chấp nhận sản phẩm. |
-| **Giả định / câu hỏi mở** | Điều chưa biết, mức ảnh hưởng, ai cần quyết định, thời điểm cần câu trả lời. | Tránh biến bất định thành cam kết ngầm. |
-| **Rủi ro và phụ thuộc** | Hệ thống liên quan, bảo mật, dữ liệu, độ tin cậy, vận hành. | Giúp lập kế hoạch thử nghiệm và chia nhỏ công việc. |
-| **Quyết định đã thống nhất** | Điều được chọn, lý do, phạm vi, người quyết định và thời điểm. | Tránh tranh luận lại do mất ngữ cảnh. |
+| **Goal / story** | Who needs what, why, desired outcome. | Keeps focus on value rather than task lists. |
+| **Business rules** | Conditions for allowing, rejecting, and special cases. | Prevents coding or testing based on private interpretations. |
+| **Concrete examples** | Inputs, initial state, action, expected output. | Reveals contradictions and aids verification. |
+| **Acceptance criteria** | Checkable conditions to confirm item completion. | Aligns development and product acceptance. |
+| **Assumptions / open questions** | Unknowns, impact, decision owner, needed resolution timing. | Stops uncertainties from turning into hidden commitments. |
+| **Risks and dependencies** | Related systems, security, data, reliability, operations. | Guides test planning and work splitting. |
+| **Agreed decisions** | Choice made, rationale, scope, decision maker, and timestamp. | Prevents re-litigating lost context. |
 
-**Quyết định và giả định không giống nhau**: “Đợt đầu chỉ hỗ trợ hủy toàn bộ đơn trước đóng gói” là quyết định phạm vi; “dịch vụ thanh toán sẽ trả kết quả trong vài giây” là giả định cần kiểm chứng. Hai thông tin nên được ghi riêng.
+**Decisions and assumptions are not the same**: “Slice one supports only full cancellation before packing” is a scope decision; “the payment service returns within a few seconds” is an unverified assumption. Keep them separate.
 
-### 6.1. Mẫu ghi nhận gọn cho một hạng mục
+### 6.1. Compact Record Template for an Item
 
 ~~~text
-Story: Khách hàng tự hủy toàn bộ đơn trước khi kho đóng gói
-Outcome mong muốn: Giảm yêu cầu liên hệ hỗ trợ để hủy đơn hợp lệ
-Quy tắc đã chốt:
-  - Chủ đơn được hủy khi trạng thái kho chưa bắt đầu đóng gói
-  - Đơn đã trả tiền tạo một yêu cầu hoàn tiền
-  - Thao tác lặp không tạo thêm yêu cầu hoàn tiền
-Ví dụ: A, B, C, D, E, F (xem bảng đã thống nhất)
-Tiêu chí chấp nhận: Hành vi hủy, từ chối, quyền truy cập, xử lý lặp
-Câu hỏi mở: Hoàn tiền qua nhiều phương thức thanh toán
-Quyết định phạm vi: Hủy từng phần và hoàn tiền phức hợp để backlog sau
-Phụ thuộc: Hệ thống kho và cổng thanh toán
-Người giải đáp câu hỏi mở: Đại diện nghiệp vụ thanh toán
+Story: Customer self-cancels entire order before warehouse packing
+Desired outcome: Reduce support contacts for valid order cancellations
+Agreed rules:
+  - Order owner may cancel when warehouse has not started packing
+  - Paid orders generate a single refund request
+  - Duplicate requests do not generate extra refund requests
+Examples: A, B, C, D, E, F (see agreed table)
+Acceptance criteria: Cancel behavior, rejection, authorization, idempotency
+Open question: Partial refunds across multiple payment methods
+Scope decision: Partial cancellation and split refunds moved to backlog
+Dependencies: Warehouse system and payment gateway
+Open question owner: Payment operations representative
 ~~~
 
-Với hệ thống quản lý công việc, nhóm có thể đính kèm hoặc liên kết thông tin trên cùng một hạng mục backlog. Không nhất thiết lập thêm một kho tài liệu mới nếu các quyết định đã dễ tìm, được quản lý thay đổi và hiển thị cho người liên quan.
+With work-tracking tools, attach or link this directly on the backlog item. Do not spin up a separate documentation repository if decisions are already searchable, versioned, and visible to stakeholders.
 
-## 7. Trao đổi trong suốt vòng đời của yêu cầu
+## 7. Discussions Throughout the Requirement Lifecycle
 
-Ba góc nhìn cần cộng tác **trước, trong và sau khi phát triển**, với mức độ và nhịp phù hợp.
+The three perspectives collaborate **before, during, and after development**, at an intensity and cadence suited to each stage.
 
-| Thời điểm | Câu hỏi chính | Hoạt động gợi ý |
+| Stage | Core Question | Suggested Activity |
 |---|---|---|
-| **Khám phá vấn đề** | Nhu cầu có thật không? Giá trị cho ai? | Nghiệp vụ đưa bối cảnh, kỹ thuật và kiểm thử tham gia đánh giá tính khả thi và rủi ro sớm. |
-| **Làm rõ backlog** | Phạm vi nào đủ nhỏ và đủ rõ để bắt đầu? | Trao đổi Three Amigos, ví dụ, tiêu chí chấp nhận, phụ thuộc và câu hỏi còn mở. |
-| **Chuẩn bị triển khai** | Môi trường, dữ liệu, giao diện tích hợp và phương án kiểm tra đã sẵn sàng đến đâu? | Chốt các giả định có tác động lớn, phân chia công việc, thiết lập cách kiểm chứng. |
-| **Trong lúc phát triển** | Có phát hiện mới làm thay đổi hành vi mong đợi không? | Trao đổi ngắn theo vấn đề, cập nhật ví dụ, kiểm thử liên tục, hỏi ngay khi mâu thuẫn. |
-| **Trước khi xem là hoàn thành** | Có đáp ứng tiêu chí và Definition of Done? | Xem kết quả kiểm thử, hành vi thực tế và rủi ro còn lại; xử lý lỗi và ngoại lệ quan trọng. |
-| **Sau khi bàn giao** | Người dùng có đạt kết quả mong muốn không? | Thu phản hồi, quan sát chỉ số, đưa phát hiện về backlog và cải tiến cách phối hợp. |
+| **Problem discovery** | Is the need real? Value for whom? | Business gives context; engineering and testing join early feasibility and risk checks. |
+| **Backlog refinement** | What scope is small and clear enough to start? | Three Amigos discussion, examples, acceptance criteria, dependencies, open questions. |
+| **Implementation prep** | Are environments, data, integration contracts, and test plans ready? | Settle high-impact assumptions, split tasks, set up verification. |
+| **During development** | Did new findings change expected behavior? | Short issue-focused chats, update examples, continuous testing, flag conflicts immediately. |
+| **Before calling done** | Do criteria and Definition of Done hold? | Review test results, actual behavior, and remaining risks; address critical bugs and exceptions. |
+| **Post-delivery** | Did users achieve the intended outcome? | Gather feedback, observe metrics, feed insights back to backlog, improve collaboration. |
 
-Không nên đợi đến cuối Sprint mới hỏi nghiệp vụ về một quy tắc đang chặn lập trình. Ngược lại, không phải mọi câu hỏi đều cần một cuộc họp lớn. Nhóm có thể quyết định ngay trong trao đổi hai hoặc ba người, sau đó ghi lại kết luận tại nơi mọi người có thể tìm.
+Never wait until the end of the Sprint to ask business about a blocking rule. Conversely, not every question requires a big meeting. Two or three people can decide on the spot and post the conclusion where everyone can find it.
 
-### 7.1. Definition of Ready và Definition of Done
+### 7.1. Definition of Ready and Definition of Done
 
-Một số nhóm dùng **Definition of Ready (DoR)** như bộ tiêu chí giúp xem một hạng mục đã đủ thông tin để bắt đầu hay chưa: mục tiêu rõ, có ví dụ cơ bản, phụ thuộc quan trọng được nhận diện, phạm vi phù hợp. DoR là **thực hành tùy chọn**, không phải thành phần bắt buộc của Scrum. Nếu dùng quá cứng nhắc, nó có thể trở thành cổng phê duyệt khiến nhóm không dám bắt đầu các công việc khám phá còn bất định.
+Some teams use a **Definition of Ready (DoR)** as criteria to check whether an item has enough detail to begin: clear goal, basic examples, key dependencies identified, appropriate size. DoR is an **optional practice**, not a required Scrum component. Used too rigidly, it becomes an approval gate that stops teams from starting exploratory, uncertain work.
 
-**Definition of Done (DoD)** xác định tiêu chuẩn chất lượng chung của Increment đã hoàn thành. Với hạng mục hủy đơn, nó có thể liên quan đến kiểm thử tự động cho quy tắc cốt lõi, tích hợp đã kiểm tra, quyền truy cập, ghi nhận sự kiện cần thiết, khả năng triển khai và tài liệu vận hành phù hợp. Một câu chuyện có tiêu chí chấp nhận đạt nhưng vẫn còn lỗi tích hợp nghiêm trọng chưa đáp ứng DoD thì chưa thể xem là Done.
+**Definition of Done (DoD)** defines shared quality standards for a completed Increment. For order cancellation, it may cover automated tests for core rules, verified integrations, access control, required event logging, deployability, and appropriate operational docs. A story passing acceptance criteria while still carrying severe integration bugs fails DoD and cannot be considered Done.
 
-Tiêu chí chấp nhận nói về **hành vi riêng của hạng mục**; DoD nói về **tiêu chuẩn chất lượng chung của phần mềm hoàn thành**. Chúng bổ sung cho nhau.
+Acceptance criteria address **item-specific behavior**; DoD addresses **overall software quality standards**. They complement each other.
 
-## 8. Kiểm thử sớm và liên tục: “shift left” theo hướng cộng tác
+## 8. Early and Continuous Testing: Collaborative “Shift Left”
 
-Đưa hoạt động kiểm thử sớm vào quá trình phát triển không có nghĩa chỉ giao cho kiểm thử viên thêm nhiệm vụ. Mục tiêu là các thành viên cùng chủ động làm rõ hành vi và kiểm soát rủi ro **trước khi lỗi được tạo ra hoặc lan rộng**.
+Moving testing earlier in development does not mean piling extra tasks onto testers alone. The aim is for all members to clarify behavior and manage risks proactively **before defects are created or spread**.
 
-### 8.1. Việc cần làm trước khi viết mã
+### 8.1. Actions Before Coding
 
-- Hỏi lại các khái niệm nghiệp vụ mơ hồ: “đã gửi”, “hợp lệ”, “ngay lập tức”, “thành công”.
-- Tìm trường hợp biên: giá trị rỗng, trạng thái chuyển tiếp, dữ liệu không nhất quán, yêu cầu lặp.
-- Làm rõ quyền truy cập, tính riêng tư, khả năng tiếp cận và yêu cầu phi chức năng phù hợp.
-- Xác định khả năng tạo dữ liệu thử và quan sát kết quả khi tích hợp với dịch vụ khác.
-- Đề xuất phần việc nhỏ nhất có thể kiểm tra nhưng vẫn mang lại giá trị.
+- Challenge ambiguous business terms: “submitted,” “valid,” “immediately,” “successful.”
+- Hunt for edge cases: empty values, transition states, inconsistent data, duplicate requests.
+- Clarify authorization, privacy, accessibility, and appropriate non-functional needs.
+- Check ability to prepare test data and observe outcomes across integrated services.
+- Propose the smallest testable slice that still delivers value.
 
-### 8.2. Việc cần làm trong khi phát triển
+### 8.2. Actions During Development
 
-- Người phát triển và kiểm thử viên phối hợp kiểm tra hành vi mới từ sớm, không đợi gộp toàn bộ tính năng.
-- Kiểm thử tự động được áp dụng nơi có giá trị: quy tắc nghiệp vụ, hợp đồng API, luồng tích hợp quan trọng và lỗi hồi quy đã biết.
-- Kiểm thử khám phá được dùng để tìm các hành vi chưa có trong ví dụ ban đầu.
-- Kết quả phát hiện được phản hồi ngay cho nghiệp vụ nếu liên quan tới quyết định quy tắc.
-- Nhóm kiểm tra luồng lỗi và khôi phục, không chỉ đường đi “thành công”.
+- Developers and testers pair to inspect new behavior early instead of waiting for full feature merges.
+- Apply test automation where valuable: business rules, API contracts, key integration flows, known regressions.
+- Use exploratory testing to uncover behaviors missed in initial examples.
+- Feed findings straight back to business if rule decisions are affected.
+- Verify failure and recovery paths, not just the “happy path.”
 
-### 8.3. Chọn mức kiểm tra phù hợp
+### 8.3. Choosing the Right Verification Level
 
-Trong ví dụ hủy đơn:
+In the order cancellation example:
 
-| Rủi ro | Kiểu kiểm tra có thể dùng | Ai cần phối hợp? |
+| Risk | Potential Test Type | Who Collaborates? |
 |---|---|---|
-| Quy tắc hủy theo trạng thái sai | Kiểm thử đơn vị hoặc lớp nghiệp vụ với các trạng thái. | Nghiệp vụ xác nhận quy tắc; phát triển và kiểm thử thiết kế trường hợp. |
-| Tạo hai yêu cầu hoàn tiền | Kiểm thử xử lý lặp và tích hợp, có thể mô phỏng yêu cầu đồng thời. | Phát triển, kiểm thử, nhóm thanh toán khi cần. |
-| Không đồng bộ trạng thái kho | Kiểm thử tích hợp/hợp đồng và tình huống cạnh tranh phù hợp. | Phát triển, kiểm thử, nhóm kho. |
-| Người dùng hủy đơn của người khác | Kiểm tra phân quyền qua API và giao diện. | Phát triển, kiểm thử, chuyên gia bảo mật nếu cần. |
-| Trạng thái hoàn tiền khó hiểu | Kiểm thử luồng người dùng và nội dung thông báo. | Nghiệp vụ, thiết kế, kiểm thử và người dùng đại diện. |
-| Phát hành gây lỗi luồng đơn hiện có | Bộ kiểm thử hồi quy phù hợp và theo dõi sau phát hành. | Cả nhóm cùng chịu trách nhiệm về chất lượng. |
+| Incorrect state-based cancellation rule | Unit or domain-layer tests across states. | Business confirms rules; dev and test design cases. |
+| Creating two refund requests | Idempotency and integration tests, simulating concurrent requests. | Dev, test, and payment team as needed. |
+| Out-of-sync warehouse status | Integration/contract tests and race-condition checks. | Dev, test, and warehouse team. |
+| User canceling someone else’s order | Authorization checks via both API and UI. | Dev, test, security specialist if needed. |
+| Confusing refund status | User-flow and copy usability checks. | Business, design, test, representative users. |
+| Release breaking existing order flows | Appropriate regression suite and post-release monitoring. | Whole team shares quality ownership. |
 
-Không phải mọi kịch bản đều cần tự động hóa giao diện đầu cuối. Nhóm nên chọn mức kiểm thử có khả năng phát hiện rủi ro hiệu quả, dễ duy trì và cho phản hồi đủ nhanh.
+Not every scenario needs end-to-end UI automation. Pick the test level that catches risk effectively, stays maintainable, and gives fast feedback.
 
-## 9. Xử lý khi yêu cầu thay đổi hoặc các bên bất đồng
+## 9. Handling Changing Requirements or Disagreements
 
-Agile khuyến khích phản hồi với thay đổi, nhưng thay đổi cần được **đánh giá có chủ đích**. Mục tiêu của trao đổi là ra quyết định dựa trên giá trị, rủi ro và năng lực, không phải mặc định nhận mọi yêu cầu mới hoặc bảo vệ tài liệu cũ bằng mọi giá.
+Agile welcomes responding to change, yet changes need **deliberate evaluation**. Discussions aim to decide based on value, risk, and capacity—not blindly accepting every new request or defending outdated specs at all costs.
 
-### 9.1. Khi có yêu cầu thay đổi
+### 9.1. When a Change Request Arrives
 
-Giả sử giữa quá trình làm chức năng hủy đơn, bộ phận kinh doanh đề nghị cho khách hủy **một phần đơn đã thanh toán**. Điều đó có thể ảnh hưởng quy tắc hoàn tiền, giá khuyến mại, tồn kho, phí vận chuyển và báo cáo kế toán.
+Suppose mid-way through building cancellation, business asks to let customers cancel **part of a paid order**. That affects refund rules, promo discounts, inventory, shipping fees, and accounting reports.
 
-Nhóm có thể thực hiện trình tự ngắn:
+The team can follow a short sequence:
 
-1. **Làm rõ động cơ:** người dùng nào cần hủy từng phần, vấn đề hiện tại nghiêm trọng đến đâu?
-2. **Đánh giá tác động:** quy tắc nào, tích hợp nào, kiểm thử nào và lịch bàn giao nào bị ảnh hưởng?
-3. **So sánh lựa chọn:** làm ngay, chia thành thử nghiệm riêng, hoãn vào backlog hoặc điều chỉnh phạm vi hiện tại.
-4. **Ra quyết định với người có thẩm quyền:** Product Owner hoặc người chịu trách nhiệm ưu tiên phối hợp với các bên cần thiết.
-5. **Cập nhật thông tin chung:** story, tiêu chí chấp nhận, ví dụ, câu hỏi mở, thử nghiệm và dự báo liên quan.
+1. **Clarify motivation:** which users need partial cancellation, and how severe is the current pain?
+2. **Assess impact:** which rules, integrations, tests, and delivery timelines are affected?
+3. **Compare options:** build now, run a separate experiment, defer to backlog, or adjust current scope.
+4. **Decide with authorized owners:** Product Owner or prioritization owner alongside needed stakeholders.
+5. **Update shared artifacts:** story, acceptance criteria, examples, open questions, tests, and forecasts.
 
-Trong Scrum, khi có thông tin mới trong Sprint, Developers và Product Owner có thể làm rõ và thương lượng phạm vi mà vẫn bảo vệ **Sprint Goal**. Trong Kanban, nhóm áp dụng quy tắc ưu tiên và chính sách xử lý công việc khẩn cấp; thay đổi không đồng nghĩa với mở vô hạn hạng mục đang làm.
+In Scrum, when new insights arise mid-Sprint, Developers and the Product Owner clarify and negotiate scope while protecting the **Sprint Goal**. In Kanban, teams apply prioritization policies and expedited-work rules; adapting does not mean uncapping work in progress.
 
-### 9.2. Khi hai góc nhìn không thống nhất
+### 9.2. When Perspectives Disagree
 
-Ví dụ: nghiệp vụ muốn thông báo “Hủy đơn thành công” ngay khi khách nhấn nút; kiểm thử cho rằng thông điệp đó sai nếu máy chủ chưa ghi nhận; phát triển cho biết hoàn tiền có thể xử lý bất đồng bộ.
+Example: business wants a “Order canceled successfully” toast immediately on click; testing argues that is false if the server has not recorded it; development notes refunds process asynchronously.
 
-Thay vì tranh luận ai “đúng hơn”, nhóm trở lại hai câu hỏi:
+Rather than arguing who is “more right,” return to two questions:
 
-- **Sự thật nghiệp vụ nào cần được bảo đảm?** Đơn chỉ được coi là đã hủy khi hệ thống ghi nhận việc hủy hợp lệ.
-- **Người dùng cần biết gì tại mỗi trạng thái?** Hủy đã thành công, còn hoàn tiền vẫn đang xử lý; nếu hủy thất bại thì không được thông báo thành công.
+- **What business truth must hold?** An order is canceled only once the system commits a valid cancellation.
+- **What must the user know at each state?** Cancellation succeeded while refund is processing; if cancellation failed, never report success.
 
-Từ đó, các bên có thể thống nhất nội dung hiển thị và tiêu chí chấp nhận phù hợp với trạng thái hệ thống. **Ví dụ cụ thể giúp chuyển bất đồng trừu tượng thành quyết định có thể kiểm tra.**
+From there, all sides agree on accurate copy and verifiable criteria aligned with system state. **Concrete examples turn abstract disagreements into testable decisions.**
 
-### 9.3. Quản lý câu hỏi chưa có lời giải
+### 9.3. Managing Unresolved Questions
 
-Với câu hỏi quan trọng chưa được quyết định, nên ghi lại:
+For critical undecided questions, record:
 
-| Trường thông tin | Ví dụ |
+| Field | Example |
 |---|---|
-| Câu hỏi | Hệ thống hỗ trợ hoàn tiền một phần qua thẻ và ví điện tử ở giai đoạn nào? |
-| Rủi ro nếu bỏ ngỏ | Có thể triển khai luồng hủy sai phạm vi hoặc tính tiền không chính xác. |
-| Người quyết định/cung cấp bằng chứng | Người phụ trách sản phẩm và chuyên gia thanh toán. |
-| Hạn cần giải đáp | Trước khi bắt đầu hạng mục hoàn tiền một phần. |
-| Tạm thời xử lý | Đưa hủy một phần ngoài phạm vi Increment đầu tiên. |
+| Question | In which phase will partial refunds support both cards and e-wallets? |
+| Risk if left open | May implement wrong cancellation scope or miscalculate amounts. |
+| Decision / evidence owner | Product lead and payment specialist. |
+| Needed by | Before starting the partial-refund item. |
+| Interim handling | Exclude partial cancellation from the first Increment. |
 
-Không cần viết tài liệu dài, nhưng phải tránh tình trạng mỗi người tự giả định một câu trả lời rồi phát triển theo hướng khác nhau.
+No long documents needed, just avoid everyone silently assuming a different answer and building in conflicting directions.
 
-## 10. Tổ chức trao đổi hiệu quả khi làm việc phân tán
+## 10. Effective Collaboration in Distributed Teams
 
-Nhóm làm việc từ xa hoặc nhiều múi giờ càng cần một nơi lưu thông tin dễ tìm và một quy tắc phản hồi phù hợp.
+Remote or multi-time-zone teams rely even more on searchable shared records and clear response norms.
 
-- **Ghi quyết định gần nơi thực hiện công việc:** ví dụ gắn với user story, tiêu chí chấp nhận và liên kết tới thảo luận liên quan.
-- **Dùng trao đổi bất đồng bộ cho câu hỏi đơn giản:** mô tả rõ bối cảnh, điều cần quyết định, ví dụ cụ thể và thời điểm cần trả lời.
-- **Chuyển sang thảo luận trực tiếp khi cần:** nếu có nhiều giả định, tranh luận kéo dài, ảnh hưởng hệ thống hoặc liên quan nhiều vai trò.
-- **Kết thúc bằng kết luận có thể tra cứu:** điều gì đã thống nhất, điều gì vẫn mở, ai cần làm gì và có tác động nào đến backlog.
-- **Tránh thông tin nằm trong tin nhắn riêng:** một quyết định thay đổi hành vi hệ thống cần được chia sẻ cho người phát triển và kiểm thử liên quan.
+- **Keep decisions close to the work:** attach to user stories, acceptance criteria, and link relevant threads.
+- **Use async communication for simple questions:** state context, decision needed, concrete example, and needed response time.
+- **Switch to live discussion when needed:** if assumptions pile up, debates drag out, systems interconnect heavily, or many roles are involved.
+- **Close with searchable conclusions:** what was agreed, what stays open, who owns next steps, and backlog impact.
+- **Avoid burying decisions in private DMs:** any decision changing system behavior must be visible to relevant developers and testers.
 
-Một cuộc họp thành công không phải cuộc họp dài nhất hay có nhiều người tham dự nhất. Nó tạo ra **quyết định hoặc hiểu biết mới**, giúp công việc tiếp tục với ít rủi ro hiểu nhầm hơn.
+A successful meeting is neither the longest nor the most crowded. It produces **decisions or new insights**, allowing work to move ahead with lower misunderstanding risk.
 
-### 10.1. Ví dụ cấu trúc phiên trao đổi ngắn
+### 10.1. Sample Structure for a Short Clarification Session
 
-Với một user story có phạm vi vừa, nhóm có thể thử lịch trình minh họa dưới đây. Thời lượng chỉ mang tính gợi ý, tùy độ phức tạp và số câu hỏi thực tế.
+For a medium-sized user story, the team can try this illustrative agenda. Durations are guidelines depending on complexity and open questions.
 
-| Phần | Nội dung | Đầu ra |
+| Segment | Focus | Output |
 |---|---|---|
-| 5 phút | Nghiệp vụ trình bày người dùng, vấn đề và giá trị mong muốn. | Mục tiêu và phạm vi sơ bộ được hiểu chung. |
-| 10 phút | Ba bên nêu quy tắc và minh họa trường hợp thông thường. | Các ví dụ chính, hành vi mong đợi. |
-| 10 phút | Tìm trường hợp biên, phụ thuộc và rủi ro; phát triển và kiểm thử đặt câu hỏi. | Tiêu chí chấp nhận, câu hỏi chưa rõ và rủi ro được ghi. |
-| 5 phút | Chốt việc có thể bắt đầu, việc cần chia nhỏ, người phụ trách giải đáp. | Quyết định và bước tiếp theo. |
+| 5 min | Business presents user, problem, and desired value. | Shared goal and rough scope. |
+| 10 min | All three perspectives review rules and normal cases. | Core examples and expected behavior. |
+| 10 min | Probe edges, dependencies, and risks; dev and test ask questions. | Acceptance criteria, open questions, and risks logged. |
+| 5 min | Agree what can start, what to split, and question owners. | Decision and next steps. |
 
-Nếu cuộc trao đổi cho thấy hạng mục quá lớn, đừng kéo dài chỉ để “chốt cho xong”. Hãy chia nhỏ công việc hoặc xác định thử nghiệm kỹ thuật/nghiệp vụ cần làm trước.
+If discussion reveals the item is too big, do not drag the meeting out just to “force closure.” Split the work or define a technical/business experiment first.
 
-## 11. Đo lường chất lượng phối hợp và cải tiến
+## 11. Measuring Collaboration Quality and Improving
 
-Hiệu quả trao đổi cần được xem qua **tác động lên công việc**, không chỉ số lượng cuộc họp, số comment hoặc số kịch bản kiểm thử. Các chỉ số sau giúp nhóm đặt câu hỏi cải tiến:
+Discussion effectiveness should be judged by **impact on work**, not meeting count, comment count, or test-case volume. These signals prompt improvement questions:
 
-| Tín hiệu | Cần quan sát | Cách diễn giải thận trọng |
+| Signal | What to Watch | Cautious Interpretation |
 |---|---|---|
-| **Thời gian bị chặn vì thiếu quyết định** | Hạng mục chờ bao lâu để có quy tắc hoặc thông tin cần thiết? | Chờ lâu có thể cần mời đúng người sớm hơn hoặc rõ quyền quyết định. |
-| **Công việc phải làm lại do hiểu sai yêu cầu** | Bao nhiêu thay đổi phát sinh vì thiếu thống nhất hành vi? | Tỷ lệ tăng có thể cho thấy ví dụ và tiêu chí chấp nhận chưa đủ rõ. |
-| **Lỗi lọt ra sau bàn giao** | Lỗi nghiệp vụ, tích hợp, quyền truy cập có lặp lại không? | Xem nguyên nhân cụ thể thay vì quy lỗi cho riêng kiểm thử. |
-| **Cycle time và work item age** | Một hạng mục mất bao lâu từ lúc bắt đầu đến lúc hoàn thành, và việc nào đang già đi bất thường? | Tắc nghẽn có thể ở yêu cầu, kiểm thử, tích hợp hoặc phối hợp ngoài nhóm. |
-| **Tỷ lệ hạng mục quay lại bước làm rõ** | Khi đang thực hiện, có nhiều câu hỏi quan trọng mới xuất hiện không? | Không phải mọi câu hỏi mới là thất bại; xem câu hỏi nào đáng lẽ được phát hiện sớm. |
-| **Phản hồi người dùng** | Phần mềm có thực sự giúp người dùng đạt kết quả mong muốn không? | Hoàn thành đúng tiêu chí ban đầu vẫn có thể cần điều chỉnh nếu giá trị chưa đạt. |
+| **Blocked time waiting for decisions** | How long do items wait for rules or missing info? | Long waits may mean inviting the right people earlier or clarifying decision authority. |
+| **Rework from misunderstood requirements** | How many changes stemmed from misaligned behavior expectations? | Rising rework may mean examples and acceptance criteria lacked clarity. |
+| **Escaped defects post-delivery** | Are business, integration, or authorization bugs repeating? | Investigate root causes instead of blaming testing alone. |
+| **Cycle time and work item age** | How long from start to finish, and which items are aging unusually? | Bottlenecks may sit in requirements, testing, integration, or external coordination. |
+| **Rate of items bouncing back to clarification** | Do major new questions keep surfacing mid-build? | Not every new question is failure; inspect which ones should have been caught early. |
+| **User feedback** | Does the software actually help users achieve desired outcomes? | Passing initial criteria may still need adjustment if value falls short. |
 
-Ví dụ, nếu nhiều hạng mục chỉ bị chặn khi bắt đầu kiểm thử tích hợp, nhóm có thể thử mời người hiểu hệ thống phụ thuộc vào buổi làm rõ và chuẩn bị dữ liệu thử sớm hơn. Sau vài chu kỳ, xem số trường hợp bị chặn, thời gian chờ và lỗi tích hợp có thay đổi hay không.
+For instance, if many items stall only at integration testing, try inviting the dependent system’s owner to refinement and preparing test data earlier. After a few cycles, check whether blocked counts, wait times, and integration bugs changed.
 
-Các chỉ số không nên biến thành bảng xếp hạng cá nhân hoặc công cụ gây áp lực buộc mọi người báo “không có vấn đề”. Khi nhóm an toàn để nêu câu hỏi và rủi ro, họ có cơ hội phát hiện và giải quyết vấn đề sớm hơn.
+Metrics must never become individual leaderboards or pressure tools forcing everyone to report “no issues.” When a team feels safe raising questions and risks, they catch and fix problems much sooner.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-| Cách làm dễ gây vấn đề | Tác động | Thử cải thiện |
+| Pitfall | Impact | Improvement |
 |---|---|---|
-| Nghiệp vụ chỉ đưa một danh sách tính năng rồi rời khỏi quá trình. | Các quyết định ngầm được giao cho người triển khai; kết quả dễ lệch nhu cầu. | Cung cấp mục tiêu, ví dụ và người có thể trả lời câu hỏi khi phát sinh. |
-| Kiểm thử chỉ tham gia khi “code xong”. | Ngoại lệ và ranh giới được phát hiện quá muộn. | Mời góc nhìn kiểm thử ngay khi làm rõ hạng mục nhiều rủi ro. |
-| Phát triển chỉ hỏi thông số kỹ thuật mà không hiểu giá trị. | Dễ tối ưu sai thứ tự ưu tiên hoặc xây giải pháp phức tạp không cần thiết. | Mở đầu bằng vấn đề và outcome của người dùng. |
-| Story rất lớn nhưng vẫn cố “chốt” trong một buổi. | Nhiều giả định bị che giấu, ước lượng thiếu tin cậy. | Chia nhỏ theo lát giá trị hoặc thử nghiệm giảm bất định. |
-| Tiêu chí chấp nhận chỉ ghi “hoạt động đúng”. | Không đủ để thống nhất hoặc kiểm tra. | Thêm ví dụ cho trường hợp thông thường, biên và lỗi. |
-| Viết hàng trăm bước kiểm thử mà không có quy tắc và mục tiêu. | Nặng bảo trì, khó nhìn thấy hành vi quan trọng. | Trước tiên chốt quy tắc và ví dụ; thiết kế kiểm thử theo rủi ro. |
-| Câu trả lời nằm trong cuộc trò chuyện riêng, không cập nhật backlog. | Người khác tiếp tục làm theo hiểu biết cũ. | Ghi quyết định và cập nhật tiêu chí chấp nhận tại nơi làm việc chung. |
-| Mọi thay đổi đều bổ sung ngay vào phạm vi đang làm. | Mất tập trung, công việc dang dở tăng, khó bàn giao. | Đánh giá giá trị, chi phí, rủi ro và thương lượng thứ tự ưu tiên. |
-| Dùng cuộc họp làm cổng phê duyệt hình thức. | Tăng thời gian chờ nhưng không giảm bất định. | Chỉ họp khi cần trao đổi để ra quyết định; dùng cách bất đồng bộ khi đủ. |
-| Coi người kiểm thử là người duy nhất chịu trách nhiệm chất lượng. | Thiếu phối hợp từ lúc định nghĩa đến khi vận hành. | Cả nhóm cùng tạo Increment đạt chất lượng; phân rõ đóng góp theo chuyên môn. |
+| Business drops a feature list and leaves the process. | Implicit decisions fall to builders; results drift from real needs. | Supply goals, examples, and accessible contacts when questions arise. |
+| Testing joins only when “coding is done.” | Edge cases and boundaries are discovered too late. | Include testing perspective early when clarifying risky items. |
+| Development asks only for technical specs without understanding value. | Easy to optimize wrong priorities or over-engineer solutions. | Start with user problem and outcome. |
+| Trying to “lock down” a huge story in one meeting. | Hidden assumptions and unreliable estimates. | Split into value slices or uncertainty-reducing experiments. |
+| Acceptance criteria merely say “works properly.” | Insufficient for alignment or verification. | Add examples for normal, boundary, and error paths. |
+| Writing hundreds of test steps without rules or goals. | Heavy maintenance, obscuring key behavior. | Align on rules and examples first; design risk-based tests. |
+| Answers stay in private chats without updating the backlog. | Others keep working off stale understanding. | Record decisions and update acceptance criteria in shared workspaces. |
+| Immediately stuffing every change into current work. | Lost focus, rising WIP, delayed delivery. | Assess value, cost, risk, and negotiate priority order. |
+| Using meetings as rubber-stamp approval gates. | Adds wait time without reducing uncertainty. | Meet only when live alignment is needed for decisions; use async otherwise. |
+| Treating testers as solely responsible for quality. | Siloed handoffs from definition through operations. | Whole team builds quality Increments; clarify specialist contributions. |
 
-## 13. Áp dụng trong Scrum, Kanban và XP
+## 13. Applying Across Scrum, Kanban, and XP
 
-### Với Scrum
+### With Scrum
 
-**Product Backlog refinement** là hoạt động làm rõ và chia nhỏ các Product Backlog Item; Scrum không quy định một cuộc họp Three Amigos cố định. Nhóm có thể dùng trao đổi ba góc nhìn trong quá trình refinement để làm rõ ví dụ, tiêu chí và phụ thuộc.
+**Product Backlog refinement** is the ongoing activity of clarifying and breaking down Product Backlog Items; Scrum does not mandate a fixed Three Amigos meeting. Teams can use three-perspective conversations during refinement to clarify examples, criteria, and dependencies.
 
-Khi Sprint bắt đầu, Developers lập kế hoạch hướng tới **Sprint Goal**; nếu phát hiện quy tắc mới trong Sprint, nhóm trao đổi ngay để điều chỉnh kế hoạch, thương lượng phạm vi với Product Owner khi cần. **Sprint Review** tạo cơ hội kiểm tra Increment cùng bên liên quan và cập nhật backlog theo phản hồi, còn **Sprint Retrospective** giúp cải thiện cách phối hợp.
+Once a Sprint begins, Developers plan toward the **Sprint Goal**; if new rules surface mid-Sprint, they collaborate immediately to adapt the plan and negotiate scope with the Product Owner as needed. **Sprint Review** creates space to inspect the Increment with stakeholders and adapt the backlog, while **Sprint Retrospective** improves how the team collaborates.
 
-### Với Kanban
+### With Kanban
 
-Kanban phù hợp với luồng công việc liên tục. Nhóm có thể thể hiện rõ các trạng thái như **cần làm rõ**, **sẵn sàng xử lý**, **đang làm**, **đang kiểm tra**, **hoàn thành**, cùng chính sách chuyển trạng thái và giới hạn WIP phù hợp.
+Kanban fits continuous workflows. Teams can make states explicit—such as **needs clarification**, **ready**, **in progress**, **verifying**, **done**—along with transition policies and appropriate WIP limits.
 
-Khi có việc chờ câu trả lời từ nghiệp vụ, cần nhìn thấy điểm nghẽn trên bảng. Nhóm nên chủ động giải quyết hạng mục đang chờ thay vì liên tục mở thêm việc mới. Các thước đo dòng công việc hỗ trợ nhận biết nơi trao đổi chậm hoặc thiếu quyết định.
+When items await business answers, bottlenecks become visible on the board. The team should proactively unblock waiting items instead of constantly starting new work. Flow metrics help pinpoint where communication slows or decisions stall.
 
-### Với Extreme Programming (XP)
+### With Extreme Programming (XP)
 
-XP coi phản hồi nhanh và chất lượng kỹ thuật là nền tảng. **Thực hành cùng làm rõ ví dụ** kết hợp với TDD, lập trình cặp, tích hợp liên tục và kiểm thử tự động có thể giảm khoảng cách giữa yêu cầu và phần mềm chạy được.
+XP treats fast feedback and technical quality as foundational. **Collaborative example clarification** paired with TDD, pair programming, continuous integration, and automated testing shrinks the gap between requirements and working software.
 
-Nhóm vẫn cần trao đổi về giá trị và quy tắc nghiệp vụ, không nên coi bộ kiểm thử tự động là đủ để chứng minh người dùng đã nhận được kết quả họ cần.
+Teams still must discuss business value and rules, never assuming a passing automated test suite proves users achieved their desired outcome.
 
-Ba cách tiếp cận có thể bổ sung cho nhau khi phù hợp: Scrum giúp tạo nhịp mục tiêu và phản hồi, Kanban giúp nhìn thấy dòng công việc và điểm tắc, XP củng cố khả năng thay đổi mã an toàn. **Cuộc trao đổi liên chức năng phục vụ sự hiểu biết chung**, không phụ thuộc tên phương pháp mà nhóm sử dụng.
+All three approaches complement one another when appropriate: Scrum gives cadence for goals and feedback, Kanban exposes flow and bottlenecks, and XP strengthens safe code evolution. **Cross-functional conversation serves shared understanding**, regardless of which methodology name the team uses.
 
-## 14. Danh sách kiểm tra để tự áp dụng
+## 14. Self-Assessment Checklist
 
-Trước khi bắt đầu thực hiện một hạng mục có rủi ro hoặc chưa rõ, nhóm có thể tự hỏi:
+Before starting work on a risky or unclear item, the team can ask:
 
-- [ ] Đã biết nhóm người dùng, mục tiêu và vấn đề cần giải quyết chưa?
-- [ ] Có người làm rõ quy tắc nghiệp vụ và người có quyền quyết định khi cần chưa?
-- [ ] Người phát triển đã nêu phụ thuộc, trạng thái dữ liệu và tác động kỹ thuật chính chưa?
-- [ ] Người có góc nhìn kiểm thử đã xem hành vi thông thường, ngoại lệ, phân quyền và tình huống lỗi chưa?
-- [ ] Có ví dụ đủ cụ thể để phân biệt các trường hợp dễ hiểu khác nhau chưa?
-- [ ] Tiêu chí chấp nhận có thể kiểm tra được, không chỉ ghi “chạy đúng” chưa?
-- [ ] Câu hỏi còn mở được ghi rõ người xử lý và tác động tới phạm vi chưa?
-- [ ] Hạng mục đã đủ nhỏ để tạo ra kết quả có thể đánh giá chưa?
-- [ ] Cả nhóm hiểu Definition of Done và cách kiểm chứng chất lượng chưa?
-- [ ] Có cách tiếp nhận phản hồi sau bàn giao và cập nhật backlog chưa?
+- [ ] Are the target user group, goal, and problem clearly known?
+- [ ] Is someone available to clarify business rules and make decisions when needed?
+- [ ] Have developers surfaced key dependencies, data states, and technical impacts?
+- [ ] Has a testing perspective reviewed normal behavior, exceptions, authorization, and error states?
+- [ ] Are there concrete examples distinguishing easily confused cases?
+- [ ] Are acceptance criteria verifiable, rather than just saying “works properly”?
+- [ ] Are open questions assigned to owners with scope impact noted?
+- [ ] Is the item small enough to produce an evaluable outcome?
+- [ ] Does the whole team understand the Definition of Done and how quality is verified?
+- [ ] Is there a way to gather post-delivery feedback and update the backlog?
 
-Đây là **công cụ hỗ trợ trao đổi**, không phải quy định mọi hạng mục bắt buộc phải qua một cổng phê duyệt cố định. Công việc khám phá bản thân nó có thể bắt đầu khi còn nhiều điều chưa biết, miễn là mục tiêu học hỏi và cách đánh giá kết quả được xác định rõ.
+This is a **conversation aid**, not a rule forcing every item through a rigid approval gate. Discovery work itself can start with many unknowns, provided learning goals and evaluation methods are clear.
 
-## 15. Kết luận
+## 15. Conclusion
 
-**Tổ chức trao đổi giữa nghiệp vụ, phát triển và kiểm thử** giúp nhóm Agile chuyển một yêu cầu còn mơ hồ thành sự hiểu biết chung về **giá trị, quy tắc, hành vi và cách kiểm chứng**. Nghiệp vụ góp bối cảnh và quyết định ưu tiên; phát triển góp hiểu biết hệ thống và cách triển khai; kiểm thử giúp phát hiện ranh giới, rủi ro và xây dựng chiến lược xác minh. Chất lượng phần mềm là trách nhiệm phối hợp của cả nhóm.
+**Organizing discussions across business, development, and testing** helps Agile teams turn ambiguous requests into shared understanding of **value, rules, behavior, and verification**. Business brings context and prioritization; development brings system knowledge and implementation options; testing uncovers boundaries, risks, and verification strategies. Software quality is the team’s shared responsibility.
 
-Thực hành Three Amigos, Example Mapping, user story, tiêu chí chấp nhận và ví dụ Given–When–Then có thể hỗ trợ quá trình này, nhưng giá trị thực nằm ở những câu hỏi được giải đáp và quyết định được chia sẻ kịp thời. Khi phản hồi làm thay đổi yêu cầu, nhóm đánh giá tác động, điều chỉnh backlog và tiếp tục giao sản phẩm từng phần. Nhờ vậy, **yêu cầu thích ứng trở thành khả năng học hỏi và phản hồi liên tục**, thay vì chuỗi tài liệu chuyển giao giữa các bộ phận.
+Three Amigos, Example Mapping, user stories, acceptance criteria, and Given–When–Then examples all support this process, yet the real value lies in answered questions and timely shared decisions. When feedback changes requirements, the team assesses impact, adapts the backlog, and keeps delivering incrementally. That turns **adaptive requirements into continuous learning and feedback**, instead of a chain of document handoffs across silos.

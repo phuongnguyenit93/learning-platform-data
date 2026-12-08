@@ -1,15 +1,15 @@
-# Phân biệt mã cấu hình task với hành động thực thi task trong Gradle
+# Distinguishing Task Configuration Code from Task Execution Actions in Gradle
 
-## 1. Vấn đề: cùng nằm trong một khối task nhưng chạy ở thời điểm khác nhau
+## 1. The problem: sitting in the same task block yet running at different times
 
-Một câu hỏi phổ biến khi mới học Gradle: tại sao một dòng `println` trong `tasks.register { ... }` đôi khi xuất hiện ngay khi Gradle đang chuẩn bị build, còn dòng `println` trong `doLast { ... }` chỉ xuất hiện lúc chạy task? Hai đoạn này phục vụ **hai trách nhiệm khác nhau**:
+A common question when learning Gradle: why does a `println` inside `tasks.register { ... }` sometimes appear while Gradle is preparing the build, while a `println` inside `doLast { ... }` only appears when the task runs? These two pieces serve **two different responsibilities**:
 
-- **Mã cấu hình task (task configuration)** mô tả task sẽ làm gì, nhận input/output gì, phụ thuộc task nào, có thuộc tính và quy tắc chạy ra sao. Nó thiết lập mô hình build để Gradle lập kế hoạch.
-- **Hành động thực thi task (task execution action)** thực hiện công việc khi task thật sự được chọn và được phép chạy: tạo file, biên dịch, sao chép dữ liệu, chạy test, in thông báo phục vụ công việc, v.v.
+- **Task configuration code** describes what the task will do, what inputs/outputs it takes, which tasks it depends on, and what properties and execution rules it has. It builds the build model so Gradle can construct the plan.
+- **Task execution actions** perform the actual work when the task is selected and allowed to run: generating files, compiling, copying data, running tests, printing work-related messages, etc.
 
-Không thể kết luận “mọi dòng trong cặp ngoặc `tasks.register { ... }` đều là hành động task”. Cần xem đoạn mã nằm trực tiếp trong cấu hình hay bên trong một action như `doFirst { ... }` / `doLast { ... }`.
+You cannot conclude that "every line inside the braces of `tasks.register { ... }` is a task action". You must check whether the code sits directly in configuration or inside an action such as `doFirst { ... }` / `doLast { ... }`.
 
-Ví dụ nhỏ với Kotlin DSL:
+Small example in Kotlin DSL:
 
 ~~~kotlin
 tasks.register("chao") {
@@ -21,52 +21,52 @@ tasks.register("chao") {
 }
 ~~~
 
-Dòng `CONFIG` được chạy khi Gradle **thực sự cấu hình/realize task `chao`**. Dòng `ACTION` thuộc hành động thực thi, chạy **khi task được thực thi** và không bị bỏ qua. Hai dòng không có cùng thời điểm và không có cùng bảo đảm sẽ chạy.
+The `CONFIG` line runs when Gradle **actually configures/realizes task `chao`**. The `ACTION` line belongs to an execution action, running **when the task is executed** and not skipped. The two lines do not share the same timing and do not share the same execution guarantee.
 
-## 2. Liên hệ với ba giai đoạn vòng đời build
+## 2. Connection to the three build lifecycle phases
 
-Trong một lần chạy thông thường, Gradle có ba giai đoạn khái niệm:
+In a typical invocation, Gradle has three conceptual phases:
 
-| Giai đoạn | Gradle làm gì? | Ví dụ mã liên quan |
+| Phase | What does Gradle do? | Examples of related code |
 | --- | --- | --- |
-| **Initialization** | Xác định settings, những project tham gia build và môi trường ban đầu | `settings.gradle` / `settings.gradle.kts` |
-| **Configuration** | Đánh giá build scripts, áp dụng plugin, đăng ký và cấu hình mô hình task, xác định đồ thị task cần chạy | `plugins { }`, `dependencies { }`, `tasks.register(...)`, giá trị `group`/`description`, `dependsOn(...)` |
-| **Execution** | Thực hiện các task đã được chọn theo phụ thuộc và điều kiện; chạy các action khi cần | `doFirst { }`, `doLast { }`, action của loại task như `JavaCompile` hoặc `Copy` |
+| **Initialization** | Identifies settings, which projects participate in the build, and the initial environment | `settings.gradle` / `settings.gradle.kts` |
+| **Configuration** | Evaluates build scripts, applies plugins, registers and configures the task model, determines the task graph to run | `plugins { }`, `dependencies { }`, `tasks.register(...)`, `group`/`description` values, `dependsOn(...)` |
+| **Execution** | Executes the selected tasks according to dependencies and conditions; runs actions as needed | `doFirst { }`, `doLast { }`, actions of task types like `JavaCompile` or `Copy` |
 
-Trình tự khái quát:
+General sequence:
 
 ~~~text
-Chạy ./gradlew <ten-task>
+Run ./gradlew <task-name>
         |
         v
 [Initialization]
-  đọc settings, xác định project
+  read settings, determine projects
         |
         v
 [Configuration]
-  đọc build script, đăng ký task
-  cấu hình các task được realize khi cần
-  xác định dependencies/đồ thị thực thi
+  read build scripts, register tasks
+  configure realized tasks when needed
+  determine dependencies/execution graph
         |
         v
 [Execution]
-  task được chọn + điều kiện phù hợp?
+  task selected + conditions met?
        |             |
-      Có            Không
+      Yes            No
        |             |
-  thực thi action   UP-TO-DATE / FROM-CACHE /
-       |            SKIPPED / NO-SOURCE ...
-  ghi output
+  execute action   UP-TO-DATE / FROM-CACHE /
+       |           SKIPPED / NO-SOURCE ...
+  write outputs
 ~~~
 
-**Hai lưu ý để hiểu đúng sơ đồ:**
+**Two notes to read the diagram correctly:**
 
-1. Với cơ chế *configuration avoidance*, `tasks.register` chỉ **đăng ký lười (lazy registration)**. Khối cấu hình truyền vào `register` không nhất thiết chạy ngay tại dòng đăng ký. Nó được chạy **khi Gradle realize task**, thường khi task cần tham gia đồ thị hoặc có mã yêu cầu nó sớm. Vì vậy, “mã cấu hình task” là tên **vai trò** của mã, không phải cam kết rằng khối này sẽ chạy ngay khi file script được đọc.
-2. Khi **Configuration Cache** tái sử dụng được cấu hình của lần chạy trước, Gradle có thể không đánh giá lại build script như thường lệ. Bởi vậy, không phải cứ chạy Gradle là những dòng `println` ở thời điểm cấu hình đều được in lại. Trong thí nghiệm phía dưới, dùng `--no-configuration-cache` để quan sát rõ cơ chế bình thường.
+1. With *configuration avoidance*, `tasks.register` only performs **lazy registration**. The configuration block passed to `register` does not necessarily run right at the registration line. It runs **when Gradle realizes the task**, usually when the task needs to enter the graph or code requests it early. Thus, "task configuration code" names the **role** of the code, not a guarantee that the block runs as soon as the script file is read.
+2. When **Configuration Cache** can reuse the configuration from a previous run, Gradle may not re-evaluate build scripts as usual. Therefore, running Gradle does not guarantee that configuration-time `println` lines are printed again. In the experiments below, use `--no-configuration-cache` to clearly observe the standard behavior.
 
-## 3. Cách nhận diện mã cấu hình và action ngay trong build script
+## 3. How to identify configuration code and actions directly in a build script
 
-Ví dụ hoàn chỉnh bằng Groovy DSL, file `build.gradle`:
+Complete Groovy DSL example, `build.gradle`:
 
 ~~~groovy
 println 'CONFIG SCRIPT: dang danh gia build.gradle'
@@ -87,7 +87,7 @@ tasks.register('chao') {
 }
 ~~~
 
-Bản tương đương bằng Kotlin DSL, file `build.gradle.kts`:
+Equivalent Kotlin DSL version, `build.gradle.kts`:
 
 ~~~kotlin
 println("CONFIG SCRIPT: dang danh gia build.gradle.kts")
@@ -108,25 +108,25 @@ tasks.register("chao") {
 }
 ~~~
 
-**Chỉ chọn một trong hai file** để chạy thí nghiệm trong một project Gradle có Wrapper; ví dụ này không cần source Java, không phụ thuộc repository bên ngoài và tương thích với cách sử dụng task phổ biến của Gradle hiện đại.
+**Choose only one of the two files** to run the experiment in a Gradle project that has the Wrapper; this example requires no Java sources, has no external repository dependencies, and aligns with modern Gradle task usage.
 
-Phân tích từng vị trí:
+Line-by-line breakdown:
 
-| Dòng / khối | Phân loại | Khi nào chạy hoặc có tác dụng? |
+| Line / block | Classification | When does it run or take effect? |
 | --- | --- | --- |
-| `println` ở đầu build script | Mã cấu hình ở cấp build script | Khi script thực sự được đánh giá; không phải action của `chao` |
-| `tasks.register("chao")` | Đăng ký task | Khi script được đánh giá, trả về `TaskProvider`; không tự thực thi task |
-| `group = ...`, `description = ...` | Cấu hình thuộc tính task | Khi task được realize và khối cấu hình được áp dụng |
-| `println("CONFIG TASK...")` | Mã cấu hình task | Chạy khi khối cấu hình được áp dụng; **không phải** action |
-| `doFirst { ... }` | Khai báo/thêm action ở đầu danh sách action | Phần thân closure/lambda chạy khi task thật sự được thực thi |
-| `doLast { ... }` | Khai báo/thêm action ở cuối danh sách action | Phần thân chạy sau các action đứng trước khi task được thực thi |
-| Nội dung của `println` trong `doFirst` / `doLast` | Công việc của action | Không chạy đơn thuần vì Gradle đang tạo task graph |
+| `println` at top of build script | Build-script-level configuration code | When the script is actually evaluated; not an action of `chao` |
+| `tasks.register("chao")` | Task registration | When the script is evaluated, returns a `TaskProvider`; does not execute the task itself |
+| `group = ...`, `description = ...` | Task property configuration | When the task is realized and its configuration block is applied |
+| `println("CONFIG TASK...")` | Task configuration code | Runs when the configuration block is applied; **not** an action |
+| `doFirst { ... }` | Declaring/prepending an action at the start of the action list | The closure/lambda body runs when the task actually executes |
+| `doLast { ... }` | Declaring/appending an action at the end of the action list | The body runs after preceding actions when the task actually executes |
+| The `println` body inside `doFirst` / `doLast` | Action work | Does not run merely because Gradle is building the task graph |
 
-**Điểm dễ gây nhầm:** khi thực hiện lời gọi `doLast { ... }` trong lúc cấu hình, Gradle chỉ **gắn một action** vào task. Nó không thực thi ngay những câu lệnh nằm **bên trong** closure/lambda đó.
+**Common source of confusion:** when executing the call `doLast { ... }` during configuration, Gradle only **attaches an action** to the task. It does not immediately execute the statements **inside** that closure/lambda.
 
-## 4. Thử nghiệm từng lệnh và quan sát kết quả
+## 4. Testing individual commands and observing the results
 
-Đứng tại thư mục chứa Wrapper: dùng `./gradlew` trên Linux/macOS hoặc `.\gradlew.bat` trên Windows. Nếu project sử dụng script Groovy hay Kotlin ở mục 3, chạy:
+From the directory containing the Wrapper: use `./gradlew` on Linux/macOS or `.\gradlew.bat` on Windows. If the project uses the Groovy or Kotlin script from Section 3, run:
 
 ~~~bash
 # Linux/macOS
@@ -142,15 +142,15 @@ Phân tích từng vị trí:
 .\gradlew.bat chao --dry-run --no-configuration-cache --console=plain
 ~~~
 
-### 4.1. Chạy `help`: có cấu hình build nhưng không chạy action của `chao`
+### 4.1. Running `help`: configures the build without running `chao`'s actions
 
-Với script độc lập ở mục 3, việc chạy `help` thông thường đánh giá script cấp project nên sẽ in dòng `CONFIG SCRIPT`, ngoài nội dung của task `help`. Do `chao` được đăng ký lazy và không cần để thực thi `help`, khối `CONFIG TASK` thường **không được realize**, và chắc chắn **không có dòng ACTION của `chao`**.
+With the standalone script from Section 3, running `help` normally evaluates the project-level script, so it prints the `CONFIG SCRIPT` line in addition to the `help` task output. Because `chao` is registered lazily and is not needed to execute `help`, the `CONFIG TASK` block is usually **not realized**, and there are certainly **no ACTION lines from `chao`**.
 
-Lưu ý các công cụ, plugin hoặc cách tra cứu task khác có thể chủ động realize task, làm khối `CONFIG TASK` chạy dù task không được thực thi. Vì vậy, đừng dùng sự xuất hiện của dòng config để chứng minh task action đã chạy.
+Note that other tools, plugins, or task inspection methods can proactively realize tasks, causing the `CONFIG TASK` block to run even though the task is not executed. Therefore, do not use the appearance of a config line to prove that a task action ran.
 
-### 4.2. Chạy `chao`: cấu hình trước, action sau
+### 4.2. Running `chao`: configuration first, actions after
 
-Với script Groovy ở mục 3, khi chạy lệnh `./gradlew -q chao --no-configuration-cache` trong project đơn giản không có plugin hoặc script phụ, các dòng do **chính mã ví dụ** in ra theo thứ tự:
+With the Groovy script from Section 3, when running `./gradlew -q chao --no-configuration-cache` in a simple project without extra plugins or scripts, the lines printed by **the example code itself** in order are:
 
 ~~~text
 CONFIG SCRIPT: dang danh gia build.gradle
@@ -159,7 +159,7 @@ ACTION FIRST: truoc cac action tiep theo
 ACTION LAST: xin chao Gradle
 ~~~
 
-Với bản Kotlin, thứ tự và nội dung các dòng giống trên, ngoại trừ dòng đầu có tên `build.gradle.kts`:
+With the Kotlin version, the order and contents are identical except the first line names `build.gradle.kts`:
 
 ~~~text
 CONFIG SCRIPT: dang danh gia build.gradle.kts
@@ -168,23 +168,23 @@ ACTION FIRST: truoc cac action tiep theo
 ACTION LAST: xin chao Gradle
 ~~~
 
-`-q` (quiet) giúp giảm log của Gradle; Gradle/Wrapper vẫn có thể hiển thị thông tin môi trường hoặc cảnh báo riêng. Thứ tự cần ghi nhớ là: script được đánh giá → cấu hình task khi task được realize → thực hiện các action theo thứ tự đã đăng ký.
+`-q` (quiet) reduces Gradle logs; Gradle/Wrapper may still display environment information or separate warnings. The order to remember is: script evaluation → task configuration when the task is realized → execution of registered actions in order.
 
-### 4.3. Chạy `--dry-run`: tạo kế hoạch mà không thực hiện action
+### 4.3. Running `--dry-run`: builds the plan without executing actions
 
-Lệnh `./gradlew chao --dry-run --no-configuration-cache` vẫn cần chuẩn bị đồ thị task; mã cấu hình có thể chạy. Nhưng Gradle **không thực thi action của task**. Vì vậy, các dòng `ACTION FIRST` và `ACTION LAST` từ ví dụ không xuất hiện. Output có thể có dòng mô tả task và dấu `SKIPPED` do Gradle in ra.
+The command `./gradlew chao --dry-run --no-configuration-cache` still needs to prepare the task graph; configuration code may run. However, Gradle **does not execute task actions**. Therefore, the `ACTION FIRST` and `ACTION LAST` lines from the example do not appear. The output may contain lines describing tasks with `SKIPPED` printed by Gradle.
 
-Đây là cách đơn giản để kiểm tra xem một câu `println` hoặc lời gọi API nằm ở phần cấu hình hay phần action: nếu nó vẫn xảy ra khi `--dry-run`, nhiều khả năng đó là hành vi trong cấu hình/khởi tạo (hoặc từ plugin khác), không phải action task được Gradle thực thi.
+This is a simple way to check whether a `println` statement or API call resides in configuration or in an action: if it still happens under `--dry-run`, it is very likely behavior during configuration/initialization (or from another plugin), not a task action executed by Gradle.
 
-## 5. Task được đăng ký, được realize và được thực thi là ba trạng thái khác nhau
+## 5. Registered, realized, and executed are three distinct states
 
-Ba khái niệm có liên hệ nhưng không đồng nhất:
+Three related but non-identical concepts:
 
-1. **Registered:** Gradle biết một task có tên và cách tạo/cấu hình nó khi cần. `tasks.register("a") { ... }` trả về `TaskProvider`; chỉ đăng ký **không tự chạy task**.
-2. **Realized/configured:** đối tượng task đã được tạo và cấu hình tương ứng được áp dụng. Lúc này `println` nằm trực tiếp trong cấu hình task có thể chạy, ngay cả khi sau đó task không được chọn thực thi.
-3. **Executed:** task thuộc đồ thị thực thi và Gradle thực sự chạy các action cần thiết của nó. Nếu bị skip/up-to-date/cache hit, hành động có thể không chạy.
+1. **Registered:** Gradle knows a task exists by name and how to create/configure it when needed. `tasks.register("a") { ... }` returns a `TaskProvider`; registration alone **does not run the task**.
+2. **Realized/configured:** the task object has been created and its configuration applied. At this point, a `println` directly inside task configuration can run, even if the task is subsequently not selected for execution.
+3. **Executed:** the task is in the execution graph and Gradle actually runs its necessary actions. If skipped/up-to-date/cache hit, the actions may not run.
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ~~~kotlin
 val taskA = tasks.register("taskA") {
@@ -199,16 +199,16 @@ tasks.named("taskA") {
 }
 ~~~
 
-- `tasks.register` tạo một *provider* để Gradle có thể trì hoãn việc tạo task.
-- `tasks.named("taskA") { ... }` bổ sung cấu hình **cho task đã đăng ký**, nhìn chung vẫn giữ cách làm lazy; không nhất thiết thực thi khối cấu hình ngay.
-- `taskA.get()` nếu được gọi ở nơi khác sẽ buộc provider cung cấp đối tượng task và có thể làm task được realize sớm. Trong build script thực tế, chỉ gọi `get()` khi có nhu cầu rõ ràng.
-- `tasks.create(...)` và nhiều cách lấy task trực tiếp kiểu `tasks.getByName(...)` có tính eager hơn; tránh dùng chỉ để cấu hình một task có thể cấu hình qua provider.
+- `tasks.register` creates a *provider* so Gradle can defer creating the task.
+- `tasks.named("taskA") { ... }` adds configuration **to an already-registered task**, generally remaining lazy; it does not necessarily run the configuration block immediately.
+- Calling `taskA.get()` elsewhere forces the provider to supply the task object and can cause the task to be realized early. In real build scripts, only call `get()` when there is a clear need.
+- `tasks.create(...)` and many direct task lookups like `tasks.getByName(...)` are more eager; avoid using them merely to configure a task that can be configured via a provider.
 
-Cần nhớ: **configuration avoidance** tối ưu việc cấu hình những task không liên quan. Nó làm thời điểm `CONFIG TASK` có thể thay đổi. Nhưng khi action của một task được thực thi, task đó đã được realize/cấu hình phù hợp trước khi hành động bắt đầu.
+Remember: **configuration avoidance** optimizes away configuring unrelated tasks. It allows the timing of `CONFIG TASK` to vary. However, when a task's action executes, that task has already been appropriately realized/configured before the action begins.
 
-## 6. Cấu hình task không chỉ có group và description
+## 6. Task configuration is more than just group and description
 
-Cấu hình còn xác định quan hệ phụ thuộc, input/output, điều kiện thực thi, các giá trị mà action sẽ sử dụng. Ví dụ đầy đủ bằng Kotlin DSL:
+Configuration also defines dependency relationships, inputs/outputs, execution conditions, and values that actions will use. Full Kotlin DSL example:
 
 ~~~kotlin
 tasks.register("chuanBi") {
@@ -230,7 +230,7 @@ tasks.register("dongGoi") {
 }
 ~~~
 
-Bản Groovy DSL:
+Groovy DSL version:
 
 ~~~groovy
 tasks.register('chuanBi') {
@@ -252,18 +252,18 @@ tasks.register('dongGoi') {
 }
 ~~~
 
-Chạy `./gradlew -q dongGoi --no-configuration-cache` trong project thử nghiệm. Dòng `CONFIG: dongGoi depends on chuanBi` thuộc cấu hình; Gradle dùng `dependsOn` để đưa `chuanBi` vào đồ thị trước `dongGoi`. Khi cả hai được phép thực thi, hai dòng action xuất hiện theo thứ tự:
+Run `./gradlew -q dongGoi --no-configuration-cache` in a test project. The line `CONFIG: dongGoi depends on chuanBi` belongs to configuration; Gradle uses `dependsOn` to place `chuanBi` in the graph before `dongGoi`. When both are allowed to execute, the two action lines appear in order:
 
 ~~~text
 ACTION: chuanBi
 ACTION: dongGoi
 ~~~
 
-Dòng cấu hình của `dongGoi` có thể được in trước hai dòng trên; không thể suy thứ tự cấu hình giữa các task khác nhau chỉ từ thứ tự các action. `dependsOn` xác định **thứ tự thực thi** theo dependency, không phải bảo đảm thứ tự realize/configure các task.
+The configuration line of `dongGoi` may print before both lines above; you cannot infer configuration order across different tasks solely from action order. `dependsOn` determines **execution order** by dependency, not a guarantee of the order in which tasks are realized/configured.
 
-### 6.1. Task có action “ẩn” trong loại task
+### 6.1. Tasks with "hidden" actions inside the task type
 
-Không phải mọi task có thể nhìn thấy công việc chính trong `doFirst` hay `doLast` của build script. Plugin và loại task Gradle có thể định nghĩa action sẵn, ví dụ `JavaCompile` biên dịch Java, `Test` chạy kiểm thử và `Copy` sao chép file. Khi bạn cấu hình:
+Not every task displays its main work in `doFirst` or `doLast` inside the build script. Gradle plugins and task types can define built-in actions, such as `JavaCompile` compiling Java, `Test` running tests, and `Copy` copying files. When you configure:
 
 ~~~kotlin
 tasks.register<Copy>("saoChep") {
@@ -272,9 +272,9 @@ tasks.register<Copy>("saoChep") {
 }
 ~~~
 
-các lời gọi `from(...)` và `into(...)` thiết lập nguồn/đích **trong cấu hình**. Công việc sao chép thật sự do action mà loại task `Copy` định nghĩa và sẽ được thực hiện khi task `saoChep` chạy. Nếu thư mục nguồn không có file, kết quả có thể là `NO-SOURCE` hoặc không có output cần tạo, tùy cách task được định nghĩa và trạng thái thực tế.
+the `from(...)` and `into(...)` calls set the source/destination **during configuration**. The actual copy work is performed by the action defined by the `Copy` task type when `saoChep` runs. If the source directory contains no files, the result may be `NO-SOURCE` or no outputs needing creation, depending on how the task is defined and the actual state.
 
-Điều tương tự áp dụng với Groovy DSL:
+The same applies to Groovy DSL:
 
 ~~~groovy
 tasks.register('saoChep', Copy) {
@@ -283,39 +283,39 @@ tasks.register('saoChep', Copy) {
 }
 ~~~
 
-Vậy câu hỏi đúng để phân loại là: **“Dòng này đang cấu hình mô hình task, hay đang nằm trong một action được Gradle gọi khi thực thi?”** Không nên chỉ xét tên hàm có mang nghĩa hành động (như `from`, `into`) hay không.
+Thus, the right question for classification is: **"Is this line configuring the task model, or is it inside an action called by Gradle at execution time?"** Do not judge solely by whether a method name sounds like an action (such as `from` or `into`).
 
-## 7. Kết quả build và các cơ chế skip ảnh hưởng action thế nào?
+## 7. How do build outcomes and skip mechanisms affect actions?
 
-Một task **đã được cấu hình** vẫn có thể không chạy action nếu Gradle quyết định công việc không cần thiết hoặc không hợp lệ để chạy:
+A task that **has already been configured** may still skip running its actions if Gradle decides the work is unnecessary or invalid to run:
 
-| Trạng thái/kịch bản | Cấu hình task | Hành động thực thi |
+| State / scenario | Task configuration | Execution action |
 | --- | --- | --- |
-| Task được chọn, cần chạy bình thường | Cấu hình khi cần | Chạy |
-| Task được Gradle xác định `UP-TO-DATE` | Task đã có đủ mô hình để đánh giá trạng thái | Action thường bị bỏ qua |
-| Task được phục hồi `FROM-CACHE` | Cấu hình cần thiết đã có | Không chạy action để tính lại output; output được phục hồi từ Build Cache |
-| Task `SKIPPED` do `onlyIf` trả về false hoặc task bị disabled | Có thể đã cấu hình | Không chạy |
-| Task `NO-SOURCE` | Có thể đã cấu hình | Công việc chính được bỏ qua vì không có nguồn |
-| `--dry-run` | Vẫn xác định task graph | Action không được thực thi |
-| Configuration Cache được tái sử dụng | Phần đánh giá/cấu hình có thể được bỏ qua nhờ state đã lưu | Action của task vẫn được chạy nếu task thực sự cần thực thi |
+| Task selected, needs normal execution | Configured as needed | Runs |
+| Task determined `UP-TO-DATE` by Gradle | Task has enough model info to evaluate status | Action is usually skipped |
+| Task restored `FROM-CACHE` | Necessary configuration is present | Action does not run to recompute output; output is restored from Build Cache |
+| Task `SKIPPED` because `onlyIf` returns false or task is disabled | May have been configured | Does not run |
+| Task `NO-SOURCE` | May have been configured | Main work is skipped because there are no sources |
+| `--dry-run` | Still determines the task graph | Actions are not executed |
+| Configuration Cache reused | Script evaluation/configuration may be skipped via saved state | Task action still runs if the task actually needs to execute |
 
-Những nhãn trên là kết quả thường thấy nhưng không phải mọi loại task đều có cơ chế input/output hoặc caching như nhau. Một task không khai báo đầu ra (ví dụ tác vụ chỉ `println`) thường tiếp tục chạy action mỗi lần được yêu cầu, trừ khi có điều kiện skip khác. Vì thế, thử nghiệm với `chao` ở mục 3 phù hợp hơn để quan sát action so với chọn một task đã có output `UP-TO-DATE`.
+These labels are common outcomes, though not all task types have identical input/output or caching mechanisms. A task with no declared outputs (such as a task that only calls `println`) usually continues running its action every time it is requested, unless another skip condition applies. Hence, experimenting with `chao` from Section 3 is better for observing actions than picking a task that already has `UP-TO-DATE` outputs.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Build Cache** tái sử dụng *kết quả task* khi task được cacheable, inputs và điều kiện đủ hợp lệ.
-- **Configuration Cache** tái sử dụng *mô hình cấu hình build* và một phần trạng thái liên quan, giảm việc chạy lại mã cấu hình.
-- **Incremental build / up-to-date checks** dùng thông tin input/output để quyết định có cần thực thi một task hay không.
+- **Build Cache** reuses *task results* when a task is cacheable and inputs and conditions match sufficiently.
+- **Configuration Cache** reuses the *build configuration model* and related state, reducing re-execution of configuration code.
+- **Incremental build / up-to-date checks** use input/output information to decide whether a task needs to execute.
 
-Ba cơ chế khác nhau. Đặc biệt, **không in dòng CONFIG** ở một lượt chạy có Configuration Cache không có nghĩa task action không chạy; và **không in dòng ACTION** có thể do task không nằm trong graph, do skip, do cache hit hoặc do dry-run.
+These are three distinct mechanisms. In particular, **not seeing a CONFIG line** on a run with Configuration Cache does not mean task actions did not run; and **not seeing an ACTION line** can be caused by the task not being in the graph, being skipped, hitting cache, or `--dry-run`.
 
-## 8. Đặt I/O, tác dụng phụ và logic nặng vào đâu?
+## 8. Where should I/O, side effects, and heavy logic go?
 
-Phần cấu hình cần chủ yếu **mô tả** công việc, không thực hiện công việc đó. Ví dụ phản diện trong Kotlin DSL:
+Configuration should primarily **describe** work, not perform that work. Anti-pattern example in Kotlin DSL:
 
 ~~~kotlin
 tasks.register("taoBaoCao") {
-    // KHÔNG NÊN: chạy I/O trong cấu hình task.
+    // DO NOT: run I/O inside task configuration.
     val inputText = file("data/source.txt").readText()
     println("Da doc du lieu: " + inputText.length)
 
@@ -325,9 +325,9 @@ tasks.register("taoBaoCao") {
 }
 ~~~
 
-Vấn đề là file đã bị đọc ngay khi task được realize, không đợi đến lúc action thực thi. Nó có thể bị đọc khi chỉ tra cứu task, làm configuration chậm, tạo phụ thuộc ngầm, gây lỗi nếu file chưa được tạo hoặc làm Configuration Cache khó theo dõi. Dữ liệu đầu vào chỉ được đọc một lần ở thời điểm cấu hình, trong khi điều người học thường muốn là đọc dữ liệu tại thời điểm thực thi.
+The problem is that the file is read as soon as the task is realized, without waiting for the action to execute. It could be read merely when inspecting tasks, slowing down configuration, creating implicit dependencies, failing if the file has not yet been generated, or making it difficult for Configuration Cache to track. The input data is only read once at configuration time, whereas learners usually intend to read the data at execution time.
 
-Một minh họa gọn hơn, dùng action để xử lý dữ liệu trong dự án (Kotlin DSL):
+A cleaner demonstration, using an action to process data in the project (Kotlin DSL):
 
 ~~~kotlin
 val inputFile = layout.projectDirectory.file("data/source.txt")
@@ -345,13 +345,13 @@ tasks.register("taoBaoCao") {
 }
 ~~~
 
-Đoạn thứ hai giả định đã có `data/source.txt`, và vì khai báo `inputs.file(inputFile)`, Gradle biết file là một input của task. Nếu file không tồn tại, Gradle có thể báo lỗi xác thực input; cần tạo file trước khi chạy hoặc điều chỉnh khai báo nếu việc thiếu file là hợp lệ. Với tác vụ có đầu ra thật, cũng cần khai báo `outputs.file(...)`/`outputs.dir(...)` (hoặc dùng custom task type với annotation input/output) để việc up-to-date/cache hoạt động chính xác.
+The second snippet assumes `data/source.txt` exists, and because `inputs.file(inputFile)` is declared, Gradle knows the file is a task input. If the file does not exist, Gradle may report an input validation error; create the file before running or adjust the declaration if a missing file is valid. For tasks with real outputs, also declare `outputs.file(...)`/`outputs.dir(...)` (or use a custom task type with input/output annotations) so up-to-date checks and caching work accurately.
 
-**Cần thận trọng với Configuration Cache:** dùng `doLast` giúp đặt công việc vào execution, nhưng bản thân vị trí `doLast` **không tự bảo đảm** action tương thích Configuration Cache. Action không nên phụ thuộc đối tượng `Project`, script instance, dịch vụ nội bộ chưa khai báo hoặc trạng thái không serialize được trong execution. Với build logic lớn, nên định nghĩa **custom task type** dùng các thuộc tính dạng `Property`/`RegularFileProperty`/`DirectoryProperty`, khai báo `@Input`/`@InputFile`/`@OutputFile` và đặt công việc trong một phương thức `@TaskAction`.
+**Be cautious with Configuration Cache:** using `doLast` puts work into execution, but `doLast` itself **does not automatically guarantee** the action is Configuration Cache-compatible. Actions must not depend on `Project`, script instances, undeclared internal services, or non-serializable state at execution time. For larger build logic, define a **custom task type** using `Property`/`RegularFileProperty`/`DirectoryProperty` properties, declare `@Input`/`@InputFile`/`@OutputFile`, and place the work in a `@TaskAction` method.
 
-### 8.1. Mẫu custom task type để thấy ranh giới rõ ràng
+### 8.1. Custom task type template to show a clear boundary
 
-Ví dụ Kotlin DSL trong `build.gradle.kts`, thể hiện một task type tối thiểu, hoạt động với Gradle Kotlin DSL thông thường:
+Kotlin DSL example in `build.gradle.kts`, showing a minimal task type compatible with standard Gradle Kotlin DSL:
 
 ~~~kotlin
 import org.gradle.api.DefaultTask
@@ -376,21 +376,21 @@ tasks.register<BaoTinTask>("baoTin") {
 }
 ~~~
 
-Phần `loiChao.set(...)` là **cấu hình giá trị input**. Phương thức `thucHien()` có `@TaskAction` mới là **hành động thực thi**. Đây là một cách tổ chức rõ ràng hơn cho task phức tạp so với nhồi nhiều I/O vào closure cấu hình. Ví dụ chỉ in thông báo và không có output file nên không minh họa việc cache lại output; muốn cache kết quả cần thiết kế output và khai báo tính cacheability phù hợp.
+The `loiChao.set(...)` part is **input value configuration**. The `thucHien()` method annotated with `@TaskAction` is the **execution action**. This is a clearer organization for complex tasks than stuffing lots of I/O into a configuration closure. This example only prints a message and has no output file, so it does not demonstrate output caching; to cache results, design outputs and declare appropriate cacheability.
 
-## 9. Cách đọc code build.gradle và build.gradle.kts của một project thật
+## 9. How to read `build.gradle` and `build.gradle.kts` in a real project
 
-Khi gặp một task, hãy đọc theo trình tự:
+When encountering a task, read in this order:
 
-1. **Task được khai báo ở đâu?** `tasks.register(...)`, `tasks.named(...)`, `tasks.create(...)` hay do plugin tự đăng ký? Đọc plugin liên quan nếu chưa thấy định nghĩa task.
-2. **Task type là gì?** `DefaultTask`, `Copy`, `JavaCompile`, `Test`, custom class... Loại task cho biết Gradle đã có action tích hợp sẵn hay chưa.
-3. **Những dòng nào đặt thuộc tính?** `group`, `description`, `dependsOn`, `enabled`, `inputs`, `outputs`, `onlyIf`, thuộc tính extension/task type... Chúng là phần thiết lập.
-4. **Những action nào chạy?** Tìm `doFirst`, `doLast` và `@TaskAction` trong loại task/plugin. `doFirst`/`doLast` có thể xuất hiện trong plugin hoặc phần cấu hình khác, không nhất thiết nằm trong cùng đoạn code bạn đang nhìn.
-5. **Có lazy provider không?** `TaskProvider`, `Provider`, `Property` và `tasks.named` giúp hoãn việc lấy giá trị/cấu hình. Đừng gọi `get()` sớm chỉ để “xem cho chắc”.
-6. **Task có thực sự được chọn không?** Xem tên task CLI, `dependsOn` và đồ thị execution. Task được định nghĩa nhưng không được chọn sẽ không chạy action.
-7. **Điều gì có thể khiến action bị skip?** Up-to-date state, Build Cache, `onlyIf`, `enabled`, `NO-SOURCE`, `--dry-run` hoặc một điều kiện custom của task.
+1. **Where is the task declared?** `tasks.register(...)`, `tasks.named(...)`, `tasks.create(...)`, or registered automatically by a plugin? Read the relevant plugin if you do not see the task definition.
+2. **What is the task type?** `DefaultTask`, `Copy`, `JavaCompile`, `Test`, custom class... The task type indicates whether Gradle already provides built-in actions.
+3. **Which lines set properties?** `group`, `description`, `dependsOn`, `enabled`, `inputs`, `outputs`, `onlyIf`, extension/task-type properties... These are configuration.
+4. **Which actions run?** Look for `doFirst`, `doLast`, and `@TaskAction` in the task type/plugin. `doFirst`/`doLast` may appear in a plugin or another configuration block, not necessarily in the exact snippet you are looking at.
+5. **Are there lazy providers?** `TaskProvider`, `Provider`, `Property`, and `tasks.named` defer value retrieval/configuration. Do not call `get()` early just "to be sure".
+6. **Is the task actually selected?** Check the CLI task name, `dependsOn`, and the execution graph. A defined task that is not selected will not run its actions.
+7. **What could cause the action to be skipped?** Up-to-date state, Build Cache, `onlyIf`, `enabled`, `NO-SOURCE`, `--dry-run`, or a custom task condition.
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ~~~groovy
 tasks.named('test', Test) {
@@ -401,7 +401,7 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Trong Kotlin DSL:
+In Kotlin DSL:
 
 ~~~kotlin
 tasks.named<Test>("test") {
@@ -412,51 +412,51 @@ tasks.named<Test>("test") {
 }
 ~~~
 
-**Hai đoạn trên chỉ là snippet cấu hình**, không phải chương trình độc lập: cần áp dụng plugin `java` (hoặc plugin khác tạo task `test`), có kiểu `Test` phù hợp và các dependency kiểm thử cần thiết. `useJUnitPlatform()` cấu hình cách task `test` chạy, còn `println` trong `doFirst` là action. Nếu task `test` được Gradle bỏ qua vì không có test/không cần chạy, dòng action có thể không xuất hiện.
+**The two snippets above are only configuration snippets**, not standalone programs: the `java` plugin (or another plugin creating the `test` task) must be applied, with an appropriate `Test` type and necessary test dependencies. `useJUnitPlatform()` configures how the `test` task runs, while `println` inside `doFirst` is an action. If Gradle skips the `test` task because there are no tests or it does not need to run, the action line may not appear.
 
-## 10. Gỡ lỗi: chứng minh một dòng chạy khi nào
+## 10. Debugging: proving when a line runs
 
-Khi nghi ngờ code nằm sai pha, dùng quy trình nhỏ, có thể lặp lại:
+When suspecting code is in the wrong phase, use a small, repeatable procedure:
 
-**Bước 1.** Đặt các dòng thông báo phân biệt rõ chỗ chạy; dùng các tiền tố `CONFIG SCRIPT`, `CONFIG TASK` và `ACTION` như mục 3. Tránh logging ồ ạt trong mọi task của project.
+**Step 1.** Add print statements that clearly distinguish where code runs; use prefixes `CONFIG SCRIPT`, `CONFIG TASK`, and `ACTION` as in Section 3. Avoid flooding every task in the project with logs.
 
-**Bước 2.** Chạy task `help` và task đích, tắt Configuration Cache trong thí nghiệm:
+**Step 2.** Run `help` and the target task, disabling Configuration Cache during the experiment:
 
 ~~~bash
 ./gradlew -q help --no-configuration-cache
 ./gradlew -q chao --no-configuration-cache
 ~~~
 
-**Bước 3.** Thử `--dry-run`. Nếu dòng action không xuất hiện nhưng dòng config vẫn có, điều đó phù hợp với phân chia hai vai trò. Lưu ý plugin có thể log ở nơi khác nên cần nhận diện chính xác dòng của chính mình.
+**Step 3.** Try `--dry-run`. If action lines disappear while config lines remain, that matches the split between the two roles. Note that plugins may log elsewhere, so identify your own lines accurately.
 
-**Bước 4.** Nếu task có output và bị `UP-TO-DATE`/`FROM-CACHE`, kiểm tra log trạng thái:
+**Step 4.** If a task has outputs and is `UP-TO-DATE`/`FROM-CACHE`, inspect status logs:
 
 ~~~bash
 ./gradlew chao --info --console=plain --no-configuration-cache
 ~~~
 
-Với task thực tế có output, có thể chẩn đoán một lượt bằng `--rerun-tasks --no-build-cache --no-configuration-cache` khi cần xác minh action chạy trong điều kiện input hợp lệ. `--rerun-tasks` bỏ qua kiểm tra up-to-date thông thường; nó không ép action của task disabled, bị skip bằng `onlyIf`, không có source hoặc có lỗi validation.
+For a real task with outputs, you can diagnose a single run with `--rerun-tasks --no-build-cache --no-configuration-cache` when verifying that the action runs under valid input conditions. `--rerun-tasks` bypasses normal up-to-date checks; it does not force actions of disabled tasks, tasks skipped by `onlyIf`, tasks with no sources, or tasks with validation errors.
 
-**Bước 5.** Nếu Configuration Cache được bật trong project thật, chạy lại cùng yêu cầu và quan sát thông báo về reuse của cache. Sự khác biệt trong số lần in `CONFIG` không nhất thiết là lỗi; cần xem cơ chế cache đang có hiệu lực hay không.
+**Step 5.** If Configuration Cache is enabled in a real project, run the same request again and observe cache reuse messages. Differences in how many times `CONFIG` is printed are not necessarily bugs; check whether the caching mechanism is in effect.
 
-**Bước 6.** Nếu dòng `println` đặt ngoài `doLast` làm việc nặng (ghi file/gọi mạng/xử lý dữ liệu) ngay từ pha cấu hình, chuyển logic thực tế sang action của task hoặc custom task type. Đồng thời khai báo inputs/outputs thích hợp và xem lại tương thích Configuration Cache.
+**Step 6.** If a `println` outside `doLast` represents heavy work (file writes/network calls/data processing) occurring in the configuration phase, move the actual logic into a task action or custom task type. At the same time, declare appropriate inputs/outputs and review Configuration Cache compatibility.
 
-### Các lỗi nhận thức thường gặp
+### Common cognitive errors
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Viết code bên trong `tasks.register { }` thì code đó chỉ chạy khi gọi task.” | Dòng cấu hình chạy lúc task được realize; **chỉ thân action** mới là công việc execution. |
-| “`tasks.register` lập tức tạo và cấu hình toàn bộ task.” | `register` đăng ký lazy; Gradle realize/configure theo nhu cầu. |
-| “Có dòng `CONFIG` nghĩa là task đã chạy.” | Task có thể được cấu hình do tra cứu/thiết lập graph dù không được thực thi. |
-| “Có `doLast` nghĩa là action luôn chạy mỗi lần gọi Gradle.” | Action có thể bị bỏ qua do task không thuộc graph, skip, up-to-date, cache hit, dry-run... |
-| “`--dry-run` bỏ qua toàn bộ Gradle lifecycle.” | Gradle vẫn xác định mô hình và đồ thị task; chỉ không chạy actions. |
-| “`--no-build-cache` tắt luôn Configuration Cache.” | Đây là hai cơ chế khác nhau, có hai cờ bật/tắt riêng. |
-| “`from`/`into` trong task `Copy` đã thực hiện sao chép.” | Chúng cấu hình nguồn/đích; action của task type mới thực hiện sao chép. |
-| “Chỉ cần đưa code vào `doLast` là tối ưu và cache-safe.” | Cần khai báo input/output, tránh truy cập project state lúc execution và tuân thủ quy tắc tương thích. |
+| "Code written inside `tasks.register { }` only runs when the task is invoked." | Configuration lines run when the task is realized; **only action bodies** are execution work. |
+| "`tasks.register` immediately creates and configures the entire task." | `register` registers lazily; Gradle realizes/configures on demand. |
+| "Seeing a `CONFIG` line means the task ran." | A task can be configured due to inspection/graph setup even when not executed. |
+| "Having `doLast` means the action always runs on every Gradle call." | Actions can be skipped because the task is not in the graph, skipped, up-to-date, cache hit, dry-run... |
+| "`--dry-run` skips the entire Gradle lifecycle." | Gradle still resolves the model and task graph; it only skips running actions. |
+| "`--no-build-cache` also disables Configuration Cache." | These are two separate mechanisms with two separate toggle flags. |
+| "`from`/`into` in a `Copy` task already performs the copy." | They configure source/destination; the task type's action performs the copy. |
+| "Simply moving code into `doLast` makes it optimal and cache-safe." | You must declare inputs/outputs, avoid accessing project state at execution, and follow compatibility rules. |
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-check exercises
 
-**Bài 1 — Phân loại các dòng.** Cho đoạn Kotlin DSL:
+**Exercise 1 — Classify lines.** Given the Kotlin DSL snippet:
 
 ~~~kotlin
 tasks.register("kiemTra") {
@@ -468,26 +468,26 @@ tasks.register("kiemTra") {
 }
 ~~~
 
-Trả lời: `group = ...` và `println("A")` thuộc **cấu hình task**. `println("B")` là **action**. Nếu gọi `./gradlew help` và task `kiemTra` không bị realize, không có A hoặc B; nếu task được realize nhưng không thực thi, có thể có A mà không có B.
+Answer: `group = ...` and `println("A")` belong to **task configuration**. `println("B")` is an **action**. If you call `./gradlew help` and task `kiemTra` is not realized, neither A nor B appears; if the task is realized without executing, A may appear without B.
 
-**Bài 2 — Chọn lệnh kiểm chứng.** Muốn xem cấu hình chạy ra sao trong khi chắc chắn không thực hiện action của task, dùng lệnh nào? **`./gradlew kiemTra --dry-run --no-configuration-cache`**. Lệnh cho phép quan sát pha lập kế hoạch, song không chạy action.
+**Exercise 2 — Choose a verification command.** If you want to see how configuration runs while ensuring task actions do not execute, which command do you use? **`./gradlew kiemTra --dry-run --no-configuration-cache`**. This command lets you observe the planning phase without running actions.
 
-**Bài 3 — Hai task có dependency.** Task `kiemTra` khai báo `dependsOn("chuanBi")`. Vì sao lúc gọi `kiemTra` lại thấy action của `chuanBi` trước? Bởi vì **task dependency graph** yêu cầu `chuanBi` chạy trước `kiemTra`; quan hệ đó được khai báo trong cấu hình, không có nghĩa khối cấu hình `chuanBi` phải chạy trước mọi mã cấu hình của `kiemTra`.
+**Exercise 3 — Two tasks with a dependency.** Task `kiemTra` declares `dependsOn("chuanBi")`. Why do you see `chuanBi`'s action first when calling `kiemTra`? Because the **task dependency graph** requires `chuanBi` to run before `kiemTra`; that relationship is declared during configuration, and does not mean `chuanBi`'s configuration block must run before all configuration code of `kiemTra`.
 
-**Bài 4 — Configuration Cache.** Sau khi chạy task lần hai, không còn thấy dòng `CONFIG SCRIPT` nhưng vẫn thấy `ACTION`. Có hợp lý không? **Có**, nếu Gradle reuse Configuration Cache và task cần chạy action; cần kiểm tra thông báo thực tế để xác nhận.
+**Exercise 4 — Configuration Cache.** After running a task a second time, `CONFIG SCRIPT` no longer appears, while `ACTION` still appears. Does that make sense? **Yes**, if Gradle reused the Configuration Cache and the task needed to run its action; check the actual build output to confirm.
 
-**Bài 5 — Kiểm tra task loại Copy.** Script chỉ có `from` và `into` trong `tasks.register<Copy>`, không có `doLast`. Task có thể sao chép file không? **Có**; loại task `Copy` có action của riêng nó.
+**Exercise 5 — Inspecting a Copy task.** The script only has `from` and `into` in `tasks.register<Copy>`, without `doLast`. Can the task copy files? **Yes**; the `Copy` task type has its own built-in action.
 
-**Bài 6 — Đề xuất sửa.** Một script đọc file lớn và gửi HTTP request trong khối cấu hình task. Cần làm gì? Tách code thực hiện sang task action/custom task type, khai báo input/output khi phù hợp, xem lại API tương thích Configuration Cache. Không làm I/O tốn kém chỉ vì Gradle đang lập kế hoạch build.
+**Exercise 6 — Propose a fix.** A script reads a large file and sends an HTTP request inside the task configuration block. What should be done? Move the execution code into a task action/custom task type, declare inputs/outputs where appropriate, and review Configuration Cache-compatible APIs. Do not perform expensive I/O merely because Gradle is planning the build.
 
-## 12. Tài liệu chính thức
+## 12. Official documentation
 
 - [Gradle Build Lifecycle](https://docs.gradle.org/current/userguide/build_lifecycle.html): initialization, configuration, execution.
-- [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `TaskProvider`, realization và lợi ích của lazy configuration.
-- [More About Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task actions, `doFirst`, `doLast`, phụ thuộc và mô hình task.
-- [Incremental Builds and Build Caching](https://docs.gradle.org/current/userguide/incremental_build.html): input/output, up-to-date và điều kiện chạy.
-- [Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): khi nào kết quả task có thể được dùng lại.
-- [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): state cấu hình, reuse và yêu cầu tương thích.
-- [Developing Custom Gradle Task Types](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task class, input/output properties và `@TaskAction`.
+- [Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `register`, `named`, `TaskProvider`, realization, and benefits of lazy configuration.
+- [More About Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task actions, `doFirst`, `doLast`, dependencies, and the task model.
+- [Incremental Builds and Build Caching](https://docs.gradle.org/current/userguide/incremental_build.html): inputs/outputs, up-to-date checks, and execution conditions.
+- [Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): when task outputs can be reused.
+- [Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration state, reuse, and compatibility requirements.
+- [Developing Custom Gradle Task Types](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task classes, input/output properties, and `@TaskAction`.
 
-**Kết quả học tập cần đạt:** đọc được một build script và phân loại đúng phần đăng ký/cấu hình task so với hành động của task; giải thích được vì sao mã cấu hình có thể chạy khi task không chạy; hiểu tác dụng của `tasks.register` và lazy realization; dự đoán được ảnh hưởng của `--dry-run`, up-to-date checks, Build Cache và Configuration Cache; cuối cùng biết đặt I/O và nghiệp vụ ở nơi phù hợp trong custom task.
+**Target learning outcomes:** read a build script and accurately separate task registration/configuration from task actions; explain why configuration code can run when a task does not run; understand the effect of `tasks.register` and lazy realization; predict the effects of `--dry-run`, up-to-date checks, Build Cache, and Configuration Cache; and finally know how to place I/O and business logic in the proper place within a custom task.

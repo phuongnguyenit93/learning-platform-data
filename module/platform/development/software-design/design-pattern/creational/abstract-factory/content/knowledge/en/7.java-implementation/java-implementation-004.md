@@ -1,33 +1,33 @@
-# Hiện thực họ LightButton và LightCheckbox cùng LightGUIFactory
+# Implementing the `LightButton`, `LightCheckbox`, and `LightGUIFactory` Family
 
-## 1. Mục tiêu của bài thực hành
+## 1. Practice goal
 
-Trong mô-đun **Abstract Factory** thuộc nhóm *Creational Design Patterns*, một factory không chỉ tạo ra một đối tượng bất kỳ mà còn có thể cung cấp **nhiều loại sản phẩm có quan hệ với nhau**. Bài này triển khai một họ giao diện mang phong cách **Light** bằng Java, gồm:
+In the **Abstract Factory** module under *Creational Design Patterns*, a factory does not merely create an arbitrary object—it can provide **multiple related product types**. This lesson implements a **Light**-styled UI family in Java, consisting of:
 
-- `LightButton`: nút bấm theo giao diện sáng.
-- `LightCheckbox`: ô chọn theo giao diện sáng.
-- `LightGUIFactory`: nhà máy tạo đồng thời được **cả hai loại sản phẩm** nói trên.
+- `LightButton`: a button styled for the light theme.
+- `LightCheckbox`: a checkbox styled for the light theme.
+- `LightGUIFactory`: a factory capable of creating **both product types** above together.
 
-Mục tiêu không chỉ là viết các lớp trên cho đúng cú pháp Java. Người học cần hiểu vì sao `LightButton` và `LightCheckbox` được xem là **cùng một họ**, vai trò của các interface `Button`, `Checkbox` và `GUIFactory`, cũng như cách client sử dụng bộ sản phẩm này mà không trực tiếp khởi tạo các lớp Light.
+The goal is not only to write these classes with valid Java syntax. You should understand why `LightButton` and `LightCheckbox` are considered **the same family**, the roles of the `Button`, `Checkbox`, and `GUIFactory` interfaces, and how the client uses this product set without directly instantiating Light classes.
 
-Tình huống thực tế: một ứng dụng có màn hình cài đặt gồm nút `Save` và ô chọn `Enable auto-save`. Khi người dùng chọn giao diện sáng, **cả hai thành phần** phải dùng quy tắc hiển thị tương thích với Light theme.
+Practical scenario: an application has a settings screen with a `Save` button and an `Enable auto-save` checkbox. When the user selects the light theme, **both components** must follow rendering rules compatible with the Light theme.
 
-> Ví dụ sử dụng chuỗi ký tự để mô phỏng việc vẽ UI và có thể chạy bằng JDK thuần. Đây **không phải cửa sổ Swing/JavaFX thực tế**. Nếu chuyển sang thư viện GUI thật, phần hiện thực của các product thay đổi nhưng ranh giới trách nhiệm của Abstract Factory vẫn tương tự.
+> The example uses character strings to simulate UI rendering and runs with plain JDK. These are **not real Swing/JavaFX windows**. Moving to a real GUI library changes the product implementations, while the responsibility boundaries of Abstract Factory remain similar.
 
-## 2. Xác định các thành phần trong mẫu thiết kế
+## 2. Identifying pattern components
 
-| Vai trò | Lớp/interface | Trách nhiệm |
+| Role | Class/Interface | Responsibility |
 | --- | --- | --- |
-| **Abstract Product** | `Button` | Khai báo hành vi chung mà client cần để hiển thị nút. |
-| **Abstract Product** | `Checkbox` | Khai báo hành vi chung mà client cần để hiển thị ô chọn. |
-| **Concrete Product** | `LightButton` | Hiện thực `Button` theo phong cách Light. |
-| **Concrete Product** | `LightCheckbox` | Hiện thực `Checkbox` theo phong cách Light. |
-| **Abstract Factory** | `GUIFactory` | Khai báo các phương thức cấp `Button` và `Checkbox`. |
-| **Concrete Factory** | `LightGUIFactory` | Cung cấp đúng cặp product thuộc họ Light. |
-| **Client** | `SettingsPanel` | Yêu cầu sản phẩm qua `GUIFactory` và sử dụng qua interface. |
-| **Composition root** | `Main` | Chọn concrete factory và truyền cho client. |
+| **Abstract Product** | `Button` | Declares shared behavior needed by the client to display a button. |
+| **Abstract Product** | `Checkbox` | Declares shared behavior needed by the client to display a checkbox. |
+| **Concrete Product** | `LightButton` | Implements `Button` in the Light style. |
+| **Concrete Product** | `LightCheckbox` | Implements `Checkbox` in the Light style. |
+| **Abstract Factory** | `GUIFactory` | Declares methods that supply `Button` and `Checkbox`. |
+| **Concrete Factory** | `LightGUIFactory` | Supplies the matching pair of products from the Light family. |
+| **Client** | `SettingsPanel` | Requests products through `GUIFactory` and uses them via interfaces. |
+| **Composition root** | `Main` | Selects the concrete factory and passes it to the client. |
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```mermaid
 classDiagram
@@ -74,22 +74,22 @@ classDiagram
     Main ..> SettingsPanel : creates
 ```
 
-**Loại sản phẩm** và **họ sản phẩm** là hai khái niệm khác nhau:
+**Product type** and **product family** are two distinct concepts:
 
-- `LightButton` và một `DarkButton` *nếu được bổ sung sau này* thuộc cùng **loại** `Button`, nhưng thuộc hai **họ** khác nhau.
-- `LightButton` và `LightCheckbox` thuộc cùng **họ Light**, dù chúng là hai loại product riêng biệt.
+- `LightButton` and a `DarkButton` *if added later* belong to the same `Button` **type**, yet belong to two different **families**.
+- `LightButton` and `LightCheckbox` belong to the same **Light family**, even though they are two distinct product types.
 
-Đây là lý do factory khai báo **hai phương thức** `createButton()` và `createCheckbox()`: nó chịu trách nhiệm cấp **một tập sản phẩm liên quan** cho client.
+This is why the factory declares **two methods**, `createButton()` and `createCheckbox()`: it is responsible for supplying **a set of related products** to the client.
 
-## 3. Hiện thực đầy đủ bằng một tệp Java
+## 3. Complete implementation in a single Java file
 
-Để có thể sao chép và chạy ngay, hãy tạo tệp `Main.java` với nội dung sau. Mã sử dụng Java cơ bản, không yêu cầu Maven, Gradle hoặc thư viện bên ngoài.
+To copy and run right away, create a `Main.java` file with the following contents. The code uses standard Java and requires no Maven, Gradle, or external libraries.
 
 ```java
 // Main.java
 import java.util.Objects;
 
-// 1. Abstract Products: hợp đồng dùng chung cho các theme.
+// 1. Abstract Products: shared contracts across themes.
 interface Button {
     String render(String caption);
 }
@@ -98,14 +98,14 @@ interface Checkbox {
     String render(String caption, boolean checked);
 }
 
-// 2. Abstract Factory: tạo một họ gồm Button và Checkbox.
+// 2. Abstract Factory: creates a family consisting of Button and Checkbox.
 interface GUIFactory {
     Button createButton();
 
     Checkbox createCheckbox();
 }
 
-// 3. Concrete Product: nút bấm mang phong cách Light.
+// 3. Concrete Product: Light-styled button.
 final class LightButton implements Button {
     @Override
     public String render(String caption) {
@@ -113,7 +113,7 @@ final class LightButton implements Button {
     }
 }
 
-// 4. Concrete Product: ô chọn mang phong cách Light.
+// 4. Concrete Product: Light-styled checkbox.
 final class LightCheckbox implements Checkbox {
     @Override
     public String render(String caption, boolean checked) {
@@ -122,7 +122,7 @@ final class LightCheckbox implements Checkbox {
     }
 }
 
-// 5. Concrete Factory: cấp đủ hai product thuộc cùng họ Light.
+// 5. Concrete Factory: supplies both products from the Light family.
 final class LightGUIFactory implements GUIFactory {
     @Override
     public Button createButton() {
@@ -135,7 +135,7 @@ final class LightGUIFactory implements GUIFactory {
     }
 }
 
-// 6. Client: không phụ thuộc trực tiếp vào LightButton/LightCheckbox.
+// 6. Client: does not directly depend on LightButton/LightCheckbox.
 final class SettingsPanel {
     private final Button saveButton;
     private final Checkbox autoSaveCheckbox;
@@ -153,7 +153,7 @@ final class SettingsPanel {
     }
 }
 
-// 7. Composition root: nơi ứng dụng chọn concrete factory.
+// 7. Composition root: where the application selects the concrete factory.
 public class Main {
     public static void main(String[] args) {
         GUIFactory factory = new LightGUIFactory();
@@ -163,37 +163,37 @@ public class Main {
 }
 ```
 
-### 3.1. Chạy chương trình
+### 3.1. Running the program
 
-Cần có JDK với `javac` và `java`. Lưu mã vào `Main.java`, mở terminal trong thư mục chứa tệp và chạy:
+A JDK with `javac` and `java` is required. Save the code into `Main.java`, open a terminal in the directory containing the file, and run:
 
 ```bash
 javac Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 [Light] Button: [ Save ]
 [Light] Checkbox: [x] Enable auto-save
 ```
 
-Chương trình chạy từ đầu đến cuối theo cách sau:
+The program executes end-to-end as follows:
 
-1. `Main` khởi tạo `LightGUIFactory` và giữ tham chiếu dưới kiểu `GUIFactory`.
-2. `Main` truyền factory vào constructor của `SettingsPanel`.
-3. `SettingsPanel` gọi `factory.createButton()` để nhận một đối tượng thực tế là `LightButton`.
-4. `SettingsPanel` gọi `factory.createCheckbox()` để nhận một đối tượng thực tế là `LightCheckbox`.
-5. `SettingsPanel.show()` gọi `render()` trên hai interface product; phương thức của các concrete product tạo chuỗi hiển thị Light.
+1. `Main` instantiates `LightGUIFactory` and holds the reference as `GUIFactory`.
+2. `Main` passes the factory to `SettingsPanel`'s constructor.
+3. `SettingsPanel` calls `factory.createButton()` and receives an actual `LightButton` object.
+4. `SettingsPanel` calls `factory.createCheckbox()` and receives an actual `LightCheckbox` object.
+5. `SettingsPanel.show()` calls `render()` on both product interfaces; the concrete product methods produce the Light display strings.
 
-Việc client dùng kiểu `Button` và `Checkbox` không làm “mất” phần hiện thực Light. Khi phương thức được gọi, Java thực thi implementation thích hợp trên đối tượng thực tế.
+Using the `Button` and `Checkbox` types in the client does not "lose" the Light implementation. When a method is invoked, Java executes the appropriate implementation on the actual object.
 
-## 4. Đọc kỹ từng lớp Light
+## 4. Examining each Light class closely
 
-### 4.1. Vì sao `LightButton implements Button`?
+### 4.1. Why `LightButton implements Button`?
 
-`LightButton` hiện thực hợp đồng `Button`:
+`LightButton` implements the `Button` contract:
 
 ```java
 interface Button {
@@ -208,15 +208,15 @@ final class LightButton implements Button {
 }
 ```
 
-`Button` mô tả **khả năng client cần**: đưa vào nhãn và nhận biểu diễn của nút. Nó không ấn định theme, kích thước hay thư viện giao diện.
+`Button` describes **the capability the client needs**: pass in a caption and obtain the button's representation. It does not prescribe theme, size, or UI library.
 
-`LightButton` cung cấp cách hiển thị riêng cho Light. Trong một UI framework thật, phương thức hoặc lớp product có thể tạo một component có nền sáng, chữ tối và đường viền phù hợp. Ở ví dụ này, tiền tố `[Light]` và cặp dấu `[ ... ]` là biểu diễn đơn giản để nhìn thấy rõ lựa chọn theme.
+`LightButton` provides the Light-specific rendering. In a real UI framework, the method or product class might build a component with a light background, dark text, and suitable border. In this example, the `[Light]` prefix and `[ ... ]` brackets serve as a simple representation to make the theme choice clearly visible.
 
-Nếu về sau thêm theme Dark, lớp `SettingsPanel` vẫn có thể gọi `Button.render()`; chỉ lớp concrete product được cung cấp sẽ khác.
+If a Dark theme is added later, `SettingsPanel` can still call `Button.render()`; only the supplied concrete product class will differ.
 
-### 4.2. Vì sao `LightCheckbox implements Checkbox`?
+### 4.2. Why `LightCheckbox implements Checkbox`?
 
-`LightCheckbox` chịu trách nhiệm hiển thị ô chọn với trạng thái:
+`LightCheckbox` is responsible for rendering a checkbox with its state:
 
 ```java
 final class LightCheckbox implements Checkbox {
@@ -228,15 +228,15 @@ final class LightCheckbox implements Checkbox {
 }
 ```
 
-- Với `checked = true`, ô chọn được biểu diễn bởi `[x]`.
-- Với `checked = false`, ô chọn được biểu diễn bởi `[ ]`.
-- Phần tiền tố `[Light]` giúp phân biệt family khi chạy chương trình mô phỏng.
+- When `checked = true`, the checkbox is represented with `[x]`.
+- When `checked = false`, the checkbox is represented with `[ ]`.
+- The `[Light]` prefix distinguishes the family when running the simulation program.
 
-`Checkbox` và `Button` có phương thức `render()` nhưng tham số khác nhau vì hai loại thành phần có trách nhiệm khác nhau. Abstract Factory **không yêu cầu mọi loại product phải có cùng interface**; nó yêu cầu factory có thể cung cấp nhiều loại product liên quan.
+`Checkbox` and `Button` both have a `render()` method, but with different parameters because the two component types have different responsibilities. Abstract Factory **does not require all product types to share the same interface**; it requires the factory to be able to supply multiple related product types.
 
-### 4.3. Vai trò của `LightGUIFactory`
+### 4.3. Role of `LightGUIFactory`
 
-`LightGUIFactory` hiện thực hợp đồng `GUIFactory`:
+`LightGUIFactory` implements the `GUIFactory` contract:
 
 ```java
 final class LightGUIFactory implements GUIFactory {
@@ -252,13 +252,13 @@ final class LightGUIFactory implements GUIFactory {
 }
 ```
 
-Chính hai lệnh `new` xác định các biến thể được tạo. Nếu code client cần thêm một `Button`, nó không phải biết constructor của `LightButton`; client chỉ yêu cầu qua `createButton()`. Ngay cả khi giao diện `GUIFactory` trả về kiểu chung `Button` và `Checkbox`, concrete factory vẫn chịu trách nhiệm cung cấp **cặp đúng họ**.
+These two `new` expressions determine which variants are created. If client code needs another `Button`, it does not need to know `LightButton`'s constructor; the client simply requests one via `createButton()`. Even though the `GUIFactory` interface returns the general types `Button` and `Checkbox`, the concrete factory remains responsible for supplying **a same-family pair**.
 
-Trong mã mẫu, mỗi lời gọi `createButton()` hoặc `createCheckbox()` tạo đối tượng mới. Đây là một **quyết định hiện thực**, không phải ràng buộc của Abstract Factory. Với product bất biến, factory có thể trả về đối tượng đã lưu; với product có trạng thái riêng theo từng màn hình, tạo mới thường phù hợp hơn.
+In the sample code, each call to `createButton()` or `createCheckbox()` creates a new object. That is an **implementation decision**, not a constraint of Abstract Factory. For immutable products, a factory can return a cached object; for products with per-screen state, creating a new one is usually more appropriate.
 
-### 4.4. Tại sao client nhận `GUIFactory` qua constructor?
+### 4.4. Why does the client receive `GUIFactory` via its constructor?
 
-`SettingsPanel` lưu hai sản phẩm đã được factory tạo:
+`SettingsPanel` stores the two products created by the factory:
 
 ```java
 SettingsPanel(GUIFactory factory) {
@@ -268,43 +268,43 @@ SettingsPanel(GUIFactory factory) {
 }
 ```
 
-Client **không viết**:
+The client **does not write**:
 
 ```java
-// Cách ghép cứng product vào client, không sử dụng trong ví dụ chính.
+// Hardcodes products into the client; not used in the main example.
 this.saveButton = new LightButton();
 this.autoSaveCheckbox = new LightCheckbox();
 ```
 
-Việc phụ thuộc vào interface có hai lợi ích cụ thể:
+Depending on the interface provides two concrete benefits:
 
-1. **Thay họ sản phẩm:** một factory cho theme khác có thể được truyền vào cùng constructor của `SettingsPanel` mà không sửa logic `show()`.
-2. **Kiểm thử độc lập:** một factory giả lập có thể trả các product đơn giản để kiểm tra client. Không cần theme thật hoặc hệ thống GUI thật để thử hành vi sử dụng sản phẩm.
+1. **Swapping product families:** a factory for another theme can be passed into the exact same `SettingsPanel` constructor without modifying `show()` logic.
+2. **Independent testing:** a mock or fake factory can return simple products to test the client. No real theme or real GUI system is needed to verify how products are used.
 
-`Objects.requireNonNull` chỉ kiểm tra tham số factory khác `null`. Nó không kiểm tra sản phẩm do factory trả về. Trong sản phẩm thực tế, nên nêu rõ hợp đồng factory có cho phép trả `null` hay không; phần lớn trường hợp nên cung cấp product hợp lệ hoặc báo lỗi cụ thể.
+`Objects.requireNonNull` only checks that the `factory` parameter is non-null. It does not check the products returned by the factory. In production code, the contract should clarify whether the factory is allowed to return `null`; in most cases it should supply a valid product or fail explicitly.
 
-## 5. Họ Light được đảm bảo nhất quán như thế nào?
+## 5. How is the Light family kept consistent?
 
-Một factory cho họ Light phải đồng thời thỏa hai yêu cầu:
+A factory for the Light family must satisfy two requirements simultaneously:
 
-| Phương thức của `GUIFactory` | Kiểu trả về | Concrete product kỳ vọng |
+| `GUIFactory` method | Return type | Expected concrete product |
 | --- | --- | --- |
 | `createButton()` | `Button` | `LightButton` |
 | `createCheckbox()` | `Checkbox` | `LightCheckbox` |
 
-Hợp đồng Java bảo đảm **loại sản phẩm**: `createButton()` phải trả thứ hiện thực `Button` và `createCheckbox()` phải trả thứ hiện thực `Checkbox`. Tuy nhiên, Java **không tự bảo đảm họ** chỉ qua hai kiểu trả về đó.
+The Java contract guarantees the **product type**: `createButton()` must return something implementing `Button` and `createCheckbox()` must return something implementing `Checkbox`. However, Java **does not automatically guarantee the family** through those two return types alone.
 
-Ví dụ, nếu một lập trình viên vô tình sửa `LightGUIFactory.createCheckbox()` để trả về một lớp `DarkCheckbox` (giả định có hiện thực `Checkbox`), chương trình vẫn có thể biên dịch. Nhưng client nhận một nút Light và một checkbox Dark, vi phạm quy tắc giao diện đồng bộ.
+For example, if a developer accidentally modifies `LightGUIFactory.createCheckbox()` to return a `DarkCheckbox` class (assuming it implements `Checkbox`), the program still compiles. Yet the client receives a Light button and a Dark checkbox, violating the consistent-UI rule.
 
-Vì vậy, tính nhất quán của họ dựa trên:
+Therefore, family consistency relies on:
 
-- **Trách nhiệm của concrete factory:** các phương thức trong `LightGUIFactory` phải chọn đúng biến thể Light.
-- **Cách client sử dụng:** lấy cả `Button` và `Checkbox` từ **cùng một factory** được truyền vào.
-- **Kiểm thử hợp đồng:** xác nhận từng concrete factory trả về đúng các biến thể đã công bố.
+- **Concrete factory responsibility:** the methods in `LightGUIFactory` must choose the Light variants.
+- **Client usage:** obtaining both `Button` and `Checkbox` from **the same passed-in factory**.
+- **Contract tests:** verifying that each concrete factory returns the variants it advertises.
 
-Một factory có tên `LightGUIFactory` nhưng chỉ tạo một nút Light rồi tạo các sản phẩm khác từ họ khác **không hoàn thành đúng vai trò**, dù vẫn hiện thực được interface `GUIFactory`.
+A factory named `LightGUIFactory` that creates a Light button while returning other products from a different family **fails to fulfill its role**, even though it still implements the `GUIFactory` interface.
 
-## 6. Luồng gọi bằng sequence diagram
+## 6. Call flow via sequence diagram
 
 ```mermaid
 sequenceDiagram
@@ -328,11 +328,11 @@ sequenceDiagram
     Checkbox-->>Panel: "[Light] Checkbox: [x] Enable auto-save"
 ```
 
-Factory tạo product khi `SettingsPanel` được khởi tạo; về sau, `show()` chỉ sử dụng các product đã lưu. Nếu ứng dụng cần đổi theme khi đang chạy, nó phải chủ động tạo lại product hoặc tạo một `SettingsPanel` khác từ factory tương ứng. Chỉ thay một biến factory bên ngoài không tự thay đổi các đối tượng đang được client lưu giữ.
+The factory creates the products when `SettingsPanel` is instantiated; afterward, `show()` simply uses the stored products. If the application needs to change themes at runtime, it must proactively recreate the products or construct another `SettingsPanel` from the corresponding factory. Simply reassigning an external factory variable does not alter objects already held by the client.
 
-## 7. Kiểm tra kết quả bằng mã Java thuần
+## 7. Verifying results with plain Java
 
-Ngoài việc đọc hai dòng console, có thể kiểm tra **cả kiểu product** và **hành vi hiển thị** của họ Light. Hãy lưu tệp thứ hai có tên `LightFamilyCheck.java` trong cùng thư mục với `Main.java`:
+Beyond reading two console lines, you can verify **both the product types** and **rendering behavior** of the Light family. Save a second file named `LightFamilyCheck.java` in the same directory as `Main.java`:
 
 ```java
 // LightFamilyCheck.java
@@ -370,35 +370,35 @@ public class LightFamilyCheck {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac Main.java LightFamilyCheck.java
 java LightFamilyCheck
 ```
 
-Kết quả mong đợi khi mọi điều kiện đều đúng:
+Expected output when all conditions pass:
 
 ```text
 Light family: PASS
 ```
 
-Nếu một điều kiện sai, chương trình ném `AssertionError` và không in thông báo PASS. Đây là **ví dụ kiểm tra thủ công bằng mã**, không phụ thuộc JUnit và cũng không cần cờ `-ea` (vì gọi `throw new AssertionError(...)` trực tiếp). Trong dự án thật, có thể chuyển các kiểm tra này sang unit test của JUnit và tạo bộ kiểm thử hợp đồng chung cho từng factory.
+If any condition fails, the program throws `AssertionError` and does not print the PASS message. This is a **manual verification script**, independent of JUnit and not requiring the `-ea` flag (since it calls `throw new AssertionError(...)` directly). In a real project, these checks can be moved into JUnit unit tests with a shared contract test suite for each factory.
 
-Lưu ý: kiểm tra bằng `instanceof` là phù hợp khi **kiểm tra implementation của factory cụ thể**. Logic ứng dụng trong `SettingsPanel` không cần kiểm tra kiểu này; nếu client phải thường xuyên phân nhánh theo product cụ thể, ý nghĩa tách biệt của Abstract Factory đã suy giảm.
+Note: `instanceof` checks are appropriate when **testing a concrete factory implementation**. Application logic inside `SettingsPanel` should not need such type checks; if a client frequently branches on concrete products, the separation provided by Abstract Factory is weakened.
 
-## 8. Mở rộng thêm theme mới mà giữ nguyên client
+## 8. Extending with a new theme while keeping the client unchanged
 
-Giả sử ứng dụng bổ sung theme Dark. Ta sẽ tạo thêm:
+Suppose the application adds a Dark theme. We will additionally create:
 
 - `DarkButton implements Button`;
 - `DarkCheckbox implements Checkbox`;
-- `DarkGUIFactory implements GUIFactory`, với `createButton()` trả `DarkButton` và `createCheckbox()` trả `DarkCheckbox`.
+- `DarkGUIFactory implements GUIFactory`, where `createButton()` returns `DarkButton` and `createCheckbox()` returns `DarkCheckbox`.
 
-Sau khi ba lớp đó tồn tại, nơi khởi tạo ứng dụng có thể chọn:
+Once those three classes exist, the application startup code can select:
 
 ```java
-// Minh họa cho ứng dụng đã hiện thực thêm DarkGUIFactory.
+// Illustrates an application that has also implemented DarkGUIFactory.
 GUIFactory factory = useDarkTheme
         ? new DarkGUIFactory()
         : new LightGUIFactory();
@@ -406,49 +406,49 @@ SettingsPanel panel = new SettingsPanel(factory);
 panel.show();
 ```
 
-Đây là **đoạn minh họa hướng mở rộng**, chưa thuộc chương trình chạy được ở mục 3 vì `DarkGUIFactory` và biến `useDarkTheme` chưa được định nghĩa. Ý nghĩa cần thấy: `SettingsPanel` tiếp tục yêu cầu `Button` và `Checkbox` thông qua cùng một interface; **nó không cần viết thêm các nhánh lựa chọn Light/Dark**.
+This is an **illustrative extension snippet**, not part of the runnable program in section 3 since `DarkGUIFactory` and `useDarkTheme` are not yet defined. The key point to notice: `SettingsPanel` continues requesting `Button` and `Checkbox` through the same interfaces; **it does not need Light/Dark selection branches**.
 
-Đổi lại, nếu muốn thêm **một loại sản phẩm mới**, chẳng hạn `Slider`, phải mở rộng `GUIFactory` bằng phương thức tạo slider và bổ sung implementation vào tất cả concrete factory. Abstract Factory thuận tiện khi bổ sung **họ mới**, nhưng thêm **loại sản phẩm mới** thường tác động đến toàn bộ hệ thống factory.
+Conversely, if you want to add **a new product type**, such as `Slider`, you must extend `GUIFactory` with a slider creation method and implement it in all concrete factories. Abstract Factory makes adding **a new family** convenient, while adding **a new product type** typically affects the entire factory hierarchy.
 
-## 9. Những lỗi thường gặp khi hiện thực họ Light
+## 9. Common mistakes when implementing the Light family
 
-### 9.1. Đặt lệnh `new LightButton()` ngay trong client
+### 9.1. Putting `new LightButton()` directly in the client
 
-Nếu `SettingsPanel` tự tạo `LightButton`, nó bị cố định vào Light theme. Việc truyền factory vào constructor chỉ có ích khi client thật sự lấy sản phẩm qua factory và dùng các interface chung.
+If `SettingsPanel` instantiates `LightButton` itself, it becomes locked to the Light theme. Passing a factory into the constructor is only useful when the client actually obtains products from that factory and programs against the shared interfaces.
 
-### 9.2. `LightGUIFactory` chỉ tạo `LightButton` mà quên `LightCheckbox`
+### 9.2. `LightGUIFactory` creates `LightButton` but forgets `LightCheckbox`
 
-Nếu `GUIFactory` khai báo cả `createButton()` lẫn `createCheckbox()`, lớp cụ thể phải cài đặt **cả hai** phương thức (trừ khi lớp được khai báo abstract). Bỏ sót phương thức sẽ gây lỗi biên dịch. Đây là cơ chế Java hỗ trợ bảo đảm factory cung cấp đủ **loại sản phẩm** mà hợp đồng yêu cầu.
+If `GUIFactory` declares both `createButton()` and `createCheckbox()`, a concrete class must implement **both** methods (unless declared abstract). Omitting a method causes a compilation error. This is Java's mechanism for ensuring a factory provides all **product types** required by the contract.
 
-### 9.3. Tạo sản phẩm đúng loại nhưng sai họ
+### 9.3. Creating the right product type from the wrong family
 
-`LightGUIFactory.createCheckbox()` không nên trả về `DarkCheckbox` (nếu lớp này tồn tại). Java có thể không báo lỗi kiểu vì chúng đều là `Checkbox`. Đây là lỗi **quy tắc nhất quán họ**, cần nhận diện bằng việc xem hiện thực factory và kiểm tra hợp đồng.
+`LightGUIFactory.createCheckbox()` must not return `DarkCheckbox` (if such a class exists). Java may not report a type error because both are `Checkbox`. This is a **family-consistency bug**, which must be caught by inspecting the factory implementation and running contract tests.
 
-### 9.4. Cho rằng factory phải là singleton
+### 9.4. Assuming a factory must be a singleton
 
-Abstract Factory không bắt buộc factory hay product phải là singleton. `LightGUIFactory` trong ví dụ không lưu trạng thái và tạo product mới mỗi lần gọi. Khi thiết kế hệ thống thật, cân nhắc tái sử dụng đối tượng dựa trên trạng thái, tài nguyên, vòng đời UI và thread safety chứ không dựa vào tên mẫu thiết kế.
+Abstract Factory does not require factories or products to be singletons. `LightGUIFactory` in the example holds no state and creates new products on each call. In real systems, decide on object reuse based on state, resources, UI lifecycle, and thread safety—not based on the design pattern's name.
 
-### 9.5. Đưa logic tùy biến Light vào interface chung
+### 9.5. Putting Light-specific customization logic into the shared interface
 
-Không nên bắt `Button` phải khai báo những phương thức chỉ có ý nghĩa với Light theme như `setLightBorderColor()`. Interface product nên mô tả **hành vi client cần và các họ đều có thể đáp ứng**; chi tiết cách vẽ giao diện sáng nên được đóng gói trong `LightButton`.
+Do not force `Button` to declare methods that only make sense for the Light theme, such as `setLightBorderColor()`. Product interfaces should describe **behavior the client needs and all families can satisfy**; details of rendering the light theme belong encapsulated inside `LightButton`.
 
-### 9.6. Nhầm factory với product
+### 9.6. Confusing the factory with the product
 
-`LightGUIFactory` không phải một `Button` hay `Checkbox`. Nó **cung cấp các product** qua `createButton()` và `createCheckbox()`. `LightButton`/`LightCheckbox` là các đối tượng client thực sự dùng; `SettingsPanel` là client, còn `Main` chọn và kết nối factory lúc khởi tạo.
+`LightGUIFactory` is not a `Button` or a `Checkbox`. It **supplies products** through `createButton()` and `createCheckbox()`. `LightButton` and `LightCheckbox` are the objects the client actually uses; `SettingsPanel` is the client, and `Main` selects and wires the factory at startup.
 
-## 10. Tự luyện tập
+## 10. Self-practice
 
-1. Sửa `SettingsPanel.show()` để gọi thêm `autoSaveCheckbox.render("Enable auto-save", false)`. Dự đoán đầu ra trước khi chạy; giải thích vì sao thay đổi trạng thái ô chọn không ảnh hưởng đến việc chọn họ Light.
-2. Tạo thêm một nút `Cancel` bằng cách gọi `factory.createButton()`. Lý giải vì sao hai nút cùng là `LightButton` khi nhận factory Light, dù là hai đối tượng khác nhau.
-3. Thử thay việc tạo checkbox trong `LightGUIFactory` bằng một concrete checkbox của họ khác (sau khi đã định nghĩa họ đó). Biên dịch có báo lỗi không? Bài kiểm tra nào phát hiện vấn đề?
-4. Tự hiện thực đầy đủ họ Dark và sửa **chỉ nơi chọn factory** ở `Main` để thay đổi theme cho toàn màn hình. Kiểm tra rằng mã `SettingsPanel` không phải sửa.
-5. Giải thích sự khác nhau giữa câu “`GUIFactory` yêu cầu tạo một `Checkbox`” và “`LightGUIFactory` quyết định cấp một `LightCheckbox`”.
+1. Modify `SettingsPanel.show()` to also call `autoSaveCheckbox.render("Enable auto-save", false)`. Predict the output before running; explain why changing the checkbox state does not affect selecting the Light family.
+2. Create an additional `Cancel` button by calling `factory.createButton()`. Explain why both buttons are `LightButton` when given the Light factory, even though they are two separate objects.
+3. Try replacing checkbox creation in `LightGUIFactory` with a concrete checkbox from another family (after defining that family). Does the compiler report an error? What kind of test catches the problem?
+4. Implement the full Dark family yourself and edit **only the factory selection point** in `Main` to switch the theme for the entire screen. Verify that `SettingsPanel` requires no edits.
+5. Explain the difference between "`GUIFactory` asks to create a `Checkbox`" and "`LightGUIFactory` decides to provide a `LightCheckbox`."
 
-### Gợi ý đối chiếu kết quả
+### Hints for checking your answers
 
-- Khi truyền `false`, `LightCheckbox` in `[ ]` thay cho `[x]`.
-- Khi gọi `createButton()` hai lần với implementation hiện tại, factory tạo hai instance `LightButton` riêng biệt; cả hai vẫn cùng họ Light.
-- Một concrete product của họ khác vẫn có thể hiện thực `Checkbox` và qua kiểm tra kiểu Java; **đúng kiểu chưa đồng nghĩa đúng họ**.
-- Đổi concrete factory ở điểm khởi tạo là đủ để đổi họ nếu factory mới cung cấp đúng các product và client chỉ phụ thuộc vào abstraction.
+- When passing `false`, `LightCheckbox` prints `[ ]` instead of `[x]`.
+- Calling `createButton()` twice with the current implementation creates two distinct `LightButton` instances; both still belong to the Light family.
+- A concrete product from another family can still implement `Checkbox` and pass Java type checking; **matching the type does not automatically mean matching the family**.
+- Swapping the concrete factory at initialization is enough to switch families if the new factory supplies the proper products and the client depends only on abstractions.
 
-Với `LightButton`, `LightCheckbox` và `LightGUIFactory`, cốt lõi của Abstract Factory hiện rõ: **client chỉ yêu cầu các loại sản phẩm chung, còn một concrete factory chịu trách nhiệm cấp trọn bộ sản phẩm thuộc cùng một họ**. Việc đóng gói lựa chọn họ Light vào một nơi duy nhất giúp mã Java dễ mở rộng theme và kiểm tra tính nhất quán hơn.
+With `LightButton`, `LightCheckbox`, and `LightGUIFactory`, the essence of Abstract Factory becomes clear: **the client requests generic product types, while a concrete factory is responsible for supplying a complete set of products from the same family**. Encapsulating the Light-family choice in a single place makes Java code easier to extend with themes and verify for consistency.

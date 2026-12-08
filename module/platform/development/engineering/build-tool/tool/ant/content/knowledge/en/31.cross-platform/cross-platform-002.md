@@ -1,43 +1,43 @@
-# Xử lý dấu cách, Unicode và phân biệt chữ hoa, chữ thường trong tên tệp khi dùng Apache Ant
+# Handling Spaces, Unicode, and Case Sensitivity in Filenames with Apache Ant
 
-## 1. Vì sao tên tệp là vấn đề của build đa nền tảng?
+## 1. Why Are Filenames a Cross-Platform Build Issue?
 
-Một dự án Java sử dụng **Apache Ant** có thể build tốt trên máy phát triển nhưng lỗi khi chuyển sang Windows, Linux, macOS hoặc runner CI khác. Nguyên nhân đôi khi không nằm ở Java hay dependency, mà ở cách đặt tên và tham chiếu tệp:
+A Java project using **Apache Ant** can build cleanly on a developer's machine yet fail when moved to Windows, Linux, macOS, or another CI runner. Sometimes the root cause is not Java or dependencies, but how files are named and referenced:
 
-- Đường dẫn chứa **dấu cách** như `Dự án thử nghiệm/Mã nguồn/App.java` bị tách thành nhiều đối số khi chuyển qua shell.
-- Tên có **Unicode** như `Tài nguyên/Cấu hình tiếng Việt.txt` bị đọc hoặc ghi sai mã hóa, hoặc hai tên trông giống nhau thực chất gồm các mã Unicode khác nhau.
-- Tên khác **chữ hoa/chữ thường** như `Config.xml` và `config.xml` có thể được xem là hai tệp riêng trên một filesystem, nhưng va chạm trên filesystem khác.
+- Paths containing **spaces**, such as `Dự án thử nghiệm/Mã nguồn/App.java`, get split into multiple arguments when passed through a shell.
+- Names with **Unicode**, such as `Tài nguyên/Cấu hình tiếng Việt.txt`, are read or written with the wrong encoding, or two visually identical names actually consist of different Unicode code points.
+- Names differing in **case**, such as `Config.xml` and `config.xml`, may be treated as two distinct files on one filesystem while colliding on another.
 
-Ant hỗ trợ đường dẫn trực tiếp qua các thuộc tính XML của task, chẳng hạn `<javac>`, `<copy>`, `<fileset>`, `<jar>` và `<exec>`. Tuy nhiên, khả năng chạy đa nền tảng còn phụ thuộc vào filesystem, shell, JDK, bộ công cụ ngoài và cách dự án tổ chức tên tệp.
+Ant supports paths directly via XML task attributes, such as in `<javac>`, `<copy>`, `<fileset>`, `<jar>`, and `<exec>`. However, cross-platform portability also depends on the filesystem, shell, JDK, external tools, and how the project organizes filenames.
 
-**Mục tiêu của bài:** xây dựng một cách làm nhất quán để Ant tham chiếu chính xác tên tệp có dấu cách/Unicode và phát hiện sớm lỗi phân biệt chữ hoa, chữ thường khi chuyển môi trường.
+**Goal of this guide:** establish a consistent approach so Ant accurately references filenames containing spaces or Unicode, and catches case-sensitivity issues early when switching environments.
 
-### Ba lớp cần phân biệt
+### Three Layers to Distinguish
 
-| Lớp | Ví dụ | Quy tắc cần nhớ |
+| Layer | Example | Rule to Remember |
 | --- | --- | --- |
-| **XML và thuộc tính của Ant** | `<copy file="Tài liệu hướng dẫn.txt" .../>` | Giá trị thuộc tính XML là một chuỗi; dấu cách không tự chia thành đối số. |
-| **Lệnh/đối số của tiến trình ngoài** | `ant -f "Dự án ví dụ/build.xml"`, `<exec>` | Shell có quy tắc quote; Ant `<arg value>` / `<arg file>` có thể truyền từng đối số riêng. |
-| **Filesystem** | `README.md` so với `Readme.md` | Hệ thống lưu trữ quyết định có phân biệt hoa/thường và xử lý Unicode thế nào. |
+| **XML and Ant attributes** | `<copy file="Tài liệu hướng dẫn.txt" .../>` | An XML attribute value is a single string; spaces do not automatically split it into multiple arguments. |
+| **External process commands/arguments** | `ant -f "Dự án ví dụ/build.xml"`, `<exec>` | Shells have quoting rules; Ant `<arg value>` / `<arg file>` can pass each argument separately. |
+| **Filesystem** | `README.md` vs. `Readme.md` | The storage system determines case sensitivity and Unicode handling. |
 
-Một lỗi thường gặp là cố “chữa” ở lớp XML một vấn đề thực ra phát sinh khi đi qua shell, hoặc tin rằng thay mã hóa nguồn Java có thể tự động sửa cách filesystem nhận diện tên tệp. Cần kiểm tra đúng lớp.
+A common mistake is trying to "fix" at the XML layer a problem that actually occurs when passing through a shell, or assuming that changing Java source encoding automatically fixes how the filesystem resolves filenames. Always inspect the right layer.
 
-## 2. Quy ước đặt tên và đường dẫn để giảm lỗi
+## 2. Naming and Path Conventions to Reduce Errors
 
-Trước khi viết task, thống nhất một số quy ước:
+Before writing tasks, align on a few conventions:
 
-1. Dùng **một cách viết chính xác** cho mỗi đường dẫn trong mã nguồn, tài nguyên, script và tài liệu build. Không dựa vào việc filesystem “tự hiểu” khác biệt hoa/thường.
-2. Ưu tiên tên ổn định, không tạo hai tệp chỉ khác chữ hoa/chữ thường hoặc dạng chuẩn hóa Unicode.
-3. Với tên tệp do người dùng cung cấp, **chấp nhận dấu cách và Unicode** bằng API đường dẫn/đối số đúng cách; không bắt người dùng đổi tên để né lỗi.
-4. Dùng dấu `/` trong đường dẫn tương đối của `build.xml` và pattern Ant, ngay cả khi chạy trên Windows. Ant/Java xử lý đường phân cách filesystem trong các task file thông thường.
-5. Lấy đường dẫn từ `${basedir}` hoặc thuộc tính khai báo bằng `location`; tránh tự nối chuỗi bằng dấu `;`, `:` hoặc `\` khi công cụ đã có kiểu dữ liệu đường dẫn.
-6. Giới hạn tên tệp và thư mục có thể xung đột với nền tảng cần hỗ trợ; ví dụ Windows còn có tên thiết bị dành riêng, ký tự cấm và những hạn chế riêng đối với dấu cách/dấu chấm ở cuối tên.
+1. Use **one exact spelling** for each path across source code, resources, scripts, and build files. Do not rely on the filesystem "figuring out" case differences.
+2. Prefer stable names; never create two files differing only by letter case or Unicode normalization form.
+3. For user-supplied filenames, **support spaces and Unicode** using proper path/argument APIs rather than forcing users to rename files to avoid bugs.
+4. Use `/` in relative paths within `build.xml` and Ant patterns, even on Windows. Ant/Java handles filesystem separators in standard file tasks.
+5. Derive paths from `${basedir}` or properties declared with `location`; avoid manually concatenating strings with `;`, `:`, or `\` when the tool already provides path data types.
+6. Restrict filenames and directory names that conflict with supported platforms; for example, Windows also has reserved device names, disallowed characters, and specific restrictions on trailing spaces and dots.
 
-**Quan trọng:** Windows thường dùng filesystem không phân biệt hoa/thường, Linux thường dùng filesystem có phân biệt, macOS có nhiều tùy chọn tùy ổ đĩa. Đây là **thuộc tính của filesystem/volume**, không phải quy tắc bất biến của tên hệ điều hành. Vì vậy không kiểm tra bằng giả định “đã là Windows thì luôn không phân biệt”.
+**Important:** Windows commonly uses case-insensitive filesystems, Linux commonly uses case-sensitive filesystems, and macOS offers different options depending on the volume. This is a **property of the filesystem/volume**, not an immutable rule of the OS name. Therefore, never make checks assuming "if it is Windows, it is always case-insensitive."
 
-## 3. Ant xử lý dấu cách khi dùng task tích hợp
+## 3. How Ant Handles Spaces in Built-in Tasks
 
-Hãy bắt đầu từ một dự án có tên thư mục, thư mục nguồn và tệp đầu ra đều chứa dấu cách hoặc ký tự tiếng Việt:
+Start with a project where directory names, source folders, and output files all contain spaces or Vietnamese characters:
 
 ```text
 Dự án Ant/
@@ -50,7 +50,7 @@ Dự án Ant/
     └── Cấu hình mặc định.txt
 ```
 
-Nội dung `Mã nguồn/vn/demo/App.java`:
+Contents of `Mã nguồn/vn/demo/App.java`:
 
 ```java
 package vn.demo;
@@ -62,13 +62,13 @@ public class App {
 }
 ```
 
-Tạo `build.xml` và **lưu tệp ở UTF-8**:
+Create `build.xml` and **save the file as UTF-8**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="unicode-path-demo" default="package" basedir=".">
 
-    <!-- location: đổi đường dẫn tương đối thành đường dẫn tuyệt đối -->
+    <!-- location: resolves a relative path to an absolute path -->
     <property name="source.dir" location="Mã nguồn"/>
     <property name="resources.dir" location="Tài nguyên"/>
     <property name="classes.dir" location="build output/classes"/>
@@ -110,35 +110,35 @@ Tạo `build.xml` và **lưu tệp ở UTF-8**:
 </project>
 ```
 
-Đứng ở thư mục cha của dự án và chạy:
+From the parent directory of the project, run:
 
 ```bash
 ant -f "./Dự án Ant/build.xml" clean package
 java -jar "./Dự án Ant/Bản phát hành/Ứng dụng thử.jar"
 ```
 
-Khi có đủ JDK (ví dụ JDK 17+) và Ant hỗ trợ thuộc tính `release` của `javac`, lệnh sẽ biên dịch lớp Java, sao chép tài nguyên và đóng gói JAR. Tên thư mục chứa dấu cách vẫn được xử lý vì `<mkdir>`, `<javac>`, `<copy>` và `<jar>` nhận đường dẫn qua **thuộc tính XML**, không thông qua việc cắt chuỗi bằng khoảng trắng như shell.
+With a suitable JDK (e.g., JDK 17+) and an Ant version supporting `<javac>`'s `release` attribute, this compiles the Java class, copies resources, and packages the JAR. Directory names containing spaces work seamlessly because `<mkdir>`, `<javac>`, `<copy>`, and `<jar>` receive paths through **XML attributes**, rather than splitting strings on whitespace like a shell.
 
-Các điểm cần hiểu trong ví dụ:
+Key points to understand in this example:
 
-- `<property ... location="Mã nguồn"/>` diễn giải vị trí tương đối theo `basedir` của project và lưu đường dẫn tuyệt đối. `<property ... value="Mã nguồn"/>` chỉ lưu nguyên chuỗi; dùng `location` giúp ý nghĩa “đây là đường dẫn” rõ ràng.
-- `<copy todir="${classes.dir}">` truyền cả tên thư mục, kể cả dấu cách và Unicode, dưới dạng một giá trị.
-- `<fileset>` dùng đường dẫn tương đối bên trong thư mục gốc `dir`; pattern `**/*.txt` có dấu `/` và không cần quote riêng.
-- `encoding="UTF-8"` trên `<javac>` điều khiển **mã hóa nội dung mã nguồn**, không phải cách quote tên tệp. Hai vấn đề khác nhau.
-- `encoding="UTF-8"` trên `<jar>` liên quan tới mã hóa **tên entry trong ZIP/JAR**. Hệ thống đọc ZIP rất cũ hoặc công cụ giải nén không hỗ trợ đúng UTF-8 vẫn có thể hiển thị sai tên entry.
-- `<delete>` sẽ xóa đúng các thư mục được chỉ định. Trong dự án khác, cần xem target `clean` trước khi chạy vì target đó có thể xóa đầu ra không thể khôi phục.
+- `<property ... location="Mã nguồn"/>` resolves the relative path against the project's `basedir` and stores an absolute path. `<property ... value="Mã nguồn"/>` only stores the literal string; using `location` makes the intent "this is a path" explicit.
+- `<copy todir="${classes.dir}">` passes the full directory name, including spaces and Unicode characters, as a single value.
+- `<fileset>` uses relative paths inside its root `dir`; the `**/*.txt` pattern uses `/` and needs no extra quoting.
+- `encoding="UTF-8"` on `<javac>` controls **source code content encoding**, not filename quoting. Those are two separate concerns.
+- `encoding="UTF-8"` on `<jar>` relates to encoding **entry names inside the ZIP/JAR**. Very old ZIP readers or extractors that do not properly support UTF-8 may still display entry names incorrectly.
+- `<delete>` deletes the exact specified directories. In other projects, always inspect the `clean` target before running it, as it may delete unrecoverable outputs.
 
-### Không tự chèn dấu nháy vào giá trị đường dẫn của Ant
+### Do Not Insert Quotes into Ant Path Values
 
-Ví dụ **không nên dùng**:
+Approach **to avoid**:
 
 ```xml
-<!-- Dấu nháy có thể trở thành ký tự thật trong đường dẫn -->
+<!-- Quotes may become literal characters inside the path -->
 <property name="source.dir" value="&quot;Mã nguồn&quot;"/>
 <javac srcdir="${source.dir}" destdir="build/classes"/>
 ```
 
-Cách đúng:
+Correct approach:
 
 ```xml
 <property name="source.dir" location="Mã nguồn"/>
@@ -148,47 +148,47 @@ Cách đúng:
        includeantruntime="false"/>
 ```
 
-Dấu `"` trong cú pháp XML chỉ bao quanh **giá trị thuộc tính**; không phải dấu nháy sẽ được chuyển tiếp cho filesystem. Chỉ quote khi gọi lệnh từ shell, hoặc khi **chính định dạng dữ liệu** thực sự cần ký tự nháy.
+In XML syntax, `"` simply delimits the **attribute value**; the quotes are not forwarded to the filesystem. Quote only when invoking commands from a shell, or when the **data format itself** genuinely requires quote characters.
 
-## 4. Quote đúng khi gọi `ant` từ shell
+## 4. Quoting Properly When Invoking `ant` from a Shell
 
-Ngay cả khi `build.xml` viết đúng, lệnh khởi động từ terminal vẫn có thể sai vì dấu cách.
+Even when `build.xml` is written properly, the terminal invocation itself can break because of spaces.
 
-Ví dụ lỗi trong Bash:
+Broken example in Bash:
 
 ```bash
-# Shell tách đường dẫn thành nhiều token
+# The shell splits the path into multiple tokens
 ant -f ./Dự án Ant/build.xml clean package
 ```
 
-Cách đúng trên Bash và thông thường cả PowerShell:
+Correct approach in Bash and typically PowerShell as well:
 
 ```bash
 ant -f "./Dự án Ant/build.xml" clean package
 ```
 
-Nếu truyền property qua `-D`, cần giữ **toàn bộ tham số** là một đối số:
+When passing a property via `-D`, keep the **entire parameter** as one argument:
 
 ```bash
 ant -f "./Dự án Ant/build.xml" \
   "-Dinput.file=./Dữ liệu khách hàng/đơn hàng 01.csv" package
 ```
 
-Đường dẫn này cần được task trong `build.xml` sử dụng và phân giải theo đúng thư mục làm việc hoặc `basedir` đã thỏa thuận. Trong PowerShell có thể đặt lệnh trên một dòng để tránh sự khác biệt cú pháp nối dòng:
+This path must be consumed by tasks in `build.xml` and resolved against the agreed working directory or `basedir`. In PowerShell, you can put the command on a single line to avoid line-continuation syntax differences:
 
 ```powershell
 ant -f "./Dự án Ant/build.xml" "-Dinput.file=./Dữ liệu khách hàng/đơn hàng 01.csv" package
 ```
 
-**Phân biệt:** dấu nháy ở lệnh terminal giúp shell giữ đối số; dấu nháy không phải một phần của tên tệp mà Ant cần tìm.
+**Distinction:** quotes in a terminal command tell the shell to preserve an argument; the quotes are not part of the filename Ant searches for.
 
-Khi viết batch file, Bash script hoặc PowerShell script gọi Ant, hãy dùng cú pháp quote phù hợp với **shell đó**. Ví dụ trên Bash, thường dùng `"$variable"` cho một đường dẫn biến, còn trong PowerShell là `"$variable"` hoặc dùng cmdlet với `-LiteralPath` khi thao tác tệp có ký tự đặc biệt. Không sao chép nguyên công thức escape của shell này sang shell khác.
+When writing a batch file, Bash script, or PowerShell script that invokes Ant, use quoting syntax appropriate for **that shell**. For example, in Bash you typically use `"$variable"` for a path variable, whereas in PowerShell you use `"$variable"` or cmdlets with `-LiteralPath` when manipulating files with special characters. Do not copy-paste one shell's escaping rules verbatim into another shell.
 
-## 5. Truyền tên tệp có dấu cách qua `<exec>`
+## 5. Passing Filenames with Spaces Through `<exec>`
 
-Task Ant tích hợp thường đã quản lý đường dẫn giúp ta. Khi gọi chương trình ngoài bằng `<exec>`, điều quan trọng là **phân biệt từng đối số**. Ant có kiểu `<arg>` hỗ trợ việc này.
+Built-in Ant tasks already handle paths for you. When calling an external program with `<exec>`, the key is **separating each argument**. Ant provides the `<arg>` element for this.
 
-Giả sử cần chạy JAR và chuyển tên tệp dữ liệu:
+Suppose you need to run a JAR and pass a data filename:
 
 ```xml
 <property name="input.file"
@@ -206,31 +206,31 @@ Giả sử cần chạy JAR và chuyển tên tệp dữ liệu:
 </target>
 ```
 
-Ví dụ giả định chương trình đích chấp nhận tùy chọn `--input`; class `App` ở phần trên chỉ in lời chào, không xử lý tùy chọn này. Điểm cần học là Ant đưa tới tiến trình ngoài bốn đối số riêng:
+This example assumes the target program accepts the `--input` option; the `App` class above only prints a greeting and does not process this flag. The key takeaway is that Ant passes four separate arguments to the external process:
 
 ```text
 argv[0] = -jar
-argv[1] = <đường dẫn tuyệt đối>/Bản phát hành/Ứng dụng thử.jar
+argv[1] = <absolute path>/Bản phát hành/Ứng dụng thử.jar
 argv[2] = --input
-argv[3] = <đường dẫn tuyệt đối>/Dữ liệu khách hàng/đơn hàng 01.csv
+argv[3] = <absolute path>/Dữ liệu khách hàng/đơn hàng 01.csv
 ```
 
-Tên tệp trong `argv[3]` **không bị tách** tại dấu cách. Cả `<arg file="..."/>` và `<arg value="..."/>` đều tạo một đối số; thuộc tính `file` có thêm ý nghĩa chuyển đường dẫn thành tên file tuyệt đối thích hợp.
+The filename in `argv[3]` is **not split** at spaces. Both `<arg file="..."/>` and `<arg value="..."/>` create a single argument; the `file` attribute additionally resolves the path to an appropriate absolute filename.
 
-Cách dễ gây lỗi:
+Error-prone approach:
 
 ```xml
-<!-- Tránh ghép tùy chọn và đường dẫn thành một chuỗi -->
+<!-- Avoid combining options and paths into one string -->
 <arg line="--input ${input.file}"/>
 ```
 
-Với `line`, Ant phải phân tích một chuỗi lệnh thành các token. Khi `${input.file}` có dấu cách, quá trình phân tích có thể làm sai số đối số hoặc bắt buộc thêm quy tắc quote. Đặc biệt **không** dùng `<arg value="--input ${input.file}"/>` nếu công cụ yêu cầu hai đối số tách biệt: dạng đó là **một** đối số chứa khoảng trắng.
+With `line`, Ant must parse a command string into tokens. When `${input.file}` contains spaces, parsing can produce the wrong number of arguments or force extra quoting rules. In particular, **do not** use `<arg value="--input ${input.file}"/>` if the tool expects two separate arguments: that passes **one** argument containing a space.
 
-**Quy tắc thực hành:** mỗi tùy chọn/đường dẫn là một `<arg>` riêng. Ưu tiên `<java>` khi chạy trực tiếp một class Java hoặc JAR theo API của Ant, và chỉ dùng `<exec>` khi thật sự cần tiến trình ngoài. Tránh ghép chuỗi shell dài qua `cmd /c` hay `sh -c` trừ khi chức năng shell là yêu cầu có chủ đích; khi qua shell, lại phải xử lý thêm một lớp escape.
+**Practical rule:** each option or path gets its own `<arg>`. Prefer `<java>` when running a Java class or JAR directly via Ant's API, and only use `<exec>` when an external process is genuinely needed. Avoid building long shell strings via `cmd /c` or `sh -c` unless shell behavior is explicitly required; going through a shell introduces another layer of escaping.
 
-### Đường dẫn trong classpath: dùng `<path>`, `classpathref`
+### Paths in Classpaths: Use `<path>` and `classpathref`
 
-Classpath trên Windows thường nối bằng `;`, còn Unix-like là `:`. Nếu tự nối, vừa dễ sai dấu phân cách vừa dễ lỗi khi phần tử chứa dấu cách.
+Classpaths are typically joined with `;` on Windows and `:` on Unix-like systems. Joining them manually makes it easy to use the wrong separator and breaks when entries contain spaces.
 
 ```xml
 <path id="app.classpath">
@@ -248,62 +248,62 @@ Classpath trên Windows thường nối bằng `;`, còn Unix-like là `:`. Nế
 </target>
 ```
 
-Ví dụ này giả định thư mục `lib/` tồn tại; nếu không cần thư viện, có thể bỏ `<fileset dir="lib">`. Ant tự xây dựng classpath phù hợp cho JVM. Nếu một công cụ ngoài bắt buộc nhận classpath dưới dạng chuỗi, hãy dùng `<pathconvert>` với `targetos` phù hợp cho hệ đích thay vì nối thủ công.
+This example assumes the `lib/` directory exists; if no libraries are needed, `<fileset dir="lib">` can be omitted. Ant automatically builds an appropriate classpath for the JVM. If an external tool requires the classpath as a string, use `<pathconvert>` with the appropriate `targetos` for the target system rather than concatenating manually.
 
-## 6. Unicode trong tên tệp: phải phân biệt với mã hóa nội dung
+## 6. Unicode in Filenames: Distinguish It from Content Encoding
 
-Unicode có thể xuất hiện ở nhiều vị trí khác nhau:
+Unicode can appear in several different places:
 
-| Vị trí | Ví dụ | Cách xử lý |
+| Location | Example | How to Handle |
 | --- | --- | --- |
-| Nội dung `build.xml` | `location="Tài nguyên"` | Lưu XML bằng UTF-8 và khai báo đúng `encoding="UTF-8"`. |
-| **Tên** thư mục/tệp trên filesystem | `Đề kiểm tra/đầu vào.csv` | Truyền qua thuộc tính đường dẫn và API file; kiểm tra môi trường thực sự hỗ trợ tên đó. |
-| Nội dung file `.java` | `System.out.println("Xin chào");` | Chỉ rõ `<javac encoding="UTF-8"/>` nếu nguồn được lưu UTF-8. |
-| Nội dung tệp properties | `welcome=Xin chào` | Nạp với bộ đọc có encoding phù hợp; xem `<loadproperties>`. |
-| Tên entry trong ZIP/JAR | `Cấu hình mặc định.txt` | Chỉ định UTF-8 cho ZIP/JAR và kiểm tra công cụ giải nén phía nhận. |
-| Văn bản in ra từ chương trình ngoài | `Đã xử lý: ...` | Dùng mã hóa output đúng thực tế khi Ant đọc stdout/stderr; việc này độc lập với tên file. |
+| `build.xml` contents | `location="Tài nguyên"` | Save XML as UTF-8 and declare `encoding="UTF-8"`. |
+| Directory/file **names** on filesystem | `Đề kiểm tra/đầu vào.csv` | Pass via path attributes and file APIs; verify the environment actually supports those names. |
+| `.java` file contents | `System.out.println("Xin chào");` | Explicitly set `<javac encoding="UTF-8"/>` if sources are saved as UTF-8. |
+| Properties file contents | `welcome=Xin chào` | Load using a reader with the matching encoding; see `<loadproperties>`. |
+| Entry names inside ZIP/JAR | `Cấu hình mặc định.txt` | Specify UTF-8 for ZIP/JAR and test with the recipient's extraction tools. |
+| Text printed by an external program | `Đã xử lý: ...` | Use the actual output encoding when Ant reads stdout/stderr; this is independent of filenames. |
 
-### Đọc UTF-8 properties đúng cách
+### Reading UTF-8 Properties Properly
 
-Nếu dự án có file cấu hình dạng properties lưu UTF-8, ví dụ:
+If a project has a UTF-8 properties configuration file, for example:
 
 ```text
 config/
 └── cấu hình build.properties
 ```
 
-thì có thể nạp như sau:
+it can be loaded like this:
 
 ```xml
 <loadproperties srcFile="config/cấu hình build.properties"
                 encoding="UTF-8"/>
 ```
 
-Đây là trường hợp cần phân biệt `<loadproperties>` với việc dùng `<property file="...">` mà không xác định rõ encoding dữ liệu. Với dữ liệu tiếng Việt, nên nêu tường minh encoding và thống nhất quy ước cho nhóm phát triển.
+This is where `<loadproperties>` should be distinguished from using `<property file="...">` without specifying the data encoding. For Vietnamese text data, specify the encoding explicitly and standardize the convention across the development team.
 
-### Đường dẫn Unicode không đồng nghĩa terminal luôn hiển thị đúng
+### Unicode Paths Do Not Guarantee Correct Terminal Display
 
-Nếu Ant đã mở được tệp Unicode nhưng terminal in ra ký tự lạ, có thể chỉ là lỗi **mã hóa hiển thị log**; ngược lại, một dòng log nhìn đúng cũng không chứng minh filesystem đã mở đúng tệp. Khi cần phân tích:
+If Ant successfully opens a Unicode file yet the terminal prints garbled characters, it may simply be a **log display encoding** issue; conversely, a properly displayed log line does not prove the filesystem opened the right file. When troubleshooting:
 
-1. Kiểm tra file tồn tại đúng tên thực tế bằng công cụ hỗ trợ Unicode.
-2. Kiểm tra lệnh/đối số do script truyền.
-3. Kiểm tra charset của stdout/stderr nếu công cụ ngoài sinh văn bản.
-4. Chỉ thay đổi mã hóa terminal hoặc output khi đã xác định đó là nguyên nhân.
+1. Check that the file exists with the exact actual name using a Unicode-aware tool.
+2. Inspect the command and arguments passed by the script.
+3. Check the stdout/stderr charset if an external tool generates text.
+4. Change terminal or output encoding only after confirming it is the actual cause.
 
-Đối với `<exec>`, thuộc tính `outputencoding` có thể được đặt theo encoding **mà tiến trình thực sự xuất ra** (ví dụ UTF-8). Nó điều khiển cách đọc output, không “sửa” tên file trên đĩa. Trên JDK và hệ điều hành khác nhau, đường chuyển Unicode tới chương trình native cũng có thể khác nhau; cách ổn định nhất vẫn là dùng task/API hỗ trợ Unicode và hạn chế bước trung gian qua shell.
+For `<exec>`, the `outputencoding` attribute can be set to the encoding **the process actually writes** (such as UTF-8). It controls how output is read, not how filenames are "fixed" on disk. Across different JDKs and operating systems, how Unicode is passed to native programs can also vary; the most reliable approach remains using Unicode-capable tasks/APIs and minimizing intermediate shell layers.
 
-## 7. Unicode normalization: hai tên nhìn như nhau có thể khác byte
+## 7. Unicode Normalization: Two Visually Identical Names Can Differ in Bytes
 
-Unicode cho phép một ký tự hiển thị được biểu diễn bằng nhiều chuỗi code point. Ví dụ ký tự **é** có thể là:
+Unicode allows a single visible character to be represented by multiple code point sequences. For example, **é** can be:
 
-- **NFC**: một code point `U+00E9` (`é`).
-- **NFD**: chữ `e` (`U+0065`) theo sau bởi dấu sắc kết hợp `U+0301` (`e\u0301`).
+- **NFC**: a single code point `U+00E9` (`é`).
+- **NFD**: the letter `e` (`U+0065`) followed by a combining acute accent `U+0301` (`e\u0301`).
 
-Hai tên `Café.txt` tạo bằng hai cách trên có thể trông giống hệt nhau, nhưng chuỗi Unicode không giống nhau. Một số filesystem chuẩn hóa hoặc coi chúng tương đương; filesystem khác có thể lưu thành hai tên phân biệt.
+Two filenames `Café.txt` created in these two ways may look identical, yet their Unicode sequences differ. Some filesystems normalize or treat them as equivalent; others can store them as two separate names.
 
-**Vì vậy, tránh tạo hai đường dẫn chỉ khác dạng Unicode normalization.** Với tên file do phần mềm tự sinh, nên quy định một dạng chuẩn hóa (thường là NFC) trước khi tạo tên; đồng thời giữ đúng tên thực tế khi truy cập tệp được cung cấp từ bên ngoài. Việc tự đổi tên hàng loạt có thể làm hỏng liên kết hoặc đường dẫn Git nếu không cập nhật tham chiếu.
+**Therefore, avoid creating two paths that differ only in Unicode normalization form.** For software-generated filenames, standardize on one normalization form (typically NFC) before creating names; meanwhile, preserve the exact actual name when accessing externally supplied files. Batch-renaming files automatically can break links or Git paths if references are not updated.
 
-Ví dụ Python ngắn giúp quan sát:
+A short Python snippet makes this observable:
 
 ```python
 import unicodedata
@@ -316,27 +316,27 @@ print(unicodedata.normalize("NFC", nfc_name)
       == unicodedata.normalize("NFC", nfd_name))  # True
 ```
 
-Đây là kiểm tra trên **chuỗi**. Nó không nói chắc filesystem hiện tại sẽ lưu hai tên thành hai tệp, vì việc so khớp tên trên đĩa còn do filesystem quyết định. Ant không tự chuyển mọi đường dẫn bạn nhập sang một normalization form duy nhất. Một path đúng về mặt ký tự có thể không tìm thấy tệp nếu đầu vào và tên trên đĩa khác dạng và filesystem không coi chúng tương đương.
+This is a **string-level** check. It does not guarantee the current filesystem will store both names as two separate files, because on-disk matching is governed by the filesystem itself. Ant does not automatically convert every path you supply to a single normalization form. A visually identical path can fail to locate a file if the input and the on-disk name use different normalization forms and the filesystem does not treat them as equivalent.
 
-## 8. Phân biệt chữ hoa/chữ thường: quy tắc của Ant và filesystem
+## 8. Case Sensitivity: Ant Rules and Filesystem Rules
 
-Giả sử repository có tham chiếu:
+Suppose a repository contains the reference:
 
 ```xml
 <copy file="config/Settings.xml"
       tofile="build output/Settings.xml"/>
 ```
 
-Nhưng trên đĩa thực tế là `config/settings.xml`.
+while on disk the file is actually `config/settings.xml`.
 
-- Trên filesystem **phân biệt hoa/thường**, `Settings.xml` và `settings.xml` là hai đường dẫn khác nhau; task có thể báo không tìm thấy nguồn.
-- Trên filesystem **không phân biệt hoa/thường**, tham chiếu sai kiểu chữ vẫn có thể tìm được tệp, khiến lỗi chỉ xuất hiện khi CI chạy trên volume khác.
+- On a **case-sensitive** filesystem, `Settings.xml` and `settings.xml` are two different paths; the task can fail reporting a missing source file.
+- On a **case-insensitive** filesystem, the mismatched casing may still locate the file, causing the bug to surface only when CI runs on a different volume.
 
-Khi build Java, sự khác biệt này còn xuất hiện ở tên package, lớp và tài nguyên. Chẳng hạn mã gọi `getResource("/Config.json")` không nên phụ thuộc vào việc archive có chứa `config.json` với chữ `c` thường. Bên trong ZIP/JAR, tên entry là chuỗi tên riêng và việc tra cứu phân biệt hoa/thường có thể khác cách tìm file trên đĩa.
+In Java builds, this difference also affects package names, class names, and resources. For instance, code calling `getResource("/Config.json")` should not depend on the archive containing `config.json` with a lowercase `c`. Inside a ZIP/JAR, entry names are exact strings and lookups are case-sensitive in ways that differ from on-disk lookups.
 
-### `casesensitive` trong `<fileset>` thực sự làm gì?
+### What Does `casesensitive` in `<fileset>` Actually Do?
 
-Ant hỗ trợ thuộc tính `casesensitive` cho một số nhóm pattern, ví dụ:
+Ant supports the `casesensitive` attribute on certain pattern-based groups, for example:
 
 ```xml
 <fileset dir="${resources.dir}" casesensitive="true">
@@ -344,9 +344,9 @@ Ant hỗ trợ thuộc tính `casesensitive` cho một số nhóm pattern, ví d
 </fileset>
 ```
 
-Mặc định của `<fileset>` là so khớp pattern có phân biệt hoa/thường. Với cấu hình trên, tên `hướng dẫn.txt` khớp với `*.txt`, còn `HƯỚNG DẪN.TXT` không khớp phần đuôi `.txt` theo quy tắc pattern.
+By default, `<fileset>` matches patterns case-sensitively. With the configuration above, `hướng dẫn.txt` matches `*.txt`, whereas `HƯỚNG DẪN.TXT` does not match the `.txt` suffix under pattern rules.
 
-Nếu đặt `casesensitive="false"`:
+If you set `casesensitive="false"`:
 
 ```xml
 <fileset dir="${resources.dir}" casesensitive="false">
@@ -354,27 +354,27 @@ Nếu đặt `casesensitive="false"`:
 </fileset>
 ```
 
-pattern có thể chấp nhận cả `.TXT` và `.txt`. Tuy nhiên:
+the pattern matches both `.TXT` and `.txt`. However:
 
-- Thuộc tính này **chỉ điều khiển so khớp pattern**; nó không làm filesystem chuyển thành không phân biệt hoa/thường.
-- Nó **không** đảm bảo rằng `<copy file="config/Settings.xml">` sẽ tìm được `settings.xml` trên mọi máy.
-- Nó **không** giải quyết tình huống hai tệp khác nhau trên Linux nhưng va chạm trong cùng một thư mục trên Windows.
-- Bật `casesensitive="false"` cho mọi pattern có thể che giấu một lỗi đặt tên. Chỉ dùng khi nghiệp vụ thực sự cho phép nhiều biến thể kiểu chữ (ví dụ chấp nhận cả phần mở rộng `.jpg`/`.JPG`).
+- This attribute **only controls pattern matching**; it does not make the filesystem case-insensitive.
+- It **does not** guarantee that `<copy file="config/Settings.xml">` will find `settings.xml` on every machine.
+- It **does not** resolve the situation where two distinct files on Linux collide inside the same directory on Windows.
+- Turning on `casesensitive="false"` everywhere can mask naming bugs. Use it only when requirements genuinely allow casing variations (such as accepting both `.jpg` and `.JPG` extensions).
 
-Quy tắc an toàn là sửa tham chiếu cho **khớp chính xác tên đã lưu trong Git** và cho CI kiểm tra trên filesystem có phân biệt hoa/thường.
+The safe rule is to fix references so they **match the exact name stored in Git**, and run CI checks on a case-sensitive filesystem.
 
-## 9. Phát hiện xung đột tên ngay trong Git
+## 9. Detecting Name Collisions Directly in Git
 
-Một dự án có thể vô tình chứa hai đường dẫn như:
+A project can accidentally contain two paths such as:
 
 ```text
 src/main/resources/Config.json
 src/main/resources/config.json
 ```
 
-hoặc hai tên chỉ khác Unicode NFC/NFD. Chúng có thể cùng tồn tại trong Git index, ngay cả khi checkout trên một số filesystem gặp khó khăn.
+or two names differing only by Unicode NFC/NFD. They can coexist in the Git index even when checking them out on certain filesystems causes trouble.
 
-Để phát hiện từ sớm, có thể kiểm tra **danh sách tệp Git đang theo dõi**, thay vì chỉ quét file đã checkout. Ví dụ tạo `tools/check-portable-names.py`:
+To catch this early, inspect the **list of files tracked by Git** rather than only scanning checked-out files. For example, create `tools/check-portable-names.py`:
 
 ```python
 #!/usr/bin/env python3
@@ -384,7 +384,7 @@ import unicodedata
 
 
 def portable_key(path: str) -> str:
-    # So sánh từng thành phần đường dẫn theo NFC + Unicode casefold.
+    # Compare each path component using NFC + Unicode casefold.
     components = path.split("/")
     return "/".join(
         unicodedata.normalize(
@@ -402,7 +402,7 @@ def main() -> int:
             stderr=subprocess.PIPE,
         )
     except (OSError, subprocess.CalledProcessError) as error:
-        print(f"Không đọc được Git index: {error}", file=sys.stderr)
+        print(f"Cannot read Git index: {error}", file=sys.stderr)
         return 2
 
     seen = {}
@@ -415,7 +415,7 @@ def main() -> int:
             if entry
         ]
     except UnicodeDecodeError:
-        print("Git index chứa tên tệp không giải mã được bằng UTF-8",
+        print("Git index contains a filename that cannot be decoded as UTF-8",
               file=sys.stderr)
         return 2
 
@@ -425,17 +425,17 @@ def main() -> int:
         if previous is None:
             seen[key] = path
         elif previous != path:
-            print("XUNG ĐỘT TÊN:")
+            print("NAME COLLISION:")
             print(f"  {previous}")
             print(f"  {path}")
             conflicts += 1
 
     if conflicts:
-        print(f"FAIL: phát hiện {conflicts} cặp đường dẫn xung đột")
+        print(f"FAIL: detected {conflicts} conflicting path pair(s)")
         return 1
 
-    print(f"PASS: {len(paths)} đường dẫn Git không xung đột "
-          "theo NFC + casefold")
+    print(f"PASS: {len(paths)} Git path(s) have no conflicts "
+          "under NFC + casefold")
     return 0
 
 
@@ -443,22 +443,22 @@ if __name__ == "__main__":
     sys.exit(main())
 ```
 
-Chạy ở thư mục gốc của repository:
+Run from the repository root:
 
 ```bash
 python3 tools/check-portable-names.py
 ```
 
-Windows có thể dùng `python` hoặc `py -3` tùy cách cài Python. Công cụ in `PASS` với exit code `0`, in `FAIL` và exit code `1` khi tìm thấy cặp tên xung đột, hoặc trả về `2` nếu không đọc được Git index. Vì dùng `git ls-files -z`, script xử lý được dấu cách trong tên đường dẫn và dấu xuống dòng nếu có trong tên tệp. Nó giả định đường dẫn Git được lưu theo UTF-8, phù hợp với quy ước đặt tên Unicode mà dự án lựa chọn.
+Windows may use `python` or `py -3` depending on how Python is installed. The tool prints `PASS` with exit code `0`, prints `FAIL` and exit code `1` when a conflicting pair is found, or returns `2` if the Git index cannot be read. Because it uses `git ls-files -z`, the script handles spaces in path names and even newlines if any appear in filenames. It assumes Git paths are stored in UTF-8, matching the project's chosen Unicode naming convention.
 
-**Ý nghĩa và giới hạn của bộ kiểm tra:**
+**Scope and limitations of this checker:**
 
-- `NFC + casefold` là **quy tắc phòng ngừa bảo thủ**. Nó bắt được nhiều xung đột trên filesystem không phân biệt hoa/thường, kể cả các tên Unicode thường bị bỏ sót.
-- Nó có thể chặt hơn so với phép so sánh tên thực tế của một số filesystem; vì thế mục tiêu của nó là tiêu chuẩn đặt tên **dùng chung cho dự án**, không phải mô phỏng chính xác Windows, Linux hay macOS.
-- Script này chỉ xem **tệp Git đang theo dõi**. Nó không kiểm tra file đầu ra build, symlink, quyền tệp, tên thiết bị dành riêng hay mọi giới hạn tên của Windows. Nếu cần hỗ trợ chính thức nhiều filesystem, bổ sung kiểm tra riêng cho những ràng buộc đó.
-- Các lỗi tham chiếu sai kiểu chữ vẫn cần kiểm tra khi build/test trên môi trường phân biệt hoa/thường; bộ phát hiện va chạm không thể tự tìm mọi đường dẫn được viết sai trong code.
+- `NFC + casefold` is a **conservative preventive rule**. It catches many collisions on case-insensitive filesystems, including Unicode names that are often overlooked.
+- It can be stricter than the actual name comparison of some filesystems; its goal is a **shared project naming standard**, not an exact simulation of Windows, Linux, or macOS.
+- This script inspects **only Git-tracked files**. It does not check build outputs, symlinks, file permissions, reserved device names, or every Windows naming restriction. If official multi-filesystem support is required, add dedicated checks for those constraints.
+- Incorrect casing in references must still be verified by building/testing in a case-sensitive environment; a collision detector cannot automatically find every mistyped path in code.
 
-Có thể cho CI chạy script trước khi gọi Ant. Nếu muốn gắn vào một target Ant, cấu hình rõ executable Python của runner:
+CI can run the script before invoking Ant. If you want to attach it to an Ant target, configure the runner's Python executable explicitly:
 
 ```xml
 <property name="python.command" value="python3"/>
@@ -472,27 +472,27 @@ Có thể cho CI chạy script trước khi gọi Ant. Nếu muốn gắn vào m
 </target>
 ```
 
-Trên runner Windows không có lệnh `python3`, hãy chỉ định `-Dpython.command=python` (nếu `python` được cài sẵn). Ant không tự cài Python hoặc Git; kiểm tra này là **công cụ phụ trợ**, không phải một tính năng mặc định của `<javac>`.
+On Windows runners lacking a `python3` command, specify `-Dpython.command=python` (if `python` is installed). Ant does not install Python or Git itself; this check is a **helper tool**, not a built-in feature of `<javac>`.
 
-## 10. Đổi tên tệp chỉ khác chữ hoa/chữ thường trong Git
+## 10. Renaming a File in Git When Only Case Changes
 
-Khi cần đổi `readme.md` thành `README.md`, chỉ đổi tên trực tiếp bằng trình quản lý tệp đôi khi không được Git ghi nhận như mong muốn trên filesystem không phân biệt hoa/thường. Một cách rõ ràng là dùng tên trung gian:
+When you need to rename `readme.md` to `README.md`, simply renaming via a file manager is sometimes not recorded by Git as expected on a case-insensitive filesystem. A reliable technique is using an intermediate name:
 
 ```bash
 git mv docs/readme.md docs/readme.__rename__.md
 git mv docs/readme.__rename__.md docs/README.md
 ```
 
-Sau đó kiểm tra danh sách thay đổi được stage bằng `git status` và cập nhật mọi tham chiếu trong `build.xml`, scripts, tài liệu hoặc code đến đúng `docs/README.md`. Ví dụ giả định tệp gốc và thư mục `docs/` tồn tại; tên trung gian phải là tên chưa được sử dụng.
+Afterward, inspect the staged changes with `git status` and update all references in `build.xml`, scripts, documentation, or code to `docs/README.md`. This example assumes the original file and `docs/` directory exist; the intermediate name must not already be in use.
 
-Không nên đặt hai tệp có cùng đường dẫn khi bỏ qua chữ hoa/thường vào cùng dự án chỉ để phục vụ hai trường hợp tên khác nhau. Trên filesystem không hỗ trợ đồng thời hai tên, việc checkout hoặc ghi một trong hai có thể thất bại hoặc che lấp dữ liệu.
+Do not place two files with the same case-insensitive path into the same project just to serve two different name spellings. On filesystems that do not support both names simultaneously, checking out or writing one of them can fail or overwrite data.
 
-## 11. Không để việc copy hoặc đóng gói che giấu tên tệp sai
+## 11. Do Not Let Copying or Packaging Hide Bad Filenames
 
-Pattern Ant và các phép chuyển đổi tên có thể làm lỗi khó phát hiện:
+Ant patterns and name transformations can make errors harder to notice:
 
 ```xml
-<!-- Có thể lấy cả .txt và .TXT, nhưng tên output vẫn như trên đĩa -->
+<!-- Matches both .txt and .TXT, yet output names stay as on disk -->
 <copy todir="${dist.dir}">
     <fileset dir="${resources.dir}" casesensitive="false">
         <include name="**/*.txt"/>
@@ -500,15 +500,15 @@ Pattern Ant và các phép chuyển đổi tên có thể làm lỗi khó phát 
 </copy>
 ```
 
-Nếu mục tiêu là bản phát hành ổn định, cần quyết định **chính xác** tên tài nguyên nào được cho phép. Ví dụ một tên tệp `Cấu hình.txt` trong dự án nên có đúng một cách viết trong code và trong đường dẫn sử dụng lúc runtime.
+If the goal is a stable release, decide the **exact** resource names permitted. For instance, a file `Cấu hình.txt` in the project should have one canonical spelling in code and in runtime lookup paths.
 
-Trong `<zip>`/`<jar>`, cần phân biệt:
+In `<zip>`/`<jar>`, distinguish three things:
 
-- **Đường dẫn archive ở bên ngoài**: `Bản phát hành/Ứng dụng thử.jar`. Ant phải mở đúng đường dẫn file này trên filesystem.
-- **Tên entry trong archive**: `Cấu hình mặc định.txt`. Bộ đóng gói và công cụ giải nén cần thống nhất mã hóa tên entry (ưu tiên UTF-8).
-- **Nội dung entry**: byte của XML, JSON, properties, Java class hay hình ảnh. Chúng có quy tắc mã hóa riêng; không nên chuyển đổi nội dung nhị phân như văn bản.
+- **External archive path:** `Bản phát hành/Ứng dụng thử.jar`. Ant must open this exact file path on the filesystem.
+- **Entry names inside the archive:** `Cấu hình mặc định.txt`. The packager and extractor must agree on entry name encoding (prefer UTF-8).
+- **Entry contents:** bytes of XML, JSON, properties, Java classes, or images. Each has its own encoding rules; never transform binary contents as text.
 
-Ví dụ dùng Ant tạo ZIP cho tài nguyên:
+Example of creating a resource ZIP with Ant:
 
 ```xml
 <zip destfile="${dist.dir}/Tài nguyên phát hành.zip"
@@ -516,39 +516,39 @@ Ví dụ dùng Ant tạo ZIP cho tài nguyên:
      encoding="UTF-8"/>
 ```
 
-Khi nghi ngờ lỗi, có thể dùng lệnh `jar tf` để xem tên entry hoặc giải nén một bản vào thư mục độc lập để kiểm tra. Việc tên được **hiển thị đúng** trong công cụ xem archive vẫn cần kiểm chứng bằng khả năng mở lại đúng entry trong hệ thống đích.
+When in doubt, run `jar tf` to inspect entry names or extract a copy into an isolated directory to verify. Even when names **display correctly** in an archive viewer, still verify that the target system can actually reopen the entry.
 
-## 12. Thiết kế một build đa nền tảng dễ kiểm tra
+## 12. Designing a Testable Cross-Platform Build
 
-Một quy trình hợp lý cho dự án Ant gồm bốn phần:
+A sound workflow for an Ant project consists of four stages:
 
 ```text
-Repository Git
+Git repository
     |
-    +-- Tên file thống nhất (cùng kiểu chữ, Unicode chuẩn hóa)
+    +-- Consistent filenames (exact casing, normalized Unicode)
     |
     v
-Kiểm tra đường dẫn (trước build)
+Path checks (pre-build)
     |
-    +-- Phát hiện xung đột NFC/casefold trong Git index
-    +-- Kiểm tra các tệp đầu vào bắt buộc
+    +-- Detect NFC/casefold collisions in the Git index
+    +-- Verify required input files
     |
     v
 Ant clean -> compile -> copy resources -> package
     |
-    +-- Thuộc tính location, fileset, path, javac encoding
-    +-- exec truyền từng arg riêng nếu cần
+    +-- location attributes, fileset, path, javac encoding
+    +-- exec passing each arg separately when needed
     |
     v
-Kiểm tra đầu ra trên các môi trường đích
+Verify output on target environments
     |
-    +-- Mở JAR/ZIP, đối chiếu danh sách entry
-    +-- Chạy smoke test/truy cập đúng tài nguyên
+    +-- Open JAR/ZIP, verify entry list
+    +-- Run smoke test / access exact resources
 ```
 
-### Kiểm tra tệp đầu vào bắt buộc
+### Verifying Required Input Files
 
-Ant có thể dùng `<available>` và `<fail>` để báo lỗi ngay khi thiếu tài nguyên:
+Ant can use `<available>` and `<fail>` to fail immediately when a resource is missing:
 
 ```xml
 <target name="check-inputs">
@@ -556,70 +556,70 @@ Ant có thể dùng `<available>` và `<fail>` để báo lỗi ngay khi thiếu
                property="required.config.exists"/>
 
     <fail unless="required.config.exists"
-          message="Thiếu tài nguyên: Cấu hình mặc định.txt"/>
+          message="Missing resource: Cấu hình mặc định.txt"/>
 </target>
 ```
 
-Để target này thực sự được chạy, thêm vào chuỗi dependency, ví dụ đổi `depends="compile"` của `copy-resources` thành `depends="check-inputs,compile"`.
+To ensure this target actually runs, add it to the dependency chain—for example, change `depends="compile"` on `copy-resources` to `depends="check-inputs,compile"`.
 
-Lưu ý: `<available>` kiểm tra việc **filesystem tìm thấy** đường dẫn, không kiểm chứng bắt buộc từng chữ hoa/chữ thường. Nó có thể PASS trên một volume không phân biệt và FAIL ở volume khác nếu tên trong XML sai kiểu chữ. Do đó cần giữ quy ước tên chuẩn và kiểm tra trên filesystem có phân biệt hoa/thường.
+Note: `<available>` checks whether the **filesystem finds** the path; it does not enforce exact letter casing. It can PASS on a case-insensitive volume and FAIL on another if the name in XML has the wrong case. Keep standard naming conventions and verify on a case-sensitive filesystem.
 
-### Đoạn CI minh họa
+### Illustrative CI Snippet
 
-Dù là Jenkins, GitHub Actions, GitLab CI hay runner tự quản lý, ý tưởng là:
+Whether using Jenkins, GitHub Actions, GitLab CI, or self-hosted runners, the idea is:
 
 ```bash
-# Chạy tại thư mục gốc repository, Python và Git phải có sẵn
+# Run at the repository root; Python and Git must be available
 python3 tools/check-portable-names.py
 
-# Project Ant nằm ở thư mục có dấu cách
+# Ant project sits in a directory containing spaces
 ant -f "./Dự án Ant/build.xml" clean package
 
-# Kiểm tra JAR cuối cùng
+# Inspect the final JAR
 jar tf "./Dự án Ant/Bản phát hành/Ứng dụng thử.jar"
 ```
 
-CI phải dừng nếu lệnh phát hiện va chạm hoặc Ant trả về mã thoát lỗi. Trong CI có nhiều máy, cần thống nhất JDK, Ant và các phụ thuộc để không nhầm lỗi toolchain với lỗi tên đường dẫn. Một lượt kiểm tra trên Linux với filesystem phân biệt hoa/thường thường giúp phát hiện tham chiếu sai kiểu chữ mà môi trường khác bỏ qua; kiểm tra thêm trên Windows/macOS tùy mục tiêu triển khai.
+CI should stop if the collision detector or Ant exits with a non-zero status. Across multi-machine CI, standardize JDK, Ant, and dependencies so toolchain mismatches are not confused with filename issues. A run on Linux with a case-sensitive filesystem typically catches casing mismatches overlooked elsewhere; add Windows/macOS runs depending on your deployment targets.
 
-## 13. Tình huống thường gặp và cách tìm nguyên nhân
+## 13. Common Symptoms and Troubleshooting
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `ant -f` báo không tìm thấy `build.xml` khi thư mục có dấu cách | Đường dẫn bị shell tách token | Quote toàn bộ tham số đường dẫn ở lệnh terminal. |
-| `<exec>` chạy được với `data.csv` nhưng lỗi với `đơn hàng 01.csv` | Ghép tham số trong `<arg line>` hoặc thông qua `sh -c`/`cmd /c` | Dùng mỗi `<arg value>`/`<arg file>` cho một đối số; hạn chế shell trung gian. |
-| `<javac>` báo ký tự nguồn không hợp lệ | Encoding nội dung `.java` không khớp compiler | Lưu nguồn theo encoding thống nhất và chỉ rõ `encoding`. |
-| File properties có dấu bị lỗi nội dung | Nạp sai charset | Dùng cách nạp properties có chỉ định encoding phù hợp. |
-| Log console hiển thị sai tiếng Việt | Charset của console/stdout khác dữ liệu | Kiểm tra charset của luồng output; không mặc nhiên đổi tên file. |
-| Build PASS trên Windows nhưng thiếu `Config.json` trên Linux | Tên thực tế là `config.json` | Sửa tham chiếu và tên Git đúng từng ký tự; chạy CI trên filesystem phân biệt hoa/thường. |
-| `<fileset includes="**/*.txt">` không lấy `README.TXT` | Pattern đang phân biệt hoa/thường | Dùng tên/đuôi chuẩn; nếu có chủ đích chấp nhận mọi kiểu chữ mới đặt `casesensitive="false"`. |
-| Hai tên nhìn giống hệt nhưng một tên không tìm thấy | NFC/NFD khác nhau | Kiểm tra code point Unicode, chuẩn hóa đầu vào có kiểm soát và đổi tên nhất quán. |
-| Checkout trên máy khác báo xung đột file | Hai tên khác case hoặc normalization mà filesystem không phân biệt | Phát hiện qua Git index, chọn một tên chuẩn, cập nhật reference. |
-| Tên trong JAR bị hiển thị sai ở công cụ giải nén | Công cụ xử lý tên entry ZIP/JAR không cùng mã hóa | Dùng UTF-8 khi tạo archive và kiểm tra bằng công cụ đọc hỗ trợ đúng chuẩn. |
-| `<copy>` hoặc `<delete>` tác động sai mục tiêu | Tự thêm dấu nháy vào property hoặc phân giải đường dẫn sai gốc | Sử dụng `location`, kiểm tra `basedir`, tránh coi dấu nháy là ký tự đường dẫn. |
+| `ant -f` reports `build.xml` not found when folder has spaces | Path was split into tokens by the shell | Quote the entire path argument in the terminal command. |
+| `<exec>` works with `data.csv` but fails with `đơn hàng 01.csv` | Arguments concatenated in `<arg line>` or passed through `sh -c`/`cmd /c` | Use one `<arg value>`/`<arg file>` per argument; avoid intermediate shells. |
+| `<javac>` reports illegal characters in source | `.java` content encoding mismatches compiler setting | Save sources with a consistent encoding and specify `encoding` explicitly. |
+| Accented properties file has garbled text | Loaded with wrong charset | Use a properties loader that specifies the proper encoding. |
+| Console logs display Vietnamese characters incorrectly | Console/stdout charset differs from data | Check output stream charset; do not blindly rename files. |
+| Build PASSes on Windows but misses `Config.json` on Linux | Actual filename is `config.json` | Fix references and Git filename character-for-character; run CI on a case-sensitive filesystem. |
+| `<fileset includes="**/*.txt">` skips `README.TXT` | Pattern matching is case-sensitive | Use canonical names/extensions; only set `casesensitive="false"` if all casings are intentionally allowed. |
+| Two visually identical names, yet one is not found | NFC/NFD mismatch | Inspect Unicode code points, normalize inputs cleanly, and rename consistently. |
+| Checkout on another machine reports file collision | Two names differ only by case or normalization on a case-insensitive filesystem | Detect via the Git index, pick one canonical name, and update references. |
+| Names inside JAR appear garbled in an extraction tool | Tool handles ZIP/JAR entry name encoding differently | Use UTF-8 when creating the archive and test with a standards-compliant extractor. |
+| `<copy>` or `<delete>` targets the wrong path | Quotes manually added to property or path resolved against wrong base | Use `location`, check `basedir`, and avoid treating quotes as path characters. |
 
-## 14. Bài thực hành: kiểm chứng bằng thay đổi có kiểm soát
+## 14. Practice Exercises: Verifying Through Controlled Changes
 
-**Thử nghiệm A — Dấu cách:** tạo đúng cấu trúc `Dự án Ant`, chạy target `clean package` từ thư mục cha. Đổi tên thư mục thành `Dự án Ant có dấu cách` rồi lặp lại với tham số `-f` được quote đầy đủ. Đối chiếu kết quả khi cố tình bỏ dấu nháy ở shell.
+**Experiment A — Spaces:** create the exact `Dự án Ant` structure and run `clean package` from the parent directory. Rename the directory to `Dự án Ant có dấu cách` and repeat with the `-f` argument properly quoted. Compare with the result when shell quotes are intentionally omitted.
 
-**Thử nghiệm B — Unicode:** đổi tên `Cấu hình mặc định.txt` thành một tên tiếng Việt khác và sửa cả tham chiếu trong `build.xml`. Kiểm tra tên tài nguyên trong JAR bằng `jar tf`. Sau đó thay nội dung file Java bằng chuỗi Unicode và kiểm tra thông báo khi chạy `java -jar`; ghi nhớ rằng tên file và nội dung file đi qua hai cơ chế mã hóa khác nhau.
+**Experiment B — Unicode:** rename `Cấu hình mặc định.txt` to another Vietnamese name and update the reference in `build.xml`. Check the resource name inside the JAR using `jar tf`. Next, put Unicode strings in the Java file and verify the output when running `java -jar`; keep in mind that filenames and file contents travel through two separate encoding mechanisms.
 
-**Thử nghiệm C — Chữ hoa/chữ thường:** trên filesystem có phân biệt, đặt tệp `Tài nguyên/Config.txt` và sửa pattern/tham chiếu lần lượt thành `Config.txt` và `config.txt`. Quan sát khác biệt. Trên filesystem không phân biệt, kiểm tra bộ quét đường dẫn qua Git thay vì cố tạo hai file chỉ khác case.
+**Experiment C — Case sensitivity:** on a case-sensitive filesystem, place a file `Tài nguyên/Config.txt` and change the pattern/reference to `Config.txt` and then `config.txt`. Observe the difference. On a case-insensitive filesystem, test the Git path scanner instead of trying to create two files differing only by case.
 
-**Thử nghiệm D — NFC/NFD:** dùng đoạn Python phần 7 để tạo hai chuỗi hiển thị tương tự; xác nhận so sánh chuỗi thường trả về `False` và so sánh sau chuẩn hóa NFC trả về `True`. Không cần thực sự tạo hai tệp xung đột trên filesystem của máy.
+**Experiment D — NFC/NFD:** use the Python snippet in Section 7 to construct two visually similar strings; confirm that plain string comparison returns `False` while comparison after NFC normalization returns `True`. You do not need to create two conflicting files on your machine's filesystem.
 
-**Thử nghiệm E — Đối số tiến trình ngoài:** dùng một chương trình in từng đối số `args[]` của Java; gọi qua `<exec>` với `<arg value>`/`<arg file>` và đường dẫn `đầu vào 01.txt`. Mục tiêu là nhìn thấy **toàn bộ tên file trong một phần tử** `args[]`.
+**Experiment E — External process arguments:** use a Java program that prints each element of `args[]`; invoke it via `<exec>` with `<arg value>`/`<arg file>` and the path `đầu vào 01.txt`. Verify that the **entire filename appears inside a single `args[]` element**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao `<copy file="Tài liệu.txt">` không cần tự chèn dấu nháy, còn lệnh terminal `ant -f "./Dự án Ant/build.xml"` lại cần?
-2. `<arg line="--input đường dẫn có dấu cách.csv">` khác `<arg value="--input"/>` và `<arg file="...">` như thế nào?
-3. `encoding="UTF-8"` trên `<javac>` có tác động tới việc filesystem so khớp `README.txt` và `readme.txt` không?
-4. Hai tên tệp Unicode trông giống nhau có thể khác mã code point ra sao? Chuẩn hóa NFC có tác dụng gì?
-5. Thuộc tính `casesensitive="false"` của `<fileset>` có làm Windows và Linux dùng chung một quy tắc filesystem không?
-6. Vì sao bộ phát hiện va chạm nên đọc cả Git index thay vì chỉ nhìn thư mục đã checkout?
+1. Why does `<copy file="Tài liệu.txt">` not require manual quotes, whereas `ant -f "./Dự án Ant/build.xml"` in a terminal does?
+2. How does `<arg line="--input đường dẫn có dấu cách.csv">` differ from using `<arg value="--input"/>` and `<arg file="...">`?
+3. Does `encoding="UTF-8"` on `<javac>` affect whether the filesystem matches `README.txt` and `readme.txt`?
+4. How can two visually identical Unicode filenames have different code points? What does NFC normalization do?
+5. Does `casesensitive="false"` on `<fileset>` make Windows and Linux share the same filesystem rules?
+6. Why should a collision checker read the Git index rather than only scanning the checked-out working directory?
 
-## 15. Ghi nhớ khi triển khai
+## 15. Implementation Takeaways
 
-Với Apache Ant, **dấu cách** được xử lý tốt khi truyền đường dẫn trực tiếp cho task tích hợp và quote đúng khi khởi chạy từ shell. **Unicode** yêu cầu phân biệt mã hóa XML, nội dung file, tên tệp trên filesystem và tên entry trong archive; không có một thuộc tính encoding duy nhất sửa tất cả. **Chữ hoa/chữ thường** và **normalization** phụ thuộc vào quy tắc filesystem, nên cần chuẩn hóa cách đặt tên trong repository, kiểm tra xung đột và chạy build trên môi trường đích.
+In Apache Ant, **spaces** are handled cleanly when paths are passed directly to built-in tasks and properly quoted when invoked from a shell. **Unicode** requires distinguishing XML encoding, file content encoding, filesystem filenames, and archive entry names; no single encoding attribute fixes all four. **Case sensitivity** and **normalization** depend on filesystem rules, so standardize repository naming, scan for collisions, and run builds on target environments.
 
-Một bản build thực sự đa nền tảng là bản build mà các đường dẫn được tham chiếu nhất quán, từng đối số được truyền chính xác và những khác biệt filesystem có thể được phát hiện bằng kiểm tra tự động trước khi phát hành.
+A genuinely cross-platform build is one where paths are referenced consistently, every argument is passed accurately, and filesystem discrepancies are caught by automated checks before release.

@@ -1,97 +1,97 @@
-# Price snapshot: chốt giá nhất quán và bảo vệ nội dung giao dịch
+# Price snapshot: locking prices consistently and protecting transaction content
 
-## 1. Vấn đề: cùng một đơn nhưng mỗi bước dùng một giá
+## 1. The problem: one order, a different price at every step
 
-Người dùng xem giỏ hàng có tổng phải trả 303.000 VND. Trước lúc thanh toán, giá sản phẩm thay đổi. Backend thanh toán đọc bảng giá mới, còn đơn hàng vẫn lưu tổng cũ. Webhook sau đó được đối chiếu với một giá trị khác nữa do chương trình giảm giá vừa cập nhật.
+A user views a cart with a total payable of 303,000 VND. Before payment, the product price changes. The payment backend reads the new price list, while the order still stores the old total. A webhook is later reconciled against yet another value because a discount campaign just updated.
 
-Không có quy tắc chốt giá rõ ràng, hệ thống khó trả lời: khách đã đồng ý trả bao nhiêu, cổng thanh toán được yêu cầu thu bao nhiêu và khoản nào phải hoàn nếu hủy hàng?
+Without clear price-locking rules, the system struggles to answer: how much did the customer agree to pay, how much was the payment gateway asked to collect, and what amount must be refunded upon cancellation?
 
-Kẻ tấn công còn có thể cố tình khai thác khoảng hở: giữ báo giá cũ, đổi sản phẩm sau khi được duyệt, dùng snapshot của người khác, gửi lại yêu cầu tạo đơn hoặc sửa tổng tiền trong payload.
+An attacker can also deliberately exploit the gap: holding onto an old quote, swapping products after approval, using someone else's snapshot, replaying the order-creation request, or modifying the total amount in the payload.
 
-*Price snapshot* là bản ghi bất biến của kết quả tính giá và các dữ kiện cần thiết để giải thích kết quả đó tại một thời điểm nghiệp vụ xác định. Snapshot giúp các bước sau dùng cùng một nội dung tài chính, thay vì liên tục tính lại từ dữ liệu đang thay đổi.
+A *price snapshot* is an immutable record of a pricing calculation result and the facts needed to explain that result at a defined business point in time. Snapshots enable subsequent steps to use the same financial content rather than continuously recalculating from changing data.
 
-Trong bảo mật logic nghiệp vụ, snapshot bảo vệ mối liên hệ giữa **nội dung được tính giá, nội dung được chấp nhận và số tiền thực thi**. Nó cần kết hợp với quyền theo đối tượng, state machine, transaction, kiểm soát đồng thời và idempotency.
+In business logic security, a snapshot protects the link between **what was priced, what was accepted, and the amount executed**. It must be combined with object-level authorization, state machines, transactions, concurrency control, and idempotency.
 
-## 2. Phân biệt snapshot, báo giá, giữ chỗ và đơn hàng
+## 2. Distinguishing snapshot, quote, reservation, and order
 
-Những khái niệm sau có thể liên kết nhưng không thay thế nhau:
+The following concepts may be linked but do not replace one another:
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 |---|---|
-| Dữ liệu giá hiện hành | Giá đang áp dụng trong catalog, bảng giá hoặc hệ thống định giá |
-| Price snapshot | Kết quả tính giá bất biến cùng dữ kiện giải thích |
-| Báo giá, hay quote | Quyền sử dụng một kết quả giá trong phạm vi, điều kiện và thời hạn xác định |
-| Giữ chỗ tài nguyên | Giữ tồn kho, ngân sách khuyến mãi hoặc năng lực phục vụ |
-| Đơn hàng | Cam kết nghiệp vụ đã được tạo, có trạng thái và nội dung tài chính được chốt |
-| Lệnh thanh toán | Yêu cầu thu tiền dựa trên nội dung tài chính của đơn |
+| Current price data | Prices currently active in the catalog, price list, or pricing system |
+| Price snapshot | Immutable pricing calculation result along with explanatory facts |
+| Quote | Right to use a pricing result within a defined scope, conditions, and expiration |
+| Resource reservation | Holding inventory, promotional budget, or service capacity |
+| Order | Created business commitment with a status and finalized financial content |
+| Payment instruction | Request to collect funds based on the order's financial content |
 
-Snapshot tồn tại không có nghĩa là còn được dùng để tạo đơn. Quote hết hạn không có nghĩa là phải xóa snapshot lịch sử. Quote hợp lệ về giá cũng không chứng minh đã giữ được tồn kho hoặc ngân sách mã giảm giá.
+The existence of a snapshot does not mean it can still be used to create an order. An expired quote does not mean the historical snapshot should be deleted. A valid price quote also does not prove that inventory or discount budget has been reserved.
 
-Một mô hình hữu ích là:
+A useful model is:
 
 ```text
-Catalog và chính sách có phiên bản
-        -> tính giá
-        -> snapshot bất biến
-        -> quote có phạm vi và thời hạn
-        -> chấp nhận quote trong transaction
-        -> đơn giữ tham chiếu snapshot
-        -> thanh toán và hoàn tiền theo dữ liệu đã chốt
+Versioned catalog and policies
+        -> calculate price
+        -> immutable snapshot
+        -> scoped and time-bounded quote
+        -> accept quote in transaction
+        -> order holds snapshot reference
+        -> payment and refund follow finalized data
 ```
 
-Có thể lưu các thành phần này trong ít bảng hơn, nhưng cần giữ được sự khác biệt giữa dữ liệu giá bất biến và trạng thái được phép sử dụng báo giá.
+These components can be stored in fewer tables, provided the distinction between immutable price data and the usage status of the quote is preserved.
 
-## 3. Những invariant cần xác định
+## 3. Invariants to define
 
-Giả sử hệ thống tạo quote dùng một lần cho một người mua trong một tenant. Các invariant chính là:
+Suppose the system creates a single-use quote for one buyer within one tenant. The key invariants are:
 
-1. Snapshot được tạo từ dữ liệu backend có thẩm quyền, không lấy tổng tiền client gửi làm kết quả chốt.
-2. Snapshot gắn với đúng tenant, người mua, nội dung giỏ và bối cảnh định giá.
-3. Dữ liệu tài chính của snapshot không bị sửa sau khi tạo; tính lại giá tạo snapshot mới.
-4. Quote chỉ được chấp nhận khi đúng quyền, đúng nội dung, chưa bị vô hiệu hóa và còn hiệu lực theo chính sách.
-5. Một quote dùng một lần không tạo nhiều đơn vì hai request đồng thời hoặc vì đổi idempotency key.
-6. Số tiền của đơn và lệnh thanh toán khớp snapshot được chấp nhận.
-7. Hoàn tiền và điều chỉnh tham chiếu dữ liệu đã ghi nhận, không tự lấy giá hiện hành để thay lịch sử.
-8. Việc chấp nhận quote, tạo đơn và cập nhật các quyền lợi dùng chung phải có cơ chế nhất quán phù hợp.
+1. Snapshots are created from authoritative backend data; client-submitted totals are never taken as the finalized result.
+2. Snapshots are bound to the right tenant, buyer, cart content, and pricing context.
+3. Financial data of a snapshot is not modified after creation; recalculating creates a new snapshot.
+4. A quote is accepted only with proper authorization, matching content, no invalidation, and while still valid per policy.
+5. A single-use quote does not create multiple orders due to concurrent requests or changing the idempotency key.
+6. Order and payment instruction amounts match the accepted snapshot.
+7. Refunds and adjustments reference recorded data, rather than pulling current prices to rewrite history.
+8. Quote acceptance, order creation, and updates to shared entitlements must have an appropriate consistency mechanism.
 
-Các invariant có phạm vi khác nhau. Snapshot giúp giữ nguyên giá nhưng không tự chứng minh người gọi được mua cho tài khoản đó. Khóa duy nhất ngăn tạo hai đơn từ một quote nhưng không ngăn dùng giá sai tiền tệ nếu thiết kế liên kết thiếu kiểm tra.
+Invariants have different scopes. A snapshot preserves the price but does not by itself prove the caller is allowed to buy for that account. A unique constraint prevents creating two orders from one quote, but does not prevent using a price in the wrong currency if relationship design lacks checks.
 
-## 4. Snapshot cần lưu những gì?
+## 4. What does a snapshot need to store?
 
-### 4.1. Không chỉ lưu một con số tổng
+### 4.1. Do not store only a single total number
 
-Một tổng `303000` không đủ để giải thích đơn. Snapshot nên lưu hoặc tham chiếu đến dữ liệu bất biến đủ để tái dựng quyết định giá:
+A total of `303000` is not enough to explain an order. A snapshot should store or reference immutable data sufficient to reconstruct the pricing decision:
 
-| Nhóm | Dữ liệu điển hình |
+| Category | Typical data |
 |---|---|
-| Định danh và phạm vi | Snapshot ID, tenant, người mua, đơn hoặc giỏ liên quan |
-| Nội dung hàng | Dòng ổn định, sản phẩm, biến thể, người bán, số lượng và thuộc tính ảnh hưởng giá |
-| Thành phần tiền | Đơn giá, giá trị dòng, giảm giá, phí, thuế, tổng cuối và phân bổ cần thiết |
-| Đơn vị | Tiền tệ, đơn vị nhỏ nhất và phiên bản quy tắc đơn vị nếu cần |
-| Bối cảnh | Bảng giá, nhóm giá được xác minh, vùng giao hàng, phương thức vận chuyển và điều kiện liên quan |
-| Chính sách | Phiên bản cách tính giá, khuyến mãi, thuế, phí và làm tròn |
-| Nguồn | Phiên bản dữ liệu giá hoặc mã báo giá từ dịch vụ định giá |
-| Thời gian | Thời điểm tính, thời điểm ghi nhận; thời hạn sử dụng được quản lý ở quote |
+| Identity and scope | Snapshot ID, tenant, buyer, related order or cart |
+| Line content | Stable line items, product, variant, seller, quantity, and price-affecting attributes |
+| Monetary components | Unit price, line amounts, discounts, fees, taxes, final total, and required allocations |
+| Units | Currency, smallest unit, and unit-rule version if needed |
+| Context | Price list, verified price tier, delivery zone, shipping method, and related conditions |
+| Policies | Versions of pricing calculation, promotions, taxes, fees, and rounding |
+| Provenance | Price data version or quote code from the pricing service |
+| Timing | Calculation time, recording time; usage expiration is managed on the quote |
 
-Không nhất thiết sao chép mọi dữ liệu catalog vào snapshot. Tên hiển thị và hình ảnh có thể có yêu cầu lưu lịch sử riêng; dữ kiện ảnh hưởng tiền phải đủ ổn định để giải thích kết quả.
+It is not necessary to copy all catalog data into the snapshot. Display names and images may have separate history requirements; facts affecting money must be stable enough to explain the result.
 
-Nếu chỉ giữ một ID trỏ đến chính sách có thể bị ghi đè, snapshot chưa đủ tự giải thích. Cần tham chiếu phiên bản bất biến hoặc lưu các tham số thực tế đã áp dụng.
+Keeping only an ID pointing to a policy that can be overwritten makes the snapshot insufficiently self-explanatory. Reference immutable versions or store the actual parameters applied.
 
-### 4.2. Ví dụ cụ thể
+### 4.2. Concrete example
 
-Giả sử đơn dùng VND với đơn vị nguyên theo cấu hình sản phẩm. Có hai dòng, giảm 10% tiền hàng, phí giao hàng 15.000 VND. Thuế trong ví dụ được cấu hình bằng 0 để tập trung vào quan hệ giá; đây không phải quy tắc thuế cho mọi giao dịch.
+Suppose an order uses VND with whole units per product configuration. There are two lines, a 10% merchandise discount, and a 15,000 VND shipping fee. Tax in the example is configured as 0 to focus on price relationships; this is not a tax rule for all transactions.
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---:|
-| Sản phẩm A: 2 × 120.000 | 240.000 VND |
-| Sản phẩm B: 1 × 80.000 | 80.000 VND |
-| Tổng tiền hàng | 320.000 VND |
-| Giảm giá | 32.000 VND |
-| Phí giao hàng | 15.000 VND |
-| Thuế theo cấu hình ví dụ | 0 VND |
-| Tổng phải trả | 303.000 VND |
+| Product A: 2 × 120,000 | 240,000 VND |
+| Product B: 1 × 80,000 | 80,000 VND |
+| Merchandise total | 320,000 VND |
+| Discount | 32,000 VND |
+| Shipping fee | 15,000 VND |
+| Tax per example configuration | 0 VND |
+| Total payable | 303,000 VND |
 
-Snapshot minh họa dưới đây biểu diễn tiền bằng chuỗi số nguyên để các bên không chuyển qua dấu phẩy động. Các định danh được rút gọn để dễ đọc.
+The illustrative snapshot below represents money as integer strings so parties do not convert through floating-point numbers. Identifiers are shortened for readability.
 
 ```json
 {
@@ -139,11 +139,11 @@ Snapshot minh họa dưới đây biểu diễn tiền bằng chuỗi số nguy�
 }
 ```
 
-Ví dụ lược bớt bối cảnh giao hàng và các bằng chứng chính sách chi tiết. Hệ thống thật phải lưu hoặc liên kết các dữ kiện có ảnh hưởng đến kết quả. Không cộng lại khoản thuế hoặc phí ở cấp dòng và cấp đơn nếu chúng chỉ là hai cách biểu diễn cùng một thành phần.
+The example omits shipping context and detailed policy evidence. A real system must store or link facts that affect the result. Do not double-count taxes or fees at both the line level and order level if they are simply two representations of the same component.
 
-### 4.3. Những điều kiện số học cần kiểm chứng
+### 4.3. Arithmetic conditions to verify
 
-Với mô hình của ví dụ:
+In the example's model:
 
 ```text
 gross_i = quantity_i × unit_price_i
@@ -156,112 +156,112 @@ discount_total   = Σ discount_i
 payable = merchandise_total - discount_total + shipping + tax
 ```
 
-Các công thức phải thay đổi nếu sản phẩm có cấu trúc giá khác như giá theo bậc, giá trọn gói hoặc giá đã gồm thuế. Không ép mọi nghiệp vụ vào `quantity × unit_price` nếu đơn giá chỉ là giá hiển thị suy ra từ gói.
+Formulas must change if the product has a different pricing structure such as tiered pricing, bundle pricing, or tax-inclusive pricing. Do not force every business case into `quantity × unit_price` when unit price is merely a display figure derived from a bundle.
 
-Giữ phép toán tiền chính xác, kiểm tra tràn số và lưu cách làm tròn, phân bổ tương ứng. Snapshot hóa một phép tính sai chỉ làm cho kết quả sai được giữ ổn định hơn.
+Keep monetary arithmetic exact, check for overflow, and store the corresponding rounding and allocation rules. Snapshotting a wrong calculation only preserves the wrong result more consistently.
 
-## 5. Tạo snapshot từ một kết quả giá nhất quán
+## 5. Creating a snapshot from a consistent pricing result
 
-### 5.1. Không tin tổng từ client
+### 5.1. Never trust totals from the client
 
-Client có thể gửi sản phẩm, biến thể, số lượng, mã ưu đãi hoặc phương thức giao hàng. Backend phải xác minh lựa chọn và tính hoặc lấy giá từ nguồn có thẩm quyền.
+The client may send products, variants, quantities, promo codes, or shipping methods. The backend must verify choices and calculate or fetch prices from an authoritative source.
 
-Không tạo snapshot bằng cách sao chép trực tiếp JSON có `unit_price`, `discount_total` và `payable` do trình duyệt gửi. Ký hoặc lưu JSON đó không làm nguồn dữ liệu trở nên đáng tin.
+Never create a snapshot by directly copying JSON containing `unit_price`, `discount_total`, and `payable` sent by the browser. Signing or saving that JSON does not make the data source trustworthy.
 
-Nếu client có gửi tổng đang hiển thị, có thể dùng nó để phát hiện giao diện đã cũ và trả yêu cầu xác nhận giá mới. Nó không được quyết định số tiền thu.
+If the client sends the displayed total, it can be used to detect that the UI is stale and return a prompt to confirm the new price. It must never decide the amount collected.
 
-### 5.2. Tránh ghép dữ liệu từ nhiều thời điểm không tương thích
+### 5.2. Avoid mixing data from incompatible points in time
 
-Một lần tính có thể đọc giá A ở phiên bản cũ, khuyến mãi ở phiên bản mới và phí vận chuyển ở một bối cảnh khác. Snapshot cần đại diện cho một kết quả tính hợp lệ, không phải một tập giá trị ngẫu nhiên được gom vào cùng bản ghi.
+A single calculation might read price A at an old version, promotions at a new version, and shipping fees in a different context. A snapshot must represent a valid calculation result, not an arbitrary collection of values gathered into one record.
 
-Trong một database, có thể dùng transaction và mức cô lập phù hợp để đọc dữ liệu nhất quán. Nếu chính sách yêu cầu các phiên bản phải khớp, vẫn cần kiểm tra chúng; mức cô lập không tự chứng minh mọi tổ hợp cấu hình đều hợp lệ về nghiệp vụ.
+Within a single database, transactions and appropriate isolation levels can be used to read consistent data. If policy requires versions to match, they still must be checked; isolation levels do not by themselves prove that every configuration combination is business-valid.
 
-Với nhiều dịch vụ, transaction cục bộ không làm các nguồn bên ngoài trở thành một ảnh chụp toàn cục. Có thể dùng dịch vụ định giá trả kết quả có phiên bản, bộ dữ liệu bất biến, token phiên bản hoặc cơ chế phát hiện và thử tính lại khi nguồn thay đổi.
+Across multiple services, local transactions do not turn external sources into a global snapshot. One can use a pricing service returning versioned results, immutable datasets, version tokens, or a mechanism to detect source changes and recalculate.
 
-Cần xác định ranh giới đảm bảo: nguồn nào cam kết giá, trong thời gian nào và điều kiện nào có thể làm kết quả bị thu hồi.
+Define the guarantee boundary: which source commits the price, for how long, and which conditions can revoke the result.
 
-### 5.3. Tạo mới thay vì sửa bản cũ
+### 5.3. Create new instead of mutating old
 
-Khi giỏ hoặc chính sách cần thay đổi, tạo snapshot mới, chẳng hạn `PS-004`. Giữ `PS-003` để giải thích báo giá hoặc đơn đã dùng nó.
+When the cart or policy requires a change, create a new snapshot, such as `PS-004`. Keep `PS-003` to explain quotes or orders that used it.
 
-Không thay dòng của snapshot cũ rồi vẫn dùng cùng ID. Hành vi đó làm cho một ID không còn chỉ một nội dung tài chính và có thể khiến phê duyệt cũ áp dụng cho giá trị mới.
+Do not change the lines of an old snapshot while keeping the same ID. Doing so causes one ID to no longer represent a single financial content and may cause an old approval to apply to new values.
 
-Quan hệ từ quote đến snapshot cũng cần ổn định. Không âm thầm thay snapshot được một quote cũ tham chiếu rồi coi đó vẫn là nội dung người dùng đã chấp nhận.
+The relationship from quote to snapshot must also remain stable. Do not silently swap the snapshot referenced by an old quote and still treat it as the content the user accepted.
 
-## 6. Chọn rõ cam kết giá và thời điểm chốt
+## 6. Explicitly choose price commitment and lock timing
 
-### 6.1. Hai chính sách phổ biến
+### 6.1. Two common policies
 
-| Chính sách | Hành vi khi giá catalog đổi |
+| Policy | Behavior when catalog price changes |
 |---|---|
-| Quote cam kết giá trong thời hạn | Nếu quote còn hợp lệ theo điều kiện đã định, dùng snapshot cũ dù giá hiện hành thay đổi |
-| Giá chỉ mang tính tham khảo trước xác nhận | Khi xác nhận phải tính lại hoặc xác minh phiên bản; nếu khác, tạo báo giá mới và xử lý việc chấp nhận theo luồng sản phẩm |
+| Quote commits price within expiration | If the quote remains valid under defined conditions, use the old snapshot even if current prices change |
+| Price is indicative prior to confirmation | Upon confirmation, recalculate or verify version; if different, create a new quote and handle acceptance per product flow |
 
-Không trộn hai chính sách. Nếu đã cam kết giữ giá, không tự thay tổng bằng giá mới ở bước thanh toán chỉ vì catalog đổi. Nếu giá chưa được cam kết, không trình bày snapshot như quyền mua vô thời hạn ở giá cũ.
+Do not mix the two policies. If price retention was committed, do not silently switch the total to a new price at payment simply because the catalog changed. If the price was not committed, do not present the snapshot as an indefinite right to buy at the old price.
 
-Một số điều kiện có thể cần kiểm tra lại, như quyền truy cập hoặc tài nguyên chưa giữ chỗ. Điều kiện nào làm mất hiệu lực quote phải được mô hình hóa rõ; một snapshot không đóng băng mọi dữ kiện bên ngoài.
+Some conditions may need re-verification, such as access permissions or unreserved resources. Which conditions invalidate a quote must be explicitly modeled; a snapshot does not freeze all external facts.
 
-### 6.2. Ví dụ giữ giá có thời hạn
+### 6.2. Time-bounded price lock example
 
-Giả sử quote Q-003 trỏ đến PS-003, được dùng đến `03:10:00Z` theo chính sách giữ giá. Lúc `03:03:00Z`, đơn giá A tăng từ 120.000 lên 150.000 VND. Với cùng phép giảm và phí của ví dụ, một snapshot tính mới sẽ có tổng 357.000 VND.
+Suppose quote Q-003 points to PS-003, valid until `03:10:00Z` under a price-lock policy. At `03:03:00Z`, unit price A increases from 120,000 to 150,000 VND. With the same discount and shipping of the example, a newly calculated snapshot would total 357,000 VND.
 
-Nếu người mua chấp nhận Q-003 lúc `03:04:00Z` và các điều kiện khác còn hợp lệ, chính sách giữ giá phải cho đơn dùng 303.000 VND. Việc giá mới là 357.000 VND không tự sửa nội dung PS-003.
+If the buyer accepts Q-003 at `03:04:00Z` and other conditions remain valid, the price-lock policy must allow the order to use 303,000 VND. The fact that the new price is 357,000 VND does not alter PS-003.
 
-Nếu Q-003 hết hạn trước khi chấp nhận, backend từ chối dùng nó và có thể cung cấp quote mới. Không tự chuyển sang 357.000 VND rồi thu tiền nếu luồng yêu cầu người dùng xác nhận số tiền mới.
+If Q-003 expires before acceptance, the backend rejects it and may provide a new quote. Do not silently switch to 357,000 VND and collect funds if the flow requires the user to confirm the new amount.
 
-### 6.3. Thời hạn quote khác thời hạn thanh toán đơn
+### 6.3. Quote expiration differs from order payment expiration
 
-Một quote có thể được chấp nhận trước khi hết hạn và tạo đơn đang chờ thanh toán. Sau đó, việc xử lý đơn tuân theo thời hạn thanh toán và state machine của đơn.
+A quote may be accepted before expiration to create an order awaiting payment. Thereafter, order processing follows the order's payment deadline and state machine.
 
-Quote hết hạn sau khi đã được chấp nhận không tự khiến tổng đơn thay đổi. Ngược lại, nếu đơn đã bị hủy hoặc quá thời hạn thanh toán, một callback thành công đến muộn cần quy trình riêng, như xác minh và hoàn tiền hoặc xử lý ngoại lệ theo chính sách.
+Quote expiration after it has been accepted does not cause the order total to change. Conversely, if the order is canceled or past its payment deadline, a late success callback requires a separate process, such as verifying and refunding or handling the exception per policy.
 
-Không xử lý tình huống đó bằng cách lấy giá catalog hiện tại để sửa số tiền của một giao dịch bên ngoài đã xảy ra.
+Do not handle that situation by reading the current catalog price to alter the amount of an external transaction that already occurred.
 
-## 7. Ràng buộc snapshot với người mua và nội dung
+## 7. Binding snapshots to buyers and content
 
-### 7.1. Có ID không đồng nghĩa có quyền sử dụng
+### 7.1. Having an ID does not mean having permission to use it
 
-Kẻ tấn công có thể thay `quote_id` hoặc `snapshot_id` bằng ID từ một phiên khác, tài khoản khác hoặc tenant khác. Backend phải kiểm tra quyền với đối tượng được tham chiếu, kể cả khi ID là UUID khó đoán.
+An attacker may substitute `quote_id` or `snapshot_id` with an ID from another session, account, or tenant. The backend must check authorization on the referenced object, even when IDs are hard-to-guess UUIDs.
 
-Ngữ cảnh tenant và người mua phải được xác minh từ danh tính, quan hệ tài khoản và chính sách quyền. Nếu người dùng được mua thay cho một tổ chức, phải kiểm tra quyền đại diện; không đơn giản coi trường `buyer_id` trong JSON là danh tính thật.
+Tenant and buyer context must be verified from identity, account relationships, and permission policies. If a user buys on behalf of an organization, representation rights must be checked; never simply treat a `buyer_id` field in JSON as the true identity.
 
-Quote nên ràng buộc được các dữ kiện ảnh hưởng ý nghĩa giá, như:
+A quote should bind facts that affect the price's meaning, such as:
 
-- Tenant, người mua và giỏ được định giá.
-- Phiên bản giỏ và nội dung hàng, biến thể, số lượng.
-- Tiền tệ, bảng giá hoặc nhóm giá đã được xác minh.
-- Mã ưu đãi và các điều kiện phạm vi liên quan.
-- Phương thức giao hàng và dữ kiện địa điểm có ảnh hưởng phí hoặc thuế.
+- Tenant, buyer, and priced cart.
+- Cart version and item contents, variants, and quantities.
+- Currency, price list, or verified price group.
+- Promotional codes and related scope conditions.
+- Shipping method and location facts affecting fees or taxes.
 
-Không nhất thiết lưu toàn bộ địa chỉ cá nhân trong fingerprint; chỉ dùng các dữ kiện cần thiết theo chính sách và quản lý dữ liệu nhạy cảm phù hợp.
+It is not necessary to store the entire personal address in a fingerprint; use only necessary facts per policy and manage sensitive data appropriately.
 
-### 7.2. Fingerprint nội dung không phải tổng client gửi
+### 7.2. Content fingerprint is not a client-sent total
 
-Có thể dùng phiên bản giỏ hoặc fingerprint chuẩn hóa để kiểm tra nội dung không bị thay. Quy tắc chuẩn hóa cần có schema version, thứ tự dòng ổn định và đơn vị số rõ ràng.
+Cart version or a canonical fingerprint can be used to verify that content has not changed. Canonicalization rules need a schema version, stable line ordering, and clear numeric units.
 
-Backend phải tạo hoặc xác minh fingerprint từ dữ liệu có thẩm quyền. Nếu client tự gửi hash của một giỏ đã sửa và backend chỉ so với một hash client khác, không có bảo vệ thực chất.
+The backend must generate or verify the fingerprint from authoritative data. If the client sends a hash of a modified cart and the backend merely compares it against another client hash, there is no real protection.
 
-Ví dụ, đổi từ biến thể A1 giá thấp sang A2 giá cao sau khi có snapshot phải làm mất sự khớp nội dung. Chỉ kiểm tra tổng số lượng hoặc tổng tiền không phát hiện được việc thay sản phẩm.
+For example, switching from a lower-priced variant A1 to a higher-priced variant A2 after snapshotting must break content matching. Checking only total quantity or total amount fails to detect item substitution.
 
-### 7.3. Snapshot không đóng băng thẩm quyền
+### 7.3. Snapshots do not freeze authorization
 
-Một người từng được phép dùng bảng giá nội bộ có thể bị thu hồi quyền. Cần xác định chính sách với quote đã cấp: giữ cam kết trong thời hạn hay vô hiệu hóa khi quyền thay đổi.
+Someone formerly permitted to use an internal price list may have their permission revoked. Define the policy for already-issued quotes: honor the commitment within its window or invalidate upon permission change.
 
-Dù chọn cách nào, snapshot tự nó không thực thi việc thu hồi. Nếu phải vô hiệu hóa, quote cần trạng thái hoặc cơ chế kiểm tra quyền được cập nhật và đồng bộ với bước chấp nhận.
+Whichever is chosen, the snapshot itself does not enforce revocation. If invalidation is required, the quote needs a status or permission-check mechanism updated and synchronized with the acceptance step.
 
-Tương tự, quyền dùng mã của khách hàng khác không trở nên hợp lệ chỉ vì khoản giảm đã xuất hiện trong một snapshot.
+Similarly, unauthorized use of another customer's code does not become valid simply because the discount appeared in a snapshot.
 
-## 8. Chấp nhận quote một lần bằng transaction
+## 8. Accepting a quote once via transaction
 
-### 8.1. Tách nội dung bất biến khỏi trạng thái sử dụng
+### 8.1. Separating immutable content from usage state
 
-Giả sử mô hình có:
+Suppose the model has:
 
-- `price_snapshots`: dữ liệu giá bất biến cùng tenant và người mua.
-- `checkout_quotes`: ràng buộc snapshot, giỏ, phiên bản, fingerprint, thời hạn và trạng thái.
-- `orders`: giữ quote và snapshot đã chấp nhận cùng nội dung tài chính.
+- `price_snapshots`: immutable price data with tenant and buyer.
+- `checkout_quotes`: binds snapshot, cart, version, fingerprint, expiration, and state.
+- `orders`: holds the accepted quote and snapshot along with financial content.
 
-State machine quote có thể biểu diễn:
+The quote state machine can be represented as:
 
 ```text
 OPEN -> CONSUMED
@@ -269,13 +269,13 @@ OPEN -> VOID
 OPEN -> EXPIRED
 ```
 
-`EXPIRED` có thể được thể hiện bằng trạng thái hoặc suy ra từ `expires_at`. Nếu job chưa kịp đổi trạng thái, một hàng còn `OPEN` vẫn phải bị từ chối khi quá hạn.
+`EXPIRED` can be represented as a state or derived from `expires_at`. If a job has not updated the state yet, a row still marked `OPEN` must still be rejected once past expiration.
 
-Trong ví dụ, quote dùng một lần. Những sản phẩm cố ý cho phép dùng nhiều lần cần quota và state machine khác, không bỏ điều kiện dùng một lần mà không có mô hình thay thế.
+In the example, quotes are single-use. Products intentionally allowing multi-use quotes need different quotas and state machines; do not drop the single-use condition without an alternative model.
 
-### 8.2. Kiểm tra điều kiện và tiêu thụ quote trong cùng thao tác
+### 8.2. Checking conditions and consuming the quote in the same operation
 
-Đoạn SQL minh họa dùng PostgreSQL và named parameter. Giả định các cột tương ứng đã có, `context_fingerprint` được backend tính hoặc xác minh, và quyền của actor với người mua đã được kiểm tra. Với JDBC, dùng bind parameter, không nối chuỗi đầu vào.
+The illustrative SQL uses PostgreSQL and named parameters. Assume the corresponding columns exist, `context_fingerprint` is computed or verified by the backend, and the actor's authority over the buyer has been checked. With JDBC, use bind parameters; never concatenate input strings.
 
 ```sql
 BEGIN;
@@ -295,8 +295,8 @@ WHERE tenant_id = :verified_tenant_id
   AND expires_at > statement_timestamp()
 RETURNING snapshot_id;
 
--- Backend phải nhận đúng một hàng.
--- Không có hàng: ROLLBACK và dừng, không tiếp tục tạo đơn.
+-- Backend must receive exactly one row.
+-- Zero rows: ROLLBACK and stop, do not proceed to create order.
 
 INSERT INTO orders (
     tenant_id,
@@ -322,199 +322,199 @@ WHERE s.tenant_id = :verified_tenant_id
   AND s.buyer_id = :verified_buyer_id
   AND s.id = :snapshot_id_returned_above;
 
--- Backend phải kiểm tra INSERT tạo đúng một đơn.
--- Ghi các dữ liệu bắt buộc, audit và outbox trước COMMIT.
+-- Backend must check INSERT created exactly one order.
+-- Write mandatory data, audit, and outbox before COMMIT.
 
 COMMIT;
 ```
 
-Điều khiển dừng sau mỗi câu lệnh thuộc ứng dụng; một file SQL không tự dừng chỉ vì `UPDATE RETURNING` hoặc `INSERT SELECT` trả về không hàng nào.
+Stopping control after each statement belongs to the application; a SQL script does not automatically halt just because `UPDATE RETURNING` or `INSERT SELECT` returns zero rows.
 
-Ví dụ thể hiện phần nhận quote và lấy giá từ snapshot. Nó chưa bao gồm giữ tồn kho, ngân sách ưu đãi, kiểm tra mọi nguồn quyền hay schema constraint đầy đủ; các phần đó phải được phối hợp theo ranh giới nhất quán của hệ thống.
+The example shows consuming the quote and pulling prices from the snapshot. It does not yet include reserving inventory, promotional budgets, checking all permission sources, or full schema constraints; those parts must be coordinated according to the system's consistency boundaries.
 
-### 8.3. Định nghĩa chính xác thời điểm xét hết hạn
+### 8.3. Precisely defining the expiration check point
 
-Ví dụ dùng `statement_timestamp()` để xét quote tại thời điểm bắt đầu câu lệnh tiêu thụ quote. Trong PostgreSQL, `CURRENT_TIMESTAMP` thể hiện thời điểm bắt đầu transaction, nên có thể không phù hợp nếu transaction mở lâu trước bước chấp nhận.
+The example uses `statement_timestamp()` to evaluate the quote at the start of the quote-consumption statement. In PostgreSQL, `CURRENT_TIMESTAMP` reflects the transaction start time, which may be inappropriate if a transaction remains open long before the acceptance step.
 
-Chính sách ở đây cho phép một quote được chấp nhận tại bước đó, rồi transaction hoàn tất sau. Không khẳng định quote phải còn hiệu lực đến từng thời điểm sau hoặc đúng lúc commit.
+The policy here allows a quote to be accepted at that step, with the transaction completing afterward. It does not claim the quote must remain valid at every subsequent point or at commit time.
 
-Nếu sản phẩm cần điều kiện thời gian khác, phải thiết kế lại điểm kiểm tra và xử lý chờ khóa tương ứng. Cần dùng đồng hồ tin cậy phía server/database, không dùng timestamp client khai báo để kéo dài thời hạn.
+If the product requires a different timing condition, the checkpoint and lock-wait handling must be redesigned accordingly. Use a trusted server/database clock; never use a client-declared timestamp to extend validity.
 
-### 8.4. Constraint và rollback
+### 8.4. Constraints and rollback
 
-Nên có ràng buộc duy nhất như `UNIQUE (tenant_id, quote_id)` trên đơn trong mô hình quote dùng một lần. Khóa ngoại và các khóa ghép cần bảo vệ việc đơn, quote và snapshot có cùng tenant, người mua và quan hệ tham chiếu đã định.
+There should be a unique constraint such as `UNIQUE (tenant_id, quote_id)` on orders in the single-use quote model. Foreign keys and composite keys must protect that the order, quote, and snapshot share the same tenant, buyer, and defined references.
 
-Ví dụ có thể dùng khóa tham chiếu ghép để bảo đảm cặp quote/snapshot trên đơn đúng là cặp đã được cấp, thay vì chỉ chứng minh hai ID tồn tại độc lập. Quyền actor vẫn phải được kiểm tra riêng.
+For example, composite foreign keys can ensure the quote/snapshot pair on an order is the exact pair issued together, rather than merely proving both IDs exist independently. Actor permissions must still be checked separately.
 
-Nếu bước tạo đơn hoặc ghi dữ liệu bắt buộc thất bại, rollback toàn transaction phải trả thao tác tiêu thụ quote về trạng thái trước đó. Không commit quote đã tiêu thụ rồi mới tạo đơn ở một transaction không có cơ chế phục hồi.
+If order creation or mandatory data writes fail, rolling back the entire transaction must revert quote consumption to its prior state. Never commit a consumed quote and then create the order in a separate transaction without a recovery mechanism.
 
-Sau khi đã commit thành công, không tự đổi quote về `OPEN` chỉ vì thanh toán chưa xong. Khi cần thử lại hoặc hủy, phải theo state machine của đơn và các giữ chỗ liên quan.
+After a successful commit, do not automatically revert a quote to `OPEN` simply because payment is not yet complete. When retry or cancellation is needed, follow the order state machine and associated reservations.
 
-### 8.5. Idempotency và quote dùng một lần bổ sung cho nhau
+### 8.5. Idempotency and single-use quotes complement each other
 
-Idempotency key nhận diện retry của cùng hành động tạo đơn. Quote dùng một lần ngăn nhiều hành động khác nhau cùng dùng lại một báo giá chỉ dành cho một đơn.
+An idempotency key identifies a retry of the same order-creation action. A single-use quote prevents different actions from reusing a quote meant for only one order.
 
-Luồng đầy đủ cần nhận diện idempotency trước khi coi một quote đã tiêu thụ là lỗi. Nếu request đầu đã commit nhưng phản hồi bị mất, retry đúng key và nội dung phải quy về đơn đã tạo, sau khi kiểm tra quyền đọc kết quả.
+A complete flow must recognize idempotency before treating a consumed quote as an error. If the first request committed but the response was lost, a retry with the exact key and content must resolve to the already-created order, after checking permission to read the result.
 
-Cùng key nhưng khác quote hoặc nội dung nghiệp vụ phải bị từ chối theo hợp đồng. Đổi key không được tạo đơn thứ hai từ quote đã dùng. Bản ghi idempotency, đơn và việc tiêu thụ quote cần có cơ chế ghi nhất quán.
+The same key with a different quote or business content must be rejected per contract. Changing keys must not create a second order from an already-used quote. The idempotency record, order, and quote consumption need a consistent write mechanism.
 
-## 9. Thanh toán và hoàn tiền theo số đã chốt
+## 9. Payment and refunds follow finalized amounts
 
-### 9.1. Lệnh thanh toán lấy từ đơn
+### 9.1. Payment instructions pull from the order
 
-Sau khi tạo đơn, worker hoặc API thanh toán phải lấy tiền tệ và số tiền từ nội dung tài chính đã chốt của đơn. Không đọc lại giá hiện hành của sản phẩm để tính số gửi cổng thanh toán.
+After creating an order, the payment worker or API must retrieve currency and amount from the order's finalized financial content. Never re-read current product prices to compute the amount sent to the payment gateway.
 
-Với ví dụ, lệnh thanh toán cho đơn từ PS-003 là 303.000 VND, dù catalog đã thay đổi. Lệnh cần mã nghiệp vụ ổn định và cơ chế chống trùng phù hợp với nhà cung cấp.
+In the example, the payment instruction for the order from PS-003 is 303,000 VND, even if the catalog has changed. The instruction needs a stable business code and a deduplication mechanism suitable for the provider.
 
-Nếu API phía client gửi `amount` khi mở thanh toán, backend phải bỏ qua vai trò quyết định giá của trường đó hoặc so khớp như một điều kiện phát hiện giao diện cũ. Trường này không được ghi đè tổng đơn.
+If the client-side API sends an `amount` when initiating payment, the backend must ignore its price-determining role or match it as a condition to detect a stale UI. This field must never overwrite the order total.
 
-Với đơn hợp lệ có tổng bằng 0, cần luồng hoàn tất riêng theo chính sách và vẫn kiểm tra quyền, ưu đãi, tồn kho, trạng thái, idempotency. Không mặc định cổng thanh toán chấp nhận khoản 0.
+For a valid order with a zero total, use a dedicated completion flow per policy while still checking permissions, promotions, inventory, state, and idempotency. Do not assume a payment gateway accepts a zero-amount charge.
 
-### 9.2. Đối chiếu callback với nội dung đã chốt
+### 9.2. Reconcile callbacks against finalized content
 
-Webhook hoặc kết quả truy vấn phải được xác minh nguồn và liên kết đến đúng giao dịch, tài khoản nhà cung cấp và đơn. So khớp số tiền, tiền tệ theo đúng đơn vị API của nhà cung cấp.
+Webhooks or query results must have their source verified and be linked to the right transaction, provider account, and order. Match amount and currency using the exact units of the provider's API.
 
-Không đánh dấu đã thanh toán chỉ vì callback có cùng `order_id`. Số tiền thiếu, tiền tệ khác hoặc tham chiếu không đúng phải đi qua quy trình xử lý sai lệch.
+Do not mark an order as paid simply because a callback has the same `order_id`. Underpayments, different currencies, or incorrect references must go through a discrepancy-handling workflow.
 
-Webhook trùng hoặc sự kiện đến muộn không được ghi nhận tài chính lần hai hay làm trạng thái lùi trái quy tắc. Snapshot ổn định giúp có số tiền để đối chiếu, nhưng không tự thực hiện chống trùng thông điệp.
+Duplicate webhooks or late-arriving events must not record financial effects twice or regress state illegally. A stable snapshot provides the reference amount to reconcile against, but does not by itself deduplicate messages.
 
-### 9.3. Hoàn tiền cần số thực thu và phân bổ gốc
+### 9.3. Refunds require actual collected amounts and original allocations
 
-Snapshot giúp biết giá, giảm giá và phân bổ tại thời điểm đơn được chốt. Tuy nhiên, số được hoàn còn phụ thuộc khoản đã thực thu, các lần hoàn trước, trạng thái và chính sách hoàn.
+Snapshots help identify prices, discounts, and allocations at the time the order was finalized. However, the refundable amount also depends on what was actually collected, previous refunds, current status, and refund policy.
 
-Không tính hoàn bằng giá hiện tại của sản phẩm. Nếu phần tiền sau giảm đã được phân bổ về dòng, dùng dữ liệu lịch sử đó theo chính sách thay vì tính lại phần trăm rồi làm tròn độc lập.
+Do not calculate refunds using the current price of the product. If post-discount amounts were allocated to lines, use that historical data per policy instead of recalculating percentages and rounding independently.
 
-Cần bảo vệ tổng hoàn thành công cộng phần đang giữ hạn mức không vượt số được phép hoàn, kể cả khi có nhiều request đồng thời. Việc snapshot bất biến không tự ngăn hoàn hai lần cùng một khoản.
+Ensure that total successful refunds plus pending holds never exceed the refundable limit, even under concurrent requests. Snapshot immutability does not by itself prevent refunding the same amount twice.
 
-### 9.4. Điều chỉnh tạo bản ghi mới
+### 9.4. Adjustments create new records
 
-Nếu cần thay đổi giá sau khi đơn đã chốt, dùng quy trình điều chỉnh, sửa đơn có phiên bản, phụ thu hoặc hoàn tiền tương ứng với sản phẩm. Ghi mối liên hệ đến snapshot và hiệu lực tiền gốc.
+If the price must change after an order is finalized, use an adjustment workflow, versioned order amendment, surcharge, or refund appropriate for the product. Record links to the original snapshot and financial effect.
 
-Không sửa PS-003 thành một tổng mới rồi giữ nguyên mọi tham chiếu thanh toán. Khi đó, lịch sử sẽ không còn giải thích số đã thu và nội dung đã được chấp nhận.
+Never edit PS-003 to a new total while keeping all payment references intact. History would no longer explain the collected amount and accepted content.
 
-## 10. Bảo vệ snapshot khỏi sửa đổi và phát lại
+## 10. Protecting snapshots from tampering and replay
 
-### 10.1. Snapshot lưu ở server
+### 10.1. Server-stored snapshots
 
-Với snapshot trong database, hạn chế cập nhật hoặc xóa nội dung tài chính qua tài khoản runtime. Mọi đường ghi như import, job nền và công cụ quản trị phải tuân theo quy tắc tạo bản mới.
+For snapshots in the database, restrict updates or deletions of financial content via runtime accounts. All write paths such as imports, background jobs, and admin tools must follow the create-new-version rule.
 
-Một cột hash có thể giúp phát hiện dữ liệu thay đổi ngoài dự kiến khi có mốc kiểm chứng đáng tin cậy. Nếu kẻ tấn công có thể sửa cả nội dung và hash, hash không tự tạo bảo vệ chống sửa.
+A hash column can help detect unexpected data changes when a trusted verification anchor exists. If an attacker can modify both the content and the hash, the hash does not independently provide tamper protection.
 
-Cần tách quyền quản trị, theo dõi điều chỉnh và lưu audit đủ để liên kết snapshot với người yêu cầu, chính sách, quote, đơn và giao dịch tiền.
+Separate administrative privileges, monitor adjustments, and keep sufficient audit trails to link snapshots to requesters, policies, quotes, orders, and monetary transactions.
 
-### 10.2. Snapshot hoặc quote mang theo ở client
+### 10.2. Client-carried snapshots or quotes
 
-Nếu hệ thống trả một token chứa dữ liệu báo giá để client mang lại, token cần được xác minh tính toàn vẹn và nguồn phát bằng giao thức đã thiết kế, như chữ ký hoặc MAC phù hợp.
+If the system returns a token containing quote data for the client to bring back, the token must have its integrity and issuer verified using a designed protocol, such as an appropriate signature or MAC.
 
-Nội dung cần ràng buộc đúng phạm vi: người mua, tenant, nội dung giỏ, tiền tệ, chính sách, thời hạn, mục đích sử dụng và định danh chống phát lại theo mô hình. Cần chuẩn hóa dữ liệu ký, quản lý phiên bản và khóa xác minh.
+The payload must bind the proper scope: buyer, tenant, cart content, currency, policy, expiration, intended purpose, and replay-protection identifiers per the model. Canonicalize signed data and manage versions and verification keys.
 
-Chữ ký không tự bảo đảm:
+A signature does not automatically guarantee:
 
-- Người gọi hiện tại có quyền dùng token đó.
-- Quote chưa bị thu hồi hoặc tiêu thụ.
-- Tồn kho hoặc ngân sách đã được giữ.
-- Một token chưa bị phát lại đồng thời để tạo hai đơn.
-- Dữ liệu bên trong được giữ bí mật.
+- The current caller is authorized to use that token.
+- The quote has not been revoked or consumed.
+- Inventory or budget has been reserved.
+- A token is not replayed concurrently to create two orders.
+- Data inside is kept confidential.
 
-Một token hợp lệ về chữ ký vẫn có thể hết hạn, sai người dùng hoặc đã dùng. Nếu quote chỉ được dùng một lần, cần cơ chế trạng thái hoặc ghi nhận tiêu thụ có tính nhất quán; chỉ kiểm tra chữ ký ở từng request là chưa đủ.
+A token with a valid signature can still be expired, belong to the wrong user, or be already used. If a quote is single-use, a state or consumption-tracking mechanism with consistency is required; verifying the signature on each request is insufficient.
 
-### 10.3. Không dùng snapshot làm kho bí mật
+### 10.3. Do not use snapshots as a store of secrets
 
-Snapshot có thể chứa giá nội bộ, nhóm khách hàng hoặc điều kiện thương mại nhạy cảm. Chỉ trả về các trường người dùng được phép xem; bản nội bộ và bản hiển thị có thể khác nhau.
+A snapshot may contain internal prices, customer segments, or sensitive commercial terms. Return only fields the user is permitted to view; internal records and displayed views may differ.
 
-Không đưa access token, thông tin thanh toán bí mật hoặc toàn bộ dữ liệu cá nhân vào snapshot chỉ để tiện truy vết. Tham chiếu dữ liệu và lưu bằng chứng theo đúng nhu cầu, quyền truy cập và chính sách lưu giữ.
+Do not place access tokens, secret payment details, or full personal data into snapshots merely for tracing convenience. Reference data and store evidence strictly according to need, access permissions, and retention policies.
 
-## 11. Xử lý lỗi và audit có ý nghĩa
+## 11. Meaningful error handling and auditing
 
-Khi quote không dùng được, backend cần phân biệt nguyên nhân nội bộ như hết hạn, thay đổi nội dung, đã tiêu thụ, bị vô hiệu hóa hoặc sai quyền. Phản hồi cho client phải tuân theo chính sách không làm lộ tài nguyên ngoài quyền.
+When a quote cannot be used, the backend should internally distinguish causes such as expiration, content change, prior consumption, invalidation, or wrong authorization. Client responses must follow a policy that avoids leaking out-of-scope resources.
 
-Ví dụ một phản hồi tổng quát cho báo giá cần tính lại:
+Example of a generic response for a quote requiring recalculation:
 
 ```json
 {
   "code": "QUOTE_NOT_USABLE",
-  "message": "Báo giá không còn phù hợp. Vui lòng xác nhận báo giá mới."
+  "message": "The quote is no longer valid. Please confirm a new quote."
 }
 ```
 
-Không trả báo giá mới chứa dữ liệu của người mua khác chỉ vì client biết một quote ID. Retry của request đã tạo đơn thành công cần trả về kết quả idempotency hợp lệ, thay vì luôn biến thành lỗi “đã dùng”.
+Do not return a new quote containing another buyer's data simply because the client knew a quote ID. Retries of a request that successfully created an order must return a valid idempotency result rather than always turning into an "already used" error.
 
-Audit nên ghi các sự kiện riêng biệt như tạo snapshot, cấp quote, chấp nhận quote, từ chối vì nội dung thay đổi và tạo lệnh thanh toán. Không ghi `PAYMENT_SUCCEEDED` ngay khi chỉ mới chốt giá.
+Audits should record distinct events such as snapshot creation, quote issuance, quote acceptance, rejection due to content change, and payment instruction creation. Never log `PAYMENT_SUCCEEDED` when only locking the price.
 
-Các dữ kiện hữu ích gồm snapshot ID, quote ID, đơn, tenant, actor, phiên bản giỏ, phiên bản chính sách, số tiền chuẩn và lý do chuyển trạng thái. Ghi bằng chứng thành công bắt buộc cùng cơ chế nhất quán với hành động nghiệp vụ; nếu transaction rollback, không mô tả nó là đã chấp nhận.
+Useful facts include snapshot ID, quote ID, order, tenant, actor, cart version, policy version, canonical amounts, and state-transition reasons. Write mandatory success evidence with the same consistency mechanism as the business action; if the transaction rolls back, do not describe it as accepted.
 
-Theo dõi các mẫu đáng ngờ như thử nhiều quote ID, liên tục dùng quote hết hạn hoặc đổi nội dung sau khi được giá ưu đãi. Audit hỗ trợ phát hiện, còn quyền và invariant vẫn phải chặn tác dụng ngay tại bước ghi.
+Monitor suspicious patterns such as probing multiple quote IDs, repeatedly using expired quotes, or changing contents after receiving a promotional price. Auditing aids detection, while authorization and invariants must block the effect right at the write step.
 
-## 12. Kiểm thử theo tình huống tấn công logic
+## 12. Testing based on logic attack scenarios
 
-### 12.1. Ma trận quyền, nội dung và giá
+### 12.1. Matrix of authorization, content, and price
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Sửa `payable` hoặc `unit_price` trong request | Không thay đổi giá có thẩm quyền ở backend |
-| Dùng snapshot hoặc quote của người mua khác | Bị kiểm tra quyền và phạm vi |
-| Dùng quote ở tenant khác | Không tạo đơn chéo tenant |
-| Đổi biến thể, sản phẩm hoặc số lượng sau định giá | Không chấp nhận như nội dung cũ |
-| Đổi vùng giao hàng hoặc phương thức ảnh hưởng giá | Được kiểm tra theo binding và chính sách |
-| Dùng đúng tổng nhưng thay món hàng | Vẫn phát hiện khác nội dung |
-| Catalog đổi khi quote giữ giá còn hợp lệ | Đơn dùng snapshot theo cam kết, không tự đổi tổng |
-| Catalog đổi với giá chỉ tham khảo | Tính lại hoặc xác minh và xử lý chấp nhận giá mới theo chính sách |
-| Quote hết hạn nhưng hàng vẫn ghi `OPEN` | Bị điều kiện thời gian chặn |
-| Thay policy hoặc sửa bảng giá lịch sử | Đơn cũ vẫn giải thích được bằng dữ liệu bất biến |
-| Token bị sửa hoặc sai mục đích | Không được xác minh và áp dụng như quote hợp lệ |
-| Token đúng chữ ký nhưng đã dùng | Không được tạo thêm đơn trong mô hình dùng một lần |
+| Modify `payable` or `unit_price` in request | Does not alter the authoritative price on the backend |
+| Use another buyer's snapshot or quote | Caught by permission and scope checks |
+| Use a quote in another tenant | Does not create a cross-tenant order |
+| Change variant, product, or quantity after pricing | Rejected as not matching old content |
+| Change delivery zone or price-affecting method | Checked via binding and policy |
+| Match the total while swapping items | Still detected as different content |
+| Catalog changes while a price-lock quote is valid | Order uses snapshot per commitment, does not alter total |
+| Catalog changes for indicative prices | Recalculated or verified, handles new price acceptance per policy |
+| Quote expired but row still says `OPEN` | Blocked by time condition |
+| Change policy or edit historical price list | Old orders remain explainable via immutable data |
+| Tampered token or wrong purpose | Not verified or applied as a valid quote |
+| Validly signed token already used | Cannot create an additional order in single-use model |
 
-### 12.2. Kiểm thử race condition và retry
+### 12.2. Race condition and retry testing
 
-Các kịch bản quan trọng gồm:
+Key scenarios include:
 
-1. Hai request khác key cùng tiêu thụ một quote: tối đa một đơn được tạo.
-2. Hai request cùng key và cùng nội dung: quy về cùng hiệu lực nghiệp vụ.
-3. Request đầu commit nhưng mất phản hồi: retry lấy đúng đơn cũ và không tiêu quyền lợi lần nữa.
-4. Bước tạo đơn hoặc audit bắt buộc thất bại sau thao tác tiêu thụ: rollback không để quote bị dùng dở.
-5. Quote bị vô hiệu hóa đồng thời với chấp nhận: kết quả tuân theo giao thức khóa, phiên bản và thời điểm quyền đã chọn.
-6. Giỏ đổi đồng thời: không ghép snapshot cũ với dòng hàng mới.
-7. Hai đơn cạnh tranh tồn kho hoặc ngân sách mã: quote hợp lệ không làm vượt tài nguyên chưa được giữ.
-8. Quote hết hạn gần bước chấp nhận: kết quả đúng theo định nghĩa thời điểm xét hạn, kể cả khi phải chờ khóa.
+1. Two requests with different keys consuming the same quote: at most one order created.
+2. Two requests with the same key and same content: resolve to the same business effect.
+3. First request commits but response is lost: retry retrieves the exact old order without consuming benefits again.
+4. Order creation or mandatory audit step fails after consumption: rollback does not leave the quote partially consumed.
+5. Quote invalidated concurrently with acceptance: outcome respects locking, versioning, and chosen permission timing protocol.
+6. Cart modified concurrently: old snapshot is never paired with new line items.
+7. Two orders competing for inventory or promo budget: valid quotes do not exceed unreserved resources.
+8. Quote expires near acceptance step: outcome matches expiration-check timing definition, even after waiting on locks.
 
-Dùng hai kết nối và điểm đồng bộ để điều khiển lịch thực thi thay vì chỉ thêm thời gian ngủ. Kiểm tra cả dữ liệu cuối sau commit và các giữ chỗ, bản ghi idempotency, outbox liên quan.
+Use two connections and synchronization points to control execution schedules rather than merely adding sleep timers. Verify final post-commit data as well as associated reservations, idempotency records, and outbox entries.
 
-### 12.3. Kiểm thử luồng tài chính sau đó
+### 12.3. Testing downstream financial flows
 
-- Lệnh thanh toán lấy đúng số tiền và tiền tệ đã chốt, dù catalog đổi.
-- Webhook sai số tiền hoặc tiền tệ không được coi là thanh toán hợp lệ chỉ nhờ đúng order ID.
-- Webhook trùng không tạo hiệu lực tiền lặp.
-- Thanh toán đến muộn cho đơn đã hết hạn được xử lý theo state machine riêng.
-- Hoàn một phần dùng dữ liệu và giới hạn lịch sử phù hợp, không lấy giá hiện hành.
-- Đơn tổng 0 vẫn không bỏ qua quyền, ưu đãi, tồn kho hoặc chống trùng.
+- Payment instruction uses the exact finalized amount and currency, even if catalog changes.
+- Webhook with wrong amount or currency is not accepted as valid payment merely due to matching order ID.
+- Duplicate webhooks do not create duplicate financial effects.
+- Late payment for an expired order is handled by a dedicated state machine.
+- Partial refunds use historical data and limits, not current prices.
+- Zero-total orders still enforce authorization, promo limits, inventory, and deduplication.
 
-### 12.4. Thuộc tính có thể kiểm tra trên nhiều dữ liệu
+### 12.4. Properties verifiable across datasets
 
 ```text
-Đơn đã chấp nhận -> snapshot tham chiếu tồn tại và đúng phạm vi.
+Accepted order -> referenced snapshot exists and is in scope.
 
-Cùng snapshot bất biến -> cùng nội dung tài chính đã chốt.
+Same immutable snapshot -> same finalized financial content.
 
-Giá catalog thay đổi -> không làm đổi dữ liệu snapshot cũ.
+Catalog price changes -> do not alter old snapshot data.
 
-Quote dùng một lần -> không có hai đơn commit từ cùng quote.
+Single-use quote -> no two orders commit from the same quote.
 
-Số tiền yêu cầu thanh toán = số tiền đã chốt của đơn, theo đúng đơn vị.
+Payment request amount = finalized order amount, in exact units.
 
-Mọi điều chỉnh sau chốt -> có bản ghi liên kết và bằng chứng riêng.
+Every post-finalization adjustment -> has a linked record and separate evidence.
 ```
 
-Các thuộc tính phải phản ánh chính sách thực tế. Không đặt điều kiện “snapshot luôn còn được dùng” hoặc “quote luôn giữ được hàng”, vì chúng vượt quá trách nhiệm của bản ghi giá.
+Properties must reflect actual policy. Never assert that "a snapshot is always usable" or "a quote always reserves inventory", as those exceed the price record's responsibility.
 
-## 13. Những quyết định cần chốt trước khi triển khai
+## 13. Decisions to finalize before implementation
 
-- Snapshot được tạo từ nguồn giá nào và kết quả có nhất quán về phiên bản không?
-- Quote cam kết giá hay chỉ mang tính tham khảo, và điều kiện nào có thể vô hiệu hóa nó?
-- Giá được chốt ở bước nào, thời hạn quote được xét tại thời điểm nào?
-- Snapshot gắn với người mua, nội dung giỏ và bối cảnh phí/thuế thế nào?
-- Cách tiêu thụ quote, tạo đơn và giữ quyền lợi có an toàn khi chạy đồng thời không?
-- Retry có trả lại cùng đơn mà vẫn kiểm tra đúng quyền không?
-- Thanh toán, hoàn tiền và audit có cùng tham chiếu dữ liệu đã chốt không?
-- Điều chỉnh tạo phiên bản và hiệu lực mới hay đang sửa mất lịch sử?
+- From which price source is the snapshot created, and is the result version-consistent?
+- Does the quote lock the price or is it merely indicative, and what conditions can invalidate it?
+- At which step is the price finalized, and at what point is quote expiration evaluated?
+- How is the snapshot bound to the buyer, cart content, and fee/tax context?
+- Are quote consumption, order creation, and entitlement reservation safe under concurrency?
+- Does a retry return the same order while still checking permissions properly?
+- Do payments, refunds, and audits all reference the same finalized data?
+- Do adjustments create new versions and effects rather than overwriting history?
 
-Một price snapshot có giá trị bảo mật khi nó là bằng chứng ổn định về nội dung tài chính đã được xác định, đồng thời được sử dụng trong một quy trình có kiểm soát quyền và trạng thái. Khi đó, thay đổi giá, sửa payload hay retry không thể tùy tiện biến nội dung được chấp nhận thành một giao dịch tiền khác.
+A price snapshot holds security value when it serves as stable evidence of determined financial content while being used inside a workflow with authorization and state controls. When that holds, price changes, payload tampering, or retries can no longer arbitrarily turn accepted content into a different financial transaction.

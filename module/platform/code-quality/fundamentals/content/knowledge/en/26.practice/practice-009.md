@@ -1,71 +1,71 @@
-# So sánh chỉ số với kết quả rà soát định tính
+# Comparing Metrics With Qualitative Review Findings
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Thực hành** của module **CODE_QUALITY_FUNDAMENTALS**, chúng ta thực hành kết hợp **chỉ số chất lượng** với **nhận định từ code review** để đánh giá một thay đổi hoặc một khu vực mã nguồn. Chỉ số giúp nhìn thấy xu hướng và phạm vi; review định tính giúp giải thích ý nghĩa của chúng trong bối cảnh nghiệp vụ, kiến trúc và cách hệ thống vận hành.
+In the **Practice** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, we practice combining **quality metrics** with **insights from code reviews** to evaluate a change or area of the codebase. Metrics reveal trends and scope; qualitative review explains what they mean in the context of business rules, architecture, and system operations.
 
-Module hướng đến việc **hiểu những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không**. Một con số đẹp không tự chứng minh mã tốt; một nhận xét review có vẻ thuyết phục cũng cần bằng chứng và bối cảnh. Kết hợp hai nguồn giúp nhóm tránh kết luận vội vàng và chọn hành động cải thiện đúng nguyên nhân.
+The module aims to **understand the attributes that determine whether source code is reliable, understandable, and changeable**. Good numbers alone do not prove code is good; a persuasive review comment also needs evidence and context. Combining both sources keeps teams from jumping to conclusions and directs improvements toward actual root causes.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt điều mà **chỉ số định lượng** đo được với điều mà **rà soát định tính** có thể giải thích.
-- Kiểm tra phạm vi, định nghĩa, thời điểm và chất lượng dữ liệu trước khi so sánh số liệu.
-- Đối chiếu các chỉ số như complexity, coupling, coverage và code churn với kết quả đọc mã.
-- Xử lý tình huống chỉ số và nhận định review đồng thuận hoặc mâu thuẫn.
-- Dùng ví dụ Java 17 về luồng báo giá đơn hàng để thực hành phân tích.
-- Viết kết luận có căn cứ, nêu rõ rủi ro, bằng chứng còn thiếu và hành động tiếp theo thay vì xếp hạng mã nguồn bằng một điểm tổng.
+- Distinguish what **quantitative metrics** measure from what **qualitative review** can explain.
+- Verify scope, definitions, timing, and data quality before comparing numbers.
+- Cross-check metrics like complexity, coupling, coverage, and code churn against reading the actual code.
+- Handle scenarios where metrics and review findings agree or contradict each other.
+- Use a Java 17 order-quote workflow example to practice analysis.
+- Write evidence-backed conclusions stating risks, missing proof, and next actions instead of grading code with a single composite score.
 
-## 2. Hai nguồn bằng chứng trả lời hai loại câu hỏi
+## 2. Two Sources of Evidence Answer Two Different Questions
 
-**Chỉ số định lượng** chuyển một thuộc tính thành số liệu có thể theo dõi, so sánh hoặc đặt ngưỡng. Ví dụ:
+**Quantitative metrics** turn an attribute into numbers that can be tracked, compared, or thresholded. Examples:
 
-- Cyclomatic complexity hoặc cognitive complexity của một phương thức.
-- Fan-in/fan-out, số phụ thuộc giữa package hoặc số chu kỳ kiến trúc.
-- Line/branch coverage của một tập kiểm thử.
-- Code churn, số lần một file thay đổi hoặc số file bị tác động.
-- Tỷ lệ issue theo severity, thời gian xử lý cảnh báo hoặc số lần build thất bại.
+- Cyclomatic complexity or cognitive complexity of a method.
+- Fan-in/fan-out, inter-package dependencies, or architectural cycles.
+- Line/branch coverage of a test suite.
+- Code churn, how often a file changes, or how many files are touched.
+- Issue counts by severity, alert resolution time, or build failure counts.
 
-**Rà soát định tính** đọc mã và bối cảnh để xác định ý nghĩa của một lựa chọn:
+**Qualitative review** inspects code and context to interpret the meaning behind a design choice:
 
-- Một phương thức có nhiều nhánh vì nghiệp vụ thật sự phức tạp hay vì nhiều trách nhiệm bị trộn?
-- Một class có fan-out cao vì nó là composition root hợp lệ hay đang phụ thuộc sai tầng?
-- Test coverage thấp ở một nhánh ít rủi ro hay bỏ trống logic tính tiền quan trọng?
-- Một file thay đổi thường xuyên vì nó sở hữu chính sách trung tâm hay vì nhiều nhóm đang sửa cùng một nơi?
-- Một test xanh có xác nhận đúng hợp đồng hay chỉ kiểm tra chi tiết nội bộ?
+- Does a method have many branches because business rules are genuinely complex or because unrelated responsibilities were mixed?
+- Does a class have high fan-out because it is a valid composition root or because it depends on the wrong layer?
+- Is test coverage low in a low-risk branch or missing critical money-calculation logic?
+- Does a file change frequently because it owns a central policy or because multiple teams edit the same bottleneck?
+- Does a passing test verify the right contract or only lock down internal implementation details?
 
-| Nguồn bằng chứng | Mạnh ở điểm nào? | Không tự trả lời được điều gì? |
+| Source of Evidence | Strongest At | Cannot Answer on Its Own |
 | --- | --- | --- |
-| **Chỉ số** | Nhận diện xu hướng, vùng bất thường, phạm vi và thay đổi qua thời gian | Vì sao số tăng, hành vi có đúng nghiệp vụ không, rủi ro thực tế là gì |
-| **Code review** | Hiểu ngữ nghĩa, trách nhiệm, hợp đồng, tác dụng phụ và đánh đổi | Không tự cung cấp số liệu quy mô lớn hoặc xu hướng dài hạn |
-| **Kiểm thử** | Xác minh các hành vi và trường hợp đã được mô tả | Không chứng minh mọi đầu vào, mọi môi trường hoặc toàn bộ kiến trúc |
-| **Quan sát vận hành** | Cho biết lỗi, độ trễ và tải thực tế đã xảy ra | Không bao quát các đường chưa được kích hoạt hoặc tương lai |
+| **Metrics** | Spotting trends, outliers, scope, and changes over time | Why numbers rose, whether behavior matches business rules, what the actual risk is |
+| **Code review** | Understanding semantics, responsibilities, contracts, side effects, and trade-offs | Does not automatically supply broad scale counts or long-term trends |
+| **Testing** | Verifying explicitly described behaviors and cases | Does not prove every input, environment, or the entire architecture |
+| **Operational telemetry** | Showing errors, latency, and load actually observed | Does not cover unexecuted paths or future changes |
 
-Không nguồn nào thay thế hoàn toàn nguồn khác. Một đánh giá vững chắc cần biết **mỗi bằng chứng đang chứng minh điều gì và có giới hạn nào**.
+No single source replaces the others. A solid assessment clarifies **what each piece of evidence proves and where its limits lie**.
 
-## 3. Trước khi so sánh, xác nhận số liệu có cùng ý nghĩa
+## 3. Before Comparing, Verify Metrics Share the Same Meaning
 
-Một biểu đồ có thể rất đẹp nhưng không hữu ích nếu hai lần đo không cùng phạm vi. Trước khi so sánh, hãy kiểm tra:
+A clean chart is useless if two measurements do not share the same scope. Before comparing, verify:
 
-1. **Đơn vị đo:** class, method, package, module, repository hay pull request?
-2. **Định nghĩa:** complexity dùng thuật toán nào? Fan-out đếm class hay package? Coverage tính line hay branch?
-3. **Phạm vi mã:** production source, test source, generated code và dependency ngoài có được đưa vào không?
-4. **Thời điểm:** số liệu được tạo từ cùng commit hay một báo cáo cũ?
-5. **Cấu hình:** phiên bản analyzer, rule profile và exclusion có giống nhau không?
-6. **Mẫu so sánh:** PR nhỏ có đang bị so với toàn repository hoặc hai module có trách nhiệm rất khác nhau không?
-7. **Độ tin cậy:** scanner có hoàn tất, test có thực sự chạy, dữ liệu có thiếu hoặc stale không?
+1. **Unit of measurement:** class, method, package, module, repository, or pull request?
+2. **Definition:** which complexity algorithm? Does fan-out count classes or packages? Does coverage count lines or branches?
+3. **Code scope:** are production sources, test sources, generated code, and external dependencies included?
+4. **Timestamp:** were numbers generated from the same commit or a stale report?
+5. **Configuration:** are analyzer version, rule profile, and exclusions identical?
+6. **Comparison baseline:** is a small PR being compared against the whole repository or two modules with very different responsibilities?
+7. **Data reliability:** did the scanner finish, did tests actually run, and is data missing or stale?
 
-Ví dụ, coverage tăng từ 72% lên 86% có thể do:
+For example, coverage rising from 72% to 86% could mean:
 
-- Thêm test có giá trị cho logic production.
-- Xóa nhiều dòng code chưa được test.
-- Đưa một thư mục khó test ra khỏi phạm vi coverage.
-- Thay đổi cách công cụ tính coverage.
+- Valuable tests were added for production logic.
+- Many untested lines of code were deleted.
+- A hard-to-test directory was excluded from coverage.
+- The tool changed how coverage is computed.
 
-Chỉ số cuối cùng giống nhau nhưng ý nghĩa khác nhau. **Không diễn giải xu hướng trước khi xác nhận cách đo**.
+The final percentage looks identical while its meaning differs completely. **Never interpret a trend before verifying how it was measured.**
 
-### Ghi rõ phạm vi và mốc đo
+### State Scope and Baseline Explicitly
 
-Khi báo cáo, nên ghi theo dạng:
+When reporting, write in this form:
 
 ```text
 Commit: 4f8c2d1
@@ -76,58 +76,58 @@ Comparison: main branch at merge base
 Result: 78% -> 84%
 ```
 
-Đây là ví dụ về thông tin cần lưu, không phải một kết quả đã chạy trong repository cụ thể. Nếu không biết phiên bản công cụ hoặc commit tham chiếu, hãy ghi rõ **chưa xác minh** thay vì trình bày số liệu như sự thật chắc chắn.
+This illustrates the metadata to record, not results actually run on a concrete repository. If tool version or reference commit is unknown, mark it **unverified** rather than presenting figures as settled fact.
 
-## 4. Tình huống thực hành: thay đổi luồng báo giá đơn hàng
+## 4. Practice Scenario: Modifying the Order-Quote Flow
 
-Giả sử một ứng dụng Java có use case **xem trước tổng tiền**. Yêu cầu được xác nhận:
+Suppose a Java application has a **preview order total** use case. Confirmed requirements:
 
-- Mỗi dòng hàng có SKU hợp lệ và số lượng nguyên dương.
-- Giá đơn vị được đọc qua hợp đồng catalog, tính bằng VND nguyên và không âm.
-- Phí giao hàng là 30.000 VND nếu tiền hàng dưới 500.000 VND; từ 500.000 VND trở lên thì miễn phí.
-- Kết quả gồm tiền hàng, phí giao hàng và tổng.
-- Preview chỉ đọc: không giữ tồn kho, không tạo đơn và không thu tiền.
-- Phép nhân/cộng tiền không được tràn âm thầm.
+- Each line item has a valid SKU and a positive integer quantity.
+- Unit prices come from the catalog contract in whole non-negative VND.
+- Shipping fee is 30,000 VND when merchandise subtotal is under 500,000 VND; 500,000 VND and above is free.
+- Output returns merchandise subtotal, shipping fee, and grand total.
+- Preview is read-only: it does not reserve inventory, create orders, or charge payment.
+- Monetary multiplication and addition must not silently overflow.
 
-Một PR tách phần tính phí ra khỏi service hiện tại. Nhóm thu được bộ số liệu **giả định** sau:
+A PR extracts fee calculation out of the existing service. The team observes the following **hypothetical** metrics:
 
-| Chỉ số | Trước thay đổi | Sau thay đổi | Ghi chú |
+| Metric | Before Change | After Change | Notes |
 | --- | ---: | ---: | --- |
-| Cyclomatic complexity của `CheckoutPreviewService.preview` | 14 | 8 | Theo cùng analyzer và cùng phạm vi method |
-| Fan-out của package application | 9 | 7 | Đếm package phụ thuộc trực tiếp |
-| Branch coverage của luồng báo giá | 76% | 88% | Cùng test scope và cấu hình |
-| Số issue maintainability mức cao trong module | 12 | 10 | Hai issue cũ đã được xác nhận xử lý |
-| Code churn của service trong 30 ngày | 18 lần sửa | 17 lần sửa | Số lần commit chạm file, không phải số lỗi |
+| Cyclomatic complexity of `CheckoutPreviewService.preview` | 14 | 8 | Same analyzer and method scope |
+| Package fan-out of application package | 9 | 7 | Counts direct package dependencies |
+| Branch coverage of quote flow | 76% | 88% | Same test scope and configuration |
+| High-severity maintainability issues in module | 12 | 10 | Two prior issues confirmed resolved |
+| 30-day service code churn | 18 edits | 17 edits | Commit count touching file, not defect count |
 
-Các số liệu này là **dữ liệu học tập để phân tích**, không phải ngưỡng chất lượng phổ quát. Không thể chỉ nhìn bảng và kết luận PR chắc chắn tốt hơn. Cần xem điều gì đã đổi, test nào được thêm và code review phát hiện điều gì.
+These numbers are **learning data for analysis**, not universal quality thresholds. Looking at the table alone cannot prove the PR is definitely better. You must inspect what changed, which tests were added, and what code review uncovered.
 
-## 5. Kết quả rà soát định tính của cùng PR
+## 5. Qualitative Review Findings for the Same PR
 
-Reviewer đọc luồng từ endpoint đến service, policy và adapter, sau đó ghi nhận:
+A reviewer traces the flow from endpoint through service, policy, and adapter, noting:
 
-**Điểm tích cực**
+**Strengths**
 
-- Quy tắc miễn phí vận chuyển được đặt trong một policy riêng; ngưỡng 500.000 VND có tên và có test ở hai phía.
-- Application phụ thuộc interface đọc giá, không tạo trực tiếp lớp JDBC.
-- Các phép nhân và cộng tiền dùng phép toán kiểm tra tràn.
-- Preview không còn gọi cổng giữ tồn kho hoặc cổng thanh toán.
+- The free-shipping rule now lives in a dedicated policy; the 500,000 VND threshold is named and tested on both sides.
+- Application logic depends on a price-lookup interface rather than instantiating JDBC classes directly.
+- Monetary multiplications and additions use overflow-checked math.
+- Preview no longer calls the stock-reservation or payment ports.
 
-**Vấn đề cần làm rõ**
+**Issues Needing Clarification**
 
-- Test branch coverage mới tăng, nhưng chưa có test chứng minh adapter production xử lý SKU không tồn tại theo đúng hợp đồng.
-- Một nhánh lỗi của catalog được ánh xạ thành response chung; cần xác nhận mã lỗi công khai có tương thích với caller cũ không.
-- Package application có fan-out giảm, nhưng composition root tăng fan-out vì hiện thực trách nhiệm lắp ghép. Đây có thể là thay đổi hợp lý.
+- New branch coverage rose, yet no test proves the production adapter handles missing SKUs according to contract.
+- A catalog error branch maps to a generic response; compatibility of public error codes with legacy callers needs verification.
+- The application package lowered its fan-out, yet the composition root increased fan-out because it wires concrete parts together. That may be an appropriate trade-off.
 
-**Kết luận review ban đầu**
+**Initial Review Conclusion**
 
-PR có cải thiện cấu trúc và bổ sung bằng chứng cho logic tính phí. Tuy nhiên, trước khi merge cần xác minh contract lỗi của endpoint và thêm hoặc dẫn tới integration test cho adapter catalog. Các số liệu hỗ trợ nhận định này, nhưng **không thay thế việc kiểm tra hợp đồng và đường lỗi**.
+The PR improves structure and adds evidence for fee-calculation logic. However, before merging, verify the endpoint's error contract and add or link an integration test for the catalog adapter. The metrics align with these findings, yet **do not replace verifying contracts and error paths**.
 
-### Đoạn mã giúp giải thích số liệu và nhận xét
+### Code Illustrating the Metrics and Comments
 
-Một phiên bản cũ có thể gom đọc giá, tính phí và tác dụng phụ vào cùng service:
+An older version might bundle price lookup, fee calculation, and side effects inside one service:
 
 ```java
-// Minh họa phiên bản trước: dependency cụ thể và side effect trong preview.
+// Illustrates the "before" version: concrete dependencies and side effects in preview.
 final class CheckoutPreviewBefore {
     private final JdbcPriceCatalog catalog;
     private final StockReservation reservation;
@@ -162,12 +162,12 @@ final class CheckoutPreviewBefore {
 }
 ```
 
-Reviewer có thể chỉ ra hai vấn đề khác nhau: service phụ thuộc trực tiếp vào adapter JDBC, và một thao tác preview lại giữ tồn kho/thu tiền. Complexity của phương thức không tự mô tả hai vấn đề này; review cần truy vết **loại phụ thuộc** và **tác dụng phụ**.
+A reviewer can highlight two separate defects: the service depends directly on a JDBC adapter, and a preview operation reserves inventory and charges payment. Method complexity alone exposes neither defect; review must trace **dependency types** and **side effects**.
 
-Sau khi làm rõ hợp đồng, phần tính toán có thể phụ thuộc vào các năng lực nhỏ:
+After clarifying contracts, calculation depends only on narrow capabilities:
 
 ```java
-// Các hợp đồng được application sử dụng.
+// Contracts consumed by the application layer.
 interface PriceCatalog {
     long unitPriceVnd(String sku);
 }
@@ -210,348 +210,346 @@ final class CheckoutPreviewAfter {
 }
 ```
 
-Đây là ví dụ rút gọn để so sánh thiết kế; các interface không thay thế implementation adapter hoặc cấu hình ứng dụng. Điểm quan trọng là service preview không còn giữ cổng reservation/payment. Một composition root có thể lắp JdbcPriceCatalog và policy thật vào constructor. Nếu chỉ số fan-out giảm đồng thời review xác nhận các phụ thuộc sai đã được loại bỏ, hai nguồn bằng chứng hỗ trợ cùng một kết luận. Nếu chỉ số giảm vì analyzer không quét dependency động, review vẫn phải xem cấu hình và wiring thực tế.
+This is a condensed example comparing designs; interfaces do not replace adapter implementations or application configuration. Crucially, the preview service no longer holds reservation or payment ports. A composition root wires `JdbcPriceCatalog` and the real policy into the constructor. When fan-out drops and review confirms wrong dependencies were removed, both sources agree. If fan-out dropped only because the analyzer misses dynamic wiring, review must inspect actual configuration and runtime wiring.
 
-## 6. Đối chiếu từng chỉ số với điều reviewer quan sát
+## 6. Cross-Checking Each Metric Against Reviewer Observations
 
-### 6.1. Complexity giảm: có thể là tín hiệu tốt, cần xem logic đã đi đâu
+### 6.1. Lower Complexity: Potentially Good, Check Where Logic Moved
 
-Cyclomatic complexity thường ước lượng số đường đi độc lập trong luồng điều khiển của một phương thức. Khi số giảm từ 14 xuống 8, có thể phương thức dễ theo dõi hơn.
+Cyclomatic complexity roughly estimates independent control-flow paths inside a method. Dropping from 14 to 8 may mean the method is easier to trace.
 
-Nhưng reviewer cần hỏi:
+Yet reviewers must ask:
 
-- Những nhánh đã biến mất có được xử lý trong policy mới không?
-- Tổng complexity của cả nhóm phương thức có tăng đáng kể không?
-- Có chuyển logic sang một lớp khác mà không làm rõ trách nhiệm?
-- Có bỏ mất một nhánh lỗi hoặc điều kiện nghiệp vụ?
-- Test có bao phủ các nhánh quan trọng sau khi di chuyển logic?
+- Are the removed branches properly handled inside the new policy?
+- Did overall complexity across the group of methods rise noticeably?
+- Was logic pushed into another class without clarifying responsibility?
+- Was an error branch or business condition accidentally dropped?
+- Do tests cover critical branches after moving logic?
 
-Nếu `preview` giảm complexity từ 14 xuống 8 nhưng policy mới tăng từ 2 lên 9 và nhiều nhánh bị phân tán qua các helper không có ý nghĩa, lợi ích có thể chỉ là **di chuyển con số**.
+If `preview` drops from 14 to 8 while the new policy jumps from 2 to 9 and branches scatter across meaningless helpers, the gain may be merely **shifting numbers around**.
 
-Ngược lại, nếu logic được tách theo chính sách có tên, mỗi thành phần dễ kiểm thử và luồng chính rõ hơn, thay đổi có thể là cải thiện thật dù tổng số nhánh toàn module không giảm.
+Conversely, if logic moves into named policies where each part is easily testable and the main flow becomes clearer, the change is a real improvement even if module-wide branch count stays identical.
 
-### 6.2. Fan-out giảm: kiểm tra chiều phụ thuộc và vai trò
+### 6.2. Lower Fan-Out: Inspect Dependency Direction and Role
 
-Fan-out thấp hơn có thể cho thấy application biết ít package hơn. Điều này có ích nếu trước đó application phụ thuộc trực tiếp vào adapter, ORM hoặc HTTP client.
+Lower fan-out can indicate the application layer knows fewer packages. That helps when application code previously imported adapters, ORMs, or HTTP clients directly.
 
-Tuy nhiên:
+However:
 
-- Một composition root có fan-out cao là bình thường nếu nó lắp ghép các adapter.
-- Một class facade có thể có nhiều phụ thuộc nhưng vẫn có một trách nhiệm điều phối rõ.
-- Một package có fan-out thấp nhưng phụ thuộc sai vào một package rất biến động vẫn có thể tạo rủi ro.
-- Nếu dependency được giấu qua reflection hoặc cấu hình, số liệu import tĩnh có thể giảm mà quan hệ thực tế vẫn còn.
+- High fan-out in a composition root is normal when wiring adapters.
+- A facade class may hold several dependencies while maintaining a single cohesive orchestration role.
+- A package with low fan-out that depends in the wrong direction on a volatile package still creates risk.
+- If dependencies are hidden behind reflection or string config, static import counts drop while runtime coupling remains.
 
-Reviewer nên kiểm tra **các cạnh đã bị loại bỏ và các cạnh mới xuất hiện**, không chỉ so tổng fan-out. Hỏi: “Application không còn biết JDBC vì đã chuyển qua port, hay vì dependency được tạo động từ cấu hình?”
+Reviewers should inspect **which edges disappeared and which new edges appeared**, not just total fan-out. Ask: "Did the application stop knowing about JDBC because we introduced a port, or because dependencies are now loaded dynamically from config?"
 
-### 6.3. Coverage tăng: xem test có kiểm tra hành vi quan trọng không
+### 6.3. Higher Coverage: Check Whether Tests Verify Key Behavior
 
-Branch coverage tăng từ 76% lên 88% là tín hiệu tích cực nếu:
+Branch coverage climbing from 76% to 88% is encouraging if:
 
-- Phạm vi source và cấu hình đo không đổi.
-- Test mới xác minh hợp đồng, không chỉ chạy qua nhánh.
-- Các đường lỗi và biên nghiệp vụ quan trọng được kiểm tra.
-- Test không phụ thuộc vào mock quá nhiều đến mức bỏ qua adapter thật.
+- Source scope and measurement config remained constant.
+- New tests assert the contract rather than merely exercising lines.
+- Critical error paths and business boundaries are covered.
+- Tests do not rely so heavily on mocks that real adapters go untested.
 
-Coverage không đo trực tiếp chất lượng assertion. Một test có thể chạy qua nhánh nhưng không kiểm tra kết quả; khi đó coverage tăng mà bằng chứng về tính đúng đắn không tăng tương ứng.
-
-Ví dụ test chỉ gọi:
+Coverage does not measure assertion quality. A test that simply runs:
 
 ```java
 service.preview(request);
 ```
 
-đã có thể thực thi nhánh, nhưng nếu không assert response, lỗi hoặc tác dụng phụ thì chưa chứng minh hợp đồng.
+executes branches without asserting response, errors, or side effects—failing to prove the contract.
 
-Reviewer cần xem **điều test khẳng định**, không chỉ số dòng/nhánh đã chạy.
+Reviewers must inspect **what tests assert**, not just line/branch percentages.
 
-### 6.4. Issue maintainability giảm: xác nhận issue nào đã được giải quyết
+### 6.4. Fewer Maintainability Issues: Verify Which Issues Were Resolved
 
-Số issue mức cao giảm từ 12 xuống 10 có thể là cải thiện. Nhưng cần kiểm tra:
+High-severity issues dropping from 12 to 10 looks positive. Still verify:
 
-- Hai issue nào đã biến mất?
-- Chúng được sửa hay chỉ bị đổi rule, suppression hoặc exclusion?
-- Có issue mới xuất hiện nhưng tổng số vẫn giảm không?
-- Severity hoặc fingerprint có thay đổi sau khi nâng analyzer?
-- Baseline có được cập nhật theo quy trình không?
+- Which two issues vanished?
+- Were they fixed, or silenced by changing rules, suppressions, or exclusions?
+- Did new issues appear while net count fell?
+- Did severities or fingerprints change after an analyzer upgrade?
+- Was the baseline updated according to process?
 
-Một issue bị ẩn khỏi báo cáo không đồng nghĩa vấn đề đã được sửa. Reviewer nên đối chiếu **danh tính issue, diff và lý do đóng**.
+Hiding an issue from a report is not fixing it. Reviewers should compare **issue identities, diffs, and closure reasons**.
 
-### 6.5. Code churn gần như không đổi: chưa đủ kết luận
+### 6.5. Nearly Unchanged Code Churn: Inconclusive on Its Own
 
-Code churn phản ánh file hoặc vùng mã thường xuyên bị thay đổi theo cách công cụ định nghĩa. Nó có thể giúp tìm vùng hay biến động.
+Code churn reflects how often a file or region changes as defined by the tool. It helps spot volatile areas.
 
-Churn cao có thể xuất phát từ:
+High churn can stem from:
 
-- File sở hữu chính sách trung tâm và thay đổi theo yêu cầu thật.
-- Nhiều trách nhiệm bị đặt trong một file.
-- API chưa ổn định hoặc nhiều nhóm cùng sửa.
-- Một giai đoạn phát triển tính năng sôi động.
+- A file owning core business policy that legitimately evolves with product rules.
+- Too many unrelated responsibilities crammed into one file.
+- Unstable APIs or multiple teams colliding on edits.
+- An active feature-delivery phase.
 
-Churn thấp cũng không chứng minh code tốt; một module quan trọng có thể ít thay đổi nhưng chứa lỗi nghiêm trọng chưa được phát hiện.
+Low churn does not prove code is healthy either; an important module may sit untouched while harboring serious latent defects.
 
-Trong ví dụ, churn giảm từ 18 xuống 17 lần sửa không phải bằng chứng đáng kể nếu không biết **ai sửa, vì lý do nào, và phạm vi file có thay đổi không**.
+In our example, churn moving from 18 to 17 edits tells us little without knowing **who edited, why, and whether file boundaries shifted**.
 
-## 7. Khi chỉ số và review đồng thuận
+## 7. When Metrics and Review Agree
 
-Tình huống dễ đánh giá nhất là hai nguồn bằng chứng cùng chỉ về một vấn đề.
+The easiest case to assess is when both sources point in the same direction.
 
-Ví dụ:
+Example:
 
-- Fan-out của application cao.
-- Reviewer thấy service import trực tiếp JDBC, payment gateway và notification adapter.
-- Test phải dựng nhiều đối tượng hạ tầng để kiểm tra phép tính giá.
-- Sau khi đưa các cổng cần thiết vào hợp đồng application, fan-out giảm và unit test dùng fake đơn giản hơn.
+- Application fan-out is high.
+- Review sees the service importing JDBC, payment gateway, and notification adapters directly.
+- Tests must spin up heavy infrastructure just to verify pricing math.
+- After introducing narrow application ports, fan-out drops and unit tests use simple fakes.
 
-Khi đó, các bằng chứng bổ sung cho nhau:
+Here, the evidence reinforces itself:
 
-| Bằng chứng | Điều cho thấy |
+| Evidence | What It Shows |
 | --- | --- |
-| Fan-out trước/sau | Phạm vi phụ thuộc trực tiếp đã thay đổi |
-| Diff import/constructor | Cụ thể phụ thuộc nào đã được chuyển |
-| Code review | Vì sao các phụ thuộc đó không thuộc trách nhiệm của application |
-| Unit test | Logic nghiệp vụ có thể kiểm tra mà không cần adapter thật |
-| Integration test | Wiring và adapter production vẫn hoạt động đúng |
+| Before/after fan-out | Direct dependency surface shrank |
+| Import/constructor diff | Exactly which dependencies moved |
+| Code review | Why those dependencies did not belong in application logic |
+| Unit tests | Business logic verifies cleanly without real adapters |
+| Integration tests | Wiring and production adapters still work per contract |
 
-Kết luận có thể viết:
+A resulting conclusion might read:
 
-> “Thay đổi giảm phụ thuộc trực tiếp của application vào hạ tầng và đưa việc lắp ghép về composition root. Review xác nhận các cổng mới phản ánh đúng nhu cầu use case; unit test không còn cần dựng JDBC để kiểm tra phép tính. Integration test xác nhận adapter vẫn trả giá theo hợp đồng.”
+> "This change removes direct infrastructure dependencies from the application layer and centralizes wiring in the composition root. Code review confirms the new ports reflect use-case needs; unit tests no longer instantiate JDBC to check pricing. Integration tests verify the adapter returns prices according to contract."
 
-Đây là kết luận tốt vì nó nêu **thay đổi, bằng chứng và phạm vi**. Nó không nói “fan-out thấp hơn nên kiến trúc tốt hơn” một cách máy móc.
+This is a strong conclusion because it names **the change, the evidence, and the scope**. It avoids mechanical claims like "lower fan-out means better architecture."
 
-## 8. Khi chỉ số và review mâu thuẫn
+## 8. When Metrics and Review Disagree
 
-Mâu thuẫn là tình huống quan trọng để luyện cách suy luận. Không nên mặc định một nguồn luôn đúng.
+Disagreements are prime opportunities to sharpen reasoning. Never assume one source is automatically right.
 
-### Trường hợp A: complexity giảm nhưng review phát hiện logic bị bỏ sót
+### Case A: Complexity Drops, Yet Review Spots Dropped Logic
 
-Một phương thức giảm từ 14 nhánh xuống 8 vì nhóm gom các điều kiện lỗi vào một helper. Nhưng reviewer nhận ra helper trả phí bằng 0 khi catalog timeout, trong khi hợp đồng yêu cầu báo lỗi.
+A method drops from 14 branches to 8 because error conditions were folded into a helper. Yet the reviewer spots that the helper returns zero fee on catalog timeouts, whereas the contract mandates throwing an error.
 
-**Diễn giải:** Chỉ số cho biết cấu trúc luồng điều khiển của method thay đổi; nó không chứng minh semantics được giữ. Cần sửa đường lỗi và thêm test. Complexity giảm vẫn có thể là lợi ích cấu trúc, nhưng PR chưa đạt hợp đồng.
+**Interpretation:** The metric shows method control flow changed; it does not prove semantics held. Fix the error path and add a test. Lower complexity may still be a structural win, yet the PR violates the contract.
 
-### Trường hợp B: fan-out tăng nhưng thiết kế rõ hơn
+### Case B: Fan-Out Rises, Yet Design Gets Clearer
 
-Một composition root mới được thêm và có fan-out tăng từ 4 lên 9. Nó là nơi duy nhất tạo adapter và truyền các interface vào use case.
+A new composition root is added with fan-out rising from 4 to 9. It serves as the single place constructing adapters and injecting interfaces into use cases.
 
-**Diễn giải:** Fan-out cao có thể đúng với vai trò lắp ghép. Review xác nhận các module nghiệp vụ không phụ thuộc ngược vào adapter. Không nên yêu cầu giảm fan-out ở composition root chỉ để đẹp dashboard.
+**Interpretation:** Higher fan-out fits the wiring responsibility. Review confirms business modules no longer depend backward on adapters. Never demand lower fan-out in a composition root just to tidy a dashboard.
 
-### Trường hợp C: coverage giảm nhưng kiểm thử có giá trị hơn
+### Case C: Coverage Drops, Yet Tests Become Stronger
 
-Một nhóm xóa nhiều test snapshot khóa vào private implementation, thay bằng một số integration test kiểm tra hợp đồng thực tế. Coverage line giảm từ 91% xuống 87%.
+A team deletes brittle snapshot tests tied to private implementation details, replacing them with integration tests checking real contracts. Line coverage falls from 91% to 87%.
 
-**Diễn giải:** Cần xem phạm vi và loại test đã thay đổi. Coverage giảm có thể làm mất bằng chứng ở một số nhánh, nhưng cũng có thể do test mới kiểm tra ở boundary và bỏ code test-only. Không kết luận tốt/xấu chỉ từ tỷ lệ; xác định các hành vi nào không còn được kiểm tra.
+**Interpretation:** Inspect what test types and scope changed. Lower coverage might expose an untested branch, or simply reflect dropping test-only scaffolding while covering boundaries better. Never judge quality by percentage alone; identify which behaviors are no longer verified.
 
-### Trường hợp D: issue giảm nhưng reviewer thấy rủi ro mới
+### Case D: Issues Drop, Yet Review Uncovers New Risk
 
-Analyzer báo ít issue hơn sau khi một thư mục được thêm vào exclusion. Reviewer thấy chính thư mục đó chứa logic xác thực request.
+The analyzer reports fewer issues after excluding a directory. The reviewer sees that exact directory holds request-authorization logic.
 
-**Diễn giải:** Chỉ số giảm vì phạm vi quét thay đổi, không phải code được cải thiện. Cần khôi phục phạm vi hoặc có lý do kỹ thuật cụ thể cho exclusion và bổ sung kiểm tra phù hợp.
+**Interpretation:** Numbers fell because scan scope shrank, not because code improved. Restore coverage or document a solid technical justification with compensating checks.
 
-### Trường hợp E: code churn cao nhưng thay đổi có chủ đích
+### Case E: High Churn, Yet Changes Are Controlled
 
-Một module chính sách giá thay đổi nhiều vì các chương trình bán hàng được cập nhật thường xuyên. Review thấy mỗi thay đổi được cô lập trong policy và test theo bảng giá.
+A pricing-policy module changes frequently due to ongoing promotions. Review shows each edit stays isolated inside the policy and tested via pricing tables.
 
-**Diễn giải:** Churn phản ánh biến động nghiệp vụ, không tự chứng minh module thiết kế kém. Cần kiểm tra xem thay đổi có lan sang caller không, có giữ hợp đồng và có được kiểm thử đúng không.
+**Interpretation:** Churn reflects real business volatility, not poor design. Verify changes do not ripple to callers, contracts remain intact, and tests match rules.
 
-## 9. Quy trình thực hành: từ số liệu đến kết luận
+## 9. Practice Workflow: From Numbers to Conclusions
 
-Có thể dùng quy trình sau cho một PR hoặc một đợt cải tiến module:
+Apply this workflow to a PR or module improvement review:
 
-1. **Xác định câu hỏi:** muốn đánh giá độ phức tạp, phụ thuộc, khả năng test hay rủi ro thay đổi?
-2. **Chọn chỉ số phù hợp:** không thu thập mọi số có thể đo nếu không phục vụ câu hỏi.
-3. **Xác minh cách đo:** phạm vi, định nghĩa, commit, công cụ và dữ liệu có đầy đủ không?
-4. **Xác định vùng bất thường:** con số tăng/giảm ở method, package hoặc module nào?
-5. **Đọc code và review hiện có:** truy vết nguyên nhân và xem hợp đồng bị ảnh hưởng.
-6. **Đối chiếu test:** kiểm tra assertion, đường biên, lỗi và tác dụng phụ.
-7. **Kiểm tra vận hành khi phù hợp:** xem log, metric hoặc trace nếu câu hỏi liên quan hành vi production.
-8. **Phân loại kết quả:** đồng thuận, mâu thuẫn, chưa đủ bằng chứng hoặc số liệu không so sánh được.
-9. **Chọn hành động:** sửa code, bổ sung test, đổi rule đo, cập nhật tài liệu hoặc chấp nhận đánh đổi có lý do.
-10. **Đo lại cùng phạm vi:** xác nhận tác động sau thay đổi và ghi giới hạn còn lại.
+1. **State the question:** are we assessing complexity, coupling, testability, or change risk?
+2. **Pick relevant metrics:** avoid gathering every available number if it does not answer the question.
+3. **Verify measurement consistency:** check scope, definitions, commits, tools, and data completeness.
+4. **Spot anomalies:** where did numbers jump or drop—method, package, or module?
+5. **Read code and review findings:** trace root causes and impacted contracts.
+6. **Inspect tests:** verify assertions, boundaries, error paths, and side effects.
+7. **Check operations where relevant:** inspect logs, metrics, or traces for production behavior.
+8. **Classify alignment:** agreement, disagreement, insufficient evidence, or incomparable numbers.
+9. **Choose action:** fix code, add tests, adjust scan config, update docs, or accept a reasoned trade-off.
+10. **Re-measure on the same scope:** confirm the effect afterward and note remaining limits.
 
 ```mermaid
 flowchart TD
-    A["Nêu câu hỏi chất lượng"] --> B["Chọn và xác minh chỉ số"]
-    B --> C["Xác định vùng thay đổi"]
-    C --> D["Đọc code và kết quả review"]
-    D --> E["Đối chiếu test và bằng chứng vận hành"]
-    E --> F{"Các nguồn bằng chứng đồng thuận?"}
-    F -->|Có| G["Ghi kết luận và mức tin cậy"]
-    F -->|Không| H["Điều tra phạm vi, giả định và điểm mù"]
-    H --> I["Bổ sung bằng chứng hoặc sửa cách đo"]
+    A["State quality question"] --> B["Select and verify metrics"]
+    B --> C["Identify changed areas"]
+    C --> D["Read code and review findings"]
+    D --> E["Cross-check tests and runtime evidence"]
+    E --> F{"Do evidence sources agree?"}
+    F -->|Yes| G["Record conclusion and confidence"]
+    F -->|No| H["Investigate scope, assumptions, and blind spots"]
+    H --> I["Gather missing evidence or fix measurement"]
     I --> D
-    G --> J["Chọn hành động và đo lại"]
+    G --> J["Choose action and re-measure"]
 ```
 
-## 10. Phân biệt kết luận, giả thuyết và hành động
+## 10. Distinguishing Conclusions, Hypotheses, and Actions
 
-Một báo cáo nên tách ba phần:
+A thorough report separates three parts:
 
-### Kết luận có bằng chứng
+### Evidence-Backed Conclusion
 
-Ví dụ:
+Example:
 
-> “Fan-out của package application giảm từ 9 xuống 7 theo cùng công cụ và phạm vi package. Diff cho thấy hai phụ thuộc trực tiếp vào adapter đã được thay bằng interface do application sở hữu.”
+> "Application package fan-out dropped from 9 to 7 using the same tool and package scope. The diff confirms two direct adapter dependencies were replaced by application-owned interfaces."
 
-### Giả thuyết cần xác minh
+### Hypothesis Needing Verification
 
-Ví dụ:
+Example:
 
-> “Việc tách policy có thể làm giảm số lần sửa CheckoutPreviewService khi ngưỡng phí thay đổi. Chưa có đủ lịch sử sau triển khai để xác nhận tác động này.”
+> "Extracting the policy should reduce edits to `CheckoutPreviewService` when fee thresholds change. Not enough post-deploy history exists yet to confirm that impact."
 
-### Hành động cụ thể
+### Concrete Next Action
 
-Ví dụ:
+Example:
 
-> “Bổ sung integration test cho trường hợp catalog không tìm thấy SKU và xác minh endpoint trả đúng mã lỗi đã công bố.”
+> "Add an integration test for missing SKUs in the catalog and verify the endpoint returns the documented error code."
 
-Không viết:
+Do not write:
 
-> “Chất lượng đã tăng 20% vì coverage tăng 12 điểm.”
+> "Quality improved by 20% because coverage rose 12 points."
 
-Coverage tăng 12 điểm phần trăm không đồng nghĩa chất lượng tăng 12% hay 20%. Đó là hai đại lượng khác nhau; cần mô tả chính xác **coverage thay đổi bao nhiêu và bằng chứng nào được bổ sung**.
+A 12-percentage-point coverage gain does not equal a 12% or 20% quality jump. They are different quantities; report **how much coverage changed and what specific test evidence was added**.
 
-## 11. Đọc một nhóm chỉ số thay vì tìm một điểm tổng
+## 11. Reading a Metric Suite Instead of Chasing One Score
 
-Không có một chỉ số đơn lẻ đại diện đầy đủ cho chất lượng mã. Một nhóm chỉ số có thể giúp nhìn nhiều chiều:
+No single metric captures software quality. A small suite illuminates multiple dimensions:
 
-| Thuộc tính | Chỉ số định lượng có thể xem | Câu hỏi định tính cần đặt |
+| Attribute | Quantitative Metrics to Inspect | Qualitative Questions to Ask |
 | --- | --- | --- |
-| **Độ phức tạp** | Cyclomatic/cognitive complexity, số nhánh | Nhánh có phản ánh quy tắc nghiệp vụ hay trách nhiệm bị trộn? |
-| **Phụ thuộc** | Fan-in/fan-out, Ca/Ce, SCC, dependency count | Chiều phụ thuộc có đúng ranh giới và lý do thay đổi không? |
-| **Khả năng kiểm thử** | Line/branch coverage, thời gian chạy test | Assertion có kiểm tra hợp đồng và lỗi quan trọng không? |
-| **Khả năng bảo trì** | Issue maintainability, code churn, duplication | Cấu trúc có giúp thay đổi tập trung và dễ hiểu không? |
-| **Độ tin cậy** | Defect rate, test failure, escaped defects | Lỗi xuất hiện trong luồng nào, có tác động dữ liệu/người dùng ra sao? |
-| **Hiệu năng** | Latency, throughput, allocation, CPU | Có đo đúng workload và hiểu trade-off không? |
+| **Complexity** | Cyclomatic/cognitive complexity, branch count | Do branches reflect domain rules or tangled responsibilities? |
+| **Dependencies** | Fan-in/fan-out, Ca/Ce, SCCs, dependency counts | Do dependencies follow proper boundaries and reasons to change? |
+| **Testability** | Line/branch coverage, test execution time | Do assertions verify contracts and critical error paths? |
+| **Maintainability** | Maintainability issues, code churn, duplication | Does structure keep changes localized and readable? |
+| **Reliability** | Defect rate, test failures, escaped defects | Where do failures occur, and what data/user impact do they carry? |
+| **Performance** | Latency, throughput, allocations, CPU | Was a representative workload measured and trade-offs understood? |
 
-Một dashboard tốt không nhất thiết có nhiều biểu đồ. Nó cần trả lời câu hỏi rõ ràng và giúp người xem biết **khi nào cần đọc sâu hơn**.
+A good dashboard need not overflow with charts. It answers clear questions and tells readers **when to look deeper**.
 
-## 12. Tránh biến chỉ số thành mục tiêu để tối ưu hình thức
+## 12. Avoid Turning Metrics Into Targets to Game
 
-Khi một con số trở thành mục tiêu cứng, nhóm có thể tối ưu con số mà không cải thiện thuộc tính cần đo.
+Once a number becomes a hard target, teams optimize the metric instead of the underlying attribute.
 
-Ví dụ:
+Examples:
 
-- Giảm complexity bằng cách chuyển toàn bộ nhánh vào nhiều helper nhỏ, khiến người đọc phải nhảy qua nhiều file.
-- Tăng coverage bằng test chỉ gọi code mà không assert kết quả.
-- Giảm fan-out bằng reflection hoặc chuỗi tên lớp, trong khi phụ thuộc động vẫn còn.
-- Giảm issue bằng cách tắt rule hoặc mở rộng exclusion.
-- Giảm churn bằng cách gom nhiều trách nhiệm vào một file ít được sửa, nhưng file đó trở nên khó review.
+- Lowering complexity by shattering branches into tiny helpers across many files.
+- Boosting coverage with assertion-free tests that just call methods.
+- Lowering fan-out via reflection or class-name strings while dynamic coupling persists.
+- Reducing issues by disabling rules or expanding exclusions.
+- Lowering churn by merging responsibilities into a rarely touched monolith that becomes painful to review.
 
-Đây là dạng **Goodhart's law** trong quản trị chỉ số: khi thước đo trở thành mục tiêu duy nhất, hành vi có thể bị điều chỉnh để tối ưu con số thay vì mục đích ban đầu.
+This reflects **Goodhart's law** in engineering metrics: when a measure becomes the sole target, behavior shifts to optimize the number rather than the original goal.
 
-### Cách giảm nguy cơ gaming metric
+### Reducing Metric-Gaming Risk
 
-1. Dùng nhiều nguồn bằng chứng, không dùng một điểm tổng để quyết định.
-2. Review định nghĩa và phạm vi đo khi chỉ số thay đổi bất thường.
-3. Đọc diff và kiểm tra issue cụ thể, không chỉ nhìn dashboard.
-4. Đặt ngưỡng như tín hiệu cần xem xét, không coi là quy luật tự nhiên.
-5. Không xếp hạng cá nhân bằng số bug, số comment, coverage hoặc churn.
-6. Ghi nhận khi chỉ số không phù hợp với loại thành phần, ví dụ composition root hoặc generated code.
+1. Combine multiple evidence sources instead of deciding from one score.
+2. Inspect metric definitions and scope whenever numbers shift unexpectedly.
+3. Read diffs and concrete issues rather than dashboards alone.
+4. Treat thresholds as signals to inspect, never laws of nature.
+5. Never rank individuals by bug counts, review comments, coverage, or churn.
+6. Flag when a metric does not fit a component type, such as composition roots or generated code.
 
-## 13. Mẫu ghi nhận kết quả so sánh
+## 13. Comparison Record Template
 
-Có thể dùng mẫu ngắn sau trong review lớn hoặc báo cáo cải tiến:
+Use this short template for major reviews or improvement reports:
 
 ```text
-Phạm vi:
-- Commit/PR:
-- Module/package:
-- Hợp đồng hoặc mục tiêu thay đổi:
+Scope:
+- Commit / PR:
+- Module / package:
+- Target contract or goal:
 
-Chỉ số:
-- Tên chỉ số và định nghĩa:
-- Công cụ/cấu hình:
-- Trước -> Sau:
-- Phạm vi và mốc so sánh:
+Metrics:
+- Metric name and definition:
+- Tool / configuration:
+- Before -> After:
+- Scope and baseline:
 
-Nhận định định tính:
-- Điều reviewer quan sát:
-- Bằng chứng trong code/test:
-- Tác động tới caller, dữ liệu hoặc vận hành:
+Qualitative Observations:
+- What the reviewer observed:
+- Code / test evidence:
+- Impact on callers, data, or operations:
 
-Đối chiếu:
-- Điểm đồng thuận:
-- Điểm mâu thuẫn/chưa rõ:
-- Điểm mù của số liệu:
+Cross-Check:
+- Points of agreement:
+- Conflicts / unclear points:
+- Metric blind spots:
 
-Kết luận:
-- Điều có thể khẳng định:
-- Giả thuyết còn cần kiểm chứng:
-- Hành động tiếp theo và owner:
+Conclusion:
+- What can be stated with confidence:
+- Hypotheses needing verification:
+- Next actions and owner:
 ```
 
-Mẫu này không cần điền mọi trường cho một PR nhỏ. Dùng khi thay đổi có tác động kiến trúc, rủi ro cao hoặc cần giải thích quyết định cho nhiều nhóm.
+You need not fill every field for minor PRs. Use it when changes carry architectural impact, high risk, or require alignment across teams.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập 1 — chỉ số giảm, hành vi có tốt hơn?
+### Exercise 1 — Metrics Improved, Did Behavior?
 
-Một PR báo:
+A PR reports:
 
-- Complexity của `InvoiceService.calculate` giảm từ 16 xuống 7.
-- Branch coverage tăng từ 70% lên 90%.
-- Reviewer phát hiện nhánh xử lý invoice đã hủy không còn được gọi.
+- Complexity of `InvoiceService.calculate` fell from 16 to 7.
+- Branch coverage rose from 70% to 90%.
+- The reviewer notices the branch handling cancelled invoices is no longer called.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có thể kết luận chất lượng tăng chỉ từ hai chỉ số không?
-2. Cần xác minh điều gì trong hợp đồng và test?
-3. Nhận xét review nào cần được xử lý trước merge?
+1. Can we conclude quality improved from those two metrics alone?
+2. What must be checked in the contract and tests?
+3. Which review concern must be addressed before merging?
 
-**Gợi ý:** Chưa thể kết luận. Cần xác nhận invoice đã hủy phải bị từ chối hay có hành vi riêng, kiểm tra test mới có thực sự bao phủ nhánh đó không và vì sao nhánh cũ biến mất. Nếu hợp đồng yêu cầu xử lý invoice đã hủy, việc bỏ nhánh là lỗi cần sửa dù complexity/coverage trông tốt.
+**Hint:** No conclusion yet. Verify whether cancelled invoices must be rejected or handled specially, check whether new tests cover that branch, and see why the old branch vanished. If the contract requires handling cancelled invoices, dropping that branch is a bug despite nicer complexity/coverage scores.
 
-### Bài tập 2 — fan-out tăng ở composition root
+### Exercise 2 — Fan-Out Rises in the Composition Root
 
-Sau khi tách adapter, fan-out của package `bootstrap` tăng từ 4 lên 9; fan-out của `application` giảm từ 8 xuống 3. Reviewer xác nhận application chỉ phụ thuộc interface, còn bootstrap tạo và nối các hiện thực.
+After extracting adapters, fan-out in package `bootstrap` rises from 4 to 9 while `application` drops from 8 to 3. Review confirms `application` depends solely on interfaces while `bootstrap` constructs and wires concrete classes.
 
-**Câu hỏi:** Có nên yêu cầu giảm fan-out bootstrap không? Bằng chứng nào cho thấy thay đổi có thể hợp lý?
+**Question:** Should we demand lower fan-out in `bootstrap`? What evidence shows the change is sound?
 
-**Gợi ý:** Không nên áp một ngưỡng máy móc. Composition root có trách nhiệm biết các adapter để lắp ghép. Kiểm tra dependency graph, import và test wiring để xác nhận phụ thuộc nằm đúng nơi; application không còn phụ thuộc ngược.
+**Hint:** Never apply thresholds mechanically. A composition root's job is knowing adapters to wire them. Check the dependency graph, imports, and wiring tests to confirm dependencies point inward and `application` has no backward dependencies.
 
-### Bài tập 3 — coverage cao nhưng test yếu
+### Exercise 3 — High Coverage With Weak Tests
 
-Coverage đạt 98%, nhưng phần lớn test chỉ gọi method và không assert kết quả. Reviewer thấy không có test cho giá âm hoặc tràn số.
+Coverage reaches 98%, yet most tests invoke methods without asserting outputs. Review finds zero tests for negative prices or integer overflow.
 
-**Câu hỏi:** Cần viết nhận định thế nào để không phủ nhận số liệu nhưng chỉ ra điểm thiếu?
+**Question:** How do you phrase the review comment without dismissing the data while highlighting the gap?
 
-**Gợi ý:** Nêu rằng coverage cho thấy code đã được thực thi trong phạm vi đo, nhưng assertion chưa xác minh hợp đồng ở các ca giá âm/tràn số. Đề nghị test kiểm tra kết quả hoặc lỗi cụ thể; không dùng 98% như bằng chứng đủ.
+**Hint:** Note that coverage confirms lines executed within the measured scope, yet assertions fail to verify the contract on negative prices and overflow. Request assertions on explicit outcomes and error cases; do not treat 98% as sufficient proof.
 
-### Bài tập 4 — issue giảm sau khi đổi cấu hình
+### Exercise 4 — Issues Drop After Config Changes
 
-Issue maintainability giảm từ 30 xuống 12 sau khi thư mục `src/main/java` được thêm vào exclusion.
+Maintainability issues fall from 30 to 12 after `src/main/java` gets added to exclusions.
 
-**Câu hỏi:** Đây có phải cải thiện chất lượng? Cần kiểm tra gì?
+**Question:** Is this a quality improvement? What must be checked?
 
-**Gợi ý:** Không thể kết luận. Phạm vi quét đã thay đổi và có thể loại bỏ phần lớn code sản phẩm. Kiểm tra file list, lý do exclusion, so sánh lại cùng phạm vi và xác định issue nào thực sự đã sửa.
+**Hint:** Cannot conclude improvement. Scan scope changed and likely excluded most production code. Inspect the scanned file list, exclusion rationale, re-compare on identical scope, and verify which issues were truly fixed.
 
-### Bài tập 5 — churn cao nhưng thay đổi có kiểm soát
+### Exercise 5 — High Churn With Controlled Edits
 
-`ShippingPolicy` được sửa 15 lần trong tháng, nhưng mỗi PR chỉ thay một quy tắc, có test theo bảng giá và không làm caller đổi.
+`ShippingPolicy` was edited 15 times this month, yet every PR changed one rule, included table-driven tests, and left callers untouched.
 
-**Câu hỏi:** Churn cao có đủ để đề xuất tách module không?
+**Question:** Is high churn alone enough to propose splitting the module?
 
-**Gợi ý:** Chưa đủ. Churn có thể phản ánh chính sách thường xuyên thay đổi. Cần xem nhiều nhóm có sửa cùng file không, thời gian review, xung đột merge, phạm vi ảnh hưởng và liệu policy đã có ranh giới phù hợp chưa.
+**Hint:** Not yet. Churn may reflect genuine business policy updates. Check whether multiple teams collide on the file, review latency, merge conflicts, blast radius, and whether the policy already has sound boundaries.
 
-### Bài tập 6 — viết kết luận có căn cứ
+### Exercise 6 — Writing an Evidence-Backed Conclusion
 
-Một PR có fan-out giảm, branch coverage tăng và hai issue cũ được sửa. Review vẫn phát hiện contract test cho adapter chưa có.
+A PR shows lower fan-out, higher branch coverage, and two fixed issues. Review notes contract tests for the adapter are still missing.
 
-**Yêu cầu:** Viết kết luận 3–5 câu, nêu rõ điều đã cải thiện, rủi ro còn lại và hành động tiếp theo.
+**Task:** Write a 3–5 sentence conclusion stating what improved, remaining risks, and the next action.
 
-**Gợi ý:** Có thể nói cấu trúc phụ thuộc và test nhánh đã cải thiện theo cùng phạm vi đo; hai issue cụ thể đã được xác nhận xử lý. Tuy nhiên, integration/contract behavior của adapter chưa được kiểm chứng nên chưa đủ bằng chứng cho đường dữ liệu production. Cần bổ sung hoặc dẫn tới test contract trước khi kết luận toàn bộ luồng đã được bảo vệ.
+**Hint:** State that dependency structure and branch tests improved over the same measured scope and two concrete issues were resolved. However, adapter integration/contract behavior remains unverified, so production data paths lack complete proof. Add or link contract tests before treating the entire flow as protected.
 
-## 15. Checklist khi so sánh chỉ số với review
+## 15. Checklist When Comparing Metrics With Reviews
 
-- **Câu hỏi đánh giá rõ ràng:** chỉ số đang phục vụ quyết định nào?
-- **Cùng phạm vi và định nghĩa:** trước/sau có cùng công cụ, source scope và commit reference không?
-- **Không chỉ nhìn tổng số:** issue, dependency và nhánh nào thực sự thay đổi?
-- **Review có ngữ cảnh:** người đọc đã hiểu mục đích, hợp đồng và trách nhiệm của thành phần chưa?
-- **Test có assertion có ý nghĩa:** coverage tăng có đi kèm kiểm tra kết quả và đường lỗi không?
-- **Chỉ số và nhận định có được đối chiếu:** chúng đồng thuận hay mâu thuẫn? Vì sao?
-- **Giới hạn được ghi rõ:** scanner, test hoặc dữ liệu vận hành còn điểm mù nào?
-- **Không tối ưu hình thức:** thay đổi có cải thiện khả năng hiểu và sửa mã hay chỉ làm số đẹp?
-- **Kết luận phân biệt sự thật và giả thuyết:** điều nào đã chứng minh, điều nào cần theo dõi?
-- **Hành động có owner:** cần sửa, bổ sung test, thay cách đo hay chấp nhận đánh đổi nào?
+- **Clear evaluation question:** which decision are the metrics informing?
+- **Matching scope and definitions:** do before/after measurements share tool, source scope, and commit reference?
+- **Look beyond totals:** which specific issues, dependencies, and branches actually changed?
+- **Context-aware review:** do readers understand the component's purpose, contract, and responsibilities?
+- **Meaningful test assertions:** does higher coverage pair with checks on outcomes and error paths?
+- **Cross-checked evidence:** do metrics and qualitative review agree or conflict, and why?
+- **Documented limits:** what blind spots remain in scanners, tests, or runtime telemetry?
+- **No gaming:** did the change genuinely improve understandability and modifiability, or just polish numbers?
+- **Facts separated from hypotheses:** what is proven versus what needs follow-up monitoring?
+- **Owned actions:** what fixes, extra tests, measurement tweaks, or trade-offs have clear owners?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**So sánh chỉ số với kết quả rà soát định tính** là cách dùng số liệu đúng vai trò: chỉ số giúp phát hiện xu hướng và vùng cần chú ý; review giải thích trách nhiệm, hợp đồng, tác động và lý do phía sau con số. Trước khi kết luận, hãy xác nhận cùng phạm vi đo, đọc issue và diff cụ thể, đối chiếu với test và bằng chứng vận hành. Khi các nguồn đồng thuận, ghi rõ điều đã được xác nhận; khi chúng mâu thuẫn, điều tra giả định và điểm mù thay vì chọn một nguồn theo cảm tính. Một đánh giá tốt kết thúc bằng **kết luận có giới hạn rõ ràng và hành động cải thiện cụ thể**, giúp mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi hơn.
+**Comparing metrics with qualitative review findings** puts numbers in their proper place: metrics surface trends and hotspots; review explains responsibilities, contracts, impact, and the "why" behind numbers. Before concluding, confirm matching measurement scope, inspect concrete issues and diffs, and cross-check tests and runtime evidence. Where sources agree, document what is proven; where they conflict, investigate assumptions and blind spots rather than picking one side by gut feel. A sound assessment ends with **a clearly scoped conclusion and concrete improvement actions**, making code more reliable, understandable, and changeable.

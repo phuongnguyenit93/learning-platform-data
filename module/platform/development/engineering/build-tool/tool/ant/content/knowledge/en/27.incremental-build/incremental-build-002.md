@@ -1,60 +1,60 @@
-# So sánh dấu thời gian và kiểm tra up-to-date
+# Timestamp Comparison and Up-to-Date Checks
 
-Apache Ant thường dùng dấu thời gian sửa đổi cuối cùng (last-modified time) để quyết định một đầu ra có cần được tạo lại hay không. Nếu file nguồn mới hơn file đích, đầu ra được xem là cũ; nếu file đích tồn tại và không cũ hơn các nguồn liên quan, công việc có thể được bỏ qua.
+Apache Ant often uses the last-modified timestamp to decide whether an output needs to be regenerated. If a source file is newer than the target file, the output is considered stale; if the target file exists and is not older than the relevant sources, the work can be skipped.
 
-Cơ chế này là nền tảng của build tăng dần (incremental build). Thay vì biên dịch hoặc tạo lại mọi thứ trong mỗi lần chạy, Ant chỉ xử lý những đầu vào được xác định là đã thay đổi theo quy tắc timestamp của task.
+This mechanism is the foundation of incremental builds. Instead of compiling or regenerating everything on every run, Ant only processes inputs identified as changed according to the task's timestamp rules.
 
-Hai cơ chế cần hiểu rõ:
+Two mechanisms must be clearly understood:
 
-- **Timestamp comparison:** so sánh thời điểm sửa đổi của file nguồn và file đích.
-- **Up-to-date check:** kiểm tra đầu ra đã tồn tại và còn mới so với các đầu vào được khai báo hay chưa; nếu còn mới, build có thể bỏ qua bước tạo lại.
+- **Timestamp comparison:** comparing the modification times of source files and target files.
+- **Up-to-date check:** checking whether an output already exists and is still fresh relative to the declared inputs; if it is still fresh, the build can skip the regeneration step.
 
-Ant cung cấp task `<uptodate>` để thực hiện phép kiểm tra này và nhiều task như `<javac>` tự dùng timestamp để chọn file cần xử lý. Cơ chế timestamp nhanh và đơn giản, nhưng không phải phép so sánh nội dung: nó không tự phát hiện mọi thay đổi trong dependency, compiler option hoặc nội dung file nếu timestamp không phản ánh thay đổi đó.
+Ant provides the `<uptodate>` task to perform this check, and many tasks such as `<javac>` use timestamps internally to select files to process. The timestamp mechanism is fast and simple, but it is not a content comparison: it does not automatically detect every change in dependencies, compiler options, or file contents if timestamps do not reflect those changes.
 
-## 1. Timestamp của file là gì?
+## 1. What Is a File Timestamp?
 
-Hệ điều hành lưu thời điểm sửa đổi cuối cùng cho mỗi file. Ant có thể đọc thời điểm này và so sánh giữa source với output.
+The operating system stores the last-modified time for each file. Ant can read this time and compare between source and output.
 
-Ví dụ:
+Example:
 
 ~~~text
 src/Guide.xml           modified: 10:15
 build/Guide.html        modified: 10:10
 ~~~
 
-Source mới hơn output, nên trang HTML có thể đã lỗi thời và cần được tạo lại.
+The source is newer than the output, so the HTML page may be outdated and need regeneration.
 
-Trường hợp khác:
+Another case:
 
 ~~~text
 src/Guide.xml           modified: 10:15
 build/Guide.html        modified: 10:20
 ~~~
 
-Output không cũ hơn source, vì vậy theo phép so sánh timestamp đơn giản, nó được xem là up-to-date.
+The output is not older than the source, so by a simple timestamp comparison it is considered up to date.
 
-Quy tắc so sánh thường dùng là:
+The commonly used comparison rules are:
 
-| Trạng thái | Kết luận |
+| Status | Conclusion |
 |---|---|
-| File đích không tồn tại | Out-of-date; cần tạo output |
-| Source mới hơn target | Out-of-date; cần xử lý lại |
-| Target mới hơn source | Up-to-date theo timestamp |
-| Source và target có timestamp bằng nhau | Không có source nào mới hơn; thường được xem là up-to-date |
+| Target file does not exist | Out-of-date; output must be generated |
+| Source is newer than target | Out-of-date; reprocessing needed |
+| Target is newer than source | Up-to-date by timestamp |
+| Source and target have equal timestamps | No source is newer; typically considered up-to-date |
 
-Điều quan trọng là timestamp chỉ là dấu hiệu gián tiếp về thay đổi. Ant không đọc và so sánh toàn bộ byte của hai file trong phép kiểm tra up-to-date thông thường.
+Importantly, a timestamp is only an indirect indicator of change. Ant does not read and compare every byte of two files during a normal up-to-date check.
 
-## 2. Build tăng dần hoạt động như thế nào?
+## 2. How Does an Incremental Build Work?
 
-Một build tăng dần thường có các bước:
+An incremental build typically follows these steps:
 
-1. Xác định source và output tương ứng.
-2. Kiểm tra output có tồn tại hay không.
-3. So sánh timestamp của source và output.
-4. Chỉ chạy compiler hoặc generator cho phần cần cập nhật.
-5. Giữ lại các output vẫn còn up-to-date.
+1. Identify the sources and corresponding outputs.
+2. Check whether the output exists.
+3. Compare timestamps of the sources and outputs.
+4. Run the compiler or generator only for parts that need updating.
+5. Keep outputs that are still up to date.
 
-Ví dụ với Java:
+Example with Java:
 
 ~~~text
 src/main/java/com/example/App.java
@@ -63,15 +63,15 @@ src/main/java/com/example/App.java
 build/classes/com/example/App.class
 ~~~
 
-Nếu `App.java` mới hơn `App.class`, Ant đưa source đó vào lượt compile. Nếu `.class` chưa tồn tại, source cũng cần được biên dịch. Nếu `.class` mới hơn hoặc bằng source, Ant có thể bỏ qua source đó.
+If `App.java` is newer than `App.class`, Ant includes that source in the compilation pass. If `.class` does not exist yet, the source also needs to be compiled. If `.class` is newer than or equal to the source, Ant can skip that source.
 
-Lợi ích chính là giảm thời gian build khi chỉ một phần nhỏ source thay đổi. Dự án càng lớn, việc tránh biên dịch lại các module hoặc file không thay đổi càng có giá trị.
+The main benefit is reducing build time when only a small portion of sources changes. The larger the project, the more valuable it is to avoid recompiling unchanged modules or files.
 
-Tuy nhiên, incremental build chỉ chính xác trong phạm vi các đầu vào và quan hệ mà task biết. Nếu classpath, compiler version, compiler flags hoặc file cấu hình thay đổi mà timestamp của source không đổi, một task dựa chủ yếu vào source timestamp có thể không tự nhận ra cần build lại.
+However, an incremental build is only accurate within the scope of inputs and relationships known to the task. If the classpath, compiler version, compiler flags, or configuration files change while source timestamps remain unchanged, a task relying mainly on source timestamps may not automatically recognize the need to rebuild.
 
-## 3. Dùng `<uptodate>` với một source và một target
+## 3. Using `<uptodate>` with One Source and One Target
 
-Task `<uptodate>` kiểm tra một file nguồn với một file đích. Nếu target tồn tại và không cũ hơn source, task đặt property được chỉ định.
+The `<uptodate>` task checks a single source file against a single target file. If the target exists and is not older than the source, the task sets the specified property.
 
 ~~~xml
 <uptodate property="page.current"
@@ -79,15 +79,15 @@ Task `<uptodate>` kiểm tra một file nguồn với một file đích. Nếu t
           targetfile="build/docs/index.html"/>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `property` là tên property được đặt khi target đã up-to-date.
-- `srcfile` là file nguồn cần theo dõi.
-- `targetfile` là file đầu ra cần kiểm tra.
+- `property` is the property name set when the target is up to date.
+- `srcfile` is the source file to track.
+- `targetfile` is the output file to check.
 
-Nếu `build/docs/index.html` không tồn tại hoặc cũ hơn `src/docs/index.xml`, property `page.current` không được đặt. Nếu target tồn tại và không cũ hơn source, Ant đặt `page.current`.
+If `build/docs/index.html` does not exist or is older than `src/docs/index.xml`, the `page.current` property is not set. If the target exists and is not older than the source, Ant sets `page.current`.
 
-Có thể dùng property này để điều khiển target:
+This property can be used to control a target:
 
 ~~~xml
 <target name="check-page">
@@ -104,13 +104,13 @@ Có thể dùng property này để điều khiển target:
 </target>
 ~~~
 
-Khi `page.current` đã được đặt, target `generate-page` bị bỏ qua. Nếu property không được đặt, target chạy và tạo lại HTML.
+When `page.current` is set, the `generate-page` target is skipped. If the property is not set, the target runs and regenerates the HTML.
 
-Lưu ý: `unless` kiểm tra sự tồn tại của property, không diễn giải chuỗi giá trị `true` hoặc `false`. Vì `<uptodate>` chỉ đặt property khi up-to-date, mẫu trên hoạt động đúng. Nếu tự đặt property thành chuỗi `false`, nó vẫn được xem là tồn tại và target có `unless="page.current"` vẫn bị bỏ qua.
+Note: `unless` checks whether a property exists, not whether its string value is `true` or `false`. Because `<uptodate>` only sets the property when up to date, this pattern works properly. If you manually set the property to the string `false`, it is still considered to exist, and a target with `unless="page.current"` will still be skipped.
 
-## 4. Kiểm tra nhiều source cùng tạo một output
+## 4. Checking Multiple Sources Producing One Output
 
-Một output tổng hợp có thể phụ thuộc vào nhiều file nguồn. Ví dụ trang mục lục HTML được tạo từ nhiều tài liệu XML. Khi đó, output chỉ up-to-date nếu không có source nào mới hơn target.
+An aggregate output may depend on multiple source files. For example, an HTML table-of-contents page generated from multiple XML documents. In that case, the output is only up to date if no source is newer than the target.
 
 ~~~xml
 <uptodate property="docs.index.current"
@@ -122,11 +122,11 @@ Một output tổng hợp có thể phụ thuộc vào nhiều file nguồn. Ví
 </uptodate>
 ~~~
 
-`<srcfiles>` chọn tập source cần so sánh. Trong ví dụ, Ant xét tất cả XML dưới `src/docs`, trừ nội dung trong thư mục `draft`.
+`<srcfiles>` selects the set of sources to compare. In this example, Ant inspects all XML files under `src/docs`, excluding content in the `draft` directory.
 
-Nếu bất kỳ source nào mới hơn `build/docs/index.html`, property `docs.index.current` không được đặt và trang mục lục cần được tạo lại. Nếu target tồn tại và không cũ hơn tất cả source được chọn, property được đặt.
+If any source is newer than `build/docs/index.html`, the `docs.index.current` property is not set and the table-of-contents page must be regenerated. If the target exists and is not older than any selected source, the property is set.
 
-Một pipeline hoàn chỉnh:
+A complete pipeline:
 
 ~~~xml
 <property name="docs.src.dir" location="src/docs"/>
@@ -155,11 +155,11 @@ Một pipeline hoàn chỉnh:
 </target>
 ~~~
 
-Trong ví dụ thực tế, stylesheet và cấu trúc output phải tương ứng với mục tiêu tạo index. Nếu một task tạo nhiều trang riêng biệt, hãy xác định rõ phép ánh xạ source-to-target; một target tổng hợp duy nhất chỉ phù hợp khi tất cả source cùng quyết định việc tạo một output chung.
+In a real example, the stylesheet and output structure must match the goal of generating the index. If a task produces multiple separate pages, clearly define the source-to-target mapping; a single aggregate target is only appropriate when all sources jointly determine the generation of one shared output.
 
-## 5. Kiểm tra theo cặp file và ánh xạ nhiều output
+## 5. Pairwise File Checking and Mapping Multiple Outputs
 
-Khi mỗi source tạo ra một target riêng, cần so sánh từng cặp tương ứng. Ví dụ:
+When each source produces a separate target, each corresponding pair must be compared. For example:
 
 ~~~text
 src/docs/intro.xml       -> build/docs/intro.html
@@ -167,7 +167,7 @@ src/docs/install.xml     -> build/docs/install.html
 src/docs/reference.xml   -> build/docs/reference.html
 ~~~
 
-Có thể dùng `<uptodate>` với tập source và một mapper để xác định tên target tương ứng:
+You can use `<uptodate>` with a source set and a mapper to determine the corresponding target names:
 
 ~~~xml
 <uptodate property="all.pages.current">
@@ -178,18 +178,18 @@ Có thể dùng `<uptodate>` với tập source và một mapper để xác đ�
 </uptodate>
 ~~~
 
-Mapper chuyển tên file source thành tên file đích tương ứng. Khi dùng mapper, phải bảo đảm đường dẫn được ánh xạ trùng với cấu trúc output thực tế. Nếu output nằm trong thư mục khác, mapping phải bao gồm hoặc được cấu hình để so sánh đúng vị trí đích theo cách task hỗ trợ.
+The mapper transforms source file names into corresponding target file names. When using a mapper, ensure the mapped paths match the actual output structure. If outputs reside in another directory, the mapping must include or be configured to compare the exact destination locations in the manner supported by the task.
 
-Với pipeline phức tạp, có thể chia kiểm tra theo thư mục/module hoặc dùng task generator có cơ chế incremental riêng. Tránh dùng một phép kiểm tra chung nếu các source tạo ra nhiều nhóm output với quy tắc ánh xạ khác nhau.
+For complex pipelines, checks can be split by directory/module or delegated to a generator task with its own incremental mechanism. Avoid using a single generic check if sources produce multiple groups of outputs with different mapping rules.
 
-## 6. Target `if` và `unless` kiểm tra property theo cách nào?
+## 6. How Do Target `if` and `unless` Check Properties?
 
-Các thuộc tính `if` và `unless` của `<target>` kiểm tra property có được thiết lập hay không:
+The `if` and `unless` attributes of `<target>` check whether a property is set:
 
-- `if="some.property"`: target chỉ chạy khi property tồn tại.
-- `unless="some.property"`: target chỉ chạy khi property chưa tồn tại.
+- `if="some.property"`: the target runs only when the property exists.
+- `unless="some.property"`: the target runs only when the property does not exist.
 
-Chúng không tự parse nội dung property để hiểu boolean. Ví dụ:
+They do not automatically parse property content as a boolean. For example:
 
 ~~~xml
 <property name="ready" value="false"/>
@@ -199,9 +199,9 @@ Chúng không tự parse nội dung property để hiểu boolean. Ví dụ:
 </target>
 ~~~
 
-Target `publish` vẫn chạy vì property `ready` tồn tại, dù giá trị của nó là chuỗi `false`.
+The `publish` target still runs because the `ready` property exists, even though its value is the string `false`.
 
-Với `<uptodate>`, mẫu phù hợp là chỉ đặt property khi up-to-date:
+With `<uptodate>`, the appropriate pattern is to set the property only when up to date:
 
 ~~~xml
 <uptodate property="artifact.current"
@@ -213,13 +213,13 @@ Với `<uptodate>`, mẫu phù hợp là chỉ đặt property khi up-to-date:
 </target>
 ~~~
 
-Không cần đặt `artifact.current` thành `false` khi target stale. Để property chưa tồn tại là đủ cho `unless`.
+There is no need to set `artifact.current` to `false` when the target is stale. Leaving the property unset is sufficient for `unless`.
 
-## 7. Thời điểm kiểm tra điều kiện của target và thứ tự `depends`
+## 7. When Target Conditions Are Checked and `depends` Ordering
 
-Ant thực hiện các target phụ thuộc trước target hiện tại. Điều kiện `if`/`unless` của target được kiểm tra khi target đó đến lượt thực hiện, sau khi các dependency của nó đã chạy.
+Ant executes dependent targets before the current target. A target's `if`/`unless` condition is evaluated when that target's turn to execute arrives, after its dependencies have already run.
 
-Vì vậy, nếu target `generate` phụ thuộc vào target `check`, property up-to-date cần được xác định trong `check`:
+Therefore, if a `generate` target depends on a `check` target, the up-to-date property must be determined inside `check`:
 
 ~~~xml
 <target name="check-output">
@@ -238,15 +238,15 @@ Vì vậy, nếu target `generate` phụ thuộc vào target `check`, property u
 </target>
 ~~~
 
-Nếu đặt task `<uptodate>` bên trong chính target có `unless`, Ant sẽ phải quyết định có chạy target hay không trước khi task bên trong target được thực hiện. Khi property chưa được thiết lập, target chạy; sau đó task mới kiểm tra timestamp, quá muộn để điều kiện `unless` ngăn các task còn lại trong cùng target.
+If the `<uptodate>` task is placed inside the very target that has `unless`, Ant must decide whether to run the target before the tasks inside the target execute. Since the property is not set yet, the target runs; then the task checks timestamps, which is too late for the `unless` condition to prevent the remaining tasks in the same target from running.
 
-Do đó, tách thành target kiểm tra và target thực hiện là mẫu rõ ràng. Cũng cần nhớ rằng dependency của một target vẫn chạy kể cả khi target đó bị bỏ qua bởi `if` hoặc `unless`.
+Hence, separating into a check target and an execution target is a clear pattern. Also remember that a target's dependencies still run even if that target itself is skipped by `if` or `unless`.
 
-## 8. `<available>` khác `<uptodate>` như thế nào?
+## 8. How Does `<available>` Differ from `<uptodate>`?
 
-`<available>` kiểm tra một tài nguyên có tồn tại hay không. Nó không so sánh thời điểm sửa đổi.
+`<available>` checks whether a resource exists. It does not compare modification times.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <available file="build/docs/index.html"
@@ -254,9 +254,9 @@ Ví dụ:
            property="index.exists"/>
 ~~~
 
-Property `index.exists` được đặt nếu file tồn tại. Một file cũ từ lần build trước vẫn thỏa điều kiện này.
+The `index.exists` property is set if the file exists. An old file from a previous build still satisfies this condition.
 
-`<uptodate>` kiểm tra trạng thái tương đối giữa source và target:
+`<uptodate>` checks the relative state between source and target:
 
 ~~~xml
 <uptodate property="index.current"
@@ -264,18 +264,18 @@ Property `index.exists` được đặt nếu file tồn tại. Một file cũ t
           targetfile="build/docs/index.html"/>
 ~~~
 
-| Task | Câu hỏi được trả lời | Không kiểm tra |
+| Task | Question Answered | Does Not Check |
 |---|---|---|
-| `<available>` | File/thư mục có tồn tại không? | File có mới hơn source không |
-| `<uptodate>` | Output có tồn tại và không cũ hơn các source đã khai báo không? | Nội dung byte có giống kết quả mới không |
+| `<available>` | Does the file/directory exist? | Whether the file is newer than the source |
+| `<uptodate>` | Does the output exist and is it not older than the declared sources? | Whether the byte content matches a fresh result |
 
-Có thể dùng cả hai khi logic cần phân biệt file chưa tồn tại với file tồn tại nhưng stale. Tuy nhiên, nếu chỉ cần quyết định có tạo lại output hay không, `<uptodate>` thường đã đủ.
+Both can be used when logic needs to distinguish a nonexistent file from an existing but stale file. However, if you only need to decide whether to regenerate an output, `<uptodate>` is usually sufficient.
 
-## 9. Incremental compile của `<javac>`
+## 9. Incremental Compilation of `<javac>`
 
-Task `<javac>` của Ant có cơ chế chọn source cần biên dịch dựa trên output tương ứng trong `destdir`. Ant so sánh timestamp của source với class file đích; source mới hơn hoặc chưa có class tương ứng sẽ được đưa vào compiler.
+Ant's `<javac>` task has a mechanism to select sources to compile based on the corresponding outputs in `destdir`. Ant compares source timestamps with target class files; sources that are newer or lack a corresponding class file are passed to the compiler.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="compile">
@@ -287,26 +287,26 @@ Ví dụ:
 </target>
 ~~~
 
-Với source `src/main/java/com/example/App.java`, output tương ứng là `build/classes/com/example/App.class`. Nếu class file chưa tồn tại hoặc source mới hơn class, Ant chọn source đó để biên dịch.
+For source `src/main/java/com/example/App.java`, the corresponding output is `build/classes/com/example/App.class`. If the class file does not exist yet or the source is newer than the class, Ant selects that source for compilation.
 
-### 9.1. Không phải mọi thay đổi đều làm source được biên dịch lại
+### 9.1. Not Every Change Causes Sources to Be Recompiled
 
-Cơ chế chọn source của `<javac>` chủ yếu dựa trên timestamp và quan hệ source-to-class. Một số thay đổi quan trọng không nhất thiết làm source file mới hơn class file:
+The source-selection mechanism of `<javac>` relies primarily on timestamps and source-to-class relationships. Several important changes do not necessarily make source files newer than class files:
 
-- Một JAR trên compile classpath được thay bằng phiên bản khác.
-- Phiên bản JDK/compiler thay đổi.
-- `source`, `target`, `release`, encoding hoặc compilerarg thay đổi.
-- Annotation processor hoặc cấu hình processor thay đổi.
-- Một file cấu hình được dùng để sinh source thay đổi nhưng source sinh ra giữ timestamp cũ.
-- Một lớp cha hoặc API bên ngoài thay đổi mà timestamp source phụ thuộc không phản ánh.
+- A JAR on the compile classpath is replaced with another version.
+- The JDK/compiler version changes.
+- `source`, `target`, `release`, encoding, or compilerarg changes.
+- An annotation processor or processor configuration changes.
+- A configuration file used to generate sources changes, while the generated sources retain old timestamps.
+- A superclass or external API changes without dependent source timestamps reflecting it.
 
-Trong những trường hợp này, build tăng dần có thể giữ lại `.class` được biên dịch bằng cấu hình cũ. Nếu thay đổi ảnh hưởng đến bytecode hoặc tính đúng đắn của output, hãy xóa output cũ và compile lại hoặc tạo cơ chế stamp/input marker để biểu diễn các đầu vào cấu hình.
+In these cases, incremental builds may keep `.class` files compiled under the old configuration. If a change affects bytecode or output correctness, delete the old outputs and recompile, or create a stamp/input-marker mechanism to represent configuration inputs.
 
-### 9.2. File source bị xóa không tự xóa class cũ
+### 9.2. Deleted Source Files Do Not Automatically Remove Old Classes
 
-Nếu `OldService.java` bị xóa khỏi `src`, file `OldService.class` cũ trong `build/classes` có thể vẫn còn. `<javac>` không phải công cụ đồng bộ hoàn chỉnh giữa cây source và cây class output.
+If `OldService.java` is deleted from `src`, the old `OldService.class` file in `build/classes` may still remain. `<javac>` is not a complete synchronization tool between the source tree and the class output tree.
 
-Một clean build xóa thư mục output trước khi biên dịch:
+A clean build deletes the output directory before compiling:
 
 ~~~xml
 <target name="clean">
@@ -316,49 +316,49 @@ Một clean build xóa thư mục output trước khi biên dịch:
 <target name="compile-clean" depends="clean,compile"/>
 ~~~
 
-Trong dự án thực tế, target clean nên xóa đúng các thư mục do build tạo ra. Không xóa thư mục chứa source hoặc dữ liệu người dùng.
+In real projects, the clean target should delete only directories produced by the build. Do not delete directories containing sources or user data.
 
-## 10. Timestamp comparison không phải content hash
+## 10. Timestamp Comparison Is Not a Content Hash
 
-Một phép kiểm tra timestamp chỉ nhìn thời điểm sửa đổi. Nó không đọc toàn bộ nội dung để tính checksum.
+A timestamp check only looks at modification times. It does not read the entire content to compute a checksum.
 
-Ví dụ, nếu một file source được thay đổi nhưng timestamp bị giữ nguyên hoặc được đặt về thời điểm cũ, Ant có thể coi output vẫn up-to-date. Ngược lại, chỉ chạm timestamp mà không đổi nội dung cũng có thể khiến Ant xử lý lại file.
+For example, if a source file is modified but its timestamp is preserved or set back to an earlier time, Ant may still treat the output as up to date. Conversely, merely touching the timestamp without changing content can cause Ant to reprocess the file.
 
-| Thay đổi | Kết quả có thể xảy ra với timestamp check |
+| Change | Possible Outcome with Timestamp Check |
 |---|---|
-| Nội dung đổi và timestamp mới hơn | Phát hiện stale |
-| Nội dung không đổi nhưng timestamp mới hơn | Có thể build lại không cần thiết |
-| Nội dung đổi nhưng timestamp giữ nguyên | Có thể bỏ sót thay đổi |
-| Nội dung đổi nhưng timestamp cũ hơn output | Có thể bị xem là up-to-date |
-| File target bị xóa | Phát hiện target không tồn tại và cần tạo lại |
+| Content changes and timestamp is newer | Detected as stale |
+| Content unchanged but timestamp is newer | May rebuild unnecessarily |
+| Content changes but timestamp preserved | May miss the change |
+| Content changes but timestamp is older than output | May be treated as up to date |
+| Target file deleted | Detected that target does not exist and must be regenerated |
 
-Nếu cần kiểm tra nội dung chính xác, cần cơ chế checksum/content hash hoặc build tool có input tracking sâu hơn. Ant core có thể gọi script hoặc task tùy chỉnh để tính hash, nhưng `<uptodate>` bản thân nó không phải content-based incremental engine.
+If exact content checking is needed, a checksum/content-hash mechanism or a build tool with deeper input tracking is required. Ant core can invoke scripts or custom tasks to compute hashes, but `<uptodate>` itself is not a content-based incremental engine.
 
-## 11. Những vấn đề về độ chính xác của timestamp
+## 11. Timestamp Accuracy Issues
 
-Timestamp có thể gây kết quả bất ngờ trong một số môi trường:
+Timestamps can produce unexpected results in certain environments:
 
-- **Độ phân giải filesystem:** một số filesystem hoặc công cụ lưu trữ chỉ giữ timestamp với độ chính xác theo giây hoặc thấp hơn. Hai lần ghi gần nhau có thể có cùng timestamp.
-- **Clock skew:** đồng hồ của máy build, máy lưu file hoặc filesystem mạng có thể lệch nhau. Source vừa được cập nhật có thể mang timestamp không lớn hơn target.
-- **Copy/archive:** một số thao tác copy hoặc giải nén có thể bảo toàn timestamp gốc; nội dung được thay thế nhưng mtime không đổi.
-- **Generated file:** generator có thể ghi output nhưng đặt timestamp theo nguồn hoặc theo một quy tắc riêng.
-- **Timestamp tương lai:** file có mtime ở tương lai có thể khiến nó liên tục được xem là mới hơn output cho đến khi các lần build sau vượt qua mốc đó.
+- **Filesystem granularity:** some filesystems or storage tools only retain timestamps at one-second resolution or coarser. Two writes close together may receive the same timestamp.
+- **Clock skew:** the clocks of the build machine, file server, or network filesystem may drift apart. A newly updated source may carry a timestamp no greater than the target's.
+- **Copy/archive:** some copy or extraction operations preserve original timestamps; content is replaced while mtime stays unchanged.
+- **Generated files:** a generator may write outputs while setting timestamps based on sources or a custom rule.
+- **Future timestamps:** a file with an mtime in the future may continuously appear newer than outputs until subsequent builds pass that point in time.
 
-Ant có thuộc tính `granularity` trên một số task thao tác file như `<copy>` để tính đến độ phân giải timestamp của filesystem khi so sánh source và destination. Giá trị phù hợp phụ thuộc môi trường; đừng tự đặt một khoảng lớn nếu chưa hiểu tác động vì có thể bỏ qua thay đổi thực sự.
+Ant provides a `granularity` attribute on some file-handling tasks like `<copy>` to account for filesystem timestamp resolution when comparing source and destination. The appropriate value depends on the environment; do not set a large interval without understanding its impact, as real changes could be skipped.
 
-Để giảm rủi ro:
+To reduce risk:
 
-- Dùng filesystem và đồng hồ được đồng bộ trên CI.
-- Tránh thay đổi nội dung file nhưng giữ nguyên timestamp nếu build dựa vào mtime.
-- Pin cách giải nén/copy dependency và source để timestamp có ý nghĩa nhất quán.
-- Dùng clean build sau khi đổi compiler, classpath hoặc cấu hình quan trọng.
-- Dùng checksum khi cần xác định nội dung thay đổi chính xác.
+- Use filesystems and synchronized clocks on CI.
+- Avoid changing file contents while preserving timestamps if the build relies on mtime.
+- Standardize how dependencies and sources are extracted/copied so timestamps have consistent meaning.
+- Use clean builds after changing the compiler, classpath, or critical configuration.
+- Use checksums when exact content change detection is needed.
 
-## 12. Dùng `<copy>` với timestamp
+## 12. Using `<copy>` with Timestamps
 
-Task `<copy>` cũng có thể bỏ qua file đích nếu file đích đã mới hơn source, thay vì ghi đè mọi lần.
+The `<copy>` task can also skip destination files if they are already newer than the source, rather than overwriting every time.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy todir="build/resources">
@@ -368,15 +368,15 @@ Ví dụ:
 </copy>
 ~~~
 
-Theo mặc định, Ant chỉ copy khi source mới hơn destination hoặc destination chưa tồn tại, trừ khi cấu hình như `overwrite` yêu cầu ghi đè. Nhờ đó, resource không thay đổi có thể được giữ nguyên.
+By default, Ant only copies when the source is newer than the destination or the destination does not exist, unless configuration such as `overwrite` forces overwriting. As a result, unchanged resources can be left intact.
 
-Một số thuộc tính liên quan:
+Related attributes:
 
-- `overwrite`: yêu cầu ghi đè file đích ngay cả khi file đích mới hơn.
-- `preservelastmodified`: giữ timestamp sửa đổi của source trên file đích sau khi copy.
-- `granularity`: điều chỉnh ngưỡng so sánh timestamp để phù hợp độ phân giải filesystem.
+- `overwrite`: forces overwriting the destination file even if the destination is newer.
+- `preservelastmodified`: preserves the source modification timestamp on the destination file after copying.
+- `granularity`: adjusts the timestamp comparison threshold to match filesystem resolution.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <copy todir="build/resources"
@@ -388,13 +388,13 @@ Ví dụ:
 </copy>
 ~~~
 
-`preservelastmodified="true"` hữu ích khi timestamp của file đích cần phản ánh timestamp nguồn, chẳng hạn để bước incremental tiếp theo không coi file vừa copy là mới hơn một cách giả tạo. `granularity` ở ví dụ là 1000 ms; chỉ dùng giá trị phù hợp với môi trường thực tế.
+`preservelastmodified="true"` is useful when the destination file's timestamp needs to reflect the source timestamp, for instance so a subsequent incremental step does not artificially treat the freshly copied file as newer. `granularity` in the example is 1000 ms; use only a value suited to the actual environment.
 
-Nếu đặt `overwrite="true"`, copy có thể chạy lại dù destination mới hơn source. Điều này phù hợp khi cần đồng bộ nội dung theo một chính sách cụ thể, nhưng có thể làm mất lợi ích incremental và ghi đè file đích có nội dung mới hơn.
+If `overwrite="true"` is set, copy may re-run even when the destination is newer than the source. This is appropriate when content synchronization is required by a specific policy, but it forfeits incremental benefits and may overwrite a destination file with newer content.
 
-## 13. Tổ chức up-to-date check cho nhiều đầu ra
+## 13. Organizing Up-to-Date Checks for Multiple Outputs
 
-Một task generator có thể tạo nhiều file từ một nhóm source. Cần xác định rõ quan hệ đầu vào/đầu ra:
+A generator task may produce multiple files from a group of sources. Input/output relationships must be clearly defined:
 
 ~~~text
 src/templates/a.xml  ---> build/generated/a.java
@@ -402,28 +402,28 @@ src/templates/b.xml  ---> build/generated/b.java
 src/templates/c.xml  ---> build/generated/c.java
 ~~~
 
-Nếu tất cả source tạo một archive tổng hợp, có thể so sánh cả tập source với một target archive. Nếu mỗi source tạo một file riêng, nên kiểm tra từng cặp hoặc dùng mapper đúng với cấu trúc output.
+If all sources produce a single aggregate archive, the entire source set can be compared against that archive. If each source produces a separate file, check each pair or use a mapper matching the output structure.
 
-Một phép kiểm tra tổng hợp có thể bỏ qua cả nhóm nếu archive mới hơn mọi source, nhưng nó không cho biết file đầu ra riêng lẻ nào bị thiếu hoặc stale. Khi một target duy nhất đại diện cho nhiều output, việc xóa một output con có thể không làm target archive trở nên cũ hơn. Vì vậy, đừng dùng một stamp file hoặc archive tổng hợp làm bằng chứng duy nhất nếu các output riêng lẻ cũng cần tồn tại.
+An aggregate check may skip the whole group if the archive is newer than every source, but it does not reveal whether any individual output file is missing or stale. When a single target represents multiple outputs, deleting one sub-output may not make the target archive older. Therefore, do not rely on a single stamp file or aggregate archive as the sole proof if individual outputs must also exist.
 
-Có thể dùng một file stamp để biểu diễn việc một bước hoàn tất, nhưng chỉ nên làm khi dependency graph và quy trình clean bảo đảm stamp luôn được xóa khi bất kỳ đầu vào quan trọng nào thay đổi. Nếu không, stamp cũ có thể che giấu output bị thiếu.
+A stamp file can be used to represent step completion, but only when the dependency graph and clean process ensure the stamp is always deleted whenever any critical input changes. Otherwise, an old stamp can mask missing outputs.
 
-## 14. Khi nào nên chạy clean build?
+## 14. When Should a Clean Build Be Run?
 
-Incremental build giúp tăng tốc, còn clean build giúp kiểm tra khả năng tái tạo toàn bộ output từ đầu vào hiện tại.
+Incremental builds provide speed, while clean builds verify the ability to reproduce all outputs from current inputs.
 
-Nên chạy clean build khi:
+Run a clean build when:
 
-- Thay đổi JDK, compiler hoặc phiên bản Ant.
-- Thay đổi compiler flags, encoding hoặc `--release`.
-- Nâng cấp hoặc thay thế dependency trên classpath.
-- Thay đổi annotation processor hoặc code generator.
-- Xóa hoặc đổi tên source/package mà output cũ có thể còn sót.
-- Thay đổi quy tắc include/exclude hoặc cấu trúc output.
-- Điều tra lỗi chỉ xuất hiện trên một máy hoặc sau nhiều lần build tăng dần.
-- Chuẩn bị artifact phát hành quan trọng.
+- Changing the JDK, compiler, or Ant version.
+- Changing compiler flags, encoding, or `--release`.
+- Upgrading or replacing dependencies on the classpath.
+- Changing annotation processors or code generators.
+- Deleting or renaming sources/packages where old outputs might linger.
+- Changing include/exclude rules or output structure.
+- Investigating a bug that only appears on one machine or after several incremental builds.
+- Preparing important release artifacts.
 
-Có thể định nghĩa target tổng hợp:
+A composite target can be defined:
 
 ~~~xml
 <target name="clean">
@@ -434,55 +434,55 @@ Có thể định nghĩa target tổng hợp:
 <target name="clean-build" depends="clean,package"/>
 ~~~
 
-Với Ant, các target trong `depends` được xử lý theo thứ tự khai báo dependency. Đảm bảo `clean` thực sự chạy trước `package` trong target tổng hợp; nếu cần luồng phức tạp hơn, hãy tách target trung gian để thể hiện thứ tự rõ ràng.
+In Ant, targets in `depends` are processed in dependency declaration order. Ensure `clean` actually runs before `package` in the composite target; if a more complex flow is needed, split into intermediate targets to express the order explicitly.
 
-Không nhất thiết phải clean trước mọi lần compile khi đang phát triển. Hãy dùng incremental build cho vòng lặp nhanh và clean build trong các mốc kiểm tra, CI hoặc phát hành phù hợp.
+It is not necessary to clean before every compile during active development. Use incremental builds for fast iteration and clean builds at appropriate checkpoints, on CI, or for releases.
 
-## 15. Lỗi thường gặp khi kiểm tra up-to-date
+## 15. Common Errors in Up-to-Date Checks
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Task bỏ qua dù nội dung source đã đổi | Timestamp source không mới hơn target | Kiểm tra mtime; dùng clean hoặc content hash nếu cần |
-| Task chạy lại dù nội dung không đổi | Timestamp source mới hơn target | Xem lại copy/generator có chạm timestamp không |
-| Output bị thiếu nhưng stamp vẫn up-to-date | Chỉ kiểm tra stamp tổng hợp, không kiểm tra từng output | Kiểm tra từng target hoặc tái tạo khi output con thiếu |
-| `unless` không hoạt động khi property có giá trị `false` | `unless` kiểm tra property tồn tại, không kiểm tra boolean | Chỉ đặt property khi điều kiện đúng hoặc dùng condition phù hợp |
-| `<uptodate>` luôn không đặt property | Target thiếu, source mới hơn hoặc sai đường dẫn | Kiểm tra `srcfile`, `targetfile`, FileSet và basedir |
-| `<uptodate>` báo up-to-date nhưng output không đúng | Timestamp không phản ánh nội dung hoặc đầu vào phụ chưa được khai báo | Khai báo đủ input, dùng clean hoặc checksum |
-| Javac không biên dịch lại sau khi đổi JAR dependency | Source timestamp không đổi | Xóa classes output hoặc dùng marker cho classpath/configuration |
-| Class cũ vẫn tồn tại sau khi xóa source | Javac không đồng bộ xóa output | Clean output trước compile hoặc thêm bước dọn class tương ứng |
-| Build khác nhau giữa filesystem | Độ phân giải timestamp/clock skew | Đồng bộ clock, cấu hình granularity phù hợp, kiểm tra clean build |
-| Copy ghi đè file mới hơn | `overwrite="true"` | Bỏ overwrite hoặc xác định lại chính sách đồng bộ |
+| Task skips even though source content changed | Source timestamp is not newer than target | Check mtime; use clean or content hash if needed |
+| Task re-runs even though content is unchanged | Source timestamp is newer than target | Review whether copy/generator touches timestamps |
+| Output is missing but stamp is still up to date | Checking only an aggregate stamp, not individual outputs | Check individual targets or regenerate when sub-outputs are missing |
+| `unless` does not work when property has value `false` | `unless` checks property existence, not boolean value | Set property only when condition holds or use an appropriate condition |
+| `<uptodate>` never sets property | Target missing, source newer, or wrong path | Check `srcfile`, `targetfile`, FileSet, and basedir |
+| `<uptodate>` reports up to date but output is wrong | Timestamps do not reflect content or secondary inputs were undeclared | Declare all inputs, use clean or checksums |
+| Javac does not recompile after changing JAR dependency | Source timestamps did not change | Delete classes output or use a marker for classpath/configuration |
+| Old class still exists after deleting source | Javac does not synchronize output deletion | Clean output before compile or add a matching class cleanup step |
+| Build differs across filesystems | Timestamp resolution / clock skew | Synchronize clocks, configure suitable granularity, verify with clean build |
+| Copy overwrites newer file | `overwrite="true"` | Remove overwrite or redefine synchronization policy |
 
-Khi điều tra, hãy in đường dẫn tuyệt đối và timestamp của source/target. Có thể dùng `<echo>` để xác nhận property path, hoặc kiểm tra file bằng công cụ hệ điều hành. Chạy riêng target check giúp xác định property up-to-date có được đặt hay không trước khi generator chạy.
+When investigating, print absolute paths and timestamps of sources/targets. You can use `<echo>` to confirm path properties, or inspect files with OS tools. Running the check target separately helps verify whether the up-to-date property is set before the generator runs.
 
-## 16. Quy trình debug một up-to-date check
+## 16. Procedure for Debugging an Up-to-Date Check
 
-Một trình tự ngắn giúp xác định nguyên nhân:
+A short sequence helps pinpoint the cause:
 
-1. Xác nhận source và target trỏ tới đúng file.
-2. Kiểm tra target có tồn tại không.
-3. So sánh thời điểm sửa đổi của từng source với target.
-4. Xác nhận FileSet không chọn thừa hoặc bỏ sót file.
-5. Kiểm tra mapper nếu mỗi source tạo một target riêng.
-6. Kiểm tra property có bị đặt trước đó trong cùng project không.
-7. Xác nhận target check chạy trước target có `if`/`unless`.
-8. Xem các dependency của target có chạy dù target bị bỏ qua hay không.
-9. Nếu timestamp không đủ mô tả đầu vào, thêm dependency marker hoặc chạy clean.
+1. Confirm that source and target point to the right files.
+2. Check whether the target exists.
+3. Compare the modification time of each source against the target.
+4. Confirm that the FileSet neither over-selects nor omits files.
+5. Check the mapper if each source produces a separate target.
+6. Check whether the property was already set earlier in the same project.
+7. Confirm that the check target runs before the target with `if`/`unless`.
+8. Check whether the target's dependencies run even when the target is skipped.
+9. If timestamps are insufficient to describe inputs, add a dependency marker or run clean.
 
-Có thể bật log chi tiết:
+Verbose logging can be enabled:
 
 ~~~bash
 ant -verbose generate-docs-index
 ant -debug generate-docs-index
 ~~~
 
-Với một dự án lớn, có thể tạo target chẩn đoán chỉ in basedir, source path, target path và trạng thái property. Tránh thay đổi timestamp thủ công trong CI như một cách sửa lỗi lâu dài; hãy sửa nguyên nhân khiến timestamp không phản ánh đầu vào thật.
+In a large project, you can create a diagnostic target that simply prints basedir, source paths, target paths, and property state. Avoid manually altering timestamps in CI as a long-term fix; fix the root cause preventing timestamps from reflecting real inputs.
 
-## Kết luận
+## Conclusion
 
-Ant dùng timestamp để quyết định nhiều công việc có cần chạy lại hay không. `<uptodate>` đặt property khi target tồn tại và không cũ hơn các source được khai báo; target có thể dùng `unless` để bỏ qua bước tạo output khi property đó tồn tại. `<javac>` cũng dùng so sánh timestamp giữa source và class tương ứng để biên dịch tăng dần. Cơ chế này nhanh nhưng chỉ đáng tin trong phạm vi đầu vào được khai báo và timestamp phản ánh đúng thay đổi. Thay đổi dependency, compiler option, file bị xóa, timestamp được bảo toàn hoặc filesystem có độ phân giải thấp có thể khiến kết quả không như mong đợi. Hãy tách target kiểm tra khỏi target tạo output, kiểm soát property và dependency rõ ràng, dùng clean build ở các mốc phù hợp và cân nhắc checksum khi cần kiểm tra nội dung thay vì chỉ mtime.
+Ant uses timestamps to decide whether many tasks need to run again. `<uptodate>` sets a property when the target exists and is not older than the declared sources; targets can use `unless` to skip the output-generation step when that property exists. `<javac>` also uses timestamp comparison between sources and corresponding classes for incremental compilation. This mechanism is fast, but reliable only to the extent that inputs are declared and timestamps accurately reflect changes. Dependency changes, compiler options, deleted files, preserved timestamps, or low-resolution filesystems can lead to unexpected results. Separate check targets from output-generation targets, control properties and dependencies clearly, run clean builds at appropriate milestones, and consider checksums when content verification rather than just mtime is required.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Ant – UpToDate Task](https://ant.apache.org/manual/Tasks/uptodate.html)
 - [Apache Ant – Javac Task](https://ant.apache.org/manual/Tasks/javac.html)

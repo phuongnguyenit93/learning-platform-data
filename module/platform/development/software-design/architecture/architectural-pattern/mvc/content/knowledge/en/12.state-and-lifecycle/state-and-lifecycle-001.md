@@ -1,53 +1,53 @@
-# Phân loại trạng thái nghiệp vụ, phiên làm việc và giao diện
+# Classifying Business State, Session State, and UI State
 
-## 1. Vì sao cần phân loại trạng thái?
+## 1. Why Does State Need to Be Classified?
 
-Ứng dụng MVC quản lý nhiều loại trạng thái cùng lúc. Một trang chi tiết đơn hàng có thể hiển thị trạng thái nghiệp vụ của đơn (`PENDING`, `SHIPPED`), trạng thái phiên làm việc của người dùng (đã đăng nhập, đang thực hiện quy trình thanh toán) và trạng thái giao diện (đang tải, tab đang mở, bộ lọc đang chọn).
+An MVC application manages multiple types of state at the same time. An order details page may display the business state of the order (`PENDING`, `SHIPPED`), the user's session state (logged in, currently going through the checkout flow), and UI state (loading, active tab, selected filter).
 
-Những trạng thái này có thể xuất hiện trên cùng một màn hình nhưng khác nhau về ý nghĩa, quyền sở hữu, vòng đời và nơi lưu trữ. Nếu trộn chúng vào một đối tượng hoặc lưu tất cả trong session, hệ thống dễ gặp các vấn đề như dữ liệu nghiệp vụ bị mất khi session hết hạn, giao diện hiển thị thông tin cũ, hoặc người dùng có thể sửa trạng thái quan trọng chỉ bằng cách thay đổi dữ liệu phía trình duyệt.
+These states may appear on the same screen, yet they differ in meaning, ownership, lifecycle, and storage location. If they are mixed into a single object or all stored in the session, the system easily runs into problems such as business data being lost when the session expires, the UI displaying stale information, or users being able to alter critical state simply by modifying browser-side data.
 
-Trong MVC, cần phân biệt ba nhóm chính:
+In MVC, three main groups should be distinguished:
 
-- **Trạng thái nghiệp vụ (Business State):** trạng thái có ý nghĩa đối với hoạt động của hệ thống và được bảo vệ bởi quy tắc nghiệp vụ, ví dụ đơn hàng đang chờ thanh toán hay đã giao.
-- **Trạng thái phiên làm việc (Session State):** thông tin tạm gắn với một phiên tương tác của người dùng, ví dụ định danh phiên đăng nhập hoặc tiến trình biểu mẫu nhiều bước chưa hoàn tất.
-- **Trạng thái giao diện (UI State):** thông tin phục vụ cách màn hình đang hiển thị và tương tác, ví dụ tab đang chọn, bộ lọc đang mở hoặc dữ liệu đang tải.
+- **Business State:** state that is meaningful to the operation of the system and protected by business rules, such as an order awaiting payment or already shipped.
+- **Session State:** temporary information tied to a user's interaction session, such as a login session identifier or an incomplete multi-step form's progress.
+- **UI State:** information serving how the screen is currently displayed and interacted with, such as the selected tab, an open filter panel, or loading data.
 
-Phân loại đúng giúp xác định nơi lưu trữ, cách đồng bộ, cách kiểm tra quyền và cách khôi phục trạng thái khi request mới được gửi đến.
+Proper classification helps determine storage location, synchronization strategy, authorization checks, and how state is restored when a new request arrives.
 
-## 2. So sánh ba nhóm trạng thái
+## 2. Comparing the Three State Groups
 
-| Tiêu chí | Trạng thái nghiệp vụ | Trạng thái phiên làm việc | Trạng thái giao diện |
+| Criterion | Business State | Session State | UI State |
 |---|---|---|---|
-| Ý nghĩa | Phản ánh sự thật hoặc tiến trình của nghiệp vụ | Duy trì ngữ cảnh giữa các request trong một phiên tương tác | Điều khiển cách màn hình hiển thị và phản hồi |
-| Chủ sở hữu | Miền nghiệp vụ hoặc aggregate | Cơ chế quản lý phiên và use case tạm thời | View hoặc component giao diện |
-| Vòng đời | Theo vòng đời của đối tượng/quy trình nghiệp vụ | Theo phiên, có thể hết hạn hoặc kết thúc sớm | Theo component, trang hoặc lần tương tác |
-| Nơi lưu thường gặp | Database, event store hoặc hệ thống nghiệp vụ có thẩm quyền | HTTP session, session store hoặc kho tạm có TTL | Bộ nhớ trình duyệt, component/store, URL hoặc local storage tùy nhu cầu |
-| Nguồn sự thật | Hệ thống nghiệp vụ phía máy chủ | Session store hoặc cơ chế xác thực được cấu hình | Thường là client; một số trạng thái được tái tạo từ server |
-| Mức độ tin cậy | Được kiểm tra bằng quy tắc và quyền nghiệp vụ | Phải được xác thực, giới hạn và kiểm tra theo người dùng | Không đáng tin cậy đối với quyết định bảo mật hoặc nghiệp vụ |
-| Ví dụ | Đơn đã thanh toán, tài khoản bị khóa | Người dùng đã đăng nhập, bước checkout tạm thời | Modal đang mở, trang hiện tại, bộ lọc đang chọn |
+| Meaning | Reflects business truth or progress | Maintains context across requests within an interaction session | Controls how the screen displays and responds |
+| Owner | Business domain or aggregate | Session management mechanism and temporary use case | View or UI component |
+| Lifecycle | Follows the lifecycle of the business object/process | Follows the session; may expire or end early | Follows the component, page, or interaction |
+| Common storage | Database, event store, or authoritative business system | HTTP session, session store, or temporary store with TTL | Browser memory, component/store, URL, or local storage depending on needs |
+| Source of truth | Server-side business system | Session store or configured authentication mechanism | Usually the client; some state is reconstructed from the server |
+| Trust level | Enforced by business rules and permissions | Must be authenticated, bounded, and checked per user | Untrusted for security or business decisions |
+| Examples | Order paid, account locked | User logged in, temporary checkout step | Open modal, current page, selected filter |
 
-Ba nhóm không nhất thiết là ba loại dữ liệu hoàn toàn tách rời về mặt vật lý. Một trạng thái nghiệp vụ có thể được sao chép vào session hoặc cache để đọc nhanh, và UI có thể giữ một bản hiển thị của nó. Tuy nhiên, bản sao không tự trở thành nguồn sự thật. Cần biết thành phần nào có thẩm quyền quyết định và cập nhật giá trị đó.
+The three groups are not necessarily three completely physically separate kinds of data. A business state may be copied into a session or cache for fast reads, and the UI may hold a display copy of it. However, a copy does not automatically become the source of truth. It is necessary to know which component has authority to decide and update that value.
 
-## 3. Trạng thái nghiệp vụ (Business State)
+## 3. Business State
 
-### 3.1. Đặc điểm
+### 3.1. Characteristics
 
-Trạng thái nghiệp vụ mô tả một đối tượng hoặc quy trình đang ở giai đoạn nào theo quy tắc của miền. Nó thường tồn tại lâu hơn một request hoặc một phiên đăng nhập.
+Business state describes which stage an object or process is currently in according to domain rules. It usually outlives a single request or a single login session.
 
-Ví dụ:
+Examples:
 
-- Đơn hàng: `DRAFT`, `PENDING_PAYMENT`, `PAID`, `SHIPPED`, `DELIVERED`, `CANCELLED`.
-- Yêu cầu hoàn tiền: `REQUESTED`, `APPROVED`, `PROCESSING`, `COMPLETED`, `REJECTED`.
-- Tài khoản: `ACTIVE`, `SUSPENDED`, `CLOSED`.
-- Phiếu hỗ trợ: `OPEN`, `IN_PROGRESS`, `RESOLVED`, `CLOSED`.
+- Order: `DRAFT`, `PENDING_PAYMENT`, `PAID`, `SHIPPED`, `DELIVERED`, `CANCELLED`.
+- Refund request: `REQUESTED`, `APPROVED`, `PROCESSING`, `COMPLETED`, `REJECTED`.
+- Account: `ACTIVE`, `SUSPENDED`, `CLOSED`.
+- Support ticket: `OPEN`, `IN_PROGRESS`, `RESOLVED`, `CLOSED`.
 
-Trạng thái nghiệp vụ ảnh hưởng đến hành động nào được phép. Ví dụ, đơn hàng đã giao có thể không còn được hủy trực tuyến; tài khoản bị khóa không được thực hiện giao dịch; yêu cầu hoàn tiền đã hoàn tất không nên được xử lý lần nữa.
+Business state affects which actions are permitted. For example, a delivered order may no longer be cancellable online; a suspended account cannot perform transactions; a completed refund request should not be processed again.
 
-### 3.2. Ai được phép thay đổi?
+### 3.2. Who Is Allowed to Change It?
 
-Domain Model hoặc domain policy cần bảo vệ các chuyển đổi hợp lệ. Controller không nên tự gán trạng thái dựa trên một trường do client gửi lên.
+The Domain Model or domain policy needs to protect valid transitions. The Controller should not blindly assign state based on a field sent by the client.
 
-Ví dụ, request sau không an toàn nếu được bind trực tiếp vào entity:
+For example, the following request is unsafe if bound directly to an entity:
 
 ```json
 {
@@ -56,11 +56,11 @@ Ví dụ, request sau không an toàn nếu được bind trực tiếp vào ent
 }
 ```
 
-Client không được tự quyết định đơn đã thanh toán. Thay vào đó, client gửi ý định như `confirmPayment` hoặc hệ thống thanh toán gửi một sự kiện đã được xác thực. Application Service điều phối use case; Model kiểm tra điều kiện và cập nhật trạng thái theo kết quả đáng tin cậy.
+The client must not decide on its own that an order has been paid. Instead, the client submits an intent such as `confirmPayment` or the payment system sends a verified event. The Application Service orchestrates the use case; the Model checks the conditions and updates the state based on trusted results.
 
-### 3.3. Mô hình hóa chuyển trạng thái
+### 3.3. Modeling State Transitions
 
-Không phải mọi trạng thái đều có thể chuyển sang mọi trạng thái khác. Hãy biểu diễn các chuyển đổi hợp lệ một cách rõ ràng.
+Not every state can transition to every other state. Represent valid transitions explicitly.
 
 ```mermaid
 stateDiagram-v2
@@ -75,15 +75,15 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Sơ đồ là ví dụ giản lược. Quy tắc thực tế có thể bổ sung hoàn tiền, giao hàng thất bại, thanh toán hết hạn hoặc xử lý thủ công. Mỗi chuyển đổi cần xác định:
+This diagram is a simplified example. Real-world rules may add refunds, failed deliveries, payment expiration, or manual processing. Each transition should define:
 
-- Trạng thái hiện tại được phép thực hiện hành động nào?
-- Ai hoặc hệ thống nào có quyền yêu cầu hành động?
-- Điều kiện dữ liệu nào phải thỏa mãn?
-- Thao tác nào cần thực hiện cùng nhau trong một transaction?
-- Sự kiện nào được phát ra sau khi chuyển trạng thái thành công?
+- Which actions are allowed in the current state?
+- Which user or system has permission to request the action?
+- Which data preconditions must be satisfied?
+- Which operations must be executed together within a transaction?
+- Which events are emitted after a successful state transition?
 
-Ví dụ Domain Model:
+Domain Model example:
 
 ```java
 public enum OrderStatus {
@@ -117,56 +117,56 @@ public class Order {
 }
 ```
 
-Ví dụ giả định `PaymentConfirmation` đã được xác minh bởi adapter thanh toán. Model không tin một chuỗi `status` do trình duyệt gửi lên; nó nhận bằng chứng hoặc dữ liệu có kiểu từ luồng xử lý đáng tin cậy.
+This example assumes `PaymentConfirmation` has already been verified by a payment adapter. The Model does not trust a `status` string sent by the browser; it receives proof or typed data from a trusted processing flow.
 
-### 3.4. Lưu trữ và tính nhất quán
+### 3.4. Persistence and Consistency
 
-Trạng thái nghiệp vụ thường được lưu bền vững để vẫn tồn tại sau khi người dùng đóng trình duyệt hoặc session hết hạn. Database là nguồn sự thật phổ biến; một số hệ thống dùng event store hoặc hệ thống nghiệp vụ chuyên trách.
+Business state is usually persisted durably so it still exists after the user closes the browser or the session expires. A database is the common source of truth; some systems use an event store or a dedicated business system.
 
-Khi nhiều request cùng thay đổi một đối tượng, cần bảo vệ khỏi cập nhật mất dữ liệu hoặc chuyển trạng thái dựa trên thông tin cũ. Các kỹ thuật có thể gồm:
+When multiple requests modify the same object concurrently, it is necessary to guard against lost updates or state transitions based on stale information. Techniques may include:
 
-- Optimistic locking với version.
-- Pessimistic locking cho trường hợp cần khóa trong transaction.
-- Điều kiện cập nhật nguyên tử, ví dụ chỉ cập nhật khi trạng thái hiện tại vẫn là `PENDING_PAYMENT`.
-- Idempotency key hoặc xử lý sự kiện lặp an toàn.
+- Optimistic locking with a version field.
+- Pessimistic locking when locking within a transaction is needed.
+- Conditional atomic updates, such as updating only when the current status is still `PENDING_PAYMENT`.
+- Idempotency keys or safe handling of duplicate events.
 
-Không nên chỉ kiểm tra trạng thái trong UI rồi giả định nó vẫn đúng khi người dùng nhấn nút. Máy chủ phải tải hoặc kiểm tra trạng thái hiện tại ngay trong use case.
+Do not check state only in the UI and assume it is still valid when the user clicks a button. The server must load or verify the current state inside the use case itself.
 
-## 4. Trạng thái phiên làm việc (Session State)
+## 4. Session State
 
-### 4.1. Đặc điểm và mục đích
+### 4.1. Characteristics and Purpose
 
-HTTP không tự ghi nhớ request trước đó. Session là cơ chế ở tầng ứng dụng giúp liên kết nhiều request của cùng một phiên tương tác. Trong ứng dụng web, máy chủ thường tạo session và gửi session identifier qua cookie; các request tiếp theo gửi cookie để máy chủ khôi phục ngữ cảnh.
+HTTP does not inherently remember previous requests. A session is an application-layer mechanism that links multiple requests belonging to the same interaction session. In web applications, the server typically creates a session and sends a session identifier via a cookie; subsequent requests send the cookie so the server can restore context.
 
-Session state có thể chứa:
+Session state may contain:
 
-- Định danh phiên và thông tin xác thực theo cơ chế của framework.
-- Thông tin ngữ cảnh ngắn hạn như locale hoặc lựa chọn giao diện tạm.
-- Tiến trình biểu mẫu nhiều bước chưa hoàn tất.
-- Giỏ hàng ẩn danh tạm thời, nếu sản phẩm định nghĩa nó có vòng đời theo session.
-- Thông tin điều hướng hoặc flash message qua một lần redirect.
+- The session identifier and authentication information according to the framework's mechanism.
+- Short-term contextual information such as locale or temporary UI preferences.
+- Progress of an incomplete multi-step form.
+- A temporary anonymous shopping cart, if the product defines its lifecycle as session-scoped.
+- Navigation information or flash messages across a redirect.
 
-Session không nên trở thành nơi lưu duy nhất cho dữ liệu nghiệp vụ cần tồn tại lâu dài. Ví dụ, sau khi đơn hàng đã được tạo, đơn phải tồn tại độc lập với session đã tạo ra nó.
+The session should not become the sole storage location for business data that needs to persist long-term. For example, once an order has been created, the order must exist independently of the session that created it.
 
-### 4.2. Vòng đời session
+### 4.2. Session Lifecycle
 
 ```mermaid
 flowchart TD
-    A[Client gửi request đầu tiên] --> B[Máy chủ tạo session]
-    B --> C[Trả cookie session identifier]
-    C --> D[Client gửi request tiếp theo kèm cookie]
-    D --> E[Máy chủ khôi phục session]
-    E --> F[Đọc/cập nhật dữ liệu phiên]
-    F --> G{Đăng xuất, hết hạn hoặc bị thu hồi?}
-    G -->|Chưa| D
-    G -->|Có| H[Kết thúc và hủy session]
+    A[Client sends first request] --> B[Server creates session]
+    B --> C[Return session identifier cookie]
+    C --> D[Client sends subsequent request with cookie]
+    D --> E[Server restores session]
+    E --> F[Read/update session data]
+    F --> G{Logged out, expired, or revoked?}
+    G -->|No| D
+    G -->|Yes| H[Terminate and destroy session]
 ```
 
-Session có thể kết thúc do người dùng đăng xuất, hết thời gian không hoạt động, bị thu hồi sau sự kiện bảo mật hoặc do chính sách vận hành. Khi session hết hạn, dữ liệu tạm trong session có thể mất; dữ liệu nghiệp vụ đã lưu vẫn cần được giữ.
+A session may end due to user logout, inactivity timeout, revocation after a security event, or operational policy. When a session expires, temporary data in the session may be lost; persisted business data must still be retained.
 
-### 4.3. Ví dụ lưu tiến trình biểu mẫu nhiều bước
+### 4.3. Example of Saving Multi-Step Form Progress
 
-Một quy trình đăng ký có thể gồm thông tin liên hệ, địa chỉ và bước xác nhận. Trước khi hoàn tất, dữ liệu có thể được giữ tạm trong session hoặc một kho draft có TTL.
+A registration flow may consist of contact information, an address, and a confirmation step. Before completion, data may be held temporarily in the session or in a draft store with a TTL.
 
 ```java
 public class RegistrationDraft {
@@ -178,7 +178,7 @@ public class RegistrationDraft {
         this.deliveryAddress = deliveryAddress;
     }
 
-    // Getters và các phương thức cập nhật những bước khác
+    // Getters and methods to update other steps
 }
 
 @Controller
@@ -206,7 +206,7 @@ public class RegistrationController {
             return "registration/address";
         }
         draft.updateAddress(form.deliveryAddress());
-        attributes.addFlashAttribute("message", "Đã lưu địa chỉ tạm thời.");
+        attributes.addFlashAttribute("message", "Address saved temporarily.");
         return "redirect:/registration/review";
     }
 
@@ -221,43 +221,43 @@ public class RegistrationController {
 }
 ```
 
-Đoạn mã minh họa một draft có thể cập nhật trong session và gọi `SessionStatus.setComplete()` sau khi use case hoàn tất thành công. Các kiểu `AddressForm` và `RegistrationApplicationService` được lược giản để tập trung vào vòng đời session. Trong ứng dụng thực tế, cần xác định rõ cách merge từng bước, thời gian hết hạn, cách xóa draft sau khi hoàn tất và cách xử lý nhiều tab. Không lưu entity đang được quản lý bởi JPA hoặc đối tượng lớn vào session nếu không có lý do rõ ràng.
+This snippet illustrates a draft that can be updated in the session and calls `SessionStatus.setComplete()` after the use case finishes successfully. The types `AddressForm` and `RegistrationApplicationService` are simplified to focus on the session lifecycle. In a real application, you must clearly define how steps are merged, expiration time, how the draft is cleared after completion, and how multiple tabs are handled. Do not store JPA-managed entities or large objects in the session without a clear reason.
 
-Khi người dùng xác nhận đăng ký, Application Service cần kiểm tra lại dữ liệu và quy tắc nghiệp vụ rồi tạo bản ghi bền vững. Session draft chỉ là dữ liệu tạm, không phải bằng chứng rằng nghiệp vụ đã hoàn tất.
+When the user confirms registration, the Application Service needs to re-validate the data and business rules before creating a persistent record. A session draft is only temporary data, not proof that the business process has completed.
 
-### 4.4. Session và xác thực
+### 4.4. Sessions and Authentication
 
-Session có thể gắn với trạng thái đăng nhập, nhưng không nên tự coi một thuộc tính session do ứng dụng tùy ý đặt là bằng chứng quyền truy cập. Hãy dùng cơ chế authentication và authorization của framework.
+A session can be tied to login state, but an arbitrary session attribute set by the application should not be treated on its own as proof of access rights. Use the framework's authentication and authorization mechanisms.
 
-Các biện pháp quan trọng:
+Important measures:
 
-- Dùng session identifier ngẫu nhiên, khó đoán và bảo vệ qua HTTPS.
-- Cấu hình cookie `Secure`, `HttpOnly` và `SameSite` phù hợp.
-- Đổi session ID sau khi xác thực hoặc thay đổi mức đặc quyền để giảm session fixation.
-- Hủy hoặc thu hồi session khi đăng xuất và khi cần phản ứng với sự kiện bảo mật.
-- Không lưu password, access token không cần thiết hoặc dữ liệu nhạy cảm dạng rõ trong session.
-- Kiểm tra quyền trên từng tài nguyên và hành động ở phía máy chủ.
-- Bảo vệ request thay đổi trạng thái bằng CSRF protection khi dùng cookie tự động gửi.
+- Use random, unpredictable session identifiers and protect them over HTTPS.
+- Configure `Secure`, `HttpOnly`, and `SameSite` cookie attributes appropriately.
+- Rotate the session ID after authentication or privilege elevation to mitigate session fixation.
+- Destroy or revoke the session on logout and when responding to security events.
+- Do not store passwords, unnecessary access tokens, or plaintext sensitive data in the session.
+- Enforce authorization checks per resource and action on the server side.
+- Protect state-changing requests with CSRF protection when cookies are sent automatically.
 
-## 5. Trạng thái giao diện (UI State)
+## 5. UI State
 
-### 5.1. Đặc điểm
+### 5.1. Characteristics
 
-UI state mô tả cách một View hoặc component đang hoạt động. Nó thường có vòng đời ngắn và có thể thay đổi liên tục khi người dùng tương tác mà không làm thay đổi nghiệp vụ.
+UI state describes how a View or component is currently behaving. It typically has a short lifecycle and can change continuously as the user interacts without changing business state.
 
-Ví dụ:
+Examples:
 
-- Tab “Đơn hàng” hay “Thanh toán” đang được chọn.
-- Modal xác nhận đang mở hay đóng.
-- Bộ lọc trạng thái nào đang được áp dụng.
-- Trang hiện tại và thứ tự sắp xếp của bảng.
-- Trạng thái `loading`, `success`, `empty` hoặc `error` của một vùng dữ liệu.
-- Giá trị người dùng đang gõ nhưng chưa gửi biểu mẫu.
-- Một mục trong danh sách đang được chọn để xem chi tiết.
+- Whether the "Orders" or "Payment" tab is currently selected.
+- Whether a confirmation modal is open or closed.
+- Which status filter is currently applied.
+- Current page and sort order of a table.
+- `loading`, `success`, `empty`, or `error` state of a data region.
+- Values the user is currently typing before submitting a form.
+- An item in a list currently selected to view details.
 
-UI state thường được giữ trong component state, client-side store, URL query string hoặc local storage tùy nhu cầu. Nó không cần được lưu vào database nghiệp vụ nếu không có yêu cầu khôi phục hoặc chia sẻ rõ ràng.
+UI state is commonly kept in component state, a client-side store, the URL query string, or local storage depending on needs. It does not need to be saved to the business database unless there is an explicit requirement for recovery or sharing.
 
-### 5.2. Ví dụ trạng thái của một component
+### 5.2. Example of Component State
 
 ```typescript
 type LoadState<T> =
@@ -275,9 +275,9 @@ type OrderListUiState = {
 };
 ```
 
-View dùng state này để quyết định hiển thị spinner, bảng dữ liệu, thông báo rỗng hoặc lỗi. `detailsPanelOpen` và `selectedStatus` là trạng thái giao diện. `OrderSummary.status` là dữ liệu nghiệp vụ được máy chủ trả về. Hai loại có thể cùng xuất hiện trong một component nhưng không nên bị nhầm lẫn.
+The View uses this state to decide whether to display a spinner, data table, empty message, or error. `detailsPanelOpen` and `selectedStatus` are UI state. `OrderSummary.status` is business data returned by the server. Both types may appear together in a component, but they should not be confused.
 
-Một component có thể cập nhật UI state khi người dùng mở panel:
+A component can update UI state when the user opens a panel:
 
 ```typescript
 function openDetails(state: OrderListUiState): OrderListUiState {
@@ -285,157 +285,157 @@ function openDetails(state: OrderListUiState): OrderListUiState {
 }
 ```
 
-Thay đổi này chỉ điều khiển giao diện. Nó không được dùng để xác nhận rằng người dùng có quyền xem đơn hàng; API vẫn phải kiểm tra quyền.
+This change only controls the UI. It must not be used to assert that the user has permission to view the order; the API must still check permissions.
 
-### 5.3. UI state có thể được đặt trong URL
+### 5.3. UI State That Can Live in the URL
 
-Một số trạng thái nên được biểu diễn trong URL để có thể bookmark, chia sẻ hoặc khôi phục khi tải lại trang:
+Some state should be represented in the URL so it can be bookmarked, shared, or restored on page reload:
 
-- Từ khóa tìm kiếm.
-- Bộ lọc và thứ tự sắp xếp.
-- Trang hiện tại.
-- Tab có thể điều hướng độc lập.
+- Search keywords.
+- Filters and sort order.
+- Current page.
+- Independently navigable tabs.
 
-Ví dụ `/orders?status=SHIPPED&page=2&sort=createdAt` mô tả cách xem danh sách. Khi tải lại trang, client có thể khôi phục các lựa chọn từ URL.
+For example, `/orders?status=SHIPPED&page=2&sort=createdAt` describes how the list is viewed. Upon reloading the page, the client can restore the selections from the URL.
 
-Không đưa dữ liệu nhạy cảm, session identifier hoặc thông tin bí mật vào URL. URL thường xuất hiện trong lịch sử trình duyệt, log máy chủ, analytics và có thể được chia sẻ.
+Do not put sensitive data, session identifiers, or secrets into the URL. URLs routinely appear in browser history, server logs, analytics, and can be shared.
 
-## 6. Một màn hình có thể chứa cả ba nhóm trạng thái
+## 6. One Screen Can Contain All Three State Groups
 
-Ví dụ màn hình checkout:
+Example of a checkout screen:
 
-| Thông tin trên màn hình | Nhóm trạng thái | Nguồn có thẩm quyền |
+| Information on Screen | State Group | Authoritative Source |
 |---|---|---|
-| Đơn hàng đã được thanh toán hay chưa | Nghiệp vụ | Order/Payment service và dữ liệu đã xác minh |
-| Địa chỉ giao hàng tạm thời người dùng đang nhập | Session hoặc draft state | Session/draft store sau khi kiểm tra đầu vào |
-| Người dùng đã đăng nhập | Phiên/xác thực | Security context hoặc identity provider |
-| Bước hiện tại của wizard | UI state hoặc session workflow tùy yêu cầu khôi phục | Client store hoặc session/draft store |
-| Nút “Thanh toán” đang bị khóa vì request đang gửi | UI state | Component state |
-| Kết quả thanh toán đã được cổng thanh toán xác nhận | Nghiệp vụ | Payment provider đã xác minh và hệ thống phía máy chủ |
+| Whether the order has been paid | Business | Order/Payment service and verified data |
+| Temporary shipping address the user is entering | Session or draft state | Session/draft store after input validation |
+| User is logged in | Session/authentication | Security context or identity provider |
+| Current step of the wizard | UI state or session workflow depending on recovery requirements | Client store or session/draft store |
+| "Pay" button is disabled because a request is in flight | UI state | Component state |
+| Payment result confirmed by the payment gateway | Business | Verified payment provider and server-side system |
 
-Luồng tương tác minh họa:
+Illustrative interaction flow:
 
 ```mermaid
 flowchart TD
-    A[Người dùng mở checkout] --> B[Khôi phục session và draft]
-    B --> C[View render bước hiện tại]
-    C --> D[Người dùng gửi thông tin]
-    D --> E[Controller bind và validate]
-    E --> F[Application Service kiểm tra nghiệp vụ]
-    F --> G[Domain Model cập nhật trạng thái khi hợp lệ]
-    G --> H[Repository lưu trạng thái nghiệp vụ]
-    H --> I[Response trả kết quả]
-    I --> J[View cập nhật UI state]
+    A[User opens checkout] --> B[Restore session and draft]
+    B --> C[View renders current step]
+    C --> D[User submits information]
+    D --> E[Controller binds and validates]
+    E --> F[Application Service checks business rules]
+    F --> G[Domain Model updates state when valid]
+    G --> H[Repository persists business state]
+    H --> I[Response returns result]
+    I --> J[View updates UI state]
 ```
 
-Khi thanh toán thành công, chỉ xác nhận trạng thái đơn sau khi kết quả thanh toán được xác thực theo hợp đồng tích hợp. Việc nút trên UI chuyển sang “Đã thanh toán” hoặc trình duyệt nhận callback không đáng tin cậy không đủ để thay đổi trạng thái nghiệp vụ.
+When payment succeeds, only confirm the order status after the payment result has been authenticated according to the integration contract. A UI button changing to "Paid" or the browser receiving an untrusted callback is not enough to alter business state.
 
-## 7. Chọn nơi lưu trạng thái
+## 7. Choosing Where to Store State
 
-Nơi lưu cần phù hợp với vòng đời và yêu cầu khôi phục:
+The storage location should match the lifecycle and recovery requirements:
 
-| Nhu cầu | Nơi lưu gợi ý | Lý do |
+| Need | Suggested Storage | Reason |
 |---|---|---|
-| Trạng thái đơn hàng, tài khoản, giao dịch | Database hoặc hệ thống nghiệp vụ có thẩm quyền | Cần tồn tại lâu dài, kiểm tra quyền và bảo đảm tính nhất quán |
-| Danh tính đăng nhập và session context | Session store hoặc cơ chế token được quản lý | Cần liên kết các request trong thời hạn phiên |
-| Draft nhiều bước cần khôi phục sau khi đóng trình duyệt | Kho draft phía máy chủ có TTL hoặc lưu bền vững theo yêu cầu | Có thể khôi phục an toàn và quản lý thời hạn |
-| Tab đang mở, modal, hover, trạng thái focus | Component state trong bộ nhớ | Vòng đời ngắn, không cần lưu bền vững |
-| Bộ lọc, trang, từ khóa có thể chia sẻ | URL query string | Có thể bookmark và điều hướng bằng lịch sử trình duyệt |
-| Tùy chọn giao diện lâu dài như theme | Profile người dùng hoặc local storage tùy phạm vi | Có thể khôi phục giữa các lần truy cập |
+| Order status, account, transaction | Database or authoritative business system | Requires durability, authorization checks, and consistency |
+| Login identity and session context | Session store or managed token mechanism | Needs to link requests across the session lifetime |
+| Multi-step draft needing recovery after closing the browser | Server-side draft store with TTL or persistent storage as required | Can be safely recovered and managed with expiration |
+| Open tab, modal, hover, focus state | In-memory component state | Short-lived, no durability needed |
+| Shareable filter, page, search keyword | URL query string | Bookmarkable and navigable via browser history |
+| Long-lived UI preferences such as theme | User profile or local storage depending on scope | Can be restored across visits |
 
-Đừng chọn nơi lưu chỉ dựa trên sự tiện lợi của framework. Hãy hỏi dữ liệu cần tồn tại bao lâu, ai cần đọc, có cần chia sẻ giữa thiết bị không, có nhạy cảm không và điều gì xảy ra khi nó hết hạn.
+Do not pick a storage location solely based on framework convenience. Ask how long the data needs to exist, who needs to read it, whether it needs to be shared across devices, whether it is sensitive, and what happens when it expires.
 
-## 8. Đồng bộ trạng thái giữa client và server
+## 8. Synchronizing State Between Client and Server
 
-Client thường giữ một bản sao dữ liệu để giao diện phản hồi nhanh. Bản sao đó có thể cũ vì một người dùng khác đã cập nhật dữ liệu hoặc một tác vụ nền đã thay đổi trạng thái.
+The client often keeps a copy of data so the UI stays responsive. That copy can become stale because another user updated the data or a background job changed the state.
 
-Một số nguyên tắc đồng bộ:
+Some synchronization principles:
 
-- Server là nguồn sự thật cho trạng thái nghiệp vụ.
-- UI có thể dùng optimistic update để phản hồi nhanh, nhưng cần hoàn tác hoặc làm mới nếu server từ chối.
-- Dùng version, ETag hoặc timestamp để phát hiện dữ liệu đã thay đổi nếu hợp đồng hỗ trợ.
-- Sau thao tác quan trọng, cập nhật UI từ response đã được server xác nhận.
-- Với dữ liệu thay đổi liên tục, dùng polling, Server-Sent Events hoặc WebSocket theo yêu cầu; vẫn cần xác minh trạng thái cuối cùng ở server.
-- Không giả định session hoặc local storage của một tab luôn đồng bộ với tab khác.
+- The server is the source of truth for business state.
+- The UI may use optimistic updates for fast feedback, but must revert or refresh if the server rejects the change.
+- Use version, ETag, or timestamp to detect changed data if the contract supports it.
+- After critical operations, update the UI from the server-confirmed response.
+- For continuously changing data, use polling, Server-Sent Events, or WebSocket as required; final state still needs server verification.
+- Do not assume one tab's session or local storage is always synchronized with another tab.
 
-Ví dụ optimistic update cho nút yêu thích có thể đổi biểu tượng ngay, sau đó gửi request. Nếu server trả lỗi, UI khôi phục giá trị cũ và hiển thị thông báo. Với thanh toán hoặc chuyển tiền, không nên hiển thị trạng thái hoàn tất trước khi server xác nhận.
+For example, an optimistic update on a favorite button can flip the icon immediately, then send the request. If the server returns an error, the UI restores the old value and displays a message. For payments or fund transfers, do not display a completed state before the server confirms it.
 
-## 9. Nhiều tab, nhiều thiết bị và ứng dụng chạy nhiều instance
+## 9. Multiple Tabs, Multiple Devices, and Multi-Instance Applications
 
-Trạng thái session và UI có thể phát sinh tình huống cạnh tranh:
+Session and UI state can run into race conditions:
 
-- Người dùng mở hai tab và chỉnh sửa cùng một draft.
-- Hai request từ cùng session đến hai instance ứng dụng khác nhau.
-- Session bị thu hồi trong khi một request đang chạy.
-- Một thiết bị cập nhật đơn hàng, thiết bị khác vẫn hiển thị trạng thái cũ.
+- A user opens two tabs and edits the same draft.
+- Two requests from the same session hit two different application instances.
+- The session is revoked while a request is in flight.
+- One device updates an order while another device still displays the old status.
 
-Với hệ thống nhiều instance, không nên mặc định dữ liệu session trong bộ nhớ một máy sẽ có sẵn ở máy khác. Có thể dùng session store dùng chung hoặc cơ chế định tuyến phù hợp; cần đánh giá khả năng chịu lỗi và tính nhất quán.
+In a multi-instance system, do not assume session data in one machine's memory will be available on another machine. A shared session store or appropriate routing mechanism can be used; fault tolerance and consistency must be evaluated.
 
-Đối với draft nhiều tab, có thể dùng draft ID riêng cho mỗi quy trình thay vì một thuộc tính session duy nhất bị ghi đè. Với cập nhật nghiệp vụ, dùng optimistic locking hoặc cơ chế xung đột để tránh một tab ghi đè dữ liệu mới của tab khác.
+For multi-tab drafts, a separate draft ID per flow can be used instead of a single session attribute that gets overwritten. For business updates, use optimistic locking or a conflict mechanism to prevent one tab from overwriting newer data from another tab.
 
-Sticky session có thể giữ request của một client trên cùng instance, nhưng không thay thế thiết kế session store có khả năng phục hồi khi instance bị lỗi hoặc triển khai lại.
+Sticky sessions can keep a client's requests on the same instance, but they do not replace designing a resilient session store when an instance fails or redeploys.
 
-## 10. Bảo mật và quyền sở hữu trạng thái
+## 10. Security and State Ownership
 
-Phân loại trạng thái cũng là cách xác định dữ liệu nào đáng tin cậy và ai được phép thay đổi nó.
+Classifying state is also a way to identify which data is trusted and who is allowed to modify it.
 
-- Không nhận `businessStatus`, `role`, `ownerId` hoặc `isAdmin` từ client như giá trị có thẩm quyền.
-- Không tin dữ liệu UI state hoặc local storage để quyết định quyền truy cập.
-- Không xem session identifier là dữ liệu có thể đưa vào log hoặc URL.
-- Gắn draft với người dùng hoặc phiên phù hợp; kiểm tra quyền khi đọc và hoàn tất draft.
-- Xóa hoặc hết hạn dữ liệu tạm theo chính sách, đặc biệt nếu chứa thông tin cá nhân.
-- Dùng CSRF protection khi session được xác thực bằng cookie và request thay đổi trạng thái.
-- Kiểm tra quyền trên từng tài nguyên ở phía máy chủ, kể cả khi UI đã ẩn hành động.
+- Do not accept `businessStatus`, `role`, `ownerId`, or `isAdmin` from the client as authoritative values.
+- Do not trust UI state or local storage data to make access control decisions.
+- Do not treat a session identifier as data that can be placed in logs or URLs.
+- Bind drafts to the appropriate user or session; check permissions when reading and completing the draft.
+- Delete or expire temporary data according to policy, especially if it contains personal information.
+- Use CSRF protection when sessions are authenticated via cookies and requests modify state.
+- Enforce per-resource authorization on the server side, even if the UI already hides the action.
 
-Một session hợp lệ chỉ chứng minh request thuộc một phiên đã xác thực theo cơ chế ứng dụng; nó không tự động chứng minh người dùng được phép sửa mọi đơn hàng hoặc tài khoản.
+A valid session only proves that the request belongs to an authenticated session under the application's mechanism; it does not automatically prove the user is permitted to modify every order or account.
 
-## 11. Kiểm thử trạng thái và vòng đời
+## 11. Testing State and Lifecycle
 
-Mỗi nhóm trạng thái cần loại kiểm thử phù hợp:
+Each state group requires appropriate types of tests:
 
-| Phạm vi | Trường hợp cần kiểm tra | Kết quả mong đợi |
+| Scope | Cases to Test | Expected Outcome |
 |---|---|---|
-| Business state | Chuyển trạng thái hợp lệ và không hợp lệ | Chỉ chuyển đổi được phép; bất biến được bảo vệ |
-| Business state | Hai request cập nhật đồng thời | Không ghi đè trạng thái mới hoặc xử lý trùng ngoài ý muốn |
-| Session state | Request tiếp theo gửi đúng session cookie | Khôi phục đúng ngữ cảnh của phiên |
-| Session state | Hết hạn, đăng xuất hoặc thu hồi | Dữ liệu phiên không còn được sử dụng; dữ liệu nghiệp vụ vẫn tồn tại |
-| Session state | Nhiều tab cập nhật draft | Có quy tắc merge hoặc phát hiện xung đột rõ ràng |
-| UI state | Loading, success, empty và error | View hiển thị đúng trạng thái cho từng kết quả |
-| UI state | Tải lại trang hoặc dùng back/forward | Trạng thái cần khôi phục được lấy từ URL hoặc nguồn đã chọn |
-| Security | Client sửa trường trạng thái hoặc quyền | Server từ chối hoặc bỏ qua dữ liệu không được phép |
-| Integration | Session hết hạn giữa quy trình | Người dùng được yêu cầu xác thực lại; thao tác không tạo dữ liệu dở dang |
+| Business state | Valid and invalid state transitions | Only permitted transitions occur; invariants are preserved |
+| Business state | Two concurrent update requests | Newer state is not overwritten and unintended duplicate processing does not occur |
+| Session state | Subsequent request sends the correct session cookie | Session context is properly restored |
+| Session state | Expiration, logout, or revocation | Session data is no longer usable; business data remains intact |
+| Session state | Multiple tabs updating a draft | Clear merge rules or conflict detection exist |
+| UI state | Loading, success, empty, and error | View renders the correct state for each outcome |
+| UI state | Page reload or Back/Forward navigation | Restorable state is retrieved from the URL or chosen source |
+| Security | Client tampers with status or permission fields | Server rejects or ignores unauthorized data |
+| Integration | Session expires mid-flow | User is prompted to re-authenticate; operation leaves no partial corrupt data |
 
-Unit test cho Domain Model không cần khởi chạy web server. Session test cần xác minh cookie và vòng đời phiên. UI test cần xác minh cách render và tương tác. Integration test kiểm tra các ranh giới phối hợp với nhau.
+Unit tests for the Domain Model do not require starting a web server. Session tests need to verify cookies and session lifecycle. UI tests need to verify rendering and interactions. Integration tests verify the boundaries working together.
 
-## 12. Các lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-1. **Lưu trạng thái nghiệp vụ duy nhất trong session:** khi session hết hạn, dữ liệu quan trọng có thể mất.
-2. **Để client tự gửi trạng thái cuối:** người dùng có thể sửa request để bỏ qua quy tắc chuyển trạng thái.
-3. **Đưa UI state vào Domain Model:** các thuộc tính như `modalOpen` hoặc `activeTab` làm nhiễu mô hình nghiệp vụ.
-4. **Dùng session cho mọi thứ:** session phình to, khó mở rộng nhiều instance và dễ giữ dữ liệu nhạy cảm quá lâu.
-5. **Coi UI state là nguồn sự thật:** giao diện có thể hiển thị trạng thái cũ hoặc bị người dùng sửa.
-6. **Không xử lý nhiều tab:** một tiến trình có thể ghi đè draft của tiến trình khác.
-7. **Không định nghĩa thời hạn dữ liệu tạm:** draft và dữ liệu phiên tồn tại lâu hơn cần thiết.
-8. **Đồng bộ lạc quan không có rollback:** UI báo thành công dù server từ chối hoặc request thất bại.
-9. **Không bảo vệ chuyển trạng thái đồng thời:** hai request có thể cùng vượt qua kiểm tra dựa trên trạng thái cũ.
+1. **Storing business state exclusively in the session:** when the session expires, critical data can be lost.
+2. **Letting the client send the final state:** users can tamper with the request to bypass state transition rules.
+3. **Putting UI state into the Domain Model:** attributes like `modalOpen` or `activeTab` pollute the business model.
+4. **Using the session for everything:** the session bloats, becomes hard to scale across instances, and easily retains sensitive data too long.
+5. **Treating UI state as the source of truth:** the UI may display stale state or be tampered with by the user.
+6. **Not handling multiple tabs:** one workflow can overwrite another's draft.
+7. **Not defining expiration for temporary data:** drafts and session data persist longer than necessary.
+8. **Optimistic sync without rollback:** the UI reports success even though the server rejected or failed the request.
+9. **Not protecting concurrent state transitions:** two requests can both pass checks based on stale state.
 
-## 13. Quy trình phân loại một trạng thái mới
+## 13. Process for Classifying a New State
 
-Khi thêm một trường trạng thái, hãy trả lời lần lượt:
+When adding a new state field, answer in order:
 
-1. Nó mô tả sự thật nghiệp vụ, ngữ cảnh phiên hay cách hiển thị?
-2. Thành phần nào có quyền quyết định giá trị?
-3. Giá trị cần tồn tại trong bao lâu?
-4. Có cần khôi phục sau khi đóng trình duyệt, đăng xuất hoặc khởi động lại server không?
-5. Có cần chia sẻ giữa tab, thiết bị hoặc người dùng khác không?
-6. Dữ liệu có nhạy cảm hoặc ảnh hưởng đến quyền truy cập không?
-7. Điều gì xảy ra nếu giá trị bị cũ, bị sửa hoặc mất?
-8. Cần kiểm thử chuyển đổi, hết hạn, đồng bộ hay phân quyền ở lớp nào?
+1. Does it describe business truth, session context, or presentation behavior?
+2. Which component has authority to decide the value?
+3. How long does the value need to persist?
+4. Does it need to be restored after closing the browser, logging out, or restarting the server?
+5. Does it need to be shared across tabs, devices, or other users?
+6. Is the data sensitive or does it affect access permissions?
+7. What happens if the value is stale, tampered with, or lost?
+8. At which layer do transitions, expiration, synchronization, or authorization need to be tested?
 
-Ví dụ, `order.status` là trạng thái nghiệp vụ; `checkoutDraftId` có thể thuộc session/workflow; `isPaymentDialogOpen` là UI state. Nếu muốn người dùng tiếp tục checkout sau nhiều ngày hoặc trên thiết bị khác, draft có thể cần trở thành một tài nguyên bền vững có quyền sở hữu và thời hạn rõ ràng, thay vì chỉ nằm trong HTTP session.
+For example, `order.status` is business state; `checkoutDraftId` may belong to session/workflow; `isPaymentDialogOpen` is UI state. If you want users to resume checkout after several days or on another device, the draft may need to become a persistent resource with clear ownership and expiration, rather than living only in an HTTP session.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trạng thái nghiệp vụ, trạng thái phiên làm việc và trạng thái giao diện phục vụ ba mục đích khác nhau. Business State phản ánh tiến trình có ý nghĩa đối với miền nghiệp vụ và cần được bảo vệ, lưu trữ theo vòng đời của tài nguyên. Session State duy trì ngữ cảnh tạm giữa các request và có thể hết hạn. UI State điều khiển cách View hiển thị và tương tác, thường tồn tại trong phạm vi component hoặc trang.
+Business state, session state, and UI state serve three distinct purposes. Business State reflects progress meaningful to the business domain and must be protected and persisted according to the resource's lifecycle. Session State maintains temporary context across requests and can expire. UI State controls how the View renders and interacts, typically living within the scope of a component or page.
 
-Hãy xác định nguồn sự thật, chủ sở hữu, vòng đời và yêu cầu bảo mật trước khi chọn nơi lưu. Server phải kiểm tra mọi thay đổi nghiệp vụ; session chỉ giữ ngữ cảnh cần thiết; UI state không được dùng làm bằng chứng phân quyền hoặc kết quả giao dịch. Phân tách đúng ba nhóm giúp ứng dụng MVC dễ mở rộng, khôi phục và kiểm thử hơn.
+Determine the source of truth, owner, lifecycle, and security requirements before choosing a storage location. The server must validate all business changes; the session should hold only necessary context; UI state must not be used as proof of authorization or transaction outcomes. Properly separating these three groups makes an MVC application easier to scale, recover, and test.

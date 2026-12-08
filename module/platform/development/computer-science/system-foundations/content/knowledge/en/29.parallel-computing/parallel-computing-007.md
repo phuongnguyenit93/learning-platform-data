@@ -1,195 +1,195 @@
-# Chi phí truyền dữ liệu, đồng bộ và hợp nhất kết quả
+# Costs of Data Transfer, Synchronization, and Result Aggregation
 
-## 1. Vì sao chương trình song song không tự động chạy nhanh hơn?
+## 1. Why Don't Parallel Programs Automatically Run Faster?
 
-Chia một công việc cho nhiều lõi hoặc nhiều máy có thể rút ngắn thời gian tính toán. Nhưng các phần việc thường cần trao đổi dữ liệu, chờ nhau và kết hợp kết quả. Nếu chi phí phối hợp lớn, chương trình dùng nhiều bộ xử lý vẫn có thể chậm hơn phiên bản tuần tự.
+Splitting a job across multiple cores or multiple machines can shorten computation time. However, those parts typically need to exchange data, wait for one another, and combine results. If coordination costs are high, a multi-processor program can still run slower than its sequential counterpart.
 
-Một chương trình song song thường phải trả ba nhóm chi phí:
+A parallel program typically pays three categories of cost:
 
-- **Truyền dữ liệu (communication):** di chuyển dữ liệu giữa lõi CPU, vùng nhớ, socket hoặc máy tính.
-- **Đồng bộ (synchronization):** phối hợp thứ tự thực thi, bảo vệ trạng thái dùng chung và chờ các phần việc liên quan.
-- **Hợp nhất kết quả (result aggregation):** kết hợp các kết quả cục bộ thành kết quả cuối cùng hoặc phân phối kết quả cho các bên cần dùng.
+- **Communication (data transfer):** moving data between CPU cores, memory regions, sockets, or machines.
+- **Synchronization:** coordinating execution order, protecting shared state, and waiting for related work.
+- **Result aggregation:** combining local results into a final output or distributing results to consumers.
 
-Các chi phí này xuất hiện ở cả hệ thống đa lõi dùng bộ nhớ chung lẫn cụm máy dùng bộ nhớ phân tán. Trên máy đa lõi, dữ liệu có thể phải di chuyển giữa cache và các socket NUMA; trên cụm máy, dữ liệu có thể đi qua mạng với độ trễ lớn hơn nhiều.
+These costs arise in both shared-memory multicore systems and distributed-memory clusters. On a multicore machine, data may have to move across caches and NUMA sockets; on a cluster, data may cross a network at far higher latency.
 
-Thiết kế song song tốt vì vậy không chỉ tối đa hóa số luồng. Nó cần giảm lượng dữ liệu phải di chuyển, hạn chế các điểm đồng bộ toàn cục, chia việc cân bằng và chọn cách hợp nhất phù hợp với cấu trúc kết quả.
+Good parallel design therefore goes beyond maximizing thread counts. It minimizes data movement, limits global synchronization points, balances work, and matches aggregation strategies to the output structure.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối kiến trúc đa lõi, cache coherence, bộ nhớ NUMA, luồng, mạng, hệ phân tán và phân tích hiệu năng.
+In **Computer Science System Foundations**, this topic connects multicore architecture, cache coherence, NUMA memory, threads, networking, distributed systems, and performance analysis.
 
-## 2. Mô hình thời gian thực thi song song
+## 2. Parallel Execution Time Model
 
-Một mô hình gần đúng để phân tích thời gian chạy trên \(p\) bộ xử lý là:
+An approximate model for analyzing runtime across \(p\) processors is:
 
 \[
 T_p \approx T_{\text{compute}} + T_{\text{comm}} +
 T_{\text{sync}} + T_{\text{imbalance}} + T_{\text{serial}}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{\text{compute}}\): thời gian thực hiện phần tính toán được chia cho các bộ xử lý.
-- \(T_{\text{comm}}\): thời gian truyền dữ liệu và trao đổi thông điệp.
-- \(T_{\text{sync}}\): thời gian chờ barrier, khóa, atomic hoặc các điểm phối hợp.
-- \(T_{\text{imbalance}}\): thời gian bị lãng phí vì một số bộ xử lý hết việc sớm và phải chờ phần chậm nhất.
-- \(T_{\text{serial}}\): phần công việc không thể hoặc chưa được song song hóa.
+- \(T_{\text{compute}}\): time spent performing computation divided across processors.
+- \(T_{\text{comm}}\): time spent transferring data and exchanging messages.
+- \(T_{\text{sync}}\): time spent waiting on barriers, locks, atomics, or coordination points.
+- \(T_{\text{imbalance}}\): time wasted when some processors finish early and wait on the slowest part.
+- \(T_{\text{serial}}\): work that cannot be or has not been parallelized.
 
-Đây là mô hình tư duy. Trong thực tế, một số thao tác tính toán và truyền dữ liệu có thể chồng lấp, cache có thể che giấu một phần độ trễ, còn contention làm các thành phần tương tác với nhau. Vì vậy không phải lúc nào cũng cộng được các đại lượng độc lập một cách chính xác.
+This is a mental model. In practice, some computation and data transfer can overlap, caches can hide some latency, and contention causes components to interact. Therefore, terms cannot always be summed independently with exact precision.
 
-Mục tiêu của phân tích là tìm phần chi phí đang chi phối thời gian chạy. Tăng số lõi chỉ giúp nếu phần tính toán có thể chia nhỏ đủ nhiều và chi phí phối hợp không tăng nhanh hơn lợi ích.
+The goal of analysis is finding which cost dominates runtime. Adding cores helps only if computation can be subdivided further without coordination overhead outgrowing the gains.
 
-## 3. Độ trễ và băng thông của truyền dữ liệu
+## 3. Data Transfer Latency and Bandwidth
 
-Hai đại lượng quan trọng khi truyền dữ liệu là:
+Two key quantities in data transfer are:
 
-- **Latency (độ trễ):** thời gian cần để một thao tác truyền bắt đầu có kết quả hoặc một thông điệp đến đích.
-- **Bandwidth (băng thông):** lượng dữ liệu có thể truyền trong một đơn vị thời gian.
+- **Latency:** time required for a transfer to begin yielding results or for a message to reach its destination.
+- **Bandwidth:** volume of data that can be transmitted per unit time.
 
-Một mô hình đơn giản cho thời gian gửi thông điệp kích thước \(n\) byte:
+A simple model for sending a message of size \(n\) bytes:
 
 \[
 T_{\text{message}} \approx \alpha + \beta n
 \]
 
-Trong đó:
+Where:
 
-- \(\alpha\) là chi phí độ trễ cố định của một lần truyền.
-- \(\beta\) là thời gian truyền trên mỗi byte, thường xấp xỉ nghịch đảo băng thông hiệu dụng.
-- \(n\) là số byte được truyền.
+- \(\alpha\) is the fixed latency cost per transfer.
+- \(\beta\) is the transfer time per byte, roughly the inverse of effective bandwidth.
+- \(n\) is the number of bytes transmitted.
 
-Mô hình này thường được gọi là mô hình latency-bandwidth hoặc alpha-beta. Nó chưa tính đầy đủ chi phí đóng gói, sao chép bộ đệm, tranh chấp mạng, định tuyến, hàng đợi và giao thức.
+This is commonly called the latency-bandwidth or alpha-beta model. It omits full costs of packing, buffer copies, network contention, routing, queuing, and protocol handling.
 
-Ví dụ, gửi 8 byte và gửi 8 MiB đều phải trả một phần latency. Với thông điệp rất nhỏ, \(\alpha\) có thể chiếm phần lớn thời gian. Với thông điệp lớn, thành phần \(\beta n\) thường quan trọng hơn.
+For example, sending 8 bytes and sending 8 MiB both pay a latency term. For tiny messages, \(\alpha\) dominates runtime. For large messages, the \(\beta n\) term usually dominates.
 
-Hệ quả thiết kế:
+Design implications:
 
-- Nhiều thông điệp nhỏ có thể đắt hơn một số ít thông điệp lớn dù tổng số byte bằng nhau.
-- Gom dữ liệu thành batch có thể giảm số lần trả latency.
-- Gom quá nhiều có thể tăng bộ nhớ đệm, thời gian chờ gom đủ dữ liệu và độ trễ đầu-cuối.
-- Truyền dữ liệu không cần thiết vẫn tốn băng thông và thời gian xử lý ở cả hai đầu.
+- Many small messages can cost far more than a few large messages even for the same total byte count.
+- Batching data reduces how often latency is paid.
+- Excessive batching increases buffer memory, batch-assembly wait time, and end-to-end latency.
+- Unnecessary data transfers still burn bandwidth and CPU time at both ends.
 
-## 4. Truyền dữ liệu trong bộ nhớ chung
+## 4. Data Transfer in Shared Memory
 
-Trên một máy đa lõi, các luồng thường chia sẻ không gian địa chỉ. Việc truyền dữ liệu có thể diễn ra qua vùng nhớ chung, nhưng không có nghĩa dữ liệu luôn được mọi lõi truy cập với chi phí như nhau.
+On a multicore machine, threads generally share an address space. Transfers can occur through shared memory, yet data is not accessed by every core at equal cost.
 
-Khi một lõi ghi vào cache line mà lõi khác đang giữ bản sao, giao thức cache coherence phải phối hợp trạng thái các bản sao. Cache line có thể được chuyển quyền sở hữu giữa các lõi. Nếu nhiều lõi liên tục ghi cùng một vị trí, chi phí coherence có thể lớn hơn phép tính thực tế.
+When one core writes to a cache line held by another core, the cache coherence protocol must coordinate copy states. Cache-line ownership may migrate between cores. If multiple cores repeatedly write to the same location, coherence overhead can exceed the actual arithmetic.
 
-Các nguồn chi phí phổ biến:
+Common cost sources:
 
-- Cache miss và truy cập RAM.
-- Cache line phải di chuyển giữa các lõi.
-- False sharing khi biến độc lập nằm cùng cache line.
-- Tranh chấp trên một bộ đếm hoặc cấu trúc dùng chung.
-- Truy cập bộ nhớ từ xa trong hệ thống NUMA.
+- Cache misses and DRAM accesses.
+- Cache lines bouncing between cores.
+- False sharing when independent variables share a cache line.
+- Contention on a shared counter or structure.
+- Remote memory accesses in NUMA systems.
 
-Ví dụ, tám luồng cùng tăng một biến atomic toàn cục có thể tranh chấp trên cùng cache line. Mỗi lần tăng rất nhỏ, nhưng việc chuyển quyền sở hữu cache line có thể trở thành bottleneck.
+For instance, eight threads incrementing a single global atomic counter contend on the same cache line. Each increment is tiny, yet bouncing cache-line ownership becomes a bottleneck.
 
-Một cách thường hiệu quả hơn là mỗi luồng cập nhật bộ đếm cục bộ, sau đó hợp nhất các bộ đếm khi kết thúc. Cách này giảm số lần ghi vào một vị trí dùng chung.
+A usually better approach is having each thread update a local counter and merging counters at the end. This reduces writes to a shared location.
 
-## 5. Truyền dữ liệu trong bộ nhớ phân tán
+## 5. Data Transfer in Distributed Memory
 
-Trong cụm máy, mỗi tiến trình thường có vùng nhớ riêng. Một tiến trình không thể đọc trực tiếp biến trong bộ nhớ của tiến trình khác; dữ liệu phải được gửi qua cơ chế giao tiếp như MPI hoặc mạng.
+In a cluster, each process typically has private memory. One process cannot directly read variables in another process's memory; data must be sent via communication mechanisms such as MPI or networking.
 
-Một thông điệp thường cần:
+Sending a message typically requires:
 
-1. Chuẩn bị dữ liệu trong buffer gửi.
-2. Đóng gói hoặc mô tả dữ liệu theo giao diện truyền.
-3. Đưa dữ liệu vào runtime hoặc network stack.
-4. Truyền qua liên kết mạng.
-5. Nhận thông điệp và đặt dữ liệu vào buffer đích.
-6. Kiểm tra trạng thái và tiếp tục tính toán.
+1. Preparing data in a send buffer.
+2. Packing or describing data for the transport interface.
+3. Passing data to the runtime or network stack.
+4. Transmitting across the network link.
+5. Receiving the message and placing data into the target buffer.
+6. Checking completion status and resuming computation.
 
-Ngoài latency và bandwidth, còn có chi phí CPU cho serialization, copy, protocol processing, memory allocation và xử lý thông điệp. Nếu dữ liệu nằm trên máy khác, chi phí này thường cao hơn nhiều so với truy cập cache cục bộ.
+Beyond latency and bandwidth, CPU time goes into serialization, copies, protocol processing, memory allocation, and message handling. When data resides on another machine, these costs are far higher than local cache accesses.
 
-MPI cung cấp các thao tác point-to-point như send/receive và các collective như broadcast, reduce, gather. Các API này giúp diễn đạt giao tiếp, nhưng ứng dụng vẫn phải chọn đúng thời điểm, lượng dữ liệu và cấu trúc trao đổi.
+MPI provides point-to-point operations like send/receive and collectives like broadcast, reduce, and gather. These APIs express communication cleanly, yet the application must still choose appropriate timing, data volume, and exchange patterns.
 
-## 6. Granularity: kích thước phần việc
+## 6. Granularity: Work Unit Size
 
-**Granularity (độ hạt)** mô tả kích thước của một đơn vị công việc được giao cho một luồng hoặc một tiến trình.
+**Granularity** describes the size of a unit of work assigned to a thread or process.
 
-- **Fine-grained:** nhiều phần việc nhỏ, mỗi phần hoàn thành nhanh.
-- **Coarse-grained:** ít phần việc lớn, mỗi phần thực hiện lâu hơn.
+- **Fine-grained:** many small work units, each finishing quickly.
+- **Coarse-grained:** fewer large work units, each running longer.
 
-Phần việc quá nhỏ có thể làm chi phí tạo task, lập lịch, truyền thông điệp và đồng bộ lớn hơn thời gian tính toán. Phần việc quá lớn có thể gây mất cân bằng vì một số worker nhận khối lượng nặng hơn hoặc không thể chia nhỏ thêm.
+Overly small units make task creation, scheduling, messaging, and synchronization outweigh computation. Overly large units cause load imbalance when some workers receive heavier workloads or work cannot be subdivided further.
 
-Một nguyên tắc thực dụng là mỗi đơn vị công việc nên chứa đủ tính toán để bù chi phí phối hợp, nhưng vẫn đủ nhỏ để hệ thống phân phối và cân bằng tải.
+A pragmatic rule is that each unit of work should contain enough computation to offset coordination overhead, while remaining small enough to distribute and balance load.
 
-Ví dụ, khi xử lý một mảng có hàng triệu phần tử, chia thành các chunk vài nghìn phần tử thường có chi phí lập lịch thấp hơn việc tạo một task riêng cho từng phần tử. Kích thước chunk tối ưu phụ thuộc số phép tính trên mỗi phần tử, độ trễ bộ nhớ và số worker.
+For example, when processing an array of millions of elements, splitting into chunks of several thousand elements incurs much lower scheduling cost than creating one task per element. Optimal chunk size depends on work per element, memory latency, and worker count.
 
-## 7. Chi phí truyền dữ liệu và quy tắc chia việc
+## 7. Data Transfer Cost and Partitioning Rules
 
-Có thể chia dữ liệu theo nhiều cách:
+Data can be partitioned in several ways:
 
-- **Block partitioning:** mỗi worker nhận một đoạn liên tiếp.
-- **Cyclic partitioning:** các phần tử được phân phối luân phiên giữa worker.
-- **Block-cyclic:** chia thành block rồi phân phối luân phiên các block.
-- **Domain decomposition:** chia miền dữ liệu thành các vùng không gian hoặc lưới.
-- **Task decomposition:** chia theo tác vụ hoặc công việc độc lập thay vì theo đoạn dữ liệu.
+- **Block partitioning:** each worker gets a contiguous segment.
+- **Cyclic partitioning:** elements are distributed round-robin across workers.
+- **Block-cyclic:** split into blocks, then distribute blocks round-robin.
+- **Domain decomposition:** split a data domain into spatial or grid regions.
+- **Task decomposition:** split by independent jobs or steps rather than data slices.
 
-Block partitioning thường tận dụng locality tốt khi dữ liệu liên tiếp trong bộ nhớ và khối lượng công việc gần đồng đều. Cyclic hoặc block-cyclic có thể cân bằng tốt hơn khi chi phí xử lý thay đổi theo vị trí phần tử, nhưng có thể làm truy cập bộ nhớ kém tuần tự.
+Block partitioning usually leverages locality well when data is contiguous in memory and work is fairly uniform. Cyclic or block-cyclic balances better when processing cost varies with element position, at the expense of less sequential memory access.
 
-Với mô phỏng lưới, mỗi worker có thể sở hữu một vùng ô và cần trao đổi **halo/ghost cells** ở biên với các vùng lân cận. Kích thước vùng biên so với vùng tính toán quyết định tỷ lệ truyền dữ liệu.
+In grid simulations, each worker owns a cell region and must exchange **halo/ghost cells** along boundaries with neighboring regions. Boundary size relative to interior compute volume determines the communication ratio.
 
-## 8. Tỷ lệ tính toán trên truyền dữ liệu
+## 8. Computation-to-Communication Ratio
 
-Một chỉ số hữu ích là **communication-to-computation ratio** hoặc tỷ lệ byte truyền trên lượng công việc tính toán. Tên và cách đo có thể khác nhau giữa lĩnh vực, nhưng câu hỏi cốt lõi là: mỗi đơn vị tính toán cần di chuyển bao nhiêu dữ liệu?
+A useful metric is the **communication-to-computation ratio**, or bytes moved per unit of computation. Terminology and measurement conventions vary by domain, yet the core question remains: how much data must move per unit of work?
 
-Với bài toán lưới ba chiều, nếu chia miền thành các khối lớn, phần dữ liệu nội bộ tăng theo thể tích còn halo tăng theo diện tích bề mặt. Khối càng lớn thì tỷ lệ bề mặt trên thể tích thường càng nhỏ, giúp giảm chi phí trao đổi tương đối.
+In a 3D grid problem, dividing a domain into large blocks causes interior data to grow with volume while halo exchange grows with surface area. Larger blocks yield smaller surface-to-volume ratios, lowering relative exchange cost.
 
-Ví dụ, một miền hình lập phương cạnh \(L\) có thể tích tỷ lệ \(L^3\), trong khi diện tích biên tỷ lệ \(L^2\). Khi L tăng, tỷ lệ biên/thể tích giảm xấp xỉ theo \(1/L\).
+For example, a cubic subdomain of side \(L\) has volume proportional to \(L^3\) and boundary area proportional to \(L^2\). As L grows, the boundary-to-volume ratio drops roughly as \(1/L\).
 
-Điều này giải thích vì sao chia bài toán thành quá nhiều miền nhỏ có thể làm lượng halo trao đổi tăng đáng kể so với công việc nội bộ.
+This explains why slicing a problem into too many tiny subdomains inflates halo exchange volume relative to interior computation.
 
-## 9. Đồng bộ là gì?
+## 9. What Is Synchronization?
 
-**Synchronization (đồng bộ)** là việc phối hợp các luồng hoặc tiến trình để bảo đảm thứ tự, quyền truy cập và thời điểm thực hiện phù hợp.
+**Synchronization** is coordinating threads or processes to ensure proper execution order, access rights, and timing.
 
-Các lý do cần đồng bộ:
+Reasons synchronization is needed:
 
-- Tránh nhiều luồng ghi đè dữ liệu của nhau.
-- Bảo vệ invariant của cấu trúc dùng chung.
-- Bảo đảm dữ liệu được công bố trước khi luồng khác đọc.
-- Chờ tất cả phần việc hoàn tất trước bước tiếp theo.
-- Phối hợp producer và consumer.
-- Bảo đảm thứ tự của các giai đoạn trong thuật toán.
+- Prevent multiple threads from overwriting each other's data.
+- Preserve invariants of shared structures.
+- Ensure data is published before another thread reads it.
+- Wait for all parts to finish before the next step.
+- Coordinate producers and consumers.
+- Enforce stage ordering in an algorithm.
 
-Đồng bộ có thể đúng về mặt logic nhưng vẫn đắt. Mỗi điểm đồng bộ có thể khiến luồng phải chờ, thực hiện atomic operation, chuyển trạng thái cache hoặc đánh thức worker khác.
+Synchronization can be logically right yet still expensive. Every synchronization point can stall threads, execute atomic operations, change cache states, or wake sleeping workers.
 
-Không nên thêm barrier ở mọi chỗ để “cho chắc”. Hãy xác định quan hệ dữ liệu nào thực sự cần bảo đảm và dùng primitive nhỏ nhất đáp ứng được yêu cầu.
+Avoid sprinkling barriers everywhere "just to be safe." Identify which data dependencies genuinely require enforcement and use the lightest primitive that meets the requirement.
 
-## 10. Barrier và chi phí chờ phần chậm nhất
+## 10. Barriers and the Cost of Waiting for the Slowest Part
 
-**Barrier** là điểm mà tất cả thành viên trong một nhóm phải đến trước khi bất kỳ thành viên nào được phép đi tiếp.
+A **barrier** is a point that every member of a group must reach before any member may proceed.
 
 ~~~mermaid
 sequenceDiagram
     participant T1 as Worker 1
     participant T2 as Worker 2
     participant T3 as Worker 3
-    T1->>T1: Hoàn thành phần việc
-    T1->>T1: Chờ tại barrier
-    T2->>T2: Hoàn thành phần việc
-    T2->>T2: Chờ tại barrier
-    T3->>T3: Hoàn thành phần việc chậm nhất
-    T3-->>T1: Giải phóng barrier
-    T3-->>T2: Giải phóng barrier
-    T3->>T3: Tiếp tục pha tiếp theo
+    T1->>T1: Finish local work
+    T1->>T1: Wait at barrier
+    T2->>T2: Finish local work
+    T2->>T2: Wait at barrier
+    T3->>T3: Finish slowest work
+    T3-->>T1: Release barrier
+    T3-->>T2: Release barrier
+    T3->>T3: Continue to next phase
 ~~~
 
-Thời gian chờ tại barrier phụ thuộc worker đến cuối cùng. Nếu một worker xử lý 10 ms và worker khác xử lý 30 ms, nhóm không thể bắt đầu pha kế tiếp trước khi worker chậm hoàn tất.
+Barrier wait time depends on the last worker to arrive. If one worker takes 10 ms and another takes 30 ms, the group cannot enter the next phase until the slow worker finishes.
 
-Barrier còn có chi phí triển khai: cập nhật bộ đếm, atomic operation, cache coherence, đánh thức luồng hoặc trao đổi thông điệp trong cụm máy. Với barrier toàn cục lặp lại nhiều lần, chi phí có thể tăng đáng kể khi số worker tăng.
+Barriers also carry implementation overhead: updating counters, atomics, cache coherence, waking threads, or exchanging cluster messages. With frequent global barriers, overhead grows significantly as worker count scales.
 
-Nếu các phần việc không cần chờ nhau, có thể bỏ barrier hoặc dùng đồng bộ theo từng nhóm nhỏ. Nhưng chỉ bỏ barrier khi không có phụ thuộc dữ liệu giữa các pha.
+If parts do not need to wait on each other, remove barriers or synchronize smaller subgroups. Only remove barriers when no data dependency exists between phases.
 
-## 11. Mutex, atomic và critical section
+## 11. Mutexes, Atomics, and Critical Sections
 
-Một **critical section** là đoạn mã truy cập trạng thái dùng chung cần được bảo vệ.
+A **critical section** is a code segment accessing shared state that must be protected.
 
-- **Mutex/lock:** cho phép một luồng giữ quyền truy cập độc quyền trong một thời điểm.
-- **Atomic operation:** cập nhật một đối tượng nguyên tử theo memory order xác định.
-- **Critical directive/region:** cơ chế ngôn ngữ hoặc runtime để bảo vệ đoạn mã, thường được hiện thực bằng lock hoặc primitive tương đương.
+- **Mutex/lock:** grants exclusive access to one thread at a time.
+- **Atomic operation:** updates an object atomically under a specified memory order.
+- **Critical directive/region:** a language or runtime construct protecting a block, typically implemented using locks or equivalent primitives.
 
-Ví dụ OpenMP:
+OpenMP example:
 
 ~~~cpp
 long long total = 0;
@@ -205,9 +205,9 @@ long long total = 0;
 }
 ~~~
 
-Mỗi luồng tính tổng cục bộ rồi vào critical để cộng vào total. Cách này đúng nếu vùng critical được runtime bảo vệ, nhưng mọi luồng vẫn phải lần lượt giành quyền cập nhật một biến chung.
+Each thread computes a local sum and enters the critical region to add to total. This is correct when protected by the runtime, though threads still take turns updating one shared variable.
 
-Một cách khác là dùng reduction, để runtime quản lý các giá trị cục bộ và hợp nhất chúng theo cơ chế phù hợp:
+An alternative is reduction, letting the runtime manage private copies and merge them appropriately:
 
 ~~~cpp
 long long total = 0;
@@ -218,13 +218,13 @@ for (long long i = 0; i < count; ++i) {
 }
 ~~~
 
-Reduction thường tránh được việc tất cả luồng ghi liên tục vào cùng một biến trong vòng lặp. Tuy nhiên, cách hiện thực và thứ tự kết hợp phụ thuộc compiler/runtime; với số thực dấu phẩy động, kết quả có thể khác phép cộng tuần tự do thứ tự cộng thay đổi.
+Reduction avoids having every thread repeatedly write to the same variable inside the loop. However, implementation and association order depend on compiler/runtime; for floating-point numbers, results may differ from sequential addition as summation order changes.
 
-## 12. Race condition và chi phí sửa lỗi bằng đồng bộ
+## 12. Race Conditions and the Cost of Synchronization Fixes
 
-Nếu hai luồng cùng cập nhật một biến thường mà không có đồng bộ, chương trình có thể có data race. Trong C++, data race trên đối tượng không atomic dẫn đến undefined behavior.
+If two threads update an ordinary variable without synchronization, a data race can occur. In C++, a data race on a non-atomic object causes undefined behavior.
 
-Ví dụ:
+Example:
 
 ~~~cpp
 int counter = 0;
@@ -235,7 +235,7 @@ for (int i = 0; i < 100000; ++i) {
 }
 ~~~
 
-Nhiều luồng thực hiện read-modify-write trên counter, nên kết quả không được bảo đảm. Có thể sửa bằng atomic hoặc reduction:
+Multiple threads perform read-modify-write on counter, so results are not guaranteed. It can be fixed via atomics or reduction:
 
 ~~~cpp
 int counter = 0;
@@ -246,41 +246,41 @@ for (int i = 0; i < 100000; ++i) {
 }
 ~~~
 
-Đồng bộ giúp bảo vệ tính đúng đắn, nhưng đặt atomic trên từng lần lặp có thể làm giảm tốc độ do contention. Reduction thường phù hợp hơn khi mục tiêu là tổng hợp các giá trị độc lập.
+Synchronization preserves correctness, though putting atomics on every iteration can hurt speed due to contention. Reduction is usually better when aggregating independent values.
 
-## 13. Hợp nhất kết quả (reduction)
+## 13. Result Aggregation (Reduction)
 
-**Reduction** kết hợp nhiều giá trị cục bộ thành một kết quả chung bằng một phép toán như sum, min, max, product, logical AND/OR hoặc phép kết hợp do ứng dụng định nghĩa.
+**Reduction** combines multiple local values into one shared result using an operator such as sum, min, max, product, logical AND/OR, or an application-defined associative combiner.
 
-Ví dụ tính tổng:
+Summation example:
 
 \[
 S = \sum_{i=0}^{N-1} x_i
 \]
 
-Chia mảng thành p phần:
+Split the array into p segments:
 
 \[
 S_j = \sum_{i \in P_j} x_i
 \]
 
-Sau đó:
+Then:
 
 \[
 S = \sum_{j=0}^{p-1} S_j
 \]
 
-Thay vì mỗi phần tử cập nhật một biến toàn cục, mỗi worker tính S_j riêng. Cuối cùng các kết quả nhỏ được kết hợp.
+Instead of updating a global variable per element, each worker computes its private S_j. Finally, those small results are combined.
 
 ~~~mermaid
 flowchart TD
-    D["Dữ liệu đầu vào"]
-    P1["Worker 1: tính S1"]
-    P2["Worker 2: tính S2"]
-    P3["Worker 3: tính S3"]
-    P4["Worker 4: tính S4"]
+    D["Input data"]
+    P1["Worker 1: compute S1"]
+    P2["Worker 2: compute S2"]
+    P3["Worker 3: compute S3"]
+    P4["Worker 4: compute S4"]
     R["Reduction: S = S1 + S2 + S3 + S4"]
-    O["Kết quả cuối"]
+    O["Final result"]
     D --> P1
     D --> P2
     D --> P3
@@ -292,57 +292,57 @@ flowchart TD
     R --> O
 ~~~
 
-Reduction đặc biệt hiệu quả khi mỗi worker tạo ra một lượng kết quả nhỏ so với lượng dữ liệu đầu vào. Ví dụ, đếm số phần tử thỏa điều kiện chỉ cần một số nguyên cục bộ cho mỗi worker, rồi cộng các số đó.
+Reduction is especially effective when each worker produces a tiny result compared to input volume. For example, counting matching elements needs only one local integer per worker, followed by summing those integers.
 
-## 14. Điều kiện để reduction đúng
+## 14. Conditions for Correct Reduction
 
-Phép toán kết hợp nên có tính **kết hợp (associative)**:
+The combining operator should be **associative**:
 
 \[
 (a \oplus b) \oplus c = a \oplus (b \oplus c)
 \]
 
-Tính kết hợp cho phép thay đổi cách nhóm các kết quả mà vẫn giữ kết quả theo đại số.
+Associativity allows regrouping partial results while preserving the algebraic result.
 
-Nếu thứ tự có thể thay đổi, phép toán giao hoán (commutative) cũng hữu ích:
+If execution order can vary, **commutativity** is also helpful:
 
 \[
 a \oplus b = b \oplus a
 \]
 
-Sum số nguyên không tràn, min và max là các ví dụ dễ dùng. Nhưng cộng số nguyên có độ rộng cố định có thể tràn; nếu phép tràn có hành vi không xác định hoặc bị cấm theo ngôn ngữ, không thể bỏ qua vấn đề đó.
+Non-overflowing integer sum, min, and max are straightforward examples. However, fixed-width integer addition can overflow; if overflow is undefined or disallowed by the language, that cannot be ignored.
 
-Phép cộng số thực dấu phẩy động không có tính kết hợp chính xác do làm tròn:
+Floating-point addition is not strictly associative due to rounding:
 
 \[
 (a+b)+c \ne a+(b+c)
 \]
 
-Vì vậy, reduction song song trên floating point có thể cho kết quả khác phép tính tuần tự hoặc khác giữa các lần chạy nếu thứ tự kết hợp thay đổi. Nếu cần kết quả tái lập, cần chọn thuật toán reduction có thứ tự xác định hoặc phương pháp số học phù hợp, đồng thời hiểu chi phí và giới hạn chính xác.
+Consequently, parallel floating-point reductions can differ from sequential results or vary across runs if association order changes. If reproducible outputs are required, use deterministic reduction algorithms or suitable numerical methods while understanding accuracy and cost trade-offs.
 
-## 15. Gather, reduce và all-reduce
+## 15. Gather, Reduce, and Allreduce
 
-Trong môi trường phân tán, các collective operation giúp nhiều tiến trình phối hợp:
+In distributed environments, collective operations help processes coordinate:
 
-| Thao tác | Kết quả |
+| Operation | Result |
 |---|---|
-| Broadcast | Một tiến trình gửi cùng dữ liệu đến mọi tiến trình |
-| Scatter | Một tiến trình phân phối các phần dữ liệu cho các tiến trình |
-| Gather | Thu thập dữ liệu từ nhiều tiến trình về một tiến trình |
-| Allgather | Mọi tiến trình nhận tập dữ liệu được ghép từ tất cả tiến trình |
-| Reduce | Kết hợp giá trị từ nhiều tiến trình và trả kết quả về một tiến trình gốc |
-| Allreduce | Kết hợp giá trị và phân phối kết quả cho mọi tiến trình |
-| Alltoall | Mỗi tiến trình trao đổi một phần dữ liệu với từng tiến trình khác |
+| Broadcast | One process sends the same data to all processes |
+| Scatter | One process distributes distinct data slices to processes |
+| Gather | Collects data from multiple processes onto one root process |
+| Allgather | Every process receives the concatenated data from all processes |
+| Reduce | Combines values across processes and returns the result to one root process |
+| Allreduce | Combines values and distributes the result to every process |
+| Alltoall | Each process exchanges a distinct data slice with every other process |
 
-Reduce phù hợp khi chỉ một tiến trình cần kết quả cuối. Allreduce phù hợp khi mọi tiến trình cần cùng kết quả, ví dụ mỗi bước huấn luyện phân tán cần tổng hợp gradient.
+Reduce fits when only one process needs the final output. Allreduce fits when every process needs the same result, such as aggregating gradients at every step of distributed training.
 
-Allgather có thể tạo dữ liệu đầu ra lớn vì mỗi tiến trình nhận dữ liệu của tất cả tiến trình. Alltoall có thể tạo lượng giao tiếp lớn và gây áp lực lên mạng nếu số tiến trình hoặc kích thước dữ liệu tăng.
+Allgather can produce huge outputs because every process receives data from all others. Alltoall generates heavy communication and stresses networks as process counts or data sizes grow.
 
-Chọn collective theo nơi cần kết quả. Nếu chỉ rank 0 cần kết quả, không nên dùng Allreduce rồi bỏ kết quả ở các rank còn lại.
+Choose collectives based on where results are needed. If only rank 0 needs the result, avoid running Allreduce and discarding results on all other ranks.
 
-## 16. Ví dụ MPI_Reduce
+## 16. MPI_Reduce Example
 
-Ví dụ sau giả định mỗi tiến trình đã tính local_sum từ phần dữ liệu riêng. MPI_Reduce cộng các giá trị và đưa tổng về rank 0:
+The example below assumes each process has computed local_sum from its own partition. MPI_Reduce sums the values and delivers the total to rank 0:
 
 ~~~c
 #include <mpi.h>
@@ -376,202 +376,202 @@ int main(int argc, char **argv) {
 }
 ~~~
 
-Đây là đoạn minh họa phần reduction; hàm compute_local_sum cần được cung cấp bởi chương trình và phải tính trên phần dữ liệu mà tiến trình sở hữu.
+This snippet illustrates the reduction step; compute_local_sum must be supplied by the program and compute over the process's owned data.
 
-MPI_Reduce là collective: mọi tiến trình thuộc communicator phải tham gia lời gọi tương ứng theo đúng thứ tự collective. Nếu một tiến trình bỏ qua hoặc gọi collective khác thứ tự, chương trình có thể deadlock hoặc có hành vi không hợp lệ.
+MPI_Reduce is collective: every process in the communicator must participate in matching calls in the same collective order. If one process skips or calls a different collective out of order, the program can deadlock or exhibit invalid behavior.
 
-Không cần thêm barrier sau MPI_Reduce chỉ để bảo đảm rank 0 có kết quả: khi lời gọi trả về theo ngữ nghĩa của collective, receive buffer ở root đã chứa kết quả. Nếu có yêu cầu đồng bộ khác cho pha tiếp theo, hãy xác định rõ yêu cầu đó.
+There is no need to add a barrier after MPI_Reduce just to ensure rank 0 has the result: by collective semantics, once the call returns, the root's receive buffer holds the result. If another synchronization constraint applies to the next phase, specify that requirement explicitly.
 
-## 17. Chi phí của reduction dạng cây và dạng vòng
+## 17. Cost of Tree and Ring Reductions
 
-Một cách hợp nhất phổ biến là **tree reduction**. Các worker kết hợp kết quả theo từng tầng:
+A common aggregation pattern is **tree reduction**. Workers combine results across levels:
 
 ~~~text
-Tầng 1:   (R0 + R1)       (R2 + R3)
+Level 1:   (R0 + R1)       (R2 + R3)
                 \           /
-Tầng 2:          (R0 + R1 + R2 + R3)
+Level 2:         (R0 + R1 + R2 + R3)
 ~~~
 
-Với p tiến trình, cây cân bằng có khoảng \(\log_2 p\) tầng. Mô hình đơn giản cho thông điệp nhỏ có thể gần:
+With p processes, a balanced binary tree has roughly \(\log_2 p\) levels. A simple latency model for small messages approximates:
 
 \[
 T_{\text{tree}} \approx \alpha \log_2 p
 \]
 
-Nếu mỗi bước truyền thêm n byte, mô hình còn có thành phần băng thông. Chi tiết phụ thuộc thuật toán collective và topology.
+If each step transfers n bytes, the model adds a bandwidth term. Exact details depend on the collective algorithm and network topology.
 
-Với thông điệp lớn, ring allreduce có thể tận dụng băng thông tốt. Trong mô hình đơn giản với p tiến trình và n byte mỗi tiến trình, thời gian thường được xấp xỉ:
+For large messages, ring allreduce can utilize bandwidth effectively. In a simplified model with p processes and n bytes per process, time is commonly approximated as:
 
 \[
 T_{\text{ring}} \approx 2(p-1)\alpha +
 2\frac{p-1}{p}n\beta
 \]
 
-Đây là mô hình lý tưởng hóa cho ring reduce-scatter cộng allgather; không phải dự báo chính xác cho mọi MPI implementation. Cấu trúc mạng, số node, số NIC, kích thước message và contention đều ảnh hưởng kết quả.
+This is an idealized model for ring reduce-scatter plus allgather, not an exact prediction for every MPI implementation. Network topology, node count, NIC count, message size, and contention all affect real results.
 
-Không có một thuật toán collective tối ưu cho mọi kích thước thông điệp và mọi topology. Thư viện MPI thường chọn thuật toán theo số tiến trình, kích thước dữ liệu và cấu hình.
+No single collective algorithm is optimal across all message sizes and topologies. MPI libraries choose algorithms based on process count, data size, and configuration.
 
-## 18. Hợp nhất kết quả không nhất thiết là một phép cộng
+## 18. Result Aggregation Is Not Always Addition
 
-Nhiều bài toán cần kết hợp cấu trúc dữ liệu phức tạp:
+Many problems combine complex data structures:
 
-- Histogram: cộng từng bin tương ứng.
-- Top-k: gộp danh sách ứng viên rồi chọn k phần tử tốt nhất.
-- Search: chọn kết quả đầu tiên hoặc tập kết quả theo tiêu chí.
-- Graph processing: hợp nhất frontier hoặc cập nhật trạng thái đỉnh.
-- Machine learning: cộng hoặc trung bình gradient.
-- Mô phỏng: ghép các vùng lưới và xử lý giá trị biên.
+- Histograms: sum corresponding bins.
+- Top-k: merge candidate lists and select the best k items.
+- Search: return the first match or matches meeting criteria.
+- Graph processing: merge frontiers or update vertex states.
+- Machine learning: sum or average gradients.
+- Simulations: stitch grid regions and reconcile boundary values.
 
-Cách hợp nhất cần được thiết kế theo cấu trúc dữ liệu. Nếu mỗi worker tạo một bản sao đầy đủ của kết quả lớn rồi gửi tất cả về một tiến trình, chi phí mạng và bộ nhớ có thể bùng nổ.
+Aggregation must fit the data structure. If every worker creates a full copy of a large result and sends it to a single process, network and memory costs explode.
 
-Một số chiến lược:
+Useful strategies:
 
-- Mỗi worker chỉ gửi phần kết quả cần thiết.
-- Hợp nhất cục bộ trong một node trước khi gửi lên cấp cao hơn.
-- Dùng cây phân cấp hoặc topology-aware reduction.
-- Dùng streaming aggregation khi dữ liệu đến liên tục.
-- Dùng sketch hoặc summary có kích thước nhỏ nếu bài toán chấp nhận xấp xỉ.
-- Lưu kết quả phân tán nếu không cần một bản sao toàn cục.
+- Have each worker send only the needed portion of results.
+- Aggregate locally within a node before sending upstream.
+- Use hierarchical trees or topology-aware reductions.
+- Use streaming aggregation when data arrives continuously.
+- Use compact sketches or summaries when approximations are acceptable.
+- Store results in distributed fashion if no single global copy is needed.
 
-## 19. Local aggregation: hợp nhất sớm hay muộn?
+## 19. Local Aggregation: Merge Early or Late?
 
-Giả sử 100 worker đếm số lần xuất hiện của một từ. Có hai cách:
+Suppose 100 workers count word frequencies. Two options exist:
 
-1. Mỗi lần gặp từ, worker gửi một thông điệp nhỏ về máy chủ trung tâm.
-2. Mỗi worker tự đếm trong bộ nhớ cục bộ, rồi gửi một số đếm sau khi hoàn thành một batch.
+1. On every word seen, send a small message to a central server.
+2. Each worker counts locally in memory, then sends one count map after finishing a batch.
 
-Cách thứ hai giảm số thông điệp từ hàng triệu xuống khoảng một thông điệp mỗi worker hoặc mỗi batch. Máy chủ chỉ cần cộng các số đếm.
+The second approach cuts messages from millions down to roughly one per worker or batch. The server only sums counts.
 
-Tuy nhiên, local aggregation có tradeoff:
+However, local aggregation introduces trade-offs:
 
-- Cần bộ nhớ để giữ trạng thái cục bộ.
-- Kết quả toàn cục được cập nhật chậm hơn.
-- Nếu worker lỗi trước khi gửi, phần kết quả chưa hợp nhất có thể mất.
-- Nếu cần quan sát tiến độ gần thời gian thực, batch quá lớn làm dữ liệu cập nhật bị trễ.
+- Requires memory to hold local state.
+- Global totals update less frequently.
+- If a worker fails before flushing, unmerged results can be lost.
+- If near-real-time visibility is required, large batches delay updates.
 
-Chọn tần suất hợp nhất theo yêu cầu freshness, độ tin cậy và chi phí truyền. Không phải mọi hệ thống đều nên chờ đến cuối; một số hệ thống cần checkpoint hoặc gửi summary định kỳ.
+Choose merge frequency according to freshness requirements, reliability, and transfer cost. Not every system should wait until the end; some need checkpoints or periodic summaries.
 
-## 20. Cân bằng tải và thời gian chờ
+## 20. Load Balancing and Wait Time
 
-Giả sử bốn worker được giao lần lượt 100, 100, 100 và 400 đơn vị công việc. Ba worker đầu hoàn tất sớm nhưng vẫn phải chờ worker cuối tại barrier hoặc trước khi kết quả cuối có thể được hợp nhất.
+Suppose four workers receive 100, 100, 100, and 400 units of work respectively. The first three finish early yet must wait for the fourth at a barrier or before final aggregation can complete.
 
-Thời gian chạy bị chi phối bởi phần việc lâu nhất:
+Runtime is governed by the longest task:
 
 \[
 T_{\text{phase}} \approx \max(T_1,T_2,\ldots,T_p) + T_{\text{coordination}}
 \]
 
-Các chiến lược phân phối:
+Distribution strategies:
 
-- **Static scheduling:** chia việc trước khi chạy; chi phí lập lịch thấp và locality dễ dự đoán.
-- **Dynamic scheduling:** worker lấy chunk mới khi hoàn thành; cân bằng tốt với công việc không đều nhưng có chi phí điều phối.
-- **Guided scheduling:** kích thước chunk giảm dần; cân bằng giữa overhead và khả năng thích nghi.
-- **Work stealing:** worker rảnh lấy việc từ hàng đợi của worker khác; hữu ích với task graph hoặc đệ quy không đều.
+- **Static scheduling:** partition upfront; low scheduling overhead and predictable locality.
+- **Dynamic scheduling:** workers fetch new chunks upon completion; balances uneven work well at higher coordination cost.
+- **Guided scheduling:** chunk size shrinks over time; balances overhead against adaptability.
+- **Work stealing:** idle workers take tasks from other workers' queues; useful for task graphs or irregular recursion.
 
-Chunk nhỏ tăng khả năng cân bằng nhưng tăng số lần cấp phát và lấy task. Chunk lớn giảm overhead nhưng có thể làm một worker giữ phần việc nặng quá lâu.
+Smaller chunks improve balance at the cost of more allocations and task fetches. Larger chunks cut overhead but risk leaving one worker stuck with heavy work.
 
-## 21. Đồng bộ theo pha và pipeline
+## 21. Phased Synchronization and Pipelining
 
-Một số thuật toán được chia thành các pha: tính toán, trao đổi dữ liệu biên, cập nhật trạng thái và lặp lại. Barrier toàn cục giữa mỗi pha dễ hiểu nhưng có thể làm mọi worker chờ worker chậm nhất.
+Some algorithms proceed in phases: compute, exchange boundaries, update state, and repeat. Global barriers between phases are easy to reason about yet stall everyone on the slowest worker.
 
-Một cách khác là pipeline: khi một phần dữ liệu đã sẵn sàng, worker tiếp theo bắt đầu xử lý mà không đợi toàn bộ batch hoàn thành.
+An alternative is pipelining: once one slice of data is ready, the downstream worker begins processing without waiting for the entire batch.
 
 ~~~mermaid
 gantt
-    title Pipeline ba giai đoạn
+    title Three-stage pipeline
     dateFormat X
     axisFormat %s
     section Batch 1
-    Đọc dữ liệu       :a1, 0, 2
-    Tính toán         :a2, 2, 5
-    Ghi kết quả       :a3, 5, 7
+    Read data         :a1, 0, 2
+    Compute           :a2, 2, 5
+    Write output      :a3, 5, 7
     section Batch 2
-    Đọc dữ liệu       :b1, 2, 4
-    Tính toán         :b2, 5, 8
-    Ghi kết quả       :b3, 8, 10
+    Read data         :b1, 2, 4
+    Compute           :b2, 5, 8
+    Write output      :b3, 8, 10
     section Batch 3
-    Đọc dữ liệu       :c1, 4, 6
-    Tính toán         :c2, 8, 11
-    Ghi kết quả       :c3, 11, 13
+    Read data         :c1, 4, 6
+    Compute           :c2, 8, 11
+    Write output      :c3, 11, 13
 ~~~
 
-Pipeline có thể tăng throughput khi các giai đoạn dùng tài nguyên khác nhau và có thể chạy chồng lấp. Nhưng nó cần buffer giữa các giai đoạn, backpressure và quy tắc xử lý lỗi. Nếu một giai đoạn chậm hơn hẳn, hàng đợi trước giai đoạn đó sẽ tăng.
+Pipelining raises throughput when stages use distinct resources and can overlap. However, it requires inter-stage buffers, backpressure, and error handling. If one stage runs much slower, queues pile up ahead of it.
 
-## 22. Giảm chi phí truyền dữ liệu
+## 22. Reducing Data Transfer Costs
 
-Một số kỹ thuật thường hữu ích:
+Commonly effective techniques:
 
-- **Data locality:** xử lý dữ liệu trên node hoặc NUMA domain đang giữ dữ liệu.
-- **Batching:** gom nhiều mục thành một lần truyền để giảm latency cố định.
-- **Compression:** giảm số byte truyền khi chi phí nén/giải nén thấp hơn lợi ích mạng.
-- **Data partitioning:** đặt dữ liệu gần nơi tính toán và giảm trao đổi xuyên vùng.
-- **Replication:** giữ bản sao đọc gần worker khi chi phí đồng bộ bản sao chấp nhận được.
-- **Zero-copy hoặc buffer reuse:** giảm số lần sao chép khi API và vòng đời buffer cho phép.
-- **Fusion:** gộp nhiều bước xử lý để tránh ghi rồi đọc lại dữ liệu trung gian.
-- **Local reduction:** kết hợp dữ liệu cục bộ trước khi gửi ra mạng.
+- **Data locality:** process data on the node or NUMA domain holding it.
+- **Batching:** combine many items into one transfer to amortize fixed latency.
+- **Compression:** shrink bytes transferred when compression/decompression CPU cost is below network savings.
+- **Data partitioning:** place data near compute and cut cross-region exchanges.
+- **Replication:** keep read replicas near workers when synchronization cost is acceptable.
+- **Zero-copy or buffer reuse:** cut copies when APIs and buffer lifetimes permit.
+- **Fusion:** fuse processing steps to avoid writing and re-reading intermediate data.
+- **Local reduction:** combine data locally before sending over the network.
 
-Mỗi kỹ thuật có điều kiện áp dụng. Nén có thể làm tăng CPU; replication tăng chi phí cập nhật và tính nhất quán; zero-copy có thể làm phức tạp quyền sở hữu buffer; batching có thể tăng latency của phần tử đầu tiên trong batch.
+Each technique has preconditions. Compression adds CPU load; replication adds update and consistency cost; zero-copy complicates buffer ownership; batching increases latency for the first item in a batch.
 
-## 23. NUMA và vị trí dữ liệu
+## 23. NUMA and Data Placement
 
-Máy chủ nhiều socket có thể dùng kiến trúc **Non-Uniform Memory Access (NUMA)**. Mỗi socket có bộ điều khiển bộ nhớ và vùng RAM gần nó. Một lõi truy cập RAM cục bộ thường có độ trễ và băng thông tốt hơn truy cập RAM gắn với socket khác.
+Multi-socket servers often use **Non-Uniform Memory Access (NUMA)** architecture. Each socket has its own memory controller and nearby RAM. A core accessing local RAM generally gets lower latency and higher bandwidth than accessing RAM attached to another socket.
 
-Nếu luồng chạy trên socket 0 nhưng dữ liệu được cấp phát và khởi tạo trên socket 1, nó có thể phải truy cập bộ nhớ từ xa. Nhiều luồng cùng đọc hoặc ghi vùng nhớ từ xa có thể làm nghẽn liên kết liên socket.
+If a thread runs on socket 0 while its data was allocated and initialized on socket 1, it incurs remote memory accesses. Multiple threads reading or writing remote memory can saturate inter-socket links.
 
-Các nguyên tắc:
+Guiding principles:
 
-- Giữ worker gần vùng dữ liệu mà nó xử lý.
-- Dùng first-touch phù hợp: khởi tạo trang nhớ trên node dự kiến sẽ sử dụng.
-- Cân nhắc pinning/affinity khi workload ổn định.
-- Tránh di chuyển task và dữ liệu liên tục giữa NUMA node.
-- Đo local/remote memory traffic trước khi tối ưu.
+- Keep workers near the data regions they process.
+- Apply proper first-touch: initialize memory pages on the node expected to use them.
+- Consider pinning/affinity when workloads are steady.
+- Avoid migrating tasks and data repeatedly across NUMA nodes.
+- Measure local/remote memory traffic before optimizing.
 
-NUMA locality đặc biệt quan trọng với workload băng thông bộ nhớ cao như xử lý mảng lớn, phân tích dữ liệu và mô phỏng khoa học.
+NUMA locality matters especially for memory-bandwidth-heavy workloads such as large array processing, data analytics, and scientific simulations.
 
-## 24. False sharing và dữ liệu dùng chung
+## 24. False Sharing and Shared Data
 
-False sharing xảy ra khi các luồng cập nhật những biến logic độc lập nhưng các biến nằm trên cùng cache line. Giao thức coherence theo dõi quyền sở hữu ở mức cache line, vì vậy các lần ghi vẫn có thể gây invalidation và di chuyển line.
+False sharing occurs when threads update logically independent variables residing on the same cache line. Coherence protocols track ownership at cache-line granularity, so writes still cause invalidations and line transfers.
 
-Ví dụ, nếu mỗi worker tăng một bộ đếm riêng nhưng các bộ đếm đặt sát nhau trong một mảng, nhiều bộ đếm có thể nằm chung cache line.
+For example, if each worker increments its own counter stored adjacently in an array, multiple counters may occupy the same cache line.
 
-Cách giảm:
+Mitigations:
 
-- Dùng padding hoặc căn chỉnh để tách dữ liệu thường xuyên ghi.
-- Gom trạng thái theo worker.
-- Hợp nhất kết quả sau một giai đoạn thay vì cập nhật một vùng chung liên tục.
-- Tránh đặt cờ điều khiển và dữ liệu nóng không liên quan cạnh nhau.
+- Pad or align frequently written data to separate lines.
+- Group state per worker.
+- Merge results after a phase instead of continually updating a shared region.
+- Avoid placing control flags next to unrelated hot data.
 
-Padding làm tăng footprint bộ nhớ, có thể gây lãng phí cache. Chỉ áp dụng sau khi đo false sharing bằng profiler hoặc bộ đếm hiệu năng.
+Padding increases memory footprint and can waste cache capacity. Apply it only after measuring false sharing via profilers or hardware counters.
 
-## 25. Amdahl, overhead và giới hạn tăng tốc
+## 25. Amdahl, Overhead, and Speedup Limits
 
-Định luật Amdahl mô tả giới hạn tăng tốc khi một phần chương trình vẫn tuần tự. Nếu s là tỷ lệ tuần tự và p là số bộ xử lý:
+Amdahl's law describes speedup limits when part of a program remains sequential. If s is the sequential fraction and p is processor count:
 
 \[
 S(p) = \frac{1}{s + \frac{1-s}{p}}
 \]
 
-Khi p tăng rất lớn, tốc độ tối đa tiến gần \(1/s\). Trong chương trình thực tế, truyền dữ liệu, đồng bộ và mất cân bằng tải làm tăng overhead:
+As p grows very large, maximum speedup approaches \(1/s\). In real programs, data transfer, synchronization, and load imbalance add overhead:
 
 \[
 T_p = T_{\text{ideal}}(p) + T_{\text{overhead}}(p)
 \]
 
-Do đó speedup thực tế có thể thấp hơn nhiều so với mô hình Amdahl cơ bản. Thêm worker có thể làm tăng contention, số thông điệp, chi phí reduction và thời gian barrier.
+Real speedup can thus fall well below the basic Amdahl curve. Adding workers can increase contention, message counts, reduction cost, and barrier time.
 
-Gustafson đưa ra góc nhìn khác: nếu kích thước bài toán tăng cùng số bộ xử lý, phần công việc song song có thể tăng trong khi phần tuần tự vẫn tương đối nhỏ. Nhưng ngay cả khi tăng kích thước bài toán, dữ liệu trao đổi và đồng bộ vẫn phải được kiểm soát.
+Gustafson offers another perspective: if problem size grows with processor count, parallel work scales while the sequential portion stays relatively small. Even when scaling problem size, however, data exchange and synchronization must remain under control.
 
-## 26. Ví dụ thiết kế: tính tổng một mảng lớn
+## 26. Design Example: Summing a Large Array
 
-Giả sử cần tính tổng mảng N số. Thiết kế kém là mọi worker cùng cộng từng phần tử vào một biến toàn cục được bảo vệ bằng mutex hoặc atomic.
+Suppose we need to sum an array of N numbers. A poor design has every worker add each element into a global variable protected by a mutex or atomic.
 
-Thiết kế tốt hơn:
+A better design:
 
-1. Chia mảng thành p đoạn.
-2. Mỗi worker đọc đoạn của mình theo thứ tự tuần tự.
-3. Mỗi worker tích lũy vào biến local_sum.
-4. Sau khi hoàn thành, mỗi worker đóng góp một giá trị.
-5. Runtime thực hiện reduction thành tổng cuối.
+1. Divide the array into p segments.
+2. Each worker reads its segment sequentially.
+3. Each worker accumulates into a private local_sum.
+4. Upon finishing, each worker contributes one value.
+5. The runtime reduces them into the final total.
 
 ~~~cpp
 #include <omp.h>
@@ -591,21 +591,21 @@ std::uint64_t parallel_sum(const std::uint64_t* values,
 }
 ~~~
 
-Ví dụ giả định tổng không vượt giới hạn uint64_t và vùng dữ liệu không bị thay đổi đồng thời. schedule(static) phù hợp khi mỗi phần tử có chi phí xử lý gần như nhau và dữ liệu liên tiếp.
+This example assumes the sum fits in uint64_t and the array is not modified concurrently. schedule(static) fits when element costs are uniform and memory is contiguous.
 
-Bài toán này có lượng tính toán rất nhỏ trên mỗi byte đọc. Nó có thể nhanh chóng bị giới hạn bởi băng thông bộ nhớ thay vì năng lực ALU. Khi số luồng tăng vượt khả năng cung cấp băng thông RAM, tốc độ có thể không tăng thêm.
+This problem performs very little computation per byte read. It can quickly hit memory-bandwidth limits rather than ALU capacity. Once threads exceed RAM bandwidth, adding more threads yields no further speedup.
 
-## 27. Ví dụ thiết kế: mô phỏng lưới phân tán
+## 27. Design Example: Distributed Grid Simulation
 
-Với mô phỏng lưới, mỗi node giữ một miền con. Ở mỗi bước thời gian:
+In a grid simulation, each node holds a subdomain. On each time step:
 
-1. Tính giá trị cho các ô nội bộ chỉ phụ thuộc dữ liệu cục bộ.
-2. Gửi các ô biên (halo) đến node lân cận.
-3. Nhận halo từ các node khác.
-4. Cập nhật các ô sát biên.
-5. Chuyển sang bước thời gian tiếp theo.
+1. Compute interior cells that depend only on local data.
+2. Send boundary (halo) cells to neighboring nodes.
+3. Receive halos from neighboring nodes.
+4. Update boundary-adjacent cells.
+5. Advance to the next time step.
 
-Nếu mỗi bước đều dùng barrier toàn cụm, mọi node phải chờ node chậm nhất. Có thể dùng nonblocking communication để chồng lấp trao đổi halo với tính toán nội bộ:
+If every step uses a cluster-wide barrier, every node waits for the slowest node. Nonblocking communication can overlap halo exchange with interior computation:
 
 ~~~text
 post nonblocking receives for halo
@@ -619,74 +619,73 @@ compute boundary cells
 advance to next step
 ~~~
 
-Cách này có thể che giấu một phần latency truyền dữ liệu. Tuy nhiên, mức overlap phụ thuộc MPI implementation, network progress, kích thước vùng nội bộ và cách chương trình gọi progress/test/wait. Nếu miền con quá nhỏ, không còn đủ phần nội bộ để tính trong lúc truyền.
+This hides part of the transfer latency. However, actual overlap depends on the MPI implementation, network progress, interior region size, and how the program invokes progress/test/wait. If subdomains are too small, there is not enough interior work to cover the transfer.
 
-## 28. Đo lường và chẩn đoán bottleneck
+## 28. Measuring and Diagnosing Bottlenecks
 
-Không thể kết luận chương trình bị giới hạn bởi truyền dữ liệu chỉ vì có nhiều lời gọi send hoặc barrier. Cần đo:
+Never conclude a program is communication-bound merely because it contains many send or barrier calls. Measure:
 
-| Chỉ số | Dấu hiệu cần quan sát |
+| Metric | What to Observe |
 |---|---|
-| Wall-clock time | Thời gian hoàn thành toàn chương trình |
-| Speedup / efficiency | Lợi ích khi tăng số worker |
-| Communication volume | Byte gửi/nhận theo worker và theo pha |
-| Message count | Số thông điệp; nhiều message nhỏ có thể tăng latency |
-| Time in synchronization | Thời gian chờ barrier, lock, collective |
-| Load imbalance | Chênh lệch thời gian hoàn thành giữa worker |
-| Memory bandwidth | Mức sử dụng băng thông RAM |
-| Cache misses/coherence | Cache miss, invalidation và contention |
-| Queue depth | Số task hoặc message đang chờ |
-| Tail latency | P95/P99 thời gian hoàn thành task hoặc request |
+| Wall-clock time | End-to-end program completion time |
+| Speedup / efficiency | Benefit gained as worker count scales |
+| Communication volume | Bytes sent/received per worker and per phase |
+| Message count | Total messages; many tiny messages inflate latency |
+| Time in synchronization | Time waiting on barriers, locks, collectives |
+| Load imbalance | Completion time skew across workers |
+| Memory bandwidth | RAM bandwidth utilization |
+| Cache misses/coherence | Cache misses, invalidations, and contention |
+| Queue depth | Number of queued tasks or messages |
+| Tail latency | P95/P99 completion times for tasks or requests |
 
-Đo cả thời gian cục bộ lẫn thời gian tổng. Với MPI, cần cẩn thận khi tổng hợp timestamp giữa các node vì đồng hồ có thể không đồng bộ hoàn hảo. Có thể đo thời lượng cục bộ bằng đồng hồ monotonic rồi tổng hợp các duration.
+Measure both local and total times. In MPI, be careful when comparing timestamps across nodes because clocks may not be perfectly synchronized. Measure local durations using monotonic clocks and aggregate durations.
 
-Chạy benchmark nhiều lần, dùng cùng dữ liệu đầu vào và ghi lại cấu hình phần cứng, số luồng, affinity, compiler và runtime. Không nên chỉ chọn lần chạy nhanh nhất.
+Run benchmarks repeatedly with identical inputs, recording hardware specs, thread counts, affinity, compiler, and runtime. Do not cherry-pick only the fastest run.
 
-## 29. Các lỗi thiết kế thường gặp
+## 29. Common Design Pitfalls
 
-- **Chia việc quá nhỏ:** overhead lập lịch và truyền thông điệp lớn hơn phần tính toán.
-- **Chia việc quá lớn:** mất cân bằng tải, worker chậm giữ cả nhóm lại.
-- **Gửi từng phần tử:** tạo nhiều message nhỏ và trả latency lặp lại.
-- **Cập nhật biến toàn cục liên tục:** tạo contention trên cache line hoặc lock.
-- **Đặt barrier không cần thiết:** tăng thời gian chờ giữa các pha độc lập.
-- **Dùng Allreduce khi chỉ một worker cần kết quả:** truyền kết quả thừa tới mọi tiến trình.
-- **Hợp nhất ở một nút duy nhất:** tạo bottleneck mạng, CPU và bộ nhớ.
-- **Bỏ qua thứ tự phép toán:** floating-point reduction có thể khác kết quả tuần tự.
-- **Không kiểm soát queue:** producer nhanh hơn consumer làm bộ nhớ tăng không giới hạn.
-- **Bỏ qua NUMA và locality:** dữ liệu phải đi xa hơn cần thiết.
-- **Tối ưu bằng padding trước khi đo:** tăng footprint mà chưa chắc giảm false sharing.
-- **Cho rằng nonblocking communication luôn overlap:** runtime có thể cần tiến triển truyền thông và phần việc nội bộ có thể quá nhỏ.
+- **Splitting work too finely:** scheduling and messaging overhead exceed computation.
+- **Splitting work too coarsely:** load imbalance stalls the group on a slow worker.
+- **Sending element-by-element:** creates many small messages and pays latency repeatedly.
+- **Continuously updating a global variable:** causes cache-line or lock contention.
+- **Inserting unnecessary barriers:** adds wait time between independent phases.
+- **Using Allreduce when only one worker needs the result:** broadcasts unneeded results to all ranks.
+- **Aggregating at a single node:** creates network, CPU, and memory bottlenecks.
+- **Ignoring operation ordering:** floating-point reductions can differ from sequential runs.
+- **Leaving queues unbounded:** fast producers cause unbounded memory growth.
+- **Ignoring NUMA and locality:** data travels farther than necessary.
+- **Padding before measuring:** increases memory footprint without guaranteed false-sharing relief.
+- **Assuming nonblocking communication always overlaps:** runtimes may need explicit progress, and interior work may be too small.
 
-## 30. Quy trình thiết kế thuật toán song song có chi phí phối hợp thấp
+## 30. Workflow for Designing Low-Coordination-Overhead Parallel Algorithms
 
-1. Xác định dữ liệu đầu vào, kết quả cần tạo và các phụ thuộc giữa phần việc.
-2. Ước lượng lượng tính toán trên mỗi byte dữ liệu phải di chuyển.
-3. Chọn cách chia dữ liệu và task sao cho có locality tốt.
-4. Chọn granularity đủ lớn để amortize latency và đủ nhỏ để cân bằng tải.
-5. Giữ trạng thái cập nhật cục bộ khi có thể.
-6. Chỉ đồng bộ tại các phụ thuộc dữ liệu thực sự cần.
-7. Dùng reduction, gather hoặc allreduce theo đúng nơi cần kết quả.
-8. Thiết kế phép hợp nhất có ngữ nghĩa xác định; xem xét tính kết hợp và sai số số học.
-9. Dùng batching, hierarchical aggregation hoặc pipeline khi phù hợp.
-10. Giới hạn queue và buffer; có backpressure khi producer có thể vượt consumer.
-11. Đo communication volume, synchronization time, imbalance và memory traffic.
-12. Tăng số worker theo từng bước và kiểm tra speedup, efficiency cùng tail latency.
-13. So sánh với phiên bản tuần tự đã tối ưu; song song hóa không có ích nếu tổng chi phí lớn hơn phần thời gian tiết kiệm được.
+1. Identify inputs, expected outputs, and dependencies among work items.
+2. Estimate computation per byte of data that must move.
+3. Partition data and tasks for strong locality.
+4. Pick granularity large enough to amortize latency and small enough to balance load.
+5. Keep state updates local whenever possible.
+6. Synchronize only at genuine data dependencies.
+7. Choose reduction, gather, or allreduce based on where results are needed.
+8. Design merges with well-defined semantics; account for associativity and numerical error.
+9. Use batching, hierarchical aggregation, or pipelining where appropriate.
+10. Bound queues and buffers; apply backpressure when producers can outrun consumers.
+11. Measure communication volume, synchronization time, imbalance, and memory traffic.
+12. Scale worker counts incrementally while checking speedup, efficiency, and tail latency.
+13. Compare against an optimized sequential version; parallelization does not pay off if total overhead exceeds saved time.
 
-## 31. Ghi nhớ
+## 31. Takeaways
 
-- Thời gian chạy song song gồm tính toán, truyền dữ liệu, đồng bộ, mất cân bằng và phần tuần tự.
-- Mô hình alpha-beta ước lượng thời gian truyền bằng latency cố định cộng chi phí theo số byte.
-- Truyền dữ liệu trong bộ nhớ chung vẫn tốn chi phí cache coherence, NUMA và false sharing.
-- Granularity quá nhỏ làm tăng overhead; quá lớn có thể gây mất cân bằng tải.
-- Barrier buộc nhóm chờ worker chậm nhất và có thể trở thành bottleneck.
-- Mutex, atomic và critical section bảo vệ trạng thái nhưng có thể tạo contention.
-- Reduction giúp mỗi worker tính cục bộ rồi hợp nhất kết quả, giảm cập nhật toàn cục.
-- Phép reduction cần ngữ nghĩa kết hợp phù hợp; floating-point addition không kết hợp chính xác.
-- Gather, reduce và allreduce có phạm vi phân phối kết quả khác nhau.
-- Tree và ring là các chiến lược collective với tradeoff latency/bandwidth.
-- Local aggregation, batching, locality và pipeline có thể giảm chi phí trao đổi.
-- NUMA placement và false sharing ảnh hưởng lớn đến hiệu năng đa lõi.
-- Amdahl cho thấy phần tuần tự và overhead giới hạn speedup.
-- Đo communication volume, synchronization time, load imbalance và memory bandwidth trước khi tối ưu.
-
+- Parallel runtime consists of computation, data transfer, synchronization, load imbalance, and sequential sections.
+- The alpha-beta model approximates transfer time as fixed latency plus per-byte cost.
+- Shared-memory communication still pays cache coherence, NUMA, and false-sharing costs.
+- Too-fine granularity inflates overhead; too-coarse granularity risks load imbalance.
+- Barriers force the group to wait for the slowest worker and can become bottlenecks.
+- Mutexes, atomics, and critical sections protect state at the risk of contention.
+- Reductions let workers compute locally before merging, cutting global updates.
+- Reductions require appropriate associative semantics; floating-point addition is not strictly associative.
+- Gather, reduce, and allreduce differ in how widely results are distributed.
+- Trees and rings are collective strategies trading off latency and bandwidth.
+- Local aggregation, batching, locality, and pipelining cut exchange costs.
+- NUMA placement and false sharing heavily influence multicore performance.
+- Amdahl shows sequential work and overhead cap speedup.
+- Measure communication volume, synchronization time, load imbalance, and memory bandwidth before optimizing.

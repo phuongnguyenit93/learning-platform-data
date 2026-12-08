@@ -1,10 +1,10 @@
-# Luồng compileJava, processResources, classes và testClasses trong Gradle
+# The compileJava, processResources, classes, and testClasses Flow in Gradle
 
-## 1. Bức tranh tổng thể: hai nhánh compile và resources
+## 1. The Big Picture: Two Branches for Compilation and Resources
 
-Trong dự án Java, **mã Java** cần được biên dịch thành bytecode `.class`, còn **resources** như `.properties`, JSON, XML, ảnh hoặc templates cần xuất hiện trên runtime classpath ở đúng vị trí. Gradle Java plugin tách hai phần này thành các task khác nhau để theo dõi input/output và chỉ chạy lại phần công việc cần thiết.
+In a Java project, **Java code** needs to be compiled into `.class` bytecode, while **resources** such as `.properties`, JSON, XML, images, or templates need to appear on the runtime classpath in the right location. The Gradle Java plugin separates these two parts into different tasks to track inputs/outputs and re-run only the necessary work.
 
-Groovy DSL trong `build.gradle`:
+Groovy DSL in `build.gradle`:
 
 ~~~groovy
 plugins {
@@ -12,39 +12,39 @@ plugins {
 }
 ~~~
 
-Java plugin là **core plugin** đi cùng Gradle, không yêu cầu plugin version riêng. Những task trọng tâm:
+The Java plugin is a **core plugin** bundled with Gradle and does not require a separate plugin version. Key tasks:
 
-- **`compileJava`**: biên dịch main Java source.
-- **`processResources`**: sao chép hoặc biến đổi main resources.
-- **`classes`**: task tập hợp phụ thuộc `compileJava` và `processResources`; không tự biên dịch thêm lần nữa.
-- **`compileTestJava`**: biên dịch Java test source; cần output từ `main`.
-- **`processTestResources`**: sao chép hoặc biến đổi test-only resources.
-- **`testClasses`**: task tập hợp phụ thuộc `compileTestJava` và `processTestResources`; **không chạy test methods**.
-- **`test`**: thực thi JUnit/TestNG tests với test runtime classpath.
+- **`compileJava`**: compiles main Java source.
+- **`processResources`**: copies or transforms main resources.
+- **`classes`**: an aggregate task that depends on `compileJava` and `processResources`; it does not perform compilation again by itself.
+- **`compileTestJava`**: compiles Java test source; requires outputs from `main`.
+- **`processTestResources`**: copies or transforms test-only resources.
+- **`testClasses`**: an aggregate task that depends on `compileTestJava` and `processTestResources`; **it does not run test methods**.
+- **`test`**: executes JUnit/TestNG tests with the test runtime classpath.
 
-Bài thuộc nhóm **Biên dịch và tài nguyên** của **Build Tool Gradle**. Mục tiêu là hiểu đầu vào/đầu ra, các dependency edges của task graph, ranh giới `main`/`test`, cách xem trạng thái tasks, và dựng một demo **Java 17 + Groovy DSL + JUnit Jupiter** chạy được có main resource và test resource.
+This lesson belongs to the **Compilation and Resources** group of **Build Tool Gradle**. The goal is to understand inputs/outputs, task graph dependency edges, the `main`/`test` boundary, how to inspect task states, and how to build a working **Java 17 + Groovy DSL + JUnit Jupiter** demo with main resources and test resources.
 
-Các lệnh `./gradlew` dành cho Linux/macOS; Windows PowerShell dùng `.\gradlew.bat`. Demo cần Gradle Wrapper hợp lệ, bản Gradle tương thích Java 17, JDK 17 có thể được Gradle tìm thấy hoặc cấp qua toolchain resolver, và quyền truy cập Maven Central khi cache chưa có JUnit.
+The `./gradlew` commands are for Linux/macOS; Windows PowerShell uses `.\gradlew.bat`. The demo requires a valid Gradle Wrapper, a Gradle version compatible with Java 17, JDK 17 that Gradle can discover or provision via a toolchain resolver, and Maven Central access if JUnit is not yet cached.
 
-## 2. Source sets và cấu trúc thư mục chuẩn
+## 2. Source Sets and Standard Directory Structure
 
-Java plugin tạo hai source sets:
+The Java plugin creates two source sets:
 
-| Source set | Java source mặc định | Resources mặc định | Mục đích |
+| Source set | Default Java source | Default resources | Purpose |
 | --- | --- | --- | --- |
-| `main` | `src/main/java` | `src/main/resources` | Code/resource của sản phẩm |
-| `test` | `src/test/java` | `src/test/resources` | Code/resource phục vụ kiểm thử |
+| `main` | `src/main/java` | `src/main/resources` | Production code/resources |
+| `test` | `src/test/java` | `src/test/resources` | Code/resources for testing |
 
-Các task tương ứng:
+Corresponding tasks:
 
-| Task | Input | Output theo convention |
+| Task | Input | Convention output |
 | --- | --- | --- |
 | `compileJava` | `src/main/java` | `build/classes/java/main` |
 | `processResources` | `src/main/resources` | `build/resources/main` |
 | `compileTestJava` | `src/test/java` | `build/classes/java/test` |
 | `processTestResources` | `src/test/resources` | `build/resources/test` |
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -64,13 +64,13 @@ project/
         └── test/
 ~~~
 
-**`sourceSets.main.output`** là tập hợp compiled main classes và processed main resources; **`sourceSets.test.output`** tương tự cho tests. Không nên coi mỗi output là một path duy nhất. Khi project có thêm Kotlin/Groovy hoặc generated sources, tập outputs có thể chứa nhiều thư mục.
+**`sourceSets.main.output`** is the collection of compiled main classes and processed main resources; **`sourceSets.test.output`** is the equivalent for tests. You should not treat each output as a single path. When a project also has Kotlin/Groovy or generated sources, the outputs collection can contain multiple directories.
 
-Không bắt buộc mọi thư mục nguồn phải có file. Nếu không có `src/main/resources`, task `processResources` có thể `NO-SOURCE` mà build vẫn hợp lệ. Nếu chưa có test sources thì `compileTestJava` hoặc `test` cũng có thể không có việc để làm.
+It is not mandatory for every source directory to contain files. If `src/main/resources` does not exist, the `processResources` task can be `NO-SOURCE` while the build remains valid. If there are no test sources yet, `compileTestJava` or `test` may also have no work to do.
 
-### 2.1. Thay đổi layout bằng sourceSets
+### 2.1. Changing Layout with sourceSets
 
-Nếu project dùng layout tùy chỉnh:
+If the project uses a custom layout:
 
 ~~~groovy
 sourceSets {
@@ -85,11 +85,11 @@ sourceSets {
 }
 ~~~
 
-Đây là **cấu hình thay thế**, không dán vào demo chuẩn ở phần sau nếu chưa di chuyển các files. Task `compileJava` vẫn mang tên cũ vì thuộc source set `main`; điều thay đổi là input directory.
+This is an **alternative configuration**; do not paste it into the standard demo below unless you have moved the files. The `compileJava` task keeps its original name because it belongs to the `main` source set; what changes is the input directory.
 
-## 3. Đồ thị task: mối quan hệ mới là điều quan trọng
+## 3. The Task Graph: Relationships Are What Matter
 
-Đồ thị giản lược; một nhánh nằm dưới task nghĩa là task phía trên **phụ thuộc** task phía dưới:
+Simplified graph; a branch beneath a task means the upper task **depends on** the lower task:
 
 ~~~text
 :classes
@@ -107,69 +107,69 @@ sourceSets {
   └── :testClasses
 ~~~
 
-`classes` xuất hiện hai lần trên hình để dễ đọc, nhưng là **cùng một task trong một DAG**, không phải hai task bị chạy lặp. Gradle xác định graph từ task dependencies và model file inputs/outputs, không dựa vào thứ tự các dòng trong build script.
+`classes` appears twice in the diagram for readability, but it is **the same task in a single DAG**, not two tasks executed twice. Gradle determines the graph from task dependencies and its file inputs/outputs model, not from the order of lines in the build script.
 
-### 3.1. Các dependency edges then chốt
+### 3.1. Key Dependency Edges
 
-| Consumer/task | Những task quan trọng cần sẵn | Lý do |
+| Consumer/task | Key tasks that must be ready | Reason |
 | --- | --- | --- |
-| `classes` | `compileJava`, `processResources` | Main bytecode và main resources |
-| `compileTestJava` | `classes`, tasks cung cấp test compile classpath | Test source sử dụng main output |
-| `testClasses` | `compileTestJava`, `processTestResources` | Test bytecode và test resources |
-| `test` | `testClasses`, tasks cung cấp test runtime classpath | Chạy tests sau khi các đầu vào sẵn |
-| `jar` | `classes` | Đóng JAR từ main output |
-| `assemble` | `jar` trong Java project chuẩn | Tạo artifacts |
-| `check` | `test` trong Java project chuẩn | Verification |
-| `build` | `assemble`, `check` | Packaging và verification |
+| `classes` | `compileJava`, `processResources` | Main bytecode and main resources |
+| `compileTestJava` | `classes`, tasks providing the test compile classpath | Test source uses main output |
+| `testClasses` | `compileTestJava`, `processTestResources` | Test bytecode and test resources |
+| `test` | `testClasses`, tasks providing the test runtime classpath | Run tests after inputs are ready |
+| `jar` | `classes` | Package JAR from main output |
+| `assemble` | `jar` in a standard Java project | Produce artifacts |
+| `check` | `test` in a standard Java project | Verification |
+| `build` | `assemble`, `check` | Packaging and verification |
 
-**Quan trọng:** `compileJava` và `processResources` không mặc định phụ thuộc trực tiếp vào nhau. `classes` đợi cả hai. Tương tự, `compileTestJava` và `processTestResources` là hai nhánh khác nhau được `testClasses` tập hợp. Đừng viết thêm `mustRunAfter` hay `dependsOn` giữa chúng chỉ vì muốn log luôn có cùng thứ tự.
+**Important:** `compileJava` and `processResources` do not directly depend on each other by default. `classes` waits for both. Similarly, `compileTestJava` and `processTestResources` are two separate branches aggregated by `testClasses`. Do not add `mustRunAfter` or `dependsOn` between them just to force logs into the same order.
 
-### 3.2. Tại sao `testClasses` không chứng minh tests đã pass?
+### 3.2. Why `testClasses` Does Not Prove Tests Passed
 
-Task `testClasses` chuẩn bị các `.class` cho tests và test resources. Nó **không thực thi phương thức `@Test`**. Nếu lệnh:
+The `testClasses` task prepares `.class` files for tests and test resources. It **does not execute `@Test` methods**. If the command:
 
 ~~~bash
 ./gradlew testClasses
 ~~~
 
-thành công, bạn chỉ biết khâu chuẩn bị đầu vào test đã xong. Để chạy JUnit assertions:
+succeeds, you only know that test input preparation is finished. To run JUnit assertions:
 
 ~~~bash
 ./gradlew test
 ~~~
 
-`test` chạy test framework và sinh báo cáo/kết quả. Đây là khác biệt thường gặp khi viết CI: chạy `testClasses` không thể thay cho `test`.
+`test` runs the test framework and generates reports/results. This is a common distinction when writing CI: running `testClasses` cannot replace `test`.
 
-### 3.3. Chọn lệnh theo nhu cầu
+### 3.3. Choosing Commands by Need
 
-| Lệnh | Công việc chính | Chạy tests? | Tạo production JAR? |
+| Command | Primary work | Runs tests? | Produces production JAR? |
 | --- | --- | --- | --- |
-| `./gradlew compileJava` | Compile Java main | Không | Không |
-| `./gradlew processResources` | Xử lý main resources | Không | Không |
-| `./gradlew classes` | Cả hai nhánh main | Không | Không |
-| `./gradlew compileTestJava` | Main output và compile test Java | Không | Không |
-| `./gradlew processTestResources` | Copy test resources | Không | Không |
-| `./gradlew testClasses` | Main/test outputs | Không | Không |
-| `./gradlew test` | Thực thi tests | Có | Không mặc định |
-| `./gradlew jar` | Đóng JAR từ main outputs | Không | Có |
-| `./gradlew assemble` | Tạo artifacts | Không mặc định | Có |
-| `./gradlew check` | Test/verification | Có | Không mặc định |
-| `./gradlew build` | `assemble` + `check` | Có | Có |
+| `./gradlew compileJava` | Compile main Java | No | No |
+| `./gradlew processResources` | Process main resources | No | No |
+| `./gradlew classes` | Both main branches | No | No |
+| `./gradlew compileTestJava` | Main output and compile test Java | No | No |
+| `./gradlew processTestResources` | Copy test resources | No | No |
+| `./gradlew testClasses` | Main/test outputs | No | No |
+| `./gradlew test` | Execute tests | Yes | Not by default |
+| `./gradlew jar` | Package JAR from main outputs | No | Yes |
+| `./gradlew assemble` | Produce artifacts | Not by default | Yes |
+| `./gradlew check` | Test/verification | Yes | Not by default |
+| `./gradlew build` | `assemble` + `check` | Yes | Yes |
 
-Dòng “có” nghĩa là task được chọn theo graph thông thường, **không hứa task action luôn chạy lại**: Gradle có thể `UP-TO-DATE`, `NO-SOURCE`, `FROM-CACHE` hoặc `SKIPPED`.
+"Yes" means the task is selected according to the normal graph, **without promising that the task action always re-runs**: Gradle may report `UP-TO-DATE`, `NO-SOURCE`, `FROM-CACHE`, or `SKIPPED`.
 
-## 4. `compileJava`: xử lý mã nguồn
+## 4. `compileJava`: Processing Source Code
 
-`compileJava` là task kiểu **`JavaCompile`**. Input thường gồm:
+`compileJava` is a task of type **`JavaCompile`**. Inputs typically include:
 
-1. Java files từ `sourceSets.main.java`.
-2. Main `compileClasspath` với libraries/classes mà source import.
-3. Compiler/toolchain, source/target options, encoding và processor path nếu có.
-4. Những task producer cung cấp các files trên compile classpath.
+1. Java files from `sourceSets.main.java`.
+2. Main `compileClasspath` with libraries/classes that the source imports.
+3. Compiler/toolchain, source/target options, encoding, and processor path if present.
+4. Producer tasks that provide files on the compile classpath.
 
-Output là `.class` dưới `build/classes/java/main` theo mặc định. Nó **không** copy `messages.properties` sang `build/resources/main` và **không** đóng JAR.
+Outputs are `.class` files under `build/classes/java/main` by default. It **does not** copy `messages.properties` to `build/resources/main` and **does not** package a JAR.
 
-Ví dụ dependency cho source Java:
+Example dependency for Java source:
 
 ~~~groovy
 plugins {
@@ -185,9 +185,9 @@ dependencies {
 }
 ~~~
 
-`implementation` là bucket để **khai báo** dependency; `compileClasspath` là configuration được Gradle resolve cho Java compiler. Nếu Java source không import thư viện bên ngoài, có thể không cần `implementation` nào.
+`implementation` is a bucket for **declaring** dependencies; `compileClasspath` is the configuration resolved by Gradle for the Java compiler. If Java source does not import external libraries, no `implementation` entry is needed.
 
-### 4.1. Toolchain và UTF-8
+### 4.1. Toolchain and UTF-8
 
 ~~~groovy
 java {
@@ -201,28 +201,28 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-Java toolchain chọn JDK cho các Java tasks hỗ trợ nó. Điều này không tự đổi Java executable trong terminal và không tự đổi JVM chạy Gradle Daemon. Encoding UTF-8 giúp source có tiếng Việt được compile nhất quán giữa developer/CI.
+The Java toolchain selects the JDK for Java tasks that support it. This does not automatically change the `java` executable in your terminal and does not automatically change the JVM running the Gradle Daemon. UTF-8 encoding ensures sources containing Vietnamese characters compile consistently across developer machines and CI.
 
-Nếu JDK 17 không được tìm thấy và project chưa cấu hình toolchain provisioning, lỗi có thể xuất hiện **trước** khi compiler xử lý source. Đừng nhầm lỗi toolchain với thiếu `compileJava` task.
+If JDK 17 is not found and the project has not configured toolchain provisioning, an error may occur **before** the compiler processes source files. Do not confuse a toolchain error with a missing `compileJava` task.
 
-### 4.2. Annotation processors vẫn thuộc công việc compiler
+### 4.2. Annotation Processors Are Still Compiler Work
 
-Một annotation processor được khai báo qua `annotationProcessor`, không phải `processResources`:
+An annotation processor is declared via `annotationProcessor`, not `processResources`:
 
 ~~~groovy
-// Trích đoạn minh họa API, không phải dependency để chạy trong demo.
+// Snippet illustrating the API, not a dependency to run in the demo.
 dependencies {
     annotationProcessor 'com.example:processor:1.0'
 }
 ~~~
 
-Processor có thể sinh Java source/classes/resources theo cơ chế annotation processing, nhưng đó là phần công việc của Java compilation. Đừng coi tên “process” trong `processResources` là annotation processing.
+A processor can generate Java sources/classes/resources through the annotation processing mechanism, but that is part of Java compilation. Do not mistake the word "process" in `processResources` for annotation processing.
 
-## 5. `processResources`: copy và transform tài nguyên
+## 5. `processResources`: Copying and Transforming Resources
 
-`processResources` có type **`ProcessResources`**, sử dụng các khả năng copy/`CopySpec` của Gradle.
+`processResources` has type **`ProcessResources`**, using Gradle's copy/`CopySpec` capabilities.
 
-Ví dụ nguồn và output:
+Example source and output:
 
 ~~~text
 src/main/resources/
@@ -236,9 +236,9 @@ build/resources/main/
   config/default.json
 ~~~
 
-Theo mặc định, files được copy theo đường dẫn tương đối. Java plugin không tự biến file `.properties` thành Java class, không mặc định nội suy project version vào resources và không tự parse JSON.
+By default, files are copied by relative path. The Java plugin does not automatically turn a `.properties` file into a Java class, does not interpolate the project version into resources by default, and does not automatically parse JSON.
 
-### 5.1. Include và exclude
+### 5.1. Include and Exclude
 
 ~~~groovy
 tasks.named('processResources', ProcessResources) {
@@ -247,17 +247,17 @@ tasks.named('processResources', ProcessResources) {
 }
 ~~~
 
-Đây là **trích đoạn tùy chọn**, không thuộc demo chính. Nếu exclude nhầm `messages.properties`, `classes` vẫn có thể hoàn thành nhưng app sẽ thiếu file khi chạy.
+This is an **optional snippet**, not part of the main demo. If you accidentally exclude `messages.properties`, `classes` may still succeed, but the app will be missing the file at runtime.
 
-### 5.2. Resource filtering với `expand`
+### 5.2. Resource Filtering with `expand`
 
-Giả sử file text `src/main/resources/build-info.properties` có:
+Suppose the text file `src/main/resources/build-info.properties` contains:
 
 ~~~properties
 build.version=$version
 ~~~
 
-Đoạn Groovy DSL tùy chọn:
+Optional Groovy DSL snippet:
 
 ~~~groovy
 version = '1.0.0'
@@ -274,31 +274,31 @@ tasks.named('processResources', ProcessResources) {
 }
 ~~~
 
-Khi chạy `./gradlew processResources`, output tương ứng là:
+When running `./gradlew processResources`, the corresponding output is:
 
 ~~~properties
 build.version=1.0.0
 ~~~
 
-`expand` sử dụng Groovy template engine. `filesMatching` chỉ định đúng file text cần biến đổi; tránh gọi expand trên ảnh/JAR hoặc files nhị phân. `filteringCharset` giúp xử lý ký tự có dấu. `inputs.property` khai báo giá trị version là một input của task, để Gradle kiểm tra thay đổi theo up-to-date rules.
+`expand` uses the Groovy template engine. `filesMatching` targets the exact text file to transform; avoid calling `expand` on images, JARs, or binary files. `filteringCharset` ensures accented characters are handled properly. `inputs.property` declares the version value as a task input so Gradle checks for changes according to up-to-date rules.
 
-Đây là **biến thể độc lập**, muốn thử phải thêm file build-info và cấu hình vào build script. Base demo phía dưới giữ resources nguyên gốc để người học quan sát rõ cơ chế copy.
+This is a **standalone variant**; to try it, you must add the build-info file and configuration to the build script. The base demo below keeps resources unmodified so learners can clearly observe the copy mechanism.
 
-### 5.3. Classpath resource name
+### 5.3. Classpath Resource Name
 
-Nếu nguồn ở `src/main/resources/messages.properties`, file đầu ra ở root `build/resources/main/messages.properties`. Java có thể dùng:
+If the source is at `src/main/resources/messages.properties`, the output file is at the root `build/resources/main/messages.properties`. Java can load it with:
 
 ~~~java
 Greeter.class.getResourceAsStream("/messages.properties");
 ~~~
 
-Dấu `/` đầu nghĩa là tìm từ classpath root. Nếu nguồn ở `src/main/resources/config/messages.properties`, resource name phải là `/config/messages.properties`. Package Java là `demo` **không tự làm resource chuyển vào thư mục demo**.
+The leading `/` means searching from the classpath root. If the source is at `src/main/resources/config/messages.properties`, the resource name must be `/config/messages.properties`. Having a Java package `demo` **does not automatically move resources into a `demo` directory**.
 
-## 6. Demo đầy đủ: Java 17, JUnit Jupiter, main và test resources
+## 6. Complete Demo: Java 17, JUnit Jupiter, Main and Test Resources
 
-Ta tạo một project chỉ áp dụng Java plugin (không có Application plugin), gồm Java main class đọc resource tiếng Việt và một JUnit class đọc test-only resource.
+We create a project applying only the Java plugin (without the Application plugin), consisting of a Java main class reading a Vietnamese resource and a JUnit class reading a test-only resource.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ~~~text
 compile-resources-demo/
@@ -319,7 +319,7 @@ compile-resources-demo/
         └── resources/test-only.properties
 ~~~
 
-Bốn file Gradle Wrapper phải được chuẩn bị bằng cơ chế Wrapper thật; file `gradle-wrapper.jar` không thể chỉ là placeholder rỗng. Cần JDK 17 toolchain, Gradle distribution tương thích và Maven Central có thể truy cập nếu JUnit chưa có trong cache.
+The four Gradle Wrapper files must be prepared with the real Wrapper mechanism; `gradle-wrapper.jar` cannot simply be an empty placeholder. You need a JDK 17 toolchain, a compatible Gradle distribution, and accessible Maven Central if JUnit is not already cached.
 
 ### 6.2. `settings.gradle`
 
@@ -327,7 +327,7 @@ Bốn file Gradle Wrapper phải được chuẩn bị bằng cơ chế Wrapper 
 rootProject.name = 'compile-resources-demo'
 ~~~
 
-### 6.3. `build.gradle` hoàn chỉnh
+### 6.3. Complete `build.gradle`
 
 ~~~groovy
 plugins {
@@ -365,15 +365,15 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Đoạn này là file độc lập dùng Groovy DSL:
+This is a standalone file using Groovy DSL:
 
-- `java` tạo source sets và compile/resource/test tasks.
-- `group`/`version` cùng project name giúp xác định JAR theo convention `compile-resources-demo-1.0.0.jar`.
-- `java.toolchain` chọn JDK 17 cho những Java tasks được hỗ trợ.
-- `testImplementation` đưa JUnit Jupiter vào test compile/runtime classpaths.
-- `testRuntimeOnly` cung cấp JUnit Platform Launcher, đặc biệt quan trọng trên Gradle 9+.
-- `useJUnitPlatform()` yêu cầu `test` dùng JUnit Platform để chạy `@Test` methods.
-- `tasks.named('test', Test)` cấu hình task đã có theo hướng lazy; không tạo một task test khác.
+- `java` creates source sets and compile/resource/test tasks.
+- `group`/`version` together with the project name determine the JAR by convention as `compile-resources-demo-1.0.0.jar`.
+- `java.toolchain` selects JDK 17 for supported Java tasks.
+- `testImplementation` places JUnit Jupiter on test compile/runtime classpaths.
+- `testRuntimeOnly` provides the JUnit Platform Launcher, which is especially important on Gradle 9+.
+- `useJUnitPlatform()` tells `test` to use JUnit Platform to run `@Test` methods.
+- `tasks.named('test', Test)` lazily configures the existing task; it does not create another test task.
 
 ### 6.4. `src/main/java/demo/Greeter.java`
 
@@ -416,9 +416,9 @@ public final class Greeter {
 }
 ~~~
 
-Đây là Java 17 source hoàn chỉnh. `strip()` hỗ trợ từ Java 11. File phải tên `Greeter.java` dưới `src/main/java/demo`. Chương trình dùng Java standard library ở main runtime; JUnit chỉ phục vụ tests.
+This is complete Java 17 source. `strip()` has been supported since Java 11. The file must be named `Greeter.java` under `src/main/java/demo`. The program uses the Java standard library at main runtime; JUnit is only for tests.
 
-`Properties.load(Reader)` với `InputStreamReader(..., UTF_8)` được chọn để file `.properties` UTF-8 có tiếng Việt được đọc đúng. Không dùng `Properties.load(InputStream)` rồi mặc định nó sẽ hiểu UTF-8 theo cùng quy ước.
+`Properties.load(Reader)` with `InputStreamReader(..., UTF_8)` is chosen so that a UTF-8 `.properties` file with Vietnamese characters is read properly. Do not use `Properties.load(InputStream)` assuming it interprets UTF-8 by default under the same convention.
 
 ### 6.5. `src/main/resources/messages.properties`
 
@@ -426,7 +426,7 @@ public final class Greeter {
 messages.prefix=Xin chào
 ~~~
 
-Lưu file bằng UTF-8. `processResources` copy tới `build/resources/main/messages.properties`. `Greeter.greeting("Ada")` trả `Xin chào, Ada!` và `Greeter.main` không có argument sẽ in `Xin chào, Gradle!`.
+Save the file as UTF-8. `processResources` copies it to `build/resources/main/messages.properties`. `Greeter.greeting("Ada")` returns `Xin chào, Ada!` and `Greeter.main` with no arguments prints `Xin chào, Gradle!`.
 
 ### 6.6. `src/test/java/demo/GreeterTest.java`
 
@@ -469,7 +469,7 @@ class GreeterTest {
 }
 ~~~
 
-Test class cần `Greeter.class` từ main outputs cùng JUnit API từ `testImplementation`, nên `compileTestJava` phụ thuộc `classes`. Ba `@Test` methods chỉ thực sự được chạy bởi `test`, **không** bởi `testClasses`.
+The test class needs `Greeter.class` from main outputs along with the JUnit API from `testImplementation`, so `compileTestJava` depends on `classes`. The three `@Test` methods are actually executed only by `test`, **not** by `testClasses`.
 
 ### 6.7. `src/test/resources/test-only.properties`
 
@@ -477,9 +477,9 @@ Test class cần `Greeter.class` từ main outputs cùng JUnit API từ `testImp
 mode=test
 ~~~
 
-`processTestResources` copy file tới `build/resources/test/test-only.properties`. Test runtime classpath có main outputs và test outputs, nhờ đó đọc được `messages.properties` và `test-only.properties`.
+`processTestResources` copies the file to `build/resources/test/test-only.properties`. The test runtime classpath contains both main outputs and test outputs, allowing it to read both `messages.properties` and `test-only.properties`.
 
-### 6.8. Chạy từng task và kiểm outputs
+### 6.8. Running Each Task and Checking Outputs
 
 ~~~bash
 ./gradlew compileJava
@@ -492,7 +492,7 @@ mode=test
 ./gradlew jar
 ~~~
 
-Trong Windows PowerShell, ví dụ:
+In Windows PowerShell, for example:
 
 ~~~powershell
 .\gradlew.bat classes
@@ -500,35 +500,35 @@ Trong Windows PowerShell, ví dụ:
 .\gradlew.bat test
 ~~~
 
-Các outputs tiêu biểu:
+Typical outputs:
 
-| Task | Files đáng kiểm tra |
+| Task | Files worth checking |
 | --- | --- |
 | `compileJava` | `build/classes/java/main/demo/Greeter.class` |
 | `processResources` | `build/resources/main/messages.properties` |
 | `compileTestJava` | `build/classes/java/test/demo/GreeterTest.class` |
 | `processTestResources` | `build/resources/test/test-only.properties` |
-| `test` | `build/reports/tests/test/index.html` và `build/test-results/test` |
+| `test` | `build/reports/tests/test/index.html` and `build/test-results/test` |
 | `jar` | `build/libs/compile-resources-demo-1.0.0.jar` |
 
-`classes`/`testClasses` là aggregate tasks nên không có thư mục output riêng ngoài các tasks producer. Với đúng source và resources, `test` sẽ chạy **3 JUnit Jupiter tests** và các assertions đều pass khi dependencies được resolve thành công.
+`classes`/`testClasses` are aggregate tasks, so they have no separate output directory beyond the producer tasks. With the proper source and resources, `test` will run **3 JUnit Jupiter tests** and all assertions pass once dependencies resolve successfully.
 
-### 6.9. Chạy Java main thủ công trên classpath đã chuẩn bị
+### 6.9. Running Java Main Manually on the Prepared Classpath
 
-Do chỉ áp dụng `java`, project **không có `run` task mặc định**. Sau `./gradlew classes`, chạy Linux/macOS:
+Since only `java` is applied, the project **does not have a default `run` task**. After `./gradlew classes`, run on Linux/macOS:
 
 ~~~bash
 java -cp "build/classes/java/main:build/resources/main" demo.Greeter
 java -cp "build/classes/java/main:build/resources/main" demo.Greeter Mai
 ~~~
 
-Stdout của hai lệnh:
+Stdout of the two commands:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-và:
+and:
 
 ~~~text
 Xin chào, Mai!
@@ -541,19 +541,19 @@ java -cp "build\classes\java\main;build\resources\main" demo.Greeter
 java -cp "build\classes\java\main;build\resources\main" demo.Greeter Mai
 ~~~
 
-Dấu ngăn cách classpath là **`:`** trên Unix và **`;`** trên Windows. `java` trong terminal phải trỏ tới Java runtime tương thích trên PATH; Gradle toolchain không tự thay Java CLI trên shell.
+The classpath separator is **`:`** on Unix and **`;`** on Windows. `java` in the terminal must point to a compatible Java runtime on `PATH`; the Gradle toolchain does not automatically change the `java` CLI in your shell.
 
-Nếu chạy chỉ với classes directory:
+If run with only the classes directory:
 
 ~~~bash
 java -cp build/classes/java/main demo.Greeter
 ~~~
 
-Java có thể ném `java.io.IOException: Missing messages.properties` vì classpath **không có build/resources/main**.
+Java will throw `java.io.IOException: Missing messages.properties` because the classpath **does not include `build/resources/main`**.
 
-### 6.10. Thử `javac`/`java` không qua Gradle
+### 6.10. Trying `javac`/`java` Without Gradle
 
-Vì main class chỉ dùng Java standard library:
+Since the main class uses only the Java standard library:
 
 ~~~bash
 javac -encoding UTF-8 -d out src/main/java/demo/Greeter.java
@@ -566,35 +566,35 @@ Stdout:
 Xin chào, Gradle!
 ~~~
 
-Ở đây resource được đọc trực tiếp từ **source directory** trên classpath, không phải output của `processResources`. Đây là phép so sánh khái niệm; nếu project dùng resource filtering, generated files, Maven dependencies hoặc plugins khác, lệnh Gradle là cách đúng để tái hiện full build.
+Here the resource is read directly from the **source directory** on the classpath, not from the output of `processResources`. This is a conceptual comparison; if a project uses resource filtering, generated files, Maven dependencies, or other plugins, Gradle commands are the right way to reproduce the full build.
 
-### 6.11. Kiểm tra production JAR
+### 6.11. Inspecting the Production JAR
 
 ~~~bash
 ./gradlew jar
 jar tf build/libs/compile-resources-demo-1.0.0.jar
 ~~~
 
-Các entries tiêu biểu:
+Typical entries:
 
 ~~~text
 demo/Greeter.class
 messages.properties
 ~~~
 
-Không kỳ vọng có `demo/GreeterTest.class` hoặc `test-only.properties` trong JAR, vì `jar` lấy **`sourceSets.main.output`**, không lấy test output.
+You should not expect `demo/GreeterTest.class` or `test-only.properties` in the JAR, because `jar` takes **`sourceSets.main.output`**, not test output.
 
-Có thể chạy:
+You can run:
 
 ~~~bash
 java -cp build/libs/compile-resources-demo-1.0.0.jar demo.Greeter
 ~~~
 
-Stdout vẫn là `Xin chào, Gradle!`. Nhưng `java -jar` không mặc định hoạt động vì plain JAR chưa chắc có manifest `Main-Class`. Nếu cần launcher/distribution, cân nhắc Application plugin hoặc cấu hình manifest/classpath rõ ràng.
+Stdout is still `Xin chào, Gradle!`. However, `java -jar` does not work by default because a plain JAR does not necessarily have a `Main-Class` manifest entry. If you need a launcher/distribution, consider the Application plugin or explicit manifest/classpath configuration.
 
-## 7. Đọc task graph bằng CLI
+## 7. Reading the Task Graph via CLI
 
-Các lệnh khám phá:
+Discovery commands:
 
 ~~~bash
 ./gradlew tasks --all
@@ -604,9 +604,9 @@ Các lệnh khám phá:
 ./gradlew help --task testClasses
 ~~~
 
-`tasks --all` liệt kê cả các task kỹ thuật. `help --task` cung cấp thông tin về task type/description/options khi có, nhưng không phải công cụ đồ họa hóa toàn bộ graph.
+`tasks --all` also lists technical tasks. `help --task` provides information about task type/description/options when available, though it is not a tool for visualizing the entire graph.
 
-### 7.1. `--dry-run` để so sánh nhánh
+### 7.1. `--dry-run` to Compare Branches
 
 ~~~bash
 ./gradlew compileJava --dry-run
@@ -618,19 +618,19 @@ Các lệnh khám phá:
 ./gradlew test --dry-run
 ~~~
 
-Dự đoán:
+Expected observations:
 
-- `compileJava --dry-run` không tự đòi process main resources.
-- `processResources --dry-run` không tự đòi Java compilation.
-- `classes --dry-run` có **cả** compile và resources.
-- `compileTestJava --dry-run` cần `classes`; test compiler nhìn thấy main output.
-- `processTestResources --dry-run` không cần chạy compile test source theo mặc định.
-- `testClasses --dry-run` có nhánh compile test và process test resources.
-- `test --dry-run` có thêm task `test` nhưng **không thực thi JUnit assertions**.
+- `compileJava --dry-run` does not automatically require processing main resources.
+- `processResources --dry-run` does not automatically require Java compilation.
+- `classes --dry-run` includes **both** compilation and resources.
+- `compileTestJava --dry-run` requires `classes`; the test compiler sees main output.
+- `processTestResources --dry-run` does not need to run test source compilation by default.
+- `testClasses --dry-run` includes both the compile test branch and the process test resources branch.
+- `test --dry-run` adds the `test` task but **does not execute JUnit assertions**.
 
-Trong dry-run, task lines có thể ghi `SKIPPED` vì actions không chạy; điều đó khác một lệnh thực thi thật mà task bị skip do up-to-date hoặc no-source.
+In a dry run, task lines may show `SKIPPED` because actions do not run; that differs from a real execution where a task is skipped due to up-to-date or no-source status.
 
-### 7.2. `--info` và classpath reports
+### 7.2. `--info` and Classpath Reports
 
 ~~~bash
 ./gradlew classes --info
@@ -640,61 +640,61 @@ Trong dry-run, task lines có thể ghi `SKIPPED` vì actions không chạy; đi
 ./gradlew dependencies --configuration testRuntimeClasspath
 ~~~
 
-`--info` giúp chẩn đoán vì sao task chạy lại hoặc skip. `dependencies` in **dependency graph của artifacts**, không phải task graph. Phân biệt task dependency như `testClasses` phụ thuộc `compileTestJava` với library dependency JUnit nằm trên `testRuntimeClasspath`.
+`--info` helps diagnose why a task re-ran or was skipped. `dependencies` prints the **artifact dependency graph**, not the task graph. Distinguish a task dependency such as `testClasses` depending on `compileTestJava` from a library dependency like JUnit residing on `testRuntimeClasspath`.
 
-## 8. Khi thay đổi file, task nào phải làm lại?
+## 8. When a File Changes, Which Tasks Must Re-run?
 
-| Thay đổi | Task có thể cần làm lại | Task thường không bị tác động trực tiếp |
+| Change | Tasks that may need to re-run | Tasks usually not directly affected |
 | --- | --- | --- |
-| Sửa `src/main/java/demo/Greeter.java` | `compileJava`, `jar`, có thể `test` và test compile | `processResources` nếu resource không đổi |
-| Sửa `src/main/resources/messages.properties` | `processResources`, `jar`, có thể `test` | `compileJava` nếu source/classpath không đổi |
-| Sửa `src/test/java/demo/GreeterTest.java` | `compileTestJava` và `test` | Main compile/main resources/production JAR |
-| Sửa `src/test/resources/test-only.properties` | `processTestResources` và `test` | Main compile và production JAR |
-| Đổi JUnit dependency trên test classpath | `compileTestJava` hoặc `test` tùy API/runtime | Main compile nếu main classpath không đổi |
-| Đổi Java toolchain/compiler args | Java compile tasks và downstream consumers | Resource copy nếu filtering inputs không đổi |
-| Đổi value cho `expand` có khai task input | `processResources` và consumers như `jar` | `compileJava` nếu Java inputs không đổi |
+| Edit `src/main/java/demo/Greeter.java` | `compileJava`, `jar`, possibly `test` and test compilation | `processResources` if resources are unchanged |
+| Edit `src/main/resources/messages.properties` | `processResources`, `jar`, possibly `test` | `compileJava` if source/classpath are unchanged |
+| Edit `src/test/java/demo/GreeterTest.java` | `compileTestJava` and `test` | Main compile/main resources/production JAR |
+| Edit `src/test/resources/test-only.properties` | `processTestResources` and `test` | Main compile and production JAR |
+| Change JUnit dependency on test classpath | `compileTestJava` or `test` depending on API/runtime | Main compile if main classpath is unchanged |
+| Change Java toolchain/compiler args | Java compile tasks and downstream consumers | Resource copy if filtering inputs are unchanged |
+| Change `expand` value declared as task input | `processResources` and consumers like `jar` | `compileJava` if Java inputs are unchanged |
 
-Không cam kết mọi task downstream luôn thực thi action. Nếu main implementation đổi nhưng **public ABI không đổi**, Gradle compilation avoidance có thể giữ `compileTestJava` up-to-date khi phù hợp. Nếu file resource thay đổi, `processResources` cần kiểm soát output, nhưng `compileJava` thường không phải compile lại.
+Do not assume every downstream task always executes its action. If main implementation changes while **the public ABI stays unchanged**, Gradle compile avoidance can keep `compileTestJava` up-to-date where applicable. If a resource file changes, `processResources` needs to update outputs, but `compileJava` usually does not need to recompile.
 
-### 8.1. Task status
+### 8.1. Task Status
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| `UP-TO-DATE` | Inputs/outputs và lịch sử cho thấy không cần chạy lại |
-| `NO-SOURCE` | Task không có source inputs cần xử lý |
-| `FROM-CACHE` | Task output cacheable được phục hồi từ Build Cache |
-| `SKIPPED` | Task action được bỏ theo điều kiện, ví dụ `onlyIf` false hoặc dry-run |
-| `FAILED` | Task không thành công, ví dụ Java compiler error hoặc assertion fail |
+| `UP-TO-DATE` | Inputs/outputs and history indicate no need to re-run |
+| `NO-SOURCE` | The task has no source inputs to process |
+| `FROM-CACHE` | Cacheable task output was restored from the Build Cache |
+| `SKIPPED` | The task action was skipped by condition, e.g., `onlyIf` false or dry-run |
+| `FAILED` | The task failed, e.g., Java compiler error or assertion failure |
 
-**Build Cache** lưu outputs của task cacheable; **Configuration Cache** lưu trạng thái cấu hình/task graph; **dependency cache** lưu JAR/metadata từ repository. Chúng không đồng nghĩa một task `compileJava` đang `UP-TO-DATE`.
+**Build Cache** stores outputs of cacheable tasks; **Configuration Cache** stores configuration/task graph state; **dependency cache** stores JARs/metadata from repositories. None of these is synonymous with a `compileJava` task being `UP-TO-DATE`.
 
-### 8.2. `clean` không phải giải pháp mặc định
+### 8.2. `clean` Is Not the Default Solution
 
 ~~~bash
 ./gradlew classes
 ./gradlew clean classes
 ~~~
 
-`clean` xóa project build output và làm nhiều task phải tạo lại đầu ra. Điều này có thể dùng khi kiểm chứng clean build, nhưng không nên chạy trước mọi compile vì mất lợi ích up-to-date/incremental compilation.
+`clean` deletes project build outputs and forces many tasks to regenerate their outputs. It is useful when verifying a clean build, but should not be run before every compilation because you lose the benefits of up-to-date checks and incremental compilation.
 
-Nếu một generated resource không được Gradle nhận ra, hãy sửa **input/output/provider wiring** thay vì luôn ép `clean`.
+If a generated resource is not recognized by Gradle, fix the **input/output/provider wiring** instead of always forcing `clean`.
 
-## 9. Classpath của main, test compile và test runtime
+## 9. Main, Test Compile, and Test Runtime Classpaths
 
-| Classpath/configuration | Ai dùng | Nội dung điển hình |
+| Classpath/configuration | Used by | Typical contents |
 | --- | --- | --- |
-| `compileClasspath` | `compileJava` | Libraries cho main Java compile |
-| `runtimeClasspath` | Main execution tasks | Main output và runtime libraries |
+| `compileClasspath` | `compileJava` | Libraries for main Java compilation |
+| `runtimeClasspath` | Main execution tasks | Main output and runtime libraries |
 | `testCompileClasspath` | `compileTestJava` | Main output, JUnit API/test compile libs |
 | `testRuntimeClasspath` | `test` | Main output, test output, JUnit engine/launcher/runtime libs |
 
-Đây là diễn giải khái niệm: Gradle thực tế kết hợp source set outputs, configurations, variants và FileCollections. Khi `GreeterTest` gọi `Greeter.greeting`, test compiler cần biết class `Greeter` được biên dịch ở main. Vì vậy có dependency tới `classes`.
+This is a conceptual summary: in practice Gradle combines source set outputs, configurations, variants, and FileCollections. When `GreeterTest` calls `Greeter.greeting`, the test compiler needs to know the `Greeter` class compiled in main. That is why there is a dependency on `classes`.
 
-`testClasses` thành công **không bảo đảm JUnit runtime hoàn chỉnh**: thiếu launcher/engine có thể làm `test` fail dù test `.class` đã được tạo. Đây là lý do `testImplementation`, `testRuntimeOnly` và `useJUnitPlatform()` có vai trò khác nhau.
+A passing `testClasses` **does not guarantee a complete JUnit runtime**: missing the launcher/engine can cause `test` to fail even though test `.class` files were created. This is why `testImplementation`, `testRuntimeOnly`, and `useJUnitPlatform()` each have distinct roles.
 
-## 10. Mở rộng compile/resource tasks một cách an toàn
+## 10. Safely Extending Compile and Resource Tasks
 
-### 10.1. Cấu hình task có sẵn qua TaskProvider
+### 10.1. Configuring Existing Tasks via TaskProvider
 
 ~~~groovy
 tasks.named('compileJava', JavaCompile) {
@@ -706,20 +706,20 @@ tasks.named('processResources', ProcessResources) {
 }
 ~~~
 
-`tasks.named` lấy **TaskProvider** của task đã được plugin tạo; không `tasks.create` một task khác trùng tên `compileJava`. Với nhiều JavaCompile tasks, dùng `tasks.withType(JavaCompile).configureEach` để hỗ trợ configuration avoidance.
+`tasks.named` retrieves the **TaskProvider** of a task already created by the plugin; do not use `tasks.create` with a duplicate name `compileJava`. For multiple JavaCompile tasks, use `tasks.withType(JavaCompile).configureEach` to support configuration avoidance.
 
-### 10.2. `dependsOn` khác `mustRunAfter`
+### 10.2. `dependsOn` Differs from `mustRunAfter`
 
-| API | Nghĩa | Tự đưa task khác vào graph? |
+| API | Meaning | Automatically brings the other task into the graph? |
 | --- | --- | --- |
-| `dependsOn` | Consumer cần producer hoàn thành | Có |
-| `mustRunAfter` | Chỉ ép thứ tự khi cả hai đã được chọn | Không |
-| `shouldRunAfter` | Ưu tiên thứ tự mềm | Không |
-| `finalizedBy` | Task finalizer được thực thi theo quan hệ finalizer | Có |
+| `dependsOn` | Consumer needs producer to finish | Yes |
+| `mustRunAfter` | Enforces order only when both are already selected | No |
+| `shouldRunAfter` | Soft ordering preference | No |
+| `finalizedBy` | Finalizer task is executed via finalizer relationship | Yes |
 
-Nếu task tùy chỉnh sinh resource cho `processResources`, cần **wire output Provider** của producer vào input resource directory/file của consumer hoặc khai báo `dependsOn` đúng, không chỉ `mustRunAfter`. Điều đó giúp Gradle theo dõi task graph, cacheability và thay đổi input.
+If a custom task generates resources for `processResources`, **wire the producer's output Provider** into the consumer's input resource directory/file or declare `dependsOn` properly—not merely `mustRunAfter`. That allows Gradle to track the task graph, cacheability, and input changes.
 
-### 10.3. Task để xem quan hệ `classes`
+### 10.3. A Task to Observe the `classes` Relationship
 
 ~~~groovy
 def reportMain = tasks.register('reportMainPrepared') {
@@ -733,114 +733,114 @@ def reportMain = tasks.register('reportMainPrepared') {
 }
 ~~~
 
-Gọi:
+Invoke:
 
 ~~~bash
 ./gradlew reportMainPrepared
 ~~~
 
-Task sẽ kéo `classes`, `compileJava` và `processResources` vào graph, rồi in:
+The task pulls `classes`, `compileJava`, and `processResources` into the graph, then prints:
 
 ~~~text
 Main outputs are prepared
 ~~~
 
-Đây là task minh họa **chỉ in log**, không phải task kiểm tra tính hợp lệ của Java program. Với build production, gắn task custom vào lifecycle phù hợp và khai báo inputs/outputs nếu tạo artifacts.
+This is a demonstration task that **only prints a log**, not a task that validates Java program correctness. For production builds, attach custom tasks to appropriate lifecycle tasks and declare inputs/outputs if they produce artifacts.
 
-## 11. Những sai lầm phổ biến
+## 11. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| `compileJava NO-SOURCE` | Không có main `.java` đúng thư mục | Kiểm `src/main/java` và `sourceSets.main.java` |
-| `processResources NO-SOURCE` | Không có main resource files hoặc source dir sai | Kiểm `src/main/resources` |
-| `classes` pass nhưng Java runtime không tìm resource | Chỉ thêm classes dir vào classpath hoặc resource file sai path | Kiểm `build/resources/main` và `-cp` |
-| `compileTestJava` không thấy class main | Test classpath bị override hoặc main source chưa compile | Kiểm `classes`/`testCompileClasspath` |
-| `compileTestJava` không biết `@Test` | Thiếu JUnit `testImplementation` | Kiểm test compile classpath |
-| `processTestResources NO-SOURCE` | Không có test resources | Kiểm `src/test/resources` |
-| `testClasses` pass mà tests chưa chạy | `testClasses` là aggregate, không phải execution | Chạy `test` |
-| `test` báo thiếu JUnit Launcher | Thiếu test runtime dependency | Thêm `testRuntimeOnly` phù hợp |
-| Test không đọc được `test-only.properties` | Resource không copy đúng hoặc classpath sai | Kiểm `build/resources/test` |
-| Production JAR chứa test resource | Tùy biến `jar` lấy sai output | Kiểm `sourceSets.main.output` và `jar tf` |
-| `jar` không xuất hiện sau `classes` | `classes` không đóng JAR | Chạy `./gradlew jar` |
-| `java -jar` thiếu Main-Class | Plain Java plugin JAR chưa có manifest entry point | Dùng `java -cp` hoặc Application plugin |
-| Resource filtering làm hỏng binary | `expand` áp vào file không phải text | Giới hạn `filesMatching` |
-| `--dry-run` hiện SKIPPED | Dry-run không chạy task actions | Không kết luận tests đã pass |
-| `clean classes` mới sửa được lỗi | Generated task input/output wiring sai | Sửa producer/consumer wiring |
+| `compileJava NO-SOURCE` | No main `.java` files in expected directory | Check `src/main/java` and `sourceSets.main.java` |
+| `processResources NO-SOURCE` | No main resource files or wrong source dir | Check `src/main/resources` |
+| `classes` passes but Java runtime cannot find resource | Only added classes dir to classpath or wrong resource path | Check `build/resources/main` and `-cp` |
+| `compileTestJava` cannot see main classes | Test classpath overridden or main source not compiled | Check `classes`/`testCompileClasspath` |
+| `compileTestJava` does not recognize `@Test` | Missing JUnit `testImplementation` | Check test compile classpath |
+| `processTestResources NO-SOURCE` | No test resources | Check `src/test/resources` |
+| `testClasses` passes without running tests | `testClasses` is an aggregate, not execution | Run `test` |
+| `test` reports missing JUnit Launcher | Missing test runtime dependency | Add appropriate `testRuntimeOnly` |
+| Test cannot read `test-only.properties` | Resource not copied properly or wrong classpath | Check `build/resources/test` |
+| Production JAR contains test resources | Custom `jar` pulls wrong output | Check `sourceSets.main.output` and `jar tf` |
+| `jar` does not appear after `classes` | `classes` does not package the JAR | Run `./gradlew jar` |
+| `java -jar` missing Main-Class | Plain Java plugin JAR has no manifest entry point | Use `java -cp` or the Application plugin |
+| Resource filtering corrupts binaries | `expand` applied to non-text files | Restrict with `filesMatching` |
+| `--dry-run` shows SKIPPED | Dry-run does not execute task actions | Do not conclude tests passed |
+| Only `clean classes` fixes the error | Generated task input/output wiring is wrong | Fix producer/consumer wiring |
 
-### 11.1. Quy trình debug
+### 11.1. Debugging Workflow
 
 ~~~text
-Plugin 'java' đã được apply đúng project?
+Is the 'java' plugin applied to the right project?
             |
             v
-Source files và resources ở đúng main/test directories?
+Are source files and resources in the right main/test directories?
             |
             v
-tasks --all: các task có tồn tại?
+tasks --all: do the tasks exist?
             |
             v
-classes/testClasses --dry-run: graph chọn những task nào?
+classes/testClasses --dry-run: which tasks does the graph select?
             |
             v
---info: task chạy, UP-TO-DATE hay NO-SOURCE?
+--info: did the task run, UP-TO-DATE, or NO-SOURCE?
             |
             v
-build/classes và build/resources: output nào thiếu?
+build/classes and build/resources: which output is missing?
             |
             v
-testCompileClasspath và testRuntimeClasspath đúng?
+Are testCompileClasspath and testRuntimeClasspath correct?
             |
             v
-Sửa source path, filtering, dependency, toolchain hay task wiring
+Fix source path, filtering, dependency, toolchain, or task wiring
 ~~~
 
-## 12. Bài tập thực hành và đáp án gợi ý
+## 12. Practice Exercises and Suggested Answers
 
-**Bài 1.** `./gradlew compileJava` có tự copy `messages.properties` không? **Không mặc định.** `processResources` chịu trách nhiệm, còn `classes` gom cả hai nhánh.
+**Exercise 1.** Does `./gradlew compileJava` automatically copy `messages.properties`? **Not by default.** `processResources` is responsible for that, while `classes` combines both branches.
 
-**Bài 2.** `./gradlew testClasses` có chạy ba JUnit methods không? **Không.** Muốn chạy và xem test report phải gọi `./gradlew test`.
+**Exercise 2.** Does `./gradlew testClasses` run the three JUnit methods? **No.** To run them and view the test report, you must invoke `./gradlew test`.
 
-**Bài 3.** Test source gọi `Greeter.greeting("Ada")`. Tại sao `compileTestJava` phụ thuộc `classes`? Vì compiler phải có main compiled output trên test compile classpath.
+**Exercise 3.** Test source calls `Greeter.greeting("Ada")`. Why does `compileTestJava` depend on `classes`? Because the compiler must have the compiled main output on the test compile classpath.
 
-**Bài 4.** Runtime báo `Missing messages.properties` khi dùng `java -cp build/classes/java/main demo.Greeter`. Thêm `build/resources/main` vào classpath, hoặc dùng production JAR chứa resource.
+**Exercise 4.** Runtime reports `Missing messages.properties` when using `java -cp build/classes/java/main demo.Greeter`. Add `build/resources/main` to the classpath, or use the production JAR containing the resource.
 
-**Bài 5.** Chỉ sửa `src/test/resources/test-only.properties`. Dự đoán `processTestResources` và `test` có thể chạy lại; production `jar` thường không bị ảnh hưởng.
+**Exercise 5.** Only `src/test/resources/test-only.properties` is modified. Predict that `processTestResources` and `test` may need to re-run; production `jar` is usually unaffected.
 
-**Bài 6.** `processResources NO-SOURCE` trong project không có resources có phải lỗi? **Không.** Chỉ cần điều tra khi application thật sự cần file resource mà output không có.
+**Exercise 6.** Is `processResources NO-SOURCE` in a project without resources an error? **No.** Investigate only when the application actually needs a resource file that is missing from the output.
 
-**Bài 7.** Trong `build.gradle`, `filesMatching('build-info.properties')` và `expand(version: releaseVersion)` tạo gì từ file `build.version=$version`? Với `version='1.0.0'`, output là `build.version=1.0.0`.
+**Exercise 7.** In `build.gradle`, what do `filesMatching('build-info.properties')` and `expand(version: releaseVersion)` produce from `build.version=$version`? With `version='1.0.0'`, the output is `build.version=1.0.0`.
 
-**Bài 8.** Vì sao test-only resource không nằm trong main JAR? Bởi `jar` dùng `sourceSets.main.output` thay vì `sourceSets.test.output`.
+**Exercise 8.** Why is a test-only resource not included in the main JAR? Because `jar` uses `sourceSets.main.output` rather than `sourceSets.test.output`.
 
-**Bài 9.** Đăng ký task `reportMainPrepared` phụ thuộc `classes`, chạy `./gradlew reportMainPrepared --dry-run`. Graph sẽ có main compile và resources, nhưng task actions không chạy trong dry-run.
+**Exercise 9.** Register task `reportMainPrepared` depending on `classes`, and run `./gradlew reportMainPrepared --dry-run`. The graph will include main compile and resources, but task actions do not execute during a dry-run.
 
-**Bài 10.** Với multi-project build, `:app` có `implementation project(':library')`, `:app:compileJava` có thể kéo task producer của `:library` vào graph. Phần mở rộng này đến từ **project dependency/variant inputs**, không có nghĩa hai project có chung một task `classes`.
+**Exercise 10.** In a multi-project build, `:app` has `implementation project(':library')`; `:app:compileJava` can pull producer tasks of `:library` into the graph. This expansion comes from **project dependency/variant inputs**, not because two projects share a single `classes` task.
 
-## 13. Checklist và tài liệu đọc tiếp
+## 13. Checklist and Further Reading
 
-1. `compileJava` biến `.java` thành `.class`; `processResources` copy/transform non-Java resources.
-2. `classes` phụ thuộc **cả `compileJava` và `processResources`**, không phải Java compiler khác.
-3. `compileTestJava` cần main output, nên phụ thuộc `classes` cùng test compile classpath producers.
-4. `processTestResources` chỉ chuẩn bị test resources, không chạy tests.
-5. `testClasses` phụ thuộc `compileTestJava` và `processTestResources`, **không thực thi JUnit methods**.
-6. `test` chạy JUnit Platform với đúng test runtime classpath/Launcher/engine.
-7. Main/test outputs nằm ở `build/classes/java` và `build/resources` theo source set, trừ khi được tùy chỉnh.
-8. Java runtime classpath phải chứa cả compiled classes và resource roots nếu chương trình load file bằng classloader.
-9. Production `jar` theo mặc định chỉ lấy main output, không mang test-only classes/resources.
-10. `--dry-run` giúp nhìn task DAG; `--info` giúp xem nguyên nhân chạy/skip.
-11. Phân biệt `NO-SOURCE`, `UP-TO-DATE`, `FROM-CACHE` và các loại Gradle caches.
-12. Với task custom, dùng `TaskProvider` và wire input/output hoặc `dependsOn` đúng, không dùng `mustRunAfter` thay dependency dữ liệu.
-13. Dùng Gradle Wrapper và Java 17 toolchain nhất quán giữa máy dev/CI.
-14. Khi mục tiêu là verify tests, chạy `test` hoặc `build`, không dừng ở `testClasses`.
+1. `compileJava` turns `.java` into `.class`; `processResources` copies/transforms non-Java resources.
+2. `classes` depends on **both `compileJava` and `processResources`**, not another Java compiler.
+3. `compileTestJava` requires main output, so it depends on `classes` along with test compile classpath producers.
+4. `processTestResources` only prepares test resources; it does not run tests.
+5. `testClasses` depends on `compileTestJava` and `processTestResources`; **it does not execute JUnit methods**.
+6. `test` runs JUnit Platform with the proper test runtime classpath/Launcher/engine.
+7. Main/test outputs reside in `build/classes/java` and `build/resources` by source set, unless customized.
+8. The Java runtime classpath must include both compiled classes and resource roots if the program loads files via classloader.
+9. By default, production `jar` includes only main output and excludes test-only classes/resources.
+10. `--dry-run` helps inspect the task DAG; `--info` helps see why tasks ran or were skipped.
+11. Distinguish `NO-SOURCE`, `UP-TO-DATE`, `FROM-CACHE`, and the different types of Gradle caches.
+12. For custom tasks, use `TaskProvider` and wire input/output or `dependsOn` properly; do not use `mustRunAfter` in place of a data dependency.
+13. Use the Gradle Wrapper and Java 17 toolchain consistently across developer machines and CI.
+14. When the goal is to verify tests, run `test` or `build`, do not stop at `testClasses`.
 
-Tài liệu chính thức:
+Official documentation:
 
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `compileJava`, `processResources`, `classes`, `compileTestJava`, `testClasses` và quan hệ task.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): source sets, `compileJava`, `processResources`, `classes`, `compileTestJava`, `testClasses`, and task relationships.
 - [Gradle — Working With Files](https://docs.gradle.org/current/userguide/working_with_files.html): CopySpec, `expand`, filtering, resource paths.
-- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `test` và cấu hình JUnit Platform.
+- [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): `test` and JUnit Platform configuration.
 - [Gradle — Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): `assemble`, `check`, `build`, `clean`.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): compiler/toolchain Java 17.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java 17 compiler/toolchain.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `TaskProvider`, `tasks.named`, `configureEach`.
 - [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): inputs, outputs, up-to-date checking.
-- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--dry-run`, `--info` và task selection.
-- [JUnit 5.12.0 User Guide](https://docs.junit.org/5.12.0/user-guide/): Java 17-compatible JUnit Jupiter syntax và test execution.
+- [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--dry-run`, `--info`, and task selection.
+- [JUnit 5.12.0 User Guide](https://docs.junit.org/5.12.0/user-guide/): Java 17-compatible JUnit Jupiter syntax and test execution.

@@ -1,10 +1,10 @@
-# Mẫu sinh mã
+# Code Generation Templates
 
-Trong ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), **sinh mã (code generation)** là quá trình chuyển chương trình hoặc mô hình DSL thành một dạng đầu ra khác để biên dịch, thực thi, triển khai hoặc tích hợp với hệ thống khác. Đầu ra có thể là mã Java, Kotlin, TypeScript, SQL, YAML, JSON, cấu hình hạ tầng, định nghĩa API hoặc một ngôn ngữ trung gian.
+In a Domain-Specific Language (DSL), **code generation** is the process of transforming a DSL program or model into another output form for compilation, execution, deployment, or integration with other systems. The output may be Java, Kotlin, TypeScript, SQL, YAML, JSON, infrastructure configuration, API definitions, or an intermediate language.
 
-Một cách triển khai phổ biến là dùng **mẫu sinh mã (code generation template)**. Template mô tả cấu trúc văn bản đầu ra và những vị trí sẽ được điền bằng dữ liệu lấy từ mô hình DSL. Nó có thể chứa placeholder, biểu thức, vòng lặp, điều kiện và lời gọi template con. Bộ sinh mã cung cấp context gồm các lớp, thuộc tính, quan hệ, tên đã phân giải và thông tin cấu hình; template đọc context đó để tạo ra nội dung đích.
+A common implementation approach is using a **code generation template**. A template describes the text structure of the output and the locations to be populated with data from the DSL model. It may contain placeholders, expressions, loops, conditionals, and sub-template calls. The code generator provides a context consisting of classes, attributes, relationships, resolved names, and configuration information; the template reads that context to produce the target content.
 
-Ví dụ, một DSL mô tả dịch vụ có thể khai báo:
+For example, a DSL describing a service might declare:
 
 ```text
 service DonHang {
@@ -14,15 +14,15 @@ service DonHang {
 }
 ```
 
-Một template Java có thể chuyển khai báo này thành lớp `DonHang` với các trường, constructor, getter hoặc annotation tương ứng. Một template TypeScript khác có thể tạo interface để phía giao diện sử dụng. Cùng một mô hình nguồn có thể sinh nhiều loại đầu ra nếu mỗi template định nghĩa rõ hợp đồng chuyển đổi.
+A Java template can transform this declaration into a `DonHang` class with corresponding fields, constructors, getters, or annotations. Another TypeScript template can generate an interface for frontend use. The same source model can generate multiple kinds of output if each template clearly defines its transformation contract.
 
-Mẫu sinh mã giúp tách cấu trúc đầu ra khỏi logic phân tích DSL. Tuy nhiên, template không tự bảo đảm mã được sinh là đúng. Thiết kế tốt cần xác định rõ dữ liệu đầu vào, quy tắc đặt tên, escaping, xử lý kiểu, cách tổ chức file, định dạng đầu ra và cách kiểm tra sản phẩm được sinh.
+Code generation templates help decouple output structure from DSL analysis logic. However, templates do not automatically guarantee that the generated code is correct. Good design requires clearly defining input data, naming rules, escaping, type handling, file organization, output formatting, and how generated artifacts are verified.
 
-## 1. Mẫu sinh mã là gì?
+## 1. What Is a Code Generation Template?
 
-Template là một tài liệu hoặc cấu trúc khai báo có chứa văn bản cố định cùng những phần động. Khi render, engine thay placeholder bằng giá trị, duyệt danh sách, chọn nhánh điều kiện và kết hợp các đoạn đầu ra thành văn bản cuối cùng.
+A template is a document or declarative structure containing fixed text together with dynamic parts. During rendering, the engine replaces placeholders with values, iterates over lists, selects conditional branches, and combines output fragments into the final text.
 
-Ví dụ template đơn giản:
+A simple template example:
 
 ```text
 public class {{ className }} {
@@ -32,7 +32,7 @@ public class {{ className }} {
 }
 ```
 
-Nếu context có `className = DonHang` và hai trường `id: OrderId`, `tongTien: Money`, đầu ra có thể là:
+If the context has `className = DonHang` and two fields `id: OrderId`, `tongTien: Money`, the output might be:
 
 ```java
 public class DonHang {
@@ -41,35 +41,35 @@ public class DonHang {
 }
 ```
 
-Ký hiệu `{{...}}` và `{{#each ...}}` chỉ là cú pháp minh họa. Mỗi template engine có quy tắc riêng về placeholder, vòng lặp, điều kiện, include và escaping.
+The `{{...}}` and `{{#each ...}}` symbols are merely illustrative syntax. Each template engine has its own rules for placeholders, loops, conditionals, includes, and escaping.
 
-### 1.1. Thành phần của một hệ thống template
+### 1.1. Components of a Template System
 
-Một hệ thống mẫu sinh mã thường có các thành phần:
+A code generation template system typically has the following components:
 
-- **Template source:** Nội dung mẫu quy định hình dạng đầu ra.
-- **Template engine:** Thành phần đọc template và đánh giá các biểu thức động.
-- **Context/model:** Dữ liệu mà template được phép truy cập.
-- **Helper/function:** Các hàm hỗ trợ đổi tên, định dạng kiểu, escape hoặc tạo giá trị dẫn xuất.
-- **Renderer:** Thành phần phối hợp engine, context và template để tạo văn bản.
-- **Output writer:** Ghi kết quả thành file, stream hoặc vùng nhớ.
-- **Generation configuration:** Cấu hình target language, package, namespace, thư mục và tùy chọn sinh mã.
+- **Template source:** The template content defining the shape of the output.
+- **Template engine:** The component that reads the template and evaluates dynamic expressions.
+- **Context/model:** The data that the template is permitted to access.
+- **Helper/function:** Helper functions for renaming, formatting types, escaping, or computing derived values.
+- **Renderer:** The component that coordinates the engine, context, and template to produce text.
+- **Output writer:** Writes the result to a file, stream, or memory buffer.
+- **Generation configuration:** Configuration for target language, package, namespace, directories, and code generation options.
 
-### 1.2. Template và chương trình DSL
+### 1.2. Templates and DSL Programs
 
-Chương trình DSL là dữ liệu nguồn mà người dùng viết để mô tả miền. Template là quy tắc chuyển đổi được nhóm phát triển DSL hoặc người tích hợp định nghĩa. Người dùng DSL thường không cần chỉnh template trong mỗi lần sử dụng; họ cung cấp model, còn generator áp dụng template phù hợp.
+A DSL program is the source data that users write to describe the domain. Templates are transformation rules defined by the DSL development team or integrators. DSL users typically do not need to edit templates on each run; they provide the model, and the generator applies the appropriate templates.
 
-### 1.3. Template và mã nguồn được sinh
+### 1.3. Templates and Generated Source Code
 
-Mã nguồn được sinh là kết quả render tại một lần chạy cụ thể. Template có thể dùng lại cho nhiều model; một model có thể được render bằng nhiều template. Khi template thay đổi, cùng một model có thể tạo ra đầu ra khác, vì vậy template và phiên bản generator là một phần của quy trình build.
+Generated source code is the rendered result from a specific run. Templates can be reused across many models; one model can be rendered with many templates. When a template changes, the same model may produce different output, so templates and the generator version are part of the build process.
 
-## 2. Vị trí của template trong kiến trúc sinh mã
+## 2. Role of Templates in Code Generation Architecture
 
-Một pipeline sinh mã thường bắt đầu từ văn bản DSL, qua parsing và semantic analysis, rồi chuyển mô hình đã kiểm tra sang template engine.
+A code generation pipeline typically starts from DSL text, goes through parsing and semantic analysis, and then passes the validated model to the template engine.
 
 ```mermaid
 flowchart TD
-    A[Source DSL] --> B[Lexer và Parser]
+    A[Source DSL] --> B[Lexer and Parser]
     B --> C[AST / Domain Model]
     C --> D[Semantic Analysis]
     D --> E[Validated Generation Model]
@@ -80,72 +80,72 @@ flowchart TD
     I --> J[Compiler / Runtime / Deployment]
 ```
 
-### 2.1. Parsing và semantic analysis
+### 2.1. Parsing and Semantic Analysis
 
-Parser tạo AST hoặc model từ chương trình DSL. Semantic analysis phân giải tên, kiểm tra kiểu, quan hệ và ràng buộc miền. Generator nên nhận dữ liệu đã được xác minh ở mức cần thiết để tránh tạo ra mã từ tham chiếu không hợp lệ.
+The parser creates an AST or model from the DSL program. Semantic analysis resolves names, checks types, relationships, and domain constraints. The generator should receive data verified to the required extent to avoid generating code from invalid references.
 
-### 2.2. Generation model
+### 2.2. Generation Model
 
-Không nhất thiết template phải truy cập trực tiếp AST thô. Một lớp trung gian có thể chuẩn hóa dữ liệu thành generation model, ví dụ:
+Templates do not necessarily have to access the raw AST directly. An intermediate layer can normalize data into a generation model, for example:
 
-- Tên lớp và package đã được chuẩn hóa.
-- Kiểu đích đã ánh xạ từ kiểu miền.
-- Danh sách import cần thiết.
-- Quan hệ cha/con đã được phân giải.
-- Tên file đầu ra.
-- Annotation hoặc metadata cần phát sinh.
+- Normalized class and package names.
+- Target types mapped from domain types.
+- Required import lists.
+- Resolved parent/child relationships.
+- Output file names.
+- Annotations or metadata to emit.
 
-Generation model giúp template đơn giản hơn và giảm việc lặp lại logic chuyển đổi ở nhiều template.
+A generation model keeps templates simpler and reduces duplication of transformation logic across multiple templates.
 
-### 2.3. Render và ghi file
+### 2.3. Rendering and Writing Files
 
-Template engine tạo chuỗi đầu ra. Output writer chịu trách nhiệm xác định file, mã hóa ký tự, tạo thư mục, xử lý file trùng tên và ghi nội dung. Nên tách bước render khỏi bước ghi file để có thể kiểm tra hoặc xem trước đầu ra trước khi thay đổi filesystem.
+The template engine produces the output string. The output writer is responsible for determining files, character encoding, creating directories, handling filename collisions, and writing content. Rendering should be separated from file writing so that output can be inspected or previewed before modifying the filesystem.
 
-### 2.4. Biên dịch hoặc thực thi đầu ra
+### 2.4. Compiling or Executing the Output
 
-Sinh văn bản thành công không chứng minh đầu ra hợp lệ. Mã Java vẫn cần compile; SQL cần được kiểm tra theo dialect và schema; YAML cần được parse; cấu hình triển khai cần được xác minh theo công cụ đích. Đây là bước kiểm chứng đầu ra trong pipeline riêng.
+Successfully generating text does not prove the output is valid. Java code still needs to compile; SQL needs to be checked against the dialect and schema; YAML needs to be parsed; deployment configuration needs to be verified against the target tool. This is a separate output verification step in the pipeline.
 
-## 3. Các loại template
+## 3. Types of Templates
 
-Template có thể được tổ chức theo phạm vi và mục đích khác nhau.
+Templates can be organized by different scopes and purposes.
 
-### 3.1. Template file
+### 3.1. File Templates
 
-Template file tạo một file đầu ra hoàn chỉnh, chẳng hạn một lớp Java, một file cấu hình hoặc một migration SQL. Mỗi template thường chịu trách nhiệm cho một loại artifact.
+A file template produces a complete output file, such as a Java class, a configuration file, or a SQL migration. Each template is typically responsible for one kind of artifact.
 
-### 3.2. Template fragment
+### 3.2. Template Fragments
 
-Fragment là đoạn nhỏ được tái sử dụng bên trong template khác, ví dụ khai báo một trường, một phương thức, một annotation hoặc một khối import. Fragment giúp tránh lặp cấu trúc và giữ định dạng nhất quán.
+A fragment is a small snippet reused inside other templates, such as a field declaration, a method, an annotation, or an import block. Fragments help avoid structural duplication and keep formatting consistent.
 
-### 3.3. Template group
+### 3.3. Template Groups
 
-Template group gom các template liên quan để tạo một tập file nhất quán. Ví dụ nhóm `java-service` có template cho entity, repository, service, controller và test.
+A template group bundles related templates to generate a consistent set of files. For example, a `java-service` group has templates for entity, repository, service, controller, and test.
 
-### 3.4. Template theo target platform
+### 3.4. Templates by Target Platform
 
-Một model có thể sinh ra nhiều target:
+One model can generate multiple targets:
 
-| Target | Đầu ra có thể tạo |
+| Target | Possible Output |
 |---|---|
 | Java | Class, enum, interface, annotation |
 | TypeScript | Type, interface, client, validator |
 | SQL | DDL, index, migration, query |
-| JSON/YAML | Cấu hình, manifest, metadata |
-| OpenAPI | Định nghĩa endpoint và schema |
-| Terraform/HCL | Khai báo tài nguyên hạ tầng |
-| C/C++ | Header và source file |
+| JSON/YAML | Configuration, manifest, metadata |
+| OpenAPI | Endpoint and schema definitions |
+| Terraform/HCL | Infrastructure resource declarations |
+| C/C++ | Header and source files |
 
-### 3.5. Template tĩnh và template có logic
+### 3.5. Static Templates and Logic-Bearing Templates
 
-Template tĩnh chủ yếu thay placeholder. Template có logic hỗ trợ điều kiện, vòng lặp, gọi fragment và xử lý biểu thức. Logic càng nhiều thì template càng linh hoạt nhưng cũng khó đọc, khó kiểm thử và dễ chứa quy tắc nghiệp vụ không nên đặt ở tầng trình bày.
+Static templates mainly substitute placeholders. Logic-bearing templates support conditionals, loops, fragment calls, and expression evaluation. The more logic a template has, the more flexible it is, but it also becomes harder to read, harder to test, and prone to containing business rules that do not belong in the presentation layer.
 
-## 4. Placeholder và binding dữ liệu
+## 4. Placeholders and Data Binding
 
-Placeholder là vị trí trong template được thay bằng giá trị từ context.
+A placeholder is a location in a template replaced by a value from the context.
 
-### 4.1. Placeholder đơn giản
+### 4.1. Simple Placeholders
 
-Ví dụ:
+Example:
 
 ```text
 package {{ packageName }};
@@ -154,11 +154,11 @@ public class {{ className }} {
 }
 ```
 
-Engine tìm `packageName` và `className` trong context rồi thay bằng giá trị tương ứng.
+The engine looks up `packageName` and `className` in the context and replaces them with the corresponding values.
 
-### 4.2. Truy cập thuộc tính lồng nhau
+### 4.2. Nested Property Access
 
-Context có thể chứa object lồng nhau:
+The context may contain nested objects:
 
 ```text
 model.name
@@ -166,21 +166,21 @@ model.package.name
 model.metadata.version
 ```
 
-Khả năng truy cập và cú pháp cụ thể tùy engine. Cần xác định hành vi khi một phần tử không tồn tại hoặc có giá trị null.
+Specific access capabilities and syntax depend on the engine. Behavior when an element does not exist or is null must be defined.
 
-### 4.3. Giá trị mặc định
+### 4.3. Default Values
 
-Một placeholder có thể hỗ trợ giá trị mặc định:
+A placeholder may support a default value:
 
 ```text
 {{ classDescription | default("Generated model") }}
 ```
 
-Giá trị mặc định phù hợp với metadata tùy chọn. Không nên dùng default để che giấu một thuộc tính bắt buộc bị thiếu trong generation model.
+Default values are suitable for optional metadata. Defaults should not be used to mask a missing required property in the generation model.
 
-### 4.4. Binding có kiểu
+### 4.4. Typed Binding
 
-Context có thể được định nghĩa bằng kiểu rõ ràng thay vì một map tùy ý. Ví dụ:
+The context can be defined with explicit types rather than an arbitrary map. For example:
 
 ```java
 record ClassContext(
@@ -195,21 +195,21 @@ record FieldContext(
 ) {}
 ```
 
-Kiểu context giúp compiler hoặc generator phát hiện dữ liệu thiếu và giảm lỗi do đánh sai tên placeholder.
+A typed context helps the compiler or generator detect missing data and reduces errors caused by misspelled placeholder names.
 
-### 4.5. Phạm vi biến
+### 4.5. Variable Scope
 
-Trong vòng lặp, template engine thường tạo một scope cho phần tử hiện tại. Cần biết placeholder tham chiếu đến phần tử lặp hay context cha. Cú pháp như `this`, `item`, `parent` hoặc `../name` khác nhau theo engine.
+Inside loops, template engines typically create a scope for the current item. It is important to know whether a placeholder refers to the loop item or the parent context. Syntax such as `this`, `item`, `parent`, or `../name` varies by engine.
 
-### 4.6. Null và giá trị thiếu
+### 4.6. Null and Missing Values
 
-Template cần phân biệt thuộc tính không tồn tại, thuộc tính null, chuỗi rỗng và danh sách rỗng. Nếu engine tự thay mọi trường hợp bằng chuỗi rỗng, lỗi thiếu dữ liệu có thể khó phát hiện. Với trường bắt buộc, nên xác thực context trước khi render.
+Templates need to distinguish between a missing property, a null property, an empty string, and an empty list. If the engine silently replaces all cases with an empty string, missing-data bugs can be hard to detect. For required fields, the context should be validated before rendering.
 
-## 5. Điều kiện trong template
+## 5. Conditionals in Templates
 
-Điều kiện cho phép sinh các đoạn đầu ra khác nhau dựa trên đặc điểm của model hoặc cấu hình.
+Conditionals allow generating different output snippets based on model characteristics or configuration.
 
-Ví dụ:
+Example:
 
 ```text
 public class {{ className }} {
@@ -219,13 +219,13 @@ public class {{ className }} {
 }
 ```
 
-### 5.1. Điều kiện Boolean
+### 5.1. Boolean Conditionals
 
-Điều kiện đơn giản kiểm tra cờ như `isAbstract`, `isDeprecated`, `hasDefaultValue` hoặc `isNullable`. Boolean nên được chuẩn hóa trong generation model để template không phải suy luận từ chuỗi.
+Simple conditionals check flags such as `isAbstract`, `isDeprecated`, `hasDefaultValue`, or `isNullable`. Booleans should be normalized in the generation model so templates do not have to infer them from strings.
 
-### 5.2. Điều kiện nhiều nhánh
+### 5.2. Multi-Branch Conditionals
 
-Template có thể hỗ trợ `if/else` hoặc `switch`:
+Templates may support `if/else` or `switch`:
 
 ```text
 {{#if isEnum}}
@@ -237,23 +237,23 @@ Template có thể hỗ trợ `if/else` hoặc `switch`:
 {{/if}}
 ```
 
-Cú pháp trên chỉ mang tính minh họa. Nếu nhiều nhánh đại diện cho những loại model khác nhau, có thể tách thành các template riêng thay vì nhồi nhiều nhánh vào một file.
+The syntax above is illustrative only. If multiple branches represent different model kinds, they can be split into separate templates rather than cramming many branches into one file.
 
-### 5.3. Điều kiện theo target
+### 5.3. Target-Based Conditionals
 
-Một template group có thể sinh khác nhau theo phiên bản Java, SQL dialect hoặc runtime target. Ví dụ, một kiểu có thể được ánh xạ sang `record` ở phiên bản Java mới, còn phiên bản cũ cần class thông thường.
+A template group can generate differently depending on the Java version, SQL dialect, or runtime target. For example, a type might be mapped to a `record` in newer Java versions, while older versions require a regular class.
 
-Nên truyền target capability đã được xác định trong cấu hình thay vì để template tự dò môi trường không rõ ràng.
+Determined target capabilities should be passed via configuration rather than letting the template probe the environment ambiguously.
 
-### 5.4. Điều kiện lồng nhau
+### 5.4. Nested Conditionals
 
-Điều kiện lồng nhau có thể cần thiết, nhưng nếu quá sâu sẽ khó đọc. Có thể đưa logic quyết định vào generation model thành cờ rõ nghĩa như `needsNullCheck` hoặc `supportsBuilder`.
+Nested conditionals may be necessary, but if too deep they become hard to read. Decision logic can be moved into the generation model as clear flags such as `needsNullCheck` or `supportsBuilder`.
 
-## 6. Vòng lặp và duyệt mô hình
+## 6. Loops and Model Traversal
 
-Vòng lặp cho phép template sinh nhiều phần tử từ một collection trong model.
+Loops allow templates to generate multiple elements from a collection in the model.
 
-Ví dụ:
+Example:
 
 ```text
 public class {{ className }} {
@@ -263,43 +263,43 @@ public class {{ className }} {
 }
 ```
 
-### 6.1. Duyệt thuộc tính
+### 6.1. Traversing Attributes
 
-Một lớp DSL có thể có nhiều thuộc tính. Template lặp qua danh sách để sinh field, getter, setter, constructor parameter hoặc schema property.
+A DSL class may have many attributes. Templates iterate through the list to generate fields, getters, setters, constructor parameters, or schema properties.
 
-### 6.2. Duyệt quan hệ
+### 6.2. Traversing Relationships
 
-Template có thể duyệt quan hệ để tạo import, association field, foreign key hoặc navigation method. Quan hệ cần được phân giải và xác định hướng trước khi render.
+Templates can traverse relationships to generate imports, association fields, foreign keys, or navigation methods. Relationships should be resolved and their direction determined before rendering.
 
-### 6.3. Duyệt lồng nhau
+### 6.3. Nested Traversal
 
-Một model có thể có package chứa nhiều class, class chứa nhiều attribute và attribute có annotation. Template có thể lặp lồng nhau, nhưng cần giới hạn độ sâu và đặt tên biến vòng lặp rõ ràng.
+A model may have packages containing many classes, classes containing many attributes, and attributes having annotations. Templates can use nested loops, but nesting depth should be limited and loop variable names kept clear.
 
-### 6.4. Separator và phần tử đầu/cuối
+### 6.4. Separators and First/Last Elements
 
-Sinh danh sách thường cần dấu phẩy, dấu phẩy cuối hoặc xuống dòng. Engine có thể cung cấp `join`, `separator` hoặc biến trạng thái như `isLast`. Nên dùng cơ chế có sẵn thay vì thêm dấu phân cách bằng điều kiện phức tạp.
+Generating lists often requires commas, trailing commas, or line breaks. Engines may provide `join`, `separator`, or status variables like `isLast`. Built-in mechanisms should be used instead of adding separators with complex conditionals.
 
-Ví dụ tạo danh sách tham số:
+Example generating a parameter list:
 
 ```text
 ({{#each parameters as p}}{{p.type}} {{p.name}}{{#unless p.last}}, {{/unless}}{{/each}})
 ```
 
-### 6.5. Thứ tự duyệt ổn định
+### 6.5. Deterministic Traversal Order
 
-Nếu collection đến từ map hoặc cấu trúc không bảo đảm thứ tự, output có thể thay đổi giữa các lần build. Nên chuẩn hóa thứ tự theo quy tắc được công bố, ví dụ thứ tự khai báo, tên hoặc dependency order.
+If a collection comes from a map or an unordered structure, output may vary across builds. Ordering should be normalized according to a published rule, such as declaration order, name, or dependency order.
 
-### 6.6. Đồ thị và vòng phụ thuộc
+### 6.6. Graphs and Dependency Cycles
 
-Không phải mọi mô hình đều là cây. Các lớp có thể tham chiếu lẫn nhau. Nếu generator cần sinh theo thứ tự dependency, phải phát hiện chu trình và quyết định cách xử lý: forward declaration, tham chiếu tên, chia nhiều giai đoạn hoặc báo lỗi nếu chu trình không được phép.
+Not every model is a tree. Classes may reference one another. If the generator must emit in dependency order, it must detect cycles and decide how to handle them: forward declarations, name references, splitting into multiple phases, or reporting an error if cycles are disallowed.
 
-## 7. Include, import và template fragment
+## 7. Includes, Imports, and Template Fragments
 
-Template lớn nên được chia thành những phần có thể tái sử dụng.
+Large templates should be decomposed into reusable parts.
 
-### 7.1. Include template
+### 7.1. Including Templates
 
-Một template có thể include fragment:
+A template can include fragments:
 
 ```text
 {{> common/header}}
@@ -309,25 +309,25 @@ public class {{ className }} {
 }
 ```
 
-Fragment có thể chứa phần header, field hoặc annotation dùng chung. Cú pháp include phụ thuộc engine.
+Fragments can contain shared headers, fields, or annotations. Include syntax depends on the engine.
 
-### 7.2. Truyền context cho fragment
+### 7.2. Passing Context to Fragments
 
-Fragment có thể nhận toàn bộ context cha hoặc một object cụ thể. Truyền context tối thiểu giúp fragment ít phụ thuộc và dễ kiểm thử.
+A fragment may receive the entire parent context or a specific object. Passing minimal context keeps fragments loosely coupled and easy to test.
 
-Ví dụ, `fieldDeclaration` chỉ cần `FieldContext`, không cần truy cập toàn bộ project.
+For example, `fieldDeclaration` only needs `FieldContext`, not access to the entire project.
 
-### 7.3. Macro và helper
+### 7.3. Macros and Helpers
 
-Macro có thể nhận tham số và tạo đoạn template có thể gọi nhiều lần. Helper thường là hàm xử lý dữ liệu, ví dụ `camelCase`, `escapeJavaString`, `toJavaType` hoặc `formatComment`.
+Macros can accept parameters and produce template snippets callable multiple times. Helpers are typically data-processing functions, such as `camelCase`, `escapeJavaString`, `toJavaType`, or `formatComment`.
 
-### 7.4. Tránh phụ thuộc vòng giữa template
+### 7.4. Avoiding Circular Dependencies Between Templates
 
-Nếu template A include B và B lại include A, engine có thể đệ quy vô hạn hoặc báo lỗi. Cần xác định đồ thị include và kiểm tra chu trình khi nạp template.
+If template A includes B and B includes A, the engine may recurse infinitely or throw an error. The include graph should be determined and checked for cycles when loading templates.
 
-### 7.5. Tổ chức thư mục
+### 7.5. Directory Organization
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 templates/
@@ -348,15 +348,15 @@ templates/
     migration.tpl
 ```
 
-Tổ chức theo target và vai trò giúp người phát triển tìm đúng template, giới hạn include và quản lý phiên bản.
+Organizing by target and role helps developers locate the right templates, constrain includes, and manage versions.
 
-## 8. Context và mô hình dữ liệu cho template
+## 8. Context and Data Models for Templates
 
-Template chỉ dễ bảo trì khi context có cấu trúc ổn định và tên gọi có ý nghĩa.
+Templates are only maintainable when the context has a stable structure and meaningful names.
 
-### 8.1. Context tối thiểu
+### 8.1. Minimal Context
 
-Ví dụ context cho class generator:
+Example context for a class generator:
 
 ```json
 {
@@ -370,116 +370,116 @@ Ví dụ context cho class generator:
 }
 ```
 
-Đây là dữ liệu minh họa. Trong triển khai thật, context nên có schema hoặc kiểu tương ứng.
+This is illustrative data. In a real implementation, the context should have a corresponding schema or type.
 
-### 8.2. Tách model nguồn và generation context
+### 8.2. Separating Source Model and Generation Context
 
-Model nguồn phản ánh khái niệm DSL. Generation context phản ánh dữ liệu cần thiết cho một target cụ thể. Ví dụ, model nguồn có kiểu miền `Money`, còn context Java đã ánh xạ thành `Money` và thêm import `com.example.money.Money`.
+The source model reflects DSL concepts. The generation context reflects the data needed for a specific target. For example, the source model has the domain type `Money`, while the Java context has mapped it to `Money` and added the import `com.example.money.Money`.
 
-Tách hai tầng giúp thay đổi target language mà không làm biến dạng mô hình miền.
+Separating these two layers allows changing the target language without distorting the domain model.
 
-### 8.3. Chuẩn hóa tên
+### 8.3. Name Normalization
 
-Tên trong DSL có thể là `tong_tien`, còn tên Java cần `tongTien` và tên SQL cần `tong_tien`. Helper hoặc bước chuẩn hóa cần định nghĩa rõ:
+A name in the DSL might be `tong_tien`, while the Java name needs `tongTien` and the SQL name needs `tong_tien`. Helpers or the normalization step must clearly define:
 
-- camelCase cho biến và thuộc tính.
-- PascalCase cho class và type.
-- UPPER_SNAKE_CASE cho hằng số nếu target yêu cầu.
-- Quy tắc xử lý từ khóa dành riêng.
-- Quy tắc giữ hoặc loại bỏ ký tự Unicode.
-- Quy tắc tránh xung đột sau chuẩn hóa.
+- camelCase for variables and properties.
+- PascalCase for classes and types.
+- UPPER_SNAKE_CASE for constants if required by the target.
+- Rules for handling reserved keywords.
+- Rules for preserving or stripping Unicode characters.
+- Rules for avoiding collisions after normalization.
 
-Hai tên DSL khác nhau có thể biến thành cùng một tên đích. Generator phải phát hiện collision thay vì ghi đè hoặc tạo mã không biên dịch.
+Two different DSL names can turn into the same target name. The generator must detect collisions instead of overwriting or producing code that fails to compile.
 
-### 8.4. Kiểu đích
+### 8.4. Target Types
 
-Ánh xạ kiểu nên được thực hiện tập trung. Ví dụ:
+Type mapping should be performed centrally. For example:
 
-| Kiểu DSL | Java minh họa | TypeScript minh họa |
+| DSL Type | Illustrative Java | Illustrative TypeScript |
 |---|---|---|
-| `Integer` | `int` hoặc `Integer` | `number` |
-| `Decimal` | `BigDecimal` | `number` hoặc decimal type |
+| `Integer` | `int` or `Integer` | `number` |
+| `Decimal` | `BigDecimal` | `number` or decimal type |
 | `Boolean` | `boolean` | `boolean` |
 | `String` | `String` | `string` |
-| `Date` | `LocalDate` | `string` hoặc date abstraction |
+| `Date` | `LocalDate` | `string` or date abstraction |
 | `Money` | `Money` | `Money` |
 | `List<T>` | `List<T>` | `T[]` |
 
-Ánh xạ chính xác phụ thuộc runtime và hợp đồng miền. Không nên mặc định dùng kiểu số dấu phẩy động cho tiền tệ nếu yêu cầu độ chính xác thập phân.
+The exact mapping depends on the runtime and domain contract. Floating-point types should not be used by default for currency when decimal precision is required.
 
-### 8.5. Context bất biến
+### 8.5. Immutable Context
 
-Nếu template engine chỉ đọc context, nên cung cấp object bất biến hoặc snapshot. Điều này tránh một helper vô tình sửa model trong lúc render và làm kết quả phụ thuộc thứ tự template.
+If the template engine only reads the context, immutable objects or snapshots should be provided. This prevents a helper from accidentally mutating the model during rendering and making results depend on template execution order.
 
-## 9. Escaping và an toàn khi sinh mã
+## 9. Escaping and Safety in Code Generation
 
-Template thường chèn dữ liệu do người dùng cung cấp vào đầu ra. Nếu không escape đúng theo ngữ cảnh, đầu ra có thể sai cú pháp hoặc tạo lỗ hổng injection.
+Templates often insert user-provided data into output. Without proper context-aware escaping, the output may be syntactically invalid or introduce injection vulnerabilities.
 
-### 9.1. Escaping theo ngôn ngữ đích
+### 9.1. Escaping by Target Language
 
-Escape HTML khác escape Java string, SQL literal, JSON string hoặc YAML scalar. Không có một hàm escape dùng an toàn cho mọi target.
+HTML escaping differs from escaping Java strings, SQL literals, JSON strings, or YAML scalars. There is no single escape function safe for all targets.
 
-Ví dụ, tên hoặc mô tả có dấu nháy kép cần được escape nếu được đặt trong Java string:
+For example, a name or description containing double quotes must be escaped if placed inside a Java string:
 
 ```text
 description = "Người dùng nói: \"Xin chào\""
 ```
 
-Template nên gọi helper chuyên biệt như `escapeJavaString` thay vì tự thay dấu nháy bằng một chuỗi đơn giản.
+Templates should invoke a specialized helper such as `escapeJavaString` instead of manually replacing quotes with a simple string substitution.
 
-### 9.2. SQL injection
+### 9.2. SQL Injection
 
-Nếu generator tạo SQL từ dữ liệu người dùng, cần phân biệt identifier, literal và parameter. Với câu truy vấn runtime, ưu tiên prepared statement và bind parameter. Với DDL phải sinh identifier, cần validate theo quy tắc dialect và quote identifier đúng cách.
+If the generator produces SQL from user data, identifiers, literals, and parameters must be distinguished. For runtime queries, prefer prepared statements and bind parameters. For DDL that must emit identifiers, validate against dialect rules and quote identifiers properly.
 
-### 9.3. Identifier injection
+### 9.3. Identifier Injection
 
-Một tên lớp hoặc cột có thể chứa ký tự không hợp lệ hoặc từ khóa dành riêng của target. Generator cần validate và chuẩn hóa identifier, đồng thời kiểm tra collision.
+A class or column name may contain invalid characters or reserved keywords of the target. The generator needs to validate and normalize identifiers while checking for collisions.
 
-### 9.4. Path traversal
+### 9.4. Path Traversal
 
-Nếu tên model được dùng để tạo đường dẫn file, giá trị như `../../outside` không được phép quyết định tùy ý vị trí ghi. Output path cần được tạo từ root đã cấu hình, chuẩn hóa và xác minh nằm trong thư mục đích.
+If a model name is used to construct a file path, values like `../../outside` must not be allowed to arbitrarily determine the write location. The output path must be constructed from a configured root, normalized, and verified to reside within the target directory.
 
-### 9.5. Template injection
+### 9.5. Template Injection
 
-Nếu người dùng DSL được phép cung cấp template, engine có thể vô tình cho template truy cập filesystem, mạng hoặc thực thi mã tùy ý. Cần sandbox, giới hạn helper, giới hạn thời gian và quyền truy cập dữ liệu. Không nên đưa toàn bộ đối tượng ứng dụng vào context nếu template chỉ cần một số trường.
+If DSL users are allowed to supply templates, the engine might accidentally expose filesystem, network, or arbitrary code execution to the template. Sandboxing, helper restrictions, timeouts, and data access limits are necessary. Do not pass entire application objects into the context if the template only needs a few fields.
 
-### 9.6. Tin cậy template và tin cậy dữ liệu
+### 9.6. Template Trust and Data Trust
 
-Template do nhóm phát triển kiểm soát vẫn có thể nhận dữ liệu không đáng tin cậy từ model. Ngược lại, template do người dùng cung cấp cần được xem là mã có thể thực thi theo khả năng của engine. Hai nguồn rủi ro này cần được xử lý riêng.
+Templates controlled by the development team can still receive untrusted data from the model. Conversely, user-supplied templates must be treated as executable code within the capabilities of the engine. These two risk sources must be handled separately.
 
-## 10. Whitespace và định dạng đầu ra
+## 10. Whitespace and Output Formatting
 
-Template sinh mã phải kiểm soát xuống dòng, thụt lề và khoảng trắng để đầu ra dễ đọc và ổn định.
+Code generation templates must control line breaks, indentation, and whitespace so the output is readable and stable.
 
-### 10.1. Whitespace control
+### 10.1. Whitespace Control
 
-Một số engine hỗ trợ trim whitespace trước hoặc sau directive. Cơ chế này có thể hữu ích khi vòng lặp hoặc điều kiện tạo ra dòng trống không cần thiết.
+Some engines support trimming whitespace before or after directives. This mechanism can be useful when loops or conditionals produce unnecessary blank lines.
 
-Không nên trim toàn bộ whitespace một cách mù quáng vì nó có thể làm hỏng literal, chuỗi nhiều dòng hoặc nội dung nhạy cảm với khoảng trắng.
+Whitespace should not be trimmed blindly everywhere, as doing so can break literals, multiline strings, or whitespace-sensitive content.
 
-### 10.2. Newline convention
+### 10.2. Newline Convention
 
-Nên chọn quy ước xuống dòng nhất quán, ví dụ LF, hoặc tuân theo cấu hình dự án. Nếu cùng một generator tạo CRLF trên máy này và LF trên máy khác, diff có thể thay đổi toàn bộ file dù nội dung logic không đổi.
+A consistent line-ending convention should be chosen, such as LF, or follow the project configuration. If the same generator produces CRLF on one machine and LF on another, diffs may show entire files changed even when logical content has not changed.
 
 ### 10.3. Encoding
 
-Đầu ra cần xác định encoding, thường là UTF-8. Nếu DSL hỗ trợ tiếng Việt hoặc Unicode, phải bảo đảm template engine, writer và compiler đích xử lý nhất quán.
+Output must specify an encoding, typically UTF-8. If the DSL supports Vietnamese or Unicode, ensure the template engine, writer, and target compiler handle it consistently.
 
-### 10.4. Formatter sau sinh mã
+### 10.4. Post-Generation Formatter
 
-Có thể chạy formatter của ngôn ngữ đích sau khi render, ví dụ Java formatter hoặc Prettier. Formatter giúp chuẩn hóa định dạng nhưng không sửa được lỗi cấu trúc hay kiểu. Cần giữ source mapping nếu muốn chẩn đoán sau format trỏ về template hoặc model nguồn.
+A target-language formatter can be run after rendering, such as a Java formatter or Prettier. Formatters standardize formatting but cannot fix structural or type errors. Source mappings should be preserved if post-format diagnostics need to point back to the template or source model.
 
-### 10.5. Khoảng trắng có ý nghĩa
+### 10.5. Significant Whitespace
 
-Trong một số target như YAML, Python hoặc Makefile, thụt lề có thể ảnh hưởng cú pháp. Template cần thể hiện indentation chính xác và kiểm thử với parser của target.
+In some targets such as YAML, Python, or Makefile, indentation can affect syntax. Templates must express indentation accurately and be tested with the target parser.
 
-## 11. Sinh nhiều file từ một mô hình
+## 11. Generating Multiple Files from One Model
 
-Một model thường tạo ra nhiều artifact. Generator cần quy định cách ánh xạ model sang tập file và tránh ghi đè ngoài ý muốn.
+One model often produces multiple artifacts. The generator must specify how the model maps to the file set and avoid unintended overwrites.
 
-### 11.1. Một model, nhiều file
+### 11.1. One Model, Many Files
 
-Ví dụ một service DSL có thể sinh:
+For example, a service DSL might generate:
 
 ```text
 generated/
@@ -490,106 +490,106 @@ generated/
   DonHangTest.java
 ```
 
-Mỗi file có thể được tạo từ một template riêng hoặc một template group điều phối nhiều fragment.
+Each file can be produced from a dedicated template or a template group coordinating multiple fragments.
 
-### 11.2. Quy tắc tên file
+### 11.2. File Naming Rules
 
-Tên file có thể được suy ra từ tên lớp, package hoặc module. Cần chuẩn hóa separator, chữ hoa/thường và phần mở rộng theo target. Trên filesystem không phân biệt hoa thường, hai tên chỉ khác chữ hoa có thể xung đột.
+File names can be derived from class, package, or module names. Separators, letter casing, and extensions must be normalized per target. On case-insensitive filesystems, two names differing only in case can collide.
 
-### 11.3. Thư mục package
+### 11.3. Package Directories
 
-Package Java có thể ánh xạ thành đường dẫn `com/example/orders`. Generator cần bảo đảm đường dẫn phản ánh package và không chứa thành phần nguy hiểm.
+A Java package can map to a path `com/example/orders`. The generator must ensure paths reflect packages and contain no dangerous segments.
 
-### 11.4. Xử lý file đã tồn tại
+### 11.4. Handling Existing Files
 
-Generator cần có chính sách rõ:
+The generator needs a clear policy:
 
-- Ghi đè file do generator quản lý.
-- Từ chối ghi đè file không thuộc generator.
-- Chỉ cập nhật file nếu nội dung thay đổi.
-- Ghi vào thư mục tạm rồi thay thế nguyên tử.
-- Đánh dấu file generated để người dùng biết không nên chỉnh sửa trực tiếp.
+- Overwrite files managed by the generator.
+- Refuse to overwrite files not owned by the generator.
+- Update files only if content has changed.
+- Write to a temporary directory and replace atomically.
+- Mark generated files so users know not to edit them directly.
 
-Không nên ghi đè file do người dùng quản lý nếu không có cơ chế xác định quyền sở hữu và chính sách rõ ràng.
+User-managed files should not be overwritten without an ownership mechanism and clear policy.
 
-### 11.5. Manifest đầu ra
+### 11.5. Output Manifest
 
-Generator có thể tạo manifest ghi lại file nào được sinh, từ template nào, phiên bản generator nào và checksum của nội dung. Manifest giúp nhận diện file cũ không còn được sinh ở lần chạy mới.
+The generator can produce a manifest recording which files were generated, from which templates, which generator version, and the content checksum. A manifest helps identify stale files no longer generated in a new run.
 
-### 11.6. Xóa file lỗi thời
+### 11.6. Deleting Stale Files
 
-Nếu model xóa một lớp, file tương ứng có thể không còn được sinh. Generator cần biết file nào do mình sở hữu trước khi xóa. Không nên xóa mọi file trong output directory chỉ vì chúng không xuất hiện trong lần render hiện tại.
+If a model removes a class, the corresponding file may no longer be generated. The generator needs to know which files it owns before deleting them. All files in the output directory should not be deleted merely because they did not appear in the current render pass.
 
-## 12. Tính xác định và khả năng tái lập
+## 12. Determinism and Reproducibility
 
-Một generator xác định (deterministic) tạo cùng đầu ra khi nhận cùng model, template, cấu hình và dependency phiên bản.
+A deterministic generator produces identical output given the same model, templates, configuration, and dependency versions.
 
-### 12.1. Nguồn gây không xác định
+### 12.1. Sources of Non-Determinism
 
-Đầu ra có thể thay đổi do:
+Output may vary due to:
 
-- Thứ tự duyệt collection không ổn định.
-- Timestamp hiện tại được chèn vào header.
-- Đường dẫn tuyệt đối phụ thuộc máy.
-- Locale hoặc timezone khác nhau.
-- Phiên bản template/helper thay đổi mà không được ghi nhận.
-- Giá trị ngẫu nhiên hoặc ID sinh tại thời điểm render.
+- Unstable collection iteration order.
+- Current timestamps inserted into headers.
+- Machine-dependent absolute paths.
+- Different locales or timezones.
+- Unrecorded changes in template/helper versions.
+- Random values or IDs generated at render time.
 
-### 12.2. Chuẩn hóa đầu vào
+### 12.2. Input Normalization
 
-Trước khi render, nên chuẩn hóa thứ tự, tên, kiểu, đơn vị, locale và các giá trị phụ thuộc môi trường. Nếu timestamp cần thiết, nên truyền nó qua generation configuration để có thể cố định khi kiểm thử.
+Before rendering, normalize ordering, names, types, units, locale, and environment-dependent values. If a timestamp is required, pass it through generation configuration so it can be fixed during testing.
 
-### 12.3. Stable output
+### 12.3. Stable Output
 
-Nếu nội dung không đổi, generator nên tạo byte output giống nhau. Điều này giúp Git diff sạch, cache hiệu quả và build có thể tái lập.
+When content does not change, the generator should emit identical output bytes. This keeps Git diffs clean, caches effective, and builds reproducible.
 
 ### 12.4. Idempotence
 
-Một thao tác sinh mã idempotent khi chạy lại với cùng đầu vào không làm thay đổi trạng thái hoặc nội dung đã sinh sau lần đầu. Không nên thêm comment timestamp mới hoặc sắp xếp import ngẫu nhiên ở mỗi lần chạy.
+A code generation operation is idempotent when running it again with the same inputs does not alter state or generated content after the first run. New timestamp comments or random import ordering should not be introduced on every run.
 
-## 13. Template engine và cách lựa chọn
+## 13. Template Engines and Selection
 
-Có nhiều engine khác nhau. Việc lựa chọn phụ thuộc ngôn ngữ triển khai, độ phức tạp template, khả năng sandbox, hiệu năng và nhu cầu của người viết template.
+Many engines exist. Choice depends on implementation language, template complexity, sandboxing capabilities, performance, and template authors' needs.
 
-| Engine / công nghệ | Đặc điểm khái quát | Trường hợp thường gặp |
+| Engine / Technology | General Characteristics | Common Use Cases |
 |---|---|---|
-| Mustache | Logic-light, placeholder và section đơn giản | Template cần dễ đọc, ít logic |
-| Handlebars | Mở rộng Mustache với helper và block | Sinh văn bản có điều kiện, helper |
-| FreeMarker | Template engine Java có biểu thức và directive phong phú | Ứng dụng Java, sinh file cấu hình hoặc mã |
-| Velocity | Template engine Java với reference và directive | Hệ thống Java dùng template văn bản |
-| StringTemplate | Tập trung vào template sinh mã, tách logic khỏi định dạng | Compiler và code generator |
-| Jinja | Template engine phổ biến trong Python | Công cụ Python, cấu hình và mã nguồn |
-| Xtend templates | Template trong hệ sinh thái Eclipse/Xtext | DSL dựa trên Xtext/EMF |
+| Mustache | Logic-light, simple placeholders and sections | Templates needing high readability and minimal logic |
+| Handlebars | Extends Mustache with helpers and blocks | Generating text with conditionals and helpers |
+| FreeMarker | Java template engine with rich expressions and directives | Java applications, generating config files or code |
+| Velocity | Java template engine with references and directives | Java systems using text templates |
+| StringTemplate | Focused on code generation templates, separates logic from formatting | Compilers and code generators |
+| Jinja | Popular Python template engine | Python tools, configs, and source code |
+| Xtend templates | Templates in the Eclipse/Xtext ecosystem | Xtext/EMF-based DSLs |
 
-### 13.1. Logic-light template
+### 13.1. Logic-Light Templates
 
-Engine logic-light hạn chế biểu thức và điều khiển trong template. Quyết định phức tạp được thực hiện trong code hoặc generation model. Cách này giúp template tập trung vào hình dạng đầu ra và thường dễ cho người không chuyên lập trình đọc.
+Logic-light engines restrict expressions and control flow inside templates. Complex decisions are made in code or the generation model. This keeps templates focused on output shape and is often easier for non-programmers to read.
 
-### 13.2. Engine giàu biểu thức
+### 13.2. Expression-Rich Engines
 
-Engine có điều kiện, vòng lặp, macro và helper linh hoạt hơn. Chúng phù hợp khi cần tạo nhiều loại artifact, nhưng dễ biến template thành một ngôn ngữ lập trình thứ hai.
+Engines with conditionals, loops, macros, and helpers are more flexible. They fit well when generating many artifact kinds, but can easily turn templates into a second programming language.
 
-### 13.3. Tiêu chí lựa chọn
+### 13.3. Selection Criteria
 
-Hãy cân nhắc:
+Consider:
 
-- Engine có tích hợp tốt với ngôn ngữ triển khai không?
-- Template có cần được chỉnh sửa bởi chuyên gia miền không?
-- Có hỗ trợ escaping đúng theo target không?
-- Có sandbox và giới hạn tài nguyên không?
-- Có hỗ trợ template fragment, include và inheritance không?
-- Có thể kiểm soát whitespace và source location không?
-- Lỗi render có thông báo dòng template rõ ràng không?
-- Có thể cache template đã biên dịch không?
-- Phiên bản engine có được duy trì và tương thích không?
+- Does the engine integrate well with the implementation language?
+- Do templates need to be edited by domain experts?
+- Does it support target-appropriate escaping?
+- Does it offer sandboxing and resource limits?
+- Does it support template fragments, includes, and inheritance?
+- Can it control whitespace and source locations?
+- Do render errors report clear template line numbers?
+- Can compiled templates be cached?
+- Is the engine version maintained and compatible?
 
-### 13.4. Không để engine quyết định kiến trúc
+### 13.4. Do Not Let the Engine Dictate Architecture
 
-Template engine là công cụ render. Nó không thay thế parser, type checker hoặc semantic model. Không nên chọn engine rồi đưa toàn bộ logic ngôn ngữ vào template chỉ vì engine hỗ trợ biểu thức phức tạp.
+A template engine is a rendering tool. It does not replace a parser, type checker, or semantic model. Do not choose an engine and put all language logic into templates just because the engine supports complex expressions.
 
-## 14. Ví dụ sinh mã Java từ DSL
+## 14. Example: Generating Java Code from a DSL
 
-Giả sử DSL định nghĩa:
+Suppose a DSL defines:
 
 ```text
 package don_hang
@@ -601,7 +601,7 @@ class DonHang {
 }
 ```
 
-Generation model đã chuẩn hóa:
+Normalized generation model:
 
 ```json
 {
@@ -620,7 +620,7 @@ Generation model đã chuẩn hóa:
 }
 ```
 
-Template minh họa:
+Illustrative template:
 
 ```text
 package {{ packageName }};
@@ -636,7 +636,7 @@ public class {{ className }} {
 }
 ```
 
-Đầu ra:
+Output:
 
 ```java
 package com.example.order;
@@ -652,23 +652,23 @@ public class DonHang {
 }
 ```
 
-Ví dụ minh họa cách binding và lặp. Một generator thực tế cần xử lý import trùng, import cùng package, constructor, visibility, nullability, annotation và quy tắc đặt tên theo target.
+This example illustrates binding and iteration. A real-world generator must handle duplicate imports, same-package imports, constructors, visibility, nullability, annotations, and target naming conventions.
 
-### 14.1. Tách template theo trách nhiệm
+### 14.1. Splitting Templates by Responsibility
 
-Thay vì tạo một template rất dài, có thể tách thành `classHeader`, `imports`, `fieldDeclarations`, `constructors` và `accessors`. Template chính chỉ điều phối các fragment.
+Instead of creating one very long template, it can be split into `classHeader`, `imports`, `fieldDeclarations`, `constructors`, and `accessors`. The main template only orchestrates the fragments.
 
-### 14.2. Không tạo import trực tiếp từ chuỗi không được kiểm tra
+### 14.2. Do Not Build Imports Directly from Unchecked Strings
 
-Tên kiểu và package phải đến từ type mapping đã xác thực. Nếu template nối một chuỗi tùy ý vào dòng import, đầu ra có thể sai cú pháp hoặc chứa nội dung không mong muốn.
+Type and package names must come from validated type mappings. If a template concatenates an arbitrary string into an import line, the output may be syntactically invalid or contain unwanted content.
 
-## 15. Ví dụ sinh SQL và cấu hình
+## 15. Example: Generating SQL and Configuration
 
-Template không chỉ sinh mã lập trình. Nó cũng có thể tạo schema, migration hoặc file cấu hình.
+Templates do not only generate programming code. They can also generate schemas, migrations, or configuration files.
 
-### 15.1. Sinh DDL
+### 15.1. Generating DDL
 
-Một model:
+A model:
 
 ```text
 entity DonHang {
@@ -678,7 +678,7 @@ entity DonHang {
 }
 ```
 
-Template SQL khái niệm:
+Conceptual SQL template:
 
 ```text
 CREATE TABLE {{ tableName }} (
@@ -688,7 +688,7 @@ CREATE TABLE {{ tableName }} (
 );
 ```
 
-Đầu ra minh họa:
+Illustrative output:
 
 ```sql
 CREATE TABLE don_hang (
@@ -698,265 +698,265 @@ CREATE TABLE don_hang (
 );
 ```
 
-`quoteIdentifier` và `sqlType` phải phụ thuộc dialect. SQL Server, PostgreSQL và MySQL có quy tắc identifier và kiểu dữ liệu khác nhau.
+`quoteIdentifier` and `sqlType` must be dialect-dependent. SQL Server, PostgreSQL, and MySQL have different identifier and data type rules.
 
-### 15.2. Sinh YAML
+### 15.2. Generating YAML
 
-Template YAML có thể tạo manifest hoặc cấu hình triển khai. Do YAML nhạy với indentation và kiểu scalar, cần dùng serializer an toàn khi dữ liệu phức tạp thay vì nối chuỗi thủ công ở mọi vị trí.
+YAML templates can generate manifests or deployment configs. Because YAML is sensitive to indentation and scalar types, a safe serializer should be used for complex data instead of manual string concatenation everywhere.
 
-### 15.3. Sinh JSON
+### 15.3. Generating JSON
 
-JSON yêu cầu escape chuỗi và dấu điều khiển chính xác. Nếu đầu ra là JSON thuần, serializer thường an toàn và dễ bảo trì hơn một template văn bản tự ghép dấu ngoặc.
+JSON requires precise string and control-character escaping. If the output is pure JSON, a serializer is usually safer and easier to maintain than a text template manually assembling braces.
 
-### 15.4. Sinh OpenAPI
+### 15.4. Generating OpenAPI
 
-Một DSL endpoint có thể sinh OpenAPI schema, path, operation, request body và response. Template nên nhận model đã phân giải kiểu và tham chiếu, không tự suy đoán schema từ tên trường.
+An endpoint DSL can generate OpenAPI schemas, paths, operations, request bodies, and responses. Templates should receive a model with resolved types and references rather than guessing schemas from field names.
 
-## 16. Template inheritance và mở rộng generator
+## 16. Template Inheritance and Extending the Generator
 
-Một số engine hỗ trợ template kế thừa hoặc override fragment. Điều này hữu ích khi một generator có template mặc định nhưng dự án cần thay đổi một phần đầu ra.
+Some engines support template inheritance or fragment overrides. This is useful when a generator has default templates but a project needs to customize part of the output.
 
-### 16.1. Base template
+### 16.1. Base Templates
 
-Base template định nghĩa cấu trúc chung, ví dụ header, package, imports và vùng nội dung. Template con có thể ghi đè block cụ thể.
+A base template defines common structure, such as header, package, imports, and content regions. Child templates can override specific blocks.
 
-### 16.2. Override có kiểm soát
+### 16.2. Controlled Overrides
 
-Cho phép dự án thay template giúp tùy biến nhưng có nguy cơ làm đầu ra khác với generator mặc định. Cần xác định API extension ổn định và versioning cho các block có thể override.
+Allowing projects to replace templates enables customization, but risks diverging output from the default generator. Stable extension APIs and versioning should be defined for overridable blocks.
 
-### 16.3. Plugin generator
+### 16.3. Generator Plugins
 
-Một plugin có thể đăng ký target mới, template group hoặc helper bổ sung. Plugin cần khai báo phiên bản tương thích, quyền truy cập context và danh sách file được phép sinh.
+A plugin can register new targets, template groups, or additional helpers. Plugins must declare version compatibility, context access permissions, and allowed output files.
 
-### 16.4. Template customization và fork
+### 16.4. Template Customization and Forking
 
-Copy toàn bộ template mặc định để chỉnh sửa có thể tạo gánh nặng khi nâng phiên bản. Ưu tiên override điểm mở rộng nhỏ nếu generator cung cấp. Nếu phải fork, cần ghi nhận nguồn gốc và cách đồng bộ thay đổi.
+Copying entire default templates to edit can create maintenance burdens on version upgrades. Prefer overriding small extension points if the generator provides them. If forking is unavoidable, document the origin and how to sync changes.
 
-### 16.5. Không để customization phá hợp đồng
+### 16.5. Do Not Let Customization Break the Contract
 
-Một template tùy chỉnh vẫn phải tạo output tuân theo hợp đồng target. Generator có thể kiểm tra schema, compile hoặc validate artifact sau render để phát hiện customization không tương thích.
+A customized template must still produce output conforming to the target contract. The generator can validate schemas, compile, or verify artifacts after rendering to detect incompatible customizations.
 
-## 17. Lỗi trong quá trình render template
+## 17. Errors During Template Rendering
 
-Lỗi render khác với lỗi cú pháp DSL. Nó có thể xuất phát từ template sai, context thiếu, helper lỗi hoặc đầu ra không thể ghi.
+Rendering errors differ from DSL syntax errors. They can stem from malformed templates, missing context, failing helpers, or unwritable outputs.
 
-### 17.1. Template syntax error
+### 17.1. Template Syntax Errors
 
-Template có thể thiếu dấu đóng block, dùng sai cú pháp include hoặc biểu thức không hợp lệ. Engine thường phát lỗi khi nạp hoặc biên dịch template.
+A template may miss a closing block tag, misuse include syntax, or have an invalid expression. The engine usually reports errors when loading or compiling the template.
 
-### 17.2. Missing variable
+### 17.2. Missing Variables
 
-Template tham chiếu `classNmae` thay vì `className`. Nếu engine trả chuỗi rỗng, đầu ra có thể sai mà không có lỗi rõ ràng. Với placeholder quan trọng, nên bật chế độ strict để báo biến không tồn tại.
+A template references `classNmae` instead of `className`. If the engine returns an empty string, output can be wrong without a clear error. For critical placeholders, enable strict mode to report undefined variables.
 
-### 17.3. Helper failure
+### 17.3. Helper Failures
 
-Helper chuyển kiểu hoặc escape có thể thất bại khi nhận giá trị không hợp lệ. Lỗi nên nêu tên helper và vị trí trong template.
+Type conversion or escaping helpers may fail on invalid values. Errors should state the helper name and its location in the template.
 
-### 17.4. Include không tìm thấy
+### 17.4. Include Not Found
 
-Template con có thể bị thiếu hoặc đường dẫn include sai. Engine cần báo tên template và nguồn gọi include.
+A sub-template may be missing or the include path wrong. The engine needs to report the template name and the calling include site.
 
-### 17.5. Output failure
+### 17.5. Output Failures
 
-Render có thể thành công nhưng ghi file thất bại do quyền, đường dẫn, dung lượng hoặc file bị khóa. Cần phân biệt lỗi render với lỗi filesystem.
+Rendering may succeed, yet file writing fails due to permissions, paths, disk space, or file locks. Render errors should be distinguished from filesystem errors.
 
-### 17.6. Error context
+### 17.6. Error Context
 
-Một lỗi render hữu ích nên gồm tên template, dòng/cột template, tên biến hoặc helper liên quan, tên model đang xử lý và target. Không nên chỉ trả stack trace nội bộ cho người dùng DSL.
+A useful render error should include template name, template line/column, related variable or helper name, model being processed, and target. Do not expose only raw internal stack traces to DSL users.
 
-## 18. Kiểm soát lỗi và tính hợp lệ trước khi sinh
+## 18. Error Control and Validation Before Generation
 
-Template không nên là nơi đầu tiên phát hiện mọi vấn đề của model. Nhiều điều kiện cần được kiểm tra trước khi render.
+Templates should not be the first place every model problem is discovered. Many conditions should be checked before rendering.
 
-### 18.1. Validate generation model
+### 18.1. Validating the Generation Model
 
-Trước khi gọi engine, kiểm tra các trường bắt buộc, tên file, package, kiểu đích và quan hệ. Nếu thiếu dữ liệu, tạo diagnostic có nguồn gốc từ model thay vì để template thất bại ở placeholder bất kỳ.
+Before invoking the engine, check required fields, file names, packages, target types, and relationships. If data is missing, emit a diagnostic originating from the model rather than letting a template fail at an arbitrary placeholder.
 
-### 18.2. Phân biệt lỗi semantic và lỗi template
+### 18.2. Distinguishing Semantic Errors from Template Errors
 
-Nếu model tham chiếu kiểu không tồn tại, đó là lỗi semantic. Nếu template gọi helper không tồn tại, đó là lỗi template. Mã lỗi và hướng sửa khác nhau.
+If the model references a non-existent type, that is a semantic error. If a template calls a non-existent helper, that is a template error. Error codes and remediation paths differ.
 
-### 18.3. Strict mode
+### 18.3. Strict Mode
 
-Trong strict mode, placeholder không tồn tại, include lỗi hoặc chuyển đổi không hợp lệ nên làm render thất bại. Chế độ permissive có thể hữu ích cho preview hoặc editor, nhưng không nên âm thầm tạo artifact production thiếu dữ liệu.
+In strict mode, missing placeholders, broken includes, or invalid conversions should fail rendering. Permissive mode can be helpful for previews or editors, but should not silently produce incomplete production artifacts.
 
-### 18.4. Render theo giao dịch
+### 18.4. Transactional Rendering
 
-Với nhiều file, nên render tất cả vào vùng tạm trước. Nếu một template thất bại, có thể không công bố tập file dở dang. Sau khi toàn bộ output được xác thực, writer mới thay thế file đích theo chính sách an toàn.
+For multiple files, render everything into a temporary area first. If one template fails, incomplete file sets are not published. Once all outputs are validated, the writer replaces target files according to safety policies.
 
-### 18.5. Không thực thi mã chưa xác thực
+### 18.5. Do Not Execute Unverified Code
 
-Nếu đầu ra là script hoặc cấu hình có thể gây tác động, cần có bước review/validation trước khi áp dụng. Việc render thành công chỉ chứng minh template đã tạo văn bản, không chứng minh hành động đích là an toàn hoặc đúng.
+If the output is a script or impactful configuration, a review/validation step is needed before applying it. Successful rendering only proves the template generated text, not that the target actions are safe or correct.
 
-## 19. Source mapping và truy vết mã được sinh
+## 19. Source Mapping and Tracing Generated Code
 
-Khi mã đích phát sinh lỗi biên dịch, người dùng thường cần biết lỗi bắt nguồn từ khai báo DSL hoặc template nào.
+When target code produces compilation errors, users often need to know which DSL declaration or template caused the error.
 
-### 19.1. Source map
+### 19.1. Source Maps
 
-Source map ánh xạ vị trí trong output về vị trí nguồn, template hoặc model element. Nó có thể lưu file nguồn, source span, template name và node ID.
+A source map maps positions in the output back to source positions, templates, or model elements. It can store source file, source span, template name, and node ID.
 
-### 19.2. Comment đánh dấu nguồn
+### 19.2. Source Marker Comments
 
-Một cách đơn giản là chèn comment:
+A simple approach is inserting comments:
 
 ```java
 // Generated from DSL element: DonHang.tongTien
 private Money tongTien;
 ```
 
-Comment giúp truy vết nhưng làm tăng output và có thể không phù hợp với mọi target. Source map riêng linh hoạt hơn khi cần giữ đầu ra sạch.
+Comments aid traceability but increase output size and may not suit every target. Separate source maps are more flexible when clean output is needed.
 
-### 19.3. Chẩn đoán ngược
+### 19.3. Reverse Diagnostics
 
-Nếu compiler đích báo lỗi ở dòng 42 của file sinh, generator có thể dùng mapping để chỉ về template fragment hoặc thuộc tính DSL đã tạo dòng đó. Điều này đặc biệt hữu ích khi người dùng không được khuyến khích sửa trực tiếp file generated.
+If the target compiler reports an error at line 42 of a generated file, the generator can use the mapping to point back to the template fragment or DSL property that produced that line. This is especially helpful when users are discouraged from editing generated files directly.
 
-### 19.4. Mapping sau formatter
+### 19.4. Mapping After Formatting
 
-Formatter có thể thay đổi số dòng và vị trí. Nếu cần chẩn đoán ngược sau format, cần cập nhật source map hoặc dùng formatter có hỗ trợ mapping. Nếu không, thông báo nên chỉ rõ vị trí trong file generated và hướng dẫn truy cập template/model liên quan.
+A formatter may alter line numbers and positions. If reverse diagnostics are needed post-formatting, update the source map or use a formatter that supports mapping. Otherwise, messages should state the location in the generated file and guide users to the related template/model.
 
-## 20. Kiểm thử template và generator
+## 20. Testing Templates and Generators
 
-Template là một phần của chương trình sinh mã nên cần được kiểm thử bằng đầu vào đại diện và đầu ra mong đợi.
+Templates are part of the code generation program and should be tested with representative inputs and expected outputs.
 
-### 20.1. Unit test cho fragment
+### 20.1. Unit Tests for Fragments
 
-Kiểm tra fragment riêng với context nhỏ. Ví dụ field fragment phải tạo đúng kiểu, tên, visibility và annotation.
+Test individual fragments with minimal contexts. For instance, a field fragment must produce the right type, name, visibility, and annotations.
 
-### 20.2. Golden file test
+### 20.2. Golden File Tests
 
-Golden test render một model mẫu rồi so sánh output với file chuẩn đã lưu. Khi output thay đổi, diff giúp reviewer thấy chính xác nội dung nào đổi.
+Golden tests render a sample model and compare the output against stored reference files. When output changes, diffs show reviewers exactly what changed.
 
-### 20.3. Kiểm thử ranh giới
+### 20.3. Boundary Testing
 
-Bao gồm model rỗng, một thuộc tính, nhiều thuộc tính, tên Unicode, tên trùng sau chuẩn hóa, giá trị null, danh sách rỗng và quan hệ lồng nhau.
+Include empty models, single attributes, many attributes, Unicode names, name collisions after normalization, null values, empty lists, and nested relationships.
 
-### 20.4. Kiểm thử target compiler/parser
+### 20.4. Target Compiler/Parser Testing
 
-Đầu ra Java nên được compile; JSON/YAML nên được parse; SQL nên được kiểm tra theo dialect hoặc chạy trên schema kiểm thử phù hợp. Kiểm thử render string đơn thuần không phát hiện mọi lỗi cú pháp đích.
+Java output should be compiled; JSON/YAML should be parsed; SQL should be checked against the dialect or run against an appropriate test schema. Testing string rendering alone does not catch all target syntax errors.
 
-### 20.5. Kiểm thử bảo mật
+### 20.5. Security Testing
 
-Thử dữ liệu có dấu nháy, ký tự điều khiển, dấu phân cách, tên chứa path segment và nội dung có thể gây injection. Xác minh escape và validation theo đúng target.
+Test data containing quotes, control characters, separators, names with path segments, and potential injection payloads. Verify target-specific escaping and validation.
 
-### 20.6. Kiểm thử tính xác định
+### 20.6. Determinism Testing
 
-Render cùng context nhiều lần và so sánh byte output. Nếu thứ tự collection hoặc timestamp làm thay đổi đầu ra, cần xác định đó là hành vi mong muốn hay lỗi.
+Render the same context multiple times and compare output bytes. If collection order or timestamps alter output, determine whether that is intended behavior or a bug.
 
-### 20.7. Kiểm thử compatibility
+### 20.7. Compatibility Testing
 
-Khi thay engine hoặc template, kiểm tra output cũ, plugin và template override. Có thể lưu fixture theo phiên bản target để phát hiện thay đổi ngoài dự kiến.
+When changing engines or templates, test legacy outputs, plugins, and template overrides. Fixtures can be stored by target version to catch unintended changes.
 
-### 20.8. Kiểm thử hiệu năng
+### 20.8. Performance Testing
 
-Với model lớn, đo thời gian render, số file, dung lượng output và bộ nhớ. Template lồng sâu hoặc helper có truy vấn lặp lại có thể tạo chi phí lớn.
+With large models, measure render time, file count, output size, and memory usage. Deeply nested templates or helpers making repeated queries can incur high overhead.
 
-## 21. Quản lý phiên bản template
+## 21. Template Versioning
 
-Template quyết định hình dạng output, do đó thay đổi template có thể làm thay đổi API, schema hoặc hành vi của artifact.
+Templates determine output shape, so template changes can alter artifact APIs, schemas, or behavior.
 
-### 21.1. Version generator
+### 21.1. Generator Versions
 
-Ghi phiên bản generator hoặc template bundle trong manifest. Điều này giúp xác định đầu ra được tạo từ quy tắc nào.
+Record the generator or template bundle version in the manifest. This helps identify which rules produced the output.
 
-### 21.2. Thay đổi tương thích
+### 21.2. Compatible Changes
 
-Đổi tên field đích, đổi package, thay kiểu dữ liệu hoặc thay cấu trúc JSON có thể phá vỡ consumer. Cần phân loại thay đổi breaking và non-breaking.
+Renaming target fields, changing packages, changing data types, or altering JSON structures can break consumers. Classify breaking and non-breaking changes.
 
-### 21.3. Migration template
+### 21.3. Template Migrations
 
-Khi thay đổi lớn, có thể cung cấp migration guide, compatibility template hoặc tool chuyển model. Không nên kỳ vọng người dùng tự đoán vì sao đầu ra mới khác.
+For major changes, provide migration guides, compatibility templates, or model migration tools. Do not expect users to guess why the new output differs.
 
-### 21.4. Khóa phiên bản dependency
+### 21.4. Pinning Dependency Versions
 
-Nếu template phụ thuộc helper hoặc library bên ngoài, cần khóa phiên bản. Một helper đổi hành vi có thể làm output khác dù template không thay đổi.
+If templates depend on external helpers or libraries, pin their versions. A helper changing behavior can alter output even when templates remain unchanged.
 
-### 21.5. Template provenance
+### 21.5. Template Provenance
 
-Manifest có thể ghi tên template, version, checksum, target language và cấu hình. Provenance hỗ trợ audit, debug và tái tạo đầu ra.
+Manifests can record template name, version, checksum, target language, and configuration. Provenance supports auditing, debugging, and reproducing outputs.
 
-## 22. Quy trình xây dựng mẫu sinh mã
+## 22. Workflow for Building Code Generation Templates
 
-Một quy trình có thể triển khai theo các bước:
+A workflow can be implemented through the following steps:
 
-1. **Xác định đầu ra:** Chọn ngôn ngữ, định dạng, runtime và artifact cần sinh.
-2. **Xác định hợp đồng model:** Liệt kê dữ liệu, kiểu, quan hệ và metadata template cần.
-3. **Thiết kế generation model:** Chuẩn hóa tên, kiểu đích, import, thứ tự và đường dẫn.
-4. **Chọn template engine:** Cân nhắc cú pháp, helper, sandbox, tích hợp và khả năng bảo trì.
-5. **Tạo template nhỏ:** Bắt đầu từ file hoặc fragment có trách nhiệm rõ.
-6. **Định nghĩa helper:** Tập trung mapping type, escaping, naming và formatting.
-7. **Xác thực context:** Kiểm tra dữ liệu bắt buộc trước khi render.
-8. **Render vào vùng tạm:** Tạo output mà chưa ghi đè file đích.
-9. **Kiểm tra đầu ra:** Parse, compile hoặc validate theo target.
-10. **Ghi file có kiểm soát:** Áp dụng chính sách ghi đè, manifest và cleanup.
-11. **Kiểm thử và tài liệu hóa:** Lưu fixture, golden output và mô tả điểm mở rộng.
-12. **Quản lý phiên bản:** Ghi nhận thay đổi template và compatibility.
+1. **Define outputs:** Choose target languages, formats, runtimes, and artifacts to generate.
+2. **Define the model contract:** List data, types, relationships, and metadata needed by templates.
+3. **Design the generation model:** Normalize names, target types, imports, ordering, and paths.
+4. **Select a template engine:** Consider syntax, helpers, sandboxing, integration, and maintainability.
+5. **Create small templates:** Start with files or fragments having clear responsibilities.
+6. **Define helpers:** Centralize type mapping, escaping, naming, and formatting.
+7. **Validate the context:** Check required data before rendering.
+8. **Render to a staging area:** Produce output without overwriting target files yet.
+9. **Verify output:** Parse, compile, or validate according to the target.
+10. **Write files safely:** Apply overwrite policies, manifests, and cleanup.
+11. **Test and document:** Store fixtures, golden outputs, and document extension points.
+12. **Manage versions:** Record template changes and compatibility.
 
-Quy trình này có thể lặp lại khi target hoặc mô hình DSL mở rộng.
+This workflow can iterate as targets or the DSL model expand.
 
-## 23. Những sai lầm thường gặp
+## 23. Common Pitfalls
 
-### 23.1. Đưa quá nhiều logic nghiệp vụ vào template
+### 23.1. Putting Too Much Business Logic into Templates
 
-Template nên mô tả hình dạng output. Quyết định về kiểu, quyền, quan hệ và quy tắc miền nên được xử lý trong semantic analysis hoặc generation model.
+Templates should describe output shape. Decisions about types, permissions, relationships, and domain rules should be handled in semantic analysis or the generation model.
 
-### 23.2. Truy cập AST thô ở mọi nơi
+### 23.2. Accessing Raw AST Everywhere
 
-Nếu mỗi template tự đi qua AST và tự ánh xạ kiểu, logic bị lặp và khó đồng bộ. Nên chuẩn hóa dữ liệu cần thiết trước khi render.
+If every template traverses the AST and maps types independently, logic duplicates and drifts out of sync. Required data should be normalized before rendering.
 
-### 23.3. Không kiểm tra placeholder thiếu
+### 23.3. Not Checking for Missing Placeholders
 
-Biến không tồn tại có thể trở thành chuỗi rỗng và tạo mã sai. Bật strict mode hoặc validate context.
+Undefined variables may become empty strings and produce invalid code. Enable strict mode or validate the context.
 
-### 23.4. Dùng một hàm escape cho mọi target
+### 23.4. Using One Escape Function for All Targets
 
-Escape Java, SQL, JSON, YAML và HTML có quy tắc khác nhau. Cần helper riêng theo ngữ cảnh.
+Escaping for Java, SQL, JSON, YAML, and HTML follows different rules. Context-specific helpers are required.
 
-### 23.5. Sinh tên và đường dẫn trực tiếp từ dữ liệu
+### 23.5. Generating Names and Paths Directly from Data
 
-Tên có thể chứa từ khóa, ký tự không hợp lệ hoặc path traversal. Cần chuẩn hóa, validate và kiểm tra collision.
+Names can contain keywords, invalid characters, or path traversal sequences. Normalize, validate, and check for collisions.
 
-### 23.6. Không ổn định thứ tự đầu ra
+### 23.6. Unstable Output Ordering
 
-Collection không có thứ tự có thể làm file thay đổi ở mỗi lần build. Cần quy tắc sắp xếp nhất quán.
+Unordered collections can cause files to change on every build. Consistent sorting rules are required.
 
-### 23.7. Ghi file từng phần khi render còn lỗi
+### 23.7. Writing Partial Files When Rendering Fails
 
-Nếu một file được ghi trước khi template khác thất bại, output directory có thể ở trạng thái nửa cũ nửa mới. Nên render và validate vào vùng tạm trước khi công bố.
+If one file is written before another template fails, the output directory can be left in a half-old, half-new state. Render and validate into a staging area before publishing.
 
-### 23.8. Sửa trực tiếp file generated
+### 23.8. Editing Generated Files Directly
 
-Lần sinh tiếp theo có thể ghi đè thay đổi thủ công. Nên dùng extension point, template override hoặc vùng mã do người dùng quản lý.
+The next generation pass may overwrite manual edits. Use extension points, template overrides, or user-managed code regions.
 
-### 23.9. Không kiểm tra bằng compiler hoặc parser đích
+### 23.9. Not Checking with the Target Compiler or Parser
 
-Template render thành công không đồng nghĩa mã đích hợp lệ. Cần kiểm tra theo công cụ target thích hợp trong pipeline kiểm thử của generator.
+Successful template rendering does not mean valid target code. Verify with the appropriate target tooling in the generator's test pipeline.
 
-### 23.10. Không quản lý phiên bản template
+### 23.10. Not Versioning Templates
 
-Thay đổi template có thể làm output thay đổi lớn. Cần ghi version và mô tả tác động để người dùng có thể tái tạo và di trú.
+Template changes can cause major output shifts. Record versions and describe impact so users can reproduce and migrate.
 
-## 24. Thuật ngữ cần nhớ
+## 24. Key Terms
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Code Generation | Quá trình chuyển model hoặc chương trình DSL thành đầu ra khác |
-| Template | Mẫu văn bản có phần cố định và phần động |
-| Template Engine | Thành phần đánh giá template với context để tạo đầu ra |
-| Placeholder | Vị trí nhận giá trị từ context |
-| Context | Dữ liệu được cung cấp cho template |
-| Helper | Hàm hỗ trợ xử lý dữ liệu hoặc định dạng trong template |
-| Fragment / Partial | Đoạn template nhỏ có thể tái sử dụng |
-| Template Group | Nhóm template phối hợp tạo nhiều artifact |
-| Generation Model | Mô hình trung gian đã chuẩn hóa cho một target |
-| Target Language | Ngôn ngữ hoặc định dạng đầu ra |
-| Escaping | Chuyển ký tự theo quy tắc của ngữ cảnh đích |
-| Strict Mode | Chế độ báo lỗi khi placeholder hoặc dữ liệu bắt buộc không tồn tại |
-| Golden File Test | Kiểm thử bằng cách so sánh đầu ra với file chuẩn |
-| Deterministic Generation | Cùng đầu vào và cấu hình tạo cùng đầu ra |
-| Idempotence | Chạy lại cùng thao tác không làm thay đổi kết quả đã ổn định |
-| Source Map | Ánh xạ vị trí output về nguồn, template hoặc model |
-| Template Provenance | Thông tin nguồn gốc và phiên bản của template đã tạo output |
-| Code Action | Hành động sửa hoặc thao tác do công cụ đề xuất |
+| Code Generation | Process of transforming a model or DSL program into another output |
+| Template | Text pattern containing fixed and dynamic parts |
+| Template Engine | Component that evaluates templates with a context to produce output |
+| Placeholder | Slot receiving a value from the context |
+| Context | Data provided to a template |
+| Helper | Utility function for data processing or formatting inside templates |
+| Fragment / Partial | Small reusable template snippet |
+| Template Group | Group of templates coordinating to produce multiple artifacts |
+| Generation Model | Normalized intermediate model for a target |
+| Target Language | Output language or format |
+| Escaping | Transforming characters according to target context rules |
+| Strict Mode | Mode reporting errors when placeholders or required data do not exist |
+| Golden File Test | Testing by comparing output against a reference file |
+| Deterministic Generation | Same inputs and configuration produce the same output |
+| Idempotence | Re-running the same operation does not alter an already stabilized result |
+| Source Map | Mapping from output positions back to source, template, or model |
+| Template Provenance | Origin and version information of the template that produced the output |
+| Code Action | Fix or refactoring action proposed by tooling |
 
-Mẫu sinh mã là cầu nối giữa mô hình DSL và artifact mà compiler, runtime hoặc hệ thống khác có thể sử dụng. Template xác định hình dạng đầu ra; context cung cấp dữ liệu đã được phân giải; engine xử lý placeholder, điều kiện và vòng lặp; writer quản lý file và nguồn gốc kết quả. Khi logic miền được chuẩn hóa trước render, escaping đúng theo target, đầu ra ổn định và có thể kiểm tra, template trở thành một phần dễ bảo trì của toolchain DSL thay vì một tập chuỗi văn bản khó kiểm soát.
+Code generation templates serve as the bridge between DSL models and artifacts usable by compilers, runtimes, or other systems. Templates define output shape; the context supplies resolved data; the engine handles placeholders, conditionals, and loops; the writer manages files and provenance. When domain logic is normalized before rendering, escaping matches the target, and output is stable and testable, templates become a maintainable part of the DSL toolchain rather than an unruly set of text strings.

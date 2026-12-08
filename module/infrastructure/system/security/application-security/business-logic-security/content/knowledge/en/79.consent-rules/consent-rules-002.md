@@ -1,98 +1,98 @@
 # Consent version
 
-## 1. Phiên bản đồng ý bảo vệ điều gì?
+## 1. What does consent versioning protect?
 
-**Consent version** là cách định danh và quản lý phiên bản của nội dung, phạm vi và quy trình lấy sự đồng ý. Hệ thống cần biết một người đã thực hiện lựa chọn nào, cho mục đích nào, sau khi được cung cấp nội dung nào, vào thời điểm nào và lựa chọn đó hiện còn cho phép hoạt động nào.
+**Consent version** is the method of identifying and versioning the content, scope, and process used to obtain consent. The system needs to know which choice a person made, for which purpose, after being provided which content, at what time, and which activities that choice still permits today.
 
-Một cột `consent = true` không trả lời được các câu hỏi ấy. Một cặp `consent = true, version = latest` cũng có thể sai nếu máy chủ tự gán phiên bản mới nhất mà người dùng chưa từng được cung cấp.
+A single `consent = true` column cannot answer those questions. A pair like `consent = true, version = latest` can also be wrong if the server automatically assigns the newest version that the user was never shown.
 
-Ví dụ, phiên bản đầu tiên xin nhận bản tin qua email. Phiên bản sau bổ sung tin nhắn SMS và chia sẻ dữ liệu với một nhóm đối tác. Người đã chọn nhận email theo nội dung cũ không tự có thêm hai lựa chọn mới chỉ vì hệ thống phát hành một tài liệu mới.
+For example, the first version asked to receive a newsletter via email. A later version added SMS messages and data sharing with a group of partners. Someone who chose to receive emails under the old content does not automatically gain the two new choices just because the system published a new document.
 
-Trong chương **Consent Rules** của module bảo vệ logic nghiệp vụ, quản lý phiên bản đồng ý cần phối hợp với bất biến nghiệp vụ, state machine, quyền theo đối tượng, transaction, idempotency và kiểm thử tình huống lạm dụng. Mục tiêu là giữ đúng mối liên hệ giữa bằng chứng đã thu thập và quyền sử dụng dữ liệu thực sự được cấp.
+In the **Consent Rules** chapter of the business logic security module, consent versioning must work together with business invariants, state machines, object-level authorization, transactions, idempotency, and abuse-case testing. The goal is to preserve the exact link between the collected evidence and the data usage permissions actually granted.
 
-Ví dụ pháp lý để tham chiếu: Điều 7 GDPR yêu cầu bên kiểm soát dữ liệu có khả năng chứng minh sự đồng ý khi xử lý dựa trên sự đồng ý, đồng thời quy định quyền rút lại. Nguồn này áp dụng trong phạm vi GDPR; bài học dùng các mô hình kỹ thuật minh họa, không mặc định mọi sản phẩm có cùng quy tắc áp dụng. Xem [GDPR, Điều 7 trên EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/).
+Legal reference example: GDPR Article 7 requires the data controller to be able to demonstrate consent when processing is based on consent, and also establishes the right to withdraw. This source applies within the scope of GDPR; this lesson uses illustrative engineering models and does not assume every product shares the same applicable rules. See [GDPR, Article 7 on EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/).
 
-Sau bài học, người học cần thiết kế được dữ liệu phiên bản, ghi nhận đúng lựa chọn, đánh giá hiệu lực hiện tại và ngăn việc đổi phiên bản hoặc phát lại request làm tăng quyền ngoài ý muốn của người dùng.
+After this lesson, you should be able to design versioned data, accurately record choices, evaluate current validity, and prevent version changes or request replays from expanding permissions beyond the user's intent.
 
-## 2. Phân biệt các loại phiên bản
+## 2. Distinguishing types of versions
 
-Từ `version` dễ bị dùng cho nhiều đối tượng khác nhau. Nên đặt tên rõ ràng:
+The word `version` is easily overloaded across different objects. Name them clearly:
 
-| Loại | Nội dung được định danh | Ví dụ | Vai trò |
+| Type | What is identified | Example | Role |
 |---|---|---|---|
-| Phiên bản định nghĩa đồng ý | Mục đích, phạm vi xử lý và các lựa chọn có ý nghĩa | `newsletter-email-def-3` | Xác định người dùng được đề nghị cho phép điều gì |
-| Phiên bản tài liệu hoặc thông báo | Nội dung cụ thể được cung cấp | `newsletter-notice-3.1` | Truy vết nội dung và bản dịch đã dùng |
-| Phiên bản giao diện hoặc quy trình | Cách hiển thị và thu lựa chọn | `preference-form-8` | Giải thích luồng tương tác và cách ghi nhận |
-| Revision trạng thái của chủ thể | Thứ tự thay đổi lựa chọn trên một phạm vi | `revision=17` | Kiểm soát cạnh tranh, ngăn request cũ ghi đè |
-| Phiên bản chính sách đánh giá | Quy tắc xác định bản ghi nào cho phép một hoạt động | `consent-evaluator-6` | Truy vết quyết định sử dụng dữ liệu |
-| Phiên bản schema hoặc API | Cấu trúc truyền và lưu dữ liệu | `api-v2` | Tương thích kỹ thuật, không tự mô tả phạm vi đồng ý |
+| Consent definition version | Purpose, processing scope, and meaningful choices | `newsletter-email-def-3` | Defines what the user is being asked to permit |
+| Document or notice version | Specific content provided | `newsletter-notice-3.1` | Traces the exact text and translation used |
+| UI or flow version | How choices are displayed and collected | `preference-form-8` | Explains the interaction flow and capture method |
+| Subject state revision | Order of choice changes on a scope | `revision=17` | Concurrency control, prevents stale requests from overwriting |
+| Evaluation policy version | Rules determining which records permit an activity | `consent-evaluator-6` | Traces data usage decisions |
+| Schema or API version | Data transmission and storage structure | `api-v2` | Technical compatibility; does not describe consent scope itself |
 
-Một bản dịch sửa dấu câu có thể tạo phiên bản tài liệu mới trong khi định nghĩa phạm vi không đổi. Một thay đổi thêm mục đích sử dụng cần được đánh giá về nội dung nghiệp vụ, dù đội phát triển vẫn giữ nguyên endpoint hoặc schema.
+A translation fixing punctuation may create a new notice version while the scope definition remains unchanged. A change adding a new usage purpose must be evaluated for business meaning, even if the development team keeps the same endpoint or schema.
 
-Revision trạng thái cũng độc lập với phiên bản định nghĩa. Người dùng có thể đồng ý rồi rút lại cùng một định nghĩa; mỗi hành động làm tăng revision dù nội dung đề nghị không đổi.
+State revision is also independent of definition version. A user can grant and then withdraw the same definition; each action increments the revision even though the proposed content did not change.
 
-Không so sánh phiên bản tài liệu bằng chuỗi để suy ra quyền, chẳng hạn `acceptedVersion >= requiredVersion`. Thứ tự phát hành không chứng minh phạm vi tương đương hoặc bao hàm nhau. Các phiên bản theo ngôn ngữ, sản phẩm và mục đích cũng không nhất thiết nằm trên cùng một trục số.
+Do not compare document versions as strings to infer permission, such as `acceptedVersion >= requiredVersion`. Release order does not prove scopes are equivalent or inclusive. Versions across languages, products, and purposes do not necessarily sit on a single numeric axis.
 
-## 3. Xác định phạm vi đồng ý trước khi đánh số phiên bản
+## 3. Define consent scope before numbering versions
 
-Một phạm vi có thể cần các chiều sau, tùy chính sách của sản phẩm:
+A scope may require the following dimensions, depending on product policy:
 
 ```text
-Chủ thể dữ liệu và bên kiểm soát dữ liệu.
-Mục đích sử dụng.
-Loại hoạt động và nhóm dữ liệu liên quan.
-Kênh liên hệ hoặc đích xử lý khi có ý nghĩa.
-Nhóm bên nhận hoặc đối tác được xác định theo chính sách.
-Điều kiện, thời hạn và cách rút lại.
+Data subject and data controller.
+Usage purpose.
+Activity types and relevant data categories.
+Contact channel or processing destination when meaningful.
+Recipient or partner groups defined by policy.
+Conditions, duration, and withdrawal method.
 ```
 
-Không phải mọi hệ thống đều cần mọi chiều trong khóa chính. Tuy nhiên, các khác biệt có ý nghĩa đối với lựa chọn phải được biểu diễn và kiểm tra. Nếu email và SMS là hai lựa chọn độc lập, một bản ghi cho email không thể dùng làm quyền gửi SMS.
+Not every system needs every dimension in its primary key. However, differences meaningful to the choice must be represented and checked. If email and SMS are two independent choices, a record for email cannot be used as permission to send SMS.
 
-Ví dụ danh mục giả định:
+Illustrative hypothetical catalog:
 
-| Định nghĩa | Phạm vi | Lựa chọn |
+| Definition | Scope | Choice |
 |---|---|---|
-| `NEWSLETTER_EMAIL_V1` | Gửi bản tin của nền tảng qua email | Đồng ý hoặc từ chối riêng |
-| `NEWSLETTER_EMAIL_V2` | Phạm vi email đã được đánh giá lại và mô tả bằng nội dung mới | Thu lựa chọn theo chính sách chuyển đổi đã duyệt |
-| `PROMOTION_SMS_V1` | Gửi ưu đãi qua SMS | Lựa chọn độc lập với email |
-| `PARTNER_OFFERS_V1` | Một phạm vi chia sẻ hoặc liên hệ đối tác được mô tả cụ thể | Không được tự suy ra từ nhận bản tin |
+| `NEWSLETTER_EMAIL_V1` | Send platform newsletter via email | Separate grant or decline |
+| `NEWSLETTER_EMAIL_V2` | Re-evaluated email scope described with updated text | Collect choices per approved transition policy |
+| `PROMOTION_SMS_V1` | Send offers via SMS | Independent choice from email |
+| `PARTNER_OFFERS_V1` | A specifically described partner sharing or contact scope | Must not be inferred from receiving the newsletter |
 
-Việc chấp nhận điều khoản dịch vụ, xác nhận đã đọc thông báo riêng tư và đồng ý cho một mục đích xử lý cần được phân biệt trong mô hình. Không tự chuyển một hành động xác nhận chung thành tất cả các lựa chọn đồng ý.
+Accepting terms of service, acknowledging receipt of a privacy notice, and consenting to a processing purpose must be distinguished in the model. Do not automatically turn a general acknowledgment action into all consent choices.
 
-Các hoạt động không dựa trên sự đồng ý cần được xác định và quản lý bằng quy tắc tương ứng. Không dùng một cờ “đã đồng ý” để giải thích mọi hoạt động xử lý, cũng không tự đổi cơ sở xử lý trong code chỉ để tiếp tục một hoạt động sau khi người dùng rút lại.
+Activities not based on consent must be identified and governed by their own rules. Do not use an "agreed" flag to justify every processing activity, nor switch processing bases in code just to continue an activity after the user withdraws.
 
-## 4. Các bất biến nghiệp vụ
+## 4. Business invariants
 
-Một thiết kế có thể bắt đầu từ các bất biến sau:
+A design can start from the following invariants:
 
-1. **Không nâng phiên bản thay người dùng:** bản ghi lựa chọn tham chiếu chính xác phiên bản và nội dung được dùng để thu lựa chọn.
-2. **Không mở rộng phạm vi ngầm:** thay đổi tài liệu, schema hoặc chính sách không tự thêm mục đích, kênh hay bên nhận vào một grant cũ.
-3. **Không cấp quyền từ thiếu dữ liệu:** chưa có lựa chọn, bằng chứng không đủ hoặc không xác định được phiên bản không được diễn giải thành đồng ý.
-4. **Không vượt chủ thể và tenant:** một người chỉ được thay đổi lựa chọn của mình hoặc của người mà họ có thẩm quyền đại diện được xác minh.
-5. **Không để request cũ hồi sinh quyền:** lệnh đồng ý được tạo trước một lần rút lại không được ghi đè trạng thái mới do đến trễ.
-6. **Không nhân hiệu ứng khi retry:** một thao tác idempotent không tạo nhiều sự kiện đồng ý hoặc nhiều tác vụ kích hoạt.
-7. **Không đồng nhất biên nhận với hiệu lực hiện tại:** từng có bản ghi đồng ý không chứng minh bây giờ vẫn cho phép xử lý.
-8. **Không sửa lịch sử để khớp hiện tại:** phiên bản đã phát hành và sự kiện đã ghi cần được quản lý để có thể truy vết đáng tin cậy.
+1. **Do not upgrade versions on the user's behalf:** choice records reference the exact version and content used to capture the choice.
+2. **Do not silently expand scope:** changes to documents, schemas, or policies do not automatically add purposes, channels, or recipients to an old grant.
+3. **Do not grant permission from missing data:** no choice yet, insufficient evidence, or indeterminable version must not be interpreted as consent.
+4. **Do not cross subject and tenant boundaries:** a person may only change their own choices or those of someone for whom they hold verified delegation authority.
+5. **Do not let stale requests resurrect permission:** a grant command created before a withdrawal must not overwrite newer state by arriving late.
+6. **Do not multiply effects on retry:** an idempotent operation must not create multiple consent events or multiple triggered tasks.
+7. **Do not equate a receipt with current validity:** having a historical consent record does not prove processing is still permitted today.
+8. **Do not alter history to match the present:** published versions and recorded events must be managed to remain reliably traceable.
 
-Với một hoạt động đã được chính sách xác định là cần sự đồng ý, điều kiện cho phép có thể biểu diễn:
+For an activity determined by policy to require consent, the permission condition can be expressed as:
 
 ```text
-ALLOW khi:
-  có bản ghi lựa chọn hợp lệ cho đúng chủ thể và phạm vi
-  AND trạng thái hiện tại của phạm vi là GRANTED
-  AND chưa hết thời hạn theo chính sách nếu có
-  AND định nghĩa và bằng chứng được phép dùng cho hoạt động này
-  AND hoạt động yêu cầu nằm trong phạm vi đã cấp
-  AND các kiểm soát quyền và dữ liệu khác đều thỏa mãn.
+ALLOW when:
+  there is a valid choice record for the right subject and scope
+  AND the scope's current state is GRANTED
+  AND not expired under policy, if applicable
+  AND the definition and evidence are permitted for this activity
+  AND the requested activity is within the granted scope
+  AND all other authorization and data controls are satisfied.
 ```
 
-Sự đồng ý của một khách hàng không cấp quyền cho mọi nhân viên đọc dữ liệu của họ. Quyền của người truy cập, mục đích công việc và phạm vi dữ liệu vẫn cần được kiểm tra riêng.
+A customer's consent does not grant every employee permission to read their data. Accessor authorization, work purpose, and data scope still need separate checks.
 
-## 5. Mô hình dữ liệu có thể truy vết
+## 5. Traceable data model
 
-Có thể tách thành bốn nhóm dữ liệu:
+Data can be separated into four groups:
 
-### 5.1. Định nghĩa và nội dung đã phát hành
+### 5.1. Definitions and published content
 
 ```text
 consent_definition
@@ -112,11 +112,11 @@ consent_notice_artifact
   form_version
 ```
 
-`content_digest` giúp phát hiện nội dung thay đổi nếu cách tạo digest và nguồn đối chiếu được bảo vệ. Nó không tự chứng minh người dùng đã đọc hay hiểu nội dung, cũng không thay thế bản nội dung có thể truy xuất được.
+`content_digest` helps detect content changes if digest generation and the reference store are protected. It does not prove the user read or understood the content, nor does it replace retrievable content records.
 
-Nếu màn hình gồm nhiều phần hoặc tài liệu liên quan, cần lưu manifest của đúng tập nội dung đã dùng. Không chỉ giữ một URL trỏ vào trang luôn bị ghi đè bằng nội dung mới nhất.
+If a screen has multiple sections or related documents, store a manifest of the exact set of content used. Do not merely keep a URL pointing to a page that is continuously overwritten with the latest content.
 
-### 5.2. Bản ghi lựa chọn và bằng chứng
+### 5.2. Choice records and evidence
 
 ```text
 consent_event
@@ -131,11 +131,11 @@ consent_event
   command_id, evidence_reference
 ```
 
-`subject_id` là người có lựa chọn được ghi nhận; `actor_id` là người hoặc hệ thống thực hiện lệnh. Hai giá trị có thể khác khi có đại diện hợp lệ. Nguồn bằng chứng về quyền đại diện cần được xác minh; một trường `actingFor` từ client chưa đủ.
+`subject_id` is the person whose choice is recorded; `actor_id` is the person or system executing the command. The two values may differ when valid delegation exists. Evidence of delegation authority must be verified; an `actingFor` field from the client is insufficient.
 
-Thời gian máy chủ ghi nhận dùng cho xử lý theo thứ tự đã thiết kế. Thời gian phía client, nếu được lưu, chỉ là một dữ kiện bổ sung; không dùng nó để tùy ý đưa một grant cũ lên sau lần rút lại.
+Server recording time is used for processing in the designed order. Client-side time, if stored, is only supplementary data; do not use it to arbitrarily place an old grant after a withdrawal.
 
-### 5.3. Trạng thái hiện tại theo phạm vi
+### 5.3. Current state by scope
 
 ```text
 consent_state
@@ -148,67 +148,67 @@ consent_state
   updated_at
 ```
 
-Khóa aggregate cần phản ánh phạm vi thay đổi lựa chọn đã định nghĩa. Một ràng buộc duy nhất tương ứng giúp tránh tạo hai trạng thái hiện tại độc lập cho cùng phạm vi.
+The aggregate key must reflect the defined choice-change scope. A corresponding unique constraint helps avoid creating two independent current states for the same scope.
 
-Nếu phạm vi cần nhiều grant tồn tại song song, có thể dùng mô hình chi tiết hơn. Dù chọn mô hình nào, việc rút lại phải xác định được những grant bị ảnh hưởng và không tự làm một grant cũ khác có hiệu lực trở lại.
+If a scope needs multiple concurrent grants, a finer-grained model can be used. Regardless of the model chosen, withdrawal must identify the affected grants and must not automatically re-activate another old grant.
 
-### 5.4. Chính sách áp dụng phiên bản
+### 5.4. Version applicability policy
 
-Chính sách phải trả lời riêng:
+Policy must separately answer:
 
-- Phiên bản nào đang được phép dùng để **thu lựa chọn mới**?
-- Grant theo phiên bản nào còn đáp ứng **một hoạt động cụ thể**?
-- Thay đổi nào cần lấy lựa chọn mới và phạm vi nào bị ảnh hưởng?
-- Khi nào một phiên bản chỉ được lưu để tra cứu bằng chứng?
+- Which version is currently allowed to **capture new choices**?
+- Grants under which versions still satisfy **a specific activity**?
+- Which changes require collecting a new choice and which scopes are affected?
+- When is a version kept solely for **evidence lookup**?
 
-Một phiên bản ngừng thu mới không nhất thiết làm mọi grant lịch sử hết hiệu lực. Ngược lại, một tài liệu vẫn được lưu đầy đủ không có nghĩa grant theo tài liệu đó cho phép một hoạt động mới rộng hơn.
+Retiring a version from new capture does not necessarily invalidate all historical grants. Conversely, a fully archived document does not mean grants under it permit a broader new activity.
 
-## 6. Vòng đời phiên bản và vòng đời lựa chọn
+## 6. Version lifecycle and choice lifecycle
 
-### 6.1. Vòng đời định nghĩa
+### 6.1. Definition lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> APPROVED: Đánh giá nội dung và phạm vi
-    APPROVED --> PUBLISHED: Phát hành theo thẩm quyền
-    PUBLISHED --> CAPTURE_RETIRED: Ngừng dùng để thu lựa chọn mới
-    CAPTURE_RETIRED --> ARCHIVED: Lưu theo chính sách bằng chứng
+    DRAFT --> APPROVED: Review content and scope
+    APPROVED --> PUBLISHED: Publish with authorization
+    PUBLISHED --> CAPTURE_RETIRED: Retire from new choice capture
+    CAPTURE_RETIRED --> ARCHIVED: Retain per evidence policy
 ```
 
-Trong mô hình này, định nghĩa đã phát hành không được sửa tại chỗ. Nếu cần điều chỉnh nội dung, tạo phiên bản mới và đánh giá ảnh hưởng. Quyền soạn, duyệt và phát hành phải được phân định; client không được tự đặt một định nghĩa thành `PUBLISHED`.
+In this model, a published definition must not be edited in place. If content adjustments are needed, create a new version and assess the impact. Authoring, approval, and publishing permissions must be separated; clients must not set a definition to `PUBLISHED` on their own.
 
-`CAPTURE_RETIRED` chỉ mô tả khả năng thu lựa chọn mới. Hiệu lực của grant cũ do chính sách sử dụng dữ liệu quyết định, không được suy ra chỉ từ tên trạng thái tài liệu.
+`CAPTURE_RETIRED` only describes the ability to capture new choices. Validity of old grants is governed by the data usage policy, not inferred solely from a document status name.
 
-### 6.2. Vòng đời lựa chọn của chủ thể
+### 6.2. Subject choice lifecycle
 
 ```mermaid
 stateDiagram-v2
     [*] --> UNSET
-    UNSET --> GRANTED: Lựa chọn đồng ý hợp lệ
-    UNSET --> DENIED: Lựa chọn từ chối
-    GRANTED --> WITHDRAWN: Rút lại
-    DENIED --> GRANTED: Lựa chọn mới hợp lệ
-    WITHDRAWN --> GRANTED: Đồng ý mới với ngữ cảnh hiện tại
+    UNSET --> GRANTED: Valid grant choice
+    UNSET --> DENIED: Decline choice
+    GRANTED --> WITHDRAWN: Withdraw
+    DENIED --> GRANTED: Valid new choice
+    WITHDRAWN --> GRANTED: New consent with current context
 ```
 
-Mỗi chuyển trạng thái cần tạo sự kiện và tăng revision theo phạm vi. Mũi tên từ `WITHDRAWN` sang `GRANTED` phải là một lựa chọn mới được xác minh, không phải request cũ phát lại hoặc một lần migration.
+Each state transition must generate an event and increment the scope's revision. The arrow from `WITHDRAWN` to `GRANTED` must be a newly verified choice, not a replayed old request or a migration.
 
-`RECONSENT_REQUIRED` có thể là kết quả đánh giá đối với một hoạt động hoặc trạng thái bổ sung của workflow. Cần tránh ghi đè lịch sử grant cũ thành “đã đồng ý bản mới”. Ví dụ, grant email cũ có thể vẫn dùng được cho phạm vi email cũ theo chính sách, trong khi hoạt động chia sẻ đối tác mới vẫn bị chặn.
+`RECONSENT_REQUIRED` can be an evaluation outcome for an activity or an additional workflow state. Avoid overwriting historical grant records to say "agreed to new version". For example, an old email grant might remain usable for the old email scope per policy, while a new partner-sharing activity remains blocked.
 
-Hết hạn cũng cần được đánh giá từ thời gian và chính sách đáng tin. Không chỉ chờ một cron job đổi cờ rồi tiếp tục cho phép trong khoảng job chưa chạy.
+Expiration must also be evaluated against trusted time and policy. Do not merely wait for a cron job to flip a flag while continuing to allow access during the window before the job runs.
 
-## 7. Ràng buộc lựa chọn với nội dung đã cung cấp
+## 7. Binding choices to the provided content
 
-Một luồng thu lựa chọn có thể làm như sau:
+A capture flow can work as follows:
 
-1. Máy chủ chọn định nghĩa và artifact được phép hiển thị trong ngữ cảnh sản phẩm, tenant và ngôn ngữ.
-2. Máy chủ tạo `presentationId` hoặc token được bảo vệ, ràng buộc với chủ thể hoặc phiên phù hợp, tập định nghĩa, artifact, phạm vi lựa chọn, thời hạn và revision trạng thái được quan sát.
-3. Giao diện hiển thị đúng nội dung và ghi nhận từng lựa chọn theo hợp đồng.
-4. Client gửi lựa chọn cùng tham chiếu presentation và idempotency key.
-5. Máy chủ tải bằng chứng presentation, xác minh quyền, phạm vi, thời hạn, phiên bản và revision trước khi ghi.
+1. The server selects the definition and artifact permitted for display in the product, tenant, and locale context.
+2. The server creates a `presentationId` or protected token bound to the appropriate subject or session, definition set, artifacts, choice scope, expiration, and observed state revision.
+3. The UI displays the exact content and captures each choice per contract.
+4. The client submits the choice along with the presentation reference and an idempotency key.
+5. The server loads presentation evidence and verifies authorization, scope, expiration, version, and revision before writing.
 
-Ví dụ request cho một phạm vi:
+Example request for one scope:
 
 ```json
 {
@@ -221,62 +221,62 @@ Ví dụ request cho một phạm vi:
 }
 ```
 
-Các ID vẫn là dữ liệu chưa tin cậy. Máy chủ phải đối chiếu chúng với presentation đã phát và phạm vi của chủ thể. Không tin một `noticeHash` hoặc `version` do client tự gửi mà không đối chiếu nguồn nội dung phía máy chủ.
+These IDs are still untrusted input. The server must cross-check them against the issued presentation and the subject's scope. Do not trust a client-supplied `noticeHash` or `version` without verifying against the server-side content source.
 
-Presentation do máy chủ phát là một phần bằng chứng về quy trình. Nó không tự chứng minh con người đã đọc đầy đủ nội dung. Chất lượng và tính rõ ràng của giao diện vẫn cần được thiết kế và kiểm tra.
+A server-issued presentation is part of the process evidence. It does not prove a human fully read the content. UI quality and clarity must still be designed and tested.
 
-Không chọn sẵn mọi mục rồi biến trường bị thiếu thành `GRANT`. Với nhiều lựa chọn, phải định nghĩa rõ trường vắng mặt là không thay đổi, chưa chọn hay dữ liệu không hợp lệ. Một lệnh cập nhật một mục không được tự bật các mục còn lại.
+Do not pre-select all items and turn missing fields into `GRANT`. With multiple choices, clearly define whether an absent field means unchanged, unselected, or invalid data. A command updating one item must not automatically enable the others.
 
-Luồng dựa trên cookie phiên cần các kiểm soát chống request giả mạo phù hợp. Xác thực, quyền theo chủ thể và kiểm tra presentation vẫn phải được thực thi dù client là web, ứng dụng di động hay một tích hợp nội bộ.
+Session-cookie-based flows require appropriate protections against forged requests. Authentication, subject-level authorization, and presentation checks must still be enforced whether the client is web, a mobile app, or an internal integration.
 
-## 8. Quyết định khi nào cần lấy lựa chọn mới
+## 8. Deciding when a new choice is required
 
-Không nên dùng quy tắc duy nhất “cứ tăng version là hỏi lại tất cả” hoặc “đã đồng ý một lần thì dùng cho mọi bản sau”. Cần đánh giá nội dung thay đổi và hoạt động muốn thực hiện.
+Do not use a single rule like "incrementing version always re-prompts everyone" or "once agreed, valid for all future versions". You must evaluate what changed and the intended activity.
 
-| Thay đổi | Câu hỏi cần đánh giá | Cách xử lý kỹ thuật có thể áp dụng |
+| Change | Question to evaluate | Applicable engineering handling |
 |---|---|---|
-| Sửa chính tả hoặc bố cục | Có thay đổi ý nghĩa và lựa chọn không? | Tạo artifact mới, giữ nguyên tham chiếu artifact lịch sử |
-| Cập nhật bản dịch | Phạm vi và ý nghĩa có còn tương đương không? | Duyệt bản dịch, quản lý quan hệ với định nghĩa rõ ràng |
-| Bổ sung một kênh liên hệ | Người dùng đã chọn kênh mới chưa? | Tách phạm vi và thu lựa chọn cho kênh mới |
-| Thêm mục đích sử dụng | Grant cũ có bao phủ hoạt động mới không? | Không cấp quyền mới khi chưa có điều kiện và lựa chọn phù hợp |
-| Thay đổi nhóm dữ liệu hoặc bên nhận | Bản mô tả cũ có còn phù hợp với xử lý dự kiến không? | Đánh giá lại phạm vi và chính sách chấp nhận grant |
-| Thu hẹp hoạt động | Có thay đổi điều kiện khác ảnh hưởng hiệu lực không? | Duyệt quy tắc áp dụng, không sửa lại nội dung grant cũ |
-| Sửa lỗi quy trình thu lựa chọn | Bằng chứng cũ còn đáp ứng yêu cầu không? | Khoanh vùng ảnh hưởng, có thể cần thu lại lựa chọn |
+| Typo or layout fix | Does it change meaning and choices? | Create new artifact, keep historical artifact references intact |
+| Translation update | Are scope and meaning still equivalent? | Approve translation, manage relation to definition explicitly |
+| Adding a contact channel | Did the user choose the new channel? | Separate scope and capture choice for the new channel |
+| Adding a usage purpose | Does the old grant cover the new activity? | Do not grant new permission without appropriate conditions and choice |
+| Changing data categories or recipients | Does the old description still match planned processing? | Re-evaluate scope and grant acceptance policy |
+| Narrowing an activity | Are there other changes affecting validity? | Approve applicability rules without editing old grant content |
+| Fixing a capture-flow bug | Does old evidence still meet requirements? | Scope the impact; re-capture may be necessary |
 
-Trong bối cảnh GDPR, EDPB nêu rằng khi hoạt động xử lý thay đổi đáng kể thì có thể cần lấy sự đồng ý mới, và việc duy trì bằng chứng phải cho thấy nội dung đã cung cấp lúc thu lựa chọn. Đây là căn cứ tham khảo cho đánh giá thay đổi; không phải quy tắc tự động suy ra từ số phiên bản. Xem mục 5.1 của [EDPB Guidelines 05/2020 on consent](https://www.edpb.europa.eu/system/files/documents/files/file1/edpb_guidelines_202005_consent_en.pdf).
+In the GDPR context, the EDPB notes that when processing operations change significantly, obtaining new consent may be necessary, and maintaining evidence must show what content was provided when collecting the choice. This is a reference basis for change evaluation, not an automatic rule derived solely from version numbers. See Section 5.1 of [EDPB Guidelines 05/2020 on consent](https://www.edpb.europa.eu/system/files/documents/files/file1/edpb_guidelines_202005_consent_en.pdf).
 
-Hệ thống nên có quyết định chuyển đổi được duyệt, ví dụ:
-
-```text
-Hoạt động gửi bản tin email theo phạm vi cũ:
-  Có thể chấp nhận grant V1 nếu các điều kiện hiện tại còn thỏa chính sách.
-
-Hoạt động gửi SMS mới:
-  Grant email V1 không đáp ứng.
-  Cần một lựa chọn hợp lệ cho phạm vi SMS.
-```
-
-Quan hệ tương thích cần được quản lý rõ theo hoạt động và phạm vi. Không tự suy diễn rằng V2 luôn bao hàm V1 hoặc V3 luôn chặt chẽ hơn V2. Nếu không xác định được quan hệ áp dụng, chặn hoạt động cần sự đồng ý đó và đưa người dùng vào luồng lấy lựa chọn phù hợp.
-
-Một thay đổi phạm vi có thể khiến kết quả đánh giá là `NEEDS_NEW_CHOICE` mà không xóa bằng chứng trước đây. Trạng thái này không được làm hệ thống tự bật lựa chọn khi người dùng tiếp tục sử dụng sản phẩm hoặc chỉ đóng hộp thoại.
-
-## 9. Transaction để ghi nhận đúng phiên bản và lựa chọn
-
-Một lệnh đồng ý thường cần cập nhật nhiều nơi:
+The system should have approved transition decisions, for example:
 
 ```text
-Kiểm tra quyền và presentation.
-Kiểm tra định nghĩa được phép thu mới.
-Kiểm tra revision trạng thái.
-Ghi sự kiện lựa chọn.
-Cập nhật trạng thái hiện tại.
-Đánh dấu presentation đã được sử dụng theo hợp đồng.
-Ghi outbox và hoàn tất idempotency.
+Sending email newsletter under the old scope:
+  May accept a V1 grant if current conditions still satisfy policy.
+
+New SMS sending activity:
+  Email V1 grant does not satisfy it.
+  Requires a valid choice for the SMS scope.
 ```
 
-Các bước ghi liên quan phải có ranh giới nhất quán. Không để trạng thái là `GRANTED` nhưng không có bằng chứng, hoặc phát sự kiện kích hoạt trong khi transaction ghi lựa chọn đã rollback.
+Compatibility relationships must be managed explicitly by activity and scope. Do not assume V2 always subsumes V1 or V3 is always stricter than V2. If the applicability relationship cannot be determined, block the consent-requiring activity and route the user into the appropriate capture flow.
 
-Mã giả Java sau minh họa lệnh cấp một grant. Các API là hợp đồng thiết kế, không phải lớp thư viện có thể sao chép để chạy ngay:
+A scope change can cause the evaluation result to be `NEEDS_NEW_CHOICE` without deleting prior evidence. This state must not cause the system to automatically turn on the choice when the user continues using the product or merely closes a dialog.
+
+## 9. Transactions to accurately record version and choice
+
+A consent command typically needs to update multiple places:
+
+```text
+Check authorization and presentation.
+Check that the definition is permitted for new capture.
+Check state revision.
+Write the choice event.
+Update current state.
+Mark presentation as consumed per contract.
+Write outbox and complete idempotency.
+```
+
+Related write steps must have a consistent boundary. Do not leave state as `GRANTED` without evidence, or emit trigger events while the choice-recording transaction rolled back.
+
+The following Java pseudocode illustrates a grant command. The APIs are design contracts, not library classes you can copy and run directly:
 
 ```java
 ConsentReceipt grant(Principal principal, GrantCommand input) {
@@ -288,7 +288,7 @@ ConsentReceipt grant(Principal principal, GrantCommand input) {
         var claim = idempotency.claimForUpdate(
             actorScope, "CONSENT_GRANT", command.key(), command.fingerprint());
         if (claim.isCompleted()) {
-            // Trả biên nhận cũ không có nghĩa grant hiện còn hiệu lực.
+            // Returning an old receipt does not mean the grant is still valid.
             return receipts.withAuthorizedCurrentState(actorScope, claim.result());
         }
 
@@ -302,8 +302,8 @@ ConsentReceipt grant(Principal principal, GrantCommand input) {
         presentation.requireMatches(command);
         captureRules.requireCapturable(presentation, clock.instant());
 
-        // Revision đã quan sát nằm trong presentation được bảo vệ.
-        // Client không thể chỉ đổi expectedRevision để hồi sinh form cũ.
+        // The observed revision sits inside the protected presentation.
+        // The client cannot merely change expectedRevision to revive a stale form.
         state.requireRevision(presentation.observedRevision());
         presentation.requireExpectedRevision(command.expectedRevision());
         authority.requireCanRecordForSubject(actorScope, presentation.subject());
@@ -322,26 +322,26 @@ ConsentReceipt grant(Principal principal, GrantCommand input) {
 }
 ```
 
-Triển khai cần quy định cách tạo hàng trạng thái lần đầu dưới ràng buộc duy nhất, cách khóa claim đồng thời và thứ tự lấy khóa nhất quán. Nếu claim được quản lý bằng lease ngoài transaction này, cần thêm kiểm tra quyền sở hữu hiện tại và cơ chế phục hồi để hai tiến trình không cùng tạo hiệu ứng.
+Implementations must define how the initial state row is created under a unique constraint, how concurrent claims are locked, and a consistent lock ordering. If claims are managed via a lease outside this transaction, add current-ownership checks and recovery mechanisms so two processes cannot both produce effects.
 
-`presentation.requireMatches` cần ràng buộc đúng định nghĩa, artifact, locale và lựa chọn được phép. Nó không được chỉ kiểm tra presentation tồn tại. `captureRules` phải được phối hợp với thao tác phát hành hoặc ngừng thu phiên bản để không có khoảng kiểm tra một chính sách rồi commit theo chính sách khác ngoài hợp đồng.
+`presentation.requireMatches` must bind exact definition, artifact, locale, and allowed choice. It must not merely check that the presentation exists. `captureRules` must be coordinated with publishing or retiring capture versions so there is no gap where one policy is checked and another out-of-contract policy is committed.
 
-Outbox ghi ý định phát sự kiện cùng transaction với dữ liệu. Việc phát outbox vẫn có thể lặp, nên consumer cần định danh sự kiện và quy tắc áp dụng trạng thái phù hợp.
+The outbox records the intent to publish an event in the same transaction as the data. Outbox delivery can still repeat, so consumers need event identifiers and appropriate state-application rules.
 
-Không gửi trực tiếp một yêu cầu kích hoạt đến hệ thống bên ngoài rồi kỳ vọng rollback cơ sở dữ liệu sẽ thu hồi được yêu cầu đó. Cần outbox hoặc một giao thức nhất quán và bù trừ được thiết kế cho kiến trúc thực tế.
+Do not send a trigger request directly to an external system and expect a database rollback to retract it. Use an outbox or a consistency and compensation protocol designed for the actual architecture.
 
-## 10. Xử lý form cũ, cạnh tranh và thứ tự thao tác
+## 10. Handling stale forms, concurrency, and operation ordering
 
-### 10.1. Phiên bản đổi trong lúc người dùng đang xem
+### 10.1. Version changes while the user is viewing
 
-Giả sử người dùng được cung cấp V1 rồi hệ thống phát hành V2 trước khi họ bấm đồng ý.
+Suppose the user is shown V1 and then the system publishes V2 before they click agree.
 
-Có hai chính sách thu lựa chọn thường cần cân nhắc:
+There are two common capture policies to consider:
 
-- V1 còn được phép thu trong một thời gian chuyển tiếp: có thể ghi grant theo đúng V1 và artifact đã hiển thị nếu các điều kiện khác thỏa mãn.
-- V1 đã ngừng thu: từ chối grant mới theo V1 và cung cấp một presentation mới; không tự ghi người dùng đã đồng ý V2.
+- V1 is still permitted for capture during a transition window: the grant can be recorded under the exact V1 and displayed artifact if other conditions hold.
+- V1 has been retired from capture: reject the new grant under V1 and provide a new presentation; do not automatically record that the user agreed to V2.
 
-Mã lỗi có thể biểu diễn như sau theo hợp đồng API:
+An error code can be represented in the API contract as follows:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -350,29 +350,29 @@ Cache-Control: no-store
 
 {
   "code": "CONSENT_PRESENTATION_OUTDATED",
-  "message": "Nội dung lựa chọn đã thay đổi. Vui lòng xem lại trước khi xác nhận.",
+  "message": "The selection content has changed. Please review before confirming.",
   "nextAction": "LOAD_CURRENT_PRESENTATION"
 }
 ```
 
-Tải một presentation mới không phải hành động đồng ý. Giao diện phải thu lựa chọn theo nội dung mới thay vì tự gửi lại các ô đã chọn cho một phạm vi đã mở rộng.
+Loading a new presentation is not a consent action. The UI must capture choices against the new content instead of auto-resubmitting checked boxes for an expanded scope.
 
-### 10.2. Grant cũ đến sau lần rút lại
+### 10.2. Stale grant arriving after withdrawal
 
 ```text
-Revision 12: trạng thái hiện tại trước khi mở form.
-Form P được phát, ràng buộc observedRevision = 12.
-Người dùng rút lại; trạng thái chuyển sang WITHDRAWN, revision = 13.
-Request GRANT từ form P đến trễ.
+Revision 12: current state before opening the form.
+Form P is issued, bound to observedRevision = 12.
+User withdraws; state transitions to WITHDRAWN, revision = 13.
+GRANT request from form P arrives late.
 ```
 
-Request cuối phải bị từ chối hoặc yêu cầu một tương tác mới theo chính sách, vì presentation gắn với revision 12. Chỉ kiểm tra số `expectedRevision` do client gửi sẽ yếu nếu client có thể đổi nó thành 13 mà vẫn dùng form P.
+The final request must be rejected or require a new interaction per policy, because the presentation is bound to revision 12. Checking only a client-sent `expectedRevision` is weak if the client can change it to 13 while still using form P.
 
-Sau khi đã rút lại, người dùng vẫn có thể đồng ý mới. Khi đó cần presentation hiện hành gắn với revision và ngữ cảnh mới, cùng lựa chọn thực sự được ghi nhận. Không dùng timestamp tự khai hoặc thứ tự ID tài liệu để đoán ý định mới nhất.
+After withdrawing, the user can still grant anew. That requires a current presentation bound to the new revision and context, along with an actually recorded choice. Do not use self-reported timestamps or document ID order to guess the latest intent.
 
-### 10.3. So sánh và cập nhật trạng thái
+### 10.3. Compare-and-swap state updates
 
-Nếu dùng optimistic concurrency, một phần cập nhật có thể tương đương:
+If using optimistic concurrency, an update fragment might look like:
 
 ```sql
 UPDATE consent_state
@@ -384,44 +384,44 @@ WHERE aggregate_id = :authorizedAggregateId
   AND revision = :expectedRevision;
 ```
 
-Chỉ chấp nhận nếu cập nhật đúng một hàng. Sự kiện tương ứng và trạng thái phải được ghi trong cùng transaction. Nếu số hàng là không, không tự đọc revision mới rồi thử lại grant mù quáng; cần đánh giá lại presentation và điều kiện tương tác.
+Accept only if exactly one row is updated. The corresponding event and state must be written in the same transaction. If row count is zero, do not blindly read the new revision and retry the grant; re-evaluate the presentation and interaction preconditions.
 
-Một ràng buộc duy nhất trên `(aggregate_id, revision)` của sự kiện giúp bảo vệ thứ tự của cùng phạm vi. Revision không được reset khi triển khai, migration hoặc đổi phiên bản tài liệu.
+A unique constraint on `(aggregate_id, revision)` for events helps protect ordering within the same scope. Revisions must not be reset during deployments, migrations, or document version changes.
 
-## 11. Rút lại và idempotency qua nhiều phiên bản
+## 11. Withdrawal and idempotency across versions
 
-### 11.1. Rút lại đúng phạm vi
+### 11.1. Withdraw the exact scope
 
-Luồng rút lại cần nhận diện phạm vi muốn dừng mà không buộc người dùng đồng ý phiên bản hiện hành trước. Việc V1 đã ngừng thu không phải lý do chặn rút lại một grant V1.
+The withdrawal flow must identify the scope to stop without forcing the user to agree to the current version first. The fact that V1 is retired from new capture is no reason to block withdrawing a V1 grant.
 
-Khi rút lại theo một mục đích và kênh, hệ thống phải xử lý những grant thuộc phạm vi đó theo chính sách. Không chỉ tắt hàng có `version=latest` rồi vô tình để grant V1 tiếp tục cấp quyền. Cũng không tự quay về V1 khi V2 bị rút lại.
+When withdrawing by purpose and channel, the system must handle all grants in that scope per policy. Do not just turn off a row with `version=latest` and accidentally leave a V1 grant continuing to grant permission. Nor revert to V1 when V2 is withdrawn.
 
-Một chính sách bảo thủ có thể tuần tự hóa lệnh rút lại mới trên trạng thái hiện tại, trong khi lệnh grant phải có revision đã quan sát. Nếu dùng điều kiện revision cho cả hai, cần cung cấp cách hoàn tất rút lại khi có xung đột, không biến form lỗi hoặc yêu cầu chấp nhận bản mới thành rào cản.
+A conservative policy might serialize new withdrawal commands against current state, whereas grant commands require an observed revision. If using revision preconditions for both, provide a way to complete withdrawal on conflict without turning stale forms or new-version acceptance into a barrier.
 
-Rút lại sự đồng ý và xóa mọi dữ liệu là hai thao tác cần mô hình riêng. Phải đánh giá dữ liệu nào dừng sử dụng, dữ liệu nào cần xóa hoặc hạn chế, và bằng chứng nào được giữ theo chính sách áp dụng. Không giữ hoạt động quảng bá chỉ vì còn giữ bằng chứng lịch sử.
+Withdrawing consent and deleting all data are two operations requiring separate models. Evaluate which data must stop being used, which must be deleted or restricted, and which evidence is kept under applicable policy. Do not keep promotional activities running merely because historical evidence is retained.
 
-### 11.2. Retry không được tái thực hiện lựa chọn
+### 11.2. Retries must not re-execute choices
 
-| Trường hợp | Hành vi mong đợi |
+| Case | Expected behavior |
 |---|---|
-| Cùng key, cùng nội dung, lệnh đã hoàn tất | Trả biên nhận theo quyền hiện tại, không tạo sự kiện mới |
-| Cùng key, đổi quyết định hoặc phiên bản | Báo xung đột, không ghi đè nội dung đã xử lý |
-| Hai request cùng key chạy đồng thời | Chỉ một lệnh tạo hiệu ứng nghiệp vụ |
-| Key mới nhưng presentation đã dùng | Không tạo thêm grant ngoài hợp đồng presentation |
-| Retry grant sau khi đã rút lại | Nhận diện kết quả cũ, không áp lại GRANTED |
-| Retry rút lại cũ sau một grant mới | Không áp lại thao tác đã hoàn tất chỉ vì request được phát lại |
+| Same key, same content, command already completed | Return receipt per current authorization, create no new event |
+| Same key, changed decision or version | Report conflict, do not overwrite processed content |
+| Two concurrent requests with same key | Only one command produces business effects |
+| New key but presentation already used | Create no additional grant outside presentation contract |
+| Retry grant after withdrawal | Recognize old result, do not re-apply `GRANTED` |
+| Retry old withdrawal after a new grant | Do not re-apply completed operation just because request replayed |
 
-Fingerprint idempotency cần bao gồm chủ thể được tác động, phạm vi, loại hành động, định nghĩa, artifact, presentation, lựa chọn và revision liên quan. Key phải được giới hạn theo actor và tenant hoặc phạm vi tương đương đã xác minh để tránh lẫn kết quả giữa người dùng.
+The idempotency fingerprint must include the affected subject, scope, action type, definition, artifact, presentation, choice, and relevant revision. Keys must be scoped to actor and tenant (or equivalent verified scope) to avoid mixing results across users.
 
-Biên nhận có thể cho biết “lệnh X đã ghi sự kiện GRANT ở revision 12”, trong khi trạng thái hiện tại là `WITHDRAWN` ở revision 13. Hai dữ kiện này không mâu thuẫn. API cần tách kết quả thao tác lịch sử khỏi kết luận được phép xử lý hiện tại.
+A receipt may report "command X recorded a GRANT event at revision 12", while current state is `WITHDRAWN` at revision 13. These two facts do not contradict each other. The API must separate historical operation outcomes from the conclusion of what processing is currently allowed.
 
-Ngay cả khi bản ghi idempotency hết thời hạn, ràng buộc command, presentation và dữ liệu nghiệp vụ phải ngăn một lệnh cũ tạo lại quyền trái với quy trình. Cần xác định thời hạn chống phát lại theo mô hình đe dọa và chính sách lưu bằng chứng.
+Even when idempotency records expire, command, presentation, and business data constraints must prevent an old command from recreating permission outside the workflow. Anti-replay retention must be defined based on threat model and evidence retention policy.
 
-## 12. Đánh giá phiên bản tại nơi sử dụng dữ liệu
+## 12. Version evaluation at the point of data use
 
-Một dịch vụ gửi bản tin không nên chỉ hỏi `hasEverConsented(subject)` hoặc so sánh `version` với con trỏ phiên bản mới nhất.
+A newsletter service should not merely ask `hasEverConsented(subject)` or compare `version` against a latest-version pointer.
 
-Nó cần đánh giá một yêu cầu có phạm vi cụ thể:
+It must evaluate a specifically scoped request:
 
 ```text
 evaluateConsent(
@@ -439,154 +439,154 @@ evaluateConsent(
   → UNAVAILABLE
 ```
 
-`UNAVAILABLE` không phải `ALLOWED`. Khi không xác định được điều kiện đồng ý bắt buộc, dịch vụ cần dừng hoặc trì hoãn hoạt động tương ứng theo hợp đồng. Các hoạt động khác của sản phẩm được đánh giá bằng quy tắc riêng, không tự động bị coi là cần cùng grant đó.
+`UNAVAILABLE` is not `ALLOWED`. When mandatory consent conditions cannot be determined, the service must halt or defer the corresponding activity per contract. Other product activities are evaluated by their own rules and are not automatically assumed to need the same grant.
 
-### 12.1. Cache và projection
+### 12.1. Caches and projections
 
-Cache cần có phạm vi chủ thể, bên kiểm soát, mục đích, kênh và phiên bản trạng thái hoặc chính sách liên quan. Một cache chỉ theo `subjectId` có thể lẫn grant email với SMS.
+Caches must be scoped by subject, controller, purpose, channel, and relevant state or policy version. A cache keyed only by `subjectId` can mix email grants with SMS.
 
-Sự kiện nên chứa revision tăng đơn điệu trong phạm vi aggregate. Nếu consumer nhận snapshot trạng thái đầy đủ, có thể áp dụng snapshot mới hơn và bỏ snapshot cũ hơn theo hợp đồng. Nếu sự kiện chỉ chứa delta, nhận thiếu một revision có thể cần tải lại trạng thái hoặc chờ phần thiếu; không tùy ý bỏ qua khoảng trống.
+Events should contain a monotonically increasing revision within the aggregate scope. If consumers receive full state snapshots, they can apply newer snapshots and ignore older ones per contract. If events only carry deltas, missing a revision may require reloading state or waiting for the missing piece; do not arbitrarily skip gaps.
 
-Ví dụ:
+Example:
 
 ```text
-Consumer nhận WITHDRAWN revision 13 trước.
-Sau đó nhận GRANTED revision 12 do hàng đợi phát lại.
+Consumer receives WITHDRAWN revision 13 first.
+Then receives GRANTED revision 12 due to queue redelivery.
 
-Projection không được quay lại GRANTED revision 12.
+The projection must not revert to GRANTED revision 12.
 ```
 
-Cache cho phép cần TTL hoặc cơ chế vô hiệu hóa khớp yêu cầu thu hồi. Chỉ phát sự kiện rút lại không đảm bảo mọi dịch vụ nhận tức thời; cần quan sát độ trễ, đối soát và phản ứng khi consumer bị dừng.
+Allowed caches need TTLs or invalidation mechanisms matching revocation requirements. Simply emitting a withdrawal event does not guarantee every service receives it instantly; monitor lag, reconcile, and handle stopped consumers.
 
-### 12.2. Hàng đợi và thời điểm hiệu ứng
+### 12.2. Queues and point of effect
 
-Việc một người có tên trong danh sách chiến dịch hôm qua không chứng minh hôm nay vẫn được phép gửi. Worker cần kiểm tra điều kiện ở bước thực hiện phù hợp, không chỉ lúc tạo danh sách.
+Someone appearing on yesterday's campaign list does not prove sending is still permitted today. Workers must re-evaluate conditions at the appropriate execution step, not just at list creation time.
 
-Giữa lần kiểm tra cuối và lời gọi nhà cung cấp vẫn có thể có cạnh tranh. Phải định nghĩa thời điểm quyết định có hiệu lực và bảo đảm kỹ thuật tương ứng. Nếu cần thứ tự chặt giữa rút lại và phát lệnh, cần phối hợp ở tầng điều phối hoặc nơi thực thi; chỉ thêm một lần đọc cache không giải quyết triệt để.
+Between the final check and the provider call, races can still occur. Define the point at which decisions take effect and provide corresponding technical guarantees. If strict ordering between withdrawal and dispatch is required, coordinate at the orchestration or execution layer; adding a single cache read does not completely solve it.
 
-Một thông điệp đã được nhà cung cấp nhận có thể không thu hồi được chỉ bằng cách đổi cờ trong cơ sở dữ liệu. Hệ thống cần phân biệt công việc còn chờ, lệnh đang phát và hiệu ứng đã xảy ra; không cam kết khả năng hủy tức thời ngoài mức kiến trúc thực sự hỗ trợ.
+A message already accepted by a provider may not be retractable merely by flipping a database flag. The system must distinguish pending work, in-flight commands, and completed effects; do not promise instant cancellation beyond what the architecture actually supports.
 
-Thay đổi yêu cầu phiên bản trong thời gian job chạy cũng cần được xét đến. Một job tạo khi V1 còn đáp ứng không tự được dùng V1 cho phạm vi mới mà chính sách hiện tại đã yêu cầu lựa chọn khác.
+Version requirement changes while a job is running must also be considered. A job created while V1 still qualified cannot automatically use V1 for a new scope for which current policy requires a different choice.
 
-## 13. Phát hành, rollback và migration
+## 13. Publishing, rollback, and migration
 
-### 13.1. Phát hành phiên bản mới
+### 13.1. Publishing a new version
 
-Một quy trình có thể gồm:
+A process can include:
 
-1. Soạn định nghĩa và artifact theo từng ngôn ngữ cần hỗ trợ.
-2. Đánh giá thay đổi phạm vi, bằng chứng và các grant lịch sử bị ảnh hưởng.
-3. Duyệt chính sách thu mới và chính sách sử dụng grant cũ riêng biệt.
-4. Kiểm tra giao diện, API, evaluator và consumer đã hiểu phiên bản mới.
-5. Phát hành theo thời điểm và phạm vi đã định nghĩa; ghi nhận ai đã duyệt và thực hiện.
-6. Theo dõi lỗi presentation cũ, nhu cầu lấy lựa chọn mới và độ trễ cập nhật hệ thống phụ thuộc.
+1. Authoring definitions and artifacts for each supported language.
+2. Assessing scope changes, evidence, and affected historical grants.
+3. Separately approving the new-capture policy and the old-grant usage policy.
+4. Verifying UI, API, evaluators, and consumers understand the new version.
+5. Publishing at the defined time and scope; recording who approved and executed it.
+6. Monitoring stale presentation errors, re-consent demand, and downstream update lag.
 
-Không cập nhật hàng loạt `acceptedVersion = currentVersion` để dọn dữ liệu. Cách đó làm bằng chứng nói rằng người dùng đã chấp nhận nội dung mà họ chưa thực hiện lựa chọn.
+Do not bulk-update `acceptedVersion = currentVersion` to clean up data. That makes the evidence claim the user accepted content for which they never made a choice.
 
-### 13.2. Rollback không đảo lịch sử lựa chọn
+### 13.2. Rollback does not reverse choice history
 
-Nếu V2 có lỗi hiển thị và sản phẩm quay lại dùng V1 để thu lựa chọn, cần duyệt lại việc V1 có còn được phép thu và có phạm vi phù hợp không. Rollback ứng dụng không tự giải quyết đánh giá này.
+If V2 has a rendering bug and the product reverts to V1 for capture, re-approve whether V1 is still permitted for capture and has an appropriate scope. An application rollback does not resolve that assessment by itself.
 
-Các sự kiện đã ghi theo V2 vẫn tham chiếu V2. Người đã rút lại vẫn ở trạng thái rút lại. Không phục hồi một snapshot cơ sở dữ liệu cũ làm mất các lần rút lại mới hơn rồi tiếp tục gửi bằng trạng thái cũ.
+Events recorded under V2 still reference V2. Users who withdrew remain withdrawn. Do not restore an old database snapshot that drops newer withdrawals and resume sending from stale state.
 
-Kế hoạch phục hồi cần xét cả kho nội dung, event, projection, cache và hệ thống bên ngoài. Revision và khả năng nhận diện sự kiện đã xử lý phải được giữ nhất quán để phát lại dữ liệu không hồi sinh quyền.
+Recovery plans must cover content stores, events, projections, caches, and external systems. Revisions and processed-event identification must stay consistent so data replay does not resurrect permissions.
 
-### 13.3. Dữ liệu cũ chỉ có boolean
+### 13.3. Legacy boolean-only data
 
-Khi migration từ `marketingConsent=true`, cần xác định có bằng chứng nào về chủ thể, mục đích, phạm vi, nội dung và quy trình thu lựa chọn. Có thể liên kết tài liệu lịch sử nếu nguồn dữ liệu cho phép chứng minh việc liên kết đó.
+When migrating from `marketingConsent=true`, determine what evidence exists regarding subject, purpose, scope, content, and capture flow. Historical documents can be linked if the data source proves that linkage.
 
-Nếu không xác định được, đánh dấu trạng thái hoặc mức bằng chứng phù hợp và chặn hoạt động cần grant mà dữ liệu cũ không chứng minh được. Không bịa phiên bản, locale, thời điểm hoặc artifact để làm bản ghi trông đầy đủ.
+If indeterminate, mark an appropriate state or evidence level and block activities requiring a grant that legacy data cannot prove. Do not fabricate versions, locales, timestamps, or artifacts to make records look complete.
 
-Khi hợp nhất tài khoản, không lấy phép OR mọi boolean rồi coi toàn bộ mục đích đã được đồng ý. Cần xác minh quan hệ chủ thể, lịch sử rút lại và phạm vi từng grant. Một email giống nhau hoặc cùng thiết bị không tự chứng minh hai bản ghi là cùng một người.
+When merging accounts, do not OR all booleans and treat all purposes as consented. Verify subject relationships, withdrawal history, and individual grant scopes. A matching email or shared device does not by itself prove two records belong to the same person.
 
-## 14. Kiểm toán và bảo vệ bằng chứng
+## 14. Auditing and protecting evidence
 
-Bằng chứng phải đủ để giải thích quyết định nhưng không thu thập vô hạn dữ liệu phụ. Những câu hỏi cần trả lời gồm:
+Evidence must suffice to explain decisions without collecting unbounded auxiliary data. Questions to answer include:
 
-- Ai có lựa chọn được ghi nhận và ai thực hiện thao tác?
-- Mục đích, kênh và định nghĩa nào được áp dụng?
-- Artifact, locale, form và presentation nào đã dùng?
-- Lệnh có khớp revision và chính sách thu lựa chọn tại thời điểm xử lý không?
-- Khi sử dụng dữ liệu, evaluator đã dựa vào grant và revision nào?
-- Một lần rút lại đã lan truyền đến các hệ thống phụ thuộc đến đâu?
+- Whose choice was recorded and who performed the action?
+- Which purpose, channel, and definition applied?
+- Which artifact, locale, form, and presentation were used?
+- Did the command match the revision and capture policy at processing time?
+- When using data, which grant and revision did the evaluator rely on?
+- How far did a withdrawal propagate to dependent systems?
 
-Định nghĩa đã phát hành và sự kiện được quản lý theo nguyên tắc không sửa lịch sử tùy tiện. Có thể dùng quyền ghi hạn chế, kiểm toán thay đổi, cơ chế chống sửa và quy trình đối soát phù hợp. Hash của nội dung đơn lẻ không chống được việc người có quyền sửa cả nội dung lẫn hash đối chiếu.
+Published definitions and events are governed by the principle of not arbitrarily altering history. Restricted write permissions, change auditing, tamper-resistance mechanisms, and reconciliation workflows can be used. Hashing content alone does not prevent someone with permissions to edit both the content and the reference hash.
 
-“Lịch sử không sửa tùy tiện” không có nghĩa lưu mọi dữ liệu mãi mãi. Chính sách lưu giữ và xóa cần xác định cho nội dung, bằng chứng, định danh và bản sao. Việc giữ bằng chứng để kiểm toán không biến nó thành nguồn dữ liệu được dùng cho chiến dịch mới.
+"History is not arbitrarily modified" does not mean keeping all data forever. Retention and deletion policies must be defined for content, evidence, identifiers, and replicas. Keeping evidence for auditing does not turn it into a data source usable for new campaigns.
 
-Các chỉ số vận hành hữu ích:
+Useful operational metrics:
 
-| Chỉ số | Điều có thể phát hiện |
+| Metric | What it can detect |
 |---|---|
-| Grant theo từng định nghĩa và artifact | Client đang thu bằng phiên bản nào |
-| Lỗi presentation hết hạn hoặc ngừng thu | Giao diện cũ, cache lệch hoặc rollout chưa đồng bộ |
-| Xung đột revision | Nhiều tab, request đến trễ hoặc tích hợp cập nhật sai |
-| Key trùng khác nội dung, presentation bị dùng lại | Lỗi retry hoặc hành vi phát lại không hợp lệ |
-| Hoạt động bị chặn vì thiếu lựa chọn mới | Ảnh hưởng của thay đổi phạm vi |
-| Độ trễ sự kiện rút lại và tuổi projection | Rủi ro sử dụng trạng thái cũ |
-| Chênh lệch event, state và projection | Lỗi transaction, consumer hoặc migration |
+| Grants by definition and artifact | Which versions clients are using to capture |
+| Expired or retired presentation errors | Stale UIs, skewed caches, or out-of-sync rollouts |
+| Revision conflicts | Multiple tabs, late requests, or buggy integration updates |
+| Duplicate keys with different content, reused presentations | Retry bugs or invalid replay behavior |
+| Activities blocked for needing new choice | Impact of scope changes |
+| Withdrawal event lag and projection age | Risk of acting on stale state |
+| Mismatches across events, state, and projections | Transaction, consumer, or migration bugs |
 
-Không đưa dữ liệu chủ thể, token presentation hoặc nội dung bằng chứng nhạy cảm vào label metric không giới hạn. Nhật ký và kho bằng chứng cần phân quyền, thời hạn lưu và giới hạn dung lượng riêng.
+Do not put subject data, presentation tokens, or sensitive evidence content into unbounded metric labels. Logs and evidence stores require separate access control, retention periods, and size limits.
 
-## 15. Kiểm thử tình huống tấn công logic
+## 15. Testing logic attack scenarios
 
-Kiểm thử cần xác nhận cả event, trạng thái hiện tại, outbox, projection và hiệu ứng bên ngoài. Một response từ chối chưa đủ nếu trạng thái hoặc chiến dịch đã được kích hoạt trước đó.
+Tests must verify events, current state, outboxes, projections, and external effects. A rejection response is insufficient if state or a campaign was already triggered beforehand.
 
-### 15.1. Ma trận phiên bản và quyền
+### 15.1. Version and authorization matrix
 
-| Tình huống | Kỳ vọng cần kiểm chứng |
+| Scenario | Expectation to verify |
 |---|---|
-| Chấp nhận V1 khi máy chủ đang quảng bá V2 nhưng V1 còn được phép thu | Ghi chính xác V1 và artifact đã cung cấp, không đổi thành V2 |
-| Gửi V1 sau khi đã ngừng thu | Từ chối grant mới theo chính sách; yêu cầu xem lại nội dung nếu cần |
-| Sửa `definitionId`, artifact hoặc digest trong request | Không vượt được ràng buộc presentation |
-| Chuyển locale nhưng giữ artifact của ngôn ngữ khác | Phát hiện bất nhất theo hợp đồng, không ghi bằng chứng sai |
-| Thêm kênh SMS vào grant email | Không tự cấp thêm phạm vi |
-| Bỏ các mục lựa chọn khỏi body | Không mặc định bật những mục bị thiếu |
-| Dùng presentation của người hoặc tenant khác | Bị từ chối quyền |
-| Đại diện tự khai quyền thay chủ thể | Cần thẩm quyền được xác minh |
-| Client tự đặt trạng thái định nghĩa thành PUBLISHED | Không bỏ qua quy trình phát hành |
-| Sửa bản nội dung đã phát hành tại cùng ID | Bị chặn hoặc phát hiện, không làm thay đổi bằng chứng lịch sử |
-| Tăng số phiên bản tài liệu nhưng không đổi phạm vi | Không tự sửa các grant cũ; evaluator theo chính sách đã duyệt |
-| Thêm mục đích vào hoạt động nhưng giữ tên version cũ | Phạm vi thực tế vẫn bị đánh giá, không dựa riêng vào nhãn |
-| Rollback ứng dụng về bản cũ | Không làm mất rút lại hoặc tự phục hồi grant lịch sử |
-| Migration boolean thiếu bằng chứng | Không bịa grant hợp lệ cho nội dung hiện hành |
+| Accept V1 while server advertises V2 but V1 is still capturable | Records exact V1 and provided artifact; does not switch to V2 |
+| Submit V1 after capture retirement | Rejects new grant per policy; prompts review of content if needed |
+| Tamper `definitionId`, artifact, or digest in request | Cannot bypass presentation binding |
+| Switch locale while keeping another language's artifact | Detects inconsistency per contract; does not record false evidence |
+| Add SMS channel to an email grant | Does not self-grant additional scope |
+| Omit choice items from body | Does not default missing items to enabled |
+| Use another person's or tenant's presentation | Rejected for authorization |
+| Delegate self-claims authority for subject | Requires verified authority |
+| Client sets definition status to `PUBLISHED` | Cannot bypass publication workflow |
+| Edit published content under the same ID | Blocked or detected; does not alter historical evidence |
+| Increment document version without changing scope | Does not auto-modify old grants; evaluator follows approved policy |
+| Add purpose to activity while keeping old version name | Actual scope is still evaluated; does not rely solely on label |
+| Application rollback to older release | Does not lose withdrawals or restore historical grants |
+| Boolean migration lacking evidence | Does not fabricate valid grants for current content |
 
-### 15.2. Cạnh tranh, retry và sự kiện đến sai thứ tự
+### 15.2. Concurrency, retries, and out-of-order events
 
-1. Phát form P ở revision 12, rút lại thành revision 13, rồi gửi grant từ P. Trạng thái vẫn không được quay về `GRANTED` bằng request cũ.
-2. Thay `expectedRevision` trong request thành 13 nhưng giữ P. Máy chủ vẫn kiểm tra revision đã ràng buộc trong presentation và từ chối.
-3. Gửi đồng thời hai grant cùng key. Chỉ có một kết quả nghiệp vụ, một revision mới và một sự kiện tương ứng.
-4. Dùng cùng key với quyết định hoặc phiên bản khác. Hệ thống báo xung đột, không ghi đè lựa chọn.
-5. Commit grant rồi ngắt kết nối trước phản hồi. Retry trả biên nhận đã có, không tạo event thứ hai.
-6. Sau grant, thực hiện rút lại rồi retry grant cũ. Biên nhận lịch sử không được tái áp dụng trạng thái.
-7. Phát lại lệnh rút lại đã hoàn tất sau một grant mới. Idempotency ngăn tái thực hiện lệnh cũ.
-8. Ngừng thu V1 trong lúc lệnh V1 đang xử lý. Kết quả phải tuân thủ ranh giới đồng bộ của capture policy, không được ghi V2 thay thế.
-9. Làm ghi event hoặc outbox thất bại trong transaction. Không để trạng thái `GRANTED` được commit riêng.
-10. Consumer nhận snapshot rút lại revision 13 trước grant revision 12. Projection giữ trạng thái mới hơn.
-11. Với consumer dùng delta, bỏ một revision rồi phát phần tiếp theo. Hệ thống phát hiện khoảng trống và phục hồi theo hợp đồng.
-12. Giả lập cache hoặc dịch vụ consent không khả dụng. Hoạt động bắt buộc có grant không được chuyển thành cho phép mặc định.
+1. Issue form P at revision 12, withdraw to revision 13, then submit grant from P. State must not revert to `GRANTED` via the stale request.
+2. Change `expectedRevision` in request to 13 while keeping P. Server still checks the revision bound inside the presentation and rejects.
+3. Submit two grants concurrently with the same key. Only one business result, one new revision, and one corresponding event occur.
+4. Reuse the same key with a different decision or version. System reports conflict without overwriting the choice.
+5. Commit grant then drop connection before response. Retry returns existing receipt without creating a second event.
+6. After grant, perform withdrawal then retry the old grant. Historical receipt must not re-apply state.
+7. Replay a completed withdrawal command after a new grant. Idempotency prevents re-executing the old command.
+8. Retire V1 while a V1 command is in flight. Outcome must obey capture policy synchronization boundaries and must not record V2 instead.
+9. Fail event or outbox write inside the transaction. Do not let `GRANTED` state commit alone.
+10. Consumer receives withdrawal snapshot revision 13 before grant revision 12. Projection retains the newer state.
+11. For delta-based consumers, drop one revision and deliver the next. System detects the gap and recovers per contract.
+12. Simulate unavailable cache or consent service. Activities requiring a grant must not default to permitted.
 
-### 15.3. Kiểm thử tại nơi tạo hiệu ứng
+### 15.3. Testing at the point of effect
 
-- Tạo danh sách gửi khi grant còn hợp lệ, rút lại trước khi worker xử lý, rồi kiểm tra việc đánh giá lại và hành vi dừng theo hợp đồng.
-- Thay đổi yêu cầu phạm vi trong lúc job chạy; kiểm tra job không dùng grant cũ để làm phần việc mới rộng hơn.
-- Theo dõi một lệnh đã được nhà cung cấp nhận để xác minh hệ thống ghi nhận đúng giới hạn hủy và không báo đã thu hồi một hiệu ứng không thể thu hồi.
-- Hết hạn grant theo đồng hồ máy chủ trong khi projection chưa có sự kiện hết hạn; evaluator vẫn không cho phép quá thời hạn.
-- Đối chiếu grant được dùng với định nghĩa và artifact gốc thay vì một trang nội dung đã bị cập nhật.
+- Build a mailing list while grant is valid, withdraw before the worker processes it, then verify re-evaluation and stopping behavior per contract.
+- Change scope requirements while a job is running; verify the job does not use the old grant for broader new work.
+- Trace a command already accepted by a provider to verify the system accurately records cancellation limits and does not claim to have retracted an unretractable effect.
+- Expire a grant by server clock while the projection lacks an expiration event; the evaluator still denies past expiration.
+- Cross-check the used grant against its original definition and artifact rather than an updated content page.
 
-## 16. Bài tập thiết kế
+## 16. Design exercise
 
-Một nền tảng có ba lựa chọn độc lập: bản tin email, ưu đãi SMS và một chương trình chia sẻ dữ liệu đối tác được mô tả riêng. Website và ứng dụng di động có tốc độ cập nhật khác nhau. Một số người dùng đang mở form cũ trong khi phiên bản mới được phát hành; việc gửi thông báo chạy qua hàng đợi.
+A platform has three independent choices: email newsletter, SMS offers, and a specifically described partner data-sharing program. The website and mobile app roll out updates at different speeds. Some users have old forms open while a new version is published; notification delivery runs through a queue.
 
-Hãy thiết kế:
+Design:
 
-1. Các ID phiên bản, artifact ngôn ngữ, revision và phạm vi aggregate.
-2. Quy tắc phát hành, ngừng thu, đánh giá grant cũ và yêu cầu lựa chọn mới.
-3. Presentation ràng buộc nội dung, chủ thể, phạm vi và revision như thế nào.
-4. Transaction cho event, trạng thái, presentation, outbox và idempotency.
-5. Cách ngăn grant đến trễ ghi đè rút lại, kể cả khi client sửa revision.
-6. Cách rút lại qua nhiều phiên bản mà không tự phục hồi một grant cũ.
-7. Giao thức projection, cache và kiểm tra trước hiệu ứng ở worker.
-8. Kế hoạch rollback, migration dữ liệu boolean và kiểm thử lỗi giữa các bước.
+1. Version IDs, language artifacts, revisions, and aggregate scopes.
+2. Rules for publishing, retiring capture, evaluating old grants, and requiring new choices.
+3. How presentations bind content, subject, scope, and revision.
+4. Transactions for events, state, presentations, outbox, and idempotency.
+5. How late grants are prevented from overwriting withdrawals, even if clients alter revisions.
+6. How withdrawals work across versions without reviving an old grant.
+7. Protocols for projections, caches, and pre-effect checks in workers.
+8. Rollback plans, boolean data migration, and failure testing between steps.
 
-Thiết kế cần chỉ ra được người dùng đã chọn điều gì theo nội dung nào, sự kiện nào tạo ra trạng thái hiện tại và hoạt động nào thực sự được phép. Quản lý phiên bản đồng ý có hiệu lực khi bằng chứng lịch sử, lựa chọn hiện tại và quyền sử dụng dữ liệu được giữ nhất quán xuyên suốt vòng đời xử lý.
+The design must show what the user chose under which content, which event produced the current state, and which activities are actually permitted. Consent versioning works when historical evidence, current choices, and data usage permissions remain consistent throughout the processing lifecycle.

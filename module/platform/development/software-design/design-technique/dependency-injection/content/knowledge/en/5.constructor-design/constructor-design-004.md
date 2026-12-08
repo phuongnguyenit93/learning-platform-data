@@ -1,27 +1,27 @@
-# Phân biệt kiểm tra đầu vào với thực hiện kết nối hoặc nghiệp vụ khi khởi tạo
+# Distinguishing Input Validation from Performing Connections or Business Logic During Construction
 
-Trong thiết kế **Dependency Injection (DI)**, constructor thường là nơi đối tượng nhận các cộng tác viên bắt buộc. Nhưng nhận phụ thuộc không có nghĩa là **dùng ngay phụ thuộc để kết nối mạng, truy vấn cơ sở dữ liệu hay xử lý một tác vụ nghiệp vụ**.
+In **Dependency Injection (DI)** design, a constructor is typically where an object receives its required collaborators. However, receiving dependencies does not mean **immediately using them to connect over the network, query a database, or execute a business task**.
 
-Hãy hình dung `InvoiceNotifier` cần một thành phần gửi thư. Có hai yêu cầu hoàn toàn khác nhau:
+Imagine `InvoiceNotifier` needs a mail-sending component. There are two completely different requirements:
 
-- Khi tạo `InvoiceNotifier`, cần chắc chắn thành phần gửi thư đã được cung cấp và cấu hình cơ bản hợp lệ.
-- Khi có yêu cầu gửi hóa đơn, mới cần mở kết nối cần thiết, gửi nội dung, xử lý lỗi và giải phóng tài nguyên.
+- When creating `InvoiceNotifier`, ensure the mail-sending component is provided and the basic configuration is valid.
+- When a request to send an invoice arrives, only then open the necessary connection, send the content, handle errors, and release resources.
 
-Đặt cả hai việc trong constructor sẽ làm mờ ranh giới **khởi tạo trạng thái hợp lệ** và **thực thi tác vụ có tác dụng phụ (side effect)**. Bài học này phân biệt rõ các trách nhiệm đó, liên hệ với *constructor injection*, *composition root*, scope và vòng đời đối tượng, rồi thực hành bằng Java thuần trước khi sử dụng DI container.
+Putting both in the constructor blurs the boundary between **initializing valid state** and **executing tasks with side effects**. This lesson clearly distinguishes those responsibilities, connects them to *constructor injection*, *composition roots*, object scope, and lifecycle, and then practices in plain Java before using a DI container.
 
-## 1. Constructor nên bảo đảm điều gì?
+## 1. What Should a Constructor Guarantee?
 
-Với một lớp thông thường nhận phụ thuộc qua constructor, mục tiêu thiết kế hữu ích là:
+For an ordinary class receiving dependencies via its constructor, a useful design goal is:
 
-> Sau khi constructor trả về thành công, đối tượng ở trạng thái hợp lệ theo các bất biến của chính nó và sẵn sàng được sử dụng theo hợp đồng đã công bố.
+> After the constructor returns normally, the object is in a valid state according to its own invariants and is ready to be used according to its published contract.
 
-Trong thực tế, constructor thường làm ba việc:
+In practice, a constructor typically does three things:
 
-1. **Nhận collaborator bắt buộc:** chẳng hạn `MailSessionFactory`, `OrderRepository`, `Clock` hoặc `PricingPolicy`. Việc lựa chọn implementation do nơi lắp ghép quyết định.
-2. **Kiểm tra điều kiện cục bộ:** tham số bắt buộc khác `null`, tên cấu hình không rỗng, timeout dương, giới hạn hợp lý, các trường có quan hệ nhất quán.
-3. **Gán trạng thái và tính giá trị dẫn xuất thuần túy:** lưu các trường `final`, sao chép collection để bảo vệ bất biến, chuẩn hóa biểu diễn dữ liệu khi có hợp đồng rõ ràng.
+1. **Receive required collaborators:** such as `MailSessionFactory`, `OrderRepository`, `Clock`, or `PricingPolicy`. Choosing the implementation is decided by the wiring site.
+2. **Validate local preconditions:** required parameters are non-null, configuration names are non-blank, timeouts are positive, bounds are sensible, and fields are mutually consistent.
+3. **Assign state and compute pure derived values:** store `final` fields, copy collections to protect invariants, and normalize data representations when a clear contract exists.
 
-Các việc này có thể thực hiện mà không cần liên hệ tới hệ thống bên ngoài. Ví dụ:
+These actions can be performed without contacting external systems. For example:
 
 ```java
 import java.util.List;
@@ -47,37 +47,37 @@ final class DispatchSettings {
 }
 ```
 
-`List.copyOf(...)` tạo bản sao không cho phép sửa đổi từ bên ngoài và từ chối phần tử `null`. Đây là thao tác **bảo vệ bất biến của đối tượng**, không phải truy cập tài nguyên ngoài tiến trình.
+`List.copyOf(...)` creates an unmodifiable copy from the outside and rejects `null` elements. This is an operation to **protect the object's invariants**, not an out-of-process resource access.
 
-Không phải constructor nào cũng phải thuần túy tuyệt đối: tạo giá trị dẫn xuất hay đối tượng phụ trợ nội bộ là bình thường. Điều quan trọng là **chi phí, tác dụng phụ và việc sở hữu tài nguyên phải dễ hiểu, có chủ đích**.
+Not every constructor must be strictly pure: computing derived values or creating internal helper objects is normal. What matters is that **the cost, side effects, and resource ownership are clear and intentional**.
 
-## 2. Kiểm tra đầu vào khác xác minh trạng thái của thế giới bên ngoài
+## 2. Input Validation Differs from Verifying External-World State
 
-Cùng được gọi là “validation”, nhưng các thao tác sau có ý nghĩa rất khác nhau.
+Though all called "validation", the following operations carry very different meanings.
 
-| Thao tác | Ví dụ | Phù hợp trong constructor? | Lý do |
+| Operation | Example | Suitable in constructor? | Reason |
 |---|---|---|---|
-| Kiểm tra null | `Objects.requireNonNull(gateway)` | Thường có | Đảm bảo collaborator bắt buộc hiện diện |
-| Kiểm tra phạm vi | `timeoutMs > 0` | Thường có | Bất biến của cấu hình |
-| Kiểm tra cú pháp cục bộ | Parse một URI bằng thư viện chỉ xử lý chuỗi | Có thể | Không cần I/O; báo lỗi cấu hình sớm |
-| Sao chép dữ liệu | `List.copyOf(routes)` | Thường có | Tránh caller thay đổi cấu hình sau khi tạo |
-| Kiểm tra tồn tại qua network | Gọi API “tenant có tồn tại không?” | Thường không | Kết quả phụ thuộc mạng, trạng thái bên ngoài và thời điểm |
-| Kiểm tra credential còn hiệu lực | Gọi dịch vụ xác thực | Nên đặt ở startup/readiness hoặc luồng sử dụng rõ ràng | Có I/O, timeout và lỗi vận hành |
-| Mở socket hoặc kết nối DB | `connect()`, `dataSource.getConnection()` | Cân nhắc chuyển ra lifecycle/method/factory | Đòi hỏi quản lý thời gian sống, lỗi và đóng tài nguyên |
-| Gửi thư, trừ tiền, ghi đơn | `send()`, `charge()`, `save()` | Không nên là tác vụ ẩn khi khởi tạo service | Đây là hành vi nghiệp vụ cần một lệnh gọi có chủ ý |
+| Null check | `Objects.requireNonNull(gateway)` | Usually yes | Ensures required collaborator is present |
+| Range check | `timeoutMs > 0` | Usually yes | Configuration invariant |
+| Local syntax check | Parsing a URI using a string-only library | Possibly | No I/O required; catches misconfiguration early |
+| Copying data | `List.copyOf(routes)` | Usually yes | Prevents caller from mutating config after creation |
+| Existence check over network | Calling API "does tenant exist?" | Usually no | Result depends on network, external state, and timing |
+| Checking credential validity | Calling auth service | Better placed at startup/readiness or explicit usage flow | Involves I/O, timeouts, and operational failures |
+| Opening socket or DB connection | `connect()`, `dataSource.getConnection()` | Consider moving to lifecycle/method/factory | Requires managing lifetime, errors, and resource closing |
+| Sending email, charging money, saving order | `send()`, `charge()`, `save()` | Should not be a hidden task on service construction | This is business behavior requiring an intentional call |
 
-**Kiểm tra hợp lệ cục bộ** trả lời: “Tham số của đối tượng có thỏa mãn hợp đồng không?”  
-**Kiểm tra khả dụng bên ngoài** trả lời: “Dịch vụ/tài nguyên bên ngoài có đáp ứng tại thời điểm này không?”  
-**Thực hiện nghiệp vụ** trả lời: “Đã có yêu cầu thực thi thao tác cụ thể nào?”
+**Local validity validation** answers: "Do the object's parameters satisfy its contract?"  
+**External availability checks** answer: "Is the external service/resource responsive at this moment?"  
+**Executing business logic** answers: "Has there been a request to perform a specific operation?"
 
-Ví dụ `databaseUrl` có cú pháp đúng không thể chứng minh database đang hoạt động. Ngược lại, kiểm tra kết nối thành công lúc khởi động cũng không đảm bảo kết nối vẫn còn sống khi request tiếp theo đến.
+For example, a syntactically valid `databaseUrl` cannot prove the database is running. Conversely, a successful connection check at startup does not guarantee the connection stays alive when the next request arrives.
 
-## 3. Khi constructor làm quá nhiều việc
+## 3. When a Constructor Does Too Much
 
-Xét một phiên bản `InvoiceNotifier` có hành vi ẩn trong constructor:
+Consider a version of `InvoiceNotifier` with hidden behavior in its constructor:
 
 ```java
-// Pseudocode minh họa phản ví dụ; SmtpClient do ứng dụng tự định nghĩa.
+// Pseudocode illustrating an anti-pattern; SmtpClient is application-defined.
 final class InvoiceNotifier {
     private final SmtpClient client;
 
@@ -86,59 +86,59 @@ final class InvoiceNotifier {
             throw new IllegalArgumentException("Invalid SMTP configuration");
         }
 
-        client = new SmtpClient(host, port);  // Chọn implementation ở đây.
-        client.connect();                      // I/O khi khởi tạo.
-        client.send(testRecipient, "Ready");   // Hành vi gửi thư khi khởi tạo.
+        client = new SmtpClient(host, port);  // Chooses implementation here.
+        client.connect();                      // I/O during construction.
+        client.send(testRecipient, "Ready");   // Sends email during construction.
     }
 }
 ```
 
-Đoạn này trộn ít nhất bốn trách nhiệm: kiểm tra tham số, chọn implementation, kết nối dịch vụ và gửi thư. Nó dẫn tới những vấn đề cụ thể:
+This snippet mixes at least four responsibilities: validating arguments, choosing an implementation, connecting to a service, and sending an email. It leads to concrete problems:
 
-- **Khó dự đoán chi phí khởi tạo:** tạo một đối tượng bỗng có thể chờ DNS, TCP, TLS hoặc timeout.
-- **Lỗi phát sinh ở thời điểm khó kiểm soát:** nơi gọi `new InvoiceNotifier(...)` có thể gặp sự cố mạng dù chưa yêu cầu gửi thư.
-- **Khó kiểm thử độc lập:** test constructor có thể gây kết nối thật và gửi thư thật.
-- **Không rõ ai sở hữu tài nguyên:** nếu `connect()` hoặc `send()` thất bại sau khi tạo client, đường giải phóng tài nguyên cần được thiết kế rõ; không thể trông chờ destructor tự chạy.
-- **Làm rối object graph:** composition root hoặc DI container khó tạo service ổn định khi việc tạo đối tượng phụ thuộc vào trạng thái bên ngoài.
-- **Tác dụng phụ khó phát hiện:** tạo nhiều instance có thể gửi nhiều thư; cơ chế retry khi khởi tạo thất bại có thể lặp tác vụ ngoài ý muốn.
+- **Unpredictable construction cost:** instantiating an object can suddenly wait on DNS, TCP, TLS, or timeouts.
+- **Failures happen at hard-to-control times:** code calling `new InvoiceNotifier(...)` can encounter network failures before requesting to send any invoice.
+- **Hard to test in isolation:** constructor tests can trigger real connections and real emails.
+- **Unclear resource ownership:** if `connect()` or `send()` fails after creating the client, the resource cleanup path must be explicitly designed; you cannot rely on a destructor running automatically.
+- **Complicates the object graph:** a composition root or DI container struggles to construct services reliably when object creation depends on external state.
+- **Hard-to-spot side effects:** creating multiple instances can send multiple emails; retry mechanisms on failed construction can unintentionally repeat actions.
 
-Đây không phải khẳng định mọi thao tác I/O trong constructor đều bất hợp pháp. Có các lớp được thiết kế chuyên biệt để **sở hữu một tài nguyên** ngay từ khi tạo. Khi đó constructor phải có hợp đồng sở hữu, lỗi và giải phóng tài nguyên rất rõ. Với một **dịch vụ nghiệp vụ có thể tái sử dụng**, giữ constructor tập trung vào lắp ghép và bất biến thường dễ bảo trì hơn.
+This does not claim all I/O in constructors is illegal. There are classes specifically designed to **own a resource** from creation. In such cases, the constructor must have a very clear contract for ownership, errors, and resource release. For a **reusable business service**, keeping the constructor focused on wiring and invariants is usually easier to maintain.
 
-## 4. Ví dụ Java thuần: tách lắp ghép và gửi thư
+## 4. Plain Java Example: Separating Wiring and Sending Emails
 
-Ta thiết kế lại để service nhận một `MailSessionFactory` qua constructor. Factory cung cấp session khi có lệnh gửi. Dữ liệu hóa đơn và người nhận thuộc **từng lần gọi**, không bị lưu vào service dùng chung.
+Let's redesign so the service receives a `MailSessionFactory` through its constructor. The factory supplies a session when a send command arrives. Invoice and recipient data belong to **each invocation**, rather than being stored on the shared service.
 
-Luồng hoạt động:
+Execution flow:
 
 ```text
-                 Thời điểm lắp ghép
+                   Wiring time
  Composition root ──► MailSessionFactory
           │                     │
           └──► InvoiceNotifier ─┘
-               (kiểm tra và lưu phụ thuộc)
+               (validates and stores dependencies)
                        │
-             Không mở session ở đây
+             Does not open session here
                        │
                        ▼
-                Thời điểm xử lý
-        SendInvoiceCommand của request
+                  Runtime handling
+        Request's SendInvoiceCommand
                        │
                        ▼
           InvoiceNotifier.notifyInvoice()
                        │
                        ├── factory.open() → MailSession
                        ├── session.send(...)
-                       └── session.close() khi kết thúc
+                       └── session.close() on completion
 ```
 
-Lưu ví dụ hoàn chỉnh dưới tên `InvoiceNotificationDemo.java` (Java 17 trở lên):
+Save the complete example as `InvoiceNotificationDemo.java` (Java 17 or later):
 
 ```java
 import java.util.Objects;
 
 public final class InvoiceNotificationDemo {
 
-    // Dữ liệu của một lần gửi hóa đơn.
+    // Data for a single invoice notification.
     record SendInvoiceCommand(String invoiceId, String recipient) {
         SendInvoiceCommand {
             requireText(invoiceId, "invoiceId");
@@ -146,7 +146,7 @@ public final class InvoiceNotificationDemo {
         }
     }
 
-    // Tài nguyên có vòng đời ngắn, phải đóng sau khi dùng.
+    // Short-lived resource, must be closed after use.
     interface MailSession extends AutoCloseable {
         void send(String sender, String recipient, String content);
 
@@ -154,7 +154,7 @@ public final class InvoiceNotificationDemo {
         void close();
     }
 
-    // Collaborator mô tả cách tạo session cho từng thao tác.
+    // Collaborator describing how to create a session per operation.
     @FunctionalInterface
     interface MailSessionFactory {
         MailSession open();
@@ -165,7 +165,7 @@ public final class InvoiceNotificationDemo {
         private final String senderAddress;
 
         InvoiceNotifier(MailSessionFactory sessions, String senderAddress) {
-            // Chỉ kiểm tra hợp đồng cục bộ và gán trạng thái.
+            // Only checks local contract and assigns state.
             this.sessions = Objects.requireNonNull(sessions, "sessions");
             this.senderAddress = requireText(senderAddress, "senderAddress");
         }
@@ -173,7 +173,7 @@ public final class InvoiceNotificationDemo {
         void notifyInvoice(SendInvoiceCommand command) {
             Objects.requireNonNull(command, "command");
 
-            // Chỉ lời gọi nghiệp vụ mới yêu cầu tài nguyên.
+            // Only the business call requests the resource.
             try (MailSession session = sessions.open()) {
                 session.send(
                     senderAddress,
@@ -184,7 +184,7 @@ public final class InvoiceNotificationDemo {
         }
     }
 
-    // Minh họa I/O bằng console; không cần SMTP thật.
+    // Simulates I/O via console; no real SMTP needed.
     static final class ConsoleMailSessionFactory
             implements MailSessionFactory {
         @Override
@@ -216,14 +216,14 @@ public final class InvoiceNotificationDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root: tạo và lắp collaborator.
+        // Composition root: instantiate and wire collaborators.
         MailSessionFactory sessions = new ConsoleMailSessionFactory();
         InvoiceNotifier notifier =
                 new InvoiceNotifier(sessions, "billing@example.org");
 
         System.out.println("CREATED notifier");
 
-        // Chỉ đến đây mới mở session và thực hiện nghiệp vụ.
+        // Only here is a session opened and business logic executed.
         notifier.notifyInvoice(
             new SendInvoiceCommand("INV-100", "customer@example.org")
         );
@@ -231,14 +231,14 @@ public final class InvoiceNotificationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac InvoiceNotificationDemo.java
 java InvoiceNotificationDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 CREATED notifier
@@ -247,21 +247,21 @@ SEND from=billing@example.org to=customer@example.org content=Invoice INV-100
 CLOSE session
 ```
 
-Sự xuất hiện của `CREATED notifier` **trước** `OPEN session` cho thấy constructor không mở session. `InvoiceNotifier` có thể được tạo và kiểm tra cấu hình trong lúc lắp ghép; việc kết nối/gửi xảy ra khi caller thực sự yêu cầu `notifyInvoice`.
+The appearance of `CREATED notifier` **before** `OPEN session` shows that the constructor does not open a session. `InvoiceNotifier` can be created and configuration-checked during wiring; connecting and sending happen when the caller actually requests `notifyInvoice`.
 
-Một số điểm thiết kế cần đọc đúng:
+Several design points to read carefully:
 
-- `MailSessionFactory` là **collaborator**, được inject vào constructor. Đây là **constructor injection** bằng Java thuần, không cần container.
-- `senderAddress` là **cấu hình ổn định của đối tượng**, nên vẫn có thể đi vào constructor dù không phải dịch vụ hành vi.
-- `SendInvoiceCommand` là **dữ liệu của lần gọi**. Mỗi request có thể gửi đến người nhận và hóa đơn khác nhau mà không tạo lại service.
-- `MailSession` có **vòng đời ngắn**. `try-with-resources` gọi `close()` sau khi gửi xong hoặc khi `send(...)` ném exception.
-- `ConsoleMailSessionFactory` chỉ là implementation minh họa. Trong sản phẩm thực tế, implementation có thể dùng SMTP, HTTP client hoặc pool; cách cấp và đóng session phải phù hợp hợp đồng cụ thể của tài nguyên đó.
+- `MailSessionFactory` is a **collaborator**, injected into the constructor. This is **constructor injection** in plain Java, without a container.
+- `senderAddress` is **stable object configuration**, so it can still go into the constructor even though it is not a behavioral service.
+- `SendInvoiceCommand` is **per-call data**. Each request can send to a different recipient and invoice without recreating the service.
+- `MailSession` has a **short lifecycle**. `try-with-resources` calls `close()` after sending finishes or when `send(...)` throws an exception.
+- `ConsoleMailSessionFactory` is only a demonstration implementation. In real production code, an implementation might use SMTP, an HTTP client, or a pool; how sessions are acquired and closed must match that resource's concrete contract.
 
-Trong ví dụ, kiểm tra chuỗi không rỗng **không phải xác thực email đầy đủ**. Xác thực địa chỉ, phân quyền người nhận, tình trạng hóa đơn và điều kiện gửi cần được thiết kế ở lớp thích hợp, không suy ra chỉ từ phép kiểm tra constructor.
+In the example, checking for a non-blank string **is not full email validation**. Address validation, recipient authorization, invoice status, and sending conditions must be designed at the appropriate layer, rather than inferred solely from constructor checks.
 
-## 5. Kiểm thử chứng minh constructor không tự kết nối
+## 5. Testing to Prove the Constructor Does Not Connect on Its Own
 
-Có thể kiểm chứng thời điểm tạo tài nguyên bằng fake, không cần gọi mạng hoặc khởi động DI container. Lưu mã sau thành `InvoiceNotificationCheck.java` cạnh file ví dụ:
+You can verify resource creation timing using a fake, without making network calls or starting a DI container. Save the following code as `InvoiceNotificationCheck.java` next to the example file:
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -298,7 +298,7 @@ public final class InvoiceNotificationCheck {
             fake, "billing@example.org"
         );
 
-        // Bất biến đầu vào được kiểm tra, nhưng chưa mở session.
+        // Input invariants were checked, yet no session has been opened.
         if (opens.get() != 0) {
             throw new AssertionError("Constructor opened a session");
         }
@@ -317,7 +317,7 @@ public final class InvoiceNotificationCheck {
             throw new AssertionError("Wrong request data");
         }
 
-        // Khi gửi lỗi, session vẫn phải được đóng.
+        // When sending fails, the session must still be closed.
         shouldFail.set(true);
         try {
             notifier.notifyInvoice(
@@ -341,24 +341,24 @@ public final class InvoiceNotificationCheck {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac InvoiceNotificationDemo.java InvoiceNotificationCheck.java
 java InvoiceNotificationCheck
 ```
 
-Kết quả dự kiến: `PASS`.
+Expected result: `PASS`.
 
-Kiểm thử này tách được ba điều: constructor **không mở tài nguyên**, thao tác nghiệp vụ **dùng dữ liệu của lời gọi hiện tại**, và session **được đóng kể cả khi gửi thất bại**. Đây là một lợi ích trực tiếp khi tách việc lắp ghép và vòng đời phụ thuộc ra khỏi nghiệp vụ.
+This test isolates three facts: the constructor **opens no resources**, the business operation **uses the current call's data**, and the session **is closed even when sending fails**. This is a direct benefit of separating dependency wiring and lifecycle from business logic.
 
-Lưu ý: nếu chính `sessions.open()` thất bại trước khi trả về một session hợp lệ, khối `try-with-resources` không có session để đóng; **factory chịu trách nhiệm dọn những tài nguyên đã cấp phát một phần trong quá trình mở**. Ngoài ra, khi `close()` cũng ném lỗi, Java có cơ chế suppressed exception; code sản xuất cần xử lý và ghi log theo hợp đồng tài nguyên.
+Note: if `sessions.open()` itself fails before returning a valid session, the `try-with-resources` block has no session to close; **the factory is responsible for cleaning up partially allocated resources during open**. In addition, when `close()` also throws an error, Java has a suppressed-exception mechanism; production code must handle and log it according to the resource contract.
 
-## 6. “Fail fast” không có nghĩa phải kết nối trong constructor
+## 6. "Fail Fast" Does Not Mean Connecting in the Constructor
 
-“Fail fast” là nguyên tắc phát hiện lỗi sớm **tại thời điểm phù hợp**. Cần phân biệt:
+"Fail fast" is the principle of detecting errors early **at the appropriate point**. Distinguish carefully:
 
-**Lỗi cấu hình cục bộ:** service không được tạo nếu một tham số bắt buộc vắng mặt, timeout không hợp lệ hoặc các trường cấu hình mâu thuẫn. Constructor có thể và thường nên từ chối ngay.
+**Local configuration errors:** the service must not be created if a required parameter is missing, a timeout is invalid, or configuration fields contradict each other. The constructor can and usually should reject immediately.
 
 ```java
 final class RetryPolicy {
@@ -373,62 +373,62 @@ final class RetryPolicy {
 }
 ```
 
-**Lỗi khả dụng của hạ tầng:** cơ sở dữ liệu ngừng hoạt động, DNS thất bại, credential bị thu hồi hoặc một endpoint timeout. Những lỗi này nên được kiểm tra bằng **startup initialization**, **readiness check** hoặc ngay trong **thao tác sử dụng**, tùy yêu cầu sản phẩm.
+**Infrastructure availability errors:** the database is down, DNS fails, credentials are revoked, or an endpoint times out. These errors should be checked via **startup initialization**, **readiness checks**, or directly during **usage operations**, depending on product requirements.
 
-Một ứng dụng cần từ chối phục vụ nếu database chưa sẵn sàng có thể thực hiện kiểm tra kết nối **một cách tường minh tại startup**, sau khi đã lắp ghép object graph:
+An application that must refuse traffic if the database is not ready can perform a connection check **explicitly at startup**, after wiring the object graph:
 
 ```java
-// Pseudocode của composition root.
+// Composition root pseudocode.
 DatabaseConfig config = readAndValidateConfig();
 ConnectionProvider provider = new ConnectionProvider(config);
 OrderRepository repository = new JdbcOrderRepository(provider);
 OrderService service = new OrderService(repository);
 
-// Kiểm tra hạ tầng theo chính sách startup, sau khi lắp ghép.
-// startupChecks.verifyDatabase(provider); // Có thể timeout và báo lỗi.
+// Check infrastructure per startup policy, after wiring.
+// startupChecks.verifyDatabase(provider); // May time out and fail.
 
-// Chỉ khi đủ điều kiện mới đánh dấu ứng dụng sẵn sàng nhận request.
+// Only when conditions are met, mark the application ready for requests.
 // server.markReady(service);
 ```
 
-Đoạn minh họa này giả định các lớp hạ tầng đã được định nghĩa, không phải file Java chạy độc lập. Tác dụng của nó là **đặt tên và vị trí rõ ràng** cho kiểm tra hạ tầng. Việc xác nhận “healthy lúc startup” vẫn chỉ là ảnh chụp tại một thời điểm; lúc vận hành cần chính sách retry, timeout, circuit breaker hoặc xử lý lỗi thích hợp.
+This illustration assumes infrastructure classes are already defined, not a standalone runnable Java file. Its purpose is to **give a clear name and location** to infrastructure checks. Confirming "healthy at startup" is still only a point-in-time snapshot; at runtime you still need retry policies, timeouts, circuit breakers, or appropriate error handling.
 
-Khi dùng DI container, vòng đời bean có thể gồm constructor, injection, hook khởi tạo và hook hủy. Có thể chuyển I/O bắt buộc sang hook khởi tạo **nếu framework và hợp đồng startup cho phép**, song điều đó không tự động làm an toàn hơn: phải quyết định timeout, xử lý lỗi, thứ tự khởi động và cách rollback tài nguyên đã mở.
+When using a DI container, a bean's lifecycle may include construction, injection, initialization hooks, and destruction hooks. Mandatory I/O can be moved to an initialization hook **if the framework and startup contract allow it**, though doing so does not automatically make it safer: you must decide timeouts, error handling, startup ordering, and how to roll back already-opened resources.
 
-## 7. Phân biệt trách nhiệm theo vòng đời
+## 7. Separating Responsibilities by Lifecycle Phase
 
-Một hệ thống có thể có nhiều thời điểm hợp lệ để thực hiện tác vụ, và chúng không trùng nhau:
+A system can have several valid moments to perform work, and they do not overlap:
 
-| Thời điểm | Mục đích chính | Ví dụ |
+| Phase | Primary purpose | Examples |
 |---|---|---|
-| Constructor | Xây đối tượng thỏa bất biến cục bộ | Nhận `OrderRepository`, kiểm tra `retryLimit` |
-| Composition root | Chọn implementation và lắp object graph | `new OrderService(repository)` |
-| Startup/init có chủ đích | Chuẩn bị tài nguyên dùng chung hoặc kiểm tra khả dụng | Khởi động pool, preload cache cần thiết |
-| Lời gọi nghiệp vụ | Thực hiện yêu cầu cụ thể | `placeOrder(request)`, `sendInvoice(command)` |
-| Request/transaction scope | Cấp và đóng tài nguyên cho một đơn vị công việc | Mở session, commit/rollback, đóng connection |
-| Shutdown/close | Giải phóng tài nguyên dài hạn do thành phần sở hữu | Đóng pool, stop worker, flush có giới hạn |
+| Constructor | Build an object satisfying local invariants | Receive `OrderRepository`, validate `retryLimit` |
+| Composition root | Select implementations and wire the object graph | `new OrderService(repository)` |
+| Intentional startup/init | Prepare shared resources or check availability | Start pools, preload needed caches |
+| Business invocation | Execute a specific request | `placeOrder(request)`, `sendInvoice(command)` |
+| Request/transaction scope | Acquire and close resources for a unit of work | Open session, commit/rollback, close connection |
+| Shutdown/close | Release long-lived resources owned by components | Close pool, stop workers, bounded flush |
 
-Không phải tất cả hệ thống đều cần đủ sáu giai đoạn. Trong ứng dụng Java nhỏ, `main` có thể là composition root và kết thúc sau vài lời gọi. Trong ứng dụng web, có thể có container quản lý scope. Điều quan trọng là **không dùng constructor như một điểm khởi chạy nghiệp vụ ngầm định**.
+Not every system needs all six stages. In a small Java program, `main` may be the composition root and exit after a few calls. In a web application, a container may manage scopes. What matters is **never using the constructor as an implicit business execution trigger**.
 
-### Sở hữu tài nguyên: ai mở thì ai đóng?
+### Resource Ownership: Whoever Opens It Closes It?
 
-Quy tắc thực hành là quyền sở hữu phải rõ trong hợp đồng, thay vì đoán từ tên biến:
+The practical rule is that ownership must be explicit in the contract rather than guessed from variable names:
 
-- Nếu factory cấp một session mà caller sở hữu, phương thức dùng session cần đóng sau khi xong, như `try-with-resources` ở ví dụ.
-- Nếu DI container tạo một pool dùng chung, composition root/container thường chịu trách nhiệm đóng pool khi shutdown. Service được inject pool **không nên đóng pool dùng chung sau mỗi request**.
-- Nếu một collaborator được inject đã có scope do framework quản lý, service cần dùng theo hợp đồng scope; không giữ tham chiếu sang giai đoạn sống dài hơn.
-- Nếu constructor của một lớp chủ sở hữu tài nguyên **buộc phải mở** tài nguyên, nó cần xử lý ngoại lệ và dọn dẹp trường hợp mở dở dang. Đó là quyết định thiết kế riêng, không phải yêu cầu chung của DI.
+- If a factory provides a session owned by the caller, the method using the session must close it when done, as with `try-with-resources` in the example.
+- If the DI container creates a shared pool, the composition root/container is typically responsible for closing the pool on shutdown. A service injected with the pool **should not close the shared pool after every request**.
+- If an injected collaborator has a framework-managed scope, the service must use it according to the scope contract; do not retain a reference into a longer lifetime phase.
+- If a resource-owning class's constructor **must open** a resource, it needs to handle exceptions and clean up partial opens. That is a specialized design decision, not a general DI requirement.
 
-Ví dụ: inject `DataSource` không có nghĩa constructor phải gọi `getConnection()` để “thử” trước. Lấy một connection nên nằm trong transaction hoặc readiness check có tên rõ ràng, còn đóng connection/pool theo đúng hợp đồng của API được sử dụng.
+For instance, injecting `DataSource` does not mean the constructor should call `getConnection()` to "test" it first. Acquiring a connection belongs in a transaction or a clearly named readiness check, while closing connections/pools follows the contract of the API being used.
 
-## 8. Những “kiểm tra đầu vào” thực chất là nghiệp vụ
+## 8. "Input Validation" That Is Actually Business Logic
 
-Một lỗi thiết kế phổ biến là nói “tôi chỉ đang validate” rồi gọi tới các cộng tác viên có I/O ngay trong constructor:
+A common design mistake is saying "I am only validating" and calling collaborators that perform I/O right in the constructor:
 
 ```java
-// Phản ví dụ: constructor của service kiểm tra trạng thái bên ngoài.
+// Anti-pattern: service constructor checks external state.
 AccountTransferService(AccountRepository accounts, String accountId) {
-    if (!accounts.exists(accountId)) { // Có thể truy vấn DB.
+    if (!accounts.exists(accountId)) { // May query the DB.
         throw new IllegalArgumentException("Unknown account");
     }
     this.accounts = accounts;
@@ -436,9 +436,9 @@ AccountTransferService(AccountRepository accounts, String accountId) {
 }
 ```
 
-`accountId` thường là **dữ liệu của một lần chuyển tiền**, không phải cấu hình cố định của một service dùng chung. Kiểm tra tài khoản tồn tại phụ thuộc vào dữ liệu hệ thống tại thời điểm request; ngay cả khi constructor kiểm tra thành công, tài khoản vẫn có thể bị khóa sau đó.
+`accountId` is usually **data for a single transfer**, not fixed configuration of a shared service. Checking whether an account exists depends on system data at request time; even if the constructor check succeeds, the account can still be locked afterward.
 
-Thiết kế phù hợp hơn:
+A more suitable design:
 
 ```java
 final class AccountTransferService {
@@ -450,33 +450,33 @@ final class AccountTransferService {
 
     void transfer(TransferCommand command) {
         Objects.requireNonNull(command);
-        // Thực hiện kiểm tra quyền và trạng thái tài khoản ở đây,
-        // trong transaction/chính sách nhất quán phù hợp.
-        // Sau đó mới chuyển tiền và ghi nhận kết quả.
+        // Perform authorization and account state checks here,
+        // inside an appropriate transaction/consistency policy.
+        // Only then transfer funds and record the result.
     }
 }
 ```
 
-Ví dụ chỉ mô tả cấu trúc: `AccountRepository` và `TransferCommand` là các kiểu do ứng dụng định nghĩa. Thao tác chuyển tiền thực tế cần kiểm tra quyền, tính hợp lệ của số tiền, tính nguyên tử và xử lý giao dịch; việc chuyển code ra khỏi constructor **không tự bảo đảm** tính đúng đắn đó.
+The example only depicts structure: `AccountRepository` and `TransferCommand` are application-defined types. An actual transfer operation needs authorization checks, amount validation, atomicity, and transaction handling; moving code out of the constructor **does not automatically guarantee** that correctness.
 
-Một số câu hỏi để phân loại:
+Some questions for classifying checks:
 
-- “`gateway` có phải `null` không?” → Kiểm tra hợp đồng constructor.
-- “Chuỗi endpoint có đúng dạng URI không?” → Có thể kiểm tra cục bộ khi tạo config.
-- “Endpoint hiện có trả HTTP 200 không?” → Kiểm tra hạ tầng tại thời điểm có chủ đích.
-- “Khách hàng còn đủ tiền không?” → Quy tắc nghiệp vụ của lệnh giao dịch, cần kiểm soát tính nhất quán.
-- “Có nên tự gửi mail chào mừng khi service được tạo không?” → Đây là hành vi nghiệp vụ, không nên giấu trong constructor.
+- "Is `gateway` `null`?" → Constructor contract check.
+- "Is the endpoint string a valid URI syntax?" → Can be checked locally when building config.
+- "Does the endpoint currently return HTTP 200?" → Infrastructure check at an intentional moment.
+- "Does the customer have sufficient balance?" → Business rule of the transaction command, requiring consistency control.
+- "Should a welcome email be sent automatically when the service is created?" → That is business behavior and should not be hidden in a constructor.
 
-## 9. Những lưu ý Java dễ bị bỏ qua
+## 9. Java Gotchas Easily Overlooked
 
-### Không gọi phương thức có thể override từ constructor
+### Never Call Overridable Methods from a Constructor
 
-Constructor của lớp cha có thể chạy **trước** khi trường của lớp con được khởi tạo đầy đủ. Nếu constructor gọi một phương thức có thể override, Java sẽ dispatch tới implementation của lớp con; logic đó có thể nhìn thấy trạng thái chưa sẵn sàng.
+A superclass constructor can run **before** subclass fields are fully initialized. If a constructor calls an overridable method, Java dispatches to the subclass implementation; that logic may observe unready state.
 
 ```java
 class BaseJob {
     BaseJob() {
-        run(); // Nguy hiểm: lời gọi có thể chạy code của lớp con.
+        run(); // Dangerous: call may execute subclass code.
     }
 
     void run() {}
@@ -487,24 +487,24 @@ final class NamedJob extends BaseJob {
 
     @Override
     void run() {
-        System.out.println(name); // Có thể in null khi BaseJob() chạy.
+        System.out.println(name); // May print null while BaseJob() runs.
     }
 }
 ```
 
-Không nên bắt đầu luồng, đăng ký callback hay phát tán `this` từ constructor trước khi đối tượng khởi tạo xong. Chúng cũng có thể làm phần mã khác nhìn thấy đối tượng chưa hoàn chỉnh. Với tác vụ cần chạy lúc start, dùng lifecycle/điểm khởi động có chủ ý sau khi lắp ghép.
+Avoid starting threads, registering callbacks, or publishing `this` from a constructor before construction completes. Those too can expose an incomplete object to other code. For tasks that must run at startup, use a lifecycle/startup hook intentionally after wiring.
 
-### Đừng biến constructor thành nơi làm việc nặng
+### Do Not Turn Constructors into Heavy Workstations
 
-Ngay cả phép tính hoàn toàn cục bộ cũng có thể quá đắt: build index lớn, giải nén bộ dữ liệu, biên dịch biểu thức khổng lồ. Khi hiệu năng khởi tạo là một phần quan trọng của hệ thống, hãy cân nhắc precomputation, lazy loading có kiểm soát hoặc bước startup riêng. Tuy nhiên, phép chuẩn hóa nhỏ và tính hash bất biến là hoạt động constructor bình thường.
+Even purely local computation can be too expensive: building huge indexes, decompressing datasets, compiling massive expressions. When startup performance matters, consider precomputation, controlled lazy loading, or a separate startup step. Still, minor normalization and computing immutable hashes are normal constructor work.
 
-### Tránh đánh đồng “constructor luôn nhẹ” với “mọi đối tượng luôn sẵn sàng xử lý”
+### Avoid Equating "Light Constructor" with "Every Object Is Always Ready to Process"
 
-Một client có thể được cấu hình hợp lệ nhưng chưa kết nối. Hợp đồng của lớp cần nói rõ nó sẽ **tự mở kết nối theo yêu cầu**, cần **khởi động trước**, hay có **trạng thái chưa sẵn sàng**. Nếu lớp có `start()` và `close()`, phải quy định hành vi khi gọi hai lần, khi start thất bại, khi nhiều luồng truy cập và khi close đang diễn ra. Đừng thêm lifecycle phức tạp khi factory/session per-call là đủ.
+A client may be validly configured yet not connected. The class's contract should state clearly whether it **opens connections on demand**, requires **starting first**, or has an **unready state**. If a class has `start()` and `close()`, specify behavior when called twice, when start fails, under concurrent access, and while closing is in progress. Do not add complex lifecycles when a per-call factory/session suffices.
 
-## 10. Cách refactor constructor đang có side effect
+## 10. How to Refactor a Constructor That Has Side Effects
 
-Giả sử đang có code tương tự:
+Suppose existing code looks like this:
 
 ```java
 final class ReportSender {
@@ -518,16 +518,16 @@ final class ReportSender {
 }
 ```
 
-Các bước refactor có thể tiến hành theo thứ tự:
+Refactoring can proceed in order:
 
-1. **Xác định bất biến cục bộ:** endpoint bắt buộc, định dạng URI và cấu hình retry. Giữ chúng ở constructor của cấu hình hoặc factory chuyên trách, tránh gọi network để chứng minh hợp lệ.
-2. **Xác định collaborator:** `ReportGateway` cung cấp hành vi gửi; chuyển implementation selection và khởi tạo sang composition root rồi truyền qua constructor.
-3. **Tách hành vi nghiệp vụ thành phương thức:** `sendDailySummary()` phải được caller yêu cầu, hoặc được scheduler gọi theo lịch; không gắn với mỗi lần tạo service.
-4. **Đặt kiểm tra kết nối đúng nơi:** nếu bắt buộc phải ping khi startup, thực hiện ở bước readiness riêng có giới hạn thời gian và cách phản ứng khi lỗi.
-5. **Xác định ownership:** nếu `HttpReportGateway` giữ tài nguyên dài hạn, nơi tạo/chủ sở hữu sẽ đóng nó khi shutdown; không để mỗi `ReportSender` tự đóng một client dùng chung.
-6. **Kiểm thử bằng fake:** xác minh tạo `ReportSender` không gọi `ping` hoặc `sendDailySummary`, còn thao tác nghiệp vụ gửi đúng một lần khi được gọi.
+1. **Identify local invariants:** required endpoint, URI format, and retry configuration. Keep them in the constructor of a configuration object or dedicated factory, avoiding network calls to prove validity.
+2. **Identify collaborators:** `ReportGateway` provides sending behavior; move implementation selection and instantiation to the composition root and pass it via the constructor.
+3. **Extract business behavior into methods:** `sendDailySummary()` must be invoked by a caller or triggered on schedule by a scheduler; do not tie it to every service instantiation.
+4. **Place connectivity checks in the right spot:** if pinging at startup is mandatory, do it in a separate readiness step with timeouts and defined failure handling.
+5. **Define ownership:** if `HttpReportGateway` holds long-lived resources, the creator/owner closes it on shutdown; do not let each `ReportSender` close a shared client.
+6. **Test with fakes:** verify constructing `ReportSender` calls neither `ping` nor `sendDailySummary`, while the business operation sends exactly once when invoked.
 
-Hình dạng kết quả trong lớp nghiệp vụ:
+Resulting shape in the business class:
 
 ```java
 final class ReportSender {
@@ -543,38 +543,38 @@ final class ReportSender {
 }
 ```
 
-Phần code này minh họa thiết kế khi `ReportGateway` đã tồn tại. Chỉ dựa vào constructor injection chưa đủ để đảm bảo ứng dụng hoạt động; composition root cần cung cấp implementation phù hợp và chính sách startup phải xét tới tính khả dụng của hạ tầng.
+This snippet illustrates design once `ReportGateway` already exists. Relying on constructor injection alone is not enough to ensure the application works; the composition root must supply a suitable implementation and startup policy must account for infrastructure availability.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercise
 
-Phân loại các hành động sau thành **A — kiểm tra/gán bất biến tại constructor**, **B — khởi động/kiểm tra hạ tầng có chủ đích**, **C — nghiệp vụ theo lời gọi**, hoặc **D — vòng đời/đóng tài nguyên**.
+Classify the following actions as **A — check/assign invariants in constructor**, **B — intentional startup/infrastructure check**, **C — per-call business logic**, or **D — lifecycle/resource closing**.
 
-| Hành động | Lựa chọn |
+| Action | Choice |
 |---|---|
 | `Objects.requireNonNull(clock)` | ? |
-| Từ chối `maxConnections <= 0` | ? |
-| Gọi `repository.findById(customerId)` để xử lý đơn hiện tại | ? |
-| Ping database trước khi đánh dấu ứng dụng ready | ? |
-| Gọi `paymentGateway.charge(order)` | ? |
-| Đóng session sau khi thực hiện xong một giao dịch | ? |
-| Ngắt worker và đóng pool khi ứng dụng shutdown | ? |
-| `URI.create(endpoint)` để phát hiện cú pháp không hợp lệ mà không kết nối | ? |
+| Reject `maxConnections <= 0` | ? |
+| Call `repository.findById(customerId)` to process the current order | ? |
+| Ping the database before marking the application ready | ? |
+| Call `paymentGateway.charge(order)` | ? |
+| Close session after completing a transaction | ? |
+| Shut down workers and close pool on application shutdown | ? |
+| `URI.create(endpoint)` to detect invalid syntax without connecting | ? |
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested Answers</summary>
 
-Theo thứ tự: **A, A, C, B, C, D, D, A**.
+In order: **A, A, C, B, C, D, D, A**.
 
-Trường hợp `repository.findById(...)` và `paymentGateway.charge(...)` là tác vụ theo yêu cầu hiện tại; nơi đặt thao tác còn phụ thuộc transaction, quyền truy cập và quy tắc nghiệp vụ. `URI.create(...)` chỉ phân tích cú pháp và không tự thực hiện HTTP request, nên có thể đặt trong bước kiểm tra cấu hình. Đối với API cụ thể, cần xác nhận hàm gọi có làm I/O hay không trước khi phân loại.
+`repository.findById(...)` and `paymentGateway.charge(...)` are operations for the current request; exact placement also depends on transactions, permissions, and business rules. `URI.create(...)` only parses syntax and does not perform an HTTP request on its own, so it can live in configuration validation. For any specific API, confirm whether a call performs I/O before classifying it.
 
 </details>
 
-Một câu hỏi nâng cao: nếu hệ thống bắt buộc kết nối tới broker trước khi nhận request, nên thêm `broker.connect()` vào constructor của mọi service hay tạo một thành phần quản lý kết nối, khởi động rõ ràng ở composition root và inject nó vào các service? Phương án thứ hai giúp tập trung chính sách timeout, retry, shutdown và chia sẻ tài nguyên. Tuy vậy, cách thiết kế chính xác còn phụ thuộc broker client, thread safety và hợp đồng connection pooling.
+A follow-up question: if the system strictly must connect to a broker before accepting requests, should you add `broker.connect()` to every service's constructor, or create a connection-managing component started explicitly at the composition root and injected into services? The second approach centralizes timeouts, retries, shutdown, and resource sharing. Still, the exact design depends on the broker client, thread safety, and connection pooling contracts.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-- **Kiểm tra constructor** nhằm bảo vệ bất biến cục bộ: dependency bắt buộc, cấu hình hợp lệ và trạng thái nhất quán.
-- **Kết nối, truy vấn remote và xử lý nghiệp vụ** là những thao tác có thời điểm, lỗi và ownership riêng. Nên biểu diễn bằng phương thức nghiệp vụ, factory hoặc lifecycle có chủ đích.
-- **Fail fast** không đồng nghĩa đưa I/O vào constructor. Có thể từ chối cấu hình sai ngay khi tạo, đồng thời kiểm tra hạ tầng ở startup/readiness theo yêu cầu hệ thống.
-- **Constructor injection** làm rõ collaborator mà service cần; **composition root** chọn và lắp các implementation; **scope/lifecycle** quyết định tài nguyên được mở, dùng và đóng ở đâu.
-- **Kiểm thử Java thuần** có thể chứng minh thời điểm side effect: tạo service không mở kết nối, lệnh nghiệp vụ mới sử dụng fake session và tài nguyên vẫn được đóng khi lỗi.
+- **Constructor checks** protect local invariants: required dependencies, valid configuration, and consistent state.
+- **Connecting, remote querying, and business processing** are operations with their own timing, failures, and ownership. Express them through business methods, factories, or intentional lifecycles.
+- **Fail fast** does not mean putting I/O in constructors. You can reject invalid configuration immediately on creation while checking infrastructure at startup/readiness per system requirements.
+- **Constructor injection** makes required collaborators explicit; the **composition root** selects and wires implementations; **scope/lifecycle** decides where resources are opened, used, and closed.
+- **Plain Java tests** can prove side-effect timing: creating a service opens no connections, business commands use fake sessions, and resources still close on failure.

@@ -1,28 +1,28 @@
-# EmbeddedChannel và kiểm thử Pipeline không cần socket
+# EmbeddedChannel and Pipeline Testing Without Sockets
 
-## 1. Vì sao cần kiểm thử pipeline mà không mở socket?
+## 1. Why test the pipeline without opening a socket?
 
-Một ứng dụng **RUNTIME_NETWORK_ENGINE_NETTY** thường có nhiều thành phần ghép thành một đường xử lý: decoder tách frame, codec chuyển bytes thành message, handler kiểm tra protocol, business handler gọi dịch vụ và encoder tạo phản hồi. Một lỗi nhỏ trong thứ tự handler, cách chuyển tiếp event hoặc quản lý `ByteBuf` có thể làm hỏng mọi kết nối.
+A **RUNTIME_NETWORK_ENGINE_NETTY** application typically combines multiple components into a processing path: a decoder that splits frames, a codec that converts bytes into messages, a handler that validates the protocol, a business handler that calls services, and an encoder that produces responses. A small bug in handler ordering, event forwarding, or `ByteBuf` management can break every connection.
 
-Nếu mỗi lần kiểm thử đều phải khởi động server thật, mở port, tạo client và chờ network, test sẽ chậm, dễ phụ thuộc môi trường và khó tạo các trường hợp biên như frame bị chia nhỏ hoặc hai frame dính liền. Netty cung cấp **`EmbeddedChannel`** để chạy `ChannelPipeline` trong bộ nhớ, giúp kiểm thử handler/codec mà không cần socket TCP/UDP thật.
+If every test had to start a real server, open a port, create a client, and wait on the network, tests would be slow, environment-dependent, and hard to drive into edge cases such as split frames or two coalesced frames. Netty provides **`EmbeddedChannel`** to run `ChannelPipeline` in memory, allowing you to test handlers and codecs without a real TCP/UDP socket.
 
-`EmbeddedChannel` không phải một mock đơn giản của interface `Channel`. Nó cung cấp pipeline và các hàng đợi inbound/outbound để ta đưa message vào, lấy message ra, kích hoạt task đang chờ và kiểm tra trạng thái. Nhờ đó có thể kiểm thử phần lớn logic ở tầng pipeline một cách nhanh và xác định.
+`EmbeddedChannel` is not just a simple mock of the `Channel` interface. It provides a real pipeline and inbound/outbound queues so you can feed messages in, read messages out, trigger pending tasks, and inspect state. As a result, most pipeline-layer logic can be tested quickly and deterministically.
 
-Mục tiêu bài học trong chương **Kiểm thử** là biết cách dựng `EmbeddedChannel`, kiểm tra luồng inbound/outbound, framing, lifecycle, exception, scheduled task và ownership của `ByteBuf`; đồng thời nhận biết những gì vẫn phải kiểm tra bằng integration test có socket thật.
+The goal of this lesson in the **Testing** chapter is to know how to set up `EmbeddedChannel`, test inbound/outbound flows, framing, lifecycle, exceptions, scheduled tasks, and `ByteBuf` ownership, while also recognizing what still needs to be verified with real-socket integration tests.
 
-## 2. `EmbeddedChannel` mô phỏng những gì?
+## 2. What does `EmbeddedChannel` simulate?
 
-Một `EmbeddedChannel` có thể chạy các handler Netty trong cùng tiến trình, không cần bind port hoặc kết nối tới địa chỉ mạng. Test có thể:
+An `EmbeddedChannel` can run Netty handlers in-process without binding a port or connecting to a network address. Tests can:
 
-- Gửi message vào pipeline như dữ liệu inbound bằng `writeInbound(...)`.
-- Đọc message được handler chuyển tiếp qua hàng đợi inbound bằng `readInbound()`.
-- Đưa message đi theo hướng outbound bằng `writeOutbound(...)`.
-- Lấy message đã được ghi ra hàng đợi outbound bằng `readOutbound()`.
-- Kiểm tra `Channel`, `ChannelPipeline`, `ChannelHandlerContext`, attributes, user events và exception.
-- Chạy các task đã được enqueue hoặc task scheduled đã đến hạn bằng API của embedded event loop.
-- Đóng Channel và dọn message còn nằm trong hàng đợi.
+- Feed messages into the pipeline as inbound data using `writeInbound(...)`.
+- Read messages forwarded by handlers via the inbound queue using `readInbound()`.
+- Send messages along the outbound direction using `writeOutbound(...)`.
+- Retrieve messages written to the outbound queue using `readOutbound()`.
+- Inspect `Channel`, `ChannelPipeline`, `ChannelHandlerContext`, attributes, user events, and exceptions.
+- Run enqueued tasks or due scheduled tasks using the embedded event loop API.
+- Close the Channel and clean up remaining messages in the queues.
 
-Sơ đồ luồng dữ liệu:
+Data flow diagram:
 
 ~~~mermaid
 flowchart LR
@@ -36,21 +36,21 @@ flowchart LR
     G -->|readOutbound| A
 ~~~
 
-Trong thực tế, pipeline có thể ghi outbound ngay trong khi xử lý inbound. Khi đó test gọi `writeInbound(...)`, rồi lấy phản hồi bằng `readOutbound()`.
+In practice, a pipeline may write outbound data while processing inbound data. In that case, the test calls `writeInbound(...)` and then retrieves the response with `readOutbound()`.
 
-`EmbeddedChannel` không tạo TCP packet, không chạy kernel socket, không kiểm tra NAT/firewall, không mô phỏng đầy đủ TLS handshake trên network hay hành vi của load balancer. Nó tập trung kiểm thử **hành vi handler và pipeline**.
+`EmbeddedChannel` does not create TCP packets, does not run kernel sockets, does not test NAT/firewalls, and does not fully simulate a TLS handshake over the network or load balancer behavior. It focuses on testing **handler and pipeline behavior**.
 
-## 3. Hướng đi của event trong ChannelPipeline
+## 3. Event flow direction in ChannelPipeline
 
-Hiểu đúng hướng đi là điều kiện để viết test có ý nghĩa:
+Understanding the flow direction is essential for writing meaningful tests:
 
-- **Inbound event** thường đi từ đầu pipeline đến cuối pipeline: `channelRegistered`, `channelActive`, `channelRead`, `channelReadComplete`, `userEventTriggered`, `exceptionCaught`.
-- **Outbound operation** đi theo chiều ngược lại, từ cuối pipeline về đầu: `bind`, `connect`, `write`, `flush`, `close`, `disconnect`.
-- `ctx.fireChannelRead(msg)` chuyển inbound event sang handler kế tiếp.
-- `ctx.write(msg)` khởi đầu outbound traversal từ context hiện tại về phía head.
-- `ctx.channel().write(msg)` khởi đầu outbound traversal từ cuối pipeline.
+- **Inbound events** normally flow from the head of the pipeline to the tail: `channelRegistered`, `channelActive`, `channelRead`, `channelReadComplete`, `userEventTriggered`, `exceptionCaught`.
+- **Outbound operations** flow in the opposite direction, from the tail of the pipeline to the head: `bind`, `connect`, `write`, `flush`, `close`, `disconnect`.
+- `ctx.fireChannelRead(msg)` forwards an inbound event to the next handler.
+- `ctx.write(msg)` starts an outbound traversal from the current context toward the head.
+- `ctx.channel().write(msg)` starts an outbound traversal from the tail of the pipeline.
 
-Ví dụ pipeline:
+Example pipeline:
 
 ~~~text
 HEAD -> FrameDecoder -> Encoder -> Validator -> BusinessHandler -> TAIL
@@ -58,11 +58,11 @@ HEAD -> FrameDecoder -> Encoder -> Validator -> BusinessHandler -> TAIL
           <----------------------------------------------- outbound
 ~~~
 
-Một lỗi thường gặp là test đúng handler nhưng đặt sai vị trí trong pipeline. Ví dụ encoder không nằm trên đường outbound traversal bắt đầu từ context gọi `write`, nên test không thấy bytes đã mã hóa. Khi test không nhận được output, cần kiểm tra cả thứ tự handler lẫn nơi bắt đầu outbound write.
+A common mistake is testing the right handler placed at the wrong position in the pipeline. For example, if the encoder is not on the outbound traversal path starting from the context that calls `write`, the test will not see encoded bytes. When a test receives no output, check both the handler order and where the outbound write originates.
 
-### Kiểm tra thứ tự handler bằng event log
+### Testing handler order with an event log
 
-Có thể tạo các handler test đơn giản ghi lại tên khi nhận event:
+You can create simple test handlers that record their names when receiving an event:
 
 ~~~java
 final class RecordingInboundHandler extends ChannelInboundHandlerAdapter {
@@ -82,7 +82,7 @@ final class RecordingInboundHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~java
 List<String> events = new ArrayList<>();
@@ -101,11 +101,11 @@ forwarded.release();
 channel.finishAndReleaseAll();
 ~~~
 
-Ví dụ này minh họa inbound traversal. Trong test thực tế nên dùng `try/finally` để luôn dọn Channel, kể cả assertion thất bại. Message `ByteBuf` đưa vào `writeInbound` đã được bàn giao cho pipeline; test không được release lại `input` một cách tùy tiện sau khi đã chuyển quyền sở hữu.
+This example illustrates inbound traversal. In real tests, use `try/finally` so the Channel is always cleaned up, even if an assertion fails. The `ByteBuf` message passed to `writeInbound` is handed over to the pipeline; the test must not arbitrarily release `input` again after transferring ownership.
 
-## 4. Test đầu tiên: handler nhận message và tạo phản hồi
+## 4. First test: a handler receives a message and produces a response
 
-Giả sử protocol nhận một chuỗi `PING` và trả về `PONG`. Có thể kiểm thử handler mà không cần mở socket:
+Suppose a protocol receives the string `PING` and returns `PONG`. You can test the handler without opening a socket:
 
 ~~~java
 final class PingHandler extends SimpleChannelInboundHandler<String> {
@@ -138,39 +138,39 @@ void pingProducesPong() {
 }
 ~~~
 
-Test chứng minh handler nhận đúng message và phát phản hồi đúng kiểu. Nó chưa chứng minh bytes trên wire có đúng framing hoặc encoding; muốn kiểm tra wire format phải thêm encoder/decoder vào pipeline.
+The test proves that the handler receives the expected message and emits a response of the expected type. It does not prove that the bytes on the wire have the right framing or encoding; to verify the wire format, you must add the encoder/decoder to the pipeline.
 
-Nếu handler dùng `SimpleChannelInboundHandler<String>`, chuỗi không có reference counting. Nếu handler nhận `ByteBuf`, cần kiểm tra rõ ai sở hữu và release buffer.
+Because the handler uses `SimpleChannelInboundHandler<String>`, strings are not reference-counted. If the handler receives a `ByteBuf`, you must explicitly verify who owns and releases the buffer.
 
-## 5. Kiểm thử decoder và TCP fragmentation
+## 5. Testing decoders and TCP fragmentation
 
-TCP là byte stream, không bảo toàn ranh giới message. Decoder phải xử lý trường hợp một frame bị chia thành nhiều lần đọc và trường hợp nhiều frame nằm trong một lần đọc.
+TCP is a byte stream and does not preserve message boundaries. A decoder must handle both a single frame split across multiple reads and multiple frames arriving in a single read.
 
-Giả sử frame có cấu trúc:
+Suppose a frame has the following structure:
 
 ~~~text
 +--------------------+-------------------------+
 | length: 4 bytes    | payload: N bytes        |
 +--------------------+-------------------------+
-length = số byte payload
+length = payload byte count
 big-endian
 ~~~
 
-Dùng `LengthFieldBasedFrameDecoder`:
+Using `LengthFieldBasedFrameDecoder`:
 
 ~~~java
 EmbeddedChannel channel = new EmbeddedChannel(
     new LengthFieldBasedFrameDecoder(
-        1024, // tổng kích thước frame tối đa
-        0,    // length field bắt đầu ở offset 0
-        4,    // length field dài 4 bytes
+        1024, // maximum total frame size
+        0,    // length field starts at offset 0
+        4,    // length field is 4 bytes long
         0,    // lengthAdjustment
-        4     // bỏ length field khỏi frame được phát ra
+        4     // strip the length field from the emitted frame
     )
 );
 ~~~
 
-Kiểm thử frame bị chia:
+Testing a split frame:
 
 ~~~java
 @Test
@@ -179,13 +179,13 @@ void decoderWaitsUntilWholeFrameArrives() {
         new LengthFieldBasedFrameDecoder(1024, 0, 4, 0, 4)
     );
     try {
-        // Chỉ có 2 byte đầu của length field.
+        // Only the first 2 bytes of the length field arrive.
         channel.writeInbound(Unpooled.wrappedBuffer(
             new byte[] { 0, 0 }
         ));
         assertNull(channel.readInbound());
 
-        // Gửi tiếp phần còn lại: length=3 và payload [1,2,3].
+        // Send the rest: length=3 and payload [1,2,3].
         channel.writeInbound(Unpooled.wrappedBuffer(
             new byte[] { 0, 3, 1, 2, 3 }
         ));
@@ -206,9 +206,9 @@ void decoderWaitsUntilWholeFrameArrives() {
 }
 ~~~
 
-`writeInbound` bàn giao từng buffer vào decoder. Khi frame chưa đủ, decoder giữ phần bytes cần thiết trong cumulation buffer; test không tự release lại các input buffer sau khi đã bàn giao. Khi `readInbound()` trả về một `ByteBuf`, test nhận ownership của message đó và phải release đúng một lần.
+`writeInbound` hands over each buffer to the decoder. When a frame is incomplete, the decoder retains the necessary bytes in its cumulation buffer; the test must not release the input buffers again after handing them over. When `readInbound()` returns a `ByteBuf`, the test receives ownership of that message and must release it exactly once.
 
-### Kiểm thử nhiều frame trong một lần đọc
+### Testing multiple frames in a single read
 
 ~~~java
 @Test
@@ -244,11 +244,11 @@ void decoderSplitsCoalescedFrames() {
 }
 ~~~
 
-Đây là test codec quan trọng: hai frame liền nhau không được nhập thành một message và cũng không bị bỏ sót frame thứ hai.
+This is an important codec test: two adjacent frames must not be merged into one message, nor may the second frame be dropped.
 
-## 6. Kiểm thử encoder và outbound pipeline
+## 6. Testing encoders and the outbound pipeline
 
-Encoder thường được kiểm thử bằng cách gửi object outbound và xác minh bytes đã mã hóa. Ví dụ:
+Encoders are usually tested by sending an outbound object and verifying the encoded bytes. For example:
 
 ~~~java
 final class IntegerEncoder extends MessageToByteEncoder<Integer> {
@@ -286,28 +286,28 @@ void encoderWritesBigEndianInteger() {
 }
 ~~~
 
-Với encoder trả `ByteBuf`, test nhận message từ `readOutbound()` và release nếu đó là reference-counted object. Với outbound object bất biến như `String` hoặc `Integer`, không cần release.
+When an encoder produces a `ByteBuf`, the test retrieves the message from `readOutbound()` and releases it if it is a reference-counted object. For immutable outbound objects such as `String` or `Integer`, no release is needed.
 
-Khi pipeline có nhiều outbound handler, kiểm tra thứ tự mã hóa và handler nào nhìn thấy object ở từng giai đoạn. Đừng chỉ kiểm tra `writeOutbound` trả `true`; giá trị này cho biết có message được xử lý/đưa vào outbound queue, không chứng minh peer thật đã nhận bytes.
+When the pipeline has multiple outbound handlers, verify the encoding order and which handler sees which object type at each stage. Do not merely check that `writeOutbound` returns `true`; that value indicates a message was processed/enqueued into the outbound queue, not that a real peer received the bytes.
 
-## 7. Kiểm thử giới hạn frame và dữ liệu lỗi
+## 7. Testing frame limits and malformed data
 
-Một decoder an toàn phải được kiểm thử ở các biên:
+A safe decoder must be tested at its boundaries:
 
-| Trường hợp | Kết quả mong muốn |
+| Case | Expected outcome |
 |---|---|
-| Frame nhỏ nhất hợp lệ | Decode đúng một message |
-| Frame ở đúng giới hạn | Được chấp nhận nếu schema hợp lệ |
-| Frame lớn hơn maxFrameLength | Từ chối theo chính sách, không allocate vô hạn |
-| Length field âm/giá trị không hợp lệ theo protocol | Reject hoặc đóng Channel |
-| Header chưa đầy đủ | Chưa phát message |
-| Payload bị cắt giữa chừng | Chờ bytes còn lại trong thời hạn cho phép |
-| Version/type không hỗ trợ | Phát lỗi protocol hoặc đóng |
-| UTF-8 sai / field sai schema | Từ chối rõ ràng |
-| Nhiều frame liên tiếp | Tách đúng thứ tự |
-| Frame malformed sau frame hợp lệ | Không làm sai lệch xử lý frame trước |
+| Minimum valid frame | Decodes exactly one message |
+| Frame at the exact limit | Accepted if valid per schema |
+| Frame larger than maxFrameLength | Rejected per policy without unbounded allocation |
+| Negative or protocol-invalid length field | Rejected or closes Channel |
+| Incomplete header | No message emitted yet |
+| Truncated payload | Waits for remaining bytes within allowed deadline |
+| Unsupported version/type | Emits protocol error or closes |
+| Invalid UTF-8 / schema field violation | Explicitly rejected |
+| Multiple consecutive frames | Split in the correct order |
+| Malformed frame after a valid frame | Does not corrupt processing of the preceding frame |
 
-Ví dụ kiểm tra oversized frame với `LengthFieldBasedFrameDecoder`:
+Example testing an oversized frame with `LengthFieldBasedFrameDecoder`:
 
 ~~~java
 @Test
@@ -317,7 +317,7 @@ void oversizedFrameIsRejected() {
     );
     try {
         ByteBuf input = Unpooled.buffer();
-        input.writeInt(100); // payload khai báo 100 bytes, vượt max frame
+        input.writeInt(100); // declared payload is 100 bytes, exceeding max frame
         input.writeZero(8);
         assertThrows(
             TooLongFrameException.class,
@@ -329,13 +329,13 @@ void oversizedFrameIsRejected() {
 }
 ~~~
 
-Việc exception được ném trực tiếp ra test hay được chuyển tới `exceptionCaught` phụ thuộc handler xử lý lỗi và cách EmbeddedChannel kiểm tra exception chưa được xử lý. Nếu pipeline có exception handler chủ động đóng Channel, test nên xác minh trạng thái đóng và loại lỗi đã ghi nhận thay vì mong exception luôn thoát ra caller.
+Whether an exception is thrown directly to the test or forwarded to `exceptionCaught` depends on the error-handling handlers and how `EmbeddedChannel` checks unhandled exceptions. If the pipeline has an exception handler that proactively closes the Channel, the test should verify the closed state and recorded error type rather than expecting the exception to always escape to the caller.
 
-Một số lỗi protocol nên đóng Channel vì stream có thể không còn đồng bộ. Một số lỗi nghiệp vụ có thể trả response lỗi rồi tiếp tục. Test cần phản ánh đúng hợp đồng protocol, không áp một hành vi duy nhất cho mọi exception.
+Some protocol errors should close the Channel because the stream may no longer be synchronized. Some business errors can return an error response and continue. Tests should reflect the protocol contract rather than forcing a single behavior on every exception.
 
-## 8. Kiểm thử exception và lỗi handler
+## 8. Testing exceptions and handler failures
 
-`exceptionCaught` là một phần của pipeline và cần có test riêng. Có thể dùng handler ghi lại loại lỗi:
+`exceptionCaught` is part of the pipeline and needs its own tests. You can use a handler that records the error type:
 
 ~~~java
 final class RecordingExceptionHandler extends ChannelInboundHandlerAdapter {
@@ -349,7 +349,7 @@ final class RecordingExceptionHandler extends ChannelInboundHandlerAdapter {
 }
 ~~~
 
-Test có thể gắn một handler cố ý ném exception trước nó:
+A test can place a handler that intentionally throws an exception in front of it:
 
 ~~~java
 final class FailingHandler extends ChannelInboundHandlerAdapter {
@@ -378,23 +378,23 @@ void exceptionIsForwardedAndChannelClosed() {
 }
 ~~~
 
-Trong test thật, phải xét ownership của `msg` khi handler ném exception. Nếu handler nhận `ByteBuf` và không chuyển tiếp hoặc release đúng cách, cần bảo đảm đường lỗi cũng giải phóng message. Có thể viết test theo từng loại handler (`SimpleChannelInboundHandler`, `ChannelInboundHandlerAdapter`, decoder) vì quy tắc auto-release khác nhau.
+In real tests, consider the ownership of `msg` when a handler throws an exception. If a handler receives a `ByteBuf` and does not forward or release it properly, make sure the error path also frees the message. You can write tests per handler type (`SimpleChannelInboundHandler`, `ChannelInboundHandlerAdapter`, decoder) because auto-release rules differ.
 
-Không nên so sánh message exception chứa path, SQL hoặc dữ liệu nhạy cảm; thường chỉ cần kiểm tra loại exception, mã lỗi protocol và hành vi đóng/mở Channel.
+Avoid comparing exception message strings that contain paths, SQL, or sensitive data; usually checking the exception type, protocol error code, and Channel open/closed behavior is sufficient.
 
-## 9. Kiểm thử lifecycle: registered, active, inactive và close
+## 9. Testing lifecycle: registered, active, inactive, and close
 
-Một Channel có vòng đời và các handler có thể nhận callback tương ứng:
+A Channel has a lifecycle and handlers can receive corresponding callbacks:
 
-- `handlerAdded`: handler được thêm vào pipeline.
-- `channelRegistered`: Channel đăng ký với EventLoop.
-- `channelActive`: Channel sẵn sàng hoạt động theo transport.
-- `channelInactive`: Channel không còn active.
-- `handlerRemoved`: handler bị gỡ khỏi pipeline.
+- `handlerAdded`: handler is added to the pipeline.
+- `channelRegistered`: Channel is registered with an EventLoop.
+- `channelActive`: Channel is ready for transport activity.
+- `channelInactive`: Channel is no longer active.
+- `handlerRemoved`: handler is removed from the pipeline.
 
-`EmbeddedChannel` tự quản lý việc register/active theo constructor và trạng thái embedded. Khi viết test, không giả định rằng việc gọi constructor chỉ thêm handler mà không kích hoạt lifecycle; hãy ghi nhận callback thực tế của phiên bản Netty đang dùng.
+`EmbeddedChannel` manages registration/activation based on its constructor and embedded state. When writing tests, do not assume that calling the constructor only adds handlers without triggering lifecycle events; verify the actual callbacks of the Netty version in use.
 
-Ví dụ:
+Example:
 
 ~~~java
 final class LifecycleRecorder extends ChannelInboundHandlerAdapter {
@@ -449,13 +449,13 @@ void closeTriggersInactiveLifecycle() {
 }
 ~~~
 
-Test không nên phụ thuộc thứ tự callback ngoài hợp đồng đã xác định hoặc chi tiết nội bộ thay đổi theo phiên bản. Nếu thứ tự quan trọng đối với logic ứng dụng, kiểm tra rõ thứ tự đó và ghi nhận lý do.
+Tests should not depend on callback ordering beyond the defined contract or internal details that vary across versions. If order matters for application logic, explicitly assert that order and document why.
 
-Đối với handler có timer hoặc listener, test đóng Channel rồi xác minh `ScheduledFuture` đã cancel, callback muộn không ghi vào Channel cũ và state không bị giữ lại.
+For handlers with timers or listeners, test closing the Channel and verifying that `ScheduledFuture` is canceled, late callbacks do not write to the old Channel, and state is not retained.
 
-## 10. Kiểm thử user event và IdleStateHandler
+## 10. Testing user events and IdleStateHandler
 
-`IdleStateHandler` phát `IdleStateEvent` thông qua `userEventTriggered`. Có thể test handler phản ứng với sự kiện bằng cách gửi một event trực tiếp:
+`IdleStateHandler` emits `IdleStateEvent` through `userEventTriggered`. You can test how a handler reacts to the event by firing one directly:
 
 ~~~java
 final class IdleRecorder extends ChannelInboundHandlerAdapter {
@@ -487,19 +487,19 @@ void handlesWriterIdleEvent() {
 }
 ~~~
 
-Test trên kiểm tra **handler nhận và phản ứng với event**. Nó không chứng minh timer thật đã chạy đúng khoảng thời gian. Với scheduled task, `EmbeddedChannel` có các API như `runPendingTasks()` và `runScheduledPendingTasks()` để chạy task đã đến hạn theo embedded event loop. Chúng không phải lúc nào cũng cung cấp một đồng hồ ảo có thể tùy ý tua tới tương lai.
+The test above verifies that **the handler receives and reacts to the event**. It does not prove that a real timer ran for the right duration. For scheduled tasks, `EmbeddedChannel` provides APIs such as `runPendingTasks()` and `runScheduledPendingTasks()` to execute tasks that are due according to the embedded event loop. They do not always provide an arbitrary virtual clock that you can fast-forward at will.
 
-Nếu cần test chính xác deadline mà không chờ thời gian thực, nên tách logic chính sách khỏi Netty và inject một abstraction clock/scheduler có thể điều khiển trong test. Test scheduler xác định được lúc nào task đến hạn; integration test bổ sung xác minh cách Netty gắn timer vào EventLoop. Tránh `Thread.sleep(30_000)` trong unit test vì làm suite chậm và dễ flaky.
+If you need to test exact deadlines without waiting in real time, separate policy logic from Netty and inject a clock/scheduler abstraction that can be controlled in tests. Unit tests on the scheduler determine when a task becomes due; complementary integration tests verify how Netty wires timers to the EventLoop. Avoid `Thread.sleep(30_000)` in unit tests as it makes the suite slow and flaky.
 
-## 11. Kiểm thử `ByteBuf` ownership và reference counting
+## 11. Testing `ByteBuf` ownership and reference counting
 
-Một test pipeline tốt phải quan sát vòng đời buffer, không chỉ giá trị bytes.
+A good pipeline test must observe buffer lifecycles, not only byte values.
 
 ### Inbound ownership
 
-Khi gọi `writeInbound(buf)`, test chuyển message cho pipeline. Nếu handler là `SimpleChannelInboundHandler<ByteBuf>`, mặc định handler auto-release message khi callback kết thúc. Nếu pipeline chuyển tiếp buffer, handler tiếp theo tiếp tục nhận ownership theo hợp đồng Netty.
+When calling `writeInbound(buf)`, the test transfers the message to the pipeline. If a handler extends `SimpleChannelInboundHandler<ByteBuf>`, by default it auto-releases the message when the callback finishes. If the pipeline forwards the buffer, the next handler receives ownership according to Netty's contract.
 
-Khi `readInbound()` trả về một `ByteBuf`, test lấy message khỏi hàng đợi và phải release sau khi assertion hoàn tất:
+When `readInbound()` returns a `ByteBuf`, the test takes the message from the queue and must release it after assertions complete:
 
 ~~~java
 ByteBuf received = channel.readInbound();
@@ -513,7 +513,7 @@ try {
 
 ### Outbound ownership
 
-Sau `writeOutbound(buf)` hoặc `ctx.writeAndFlush(buf)`, buffer được chuyển cho pipeline/outbound queue. Khi test lấy ra bằng `readOutbound()`, test chịu trách nhiệm release nếu message reference-counted:
+After `writeOutbound(buf)` or `ctx.writeAndFlush(buf)`, the buffer is transferred to the pipeline/outbound queue. When the test retrieves it via `readOutbound()`, the test is responsible for releasing it if the message is reference-counted:
 
 ~~~java
 ByteBuf sent = channel.readOutbound();
@@ -525,23 +525,23 @@ try {
 }
 ~~~
 
-### Những assertion hữu ích
+### Useful assertions
 
-- `refCnt()` có giá trị như dự kiến ở điểm chuyển quyền sở hữu.
-- Không truy cập buffer sau khi reference count về 0.
-- Không release hai lần.
-- Buffer được giải phóng cả trên success, exception, timeout và executor rejection.
-- `finishAndReleaseAll()` dọn các message còn trong hàng đợi inbound/outbound của EmbeddedChannel.
+- `refCnt()` has the expected value at ownership handoff points.
+- No access to the buffer after its reference count reaches 0.
+- No double release.
+- Buffers are freed across success, exception, timeout, and executor rejection paths.
+- `finishAndReleaseAll()` cleans up remaining messages in the `EmbeddedChannel` inbound/outbound queues.
 
-Đừng viết test chỉ để assertion `refCnt() == 0` sau mọi callback nếu code có chủ đích chuyển ownership sang handler kế tiếp. Hãy xác định ai sở hữu buffer ở từng bước, rồi kiểm tra tại đúng điểm chuyển giao.
+Do not write tests just to assert `refCnt() == 0` after every callback if the code intentionally transfers ownership to the next handler. Identify who owns the buffer at each step, and assert at the exact handoff point.
 
-Với leak detection, có thể chạy test suite ở cấu hình phát hiện phù hợp; tuy nhiên leak detector không thay thế assertion ownership. Nó có overhead và có thể dùng sampling, nên cần kết hợp test xác định.
+For leak detection, you can run the test suite with an appropriate detection configuration; however, the leak detector does not replace ownership assertions. It has overhead and may use sampling, so combine it with deterministic tests.
 
-## 12. Kiểm thử backpressure và write buffering
+## 12. Testing backpressure and write buffering
 
-Một handler có thể tạo phản hồi nhanh hơn client đọc dữ liệu. Khi outbound buffer tăng, `Channel.isWritable()` có thể chuyển thành false dựa trên `WriteBufferWaterMark`.
+A handler may generate responses faster than a client reads data. As the outbound buffer grows, `Channel.isWritable()` can become false based on `WriteBufferWaterMark`.
 
-Có thể cấu hình watermark nhỏ trong test để dễ kích hoạt trạng thái không writable:
+You can configure small watermarks in a test to easily trigger the unwritable state:
 
 ~~~java
 EmbeddedChannel channel = new EmbeddedChannel(
@@ -552,96 +552,96 @@ channel.config().setWriteBufferWaterMark(
 );
 ~~~
 
-Tuy nhiên, chỉ set watermark không tự đảm bảo test đã vượt ngưỡng. Cần ghi đủ bytes **chưa flush** qua `write()` để pending outbound bytes tăng, rồi kiểm tra `isWritable()` và callback `channelWritabilityChanged`. Chi tiết accounting phụ thuộc transport/embedded outbound buffer và phiên bản Netty; hãy xác nhận hành vi với API đang dùng.
+However, merely setting the watermark does not automatically ensure the test has crossed the threshold. You must write enough **unflushed** bytes via `write()` so pending outbound bytes increase, then check `isWritable()` and the `channelWritabilityChanged` callback. Accounting details depend on the transport/embedded outbound buffer and Netty version; verify behavior against the API in use.
 
-Khi test backpressure, nên kiểm tra:
-- Handler dừng hoặc giảm tạo response khi Channel không writable.
-- Khi trạng thái writable trở lại, handler tiếp tục xử lý theo chính sách.
-- Queue ứng dụng có giới hạn và reject/timeout khi quá tải.
-- Không mất hoặc gửi trùng message trong lúc chuyển trạng thái.
-- Đóng Channel giải phóng message đang chờ.
+When testing backpressure, check:
+- The handler pauses or throttles response generation when the Channel is not writable.
+- When writability returns, the handler resumes processing per policy.
+- Application queues are bounded and reject/time out under overload.
+- No messages are lost or duplicated during state transitions.
+- Closing the Channel releases pending messages.
 
-`EmbeddedChannel` hữu ích để test logic phản ứng với writability, nhưng throughput/backpressure thực tế còn phụ thuộc socket send buffer, kernel, network congestion và tốc độ đọc của peer; cần integration/load test cho phần đó.
+`EmbeddedChannel` is useful for testing writability-reaction logic, but real throughput/backpressure also depends on socket send buffers, the kernel, network congestion, and peer read speed; integration/load tests are needed for those aspects.
 
-## 13. Test codec theo ma trận trường hợp
+## 13. Matrix-based codec testing
 
-Đừng chỉ có một test “happy path”. Với mỗi codec, hãy lập ma trận:
+Do not write only a single "happy path" test. For each codec, build a test matrix:
 
-| Nhóm | Trường hợp cần kiểm thử |
+| Category | Cases to test |
 |---|---|
-| Kích thước | nhỏ nhất, bình thường, sát giới hạn, vượt giới hạn |
-| Framing | header phân mảnh, payload phân mảnh, nhiều frame cùng chunk |
-| Encoding | UTF-8 hợp lệ, malformed UTF-8, byte order, signed/unsigned |
-| Schema | version cũ/mới, type lạ, thiếu field, field thừa |
-| Trạng thái | trước/sau authentication, Channel draining, request sau close |
-| Error | exception từ decoder, handler và encoder |
-| Ownership | release, retain, chuyển handler, queue reject, close |
-| Output | byte order, length prefix, delimiter, flush, không có bytes thừa |
+| Size | minimum, normal, at limit, over limit |
+| Framing | fragmented header, fragmented payload, multiple frames in one chunk |
+| Encoding | valid UTF-8, malformed UTF-8, byte order, signed/unsigned |
+| Schema | old/new versions, unknown type, missing field, extra field |
+| State | before/after authentication, Channel draining, requests after close |
+| Error | exceptions from decoder, handler, and encoder |
+| Ownership | release, retain, handler transfer, queue reject, close |
+| Output | byte order, length prefix, delimiter, flush, no trailing extra bytes |
 
-Một cách hiệu quả là test round-trip có kiểm soát:
+An effective technique is controlled round-trip testing:
 
-1. Encode object hợp lệ thành bytes.
-2. Đưa bytes qua decoder tương ứng trong một `EmbeddedChannel` khác.
-3. So sánh message sau decode với giá trị mong đợi.
-4. Test riêng bytes không hợp lệ để chắc chắn decoder từ chối.
+1. Encode a valid object into bytes.
+2. Feed the bytes through the corresponding decoder in another `EmbeddedChannel`.
+3. Compare the decoded message with the expected value.
+4. Separately test invalid bytes to ensure the decoder rejects them.
 
-Không dùng round-trip đơn lẻ làm bằng chứng đầy đủ: encoder và decoder cùng có một lỗi đối xứng có thể khiến test round-trip vẫn pass dù wire format không tương thích với client thật. Hãy có **golden byte vectors** hoặc test với ví dụ được đặc tả độc lập.
+Do not rely on round-trip testing alone as full proof: an encoder and decoder sharing a symmetric bug can still pass a round-trip test even though the wire format is incompatible with real clients. Keep **golden byte vectors** or test against an independently specified example.
 
-## 14. Tổ chức test để tránh flaky và rò tài nguyên
+## 14. Structuring tests to avoid flakiness and resource leaks
 
-Một cấu trúc test JUnit thường dùng:
+A common JUnit test structure:
 
 ~~~java
 EmbeddedChannel channel = new EmbeddedChannel(handlerA, handlerB);
 try {
-    // Arrange: tạo input và trạng thái ban đầu.
-    // Act: writeInbound/writeOutbound, chạy task cần thiết.
-    // Assert: kiểm tra output, state, exception và ownership.
+    // Arrange: create input and initial state.
+    // Act: writeInbound/writeOutbound, run required tasks.
+    // Assert: check output, state, exceptions, and ownership.
 } finally {
     channel.finishAndReleaseAll();
 }
 ~~~
 
-Nguyên tắc:
+Guidelines:
 
-- Mỗi test tạo Channel và handler state riêng; không chia sẻ một handler mutable giữa nhiều Channel trừ khi handler được thiết kế `@Sharable` và thread-safe.
-- Luôn dọn Channel trong `finally` hoặc `@AfterEach`, kể cả assertion ném lỗi.
-- Release `ByteBuf` mà test lấy ra từ inbound/outbound queue.
-- Không gọi `readInbound()`/`readOutbound()` quá nhiều lần mà không kiểm tra null; đọc queue sẽ tiêu thụ message.
-- Chạy `runPendingTasks()` sau thao tác nếu code đã enqueue task cần được xử lý trong embedded event loop.
-- Không phụ thuộc thời gian máy hoặc thứ tự thread ngẫu nhiên; dùng latch/controllable executor cho test đồng bộ hóa khi cần.
-- Không dùng port thật trong unit test EmbeddedChannel; nếu cần test bind/connect, hãy chuyển sang integration test.
-- Dùng test names mô tả hành vi và failure condition, không chỉ tên class.
+- Create a separate Channel and handler state per test; never share a mutable handler across multiple Channels unless the handler is designed to be `@Sharable` and thread-safe.
+- Always clean up the Channel in `finally` or `@AfterEach`, even when assertions throw.
+- Release any `ByteBuf` that the test retrieves from inbound/outbound queues.
+- Do not call `readInbound()`/`readOutbound()` excessively without null checks; reading from the queue consumes the message.
+- Run `runPendingTasks()` after an operation if the code enqueued tasks that must execute on the embedded event loop.
+- Do not rely on wall-clock timing or random thread scheduling; use latches or controllable executors when testing synchronization.
+- Do not use real ports in `EmbeddedChannel` unit tests; if you need to test bind/connect, move to integration tests.
+- Use test names that describe behavior and failure conditions, not just class names.
 
-Một test fail do `IllegalReferenceCountException` thường là tín hiệu ownership chưa rõ. Đừng “sửa” bằng cách gọi `retain()` ở mọi nơi; hãy xác định chính xác chuyển giao và điểm release tương ứng.
+A test failing with `IllegalReferenceCountException` usually signals unclear ownership. Do not "fix" it by calling `retain()` everywhere; pinpoint the exact ownership handoff and corresponding release site.
 
-## 15. `EmbeddedChannel` không thay thế integration test
+## 15. `EmbeddedChannel` does not replace integration tests
 
-`EmbeddedChannel` kiểm tra logic pipeline trong bộ nhớ. Nó không mô phỏng đầy đủ:
+`EmbeddedChannel` tests pipeline logic in memory. It does not fully simulate:
 
-- TCP retransmission, packet loss, congestion window, half-open connection và kernel socket buffer.
-- UDP datagram loss/reordering, MTU, fragmentation ở tầng IP và behavior của network interface.
-- TLS handshake thực, certificate validation, cipher negotiation, ALPN và tương tác với peer thật.
-- NAT, firewall, load balancer, proxy idle timeout và DNS.
-- OS-specific socket options như `SO_KEEPALIVE`, send/receive buffer và behavior khi close.
-- Scheduling/CPU contention thực tế của nhiều EventLoop và thread pool dưới tải.
-- Hiệu năng throughput/latency ở quy mô production.
+- TCP retransmissions, packet loss, congestion windows, half-open connections, and kernel socket buffers.
+- UDP datagram loss/reordering, MTU, IP-layer fragmentation, and network interface behavior.
+- Real TLS handshakes, certificate validation, cipher negotiation, ALPN, and interaction with real peers.
+- NAT, firewalls, load balancers, proxy idle timeouts, and DNS.
+- OS-specific socket options such as `SO_KEEPALIVE`, send/receive buffers, and close behavior.
+- Real scheduling/CPU contention across multiple EventLoops and thread pools under load.
+- Production-scale throughput/latency performance.
 
-Một chiến lược kiểm thử cân bằng:
+A balanced testing strategy:
 
-| Tầng test | Công cụ | Mục tiêu |
+| Test layer | Tooling | Objective |
 |---|---|---|
-| Unit pipeline | `EmbeddedChannel` | Handler, codec, state, exception, ownership |
-| Integration local | Server/client Netty thật trên loopback | Bind/connect, TLS, socket options, close |
-| Protocol compatibility | Client/server độc lập hoặc golden vectors | Wire format và version compatibility |
+| Unit pipeline | `EmbeddedChannel` | Handlers, codecs, state, exceptions, ownership |
+| Local integration | Real Netty server/client on loopback | Bind/connect, TLS, socket options, close |
+| Protocol compatibility | Independent client/server or golden vectors | Wire format and version compatibility |
 | Fault injection | Proxy/network emulator | Delay, drop, reset, half-open, timeout |
-| Load/stress | Load generator và metrics | Throughput, p99, memory, EventLoop lag, backpressure |
+| Load/stress | Load generator and metrics | Throughput, p99, memory, EventLoop lag, backpressure |
 
-Không nên bỏ integration test chỉ vì toàn bộ EmbeddedChannel tests đều pass. Ngược lại, không cần mở socket thật cho mọi trường hợp kiểm tra một nhánh `if` trong handler; chọn đúng tầng test giúp suite nhanh và dễ chẩn đoán.
+Do not skip integration tests just because all `EmbeddedChannel` tests pass. Conversely, do not open real sockets just to test an `if` branch in a handler; choosing the right test layer keeps the suite fast and easy to diagnose.
 
-## 16. Ví dụ test tổng hợp một pipeline đơn giản
+## 16. End-to-end example testing a simple pipeline
 
-Giả sử pipeline gồm frame decoder, handler xử lý PING và outbound encoder. Ta muốn xác nhận một frame hợp lệ tạo đúng PONG trên wire.
+Suppose a pipeline consists of a frame decoder, a PING handler, and an outbound encoder. We want to verify that a valid frame produces the expected PONG on the wire.
 
 ~~~java
 @Test
@@ -677,40 +677,40 @@ void pingFrameProducesExpectedWireResponse() {
 }
 ~~~
 
-Đây là skeleton minh họa; `PingFrameHandler` và `PingResponseEncoder` là các handler ứng dụng cần định nghĩa theo protocol. Phải đặt outbound handler đúng thứ tự: `LengthFieldPrepender` thêm length prefix cho message được encoder tạo ra. Nếu handler tự tạo frame đã có prefix thì không thêm prepender lần nữa.
+This is an illustrative skeleton; `PingFrameHandler` and `PingResponseEncoder` are application handlers to be defined according to the protocol. Outbound handlers must be placed in the right order: `LengthFieldPrepender` adds a length prefix to the message created by the encoder. If the handler already produces a framed message with a prefix, do not add the prepender again.
 
-Test tổng hợp này hữu ích nhưng không thay thế test riêng cho:
-- Frame decoder khi fragmented/coalesced.
-- Handler nhận type sai và payload thừa.
-- Encoder khi payload rỗng/lớn.
-- ByteBuf reference counting trên từng đường lỗi.
-- Lifecycle khi Channel đóng giữa xử lý.
+This composite test is useful, but it does not replace dedicated tests for:
+- Frame decoder under fragmented/coalesced inputs.
+- Handler receiving wrong types and trailing payload bytes.
+- Encoder with empty/large payloads.
+- `ByteBuf` reference counting along each error path.
+- Lifecycle when the Channel closes mid-processing.
 
-## 17. Quy trình thực hành khi viết một test pipeline
+## 17. Practical workflow for writing a pipeline test
 
-Với một feature Netty mới, có thể đi theo quy trình:
+For a new Netty feature, you can follow this workflow:
 
-1. **Xác định contract:** input là object hay bytes? Message nào được phép? Output và error behavior mong đợi là gì?
-2. **Xác định ranh giới pipeline:** decoder nào tạo message, handler nào tiêu thụ/chuyển tiếp, encoder nào tạo wire bytes?
-3. **Viết happy path trước:** dùng EmbeddedChannel kiểm tra một input hợp lệ và output chính xác.
-4. **Thêm trường hợp biên:** fragmented/coalesced frames, length sai, type/version lạ, empty payload, oversized input.
-5. **Kiểm tra lifecycle và exception:** Channel active/inactive, close, user event, exceptionCaught, timer cleanup.
-6. **Kiểm tra ownership:** ByteBuf được release/chuyển giao đúng trên success, error, cancel và queue rejection.
-7. **Kiểm tra flow control:** Channel writability, in-flight limit, queue bounded và slow consumer.
-8. **Bổ sung integration test:** chỉ những hành vi cần socket/TLS/OS/network thật mới chạy ở tầng này.
-9. **Quan sát kết quả:** test phải cho biết fail ở framing, handler, encoding, ownership hay lifecycle; tránh một test quá lớn khó tìm nguyên nhân.
+1. **Define the contract:** are inputs objects or bytes? Which messages are allowed? What are the expected outputs and error behaviors?
+2. **Identify pipeline boundaries:** which decoder produces messages, which handler consumes/forwards them, and which encoder creates wire bytes?
+3. **Write the happy path first:** use `EmbeddedChannel` to verify valid input and exact output.
+4. **Add edge cases:** fragmented/coalesced frames, invalid lengths, unknown types/versions, empty payloads, oversized inputs.
+5. **Test lifecycle and exceptions:** Channel active/inactive, close, user events, `exceptionCaught`, timer cleanup.
+6. **Verify ownership:** `ByteBuf` is released/transferred properly across success, error, cancellation, and queue rejection paths.
+7. **Test flow control:** Channel writability, in-flight limits, bounded queues, and slow consumers.
+8. **Add integration tests:** run only behaviors requiring real sockets/TLS/OS/network at this layer.
+9. **Observe diagnostics:** tests should clearly pinpoint whether a failure occurred in framing, handling, encoding, ownership, or lifecycle; avoid monolithic tests that obscure root causes.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao một lần `channelRead()` không tương ứng một frame TCP? **TCP là byte stream**, nên decoder phải ghép bytes và tách frame theo protocol.
-2. `writeInbound()` đã bàn giao một `ByteBuf` cho pipeline; test có nên release lại input ngay sau lệnh đó không? **Không**, ownership đã chuyển cho pipeline.
-3. `readOutbound()` trả một `ByteBuf`; ai release? **Test**, sau khi assertion hoàn tất.
-4. `runScheduledPendingTasks()` có phải API tua đồng hồ ảo tùy ý không? **Không**; nó chạy scheduled tasks đã đến hạn theo embedded event loop. Dùng scheduler/clock có thể điều khiển khi cần test deadline xác định.
-5. EmbeddedChannel có chứng minh `SO_KEEPALIVE` hoạt động trên Linux/Windows không? **Không**; cần socket integration test trên môi trường mục tiêu.
-6. Round-trip encoder/decoder pass có chứng minh wire format tương thích client khác không? **Không**; cần golden vectors hoặc implementation độc lập.
+1. Why does a single `channelRead()` not correspond to a single TCP frame? **TCP is a byte stream**, so the decoder must accumulate bytes and split frames according to the protocol.
+2. `writeInbound()` handed a `ByteBuf` to the pipeline; should the test release the input again right after that call? **No**, ownership has transferred to the pipeline.
+3. `readOutbound()` returns a `ByteBuf`; who releases it? **The test**, after assertions finish.
+4. Is `runScheduledPendingTasks()` an API to arbitrarily fast-forward a virtual clock? **No**; it runs scheduled tasks that have become due on the embedded event loop. Use a controllable scheduler/clock when testing deterministic deadlines.
+5. Does `EmbeddedChannel` prove `SO_KEEPALIVE` works on Linux/Windows? **No**; you need socket integration tests on the target environment.
+6. Does a passing encoder/decoder round-trip prove wire compatibility with other clients? **No**; you need golden vectors or an independent implementation.
 
-## 18. Những nguyên tắc cần giữ
+## 18. Principles to keep
 
-`EmbeddedChannel` là công cụ nhanh để kiểm tra **hành vi của ChannelPipeline**: inbound/outbound traversal, framing, codec, lifecycle, exception, user events, scheduled tasks và ownership của `ByteBuf`. Hãy viết test theo hợp đồng protocol, luôn dọn Channel và buffer, kiểm tra cả đường lỗi và các trường hợp frame biên.
+`EmbeddedChannel` is a fast tool for verifying **`ChannelPipeline` behavior**: inbound/outbound traversal, framing, codecs, lifecycle, exceptions, user events, scheduled tasks, and `ByteBuf` ownership. Write tests against the protocol contract, always clean up Channels and buffers, and test both error paths and boundary frame cases.
 
-Dùng integration test cho socket, TLS, OS options, proxy/network behavior và load thực. Kết hợp hai tầng giúp phát hiện lỗi sớm mà vẫn xác nhận được hành vi khi ứng dụng chạy trên mạng thật. Trong mọi test, hãy làm rõ **message đi qua handler nào, ai đang sở hữu buffer và trạng thái Channel đang ở đâu**; đó là nền tảng để kiểm thử Netty ổn định và có giá trị.
+Use integration tests for sockets, TLS, OS options, proxy/network behavior, and real load. Combining both layers catches bugs early while still validating behavior when the application runs on a real network. In every test, make clear **which handler a message passes through, who owns the buffer, and what state the Channel is in**; that is the foundation for stable and valuable Netty testing.

@@ -1,50 +1,50 @@
-# Cây khoảng (interval tree) và phát hiện các khoảng giao nhau
+# Interval Trees and Detecting Intersecting Intervals
 
-**Interval tree** là cấu trúc dữ liệu dùng để lưu các khoảng và tìm những khoảng giao với một khoảng truy vấn. Nó xuất hiện trong lập lịch, quản lý tài nguyên, phát hiện va chạm, phân tích vùng nhớ, lịch sử phiên hoạt động và các bài toán hình học.
+An **interval tree** is a data structure used to store intervals and find those that intersect a query interval. It appears in scheduling, resource management, collision detection, memory region analysis, active session history, and geometric problems.
 
-Một cách triển khai động phổ biến là dùng cây tìm kiếm nhị phân cân bằng, sắp xếp nút theo đầu trái của khoảng và **tăng cường** mỗi nút bằng giá trị max_high: đầu phải lớn nhất trong toàn bộ cây con. Thông tin bổ sung này cho phép bỏ qua cả một cây con nếu mọi khoảng trong đó kết thúc trước khoảng truy vấn.
+A common dynamic implementation uses a balanced binary search tree, sorting nodes by the left endpoint of the interval and **augmenting** each node with a max_high value: the largest right endpoint in the entire subtree. This extra information allows skipping an entire subtree if every interval in it ends before the query interval.
 
-Bài học tập trung vào interval search tree dùng AVL tree và max_high. Ta sẽ định nghĩa giao nhau, xây dựng bất biến của cây, tìm một khoảng hoặc liệt kê nhiều khoảng giao nhau, cập nhật sau insert/delete/rotation và phân tích chi phí. Cuối bài có mã Python minh họa một cây AVL lưu khoảng.
+This lesson focuses on an interval search tree using an AVL tree and max_high. We will define intersection, build the tree invariants, find one interval or list multiple intersecting intervals, update after insert/delete/rotation, and analyze costs. At the end of the lesson, Python code illustrates an AVL tree storing intervals.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định hai khoảng có giao nhau theo quy ước đầu mút đã chọn.
-2. Giải thích vì sao sắp xếp theo đầu trái chưa đủ để truy vấn giao nhau hiệu quả.
-3. Duy trì max_high cho mỗi cây con.
-4. Tìm một khoảng giao nhau trong O(log n) trên cây cân bằng.
-5. Liệt kê tất cả khoảng giao nhau bằng cách cắt tỉa cây con.
-6. Cập nhật metadata khi chèn, xóa và xoay AVL.
-7. Phân biệt augmented interval tree với centered interval tree và segment tree.
+1. Determine whether two intervals intersect under a chosen endpoint convention.
+2. Explain why sorting by left endpoint alone is insufficient for efficient intersection queries.
+3. Maintain max_high for every subtree.
+4. Find an intersecting interval in O(log n) on a balanced tree.
+5. List all intersecting intervals by pruning subtrees.
+6. Update metadata on insertion, deletion, and AVL rotation.
+7. Distinguish an augmented interval tree from a centered interval tree and a segment tree.
 
-## 1. Khoảng và điều kiện giao nhau
+## 1. Intervals and the intersection condition
 
-Một khoảng đóng được biểu diễn:
+A closed interval is represented as:
 
 \[
 I=[low,high],\qquad low\le high.
 \]
 
-low là đầu trái, high là đầu phải. Trong bài này, hai khoảng được xem là giao nhau nếu chúng có ít nhất một điểm chung, kể cả điểm ở đầu mút.
+low is the left endpoint, high is the right endpoint. In this lesson, two intervals are considered to intersect if they share at least one point, including endpoint points.
 
-Cho:
+Given:
 
 \[
 A=[a_l,a_h],\qquad B=[b_l,b_h].
 \]
 
-Hai khoảng giao nhau khi và chỉ khi:
+Two intervals intersect if and only if:
 
 \[
-a_l\le b_h\quad\text{và}\quad b_l\le a_h.
+a_l\le b_h\quad\text{and}\quad b_l\le a_h.
 \]
 
-Tương đương, chúng không giao nhau nếu một khoảng nằm hoàn toàn bên trái khoảng còn lại:
+Equivalently, they do not intersect if one interval lies completely to the left of the other:
 
 \[
-a_h<b_l\quad\text{hoặc}\quad b_h<a_l.
+a_h<b_l\quad\text{or}\quad b_h<a_l.
 \]
 
-Ví dụ:
+Example:
 
 ~~~text
 A = [2, 6]
@@ -54,81 +54,81 @@ B = [5, 9]
 |------ A ------|
         |------ B ------|
 
-Phần giao: [5, 6]
+Intersection: [5, 6]
 ~~~
 
-Hai khoảng [2,6] và [5,9] giao nhau vì 5 ≤ 6 và 2 ≤ 9.
+The two intervals [2,6] and [5,9] intersect because 5 ≤ 6 and 2 ≤ 9.
 
-### Những trường hợp ở biên
+### Boundary cases
 
-Với khoảng đóng:
+With closed intervals:
 
-- [1,4] và [4,7] giao nhau tại điểm 4.
-- [1,4] và [5,7] không giao nhau.
-- [3,3] là khoảng hợp lệ chứa đúng điểm 3.
-- [3,3] giao với [2,3] và [3,8].
+- [1,4] and [4,7] intersect at point 4.
+- [1,4] and [5,7] do not intersect.
+- [3,3] is a valid interval containing just point 3.
+- [3,3] intersects [2,3] and [3,8].
 
-Nếu ứng dụng dùng khoảng nửa mở [low, high), điều kiện giao nhau đổi thành:
+If an application uses half-open intervals [low, high), the intersection condition changes to:
 
 \[
-a_l<b_h\quad\text{và}\quad b_l<a_h.
+a_l<b_h\quad\text{and}\quad b_l<a_h.
 \]
 
-Khi đó [1,4) và [4,7) không giao nhau; khoảng [3,3) là rỗng. Không được trộn điều kiện so sánh của khoảng đóng và khoảng nửa mở trong cùng một chỉ mục.
+Then [1,4) and [4,7) do not intersect; the interval [3,3) is empty. Never mix closed and half-open interval comparison conditions in the same index.
 
-Vì vậy, điều kiện cắt tỉa cũng phải đổi đồng bộ: với khoảng nửa mở, có thể bỏ cây con khi max_high <= query.low và bỏ nút/cây phải khi node.low >= query.high. Phần còn lại của bài dùng khoảng đóng và các phép so sánh nghiêm/ngặt tương ứng.
+Therefore, pruning conditions must also change consistently: for half-open intervals, a subtree can be skipped when max_high <= query.low and the node/right subtree can be skipped when node.low >= query.high. The rest of this lesson uses closed intervals and the corresponding strict/non-strict comparisons.
 
-## 2. Bài toán phát hiện khoảng giao nhau
+## 2. The interval intersection detection problem
 
-Giả sử ta lưu n khoảng:
+Suppose we store n intervals:
 
 \[
 S=\{I_1,I_2,\ldots,I_n\}.
 \]
 
-Một truy vấn đưa vào khoảng Q và yêu cầu:
+A query provides an interval Q and asks for:
 
-1. **Any-overlap query:** có ít nhất một khoảng nào giao với Q không? Nếu có, trả về một khoảng.
-2. **All-overlaps query:** trả về tất cả khoảng giao với Q.
-3. **Point-stabbing query:** những khoảng nào chứa điểm x? Đây là trường hợp đặc biệt của truy vấn giao nhau với [x,x] khi dùng khoảng đóng.
+1. **Any-overlap query:** is there at least one interval intersecting Q? If so, return one interval.
+2. **All-overlaps query:** return all intervals intersecting Q.
+3. **Point-stabbing query:** which intervals contain point x? This is a special case of an intersection query with [x,x] when using closed intervals.
 
-Nếu quét toàn bộ danh sách, mỗi truy vấn tốn O(n). Khi có nhiều truy vấn, ta muốn bỏ qua các nhóm khoảng chắc chắn không thể giao với Q.
+If scanning the entire list, each query costs O(n). With many queries, we want to skip groups of intervals guaranteed not to intersect Q.
 
-### Vì sao chỉ sắp xếp theo đầu trái chưa đủ?
+### Why is sorting by left endpoint alone not enough?
 
-Sắp xếp theo low giúp biết các khoảng bắt đầu ở đâu, nhưng không cho biết một khoảng trong cây con có thể kéo dài đến đâu.
+Sorting by low tells us where intervals start, but does not tell us how far an interval in a subtree might extend.
 
-Ví dụ:
+Example:
 
-| Khoảng | low | high |
+| Interval | low | high |
 | --- | ---: | ---: |
 | A | 1 | 2 |
 | B | 3 | 100 |
 | C | 4 | 5 |
 | D | 6 | 8 |
 
-Nếu truy vấn [50,60], khoảng B giao với truy vấn dù bắt đầu từ 3. Chỉ nhìn low của một cây con không đủ để quyết định bỏ qua cây con đó. Ta cần biết đầu phải lớn nhất mà cây con có thể đạt tới.
+If querying [50,60], interval B intersects the query even though it starts at 3. Looking only at the low of a subtree is not enough to decide to skip that subtree. We need to know the largest right endpoint a subtree can reach.
 
-## 3. Tăng cường cây tìm kiếm bằng max_high
+## 3. Augmenting a search tree with max_high
 
-Ta lưu các khoảng trong cây tìm kiếm nhị phân cân bằng, thường là AVL tree hoặc red-black tree. Các nút được sắp xếp theo khóa:
+We store intervals in a balanced binary search tree, usually an AVL tree or red-black tree. Nodes are ordered by key:
 
 \[
 key(I)=(I.low,\ I.high,\ I.id).
 \]
 
-low là thành phần sắp xếp chính. high và id dùng để phân biệt các khoảng có cùng đầu trái; ID cho phép lưu nhiều khoảng trùng nhau.
+low is the primary sorting component. high and id distinguish intervals sharing the same left endpoint; ID enables storing multiple identical intervals.
 
-Mỗi nút lưu:
+Each node stores:
 
-- low: đầu trái của khoảng.
-- high: đầu phải của khoảng.
-- id: định danh khoảng.
-- left, right: hai cây con.
-- height hoặc metadata cân bằng của cây.
-- max_high: đầu phải lớn nhất trong cây con có gốc tại nút đó.
+- low: left endpoint of the interval.
+- high: right endpoint of the interval.
+- id: interval identifier.
+- left, right: two subtrees.
+- height or tree balancing metadata.
+- max_high: largest right endpoint in the subtree rooted at that node.
 
-Bất biến tăng cường:
+Augmentation invariant:
 
 \[
 max\_high(x)=
@@ -137,9 +137,9 @@ x.high,\ max\_high(x.left),\ max\_high(x.right)
 \bigr).
 \]
 
-Nếu cây con rỗng, bỏ thành phần tương ứng khỏi phép max.
+If a subtree is empty, omit the corresponding term from max.
 
-Ví dụ:
+Example:
 
 ~~~text
                   [8, 12]
@@ -152,218 +152,218 @@ Ví dụ:
               max=9           max=25
 ~~~
 
-Ở gốc, max_high=30 vì khoảng [3,30] có đầu phải lớn nhất. Cây con bên phải có max_high=25, nghĩa là không khoảng nào trong cây con đó kết thúc sau 25.
+At the root, max_high=30 because interval [3,30] has the largest right endpoint. The right subtree has max_high=25, meaning no interval in that subtree ends after 25.
 
-### Bất biến tìm kiếm và bất biến tăng cường
+### Search invariant and augmentation invariant
 
-Cây phải duy trì đồng thời hai nhóm điều kiện:
+The tree must simultaneously maintain two sets of conditions:
 
-1. **BST ordering:** mọi khóa trong cây trái nhỏ hơn khóa nút; mọi khóa trong cây phải lớn hơn khóa nút.
-2. **Augmentation:** max_high bằng đầu phải lớn nhất của chính nút và hai cây con.
+1. **BST ordering:** every key in the left subtree is smaller than the node's key; every key in the right subtree is larger than the node's key.
+2. **Augmentation:** max_high equals the largest right endpoint of the node itself and its two subtrees.
 
-BST ordering giúp giới hạn các khoảng theo low; max_high giúp cắt tỉa theo high. Cả hai đều cần đúng để truy vấn hoạt động.
+BST ordering bounds intervals by low; max_high enables pruning by high. Both must be valid for queries to work.
 
-## 4. Vì sao max_high giúp cắt tỉa?
+## 4. Why does max_high enable pruning?
 
-Cho khoảng truy vấn đóng:
+Given a closed query interval:
 
 \[
 Q=[q_l,q_h].
 \]
 
-Nếu một cây con có:
+If a subtree has:
 
 \[
 max\_high<q_l,
 \]
 
-thì mọi khoảng trong cây con đều kết thúc trước đầu trái của Q. Không khoảng nào có thể giao với Q, vì vậy ta bỏ qua toàn bộ cây con.
+then every interval in the subtree ends before Q's left endpoint. No interval can intersect Q, so we skip the entire subtree.
 
-Đây là phép cắt tỉa quan trọng nhất:
+This is the most important pruning rule:
 
 ~~~text
-Nếu subtree.max_high < query.low:
-    bỏ qua subtree
+If subtree.max_high < query.low:
+    skip subtree
 ~~~
 
-Ngược lại, max_high >= q_l chỉ nói rằng có ít nhất một khoảng trong cây con kéo dài đủ xa. Nó chưa đảm bảo khoảng đó bắt đầu trước hoặc tại q_h. Ta vẫn cần kiểm tra low và khoảng cụ thể.
+Conversely, max_high >= q_l only says that at least one interval in the subtree extends far enough. It does not guarantee that this interval starts before or at q_h. We still need to check low and the specific interval.
 
-### Ví dụ
+### Example
 
-Truy vấn Q=[10,15].
+Query Q=[10,15].
 
-- Cây con A có max_high=8: bỏ qua, vì mọi khoảng kết thúc trước 10.
-- Cây con B có max_high=12: chưa thể bỏ qua; có thể tồn tại khoảng [7,12] giao với Q.
-- Nút có low=18: bản thân nút và mọi nút bên phải nó đều bắt đầu sau 15, nên không thể giao với Q.
+- Subtree A has max_high=8: skip, because all intervals end before 10.
+- Subtree B has max_high=12: cannot skip yet; there could be an interval [7,12] intersecting Q.
+- A node with low=18: the node itself and every node to its right start after 15, so none can intersect Q.
 
-max_high cắt tỉa theo đầu phải; thứ tự BST cắt tỉa theo đầu trái.
+max_high prunes by the right endpoint; BST ordering prunes by the left endpoint.
 
-## 5. Tìm một khoảng giao nhau
+## 5. Finding an intersecting interval
 
-Với cây BST tăng cường bằng max_high, ta có thể tìm một khoảng giao với Q bằng cách đi từ gốc:
+With a BST augmented by max_high, we can find an interval intersecting Q starting from the root:
 
 ~~~text
 find_any_overlap(node, Q):
-    while node tồn tại:
-        nếu node.interval giao Q:
+    while node exists:
+        if node.interval overlaps Q:
             return node.interval
 
-        nếu node.left tồn tại
-           và node.left.max_high >= Q.low:
+        if node.left exists
+           and node.left.max_high >= Q.low:
             node = node.left
-        ngược lại:
+        else:
             node = node.right
 
-    return không tìm thấy
+    return not found
 ~~~
 
-Với khoảng đóng, kiểm tra giao nhau:
+For closed intervals, overlap check:
 
 \[
-node.low\le q_h\quad\text{và}\quad q_l\le node.high.
+node.low\le q_h\quad\text{and}\quad q_l\le node.high.
 \]
 
-### Trực giác lựa chọn nhánh
+### Intuition behind branch selection
 
-Nếu cây trái có max_high < q_l, mọi khoảng trong cây trái kết thúc quá sớm. Ta biết chắc không có kết quả bên trái, nên đi phải.
+If the left subtree has max_high < q_l, all intervals in the left subtree end too early. We know for certain there is no answer on the left, so we go right.
 
-Nếu cây trái có max_high >= q_l, cây trái còn có khả năng chứa kết quả; ta ưu tiên đi trái. Do các khóa được sắp xếp theo low, nếu nút hiện tại đã bắt đầu sau q_h thì cây phải chắc chắn không có kết quả.
+If the left subtree has max_high >= q_l, the left subtree can still contain an answer; we prioritize going left. Because keys are ordered by low, if the current node already starts after q_h, the right subtree definitely has no answer.
 
-Có thể kiểm tra tính đúng của lựa chọn nhánh theo hai trường hợp khi nút hiện tại chưa giao Q:
+Correctness of branch selection can be verified in two cases when the current node does not overlap Q:
 
-- Nếu node.low > q_h, nút hiện tại và toàn bộ cây phải bắt đầu quá muộn. Chỉ cây trái còn có thể chứa kết quả.
-- Nếu node.low <= q_h, vì nút hiện tại không giao Q nên node.high < q_l. Nếu left.max_high < q_l thì mọi khoảng bên trái kết thúc quá sớm, do đó phải đi phải. Nếu left.max_high >= q_l, một khoảng đạt đầu phải đó nằm bên trái nên có low <= node.low <= q_h và high >= q_l; nó giao Q, vì vậy đi trái không bỏ sót kết quả.
+- If node.low > q_h, the current node and the entire right subtree start too late. Only the left subtree can still contain an answer.
+- If node.low <= q_h, since the current node does not overlap Q, we must have node.high < q_l. If left.max_high < q_l, all intervals on the left end too early, so we must go right. If left.max_high >= q_l, an interval achieving that right endpoint lies on the left, so it has low <= node.low <= q_h and high >= q_l; it overlaps Q, so going left does not miss an answer.
 
-Trong trường hợp đầu, nếu cây trái cũng có max_high < q_l thì không cây con nào có thể giao Q; việc đi phải cuối cùng sẽ kết thúc mà không tìm thấy khoảng.
+In the first case, if the left subtree also has max_high < q_l, then neither subtree can overlap Q; going right will eventually terminate without finding an interval.
 
-### Chi phí
+### Cost
 
-Nếu cây được cân bằng, chiều cao là O(log n). Mỗi bước chỉ kiểm tra khoảng hiện tại và đi xuống một nhánh:
+If the tree is balanced, height is O(log n). Each step only checks the current interval and descends one branch:
 
 \[
 T_{\text{any overlap}}=O(\log n).
 \]
 
-Đây là truy vấn tìm **một** khoảng giao nhau. Không được suy ra rằng liệt kê tất cả khoảng giao nhau cũng luôn O(log n).
+This is the query for finding **one** intersecting interval. Do not infer that listing all intersecting intervals is also always O(log n).
 
-## 6. Liệt kê tất cả khoảng giao nhau
+## 6. Listing all intersecting intervals
 
-Để trả về tất cả khoảng giao với Q, ta duyệt đệ quy có cắt tỉa:
+To return all intervals intersecting Q, we traverse recursively with pruning:
 
 ~~~text
 report(node, Q):
-    nếu node rỗng hoặc node.max_high < Q.low:
+    if node is empty or node.max_high < Q.low:
         return
 
     report(node.left, Q)
 
-    nếu node.low > Q.high:
+    if node.low > Q.high:
         return
 
-    nếu node.interval giao Q:
-        xuất node.interval
+    if node.interval overlaps Q:
+        output node.interval
 
     report(node.right, Q)
 ~~~
 
-Hai quy tắc cắt tỉa:
+Two pruning rules:
 
-1. node.max_high < Q.low: toàn bộ cây con kết thúc quá sớm.
-2. node.low > Q.high: nút hiện tại và toàn bộ cây phải bắt đầu quá muộn; chỉ cây trái còn có thể chứa kết quả.
+1. node.max_high < Q.low: the entire subtree ends too early.
+2. node.low > Q.high: the current node and the entire right subtree start too late; only the left subtree can still contain answers.
 
-### Ví dụ
+### Example
 
-Tập khoảng:
+Interval set:
 
 \[
 \{[1,4],[3,8],[6,10],[12,15],[18,22]\}.
 \]
 
-Truy vấn:
+Query:
 
 \[
 Q=[7,13].
 \]
 
-Các kết quả:
+Results:
 
-- [3,8] giao Q tại [7,8].
-- [6,10] giao Q tại [7,10].
-- [12,15] giao Q tại [12,13].
-- [1,4] và [18,22] không giao.
+- [3,8] intersects Q at [7,8].
+- [6,10] intersects Q at [7,10].
+- [12,15] intersects Q at [12,13].
+- [1,4] and [18,22] do not intersect.
 
-Kết quả trả về có thể được duyệt theo thứ tự low tăng dần nếu ta duyệt trái, nút, phải.
+Returned results can be visited in ascending low order if we traverse left, node, right.
 
-### Chi phí liệt kê
+### Listing cost
 
-Với cây AVL, mỗi cây con bị bỏ qua trong O(1) tại gốc của nó. Cách duyệt đơn giản này có cận bảo thủ:
+With an AVL tree, each skipped subtree is pruned in O(1) at its root. This simple traversal has a conservative bound of:
 
 \[
 O(\min(n,(k+1)\log n)),
 \]
 
-trong đó k là số khoảng được trả về. Cận này phản ánh các đường đi trong cây tới các kết quả và các nhánh biên bị cắt tỉa. Khi k lớn, không thể tránh chi phí ít nhất O(k) để xuất k kết quả.
+where k is the number of returned intervals. This bound reflects the paths in the tree to the results and the pruned boundary branches. When k is large, at least O(k) cost to output k results is unavoidable.
 
-Trực giác của cận: mỗi nút được thăm hoặc nằm trên đường tới một khoảng được báo cáo, hoặc nằm trên đường tìm ranh giới nơi low vượt query.high. AVL có chiều cao O(log n), nên hợp của k đường tới kết quả và đường ranh giới có tối đa O((k+1)log n) nút; tổng số nút cũng không vượt n.
+Intuition for the bound: each visited node lies either on a path to a reported interval or on the path locating the boundary where low exceeds query.high. AVL has height O(log n), so the union of k paths to results and the boundary path has at most O((k+1)log n) nodes; the total node count also never exceeds n.
 
-Stack đệ quy của cách duyệt này có độ sâu O(log n) nhờ AVL; danh sách kết quả cần O(k) bộ nhớ. Nếu chỉ cần kiểm tra có tồn tại kết quả hay không, dùng truy vấn any-overlap sẽ tiết kiệm hơn và có O(log n) thời gian.
+The recursion stack of this traversal has depth O(log n) thanks to AVL; the result list requires O(k) memory. If only checking whether any result exists, using the any-overlap query is more economical and takes O(log n) time.
 
-Có các cấu trúc interval tree chuyên biệt, chẳng hạn centered interval tree tĩnh, hỗ trợ báo cáo k kết quả trong O(log n+k) với mô hình và cách lưu phù hợp. Không nên gán cận O(log n+k) đó cho mọi augmented BST chỉ vì nó có trường max_high.
+There are specialized interval tree structures, such as static centered interval trees, that support reporting k results in O(log n+k) under the appropriate model and storage layout. Do not assign that O(log n+k) bound to every augmented BST merely because it has a max_high field.
 
-## 7. Chèn một khoảng
+## 7. Inserting an interval
 
-Khi chèn khoảng I=[low,high]:
+When inserting interval I=[low,high]:
 
-1. Kiểm tra low <= high.
-2. Dùng khóa (low, high, id) để tìm vị trí trong BST.
-3. Tạo nút mới tại vị trí lá.
-4. Đi ngược lên các tổ tiên, cập nhật height và max_high.
-5. Nếu dùng AVL, cân bằng lại cây bằng rotation khi cần.
+1. Check low <= high.
+2. Use key (low, high, id) to find the position in the BST.
+3. Create a new node at the leaf position.
+4. Walk back up to ancestors, updating height and max_high.
+5. If using AVL, rebalance the tree via rotations when needed.
 
-Sau khi cập nhật một nút x:
+After updating a node x:
 
 \[
 max\_high(x)=
 \max(x.high,\ max\_high(x.left),\ max\_high(x.right)).
 \]
 
-Nếu cây là AVL, đường từ nút mới lên gốc có O(log n) nút. Mỗi lần tính lại max_high tốn O(1), mỗi rotation cũng cập nhật metadata trong O(1). Vì vậy:
+If the tree is AVL, the path from the new node to the root has O(log n) nodes. Each recomputation of max_high takes O(1), and each rotation also updates metadata in O(1). Therefore:
 
 \[
 T_{\text{insert}}=O(\log n).
 \]
 
-Nếu có sẵn một tập khoảng tĩnh, có thể sắp xếp theo khóa rồi dựng cây cân bằng từ giữa mảng trong O(n) sau bước sắp xếp O(n log n); khi dựng từ dưới lên, tính height và max_high ngay sau khi tạo hai cây con.
+If given a static set of intervals upfront, we can sort them by key and build a balanced tree from the middle of the array in O(n) after the O(n log n) sort; when building bottom-up, compute height and max_high right after creating the two subtrees.
 
-### Chèn khoảng trùng nhau
+### Inserting duplicate intervals
 
-Hai khoảng có thể có cùng low và high. Nếu ứng dụng cần giữ từng bản ghi, hãy gắn ID riêng và dùng ID làm thành phần phân biệt khóa. Nếu chỉ cần lưu tập khoảng không trùng, hãy quy định rõ cách xử lý khi chèn một khoảng đã tồn tại.
+Two intervals can share the same low and high. If the application needs to keep every record, attach a distinct ID and use the ID as a key tie-breaker. If only a set of non-duplicate intervals is needed, clearly define how inserting an already-existing interval is handled.
 
-## 8. Xóa một khoảng
+## 8. Deleting an interval
 
-Xóa theo khóa BST (low, high, id):
+Delete by BST key (low, high, id):
 
-1. Tìm đúng nút cần xóa.
-2. Thực hiện xóa BST: nút lá, nút có một con hoặc nút có hai con.
-3. Với nút có hai con, thay bằng successor/predecessor theo quy tắc BST.
-4. Cập nhật height và max_high trên đường đi lên.
-5. Cân bằng lại AVL nếu cần.
+1. Locate the exact node to delete.
+2. Perform BST deletion: leaf node, one-child node, or two-child node.
+3. For a two-child node, replace with the successor/predecessor according to BST rules.
+4. Update height and max_high on the way back up.
+5. Rebalance AVL if needed.
 
-Điểm quan trọng: xóa một khoảng có đầu phải lớn nhất trong cây con có thể làm max_high giảm. Vì vậy không thể chỉ giảm giá trị cũ theo một công thức cố định; phải tính lại từ khoảng ở nút và metadata của hai cây con.
+Important point: deleting an interval with the largest right endpoint in a subtree can cause max_high to decrease. Therefore, you cannot simply decrement the old value by a fixed formula; it must be recomputed from the node's interval and the metadata of its two subtrees.
 
-Với cây AVL, đường tìm và cập nhật có O(log n) nút:
+With an AVL tree, the search and update path has O(log n) nodes:
 
 \[
 T_{\text{delete}}=O(\log n).
 \]
 
-Nếu không lưu ID hoặc khóa đủ phân biệt, xóa có thể loại nhầm một trong nhiều khoảng trùng nhau.
+If no ID or sufficiently distinguishing key is stored, deletion might remove the wrong copy among multiple identical intervals.
 
-## 9. Duy trì max_high khi xoay cây
+## 9. Maintaining max_high during tree rotations
 
-AVL rotation thay đổi cấu trúc cây con. Sau rotation, max_high ở các nút bị ảnh hưởng phải được tính lại theo cấu trúc mới.
+AVL rotations change subtree structure. After a rotation, max_high at affected nodes must be recomputed according to the new structure.
 
-Ví dụ xoay phải:
+Example right rotation:
 
 ~~~text
         y                       x
@@ -373,49 +373,49 @@ Ví dụ xoay phải:
     A   B                       B   C
 ~~~
 
-Thứ tự cập nhật:
+Update order:
 
-1. Nối lại các con trỏ.
-2. Tính lại metadata của y (nút đi xuống).
-3. Tính lại metadata của x (nút đi lên).
+1. Rewire the pointers.
+2. Recompute y's metadata (the node moving down).
+3. Recompute x's metadata (the node moving up).
 
-Với mỗi nút:
+For each node:
 
 \[
 max\_high=\max(high,\ left.max\_high,\ right.max\_high).
 \]
 
-Rotation trái đối xứng. Nếu cập nhật x trước y, x có thể đọc metadata cũ của cây con y và lưu giá trị sai.
+Left rotation is symmetric. If x is updated before y, x may read stale metadata from subtree y and store an incorrect value.
 
-### Vì sao chỉ cập nhật trên đường tìm kiếm là đủ?
+### Why is updating only along the search path sufficient?
 
-Insert/delete chỉ thay đổi một nhánh từ vị trí sửa tới gốc. Những cây con không nằm trên đường này giữ nguyên nội dung, nên max_high của chúng không đổi. Mỗi tổ tiên trên đường đi được tính lại từ giá trị của chính nó và hai cây con; sau mỗi rotation, các nút bị thay đổi cấu trúc được tính lại ngay.
+Insert/delete modifies only a single branch from the edit site to the root. Subtrees not on this path keep their contents unchanged, so their max_high does not change. Each ancestor along the path is recomputed from its own value and its two subtrees; after each rotation, structurally altered nodes are recomputed immediately.
 
-## 10. Độ phức tạp tổng hợp
+## 10. Summary of complexity
 
-Giả sử dùng AVL tree, mỗi nút lưu một khoảng và max_high:
+Assume an AVL tree where each node stores one interval and max_high:
 
-| Thao tác | Độ phức tạp |
+| Operation | Complexity |
 | --- | --- |
-| Tìm một khoảng giao nhau | O(log n) |
-| Chèn một khoảng | O(log n) |
-| Xóa một khoảng theo khóa | O(log n) |
-| Truy vấn điểm x | O(log n) để tìm một khoảng chứa x |
-| Liệt kê tất cả k khoảng giao nhau bằng cách cắt tỉa | O(min(n,(k+1) log n)) với cách duyệt đơn giản |
-| Duyệt toàn bộ khoảng theo thứ tự | O(n) |
-| Bộ nhớ | O(n) |
+| Find one intersecting interval | O(log n) |
+| Insert an interval | O(log n) |
+| Delete an interval by key | O(log n) |
+| Point query x | O(log n) to find one interval containing x |
+| List all k intersecting intervals via pruning | O(min(n,(k+1) log n)) with simple traversal |
+| Traverse all intervals in order | O(n) |
+| Memory | O(n) |
 
-Nếu thay AVL bằng BST không cân bằng, chiều cao h có thể lên tới n:
+If AVL is replaced with an unbalanced BST, height h can grow up to n:
 
 - Search any overlap: O(h), worst-case O(n).
 - Insert/delete: O(h), worst-case O(n).
-- Các truy vấn báo cáo cũng có thể phải thăm O(n) nút.
+- Reporting queries can also end up visiting O(n) nodes.
 
-max_high không tự cân bằng cây. Muốn giữ O(log n) cho thao tác cập nhật và truy vấn một kết quả, cần kết hợp augmentation với cây cân bằng như AVL hoặc red-black tree.
+max_high does not balance the tree on its own. To maintain O(log n) for updates and single-result queries, augmentation must be combined with a balanced tree like AVL or a red-black tree.
 
-## 11. Cài đặt Python: AVL interval tree
+## 11. Python implementation: AVL interval tree
 
-Ví dụ sau dùng khoảng đóng, endpoint có thể so sánh được và ID có thể so sánh được. Khóa (low, high, interval_id) cho phép lưu các khoảng trùng endpoint nhưng có ID khác nhau. Cây duy trì cả height và max_high.
+The following example uses closed intervals, comparable endpoints, and comparable IDs. The key (low, high, interval_id) allows storing intervals with identical endpoints as long as their IDs differ. The tree maintains both height and max_high.
 
 ~~~python
 class IntervalNode:
@@ -504,7 +504,7 @@ class IntervalTree:
 
     def insert(self, low, high, interval_id):
         if low > high:
-            raise ValueError("low phải nhỏ hơn hoặc bằng high")
+            raise ValueError("low must be less than or equal to high")
 
         key = (low, high, interval_id)
 
@@ -517,7 +517,7 @@ class IntervalTree:
             elif key > node.key:
                 node.right = add(node.right)
             else:
-                raise ValueError("khoảng với cùng khóa đã tồn tại")
+                raise ValueError("interval with the same key already exists")
 
             return self._rebalance(node)
 
@@ -533,7 +533,7 @@ class IntervalTree:
 
     def find_any_overlap(self, query_low, query_high):
         if query_low > query_high:
-            raise ValueError("query_low phải <= query_high")
+            raise ValueError("query_low must be <= query_high")
 
         node = self.root
         while node is not None:
@@ -552,7 +552,7 @@ class IntervalTree:
 
     def all_overlaps(self, query_low, query_high):
         if query_low > query_high:
-            raise ValueError("query_low phải <= query_high")
+            raise ValueError("query_low must be <= query_high")
 
         result = []
 
@@ -562,7 +562,7 @@ class IntervalTree:
 
             visit(node.left)
 
-            # Mọi khóa ở cây phải có low >= node.low.
+            # Every key in the right subtree has low >= node.low.
             if node.low > query_high:
                 return
 
@@ -658,152 +658,152 @@ assert tree.all_overlaps(7, 13) == [
 ]
 ~~~
 
-### Cách đọc mã
+### How to read the code
 
-- height duy trì cân bằng AVL; max_high duy trì thông tin đầu phải lớn nhất.
-- _refresh() cập nhật cả hai metadata từ nút và hai cây con.
-- Mỗi rotation gọi _refresh() cho nút đi xuống trước, rồi nút đi lên.
-- find_any_overlap() chỉ đi theo một nhánh, dùng left.max_high để quyết định có thể bỏ qua cây trái hay không.
-- all_overlaps() duyệt có cắt tỉa và trả kết quả theo thứ tự khóa.
-- delete() xóa đúng khóa (low, high, id) rồi tính lại metadata khi đi ngược lên.
-- Ví dụ cho phép nhiều khoảng cùng endpoint nếu ID khác nhau; khóa trùng hoàn toàn bị từ chối.
+- height maintains AVL balance; max_high maintains the largest right endpoint.
+- _refresh() updates both metadata fields from the node and its two subtrees.
+- Each rotation calls _refresh() for the downward node first, then the upward node.
+- find_any_overlap() follows only one branch, using left.max_high to decide whether the left subtree can be skipped.
+- all_overlaps() traverses with pruning and returns results in key order.
+- delete() removes the exact key (low, high, id) and recomputes metadata on the way back up.
+- The example allows multiple intervals with identical endpoints if their IDs differ; exact duplicate keys are rejected.
 
-Mã minh họa giả định endpoint và ID có thứ tự so sánh nhất quán. Trong một ứng dụng thực tế, nên định nghĩa kiểu ID, chính sách trùng khoảng và cách xử lý endpoint ngay từ đầu.
+The sample code assumes endpoints and IDs have a consistent comparison order. In a real application, the ID type, interval duplicate policy, and endpoint handling should be defined from the outset.
 
-## 12. Kiểm tra bất biến của cây
+## 12. Validating tree invariants
 
-Khi debug interval tree, cần kiểm tra cả cấu trúc BST, cân bằng AVL và augmentation.
+When debugging an interval tree, you must check BST structure, AVL balance, and augmentation.
 
-Với mỗi nút x:
+For each node x:
 
-1. Mọi khóa trong cây trái nhỏ hơn x.key.
-2. Mọi khóa trong cây phải lớn hơn x.key.
+1. Every key in the left subtree is smaller than x.key.
+2. Every key in the right subtree is larger than x.key.
 3. height(x) = 1 + max(height(left), height(right)).
 4. abs(height(left) - height(right)) <= 1.
-5. max_high(x) = max(x.high, left.max_high, right.max_high) với cây con rỗng được bỏ qua.
-6. Số nút đếm được bằng size.
+5. max_high(x) = max(x.high, left.max_high, right.max_high) with empty subtrees omitted.
+6. The counted number of nodes equals size.
 
-Nếu BST ordering đúng nhưng max_high sai, truy vấn có thể bỏ qua cây con chứa kết quả. Nếu max_high đúng nhưng BST ordering sai, quy tắc cắt tỉa theo low có thể loại nhầm nhánh.
+If BST ordering is valid but max_high is wrong, queries may skip subtrees containing results. If max_high is valid but BST ordering is broken, the low-based pruning rule may discard the wrong branch.
 
-### Một kiểm tra tay
+### A manual check
 
-Giả sử cây con có các khoảng:
+Suppose a subtree has the intervals:
 
 \[
 [2,5],\ [4,20],\ [7,9].
 \]
 
-Đầu phải lớn nhất là 20, nên max_high của gốc cây con phải bằng 20. Nếu xóa [4,20], giá trị mới phải là 9, không được giữ 20.
+The largest right endpoint is 20, so the subtree root's max_high must equal 20. If [4,20] is deleted, the new value must be 9, not kept as 20.
 
-## 13. Interval tree và các cấu trúc liên quan
+## 13. Interval trees and related structures
 
-Tên “interval tree” được dùng cho một số biến thể khác nhau. Cần chọn đúng biến thể theo workload.
+The name “interval tree” is used for several distinct variants. Choose the right variant for the workload.
 
-| Cấu trúc | Cách tổ chức | Trường hợp phù hợp |
+| Structure | Organization | Suitable use cases |
 | --- | --- | --- |
-| Augmented interval search tree | BST cân bằng theo low, mỗi nút lưu max_high | Insert/delete động và tìm một khoảng giao nhau |
-| Centered interval tree | Chọn tâm, lưu khoảng cắt tâm và đệ quy hai phía | Tập khoảng tĩnh, báo cáo các khoảng giao truy vấn |
-| Segment tree | Phân rã miền tọa độ thành các đoạn chuẩn | Truy vấn điểm/đoạn và aggregate hoặc lưu khoảng theo miền |
-| Interval skip list | Danh sách nhiều tầng với cấu trúc lưu khoảng | Một số workload động cần kỳ vọng tốt |
-| Quét danh sách đã sắp xếp | Sắp theo low rồi lọc | Dữ liệu nhỏ hoặc ít truy vấn |
+| Augmented interval search tree | Balanced BST by low, each node stores max_high | Dynamic insert/delete and finding an intersecting interval |
+| Centered interval tree | Choose center, store center-crossing intervals and recurse on both sides | Static interval sets, reporting intersecting intervals |
+| Segment tree | Decompose coordinate domain into canonical segments | Point/range queries and aggregates or domain-based interval storage |
+| Interval skip list | Multi-level list with interval storage structures | Certain dynamic workloads needing good expected bounds |
+| Scanning a sorted list | Sort by low then filter | Small data or infrequent queries |
 
-### Interval tree không đồng nghĩa segment tree
+### Interval tree is not synonymous with segment tree
 
-Augmented interval tree lưu mỗi khoảng tại một nút và dùng max_high để cắt tỉa cây tìm kiếm. Segment tree phân rã miền tọa độ; một khoảng có thể được ánh xạ vào nhiều nút chuẩn của cây. Hai cấu trúc giải quyết các bài toán liên quan nhưng cách lưu, bộ nhớ và chi phí truy vấn khác nhau.
+An augmented interval tree stores each interval at a single node and uses max_high to prune the search tree. A segment tree decomposes the coordinate domain; a single interval may be mapped to multiple canonical tree nodes. Both structures solve related problems, but their storage, memory, and query costs differ.
 
-### Khi cần báo cáo nhiều kết quả nhanh
+### When fast reporting of many results is needed
 
-Nếu ứng dụng chủ yếu thực hiện all-overlaps query trên dữ liệu tĩnh, centered interval tree có thể phù hợp hơn. Nếu cần insert/delete thường xuyên, augmented balanced BST thường thuận tiện hơn. Nếu cần truy vấn theo tọa độ rời rạc hoặc aggregate trên đoạn, segment tree có thể là lựa chọn đúng hơn.
+If the application primarily runs all-overlaps queries on static data, a centered interval tree may be more suitable. If frequent inserts/deletes are needed, an augmented balanced BST is usually more convenient. If discrete-coordinate queries or range aggregates are needed, a segment tree may be the right choice.
 
-## 14. Lỗi thường gặp
+## 14. Common mistakes
 
-| Lỗi | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Chỉ sắp xếp theo low mà không lưu max_high | Phải quét nhiều nút để biết cây con có thể giao hay không | Duy trì max_high cho từng cây con |
-| Cập nhật max_high khi insert nhưng quên delete | Giá trị cũ quá lớn hoặc quá nhỏ làm cắt tỉa sai | Tính lại từ nút và hai cây con sau mọi thay đổi |
-| Xoay cây nhưng không refresh metadata | Cây vẫn có thể đúng BST/AVL nhưng truy vấn interval sai | Refresh nút đi xuống trước, nút đi lên sau |
-| Dùng điều kiện đầu mút sai | Bỏ sót giao tại endpoint hoặc báo giao giả | Chốt closed/half-open semantics |
-| Cho rằng max_high >= query.low đủ để kết luận có giao | Có thể có khoảng bắt đầu sau query.high | Kiểm tra cả low và high của khoảng |
-| Nhầm tìm một khoảng với liệt kê tất cả | Đưa ra cận O(log n) sai cho mọi kết quả | Phân tích riêng any-overlap và all-overlaps |
-| Gán O(log n) cho BST không cân bằng | Cây có thể suy biến thành danh sách | Dùng AVL/red-black tree nếu cần O(log n) |
-| Không dùng ID khi các khoảng trùng nhau | Không thể phân biệt bản ghi khi xóa | Dùng khóa có thành phần ID duy nhất |
-| Dùng max_high để thay cho cân bằng cây | Đường đi vẫn có thể dài O(n) | Augmentation và balancing giải quyết hai vấn đề riêng |
-| Nhầm interval tree với segment tree | Chọn sai cách lưu và độ phức tạp | Xác định truy vấn là overlap, point-stabbing hay range aggregate |
+| Sorting only by low without storing max_high | Must scan many nodes to know if a subtree can overlap | Maintain max_high for every subtree |
+| Updating max_high on insert but forgetting delete | Stale values too large or small cause wrong pruning | Recompute from node and two subtrees after every change |
+| Rotating tree without refreshing metadata | Tree may pass BST/AVL checks yet interval queries fail | Refresh downward node first, upward node second |
+| Using wrong endpoint conditions | Misses endpoint overlaps or reports false overlaps | Fix closed/half-open semantics |
+| Assuming max_high >= query.low suffices for overlap | An interval might start after query.high | Check both low and high of the interval |
+| Confusing finding one interval with listing all | Gives wrong O(log n) bound for all results | Analyze any-overlap and all-overlaps separately |
+| Claiming O(log n) for an unbalanced BST | Tree can degenerate into a list | Use AVL/red-black tree if O(log n) is needed |
+| Not using an ID when intervals overlap identically | Cannot distinguish records on deletion | Use a key with a unique ID component |
+| Using max_high as a substitute for tree balancing | Paths can still be O(n) long | Augmentation and balancing solve two separate problems |
+| Confusing interval trees with segment trees | Choosing wrong storage layout and complexity | Identify whether query is overlap, point-stabbing, or range aggregate |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-check exercises
 
-### Bài 1 — Kiểm tra giao nhau
+### Exercise 1 — Checking intersection
 
-Hai khoảng đóng [2,6] và [6,9] có giao nhau không?
+Do the two closed intervals [2,6] and [6,9] intersect?
 
-**Đáp án:** Có. Chúng giao nhau tại điểm 6.
+**Answer:** Yes. They intersect at point 6.
 
-### Bài 2 — Khoảng không giao
+### Exercise 2 — Non-intersecting intervals
 
-Hai khoảng [1,3] và [4,8] có giao nhau không? Điều kiện nào cho biết điều đó?
+Do [1,3] and [4,8] intersect? Which condition shows this?
 
-**Đáp án:** Không. Khoảng thứ nhất kết thúc trước khi khoảng thứ hai bắt đầu: 3 < 4.
+**Answer:** No. The first interval ends before the second starts: 3 < 4.
 
-### Bài 3 — Điều kiện overlap
+### Exercise 3 — Overlap condition
 
-Viết điều kiện để hai khoảng đóng [a_l,a_h] và [b_l,b_h] giao nhau.
+Write the condition for two closed intervals [a_l,a_h] and [b_l,b_h] to intersect.
 
-**Đáp án:** \(a_l\le b_h\) và \(b_l\le a_h\).
+**Answer:** \(a_l\le b_h\) and \(b_l\le a_h\).
 
-### Bài 4 — Tính max_high
+### Exercise 4 — Computing max_high
 
-Một cây con chứa [1,5], [3,12], [8,10]. max_high của cây con là bao nhiêu?
+A subtree contains [1,5], [3,12], [8,10]. What is the subtree's max_high?
 
-**Đáp án:** 12.
+**Answer:** 12.
 
-### Bài 5 — Cắt tỉa cây con
+### Exercise 5 — Subtree pruning
 
-Truy vấn Q=[10,15]. Một cây con có max_high=7. Có cần duyệt cây con đó không?
+Query Q=[10,15]. A subtree has max_high=7. Do we need to traverse that subtree?
 
-**Đáp án:** Không. Mọi khoảng trong cây con kết thúc trước 10 nên không thể giao Q.
+**Answer:** No. Every interval in the subtree ends before 10 and thus cannot intersect Q.
 
-### Bài 6 — Giới hạn của max_high
+### Exercise 6 — Limitation of max_high
 
-Truy vấn Q=[10,15], cây con có max_high=20. Có thể kết luận chắc chắn có khoảng giao nhau không?
+Query Q=[10,15], subtree has max_high=20. Can we conclude with certainty that an intersecting interval exists?
 
-**Đáp án:** Không. Khoảng đạt high=20 có thể bắt đầu sau 15. max_high chỉ cho biết cây con chưa thể bị loại theo đầu phải.
+**Answer:** No. The interval reaching high=20 could start after 15. max_high only tells us the subtree cannot yet be eliminated by its right endpoint.
 
-### Bài 7 — Chèn khoảng
+### Exercise 7 — Inserting an interval
 
-Khi chèn [4,18] vào cây, một tổ tiên có max_high=12 và hai cây con có max lần lượt 18 và 9. Giá trị mới của max_high tại tổ tiên là bao nhiêu?
+When inserting [4,18] into the tree, an ancestor had max_high=12 and its two subtrees have maxes 18 and 9 respectively. What is the new value of max_high at the ancestor?
 
-**Đáp án:** 18, là giá trị lớn nhất giữa high của nút và max_high của hai cây con.
+**Answer:** 18, the maximum of the node's high and the max_high of both subtrees.
 
-### Bài 8 — Xóa khoảng lớn nhất
+### Exercise 8 — Deleting the largest interval
 
-Một cây con có max_high=100 do khoảng [20,100] tạo ra. Sau khi xóa khoảng đó, có thể giữ nguyên max_high=100 không?
+A subtree has max_high=100 caused by interval [20,100]. After deleting that interval, can max_high=100 be kept?
 
-**Đáp án:** Không, phải tính lại từ nút và hai cây con. Nếu không còn khoảng nào kết thúc ở 100, max_high phải giảm.
+**Answer:** No, it must be recomputed from the node and its two subtrees. If no remaining interval ends at 100, max_high must decrease.
 
-### Bài 9 — Cập nhật rotation
+### Exercise 9 — Rotation update
 
-Sau một phép xoay phải, nên refresh metadata của nút nào trước?
+After a right rotation, which node's metadata should be refreshed first?
 
-**Đáp án:** Nút đi xuống trước, sau đó nút đi lên, vì nút đi lên phụ thuộc metadata mới của cây con vừa thay đổi.
+**Answer:** The downward node first, then the upward node, because the upward node depends on the newly updated metadata of the changed subtree.
 
-### Bài 10 — Độ phức tạp
+### Exercise 10 — Complexity
 
-Với AVL interval tree có n khoảng, tìm một khoảng giao nhau tốn bao nhiêu thời gian?
+For an AVL interval tree with n intervals, how much time does finding one intersecting interval take?
 
-**Đáp án:** O(log n), vì mỗi bước đi xuống một nhánh và chiều cao AVL là O(log n).
+**Answer:** O(log n), because each step descends one branch and AVL height is O(log n).
 
-### Bài 11 — All-overlaps
+### Exercise 11 — All-overlaps
 
-Nếu truy vấn trả về k khoảng giao nhau, có thể luôn khẳng định cách duyệt augmented BST đơn giản tốn O(log n+k) không?
+If a query returns k intersecting intervals, can we always claim the simple augmented BST traversal takes O(log n+k)?
 
-**Đáp án:** Không. Cách duyệt max_high đơn giản có cận bảo thủ O(min(n,(k+1)log n)); các cấu trúc centered interval tree chuyên biệt có thể đạt O(log n+k).
+**Answer:** No. Simple max_high traversal has a conservative bound of O(min(n,(k+1)log n)); specialized centered interval tree structures can achieve O(log n+k).
 
-### Bài 12 — Chọn cấu trúc
+### Exercise 12 — Choosing a structure
 
-Ứng dụng có nhiều insert/delete khoảng và thường xuyên hỏi một khoảng bất kỳ giao với Q. Cấu trúc nào phù hợp?
+An application performs many interval inserts/deletes and frequently asks for any interval intersecting Q. Which structure is appropriate?
 
-**Đáp án:** Augmented balanced interval search tree, chẳng hạn AVL với max_high, vì cập nhật và truy vấn một overlap đều O(log n).
+**Answer:** An augmented balanced interval search tree, such as AVL with max_high, because updates and single-overlap queries are both O(log n).
 
 ---
 
-**Ghi nhớ:** Với khoảng đóng, hai khoảng [a_l,a_h] và [b_l,b_h] giao nhau khi \(a_l\le b_h\) và \(b_l\le a_h\). Augmented interval tree sắp xếp theo low và lưu max_high cho mỗi cây con; nếu max_high < query.low, có thể bỏ qua toàn bộ cây con. Kết hợp với AVL hoặc red-black tree, tìm một khoảng giao nhau, insert và delete có O(log n). Khi liệt kê tất cả kết quả, phải tính cả chi phí duyệt; cách augmented BST đơn giản có cận bảo thủ O(min(n,(k+1)log n)). Luôn cập nhật max_high sau insert, delete và rotation, đồng thời xác định rõ quy ước đầu mút.
+**Key takeaway:** With closed intervals, two intervals [a_l,a_h] and [b_l,b_h] intersect when \(a_l\le b_h\) and \(b_l\le a_h\). An augmented interval tree sorts by low and stores max_high for every subtree; if max_high < query.low, the entire subtree can be skipped. Combined with an AVL or red-black tree, finding one intersecting interval, inserting, and deleting take O(log n). When listing all results, traversal cost must be accounted for; the simple augmented BST approach has a conservative bound of O(min(n,(k+1)log n)). Always update max_high after insertion, deletion, and rotation, and clearly establish endpoint conventions.

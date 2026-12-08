@@ -1,18 +1,18 @@
-# Tránh hệ thống nguyên khối phân tán với phụ thuộc gọi chéo dày đặc
+# Avoiding a Distributed Monolith with Dense Cross-Calling Dependencies
 
-Một hệ thống có nhiều service chưa chắc đã có kiến trúc phân tán tốt. Nếu một thao tác nghiệp vụ đơn giản phải gọi tuần tự qua nhiều service, các service cùng đọc ghi một database, thay đổi của một context buộc nhiều context khác phải sửa theo, hoặc toàn bộ hệ thống phải triển khai cùng lúc, kiến trúc đó có thể đã trở thành **distributed monolith** — hệ thống nguyên khối được chia thành nhiều tiến trình.
+A system having many services does not guarantee a good distributed architecture. If a simple business operation must sequentially call across many services, if services read and write the same database, if a change in one context forces many others to change, or if the entire system must deploy together, that architecture may have become a **distributed monolith** — a monolithic system split across multiple processes.
 
-Trong Domain-Driven Design (DDD), ranh giới Bounded Context giúp xác định nơi một mô hình và ngôn ngữ nghiệp vụ có ý nghĩa. Nhưng tách code thành service theo tên module hoặc theo bảng database không tự tạo ra ranh giới độc lập. Một ranh giới chỉ có giá trị khi nó giữ được quyền sở hữu mô hình, dữ liệu, quy tắc và quyết định triển khai trong một phạm vi rõ ràng.
+In Domain-Driven Design (DDD), Bounded Context boundaries identify where a domain model and business language have consistent meaning. Yet splitting code into services named after modules or database tables does not automatically create independent boundaries. A boundary only has value when it preserves ownership of models, data, rules, and deployment decisions within a clear scope.
 
-Bài học này giải thích cách nhận diện phụ thuộc gọi chéo dày đặc, tìm nguyên nhân trong thiết kế domain và integration, chọn ranh giới phù hợp, giảm giao tiếp đồng bộ không cần thiết và tiến hóa hệ thống theo hướng có thể thay đổi từng phần.
+This lesson explains how to recognize dense cross-calling dependencies, trace their causes in domain and integration design, choose appropriate boundaries, reduce unnecessary synchronous communication, and evolve a system so parts can change independently.
 
-## 1. Distributed Monolith là gì?
+## 1. What is a Distributed Monolith?
 
-Distributed Monolith là một hệ thống được triển khai thành nhiều service hoặc process nhưng vẫn phụ thuộc chặt chẽ như một ứng dụng nguyên khối.
+A Distributed Monolith is a system deployed as multiple services or processes that remain tightly coupled like a monolithic application.
 
-Các service có thể chạy trên nhiều máy, dùng container riêng và có endpoint riêng. Tuy nhiên, một thay đổi hoặc sự cố ở một service dễ buộc nhiều service khác phải thay đổi, triển khai hoặc ngừng hoạt động theo.
+Services may run on different machines, use separate containers, and expose separate endpoints. Nevertheless, a change or outage in one service easily forces many other services to change, redeploy, or go down with it.
 
-Ví dụ, một yêu cầu xác nhận đơn hàng phải đi qua chuỗi:
+For example, an order confirmation request passes through a chain:
 
     API Gateway
         |
@@ -34,96 +34,96 @@ Ví dụ, một yêu cầu xác nhận đơn hàng phải đi qua chuỗi:
         v
     Billing Service
 
-Nếu mỗi bước đều là synchronous request và bước sau phải đợi bước trước, một thao tác của Order phụ thuộc vào thời gian phản hồi và availability của tất cả service trong chuỗi. Nếu Shipping chỉ cần nhận thông tin đơn sau khi đơn đã được xác nhận, việc gọi Shipping đồng bộ ngay trong request có thể tạo coupling không cần thiết.
+If every step is a synchronous request and each step must wait for the previous one, an Order operation depends on the response time and availability of every service in the chain. If Shipping only needs order information after the order is confirmed, calling Shipping synchronously inside the request can create unnecessary coupling.
 
-Một hệ thống như vậy mang chi phí vận hành của microservices nhưng vẫn giữ coupling và phạm vi lỗi của monolith.
+Such a system carries the operational overhead of microservices while retaining the coupling and failure blast radius of a monolith.
 
-### Phân biệt các khái niệm
+### Distinguishing concepts
 
-| Kiểu kiến trúc | Đặc điểm chính | Rủi ro thường gặp |
+| Architecture style | Key characteristics | Common risks |
 |---|---|---|
-| Monolith có module rõ | Một deployment unit, module có ranh giới nội bộ | Module có thể dần phụ thuộc chéo nếu không kiểm soát |
-| Modular Monolith | Một deployment unit nhưng module có ownership và API nội bộ rõ | Cần kỷ luật kiến trúc để giữ ranh giới |
-| Microservices | Nhiều deployment unit, mỗi service có trách nhiệm và dữ liệu riêng | Chi phí vận hành, giao tiếp và consistency |
-| Distributed Monolith | Nhiều deployment unit nhưng phụ thuộc dày đặc và phải thay đổi cùng nhau | Latency, cascading failure, release coupling và khó kiểm thử |
+| Well-modularized Monolith | Single deployment unit, modules with internal boundaries | Modules may gradually cross-depend without enforcement |
+| Modular Monolith | Single deployment unit, explicit module ownership and internal APIs | Requires architectural discipline to preserve boundaries |
+| Microservices | Multiple deployment units, each owning distinct responsibilities and data | Operational, communication, and consistency overhead |
+| Distributed Monolith | Multiple deployment units tightly coupled and forced to change together | Latency, cascading failures, release coupling, hard testing |
 
-Distributed monolith không phải một công nghệ cụ thể. Nó là kết quả của những ranh giới và quan hệ phụ thuộc không phù hợp.
+A distributed monolith is not a specific technology. It is the result of misplaced boundaries and dependency relationships.
 
-## 2. Dấu hiệu nhận biết phụ thuộc gọi chéo dày đặc
+## 2. Signs of dense cross-calling dependencies
 
-Không nên kết luận một hệ thống là distributed monolith chỉ vì có nhiều lời gọi HTTP. Cần nhìn vào mức độ phụ thuộc về thay đổi, dữ liệu, runtime và vận hành.
+Do not conclude a system is a distributed monolith merely because it makes many HTTP calls. Look at coupling across change, data, runtime, and operations.
 
-Một số dấu hiệu đáng chú ý:
+Notable signs include:
 
-- Một request nghiệp vụ thường gọi tuần tự qua nhiều service.
-- Một service không thể hoàn thành use case nếu một nhóm service khác tạm thời không sẵn sàng, dù nghiệp vụ không thực sự cần chúng ngay lúc đó.
-- Các service thường xuyên gọi ngược lại nhau.
-- Một thay đổi schema hoặc field của service này buộc nhiều consumer phải sửa cùng lúc.
-- Nhiều service cùng đọc hoặc ghi một database/schema.
-- Các service dùng chung domain entity hoặc thư viện chứa business rules mutable.
-- Một service không thể triển khai độc lập vì phải chờ các service khác cùng release.
-- Một sự cố nhỏ tạo ra chuỗi timeout và retry lan rộng.
-- Test end-to-end cần khởi động gần như toàn bộ hệ thống mới chạy được.
-- Đội ngũ không thể chỉ ra service nào sở hữu một quyết định hoặc dữ liệu nghiệp vụ cụ thể.
+- A single business request routinely calls sequentially across many services.
+- A service cannot complete a use case if a group of other services is temporarily unavailable, even when the business does not strictly need them right then.
+- Services frequently call back into one another.
+- A schema or field change in one service forces multiple consumers to edit code at the same time.
+- Multiple services read or write the same database/schema.
+- Services share domain entities or libraries containing mutable business rules.
+- A service cannot deploy independently because it must wait for other services to release together.
+- A minor fault triggers cascading timeouts and retry storms.
+- End-to-end tests require booting nearly the entire system to run.
+- Teams cannot point to which service owns a specific business decision or piece of data.
 
-### Dấu hiệu từ quy trình phát hành
+### Signs from the release process
 
-Nếu thay đổi một field response của Pricing khiến Order, Checkout, Promotion, Invoice và Reporting phải phát hành cùng đợt, contract giữa các context có thể đang quá chặt.
+If changing one response field in Pricing forces Order, Checkout, Promotion, Invoice, and Reporting to release in the same batch, contracts between contexts may be too tight.
 
-Nếu tất cả service đều phải nâng version đồng thời vì dùng chung một domain library, mô hình nội bộ đã bị chia sẻ qua ranh giới deployment.
+If all services must upgrade versions simultaneously because they share a domain library, internal models are being shared across deployment boundaries.
 
-### Dấu hiệu từ sự cố vận hành
+### Signs from operational incidents
 
-Nếu Customer Service chậm khiến Order chậm, điều đó có thể hợp lý khi Order cần xác thực một quyết định của Customer. Nhưng nếu một trang báo cáo Order cũng bị treo chỉ vì Customer Service không sẵn sàng, có thể reporting đang phụ thuộc runtime vào dữ liệu mà nó nên sở hữu dưới dạng projection.
+If Customer Service being slow slows down Order, that may make sense when Order needs to validate a Customer decision. Yet if an Order reporting page also hangs just because Customer Service is unavailable, reporting may have a runtime dependency on data it should own as a projection.
 
-Cần xem từng dependency theo use case và hậu quả nghiệp vụ, không áp dụng một quy tắc chung cho mọi lời gọi.
+Evaluate each dependency by use case and business consequence rather than applying one blanket rule to every call.
 
-## 3. Phân biệt coupling cần thiết và coupling không cần thiết
+## 3. Distinguishing necessary coupling from unnecessary coupling
 
-Một hệ thống nghiệp vụ luôn có quan hệ giữa các khái niệm. Không thể và cũng không cần loại bỏ mọi dependency.
+A business system always has relationships between concepts. You cannot and should not eliminate all dependencies.
 
-Ví dụ:
+For example:
 
-- Order cần xác nhận giá trước khi chốt giao dịch.
-- Inventory cần quyết định có thể giữ hàng hay không.
-- Billing cần biết khoản phải thu đã được xác lập.
-- Shipping cần biết địa chỉ giao hàng đã được xác nhận.
+- Order needs price confirmation before finalizing a transaction.
+- Inventory must decide whether stock can be reserved.
+- Billing needs to know receivables have been established.
+- Shipping needs to know the delivery address has been confirmed.
 
-Đó là các quan hệ nghiệp vụ có thật. Câu hỏi là context nào đưa ra quyết định, khi nào quyết định phải được xác nhận, và context khác cần biết kết quả bằng cách nào.
+These are real business relationships. The question is which context makes the decision, when the decision must be confirmed, and how other contexts learn the result.
 
-### Coupling cần thiết
+### Necessary coupling
 
-Coupling có thể chấp nhận khi:
+Coupling can be acceptable when:
 
-- Một use case cần quyết định hiện tại từ context sở hữu.
-- Một invariant cần được bảo vệ tại nguồn có thẩm quyền.
-- Một command yêu cầu một context khác thực hiện hành vi.
-- Hai context có quan hệ nghiệp vụ rõ và contract ổn định.
-- Độ trễ và khả năng phụ thuộc đã được chấp nhận trong SLA của use case.
+- A use case needs a current decision from the owning context.
+- An invariant must be protected at the authoritative source.
+- A command asks another context to perform behavior.
+- Two contexts have a clear business relationship and stable contract.
+- Latency and dependency availability fit within the use case's SLA.
 
-### Coupling không cần thiết
+### Unnecessary coupling
 
-Coupling thường có thể giảm khi:
+Coupling can usually be reduced when:
 
-- Consumer gọi service khác chỉ để lấy field hiển thị.
-- Một request truy vấn tuần tự nhiều context dù dữ liệu có thể được materialize.
-- Một context đọc trực tiếp bảng của context khác.
-- Consumer phụ thuộc vào class, enum hoặc persistence schema nội bộ của provider.
-- Mỗi thay đổi nhỏ đều yêu cầu đồng bộ release.
-- Một event hoặc snapshot có thể đáp ứng nhu cầu nhưng hệ thống vẫn gọi API theo từng dòng dữ liệu.
+- A consumer calls another service just to fetch display fields.
+- A request queries multiple contexts sequentially when data could be materialized.
+- One context reads another context's tables directly.
+- Consumers depend on the provider's internal classes, enums, or persistence schemas.
+- Every small change requires synchronized releases.
+- An event or snapshot could meet the need, yet the system calls an API row by row.
 
-Mục tiêu không phải là xóa mọi giao tiếp, mà là chỉ giữ những dependency có ý nghĩa và làm rõ mức cam kết của chúng.
+The goal is not to erase all communication, but to keep only meaningful dependencies and make their commitments explicit.
 
-## 4. Đo độ dày của dependency bằng call graph
+## 4. Measuring dependency density with a call graph
 
-Một cách hữu ích để hiểu coupling là vẽ đồ thị lời gọi giữa service.
+A useful way to understand coupling is drawing the call graph between services.
 
-- Node biểu diễn service hoặc bounded context.
-- Directed edge biểu diễn một lời gọi hoặc phụ thuộc.
-- Edge có thể được gắn nhãn synchronous, asynchronous, read hoặc command.
-- Edge có thể ghi tần suất, latency, timeout và mức độ quan trọng.
+- Nodes represent services or bounded contexts.
+- Directed edges represent a call or dependency.
+- Edges can be labeled synchronous, asynchronous, read, or command.
+- Edges can record frequency, latency, timeouts, and criticality.
 
-Ví dụ một call graph nhiều đường chéo:
+Example of a call graph with many cross-links:
 
     Order ------> Customer
       |  \          |
@@ -137,66 +137,66 @@ Ví dụ một call graph nhiều đường chéo:
        |              v
        +------------ Order
 
-Các vòng gọi và đường phụ thuộc ngược khiến việc thay đổi hoặc xử lý sự cố khó dự đoán.
+Call cycles and reverse dependency paths make changes and incident handling unpredictable.
 
-### Những chỉ số nên quan sát
+### Metrics worth observing
 
-| Chỉ số | Ý nghĩa | Câu hỏi thiết kế |
+| Metric | Meaning | Design question |
 |---|---|---|
-| Số dependency trực tiếp | Một service phụ thuộc bao nhiêu service khác? | Có quá nhiều trách nhiệm bên ngoài không? |
-| Fan-out | Một request tạo bao nhiêu lời gọi downstream? | Có thể gom hoặc materialize dữ liệu không? |
-| Call depth | Chuỗi lời gọi dài bao nhiêu tầng? | Có thể bỏ bước đồng bộ không cần thiết không? |
-| Synchronous critical path | Bao nhiêu lời gọi nằm trên đường phản hồi? | Có thể chuyển một phần sang async không? |
-| Cross-context cycle | Có vòng dependency giữa context không? | Ownership hoặc integration direction có sai không? |
-| Change coupling | Một thay đổi ảnh hưởng bao nhiêu service? | Contract có ổn định và độc lập không? |
-| Release coupling | Bao nhiêu service phải triển khai cùng lúc? | Có đang chia sẻ implementation thay vì contract không? |
+| Direct dependencies | How many other services does one service depend on? | Does it hold too many external responsibilities? |
+| Fan-out | How many downstream calls does one request trigger? | Can data be batched or materialized? |
+| Call depth | How many tiers deep is the call chain? | Can unnecessary synchronous steps be removed? |
+| Synchronous critical path | How many calls sit on the response path? | Can part of it move to async? |
+| Cross-context cycles | Are there dependency cycles between contexts? | Is ownership or integration direction wrong? |
+| Change coupling | How many services does one change affect? | Are contracts stable and independent? |
+| Release coupling | How many services must deploy together? | Are implementations shared instead of contracts? |
 
-Không có ngưỡng số lượng service hoặc call depth phù hợp cho mọi hệ thống. Các chỉ số giúp tìm nơi cần điều tra; quyết định cuối cùng phải dựa trên use case, latency budget, failure semantics và ownership.
+No single threshold for service count or call depth fits every system. Metrics point out where to investigate; final decisions must rest on use cases, latency budgets, failure semantics, and ownership.
 
-## 5. DDD giúp xác định ranh giới ở đâu?
+## 5. Where does DDD help identify boundaries?
 
-DDD bắt đầu từ mô hình nghiệp vụ, không bắt đầu từ số lượng service mong muốn.
+DDD starts from the business model, not from a target number of services.
 
-Một Bounded Context là ranh giới trong đó một mô hình và ngôn ngữ nhất quán được sử dụng. Cùng một từ có thể có ý nghĩa khác nhau giữa các context.
+A Bounded Context is a boundary within which a consistent model and language are used. The same word can carry different meanings across contexts.
 
-Ví dụ:
+For example:
 
-- Trong Sales, Customer có thể là đối tượng khách hàng tiềm năng và thông tin liên hệ.
-- Trong Billing, Customer có thể là bên chịu trách nhiệm thanh toán và thông tin thuế.
-- Trong Shipping, Recipient có thể là người nhận hàng tại một địa chỉ cụ thể.
+- In Sales, Customer can represent a prospective buyer and contact details.
+- In Billing, Customer can be the party responsible for payment and tax information.
+- In Shipping, Recipient can be the person receiving goods at a specific address.
 
-Không nhất thiết phải có một Customer service cung cấp một Customer model chung cho tất cả.
+You do not necessarily need one Customer service supplying a single Customer model to everyone.
 
-### Tìm ranh giới qua trách nhiệm nghiệp vụ
+### Finding boundaries through business responsibilities
 
-Hãy hỏi:
+Ask:
 
-- Context chịu trách nhiệm cho quyết định nghiệp vụ nào?
-- Nó sở hữu những invariant nào?
-- Nó dùng ngôn ngữ nào để mô tả các khái niệm?
-- Nó thay đổi vì những lý do nghiệp vụ nào?
-- Nó cần dữ liệu nào từ context khác?
-- Nó có thể thực hiện use case của mình mà không truy cập database nội bộ của context khác không?
-- Ai chịu trách nhiệm phát triển và vận hành nó?
+- Which business decisions is the context accountable for?
+- Which invariants does it own?
+- Which language does it use to describe concepts?
+- For what business reasons does it change?
+- Which data does it need from other contexts?
+- Can it execute its use cases without accessing another context's internal database?
+- Who is responsible for developing and operating it?
 
-Một ranh giới tốt thường gom những hành vi và dữ liệu thay đổi cùng nhau, đồng thời giảm nhu cầu phối hợp với phần còn lại.
+A good boundary groups behaviors and data that change together while minimizing coordination with the rest of the system.
 
-### Bounded Context không tự động bằng một microservice
+### A Bounded Context does not automatically equal one microservice
 
-Một bounded context có thể được triển khai:
+A bounded context can be deployed:
 
-- Như một module trong modular monolith.
-- Như một service riêng.
-- Như một nhóm service nhỏ nếu có lý do rõ.
-- Như một phần của hệ thống legacy được bao quanh bằng adapter.
+- As a module inside a modular monolith.
+- As a dedicated service.
+- As a small group of services if clearly justified.
+- As part of a legacy system wrapped with adapters.
 
-Quyết định deployment cần xét đến khả năng vận hành, tải, bảo mật, quyền sở hữu đội ngũ và nhu cầu triển khai độc lập.
+Deployment decisions must account for operational capacity, load, security, team ownership, and independent deployment needs.
 
-## 6. Bắt đầu bằng Modular Monolith khi ranh giới chưa ổn định
+## 6. Start with a Modular Monolith when boundaries are unstable
 
-Nếu domain model và ownership chưa rõ, modular monolith thường là bước khởi đầu phù hợp.
+If domain models and ownership are not yet clear, a modular monolith is often a suitable starting point.
 
-Một ứng dụng có thể có các module:
+An application can contain modules:
 
     application
       sales
@@ -205,43 +205,43 @@ Một ứng dụng có thể có các module:
       billing
       shipping
 
-Mỗi module sở hữu:
+Each module owns:
 
-- Domain model riêng.
-- Application use case riêng.
-- Persistence adapter riêng.
-- Public API nội bộ rõ ràng.
-- Event hoặc integration contract khi cần trao đổi.
+- Its own domain model.
+- Its own application use cases.
+- Its own persistence adapters.
+- A clear internal public API.
+- Events or integration contracts when exchange is needed.
 
-Các module có thể chạy trong cùng process và dùng chung hạ tầng deployment, nhưng không truy cập tùy tiện vào package hoặc bảng nội bộ của nhau.
+Modules can run in the same process and share deployment infrastructure, yet they do not arbitrarily access one another's internal packages or tables.
 
-### Lợi ích
+### Benefits
 
-- Gọi nội bộ không có network latency.
-- Có thể dùng local transaction khi phù hợp.
-- Dễ debug và test.
-- Chưa phải vận hành nhiều service, broker và pipeline.
-- Có thể thay đổi ranh giới khi hiểu biết nghiệp vụ tăng lên.
-- Tạo nền tảng để tách deployment sau này nếu có nhu cầu thực.
+- Internal calls have no network latency.
+- Local transactions can be used where appropriate.
+- Easier debugging and testing.
+- No immediate need to operate many services, brokers, and pipelines.
+- Boundaries can shift as domain understanding grows.
+- Establishes a foundation for splitting deployments later if genuine needs arise.
 
-### Modular Monolith không phải monolith tùy tiện
+### A Modular Monolith is not an arbitrary monolith
 
-Nếu mọi module đều truy cập repository và entity của nhau, chỉ có package folder thì chưa có modularity.
+If all modules access each other's repositories and entities, having package folders does not achieve modularity.
 
-Cần kiểm soát:
+You must control:
 
 - Dependency direction.
-- Public API của module.
+- The module's public API.
 - Package visibility.
-- Ownership của dữ liệu.
-- Không import implementation nội bộ.
-- Architecture test để phát hiện dependency trái phép.
+- Data ownership.
+- No importing internal implementations.
+- Architecture tests to catch unauthorized dependencies.
 
-## 7. Thiết kế module API theo use case
+## 7. Design module APIs around use cases
 
-Module khác nên tương tác với module sở hữu qua public API diễn đạt ý định nghiệp vụ.
+Other modules should interact with the owning module through a public API expressing business intent.
 
-Ví dụ, Order cần giữ hàng. Thay vì truy cập InventoryRepository hoặc sửa InventoryEntity trực tiếp, Order gọi một port hoặc application API:
+For example, Order needs to reserve stock. Instead of accessing InventoryRepository or editing InventoryEntity directly, Order calls a port or application API:
 
 ~~~java
 public interface InventoryReservation {
@@ -254,119 +254,119 @@ public interface InventoryReservation {
 }
 ~~~
 
-Implementation của port thuộc Inventory module. Order chỉ biết contract cần thiết để hoàn thành use case.
+The port implementation belongs to the Inventory module. Order only knows the contract needed to complete its use case.
 
-Nếu module nằm trong cùng process, lời gọi có thể là method call. Nếu sau này tách deployment, contract có thể được triển khai qua HTTP hoặc message mà không cần đưa model nội bộ của Inventory sang Order.
+While modules sit in the same process, the call can be a method invocation. If deployment is split later, the contract can be implemented over HTTP or messaging without pushing Inventory's internal models into Order.
 
-### Contract nên nhỏ và ổn định
+### Contracts should be small and stable
 
-Không expose toàn bộ Aggregate hoặc persistence entity ra public API. Chỉ cung cấp:
+Do not expose entire Aggregates or persistence entities in the public API. Provide only:
 
-- Command có ý nghĩa.
-- Query có mục đích rõ.
-- Result hoặc error contract.
-- Event đã được chọn lọc.
-- Identity và version cần thiết.
+- Meaningful commands.
+- Purpose-built queries.
+- Result or error contracts.
+- Selected events.
+- Necessary identities and versions.
 
-Một API kiểu getEverythingForOrder() trả một object lớn chứa Customer, Product, Inventory, Payment và Shipping thường là dấu hiệu các context chưa xác định đúng nhu cầu trao đổi.
+An API like getEverythingForOrder() returning a giant object containing Customer, Product, Inventory, Payment, and Shipping is usually a sign that contexts have not clarified their exchange needs.
 
-## 8. Tránh dependency vòng giữa các module
+## 8. Avoid circular dependencies between modules
 
-Dependency vòng làm ranh giới mất ý nghĩa.
+Circular dependencies render boundaries meaningless.
 
-Ví dụ:
+Example:
 
     Order -> Inventory
     Inventory -> Order
 
-Nếu Order cần Inventory để giữ hàng và Inventory lại gọi Order để hỏi đơn có hợp lệ hay không, hai module bị khóa chặt vào nhau.
+If Order needs Inventory to reserve stock and Inventory calls back into Order to ask whether the order is valid, the two modules lock together.
 
-Có thể xử lý bằng cách:
+This can be resolved by:
 
-- Để Order gửi command reserve tới Inventory.
-- Inventory xác thực các điều kiện thuộc quyền sở hữu của nó.
-- Inventory phát kết quả ReservationAccepted hoặc ReservationRejected.
-- Order cập nhật trạng thái theo kết quả.
-- Nếu cần thông tin Order, gửi dữ liệu tối thiểu trong command hoặc dùng contract đã thống nhất.
+- Having Order send a reserve command to Inventory.
+- Having Inventory validate conditions under its ownership.
+- Having Inventory emit ReservationAccepted or ReservationRejected.
+- Having Order update its state according to the outcome.
+- If Order info is needed, sending minimal data in the command or using an agreed contract.
 
-Không nên để Inventory tải Order Aggregate từ Order database. Nếu Inventory cần dữ liệu để ra quyết định, hãy xác định chính xác dữ liệu đó và nguồn có thẩm quyền.
+Inventory should not load the Order Aggregate from the Order database. If Inventory needs data to decide, identify the exact data and its authoritative source.
 
 ### Dependency inversion
 
-Module cấp cao có thể định nghĩa port diễn đạt nhu cầu của use case. Adapter cụ thể thực hiện giao tiếp với module khác hoặc hệ thống ngoài.
+A higher-level module can define a port expressing the use case's need. A concrete adapter implements communication with another module or external system.
 
-Điều này giúp application/domain không phụ thuộc trực tiếp vào HTTP client, broker hoặc persistence schema của provider.
+This prevents application/domain layers from depending directly on HTTP clients, brokers, or the provider's persistence schema.
 
-Tuy nhiên, interface không tự làm coupling biến mất. Nếu contract chứa toàn bộ object graph của module kia, dependency ngữ nghĩa vẫn còn.
+However, interfaces do not magically erase coupling. If the contract contains the other module's full object graph, semantic dependency remains.
 
-## 9. Không dùng Shared Database làm integration contract
+## 9. Do not use a Shared Database as an integration contract
 
-Một dấu hiệu mạnh của distributed monolith là nhiều service cùng đọc và ghi một schema database.
+A strong indicator of a distributed monolith is multiple services reading and writing the same database schema.
 
-Các vấn đề thường gặp:
+Common problems:
 
-- Một service đổi column làm service khác lỗi.
-- Không biết service nào sở hữu invariant.
-- Hai service cùng cập nhật một record theo các quy tắc khác nhau.
-- Migration phải phối hợp nhiều release.
-- Business logic bị chia giữa nhiều codebase.
-- Test riêng từng service không phản ánh hành vi thực khi ghi đồng thời.
+- One service renames or alters a column and breaks another service.
+- It is unclear which service owns invariants.
+- Two services update the same record under different rules.
+- Migrations require coordinating multiple releases.
+- Business logic is scattered across multiple codebases.
+- Per-service tests fail to reflect real behavior under concurrent writes.
 
-Mỗi bounded context nên sở hữu dữ liệu và schema persistence của mình. Context khác truy cập qua API, command, event hoặc projection được tạo có chủ đích.
+Each bounded context should own its data and persistence schema. Other contexts access data via APIs, commands, events, or intentionally created projections.
 
-### Shared database có thể tồn tại trong giai đoạn chuyển đổi
+### A shared database may exist during a transition phase
 
-Với hệ thống legacy, có thể chưa tách database ngay. Khi đó cần:
+For legacy systems, separating databases immediately may not be feasible. In that case:
 
-- Xác định owner cho từng bảng hoặc nhóm dữ liệu.
-- Chỉ owner được ghi dữ liệu chính thức.
-- Consumer dùng view/read replica hoặc adapter có kiểm soát.
-- Ghi nhận các truy cập ngoài ownership.
-- Từng bước chuyển consumer sang contract.
-- Đặt kế hoạch loại bỏ shared writes.
+- Identify the owner for each table or data group.
+- Allow only the owner to write authoritative data.
+- Have consumers use views, read replicas, or controlled adapters.
+- Document accesses outside ownership.
+- Gradually migrate consumers onto contracts.
+- Set a plan to eliminate shared writes.
 
-Điều quan trọng là không để shared database trở thành contract lâu dài không được quản lý.
+The key is not letting a shared database remain an unmanaged long-term contract.
 
-## 10. Chọn synchronous call khi use case thật sự cần câu trả lời ngay
+## 10. Choose synchronous calls when the use case genuinely needs an immediate answer
 
-Synchronous request phù hợp khi bên gọi cần kết quả để tiếp tục quyết định trong cùng một interaction.
+Synchronous requests fit when the caller needs the outcome to continue deciding within the same interaction.
 
-Ví dụ:
+Examples:
 
-- Pricing xác nhận quote còn hiệu lực trước khi Order được xác nhận.
-- Inventory quyết định reservation có thành công hay không.
-- Payment provider trả kết quả authorize khi checkout đang chờ.
-- Credit Management quyết định giao dịch có vượt hạn mức không.
+- Pricing confirms a quote is still valid before an Order is confirmed.
+- Inventory decides whether a reservation succeeded.
+- Payment provider returns an authorization result while checkout waits.
+- Credit Management decides whether a transaction exceeds the credit limit.
 
-Trong các trường hợp này, cần định nghĩa:
+In these cases, define:
 
-- Timeout.
+- Timeouts.
 - Error semantics.
-- Retry policy.
+- Retry policies.
 - Idempotency.
-- Latency budget.
-- Hành vi khi provider không sẵn sàng.
-- Ai có quyền đưa ra quyết định cuối cùng.
+- Latency budgets.
+- Behavior when the provider is unavailable.
+- Who holds authority for the final decision.
 
-### Giữ đường đồng bộ ngắn
+### Keep the synchronous path short
 
-Nếu một request cần gọi tuần tự A → B → C → D, latency tổng có thể gần bằng tổng latency của từng bước, chưa tính queueing và retry.
+If a request must sequentially call A → B → C → D, total latency can approach the sum of each step's latency, before counting queueing and retries.
 
-Một chuỗi dài cũng tạo nhiều điểm có thể timeout hoặc lỗi. Hãy xem bước nào thực sự cần hoàn tất trước khi trả response và bước nào có thể chạy sau commit.
+A long chain also creates many points that can time out or fail. Identify which steps truly must finish before returning a response and which steps can run post-commit.
 
-## 11. Chuyển side effect và cập nhật phụ sang asynchronous integration event
+## 11. Move side effects and secondary updates to asynchronous integration events
 
-Nhiều hành động không cần nằm trong đường phản hồi đồng bộ.
+Many actions do not belong on the synchronous response path.
 
-Ví dụ, sau khi Order được xác nhận:
+For example, after an Order is confirmed:
 
-- Gửi email xác nhận.
-- Cập nhật customer activity.
-- Đẩy dữ liệu sang analytics.
-- Tạo tác vụ fulfillment.
-- Cập nhật search projection.
+- Sending confirmation emails.
+- Updating customer activity.
+- Pushing data to analytics.
+- Creating fulfillment tasks.
+- Updating search projections.
 
-Order có thể commit trạng thái Confirmed và phát event OrderConfirmed. Consumer xử lý phần việc của mình độc lập.
+Order can commit the Confirmed state and publish OrderConfirmed. Consumers handle their parts independently.
 
     Order
       |
@@ -382,131 +382,131 @@ Order có thể commit trạng thái Confirmed và phát event OrderConfirmed. C
       |
       +------> Customer Activity
 
-Cách này giảm số lời gọi đồng bộ và giúp producer không cần biết mọi consumer.
+This reduces synchronous calls and frees the producer from knowing every consumer.
 
-### Event phải diễn tả sự kiện đã xảy ra
+### Events must express facts that occurred
 
-Event OrderConfirmed có nghĩa Order đã được xác nhận. Nó không nên chỉ là một command yêu cầu consumer tự suy đoán điều cần làm.
+The event OrderConfirmed means the Order has been confirmed. It should not merely be a disguised command expecting consumers to guess what to do.
 
-Nếu cần yêu cầu một context thực hiện hành vi, gửi command có đích đến rõ ràng. Nếu thông báo một fact đã xảy ra, phát event.
+If you need a context to perform an action, send a targeted command. If you are announcing a fact that occurred, publish an event.
 
-## 12. Không thay mọi API bằng Event
+## 12. Do not replace every API with Events
 
-Asynchronous messaging không phải giải pháp cho mọi coupling.
+Asynchronous messaging is not a cure-all for every kind of coupling.
 
-Event có thể làm quy trình khó theo dõi hơn nếu:
+Events can make workflows harder to follow if:
 
-- Consumer không rõ ownership.
-- Event payload không có semantics ổn định.
-- Không có idempotency hoặc replay.
-- Không có cách theo dõi workflow.
-- Một use case cần quyết định ngay nhưng hệ thống chỉ phát event rồi giả định thành công.
-- Quá nhiều event nhỏ tạo thành một distributed workflow khó hiểu.
+- Consumers have unclear ownership.
+- Event payloads lack stable semantics.
+- Idempotency or replay is missing.
+- There is no way to track the workflow.
+- A use case needs an immediate decision, yet the system only emits an event and assumes success.
+- Too many tiny events form an obscure distributed workflow.
 
-Hãy chọn theo semantics:
+Choose by semantics:
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Suitable mechanism |
 |---|---|
-| Yêu cầu một context thực hiện hành vi và cần kết quả ngay | Synchronous command/API |
-| Thông báo fact đã xảy ra | Integration event |
-| Đọc dữ liệu thường xuyên, chấp nhận eventual consistency | Local projection/read model |
-| Truy vấn tổng hợp nhiều context | Query composition hoặc projection |
-| Tác vụ dài, nhiều bước và có trạng thái | Process Manager/Saga |
-| Dữ liệu ít thay đổi | Batch hoặc cache có policy |
+| Ask a context to perform behavior and need an immediate result | Synchronous command/API |
+| Announce a fact that has occurred | Integration event |
+| Read data frequently with acceptable eventual consistency | Local projection/read model |
+| Aggregate queries across multiple contexts | Query composition or projection |
+| Long-running, multi-step stateful process | Process Manager/Saga |
+| Infrequently changing data | Batch or cache with policy |
 
-## 13. Tránh chatty API và N+1 service calls
+## 13. Avoid chatty APIs and N+1 service calls
 
-Một API chatty yêu cầu caller thực hiện nhiều request nhỏ để hoàn thành một use case.
+A chatty API forces the caller to make many small requests to fulfill one use case.
 
-Ví dụ, Order gọi Product Service cho từng dòng hàng:
+For example, Order calls Product Service for each order line:
 
     for each orderLine:
         productService.getProduct(productId)
 
-Một đơn 40 dòng có thể tạo 40 network calls. Nếu mỗi call có latency riêng, request trở nên chậm và dễ lỗi.
+A 40-line order can trigger 40 network calls. With per-call latency, the request becomes slow and error-prone.
 
-Có thể cải thiện bằng:
+Improvements include:
 
-- Batch query theo danh sách ID.
-- Projection cục bộ cho dữ liệu hiển thị.
-- API có response shape theo use case.
-- Cache có TTL và invalidation policy.
-- Chỉ lấy field cần thiết.
-- Tách dữ liệu cần xác nhận đồng bộ khỏi dữ liệu chỉ để hiển thị.
+- Batch queries by list of IDs.
+- Local projections for display data.
+- APIs with response shapes tailored to the use case.
+- Caches with TTLs and invalidation policies.
+- Fetching only required fields.
+- Separating data requiring synchronous verification from display-only data.
 
-Không nên tạo API tổng hợp khổng lồ làm lộ toàn bộ mô hình nội bộ. Batch endpoint vẫn cần có contract nhỏ và rõ.
+Avoid building giant composite APIs that expose the entire internal model. Batch endpoints still need small, focused contracts.
 
-## 14. Local Read Model giảm phụ thuộc runtime
+## 14. Local Read Models reduce runtime dependencies
 
-Một context có thể cần dữ liệu của context khác để tìm kiếm hoặc hiển thị. Thay vì gọi API trên từng request, consumer có thể giữ projection cục bộ.
+A context may need data from another context for searching or display. Rather than calling an API on every request, the consumer can maintain a local projection.
 
-Ví dụ Sales cần tìm khách hàng theo tên và hạng thành viên. Customer Management phát CustomerProfileChanged. Sales cập nhật CustomerSearchProjection với những field cần thiết.
+For example, Sales needs to search customers by name and membership tier. Customer Management emits CustomerProfileChanged. Sales updates CustomerSearchProjection with the needed fields.
 
-Projection không trở thành nguồn có thẩm quyền. Nếu Sales muốn khóa tài khoản, nó vẫn phải gửi command đến Customer Management.
+The projection does not become the authoritative source. If Sales wants to lock an account, it must still send a command to Customer Management.
 
-### Chấp nhận eventual consistency có chủ đích
+### Accept eventual consistency intentionally
 
-Cần định nghĩa:
+Define:
 
-- Projection được phép trễ bao lâu?
-- Dữ liệu quá cũ sẽ hiển thị ra sao?
-- Use case nào được phép dùng stale data?
-- Use case nào phải xác minh nguồn?
-- Làm thế nào phát hiện consumer lag hoặc mất event?
+- How much lag is acceptable for the projection?
+- How will overly stale data be presented?
+- Which use cases may use stale data?
+- Which use cases must verify against the source?
+- How are consumer lag or lost events detected?
 
-Một màn hình tìm kiếm có thể chấp nhận trễ vài phút. Quyết định tín dụng hoặc giữ hàng thường cần xác nhận tại context sở hữu.
+A search screen can tolerate a few minutes of lag. Credit decisions or stock reservations usually need confirmation at the owning context.
 
-## 15. Dữ liệu và invariant phải thuộc một owner rõ ràng
+## 15. Data and invariants must belong to one clear owner
 
-Nếu nhiều service cùng ghi một business fact, không có nơi duy nhất bảo vệ invariant.
+If multiple services write the same business fact, there is no single place protecting invariants.
 
-Ví dụ Order và Inventory đều giữ số lượng tồn rồi cùng cập nhật theo logic riêng. Khi hai đơn cạnh tranh, các bản sao có thể cho kết quả khác nhau.
+For example, if both Order and Inventory track stock quantities and update them independently, concurrent orders can cause copies to diverge.
 
-Inventory nên sở hữu:
+Inventory should own:
 
 - On-hand quantity.
 - Reserved quantity.
 - Reservation lifecycle.
-- Quy tắc không giữ vượt số lượng khả dụng.
+- Rules preventing reserving beyond available quantity.
 
-Order sở hữu:
+Order owns:
 
-- Đơn hàng.
-- Dòng hàng.
-- Trạng thái nghiệp vụ của đơn.
-- Quyết định xác nhận đơn dựa trên kết quả reservation.
+- The order.
+- Order lines.
+- Business status of the order.
+- The decision to confirm an order based on reservation results.
 
-Hai context trao đổi bằng command và event. Inventory không cần chia sẻ Aggregate nội bộ cho Order.
+The two contexts communicate with commands and events. Inventory does not need to share its internal Aggregate with Order.
 
-### Quy tắc thực hành
+### Practical rules
 
-- Một business fact có một nguồn có thẩm quyền.
-- Context khác có thể giữ reference hoặc projection.
-- Consumer không sửa dữ liệu chính thức của owner.
-- Invariant được bảo vệ tại context sở hữu.
-- Snapshot lịch sử được lưu ở nơi cần tái hiện giao dịch.
+- One business fact has one authoritative source.
+- Other contexts may keep references or projections.
+- Consumers do not modify the owner's authoritative data.
+- Invariants are protected in the owning context.
+- Historical snapshots are stored where transactions must be reconstructed.
 
-## 16. Dùng Context Map để làm rõ quan hệ giữa các context
+## 16. Use Context Maps to clarify relationships between contexts
 
-Context Map mô tả cách các Bounded Context tích hợp và ảnh hưởng lẫn nhau.
+A Context Map describes how Bounded Contexts integrate and influence one another.
 
-Một số quan hệ thường gặp:
+Common relationships:
 
-| Quan hệ | Ý nghĩa | Điều cần chú ý |
+| Relationship | Meaning | What to watch for |
 |---|---|---|
-| Customer/Supplier | Một context cung cấp dữ liệu hoặc capability cho context khác | Contract và quyền ưu tiên thay đổi |
-| Conformist | Consumer chấp nhận mô hình provider | Coupling ngữ nghĩa cần được nhận biết |
-| Anti-Corruption Layer | Consumer dịch mô hình ngoài sang mô hình nội bộ | Ngăn ngôn ngữ bên ngoài lan vào domain |
-| Open Host Service | Provider công bố một protocol/contract rõ | Contract ổn định cho nhiều consumer |
-| Published Language | Ngôn ngữ trao đổi được công bố và quản lý | Versioning và compatibility |
-| Partnership | Hai nhóm phối hợp chặt vì mục tiêu chung | Cần phối hợp thay đổi có chủ đích |
-| Shared Kernel | Một phần mô hình được hai context thống nhất chia sẻ | Phạm vi nhỏ và quản trị thay đổi nghiêm ngặt |
+| Customer/Supplier | One context supplies data or capabilities to another | Contracts and change prioritization |
+| Conformist | Consumer adopts the provider's model | Semantic coupling must be recognized |
+| Anti-Corruption Layer | Consumer translates external models into internal models | Prevents external language from leaking into domain |
+| Open Host Service | Provider publishes a clear protocol/contract | Stable contract for many consumers |
+| Published Language | Shared interchange language published and governed | Versioning and compatibility |
+| Partnership | Two teams coordinate closely toward a shared goal | Requires deliberate change coordination |
+| Shared Kernel | A subset of a model agreed to be shared by two contexts | Small scope and strict change governance |
 
-Không nên chọn quan hệ chỉ dựa trên công nghệ. Context Map phải phản ánh ownership, quyền thay đổi và mức độ phụ thuộc thực tế.
+Do not choose relationships based purely on technology. A Context Map must reflect ownership, change authority, and real dependency levels.
 
-### Anti-Corruption Layer giảm coupling ngữ nghĩa
+### Anti-Corruption Layer reduces semantic coupling
 
-Nếu provider trả về status code theo legacy system, consumer không nên đưa nguyên enum đó vào domain model. Adapter có thể chuyển sang khái niệm nội bộ.
+If a provider returns legacy status codes, the consumer should not import that enum directly into its domain model. An adapter can translate it into internal concepts.
 
     Legacy API
         |
@@ -516,45 +516,45 @@ Nếu provider trả về status code theo legacy system, consumer không nên �
         v
     Local Domain Language
 
-ACL giúp thay provider hoặc schema bên ngoài mà không phải sửa mọi domain behavior.
+An ACL lets you swap external providers or schemas without rewriting every domain behavior.
 
-## 17. Quản lý contract để service có thể tiến hóa độc lập
+## 17. Manage contracts so services can evolve independently
 
-Một contract tốt không expose chi tiết triển khai của provider.
+A good contract does not expose the provider's implementation details.
 
-Nên xác định:
+Specify:
 
-- Field bắt buộc và tùy chọn.
-- Identity và version.
-- Ngữ nghĩa timestamp.
+- Required and optional fields.
+- Identity and version.
+- Timestamp semantics.
 - Error codes.
-- Idempotency key khi có command ghi.
+- Idempotency keys for write commands.
 - Schema version.
-- Quy tắc unknown enum/value.
-- Tương thích ngược.
+- Rules for unknown enums/values.
+- Backward compatibility.
 - Deprecation policy.
 
-Tránh thay đổi nghĩa của field mà không đổi version hoặc thông báo consumer. Thêm field tùy chọn thường dễ tương thích hơn đổi type hoặc xóa field đang được dùng.
+Avoid changing a field's meaning without changing versions or notifying consumers. Adding optional fields is usually more compatible than changing types or removing fields currently in use.
 
-### Không chia sẻ domain class như contract
+### Do not share domain classes as contracts
 
-Dùng chung một Java library chứa Order, Customer, Money hoặc JPA entity giữa các service khiến mỗi thay đổi nội bộ có thể buộc nhiều service nâng version.
+Sharing a Java library containing Order, Customer, Money, or JPA entities across services means an internal change can force multiple services to bump versions together.
 
-Có thể chia sẻ schema contract, generated client hoặc serializer ở mức kỹ thuật, nhưng consumer vẫn nên ánh xạ vào model nội bộ của mình.
+You can share schema contracts, generated clients, or serializers at a technical level, yet consumers should still map into their own internal models.
 
-## 18. Transaction và Saga khi một use case trải qua nhiều context
+## 18. Transactions and Sagas when a use case spans multiple contexts
 
-Một giao dịch nghiệp vụ có thể cần nhiều context cùng tham gia. Ví dụ checkout:
+A business transaction may require multiple contexts to participate. For example, checkout:
 
-1. Pricing xác nhận quote.
-2. Inventory giữ hàng.
-3. Payment authorize.
-4. Order xác nhận.
-5. Fulfillment bắt đầu xử lý.
+1. Pricing validates the quote.
+2. Inventory reserves stock.
+3. Payment authorizes.
+4. Order confirms.
+5. Fulfillment begins processing.
 
-Không nên giả định có một database transaction duy nhất bao trùm mọi service. Mỗi context thường commit local transaction riêng.
+Do not assume a single database transaction spans all services. Each context typically commits its own local transaction.
 
-Saga hoặc Process Manager điều phối tiến trình:
+A Saga or Process Manager orchestrates progress:
 
     CheckoutRequested
           |
@@ -573,132 +573,132 @@ Saga hoặc Process Manager điều phối tiến trình:
           v
     Checkout Completed
 
-Nếu Payment authorize thất bại sau khi Inventory đã giữ hàng, workflow có thể gửi ReleaseReservation. Đây là compensation có ý nghĩa nghiệp vụ.
+If Payment authorization fails after Inventory has reserved stock, the workflow can send ReleaseReservation. This is business-meaningful compensation.
 
-### Phân biệt trạng thái trung gian và hoàn tất
+### Distinguish intermediate states from completion
 
-Order có thể ở trạng thái PendingConfirmation trong khi chờ reservation và payment. Không nên hiển thị Confirmed trước khi các điều kiện bắt buộc hoàn tất.
+An Order can sit in PendingConfirmation while awaiting reservation and payment. Do not display Confirmed before mandatory conditions are satisfied.
 
-Workflow cần có:
+A workflow needs:
 
 - Correlation ID.
-- Trạng thái từng bước.
-- Timeout và deadline.
-- Retry có giới hạn.
+- Per-step state.
+- Timeouts and deadlines.
+- Bounded retries.
 - Idempotency.
 - Compensation.
-- Manual review cho trường hợp không thể tự phục hồi.
+- Manual review for unrecoverable cases.
 
-## 19. Chọn Orchestration hay Choreography
+## 19. Choosing Orchestration or Choreography
 
-Hai kiểu phối hợp thường gặp:
+Two common coordination styles:
 
-- **Orchestration:** một Process Manager điều phối bước tiếp theo và theo dõi trạng thái.
-- **Choreography:** mỗi context phản ứng với event và phát event tiếp theo.
+- **Orchestration:** a Process Manager coordinates the next step and tracks state.
+- **Choreography:** each context reacts to events and emits subsequent events.
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 |---|---|---|
-| Luồng nghiệp vụ | Tập trung tại workflow | Phân tán qua event |
-| Theo dõi trạng thái | Dễ thấy tại Process Manager | Cần correlation và observability tốt |
-| Coupling | Consumer biết command/step của workflow | Consumer phụ thuộc event semantics |
-| Phù hợp | Quy trình dài, nhiều nhánh và compensation | Phản ứng độc lập, ít bước |
-| Rủi ro | Orchestrator trở thành trung tâm quá lớn | Luồng ẩn, khó debug và vòng event |
+| Business flow | Centralized in the workflow | Distributed across events |
+| State tracking | Easy to see in Process Manager | Requires strong correlation and observability |
+| Coupling | Consumers know workflow commands/steps | Consumers depend on event semantics |
+| Best suited for | Long workflows with branches and compensation | Independent reactions with few steps |
+| Risk | Orchestrator becomes overly central | Hidden flows, hard debugging, event loops |
 
-Không nên tạo một orchestrator khổng lồ biết mọi chi tiết domain. Nó chỉ nên quản lý tiến trình và điều kiện chuyển bước. Quyết định nghiệp vụ vẫn thuộc context sở hữu.
+Do not create a giant orchestrator that knows every domain detail. It should only manage progress and step transition conditions. Business decisions remain in the owning contexts.
 
-Choreography cũng cần giới hạn. Nếu phải đọc nhiều event mới hiểu một use case, có thể workflow nên được mô hình hóa rõ hơn bằng Process Manager.
+Choreography also has limits. If you must read many events to understand one use case, modeling the workflow explicitly with a Process Manager may be clearer.
 
-## 20. Xử lý lỗi để tránh cascading failure
+## 20. Handle failures to avoid cascading failure
 
-Một dependency đồng bộ có thể làm lỗi lan sang caller nếu không có giới hạn.
+A synchronous dependency can propagate errors to the caller if left unbounded.
 
-Các cơ chế thường cần:
+Commonly needed mechanisms:
 
-- Timeout ngắn và phù hợp latency budget.
-- Retry chỉ với lỗi transient và có giới hạn.
-- Exponential backoff với jitter.
-- Circuit breaker.
-- Bulkhead để cô lập tài nguyên.
-- Rate limit.
-- Fallback theo policy nghiệp vụ.
-- Idempotency cho command có side effect.
+- Short timeouts matched to the latency budget.
+- Bounded retries only for transient failures.
+- Exponential backoff with jitter.
+- Circuit breakers.
+- Bulkheads to isolate resources.
+- Rate limits.
+- Business-policy fallbacks.
+- Idempotency for commands with side effects.
 
-Không retry vô hạn. Retry có thể làm tăng tải khi provider đang quá tải và tạo retry storm.
+Never retry indefinitely. Retries can add load when a provider is already overloaded and trigger retry storms.
 
-### Timeout phải được thiết kế theo toàn bộ request budget
+### Timeouts must fit the entire request budget
 
-Nếu API có deadline 2 giây, không thể để mỗi downstream call timeout 2 giây rồi gọi tuần tự nhiều service. Cần chia latency budget cho các bước và truyền deadline/cancellation nếu hạ tầng hỗ trợ.
+If an API has a 2-second deadline, each sequential downstream call cannot have a 2-second timeout. Split the latency budget across steps and propagate deadlines/cancellation where infrastructure supports it.
 
-### Circuit breaker không thay thế thiết kế ranh giới
+### Circuit breakers do not replace boundary design
 
-Circuit breaker giảm tác động khi provider lỗi. Nó không làm một dependency không cần thiết trở nên hợp lý. Nếu một màn hình chỉ cần projection, tốt hơn là không gọi provider trên request đó.
+Circuit breakers limit damage when a provider fails. They do not make an unnecessary dependency valid. If a screen only needs a projection, it is better not to call the provider on that request at all.
 
-## 21. Observability cho dependency giữa các service
+## 21. Observability for cross-service dependencies
 
-Khi một request đi qua nhiều service, cần khả năng lần theo toàn bộ hành trình.
+When a request spans multiple services, you must be able to trace the entire journey.
 
-Nên có:
+You should have:
 
-- Distributed trace với trace ID xuyên service.
-- Correlation ID cho workflow.
-- Structured log với service, operation và outcome.
-- Metric latency theo dependency.
-- Error rate và timeout rate.
-- Consumer lag và event age.
-- Saga duration và số workflow bị kẹt.
-- Dashboard cho các dependency quan trọng.
+- Distributed traces with trace IDs across services.
+- Correlation IDs for workflows.
+- Structured logs with service, operation, and outcome.
+- Per-dependency latency metrics.
+- Error rates and timeout rates.
+- Consumer lag and event age.
+- Saga duration and stuck workflow counts.
+- Dashboards for critical dependencies.
 
-Một trace có thể cho thấy Order mất 1,8 giây, trong đó Pricing mất 100 ms, Customer mất 1,2 giây và Inventory mất 300 ms. Dữ liệu đó giúp xác định critical path thực tế.
+A trace might show Order took 1.8 seconds, with Pricing taking 100 ms, Customer taking 1.2 seconds, and Inventory taking 300 ms. That data reveals the actual critical path.
 
-Tránh log payload nhạy cảm hoặc toàn bộ dữ liệu khách hàng. Trace cần đủ metadata để điều tra mà không làm lộ dữ liệu.
+Avoid logging sensitive payloads or complete customer data. Traces need enough metadata for investigation without leaking data.
 
-## 22. Kiểm thử để phát hiện distributed monolith
+## 22. Testing to detect a distributed monolith
 
-Kiểm thử kiến trúc nên xác nhận module boundaries và integration contracts.
+Architecture testing should verify module boundaries and integration contracts.
 
-Một số dạng test hữu ích:
+Useful test types:
 
-| Test | Điều cần xác nhận |
+| Test | What to verify |
 |---|---|
-| Architecture test | Module không import package nội bộ của module khác |
-| Module contract test | Public API chỉ expose command/query/result đã định |
-| Consumer contract test | Consumer tương thích với event/API provider |
-| Integration test | Transaction và outbox/inbox hoạt động đúng |
-| Failure test | Provider timeout không làm hỏng use case không cần provider |
-| Resilience test | Retry/circuit breaker không tạo side effect trùng |
-| Workflow test | Saga xử lý success, timeout, rejection và compensation |
-| Deployment test | Service có thể build/deploy độc lập theo contract |
+| Architecture test | Modules do not import internal packages of other modules |
+| Module contract test | Public API only exposes defined commands/queries/results |
+| Consumer contract test | Consumers are compatible with provider events/APIs |
+| Integration test | Transactions and outbox/inbox behave properly |
+| Failure test | Provider timeout does not break use cases that do not need it |
+| Resilience test | Retries/circuit breakers do not cause duplicate side effects |
+| Workflow test | Saga handles success, timeout, rejection, and compensation |
+| Deployment test | Service can build/deploy independently against contracts |
 
-Một test quan trọng là mô phỏng provider không sẵn sàng. Nếu chức năng chỉ hiển thị projection vẫn thất bại do một service nguồn offline, dependency runtime có thể không cần thiết.
+An important test simulates an unavailable provider. If a feature that only displays a projection fails because a source service is offline, the runtime dependency may be unnecessary.
 
-### Kiểm tra release independence
+### Testing release independence
 
-Thử thay đổi một implementation nội bộ mà không đổi contract. Nếu consumer phải sửa code hoặc phát hành cùng lúc, coupling có thể đang rò qua contract.
+Try changing an internal implementation without altering the contract. If consumers must edit code or release simultaneously, coupling may be leaking through the contract.
 
-Không nhất thiết mọi service phải deploy bất cứ lúc nào mà không phối hợp. Nhưng việc phối hợp phải đến từ thay đổi nghiệp vụ hoặc contract thực sự, không phải do chia sẻ class và database tùy tiện.
+Not every service must deploy at any time with zero coordination. Yet coordination should stem from real business or contract changes, not arbitrary sharing of classes and databases.
 
-## 23. Refactor từ distributed monolith
+## 23. Refactoring away from a distributed monolith
 
-Không nên tách hoặc gộp hàng loạt service trong một lần. Hãy xác định dependency có tác động lớn nhất và xử lý theo use case.
+Do not split or merge large numbers of services all at once. Identify the highest-impact dependency and address it use case by use case.
 
-Một lộ trình có thể là:
+A possible roadmap:
 
-1. **Lập dependency map:** ghi nhận call graph, shared database, shared library và release dependency.
-2. **Xác định ownership:** chỉ ra context sở hữu từng business fact và invariant.
-3. **Chọn use case đau nhất:** latency cao, failure lan rộng hoặc release coupling.
-4. **Phân loại dependency:** synchronous decision, read-only lookup, event notification hay workflow.
-5. **Thiết kế contract:** command/query/event tối thiểu và có version.
-6. **Tạo local projection:** với dữ liệu đọc nhiều và chấp nhận eventual consistency.
-7. **Chuyển quyền ghi:** chỉ owner cập nhật dữ liệu chính thức.
-8. **Loại bỏ shared model/database writes:** chuyển consumer sang adapter/contract.
-9. **Giảm call depth:** chuyển side effect sang event hoặc workflow.
-10. **Thêm resilience và observability:** timeout, idempotency, tracing, lag và reconciliation.
-11. **Kiểm thử độc lập:** contract, failure và deployment.
-12. **Đánh giá lại ranh giới:** dựa trên thay đổi và vận hành thực tế.
+1. **Map dependencies:** record call graphs, shared databases, shared libraries, and release dependencies.
+2. **Establish ownership:** identify which context owns each business fact and invariant.
+3. **Pick the most painful use case:** high latency, cascading failures, or release coupling.
+4. **Classify dependencies:** synchronous decision, read-only lookup, event notification, or workflow.
+5. **Design contracts:** minimal, versioned commands/queries/events.
+6. **Build local projections:** for read-heavy data that tolerates eventual consistency.
+7. **Transfer write authority:** only the owner updates authoritative data.
+8. **Eliminate shared models/database writes:** move consumers onto adapters/contracts.
+9. **Reduce call depth:** move side effects to events or workflows.
+10. **Add resilience and observability:** timeouts, idempotency, tracing, lag, and reconciliation.
+11. **Test independently:** contracts, failures, and deployments.
+12. **Re-evaluate boundaries:** based on real changes and operations.
 
 ### Strangler pattern
 
-Với hệ thống legacy, có thể thay từng capability:
+For legacy systems, capabilities can be replaced incrementally:
 
     Existing Monolith
        |        |
@@ -709,38 +709,38 @@ Với hệ thống legacy, có thể thay từng capability:
                   v
              New data owner
 
-Gateway hoặc adapter định tuyến một phần use case sang capability mới. Dần dần chuyển quyền sở hữu dữ liệu và traffic, sau đó loại bỏ đường cũ.
+A gateway or adapter routes selected use cases to the new capability. Gradually shift data ownership and traffic, then retire the old path.
 
-Không nên để hai hệ thống cùng ghi dữ liệu chính thức trong thời gian dài. Nếu phải dual-write tạm thời, cần có chiến lược reconciliation, thời hạn kết thúc và owner rõ ràng.
+Do not let two systems write authoritative data for long periods. If temporary dual-writes are unavoidable, define a reconciliation strategy, an end date, and a clear owner.
 
-## 24. Khi nào nên tách một module thành service?
+## 24. When should a module be extracted into a service?
 
-Một module không cần trở thành service chỉ vì nó có package hoặc database riêng.
+A module does not need to become a service just because it has its own package or database.
 
-Có thể cân nhắc tách deployment khi có nhu cầu thực:
+Consider splitting deployment when concrete needs exist:
 
-- Cần scale độc lập do profile tải khác biệt rõ.
-- Cần cô lập bảo mật hoặc compliance.
-- Có ownership và đội ngũ vận hành riêng.
-- Cần lịch triển khai độc lập.
-- Có yêu cầu availability riêng.
-- Có thể giữ contract và data ownership ổn định.
-- Chi phí vận hành phân tán được bù bằng lợi ích cụ thể.
+- Independent scaling due to markedly different load profiles.
+- Security or compliance isolation.
+- Dedicated ownership and operational team.
+- Independent deployment schedule.
+- Separate availability requirements.
+- Ability to keep contracts and data ownership stable.
+- Distributed operational costs offset by concrete benefits.
 
-Không nên tách chỉ vì:
+Do not split simply because:
 
-- Module có nhiều class.
-- Một team muốn dùng framework khác.
-- Muốn mỗi domain object có một service.
-- Số lượng microservice được xem như thước đo trưởng thành.
-- Muốn tránh refactor nội bộ.
-- Một service đang có code khó hiểu nhưng ranh giới nghiệp vụ chưa được xác định.
+- A module has many classes.
+- One team wants to use a different framework.
+- You want one service per domain object.
+- Microservice count is treated as a maturity metric.
+- You want to avoid internal refactoring.
+- A service has messy code whose business boundaries remain undefined.
 
-Tách deployment làm tăng chi phí network, observability, security, deployment, data consistency và incident response. Cần có lý do đủ mạnh.
+Splitting deployment increases costs in networking, observability, security, deployment, data consistency, and incident response. Sufficiently strong justification is required.
 
-## 25. Ví dụ thiết kế lại luồng xác nhận đơn hàng
+## 25. Example redesign of an order confirmation flow
 
-### Thiết kế nhiều call chéo
+### Design with dense cross-calls
 
     Checkout API
        |
@@ -760,16 +760,16 @@ Tách deployment làm tăng chi phí network, observability, security, deploymen
        v
     Return success
 
-Các vấn đề:
+Problems:
 
-- Gọi lặp theo từng dòng hàng.
-- Nhiều service nằm trên critical path.
-- Shipping và Billing có thể chỉ cần biết sau khi order được xác nhận.
-- Dữ liệu hiển thị và quyết định bị trộn.
-- Không có trạng thái trung gian rõ.
-- Một lỗi downstream có thể khiến toàn bộ request thất bại.
+- Repeated per-line calls.
+- Too many services on the critical path.
+- Shipping and Billing may only need notification after the order is confirmed.
+- Display data and decision data are mixed together.
+- No clear intermediate states.
+- One downstream error can fail the entire request.
 
-### Thiết kế theo ownership và workflow
+### Design aligned with ownership and workflows
 
     Checkout
        |
@@ -792,40 +792,40 @@ Các vấn đề:
                  +--> Notification
                  +--> Analytics
 
-Customer profile và product display data có thể được lấy từ projection nếu use case cho phép. Quote và reservation là quyết định cần xác nhận ở context sở hữu. Billing và Notification có thể xử lý sau commit nếu nghiệp vụ cho phép.
+Customer profile and product display data can be read from projections if the use case allows. Quotes and reservations are decisions requiring confirmation in their owning contexts. Billing and Notification can run post-commit if permitted by the business.
 
-Nếu Payment authorize thành công nhưng Order commit thất bại, workflow cần xử lý authorization theo policy, chẳng hạn void authorization. Nếu Inventory reservation thành công nhưng Payment bị từ chối, workflow gửi release reservation.
+If Payment authorization succeeds but Order commit fails, the workflow must handle the authorization per policy, such as voiding the authorization. If Inventory reservation succeeds but Payment is declined, the workflow sends release reservation.
 
-Kết quả là đường đồng bộ ngắn hơn và các bước sau commit có thể tiến hành độc lập. Đây vẫn là một workflow phân tán, nên cần idempotency, correlation, timeout và theo dõi trạng thái.
+The result is a shorter synchronous path, and post-commit steps can proceed independently. Because this remains a distributed workflow, it still requires idempotency, correlation, timeouts, and status tracking.
 
-## 26. Checklist tránh Distributed Monolith
+## 26. Checklist for avoiding a Distributed Monolith
 
-Trước khi tạo hoặc tách service, hãy kiểm tra:
+Before creating or extracting a service, verify:
 
-- Ranh giới Bounded Context dựa trên ngôn ngữ và trách nhiệm nghiệp vụ chưa?
-- Mỗi business fact có một owner rõ chưa?
-- Invariant được bảo vệ ở context có thẩm quyền chưa?
-- Service có public API nhỏ và ổn định không?
-- Có dependency vòng giữa các context không?
-- Một request có gọi tuần tự quá nhiều service không?
-- Read-only data có thể được projection hoặc batch query không?
-- Quyết định quan trọng có được xác nhận ở nguồn sở hữu không?
-- Có shared database writes hoặc shared domain model không?
-- Contract có versioning và compatibility policy không?
-- Command và event có semantics rõ ràng không?
-- Event consumer có idempotent và có replay/reconciliation không?
-- Workflow dài có Process Manager/Saga phù hợp không?
-- Timeout, retry, circuit breaker và bulkhead có được thiết kế theo use case không?
-- Có distributed tracing và correlation ID không?
-- Service có thể build và deploy độc lập khi contract không đổi không?
-- Test có mô phỏng provider timeout và partial failure không?
-- Có lý do vận hành cụ thể cho mỗi deployment boundary không?
-- Có lộ trình loại bỏ shared writes hoặc dual-write tạm thời không?
+- Are Bounded Context boundaries based on language and business responsibilities?
+- Does each business fact have a clear owner?
+- Are invariants protected in the authoritative context?
+- Does the service have a small, stable public API?
+- Are there circular dependencies between contexts?
+- Does a single request call sequentially across too many services?
+- Can read-only data use projections or batch queries?
+- Are critical decisions confirmed at the owning source?
+- Are there shared database writes or shared domain models?
+- Do contracts have versioning and compatibility policies?
+- Do commands and events have clear semantics?
+- Are event consumers idempotent with replay/reconciliation?
+- Do long workflows have an appropriate Process Manager/Saga?
+- Are timeouts, retries, circuit breakers, and bulkheads designed per use case?
+- Are distributed tracing and correlation IDs in place?
+- Can a service build and deploy independently when contracts do not change?
+- Do tests simulate provider timeouts and partial failures?
+- Is there a concrete operational reason for each deployment boundary?
+- Is there a roadmap to eliminate shared writes or temporary dual-writes?
 
-## 27. Kết luận
+## 27. Conclusion
 
-Distributed monolith xuất hiện khi hệ thống được chia thành nhiều service nhưng vẫn phụ thuộc chặt về call graph, dữ liệu, contract và release. Nhiều deployment unit không tự tạo ra tính độc lập. Nếu một thay đổi nhỏ hoặc sự cố ở một context buộc nhiều context khác dừng theo, ranh giới hiện tại cần được xem xét.
+A distributed monolith emerges when a system is divided into many services yet remains tightly coupled in call graphs, data, contracts, and releases. Multiple deployment units do not automatically create independence. If a small change or outage in one context forces many others to halt with it, current boundaries need examination.
 
-DDD giúp tìm ranh giới qua Bounded Context, ngôn ngữ nghiệp vụ, ownership và invariant. Modular Monolith có thể là bước phù hợp khi ranh giới chưa ổn định. Khi cần tách deployment, mỗi service phải sở hữu quyết định và dữ liệu rõ ràng, giao tiếp qua contract nhỏ, đồng thời dùng synchronous call cho quyết định cần kết quả ngay và event/projection cho nhu cầu đọc hoặc side effect có thể xử lý sau.
+DDD helps locate boundaries through Bounded Contexts, business language, ownership, and invariants. A Modular Monolith can be the right step while boundaries stabilize. When deployment must be split, each service must own clear decisions and data, communicate via small contracts, and use synchronous calls for decisions needing immediate results while using events/projections for read needs or side effects that can be processed afterward.
 
-Hãy đo call graph, latency, failure và change coupling; giảm chatty API và shared writes; dùng Saga cho quy trình nhiều context; bổ sung idempotency, resilience và observability. Tiến hóa từng use case dựa trên bằng chứng vận hành giúp hệ thống đạt được ranh giới độc lập thực sự mà không tạo thêm phân tán chỉ vì hình thức.
+Measure call graphs, latency, failures, and change coupling; reduce chatty APIs and shared writes; use Sagas for cross-context workflows; and add idempotency, resilience, and observability. Evolving use case by use case based on operational evidence helps the system achieve genuine boundary independence without adding distribution purely for show.

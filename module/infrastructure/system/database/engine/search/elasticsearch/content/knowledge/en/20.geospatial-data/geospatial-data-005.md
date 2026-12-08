@@ -1,48 +1,48 @@
-# Sắp xếp theo khoảng cách địa lý
+# Sorting by Geographic Distance
 
-**Chương:** Dữ liệu địa lý  
+**Chapter:** Geospatial Data  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Lưu tọa độ bằng geo_point và sắp xếp search hits theo khoảng cách từ một điểm gốc; kết hợp geo_distance query để giới hạn bán kính; hiểu distance_type, unit, mode, dữ liệu nhiều tọa độ và nested locations; xử lý tie-break, pagination và chi phí; thực hành REST API cùng Java/Spring Data Elasticsearch.
+**Scope:** Storing coordinates with `geo_point` and sorting search hits by distance from an origin; combining `geo_distance` query to bound radius; understanding `distance_type`, `unit`, `mode`, multi-valued coordinates, and nested locations; handling tie-breaking, pagination, and cost; practicing REST API alongside Java/Spring Data Elasticsearch.
 
-## 1. Bài toán: tìm địa điểm gần nhất
+## 1. Problem statement: finding the nearest places
 
-Một ứng dụng bản đồ hoặc giao hàng có thể cần trả lời:
+A mapping or delivery application may need to answer:
 
-- Quán cà phê nào gần vị trí khách hàng nhất?
-- Cửa hàng nào nằm trong bán kính 5 km?
-- Chi nhánh gần nhất của mỗi thương hiệu là chi nhánh nào?
-- Trạm sạc nào gần xe nhất và còn hoạt động?
-- Cơ sở y tế nào gần nhất nhưng vẫn đáp ứng loại dịch vụ cần tìm?
+- Which coffee shop is closest to the customer's location?
+- Which stores are within a 5 km radius?
+- Which branch of each brand is the closest?
+- Which charging station is closest to the vehicle and still operational?
+- Which medical facility is closest while still providing the requested service type?
 
-Elasticsearch có thể lưu tọa độ địa lý trong field kiểu geo_point và sắp xếp search hits theo khoảng cách tới một điểm gốc. Sort này thường được gọi là geo distance sort.
+Elasticsearch can store geographic coordinates in a `geo_point` field and sort search hits by distance to an origin point. This sort is commonly called geo distance sort.
 
-Cần phân biệt hai thao tác:
+Distinguish two operations:
 
-- **Geo distance query:** xác định document có nằm trong một khoảng cách cho phép hay không.
-- **Geo distance sort:** sắp xếp những document đã được query chọn theo khoảng cách gần/xa.
+- **Geo distance query:** determines whether a document falls within an allowed distance.
+- **Geo distance sort:** orders documents already selected by the query from nearest to farthest (or vice versa).
 
-Sort theo khoảng cách không tự giới hạn kết quả trong bán kính. Nếu chỉ dùng sort, document ở rất xa vẫn có thể xuất hiện ở cuối danh sách. Với chức năng "địa điểm gần tôi trong 5 km", thường cần cả query filter và sort.
+Sorting by distance does not automatically restrict results to a radius. If you only use sort, very distant documents can still appear at the end of the list. For a "places near me within 5 km" feature, both a query filter and sorting are usually needed.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Khai báo mapping geo_point và chuẩn hóa tọa độ đầu vào.
-- Hiểu thứ tự latitude/longitude trong các định dạng phổ biến.
-- Dùng _geo_distance sort để sắp xếp gần nhất hoặc xa nhất.
-- Kết hợp geo_distance filter với các điều kiện nghiệp vụ.
-- Chọn arc hoặc plane, đơn vị khoảng cách và mode cho field nhiều tọa độ.
-- Sắp xếp theo tọa độ trong nested objects.
-- Thêm tie-break ổn định và phân trang bằng search_after.
-- Phân biệt sort theo khoảng cách với relevance score và distance_feature.
-- Tối ưu payload, số hit và chi phí xử lý.
-- Tích hợp geo_point và geo distance sort trong Java/Spring Data Elasticsearch.
+- Declare a `geo_point` mapping and normalize input coordinates.
+- Understand latitude/longitude order across common formats.
+- Use `_geo_distance` sort to order nearest first or farthest first.
+- Combine `geo_distance` filters with business conditions.
+- Choose `arc` or `plane`, distance units, and `mode` for multi-coordinate fields.
+- Sort by coordinates inside nested objects.
+- Add a stable tie-breaker and paginate using `search_after`.
+- Distinguish distance sorting from relevance score and `distance_feature`.
+- Optimize payload, hit count, and processing cost.
+- Integrate `geo_point` and geo distance sort in Java/Spring Data Elasticsearch.
 
-## 2. Lưu tọa độ bằng geo_point
+## 2. Storing coordinates with geo_point
 
-Geo distance sort hoạt động trên field được mapping kiểu geo_point. Elasticsearch hỗ trợ nhiều cách biểu diễn một điểm.
+Geo distance sort operates on a field mapped as `geo_point`. Elasticsearch supports multiple ways to represent a point.
 
-### 2.1. Mapping cơ bản
+### 2.1. Basic mapping
 
 ~~~http
 PUT /places-geo-lab
@@ -81,11 +81,11 @@ PUT /places-geo-lab
 }
 ~~~
 
-Field location là một geo_point. Các field place_id, category và status dùng keyword để lọc hoặc tie-break; name có text để tìm kiếm và keyword subfield nếu cần sort theo tên.
+The `location` field is a `geo_point`. `place_id`, `category`, and `status` use `keyword` for filtering or tie-breaking; `name` has `text` for searching and a `keyword` subfield if sorting by name is needed.
 
-### 2.2. Những định dạng tọa độ thường gặp
+### 2.2. Common coordinate formats
 
-Geo point có thể được gửi dưới dạng object:
+A geo point can be sent as an object:
 
 ~~~json
 {
@@ -96,7 +96,7 @@ Geo point có thể được gửi dưới dạng object:
 }
 ~~~
 
-Hoặc mảng tọa độ:
+Or a coordinate array:
 
 ~~~json
 {
@@ -104,7 +104,7 @@ Hoặc mảng tọa độ:
 }
 ~~~
 
-Hoặc chuỗi:
+Or a string:
 
 ~~~json
 {
@@ -112,35 +112,35 @@ Hoặc chuỗi:
 }
 ~~~
 
-Hoặc WKT:
+Or WKT:
 
 ~~~text
 POINT (106.7009 10.7769)
 ~~~
 
-**Lưu ý quan trọng về thứ tự:**
+**Important note on order:**
 
-| Định dạng | Thứ tự |
+| Format | Order |
 |---|---|
-| Object | lat rồi lon theo tên thuộc tính |
-| Array | longitude rồi latitude: [lon, lat] |
-| Chuỗi lat/lon | latitude, longitude |
-| WKT POINT | longitude latitude |
+| Object | `lat` and `lon` by property name |
+| Array | longitude then latitude: `[lon, lat]` |
+| `lat/lon` string | `latitude, longitude` |
+| WKT POINT | `longitude latitude` |
 
-Sai thứ tự có thể đặt địa điểm sang một vùng địa lý hoàn toàn khác. Khi tích hợp với GeoJSON, thứ tự tọa độ cũng là longitude trước latitude. Nên dùng object có tên lat/lon ở API nội bộ để giảm nhầm lẫn.
+Wrong order can place a location in a completely different geographic region. When integrating with GeoJSON, coordinate order is also longitude before latitude. Use an object with explicit `lat`/`lon` keys in internal APIs to reduce confusion.
 
-### 2.3. Phạm vi tọa độ hợp lệ
+### 2.3. Valid coordinate ranges
 
-- Latitude nằm trong khoảng -90 đến 90 độ.
-- Longitude nằm trong khoảng -180 đến 180 độ.
-- Latitude dương là phía bắc, âm là phía nam.
-- Longitude dương là phía đông, âm là phía tây.
+- Latitude lies within -90 to 90 degrees.
+- Longitude lies within -180 to 180 degrees.
+- Positive latitude is north, negative is south.
+- Positive longitude is east, negative is west.
 
-Elasticsearch có thể kiểm tra hoặc chuẩn hóa dữ liệu tùy validation method và cách ingest. Ứng dụng nên xác thực tọa độ tại biên API thay vì phụ thuộc vào việc tự sửa giá trị không hợp lệ.
+Elasticsearch may validate or normalize data depending on the validation method and ingestion configuration. Applications should validate coordinates at the API boundary rather than relying on automatic correction of invalid values.
 
-### 2.4. Dữ liệu mẫu
+### 2.4. Sample data
 
-Nạp các địa điểm quanh trung tâm TP. Hồ Chí Minh:
+Load sample places around central Ho Chi Minh City:
 
 ~~~http
 POST /places-geo-lab/_bulk
@@ -158,20 +158,20 @@ POST /places-geo-lab/_bulk
 {"place_id":"place-106","name":"Cafe Far","category":"cafe","status":"open","location":{"lat":10.8500,"lon":106.7500},"updated_at":"2026-11-25T08:00:00Z"}
 ~~~
 
-Kiểm tra Bulk response rồi refresh:
+Check the Bulk response, then refresh:
 
 ~~~http
 POST /places-geo-lab/_refresh
 GET /places-geo-lab/_count
 ~~~
 
-Kỳ vọng sáu document nếu mọi item Bulk thành công.
+Expect six documents if all Bulk items succeed.
 
-## 3. Geo distance sort: sắp xếp theo khoảng cách
+## 3. Geo distance sort: sorting by distance
 
-Tham số sort đặc biệt là _geo_distance. Nó nhận field geo_point, điểm gốc và các tùy chọn sắp xếp.
+The special sort parameter is `_geo_distance`. It takes a `geo_point` field, an origin point, and sorting options.
 
-### 3.1. Tìm địa điểm gần nhất
+### 3.1. Finding the nearest places
 
 ~~~http
 POST /places-geo-lab/_search
@@ -205,20 +205,20 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- location là field geo_point được dùng để tính khoảng cách.
-- lat/lon là điểm gốc để đo.
-- order asc đưa địa điểm gần nhất lên đầu.
-- unit km yêu cầu khoảng cách trong sort value được biểu diễn theo kilomet.
-- distance_type arc sử dụng khoảng cách cung trên bề mặt Trái Đất.
-- exists loại document thiếu tọa độ khỏi kết quả.
+- `location` is the `geo_point` field used to calculate distance.
+- `lat`/`lon` is the origin point from which to measure.
+- `order` `asc` places the nearest locations first.
+- `unit` `km` requests that distances in sort values be expressed in kilometers.
+- `distance_type` `arc` uses great-circle arc distance on the Earth's surface.
+- `exists` excludes documents missing coordinates from the results.
 
-Nếu muốn địa điểm xa nhất trước, đổi order thành desc. Thường chức năng tìm địa điểm gần nhất dùng asc.
+If you want the farthest places first, change `order` to `desc`. Typically, a nearest-place feature uses `asc`.
 
-### 3.2. Giá trị sort trong hit
+### 3.2. Sort value in a hit
 
-Một hit có thể có cấu trúc rút gọn như sau:
+A hit may have a condensed structure like this:
 
 ~~~json
 {
@@ -238,11 +238,11 @@ Một hit có thể có cấu trúc rút gọn như sau:
 }
 ~~~
 
-Số 0.72 chỉ là ví dụ minh họa khoảng cách theo km. Giá trị thực tế phụ thuộc tọa độ, thuật toán, đơn vị và dữ liệu. Khi cần hiển thị khoảng cách, có thể đọc sort value thay vì tự tính lại ở ứng dụng, miễn là ứng dụng biết chính xác cấu hình sort và đơn vị đã dùng.
+The number `0.72` is only an illustrative example of distance in km. Actual values depend on coordinates, algorithm, unit, and data. When displaying distances, you can read the sort value rather than recalculating in the application, provided the application knows the exact sort configuration and unit used.
 
-### 3.3. Sort không giới hạn bán kính
+### 3.3. Sort does not restrict radius
 
-Request chỉ có _geo_distance sort sẽ sắp xếp tất cả document phù hợp query theo khoảng cách. Để tìm địa điểm trong 5 km, kết hợp geo_distance query:
+A request with only `_geo_distance` sort orders all documents matching the query by distance. To find places within 5 km, combine with a `geo_distance` query:
 
 ~~~http
 POST /places-geo-lab/_search
@@ -273,11 +273,11 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Geo distance query lọc document có ít nhất một giá trị location nằm trong bán kính. Geo distance sort sau đó sắp xếp tập document đã lọc. Hai phần có cùng origin để đảm bảo khoảng cách được xét nhất quán.
+The geo distance query filters documents that have at least one `location` value within the radius. The geo distance sort then orders the filtered documents. Both parts share the same origin to ensure consistent distance evaluation.
 
-### 3.4. Kết hợp điều kiện nghiệp vụ
+### 3.4. Combining business conditions
 
-Ví dụ chỉ tìm quán cà phê đang mở trong bán kính 5 km:
+Example finding only open coffee shops within a 5 km radius:
 
 ~~~http
 POST /places-geo-lab/_search
@@ -337,29 +337,29 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Các filter không tính relevance score. Chúng giới hạn tập document theo category, status và khoảng cách. Sort địa lý quyết định thứ tự gần nhất; place_id là tie-break ổn định khi khoảng cách bằng nhau.
+Filters do not compute relevance scores. They narrow the document set by `category`, `status`, and distance. Geo sort determines nearest-first ordering; `place_id` acts as a stable tie-breaker when distances are equal.
 
-Nếu nghiệp vụ yêu cầu một loại dịch vụ khác, chỉ thay category filter; không cần thay cách tính khoảng cách.
+If the business requires a different service type, simply change the category filter; no change to distance calculation is needed.
 
-## 4. Cách tính khoảng cách: arc và plane
+## 4. Distance calculation methods: arc and plane
 
-Geo distance sort hỗ trợ các cách tính khoảng cách khác nhau. Hai lựa chọn thường gặp là arc và plane.
+Geo distance sort supports different distance calculation methods. The two common choices are `arc` and `plane`.
 
 ### 4.1. Arc
 
-Arc tính khoảng cách cung trên mô hình hình cầu của Trái Đất. Đây là lựa chọn mặc định và phù hợp cho phần lớn truy vấn địa lý, đặc biệt khi khoảng cách lớn hoặc tọa độ ở nhiều vĩ độ.
+`arc` calculates arc distance on a spherical model of the Earth. This is the default choice and suits most geospatial queries, especially over large distances or coordinates spanning many latitudes.
 
-Ưu điểm:
+Advantages:
 
-- Phù hợp với khoảng cách địa lý trên bề mặt Trái Đất.
-- Sai số nhỏ hơn so với phép xấp xỉ phẳng trong các tình huống khoảng cách lớn.
-- Là lựa chọn an toàn cho tìm kiếm địa điểm thông thường.
+- Well suited for geographic distances on the Earth's surface.
+- Smaller error compared to planar approximation in long-distance scenarios.
+- Safe default for general location searches.
 
 ### 4.2. Plane
 
-Plane dùng phép xấp xỉ trên mặt phẳng. Nó có thể nhanh hơn nhưng độ chính xác giảm khi khoảng cách lớn hoặc vùng địa lý có đặc điểm khiến xấp xỉ phẳng không còn phù hợp.
+`plane` uses a planar approximation. It can be faster, but accuracy drops over large distances or in geographic regions where flat-plane approximation ceases to hold.
 
-Có thể cấu hình:
+Can be configured as:
 
 ~~~json
 {
@@ -375,38 +375,38 @@ Có thể cấu hình:
 }
 ~~~
 
-Chỉ cân nhắc plane khi phạm vi tìm kiếm nhỏ, yêu cầu sai số cho phép đã rõ và benchmark chứng minh lợi ích. Không mặc định plane luôn tốt hơn arc chỉ vì nhanh hơn trong một phép thử nhỏ.
+Only consider `plane` when the search area is small, acceptable error tolerances are well-defined, and benchmarks prove a benefit. Do not assume `plane` is always better than `arc` simply because it appears faster in a small test.
 
-### 4.3. Chọn distance type
+### 4.3. Choosing distance type
 
-| Trường hợp | Gợi ý |
+| Case | Recommendation |
 |---|---|
-| Tìm địa điểm trên phạm vi thành phố/quốc gia | arc |
-| Tìm kiếm khoảng cách lớn hoặc nhiều vùng địa lý | arc |
-| Phạm vi nhỏ và chấp nhận xấp xỉ | Có thể benchmark plane |
-| Kết quả liên quan điều hướng, giao nhận hoặc an toàn | Dùng arc và kiểm tra lại bằng hệ thống bản đồ/chỉ đường chuyên dụng nếu cần |
+| Searching places at city/country scale | `arc` |
+| Searching large distances or multiple geographic regions | `arc` |
+| Small scope with acceptable approximation | May benchmark `plane` |
+| Results affecting navigation, delivery, or safety | Use `arc` and verify with a dedicated mapping/routing system if needed |
 
-Khoảng cách đường chim bay không phải khoảng cách di chuyển theo đường bộ. Elasticsearch không tính tuyến đường, thời gian lái xe, tắc đường hoặc rào cản địa hình. Nếu sản phẩm cần thời gian di chuyển, cần dịch vụ routing chuyên dụng.
+Straight-line (as-the-crow-flies) distance is not road travel distance. Elasticsearch does not compute routes, driving time, traffic congestion, or terrain barriers. If the product needs travel time, a dedicated routing service is required.
 
-## 5. Đơn vị khoảng cách
+## 5. Distance units
 
-Tham số unit quyết định đơn vị của giá trị distance sort.
+The `unit` parameter determines the unit of the returned distance sort value.
 
-Một số đơn vị thường dùng:
+Common units:
 
-| Unit | Ý nghĩa |
+| Unit | Meaning |
 |---|---|
-| m | Mét |
-| km | Kilomet |
-| mi | Dặm |
-| yd | Yard |
-| ft | Feet |
-| in | Inch |
-| nmi | Hải lý |
+| `m` | Meters |
+| `km` | Kilometers |
+| `mi` | Miles |
+| `yd` | Yards |
+| `ft` | Feet |
+| `in` | Inches |
+| `nmi` | Nautical miles |
 
-Nếu không chỉ định unit, khoảng cách mặc định được biểu diễn bằng mét. Nên chỉ định rõ unit để tránh nhầm khi UI đọc sort value.
+If `unit` is not specified, distance defaults to meters. Always specify `unit` explicitly to avoid mistakes when the UI reads the sort value.
 
-Ví dụ sort theo mét:
+Example sorting in meters:
 
 ~~~json
 {
@@ -421,7 +421,7 @@ Ví dụ sort theo mét:
 }
 ~~~
 
-Ví dụ sort theo dặm:
+Example sorting in miles:
 
 ~~~json
 {
@@ -436,13 +436,13 @@ Ví dụ sort theo dặm:
 }
 ~~~
 
-Không chuyển đổi sort value sang đơn vị khác mà quên ghi nhận unit gốc. Nếu API response có field distance riêng, nên đặt tên kèm đơn vị hoặc trả thêm metadata unit.
+Do not convert sort values to another unit without tracking the original unit. If the API response includes a dedicated distance field, include the unit in the field name or return unit metadata.
 
-## 6. Một document có nhiều geo_point
+## 6. One document with multiple geo_points
 
-Một document có thể chứa nhiều điểm, ví dụ chuỗi cửa hàng có nhiều chi nhánh hoặc một tài sản có nhiều vị trí khả dụng.
+A single document can contain multiple points, such as a store chain with multiple branches or an asset with multiple available locations.
 
-Ví dụ mapping vẫn dùng geo_point:
+Example mapping still uses `geo_point`:
 
 ~~~json
 {
@@ -454,7 +454,7 @@ Ví dụ mapping vẫn dùng geo_point:
 }
 ~~~
 
-Document có thể chứa mảng điểm:
+A document can contain an array of points:
 
 ~~~json
 {
@@ -472,18 +472,18 @@ Document có thể chứa mảng điểm:
 }
 ~~~
 
-Khi sort theo field nhiều điểm, Elasticsearch cần xác định khoảng cách nào đại diện cho document. Tham số mode kiểm soát cách chọn khoảng cách từ nhiều giá trị.
+When sorting by a multi-point field, Elasticsearch must decide which distance represents the document. The `mode` parameter controls how a single distance is chosen from multiple values.
 
-### 6.1. Các mode
+### 6.1. Available modes
 
-| Mode | Ý nghĩa |
+| Mode | Meaning |
 |---|---|
-| min | Khoảng cách nhỏ nhất |
-| max | Khoảng cách lớn nhất |
-| avg | Trung bình khoảng cách |
-| median | Trung vị khoảng cách |
+| `min` | Smallest distance |
+| `max` | Largest distance |
+| `avg` | Average distance |
+| `median` | Median distance |
 
-Với tìm kiếm chi nhánh gần nhất của một thương hiệu, mode min thường là lựa chọn hợp lý: document được xếp theo chi nhánh gần nhất.
+When searching for a brand's nearest branch, `min` is usually the sensible choice: the document is ranked by its closest branch.
 
 ~~~http
 POST /brands/_search
@@ -504,28 +504,28 @@ POST /brands/_search
 }
 ~~~
 
-Với order asc, mode mặc định thường là min; với order desc, mặc định thường là max. Dù vậy, nên khai báo mode tường minh khi nghiệp vụ phụ thuộc vào cách chọn khoảng cách.
+For `order: asc`, the default mode is typically `min`; for `order: desc`, the default is typically `max`. Nevertheless, declare `mode` explicitly when business behavior depends on how the distance is chosen.
 
-### 6.2. Chọn mode theo ý nghĩa nghiệp vụ
+### 6.2. Choosing mode by business intent
 
-- min: thương hiệu có ít nhất một chi nhánh gần khách hàng.
-- max: xét khoảng cách xa nhất trong tập điểm của document.
-- avg: xét khoảng cách trung bình của các điểm.
-- median: giảm ảnh hưởng của một điểm cực xa/cực gần so với trung tâm phân bố.
+- `min`: the brand has at least one branch near the customer.
+- `max`: evaluates the farthest distance among the document's points.
+- `avg`: evaluates the average distance of the points.
+- `median`: reduces the impact of a single extreme outlier relative to the distribution center.
 
-Không dùng avg hoặc median chỉ vì muốn số liệu "mượt". Hãy xác định document đang đại diện cho một địa điểm, nhiều chi nhánh hay một vùng phân bố.
+Do not pick `avg` or `median` merely to "smooth" numbers. Clarify whether the document represents a single place, multiple branches, or a spatial distribution.
 
-### 6.3. Một điểm gần nhất không đồng nghĩa đã biết chi nhánh nào
+### 6.3. Nearest point does not automatically identify which branch
 
-Top hit của một brand có thể được xếp theo khoảng cách nhỏ nhất trong mảng branch_locations. Nhưng sort value chỉ cho biết khoảng cách được chọn; nó không tự trả về object chi nhánh cụ thể tương ứng trong mảng.
+A brand's top hit may be ranked by the smallest distance in `branch_locations`. However, the sort value only tells you the selected distance; it does not automatically return the corresponding branch object from the array.
 
-Nếu UI cần tên/ID chi nhánh gần nhất, nên mô hình hóa chi nhánh thành nested objects hoặc index riêng theo từng chi nhánh, rồi query/sort theo cấu trúc phù hợp.
+If the UI needs the name/ID of the nearest branch, model branches as `nested` objects or index each branch separately, then query/sort using the appropriate structure.
 
-## 7. Nested geo points: tìm chi nhánh gần nhất
+## 7. Nested geo points: finding the nearest branch
 
-Một thương hiệu có nhiều chi nhánh, mỗi chi nhánh có ID, tên, trạng thái và location. Nếu cần giữ các thuộc tính của từng chi nhánh liên kết với nhau, dùng nested mapping.
+A brand has multiple branches, each with its own ID, name, status, and location. To keep each branch's attributes bound together, use a `nested` mapping.
 
-### 7.1. Mapping nested
+### 7.1. Nested mapping
 
 ~~~http
 PUT /brands-nested-geo-lab
@@ -560,7 +560,7 @@ PUT /brands-nested-geo-lab
 }
 ~~~
 
-### 7.2. Dữ liệu mẫu
+### 7.2. Sample data
 
 ~~~http
 POST /brands-nested-geo-lab/_bulk
@@ -570,7 +570,7 @@ POST /brands-nested-geo-lab/_bulk
 {"brand_id":"brand-2","brand_name":"Central Cafe","branches":[{"branch_id":"central-1","branch_name":"Ben Thanh","status":"open","location":{"lat":10.7720,"lon":106.6980}},{"branch_id":"central-2","branch_name":"Closed Branch","status":"closed","location":{"lat":10.7812,"lon":106.6956}}]}
 ~~~
 
-### 7.3. Lọc brand có chi nhánh mở trong bán kính
+### 7.3. Filtering brands with an open branch within radius
 
 ~~~http
 POST /brands-nested-geo-lab/_search
@@ -642,20 +642,20 @@ POST /brands-nested-geo-lab/_search
 }
 ~~~
 
-Có hai phần quan trọng:
+There are two critical parts:
 
-- Nested query bảo đảm brand chỉ match khi có một nested branch thỏa cả trạng thái open và khoảng cách.
-- Nested sort filter dùng cùng điều kiện để tính khoảng cách trên các nested branch phù hợp.
+- The `nested` query ensures a brand matches only when a single nested branch satisfies both `open` status and the distance threshold.
+- The `nested` sort filter uses the exact same conditions to compute sort distance only across qualifying nested branches.
 
-Nếu bỏ nested sort filter, một brand có thể được match bởi chi nhánh mở trong bán kính nhưng khoảng cách sort lại được lấy từ một chi nhánh khác, ví dụ chi nhánh đóng ở gần hơn. Điều đó khiến thứ tự không phản ánh đúng điều kiện nghiệp vụ.
+If you omit the nested sort filter, a brand could match due to an open branch within radius while its sort distance gets computed from a different branch, such as a closer closed branch. That causes the sort order to violate the business condition.
 
-Inner hits trả các nested branch khớp để ứng dụng biết chi nhánh nào thỏa điều kiện. Cấu trúc response nested hit khác với root source; cần map đúng trong ứng dụng.
+`inner_hits` returns the matching nested branches so the application knows which branch satisfied the criteria. The response structure of nested hits differs from root `_source`; map it properly in the application.
 
-## 8. Sort theo khoảng cách kết hợp với các kiểu sort khác
+## 8. Combining distance sort with other sort types
 
-Geo distance sort có thể kết hợp với sort field khác. Thứ tự khai báo sort rất quan trọng: sort đầu tiên là ưu tiên cao nhất; sort tiếp theo chỉ dùng khi giá trị trước đó bằng nhau.
+Geo distance sort can be combined with other sort fields. The order of sort clauses is critical: the first sort has highest priority; subsequent sorts only apply when preceding values tie.
 
-### 8.1. Gần nhất trước, sau đó theo ID
+### 8.1. Nearest first, then by ID
 
 ~~~http
 POST /places-geo-lab/_search
@@ -689,15 +689,15 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Place ID tạo thứ tự phụ ổn định khi hai document có cùng khoảng cách. Field tie-break nên là keyword hoặc numeric có doc values và có giá trị duy nhất trong tập kết quả.
+`place_id` creates a deterministic secondary order when two documents have the exact same distance. The tie-breaker field should be a `keyword` or numeric field with doc values and unique values across the result set.
 
-Không dựa vào _id làm sort field thông thường. Nếu cần tie-break theo document ID, hãy copy ID nghiệp vụ vào một field keyword riêng có doc values.
+Do not rely on `_id` as an ordinary sort field. If tie-breaking by document ID is needed, copy the business ID into a separate `keyword` field with doc values.
 
-### 8.2. Distance trước hay relevance trước?
+### 8.2. Distance first or relevance first?
 
-Có hai mục tiêu khác nhau:
+There are two distinct goals:
 
-**Khoảng cách là ưu tiên chính:**
+**Distance as primary priority:**
 
 ~~~json
 {
@@ -719,7 +719,7 @@ Có hai mục tiêu khác nhau:
 }
 ~~~
 
-**Relevance là ưu tiên chính, khoảng cách là tie-break:**
+**Relevance as primary priority, distance as tie-breaker:**
 
 ~~~json
 {
@@ -741,15 +741,15 @@ Có hai mục tiêu khác nhau:
 }
 ~~~
 
-Trong trường hợp thứ hai, document liên quan hơn có thể đứng trước dù xa hơn. Khoảng cách chỉ phân định khi score bằng nhau.
+In the second case, a more relevant document can rank ahead even if it is farther away. Distance only breaks ties when scores are equal.
 
-Khi sort theo field thay vì score, Elasticsearch có thể không tính score cho từng hit. Nếu cần cả khoảng cách sort và _score để hiển thị/điều tra, có thể bật track_scores; hãy đo thêm chi phí.
+When sorting by a field instead of `_score`, Elasticsearch may skip computing `_score` for each hit. If you need both distance sort and `_score` for display or debugging, you can enable `track_scores`; measure the added cost.
 
-### 8.3. Kết hợp relevance và khoảng cách bằng scoring
+### 8.3. Blending relevance and distance via scoring
 
-Nếu muốn khoảng cách ảnh hưởng mức độ ưu tiên nhưng không phải tiêu chí sort tuyệt đối, hãy cân nhắc distance_feature query hoặc function_score thay vì sắp xếp distance trước _score.
+If you want distance to influence ranking priority without acting as a strict primary sort, consider `distance_feature` query or `function_score` instead of sorting by distance before `_score`.
 
-Distance feature tạo tín hiệu score suy giảm theo khoảng cách với một pivot. Nó phù hợp khi kết quả gần hơn được ưu tiên nhưng relevance văn bản vẫn quan trọng.
+`distance_feature` produces a score signal that decays with distance based on a `pivot`. It fits scenarios where closer results should be favored while text relevance remains important.
 
 ~~~http
 POST /places-geo-lab/_search
@@ -790,15 +790,15 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Distance feature làm tăng điểm cho document gần origin theo cách suy giảm theo pivot. Đây là scoring, không phải geo distance sort và cũng không tự giới hạn bán kính. Nếu có giới hạn khoảng cách bắt buộc, vẫn cần geo_distance filter.
+`distance_feature` increases scores for documents closer to the origin, decaying by `pivot`. This is scoring, not geo distance sort, and it does not enforce a radius boundary. If there is a mandatory maximum distance, a `geo_distance` filter is still required.
 
-## 9. Pagination với geo distance sort
+## 9. Pagination with geo distance sort
 
-Khi có nhiều kết quả, ứng dụng có thể phân trang. Offset pagination với from/size phù hợp cho trang đầu và các trang nông; deep pagination nên cân nhắc search_after.
+When there are many results, the application may paginate. Offset pagination with `from`/`size` works for the first page and shallow pages; for deep pagination, consider `search_after`.
 
-### 9.1. Dùng tie-breaker duy nhất
+### 9.1. Using a unique tie-breaker
 
-Một sort phù hợp cho search_after:
+A suitable sort for `search_after`:
 
 ~~~http
 POST /places-geo-lab/_search
@@ -831,7 +831,7 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Mỗi hit có mảng sort values. Ví dụ rút gọn:
+Each hit includes an array of `sort` values. Condensed example:
 
 ~~~json
 {
@@ -843,7 +843,7 @@ Mỗi hit có mảng sort values. Ví dụ rút gọn:
 }
 ~~~
 
-Để lấy trang tiếp theo, gửi chính xác các sort values của hit cuối trang trước vào search_after:
+To fetch the next page, send the exact `sort` values from the last hit of the previous page in `search_after`:
 
 ~~~http
 POST /places-geo-lab/_search
@@ -880,27 +880,27 @@ POST /places-geo-lab/_search
 }
 ~~~
 
-Giá trị trên chỉ minh họa. Ứng dụng phải dùng sort array thực tế từ hit cuối trang, không tự tính lại hoặc làm tròn khoảng cách trước khi gửi search_after.
+The values above are illustrative only. Applications must use the actual `sort` array from the last hit of the page, never recalculating or rounding the distance before passing it to `search_after`.
 
-### 9.2. Dùng Point in Time cho pagination ổn định
+### 9.2. Using Point in Time for stable pagination
 
-Nếu index thay đổi giữa các trang, document mới được thêm hoặc tọa độ được cập nhật có thể làm thứ tự thay đổi. Với pagination cần một snapshot nhất quán, cân nhắc Point in Time (PIT) kết hợp search_after.
+If the index changes between pages, newly added documents or updated coordinates can alter the ordering. When pagination requires a consistent snapshot, consider Point in Time (PIT) combined with `search_after`.
 
-Luồng tổng quát:
+General flow:
 
-1. Mở PIT cho index cần tìm.
-2. Gửi search request có PIT, cùng query và sort.
-3. Lấy sort array của hit cuối.
-4. Gửi trang tiếp theo bằng search_after và PIT mới nhất được trả về nếu response cập nhật PIT ID.
-5. Đóng PIT khi hoàn tất.
+1. Open a PIT for the target index.
+2. Send the search request with the PIT, along with the query and sort.
+3. Extract the `sort` array from the last hit.
+4. Send the next page using `search_after` and the latest PIT ID if the response updates it.
+5. Close the PIT when finished.
 
-PIT không làm sort địa lý rẻ hơn; nó giúp các trang đọc cùng một trạng thái dữ liệu trong thời gian giữ PIT. Cần giới hạn keep_alive và số phiên pagination đang mở.
+PIT does not make geo sorting cheaper; it ensures pages read from the same data state while the PIT is kept open. Limit `keep_alive` and the number of open pagination sessions.
 
-## 10. Field không có tọa độ và index không đồng nhất
+## 10. Fields without coordinates and heterogeneous indices
 
-### 10.1. Document thiếu location
+### 10.1. Documents missing location
 
-Document không có giá trị geo_point không thể tạo khoảng cách địa lý có ý nghĩa. Nếu chức năng chỉ hiển thị địa điểm có tọa độ, thêm exists filter:
+A document without a `geo_point` value cannot produce a meaningful geographic distance. If the feature only displays places that have coordinates, add an `exists` filter:
 
 ~~~json
 {
@@ -910,13 +910,13 @@ Document không có giá trị geo_point không thể tạo khoảng cách đị
 }
 ~~~
 
-Đừng phụ thuộc vào thứ tự ngầm định của document thiếu tọa độ. Hãy quyết định rõ chúng có được phép xuất hiện hay không.
+Do not rely on implicit sort placement of documents missing coordinates. Decide explicitly whether they are allowed to appear or not.
 
-### 10.2. Alias chứa index không có field geo_point
+### 10.2. Aliases containing indices without the geo_point field
 
-Một alias có thể trỏ tới nhiều index khác mapping. Nếu một index không có field location, geo distance sort có thể báo lỗi khi field không được mapping ở index đó.
+An alias can point to multiple indices with different mappings. If one index lacks the `location` field, geo distance sort may error because the field is unmapped in that index.
 
-Có thể dùng ignore_unmapped trong geo sort khi muốn bỏ qua index không có field tương ứng:
+You can use `ignore_unmapped` in geo sort when you want to ignore indices lacking the corresponding field:
 
 ~~~json
 {
@@ -932,13 +932,13 @@ Có thể dùng ignore_unmapped trong geo sort khi muốn bỏ qua index không 
 }
 ~~~
 
-Đây không phải cách thay thế việc chuẩn hóa mapping. Với hệ thống dài hạn, nên thống nhất mapping geo_point cho mọi index được truy vấn qua alias. Kiểm tra document thiếu giá trị và index thiếu mapping là hai trường hợp khác nhau.
+This is not a substitute for standardizing mappings. For long-term systems, unify the `geo_point` mapping across all indices queried through the alias. Documents missing values and indices missing mappings are two distinct cases.
 
-## 11. Các lựa chọn liên quan: geo_distance query và geo_bounding_box
+## 11. Related choices: geo_distance query and geo_bounding_box
 
 ### 11.1. Geo distance query
 
-Geo distance query chọn document có điểm nằm trong một bán kính:
+The `geo_distance` query selects documents with points within a radius:
 
 ~~~json
 {
@@ -952,11 +952,11 @@ Geo distance query chọn document có điểm nằm trong một bán kính:
 }
 ~~~
 
-Nó trả lời "document có nằm đủ gần không?". Nó không tự xếp document gần hơn lên trước.
+It answers "is the document close enough?". It does not automatically put closer documents first.
 
 ### 11.2. Geo bounding box query
 
-Geo bounding box chọn document nằm trong một hình chữ nhật địa lý xác định bởi hai góc:
+`geo_bounding_box` selects documents inside a geographic rectangle defined by two corners:
 
 ~~~json
 {
@@ -975,32 +975,32 @@ Geo bounding box chọn document nằm trong một hình chữ nhật địa lý
 }
 ~~~
 
-Bounding box phù hợp khi UI có viewport bản đồ và muốn lấy các điểm trong vùng nhìn thấy. Nó không tương đương với bán kính quanh một tâm; bốn góc của hình chữ nhật có thể xa tâm hơn cạnh.
+Bounding box fits when the UI has a map viewport and wants points within the visible area. It is not equivalent to a radius around a center; the four corners of a rectangle can be farther from the center than the edges.
 
-### 11.3. Chọn query theo nhu cầu
+### 11.3. Choosing the right tool for the need
 
-| Nhu cầu | Công cụ |
+| Need | Tool |
 |---|---|
-| Trong bán kính 5 km | geo_distance query |
-| Sắp xếp gần nhất trước | _geo_distance sort |
-| Cả giới hạn 5 km và gần nhất trước | geo_distance query + _geo_distance sort |
-| Trong vùng bản đồ đang nhìn | geo_bounding_box query |
-| Tăng score cho document gần hơn | distance_feature hoặc function_score |
-| Tìm đường đi/thời gian di chuyển | Dịch vụ routing chuyên dụng |
+| Within a 5 km radius | `geo_distance` query |
+| Sort nearest first | `_geo_distance` sort |
+| Both 5 km limit and nearest first | `geo_distance` query + `_geo_distance` sort |
+| Inside the visible map area | `geo_bounding_box` query |
+| Boost score for closer documents | `distance_feature` or `function_score` |
+| Find routes / travel time | Dedicated routing service |
 
-## 12. Tối ưu hiệu năng và chất lượng dữ liệu
+## 12. Optimizing performance and data quality
 
-### 12.1. Lọc tập document trước khi sort
+### 12.1. Filter the document set before sorting
 
-Dùng filter cho category, status, tenant và bán kính nếu nghiệp vụ cho phép. Điều này giảm số document cần xếp hạng/thu thập và bảo đảm kết quả tuân thủ điều kiện nghiệp vụ.
+Use filters for category, status, tenant, and radius if business logic permits. This reduces the number of documents that need ranking/collection and guarantees results satisfy business rules.
 
-### 12.2. Giới hạn size
+### 12.2. Limit size
 
-Không trả hàng nghìn địa điểm nếu giao diện chỉ hiển thị 20. Sử dụng size hợp lý và search_after khi cần duyệt sâu.
+Do not return thousands of places if the UI only renders 20. Use an appropriate `size` and `search_after` when deep scrolling is needed.
 
-### 12.3. Trả đúng các field cần thiết
+### 12.3. Return only required fields
 
-Dùng _source filtering:
+Use `_source` filtering:
 
 ~~~json
 {
@@ -1015,39 +1015,39 @@ Dùng _source filtering:
 }
 ~~~
 
-Nếu UI cần khoảng cách, đọc geo distance sort value và gắn metadata unit vào response DTO. Tránh trả toàn bộ document nếu không cần.
+If the UI needs the distance, read the geo distance sort value and attach unit metadata to the response DTO. Avoid returning entire documents unnecessarily.
 
-### 12.4. Chuẩn hóa dữ liệu tại ingest
+### 12.4. Normalize data at ingest
 
-- Kiểm tra latitude/longitude trong miền hợp lệ.
-- Chuyển tọa độ từ nguồn ngoài về một định dạng thống nhất.
-- Không đảo thứ tự lon/lat.
-- Kiểm tra giá trị null, 0,0 hoặc tọa độ mặc định không có ý nghĩa.
-- Lưu nguồn và thời điểm cập nhật tọa độ nếu nghiệp vụ cần audit.
-- Xác định rõ một document đại diện cho một điểm hay nhiều điểm.
+- Validate latitude/longitude within valid bounds.
+- Convert coordinates from external sources into one consistent format.
+- Do not swap `lon`/`lat` order.
+- Check for null values, `0,0`, or meaningless default coordinates.
+- Record source and coordinate update timestamp if auditing is needed.
+- Clarify whether one document represents one point or multiple points.
 
-### 12.5. Không tính khoảng cách trong ứng dụng nếu Elasticsearch đã trả sort value
+### 12.5. Do not recompute distance in the application if Elasticsearch already returned the sort value
 
-Nếu chỉ cần khoảng cách từ origin đến geo_point được dùng để sort, dùng sort value do Elasticsearch trả về để tránh tính hai lần và khác biệt đơn vị/thuật toán. Nếu cần chỉ đường hoặc khoảng cách theo mạng lưới giao thông, đây là bài toán khác và cần dịch vụ routing.
+If you only need distance from the origin to the `geo_point` used for sorting, use the sort value returned by Elasticsearch to avoid double computation and differences in units or algorithms. If driving directions or road-network distances are needed, that is a separate problem requiring a routing service.
 
-### 12.6. Đo hiệu năng với dữ liệu gần thực tế
+### 12.6. Measure performance with near-production data
 
-Đánh giá:
-- Số document match filter.
-- Số shard và phân bố địa lý của dữ liệu.
-- Số lượng geo_point trên mỗi document.
-- Kích thước page.
-- Latency p50/p95/p99.
-- Payload response.
-- Chi phí của nested query/sort và inner hits nếu có.
+Evaluate:
+- Number of documents matching the filter.
+- Shard count and geographic distribution of data.
+- Number of `geo_point` values per document.
+- Page size.
+- p50/p95/p99 latency.
+- Response payload size.
+- Cost of nested queries/sorts and `inner_hits` if used.
 
-Không kết luận distance sort nhanh/chậm chỉ từ index lab vài document.
+Do not conclude distance sort is fast or slow from a lab index with a handful of documents.
 
-## 13. Tích hợp Java và Spring Data Elasticsearch
+## 13. Java and Spring Data Elasticsearch integration
 
-### 13.1. Entity với GeoPoint
+### 13.1. Entity with GeoPoint
 
-Spring Data Elasticsearch có thể ánh xạ geo_point bằng GeoPoint và annotation GeoPointField.
+Spring Data Elasticsearch can map `geo_point` using `GeoPoint` and the `@GeoPointField` annotation.
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -1078,11 +1078,11 @@ public class PlaceDocument {
 }
 ~~~
 
-Tên package và khả năng ánh xạ có thể thay đổi theo phiên bản Spring Data Elasticsearch. Kiểm tra dependency dự án và mapping thực tế trên index bằng Get Mapping API.
+Package names and mapping behavior can change across Spring Data Elasticsearch versions. Verify project dependencies and the actual index mapping using the Get Mapping API.
 
-### 13.2. DTO cho điểm gốc
+### 13.2. DTO for origin point
 
-Không nên truyền hai số double rời rạc qua nhiều tầng mà không đặt tên:
+Do not pass two unlabeled `double` numbers across multiple layers:
 
 ~~~java
 public record GeoOrigin(double latitude, double longitude) {
@@ -1097,11 +1097,11 @@ public record GeoOrigin(double latitude, double longitude) {
 }
 ~~~
 
-DTO giúp tránh nhầm thứ tự tọa độ và kiểm tra miền giá trị ngay tại biên ứng dụng.
+A DTO helps prevent swapping coordinate order and validates value ranges right at the application boundary.
 
-### 13.3. REST DSL là hợp đồng rõ ràng
+### 13.3. REST DSL as a clear contract
 
-Request cần được tạo tương đương:
+The generated request should correspond to:
 
 ~~~json
 {
@@ -1145,12 +1145,12 @@ Request cần được tạo tương đương:
 }
 ~~~
 
-Với Elasticsearch Java API Client, builder cho GeoDistanceSort và GeoDistanceQuery có thể biểu diễn cùng DSL. Tên generated type/overload phụ thuộc phiên bản client; hãy xác nhận JSON serialize đúng trước khi triển khai.
+With the Elasticsearch Java API Client, builders for `GeoDistanceSort` and `GeoDistanceQuery` can express the same DSL. Exact generated type/overload names depend on the client version; verify the serialized JSON before deploying.
 
-### 13.4. Pseudocode Java API Client
+### 13.4. Java API Client pseudocode
 
 ~~~java
-// PSEUDOCODE: tên builder và overload phụ thuộc Elasticsearch Java API Client version.
+// PSEUDOCODE: builder names and overloads depend on the Elasticsearch Java API Client version.
 GeoLocation origin = GeoLocation.of(g -> g.latlon(p -> p
     .lat(10.7769)
     .lon(106.7009)
@@ -1178,170 +1178,170 @@ SearchRequest request = SearchRequest.of(s -> s
 );
 ~~~
 
-Đây là pseudocode mô tả cấu trúc, không cam kết biên dịch nguyên trạng trên mọi phiên bản. Tên GeoLocation, GeoDistanceSort, DistanceUnit, GeoDistanceType và cách tạo query có thể khác theo generated client. Hãy dùng IDE/compiler theo dependency dự án và kiểm tra request JSON cuối cùng.
+This is structural pseudocode and is not guaranteed to compile verbatim on every version. Names such as `GeoLocation`, `GeoDistanceSort`, `DistanceUnit`, `GeoDistanceType`, and query construction methods may differ by generated client version. Use your IDE/compiler against your project's dependencies and inspect the final JSON request.
 
 ### 13.5. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp ElasticsearchOperations và NativeQuery để xây dựng query native. Với geo distance sort, cách tạo sort phụ thuộc phiên bản Spring Data và Elasticsearch Java API Client.
+Spring Data Elasticsearch provides `ElasticsearchOperations` and `NativeQuery` for building native queries. For geo distance sort, sort construction depends on the Spring Data and Elasticsearch Java API Client versions.
 
-Một kiến trúc service phù hợp:
+A clean service architecture:
 
-1. API nhận origin, bán kính, category và page size.
-2. Validator kiểm tra latitude/longitude, bán kính tối đa và allowlist category.
-3. Service tạo geo_distance filter.
-4. Query builder tạo _geo_distance sort và tie-break field.
-5. Response mapper đọc hit source và sort values.
-6. DTO trả distance cùng unit rõ ràng.
+1. The API receives origin, radius, category, and page size.
+2. Validator checks latitude/longitude, maximum radius, and category allowlist.
+3. Service builds the `geo_distance` filter.
+4. Query builder constructs `_geo_distance` sort and the tie-break field.
+5. Response mapper reads hit source and sort values.
+6. DTO returns distance along with an explicit unit.
 
-Không nhận index name, field sort hoặc bán kính tùy ý từ client nếu chưa allowlist/giới hạn.
+Do not accept arbitrary index names, sort fields, or radii from clients without allowlisting and bounding them.
 
-## 14. Lab thực hành: tìm địa điểm gần nhất
+## 14. Hands-on lab: finding the nearest places
 
-**Môi trường:** Elasticsearch development/staging có quyền tạo index và search. Dùng Kibana Dev Tools hoặc REST client. Chỉ sử dụng index lab.
+**Environment:** Elasticsearch development/staging with permissions to create indices and search. Use Kibana Dev Tools or a REST client. Only use lab indices.
 
-### Bước 1 — Tạo mapping và nạp dữ liệu
+### Step 1 — Create mapping and load data
 
-Chạy mapping và bulk data ở mục 2. Kiểm tra _count trả sáu document.
+Run the mapping and bulk data commands from Section 2. Verify `_count` returns six documents.
 
-### Bước 2 — Sắp xếp tất cả địa điểm theo khoảng cách
+### Step 2 — Sort all places by distance
 
-Chạy request ở mục 3.1 với origin 10.7769, 106.7009. Quan sát các hit và sort value. Địa điểm gần origin có distance nhỏ hơn và đứng trước.
+Run the request from Section 3.1 with origin `10.7769, 106.7009`. Observe the hits and sort values. Places closer to the origin have smaller distances and rank first.
 
-### Bước 3 — Giới hạn trong 5 km
+### Step 3 — Limit within 5 km
 
-Chạy request ở mục 3.3. So sánh số hit với bước 2. Document ở xa có thể còn trong kết quả bước 2 nhưng bị loại ở bước 3.
+Run the request from Section 3.3. Compare the hit count with Step 2. Distant documents may appear in Step 2's results but are excluded in Step 3.
 
-### Bước 4 — Chỉ lấy quán cà phê đang mở
+### Step 4 — Filter only open coffee shops
 
-Chạy request ở mục 3.4. Kiểm tra:
-- Category phải là cafe.
-- Status phải là open.
-- Có location trong bán kính.
-- Sort value tăng dần theo khoảng cách.
+Run the request from Section 3.4. Check:
+- `category` must be `cafe`.
+- `status` must be `open`.
+- `location` must be within the radius.
+- Sort values increase monotonically by distance.
 
-### Bước 5 — Đổi đơn vị
+### Step 5 — Change units
 
-Chạy lại sort với unit m và so với km. Giá trị khoảng cách đổi đơn vị nhưng thứ tự gần/xa không đổi.
+Re-run the sort with `unit: m` and compare with `km`. Distance numbers change units, while the nearest/farthest ordering stays identical.
 
-### Bước 6 — Thử multi-valued geo_point
+### Step 6 — Test multi-valued geo_point
 
-Tạo index brands có branch_locations là geo_point nhiều giá trị. Nạp một số brand có nhiều chi nhánh và thử mode min, max, avg. Quan sát một document có thể có nhiều khoảng cách nhưng chỉ một giá trị đại diện được dùng để sort.
+Create a `brands` index with `branch_locations` as a multi-valued `geo_point`. Load a few brands with multiple branches and try modes `min`, `max`, and `avg`. Observe that a single document can have multiple distances, yet only one representative value is used for sorting.
 
-### Bước 7 — Thử nested branches
+### Step 7 — Test nested branches
 
-Chạy mapping, bulk data và nested query/sort ở mục 7. Quan sát inner_hits trả chi nhánh khớp. Thử bỏ nested sort filter trong môi trường lab để thấy tại sao sort có thể dùng nhầm nested branch.
+Run the mapping, bulk data, and nested query/sort from Section 7. Observe `inner_hits` returning the matching branch. Try removing the nested sort filter in the lab environment to see why sorting can pick the wrong nested branch.
 
-### Bước 8 — Thử search_after
+### Step 8 — Test search_after
 
-Chạy request ở mục 9.1 với size nhỏ. Sao chép sort array của hit cuối trang vào search_after. Giữ nguyên origin, unit, distance_type và các sort field giữa hai request.
+Run the request from Section 9.1 with a small `size`. Copy the `sort` array from the last hit of the page into `search_after`. Keep the exact same origin, unit, `distance_type`, and sort fields across both requests.
 
-### Bước 9 — Dọn index lab
+### Step 9 — Clean up lab indices
 
 ~~~http
 DELETE /places-geo-lab
 DELETE /brands-nested-geo-lab
 ~~~
 
-Chỉ xóa index thử nghiệm do bạn tạo trong môi trường phát triển sau khi xác nhận không còn dữ liệu cần giữ.
+Only delete test indices you created in a development environment after confirming no needed data remains.
 
-## 15. Bảo mật và quyền riêng tư vị trí
+## 15. Security and location privacy
 
-Tọa độ người dùng có thể là dữ liệu nhạy cảm. Hệ thống cần:
+User coordinates can be sensitive data. The system should:
 
-- Chỉ thu thập vị trí khi có mục đích và quyền phù hợp.
-- Không ghi tọa độ chính xác vào log ứng dụng nếu không cần.
-- Giới hạn quyền truy cập index có vị trí.
-- Không đưa origin hoặc vị trí cá nhân vào URL/log nếu body request phù hợp hơn.
-- Xác định thời gian lưu và quy trình xóa dữ liệu vị trí.
-- Giới hạn bán kính và số kết quả để tránh truy vấn quá rộng.
-- Không cho client tự bỏ qua tenant/status/ACL filter.
-- Cân nhắc làm tròn hoặc giảm độ chính xác khi chức năng không cần vị trí chính xác.
+- Collect location only with a clear purpose and proper consent.
+- Avoid writing exact coordinates into application logs unless necessary.
+- Restrict access permissions on indices containing locations.
+- Avoid putting origin or personal locations in URLs/logs if a request body is more suitable.
+- Define retention periods and deletion procedures for location data.
+- Cap search radius and result counts to prevent overly broad queries.
+- Never allow clients to bypass tenant/status/ACL filters.
+- Consider rounding or reducing precision when features do not require exact coordinates.
 
-Nếu người dùng chỉ cần tìm theo khu vực, có thể dùng tọa độ tâm khu vực hoặc bounding box thay vì lưu vị trí GPS chính xác của họ.
+If users only need to search by area, consider using a zone center coordinate or bounding box instead of storing their exact GPS location.
 
-## 16. Các lỗi thường gặp
+## 16. Common mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Địa điểm xuất hiện ở quốc gia khác | Đảo latitude và longitude | Dùng object lat/lon hoặc kiểm tra thứ tự [lon, lat] |
-| Có kết quả cách rất xa | Chỉ dùng geo sort, không có radius filter | Thêm geo_distance query |
-| Địa điểm gần nhất không đứng đầu | order desc hoặc sort khác được đặt ưu tiên trước | Kiểm tra sort order và thứ tự sort clauses |
-| Không sort được field location | Mapping chưa phải geo_point | Kiểm tra mapping và reindex nếu cần |
-| Document thiếu location gây kết quả khó hiểu | Chưa xác định chính sách dữ liệu thiếu tọa độ | Dùng exists filter hoặc xử lý ingest |
-| Alias báo field geo không được mapping | Các index trong alias không đồng nhất | Chuẩn hóa mapping hoặc ignore_unmapped có chủ đích |
-| Sort theo brand branch trả khoảng cách sai nghiệp vụ | Multi-valued field dùng mode không phù hợp | Chọn min/max/avg/median rõ ràng |
-| Không biết branch nào được chọn | Dùng mảng geo_point thường thay vì nested | Dùng nested objects và inner_hits |
-| Brand match branch mở nhưng sort theo branch đóng | Nested sort thiếu filter tương ứng | Dùng nested sort filter giống nested query |
-| Kết quả gần như nhau đổi thứ tự | Khoảng cách bằng nhau và không có tie-break | Thêm keyword/numeric field duy nhất |
-| search_after bỏ sót/trùng hit | Sort config thay đổi hoặc không dùng sort array thực tế | Giữ nguyên sort và copy giá trị hit cuối |
-| Khoảng cách hiển thị sai đơn vị | Không chỉ định unit hoặc UI hiểu sai sort value | Khai báo unit và metadata response |
-| Kết quả gần nhưng đường đi xa | Khoảng cách đường chim bay khác routing distance | Dùng dịch vụ chỉ đường |
-| Search score không có dù query có match | Sort theo field và không yêu cầu track_scores | Bật track_scores nếu thực sự cần và đo chi phí |
+| Places appear in another country | Swapped latitude and longitude | Use `lat`/`lon` objects or check `[lon, lat]` order |
+| Results appear very far away | Used geo sort only without a radius filter | Add a `geo_distance` query |
+| Nearest place is not first | `order: desc` or another sort has higher priority | Check sort order and the sequence of sort clauses |
+| Cannot sort on `location` field | Mapping is not `geo_point` | Check mapping and reindex if necessary |
+| Documents missing `location` cause confusing results | Policy for missing coordinates undefined | Use an `exists` filter or handle at ingest |
+| Alias reports unmapped geo field | Indices in the alias are inconsistent | Standardize mappings or use `ignore_unmapped` intentionally |
+| Sorting by brand branch returns wrong business distance | Multi-valued field uses inappropriate `mode` | Explicitly pick `min`/`max`/`avg`/`median` |
+| Do not know which branch was selected | Used regular `geo_point` array instead of `nested` | Use `nested` objects and `inner_hits` |
+| Brand matches open branch but sorts by closed branch | Nested sort missing matching filter | Use the same nested sort filter as the nested query |
+| Nearly tied results flip order | Equal distances without tie-breaker | Add a unique keyword/numeric field |
+| `search_after` skips/duplicates hits | Sort config changed or actual sort array wasn't used | Keep sort identical and copy the last hit's values |
+| Distance displayed in wrong unit | `unit` unspecified or UI misinterprets sort value | Declare `unit` and include response metadata |
+| Result is close linearly but far by road | Straight-line distance differs from routing distance | Use a routing/directions service |
+| Search score missing despite matching query | Sorting by field without `track_scores` | Enable `track_scores` if truly needed and measure cost |
 
-## 17. Checklist trước khi đưa vào production
+## 17. Production readiness checklist
 
-- [ ] Field location được mapping geo_point.
-- [ ] Tọa độ đã xác thực và thống nhất thứ tự.
-- [ ] API dùng object lat/lon hoặc DTO có tên rõ ràng.
-- [ ] Đã xác định sort chỉ sắp xếp hay cần giới hạn bán kính.
-- [ ] Nếu cần radius, đã thêm geo_distance filter.
-- [ ] Đã chọn distance_type phù hợp.
-- [ ] Đã khai báo unit và mode rõ ràng.
-- [ ] Với multi-valued field, mode phản ánh đúng nghiệp vụ.
-- [ ] Với nested objects, query và nested sort filter khớp nhau.
-- [ ] Có tie-break field duy nhất cho pagination.
-- [ ] search_after dùng đúng sort array của hit cuối.
-- [ ] Đã đánh giá PIT nếu cần pagination nhất quán.
-- [ ] Đã lọc status, tenant và quyền truy cập ở server.
-- [ ] Payload chỉ chứa các field cần thiết.
-- [ ] Đã đo latency và response size trên dữ liệu gần production.
-- [ ] Chính sách quyền riêng tư vị trí được xác định.
+- [ ] `location` field is mapped as `geo_point`.
+- [ ] Coordinates are validated and use consistent order.
+- [ ] API uses `lat`/`lon` objects or clearly named DTOs.
+- [ ] Clarified whether sort only orders or also needs a radius limit.
+- [ ] If radius is needed, a `geo_distance` filter is included.
+- [ ] Appropriate `distance_type` selected.
+- [ ] `unit` and `mode` explicitly declared.
+- [ ] For multi-valued fields, `mode` reflects business intent.
+- [ ] For nested objects, query and nested sort filter match.
+- [ ] Unique tie-break field present for pagination.
+- [ ] `search_after` uses the exact `sort` array from the last hit.
+- [ ] Evaluated PIT if consistent pagination is required.
+- [ ] Status, tenant, and access permissions filtered server-side.
+- [ ] Payload contains only needed fields.
+- [ ] Latency and response size measured on near-production data.
+- [ ] Location privacy policy established.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. geo_point khác geo_shape như thế nào?
-2. Trong object geo_point, latitude và longitude được ghi bằng thuộc tính nào?
-3. Trong mảng geo_point, thứ tự là [lat, lon] hay [lon, lat]?
-4. _geo_distance sort có tự giới hạn bán kính không?
-5. Geo distance query và geo distance sort khác nhau thế nào?
-6. Khi nào chọn arc thay vì plane?
-7. Unit ảnh hưởng giá trị sort trả về ra sao?
-8. Mode min và max có ý nghĩa gì với document nhiều geo_point?
-9. Vì sao mảng geo_point thường không đủ nếu UI cần ID của chi nhánh gần nhất?
-10. Nested sort filter có vai trò gì khi nested query đã lọc branch?
-11. Vì sao nên thêm tie-break field?
-12. search_after phải dùng giá trị nào từ hit trước?
-13. PIT giúp gì khi index thay đổi trong lúc pagination?
-14. Khi nào cần ignore_unmapped?
-15. Khi nào nên dùng distance_feature thay vì sort theo khoảng cách?
-16. Vì sao khoảng cách đường chim bay không thể thay thế thời gian lái xe?
-17. Tại sao cần hạn chế ghi tọa độ chính xác vào log?
+1. How does `geo_point` differ from `geo_shape`?
+2. In a `geo_point` object, which properties store latitude and longitude?
+3. In a `geo_point` array, is the order `[lat, lon]` or `[lon, lat]`?
+4. Does `_geo_distance` sort automatically enforce a radius limit?
+5. How do `geo_distance` query and `geo_distance` sort differ?
+6. When should you choose `arc` instead of `plane`?
+7. How does `unit` affect the returned sort value?
+8. What do `min` and `max` modes mean for a document with multiple `geo_point` values?
+9. Why is a `geo_point` array usually insufficient if the UI needs the ID of the nearest branch?
+10. What role does the nested sort filter play when a nested query already filters branches?
+11. Why should a tie-break field be added?
+12. Which values from the previous hit must `search_after` use?
+13. How does PIT help when the index changes during pagination?
+14. When is `ignore_unmapped` needed?
+15. When should you use `distance_feature` instead of sorting by distance?
+16. Why can't straight-line distance replace driving time?
+17. Why should logging exact coordinates be restricted?
 
-### Bài tập tình huống
+### Case study exercise
 
-Một nền tảng giao hàng có 50.000 cửa hàng và mỗi thương hiệu có nhiều chi nhánh. Người dùng muốn tìm cửa hàng đang mở trong bán kính 8 km, ưu tiên cửa hàng gần nhất; nếu khoảng cách bằng nhau thì sắp xếp theo mã cửa hàng. Màn hình chi tiết thương hiệu cần hiển thị chi nhánh gần nhất. Ứng dụng có pagination và lưu log tìm kiếm.
+A delivery platform has 50,000 stores, and each brand has multiple branches. Users want to find open stores within an 8 km radius, prioritizing the nearest stores; if distances tie, sort by store code. The brand detail screen needs to show the nearest branch. The application supports pagination and stores search logs.
 
-Hãy thiết kế:
+Design:
 
-1. Mapping geo_point cho cửa hàng độc lập và nested branch cho thương hiệu.
-2. Query filter status/tenant và geo_distance radius.
-3. _geo_distance sort với arc, km và tie-break field.
-4. Nested query/sort filter để chỉ xét branch đang mở.
-5. inner_hits để trả thông tin branch cụ thể.
-6. search_after và PIT cho pagination.
-7. DTO Java giữ latitude/longitude đúng thứ tự và distance unit.
-8. Giới hạn bán kính, page size và log để bảo vệ quyền riêng tư.
-9. Test coordinate order, dữ liệu thiếu location, tie distance và nested branch.
+1. `geo_point` mapping for independent stores and `nested` branches for brands.
+2. Query filtering status/tenant and `geo_distance` radius.
+3. `_geo_distance` sort with `arc`, `km`, and a tie-break field.
+4. Nested query/sort filter to consider only open branches.
+5. `inner_hits` to return specific branch details.
+6. `search_after` and PIT for pagination.
+7. Java DTO preserving latitude/longitude order and distance unit.
+8. Radius limits, page size limits, and logging rules to protect privacy.
+9. Tests for coordinate order, missing locations, tied distances, and nested branches.
 
-Giải thích vì sao chỉ sort theo khoảng cách không đáp ứng yêu cầu "trong bán kính 8 km" và vì sao khoảng cách đường chim bay không phải ETA giao hàng.
+Explain why sorting by distance alone does not meet the "within an 8 km radius" requirement and why straight-line distance is not delivery ETA.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Geo-point field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point) — mapping và các định dạng tọa độ geo_point.
-- [Sort search results — Geo distance sorting](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results#geo-sorting) — _geo_distance sort, unit, mode, distance type và nested sort.
-- [Geo distance query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-distance-query) — lọc document trong bán kính.
-- [Geo bounding box query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-bounding-box-query) — lọc theo vùng bản đồ.
-- [Distance feature query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-distance-feature-query) — dùng khoảng cách làm tín hiệu relevance.
-- [Collapse search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/collapse-search-results) — tham khảo mô hình khử trùng kết quả theo field.
+- [Geo-point field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/geo-point) — `geo_point` mapping and coordinate formats.
+- [Sort search results — Geo distance sorting](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/sort-search-results#geo-sorting) — `_geo_distance` sort, unit, mode, distance type, and nested sort.
+- [Geo distance query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-distance-query) — filtering documents within a radius.
+- [Geo bounding box query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-geo-bounding-box-query) — filtering by map area.
+- [Distance feature query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-distance-feature-query) — using distance as a relevance signal.
+- [Collapse search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/collapse-search-results) — reference for deduplicating results by field.
 
-**Tiêu chí hoàn thành:** Người học lưu và xác thực geo_point; tạo được geo distance sort gần nhất/xa nhất; kết hợp radius filter với filter nghiệp vụ; chọn đúng arc/plane, unit và mode; xử lý multi-valued và nested locations; phân trang ổn định bằng tie-break/search_after; phân biệt khoảng cách với relevance score và routing distance; đồng thời tích hợp được request/response vào Java/Spring Data Elasticsearch có kiểm soát quyền riêng tư vị trí.
+**Completion criteria:** The learner can store and validate `geo_point` values; build nearest/farthest geo distance sorts; combine radius filters with business filters; choose the proper `arc`/`plane`, `unit`, and `mode`; handle multi-valued and nested locations; paginate stably with tie-breakers/`search_after`; distinguish distance from relevance score and routing distance; and integrate requests/responses into Java/Spring Data Elasticsearch with location privacy controls.

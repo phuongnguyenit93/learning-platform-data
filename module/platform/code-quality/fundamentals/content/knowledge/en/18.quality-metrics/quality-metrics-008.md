@@ -1,188 +1,188 @@
-# Xu hướng theo thời gian thay vì một ảnh chụp đơn lẻ
+# Trends Over Time Rather Than a Single Snapshot
 
-Một nhóm mở bảng điều khiển chất lượng mã nguồn vào chiều thứ Sáu và thấy **82% độ bao phủ kiểm thử**, **14 cảnh báo phân tích tĩnh**, **4 lỗi sản xuất**. Những con số ấy trông có vẻ cụ thể, nhưng chưa cho biết phần mềm đang tốt lên hay xấu đi. Tuần trước có bao nhiêu cảnh báo? Độ bao phủ tăng do thêm kiểm thử hữu ích hay do xóa mã khó kiểm thử? Bốn lỗi là kết quả của 10 lần phát hành hay 200 lần phát hành? Có công cụ nào vừa thay cách đếm không?
+A team opens a code quality dashboard on Friday afternoon and sees **82% test coverage**, **14 static analysis warnings**, and **4 production bugs**. Those numbers sound concrete, yet reveal nothing about whether the software is improving or degrading. How many warnings were there last week? Did coverage climb because useful tests were added or because hard-to-test code was deleted? Were four bugs across 10 releases or 200 releases? Did a tool change how it counts?
 
-Trong chương **Chỉ số chất lượng** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là sử dụng số liệu để hiểu mã nguồn có ngày càng **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Thay vì kết luận từ **một ảnh chụp đơn lẻ**, ta theo dõi **xu hướng theo thời gian**, kiểm tra cách đo, giải thích biến động và tìm bằng chứng về tác động của thay đổi kỹ thuật.
+In the **Quality Metrics** chapter of **CODE_QUALITY_FUNDAMENTALS**, the goal is using metrics to see whether source code is becoming **more reliable, understandable, and easy to change**. Instead of drawing conclusions from a **single snapshot**, we track **trends over time**, audit how measurements are taken, explain fluctuations, and look for evidence of the impact of engineering changes.
 
-Một xu hướng có ích không chỉ là đường biểu đồ đi lên hoặc đi xuống. Nó phải trả lời: **đang đo điều gì, trên đối tượng nào, trong khoảng thời gian nào, với mẫu số gì, và điều gì đã thay đổi giữa các lần đo?**
+A useful trend is more than a line moving up or down. It must answer: **what is being measured, on which subject, over what timeframe, with what denominator, and what changed between data points?**
 
-## 1. Vì sao một con số tại một thời điểm dễ gây hiểu lầm?
+## 1. Why a Single Point-in-Time Number Misleads
 
-Xét ba nhận định thường gặp:
+Consider three common claims:
 
-- “Độ bao phủ kiểm thử đạt 85% nên hệ thống an toàn.”
-- “Số lỗi sản xuất tăng từ 2 lên 5, nghĩa là chất lượng giảm.”
-- “Cảnh báo tĩnh giảm từ 100 xuống 20, nghĩa là đã sửa được 80 vấn đề.”
+- "Test coverage hit 85%, so the system is safe."
+- "Production bugs jumped from 2 to 5, so quality dropped."
+- "Static warnings fell from 100 to 20, so we fixed 80 problems."
 
-Cả ba đều **có thể sai**, dù số liệu được ghi lại chính xác.
+All three **can be false**, even when the underlying numbers were recorded accurately.
 
-| Ảnh chụp | Thông tin còn thiếu | Vì sao có thể kết luận sai |
+| Snapshot | Missing context | Why conclusions can fail |
 | --- | --- | --- |
-| Coverage = 85% | Mức trước đó, loại coverage, phạm vi mã và giá trị assertion | 85% dòng được chạy không chứng minh các ca biên được kiểm tra đúng |
-| 5 lỗi sản xuất | Số người dùng, số thay đổi phát hành, mức độ nghiêm trọng, kỳ quan sát | Sản phẩm tăng gấp nhiều lần quy mô có thể có nhiều lỗi tuyệt đối hơn nhưng tỷ lệ lỗi thấp hơn |
-| 20 cảnh báo tĩnh | Cấu hình rule, phiên bản tool, tệp được quét và số cảnh báo mới | Đổi bộ lọc hoặc loại nhiều tệp khỏi scan cũng làm số cảnh báo giảm |
-| Độ phức tạp trung bình = 8 | Phân bố theo phương thức, module nào thay đổi, cách tính chỉ số | Một vài phương thức cực khó hiểu có thể bị che trong trung bình |
-| p95 = 160 ms | Workload, thời gian đo, cách xử lý timeout và môi trường | Đổi tải từ 500 xuống 50 request/s có thể làm p95 đẹp hơn mà mã không cải thiện |
+| Coverage = 85% | Prior level, coverage type, code scope, assertion strength | Executing 85% of lines does not prove boundaries are asserted right |
+| 5 production bugs | User volume, release count, severity, observation window | A product scaling several-fold may have more absolute bugs yet a lower defect rate |
+| 20 static warnings | Rule config, tool version, scanned files, new warnings | Adjusting filters or excluding directories drops warning counts too |
+| Mean complexity = 8 | Per-method distribution, changed modules, formula | A few extremely tangled methods hide inside an average |
+| p95 = 160 ms | Workload, duration, timeout handling, environment | Dropping load from 500 to 50 req/s makes p95 look better without code improvements |
 
-**Ảnh chụp vẫn hữu ích**: nó giúp kiểm tra một giới hạn tại thời điểm cụ thể, ví dụ “không có secret bị phát hiện trong commit sắp phát hành”. Vấn đề nảy sinh khi dùng một điểm đo để trả lời câu hỏi **đang tiến bộ hay không**, hoặc dùng xu hướng mà không kiểm soát sự thay đổi trong cách thu thập dữ liệu.
+**Snapshots still have value**: they check point-in-time gates like "no secrets detected in the commit about to ship." Problems start when a single snapshot is used to ask **are we making progress?**, or when trends ignore changes in how data was collected.
 
-### 1.1. Ba câu hỏi cần tách riêng
+### 1.1. Three Questions to Separate
 
-1. **Hiện trạng:** ở thời điểm đo, hệ thống có thỏa điều kiện chấp nhận đã công bố không?
-2. **Xu hướng:** so với các thời điểm tương đương, chất lượng có đang thay đổi theo hướng nào?
-3. **Nguyên nhân:** thay đổi ấy có liên quan đến hành động kỹ thuật nào, hay do tải, cơ cấu công việc, cách đo hoặc yếu tố khác?
+1. **Current state:** at measurement time, does the system satisfy published acceptance criteria?
+2. **Trend:** compared to equivalent past periods, which direction is quality moving?
+3. **Cause:** is that shift linked to engineering actions, or driven by load, work mix, measurement changes, or other factors?
 
-Một chuỗi số liệu có thể giúp trả lời câu 2. Nhưng để kết luận câu 3, thường cần thêm **thời điểm can thiệp**, so sánh nhóm tương đương, kiểm tra các yếu tố gây nhiễu và bằng chứng từ kiểm thử/review. **Tương quan theo thời gian không tự chứng minh quan hệ nhân quả.**
+A time series helps answer Question 2. Answering Question 3 typically requires **intervention timestamps**, comparable groups, checks for confounders, and evidence from tests/reviews. **Time correlation alone does not prove causation.**
 
-## 2. Định nghĩa chỉ số trước khi vẽ đường xu hướng
+## 2. Define the Metric Before Plotting the Trend Line
 
-Muốn hai điểm trên biểu đồ so sánh được, phải giữ **định nghĩa và phạm vi** nhất quán. Một bản ghi định nghĩa chỉ số tối thiểu nên có:
+For two points on a chart to be comparable, **definitions and scope** must remain consistent. A minimal metric contract should specify:
 
-| Thành phần | Câu hỏi cần chốt | Ví dụ |
+| Component | Question to lock down | Example |
 | --- | --- | --- |
-| **Tên và mục đích** | Chỉ số hỗ trợ quyết định nào? | Tỷ lệ thay đổi gây sự cố sau phát hành |
-| **Tử số** | Điều gì được đếm là một trường hợp? | Số lần thay đổi được xác nhận gây thất bại |
-| **Mẫu số** | Một trường hợp được so với tổng cơ hội nào? | Số thay đổi được phát hành thuộc cùng nhóm quan sát |
-| **Đơn vị** | Đếm, %, lỗi/100 thay đổi, ngày, ms hay MiB? | Tỷ lệ từ 0 đến 1; có thể hiển thị theo % |
-| **Cửa sổ thời gian** | Tuần, sprint, tháng, 7 ngày sau phát hành? | Các cohort phát hành hằng tuần có đủ 7 ngày theo dõi |
-| **Phạm vi** | Module, sản phẩm, môi trường và nhóm thay đổi nào? | Dịch vụ tạo đơn trên production |
-| **Nguồn dữ liệu** | CI, issue tracker, deployment log hay APM? | Deployment + incident records đã đối soát |
-| **Quy tắc loại trừ** | Có bỏ thay đổi cấu hình, rollback, hotfix, dữ liệu thiếu không? | Có quy định và ghi nhận rõ ràng |
-| **Chủ sở hữu** | Ai chịu trách nhiệm xác nhận cách đếm khi thay đổi? | Nhóm kỹ thuật và người phụ trách sự cố |
-| **Giới hạn diễn giải** | Chỉ số không thể nói điều gì? | Không phản ánh trực tiếp độ nghiêm trọng hoặc mức rủi ro của mỗi thay đổi |
+| **Name and purpose** | Which decision does the metric support? | Post-release change failure rate |
+| **Numerator** | What counts as one case? | Confirmed changes causing a failure |
+| **Denominator** | Against what total opportunity is a case compared? | Total released changes in the same observation group |
+| **Unit** | Count, %, defects/100 changes, days, ms, or MiB? | Ratio from 0 to 1; displayable as % |
+| **Time window** | Week, sprint, month, 7 days post-release? | Weekly release cohorts with full 7-day follow-up |
+| **Scope** | Which module, product, environment, and change types? | Order creation service in production |
+| **Data source** | CI, issue tracker, deployment log, or APM? | Reconciled deployment + incident records |
+| **Exclusion rules** | Are config edits, rollbacks, hotfixes, or missing data excluded? | Defined and documented explicitly |
+| **Owner** | Who verifies counting rules when changes occur? | Engineering team and incident lead |
+| **Interpretation limits** | What can the metric not tell you? | Does not directly reflect severity or per-change risk |
 
-**Không đổi định nghĩa giữa hai điểm đo mà không đánh dấu.** Nếu tuần trước tính cả lỗi severity thấp, tuần này chỉ tính sự cố nghiêm trọng, đường xu hướng giảm không đủ chứng minh phần mềm tốt lên.
+**Never change definitions between data points without marking it.** If last week counted low-severity bugs and this week counts only severe incidents, a downward line does not prove software improved.
 
-### 2.1. Những chỉ số thường phối hợp để nhìn chất lượng
+### 2.1. Metrics Often Paired to View Quality
 
-| Góc nhìn chất lượng | Chỉ số có thể theo dõi | Cách đọc đúng phạm vi |
+| Quality perspective | Metrics to track | Reading in proper scope |
 | --- | --- | --- |
-| **Độ tin cậy** | Thay đổi gây thất bại, lỗi lọt ra production, mức độ nghiêm trọng, thời gian phục hồi | Cần tử số/mẫu số, kỳ ghi nhận và quy tắc quy trách nhiệm |
-| **Khả năng kiểm thử** | Branch coverage, số ca biên được kiểm chứng, test flakiness, mutation score | Coverage cao không chứng minh test oracle đúng |
-| **Khả năng bảo trì** | Điểm nóng phức tạp, duplication, nợ phân tích tĩnh, mức lan truyền khi sửa | Tách cảnh báo mới và nợ cũ; xét phạm vi module |
-| **Khả năng thay đổi** | Lead time cho thay đổi, thời gian review, số lần sửa lại sau review | Cần phân biệt thay đổi nhỏ/lớn, quy trình và tải của nhóm |
-| **Hiệu năng/tài nguyên** | p95/p99, lỗi/timeout, RSS/heap, queue depth | Cần so cùng workload, môi trường và cách đo |
-| **An toàn** | Phát hiện bảo mật đã xác nhận, thời gian xử lý theo mức độ, lỗi phân quyền | Số phát hiện còn phụ thuộc phạm vi quét và mức độ tìm kiếm |
+| **Reliability** | Change failure rate, escaped production bugs, severity, recovery time | Needs numerator/denominator, reporting window, attribution rules |
+| **Testability** | Branch coverage, verified boundary cases, test flakiness, mutation score | High coverage does not prove sound test oracles |
+| **Maintainability** | Complexity hotspots, duplication, static debt, edit blast radius | Separate new findings from legacy debt; state module scope |
+| **Modifiability** | Change lead time, review duration, post-review rework | Account for edit size, process, and team load |
+| **Performance/resources** | p95/p99, error/timeout rates, RSS/heap, queue depth | Compare under matching workloads, environments, and measurement tools |
+| **Safety/security** | Confirmed security findings, remediation time by severity, auth defects | Finding counts also depend on scan scope and detection depth |
 
-Không nên gom mọi chỉ số vào **một điểm “chất lượng tổng hợp”** nếu không giải thích rõ trọng số và đánh đổi. Một dự án có coverage tăng nhưng lỗi sản xuất tăng không thể được gọi “tốt hơn” chỉ vì công thức điểm tổng hợp cộng trừ cho ra số dương.
+Avoid collapsing everything into a **"composite quality score"** unless weights and tradeoffs are transparent. A project whose coverage rises alongside production failures cannot be deemed "better" simply because a weighted sum stays positive.
 
-### 2.2. Chỉ số dẫn dắt và chỉ số kết quả
+### 2.2. Leading and Lagging Indicators
 
-Một số chỉ số thường phản ánh hoạt động **gần với cách nhóm làm việc**: chất lượng kiểm thử trong PR, số cảnh báo mới, khả năng chạy test ổn định. Những chỉ số khác phản ánh **hậu quả ở thực tế**: lỗi sản xuất, thời gian phục hồi, mức ảnh hưởng người dùng.
+Some metrics reflect activities **close to daily engineering work**: PR test quality, new warnings, test stability. Others reflect **real-world consequences**: production defects, recovery time, user impact.
 
-Có thể gọi chúng là *leading indicators* và *lagging indicators*, nhưng cách phân loại phụ thuộc mục tiêu và độ trễ thực tế. Tăng coverage hôm nay **không đảm bảo** số lỗi production sẽ giảm ngày mai. Sự kết hợp hữu ích là:
+They can be called *leading indicators* and *lagging indicators*, though labels depend on goals and real lag times. Raising coverage today **does not guarantee** fewer production bugs tomorrow. A useful pairing is:
 
-- **Tín hiệu sớm:** cảnh báo mới có mức rủi ro cao được giải quyết trước merge, có ca biên cho quy tắc vừa sửa.
-- **Bằng chứng kết quả:** số sự cố có liên quan sau phát hành, tỷ lệ thay đổi phải rollback, thời gian phát hiện và khôi phục.
-- **Chỉ số bảo vệ (*guardrails*):** thời gian chạy pipeline, test flakiness, thông lượng phát hành, độ ổn định dưới tải.
+- **Early signals:** high-risk new warnings resolved pre-merge, boundary tests for modified rules.
+- **Outcome evidence:** release-linked incidents, rollback rate, detection and recovery times.
+- **Guardrails:** pipeline duration, test flakiness, release throughput, stability under load.
 
-Nhờ guardrail, nhóm không “tối ưu” một chỉ số bằng cách làm tổn hại chỉ số khác, chẳng hạn tăng coverage bằng test rất chậm và không ổn định khiến mọi PR bị chặn kéo dài.
+Guardrails keep teams from "optimizing" one metric at another's expense—like boosting coverage with slow, flaky tests that stall every PR.
 
-## 3. Ví dụ xuyên suốt: sáu cohort phát hành
+## 3. Running Example: Six Release Cohorts
 
-Giả sử một dịch vụ Java theo dõi **mỗi thay đổi đã phát hành**. Một thay đổi được tính là *gây thất bại* nếu có sự cố được xác nhận liên quan trong **7 ngày sau khi phát hành**. Một thay đổi chỉ được đếm **một lần** dù gây nhiều sự cố. Chỉ đưa cohort vào báo cáo khi đã qua đủ 7 ngày quan sát.
+Suppose a Java service tracks **every released change**. A change counts as *failed* if a confirmed related incident occurs within **7 days of release**. Each change counts **at most once** even if it triggers multiple incidents. A cohort enters reports only after its full 7-day observation window closes.
 
-Dữ liệu sau **hoàn toàn giả định** để học cách phân tích, không phải số đo của một dự án thật:
+The numbers below are **entirely hypothetical** for practicing analysis, not from a real project:
 
-| Cohort tuần | Thay đổi phát hành | Thay đổi gây thất bại | Tỷ lệ thất bại | Branch coverage | Tỷ lệ test flaky |
+| Weekly cohort | Released changes | Failed changes | Failure rate | Branch coverage | Flaky test rate |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| T1 | 10 | 3 | 30,0% | 74% | 0,8% |
-| T2 | 20 | 4 | 20,0% | 77% | 0,9% |
-| T3 | 25 | 3 | 12,0% | 80% | 1,0% |
-| T4 | 30 | 3 | 10,0% | 82% | 1,6% |
-| T5 | 35 | 2 | 5,7% | 84% | 1,8% |
-| T6 | 40 | 2 | 5,0% | 85% | 2,0% |
+| T1 | 10 | 3 | 30.0% | 74% | 0.8% |
+| T2 | 20 | 4 | 20.0% | 77% | 0.9% |
+| T3 | 25 | 3 | 12.0% | 80% | 1.0% |
+| T4 | 30 | 3 | 10.0% | 82% | 1.6% |
+| T5 | 35 | 2 | 5.7% | 84% | 1.8% |
+| T6 | 40 | 2 | 5.0% | 85% | 2.0% |
 
-Với tỷ lệ lỗi của một cohort:
+For a cohort's failure rate:
 
 ```text
 changeFailureRate = failedChanges / releasedChanges
 ```
 
-**Quan sát sơ bộ:** tỷ lệ thay đổi gây thất bại giảm từ 30% ở T1 xuống 5% ở T6, trong khi coverage tăng từ 74% lên 85%. Tuy nhiên, **test flakiness tăng** từ 0,8% lên 2,0%; đó là tín hiệu cần xem nguyên nhân chứ không nên chỉ báo cáo đường cải thiện.
+**Initial observation:** change failure rate drops from 30% in T1 to 5% in T6 while coverage climbs from 74% to 85%. Meanwhile, **test flakiness climbs** from 0.8% to 2.0%—a signal needing investigation rather than celebrating only the downward failure curve.
 
-Vì T1 chỉ có 10 thay đổi, một thay đổi thất bại tăng hoặc giảm sẽ làm tỷ lệ T1 thay đổi **10 điểm phần trăm**. Dữ liệu với mẫu số nhỏ dễ biến động mạnh: đường đi xuống sáu tuần đáng quan tâm nhưng không đủ để tuyên bố chắc chắn một biện pháp đã tạo ra xu hướng dài hạn.
+Because T1 has only 10 changes, one extra or fewer failure shifts T1's rate by **10 percentage points**. Small denominators swing wildly: a six-week drop is worth noting, not proof that one action created a permanent trend.
 
-### 3.1. So hai giai đoạn theo tổng tử số và mẫu số
+### 3.1. Compare Two Periods by Pooled Numerators and Denominators
 
-Với ba tuần đầu:
+First three weeks:
 
 ```text
 T1–T3:
 failedChanges = 3 + 4 + 3 = 10
 releasedChanges = 10 + 20 + 25 = 55
-pooledFailureRate = 10 / 55 ≈ 18,2%
+pooledFailureRate = 10 / 55 ≈ 18.2%
 ```
 
-Ba tuần cuối:
+Last three weeks:
 
 ```text
 T4–T6:
 failedChanges = 3 + 2 + 2 = 7
 releasedChanges = 30 + 35 + 40 = 105
-pooledFailureRate = 7 / 105 ≈ 6,7%
+pooledFailureRate = 7 / 105 ≈ 6.7%
 ```
 
-Chênh lệch xấp xỉ **-11,5 điểm phần trăm**. Đây là **mô tả số liệu giả định**, chưa phải bằng chứng nhân quả rằng coverage tăng đã khiến tỷ lệ thất bại giảm. Cơ cấu thay đổi, độ khó, quy trình vận hành và cách ghi nhận sự cố cũng có thể khác giữa hai giai đoạn.
+The drop is roughly **-11.5 percentage points**. This is a **summary of hypothetical data**, not causal proof that higher coverage reduced failures. Change mix, difficulty, operations, and incident logging could also have shifted across periods.
 
-### 3.2. Không lấy trung bình các tỷ lệ khi mẫu số khác nhau
+### 3.2. Do Not Average Rates When Denominators Differ
 
-Giả sử hai tuần khác chỉ có:
+Suppose two other weeks have:
 
-| Tuần | Thay đổi | Thất bại | Tỷ lệ |
+| Week | Changes | Failures | Rate |
 | --- | ---: | ---: | ---: |
 | A | 2 | 1 | 50% |
 | B | 100 | 2 | 2% |
 
-Trung bình số học của hai tỷ lệ là `(50% + 2%) / 2 = 26%`. Nhưng nếu hỏi **bao nhiêu phần trăm của tất cả 102 thay đổi đã thất bại**, câu trả lời là:
+The arithmetic mean of the two rates is `(50% + 2%) / 2 = 26%`. Yet if asking **what percentage of all 102 changes failed**, the answer is:
 
 ```text
 pooledRate = (1 + 2) / (2 + 100)
            = 3 / 102
-           ≈ 2,94%
+           ≈ 2.94%
 ```
 
-Hai con số **trả lời hai câu hỏi khác nhau**:
+These two numbers **answer different questions**:
 
-- 26%: trung bình tỷ lệ theo **tuần**, mỗi tuần trọng số ngang nhau.
-- 2,94%: tỷ lệ theo **thay đổi**, mỗi thay đổi đóng góp vào mẫu số chung.
+- 26%: mean rate **per week**, weighting both weeks equally.
+- 2.94%: rate **per change**, letting every change enter the shared denominator.
 
-Với câu hỏi “rủi ro trên mỗi thay đổi phát hành”, tỷ lệ gộp từ **tổng số thất bại / tổng số thay đổi** phù hợp hơn. Nếu mục tiêu thật sự là đo “tuần điển hình” thì trung bình tỷ lệ theo tuần có thể là một thống kê riêng, nhưng phải ghi rõ ý nghĩa và không gọi nó là tỷ lệ của mọi thay đổi.
+For "risk per released change," pooling **total failures / total changes** fits better. If the actual goal is measuring a "typical week," unweighted weekly averages can be tracked separately, labeled clearly, and never called the overall change failure rate.
 
-Đặc biệt, **không cộng hoặc lấy trung bình p95/p99** giữa các tuần rồi coi đó là p95/p99 của toàn bộ yêu cầu. Phân vị của dữ liệu gộp phải được tính từ phân bố/histogram phù hợp; phép trung bình p95 không tái tạo được phân vị chung.
+Crucially, **never sum or average p95/p99 values** across weeks and call it system-wide p95/p99. Combined percentiles must be computed from underlying distributions or histograms; averaging p95s does not recover the pooled percentile.
 
-## 4. Chọn cửa sổ và làm mượt xu hướng
+## 4. Choosing Windows and Smoothing Trends
 
-Có ba cách nhìn thường dùng:
+Three common views:
 
-| Cách nhìn | Ưu điểm | Điểm cần cảnh giác |
+| View | Advantage | Watch out for |
 | --- | --- | --- |
-| **Điểm từng tuần/tháng** | Thấy biến động và mốc xảy ra vấn đề | Dễ nhiễu khi số mẫu nhỏ hoặc kỳ có nghỉ lễ |
-| **Cửa sổ trượt (*rolling window*)** | Giảm dao động ngắn hạn, hỗ trợ phát hiện xu hướng | Có độ trễ; một sự cố nghiêm trọng có thể bị làm mờ |
-| **Cohort theo thời điểm phát hành** | Gắn kết quả với nhóm thay đổi đã triển khai | Cần chờ đủ thời gian phát hiện lỗi; dữ liệu tuần mới có thể chưa hoàn chỉnh |
+| **Per week/month points** | Exposes spikes and when issues occurred | Noisy on small samples or holiday periods |
+| **Rolling window** | Smooths short-term noise, highlights trends | Introduces lag; can blur a severe spike |
+| **Release-time cohorts** | Ties outcomes directly to shipped change sets | Must wait for full observation; recent weeks remain incomplete |
 
-Ví dụ, **tỷ lệ thất bại của 3 cohort gần nhất** có thể tính bằng tổng thất bại chia tổng thay đổi **trong đúng ba cohort ấy**, không phải lấy trung bình không trọng số của ba tỷ lệ.
+For instance, **failure rate over the last 3 cohorts** divides total failures by total changes **across those three cohorts**, rather than taking an unweighted mean of three percentages.
 
-### 4.1. Cửa sổ quan sát chưa đủ chín không phải là “không có lỗi”
+### 4.1. Immature Observation Windows Do Not Mean "Zero Defects"
 
-Nếu chỉ số quy định quan sát 7 ngày sau phát hành, một thay đổi mới triển khai hôm qua **chưa có đủ 7 ngày** để kết luận nó có gây thất bại hay không. Có hai cách phổ biến:
+If a metric specifies 7-day post-release observation, a change shipped yesterday **has not had 7 full days** to reveal failures. Two standard options:
 
-1. **Chỉ tính cohort đã đủ 7 ngày:** rõ ràng, nhưng xu hướng luôn chậm hơn thời điểm thực.
-2. **Hiển thị cohort chưa hoàn chỉnh với nhãn riêng:** tiện theo dõi sớm, nhưng không so trực tiếp như các cohort đã chốt.
+1. **Include only matured 7-day cohorts:** accurate, though trends always lag reality.
+2. **Display immature cohorts with a distinct label:** convenient for early watch, yet never compare them directly against finalized cohorts.
 
-Đừng mặc định các cohort mới thiếu dữ liệu là **0% lỗi**. Điều đó làm đồ thị “cải thiện” giả tạo ở cuối chuỗi.
+Never default incomplete recent cohorts to **0% failures**. Doing so manufactures an artificial "improvement" at the tail of every chart.
 
-### 4.2. Đơn vị thời gian và số ngày làm việc
+### 4.2. Time Units and Working Days
 
-Tuần có kỳ nghỉ dài, lịch phát hành hạn chế hoặc đợt cấm triển khai sẽ khác tuần bình thường. Đếm “số lỗi mỗi tuần” mà không xét số thay đổi hoặc số người dùng có thể phản ánh **mức hoạt động**, không phải chất lượng.
+Weeks with long holidays, release freezes, or partial schedules differ from normal weeks. Counting "bugs per week" without accounting for release or user volume can mirror **activity volume** rather than quality.
 
-Tùy mục tiêu, có thể dùng số lỗi trên mỗi 100 thay đổi, trên mỗi triệu yêu cầu, trên mỗi 1.000 người dùng hoạt động hoặc mức ảnh hưởng người dùng. **Chọn mẫu số gắn với cơ hội phát sinh lỗi**, nhưng không trộn hai mẫu số thành một đường xu hướng.
+Depending on goals, measure bugs per 100 changes, per million requests, per 1,000 active users, or by user impact. **Pick a denominator tied to defect opportunity**, and never mix two denominators on one trend line.
 
-## 5. Ví dụ Java 17: tính tỷ lệ gộp theo cửa sổ
+## 5. Java 17 Example: Computing Pooled Trailing Rates
 
-Ta xây dựng một công cụ nhỏ chỉ xử lý **cohort đã hoàn tất kỳ theo dõi**. Đầu vào được sắp theo ngày kết thúc tăng dần. Mỗi cohort gồm ngày kết thúc, số thay đổi phát hành và số thay đổi thất bại.
+Let's build a small utility handling only **cohorts with completed observation windows**. Inputs are ordered by ascending end date, holding end date, released changes, and failed changes.
 
-Tệp `QualityTrend.java`:
+File `QualityTrend.java`:
 
 ```java
 package com.example.qualitymetrics;
@@ -213,8 +213,8 @@ public final class QualityTrend {
     }
 
     /**
-     * Tỷ lệ thất bại của một cohort đã đủ kỳ theo dõi.
-     * Nếu không phát hành thay đổi nào, không có tỷ lệ để tính.
+     * Failure rate of a single matured cohort.
+     * If no changes were released, no rate can be computed.
      */
     public static OptionalDouble failureRate(ReleaseWindow window) {
         Objects.requireNonNull(window, "window");
@@ -229,8 +229,8 @@ public final class QualityTrend {
     }
 
     /**
-     * Tỷ lệ gộp của N cohort cuối, với mỗi thay đổi có
-     * trọng số bằng nhau. Danh sách phải theo ngày tăng dần.
+     * Pooled rate of the last N cohorts, weighting each change
+     * equally. Windows must have strictly increasing dates.
      */
     public static OptionalDouble trailingFailureRate(
             List<ReleaseWindow> windows, int lookback) {
@@ -271,19 +271,19 @@ public final class QualityTrend {
 }
 ```
 
-Thiết kế này có một số chủ ý quan trọng:
+Key intentional design choices:
 
-- `failedChanges <= releasedChanges` là **bất biến của dữ liệu đầu vào**. Nó ngăn tỷ lệ vượt 100% do đếm trùng thay đổi thất bại.
-- `releasedChanges == 0` cho **không có tỷ lệ**, không phải 0% thất bại. Số 0% chỉ có nghĩa khi mẫu số dương và tử số bằng 0.
-- `trailingFailureRate` dùng **tổng số thay đổi**, không lấy trung bình tỷ lệ theo tuần.
-- Ngày của cohort phải **tăng nghiêm ngặt**, tránh vô tình dùng dữ liệu đảo thứ tự hoặc lặp ngày trong cửa sổ mới nhất.
-- `Math.addExact` báo lỗi nếu tổng `long` vượt miền biểu diễn, thay vì im lặng tràn số.
+- `failedChanges <= releasedChanges` is an **input invariant**, preventing rates over 100% from double-counted failures.
+- `releasedChanges == 0` yields **no rate**, not 0% failure. Zero percent requires a positive denominator and zero numerator.
+- `trailingFailureRate` sums **total changes**, rather than averaging weekly percentages.
+- Cohort dates must be **strictly increasing**, preventing misordered data or duplicate dates in the latest window.
+- `Math.addExact` throws on `long` overflow instead of wrapping silently.
 
-Hàm **không tự tìm sự cố trong production**, không đối soát trách nhiệm của từng thay đổi và không quyết định một cohort đã đủ 7 ngày theo dõi hay chưa. Những điều đó thuộc **pipeline thu thập dữ liệu** ở bên ngoài. Việc tách ranh giới này giúp kiểm thử phần tổng hợp số liệu mà không cần dựng hệ thống CI hay theo dõi sự cố thật.
+The utility **does not query production incidents**, assign blame to individual changes, or decide whether a cohort finished its 7-day watch. Those belong to the external **data collection pipeline**. Separating them lets us test metric aggregation cleanly without standing up CI or incident systems.
 
-### 5.1. Kiểm thử các tình huống dễ suy luận sai
+### 5.1. Testing Error-Prone Reasoning Cases
 
-Tệp `QualityTrendTest.java` cùng package, dùng JUnit 5:
+File `QualityTrendTest.java` in the same package, using JUnit 5:
 
 ```java
 package com.example.qualitymetrics;
@@ -363,261 +363,261 @@ class QualityTrendTest {
 }
 ```
 
-Bộ kiểm thử minh họa **định nghĩa số liệu**: mẫu số 0 không biến thành 0%; cửa sổ trượt lấy cohort cuối; tỷ lệ gộp có trọng số theo thay đổi; dữ liệu không hợp lệ bị từ chối. Nếu người sửa đổi logic thành trung bình các tỷ lệ, ca đầu tiên sẽ có cơ sở phát hiện sai khác.
+This suite illustrates the **metric contract**: zero denominator never turns into 0%; trailing windows take the latest cohorts; pooled rates weight by changes; invalid inputs fail fast. If someone switches to averaging weekly rates, the first test catches the discrepancy.
 
-**Đây là mã học tập; không có tuyên bố rằng JUnit đã được chạy.** Thêm kiểm thử tích hợp cho pipeline tính tử số/mẫu số từ nguồn thật sẽ cần thiết trước khi dùng số liệu cho quyết định sản phẩm.
+**This is instructional code; there is no claim JUnit was run.** Integration tests verifying real numerator/denominator pipelines are still necessary before trusting metrics for product decisions.
 
-## 6. Hiệu ứng Simpson: xu hướng tổng thể có thể ngược với từng nhóm
+## 6. Simpson's Effect: Overall Trend Can Reverse Every Subgroup
 
-Một đồ thị gộp có thể thay đổi chỉ vì **tỷ trọng các nhóm công việc** thay đổi. Xét dữ liệu giả định về hai loại thay đổi: **A – mức rủi ro cao**, **B – mức rủi ro thấp**.
+An aggregate chart can shift simply because **the mix of work categories** changed. Consider hypothetical data across two change classes: **A – high risk**, **B – low risk**.
 
-| Nhóm | Kỳ 1: thất bại/thay đổi | Tỷ lệ kỳ 1 | Kỳ 2: thất bại/thay đổi | Tỷ lệ kỳ 2 |
+| Group | Period 1: failed/changes | Period 1 rate | Period 2: failed/changes | Period 2 rate |
 | --- | ---: | ---: | ---: | ---: |
 | A | 8/20 | 40% | 14/40 | 35% |
-| B | 1/80 | 1,25% | 0/10 | 0% |
-| **Tất cả** | **9/100** | **9%** | **14/50** | **28%** |
+| B | 1/80 | 1.25% | 0/10 | 0% |
+| **All** | **9/100** | **9%** | **14/50** | **28%** |
 
-**Trong từng nhóm**, tỷ lệ thất bại đều giảm. Nhưng **tỷ lệ gộp** tăng từ 9% lên 28% vì kỳ 2 có tỷ trọng thay đổi rủi ro cao lớn hơn nhiều.
+**Within every group**, failure rates fell. Yet the **pooled rate** jumped from 9% to 28% because Period 2 contained a much larger share of high-risk changes.
 
-Hiện tượng này thường được gọi là **nghịch lý Simpson**: quan hệ quan sát trong các nhóm có thể khác chiều với quan hệ ở dữ liệu gộp.
+This is known as **Simpson's paradox**: trends inside subgroups can point opposite to trends in aggregated data.
 
-Bài học không phải “đừng bao giờ gộp chỉ số”. Cần báo **cả mức tổng thể và phân nhóm phù hợp** khi sự khác biệt về loại công việc có thể làm thay đổi ý nghĩa. Ví dụ:
+The lesson is not "never aggregate metrics." Report **both overall numbers and meaningful segments** when shifting work mix can alter interpretation. For example:
 
-- Module có giao dịch tiền khác module chỉ hiển thị thông tin.
-- Thay đổi backend cấu trúc dữ liệu khác chỉnh sửa văn bản giao diện.
-- Sự cố severity cao khác lỗi trình bày nhỏ.
-- Dịch vụ có 50 người dùng khác dịch vụ có hàng triệu request mỗi ngày.
+- Money-handling modules vs. read-only display modules.
+- Backend schema/data edits vs. UI copy edits.
+- High-severity incidents vs. minor presentation glitches.
+- Services with 50 users vs. millions of requests per day.
 
-Không nên tạo quá nhiều lát cắt nhỏ đến mức mỗi nhóm chỉ còn một hoặc hai trường hợp. Với mẫu nhỏ, xu hướng của từng nhóm có thể bất ổn và dễ lộ thông tin không cần thiết. Chỉ phân nhóm theo **câu hỏi quyết định thực tế**.
+Do not slice into tiny groups with only one or two observations each. Tiny subgroups swing wildly and risk exposing sensitive details needlessly. Segment strictly around **real decision questions**.
 
-## 7. Đánh dấu sự kiện để diễn giải xu hướng
+## 7. Annotating Events to Interpret Trends
 
-Một biểu đồ theo thời gian sẽ hữu ích hơn nếu có **annotation** cho những thay đổi quan trọng:
+A time-series chart is far clearer with **annotations** marking significant changes:
 
 ```mermaid
 flowchart LR
-    A["T1–T2: baseline"] --> B["T3: thêm kiểm thử ngưỡng"]
-    B --> C["T4: nâng bản formatter / analyzer"]
-    C --> D["T5: tách module thanh toán"]
-    D --> E["T6: xem lại xu hướng và guardrail"]
+    A["T1–T2: baseline"] --> B["T3: added boundary tests"]
+    B --> C["T4: upgraded formatter / analyzer"]
+    C --> D["T5: split payment module"]
+    D --> E["T6: review trends and guardrails"]
 ```
 
-Ví dụ, khi thêm kiểm thử ngưỡng ở T3, nhóm có thể kỳ vọng giảm lỗi liên quan mốc điều kiện. Nhưng để nói “kiểm thử ngưỡng làm lỗi giảm”, cần kiểm tra **loại lỗi liên quan**, số thay đổi, tác động từ các biện pháp khác và tính ổn định qua nhiều lần đo.
+For example, after adding boundary tests in T3, a team might expect fewer threshold-condition bugs. Still, to claim "boundary tests reduced bugs," check **relevant bug categories**, change counts, concurrent actions, and stability across multiple periods.
 
-Khi nâng công cụ phân tích tĩnh ở T4, số cảnh báo có thể tăng chỉ vì rule mới phát hiện thêm trường hợp. Đó là **thay đổi hệ thống đo**, phải đánh dấu trên biểu đồ; không nên diễn giải trực tiếp như chất lượng nguồn giảm.
+When upgrading a static analyzer in T4, warnings may spike simply because new rules catch additional patterns. That is a **measurement-system change**, which must be annotated on the chart rather than misread as code quality dropping.
 
-### 7.1. Cần cẩn trọng với các yếu tố gây nhiễu
+### 7.1. Watch Out for Confounding Factors
 
-Những thay đổi sau có thể làm đường xu hướng lệch so với chất lượng thực:
+These changes can shift trend lines independently of true quality:
 
-| Yếu tố | Tác động có thể xảy ra | Cách xử lý |
+| Factor | Potential effect | How to handle |
 | --- | --- | --- |
-| Nâng phiên bản analyzer | Cảnh báo tăng hoặc giảm vì rule khác | Ghi mốc đổi tool và có thể tính lại baseline nhất quán |
-| Thay số module được scan | Tổng cảnh báo thay theo phạm vi | Theo dõi tỷ lệ và phạm vi, tránh ghép chuỗi không tương thích |
-| Xóa nhiều mã cũ | Coverage tăng vì mẫu số thay đổi | Xem coverage theo module, các ca kiểm thử mới và phần mã bị xóa |
-| Đợt phát hành rất nhỏ | Tỷ lệ lỗi dao động mạnh với một lỗi | Hiển thị số lượng gốc và mở rộng cửa sổ |
-| Tăng gấp nhiều lần lượng truy cập | Số lỗi tuyệt đối tăng dù tỷ lệ ổn định | Ghi lượng tải và lỗi trên đơn vị sử dụng |
-| Đổi định nghĩa severity | Đường lỗi “nghiêm trọng” đứt đoạn | Đánh dấu mốc và giữ tài liệu cách phân loại |
-| Đổi quy trình ghi bug | Báo cáo có thể tăng vì phát hiện tốt hơn | Đối chiếu cả nguồn dữ liệu và hành vi người dùng |
+| Analyzer upgrade | Warnings spike or drop due to new rules | Mark tool change; recalculate consistent baseline if feasible |
+| Changing scanned modules | Total warnings move with scope | Track rates and scope; avoid splicing incompatible series |
+| Deleting legacy code | Coverage rises because denominator shrank | Check per-module coverage, new tests, and what was deleted |
+| Tiny release batches | Failure rate swings sharply on one bug | Show raw counts and widen windows |
+| Multi-fold traffic growth | Absolute bugs rise even with stable rates | Record load and bugs per usage unit |
+| Redefining severity | "Severe" defect trend breaks mid-series | Annotate shift and document classification rules |
+| Updating bug-logging process | Reported bugs rise due to better detection | Cross-check data sources and user impact |
 
-Nếu không thể làm cho các điểm trước/sau tương thích, hãy **bắt đầu một chuỗi mới có chú thích** hoặc trình bày hai giai đoạn riêng. Nối chúng bằng một đường liền như cùng một phép đo có thể gây quyết định sai.
+When before/after points cannot be made comparable, **start a newly annotated series** or display two separate periods. Connecting them as one continuous line invites bad decisions.
 
-## 8. Nhận diện tín hiệu thay vì phản ứng với mọi dao động
+## 8. Spotting Signals Without Reacting to Every Wiggle
 
-Chuỗi số liệu luôn có dao động. Không nên coi mọi điểm tăng trong một tuần là bằng chứng có bug mới, cũng không nên đợi sáu tháng mới xem lại khi có tín hiệu bất thường.
+Time series always fluctuate. Do not treat a single weekly blip as proof of a new systemic flaw, nor wait six months before inspecting a genuine warning sign.
 
-Một vài cách tiếp cận:
+Useful techniques:
 
-- **Baseline:** ghi nhận một giai đoạn đủ đại diện trước thay đổi.
-- **Cửa sổ trượt:** dùng tổng các cohort gần nhất để giảm nhiễu mẫu nhỏ.
-- **Biểu đồ kiểm soát (*control chart*):** với loại dữ liệu và giả định phù hợp, dùng giới hạn biến động thống kê để phân biệt dao động thông thường với tín hiệu cần điều tra.
-- **Phân tích theo severity và tác động:** một sự cố rất nghiêm trọng không nên bị bỏ qua chỉ vì tỷ lệ lỗi tổng thể thấp.
-- **Đối chiếu diễn biến nhiều chỉ số:** tỷ lệ lỗi giảm trong khi flakiness tăng có thể là tiến bộ kèm rủi ro mới.
+- **Baseline:** record a representative pre-change window.
+- **Rolling window:** pool recent cohorts to dampen small-sample noise.
+- **Control charts:** where data assumptions fit, use statistical limits to separate routine variation from signals needing investigation.
+- **Severity and impact breakdown:** never ignore a critical outage just because overall defect rates stayed low.
+- **Cross-metric checks:** falling failure rates paired with rising flakiness means gains arrived alongside a new risk.
 
-Không có một giới hạn kiểu “cứ vượt trung bình 20% là phải rollback” đúng cho mọi chỉ số. Những phép đo tỷ lệ có mẫu số thay đổi cần phương pháp phù hợp với dữ liệu đếm và phân bố, không tự dùng công thức dành cho dữ liệu liên tục chuẩn.
+No rule like "always roll back if 20% above average" fits every metric. Rate metrics with changing denominators need methods suited to count data and distributions, not blindly applying normal continuous formulas.
 
-### 8.1. Không nhầm một ngưỡng vận hành với chứng minh xu hướng
+### 8.1. Do Not Confuse an Operational Gate With Trend Proof
 
-**Quality gate** tại PR có thể đặt “không tạo mới cảnh báo blocker” hay “unit test liên quan phải xanh”. Nó quyết định **một thay đổi cụ thể có được chấp nhận**. Còn biểu đồ ba tháng trả lời **quy trình và hệ thống có đang đi theo hướng mong muốn**.
+A PR **quality gate** might require "no new blocker warnings" or "unit tests pass." It governs **whether one specific change is accepted**. Meanwhile, a three-month chart asks **whether processes and systems are heading in the right direction**.
 
-Một lần PR qua quality gate không đảm bảo chất lượng dài hạn. Một đường xu hướng đẹp không cho phép bỏ qua việc một PR mới vi phạm điều kiện nghiêm trọng. **Hai cấp quyết định hỗ trợ nhau**.
+Passing a PR gate once does not guarantee long-term quality. A rosy long-term curve does not excuse a new PR breaking a critical check. **Both decision levels reinforce each other.**
 
-## 9. Đọc xu hướng cùng chỉ số bảo vệ để tránh “tối ưu số đo”
+## 9. Reading Trends With Guardrails to Prevent Metric Gaming
 
-Khi một chỉ số trở thành mục tiêu duy nhất, nhóm có thể vô tình hoặc cố ý tối ưu cách đo thay vì kết quả thật. Những tình huống đáng cảnh giác:
+When one metric becomes the sole target, teams intentionally or unintentionally optimize the number rather than real outcomes. Watch for:
 
-| Chỉ số đang được thưởng | Cách nó có thể bị “cải thiện” sai | Guardrail cần theo dõi |
+| Rewarded metric | How it can be "improved" wrongly | Guardrails to monitor |
 | --- | --- | --- |
-| Coverage | Bỏ mã khó kiểm thử hoặc viết assertion không có giá trị | Test oracle, ca biên, mutation test và lỗi hồi quy |
-| Số cảnh báo analyzer | Tắt rule, loại module hoặc suppression diện rộng | Cảnh báo mới, phạm vi scan, chính sách ngoại lệ |
-| Số bug production | Hạn chế ghi nhận bug hoặc đổi nhãn severity | Incident review, phản hồi người dùng, lỗi theo tác động |
-| Tỷ lệ thất bại trên thay đổi | Chỉ phát hành thay đổi nhỏ, hoãn chức năng khó | Lead time, giá trị bàn giao và backlog |
-| Thời gian sửa lỗi | Chỉ đóng ticket nhanh, chưa xử lý tận gốc | Tỷ lệ mở lại, lỗi tái phát và hậu quả thực tế |
-| p95 latency | Bỏ qua timeout hoặc từ chối yêu cầu chậm | Lỗi, offered/completed throughput và p99 |
-| Test flakiness | Xóa hoặc bỏ qua test khó | Phạm vi kiểm thử, test bị quarantine và sự cố lọt |
+| Coverage | Drop hard-to-test code or write empty assertions | Test oracles, boundary tests, mutation scores, regressions |
+| Analyzer warnings | Disable rules, exclude modules, or bulk-suppress | New warnings, scan scope, exception policies |
+| Production bugs | Under-report bugs or downgrade severity tags | Incident reviews, user feedback, impact-weighted bugs |
+| Change failure rate | Ship only tiny edits and defer complex features | Lead time, delivered value, backlog growth |
+| Time to fix | Close tickets fast without fixing root causes | Reopen rate, recurring bugs, real impact |
+| p95 latency | Exclude timeouts or drop slow requests | Error rates, offered/completed throughput, p99 |
+| Test flakiness | Delete or skip difficult tests | Test coverage scope, quarantined tests, escaped bugs |
 
-**Một nhóm không phải cải thiện mọi chỉ số cùng lúc.** Cần chọn một số mục tiêu gắn với rủi ro đang ưu tiên và giữ các guardrail đủ để phát hiện đánh đổi bất lợi.
+**A team does not have to improve every metric simultaneously.** Pick targets tied to priority risks and keep guardrails sufficient to expose harmful tradeoffs.
 
-## 10. Từ xu hướng đến quyết định cải thiện có bằng chứng
+## 10. From Trends to Evidence-Based Improvement Decisions
 
-Một vòng cải thiện thực dụng có thể đi theo sơ đồ:
+A pragmatic improvement loop:
 
 ```mermaid
 flowchart TD
-    A["Chọn rủi ro và định nghĩa chỉ số"] --> B["Thu thập baseline nhiều kỳ"]
-    B --> C["Kiểm tra phạm vi, mẫu số, dữ liệu thiếu"]
-    C --> D["Nêu giả thuyết cải thiện"]
-    D --> E["Can thiệp nhỏ, ghi mốc và chủ sở hữu"]
-    E --> F["Theo dõi xu hướng và guardrail"]
-    F --> G{"Thấy cải thiện nhất quán?"}
-    G -- "Có bằng chứng phù hợp" --> H["Duy trì và kiểm tra tiếp"]
-    G -- "Chưa rõ hoặc có tác dụng phụ" --> I["Phân nhóm, điều tra và điều chỉnh"]
+    A["Pick risk and define metric"] --> B["Collect multi-period baseline"]
+    B --> C["Audit scope, denominators, missing data"]
+    C --> D["State improvement hypothesis"]
+    D --> E["Small intervention, log milestone and owner"]
+    E --> F["Track trends and guardrails"]
+    F --> G{"Consistent improvement observed?"}
+    G -- "Supported by evidence" --> H["Sustain and continue monitoring"]
+    G -- "Unclear or side effects" --> I["Segment, investigate, and adjust"]
     I --> D
 ```
 
-Ví dụ, giả thuyết:
+Example hypothesis:
 
-> “Nếu bổ sung kiểm thử cho tất cả điều kiện biên khi tính tiền, số lỗi production **liên quan điều kiện biên** trên mỗi 100 thay đổi vào module pricing sẽ giảm trong các cohort đã đủ kỳ theo dõi, mà không làm flakiness hoặc thời gian CI tăng bất thường.”
+> "Adding boundary-condition tests across all pricing calculations will lower production bugs **tied to boundary conditions** per 100 changes in the pricing module across matured cohorts, without raising flakiness or CI time abnormally."
 
-Điều này tốt hơn mục tiêu “đưa coverage lên 90%” vì nó gắn **động tác kỹ thuật** với **loại lỗi muốn giảm**, **mẫu số** và **chỉ số bảo vệ**.
+This beats "hit 90% coverage" because it binds an **engineering intervention** to a **targeted defect class**, an explicit **denominator**, and **guardrails**.
 
-### 10.1. Một bản ghi theo dõi thay đổi mẫu
+### 10.1. Sample Change Tracking Record
 
 ```text
-Mục tiêu:
-  Giảm lỗi điều kiện biên trong module pricing.
+Goal:
+  Reduce boundary-condition bugs in the pricing module.
 
-Định nghĩa:
+Definition:
   failedPricingChanges / releasedPricingChanges.
-  Đếm từng thay đổi một lần nếu gây lỗi xác nhận
-  trong 7 ngày sau phát hành. Chỉ dùng cohort đã chín.
+  Count each change once if it causes a confirmed bug
+  within 7 days of release. Matured cohorts only.
 
 Baseline:
-  6 cohort trước thay đổi, kèm số lượng gốc và severity.
+  6 pre-change cohorts, with raw counts and severities.
 
-Can thiệp:
-  Bổ sung bảng quyết định + test ngưỡng cho policy.
-  Ghi ngày/commit và người chịu trách nhiệm.
+Intervention:
+  Add decision table + boundary tests for policy.
+  Record date/commit and owner.
 
-Guardrail:
-  Test flakiness; thời gian CI; lead time;
-  số cảnh báo tĩnh mới; số lỗi nghiêm trọng.
+Guardrails:
+  Test flakiness; CI duration; lead time;
+  new static warnings; severe bug counts.
 
-Đánh giá:
-  So các cohort tương đương và phân nhóm theo độ rủi ro;
-  ghi yếu tố gây nhiễu và kết quả chưa đủ mẫu.
+Evaluation:
+  Compare equivalent cohorts and segment by risk;
+  note confounders and under-sampled results.
 ```
 
-Đây là **mẫu kế hoạch đo**, không phải một lần nghiên cứu đã thực hiện. Nếu sau can thiệp tỷ lệ giảm, ta có cơ sở cân nhắc hiệu quả, nhưng vẫn nên xem liệu chất lượng yêu cầu, mức độ khó thay đổi hay quy trình ghi lỗi có thay đổi cùng lúc không.
+This is a **measurement plan template**, not a completed study. Even if rates drop post-intervention, still check whether requirement clarity, edit difficulty, or bug-logging habits shifted at the same time.
 
-## 11. Kiểm tra chất lượng dữ liệu trước khi tin biểu đồ
+## 11. Audit Data Quality Before Trusting Charts
 
-Một dashboard có thể vẽ chính xác **dữ liệu sai**. Chất lượng phép đo cần được kiểm chứng như phần mềm:
+A dashboard can plot **wrong data** with precision. Measurement pipelines deserve verification just like production software:
 
-| Rủi ro dữ liệu | Biểu hiện | Kiểm tra phù hợp |
+| Data risk | Symptom | Appropriate check |
 | --- | --- | --- |
-| Ghi trùng thay đổi | Một deploy được tính nhiều lần | Khóa định danh duy nhất và đối soát |
-| Thiếu sự cố | Tỷ lệ thất bại thấp giả | Đối chiếu incident tracker và log vận hành |
-| Lỗi quy trách nhiệm | Sự cố không gắn đúng cohort | Quy tắc attribution, review trường hợp tranh chấp |
-| Cửa sổ chưa đủ 7 ngày | Tuần mới nhìn “không có lỗi” | Cờ `matured` / nhãn dữ liệu chưa chốt |
-| Dữ liệu trễ hoặc sửa lại | Xu hướng lịch sử bất ngờ thay đổi | Ghi thời điểm snapshot và phiên bản định nghĩa |
-| Mẫu số bằng 0 | Báo 0% thay cho không có quan sát | Dùng “N/A” hoặc trạng thái không tính được |
-| Thay cấu hình tool | Tăng/giảm cảnh báo không do mã | Ghi phiên bản, phạm vi quét và mốc đổi rule |
-| Gộp phân vị sai | “p95 toàn hệ thống” tính bằng trung bình p95 tuần | Gộp histogram/mẫu phù hợp hoặc không tuyên bố p95 chung |
+| Duplicate change logs | One deploy counted repeatedly | Unique ID keys and reconciliation |
+| Missing incidents | Artificially low failure rate | Cross-check incident tracker and ops logs |
+| Attribution errors | Incident linked to wrong cohort | Attribution rules, dispute review |
+| Sub-7-day window | Latest week looks "bug-free" | `matured` flag / unfinalized data tag |
+| Late or revised data | Past trend shifts unexpectedly | Record snapshot time and definition version |
+| Zero denominator | Shows 0% instead of no observations | Render "N/A" or uncomputable state |
+| Tool config edits | Warnings jump/drop unrelated to code | Log versions, scan scope, rule milestones |
+| Mis-aggregated percentiles | "System p95" averaged from weekly p95s | Aggregate histograms/samples or omit combined p95 |
 
-### 11.1. Khi nguồn dữ liệu cập nhật lại quá khứ
+### 11.1. When Source Data Updates Retroactively
 
-Một sự cố có thể được xác nhận muộn và gắn ngược vào cohort đã phát hành. Vì vậy báo cáo nên phân biệt:
+An incident may be confirmed late and linked back to an earlier release cohort. Reports should therefore distinguish:
 
-- **Event time:** thời điểm phát hành hoặc thời điểm sự cố xảy ra.
-- **Processing time:** thời điểm hệ thống đo ghi nhận hoặc phân loại sự kiện.
-- **Snapshot time:** thời điểm xuất bảng điều khiển/báo cáo.
+- **Event time:** when the release shipped or the incident occurred.
+- **Processing time:** when the measurement system ingested or classified it.
+- **Snapshot time:** when the dashboard/report was generated.
 
-Nếu một cohort “đã chín” nhưng sự cố có thể được xác nhận muộn hơn 7 ngày, nhóm cần công bố chính sách **cập nhật hồi tố** và khi cần lưu phiên bản snapshot. Không được coi dữ liệu quá khứ bất biến chỉ vì đã vẽ xong biểu đồ.
+If a "matured" cohort can still receive incidents confirmed after 7 days, publish a **retroactive update policy** and version snapshots when needed. Never assume historical charts are immutable just because they were drawn once.
 
-### 11.2. Kiểm thử pipeline đo lường
+### 11.2. Testing the Measurement Pipeline
 
-Ngoài các unit test `QualityTrend` ở phần 5, nên có kiểm thử dữ liệu cho:
+Beyond Section 5's `QualityTrend` unit tests, validate data pipelines for:
 
-1. Một deploy được đếm đúng một lần.
-2. Một thay đổi có nhiều sự cố vẫn chỉ tăng `failedChanges` một lần.
-3. Sự cố không xác nhận không bị tính như một lỗi đã chứng minh.
-4. Cohort chưa hết kỳ quan sát được gắn nhãn và không bị gộp như đã chốt.
-5. Mã định danh, múi giờ và ranh giới ngày nhất quán.
-6. Khi đổi bộ rule phân tích tĩnh, các lần đo trước/sau được đánh dấu khác phương pháp.
+1. Each deployment counts exactly once.
+2. One change causing multiple incidents increments `failedChanges` only once.
+3. Unconfirmed incidents do not count as verified defects.
+4. Immature cohorts carry labels and are not pooled as finalized.
+5. IDs, timezones, and date boundaries remain consistent.
+6. Static-analyzer rule changes mark before/after measurements as distinct methods.
 
-Các kiểm thử này giúp đảm bảo **chỉ số được tính đúng theo định nghĩa**, nhưng vẫn cần kiểm tra **định nghĩa có phục vụ quyết định đúng hay không**.
+These tests verify **the metric matches its definition**, though you still must verify **the definition serves the right decision**.
 
-## 12. Trình bày báo cáo xu hướng cho người ra quyết định
+## 12. Presenting Trend Reports to Decision-Makers
 
-Một báo cáo tốt nên có **bằng chứng gốc và diễn giải giới hạn**, không chỉ tô xanh/đỏ một con số.
+A strong report supplies **raw evidence and scope limits**, not merely red/green badges.
 
-Ví dụ báo cáo giả định:
+Hypothetical report example:
 
-| Thành phần | Nội dung cần thể hiện |
+| Element | What to show |
 | --- | --- |
-| **Thông điệp chính** | Tỷ lệ thay đổi gây thất bại trong cohort chín giảm giữa hai giai đoạn |
-| **Số liệu gốc** | T1–T3: 10/55 = 18,2%; T4–T6: 7/105 = 6,7% |
-| **Phạm vi** | Dịch vụ tạo đơn, production, sự cố xác nhận trong 7 ngày |
-| **Biến động khác** | Branch coverage tăng 74% → 85%; flaky rate tăng 0,8% → 2,0% |
-| **Cảnh báo diễn giải** | Số thay đổi mỗi tuần tăng, có thể đổi cơ cấu rủi ro; chưa suy ra nhân quả |
-| **Hành động tiếp** | Phân loại lỗi theo nhóm, điều tra flakiness, tiếp tục theo dõi các cohort đủ kỳ |
-| **Dữ liệu kiểm chứng** | Định nghĩa chỉ số, nguồn deploy/incident, phiên bản tool và ngày snapshot |
+| **Headline** | Change failure rate in matured cohorts fell between the two periods |
+| **Raw counts** | T1–T3: 10/55 = 18.2%; T4–T6: 7/105 = 6.7% |
+| **Scope** | Order service, production, confirmed incidents within 7 days |
+| **Other shifts** | Branch coverage rose 74% → 85%; flaky rate rose 0.8% → 2.0% |
+| **Caveats** | Weekly change counts climbed; risk mix may have shifted; causation unproven |
+| **Next actions** | Categorize defects, investigate flakiness, keep tracking matured cohorts |
+| **Audit trail** | Metric definition, deploy/incident sources, tool version, snapshot date |
 
-Khi trình bày biểu đồ thật, nên hiển thị **tử số và mẫu số** khi trỏ vào từng điểm, đánh dấu mốc đổi tool, nêu cửa sổ quan sát và không nối thiếu dữ liệu thành giá trị 0. Nếu mẫu nhỏ, nên thể hiện độ bất định thay vì biến đường dao động thành một câu chuyện chắc chắn.
+On live charts, show **numerator and denominator** on hover, mark tool-change milestones, state observation windows, and never connect missing gaps as zero. On small samples, convey uncertainty instead of spinning random noise into a confident narrative.
 
-### 12.1. Không che số liệu bất lợi
+### 12.1. Never Hide Unfavorable Numbers
 
-Nếu tỷ lệ lỗi giảm nhưng người dùng phải chờ lâu hơn hoặc pipeline trở nên flaky, báo cáo cần thể hiện cả hai. Nhận định có thể là: “Tín hiệu độ tin cậy tốt lên trong sáu cohort giả định; tuy nhiên tính ổn định kiểm thử giảm và phải điều tra”. Cách diễn đạt này hỗ trợ quyết định hơn kết luận “chất lượng đã tốt lên toàn diện”.
+If failure rates drop while users wait longer or pipelines turn flaky, report both. Say: "Reliability signals improved across six hypothetical cohorts; however, test stability declined and requires investigation." That supports real decisions far better than claiming "overall quality improved across the board."
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Vì sao thiếu cơ sở | Cách làm phù hợp |
+| Misconception | Why it fails | Better practice |
 | --- | --- | --- |
-| “Một điểm coverage 90% chứng minh mã chất lượng.” | Coverage chỉ đo phần mã chạy theo phép đo đã chọn | Theo dõi độ hữu ích test, ca biên và lỗi thực tế |
-| “Đường số lỗi đi xuống chứng minh refactor thành công.” | Có thể do lượng phát hành, dữ liệu và quy trình ghi lỗi đổi | Đặt mốc can thiệp, phân nhóm, đối chiếu mẫu số |
-| “Hai tuần có tỷ lệ 50% và 2% thì tổng là 26%.” | Trung bình theo tuần khác tỷ lệ theo mọi thay đổi | Gộp đúng tử số/mẫu số cho câu hỏi cần trả lời |
-| “Không có deploy tức là 0% lỗi.” | Mẫu số bằng 0 không cho phép tính tỷ lệ | Báo N/A và số thay đổi bằng 0 |
-| “p95 theo tháng là trung bình p95 theo tuần.” | Phân vị không cộng tuyến tính | Gộp phân bố phù hợp |
-| “Cảnh báo giảm nghĩa là đã sửa mã.” | Có thể thay rule hoặc loại tệp khỏi quét | Theo dõi cấu hình và cảnh báo mới |
-| “Càng ít bug được báo càng tốt.” | Có thể chỉ là giảm khả năng phát hiện/ghi nhận | Đối chiếu nguồn và tác động người dùng |
-| “Đã có dashboard thì dữ liệu chính xác.” | Pipeline có thể trùng, thiếu hoặc quy trách nhiệm sai | Kiểm thử dữ liệu và audit nguồn |
-| “Biến động một tuần là xu hướng dài hạn.” | Mẫu nhỏ và nhiễu thời gian gây chênh lệch | Quan sát nhiều kỳ và ghi bất định |
-| “Chỉ số tổng thể đủ để quyết định.” | Simpson và cơ cấu module có thể che sự khác biệt | Phân nhóm theo rủi ro có ý nghĩa |
-| “Tăng mọi chỉ số cùng lúc là mục tiêu.” | Các chỉ số có đánh đổi và hướng tốt khác nhau | Chọn mục tiêu và guardrail phù hợp |
+| "One 90% coverage score proves quality code." | Coverage only tracks executed code under one model | Track test usefulness, boundary cases, and real defects |
+| "Falling bug counts prove refactoring succeeded." | Release volume, data, or bug logging may have shifted | Mark intervention dates, segment, check denominators |
+| "Two weeks at 50% and 2% average to 26%." | Weekly averages differ from overall per-change rates | Pool numerators and denominators to fit the question |
+| "Zero deploys means 0% failures." | Zero denominator makes rate undefined | Display N/A alongside 0 changes |
+| "Monthly p95 equals average of weekly p95s." | Percentiles do not aggregate linearly | Aggregate underlying distributions properly |
+| "Fewer warnings mean code was fixed." | Rules may have changed or files excluded | Track configs alongside newly introduced warnings |
+| "Fewer reported bugs are always better." | Detection or logging may simply have dropped | Cross-check sources and user impact |
+| "Having a dashboard means data is accurate." | Pipelines can duplicate, drop, or misattribute records | Test data pipelines and audit sources |
+| "A one-week swing is a long-term trend." | Small samples and timing noise drive spikes | Watch multiple periods and note uncertainty |
+| "Overall averages suffice for decisions." | Simpson's paradox and module mix hide real differences | Segment meaningfully by risk |
+| "Improving every metric at once is the goal." | Metrics carry tradeoffs and different interpretations | Pick focused goals paired with guardrails |
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-Một sản phẩm có hai module: **checkout** (xử lý thanh toán, rủi ro cao) và **catalog** (hiển thị sản phẩm, rủi ro thấp). Nhóm triển khai quy tắc review mới và muốn biết chất lượng có cải thiện sau hai tháng.
+A product has two modules: **checkout** (payment processing, high risk) and **catalog** (product display, low risk). A team rolled out new review rules and wants to check whether quality improved after two months.
 
-Dữ liệu giả định:
+Hypothetical data:
 
-| Module | Tháng 1: thay đổi/lỗi | Tháng 2: thay đổi/lỗi |
+| Module | Month 1: changes/failures | Month 2: changes/failures |
 | --- | --- | --- |
-| Checkout | 20 thay đổi, 8 thất bại | 40 thay đổi, 14 thất bại |
-| Catalog | 80 thay đổi, 1 thất bại | 10 thay đổi, 0 thất bại |
+| Checkout | 20 changes, 8 failures | 40 changes, 14 failures |
+| Catalog | 80 changes, 1 failure | 10 changes, 0 failures |
 
-Ngoài ra, coverage toàn dự án từ **78% lên 86%**; số cảnh báo tĩnh từ **120 xuống 60** nhưng nhóm vừa nâng analyzer và thay một số rule. Test flakiness từ **0,6% lên 1,8%**. Một phần sự cố tháng 2 có thể chưa được xác nhận đủ kỳ.
+Additionally, repo coverage rose from **78% to 86%**; static warnings dropped from **120 to 60**, though the team upgraded the analyzer and changed rules. Test flakiness climbed from **0.6% to 1.8%**. Some Month 2 incidents may still be inside their observation window.
 
-Hãy thực hiện:
+Complete these tasks:
 
-1. **Tính tỷ lệ gộp** của hai tháng và tỷ lệ riêng từng module. Vì sao xu hướng gộp có thể ngược xu hướng từng module?
-2. **Định nghĩa lại chỉ số:** chọn tử số, mẫu số, thời gian quan sát và quy tắc cho thay đổi có nhiều sự cố.
-3. **Kiểm tra độ chín của dữ liệu:** xử lý các cohort chưa đủ kỳ theo dõi thế nào để tháng 2 không có tỷ lệ thấp giả?
-4. **Giải thích coverage:** nêu ba lý do coverage tăng chưa chứng minh độ tin cậy tăng, và hai bằng chứng bổ sung cần thu thập.
-5. **Đánh giá số cảnh báo:** cần những thông tin nào về phiên bản/rule/phạm vi quét để so 120 với 60?
-6. **Chọn guardrail:** với thay đổi quy trình review, theo dõi thêm gì để tránh làm lead time hoặc test flakiness xấu đi?
-7. **Đề xuất báo cáo xu hướng:** vẽ hoặc mô tả bảng điều khiển ba tháng tiếp theo gồm cả số lượng gốc, tỷ lệ theo module, mốc thay đổi và giới hạn diễn giải.
+1. **Compute pooled rates** for both months and individual rates per module. Why can the pooled trend reverse both module trends?
+2. **Redefine the metric:** pick numerator, denominator, observation window, and rule for changes causing multiple incidents.
+3. **Check data maturity:** how should immature cohorts be handled so Month 2 does not look artificially clean?
+4. **Explain coverage:** give three reasons higher coverage does not prove higher reliability, and two extra forms of evidence to gather.
+5. **Evaluate warnings:** what tool/rule/scope metadata is required to compare 120 vs. 60?
+6. **Pick guardrails:** for the review-process change, what else should be tracked so lead time or flakiness does not degrade?
+7. **Propose a trend report:** sketch or describe a three-month dashboard showing raw counts, per-module rates, change milestones, and interpretation limits.
 
-**Hướng tự đối chiếu:** tháng 1 có tổng `9/100 = 9%`; tháng 2 có `14/50 = 28%`. Nhưng riêng checkout giảm từ `8/20 = 40%` xuống `14/40 = 35%`; catalog giảm từ `1/80 = 1,25%` xuống `0/10 = 0%`. Kết quả gộp đảo chiều do tỷ trọng công việc thay đổi. Do analyzer vừa đổi rule, không thể quy toàn bộ mức giảm cảnh báo cho việc sửa mã. Nếu cohort chưa đủ kỳ theo dõi, phải ghi thiếu dữ liệu thay vì tự điền 0%. Flakiness tăng là tín hiệu guardrail cần điều tra.
+**Self-check guide:** Month 1 pooled is `9/100 = 9%`; Month 2 is `14/50 = 28%`. Yet checkout alone improved from `8/20 = 40%` to `14/40 = 35%`, and catalog improved from `1/80 = 1.25%` to `0/10 = 0%`. The pooled reversal stems from shifting work mix. Because analyzer rules changed, warning drops cannot be credited solely to code fixes. Immature cohorts must be flagged incomplete rather than zero-filled. Rising flakiness is a guardrail signal needing investigation.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Ảnh chụp đơn lẻ cho biết hiện trạng, chuỗi thời gian mới giúp xem xu hướng**, và xu hướng cũng chưa tự chứng minh nguyên nhân.
-- **Mỗi điểm phải cùng định nghĩa, phạm vi, đơn vị và kỳ quan sát**; mọi thay đổi cách đo cần được ghi dấu.
-- **Giữ tử số/mẫu số**, xử lý mẫu số bằng 0 và cohort chưa hoàn chỉnh; tỷ lệ gộp phải tính theo câu hỏi phân tích, không trung bình tùy tiện.
-- **Phân nhóm khi cơ cấu công việc thay đổi**, vì số tổng thể có thể che xu hướng ngược ở từng nhóm.
-- **Đặt mốc can thiệp và chỉ số bảo vệ**, không tối ưu coverage, số cảnh báo hoặc số bug như mục tiêu tách rời kết quả thật.
-- **Kiểm thử chính pipeline đo lường và ghi rõ giới hạn bằng chứng**, để dashboard không trở thành nguồn quyết định sai.
+- **Single snapshots show current status; time series reveal trends**, and trends still do not prove causation on their own.
+- **Every data point needs consistent definitions, scope, units, and windows**; annotate any measurement changes.
+- **Preserve numerators and denominators**, handle zero denominators and immature cohorts properly, and pool rates according to the question rather than averaging casually.
+- **Segment when work mix shifts**, because overall totals can invert trends inside subgroups.
+- **Mark interventions and monitor guardrails**, never optimizing coverage, warnings, or bug counts apart from real outcomes.
+- **Test the measurement pipeline itself and state evidence limits**, so dashboards never drive bad decisions.
 
-Theo dõi chất lượng không phải cuộc thi tạo biểu đồ đẹp. Giá trị thật nằm ở việc nhóm có thể nói: **điều gì đang thay đổi, bằng chứng mạnh đến đâu, điều gì chưa thể kết luận và bước cải thiện tiếp theo là gì**. Khi có định nghĩa nhất quán, nhiều kỳ quan sát và cách diễn giải thận trọng, chỉ số trở thành công cụ học hỏi và cải thiện mã nguồn thay vì một con số chụp tại một thời điểm.
+Quality tracking is not a contest for pretty charts. Its true value lies in letting a team state: **what is changing, how strong the evidence is, what cannot yet be concluded, and what the next improvement step is**. With consistent definitions, multi-period observation, and careful interpretation, metrics become an instrument for learning and improving code rather than a static snapshot.

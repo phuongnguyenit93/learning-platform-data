@@ -1,48 +1,48 @@
-# TCP socket, datagram socket và Unix domain socket
+# TCP Sockets, Datagram Sockets, and Unix Domain Sockets
 
-Netty giúp xây dựng ứng dụng mạng bất đồng bộ, nhưng trước khi chọn `Channel` và `EventLoopGroup`, ta phải biết **socket đang giao tiếp theo mô hình nào**. TCP cung cấp một **dòng byte có kết nối**, UDP truyền **từng datagram độc lập**, còn Unix domain socket dùng địa chỉ cục bộ của hệ điều hành để các tiến trình trên cùng máy giao tiếp. Những khác biệt này quyết định cách khởi tạo server/client, kiểu thông điệp được nhận, cơ chế phân khung, độ tin cậy và cách triển khai.
+Netty helps build asynchronous network applications, yet before choosing `Channel` and `EventLoopGroup`, you must know **which communication model the socket follows**. TCP provides a **connection-oriented byte stream**, UDP transmits **independent datagrams**, and Unix domain sockets use an OS-local address for processes on the same host to communicate. These differences determine how servers/clients are bootstrapped, what message types are received, framing mechanisms, reliability, and deployment patterns.
 
-Bài thuộc chương **Transport** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Trọng tâm là đọc đúng các kiểu socket, ánh xạ chúng vào Netty, kết hợp `ChannelPipeline`, codec, `ByteBuf`, reference counting, backpressure, TLS và `EmbeddedChannel`; đồng thời giữ các callback I/O ngắn để không chặn event loop.
+This lesson belongs to the **Transport** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The focus is on reading socket types accurately, mapping them into Netty, and combining them with `ChannelPipeline`, codecs, `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel`, while keeping I/O callbacks short so the event loop is never blocked.
 
-## 1. Mục tiêu và thuật ngữ nền tảng
+## 1. Objectives and Foundational Terminology
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giao thức truyền tải** với **họ địa chỉ socket** và không nhầm Unix domain socket với một giao thức IP thứ ba.
-2. Giải thích TCP là dòng byte, UDP giữ ranh giới datagram và Unix domain socket thường phục vụ IPC trên cùng máy.
-3. Chọn đúng `Bootstrap`/`ServerBootstrap`, `Channel`, `SocketAddress` và `EventLoopGroup` cho từng trường hợp.
-4. Viết TCP echo theo dòng, UDP echo theo datagram và Unix domain stream echo trên Linux với Netty.
-5. Mô tả các lỗi dễ gặp: “một lần read = một request”, UDP không nhận hồi đáp, pathname Unix socket bị chiếm, nhầm ownership `ByteBuf`, và thiếu backpressure.
-6. Chọn phương án giao tiếp theo yêu cầu thực tế: kết nối qua mạng, thông điệp độc lập hay IPC cùng host.
+1. Distinguish **transport protocol** from **socket address family** and avoid mistaking Unix domain sockets for a third IP protocol.
+2. Explain that TCP is a byte stream, UDP preserves datagram boundaries, and Unix domain sockets typically serve same-host IPC.
+3. Choose the right `Bootstrap`/`ServerBootstrap`, `Channel`, `SocketAddress`, and `EventLoopGroup` for each case.
+4. Write line-based TCP echo, datagram-based UDP echo, and Unix domain stream echo on Linux with Netty.
+5. Describe common mistakes: "one read = one request", UDP receiving no reply, occupied Unix socket pathnames, mismanaging `ByteBuf` ownership, and lacking backpressure.
+6. Select a communication approach based on real requirements: across-network connections, independent messages, or same-host IPC.
 
-**Khái niệm cơ bản:**
+**Basic concepts:**
 
-- **Socket** là endpoint I/O do hệ điều hành cung cấp. Trong Netty, endpoint được trừu tượng hóa bằng một `Channel`.
-- **Address family** xác định cách biểu diễn địa chỉ: `AF_INET`/`AF_INET6` cho địa chỉ IP; `AF_UNIX` cho địa chỉ cục bộ Unix.
-- **Socket type** cho biết cách chuyển dữ liệu: `SOCK_STREAM` là dòng byte, `SOCK_DGRAM` là datagram; kiểu khác có thể tồn tại tùy hệ điều hành.
-- **Transport implementation** là lớp hiện thực I/O: Java NIO, native Linux epoll, BSD/macOS kqueue... Đây là lựa chọn implementation của Netty, không đồng nghĩa với TCP/UDP.
+- **Socket** is an I/O endpoint provided by the OS. In Netty, an endpoint is abstracted as a `Channel`.
+- **Address family** defines how addresses are represented: `AF_INET`/`AF_INET6` for IP addresses; `AF_UNIX` for local Unix addresses.
+- **Socket type** specifies how data is transferred: `SOCK_STREAM` is a byte stream, `SOCK_DGRAM` is datagrams; other types may exist depending on the OS.
+- **Transport implementation** is the I/O implementation layer: Java NIO, native Linux epoll, BSD/macOS kqueue, etc. This is Netty's implementation choice, not synonymous with TCP/UDP.
 
-Điểm đáng nhớ: **TCP và UDP là giao thức truyền tải trên IP**, trong khi **Unix domain socket thuộc họ địa chỉ cục bộ**. Unix domain cũng có thể có loại stream hoặc datagram; ở Netty, mức hỗ trợ mỗi biến thể phụ thuộc transport và phiên bản.
+Key point to remember: **TCP and UDP are transport protocols over IP**, whereas **Unix domain sockets belong to a local address family**. Unix domain sockets can also be stream or datagram types; in Netty, support for each variant depends on the transport and version.
 
-## 2. Bảng so sánh ba hình thức giao tiếp
+## 2. Comparison Table of the Three Communication Forms
 
-| Tiêu chí | TCP socket | UDP datagram socket | Unix domain socket dạng stream |
+| Criterion | TCP socket | UDP datagram socket | Stream Unix domain socket |
 | --- | --- | --- | --- |
-| Họ địa chỉ thường gặp | IPv4/IPv6 | IPv4/IPv6 | Unix domain (`AF_UNIX`) |
-| Địa chỉ | IP/hostname + port | IP/hostname + port | Đường dẫn socket, ví dụ `/run/app/worker.sock` |
-| Kiểu dữ liệu | **Dòng byte** | **Datagram** giữ ranh giới gói | **Dòng byte** nếu dùng stream |
-| Bước kết nối | Có handshake TCP trước khi truyền dữ liệu | Không cần handshake UDP | Có thao tác connect/accept cho stream cục bộ |
-| Độ tin cậy transport | Truyền byte đúng thứ tự trong phạm vi kết nối hoạt động; lỗi kết nối vẫn có thể xảy ra | Không bảo đảm giao hàng, thứ tự hay tránh trùng lặp | Stream cục bộ có thứ tự; ứng dụng vẫn phải xử lý lỗi/đóng |
-| Ranh giới request | **Tự thiết kế framing** | Thường mỗi datagram là một đơn vị đóng gói | **Tự thiết kế framing** với stream |
-| Phạm vi | Qua mạng IP, tùy routing/firewall | Qua mạng IP, tùy routing/firewall | Thông thường giữa tiến trình trên cùng host/kernel |
-| Mục tiêu điển hình | API nhị phân, chat, RPC, đường kết nối dài | Telemetry, game realtime, khám phá dịch vụ, DNS | IPC service nội bộ, sidecar, daemon cục bộ |
-| Thách thức thường gặp | Framing, half-close, timeout, client chậm | Mất gói, trùng, đảo thứ tự, MTU, xác thực nguồn | Quyền filesystem, pathname tồn tại, hạn chế platform/namespace |
+| Common address family | IPv4/IPv6 | IPv4/IPv6 | Unix domain (`AF_UNIX`) |
+| Address | IP/hostname + port | IP/hostname + port | Socket path, e.g., `/run/app/worker.sock` |
+| Data model | **Byte stream** | **Datagrams** preserving packet boundaries | **Byte stream** when using stream |
+| Connection step | TCP handshake before data transfer | No UDP handshake required | Connect/accept operations for local stream |
+| Transport reliability | Ordered byte delivery while connection stays active; connection errors can still occur | No guarantees of delivery, ordering, or deduplication | Ordered local stream; app must still handle errors/close |
+| Request boundaries | **Must design framing** | Typically each datagram is one framing unit | **Must design framing** for streams |
+| Scope | Over IP networks, subject to routing/firewalls | Over IP networks, subject to routing/firewalls | Typically between processes on the same host/kernel |
+| Typical use cases | Binary APIs, chat, RPC, long-lived connections | Telemetry, real-time games, service discovery, DNS | Internal IPC services, sidecars, local daemons |
+| Common challenges | Framing, half-close, timeouts, slow clients | Packet loss, duplication, reordering, MTU, source verification | Filesystem permissions, existing pathname, platform/namespace limits |
 
-Bảng nói về **UDS dạng stream**, vì đó là biến thể được so sánh trực tiếp với TCP trong ví dụ Netty. UDS dạng datagram cũng tồn tại ở hệ điều hành và có hỗ trợ ở một số native transport/phiên bản Netty; không nên suy ra mọi Channel UDS đều nhận `DatagramPacket` hay mọi platform đều hỗ trợ như nhau.
+The table refers to **stream UDS**, since that variant is compared directly with TCP in Netty examples. Datagram UDS also exists in the OS and has support in some Netty native transports/versions; do not assume every UDS Channel receives `DatagramPacket` or that every platform supports them equally.
 
-Một ví dụ chọn phương án: service A gọi service B **qua các máy khác nhau** và cần stream có thứ tự thì thường chọn TCP; cảm biến gửi **các sample độc lập** chấp nhận mất dữ liệu thì có thể dùng UDP; tiến trình API và worker chạy **trên cùng máy** cần kênh IPC riêng thì Unix domain stream đáng cân nhắc.
+An example of choosing an approach: if service A calls service B **across different machines** and needs an ordered stream, choose TCP; if sensors send **independent samples** where loss is acceptable, UDP can be used; if an API process and worker run **on the same machine** and need a dedicated IPC channel, Unix domain stream is worth considering.
 
-## 3. Đường đi dữ liệu và những chỗ khác nhau
+## 3. Data Paths and Key Differences
 
 ~~~mermaid
 flowchart TB
@@ -67,49 +67,49 @@ flowchart TB
     end
 ~~~
 
-**Đọc sơ đồ:**
+**Reading the diagram:**
 
-- TCP server có **server Channel nhận kết nối** rồi **child Channel cho từng kết nối**. Byte của child Channel được đưa qua inbound pipeline.
-- UDP server thường có **một datagram Channel đã bind** để nhận nhiều `DatagramPacket` từ nhiều nguồn. Không có bước accept tạo child TCP Channel cho từng client.
-- Unix domain **stream** gần với TCP ở cách xử lý dòng byte và pipeline: cũng accept/connect, cũng cần framing, nhưng địa chỉ là pathname cục bộ, không phải IP:port.
+- A TCP server has a **server Channel accepting connections** and **a child Channel per connection**. Child Channel bytes flow through the inbound pipeline.
+- A UDP server typically has **one bound datagram Channel** receiving many `DatagramPacket`s from multiple sources. There is no accept step creating a TCP child Channel per client.
+- Unix domain **stream** resembles TCP in byte-stream handling and pipeline structure: it also uses accept/connect and needs framing, but the address is a local pathname rather than IP:port.
 
-Cả ba đều có thể chạy bất đồng bộ trên EventLoop. Hãy nhớ `EventLoop` là mô hình lập lịch I/O; **một Channel không tương ứng với một thread riêng**, và mỗi handler trong pipeline cũng không tự tạo thread.
+All three can run asynchronously on an EventLoop. Remember that `EventLoop` is an I/O scheduling model; **one Channel does not correspond to a dedicated thread**, nor does each handler in a pipeline spawn a thread.
 
-## 4. TCP socket: kết nối có trạng thái, dữ liệu là dòng byte
+## 4. TCP Sockets: Stateful Connections, Byte-Stream Data
 
-### 4.1. Những điều TCP bảo đảm và không bảo đảm
+### 4.1. What TCP guarantees and does not guarantee
 
-TCP ghép các byte gửi theo thứ tự thành một dòng ở phía nhận. Nó **không** giữ ranh giới giữa các lần gọi `write()`. Ví dụ client gửi hai message `"ONE\n"` và `"TWO\n"`:
+TCP concatenates sent bytes in order into a stream at the receiver. It **does not** preserve boundaries between `write()` calls. For instance, if a client sends two messages `"ONE\n"` and `"TWO\n"`:
 
 ~~~text
-Gửi ở phía ứng dụng:
+Sent at application side:
   write("ONE\n")
   write("TWO\n")
 
-Một số cách nhận hợp lệ:
+Some valid ways to receive:
   read #1: "O"       read #2: "NE\nTWO\n"
   read #1: "ONE\n"   read #2: "TWO\n"
   read #1: "ONE\nTWO\n"
 ~~~
 
-Vì vậy parser không được dựa vào số lần `channelRead()`. Cần **framing**: theo newline, độ dài prefix, độ dài cố định hoặc định dạng giao thức quy định. Netty có `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder` và các codec khác hỗ trợ.
+Therefore, parsers must never rely on the number of `channelRead()` invocations. **Framing** is required: newline-delimited, length-prefixed, fixed-length, or protocol-defined format. Netty provides `LineBasedFrameDecoder`, `LengthFieldBasedFrameDecoder`, and other codecs to help.
 
-TCP bảo đảm trật tự byte trên kết nối hoạt động, nhưng không làm ứng dụng tự biết **đối tác đã hoàn tất xử lý nghiệp vụ**. Future ghi thành công của Netty chỉ phản ánh kết quả thao tác ghi theo hợp đồng API; muốn xác nhận phía nhận đã xử lý phải có ACK/request ID nếu giao thức cần.
+TCP guarantees byte order on an active connection, but does not tell the application whether **the peer finished business processing**. A succeeded Netty write future only reflects the outcome of the write operation per API contract; confirming the receiver processed it requires an ACK/request ID if the protocol demands it.
 
-### 4.2. Ánh xạ sang Netty
+### 4.2. Mapping to Netty
 
-| Vai trò | Netty class / API |
+| Role | Netty class / API |
 | --- | --- |
-| TCP server | `ServerBootstrap` với `NioServerSocketChannel` |
-| Mỗi TCP connection | `NioSocketChannel`, là child Channel của server |
-| TCP client | `Bootstrap` với `NioSocketChannel` và `connect(InetSocketAddress)` |
-| Luồng I/O | `NioEventLoopGroup` (boss và worker ở server) |
-| Địa chỉ | `InetSocketAddress` |
-| Nhận byte thô | `channelRead(ctx, ByteBuf)` sau khi transport đọc socket |
-| Tách frame | Ví dụ `LineBasedFrameDecoder` |
-| Chuyển byte thành chuỗi | `StringDecoder`, chiều trả về dùng `StringEncoder` |
+| TCP server | `ServerBootstrap` with `NioServerSocketChannel` |
+| Each TCP connection | `NioSocketChannel`, a child Channel of the server |
+| TCP client | `Bootstrap` with `NioSocketChannel` and `connect(InetSocketAddress)` |
+| I/O threads | `NioEventLoopGroup` (boss and worker on server) |
+| Address | `InetSocketAddress` |
+| Receive raw bytes | `channelRead(ctx, ByteBuf)` after transport reads socket |
+| Split frames | e.g., `LineBasedFrameDecoder` |
+| Convert bytes to string | `StringDecoder`; return path uses `StringEncoder` |
 
-Đoạn Java sau là **TCP line echo server** dùng các API Netty 4.x. Phần import và class đầy đủ để bạn đặt trong project đã cấu hình dependency Netty phù hợp.
+The Java snippet below is a **TCP line echo server** using Netty 4.x APIs. Imports and class are complete to drop into a project configured with matching Netty dependencies.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -151,7 +151,7 @@ public final class TcpLineEcho {
                                 @Override
                                 protected void channelRead0(
                                         ChannelHandlerContext ctx, String line) {
-                                    // Outbound String đi ngược qua StringEncoder.
+                                    // Outbound String goes backward through StringEncoder.
                                     ctx.writeAndFlush(line + "\n");
                                 }
 
@@ -159,7 +159,7 @@ public final class TcpLineEcho {
                                 public void exceptionCaught(
                                         ChannelHandlerContext ctx,
                                         Throwable cause) {
-                                    // Ví dụ: production phải log có kiểm soát.
+                                    // Example: production must log in a controlled way.
                                     ctx.close();
                                 }
                             });
@@ -168,7 +168,7 @@ public final class TcpLineEcho {
 
             Channel server = bootstrap.bind(
                 new InetSocketAddress("127.0.0.1", 9000))
-                .sync().channel(); // Chờ trên main, không phải I/O callback.
+                .sync().channel(); // Wait on main, not in an I/O callback.
             System.out.println("TCP echo at 127.0.0.1:9000");
             server.closeFuture().sync();
         } finally {
@@ -179,36 +179,36 @@ public final class TcpLineEcho {
 }
 ~~~
 
-Thử bằng TCP client hỗ trợ dòng hoặc netcat nếu có: `nc 127.0.0.1 9000`, nhập `xin chao` rồi Enter. Server phản hồi `xin chao`. Nếu client gửi quá 1.024 byte mà chưa có newline, `LineBasedFrameDecoder` sẽ phát hiện frame quá dài theo chính sách của decoder; điều này giúp tránh giữ bộ đệm vô hạn.
+Test with a line-oriented TCP client or netcat if available: `nc 127.0.0.1 9000`, type `xin chao` and press Enter. The server replies `xin chao`. If the client sends more than 1,024 bytes without a newline, `LineBasedFrameDecoder` detects the oversized frame per decoder policy; this prevents unbounded buffering.
 
-**Điểm cần đọc kỹ:**
+**Points to read closely:**
 
-- `ServerBootstrap` cấu hình server Channel; `childHandler(...)` là pipeline của mỗi socket đã accept. Server Channel không đọc request nghiệp vụ trực tiếp.
-- `StringDecoder` nhận frame hoàn chỉnh từ `LineBasedFrameDecoder`; handler nhận `String`, không phải mảnh TCP tùy ý.
-- `ctx.writeAndFlush(line + "\n")` được gọi tại cuối pipeline, đi ngược qua `StringEncoder`. Ký tự newline ở phản hồi cần thiết nếu client cũng đọc theo dòng.
-- `sync()` được dùng ở **main** để quản lý vòng đời demo. Không gọi `sync()`, `await()` hay `Thread.sleep()` trong callback của worker EventLoop.
+- `ServerBootstrap` configures the server Channel; `childHandler(...)` is the pipeline for each accepted socket. The server Channel does not read business requests directly.
+- `StringDecoder` receives a complete frame from `LineBasedFrameDecoder`; the handler receives `String`, not arbitrary TCP fragments.
+- `ctx.writeAndFlush(line + "\n")` is called at the end of the pipeline, traveling backward through `StringEncoder`. The trailing newline in the reply is necessary if the client also reads line-by-line.
+- `sync()` is used on **`main`** to manage the demo lifecycle. Never call `sync()`, `await()`, or `Thread.sleep()` inside a worker EventLoop callback.
 
-## 5. UDP datagram socket: mỗi gói có địa chỉ nguồn và nội dung
+## 5. UDP Datagram Sockets: Each Packet Has a Source Address and Content
 
-UDP gửi và nhận **datagram**. Mỗi datagram có độ dài và ranh giới riêng ở API nhận, khác với TCP stream; tuy nhiên datagram có thể **mất**, **trùng**, **đến sai thứ tự** hoặc **bị loại/truncated** nếu vượt giới hạn xử lý/bộ đệm. Gửi thành công không cho biết phía đối tác có thực sự nhận gói.
+UDP sends and receives **datagrams**. Each datagram has its own length and boundary in the receive API, unlike a TCP stream; however, datagrams can be **lost**, **duplicated**, **delivered out of order**, or **dropped/truncated** if exceeding processing/buffer limits. A succeeded send does not tell you whether the peer actually received the packet.
 
-UDP thường không cần handshake với peer. Gọi `connect()` trên một UDP socket (khi API/transport hỗ trợ) chủ yếu gắn địa chỉ peer mặc định và hạn chế nhận/gửi theo peer, **không biến UDP thành TCP** và không thêm bảo đảm giao hàng.
+UDP typically needs no handshake with the peer. Calling `connect()` on a UDP socket (where supported by API/transport) mainly sets a default peer address and restricts sending/receiving to that peer; it **does not turn UDP into TCP** and adds no delivery guarantees.
 
-### 5.1. Ánh xạ sang Netty
+### 5.1. Mapping to Netty
 
-| Vai trò | Netty class / API |
+| Role | Netty class / API |
 | --- | --- |
-| UDP server/client | `Bootstrap` với `NioDatagramChannel` |
-| Bind socket nhận | `bind(InetSocketAddress)` hoặc `bind(port)` |
-| Đơn vị inbound/outbound | `DatagramPacket` chứa `ByteBuf` và thông tin địa chỉ |
-| Địa chỉ phía gửi | `packet.sender()` |
-| Địa chỉ phía nhận khi gửi | `new DatagramPacket(payload, recipient)` |
-| Luồng I/O | `NioEventLoopGroup` |
-| Giao thức tin cậy nếu cần | Tự bổ sung request ID, sequence, timeout, ACK/retry, idempotency... |
+| UDP server/client | `Bootstrap` with `NioDatagramChannel` |
+| Bind receiving socket | `bind(InetSocketAddress)` or `bind(port)` |
+| Inbound/outbound unit | `DatagramPacket` containing `ByteBuf` and address info |
+| Sender address | `packet.sender()` |
+| Recipient address when sending | `new DatagramPacket(payload, recipient)` |
+| I/O threads | `NioEventLoopGroup` |
+| Reliable protocol if needed | Add request ID, sequence, timeouts, ACK/retry, idempotency yourself |
 
-Khác TCP, một `NioDatagramChannel` không tạo child Channel riêng cho mỗi IP gửi gói. Nếu logic ứng dụng cần theo dõi phiên, bạn phải quản lý trạng thái theo địa chỉ/ID và giới hạn tài nguyên cho các phiên đó.
+Unlike TCP, a `NioDatagramChannel` does not create a separate child Channel for each sending IP. If application logic needs session tracking, you must manage state by address/ID and bound resources for those sessions.
 
-### 5.2. UDP echo server hoàn chỉnh
+### 5.2. Complete UDP echo server
 
 ~~~java
 import io.netty.bootstrap.Bootstrap;
@@ -236,14 +236,14 @@ public final class UdpEcho {
                     protected void channelRead0(
                             ChannelHandlerContext ctx,
                             DatagramPacket packet) {
-                        // Bản nhận tự giải phóng sau channelRead0().
-                        // Chuyển thành String trong callback trước khi sử dụng.
+                        // Inbound packet auto-releases after channelRead0().
+                        // Convert to String inside callback before using.
                         String text = packet.content().toString(
                             StandardCharsets.UTF_8);
 
                         ByteBuf reply = Unpooled.copiedBuffer(
                             "echo:" + text, StandardCharsets.UTF_8);
-                        // Bàn giao reply cho outbound DatagramPacket.
+                        // Hand off reply to outbound DatagramPacket.
                         ctx.writeAndFlush(
                             new DatagramPacket(reply, packet.sender()));
                     }
@@ -251,8 +251,8 @@ public final class UdpEcho {
                     @Override
                     public void exceptionCaught(
                             ChannelHandlerContext ctx, Throwable cause) {
-                        // Một lỗi decoder hoặc handler phải được phân loại;
-                        // ở demo này chỉ ghi thông tin tối thiểu.
+                        // A decoder or handler error should be classified;
+                        // this demo only logs minimal details.
                         cause.printStackTrace();
                     }
                 });
@@ -269,9 +269,9 @@ public final class UdpEcho {
 }
 ~~~
 
-Với `packet.sender()`, server gửi phản hồi về đúng địa chỉ nguồn của datagram vừa nhận. `DatagramPacket` là `ByteBufHolder` có reference counting; `SimpleChannelInboundHandler<DatagramPacket>` mặc định tự release gói inbound sau `channelRead0()`. Không giữ `packet.content()` trong một task async sau callback nếu chưa chuyển giao ownership đúng cách. `reply` được cấp phát mới và chuyển cho outbound `DatagramPacket`; hãy để outbound pipeline/transport chịu trách nhiệm vòng đời sau khi giao quyền sở hữu.
+With `packet.sender()`, the server sends the reply back to the exact source address of the received datagram. `DatagramPacket` is a reference-counted `ByteBufHolder`; `SimpleChannelInboundHandler<DatagramPacket>` auto-releases the inbound packet after `channelRead0()` by default. Do not retain `packet.content()` in an async task past the callback without transferring ownership properly. `reply` is newly allocated and handed to the outbound `DatagramPacket`; let the outbound pipeline/transport manage its lifecycle after transferring ownership.
 
-Một đoạn gửi UDP ở client sau khi đã tạo và bind `NioDatagramChannel` (cần handler xử lý phản hồi nếu muốn đọc lại):
+A client UDP send snippet after creating and binding `NioDatagramChannel` (a handler for replies is needed if you want to read responses):
 
 ~~~java
 ByteBuf body = Unpooled.copiedBuffer(
@@ -280,39 +280,39 @@ channel.writeAndFlush(new DatagramPacket(
     body, new InetSocketAddress("127.0.0.1", 9001)));
 ~~~
 
-Để thử bằng công cụ CLI (nếu có), dùng chương trình UDP client hoặc `nc -u 127.0.0.1 9001`; hành vi flags của netcat khác nhau giữa các hệ điều hành. Đừng suy ra không có phản hồi nghĩa là `writeAndFlush` chắc chắn thất bại: UDP không có ACK ở tầng transport.
+To test with a CLI tool (if available), use a UDP client program or `nc -u 127.0.0.1 9001`; netcat flag behavior differs across OSes. Do not infer that no reply means `writeAndFlush` definitely failed: UDP has no transport-layer ACK.
 
-### 5.3. MTU, kích thước gói và rủi ro
+### 5.3. MTU, packet size, and risks
 
-IP packet đi qua các liên kết có **MTU**. Datagram UDP lớn có thể gặp phân mảnh IP, bị loại, hoặc cần cơ chế giảm kích thước; ứng dụng Internet thường nên giữ payload đủ nhỏ để hạn chế phân mảnh, tùy đường đi và giao thức. Không áp đặt một con số MTU duy nhất cho mọi mạng.
+IP packets traverse links with an **MTU**. Large UDP datagrams may suffer IP fragmentation, drops, or require size reduction; Internet applications should usually keep payloads small enough to avoid fragmentation depending on path and protocol. Do not enforce a single MTU number for all networks.
 
-Thực hành an toàn: đặt giới hạn kích thước payload, kiểm tra phiên bản và trường dữ liệu, không tin địa chỉ nguồn như bằng chứng xác thực, giới hạn tốc độ gói và số trạng thái phiên lưu trong RAM. Nếu cần giao hàng chính xác, trật tự, chống gửi lại hoặc mã hóa, cần thiết kế lớp ứng dụng hoặc chọn transport/protocol đáp ứng yêu cầu đó.
+Safe practices: bound payload sizes, validate versions and fields, do not trust source addresses as authentication proof, rate-limit packets, and bound per-session state kept in RAM. If exact delivery, ordering, replay protection, or encryption are needed, design them at the application layer or choose a transport/protocol meeting those requirements.
 
-**TLS cho TCP không đồng nghĩa TLS cho UDP**: không lắp trực tiếp `SslHandler` của TLS dạng stream vào `NioDatagramChannel` rồi coi đó là DTLS. UDP cần cơ chế bảo mật phù hợp như DTLS hay giao thức khác được triển khai riêng.
+**TLS for TCP does not mean TLS for UDP**: do not directly attach a stream-oriented TLS `SslHandler` onto `NioDatagramChannel` and treat it as DTLS. UDP requires an appropriate security mechanism such as DTLS or a dedicated protocol.
 
-## 6. Unix domain socket: kênh cục bộ giữa các tiến trình
+## 6. Unix Domain Sockets: Local Channels Between Processes
 
-Unix domain socket dùng **địa chỉ cục bộ**, thường là một pathname như `/run/my-app/api.sock` hoặc `/tmp/demo.sock`. Với UDS stream, ứng dụng cũng gọi bind, accept/connect, đọc và ghi dòng byte như TCP, nhưng **không dùng IP và port**. Dữ liệu đi trong cơ chế IPC của kernel, không thể trực tiếp định tuyến sang máy khác bằng hostname.
+Unix domain sockets use **local addresses**, typically a pathname such as `/run/my-app/api.sock` or `/tmp/demo.sock`. With stream UDS, an app also calls bind, accept/connect, read, and write on a byte stream like TCP, yet **without IP addresses or ports**. Data flows through the kernel's IPC mechanism and cannot be directly routed to another machine by hostname.
 
-Các lợi ích hay gặp: dễ tách socket quản trị khỏi cổng mạng public, tránh đi qua IP network stack cho giao tiếp nội bộ và có thể dùng quyền filesystem/đặc điểm của hệ điều hành để giới hạn truy cập. Tuy nhiên, **socket path không tự xác thực mọi caller**; vẫn phải thiết kế xác thực/phân quyền phù hợp với yêu cầu.
+Common benefits: separating admin sockets from public network ports, bypassing the IP network stack for local communication, and using filesystem permissions/OS features to restrict access. However, **a socket path does not automatically authenticate every caller**; you must still design authentication/authorization appropriate to requirements.
 
-### 6.1. Phân biệt “Unix domain” và “native transport”
+### 6.1. Distinguishing "Unix domain" and "native transport"
 
-Trong Netty, **native epoll/kqueue** là implementation I/O theo hệ điều hành; **Unix domain socket** là một loại endpoint/địa chỉ. Chúng thường đi cùng nhau, nhưng không phải một khái niệm.
+In Netty, **native epoll/kqueue** is an OS-specific I/O implementation; **Unix domain socket** is an endpoint/address type. They often go together, but they are not the same concept.
 
-| Môi trường/nhóm API | Server Channel | Accepted/client Channel | Ghi chú |
+| Environment/API group | Server Channel | Accepted/client Channel | Notes |
 | --- | --- | --- | --- |
-| Linux native epoll | `EpollServerDomainSocketChannel` | `EpollDomainSocketChannel` | `EpollEventLoopGroup`, `DomainSocketAddress`; cần native epoll library phù hợp |
-| macOS/BSD native kqueue | `KQueueServerDomainSocketChannel` | `KQueueDomainSocketChannel` | `KQueueEventLoopGroup`, phụ thuộc native kqueue |
-| Java NIO ở các bản Netty 4.1 có hỗ trợ UDS | `NioServerDomainSocketChannel` | `NioDomainSocketChannel` | API Netty công bố yêu cầu **Java 16+**; cần kiểm tra JDK/OS/Netty và loại `SocketAddress` tương ứng |
+| Linux native epoll | `EpollServerDomainSocketChannel` | `EpollDomainSocketChannel` | `EpollEventLoopGroup`, `DomainSocketAddress`; needs matching native epoll library |
+| macOS/BSD native kqueue | `KQueueServerDomainSocketChannel` | `KQueueDomainSocketChannel` | `KQueueEventLoopGroup`, depends on native kqueue |
+| Java NIO in Netty 4.1 releases supporting UDS | `NioServerDomainSocketChannel` | `NioDomainSocketChannel` | Netty API docs note **Java 16+** requirement; check JDK/OS/Netty and corresponding `SocketAddress` type |
 
-Đặc biệt, một số bản Netty 4.1 cũ chỉ có lựa chọn native cho Unix domain; các bản mới cung cấp thêm lớp NIO dựa trên Java 16+. Vì vậy **đừng kết luận Netty luôn cần native library để dùng UDS**, cũng không nên giả định mọi dự án Netty 4.x đều có các lớp NIO UDS hiện đại.
+Specifically, older Netty 4.1 releases only offered native options for Unix domain sockets; newer releases added NIO classes built on Java 16+. Thus **do not conclude Netty always needs a native library for UDS**, nor assume every Netty 4.x project has the modern NIO UDS classes.
 
-Ví dụ kế tiếp chọn **native epoll trên Linux** để tập trung vào một cấu hình cụ thể, có kiểm tra khả dụng. Dependency phải có `netty-transport-native-epoll` với classifier đúng CPU/OS và phiên bản tương thích với các dependency Netty còn lại. Đừng phối `NioEventLoopGroup` với `EpollServerDomainSocketChannel`.
+The next example chooses **native epoll on Linux** to focus on one concrete configuration with an availability check. Dependencies must include `netty-transport-native-epoll` with the right CPU/OS classifier and a version compatible with the other Netty dependencies. Never combine `NioEventLoopGroup` with `EpollServerDomainSocketChannel`.
 
-### 6.2. Unix domain stream echo server trên Linux
+### 6.2. Unix domain stream echo server on Linux
 
-Code sử dụng thư mục tạm riêng để tránh đụng pathname của ứng dụng khác. Nó áp dụng framing bằng newline **giống TCP** vì UDS stream vẫn là dòng byte.
+The code uses a dedicated temp directory to avoid colliding with another application's pathname. It applies newline framing **just like TCP** because stream UDS is still a byte stream.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -387,7 +387,7 @@ public final class UnixStreamEcho {
         } finally {
             boss.shutdownGracefully().sync();
             workers.shutdownGracefully().sync();
-            // Demo chỉ xóa path do chính nó tạo trong thư mục tạm.
+            // Demo only deletes the path it created in the temp directory.
             Files.deleteIfExists(socketPath);
             Files.deleteIfExists(dir);
         }
@@ -395,76 +395,76 @@ public final class UnixStreamEcho {
 }
 ~~~
 
-Trên Linux có `socat`, một client thử nghiệm có thể kết nối tới pathname in ra bởi server:
+On Linux with `socat`, a test client can connect to the pathname printed by the server:
 
 ~~~bash
 socat - UNIX-CONNECT:/tmp/netty-uds-XXXXXX/echo.sock
 ~~~
 
-Thay phần pathname minh họa bằng **đường dẫn thực tế** mà chương trình vừa in. Khi gửi một dòng, server phản hồi dòng đó. Trong ứng dụng thực tế, chọn thư mục có quyền truy cập phù hợp, giới hạn số client, kiểm tra quyền của socket file, xác minh tiến trình cùng host, và xử lý shutdown/cleanup không làm ảnh hưởng socket thuộc ứng dụng khác. Các cơ chế kiểm tra danh tính peer có thể phụ thuộc hệ điều hành và native transport.
+Replace the illustrative pathname with **the actual path** just printed by the program. When you send a line, the server echoes that line back. In real applications, pick a directory with proper permissions, limit client counts, verify socket file permissions, check same-host processes, and handle shutdown/cleanup without affecting sockets owned by other apps. Peer credential verification mechanisms may depend on the OS and native transport.
 
-**Những điều khác TCP:** địa chỉ là pathname thay vì `InetSocketAddress`; loại Channel/EventLoop thay đổi theo UDS implementation; không có TCP/IP routing giữa các máy. **Những điều giống TCP stream:** vẫn là luồng byte, vẫn cần frame decoder, vẫn có outbound queue và vẫn cần tránh blocking callback.
+**Differences from TCP:** the address is a pathname instead of `InetSocketAddress`; Channel/EventLoop classes change according to the UDS implementation; there is no TCP/IP routing across machines. **Similarities to TCP stream:** it is still a byte stream, still requires a frame decoder, still has an outbound queue, and still must avoid blocking callbacks.
 
-### 6.3. Unix domain datagram có tồn tại không?
+### 6.3. Do Unix domain datagrams exist?
 
-Có. Hệ điều hành Unix có thể hỗ trợ UDS dạng `SOCK_DGRAM` và một số Netty native transport/phiên bản cung cấp implementation cho domain datagram. Nhưng ví dụ trên là **Unix domain stream**, không thể chỉ thay địa chỉ rồi giả định nhận một `DatagramPacket` IP như `NioDatagramChannel`. Hãy kiểm tra lớp Channel và message type thực tế trên phiên bản đang dùng trước khi chọn.
+Yes. Unix operating systems can support `SOCK_DGRAM` UDS, and some Netty native transports/versions provide implementations for domain datagrams. However, the example above is a **Unix domain stream**, so you cannot simply swap the address and assume it receives an IP `DatagramPacket` like `NioDatagramChannel`. Check the actual Channel class and message types in the Netty version you use before selecting it.
 
-## 7. Những khác biệt trong Bootstrap và vòng đời
+## 7. Differences in Bootstrap and Lifecycle
 
 ~~~mermaid
 flowchart TD
-    Start["Chọn nhu cầu giao tiếp"] --> Across{"Cần qua máy khác?"}
-    Across -->|"Có"| Need{"Cần dòng byte tin cậy,<br/>có thứ tự?"}
-    Need -->|"Có"| TCP["TCP + ServerBootstrap / Bootstrap"]
-    Need -->|"Chấp nhận datagram,<br/>tự xử lý độ tin cậy nếu cần"| UDP["UDP + Bootstrap / DatagramChannel"]
-    Across -->|"Không, IPC cùng host"| Local{"Cần stream hay datagram?"}
-    Local -->|"Stream"| UDS["Unix domain stream<br/>kèm framing"]
-    Local -->|"Datagram"| UDGD["Unix domain datagram<br/>kiểm tra OS và Netty API"]
+    Start["Identify communication need"] --> Across{"Need across machines?"}
+    Across -->|"Yes"| Need{"Need reliable,<br/>ordered byte stream?"}
+    Need -->|"Yes"| TCP["TCP + ServerBootstrap / Bootstrap"]
+    Need -->|"Datagrams acceptable,<br/>handle reliability if needed"| UDP["UDP + Bootstrap / DatagramChannel"]
+    Across -->|"No, same-host IPC"| Local{"Need stream or datagram?"}
+    Local -->|"Stream"| UDS["Unix domain stream<br/>with framing"]
+    Local -->|"Datagram"| UDGD["Unix domain datagram<br/>check OS and Netty API"]
 ~~~
 
-| Câu hỏi triển khai | TCP | UDP | Unix domain stream |
+| Deployment question | TCP | UDP | Unix domain stream |
 | --- | --- | --- | --- |
-| Khởi động server bằng gì? | `ServerBootstrap` | Thường `Bootstrap` | `ServerBootstrap` |
-| Server tạo child Channel? | Có, sau accept | Không | Có, sau accept |
-| Dữ liệu thường đưa vào handler? | `ByteBuf` sau transport, rồi frame/object sau decoder | `DatagramPacket` chứa `ByteBuf`, sender/recipient | `ByteBuf` và frame/object sau decoder |
-| Lệnh gửi cần biết peer nào? | Ghi trên Channel của kết nối | Chỉ rõ `recipient` cho datagram, trừ khi có default peer phù hợp | Ghi trên Channel của kết nối cục bộ |
-| Server bind vào đâu? | IP/port | IP/port | Pathname của Unix socket |
-| Có thể dùng cùng codec theo dòng TCP? | Có | Thường không cần stream framing; mỗi gói đã có ranh giới | Có, nếu UDS là stream |
-| Shutdown? | Đóng server/child Channels, shutdown group | Đóng datagram Channel, shutdown group | Đóng server/child Channels, shutdown group; dọn path do mình sở hữu |
+| How is the server started? | `ServerBootstrap` | Usually `Bootstrap` | `ServerBootstrap` |
+| Does server create child Channels? | Yes, after accept | No | Yes, after accept |
+| Data typically passed to handler? | `ByteBuf` after transport, then frames/objects after decoder | `DatagramPacket` containing `ByteBuf`, sender/recipient | `ByteBuf` and frames/objects after decoder |
+| Does sending need a peer specified? | Write on the connection's Channel | Specify `recipient` per datagram, unless a default peer is set | Write on the local connection's Channel |
+| What does server bind to? | IP/port | IP/port | Unix socket pathname |
+| Can it reuse TCP line codecs? | Yes | Usually no stream framing needed; each packet already has boundaries | Yes, if UDS is stream |
+| Shutdown? | Close server/child Channels, shut down groups | Close datagram Channel, shut down group | Close server/child Channels, shut down groups; clean up owned path |
 
-**Lifecycle cần nhớ:** `ChannelFuture` của `bind()`/`connect()` có thể thất bại; kiểm tra `isSuccess()` hoặc `sync()` ở luồng điều phối phù hợp. Sau khi thao tác bất đồng bộ được yêu cầu, **không được chặn EventLoop** bằng `await()`/`sync()`. Đóng group bằng `shutdownGracefully()` và bảo đảm xử lý lỗi/timeout.
+**Lifecycle to remember:** `ChannelFuture` from `bind()`/`connect()` can fail; check `isSuccess()` or call `sync()` on an appropriate coordinating thread. Once asynchronous operations are started, **never block the EventLoop** with `await()`/`sync()`. Shut down groups with `shutdownGracefully()` and ensure error/timeout handling.
 
-## 8. ByteBuf, ownership và backpressure trên từng loại socket
+## 8. ByteBuf, Ownership, and Backpressure on Each Socket Type
 
 ### 8.1. Reference counting
 
-`ByteBuf` được Netty sử dụng rộng rãi và thường được quản lý bằng **reference counting**. Khi handler nhận một message `ByteBuf`/`DatagramPacket`, cần biết ai sẽ giải phóng nó.
+`ByteBuf` is used extensively in Netty and is typically managed by **reference counting**. When a handler receives a `ByteBuf`/`DatagramPacket` message, you must know who releases it.
 
-| Tình huống | Quy tắc ownership |
+| Situation | Ownership rule |
 | --- | --- |
-| `ChannelInboundHandlerAdapter` nhận `ByteBuf` rồi xử lý xong | Giải phóng message theo hợp đồng, thường bằng `ReferenceCountUtil.release(msg)` trong `finally` |
-| Handler chuyển message tới handler kế tiếp | `ctx.fireChannelRead(msg)` chuyển quyền sở hữu; không release cùng tham chiếu đã chuyển |
-| `SimpleChannelInboundHandler<DatagramPacket>` | Mặc định auto-release inbound packet sau `channelRead0()`; không giữ `content()` qua callback khi chưa `retain()` |
-| Tạo payload mới cho outbound `DatagramPacket` | Giao ownership bộ đệm cho outbound packet; không đồng thời tự release khi write đã nhận quyền sở hữu |
-| Chuyển `ByteBuf` sang executor/task async để dùng sau | Phải chuyển ownership rõ ràng; sử dụng `retain()` khi cần giữ thêm tham chiếu và `release()` đúng nhánh kết thúc, kể cả lỗi/hủy |
+| `ChannelInboundHandlerAdapter` receives `ByteBuf` and finishes processing | Release message per contract, usually with `ReferenceCountUtil.release(msg)` in `finally` |
+| Handler forwards message to next handler | `ctx.fireChannelRead(msg)` transfers ownership; do not release the forwarded reference |
+| `SimpleChannelInboundHandler<DatagramPacket>` | Auto-releases inbound packet after `channelRead0()` by default; do not keep `content()` past callback without `retain()` |
+| Creating new payload for outbound `DatagramPacket` | Transfer buffer ownership to the outbound packet; do not also release it yourself once write takes ownership |
+| Passing `ByteBuf` to async executor/task for later use | Must transfer ownership explicitly; use `retain()` when keeping an extra reference and `release()` on every completion path, including errors/cancellations |
 
-**Không có ngoại lệ cho UDP hay UDS:** nếu message dùng reference-counted object, quy tắc retain/release vẫn có hiệu lực. Lỗi thường gặp là dùng `packet.content()` sau khi `SimpleChannelInboundHandler` đã tự release, hoặc giữ một `ByteBuf` trong queue không có chính sách dọn khi kết nối đóng.
+**No exceptions for UDP or UDS:** whenever a message is a reference-counted object, retain/release rules remain in effect. Common bugs include using `packet.content()` after `SimpleChannelInboundHandler` has auto-released it, or holding a `ByteBuf` in a queue without a cleanup policy when the connection closes.
 
-### 8.2. Backpressure khác nhau theo transport
+### 8.2. Backpressure differs by transport
 
-- **TCP/Unix stream:** nguồn gửi có thể sinh dữ liệu nhanh hơn người nhận. Theo dõi `Channel.isWritable()`, `channelWritabilityChanged()`, `WriteBufferWaterMark` và hàng đợi ứng dụng có giới hạn. Trường hợp phù hợp có thể điều tiết đọc bằng `AUTO_READ`, nhưng phải bật lại có kiểm soát.
-- **UDP:** không có cơ chế điều tiết từ đầu nhận theo kiểu TCP. Ứng dụng cần **rate limit**, giới hạn outstanding datagram, xử lý hàng đợi outbound, loss/retry nếu giao thức có yêu cầu; `Channel.isWritable()` không bảo đảm datagram đã đến đích.
-- **Cả ba:** tránh log đồng bộ quá nhiều, truy vấn DB chặn hoặc xử lý CPU nặng ngay trong I/O callback. Nếu offload, giới hạn queue/concurrency và kiểm soát ownership dữ liệu khi chuyển qua thread.
+- **TCP/Unix stream:** a sender may produce data faster than the receiver consumes it. Monitor `Channel.isWritable()`, `channelWritabilityChanged()`, `WriteBufferWaterMark`, and bounded application queues. When appropriate, throttle reads with `AUTO_READ`, but re-enable them in a controlled manner.
+- **UDP:** there is no TCP-style flow control from the receiver. Applications must apply **rate limiting**, cap outstanding datagrams, manage outbound queues, and handle loss/retry if the protocol requires it; `Channel.isWritable()` does not guarantee datagrams reach the destination.
+- **All three:** avoid heavy synchronous logging, blocking DB queries, or heavy CPU work directly inside I/O callbacks. If offloading, bound queues/concurrency and track data ownership across threads.
 
-### 8.3. Bảo mật phù hợp
+### 8.3. Appropriate security
 
-- **TCP:** thêm `SslHandler` và cấu hình `SslContext` khi cần TLS. Quản lý xác minh peer, chứng chỉ, timeout handshake và giới hạn frame.
-- **UDP:** sử dụng cơ chế bảo mật datagram phù hợp như DTLS hoặc giao thức thiết kế trên UDP; `SslHandler` cho stream TLS không thay thế trực tiếp DTLS.
-- **Unix domain:** đặt socket trong thư mục có quyền phù hợp, kiểm soát người dùng/tiến trình có quyền mở path, xem xét peer credentials nếu OS hỗ trợ và bổ sung xác thực ở tầng ứng dụng khi cần. Không xem “cùng host” là bằng chứng tự động đáng tin cậy.
+- **TCP:** add `SslHandler` and configure `SslContext` when TLS is needed. Manage peer verification, certificates, handshake timeouts, and frame limits.
+- **UDP:** use appropriate datagram security mechanisms such as DTLS or a protocol designed for UDP; stream-oriented TLS `SslHandler` is not a drop-in replacement for DTLS.
+- **Unix domain:** place the socket in a directory with proper permissions, control which users/processes may open the path, consider OS-supported peer credentials, and add application-layer authentication when needed. Never treat "same host" as automatic proof of trust.
 
-## 9. Kiểm thử theo đúng mức trừu tượng
+## 9. Testing at the Right Abstraction Level
 
-`EmbeddedChannel` kiểm thử **handler và codec** mà không cần socket thực. Với TCP và Unix domain **stream**, bài test quan trọng là một frame có thể bị chia thành nhiều lần đọc:
+`EmbeddedChannel` tests **handlers and codecs** without real sockets. For TCP and Unix domain **streams**, an important test checks that a frame split across multiple reads still works:
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -495,52 +495,52 @@ class StreamFramingTest {
 }
 ~~~
 
-Với UDP, tạo inbound `DatagramPacket` trong `EmbeddedChannel` và kiểm tra handler có giữ đúng địa chỉ sender, giới hạn payload, giải phóng inbound và tạo outbound `DatagramPacket` hợp lệ. Trường hợp cần kiểm chứng **mất gói, delay, thứ tự** có thể mô phỏng ở tầng ứng dụng. `EmbeddedChannel` **không chứng minh transport thật accept socket, routing UDP hay quyền pathname Unix**; cần integration test có socket thật cho các phần đó.
+For UDP, inject inbound `DatagramPacket` instances into `EmbeddedChannel` and verify the handler preserves sender addresses, enforces payload limits, releases inbound packets, and constructs valid outbound `DatagramPacket`s. Cases checking **packet loss, delay, or reordering** can be simulated at the application layer. `EmbeddedChannel` **does not prove real transport socket acceptance, UDP routing, or Unix pathname permissions**; real-socket integration tests are required for those.
 
-| Loại test | TCP | UDP | Unix domain |
+| Test category | TCP | UDP | Unix domain |
 | --- | --- | --- | --- |
-| Unit test codec/handler | Framing chia/gộp, max frame, xử lý lỗi | Payload, packet boundary, sender/recipient, validation | Framing như stream TCP |
-| Integration test socket | Bind/connect, nhiều client, slow consumer, TLS | Datagram echo, timeout/loss, gói quá kích thước | Bind path, quyền truy cập, kết nối cùng host, cleanup |
-| Resource test | `ByteBuf` leak, outbound queue | Packet/ByteBuf leak, queue/rate limit | ByteBuf leak, file path, descriptor, shutdown |
-| Platform test | NIO/native theo cấu hình | IPv4/IPv6, multicast nếu dùng | Native epoll/kqueue hoặc NIO UDS theo version/JDK/OS |
+| Codec/handler unit tests | Split/coalesced framing, max frame, error handling | Payload, packet boundaries, sender/recipient, validation | Framing just like TCP stream |
+| Socket integration tests | Bind/connect, multiple clients, slow consumer, TLS | Datagram echo, timeouts/loss, oversized packets | Bind path, access permissions, same-host connect, cleanup |
+| Resource tests | `ByteBuf` leaks, outbound queues | Packet/`ByteBuf` leaks, queues/rate limits | `ByteBuf` leaks, file paths, descriptors, shutdown |
+| Platform tests | NIO/native per config | IPv4/IPv6, multicast if used | Native epoll/kqueue or NIO UDS per version/JDK/OS |
 
-## 10. Lỗi thường gặp khi đổi transport
+## 10. Common Errors When Switching Transports
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| TCP handler nhận nửa JSON | Tưởng mỗi `channelRead` là một request | Thêm framing decoder, kiểm tra frame vượt giới hạn |
-| TCP ghi nhiều nhưng client đọc chậm, RAM tăng | Không kiểm soát queue/backpressure | Giới hạn queue, `Channel.isWritable()`, pause/resume |
-| UDP gửi xong nhưng không có phản hồi | UDP không có ACK; sai port, firewall, mất gói, server không chạy | Kiểm tra bind/recipient, timeout và giao thức retry |
-| UDP gửi hai gói và nhận sai thứ tự | UDP không bảo đảm ordering | Sequence number, window/order policy hoặc chọn TCP |
-| UDP server báo lỗi xử lý payload sau callback | Giữ `DatagramPacket.content()` đã auto-release | Sao chép dữ liệu cần giữ hoặc retain/release đúng cách |
-| UDS bind báo “address already in use” | Path cũ còn tồn tại hoặc server khác đang giữ | Kiểm tra tiến trình/quyền sở hữu; không xóa mù pathname |
-| UDS hoạt động trên Linux nhưng lỗi trên platform khác | Thiếu native binary, lớp Channel khác hoặc JDK/version chưa hỗ trợ | Kiểm tra `Epoll.isAvailable()`/`KQueue.isAvailable()` và API NIO UDS |
-| UDS bị từ chối dù path tồn tại | Permission của thư mục/socket hoặc namespace khác | Kiểm tra quyền và mount/namespace |
-| Thêm TLS cho UDP nhưng không handshake | Nhầm stream TLS với DTLS | Chọn thư viện/giao thức bảo mật datagram đúng |
-| Future của ghi thành công nhưng đối tác không xử lý request | Nhầm completion I/O với ACK ứng dụng | Thiết kế phản hồi mang request ID và timeout |
+| TCP handler receives half a JSON object | Assuming each `channelRead` is one request | Add a framing decoder, enforce max frame limits |
+| TCP writes heavily to slow-reading client, RAM grows | No queue/backpressure control | Bound queues, use `Channel.isWritable()`, pause/resume |
+| UDP sends successfully but receives no response | UDP has no ACK; wrong port, firewall, packet loss, server not running | Verify bind/recipient, timeouts, and retry protocol |
+| UDP sends two packets and receives them out of order | UDP does not guarantee ordering | Sequence numbers, window/order policy, or choose TCP |
+| UDP server fails processing payload after callback | Holding auto-released `DatagramPacket.content()` | Copy needed data or retain/release properly |
+| UDS bind reports "address already in use" | Old path still exists or another server holds it | Check process/ownership; never blindly delete pathnames |
+| UDS works on Linux but fails on other platforms | Missing native binary, different Channel class, or unsupported JDK/version | Check `Epoll.isAvailable()`/`KQueue.isAvailable()` and NIO UDS APIs |
+| UDS rejected even though path exists | Directory/socket permissions or different namespace | Check permissions and mounts/namespaces |
+| Added TLS to UDP but handshake fails | Confusing stream TLS with DTLS | Pick the right datagram security library/protocol |
+| Write future succeeded yet peer did not process request | Confusing I/O completion with application ACK | Design replies carrying request IDs and timeouts |
 
-**Quan sát vận hành:** ghi nhận số kết nối TCP/UDS, số datagram nhận/gửi/mất (nếu giao thức đo được), kích thước hàng đợi, độ trễ handler, lỗi bind/connect, lỗi decoder, handshake TLS và mức tiêu thụ bộ nhớ. Đừng lấy một metric duy nhất “đã ghi thành công” thay cho kết luận nghiệp vụ.
+**Operational observability:** record TCP/UDS connection counts, datagrams received/sent/dropped (if measurable by the protocol), queue depth, handler latency, bind/connect errors, decoder errors, TLS handshakes, and memory usage. Do not treat a single "write succeeded" metric as a business-level conclusion.
 
-## 11. Bài tập có đầu ra kiểm chứng
+## 11. Exercises with Verifiable Outputs
 
-1. **So sánh cùng một payload:** triển khai TCP line echo và UDP echo ở trên, gửi chuỗi `xin chao` hai lần. Ghi rõ TCP nhận qua `StringDecoder` sau `LineBasedFrameDecoder`, còn UDP nhận qua `DatagramPacket` có sender. Vì sao UDP không cần newline để xác định ranh giới gói?
-2. **Đổi framing:** chuyển TCP từ newline sang giao thức `[4-byte length][payload]`. Dùng `LengthFieldBasedFrameDecoder` và encoder chiều ra. Kiểm thử một frame bị chia làm ba lần đọc, rồi hai frame được nhận trong một lần đọc.
-3. **Tạo client chậm:** với TCP, sinh nhiều phản hồi trong lúc client không đọc; theo dõi `Channel.isWritable()` và giới hạn queue. Đối chiếu với UDP: hành vi nào có thể dựa vào trạng thái Channel, hành vi nào phải dùng tốc độ gửi/ACK nghiệp vụ?
-4. **IPC cùng host:** chạy `UnixStreamEcho` trên Linux có native epoll phù hợp; dùng `socat` kết nối đúng path. Đóng server và kiểm tra socket path của demo được dọn; thử đổi quyền thư mục để quan sát lỗi truy cập trong môi trường thử nghiệm.
-5. **So sánh dependency:** ghi các lớp EventLoopGroup/Channel/SocketAddress dùng cho TCP NIO, UDP NIO và UDS epoll. Giải thích vì sao không nên ghép `NioEventLoopGroup` với `EpollServerDomainSocketChannel`.
-6. **Tình huống thiết kế:** một worker chạy cùng host với API gateway, một trò chơi gửi vị trí định kỳ và một API đòi hỏi phản hồi có thứ tự qua nhiều máy. Chọn transport và liệt kê thứ tự, xác thực, giới hạn tải, timeout cần bổ sung.
+1. **Compare the same payload:** deploy both the TCP line echo and UDP echo above, sending `xin chao` twice. Document that TCP receives via `StringDecoder` after `LineBasedFrameDecoder`, while UDP receives via `DatagramPacket` with a sender. Why does UDP not need a newline to delimit packet boundaries?
+2. **Switch framing:** change TCP from newline to `[4-byte length][payload]`. Use `LengthFieldBasedFrameDecoder` and an outbound encoder. Test one frame split across three reads, then two frames arriving in a single read.
+3. **Simulate a slow client:** with TCP, generate many replies while the client does not read; monitor `Channel.isWritable()` and bound queues. Contrast with UDP: which behaviors can rely on Channel state, and which require sending rates/application ACKs?
+4. **Same-host IPC:** run `UnixStreamEcho` on Linux with compatible native epoll; use `socat` to connect to the exact path. Stop the server and verify the demo's socket path is cleaned up; try changing directory permissions to observe access errors in a test environment.
+5. **Compare dependencies:** list the EventLoopGroup/Channel/SocketAddress classes used for NIO TCP, NIO UDP, and epoll UDS. Explain why `NioEventLoopGroup` should not be paired with `EpollServerDomainSocketChannel`.
+6. **Design scenario:** a worker running on the same host as an API gateway, a game sending periodic position updates, and an API requiring ordered replies across multiple machines. Choose transports and list the ordering, authentication, load-limiting, and timeout mechanisms to add.
 
-Tự trả lời trước khi chuyển bài: **Một Unix domain stream socket có cần frame decoder không?** (Có, nếu giao thức ứng dụng cần phân ranh giới message.) **Có thể gọi UDP `connect()` rồi coi nó đã bảo đảm delivery không?** (Không.) **Có cần `release()` inbound `DatagramPacket` trong `SimpleChannelInboundHandler` mặc định không?** (Thông thường handler đã tự release; release lặp có thể lỗi.)
+Answer yourself before moving on: **Does a Unix domain stream socket need a frame decoder?** (Yes, if the application protocol needs message boundaries.) **Can you call UDP `connect()` and assume it guarantees delivery?** (No.) **Do you need to call `release()` on inbound `DatagramPacket` in `SimpleChannelInboundHandler` by default?** (Usually the handler auto-releases it; releasing again can error.)
 
-## 12. Tài liệu tham khảo chính thức
+## 12. Official References
 
-- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html) — cách dùng Bootstrap, Channel, EventLoop và pipeline.
-- [Netty NIO socket package](https://netty.io/4.1/api/io/netty/channel/socket/nio/package-summary.html) — `NioSocketChannel`, `NioDatagramChannel` và các lớp UDS NIO của những bản có hỗ trợ.
-- [Netty `DatagramPacket` API](https://netty.io/4.1/api/io/netty/channel/socket/DatagramPacket.html) — content, sender và recipient.
-- [Netty native transports](https://netty.io/wiki/native-transports.html) — epoll/kqueue và phụ thuộc native theo nền tảng.
-- [Netty `EpollServerDomainSocketChannel` API](https://netty.io/4.1/api/io/netty/channel/epoll/EpollServerDomainSocketChannel.html) — server Unix domain socket bằng epoll.
-- [Netty `DomainSocketAddress` API](https://netty.io/4.1/api/io/netty/channel/unix/DomainSocketAddress.html) — pathname của socket Unix native.
-- [Netty `NioServerDomainSocketChannel` API](https://netty.io/4.1/api/io/netty/channel/socket/nio/NioServerDomainSocketChannel.html) — khả năng UDS dựa trên Java 16+ ở các bản Netty có class này.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — cách chuyển ownership `ByteBuf` đúng.
+- [Netty User Guide for 4.x](https://netty.io/wiki/user-guide-for-4.x.html) — how to use Bootstrap, Channel, EventLoop, and pipelines.
+- [Netty NIO socket package](https://netty.io/4.1/api/io/netty/channel/socket/nio/package-summary.html) — `NioSocketChannel`, `NioDatagramChannel`, and NIO UDS classes in supported releases.
+- [Netty `DatagramPacket` API](https://netty.io/4.1/api/io/netty/channel/socket/DatagramPacket.html) — content, sender, and recipient.
+- [Netty native transports](https://netty.io/wiki/native-transports.html) — epoll/kqueue and platform native dependencies.
+- [Netty `EpollServerDomainSocketChannel` API](https://netty.io/4.1/api/io/netty/channel/epoll/EpollServerDomainSocketChannel.html) — Unix domain socket server using epoll.
+- [Netty `DomainSocketAddress` API](https://netty.io/4.1/api/io/netty/channel/unix/DomainSocketAddress.html) — native Unix socket pathname.
+- [Netty `NioServerDomainSocketChannel` API](https://netty.io/4.1/api/io/netty/channel/socket/nio/NioServerDomainSocketChannel.html) — Java 16+-based UDS capability in Netty versions that include this class.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — how to transfer `ByteBuf` ownership properly.
 
-*Giới hạn áp dụng:* ví dụ viết cho API Netty 4.x và trình bày các lớp hỗ trợ đã được tài liệu Netty 4.1 ghi nhận; **khả dụng thực tế phụ thuộc phiên bản artifact, JDK, hệ điều hành và native dependency**. Chạy kiểm thử trên môi trường triển khai thực trước khi sử dụng production.
+*Scope of applicability:* examples are written for Netty 4.x APIs and present supported classes documented in Netty 4.1; **actual availability depends on artifact version, JDK, operating system, and native dependencies**. Run tests on the real deployment environment before production use.

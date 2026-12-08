@@ -1,33 +1,33 @@
 # Vary Origin
 
-> **Chương:** CORS nâng cao  
-> **Bài học:** Vary Origin — phối hợp CORS với HTTP cache  
-> **Phạm vi module:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng thực tế.
+> **Chapter:** Advanced CORS  
+> **Lesson:** Vary Origin — coordinating CORS with HTTP caching  
+> **Module scope:** **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and real-world verification.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích header HTTP **Vary** và cách cache tạo các biến thể response theo request header.
-2. Hiểu tại sao endpoint CORS phản chiếu một origin từ allowlist thường cần **Vary: Origin**.
-3. Phân biệt response CORS có origin cố định, wildcard và origin thay đổi theo request.
-4. Thiết kế CORS allowlist an toàn, xử lý origin không được phép, origin vắng mặt và giá trị null.
-5. Cấu hình cache cho tài nguyên công khai, response có credentials và dữ liệu cá nhân hóa.
-6. Phân biệt cache response thực tế với **CORS preflight cache**.
-7. Nhận diện lỗi CDN/reverse proxy, cache poisoning, cache fragmentation và rủi ro do bỏ qua Vary.
-8. Kiểm chứng response variants qua DevTools và cache trung gian trong môi trường thử nghiệm.
+1. Explain the HTTP **`Vary`** header and how caches create response variants based on request headers.
+2. Understand why a CORS endpoint reflecting an origin from an allowlist normally needs **`Vary: Origin`**.
+3. Distinguish CORS responses with fixed origins, wildcards, and request-dependent origins.
+4. Design a safe CORS allowlist, handling disallowed origins, absent origins, and `null` values.
+5. Configure caching for public resources, credentialed responses, and personalized data.
+6. Distinguish actual response caching from the **CORS preflight cache**.
+7. Identify CDN/reverse-proxy bugs, cache poisoning, cache fragmentation, and risks from omitting `Vary`.
+8. Verify response variants using DevTools and intermediate caches in a test environment.
 
-## 1. Vấn đề: cùng URL nhưng response CORS có thể khác nhau
+## 1. The Problem: Same URL, Different CORS Responses
 
-Giả sử một API cung cấp dữ liệu danh mục cho hai ứng dụng:
+Suppose an API serves catalog data to two applications:
 
 - Frontend A: https://app-a.example
 - Frontend B: https://app-b.example
 - API: https://api.example
 
-Máy chủ API chỉ cho phép hai origin trên đọc response. Server chọn header CORS theo Origin của request.
+The API server allows only those two origins to read responses. The server selects the CORS header based on the request's `Origin`.
 
-**Request từ frontend A:**
+**Request from frontend A:**
 
 ```http
 GET /catalog HTTP/1.1
@@ -35,7 +35,7 @@ Host: api.example
 Origin: https://app-a.example
 ```
 
-**Response tương ứng:**
+**Corresponding response:**
 
 ```http
 HTTP/1.1 200 OK
@@ -45,7 +45,7 @@ Content-Type: application/json
 {"items":["book","pen"]}
 ```
 
-Khi request đến từ frontend B, response có thể là:
+When a request arrives from frontend B, the response can be:
 
 ```http
 HTTP/1.1 200 OK
@@ -55,30 +55,30 @@ Content-Type: application/json
 {"items":["book","pen"]}
 ```
 
-Cùng URL và cùng nội dung body, nhưng **header CORS khác nhau theo request header Origin**.
+Same URL and same body content, yet **CORS headers differ based on the `Origin` request header**.
 
-Nếu một cache dùng chung chỉ lưu response theo URL mà không phân biệt Origin, response dành cho frontend A có thể được tái sử dụng khi frontend B gọi API. Frontend B khi đó nhận ACAO của A. Browser so sánh giá trị này với origin hiện tại và từ chối cho JavaScript đọc response.
+If a shared cache stores responses only by URL without distinguishing `Origin`, the response meant for frontend A could be reused when frontend B calls the API. Frontend B then receives A's ACAO. The browser compares this value with the current origin and refuses to let JavaScript read the response.
 
-Để cache biết response phụ thuộc vào header Origin, server cần khai báo:
+To inform caches that the response depends on the `Origin` header, the server must declare:
 
 ```http
 Vary: Origin
 ```
 
-Đây là nhiệm vụ chính của **Vary Origin**.
+This is the primary role of **Vary Origin**.
 
-## 2. Vary là gì?
+## 2. What Is `Vary`?
 
-**Vary** là HTTP response header mô tả những request header nào ảnh hưởng đến cách chọn response từ cache.
+**`Vary`** is an HTTP response header describing which request headers influence how a response is selected from a cache.
 
-Một response có thể thay đổi theo:
+A response can vary by:
 
-- **Accept-Encoding:** server trả nội dung nén gzip, Brotli hoặc không nén.
-- **Accept-Language:** server trả nội dung theo ngôn ngữ.
-- **Accept:** server chọn định dạng JSON hoặc HTML.
-- **Origin:** server trả CORS headers phù hợp với origin của request.
+- **`Accept-Encoding`:** the server returns gzip, Brotli, or uncompressed content.
+- **`Accept-Language`:** the server returns localized content by language.
+- **`Accept`:** the server selects JSON or HTML format.
+- **`Origin`:** the server returns CORS headers matching the request's origin.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -87,13 +87,13 @@ Content-Encoding: br
 Vary: Accept-Encoding, Origin
 ```
 
-Với response này, cache phải cân nhắc cả giá trị Accept-Encoding và Origin của request khi quyết định có thể dùng lại response đã lưu hay không.
+With this response, caches must consider both the `Accept-Encoding` and `Origin` values of a request when deciding whether a stored response can be reused.
 
-### 2.1. Cache key và response variant
+### 2.1. Cache Key and Response Variant
 
-Một HTTP cache thường nhận diện response bằng request method và target URI, sau đó sử dụng các trường được liệt kê trong Vary để so sánh request mới với request đã tạo ra response được lưu.
+An HTTP cache typically identifies responses by request method and target URI, then uses the fields listed in `Vary` to compare an incoming request against the request that produced the stored response.
 
-Mô hình khái quát:
+Conceptual model:
 
 ```text
 Cache entry:
@@ -112,88 +112,88 @@ Cache entry:
       ACAO: https://app-b.example
 ```
 
-Hai request có cùng URL nhưng khác Origin được xem là các biến thể khác nhau cho mục đích tái sử dụng response.
+Two requests with the same URL but different `Origin` headers are treated as different variants for response-reuse purposes.
 
-Vary không bắt buộc mọi cache phải triển khai nội bộ bằng một cấu trúc cache key cụ thể. Nó định nghĩa **điều kiện lựa chọn response variant** theo ngữ nghĩa HTTP caching. CDN, reverse proxy và browser cache cần được cấu hình để tôn trọng điều kiện này.
+`Vary` does not mandate a specific internal cache-key data structure across all caches. It defines **response variant selection criteria** under HTTP caching semantics. CDNs, reverse proxies, and browser caches must be configured to respect this condition.
 
-### 2.2. Vary: Origin có tác dụng gì?
+### 2.2. What Does `Vary: Origin` Do?
 
 ```http
 Access-Control-Allow-Origin: https://app-a.example
 Vary: Origin
 ```
 
-Header này cho biết response được chọn dựa trên Origin. Nếu request mới có Origin khác, cache không được coi response variant cũ là phù hợp chỉ vì URL giống nhau.
+This header indicates that the response was selected based on `Origin`. If a new request has a different `Origin`, a cache must not treat the old response variant as a match merely because the URL matches.
 
-Điều này giúp tránh tình trạng:
+This prevents the following scenario:
 
-1. Browser A nhận response mang ACAO của A.
-2. Cache dùng chung lưu response đó.
-3. Browser B gọi cùng URL nhưng nhận lại ACAO của A.
-4. Browser B từ chối response vì origin không khớp.
+1. Browser A receives a response carrying A's ACAO.
+2. A shared cache stores that response.
+3. Browser B calls the same URL and receives A's ACAO back.
+4. Browser B rejects the response because the origin does not match.
 
-**Vary: Origin không cấp quyền CORS.** Quyền đọc vẫn do browser kiểm tra các response headers CORS, đặc biệt là Access-Control-Allow-Origin và các điều kiện credentials tương ứng.
+**`Vary: Origin` does not grant CORS permission.** Read permission is still checked by the browser against CORS response headers, particularly `Access-Control-Allow-Origin` and the corresponding credentials conditions.
 
-## 3. Khi nào cần Vary: Origin?
+## 3. When Is `Vary: Origin` Needed?
 
-Câu trả lời phụ thuộc vào cách server tạo response.
+The answer depends on how the server generates responses.
 
-| Cách trả ACAO | Response có thay đổi theo Origin? | Có cần Vary: Origin? |
+| How ACAO Is Returned | Does Response Vary by Origin? | Is `Vary: Origin` Needed? |
 |---|:---:|:---:|
-| Luôn trả Access-Control-Allow-Origin: * cho tài nguyên công khai | Không | Thường không |
-| Luôn trả một origin cố định cho mọi request | Không | Không bắt buộc vì ACAO không phụ thuộc request Origin |
-| Chọn ACAO từ allowlist theo Origin request | Có | Có |
-| Phản chiếu Origin sau khi xác minh allowlist | Có | Có |
-| Origin được phép thì trả ACAO; origin khác thì không trả ACAO | Có | Có |
-| Body hoặc header khác nhau theo Origin | Có | Có, ngoài các chiều cache khác cần thiết |
+| Always returns `Access-Control-Allow-Origin: *` for public resources | No | Usually no |
+| Always returns one fixed origin for all requests | No | Not required because ACAO does not depend on request Origin |
+| Picks ACAO from an allowlist based on request Origin | Yes | Yes |
+| Reflects Origin after allowlist verification | Yes | Yes |
+| Returns ACAO for allowed origins; omits ACAO for others | Yes | Yes |
+| Body or headers differ by Origin | Yes | Yes, in addition to other required cache dimensions |
 
-### 3.1. Trường hợp origin cố định
+### 3.1. Fixed Origin Case
 
-Nếu endpoint luôn trả:
+If an endpoint always returns:
 
 ```http
 Access-Control-Allow-Origin: https://app.example
 ```
 
-cho tất cả request, response không thay đổi theo giá trị Origin. Browser chỉ cho origin phù hợp đọc response; origin khác không được đọc.
+for all requests, the response does not change depending on the `Origin` value. The browser only lets the matching origin read the response; other origins cannot read it.
 
-Trong trường hợp này, Vary: Origin không bắt buộc chỉ để mô tả ACAO vì header được cố định.
+In this case, `Vary: Origin` is not mandatory solely to describe ACAO because the header is static.
 
-### 3.2. Trường hợp wildcard
+### 3.2. Wildcard Case
 
-Với tài nguyên thật sự công khai, server có thể trả:
+For truly public resources, the server can return:
 
 ```http
 Access-Control-Allow-Origin: *
 ```
 
-Giá trị wildcard không phụ thuộc Origin request, nên thường không cần Vary: Origin.
+The wildcard value does not depend on the request's `Origin`, so `Vary: Origin` is usually unnecessary.
 
-**Không dùng wildcard cho response cần credentials.** Browser không chấp nhận Access-Control-Allow-Origin: * khi request được thực hiện với credentials mode include.
+**Do not use wildcards for responses requiring credentials.** Browsers reject `Access-Control-Allow-Origin: *` when requests use credentials mode `include`.
 
-### 3.3. Trường hợp allowlist động
+### 3.3. Dynamic Allowlist Case
 
-Ví dụ server chỉ cho phép hai frontend:
+Suppose a server allows only two frontends:
 
 - https://app-a.example
 - https://app-b.example
 
-Nếu server chọn ACAO theo request, response thay đổi theo Origin. Cần trả ACAO phù hợp và:
+If the server picks ACAO per request, the response varies by `Origin`. It must return the matching ACAO and:
 
 ```http
 Vary: Origin
 ```
 
-Cần có Vary ngay cả khi request từ origin không được phép nhận response không có ACAO, vì quyết định thêm hay không thêm ACAO cũng phụ thuộc Origin.
+`Vary` is needed even when requests from disallowed origins receive a response without ACAO, because the decision to include or omit ACAO also depends on `Origin`.
 
-## 4. Thiết kế CORS allowlist và Vary an toàn
+## 4. Designing Safe CORS Allowlists and `Vary`
 
-Một endpoint thường phải thực hiện hai việc riêng:
+An endpoint typically performs two separate tasks:
 
-1. Xác định Origin có nằm trong danh sách được phép đọc response hay không.
-2. Khai báo cho cache rằng response có phụ thuộc vào Origin hay không.
+1. Determine whether `Origin` is in the list permitted to read the response.
+2. Declare to caches whether the response depends on `Origin`.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```js
 const allowedOrigins = new Set([
@@ -204,8 +204,8 @@ const allowedOrigins = new Set([
 function applyCorsHeaders(request, response) {
   const origin = request.headers.origin;
 
-  // Response của endpoint thay đổi theo Origin,
-  // kể cả trường hợp Origin không được phép.
+  // The endpoint response varies by Origin,
+  // even when Origin is disallowed.
   appendVary(response, 'Origin');
 
   if (typeof origin === 'string' && allowedOrigins.has(origin)) {
@@ -214,83 +214,83 @@ function applyCorsHeaders(request, response) {
 }
 ```
 
-appendVary ở đây là hàm minh họa: nó cần **giữ các giá trị Vary đã có**, thêm Origin nếu chưa tồn tại và tránh ghi đè các trường như Accept-Encoding.
+`appendVary` here is an illustrative helper: it must **preserve existing `Vary` values**, add `Origin` if not already present, and avoid overwriting fields like `Accept-Encoding`.
 
-### 4.1. So khớp origin chính xác
+### 4.1. Exact Origin Matching
 
-Một Origin thông thường có dạng:
+A normal Origin has the form:
 
 ```text
 scheme://host[:port]
 ```
 
-Ví dụ:
+For example:
 
 - https://app.example
 - https://app.example:8443
 - http://app.example
 
-Đây là ba origin khác nhau.
+These are three distinct origins.
 
-Không kiểm tra kiểu:
+Avoid checks like:
 
 ```js
-// Không an toàn: kiểm tra hậu tố quá rộng.
+// Unsafe: overly broad suffix check.
 if (origin.endsWith('example')) {
   allowOrigin(origin);
 }
 ```
 
-Cách kiểm tra trên có thể chấp nhận host ngoài dự kiến. Tương tự, so khớp bằng startsWith có thể chấp nhận https://app.example.attacker.test.
+That check can accept unintended hosts. Similarly, matching with `startsWith` can accept https://app.example.attacker.test.
 
-Ưu tiên allowlist các serialized origin đầy đủ, có scheme, host và port như dự kiến. Không tự ghép chuỗi từ host do người dùng nhập.
+Prefer an allowlist of full serialized origins with the expected scheme, host, and port. Never assemble origins by concatenating user-supplied host strings.
 
-### 4.2. Xử lý Origin vắng mặt và Origin: null
+### 4.2. Handling Absent `Origin` and `Origin: null`
 
-Không phải mọi HTTP request đều có header Origin. Một số request cùng origin, điều hướng hoặc client không phải browser có thể không gửi header này theo cùng một cách.
+Not every HTTP request carries an `Origin` header. Some same-origin requests, navigations, or non-browser clients may not send this header in the same way.
 
-Giá trị Origin: null cũng có thể xuất hiện trong những ngữ cảnh opaque origin, ví dụ tài liệu sandbox hoặc URL data. Không coi null là một đối tác cụ thể hoặc nguồn đáng tin.
+The `Origin: null` value can also appear in opaque-origin contexts such as sandboxed documents or `data:` URLs. Never treat `null` as a specific partner or trusted source.
 
-Quy tắc an toàn:
+Safe rules:
 
-- Chỉ thêm ACAO cho Origin đã được xác minh và được phép.
-- Không phản chiếu null tùy tiện.
-- Không coi thiếu Origin là bằng chứng request an toàn.
-- Authentication, authorization và CSRF phải được kiểm tra độc lập.
+- Add ACAO only for verified, permitted Origins.
+- Do not reflect `null` indiscriminately.
+- Do not treat a missing `Origin` as proof that a request is safe.
+- Authentication, authorization, and CSRF must be verified independently.
 
-### 4.3. Không trả nhiều Access-Control-Allow-Origin
+### 4.3. Do Not Return Multiple `Access-Control-Allow-Origin` Values
 
-Một response CORS chỉ nên có **một giá trị ACAO hợp lệ** cho request đó. Không trả:
+A CORS response must have only **one valid ACAO value** for that request. Never return:
 
 ```http
 Access-Control-Allow-Origin: https://app-a.example, https://app-b.example
 ```
 
-Browser không hiểu đây là danh sách origin hợp lệ theo cách đó. Server phải chọn một origin phù hợp với request đã được xác minh, hoặc dùng wildcard trong trường hợp tài nguyên công khai không credentials.
+Browsers do not interpret this as a valid origin list in that manner. The server must pick one matching verified origin for the request, or use a wildcard for public non-credentialed resources.
 
-### 4.4. Luôn giữ các Vary hiện có
+### 4.4. Always Preserve Existing `Vary` Headers
 
-Một endpoint có thể đã trả:
+An endpoint might already return:
 
 ```http
 Vary: Accept-Encoding
 ```
 
-Sau khi thêm CORS động, response nên có:
+After adding dynamic CORS, the response should have:
 
 ```http
 Vary: Accept-Encoding, Origin
 ```
 
-Không ghi đè Vary: Accept-Encoding bằng Vary: Origin. Làm như vậy có thể khiến cache tái sử dụng sai biến thể nén, ngoài lỗi CORS.
+Do not overwrite `Vary: Accept-Encoding` with `Vary: Origin`. Doing so can cause caches to reuse the wrong compression variant in addition to CORS errors.
 
-Nếu header đã có Origin thì không cần thêm trùng lặp. Tên field HTTP không phân biệt chữ hoa/thường; việc hợp nhất nên được thực hiện bằng cơ chế xử lý header chuẩn của framework/proxy.
+If the header already includes `Origin`, do not add duplicates. HTTP field names are case-insensitive; merging should use standard header-handling mechanisms in your framework/proxy.
 
-## 5. Ví dụ response theo từng origin
+## 5. Response Examples by Origin
 
-Giả sử API cho phép https://shop.example và https://admin.example đọc dữ liệu danh mục.
+Suppose an API permits https://shop.example and https://admin.example to read catalog data.
 
-### 5.1. Request từ shop
+### 5.1. Request from shop
 
 ```http
 GET /api/catalog HTTP/1.1
@@ -311,7 +311,7 @@ Cache-Control: public, max-age=60
 {"items":["book","pen"]}
 ```
 
-### 5.2. Request từ admin
+### 5.2. Request from admin
 
 ```http
 GET /api/catalog HTTP/1.1
@@ -332,9 +332,9 @@ Cache-Control: public, max-age=60
 {"items":["book","pen"]}
 ```
 
-Một cache có thể lưu hai response variants theo Origin. Nội dung body ở ví dụ này giống nhau, nhưng header CORS khác nhau.
+A cache can store two response variants by `Origin`. The body content in this example is identical, while the CORS headers differ.
 
-### 5.3. Request từ origin không được phép
+### 5.3. Request from a Disallowed Origin
 
 ```http
 GET /api/catalog HTTP/1.1
@@ -342,7 +342,7 @@ Host: api.example
 Origin: https://unknown.example
 ```
 
-Server có thể trả:
+The server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -353,13 +353,13 @@ Cache-Control: public, max-age=60
 {"items":["book","pen"]}
 ```
 
-Không có ACAO nên browser không cho JavaScript của origin đó đọc response. Server cũng có thể chủ động trả lỗi theo chính sách ứng dụng, nhưng **không nên nhầm việc browser chặn đọc với xác thực hoặc phân quyền server**.
+Because ACAO is absent, the browser will not allow that origin's JavaScript to read the response. The server may also actively return an error per application policy, but **do not confuse the browser blocking reads with server-side authentication or authorization**.
 
-Vary vẫn cần vì response có ACAO hay không phụ thuộc vào Origin.
+`Vary` is still required because whether the response includes ACAO depends on `Origin`.
 
-## 6. Vary Origin và cache dùng chung
+## 6. `Vary: Origin` and Shared Caches
 
-Trong thực tế, response có thể đi qua nhiều lớp cache:
+In practice, responses may pass through multiple caching layers:
 
 ```mermaid
 flowchart LR
@@ -369,89 +369,89 @@ flowchart LR
     RP --> API["API server<br/>Dynamic CORS"]
 ```
 
-Các lớp có thể bao gồm:
+Layers can include:
 
 - Browser HTTP cache.
-- Service worker cache do ứng dụng quản lý.
-- Reverse proxy hoặc API gateway.
+- Application-managed Service Worker cache.
+- Reverse proxy or API gateway.
 - CDN edge cache.
-- Cache của nền tảng hosting.
+- Hosting platform cache.
 
-Mỗi lớp có quy tắc và cấu hình riêng. Vary: Origin là tín hiệu HTTP cho cache; CDN có thể còn có **cache key policy** tùy chỉnh.
+Each layer has its own rules and configuration. `Vary: Origin` is an HTTP signal for caches; a CDN may also have custom **cache key policies**.
 
-### 6.1. Khi cache không tôn trọng Vary
+### 6.1. When Caches Ignore `Vary`
 
-Nếu API phản chiếu Origin hợp lệ nhưng response không khai báo Vary: Origin, shared cache có thể tái sử dụng response variant sai.
+If an API reflects valid Origins without declaring `Vary: Origin` on the response, a shared cache may reuse the wrong response variant.
 
-Ví dụ:
+Example:
 
-1. Request đầu từ shop tạo response có ACAO là shop.
-2. CDN lưu response theo URL chung.
-3. Request từ admin dùng lại response của shop.
-4. Browser admin nhận ACAO của shop và từ chối đọc response.
+1. First request from shop produces a response with shop's ACAO.
+2. The CDN caches the response under the shared URL.
+3. A request from admin reuses shop's response.
+4. Admin's browser receives shop's ACAO and refuses to read the response.
 
-Hậu quả phổ biến là **lỗi CORS không ổn định theo thứ tự request**: người dùng đầu tiên hoạt động, người dùng tiếp theo lỗi, hoặc lỗi xuất hiện tùy edge cache.
+The common symptom is **intermittent CORS errors depending on request order**: the first user works, the next fails, or errors appear depending on which edge node serves the cache.
 
-Đây thường là vấn đề tính đúng đắn và tính sẵn sàng. Trong những cấu hình cache phức tạp, nếu body cũng phụ thuộc dữ liệu cá nhân hoặc credentials nhưng cache key không tách đúng các chiều liên quan, rủi ro có thể nghiêm trọng hơn và dẫn đến rò rỉ dữ liệu. **Vary: Origin không thay thế cache policy cho dữ liệu cá nhân.**
+This is usually a correctness and availability issue. In complex cache setups, if the body also depends on personal data or credentials yet cache keys fail to isolate the relevant dimensions, the impact can be worse and lead to data leakage. **`Vary: Origin` does not replace cache policies for personal data.**
 
-### 6.2. Cache key tùy chỉnh ở CDN
+### 6.2. Custom Cache Keys at the CDN
 
-Một số CDN cho phép cấu hình cache key riêng, ví dụ chỉ bao gồm URL và một số query parameters. Nếu CDN bỏ qua header Vary hoặc không đưa Origin vào cache key theo chính sách tương ứng, chỉ thêm header ở ứng dụng có thể chưa đủ trong cấu hình cụ thể.
+Some CDNs allow configuring custom cache keys, such as including only the URL and certain query parameters. If the CDN ignores the `Vary` header or omits `Origin` from the cache key under its policy, merely adding the header in the application may not be enough in that specific setup.
 
-Khi triển khai cần kiểm tra:
+When deploying, verify:
 
-- CDN có tôn trọng Vary từ origin server không?
-- Có rule nào loại bỏ hoặc ghi đè Vary không?
-- Cache key có đưa Origin vào khi endpoint cần phân biệt Origin không?
-- Có cache rule bỏ qua cookie hoặc authorization không?
-- Có response transform làm mất ACAO hoặc Vary không?
-- Edge cache và browser cache có cùng hành vi không?
+- Does the CDN respect `Vary` from the origin server?
+- Is any rule stripping or overwriting `Vary`?
+- Does the cache key include `Origin` on endpoints that distinguish `Origin`?
+- Is any cache rule ignoring cookies or authorization?
+- Is any response transform dropping ACAO or `Vary`?
+- Do edge caches and browser caches behave consistently?
 
-Không cấu hình cache key bằng cách đưa mọi request header vào một cách máy móc. Chỉ chọn các chiều cần thiết, kiểm soát cardinality và kiểm thử khả năng cache.
+Do not blindly include every request header in the cache key. Select only needed dimensions, control cardinality, and test cacheability.
 
-### 6.3. Vary có thể làm tăng số lượng cache variants
+### 6.3. `Vary` Can Increase Cache Variant Count
 
-Nếu một endpoint phản hồi theo mọi Origin mà không giới hạn, cache có thể tạo nhiều variants cho cùng URL.
+If an endpoint echoes responses for arbitrary Origins without restriction, caches can create numerous variants for the same URL.
 
-Điều này có thể:
+This can:
 
-- Làm giảm cache hit ratio.
-- Tăng bộ nhớ và lưu trữ cache.
-- Tăng số lần truy cập origin server.
-- Tạo cơ hội gây cache fragmentation bằng nhiều Origin khác nhau.
+- Lower cache hit ratios.
+- Increase cache memory and storage consumption.
+- Increase origin server hits.
+- Create opportunities for cache fragmentation using many distinct `Origin` values.
 
-Allowlist origin chặt chẽ vừa là quyết định bảo mật vừa giúp kiểm soát số lượng biến thể. Với tài nguyên công khai thực sự, cân nhắc dùng wildcard cố định nếu phù hợp thay vì phản chiếu origin không cần thiết.
+A strict origin allowlist is both a security decision and a way to bound variant count. For truly public resources, consider using a fixed wildcard where appropriate instead of unnecessary origin reflection.
 
-## 7. Vary Origin không phải cơ chế xác thực hay phân quyền
+## 7. `Vary: Origin` Is Not Authentication or Authorization
 
-Đây là phân biệt bắt buộc:
+This distinction is mandatory:
 
-| Cơ chế | Nhiệm vụ |
+| Mechanism | Responsibility |
 |---|---|
-| Access-Control-Allow-Origin | Browser biết origin nào được phép đọc response theo CORS |
-| Vary: Origin | Cache biết response variant phụ thuộc request header Origin |
-| Authentication | Xác định danh tính người dùng/client |
-| Authorization | Xác định danh tính đó có quyền thực hiện hành động hoặc đọc tài nguyên không |
-| CSRF protection | Xác minh request thay đổi trạng thái được gửi trong ngữ cảnh hợp lệ |
-| Cache-Control | Quy định khả năng lưu trữ và tái sử dụng response |
-| SameSite cookie | Điều chỉnh việc gửi cookie trong các ngữ cảnh same-site/cross-site |
+| `Access-Control-Allow-Origin` | Tells the browser which origin may read the response under CORS |
+| `Vary: Origin` | Tells caches that response variants depend on the `Origin` request header |
+| Authentication | Identifies the user/client |
+| Authorization | Determines whether that identity may perform an action or read a resource |
+| CSRF protection | Verifies that a state-changing request was sent in a valid context |
+| `Cache-Control` | Governs whether, by whom, and for how long a response may be stored and reused |
+| `SameSite` cookie | Controls cookie transmission in same-site/cross-site contexts |
 
-Một HTTP client như curl hoặc backend service không tuân theo CORS enforcement của browser. Nó có thể gửi request và đọc response bất kể ACAO là gì. Vì vậy, không bao giờ dùng allowlist CORS làm hàng rào duy nhất cho dữ liệu riêng tư.
+An HTTP client such as curl or a backend service is not bound by browser CORS enforcement. It can send requests and read responses regardless of ACAO. Therefore, never use a CORS allowlist as the sole barrier for private data.
 
-### 7.1. Origin không phải danh tính người dùng
+### 7.1. `Origin` Is Not User Identity
 
-Header Origin cho biết nguồn của request trong các ngữ cảnh browser áp dụng. Nó không chứng minh:
+The `Origin` header states the request's source in applicable browser contexts. It does not prove:
 
-- Người dùng đã đăng nhập.
-- Người gửi sở hữu tài khoản.
-- Request không bị giả mạo bởi một HTTP client ngoài browser.
-- Người dùng có quyền đọc hoặc sửa tài nguyên.
+- That a user is logged in.
+- That the sender owns the account.
+- That the request was not forged by a non-browser HTTP client.
+- That the user is authorized to read or modify the resource.
 
-Server phải xác minh token/session và quyền nghiệp vụ ở từng endpoint.
+The server must verify tokens/sessions and business permissions on every endpoint.
 
-## 8. CORS với credentials và cache dữ liệu cá nhân
+## 8. CORS with Credentials and Caching Personal Data
 
-Một API có thể cho phép frontend đọc dữ liệu dựa trên cookie phiên:
+An API may allow a frontend to read data using a session cookie:
 
 ```js
 const response = await fetch('https://api.example/account', {
@@ -461,7 +461,7 @@ const response = await fetch('https://api.example/account', {
 const account = await response.json();
 ```
 
-Response tương ứng:
+Corresponding response:
 
 ```http
 Access-Control-Allow-Origin: https://app.example
@@ -469,21 +469,21 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Đây là cấu hình CORS hợp lệ khi origin đã được allowlist. Nhưng cần xem **nội dung response có phụ thuộc người dùng hay không**.
+This is a valid CORS configuration once the origin is allowlisted. However, you must also consider **whether the response content depends on the user**.
 
-### 8.1. Vary Origin không tách người dùng
+### 8.1. `Vary: Origin` Does Not Separate Users
 
-Giả sử hai người dùng đăng nhập từ cùng frontend origin:
+Suppose two users log in from the same frontend origin:
 
-- User A có cookie phiên A.
-- User B có cookie phiên B.
-- Cả hai gọi cùng URL /account.
+- User A has session cookie A.
+- User B has session cookie B.
+- Both call the same `/account` URL.
 
-Cả hai request đều có cùng Origin https://app.example, nên Vary: Origin không phân biệt họ.
+Both requests carry the same `Origin` https://app.example, so `Vary: Origin` does not distinguish them.
 
-Nếu response chứa thông tin cá nhân, chỉ dùng Vary Origin là **không đủ**. Cần cấu hình cache để response không bị dùng chung giữa người dùng.
+If the response contains personal data, `Vary: Origin` alone is **insufficient**. Cache policies must prevent responses from being shared between users.
 
-Thông thường, response tài khoản/phiên nhạy cảm nên dùng:
+Typically, sensitive account/session responses should use:
 
 ```http
 Cache-Control: private, no-store
@@ -492,20 +492,20 @@ Access-Control-Allow-Origin: https://app.example
 Access-Control-Allow-Credentials: true
 ```
 
-private ngăn shared cache lưu response theo ngữ nghĩa HTTP; no-store yêu cầu cache không lưu response. Chọn chính sách cụ thể theo yêu cầu sản phẩm và khả năng cache của nền tảng.
+`private` prevents shared caches from storing the response under HTTP semantics; `no-store` instructs caches not to store the response at all. Choose specific policies according to product requirements and platform caching capabilities.
 
-### 8.2. Không dùng Vary: Cookie như giải pháp mặc định
+### 8.2. Do Not Use `Vary: Cookie` as a Default Solution
 
-Có thể nghĩ đến Vary: Cookie để tách response theo cookie, nhưng cách này thường tạo rất nhiều variants, khó kiểm soát và dễ gây lỗi nếu cache/proxy xử lý cookie không nhất quán.
+One might think of using `Vary: Cookie` to separate responses by cookie, yet this usually generates huge numbers of variants, is hard to control, and is error-prone when caches/proxies handle cookies inconsistently.
 
-Với response cá nhân hóa, ưu tiên Cache-Control: private hoặc no-store tùy mức nhạy cảm. Không cố cache dữ liệu người dùng trong shared cache chỉ bằng cách thêm một trường Vary.
+For personalized responses, prefer `Cache-Control: private` or `no-store` depending on sensitivity. Do not try to cache user-specific data in shared caches simply by adding another `Vary` field.
 
-### 8.3. Cache-Control và Vary giải quyết hai câu hỏi khác nhau
+### 8.3. `Cache-Control` and `Vary` Answer Different Questions
 
-- **Vary:** request nào có thể dùng lại cùng response variant?
-- **Cache-Control:** response có được lưu không, ai được lưu, và trong bao lâu?
+- **`Vary`:** which requests may reuse the same response variant?
+- **`Cache-Control`:** may the response be stored, by whom, and for how long?
 
-Ví dụ tài nguyên công khai:
+Public resource example:
 
 ```http
 Cache-Control: public, max-age=300
@@ -513,7 +513,7 @@ Access-Control-Allow-Origin: https://app.example
 Vary: Origin
 ```
 
-Ví dụ dữ liệu tài khoản:
+Account data example:
 
 ```http
 Cache-Control: private, no-store
@@ -522,11 +522,11 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ```
 
-Không có một bộ header phù hợp cho mọi API. Phải phân loại response theo mức độ công khai, phụ thuộc người dùng và yêu cầu hiệu năng.
+No single set of headers fits every API. Classify responses by publicity, user dependency, and performance requirements.
 
-## 9. CORS errors, error responses và Vary
+## 9. CORS Errors, Error Responses, and `Vary`
 
-Một endpoint có thể trả các status khác nhau:
+An endpoint can return different status codes:
 
 - 200 OK
 - 401 Unauthorized
@@ -535,9 +535,9 @@ Một endpoint có thể trả các status khác nhau:
 - 429 Too Many Requests
 - 500 Internal Server Error
 
-Nếu frontend được phép đọc lỗi API để hiển thị thông báo, response lỗi cũng cần các CORS headers phù hợp. Nếu chỉ response 200 có ACAO còn 401/403 không có, frontend có thể chỉ nhận lỗi CORS mơ hồ thay vì đọc status/body lỗi.
+If the frontend is permitted to read API errors to display messages, error responses also need matching CORS headers. If only 200 responses have ACAO while 401/403 omit it, the frontend may see only an opaque CORS error instead of reading the error status/body.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -549,24 +549,24 @@ Cache-Control: no-store
 {"error":"authentication_required"}
 ```
 
-Khi response thay đổi theo Origin, Vary: Origin cần được duy trì trên các status phù hợp, không chỉ nhánh thành công. Middleware và error handler phải bảo đảm header không bị mất.
+When responses vary by `Origin`, `Vary: Origin` must be preserved across applicable status codes, not only success paths. Middleware and error handlers must ensure headers are not dropped.
 
-### 9.1. Redirect và response 304
+### 9.1. Redirects and 304 Responses
 
-- Response redirect có thể mang CORS headers tùy loại request và quy tắc Fetch; cần kiểm tra response trung gian và response cuối.
-- 304 Not Modified được dùng trong conditional caching. Khi cache cập nhật metadata từ 304, các trường như Vary cần được xử lý nhất quán theo quy tắc HTTP caching.
-- Không giả định response 304 có body như response 200; body thường được lấy từ cache entry đã lưu.
+- Redirect responses can carry CORS headers depending on request type and Fetch rules; inspect both intermediate and final responses.
+- `304 Not Modified` is used in conditional caching. When a cache updates metadata from a 304, fields such as `Vary` must be handled consistently per HTTP caching rules.
+- Do not assume a 304 response carries a body like a 200 response; the body is typically served from the stored cache entry.
 
-Khi debug, quan sát cả Age, ETag, Cache-Control, Vary, Via hoặc header riêng của CDN nếu có.
+When debugging, observe `Age`, `ETag`, `Cache-Control`, `Vary`, `Via`, or CDN-specific headers if present.
 
-## 10. Vary Origin và preflight cache
+## 10. `Vary: Origin` and Preflight Cache
 
-CORS có hai hoạt động cache khác nhau cần phân biệt:
+CORS involves two distinct caching behaviors that must be separated:
 
-1. **HTTP response cache:** lưu response thực tế như GET /catalog, có thể dùng Vary: Origin để phân biệt biến thể.
-2. **CORS preflight cache:** browser lưu kết quả cho phép method/header từ preflight theo cơ chế riêng, được điều khiển một phần bởi Access-Control-Max-Age.
+1. **HTTP response cache:** stores actual responses like `GET /catalog`, potentially using `Vary: Origin` to distinguish variants.
+2. **CORS preflight cache:** the browser stores allowed methods/headers from preflights in its own mechanism, partly governed by `Access-Control-Max-Age`.
 
-Ví dụ preflight response:
+Example preflight response:
 
 ```http
 HTTP/1.1 204 No Content
@@ -577,19 +577,19 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ```
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Access-Control-Max-Age điều khiển thời gian browser có thể tái sử dụng quyền preflight theo giới hạn của browser.
-- Preflight cache không phải HTTP cache thông thường của response API.
-- Vary: Origin trên response thực tế không thay Access-Control-Max-Age.
-- Khi shared cache/proxy có thể cache OPTIONS response, cần phân biệt cả Origin, method và request headers được hỏi trước. Cấu hình cụ thể phải phù hợp với hành vi cache của nền tảng.
-- Browser có thể áp giới hạn thời gian preflight cache thấp hơn giá trị server đề xuất.
+- `Access-Control-Max-Age` controls how long the browser may reuse preflight permission within browser limits.
+- The preflight cache is not the regular HTTP cache for API responses.
+- `Vary: Origin` on an actual response does not alter `Access-Control-Max-Age`.
+- When shared caches/proxies may cache `OPTIONS` responses, distinguish `Origin`, requested method, and requested headers. Specific configuration must align with the platform's caching behavior.
+- Browsers may enforce a lower preflight cache cap than the value suggested by the server.
 
-Đừng nhầm “preflight đã được cache” với “GET response đã được cache”. Hai cache có mục tiêu và khóa khác nhau.
+Do not confuse "preflight was cached" with "GET response was cached." The two caches have different purposes and keys.
 
-## 11. Ví dụ triển khai: middleware CORS động và Vary
+## 11. Implementation Example: Dynamic CORS Middleware and `Vary`
 
-Đoạn dưới đây là pseudocode theo phong cách Express, tập trung vào nguyên tắc. Tên helper và cách append header có thể cần điều chỉnh theo framework.
+Below is Express-style pseudocode focusing on the principles. Helper names and header-appending mechanics may need adjustment per framework.
 
 ```js
 const allowedOrigins = new Set([
@@ -619,7 +619,7 @@ function appendVary(res, fieldName) {
 function corsForApi(req, res, next) {
   const origin = req.headers.origin;
 
-  // Chính sách endpoint phụ thuộc Origin.
+  // Endpoint policy depends on Origin.
   appendVary(res, 'Origin');
 
   if (typeof origin === 'string' && allowedOrigins.has(origin)) {
@@ -631,60 +631,60 @@ function corsForApi(req, res, next) {
 }
 ```
 
-Trong hệ thống thật:
+In real systems:
 
-- Middleware phải chạy trước khi response được gửi, bao gồm các nhánh lỗi.
-- Không ghi đè Vary hiện có từ compression hoặc framework.
-- Không tạo nhiều ACAO header.
-- Nếu response chứa dữ liệu người dùng, đặt cache policy phù hợp như private, no-store.
-- Chỉ bật credentials nếu ứng dụng thực sự cần và cookie policy được thiết kế tương ứng.
-- Xử lý preflight OPTIONS theo middleware/route phù hợp; không giả định chỉ middleware response thực tế là đủ.
+- Middleware must execute before responses are sent, including error branches.
+- Do not overwrite existing `Vary` values from compression or the framework.
+- Do not emit duplicate ACAO headers.
+- If the response contains user data, set an appropriate cache policy such as `private, no-store`.
+- Enable credentials only if the application genuinely needs them and the cookie policy is designed accordingly.
+- Handle `OPTIONS` preflight in appropriate middleware/routes; do not assume actual-response middleware alone suffices.
 
-### 11.1. Một lưu ý về Vary: *
+### 11.1. A Note on `Vary: *`
 
-Vary: * biểu thị response không thể được tái sử dụng theo phép so sánh request-header thông thường. Nếu response đã có Vary: *, không cần thêm Origin vào danh sách; * đã có ý nghĩa rộng hơn.
+`Vary: *` indicates the response cannot be reused via normal request-header matching. If a response already has `Vary: *`, there is no need to append `Origin` to the list; `*` already has a broader meaning.
 
-Tuy nhiên, không dùng Vary: * như cách sửa nhanh cho cấu hình cache CORS sai. Nó thường làm mất lợi ích cache và không thay thế Cache-Control, CORS allowlist hoặc kiểm soát dữ liệu cá nhân.
+However, do not use `Vary: *` as a quick fix for broken CORS cache configuration. It usually defeats caching benefits and does not replace `Cache-Control`, a CORS allowlist, or personal-data controls.
 
-## 12. Tình huống thực tế: CDN trả lỗi CORS ngẫu nhiên
+## 12. Real-World Scenario: CDN Returning Intermittent CORS Errors
 
-Giả sử một API dùng allowlist động và CDN ở trước server.
+Suppose an API uses a dynamic allowlist with a CDN in front of the server.
 
-Hiện tượng:
+Symptoms:
 
-- Frontend A đôi lúc đọc được dữ liệu.
-- Frontend B thỉnh thoảng gặp lỗi CORS.
-- Lỗi thay đổi theo thời điểm hoặc edge node.
-- API origin server luôn trả đúng ACAO khi kiểm tra trực tiếp.
+- Frontend A can occasionally read data.
+- Frontend B intermittently encounters CORS errors.
+- Failures vary by time or edge node.
+- The API origin server always returns the right ACAO when tested directly.
 
-Một nguyên nhân có thể là CDN cache response theo URL mà không tách Origin.
+One possible cause is the CDN caching responses by URL without separating `Origin`.
 
-### Quy trình điều tra
+### Investigation Procedure
 
-1. Mở DevTools Network và ghi lại request Origin, response ACAO, Vary, Age, Via và header cache của CDN.
-2. Gọi cùng URL lần lượt từ origin A và B.
-3. So sánh response khi cache cold và cache hit.
-4. Kiểm tra cấu hình CDN có tôn trọng Vary: Origin hay không.
-5. Kiểm tra có rule cache key tùy chỉnh hoặc response header transform bỏ Vary/ACAO không.
-6. Thêm hoặc sửa Vary: Origin ở origin response nếu response thay đổi theo Origin.
-7. Cấu hình CDN cache key phù hợp với Origin nếu nền tảng yêu cầu cấu hình tường minh.
-8. Purge các response variants cũ sau khi thay đổi chính sách cache.
-9. Kiểm thử lại từ tất cả origin được allowlist và một origin không được phép.
+1. Open DevTools Network and record request `Origin`, response ACAO, `Vary`, `Age`, `Via`, and CDN cache headers.
+2. Call the same URL sequentially from origin A and B.
+3. Compare responses on cache cold vs cache hit.
+4. Check whether the CDN configuration respects `Vary: Origin`.
+5. Check for custom cache-key rules or response header transforms stripping `Vary`/ACAO.
+6. Add or fix `Vary: Origin` on the origin response if the response varies by `Origin`.
+7. Configure CDN cache keys to include `Origin` if the platform requires explicit configuration.
+8. Purge stale response variants after updating the cache policy.
+9. Re-test from all allowlisted origins and one disallowed origin.
 
-### Ví dụ so sánh
+### Comparison Example
 
-| Lượt gọi | Origin request | ACAO nhận được | Kết quả browser |
+| Call | Request Origin | Received ACAO | Browser Outcome |
 |---|---|---|---|
-| 1 | app-a.example | app-a.example | Đọc được |
-| 2, cache dùng sai variant | app-b.example | app-a.example | Bị CORS chặn |
-| 3, cache key đúng | app-b.example | app-b.example | Đọc được |
-| 4 | unknown.example | Không có ACAO | Không được đọc |
+| 1 | app-a.example | app-a.example | Readable |
+| 2, cache serves wrong variant | app-b.example | app-a.example | Blocked by CORS |
+| 3, proper cache key | app-b.example | app-b.example | Readable |
+| 4 | unknown.example | No ACAO | Unreadable |
 
-Đây là ví dụ về **lỗi lựa chọn variant**. Không nên mặc định mọi lỗi CORS ngẫu nhiên đều do Vary: còn có thể do proxy, header trùng, redirect, credentials, cache trình duyệt hoặc cấu hình CDN khác.
+This is an example of a **variant selection bug**. Never assume every intermittent CORS error is caused by `Vary`: it can also stem from proxies, duplicate headers, redirects, credentials, browser caches, or other CDN settings.
 
-## 13. Thực hành A — Quan sát Vary Origin bằng hai frontend
+## 13. Hands-On A — Observing `Vary: Origin` with Two Frontends
 
-Thực hiện trên hai origin demo bạn kiểm soát:
+Perform this across two demo origins you control:
 
 ```text
 Frontend A: http://localhost:3000
@@ -692,51 +692,51 @@ Frontend B: http://localhost:3001
 API:        http://localhost:4000
 ```
 
-Ba URL này có cùng host nhưng khác port, do đó khác origin.
+These three URLs share a host but differ in port, making them distinct origins.
 
-### Chuẩn bị API
+### Preparing the API
 
-Tạo endpoint /catalog trả JSON và chọn ACAO theo allowlist:
+Create a `/catalog` endpoint returning JSON and selecting ACAO from an allowlist:
 
-- Origin A được phép: trả ACAO là Origin A.
-- Origin B được phép: trả ACAO là Origin B.
-- Origin khác: không trả ACAO.
-- Mọi response có Vary: Origin.
+- Allowed Origin A: return ACAO as Origin A.
+- Allowed Origin B: return ACAO as Origin B.
+- Other origins: omit ACAO.
+- All responses include `Vary: Origin`.
 
-### Các bước
+### Steps
 
-1. Mở frontend A, bật DevTools Network, gọi /catalog.
-2. Ghi lại Origin, Access-Control-Allow-Origin, Vary, status và body.
-3. Mở frontend B và gọi cùng endpoint.
-4. Kiểm tra ACAO thay đổi theo origin và Vary vẫn có Origin.
-5. Thử origin thứ ba không được phép và xác nhận không có ACAO.
-6. Nếu có CDN/cache thử nghiệm, chạy nhiều lượt và kiểm tra Age hoặc cache status.
+1. Open frontend A, open DevTools Network, and call `/catalog`.
+2. Record `Origin`, `Access-Control-Allow-Origin`, `Vary`, status, and body.
+3. Open frontend B and call the same endpoint.
+4. Verify ACAO changes by origin and `Vary` still contains `Origin`.
+5. Test a third disallowed origin and confirm ACAO is absent.
+6. If testing with a CDN/cache, run multiple calls and inspect `Age` or cache status.
 
-### Kết quả mong đợi
+### Expected Results
 
-- Origin A và B nhận response variant phù hợp.
-- Response có Vary: Origin.
-- Origin ngoài allowlist không được JavaScript đọc response.
-- Browser vẫn thực hiện CORS check dù không có preflight nếu request là simple.
+- Origin A and B receive matching response variants.
+- Responses contain `Vary: Origin`.
+- Origins outside the allowlist cannot read the response in JavaScript.
+- The browser still performs the CORS check even without preflight when the request is simple.
 
-## 14. Thực hành B — Thử nghiệm lỗi khi bỏ Vary
+## 14. Hands-On B — Testing Failure When Omitting `Vary`
 
-Chỉ làm trên cache demo của bạn.
+Perform this only on your demo cache.
 
-1. Tạm bỏ Vary: Origin trong response động.
-2. Xóa cache.
-3. Gọi API từ frontend A để cache lưu response ACAO của A.
-4. Gọi cùng URL từ frontend B qua cùng cache.
-5. Quan sát xem B có nhận response variant của A không.
-6. Khôi phục Vary: Origin, purge cache và thử lại.
+1. Temporarily omit `Vary: Origin` in the dynamic response.
+2. Clear the cache.
+3. Call the API from frontend A so the cache stores A's ACAO response.
+4. Call the same URL from frontend B through the same cache.
+5. Observe whether B receives A's response variant.
+6. Restore `Vary: Origin`, purge the cache, and test again.
 
-**Không phải mọi browser cache hoặc CDN đều có hành vi giống nhau khi Vary bị thiếu.** Kết quả phụ thuộc cấu hình cache key. Mục tiêu thí nghiệm là xác minh lớp cache cụ thể của hệ thống.
+**Not every browser cache or CDN behaves identically when `Vary` is missing.** Results depend on cache-key configuration. The experiment aims to verify your system's specific caching layer.
 
-## 15. Thực hành C — Phân biệt Vary và Cache-Control
+## 15. Hands-On C — Distinguishing `Vary` from `Cache-Control`
 
-Tạo hai endpoint demo:
+Create two demo endpoints:
 
-**Endpoint công khai:**
+**Public endpoint:**
 
 ```http
 Access-Control-Allow-Origin: https://app.example
@@ -744,7 +744,7 @@ Vary: Origin
 Cache-Control: public, max-age=300
 ```
 
-**Endpoint cá nhân hóa:**
+**Personalized endpoint:**
 
 ```http
 Access-Control-Allow-Origin: https://app.example
@@ -753,82 +753,82 @@ Vary: Origin
 Cache-Control: private, no-store
 ```
 
-Quan sát:
+Observations:
 
-- Endpoint công khai có thể được cache theo policy đã khai báo.
-- Endpoint cá nhân hóa không nên được shared cache tái sử dụng giữa người dùng.
-- Vary: Origin phân biệt origin; nó không phân biệt user A và user B khi cả hai có cùng Origin.
-- Cache-Control xác định khả năng lưu và tái sử dụng; nó không thay CORS allowlist.
+- The public endpoint can be cached according to the declared policy.
+- The personalized endpoint should not be reused across users by a shared cache.
+- `Vary: Origin` distinguishes origins; it does not distinguish user A from user B when both share the same Origin.
+- `Cache-Control` governs storage and reuse; it does not replace a CORS allowlist.
 
-## 16. Thực hành D — Kiểm tra response error và preflight
+## 16. Hands-On D — Inspecting Error Responses and Preflight
 
-1. Tạo endpoint demo trả 401 hoặc 403.
-2. Cho phép origin frontend bằng ACAO và thêm Vary.
-3. Gọi bằng Fetch để xem frontend có đọc được status/body lỗi không.
-4. Bỏ ACAO khỏi nhánh error handler rồi so sánh lỗi CORS.
-5. Tạo request PUT hoặc POST JSON để phát sinh preflight.
-6. Kiểm tra OPTIONS response và Access-Control-Max-Age.
-7. Phân biệt response preflight được browser cache với response API được HTTP cache lưu.
+1. Create a demo endpoint returning 401 or 403.
+2. Allow the frontend origin via ACAO and add `Vary`.
+3. Call via Fetch to verify whether the frontend can read the error status/body.
+4. Remove ACAO from the error-handler branch and compare the CORS error.
+5. Make a `PUT` or JSON `POST` request to trigger preflight.
+6. Inspect the `OPTIONS` response and `Access-Control-Max-Age`.
+7. Distinguish the preflight response cached by the browser from the API response stored by the HTTP cache.
 
-Không sử dụng thông tin phiên thật hoặc endpoint nghiệp vụ thật trong bài lab.
+Never use real session info or production business endpoints in lab exercises.
 
-## 17. Bảng kiểm tra trước khi triển khai
+## 17. Pre-Deployment Checklist
 
-| Hạng mục | Câu hỏi | Kỳ vọng |
+| Item | Question | Expectation |
 |---|---|---|
-| CORS allowlist | Có xác minh serialized origin đầy đủ? | So khớp chính xác scheme/host/port |
-| ACAO | Có một giá trị hợp lệ cho response? | Một origin được phép hoặc wildcard cho dữ liệu công khai |
-| Vary | ACAO có thay đổi theo Origin không? | Có Vary: Origin nếu response phụ thuộc Origin |
-| Vary merge | Response đã có Accept-Encoding hoặc field khác? | Giữ các field hiện có |
-| Origin không hợp lệ | Có phản chiếu tùy tiện? | Không thêm ACAO cho nguồn không được phép |
-| Origin null | Có được allow vô điều kiện? | Không |
-| Credentials | Có dùng wildcard với credentials? | Không; dùng origin cụ thể và ACAC true khi cần |
-| Dữ liệu cá nhân | Shared cache có thể lưu không? | private/no-store theo độ nhạy cảm |
-| CDN | Có tôn trọng Vary/cache key? | Kiểm thử edge và cache hit |
-| Error response | Nhánh 401/403/500 có CORS header phù hợp? | Nhất quán theo chính sách |
-| Preflight | Có nhầm Access-Control-Max-Age với HTTP cache? | Phân biệt hai cache |
-| Server authorization | Có dựa vào Origin để cấp quyền? | Không; xác thực và phân quyền độc lập |
+| CORS allowlist | Is the full serialized origin verified? | Exact match on scheme/host/port |
+| ACAO | Is there a single valid value per response? | One allowed origin, or wildcard for public data |
+| Vary | Does ACAO vary by `Origin`? | `Vary: Origin` present if response depends on Origin |
+| Vary merge | Does response already have `Accept-Encoding` or other fields? | Preserve existing fields |
+| Invalid Origin | Is there arbitrary reflection? | Do not add ACAO for disallowed sources |
+| `null` origin | Is it unconditionally allowed? | No |
+| Credentials | Is wildcard combined with credentials? | No; use specific origin and ACAC `true` when needed |
+| Personal data | Can shared caches store it? | `private`/`no-store` per sensitivity |
+| CDN | Does it respect `Vary`/cache keys? | Test edge nodes and cache hits |
+| Error responses | Do 401/403/500 branches have matching CORS headers? | Consistent with policy |
+| Preflight | Is `Access-Control-Max-Age` confused with HTTP cache? | Distinguish the two caches |
+| Server authorization | Does it rely on `Origin` to grant permissions? | No; independent authentication and authorization |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1.** Vary là response header hay request header?  
-**Đáp án:** Vary là response header; giá trị của nó liệt kê request headers mà cache phải xét khi chọn response variant.
+**1.** Is `Vary` a response header or a request header?  
+**Answer:** `Vary` is a response header; its value lists request headers that caches must inspect when selecting a response variant.
 
-**2.** Khi server phản chiếu Origin từ allowlist, vì sao cần Vary: Origin?  
-**Đáp án:** Vì ACAO thay đổi theo Origin request; cache cần tách các response variants.
+**2.** When a server reflects an `Origin` from an allowlist, why is `Vary: Origin` needed?  
+**Answer:** Because ACAO varies with the request's `Origin`; caches need to separate response variants.
 
-**3.** Nếu endpoint luôn trả ACAO wildcard cho tài nguyên công khai, có cần Vary: Origin không?  
-**Đáp án:** Thường không, vì response không phụ thuộc Origin.
+**3.** If an endpoint always returns wildcard ACAO for public resources, is `Vary: Origin` needed?  
+**Answer:** Usually no, because the response does not depend on `Origin`.
 
-**4.** Nếu endpoint luôn trả một ACAO cố định cho mọi request thì sao?  
-**Đáp án:** Vary Origin không bắt buộc chỉ vì CORS, do ACAO không thay đổi theo request Origin. Browser vẫn chỉ cho origin khớp đọc response.
+**4.** What if an endpoint always returns one fixed ACAO for every request?  
+**Answer:** `Vary: Origin` is not mandatory solely for CORS, since ACAO does not change with request `Origin`. The browser still only lets the matching origin read the response.
 
-**5.** Vary: Origin có cấp quyền cho một origin không được allowlist không?  
-**Đáp án:** Không. Vary chỉ điều khiển lựa chọn cache variant; ACAO và browser CORS check mới quyết định quyền đọc.
+**5.** Does `Vary: Origin` grant permission to a non-allowlisted origin?  
+**Answer:** No. `Vary` only controls cache variant selection; ACAO and the browser CORS check decide read permission.
 
-**6.** Vary: Origin có phân biệt hai người dùng cùng gọi từ một frontend origin không?  
-**Đáp án:** Không. Cả hai có cùng Origin. Response cá nhân hóa cần cache policy riêng như private/no-store.
+**6.** Does `Vary: Origin` distinguish two users calling from the same frontend origin?  
+**Answer:** No. Both share the same `Origin`. Personalized responses need dedicated cache policies such as `private`/`no-store`.
 
-**7.** Vì sao cần giữ Vary: Accept-Encoding khi thêm Vary: Origin?  
-**Đáp án:** Vì cache còn phải phân biệt response nén và không nén; ghi đè Vary có thể làm sai variant nội dung.
+**7.** Why must `Vary: Accept-Encoding` be preserved when adding `Vary: Origin`?  
+**Answer:** Because caches also need to distinguish compressed and uncompressed responses; overwriting `Vary` can serve the wrong content variant.
 
-**8.** Nếu cache bỏ qua Vary, điều gì có thể xảy ra?  
-**Đáp án:** Có thể trả sai ACAO variant, dẫn đến lỗi CORS ngẫu nhiên; nếu các chiều dữ liệu cá nhân khác cũng bị cache sai, có thể phát sinh rủi ro rò rỉ nghiêm trọng.
+**8.** What can happen if a cache ignores `Vary`?  
+**Answer:** It can return the wrong ACAO variant, causing intermittent CORS errors; if other personal data dimensions are also mis-cached, serious leakage risks can arise.
 
-**9.** Access-Control-Max-Age có thay Vary Origin không?  
-**Đáp án:** Không. Nó điều khiển cache kết quả preflight của browser; Vary liên quan lựa chọn HTTP response variant.
+**9.** Does `Access-Control-Max-Age` replace `Vary: Origin`?  
+**Answer:** No. It governs the browser's preflight cache; `Vary` pertains to HTTP response variant selection.
 
-**10.** Có nên phản chiếu Origin null cho credentials API không?  
-**Đáp án:** Không. Null có thể đại diện nhiều opaque origins khác nhau và không xác định một đối tác đáng tin.
+**10.** Should `Origin: null` be reflected for credentialed APIs?  
+**Answer:** No. `null` can represent many different opaque origins and does not identify a trusted partner.
 
-**11.** CORS allowlist có thay authentication/authorization không?  
-**Đáp án:** Không. Client ngoài browser không bị CORS enforcement của browser; server vẫn phải xác thực và phân quyền.
+**11.** Does a CORS allowlist replace authentication/authorization?  
+**Answer:** No. Non-browser clients are not bound by browser CORS enforcement; the server must still authenticate and authorize.
 
-**12.** Response 401 có cần CORS headers không?  
-**Đáp án:** Nếu frontend được phép đọc status/body lỗi, nhánh 401 cũng cần CORS headers phù hợp và Vary nhất quán nếu response phụ thuộc Origin.
+**12.** Do 401 responses need CORS headers?  
+**Answer:** If the frontend is allowed to read error status/bodies, the 401 branch also needs matching CORS headers and consistent `Vary` when the response depends on `Origin`.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Vary: Origin kết nối chính sách CORS động với HTTP caching.** Khi server chọn Access-Control-Allow-Origin dựa trên Origin request, response cần khai báo Vary: Origin để cache phân biệt các biến thể. Nếu ACAO cố định hoặc wildcard cho dữ liệu công khai và không phụ thuộc Origin, Vary Origin thường không cần thiết.
+**`Vary: Origin` connects dynamic CORS policies with HTTP caching.** When a server chooses `Access-Control-Allow-Origin` based on the request's `Origin`, the response must declare `Vary: Origin` so caches separate variants. If ACAO is static or a wildcard for public data and does not depend on `Origin`, `Vary: Origin` is generally unnecessary.
 
-Vary không cấp quyền CORS, không xác thực người dùng và không bảo vệ dữ liệu cá nhân. Hãy kết hợp allowlist origin chính xác, giữ các Vary hiện có, cấu hình CDN đúng, dùng Cache-Control: private, no-store cho response nhạy cảm khi phù hợp, phân biệt preflight cache với HTTP cache và kiểm tra cả response thành công lẫn lỗi. Đây là cách tránh lỗi CORS do cache và bảo vệ dữ liệu khi nhiều ứng dụng cùng dùng một API.
+`Vary` does not grant CORS permission, authenticate users, or protect personal data. Combine an exact origin allowlist, preserve existing `Vary` fields, configure CDNs properly, use `Cache-Control: private, no-store` for sensitive responses where appropriate, distinguish preflight caches from HTTP caches, and verify both success and error responses. This is how you prevent cache-induced CORS errors and protect data when multiple applications share an API.

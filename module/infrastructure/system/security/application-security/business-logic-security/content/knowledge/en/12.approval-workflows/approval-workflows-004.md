@@ -1,41 +1,41 @@
-# Approval decision recording — Ghi nhận quyết định phê duyệt
+# Approval decision recording
 
-## 1. Ghi một quyết định khác với đặt trạng thái “đã duyệt”
+## 1. Recording a decision differs from setting an "approved" flag
 
-**Approval decision recording** là việc lưu bền vững một quyết định nghiệp vụ của người hoặc chủ thể có thẩm quyền, gắn với đúng đối tượng, nội dung được xem xét, vòng phê duyệt và chính sách áp dụng.
+**Approval decision recording** is the durable persistence of a business decision made by an authorized person or principal, bound to the exact object, reviewed content, approval round, and applicable policy.
 
-Một trường `approved = true` không trả lời được những câu hỏi quan trọng: ai đã duyệt, đã duyệt phiên bản nào, người đó có quyền tại thời điểm quyết định không, cần bao nhiêu người độc lập và một request gửi lại có bị tính thêm phiếu hay không.
+A boolean `approved = true` field fails to answer critical questions: who approved, which version they approved, whether they held authority at decision time, how many independent people were required, and whether a retried request counted as an extra vote.
 
-Trong chương **Approval Workflows** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, ghi nhận quyết định là một phần của bảo vệ quy tắc nghiệp vụ trước việc bỏ qua phê duyệt, sửa giá sau khi được duyệt, thao tác sai quyền và gửi yêu cầu trùng. Bản ghi chỉ đáng tin khi đi cùng kiểm tra quyền trên đối tượng, state machine, transaction và idempotency.
+In the **Approval Workflows** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, decision recording helps protect business rules against approval bypass, post-approval price tampering, unauthorized actions, and duplicate requests. Records are only trustworthy when paired with object-level authorization, state machines, transactions, and idempotency.
 
-Ví dụ xuyên suốt:
+Running example throughout this lesson:
 
-- Một đề nghị mua hàng có nội dung phiên bản 14, tổng tiền do server xác định là 250.000.000 VND.
-- Một vòng phê duyệt được mở cho đúng phiên bản đó, với snapshot và policy version được chốt tại server.
-- Policy ví dụ chỉ định đúng hai người duyệt độc lập; cả hai phải chọn `APPROVE` thì vòng mới hoàn tất thành công.
-- Người tạo đề nghị không được là người duyệt. Trong mô hình chính của bài, chưa cho phép ủy quyền quyết định.
-- Một `REJECT` hợp lệ được nhận khi vòng còn `PENDING` sẽ đóng vòng thành `REJECTED`.
-- Mỗi người chỉ có một quyết định trong một vòng. Retry không tạo thêm quyết định.
-- Nội dung quan trọng thay đổi thì vòng cũ không còn dùng để phê duyệt nội dung mới.
+- A purchase request has content version 14 and a server-determined total of 250,000,000 VND.
+- An approval round is opened for that exact version, with snapshot and policy version locked on the server.
+- The example policy designates two independent reviewers; both must choose `APPROVE` for the round to complete successfully.
+- The request creator cannot be a reviewer. In the primary model of this lesson, decision delegation is not yet permitted.
+- One valid `REJECT` received while the round is `PENDING` closes the round as `REJECTED`.
+- Each person has at most one decision per round. Retries do not create additional decisions.
+- If material content changes, the old round can no longer be used to approve the new content.
 
-Sau quyết định đầu tiên, hệ thống có thể đã lưu thành công một phiếu `APPROVE` nhưng đề nghị vẫn chưa được duyệt. Phải phân biệt **quyết định cá nhân đã được ghi nhận** với **điều kiện hoàn tất vòng đã đạt**.
+After the first decision, the system may have successfully stored one `APPROVE` vote while the request remains unapproved. One must distinguish **an individual decision recorded** from **round completion criteria satisfied**.
 
-## 2. Phân biệt các loại sự kiện và kết quả
+## 2. Distinguishing event types and outcomes
 
-| Khái niệm | Ví dụ | Ý nghĩa |
-| --- | --- | --- |
-| Yêu cầu quyết định | Client gửi `choice = APPROVE` | Ý định chưa được server chấp nhận |
-| Quyết định được chấp nhận | Một reviewer hợp lệ chọn `REJECT` | Một sự thật nghiệp vụ cần được lưu |
-| Request bị từ chối | Người ngoài nhóm duyệt gọi API | Không phải một phiếu `REJECT` của vòng |
-| Kết quả vòng phê duyệt | Hai reviewer đã `APPROVE` | Policy tổng hợp quyết định thành `APPROVED` |
-| Cho phép thực thi bước tiếp theo | Đề nghị đủ điều kiện chuyển sang đặt hàng | Còn phải gắn với đúng dữ liệu và kiểm tra ở đường thực thi |
-| Audit/technical log | API bị gọi sai quyền, lỗi database | Dấu vết hỗ trợ; không thay thế dữ liệu quyết định chuẩn |
+| Concept | Example | Meaning |
+|---|---|---|
+| Decision request | Client sends `choice = APPROVE` | Intent not yet accepted by the server |
+| Accepted decision | An eligible reviewer selects `REJECT` | A business fact that must be persisted |
+| Rejected request | Someone outside the review group calls the API | Not a `REJECT` vote of the round |
+| Approval round outcome | Both reviewers have selected `APPROVE` | Policy aggregates decisions into `APPROVED` |
+| Permission for next step | Request qualifies to proceed to ordering | Must still bind to exact data and be checked on execution paths |
+| Audit/technical log | API called without permission, database error | Supporting trace; does not replace authoritative decision data |
 
-Một lỗi thiết kế nguy hiểm là đưa cả request không có quyền vào bảng quyết định dưới dạng `REJECT`. Kẻ không được phép phê duyệt khi đó có thể làm vòng bị từ chối bằng cách gọi API.
+A dangerous design flaw is writing unauthorized requests into the decision table as `REJECT`. Someone barred from approving could then cause a round to be rejected merely by calling the API.
 
-Ngược lại, reviewer hợp lệ chọn `REJECT` là một quyết định nghiệp vụ đã được ghi thành công. Nó không phải lỗi xác thực hoặc lỗi hệ thống chỉ vì kết quả của đề nghị không như người tạo mong muốn.
+Conversely, an eligible reviewer choosing `REJECT` is a successfully recorded business decision. It is not an authentication error or system failure just because the request's outcome is not what the creator wanted.
 
-Ví dụ chuỗi diễn biến đúng:
+Example of a proper event sequence:
 
 ```mermaid
 sequenceDiagram
@@ -44,121 +44,121 @@ sequenceDiagram
     participant D as Database
     participant B as Reviewer B
     A->>S: APPROVE snapshot v14, key K1
-    S->>D: Lưu quyết định D1, vòng vẫn PENDING
-    S-->>A: D1 đã được ghi, vòng chưa hoàn tất
-    B->>S: APPROVE cùng snapshot, key K2
-    S->>D: Lưu D2, đủ điều kiện, vòng APPROVED
-    S-->>B: D2 đã được ghi, vòng đã hoàn tất
+    S->>D: Save decision D1, round stays PENDING
+    S-->>A: D1 recorded, round incomplete
+    B->>S: APPROVE same snapshot, key K2
+    S->>D: Save D2, criteria met, round APPROVED
+    S-->>B: D2 recorded, round completed
     A->>S: Retry K1
-    S-->>A: Trả receipt D1; không tạo quyết định D3
+    S-->>A: Return D1 receipt; do not create decision D3
 ```
 
-Receipt của D1 có thể mô tả trạng thái vòng **ngay sau D1** là `PENDING`, dù hiện tại vòng đã `APPROVED`. Đặt tên trường rõ như `round_state_after_decision`, không gọi đó là trạng thái hiện tại. Muốn biết trạng thái mới nhất, truy vấn tài nguyên vòng theo quyền truy cập hiện tại.
+D1's receipt can describe the round state **immediately after D1** as `PENDING`, even if the round is currently `APPROVED`. Name the field clearly, such as `round_state_after_decision`, rather than calling it the current state. To know the latest state, query the round resource under current read permissions.
 
-## 3. Quyết định phải gắn với đúng nội dung được duyệt
+## 3. Decisions must bind to the exact approved content
 
-### 3.1. Chỉ có document ID là chưa đủ
+### 3.1. A document ID alone is insufficient
 
-Nếu chỉ lưu `document_id`, một người có thể duyệt tổng tiền 250 triệu, sau đó giá hoặc người nhận được sửa trước lúc thực thi. Hệ thống vẫn thấy “đơn đã duyệt” nhưng nội dung thực thi không còn là nội dung đã được xem xét.
+If only `document_id` is stored, someone could approve a 250 million total, and then price or payee could be edited before execution. The system still sees "order approved", yet executed content is no longer what was reviewed.
 
-Mỗi vòng cần chốt các liên kết:
+Each round must lock down these bindings:
 
 ```text
 tenant + document_id + document_content_version
     + snapshot_id/hash + policy_version + round_id
 ```
 
-- `tenant` xác định phạm vi tổ chức sở hữu dữ liệu.
-- `document_content_version` thay đổi khi nội dung có ý nghĩa phê duyệt thay đổi.
-- Snapshot lưu những dữ kiện cần để hiểu quyết định trong tương lai.
-- `policy_version` xác định quy tắc đã dùng để mở và xử lý vòng.
-- `round_id` phân biệt các lần gửi duyệt của cùng tài liệu.
+- `tenant` identifies the organizational scope owning the data.
+- `document_content_version` increments when approval-material content changes.
+- Snapshot stores facts needed to interpret the decision in the future.
+- `policy_version` identifies the rules used to open and process the round.
+- `round_id` distinguishes submission rounds of the same document.
 
-Các giá trị này đến từ server. Client có thể gửi version/hash mà giao diện đã hiển thị để server phát hiện bản xem đã cũ; client không có quyền tự định nghĩa nội dung hoặc chính sách có thẩm quyền.
+These values originate from the server. Clients may send the version/hash displayed by the UI so the server can detect stale views; clients have no authority to define authoritative content or policy.
 
-### 3.2. Snapshot cần đủ nội dung và có định dạng xác định
+### 3.2. Snapshots require sufficient content and deterministic formatting
 
-Với đề nghị mua hàng, snapshot có thể gồm danh sách mặt hàng, số lượng, đơn giá, thuế/phí, tiền tệ, tổng tiền, nhà cung cấp và các điều kiện quan trọng khác. Chọn trường theo invariant của nghiệp vụ, không chỉ theo những trường đang hiện trên một màn hình.
+For a purchase request, a snapshot may include line items, quantities, unit prices, taxes/fees, currency, total amount, supplier, and other critical terms. Choose fields by business invariants, not merely those currently shown on one screen.
 
-Nếu dùng hash, server cần quy định rõ byte dữ liệu được băm:
+If using hashes, the server must specify the exact bytes hashed:
 
-1. Có version của schema snapshot.
-2. Quy định tên trường, thứ tự hoặc phương thức serialize chuẩn.
-3. Thống nhất biểu diễn tiền, số thập phân, timestamp và giá trị rỗng.
-4. Lưu snapshot thực tế hoặc tham chiếu bất biến có thể truy xuất; chỉ giữ hash sẽ không giúp đọc lại nội dung khi bản gốc đã mất.
-5. Băm dữ liệu do server tạo, không lưu hash do client gửi như bằng chứng duy nhất.
+1. Include a snapshot schema version.
+2. Specify field names, ordering, or canonical serialization format.
+3. Standardize representation of monetary values, decimals, timestamps, and nulls.
+4. Persist the actual snapshot or an immutable retrievable reference; keeping only a hash prevents reading content once the original is lost.
+5. Hash server-generated data; never store a client-sent hash as sole evidence.
 
-Hash hỗ trợ kiểm tra tính khớp của nội dung. Nó không tự chứng minh người dùng đã đọc mọi dòng, cũng không thay thế phân quyền hoặc kiểm soát chống sửa dữ liệu tại nơi lưu.
+Hashing helps verify content match. It does not prove a user read every line, nor replace authorization or storage tamper controls.
 
-### 3.3. Tách version nội dung và version kỹ thuật khi cần
+### 3.3. Separating content version and technical version when needed
 
-Ví dụ sử dụng hai ý nghĩa riêng:
+Example using two distinct meanings:
 
-- `content_version` của tài liệu tăng khi giá hoặc dữ liệu ảnh hưởng quyết định thay đổi.
-- `version` của vòng tăng khi vòng nhận quyết định hoặc đổi trạng thái.
+- Document `content_version` increments when price or decision-affecting data changes.
+- Round `version` increments when the round receives a decision or changes state.
 
-Một phiếu mới làm version vòng tăng nhưng không biến nội dung v14 thành v15. Việc cập nhật trạng thái kỹ thuật của tài liệu cũng có thể có `row_version` riêng. Phải định nghĩa rõ để không vô tình làm mọi quyết định vừa lưu trở thành lỗi thời vì chính thao tác ghi trạng thái phê duyệt.
+A new vote bumps the round version without turning content v14 into v15. Updating the document's technical approval state may also have its own `row_version`. Define these clearly so recording an approval state does not accidentally mark recently saved decisions as stale.
 
-Nếu tài liệu bị sửa nội dung trong lúc đang duyệt, đường chỉnh sửa phải khóa/kiểm tra dữ liệu liên quan và đánh dấu vòng cũ `SUPERSEDED` hoặc vô hiệu hóa nó theo policy. Không đổi snapshot của vòng đang tồn tại rồi giữ nguyên các phiếu cũ.
+If a document's content is edited while under review, the edit path must lock/check related data and mark the old round `SUPERSEDED` or invalidate it per policy. Never mutate an existing round's snapshot while retaining old votes.
 
-Nguyên tắc gắn ủy quyền với dữ liệu và kiểm tra tại bước thực thi giúp chống tình huống dữ liệu bị thay giữa lúc xem xét và sử dụng. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
+Binding authorization to data and verifying it at execution time prevents scenarios where data changes between review and use. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html).
 
-## 4. Danh tính và quy tắc tính phiếu
+## 4. Identity and vote-counting rules
 
-### 4.1. Ai thực hiện và ai được tính là reviewer?
+### 4.1. Who acts and who counts as a reviewer?
 
-Ít nhất cần phân biệt:
+At minimum, distinguish:
 
-| Thông tin | Nguồn có thẩm quyền |
-| --- | --- |
-| Tài khoản đang thực hiện | Ngữ cảnh xác thực đã kiểm chứng |
-| Danh tính reviewer chuẩn hóa | Directory hoặc cơ chế ánh xạ danh tính do hệ thống kiểm soát |
-| Phân công trong vòng | Assignment do server tạo theo policy |
-| Quyền hiện tại trên đối tượng | Kiểm tra tenant, vai trò, quan hệ đối tượng và điều kiện liên quan |
-| Dữ liệu đã được xem xét | Snapshot/version đã chốt tại server |
+| Information | Authoritative source |
+|---|---|
+| Acting account | Verified authentication context |
+| Canonical reviewer identity | System-controlled directory or identity mapping mechanism |
+| Round assignment | Server-generated assignment per policy |
+| Current object permission | Checks on tenant, role, object links, and related conditions |
+| Reviewed data | Server-locked snapshot/version |
 
-`actor_account_id` và `reviewer_principal_id` không nhất thiết giống nhau. Một người có thể có nhiều tài khoản; dùng số tài khoản khác nhau làm số người độc lập có thể phá quy tắc hai người duyệt.
+`actor_account_id` and `reviewer_principal_id` are not necessarily identical. One person may hold multiple accounts; counting distinct accounts as distinct people can break the two-approver rule.
 
-Trong mô hình ví dụ, hệ thống có cơ chế nhận diện reviewer chuẩn hóa đáng tin cậy. Nếu không có cơ chế đó, unique constraint theo một UUID tài khoản chỉ chứng minh tài khoản khác nhau, không chứng minh hai con người độc lập.
+In the example model, the system has a reliable mechanism resolving canonical reviewer identities. Without one, a unique constraint on an account UUID proves only distinct accounts, not two independent people.
 
-### 4.2. Các invariant cần thực thi
+### 4.2. Invariants to enforce
 
 ```text
-Một quyết định được commit
-    => vòng đang nhận quyết định
-    AND reviewer được phân công và còn đủ quyền
-    AND reviewer không phải người tạo
-    AND nội dung/version khớp vòng
-    AND thời điểm quyết định còn hợp lệ theo policy.
+A committed decision
+    => round is accepting decisions
+    AND reviewer is assigned and remains authorized
+    AND reviewer is not the creator
+    AND content/version matches the round
+    AND decision timestamp remains valid per policy.
 
-Trong một vòng của mô hình này:
-    mỗi reviewer chuẩn hóa có tối đa một quyết định.
+Within one round of this model:
+    each canonical reviewer has at most one decision.
 
-Vòng APPROVED
-    => cả hai reviewer đã có APPROVE hợp lệ
-    AND không có REJECT đã được chấp nhận.
+Round APPROVED
+    => both reviewers have valid APPROVE decisions
+    AND no accepted REJECT exists.
 ```
 
-Hai vai trò trên cùng một người không tạo thành hai phiếu. `COUNT(*)` chỉ có ý nghĩa sau khi dữ liệu đầu vào đã được bảo vệ bằng assignment, uniqueness và kiểm tra điều kiện.
+Two roles held by the same person do not produce two votes. `COUNT(*)` is only meaningful after input data is protected by assignments, uniqueness, and eligibility checks.
 
-Trong policy ví dụ có đúng hai reviewer được chỉ định. Vòng đóng ngay khi đủ cả hai phiếu thuận hoặc có một phiếu từ chối. Quyết định gửi tới sau khi vòng đã đóng không được thêm vào vòng như một phiếu mới.
+In the example policy, exactly two reviewers are designated. The round closes immediately upon receiving both approvals or one rejection. Decisions arriving after round closure must not be added to the round as new votes.
 
-### 4.3. Nếu mở rộng sang ủy quyền
+### 4.3. If extending to delegation
 
-Mô hình chính chưa cho phép delegate. Khi bổ sung, không chỉ thay actor hiển thị bằng tên người được đại diện. Cần lưu người thực hiện thật, người/chỗ phê duyệt được đại diện, grant ủy quyền, phạm vi, thời hạn và căn cứ kiểm tra.
+The primary model does not yet allow delegates. When adding delegation, do not simply replace the displayed actor with the represented person's name. Store the actual actor, the represented person/slot, the delegation grant, scope, validity period, and verification basis.
 
-Thường phải bảo vệ cả hai điều kiện khác nhau:
+Two distinct conditions usually require protection:
 
-- Một vị trí phê duyệt không được người gốc và delegate cùng sử dụng thành hai phiếu.
-- Một người thực hiện thật không được chiếm nhiều vị trí rồi tự tạo đủ số người độc lập.
+- One approval slot cannot be used by both the principal and the delegate to produce two votes.
+- One actual actor cannot fill multiple slots to self-satisfy independent reviewer counts.
 
-Có thể cần uniqueness theo cả `approval_slot_id` và reviewer thực hiện chuẩn hóa, kèm policy xử lý đại diện. Schema đơn giản ở phần sau không tự đáp ứng toàn bộ bài toán ủy quyền này.
+Uniqueness may be needed on both `approval_slot_id` and canonical acting reviewer, alongside delegation policies. The simple schema below does not by itself satisfy full delegation requirements.
 
-## 5. Hợp đồng API và bản ghi quyết định
+## 5. API contract and decision records
 
-### 5.1. Request chỉ thể hiện ý định
+### 5.1. Requests express intent only
 
-Ví dụ API:
+API example:
 
 ```http
 POST /purchase-requests/{documentId}/approval-rounds/{roundId}/decisions
@@ -170,17 +170,17 @@ Content-Type: application/json
   "expected_content_version": 14,
   "reviewed_snapshot_hash": "6f8c4d2a9b0e7315c6d4a8205f7b91e3a2c8d6407e1f5b93c0a6d28419e7f035",
   "reason_code": "REQUIREMENTS_SATISFIED",
-  "comment": "Đã đối chiếu nội dung đề nghị."
+  "comment": "Reviewed request content."
 }
 ```
 
-Hash trên là giá trị minh họa. Server phải tính và đối chiếu với snapshot đã lưu của đúng vòng.
+The hash above is illustrative. The server must compare against the stored snapshot of that exact round.
 
-Request không được cấp quyền bằng những trường như `actor_id`, `is_admin`, `required_approvals`, `approved_count`, `round_state` hoặc `policy_version` do client tự gửi. Dùng DTO với tập trường cho phép; không bind trực tiếp request vào entity quyết định/vòng.
+Requests must never grant authority via client-supplied fields such as `actor_id`, `is_admin`, `required_approvals`, `approved_count`, `round_state`, or `policy_version`. Use a DTO with permitted fields; never bind requests directly to decision/round entities.
 
-`reason_code` là mã nghiệp vụ có kiểm tra. Với `REJECT`, policy có thể bắt buộc lý do phù hợp. Comment tự do là dữ liệu bổ sung được giới hạn độ dài, không thay thế mã quyết định hoặc kết quả kiểm tra quyền.
+`reason_code` is a validated business code. For `REJECT`, policy may mandate an appropriate reason. Free-text comments are length-limited supplementary data, not a replacement for decision codes or authorization checks.
 
-### 5.2. Nội dung một receipt có cấu trúc
+### 5.2. Contents of a structured receipt
 
 ```json
 {
@@ -199,13 +199,13 @@ Request không được cấp quyền bằng những trường như `actor_id`, 
 }
 ```
 
-Đây là receipt của quyết định đầu tiên, không phải thông báo toàn bộ đề nghị đã được duyệt. Payload trả ra ngoài có thể giảm các trường danh tính tùy quyền đọc; bản ghi chuẩn phía server vẫn cần đủ liên kết để điều tra.
+This is a receipt for the first decision, not notice that the whole request is approved. Outbound payloads may redact identity fields depending on read permissions; the authoritative server-side record still needs complete links for investigation.
 
-Thông tin xác thực bổ sung, nếu policy yêu cầu, nên được lưu dưới dạng tham chiếu bằng chứng và metadata đã xác minh, ví dụ phương thức xác nhận, thời điểm và challenge ID nội bộ. Không lưu OTP, mật khẩu, bearer token hoặc toàn bộ header xác thực.
+Step-up authentication details, if required by policy, should be stored as evidence references and verified metadata, such as confirmation method, timestamp, and internal challenge ID. Never store OTPs, passwords, bearer tokens, or full auth headers.
 
-## 6. Schema quan hệ minh họa
+## 6. Illustrative relational schema
 
-Schema PostgreSQL dưới đây tập trung vào vòng, phân công và quyết định. Bảng tài liệu và kho snapshot là thành phần nghiệp vụ riêng; backend phải kiểm tra liên kết và version với các thành phần đó khi mở vòng, ghi quyết định và thực thi.
+The PostgreSQL schema below focuses on rounds, assignments, and decisions. Document tables and snapshot stores are separate business components; the backend must verify bindings and versions with those components when opening rounds, recording decisions, and executing.
 
 ```sql
 CREATE TABLE approval_round (
@@ -264,53 +264,53 @@ CREATE TABLE approval_decision (
 );
 ```
 
-Các ràng buộc phục vụ những việc khác nhau:
+These constraints serve distinct purposes:
 
-- Composite foreign key có tenant ngăn decision tham chiếu assignment thuộc tenant khác qua một ID rời rạc.
-- Unique theo vòng và reviewer chặn tính hai phiếu cho cùng danh tính chuẩn hóa, kể cả client đổi idempotency key.
-- Unique theo command ID hỗ trợ nhận diện một thao tác logic, nhưng không thay thế kho idempotency chứa fingerprint và kết quả.
-- `CHECK` giới hạn tập lựa chọn và hình dạng dữ liệu; nó không kiểm tra đủ tất cả quy tắc liên hàng như số reviewer phù hợp hoặc người tạo không nằm trong danh sách.
+- Composite foreign keys including tenant prevent a decision from referencing an assignment in another tenant via a standalone ID.
+- Uniqueness on round and reviewer prevents counting two votes for the same canonical identity even if the client swaps idempotency keys.
+- Uniqueness on command ID helps identify a logical operation, but does not replace an idempotency store holding fingerprints and results.
+- `CHECK` restricts choice sets and data shapes; it does not enforce all cross-row rules such as matching reviewer counts or excluding the creator from the list.
 
-PostgreSQL hỗ trợ unique constraint trên nhiều cột và foreign key tham chiếu nhóm cột có ràng buộc khóa phù hợp. Dùng các constraint này để cơ sở dữ liệu cùng bảo vệ invariant thay vì chỉ dựa vào kiểm tra trước khi insert. [Tài liệu PostgreSQL về constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
+PostgreSQL supports multi-column unique constraints and foreign keys referencing column groups with matching key constraints. Use these constraints so the database co-enforces invariants rather than relying solely on pre-insert checks. [PostgreSQL Documentation on Constraints](https://www.postgresql.org/docs/current/ddl-constraints.html).
 
-Đường mở vòng trong ví dụ phải tạo đúng hai assignment khác người tạo, đặt `required_approvals = 2` và bảo vệ các binding nội dung/policy khỏi sửa tùy ý. Assignment của vòng đã mở không được âm thầm thay đổi; nếu cần phân công lại, phải có policy và dấu vết riêng hoặc tạo vòng mới.
+The round-opening path in this example must create exactly two assignments distinct from the creator, set `required_approvals = 2`, and protect content/policy bindings from arbitrary edits. Assignments of an open round must not silently change; if reassignment is needed, use a dedicated policy and trail or open a new round.
 
-Snapshot, version nội dung và policy nằm ở vòng nên decision không cần sao chép chúng vào nhiều cột có thể lệch nhau. Điều này chỉ an toàn khi các binding đó bất biến sau khi mở vòng. Khi phát hành receipt hoặc event, lấy thông tin từ decision và đúng vòng gắn với nó.
+Snapshot, content version, and policy sit on the round so decisions do not duplicate them across columns that could drift apart. This is only safe when those bindings are immutable once the round opens. When issuing receipts or events, read those details from the decision and its linked round.
 
-## 7. Ghi quyết định và tổng hợp kết quả trong transaction
+## 7. Recording decisions and tallying outcomes in a transaction
 
-### 7.1. Vì sao không chỉ insert rồi tăng counter?
+### 7.1. Why not simply insert and increment a counter?
 
-Đoạn logic sau thiếu nhiều điều kiện:
+This logic omits many safeguards:
 
 ```java
 decisionRepository.insert(request);
 roundRepository.incrementApprovedCount(request.roundId());
 ```
 
-Client có thể giả reviewer, request bị retry có thể tăng thêm phiếu, hai transaction có thể tổng hợp trên dữ liệu khác nhau, hoặc quyết định đã lưu nhưng cập nhật vòng thất bại. Nếu counter tách rời dữ liệu quyết định, việc đối soát cũng khó xác định nguồn nào đúng.
+Clients could spoof reviewers, retried requests could add extra votes, two transactions could tally inconsistent data, or a decision could save while updating the round fails. If a counter drifts from decision rows, reconciliation also struggles to tell which source is right.
 
-Với vòng nhỏ gồm hai reviewer, có thể dùng quyết định chuẩn làm nguồn sự thật và tổng hợp lại trong transaction giữ khóa vòng. Nếu cần counter để tối ưu, vẫn phải cập nhật nó nguyên tử, chỉ tăng cho insert mới hợp lệ và có cơ chế đối soát với nguồn chuẩn.
+For small rounds like two reviewers, canonical decisions can be the source of truth and re-tallied inside the transaction holding the round lock. If a counter is needed for optimization, still update it atomically, increment only for valid new inserts, and maintain reconciliation against canonical rows.
 
-### 7.2. Một thứ tự xử lý dễ kiểm chứng
+### 7.2. A verifiable processing order
 
-1. Khóa tài liệu theo tenant và ID, sau đó khóa đúng vòng thuộc tài liệu đó.
-2. Kiểm tra quyền hiện tại trên đối tượng trước khi trả kết quả nhạy cảm.
-3. Nhận/tra claim idempotency và xác minh fingerprint.
-4. Nếu thao tác đã hoàn tất, trả receipt đã lưu; không insert hay tổng hợp lại.
-5. Với thao tác mới, kiểm tra vòng còn `PENDING`, nội dung/hash khớp, reviewer được phân công, đủ quyền và không tự duyệt.
-6. Kiểm tra điều kiện thời gian và bằng chứng xác nhận mà policy yêu cầu.
-7. Insert decision bất biến, rồi tổng hợp các decision đã được chấp nhận của vòng.
-8. Cập nhật version/trạng thái vòng, trạng thái phê duyệt của tài liệu nếu vòng kết thúc, audit/outbox và kết quả idempotency.
-9. Commit rồi mới trả thông báo ghi nhận thành công.
+1. Lock the document by tenant and ID, then lock the exact round belonging to that document.
+2. Check current object-level permission before returning sensitive outcomes.
+3. Claim/lookup the idempotency record and verify fingerprint.
+4. If the operation already completed, return the stored receipt; do not insert or re-tally.
+5. For a new operation, verify the round is still `PENDING`, content/hash matches, and the reviewer is assigned, authorized, and not self-approving.
+6. Check timing conditions and confirmation evidence mandated by policy.
+7. Insert the immutable decision, then tally the round's accepted decisions.
+8. Update round version/state, document approval status if the round finished, audit/outbox, and idempotency result.
+9. Commit before returning success confirmation.
 
-Đường chỉnh sửa tài liệu, hủy vòng và ghi quyết định phải dùng giao thức khóa tương thích. Trong ví dụ, cùng tuân thứ tự **tài liệu → vòng** để tránh một bên khóa vòng rồi chờ tài liệu trong khi bên kia giữ tài liệu và chờ vòng.
+Document edit, round cancellation, and decision recording paths must use a compatible locking protocol. Here, all follow **document → round** order to avoid one path holding the round while waiting on the document while another holds the document waiting on the round.
 
-`SELECT ... FOR UPDATE` ngăn transaction khác sửa hoặc lấy khóa xung đột trên cùng hàng cho đến khi transaction kết thúc. Nó không tự khóa mọi bảng dữ liệu quyền hoặc danh tính liên quan. [Tài liệu PostgreSQL về row-level locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
+`SELECT ... FOR UPDATE` prevents other transactions from modifying or acquiring conflicting locks on the same rows until the transaction ends. It does not automatically lock related entitlement or identity tables. [PostgreSQL Documentation on Row-Level Locking](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS).
 
-### 7.3. Khung application service Java
+### 7.3. Java application service skeleton
 
-Đoạn sau dùng `TransactionTemplate` của Spring. Các repository và policy là hợp đồng minh họa, không phải chương trình hoàn chỉnh có thể chép chạy ngay.
+The snippet below uses Spring's `TransactionTemplate`. Repositories and policies are illustrative contracts, not a complete copy-and-run application.
 
 ```java
 public DecisionReceipt recordDecision(
@@ -323,7 +323,7 @@ public DecisionReceipt recordDecision(
         ApprovalRound round = rounds.lockByTenantAndDocument(
             actor.tenantId(), cmd.roundId(), document.id());
 
-        // Quyền đọc/thao tác trên đối tượng, chưa yêu cầu state PENDING.
+        // Read/action access on the object, not yet requiring PENDING state.
         access.requireDecisionScope(actor, document, round);
 
         IdempotencyClaim claim = idempotency.claim(
@@ -339,11 +339,11 @@ public DecisionReceipt recordDecision(
             cmd.expectedContentVersion(), cmd.reviewedSnapshotHash());
         round.requireMatchesCurrentContent(document);
 
-        // Xác minh principal từ nguồn tin cậy, assignment, quyền và maker-checker.
+        // Verify principal from trusted source, assignment, rights, and maker-checker.
         ReviewerAuthorization grant = reviewerPolicy.requireAllowed(
             actor, document, round, cmd.choice(), cmd.reasonCode());
 
-        // Lấy sau các bước có thể chờ khóa theo giao thức đã chọn.
+        // Read after potential lock waits per chosen protocol.
         Instant decisionAt = databaseClock.currentInstant();
         round.requireBeforeDeadline(decisionAt);
 
@@ -388,21 +388,21 @@ public DecisionReceipt recordDecision(
 }
 ```
 
-Những giả định bắt buộc của khung trên:
+Required assumptions of the skeleton above:
 
-- Tất cả thao tác lưu nằm trong cùng database và transaction manager; lỗi ghi decision, vòng, tài liệu, outbox hoặc idempotency phải rollback toàn bộ.
-- `fingerprints.decision` bao gồm document/round ID, lựa chọn, version/hash đã xem và các trường lý do/comment được coi là nội dung của thao tác. Nó không đưa request ID thay đổi theo mỗi retry vào fingerprint.
-- `reviewerPolicy` không nhận reviewer ID tự khai làm nguồn sự thật. Nó xác minh reviewer chuẩn hóa, assignment, người tạo, policy áp dụng và bằng chứng xác nhận cần thiết.
-- `applyOutcomeOrThrow` kiểm tra tenant, ID, state và version hiện tại khi cập nhật, đồng thời yêu cầu số hàng bị cập nhật bằng một. `recordApprovalOutcomeOrThrow` gắn kết quả với đúng vòng và content version đang khóa.
-- Ghi kết quả phê duyệt vào tài liệu chỉ thay đổi trạng thái/row version phù hợp; không âm thầm sửa nội dung hoặc tăng content version như thể giá đã thay đổi.
-- `safeEvidence` chỉ chứa metadata được phép lưu, không có bí mật xác thực. Outbox có event ID ổn định cho mỗi event đã lưu để relay retry không tạo danh tính sự kiện mới.
-- Exception làm transaction thất bại không bị nuốt. Chỉ trả receipt ra ngoài sau khi `execute` hoàn tất transaction thành công.
+- All writes target the same database and transaction manager; errors writing decision, round, document, outbox, or idempotency roll back everything.
+- `fingerprints.decision` covers document/round IDs, choice, reviewed version/hash, and reason/comment fields considered part of the operation's semantics. It omits per-retry request IDs from the fingerprint.
+- `reviewerPolicy` never treats self-declared reviewer IDs as truth. It verifies canonical reviewer, assignment, creator, applicable policy, and required confirmation evidence.
+- `applyOutcomeOrThrow` verifies tenant, ID, current state, and version on update, requiring an updated row count of one. `recordApprovalOutcomeOrThrow` binds the outcome to the locked round and content version.
+- Recording the approval outcome on the document updates only appropriate status/row version; it never silently alters content or bumps content version as if price changed.
+- `safeEvidence` contains only storable metadata, never auth secrets. Outbox assigns a stable event ID per persisted event so relay retries do not create fresh event identities.
+- Exceptions failing the transaction are never swallowed. Receipts are returned externally only after `execute` commits the transaction.
 
-Nếu nguồn quyền nằm ở dịch vụ khác, cần xác định rõ policy về độ mới của bằng chứng quyền và việc thu hồi quyền. Khóa vòng không tự biến lời gọi phân quyền từ xa thành một phần nguyên tử của database transaction.
+If entitlement sources live in an external service, clearly specify authority-evidence freshness and revocation policies. Locking the round does not automatically make a remote authorization call atomic with the database transaction.
 
-### 7.4. Tổng hợp chỉ trên nguồn đã được bảo vệ
+### 7.4. Tallying only over protected sources
 
-Truy vấn tally đơn giản cho policy ví dụ:
+Simple tally query for the example policy:
 
 ```sql
 SELECT
@@ -413,113 +413,113 @@ WHERE tenant_id = :tenant_id
   AND round_id = :round_id;
 ```
 
-Nó đúng trong phạm vi mô hình đã chọn vì assignment và uniqueness ngăn phiếu ngoài danh sách hoặc phiếu lặp, binding vòng không đổi, và mọi writer tuân thủ giao thức khóa vòng.
+This is sound within the chosen model because assignments and uniqueness prevent unlisted or duplicate votes, round bindings are immutable, and all writers follow the round-locking protocol.
 
-Nếu policy yêu cầu một phiếu tài chính và một phiếu nghiệp vụ, phiếu có trọng số, quyết định bị rút hoặc quyền cũ bị vô hiệu, không được giữ nguyên phép đếm này rồi chỉ thay ngưỡng. Khi đó phải mô hình hóa điều kiện tính phiếu và tổng hợp theo policy tương ứng.
+If policy requires one finance vote and one business vote, weighted votes, retracted decisions, or invalidated old rights, do not keep this raw count and just tweak the threshold. Model vote eligibility and tallying according to the corresponding policy.
 
-## 8. Retry và xử lý đồng thời
+## 8. Retries and concurrency
 
-### 8.1. Cùng key, cùng nội dung
+### 8.1. Same key, same content
 
-Reviewer A gửi `APPROVE`, server commit D1 nhưng response bị mất. Retry cùng key và cùng nội dung phải trả receipt D1. Không insert D2, không tăng version vòng và không phát thêm sự kiện hoàn tất.
+Reviewer A sends `APPROVE`, the server commits D1, but the response is lost. A retry with the same key and same content must return D1's receipt. Do not insert D2, increment round version, or emit another completion event.
 
-Quyền truy cập hiện tại vẫn cần được kiểm tra trước khi trả receipt. Nhánh replay không được yêu cầu vòng còn `PENDING`, vì vòng có thể đã hoàn tất hợp lệ sau quyết định cũ.
+Current read access must still be checked before returning the receipt. The replay branch must not demand the round still be `PENDING`, because the round may have legitimately completed after the earlier decision.
 
-### 8.2. Cùng key, đổi nội dung
+### 8.2. Same key, altered content
 
-Nếu cùng key được gửi lại với `REJECT` hoặc round/hash khác, server từ chối xung đột. Không được dùng `ON CONFLICT DO UPDATE` để đổi phiếu cũ thành phiếu mới rồi coi là retry.
+If the same key is resent with `REJECT` or a different round/hash, the server rejects with conflict. Never use `ON CONFLICT DO UPDATE` to overwrite an old vote with a new one and treat it as a retry.
 
-### 8.3. Đổi key để bỏ qua idempotency
+### 8.3. Swapping keys to bypass idempotency
 
-Reviewer gửi cùng quyết định bằng key khác vẫn không có quyền tạo phiếu thứ hai. Unique theo `(tenant, round, reviewer_principal)` là lớp bảo vệ độc lập với idempotency key.
+A reviewer sending the same decision with a different key still cannot create a second vote. Uniqueness on `(tenant, round, reviewer_principal)` is an enforcement layer independent of idempotency keys.
 
-Policy API có thể trả thông tin rằng reviewer đã có quyết định hoặc lỗi xung đột phù hợp. Nó không được âm thầm ghi đè quyết định trước đó.
+API policy can inform the caller that the reviewer already decided or return an appropriate conflict error. It must never silently overwrite the previous decision.
 
-### 8.4. Hai reviewer quyết định đồng thời
+### 8.4. Two reviewers deciding concurrently
 
-A và B cùng xem snapshot v14 rồi gửi quyết định. Khóa vòng tuần tự hóa việc insert và tổng hợp:
+A and B both view snapshot v14 and submit decisions. The round lock serializes inserts and tallying:
 
-1. A ghi D1, tally có một phiếu thuận, vòng vẫn `PENDING`, version vòng thành 1.
-2. B lấy khóa sau đó, vẫn thấy cùng content version/hash và vòng còn mở.
-3. B ghi D2, tally có hai phiếu thuận, vòng chuyển `APPROVED`, version thành 2.
+1. A records D1, tally shows one approval, round stays `PENDING`, round version becomes 1.
+2. B acquires the lock next, still seeing the same content version/hash and open round.
+3. B records D2, tally shows two approvals, round transitions to `APPROVED`, version becomes 2.
 
-Không nhất thiết bắt B gửi lại chỉ vì version kỹ thuật của vòng đã tăng sau phiếu A. Điều phải khớp để thể hiện nội dung được xem xét là binding nội dung và vòng. Code dùng version vòng đang khóa cho cập nhật có điều kiện, không lấy số đếm do client cung cấp.
+B does not necessarily have to resubmit merely because the round's technical version incremented after A's vote. What must match to represent reviewed content is the content and round binding. Code uses the locked round's version for conditional updates, never counts supplied by the client.
 
-Nếu B chọn `REJECT`, vòng kết thúc `REJECTED`. Nếu vòng đã kết thúc do quyết định hợp lệ khác, request mới phải bị từ chối; muốn khiếu nại hoặc xem xét lại cần workflow riêng theo policy.
+If B selects `REJECT`, the round ends `REJECTED`. If the round has already ended due to another valid decision, incoming requests must be rejected; appealing or reconsidering requires a separate workflow per policy.
 
-### 8.5. Quyết định cuối cùng và chỉnh sửa nội dung
+### 8.5. Final decision vs. content edits
 
-Đường sửa giá và đường ghi quyết định cùng tranh chấp khóa tài liệu rồi vòng:
+Price-edit and decision-recording paths contend on document then round locks:
 
-- Nếu sửa nội dung được chấp nhận trước, content version đổi và vòng cũ bị vô hiệu; quyết định trên snapshot cũ không được nhận.
-- Nếu phê duyệt hoàn tất trước, đường sửa phải tuân policy sau phê duyệt, chẳng hạn tạo bản sửa cần duyệt lại. Không giữ trạng thái được duyệt cho nội dung mới.
+- If the content edit commits first, content version changes and the old round is invalidated; decisions on the stale snapshot are rejected.
+- If approval completes first, edit paths must obey post-approval policy, such as creating a revision requiring re-approval. Never preserve approved status for altered content.
 
-Đây là điều kiện chống sửa giá sau duyệt. Việc lưu thêm một hash trong log nhưng không kiểm tra nó ở đường ghi/thực thi không bảo vệ được invariant này.
+This enforces protection against post-approval price tampering. Logging a hash without checking it on write and execution paths does not uphold this invariant.
 
-## 9. Sửa sai, rút quyết định và thay đổi quyền
+## 9. Corrections, retractions, and authority changes
 
-### 9.1. Không âm thầm sửa lịch sử
+### 9.1. Never silently rewrite history
 
-Quyết định đã được chấp nhận là bản ghi bất biến trong mô hình này. Một endpoint cập nhật comment/lựa chọn trực tiếp có thể làm mất bằng chứng về điều từng được dùng để hoàn tất vòng.
+Accepted decisions are immutable records in this model. An endpoint directly updating comments or choices can destroy evidence of what completed a round.
 
-Nếu cần sửa thông tin hoặc rút quyết định, định nghĩa action mới có quyền riêng, lý do và liên kết với decision cũ. Phải chỉ rõ:
+If corrections or retractions are needed, define a new action with dedicated permissions, reason, and link to the old decision. Specify clearly:
 
-- Có được rút khi vòng còn mở không?
-- Rút có làm vòng mất điều kiện hoàn tất hay phải tạo vòng mới?
-- Sau khi tác dụng tiếp theo đã xảy ra thì cần bù trừ hoặc xử lý ngoại lệ nào?
-- Quyết định nào còn hiệu lực để tính kết quả tại từng thời điểm?
+- Can a decision be withdrawn while the round is still open?
+- Does withdrawal cause the round to lose completion status or require a new round?
+- Once downstream effects have occurred, what compensation or exception handling is needed?
+- Which decisions remain effective for computing outcomes at any point in time?
 
-Schema và phép đếm ở ví dụ không hỗ trợ retraction. Không thêm một bảng “rút phiếu” rồi vẫn dùng `COUNT(*)` trên toàn bộ quyết định như trước. Có thể giữ lịch sử append-only và xây projection quyết định hiệu lực theo quy tắc mới.
+The sample schema and tally do not support retraction. Do not add a "withdrawals" table and keep running `COUNT(*)` over all decisions as before. Keep append-only history and build an effective-decision projection under the new rules.
 
-### 9.2. Vai trò bị thu hồi sau khi quyết định
+### 9.2. Role revoked after decision
 
-Cần chọn rõ policy: đánh giá quyền tại thời điểm ghi quyết định, hay còn yêu cầu kiểm tra lại tại lúc hoàn tất/thực thi. Quyết định từng hợp lệ không được tự động viết lại thành “chưa từng xảy ra” chỉ vì reviewer chuyển vị trí công việc.
+Choose an explicit policy: evaluate authority at decision recording time, or also require re-checking at completion/execution time. Previously valid decisions must not be automatically rewritten as "never happened" merely because a reviewer changed job roles.
 
-Nếu chính sách yêu cầu vô hiệu các phê duyệt đang chờ khi một quyền bị thu hồi, ghi nhận việc vô hiệu và tính lại kết quả theo quy trình được kiểm soát. Không dùng role hiện tại để diễn giải lại lịch sử mà không có dấu vết thay đổi.
+If policy requires invalidating pending approvals when authority is revoked, record the invalidation and recompute outcomes via a controlled process. Never reinterpret history using current roles without a trail of changes.
 
-### 9.3. Policy thay đổi giữa vòng
+### 9.3. Policy changes mid-round
 
-Lưu policy version cùng vòng và xác định rõ có tiếp tục policy đã chốt hay chuyển vòng sang trạng thái cần xét lại. Không áp dụng ngầm threshold mới lên một số phiếu cũ rồi giữ cách giải thích policy cũ trong receipt.
+Store the policy version with the round and specify whether to continue under the locked policy or move the round to a re-evaluation state. Never silently apply a new threshold to some old votes while preserving old policy wording in receipts.
 
-Với thay đổi chính sách khẩn cấp, có thể dừng hoặc thay thế các vòng chưa thực thi. Cần lưu lý do, phạm vi và liên kết vòng mới để giải thích vì sao những phiếu đã ghi không còn đủ điều kiện sử dụng.
+For emergency policy changes, unexecuted rounds may be halted or superseded. Record reason, scope, and new round links to explain why recorded votes are no longer eligible for use.
 
-## 10. Độ bền, sự kiện và bước thực thi tiếp theo
+## 10. Durability, events, and downstream execution
 
-### 10.1. Nguồn sự thật phải nằm bền vững
+### 10.1. Source of truth must be durable
 
-Bản ghi quyết định, kết quả vòng, trạng thái phê duyệt tài liệu và kết quả idempotency phải nhất quán. Không báo “đã ghi nhận” chỉ vì message vừa được đưa vào một hàng đợi trong bộ nhớ hoặc một logger đã được gọi.
+Decision records, round outcomes, document approval status, and idempotency results must stay consistent. Never report "recorded" merely because a message entered an in-memory queue or a logger was invoked.
 
-Nếu cần gửi email, cập nhật search hoặc thông báo cho service khác, lưu ý định gửi trong outbox cùng transaction. Relay gửi sau commit và có thể giao lại. Consumer phải khử trùng theo event ID; request idempotency và message deduplication giải quyết hai lớp khác nhau.
+If emails, search indexes, or other services must be notified, store outbound intent in an outbox in the same transaction. Relays send post-commit and may redeliver. Consumers must deduplicate by event ID; request idempotency and message deduplication solve two different layers.
 
-Các sự kiện cũng cần phân biệt:
+Events must also stay distinct:
 
-- `ApprovalDecisionRecorded`: có một quyết định mới hợp lệ.
-- `ApprovalRoundCompleted`: vòng vừa kết thúc với kết quả cụ thể.
-- Sự kiện thực thi nghiệp vụ tiếp theo: chỉ phát khi hành động đó thực sự được chấp nhận/hoàn tất theo mô hình của nó.
+- `ApprovalDecisionRecorded`: a valid new decision occurred.
+- `ApprovalRoundCompleted`: a round just finished with a specific outcome.
+- Downstream business execution events: emitted only when that action is genuinely accepted/completed under its own model.
 
-Không coi một event về phiếu đầu tiên là lệnh được phép thực thi cả đề nghị.
+Never treat an event for the first vote as permission to execute the entire request.
 
-### 10.2. Kiểm tra ở đường sử dụng kết quả
+### 10.2. Verifying at execution-consumption paths
 
-Service đặt hàng hoặc tạo tác dụng tiếp theo không được chỉ kiểm tra “có ít nhất một decision APPROVE”. Nó phải xác minh vòng kết thúc hợp lệ, đúng tenant/tài liệu, đúng content version/hash và chưa bị vô hiệu theo policy thực thi.
+Services placing orders or triggering downstream effects must not merely check "at least one APPROVE decision exists". They must verify the round completed validly, matches tenant and document, matches content version/hash, and has not been invalidated under execution policy.
 
-Với bước thực thi trong cùng database, dùng transaction và điều kiện cập nhật để gắn việc sử dụng phê duyệt với đúng nội dung. Với nhiều service, cần hợp đồng sự kiện/bằng chứng ủy quyền rõ ràng, kiểm tra tính toàn vẹn và cơ chế xử lý thay đổi/vô hiệu phù hợp; transaction cục bộ không tự bao trùm mọi dịch vụ.
+For execution within the same database, use transactions and conditional updates to bind approval consumption to exact content. Across multiple services, enforce explicit event/authorization-evidence contracts, integrity checks, and change/invalidation handling; local transactions do not automatically span multiple services.
 
-Nếu một kết quả phê duyệt chỉ được dùng một lần cho một action, chính việc “tiêu thụ” kết quả đó cũng cần idempotency và trạng thái có điều kiện. Giữ decision ID làm tham chiếu không tự ngăn được gọi lặp API thực thi.
+If an approval result may only be used once for an action, "consuming" that result itself requires idempotency and conditional state checks. Keeping a decision ID as a reference does not by itself block repeated calls to an execution API.
 
-### 10.3. Mất kết nối ở thời điểm commit
+### 10.3. Connection loss at commit time
 
-Nếu ứng dụng không biết transaction đã commit hay chưa, không tạo quyết định mới với key mới để thử lại. Tra hoặc retry cùng key để nhận kết quả đã lưu. Một HTTP timeout không chứng minh database đã rollback.
+If the application does not know whether a transaction committed, never create a new decision with a new key to retry. Query or retry with the same key to retrieve the persisted outcome. An HTTP timeout does not prove the database rolled back.
 
-## 11. Bảo vệ bằng chứng và truy vấn lịch sử
+## 11. Protecting evidence and querying history
 
-Tài khoản chạy nghiệp vụ không nên có quyền tùy ý sửa/xóa quyết định đã ghi. Binding snapshot/policy và assignment cũng cần được bảo vệ theo tính bất biến đã định nghĩa. Tài khoản quản trị, tác vụ migration và đường sửa dữ liệu vận hành không được trở thành lối tắt không có dấu vết.
+Application service accounts should not have arbitrary permission to edit or delete recorded decisions. Snapshot/policy bindings and assignments must also be protected under their defined immutability. Admin accounts, migration jobs, and operational data-fix paths must not become untraceable shortcuts.
 
-Append-only đối với tài khoản ứng dụng không đồng nghĩa chống được mọi người có đặc quyền database. Nếu mô hình đe dọa yêu cầu bằng chứng độc lập, cần bản sao hoặc cơ chế kiểm chứng nằm ngoài cùng miền quản trị. Hash/chữ ký hỗ trợ kiểm tra theo mô hình khóa và nơi lưu, không tự chứng minh rằng không có quyết định nào bị bỏ sót từ đầu.
+Append-only permissions for application accounts do not protect against privileged database users. If the threat model requires independent evidence, maintain replicas or verification anchors outside the same administrative domain. Hashes/signatures assist verification under their key and storage models, but do not prove no decision was omitted from the start.
 
-Comment có thể chứa dữ liệu nhạy cảm, ký tự xuống dòng hoặc markup. Dùng giới hạn kích thước, serialization/encoding đúng định dạng và kiểm soát quyền khi hiển thị/xuất dữ liệu. Không nối comment thành chuỗi SQL hoặc HTML thực thi.
+Comments may contain sensitive data, newlines, or markup. Enforce size limits, proper serialization/encoding, and access controls on display/export. Never concatenate comments into executable SQL or HTML strings.
 
-Truy vấn lịch sử của một vòng có thể lấy decision cùng binding bất biến:
+History queries for a round can fetch decisions alongside immutable bindings:
 
 ```sql
 SELECT d.id AS decision_id,
@@ -537,57 +537,57 @@ WHERE d.tenant_id = :tenant_id
 ORDER BY d.decision_at, d.id;
 ```
 
-API gọi truy vấn vẫn phải kiểm tra quyền đọc đúng đối tượng. Có cột tenant không tự tạo cách ly dữ liệu nếu truy vấn hoặc endpoint bỏ qua nó.
+APIs invoking this query must still check read permission on the target object. Having a tenant column does not isolate data if queries or endpoints omit it.
 
-Thứ tự timestamp hỗ trợ trình bày, không mặc nhiên là bằng chứng thứ tự toàn cục hoặc thời điểm commit. Nếu cần thứ tự quyết định chính xác trong vòng, lưu thêm sequence/version sau quyết định được cấp dưới khóa vòng. Không suy ra số phiếu hoặc hiệu lực chỉ từ dòng log xuất hiện trước trên dashboard.
+Timestamp ordering aids presentation, not necessarily global ordering or exact commit instant. If exact decision ordering within a round is required, store an explicit sequence/version allocated under the round lock. Never infer vote counts or validity solely from which log line appeared first on a dashboard.
 
-Đối soát định kỳ nên tìm vòng `APPROVED` thiếu tập quyết định cần thiết, quyết định không khớp phân công, tài liệu đổi nội dung mà vẫn giữ kết quả cũ và outbox chưa giao. Dùng snapshot đọc nhất quán hoặc checkpoint để tránh báo sai vì đọc các bảng ở những thời điểm khác nhau.
+Periodic reconciliation should look for `APPROVED` rounds missing required decisions, decisions mismatched with assignments, documents whose content changed while keeping old outcomes, and undelivered outbox items. Use consistent snapshots or checkpoints to avoid false positives from reading tables at different instants.
 
-## 12. Những tình huống kiểm thử quan trọng
+## 12. Critical test scenarios
 
-Kiểm thử phải quan sát dữ liệu đã commit và điều kiện nghiệp vụ, không chỉ xác nhận hàm ghi log được gọi.
+Tests must inspect committed data and business invariants, not merely assert a logger method was called.
 
-| Tình huống | Kết quả cần bảo đảm |
-| --- | --- |
-| Reviewer đầu tiên chọn `APPROVE` hợp lệ | Có một decision; vòng vẫn `PENDING` |
-| Reviewer thứ hai độc lập chọn `APPROVE` | Có hai decision; vòng và tài liệu cập nhật kết quả nguyên tử |
-| Reviewer hợp lệ chọn `REJECT` khi vòng mở | Lưu quyết định từ chối; vòng `REJECTED` |
-| Người không được phân công gửi `REJECT` | Không có decision hợp lệ làm ảnh hưởng vòng |
-| Người tạo tự duyệt | Bị từ chối dù có role chung hoặc gọi endpoint trực tiếp |
-| Giả reviewer ID hoặc policy trong request | Server không dùng dữ liệu tự khai làm căn cứ quyền |
-| Dùng document/round ID thuộc tenant khác | Không ghi quyết định hoặc làm lộ receipt/snapshot |
-| Sửa giá sau khi mở vòng rồi duyệt snapshot cũ | Không chấp nhận quyết định cho nội dung mới bằng vòng cũ |
-| Cùng key và nội dung sau khi mất response | Trả cùng decision ID, không tăng số phiếu |
-| Cùng key nhưng đổi lựa chọn hoặc snapshot | Từ chối xung đột; không ghi đè decision |
-| Cùng reviewer dùng key mới | Không có phiếu thứ hai trong cùng vòng |
-| Một người dùng hai tài khoản được ánh xạ cùng principal | Không được tính thành hai người duyệt độc lập |
-| Hai reviewer quyết định đồng thời | Không mất phiếu, tính sai ngưỡng hoặc hoàn tất nhiều lần |
-| Decision cuối cùng tranh chấp với sửa tài liệu | Chỉ kết quả hợp lệ với binding được commit |
-| Hủy/hết hạn tranh chấp với quyết định mới | Không nhận quyết định mới sau khi vòng đã đóng theo policy |
-| Lỗi ghi vòng, tài liệu, outbox hoặc idempotency | Decision và các thay đổi liên quan rollback cùng nhau |
-| Event được giao lại | Consumer không tạo thêm tác dụng hoặc thông báo nghiệp vụ trùng ngoài policy |
-| Thu hồi quyền trước retry receipt | Áp dụng quyền đọc hiện tại mà không tạo lại quyết định |
-| Thử sửa/xóa decision bằng tài khoản ứng dụng | Bị cơ chế quyền/bất biến ngăn chặn |
-| Comment có markup, xuống dòng hoặc dữ liệu quá lớn | Không phá log, truy vấn hoặc giao diện xem lịch sử |
+| Scenario | Guarantee to verify |
+|---|---|
+| First eligible reviewer chooses `APPROVE` | One decision exists; round stays `PENDING` |
+| Second independent reviewer chooses `APPROVE` | Two decisions exist; round and document update outcomes atomically |
+| Eligible reviewer chooses `REJECT` while round open | Rejection recorded; round becomes `REJECTED` |
+| Unassigned person sends `REJECT` | No valid decision affecting the round |
+| Creator attempts self-approval | Rejected despite generic role or direct endpoint call |
+| Spoofing reviewer ID or policy in request | Server ignores self-declared authorization data |
+| Using document/round ID from another tenant | No decision written and no receipt/snapshot leaked |
+| Editing price after round opened, then approving stale snapshot | Decisions on old round rejected for new content |
+| Same key and content after lost response | Returns same decision ID, no vote count increase |
+| Same key but altered choice or snapshot | Rejected as conflict; decision not overwritten |
+| Same reviewer uses a new key | No second vote in the same round |
+| One person using two accounts mapped to one principal | Not counted as two independent approvers |
+| Two reviewers deciding concurrently | No lost votes, wrong thresholds, or duplicate completion |
+| Final decision races with document edit | Only outcome valid for committed binding persists |
+| Cancellation/expiration races with new decision | No new decisions accepted after round closes per policy |
+| Error writing round, document, outbox, or idempotency | Decision and related mutations roll back together |
+| Event redelivered | Consumer creates no extra business effects or duplicate policy notifications |
+| Authority revoked before receipt retry | Applies current read permission without recreating decision |
+| Attempting to edit/delete decision via app account | Blocked by permission/immutability controls |
+| Comment contains markup, newlines, or oversized data | Does not break logs, queries, or history views |
 
-Với concurrency, dùng hai kết nối/transaction thật có cùng điểm tranh chấp. Với atomicity, chèn lỗi sau insert decision và trước các lần cập nhật tiếp theo, rồi đọc bằng kết nối khác để xác nhận không có trạng thái commit dở dang.
+For concurrency, use two real connections/transactions contending on the same point. For atomicity, inject failures after inserting the decision and before subsequent updates, then read from another connection to confirm no partial commit occurred.
 
-Nếu triển khai delegation, retraction hoặc policy nhiều nhóm, bổ sung kiểm thử cho các invariant mới. Bộ constraint và phép tally đơn giản của bài không phải lời khẳng định rằng các biến thể đó đã được hỗ trợ.
+If implementing delegation, retraction, or multi-group policies, add tests for those new invariants. The simple constraints and tally in this lesson do not claim out-of-the-box support for those variants.
 
-Khung mã và các tình huống trong bài mang tính thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+Code skeletons and scenarios here are design illustrations; they have not been executed as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Mở rộng ví dụ để cần một phiếu từ bộ phận tài chính và một phiếu từ chủ ngân sách. Một người có thể đồng thời có hai role, và có trường hợp ủy quyền tạm thời.
+Extend the example to require one vote from finance and one vote from a budget owner. One person may simultaneously hold both roles, and temporary delegation may occur.
 
-Hãy thiết kế:
+Design:
 
-1. Assignment/slot nào được tạo khi mở vòng, và điều kiện nào bảo đảm hai người độc lập?
-2. Các trường nào phân biệt tài khoản thực hiện, reviewer thật và người/chỗ được đại diện?
-3. Những unique constraint nào ngăn người gốc và delegate cùng dùng một slot, đồng thời ngăn một người dùng nhiều slot để tự đủ điều kiện?
-4. Tally phải thay đổi thế nào để hai phiếu cùng nhóm không bị hiểu là đủ điều kiện?
-5. Sửa tổng tiền hoặc thu hồi grant ủy quyền giữa vòng làm các quyết định đã ghi còn hiệu lực ra sao?
-6. Receipt khi retry sau khi vòng đã hoàn tất phải trả dữ kiện lịch sử và trạng thái hiện tại như thế nào để không gây nhầm?
-7. Bước tạo tác dụng nghiệp vụ kiểm tra và tiêu thụ kết quả phê duyệt ra sao để không thực hiện lặp?
+1. Which assignments/slots are created when opening a round, and what conditions guarantee two independent people?
+2. Which fields distinguish the acting account, actual reviewer, and represented person/slot?
+3. Which unique constraints prevent principal and delegate from sharing one slot, while preventing one person from filling multiple slots to self-satisfy?
+4. How must tallying change so two votes from the same group are not mistaken as sufficient?
+5. How do mid-round total edits or delegation revocations affect already recorded decisions?
+6. What historical facts and current state should receipts return on retries after round completion to avoid confusion?
+7. How does the downstream business-effect step check and consume the approval outcome to prevent repeated execution?
 
-Một bản ghi quyết định tốt phải giúp trả lời ai đã quyết định điều gì, cho nội dung nào, trong vòng nào và theo căn cứ nào. Một thiết kế an toàn còn phải bảo đảm chỉ quyết định hợp lệ mới được lưu, không bị tính trùng, và không bị sử dụng cho nội dung khác sau khi vòng phê duyệt hoàn tất.
+A good decision record must answer who decided what, for which content, in which round, and on what basis. A secure design must also ensure only valid decisions are persisted, never double-counted, and never applied to altered content after the approval round finishes.

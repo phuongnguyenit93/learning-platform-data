@@ -1,19 +1,19 @@
-# Thiết kế DSL theo hướng ví dụ
+# Example-Driven DSL Design
 
-Một DSL (*Domain-Specific Language*) được tạo ra để giúp người dùng diễn đạt công việc trong một miền cụ thể. Nếu nhóm chỉ bắt đầu bằng grammar, AST hoặc type system, ngôn ngữ có thể phản ánh cấu trúc nội bộ của compiler nhiều hơn cách người dùng thực sự suy nghĩ và làm việc.
+A Domain-Specific Language (DSL) is created to help users express work in a specific domain. If a team starts only with a grammar, AST, or type system, the language can end up reflecting the compiler's internal structure rather than how users actually think and work.
 
-**Thiết kế hướng ví dụ** (*example-driven design*) là cách phát triển DSL bắt đầu từ những tình huống sử dụng cụ thể. Nhóm thu thập scenario, dữ liệu đầu vào và kết quả mong đợi; thử biểu diễn chúng bằng cú pháp dự kiến; sau đó rút ra vocabulary, grammar, semantics và type rules chung. Các ví dụ tiếp tục được mở rộng thành test fixtures và tài liệu chạy được.
+**Example-driven design** is an approach to developing a DSL that starts from concrete usage scenarios. The team collects scenarios, input data, and expected outputs; experiments with expressing them in candidate syntaxes; and then derives shared vocabulary, grammar, semantics, and type rules. Those examples are further expanded into test fixtures and executable documentation.
 
-Giả sử một nền tảng thương mại điện tử cần cho phép quản trị viên cấu hình ưu đãi. Các scenario ban đầu có thể là:
+Suppose an e-commerce platform needs to let administrators configure promotions. Initial scenarios might include:
 
-- Miễn phí giao hàng cho khách hàng Gold.
-- Giảm 10% nếu tổng đơn hàng vượt ngưỡng.
-- Không áp dụng ưu đãi cho sản phẩm bị loại trừ.
-- Chuyển đơn hàng có rủi ro cao sang kiểm tra thủ công.
+- Free shipping for Gold customers.
+- 10% discount when order total exceeds a threshold.
+- Do not apply promotions to excluded products.
+- Route high-risk orders to manual review.
 
-Từ những tình huống đó, nhóm nhận ra ngôn ngữ cần điều kiện, phép so sánh, toán tử logic, truy cập field, biểu thức số và kết quả quyết định.
+From these situations, the team recognizes that the language needs conditions, comparisons, logical operators, field access, numeric expressions, and decision outcomes.
 
-Một biểu diễn có thể là:
+One representation might be:
 
 ```text
 rule "gold-free-shipping" {
@@ -27,85 +27,85 @@ rule "large-order-discount" {
 }
 ```
 
-Các ví dụ này không chỉ minh họa cú pháp. Chúng giúp xác định DSL có ý nghĩa gì, trường hợp nào hợp lệ, kết quả nào phải xảy ra và điều gì cần được kiểm thử.
+These examples do more than illustrate syntax. They clarify what the DSL means, which cases are valid, what outcomes must occur, and what needs to be tested.
 
-## 1. Vì sao thiết kế hướng ví dụ hữu ích?
+## 1. Why Is Example-Driven Design Useful?
 
-DSL là ngôn ngữ chuyên biệt cho một domain. Chất lượng của nó phụ thuộc vào việc người dùng có thể diễn đạt công việc thật một cách rõ ràng và an toàn.
+A DSL is a specialized language for a domain. Its quality depends on whether users can express real work clearly and safely.
 
-Thiết kế hướng ví dụ giúp:
+Example-driven design helps:
 
-- Hiểu cách người dùng mô tả vấn đề trong domain.
-- Phát hiện vocabulary và abstraction thực sự cần thiết.
-- Tránh thêm syntax chỉ vì compiler dễ triển khai.
-- Kiểm tra khả năng đọc trước khi grammar bị cố định.
-- Phát hiện trường hợp biên và ambiguity sớm.
-- Tạo ví dụ executable để làm regression tests.
-- Giữ tài liệu, implementation và expected behavior nhất quán.
-- Hỗ trợ review với chuyên gia nghiệp vụ không viết compiler.
+- Understand how users describe problems in the domain.
+- Discover truly necessary vocabulary and abstractions.
+- Avoid adding syntax merely because it is easy to implement in the compiler.
+- Check readability before the grammar is locked in.
+- Uncover edge cases and ambiguities early.
+- Build executable examples that serve as regression tests.
+- Keep documentation, implementation, and expected behavior aligned.
+- Support reviews with business experts who do not write compilers.
 
-Một grammar có thể đẹp về mặt hình thức nhưng không phù hợp với cách người dùng suy nghĩ. Ngược lại, một ví dụ trông tự nhiên có thể che giấu ambiguity hoặc semantics khó hiểu. Quy trình hướng ví dụ cho phép phát hiện cả hai trước khi đầu tư sâu vào implementation.
+A grammar can look elegant formally yet mismatch how users think. Conversely, a natural-looking example can hide ambiguity or confusing semantics. An example-driven workflow surfaces both before heavy implementation investment.
 
-## 2. Ví dụ là điểm khởi đầu, không phải đặc tả hoàn chỉnh
+## 2. Examples Are a Starting Point, Not a Complete Specification
 
-Một ví dụ thể hiện một trường hợp cụ thể. Nó chưa nói hết các trường hợp tương tự.
+An example shows one specific case. It does not specify all similar cases.
 
-Ví dụ:
+For example:
 
 ```text
 when order.total >= 1000000
 then shipping.fee = 0
 ```
 
-Ví dụ này chưa xác định:
+This example leaves unspecified:
 
-- Nếu order.total bằng null thì sao?
-- Nếu total là Decimal với scale khác nhau thì so sánh thế nào?
-- Nếu nhiều rule cùng ghi shipping.fee thì rule nào thắng?
-- Nếu condition sai thì có hành động nào không?
-- Nếu field shipping.fee không tồn tại thì báo lỗi ở đâu?
-- Assignment có xảy ra ngay hay chỉ tạo decision result?
-- Có cho phép function call trong condition không?
+- What if `order.total` is `null`?
+- If `total` is a `Decimal` with different scales, how does comparison work?
+- If multiple rules write `shipping.fee`, which rule wins?
+- If the condition is false, does any action happen?
+- If the field `shipping.fee` does not exist, where is the error reported?
+- Does assignment happen immediately or simply construct a decision result?
+- Are function calls allowed inside conditions?
 
-Mỗi ví dụ cần được dùng để đặt câu hỏi và rút ra rule tổng quát. Sau đó bổ sung ví dụ khác để kiểm tra rule có đúng với nhiều trường hợp không.
+Each example should prompt questions to derive general rules. Then add more examples to verify whether the rules hold across diverse cases.
 
-### Example và counterexample
+### Examples vs. Counterexamples
 
-Một example minh họa behavior mong muốn. Một counterexample là trường hợp cho thấy một thiết kế hoặc giả định không đúng.
+An example illustrates desired behavior. A counterexample shows where a design or assumption breaks down.
 
-Nếu DSL cho phép mọi expression trong condition, hãy thử dùng một biểu thức trả String. Nếu type system không từ chối, có thể DSL chưa quy định điều kiện phải là Boolean.
+If the DSL allows any expression in a condition, try using an expression returning a `String`. If the type system does not reject it, the DSL may not yet enforce that conditions must be `Boolean`.
 
-Counterexample rất hữu ích vì chúng làm lộ các giả định ẩn.
+Counterexamples are valuable because they expose hidden assumptions.
 
-## 3. Bắt đầu từ domain scenarios
+## 3. Starting from Domain Scenarios
 
-Trước khi viết syntax, hãy thu thập các tình huống mà DSL cần hỗ trợ.
+Before writing syntax, gather scenarios the DSL needs to support.
 
-Nguồn scenario có thể gồm:
+Scenario sources may include:
 
-- Quy trình nghiệp vụ hiện tại.
-- Spreadsheet hoặc rule table đang dùng.
-- Form và cấu hình hiện hành.
-- API hoặc command của hệ thống.
-- Ticket và yêu cầu hỗ trợ.
-- Quyết định do chuyên gia nghiệp vụ đưa ra.
-- Quy tắc ngoại lệ và case thất bại.
-- Các quy trình thủ công cần tự động hóa.
+- Existing business processes.
+- Spreadsheets or rule tables currently in use.
+- Current forms and configurations.
+- System APIs or commands.
+- Support tickets and requests.
+- Decisions made by business experts.
+- Exception rules and failure cases.
+- Manual procedures needing automation.
 
-Mỗi scenario nên mô tả:
+Each scenario should describe:
 
-1. Bối cảnh.
-2. Dữ liệu đầu vào.
-3. Điều kiện hoặc quy tắc.
-4. Kết quả mong đợi.
-5. Ngoại lệ.
-6. Người hoặc hệ thống chịu trách nhiệm.
-7. Ràng buộc về quyền và thời gian.
+1. Context.
+2. Input data.
+3. Conditions or rules.
+4. Expected outcome.
+5. Exceptions.
+6. Responsible person or system.
+7. Permission and timing constraints.
 
-Ví dụ một scenario xét duyệt đơn hàng:
+Example order-review scenario:
 
 ```text
-Scenario: Đơn hàng giá trị cao của khách hàng rủi ro thấp
+Scenario: High-value order from low-risk customer
 
 Input:
   order.total = 12000000
@@ -115,34 +115,34 @@ Expected:
   decision = "approve"
 
 Exception:
-  Nếu customer.risk chưa xác định, chuyển manual review.
+  If customer.risk is undetermined, route to manual review.
 ```
 
-Scenario này cung cấp input và expected behavior. Nhóm có thể dùng nó để thử nhiều cú pháp và xác định semantics của missing value.
+This scenario supplies concrete inputs and expected behavior. The team can test candidate syntaxes against it and establish missing-value semantics.
 
-## 4. Phân loại ví dụ theo mục đích
+## 4. Categorizing Examples by Purpose
 
-Không nên chỉ thu thập những ví dụ thành công đơn giản. Một tập ví dụ hữu ích thường có nhiều nhóm.
+Do not collect only simple success examples. A useful example set covers multiple categories.
 
-| Nhóm ví dụ | Mục đích | Minh họa |
+| Category | Purpose | Illustration |
 |---|---|---|
-| Happy path | Luồng thông thường | Rule đơn giản trả kết quả |
-| Boundary | Giá trị sát ngưỡng | amount bằng min/max |
-| Negative | Input không hợp lệ | Sai kiểu hoặc thiếu field |
-| Edge case | Tình huống hiếm | Empty list, null, Unicode |
-| Conflict | Nhiều rule cùng áp dụng | Hai rule ghi cùng field |
-| Scale | Dữ liệu lớn | Hàng nghìn record |
-| Security | Quyền bị giới hạn | Function không được cấp |
-| Migration | Source cũ | Cú pháp deprecated |
-| Integration | Tương tác hệ thống | Host function timeout |
+| Happy path | Normal flow | Simple rule returning a result |
+| Boundary | Threshold edge values | `amount` equal to min/max |
+| Negative | Invalid input | Wrong type or missing field |
+| Edge case | Rare situations | Empty list, `null`, Unicode |
+| Conflict | Multiple matching rules | Two rules writing the same field |
+| Scale | Large data | Thousands of records |
+| Security | Restricted permissions | Unpermitted function call |
+| Migration | Legacy source | Deprecated syntax |
+| Integration | System interaction | Host function timeout |
 
-Happy path giúp xác định cách dùng cơ bản. Boundary và negative cases giúp xác định semantics. Conflict và security cases giúp tìm giới hạn của mô hình.
+Happy paths establish basic usage. Boundary and negative cases define semantics. Conflict and security cases reveal the boundaries of the model.
 
-## 5. Từ ví dụ tới vocabulary của DSL
+## 5. From Examples to DSL Vocabulary
 
-Ngôn ngữ cần dùng từ vựng gần với domain mà người dùng hiểu.
+The language should use vocabulary close to the domain users understand.
 
-Giả sử domain là quản lý đơn hàng. Người dùng có thể thường xuyên nói:
+Suppose the domain is order management. Users frequently say:
 
 - Order.
 - Customer.
@@ -153,20 +153,20 @@ Giả sử domain là quản lý đơn hàng. Người dùng có thể thường
 - Region.
 - Threshold.
 
-Các từ này có thể trở thành tên type, field, function hoặc construct.
+These terms can become type, field, function, or construct names.
 
-Tuy nhiên, không phải thuật ngữ nghiệp vụ nào cũng cần thành keyword. Nên phân biệt:
+However, not every business term needs to be a keyword. Distinguish:
 
-- Keyword của ngôn ngữ.
-- Identifier do người dùng đặt.
-- Builtin function.
-- Domain type.
-- Field của data model.
-- Label hoặc description chỉ phục vụ tài liệu.
+- Language keywords.
+- User-defined identifiers.
+- Built-in functions.
+- Domain types.
+- Data model fields.
+- Labels or descriptions meant only for documentation.
 
-Nếu mỗi khái niệm domain được biến thành keyword, grammar sẽ phình to và khó mở rộng. Thường nên giữ grammar nhỏ, còn vocabulary nghiệp vụ được thể hiện qua type, function, identifier và schema.
+Turning every domain concept into a keyword bloats the grammar and hampers extensibility. Usually, keep the grammar small while expressing business vocabulary through types, functions, identifiers, and schemas.
 
-Ví dụ, thay vì tạo keyword riêng cho từng loại khách hàng, có thể dùng enum hoặc field:
+For example, instead of creating a keyword per customer segment, use enums or fields:
 
 ```text
 customer.segment == "gold"
@@ -174,26 +174,26 @@ customer.segment == "silver"
 customer.segment == "standard"
 ```
 
-Khi domain thêm segment mới, schema hoặc dữ liệu có thể mở rộng mà không cần sửa grammar.
+When the domain adds a new segment, schemas or data can expand without editing the grammar.
 
-## 6. Thiết kế ví dụ trước khi chọn syntax
+## 6. Designing Examples Before Choosing Syntax
 
-Cùng một behavior có thể được biểu diễn bằng nhiều kiểu syntax.
+The same behavior can be expressed in multiple syntax styles.
 
-Ví dụ điều kiện và kết quả:
+Example condition and outcome:
 
 ```text
 when order.total >= 1000000:
     outcome "freeShipping"
 ```
 
-Hoặc dạng expression:
+Or expression style:
 
 ```text
 if order.total >= 1000000 then "freeShipping" else "standardShipping"
 ```
 
-Hoặc dạng rule:
+Or rule block style:
 
 ```text
 rule "free-shipping" {
@@ -202,21 +202,21 @@ rule "free-shipping" {
 }
 ```
 
-Để chọn, cần so sánh:
+To choose, compare:
 
-- Người dùng có đọc nhanh được không?
-- Cú pháp có mở rộng khi thêm điều kiện không?
-- Có thể biểu diễn nhiều statement không?
-- Có rõ ràng về scope và precedence không?
-- Có dễ viết formatter và editor support không?
-- Có thể parse và báo lỗi tốt không?
-- Có phù hợp với domain vocabulary không?
+- Can users read it quickly?
+- Does the syntax scale when adding conditions?
+- Can it express multiple statements?
+- Are scope and precedence clear?
+- Is it easy to build a formatter and editor support?
+- Can it be parsed with helpful error messages?
+- Does it fit the domain vocabulary?
 
-Đừng chọn syntax chỉ vì nó ngắn nhất. Cú pháp ngắn có thể thiếu chỗ biểu đạt metadata, error handling hoặc nested structure.
+Do not pick a syntax merely because it is shortest. Overly terse syntax may lack room for metadata, error handling, or nested structure.
 
-## 7. Dùng ví dụ để rút ra grammar
+## 7. Using Examples to Derive the Grammar
 
-Khi đã có một nhóm ví dụ, hãy tìm cấu trúc lặp lại.
+Once you have a set of examples, look for recurring structures.
 
 ```text
 rule "discount" {
@@ -230,17 +230,17 @@ rule "priority" {
 }
 ```
 
-Các điểm chung:
+Common elements:
 
-- Từ khóa rule.
-- Tên rule.
+- `rule` keyword.
+- Rule name.
 - Block.
-- Điều kiện when.
-- Hành động then.
-- Expression với field access.
-- Literal và operator.
+- `when` condition.
+- `then` action.
+- Expressions with field access.
+- Literals and operators.
 
-Từ đó có thể phác thảo grammar:
+From there, sketch the grammar:
 
 ```text
 Rule        ::= "rule" StringLiteral Block
@@ -251,45 +251,45 @@ Expression  ::= ...
 Statement   ::= ...
 ```
 
-Đây chỉ là grammar khái niệm. Sau đó cần kiểm tra ambiguity, precedence, associativity, optional clauses và error recovery.
+This is only a conceptual grammar. Next, check ambiguity, precedence, associativity, optional clauses, and error recovery.
 
-Một ví dụ đơn lẻ có thể khiến grammar quá chuyên biệt. Cần nhiều scenario có cùng cấu trúc nhưng khác dữ liệu, nested expression và ngoại lệ để tìm abstraction phù hợp.
+A single example can over-specialize the grammar. Collect multiple scenarios sharing structure yet varying data, nested expressions, and exceptions to find the right abstractions.
 
-## 8. Dùng ví dụ để xác định semantics
+## 8. Using Examples to Define Semantics
 
-Sau grammar, cần xác định mỗi construct có nghĩa gì.
+After grammar, define what each construct means.
 
 ```text
 when A and B then C
 ```
 
-Cần quyết định:
+Decide:
 
-- A được đánh giá trước B hay không?
-- B có được bỏ qua khi A false không?
-- C chỉ chạy khi cả hai true?
-- Nếu A hoặc B unknown thì sao?
-- Nếu C lỗi thì execution dừng hay tiếp tục?
-- Nếu C có side effect, thứ tự được bảo đảm thế nào?
+- Is `A` evaluated before `B`?
+- Is `B` skipped when `A` is false?
+- Does `C` run only when both are true?
+- What if `A` or `B` is unknown?
+- If `C` errors, does execution stop or continue?
+- If `C` has side effects, how is order guaranteed?
 
-Các câu hỏi này là semantics, không phải syntax.
+These questions are semantics, not syntax.
 
-Một cách hữu ích là viết behavior thành bảng:
+A helpful technique is tabulating behavior:
 
-| A | B | Kết quả của A and B |
+| A | B | Result of `A and B` |
 |---|---|---|
 | true | true | true |
 | true | false | false |
 | false | true | false |
 | false | false | false |
 
-Nếu DSL hỗ trợ unknown/null, cần mở rộng bảng theo logic ba giá trị và ghi rõ cách xử lý.
+If the DSL supports `unknown`/`null`, expand the table for three-valued logic and document the handling clearly.
 
-## 9. Ví dụ executable như specification
+## 9. Executable Examples as Specifications
 
-Một ví dụ có thể được lưu cùng expected result và chạy tự động.
+Examples can be stored alongside expected results and executed automatically.
 
-Ví dụ fixture:
+Example fixture:
 
 ```yaml
 name: gold-customer-free-shipping
@@ -303,32 +303,32 @@ expected:
   outcome: freeShipping
 ```
 
-Fixture này có thể được dùng bởi test runner để:
+A test runner can use this fixture to:
 
-1. Parse source.
-2. Validate type và symbol.
-3. Tạo context.
+1. Parse the source.
+2. Validate types and symbols.
+3. Build the context.
 4. Execute.
-5. So sánh result.
-6. Hiển thị diagnostics nếu khác expected.
+5. Compare results.
+6. Display diagnostics if output differs from expected.
 
-Khi examples chạy trong CI, chúng trở thành executable specification. Nếu implementation thay đổi behavior ngoài ý muốn, test sẽ phát hiện.
+When examples run in CI, they become executable specifications. If an implementation change accidentally alters behavior, tests catch it.
 
-Cùng fixture có thể được dùng trong documentation, tutorial, regression tests, compatibility tests, playground và demo trong IDE. Để tái sử dụng, cần có format fixture ổn định và tránh phụ thuộc vào dữ liệu bên ngoài không kiểm soát.
+The same fixture can feed documentation, tutorials, regression tests, compatibility tests, playgrounds, and IDE demos. For reuse, keep the fixture format stable and avoid depending on uncontrolled external data.
 
-## 10. Golden examples và expected output
+## 10. Golden Examples and Expected Outputs
 
-Golden test lưu output đã được review. Output có thể là:
+Golden tests store reviewed outputs. Outputs can be:
 
-- AST normalized.
+- Normalized AST.
 - Type information.
-- Diagnostic.
-- Evaluation result.
+- Diagnostics.
+- Evaluation results.
 - Generated source.
-- Execution trace.
+- Execution traces.
 - Formatted DSL source.
 
-Ví dụ:
+For example:
 
 ```text
 Input:
@@ -344,40 +344,40 @@ Expected result:
   14
 ```
 
-Golden output giúp reviewer nhìn thấy cách compiler hiểu ví dụ. Tuy nhiên, không nên cập nhật golden file tự động mà không xem diff và lý do. Nếu expected output được tạo từ chính implementation đang kiểm thử, bug có thể bị chấp nhận.
+Golden outputs let reviewers inspect how the compiler understands examples. Never update golden files automatically without reviewing diffs and reasons. If expected outputs are generated from the very implementation under test, bugs can become enshrined.
 
-## 11. Thiết kế progressive examples
+## 11. Designing Progressive Examples
 
-Một tutorial hoặc ví dụ thiết kế nên tăng độ phức tạp theo từng bước.
+A tutorial or design walkthrough should increase complexity step by step.
 
-Một thứ tự hợp lý:
+A sensible progression:
 
-1. Literal và expression.
-2. Biến và assignment.
-3. Condition.
-4. Function.
-5. Collection.
-6. Module và import.
+1. Literals and expressions.
+2. Variables and assignments.
+3. Conditions.
+4. Functions.
+5. Collections.
+6. Modules and imports.
 7. Error handling.
 8. Host integration.
-9. Workflow hoặc policy hoàn chỉnh.
+9. Complete workflows or policies.
 
-Ví dụ đầu tiên chỉ nên giới thiệu một construct. Ví dụ tiếp theo thêm một khả năng mới mà vẫn giữ ngữ cảnh quen thuộc.
+The first example should introduce only one construct. Each subsequent example adds one new capability while keeping a familiar context.
 
-Bước 1 – điều kiện đơn:
+Step 1 – single condition:
 
 ```text
 when order.total >= 500000
 ```
 
-Bước 2 – kết hợp điều kiện:
+Step 2 – combining conditions:
 
 ```text
 when order.total >= 500000
      and customer.segment == "gold"
 ```
 
-Bước 3 – thêm kết quả:
+Step 3 – adding outcome:
 
 ```text
 when order.total >= 500000
@@ -385,7 +385,7 @@ when order.total >= 500000
     outcome "freeShipping"
 ```
 
-Bước 4 – xử lý trường hợp còn lại:
+Step 4 – handling remaining cases:
 
 ```text
 when order.total >= 500000
@@ -395,33 +395,33 @@ otherwise:
     outcome "standardShipping"
 ```
 
-Progression này giúp người học hiểu mỗi construct mới giải quyết vấn đề nào.
+This progression helps learners see which problem each new construct solves.
 
-## 12. Ví dụ đối chiếu và negative examples
+## 12. Contrast Examples and Negative Examples
 
-Ví dụ tốt nên có cặp hợp lệ/không hợp lệ để làm rõ ranh giới.
+Good examples include valid/invalid pairs to clarify boundaries.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```text
 let total: Decimal = 125.50
 ```
 
-Ví dụ không hợp lệ nếu DSL yêu cầu Decimal:
+Invalid example if the DSL requires `Decimal`:
 
 ```text
 let total: Decimal = "125.50"
 ```
 
-Test nên xác nhận diagnostic rõ ràng, chẳng hạn expected Decimal but found String.
+Tests should verify a clear diagnostic, such as `expected Decimal but found String`.
 
-Negative examples giúp người dùng hiểu kiểu nào được phép, cú pháp nào không hợp lệ, vì sao compiler từ chối, cách sửa và trường hợp nào cần runtime check. Không nên chỉ đưa source sai mà không giải thích expected diagnostic.
+Negative examples teach users which types are permitted, which syntax is invalid, why the compiler rejects it, how to fix it, and when runtime checks are needed. Never show invalid source without explaining the expected diagnostic.
 
-## 13. Boundary examples và edge cases
+## 13. Boundary Examples and Edge Cases
 
-Thiết kế từ ví dụ cần bao phủ biên của domain.
+Example-driven design should cover domain boundaries.
 
-Ví dụ với discount threshold:
+Example with a discount threshold:
 
 ```text
 when order.total >= 1000000:
@@ -430,75 +430,75 @@ otherwise:
     outcome "regular"
 ```
 
-Các input quan trọng:
+Important inputs:
 
-| order.total | Expected |
+| `order.total` | Expected |
 |---:|---|
 | 999999 | regular |
 | 1000000 | discount |
 | 1000001 | discount |
 | 0 | regular |
-| null | Theo null policy đã định |
-| -1 | Theo domain validation |
+| null | Per defined null policy |
+| -1 | Per domain validation |
 
-Boundary examples giúp xác định operator, numeric type, null semantics và validation.
+Boundary examples clarify operators, numeric types, null semantics, and validation.
 
-Empty collection, Unicode, overflow, timezone, duplicate rule và concurrent execution có thể làm lộ vấn đề thiết kế mà happy path không thể hiện.
+Empty collections, Unicode, overflow, timezones, duplicate rules, and concurrent execution expose design flaws that happy paths never reveal.
 
-## 14. Example matrix
+## 14. Example Matrix
 
-Khi DSL có nhiều construct, một matrix giúp tránh chỉ tập trung vào vài ví dụ phổ biến.
+When a DSL has many constructs, a matrix prevents focusing only on a few common examples.
 
 | Feature | Basic | Boundary | Invalid | Interaction |
 |---|---|---|---|---|
-| Numeric expression | 2 + 3 | Max integer | Overflow | Decimal promotion |
-| Condition | A and B | Unknown | String as Boolean | Short-circuit |
+| Numeric expression | `2 + 3` | Max integer | Overflow | Decimal promotion |
+| Condition | `A and B` | Unknown | String as Boolean | Short-circuit |
 | Function | Simple call | Default arg | Wrong arity | Host function |
 | Collection | List literal | Empty list | Wrong element type | Nested iteration |
 | Module | Simple import | Cycle | Missing symbol | Alias collision |
 | Rule | One match | No match | Invalid output | Multiple rules |
 
-Matrix là công cụ tổ chức coverage của examples. Nó không thay thế test plan, nhưng giúp thấy feature nào chưa có tình huống đại diện.
+The matrix organizes example coverage. It does not replace a test plan, yet highlights which features lack representative cases.
 
-## 15. Thiết kế theo ví dụ và user journey
+## 15. Example-Driven Design and User Journeys
 
-Một ví dụ đơn lẻ kiểm tra một construct. Một user journey cho thấy người dùng thực hiện công việc từ đầu đến cuối.
+A single example tests one construct. A user journey shows how users perform work end-to-end.
 
-Ví dụ journey tạo rule:
+Example rule-authoring journey:
 
-1. Người dùng mở editor.
-2. Chọn domain schema.
-3. Viết rule.
-4. Nhận completion và diagnostics.
-5. Chạy preview với input mẫu.
-6. Xem decision trace.
-7. Lưu draft.
-8. Publish revision.
-9. Theo dõi execution.
-10. Rollback nếu có vấn đề.
+1. User opens the editor.
+2. Selects the domain schema.
+3. Writes the rule.
+4. Receives completion and diagnostics.
+5. Runs a preview with sample input.
+6. Inspects the decision trace.
+7. Saves a draft.
+8. Publishes a revision.
+9. Monitors execution.
+10. Rolls back if issues occur.
 
-Journey giúp nhận ra DSL cần thêm tooling hoặc lifecycle support chứ không chỉ grammar.
+Journeys reveal where the DSL needs tooling or lifecycle support beyond grammar alone.
 
-Cần thử ví dụ trong editor thật hoặc playground. Một syntax có vẻ tự nhiên trên tài liệu có thể khó nhập, khó format hoặc khó báo lỗi khi người dùng viết dở.
+Test examples in a real editor or playground. A syntax that looks natural on paper can be awkward to type, hard to format, or difficult to diagnose mid-edit.
 
-## 16. Thiết kế API và builtin từ ví dụ
+## 16. Designing APIs and Built-Ins from Examples
 
-Ví dụ sử dụng thường cho thấy builtin function nào cần có và API nào quá thấp cấp.
+Usage examples often reveal which built-in functions are needed and which APIs are too low-level.
 
 ```text
 let shipping = calculateShipping(order, destination)
 let eligible = isEligibleForDiscount(customer, order)
 ```
 
-Nếu người dùng phải viết lặp nhiều biểu thức phức tạp để tính một khái niệm nghiệp vụ phổ biến, có thể cần một builtin hoặc domain function.
+If users repeatedly write complex expressions to compute a common business concept, a built-in or domain function may be warranted.
 
-Tuy nhiên, không nên thêm function chỉ để phục vụ một ví dụ hiếm. Hãy xem nhiều scenario và xác định abstraction ổn định.
+However, do not add a function solely for one rare example. Review multiple scenarios and identify stable abstractions.
 
-Mỗi function cần xác định signature, input/output types, nullability, error behavior, side effects, required capabilities, performance constraints và versioning.
+Each function needs defined signatures, input/output types, nullability, error behavior, side effects, required capabilities, performance constraints, and versioning.
 
-## 17. Thiết kế type system từ ví dụ dữ liệu
+## 17. Designing the Type System from Data Examples
 
-Data examples giúp xác định type system cần hỗ trợ những kiểu nào.
+Data examples identify which types the type system must support.
 
 ```text
 Customer {
@@ -510,30 +510,30 @@ Customer {
 }
 ```
 
-Từ dữ liệu này, nhóm cần quyết định:
+From this data, the team must decide:
 
-- Decimal có precision và scale không?
-- DateTime có timezone không?
-- Membership là enum hay string?
-- creditLimit optional hay nullable?
-- Field có thể vắng mặt trong input không?
-- Record có immutable không?
-- Field access không tồn tại được xử lý thế nào?
+- Does `Decimal` have precision and scale?
+- Does `DateTime` include a timezone?
+- Is `Membership` an enum or a string?
+- Is `creditLimit` optional or nullable?
+- Can fields be absent from input?
+- Are records immutable?
+- How is access to a non-existent field handled?
 
-Một schema example có thể trở thành input cho type checking, serialization và documentation tests.
+A schema example can serve as input for type checking, serialization, and documentation tests.
 
-## 18. Thiết kế error messages từ ví dụ lỗi
+## 18. Designing Error Messages from Mistake Examples
 
-Hãy tạo các ví dụ sai mà người dùng thực tế có thể viết.
+Create mistake examples that real users are likely to write.
 
 ```text
 when order.total > "1000":
     outcome "discount"
 ```
 
-Diagnostic nên cho biết vị trí lỗi, kiểu mong đợi, kiểu nhận được, construct liên quan và cách sửa nếu có thể xác định.
+Diagnostics should state the error location, expected type, received type, related construct, and how to fix it when determinable.
 
-Ví dụ diagnostic:
+Example diagnostic:
 
 ```text
 DSL-TYPE-014 at rules/discount.dsl:1:20
@@ -541,19 +541,19 @@ Cannot compare Decimal with String.
 Use a Decimal literal or convert the input explicitly.
 ```
 
-Thiết kế error message từ ví dụ lỗi giúp tránh diagnostics chỉ nói invalid expression mà không giúp người dùng sửa.
+Designing error messages from mistake examples avoids generic diagnostics like `invalid expression` that give users no guidance on fixing the code.
 
-## 19. Dùng examples để phát hiện ambiguity
+## 19. Using Examples to Detect Ambiguity
 
-Một cú pháp có thể có nhiều cách parse.
+Syntax can have multiple ways to parse.
 
 ```text
 a - b - c
 ```
 
-Nếu associativity không được quy định, biểu thức có thể được hiểu là (a - b) - c hoặc a - (b - c).
+If associativity is unspecified, the expression could parse as `(a - b) - c` or `a - (b - c)`.
 
-Một ví dụ khác:
+Another example:
 
 ```text
 match value {
@@ -561,86 +561,86 @@ match value {
 }
 ```
 
-Ký hiệu | có thể là pattern alternative hoặc bitwise OR tùy vị trí và grammar.
+The `|` symbol could mean pattern alternation or bitwise OR depending on position and grammar.
 
-Hãy dùng ví dụ đối chiếu để kiểm tra parser có một cách hiểu duy nhất. Nếu syntax quá mơ hồ, cần sửa grammar hoặc yêu cầu parentheses.
+Use contrast examples to confirm the parser has one unambiguous interpretation. If syntax is ambiguous, adjust the grammar or require parentheses.
 
-## 20. Thiết kế examples cho migration và versioning
+## 20. Designing Examples for Migration and Versioning
 
-Khi DSL phát triển, ví dụ cũ giúp xác định behavior cần giữ và cách chuyển đổi.
+As the DSL evolves, old examples specify behavior to preserve and how to migrate.
 
-Ví dụ syntax cũ:
+Old syntax example:
 
 ```text
 legacyDate("2025-01-31")
 ```
 
-Syntax mới:
+New syntax:
 
 ```text
 date("2025-01-31")
 ```
 
-Migration example cần chỉ ra khi nào transformation tương đương và khi nào cần người dùng chọn timezone hoặc format.
+Migration examples should show when transformations are equivalent and when users must choose a timezone or format.
 
-Một codemod có thể biến đổi source, nhưng examples cần xác nhận output trước/sau cho các trường hợp đại diện. Trường hợp mơ hồ nên tạo diagnostic thay vì đoán.
+A codemod can transform source, yet examples must verify before/after outputs on representative cases. Ambiguous cases should emit diagnostics rather than guessing.
 
-Một ví dụ nên ghi language version hoặc runtime requirement nếu cú pháp chỉ có ở một phiên bản. Examples lịch sử cần được giữ theo version khi semantics thay đổi.
+Examples should note language version or runtime requirements if syntax exists only in certain versions. Historical examples should be kept versioned when semantics change.
 
-## 21. Examples as documentation và docs as tests
+## 21. Examples as Documentation and Docs as Tests
 
-Tài liệu có thể chứa code block được chạy tự động. Mỗi example có thể được extract và compile hoặc execute trong CI.
+Documentation can embed code blocks that run automatically. Each example can be extracted and compiled or executed in CI.
 
-Lợi ích:
+Benefits:
 
-- Phát hiện tài liệu lỗi thời.
-- Xác nhận cú pháp còn hợp lệ.
-- Đảm bảo expected output đúng.
-- Hỗ trợ versioned documentation.
-- Tạo playground sample từ cùng nguồn.
+- Detects stale documentation.
+- Confirms syntax remains valid.
+- Ensures expected outputs are accurate.
+- Supports versioned documentation.
+- Generates playground samples from the same source.
 
-Cần đánh dấu loại block:
+Tag block categories clearly:
 
 - Runnable example.
 - Pseudocode.
-- Output minh họa.
-- Invalid example dùng để giải thích diagnostic.
+- Illustrative output.
+- Invalid example used to explain diagnostics.
 
-Không nên tự động thực thi mọi code block vì có thể có pseudocode hoặc ví dụ có side effect.
+Never blindly execute every code block, as documentation may contain pseudocode or side-effecting examples.
 
-## 22. Review ví dụ với chuyên gia domain
+## 22. Reviewing Examples with Domain Experts
 
-Chuyên gia nghiệp vụ có thể xác nhận behavior và vocabulary mà không cần đọc parser implementation.
+Business experts can verify behavior and vocabulary without reading parser implementations.
 
-Một buổi review có thể hỏi:
+A review session can ask:
 
-- Ví dụ có phản ánh công việc thật không?
-- Kết quả mong đợi có đúng policy không?
-- Thuật ngữ có tự nhiên không?
-- Có ngoại lệ quan trọng nào bị bỏ sót?
-- Có trường hợp người dùng hiểu syntax theo cách khác không?
-- Một rule có thể gây tác động ngoài ý muốn không?
+- Do examples reflect real work?
+- Do expected outputs match policy?
+- Does terminology feel natural?
+- Were important exceptions missed?
+- Could users interpret the syntax differently?
+- Could a rule trigger unintended effects?
 
-Review cần phân biệt ý kiến về nghiệp vụ với quyết định về syntax. Một chuyên gia có thể xác nhận rule đúng nhưng không nhất thiết chọn được grammar tốt nhất.
+Reviews should separate business feedback from syntax decisions. A domain expert can confirm a rule is right without necessarily choosing the best grammar.
 
-## 23. Ví dụ hướng tới an toàn và security
+## 23. Examples Focused on Safety and Security
 
-Examples cũng cần thể hiện giới hạn quyền.
+Examples must also demonstrate permission boundaries.
 
-Một rule đọc order có thể đơn giản:
+A rule reading an order can be simple:
 
 ```text
 when order.total > 1000000:
     outcome "review"
 ```
 
-Nếu chương trình cần gọi function đọc customer profile, ví dụ nên thể hiện capability được cấp hoặc giới hạn rõ. Không nên đưa vào tài liệu một ví dụ ngầm cho phép DSL truy cập mọi service hoặc filesystem.
+If a program calls a function reading customer profiles, examples should show granted capabilities or clear limits. Never put examples in docs that implicitly allow the DSL to access every service or filesystem.
 
-Security examples có thể gồm function được phép và bị từ chối, tenant isolation, resource limit, timeout, input validation, safe error handling và không thực hiện side effect trong preview.
+Security examples can cover allowed vs. denied functions, tenant isolation, resource limits, timeouts, input validation, safe error handling, and ensuring previews produce no side effects.
 
-## 24. Quản lý example corpus
+## 24. Managing an Example Corpus
 
-Khi số lượng ví dụ tăng, cần tổ chức thành corpus có thể tìm, version và tái sử dụng.
+As examples grow, organize them into a searchable, versioned, reusable corpus.
 
 ```text
 examples/
@@ -664,104 +664,103 @@ examples/
     host-functions.dsl
 ```
 
-Mỗi example có thể kèm metadata:
+Each example can include metadata:
 
 - ID.
 - Feature.
 - Language version.
-- Expected result hoặc diagnostic.
-- Có side effect không.
-- Mức độ tin cậy của input.
-- Nơi dùng trong documentation.
+- Expected result or diagnostic.
+- Whether side effects occur.
+- Input trust level.
+- Documentation references.
 - Test owner.
 
-Một corpus có cấu trúc giúp tránh copy cùng ví dụ vào nhiều nơi rồi mỗi bản dần khác nhau.
+A structured corpus avoids copying the same example into multiple places where variants gradually drift.
 
-## 25. Example review và change process
+## 25. Example Review and Change Process
 
-Khi thêm syntax hoặc semantics, pull request nên kèm examples mới hoặc cập nhật examples hiện có.
+When adding syntax or semantics, pull requests should add new examples or update existing ones.
 
-Review có thể xem:
+Reviews can check:
 
-- Ví dụ có phản ánh use case không?
-- Có happy path và boundary không?
-- Expected output có được xác nhận độc lập không?
-- Có test executable không?
-- Có version metadata không?
-- Có migration example nếu breaking không?
-- Có negative example và diagnostic không?
-- Có security implications không?
+- Does the example reflect real use cases?
+- Are happy paths and boundaries covered?
+- Was expected output independently verified?
+- Are executable tests included?
+- Is version metadata present?
+- Are migration examples included for breaking changes?
+- Are negative examples and diagnostics included?
+- Are security implications addressed?
 
-Nếu thay đổi không ảnh hưởng người dùng, có thể không cần thêm example công khai, nhưng vẫn nên có test phù hợp với implementation.
+If a change is invisible to users, public examples may not be needed, though implementation tests are still required.
 
-## 26. Những lỗi thường gặp khi thiết kế hướng ví dụ
+## 26. Common Mistakes in Example-Driven Design
 
-**Chỉ dùng happy path.** Thiết kế bỏ sót null, boundary, invalid input và conflict. Thêm negative và edge examples.
+**Using happy paths only.** The design misses nulls, boundaries, invalid inputs, and conflicts. Add negative and edge examples.
 
-**Để syntax dẫn dắt domain.** Ngôn ngữ có thể phản ánh cấu trúc compiler hơn là công việc người dùng. Bắt đầu từ scenario và vocabulary thật.
+**Letting syntax lead the domain.** The language mirrors compiler structure rather than user work. Start from real scenarios and vocabulary.
 
-**Tổng quát hóa từ một ví dụ.** Grammar có thể quá chuyên biệt. Thu thập nhiều scenario trước khi chốt abstraction.
+**Generalizing from a single example.** The grammar becomes overly specialized. Collect multiple scenarios before locking abstractions.
 
-**Ví dụ không có expected result.** Không thể xác định behavior đúng. Ghi input và output hoặc diagnostic mong đợi.
+**Examples without expected results.** Correct behavior cannot be verified. Record inputs alongside expected outputs or diagnostics.
 
-**Examples không chạy trong CI.** Tài liệu và implementation dễ lệch. Biến runnable examples thành executable specification.
+**Examples not running in CI.** Docs and implementation drift apart. Turn runnable examples into executable specifications.
 
-**Expected output được sinh từ cùng implementation.** Test có thể lặp lại bug. Dùng specification hoặc oracle độc lập.
+**Expected outputs generated from the tested implementation.** Tests can rubber-stamp bugs. Use independent specifications or oracles.
 
-**Không ghi language version.** Người dùng copy syntax không được hỗ trợ. Gắn version và runtime requirements.
+**Omitting language versions.** Users copy unsupported syntax. Attach version and runtime requirements.
 
-**Dùng pseudocode như code thật.** Người đọc không biết block có thể chạy không. Đánh dấu loại ví dụ rõ.
+**Treating pseudocode as real code.** Readers cannot tell which blocks run. Tag example types explicitly.
 
-**Không thử editor và formatter.** Syntax dễ đọc trên trang có thể khó nhập. Kiểm tra trong tooling thực tế.
+**Skipping editor and formatter trials.** Syntax readable on a page can be painful to type. Test inside real tooling.
 
-**Không kiểm tra ambiguity.** Một ví dụ đơn giản có thể che giấu nhiều cách parse. Dùng expression đối chiếu và AST expectations.
+**Failing to check ambiguity.** A simple example can mask multiple parses. Use contrast expressions and AST expectations.
 
-**Sửa ví dụ lịch sử âm thầm.** Tài liệu version cũ mất giá trị. Giữ examples theo version hoặc ghi rõ thay đổi.
+**Silently editing historical examples.** Old-version docs lose accuracy. Keep versioned examples or document changes clearly.
 
-**Ví dụ có side effect nguy hiểm.** Người dùng chạy thử có thể tạo dữ liệu thật. Dùng fixture và environment an toàn.
+**Examples with dangerous side effects.** Users trying examples could mutate real data. Use safe fixtures and sandboxes.
 
-## 27. Quy trình thiết kế DSL theo hướng ví dụ
+## 27. Process for Example-Driven DSL Design
 
-Có thể triển khai theo trình tự:
+This process can proceed in sequence:
 
-1. Thu thập domain scenarios từ người dùng, quy trình và dữ liệu thật.
-2. Mô tả input, expected behavior, ngoại lệ và constraints cho từng scenario.
-3. Phân loại happy path, boundary, negative, conflict, security và integration cases.
-4. Xác định vocabulary và domain concepts xuất hiện lặp lại.
-5. Thử nhiều cách biểu diễn syntax cho cùng một behavior.
-6. Review khả năng đọc với người dùng và chuyên gia domain.
-7. Rút ra grammar và AST constructs từ các ví dụ có cấu trúc chung.
-8. Định nghĩa semantics, type rules, evaluation order và error behavior.
-9. Tạo executable fixtures với expected result hoặc diagnostics.
-10. Thêm examples tăng dần độ phức tạp cho tutorial.
-11. Kiểm tra ambiguity, Unicode, null, numeric boundary và side effects.
-12. Dùng examples để kiểm tra formatter, language server và editor experience.
-13. Gắn language version và migration examples.
-14. Tổ chức corpus dùng chung cho documentation, tests và playground.
-15. Yêu cầu examples được cập nhật khi thay đổi public syntax hoặc semantics.
+1. Collect domain scenarios from users, workflows, and real data.
+2. Describe inputs, expected behavior, exceptions, and constraints for each scenario.
+3. Categorize happy path, boundary, negative, conflict, security, and integration cases.
+4. Identify recurring vocabulary and domain concepts.
+5. Prototype multiple syntax representations for the same behavior.
+6. Review readability with users and domain experts.
+7. Derive grammar and AST constructs from examples sharing structure.
+8. Define semantics, type rules, evaluation order, and error behavior.
+9. Create executable fixtures with expected results or diagnostics.
+10. Add progressively complex examples for tutorials.
+11. Check ambiguity, Unicode, nulls, numeric boundaries, and side effects.
+12. Use examples to test formatters, language servers, and editor ergonomics.
+13. Attach language versions and migration examples.
+14. Organize a shared corpus for documentation, tests, and playgrounds.
+15. Require example updates whenever public syntax or semantics change.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-Check Questions
 
-1. Thiết kế hướng ví dụ là gì và vì sao phù hợp với DSL?
-2. Vì sao một ví dụ không thể thay thế đặc tả semantics?
-3. Domain scenario nên ghi những thành phần nào?
-4. Happy path, boundary, negative và conflict examples có mục đích gì?
-5. Làm thế nào rút ra vocabulary từ ví dụ mà không biến mọi thuật ngữ thành keyword?
-6. Vì sao cần nhiều ví dụ trước khi chốt grammar?
-7. Syntax alternatives nên được so sánh theo tiêu chí nào?
-8. Ví dụ có thể giúp xác định evaluation order và null semantics ra sao?
-9. Executable specification là gì?
-10. Golden examples có thể lưu những loại output nào?
-11. Progressive examples hỗ trợ người học như thế nào?
-12. Negative examples nên cung cấp diagnostic và cách sửa ra sao?
-13. Example matrix giúp phát hiện feature coverage thiếu như thế nào?
-14. User journey giúp thiết kế tooling ngoài grammar ra sao?
-15. Vì sao examples cần language version metadata?
-16. Làm thế nào để chạy code examples trong documentation mà không thực thi pseudocode?
-17. Chuyên gia domain nên review ví dụ ở những khía cạnh nào?
-18. Example corpus cần metadata gì để tái sử dụng?
-19. Làm thế nào phát hiện syntax ambiguity bằng ví dụ đối chiếu?
-20. Hãy thiết kế một tập ví dụ cho DSL tính chiết khấu, gồm scenario, syntax, expected result, boundary, invalid case và migration.
+1. What is example-driven design, and why does it fit DSLs?
+2. Why cannot a single example replace a semantic specification?
+3. What components should a domain scenario record?
+4. What purposes do happy path, boundary, negative, and conflict examples serve?
+5. How do you derive vocabulary from examples without turning every term into a keyword?
+6. Why are multiple examples needed before finalizing a grammar?
+7. By what criteria should syntax alternatives be compared?
+8. How can examples help define evaluation order and null semantics?
+9. What is an executable specification?
+10. What kinds of outputs can golden examples store?
+11. How do progressive examples support learners?
+12. How should negative examples provide diagnostics and fixes?
+13. How does an example matrix uncover missing feature coverage?
+14. How do user journeys guide tooling design beyond grammar?
+15. Why do examples need language version metadata?
+16. How do you run code examples in documentation without executing pseudocode?
+17. Which aspects should domain experts review in examples?
+18. What metadata does an example corpus need to stay reusable?
+19. How do you detect syntax ambiguity using contrast examples?
+20. Design an example set for a discount calculation DSL, including scenarios, syntax, expected results, boundaries, invalid cases, and migration.
 
-Thiết kế hướng ví dụ giúp DSL bắt đầu từ công việc người dùng cần làm và phát triển thành một ngôn ngữ có quy tắc rõ ràng. Khi examples bao phủ cả trường hợp thông thường, ngoại lệ, lỗi và tích hợp, chúng trở thành cầu nối giữa domain, syntax, semantics, implementation, documentation và test suite.
-
+Example-driven design starts a DSL from the work users need to do and grows it into a language with clear rules. When examples cover normal cases, exceptions, errors, and integrations, they bridge the domain, syntax, semantics, implementation, documentation, and test suite.

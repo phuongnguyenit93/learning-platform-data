@@ -1,64 +1,64 @@
-# Tránh đưa mọi danh từ nghiệp vụ thành thực thể
+# Avoiding Turning Every Business Noun into an Entity
 
-Khi tìm hiểu một miền nghiệp vụ, đội phát triển thường bắt đầu bằng cách ghi lại các danh từ nghe được từ chuyên gia: Customer, Order, Product, Address, Payment, Discount, Shipment, Contract... Danh sách này rất hữu ích để khám phá domain, nhưng không phải danh từ nào cũng nên trở thành **Entity** trong mô hình.
+When learning a business domain, development teams often start by jotting down the nouns they hear from experts: Customer, Order, Product, Address, Payment, Discount, Shipment, Contract... This list is very useful for exploring the domain, yet not every noun should become an **Entity** in the model.
 
-Trong Domain-Driven Design (DDD), Entity là đối tượng được nhận diện bằng **danh tính xuyên suốt vòng đời**. Hai Entity có cùng các thuộc tính vẫn có thể là hai đối tượng khác nhau; một Entity vẫn là chính nó khi tên, địa chỉ hoặc trạng thái thay đổi. Ngược lại, Value Object được xác định bằng các giá trị cấu thành và thường được so sánh theo giá trị.
+In Domain-Driven Design (DDD), an Entity is an object identified by **identity throughout its lifecycle**. Two Entities with identical attributes can still be two different objects; one Entity remains itself when its name, address, or status changes. Conversely, a Value Object is defined by its constituent values and is generally compared by value.
 
-Nếu biến mọi danh từ thành Entity, mô hình sẽ có quá nhiều đối tượng mang định danh, quan hệ và vòng đời không cần thiết. Đội ngũ phải quản lý thêm trạng thái, repository, khóa ngoại và quy tắc cập nhật, trong khi ý nghĩa nghiệp vụ không được làm rõ hơn. Cách tốt hơn là xem danh từ như **ứng viên cần điều tra**, rồi quyết định nó thực sự là Entity, Value Object hay một khái niệm khác.
+If every noun is turned into an Entity, the model ends up with too many objects carrying unnecessary identifiers, relationships, and lifecycles. The team has to manage extra state, repositories, foreign keys, and update rules without clarifying business meaning any further. A better approach is to treat nouns as **candidates to investigate**, then decide whether each is genuinely an Entity, a Value Object, or another concept.
 
-## 1. Danh từ chỉ là điểm bắt đầu để khám phá domain
+## 1. Nouns Are Only a Starting Point for Domain Exploration
 
-Giả sử chuyên gia mô tả quy trình bán hàng bằng câu:
+Suppose an expert describes a sales flow with the sentence:
 
-> Khách hàng chọn sản phẩm, nhập địa chỉ giao hàng, áp dụng mã giảm giá, đặt đơn và thanh toán.
+> A customer selects products, enters a shipping address, applies a discount code, places an order, and pays.
 
-Ta có thể gạch ra các danh từ: Customer, Product, Address, Coupon, Order và Payment. Nhưng câu này chưa cho biết bản chất mô hình của từng khái niệm.
+We can underline the nouns: Customer, Product, Address, Coupon, Order, and Payment. Yet this sentence does not tell us the modeling nature of each concept.
 
-- Customer có thể là Entity vì doanh nghiệp cần nhận diện cùng một khách hàng qua nhiều lần mua hàng và theo dõi vòng đời tài khoản.
-- Product trong Product Catalog có thể là Entity vì có mã sản phẩm, trạng thái công bố và lịch sử thay đổi.
-- Address thường có thể là Value Object vì ý nghĩa của nó nằm ở các thành phần địa chỉ; khi địa chỉ đổi, ta thay giá trị địa chỉ gắn với khách hàng.
-- Coupon có thể là Entity nếu mỗi mã hoặc chiến dịch có vòng đời, trạng thái và quy tắc sử dụng riêng; một mã giảm giá đơn giản chỉ biểu diễn một giá trị cũng có thể là Value Object.
-- Order thường là Entity vì có định danh và vòng đời từ lúc tạo đến khi hoàn tất hoặc hủy.
-- Payment thường là Entity trong Payment Context vì một giao dịch có định danh, trạng thái và lịch sử xử lý riêng.
+- Customer may be an Entity because the business needs to recognize the same customer across multiple purchases and track the account lifecycle.
+- Product in Product Catalog may be an Entity because it has a product code, publication status, and change history.
+- Address can usually be a Value Object because its meaning lies in the address components; when the address changes, we replace the address value attached to the customer.
+- Coupon can be an Entity if each code or campaign has its own lifecycle, status, and usage rules; a simple discount code representing only a value can also be a Value Object.
+- Order is usually an Entity because it has an identifier and a lifecycle from creation to completion or cancellation.
+- Payment is usually an Entity in the Payment Context because a transaction has its own identifier, status, and processing history.
 
-Cùng một danh từ có thể được mô hình hóa khác nhau trong những Bounded Context khác nhau. Vì vậy, không thể quyết định chỉ dựa trên từ ngữ hoặc tên gọi.
+The same noun can be modeled differently across different Bounded Contexts. Therefore, you cannot decide solely based on wording or names.
 
-### 1.1. Entity không đồng nghĩa với danh từ có trong yêu cầu
+### 1.1. Entity Is Not Synonymous with Every Noun in Requirements
 
-Một yêu cầu có thể chứa các từ như “phê duyệt”, “giao hàng”, “giảm giá”, “báo cáo” hoặc “tìm kiếm”. Một số từ biểu đạt hành động, chính sách, vai trò hay kết quả đọc, không phải đối tượng có danh tính.
+A requirement may contain words like "approval", "delivery", "discount", "report", or "search". Some words express actions, policies, roles, or read results, rather than objects with identity.
 
-| Danh từ hoặc cụm từ | Cách hiểu có thể phù hợp | Vì sao chưa chắc là Entity |
+| Noun or Phrase | Possible Suitable Interpretation | Why Not Necessarily an Entity |
 |---|---|---|
-| Address | Value Object | Giá trị địa chỉ thường được xác định bằng các thành phần của nó |
-| Money | Value Object | Số tiền và loại tiền tệ xác định giá trị |
-| OrderPlaced | Domain Event | Ghi nhận một sự việc đã xảy ra |
-| PlaceOrder | Command / hành vi | Diễn đạt ý định thực hiện hành động |
-| DiscountPolicy | Chính sách hoặc Domain Service | Diễn đạt quy tắc tính hoặc áp dụng giảm giá |
-| SearchResult | Read Model / kết quả truy vấn | Là dữ liệu trình bày cho một nhu cầu đọc |
-| Customer Support | Năng lực hoặc phạm vi nghiệp vụ | Là tên một hoạt động hoặc lĩnh vực |
-| Delivery | Quy trình hoặc hành vi | Cần xác định đối tượng có vòng đời riêng hay chỉ là quá trình |
-| Premium | Hạng hoặc phân loại | Có thể chỉ là một giá trị phân loại của khách hàng |
-| OrderLine | Value Object hoặc Entity con | Phụ thuộc việc dòng hàng có danh tính và vòng đời riêng trong mô hình |
+| Address | Value Object | An address value is usually defined by its components |
+| Money | Value Object | Amount and currency determine the value |
+| OrderPlaced | Domain Event | Records a fact that has occurred |
+| PlaceOrder | Command / action | Expresses the intent to perform an action |
+| DiscountPolicy | Policy or Domain Service | Expresses rules for calculating or applying discounts |
+| SearchResult | Read Model / query result | Presentation data for a read need |
+| Customer Support | Business capability or scope | Name of an activity or domain area |
+| Delivery | Process or behavior | Need to check whether an object has its own lifecycle or is just a process |
+| Premium | Tier or classification | May just be a classification value on a customer |
+| OrderLine | Value Object or child Entity | Depends on whether the line has its own identity and lifecycle in the model |
 
-Bảng trên không phải quy tắc phân loại cố định. Nó nhắc rằng một từ trong hội thoại có thể đại diện cho nhiều loại khái niệm khác nhau. Cần hỏi chuyên gia về ý nghĩa và cách doanh nghiệp sử dụng nó.
+The table above is not a fixed classification rule. It serves as a reminder that one word in conversation can represent many different kinds of concepts. Ask domain experts about its meaning and how the business uses it.
 
-## 2. Khi nào một khái niệm thực sự cần là Entity?
+## 2. When Does a Concept Genuinely Need to Be an Entity?
 
-Một ứng viên Entity thường có một số đặc điểm sau:
+An Entity candidate typically exhibits several of the following characteristics:
 
-- **Có danh tính riêng:** doanh nghiệp cần phân biệt nó với những đối tượng khác, kể cả khi các thuộc tính giống nhau.
-- **Danh tính tồn tại theo thời gian:** đối tượng vẫn được nhận ra là cùng một đối tượng khi trạng thái hoặc thuộc tính thay đổi.
-- **Có vòng đời nghiệp vụ:** nó được tạo, thay đổi, chuyển trạng thái, kết thúc hoặc lưu dấu lịch sử theo quy tắc.
-- **Được tham chiếu trong nhiều tình huống:** các quy trình khác cần nói đến đúng đối tượng đó bằng định danh.
-- **Có hành vi hoặc quyết định gắn với danh tính:** thay đổi của nó có ý nghĩa riêng trong domain.
+- **Has its own identity:** the business needs to distinguish it from other objects, even when attributes match.
+- **Identity persists over time:** the object is still recognized as the same object when state or attributes change.
+- **Has a business lifecycle:** it is created, modified, transitions states, ends, or leaves historical records according to rules.
+- **Referenced in multiple situations:** other processes need to refer to that exact object by identifier.
+- **Has behaviors or decisions tied to its identity:** its changes carry distinct meaning in the domain.
 
-Không nhất thiết một ứng viên phải có đủ mọi dấu hiệu. Điều quan trọng là danh tính của nó có ý nghĩa nghiệp vụ hay chỉ được tạo ra vì tiện lưu trữ.
+A candidate does not have to display every sign. What matters is whether its identity has business meaning or was only created for storage convenience.
 
-### 2.1. Danh tính giúp phân biệt hai đối tượng có cùng giá trị
+### 2.1. Identity Distinguishes Two Objects with Identical Values
 
-Giả sử có hai khách hàng cùng tên, cùng địa chỉ và cùng số điện thoại. Doanh nghiệp vẫn cần phân biệt họ vì mỗi người có tài khoản, lịch sử mua hàng và nghĩa vụ riêng.
+Suppose there are two customers with the same name, same address, and same phone number. The business still needs to distinguish them because each person has their own account, purchase history, and obligations.
 
-Ví dụ Java:
+Java example:
 
 ```java
 public record CustomerId(UUID value) {
@@ -111,37 +111,37 @@ public class Customer {
 }
 ```
 
-Hai Customer có cùng tên và email vẫn là hai Entity khác nhau nếu CustomerId khác nhau. Khi khách hàng đổi email, danh tính không thay đổi. Đó là điểm khác biệt cốt lõi giữa Entity và Value Object.
+Two Customers with the same name and email are still two different Entities if their `CustomerId` values differ. When a customer changes email, identity does not change. That is the core difference between an Entity and a Value Object.
 
-Trong mô hình thực tế, cách xác định danh tính cần theo quy tắc của Bounded Context. Một email có thể là thông tin liên hệ và thay đổi được; nó chỉ nên được dùng làm định danh nếu nghiệp vụ thực sự bảo đảm tính duy nhất và quy tắc thay đổi phù hợp.
+In a real model, how identity is determined must follow the rules of the Bounded Context. An email may be mutable contact information; it should only be used as an identifier if the business truly guarantees uniqueness and suitable change rules.
 
-### 2.2. Danh tính là khái niệm của domain, không chỉ là khóa cơ sở dữ liệu
+### 2.2. Identity Is a Domain Concept, Not Just a Database Key
 
-Một hàng trong bảng có cột id không tự động trở thành Entity trong domain. Khóa chính có thể chỉ phục vụ lưu trữ hoặc kỹ thuật đồng bộ.
+A row in a table with an `id` column does not automatically become an Entity in the domain. A primary key may only serve storage or technical synchronization.
 
-Ngược lại, Entity có thể có danh tính nghiệp vụ ngay cả khi chưa được lưu vào database. Ví dụ, một đối tượng đơn hàng đang được tạo trong bộ nhớ vẫn có thể có OrderId và vòng đời nghiệp vụ.
+Conversely, an Entity can have a business identity even before being saved to a database. For example, an order object being constructed in memory can already have an `OrderId` and a business lifecycle.
 
-Hãy phân biệt:
+Distinguish:
 
-- **Domain identity:** cách nghiệp vụ nhận diện một đối tượng.
-- **Persistence identity:** khóa dùng để lưu và truy xuất bản ghi.
-- **Technical identifier:** mã phục vụ tracing, correlation hoặc đồng bộ kỹ thuật.
+- **Domain identity:** how the business recognizes an object.
+- **Persistence identity:** the key used to store and retrieve a record.
+- **Technical identifier:** a code serving tracing, correlation, or technical synchronization.
 
-Ba loại mã có thể trùng nhau trong một thiết kế đơn giản, nhưng không nên mặc định chúng luôn có cùng ý nghĩa.
+The three types of codes may coincide in a simple design, yet should not be assumed to always share the same meaning.
 
-### 2.3. Entity có thể thay đổi, nhưng không phải mọi dữ liệu thay đổi đều là Entity
+### 2.3. Entities Can Change, Yet Not Every Mutable Piece of Data Is an Entity
 
-Một Entity thường có trạng thái thay đổi theo vòng đời. Tuy nhiên, việc một giá trị thay đổi không đủ để kết luận nó là Entity.
+An Entity typically has state that changes over its lifecycle. However, the fact that a value changes is not enough to conclude it is an Entity.
 
-Ví dụ, địa chỉ giao hàng của khách có thể thay đổi. Nếu địa chỉ chỉ là tập hợp các giá trị đường phố, quận, thành phố và mã bưu chính, nó vẫn có thể là Value Object. Khách hàng giữ danh tính của mình; địa chỉ cũ được thay bằng một giá trị địa chỉ mới.
+For example, a customer's shipping address can change. If the address is merely a set of values for street, district, city, and postal code, it can still be a Value Object. The customer keeps their identity; the old address is replaced by a new address value.
 
-Điều cần hỏi là: doanh nghiệp có cần nhận diện và quản lý chính địa chỉ đó như một đối tượng độc lập hay chỉ cần lưu giá trị hiện tại? Nếu doanh nghiệp quản lý từng địa chỉ giao hàng như một hồ sơ có định danh, trạng thái xác minh, thời gian hiệu lực và lịch sử sử dụng, Address có thể trở thành Entity trong một context phù hợp.
+The question to ask is: does the business need to identify and manage that exact address as an independent object, or only store the current value? If the business manages each delivery address as a dossier with an identifier, verification status, validity period, and usage history, Address might become an Entity in a suitable context.
 
-## 3. Phân biệt Entity với Value Object
+## 3. Distinguishing Entities from Value Objects
 
-Value Object là đối tượng được xác định bằng các giá trị cấu thành. Hai Value Object bằng nhau khi các giá trị của chúng bằng nhau theo quy tắc của domain. Chúng thường bất biến: khi cần thay đổi, tạo giá trị mới.
+A Value Object is an object defined by its constituent values. Two Value Objects are equal when their values are equal according to domain rules. They are usually immutable: when change is needed, create a new value.
 
-Ví dụ:
+For example:
 
 ```java
 public record Address(
@@ -174,121 +174,121 @@ public record Money(
 }
 ```
 
-Hai Address có cùng các thành phần được xem là bằng nhau theo quy tắc của record. Hai Money chỉ có cùng giá trị nếu cả số tiền và loại tiền tệ đều bằng nhau. Trong domain tài chính thực tế, quy tắc số âm, làm tròn và độ chính xác cần được xác định theo nghiệp vụ; ví dụ chỉ minh họa cấu trúc Value Object.
+Two `Address` instances with the same components are considered equal under record rules. Two `Money` instances have the same value only if both amount and currency match. In a real financial domain, rules for negative numbers, rounding, and precision must be defined per business requirements; the example only illustrates Value Object structure.
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Cách nhận diện | Danh tính | Giá trị cấu thành |
-| So sánh bằng nhau | Theo định danh trong mô hình | Theo các giá trị |
-| Vòng đời | Có danh tính xuyên suốt vòng đời | Thường không có vòng đời độc lập |
-| Thay đổi | Có thể thay đổi trạng thái nhưng giữ danh tính | Thường thay bằng một giá trị mới |
-| Ví dụ | Customer, Order, Payment | Money, Address, EmailAddress |
+| Means of identification | Identity | Constituent values |
+| Equality comparison | By identifier in the model | By values |
+| Lifecycle | Has identity throughout lifecycle | Usually has no independent lifecycle |
+| Changes | Can change state while keeping identity | Usually replaced by a new value |
+| Examples | Customer, Order, Payment | Money, Address, EmailAddress |
 
-### 3.1. Câu hỏi kiểm tra nhanh
+### 3.1. Quick Litmus Questions
 
-Khi phân vân giữa Entity và Value Object, hãy đặt các câu hỏi:
+When undecided between Entity and Value Object, ask:
 
-1. Nếu hai đối tượng có mọi thuộc tính giống nhau, domain có cần phân biệt chúng không?
-2. Nếu một thuộc tính thay đổi, doanh nghiệp có xem đó vẫn là cùng một đối tượng không?
-3. Có quy trình nào cần tham chiếu chính đối tượng đó về sau không?
-4. Đối tượng có trạng thái, vòng đời hoặc lịch sử riêng cần quản lý không?
-5. Nếu bỏ định danh, có làm mất một sự phân biệt quan trọng của nghiệp vụ không?
+1. If two objects have all identical attributes, does the domain need to distinguish them?
+2. If an attribute changes, does the business consider it still the same object?
+3. Does any process need to reference that exact object later?
+4. Does the object have state, a lifecycle, or its own history that needs management?
+5. Would dropping the identifier lose an important business distinction?
 
-Nếu câu trả lời cho câu hỏi đầu là “không”, và các giá trị cấu thành đã đủ xác định ý nghĩa, Value Object thường là lựa chọn tự nhiên. Nếu danh tính có ý nghĩa xuyên suốt vòng đời, Entity đáng được xem xét.
+If the answer to the first question is "no", and the constituent values suffice to define meaning, a Value Object is usually the natural choice. If identity is meaningful across a lifecycle, an Entity is worth considering.
 
-Không dùng các câu hỏi này như một phép chấm điểm máy móc. Hãy xác nhận câu trả lời với chuyên gia nghiệp vụ và đặt khái niệm trong đúng Bounded Context.
+Do not use these questions as a mechanical scoring rubric. Confirm answers with domain experts and situate the concept within the right Bounded Context.
 
-## 4. Nhận diện những danh từ thuộc loại khái niệm khác
+## 4. Identifying Nouns That Belong to Other Concept Types
 
-Một danh từ có thể cần được mô hình hóa, nhưng không nhất thiết là Entity hoặc Value Object. Dưới đây là những trường hợp thường gặp.
+A noun may need to be modeled, yet not necessarily as an Entity or Value Object. Below are common cases.
 
-### 4.1. Hành động và Command
+### 4.1. Actions and Commands
 
-Các từ như “đặt hàng”, “hủy đơn”, “phê duyệt” hoặc “giữ hàng” diễn đạt hành động. Trong mô hình, chúng có thể trở thành phương thức trên Entity/Aggregate hoặc Command gửi đến use case.
+Words like "order placement", "cancellation", "approval", or "reservation" express actions. In the model, they can become methods on an Entity/Aggregate or Commands sent to a use case.
 
-Ví dụ:
+For example:
 
-- PlaceOrder là ý định yêu cầu đặt đơn.
-- Order.place() là hành vi trên Aggregate.
-- OrderPlaced là sự kiện xác nhận đơn đã được đặt.
+- `PlaceOrder` is the intent requesting to place an order.
+- `Order.place()` is behavior on the Aggregate.
+- `OrderPlaced` is the event confirming the order was placed.
 
-Không cần tạo Entity OrderPlacement chỉ vì tài liệu có danh từ “việc đặt hàng”. Chỉ tạo một đối tượng có danh tính nếu quy trình đặt hàng thực sự cần được quản lý như một hồ sơ riêng, có trạng thái và vòng đời riêng.
+There is no need to create an `OrderPlacement` Entity merely because documentation contains the noun "placement". Only create an identified object if the placement process itself genuinely needs to be managed as a separate dossier with its own state and lifecycle.
 
-### 4.2. Domain Event
+### 4.2. Domain Events
 
-Các từ như PaymentAuthorized, OrderCancelled hay ShipmentDispatched ghi nhận sự việc đã xảy ra. Chúng là Domain Event, không phải Entity chỉ vì được lưu vào bảng hoặc message broker.
+Terms like `PaymentAuthorized`, `OrderCancelled`, or `ShipmentDispatched` record facts that occurred. They are Domain Events, not Entities merely because they are saved in a table or message broker.
 
-Một số hệ thống có thể lưu lịch sử sự kiện với định danh kỹ thuật hoặc metadata. Điều đó không làm thay đổi vai trò khái niệm của event trong mô hình. Event mô tả sự việc tại một thời điểm; Entity mô tả đối tượng có danh tính xuyên suốt vòng đời.
+Some systems may store event history with technical identifiers or metadata. That does not change the conceptual role of an event in the model. An event describes a fact at a point in time; an Entity describes an object with identity across a lifecycle.
 
-### 4.3. Chính sách và quy tắc
+### 4.3. Policies and Rules
 
-Các khái niệm như Discount Policy, Pricing Rule, Eligibility Rule hoặc Credit Policy thường biểu đạt chính sách quyết định hành vi. Tùy domain, chúng có thể là:
+Concepts such as Discount Policy, Pricing Rule, Eligibility Rule, or Credit Policy usually express policies governing behavior. Depending on the domain, they can be:
 
-- Một Value Object chứa tham số chính sách.
-- Một Domain Service thực hiện phép tính hoặc quyết định.
-- Một Entity nếu chính sách có mã, phiên bản, trạng thái hiệu lực, người phê duyệt và lịch sử thay đổi riêng.
+- A Value Object holding policy parameters.
+- A Domain Service executing a calculation or decision.
+- An Entity if the policy has its own code, version, effective status, approver, and change history.
 
-Ví dụ, quy tắc “đơn từ 500.000 đồng được miễn phí giao hàng” có thể được biểu diễn bằng một policy object. Nếu doanh nghiệp quản lý nhiều chương trình khuyến mãi, mỗi chương trình có thời hạn, trạng thái phát hành và quy tắc thay đổi, Promotion Campaign có thể là Entity. Cần phân biệt **quy tắc tính toán** với **hồ sơ chương trình được quản lý**.
+For example, the rule "orders from 500,000 VND receive free shipping" can be represented by a policy object. If the business manages multiple promotional campaigns, each with duration, release status, and modification rules, Promotion Campaign may be an Entity. Distinguish **calculation rules** from **managed campaign records**.
 
-### 4.4. Vai trò và tư cách
+### 4.4. Roles and Capacities
 
-Các từ như Buyer, Recipient, Approver hoặc Account Owner có thể là vai trò mà một người đảm nhiệm trong một mối quan hệ, thay vì những Entity riêng.
+Words like Buyer, Recipient, Approver, or Account Owner can be roles a person assumes in a relationship, rather than separate Entities.
 
-Ví dụ, một Customer có thể vừa là người mua vừa là người nhận hàng. Nếu hai vai trò chỉ là hai vị trí trong một giao dịch, có thể biểu diễn bằng buyerId và recipientAddress hoặc một Value Object chứa thông tin vai trò. Nếu người nhận là một cá nhân độc lập có hồ sơ và vòng đời riêng trong context, người nhận có thể là Entity.
+For example, a Customer can be both buyer and recipient. If the two roles are merely two positions in a transaction, they can be represented by `buyerId` and `recipientAddress` or a Value Object holding role details. If the recipient is an independent individual with their own profile and lifecycle in the context, the recipient can be an Entity.
 
-Đừng tạo Entity Buyer chỉ vì nghiệp vụ có cụm từ “người mua”. Hãy hỏi vai trò này có danh tính và trách nhiệm riêng hay chỉ mô tả cách một người tham gia vào một giao dịch.
+Do not create a `Buyer` Entity merely because the business uses the phrase "buyer". Ask whether this role has its own identity and responsibilities or merely describes how a person participates in a transaction.
 
-### 4.5. Kết quả truy vấn và Read Model
+### 4.5. Query Results and Read Models
 
-Các danh từ như Order Summary, Customer Dashboard, Search Result hoặc Sales Report thường là mô hình đọc được tạo ra để phục vụ truy vấn và hiển thị.
+Nouns like Order Summary, Customer Dashboard, Search Result, or Sales Report are usually read models created to serve querying and display.
 
-Read Model có thể tổng hợp dữ liệu từ nhiều Entity hoặc context. Nó không nhất thiết có danh tính hay vòng đời domain. Ví dụ, OrderSummary trên màn hình có thể chứa mã đơn, tên khách, tổng tiền và trạng thái giao hàng; đây là dữ liệu trình bày tại thời điểm truy vấn.
+A Read Model can aggregate data from multiple Entities or contexts. It does not necessarily have domain identity or lifecycle. For instance, `OrderSummary` on screen might contain order number, customer name, total amount, and delivery status; this is presentation data at query time.
 
-Nếu một báo cáo được lưu và quản lý như một hồ sơ nghiệp vụ có người sở hữu, trạng thái duyệt và lịch sử phát hành, mô hình của nó có thể khác. Hãy phân biệt kết quả đọc tạm thời với đối tượng được doanh nghiệp quản lý.
+If a report is saved and managed as a business record with an owner, approval status, and publication history, its model may differ. Distinguish temporary read results from business-managed objects.
 
-### 4.6. Danh mục, loại và thuộc tính
+### 4.6. Categories, Types, and Attributes
 
-Các từ như Category, Type, Status, Priority hoặc Segment có thể là enum, Value Object, Entity hoặc chỉ là thuộc tính tùy mức độ quản lý.
+Words like Category, Type, Status, Priority, or Segment can be enums, Value Objects, Entities, or simple attributes depending on management depth.
 
-- OrderStatus thường là enum hoặc kiểu giá trị.
-- Priority có thể là một mức cố định trong quy trình.
-- ProductCategory có thể là một giá trị phân loại đơn giản.
-- ProductCategory cũng có thể là Entity nếu doanh nghiệp quản lý cây danh mục, mã định danh, trạng thái, quan hệ cha-con và lịch sử thay đổi.
+- `OrderStatus` is usually an enum or value type.
+- `Priority` may be a fixed level in a workflow.
+- `ProductCategory` may be a simple classification value.
+- `ProductCategory` can also be an Entity if the business manages a category tree, identifiers, statuses, parent-child relationships, and change history.
 
-Tên gọi không quyết định loại mô hình. Mức độ độc lập của vòng đời và các quy tắc quản lý mới là căn cứ.
+Names do not decide model kinds. The degree of lifecycle independence and management rules is the basis.
 
-### 4.7. Năng lực, quy trình và Bounded Context
+### 4.7. Capabilities, Processes, and Bounded Contexts
 
-Các từ như Sales, Billing, Customer Support, Fulfillment hoặc Returns có thể chỉ năng lực, quy trình hay Bounded Context. Chúng giúp chia miền nghiệp vụ và xác định phạm vi trách nhiệm, không nhất thiết là đối tượng trong mô hình domain.
+Words like Sales, Billing, Customer Support, Fulfillment, or Returns can refer to capabilities, processes, or Bounded Contexts. They help divide the business domain and define responsibility scopes, and are not necessarily objects inside the domain model.
 
-Một quy trình Order Fulfillment có thể điều phối nhiều Entity như Order, Reservation và Shipment. Không cần tạo Entity Fulfillment trừ khi doanh nghiệp thực sự quản lý một hồ sơ fulfillment có danh tính, trạng thái và vòng đời riêng.
+An Order Fulfillment process can coordinate multiple Entities like Order, Reservation, and Shipment. There is no need to create a `Fulfillment` Entity unless the business genuinely manages a fulfillment dossier with its own identity, state, and lifecycle.
 
-## 5. Cùng một danh từ có thể là Entity ở context này và Value Object ở context khác
+## 5. The Same Noun Can Be an Entity in One Context and a Value Object in Another
 
-DDD nhấn mạnh Bounded Context vì ý nghĩa của một khái niệm phụ thuộc vào mô hình đang sử dụng nó.
+DDD emphasizes Bounded Contexts because a concept's meaning depends on the model using it.
 
-Xét Product:
+Consider Product:
 
-| Bounded Context | Cách mô hình hóa có thể phù hợp | Lý do |
+| Bounded Context | Possible Suitable Modeling | Reason |
 |---|---|---|
-| Product Catalog | Entity Product | Có mã sản phẩm, nội dung công bố, trạng thái và vòng đời danh mục |
-| Ordering | ProductReference hoặc OrderLine snapshot | Đơn cần ghi nhận sản phẩm và giá tại thời điểm đặt |
-| Inventory | StockItem / SKU Entity | Quản lý số lượng, vị trí kho và reservation |
-| Analytics | ProductDimension hoặc dữ liệu phân tích | Phục vụ tổng hợp và báo cáo |
+| Product Catalog | Entity `Product` | Has product code, published content, status, and catalog lifecycle |
+| Ordering | `ProductReference` or `OrderLine` snapshot | Order needs to record product and price at order time |
+| Inventory | `StockItem` / `SKU` Entity | Manages quantity, warehouse location, and reservations |
+| Analytics | `ProductDimension` or analytical data | Serves aggregation and reporting |
 
-Ordering không nhất thiết cần toàn bộ Entity Product của Catalog. Nó có thể lưu ProductId, tên và giá tại thời điểm giao dịch. Inventory có thể dùng SKU làm danh tính của mặt hàng trong kho. Analytics có thể biểu diễn sản phẩm dưới dạng một chiều dữ liệu.
+Ordering does not necessarily need Catalog's entire `Product` Entity. It can store `ProductId`, name, and price at transaction time. Inventory can use SKU as the identity of an item in stock. Analytics can represent the product as a data dimension.
 
-Tương tự, Customer trong Sales có thể là Entity phục vụ quan hệ mua hàng. Trong Billing, hệ thống có thể cần BillingAccount hoặc BillToParty với định danh và quy tắc riêng. Trong một báo cáo, thông tin khách hàng có thể chỉ là snapshot đọc.
+Similarly, Customer in Sales can be an Entity serving purchasing relationships. In Billing, the system might need `BillingAccount` or `BillToParty` with its own identifier and rules. In a report, customer info might only be a read snapshot.
 
-Điều này không có nghĩa một context được tùy ý phân loại. Mỗi mô hình phải có lý do rõ ràng dựa trên ngôn ngữ, quy tắc, dữ liệu và trách nhiệm của context đó.
+This does not mean a context can classify arbitrarily. Each model must have clear reasons based on the language, rules, data, and responsibilities of that context.
 
-## 6. Trường hợp dễ nhầm: OrderLine là Entity hay Value Object?
+## 6. Easy-to-Confuse Case: Is OrderLine an Entity or a Value Object?
 
-OrderLine là ví dụ tốt để thấy rằng một khái niệm không có loại cố định trong mọi hệ thống.
+`OrderLine` is a good example showing that a concept has no fixed type across every system.
 
-### 6.1. Khi OrderLine là Value Object
+### 6.1. When OrderLine Is a Value Object
 
-Nếu dòng hàng chỉ biểu diễn sản phẩm, số lượng và đơn giá tại thời điểm đặt, không có vòng đời hoặc danh tính riêng, nó có thể là Value Object:
+If a line item merely represents product, quantity, and unit price at order time, with no separate lifecycle or identity, it can be a Value Object:
 
 ```java
 public record OrderLine(
@@ -313,137 +313,136 @@ public record OrderLine(
 }
 ```
 
-Hai dòng hàng có cùng ProductId, quantity và unitPrice có thể bằng nhau theo giá trị. Khi thay đổi số lượng, tạo một OrderLine mới và thay giá trị cũ bên trong Order.
+Two lines with the same `ProductId`, `quantity`, and `unitPrice` can be equal by value. When changing quantity, create a new `OrderLine` and replace the old value inside `Order`.
 
-### 6.2. Khi OrderLine là Entity con
+### 6.2. When OrderLine Is a Child Entity
 
-Trong một domain khác, từng dòng hàng có thể có định danh vì người dùng hoặc nhân viên cần tham chiếu chính xác một dòng để chỉnh sửa, phê duyệt, áp dụng trạng thái riêng hoặc theo dõi lịch sử.
+In another domain, each line item might have an identifier because users or staff need to reference a specific line to edit, approve, apply a separate status, or track history.
 
-Ví dụ, một đơn hàng B2B có thể chứa các dòng được duyệt độc lập, có mã dòng ổn định và thông tin phân bổ ngân sách. Khi đó, OrderLine có thể là Entity con bên trong Aggregate Order.
+For example, a B2B order may contain lines approved independently, with stable line codes and budget allocation details. In that case, `OrderLine` can be a child Entity inside the `Order` Aggregate.
 
-Dù là Entity con, OrderLine không tự động trở thành Aggregate Root. Bên ngoài vẫn có thể phải thay đổi nó thông qua Order để Aggregate bảo vệ invariant của toàn đơn.
+Even as a child Entity, `OrderLine` does not automatically become an Aggregate Root. External code may still have to modify it through `Order` so the Aggregate protects invariants for the whole order.
 
-### 6.3. Cách quyết định
+### 6.3. How to Decide
 
-Hãy hỏi:
+Ask:
 
-- Có cần phân biệt hai dòng hàng có cùng sản phẩm và giá trị không?
-- Có quy trình tham chiếu một dòng cụ thể sau khi đơn được tạo không?
-- Dòng hàng có trạng thái hoặc lịch sử riêng không?
-- Có quy tắc nào yêu cầu nhận diện dòng hàng xuyên suốt quá trình xử lý không?
-- Việc thay đổi dòng hàng có luôn được quản lý như một phần của Order không?
+- Is there a need to distinguish two line items with the same product and values?
+- Does any process reference a specific line after the order is created?
+- Does a line item have its own state or history?
+- Are there rules requiring line item identification throughout processing?
+- Are line item edits always managed as part of `Order`?
 
-Nếu dòng hàng chỉ là một giá trị cấu thành đơn hàng, Value Object thường đơn giản hơn. Nếu dòng hàng có danh tính và vòng đời riêng, Entity con có thể phù hợp. Quyết định cần dựa vào hành vi nghiệp vụ chứ không phải vì database có bảng order_line với cột id.
+If a line item is simply a constituent value of the order, a Value Object is usually simpler. If the line item has its own identity and lifecycle, a child Entity may fit. The decision should rest on business behavior rather than whether the database has an `order_line` table with an `id` column.
 
-## 7. Quy trình phân loại danh từ thành mô hình phù hợp
+## 7. Process for Classifying Nouns into Appropriate Models
 
-Có thể dùng quy trình sau khi chuyển ghi chú khám phá nghiệp vụ thành mô hình.
+You can use the following process when turning domain exploration notes into a model.
 
-### Bước 1: Ghi lại thuật ngữ trong ngữ cảnh sử dụng
+### Step 1: Record Terms in Usage Context
 
-Không chỉ ghi một danh từ đơn lẻ. Ghi câu hoặc tình huống mà chuyên gia đã dùng nó.
+Do not just write down a standalone noun. Record the sentence or scenario in which the expert used it.
 
-Ví dụ: “Nhân viên có thể thay đổi địa chỉ giao hàng trước khi đơn được đóng gói.” Câu này cho biết Address gắn với Order, có điều kiện thay đổi và có thể là một giá trị trong vòng đời đơn.
+For example: "Staff can change the shipping address before the order is packed." This sentence indicates Address is attached to Order, has conditions for change, and can be a value within the order lifecycle.
 
-### Bước 2: Làm rõ ý nghĩa và trách nhiệm
+### Step 2: Clarify Meaning and Responsibility
 
-Hỏi khái niệm đại diện cho điều gì, ai quản lý nó và quyết định nào liên quan đến nó. Phân biệt đối tượng nghiệp vụ với vai trò, hành động, quy tắc và kết quả đọc.
+Ask what the concept represents, who manages it, and which decisions involve it. Distinguish business objects from roles, actions, rules, and read results.
 
-### Bước 3: Kiểm tra danh tính và vòng đời
+### Step 3: Check Identity and Lifecycle
 
-Hỏi liệu doanh nghiệp có cần nhận diện chính đối tượng đó qua nhiều lần thay đổi hay không. Nếu không có danh tính riêng nhưng có ý nghĩa bằng các giá trị, hãy xem xét Value Object.
+Ask whether the business needs to recognize that exact object across multiple changes. If it has no separate identity yet carries meaning through values, consider a Value Object.
 
-### Bước 4: Kiểm tra hành vi và invariant
+### Step 4: Check Behavior and Invariants
 
-Tìm các quy tắc cần được bảo vệ. Nếu khái niệm có hành vi gắn với danh tính và trạng thái, nó có thể là Entity. Nếu nó chỉ kiểm tra tính hợp lệ của một tập giá trị, Value Object có thể phù hợp hơn.
+Look for rules that need protection. If the concept has behavior tied to identity and state, it may be an Entity. If it only validates a set of values, a Value Object may fit better.
 
-### Bước 5: Kiểm tra phạm vi Bounded Context
+### Step 5: Check Bounded Context Scope
 
-Đặt khái niệm trong context cụ thể. Cùng một từ có thể có ý nghĩa khác nhau ở nơi khác. Không ép các context dùng chung một lớp chỉ để tránh trùng tên.
+Place the concept in a specific context. The same word can mean something different elsewhere. Do not force contexts to share one class just to avoid duplicate names.
 
-### Bước 6: Chọn mô hình đơn giản nhất vẫn giữ được ý nghĩa nghiệp vụ
+### Step 6: Choose the Simplest Model That Preserves Business Meaning
 
-Có thể lựa chọn:
+You can choose:
 
-- Entity nếu danh tính và vòng đời có ý nghĩa.
-- Value Object nếu giá trị cấu thành xác định ý nghĩa.
-- Command hoặc phương thức nếu đó là hành động.
-- Domain Event nếu đó là sự việc đã xảy ra.
-- Domain Service hoặc Policy nếu đó là quy tắc hoặc hành vi không thuộc tự nhiên về một Entity.
-- Read Model nếu đó là dữ liệu phục vụ truy vấn.
-- Enum hoặc thuộc tính nếu đó chỉ là phân loại đơn giản.
-- Bounded Context hoặc Subdomain nếu đó là phạm vi nghiệp vụ.
+- Entity if identity and lifecycle are meaningful.
+- Value Object if constituent values determine meaning.
+- Command or method if it is an action.
+- Domain Event if it is a fact that has occurred.
+- Domain Service or Policy if it is a rule or behavior not naturally belonging to one Entity.
+- Read Model if it is data serving queries.
+- Enum or attribute if it is merely simple classification.
+- Bounded Context or Subdomain if it is a business scope.
 
-### Bước 7: Kiểm chứng bằng ví dụ và kịch bản
+### Step 7: Verify with Examples and Scenarios
 
-Đưa ra hai đối tượng có cùng giá trị, một đối tượng thay đổi thuộc tính, một đối tượng kết thúc vòng đời hoặc một quy trình cần tham chiếu lại đối tượng. Hỏi chuyên gia liệu các trường hợp đó có phải là cùng một đối tượng hay không.
+Present two objects with identical values, an object changing attributes, an object ending its lifecycle, or a workflow needing to reference the object again. Ask experts whether those cases refer to the same object.
 
-Nếu câu trả lời chưa rõ, giữ phân loại ở dạng giả thuyết và tiếp tục khám phá. Không cần cố tạo Entity ngay để hoàn thiện sơ đồ lớp.
+If the answer is still unclear, keep the classification as a hypothesis and continue exploring. There is no need to force creating an Entity right away just to finish a class diagram.
 
-## 8. Ví dụ phân tích một danh sách danh từ trong hệ thống bán hàng
+## 8. Example Analyzing a Noun List in a Sales System
 
-Giả sử đội phát triển nhận được danh sách: Customer, Product, Address, Order, OrderLine, Payment, Discount, Shipment, Delivery, Invoice, Report.
+Suppose the development team receives the list: Customer, Product, Address, Order, OrderLine, Payment, Discount, Shipment, Delivery, Invoice, Report.
 
-Có thể lập bảng phân tích ban đầu như sau:
+An initial analysis table can be constructed as follows:
 
-| Khái niệm | Phân loại giả thuyết | Câu hỏi cần xác nhận |
+| Concept | Hypothesis Classification | Questions to Confirm |
 |---|---|---|
-| Customer | Entity trong Sales | Doanh nghiệp cần nhận diện khách xuyên suốt các giao dịch nào? |
-| Product | Entity trong Product Catalog | Sản phẩm có mã và vòng đời công bố riêng không? |
-| Address | Value Object trong Order | Địa chỉ có được quản lý như hồ sơ độc lập hay chỉ là giá trị giao nhận? |
-| Order | Entity và thường là Aggregate Root | Đơn có vòng đời và invariant nào cần bảo vệ? |
-| OrderLine | Value Object hoặc Entity con | Có cần danh tính và trạng thái riêng cho từng dòng không? |
-| Payment | Entity trong Payment Context | Mỗi giao dịch có định danh, trạng thái và lịch sử riêng không? |
-| Discount | Policy, Value Object hoặc Entity Campaign | Đây là phép tính, tham số hay chương trình có vòng đời? |
-| Shipment | Entity trong Shipping Context | Lô hàng có mã vận đơn và vòng đời riêng không? |
-| Delivery | Hành vi, quy trình hoặc Entity | Doanh nghiệp quản lý từng lần giao như một hồ sơ riêng không? |
-| Invoice | Entity trong Billing Context | Hóa đơn có số, trạng thái phát hành và quy tắc pháp lý riêng không? |
-| Report | Read Model hoặc tài liệu nghiệp vụ | Báo cáo chỉ là kết quả truy vấn hay là hồ sơ được phát hành và quản lý? |
+| Customer | Entity in Sales | Across which transactions does the business need to identify the customer? |
+| Product | Entity in Product Catalog | Does a product have its own code and publication lifecycle? |
+| Address | Value Object in Order | Is the address managed as an independent dossier or just a delivery value? |
+| Order | Entity and usually Aggregate Root | What lifecycle and invariants must the order protect? |
+| OrderLine | Value Object or child Entity | Are separate identity and status needed for each line? |
+| Payment | Entity in Payment Context | Does each transaction have its own identifier, status, and history? |
+| Discount | Policy, Value Object, or Campaign Entity | Is this a calculation, parameters, or a campaign with a lifecycle? |
+| Shipment | Entity in Shipping Context | Does a shipment have a tracking code and its own lifecycle? |
+| Delivery | Behavior, process, or Entity | Does the business manage each delivery attempt as a separate dossier? |
+| Invoice | Entity in Billing Context | Does an invoice have a number, issuance status, and separate legal rules? |
+| Report | Read Model or business document | Is the report merely a query result or an issued, managed record? |
 
-Đây là bảng giả thuyết, không phải mô hình cuối cùng. Một doanh nghiệp có thể quản lý Delivery Attempt như Entity vì mỗi lần giao có thời gian, nhân viên giao, kết quả và lý do thất bại. Trong doanh nghiệp khác, thông tin giao hàng có thể chỉ là một phần trạng thái của Shipment.
+This is a hypothesis table, not a final model. One business might manage `DeliveryAttempt` as an Entity because each attempt has a timestamp, courier, outcome, and failure reason. In another business, delivery details might just be part of `Shipment` state.
 
-Tương tự, Discount có thể là một Value Object chứa tỷ lệ và điều kiện tính. Nhưng Promotion Campaign có thể là Entity vì có mã chiến dịch, thời gian hiệu lực, trạng thái phê duyệt, ngân sách và lịch sử thay đổi. Không nên gộp hai khái niệm chỉ vì chúng cùng liên quan đến giảm giá.
+Similarly, `Discount` can be a Value Object holding a rate and calculation conditions. Yet `PromotionCampaign` can be an Entity because it has a campaign code, validity period, approval status, budget, and change history. Do not merge the two concepts merely because both relate to discounts.
 
-## 9. Những sai lầm thường gặp khi mô hình hóa Entity
+## 9. Common Mistakes When Modeling Entities
 
-**Biến mọi danh từ thành Entity.** Danh sách lớp phình to, nhiều đối tượng không có vòng đời hoặc trách nhiệm rõ. Hãy xem danh từ là ứng viên và kiểm tra danh tính trước.
+**Turning every noun into an Entity.** The class list bloats, and many objects lack clear lifecycles or responsibilities. Treat nouns as candidates and check identity first.
 
-**Coi mọi bảng database là Entity.** Cấu trúc lưu trữ phục vụ persistence, không quyết định bản chất domain. Một bảng có thể lưu Value Object hoặc projection; một Entity có thể được ánh xạ qua nhiều bảng.
+**Treating every database table as an Entity.** Storage structure serves persistence, not determines domain nature. A table can store Value Objects or projections; an Entity can map across multiple tables.
 
-**Dùng ID chỉ để làm cho một lớp trông giống Entity.** Một trường UUID không tạo ra ý nghĩa danh tính. Cần biết ai sử dụng ID, để phân biệt điều gì và trong bao lâu.
+**Using an ID just to make a class look like an Entity.** A UUID field does not create identity meaning. You need to know who uses the ID, to distinguish what, and for how long.
 
-**So sánh Entity bằng tất cả thuộc tính.** Nếu dùng equals() theo mọi trường, khi tên hoặc email thay đổi, đối tượng có thể bị coi là một đối tượng khác. Entity cần so sánh theo identity theo quy tắc của mô hình.
+**Comparing Entities by all attributes.** If `equals()` uses all fields, when name or email changes, the object may be treated as a different object. Entities must compare by identity according to model rules.
 
-**Đặt mọi Value Object thành Entity vì cần cập nhật.** Một Address có thể thay đổi mà không cần danh tính riêng. Hãy phân biệt thay thế một giá trị với thay đổi vòng đời của một đối tượng độc lập.
+**Making every Value Object an Entity because it needs updating.** An `Address` can change without needing its own identity. Distinguish replacing a value from changing the lifecycle of an independent object.
 
-**Tạo Entity cho hành động hoặc sự kiện.** PlaceOrder là hành vi/lệnh, OrderPlaced là sự kiện. Chỉ tạo đối tượng có danh tính nếu nghiệp vụ thực sự quản lý một hồ sơ riêng cho hành động hoặc quy trình đó.
+**Creating Entities for actions or events.** `PlaceOrder` is a behavior/command, `OrderPlaced` is an event. Only create an identified object if the business genuinely manages a separate dossier for that action or process.
 
-**Tách Entity con thành Aggregate Root quá sớm.** Một Entity có thể sống bên trong Aggregate và được truy cập thông qua Root. Không cần repository cho mọi Entity con.
+**Promoting child Entities to Aggregate Roots too early.** An Entity can live inside an Aggregate and be accessed through the Root. Not every child Entity needs a repository.
 
-**Dùng chung một Entity giữa các Bounded Context.** Cùng tên không đảm bảo cùng ý nghĩa. Hãy trao đổi bằng định danh và hợp đồng phù hợp, giữ mô hình nội bộ riêng khi trách nhiệm khác nhau.
+**Sharing one Entity across Bounded Contexts.** The same name does not guarantee the same meaning. Communicate using appropriate identifiers and contracts, keeping internal models separate when responsibilities differ.
 
-**Phân loại theo framework ORM.** Annotation @Entity là khái niệm persistence của JPA. Nó không thay thế quyết định Entity trong domain. Hai loại entity có thể trùng nhau trong một thiết kế, nhưng không phải lúc nào cũng cần.
+**Classifying by ORM framework.** The `@Entity` annotation is a JPA persistence concept. It does not replace the Entity decision in the domain. Both entity kinds can coincide in a design, yet do not always need to.
 
-## 10. Checklist trước khi tạo một Entity
+## 10. Checklist Before Creating an Entity
 
-Trước khi thêm một lớp Entity vào mô hình, hãy kiểm tra:
+Before adding an Entity class to the model, check:
 
-- Khái niệm này có ý nghĩa nghiệp vụ rõ trong Bounded Context hiện tại không?
-- Doanh nghiệp có cần phân biệt nó với một đối tượng khác có cùng thuộc tính không?
-- Danh tính có ổn định khi các thuộc tính thay đổi không?
-- Có vòng đời hoặc trạng thái nghiệp vụ cần quản lý không?
-- Có hành vi hoặc invariant gắn với chính đối tượng này không?
-- Các quy trình có cần tham chiếu lại chính đối tượng đó không?
-- Nếu mô hình nó thành Value Object, có làm mất thông tin danh tính quan trọng không?
-- Nó có thực ra là hành động, sự kiện, chính sách, vai trò hoặc Read Model không?
-- Nó là Aggregate Root hay chỉ là Entity con bên trong Aggregate khác?
-- Quyết định này đã được xác nhận bằng ví dụ với chuyên gia nghiệp vụ chưa?
+- Does this concept have clear business meaning in the current Bounded Context?
+- Does the business need to distinguish it from another object with identical attributes?
+- Is the identity stable when attributes change?
+- Is there a business lifecycle or state that needs management?
+- Are there behaviors or invariants attached to this exact object?
+- Do workflows need to reference that exact object again?
+- If modeled as a Value Object, would important identity information be lost?
+- Is it actually an action, event, policy, role, or Read Model?
+- Is it an Aggregate Root or only a child Entity inside another Aggregate?
+- Has this decision been verified with examples with domain experts?
 
-Nếu chưa thể trả lời những câu hỏi quan trọng về danh tính và vòng đời, hãy tiếp tục khám phá trước khi tạo Entity.
+If the key questions about identity and lifecycle cannot be answered yet, continue exploring before creating the Entity.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Danh từ nghiệp vụ giúp đội ngũ tìm ra những khái niệm cần hiểu, nhưng không quyết định loại đối tượng trong mô hình. Entity chỉ phù hợp khi danh tính có ý nghĩa xuyên suốt vòng đời và cần được phân biệt độc lập. Nếu ý nghĩa được xác định bằng các giá trị, Value Object thường đơn giản và chính xác hơn. Những danh từ khác có thể biểu diễn hành động, sự kiện, chính sách, vai trò, dữ liệu đọc hoặc phạm vi nghiệp vụ.
+Business nouns help the team discover concepts that need understanding, yet do not dictate object kinds in the model. An Entity is only appropriate when identity is meaningful across a lifecycle and needs independent distinction. If meaning is determined by values, a Value Object is usually simpler and more accurate. Other nouns may represent actions, events, policies, roles, read data, or business scopes.
 
-Hãy bắt đầu từ câu chuyện và quy trình thật, hỏi doanh nghiệp cần nhận diện điều gì, điều gì chỉ là một giá trị và điều gì là hành vi. Sau đó kiểm chứng phân loại bằng trường hợp có cùng thuộc tính, thay đổi trạng thái và tham chiếu qua thời gian. Mô hình tốt không phải mô hình có nhiều Entity nhất; đó là mô hình giữ được những phân biệt mà nghiệp vụ thực sự cần.
-
+Start from real stories and processes, ask what the business needs to identify, what is merely a value, and what is behavior. Then verify the classification using cases with identical attributes, state changes, and references over time. A good model is not the one with the most Entities; it is the one that preserves the distinctions the business genuinely needs.

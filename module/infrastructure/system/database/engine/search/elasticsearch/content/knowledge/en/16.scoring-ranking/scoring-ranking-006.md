@@ -1,88 +1,88 @@
-# Rescore một tập ứng viên và đánh đổi độ trễ trong Elasticsearch
+# Rescoring a Candidate Set and Latency Trade-Offs in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Bài thuộc chương **Điểm và xếp hạng** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Elasticsearch lập chỉ mục document và tìm kiếm bằng Query DSL, analyzer, relevance scoring, aggregation và vector search. Khi hệ thống có hàng triệu document, việc chạy một phép xếp hạng phức tạp trên mọi document phù hợp có thể tốn CPU và làm tăng độ trễ. Một chiến lược thường dùng là **two-phase retrieval**: truy vấn đầu tiên tìm một tập ứng viên đủ rộng, sau đó một bước **rescore** tính lại điểm và sắp xếp kỹ hơn trên một phần nhỏ các ứng viên đầu bảng.
+This lesson belongs to the **Scoring and Ranking** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Elasticsearch indexes documents and searches using Query DSL, analyzers, relevance scoring, aggregations, and vector search. When a system holds millions of documents, running a complex ranking computation over every matching document can consume high CPU and increase latency. A common strategy is **two-phase retrieval**: an initial query retrieves a broad candidate set, and then a **rescore** step recalculates scores and refines ordering on a small slice of top candidates.
 
-Bài học tập trung vào **Rescore API** và cách điều chỉnh `window_size` để cân bằng chất lượng xếp hạng với latency. Bạn sẽ học cách:
+This lesson focuses on the **Rescore API** and tuning `window_size` to balance ranking quality against latency. You will learn how to:
 
-1. Phân biệt retrieval ở query phase với rescoring ở giai đoạn tiếp theo.
-2. Hiểu `window_size` là số document đầu bảng được rescore **trên từng shard**.
-3. Dùng query rescorer với `match_phrase`, `slop`, `query_weight`, `rescore_query_weight` và `score_mode`.
-4. Thiết kế query đầu tiên có recall cao, sau đó dùng truy vấn chính xác hơn để cải thiện precision.
-5. Nhận biết giới hạn: rescore không tìm thêm document nằm ngoài tập ứng viên đã được query phase chọn.
-6. Đánh giá ảnh hưởng của số shard, pagination, sort và nhiều bước rescore.
-7. Đo candidate recall, Precision@k, MRR/nDCG và latency P50/P95/P99.
-8. Tích hợp rescore trong Java/Spring Boot và vận hành an toàn.
+1. Distinguish retrieval in the query phase from rescoring in the subsequent phase.
+2. Understand `window_size` as the number of top documents rescored **per shard**.
+3. Use a query rescorer with `match_phrase`, `slop`, `query_weight`, `rescore_query_weight`, and `score_mode`.
+4. Design an initial query with high recall, then use a more precise query to improve precision.
+5. Recognize the limitation: rescoring cannot find documents outside the candidate set selected by the query phase.
+6. Evaluate the impact of shard count, pagination, sorting, and multiple rescore steps.
+7. Measure candidate recall, Precision@k, MRR/nDCG, and P50/P95/P99 latency.
+8. Integrate rescoring in Java/Spring Boot and operate it safely.
 
-> **Nguyên tắc cốt lõi:** Query phase quyết định document nào trở thành ứng viên. Rescore chỉ điều chỉnh điểm/thứ tự của một cửa sổ ứng viên đầu bảng trên mỗi shard. Cửa sổ quá nhỏ có thể bỏ lỡ tài liệu liên quan; cửa sổ quá lớn làm tăng công việc rescoring và độ trễ.
+> **Core principle:** The query phase determines which documents become candidates. Rescoring only adjusts the scores/ordering of a top-candidate window on each shard. Too small a window can miss relevant documents; too large a window increases rescoring work and latency.
 
-## 2. Vì sao cần rescoring?
+## 2. Why Is Rescoring Needed?
 
-Một hệ thống tìm kiếm sản phẩm có thể dùng `multi_match` trên tên và mô tả, kết hợp filter theo danh mục, tồn kho và tenant. Query phase cần nhanh và đủ rộng để tìm được phần lớn tài liệu liên quan.
+A product search system might use `multi_match` across name and description, combined with filters for category, inventory, and tenant. The query phase must be fast and broad enough to retrieve most relevant documents.
 
-Sau đó, một query đắt hơn có thể đánh giá chính xác hơn:
+Then, a more expensive query can evaluate more precisely:
 
-- Cụm từ trong tên sản phẩm có đúng thứ tự không?
-- Những từ quan trọng có nằm gần nhau không?
-- Tên sản phẩm có khớp tốt hơn mô tả không?
-- Một cụm từ chính xác có đáng được ưu tiên hơn các term rời rạc không?
+- Are the words in the product name in the right order?
+- Are important words close to one another?
+- Does the product name match better than the description?
+- Should an exact phrase be prioritized over scattered terms?
 
-Ví dụ người dùng tìm:
+For example, when a user searches:
 
 ~~~text
 tai nghe bluetooth chống ồn
 ~~~
 
-Query phase dùng OR để tìm các document có một số term phù hợp. Rescore phase dùng `match_phrase` trên `name` để ưu tiên document có cụm từ gần với câu tìm kiếm.
+The query phase uses `OR` to find documents containing some matching terms. The rescore phase uses `match_phrase` on `name` to prioritize documents whose phrase is close to the search query.
 
-### 2.1. Hai giai đoạn truy hồi
+### 2.1. Two-Phase Retrieval
 
 ~~~mermaid
 flowchart TD
-    Q["Query người dùng"] --> FIRST["Query phase: truy vấn rộng, nhanh"]
-    FIRST --> CAND["Top candidates trên từng shard"]
-    CAND --> WINDOW["Giới hạn window_size"]
-    WINDOW --> SECOND["Rescore phase: query chính xác hơn"]
-    SECOND --> MERGE["Coordinator tổng hợp kết quả"]
-    MERGE --> RANK["Danh sách xếp hạng cuối"]
+    Q["User query"] --> FIRST["Query phase: broad, fast query"]
+    FIRST --> CAND["Top candidates per shard"]
+    CAND --> WINDOW["Limit window_size"]
+    WINDOW --> SECOND["Rescore phase: more precise query"]
+    SECOND --> MERGE["Coordinator merges results"]
+    MERGE --> RANK["Final ranked list"]
     RANK --> OUT["Search response"]
 ~~~
 
-- **Query phase:** chạy truy vấn chính, áp dụng analyzer, filter và tính score ban đầu.
-- **Candidate window:** mỗi shard giữ một số document đầu bảng theo score ban đầu.
-- **Rescore phase:** chạy truy vấn bổ sung trên những candidate đó, kết hợp điểm mới với điểm cũ.
-- **Final ranking:** kết quả đã được rescore được đưa vào bước tổng hợp và trả về client.
+- **Query phase:** runs the main query, applies analyzers and filters, and computes initial scores.
+- **Candidate window:** each shard retains a number of top documents by initial score.
+- **Rescore phase:** runs the secondary query over those candidates and combines the new score with the old score.
+- **Final ranking:** rescored results enter the merge step and are returned to the client.
 
-Rescore phù hợp khi query bổ sung đắt hơn query đầu tiên, nhưng có giá trị rõ ràng khi áp dụng lên một tập nhỏ.
+Rescoring fits when the secondary query is more expensive than the initial query, yet offers clear value when applied to a small subset.
 
-### 2.2. So sánh với các cách tính điểm khác
+### 2.2. Comparison with Other Scoring Mechanisms
 
-| Cơ chế | Phạm vi áp dụng | Mục tiêu |
+| Mechanism | Scope | Goal |
 |---|---|---|
-| Query phase thông thường | Tất cả document phù hợp với query | Retrieval và scoring cơ sở |
-| `rescore` | Top `window_size` document trên từng shard | Tinh chỉnh ranking sau retrieval |
-| `function_score` | Các document khớp query con | Kết hợp score với function/feature |
-| `script_score` | Các document khớp query con | Tính score bằng script, có thể tốn tài nguyên |
-| `rank_feature` | Document có feature được lập chỉ mục | Tăng/giảm score theo tín hiệu xếp hạng |
-| `constant_score` | Document khớp filter | Gán điểm cố định |
-| Sort theo field | Tập document đã khớp | Xếp theo giá, thời gian, popularity hoặc field khác |
+| Regular query phase | All documents matching the query | Baseline retrieval and scoring |
+| `rescore` | Top `window_size` documents per shard | Refine ranking after retrieval |
+| `function_score` | Documents matching inner query | Combine score with functions/features |
+| `script_score` | Documents matching inner query | Compute score via script; can be resource-heavy |
+| `rank_feature` | Documents with indexed feature | Boost/adjust score via ranking signals |
+| `constant_score` | Documents matching filter | Assign a fixed score |
+| Sort by field | Matched document set | Order by price, time, popularity, or another field |
 
-`rescore` không thay thế query phase. Nó là bước xếp hạng lại candidate sau khi retrieval đã tạo tập ứng viên.
+`rescore` does not replace the query phase. It is a candidate reranking step after retrieval has built the candidate set.
 
-## 3. Candidate generation: query phase phải có recall đủ cao
+## 3. Candidate Generation: The Query Phase Must Have High Recall
 
-Rescore chỉ có thể cải thiện thứ hạng của những document đã nằm trong candidate window. Nếu query đầu tiên quá chặt và không đưa một tài liệu liên quan vào tập ứng viên, rescore không thể tự tìm tài liệu đó từ toàn index.
+Rescoring can only improve the ranks of documents already inside the candidate window. If the initial query is too strict and fails to include a relevant document in the candidate set, rescoring cannot fetch that document from the index on its own.
 
-Vì vậy, query phase nên ưu tiên **candidate recall**:
+Therefore, the query phase should prioritize **candidate recall**:
 
-- Dùng `match`/`multi_match` với operator và `minimum_should_match` hợp lý.
-- Đưa điều kiện nghiệp vụ bắt buộc vào `bool.filter`.
-- Tránh yêu cầu phrase chính xác ở giai đoạn đầu nếu mục tiêu là thu thập candidate rộng.
-- Đảm bảo analyzer tạo term phù hợp với cách người dùng nhập.
-- Kiểm tra query không loại nhầm document do filter, tenant, trạng thái hoặc khoảng thời gian.
+- Use `match`/`multi_match` with an appropriate `operator` and `minimum_should_match`.
+- Put mandatory business conditions in `bool.filter`.
+- Avoid requiring an exact phrase in the first stage if the goal is gathering broad candidates.
+- Ensure analyzers emit tokens matching how users type queries.
+- Verify queries do not accidentally drop documents via filters, tenant, status, or date ranges.
 
-Ví dụ query phase:
+Query phase example:
 
 ~~~http
 GET /catalog-products/_search
@@ -111,27 +111,27 @@ GET /catalog-products/_search
 }
 ~~~
 
-Query trên có thể trả nhiều document liên quan một phần. Đó là chủ đích của candidate generation. Phrase query chính xác sẽ được dùng ở bước rescore để nâng những document có tên phù hợp hơn.
+The query above may return many partially relevant documents. That is intentional for candidate generation. A strict phrase query will be used in the rescore step to promote documents with better-matching names.
 
-### 3.1. Filter phải nằm trong giai đoạn đầu
+### 3.1. Filters Must Be in the First Stage
 
-Nếu `category`, `available`, `tenant_id` hoặc quyền truy cập là điều kiện bắt buộc, đặt chúng trong `bool.filter` của query phase. Rescore không nên được dùng để thay thế authorization hoặc điều kiện nghiệp vụ.
+If `category`, `available`, `tenant_id`, or access permissions are mandatory constraints, put them in `bool.filter` of the query phase. Rescore must not be used to replace authorization or business constraints.
 
-Rescore query chỉ đánh giá candidate; nó không làm cho một document bị loại khỏi query phase trở nên hợp lệ. Backend phải tự xây dựng filter tenant/owner từ security context đã xác thực.
+The rescore query only evaluates candidates; it does not make a document excluded in the query phase eligible. The backend must construct tenant/owner filters from an authenticated security context.
 
-### 3.2. Candidate recall và final ranking là hai phép đo khác nhau
+### 3.2. Candidate Recall and Final Ranking Are Two Different Measurements
 
-- **Candidate Recall@W:** tỷ lệ tài liệu liên quan có mặt trong candidate window trước rescoring.
-- **Precision@k / Recall@k cuối:** chất lượng danh sách sau khi rescore.
-- **MRR/nDCG:** chất lượng thứ tự của kết quả cuối.
+- **Candidate Recall@W:** fraction of relevant documents present in the candidate window before rescoring.
+- **Final Precision@k / Recall@k:** quality of the list after rescoring.
+- **MRR/nDCG:** ordering quality of final results.
 
-Nếu candidate recall thấp, tăng độ phức tạp của rescore thường không giải quyết được nguyên nhân. Hãy sửa query phase hoặc tăng candidate window trước.
+If candidate recall is low, making rescoring more complex will not solve the root cause. Fix the query phase or enlarge the candidate window first.
 
-## 4. Rescore API và `window_size`
+## 4. Rescore API and `window_size`
 
-Rescore được khai báo ở cấp cao nhất của Search API, cùng cấp với `query`, `sort`, `aggs` và các thành phần search request khác.
+Rescore is declared at the top level of the Search API, alongside `query`, `sort`, `aggs`, and other search request parameters.
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~json
 {
@@ -153,46 +153,46 @@ Cấu trúc tổng quát:
 }
 ~~~
 
-### 4.1. `window_size` là cửa sổ theo từng shard
+### 4.1. `window_size` Is a Per-Shard Window
 
-`window_size` xác định số document đầu bảng trên **mỗi shard** được đưa vào rescoring. Đây không phải tổng số document của toàn cluster và cũng không phải `size` của response.
+`window_size` specifies the number of top documents on **each shard** passed into rescoring. It is neither the cluster-wide total nor the response `size`.
 
-Ví dụ cluster có 4 shard và `window_size: 100`:
+For example, a cluster with 4 shards and `window_size: 100`:
 
-- Mỗi shard có thể đưa tối đa 100 candidate vào rescore nếu có đủ hit.
-- Toàn cluster có thể có tới khoảng 400 candidate được rescoring.
-- Sau đó coordinator tổng hợp và trả về số hit theo `from`/`size`.
+- Each shard can pass up to 100 candidates into rescoring if enough hits exist.
+- Cluster-wide, up to roughly 400 candidates can be rescored.
+- The coordinator then merges and returns hits according to `from`/`size`.
 
-Số thực tế phụ thuộc số document khớp ở mỗi shard. Đây là lý do không thể nhìn `window_size: 100` rồi kết luận toàn cluster chỉ xử lý 100 document ở bước này.
+Actual numbers depend on how many documents match on each shard. This is why you cannot look at `window_size: 100` and assume the whole cluster processes only 100 documents in this step.
 
-### 4.2. `size` và `window_size` khác nhau
+### 4.2. `size` and `window_size` Are Different
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 |---|---|
-| `size` | Số hit client yêu cầu nhận trong response |
-| `from` | Vị trí bắt đầu của trang kết quả |
-| `window_size` | Số candidate đầu bảng mỗi shard được rescore |
+| `size` | Number of hits the client requests in the response |
+| `from` | Starting offset of the result page |
+| `window_size` | Number of top candidates per shard that get rescored |
 
-Ví dụ `size: 10`, `window_size: 100` có nghĩa client lấy 10 kết quả cuối, còn mỗi shard có thể rescore 100 candidate trước khi coordinator chọn kết quả.
+For instance, `size: 10`, `window_size: 100` means the client receives 10 final results while each shard can rescore 100 candidates before the coordinator picks the winners.
 
-Nếu đặt `window_size` bằng 10, query rescore có thể chỉ xem một cửa sổ rất nhỏ trên mỗi shard. Những document có score ban đầu thấp hơn sẽ không được nâng hạng bởi rescore dù phrase query có thể rất phù hợp.
+If `window_size` is set to 10, the rescore query inspects only a tiny window per shard. Documents with lower initial scores will not be promoted by rescore even if the phrase query matches them very well.
 
-### 4.3. Chọn window quá nhỏ hoặc quá lớn
+### 4.3. Choosing Too Small or Too Large a Window
 
-| Cấu hình | Lợi ích | Rủi ro |
+| Configuration | Benefit | Risk |
 |---|---|---|
-| Window rất nhỏ | Ít document phải rescore, chi phí thấp | Candidate liên quan có thể nằm ngoài cửa sổ |
-| Window vừa phải | Cân bằng chất lượng và độ trễ | Cần benchmark theo dữ liệu |
-| Window lớn | Tăng cơ hội đưa candidate phù hợp vào rescoring | Tăng CPU, memory/work và latency |
-| Window quá lớn | Ít lợi ích bổ sung khi candidate recall đã bão hòa | Query bổ sung gần như chạy trên quá nhiều document |
+| Very small window | Fewer documents rescored, lower cost | Relevant candidates may fall outside the window |
+| Moderate window | Balances quality and latency | Needs benchmarking on real data |
+| Large window | Higher chance relevant candidates enter rescoring | Higher CPU, memory/work, and latency |
+| Overly large window | Little extra benefit once candidate recall saturates | Secondary query runs on far too many documents |
 
-Hãy chỉ định `window_size` tường minh trong production để tránh phụ thuộc vào default của phiên bản hoặc vô tình thay đổi hành vi khi nâng cấp.
+Specify `window_size` explicitly in production to avoid relying on version defaults or accidentally altering behavior on upgrades.
 
-## 5. Query rescorer: dùng `match_phrase` để tinh chỉnh ranking
+## 5. Query Rescorer: Using `match_phrase` to Refine Ranking
 
-Query rescorer là dạng rescore phổ biến. Nó nhận một query phụ trong `rescore_query`, cùng các tham số để kết hợp score.
+The query rescorer is the common rescore type. It accepts a secondary query in `rescore_query`, along with parameters for score combination.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-products/_search
@@ -225,53 +225,53 @@ GET /catalog-products/_search
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- Query đầu tiên tìm ứng viên trên `name` và `description`.
-- `window_size: 100` cho phép rescore tối đa 100 candidate trên mỗi shard.
-- `match_phrase` đánh giá cụm từ trong `name`.
-- `slop: 1` cho phép một mức dịch chuyển vị trí token theo semantics của phrase query.
-- `query_weight: 0.7` điều chỉnh trọng số score gốc.
-- `rescore_query_weight: 1.5` điều chỉnh trọng số score của query rescore.
-- `score_mode: total` kết hợp các score có trọng số theo phép cộng.
+- The initial query retrieves candidates across `name` and `description`.
+- `window_size: 100` allows rescoring up to 100 candidates per shard.
+- `match_phrase` evaluates the phrase in `name`.
+- `slop: 1` permits one token-position shift per phrase query semantics.
+- `query_weight: 0.7` scales the original query score.
+- `rescore_query_weight: 1.5` scales the rescore query score.
+- `score_mode: total` combines weighted scores via addition.
 
-Tài liệu có cụm từ gần với query trong tên sản phẩm có thể được nâng hạng so với tài liệu chỉ chứa các term rời rạc trong mô tả.
+Documents containing the phrase close to the query in the product name can be promoted above documents with scattered terms in the description.
 
-### 5.1. Phrase query không đồng nghĩa exact string
+### 5.1. Phrase Query Does Not Mean Exact String
 
-`match_phrase` phân tích query và xét vị trí token. Nó không so sánh nguyên văn cả chuỗi JSON. Hành vi phụ thuộc analyzer, stopword, synonym, position increment và `slop`.
+`match_phrase` analyzes the query and inspects token positions. It does not compare the raw JSON string verbatim. Behavior depends on analyzers, stopwords, synonyms, position increments, and `slop`.
 
-Nếu cần exact match trên mã hoặc chuỗi định danh, dùng field `keyword` và query phù hợp; không dùng rescore phrase để thay thế kiểm tra exact value.
+If you need an exact match on a code or identifier string, use a `keyword` field and an appropriate query; do not use phrase rescoring in place of exact-value checks.
 
-### 5.2. Chọn rescore query đủ chính xác
+### 5.2. Choose a Sufficiently Targeted Rescore Query
 
-Rescore query nên bổ sung tín hiệu mà query phase chưa đánh giá tốt. Ví dụ:
+The rescore query should add signals the query phase did not score strongly. Examples:
 
-- `match_phrase` trên `name` để ưu tiên cụm từ chính xác.
-- `match_phrase` trên `title` với `slop` nhỏ để tăng ưu tiên cụm gần nhau.
-- `multi_match` trên một field quan trọng hơn.
-- `bool` kết hợp phrase, term và các tín hiệu phù hợp.
+- `match_phrase` on `name` to prioritize exact phrases.
+- `match_phrase` on `title` with small `slop` to reward nearby terms.
+- `multi_match` targeting a higher-priority field.
+- `bool` combining phrase, term, and appropriate signals.
 
-Không nên lặp lại y hệt query phase mà không có lý do; nếu hai giai đoạn đánh giá cùng tín hiệu, rescore có thể chỉ thay đổi scale score mà không cải thiện thứ hạng.
+Do not repeat the exact same query phase without a clear reason; if both stages evaluate identical signals, rescore may only rescale scores without improving order.
 
-## 6. Trọng số và `score_mode`
+## 6. Weights and `score_mode`
 
-Query rescorer có hai trọng số quan trọng:
+The query rescorer has two key weights:
 
-- `query_weight`: trọng số của score từ query phase.
-- `rescore_query_weight`: trọng số của score từ rescore query.
+- `query_weight`: weight applied to the query phase score.
+- `rescore_query_weight`: weight applied to the rescore query score.
 
-`score_mode` xác định cách kết hợp hai score sau khi tính trọng số.
+`score_mode` specifies how the two weighted scores combine.
 
-| `score_mode` | Ý nghĩa khái quát | Khi cân nhắc |
+| `score_mode` | General Meaning | When to Consider |
 |---|---|---|
-| `total` | Cộng các score có trọng số | Muốn giữ tín hiệu gốc và cộng tín hiệu phrase |
-| `multiply` | Nhân các score | Muốn hai tín hiệu cùng ảnh hưởng mạnh tới kết quả |
-| `avg` | Lấy giá trị trung bình theo cách kết hợp của API | Muốn cân bằng hai score |
-| `max` | Chọn score lớn hơn | Muốn giữ tín hiệu mạnh nhất |
-| `min` | Chọn score nhỏ hơn | Muốn kết quả chịu ràng buộc bởi tín hiệu thấp hơn |
+| `total` | Adds weighted scores | Keep base signal and add phrase signal |
+| `multiply` | Multiplies scores | Both signals must strongly influence the result |
+| `avg` | Averages per API combination rules | Balance two scores |
+| `max` | Picks the larger score | Keep the strongest signal |
+| `min` | Picks the smaller score | Constrain results by the weaker signal |
 
-Ví dụ `total`:
+`total` example:
 
 ~~~json
 {
@@ -281,33 +281,33 @@ Ví dụ `total`:
 }
 ~~~
 
-Nếu query gốc có score cao, nó vẫn đóng góp vào kết quả cuối. Nếu rescore query có score cao và trọng số lớn hơn, nó có thể làm thay đổi thứ tự đáng kể.
+If the original query has a high score, it still contributes to the final result. If the rescore query produces a high score with a larger weight, it can substantially reshape rankings.
 
-### 6.1. Không so sánh trọng số mà bỏ qua scale score
+### 6.1. Do Not Compare Weights While Ignoring Score Scales
 
-`query_weight: 0.7` và `rescore_query_weight: 1.5` không có nghĩa rescore query luôn quan trọng gấp đôi query gốc. Score thô của hai query có thể có phân phối khác nhau. Một `match_phrase` có thể tạo score lớn/nhỏ tùy độ dài field, tần suất term, analyzer và similarity.
+`query_weight: 0.7` and `rescore_query_weight: 1.5` do not mean the rescore query is always twice as important as the base query. Raw scores from the two queries can have different distributions. A `match_phrase` can generate larger or smaller scores depending on field length, term frequency, analyzer, and similarity.
 
-Do đó:
+Therefore:
 
-1. Thu thập score gốc và score sau rescore trên gold set.
-2. Kiểm tra top-k và các trường hợp phrase match/không match.
-3. Thử một số trọng số có kiểm soát.
-4. Đo NDCG/MRR và latency.
-5. Chọn cấu hình theo chất lượng kết quả, không theo tỷ lệ trọng số đơn thuần.
+1. Collect original and rescored scores on a gold set.
+2. Inspect top-k and phrase-match vs. non-phrase-match cases.
+3. Test several weights in a controlled manner.
+4. Measure NDCG/MRR and latency.
+5. Choose configurations by result quality, not raw weight ratios.
 
-### 6.2. Khi nào dùng từng score mode?
+### 6.2. When to Use Each `score_mode`?
 
-- **`total`:** thường là điểm bắt đầu dễ hiểu khi muốn giữ BM25 và cộng thêm tín hiệu phrase.
-- **`multiply`:** cần kiểm tra cẩn thận vì một score rất nhỏ hoặc bằng 0 có thể làm thay đổi mạnh score kết hợp.
-- **`avg`:** hữu ích khi muốn kết hợp hai tín hiệu theo một phép trung bình; phải xem score scale.
-- **`max`:** một trong hai tín hiệu mạnh có thể quyết định kết quả.
-- **`min`:** tín hiệu yếu có thể giới hạn điểm cuối, thường chỉ dùng khi có chủ đích rõ.
+- **`total`:** usually an intuitive starting point when keeping BM25 and adding a phrase bonus.
+- **`multiply`:** check carefully because a very small or zero score can drastically shrink the combined score.
+- **`avg`:** helpful when blending two signals via averaging; inspect score scales.
+- **`max`:** either strong signal can carry the result.
+- **`min`:** the weaker signal caps the final score, typically used only with clear intent.
 
-Hãy kiểm tra enum/giá trị được hỗ trợ trong phiên bản Elasticsearch đang chạy. Không giả định mọi loại rescorer hoặc plugin đều có cùng tập `score_mode`.
+Verify supported enum values in your Elasticsearch version. Do not assume all rescorer types or plugins share the same `score_mode` set.
 
-## 7. Lab: so sánh trước và sau rescore
+## 7. Lab: Comparing Before and After Rescore
 
-### 7.1. Tạo index thực hành
+### 7.1. Create the Practice Index
 
 ~~~http
 PUT /catalog-rescore-lab
@@ -347,9 +347,9 @@ PUT /catalog-rescore-lab
 }
 ~~~
 
-`number_of_replicas: 0` để lab chạy trên cluster một data node. Hai primary shard giúp minh họa `window_size` được áp dụng theo từng shard; production phải thiết kế shard và replica theo dung lượng, availability và workload.
+`number_of_replicas: 0` lets the lab run on a single-data-node cluster. Two primary shards help illustrate how `window_size` applies per shard; production must size shards and replicas for capacity, availability, and workload.
 
-### 7.2. Nạp document mẫu
+### 7.2. Ingest Sample Documents
 
 ~~~http
 PUT /catalog-rescore-lab/_doc/P001?refresh=wait_for
@@ -403,9 +403,9 @@ PUT /catalog-rescore-lab/_doc/P004?refresh=wait_for
 }
 ~~~
 
-Tập dữ liệu nhỏ chỉ minh họa query. Để kiểm tra `window_size`, hãy bổ sung nhiều document và bảo đảm có các trường hợp: phrase match mạnh, term match rời rạc, chỉ khớp description, và document không liên quan.
+This small dataset only demonstrates query mechanics. To test `window_size`, add more documents ensuring cases with strong phrase matches, scattered term matches, description-only matches, and irrelevant documents.
 
-### 7.3. Chạy query phase không rescore
+### 7.3. Run Query Phase Without Rescore
 
 ~~~http
 GET /catalog-rescore-lab/_search
@@ -432,9 +432,9 @@ GET /catalog-rescore-lab/_search
 }
 ~~~
 
-Ghi lại ID, `_score` và thứ tự top-10. Đây là baseline để so sánh.
+Record IDs, `_score`, and top-10 order. This is the baseline for comparison.
 
-### 7.4. Chạy lại với rescore
+### 7.4. Re-Run with Rescore
 
 ~~~http
 GET /catalog-rescore-lab/_search
@@ -477,19 +477,19 @@ GET /catalog-rescore-lab/_search
 }
 ~~~
 
-So sánh với baseline:
+Compare against the baseline:
 
-- Document nào được nâng hạng?
-- Phrase query có khớp tên sản phẩm như kỳ vọng không?
-- Document chỉ khớp mô tả có bị tụt quá sâu không?
-- Có document nào liên quan bị loại ngay từ query phase không?
-- Score có thay đổi quá mạnh do rescore weight không?
+- Which documents moved up?
+- Did the phrase query match product names as expected?
+- Did description-only matches drop too far?
+- Were any relevant documents dropped already during the query phase?
+- Did scores shift too sharply due to rescore weights?
 
-Với lab ít document, tất cả hit có thể nằm trong window; muốn thấy khác biệt giữa window 10 và 50, hãy tạo dataset đủ lớn và phân bố trên nhiều shard.
+With a tiny lab dataset, all hits may fit in the window; to observe differences between window 10 and 50, generate a larger dataset distributed across multiple shards.
 
-### 7.5. Thử nghiệm nhiều `window_size`
+### 7.5. Experiment with Multiple `window_size` Values
 
-Chạy cùng một truy vấn với các cửa sổ:
+Run the same query with windows:
 
 ~~~text
 window_size = 10
@@ -499,48 +499,48 @@ window_size = 100
 window_size = 200
 ~~~
 
-Với mỗi cấu hình, ghi lại:
+For each setting, record:
 
-| Cấu hình | Candidate Recall@W | NDCG@10 | P95 latency | CPU/query |
+| Configuration | Candidate Recall@W | NDCG@10 | P95 latency | CPU/query |
 |---|---:|---:|---:|---:|
-| 10 | Đo | Đo | Đo | Đo |
-| 25 | Đo | Đo | Đo | Đo |
-| 50 | Đo | Đo | Đo | Đo |
-| 100 | Đo | Đo | Đo | Đo |
-| 200 | Đo | Đo | Đo | Đo |
+| 10 | Measure | Measure | Measure | Measure |
+| 25 | Measure | Measure | Measure | Measure |
+| 50 | Measure | Measure | Measure | Measure |
+| 100 | Measure | Measure | Measure | Measure |
+| 200 | Measure | Measure | Measure | Measure |
 
-Không điền số liệu ước lượng vào bảng; đo trên cluster và dataset đại diện. Tìm điểm mà chất lượng bắt đầu bão hòa trong khi latency vẫn nằm trong SLO.
+Do not fill the table with guessed estimates; measure on a cluster and representative dataset. Find the point where quality begins to plateau while latency remains within the SLO.
 
-## 8. Rescore theo từng shard và ảnh hưởng số shard
+## 8. Per-Shard Rescoring and Impact of Shard Count
 
-### 8.1. Vì sao window được tính theo shard?
+### 8.1. Why Is the Window Calculated Per Shard?
 
-Query phase được thực thi trên shard. Mỗi shard tạo tập document ứng viên đầu bảng của riêng nó. Rescore áp dụng trên cửa sổ này trước khi kết quả được coordinator tổng hợp.
+The query phase executes on shards. Each shard produces its own top-candidate set. Rescoring runs on that window before the coordinator merges results.
 
-Nếu index có 5 shard và `window_size: 100`, mỗi shard có thể rescoring tối đa 100 document. Tổng lượng candidate được xử lý có thể lên đến khoảng 500 document nếu mỗi shard có đủ hit.
+If an index has 5 shards and `window_size: 100`, each shard can rescore up to 100 documents. Total processed candidates can reach roughly 500 documents if each shard has enough hits.
 
-Vì vậy:
+Therefore:
 
-- Tăng số shard có thể làm tổng candidate được rescore tăng khi giữ nguyên window.
-- Một shard có ít hit có thể không sử dụng hết cửa sổ.
-- Phân bố dữ liệu lệch có thể làm một shard xử lý nhiều candidate hơn các shard khác.
-- Thay đổi shard count có thể làm thay đổi candidate set và thứ tự kết quả.
+- Increasing shard count can increase total rescored candidates when keeping the same window.
+- A shard with few hits may not fill the entire window.
+- Skewed data distribution can force one shard to process more candidates than others.
+- Changing shard count can alter the candidate set and final ordering.
 
-### 8.2. Shard skew
+### 8.2. Shard Skew
 
-Nếu một tenant hoặc category tập trung quá nhiều document ở một shard, cửa sổ rescore của shard đó có thể chứa nhiều document cạnh tranh hơn. Cần theo dõi phân bố document, shard size, routing và query workload. Đừng chỉ điều chỉnh window toàn cục khi nguyên nhân nằm ở shard skew.
+If one tenant or category concentrates heavily on a single shard, that shard's rescore window holds more competing documents. Monitor document distribution, shard sizes, routing, and query workloads. Do not merely tune global window size when the root cause is shard skew.
 
-### 8.3. Score statistics giữa shard
+### 8.3. Score Statistics Across Shards
 
-BM25 dùng thống kê term và field. Với dữ liệu phân mảnh, thống kê có thể khác giữa shard; query phase và rescore đều chịu ảnh hưởng bởi cấu hình search và phân bố dữ liệu. Nếu relevance có vấn đề giữa shard, kiểm tra routing, shard distribution và cân nhắc search type phù hợp như `dfs_query_then_fetch` trong các trường hợp đã đo được lợi ích. DFS có thêm chi phí round trip và không thay thế việc thiết kế shard hợp lý.
+BM25 uses term and field statistics. In sharded data, statistics can differ across shards; both the query phase and rescoring are affected by search configuration and data distribution. If relevance issues occur across shards, inspect routing, shard distribution, and consider an appropriate search type such as `dfs_query_then_fetch` when measurements demonstrate clear benefit. DFS incurs an extra round trip and does not replace sound shard design.
 
-## 9. Pagination, sort và giới hạn sử dụng
+## 9. Pagination, Sorting, and Usage Limits
 
-### 9.1. Pagination cần window đủ lớn
+### 9.1. Pagination Requires a Sufficiently Large Window
 
-Rescore chỉ áp dụng cho candidate đầu bảng trên mỗi shard. Khi dùng `from` và `size`, nếu muốn các document ở trang sau cũng được rescore, window cần đủ lớn để bao phủ phạm vi trang cần trả về.
+Rescoring applies only to top candidates per shard. When using `from` and `size`, if later pages should also be rescored, the window must be large enough to cover the returned page range.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-rescore-lab/_search
@@ -565,23 +565,23 @@ GET /catalog-rescore-lab/_search
 }
 ~~~
 
-Với `from: 20` và `size: 10`, window 50 là mức minh họa đủ lớn để bao phủ phạm vi trang trên mỗi shard. Khi phân trang, giữ `window_size` nhất quán giữa các request của cùng một luồng truy vấn và kiểm tra hướng dẫn của phiên bản Elasticsearch đang dùng.
+With `from: 20` and `size: 10`, a window of 50 is an illustrative size large enough to cover the page range on each shard. During pagination, keep `window_size` consistent across requests of the same query flow and check documentation for your Elasticsearch version.
 
-Deep pagination với `from` lớn có thể đòi hỏi window rất lớn, làm chi phí rescoring tăng mạnh. Hạn chế độ sâu phân trang hoặc thiết kế UX/search-after phù hợp; không kết hợp rescore với `search_after` hay scroll nếu chưa xác nhận hỗ trợ và semantics của đúng phiên bản đang triển khai.
+Deep pagination with large `from` can require huge windows, driving rescoring cost sharply higher. Limit pagination depth or design appropriate UX/`search_after` flows; do not combine rescore with `search_after` or scroll without verifying support and semantics in your deployed version.
 
-### 9.2. Rescore và sort theo field
+### 9.2. Rescore and Field Sorting
 
-Rescore được thiết kế để tinh chỉnh thứ tự dựa trên `_score`. Nếu request sort hoàn toàn theo field như `price_minor` hoặc `created_at`, thay đổi score không thể quyết định thứ tự chính theo field đó. Hãy dùng rescore khi ranking theo score là mục tiêu; nếu sort theo field, cân nhắc một chiến lược khác hoặc đưa `_score` vào sort theo thứ tự ưu tiên rõ ràng nếu API/version hỗ trợ đúng nhu cầu.
+Rescore is designed to refine ordering based on `_score`. If a request sorts purely by a field like `price_minor` or `created_at`, score adjustments will not control the primary field sort order. Use rescore when score-based ranking is the objective; if sorting by a field, consider another strategy or include `_score` in `sort` with explicit priority if your API/version supports it.
 
-### 9.3. `size` nhỏ không đồng nghĩa rescore rẻ
+### 9.3. Small `size` Does Not Mean Cheap Rescoring
 
-Một response `size: 10` vẫn có thể yêu cầu rescore 100 candidate trên mỗi shard. Chi phí phụ thuộc `window_size`, số shard, độ phức tạp rescore query, số field, analyzer và dữ liệu. Đừng dùng `size` của response làm đại diện cho số document được rescore.
+A `size: 10` response can still require rescoring 100 candidates per shard. Cost depends on `window_size`, shard count, rescore query complexity, fields, analyzers, and data. Never use response `size` as a proxy for rescored document count.
 
-## 10. Nhiều bước rescore
+## 10. Multiple Rescore Steps
 
-Elasticsearch hỗ trợ cấu hình nhiều bước rescore theo thứ tự trong các phiên bản có hỗ trợ dạng danh sách. Mỗi bước có thể tinh chỉnh kết quả của bước trước.
+Elasticsearch supports configuring multiple sequential rescore steps in versions supporting list syntax. Each step can refine the output of the preceding step.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~json
 {
@@ -612,87 +612,87 @@ Ví dụ khái niệm:
 }
 ~~~
 
-Bước đầu dùng phrase trên tên sản phẩm trong một cửa sổ rộng hơn. Bước tiếp theo áp dụng tín hiệu thương hiệu lên cửa sổ nhỏ hơn. Ví dụ này minh họa cấu trúc; cần xác nhận query/field phù hợp và cú pháp được phiên bản triển khai hỗ trợ.
+The first step applies a phrase query on product name across a wider window. The second step applies a brand signal over a smaller window. This example illustrates structure; verify appropriate queries/fields and syntax supported by your deployed version.
 
-Nhiều bước có thể làm latency tăng theo từng giai đoạn. Chỉ thêm bước mới nếu có bằng chứng cải thiện relevance đủ lớn so với chi phí.
+Multiple steps can add latency per stage. Only add a step when evidence shows a relevance gain large enough to justify the cost.
 
-## 11. Rescore không thể cứu một candidate đã bị loại
+## 11. Rescore Cannot Rescue an Excluded Candidate
 
-Đây là giới hạn quan trọng nhất khi thiết kế two-phase retrieval.
+This is the most critical limitation when designing two-phase retrieval.
 
 ~~~mermaid
 flowchart TD
-    ALL["Toàn bộ document trong index"] --> QUERY["Query phase + filters"]
-    QUERY --> MATCH["Document khớp query phase"]
-    MATCH --> TOP["Top window_size trên mỗi shard"]
+    ALL["All documents in index"] --> QUERY["Query phase + filters"]
+    QUERY --> MATCH["Documents matching query phase"]
+    MATCH --> TOP["Top window_size per shard"]
     TOP --> RESCORE["Rescore query"]
-    RESCORE --> FINAL["Xếp hạng cuối"]
-    OUTSIDE["Document ngoài query result/window"] -. "Không được rescore" .-> FINAL
+    RESCORE --> FINAL["Final ranking"]
+    OUTSIDE["Documents outside query result/window"] -. "Not rescored" .-> FINAL
 ~~~
 
-Có hai lý do một document không được rescoring:
+There are two reasons a document is not rescored:
 
-1. Document không khớp query phase hoặc bị filter loại.
-2. Document khớp query phase nhưng nằm ngoài cửa sổ đầu bảng của shard.
+1. The document did not match the query phase or was excluded by a filter.
+2. The document matched the query phase yet fell outside the shard's top window.
 
-Trong cả hai trường hợp, rescore query không thể tự tìm document đó. Nếu một tài liệu liên quan bị bỏ sót, cần xem lại:
+In either case, the rescore query cannot retrieve that document on its own. If a relevant document is missing, review:
 
-- Analyzer/indexed terms.
-- Operator và `minimum_should_match`.
-- Query fields/boost.
-- Filter hoặc quyền truy cập.
-- Candidate window và phân bố shard.
-- Data skew hoặc query phase score.
+- Analyzers/indexed terms.
+- Operators and `minimum_should_match`.
+- Query fields/boosts.
+- Filters or access permissions.
+- Candidate window and shard distribution.
+- Data skew or query phase scores.
 
-### 11.1. Đo candidate recall trước khi tinh chỉnh rescore
+### 11.1. Measure Candidate Recall Before Tuning Rescore
 
-Với gold set, lấy top candidate theo query phase trước rescore. Đánh dấu những document liên quan có xuất hiện trong candidate window theo từng shard. Tính Candidate Recall@W. Sau đó mới đánh giá NDCG@k sau rescore.
+On a gold set, collect top candidates from the query phase prior to rescoring. Mark whether relevant documents appear inside each shard's candidate window. Compute Candidate Recall@W. Only then evaluate NDCG@k after rescoring.
 
-Nếu candidate recall ở window 50 đã cao và NDCG@10 tăng ổn định, window 100/200 có thể không đem lại lợi ích tương xứng. Nếu candidate recall thấp, có thể cần query phase rộng hơn hoặc window lớn hơn.
+If candidate recall at window 50 is already high and NDCG@10 plateaus, window 100/200 may offer little return. If candidate recall is low, you likely need a broader query phase or a larger window.
 
-## 12. Đánh đổi độ trễ và cách benchmark
+## 12. Latency Trade-Offs and How to Benchmark
 
-### 12.1. Những yếu tố làm rescore chậm
+### 12.1. Factors That Slow Down Rescoring
 
-- `window_size` lớn.
-- Số shard nhiều.
-- Rescore query có nhiều clause hoặc phrase/slop phức tạp.
-- Field dài, nhiều token hoặc analyzer đắt.
-- Tải đồng thời cao, CPU/heap/disk contention.
-- Query phase đã tốn thời gian trước khi rescore bắt đầu.
-- Nhiều bước rescore nối tiếp.
+- Large `window_size`.
+- High shard count.
+- Rescore queries with many clauses or complex phrases/slop.
+- Long fields, many tokens, or expensive analyzers.
+- High concurrency, CPU/heap/disk contention.
+- Query phase already slow before rescoring starts.
+- Multiple chained rescore steps.
 
-Rescore có thể giảm chi phí so với việc chạy query đắt trên toàn bộ tập phù hợp, nhưng nó vẫn thêm một pha xử lý và không bảo đảm latency luôn thấp hơn một query đơn giản.
+Rescoring can cut costs compared to running an expensive query over all matching documents, yet it still adds a processing phase and does not guarantee lower latency than a simple query.
 
-### 12.2. Benchmark phải giữ điều kiện tương đương
+### 12.2. Benchmarks Must Hold Equivalent Conditions
 
-Khi so sánh không rescore với rescore:
+When comparing without rescore vs. with rescore:
 
-1. Dùng cùng dataset và mapping.
-2. Giữ nguyên query phase, filter, `from`, `size` và sort.
-3. Thay đổi một biến tại một thời điểm: window, query weight, rescore query hoặc score mode.
-4. Chạy đủ warm-up và nhiều vòng đo.
-5. Dùng tải đồng thời gần với production.
-6. Ghi nhận P50/P95/P99, throughput, CPU, heap, rejected requests và shard failures.
-7. Đánh giá relevance bằng gold labels, không chỉ thời gian request.
+1. Use the same dataset and mapping.
+2. Keep query phase, filters, `from`, `size`, and `sort` fixed.
+3. Change one variable at a time: window, query weight, rescore query, or `score_mode`.
+4. Run sufficient warm-up and multiple measurement iterations.
+5. Apply concurrency close to production load.
+6. Record P50/P95/P99, throughput, CPU, heap, rejected requests, and shard failures.
+7. Evaluate relevance with gold labels, not just request duration.
 
-### 12.3. Bảng kết quả benchmark
+### 12.3. Benchmark Results Table
 
-| Thử nghiệm | Window/shard | Candidate Recall@W | NDCG@10 | MRR@10 | P95 | P99 |
+| Experiment | Window/shard | Candidate Recall@W | NDCG@10 | MRR@10 | P95 | P99 |
 |---|---:|---:|---:|---:|---:|---:|
-| Baseline, không rescore | — | — | — | — | — | — |
+| Baseline, no rescore | — | — | — | — | — | — |
 | Rescore A | 20 | — | — | — | — | — |
 | Rescore B | 50 | — | — | — | — | — |
 | Rescore C | 100 | — | — | — | — | — |
 | Rescore D | 200 | — | — | — | — | — |
 
-Điền số liệu đo thật. Chọn window nhỏ nhất đạt mục tiêu relevance và đáp ứng latency SLO, không chọn window lớn nhất chỉ vì NDCG có tăng nhẹ.
+Fill in real measured numbers. Pick the smallest window that satisfies relevance targets and latency SLOs, not the largest window simply for a tiny NDCG bump.
 
-### 12.4. Profile và slow log
+### 12.4. Profile and Slow Logs
 
-`profile: true` giúp điều tra các pha thực thi query trên shard nhưng có overhead. Dùng profile trong lab hoặc khi điều tra có kiểm soát; so sánh latency end-to-end trong benchmark riêng.
+`profile: true` helps inspect query execution phases per shard, though it adds overhead. Use profile in labs or controlled investigations; compare end-to-end latency in separate benchmarks.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog-rescore-lab/_search
@@ -716,33 +716,33 @@ GET /catalog-rescore-lab/_search
 }
 ~~~
 
-Theo dõi thêm slow logs, node stats, search thread pool và metrics của ứng dụng. Không kết luận chỉ từ `took` của một request.
+Also monitor slow logs, node stats, search thread pools, and application metrics. Never draw conclusions from a single request's `took` time.
 
-## 13. Rescore và các chiến lược ranking khác
+## 13. Rescore vs. Other Ranking Strategies
 
-### 13.1. Rescore vs `function_score`
+### 13.1. Rescore vs. `function_score`
 
-`function_score` kết hợp score với một hoặc nhiều function cho các document khớp query. Nó phù hợp khi cần tính tín hiệu như popularity, freshness decay, distance hoặc business boost trên tập kết quả theo logic đã thiết kế.
+`function_score` combines query scores with one or more functions for matching documents. It fits when computing signals like popularity, freshness decay, distance, or business boosts across the result set according to designed logic.
 
-`rescore` phù hợp khi muốn chạy một query phụ đắt hơn trên một cửa sổ candidate đầu bảng. Hai cơ chế có thể phục vụ các tầng khác nhau của pipeline; không nhất thiết loại trừ nhau, nhưng cần tránh nhân đôi cùng một tín hiệu.
+`rescore` fits when running a more expensive secondary query over a top-candidate window. The two mechanisms can serve different layers of a pipeline; they are not mutually exclusive, though you must avoid double-counting the same signal.
 
-### 13.2. Rescore vs `script_score`
+### 13.2. Rescore vs. `script_score`
 
-`script_score` có thể tính score theo script cho document khớp query. Nếu script chạy trên tập candidate lớn, chi phí có thể cao. Rescore có thể giới hạn một bước xếp hạng đắt vào window; tuy nhiên phải kiểm tra loại rescorer và khả năng tích hợp được hỗ trợ ở phiên bản cụ thể.
+`script_score` computes scores via a script for documents matching an inner query. Over a large candidate set, costs can be high. Rescoring can restrict an expensive ranking step to a window; however, verify which rescorer types and integrations are supported in your specific version.
 
-### 13.3. Rescore vs `rank_feature`
+### 13.3. Rescore vs. `rank_feature`
 
-`rank_feature` phù hợp với feature có thể lập chỉ mục như popularity hoặc quality score, hỗ trợ tính điểm hiệu quả theo mapping/query chuyên dụng. Nếu tín hiệu đã có dạng field numeric/rank feature, không nên mặc định cần một phrase rescore hoặc script.
+`rank_feature` suits indexable features like popularity or quality scores, enabling efficient scoring via dedicated mappings/queries. If a signal already exists as a numeric/`rank_feature` field, do not default to phrase rescoring or scripting.
 
-### 13.4. Rescore vs sort
+### 13.4. Rescore vs. Sort
 
-Sort theo giá hoặc thời gian tạo ra thứ tự theo field. Rescore tinh chỉnh thứ tự theo score. Nếu nghiệp vụ muốn “relevance trước, mới đến giá”, dùng `_score` làm sort chính và field làm tie-breaker; nếu muốn “giá thấp nhất trước bất kể relevance”, sort theo giá và không kỳ vọng rescore thay đổi thứ tự chính.
+Sorting by price or timestamp orders strictly by field values. Rescoring refines order by `_score`. If the business wants “relevance first, then price,” use `_score` as primary sort and the field as tie-breaker; if it wants “lowest price first regardless of relevance,” sort by price and do not expect rescoring to change the primary order.
 
-## 14. Java và Spring Boot
+## 14. Java and Spring Boot
 
-### 14.1. Gửi Search API với Java HttpClient
+### 14.1. Sending the Search API with Java `HttpClient`
 
-Để tránh phụ thuộc vào builder API khác nhau giữa các phiên bản client, ví dụ dưới đây dùng Java 17 `HttpClient` gửi trực tiếp JSON Search API. Trong ứng dụng thật, cấu hình endpoint, TLS, API key và timeout từ secret/configuration management.
+To avoid depending on builder APIs that vary across client versions, the example below uses Java 17 `HttpClient` to send JSON directly to the Search API. In real applications, configure endpoints, TLS, API keys, and timeouts via secret/configuration management.
 
 ~~~java
 import java.net.URI;
@@ -830,23 +830,23 @@ public class CatalogRescoreClient {
 }
 ~~~
 
-Đoạn minh họa escape dấu gạch chéo và dấu nháy kép để dễ đọc, nhưng production nên dùng JSON serializer như Jackson để encode query an toàn, không tự nối chuỗi. Ví dụ cũng cần xử lý response `timed_out`, `_shards.failed`, giới hạn query length, logging và timeout theo SLO.
+The snippet escapes backslashes and double quotes for readability, yet production code should use a JSON serializer like Jackson to encode queries safely instead of string concatenation. Production code should also check `timed_out`, `_shards.failed`, query length limits, logging, and timeouts per SLO.
 
-### 14.2. Dùng Elasticsearch Java API Client
+### 14.2. Using the Elasticsearch Java API Client
 
-Elasticsearch Java API Client có builder cho Search API và rescore trong các phiên bản tương ứng. Tên overload/class có thể thay đổi theo version; kiểm tra dependency trước khi dùng. Về cấu trúc, request cần có:
+The Elasticsearch Java API Client provides builders for the Search API and rescoring in corresponding versions. Overload/class names can change across versions; verify your dependencies before using them. Structurally, the request needs:
 
 - `query`: candidate generation query.
-- `rescore`: `window_size` và query rescorer.
-- `rescore_query`: ví dụ `match_phrase`.
+- `rescore`: `window_size` and query rescorer.
+- `rescore_query`: e.g., `match_phrase`.
 - `query_weight`, `rescore_query_weight`, `score_mode`.
-- `size` và các tham số phân trang phù hợp.
+- `size` and appropriate pagination parameters.
 
-Không chuyển rescore thành một query `bool.should` thông thường nếu mục tiêu là giới hạn query đắt vào candidate window; `bool.should` thuộc query phase và có thể được đánh giá trên tập document rộng hơn.
+Do not convert rescoring into an ordinary `bool.should` query if the intent is restricting an expensive query to a candidate window; `bool.should` runs in the query phase and may be evaluated over a much broader set of documents.
 
-### 14.3. Spring Boot: tách Search Gateway khỏi business service
+### 14.3. Spring Boot: Separating the Search Gateway from Business Services
 
-Một thiết kế hợp lý:
+A clean design:
 
 ~~~java
 public interface CatalogSearchGateway {
@@ -866,11 +866,11 @@ public record SearchPage(
 ) {}
 ~~~
 
-Business service chuẩn hóa query và xác thực filter; gateway tạo Search API request có rescore; tầng adapter parse hits và metrics. `window_size` nên đến từ cấu hình được benchmark, không cho client tùy ý truyền giá trị lớn.
+The business service normalizes queries and validates filters; the gateway builds Search API requests with rescoring; the adapter layer parses hits and records metrics. `window_size` should come from benchmarked configuration, never letting clients pass arbitrary large values.
 
-### 14.4. Quản lý cấu hình theo workload
+### 14.4. Managing Configuration Per Workload
 
-Ví dụ các cấu hình có thể tách theo loại truy vấn:
+Example configurations separable by query type:
 
 ~~~yaml
 search:
@@ -884,106 +884,106 @@ search:
       phrase-slop: 1
 ~~~
 
-Đây là ví dụ cấu hình ứng dụng. Cần validate `window-size`, giới hạn trên, giá trị weight và quyền bật/tắt rescore. Có thể tắt rescore theo feature flag nếu latency tăng hoặc chất lượng suy giảm.
+This is an example application configuration. Validate `window-size`, upper bounds, weight values, and enable/disable controls. Rescoring can be disabled via a feature flag if latency spikes or quality degrades.
 
-## 15. Vận hành và quan sát
+## 15. Operations and Observability
 
-### 15.1. Metrics nên theo dõi
+### 15.1. Metrics to Monitor
 
-- Search latency P50/P95/P99 cho query có và không có rescore.
-- Throughput và concurrency.
-- CPU/heap trên data node.
-- Search thread pool queue/rejections.
-- Số shard tham gia query và shard failures.
-- Candidate window và số hit thực tế trên từng loại query.
-- Tỷ lệ timeout và zero-result.
-- Candidate Recall@W, NDCG@10, MRR@10 theo gold set định kỳ.
-- Tỷ lệ query được rescore và tỷ lệ query dùng fallback không rescore.
+- Search latency P50/P95/P99 for queries with and without rescoring.
+- Throughput and concurrency.
+- CPU/heap on data nodes.
+- Search thread pool queues/rejections.
+- Participating shard count and shard failures.
+- Candidate window and actual hit counts per query type.
+- Timeout rate and zero-result rate.
+- Periodic Candidate Recall@W, NDCG@10, MRR@10 on gold sets.
+- Share of queries rescored vs. queries falling back without rescore.
 
-### 15.2. Feature flag và fallback
+### 15.2. Feature Flags and Fallbacks
 
-Nếu rescore làm latency vượt SLO, ứng dụng có thể có feature flag để tạm dùng query phase đơn giản. Khi thiết kế fallback:
+If rescoring pushes latency past SLOs, the application can use a feature flag to fall back temporarily to a simpler query phase. When designing fallbacks:
 
-1. Cùng một bộ filter và authorization phải được giữ nguyên.
-2. Ghi nhận query nào chạy fallback.
-3. Không dùng fallback để bỏ qua tenant/owner filter.
-4. Có cảnh báo khi tỷ lệ fallback tăng.
-5. Sau khi điều tra, chỉ bật lại khi benchmark chứng minh an toàn.
+1. All filters and authorization constraints must remain intact.
+2. Record which queries ran on fallback.
+3. Never use fallback to bypass tenant/owner filters.
+4. Alert when fallback rates climb.
+5. After investigation, re-enable only when benchmarks confirm safety.
 
-### 15.3. Không thay đổi window liên tục giữa các trang
+### 15.3. Do Not Change Window Continuously Across Pages
 
-Nếu mỗi trang của cùng một phiên tìm kiếm dùng `window_size` khác nhau, thứ tự có thể thay đổi và người dùng có thể thấy kết quả lặp hoặc nhảy trang. Giữ cấu hình nhất quán trong một phiên truy vấn; nếu cấu hình ranking thay đổi, coi đó là một truy vấn mới và reset pagination theo chính sách sản phẩm.
+If pages of the same search session use different `window_size` values, order can shift and users may see duplicate or skipping results across pages. Keep configuration consistent throughout a query session; if ranking config changes, treat it as a fresh query and reset pagination per product policy.
 
-## 16. Lỗi thường gặp và cách khắc phục
+## 16. Common Pitfalls and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt `window_size` quá nhỏ | Candidate phù hợp nằm ngoài cửa sổ không được nâng hạng | Đo Candidate Recall@W, tăng window có kiểm soát |
-| Đặt window quá lớn | CPU và latency tăng | Tìm điểm chất lượng bão hòa |
-| Nhầm window là tổng candidate toàn cluster | Ước lượng chi phí thấp hơn thực tế | Nhớ window áp dụng trên từng shard |
-| Query phase quá chặt | Tài liệu liên quan không vào candidate set | Cải thiện recall ở query phase |
-| Dùng phrase query làm query phase duy nhất | Bỏ sót document diễn đạt khác | Dùng query rộng trước, phrase rescore sau |
-| Nghĩ rescore thêm document mới | Kỳ vọng sai về recall | Rescore chỉ rerank candidate đã có |
-| Chọn weight chỉ bằng cảm tính | Ranking bị lệch mạnh | Benchmark score distribution và gold set |
-| Dùng `score_mode: multiply` mà không kiểm tra score 0 | Điểm kết hợp có thể giảm mạnh | Kiểm tra semantics và score của từng query |
-| Chạy rescore nhưng sort theo field | Thay score không đổi thứ tự field sort như kỳ vọng | Thiết kế sort theo `_score` nếu cần reranking |
-| Dùng `from` lớn nhưng window nhỏ | Trang sau không được rescore đầy đủ | Window phải bao phủ phạm vi trang cần đánh giá |
-| Tăng shard count mà giữ window và bỏ qua tổng candidate | Tải rescoring tăng | Benchmark theo số shard thực tế |
-| Không giữ window ổn định giữa pagination | Thứ tự giữa các trang thiếu nhất quán | Giữ cấu hình ranking cố định cho phiên search |
-| Dùng `_explain` đơn lẻ để suy ra toàn bộ rescore | Không tái hiện đầy đủ candidate window và thứ tự cuối | Chạy Search API đầy đủ, so sánh response/profile |
-| Đo latency một lần | Kết luận thiếu tin cậy | Warm-up, tải đồng thời và phân phối P95/P99 |
-| Bỏ qua shard failure/timeout | Đánh giá ranking trên kết quả thiếu | Kiểm tra `timed_out` và `_shards.failed` |
+| Setting `window_size` too small | Relevant candidates outside the window never get promoted | Measure Candidate Recall@W, raise window in controlled steps |
+| Setting window too large | CPU and latency spike | Find the quality saturation point |
+| Mistaking window for cluster-wide total candidates | Underestimating actual cost | Remember window applies per shard |
+| Query phase too strict | Relevant documents never enter the candidate set | Improve recall in the query phase |
+| Using phrase query as the sole query phase | Misses differently phrased documents | Use broad query first, phrase rescore second |
+| Thinking rescore adds new documents | Misplaced recall expectations | Rescore only reranks existing candidates |
+| Picking weights purely by intuition | Heavily skewed rankings | Benchmark score distributions and gold sets |
+| Using `score_mode: multiply` without checking 0 scores | Combined scores can plummet | Verify semantics and score ranges of both queries |
+| Running rescore while sorting by field | Score changes do not alter field-sorted primary order | Sort by `_score` if reranking is desired |
+| Using large `from` with small window | Later pages are not properly rescored | Window must cover the evaluated page range |
+| Increasing shard count while keeping window and ignoring total candidates | Rescoring load rises | Benchmark at actual shard count |
+| Changing window during pagination | Ordering inconsistent across pages | Keep ranking config fixed per search session |
+| Using a single `_explain` to infer full rescore behavior | Does not reproduce candidate window or final order | Run full Search API, compare responses/profiles |
+| Measuring latency once | Unreliable conclusions | Warm-up, realistic concurrency, P95/P99 distributions |
+| Ignoring shard failures/timeouts | Evaluating ranking on incomplete results | Check `timed_out` and `_shards.failed` |
 
-## 17. Bài tập thực hành
+## 17. Hands-On Exercises
 
-### Bài 1 — Thiết kế two-phase retrieval
+### Exercise 1 — Designing Two-Phase Retrieval
 
-Tạo catalog có ít nhất 1.000 document. Viết query phase dùng `multi_match` với OR và filter category/availability. Sau đó dùng `match_phrase` trên name làm rescore query. Giải thích vì sao query đầu tiên cần recall cao.
+Create a catalog with at least 1,000 documents. Write a query phase using `multi_match` with `OR` and category/availability filters. Then use `match_phrase` on `name` as the rescore query. Explain why the first query needs high recall.
 
-### Bài 2 — Đo ảnh hưởng `window_size`
+### Exercise 2 — Measuring `window_size` Impact
 
-Chạy cùng query với window 10, 25, 50, 100 và 200. Đo Candidate Recall@W, NDCG@10, P95 và P99. Chọn window nhỏ nhất đáp ứng tiêu chí chất lượng và latency.
+Run the same query with windows of 10, 25, 50, 100, and 200. Measure Candidate Recall@W, NDCG@10, P95, and P99. Pick the smallest window meeting quality and latency targets.
 
-### Bài 3 — Điều chỉnh score weights
+### Exercise 3 — Tuning Score Weights
 
-So sánh `query_weight` và `rescore_query_weight` theo các cặp cấu hình: 1/1, 0.7/1.5, 1/2 và 1.5/0.5. Quan sát score distribution, top-k và MRR. Giải thích vì sao trọng số không trực tiếp biểu thị phần trăm ảnh hưởng.
+Compare `query_weight` and `rescore_query_weight` pairs: 1/1, 0.7/1.5, 1/2, and 1.5/0.5. Observe score distributions, top-k, and MRR. Explain why weights do not directly translate to percentage influence.
 
-### Bài 4 — So sánh score_mode
+### Exercise 4 — Comparing `score_mode`
 
-Chạy `total`, `multiply`, `avg`, `max`, `min` trên cùng dataset. Tìm ví dụ document có base score cao nhưng phrase score thấp, và ngược lại. Giải thích mode nào phù hợp với chính sách ranking đã chọn.
+Run `total`, `multiply`, `avg`, `max`, and `min` on the same dataset. Find example documents with high base score but low phrase score, and vice versa. Explain which mode suits your chosen ranking policy.
 
-### Bài 5 — Phân tích shard
+### Exercise 5 — Shard Analysis
 
-Tạo index 1 shard, 2 shard và 5 shard với dữ liệu tương đương. Giữ `window_size` cố định và so sánh số candidate được rescoring, kết quả top-k và latency. Thử phân bố dữ liệu lệch theo tenant.
+Create 1-shard, 2-shard, and 5-shard indices with comparable data. Hold `window_size` constant and compare rescored candidate counts, top-k results, and latency. Test skewed distribution by tenant.
 
-### Bài 6 — Pagination
+### Exercise 6 — Pagination
 
-Dùng `from`/`size` cho nhiều trang. Thử window nhỏ hơn và lớn hơn `from + size`, quan sát thứ tự. Đề xuất giới hạn độ sâu phân trang và cách giữ ranking configuration ổn định.
+Use `from`/`size` across multiple pages. Test windows smaller and larger than `from + size`, observing ordering. Propose pagination depth limits and ways to keep ranking configuration consistent.
 
-### Bài 7 — Candidate recall
+### Exercise 7 — Candidate Recall
 
-Tạo gold set có tài liệu liên quan chỉ chứa từ trong description, tài liệu phrase match trong name và tài liệu liên quan có score ban đầu thấp. Đo Candidate Recall@W trước rescore và NDCG@10 sau rescore. Xác định trường hợp nào cần sửa query phase thay vì tăng weight.
+Build a gold set containing relevant documents matching only in `description`, phrase matches in `name`, and relevant documents with low initial scores. Measure Candidate Recall@W before rescoring and NDCG@10 after rescoring. Identify cases requiring query phase fixes rather than higher weights.
 
-### Bài 8 — Java/Spring Boot
+### Exercise 8 — Java/Spring Boot
 
-Xây dựng `CatalogSearchGateway` gửi query có rescore. Đọc `window-size` từ configuration, validate giới hạn, đo latency, xử lý timeout/shard failures và triển khai feature flag fallback. Viết integration test với query có dấu, không dấu, phrase và query dài.
+Build a `CatalogSearchGateway` sending rescore queries. Load `window-size` from configuration, validate bounds, measure latency, handle timeouts/shard failures, and implement a feature-flag fallback. Write integration tests with accented, unaccented, phrase, and long queries.
 
-### Bài 9 — Rollout và quan sát
+### Exercise 9 — Rollout and Observability
 
-Triển khai rescore cho một phần traffic canary. So sánh nhóm có/không rescore theo P95/P99, NDCG, zero-result và tỷ lệ timeout. Xác định ngưỡng tự động tắt feature flag khi SLO bị vi phạm.
+Roll out rescoring to a canary traffic slice. Compare rescore vs. no-rescore cohorts on P95/P99, NDCG, zero-result rate, and timeout rate. Define thresholds to trip the feature flag off automatically on SLO breaches.
 
-## 18. Kiến thức cần ghi nhớ
+## 18. Key Takeaways
 
-- **Rescore** là bước xếp hạng lại một cửa sổ candidate sau query phase.
-- **Query phase phải có recall đủ cao**; rescore không thể tìm document không có trong candidate set.
-- `window_size` là số document đầu bảng được rescore **trên mỗi shard**, không phải tổng số document của cluster hay response `size`.
-- Query rescorer có thể dùng `match_phrase` để ưu tiên cụm từ chính xác hơn sau khi query phase tìm rộng.
-- `query_weight`, `rescore_query_weight` và `score_mode` điều khiển cách kết hợp score; phải hiệu chỉnh bằng dữ liệu relevance.
-- Số shard, routing, shard skew và pagination đều ảnh hưởng số candidate và thứ tự cuối.
-- Window quá nhỏ có thể bỏ lỡ document liên quan; window quá lớn tăng CPU và latency.
-- Candidate Recall@W và NDCG@k đo hai giai đoạn khác nhau; cần theo dõi cả hai.
-- Benchmark phải đo P50/P95/P99, throughput, tài nguyên và chất lượng top-k dưới tải đại diện.
-- Giữ `window_size` và ranking config ổn định giữa các trang; kiểm tra khả năng hỗ trợ của phiên bản khi kết hợp rescore với pagination nâng cao.
-- Java/Spring Boot nên quản lý rescore qua gateway/configuration, có giới hạn window, metrics và fallback.
+- **Rescore** is a step that reranks a candidate window after the query phase.
+- **The query phase must have high enough recall**; rescoring cannot retrieve documents absent from the candidate set.
+- `window_size` is the number of top documents rescored **per shard**, not cluster-wide total or response `size`.
+- A query rescorer can use `match_phrase` to prioritize tighter phrase matches after broad initial retrieval.
+- `query_weight`, `rescore_query_weight`, and `score_mode` govern score combination; calibrate them with relevance data.
+- Shard count, routing, shard skew, and pagination all affect candidate counts and final order.
+- Too small a window misses relevant documents; too large a window raises CPU and latency.
+- Candidate Recall@W and NDCG@k measure two distinct stages; monitor both.
+- Benchmarks must measure P50/P95/P99, throughput, resources, and top-k quality under representative load.
+- Keep `window_size` and ranking configs consistent across pages; check version support when combining rescoring with advanced pagination.
+- Java/Spring Boot applications should manage rescoring via a gateway/configuration with window bounds, metrics, and fallback.
 
-Trong module Elasticsearch, rescore là một kỹ thuật quan trọng để cân bằng **độ chính xác xếp hạng** với **chi phí truy vấn**. Hãy thiết kế candidate generation đủ rộng, chọn cửa sổ vừa đủ, đo chất lượng bằng gold set và kiểm soát latency trước khi rollout.
+In the Elasticsearch module, rescoring is an important technique for balancing **ranking precision** against **query cost**. Design broad candidate generation, pick an appropriately sized window, measure quality with gold sets, and control latency before rollout.

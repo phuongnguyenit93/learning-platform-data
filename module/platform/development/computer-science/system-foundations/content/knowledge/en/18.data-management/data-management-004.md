@@ -1,304 +1,304 @@
-# Chi phí I/O, tính cục bộ và đánh đổi giữa khuếch đại đọc, ghi, dung lượng
+# I/O Cost, Locality, and Trade-Offs Between Read, Write, and Space Amplification
 
-## 1. Vì sao hiệu năng lưu trữ không chỉ phụ thuộc tốc độ thiết bị?
+## 1. Why doesn't storage performance depend only on device speed?
 
-Một chương trình có thể yêu cầu đọc 2 KB dữ liệu nhưng hệ thống phải đọc cả một trang 16 KB, lần theo nhiều trang chỉ mục, hoặc kiểm tra nhiều vùng dữ liệu trước khi tìm được bản ghi cần thiết. Tương tự, một cập nhật logic 4 KB có thể khiến hệ quản trị dữ liệu ghi nhật ký, ghi trang dữ liệu và ghi lại các tệp dữ liệu trong quá trình hợp nhất. Lượng dữ liệu I/O thực tế vì thế có thể lớn hơn nhiều so với lượng dữ liệu ứng dụng yêu cầu.
+A program may request to read 2 KB of data, yet the system must read an entire 16 KB page, follow several index pages, or inspect multiple data regions before locating the needed record. Similarly, a 4 KB logical update can cause a database management system to write to a log, write a data page, and rewrite data files during merging. Actual I/O volume can therefore be much larger than the amount of data requested by the application.
 
-**Chi phí I/O (I/O cost)** là tài nguyên và thời gian cần để di chuyển dữ liệu giữa các tầng lưu trữ và bộ nhớ. Chi phí này phụ thuộc vào số lần truy cập, kích thước dữ liệu, kiểu truy cập tuần tự hay ngẫu nhiên, độ trễ, băng thông, hàng đợi và khả năng tận dụng cache.
+**I/O cost** is the resources and time required to move data between storage layers and memory. This cost depends on access count, data size, sequential vs. random access pattern, latency, bandwidth, queueing, and cache effectiveness.
 
-**Tính cục bộ (locality)** mô tả xu hướng chương trình truy cập lại dữ liệu gần đây hoặc dữ liệu nằm gần vùng vừa truy cập. Tính cục bộ tốt giúp cache hoạt động hiệu quả và giảm số lần phải đi xuống tầng lưu trữ chậm hơn.
+**Locality** describes a program's tendency to re-access recently used data or access data located near recently accessed regions. Good locality makes caches effective and reduces trips down to slower storage layers.
 
-Ba khái niệm khuếch đại thường dùng để đánh giá hệ thống lưu trữ là:
+Three amplification metrics commonly used to evaluate storage systems are:
 
-- **Read amplification (khuếch đại đọc):** lượng đọc vật lý hoặc số lần đọc nội bộ cần thiết để đáp ứng một lượng đọc logic.
-- **Write amplification (khuếch đại ghi):** lượng ghi ở tầng dưới so với lượng dữ liệu ứng dụng thực sự thay đổi.
-- **Space amplification (khuếch đại dung lượng):** dung lượng vật lý cần dùng so với dung lượng dữ liệu logic còn hiệu lực.
+- **Read amplification:** the amount of physical reading or internal reads needed to satisfy a logical read.
+- **Write amplification:** the amount of writing at lower layers relative to the logical data actually changed by the application.
+- **Space amplification:** the physical storage space consumed relative to the valid logical data size.
 
-Ba đại lượng này có thể đánh đổi với nhau. Một thiết kế giảm số lần đọc có thể phải ghi thêm dữ liệu hoặc giữ thêm bản sao; một thiết kế ghi rất hiệu quả có thể cần nhiều lượt đọc hơn để tìm dữ liệu. Vì vậy, không có cấu trúc lưu trữ tối ưu cho mọi loại workload.
+These three quantities trade off against each other. A design that reduces read counts may have to write extra data or keep extra copies; a design that writes very efficiently may require more reads to locate data. Thus, no storage structure is optimal for every workload.
 
-Trong môn **Computer Science System Foundations**, chủ đề này kết nối bộ nhớ, hệ thống tệp, thiết bị lưu trữ, cấu trúc dữ liệu và hệ quản trị cơ sở dữ liệu. Nó giúp giải thích vì sao thiết kế chỉ mục, bố trí dữ liệu, cache và cơ chế compaction ảnh hưởng trực tiếp đến hiệu năng cũng như chi phí vận hành.
+In **Computer Science System Foundations**, this topic connects memory, filesystems, storage devices, data structures, and database management systems. It explains why index design, data layout, caching, and compaction directly impact both performance and operational cost.
 
-## 2. Đường đi của một yêu cầu I/O
+## 2. Path of an I/O request
 
-Một yêu cầu đọc hoặc ghi thường đi qua nhiều tầng. Tùy hệ điều hành, hệ quản trị dữ liệu và cấu hình, một số tầng có thể được bỏ qua hoặc kết hợp.
+A read or write request typically traverses multiple layers. Depending on the OS, DBMS, and configuration, some layers may be bypassed or combined.
 
 ~~~mermaid
 flowchart TD
-    APP["Ứng dụng / truy vấn"]
-    DB["Buffer pool hoặc page cache của DB"]
-    OS["Page cache và filesystem"]
-    BLK["Block layer và hàng đợi I/O"]
-    CTRL["Bộ điều khiển / thiết bị"]
-    MEDIA["SSD, HDD hoặc storage từ xa"]
+    APP["Application / Query"]
+    DB["DB Buffer Pool or Page Cache"]
+    OS["OS Page Cache and Filesystem"]
+    BLK["Block Layer and I/O Queue"]
+    CTRL["Controller / Device"]
+    MEDIA["SSD, HDD, or Remote Storage"]
 
     APP --> DB --> OS --> BLK --> CTRL --> MEDIA
     MEDIA --> CTRL --> BLK --> OS --> DB --> APP
 ~~~
 
-Khi đọc, hệ thống có thể tìm thấy dữ liệu trong cache của ứng dụng, buffer pool của cơ sở dữ liệu hoặc page cache của hệ điều hành. Nếu cache miss, yêu cầu mới cần đi xuống tầng thấp hơn. Khi ghi, dữ liệu có thể được giữ tạm trong bộ nhớ, ghi vào write-ahead log (WAL), sau đó ghi xuống trang dữ liệu hoặc được hợp nhất vào các tệp lưu trữ.
+On reads, the system may find data in an application cache, the database buffer pool, or the OS page cache. Only on cache misses does the request descend to lower layers. On writes, data may be buffered temporarily in memory, written to a write-ahead log (WAL), and later written to data pages or merged into storage files.
 
-Một lần gọi đọc ở tầng ứng dụng vì thế không nhất thiết tương ứng một lần đọc thiết bị. Một lần ghi logic cũng không nhất thiết tương ứng một lần ghi vật lý. Khi phân tích hiệu năng, cần xác định đang đo ở tầng nào.
+An application-level read call therefore does not necessarily correspond to a device read. Nor does a logical write necessarily correspond to a single physical write. When analyzing performance, you must identify which layer you are measuring.
 
-Ví dụ, cơ sở dữ liệu báo đã đọc 100 trang từ buffer pool không có nghĩa ổ SSD đã đọc 100 trang. Một phần hoặc toàn bộ trang có thể đã nằm trong RAM. Ngược lại, bộ điều khiển SSD có thể thực hiện thêm thao tác nội bộ mà hệ điều hành không nhìn thấy trực tiếp.
+For instance, a database reporting 100 pages read from the buffer pool does not mean the SSD read 100 pages. Part or all of those pages may already have been in RAM. Conversely, an SSD controller may perform internal operations not directly visible to the OS.
 
-## 3. Các thành phần của chi phí I/O
+## 3. Components of I/O cost
 
-Có thể phân tích thời gian một yêu cầu I/O thành các thành phần khái quát:
+The time of an I/O request can be analyzed conceptually into components:
 
 \[
 T_{\text{I/O}} =
 T_{\text{queue}} + T_{\text{service}} + T_{\text{transfer}}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{\text{queue}}\): thời gian yêu cầu chờ đến lượt được xử lý.
-- \(T_{\text{service}}\): thời gian thiết bị hoặc tầng lưu trữ xử lý yêu cầu.
-- \(T_{\text{transfer}}\): thời gian truyền dữ liệu, phụ thuộc kích thước và băng thông.
+- \(T_{\text{queue}}\): time the request waits in line to be processed.
+- \(T_{\text{service}}\): time the device or storage layer takes to service the request.
+- \(T_{\text{transfer}}\): time to transfer the data, depending on size and bandwidth.
 
-Đây là mô hình đơn giản để suy nghĩ về độ trễ. Hệ thống thật có thể có các giai đoạn xử lý chồng lấp, nhiều hàng đợi và nhiều tầng cache.
+This is a simplified mental model for reasoning about latency. Real systems can have overlapping processing stages, multiple queues, and multiple cache layers.
 
-### 3.1. Độ trễ, IOPS và băng thông
+### 3.1. Latency, IOPS, and bandwidth
 
-Ba chỉ số thường được dùng:
+Three commonly used metrics:
 
-| Chỉ số | Ý nghĩa | Phù hợp để quan sát |
+| Metric | Meaning | Best suited for observing |
 |---|---|---|
-| Latency | Thời gian hoàn tất một yêu cầu | Trải nghiệm của một truy vấn hoặc thao tác |
-| IOPS | Số thao tác I/O mỗi giây | Workload nhiều yêu cầu nhỏ, thường ngẫu nhiên |
-| Throughput | Lượng byte truyền mỗi giây | Workload đọc/ghi các khối lớn hoặc tuần tự |
+| Latency | Time to complete a single request | Experience of an individual query or operation |
+| IOPS | Number of I/O operations per second | Workloads with many small, often random requests |
+| Throughput | Bytes transferred per second | Workloads reading/writing large or sequential blocks |
 
-Thiết bị có throughput cao chưa chắc xử lý tốt workload gồm nhiều yêu cầu nhỏ ngẫu nhiên. Tương tự, IOPS cao không đảm bảo độ trễ thấp khi hàng đợi quá sâu hoặc thiết bị bị quá tải.
+A device with high throughput may not handle workloads made of many small random requests well. Similarly, high IOPS does not guarantee low latency when queues grow too deep or the device is overloaded.
 
-Độ trễ nên được xem ở nhiều phân vị. p50 mô tả mức trung vị; p95 và p99 cho thấy trải nghiệm của nhóm yêu cầu chậm. Một hệ thống có p50 thấp nhưng p99 rất cao có thể gặp vấn đề hàng đợi, tranh chấp hoặc garbage collection.
+Latency should be viewed across multiple percentiles. p50 describes the median; p95 and p99 reveal the experience of slower requests. A system with low p50 but very high p99 may suffer from queueing, contention, or garbage collection.
 
-### 3.2. Truy cập tuần tự và truy cập ngẫu nhiên
+### 3.2. Sequential vs. random access
 
-- **Tuần tự (sequential):** đọc hoặc ghi các vùng dữ liệu liền kề theo thứ tự. Thiết bị và hệ thống thường có thể gom thao tác và tận dụng băng thông.
-- **Ngẫu nhiên (random):** truy cập các vị trí phân tán. Hệ thống có thể phải phát nhiều yêu cầu nhỏ và chịu chi phí định vị hoặc xử lý từng yêu cầu.
+- **Sequential:** reading or writing contiguous data regions in order. Devices and systems can often coalesce operations and exploit bandwidth.
+- **Random:** accessing scattered locations. The system may need to issue many small requests and pay positioning or per-request overhead.
 
-Trên HDD, truy cập ngẫu nhiên thường tốn kém do đầu đọc phải di chuyển đến vị trí khác và chờ đĩa quay đến đúng vùng. Trên SSD, không có đầu đọc cơ học nên truy cập ngẫu nhiên thường ít bất lợi hơn, nhưng vẫn chịu giới hạn IOPS, độ trễ controller, hàng đợi, ánh xạ flash và garbage collection.
+On HDDs, random access is expensive because the read/write head must seek to another track and wait for the platter to rotate into position. On SSDs, there are no mechanical heads so random access has less penalty, yet it is still bounded by IOPS limits, controller latency, queue depth, flash mapping, and garbage collection.
 
-Vì vậy, chuyển workload từ nhiều lần đọc ngẫu nhiên nhỏ sang đọc theo cụm hoặc tuần tự thường cải thiện hiệu năng, đặc biệt khi dữ liệu lớn hơn cache.
+Therefore, shifting a workload from many small random reads toward clustered or sequential reads usually improves performance, especially when data exceeds cache size.
 
-## 4. Tính cục bộ của dữ liệu
+## 4. Data locality
 
-Tính cục bộ giúp hệ thống dự đoán dữ liệu nào có khả năng được dùng tiếp theo và giữ dữ liệu đó ở tầng nhanh hơn.
+Locality helps the system predict which data is likely to be used next and retain it in a faster tier.
 
-### 4.1. Tính cục bộ theo thời gian (temporal locality)
+### 4.1. Temporal locality
 
-Một dữ liệu vừa được truy cập có khả năng được truy cập lại trong tương lai gần.
+Data that was recently accessed is likely to be accessed again in the near future.
 
-Ví dụ:
+Examples:
 
-- Một bản ghi tài khoản được đọc nhiều lần trong một phiên làm việc.
-- Trang chỉ mục gốc của B+ tree được dùng trong rất nhiều truy vấn.
-- Một cấu hình hoặc bảng tra cứu nhỏ được nhiều luồng sử dụng.
+- An account record read repeatedly within a session.
+- The root index page of a B+ tree used across very many queries.
+- A configuration or small lookup table used by many threads.
 
-Cache tận dụng temporal locality bằng cách giữ dữ liệu đã truy cập trong RAM. Nếu dữ liệu được dùng lại trước khi bị thay thế, hệ thống tránh được một lần đọc ở tầng chậm hơn.
+Caches exploit temporal locality by keeping accessed data in RAM. If reused before eviction, the system avoids a read from a slower layer.
 
-### 4.2. Tính cục bộ theo không gian (spatial locality)
+### 4.2. Spatial locality
 
-Khi một vị trí được truy cập, các vị trí gần nó cũng có khả năng được truy cập.
+When a location is accessed, nearby locations are also likely to be accessed.
 
-Ví dụ:
+Examples:
 
-- Đọc một bản ghi thường cần thêm các trường nằm cùng trang.
-- Quét một dải khóa thường truy cập các trang dữ liệu liên tiếp.
-- Một luồng xử lý ảnh đọc các pixel cạnh nhau trong vùng nhớ liên tục.
+- Reading a record often requires adjacent fields on the same page.
+- Scanning a key range accesses consecutive data pages.
+- An image processing loop reads neighboring pixels in contiguous memory.
 
-Filesystem và thiết bị thường truyền dữ liệu theo block hoặc page có kích thước lớn hơn dữ liệu ứng dụng yêu cầu. Spatial locality giúp phần dữ liệu đọc thêm không bị lãng phí nếu chương trình sớm sử dụng các byte lân cận.
+Filesystems and devices typically transfer data in blocks or pages larger than the exact data requested by an application. Spatial locality ensures the extra bytes read are not wasted if the program soon uses neighboring bytes.
 
-### 4.3. Tính cục bộ tuần tự
+### 4.3. Sequential locality
 
-Sequential locality là dạng truy cập theo thứ tự ổn định, thường được xem như một trường hợp dễ tận dụng của spatial locality. Khi đọc các bản ghi theo thứ tự khóa hoặc ghi các segment tuần tự, hệ thống có thể gom nhiều thao tác thành các lần I/O lớn hơn.
+Sequential locality is access in a steady, ordered progression, often viewed as an easily exploited case of spatial locality. When reading records in key order or writing sequential segments, the system can batch multiple operations into larger I/Os.
 
-### 4.4. Locality kém gây ra điều gì?
+### 4.4. What happens with poor locality?
 
-Nếu chương trình liên tục nhảy giữa các vùng dữ liệu lớn, cache có thể bị thay thế trước khi dữ liệu được dùng lại. Hệ thống phải đọc nhiều trang, phát sinh nhiều I/O nhỏ hoặc gây tranh chấp bộ nhớ.
+If a program continually jumps across large data regions, cached items may be evicted before reuse. The system must read many pages, generate many small I/Os, or cause memory contention.
 
-Ví dụ, quét một bảng rất lớn theo thứ tự ngẫu nhiên có thể tạo nhiều cache miss. Nếu cùng truy vấn đó có thể đọc dữ liệu theo thứ tự khóa hoặc theo cụm trang, số lần truy cập vật lý có thể giảm đáng kể.
+For example, scanning a very large table in random order can cause heavy cache misses. If that same query can read data in key order or clustered by page, physical accesses can drop dramatically.
 
-## 5. Đơn vị I/O: byte logic, page và block
+## 5. I/O units: logical bytes, pages, and blocks
 
-Ứng dụng có thể yêu cầu một trường chỉ vài byte, nhưng cơ sở dữ liệu thường quản lý dữ liệu theo **page**. Hệ điều hành và thiết bị lưu trữ lại có thể dùng các đơn vị block hoặc sector khác nhau.
+An application may request a field of only a few bytes, while the database usually manages data in **pages**. The OS and storage device may in turn use different block or sector sizes.
 
-Ví dụ:
+Example:
 
-- Ứng dụng cần một trường dài 100 byte.
-- Bản ghi nằm trong page cơ sở dữ liệu 16 KiB.
-- Page chưa có trong buffer pool nên toàn bộ page được đọc từ tầng dưới.
-- Một phần dữ liệu của page có thể được sử dụng bởi các truy vấn tiếp theo.
+- The application needs a 100-byte field.
+- The record resides in a 16 KiB database page.
+- The page is not in the buffer pool, so the entire page is read from below.
+- Part of the page's data may be used by subsequent queries.
 
-Đọc 16 KiB để trả về 100 byte không nhất thiết là lãng phí: nếu các bản ghi lân cận được truy cập tiếp, spatial locality giúp tận dụng phần dữ liệu đã đọc. Nhưng nếu chỉ dùng 100 byte rồi không bao giờ quay lại page đó, lượng đọc dư có thể làm tăng read amplification.
+Reading 16 KiB to return 100 bytes is not necessarily wasteful: if neighboring records are accessed next, spatial locality leverages what was already read. But if only 100 bytes are used and that page is never visited again, the extra bytes increase read amplification.
 
-Kích thước page là một lựa chọn thiết kế:
+Page size is a design choice:
 
-- Page lớn giảm số lượng page và có thể giúp quét tuần tự.
-- Page lớn có thể làm tăng lượng dữ liệu đọc/ghi dư khi truy cập ngẫu nhiên một bản ghi nhỏ.
-- Page nhỏ giảm lượng dữ liệu không cần thiết cho một lần truy cập nhưng có thể tăng số page, metadata và chi phí quản lý chỉ mục.
+- Larger pages reduce total page count and can aid sequential scans.
+- Larger pages can increase wasted read/write bytes for small random record accesses.
+- Smaller pages reduce unneeded data per access but can increase page counts, metadata, and index management overhead.
 
-Không có kích thước page tốt nhất cho mọi workload; cần xét kích thước bản ghi, độ rộng truy vấn, cache và kiểu truy cập.
+There is no single best page size for every workload; you must consider record size, query width, cache size, and access patterns.
 
-## 6. Read amplification — khuếch đại đọc
+## 6. Read amplification
 
-Read amplification mô tả lượng công việc đọc ở tầng dưới cần thiết để phục vụ một lượng đọc logic ở tầng trên.
+Read amplification describes how much reading work is required at a lower layer to serve a logical read at an upper layer.
 
-Một cách định nghĩa theo byte:
+One byte-based definition:
 
 \[
-RA = \frac{\text{Số byte đọc ở tầng đang đo}}
-          {\text{Số byte dữ liệu logic được yêu cầu}}
+RA = \frac{\text{Bytes read at the measured layer}}
+          {\text{Logical data bytes requested}}
 \]
 
-Có thể đo theo số lần đọc hoặc số page thay vì byte, nhưng phải nêu rõ đơn vị và ranh giới đo. Trong một số tài liệu về cấu trúc dữ liệu, read amplification còn được mô tả là số vị trí hoặc tệp cần kiểm tra cho một truy vấn. Những cách đo này liên quan nhưng không hoàn toàn đồng nhất.
+It can also be measured in read operations or pages instead of bytes, provided units and measurement boundaries are clearly stated. In some data structure literature, read amplification is also described as the number of locations or files that must be checked for a query. These measurements are related though not strictly identical.
 
-Ví dụ, một truy vấn yêu cầu 2 KiB dữ liệu nhưng hệ thống phải đọc 4 page, mỗi page 16 KiB:
+For example, a query requests 2 KiB of data, yet the system must read 4 pages of 16 KiB each:
 
 \[
 RA = \frac{4 \times 16\text{ KiB}}{2\text{ KiB}} = 32
 \]
 
-Theo cách đo byte này, read amplification là 32 lần. Nếu các page đã nằm trong cache thì số byte đọc từ thiết bị có thể thấp hơn; khi đó cần phân biệt read amplification ở tầng cơ sở dữ liệu với lượng đọc vật lý ở thiết bị.
+By this byte metric, read amplification is 32x. If those pages are already cached, bytes read from the device may be lower; in that case, distinguish read amplification at the database engine layer from physical device reads.
 
-### 6.1. Nguồn tạo read amplification
+### 6.1. Sources of read amplification
 
-- Page lớn hơn lượng dữ liệu thực sự cần.
-- Truy vấn thiếu chỉ mục phù hợp và phải quét nhiều page.
-- Chỉ mục cần lần theo nhiều tầng hoặc truy cập dữ liệu ở nhiều vị trí.
-- Dữ liệu được chia thành nhiều segment, run hoặc partition phải kiểm tra.
-- Bản ghi bị phân mảnh hoặc bố trí xa nhau.
-- Cache miss khiến cùng dữ liệu phải được đọc lại từ tầng chậm.
+- Page size exceeding the data actually needed.
+- Queries lacking suitable indexes and scanning many pages.
+- Indexes requiring traversal of multiple levels or accessing data in scattered locations.
+- Data split across multiple segments, runs, or partitions that must be checked.
+- Fragmented records or widely dispersed layouts.
+- Cache misses forcing the same data to be re-read from slower tiers.
 
-### 6.2. Giảm read amplification
+### 6.2. Reducing read amplification
 
-- Tạo chỉ mục phù hợp với điều kiện lọc và thứ tự truy vấn.
-- Sắp xếp hoặc clustering dữ liệu theo khóa truy cập thường dùng.
-- Dùng covering index khi có lợi để tránh đọc thêm page dữ liệu.
-- Giữ dữ liệu nóng trong buffer pool hoặc cache.
-- Gom truy vấn và đọc theo dải thay vì phát nhiều lần đọc ngẫu nhiên.
-- Dùng Bloom filter hoặc metadata để loại bỏ nhanh các vùng chắc chắn không chứa khóa cần tìm.
+- Create indexes matching filter predicates and query ordering.
+- Sort or cluster data by commonly accessed keys.
+- Use covering indexes when beneficial to avoid extra data page reads.
+- Keep hot data in the buffer pool or cache.
+- Batch queries and perform range reads instead of issuing many random reads.
+- Use Bloom filters or metadata to quickly skip regions guaranteed not to hold target keys.
 
-Chỉ mục có thể giảm lượng dữ liệu phải đọc cho truy vấn nhưng làm tăng dung lượng và chi phí ghi. Covering index có thể tránh một lần truy cập bảng chính, nhưng mỗi lần cập nhật bản ghi có thể phải cập nhật thêm chỉ mục.
+Indexes can cut down the data read for queries, at the cost of increased storage space and write overhead. A covering index can avoid a primary table lookup, though updating the record may require updating the extra index as well.
 
-## 7. Write amplification — khuếch đại ghi
+## 7. Write amplification
 
-Write amplification là tỷ lệ giữa lượng byte được ghi ở một tầng lưu trữ và lượng byte logic mà ứng dụng thay đổi.
+Write amplification is the ratio between bytes written at a storage layer and logical bytes changed by the application.
 
 \[
-WA = \frac{\text{Số byte ghi xuống tầng đang đo}}
-          {\text{Số byte cập nhật logic}}
+WA = \frac{\text{Bytes written to the measured layer}}
+          {\text{Logical bytes updated}}
 \]
 
-Nếu ứng dụng thay đổi 10 MiB dữ liệu nhưng cơ sở dữ liệu phát ra 40 MiB ghi xuống block device, write amplification ở ranh giới đó là:
+If an application updates 10 MiB of data, yet the database issues 40 MiB of writes to the block device, write amplification at that boundary is:
 
 \[
 WA_{\text{engine}} = \frac{40}{10}=4
 \]
 
-Tức hệ thống ghi 4 byte ở tầng block cho mỗi byte thay đổi logic.
+Meaning the system writes 4 bytes at the block layer for every 1 logical byte changed.
 
-### 7.1. Vì sao một cập nhật tạo ra nhiều lần ghi?
+### 7.1. Why does one update cause multiple writes?
 
-- **Write-ahead log (WAL):** ghi nhật ký để có thể phục hồi sau sự cố trước khi trang dữ liệu được ghi về vị trí chính.
-- **Page write:** cập nhật một trường có thể khiến toàn bộ page chứa bản ghi phải được ghi lại.
-- **Index maintenance:** thay đổi bản ghi có thể làm thay đổi một hoặc nhiều chỉ mục.
-- **Page split:** trang chỉ mục đầy có thể phải tách, di chuyển hoặc ghi thêm trang.
-- **Compaction:** các cấu trúc lưu trữ có thể ghi lại dữ liệu cũ và mới để tạo các vùng dữ liệu gọn hơn.
-- **Garbage collection của SSD:** thiết bị có thể phải sao chép các trang flash còn hiệu lực trước khi xóa một erase block và tái sử dụng.
+- **Write-ahead log (WAL):** writing a recovery log before the data page is written to its main location.
+- **Page writes:** updating one field can require rewriting the entire containing page.
+- **Index maintenance:** changing a record can update one or more indexes.
+- **Page splits:** full index pages may need to split, move, or allocate additional pages.
+- **Compaction:** storage structures may rewrite old and new data into cleaner regions.
+- **SSD garbage collection:** the device may have to copy valid flash pages before erasing and reusing an erase block.
 
-### 7.2. Ghi theo page và WAL
+### 7.2. Page writes and WAL
 
-Trong một hệ quản trị dữ liệu dùng B+ tree, cập nhật một bản ghi có thể làm thay đổi page dữ liệu và page chỉ mục. WAL được ghi trước để đảm bảo khả năng phục hồi; các page dữ liệu có thể được ghi xuống sau theo cơ chế checkpoint.
+In a DBMS using a B+ tree, updating a record can modify both data pages and index pages. WAL is written first to guarantee recovery; data pages can be written later by checkpoints.
 
-WAL tăng lượng ghi nhưng đem lại độ bền và khả năng phục hồi. Tắt hoặc giảm cơ chế ghi bền vững có thể làm mất dữ liệu đã xác nhận khi mất điện hoặc hệ thống crash. Vì vậy, không nên giảm write amplification bằng cách bỏ qua cam kết durability nếu ứng dụng yêu cầu dữ liệu đã commit phải tồn tại sau sự cố.
+WAL increases write volume but provides durability and crash recovery. Turning off or weakening durable logging can lose committed data during power loss or crashes. Therefore, you should not reduce write amplification by skipping durability commitments when applications require committed data to survive failures.
 
-### 7.3. Ghi và compaction trong LSM-tree
+### 7.3. Writes and compaction in LSM-trees
 
-LSM-tree thường ghi dữ liệu mới vào memtable trong RAM, sau đó flush thành các tệp SSTable bất biến. Khi có nhiều SSTable, hệ thống hợp nhất chúng theo các tầng hoặc vùng.
+LSM-trees typically buffer new data in an in-memory memtable and flush it to immutable SSTable files. As SSTables accumulate, the system merges them across levels or tiers.
 
-Một bản ghi có thể được ghi nhiều lần trong các lượt compaction. Cơ chế này giúp gom dữ liệu thành các run có thứ tự, cải thiện ghi tuần tự và kiểm soát kích thước cấu trúc, nhưng làm tăng write amplification.
+A record may be rewritten several times across compaction passes. This keeps data organized into sorted runs, improves sequential writes, and bounds structure size, at the cost of higher write amplification.
 
-### 7.4. Write amplification ở tầng SSD
+### 7.4. Write amplification at the SSD layer
 
-SSD lưu dữ liệu trong NAND flash. Flash thường ghi theo page nhưng xóa theo erase block lớn hơn. Khi một số page trong block bị thay thế, thiết bị có thể phải đọc và sao chép các page còn hiệu lực sang block khác rồi mới xóa block cũ.
+SSDs store data in NAND flash. Flash typically writes in pages but erases in larger erase blocks. When some pages in a block are superseded, the device may have to read and copy valid pages to another block before erasing the old block.
 
-Do đó, số byte NAND thực sự ghi có thể lớn hơn số byte host gửi tới SSD. Cần phân biệt:
+Thus, physical NAND bytes written can exceed the bytes sent by the host to the SSD. Distinguish:
 
-- Write amplification của database engine: byte engine ghi xuống hệ điều hành hoặc block device so với byte logic.
-- Write amplification của thiết bị: byte NAND ghi bên trong SSD so với byte host gửi tới thiết bị.
+- Database engine write amplification: bytes written by the engine to the OS/block device vs. logical bytes.
+- Device write amplification: NAND bytes written inside the SSD vs. host bytes sent to the device.
 
-Nếu đo cùng một workload và ranh giới phù hợp, hai hệ số có thể nhân để ước lượng khuếch đại tổng thể. Không cộng lẫn các bộ đếm ở nhiều tầng nếu chúng đếm trùng cùng một thao tác.
+If measured over the same workload and matching boundaries, the two factors can be multiplied to estimate combined amplification. Do not add counters across layers if they double-count the same operation.
 
-## 8. Space amplification — khuếch đại dung lượng
+## 8. Space amplification
 
-Space amplification so sánh dung lượng vật lý mà hệ thống chiếm dụng với dung lượng dữ liệu logic còn hiệu lực.
-
-\[
-SA = \frac{\text{Dung lượng vật lý được sử dụng}}
-          {\text{Dung lượng dữ liệu logic còn hiệu lực}}
-\]
-
-Nếu dữ liệu logic hiện có là 100 GiB nhưng các tệp dữ liệu, chỉ mục, metadata và vùng lưu trữ tạm chiếm 130 GiB:
+Space amplification compares the physical storage occupied by the system against the volume of valid logical data.
 
 \[
-SA = \frac{130}{100}=1{,}3
+SA = \frac{\text{Physical storage space used}}
+          {\text{Valid logical data size}}
 \]
 
-Hệ thống có space amplification 1,3 lần theo phạm vi đo đã chọn.
+If live logical data is 100 GiB, yet data files, indexes, metadata, and temporary storage occupy 130 GiB:
 
-Trong thực tế, cần xác định rõ dung lượng vật lý có tính những thành phần nào. Một số phép đo chỉ tính dữ liệu của storage engine; phép đo khác có thể bao gồm chỉ mục, WAL, bản sao dự phòng, dữ liệu đã xóa nhưng chưa thu hồi và khoảng trống chưa dùng trong page.
+\[
+SA = \frac{130}{100}=1.3
+\]
 
-### 8.1. Nguồn tạo space amplification
+The system has a space amplification of 1.3x under the chosen measurement scope.
 
-- Page hoặc block còn khoảng trống để dành chỗ cho cập nhật.
-- Chỉ mục và metadata bổ sung.
-- Bản ghi cũ hoặc phiên bản cũ chưa được dọn.
-- SSTable chồng lấn trong các tầng của LSM-tree.
-- Phân mảnh trong tệp hoặc hệ thống tệp.
-- WAL, snapshot, checkpoint hoặc bản sao dữ liệu còn được giữ.
-- Dữ liệu dự phòng hoặc replication.
+In practice, clearly define which components count toward physical space. Some measurements only count storage engine data; others may include indexes, WAL, backups, deleted-but-unreclaimed data, and slack space inside pages.
 
-Replication thường là chi phí dự phòng và tính sẵn sàng ở cấp hệ thống. Có thể đưa nó vào tỷ lệ dung lượng toàn hệ thống, nhưng nên tách khỏi space amplification nội bộ của một storage engine để so sánh công bằng.
+### 8.1. Sources of space amplification
 
-### 8.2. Giảm space amplification
+- Pages or blocks retaining slack space for future updates.
+- Auxiliary indexes and metadata.
+- Unreclaimed old records or versions.
+- Overlapping SSTables across LSM-tree levels.
+- Internal fragmentation in files or filesystems.
+- Retained WALs, snapshots, checkpoints, or data copies.
+- Redundant data or replication.
 
-- Nén dữ liệu và chỉ mục.
-- Xóa hoặc hết hạn dữ liệu theo chính sách retention.
-- Compaction hoặc vacuum để thu hồi phiên bản cũ.
-- Điều chỉnh fill factor hoặc kích thước page phù hợp.
-- Giảm số chỉ mục ít được sử dụng.
-- Loại bỏ snapshot hoặc bản sao hết thời hạn theo chính sách.
+Replication is typically a system-level redundancy and availability cost. It can be included in whole-system capacity ratios, though it should be separated from a storage engine's internal space amplification for fair comparison.
 
-Nén có thể giảm dung lượng và byte I/O, nhưng tốn CPU khi nén/giải nén. Compaction thu hồi dữ liệu cũ nhưng có thể tiêu tốn I/O và làm tăng write amplification trong thời gian thực hiện.
+### 8.2. Reducing space amplification
 
-## 9. Ba loại amplification và sự đánh đổi
+- Compress data and indexes.
+- Delete or expire data under retention policies.
+- Run compaction or vacuum to reclaim obsolete versions.
+- Tune fill factors or choose suitable page sizes.
+- Remove rarely used indexes.
+- Drop expired snapshots or copies according to policy.
 
-Ba đại lượng cần được xem cùng nhau:
+Compression reduces disk space and I/O bytes, at the expense of CPU for compression/decompression. Compaction reclaims old data, though it consumes I/O and increases write amplification while running.
 
-| Đại lượng | Câu hỏi | Nếu quá cao |
+## 9. The three amplifications and their trade-offs
+
+The three quantities should be viewed together:
+
+| Metric | Question | If too high |
 |---|---|---|
-| Read amplification | Cần đọc bao nhiêu dữ liệu để trả lời một yêu cầu? | Truy vấn chậm, nhiều I/O, tốn băng thông và cache |
-| Write amplification | Phải ghi bao nhiêu dữ liệu cho mỗi cập nhật logic? | Tăng độ trễ ghi, băng thông ghi và hao mòn SSD |
-| Space amplification | Cần bao nhiêu dung lượng để giữ dữ liệu logic? | Tốn dung lượng, cache kém hiệu quả, tăng chi phí lưu trữ |
+| Read amplification | How much data must be read to answer a request? | Slow queries, heavy I/O, wasted bandwidth and cache |
+| Write amplification | How much data must be written per logical update? | Higher write latency, write bandwidth use, and SSD wear |
+| Space amplification | How much storage is needed to hold logical data? | Wasted storage, poor cache efficiency, higher storage cost |
 
-Giảm một đại lượng thường có thể làm tăng một hoặc hai đại lượng khác:
+Reducing one metric often increases one or both of the others:
 
-- Giữ thêm bản sao hoặc chỉ mục có thể giảm read amplification nhưng tăng space amplification và write amplification.
-- Ghi dữ liệu theo dạng append-only có thể giảm chi phí ghi ngẫu nhiên, nhưng cần compaction và có thể tăng read/space amplification.
-- Compaction mạnh có thể giảm số run cần đọc và thu hồi dung lượng, nhưng làm tăng lượng ghi.
-- Nén giảm dung lượng và byte truyền, nhưng tăng CPU và đôi khi khiến việc truy cập ngẫu nhiên khó hơn.
-- Page lớn có thể cải thiện quét tuần tự nhưng làm tăng lượng đọc dư cho truy vấn nhỏ.
+- Keeping extra copies or indexes lowers read amplification but raises space and write amplification.
+- Append-only writes cut random write costs, yet require compaction and can raise read/space amplification.
+- Aggressive compaction reduces runs to read and reclaims space, yet increases write volume.
+- Compression reduces space and transferred bytes, yet increases CPU and can complicate random access.
+- Large pages can aid sequential scans yet increase wasted reads on small queries.
 
-Mục tiêu thiết kế không phải làm mọi hệ số bằng 1 trong mọi điều kiện. Mục tiêu là tối ưu tổng chi phí theo workload, yêu cầu độ trễ, độ bền, dung lượng và ngân sách phần cứng.
+The design goal is not to force every factor to 1 under all conditions. The goal is to optimize total cost for the workload, latency targets, durability, capacity, and hardware budget.
 
-## 10. B+ tree và LSM-tree: hai cách đánh đổi điển hình
+## 10. B+ trees and LSM-trees: two classic trade-offs
 
-B+ tree và LSM-tree là hai cấu trúc phổ biến trong hệ quản trị dữ liệu. Chúng tổ chức dữ liệu và xử lý đọc/ghi theo cách khác nhau.
+B+ trees and LSM-trees are two common database structures. They organize data and handle reads/writes differently.
 
-### 10.1. B+ tree
+### 10.1. B+ trees
 
-B+ tree giữ các khóa có thứ tự trong các page. Trang trong (internal page) dẫn đường tìm kiếm; trang lá chứa khóa và con trỏ hoặc dữ liệu. Các trang lá thường được liên kết để hỗ trợ range scan.
+B+ trees keep sorted keys in pages. Internal pages guide searches; leaf pages contain keys and pointers or data. Leaf pages are usually linked to support range scans.
 
 ~~~mermaid
 flowchart TD
@@ -315,25 +315,25 @@ flowchart TD
     B --> L3
 ~~~
 
-Với cây cân bằng, truy vấn theo khóa cần đi qua một số mức page, thường tăng theo logarit số page. Buffer pool có thể giữ các trang gốc và trang trong thường xuyên dùng, nên số lần đọc thiết bị cho truy vấn nóng có thể thấp.
+With a balanced tree, key lookups traverse a number of page levels typically growing logarithmically with page count. The buffer pool can hold frequently accessed root and internal pages, keeping device reads low for hot queries.
 
-Cập nhật tại chỗ (in-place update) có thể ghi lại page chứa bản ghi. Khi page đầy, B+ tree có thể cần split và cập nhật các page liên quan. WAL thường được dùng để phục hồi thay đổi.
+In-place updates rewrite the page containing the record. When a page fills up, the B+ tree may split and update related pages. WAL is typically used to recover changes.
 
-Đặc điểm điển hình:
+Typical traits:
 
-- Đọc theo khóa và range scan có cấu trúc rõ.
-- Có thể tận dụng cache cho các trang trên đường đi.
-- Cập nhật có thể tạo ghi ngẫu nhiên và page split.
-- Chỉ mục phụ làm tăng dung lượng và chi phí duy trì khi ghi.
+- Clear structure for key lookups and range scans.
+- Can cache upper-path pages effectively.
+- Updates can cause random writes and page splits.
+- Secondary indexes increase space usage and write maintenance cost.
 
-### 10.2. LSM-tree
+### 10.2. LSM-trees
 
-LSM-tree gom các thay đổi trong bộ nhớ rồi ghi thành các tệp SSTable bất biến, thường được sắp xếp theo khóa. Các tệp được tổ chức thành nhiều mức hoặc tầng và được hợp nhất bằng compaction.
+LSM-trees accumulate changes in memory and flush them as immutable SSTable files, typically sorted by key. Files are organized into levels or tiers and merged via compaction.
 
 ~~~mermaid
 flowchart TD
     W["Write request"]
-    M["Memtable trong RAM"]
+    M["Memtable in RAM"]
     L0["SSTable / Level 0"]
     L1["Level 1"]
     L2["Level 2"]
@@ -342,230 +342,229 @@ flowchart TD
     L1 -->|"compaction"| L2
 ~~~
 
-Ghi vào memtable nhanh và flush thành tệp tuần tự giúp tránh nhiều lần ghi ngẫu nhiên nhỏ. Tuy nhiên, một khóa có thể tồn tại trong nhiều run cho đến khi compaction hợp nhất chúng. Truy vấn có thể phải kiểm tra nhiều nơi, tạo read amplification.
+Fast writes to the memtable and sequential flushes avoid many small random writes. However, a key can exist across multiple runs until compaction merges them. Queries may need to check multiple places, creating read amplification.
 
-Bloom filter có thể giúp xác định một SSTable chắc chắn không chứa khóa cần tìm, từ đó tránh một số lần đọc không cần thiết. Bloom filter có thể trả lời “có thể có” dù khóa không tồn tại (false positive), nhưng không được trả lời “không có” nếu khóa thực sự tồn tại (không có false negative trong điều kiện hoạt động đúng). Nhờ vậy, nó giảm các lần mở SSTable không chứa khóa; khi filter báo “có thể có”, engine vẫn phải kiểm tra dữ liệu thật.
+Bloom filters help determine when an SSTable definitely does not contain a target key, avoiding unnecessary reads. A Bloom filter can return "possibly present" when the key is absent (false positive), but must never return "not present" if the key actually exists (no false negatives under proper operation). Thus, it cuts down opening SSTables that lack the key; when the filter reports "possibly present," the engine still checks the actual data.
 
-### 10.3. So sánh tổng quát
+### 10.3. General comparison
 
-| Khía cạnh | B+ tree | LSM-tree |
+| Aspect | B+ tree | LSM-tree |
 |---|---|---|
-| Ghi | Cập nhật page, WAL, có thể split | Ghi vào memtable, flush và compaction |
-| Đọc điểm | Đi theo đường page của cây | Có thể kiểm tra nhiều run/level |
-| Range scan | Tốt khi leaf page có thứ tự | Tốt khi merge các run theo khóa, chi phí phụ thuộc số run |
-| Read amplification | Thường ổn định theo chiều cao cây và cache | Có thể tăng theo số run/level |
-| Write amplification | Page rewrite, index maintenance, WAL | Compaction có thể ghi lại dữ liệu nhiều lần |
-| Space amplification | Khoảng trống page, chỉ mục, fragmentation | Phiên bản cũ và các run chờ compaction |
-| Workload thường phù hợp | Đọc theo khóa, cập nhật và truy vấn hỗn hợp | Ghi nhiều, dữ liệu đến liên tục, chấp nhận compaction |
+| Writes | Page updates, WAL, possible splits | Memtable writes, flushes, and compaction |
+| Point reads | Follow tree page path | May inspect multiple runs/levels |
+| Range scans | Strong with ordered leaf pages | Good when merging sorted runs, cost depends on run count |
+| Read amplification | Typically stable with tree height and cache | Can grow with run/level count |
+| Write amplification | Page rewrites, index maintenance, WAL | Compaction may rewrite data multiple times |
+| Space amplification | Page slack, indexes, fragmentation | Old versions and runs awaiting compaction |
+| Typical workload fit | Key lookups, updates, and mixed queries | Write-heavy, continuous ingest, tolerant of compaction |
 
-Đây là so sánh khái quát. Kết quả thực tế phụ thuộc implementation, kích thước dữ liệu, cấu hình cache, mức compaction, độ rộng bản ghi và tỷ lệ đọc/ghi.
+This is a general comparison. Actual results depend on implementation, dataset size, cache sizing, compaction level, record width, and read/write ratio.
 
-## 11. Compaction: giảm đọc và dung lượng bằng cách ghi thêm
+## 11. Compaction: trading extra writes for fewer reads and less space
 
-Compaction là quá trình hợp nhất hoặc sắp xếp lại các vùng dữ liệu. Trong LSM-tree, compaction thường đọc các SSTable đầu vào, loại bỏ phiên bản đã lỗi thời theo quy tắc MVCC/retention và ghi ra SSTable mới.
+Compaction is the process of merging or reorganizing data regions. In an LSM-tree, compaction typically reads input SSTables, discards obsolete versions per MVCC/retention rules, and writes new SSTables.
 
-Compaction có thể:
+Compaction can:
 
-- Giảm số run mà truy vấn phải kiểm tra, giảm read amplification.
-- Loại bỏ bản ghi cũ hoặc tombstone đã đủ điều kiện thu hồi.
-- Giảm space amplification.
-- Tạo các tệp có thứ tự và vùng khóa rõ ràng hơn.
+- Reduce the number of runs queries must inspect, lowering read amplification.
+- Remove old records or eligible tombstones.
+- Lower space amplification.
+- Produce cleaner, key-ordered files and ranges.
 
-Nhưng compaction cũng cần đọc và ghi một lượng dữ liệu lớn. Nếu chạy đồng thời với workload ứng dụng, nó có thể tranh chấp băng thông, tăng queue depth và làm tăng tail latency.
+However, compaction also reads and writes large amounts of data. When running concurrently with application workloads, it can contend for bandwidth, raise queue depth, and increase tail latency.
 
-### 11.1. Leveled và tiered compaction
+### 11.1. Leveled and tiered compaction
 
-Hai chiến lược phổ biến có xu hướng đánh đổi khác nhau:
+Two common strategies tend toward different trade-offs:
 
-- **Leveled compaction:** các tầng thường được tổ chức sao cho phạm vi khóa ở một tầng ít chồng lấn hơn. Truy vấn điểm có thể cần kiểm tra ít tệp hơn, nhưng dữ liệu có thể bị ghi lại qua nhiều lượt hợp nhất.
-- **Tiered compaction:** giữ nhiều run ở cùng tầng và hợp nhất ít thường xuyên hơn. Nó có thể giảm lượng ghi do compaction, nhưng truy vấn có thể phải kiểm tra nhiều run hơn và cần thêm dung lượng tạm.
+- **Leveled compaction:** levels are generally organized so key ranges within a level overlap minimally. Point queries may check fewer files, but data may be rewritten across multiple merge passes.
+- **Tiered compaction:** retains multiple runs per tier and merges less frequently. It can reduce compaction write volume, though queries may check more runs and need more temporary space.
 
-| Chiến lược | Xu hướng read amplification | Xu hướng write amplification | Xu hướng space amplification |
+| Strategy | Read amplification trend | Write amplification trend | Space amplification trend |
 |---|---|---|---|
-| Leveled | Thấp hơn | Cao hơn | Thường thấp hơn sau compaction |
-| Tiered | Cao hơn do nhiều run | Thấp hơn | Có thể cao hơn trong thời gian giữ nhiều run |
+| Leveled | Lower | Higher | Usually lower after compaction |
+| Tiered | Higher due to multiple runs | Lower | Can be higher while retaining multiple runs |
 
-Đây là xu hướng, không phải bảo đảm tuyệt đối cho mọi implementation. Các hệ thống có nhiều biến thể và chính sách compaction khác nhau.
+These are tendencies, not absolute guarantees across all implementations. Systems offer many variants and compaction policies.
 
-### 11.2. Khi compaction không theo kịp
+### 11.2. When compaction falls behind
 
-Nếu tốc độ ghi mới vượt khả năng compaction trong thời gian dài, số run và dữ liệu chờ hợp nhất có thể tăng. Hệ thống có thể:
+If new write rates exceed compaction capacity for extended periods, the number of runs and pending merge data can grow. The system may:
 
-- Tốn thêm dung lượng tạm.
-- Phải kiểm tra nhiều SSTable hơn khi đọc.
-- Tăng read amplification.
-- Đạt ngưỡng write stall hoặc hạn chế ghi để bảo vệ hệ thống.
-- Tăng độ trễ do compaction tranh chấp tài nguyên.
+- Consume additional temporary storage space.
+- Have to check more SSTables during reads.
+- Experience rising read amplification.
+- Hit write stalls or write throttling to protect the system.
+- Suffer higher latency due to resource contention from compaction.
 
-Do đó, cần theo dõi tốc độ tạo dữ liệu mới so với tốc độ compaction, không chỉ theo dõi dung lượng cuối cùng.
+Therefore, monitor incoming data creation rate against compaction rate, not just final disk usage.
 
-## 12. Cache và locality giúp giảm I/O vật lý
+## 12. Caches and locality reduce physical I/O
 
-Cache lưu bản sao dữ liệu ở tầng nhanh hơn. Khi truy vấn cần dữ liệu đã có trong cache, hệ thống tránh được I/O ở tầng thấp hơn.
+Caches store copies of data in faster tiers. When a query needs data already cached, the system avoids lower-layer I/O.
 
-Một số tầng cache thường gặp:
+Common cache layers:
 
-- CPU cache: giữ cache line gần lõi CPU.
-- Page cache của hệ điều hành: giữ các page của file trong RAM.
-- Buffer pool của cơ sở dữ liệu: giữ page dữ liệu và chỉ mục.
-- Cache ứng dụng: giữ kết quả hoặc đối tượng thường được truy cập.
+- CPU cache: keeps cache lines close to CPU cores.
+- OS page cache: keeps file pages in RAM.
+- Database buffer pool: keeps data and index pages.
+- Application cache: keeps frequently accessed results or objects.
 
-Cache hiệu quả khi workload có temporal hoặc spatial locality. Nếu tập dữ liệu nóng vừa với cache, tỷ lệ cache hit có thể cao. Nếu tập dữ liệu truy cập ngẫu nhiên lớn hơn cache, cache miss tăng và hệ thống phải đọc từ storage thường xuyên hơn.
+Caching works well when workloads exhibit temporal or spatial locality. If the hot working set fits in cache, hit ratios can be high. If random access spans more than the cache size, misses rise and the system must read from storage more often.
 
-### 12.1. Cache không xóa read amplification ở mọi tầng
+### 12.1. Caches do not eliminate read amplification at all layers
 
-Một truy vấn có thể có read amplification cao trong storage engine nhưng không tạo nhiều I/O vật lý vì phần lớn dữ liệu đã nằm trong RAM. Ngược lại, cache miss có thể khiến các lần đọc nội bộ trở thành I/O thiết bị.
+A query can have high read amplification inside the storage engine without generating much physical I/O if most data is already in RAM. Conversely, cache misses can turn internal reads into physical device I/Os.
 
-Vì vậy, cần phân biệt:
+Therefore, distinguish:
 
-- Logical read amplification ở tầng engine.
-- Cache hit/miss ở buffer pool hoặc page cache.
-- Physical bytes và IOPS thực sự phát tới thiết bị.
+- Logical read amplification at the engine layer.
+- Cache hits/misses in the buffer pool or page cache.
+- Physical bytes and IOPS actually issued to the device.
 
-Không thể kết luận cấu trúc dữ liệu có read amplification thấp chỉ từ việc ổ đĩa ít đọc trong một bài benchmark có cache nóng.
+You cannot conclude a data structure has low read amplification simply because disk reads are low in a warm-cache benchmark.
 
-### 12.2. Tổ chức dữ liệu để tận dụng locality
+### 12.2. Organizing data to leverage locality
 
-- Sắp xếp dữ liệu theo khóa thường dùng cho range scan.
-- Đặt các trường thường được đọc cùng nhau gần nhau.
-- Dùng partitioning để giới hạn vùng dữ liệu cần quét.
-- Tránh truy cập ngẫu nhiên quá nhiều khi có thể gom thành batch.
-- Chọn kích thước page và batch phù hợp.
-- Dùng cache theo working set thực tế, có chính sách loại bỏ phù hợp.
+- Sort data by keys frequently used in range scans.
+- Place fields often read together close to one another.
+- Use partitioning to limit the data region scanned.
+- Avoid excessive random accesses when batching is possible.
+- Choose appropriate page and batch sizes.
+- Size caches to the actual working set with suitable eviction policies.
 
-Row store thường thuận tiện khi truy vấn lấy nhiều cột của một số ít bản ghi. Column store có thể giảm lượng byte đọc khi phân tích chỉ cần một vài cột trên nhiều bản ghi. Tuy nhiên, bố trí theo cột có thể làm thao tác cập nhật một bản ghi phức tạp hơn hoặc cần tổ chức thêm dữ liệu; lựa chọn phụ thuộc workload.
+Row stores are typically convenient when queries fetch many columns of a few records. Column stores can reduce bytes read when analytics only need a few columns across many records. However, columnar layouts can make single-record updates more complex or require extra structures; the choice depends on the workload.
 
-## 13. Chỉ mục: giảm đọc nhưng làm tăng chi phí ghi và dung lượng
+## 13. Indexes: cutting reads at the expense of writes and space
 
-Chỉ mục là cấu trúc phụ giúp tìm dữ liệu mà không cần quét toàn bộ bảng. Một truy vấn lọc theo cột có chỉ mục phù hợp có thể đọc một số ít page thay vì hàng nghìn page.
+An index is an auxiliary structure that helps find data without scanning the whole table. A query filtering on an appropriately indexed column might read a handful of pages rather than thousands.
 
-Tuy nhiên, mỗi chỉ mục có chi phí:
+However, every index has costs:
 
-- Dung lượng để lưu khóa và con trỏ hoặc dữ liệu kèm theo.
-- I/O để tạo và cập nhật chỉ mục.
-- Bộ nhớ cache để giữ các page chỉ mục nóng.
-- Chi phí duy trì khi thêm, xóa hoặc sửa bản ghi.
+- Storage space for keys and pointers or included data.
+- I/O to build and update the index.
+- Cache memory to keep hot index pages resident.
+- Maintenance overhead on inserts, deletes, and updates.
 
-Một chỉ mục phụ có thể giảm read amplification của truy vấn đọc nhưng tăng write amplification của workload cập nhật và space amplification của toàn cơ sở dữ liệu.
+A secondary index can cut read amplification for read queries while increasing write amplification for update workloads and space amplification for the overall database.
 
-### 13.1. Covering index
+### 13.1. Covering indexes
 
-Covering index chứa đủ các trường mà một truy vấn cần trả về. Khi đó, engine có thể lấy kết quả ngay từ chỉ mục mà không phải đọc page của bảng chính.
+A covering index contains all fields a query needs to return. The engine can then satisfy the query directly from the index without reading primary table pages.
 
-Ví dụ, truy vấn cần mã khách hàng và trạng thái đơn hàng có thể được phục vụ từ chỉ mục gồm hai trường đó. Đổi lại, chỉ mục lớn hơn và cần cập nhật khi các trường liên quan thay đổi.
+For example, a query needing customer ID and order status can be served from an index containing both fields. In return, the index is larger and must be updated whenever those fields change.
 
-### 13.2. Chọn chỉ mục theo workload
+### 13.2. Choosing indexes by workload
 
-Không nên tạo chỉ mục chỉ vì một cột thỉnh thoảng xuất hiện trong điều kiện lọc. Hãy xem tần suất truy vấn, độ chọn lọc, kích thước dữ liệu, chi phí cập nhật và khả năng dùng chung một chỉ mục cho nhiều truy vấn.
+Do not create an index merely because a column occasionally appears in a filter condition. Consider query frequency, selectivity, data size, update cost, and whether one index can serve multiple queries.
 
-Một chỉ mục ít được dùng có thể làm tăng dung lượng, cache pressure và write amplification mà không đem lại lợi ích đáng kể.
+A rarely used index can increase disk usage, cache pressure, and write amplification without delivering meaningful benefit.
 
-## 14. Ví dụ định lượng về ba loại amplification
+## 14. Quantitative example of the three amplifications
 
-Giả sử một dịch vụ xử lý một đợt cập nhật dữ liệu:
+Suppose a service processes a batch of data updates:
 
-- Ứng dụng thay đổi 10 MiB dữ liệu logic.
-- Storage engine phát 40 MiB ghi xuống block device.
-- SSD báo 60 MiB dữ liệu NAND được ghi bên trong.
-- Dữ liệu logic còn hiệu lực chiếm 100 GiB.
-- Các page, chỉ mục, metadata và dữ liệu chờ thu hồi đang chiếm 130 GiB.
+- The application updates 10 MiB of logical data.
+- The storage engine issues 40 MiB of writes to the block device.
+- The SSD reports 60 MiB of NAND writes internally.
+- Valid logical data occupies 100 GiB.
+- Pages, indexes, metadata, and data awaiting reclamation occupy 130 GiB.
 
-Ta có:
+We have:
 
 \[
 WA_{\text{engine}} = \frac{40}{10}=4
 \]
 
 \[
-WA_{\text{device}} = \frac{60}{40}=1{,}5
+WA_{\text{device}} = \frac{60}{40}=1.5
 \]
 
-Nếu hai phép đo cùng workload, cùng khoảng thời gian và ranh giới khớp nhau, hệ số ghi tổng hợp xấp xỉ:
+If both measurements cover the same workload, time window, and aligned boundaries, the combined write factor is approximately:
 
 \[
-WA_{\text{total}} = 4 \times 1{,}5 = 6
+WA_{\text{total}} = 4 \times 1.5 = 6
 \]
 
-Tức 10 MiB cập nhật logic dẫn đến khoảng 60 MiB ghi NAND.
+Meaning 10 MiB of logical updates results in roughly 60 MiB of NAND writes.
 
-Space amplification là:
+Space amplification is:
 
 \[
-SA = \frac{130}{100}=1{,}3
+SA = \frac{130}{100}=1.3
 \]
 
-Nếu một truy vấn yêu cầu 2 KiB nhưng storage engine đọc 64 KiB page từ tầng được đo, read amplification theo byte là:
+If a query requests 2 KiB, yet the storage engine reads 64 KiB of pages from the measured layer, byte read amplification is:
 
 \[
 RA = \frac{64}{2}=32
 \]
 
-Các con số trên minh họa cách tính, không phải giá trị mặc định của một loại database hay SSD. Khi đo thực tế, phải thống nhất đơn vị, tầng đo, thời gian quan sát và cách tính dữ liệu logic.
+These numbers illustrate the calculation rather than default values for any specific database or SSD. In real measurements, keep units, measured layers, observation windows, and logical data definitions consistent.
 
-## 15. Đánh giá theo loại workload
+## 15. Evaluating by workload type
 
-Một hệ thống có thể tối ưu khác nhau tùy ứng dụng đọc nhiều, ghi nhiều hay phân tích theo lô.
+A system can optimize differently depending on whether an application is read-heavy, write-heavy, or batch-analytical.
 
-| Workload | Mục tiêu thường ưu tiên | Hướng thiết kế có thể cân nhắc |
+| Workload | Typically prioritized goal | Design directions to consider |
 |---|---|---|
-| Đọc điểm nhiều, ít cập nhật | Read amplification và latency thấp | Chỉ mục phù hợp, cache, Bloom filter, bố trí dữ liệu theo khóa |
-| Ghi liên tục, đọc theo khóa vừa phải | Write amplification và throughput ghi | Append/LSM, batch, group commit, compaction có kiểm soát |
-| Quét phân tích khối lượng lớn | Throughput và sequential locality | Column store, partition pruning, scan theo block lớn |
-| Dữ liệu nhỏ, truy cập lặp lại | Cache hit cao | Giữ working set trong RAM, giảm round trip |
-| Dữ liệu lớn, ngân sách lưu trữ chặt | Space amplification thấp | Compression, retention, vacuum/compaction, rà soát chỉ mục |
-| Giao dịch cần durability cao | Độ bền và latency commit ổn định | WAL, fsync phù hợp, group commit, thiết bị có bảo vệ mất điện nếu yêu cầu |
+| Heavy point reads, few updates | Low read amplification and latency | Suitable indexes, caching, Bloom filters, key-ordered layout |
+| Continuous writes, moderate key reads | Write amplification and write throughput | Append/LSM, batching, group commit, controlled compaction |
+| Large analytical scans | Throughput and sequential locality | Column stores, partition pruning, large-block scans |
+| Small dataset, repeated access | High cache hit rate | Keep working set in RAM, minimize round trips |
+| Large dataset, tight storage budget | Low space amplification | Compression, retention, vacuum/compaction, index audit |
+| Transactions needing high durability | Durability and predictable commit latency | WAL, proper fsync, group commit, power-loss-protected devices if required |
 
-Một lựa chọn có thể phù hợp với workload này nhưng không phù hợp workload khác. Ví dụ, append-only và compaction phù hợp với luồng ghi lớn nhưng có thể không lý tưởng cho truy vấn điểm có yêu cầu độ trễ rất thấp nếu có quá nhiều run.
+A choice suited to one workload may fit poorly for another. For example, append-only writes and compaction suit heavy write streams but may not be ideal for very low-latency point queries if too many runs accumulate.
 
-## 16. Cách đo và chẩn đoán
+## 16. How to measure and diagnose
 
-Để chẩn đoán amplification, trước tiên phải xác định ranh giới đo. So sánh số byte ứng dụng yêu cầu với byte engine đọc là một phép đo; so sánh byte engine ghi với byte host gửi tới SSD là phép đo khác.
+To diagnose amplification, first define measurement boundaries. Comparing application-requested bytes with engine bytes read is one measurement; comparing engine bytes written with host bytes sent to the SSD is another.
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Mô tả workload:** tỷ lệ đọc/ghi, kích thước bản ghi, kích thước truy vấn, số thao tác mỗi giây và mức độ ngẫu nhiên.
-2. **Xác định working set:** tổng dữ liệu thường xuyên được truy cập và dung lượng cache có thể dành cho nó.
-3. **Đo ở nhiều tầng:** byte logic, page engine đọc/ghi, cache hit/miss, block I/O và bộ đếm thiết bị nếu có.
-4. **Theo dõi độ trễ phân vị:** p50, p95, p99 của truy vấn và I/O; quan sát queue depth và thời gian chờ.
-5. **Đo amplification:** dùng cùng đơn vị và cùng khoảng thời gian để tính RA, WA và SA.
-6. **Tìm nguồn gây khuếch đại:** quét bảng, chỉ mục dư thừa, page split, compaction backlog, dữ liệu cũ hoặc fragmentation.
-7. **Thay đổi từng yếu tố:** cấu hình cache, chỉ mục, batch, page, compaction hoặc compression.
-8. **Chạy lại workload đại diện:** so sánh throughput, latency, dung lượng, CPU và amplification trước/sau.
+1. **Characterize the workload:** read/write ratio, record size, query size, ops/sec, and randomness.
+2. **Determine the working set:** total frequently accessed data and cache memory available for it.
+3. **Measure across layers:** logical bytes, engine page reads/writes, cache hits/misses, block I/O, and device counters if available.
+4. **Track latency percentiles:** p50, p95, p99 of queries and I/O; observe queue depth and wait times.
+5. **Compute amplification:** use consistent units and windows to compute RA, WA, and SA.
+6. **Locate amplification sources:** table scans, redundant indexes, page splits, compaction backlogs, stale data, or fragmentation.
+7. **Change one variable at a time:** cache config, indexes, batching, pages, compaction, or compression.
+8. **Re-run representative workload:** compare throughput, latency, space, CPU, and amplification before and after.
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Logical reads và physical reads.
-- Buffer pool hit ratio và page cache hit ratio.
-- Bytes read/written, IOPS và throughput thiết bị.
-- Queue depth, await time và utilization.
-- Số SSTable/run, compaction bytes và write stall nếu dùng LSM.
-- WAL bytes, checkpoint và page flush nếu dùng B+ tree hoặc engine dựa trên page.
-- Dung lượng dữ liệu sống, chỉ mục, tệp tạm và dữ liệu chờ thu hồi.
-- CPU dùng cho compression, decompression và checksum.
+- Logical reads and physical reads.
+- Buffer pool hit ratio and page cache hit ratio.
+- Bytes read/written, device IOPS, and throughput.
+- Queue depth, await time, and utilization.
+- SSTable/run counts, compaction bytes, and write stalls if using LSM.
+- WAL bytes, checkpoints, and page flushes if using B+ trees or page-based engines.
+- Live data size, indexes, temporary files, and data awaiting reclamation.
+- CPU used for compression, decompression, and checksums.
 
-Hit ratio cao không tự động có nghĩa hệ thống tốt: cache có thể lớn nhưng dữ liệu nóng vẫn không vừa, hoặc truy vấn có thể đọc quá nhiều page dù tất cả đều nằm trong RAM. Cần kết hợp tỷ lệ hit với latency, số byte đọc và thời gian CPU.
+A high hit ratio alone does not guarantee a healthy system: the cache might be large yet hot data still doesn't fit, or queries might scan too many pages even if all reside in RAM. Combine hit rates with latency, bytes read, and CPU time.
 
-## 17. Các lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-- **Chỉ đo throughput:** bỏ qua tail latency và thời gian chờ hàng đợi.
-- **Chỉ nhìn byte ứng dụng:** không đo lượng dữ liệu engine hoặc thiết bị thực sự đọc/ghi.
-- **Đánh giá cache bằng một lần chạy nóng:** bỏ qua cold start và workload thực tế.
-- **Tạo quá nhiều chỉ mục:** cải thiện một số truy vấn nhưng làm tăng dung lượng và chi phí cập nhật.
-- **Compaction quá chậm:** số run và dữ liệu cũ tích tụ, làm tăng đọc và dung lượng.
-- **Compaction quá mạnh:** tranh chấp I/O với workload chính, tăng write amplification và p99 latency.
-- **Chọn page quá lớn hoặc quá nhỏ:** không phù hợp kích thước bản ghi và kiểu truy cập.
-- **Giảm ghi bằng cách bỏ durability:** có thể vi phạm cam kết dữ liệu đã xác nhận.
-- **So sánh số liệu khác tầng:** dễ cộng trùng WAL, page write và NAND write hoặc so sánh các khoảng thời gian khác nhau.
+- **Measuring throughput only:** ignoring tail latency and queue wait times.
+- **Looking only at application bytes:** failing to measure what the engine or device actually reads/writes.
+- **Evaluating caches on a single warm run:** ignoring cold starts and realistic workloads.
+- **Creating too many indexes:** speeding up a few queries while inflating storage and update overhead.
+- **Compaction too slow:** runs and old data accumulate, raising read costs and space usage.
+- **Compaction too aggressive:** competing for I/O with the main workload, raising write amplification and p99 latency.
+- **Choosing pages too large or too small:** mismatching record sizes and access patterns.
+- **Cutting writes by dropping durability:** risking committed data guarantees.
+- **Comparing metrics across mismatched layers:** accidentally double-counting WAL, page writes, and NAND writes, or comparing different time windows.
 
-## 18. Ghi nhớ
+## 18. Key takeaways
 
-- Chi phí I/O phụ thuộc số thao tác, kích thước dữ liệu, độ trễ, throughput, hàng đợi và kiểu truy cập.
-- Temporal locality và spatial locality giúp cache và cơ chế đọc theo block giảm I/O ở tầng chậm.
-- Read amplification là lượng đọc ở tầng đo so với dữ liệu logic được yêu cầu.
-- Write amplification là lượng ghi ở tầng đo so với dữ liệu logic thay đổi.
-- Space amplification là dung lượng vật lý sử dụng so với dữ liệu logic còn hiệu lực.
-- B+ tree thường có đường đọc theo page rõ ràng nhưng cập nhật có thể ghi page ngẫu nhiên; LSM-tree gom ghi tuần tự nhưng cần compaction và có thể tăng read amplification.
-- Compaction có thể giảm số run và thu hồi dung lượng nhưng tiêu tốn I/O và làm tăng ghi.
-- Chỉ mục và cache có thể giảm đọc nhưng tăng dung lượng hoặc chi phí duy trì.
-- Phải đo đúng tầng và đúng workload; không có một cấu trúc lưu trữ tốt nhất cho mọi hệ thống.
-
+- I/O cost depends on operation count, data size, latency, throughput, queueing, and access patterns.
+- Temporal locality and spatial locality allow caches and block reads to reduce slower-tier I/O.
+- Read amplification is the reads at a measured layer relative to requested logical data.
+- Write amplification is the writes at a measured layer relative to modified logical data.
+- Space amplification is the physical space consumed relative to valid logical data.
+- B+ trees generally provide clear page-based read paths but updates can cause random page writes; LSM-trees batch sequential writes but require compaction and can increase read amplification.
+- Compaction reduces run counts and reclaims space, but consumes I/O and increases write volume.
+- Indexes and caches reduce reads at the expense of storage space or maintenance overhead.
+- Measure at the right layers and on realistic workloads; there is no single best storage structure for all systems.

@@ -1,34 +1,34 @@
-# Chi phí phối hợp nhóm và xử lý sự cố
+# Team Coordination and Incident Response Costs
 
-Microservices thường được lựa chọn để các nhóm có thể phát triển, triển khai và mở rộng những năng lực nghiệp vụ độc lập. Nhưng khi một hệ thống được chia thành nhiều service, số lượng ranh giới kỹ thuật và ranh giới tổ chức cũng tăng lên: một hành trình người dùng có thể đi qua nhiều nhóm, nhiều API, nhiều database, nhiều queue và nhiều lịch phát hành. Một thay đổi nhỏ có thể cần thống nhất contract, điều phối rollout, theo dõi compatibility và xử lý lỗi xuyên nhiều thành phần. Khi production gặp sự cố, thời gian tìm đúng người, ghép dữ kiện và thống nhất hành động đôi khi dài hơn thời gian sửa code.
+Microservices are often chosen so teams can develop, deploy, and scale business capabilities independently. Yet when a system is split into many services, the number of technical and organizational boundaries grows too: a single user journey can cross multiple teams, APIs, databases, queues, and release schedules. A small change may require agreeing on contracts, coordinating rollouts, tracking compatibility, and handling failures across many components. When production breaks, the time spent finding the right person, piecing together facts, and agreeing on an action can exceed the time spent fixing code.
 
-Đó là **chi phí phối hợp** (coordination cost). Chi phí này không chỉ là số cuộc họp hay tin nhắn. Nó bao gồm thời gian chờ quyết định, công sức đồng bộ thay đổi, số lần bàn giao, chi phí giữ tương thích giữa các phiên bản, thời gian xác định owner trong incident và rủi ro do nhiều nhóm hiểu khác nhau về cùng một hành vi. Nếu chi phí phối hợp tăng nhanh hơn lợi ích của việc tách service, tổ chức có thể sở hữu một hệ thống “micro” về mặt repository nhưng “macro” về mặt quy trình: mọi việc đều cần nhiều nhóm cùng triển khai và mọi incident đều cần một cuộc họp lớn.
+That is **coordination cost**. This cost is not just meeting counts or chat messages. It includes time waiting for decisions, effort spent synchronizing changes, handoff counts, the cost of maintaining cross-version compatibility, time spent identifying owners during incidents, and the risk of different teams holding conflicting mental models of the same behavior. If coordination costs grow faster than the benefits of splitting services, an organization can end up "micro" in repositories yet "macro" in process: every task requires multiple teams deploying together and every incident triggers an all-hands call.
 
-Bài này phân tích chi phí phối hợp và cách tổ chức xử lý sự cố trong kiến trúc microservices. Trọng tâm là thiết kế ranh giới hợp tác, giảm phụ thuộc không cần thiết, phản ứng nhanh khi lỗi xuyên nhóm và đo lường hiệu quả của cả hệ thống kỹ thuật lẫn hệ thống làm việc.
+This lesson analyzes coordination costs and incident response organization in microservices architectures. It focuses on designing collaboration boundaries, eliminating unnecessary dependencies, responding rapidly when failures span teams, and measuring the effectiveness of both the technical system and the human operating system.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích các nguồn tạo coordination cost khi chia hệ thống thành nhiều service và nhiều team.
-- Phân biệt phối hợp cần thiết để bảo vệ contract với bàn giao thủ công có thể tự động hóa.
-- Ước lượng chi phí giao tiếp, đồng bộ release, dependency và incident response.
-- Nhận biết khi nào microservice đang tạo coupling qua API, database, schema, lịch phát hành hoặc quyền vận hành.
-- Thiết kế team ownership, service catalog, contract testing, versioning và golden path để giảm thời gian chờ.
-- Tổ chức incident response xuyên nhóm với incident commander, service owner, technical lead, communications và scribe.
-- Xây dựng severity, escalation, communication channel, runbook và quy tắc quyết định trong tình huống chưa đủ thông tin.
-- Phân biệt thời gian phát hiện, chẩn đoán, giảm thiệt hại, phục hồi và giải quyết triệt để.
-- Viết postmortem không đổ lỗi, chuyển bài học thành hành động có owner và đo kết quả.
-- Quyết định khi nào nên giữ modular monolith, hợp nhất service hoặc tách thêm ranh giới.
+- Explain the sources of coordination cost when splitting a system across many services and teams.
+- Distinguish essential coordination that protects contracts from manual handoffs that can be automated.
+- Estimate communication, release-synchronization, dependency, and incident-response costs.
+- Recognize when microservices create coupling through APIs, databases, schemas, release schedules, or operational permissions.
+- Design team ownership, service catalogs, contract testing, versioning, and golden paths to cut wait time.
+- Organize cross-team incident response with an incident commander, service owners, technical lead, communications lead, and scribe.
+- Establish severity levels, escalation paths, communication channels, runbooks, and decision rules under incomplete information.
+- Distinguish time to detect, diagnose, mitigate, recover, and fully resolve.
+- Write blameless postmortems, turn lessons into owned action items, and measure results.
+- Decide when to keep a modular monolith, merge services, or split further boundaries.
 
-## 2. Coordination cost là gì?
+## 2. What is coordination cost?
 
-**Coordination cost** là tổng chi phí để nhiều cá nhân/nhóm đồng bộ hành động nhằm tạo ra một kết quả chung. Nó gồm thời gian giao tiếp, thời gian chờ, công sức chuyển ngữ cảnh, xử lý phụ thuộc, xác minh compatibility, điều phối phát hành và khôi phục khi lỗi.
+**Coordination cost** is the total cost required for multiple individuals or teams to synchronize actions toward a shared outcome. It covers communication time, wait time, context switching, dependency management, compatibility verification, release orchestration, and failure recovery.
 
-Một feature Checkout có thể đòi hỏi:
+A Checkout feature might require:
 
 ~~~text
-Product yêu cầu thêm phương thức giao hàng
+Product requests adding a delivery method
              |
              v
 Checkout Team -----> Order Team
@@ -43,104 +43,104 @@ Platform Team       Notification Team
 Security / Data / Observability
 ~~~
 
-Không phải mọi nhóm trong sơ đồ đều cần tham gia mỗi thay đổi. Nhưng nếu contract chưa rõ, shared database bị ghi xuyên service hoặc pipeline cần thao tác thủ công, số nhóm phải tham gia sẽ tăng.
+Not every team in this diagram needs to participate in every change. However, when contracts are unclear, shared databases are written across services, or pipelines demand manual steps, the number of teams involved climbs.
 
-### 2.1. Những thành phần của chi phí
+### 2.1. Cost components
 
-| Thành phần | Biểu hiện | Ví dụ |
+| Component | Manifestation | Example |
 |---|---|---|
-| Discovery cost | Thời gian tìm người và thông tin đúng | Không biết ai sở hữu topic OrderCreated |
-| Decision cost | Chờ thống nhất phương án | Hai nhóm tranh luận ai đổi schema trước |
-| Handoff cost | Chuyển việc và giải thích lại ngữ cảnh | Dev chuyển ticket cho Ops để deploy |
-| Synchronization cost | Phải căn lịch thay đổi | API producer và consumer phải release cùng lúc |
-| Compatibility cost | Giữ nhiều phiên bản hoạt động | Consumer cũ chưa đọc được event mới |
-| Incident coordination cost | Ghép dữ kiện và điều phối nhiều responder | Payment, Order và Broker cùng điều tra |
-| Cognitive switching cost | Chuyển giữa nhiều domain/tool | Một engineer trực 8 service không liên quan |
-| Governance cost | Quy trình review/approval thủ công | Mỗi lần tạo topic phải chờ ticket |
-| Recovery cost | Khôi phục trạng thái sau thay đổi/lỗi | Reconcile DB và event sau rollback |
-| Context loss | Thông tin mất khi đổi người/ca | Ca trực mới không biết đã thử biện pháp nào |
+| Discovery cost | Time finding the right person and facts | Not knowing who owns the `OrderCreated` topic |
+| Decision cost | Waiting to align on an approach | Two teams debating who changes a schema first |
+| Handoff cost | Transferring work and re-explaining context | Dev filing a ticket for Ops to deploy |
+| Synchronization cost | Aligning change schedules | API producer and consumer must release together |
+| Compatibility cost | Keeping multiple versions running | Older consumer cannot yet read a new event |
+| Incident coordination cost | Correlating facts and directing responders | Payment, Order, and Broker investigating together |
+| Cognitive switching cost | Context-switching across domains/tools | One engineer on-call for 8 unrelated services |
+| Governance cost | Manual review/approval workflows | Filing a ticket and waiting for every new topic |
+| Recovery cost | Restoring state after a change/failure | Reconciling DB and events after a rollback |
+| Context loss | Information lost across people/shifts | Incoming shift unaware of mitigations already tried |
 
-### 2.2. Chi phí phối hợp không chỉ tăng theo số nhóm
+### 2.2. Coordination cost does not grow solely with team count
 
-Nếu có N nhóm, số cặp giao tiếp lý thuyết có thể lên tới N × (N − 1) / 2 khi mọi nhóm đều cần trao đổi với nhau. Đây là mô hình minh họa cho mạng giao tiếp đầy đủ, không phải công thức dự đoán chính xác chi phí của mọi tổ chức.
+With N teams, theoretical pairwise communication paths can reach N × (N − 1) / 2 when everyone must coordinate with everyone else. That is an illustrative model of a fully connected network, not an exact cost-prediction formula for every organization.
 
-Một hệ thống có 12 nhóm nhưng mỗi nhóm chỉ tương tác thường xuyên với 1–2 nhóm có thể phối hợp tốt hơn hệ thống 5 nhóm mà tất cả đều phải tham gia mọi thay đổi. **Số lượng đường phụ thuộc bắt buộc** quan trọng hơn số nhóm thuần túy.
+A 12-team system where each team interacts regularly with only 1–2 teams can coordinate far more smoothly than a 5-team system where everyone must join every change. **The number of mandatory dependency paths** matters more than raw team count.
 
-## 3. Microservices có thể giảm một loại coupling và tạo loại khác
+## 3. Microservices can reduce one kind of coupling while introducing others
 
-Tách service có thể giảm coupling trong source code và database nội bộ, nhưng tạo thêm coupling qua:
+Splitting services can reduce coupling inside source code and internal databases, yet introduces coupling via:
 
-- API contract và network availability.
-- Event schema, partition key, ordering và delivery semantics.
-- Identity, permissions và secret rotation.
-- Versioning của thư viện và runtime.
-- Release sequencing và migration.
-- Service discovery, DNS, certificate và routing.
-- SLO end-to-end và dependency budgets.
-- Incident response và ownership.
-- Data consistency, replay và reconciliation.
+- API contracts and network availability.
+- Event schemas, partition keys, ordering, and delivery semantics.
+- Identities, permissions, and secret rotation.
+- Library and runtime versioning.
+- Release sequencing and migrations.
+- Service discovery, DNS, certificates, and routing.
+- End-to-end SLOs and dependency budgets.
+- Incident response and ownership.
+- Data consistency, replay, and reconciliation.
 
-Một thay đổi nội bộ có thể độc lập nếu không ảnh hưởng contract. Nhưng nếu consumer phụ thuộc vào một field hoặc behavior không được công bố, thay đổi nhỏ vẫn trở thành cross-team incident.
+An internal change can remain independent if contracts stay intact. Yet if consumers depend on an undocumented field or behavior, a tiny change still becomes a cross-team incident.
 
-### Coupling có thể ẩn trong nhiều lớp
+### Coupling can hide across many layers
 
-| Lớp | Ví dụ coupling |
+| Layer | Coupling example |
 |---|---|
-| Code | Service A import entity nội bộ của Service B |
-| Data | Hai service ghi cùng bảng |
-| API | Consumer dựa vào thứ tự field hoặc error text không cam kết |
-| Event | Consumer giả định event luôn đến đúng một lần |
-| Temporal | Consumer chỉ hoạt động nếu producer deploy trước trong cùng phút |
-| Operational | Cả hai service dùng một connection pool hoặc secret |
-| Organizational | Team A phải xin Team B cho mọi release |
-| Incident | Không rõ ai có quyền pause consumer hoặc rollback |
+| Code | Service A imports Service B's internal entities |
+| Data | Two services write to the same table |
+| API | Consumer relies on field ordering or undocumented error text |
+| Event | Consumer assumes events always arrive exactly once |
+| Temporal | Consumer only works if producer deploys in the same minute |
+| Operational | Both services share a connection pool or secret |
+| Organizational | Team A needs Team B's approval for every release |
+| Incident | Unclear who has authority to pause a consumer or roll back |
 
-Mục tiêu không phải loại bỏ mọi dependency. Một hệ thống cần dependency để tạo giá trị. Mục tiêu là **làm dependency rõ, có contract và có cơ chế ứng xử khi một bên thay đổi hoặc lỗi**.
+The goal is not eliminating all dependencies. A system needs dependencies to deliver value. The goal is to **make dependencies explicit, contract-backed, and resilient when one side changes or fails**.
 
-## 4. Chi phí của một thay đổi xuyên service
+## 4. The cost of a cross-service change
 
-Giả sử Checkout muốn thêm trường deliveryWindow vào OrderCreated event. Có thể phải thực hiện:
+Suppose Checkout wants to add a `deliveryWindow` field to the `OrderCreated` event. Steps may include:
 
-1. Xác định ai sở hữu schema.
-2. Thống nhất semantics và format của trường.
-3. Kiểm tra dữ liệu nhạy cảm và retention.
-4. Cập nhật producer.
-5. Kiểm tra compatibility với consumer cũ.
-6. Cập nhật consumer cần trường mới.
-7. Điều chỉnh test fixtures và contract tests.
-8. Triển khai producer/consumer theo thứ tự tương thích.
-9. Theo dõi event decode failures và lag.
-10. Xử lý rollback nếu một consumer không đọc được.
+1. Identifying who owns the schema.
+2. Agreeing on the field's semantics and format.
+3. Checking sensitive data rules and retention.
+4. Updating the producer.
+5. Checking compatibility with older consumers.
+6. Updating consumers that need the new field.
+7. Adjusting test fixtures and contract tests.
+8. Deploying producer/consumers in a compatible sequence.
+9. Monitoring event decode failures and lag.
+10. Handling rollback if a consumer fails to parse.
 
-Nếu contract additive và consumer bỏ qua field không biết, producer có thể phát hành trước; consumer nâng cấp sau. Nếu semantics thay đổi hoặc field trở thành bắt buộc, cần migration plan rõ hơn.
+If the contract is additive and consumers ignore unknown fields, the producer can release first and consumers upgrade later. If semantics shift or the field becomes mandatory, a clearer migration plan is required.
 
-**Chi phí phối hợp tốt thường được trả trước trong thiết kế contract và automation**, nhờ đó giảm việc phải đồng bộ con người trong mỗi release.
+**Healthy coordination cost is often paid upfront in contract design and automation**, reducing the need for human synchronization on every release.
 
-## 5. Phân biệt phối hợp có giá trị và phối hợp do hệ thống thiết kế kém
+## 5. Distinguishing valuable coordination from poor-design coordination
 
-Không phải mọi cuộc trao đổi đều là lãng phí. Một số quyết định cần nhiều góc nhìn:
+Not every conversation is waste. Certain decisions legitimately require multiple perspectives:
 
-- Thay đổi có ảnh hưởng hợp đồng khách hàng hoặc dữ liệu nhạy cảm.
-- Đổi schema/payment semantics có thể gây side effect không thể đảo ngược.
-- Thay đổi routing hoặc identity có thể ảnh hưởng toàn hệ thống.
-- Incident có tác động nhiều dịch vụ và cần một quyết định chung.
-- Migration cần thời gian chuyển tiếp giữa producer và consumer.
+- Changes affecting customer contracts or sensitive data.
+- Schema/payment semantic changes risking irreversible side effects.
+- Routing or identity changes with system-wide blast radius.
+- Multi-service incidents needing unified decisions.
+- Migrations requiring a transition window between producer and consumers.
 
-Ngược lại, các hoạt động thường có thể tự động hóa hoặc giảm bớt:
+Conversely, routine activities can usually be automated or streamlined:
 
-- Tạo một namespace/topic theo mẫu đã chuẩn hóa.
-- Chạy test compatibility cơ bản.
-- Kiểm tra image có chữ ký và lỗ hổng vượt ngưỡng.
-- Deploy một service độc lập theo policy.
-- Tìm owner, dashboard và runbook.
-- Thông báo thay đổi additive đã được contract cho phép.
-- Cấp quyền tạm thời theo role đã định nghĩa.
+- Provisioning a standardized namespace/topic from a template.
+- Running baseline compatibility tests.
+- Checking image signatures and vulnerability thresholds.
+- Deploying an independent service within policy.
+- Locating owners, dashboards, and runbooks.
+- Announcing additive changes already permitted by contract.
+- Granting temporary access via predefined roles.
 
-Một quy tắc thực dụng: **con người tập trung vào quyết định và ngoại lệ; công cụ xử lý những bước lặp lại có thể kiểm chứng**.
+A pragmatic rule: **humans focus on judgment calls and exceptions; tooling handles repeatable, verifiable steps**.
 
-## 6. Team topology và ranh giới giao tiếp
+## 6. Team topology and communication boundaries
 
-Một cấu trúc nhóm phù hợp giúp giảm số đường phối hợp bắt buộc.
+A well-aligned team structure reduces mandatory coordination paths.
 
 ~~~text
                    Product / Customer journeys
@@ -160,113 +160,113 @@ Một cấu trúc nhóm phù hợp giúp giảm số đường phối hợp bắ
        SRE, Security, Data specialists: enabling/support
 ~~~
 
-Các mô hình thường gặp:
+Common patterns:
 
-- **Stream-aligned team:** chịu trách nhiệm một luồng giá trị hoặc năng lực nghiệp vụ, có thể đưa thay đổi từ ý tưởng tới production.
-- **Platform team:** cung cấp năng lực kỹ thuật tự phục vụ, giảm tải công việc lặp lại.
-- **Enabling team:** hỗ trợ các nhóm xây năng lực chuyên môn trong một giai đoạn, sau đó chuyển giao kiến thức.
-- **Complicated-subsystem team:** sở hữu một miền kỹ thuật đòi hỏi chuyên môn sâu và có contract rõ với consumer.
-- **Journey owner:** điều phối chất lượng đầu-cuối của một hành trình người dùng qua nhiều service; không thay thế owner của từng service.
+- **Stream-aligned team:** owns a value stream or business capability end-to-end from idea to production.
+- **Platform team:** provides self-service technical capabilities, eliminating repetitive toil.
+- **Enabling team:** helps teams build specialist skills over a period, then transfers knowledge.
+- **Complicated-subsystem team:** owns a specialized technical domain behind clear consumer contracts.
+- **Journey owner:** coordinates end-to-end quality of a multi-service user journey without replacing individual service owners.
 
-Không nên ép mọi tổ chức vào một sơ đồ duy nhất. Cần chọn cách chia nhóm theo năng lực, mức cognitive load, quy mô trực và những đường giao tiếp thực tế.
+Never force every organization into one rigid org chart. Choose boundaries around capabilities, cognitive load, on-call rotation size, and real communication paths.
 
-### 6.1. Một nhóm không nhất thiết bằng một service
+### 6.1. One team does not have to equal one service
 
-Một team có thể sở hữu nhiều service thuộc cùng bounded context. Ví dụ Catalog Team có Product API, Search Indexer và Catalog Projection. Nếu ba thành phần thường thay đổi cùng nhau và có cùng owner, tách thành ba team có thể làm tăng chi phí mà không tạo thêm tính độc lập.
+One team can own multiple services within the same bounded context. For instance, Catalog Team owns Product API, Search Indexer, and Catalog Projection. If all three change together under one owner, splitting into three teams adds coordination cost without adding independence.
 
-Ngược lại, một service có thể quá lớn để một team sở hữu nếu có nhiều năng lực nghiệp vụ độc lập, lịch thay đổi khác nhau và đủ người để chia. Ranh giới nên dựa trên **tính độc lập của thay đổi và trách nhiệm vận hành**, không dựa trên số repository.
+Conversely, one service can outgrow a single team if it spans multiple independent capabilities with distinct change cadences and enough staff to split. Boundaries should reflect **change independence and operational accountability**, not repository count.
 
-## 7. Cognitive load: giới hạn lượng thứ một nhóm phải hiểu
+## 7. Cognitive load: capping what one team must hold in mind
 
-Cognitive load là gánh nặng tri thức cần thiết để một nhóm hiểu, thay đổi và vận hành hệ thống. Một đội có thể sở hữu service nhưng vẫn bị quá tải nếu phải hiểu sâu toàn bộ:
+Cognitive load is the mental burden required for a team to understand, modify, and operate its systems. A team owning services can still burn out if expected to master all of:
 
 - Kubernetes internals.
 - Kafka controller/partition operations.
-- Database replication và WAL.
+- Database replication and WAL.
 - TLS/KMS/identity.
-- CI/CD, registry, signing.
-- Domain logic của nhiều sản phẩm.
-- Mọi dependency bên ngoài.
-- Tất cả dashboard, alert và runbook.
+- CI/CD, registries, signing.
+- Domain logic across multiple products.
+- Every external dependency.
+- All dashboards, alerts, and runbooks.
 
-Platform và enabling teams có thể giảm cognitive load bằng API, golden paths, docs và hỗ trợ chuyên môn. Tuy nhiên, nếu abstraction che giấu semantics quan trọng hoặc biến platform thành một dependency khó debug, cognitive load chỉ chuyển sang chỗ khác.
+Platform and enabling teams reduce cognitive load via APIs, golden paths, docs, and specialist pairing. However, if abstractions hide critical semantics or turn the platform into an opaque dependency during failures, cognitive load simply shifts elsewhere.
 
-### Dấu hiệu một team đang quá tải
+### Signs a team is overloaded
 
-- Thời gian onboarding dài vì phải học quá nhiều công nghệ không liên quan.
-- Mọi incident đều cần một vài cá nhân cụ thể.
-- Nhiều service không có dashboard/runbook phù hợp.
-- Backlog reliability tăng dù số feature không đổi.
-- Release phải chờ người có quyền duy nhất.
-- Team trực nhiều service không cùng domain.
-- Sự cố thường được chuyển ticket qua nhiều nhóm trước khi có hành động.
+- Long onboarding because new hires must learn unrelated technologies.
+- Every incident requires specific hero individuals.
+- Multiple services lack proper dashboards/runbooks.
+- Reliability backlog grows even when feature scope stays flat.
+- Releases wait on a single person holding privileges.
+- Team is on-call for services across unrelated domains.
+- Incidents bounce via tickets across multiple teams before action starts.
 
-Giải pháp có thể là hợp nhất service, thu hẹp scope, dùng managed platform, chuyển một subsystem cho đội chuyên môn hoặc giảm số service phải trực.
+Remedies include consolidating services, narrowing scope, adopting managed platforms, handing a subsystem to specialists, or reducing on-call surface area.
 
-## 8. Đo chi phí phối hợp thay vì chỉ đếm cuộc họp
+## 8. Measuring coordination cost instead of just counting meetings
 
-Có thể đo bằng dữ liệu quy trình:
+Track process metrics:
 
-| Chỉ số | Cách hiểu | Lưu ý |
+| Metric | Meaning | Notes |
 |---|---|---|
-| Cross-team dependency count | Số nhóm cần tham gia một loại thay đổi | Phân biệt bắt buộc và tham vấn |
-| Handoff count | Số lần công việc chuyển owner | Handoff không phải lúc nào cũng xấu |
-| Wait time | Thời gian chờ quyết định/approval | Tách khỏi thời gian thực thi |
-| Change lead time | Từ khi bắt đầu tới khi thay đổi chạy production | Phân rã theo bước |
-| Coordinated release count | Số release phải đồng bộ nhiều service | Đánh giá lý do và tần suất |
-| Contract break rate | Tỷ lệ thay đổi gây lỗi consumer | Cần phân biệt lỗi phát hiện trước deploy |
-| Time to identify owner | Thời gian từ alert tới responder đúng | Service catalog và routing ảnh hưởng |
-| Time to mitigate | Thời gian từ phát hiện tới giảm tác động | Có thể khác thời gian sửa triệt để |
-| Incident communication overhead | Thời gian dành cho cập nhật trạng thái | Đo bằng quan sát/phỏng vấn, tránh giám sát cá nhân |
-| Repeated incident rate | Sự cố cùng nguyên nhân tái diễn | Cho biết action items có hiệu quả không |
+| Cross-team dependency count | Teams required for a type of change | Separate mandatory approvals from consultations |
+| Handoff count | Times work changes owners | Not every handoff is bad |
+| Wait time | Time waiting for decisions/approvals | Separate from execution time |
+| Change lead time | From start to running in production | Break down by step |
+| Coordinated release count | Releases requiring multi-service synchronization | Track reason and frequency |
+| Contract break rate | Share of changes breaking consumers | Distinguish pre-deploy catches |
+| Time to identify owner | Alert to right responder joining | Driven by service catalog and routing |
+| Time to mitigate | Detection to impact reduction | Often differs from full resolution time |
+| Incident communication overhead | Time spent posting status updates | Observe/interview; avoid individual surveillance |
+| Repeated incident rate | Recurring incidents with same root cause | Shows whether action items worked |
 
-Không nên dùng số lượng tin nhắn Slack hoặc số cuộc họp làm thước đo trực tiếp của năng suất. Một incident lớn cần nhiều trao đổi có thể là dấu hiệu hệ thống phức tạp, nhưng cũng có thể là cách phối hợp đúng. Cần nhìn **thời gian chờ, số vòng bàn giao, kết quả người dùng và mức độ lặp lại**.
+Never use Slack message volume or meeting counts as a raw productivity metric. Heavy communication during a major incident may reflect system complexity or effective collaboration. Look at **wait time, handoff loops, user outcomes, and recurrence**.
 
-### 8.1. Phân rã lead time
+### 8.1. Decomposing lead time
 
-Một thay đổi mất 10 ngày từ lúc bắt đầu đến production có thể gồm:
+A 10-day change from kickoff to production might break down as:
 
 ~~~text
-Thực hiện code/test:       2 ngày
-Chờ API contract review:   2 ngày
-Chờ consumer team:         3 ngày
-Chờ deployment window:     2 ngày
-Canary/monitoring:         1 ngày
-Tổng:                     10 ngày
+Coding/testing:            2 days
+Waiting for API review:    2 days
+Waiting on consumer team:  3 days
+Waiting for deploy window: 2 days
+Canary/monitoring:         1 day
+Total:                    10 days
 ~~~
 
-Nếu phần code chỉ chiếm 20%, tối ưu compiler hoặc tăng số developer có thể không cải thiện lead time đáng kể. Cần xử lý bottleneck phối hợp: contract tests, compatibility window, self-service deploy hoặc quyết định owner rõ hơn.
+If coding takes only 20%, faster compilers or hiring more developers will barely move lead time. Address coordination bottlenecks: contract tests, compatibility windows, self-service deploys, and clearer ownership.
 
-## 9. API contract giảm phối hợp đồng bộ
+## 9. API contracts reduce synchronous coordination
 
-Một API contract cần làm rõ:
+An API contract should specify:
 
-- Endpoint, method, request/response schema.
+- Endpoints, methods, request/response schemas.
 - Authentication/authorization.
-- Semantics và invariants.
-- Error codes và retryability.
-- Timeout/deadline và rate limits.
+- Semantics and invariants.
+- Error codes and retryability.
+- Timeouts/deadlines and rate limits.
 - Idempotency behavior.
-- Versioning, compatibility và deprecation.
-- SLO và cách báo lỗi.
-- Owner, documentation và escalation.
+- Versioning, compatibility, and deprecation.
+- SLOs and failure-reporting channels.
+- Owner, documentation, and escalation.
 
-Khi contract rõ, producer có thể đổi implementation nội bộ mà consumer không cần tham gia. Consumer chỉ cần phối hợp khi contract hoặc behavior được công bố thay đổi.
+When contracts are explicit, producers can refactor internals without involving consumers. Consumers coordinate only when published contracts or behaviors change.
 
 ### 9.1. Contract testing
 
-Consumer-driven contract tests có thể ghi lại những gì consumer thực sự cần. Producer chạy kiểm tra để phát hiện thay đổi phá vỡ consumer trước khi deploy. Contract test không thay integration test hoặc business test, nhưng giảm số lần cần một cuộc họp để hỏi “service này có còn trả field đó không?”.
+Consumer-driven contract tests capture what consumers actually rely on. Producers verify them in CI to catch breaking changes before deployment. Contract tests do not replace integration or business tests, yet eliminate frequent meetings asking "does this service still return that field?"
 
-Một quy trình:
+A workflow:
 
 ~~~text
-Consumer khai báo kỳ vọng
+Consumer declares expectations
           |
           v
-Contract artifact có version
+Versioned contract artifact
           |
           v
-Producer CI xác minh contract
+Producer CI verifies contract
           |
           v
 Compatibility report
@@ -275,17 +275,17 @@ Compatibility report
      |         |
     Pass      Fail
      |         |
-  Cho phép   Dừng rollout / sửa contract
+   Allow   Block rollout / fix contract
   release
 ~~~
 
-Cần tránh tạo contract quá chi tiết tới mức khóa cả implementation. Chỉ công bố behavior consumer phụ thuộc, không bắt producer giữ nguyên thứ tự field JSON hoặc cấu trúc bảng nội bộ.
+Avoid over-specifying contracts to the point of locking down implementation details. Publish only behavior consumers depend on, never requiring fixed JSON key order or internal table layouts.
 
-## 10. Event contract và phối hợp bất đồng bộ
+## 10. Event contracts and asynchronous coordination
 
-Event-driven architecture có thể giảm phụ thuộc thời gian: producer phát event, consumer xử lý khi sẵn sàng. Nhưng nó không xóa coordination cost. Nó chuyển một phần chi phí sang schema evolution, ordering, replay, idempotency, retention và observability.
+Event-driven architecture reduces temporal coupling: producers emit events, consumers process when ready. Yet it does not erase coordination cost—it shifts part of it into schema evolution, ordering, replay, idempotency, retention, and observability.
 
-Ví dụ Order phát OrderCreated:
+Example: Order emits `OrderCreated`:
 
 ~~~text
 Order Service
@@ -298,99 +298,99 @@ Message Broker
     +----------> Analytics Consumer
 ~~~
 
-Các nhóm cần thống nhất:
+Teams must align on:
 
-- Event biểu diễn sự thật nào và phát khi nào?
-- Event ID/aggregate ID/version có gì?
-- Có yêu cầu ordering theo order không?
-- Consumer phải xử lý duplicate thế nào?
-- Event có thể replay trong bao lâu?
-- Schema thay đổi ra sao?
-- PII có được đưa vào payload không?
-- Ai xử lý DLQ và message không thể parse?
-- Consumer lag ảnh hưởng SLO nào?
+- What business fact the event represents and when it is emitted.
+- Event ID, aggregate ID, and version fields.
+- Ordering guarantees per order.
+- How consumers handle duplicates.
+- Replay retention window.
+- Schema evolution rules.
+- Whether PII may appear in payloads.
+- Who owns DLQs and unparseable messages.
+- Which SLOs consumer lag affects.
 
-### 10.1. Không coi event là một thông báo “best effort” nếu nó mang ý nghĩa nghiệp vụ
+### 10.1. Never treat business-critical events as "best effort" notifications
 
-Nếu OrderCreated là nguồn kích hoạt reserve inventory, mất event có thể làm order treo. Producer nên cân nhắc transactional outbox, consumer inbox/idempotency và reconciliation. Những cơ chế này cần được chuẩn hóa và test, nhưng owner của Order vẫn chịu trách nhiệm event semantics.
+If `OrderCreated` triggers inventory reservation, losing an event leaves orders stuck. Producers should consider transactional outboxes, and consumers should implement inboxes/idempotency and reconciliation. These mechanisms can be standardized and tested, while the Order owner remains accountable for event semantics.
 
-### 10.2. Phối hợp thay đổi schema theo hướng additive
+### 10.2. Coordinating additive schema changes
 
-Một cách rollout thường dùng:
+A common rollout sequence:
 
-1. Consumer mới có thể đọc cả schema cũ và mới.
-2. Deploy consumer trước.
-3. Producer bắt đầu phát field/event mới.
-4. Theo dõi consumer lag và decode failures.
-5. Sau deprecation window, loại bỏ support cũ khi đã xác nhận không còn consumer.
+1. Updated consumers support both old and new schemas.
+2. Deploy consumers first.
+3. Producer starts emitting the new field/event.
+4. Monitor consumer lag and decode failures.
+5. After the deprecation window, remove legacy support once no consumers remain.
 
-Thứ tự khác có thể phù hợp nếu consumer cũ bỏ qua field không biết và contract chứng minh an toàn. Không áp một trình tự duy nhất cho mọi schema change.
+A different order can work when older consumers ignore unknown fields and contracts prove safety. Never force one rigid sequence onto every schema change.
 
-## 11. Database ownership giảm phối hợp và incident blast radius
+## 11. Database ownership reduces coordination and incident blast radius
 
-Shared database thường tạo chi phí phối hợp cao:
+Shared databases commonly generate high coordination cost:
 
-- Nhiều team cùng đổi schema.
-- Một query nặng ảnh hưởng workload khác.
-- Migration cần lịch phát hành chung.
-- Quyền truy cập rộng hơn cần thiết.
-- Khó xác định ai chịu trách nhiệm data correctness.
-- Rollback một service có thể xung đột với schema do service khác dùng.
+- Multiple teams modifying schemas together.
+- One heavy query degrading other workloads.
+- Migrations requiring coordinated release windows.
+- Overly broad access privileges.
+- Unclear responsibility for data correctness.
+- One service's rollback clashing with another's schema changes.
 
-Một database cluster vật lý có thể dùng chung nếu logical schema, role, quota và owner được tách rõ. Nhưng nhiều service cùng ghi một bảng nghiệp vụ thường là dấu hiệu ranh giới chưa rõ.
+One physical database cluster can be shared if logical schemas, roles, quotas, and ownership are cleanly separated. However, multiple services writing to the same business table usually signals poorly drawn boundaries.
 
-### 11.1. Expand-contract migration
+### 11.1. Expand-contract migrations
 
-Để giảm yêu cầu deploy đồng thời:
+To avoid simultaneous deployments:
 
-1. Thêm field/table mới theo hướng tương thích.
-2. Deploy code đọc được cả dữ liệu cũ và mới.
-3. Bắt đầu ghi dữ liệu mới hoặc dual-read/dual-write theo kế hoạch an toàn.
-4. Backfill và đối chiếu.
-5. Chuyển consumer.
-6. Chỉ xóa field cũ sau khi không còn phụ thuộc.
+1. Add new fields/tables in a backward-compatible way.
+2. Deploy code capable of reading both old and new data.
+3. Begin writing new data or run controlled dual-read/dual-write safely.
+4. Backfill and reconcile.
+5. Switch consumers over.
+6. Drop old fields only after zero dependencies remain.
 
-Dual-write có thể gây dữ liệu lệch nếu không có transaction/outbox/reconciliation; không bật chỉ để “migration nhanh”. Mỗi bước cần owner và tiêu chí chuyển tiếp.
+Dual-writes risk data divergence without transactions/outbox/reconciliation; never enable them casually for a "quick migration." Each step needs an owner and promotion criteria.
 
-## 12. Giảm chi phí bằng service catalog và ownership metadata
+## 12. Cutting discovery cost with service catalogs and ownership metadata
 
-Khi alert đến, câu hỏi “ai sở hữu service này?” không nên mất 20 phút.
+When an alert fires, answering "who owns this service?" should never take 20 minutes.
 
-Service catalog nên chứa:
+A service catalog should store:
 
-- Tên service, domain và môi trường.
-- Primary owner team và backup/escalation.
-- On-call route.
-- Repository, pipeline và image.
+- Service name, domain, and environments.
+- Primary owner team and backup/escalation.
+- On-call rotation route.
+- Repository, pipeline, and image references.
 - API/event contracts.
-- Database/schema và topic.
-- SLO, dashboard, alert và runbook.
-- Dependencies và owner của dependency.
-- Data classification, backup/DR và lifecycle state.
+- Databases/schemas and topics.
+- SLOs, dashboards, alerts, and runbooks.
+- Dependencies and dependency owners.
+- Data classification, backup/DR, and lifecycle state.
 
-Metadata phải được cập nhật theo thay đổi thực tế. Một catalog có tên owner nhưng kênh on-call sai tạo cảm giác an toàn giả.
+Keep metadata synchronized with reality. A catalog listing an owner with a stale on-call route creates a false sense of security.
 
-### 12.1. Ownership ở cấp tài nguyên
+### 12.1. Resource-level ownership
 
-Không chỉ service có owner. Cần biết ai sở hữu:
+Services are not the only assets needing owners. Track who owns:
 
-- Database schema và migration.
-- Broker topic, partition policy và retention.
-- Secret/config reference.
-- Shared library và public contract.
-- Scheduled job.
-- External provider integration.
-- Dashboard/alert rule.
-- Data pipeline và read model.
+- Database schemas and migrations.
+- Broker topics, partition policies, and retention.
+- Secrets/config references.
+- Shared libraries and public contracts.
+- Scheduled jobs.
+- External provider integrations.
+- Dashboards/alert rules.
+- Data pipelines and read models.
 
-Một thành phần “shared” không có owner là một nguồn coordination cost lớn trong incident.
+An unowned "shared" component is a major source of coordination drag during incidents.
 
-## 13. Tự phục vụ và golden paths
+## 13. Self-service and golden paths
 
-Một platform tốt giảm những yêu cầu phải nhờ người khác làm thủ công:
+A well-built platform eliminates manual requests to other teams:
 
 ~~~text
-Developer khai báo service
+Developer declares service
          |
          v
 Golden path / template
@@ -404,33 +404,33 @@ Golden path / template
          +--> Runbook/alert skeleton
          |
          v
-Service owner tự triển khai trong guardrails
+Service owner deploys independently within guardrails
 ~~~
 
-Nền tảng không cần tự động hóa mọi ngoại lệ. Nó cần giúp đường phổ biến dễ thực hiện, có policy rõ và có feedback khi thất bại.
+Platforms do not need to automate every rare exception. They should make the common path effortless, policy-enforced, and clear in failure feedback.
 
-Ví dụ, thay vì mở ticket để tạo topic, developer khai báo topic cùng owner, retention, schema policy và data classification. Platform validate và provision. Nếu request vi phạm quota hoặc policy, phản hồi nêu lý do và cách sửa.
+For example, instead of filing a ticket for a topic, developers declare the topic with owner, retention, schema policy, and data classification. The platform validates and provisions it. If a request violates quotas or policies, feedback states the reason and fix.
 
-### 13.1. Đo developer experience
+### 13.1. Measuring developer experience
 
-- Thời gian từ repo mới đến service chạy staging.
-- Số thao tác thủ công cần hỗ trợ.
-- Tỷ lệ pipeline tự phục vụ thành công.
-- Thời gian khôi phục khi pipeline/platform lỗi.
-- Tỷ lệ service có owner, dashboard và runbook.
-- Số breaking changes do platform.
-- Mức hài lòng và cognitive load của developer.
+- Time from new repository to service running in staging.
+- Manual intervention count requiring support.
+- Self-service pipeline success rate.
+- Time to recover when pipelines/platforms fail.
+- Percentage of services with owners, dashboards, and runbooks.
+- Breaking changes introduced by the platform.
+- Developer satisfaction and cognitive load.
 
-Không đo thành công chỉ bằng số template được tạo; cần xem developer có sử dụng được mà không cần nhờ một chuyên gia giải thích từng bước không.
+Do not measure success by template count alone; verify developers can adopt them without needing a specialist to walk them through every step.
 
-## 14. Khi incident xảy ra: coordination cost trở nên nhìn thấy rõ
+## 14. When incidents strike: coordination cost becomes unmistakable
 
-Trong điều kiện bình thường, một dependency có thể chỉ làm chậm deploy vài ngày. Trong incident, cùng dependency có thể làm tăng thiệt hại mỗi phút.
+During normal operations, a dependency might merely delay a deploy by a few days. During an incident, that same dependency can compound damage every minute.
 
-Ví dụ Checkout timeout:
+Example: Checkout timeout:
 
 ~~~text
-Người dùng bấm đặt hàng
+User clicks Place Order
        |
        v
 Checkout API
@@ -444,157 +444,157 @@ Inventory   Payment
 Order confirmation
 ~~~
 
-Payment provider timeout, Inventory consumer lag và Order read model chậm cùng lúc. Nếu không có trace/correlation, mỗi nhóm nhìn một dashboard khác nhau và có thể đưa ra kết luận mâu thuẫn:
+Payment provider timeouts, Inventory consumer lag, and slow Order read models strike at once. Without tracing/correlation, each team watches its own dashboard and draws conflicting conclusions:
 
-- Checkout nghĩ Payment đang chậm.
-- Payment thấy provider đã capture nhưng response bị mất.
-- Order thấy request timeout và chưa có trạng thái.
-- Inventory thấy event replay.
-- Platform thấy broker healthy.
+- Checkout assumes Payment is slow.
+- Payment sees the provider captured funds, yet the response was lost.
+- Order sees timed-out requests with no status.
+- Inventory sees event replays.
+- Platform sees a healthy broker.
 
-Sự thật end-to-end có thể là: **payment đã thành công, order chưa cập nhật, event chưa được xử lý**. Nếu Checkout retry bằng payment attempt mới, hệ thống có thể charge lần hai. Cần một mô hình incident vừa có người điều phối, vừa có owner kỹ thuật từng miền.
+The end-to-end truth may be: **payment succeeded, order never updated, event never processed**. If Checkout retries with a fresh payment attempt, the customer gets double-charged. Incidents require both a coordinator and domain technical owners.
 
-## 15. Incident management: các giai đoạn
+## 15. Incident management phases
 
-Một incident response có thể chia:
+An incident response lifecycle can be divided into:
 
-1. **Detect:** hệ thống hoặc người dùng phát hiện bất thường.
-2. **Declare/classify:** xác định mức độ, phạm vi và người điều phối.
-3. **Triage:** thu thập dữ kiện, giả thuyết và critical path.
-4. **Mitigate:** giảm tác động ngay, có thể chưa biết root cause.
-5. **Recover:** đưa user journey về mức dịch vụ chấp nhận được.
-6. **Resolve:** xử lý nguyên nhân hoặc loại bỏ điều kiện gây lỗi.
-7. **Communicate:** cập nhật người dùng/stakeholders phù hợp.
-8. **Review:** học hỏi và chuyển action items thành thay đổi.
-9. **Verify:** kiểm tra hành động đã giảm khả năng tái diễn.
+1. **Detect:** monitoring or users spot an anomaly.
+2. **Declare/classify:** establish severity, scope, and coordinator.
+3. **Triage:** gather facts, hypotheses, and the critical path.
+4. **Mitigate:** cut ongoing harm immediately, even before knowing root cause.
+5. **Recover:** restore user journeys to acceptable service levels.
+6. **Resolve:** fix underlying causes or remove failure conditions.
+7. **Communicate:** keep users/stakeholders appropriately informed.
+8. **Review:** extract lessons and turn action items into changes.
+9. **Verify:** confirm actions actually lowered recurrence risk.
 
-Không phải mọi incident đều cần một cuộc họp lớn. Với sự cố nhỏ trong một service, owner có thể tự xử lý theo runbook. Khi tác động xuyên nhiều nhóm hoặc có rủi ro dữ liệu/tiền, cần incident command và phân vai rõ.
+Not every incident needs an all-hands war room. Single-service blips can be handled by the owner via runbook. When impact spans teams or threatens data/money, activate incident command and explicit roles.
 
-### Phân biệt mitigate, recover và resolve
+### Distinguishing mitigate, recover, and resolve
 
-- **Mitigate:** giảm thiệt hại, ví dụ tắt feature gây lỗi hoặc chuyển traffic.
-- **Recover:** user journey đã hoạt động lại trong mức được chấp nhận.
-- **Resolve:** nguyên nhân đã được xử lý hoặc rủi ro còn lại đã có kế hoạch và kiểm soát.
-- **Close:** incident được đóng theo quy trình, postmortem/action items được tạo nếu cần.
+- **Mitigate:** stop the bleeding—e.g., disable a broken feature flag or shift traffic.
+- **Recover:** user journeys operate acceptably again.
+- **Resolve:** root cause is fixed or residual risk is controlled with a plan.
+- **Close:** incident formally closes with postmortem/action items tracked if required.
 
-Có thể recover trước khi root cause được xác định đầy đủ. Không nên trì hoãn mở lại dịch vụ chỉ để tìm ra một lời giải thích hoàn hảo, miễn quyết định có bằng chứng và rủi ro còn lại được quản lý.
+Recovery can happen before root cause is fully understood. Never stall restoring service waiting for a complete theoretical explanation, provided decisions are evidence-backed and residual risks are managed.
 
-## 16. Severity: phân loại theo tác động, không theo tên thành phần
+## 16. Severity: classify by impact, not component name
 
-Severity nên phản ánh người dùng, dữ liệu, phạm vi và thời gian. Ví dụ:
+Severity should reflect users, data, blast radius, and duration. Example:
 
-| Mức | Tác động minh họa | Phản ứng |
+| Level | Illustrative impact | Response |
 |---|---|---|
-| SEV-1 | Hành trình cốt lõi ngừng hoạt động rộng; mất dữ liệu hoặc rủi ro tài chính nghiêm trọng | Kích hoạt incident command, page owner và leadership theo policy |
-| SEV-2 | Một phân khúc lớn bị ảnh hưởng, chức năng chính degraded, workaround hạn chế | Page nhóm liên quan, điều phối nhiều service khi cần |
-| SEV-3 | Tác động giới hạn, có workaround, chưa vi phạm nghiêm trọng SLO | Owner điều tra theo giờ làm việc hoặc on-call tùy policy |
-| SEV-4 | Lỗi nhỏ, không có tác động đáng kể tới user journey | Backlog/ticket và theo dõi |
+| SEV-1 | Core journey broadly down; data loss or severe financial risk | Activate incident command, page owners and leadership per policy |
+| SEV-2 | Large segment impacted, key capability degraded, limited workaround | Page relevant teams, coordinate across services as needed |
+| SEV-3 | Limited impact, workaround exists, no major SLO breach | Owner investigates during business hours or on-call per policy |
+| SEV-4 | Minor defect, no meaningful user-journey impact | Backlog/ticket and monitor |
 
-Mức severity chính xác phụ thuộc tổ chức và nghĩa vụ dịch vụ. Không nên đánh SEV-1 chỉ vì CPU 100% trên một node nếu người dùng không bị ảnh hưởng; cũng không nên hạ mức một lỗi charge trùng chỉ vì tỷ lệ request lỗi thấp.
+Exact thresholds depend on organization and service obligations. Never mark SEV-1 merely for 100% CPU on one node if users are unaffected; equally, never downgrade a duplicate-charging bug just because overall error rate looks low.
 
-### Tiêu chí phân loại
+### Classification criteria
 
-- Số người dùng/tenant/region bị ảnh hưởng.
-- Mức độ quan trọng của hành trình.
-- Tác động tài chính, dữ liệu, bảo mật, an toàn hoặc pháp lý.
-- Có workaround hay không.
-- Tốc độ tác động đang lan rộng hay ổn định.
-- SLO/error budget burn và xu hướng.
-- Khả năng khôi phục, rollback hoặc failover.
+- Users/tenants/regions impacted.
+- Criticality of the affected journey.
+- Financial, data, security, safety, or legal impact.
+- Availability of workarounds.
+- Whether blast radius is expanding or stable.
+- SLO/error-budget burn and trajectory.
+- Ease of recovery, rollback, or failover.
 
-## 17. Vai trò trong incident command
+## 17. Incident command roles
 
-Khi incident lớn, phân vai giúp tránh một người vừa debug vừa phải điều phối mọi cuộc gọi.
+In major incidents, explicit roles keep one person from trying to debug and coordinate everyone simultaneously.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Incident Commander (IC) | Điều phối mục tiêu, ưu tiên, quyết định và nguồn lực |
-| Technical Lead | Tổ chức điều tra kỹ thuật, quản lý giả thuyết và kế hoạch giảm thiệt hại |
-| Service Owner/Responder | Điều tra và hành động trong service/domain được giao |
-| Operations/Platform Lead | Xử lý runtime, network, broker, database platform |
-| Communications Lead | Cập nhật khách hàng và stakeholders qua kênh phù hợp |
-| Scribe | Ghi timeline, dữ kiện, quyết định và owner hành động |
-| Security/Privacy Lead | Xử lý chứng cứ, credential, data exposure và nghĩa vụ thông báo |
-| Business/Product Lead | Đánh giá tác động và chọn degraded mode/ưu tiên người dùng |
+| Incident Commander (IC) | Directs goals, priorities, decisions, and resources |
+| Technical Lead | Organizes technical investigation, hypotheses, and mitigation plans |
+| Service Owner/Responder | Investigates and acts within assigned service/domain |
+| Operations/Platform Lead | Handles runtime, networking, brokers, database platforms |
+| Communications Lead | Updates customers and stakeholders via proper channels |
+| Scribe | Logs timeline, facts, decisions, and action owners |
+| Security/Privacy Lead | Handles evidence, credentials, data exposure, notification duties |
+| Business/Product Lead | Evaluates business impact and selects degraded modes/user priorities |
 
-Với incident nhỏ, một người có thể kiêm nhiều vai trò. Khi nhiều service tham gia, IC nên tách khỏi người đang thực hiện các thao tác kỹ thuật có rủi ro cao.
+In smaller incidents, one person may wear several hats. When multiple services are involved, the IC should stay separate from engineers executing risky technical changes.
 
-### 17.1. Quyền ra quyết định
+### 17.1. Decision authority
 
-Trước incident cần định nghĩa:
+Define ahead of incidents:
 
-- Ai có quyền rollback service?
-- Ai có thể pause consumer hoặc queue?
-- Ai có thể tắt feature flag toàn hệ thống?
-- Ai có quyền chuyển primary database/broker?
-- Khi nào cần Security/Compliance approval?
-- Ai có quyền thông báo khách hàng?
-- Cách ghi audit cho hành động khẩn cấp?
-- Khi nào cần leadership quyết định trade-off business?
+- Who can roll back a service?
+- Who can pause a consumer or queue?
+- Who can toggle a system-wide feature flag?
+- Who can fail over primary databases/brokers?
+- When is Security/Compliance approval required?
+- Who is authorized to notify customers?
+- How are emergency actions audited?
+- When does leadership decide business trade-offs?
 
-Nếu phải đợi một người không trực mới được rollback một service đang gây thiệt hại, quy trình cần được sửa. Emergency authority phải đủ nhanh nhưng vẫn có guardrails, audit và review sau sự cố.
+If responders must wait for an off-call manager just to roll back a damaging service, fix the process. Emergency authority must move fast while preserving guardrails, audit trails, and post-incident review.
 
-## 18. Incident communication: một nguồn thông tin chung
+## 18. Incident communication: one shared source of truth
 
-Một incident nhiều nhóm dễ rơi vào nhiều phòng chat với các trạng thái khác nhau. Nên có một incident channel hoặc incident record làm **nguồn sự thật điều phối**.
+Multi-team incidents easily fracture into side chats holding conflicting statuses. Establish one incident channel or incident record as the **coordination source of truth**.
 
-Thông tin tối thiểu:
+Minimum details:
 
-- Incident ID và severity.
-- Tóm tắt tác động người dùng đã xác nhận.
-- Thời điểm bắt đầu/được phát hiện.
+- Incident ID and severity.
+- Summary of confirmed user impact.
+- Start/detection timestamps.
 - IC, technical lead, service responders.
-- Những giả thuyết đang kiểm tra và mức độ chắc chắn.
-- Hành động đã thực hiện và kết quả.
-- Rủi ro còn lại, quyết định đang chờ.
-- Thời điểm cập nhật tiếp theo.
-- Link dashboard, traces, runbook và deploy markers.
+- Active hypotheses and confidence levels.
+- Actions taken and observed results.
+- Residual risks and pending decisions.
+- Next update timestamp.
+- Links to dashboards, traces, runbooks, and deploy markers.
 
-Không gửi dữ liệu nhạy cảm, token, payment details hoặc customer payload vào kênh chat không được phép. Dùng link tới hệ thống được kiểm soát quyền truy cập.
+Never paste sensitive data, tokens, payment details, or customer payloads into unauthorized chat channels. Link to access-controlled systems instead.
 
-### 18.1. Phân biệt dữ kiện và giả thuyết
+### 18.1. Separating confirmed facts from hypotheses
 
-Một cập nhật tốt:
+A clear update:
 
 ~~~text
 CONFIRMED:
-- Checkout success giảm từ 99,9% xuống 92% từ 10:04.
-- Payment API timeout tăng mạnh.
-- Provider dashboard báo degraded.
+- Checkout success dropped from 99.9% to 92% starting at 10:04.
+- Payment API timeouts spiked sharply.
+- Provider status page reports degraded performance.
 
 HYPOTHESIS:
-- Các request timeout có thể đã được provider xử lý.
-- Một số order có thể đang ở trạng thái chưa xác định.
+- Timed-out requests may already have been processed by the provider.
+- Some orders may be sitting in an undetermined state.
 
 ACTIONS:
-- Đã dừng retry tự động cho capture mới.
-- Payment Team đang đối chiếu paymentAttemptId với provider.
-- Checkout Team đang hiển thị Pending cho các attempt chưa rõ.
+- Halted automatic retries on new captures.
+- Payment Team is reconciling paymentAttemptId with the provider.
+- Checkout Team is displaying Pending for unresolved attempts.
 
 NEXT UPDATE:
-- 10:20 hoặc sớm hơn nếu trạng thái thay đổi.
+- 10:20 or earlier if status changes.
 ~~~
 
-Cách ghi này tránh một giả thuyết chưa xác minh trở thành “sự thật” và dẫn đến hành động nguy hiểm.
+This format prevents unverified hypotheses from being treated as facts and triggering dangerous actions.
 
-### 18.2. Nhịp cập nhật
+### 18.2. Update cadence
 
-IC hoặc communications lead nên công bố cadence phù hợp severity. Cập nhật ngắn, có dữ kiện, thời gian tiếp theo; không cần mọi responder gửi toàn bộ log vào channel chính. Chi tiết kỹ thuật có thể ở thread/incident document nhưng quyết định và tác động phải được ghi ở nơi mọi nhóm tìm thấy.
+The IC or communications lead should announce an update cadence matched to severity. Post crisp, fact-grounded updates with next-update times; responders should not dump raw logs into the main channel. Deep technical chatter belongs in threads or incident docs, while decisions and impact belong where every team can find them.
 
-## 19. Triage xuyên service: bắt đầu từ hành trình, truy ngược dependency
+## 19. Cross-service triage: start at the journey, trace back dependencies
 
-Quy trình triage:
+Triage steps:
 
-1. Xác định user journey và SLI bị ảnh hưởng.
-2. Xác định cohort, route, region và thời điểm bắt đầu.
-3. So sánh với deploy/config/flag gần nhất.
-4. Xem distributed traces và correlation IDs.
-5. Phân rã latency/error theo từng hop.
-6. Kiểm tra saturation, queue lag, connection pool, lock wait và provider status.
-7. Chọn một giả thuyết có thể kiểm chứng và hành động giảm thiệt hại.
-8. Theo dõi kết quả sau hành động trước khi thử bước tiếp theo.
+1. Identify the impacted user journey and SLI.
+2. Scope cohort, route, region, and start time.
+3. Correlate with recent deploys/configs/flags.
+4. Inspect distributed traces and correlation IDs.
+5. Break down latency/errors hop by hop.
+6. Check saturation, queue lag, connection pools, lock waits, and provider status.
+7. Pick one testable hypothesis and a mitigation action.
+8. Observe results before taking the next step.
 
-Ví dụ trace:
+Example trace:
 
 ~~~text
 POST /checkout                2.8s
@@ -604,113 +604,113 @@ POST /checkout                2.8s
   Remaining / orchestration   0.2s
 ~~~
 
-Nhưng một trace đơn lẻ không đủ chứng minh toàn bộ traffic. Cần xem phân bố, sample, error spans và tương quan theo key/tenant. Nếu sampling bỏ các lỗi hiếm, cần metric/error logging bổ trợ.
+A single trace never proves behavior across all traffic. Inspect distributions, samples, error spans, and correlations by key/tenant. Where sampling drops rare errors, pair traces with metrics and error logs.
 
-### 19.1. Tìm lỗi ở boundary
+### 19.1. Look for failures at boundaries
 
-Các điểm chuyển service thường là nơi xuất hiện vấn đề:
+Service handoffs are frequent failure sites:
 
-- Request đến nhưng response không về.
-- Message được publish nhưng consumer không xử lý.
-- Consumer commit DB nhưng chưa ACK.
-- Secret rotation khiến một bên dùng credential cũ.
-- Timeout ở gateway thấp hơn timeout downstream.
-- Schema mới phát ra trước khi consumer tương thích.
-- Database failover làm connection pool cũ giữ connection lỗi.
+- Request arrived, response never returned.
+- Message published, consumer never processed.
+- Consumer committed DB, never ACKed broker.
+- Secret rotation left one side holding stale credentials.
+- Gateway timeout shorter than downstream timeout.
+- New schema emitted before consumers became compatible.
+- Database failover left old pools holding broken connections.
 
-Tập trung vào boundary giúp nhóm nhanh xác định **bên nào đã hoàn thành bước nào** thay vì chỉ nhìn trạng thái cuối.
+Focusing on boundaries helps teams pinpoint **which side completed which step**, rather than staring only at final state.
 
-## 20. Mitigation trước khi root cause hoàn tất
+## 20. Mitigating before root cause is complete
 
-Trong incident, hành động giảm thiệt hại có thể quan trọng hơn việc hiểu tất cả chi tiết.
+During an incident, stopping ongoing damage often outweighs understanding every detail first.
 
-Ví dụ:
+Examples:
 
-| Biện pháp | Khi phù hợp | Rủi ro cần kiểm soát |
+| Action | When appropriate | Risks to control |
 |---|---|---|
-| Rollback image/config | Lỗi liên quan release mới và schema còn tương thích | Rollback binary có thể không tương thích migration |
-| Disable feature flag | Tính năng mới gây lỗi, có đường fallback | Trạng thái đã tạo có thể cần cleanup |
-| Rate limit/admission control | Dependency quá tải hoặc retry storm | Một số user request bị từ chối |
-| Pause consumer | Consumer đang tạo side effect sai | Backlog tăng và retention có giới hạn |
-| Circuit breaker | Dependency lỗi kéo theo cạn worker/pool | Cần tránh ngắt một dependency vẫn còn hoạt động |
-| Switch provider | Có provider thay thế đã được test | Idempotency và outcome chưa rõ |
-| Read-only/degraded mode | Write có nguy cơ làm hỏng dữ liệu | User không thể hoàn tất thao tác mới |
-| Scale capacity | Bottleneck thực sự là công suất | Không giải quyết hot key/lock hoặc dependency giới hạn |
-| Failover | Failure domain hiện tại không thể phục hồi nhanh | Split-brain, data loss, config drift |
+| Roll back image/config | Defect tied to recent release and schema stays compatible | Older binary may break against new migration |
+| Disable feature flag | New feature misbehaves and fallback exists | Created state may require cleanup |
+| Rate limit/admission control | Dependency overloaded or retry storm | Some valid user requests rejected |
+| Pause consumer | Consumer producing harmful side effects | Backlog grows against finite retention |
+| Circuit breaker | Failing dependency exhausting workers/pools | Avoid tripping a still-healthy dependency |
+| Switch provider | Tested backup provider available | Idempotency and unknown outcomes |
+| Read-only/degraded mode | Writes risk data corruption | Users cannot complete new mutations |
+| Scale capacity | True bottleneck is compute capacity | Will not solve hot keys/locks or external limits |
+| Failover | Current failure domain cannot recover quickly | Split-brain, data loss, config drift |
 
-Không chọn mitigation chỉ vì nó quen thuộc. Ví dụ scale Checkout pod không giúp nếu Payment provider là bottleneck; retry nhiều hơn có thể làm tình hình tệ hơn.
+Never pick a mitigation just because it feels familiar. Scaling Checkout pods will not help if the Payment provider is the bottleneck; adding retries can make it worse.
 
-### 20.1. Đánh giá hành động trước khi thực hiện
+### 20.1. Evaluate actions before executing
 
-Với mỗi action, ghi:
+For each action, record:
 
-- Mục tiêu tác động.
-- Phạm vi service/tenant/user.
-- Giả định.
-- Rủi ro và khả năng đảo ngược.
-- Người thực hiện.
-- Kết quả cần quan sát.
-- Điều kiện dừng hoặc rollback.
+- Intended impact.
+- Scope (service/tenant/user).
+- Assumptions.
+- Risks and reversibility.
+- Executor.
+- Expected observation.
+- Stop or rollback criteria.
 
-Trong SEV-1, quy trình phải nhanh, nhưng không bỏ qua những câu hỏi cơ bản như “thao tác này có thể charge lại tiền không?” hoặc “schema đã rollback được chưa?”.
+In a SEV-1, move fast without skipping basic checks like "could this double-charge customers?" or "is the schema rollback-safe?"
 
-## 21. Các tình huống incident phổ biến xuyên nhóm
+## 21. Common cross-team incident scenarios
 
-### 21.1. API breaking change
+### 21.1. Breaking API change
 
-Producer deploy field mới nhưng consumer parse thất bại. Owner producer kiểm tra contract/rollout; consumer owner xác minh version parser; IC quyết định rollback producer hay tắt route. Sau incident, thêm compatibility gate trong CI và deprecation policy.
+Producer deploys a new field/shape and consumers fail parsing. Producer owner inspects contracts/rollout; consumer owner verifies parser versions; IC decides whether to roll back producer or disable the route. Afterward, add CI compatibility gates and deprecation policies.
 
 ### 21.2. Broker backlog
 
-Consumer lag tăng, Order status không cập nhật. Broker owner kiểm tra cluster/partition; domain consumer kiểm tra processing time, poison messages và idempotency; product owner quyết định trạng thái hiển thị Pending hay degraded. Không tăng consumer concurrency mù nếu ordering hoặc DB lock là bottleneck.
+Consumer lag climbs, Order status stalls. Broker owner checks cluster/partitions; domain consumer checks processing latency, poison messages, and idempotency; product owner decides whether UI shows Pending or degraded status. Never crank up consumer concurrency blindly if ordering or DB locks are the bottleneck.
 
 ### 21.3. Database connection exhaustion
 
-Nhiều service dùng chung cluster. Platform/DB team kiểm tra connection, CPU, I/O và failover; từng service owner kiểm tra pool leak, query và retry. Cần quota/fairness để một service không chiếm hết connection. Không cấp thêm connection vô hạn nếu DB đã bão hòa.
+Multiple services share a cluster. Platform/DB team inspects connections, CPU, I/O, and failover; each service owner checks pool leaks, slow queries, and retries. Enforce quotas/fairness so one service cannot starve others. Never raise max connections infinitely on an already saturated DB.
 
 ### 21.4. Secret rotation
 
-Một nhóm rotate credential nhưng service consumer chưa reload. Platform/Security kiểm tra secret manager và audit; service owner kiểm tra reload/restart và phiên bản credential; IC xác định phạm vi tác động. Cần overlap window, versioned secret reference và game day rotation.
+One team rotates credentials while consumer services have not reloaded. Platform/Security checks secret manager and audit logs; service owners check reload/restarts and active credential versions; IC assesses blast radius. Use overlap windows, versioned secret references, and rotation game days.
 
-### 21.5. Deployment gây lỗi nhiều service
+### 21.5. Deployment breaking multiple services
 
-Một shared library thay đổi timeout mặc định. Platform/library owner xác định release và rollback; domain teams đánh giá behavior/idempotency của service; IC điều phối thứ tự. Cải tiến dài hạn là version pinning, compatibility tests và canary.
+A shared library changes default timeouts. Platform/library owner identifies the release and rolls back; domain teams check service behavior/idempotency; IC coordinates sequence. Long-term fixes: version pinning, compatibility tests, and canary rollouts.
 
 ### 21.6. Security incident
 
-Credential bị lộ hoặc image không đáng tin. Security lead bảo vệ chứng cứ và quyết định containment; platform thu hồi identity/credential và kiểm tra artifact; service owners đánh giá dữ liệu/side effects; communications xử lý nghĩa vụ thông báo. Không ưu tiên khôi phục nhanh bằng cách đưa nguyên credential bị compromise trở lại.
+Exposed credentials or untrusted image. Security lead preserves evidence and directs containment; platform revokes identities/credentials and audits artifacts; service owners assess data/side effects; communications handles disclosure obligations. Never prioritize fast recovery by re-deploying compromised credentials.
 
-## 22. Runbook và service ownership giảm thời gian tìm người
+## 22. Runbooks and service ownership cut discovery time
 
-Một runbook hữu ích không chỉ nói “restart pod”. Nó cần:
+A useful runbook says far more than "restart pod." It includes:
 
-- Triệu chứng và SLI liên quan.
-- Các dashboard và trace query.
-- Dependency graph và owner.
-- Các nguyên nhân thường gặp.
-- Lệnh/ thao tác an toàn đã được xác minh cho đúng môi trường.
-- Điều kiện rollback và rủi ro.
-- Cách xác minh user journey đã phục hồi.
-- Escalation contact.
-- Cách xử lý dữ liệu không nhất quán sau phục hồi.
+- Symptoms and related SLIs.
+- Dashboards and trace queries.
+- Dependency graph and owners.
+- Common root causes.
+- Pre-verified safe commands tailored to the exact environment.
+- Rollback conditions and risks.
+- How to verify user-journey recovery.
+- Escalation contacts.
+- Post-recovery data reconciliation steps.
 
-### Mẫu runbook ngắn
+### Short runbook template
 
 ~~~markdown
 # Checkout API latency incident
 
-## Tác động
+## Impact
 - User journey:
 - SLI:
 - Severity:
-- Bắt đầu lúc:
+- Started at:
 - Dashboard:
 
 ## Triage
-1. Xác nhận scope theo region/tenant/route.
-2. So sánh deploy/config/flag gần nhất.
-3. Phân rã trace theo Inventory, Payment, Order.
-4. Kiểm tra retries, timeouts, pool và queue lag.
+1. Confirm scope by region/tenant/route.
+2. Compare against recent deploys/configs/flags.
+3. Break down traces across Inventory, Payment, Order.
+4. Inspect retries, timeouts, pools, and queue lag.
 
 ## Mitigation
 - Rollback:
@@ -731,70 +731,70 @@ Một runbook hữu ích không chỉ nói “restart pod”. Nó cần:
 - Due date:
 ~~~
 
-Runbook cần được thử trong game day; lệnh chưa thử hoặc đường link sai làm tăng coordination cost đúng lúc cần giảm nó.
+Test runbooks during game days; untested commands or broken links spike coordination cost right when speed matters most.
 
-## 23. Postmortem và chuyển sự cố thành cải tiến
+## 23. Postmortems and turning incidents into improvements
 
-Một incident response chỉ thực sự tạo giá trị dài hạn khi bài học trở thành thay đổi cụ thể.
+An incident response delivers lasting value only when lessons become concrete changes.
 
-Postmortem nên gồm:
+A postmortem should cover:
 
-- Tóm tắt và mức độ tác động.
-- Timeline các sự kiện và quyết định.
-- Detection gap: vì sao phát hiện muộn?
-- Diagnostic gap: vì sao mất thời gian tìm đúng dependency?
-- Mitigation gap: vì sao khó rollback/giảm tải?
-- Recovery gap: vì sao dữ liệu hoặc backlog mất thời gian khôi phục?
-- Contributing factors ở code, architecture, process và organization.
-- Những gì đã làm tốt.
-- Action items có owner, mức ưu tiên và tiêu chí hoàn tất.
+- Summary and impact scope.
+- Timeline of events and decisions.
+- Detection gap: why was detection late?
+- Diagnostic gap: why did finding the culprit dependency take long?
+- Mitigation gap: why was rolling back or shedding load hard?
+- Recovery gap: why did restoring data or draining backlogs take long?
+- Contributing factors across code, architecture, process, and organization.
+- What went well.
+- Action items with owners, priorities, and completion criteria.
 
-### 23.1. Blameless không có nghĩa không có trách nhiệm
+### 23.1. Blameless does not mean unaccountable
 
-Không quy sự cố về “ai đó bất cẩn” khi hệ thống thiếu guardrail, quyền truy cập khó hiểu hoặc runbook không tồn tại. Nhưng action item vẫn phải có owner và deadline; nếu không, postmortem trở thành tài liệu không tạo thay đổi.
+Do not blame "someone was careless" when systems lacked guardrails, permissions were confusing, or runbooks did not exist. Yet action items still require concrete owners and deadlines; otherwise, postmortems become shelfware that changes nothing.
 
-### 23.2. Ưu tiên action items
+### 23.2. Prioritizing action items
 
-Có thể phân loại:
+Categorize by:
 
-- **Immediate:** sửa điều kiện đang gây rủi ro, rotate credential, reconcile dữ liệu.
-- **Prevent:** test, contract, schema guard, validation hoặc policy.
-- **Detect:** SLI/alert/trace để nhận biết sớm.
-- **Mitigate:** rollback, circuit breaker, fallback, queue control.
-- **Recover:** backup, replay, reconciliation, failover.
-- **Organizational:** owner, staffing, escalation, training và cross-team agreement.
+- **Immediate:** fix active hazard, rotate credentials, reconcile data.
+- **Prevent:** tests, contracts, schema guards, validation, or policies.
+- **Detect:** SLIs/alerts/traces to surface issues sooner.
+- **Mitigate:** rollbacks, circuit breakers, fallbacks, queue controls.
+- **Recover:** backups, replays, reconciliation, failovers.
+- **Organizational:** ownership, staffing, escalation, training, and cross-team agreements.
 
-Mỗi action cần tiêu chí đo được. “Cải thiện monitoring” quá chung; “thêm alert khi Payment unknown outcomes vượt X trong Y phút và route tới Payment on-call” có thể kiểm chứng.
+Every action needs measurable acceptance criteria. "Improve monitoring" is vague; "add alert when Payment unknown outcomes exceed X over Y minutes routed to Payment on-call" is verifiable.
 
-## 24. Thời gian trong incident: đo đúng các đoạn
+## 24. Incident timing: measure the right intervals
 
-Các metric thời gian:
+Timing metrics:
 
-| Metric | Bắt đầu | Kết thúc |
+| Metric | Start | End |
 |---|---|---|
-| Time to detect (TTD) | Tác động thực bắt đầu | Alert/nhận diện đầu tiên |
-| Time to acknowledge | Alert được gửi | Responder xác nhận |
-| Time to identify owner | Incident được phát hiện | Owner phù hợp tham gia |
-| Time to diagnose | Triage bắt đầu | Có giả thuyết được xác minh |
-| Time to mitigate | Tác động bắt đầu hoặc incident declare | Thiệt hại giảm đáng kể |
-| Time to recover | Tác động bắt đầu | User journey đạt điều kiện phục hồi |
-| Time to resolve | Incident bắt đầu | Nguyên nhân/điều kiện được xử lý |
-| Time to communicate | Tác động/declare | Stakeholder nhận cập nhật phù hợp |
+| Time to detect (TTD) | Actual impact begins | First alert/recognition |
+| Time to acknowledge | Alert fires | Responder acknowledges |
+| Time to identify owner | Incident detected | Right owner joins |
+| Time to diagnose | Triage starts | Verified hypothesis reached |
+| Time to mitigate | Impact starts or incident declared | Harm materially reduced |
+| Time to recover | Impact starts | User journey meets recovery criteria |
+| Time to resolve | Incident starts | Root cause/condition resolved |
+| Time to communicate | Impact/declaration | Stakeholders receive proper update |
 
-Một incident có TTR 20 phút nhưng TTD 45 phút vẫn gây ảnh hưởng hơn một incident được phát hiện ngay và phục hồi trong 30 phút. Cần thống nhất mốc thời gian và timezone trong timeline.
+An incident with a 20-minute TTR but a 45-minute TTD hurts users more than one detected immediately and recovered in 30 minutes. Standardize timestamps and timezones across timelines.
 
-### 24.1. Không tối ưu một metric làm hại metric khác
+### 24.1. Do not optimize one metric at the expense of another
 
-- Acknowledge nhanh nhưng không có hành động không phải phản ứng tốt.
-- Đóng incident sớm nhưng dữ liệu chưa đối soát có thể che rủi ro.
-- Rollback nhanh nhưng làm mất dữ liệu có thể tạo thiệt hại lớn hơn.
-- Page ít hơn bằng cách nâng ngưỡng quá cao có thể kéo dài thời gian phát hiện.
+- Fast acknowledgment without action is not a good response.
+- Closing an incident early before reconciling data hides lingering risk.
+- Fast rollback that drops data can cause greater harm.
+- Reducing pages by raising thresholds too high lengthens detection time.
 
-Nên đo đồng thời tác động user, tốc độ giảm thiệt hại, correctness và số incident tái diễn.
+Track user impact, mitigation speed, correctness, and recurrence together.
 
-## 25. Cross-team incident: cơ chế điều phối theo lớp
+## 25. Cross-team incidents: layered coordination structure
 
-Một incident lớn có thể tổ chức theo cấu trúc:
+A major incident can be organized cleanly:
 
 ~~~text
 Incident Commander
@@ -810,75 +810,75 @@ Incident Commander
   |
   +-- Communications
   |
-  +-- Security/Privacy (khi cần)
+  +-- Security/Privacy (when needed)
   |
   +-- Business/Product
 ~~~
 
-Technical coordination có thể chia thành workstreams với owner và mục tiêu riêng. IC giữ bức tranh chung và tránh nhiều nhóm đưa hành động xung đột. Ví dụ một nhóm pause consumer trong khi nhóm khác đang replay cùng topic; cần quyết định chung về thứ tự.
+Technical coordination can split into workstreams with dedicated owners and goals. The IC maintains the big picture and prevents teams from executing conflicting actions—for example, one team pausing a consumer while another replays the same topic; sequencing must be centrally coordinated.
 
-### 25.1. Handoff giữa ca trực
+### 25.1. Shift handoffs
 
-Khi incident kéo dài qua ca:
+When an incident spans shifts:
 
-- Tóm tắt tác động và severity.
-- Các giả thuyết đã xác minh/bác bỏ.
-- Hành động đang chạy và kết quả.
-- Những thao tác không được lặp lại.
-- Trạng thái data reconciliation và external side effects.
-- Quyết định đang chờ và người có quyền quyết định.
-- Link tới timeline, dashboard, runbook.
-- Thời điểm cập nhật tiếp theo.
+- Summarize impact and severity.
+- List confirmed and ruled-out hypotheses.
+- List active actions and outcomes so far.
+- Flag actions that must not be repeated.
+- State data reconciliation status and external side effects.
+- List pending decisions and who holds authority.
+- Link timeline, dashboards, and runbooks.
+- Note next update time.
 
-Handoff nên có người nhận xác nhận; không chỉ gửi một đoạn chat dài rồi rời ca.
+Require explicit confirmation from the incoming responder; never paste a wall of text and log off.
 
-## 26. Coordination cost trong thay đổi kiến trúc
+## 26. Coordination cost in architectural changes
 
-Mỗi lần tách service, tổ chức cần xem xét chi phí phối hợp phát sinh:
+Whenever splitting a service, evaluate the resulting coordination costs:
 
-- Team ownership mới và on-call route.
-- CI/CD, image, secrets và observability mới.
-- API/event contract và compatibility.
-- Data migration và consistency.
-- Dependency SLO và error budget.
-- Backup/DR và retention.
-- Incident playbook và support.
-- Cost và capacity.
-- Versioning và deprecation.
-- Onboarding và cognitive load.
+- New team ownership and on-call routing.
+- New CI/CD, images, secrets, and observability.
+- API/event contracts and compatibility.
+- Data migrations and consistency.
+- Dependency SLOs and error budgets.
+- Backups/DR and retention.
+- Incident playbooks and support.
+- Cost and capacity.
+- Versioning and deprecation.
+- Onboarding and cognitive load.
 
-Một service mới có thể tăng tính độc lập nếu có ranh giới domain rõ và team owner. Nhưng nếu nó chỉ gọi qua network một service khác để thực hiện một function rất nhỏ, thêm deployment, alert và incident boundary có thể đắt hơn lợi ích.
+A new service can increase autonomy when backed by a clear domain boundary and owning team. Yet if it merely calls another service over the network for a tiny function, adding deployment, alerting, and incident boundaries often costs more than it returns.
 
-### 26.1. Khi nào nên giữ modular monolith?
+### 26.1. When to keep a modular monolith
 
-Cân nhắc modular monolith khi:
+Consider a modular monolith when:
 
-- Domain còn thay đổi nhanh, ranh giới chưa ổn định.
-- Một nhóm nhỏ có thể sở hữu toàn bộ workload.
-- Các module thường xuyên cần transaction đồng bộ.
-- Scale profile tương tự nhau.
-- Chưa có nhu cầu release/operate độc lập.
-- Năng lực platform/on-call chưa đủ để quản lý nhiều service.
-- Coordination cost giữa các nhóm đang lớn hơn lợi ích tách.
+- Domains still evolve rapidly and boundaries are unsettled.
+- A small team can own the whole workload.
+- Modules frequently require synchronous transactions.
+- Scaling profiles are similar.
+- Independent release/operations are not yet needed.
+- Platform/on-call maturity cannot support many services.
+- Cross-team coordination costs outweigh split benefits.
 
-Modular monolith vẫn có thể có module boundary, dependency rules, API nội bộ và data ownership. Nó cho phép tổ chức học ranh giới trước khi trả chi phí network/distributed systems.
+A modular monolith still supports module boundaries, dependency rules, internal APIs, and data ownership. It lets an organization learn real boundaries before paying distributed-systems overhead.
 
-### 26.2. Khi nào tách microservice có lợi?
+### 26.2. When splitting a microservice pays off
 
-- Có bounded context rõ và owner đủ năng lực.
-- Tần suất/thang scale khác biệt đáng kể.
-- Cần release độc lập để giảm thời gian chờ.
-- Failure isolation có giá trị.
-- Contract có thể ổn định và đo được.
-- Data consistency chấp nhận được với mô hình phân tán.
-- Có observability, deployment, on-call và recovery capability.
-- Lợi ích độc lập lớn hơn chi phí phối hợp mới.
+- Clear bounded context and capable owning team.
+- Materially different release frequencies or scaling profiles.
+- Independent releases needed to cut wait times.
+- Fault isolation brings real value.
+- Contracts can stay stable and measurable.
+- Data consistency fits a distributed model.
+- Observability, deployment, on-call, and recovery capabilities exist.
+- Autonomy gains exceed added coordination costs.
 
-Không dùng “microservices” như mục tiêu tự thân. Mục tiêu là giảm tổng chi phí thay đổi và vận hành trong dài hạn.
+Never treat "microservices" as a goal in itself. The real goal is lowering total long-term cost of change and operations.
 
-## 27. Tính trade-off của phối hợp và phân tán
+## 27. Modeling coordination and distribution trade-offs
 
-Có thể xem tổng chi phí kiến trúc theo mô hình khái niệm:
+Conceptual total architectural cost:
 
 ~~~text
 Total cost =
@@ -890,132 +890,132 @@ Total cost =
   + migration/compatibility cost
 ~~~
 
-Tách service có thể giảm implementation coupling nhưng tăng network, observability, deployment và incident costs. Một hệ thống tốt tối ưu **tổng chi phí vòng đời**, không chỉ số dòng code hoặc tốc độ build.
+Splitting services can cut implementation coupling while raising networking, observability, deployment, and incident costs. Strong architecture optimizes **total lifecycle cost**, not lines of code or local build times.
 
-### Bảng trade-off
+### Trade-off table
 
-| Quyết định | Lợi ích | Chi phí/đánh đổi |
+| Decision | Benefits | Costs / trade-offs |
 |---|---|---|
-| Tách service | Release/scale/ownership độc lập | API/network/observability/on-call |
-| Shared library | Tái sử dụng code và chuẩn hóa | Version coupling và consumer migration |
-| Domain API dùng chung | Một nguồn quyết định | Runtime dependency và availability |
-| Event-driven | Loose temporal coupling | Replay, ordering, consistency, schema |
-| Shared database | Dễ query/transaction ban đầu | Shared writes, migration coupling, ownership mờ |
-| Platform self-service | Giảm ticket/handoff | Chi phí xây dựng và vận hành platform |
-| Central approval | Kiểm soát thay đổi rủi ro | Wait time và bottleneck |
-| Automated guardrails | Kiểm soát nhanh, nhất quán | Cần đầu tư policy/test và xử lý exception |
+| Split service | Independent release/scale/ownership | APIs/networking/observability/on-call |
+| Shared library | Code reuse and standardization | Version coupling and consumer migrations |
+| Shared domain API | Single decision source | Runtime dependency and availability |
+| Event-driven | Loose temporal coupling | Replay, ordering, consistency, schemas |
+| Shared database | Easy early queries/transactions | Shared writes, migration coupling, blurred ownership |
+| Platform self-service | Cuts tickets/handoffs | Cost to build and operate the platform |
+| Central approvals | Guards risky changes | Wait times and bottlenecks |
+| Automated guardrails | Fast, consistent controls | Requires policy/test investment and exception paths |
 
-## 28. Ví dụ định lượng: một feature đi qua bốn nhóm
+## 28. Quantitative example: a feature crossing four teams
 
-Giả sử một thay đổi checkout:
+Suppose a checkout change involves:
 
-| Bước | Thời gian thực thi | Thời gian chờ |
+| Step | Execution time | Wait time |
 |---|---:|---:|
-| Checkout code/test | 1 ngày | 0 |
-| Payment contract review | 0,5 ngày | 2 ngày |
-| Inventory schema update | 1 ngày | 3 ngày |
-| Platform provisioning | 0,5 ngày | 1 ngày |
-| Integration/canary | 1 ngày | 0 |
-| Tổng | 4 ngày | 6 ngày |
+| Checkout code/test | 1 day | 0 |
+| Payment contract review | 0.5 day | 2 days |
+| Inventory schema update | 1 day | 3 days |
+| Platform provisioning | 0.5 day | 1 day |
+| Integration/canary | 1 day | 0 |
+| Total | 4 days | 6 days |
 
-Lead time là 10 ngày nhưng chỉ 4 ngày là công việc thực thi. Các câu hỏi:
+Lead time is 10 days, yet only 4 days is active execution. Questions to ask:
 
-- Có thể thay schema contract bằng additive field để bỏ lịch đồng bộ?
-- Có thể provision platform bằng self-service?
-- Có thể test producer/consumer trong CI?
-- Có thể tách change thành các bước tương thích?
-- Có thực sự cần cả Payment và Inventory tham gia?
-- Có một owner điều phối end-to-end?
+- Can schema contracts use additive fields to eliminate release synchronization?
+- Can platform resources be provisioned via self-service?
+- Can producer/consumer compatibility be verified in CI?
+- Can the change be broken into backward-compatible steps?
+- Do both Payment and Inventory truly need to participate?
+- Is one owner coordinating end-to-end?
 
-Sau khi tự động hóa, thời gian chờ có thể giảm đáng kể. Tuy nhiên nếu thay đổi đụng invariant tài chính hoặc tồn kho, review liên nhóm vẫn có giá trị; mục tiêu là bỏ **chờ không cần thiết**, không bỏ kiểm soát đúng.
+Automation can slash wait times dramatically. However, if a change touches financial or inventory invariants, cross-team review remains valuable; aim to remove **unnecessary waiting**, not valid controls.
 
-## 29. Ví dụ incident: Payment timeout và khả năng charge trùng
+## 29. Incident example: Payment timeouts and duplicate-charge risk
 
-**Bối cảnh:** lúc 10:00, provider Payment bắt đầu trả timeout. Checkout tự retry ba lần. Một số provider calls đã capture nhưng response bị mất. Order API ghi Pending; broker backlog tăng.
+**Context:** At 10:00, the Payment provider begins returning timeouts. Checkout automatically retries three times. Several provider calls actually captured funds, but responses were lost. Order API records Pending; broker backlog grows.
 
-### 29.1. Điều phối
+### 29.1. Coordination
 
-- Checkout on-call xác nhận SLI và dừng retry không an toàn.
-- Payment owner kiểm tra provider operation IDs và ledger.
-- Order owner giữ trạng thái Pending/Unknown, không tự đánh dấu Failed.
-- Platform kiểm tra network, DNS, broker và telemetry.
-- IC thống nhất một nguồn cập nhật và thứ tự hành động.
-- Product/communications xác định thông điệp cho người mua.
+- Checkout on-call checks SLIs and halts unsafe retries.
+- Payment owner inspects provider operation IDs and ledger records.
+- Order owner keeps status Pending/Unknown rather than marking Failed prematurely.
+- Platform checks networking, DNS, broker, and telemetry.
+- IC maintains a single update stream and action sequence.
+- Product/communications crafts customer messaging.
 
-### 29.2. Hành động
+### 29.2. Actions
 
-1. Giới hạn hoặc pause capture requests mới theo policy.
-2. Tra cứu provider status bằng stable idempotency key.
-3. Đối chiếu Payment DB và Order DB.
-4. Reconcile các attempt có kết quả chưa biết.
-5. Phát event kết quả cuối qua outbox khi trạng thái đã xác định.
-6. Consumer deduplicate và cập nhật Order.
-7. Mở traffic dần, theo dõi success ratio và duplicate charge count.
+1. Throttle or pause new capture requests per policy.
+2. Query provider status using stable idempotency keys.
+3. Cross-check Payment DB and Order DB.
+4. Reconcile attempts in unknown state.
+5. Publish terminal outcome events via outbox once state is confirmed.
+6. Consumers deduplicate and update Order.
+7. Gradually reopen traffic while monitoring success ratio and duplicate-charge counts.
 
-### 29.3. Điều cần cải tiến
+### 29.3. Improvements
 
-- Timeout phải biểu diễn Unknown outcome, không tự coi là Failed.
-- Retry policy phải dựa trên idempotency.
-- SLI cần đo logical checkout completion, không chỉ HTTP 200.
-- Runbook phải có provider reconciliation.
-- Contract Payment/Checkout phải mô tả trạng thái pending và terminal.
-- Game day cần test crash sau provider capture nhưng trước response.
+- Timeouts must map to an Unknown outcome, never automatically Failed.
+- Retry policies must rely on idempotency.
+- SLIs should measure logical checkout completion, not just HTTP 200.
+- Runbooks must include provider reconciliation steps.
+- Payment/Checkout contracts must explicitly cover pending and terminal states.
+- Game days must test crashing after provider capture but before response receipt.
 
-Incident này cho thấy coordination cost giảm khi **các team đã thống nhất semantics và owner trước sự cố**. Nếu bắt đầu xác định idempotency key và quyền dừng retry trong lúc charge đang xảy ra, coordination delay sẽ làm thiệt hại tăng.
+This incident shows coordination cost drops when **teams align on semantics and ownership before an outage**. Debating idempotency keys and retry-stop authority while double charges are happening compounds losses.
 
-## 30. Ví dụ incident: shared platform deployment gây lỗi nhiều service
+## 30. Incident example: shared platform deploy breaking multiple services
 
-**Bối cảnh:** Platform Team phát hành một runtime template đổi default readiness timeout. Một số service Java khởi động lâu hơn và bị restart liên tục.
+**Context:** Platform Team releases a runtime template changing the default readiness timeout. Several Java services take longer to boot and enter crash-restart loops.
 
-Các hành động:
+Actions:
 
-- Platform IC/owner xác định version template và phạm vi consumer.
-- Service owners kiểm tra ảnh hưởng và dùng rollback/override theo policy.
-- Không cần mọi product team cùng deploy nếu template version được pin.
-- Platform khôi phục default hoặc phát hành patch tương thích.
-- Dashboard đo startup failure và affected services.
-- Postmortem kiểm tra vì sao canary không phát hiện và vì sao rollout không có blast-radius limit.
+- Platform IC/owner identifies template version and impacted consumers.
+- Service owners assess impact and apply rollbacks/overrides per policy.
+- Product teams do not all need to deploy together when template versions are pinned.
+- Platform restores the default or ships a compatible patch.
+- Dashboards track startup failures and impacted services.
+- Postmortem examines why canary missed it and why rollout lacked blast-radius limits.
 
-Bài học: shared platform có blast radius rộng, nên cần release rings, version pinning, compatibility tests và một kênh thông báo rõ. Platform owner phải có trách nhiệm vận hành như một product owner; consumer owner vẫn cần hiểu config của service mình.
+Lesson: shared platforms carry wide blast radius, requiring release rings, version pinning, compatibility tests, and clear announcement channels. Platform owners must operate like product owners; consumer owners must still understand their service configurations.
 
-## 31. Ví dụ incident: broker lag và phối hợp nhiều consumer
+## 31. Incident example: broker lag and multi-consumer coordination
 
-**Bối cảnh:** một partition nóng khiến Inventory consumer lag tăng; Order status bị chậm, Notification gửi muộn.
+**Context:** A hot partition drives up Inventory consumer lag; Order statuses stall and Notifications arrive late.
 
-Các nhóm cần tránh hành động xung đột:
+Teams must avoid conflicting actions:
 
-- Broker owner kiểm tra partition, ISR, throughput và cluster saturation.
-- Inventory owner kiểm tra handler time, DB lock, duplicate và partition key.
-- Order owner xác định mức chậm trạng thái nào ảnh hưởng user SLO.
-- Notification owner xác định backlog có thể replay và tránh gửi trùng.
-- IC quyết định ưu tiên tài nguyên và cách thông báo degraded behavior.
+- Broker owner checks partitions, ISRs, throughput, and cluster saturation.
+- Inventory owner checks handler latency, DB locks, duplicates, and partition keys.
+- Order owner determines what status delay breaches user SLOs.
+- Notification owner checks replayable backlog and prevents duplicate sends.
+- IC prioritizes resources and approves degraded messaging.
 
-Nếu mọi nhóm cùng tăng concurrency, DB có thể bị quá tải nặng hơn. Nếu broker team tăng partition count trong khi ordering contract không được kiểm tra, consumer có thể xử lý out-of-order. Coordination tốt yêu cầu **một bức tranh end-to-end và một quyết định có owner**.
+If every team cranks up concurrency together, the DB can collapse under overload. If the broker team bumps partition counts without checking ordering contracts, consumers can process events out of order. Effective coordination requires **an end-to-end view and owned decisions**.
 
-## 32. Communication protocol mẫu cho incident
+## 32. Sample incident communication protocol
 
-Một incident channel có thể dùng cấu trúc cập nhật:
+An incident channel can use structured updates:
 
 ~~~text
 [10:12] SEV-2 — Checkout degraded
 Impact:
-- 18% eligible checkout attempts tại region A bị timeout.
-- Payment status có một nhóm unknown outcome.
+- 18% of eligible checkout attempts in region A are timing out.
+- A subset of payment statuses are in unknown outcome.
 
 Confirmed:
-- Payment provider latency tăng.
-- Checkout retry đã được giảm theo policy.
+- Payment provider latency increased.
+- Checkout retries were throttled per policy.
 
 Actions:
-- Payment: đối soát operation IDs.
-- Checkout: giữ Pending cho outcome chưa xác định.
-- Platform: kiểm tra network/provider route.
+- Payment: reconciling operation IDs.
+- Checkout: holding Pending for unresolved outcomes.
+- Platform: checking network/provider routing.
 
 Decisions:
-- Không gửi capture retry mới khi chưa xác định outcome cũ.
+- Do not send new capture retries until prior outcomes are resolved.
 
 Risks:
-- Order status update đang chậm do broker lag.
+- Order status updates are delayed due to broker lag.
 
 Next update:
 - 10:25
@@ -1023,51 +1023,51 @@ IC:
 - <role/contact>
 ~~~
 
-Mẫu này cần điều chỉnh theo kênh và chính sách. Không dùng placeholder contact trong incident thật; service catalog phải cung cấp đường liên hệ đúng.
+Adapt this template to local channels and policies. Never leave placeholder contacts in real incidents; service catalogs must supply live routes.
 
-## 33. Họp sau incident: biến dữ kiện thành thay đổi
+## 33. Post-incident review: turning facts into change
 
-Một buổi review nên tập trung vào:
+Reviews should focus on:
 
-- Tác động và timeline.
-- Những giả định đã đúng/sai.
-- Thời gian chờ giữa các team và nguyên nhân.
-- Thiếu quyền, tooling, contract hay runbook nào.
-- Những thao tác thủ công có thể tự động hóa.
-- Những failure mode chưa được test.
-- Hành động ngăn ngừa/phát hiện/mitigate/recover.
-- Owner và thời hạn.
+- Impact and timeline.
+- Assumptions that held or failed.
+- Cross-team wait times and their causes.
+- Missing permissions, tooling, contracts, or runbooks.
+- Manual steps ready for automation.
+- Untested failure modes.
+- Preventive, detective, mitigative, and recovery actions.
+- Owners and due dates.
 
-Ví dụ action items:
+Example action items:
 
-| Action | Owner | Tiêu chí hoàn tất |
+| Action | Owner | Completion criteria |
 |---|---|---|
-| Bổ sung idempotency lookup trước retry capture | Payment Team | Test timeout sau capture không tạo charge thứ hai |
-| Thêm dashboard checkout unknown outcomes | Checkout Team | Alert có route và runbook |
-| Tự động tạo incident dependency graph | Platform Team | Alert hiển thị owner/dependency |
-| Contract test cho Payment status transitions | Payment + Checkout | CI chặn thay đổi không tương thích |
-| Game day broker replay | Platform + consumers | Không duplicate side effect, lag drain trong mục tiêu |
+| Add idempotency lookup before capture retry | Payment Team | Post-capture timeout test creates zero duplicate charges |
+| Add checkout unknown-outcomes dashboard | Checkout Team | Alert includes routing and runbook |
+| Auto-generate incident dependency graphs | Platform Team | Alerts display owners/dependencies |
+| Contract tests for Payment status transitions | Payment + Checkout | CI blocks incompatible changes |
+| Broker replay game day | Platform + consumers | Zero duplicate side effects, lag drains within target |
 
-Không để mọi action đều giao cho một nhóm SRE dù nguyên nhân nằm ở business service. Owner phải đúng với khả năng thay đổi.
+Never dump every action onto one SRE team when root causes live in business services. Assign owners who actually hold the power to change the system.
 
-## 34. Giảm coordination cost bằng decision records
+## 34. Reducing coordination cost with decision records
 
-Những quyết định kiến trúc quan trọng nên có Architecture Decision Record (ADR) ngắn:
+Key architectural choices deserve short Architecture Decision Records (ADRs):
 
 ~~~markdown
-# ADR-012: Order events dùng orderId làm partition key
+# ADR-012: Order events use orderId as partition key
 
 ## Context
-Consumer cần giữ thứ tự trạng thái theo một order.
+Consumers require state transition ordering per order.
 
 ## Decision
-Dùng orderId làm event key cho các event trong order lifecycle.
+Use orderId as the event key for order lifecycle events.
 
 ## Consequences
-- Giữ ordering theo order trong một partition.
-- Một merchant lớn có thể phân tán qua nhiều order.
-- Không có total order giữa mọi order của merchant.
-- Consumer phải idempotent và xử lý replay.
+- Preserves per-order ordering within a partition.
+- One large merchant can spread across multiple orders.
+- No total ordering across all orders for a merchant.
+- Consumers must be idempotent and handle replays.
 
 ## Owners
 - Order producer:
@@ -1075,110 +1075,110 @@ Dùng orderId làm event key cho các event trong order lifecycle.
 - Platform broker:
 ~~~
 
-ADR giảm việc phải giải thích lại quyết định qua từng incident hoặc mỗi lần onboarding. Nó không thay thế tài liệu vận hành và cần được cập nhật khi quyết định đã lỗi thời.
+ADRs stop teams from re-litigating old decisions during every incident or onboarding. They do not replace operational runbooks and must be updated when superseded.
 
-### Khi nào nên viết ADR?
+### When should you write an ADR?
 
-- Chọn data ownership hoặc consistency model.
-- Đổi event partition key.
-- Đưa một domain rule sang service mới.
-- Quyết định sync API hay async event.
-- Thay đổi release/deployment strategy.
-- Thay đổi cơ chế failover hoặc recovery.
-- Chấp nhận một trade-off latency/cost/reliability dài hạn.
+- Selecting data ownership or consistency models.
+- Changing event partition keys.
+- Moving a domain rule to a new service.
+- Choosing sync APIs vs. async events.
+- Changing release/deployment strategies.
+- Changing failover or recovery mechanisms.
+- Accepting long-term latency/cost/reliability trade-offs.
 
-Không cần ADR cho mọi tên biến hoặc một bug fix nhỏ. Mục tiêu là ghi lại **quyết định có ảnh hưởng nhiều team hoặc khó đảo ngược**.
+You do not need an ADR for variable names or minor bug fixes. Focus on **decisions spanning multiple teams or hard to reverse**.
 
-## 35. Giảm chi phí bàn giao qua shared vocabulary
+## 35. Reducing handoff friction through shared vocabulary
 
-Các nhóm đôi khi dùng cùng từ nhưng hiểu khác nhau:
+Teams sometimes use identical words with different meanings:
 
-- “Available” nghĩa database mở port, hay API phục vụ được?
-- “Processed” nghĩa consumer nhận message, commit DB, hay ACK broker?
-- “Payment succeeded” nghĩa authorize, capture hay provider trả 200?
-- “Order created” nghĩa row đã commit hay người dùng thấy confirmation?
-- “Rollback” nghĩa đổi image, revert schema hay bù trừ business side effect?
+- Does "Available" mean the DB port is open, or the API is serving requests?
+- Does "Processed" mean the consumer read the message, committed the DB, or ACKed the broker?
+- Does "Payment succeeded" mean authorized, captured, or HTTP 200 from the provider?
+- Does "Order created" mean the row committed, or the user saw confirmation?
+- Does "Rollback" mean reverting an image, reverting a schema, or compensating business side effects?
 
-Một glossary domain/technical giúp tránh tranh cãi trong incident. Mỗi từ quan trọng cần:
+A shared domain/technical glossary prevents arguments mid-incident. Each critical term needs:
 
-- Định nghĩa.
-- Ranh giới sự kiện và state transition.
+- Definition.
+- Event boundaries and state transitions.
 - Owner.
-- Nguồn dữ liệu authoritative.
-- Cách đo/quan sát.
-- Các trường hợp ngoại lệ.
+- Authoritative data source.
+- How it is measured/observed.
+- Edge cases.
 
-Ví dụ “PaymentCaptured” phải có semantics chính xác và event identity; không dùng chung với “PaymentAuthorized” chỉ vì UI đều hiện chữ “thành công”.
+For example, `PaymentCaptured` must carry exact semantics and event identity; never conflate it with `PaymentAuthorized` just because both show "Success" in the UI.
 
-## 36. Quy trình escalation và dependency support
+## 36. Escalation workflows and dependency support
 
-Một dependency contract nên nêu:
+A dependency contract should state:
 
-- Owner và kênh on-call.
-- SLO/maintenance window.
-- Timeout, quota và rate limit.
-- Các loại lỗi có thể retry.
-- Quy trình incident escalation.
-- Data freshness/consistency.
-- Version compatibility.
-- Security/data handling.
-- Cách yêu cầu capacity hoặc support.
+- Owner and on-call channel.
+- SLOs and maintenance windows.
+- Timeouts, quotas, and rate limits.
+- Retryable error types.
+- Incident escalation process.
+- Data freshness/consistency guarantees.
+- Version compatibility rules.
+- Security/data handling rules.
+- How to request capacity or support.
 
-Không phải mọi lỗi downstream đều cần page toàn bộ tổ chức. Có thể escalation theo mức ảnh hưởng và thời gian:
+Not every downstream hiccup warrants paging the whole organization. Escalate in proportion to impact and urgency:
 
 ~~~text
-Service owner phát hiện dependency degradation
+Service owner detects dependency degradation
         |
-        +-- Có workaround, SLO chưa bị đe dọa
-        |        -> Ticket/notify theo giờ làm việc
+        +-- Workaround exists, SLO not threatened
+        |        -> Ticket/notify during business hours
         |
-        +-- User journey vi phạm SLO
+        +-- User journey breaching SLO
         |        -> Page dependency owner
         |
-        +-- Data/security/financial invariant bị đe dọa
-                 -> Incident command + owner liên quan ngay
+        +-- Data/security/financial invariant threatened
+                 -> Incident command + relevant owners immediately
 ~~~
 
-Thời gian escalation cần phù hợp với RTO/SLO và severity. Đừng tạo quy tắc “đợi 30 phút rồi mới gọi” nếu hệ thống đang mất dữ liệu hoặc charge sai.
+Escalation timers must fit RTO/SLOs and severity. Never enforce a "wait 30 minutes before paging" rule while the system is losing data or double-charging.
 
-## 37. Quản lý thay đổi và lịch phát hành
+## 37. Change management and release schedules
 
-Một cách giảm coordination cost là thiết kế để các service có thể chạy mixed versions:
+Design services to run mixed versions safely to minimize coordination:
 
-- API changes additive trước, removal sau deprecation.
-- Event consumer hỗ trợ schema cũ và mới trong cửa sổ migration.
-- Database expand-contract.
-- Image digest và config revision được pin.
-- Feature flag cho rollout hành vi mới.
-- Canary theo cohort/region.
-- Consumer contract tests trong CI.
-- Release notes có owner và tác động.
-- Rollback plan tương thích với schema/data đã thay.
+- Make API changes additive first; remove only after deprecation.
+- Ensure event consumers support old and new schemas during migration windows.
+- Use expand-contract database migrations.
+- Pin image digests and config revisions.
+- Gate new behaviors with feature flags.
+- Run canaries by cohort/region.
+- Run consumer contract tests in CI.
+- Publish release notes with owners and impacts.
+- Keep rollback plans compatible with modified schemas/data.
 
-**Synchronous release train** đôi khi cần cho một thay đổi thật sự không thể tương thích, nhưng nếu đó là điều kiện thường xuyên thì ranh giới có thể chưa tốt.
+**Synchronous release trains** are occasionally needed for truly incompatible shifts, yet needing them routinely signals flawed boundaries.
 
-### Release train có thể hữu ích khi nào?
+### When can a release train help?
 
-- Có một migration toàn nền tảng với cửa sổ bảo trì.
-- Thay đổi protocol/security bắt buộc đồng bộ.
-- Có một hệ thống tích hợp cũ không hỗ trợ version negotiation.
-- Một business launch có nhiều phần phụ thuộc chặt cần cutover chung.
+- Platform-wide migrations requiring maintenance windows.
+- Mandatory synchronous protocol/security cutovers.
+- Legacy integrations lacking version negotiation.
+- Tightly coupled business launches needing coordinated cutover.
 
-Ngay cả khi dùng release train, cần giới hạn scope, rehearsal, rollback/fallback và quyết định owner. Không dùng release train để bù cho contract không rõ.
+Even with a release train, bound scope, rehearse steps, prepare rollbacks/fallbacks, and assign owners. Never use release trains to mask fuzzy contracts.
 
-## 38. Coordination cost và incident risk trong distributed transactions
+## 38. Coordination cost and incident risk in distributed transactions
 
-Một giao dịch qua Order, Inventory và Payment có thể cần saga hoặc workflow. Các nhóm phải thống nhất:
+A transaction spanning Order, Inventory, and Payment may need a saga or workflow. Teams must agree on:
 
-- State machine và terminal states.
-- Timeout/deadline.
-- Retry/idempotency.
-- Compensation và điều kiện không thể compensation.
-- Event schema và ordering.
-- Reconciliation khi provider outcome không rõ.
-- Người sở hữu từng bước và toàn bộ user journey.
+- State machines and terminal states.
+- Timeouts/deadlines.
+- Retries/idempotency.
+- Compensation and non-compensable conditions.
+- Event schemas and ordering.
+- Reconciliation when provider outcomes are unknown.
+- Owners for each step and the overall user journey.
 
-Ví dụ:
+Example:
 
 ~~~text
 Create Order
@@ -1192,55 +1192,55 @@ Confirm Order
 Capture Payment
 ~~~
 
-Thứ tự thực tế tùy business policy; ví dụ này chỉ minh họa một workflow. Nếu capture trước rồi reserve thất bại, cần refund/void theo semantics provider. Nếu reserve trước rồi payment thất bại, cần release stock. Một service không thể tự quyết compensation của service khác mà không có contract.
+Actual ordering depends on business policy; this merely illustrates one flow. If capture runs before reservation fails, refund/void per provider semantics. If reservation runs before payment fails, release stock. One service cannot unilaterally decide another service's compensation without a contract.
 
-Coordination cost được giảm khi state machine, event IDs và failure behavior đã được thống nhất trước. Trong incident, các owner có thể thực hiện đúng phần mình thay vì tranh luận workflow từ đầu.
+Coordination cost drops when state machines, event IDs, and failure behaviors are settled upfront. During incidents, owners execute their parts instead of inventing workflows from scratch.
 
-## 39. Kỹ thuật xử lý sự cố có kiểm soát
+## 39. Controlled incident operations
 
-Một incident lớn cần quản lý thay đổi trong lúc điều tra:
+Major incidents require disciplined change management during investigation:
 
-- Tạo danh sách action đang chạy để tránh hai người thực hiện cùng thao tác.
-- Ghi command/change, người thực hiện, thời gian và kết quả.
-- Xác định thao tác có thể đảo ngược và thao tác không thể đảo ngược.
-- Snapshot dữ liệu/metadata quan trọng trước khi sửa nếu phù hợp.
-- Dừng các job tự động có thể tạo side effect trong giai đoạn recovery.
-- Không chạy nhiều mitigation mâu thuẫn cùng lúc.
-- Kiểm tra SLI sau từng bước lớn.
-- Có tiêu chí rollback mitigation nếu tình hình xấu hơn.
+- Maintain a live list of active actions so two people never run overlapping steps.
+- Log commands/changes, executors, timestamps, and outcomes.
+- Distinguish reversible actions from irreversible ones.
+- Snapshot critical data/metadata before manual edits where appropriate.
+- Halt automated jobs that might trigger side effects during recovery.
+- Avoid running conflicting mitigations simultaneously.
+- Check SLIs after each major step.
+- Define rollback criteria if a mitigation worsens impact.
 
-Ví dụ: nếu một team tăng retry và team khác bật circuit breaker, hành vi tổng thể có thể khó dự đoán. IC/technical lead cần thống nhất một chiến lược duy nhất hoặc phân vùng rõ.
+For instance, if one team raises retries while another opens circuit breakers, aggregate behavior becomes unpredictable. The IC/technical lead must enforce one coherent strategy or clean partitioning.
 
-## 40. Game day: diễn tập coordination, không chỉ test kỹ thuật
+## 40. Game days: rehearsing coordination, not just technical failover
 
-Game day nên kiểm tra cả khả năng phối hợp:
+Game days should test human coordination as well:
 
-1. Alert đến đúng on-call route không?
-2. Responder có tìm được owner và runbook không?
-3. Incident commander có thể được chỉ định nhanh không?
-4. Mọi nhóm có nhìn cùng dashboard và timeline không?
-5. Có thể phân biệt dữ kiện với giả thuyết không?
-6. Ai có quyền rollback/pause/failover?
-7. Hành động có được ghi audit?
-8. Các team có hiểu contract và business invariants của nhau không?
-9. Synthetic journey có xác nhận recovery không?
-10. Handoff giữa ca có giữ được ngữ cảnh không?
+1. Do alerts reach the right on-call route?
+2. Can responders locate owners and runbooks quickly?
+3. Can an incident commander be designated promptly?
+4. Do all teams view the same dashboards and timeline?
+5. Are confirmed facts kept distinct from hypotheses?
+6. Who holds rollback/pause/failover authority?
+7. Are actions properly audited?
+8. Do teams understand each other's contracts and business invariants?
+9. Do synthetic journeys verify recovery?
+10. Do shift handoffs preserve context?
 
-### Kịch bản game day
+### Game day scenarios
 
-- Payment provider timeout.
+- Payment provider timeouts.
 - Broker consumer lag.
-- Secret rotation sai.
-- API schema breaking.
+- Botched secret rotation.
+- Breaking API schema change.
 - Database failover.
-- Shared library gây regression.
-- Primary region mất kết nối.
-- Alert route sai owner.
-- Incident commander không có mặt, cần deputy.
+- Shared library regression.
+- Primary region connectivity loss.
+- Misrouted owner alerts.
+- Absent primary IC requiring a deputy.
 
-Game day không nên gây rủi ro thật vượt phạm vi được phê duyệt. Dùng sandbox hoặc fault injection có giới hạn, có stop condition và người điều phối độc lập khi cần.
+Game days must never impose unapproved production risk. Use sandboxes or bounded fault injection with explicit stop conditions and an independent facilitator when needed.
 
-## 41. Runbook mẫu cho incident xuyên nhiều service
+## 41. Sample runbook for cross-service incidents
 
 ~~~markdown
 # Incident Runbook — Commerce checkout
@@ -1273,10 +1273,10 @@ Game day không nên gây rủi ro thật vượt phạm vi được phê duyệ
 - External provider:
 
 ## Triage
-1. Xác minh user journey và business outcome.
-2. Trace critical path và dependency latency.
-3. Kiểm tra retry, idempotency, DB/queue state.
-4. Phân loại confirmed facts và hypotheses.
+1. Verify user journey and business outcome.
+2. Trace critical path and dependency latency.
+3. Check retries, idempotency, DB/queue state.
+4. Separate confirmed facts from hypotheses.
 
 ## Mitigation
 - Feature flag:
@@ -1302,219 +1302,219 @@ Game day không nên gây rủi ro thật vượt phạm vi được phê duyệ
 - Follow-up actions:
 ~~~
 
-## 42. Những anti-pattern làm chi phí phối hợp tăng
+## 42. Anti-patterns that inflate coordination cost
 
-**Một service có nhiều owner nhưng không có primary owner.** Khi incident xảy ra, mọi người chờ người khác quyết định. Cần một accountable team và contributing teams rõ.
+**A service with many owners and no primary owner.** During incidents, everyone waits for someone else to decide. Assign one accountable team and clear contributing teams.
 
-**Mọi thay đổi đều cần họp liên nhóm.** Contract không rõ hoặc quyền tự phục vụ thiếu. Cần compatibility tests và policy tự động.
+**Every change needs a cross-team meeting.** Contracts are unclear or self-service is missing. Invest in compatibility tests and automated policies.
 
-**Shared database được dùng như API.** Mỗi nhóm sửa bảng của nhóm khác, release phải đồng bộ. Cần data ownership và contract.
+**Shared database used as an API.** Teams edit each other's tables and must synchronize releases. Establish data ownership and explicit contracts.
 
-**Platform trở thành ticket queue.** Thao tác thông thường phụ thuộc người trung tâm. Cần self-service, golden path và guardrails.
+**Platform becomes a ticket queue.** Routine tasks wait on a central group. Provide self-service, golden paths, and guardrails.
 
-**Một nhóm trực quá nhiều service không liên quan.** Cognitive load cao, triage chậm. Cần giảm scope hoặc tổ chức theo domain.
+**One team on-call for too many unrelated services.** High cognitive load and slow triage. Narrow scope or reorganize by domain.
 
-**Không có incident commander.** Responder nhận lệnh mâu thuẫn, status không nhất quán. Cần command structure theo severity.
+**No incident commander.** Responders follow conflicting directions and issue inconsistent updates. Enforce command structures scaled by severity.
 
-**Nhiều nhóm cùng mitigation mà không ghi nhận.** Thao tác trùng hoặc ngược nhau. Cần incident timeline và change log.
+**Teams mitigate concurrently without logging.** Duplicate or contradictory actions. Maintain one incident timeline and change log.
 
-**Chỉ tối ưu MTTR trung bình.** Có thể che incident nghiêm trọng và tác động correctness. Cần severity, user impact và tail metrics.
+**Optimizing only average MTTR.** Masks severe incidents and correctness defects. Track severity, user impact, and tail metrics.
 
-**Postmortem không có action owner.** Cùng sự cố lặp lại. Cần action items đo được và theo dõi hoàn tất.
+**Postmortems without action owners.** Identical outages recur. Define measurable action items and track completion.
 
-**Dùng microservices để né phối hợp trong thiết kế.** Network call và event chỉ chuyển chi phí sang runtime/incident. Cần contract và failure behavior.
+**Using microservices to dodge design coordination.** Network calls and events merely push costs into runtime and incidents. Specify contracts and failure semantics upfront.
 
-**Tách service nhưng không tách quyền dữ liệu.** Ownership chỉ trên sơ đồ. Cần schema/role boundaries.
+**Splitting services without splitting data access.** Ownership exists only on diagrams. Enforce schema and role boundaries.
 
-**Không có handoff khi đổi team.** Catalog, on-call, secret và runbook sai. Cần transition package và shadowing.
+**No handoff during team ownership transfers.** Stale catalogs, on-call routes, secrets, and runbooks. Require transition packages and shadowing.
 
-**Alert quá nhiều hoặc quá ít.** On-call mệt hoặc phát hiện muộn. Cần symptom-based alerts, burn rate và runbook.
+**Too many or too few alerts.** On-call burnout or late detection. Use symptom-based alerts, burn rates, and linked runbooks.
 
-**Không phân biệt mitigation với resolution.** Dịch vụ mở lại nhưng dữ liệu chưa đối soát. Cần recovery acceptance criteria riêng.
+**Confusing mitigation with resolution.** Traffic returns while data remains unreconciled. Keep separate recovery acceptance criteria.
 
-## 43. Khi nào nên hợp nhất service hoặc team?
+## 43. When should you merge services or teams?
 
-Dấu hiệu nên xem xét hợp nhất:
+Signs consolidation is worth evaluating:
 
-- Hai service luôn deploy cùng nhau.
-- API giữa chúng có latency thấp nhưng transaction chung là bắt buộc.
-- Hai team phải tham gia hầu hết thay đổi của nhau.
-- Data ownership không thể tách hợp lý.
-- Service nhỏ không có nhu cầu scale/release độc lập.
-- On-call overhead lớn hơn giá trị tách.
-- Một ranh giới gây nhiều incident do contract không thể ổn định.
-- Một nhóm có thể sở hữu năng lực chung mà không quá tải.
+- Two services always deploy together.
+- Their inter-service API needs low latency while requiring shared transactions.
+- Both teams must join almost every change either makes.
+- Data ownership cannot be cleanly separated.
+- A tiny service has no independent scaling or release need.
+- On-call overhead outweighs the value of separation.
+- One boundary triggers frequent outages due to unstable contracts.
+- One team can own the combined capability without overload.
 
-Hợp nhất có thể là merge code vào modular monolith, gộp deployment nhưng giữ module boundary, hoặc gộp team ownership. Không nhất thiết phải xóa ngay service và dữ liệu. Cần migration plan, compatibility và rollback.
+Consolidation can mean merging code into a modular monolith, co-deploying while keeping module boundaries, or unifying team ownership. You do not have to delete services and data immediately; plan migrations, compatibility, and rollbacks.
 
-### Không hợp nhất chỉ vì hai service từng có incident chung
+### Do not merge merely because two services shared one outage
 
-Một dependency được thiết kế tốt vẫn có thể cùng gặp lỗi do outage hạ tầng. Quyết định hợp nhất phải dựa trên thay đổi thường xuyên, data/consistency boundary, scale profile và coordination cost dài hạn.
+Even well-designed dependencies can fail together during an infrastructure outage. Consolidation decisions must rest on change frequency, data/consistency boundaries, scaling profiles, and long-term coordination cost.
 
-## 44. Khi nào nên tách thêm service/team?
+## 44. When should you split another service or team?
 
-Có thể cân nhắc tách khi:
+Consider splitting when:
 
-- Một domain có hai nhóm thay đổi độc lập và thường xuyên cản nhau.
-- Một phần có scale/capacity profile khác hẳn.
-- Một failure domain cần isolation.
-- Có nguồn dữ liệu và invariant riêng.
-- Contract ổn định, consumer có thể hoạt động độc lập.
-- Có owner và on-call đủ năng lực.
-- Lợi ích release/scale/ownership vượt chi phí distributed operations.
+- Two groups inside one domain change independently and constantly block each other.
+- One part has a sharply distinct scaling/capacity profile.
+- A failure domain requires strict isolation.
+- Clear separate data sources and invariants exist.
+- Contracts can stay stable and consumers can operate independently.
+- Capable owners and on-call capacity exist.
+- Release/scale/ownership gains exceed distributed operational costs.
 
-Không tách khi lý do duy nhất là một folder quá nhiều file, muốn dùng công nghệ khác cho một function nhỏ hoặc muốn có thêm một team trong sơ đồ.
+Never split solely because a folder has too many files, someone wants a different language for a small function, or someone wants another box on the org chart.
 
-## 45. Framework đánh giá quyết định kiến trúc
+## 45. Architectural decision evaluation framework
 
-Có thể dùng bảng chấm định tính trước khi tách service:
+Use a qualitative scoring table before splitting services:
 
-| Tiêu chí | Hợp nhất có xu hướng phù hợp | Tách có xu hướng phù hợp |
+| Criterion | Consolidation tends to fit | Splitting tends to fit |
 |---|---|---|
-| Tần suất thay đổi | Thường đổi cùng nhau | Thường đổi độc lập |
-| Data invariant | Transaction chung | Có thể quản lý qua contract/saga |
-| Scale | Tương tự | Khác biệt lớn |
-| Failure isolation | Không cần riêng | Cần giới hạn blast radius |
-| Ownership | Một team đủ năng lực | Có owner riêng rõ |
-| API stability | Nội bộ, thay đổi liên tục | Contract ổn định |
-| Release | Cần đồng bộ | Cần độc lập |
-| Operational maturity | Chưa có observability/on-call | Có platform và SRE capability |
-| Cognitive load | Một domain đơn giản | Các domain khác biệt rõ |
-| Coordination cost | Tăng do chia nhỏ | Giảm nhờ ranh giới mới |
+| Change frequency | Usually change together | Usually change independently |
+| Data invariants | Shared transactions | Manageable via contracts/sagas |
+| Scaling | Similar | Sharply different |
+| Failure isolation | Separate isolation unneeded | Must cap blast radius |
+| Ownership | One capable team | Clear separate owners |
+| API stability | Internal, constantly shifting | Stable contracts |
+| Releases | Need synchronization | Need independence |
+| Operational maturity | Lacks observability/on-call | Platform and SRE capability ready |
+| Cognitive load | One straightforward domain | Clearly distinct domains |
+| Coordination cost | Rises if fragmented | Drops with cleaner boundaries |
 
-Đây không phải thang điểm cơ học. Một tiêu chí như data correctness hoặc security có thể có trọng số cao hơn nhiều tiêu chí khác.
+This is not a mechanical scorecard. Criteria like data correctness or security carry far greater weight than others.
 
-## 46. Kế hoạch cải thiện coordination cost trong 90 ngày
+## 46. A 90-day plan to improve coordination cost
 
-Một lộ trình mẫu:
+Sample roadmap:
 
-**Ngày 1–15: đo hiện trạng**
+**Days 1–15: Baseline current state**
 
-- Inventory service/team/dependencies.
-- Đo lead time và wait time.
-- Xác định các thay đổi cần nhiều nhóm nhất.
-- Kiểm tra service catalog, on-call, dashboard và runbook.
-- Phân loại incident gần đây theo nguyên nhân coordination.
+- Inventory services, teams, and dependencies.
+- Measure lead time and wait time.
+- Identify changes involving the most teams.
+- Audit service catalog, on-call routes, dashboards, and runbooks.
+- Classify recent incidents by coordination friction.
 
-**Ngày 16–30: làm rõ ownership**
+**Days 16–30: Clarify ownership**
 
-- Gán primary owner cho service và tài nguyên.
-- Xác định incident commander/deputy.
-- Cập nhật escalation path.
-- Viết dependency/contract map.
-- Thống nhất severity và communication protocol.
+- Assign primary owners to services and resources.
+- Designate incident commanders and deputies.
+- Update escalation paths.
+- Map dependencies and contracts.
+- Standardize severity tiers and communication protocols.
 
-**Ngày 31–60: tự động hóa điểm nghẽn**
+**Days 31–60: Automate bottlenecks**
 
-- Contract tests và compatibility gates.
-- Golden path/self-service provisioning.
-- Release metadata và deploy markers.
-- Runbook links từ alert.
-- Chuẩn hóa trace/correlation và service catalog.
-- Giảm approval thủ công có thể chuyển thành policy tự động.
+- Contract tests and compatibility gates.
+- Golden paths and self-service provisioning.
+- Release metadata and deploy markers.
+- Runbook links embedded in alerts.
+- Standardized tracing/correlation and service catalog.
+- Convert manual approvals into automated policy gates where safe.
 
-**Ngày 61–75: diễn tập**
+**Days 61–75: Rehearse**
 
-- Game day incident xuyên service.
-- Test rollback/feature flag/pause consumer.
-- Test handoff giữa ca.
-- Đo TTD, time to owner, mitigation và recovery.
-- Ghi các điểm chưa rõ quyền quyết định.
+- Cross-service incident game days.
+- Test rollbacks, feature flags, and consumer pauses.
+- Practice shift handoffs.
+- Measure TTD, time to owner, mitigation, and recovery.
+- Surface unclear decision authorities.
 
-**Ngày 76–90: đánh giá và điều chỉnh**
+**Days 76–90: Evaluate and adjust**
 
-- So sánh lead time, handoff và wait time.
-- Review SLO/incident impact.
-- Chọn service cần hợp nhất/tách.
-- Ưu tiên action items theo rủi ro.
-- Cập nhật team topology và platform roadmap.
+- Compare lead times, handoffs, and wait times.
+- Review SLO and incident impacts.
+- Decide which services to merge or split.
+- Prioritize remaining actions by risk.
+- Update team topologies and platform roadmap.
 
-Không nên đặt mục tiêu “giảm 50% cuộc họp” một cách cứng nhắc. Mục tiêu là giảm thời gian chờ và lỗi do thiếu contract trong khi giữ chất lượng quyết định.
+Never set rigid targets like "cut meetings by 50%." Aim to reduce wait time and contract defects while preserving decision quality.
 
-## 47. Bài tập thực hành
+## 47. Practice exercises
 
-### Bài A — Phân tích coordination graph
+### Exercise A — Coordination graph analysis
 
-Một thay đổi Checkout cần Checkout, Order, Payment, Inventory, Platform và Security. Hãy vẽ dependency graph, phân loại ai bắt buộc thực hiện, ai tham vấn, ai chỉ cần được thông báo. Đề xuất contract hoặc automation để giảm ít nhất một vòng bàn giao.
+A Checkout change requires Checkout, Order, Payment, Inventory, Platform, and Security. Draw the dependency graph and classify who must execute, who must be consulted, and who only needs notification. Propose contracts or automation to cut at least one handoff loop.
 
-### Bài B — Tính wait time
+### Exercise B — Wait time calculation
 
-Một feature mất 3 ngày code/test, 2 ngày chờ API review, 4 ngày chờ consumer team và 1 ngày canary. Tính lead time, tỷ lệ thời gian chờ và nêu ba thay đổi quy trình có thể giảm wait time mà không bỏ kiểm soát.
+A feature takes 3 days of coding/testing, 2 days waiting for API review, 4 days waiting on a consumer team, and 1 day for canary. Compute total lead time, wait-time percentage, and three process changes that cut wait time without weakening controls.
 
-### Bài C — Incident commander
+### Exercise C — Incident commander
 
-Checkout, Payment và Broker cùng bị ảnh hưởng. Hãy phân vai IC, technical lead, service owners, communications và scribe. Viết cập nhật đầu tiên gồm confirmed facts, hypotheses, actions và next update.
+Checkout, Payment, and Broker are all impacted. Assign roles for IC, technical lead, service owners, communications, and scribe. Draft the first status update covering confirmed facts, hypotheses, actions, and next update.
 
-### Bài D — Timeout payment
+### Exercise D — Payment timeout
 
-Provider timeout nhưng charge có thể đã thành công. Hãy thiết kế mitigation, stable idempotency key, reconciliation và acceptance criteria trước khi bật retry bình thường.
+Provider times out, yet charges may have succeeded. Design mitigation, stable idempotency keys, reconciliation, and acceptance criteria before re-enabling normal retries.
 
-### Bài E — Broker replay
+### Exercise E — Broker replay
 
-Inventory consumer xử lý duplicate event sau broker recovery. Hãy phân tích trách nhiệm platform/producer/consumer, kiểm tra inbox/idempotency, lag và dữ liệu cuối.
+Inventory consumer processes duplicate events after broker recovery. Analyze platform/producer/consumer responsibilities, inbox/idempotency checks, lag, and final data correctness.
 
-### Bài F — Shared database
+### Exercise F — Shared database
 
-Order và Payment cùng ghi bảng giao dịch. Hãy đề xuất data ownership, API/event contracts, migration expand-contract và cách đo coordination cost giảm sau thay đổi.
+Order and Payment both write to a transaction table. Propose data ownership, API/event contracts, an expand-contract migration, and how to measure the coordination-cost reduction afterward.
 
-### Bài G — Platform ticket queue
+### Exercise G — Platform ticket queue
 
-Mỗi lần deploy cần Platform Team thao tác thủ công. Hãy thiết kế golden path, policy gates, self-service API và các metric đo developer experience.
+Every deploy requires manual Platform Team action. Design golden paths, policy gates, self-service APIs, and metrics to track developer experience.
 
-### Bài H — Alert fatigue
+### Exercise H — Alert fatigue
 
-Một nhóm nhận 200 alerts/ngày, phần lớn tự hồi phục. Hãy phân loại symptom/cause, đề xuất dedup/suppression, SLO burn-rate alerts và runbook; đảm bảo không che sự cố correctness.
+A team receives 200 alerts/day, mostly self-healing. Classify symptom vs. cause alerts, propose deduplication/suppression, SLO burn-rate alerts, and runbooks without hiding correctness bugs.
 
-### Bài I — Chọn modular monolith hay microservices
+### Exercise I — Choosing modular monolith vs. microservices
 
-Một team 6 người sở hữu 8 service, thường xuyên deploy cùng nhau và cùng dùng một database. Hãy đánh giá cognitive load, transaction boundary và lợi ích của việc hợp nhất một phần.
+A 6-person team owns 8 services that always deploy together against one database. Evaluate cognitive load, transaction boundaries, and the gains from partial consolidation.
 
-### Bài J — Handoff trực ca
+### Exercise J — Shift handoff
 
-Incident kéo dài qua hai ca. Hãy viết mẫu handoff chứa impact, facts, hypotheses, actions, risks, owner và next update; chỉ ra thông tin nào không nên đưa vào kênh chat.
+An incident spans two shifts. Draft a handoff template containing impact, facts, hypotheses, actions, risks, owners, and next update; indicate what data must stay out of chat channels.
 
-### Bài K — Postmortem
+### Exercise K — Postmortem
 
-Một incident mất 45 phút để tìm owner vì catalog sai, thêm 30 phút để xác định event schema và 20 phút để xin quyền pause consumer. Hãy viết action items có owner và tiêu chí đo để giảm từng loại delay.
+An incident took 45 minutes to find an owner due to a stale catalog, 30 minutes to confirm an event schema, and 20 minutes to get permission to pause a consumer. Write owned, measurable action items addressing each delay.
 
-### Bài L — Đánh giá team topology
+### Exercise L — Team topology review
 
-Một tổ chức có 4 product teams, 1 platform team và 1 SRE team. Nhiều feature vẫn phải chờ Platform và SRE. Hãy phân tích cognitive load, authority, self-service và mô hình enabling support để giảm bottleneck.
+An organization has 4 product teams, 1 platform team, and 1 SRE team. Many features still wait on Platform and SRE. Analyze cognitive load, authority, self-service, and enabling support models to remove bottlenecks.
 
-## 48. Checklist vận hành phối hợp và incident
+## 48. Coordination and incident operations checklist
 
-Trước khi một hệ thống microservices được xem là có khả năng phối hợp tốt, hãy xác nhận:
+Before considering a microservices system well-coordinated, verify:
 
-1. Mỗi service và tài nguyên quan trọng có owner/backup rõ?
-2. Service catalog có dashboard, runbook, contract và on-call route chính xác?
-3. Các API/event contracts có semantics, versioning và deprecation policy?
-4. Consumer/producer có compatibility tests?
-5. Database schema và migration có data owner?
-6. Thay đổi thông thường có thể deploy độc lập trong guardrails?
-7. Platform capability có self-service và SLO/support model?
-8. Product teams có quyền xem telemetry và rollback service của mình?
-9. Incident severity dựa trên user impact, data/security risk và SLO?
-10. Incident commander và deputy có thể được chỉ định?
-11. Có một nguồn cập nhật và timeline chung cho incident lớn?
-12. Responder phân biệt confirmed facts và hypotheses?
-13. Mitigation có owner, risk, stop condition và cách verify?
-14. Có quy tắc xử lý timeout, retry, duplicate và unknown outcome?
-15. Có thể pause consumer/disable flag/rollback theo policy?
-16. Handoff giữa ca giữ được ngữ cảnh?
-17. Postmortem có action owner, due date và tiêu chí hoàn tất?
-18. Game day kiểm tra cả technical recovery và coordination?
-19. Có đo wait time, handoff, time to owner và recovery?
-20. Team có cognitive load và on-call workload bền vững?
-21. Có quyết định khi nào hợp nhất/tách service dựa trên tổng chi phí?
-22. Không dùng số lượng service, meeting hoặc message làm vanity metric?
-23. Có cơ chế incident xuyên nhiều nhóm mà không tranh cãi ownership trước?
-24. SLI/SLO end-to-end được nhìn cùng metric của từng dependency?
-25. Có đường cải tiến liên tục từ production tới architecture và product roadmap?
+1. Does every critical service and resource have a clear owner and backup?
+2. Does the service catalog hold accurate dashboards, runbooks, contracts, and on-call routes?
+3. Do API/event contracts specify semantics, versioning, and deprecation policies?
+4. Do consumers and producers run compatibility tests?
+5. Do database schemas and migrations have explicit data owners?
+6. Can routine changes deploy independently within guardrails?
+7. Are platform capabilities self-service with clear SLOs/support models?
+8. Can product teams inspect telemetry and roll back their own services?
+9. Is incident severity tied to user impact, data/security risk, and SLOs?
+10. Can an incident commander and deputy be designated quickly?
+11. Is there one shared update source and timeline for major incidents?
+12. Do responders distinguish confirmed facts from hypotheses?
+13. Do mitigations carry owners, risk checks, stop conditions, and verification?
+14. Are rules defined for timeouts, retries, duplicates, and unknown outcomes?
+15. Can consumers be paused, flags disabled, or releases rolled back per policy?
+16. Do shift handoffs preserve context?
+17. Do postmortems assign action owners, due dates, and completion criteria?
+18. Do game days test both technical recovery and coordination?
+19. Are wait times, handoffs, time to owner, and recovery measured?
+20. Are team cognitive load and on-call workloads sustainable?
+21. Are merge/split decisions grounded in total cost?
+22. Are service counts, meetings, and message counts avoided as vanity metrics?
+23. Can multi-team incidents mobilize without arguing ownership first?
+24. Are end-to-end SLIs/SLOs viewed alongside dependency metrics?
+25. Is there a continuous feedback loop from production into architecture and product roadmaps?
 
-## 49. Kết luận
+## 49. Conclusion
 
-Microservices không loại bỏ sự phối hợp; nó thay đổi nơi và cách tổ chức phải phối hợp. Khi service boundary rõ, data ownership được bảo vệ, API/event có contract, team có quyền vận hành và platform tự phục vụ, phần lớn thay đổi có thể được thực hiện độc lập. Khi những điều đó thiếu, mỗi service mới tạo thêm một đường giao tiếp, một lịch phát hành, một dashboard và một nơi cần người phản ứng khi incident xảy ra.
+Microservices do not eliminate coordination; they shift where and how an organization must coordinate. When service boundaries are crisp, data ownership is protected, APIs/events carry clear contracts, teams hold operational authority, and platforms are self-service, most changes move independently. When those foundations are missing, every new service adds another communication channel, release schedule, dashboard, and responder dependency during outages.
 
-Chi phí phối hợp cần được nhìn như một phần của **tổng chi phí vòng đời kiến trúc**. Một quyết định tách service chỉ có lợi khi giá trị của tính độc lập lớn hơn chi phí network, compatibility, ownership, on-call và incident response. Đôi khi modular monolith hoặc hợp nhất một vài service sẽ giảm chi phí tổng thể; đôi khi tách ranh giới mới là cách giảm chờ đợi và giới hạn blast radius.
+Coordination cost must be treated as part of **total architectural lifecycle cost**. Splitting a service pays off only when the value of independence outweighs networking, compatibility, ownership, on-call, and incident-response costs. Sometimes a modular monolith or consolidating a few services lowers total cost; other times drawing a new boundary eliminates waits and caps blast radius.
 
-Khi incident xuyên nhóm xảy ra, một tổ chức sẵn sàng sẽ có owner, incident commander, dữ kiện chung, quyền quyết định, runbook và tiêu chí phục hồi rõ. Người trực không phải dành nửa thời gian để tìm ai có thể hành động. Các nhóm tập trung giảm tác động người dùng, bảo vệ dữ liệu, khôi phục hành trình và sau đó chuyển bài học thành thay đổi có thể kiểm chứng. Đó là cách kiến trúc và tổ chức cùng phát triển để giữ được tốc độ mà không đánh đổi khả năng vận hành.
+When cross-team incidents happen, a prepared organization has owners, an incident commander, shared facts, clear decision authority, runbooks, and explicit recovery criteria. Responders do not burn half the outage figuring out who can act. Teams focus on cutting user impact, protecting data, restoring journeys, and converting lessons into verifiable changes. That is how architecture and organization evolve together to preserve speed without sacrificing operability.

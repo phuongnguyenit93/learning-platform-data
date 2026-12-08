@@ -1,39 +1,39 @@
-# Function Compute tăng cold start hoặc vượt giới hạn concurrency
+# Function Compute Increased Cold Starts or Exceeded Concurrency Limits
 
-Trong Alibaba Cloud, **Function Compute (FC)** giúp ứng dụng chạy theo yêu cầu mà không cần tự vận hành ECS. Một luồng thực tế có thể bắt đầu từ API Gateway/HTTP Trigger, Object Storage Service (OSS), EventBridge, ApsaraMQ for RocketMQ hoặc một tác vụ định kỳ; Function Compute khởi chạy code Java/Python/Node.js hoặc web application Spring Boot, rồi kết nối RDS, OSS, VPC và các dịch vụ nội bộ. Khi tải tăng đột ngột, người dùng có thể gặp **p95/p99 latency tăng**, thời gian chờ khởi tạo instance dài hoặc **HTTP 429 / `ResourceExhausted`** vì thiếu khả năng xử lý đồng thời.
+In Alibaba Cloud, **Function Compute (FC)** lets applications run on demand without manually operating ECS instances. A real-world flow can start from API Gateway/HTTP Trigger, Object Storage Service (OSS), EventBridge, ApsaraMQ for RocketMQ, or a scheduled task; Function Compute starts Java/Python/Node.js code or a Spring Boot web application, then connects to RDS, OSS, VPC, and internal services. When traffic surges abruptly, users may encounter **increased p95/p99 latency**, long instance initialization wait times, or **HTTP 429 / `ResourceExhausted`** due to insufficient concurrency capacity.
 
-Bài thuộc chương **Khắc phục sự cố** trong module `CLOUD_PROVIDERS_ALIBABA`. Trong bối cảnh tích hợp ứng dụng trên Alibaba Cloud từ tài khoản, RAM, VPC, ECS, OSS và database tới container, serverless, sự kiện, bảo mật, monitoring và quản lý chi phí, chúng ta xây dựng một quy trình **phân biệt cold start, quá tải bên trong một instance, giới hạn concurrency và chậm ở dịch vụ phụ thuộc** trước khi thay đổi cấu hình.
+This lesson belongs to the **Troubleshooting** chapter in the `CLOUD_PROVIDERS_ALIBABA` module. In the context of integrating applications on Alibaba Cloud across accounts, RAM, VPC, ECS, OSS, and databases through containers, serverless, events, security, monitoring, and cost management, we build a workflow to **distinguish cold starts, saturation inside a single instance, concurrency limits, and slowness in downstream dependencies** before changing any configuration.
 
-**Hai triệu chứng khác nhau nhưng có thể cùng xuất hiện:**
+**Two distinct symptoms that can appear together:**
 
-- **Cold start tăng:** request phải đợi một function instance mới được chuẩn bị, runtime khởi động và ứng dụng tải dependencies. Nó làm tăng độ trễ nhưng **không đồng nghĩa** đã chạm quota.
-- **Concurrency vượt giới hạn:** yêu cầu đồng thời nhiều hơn số lượng instance/CPU/memory mà FC có thể tạo hoặc mức giới hạn được cấu hình. Request có thể bị throttling **ngay cả khi code Java không có lỗi** và thậm chí không chạy vào handler.
+- **Increased cold starts:** a request must wait for a new function instance to be prepared, the runtime to start, and the application to load dependencies. It increases latency, **yet does not automatically mean** a quota has been reached.
+- **Exceeded concurrency limits:** concurrent requests exceed the number of instances/CPU/memory FC can create or the configured ceiling. Requests can be throttled **even when the Java code has no bugs** and without ever entering the handler.
 
-> **Nguyên tắc xử lý:** đừng tăng đồng thời memory, instance concurrency, max instances và retry count mà chưa hiểu bottleneck. Hãy tìm dữ liệu chứng minh **request chậm ở giai đoạn nào** và **limit nào đang bị vượt**. Việc tăng concurrency ở FC có thể đẩy tải xuống RDS; việc bật minimum instances có thể giảm cold starts nhưng tăng chi phí chạy không tải.
+> **Remediation principle:** do not simultaneously increase memory, instance concurrency, max instances, and retry count without understanding the bottleneck. Look for data proving **which stage slowed the request** and **which limit was exceeded**. Raising FC concurrency can push load down onto RDS; enabling minimum instances can reduce cold starts but increases idle-running costs.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-1. Giải thích cold start của Function Compute và phân biệt **platform preparation → runtime initialization → application initialization → invocation duration**.
-2. Đọc Function Compute **request-level metric logs, instance-level metrics, monitoring, SLS và traces** để xác định tỷ lệ cold start, thời gian khởi tạo và lỗi.
-3. Phân biệt **instance concurrency**, số instance của một function, hạn mức account/region, scale-out speed và tài nguyên CPU/memory với queue/backlog.
-4. Cấu hình phù hợp **Minimum Instances** của CPU elastic functions và **Provisioned Instances** của các GPU functions được hỗ trợ; hiểu chi phí, warm-up và ranh giới giữa hai cơ chế.
-5. Chọn biện pháp tối ưu startup cho ZIP/JAR, custom runtime/container image và Spring Boot; đánh giá tác động đến thread safety, DB connection pool và VPC.
-6. Thiết kế timeout, retry/backoff/jitter, idempotency, backpressure và async invocation để tránh biến 429 thành retry storm.
-7. Xây dựng runbook chẩn đoán và kiểm thử fault injection có tiêu chí success, rollback và cost guardrails.
+1. Explain Function Compute cold starts and distinguish **platform preparation → runtime initialization → application initialization → invocation duration**.
+2. Read Function Compute **request-level metric logs, instance-level metrics, monitoring, SLS, and traces** to determine cold-start ratio, initialization duration, and errors.
+3. Distinguish **instance concurrency**, per-function instance count, account/region quotas, scale-out speed, and CPU/memory resources from queue/backlog behavior.
+4. Appropriately configure **Minimum Instances** for CPU elastic functions and **Provisioned Instances** for supported GPU functions; understand billing, warm-up, and the boundary between the two mechanisms.
+5. Select startup optimizations for ZIP/JAR, custom runtime/container image, and Spring Boot; assess impacts on thread safety, DB connection pools, and VPC.
+6. Design timeouts, retry/backoff/jitter, idempotency, backpressure, and async invocation to avoid turning 429s into a retry storm.
+7. Build a diagnostic runbook and fault-injection tests with explicit success, rollback, and cost guardrails.
 
-## 1. Kiến trúc tham chiếu: FC phục vụ HTTP và sự kiện OSS
+## 1. Reference Architecture: FC Serving HTTP and OSS Events
 
-Giả sử nền tảng bán hàng có hai function tại region được phê duyệt:
+Suppose an e-commerce platform has two functions in an approved region:
 
-- `shop-api`: **Web Function** chạy Spring Boot trong **Custom Runtime**, nhận request qua HTTP Trigger/API Gateway, đọc RDS MySQL, ghi metadata vào OSS.
-- `image-processor`: Event Function hoặc Task Function được gọi khi OSS có object mới; xử lý hình ảnh và lưu kết quả về OSS. Nếu xử lý dài, dùng asynchronous invocation theo khả năng trigger.
-- CloudMonitor/SLS và ARMS hoặc OpenTelemetry quan sát function, request, dependency và downstream.
+- `shop-api`: **Web Function** running Spring Boot in a **Custom Runtime**, receiving requests via HTTP Trigger/API Gateway, reading RDS MySQL, and writing metadata to OSS.
+- `image-processor`: Event Function or Task Function triggered when new objects arrive in OSS; processes images and stores results back to OSS. For long processing, asynchronous invocation is used according to trigger capabilities.
+- CloudMonitor/SLS and ARMS or OpenTelemetry observe the function, requests, dependencies, and downstream systems.
 
 ~~~mermaid
 flowchart LR
-  U[Người dùng] --> G[API Gateway / HTTP Trigger]
+  U[User] --> G[API Gateway / HTTP Trigger]
   G --> F[FC: shop-api<br/>Custom Runtime Spring Boot]
   F --> R[(ApsaraDB RDS)]
   F --> O[(OSS)]
@@ -47,40 +47,40 @@ flowchart LR
   T[ARMS / tracing] -. dependency latency .-> R
 ~~~
 
-Trong giờ thấp điểm, `shop-api` có thể không còn instance sẵn và request đầu tiên gặp cold start. Trong ngày khuyến mại, số request và số object OSS có thể tăng rất nhanh, khiến FC phải tạo instance mới. Nếu cùng account/region có nhiều function dùng chung pool/quota, cả hai luồng có thể ảnh hưởng lẫn nhau.
+During off-peak hours, `shop-api` may have no warm instances left, causing the first request to hit a cold start. On promotional sales days, request volume and OSS object arrivals can spike rapidly, forcing FC to create new instances. If multiple functions in the same account/region share pools/quotas, both flows can affect each other.
 
-### 1.1. Dấu hiệu và câu hỏi đầu tiên
+### 1.1. Symptoms and First Questions
 
-| Dấu hiệu | Khả năng cần kiểm tra | Bằng chứng phân biệt |
+| Symptom | Possibilities to Check | Distinguishing Evidence |
 |---|---|---|
-| Request đầu sau thời gian nhàn rỗi chậm, request sau nhanh | Cold start | `isColdStart=true` trong request-level metrics, log startup, latency đầu tiên |
-| Mọi request chậm, kể cả warm | App hoặc dependency chậm, CPU/memory saturation | Instance-level CPU/memory, traces SQL/HTTP, application duration |
-| Traffic tăng gây 429/`ResourceExhausted` | Function max instances, account/region quota hoặc tốc độ scale-out | FC invocation errors, concurrent requests/instances, Quota Center, scaling events |
-| 429 do ứng dụng trả | Rate limiter hoặc dependency ở app | Request được handler nhận và trả status, app log/trace có mã 429 |
-| 503 sau deploy image mới | Image pull, startup command, readiness/port, service chưa sẵn | Init logs, container startup failures, deployment diff |
-| Nhiều lỗi timeout khi RDS connection pool đầy | Downstream bottleneck, concurrency mỗi instance quá cao | Hikari metrics, RDS connection count, ARMS SQL latency |
-| OSS event backlog tăng nhưng HTTP API vẫn khỏe | Async trigger throughput/retry/instance quota | Async invocation events/queue age, function metrics và trigger errors |
-| Chỉ một alias/version lỗi | Config hoặc release riêng, minimum instance policy khác nhau | Dimension theo qualifier, code hash, image digest và policy lịch |
+| First request after idle period is slow, subsequent requests are fast | Cold start | `isColdStart=true` in request-level metrics, startup logs, first-request latency |
+| Every request is slow, including warm ones | App or dependency slowness, CPU/memory saturation | Instance-level CPU/memory, SQL/HTTP traces, application duration |
+| Traffic surge causes 429/`ResourceExhausted` | Function max instances, account/region quota, or scale-out speed | FC invocation errors, concurrent requests/instances, Quota Center, scaling events |
+| 429 returned by the application | App rate limiter or downstream dependency | Request reached handler and returned status; app log/trace contains code 429 |
+| 503 after deploying a new image | Image pull, startup command, readiness/port, service not ready | Init logs, container startup failures, deployment diff |
+| Many timeouts when RDS connection pool is full | Downstream bottleneck, per-instance concurrency too high | Hikari metrics, RDS connection count, ARMS SQL latency |
+| OSS event backlog grows while HTTP API stays healthy | Async trigger throughput/retries/instance quota | Async invocation events/queue age, function metrics, and trigger errors |
+| Only one alias/version fails | Specific config or release, different minimum instance policy | Dimensions by qualifier, code hash, image digest, and schedule policy |
 
-**Không kết luận rằng tất cả 429 đều do FC.** API Gateway, RAM/IAM, ứng dụng, SDK gọi OSS/RDS hoặc trigger service cũng có thể trả throttling. Cần ghi chính xác **điểm phát ra response**, error code, Alibaba Cloud request ID và các dữ liệu trace liên quan.
+**Do not assume every 429 originates from FC.** API Gateway, RAM/IAM, the application, SDK calls to OSS/RDS, or the trigger service can also return throttling errors. Record the exact **component emitting the response**, error code, Alibaba Cloud request ID, and correlated trace data.
 
-### 1.2. Định nghĩa độ tin cậy
+### 1.2. Defining Reliability
 
-Đội sản phẩm có thể đặt một ví dụ SLO: 99,9% requests hợp lệ của `shop-api` trả thành công, p95 latency dưới 500 ms và p99 dưới 1.200 ms ở giờ cao điểm. Đó là **mục tiêu ví dụ**, không phải SLA FC mặc định. Với `image-processor`, SLO có thể đo bằng **thời gian từ object tạo ra đến kết quả xử lý xong** và tỷ lệ lỗi/đưa vào dead-letter queue (DLQ), thay vì latency HTTP.
+The product team may set an illustrative SLO: 99.9% of valid requests to `shop-api` succeed, with p95 latency under 500 ms and p99 under 1,200 ms at peak hours. That is an **example target**, not a default FC SLA. For `image-processor`, the SLO may measure **time from object creation to processing completion** and failure/dead-letter queue (DLQ) rate rather than HTTP latency.
 
-**Lưu ý:** p99 không phải phép đo riêng cold start. Độ trễ tổng có thể gồm client network, gateway, queue/wait, instance preparation, application execution và downstream. Phân tích cần tách các phần có thể quan sát được.
+**Note:** p99 is not a standalone measurement of cold starts. Total latency can include client network, gateway, queue/wait, instance preparation, application execution, and downstream calls. Analysis must separate the observable components.
 
-## 2. Cold start: thực chất chậm ở đâu?
+## 2. Cold Starts: Where Is Time Actually Spent?
 
-### 2.1. Vòng đời instance và request
+### 2.1. Instance and Request Lifecycle
 
-Theo tài liệu Function Compute, instance mới được khởi tạo khi chưa có instance đủ sẵn sàng hoặc hệ thống cần scale-out. Các bước có thể gồm:
+According to Function Compute documentation, a new instance is initialized when no ready instance is available or the system needs to scale out. Steps can include:
 
-1. **Instance create / platform preparation:** cấp resource, tải code package/layers hoặc pull image container, mount/cấu hình runtime và network cần thiết.
-2. **Runtime init:** khởi chạy Java runtime/JVM, Python interpreter, Node.js hoặc HTTP server của custom runtime.
-3. **User/app init:** tải class, dependency injection, Spring Boot context, logging config, KMS/secret/DB clients, custom initializer, model hoặc file từ NAS/OSS.
-4. **Invoke:** function xử lý request, gọi downstream, trả response.
-5. **Reuse:** instance đủ điều kiện có thể xử lý request tiếp; khi không còn nhu cầu, elastic instance có thể chuyển trạng thái idle/shallow hibernation hoặc bị thu hồi theo chính sách dịch vụ.
+1. **Instance create / platform preparation:** allocate resources, download code package/layers or pull container image, mount/configure runtime and required networking.
+2. **Runtime init:** launch Java runtime/JVM, Python interpreter, Node.js, or the custom runtime's HTTP server.
+3. **User/app init:** load classes, dependency injection, Spring Boot context, logging config, KMS/secret/DB clients, custom initializer, models, or files from NAS/OSS.
+4. **Invoke:** function processes the request, calls downstream services, and returns a response.
+5. **Reuse:** eligible instances can handle subsequent requests; when demand drops, elastic instances may transition to idle/shallow hibernation or be reclaimed under service policies.
 
 ~~~mermaid
 sequenceDiagram
@@ -89,7 +89,7 @@ sequenceDiagram
   participant I as New instance
   participant DB as RDS / OSS
   C->>FC: Invoke request
-  alt Không có instance sẵn
+  alt No available instance
     FC->>I: Create, load artifact/image
     I->>I: Runtime / JVM init
     I->>I: Spring Boot / Initializer
@@ -102,159 +102,159 @@ sequenceDiagram
   FC-->>C: HTTP response
 ~~~
 
-Một function **lâu không được gọi** dễ xuất hiện cold start nhiều lần vì elastic instance đã bị thu hồi. Tuy nhiên lịch thu hồi thực tế có thể thay đổi theo cơ chế delayed release, trạng thái hibernation và bản cập nhật nền tảng; không hardcode thời gian idle là một bảo đảm.
+A function that is **infrequently invoked** is prone to repeated cold starts because elastic instances are reclaimed. However, actual reclamation schedules can vary with delayed release mechanisms, hibernation states, and platform updates; do not hardcode an idle timeout as a guarantee.
 
-### 2.2. Phân biệt cold-start latency và execution latency
+### 2.2. Separating Cold-Start Latency from Execution Latency
 
-Giả sử cùng endpoint có hai loại request:
+Suppose the same endpoint experiences two request profiles:
 
-| Loại | Platform/runtime init | Business execution | Tổng quan sát tại FC (mô phỏng) |
+| Type | Platform/Runtime Init | Business Execution | Total Observed at FC (Simulated) |
 |---|---:|---:|---:|
 | Warm request | 0 ms | 85 ms | ~85 ms + overhead |
 | Cold request | 700 ms | 90 ms | ~790 ms + overhead |
-| Warm nhưng RDS quá tải | 0 ms | 1.100 ms | ~1.100 ms + overhead |
-| Cold và RDS quá tải | 700 ms | 1.100 ms | ~1.800 ms + overhead |
+| Warm with overloaded RDS | 0 ms | 1,100 ms | ~1,100 ms + overhead |
+| Cold with overloaded RDS | 700 ms | 1,100 ms | ~1,800 ms + overhead |
 
-Các thời gian là **dữ liệu mô phỏng**. Nếu chỉ có p99 tổng, có thể nhầm RDS quá tải thành cold start; nếu chỉ có `isColdStart` mà không đo duration, không biết cold start có đóng góp chính vào độ trễ hay không.
+These durations are **simulated data**. Looking only at overall p99 can mistake overloaded RDS for cold starts; looking only at `isColdStart` without measuring duration fails to reveal whether cold starts are the main latency contributor.
 
-### 2.3. Những yếu tố làm init chậm
+### 2.3. Factors That Slow Down Initialization
 
-| Nhóm | Ví dụ | Biện pháp cần đo thử |
+| Group | Example | Interventions to Benchmark |
 |---|---|---|
-| **Artifact lớn** | ZIP/JAR nhiều dependency không sử dụng; container image nhiều layer, image pull chậm. | Rút nhỏ artifact, multi-stage build, tối ưu layers, registry cùng region khi phù hợp. |
-| **Runtime/JVM** | Spring Boot scan nhiều package, class loading, reflection, GC setup. | Profile Spring startup, lazy loading chọn lọc, tối ưu dependency graph, đánh giá AOT/native khi phù hợp. |
-| **CPU/memory** | Cấp quá ít vCPU làm JVM khởi động chậm; memory pressure. | Benchmark tăng specification; so chi phí với giảm cold start. |
-| **Initializer** | Mở nhiều DB connections, tải cấu hình lớn, gọi API phụ thuộc chậm. | Đưa chỉ những bước thật sự cần vào init, timeout/budget và cache hợp lý. |
-| **VPC/network** | DNS, vSwitch thiếu IP, security group/route, NAS mount hoặc OSS access. | Kiểm tra endpoint, vSwitch available IP, kết nối và dependency timings. |
-| **External model/config** | Tải model/NAS/OSS object mỗi instance, TLS handshake dài. | Kiểm soát kích thước, local cache tạm và pre-warm khi phù hợp; không lưu state nghiệp vụ duy nhất trên disk tạm. |
-| **Release/cấu hình** | Đổi version/alias làm instance mới cần khởi tạo; min-instance policy chưa có hiệu lực. | So sánh trước–sau deploy, cấu hình của alias, cold-start ratio. |
+| **Large artifact** | ZIP/JAR with unused dependencies; multi-layer container image, slow image pull. | Shrink artifacts, multi-stage builds, optimize layers, co-located registry region when appropriate. |
+| **Runtime/JVM** | Spring Boot scanning many packages, class loading, reflection, GC setup. | Profile Spring startup, selective lazy loading, trim dependency graph, evaluate AOT/native where suitable. |
+| **CPU/memory** | Too few vCPUs slows JVM startup; memory pressure. | Benchmark higher specs; weigh cost against cold-start reduction. |
+| **Initializer** | Opening many DB connections, loading large configs, slow dependency API calls. | Put only strictly necessary work in init, apply bounded timeouts/budgets and caching. |
+| **VPC/network** | DNS, vSwitch IP exhaustion, security group/route, NAS mount, or OSS access. | Verify endpoints, available vSwitch IPs, connectivity, and dependency timings. |
+| **External model/config** | Downloading model/NAS/OSS objects per instance, long TLS handshakes. | Control sizes, use local ephemeral cache and pre-warm when appropriate; never store sole business state on local ephemeral disk. |
+| **Release/configuration** | Version/alias change forces fresh instances; min-instance policy inactive. | Compare pre-/post-deploy, alias configuration, and cold-start ratio. |
 
-**Chú ý về Initializer:** hook có thể chuyển thao tác nặng sang giai đoạn khởi tạo trước invocation nhưng **không biến CPU work thành miễn phí**; việc init có thể vẫn tác động đến khả năng sẵn sàng khi instance mới được tạo. Chỉ kết luận cải thiện p99 sau khi đo request thực và startup metrics.
+**Note on Initializers:** hooks move heavy setup into the initialization phase before invocation, **yet do not make CPU work free**; initialization work can still affect readiness when new instances spawn. Only conclude that p99 improved after measuring real requests and startup metrics.
 
-### 2.4. Tên gọi dễ nhầm trong tài liệu FC 2026
+### 2.4. Easily Confused Terms in 2026 FC Documentation
 
-Tài liệu mới năm 2026 phân biệt rõ:
+Updated 2026 documentation draws clear distinctions:
 
-- **CPU elastic functions:** sử dụng **Minimum Instances** cao hơn 0 để giữ tài nguyên đã được chuẩn bị, giảm xác suất cold start; có thể kết hợp dynamic elastic policy theo thời gian/metric.
-- **GPU functions:** ngoài elastic instances còn có mô hình **Provisioned Instances** (resident/dedicated resource pool) và mixed mode, với capacity được đặt trước theo lựa chọn hỗ trợ.
-- **Instance concurrency:** số request xử lý song song trên **một instance**, nếu runtime hỗ trợ; không phải số instance tối thiểu và không tự bảo đảm không cold start.
-- **Max instances / quotas:** giới hạn tạo instance của function/account/region. Tăng instance concurrency không nâng được CPU/memory hoặc vCPU quota vật lý.
-- **Shallow hibernation:** trạng thái idle được dịch vụ quản lý, có cơ chế billing riêng; không đồng nhất với “không có instance nào”.
+- **CPU elastic functions:** use **Minimum Instances** above 0 to keep prepared resources ready and reduce cold-start probability; can combine with dynamic elastic policies by schedule or metric.
+- **GPU functions:** in addition to elastic instances, support **Provisioned Instances** (resident/dedicated resource pool) and mixed mode, reserving capacity per supported options.
+- **Instance concurrency:** number of requests processed concurrently on **a single instance**, if the runtime supports it; not the minimum instance count and does not automatically eliminate cold starts.
+- **Max instances / quotas:** limits on instance creation per function/account/region. Raising instance concurrency does not raise physical CPU/memory or vCPU quotas.
+- **Shallow hibernation:** service-managed idle state with its own billing rules; not identical to "zero instances exist."
 
-Các trang tài liệu cũ có thể dùng từ “provisioned concurrency” khi diễn giải minimum instances. Với **CPU function trên phiên bản giao diện và bảng instance types tháng 9/2026**, nên tìm cấu hình **Minimum Instances/Elastic Policy**, không tự suy rằng có thể mua dedicated Provisioned pool như GPU.
+Older documentation pages may use the term "provisioned concurrency" when describing minimum instances. For **CPU functions under the September 2026 UI and instance-type tables**, look for **Minimum Instances/Elastic Policy** rather than assuming you can buy a dedicated Provisioned pool like GPU functions.
 
-## 3. Concurrency: giới hạn nào đang bị vượt?
+## 3. Concurrency: Which Limit Is Being Exceeded?
 
-### 3.1. Bốn cấp cần kiểm tra
+### 3.1. Four Levels to Check
 
-1. **Single-instance concurrency (`C`):** số requests một instance hỗ trợ cùng lúc. Theo tài liệu FC 2026, với **Custom Runtime/Custom Container** có thể cấu hình trong khoảng **1–200**; built-in runtimes không hỗ trợ tùy chỉnh instance concurrency theo cách này.
-2. **Function-level max instances (`I_max`):** trần số instance một function được phép dùng. Nếu có function quota riêng thấp hơn nhu cầu, function có thể bị 429 dù account quota còn.
-3. **Account/region quotas và tốc độ scale-out:** nhiều function cùng account/region chia sẻ nguồn lực; số instance có thể được tạo tức thời và **tốc độ tăng instance mỗi phút** là hai giới hạn khác nhau.
-4. **Tài nguyên và downstream:** vCPU/memory quota, vSwitch IP khi kết nối VPC, RDS max connections, network throughput, external API rate limit. Khi vượt những mức này, tăng `C` đôi khi chỉ chuyển lỗi sang dependency.
+1. **Single-instance concurrency (`C`):** requests one instance handles simultaneously. Per 2026 FC docs, **Custom Runtime/Custom Container** allows configuring **1–200**; built-in runtimes do not support tuning instance concurrency this way.
+2. **Function-level max instances (`I_max`):** ceiling on instances one function may use. If a function has a lower cap than demand, it can hit 429 even when account quota has headroom.
+3. **Account/region quotas and scale-out rate:** multiple functions in the same account/region share capacity; instantaneous instance capacity and **per-minute instance growth rate** are two distinct limits.
+4. **Resources and downstream systems:** vCPU/memory quota, vSwitch IPs for VPC connectivity, RDS max connections, network throughput, and external API rate limits. When these are saturated, raising `C` sometimes just shifts errors downstream.
 
-### 3.2. Tính capacity lý thuyết
+### 3.2. Estimating Theoretical Capacity
 
-Giả sử một instance chạy custom runtime có thể phục vụ tối đa \(C\) concurrent requests, và đang có \(I\) instances sẵn:
+Suppose a custom-runtime instance can serve up to \(C\) concurrent requests, and \(I\) instances are available:
 
 \[
 K_{\mathrm{theory}} = I \times C
 \]
 
-Đây là **trần số concurrent in-flight tại lớp FC**, không phải throughput (requests/second) và không bảo đảm mỗi request hoàn thành trong SLO. Nếu service CPU-bound, hoặc connection pool nhỏ, concurrency thực tế có ích có thể thấp hơn nhiều.
+This is the **ceiling on concurrent in-flight requests at the FC layer**, not throughput (requests/second), and does not guarantee each request finishes within SLO. If the service is CPU-bound or uses a small connection pool, useful effective concurrency can be far lower.
 
-Với mô hình ổn định, sử dụng **Little's Law** để ước lượng:
+For steady-state modeling, apply **Little's Law** to estimate:
 
 \[
 L \approx \lambda \times W
 \]
 
-- \(L\): số request trung bình đang xử lý;
-- \(\lambda\): tốc độ request trung bình (request/s);
-- \(W\): thời gian xử lý trung bình (s).
+- \(L\): average number of concurrent in-flight requests;
+- \(\lambda\): average arrival rate (requests/s);
+- \(W\): average processing duration (s).
 
-Ví dụ \(\lambda=160\) request/s và \(W=0{,}4\) s thì \(L \approx 64\) concurrent requests. Nếu `C=8`, tối thiểu cần \(\lceil64/8\rceil=8\) instance về mặt **số học**. Dành thêm headroom cho burst/p99, có thể chọn 12 instance đã chuẩn bị **trong bài toán lab**, rồi kiểm chứng CPU/RAM/DB và chi phí.
+For example, with \(\lambda=160\) requests/s and \(W=0.4\) s, \(L \approx 64\) concurrent requests. If `C=8`, you need at least \(\lceil64/8\rceil=8\) instances **arithmetically**. Allowing headroom for bursts/p99, you might choose 12 prepared instances **in a lab exercise**, then validate CPU/RAM/DB and cost.
 
-**Không thay thế average duration bằng p99 trong Little's Law một cách máy móc.** Để tính dự phòng cho burst, cần đo arrival rate theo cửa sổ nhỏ, concurrency peak, distribution của duration, scale-out delay và SLO. Một ví dụ 12 instances không phải cấu hình chuẩn cho mọi hệ thống.
+**Do not mechanically substitute p99 for average duration in Little's Law.** To size burst headroom, measure arrival rates over short windows, peak concurrency, duration distribution, scale-out delay, and SLO. An illustrative 12-instance figure is not a universal standard.
 
-### 3.3. Concurrency quá cao có thể gây quá tải
+### 3.3. Overly High Concurrency Can Cause Overload
 
-Nếu một Java web function đặt `C=100` trên instance cấu hình thấp:
+If a Java web function sets `C=100` on a small instance specification:
 
-- 100 HTTP requests có thể tranh CPU, heap, thread, file descriptors và event loop.
-- HikariCP có thể giới hạn 10 kết nối; 90 request còn lại chờ pool, tăng latency và làm timeout.
-- Nếu mỗi instance giữ pool 20 connections và FC scale lên 50 instances, tổng khả năng mở đến **1.000 connections** — có thể vượt RDS limit.
-- Concurrent requests có thể dùng chung các Java singleton/fields/cache. Code giữ mutable request state trong instance field không thread-safe sẽ sinh race và rò dữ liệu giữa tenants.
-- Memory leak hoặc full GC tác động đồng thời nhiều request; một instance lớn có thể trở thành bottleneck.
+- 100 HTTP requests contend for CPU, heap, threads, file descriptors, and event loops.
+- HikariCP may cap at 10 connections; the remaining 90 requests wait on the pool, inflating latency and triggering timeouts.
+- If each instance keeps a pool of 20 connections and FC scales to 50 instances, total open capacity reaches **1,000 connections**—potentially exceeding RDS limits.
+- Concurrent requests share Java singletons/fields/caches. Non-thread-safe mutable request state stored in instance fields causes race conditions and cross-tenant data leaks.
+- Memory leaks or full GCs affect many requests simultaneously; one large instance can become a bottleneck.
 
-Vì vậy tăng `C` nên thực hiện **sau benchmark** và đi kèm thread safety, connection pool, async I/O, backpressure và đo p95/p99. Với workload CPU-bound, `C=1` hoặc mức thấp có thể cho kết quả tốt hơn; với I/O-bound có headroom CPU và downstream, `C>1` thường hiệu quả hơn.
+Therefore, raise `C` **only after benchmarking** alongside thread safety, connection pooling, async I/O, backpressure, and p95/p99 measurement. For CPU-bound workloads, `C=1` or low values can perform better; for I/O-bound workloads with CPU and downstream headroom, `C>1` is typically more efficient.
 
-### 3.4. 429: quota tuyệt đối hay tốc độ scale-out?
+### 3.4. 429: Absolute Quota or Scale-Out Rate?
 
-Tài liệu FC cập nhật tháng 9/2026 nêu các giới hạn riêng cho:
+September 2026 FC documentation lists separate limits for:
 
-- **Burst instance count:** số instance mới có thể tạo trong một đợt tăng tải.
-- **Instance growth rate:** số instance có thể thêm trong mỗi phút.
-- **Regional/account capacity:** trần tổng tài nguyên, gồm vCPU/memory hoặc instance quota thực tế.
-- **Function max instances:** trần do người vận hành đặt cho một function.
+- **Burst instance count:** new instances creatable during an immediate traffic surge.
+- **Instance growth rate:** instances that can be added per minute.
+- **Regional/account capacity:** aggregate resource cap, including effective vCPU/memory or instance quota.
+- **Function max instances:** operator-configured ceiling for a single function.
 
-Đường cong tải điển hình:
+Typical load path:
 
 ~~~mermaid
 flowchart LR
-  A[Traffic spike] --> B{Có instance rảnh?}
-  B -->|Có| C[Dispatch trên instance sẵn]
-  B -->|Không| D{Có thể scale-out?}
-  D -->|Có, trong burst/rate limit| E[Tạo elastic instance]
-  E --> F[Cold start rồi xử lý]
-  D -->|Vượt burst/rate/instance quota| G[429 / ResourceExhausted]
+  A[Traffic spike] --> B{Idle instance available?}
+  B -->|Yes| C[Dispatch to ready instance]
+  B -->|No| D{Can scale out?}
+  D -->|Yes, within burst/rate limit| E[Create elastic instance]
+  E --> F[Cold start then execute]
+  D -->|Exceeds burst/rate/instance quota| G[429 / ResourceExhausted]
   G --> H[Rate limit + bounded retry / async buffer]
 ~~~
 
-Một 429 có thể xảy ra **trong giai đoạn scale-out**, ngay cả trước khi số instance chạm trần quota account/region. Ngược lại, tăng quota tổng mà không cải thiện giới hạn **growth rate** có thể vẫn gặp throttling khi burst quá đột ngột. Với workloads khó dự báo, cân nhắc pre-warm đúng thời điểm và giới hạn tốc độ gửi từ trigger/upstream.
+A 429 can occur **during scale-out**, even before total instance count hits the account/region ceiling. Conversely, raising total quota without addressing **growth rate** limits may still hit throttling during steep bursts. For unpredictable workloads, consider timely pre-warming and upstream trigger/producer rate control.
 
-**Số liệu giới hạn tham khảo:** một số tài liệu FC công bố mặc định khoảng 100 on-demand instances/account/region và burst/growth rates khác theo vùng; tuy nhiên **Quota Center và giới hạn hiện tại trên account/function của bạn là nguồn quyết định**. Không hardcode số mặc định vào IaC hoặc capacity plan, đặc biệt khi dự án dùng GPU, account được cấp quota riêng hoặc nhiều function cùng region.
+**Reference limit figures:** some FC docs cite defaults around 100 on-demand instances per account/region and region-specific burst/growth rates; however, **Quota Center and the current limits on your account/function are authoritative**. Never hardcode default numbers into IaC or capacity plans, especially for GPU workloads, custom-quota accounts, or multi-function regions.
 
-## 4. Thu thập bằng chứng: Function Compute, CloudMonitor, SLS và ARMS
+## 4. Collecting Evidence: Function Compute, CloudMonitor, SLS, and ARMS
 
-Khi nhận alert "FC cold start cao" hoặc "FC throttling", bước đầu là **xác định chức năng, alias/version, region và cửa sổ thời gian**. Đừng sửa cấu hình ngay từ một biểu đồ CPU mà không biết request nào đã lỗi.
+When receiving a "high FC cold starts" or "FC throttling" alert, the first step is **identifying the function, alias/version, region, and time window**. Do not edit configuration from a single CPU chart without knowing which requests failed.
 
-### 4.1. Ma trận telemetry
+### 4.1. Telemetry Matrix
 
-| Nguồn | Trường/chỉ số cần xem | Câu hỏi |
+| Source | Fields/Metrics to Inspect | Question Answered |
 |---|---|---|
-| **FC Monitoring / CloudMonitor** | Số lần invoke, lỗi, duration, độ trễ, instance count, concurrency, throttles, async event/queue theo chức năng đã bật. | Tải và lỗi bắt đầu tăng lúc nào? Có bị giới hạn ở platform không? |
-| **FC request-level metric logs** | `isColdStart`, `instanceEvent`, request duration, error type, request ID, qualifier, instance ID theo định dạng thực tế. | Những request p99 có phải cold start không? |
-| **FC instance-level metrics** | vCPU usage, memory, network, **concurrent request count** theo instance/function, khi tính năng được bật. | Có instance nào CPU/memory/concurrency bão hòa không? |
-| **SLS application logs** | Spring startup, Java exceptions, dependency timeout, init steps, runtime error và custom business metrics. | Chậm do code/application init hay downstream? |
-| **ARMS / OpenTelemetry** | Traces HTTP → FC → RDS/OSS; p95/p99 theo dependency, connection pool wait. | Hop nào thực sự chiếm latency? |
-| **Quota Center / FC configurations** | Regional quota, max instances của function, vCPU/memory, scale-out tốc độ/burst theo tài liệu region. | Giới hạn có phải do quota được cấu hình hay limit khu vực? |
-| **RDS, OSS, VPC** | RDS connection count/CPU/SQL, OSS API 429/5xx, vSwitch IP capacity/route/SG/NAT. | Tăng concurrency ở FC có làm phụ thuộc quá tải không? |
-| **ActionTrail / deployment history** | Thay code/image, memory/vCPU, alias, scaling policy, roles và VPC configuration. | Sự cố trùng một thay đổi nào? |
+| **FC Monitoring / CloudMonitor** | Invocations, errors, duration, latency, instance count, concurrency, throttles, async event/queue metrics where enabled. | When did load and errors rise? Is the platform throttling requests? |
+| **FC request-level metric logs** | `isColdStart`, `instanceEvent`, request duration, error type, request ID, qualifier, instance ID per actual schema. | Are p99 requests actually cold starts? |
+| **FC instance-level metrics** | vCPU usage, memory, network, **concurrent request count** per instance/function, when enabled. | Are specific instances saturated on CPU/memory/concurrency? |
+| **SLS application logs** | Spring startup, Java exceptions, dependency timeouts, init steps, runtime errors, custom business metrics. | Is slowness in app code/init or downstream? |
+| **ARMS / OpenTelemetry** | Traces HTTP → FC → RDS/OSS; p95/p99 per dependency, connection pool wait. | Which hop actually dominates latency? |
+| **Quota Center / FC configurations** | Regional quota, function max instances, vCPU/memory, regional burst/scale-out rate docs. | Is a configured quota or regional limit blocking scaling? |
+| **RDS, OSS, VPC** | RDS connection count/CPU/SQL, OSS API 429/5xx, vSwitch free IPs/route/SG/NAT. | Would raising FC concurrency overload dependencies? |
+| **ActionTrail / deployment history** | Code/image changes, memory/vCPU, alias, scaling policy, roles, and VPC configuration. | Did the incident correlate with a change? |
 
-Theo tài liệu FC tháng 8/2026, **request-level metrics** và **instance-level metrics** có định dạng riêng và chỉ quan sát được đúng những trường/tính năng đã bật. Request log `isColdStart` dùng để đánh dấu request đã đi qua toàn bộ quá trình tạo instance. Các event types cũng có thể thay đổi theo phiên bản; không suy diễn mọi request có `instanceEvent`.
+Per August 2026 FC docs, **request-level metrics** and **instance-level metrics** have distinct schemas and only expose fields/features that are enabled. The `isColdStart` field flags requests that experienced instance creation. Event types can vary by version; do not assume every request carries `instanceEvent`.
 
-**Không nhập nhằng:**
-- `InvokeCount` hoặc metric tổng request không đồng nghĩa số instance cần có.
-- `Instance concurrency` là giới hạn số requests cùng một instance; `Concurrent requests` là lượng dùng thực tế.
-- `Duration` của application handler không mặc định bao gồm thời gian platform phải cấp phát instance.
-- Một ứng dụng trả HTTP 429 có thể **đã chạy handler**; một throttling error ở FC có thể **không hề khởi động handler**.
+**Avoid conflating metrics:**
+- `InvokeCount` or total request metrics do not equal required instance count.
+- `Instance concurrency` is the per-instance request cap; `Concurrent requests` is actual utilization.
+- Handler `Duration` does not by default include platform instance allocation time.
+- An app returning HTTP 429 **already executed its handler**; an FC platform throttle may **never start the handler**.
 
-### 4.2. Quy trình đọc dữ liệu trong console
+### 4.2. Console Inspection Workflow
 
-1. Vào **Function Compute console → chọn region → Functions → chọn function**; ghi chính xác function name/qualifier, runtime, specs và alias/version đang nhận traffic.
-2. Trong **Monitoring Metrics** hoặc trang monitoring chi tiết, chọn khoảng sự cố và nhóm các biểu đồ **Invocation/Error/Duration**, **Instances/Concurrency**, **Cold Start** nếu có; đối chiếu trước và sau sự cố cùng khung thời gian.
-3. Trong **Logs/Log Monitoring**, kiểm tra SLS Project/Logstore được cấu hình, nguồn platform logs, invocation logs, request-level metrics và log init của runtime. Nếu không có logs, trước hết xác nhận tính năng đã bật, RAM và đường ingest.
-4. Đọc **instance-level metrics** để biết một số instance có CPU/memory/network/active concurrency cao trong khi aggregate trung bình có vẻ bình thường hay không.
-5. Kiểm tra **Scaling Policy**: minimum instances, elastic policies theo schedule/threshold, max instance quota và instance concurrency thực tế; nhớ **qualifier/alias** có thể khác `LATEST`.
-6. Vào **Quota Center** (và trang limits FC nếu quota không nằm trong Quota Center), xác định account/region/function quotas. Ghi số liệu và screenshot đã ẩn định danh nhạy cảm.
-7. Đối chiếu **Deployments/ActionTrail** và traffic từ OSS triggers/EventBridge/API Gateway; xem lỗi bắt đầu trước hay sau release/campaign.
-8. Kiểm tra RDS/OSS network và lệnh gọi outbound của function để không bỏ sót bottleneck phụ thuộc.
+1. Open **Function Compute console → select region → Functions → select function**; record exact function name/qualifier, runtime, specs, and traffic-receiving alias/version.
+2. In **Monitoring Metrics** or the detailed monitoring view, pick the incident window and correlate **Invocation/Error/Duration**, **Instances/Concurrency**, and **Cold Start** charts; compare before and after over matching time-of-day windows.
+3. In **Logs/Log Monitoring**, check the configured SLS Project/Logstore, platform logs, invocation logs, request-level metrics, and runtime init logs. If logs are missing, first verify feature enablement, RAM permissions, and ingest path.
+4. Read **instance-level metrics** to see whether individual instances hit CPU/memory/network/active-concurrency saturation while aggregates look normal.
+5. Inspect **Scaling Policy**: minimum instances, scheduled/threshold elastic policies, max instance quota, and actual instance concurrency; remember **qualifiers/aliases** may differ from `LATEST`.
+6. Open **Quota Center** (and FC limits pages where applicable) to verify account/region/function quotas. Record figures and screenshots with sensitive IDs masked.
+7. Cross-reference **Deployments/ActionTrail** and traffic from OSS triggers/EventBridge/API Gateway to see if errors began before or after a release/campaign.
+8. Check RDS/OSS networking and outbound calls from the function so downstream bottlenecks are not missed.
 
-Tên menu có thể thay đổi theo giao diện. Mục tiêu là **thu bằng chứng tương ứng**, không phải khẳng định mọi tenant đều có cùng vị trí click.
+Menu names vary across UI updates. The goal is **collecting the corresponding evidence**, not assuming every tenant sees identical menu paths.
 
-### 4.3. Chỉ số cold start cần tính
+### 4.3. Cold-Start Metrics to Calculate
 
-Trong một cửa sổ quan sát \(T\):
+Over an observation window \(T\):
 
 \[
 \mathrm{ColdStartRatio} =
@@ -262,44 +262,44 @@ Trong một cửa sổ quan sát \(T\):
      {\mathrm{Requests\ observed\ with\ known\ flag}}
 \]
 
-Cần ghi rõ bao nhiêu request **không có trường `isColdStart`** hoặc không được ghi metric; nếu chỉ một phần request được sampled thì tỷ lệ này không mặc nhiên đại diện cho toàn bộ traffic.
+Explicitly record how many requests **lack `isColdStart`** or were not logged; if logs are sampled, the ratio does not automatically represent 100% of traffic.
 
-Cùng với tỷ lệ, đo:
+Alongside the ratio, measure:
 
-- p50/p95/p99 **end-to-end latency** cho request cold và warm.
-- p95 **init/startup duration** nếu logs cho phép tách; correlation với artifact size/CPU/memory.
-- Cold-start ratio theo **alias/version, region, time bucket và loại trigger**.
-- Số lượng instances được tạo/mất mỗi phút và sự kiện tăng/giảm minimum instances.
-- Tỷ lệ lỗi 429/`ResourceExhausted` và số request có chạy handler.
-- Số requests sau deploy/idle dài và sự khác biệt giữa bình thường và peak.
+- p50/p95/p99 **end-to-end latency** separately for cold and warm requests.
+- p95 **init/startup duration** where logs separate phases; correlate with artifact size and CPU/memory.
+- Cold-start ratio grouped by **alias/version, region, time bucket, and trigger type**.
+- Instances created/reclaimed per minute and minimum-instance scaling events.
+- Error rate for 429/`ResourceExhausted` and share of requests that entered the handler.
+- Requests following deployments or long idle gaps, plus baseline vs. peak deltas.
 
-**Ví dụ bảng khảo sát giả lập:**
+**Illustrative survey table (simulated):**
 
-| Phân nhóm | Requests | Cold start | p95 latency | Kết luận sơ bộ |
+| Cohort | Requests | Cold Starts | p95 Latency | Preliminary Conclusion |
 |---|---:|---:|---:|---|
-| Trước deploy | 8.000 | 80 (1%) | 180 ms | Baseline ổn định. |
-| 15 phút sau deploy | 8.000 | 1.600 (20%) | 890 ms | Release/instance churn có tương quan, kiểm tra init logs. |
-| Khi traffic tăng gấp đôi | 16.000 | 2.000 (12,5%) | 1.200 ms | Có thể cần scale-out và ảnh hưởng downstream. |
-| Sau prewarm | 8.000 | 120 (1,5%) | 230 ms | Đánh giá thêm error rate, cost, downstream health. |
+| Pre-deploy | 8,000 | 80 (1%) | 180 ms | Stable baseline. |
+| 15 min post-deploy | 8,000 | 1,600 (20%) | 890 ms | Correlates with release/instance churn; check init logs. |
+| Traffic doubled | 16,000 | 2,000 (12.5%) | 1,200 ms | Likely scaling plus downstream impact. |
+| After pre-warm | 8,000 | 120 (1.5%) | 230 ms | Evaluate error rate, cost, and downstream health too. |
 
-Bảng này **không phải bằng chứng hiện thực** và không mô tả hiệu năng được Alibaba Cloud cam kết. Tỷ lệ cold start giảm chưa đủ nếu p95 warm còn cao do RDS.
+This table is **not real-world benchmark proof** and does not represent Alibaba Cloud performance commitments. Lowering cold-start ratio is insufficient if warm p95 remains high due to RDS.
 
-### 4.4. Truy vấn SLS phục vụ điều tra
+### 4.4. SLS Queries for Investigation
 
-Phân tích các trường đã index trong Logstore **thực tế**. Ví dụ truy vấn mang tính khái niệm:
+Query the indexed fields in your **actual** Logstore. Conceptual query example:
 
 ~~~sql
--- SLS Search/Analysis: chỉ minh họa logic.
--- Kiểm tra tên index, kiểu field và cú pháp SQL của Logstore thực tế.
+-- SLS Search/Analysis: conceptual illustration only.
+-- Verify actual index names, field types, and SQL syntax in your Logstore.
 * | SELECT
       count(*) AS observed_requests,
       sum(CASE WHEN "isColdStart" = true THEN 1 ELSE 0 END) AS cold_requests,
       sum(CASE WHEN "errorType" IS NOT NULL THEN 1 ELSE 0 END) AS error_requests
 ~~~
 
-Nếu `isColdStart` được ingest dưới dạng **string** thay vì boolean, phải dùng điều kiện phù hợp kiểu dữ liệu, chẳng hạn `'true'` hoặc cách cast chính xác. Nếu field nested JSON không được index, cần cấu hình ingest/extraction đã kiểm thử, không copy query rồi kết luận “không có cold start” khi câu truy vấn trả 0 vì field sai.
+If `isColdStart` is ingested as a **string** instead of boolean, filter with `'true'` or an explicit cast matching the schema. If nested JSON fields are not indexed, configure and test extraction first—never copy a query, get 0 results due to field mismatch, and conclude "there are no cold starts."
 
-Để điều tra từng request:
+For per-request inspection:
 
 ~~~text
 time_utc        = 2026-11-29T07:01:11.123Z
@@ -310,73 +310,73 @@ instance_id     = <instance-id>
 isColdStart     = true
 instanceEvent   = ColdStart
 business_route  = GET /api/orders/{id}
-app_startup_ms  = 810  # Timer riêng của ứng dụng, không phải total FC cold start.
+app_startup_ms  = 810  # Application-side timer, not total FC cold start.
 status          = 200
 duration_ms     = <observed>
 trace_id        = <trace-id>
 ~~~
 
-Đây là **một event hợp nhất giả lập**, không phải mẫu payload FC chuẩn. Trong hệ thống thật, request-level logs và app logs có thể là **hai bản ghi khác nhau**; ghép theo request ID, trace ID và timestamp.
+This is a **simulated unified event**, not an official FC log payload format. In production systems, request-level logs and app logs are often **separate records**; correlate them via request ID, trace ID, and timestamp.
 
-### 4.5. Tìm 429 phát ra từ đâu
+### 4.5. Locating Where 429 Originates
 
-1. Tại ingress, lưu **HTTP status, error code, request ID và upstream response**. Phân biệt 429 do WAF/API Gateway/rate limiter và FC.
-2. Nếu FC trả lỗi `ResourceExhausted` hoặc limit error, tìm invocation log. Không có handler start log là tín hiệu hữu ích nhưng chưa đủ nếu logging bị mất.
-3. Kiểm tra function max instances, regional quota, CPU/memory limits, tốc độ scale-out và lượng traffic của **các function khác cùng account/region**.
-4. Nếu handler đã chạy và trả 429, kiểm tra **application rate limiter**, connection pool và SDK outbound throttling. Tăng FC quota lúc đó thường không sửa lỗi.
-5. Nếu event trigger đang gọi FC bất đồng bộ, xem **async queue state/retries/max message lifetime/destinations** thay vì chỉ HTTP status của producer.
-6. Đặt **evidence confidence**: đã có FC code/error rõ ràng hay chỉ suy đoán từ p99? Nếu thiếu metric, trước hết sửa monitoring hoặc dùng synthetic test.
+1. At ingress, capture **HTTP status, error code, request ID, and upstream response**. Distinguish 429 emitted by WAF/API Gateway/app rate limiters from FC.
+2. If FC returns `ResourceExhausted` or a limit error, inspect invocation logs. Missing handler-start logs are a helpful signal, though inconclusive if logging failed.
+3. Check function max instances, regional quota, CPU/memory limits, scale-out rate, and traffic from **other functions in the same account/region**.
+4. If the handler ran and returned 429, inspect the **application rate limiter**, connection pools, and outbound SDK throttling. Raising FC quota will not fix that.
+5. If an event trigger invokes FC asynchronously, inspect **async queue state/retries/max message lifetime/destinations** rather than only the producer's HTTP status.
+6. Assign **evidence confidence**: do you have an explicit FC code/error, or are you inferring from p99? If metrics are missing, fix monitoring or run a synthetic probe first.
 
-## 5. Runbook RB-FC-COLD: Cold start tăng sau deploy hoặc idle
+## 5. Runbook RB-FC-COLD: Rising Cold Starts After Deploy or Idle
 
-**Trigger:** p95/p99 tăng, tỷ lệ `isColdStart=true` tăng, nhiều instance mới hoặc init logs kéo dài; user-visible latency vượt SLO. **Owner:** service owner + platform/serverless SRE.
+**Trigger:** p95/p99 spikes, higher `isColdStart=true` share, frequent new instance creation, or prolonged init logs; user-visible latency breaches SLO. **Owner:** service owner + platform/serverless SRE.
 
-### 5.1. Chẩn đoán theo thứ tự tác động nhỏ nhất
+### 5.1. Diagnose in Least-Disruptive Order
 
-1. **Định vị:** chức năng/qualifier/region, code version, image digest, specs, instance concurrency, minimum instances và mốc deploy gần nhất.
-2. **Phân nhóm request:** cold vs warm. Nếu warm cũng chậm, chuyển sang RB-FC-DEPENDENCY/CONCURRENCY thay vì chỉ prewarm.
-3. **Tách giai đoạn:** image/artifact download, runtime/JVM startup, application init/initializer, dependency calls, invocation; đọc event logs và profiler trước khi đổi memory.
-4. **Kiểm tra tài nguyên:** vCPU/memory quá thấp? Có OOM, timeout hoặc GC cao không? Startup lỗi rồi retry có thể nhìn giống cold start nhiều lần.
-5. **Kiểm tra mạng:** code/init có phải chờ DB/OSS/KMS/secret? VPC route/SG/DNS/NAS mount có bị thay đổi không?
-6. **Kiểm tra scaling:** minimum instances đang 0, policy schedule chưa kích hoạt, alias khác policy, hoặc surge lớn hơn ready capacity?
-7. **Chọn một thay đổi:** rollback image/cấu hình lỗi; rút nhỏ artifact; tăng CPU/memory có đo; hoặc bật minimum instances với budget cap.
-8. **Đo sau change:** cold-start ratio, startup phase duration, p95/p99 ở warm/cold, error rate, instance count và chi phí idle.
-9. **Duy trì rollback path:** nếu memory tăng không giúp hoặc gây cost vượt budget, quay lại specs cũ; nếu prewarm không đúng version/alias, sửa policy trước khi tăng số instance tiếp.
+1. **Locate:** function/qualifier/region, code version, image digest, specs, instance concurrency, minimum instances, and latest deploy timestamp.
+2. **Segment requests:** cold vs. warm. If warm requests are also slow, pivot to RB-FC-DEPENDENCY/CONCURRENCY instead of only pre-warming.
+3. **Break down phases:** image/artifact download, runtime/JVM startup, application init/initializer, dependency calls, invocation; read event logs and profilers before raising memory.
+4. **Check resources:** insufficient vCPU/memory? Any OOMs, timeouts, or heavy GC? Repeated init crashes and retries look like recurring cold starts.
+5. **Check networking:** does init block waiting on DB/OSS/KMS/secrets? Did VPC routes/SGs/DNS/NAS mounts change?
+6. **Check scaling:** is minimum instances 0, scheduled policy inactive, wrong alias targeted, or surge larger than ready capacity?
+7. **Make one controlled change:** roll back faulty image/config; shrink artifact; increase CPU/memory with measurement; or enable minimum instances with a budget cap.
+8. **Measure post-change:** cold-start ratio, startup phase duration, warm/cold p95/p99, error rate, instance count, and idle cost.
+9. **Keep rollback ready:** if extra memory gives no benefit or breaches budget, revert specs; if pre-warm hits the wrong version/alias, fix the policy before adding more instances.
 
-**Điều kiện dừng:** lỗi liên quan mất dữ liệu, key/secret, thay đổi runtime không tương thích, thiếu quyền hoặc đang có incident region-scale. Không dùng emergency action như xoá mọi function instances (FC quản lý lifecycle) hoặc xóa function rồi tạo lại để thử trong production.
+**Stop conditions:** data corruption/loss risks, key/secret errors, incompatible runtime changes, missing permissions, or an active regional outage. Never take reckless actions like trying to kill all instances manually or deleting and recreating a production function to test.
 
-### 5.2. Tối ưu artifact và runtime
+### 5.2. Optimizing Artifacts and Runtime
 
 **ZIP/JAR:**
-- Kiểm tra dependencies và size distribution; loại test fixtures, SDK không dùng, logging bridges trùng hoặc các resource không được sử dụng.
-- Với Spring Boot, đo startup trước/sau từng thay đổi; giảm component scan và tự động cấu hình không cần thiết khi có thể.
-- Một web app Spring Boot lớn sẽ có nhiều bước reflection/class loading; chỉ chọn Spring AOT/native image sau khi kiểm tra độ tương thích, build pipeline, dependencies và vận hành thực.
-- Giữ package nhỏ không đủ nếu app init vẫn mở hàng trăm DB connections; đo riêng startup của dependency.
+- Audit dependencies and size breakdown; strip test fixtures, unused SDKs, duplicate logging bridges, and unused resources.
+- For Spring Boot, measure startup before and after each tweak; narrow component scans and unnecessary auto-configuration where safe.
+- Large Spring Boot apps perform heavy reflection/class loading; consider Spring AOT/native images only after verifying compatibility, build pipelines, dependencies, and operational behavior.
+- Shrinking the package is insufficient if app init still opens hundreds of DB connections; time dependency initialization separately.
 
 **Custom Container:**
-- Tối ưu image layers, giữ base image phù hợp, multi-stage build và xóa build tools khỏi runtime image.
-- Sử dụng registry, VPC/network path và region hợp lý theo cấu hình; tránh pull image quá lớn hoặc tải model từ public Internet mỗi lần.
-- Kiểm tra startup command/port/readiness; custom runtime phải khởi chạy HTTP server đúng contract mà FC hỗ trợ.
-- Dùng immutable image digest và rollback alias/traffic có kiểm chứng; không tự động đổi nhiều config khi chưa đo nguyên nhân.
+- Optimize image layers, pick an appropriate base image, use multi-stage builds, and exclude build tools from the runtime image.
+- Use a registry, VPC/network path, and region suited to the deployment; avoid oversized images or fetching models over the public Internet on every start.
+- Verify startup command/port/readiness; a custom runtime must start an HTTP server matching the FC contract.
+- Pin immutable image digests and verify alias/traffic rollback; do not tweak multiple parameters without measured root cause.
 
 **CPU/Memory:**
-- Với runtime Java, vCPU/memory đủ giúp class loading/JIT/GC thuận lợi, nhưng cấu hình lớn hơn làm tăng đơn giá theo spec.
-- Kiểm thử 2–3 cấu hình ở cùng traffic/lab; so **p99 end-to-end + cold start init + chi phí trên 1.000 requests**, không tối ưu một chỉ số riêng.
-- Không dùng memory ảo từ logs ứng dụng làm thay thế metric memory của FC instance.
+- For Java runtimes, adequate vCPU/memory speeds class loading, JIT, and GC, though larger specs raise unit pricing.
+- Benchmark 2–3 spec tiers under identical lab/traffic; compare **end-to-end p99 + cold init + cost per 1,000 requests**, not one metric in isolation.
+- Do not confuse virtual memory printed in app logs with FC instance memory metrics.
 
-### 5.3. Initializer, PreStop và reuse tài nguyên
+### 5.3. Initializer, PreStop, and Resource Reuse
 
-Function Compute có các lifecycle hooks **Initializer** và **PreStop** trong những runtime được hỗ trợ:
+Function Compute provides **Initializer** and **PreStop** lifecycle hooks in supported runtimes:
 
-- Initializer chạy khi instance được chuẩn bị và chỉ nên tạo tài nguyên dùng chung như client, cache cấu hình nhỏ hoặc DB connection pool đã giới hạn.
-- PreStop giúp giải phóng kết nối, flush telemetry/buffer khi instance chuẩn bị bị thu hồi. Không dùng PreStop làm điểm lưu giao dịch bền vững duy nhất.
-- Các objects giữ trong memory **có thể được reuse** giữa requests; không coi đó là database hoặc cache có consistency bền vững.
-- Với multi-concurrency, các objects reuse phải **thread-safe**; hạn chế request-specific state trong static/singleton mutable fields.
-- Dependency không được sẵn có ở thời điểm init có thể làm instance fail start: thiết lập timeout, retry có giới hạn và cơ chế khởi động thất bại rõ ràng.
+- Initializer runs during instance preparation and should only initialize shared clients, small config caches, or bounded DB connection pools.
+- PreStop helps close connections and flush telemetry/buffers before instance reclamation. Never treat PreStop as the sole durable transaction persistence point.
+- Objects retained in memory **can be reused** across requests; do not rely on them as a durable database or consistent distributed cache.
+- With multi-concurrency, reused objects must be **thread-safe**; avoid request-specific state in static/singleton mutable fields.
+- Unavailable dependencies during init can fail instance startup: enforce bounded timeouts, capped retries, and clear startup failure signals.
 
-### 5.4. Ví dụ Java/Spring Boot đo thời gian khởi động của ứng dụng
+### 5.4. Java/Spring Boot Example Measuring Application Startup Time
 
-Ví dụ dưới đây **chỉ đo user-code startup trong JVM** từ lúc method `main` bắt đầu đến `ApplicationReadyEvent`. Nó **không đo** thời gian FC cấp tài nguyên, tải artifact/image hay khởi tạo JVM trước `main`. Giữ timer này trong app log để kết hợp request-level metrics của FC.
+The snippet below **only measures user-code JVM startup** from entering `main` to `ApplicationReadyEvent`. It **does not measure** FC resource allocation, artifact/image download, or JVM bootstrap prior to `main`. Emit this metric in app logs alongside FC request-level metrics.
 
 ~~~java
 package com.example.shop.fc;
@@ -414,160 +414,160 @@ public class ShopFunctionApp {
 }
 ~~~
 
-**Giới hạn đo lường:**
-- `System.nanoTime()` chỉ dùng so thời lượng **trong một process**, không so giữa instances hoặc truyền qua HTTP headers.
-- ApplicationReadyEvent báo Spring Boot context sẵn, **không mặc định** bảo đảm kết nối RDS/OSS thành công hay nghiệp vụ sẵn sàng. Dùng synthetic health/business check riêng.
-- Khi app được cấu hình như **Custom Runtime web function**, vẫn phải đảm bảo entrypoint, HTTP port, startup timeout, container image hoặc ZIP deploy theo Function Compute runtime guide tương ứng.
-- Đừng log environment variables hoặc access tokens để “debug startup”; dùng RAM role/STS và secret injection được bảo vệ.
+**Measurement limitations:**
+- `System.nanoTime()` only measures elapsed time **within one process**; do not compare across instances or pass it via HTTP headers.
+- `ApplicationReadyEvent` indicates the Spring Boot context is ready, **not automatically** that RDS/OSS connections work or business traffic can succeed. Use dedicated synthetic health/business checks.
+- When configured as a **Custom Runtime web function**, you must still align entrypoint, HTTP port, startup timeout, container image, or ZIP layout with the corresponding Function Compute runtime guide.
+- Never dump environment variables or access tokens to "debug startup"; use RAM roles/STS and protected secret injection.
 
-### 5.5. Bật Minimum Instances đúng phạm vi cho CPU function
+### 5.5. Scoped Minimum Instances for CPU Functions
 
-Với web/API CPU function nhạy cảm p99, truy cập **Function Compute → Function details → Scaling Policy**:
+For p99-sensitive CPU web/API functions, open **Function Compute → Function details → Scaling Policy**:
 
-1. Xác định **qualifier/alias** đang nhận production traffic, không chỉ `LATEST`.
-2. Xem `Minimum Instances` hiện tại và dynamic policies có hiệu lực. Nếu có nhiều policy, FC lấy giá trị lớn nhất trong các policy đang active theo tài liệu.
-3. Đặt minimum > 0 cho thời gian cần phục vụ, ví dụ **2 instances** trong giờ cao điểm (chỉ là giá trị lab, không phải chuẩn FC).
-4. Nếu traffic theo lịch, dùng **scheduled elastic policy** và timezone đúng; **prewarm trước** giờ peak, đừng đặt đúng mốc peak rồi yêu cầu ready ngay lập tức.
-5. Nếu workload biến động theo metrics, cân nhắc threshold-based policy theo instance-concurrency/memory utilization khi tính năng áp dụng.
-6. Giữ **Max Instances** phù hợp để cho phép elastic overflow; không đặt minimum=2 rồi assume chỉ hai instance là đủ khi traffic tăng gấp 20.
-7. Quan sát **cold-start ratio, ready capacity, p99 và idle instance billing**; lập rollback và cost alert.
+1. Identify the exact **qualifier/alias** serving production traffic, not merely `LATEST`.
+2. Inspect current `Minimum Instances` and active dynamic policies. When multiple policies apply, FC takes the maximum across active policies per documentation.
+3. Set minimum > 0 during required windows, e.g., **2 instances** during peak hours (lab value only, not an FC standard).
+4. For predictable schedules, use a **scheduled elastic policy** with the correct timezone; **pre-warm before** peak rather than setting the trigger at peak start and expecting instant readiness.
+5. For metric-driven workloads, evaluate threshold-based policies on instance-concurrency/memory utilization where applicable.
+6. Keep **Max Instances** high enough for elastic overflow; do not set `minimum=2` and assume two instances cover a 20x surge.
+7. Monitor **cold-start ratio, ready capacity, p99, and idle instance billing**; establish rollback and cost alerts.
 
-**Chi phí:** FC billing 2026 tính phí instance idle/shallow hibernation theo chính sách khi minimum > 0 và có cơ chế minimum hourly charge/delayed release trong một số vùng/đợt triển khai. Bật minimum 24/7 có thể cải thiện latency nhưng làm tăng chi phí khi lưu lượng thấp. Không dùng cron ping function mỗi vài phút làm bảo đảm không cold start; một warm ping **không bảo lưu được toàn bộ capacity** và có thể tốn tiền mà không giải quyết surge.
+**Billing note:** 2026 FC billing charges for idle/shallow-hibernation instances under policy rules when minimum > 0, with hourly minimum charge/delayed release behavior in applicable regions/rollouts. Keeping minimum > 0 24/7 can improve latency yet increases off-peak cost. Do not rely on periodic cron pings every few minutes to prevent cold starts; warm pings **cannot reserve aggregate burst capacity** and burn budget without solving surges.
 
-### 5.6. GPU: Provisioned Instances khác Minimum CPU
+### 5.6. GPU: Provisioned Instances Differ from CPU Minimum Instances
 
-Đối với **GPU function** cần tải model lớn, tài liệu loại instance cập nhật tháng 9/2026 mô tả mô hình **Provisioned Instances** sử dụng dedicated resource pool cho các loại GPU hỗ trợ, và **Mixed Mode** kết hợp dedicated + elastic.
+For **GPU functions** loading large models, September 2026 instance-type docs describe **Provisioned Instances** using a dedicated resource pool for supported GPU types, plus **Mixed Mode** combining dedicated and elastic pools.
 
-- Tài nguyên provisioned được chuẩn bị trước, giảm/loại bỏ cold start cho request **nằm trong capacity đã cấp**.
-- Request vượt capacity có thể bị throttling hoặc được đưa sang elastic overflow theo chế độ và cấu hình; overflow vẫn có cold start.
-- Cần tính \(I_\mathrm{provisioned}\times C\), loại GPU, memory, throughput và chi phí subscription/resident resource pool.
-- Không áp cấu hình dedicated GPU pool lên CPU function như thể là cùng một SKU; CPU dùng **Elastic + Minimum Instances** theo tài liệu mới.
-- Nếu thay model version/image, vẫn cần đo thời gian load và rollback, đừng khẳng định “GPU provisioned = không bao giờ có latency”.
+- Provisioned resources are pre-allocated, reducing/eliminating cold starts for requests **within reserved capacity**.
+- Requests beyond provisioned capacity can be throttled or routed to elastic overflow depending on mode and config; overflow still incurs cold starts.
+- Calculate \(I_\mathrm{provisioned}\times C\), GPU model, memory, throughput, and subscription/resident pool cost.
+- Do not map dedicated GPU pool concepts onto CPU functions as if they were identical SKUs; CPU functions use **Elastic + Minimum Instances** per current docs.
+- Model/image updates still require measuring load times and planning rollback—never claim "provisioned GPU = zero latency ever."
 
-## 6. Runbook RB-FC-429: Vượt giới hạn concurrency hoặc scale-out
+## 6. Runbook RB-FC-429: Concurrency or Scale-Out Limits Exceeded
 
-**Trigger:** FC trả `HTTP 429`, `ResourceExhausted` hoặc mã throttling được xác nhận; request throughput không theo kịp, instance count/quota đạt ngưỡng hoặc event queue backlog tăng. **Owner:** platform/serverless SRE, service owner, on-call; phối hợp DBA khi RDS bị ảnh hưởng.
+**Trigger:** FC returns `HTTP 429`, `ResourceExhausted`, or a confirmed throttling error; request throughput lags, instance count/quota caps out, or event queue backlog grows. **Owner:** platform/serverless SRE, service owner, on-call; coordinate with DBA if RDS is impacted.
 
-### 6.1. Phân loại sự cố trước khi tăng quota
+### 6.1. Classify Before Raising Quotas
 
-| Kết quả điều tra | Diễn giải | Hành động ưu tiên |
+| Investigation Finding | Interpretation | Priority Action |
 |---|---|---|
-| `Max Instances` của function đặt thấp hơn nhu cầu và regional quota còn dư | **Limit do đội triển khai cố ý đặt** hoặc đã lỗi thời. | Kiểm tra mục đích giới hạn (bảo vệ DB/cost), mở rộng có approval và load test. |
-| Tổng instance/vCPU/memory của account/region đạt quota | **Giới hạn cấp vùng/tài khoản**. | Giảm tải/buffer, kiểm tra Quota Center, đề nghị tăng quota khi có capacity plan. |
-| Chưa chạm trần tổng nhưng 429 trong spike rất dốc | **Burst/growth limit** hoặc thiếu tài nguyên kịp thời. | Prewarm, điều tiết producer, tăng thời gian ramp, kiểm tra scale-out speed. |
-| CPU/memory rất cao, concurrency/instance lớn | **Saturation trong instance**, không đơn thuần thiếu instance count. | Giảm C, tăng spec hoặc tăng instances theo benchmark; giảm thread/blocking. |
-| FC invocation thành công, handler log có 429 | **Ứng dụng tự rate limit** hoặc dependency trả 429. | Kiểm tra app/API gateway/downstream; không tăng regional FC quota vô ích. |
-| FC max count chưa cao nhưng vSwitch gần hết IP hoặc network lỗi | **VPC/network capacity** và tạo instance có thể thất bại. | Kiểm tra vSwitch CIDR/IP free, route, SG và region; bổ sung network capacity theo review. |
-| Async queue tăng, sync HTTP không lỗi | **Producer nhanh hơn consumer** hoặc async retry kéo dài. | Điều tiết trigger, giới hạn async concurrency, xử lý DLQ/TTL, tăng capacity có kiểm soát. |
-| 429 chỉ xuất hiện sau tăng `C` | Có thể FC bị tác động gián tiếp bởi code/RDS; cần xem nguồn lỗi. | Test concurrency + resource, không coi C cao là nguyên nhân trực tiếp quota account. |
+| Function `Max Instances` is lower than demand while regional quota has room | **Intentional or stale function-level cap**. | Review why the cap exists (DB/cost protection), raise with approval and load test. |
+| Total account/region instances/vCPU/memory hits quota | **Account/region capacity limit**. | Shed/buffer load, inspect Quota Center, request quota increase with capacity plan. |
+| Aggregate cap not reached yet 429 happens during sharp spike | **Burst/growth rate limit** or slow provisioning. | Pre-warm, throttle producers, lengthen ramp, check scale-out speed. |
+| Very high CPU/memory with high per-instance concurrency | **Intra-instance saturation**, not simply lack of instances. | Lower C, upgrade spec, or add instances per benchmark; reduce thread/blocking contention. |
+| FC invocation succeeded; handler logs show 429 | **Application rate limit** or downstream 429. | Inspect app/API gateway/downstream; raising regional FC quota will not help. |
+| FC instance count low yet vSwitch lacks free IPs or network errors occur | **VPC/network capacity** preventing instance creation. | Check vSwitch CIDR/free IPs, routes, SGs, region; expand network capacity after review. |
+| Async queue grows while sync HTTP stays clean | **Producer outpaces consumer** or prolonged async retries. | Throttle triggers, cap async concurrency, process DLQ/TTL, scale consumers carefully. |
+| 429 appeared only after raising `C` | Indirect amplification from code/RDS; check exact error source. | Test concurrency + resource behavior; do not mislabel high-C failures as account quota exhaustion. |
 
-**Đừng lấy một biểu đồ instance count của duy nhất function làm bằng chứng account còn quota.** Các function cùng account/region chia sẻ giới hạn vùng; vCPU/memory và scale-out tốc độ cũng có thể cản ngay khi instance count chưa chạm mức được quảng bá.
+**Never cite a single function's instance-count chart as proof that the account still has quota.** Functions in the same account/region share regional pools; vCPU/memory and scale-out velocity can throttle even below advertised instance counts.
 
-### 6.2. Quy trình trong 15 phút đầu
+### 6.2. First 15 Minutes Workflow
 
-1. **Ack, định vị và đặt severity:** function/alias/region, trigger type, error code và mốc thời gian. SEV cao khi ảnh hưởng checkout/payment, upload hoặc event bị mất/không xử lý kịp.
-2. **Phân biệt source của 429:** từ FC, gateway, ứng dụng hay service phụ thuộc. Lấy request ID, log response và request-level error khi có.
-3. **Giữ bằng chứng:** time series traffic, concurrency, instance count, CPU/mem, regional quotas, scaling policy, deployments và queue lag. Không xóa logs, không hạ retention để che lỗi.
-4. **Giảm nguồn tải gây bão:** bật rate limit/admission control ở upstream, phân nhóm ưu tiên, tạm hoãn batch/OSS backfill job; không tắt các luồng giao dịch quan trọng không có phương án.
-5. **Ngăn retry storm:** kiểm kê retry từ client/API Gateway, SDK, trigger, queue và app. Giữ retry budget có backoff/jitter và giới hạn attempts/deadline; không cho mọi tầng tự retry 3 lần.
-6. **Kiểm tra quotas/limit:** function max instances, account/region quota thực tế ở Quota Center, scale-out rate, vCPU/memory và network; nêu rõ limit bị chạm.
-7. **Chọn mitigation nhỏ nhất:** tăng min instances để prewarm nếu burst có lịch; tăng function max khi DB còn dư; điều chỉnh C khi CPU/mem còn đủ; xin tăng quota nếu limit là yếu tố chính.
-8. **Theo dõi sau thay đổi:** 429, user-visible SLO, attempts, CPU/mem, RDS connections, OSS errors, queue age và billing. Nếu chỉ chuyển 429 thành DB timeout, rollback phương án.
-9. **Escalate:** khi bị giới hạn cấp vùng chưa mở được, outage hoặc liên quan dữ liệu, chuyển incident commander và Alibaba Cloud support qua kênh chính thức.
+1. **Ack, locate, and set severity:** function/alias/region, trigger type, error code, and timestamp. High SEV if checkout/payment, uploads, or events are lost/delayed.
+2. **Isolate the 429 source:** FC, gateway, app, or downstream dependency. Capture request IDs, response bodies, and request-level errors.
+3. **Preserve evidence:** time series of traffic, concurrency, instance count, CPU/mem, regional quotas, scaling policies, deployments, and queue lag. Never delete logs or cut retention to hide errors.
+4. **Shed storm-inducing load:** enable upstream rate limits/admission control, prioritize critical paths, pause batch/OSS backfill jobs; never kill critical transaction flows blindly.
+5. **Prevent retry storms:** inventory retries across client/API Gateway, SDK, trigger, queue, and app. Enforce bounded retry budgets with backoff/jitter and deadlines; do not let every layer blindly retry 3x.
+6. **Verify quotas/limits:** function max instances, live Quota Center account/region limits, scale-out rate, vCPU/memory, and networking; name the exact limit reached.
+7. **Apply minimal mitigation:** raise min instances to pre-warm scheduled bursts; raise function max if DB has headroom; tune `C` if CPU/mem permits; request quota increase when quota is proven blocking.
+8. **Observe post-change:** 429s, user-visible SLOs, attempt counts, CPU/mem, RDS connections, OSS errors, queue age, and billing. Roll back immediately if you merely turned 429s into DB timeouts.
+9. **Escalate:** for unresolvable regional limits, outages, or data-integrity risks, engage the incident commander and Alibaba Cloud support via official channels.
 
-### 6.3. Tránh sửa nhầm cấu hình quota
+### 6.3. Avoid Confusing Different Quota Knobs
 
-Có ít nhất ba thao tác khác nhau:
+There are at least three distinct changes:
 
-- **Tăng Maximum Instances của function:** nới giới hạn do function đặt, nhưng **không** thay quota tổng của tài khoản và không tăng tốc độ scale-out khu vực.
-- **Yêu cầu tăng quota ở Quota Center:** mở rộng quota dịch vụ được quản lý và phê duyệt khi có điều kiện, nhưng **không** chứng minh RDS/OSS/downstream đã có capacity.
-- **Tăng Instance Concurrency:** nhiều requests trên một instance, giảm nhu cầu instance mới **khi workload phù hợp**; không cấp thêm vCPU và có thể tăng contention/memory.
-- **Tăng Minimum Instances/Provisioned GPU capacity:** tăng ready capacity, giảm cold start trong baseline, nhưng có **chi phí cố định/idle** và không tự xử lý mọi burst.
+- **Increasing Function Maximum Instances:** lifts the function's self-imposed cap, **without** raising total account quota or regional scale-out rate.
+- **Requesting a Quota Center increase:** expands managed service quotas upon approval, **without** proving RDS/OSS/downstream systems can absorb the load.
+- **Increasing Instance Concurrency:** packs more requests onto one instance, reducing new-instance demand **when workload characteristics allow**; adds zero vCPUs and can increase contention/memory usage.
+- **Increasing Minimum Instances / Provisioned GPU capacity:** raises warm baseline capacity to cut cold starts, carrying **fixed/idle cost** and not automatically absorbing every burst.
 
-Nếu không biết rõ giới hạn bị chạm, đừng thay cả bốn. Trước mỗi thay đổi ghi **hypothesis → expected metric → rollback condition → approval**, và thực hiện canary ở alias/test function phù hợp.
+If you do not know which limit broke, do not change all four simultaneously. Before each change, document **hypothesis → expected metric → rollback condition → approval**, and canary on an appropriate alias/test function.
 
-### 6.4. Capacity planning nhanh khi traffic tăng
+### 6.4. Quick Capacity Planning for Traffic Spikes
 
-Giả sử `shop-api` nhận **240 request/s** trong giờ cao điểm, thời gian xử lý trung bình **0,25 s** trên một hệ thống đã đo ổn định:
+Suppose `shop-api` receives **240 requests/s** at peak with average execution time **0.25 s** on a stably measured system:
 
 \[
-L = 240 \times 0{,}25 = 60\ \text{concurrent requests}
+L = 240 \times 0.25 = 60\ \text{concurrent requests}
 \]
 
-Nếu custom runtime `C=10`, cần ít nhất \(\lceil 60/10\rceil=6\) instances về mặt lý thuyết. Khi đo peak và overhead, nhóm có thể cân nhắc minimum **8 instances** trước sự kiện, cho phép elastic scale-out khi có thêm traffic và giữ limit theo regional quota/DB capacity. Nhưng:
+With custom runtime `C=10`, at least \(\lceil 60/10\rceil=6\) instances are theoretically required. Accounting for peaks and overhead, the team might evaluate **8 minimum instances** before an event while keeping elastic scale-out within regional quota and DB limits. However:
 
-- Nếu p99 gần 2 s hoặc số requests tăng thành 600/s chỉ trong một phút, 8 instances có thể hoàn toàn không đủ.
-- Nếu mỗi instance chỉ có 0,5 vCPU, 10 concurrent CPU-heavy requests có thể làm tăng latency, khiến \(W\) và \(L\) tăng vòng lặp.
-- Nếu mỗi instance có Hikari pool 15 connections, 8 instances có thể giữ tới **120 connections**; khi elastic scale tới 40 instances, tổng có thể tới **600 connections** nếu pool được dùng hết.
-- Nếu function dùng account/region cùng nhiều function khác, chi phí và quota còn lại phải được chia sẻ.
+- If p99 nears 2 s or arrivals jump to 600/s within a single minute, 8 instances will be entirely insufficient.
+- If each instance only has 0.5 vCPU, 10 concurrent CPU-heavy requests can raise latency, feeding a feedback loop in both \(W\) and \(L\).
+- If each instance maintains a Hikari pool of 15 connections, 8 instances can open up to **120 connections**; scaling elastically to 40 instances can open **600 connections** under saturation.
+- If the function shares account/region quotas with other functions, cost and remaining quota must be shared.
 
-**Cách đúng:** dùng load test với request shape thật, kiểm tra CPU/mem/network/DB, 429 và p99; dùng mô hình trên như **ước lượng đầu tiên**, không như SLA.
+**Right approach:** load-test with realistic request shapes; measure CPU/mem/network/DB, 429s, and p99; treat Little's Law purely as a **first-pass estimate**, never an SLA.
 
-## 7. Async invocation và trigger: đừng để 429 thành event storm
+## 7. Async Invocation and Triggers: Don't Turn 429 into an Event Storm
 
-Một function có thể được kích hoạt bằng OSS event, EventBridge, API Gateway, RocketMQ hoặc được gọi bằng synchronous/asynchronous API. Retry behavior **phụ thuộc invocation type**, không thể copy retry policy của HTTP cho mọi sự kiện.
+Functions can be triggered by OSS events, EventBridge, API Gateway, RocketMQ, or invoked via synchronous/asynchronous APIs. Retry behavior **depends on invocation mode**—you cannot copy HTTP retry rules blindly onto every event source.
 
-### 7.1. Synchronous khác asynchronous
+### 7.1. Synchronous vs. Asynchronous Invocation
 
-Theo tài liệu Function Compute **Configure a retry mechanism** và **Asynchronous invocation** (2026):
+Per 2026 Function Compute **Configure a retry mechanism** and **Asynchronous invocation** docs:
 
-| Kiểu | Hành vi mặc định được tài liệu mô tả | Hàm ý vận hành |
+| Mode | Documented Default Behavior | Operational Implication |
 |---|---|---|
-| **Synchronous invocation** | FC **không tự retry** request thất bại. | Nếu client muốn retry, tự giới hạn theo idempotency/deadline/backoff. |
-| **Asynchronous function errors** | Có thể retry tự động, mặc định tối đa **3 lần retry** cho handled/unhandled invocation error; điều chỉnh theo task mode. | Cần idempotent handler, DLQ/failure destination và tránh xử lý side effect trùng. |
-| **Async vượt concurrency** | Tài liệu mô tả cơ chế backoff exponential và có thể retry tới **5 giờ** cho lỗi vượt concurrency. | Có nguy cơ kết quả đến trễ; phải xét **message lifetime** và deadline nghiệp vụ. |
-| **Async internal/platform errors** | Hành vi riêng theo error type, có trường hợp không retry. | Không mặc định mọi lỗi đều được dịch vụ đưa lại vào queue. |
-| **Callback tới destination thất bại** | Cơ chế retry khác theo loại callback/error; phải kiểm tra docs. | Có thể handler đã hoàn thành nhưng event gửi đích chưa thành công. |
+| **Synchronous invocation** | FC **does not automatically retry** failed requests. | If the client retries, enforce idempotency, deadlines, and backoff. |
+| **Asynchronous function errors** | Retries automatically, defaulting to up to **3 retries** for handled/unhandled invocation errors; configurable under task mode. | Requires idempotent handlers, DLQ/failure destinations, and duplicate side-effect protection. |
+| **Async concurrency limit exceeded** | Docs describe exponential backoff retrying for up to **5 hours** on concurrency-exceeded errors. | Delayed execution risk; evaluate **message lifetime** and business deadlines. |
+| **Async internal/platform errors** | Error-specific behavior; some cases do not retry. | Never assume every failure is re-queued by the service. |
+| **Callback to destination failed** | Retry policy differs by callback/error type; consult docs. | The handler may have succeeded even though destination delivery failed. |
 
-Với async invocation, các giới hạn **Maximum Retries** và **Maximum Message Lifetime** phải cấu hình theo nghiệp vụ. Tài liệu 2026 nêu Maximum Retries dạng cấu hình task mode từ 0 đến 8 (mặc định 3) và Maximum Message Lifetime theo giây (mặc định **86.400 giây**) trong phạm vi hỗ trợ. **Không suy ra** một payment event luôn hợp lệ để xử lý lại sau 24 giờ.
+For async invocations, **Maximum Retries** and **Maximum Message Lifetime** must match business rules. 2026 documentation notes configurable task-mode Maximum Retries from 0 to 8 (default 3) and Maximum Message Lifetime in seconds (default **86,400 seconds**) within supported bounds. **Never assume** a payment event remains valid for replay 24 hours later.
 
-Với OSS event hoặc nguồn trigger bên ngoài, cũng phải xem trigger's own delivery/retry semantics. Có thể có **hai lớp retries**: ở nguồn sự kiện và queue FC. Handler phải tự bảo vệ bằng event ID/idempotency key và durable dedup storage khi tạo side effect.
+For OSS events or external triggers, examine the trigger source's own delivery/retry semantics too. You may have **two retry layers**: event source plus FC async queue. Handlers must enforce durable deduplication via event IDs/idempotency keys whenever producing side effects.
 
-### 7.2. Backpressure từ nguồn và async backlog
+### 7.2. Upstream Backpressure and Async Backlog
 
 ~~~mermaid
 flowchart TD
   A[OSS / EventBridge / client events] --> B[Admission / rate control]
   B --> C[FC async invocation queue]
   C --> D{FC capacity available?}
-  D -->|Có| E[Invoke worker]
-  D -->|Không| F[Backoff / queue / throttling]
+  D -->|Yes| E[Invoke worker]
+  D -->|No| F[Backoff / queue / throttling]
   F --> C
   E --> G{Success?}
-  G -->|Có| H[Ack / completion]
-  G -->|Lỗi transient| I[Bounded retry theo policy]
+  G -->|Yes| H[Ack / completion]
+  G -->|Transient error| I[Bounded retry per policy]
   I --> C
-  G -->|Lỗi permanent / TTL hết| J[Failure destination / DLQ / audit]
+  G -->|Permanent error / TTL expired| J[Failure destination / DLQ / audit]
 ~~~
 
-Sơ đồ **khái niệm**, không diễn giải chính xác mọi hop mà OSS trigger/FC internal queue triển khai. Không coi mỗi trigger event là bảo đảm exactly once.
+This diagram is **conceptual**, not an exact depiction of every internal hop inside OSS triggers or FC queues. Never assume triggers deliver exactly once.
 
-**Thiết kế xử lý khi 1.000 objects OSS xuất hiện trong vài giây:**
+**Handling 1,000 OSS objects arriving in seconds:**
 
-1. **Đo arrival rate và backlog:** số events mới, queue oldest age, retries, DLQ/failure destination và throughput worker.
-2. **Chia workload:** object nhỏ/đơn giản có thể xử lý nhanh; object lớn nên dùng task mode/async với limit và timeout phù hợp, không biến HTTP sync thành công việc 30 phút.
-3. **Chọn concurrency phù hợp:** với CPU-bound image transform, C quá cao làm CPU bão hòa; có thể hiệu quả hơn khi dùng nhiều instances C thấp.
-4. **Hạn chế DB connection/write load:** giới hạn number of in-flight downstream calls; lưu progress/checkpoint nếu job dài.
-5. **Tách poison events:** payload không hợp lệ không nên retry vô hạn; đưa vào failure destination hoặc DLQ có owner.
-6. **Idempotency:** nếu cùng object event bị phát lại, dùng object key + version/event ID theo semantics nguồn, lưu trạng thái xử lý durable để tránh tạo file/thu phí trùng.
-7. **Gỡ backlog có kiểm soát:** không tăng từ 10 lên 1.000 workers tức thời khi RDS/API quota chỉ chịu 100 writes/s; áp rate limiter ở sink.
-8. **Quan sát chi phí:** retries/do-over work và max message lifetime có thể làm hóa đơn và thời gian hoàn thành tăng.
+1. **Measure arrival rate and backlog:** new events, oldest queued message age, retries, DLQ/failure destinations, and worker throughput.
+2. **Partition workloads:** quick small objects can finish rapidly; large objects belong in task/async mode with bounded limits and timeouts rather than 30-minute synchronous HTTP calls.
+3. **Choose suitable concurrency:** for CPU-bound image transforms, overly high `C` saturates CPU; more instances with lower `C` can outperform.
+4. **Bound downstream DB writes/calls:** cap in-flight downstream operations; checkpoint progress for long jobs.
+5. **Isolate poison events:** malformed payloads must not retry indefinitely; route them to a failure destination or DLQ with an assigned owner.
+6. **Idempotency:** if the same object event replays, construct a key from object key + version/event ID per source semantics and persist completion state durably to avoid duplicate outputs or billing.
+7. **Drain backlogs safely:** do not jump from 10 to 1,000 workers instantly if RDS or an external API caps out at 100 writes/s; rate-limit at the sink.
+8. **Monitor cost:** retries, redundant work, and long message lifetimes increase both spend and completion time.
 
-### 7.3. Tình huống lỗi đặc biệt
+### 7.3. Edge Failure Scenarios
 
-**Function Error vs throttling:** một handler xử lý ảnh lớn bị `FunctionOOMError` không được sửa bằng cách tăng function max instances. Cần kiểm tra memory usage, image size, batch size và thuật toán; retry OOM cùng payload có thể chỉ tăng chi phí.
+**Function Error vs. throttling:** a handler hit by `FunctionOOMError` on large images will not be cured by raising function max instances. Inspect memory usage, image size, batch size, and algorithm; retrying an OOM payload only increases spend.
 
-**Function timeout:** tăng execution timeout không giải quyết mạng bị chặn, deadlock hoặc SQL query không kết thúc. Phải đo latency, pool wait, API request timeout và có business deadline.
+**Function timeout:** extending execution timeout does not cure blocked networks, deadlocks, or runaway SQL queries. Measure latency, pool waits, API timeouts, and enforce business deadlines.
 
-**Error trên asynchronous destination:** function đã xử lý event xong nhưng callback tới EventBridge/RocketMQ lỗi. Retry callback có thể gửi lại event thành công nhiều lần; consumer đích phải idempotent và có correlation ID.
+**Asynchronous destination failure:** the function finished processing, yet callback delivery to EventBridge/RocketMQ failed. Callback retries can redeliver the success payload; downstream consumers must be idempotent with correlation IDs.
 
-**Quota hết nhưng payload còn trong queue:** cần xác minh queue retention/maximum message lifetime và trạng thái event, không nói “không mất event” khi chưa có evidence. Có thể có dead-letter hoặc discard theo cấu hình.
+**Quota exhausted while payloads remain queued:** verify queue retention/maximum message lifetime and event states—never claim "no events were lost" without evidence. Events may be dead-lettered or discarded depending on config.
 
-## 8. Downstream và VPC: concurrency không chỉ là FC
+## 8. Downstream and VPC: Concurrency Extends Beyond FC
 
-### 8.1. RDS connection budget
+### 8.1. RDS Connection Budget
 
-Với Java Spring Boot, một instance FC có thể giữ **HikariCP**. Nếu function scale-out nhanh, số kết nối dự kiến là:
+In Java Spring Boot, each FC instance typically holds a **HikariCP** pool. During rapid scale-out, potential connections scale as:
 
 \[
 \mathrm{DBConnPossible} \approx
@@ -575,15 +575,15 @@ I_{\mathrm{active}}\times \mathrm{PoolMaxPerInstance}
 + \mathrm{OtherClients}
 \]
 
-Ví dụ 30 instances, mỗi pool tối đa 12, cùng 80 kết nối từ dịch vụ khác:
+For example, 30 instances with max pool size 12 plus 80 connections from other services yields:
 
 \[
 30\times12+80=440\ \text{connections}
 \]
 
-Nếu RDS có hạn mức thấp hơn mức này, startup/requests có thể nhận `Too many connections` hoặc timeout. Hệ thống có thể sinh thêm FC instances vì request chậm, khiến connection storm nặng hơn.
+If RDS has a lower ceiling, startups/requests receive `Too many connections` or time out. Slow requests can trigger even more FC instances, worsening the connection storm.
 
-Ví dụ cấu hình HikariCP nhỏ cho **lab**, không phải thông số mặc định:
+Compact HikariCP **lab example** (not universal defaults):
 
 ~~~yaml
 spring:
@@ -596,118 +596,118 @@ spring:
       max-lifetime: 1200000
 ~~~
 
-- `maximum-pool-size` phải xét đồng thời số FC instances tối đa, latency truy vấn và các dịch vụ khác cùng RDS.
-- `connection-timeout` là thời gian **chờ lấy connection**, không phải SQL statement execution timeout; giới hạn JDBC query/transaction riêng.
-- `minimum-idle: 0` giảm số kết nối sẵn khi chưa có việc nhưng có thể làm request đầu chờ mở kết nối; phải benchmark cold/warm path.
-- Với nhiều concurrent requests trên một instance, pool quá nhỏ có thể làm queue wait tăng; đừng giảm pool vô điều kiện khi throughput/SLO đòi hỏi khác.
-- Nếu startup/initializer mở connection ngay lập tức, prewarm nhiều instances sẽ gây burst connection trước khi có user traffic.
+- `maximum-pool-size` must account jointly for max FC instances, query latency, and sibling services sharing RDS.
+- `connection-timeout` bounds **waiting for a pool connection**, not SQL execution timeout; enforce JDBC query/transaction timeouts separately.
+- `minimum-idle: 0` avoids idle open connections when quiet, though initial requests incur connection setup latency; benchmark both cold and warm paths.
+- Under high per-instance concurrency, too small a pool inflates queue wait; do not blindly shrink the pool if SLO/throughput requires otherwise.
+- If startup/Initializer opens connections eagerly, pre-warming many instances creates a connection burst before user traffic even arrives.
 
-### 8.2. VPC, vSwitch, IP, NAT và outbound API
+### 8.2. VPC, vSwitch, IPs, NAT, and Outbound APIs
 
-Function Compute được cấu hình kết nối VPC để gọi RDS/NAS/ECS hoặc private service endpoints. Khi tăng instance count:
+Function Compute often joins a VPC to reach RDS/NAS/ECS or private endpoints. When scaling instance counts:
 
-1. Kiểm tra **VPC/vSwitch/SG** khớp region, AZ, allowed routes; không mở `0.0.0.0/0` chỉ vì connection timeout.
-2. Kiểm tra **available IP addresses** của vSwitch. Tài liệu instance concurrency FC yêu cầu ít nhất **hai IP khả dụng** khi dùng VPC; triển khai quy mô cao cần đánh giá capacity/network design rộng hơn mức tối thiểu này.
-3. Nếu function gọi Internet qua NAT/EIP, kiểm tra SNAT port exhaustion, NAT throughput, DNS và proxy/cert; lỗi mạng này có thể làm cả cold và warm requests chậm.
-4. Với OSS/API Alibaba Cloud, cân nhắc endpoints được hỗ trợ trong region/VPC, xác thực bằng RAM role/STS, giữ least privilege.
-5. Với ACR image pull, NAS mount, OSS remote model file, xem network path đến nguồn artifact và latency ở giai đoạn init.
-6. Nếu phải thay VPC/vSwitch/SG, thực hiện qua change review, kiểm tra subnet routing và các chức năng production khác, không đổi nhiều đường cùng một lúc.
+1. Verify **VPC/vSwitch/SG** match region, AZ, and permitted routes; never open `0.0.0.0/0` merely to work around connection timeouts.
+2. Check **available IP addresses** in the vSwitch. FC instance concurrency docs note requiring at least **two available IPs** when using VPC; high-scale deployments must size subnet capacity far above that minimum.
+3. If outbound traffic uses NAT/EIP to reach the Internet, check SNAT port exhaustion, NAT throughput, DNS, and proxies/certs; these issues slow both cold and warm invocations.
+4. For OSS/Alibaba Cloud APIs, evaluate region/VPC-supported endpoints, authenticate via RAM roles/STS, and preserve least privilege.
+5. For ACR image pulls, NAS mounts, or OSS remote model loads, inspect the init-time network path and latency.
+6. Execute any VPC/vSwitch/SG changes through change review, checking subnet routing and sibling production functions rather than flipping multiple paths at once.
 
-### 8.3. JVM, thread safety và resource sharing
+### 8.3. JVM, Thread Safety, and Resource Sharing
 
-Khi tăng `Instance Concurrency` > 1:
+When increasing `Instance Concurrency` > 1:
 
-- Code không nên giữ `currentUser`, `orderId`, raw request body hoặc token vào mutable static/singleton fields. Những fields này có thể bị requests khác ghi đè, gây **rò dữ liệu liên tenant**.
-- Dùng dependency injection singleton cho **client thread-safe** và cấu hình immutable; với request context, dùng scope/context phù hợp và làm sạch sau request.
-- Kiểm tra connection pool, HTTP keep-alive reuse, thread pool, blocking I/O, JVM heap/direct memory và GC; một instance nhận nhiều requests không đồng nghĩa có thêm CPU cores.
-- Với CPU-heavy image processing, đo throughput và p99 khi `C=1/2/4` để chọn điểm tối ưu thay vì đặt 200.
-- Bảo vệ secrets qua RAM/STS/KMS, không cache credential dài hạn khi đã hết hạn; function lifecycle không bảo đảm một instance sống mãi.
-- Không tin local filesystem của instance như storage bền vững; khi FC reclaim instance, dữ liệu tạm có thể mất. Dùng OSS/RDS/NAS theo yêu cầu về persistence.
+- Never store `currentUser`, `orderId`, raw request bodies, or tokens in mutable static/singleton fields. Concurrent requests will overwrite them, causing **cross-tenant data leakage**.
+- Use singleton DI only for **thread-safe clients** and immutable config; isolate per-request context cleanly and clear it when the request completes.
+- Audit connection pools, HTTP keep-alive reuse, thread pools, blocking I/O, JVM heap/direct memory, and GC; running multiple requests per instance does not grant extra CPU cores.
+- For CPU-heavy image processing, benchmark throughput and p99 at `C=1/2/4` instead of setting 200.
+- Protect secrets via RAM/STS/KMS and avoid caching expired credentials long-term; function lifecycles give no guarantee an instance lives forever.
+- Never trust the instance's local filesystem as durable storage; temporary files vanish on reclamation. Use OSS/RDS/NAS according to persistence needs.
 
-### 8.4. Thay vì tăng FC quota, có lúc cần giảm concurrency
+### 8.4. When Lowering Concurrency Beats Raising FC Quota
 
-Giả sử RDS chỉ chịu 150 query concurrency hữu ích. Một function có 50 instances, mỗi instance C=10 và code có thể gọi RDS cho từng request, về lý thuyết có **500 requests đang tranh DB**. Việc tăng FC max instances lên 100 có thể khiến backlog FC giảm tạm thời nhưng RDS latency tăng mạnh; sau đó retries sinh thêm calls.
+Suppose RDS usefully supports 150 concurrent queries. With 50 FC instances at `C=10` calling RDS per request, up to **500 concurrent requests contend for the DB**. Raising FC max instances to 100 may briefly relieve FC queue pressure while causing RDS latency to skyrocket, followed by retry storms.
 
-Cần phối hợp:
-- **Function max instances / instance concurrency** như guardrail phía FC;
-- **Hikari max pool và query limits** để bảo vệ DB;
-- **Rate limiting / semaphore / bulkhead** quanh dependency;
-- **Circuit breaker** khi RDS không khả dụng, không retry đồng loạt;
-- **Async buffering** cho công việc có thể chờ;
-- **SLO và priority**: checkout quan trọng hơn batch image metadata nếu dùng chung RDS.
+Coordinate controls across layers:
+- **Function max instances / instance concurrency** as the FC-side guardrail;
+- **Hikari max pool and query timeouts** to protect the DB;
+- **Rate limiting / semaphores / bulkheads** around dependencies;
+- **Circuit breakers** when RDS degrades so requests stop piling up;
+- **Async buffering** for deferrable work;
+- **SLO prioritization**: checkout outranks batch image metadata when sharing RDS.
 
-Không có một giá trị C hoặc max instances đúng cho mọi endpoint. Mục tiêu là **hoàn thành các requests có ý nghĩa trong SLO và giữ dependency ổn định**, không phải chỉ đạt 0 HTTP 429 ở FC.
+There is no universal `C` or max-instances setting. The objective is **completing meaningful requests within SLO while keeping dependencies stable**, not merely achieving zero FC 429s.
 
-## 9. Cây quyết định tổng hợp và runbook RB-FC-DEPENDENCY
+## 9. Integrated Decision Tree and Runbook RB-FC-DEPENDENCY
 
-Khi một alert cho thấy cả latency và 429 tăng, xác định **nguyên nhân ưu tiên** dựa trên dấu hiệu:
+When an alert shows both latency and 429s rising, isolate the **primary cause** from symptoms:
 
 ~~~mermaid
 flowchart TD
-  A[FC timeout / latency / 429 tăng] --> B{Có FC throttling code / ResourceExhausted?}
-  B -->|Có| C[Quota Center + max instances + burst/growth]
-  C --> D{Có chạm limit FC?}
-  D -->|Có| E[RB-FC-429: load shape, quota, prewarm, producer rate]
-  D -->|Chưa xác nhận| F[Kiểm tra gateway/app/OSS/RDS 429]
-  B -->|Không| G{isColdStart tăng đồng thời p99?}
-  G -->|Có| H[RB-FC-COLD: artifact/init/memory/min instances]
-  G -->|Không| I[Đo warm latency và downstream traces]
-  I --> J{DB/OSS/network hoặc app CPU chậm?}
-  J -->|Có| K[RB-FC-DEPENDENCY]
-  J -->|Không rõ| L[Bổ sung metrics, synthetic, trace và so timeline]
-  H --> M[Canary + đo cold/warm + cost]
+  A[FC timeouts / latency / 429s rising] --> B{FC throttling code / ResourceExhausted?}
+  B -->|Yes| C[Quota Center + max instances + burst/growth]
+  C --> D{FC limit reached?}
+  D -->|Yes| E[RB-FC-429: load shape, quota, prewarm, producer rate]
+  D -->|Unconfirmed| F[Check gateway/app/OSS/RDS 429s]
+  B -->|No| G{isColdStart rises alongside p99?}
+  G -->|Yes| H[RB-FC-COLD: artifact/init/memory/min instances]
+  G -->|No| I[Measure warm latency and downstream traces]
+  I --> J{DB/OSS/network or app CPU slow?}
+  J -->|Yes| K[RB-FC-DEPENDENCY]
+  J -->|Unclear| L[Add metrics, synthetic tests, traces, align timeline]
+  H --> M[Canary + measure cold/warm + cost]
   E --> M
   F --> M
   K --> M
-  M --> N{SLO, tính đúng đắn, chi phí đều đạt?}
-  N -->|Có| O[Đóng sau observation]
-  N -->|Không| P[Rollback / escalate]
+  M --> N{SLO, correctness, and cost all pass?}
+  N -->|Yes| O[Close after observation]
+  N -->|No| P[Rollback / escalate]
 ~~~
 
-### 9.1. RB-FC-DEPENDENCY: warm latency cao, chưa chứng minh cold start
+### 9.1. RB-FC-DEPENDENCY: High Warm Latency Without Cold-Start Proof
 
-**Trigger:** p99 tăng dù `isColdStart=false`, instance CPU/memory/queue wait cao, hoặc RDS/OSS/HTTP dependency chậm. **Owner:** service owner + DBA/network/platform theo dependency.
+**Trigger:** p99 degrades even with `isColdStart=false`, high instance CPU/memory/queue wait, or slow RDS/OSS/HTTP dependencies. **Owner:** service owner + DBA/network/platform per dependency.
 
-1. So sánh p95/p99 **warm requests** với **cold requests**, tách HTTP route và workload. Nếu warm đã xấu, việc bật min instances chỉ che một phần.
-2. Đọc ARMS traces hoặc instrumentation app: RDS query duration, connection acquire wait, OSS request duration, DNS/TLS handshake, event processing và GC.
-3. Kiểm tra instance-level CPU/memory/concurrent request count; nếu C tăng gần đây, thử giảm C tại alias canary thay vì nâng hết Max Instances.
-4. Với RDS, đo connection counts, active sessions, slow SQL, pool pending, lock waits và max connections; tìm connection storm do nhiều instances mới.
-5. Với network, xác minh VPC/vSwitch, IP free, SG/route/NAT, registry/OSS endpoint; phân biệt lỗi khởi tạo container với lỗi request runtime.
-6. Áp **concurrency limiter/bulkhead** tại nguồn gọi, bounded retries, cache khi nghiệp vụ cho phép; tránh retry write/charge khi response timeout và commit có thể đã xảy ra.
-7. Nếu lỗi xuất hiện sau release, rollback image/config/alias theo kế hoạch tương thích data; không đổi schema/secret bằng hành động vội vàng.
-8. Sau mitigation, xác minh **request errors, latency, RDS pool, network errors, CPU/heap và việc xử lý đúng dữ liệu**. Nếu làm giảm FC 429 nhưng tăng timeout ở RDS, coi kết quả chưa đạt.
+1. Compare **warm** vs. **cold** p95/p99, segmented by HTTP route and workload. If warm requests already miss SLO, min instances only mask part of the problem.
+2. Inspect ARMS traces or app instrumentation: RDS query time, pool acquisition wait, OSS request time, DNS/TLS handshakes, event processing, and GC.
+3. Inspect instance-level CPU/memory/concurrent request count; if `C` increased recently, test lowering `C` on a canary alias instead of blindly raising Max Instances.
+4. For RDS, measure connection count, active sessions, slow SQL, pool pending threads, lock waits, and max connections; check for connection storms from newly spawned instances.
+5. For networking, verify VPC/vSwitch, free IPs, SGs/routes/NAT, and registry/OSS endpoints; distinguish container init errors from runtime request errors.
+6. Apply **concurrency limiters/bulkheads** at callers, bounded retries, and caching where business-safe; avoid retrying writes/charges when timeouts occur after commits might have succeeded.
+7. If degradation started after a release, roll back the image/config/alias per data-compatibility plans; never rush risky schema or secret edits.
+8. After mitigation, verify **request errors, latency, RDS pool health, network errors, CPU/heap, and data correctness**. Turning FC 429s into RDS timeouts fails verification.
 
-### 9.2. Dừng sớm một thay đổi nguy hiểm
+### 9.2. Stopping Risky Changes Early
 
-Đội phản ứng nên **dừng và escalate** nếu:
+Responders should **halt and escalate** if:
 
-- Đang có dấu hiệu dữ liệu ghi/charge trùng; một request đã commit nhưng client trả timeout.
-- Thay alias hoặc container image có thể làm schema/serialization không tương thích.
-- RDS đang quá tải mà đề xuất tăng concurrency FC thêm nhiều lần.
-- Chưa biết 429 do gateway, FC hay dependency nhưng thay quota hàng loạt.
-- Cần chỉnh RAM/KMS/VPC security group rộng hơn hoặc mở public access.
-- Chưa có telemetry xác minh và nguồn ảnh hưởng là giao dịch trọng yếu.
-- Việc nâng min instances/max instances làm chi phí vượt cap đã phê duyệt.
+- Signs of duplicate writes/charges appear (e.g., request committed server-side while client timed out).
+- Switching an alias or container image risks schema or serialization incompatibility.
+- Someone proposes multiplying FC concurrency while RDS is already saturated.
+- Broad quota changes are requested before confirming whether 429 comes from gateway, FC, or downstream.
+- Remediation involves widening RAM/KMS/VPC security groups or opening public access.
+- Telemetry is missing while critical transactions are impacted.
+- Raising minimum/maximum instances breaches the approved budget cap.
 
-Khi đó, ưu tiên **giảm lưu lượng không thiết yếu, giữ bằng chứng, thông báo incident commander và chủ dữ liệu**. Không đoán thao tác an toàn chỉ vì deployment pipeline có nút rollback.
+In these cases, prioritize **shedding non-essential traffic, preserving evidence, and alerting the incident commander and data owners**. Never assume an action is safe merely because the pipeline has a rollback button.
 
-## 10. Retry, timeout và chống retry storm
+## 10. Retries, Timeouts, and Preventing Retry Storms
 
-### 10.1. Không retry 429 vô điều kiện
+### 10.1. Never Retry 429 Blindly
 
-Một 429 của FC có thể cho biết đang bị giới hạn scaling. Nếu mọi client gọi lại ngay và số requests đang tăng theo cấp số nhân, dịch vụ khó phục hồi hơn.
+An FC 429 often signals scaling limits under pressure. If every client immediately retries while incoming load grows exponentially, recovery becomes harder.
 
-**Policy tối thiểu cho synchronous GET hoặc một operation đã chứng minh idempotent:**
+**Minimum policy for synchronous GETs or proven-idempotent operations:**
 
-- Tối đa **hai attempts gồm lần đầu** trong ví dụ, không phải mặc định FC.
-- Thử lại khi lỗi được phép (một số 429/502/503/504 và network errors), không retry 400/401/403 hoặc lỗi validation.
-- Dùng **exponential backoff + full jitter** trong budget.
-- Tôn trọng `Retry-After` khi có và đúng ý nghĩa, nhưng nếu vượt deadline thì không retry.
-- Có **retry budget toàn route/dependency**, ví dụ không quá 5% attempts bổ sung trong một cửa sổ, cùng cap burst; không tự tạo ngân sách không giới hạn tại từng pod.
-- Truyền `operation_id`/idempotency key và kiểm tra hậu điều kiện cho write/async side effects.
-- Có rate limiting phía nguồn trigger để lỗi không tái phát khi scaling chưa bắt kịp.
+- Cap at **two total attempts including the initial call** in this example (not an FC default).
+- Retry only eligible transient failures (selected 429/502/503/504 and network errors); never retry 400/401/403 or validation errors.
+- Apply **exponential backoff + full jitter** within the remaining deadline.
+- Honor `Retry-After` when valid, yet never retry if doing so exceeds the caller deadline.
+- Enforce a **route/dependency-wide retry budget**—for example, at most 5% extra retry attempts per window plus burst caps—rather than unbounded budgets per Pod.
+- Pass an `operation_id`/idempotency key and verify post-conditions for write/async side effects.
+- Rate-limit upstream triggers so load does not keep spiking faster than scaling can catch up.
 
-Ví dụ pseudocode độc lập SDK:
+SDK-independent pseudocode example:
 
 ~~~text
 invokeWithBudget(operation, deadline):
@@ -736,162 +736,162 @@ invokeWithBudget(operation, deadline):
         attempt = attempt + 1
 ~~~
 
-Pseudocode thể hiện **nguyên tắc**, không phải code FC SDK có thể chạy trực tiếp. Nếu trigger hoặc SDK đã có retry tự động, cần đưa chúng vào tổng budget; không thêm vòng lặp bên ngoài rồi tự nhân số attempts.
+This pseudocode illustrates **principles**, not runnable FC SDK code. If a trigger or SDK already performs automatic retries, include them in the total budget; never wrap an outer retry loop around an inner retry loop silently.
 
-### 10.2. Idempotency cho OSS events, order writes và payment
+### 10.2. Idempotency for OSS Events, Order Writes, and Payments
 
-**Ví dụ:** OSS gửi event `ObjectCreated` cho `invoices/INV-001.pdf`, image-processor xử lý, rồi timeout trước khi ACK. Sự kiện có thể đến lại. Nếu handler ghi result và gửi email mà không dedup, email có thể bị gửi hai lần.
+**Example:** OSS emits `ObjectCreated` for `invoices/INV-001.pdf`; `image-processor` completes work then times out before ACKing. The event is redelivered. If the handler writes results and sends emails without deduplication, customers receive duplicate emails.
 
-Thiết kế:
+Design:
 
-1. Tạo **business operation key** ổn định: ví dụ `bucket + object key + object version/event identifier` theo nguồn event và versioning; không dùng timestamp hiện tại làm key mỗi retry.
-2. Ghi trạng thái `NEW → PROCESSING → COMPLETED` trong store durable có uniqueness/transaction hoặc compare-and-swap; có lease/recovery khi worker crash.
-3. Nếu event đã `COMPLETED`, không thực hiện side effects thêm, nhưng có thể trả thành công theo hợp đồng trigger.
-4. Nếu side effect bên ngoài đã commit nhưng local state chưa nhận ACK, truy vấn external provider bằng idempotency key/transaction ID trước retry.
-5. Đặt deadline nghiệp vụ, message lifetime, DLQ và audit; không replay hàng loạt event đã hết ý nghĩa.
-6. Với shared storage, bảo vệ khỏi hai workers cùng chạy bằng unique constraint/lock/fencing, không dựa vào in-memory Boolean.
+1. Construct a stable **business operation key**: e.g., `bucket + object key + object version/event identifier` per source and versioning semantics; never generate a fresh timestamp key per retry.
+2. Track `NEW → PROCESSING → COMPLETED` in durable storage with uniqueness constraints/transactions or compare-and-swap, plus lease recovery for crashed workers.
+3. If already `COMPLETED`, skip duplicate side effects while returning success per trigger contract.
+4. If an external side effect succeeded but local ACK state was lost, query the external provider using the idempotency key/transaction ID before retrying.
+5. Enforce business deadlines, message lifetimes, DLQs, and audits; avoid bulk-replaying expired events.
+6. Protect shared storage against concurrent workers with DB unique constraints/locks/fencing tokens—never an in-memory boolean.
 
-**Exactly-once delivery không được giả định.** Thiết kế cần chịu **at-least-once/replay**, đặc biệt khi platform hoặc trigger được cấu hình retry.
+**Exactly-once delivery cannot be assumed.** Design for **at-least-once delivery and replays**, especially when triggers or the platform retry automatically.
 
-### 10.3. Kiểm soát burst từ nguồn gọi
+### 10.3. Shaping Upstream Bursts
 
-Với traffic từ API Gateway hoặc ứng dụng:
+For API Gateway or application traffic:
 
-- Rate-limit theo route/tenant/priority và cho phản hồi có `Retry-After` khi hợp lệ.
-- Đặt max concurrency cho requests critical vs batch, tránh cùng tranh một pool RDS.
-- Đối với tasks có thể trì hoãn, chuyển sang async invocation/queue có TTL, failure destination và backpressure; không biến tất cả HTTP requests thành nền việc chạy vô hạn.
-- Phân phối workload theo thời gian khi có lịch marketing, thay vì bật 10.000 timers cùng giây.
-- Đặt threshold cho **ngừng nhận event mới** khi queue age vượt SLO, tránh backlog không thể phục hồi.
+- Rate-limit by route/tenant/priority and return `Retry-After` where appropriate.
+- Separate max concurrency between critical requests and batch work so batch traffic cannot starve checkout's RDS pool.
+- Offload deferrable work to async invocations/queues with TTLs, failure destinations, and backpressure rather than turning all HTTP endpoints into unbounded long-running jobs.
+- Stagger scheduled campaigns over time instead of firing 10,000 timers at the exact same second.
+- Set a **load-shedding threshold** to reject new events when queue age breaches SLO, preventing unrecoverable backlogs.
 
-Với OSS/EventBridge:
+For OSS/EventBridge:
 
-- Kiểm tra rate/quota của trigger service, lỗi delivery và liệu request được FC xử lý đồng bộ hay bất đồng bộ.
-- Nếu nhiều objects xuất hiện cùng lúc, có thể dùng buffer/queue intermediate phù hợp để san tải khi được kiến trúc chấp thuận; không phát thêm events trùng để tăng throughput.
-- Trước khi tăng parallelism, kiểm tra tài nguyên đích như RDS, NAS, OSS API limits và quota của FC account/region.
+- Check trigger service rate/quotas, delivery errors, and whether FC runs synchronously or asynchronously.
+- When large object bursts arrive together, insert an approved intermediate queue/buffer to smooth load where architecture permits; never emit duplicate events to force throughput.
+- Before raising parallelism, verify downstream capacity including RDS, NAS, OSS API limits, and FC account/region quotas.
 
-## 11. Observability, cảnh báo và thay đổi có kiểm soát
+## 11. Observability, Alerting, and Controlled Changes
 
-### 11.1. Dashboard cho một function production
+### 11.1. Production Function Dashboard Layout
 
-Đề xuất chia dashboard thành năm nhóm, với **alias/version + region + trigger type** để tránh trộn các luồng khác nhau:
+Split dashboards into five panels sliced by **alias/version + region + trigger type** so distinct traffic flows are never mixed:
 
-| Nhóm | Chỉ số / câu hỏi | Cách sử dụng |
+| Group | Metrics / Questions | Usage |
 |---|---|---|
-| **User impact** | RPS, success rate, 4xx/5xx, p50/p95/p99 latency, synthetic success. | Có khách hàng bị lỗi thật không? |
-| **Cold-start** | `isColdStart` ratio, startup stage durations, instance creation/churn. | Cold start có gây tail latency không? |
-| **FC capacity** | Concurrent requests, instances in use, min/max, throttled requests, function/regional quotas. | Đang gần trần nào? |
-| **Instance health** | vCPU/memory/network, OOM, function timeout, initialization failures. | Một instance có quá tải hoặc không ready không? |
-| **Downstream + cost** | RDS connection pool wait, SQL latency, OSS errors, async queue lag, billed instance duration/cost. | Tăng FC capacity làm hệ thống khác và bill bị ảnh hưởng thế nào? |
+| **User impact** | RPS, success rate, 4xx/5xx, p50/p95/p99 latency, synthetic checks. | Are real users hitting errors or slowness? |
+| **Cold starts** | `isColdStart` ratio, startup stage durations, instance creation/churn. | Are cold starts driving tail latency? |
+| **FC capacity** | Concurrent requests, active instances, min/max, throttled requests, function/regional quotas. | Which ceiling is closest? |
+| **Instance health** | vCPU/memory/network, OOMs, function timeouts, initialization failures. | Are instances overloaded or failing startup? |
+| **Downstream + cost** | RDS pool wait, SQL latency, OSS errors, async queue lag, billed instance duration/cost. | How does FC scaling impact dependencies and spend? |
 
-**Metric tên gợi ý (không phải metric FC mặc định):**
-`fc_cold_start_ratio`, `fc_throttled_requests_total`, `fc_instance_concurrent_requests`, `fc_app_startup_ms`, `fc_downstream_pool_wait_ms`, `fc_async_oldest_event_age_seconds` và `fc_billed_idle_instance_hours`. Mapping sang FC logs/CloudMonitor/ARMS/SLS phải được ghi trong implementation; không giả định FC tự xuất đúng những tên này.
+**Suggested metric names (not default FC metric names):**
+`fc_cold_start_ratio`, `fc_throttled_requests_total`, `fc_instance_concurrent_requests`, `fc_app_startup_ms`, `fc_downstream_pool_wait_ms`, `fc_async_oldest_event_age_seconds`, and `fc_billed_idle_instance_hours`. Document the actual mapping to FC logs/CloudMonitor/ARMS/SLS in implementation; do not assume FC emits these exact names automatically.
 
-### 11.2. Alert rules mẫu
+### 11.2. Sample Alert Rules
 
-| Alert | Điều kiện ví dụ trong lab | Hành động |
+| Alert | Illustrative Lab Condition | Action |
 |---|---|---|
-| Cold start latency cao | `cold_ratio > 10%` và p95 > SLO trong 10 phút, đủ request count. | RB-FC-COLD; so cold/warm, deploy và scaling policy. |
-| FC throttling | FC `ResourceExhausted` > 1% requests trong 5 phút. | RB-FC-429; quota/function max/burst trước khi tăng limits. |
-| Instance CPU / memory saturation | CPU > 85% hoặc memory > 90% kéo dài, đồng thời latency tăng. | RB-FC-DEPENDENCY; xem C/spec/GC. |
-| RDS connection storm | Hikari pending tăng, RDS connection gần limit sau FC scale-out. | Rate/concurrency limit và DB runbook. |
-| Async queue deadline risk | Oldest event age > 80% processing SLA. | Điều tiết producer, xử lý batch/poison events. |
-| Logging gap | Không có request-level metrics dù ingress traffic còn tăng. | Sửa SLS ingest/permission/telemetry, dùng synthetic dự phòng. |
-| Cost anomaly | Minimum instances > 0 ngoài giờ nhưng traffic gần 0. | Xác minh lịch, SLO và idle billing; không tự scale về 0 nếu ảnh hưởng production. |
+| High cold-start latency | `cold_ratio > 10%` and p95 > SLO for 10 min with sufficient request count. | RB-FC-COLD; compare cold/warm, deploys, and scaling policy. |
+| FC throttling | FC `ResourceExhausted` > 1% of requests over 5 min. | RB-FC-429; inspect quotas/function max/burst before raising caps. |
+| Instance CPU/memory saturation | Sustained CPU > 85% or memory > 90% alongside rising latency. | RB-FC-DEPENDENCY; inspect `C`/spec/GC. |
+| RDS connection storm | Rising Hikari pending count and RDS nearing max connections after FC scale-out. | Enforce rate/concurrency limits and follow DB runbook. |
+| Async queue deadline risk | Oldest event age > 80% of processing SLA. | Throttle producers, inspect batch/poison events. |
+| Logging gap | Request-level metrics missing despite active ingress traffic. | Repair SLS ingest/permissions/telemetry; rely on synthetic fallback checks. |
+| Cost anomaly | Minimum instances > 0 off-hours while traffic is near zero. | Verify schedule, SLO, and idle billing; do not scale to 0 blindly if production needs it. |
 
-Đây là **ngưỡng thiết kế minh họa**, không phải thông số Alibaba Cloud. Nếu 5 requests mà 1 cold, cold ratio là 20% nhưng không đủ số mẫu để kết luận một outage lớn. Với workload ít request nhưng cực kỳ quan trọng, dùng synthetic/lab test và on-call context thay vì chỉ đặt một tỷ lệ.
+These are **illustrative design thresholds**, not Alibaba Cloud specifications. If 1 of 5 requests is cold, the ratio is 20%, which is too small a sample to declare a major outage. For low-QPS critical endpoints, pair synthetic checks and on-call context with rate alerts.
 
-### 11.3. Đổi cấu hình như một experiment
+### 11.3. Treating Configuration Changes as Experiments
 
-Mỗi thay đổi (memory, C, min instances, max instances, image, initializer, alias) cần:
+Every change (memory, `C`, min instances, max instances, image, initializer, alias) needs:
 
-1. **Baseline:** ghi current config, alias, code hash, region/quota, RPS, cold ratio, p99, 429 và billing.
-2. **Hypothesis:** ví dụ “cold requests tốn 800 ms vì Spring startup; tăng vCPU giúp p99 giảm 30%”.
-3. **Change scope:** canary alias/version hoặc lab, thay **một nhóm tham số mỗi lần** khi có thể; giới hạn tài nguyên và chi phí.
-4. **Load shape:** cùng tỷ lệ warm/cold, cùng đường HTTP/OSS event và kích thước payload, đủ traffic/iterations.
-5. **Verification:** giảm cold-start **và** warm latency/429 không xấu hơn; downstream và security controls vẫn đạt.
-6. **Rollback:** quay về image/spec/policy đã biết tốt nếu vượt ngưỡng; lưu change ID và request/log evidence.
-7. **Promotion:** chỉ rollout toàn bộ sau observation và approval; tài khoản/region khác có quota hoặc VPC capacity khác, phải test riêng.
+1. **Baseline:** current config, alias, code hash, region/quota, RPS, cold ratio, p99, 429s, and billing.
+2. **Hypothesis:** e.g., "cold requests spend 800 ms in Spring startup; raising vCPU will cut cold p99 by 30%."
+3. **Change scope:** canary alias/version or lab, changing **one parameter group at a time** where possible, with bounded resource/cost limits.
+4. **Load shape:** consistent warm/cold mix, identical HTTP/OSS path and payload sizes, enough iterations.
+5. **Verification:** lower cold starts **without** degrading warm latency or 429s; downstream health and security controls hold.
+6. **Rollback:** revert to known-good image/spec/policy on regression; save change ID and request/log evidence.
+7. **Promotion:** full rollout only after observation and approval; test separate accounts/regions individually because quotas and VPC capacity differ.
 
-**Đặc biệt:** khi tăng `Minimum Instances`, chờ instances thực sự được chuẩn bị trước khi đọc latency rồi kết luận. Khi tăng `Max Instances`, giới hạn nguồn tải để tránh làm vỡ RDS connection capacity trong khi đo.
+**Important:** when increasing `Minimum Instances`, wait until instances actually become ready before sampling latency. When increasing `Max Instances`, bound synthetic load so testing does not saturate RDS connections.
 
-## 12. Chi phí và đánh đổi độ trễ
+## 12. Cost vs. Latency Tradeoffs
 
-Function Compute có chi phí theo **resource spec × thời gian sử dụng và trạng thái instance**, cộng chi phí của các dịch vụ khác như SLS, network, OSS, RDS và monitoring. Tài liệu billing 2026 mô tả tính phí active/idle (shallow hibernation), minimum-instance policies và các chính sách delayed release/hourly minimum charge theo phạm vi hỗ trợ.
+Function Compute bills by **resource specification × usage duration and instance state**, plus ancillary services such as SLS, network, OSS, RDS, and monitoring. 2026 billing docs describe active/idle (shallow hibernation) billing, minimum-instance policies, and delayed release/minimum hourly charges in supported regions/modes.
 
-### 12.1. Minimum Instances giảm cold start, không phải miễn phí
+### 12.1. Minimum Instances Cut Cold Starts, Not Cost
 
-Giả sử function CPU có 0 min instances và chỉ nhận 20 requests trong một giờ. Khi set minimum 2 suốt 24 giờ, một phần tài nguyên có thể được chuẩn bị sẵn để giảm cold start, nhưng **idle instance time vẫn được tính phí theo chính sách dịch vụ**. Vì đơn giá phụ thuộc vCPU/memory/region/trạng thái và billing model, không thể lấy “2 instances × 24 giờ” nhân một giá giả mà khẳng định bill thực tế.
+Suppose a CPU function with `min=0` gets only 20 requests in an hour. Setting `min=2` around the clock keeps capacity warm to reduce cold starts, **while idle instance time still incurs charges under service pricing rules**. Because unit rates vary by vCPU/memory/region/state and billing mode, you cannot multiply "2 instances × 24 hours" by an arbitrary rate to claim exact bills.
 
-Đội cần theo dõi:
+Teams should track:
 
-- Cold-start ratio và user-visible p99 **trước/sau** minimum instances.
-- Số giờ active/idle/shallow hibernation, instance specification và số instances được policy giữ.
-- Mức tăng cost cho mỗi **1.000 requests thành công**, gồm chi phí downstream và retries.
-- Lợi ích kinh doanh: giảm thời gian chờ/giảm lỗi có thực sự đáp ứng SLO?
-- Ảnh hưởng của scheduled policies vào cuối tuần, đợt nghỉ lễ và giờ cao điểm khác timezone.
+- Cold-start ratio and user-visible p99 **before vs. after** enabling minimum instances.
+- Active/idle/shallow-hibernation instance hours, spec tier, and policy-held counts.
+- Cost delta per **1,000 successful requests**, including downstream and retry overhead.
+- Business value: did lower tail latency or fewer errors actually meet the SLO?
+- Behavior of scheduled policies on weekends, holidays, and across user timezones.
 
-Nếu chạy API quan trọng theo giờ làm việc, có thể **schedule minimum > 0 trước giờ cần phục vụ**, và giảm về 0 khi không có nhu cầu nếu đã chấp nhận cold starts ngoài giờ. Với function nhận webhook 24/7, không nên scale-to-zero chỉ vì ít traffic nếu các webhook đó có SLO nghiêm ngặt.
+For business-hours APIs, you can **schedule `minimum > 0` ahead of working hours** and scale back to 0 overnight if off-hours cold starts are acceptable. For 24/7 webhook receivers with strict SLOs, avoid scale-to-zero solely because average traffic is low.
 
-### 12.2. Tối ưu theo toàn hệ thống
+### 12.2. System-Wide Optimization Tradeoffs
 
-| Điều chỉnh | Có thể cải thiện | Chi phí/rủi ro |
+| Adjustment | Potential Improvement | Cost / Risk |
 |---|---|---|
-| Rút nhỏ ZIP/JAR/image | Giảm tải artifact, tăng tốc init, ít storage/network. | Cần test dependency và reproducible build. |
-| Tăng vCPU/memory | JVM startup/execution nhanh hơn. | Tăng đơn giá theo spec, có thể không sửa network bottleneck. |
-| Bật min CPU instances | Giảm cold starts trong baseline capacity. | Tốn phí idle/hibernation và tác động quota. |
-| Dùng provisioned GPU pool | Giảm model cold start cho capacity dành riêng. | Chi phí subscription/resident và quota GPU. |
-| Tăng instance concurrency | Ít instances mới, ít cold starts cho I/O-bound. | CPU/heap/threads contention và DB pool saturation. |
-| Tăng function max instances | Xử lý nhiều instances đồng thời hơn khi còn regional capacity. | Tăng tài nguyên, API/QPS downstream và chi phí, chưa tăng scale-out speed. |
-| Buffer async events | Hấp thụ burst, chống 429 trực tiếp. | Tăng queue latency, TTL, DLQ, storage, complexity. |
-| Tăng retries | Một số transient errors có thể hồi phục. | Khuếch đại traffic và chi phí, side effects trùng. |
-| Tách accounts/regions theo kiến trúc | Cô lập quota và blast radius. | Khó quản trị data consistency, network, IAM, DR và billing. |
+| Shrink ZIP/JAR/image | Faster artifact fetch/init, lower storage/network. | Requires dependency testing and reproducible builds. |
+| Raise vCPU/memory | Faster JVM startup and execution. | Higher per-spec unit rate; won't fix network bottlenecks. |
+| Enable CPU minimum instances | Fewer cold starts within baseline capacity. | Idle/hibernation charges and quota consumption. |
+| Use GPU provisioned pool | Eliminates model cold starts within reserved capacity. | Subscription/resident pool cost and GPU quota. |
+| Raise instance concurrency | Fewer new instances and cold starts for I/O-bound workloads. | CPU/heap/thread contention and DB pool saturation. |
+| Raise function max instances | Runs more concurrent instances if regional quota allows. | Higher downstream QPS/connections and spend; doesn't speed scale-out rate. |
+| Buffer async events | Absorbs bursts and avoids synchronous 429s. | Higher queue latency, TTL/DLQ management, storage, complexity. |
+| Increase retries | Recovers certain transient errors. | Amplifies load and spend; duplicate side effects. |
+| Split accounts/regions architecturally | Isolates quotas and blast radius. | Harder data consistency, networking, IAM, DR, and billing governance. |
 
-Đặt mục tiêu tối ưu **SLO + correctness + cost**. Một cấu hình “0 cold starts” nhưng tốn phí cố định cao và vẫn làm DB quá tải không phải phương án tốt.
+Optimize jointly for **SLO + correctness + cost**. A "zero cold starts" setup that burns high fixed spend while still overloading RDS is not a good architecture.
 
-## 13. Bài thực hành: khắc phục cold start và 429 cho Spring Boot FC
+## 13. Hands-On Lab: Resolving Cold Starts and 429s for Spring Boot FC
 
-**Bối cảnh:** `shop-api` là Function Compute Web Function chạy Java/Spring Boot Custom Runtime ở region lab, gọi RDS MySQL hoặc mock database, đẩy log vào SLS. `image-processor` xử lý các object giả tạo bởi OSS trigger. Cần bảo đảm latency trong SLO giả lập, không gây duplicate writes khi retry và không vượt ngân sách.
+**Scenario:** `shop-api` is a Function Compute Web Function running Java/Spring Boot in Custom Runtime in a lab region, calling RDS MySQL or a mock DB and shipping logs to SLS. `image-processor` processes mock objects from an OSS trigger. Goals: keep latency within a simulated SLO, avoid duplicate writes on retry, and stay within budget.
 
-**Giới hạn an toàn:** chỉ sử dụng **Alibaba Cloud lab account** và dữ liệu giả lập; không bắn tải vào function, RDS, domain hoặc OSS bucket production. Có budget cap, owner, thời điểm dọn tài nguyên và rollback plan. Mọi bước giả lập throttling nên thực hiện bằng **mock/stub hoặc quota function lab** được duyệt, không cố tình gây cạn quota chung cả region.
+**Safety boundaries:** use only an **Alibaba Cloud lab account** and synthetic data; never load-test production functions, RDS, domains, or OSS buckets. Establish a budget cap, owner, teardown time, and rollback plan. Simulate throttling only via **mocks/stubs or approved lab function quotas**—never intentionally exhaust shared regional account quotas.
 
-### 13.1. Chuẩn bị hai function và dữ liệu quan sát
+### 13.1. Preparing Two Functions and Telemetry
 
-1. Tạo `shop-api-lab` **Web Function** trong **Custom Runtime**, dùng CPU elastic instance, IAM/RAM role least privilege, VPC/vSwitch/SG nếu mock RDS nằm trong VPC.
-2. Triển khai app Spring Boot có hai route:
-   - `GET /health`: trả 200 nếu app ready, không truy cập DB và không gây write.
-   - `GET /catalog/sample`: trả dữ liệu giả; có flag lab chỉ để giả lập một số calls chậm hoặc 503.
-3. Bật **Function Compute monitoring**, SLS logs và request-level metrics; app ghi `event=app_startup_ready startup_ms=...`.
-4. Tạo dashboard cho request count, `isColdStart` ratio, p95/p99, 429, instance concurrency/CPU/memory và logs theo alias.
-5. Tạo `image-processor-lab` với OSS trigger hoặc gọi async trực tiếp theo nguồn thử đã được duyệt; thêm stable idempotency key/event ID, failure destination/DLQ nếu hỗ trợ.
-6. Ghi trạng thái cấu hình đầu tiên: function max instances, instance concurrency C, vCPU/memory, minimum instances, code/image digest, version, VPC và Quota Center values.
-7. Xác nhận RDS/OSS/test endpoint không có PII thật, không log token/AccessKey và có cleanup plan.
+1. Create `shop-api-lab` as a **Web Function** in **Custom Runtime** using CPU elastic instances, a least-privilege RAM role, and VPC/vSwitch/SG if the mock RDS lives in VPC.
+2. Deploy a Spring Boot app with two routes:
+   - `GET /health`: returns 200 when ready, touches no DB, and performs zero writes.
+   - `GET /catalog/sample`: returns mock data; includes a lab-only flag to simulate occasional slow calls or 503s.
+3. Enable **Function Compute monitoring**, SLS logs, and request-level metrics; log `event=app_startup_ready startup_ms=...`.
+4. Build a dashboard tracking request count, `isColdStart` ratio, p95/p99, 429s, instance concurrency/CPU/memory, and alias-filtered logs.
+5. Create `image-processor-lab` with an OSS trigger or approved direct async invocation; add stable idempotency keys/event IDs and a failure destination/DLQ where supported.
+6. Snapshot baseline configuration: function max instances, instance concurrency `C`, vCPU/memory, minimum instances, code/image digest, version, VPC, and Quota Center limits.
+7. Confirm RDS/OSS/test endpoints hold zero real PII, no tokens/AccessKeys appear in logs, and a cleanup plan is documented.
 
-### 13.2. Bộ thử nghiệm kiểm chứng
+### 13.2. Verification Test Matrix
 
-| Test | Thao tác lab | Bằng chứng cần thu | Kết quả mong đợi |
+| Test | Lab Action | Evidence to Capture | Expected Outcome |
 |---|---|---|---|
-| **T01 Cold baseline** | Minimum=0, gọi request sau giai đoạn idle phù hợp. | `isColdStart`, startup log, p95, instance ID. | Phân biệt cold vs warm mà không suy đoán. |
-| **T02 Warm request** | Gọi vài request ổn định sau khi instance đã sẵn. | Flag cold, execution duration, dependency trace. | Warm latency thấp hơn khi startup là bottleneck. |
-| **T03 Prewarm CPU** | Minimum=2 trên alias lab, chờ ready rồi test cùng shape. | Cold ratio, p99, idle cost, instance count. | Cold-start tail giảm trong capacity 2 instances. |
-| **T04 Version change** | Đổi image/JAR phiên bản nhỏ với startup marker mới. | Alias/digest, time to ready, cold ratio. | Phát hiện startup/regression theo release. |
-| **T05 CPU/memory** | Thử hai specs được duyệt, giữ input/traffic giống nhau. | Startup, CPU/heap, cost per request. | Chọn cấu hình tốt theo latency và cost, không chỉ max spec. |
-| **T06 Instance concurrency** | So C=1, 4, 10 trên Custom Runtime. | Inflight, p99, vCPU/memory, 429, DB pool pending. | Thấy tradeoff I/O-bound vs CPU-bound. |
-| **T07 Function max cap** | Dùng function lab max-instance thấp và tải mô phỏng nhỏ. | FC error code, instance count, errors không vào handler. | Phân biệt FC throttling với app 429. |
-| **T08 Regional quota** | Kiểm tra Quota Center và giả lập quota response bằng mock. | Quota, request errors, scaling history. | Không tăng quota mù hoặc gây throttling account thực. |
-| **T09 Scale-out spike** | Tăng RPS theo bước nhỏ, có stop condition. | Burst instances/growth, latency, 429. | Nhận ra giới hạn tốc độ scale-out khác max total. |
-| **T10 RDS bottleneck** | Stub DB delay 700 ms, giới hạn pool nhỏ. | Hikari pending, warm latency, RDS/DB load. | Không đổ mọi lỗi vào cold start. |
-| **T11 VPC/IP issue** | Giả lập lỗi tạo network path hoặc mock socket timeout. | VPC error, IP free, connection errors. | Không tăng min instances để sửa lỗi permission/network. |
-| **T12 Async OSS burst** | Tạo 50 objects giả, điều tiết trigger theo cấu hình lab. | Async queue age, retries, completion IDs. | Không mất hoặc nhân business side effects. |
-| **T13 Poison event** | Tạo một payload giả không hợp lệ. | Error type, retries, failure destination. | Dừng theo retry/TTL policy, có đường xử lý thủ công. |
-| **T14 Lost response** | Mock giả lập đã ghi kết quả nhưng client timeout. | Idempotency store và object IDs. | Retry không tạo invoice/file trùng. |
-| **T15 Billing** | So min=0 và min>0 trong cửa sổ quan sát. | Active/idle billed duration, số instance, bill. | Báo cáo tiết kiệm/chi phí **có nguồn**. |
-| **T16 Rollback** | Quay về cấu hình canary trước thay đổi. | Old alias/config, metrics, health. | SLO và downstream không xấu đi sau rollback. |
+| **T01 Cold baseline** | Set `Minimum=0`; invoke after an idle period. | `isColdStart`, startup log, p95, instance ID. | Cold vs. warm clearly separated without guesswork. |
+| **T02 Warm request** | Send steady requests after instance is warm. | Cold flag, execution duration, dependency trace. | Lower latency on warm path when startup was the bottleneck. |
+| **T03 CPU prewarm** | Set `Minimum=2` on lab alias, wait until ready, test same shape. | Cold ratio, p99, idle cost, instance count. | Cold-start tail drops within the 2-instance capacity. |
+| **T04 Version change** | Deploy small JAR/image bump with updated startup marker. | Alias/digest, time to ready, cold ratio. | Detects startup regressions per release. |
+| **T05 CPU/memory** | Compare two approved specs under identical input/traffic. | Startup, CPU/heap, cost per request. | Pick balanced spec on latency + cost, not blindly max spec. |
+| **T06 Instance concurrency** | Compare `C=1`, `4`, `10` on Custom Runtime. | In-flight count, p99, vCPU/memory, 429s, DB pool pending. | Demonstrates I/O-bound vs. CPU-bound tradeoffs. |
+| **T07 Function max cap** | Set low lab function max-instances with light load. | FC error code, instance count, non-handler errors. | Distinguishes FC throttling from app-level 429s. |
+| **T08 Regional quota** | Check Quota Center and simulate quota responses via mock. | Quotas, request errors, scaling history. | Avoids blind quota bumps or exhausting real account limits. |
+| **T09 Scale-out spike** | Step RPS upward cautiously with a stop condition. | Burst instances/growth rate, latency, 429s. | Distinguishes scale-out velocity limits from total quota. |
+| **T10 RDS bottleneck** | Inject 700 ms DB delay stub with a small pool limit. | Hikari pending, warm latency, DB load. | Prevents blaming cold starts for downstream delays. |
+| **T11 VPC/IP issue** | Simulate broken network path or mock socket timeout. | VPC error, free IPs, connection errors. | Shows min instances cannot fix network/permission bugs. |
+| **T12 Async OSS burst** | Upload 50 mock objects with controlled trigger settings. | Async queue age, retries, completion IDs. | Zero lost events or duplicate business side effects. |
+| **T13 Poison event** | Inject one malformed mock payload. | Error type, retries, failure destination. | Stops per retry/TTL policy and lands in manual review path. |
+| **T14 Lost response** | Mock server-side commit paired with client timeout. | Idempotency store and object IDs. | Retries never generate duplicate invoices/files. |
+| **T15 Billing** | Compare `min=0` vs. `min>0` over matching windows. | Active/idle billed duration, instance count, bill. | Evidence-backed cost vs. savings report. |
+| **T16 Rollback** | Revert canary config to pre-change baseline. | Prior alias/config, metrics, health. | SLO and downstream stability preserved after rollback. |
 
-Nếu test nào không có đủ logs/metrics, kết quả là **INCONCLUSIVE**, không tự điền PASS.
+If any test lacks complete logs/metrics, record **INCONCLUSIVE**—never mark PASS by assumption.
 
-### 13.3. Ví dụ script k6 chỉ cho GET route trong lab
+### 13.3. k6 Script Example for Lab GET Route Only
 
-Dùng k6 hoặc công cụ tải tương đương **chỉ khi đã cài và được chủ môi trường phê duyệt**. Script sau là ví dụ **không có thao tác ghi và không có credential**, thiết kế ramp ngắn cho môi trường nhỏ. Không chạy vào endpoint production.
+Use k6 or an equivalent tool **only when installed and approved by the environment owner**. This **read-only, credential-free** example uses a short ramp for small lab environments. Never point it at production endpoints.
 
 ~~~javascript
 import http from 'k6/http';
@@ -938,17 +938,17 @@ export default function () {
 }
 ~~~
 
-**Cảnh báo thực hành:**
-- Script không kiểm tra hostname nằm trong allowlist thật; người vận hành **phải tự xác minh** `LAB_FUNCTION_URL` là tài nguyên lab có quyền thử tải.
-- Việc `check` cho phép 429 để đo **không có nghĩa 429 là thành công của bài lab**. Đo riêng 429 error rate và mục tiêu nghiệm thu.
-- Có thể có thêm retries từ load-test client/gateway: kiểm tra cấu hình trước khi so attempts.
-- Đặt RPS thấp và stop ngay nếu tăng lỗi, ảnh hưởng RDS dùng chung, vượt budget hoặc có cảnh báo quota cấp region.
-- Nếu URL chứa token/signature, không in nó ra log/script/report và không commit environment variables vào repository.
+**Lab safety notes:**
+- The script does not verify the hostname against a real allowlist; operators **must verify manually** that `LAB_FUNCTION_URL` is an authorized lab resource.
+- Allowing 429 in `check` only avoids failing early during measurement—**it does not mean 429 is a successful lab result**. Track 429 rate against acceptance criteria separately.
+- Load-test clients or gateways may perform hidden retries; audit configs before comparing attempt counts.
+- Keep RPS low and abort immediately on rising errors, shared-RDS impact, budget overrun, or regional quota warnings.
+- If the URL contains tokens/signatures, never print it in logs/scripts/reports and never commit environment variables to repositories.
 
-### 13.4. Ví dụ báo cáo nghiệm thu
+### 13.4. Sample Acceptance Report
 
 ~~~yaml
-# Mẫu báo cáo, KHÔNG phải FC deploy config.
+# Report template, NOT an FC deployment config.
 experiment_id: "FC-LAB-2026-11-29-01"
 environment: "lab"
 region: "<approved-region>"
@@ -981,91 +981,91 @@ acceptance:
 status: "INCONCLUSIVE"
 ~~~
 
-Đây là **schema báo cáo** để học viên điền bằng dữ liệu; giá trị `duplicate_business_side_effects: 0` chỉ là kết quả kỳ vọng cần chứng minh. `status` phải chuyển `PASS` chỉ khi có đủ evidence và người chịu trách nhiệm xác nhận.
+This is a **reporting schema** for learners to populate with real measurements; `duplicate_business_side_effects: 0` represents the expected target to prove. Flip `status` to `PASS` only when full evidence exists and an accountable owner approves it.
 
-### 13.5. Tiêu chí đạt của bài thực hành
+### 13.5. Lab Completion Criteria
 
-- Phân biệt đúng FC platform 429 và app/downstream 429 bằng **error code + request/log/trace**.
-- Tính được cold-start ratio từ request-level metrics có giải thích dữ liệu thiếu/sample.
-- Đã thử CPU Minimum Instances/Instance Concurrency đúng runtime; không nhầm GPU Provisioned pool.
-- Có capacity plan dựa trên measured QPS/latency/concurrency, giới hạn bởi DB/CPU/region quota.
-- Sau tối ưu, p95/p99, error rate, 429, DB connections và bill không vượt ngưỡng cho phép.
-- Async event retries và thời hạn message không làm mất/tạo trùng nghiệp vụ.
-- Có canary, rollback config, incident notes và đường escalation.
-- Không tạo chi phí không kiểm soát; đã dọn lab và vô hiệu các scaling policies/test triggers không dùng.
+- Correctly distinguish FC platform 429 from app/downstream 429 using **error codes + requests/logs/traces**.
+- Compute cold-start ratio from request-level metrics while documenting missing/sampled data.
+- Test CPU Minimum Instances/Instance Concurrency on the proper runtime without confusing them with GPU Provisioned pools.
+- Produce a capacity plan grounded in measured QPS/latency/concurrency and constrained by DB/CPU/regional quotas.
+- Verify post-optimization p95/p99, error rate, 429s, DB connections, and spend stay within thresholds.
+- Ensure async event retries and message lifetimes neither drop nor duplicate business effects.
+- Document canary, rollback config, incident notes, and escalation path.
+- Avoid runaway spend; clean up lab resources and disable unused scaling policies/test triggers.
 
-## 14. Những sai lầm phổ biến
+## 14. Common Mistakes
 
-**“Cold start tăng nên Function Compute bị outage.”** Cold start là hành vi có thể xuất hiện khi tạo instance. Chỉ khi nó ảnh hưởng SLO và có evidence mới kết luận cần biện pháp; phân biệt với lỗi init hoặc mạng.
+**"Cold starts increased, so Function Compute is having an outage."** Cold starts are normal behavior on instance creation. Intervene only when SLOs suffer with supporting evidence; distinguish cold starts from init or network failures.
 
-**“Tăng `Memory` chắc chắn hết lạnh.”** VCPU/memory cao hơn có thể giúp JVM startup nhưng không sửa image pull chậm, dependency timeout hoặc startup command lỗi. Cần benchmark và theo dõi chi phí.
+**"Increasing `Memory` always eliminates cold starts."** More vCPU/memory can speed JVM startup, yet does not fix slow image pulls, dependency timeouts, or faulty startup commands. Benchmark and track costs.
 
-**“Đặt instance concurrency=200 là xử lý được 200 request/s.”** Đây là số **request đồng thời/instance**, không phải throughput. RPS phụ thuộc latency, CPU, request shape và downstream; C quá cao còn có thể tăng p99.
+**"Setting `instance concurrency=200` processes 200 requests/s."** That is **concurrent requests per instance**, not throughput. RPS depends on latency, CPU, request shape, and downstream systems; excessive `C` can worsen p99.
 
-**“Mọi runtime đều hỗ trợ multi-concurrency.”** Trong tài liệu FC 2026, built-in runtime không hỗ trợ tùy chỉnh single-instance concurrency giống Custom Runtime/Custom Container.
+**"Every runtime supports multi-concurrency."** In 2026 FC docs, built-in runtimes do not support single-instance concurrency tuning the way Custom Runtime/Custom Container do.
 
-**“Minimum Instances và Provisioned Instances là cùng một SKU.”** CPU elastic dùng Minimum Instances; dedicated Provisioned pool theo tài liệu instance types mới thuộc GPU functions được hỗ trợ.
+**"Minimum Instances and Provisioned Instances are the same SKU."** CPU elastic functions use Minimum Instances; dedicated Provisioned pools in current instance-type docs apply to supported GPU functions.
 
-**“Tăng regional quota là hết 429.”** Nếu vướng burst growth rate, function max instance cap hoặc RDS throttling thì quota tổng cao hơn không giải quyết nguyên nhân.
+**"Raising regional quota stops all 429s."** If the bottleneck is burst growth rate, function max-instance cap, or RDS throttling, a higher regional ceiling solves nothing.
 
-**“HTTP 429 chứng minh code đã chạy.”** FC có thể từ chối trước handler; gateway/app cũng có thể trả 429. Phải xác định nguồn lỗi.
+**"HTTP 429 proves application code ran."** FC can reject requests before entering the handler; gateways/apps can also emit 429. Always identify the emitter.
 
-**“Thấy 429 thì retry ngay cho mọi request.”** Retry đồng loạt có thể khuếch đại lỗi, nhất là event trigger có retry riêng. Bounded backoff/jitter và idempotency là cần thiết.
+**"On 429, immediately retry every request."** Synchronized retries amplify load, especially when event triggers also retry. Enforce bounded backoff/jitter and idempotency.
 
-**“Có async queue nên event không bao giờ mất.”** Message lifetime, failure destination, DLQ, trigger delivery semantics và permissions có thể làm event bị loại/bỏ sót; cần monitoring và audit.
+**"Having an async queue means events are never lost."** Message lifetime, failure destinations, DLQs, trigger semantics, and permissions can all cause drops or skips; monitor and audit end to end.
 
-**“Scale up làm RDS khỏe hơn.”** Nhiều instances có thể mở nhiều connection và khiến DB bị connection storm; đo downstream trước khi tăng FC.
+**"Scaling out makes RDS healthier."** More instances open more DB connections and can cause connection storms; measure downstream headroom before scaling FC.
 
-**“Dùng `Thread.sleep` trong initializer vài giây để tránh cold start.”** Điều này tăng thời gian sẵn sàng, không giải quyết nguyên nhân và có thể ảnh hưởng startup timeout.
+**"Adding `Thread.sleep` in Initializer avoids cold starts."** It only stretches initialization time, solves nothing, and risks breaching startup timeouts.
 
-**“Cứ ping định kỳ là function không bao giờ cold.”** Ping có chi phí, không bảo đảm tất cả instances hay versions được chuẩn bị và không thay thế Minimum Instances policy.
+**"Periodic pings keep a function warm forever."** Pings incur cost, cannot pre-warm all instances or versions, and do not replace Minimum Instances policies.
 
-**“FC instance giống ECS lưu được state trên disk.”** Instance elastic có thể bị reclaim; local disk tạm không phải nơi lưu dữ liệu bền vững.
+**"FC instances store state on local disk like ECS."** Elastic instances can be reclaimed at any time; local ephemeral disks are never durable storage.
 
-**“Không có log nghĩa là không có lỗi.”** FC platform throttling có thể xảy ra trước handler; còn SLS ingest/permission lỗi cũng làm mất log. Có no-data alert và metric nguồn khác.
+**"No logs means no errors."** FC platform throttling can trigger prior to handler execution, and SLS ingest/permission bugs can drop logs. Configure no-data alerts and secondary metrics.
 
-**“Giảm cold ratio là đủ để đóng incident.”** Cần kiểm tra user-visible SLO, event completion, downstream health, độ đúng dữ liệu và bill.
+**"Reducing cold-start ratio is enough to close the incident."** Verify user-visible SLOs, async completion, downstream health, data correctness, and billing too.
 
-## 15. Checklist production-ready
+## 15. Production-Ready Checklist
 
-- [ ] Đã xác định function name, alias/version, region, runtime và trigger type đúng.
-- [ ] Có SLO về latency/error và/hoặc completion time của async jobs, có owner và on-call.
-- [ ] Có FC request-level metric logs (`isColdStart`), instance-level metrics và CloudMonitor/SLS correlation.
-- [ ] Theo dõi cold vs warm latency, startup duration, errors, 429, concurrent requests và instance count.
-- [ ] Đã kiểm tra quota function/account/region, burst/growth limits, vCPU/memory và VPC IP capacity.
-- [ ] Biết nguồn của 429 là FC, gateway, application hay downstream.
-- [ ] Custom Runtime/Container concurrency được load test với CPU/memory/DB pool và thread safety.
-- [ ] CPU Minimum Instances được đặt đúng alias và lịch, có cost cap và rollback.
-- [ ] GPU Provisioned Instances (nếu dùng) được tính capacity, region/hardware support và billing.
-- [ ] Artifact/image/init được đo; code startup không phụ thuộc network hoặc DB vô hạn.
-- [ ] Có deadline, bounded retries, jitter, retry budget và idempotency cho event/write operations.
-- [ ] Async invocation/trigger có message lifetime, retries, failure destination/DLQ và queue-age alerts.
-- [ ] Không tăng FC max instances vượt khả năng chịu tải của RDS/OSS/network.
-- [ ] Có VPC SG/routes, RAM role/STS, secrets hygiene và SLS retention/audit phù hợp.
-- [ ] Có canary/change review, đo trước–sau và stop conditions khi SLO/cost/downstream xấu đi.
-- [ ] Đã thử cold-after-idle, post-deploy, peak-burst, quota cap, 429, OOM, timeout, async replay và rollback.
-- [ ] Có runbook escalation và support ticket với error code, request ID, region, timestamp và quota evidence.
-- [ ] Có kế hoạch cleanup lab/test functions, minimum instance policies, trigger và resource storage.
+- [ ] Correct function name, alias/version, region, runtime, and trigger type identified.
+- [ ] Defined latency/error SLOs and/or async completion targets with assigned owners and on-call.
+- [ ] FC request-level metric logs (`isColdStart`), instance-level metrics, and CloudMonitor/SLS correlation enabled.
+- [ ] Cold vs. warm latency, startup duration, errors, 429s, concurrent requests, and instance counts tracked.
+- [ ] Function/account/region quotas, burst/growth limits, vCPU/memory, and VPC IP capacity verified.
+- [ ] Source of 429s clearly isolated among FC, gateway, application, and downstream.
+- [ ] Custom Runtime/Container concurrency load-tested for CPU/memory/DB pools and thread safety.
+- [ ] CPU Minimum Instances configured on the proper alias and schedule with cost caps and rollback.
+- [ ] GPU Provisioned Instances (if used) sized for capacity, regional/hardware support, and billing.
+- [ ] Artifact/image/init durations measured; startup code has no unbounded network or DB waits.
+- [ ] Deadlines, bounded retries, jitter, retry budgets, and idempotency enforced on writes/events.
+- [ ] Async invocations/triggers configured with message lifetimes, retries, failure destinations/DLQs, and queue-age alerts.
+- [ ] FC max instances capped within RDS/OSS/network tolerance.
+- [ ] Appropriate VPC SGs/routes, RAM role/STS, secrets hygiene, and SLS retention/audit in place.
+- [ ] Canary/change review, before–after measurement, and stop conditions defined for SLO/cost/downstream degradation.
+- [ ] Tested cold-after-idle, post-deploy, peak-burst, quota cap, 429, OOM, timeout, async replay, and rollback.
+- [ ] Escalation runbook and support ticket template capturing error code, request ID, region, timestamp, and quota evidence ready.
+- [ ] Cleanup plan for lab/test functions, temporary minimum-instance policies, triggers, and test storage.
 
-## 16. Tài liệu tham khảo chính thức
+## 16. Official References
 
-Các tài liệu Function Compute dưới đây phản ánh **giới hạn và thuật ngữ được công bố trong năm 2026**. Khi triển khai phải kiểm tra lại docs của runtime/function type, region, Quota Center, chính sách IAM và tình trạng tài khoản. Tránh sao chép cố định quota mặc định vào thiết kế production.
+The Function Compute references below reflect **limits and terminology published in 2026**. Before implementation, always check the docs for your exact runtime/function type, region, Quota Center, IAM policies, and account status. Never hardcode default quotas into production designs.
 
-1. [Function Compute — Best practices for optimizing cold starts](https://www.alibabacloud.com/help/en/functioncompute/best-practice-for-reducing-cold-start-latencies) (26/06/2026): nguyên nhân cold start, package size, memory, minimum instances và latency.
-2. [Function Compute — Why infrequently used functions take longer to invoke](https://www.alibabacloud.com/help/en/functioncompute/why-infrequently-used-functions-take-a-longer-period-of-time-to-invoke-1) (01/04/2026): request khi không có instance sẵn.
-3. [Function Compute — Instance types and specifications](https://www.alibabacloud.com/help/en/functioncompute/instance-types-and-specifications) (24/09/2026): CPU Elastic, GPU Provisioned/Mixed Mode, memory/CPU và billing.
-4. [Function Compute — Configure elastic policies for minimum instances](https://www.alibabacloud.com/help/en/functioncompute/configure-launch-snapshot-and-auto-scaling-rules) (08/07/2026): minimum instances, scheduled/threshold-based policies và các lưu ý chi phí.
-5. [Function Compute — Configure instance concurrency](https://www.alibabacloud.com/help/en/functioncompute/configure-the-concurrency-of-a-single-instance) (21/08/2026): C=1–200 đối với runtime hỗ trợ, VPC/IP và `ResourceExhausted`.
-6. [Function Compute — Instance scaling limits and elastic policies](https://www.alibabacloud.com/help/en/functioncompute/instance-scaling-restrictions-and-rules) (04/09/2026): burst/rate limits, function maximum và dynamic scaling.
-7. [Function Compute — Quotas and limits](https://www.alibabacloud.com/help/en/functioncompute/limits-of-usage) (2026): regional/vCPU/memory quotas, function resource limits.
-8. [Function Compute — Request-level metric logs](https://www.alibabacloud.com/help/en/functioncompute/request-level-metric-logs) (2026): `isColdStart`, instanceEvent và error types.
+1. [Function Compute — Best practices for optimizing cold starts](https://www.alibabacloud.com/help/en/functioncompute/best-practice-for-reducing-cold-start-latencies) (26/06/2026): cold-start causes, package size, memory, minimum instances, and latency.
+2. [Function Compute — Why infrequently used functions take longer to invoke](https://www.alibabacloud.com/help/en/functioncompute/why-infrequently-used-functions-take-a-longer-period-of-time-to-invoke-1) (01/04/2026): invoking when no instance is warm.
+3. [Function Compute — Instance types and specifications](https://www.alibabacloud.com/help/en/functioncompute/instance-types-and-specifications) (24/09/2026): CPU Elastic, GPU Provisioned/Mixed Mode, memory/CPU, and billing.
+4. [Function Compute — Configure elastic policies for minimum instances](https://www.alibabacloud.com/help/en/functioncompute/configure-launch-snapshot-and-auto-scaling-rules) (08/07/2026): minimum instances, scheduled/threshold-based policies, and billing notes.
+5. [Function Compute — Configure instance concurrency](https://www.alibabacloud.com/help/en/functioncompute/configure-the-concurrency-of-a-single-instance) (21/08/2026): C=1–200 for supported runtimes, VPC/IPs, and `ResourceExhausted`.
+6. [Function Compute — Instance scaling limits and elastic policies](https://www.alibabacloud.com/help/en/functioncompute/instance-scaling-restrictions-and-rules) (04/09/2026): burst/rate limits, function maximum, and dynamic scaling.
+7. [Function Compute — Quotas and limits](https://www.alibabacloud.com/help/en/functioncompute/limits-of-usage) (2026): regional/vCPU/memory quotas and function resource limits.
+8. [Function Compute — Request-level metric logs](https://www.alibabacloud.com/help/en/functioncompute/request-level-metric-logs) (2026): `isColdStart`, `instanceEvent`, and error types.
 9. [Function Compute — Instance-level metrics](https://www.alibabacloud.com/help/en/functioncompute/instance-level-metrics) (04/08/2026): per-instance CPU/memory/network/concurrency.
-10. [Function Compute — Instance lifecycle hook methods](https://www.alibabacloud.com/help/en/functioncompute/lifecycle-hooks-for-function-instances-4-1) (01/04/2026): Java Initializer và PreStop.
-11. [Function Compute — Create a web function](https://www.alibabacloud.com/help/en/functioncompute/creating-a-web-function) (02/09/2026): Custom Runtime, Spring Boot web app, specs, startup, logging và network.
-12. [Function Compute — Custom Runtime principles](https://www.alibabacloud.com/help/en/functioncompute/principles-1) (01/04/2026): startup command/port và runtime initialization.
-13. [Function Compute — Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) (29/10/2026): retry behavior, message lifetime và destinations.
-14. [Function Compute — Configure a retry mechanism](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) (01/04/2026): sync không tự retry và async retry theo error type.
-15. [Function Compute — Billing overview](https://www.alibabacloud.com/help/en/functioncompute/billing-overview-of-fc) (31/08/2026): active/idle billing, minimum instances và cost.
-16. [Function Compute — Changes to billing and delayed instance release](https://www.alibabacloud.com/help/en/functioncompute/product-change-description-on-optimizing-function-billing-mode) (2025–2026): idle/shallow hibernation, delayed release, minimum hourly charge.
-17. [Function Compute — Technology selection](https://www.alibabacloud.com/help/en/functioncompute/selection-of-method-to-create-functions) (09/09/2026): loại functions, built-in/custom runtime/container và instance concurrency.
-18. [Function Compute — Handle concurrent trigger events](https://www.alibabacloud.com/help/en/functioncompute/how-to-ensure-the-function-respond-normally-under-heavy-requests) (09/09/2026): instance concurrency, prepared capacity và scale-out limits.
+10. [Function Compute — Instance lifecycle hook methods](https://www.alibabacloud.com/help/en/functioncompute/lifecycle-hooks-for-function-instances-4-1) (01/04/2026): Java Initializer and PreStop.
+11. [Function Compute — Create a web function](https://www.alibabacloud.com/help/en/functioncompute/creating-a-web-function) (02/09/2026): Custom Runtime, Spring Boot web apps, specs, startup, logging, and networking.
+12. [Function Compute — Custom Runtime principles](https://www.alibabacloud.com/help/en/functioncompute/principles-1) (01/04/2026): startup command/port and runtime initialization.
+13. [Function Compute — Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) (29/10/2026): retry behavior, message lifetime, and destinations.
+14. [Function Compute — Configure a retry mechanism](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) (01/04/2026): no auto-retry for sync vs. error-specific async retries.
+15. [Function Compute — Billing overview](https://www.alibabacloud.com/help/en/functioncompute/billing-overview-of-fc) (31/08/2026): active/idle billing, minimum instances, and costs.
+16. [Function Compute — Changes to billing and delayed instance release](https://www.alibabacloud.com/help/en/functioncompute/product-change-description-on-optimizing-function-billing-mode) (2025–2026): idle/shallow hibernation, delayed release, and minimum hourly charges.
+17. [Function Compute — Technology selection](https://www.alibabacloud.com/help/en/functioncompute/selection-of-method-to-create-functions) (09/09/2026): function types, built-in/custom runtime/container, and instance concurrency.
+18. [Function Compute — Handle concurrent trigger events](https://www.alibabacloud.com/help/en/functioncompute/how-to-ensure-the-function-respond-normally-under-heavy-requests) (09/09/2026): instance concurrency, prepared capacity, and scale-out limits.

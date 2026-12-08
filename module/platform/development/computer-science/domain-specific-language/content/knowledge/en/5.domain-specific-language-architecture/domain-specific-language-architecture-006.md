@@ -1,29 +1,29 @@
-# Công cụ phát triển DSL
+# DSL Development Tooling
 
-## 1. Vai trò của công cụ trong kiến trúc DSL
+## 1. Role of Tooling in DSL Architecture
 
-Ngôn ngữ chuyên biệt miền (*Domain-Specific Language — DSL*) chỉ thực sự hữu ích khi người dùng có thể viết, kiểm tra, hiểu và vận hành nó một cách thuận tiện. Ngoài cú pháp và bộ thực thi, một DSL thường cần một hệ sinh thái công cụ hỗ trợ toàn bộ vòng đời: soạn thảo mã nguồn, phân tích cú pháp, kiểm tra ngữ nghĩa, gỡ lỗi, kiểm thử, đóng gói, triển khai và theo dõi khi chạy.
+A Domain-Specific Language (*DSL*) is truly useful only when users can write, validate, understand, and operate it conveniently. Beyond syntax and an execution engine, a DSL usually needs a tooling ecosystem supporting the full lifecycle: authoring source code, parsing, semantic checking, debugging, testing, packaging, deployment, and runtime observability.
 
-**Công cụ phát triển DSL** là tập hợp thư viện, chương trình và tiện ích giúp nhóm xây dựng ngôn ngữ, đồng thời giúp người dùng DSL làm việc với ngôn ngữ đó. Công cụ có thể được chia thành hai nhóm có liên quan:
+**DSL development tooling** is the collection of libraries, programs, and utilities that help a team build the language while helping DSL users work with it. Tooling can be divided into two related groups:
 
-- **Công cụ xây dựng ngôn ngữ:** grammar, lexer/parser generator, AST, bộ kiểm tra ngữ nghĩa, interpreter/compiler, formatter, test framework và công cụ phát hành.
-- **Công cụ dành cho người viết DSL:** editor, tô màu cú pháp, tự động hoàn thành, điều hướng, thông báo lỗi, định dạng mã, kiểm tra trước khi chạy và debugger.
+- **Language construction tools:** grammar definitions, lexer/parser generators, ASTs, semantic checkers, interpreters/compilers, formatters, test frameworks, and release tools.
+- **Tools for DSL authors:** editors, syntax highlighting, auto-completion, navigation, diagnostics, code formatting, pre-execution validation, and debuggers.
 
-Hai nhóm cần dùng chung một định nghĩa ngôn ngữ. Nếu parser chấp nhận một cấu trúc nhưng formatter, IDE hoặc validator hiểu theo quy tắc khác, trải nghiệm sẽ không nhất quán và lỗi khó tìm. Vì vậy, kiến trúc công cụ nên dựa trên một grammar, mô hình ngữ nghĩa và bộ chẩn đoán được quản lý thống nhất.
+Both groups must share a single language definition. If the parser accepts a construct while the formatter, IDE, or validator interprets it by different rules, the experience becomes inconsistent and bugs become hard to find. Therefore, tooling architecture should rely on a unified, centrally managed grammar, semantic model, and diagnostics framework.
 
-Một luồng phát triển điển hình:
+A typical development flow:
 
 ```text
-Đặc tả DSL và grammar
+DSL specification and grammar
           |
           v
-Lexer / Parser hoặc Parser Generator
+Lexer / Parser or Parser Generator
           |
           v
-AST / Mô hình cú pháp
+AST / Syntax Model
           |
           v
-Kiểm tra ngữ nghĩa và kiểu
+Semantic and type checking
           |
           +---------------------+
           |                     |
@@ -31,21 +31,21 @@ Kiểm tra ngữ nghĩa và kiểu
 Interpreter / Compiler     Editor Services
           |                 - Completion
           v                 - Diagnostics
-Thực thi / Sinh mã         - Hover / Go to Definition
+Execution / Codegen         - Hover / Go to Definition
           |                 - Formatting
           v                     |
-Runtime, log, metrics <---------+
+Runtime, logs, metrics <--------+
 ```
 
-Đây là sơ đồ khái quát. Một DSL nhỏ có thể chỉ cần parser, validator và CLI; một DSL được nhiều nhóm sử dụng có thể cần IDE plugin, language server, debugger, hệ thống quản lý phiên bản và tài liệu chuyên biệt.
+This is a conceptual diagram. A small DSL might only need a parser, validator, and CLI; a DSL used by multiple teams may require an IDE plugin, language server, debugger, versioning system, and dedicated documentation.
 
-## 2. Công cụ mô tả cú pháp và phân tích ngôn ngữ
+## 2. Syntax Specification and Language Parsing Tools
 
-### 2.1. Đặc tả grammar
+### 2.1. Grammar Specification
 
-Grammar mô tả những chuỗi nào là chương trình hợp lệ theo cú pháp DSL. Nó định nghĩa token, từ khóa, biểu thức, thứ tự thành phần và cấu trúc lồng nhau. Grammar là cơ sở cho parser, tài liệu cú pháp, syntax highlighting và nhiều tính năng editor.
+A grammar describes which sequences of characters are valid programs according to DSL syntax. It defines tokens, keywords, expressions, component ordering, and nested structures. The grammar serves as the basis for the parser, syntax documentation, syntax highlighting, and many editor features.
 
-Ví dụ, một DSL nhỏ mô tả quy tắc giảm giá có thể cho phép viết:
+For example, a small DSL describing discount rules might allow writing:
 
 ```text
 rule "gold-customer" {
@@ -54,32 +54,32 @@ rule "gold-customer" {
 }
 ```
 
-Trước khi chọn công cụ, nhóm cần làm rõ các quyết định cú pháp: từ khóa có phân biệt chữ hoa chữ thường không, chuỗi được escape thế nào, biểu thức có thứ tự ưu tiên ra sao, comment có dạng nào, tên định danh có hỗ trợ Unicode không và cách báo lỗi ở vị trí không hợp lệ. Những quyết định này nên được ghi trong đặc tả để parser và editor áp dụng giống nhau.
+Before choosing tools, the team should clarify syntactic decisions: whether keywords are case-sensitive, how strings are escaped, operator precedence rules, comment syntax, whether identifiers support Unicode, and how errors are reported at invalid positions. These decisions should be documented in the specification so the parser and editor apply identical rules.
 
-### 2.2. Parser viết tay
+### 2.2. Hand-Written Parsers
 
-Với DSL nhỏ và grammar đơn giản, nhóm có thể tự viết lexer và parser. Một parser đệ quy xuống (*recursive descent parser*) thường có một hàm cho mỗi nhóm quy tắc grammar; parser kiểu Pratt thường hữu ích khi xử lý biểu thức với nhiều mức ưu tiên toán tử.
+For small DSLs and simple grammars, a team can write the lexer and parser manually. A *recursive descent parser* typically has one function per grammar rule group; a Pratt-style parser is useful when handling expressions with many operator precedence levels.
 
-Ưu điểm của parser viết tay là kiểm soát được cách phân tích, cách phục hồi sau lỗi và thông báo chẩn đoán. Nhóm có thể điều chỉnh parser theo cú pháp đặc thù hoặc yêu cầu editor. Đổi lại, phải tự duy trì tính đúng đắn, xử lý precedence, vị trí nguồn, lỗi cú pháp và các trường hợp đầu vào bất thường.
+The advantage of a hand-written parser is full control over parsing strategy, error recovery, and diagnostic messages. The team can tailor the parser for custom syntax or editor requirements. In return, correctness, precedence, source positions, syntax errors, and edge-case inputs must be maintained manually.
 
-Parser viết tay phù hợp khi grammar nhỏ, ít thay đổi và nhóm có đủ kinh nghiệm. Khi cú pháp phát triển nhanh, có nhiều cấu trúc lồng nhau hoặc cần sinh parser cho nhiều nền tảng, parser generator có thể giảm công việc thủ công.
+Hand-written parsers fit well when the grammar is small, changes infrequently, and the team has sufficient experience. When syntax evolves rapidly, has deep nesting, or requires generating parsers across multiple platforms, a parser generator can reduce manual effort.
 
-### 2.3. Parser generator
+### 2.3. Parser Generators
 
-Parser generator nhận grammar và sinh mã parser theo ngôn ngữ đích. Thay vì tự cài đặt mọi quy tắc, nhóm mô tả cú pháp bằng một định dạng grammar rồi tích hợp mã được sinh vào ứng dụng.
+A parser generator takes a grammar and generates parser code in a target language. Instead of implementing every rule manually, the team describes syntax in a grammar format and integrates the generated code into the application.
 
-Một số công cụ thường gặp:
+Common tools:
 
-| Công cụ | Vai trò chính | Khi nào hữu ích |
+| Tool | Primary role | When useful |
 |---|---|---|
-| ANTLR | Sinh lexer, parser và parse tree từ grammar | DSL có grammar rõ ràng, cần parser trong Java hoặc nhiều ngôn ngữ được hỗ trợ |
-| JavaCC | Sinh parser cho Java từ đặc tả grammar | Dự án Java muốn tích hợp parser được sinh mã |
-| Bison / Flex | Công cụ parser generator và lexer generator trong hệ sinh thái C/C++ | Ngôn ngữ cần pipeline phân tích truyền thống, kiểm soát sâu hơn |
-| PEG parser libraries | Phân tích theo Parsing Expression Grammar | Grammar phù hợp với PEG và muốn dùng thư viện parser trong ngôn ngữ triển khai |
+| ANTLR | Generates lexer, parser, and parse tree from a grammar | DSLs with clear grammars needing parsers in Java or multiple supported languages |
+| JavaCC | Generates Java parsers from a grammar specification | Java projects wanting to integrate generated parser code |
+| Bison / Flex | Parser generator and lexer generator in the C/C++ ecosystem | Languages needing traditional parsing pipelines and deeper low-level control |
+| PEG parser libraries | Parsing using Parsing Expression Grammars | Grammars suited to PEG where using a parser library in the host language is preferred |
 
-Các công cụ có mô hình grammar, cách xử lý lỗi và ngôn ngữ đích khác nhau. Cần kiểm tra phiên bản, khả năng tích hợp, giấy phép, tài liệu và yêu cầu triển khai trước khi chọn.
+Tools differ in grammar formalism, error handling, and target languages. Check version, integration fit, licensing, documentation, and deployment requirements before choosing.
 
-Ví dụ grammar ANTLR giản lược cho quy tắc giảm giá:
+Simplified ANTLR grammar example for discount rules:
 
 ```antlr
 grammar DiscountRules;
@@ -116,19 +116,19 @@ IDENTIFIER : [a-zA-Z_] [a-zA-Z_0-9]*;
 WS : [ \t\r\n]+ -> skip;
 ```
 
-Đây là grammar minh họa để giới thiệu cách mô tả token và cấu trúc. Một grammar sản phẩm cần bổ sung quy tắc comment, xử lý escape string đầy đủ, precedence tổng quát, vị trí lỗi và các trường hợp cú pháp mà miền thực tế yêu cầu. Không nên xem ví dụ ngắn này là đặc tả hoàn chỉnh.
+This is an illustrative grammar demonstrating how tokens and structures are described. A production grammar must add comment rules, full string escape handling, general precedence, error positioning, and syntactic cases required by the real domain. Do not treat this short example as a complete specification.
 
-### 2.4. AST và mô hình trung gian
+### 2.4. AST and Intermediate Models
 
-Parser thường tạo ra parse tree hoặc AST (*Abstract Syntax Tree*). Parse tree phản ánh các quy tắc grammar đã dùng; AST lược bỏ chi tiết cú pháp không cần cho xử lý ngữ nghĩa và giữ lại cấu trúc có ý nghĩa.
+A parser usually builds a parse tree or an AST (*Abstract Syntax Tree*). A parse tree reflects the grammar rules applied; an AST strips syntactic details unnecessary for semantic processing and retains meaningful structure.
 
-Ví dụ, điều kiện:
+For example, the condition:
 
 ```text
 customer.tier == "GOLD" and order.total >= 1000000
 ```
 
-có thể được biểu diễn khái quát như sau:
+can be represented conceptually as follows:
 
 ```text
 And
@@ -140,77 +140,77 @@ And
     └── Number(1000000)
 ```
 
-AST giúp tách cú pháp khỏi phần kiểm tra và thực thi. Parser có thể thay đổi cách viết mà interpreter vẫn xử lý cùng loại node. AST cũng có thể được dùng bởi formatter, validator, bộ sinh mã, công cụ trực quan hóa và debugger.
+An AST decouples syntax from validation and execution. The parser can change how syntax is written while the interpreter handles the same node kinds. The AST can also be used by the formatter, validator, code generator, visualizer, and debugger.
 
-Khi xây dựng AST, nên lưu thông tin vị trí nguồn (*source span*) của node: tệp, dòng, cột và khoảng ký tự. Thông tin này cho phép IDE gạch chân đúng đoạn mã, hiển thị lỗi tại chỗ và hỗ trợ điều hướng từ node về văn bản gốc.
+When constructing an AST, retain *source span* information on nodes: file, line, column, and character range. This allows the IDE to underline exact code spans, display inline errors, and support navigating from nodes back to source text.
 
-## 3. Công cụ kiểm tra ngữ nghĩa và kiểu
+## 3. Semantic and Type Checking Tools
 
-Parser chỉ xác nhận cấu trúc có hợp lệ theo grammar. Một chương trình vẫn có thể sai về ý nghĩa, ví dụ tham chiếu đến trường không tồn tại, so sánh hai kiểu không tương thích hoặc khai báo hành động không được phép.
+A parser only verifies whether structure conforms to the grammar. A program can still be semantically wrong, such as referencing a nonexistent field, comparing incompatible types, or declaring a prohibited action.
 
-Semantic analyzer thường thực hiện các việc sau:
+A semantic analyzer typically performs:
 
-- Xây dựng và tra cứu symbol table cho biến, hàm, thực thể và tên miền.
-- Kiểm tra tên trường, tên hàm và phạm vi truy cập.
-- Kiểm tra kiểu của biểu thức, phép toán và giá trị gán.
-- Kiểm tra ràng buộc nghiệp vụ như giới hạn phần trăm, đơn vị tiền tệ hoặc trạng thái hợp lệ.
-- Phát hiện tham chiếu chưa khai báo, tên trùng hoặc cấu hình không nhất quán.
-- Tạo diagnostics có mã lỗi, mức độ nghiêm trọng, vị trí và gợi ý sửa.
+- Building and querying a symbol table for variables, functions, entities, and domain names.
+- Checking field names, function names, and access scopes.
+- Checking types of expressions, operations, and assignments.
+- Checking business constraints such as percentage bounds, currency units, or valid states.
+- Detecting undeclared references, duplicate names, or inconsistent configurations.
+- Producing diagnostics with error codes, severities, locations, and fix hints.
 
-Ví dụ, nếu DSL chỉ cho phép `discount.percent` trong khoảng từ 0 đến 100, parser có thể chấp nhận cú pháp `discount.percent = 150`, nhưng semantic analyzer phải báo lỗi nghiệp vụ.
+For example, if the DSL only allows `discount.percent` between 0 and 100, the parser may accept the syntax `discount.percent = 150`, but the semantic analyzer must report a business error.
 
-Nên phân biệt ít nhất ba loại lỗi:
+At least four error categories should be distinguished:
 
-| Loại lỗi | Ví dụ | Thành phần thường phát hiện |
+| Error type | Example | Usually detected by |
 |---|---|---|
-| Lỗi từ vựng | Chuỗi không đóng dấu ngoặc kép | Lexer |
-| Lỗi cú pháp | Thiếu biểu thức sau `>=` | Parser |
-| Lỗi ngữ nghĩa | Trường `customer.unknown` không tồn tại | Semantic analyzer |
-| Lỗi thực thi | Dịch vụ được gọi không phản hồi | Runtime |
+| Lexical error | Unclosed double-quoted string | Lexer |
+| Syntax error | Missing expression after `>=` | Parser |
+| Semantic error | Field `customer.unknown` does not exist | Semantic analyzer |
+| Runtime error | Invoked service does not respond | Runtime |
 
-Một mô hình diagnostics dùng chung giúp CLI, IDE và CI hiển thị lỗi nhất quán. Diagnostic nên có mã ổn định để tài liệu, test và editor có thể tham chiếu, thay vì phụ thuộc vào câu thông báo tự do dễ thay đổi.
+A shared diagnostics model keeps CLI, IDE, and CI error reporting consistent. Diagnostics should have stable error codes that docs, tests, and editors can reference, instead of relying on free-form message strings that change easily.
 
-## 4. Công cụ soạn thảo và tích hợp IDE
+## 4. Authoring Tools and IDE Integration
 
-### 4.1. Những tính năng editor cơ bản
+### 4.1. Core Editor Features
 
-Người viết DSL cần một nơi tạo và sửa tài liệu ngôn ngữ. Có thể bắt đầu bằng text editor thông thường, nhưng khi DSL được sử dụng thường xuyên, những tính năng chuyên biệt giúp giảm lỗi và tăng tốc độ làm việc:
+DSL authors need a place to create and edit language documents. You can start with an ordinary text editor, but when the DSL is used regularly, specialized features reduce errors and speed up authoring:
 
-- **Syntax highlighting:** tô màu từ khóa, chuỗi, số, comment và tên miền.
-- **Code completion:** gợi ý từ khóa, tên trường, hàm và giá trị hợp lệ tại vị trí con trỏ.
-- **Diagnostics:** gạch chân lỗi cú pháp, kiểu và quy tắc nghiệp vụ ngay khi soạn thảo.
-- **Hover information:** hiển thị kiểu, mô tả hoặc tài liệu của ký hiệu.
-- **Go to definition / Find references:** đi đến nơi khai báo và tìm nơi sử dụng một tên.
-- **Rename symbol:** đổi tên ký hiệu đồng bộ trong phạm vi được phân tích.
-- **Formatting:** tự động căn lề, khoảng trắng và xuống dòng theo quy ước.
-- **Code actions:** gợi ý sửa lỗi, thêm import hoặc chuyển cú pháp cũ sang cú pháp mới.
+- **Syntax highlighting:** coloring keywords, strings, numbers, comments, and domain names.
+- **Code completion:** suggesting keywords, field names, functions, and valid values at the cursor.
+- **Diagnostics:** underlining syntax, type, and business rule errors while typing.
+- **Hover information:** showing types, descriptions, or docs for symbols.
+- **Go to definition / Find references:** navigating to declarations and finding symbol usages.
+- **Rename symbol:** synchronously renaming a symbol across the analyzed scope.
+- **Formatting:** automatically aligning indentation, spacing, and line breaks by convention.
+- **Code actions:** suggesting quick fixes, adding imports, or migrating legacy syntax to new syntax.
 
-Không phải DSL nào cũng cần tất cả tính năng. Với ngôn ngữ cấu hình nhỏ, tô màu, kiểm tra và định dạng có thể đã đủ. Với DSL dùng để lập trình workflow hoặc quy tắc phức tạp, completion, điều hướng và debugger có giá trị lớn hơn.
+Not every DSL needs every feature. For a small configuration language, highlighting, validation, and formatting may suffice. For a DSL used to program complex workflows or rules, completion, navigation, and a debugger deliver far greater value.
 
-### 4.2. TextMate grammar và Tree-sitter
+### 4.2. TextMate Grammars and Tree-sitter
 
-Một cách đơn giản để thêm tô màu cú pháp vào editor là cung cấp grammar kiểu TextMate. Grammar này thường mô tả pattern token bằng biểu thức chính quy và được nhiều editor sử dụng cho syntax highlighting. Nó không thay thế parser đầy đủ và thường không đủ để kiểm tra ngữ nghĩa hoặc hiểu cấu trúc lồng nhau phức tạp.
+A simple way to add syntax highlighting to an editor is providing a TextMate-style grammar. This grammar typically defines token patterns using regular expressions and is supported by many editors for syntax highlighting. It does not replace a full parser and is generally insufficient for semantic checking or understanding complex nested structures.
 
-Tree-sitter là một công cụ tạo parser có khả năng phân tích tăng dần (*incremental parsing*). Nó thường được dùng để hỗ trợ tô màu cú pháp có nhận biết cấu trúc, phân tích khi người dùng đang gõ và xây dựng tính năng editor dựa trên cây cú pháp. Tree-sitter không tự cung cấp toàn bộ semantic analyzer hay runtime cho DSL; nhóm vẫn cần triển khai logic miền và các dịch vụ bổ sung.
+Tree-sitter is a parser generator capable of *incremental parsing*. It is commonly used to support syntax-aware highlighting, live parsing as the user types, and syntax-tree-based editor features. Tree-sitter does not automatically provide a full semantic analyzer or runtime for the DSL; the team still needs to implement domain logic and additional services.
 
 ### 4.3. Language Server Protocol (LSP)
 
-Language Server Protocol là giao thức cho phép editor giao tiếp với một language server. Thay vì viết plugin riêng cho từng editor, nhóm có thể triển khai một server cung cấp các khả năng ngôn ngữ theo giao thức chung; những editor hỗ trợ LSP có thể kết nối đến server đó.
+The Language Server Protocol allows editors to communicate with a language server. Instead of writing separate plugins for every editor, the team can implement one server providing language capabilities over a standard protocol; LSP-compatible editors can connect to that server.
 
-Một language server có thể cung cấp:
+A language server can provide:
 
-- `textDocument/publishDiagnostics` để gửi lỗi và cảnh báo.
-- `textDocument/completion` để gợi ý mã.
-- `textDocument/hover` để hiển thị thông tin ký hiệu.
-- `textDocument/definition` để điều hướng đến khai báo.
-- `textDocument/references` để tìm nơi sử dụng.
-- `textDocument/formatting` để định dạng tài liệu.
-- Các khả năng khác như rename, signature help, document symbols và code actions nếu server hỗ trợ.
+- `textDocument/publishDiagnostics` to push errors and warnings.
+- `textDocument/completion` for code completion.
+- `textDocument/hover` to show symbol info.
+- `textDocument/definition` to navigate to declarations.
+- `textDocument/references` to find usages.
+- `textDocument/formatting` to format documents.
+- Additional capabilities such as rename, signature help, document symbols, and code actions if supported by the server.
 
-Kiến trúc khái quát:
+Conceptual architecture:
 
 ```text
-VS Code / IntelliJ / Editor hỗ trợ LSP
+VS Code / IntelliJ / LSP-capable Editor
                   |
                   | LSP messages
                   v
@@ -228,28 +228,28 @@ VS Code / IntelliJ / Editor hỗ trợ LSP
            DSL Core Model
 ```
 
-Language server thường giữ trạng thái tài liệu đang mở, phân tích lại khi nội dung thay đổi và trả kết quả cho editor. Cần xử lý cập nhật bất đồng bộ cẩn thận: kết quả phân tích cũ không nên ghi đè diagnostics mới hơn. Với workspace lớn, nên dùng phân tích tăng dần hoặc debounce hợp lý để editor phản hồi nhanh.
+The language server typically maintains the state of open documents, re-analyzes when content changes, and returns results to the editor. Asynchronous updates must be handled carefully: stale analysis results must not overwrite newer diagnostics. For large workspaces, incremental parsing or sensible debouncing keeps the editor responsive.
 
-### 4.4. Framework hỗ trợ xây dựng IDE
+### 4.4. Frameworks for Building IDEs
 
-Một số nền tảng cung cấp nhiều thành phần hơn LSP:
+Some platforms provide more components than LSP:
 
-- **Eclipse Xtext:** hỗ trợ định nghĩa grammar và sinh nhiều thành phần cho ngôn ngữ, gồm parser, mô hình và tích hợp editor trong hệ sinh thái Eclipse; tùy cấu hình có thể tạo hỗ trợ language server.
-- **JetBrains MPS:** môi trường xây dựng ngôn ngữ theo hướng projectional editing, trong đó người dùng thao tác với cấu trúc ngôn ngữ thay vì chỉ sửa văn bản thuần túy.
-- **VS Code extension API:** cho phép đóng gói syntax highlighting, cấu hình editor, snippets, lệnh và kết nối language server.
-- **IntelliJ Platform:** cho phép phát triển plugin với hỗ trợ parser, PSI, inspection, completion và navigation theo mô hình của nền tảng.
+- **Eclipse Xtext:** supports defining grammars and generating multiple language components, including parser, model, and editor integration in the Eclipse ecosystem; depending on configuration, it can also generate language server support.
+- **JetBrains MPS:** a projectional editing language workbench where users manipulate language structures directly rather than editing plain text alone.
+- **VS Code extension API:** lets you package syntax highlighting, editor configurations, snippets, commands, and language server connections.
+- **IntelliJ Platform:** lets you develop plugins with platform-native support for parsers, PSI, inspections, completion, and navigation.
 
-Các framework này có mức độ trừu tượng và chi phí học khác nhau. Nhóm nên chọn dựa trên editor người dùng thực sự sử dụng, khả năng bảo trì plugin và mức độ tùy biến cần thiết.
+These frameworks vary in abstraction level and learning curve. Teams should choose based on which editors users actually use, plugin maintenance capacity, and required customization.
 
-## 5. Formatter, validator và CLI
+## 5. Formatter, Validator, and CLI
 
 ### 5.1. Formatter
 
-Formatter chuẩn hóa cách trình bày tài liệu DSL, ví dụ thụt lề, khoảng trắng quanh toán tử, cách xuống dòng và dấu phân cách. Formatter hữu ích khi nhiều người cùng sửa một tập hợp tệp cấu hình hoặc quy tắc.
+A formatter standardizes the layout of DSL documents, such as indentation, spacing around operators, line wrapping, and delimiters. A formatter is valuable when multiple people edit a shared set of configuration or rule files.
 
-Một formatter tốt nên có tính ổn định và có thể chạy lặp lại: định dạng một tài liệu đã được định dạng không nên tiếp tục tạo ra thay đổi. Nếu có thể, formatter nên hoạt động dựa trên AST hoặc parse tree để hiểu cấu trúc thay vì chỉ thay thế chuỗi bằng biểu thức chính quy.
+A good formatter should be deterministic and idempotent: formatting an already-formatted document should produce no further changes. Whenever possible, the formatter should operate on the AST or parse tree to understand structure rather than performing regex string replacements.
 
-Ví dụ trước và sau khi định dạng:
+Example before and after formatting:
 
 ```text
 rule "vip"{when customer.tier=="GOLD" then discount.percent=10}
@@ -262,13 +262,13 @@ rule "vip" {
 }
 ```
 
-Formatter cần giữ nguyên ý nghĩa chương trình. Một số DSL có comment gắn với vị trí hoặc thứ tự trường có ý nghĩa; khi đó việc định dạng phải bảo toàn các chi tiết đó.
+The formatter must preserve program meaning. Some DSLs have comments attached to specific positions or meaningful field ordering; formatting must preserve those details.
 
-### 5.2. Validator và lệnh kiểm tra
+### 5.2. Validator and Check Commands
 
-Validator là công cụ kiểm tra tài liệu DSL mà không cần thực thi hành động nghiệp vụ. Nó thường được dùng trước khi lưu cấu hình, trước khi deploy hoặc trong CI.
+A validator is a tool that checks DSL documents without executing business actions. It is commonly run before saving configuration, before deployment, or in CI.
 
-Một CLI có thể cung cấp các lệnh như:
+A CLI can provide commands such as:
 
 ```bash
 dsl parse rules.dsl
@@ -278,85 +278,85 @@ dsl compile rules.dsl --output build/rules.bin
 dsl run rules.dsl --input sample.json
 ```
 
-Các lệnh trên là ví dụ thiết kế CLI, không đại diện cho cú pháp của một sản phẩm cụ thể. Một CLI tốt nên có mã thoát rõ ràng, thông báo lỗi có vị trí, output máy đọc được như JSON khi cần tích hợp CI, và tùy chọn verbose để hỗ trợ điều tra.
+The commands above are CLI design examples, not the syntax of a specific product. A good CLI should have clear exit codes, location-aware error messages, machine-readable output such as JSON for CI integration, and verbose flags for troubleshooting.
 
-### 5.3. Schema và công cụ kiểm tra cấu hình
+### 5.3. Schemas and Configuration Validation Tools
 
-Nếu DSL được biểu diễn bằng JSON, YAML hoặc TOML, schema có thể hỗ trợ kiểm tra cấu trúc, kiểu dữ liệu, trường bắt buộc và gợi ý trong editor. Tuy nhiên, schema thường chỉ xử lý tốt một phần quy tắc. Những ràng buộc phụ thuộc vào trạng thái hệ thống, symbol table hoặc nghiệp vụ vẫn cần semantic validator chuyên biệt.
+If a DSL is expressed in JSON, YAML, or TOML, a schema can assist with checking structure, data types, required fields, and editor completions. However, schemas usually handle only part of the rules. Constraints depending on system state, symbol tables, or business logic still require a dedicated semantic validator.
 
-Ví dụ, JSON Schema có thể xác nhận `discount.percent` là số từ 0 đến 100, nhưng việc một `customer.tier` có tồn tại trong dữ liệu hiện hành hay không có thể cần truy vấn miền hoặc một registry riêng.
+For example, JSON Schema can verify that `discount.percent` is a number from 0 to 100, yet verifying whether a `customer.tier` exists in live data may require querying the domain or a dedicated registry.
 
-## 6. Công cụ gỡ lỗi và quan sát khi thực thi
+## 6. Debugging and Runtime Observability Tools
 
-Khi DSL được diễn giải hoặc biên dịch thành hành động, người dùng cần biết chương trình đã làm gì và vì sao kết quả xảy ra.
+When a DSL is interpreted or compiled into actions, users need to know what the program did and why a result occurred.
 
-### 6.1. Debugger cho DSL
+### 6.1. Debugger for the DSL
 
-Debugger chuyên biệt có thể cung cấp:
+A dedicated debugger can provide:
 
-- Breakpoint tại rule, bước hoặc biểu thức.
-- Thực thi từng bước (*step over*, *step into*, *step out*) nếu mô hình thực thi hỗ trợ.
-- Hiển thị giá trị biến, context và kết quả biểu thức.
-- Theo dõi nhánh điều kiện nào được chọn.
-- Xem call stack hoặc execution trace của workflow.
-- Dừng, tiếp tục hoặc hủy một lần chạy dài.
+- Breakpoints at rules, steps, or expressions.
+- Step-by-step execution (*step over*, *step into*, *step out*) if supported by the execution model.
+- Inspecting variable values, context, and expression results.
+- Tracking which conditional branch was taken.
+- Viewing the call stack or workflow execution trace.
+- Pausing, resuming, or cancelling a long-running execution.
 
-Muốn hỗ trợ breakpoint và thông báo lỗi chính xác, runtime cần giữ liên hệ giữa instruction hoặc node thực thi với vị trí trong tài liệu nguồn. Nếu compiler tối ưu hoặc chuyển DSL thành bytecode, cần source map hoặc metadata tương đương để truy ngược kết quả về dòng mã ban đầu.
+To support breakpoints and accurate error messages, the runtime must maintain links between execution instructions or nodes and positions in the source document. If the compiler optimizes or compiles the DSL into bytecode, a source map or equivalent metadata is needed to trace results back to the original lines.
 
-### 6.2. Logging, tracing và metrics
+### 6.2. Logging, Tracing, and Metrics
 
-Trong môi trường vận hành, nên ghi nhận mã tài liệu DSL, phiên bản, rule hoặc workflow đã chạy, thời gian thực thi, kết quả và lỗi. Với quy trình nhiều bước, distributed tracing có thể giúp theo dõi một lần thực thi qua nhiều dịch vụ.
+In operational environments, record the DSL document ID, version, executed rules or workflows, execution duration, outcomes, and errors. For multi-step workflows, distributed tracing helps follow a single execution across multiple services.
 
-Metrics có thể gồm số lần chạy, tỷ lệ thành công, thời gian xử lý, số rule được đánh giá và số lỗi theo mã. Tránh ghi trực tiếp dữ liệu nhạy cảm trong context hoặc input. Cần xác định chính sách che dữ liệu, thời gian lưu và quyền truy cập log.
+Metrics can include run counts, success rates, processing latency, number of rules evaluated, and error counts by code. Avoid directly logging sensitive data from the context or inputs. Define data masking policies, retention periods, and log access controls.
 
-### 6.3. Giới hạn runtime
+### 6.3. Runtime Limits
 
-Một DSL có thể được viết bởi người dùng không đáng tin cậy. Khi đó, runtime nên có giới hạn thời gian, bộ nhớ, số bước, độ sâu đệ quy, số lần gọi dịch vụ và quyền truy cập tài nguyên. Nếu DSL cho phép gọi hàm mở rộng, chỉ đăng ký các capability được cho phép và kiểm soát rõ quyền của từng hàm.
+A DSL may be authored by untrusted users. Therefore, the runtime should enforce limits on time, memory, step counts, recursion depth, service call counts, and resource access permissions. If the DSL permits calling extension functions, register only permitted capabilities and clearly enforce each function's permissions.
 
-Việc parser từ chối cú pháp sai không đủ để bảo vệ runtime. Kiểm soát an toàn phải được thực hiện ở cả semantic validation, API extension và môi trường thực thi.
+Having the parser reject invalid syntax is not enough to protect the runtime. Safety controls must be enforced across semantic validation, extension APIs, and the execution environment.
 
-## 7. Công cụ kiểm thử DSL
+## 7. DSL Testing Tools
 
-Một DSL cần kiểm thử cả cú pháp, ngữ nghĩa, công cụ editor và hành vi runtime. Chỉ kiểm tra một vài chương trình chạy thành công sẽ bỏ sót nhiều lỗi ở các lớp khác nhau.
+A DSL requires testing syntax, semantics, editor tooling, and runtime behavior. Simply testing a few happy-path programs misses many bugs across different layers.
 
-### 7.1. Parser tests
+### 7.1. Parser Tests
 
-Parser tests xác nhận chương trình hợp lệ được phân tích thành cấu trúc mong đợi và chương trình sai tạo ra diagnostics phù hợp. Nên có các trường hợp:
+Parser tests confirm that valid programs parse into expected structures and invalid programs produce appropriate diagnostics. Include cases for:
 
-- Cú pháp tối thiểu và cú pháp đầy đủ.
-- Biểu thức lồng nhau, precedence và associativity.
-- Chuỗi escape, comment, Unicode và khoảng trắng.
-- Tệp rỗng, tệp lớn và token không hợp lệ.
-- Thiếu dấu đóng, token thừa và lỗi ở cuối tệp.
-- Phục hồi sau lỗi để tiếp tục báo nhiều diagnostics trong một lần phân tích.
+- Minimal syntax and full syntax.
+- Nested expressions, precedence, and associativity.
+- Escaped strings, comments, Unicode, and whitespace.
+- Empty files, large files, and invalid tokens.
+- Missing closing delimiters, trailing tokens, and end-of-file errors.
+- Error recovery to continue reporting multiple diagnostics in one parse pass.
 
-### 7.2. Semantic tests
+### 7.2. Semantic Tests
 
-Semantic tests kiểm tra symbol resolution, kiểu, phạm vi, ràng buộc nghiệp vụ và các trường hợp không hợp lệ. Mỗi quy tắc nên có ít nhất một ví dụ đúng và một ví dụ sai để tránh validator chỉ kiểm tra trường hợp phổ biến.
+Semantic tests verify symbol resolution, types, scopes, business constraints, and invalid cases. Each rule should have at least one valid and one invalid example to avoid validators only checking common cases.
 
-### 7.3. Runtime tests
+### 7.3. Runtime Tests
 
-Runtime tests kiểm tra kết quả của DSL với input xác định. Với DSL quy tắc, có thể dùng bảng dữ liệu đầu vào và kết quả kỳ vọng. Với DSL workflow, cần kiểm tra thứ tự bước, timeout, retry, hủy, lỗi dịch vụ và khả năng chạy lại an toàn.
+Runtime tests verify DSL outcomes given known inputs. For rule DSLs, tables of input data and expected outputs work well. For workflow DSLs, test step ordering, timeouts, retries, cancellations, service failures, and safe re-execution.
 
-### 7.4. Golden tests và snapshot tests
+### 7.4. Golden Tests and Snapshot Tests
 
-Golden test lưu đầu vào và kết quả kỳ vọng, chẳng hạn AST được serialize, diagnostics, output formatter hoặc mã được sinh. Khi grammar hay formatter thay đổi, test sẽ cho thấy khác biệt. Cần review cập nhật golden files để tránh chấp nhận vô tình thay đổi ngữ nghĩa.
+Golden tests store inputs alongside expected outputs, such as serialized ASTs, diagnostics, formatted outputs, or generated code. When grammar or formatter changes, tests highlight diffs. Golden file updates must be reviewed carefully to avoid accidentally accepting unintended semantic changes.
 
-### 7.5. Property-based và fuzz testing
+### 7.5. Property-Based and Fuzz Testing
 
-Property-based testing tạo nhiều đầu vào theo các thuộc tính đã định nghĩa, ví dụ formatter phải bảo toàn AST hoặc parse rồi serialize không làm mất thông tin cần thiết. Fuzz testing đưa đầu vào ngẫu nhiên hoặc biến đổi mạnh vào lexer/parser để tìm crash, vòng lặp vô hạn, tràn bộ nhớ và trường hợp lỗi không được xử lý.
+Property-based testing generates many inputs checking defined invariants, such as a formatter preserving the AST or parse-then-serialize retaining essential info. Fuzz testing feeds random or heavily mutated inputs into the lexer/parser to uncover crashes, infinite loops, memory exhaustion, and unhandled error paths.
 
-### 7.6. Kiểm thử tích hợp editor
+### 7.6. Editor Integration Tests
 
-Nếu có language server hoặc IDE plugin, cần kiểm tra các tương tác thực tế: mở tệp, thay đổi văn bản, nhận diagnostics, completion, go to definition, rename và formatting. Đặc biệt cần kiểm tra trường hợp người dùng đang gõ dở một biểu thức; editor không nên treo hoặc hiển thị lỗi cũ sau khi tài liệu đã thay đổi.
+If a language server or IDE plugin exists, test real interactions: opening files, editing text, receiving diagnostics, completion, go to definition, rename, and formatting. In particular, test mid-edit incomplete expressions; the editor must not hang or show stale errors after the document has changed.
 
-Một pipeline CI mẫu:
+A sample CI pipeline:
 
 ```text
-Commit grammar và mã nguồn
+Commit grammar and source code
           |
           v
-Sinh parser / Build language server
+Generate parser / Build language server
           |
           v
 Parser tests + Semantic tests
@@ -368,28 +368,28 @@ Runtime + Formatter tests
 Compatibility / Golden tests
           |
           v
-Đóng gói CLI, runtime và editor extension
+Package CLI, runtime, and editor extension
           |
           v
-Phát hành phiên bản
+Publish release
 ```
 
-## 8. Tài liệu, ví dụ và quản lý phiên bản
+## 8. Documentation, Examples, and Versioning
 
-Công cụ phát triển không chỉ là compiler và IDE. Tài liệu tốt là một phần quan trọng của hệ sinh thái DSL.
+Developer tooling is not limited to compilers and IDEs. Good documentation is a vital part of the DSL ecosystem.
 
-Một bộ tài liệu nên có:
+A documentation suite should include:
 
-- **Language reference:** grammar, từ khóa, kiểu dữ liệu, biểu thức, precedence và ngữ nghĩa.
-- **Getting started:** cài đặt công cụ, tạo tệp đầu tiên, validate và chạy thử.
-- **Tutorial theo miền:** các tình huống thực tế, từ đơn giản đến phức tạp.
-- **API reference:** hàm, thư viện mở rộng, biến context và capability mà DSL được phép sử dụng.
-- **Error catalog:** mã lỗi, nguyên nhân và cách khắc phục.
-- **Migration guide:** thay đổi cú pháp và cách nâng cấp tài liệu cũ.
+- **Language reference:** grammar, keywords, data types, expressions, precedence, and semantics.
+- **Getting started:** installing tools, creating a first file, validating, and running.
+- **Domain tutorials:** practical scenarios from simple to complex.
+- **API reference:** functions, extension libraries, context variables, and capabilities permitted in the DSL.
+- **Error catalog:** error codes, causes, and remediation steps.
+- **Migration guide:** syntax changes and how to upgrade legacy documents.
 
-Nếu DSL được lưu trữ lâu dài, cần quản lý phiên bản ngôn ngữ độc lập với phiên bản ứng dụng khi thích hợp. Tệp DSL có thể khai báo version hoặc được gắn version trong metadata. Runtime cần biết cách diễn giải phiên bản đó, từ chối phiên bản không hỗ trợ hoặc chuyển đổi qua migration có kiểm soát.
+If DSL documents are persisted long-term, manage language versions independently from application versions when appropriate. A DSL file can declare a version or carry version metadata. The runtime must know how to interpret that version, reject unsupported versions, or upgrade via controlled migrations.
 
-Ví dụ:
+Example:
 
 ```text
 language-version: 2
@@ -400,24 +400,24 @@ rule "vip" {
 }
 ```
 
-Khi thay đổi grammar hoặc semantics, nhóm cần đánh giá ảnh hưởng đến tài liệu hiện có, hỗ trợ nhiều phiên bản trong giai đoạn chuyển tiếp nếu cần, cung cấp công cụ migration và thông báo rõ thời điểm ngừng hỗ trợ. Thay đổi cách tính toán nhưng giữ nguyên cú pháp vẫn có thể là thay đổi ngữ nghĩa và cần được quản lý cẩn thận.
+When changing grammar or semantics, teams must assess impact on existing documents, support multiple versions during transition periods if needed, provide migration tools, and clearly announce deprecation timelines. Changing calculation behavior while keeping identical syntax is still a semantic change and must be managed carefully.
 
-## 9. Công cụ đóng gói, triển khai và vận hành
+## 9. Packaging, Deployment, and Operations Tools
 
-Tùy kiến trúc, một DSL có thể được triển khai theo một trong các cách:
+Depending on architecture, a DSL can be deployed in one of several ways:
 
-- **Interpreter:** runtime đọc AST và thực thi trực tiếp.
-- **Compiler:** chuyển DSL thành bytecode, mã máy hoặc mã của ngôn ngữ khác.
-- **Code generator:** chuyển DSL thành SQL, JSON, cấu hình hoặc mã nguồn để hệ thống khác xử lý.
-- **Configuration engine:** tải và kiểm tra DSL như cấu hình, sau đó áp dụng vào ứng dụng.
+- **Interpreter:** runtime reads the AST and executes directly.
+- **Compiler:** translates the DSL into bytecode, machine code, or another language's code.
+- **Code generator:** converts the DSL into SQL, JSON, configuration, or source code for another system to process.
+- **Configuration engine:** loads and validates the DSL as configuration, then applies it to the application.
 
-Toolchain cần đóng gói các thành phần tương thích với nhau: parser/runtime, thư viện miền, CLI, language server và extension. Nên công bố phiên bản, checksum hoặc chữ ký gói khi phù hợp, cùng tài liệu cài đặt và yêu cầu môi trường.
+The toolchain must package mutually compatible components: parser/runtime, domain libraries, CLI, language server, and extensions. Publish versions, checksums, or package signatures where appropriate, along with installation docs and environment requirements.
 
-Trong quy trình triển khai, nên kiểm tra DSL trước khi đưa vào production. Một cấu hình mới có thể được parse, validate, chạy thử trên dữ liệu mẫu hoặc môi trường staging, rồi mới được kích hoạt. Với hệ thống hỗ trợ rollback, cần giữ phiên bản DSL và cấu hình trước đó để khôi phục khi phát hành mới gây lỗi.
+In the deployment pipeline, validate the DSL before promoting to production. A new configuration can be parsed, validated, dry-run on sample data or staging environments, and only then activated. For systems supporting rollback, retain previous DSL versions and configurations to recover if a new release causes failures.
 
-## 10. Ví dụ một bộ công cụ DSL hoàn chỉnh
+## 10. Example of a Complete DSL Toolchain
 
-Giả sử nhóm phát triển một DSL quy tắc giá bằng Java. Một cấu trúc dự án có thể là:
+Suppose a team builds a pricing-rule DSL in Java. A project structure might look like:
 
 ```text
 pricing-dsl/
@@ -446,59 +446,59 @@ pricing-dsl/
     └── fixtures/
 ```
 
-Đây là một cách chia module minh họa. Dự án nhỏ có thể gộp nhiều thư mục; dự án lớn có thể tách thành các package hoặc repository riêng. Điều quan trọng là xác định một lõi ngôn ngữ dùng chung để CLI, runtime và language server không tự triển khai các quy tắc khác nhau.
+This is an illustrative module layout. A small project can merge multiple directories; a large project can split them into separate packages or repositories. What matters is defining a shared language core so the CLI, runtime, and language server do not implement conflicting rules.
 
-Luồng người dùng có thể như sau:
+A user workflow might look like:
 
-1. Người dùng mở `discount.rules` trong editor có extension DSL.
-2. Extension kết nối đến language server.
-3. Khi tài liệu thay đổi, server gọi parser và semantic analyzer của language core.
-4. Diagnostics xuất hiện tại vị trí lỗi; completion lấy gợi ý từ grammar và symbol table.
-5. Người dùng chạy `dsl validate discount.rules` để kiểm tra lại trong CLI hoặc CI.
-6. Khi hợp lệ, pipeline đóng gói rule và phát hành cùng runtime tương thích.
-7. Runtime thực thi rule trong context được cấp quyền và ghi trace phục vụ vận hành.
+1. The user opens `discount.rules` in an editor with the DSL extension installed.
+2. The extension connects to the language server.
+3. When the document changes, the server invokes the parser and semantic analyzer in `language-core`.
+4. Diagnostics appear at error locations; completion pulls suggestions from the grammar and symbol table.
+5. The user runs `dsl validate discount.rules` to re-check in the CLI or CI.
+6. When valid, the pipeline packages the rules and releases them alongside a compatible runtime.
+7. The runtime executes the rules inside an authorized context and writes traces for operations.
 
-Với cách tổ chức này, grammar, AST và semantic model là nền tảng dùng chung; các công cụ phía trên cung cấp những trải nghiệm khác nhau cho lập trình viên, chuyên gia miền và hệ thống tự động.
+With this organization, the grammar, AST, and semantic model form a shared foundation; the tools above deliver tailored experiences for developers, domain experts, and automated systems.
 
-## 11. Cách lựa chọn công cụ theo quy mô DSL
+## 11. Selecting Tools by DSL Scale
 
-Không cần xây dựng một IDE đầy đủ ngay từ đầu. Hãy chọn công cụ dựa trên số lượng người dùng, độ phức tạp grammar, mức độ quan trọng của trải nghiệm soạn thảo và nguồn lực bảo trì.
+You do not need to build a full IDE from day one. Choose tools based on user count, grammar complexity, importance of authoring experience, and maintenance capacity.
 
-| Nhu cầu | Bộ công cụ khởi đầu phù hợp |
+| Need | Appropriate starter toolset |
 |---|---|
-| DSL nhỏ, chỉ nhóm phát triển sử dụng | Parser viết tay hoặc parser generator, validator, unit tests và CLI |
-| Grammar trung bình, nhiều cấu trúc | Grammar đặc tả rõ, parser generator, AST, semantic analyzer và diagnostics chuẩn hóa |
-| Nhiều người dùng viết DSL hằng ngày | Thêm formatter, syntax highlighting, completion và language server |
-| DSL có quy tắc nghiệp vụ phức tạp | Thêm type checking, symbol resolution, debugger, runtime trace và test fixtures |
-| DSL lưu trữ lâu dài, triển khai ở nhiều môi trường | Thêm versioning, migration, compatibility tests, packaging và release process |
-| DSL chạy mã hoặc hành động không đáng tin cậy | Thêm sandbox/capability controls, quota, audit log và kiểm thử bảo mật |
+| Small DSL used only by the dev team | Hand-written parser or parser generator, validator, unit tests, and CLI |
+| Medium grammar, multiple constructs | Clear grammar spec, parser generator, AST, semantic analyzer, and standardized diagnostics |
+| Many users authoring DSL daily | Add formatter, syntax highlighting, completion, and language server |
+| DSL with complex business rules | Add type checking, symbol resolution, debugger, runtime tracing, and test fixtures |
+| Long-lived DSL deployed across environments | Add versioning, migration, compatibility tests, packaging, and release process |
+| DSL running untrusted code or actions | Add sandbox/capability controls, quotas, audit logs, and security testing |
 
-Khi đánh giá một công cụ cụ thể, hãy xem xét:
+When evaluating a specific tool, consider:
 
-1. Ngôn ngữ lập trình và nền tảng mà nhóm đang dùng.
-2. Grammar có hỗ trợ cấu trúc và cách xử lý lỗi cần thiết không.
-3. Khả năng giữ vị trí nguồn để diagnostics và debugger hoạt động tốt.
-4. Tốc độ phân tích với tệp lớn và khi người dùng đang gõ.
-5. Mức độ tích hợp với editor, CI và hệ thống build hiện tại.
-6. Giấy phép, hoạt động bảo trì, tài liệu và khả năng tuyển người có kinh nghiệm.
-7. Chi phí nâng cấp khi DSL thay đổi trong nhiều năm.
+1. The programming language and platform the team already uses.
+2. Whether the grammar supports required constructs and error handling.
+3. Ability to preserve source locations so diagnostics and debuggers work well.
+4. Parsing speed on large files and while the user is typing.
+5. Integration fit with existing editors, CI, and build systems.
+6. Licensing, active maintenance, documentation, and hiring familiarity.
+7. Upgrade cost as the DSL evolves over multiple years.
 
-Một lựa chọn phổ biến chưa chắc phù hợp với mọi dự án. Nên tạo một prototype nhỏ bằng grammar và vài tình huống thực tế, đo tốc độ, kiểm tra lỗi và thử tích hợp editor trước khi cam kết kiến trúc lâu dài.
+A popular choice is not automatically right for every project. Build a small prototype with the grammar and a few real scenarios, measure speed, test error reporting, and prototype editor integration before committing to a long-term architecture.
 
-## 12. Những sai lầm thường gặp khi xây dựng toolchain
+## 12. Common Pitfalls When Building a Toolchain
 
-- **Chỉ xây parser mà bỏ qua diagnostics:** người dùng biết tài liệu sai nhưng không biết vị trí, nguyên nhân và cách sửa.
-- **Định nghĩa grammar ở nhiều nơi:** parser, syntax highlighting và tài liệu có thể lệch nhau sau vài lần cập nhật.
-- **Dùng regex để xử lý mọi cấu trúc:** biểu thức chính quy đơn giản phù hợp với token hoặc pattern nhỏ, nhưng thường không đủ cho ngôn ngữ có nesting, precedence và phạm vi.
-- **Để editor chạy logic nặng đồng bộ:** phân tích tệp lớn có thể làm giao diện bị treo; nên cân nhắc xử lý bất đồng bộ và phân tích tăng dần.
-- **Không lưu source location trong AST:** lỗi runtime hoặc semantic khó trỏ về dòng DSL gốc.
-- **Formatter làm thay đổi ý nghĩa:** định dạng phải bảo toàn cấu trúc và semantics, được kiểm tra bằng test.
-- **Không có compatibility tests:** một thay đổi grammar hoặc runtime có thể làm hỏng hàng loạt tài liệu đã phát hành.
-- **Đồng nhất parse thành công với chạy an toàn:** cú pháp hợp lệ vẫn có thể gọi thao tác nguy hiểm hoặc tiêu thụ tài nguyên quá mức.
-- **Tách editor plugin khỏi lõi ngôn ngữ:** nhiều editor có thể đưa ra gợi ý hoặc thông báo lỗi khác nhau nếu mỗi plugin tự triển khai logic.
+- **Building only a parser and skipping diagnostics:** users know a document is invalid without knowing where, why, or how to fix it.
+- **Defining the grammar in multiple places:** parser, syntax highlighting, and docs drift apart after a few updates.
+- **Using regex for every construct:** simple regular expressions work for tokens or small patterns, yet fail for languages with nesting, precedence, and scoping.
+- **Running heavy analysis synchronously in the editor:** parsing large files can freeze the UI; consider asynchronous handling and incremental parsing.
+- **Omitting source locations from the AST:** semantic or runtime errors become hard to point back to original DSL lines.
+- **Letting the formatter alter meaning:** formatting must preserve structure and semantics, verified by tests.
+- **Lacking compatibility tests:** a grammar or runtime change can break numerous published documents.
+- **Equating parse success with safe execution:** valid syntax can still invoke dangerous operations or exhaust resources.
+- **Separating editor plugins from the language core:** different editors may provide inconsistent completions or error messages if each plugin reimplements logic.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Công cụ phát triển DSL bao gồm parser và semantic analyzer, mô hình AST, formatter, validator, CLI, editor integration, language server, debugger, hệ thống kiểm thử, tài liệu và quy trình phát hành. Không phải DSL nào cũng cần toàn bộ thành phần, nhưng các thành phần được chọn phải dựa trên cùng một đặc tả và mô hình ngôn ngữ.
+DSL development tooling encompasses the parser and semantic analyzer, AST model, formatter, validator, CLI, editor integration, language server, debugger, test suite, documentation, and release workflow. Not every DSL needs every component, but the chosen components must rely on a single language specification and model.
 
-Hãy bắt đầu bằng grammar rõ ràng, parser đáng tin cậy, diagnostics có vị trí và bộ kiểm thử đại diện. Khi nhu cầu tăng, bổ sung formatter, language server, debugger, quản lý phiên bản và công cụ vận hành. Một toolchain nhất quán giúp người dùng viết DSL dễ hơn, giúp nhóm phát hiện lỗi sớm và giúp ngôn ngữ được bảo trì an toàn trong suốt vòng đời sản phẩm.
+Start with a clear grammar, a reliable parser, location-aware diagnostics, and a representative test suite. As needs grow, add a formatter, language server, debugger, versioning, and operational tooling. A cohesive toolchain makes a DSL easier for users to write, helps teams catch errors early, and keeps the language safely maintainable throughout the product lifecycle.

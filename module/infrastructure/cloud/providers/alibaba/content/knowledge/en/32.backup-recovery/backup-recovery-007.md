@@ -1,94 +1,95 @@
-# Bản sao lưu khác region và giới hạn băng thông sao chép
+# Cross-Region Backups and Replication Bandwidth Limits
 
-Một hệ thống **Spring Boot** xử lý đơn hàng trên Alibaba Cloud có thể hoạt động tốt trong một Availability Zone (AZ), có RDS High-availability, OSS và ECS snapshots mỗi ngày. Tuy nhiên, khi cả **Region nguồn** gặp sự cố hoặc một thao tác xóa nhầm lan sang bản sao đồng bộ, doanh nghiệp có thể phát hiện rằng dữ liệu quan trọng **không tồn tại ở Region khôi phục** hoặc đã có nhưng quá cũ. Trường hợp khác: backup có dung lượng 500 GiB, đường sao chép chỉ đạt 200 Mbit/s ở hiệu suất thực tế 70%; để chuyển xong lần đầu có thể mất khoảng **8,5 giờ**. Nếu người vận hành hứa RPO 15 phút trong khi dữ liệu còn đang xếp hàng sao chép nhiều giờ, thiết kế chưa đáp ứng mục tiêu.
+A **Spring Boot** order-processing system on Alibaba Cloud may run smoothly within one Availability Zone (AZ), backed by RDS High-availability, OSS, and daily ECS snapshots. Yet when the entire **source Region** suffers an outage—or an accidental deletion replicates to a live standby—the team may discover critical data **does not exist in the recovery Region** or exists only in stale form. Or consider another scenario: a backup measures 500 GiB over a link delivering 200 Mbit/s at 70% effective efficiency; completing the initial transfer takes roughly **8.5 hours**. Promising a 15-minute RPO while data queues for hours of transfer means the architecture fails its target.
 
-Bài học thuộc chương **Sao lưu và khôi phục** của module **CLOUD_PROVIDERS_ALIBABA**. Trong lộ trình xây dựng và vận hành hạ tầng Alibaba Cloud — từ RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, bảo mật, quan sát và chi phí — bài tập trung vào **bản backup được lưu ở Region khác**, đường đi của dữ liệu, **băng thông/độ trễ sao chép**, khả năng đáp ứng **RPO/RTO**, bảo vệ bản backup và diễn tập phục hồi. Các ví dụ đề cập **ApsaraDB RDS for MySQL, Object Storage Service (OSS), Elastic Compute Service (ECS) snapshots, Cloud Backup, Data Transmission Service (DTS)** và ứng dụng Java trên ECS/ACK.
+This lesson belongs to the **Backup and Recovery** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. Within the roadmap for building and operating Alibaba Cloud infrastructure—from RAM, VPC, ECS, OSS, and databases to containers, serverless, event integrations, security, observability, and cost—this lesson focuses on **cross-region backups**, data paths, **replication bandwidth and latency**, meeting **RPO/RTO**, backup security, and recovery drills. Examples cover **ApsaraDB RDS for MySQL, Object Storage Service (OSS), Elastic Compute Service (ECS) snapshots, Cloud Backup, Data Transmission Service (DTS)**, and Java apps on ECS/ACK.
 
-**Lưu ý về tài liệu:** Các cơ chế nêu dưới đây khác nhau theo sản phẩm, storage type, Region pair, edition và thời điểm. Đặc biệt, **không được đồng nhất RDS cross-region backup, OSS Cross-Region Replication (CRR), Cloud Backup vault replication và DTS database synchronization**. Có chức năng là bản sao khôi phục tại thời điểm, có chức năng là đồng bộ các thay đổi gần thời gian thực; nhiều cơ chế sao chép cả thao tác xóa. Bật một tính năng không tự bảo đảm khôi phục được toàn bộ ứng dụng.
+**Documentation note:** Capabilities below vary by product, storage type, Region pair, edition, and time. Specifically, **never conflate RDS cross-region backup, OSS Cross-Region Replication (CRR), Cloud Backup vault replication, and DTS database synchronization**. Some produce selectable point-in-time recovery points, while others stream near-real-time changes; several replicate deletes as well. Enabling one feature does not automatically make the whole application recoverable.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **backup**, **copy/replication**, **PITR**, **DR replica**, **archive** và **immutable recovery point**.
-2. Xác định mất Region/AZ, xóa nhầm, ransomware, credential compromise, lỗi dữ liệu và mất kết nối mạng ảnh hưởng tới cơ chế backup nào.
-3. Thiết kế RPO/RTO theo **điểm phục hồi hoàn chỉnh thực sự ở Region đích**, không lấy thời gian bắt đầu backup làm bằng chứng.
-4. So sánh phương án cross-region của RDS MySQL, Cloud Backup, ECS snapshot copy, OSS CRR và DTS; nhận diện ràng buộc Region/engine/storage.
-5. Tính thời gian truyền tối thiểu theo **dung lượng, Mbps, hiệu suất và cửa sổ backup**, ước lượng backlog khi tốc độ thay đổi nguồn vượt tốc độ chuyển.
-6. Phân tích bottleneck ở disk read/DB, compress/encrypt, QPS/API, network bandwidth/RTT, throttling và tốc độ ghi ở đích.
-7. Thiết lập ưu tiên và throttling để sao chép không làm chậm giao dịch Java production; đo bằng metrics thay vì áp một mức Mbps tùy tiện.
-8. Bảo vệ bản backup với RAM/KMS, versioning, backup lock/immutability, quyền cross-account và retention độc lập khi được hỗ trợ.
-9. Xây runbook restore tại Region dự phòng gồm RDS, OSS, ECS/ACK, VPC, IAM, application secrets, DNS và business consistency.
-10. Thực hành đo replication lag, diễn tập restore, failover/failback và lập báo cáo về chi phí, rủi ro cùng giới hạn đã kiểm chứng.
+1. Distinguish **backup**, **copy/replication**, **PITR**, **DR replica**, **archive**, and **immutable recovery point**.
+2. Map how Region/AZ outages, accidental deletions, ransomware, credential compromise, data corruption, and network loss impact each backup mechanism.
+3. Design RPO/RTO around **complete, actually restorable recovery points in the target Region**, rather than citing backup job start times.
+4. Compare cross-region options across RDS MySQL, Cloud Backup, ECS snapshot copy, OSS CRR, and DTS, identifying Region/engine/storage constraints.
+5. Calculate minimum transfer times from **volume, Mbps, efficiency, and backup windows**, and estimate backlogs when source change rates exceed copy throughput.
+6. Analyze bottlenecks across disk/DB reads, compression/encryption, QPS/APIs, network bandwidth/RTT, throttling, and destination write speeds.
+7. Configure priorities and throttling so replication does not degrade production Java transactions—measuring with metrics rather than picking arbitrary Mbps caps.
+8. Protect copies with RAM/KMS, versioning, backup locks/immutability, cross-account permissions, and independent retention where supported.
+9. Author a DR Region restore runbook spanning RDS, OSS, ECS/ACK, VPC, IAM, app secrets, DNS, and business consistency.
+10. Practice measuring replication lag, rehearsing restores, executing failover/failback, and reporting verified costs, risks, and limits.
 
-## 2. Backup khác replication và high availability như thế nào?
+## 2. How Backup Differs from Replication and High Availability
 
-| Cơ chế | Mục đích | Dữ liệu ở Region khác? | Rủi ro chính |
+| Mechanism | Purpose | Data in Another Region? | Main Risk |
 |---|---|---|---|
-| **Local RDS backup** | Khôi phục dữ liệu/điểm trước đó trong Region | Không mặc định | Mất cả Region hoặc backup không đủ thời gian lưu |
-| **RDS cross-region backup** | Sao chép **backup sets** tới Region khác | Có khi bật và hỗ trợ | Lịch backup thưa, copy trễ, log backups chưa bật |
-| **OSS CRR** | Đồng bộ object thay đổi qua Region bằng cơ chế bất đồng bộ | Có | Xóa/ghi đè hỏng cũng có thể được replicate |
-| **Cloud Backup vault replication** | Sao chép restore points trong vault tới vault Region khác | Có với loại nguồn/vault hỗ trợ | Lag, retention/source-tier, nhầm vault đích là nguồn backup độc lập |
-| **ECS cross-region snapshot copy** | Sao chép snapshot disk sang Region khác | Có | Disk snapshot không bảo đảm application consistency |
-| **DTS migration/sync** | Đồng bộ database full/incremental, hỗ trợ DR/cutover | Có nếu cấu hình target Region | Replicate lỗi logic/xóa; destination không phải backup PITR |
-| **Multi-AZ HA** | Chuyển sang AZ khác trong cùng Region | Không đủ để chống lỗi cả Region | Common-mode regional failure |
-| **Archive / Object Lock** | Lưu lâu/khống chế xóa tùy dịch vụ | Tùy vị trí lưu | Thời gian retrieval, chính sách retention và key access |
+| **Local RDS backup** | Recover data/points within the Region | Not by default | Total Region outage or insufficient backup retention |
+| **RDS cross-region backup** | Copies **backup sets** to another Region | Yes, when enabled and supported | Coarse backup schedule, copy delay, log backups not enabled |
+| **OSS CRR** | Asynchronously syncs object changes across Regions | Yes | Bad deletes/overwrites can replicate too |
+| **Cloud Backup vault replication** | Replicates vault restore points to another Region's vault | Yes, for supported sources/vaults | Lag, retention/source-tier limits, mistaking target vault for an independent backup source |
+| **ECS cross-region snapshot copy** | Copies disk snapshots to another Region | Yes | Disk snapshots do not guarantee application consistency |
+| **DTS migration/sync** | Full/incremental DB sync for DR/cutover | Yes, when configured to target Region | Replicates logical errors/deletes; destination is not a PITR backup |
+| **Multi-AZ HA** | Fails over to another AZ within the same Region | Insufficient for Region-wide failure | Common-mode regional failure |
+| **Archive / Object Lock** | Long-term storage / deletion prevention per service | Depends on storage location | Retrieval delay, retention rules, and key access |
 
-**Backup** tạo ra một **điểm khôi phục có thể chọn**. **Replication** chuyển các thay đổi sang vị trí khác, có thể đồng bộ cả dữ liệu sai hoặc lệnh xóa. **HA** giảm gián đoạn, nhưng không nhất thiết giúp quay lại dữ liệu trước khi bị mã hóa/xóa. Phương án tốt thường phối hợp **backup phiên bản theo retention**, một **đích Region khác**, và **replication** nếu cần RPO ngắn.
+**Backups** create **selectable recovery points**. **Replication** streams changes elsewhere, potentially propagating corrupted data or deletes. **HA** cuts downtime, yet cannot roll back encrypted or deleted records. Sound designs combine **versioned backups with retention**, an **off-Region target**, and **replication** when tight RPO is needed.
 
-Ví dụ khi ứng dụng vô tình ghi `status=PAID` sai cho 100.000 đơn hàng, replica đồng bộ hoàn hảo sẽ nhân bản lỗi ngay. Để sửa cần **điểm phục hồi trước thời điểm lỗi**, hoặc journal/change log và quy trình reconciliation phù hợp.
+For instance, if an app bug accidentally marks 100,000 orders `status=PAID`, a perfectly functioning synchronous replica copies that bug immediately. Fixing it requires a **pre-error recovery point**, or change journals/logs and a reconciliation procedure.
 
-## 3. Những sự cố cần đưa vào threat model
+## 3. Incidents to Include in Your Threat Model
 
-1. **AZ failure:** một zone mất mạng/điện; có thể đủ với HA cùng Region nếu được thiết kế.
-2. **Region outage:** mất toàn bộ khả năng dùng dịch vụ tại Region nguồn; cần dữ liệu và hạ tầng ở Region đích.
-3. **Corrupt logical data:** Java bug, migration SQL, queue consumer ghi sai; replica có thể bị sai cùng.
-4. **Accidental deletion:** OSS objects/versions, RDS tables, snapshot, vault bị xóa do RAM role quá rộng.
-5. **Ransomware/compromised account:** attacker có quyền xóa dữ liệu lẫn backups; cần tách quyền và immutability phù hợp.
-6. **Network partition/limited bandwidth:** nguồn vẫn phục vụ nhưng backup lag liên tục tăng; RPO thực tế không đạt.
-7. **Destination outage/quota:** đích chưa đủ storage/KMS permissions hoặc không tạo được RDS/ECS trong DR test.
-8. **Cross-border transfer restrictions:** Region pair/chính sách lưu trú dữ liệu/consent hoặc yêu cầu transfer acceleration thay đổi lựa chọn.
-9. **Backup silently failed:** job báo xanh cũ nhưng không có restore point mới; agent, scheduler hoặc permission bị lỗi.
-10. **Recovery failure:** snapshot tồn tại nhưng key KMS bị vô hiệu hóa, image không boot, DB schema không tương thích, app secrets bị mất.
+1. **AZ failure:** power/network loss in one zone; same-Region HA may suffice if designed properly.
+2. **Region outage:** total loss of service availability in the source Region; requires both data and infrastructure in a target Region.
+3. **Corrupt logical data:** Java bug, SQL migration error, or faulty queue consumer; replicas are often corrupted identically.
+4. **Accidental deletion:** OSS objects/versions, RDS tables, snapshots, or vaults deleted via overly broad RAM roles.
+5. **Ransomware/compromised account:** attacker holds permissions to delete both live data and backups; demands privilege separation and immutability.
+6. **Network partition/limited bandwidth:** source keeps serving while backup lag grows continuously; actual RPO breaks target.
+7. **Destination outage/quota:** target lacks storage, KMS permissions, or fails to provision RDS/ECS during DR tests.
+8. **Cross-border transfer restrictions:** Region pairs, data residency laws/consent, or transfer acceleration rules alter feasible options.
+9. **Backup silently failed:** old green job badge hides zero new restore points due to broken agent, scheduler, or permissions.
+10. **Recovery failure:** snapshot exists, yet KMS key is disabled, image fails to boot, DB schema mismatches, or app secrets are missing.
 
-Với mỗi rủi ro, xác định **điểm khôi phục**, **thời gian phục hồi**, owner, mức độ dữ liệu mất tối đa được phép và bằng chứng kiểm thử.
+For each threat, document **recovery point**, **recovery time**, owner, maximum tolerable loss, and test evidence.
 
-## 4. RPO, RTO, replication lag và backup freshness
+## 4. RPO, RTO, Replication Lag, and Backup Freshness
 
-- **RPO (Recovery Point Objective):** khoảng dữ liệu tối đa doanh nghiệp chấp nhận mất sau sự cố, ví dụ 15 phút.
-- **RTO (Recovery Time Objective):** thời gian tối đa để chức năng thiết yếu phục hồi, ví dụ 2 giờ.
-- **Backup interval:** khoảng giữa các điểm backup nguồn; nếu backup hàng ngày, khoảng cách dữ liệu có thể lớn dù copy nhanh.
-- **Copy delay / replication lag:** chênh thời gian giữa thay đổi/backup nguồn và việc dữ liệu tương ứng hiện diện, bền vững, khôi phục được ở đích.
-- **Recovery point freshness:** thời điểm cuối cùng **đã kiểm chứng có thể khôi phục** tại Region đích, không phải timestamp job vừa được xếp hàng.
-- **Achieved RPO:** độ trễ dữ liệu thực đo được khi thử phục hồi tại một thời điểm; không tự suy ra từ marketing SLA.
+- **RPO (Recovery Point Objective):** maximum data loss tolerated after an incident, e.g., 15 minutes.
+- **RTO (Recovery Time Objective):** maximum time for essential functions to recover, e.g., 2 hours.
+- **Backup interval:** gap between source backup runs; daily backups leave large data gaps regardless of fast copying.
+- **Copy delay / replication lag:** elapsed time between a source change/backup and that data becoming durable and restorable at the destination.
+- **Recovery point freshness:** timestamp of the newest **verified restorable** point in the target Region—not when a job was queued.
+- **Achieved RPO:** actual data age observed during a recovery test at a given moment—never inferred from marketing SLAs.
 
-Ví dụ lúc **12:00** Region nguồn hỏng; backup RDS nguồn gần nhất chứa dữ liệu đến **09:00**, và bản sao mới nhất **đã hoàn thành ở Region đích** là bản đến **06:00**. Cho dù transfer job `in_progress` từ 09:00, **RPO quan sát theo điểm backup hiện có ở đích** là khoảng **6 giờ**, không phải 3 giờ hay 0 phút.
+Example: at **12:00** the source Region fails; the latest source RDS backup covers data up to **09:00**, while the newest **completed copy in the target Region** is from **06:00**. Even though a transfer job for 09:00 shows `in_progress`, **observed RPO from usable target backups** is roughly **6 hours**, not 3 hours or 0 minutes.
 
 ~~~text
 06:00    09:00       11:00       12:00
  |--------|-----------|------------|
- Đích có  Backup      Copy đang    Sự cố
- backup   nguồn mới   chạy         Region
+ Target   Newest      Copy         Region
+ holds    source      running      outage
+ backup   backup
 
 Newest restorable remote point = 06:00
 Observed age at incident 12:00  = 6 hours
 ~~~
 
-Đối với log-based recovery/PITR, điểm phục hồi có thể muộn hơn bản full backup nếu **full backup cùng chuỗi incremental/log đủ liên tục ở Region đích** và engine/edition thực sự hỗ trợ. Không coi một file binlog đến nơi là có thể restore nếu thiếu base snapshot hoặc chuỗi log liên tục.
+For log-based recovery/PITR, the recovery point can advance past the full backup only if the **full backup plus a continuous incremental/log chain exist in the target Region** and the engine/edition supports it. A binlog file arriving alone cannot restore without its base snapshot and unbroken log sequence.
 
-### 4.1. RPO là yêu cầu nghiệp vụ, không phải thời gian định kỳ backup
+### 4.1. RPO Is a Business Requirement, Not Backup Interval
 
-| Loại dữ liệu | RPO minh họa | RTO minh họa | Cách đặt kỳ vọng |
+| Data Category | Illustrative RPO | Illustrative RTO | Setting Expectations |
 |---|---:|---:|---|
-| Database đơn hàng thanh toán | 5–15 phút | 1–2 giờ | Cần log continuity, DR replication và kế hoạch xử lý giao dịch chưa đồng bộ |
-| OSS hóa đơn/biên bản | 15–60 phút | 2–4 giờ | CRR/backup có versioning và verify object |
-| Java stateless API | 24 giờ cho image/config, nhưng artifact phải còn | 30–60 phút | Build artifact/ACR replicas/IaC, không dựa vào local disk |
-| Báo cáo có thể tạo lại | 24 giờ | 8–24 giờ | Có thể restore từ RDS/OSS, ưu tiên chi phí |
-| Audit/security logs | Theo quy định | Theo yêu cầu truy vấn | Retention, immutability và đối soát timestamps |
+| Orders & payments DB | 5–15 minutes | 1–2 hours | Needs log continuity, DR replication, and plan for unsynced transactions |
+| OSS invoices/receipts | 15–60 minutes | 2–4 hours | CRR/backups with versioning and object checks |
+| Java stateless API | 24 hours for image/config, artifacts must remain | 30–60 minutes | Build artifacts/ACR replicas/IaC; never rely on local disks |
+| Rebuildable reports | 24 hours | 8–24 hours | Reconstructable from RDS/OSS; optimize for cost |
+| Audit/security logs | Per regulations | Per query SLAs | Retention, immutability, and timestamp reconciliation |
 
-Đây là các ngưỡng **đề xuất minh họa**, không phải cam kết dịch vụ Alibaba Cloud. Mục tiêu phải do chủ dữ liệu và doanh nghiệp phê duyệt, có bằng chứng kiểm thử.
+These thresholds are **illustrative suggestions**, not Alibaba Cloud commitments. Targets must be approved by data owners and the business, backed by test evidence.
 
-## 5. Kiến trúc khôi phục khác Region cho hệ thống Java
+## 5. Cross-Region Recovery Architecture for a Java System
 
 ~~~mermaid
 flowchart LR
@@ -120,35 +121,35 @@ flowchart LR
     DNS["DNS / Traffic Manager failover"] -. "Reroute after verification" .-> J2
 ~~~
 
-Các nét đứt chỉ **sao chép dữ liệu bất đồng bộ**, không phải traffic của app đang chạy. Một DR Region chỉ có backup data **chưa phải hệ thống khôi phục được** nếu thiếu VPC, image, container registry, DNS, RAM roles, TLS certificates, KMS keys, secrets, event consumers hoặc đủ ECS/RDS capacity.
+Dashed lines represent **asynchronous data copying**, not live application traffic. A DR Region holding only backup data **is not a recoverable system** without VPCs, images, container registries, DNS, RAM roles, TLS certificates, KMS keys, secrets, event consumers, and sufficient ECS/RDS capacity.
 
-Với ứng dụng nhận đơn hàng có writes ở RDS và files trên OSS, phải kiểm tra **tính nhất quán giữa database và object storage**. Nếu RDS restore tới 11:00 nhưng OSS chỉ được đồng bộ tới 10:30, bản ghi DB có thể tham chiếu hóa đơn chưa xuất hiện. Thiết kế cần business reconciliation, retry/outbox và cutover point được thống nhất.
+For order apps writing to RDS and files to OSS, verify **database-to-object consistency**. If RDS restores to 11:00 while OSS only synced to 10:30, DB records may point to invoices absent from OSS. Designs require business reconciliation, retry/outbox, and an agreed cutover point.
 
-## 6. Chọn cơ chế theo loại dữ liệu và khả năng khôi phục
+## 6. Choosing Mechanisms by Data Type and Recoverability
 
-| Nguồn | Phương án off-region | Độ trễ điển hình | Điều cần test |
+| Source | Off-Region Option | Typical Latency | What to Test |
 |---|---|---|---|
-| RDS MySQL | Cross-region backup/log copy trong RDS console | Theo lịch backup nguồn + copy delay; log có chế độ riêng | Restore đúng engine/storage, full+logs, user/privileges, endpoint |
-| OSS bucket | Cross-Region Replication | Async, có thể phút đến giờ; RTC theo Region pair | Historical objects, deletes, versioning, replication progress, overwrite |
-| ECS disk | Cross-region snapshot copy | Theo snapshot size/limits | New snapshot ID, KMS, create disk/boot, filesystem consistency |
-| ECS/NAS/OSS files | Cloud Backup vault replication | Backup point creation + async replication | Target vault nhận điểm và restore được tại Region B |
-| Database live | DTS full + incremental sync | Theo RPS/throughput/lag | Data verification, lag cap, transactions, mapping & writes cutover |
-| ACK PVC/PV | Cloud disk snapshot/backup strategy theo CSI & sản phẩm hỗ trợ | Theo storage mechanism | Rebind PV, key, storage class/AZ và app-level consistency |
-| Spring Boot image/config | ACR image replication/cross-region artifact distribution, Git/IaC | Theo artifact pipeline | Digest present, registry access, secrets, deployment and probes |
-| Message Queue | Tính năng DR/replication riêng từng sản phẩm hoặc app journal | Không tự được bảo vệ bởi RDS/OSS | Offset, ack, message loss/duplication, producer/consumer switch |
+| RDS MySQL | Cross-region backup/log copy in RDS console | Source backup schedule + copy delay; logs have own mode | Restore matching engine/storage, full+logs, users/privileges, endpoints |
+| OSS bucket | Cross-Region Replication | Async, minutes to hours; RTC depends on Region pair | Historical objects, deletes, versioning, replication progress, overwrites |
+| ECS disk | Cross-region snapshot copy | Depends on snapshot size/limits | New snapshot ID, KMS, disk creation/boot, filesystem consistency |
+| ECS/NAS/OSS files | Cloud Backup vault replication | Backup point creation + async replication | Target vault receives points and restores cleanly in Region B |
+| Live database | DTS full + incremental sync | Depends on RPS/throughput/lag | Data verification, lag cap, transactions, schema mapping & write cutover |
+| ACK PVC/PV | Cloud disk snapshot/backup strategy per CSI & product support | Depends on storage mechanism | Rebind PV, keys, storage class/AZ, and app-level consistency |
+| Spring Boot image/config | ACR image replication/cross-region artifact distribution, Git/IaC | Depends on artifact pipeline | Digest present, registry access, secrets, deployment and probes |
+| Message Queue | Product-specific DR/replication or app journal | Not automatically protected by RDS/OSS | Offsets, acks, message loss/duplication, producer/consumer switchover |
 
-**Không dùng OSS CRR làm bằng chứng database đã có point-in-time backup.** **Không dùng DTS sync như immutable backup** khi deletion/SQL bug có thể được đồng bộ. **Không dùng snapshot ECS như backup nhất quán nhiều transaction** nếu app vẫn ghi liên tục mà chưa quiesce hoặc dùng cơ chế snapshot consistency được sản phẩm hỗ trợ.
+**Never cite OSS CRR as proof the database has point-in-time backups.** **Never treat DTS sync as an immutable backup** when deletions/SQL bugs replicate immediately. **Never treat ECS snapshots as transaction-consistent backups** while apps write continuously without quiescing or supported snapshot consistency.
 
-## 7. Băng thông và thời gian sao chép: mô hình cơ bản
+## 7. Bandwidth and Copy Time: Baseline Model
 
-Một đơn vị thường bị nhầm:
+Units frequently confused:
 
-- **MB/s**: megabyte mỗi giây; 1 MB/s = 8 Mbit/s khi cùng hệ đơn vị thập phân.
-- **Mbps hoặc Mbit/s**: megabit mỗi giây, đơn vị throughput mạng.
-- **GiB**: 2³⁰ bytes, khác với GB = 10⁹ bytes.
-- **TiB**: 2⁴⁰ bytes. Dung lượng displayed của disk/snapshot và bytes billed có thể khác nhau vì nén, incremental, metadata.
+- **MB/s**: megabytes per second; 1 MB/s = 8 Mbit/s under decimal units.
+- **Mbps or Mbit/s**: megabits per second, network throughput unit.
+- **GiB**: 2³⁰ bytes, distinct from GB = 10⁹ bytes.
+- **TiB**: 2⁴⁰ bytes. Displayed disk/snapshot capacity and billed bytes can differ due to compression, incrementals, and metadata.
 
-Với D là **số GiB phải truyền thực tế**, B là **Mbps khả dụng**, hiệu suất thực tế \(\eta\) (0–1):
+Let \(D\) be **actual GiB transferred**, \(B\) be **available Mbps**, and effective efficiency \(\eta\) (0–1):
 
 \[
 T_{\min}\,[\mathrm{seconds}] \approx
@@ -156,60 +157,60 @@ T_{\min}\,[\mathrm{seconds}] \approx
 {B\,[\mathrm{Mbps}]\times 10^6\times\eta}
 \]
 
-Đây là **cận dưới theo bandwidth**, không bao gồm thời gian tạo backup, snapshot scan, queue wait, retry, indexing, restore, kiểm thử hoặc lúc provider giới hạn tốc độ riêng. Nếu service-managed replication không dùng đường ECS Internet mà dùng hạ tầng nội bộ của sản phẩm, B là **throughput đã quan sát của cơ chế đó**, không mặc định là bandwidth của NIC ECS.
+This is a **bandwidth lower bound**, excluding backup creation time, snapshot scanning, queue wait, retries, indexing, restore, verification, or provider rate limits. When service-managed replication uses internal provider backbones rather than ECS public NICs, \(B\) represents the **observed throughput of that mechanism**, not the ECS NIC bandwidth.
 
-### 7.1. Ví dụ: 500 GiB qua đường 200 Mbit/s
+### 7.1. Example: 500 GiB Over a 200 Mbit/s Link
 
-Giả sử cần chuyển 500 GiB thực, link đạt 200 Mbps, hiệu suất 70% (140 Mbps):
+Suppose 500 GiB must transfer over a 200 Mbps link at 70% efficiency (140 Mbps effective):
 
 \[
 T\approx
 \frac{500\times 2^{30}\times 8}{200\times 10^6\times0.70}
-\approx30{,}678\ \mathrm{s}\approx8.52\ \mathrm{giờ}
+\approx30{,}678\ \mathrm{s}\approx8.52\ \mathrm{hours}
 \]
 
-Nếu bỏ qua overhead, vẫn khoảng **5,97 giờ** ở 200 Mbps. Do đó RTO 1 giờ **không thể** dựa vào việc chờ chuyển full backup 500 GiB sau khi Region lỗi, trừ khi đã đặt dữ liệu ở Region đích từ trước hoặc có kiến trúc khác. Bắt buộc **pre-position backups/replicas** và chuẩn bị compute ở đích.
+Even ignoring overhead, 200 Mbps still takes roughly **5.97 hours**. Thus a 1-hour RTO **cannot** rely on waiting to copy a 500 GiB full backup after a Region failure unless data is pre-positioned in the target Region or another architecture is used. You must **pre-position backups/replicas** and prepare compute at the target.
 
-### 7.2. Bảng tham khảo, không phải benchmark Alibaba Cloud
+### 7.2. Reference Table (Not an Alibaba Cloud Benchmark)
 
-| Dữ liệu cần truyền | Băng thông vật lý | Hiệu suất giả định | Thời gian tối thiểu theo công thức |
+| Data to Transfer | Physical Bandwidth | Assumed Efficiency | Minimum Formula Time |
 |---|---:|---:|---:|
-| 50 GiB | 100 Mbps | 70% | ≈ 1,70 giờ |
-| 100 GiB | 100 Mbps | 70% | ≈ 3,41 giờ |
-| 500 GiB | 200 Mbps | 70% | ≈ 8,52 giờ |
-| 500 GiB | 500 Mbps | 70% | ≈ 3,41 giờ |
-| 1 TiB | 1 Gbps | 70% | ≈ 3,49 giờ |
+| 50 GiB | 100 Mbps | 70% | ≈ 1.70 hours |
+| 100 GiB | 100 Mbps | 70% | ≈ 3.41 hours |
+| 500 GiB | 200 Mbps | 70% | ≈ 8.52 hours |
+| 500 GiB | 500 Mbps | 70% | ≈ 3.41 hours |
+| 1 TiB | 1 Gbps | 70% | ≈ 3.49 hours |
 
-Các giá trị là **tính lý thuyết** từ giả định eta = 0,70, làm tròn, không bao gồm API throttling hoặc startup latency. Đừng biến 70% thành một đặc tính được Alibaba Cloud cam kết.
+Values are **theoretical calculations** assuming \(\eta = 0.70\), rounded, excluding API throttling or startup latency. Never treat 70% as a guaranteed Alibaba Cloud figure.
 
-## 8. Thông lượng nguồn thay đổi liên tục: bản copy có theo kịp không?
+## 8. Continuously Changing Sources: Can the Copy Keep Up?
 
-Sao chép lần đầu có thể kéo dài vài giờ; sau đó hệ thống vẫn sinh thêm dữ liệu. Xét:
+Initial seeding may take hours; meanwhile the system continues generating new data. Consider:
 
-- `r_change` = tốc độ dữ liệu nguồn cần replicate (GiB/giờ).
-- `r_copy` = tốc độ truyền và ghi bền vững ở đích (GiB/giờ).
-- `backlog` = dữ liệu chưa sao chép.
+- `r_change` = rate of source data needing replication (GiB/hour).
+- `r_copy` = sustainable transfer and target write rate (GiB/hour).
+- `backlog` = unreplicated data.
 
-Khi `r_change > r_copy` trong một khoảng đủ dài, backlog **tăng**. Khi `r_copy > r_change`, backlog **có thể giảm** nếu không có bottleneck khác.
+When `r_change > r_copy` for sustained periods, backlog **grows**. When `r_copy > r_change`, backlog **can drain** assuming no other bottlenecks.
 
 \[
 \Delta\mathrm{backlog}\approx
 (r_{\rm change}-r_{\rm copy})\,\Delta t
 \]
 
-Ví dụ nguồn tăng **50 GiB/giờ** trong peak và tốc độ replicate ổn định chỉ **29 GiB/giờ**: backlog tăng khoảng **21 GiB mỗi giờ peak**. Với 4 giờ peak, có thêm khoảng 84 GiB cần catch-up. Nếu lưu lượng thấp giờ đêm, có thể tranh thủ bandwidth để rút backlog, nhưng phải đo xem tổng dữ liệu mới/ngày có vượt tổng năng lực copy/ngày không.
+For instance, if the source grows at **50 GiB/hour** during peak while steady replication achieves only **29 GiB/hour**, backlog grows by roughly **21 GiB per peak hour**. Over a 4-hour peak, ~84 GiB accumulates for catch-up. Off-peak overnight windows may absorb the backlog, provided total daily new data does not exceed daily copy capacity.
 
-### 8.1. “Backup mỗi ngày” chưa chắc truyền 100% dữ liệu mỗi ngày
+### 8.1. "Daily Backup" Does Not Mean Transferring 100% Daily
 
-- Snapshot có thể là incremental, bản copy đầu là full và bản sau là incremental theo điều kiện sản phẩm.
-- RDS backup sets có cơ chế physical/log và storage behavior riêng.
-- OSS CRR gửi các object changes, nhưng overwrite một object lớn có thể khiến phải chuyển một lượng dữ liệu đáng kể.
-- Compression có thể tiết kiệm network với text, ít tác dụng với ảnh/video/JPEG/PDF đã nén hoặc encrypted ciphertext.
-- Một triệu objects nhỏ có thể chậm bởi **API/QPS/listing/metadata overhead**, dù tổng GB nhỏ.
+- Snapshots can be incremental: initial copy is full and subsequent copies incremental per product conditions.
+- RDS backup sets follow product-specific physical/log and storage mechanics.
+- OSS CRR ships changed objects, though overwriting large objects repeatedly transfers significant volume.
+- Compression saves network bytes on text, yet yields little benefit on already-compressed images/video/JPEG/PDF or encrypted ciphertext.
+- A hundred million tiny objects can stall on **API/QPS/listing/metadata overhead** despite modest total GBs.
 
-Muốn ước lượng phải đo **bytes actually transferred per window**, không chỉ dung lượng bucket hoặc logical DB size.
+To size accurately, measure **bytes actually transferred per window**, not just bucket capacity or logical DB size.
 
-## 9. Băng thông hiệu dụng bị giới hạn ở đâu?
+## 9. Where Is Effective Bandwidth Bottlenecked?
 
 ~~~mermaid
 flowchart LR
@@ -221,7 +222,7 @@ flowchart LR
     WRITE --> READY["Durable, usable recovery point"]
 ~~~
 
-Có thể mô hình hóa:
+Modeled as:
 
 \[
 R_{\mathrm{effective}}
@@ -230,229 +231,229 @@ R_{\mathrm{throttle}},R_{\mathrm{network}},R_{\mathrm{API}},
 R_{\mathrm{write}})
 \]
 
-Một vài giới hạn điển hình:
+Typical bottlenecks:
 
-| Nút thắt | Biểu hiện | Bằng chứng cần xem |
+| Bottleneck | Symptom | Evidence to Inspect |
 |---|---|---|
-| Source I/O | DB CPU/IOPS/slow queries tăng khi backup | RDS/ECS CloudMonitor, backup job read rate |
-| CPU/nén/mã hóa | CPU agent gần 100%, transfer Mbps thấp | ECS node metrics, agent diagnostics |
-| Network/RTT | Throughput thấp dù NIC chưa đầy | Round-trip, retransmit, congestion, route |
-| Provider/service bandwidth | Replication progress chậm, quota riêng | OSS CRR progress/RTC, support limitations |
-| API QPS/objects nhỏ | Số object/giây thấp, 429/throttling | API metrics, request counts, SDK retry logs |
-| Destination write | Đích CPU/storage/write capacity bão hòa | RDS target metrics, disk throughput |
-| Concurrency chưa hợp lý | Quá ít workers hoặc quá nhiều 503/retry | In-flight jobs, error rate, queue |
-| Data encryption/KMS | Permission denied/rotate key giữa quá trình | KMS key status, RAM audit và job logs |
+| Source I/O | DB CPU/IOPS/slow queries spike during backup | RDS/ECS CloudMonitor, backup job read rate |
+| CPU/compression/encryption | Agent CPU near 100% while transfer Mbps stays low | ECS node metrics, agent diagnostics |
+| Network/RTT | Low throughput even though NIC is unsaturated | Round-trip latency, retransmits, congestion, routing |
+| Provider/service bandwidth | Slow replication progress, service-level quotas | OSS CRR progress/RTC, support limits |
+| API QPS/small objects | Low objects/sec, 429/throttling errors | API metrics, request counts, SDK retry logs |
+| Destination write | Target CPU/storage/write capacity saturated | RDS target metrics, disk throughput |
+| Poor concurrency tuning | Too few workers or excessive 503/retries | In-flight jobs, error rates, queues |
+| Encryption/KMS | Permission denied or key rotated mid-transfer | KMS key status, RAM audits, job logs |
 
-**Không thể sửa mọi vấn đề bằng cách tăng ECS public bandwidth.** OSS CRR, RDS cross-region backup và Cloud Backup vault replication là dịch vụ quản lý có đường truyền, quota và lịch nội bộ riêng. Cần xem metric/chỉ dẫn của **từng sản phẩm**; với OSS CRR chậm do quota bandwidth, tài liệu khuyến nghị gửi ticket tăng bandwidth khi phù hợp.
+**Not every bottleneck is solved by increasing ECS public bandwidth.** OSS CRR, RDS cross-region backups, and Cloud Backup vault replication are managed services with internal pipes, quotas, and schedules. Inspect **product-specific metrics/guidance**; if OSS CRR lags due to bandwidth quota, docs recommend opening a quota-increase ticket where appropriate.
 
-## 10. RDS MySQL: cross-region backup thực sự sao chép gì?
+## 10. RDS MySQL: What Does Cross-Region Backup Actually Copy?
 
-Trong **ApsaraDB RDS for MySQL**, cross-region backup là tính năng **phải bật riêng**, không mặc định theo local backup:
+In **ApsaraDB RDS for MySQL**, cross-region backup is an **explicitly enabled feature**, not automatically included with local backups:
 
-1. RDS tạo local backup theo backup policy hiện tại.
-2. Sau khi local backup hoàn tất, hệ thống **copy backup set sang Region đích**.
-3. Tùy loại instance, có thể bật **cross-region log backup** để bổ sung khả năng phục hồi ở thời điểm mới hơn.
-4. Tại Region đích, chọn bộ backup tương thích và thực hiện **restore** theo điều kiện engine/storage.
+1. RDS creates a local backup per its active backup policy.
+2. Once the local backup completes, the system **copies the backup set to the target Region**.
+3. Depending on instance type, you can enable **cross-region log backup** for finer point-in-time recovery.
+4. In the target Region, select a compatible backup set and run **restore** per engine/storage rules.
 
-**Không có một lịch backup cross-region độc lập** trong chế độ này: nếu local backup chạy mỗi 24 giờ, việc bật cross-region không biến nó thành backup mỗi 10 phút. Với RDS MySQL **cloud disk**, theo tài liệu tháng 9/2026, hệ thống chỉ sao chép log backup **được tạo sau thời điểm bật tính năng**; phải kiểm tra chuỗi log trước khi cam kết PITR.
+**There is no separate cross-region backup schedule** in this mode: if local backups run every 24 hours, enabling cross-region does not turn them into 10-minute backups. For RDS MySQL **cloud disks**, September 2026 docs note the system copies only log backups **generated after the feature was enabled**; verify log continuity before promising PITR.
 
-### 10.1. Khác biệt quan trọng theo storage type
+### 10.1. Critical Differences by Storage Type
 
-| Mục | RDS MySQL cloud disk | RDS MySQL Premium Local SSD |
+| Item | RDS MySQL Cloud Disk | RDS MySQL Premium Local SSD |
 |---|---|---|
-| Engine/edition hỗ trợ | MySQL 5.7/8.0/8.4 trong các edition được liệt kê, không phải mọi serverless | Các phiên bản/edition cụ thể theo docs |
-| Đích restore | **Chỉ tạo instance mới ở Region đích** trong chế độ được mô tả | Có thể có các tùy chọn restore nguồn/đích tùy cấu hình |
-| Lưu backup khi instance nguồn bị release | **Backup off-region hiện có không được giữ** theo tài liệu hiện hành | Giữ tới hết retention, có phí |
-| Cross-region log backup | Tính năng riêng, có điều kiện thời điểm bật | Có điều kiện chuỗi log liên tục |
-| Đường truyền | Managed transfer; region pairs được giới hạn | Managed transfer và billing riêng |
-| TDE | Kiểm tra hạn chế phục hồi qua Region theo storage/engine | Với một số trường hợp TDE, restore chỉ về Region nguồn |
+| Supported engines/editions | Listed MySQL 5.7/8.0/8.4 editions; not all serverless | Specific versions/editions per docs |
+| Restore destination | **Creates a new instance in the target Region only** in described mode | May offer source/target options depending on config |
+| Backup retention if source released | **Existing off-region backups are not retained** per current docs | Retained until expiry, billed accordingly |
+| Cross-region log backup | Separate toggle, subject to enablement timestamp | Requires unbroken log chain |
+| Transfer path | Managed transfer; limited Region pairs | Managed transfer and separate billing |
+| TDE | Check cross-Region restore limits per storage/engine | For some TDE setups, restore limited to source Region |
 
-Một khác biệt cực kỳ nguy hiểm: **với RDS cloud disk, đừng giải phóng instance nguồn rồi mới định dựa vào bản cross-region backup của nó**. Tài liệu hiện hành nêu bản cross-region backup không được giữ sau release của instance loại này. Trước bước xóa, cần **khôi phục hoặc tạo bản backup độc lập được hỗ trợ và kiểm chứng** theo runbook.
+One extremely dangerous difference: **with RDS cloud disks, never release the source instance expecting to rely on its cross-region backups afterward**. Current documentation states cross-region backups are not preserved after releasing this instance type. Before deletion, **restore or create an approved, verified independent backup** per runbook.
 
-### 10.2. Quy trình bật an toàn
+### 10.2. Safe Enablement Procedure
 
-1. Xác nhận Region A/Region B được hỗ trợ cho loại RDS/engine/storage thực.
-2. Ghi database size, backup frequency, size backup sets, change rate, target RPO/RTO.
-3. Trong **RDS console → Backup and Restoration → Backup Strategy**, tìm **Cross-region Backup Settings**.
-4. Chọn bật, chọn Region đích, retention, cân nhắc bật **Cross-region Log Backup** khi phù hợp.
-5. Kiểm tra service-linked role/quyền, dữ liệu xuyên biên giới và billing acknowledgement.
-6. Chờ **một backup set mới thực sự hiện trong danh sách Cross-region Backups**; ghi backup ID, start/end time, destination Region và restore-point range.
-7. Diễn tập restore sang **RDS instance sandbox mới ở Region B**, không overwrite instance production.
-8. Kết nối Java test bằng JDBC, so row counts/checksum/records và đo thời gian.
-9. Xác minh theo dõi backup failure và age của newest restorable remote backup set.
+1. Confirm Region A/Region B pairing is supported for your exact RDS/engine/storage type.
+2. Record database size, backup frequency, backup set sizes, change rate, and target RPO/RTO.
+3. In **RDS console → Backup and Restoration → Backup Strategy**, open **Cross-region Backup Settings**.
+4. Enable it, pick target Region and retention, and consider enabling **Cross-region Log Backup** where appropriate.
+5. Verify service-linked roles/permissions, cross-border data rules, and billing acknowledgement.
+6. Wait until **a new backup set actually appears under Cross-region Backups**; log backup ID, start/end times, target Region, and restore-point range.
+7. Rehearse restoring to a **new sandbox RDS instance in Region B** without touching production.
+8. Connect a test Java app via JDBC, compare row counts/checksums/records, and measure duration.
+9. Verify alerting on backup failures and age of the newest restorable remote backup set.
 
-Đừng lấy trạng thái nút **Enabled** làm bằng chứng đã có recovery point ở đích.
+Never treat an **Enabled** toggle as proof that recovery points exist at the destination.
 
-### 10.3. Không suy đoán copy size từ dung lượng DB
+### 10.3. Do Not Guess Copy Size from Logical DB Size
 
-Bộ backup có thể được nén, lưu dạng incremental/log, và tính phí khác theo loại. Đường truyền managed replication không nhất thiết đi qua ECS chạy Java; **không áp `tc`/NIC bandwidth limit lên Java ECS** rồi kỳ vọng điều tiết được RDS managed copy. Nếu cần kiểm soát source load của hoạt động migration, cân nhắc cơ chế DTS throttle hoặc chọn backup schedule/instance size phù hợp, theo chức năng được hỗ trợ.
+Backup sets may be compressed, incremental/log-based, and billed differently by type. Managed replication traffic does not necessarily traverse the ECS running Java; **do not apply `tc`/NIC rate limits on Java ECS** expecting to throttle RDS managed copies. If you need to cap source load during migrations, use DTS throttling or tune backup schedules/instance sizes as supported.
 
-## 11. OSS Cross-Region Replication (CRR) và Replication Time Control
+## 11. OSS Cross-Region Replication (CRR) and Replication Time Control
 
-OSS CRR tự động sao chép **objects** từ bucket A sang bucket B ở Region khác, có thể **cùng hoặc khác Alibaba Cloud account**. Đây là cơ chế **asynchronous eventual consistency**, không phải immutable archive hay point-in-time backup mặc định.
+OSS CRR automatically copies **objects** from bucket A to bucket B in another Region, within the **same or different Alibaba Cloud accounts**. It is an **asynchronous eventual consistency** mechanism—not an immutable archive or default point-in-time backup.
 
-### 11.1. Các lựa chọn quan trọng khi tạo rule
+### 11.1. Key Options When Creating a Rule
 
-- Source bucket và destination bucket, Region pair và quyền cross-account nếu có.
-- **Replicate historical data**: có sao chép objects tồn tại trước khi tạo CRR rule không?
-- **Replicate delete operations/delete markers** hay chỉ creates/updates: quyết định xóa nhầm có lan sang đích hay không.
-- Versioning enabled/disabled phải phù hợp giữa nguồn/đích; không tự thay versioning state của buckets khi đã có active CRR rule.
-- Encryption: SSE-OSS/SSE-KMS ở nguồn/đích, quyền KMS key và key Region đích khi cần.
-- Prefix filter, object type/storage class, exclude rules và supported Region pair.
-- Cross-border transfer acceleration nếu cặp Region thuộc hai phía trong/ngoài Trung Quốc đại lục theo docs.
-- Replication Time Control (RTC) theo Region pair và điều kiện phí, khi cần mục tiêu độ trễ.
+- Source bucket and destination bucket, Region pair, and cross-account permissions if applicable.
+- **Replicate historical data**: whether to copy objects existing before the CRR rule was created.
+- **Replicate delete operations/delete markers** vs. creates/updates only: determines whether accidental deletions propagate to the target.
+- Versioning enabled/disabled must align between source and destination; never toggle bucket versioning casually while a CRR rule is active.
+- Encryption: SSE-OSS/SSE-KMS on source/target, KMS key permissions, and target-Region key setup when required.
+- Prefix filters, object types/storage classes, exclusion rules, and supported Region pairs.
+- Cross-border transfer acceleration if the Region pair spans Mainland China and outside per docs.
+- Replication Time Control (RTC) per eligible Region pairs and billing rules when strict latency targets apply.
 
-### 11.2. Xóa nhầm và ransomware có thể lan sang DR bucket
+### 11.2. Accidental Deletions and Ransomware Can Propagate to the DR Bucket
 
-Giả sử app hoặc attacker xóa `invoice/2026/11.pdf` ở nguồn. Nếu CRR rule sao chép deletes/delete markers theo lựa chọn hiện tại, bản sao đích có thể cũng không còn thấy object ở current version. Khi DR mục tiêu là chống xóa nhầm, nên:
+Suppose an app or attacker deletes `invoice/2026/11.pdf` at the source. If the CRR rule replicates deletes/delete markers, the destination copy may likewise disappear from current GETs. When DR aims to resist accidental deletion:
 
-1. Bật **versioning** khi được hỗ trợ, hiểu semantics của delete markers và permanent version deletion.
-2. Chọn **không replicate destructive delete** cho phương án bảo vệ dữ liệu nếu policy và sản phẩm hỗ trợ.
-3. Dùng **Object Lock/WORM** hoặc backup vault immutable theo yêu cầu tuân thủ và điều kiện bucket.
-4. Tách quyền IAM/RAM nguồn và đích, tránh một compromised principal có thể xóa cả hai.
-5. Có restore drill theo **version ID và logical timestamp**, không chỉ thử tải current object.
+1. Enable **versioning** where supported, understanding delete markers vs. permanent version deletion.
+2. Configure **do not replicate destructive deletes** for data-protection flows if policy and service support it.
+3. Use **Object Lock/WORM** or immutable backup vaults per compliance and bucket eligibility.
+4. Separate source and target IAM/RAM permissions so one compromised principal cannot wipe both buckets.
+5. Run restore drills using **version IDs and logical timestamps**, not only fetching current objects.
 
-Dù có CRR, vẫn cần backup độc lập cho mục tiêu ransomware/logic corruption.
+Even with CRR, independent backups remain necessary against ransomware and logical corruption.
 
-### 11.3. RTC không phải cam kết mọi object xong trong 10 phút
+### 11.3. RTC Does Not Guarantee Every Object Within 10 Minutes
 
-Theo tài liệu OSS RTC cập nhật tháng 10/2026, sau khi RTC **có hiệu lực** và trong các giới hạn QPS/bandwidth, tính năng nhằm bảo đảm **99,99% newly written objects trong vòng 10 phút**. Điều này:
+Per OSS RTC documentation updated October 2026, once RTC **takes effect** and within QPS/bandwidth limits, it aims to replicate **99.99% of newly written objects within 10 minutes**. This:
 
-- **Không áp cho mọi Region pair**.
-- **Không đồng nghĩa 100% objects đúng 10 phút**.
-- **Không áp tức thì** khi còn đang historical replication: RTC bắt đầu có hiệu lực theo điều kiện sau khi historical data copy hoàn tất.
-- Không chứng minh application restore được nếu database RDS và OSS chưa có consistent recovery point.
-- Có thể làm tăng chi phí replication/traffic theo mức sử dụng.
+- **Does not apply to every Region pair.**
+- **Does not mean 100% of objects finish in 10 minutes.**
+- **Does not take effect immediately** during historical replication: RTC activates per rules after historical data copying finishes.
+- Does not prove application recoverability if RDS and OSS lack a consistent recovery point.
+- May increase replication/traffic charges based on usage.
 
-Với CRR thông thường không bật RTC, thời gian sao chép có thể **từ vài phút tới vài giờ**, tùy dữ liệu, số objects và service bandwidth. Kiểm chứng bằng **lag/progress metrics**, không dựa vào nhãn “near real-time”.
+With standard CRR (without RTC), replication times can range from **minutes to hours** depending on volume, object count, and service bandwidth. Verify via **lag/progress metrics**, never marketing labels like "near real-time."
 
-### 11.4. Historical replication bị kẹt 0%?
+### 11.4. Historical Replication Stuck at 0%?
 
-Tài liệu OSS giải thích progress hiển thị có thể **không cập nhật real time** cho tới khi việc scan historical objects hoàn tất, đặc biệt bucket có hàng trăm triệu objects. Nhưng cũng có trường hợp permission nguồn sai làm data không replicate. Cách điều tra:
+OSS docs explain progress displays may **not update in real time** until historical object scanning completes, especially for buckets holding hundreds of millions of objects. Still, bad source permissions can genuinely block replication. How to investigate:
 
-- Xem source/destination capacity và object counts thay đổi.
-- Kiểm tra CRR rule đang active, destination bucket quyền phù hợp.
-- Xem sync progress của **historical và incremental** riêng.
-- Kiểm tra KMS/SSE permission, storage class/object limitations.
-- Theo dõi lỗi permission và service bandwidth; gửi ticket khi đúng bottleneck.
-- Không xóa rồi tạo lại rule trên production để “reset progress”; nhiều loại CRR rule có giới hạn chỉnh sửa/xóa sau khi tạo.
+- Monitor changes in source/destination storage capacity and object counts.
+- Verify the CRR rule is active and destination bucket permissions are valid.
+- Inspect **historical vs. incremental** sync progress separately.
+- Check KMS/SSE permissions and storage class/object restrictions.
+- Monitor permission errors and service bandwidth; file a support ticket for true service bottlenecks.
+- Never delete and recreate rules in production to "reset progress"; many CRR rules have edit/delete constraints after creation.
 
-## 12. Cloud Backup: replication target vault ở Region khác
+## 12. Cloud Backup: Replication Target Vault in Another Region
 
-**Cloud Backup** tổ chức dữ liệu trong **backup vault**; khi hỗ trợ, có thể bật **Cross-region backup/vault replication** để sao chép các recovery points sang **replication target vault** ở Region B cùng account.
+**Cloud Backup** organizes data inside **backup vaults**; where supported, **Cross-region backup/vault replication** copies recovery points to a **replication target vault** in Region B within the same account.
 
-### 12.1. Cơ chế chính
+### 12.1. Core Mechanism
 
-1. Tạo backup plan cho ECS files, OSS, NAS hoặc nguồn được hỗ trợ tại Region A.
-2. Backup points được ghi vào **source standard-tier vault**.
-3. Cấu hình cross-region replication tới **replication target vault** ở Region B.
-4. Cơ chế **async** sao chép dữ liệu hiện có trong standard tier và các backup points mới theo điều kiện.
-5. Khi Region A không dùng được, chạy **restore job** từ replication target vault tới ECS/OSS/NAS hoặc đích tương ứng trong Region B.
+1. Create a backup plan for ECS files, OSS, NAS, or supported sources in Region A.
+2. Backup points land in the **source Standard-tier vault**.
+3. Configure cross-region replication to a **replication target vault** in Region B.
+4. **Async** replication copies existing Standard-tier data and eligible new backup points.
+5. When Region A becomes unavailable, run a **restore job** from the replication target vault to ECS/OSS/NAS or matching targets in Region B.
 
-Replication target vault **read-only khi đang replicate**, dùng cho restore và không dùng làm nơi tạo backup plan mới. Một số vault type như archive/DB/container hoặc trial backup vault **không hỗ trợ kiểu replication này**. Với **ECS whole-instance backup**, cấu hình cross-region được đặt trong **backup policy**, không phải mọi nơi trong console đều có wizard tương tự.
+A replication target vault is **read-only while replicating**—used for restores, never for hosting new backup plans. Certain vault types like archive, DB, container, or trial backup vaults **do not support this replication mode**. For **ECS whole-instance backup**, cross-region settings live inside the **backup policy**, so console wizards differ by source type.
 
-### 12.2. Các giới hạn ảnh hưởng DR nghiêm trọng
+### 12.2. Limits That Seriously Impact DR
 
-- Cross-region vault replication chỉ hỗ trợ **các nguồn/vault types** được công bố và Region pairs cho phép.
-- Trong tài liệu hiện hành: một source vault chỉ liên kết **một replication target vault**; một target vault có ràng buộc về reuse relationship.
-- Backup data chuyển sang **archive tier** của source vault **không được replicate**; khi source standard backup chuyển sang archive, bản tương ứng ở target có thể bị xóa theo lifecycle.
-- Khi replication relationship đang hoạt động, lifecycle của target theo source, không tự đặt retention độc lập tùy ý.
-- Dừng replication không xóa target vault và backup points đã tới; nhưng **không thể resume chính relationship cũ** theo quy định hiện hành, phải lập kế hoạch trước.
-- Khi phục hồi ECS files, cần **ECS instance mới tại Region B**, target vault cùng Region; khi phục hồi OSS cần bucket tại Region B.
-- Backup Lock/immutability của target có điều kiện theo vault lifecycle và trạng thái replication; kiểm tra docs trước khi kỳ vọng bất biến khi sync đang diễn ra.
+- Cross-region vault replication supports only **published source/vault types** and allowed Region pairs.
+- Per current docs: one source vault links to **one replication target vault**, and target vaults have reuse constraints.
+- Backup data transitioned to the source vault's **archive tier is not replicated**; when a Standard source point moves to archive, its target copy may be removed per lifecycle rules.
+- While replication is active, target lifecycle mirrors the source rather than allowing arbitrary independent retention.
+- Stopping replication keeps the target vault and already-copied points intact, yet **cannot resume the same replication relationship** per current rules—plan ahead.
+- Restoring ECS files requires a **new ECS instance in Region B** in the same region as the target vault; restoring OSS requires a bucket in Region B.
+- Target Backup Lock/immutability depends on vault lifecycle and replication state; check docs before assuming locks while sync runs.
 
-Điểm mấu chốt: **tồn tại vault ở Region B không chứng minh mọi recovery points còn đó**. Phải kiểm tra **restore point list, lifecycle và khả năng restore thực tế**.
+Bottom line: **having a vault in Region B does not prove all recovery points exist there**. Inspect the **restore point list, lifecycle, and actual restore capability**.
 
-### 12.3. Khi nào chọn Cloud Backup thay vì OSS CRR?
+### 12.3. When to Choose Cloud Backup Over OSS CRR?
 
-Nếu mục tiêu là **khôi phục phiên bản dữ liệu đã được backup, giữ trong retention** thì Cloud Backup phù hợp theo loại nguồn, nhưng phải kiểm tra target lifecycle. Nếu mục tiêu là **đồng bộ object mới sang bucket phục vụ workload ở Region khác** thì OSS CRR có lợi, song cần đề phòng replicate lỗi/xóa. Hai cơ chế có thể bổ sung cho nhau, nhưng phát sinh thêm lưu trữ và phí transfer.
+If the goal is **recovering backed-up data versions held within retention**, Cloud Backup fits supported sources, provided target lifecycle is checked. If the goal is **syncing live objects to serve workloads in another Region**, OSS CRR excels, though you must guard against replicating bugs/deletes. Both mechanisms can complement each other at the cost of extra storage and transfer.
 
-## 13. ECS snapshot copy: khôi phục disk ở Region B
+## 13. ECS Snapshot Copy: Recovering Disks in Region B
 
-Đối với ECS system/data disks, có thể tạo snapshots và **copy snapshot sang Region B** để dự phòng. Quy trình khái quát:
+For ECS system/data disks, you can create snapshots and **copy snapshots to Region B** for standby recovery. High-level flow:
 
-1. Tạo **snapshot nguồn** ở trạng thái hoàn tất; nếu nhiều disks cùng một ứng dụng, dùng snapshot consistency/quiesce strategy khi cần.
-2. Trong **ECS → Snapshots**, chọn snapshot và **Copy Snapshot** tới Region B được hỗ trợ.
-3. Với encrypted disk/snapshot, chọn **Copy and Encrypt** và **KMS key tại đích** theo yêu cầu sản phẩm.
-4. Theo dõi copy progress ở Region B tới trạng thái **Available**.
-5. Chuyển snapshot đích thành disk/image theo use case phù hợp, attach vào ECS phục hồi và test filesystem/application.
-6. Thiết lập retention **riêng tại Region B**, cleanup schedule và audit.
+1. Create a completed **source snapshot**; across multi-disk apps, use snapshot consistency/quiesce strategies where needed.
+2. In **ECS → Snapshots**, select the snapshot and **Copy Snapshot** to a supported Region B.
+3. For encrypted disks/snapshots, select **Copy and Encrypt** with a **destination KMS key** per product rules.
+4. Monitor copy progress in Region B until status reaches **Available**.
+5. Convert the target snapshot into a disk/image per use case, attach to a recovery ECS, and test filesystems/apps.
+6. Set **dedicated retention in Region B**, cleanup schedules, and audits.
 
-### 13.1. Những gì không được kế thừa tự động
+### 13.1. What Is Not Inherited Automatically
 
-Tài liệu ECS cập nhật 23/10/2026:
+ECS documentation updated 2026-10-23:
 
-- **Retention period và tags của snapshot nguồn không được copy**; snapshot sao chép qua console **mặc định được giữ vĩnh viễn** nếu không đặt chính sách khác, gây rủi ro chi phí.
-- Snapshot ở đích có **snapshot ID khác**. Không thể dùng chính nó rollback disk nguồn như thể cùng snapshot.
-- Copied snapshots **không hỗ trợ instant access**.
-- **Source archived snapshot không thể copy** theo chức năng này.
-- First copy/copy khi đổi KMS key có thể mang tính **full** thay vì incremental; cần dự phòng bandwidth/cost lớn hơn.
-- Disk snapshot không tự chứa mọi cấu hình VPC, ECS instance profile, EIP, Security Group, DNS hoặc RAM role.
+- **Source snapshot retention periods and tags are not copied**; snapshots copied via console **default to permanent retention** unless configured otherwise, creating cost risk.
+- The destination snapshot receives a **new snapshot ID**. It cannot directly roll back the source disk as if it were the original snapshot.
+- Copied snapshots **do not support instant access**.
+- **Archived source snapshots cannot be copied** via this feature.
+- First copy—or copying while changing KMS keys—can run as a **full copy** rather than incremental; budget extra bandwidth and cost.
+- Disk snapshots do not preserve VPCs, ECS instance profiles, EIPs, Security Groups, DNS, or RAM roles.
 
-### 13.2. Snapshot consistent chưa chắc database consistent
+### 13.2. Consistent Snapshots Are Not Necessarily Database-Consistent
 
-Một snapshot crash-consistent có thể chứa dữ liệu disk tại thời điểm chụp nhưng không bảo đảm transaction đã flush, filesystem mount state và database logs đồng nhất giữa các disks. Khi restore:
+A crash-consistent snapshot captures disk state at snapshot time without ensuring flushed transactions, filesystem mount state, and DB logs align across disks. On restore:
 
-- DB engine có thể phải replay WAL/binlog và kiểm tra crash recovery.
-- Nếu data + logs phân tán trên nhiều disks, cần snapshot set nhất quán theo chức năng hỗ trợ.
-- Với RDS managed, **ưu tiên cơ chế backup/restore của RDS**, không dùng giả định copy ECS disk thay cho RDS backup.
-- Java app chứa file upload local nên ưu tiên di chuyển dữ liệu tới OSS/NAS và dùng backup riêng; ECS rebuild từ image/IaC cho nhanh.
+- The DB engine may need to replay WAL/binlogs and run crash recovery.
+- If data and logs span multiple disks, use a supported consistent snapshot set.
+- For managed RDS, **always prefer RDS backup/restore mechanisms** instead of assuming ECS disk copies replace RDS backups.
+- Java apps holding local uploads should move uploads to OSS/NAS with dedicated backups, letting ECS rebuild quickly from images/IaC.
 
-## 14. DTS full + incremental synchronization: phù hợp DR nào?
+## 14. DTS Full + Incremental Sync: Which DR Does It Fit?
 
-**Alibaba Cloud Data Transmission Service (DTS)** có thể thực hiện full migration/synchronization và sau đó incremental synchronization giữa database nguồn và đích theo engine/topology hỗ trợ. Đây có thể là thành phần **warm standby** giúp giảm RPO, nhưng không phải backup khôi phục tại thời điểm độc lập.
+**Alibaba Cloud Data Transmission Service (DTS)** performs initial full migration/synchronization followed by continuous incremental sync between supported source and target DB topologies. It can serve as a **warm standby** component lowering RPO, yet is not an independent point-in-time backup.
 
-Các yếu tố cần xem:
+Factors to evaluate:
 
-- Source RDS read workload và target write capacity.
-- DTS instance specification/records per second (RPS) ceiling.
-- Initial full sync, incremental updates, long transactions, large tables và DDL compatibility.
-- Lỗi schema mapping, permissions, binlog/WAL requirements.
-- Source/target Region networking/latency.
-- Data verification/row counts/checksums, conflict handling và failover sequencing.
-- Có/không **reverse synchronization** cho failback, tránh dual-write conflicts.
+- Source RDS read load and target write capacity.
+- DTS instance spec and records-per-second (RPS) ceiling.
+- Initial full sync, incremental updates, long transactions, large tables, and DDL compatibility.
+- Schema mapping errors, privileges, and binlog/WAL prerequisites.
+- Inter-Region networking and latency.
+- Data verification, row counts/checksums, conflict handling, and failover sequencing.
+- Whether **reverse synchronization** exists for failback to avoid dual-write conflicts.
 
-### 14.1. Throttling của DTS
+### 14.1. DTS Throttling
 
-Tài liệu DTS 2026 cho phép đặt giới hạn theo từng phase:
+2026 DTS docs allow rate limits per phase:
 
-| Phase | Các giới hạn có thể cấu hình | Ý nghĩa |
+| Phase | Configurable Limits | Effect |
 |---|---|---|
-| Full synchronization/migration | Source QPS, full migration RPS, migration speed MB/s | Giảm load DB production/target |
-| Incremental synchronization | Incremental RPS và sync speed MB/s | Bảo vệ destination, nhưng có thể tăng lag |
-| Runtime adjustment | Thay đổi giới hạn với một số jobs theo điều kiện docs | Cần theo dõi side effect và subtask behavior |
+| Full synchronization/migration | Source QPS, full migration RPS, migration speed MB/s | Protects production/target DB load |
+| Incremental synchronization | Incremental RPS and sync speed MB/s | Protects destination, but may increase lag |
+| Runtime adjustment | Dynamically adjust limits on eligible jobs per docs | Monitor side effects and subtask behavior |
 
-Throttling mặc định có thể **không bật**, khiến DTS đọc/ghi nhanh gây áp lực production. Nhưng hạ giới hạn xuống thấp hơn tốc độ thay đổi nguồn khiến **replication lag tăng vô hạn** nếu không có catch-up window.
+Default throttling may be **disabled**, allowing DTS to saturate production reads/writes. Conversely, throttling below the source change rate makes **replication lag grow unboundedly** without catch-up windows.
 
-Khi thay đổi các đối tượng đồng bộ, các subtasks mới **có thể không kế thừa** throttling từ giai đoạn full sync, theo tài liệu. Do đó sau mỗi thay đổi task/objects phải kiểm tra lại giới hạn.
+When modifying sync objects, new subtasks **may not inherit** full-sync throttling limits per docs. Re-verify throttling after any task/object edits.
 
-### 14.2. DTS không phải backup sau ransomware
+### 14.2. DTS Is Not a Ransomware Backup
 
-Nếu người dùng hoặc attacker chạy SQL `DELETE FROM orders`, một pipeline đồng bộ thay đổi có thể chuyển deletion sang Region B. Cần **RDS backups/PITR** hoặc recovery points độc lập để quay lại trước thao tác đó. Một warm DB replica có thể tối ưu RPO/RTO khi Region lỗi, nhưng phải có **khả năng ngừng replication và cô lập dữ liệu hỏng** khi phát hiện sự cố logic.
+If a user or attacker runs `DELETE FROM orders`, a change-sync pipeline propagates that deletion straight to Region B. You still need **RDS backups/PITR** or independent recovery points to rewind before the action. A warm DB replica minimizes RPO/RTO on Region loss, but requires the ability to **halt replication and isolate corrupted data** on logic errors.
 
-## 15. Cửa sổ backup và tốc độ copy: tối ưu có kiểm soát
+## 15. Backup Windows and Copy Speed: Controlled Optimization
 
-Một chương trình cross-region backup không thể chỉ tối ưu throughput, vì backup competition có thể làm **Java API tăng latency**. Hãy xác định:
+Cross-region backup cannot optimize throughput blindly, as backup contention can **raise Java API latency**. Define:
 
-- **Backup window:** khoảng thời gian cho phép nặng I/O, ví dụ 00:00–05:00 theo múi giờ production.
-- **Performance budget:** DB CPU/IOPS, app p95, queue lag và throttling threshold tối đa.
-- **Recovery objective:** newest remote restore point phải đạt RPO khi sự cố.
-- **Bandwidth budget:** tốc độ trung bình/peak dành cho copy, không làm nghẽn network dịch vụ.
-- **Catch-up reserve:** năng lực xử lý backlog sau busy hours hoặc retry.
-- **Destination quota:** đủ RDS/OSS/ECS capacity, QPS và key permissions.
+- **Backup window:** heavy-I/O window, e.g., 00:00–05:00 production timezone.
+- **Performance budget:** max DB CPU/IOPS, app p95, queue lag, and throttling limits.
+- **Recovery objective:** newest remote restore point must meet RPO on incident.
+- **Bandwidth budget:** average/peak copy rate without saturating service links.
+- **Catch-up reserve:** capacity to clear backlogs after peak hours or retries.
+- **Destination quota:** sufficient RDS/OSS/ECS capacity, QPS, and key permissions.
 
-### 15.1. Giải bài toán capacity ngược
+### 15.1. Solving Capacity Sizing Backwards
 
-Giả sử mỗi ngày có **30 GiB dữ liệu thay đổi cần copy**. Chỉ tính mức throughput cần thiết để chuyển trong 24 giờ:
+Suppose **30 GiB of changed data** needs copying daily. Throughput needed across 24 hours:
 
 \[
 B_{\min}=\frac{30\times2^{30}\times8}
 {24\times3600\times10^6}\approx2.98\ \mathrm{Mbps}
 \]
 
-Nếu hiệu suất 70%, cần khoảng **4,26 Mbps danh nghĩa trung bình** để truyền hết dữ liệu thay đổi trong 24 giờ. Nhưng nếu phải hoàn tất **trong cửa sổ 2 giờ**, cần khoảng **35,8 Mbps throughput dữ liệu hữu ích**, tương đương **51,1 Mbps băng thông danh nghĩa** khi hiệu suất vẫn là 70%. Mức thực tế cần có thêm dự phòng cho đột biến và retry.
+At 70% efficiency, roughly **4.26 Mbps average nominal bandwidth** clears daily changes over 24 hours. However, if it must finish **within a 2-hour window**, it requires ~**35.8 Mbps effective data throughput**, or **51.1 Mbps nominal bandwidth** at 70% efficiency—plus extra buffer for bursts and retries.
 
-Do đó luôn viết đơn vị, cửa sổ và phép tính rõ ràng:
+Always write units, windows, and formulas explicitly:
 
 \[
 B_{\mathrm{nominal}} \approx
@@ -460,25 +461,25 @@ B_{\mathrm{nominal}} \approx
 {\mathrm{windowSeconds}\times10^6\times\eta}
 \]
 
-Với 30 GiB, 2 giờ, eta 0,70: **51,1 Mbps** danh nghĩa. Đây là sizing cận dưới, cần cộng buffer cho burst, scan, retry và thao tác managed-service.
+For 30 GiB, 2 hours, \(\eta=0.70\): **51.1 Mbps** nominal. This is a lower bound; add headroom for bursts, scanning, retries, and managed-service overhead.
 
-### 15.2. Điều chỉnh giờ cao điểm và thấp điểm
+### 15.2. Tuning Peak vs. Off-Peak Hours
 
-- Giảm concurrency hoặc throttling DTS/client backup trong giờ mua sắm cao điểm.
-- Tăng mức cho phép sau khi peak kết thúc, miễn là hoàn thành RPO.
-- Duy trì đủ worker để xử lý incremental changes trước ngưỡng backup lag.
-- Đặt **global bandwidth/concurrency budget** cho nhiều jobs trên cùng network path thay vì từng job đều dùng hết quota.
-- Có chiến lược ưu tiên: DB logs/trạng thái đơn hàng có RPO nhỏ hơn cache/report.
-- Giới hạn retry để không tự khuếch đại network congestion.
-- Đo latency/error của ứng dụng Java trước–sau thay đổi giới hạn.
+- Lower concurrency or throttle DTS/backup clients during peak shopping hours.
+- Raise limits once peak traffic subsides, provided RPO remains satisfied.
+- Provision enough workers to process incremental changes below lag thresholds.
+- Set a **global bandwidth/concurrency budget** across jobs sharing one path rather than letting each job max out quotas.
+- Prioritize ruthlessly: DB logs/order state carry tighter RPOs than caches/reports.
+- Bound retries so network congestion is not amplified.
+- Measure Java app latency/errors before and after changing rate limits.
 
-**Không dùng `--bwlimit` từ rsync để “giới hạn OSS CRR/RDS managed backup”**: đó là công cụ khác và không điều khiển tốc độ dịch vụ quản lý. Chỉ áp giới hạn kiểu client/tool khi tự triển khai data transfer job do chính bạn điều khiển.
+**Never try using rsync's `--bwlimit` to "throttle OSS CRR/RDS managed backups"**: those are different tools and do not govern managed service transfer rates. Apply client/tool caps only to self-managed transfer jobs you control.
 
-## 16. Quy tắc ưu tiên và thuật toán throttling cho job tự quản
+## 16. Priority Rules and Throttling for Self-Managed Jobs
 
-Một tool backup chạy trên ECS/ACK có thể cần **token bucket**, giới hạn requests/bytes hoặc semaphore concurrency. Nhưng với RDS/OSS/Cloud Backup managed replication, sử dụng **tùy chọn chính thức** và support quotas của từng sản phẩm.
+Custom backup tools on ECS/ACK may use **token buckets**, byte/request caps, or concurrency semaphores. For managed RDS/OSS/Cloud Backup replication, use **official settings** and product support quotas.
 
-### 16.1. Token bucket khái niệm
+### 16.1. Conceptual Token Bucket
 
 ~~~text
 budget = 20 MiB/s
@@ -491,24 +492,24 @@ for each chunk:
     retry with backoff only if transient error
 ~~~
 
-Cần chú ý:
+Key details:
 
-1. Giới hạn theo **bytes thực đã truyền**, không theo số files nếu size rất lệch.
-2. Semaphore giữ số concurrent uploads trong quota của source/destination.
-3. Retry có exponential backoff + jitter cho 429/503 theo API semantics, không retry vô hạn.
-4. Checkpoint/resume tránh gửi lại cả 100 GiB nếu đứt mạng.
-5. Source checksum hoặc part ETag/checksum phải được kiểm tra theo API; **ETag không luôn tương đương MD5 object content**, nhất là multipart/encryption.
-6. Bảo vệ credential via RAM/STS role, không dùng static AccessKey trong code/log.
-7. Encryption, KMS và TLS phải hợp lệ ở cả hai Regions.
-8. Khi ứng dụng Java phục vụ người dùng và backup dùng chung ECS, tránh cho backup chiếm hết CPU/disk memory.
+1. Meter by **actual transferred bytes**, not file counts when object sizes vary wildly.
+2. Semaphores keep concurrent uploads within source/destination quotas.
+3. Retry transient 429/503 responses with exponential backoff + jitter per API rules—never infinite retries.
+4. Checkpoint/resume avoids resending 100 GiB after a network blip.
+5. Verify source checksums or part ETags/checksums per API rules; **ETag does not always equal whole-object MD5**, especially with multipart uploads or encryption.
+6. Protect credentials via RAM/STS roles; never embed static AccessKeys in code/logs.
+7. Ensure encryption, KMS, and TLS are valid in both Regions.
+8. When Java services and backup agents share an ECS host, prevent backups from starving CPU, memory, or disk I/O.
 
-### 16.2. Không dùng throttling làm mục tiêu tự thân
+### 16.2. Do Not Treat Throttling as an End in Itself
 
-Có nơi bandwidth cap phù hợp để giữ SLO production, có nơi cần tăng bandwidth để đạt RPO. Quyết định phải dựa vào **tổng chi phí và độ trễ thực**. Nếu queue tăng lâu dài, các giải pháp là tăng capacity, giảm data rate hoặc thay kiến trúc replication; không thể giải quyết bằng lowering throttle nữa.
+Sometimes capping bandwidth protects production SLOs; other times increasing bandwidth is mandatory to meet RPO. Decide based on **total cost and actual lag**. If queues grow persistently, fix it by adding capacity, lowering change rate, or redesigning replication—never by throttling down further.
 
-## 17. Tính nhất quán giữa RDS, OSS và sự kiện
+## 17. Consistency Across RDS, OSS, and Events
 
-Một ứng dụng Spring Boot thường tạo transaction:
+A Spring Boot app typically runs a transaction flow like:
 
 ~~~mermaid
 sequenceDiagram
@@ -523,24 +524,24 @@ sequenceDiagram
     J->>O: Upload invoice
     J->>Q: Publish order event
     J-->>C: Success
-    Note over D,O: RDS backup và OSS CRR có độ trễ khác nhau
-    Note over Q: Queue offsets/messages cần kế hoạch DR riêng
+    Note over D,O: RDS backup and OSS CRR have different latencies
+    Note over Q: Queue offsets/messages need separate DR planning
 ~~~
 
-Lưu ý sơ đồ đơn giản: trong thực tế nên dùng **transactional outbox/inbox** thay vì giả định DB commit + OSS upload + queue publish là một atomic transaction. Khi restore:
+Note on the simplified diagram: in production, use a **transactional outbox/inbox** rather than treating DB commit + OSS upload + queue publish as an atomic transaction. On restore:
 
-- RDS có order row nhưng OSS invoice chưa được replicate.
-- OSS có invoice nhưng RDS mới restore trước lúc order commit.
-- Event producer đã gửi message nhưng consumer ở Region B replay trùng.
-- Email/payment callback đã thực hiện bên ngoài cloud và không thể “rollback” bằng restore DB.
-- Idempotency keys, object version IDs, event IDs và reconciliation jobs giúp khôi phục toàn vẹn.
+- RDS has an order row whose OSS invoice has not replicated yet.
+- OSS holds an invoice while RDS restored to before the order commit.
+- An event producer emitted a message and a Region B consumer replays it twice.
+- External emails/payment callbacks already executed outside the cloud and cannot "roll back" via DB restore.
+- Idempotency keys, object version IDs, event IDs, and reconciliation jobs restore end-to-end integrity.
 
-### 17.1. Recovery manifest cho các hệ thống liên kết
+### 17.1. Recovery Manifest for Linked Systems
 
-Lưu manifest **ngoài Region nguồn** với metadata không nhạy cảm:
+Store a non-sensitive metadata manifest **outside the source Region**:
 
 ~~~yaml
-# Mẫu tài liệu vận hành; KHÔNG phải API chính thức của Alibaba Cloud.
+# Operational document template; NOT an official Alibaba Cloud API.
 recoverySetId: "dr-2026-11-29-01"
 sourceRegion: "example-region-a"
 targetRegion: "example-region-b"
@@ -556,62 +557,62 @@ verifiedAtUtc: "2026-11-29T02:10:00Z"
 verifiedBy: "team-sre"
 ~~~
 
-Thời gian **watermark** phải dựa trên nguồn dữ liệu có thể kiểm chứng. Tránh tự đặt watermark bằng “job đã start lúc 01:00”. Các identifiers và object references ở trên chỉ minh họa.
+**Watermark** timestamps must come from verifiable data sources. Avoid setting watermarks simply from "job started at 01:00." Identifiers and object references above are illustrative.
 
-## 18. Bảo mật backup khi chuyển khác Region
+## 18. Security for Cross-Region Transfers
 
-Mục tiêu không chỉ tránh nghe lén, còn ngăn **xóa, sửa, thay thế hoặc đọc trái phép** bản sao:
+The goal goes beyond eavesdropping prevention to blocking **unauthorized deletion, alteration, replacement, or reading** of copies:
 
-| Lớp | Biện pháp | Điều cần kiểm tra |
+| Layer | Control | What to Check |
 |---|---|---|
-| IAM/RAM | Least privilege riêng cho backup, restore và read metadata | Role nguồn không tự xóa/khóa được bản copy đích nếu policy yêu cầu |
-| Cross-account | Tách backup destination account và approval | CRR/backup vault có hỗ trợ account topology hay không |
-| Encryption at rest | SSE-KMS/OSS-managed encryption/ECS snapshot encryption | Key Region B còn active, quyền decrypt khi restore |
-| Data in transit | Transport security của service-managed transfer hoặc HTTPS/TLS ở client copy | Cross-border route, chứng chỉ, managed product guarantees |
-| Immutable/retention | OSS Object Lock, Cloud Backup Backup Lock theo điều kiện hỗ trợ | Retention được áp cho đúng đối tượng, không tự suy luận target vault khi sync |
-| Versioning | OSS bucket versioning và phục hồi version | Deletes/delete markers và lifecycle không phá retention |
-| Audit | ActionTrail/SLS/CloudMonitor/backup operation history | Ai đổi policy, disable job, xóa set hoặc đổi KMS |
-| Data residency | Region pair, pháp luật và hợp đồng dữ liệu | Cross-border copy đã được duyệt, thông báo/consent cần thiết |
+| IAM/RAM | Separate least privilege for backup, restore, metadata read | Source role cannot delete/lock target copies if policy forbids |
+| Cross-account | Separate backup destination account and approvals | Whether CRR/vault supports the account topology |
+| Encryption at rest | SSE-KMS/OSS-managed/ECS snapshot encryption | Region B key active; restore role holds decrypt permission |
+| Data in transit | Managed service transport security or HTTPS/TLS for client copies | Cross-border routes, certs, managed product guarantees |
+| Immutability/retention | OSS Object Lock, Cloud Backup Backup Lock per eligibility | Retention applies to right objects; do not assume target vault locks automatically |
+| Versioning | OSS bucket versioning and version recovery | Deletes/delete markers and lifecycles do not breach retention |
+| Audit | ActionTrail/SLS/CloudMonitor/backup history | Who edited policies, disabled jobs, deleted sets, or touched KMS |
+| Data residency | Region pairs, laws, data contracts | Cross-border copies approved with required consent/notices |
 
-### 18.1. KMS keys phải khôi phục được ở Region đích
+### 18.1. KMS Keys Must Be Restorable in the Target Region
 
-ECS encrypted snapshot copy và OSS SSE-KMS CRR có yêu cầu **KMS key** và quyền tương ứng. Nếu source key bị vô hiệu hóa, đích thiếu key hoặc policy không cấp `Decrypt` cho restoration role, dữ liệu có thể tồn tại nhưng **không đọc/restore được**. Không tin việc backup status SUCCESS là đủ; phải **thử tạo disk/đọc object/restore DB bằng đúng DR role**.
+Encrypted ECS snapshot copies and SSE-KMS OSS CRR require **KMS keys** and matching permissions. If the source key is disabled, the target lacks keys, or policies fail to grant `Decrypt` to the DR role, data exists yet **cannot be read or restored**. Never settle for backup status `SUCCESS`; **test creating disks, reading objects, and restoring DBs with the actual DR role**.
 
-Cân nhắc key separation: không chia sẻ quyền disable/delete KMS key production với người vận hành backup hằng ngày. Khi rotation, kiểm tra ảnh hưởng các bản copy cũ và lưu key material/metadata theo chính sách được hỗ trợ.
+Consider key separation: never share production KMS key disable/delete rights with daily backup operators. During key rotation, check impact on older copies and retain key material/metadata per supported policy.
 
-### 18.2. Xóa nhầm không nên đồng bộ một cách mù quáng
+### 18.2. Accidental Deletions Must Not Replicate Blindly
 
-Nếu mục tiêu chính là chống sự cố xóa hàng loạt, giữ một **điểm backup độc lập có retention đủ dài** và **không để quyền xóa nguồn áp lên cả bản sao**. Với OSS CRR, kiểm tra config replicate delete; với Cloud Backup, kiểm tra target vault lifecycle/backup lock; với RDS, hiểu backup set retention có thể mất khi nguồn được release theo storage type.
+If mass-deletion defense is a primary goal, maintain **independent backup points with adequate retention** and **prevent source delete privileges from reaching copies**. Check OSS CRR delete replication settings, Cloud Backup target vault lifecycle/Backup Lock, and RDS cloud-disk backup loss upon source release.
 
-### 18.3. Bảo vệ từ trước khi sự cố xảy ra
+### 18.3. Prepare Protections Before Incidents Hit
 
-Trong một sự cố ransomware, không nên đến lúc đó mới thu hồi credential hoặc tạo Region B mới. Chuẩn bị sẵn:
-- Roles break-glass với MFA và audit.
-- VPC/SG/route/DNS/KMS/ACR ở Region đích.
-- Versioned IaC manifests và image digests.
-- Backup isolation, service quotas, support escalation.
-- Offline/immutable recovery evidence và owner approvals.
+During ransomware, do not scramble to revoke credentials or build Region B from scratch. Prepare in advance:
+- Break-glass roles with MFA and auditing.
+- VPC/SGs/routes/DNS/KMS/ACR in the target Region.
+- Versioned IaC manifests and image digests.
+- Backup isolation, service quotas, and support escalation paths.
+- Offline/immutable recovery evidence and owner sign-offs.
 
-## 19. Monitoring: chứng minh bản sao thực sự mới và khôi phục được
+## 19. Monitoring: Proving Copies Are Fresh and Restorable
 
-Một dashboard backup “OK” không đủ. Cần các tín hiệu:
+A dashboard reading "OK" is insufficient. Track:
 
-| Tín hiệu | Định nghĩa | Hành động cảnh báo |
+| Signal | Definition | Alert Action |
 |---|---|---|
-| Last source backup success | Giờ hoàn thành backup hợp lệ ở nguồn | Báo khi lịch backup trễ |
-| Last destination recovery point | Timestamp dữ liệu cuối **restore được** ở đích | Báo khi age vượt RPO budget |
-| Transfer queue/backlog | Bytes/objects/backup sets còn chờ | Tăng liên tục → bandwidth/capacity issue |
-| Effective throughput | Bytes transferred / elapsed (loại thời gian không truyền nếu cần) | Thấp hơn baseline → diagnostics |
-| Replication lag p95/max | Age of copied object/log points | Vượt ngưỡng theo nguồn RPO |
-| Retry/errors | Timeout/429/503/KMS/RAM permission errors | Failures cần phân loại |
-| Destination storage | Free capacity, snapshot counts, vault retention | Quota/price/deletion risk |
-| Restore success rate | Drill job pass, data validation result | Restore fail → backup chưa đạt chuẩn |
-| Recovery elapsed time | Time-to-operational-service sau DR drill | Vượt RTO → đổi thiết kế |
-| Monthly cost | Cross-region traffic + storage + replication add-ons | Vượt budget, cần optimize |
+| Last source backup success | Completion time of valid source backup | Alert if schedule lags |
+| Last destination recovery point | Timestamp of newest **restorable** data at destination | Alert when age breaches RPO budget |
+| Transfer queue/backlog | Bytes/objects/backup sets pending | Continuous growth → bandwidth/capacity issue |
+| Effective throughput | Bytes transferred / elapsed (excluding idle gaps if needed) | Below baseline → diagnostics |
+| Replication lag p95/max | Age of copied objects/log points | Exceeds source RPO threshold |
+| Retries/errors | Timeouts/429/503/KMS/RAM permission errors | Triage failures |
+| Destination storage | Free capacity, snapshot counts, vault retention | Quota/cost/deletion risk |
+| Restore success rate | Drill pass rate and data validation status | Restore fail → backup non-compliant |
+| Recovery elapsed time | Time-to-operational-service in DR drill | Exceeds RTO → redesign |
+| Monthly cost | Cross-region traffic + storage + replication add-ons | Over budget → optimize |
 
-### 19.1. Định nghĩa trạng thái rõ ràng
+### 19.1. Clear State Definitions
 
-Một dashboard chuẩn phải tách:
+A proper dashboard separates:
 
 - **Source backup SUCCESS**.
 - **Copy/replication RUNNING**.
@@ -619,14 +620,14 @@ Một dashboard chuẩn phải tách:
 - **Restore job COMPLETED**.
 - **Application/business validation PASS**.
 
-Không coi `AVAILABLE` hay `100% copied` = `application recovered`. Nếu log hệ thống sao chép trễ, metrics ingestion cũng có thể trễ; đặt alert **telemetry silence** độc lập.
+Never equate `AVAILABLE` or `100% copied` with `application recovered`. If log replication stalls, metrics ingestion may lag too; configure an independent **telemetry silence** alert.
 
-### 19.2. Cảnh báo latency
+### 19.2. Latency Alerting
 
-Ví dụ policy minh họa:
+Illustrative policy example:
 
 ~~~yaml
-# SLO policy nội bộ; không phải SLS/CloudMonitor API object.
+# Internal SLO policy; NOT an SLS/CloudMonitor API object.
 alerts:
   - name: remote-backup-age
     thresholdMinutes: 30
@@ -643,296 +644,296 @@ alerts:
     owner: recovery-operations
 ~~~
 
-Chọn ngưỡng dựa vào RPO/SLO thật và metric được sản phẩm expose. Với backup RDS chạy mỗi 24 giờ, đặt alert `remoteBackupAge > 30 phút` sẽ luôn nhiễu; phải thiết kế **nguồn có khả năng đạt mục tiêu trước khi đặt ngưỡng**.
+Pick thresholds aligned with real RPO/SLOs and product-exposed metrics. For a 24-hour RDS backup cycle, `remoteBackupAge > 30 minutes` will fire constantly; make sure the **source can physically meet the objective before setting alerts**.
 
-## 20. Runbook phục hồi khi Region nguồn không dùng được
+## 20. Recovery Runbook When the Source Region Is Unavailable
 
-### Giai đoạn 0: chuẩn bị trước sự cố
+### Phase 0: Pre-Incident Preparation
 
-1. Xác định Region B và các services/quotas/Region pair đã hỗ trợ.
-2. Tạo DR VPC, vSwitch, security groups, NAT/PrivateLink nếu phù hợp, DNS, TLS/CA, RAM/KMS và private registry access.
-3. Thử restore RDS, OSS, ECS/ACK và dependency với **identity đúng cho sự cố**.
-4. Giữ IaC configuration, container image digests, secrets references và recovery manifest ở nơi truy cập được ngoài Region A.
-5. Có danh sách ứng dụng ưu tiên, runbook và người phê duyệt failover.
+1. Confirm Region B and supported services/quotas/Region pairs.
+2. Build DR VPC, vSwitches, security groups, NAT/PrivateLink if needed, DNS, TLS/CA, RAM/KMS, and private registry access.
+3. Rehearse restoring RDS, OSS, ECS/ACK, and dependencies using the **exact incident identity**.
+4. Store IaC configs, container image digests, secret references, and recovery manifests outside Region A.
+5. Maintain application priority lists, runbooks, and failover approvers.
 
-### Giai đoạn 1: xác nhận sự cố và đóng băng thay đổi
+### Phase 1: Confirm Incident and Freeze Mutations
 
-1. Ghi **incident time UTC**, phạm vi tác động, người chịu trách nhiệm quyết định và kỳ vọng RPO.
-2. Xác minh data correctness: Region A mất kết nối thật hay chỉ DNS/network issue?
-3. Dừng automation ghi/xóa nguy hiểm, backup policy change hoặc bi-directional replication chưa được thiết kế.
-4. **Tránh split-brain**: không cho cả Region A và B nhận writes cùng dữ liệu khi chưa có consensus/fencing.
-5. Chọn **newest complete and restorable recovery point** của từng dataset ở đích.
+1. Record **incident time UTC**, blast radius, decision owner, and RPO expectations.
+2. Verify ground truth: is Region A genuinely down or is it a DNS/network issue?
+3. Halt dangerous delete/write automation, backup policy edits, or untested bidirectional replication.
+4. **Prevent split-brain**: never allow Region A and B to accept writes to the same dataset without consensus/fencing.
+5. Select the **newest complete, restorable recovery point** for each dataset at the target.
 
-### Giai đoạn 2: khôi phục nền tảng và dữ liệu
+### Phase 2: Restore Foundation and Data
 
-1. Xác minh KMS keys/roles và quota đích.
-2. Tạo RDS instance Region B từ cross-region backup theo engine/storage constraints.
-3. Khôi phục OSS data qua destination CRR bucket hoặc Cloud Backup restore job, kiểm tra versions/metadata.
-4. Tạo ECS disks từ copied snapshots hoặc triển khai Java/ACK bằng IaC và image ở ACR.
-5. Restore NAS/PVC và event data theo kế hoạch cụ thể.
-6. Đối chiếu database schema, IAM/DB accounts, secrets và external APIs.
-7. Kiểm tra restore consistency theo manifest, row counts, checksums và business invariants.
+1. Verify KMS keys/roles and destination quotas.
+2. Provision the Region B RDS instance from cross-region backup per engine/storage constraints.
+3. Recover OSS data from the CRR destination bucket or Cloud Backup restore job; verify versions/metadata.
+4. Create ECS disks from copied snapshots or deploy Java/ACK via IaC and ACR images.
+5. Restore NAS/PVCs and event data per plan.
+6. Verify DB schemas, IAM/DB accounts, secrets, and external APIs.
+7. Verify restore consistency against manifests, row counts, checksums, and business invariants.
 
-### Giai đoạn 3: phục hồi ứng dụng
+### Phase 3: Restore Application
 
-1. Deploy Spring Boot với cấu hình Region B, endpoint RDS/OSS mới và service roles đã cấp.
-2. Kiểm tra readiness/liveness, logs, traces và HTTP smoke tests.
-3. Chạy **synthetic business transactions không có tiền thật**, test upload invoice, outbox, event consumer idempotency.
-4. Gắn ALB/Ingress/Global Traffic Manager hoặc DNS failover khi dịch vụ thực sự sẵn sàng.
-5. Kiểm soát client DNS cache/connection pooling, TTL và traffic drains.
-6. Giám sát 5xx, p95/p99, RDS connections và queue lag trong observation window.
-7. Công bố **RPO thực đo và RTO thực đo**, dữ liệu mất hoặc chờ reconciliation.
+1. Deploy Spring Boot with Region B config, new RDS/OSS endpoints, and granted service roles.
+2. Check readiness/liveness, logs, traces, and HTTP smoke tests.
+3. Execute **synthetic business transactions without real money**, testing invoice uploads, outbox, and consumer idempotency.
+4. Switch ALB/Ingress/Global Traffic Manager or DNS failover once the service is genuinely ready.
+5. Manage client DNS caching/connection pooling, TTLs, and traffic drains.
+6. Monitor 5xx rates, p95/p99 latency, RDS connections, and queue lag throughout an observation window.
+7. Publish **measured actual RPO and RTO**, lost data, or items awaiting reconciliation.
 
-### Giai đoạn 4: chống tác động dây chuyền
+### Phase 4: Prevent Cascading Side Effects
 
-- Đảm bảo Region A không tự phục hồi và bắt đầu nhận writes song song khi Region B đã active.
-- Đảm bảo CRR hoặc DTS cũ không overwrite dữ liệu Region B bằng trạng thái cũ/sai.
-- Không tự xóa backup set hoặc restore volume sau smoke test một lần.
-- Lưu incident timeline, evidence và action IDs để audit.
+- Ensure Region A cannot silently recover and start accepting parallel writes once Region B is active.
+- Ensure old CRR or DTS tasks cannot overwrite Region B with stale/corrupt data.
+- Never delete backup sets or restore volumes immediately after one smoke test.
+- Archive the incident timeline, evidence, and action IDs for auditing.
 
-## 21. Failback: quay về Region A còn khó hơn failover
+## 21. Failback: Returning to Region A Is Harder Than Failover
 
-Khi Region A khỏe lại, dữ liệu production đã tiếp tục thay đổi tại Region B. Không thể chỉ đổi DNS về Region A vì sẽ **mất các writes mới**.
+Once Region A recovers, production data has mutated in Region B. You cannot simply flip DNS back to Region A without **losing new writes**.
 
-Quy trình gợi ý:
+Suggested workflow:
 
-1. Region B tiếp tục là **source of truth**; xác định commit/transaction checkpoint.
-2. Chuẩn bị Region A bằng restore/rebuild mới, tránh dùng bản database cũ làm active.
-3. Thiết kế **reverse synchronization** (DTS hoặc migration phù hợp), kiểm tra topology/engine/routing và conflicts.
-4. Kiểm tra consistency RDS/OSS/events, replay hoặc reconciliation cho eventual workflows.
-5. Freeze hoặc drain writes trong change window, đợi replication catch-up và xác minh zero/acceptable lag.
-6. Chuyển traffic về Region A; quan sát và rollback theo tiêu chí định lượng.
-7. Chỉ dừng reverse sync/xóa Region B sau thời gian giữ backup và approval riêng.
+1. Region B remains the **source of truth**; establish commit/transaction checkpoints.
+2. Prepare Region A via fresh restore/rebuild—never reactivate the stale database as primary.
+3. Configure **reverse synchronization** (DTS or suitable migration), checking topology/engine/routing and conflicts.
+4. Verify RDS/OSS/event consistency and replay/reconcile eventual workflows.
+5. Freeze or drain writes during a change window, wait for replication catch-up, and confirm zero/acceptable lag.
+6. Switch traffic back to Region A; monitor against quantitative rollback criteria.
+7. Stop reverse sync or decommission Region B only after backup retention windows and separate sign-off.
 
-Một kiến trúc chỉ có **one-way cross-region backup** chưa tự hỗ trợ reverse sync/failback. Điều này phải được thiết kế từ đầu, bao gồm chi phí và các ca failback drill.
+An architecture with **one-way cross-region backups** alone does not support reverse sync/failback. Design and budget for failback from day one, including failback drills.
 
-## 22. Dự toán chi phí sao chép và khôi phục khác Region
+## 22. Budgeting Cross-Region Copy and Recovery Costs
 
-Các khoản phí thường có:
+Typical cost items:
 
-| Hạng mục | Ví dụ | Lưu ý |
+| Item | Example | Notes |
 |---|---|---|
-| Source backups | RDS automatic backups, Cloud Backup, ECS snapshots | Có quota miễn phí/giá khác theo engine/storage |
-| Cross-region transfer | OSS CRR traffic, RDS geo-backup network, ECS snapshot copy traffic | Giá Region pair khác nhau |
-| Destination storage | OSS bucket, RDS backup sets, copied snapshots, target backup vault | Retention có thể độc lập hoặc theo nguồn |
-| RTC/acceleration | OSS RTC, transfer acceleration | Chỉ bật khi mục tiêu RPO và Region pair phù hợp |
-| Encryption/KMS | CMK/API usage và key management | Khác theo sản phẩm và lựa chọn key |
-| Compute standby | ECS/ACK/RDS warm-standby, ALB, NAT, ACR | Tăng tốc RTO nhưng tốn tiền |
-| Restore drill | RDS instance, data retrieval, bandwidth outbound, testing | DR test cần ngân sách thường xuyên |
-| Logs/monitoring | SLS, ARMS, CloudMonitor storage/query | Cần retention và access policy |
-| Cleanup/retention | Snapshot copy giữ vô thời hạn nếu bỏ quên | Đặt policy riêng ở Region B |
+| Source backups | RDS automatic backups, Cloud Backup, ECS snapshots | Free quotas/rates vary by engine/storage |
+| Cross-region transfer | OSS CRR traffic, RDS geo-backup network, ECS snapshot copy traffic | Pricing varies by Region pair |
+| Destination storage | OSS buckets, RDS backup sets, copied snapshots, target vaults | Retention may be independent or tied to source |
+| RTC/acceleration | OSS RTC, transfer acceleration | Enable only when RPO and Region pairs justify it |
+| Encryption/KMS | CMK/API usage and key management | Varies by product and key choice |
+| Standby compute | Warm-standby ECS/ACK/RDS, ALB, NAT, ACR | Lowers RTO at ongoing compute cost |
+| Restore drills | RDS instances, data retrieval, outbound bandwidth, testing | DR tests require recurring budget |
+| Logs/monitoring | SLS, ARMS, CloudMonitor storage/queries | Needs retention and access policies |
+| Cleanup/retention | Copied snapshots kept forever if forgotten | Set dedicated retention policies in Region B |
 
-Dự toán nên theo **dung lượng backup thực, số phiên bản giữ, incremental changes/day và peak traffic** thay vì giả sử “Region B bằng đúng 100% cost của Region A”. Ví dụ OSS CRR có phí traffic và request; Cloud Backup cross-region có storage + transfer; ECS snapshot copy có snapshot storage + transfer + KMS tùy chọn; RDS cross-region có storage và network tương ứng.
+Estimate using **actual backup size, retained version counts, daily incremental change, and peak traffic**, rather than assuming "Region B costs 100% of Region A." For example, OSS CRR incurs traffic and request fees; Cloud Backup cross-region incurs storage + transfer; ECS snapshot copy incurs snapshot storage + transfer + optional KMS; RDS cross-region incurs storage and network charges.
 
-**Chú ý về giá/đơn vị:** bảng giá nhà cung cấp có thể khác Region, edition, billing model và giai đoạn. Không đưa một mức USD/GB cố định từ ví dụ này vào ngân sách production; lấy bảng giá chính thức tại thời điểm mua.
+**Pricing/unit note:** provider prices vary by Region, edition, billing model, and time. Never put static USD/GB figures from teaching examples into production budgets; consult current official pricing at purchase time.
 
-## 23. Troubleshooting khi bản backup khác Region chậm hoặc thiếu
+## 23. Troubleshooting Slow or Missing Cross-Region Backups
 
-| Triệu chứng | Khả năng nguyên nhân | Bước kiểm tra ưu tiên |
+| Symptom | Likely Cause | First Investigation Step |
 |---|---|---|
-| RDS cross-region bật nhưng chưa có backup set | Local backup chưa hoàn tất, storage/engine không hỗ trợ | Kiểm tra local backup policy và Region pair |
-| RDS không có log recovery point mới | Cross-region log backup chưa bật hoặc mới bật | Kiểm tra log switch, thời điểm bật và chuỗi logs |
-| RDS cloud disk source bị release | Backup cross-region có thể không được giữ | Kiểm tra docs storage type, không release khi chưa có backup độc lập |
-| OSS CRR historical 0% lâu | Scan object list chưa cập nhật progress hoặc quyền sai | Kiểm tra destination objects/capacity, RAM policy |
-| OSS CRR lag nhiều giờ | Service bandwidth/RTC unsupported, nhiều objects, quota | Xem progress/bandwidth, support escalation |
-| OSS destination thiếu object | Prefix rule, storage class unsupported, KMS, deletion propagated | Kiểm tra versioning, filters, source event |
-| OSS object bị overwrite | CRR destination có object cùng key, write trực tiếp | Kiểm tra version IDs/destination write policy |
-| Cloud Backup target vault thiếu restore point | Source archive tier, unsupported vault type hoặc replication lag | Kiểm tra standard-tier points và target vault |
-| ECS snapshot copy failed | Snapshot archived, encryption/KMS, Region/quota | Kiểm tra source state/key/console errors |
-| DTS incremental lag tăng | Source write > throughput/RPS, target slow, large transactions | Xem DTS task specs, throttling, destination DB |
-| Copy Mbps thấp nhưng link idle | QPS/CPU/disk/API bottleneck chứ không phải network | Bảng throughput theo từng stage |
-| Tăng concurrency làm lỗi 429/503 | Vượt quota hoặc rate limit | Giảm concurrency, backoff+jitter |
-| Restore job completed nhưng app lỗi | Thiếu secrets/roles, schema, DNS, queue or files | Business smoke + consistency tests |
-| RPO dashboard đẹp nhưng restore thiếu dữ liệu | Dùng backup job start time thay restore point | Đổi metric sang verified recovery point |
-| Bản copy tồn tại nhưng không decrypt được | Destination KMS key bị vô hiệu/hạn quyền | Thử restore với DR role, audit key |
-| Region B thiếu capacity lúc thảm họa | Chưa reserve/quota hoặc Region support thay đổi | Pre-provision critical resources và DR drill |
+| RDS cross-region enabled, no backup set yet | Local backup unfinished, unsupported storage/engine | Inspect local backup policy and Region pair |
+| RDS lacks fresh log recovery points | Cross-region log backup off or newly enabled | Check log toggle, enablement timestamp, log chain |
+| RDS cloud-disk source released | Cross-region backups may not be preserved | Check storage-type docs; never release without independent backup |
+| OSS CRR historical stuck at 0% | Object scan progress not yet updated or bad permissions | Inspect destination capacity/objects and RAM policies |
+| OSS CRR lagging for hours | Service bandwidth/RTC unsupported, high object count, quota | Inspect progress/bandwidth; escalate to support |
+| OSS target missing objects | Prefix filters, unsupported storage class, KMS, propagated deletes | Inspect versioning, filters, source events |
+| OSS object overwritten | Target bucket has same-key writes or direct writes | Inspect version IDs and target write policies |
+| Cloud Backup target vault missing points | Source in archive tier, unsupported vault type, or replication lag | Check Standard-tier points and target vault |
+| ECS snapshot copy failed | Snapshot archived, encryption/KMS, Region/quota | Inspect source state, keys, and console errors |
+| DTS incremental lag rising | Source writes > throughput/RPS, slow target, large transactions | Check DTS specs, throttling, target DB load |
+| Low copy Mbps while link idle | QPS/CPU/disk/API bottleneck rather than network | Profile throughput stage by stage |
+| Raising concurrency triggers 429/503 | Quota or rate limit breached | Lower concurrency, add backoff+jitter |
+| Restore job completed, app fails | Missing secrets/roles, schema, DNS, queues, or files | Run business smoke and consistency tests |
+| RPO dashboard green, restore misses data | Tracked job start time instead of restore point | Switch metric to verified recovery points |
+| Copy exists, cannot decrypt | Target KMS key disabled or missing permissions | Test restore with DR role and audit key |
+| Region B lacks capacity during disaster | Unreserved quotas or changed Region support | Pre-provision critical capacity and run DR drills |
 
-### 23.1. Quy trình chẩn đoán ngắn
+### 23.1. Short Diagnostic Flow
 
 ~~~mermaid
 flowchart TD
-    L["Recovery point Region B quá cũ"] --> S{"Source backup/job OK?"}
-    S -- "Không" --> SX["Sửa source backup policy/agent"]
-    S -- "Có" --> T{"Transfer job/progress có chạy?"}
-    T -- "Không" --> PERM["Kiểm tra supported route, RAM/KMS/vault policy"]
-    T -- "Có" --> B{"Backlog có giảm?"}
-    B -- "Không" --> BOT["Đo bottleneck read/network/API/write và throttle"]
-    B -- "Có" --> REST["Kiểm tra destination recovery set usable"]
+    L["Region B recovery point too old"] --> S{"Source backup/job OK?"}
+    S -- "No" --> SX["Fix source backup policy/agent"]
+    S -- "Yes" --> T{"Transfer job/progress running?"}
+    T -- "No" --> PERM["Check supported route, RAM/KMS/vault policies"]
+    T -- "Yes" --> B{"Backlog shrinking?"}
+    B -- "No" --> BOT["Measure read/network/API/write bottlenecks and throttling"]
+    B -- "Yes" --> REST["Verify destination recovery set usable"]
     REST --> TEST["Restore drill + business consistency"]
-    BOT --> SUP["Tăng capacity/đổi window/escalate support"]
+    BOT --> SUP["Increase capacity/shift window/escalate support"]
 ~~~
 
-Luôn bắt đầu từ **mốc thời gian và loại recovery point cần khôi phục**, rồi mới điều tra throughput. Có hệ thống đang chậm thật; cũng có hệ thống copy xong nhưng không index/hiển thị progress theo thời gian thực.
+Always start from the **required recovery timestamp and recovery point type** before debugging raw throughput. Some pipelines are genuinely slow; others finish copying while progress views lag behind metadata indexing.
 
-## 24. Bài thực hành: phục hồi Spring Boot tại Region dự phòng
+## 24. Hands-on Exercise: Recovering Spring Boot in a DR Region
 
-**Kịch bản sandbox:** App Java `order-api` chạy trên ECS hoặc ACK ở Region A, dữ liệu đơn hàng trong RDS MySQL, hóa đơn trong OSS, một ECS data disk giả lập chứa files. Region B là vùng khôi phục được phép theo tài khoản. Dữ liệu là giả, không dùng tên khách hàng/credit card thật.
+**Sandbox scenario:** Java `order-api` runs on ECS or ACK in Region A, storing orders in RDS MySQL, invoices in OSS, and dummy files on an ECS data disk. Region B is an authorized recovery Region. Use synthetic data only—never real customer names or credit cards.
 
-### Phần A — Inventory và thiết kế mục tiêu
+### Part A — Inventory and Target Design
 
-1. Vẽ sơ đồ Region A/B, dependency/backup paths, VPC/SG/KMS/ACR và destination services.
-2. Chọn RPO/RTO minh họa: orders 1 giờ, invoices 2 giờ, Java stateless 4 giờ.
-3. Thu thập baseline: DB logical size, OSS object sizes/counts, snapshot size, changes/day và peak changes/hour.
-4. Tạo bảng tính lý thuyết 500 GiB/200 Mbps/70% và sizing 30 GiB trong 2 giờ.
-5. Xác định phương án theo loại tài nguyên và supported Region pair, quotas và data residency.
+1. Diagram Region A/B, dependencies/backup paths, VPC/SGs/KMS/ACR, and target services.
+2. Assign illustrative RPO/RTO: orders 1 hour, invoices 2 hours, Java stateless 4 hours.
+3. Gather baseline metrics: DB logical size, OSS object sizes/counts, snapshot sizes, changes/day, and peak changes/hour.
+4. Build the theoretical calculation for 500 GiB/200 Mbps/70% and size 30 GiB inside 2 hours.
+5. Map solutions per resource type, supported Region pairs, quotas, and data residency.
 
-### Phần B — Tạo bản sao ở Region B
+### Part B — Replicating Copies to Region B
 
-1. RDS sandbox: tạo một backup hợp lệ và bật **cross-region backup** khi instance/Region hỗ trợ; bật log copy nếu cần và được hỗ trợ.
-2. OSS sandbox: tạo bucket B khác Region, bật versioning và CRR theo lựa chọn **không replicate destructive deletions** nếu chính sách DR yêu cầu và dịch vụ hỗ trợ.
-3. ECS sandbox: tạo snapshot data disk, copy sang Region B; với encrypted snapshot, cấu hình KMS key và thử decrypt.
-4. Cloud Backup sandbox: tạo backup vault và replication target vault khi nguồn và vùng được hỗ trợ.
-5. Ghi start/completion timestamps, volume/objects, restore-point IDs, cost estimate và phát hiện errors.
+1. RDS sandbox: take a valid backup and enable **cross-region backup** where supported; enable log copy if needed and supported.
+2. OSS sandbox: create bucket B in another Region, enable versioning and CRR configured **not to replicate destructive deletions** if DR policy demands and the service supports it.
+3. ECS sandbox: snapshot a data disk and copy to Region B; for encrypted snapshots, configure KMS keys and test decryption.
+4. Cloud Backup sandbox: create a backup vault and replication target vault where sources and Regions qualify.
+5. Record start/completion timestamps, volumes/objects, restore-point IDs, cost estimates, and errors.
 
-### Phần C — Kiểm tra băng thông và backlog
+### Part C — Testing Bandwidth and Backlog
 
-1. Theo dõi RDS cross-region backup sets, OSS historical/incremental progress, ECS snapshot copy progress và Cloud Backup target points.
-2. Ghi **bytes transferred** và elapsed time; tính throughput hiệu dụng, so với ước lượng.
-3. Tạo object changes giả lập để đo incremental lag, ghi timestamp nguồn/đích.
-4. Với job do người học tự điều khiển, thử giới hạn concurrency/bandwidth; không áp bandwidth limit vào service-managed copy khi không có API hỗ trợ.
-5. Nếu dùng DTS sandbox, đặt throttle full/incremental nhỏ hơn load capacity và quan sát lag khi tăng nguồn writes.
-6. Đối chiếu p95 Java/RDS CPU trước–sau để biết copy có ảnh hưởng workload không.
+1. Monitor RDS cross-region backup sets, OSS historical/incremental progress, ECS snapshot copy progress, and Cloud Backup target points.
+2. Log **bytes transferred** and elapsed time; compute effective throughput vs. estimates.
+3. Generate synthetic object mutations to measure incremental lag and compare source/target timestamps.
+4. For self-managed jobs, test capping concurrency/bandwidth; never attempt client bandwidth caps on managed copies lacking API support.
+5. If using a DTS sandbox, set full/incremental throttles below load capacity and observe lag under rising source writes.
+6. Compare Java/RDS p95 CPU before and after to verify copying does not hurt production latency.
 
-### Phần D — Diễn tập restore
+### Part D — Restore Drill
 
-1. Giả định Region A không dùng được, **không xóa Region A thật**.
-2. Khôi phục RDS vào **instance mới** ở Region B từ backup set; ghi version, restore time và tính dữ liệu thiếu.
-3. Đọc OSS objects ở destination bucket hoặc chạy Cloud Backup restore sang bucket mới.
-4. Tạo ECS từ image/IaC và attach disk phục hồi từ snapshot; deploy image Java có digest biết trước.
-5. Kết nối Spring Boot với RDS/OSS B bằng RAM/KMS/DB accounts đúng; chạy test orders/invoices/outbox.
-6. So record counts, object checksums/version IDs và một loạt business invariants.
-7. Ghi RPO/RTO **đạt được**, mọi khác biệt dữ liệu, không ghi “đạt” nếu restore chưa xong.
-8. Dọn **đúng resource sandbox** sau khi giữ evidence theo chính sách; không xóa production backup set/vault.
+1. Simulate Region A unavailability **without deleting real Region A resources**.
+2. Restore RDS to a **new instance** in Region B from a backup set; log version, restore duration, and missing data window.
+3. Read OSS objects from the destination bucket or run a Cloud Backup restore into a new bucket.
+4. Build an ECS from image/IaC and attach a disk restored from snapshot; deploy a known Java image digest.
+5. Point Spring Boot to Region B RDS/OSS with proper RAM/KMS/DB accounts; test orders/invoices/outbox.
+6. Compare record counts, object checksums/version IDs, and business invariants.
+7. Record **achieved** RPO/RTO and any data gaps; never mark "passed" before restore finishes.
+8. Clean up **sandbox resources only** after archiving evidence per policy; leave production backups/vaults untouched.
 
-### Phần E — Báo cáo
+### Part E — Report
 
-Một báo cáo đạt yêu cầu phải có:
+A complete report must contain:
 
-- Topology/Region pairs và danh sách datasets.
-- RPO/RTO objectives đối chiếu actual restore results.
-- Bảng sizes/throughput/backlog có đơn vị và assumptions.
-- Backup/replication configuration theo từng sản phẩm, các giới hạn và permission.
-- Source point, destination point, restore job ID, restore validation.
-- Security/KMS/immutability checks và chi phí/retention.
-- Runbook failover/failback, rủi ro split-brain và owner.
+- Topology/Region pairs and dataset inventory.
+- RPO/RTO targets versus actual restore measurements.
+- Size/throughput/backlog tables with explicit units and assumptions.
+- Per-product backup/replication configs, limits, and permissions.
+- Source point, target point, restore job ID, and restore validation results.
+- Security/KMS/immutability checks and cost/retention breakdown.
+- Failover/failback runbook, split-brain risks, and owners.
 
-## 25. Ma trận kiểm thử bảo vệ và hiệu năng
+## 25. Protection and Performance Test Matrix
 
-| ID | Điều kiện | Kết quả mong đợi |
+| ID | Condition | Expected Result |
 |---|---|---|
-| B01 | RDS chỉ bật local backup | Không mặc định có cross-region recovery point |
-| B02 | RDS bật cross-region nhưng local backup chưa xong | Không coi transfer đã có điểm hoàn chỉnh |
-| B03 | RDS cloud disk cross-region restore | Chọn **instance mới ở đích** theo điều kiện docs |
-| B04 | RDS cross-region log copy bật sau khi log cũ đã sinh | Không giả định backfill tất cả logs cũ |
-| B05 | RDS instance nguồn bị release | Kiểm tra storage-type retention trước, không xóa mù |
-| B06 | OSS CRR mới, historical data chưa bật | Objects cũ có thể chưa nằm ở đích |
-| B07 | OSS CRR source delete | Xác nhận delete markers/config và khả năng recover version |
-| B08 | OSS CRR xóa vĩnh viễn version | Không để destructive deletion lan sang bản sao chống mất dữ liệu |
-| B09 | OSS RTC không thuộc Region pair hỗ trợ | Không hứa 99,99% trong 10 phút |
-| B10 | OSS bucket có rất nhiều objects nhỏ | QPS/listing/metadata gây bottleneck |
-| B11 | CRR progress 0% lâu | Xem source permissions và destination traffic trước khi kết luận stuck |
-| B12 | Cloud Backup target vault nhận điểm standard tier | Restore point xuất hiện và restore được |
-| B13 | Cloud Backup source chuyển sang archive tier | Kiểm tra target point lifecycle/deletion |
-| B14 | Cloud Backup replication relationship stopped | New backups không tiếp tục tự replicate |
-| B15 | ECS snapshot archived | Copy cross-region bị hạn chế theo tính năng hiện hành |
-| B16 | ECS copied snapshot thiếu source retention/tags | Đặt policy đích, không tích phí vô thời hạn |
-| B17 | ECS encrypted snapshot copy | KMS key/Decrypt tại đích hợp lệ |
-| B18 | DTS full sync không throttle | Phát hiện source/target DB load bất thường |
-| B19 | DTS incremental throttle thấp hơn write rate | Lag/backlog tăng, alert phát hiện |
-| B20 | 500 GiB qua 200 Mbps ở 70% | Cận dưới khoảng 8,5 giờ |
-| B21 | Giảm băng thông nhưng muốn RPO 5 phút | Policy gate yêu cầu thiết kế lại capacity |
-| B22 | Copy metrics thiếu source data | Không coi zero errors là copy success |
-| B23 | RDS restored nhưng OSS invoice thiếu | Business consistency test FAIL |
-| B24 | Restore chỉ có backup set nhưng thiếu KMS key | Không thành công; bảo vệ key & roles |
-| B25 | Failover mà cả Regions nhận writes | Split-brain được ngăn bởi fencing/ownership |
-| B26 | Failback khi Region B đã có writes | Reverse sync/reconciliation trước khi chuyển |
-| B27 | Admin xóa backup source | Target data policy phải được kiểm tra độc lập |
-| B28 | Cross-border transfer chưa được phê duyệt | Compliance gate FAIL |
-| B29 | Restore job success nhưng Java smoke test lỗi | Không đánh dấu DR PASS |
-| B30 | Cleanup sandbox | Chỉ xóa ID tài nguyên test, giữ backup production |
+| B01 | RDS has local backup only | No cross-region recovery points by default |
+| B02 | RDS cross-region enabled, local backup incomplete | Do not count transfer as having a complete point |
+| B03 | RDS cloud-disk cross-region restore | Target **new instance in destination** per docs |
+| B04 | RDS cross-region log copy enabled after old logs generated | Do not assume historical logs backfill |
+| B05 | Source RDS instance released | Check storage-type retention first; never delete blindly |
+| B06 | New OSS CRR with historical data disabled | Pre-existing objects may be absent at destination |
+| B07 | OSS CRR source delete | Verify delete markers/config and version recovery |
+| B08 | OSS CRR permanent version deletion | Prevent destructive deletions from wiping anti-loss copies |
+| B09 | OSS RTC on unsupported Region pair | Do not promise 99.99% in 10 minutes |
+| B10 | OSS bucket with vast small-object count | QPS/listing/metadata creates bottleneck |
+| B11 | CRR progress stuck at 0% | Inspect source permissions and target traffic before declaring hung |
+| B12 | Cloud Backup target vault receives Standard-tier point | Restore point appears and restores cleanly |
+| B13 | Cloud Backup source transitions to Archive tier | Inspect target point lifecycle/deletion |
+| B14 | Cloud Backup replication relationship stopped | New backups stop auto-replicating |
+| B15 | ECS snapshot archived | Cross-region copy restricted per current feature limits |
+| B16 | Copied ECS snapshot lacks source retention/tags | Set target policy to avoid infinite storage charges |
+| B17 | Encrypted ECS snapshot copy | Target KMS key/Decrypt permissions valid |
+| B18 | Unthrottled DTS full sync | Abnormal source/target DB load detected |
+| B19 | DTS incremental throttle below write rate | Lag/backlog climbs and triggers alert |
+| B20 | 500 GiB at 200 Mbps and 70% efficiency | Lower bound roughly 8.5 hours |
+| B21 | Bandwidth cut while demanding 5-min RPO | Policy gate forces capacity redesign |
+| B22 | Copy metrics missing source telemetry | Never report zero errors as copy success |
+| B23 | RDS restored while OSS invoice missing | Business consistency test FAILS |
+| B24 | Backup set exists, KMS key missing | Restore fails; protect keys & roles |
+| B25 | Failover where both Regions accept writes | Split-brain prevented by fencing/ownership |
+| B26 | Failback after Region B absorbed writes | Reverse sync/reconciliation before cutover |
+| B27 | Admin deletes source backup | Target data policy verified independently |
+| B28 | Unapproved cross-border transfer | Compliance gate FAILS |
+| B29 | Restore job succeeds, Java smoke test fails | Do not mark DR PASS |
+| B30 | Sandbox cleanup | Deletes only test IDs; preserves production backups |
 
-## 26. Checklist triển khai production
+## 26. Production Implementation Checklist
 
-- [ ] Có inventory datasets, chủ sở hữu, dữ liệu nhạy cảm và source/destination Region.
-- [ ] Chọn Region pair và storage/engine support cho **từng sản phẩm**, không suy từ việc Region B tồn tại.
-- [ ] RPO/RTO do business phê duyệt và được kiểm chứng theo actual restore points.
-- [ ] Phân biệt backup điểm thời gian với replication async và warm standby.
-- [ ] Biết backup schedule nguồn, target lag và retention của mỗi nguồn.
-- [ ] RDS cross-region backup đã bật, log copy theo yêu cầu và có recovery point ở Region đích.
-- [ ] RDS storage type/engine và retention sau release được kiểm tra trước thay đổi destroy.
-- [ ] OSS CRR historical/delete/versioning rules được duyệt và thử nghiệm.
-- [ ] Với yêu cầu RPO ngắn, đã kiểm tra OSS RTC/Region support và điều kiện billing/limits.
-- [ ] Cloud Backup target vault loại đúng, standard-tier copy/retention/lifecycle đã xác minh.
-- [ ] ECS snapshots ở đích có policy retention riêng, không copy archived snapshot sai kỳ vọng.
-- [ ] KMS keys, RAM/STS roles và khả năng decrypt tại Region B đã được kiểm thử.
-- [ ] Đã đo effective transfer throughput, source change rate, backlog và peak window.
-- [ ] Có bandwidth/concurrency budget, không khiến Java/RDS production vượt latency/CPU SLO.
-- [ ] Có cảnh báo backup/job failure, data freshness, missing telemetry và restore drill failures.
-- [ ] Có retention/immutability/off-account separation khi chính sách dữ liệu yêu cầu.
-- [ ] Có VPC/SG/DNS/TLS/ACR/IaC, quotas và cost budget cho Region dự phòng.
-- [ ] Có business consistency checks giữa RDS, OSS, event queue và outbox.
-- [ ] Có runbook failover/failback, fencing chống split-brain và quản lý writes trong cutover.
-- [ ] Diễn tập restore được trên Region B bằng role/khoá/capacity thực sự có quyền.
-- [ ] Không xóa source backup hoặc resource data khi chưa có bằng chứng khôi phục độc lập.
-- [ ] Có lịch kiểm tra/retention cleanup để tránh snapshot copy giữ vô thời hạn.
+- [ ] Dataset inventory lists owners, sensitive data, and source/target Regions.
+- [ ] Region pairs and storage/engine support verified **per product**, not assumed just because Region B exists.
+- [ ] Business-approved RPO/RTO validated against actual restore points.
+- [ ] Point-in-time backups clearly distinguished from async replication and warm standby.
+- [ ] Source schedules, target lags, and retention known for every source.
+- [ ] RDS cross-region backups enabled with log copy as needed and verified remote recovery points.
+- [ ] RDS storage types/engines and post-release retention checked before destructive edits.
+- [ ] OSS CRR historical/delete/versioning rules reviewed and tested.
+- [ ] For tight RPOs, OSS RTC/Region support and billing/limits verified.
+- [ ] Cloud Backup target vault types, Standard-tier copy, retention, and lifecycles verified.
+- [ ] Destination ECS snapshots have explicit retention policies; archived snapshots not expected to copy.
+- [ ] KMS keys, RAM/STS roles, and decryption tested in Region B.
+- [ ] Effective transfer throughput, source change rates, backlogs, and peak windows measured.
+- [ ] Bandwidth/concurrency budgets prevent Java/RDS production from breaching latency/CPU SLOs.
+- [ ] Alerts active for backup/job failures, data freshness, telemetry silence, and restore drill failures.
+- [ ] Retention/immutability/cross-account separation applied where data policies require.
+- [ ] DR Region has VPC/SG/DNS/TLS/ACR/IaC, quotas, and budgets.
+- [ ] Business consistency checks link RDS, OSS, event queues, and outbox.
+- [ ] Failover/failback runbooks cover split-brain fencing and write control during cutover.
+- [ ] Restore drills executed in Region B with real incident roles, keys, and capacity.
+- [ ] Never delete source backups or data before independent recovery proof exists.
+- [ ] Scheduled retention cleanup prevents copied snapshots from living indefinitely.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-Check Questions
 
-1. Vì sao HA multi-AZ không đủ khi toàn bộ Region gặp sự cố?
-2. Backup khác OSS CRR và DTS synchronization như thế nào trong tình huống xóa nhầm?
-3. RPO được đo từ thời điểm bắt đầu backup hay newest restorable recovery point?
-4. Vì sao bật cross-region RDS backup không tự tạo một lịch mới mỗi 10 phút?
-5. Với RDS MySQL cloud disk, có điều gì đặc biệt khi release source instance?
-6. Vì sao RDS cloud disk cross-region restore phải chọn instance mới ở đích theo tài liệu?
-7. OSS CRR replicate deletion có thể làm suy yếu mục tiêu DR ra sao?
-8. RTC có bảo đảm mọi object và mọi Region pair trong 10 phút không?
-9. Khi OSS historical progress 0%, hai nguyên nhân cần kiểm tra là gì?
-10. Cross-region Cloud Backup target vault có thể dùng làm nơi chạy backup plan mới không?
-11. Khi source vault chuyển backup từ standard sang archive, điều gì cần kiểm tra ở target?
-12. ECS copied snapshot có kế thừa retention và tags từ source không?
-13. Vì sao snapshot disk tồn tại chưa chứng minh database Java application restore consistent?
-14. Tại sao 500 GiB qua 200 Mbps, eta 70% mất khoảng 8,5 giờ theo cận dưới?
-15. Mbps khác MB/s ra sao, tại sao phải phân biệt GiB và GB?
-16. Nếu nguồn đổi 50 GiB/giờ mà chỉ copy được 29 GiB/giờ, backlog tăng thế nào?
-17. Những bottlenecks nào ngoài network có thể làm replication chậm?
-18. Vì sao tăng số concurrent transfers có thể làm throughput giảm?
-19. DTS throttling giảm load production nhưng tác động gì đến RPO?
-20. Vì sao copy RDS/OSS managed service không nhất thiết đi qua ECS NIC?
-21. Backup KMS encrypted nhưng Region B không có quyền decrypt sẽ gặp gì?
-22. Region B có RDS backup và OSS CRR nhưng Java mất image/secret thì có DR chưa?
-23. Tại sao phải giữ recovery manifest liên kết timestamps của RDS/OSS/queue?
-24. RTO bao gồm những bước nào ngoài thời gian restore dữ liệu?
-25. Vì sao sau failover không thể chỉ đổi DNS quay Region A để failback?
-26. Backup lock/immutability khác versioning và delete marker thế nào?
-27. Trong restore drill, những chỉ số và business invariants cần kiểm tra là gì?
-28. Đâu là các khoản chi phí thường bị bỏ sót khi dùng backup khác Region?
+1. Why is multi-AZ HA inadequate when an entire Region fails?
+2. How do backups differ from OSS CRR and DTS synchronization during accidental deletion?
+3. Is RPO measured from backup start time or the newest restorable recovery point?
+4. Why doesn't enabling cross-region RDS backup automatically create a new 10-minute backup schedule?
+5. What special behavior applies to RDS MySQL cloud disks when the source instance is released?
+6. Why must RDS cloud-disk cross-region restores create a new instance at the target per documentation?
+7. How can OSS CRR delete replication undermine DR objectives?
+8. Does RTC guarantee every object across every Region pair completes within 10 minutes?
+9. When OSS historical progress stays at 0%, which two root causes should be checked?
+10. Can a cross-region Cloud Backup target vault host new backup plans directly?
+11. When a source vault transitions backups from Standard to Archive, what must be checked at the target?
+12. Do copied ECS snapshots inherit source retention and tags?
+13. Why does an existing disk snapshot not prove consistent Java DB application recovery?
+14. Why does 500 GiB over 200 Mbps at 70% efficiency take roughly 8.5 hours as a lower bound?
+15. How does Mbps differ from MB/s, and why distinguish GiB from GB?
+16. If a source mutates 50 GiB/hour while copy throughput is 29 GiB/hour, how does the backlog grow?
+17. What non-network bottlenecks can throttle replication?
+18. Why can increasing concurrent transfers actually reduce overall throughput?
+19. DTS throttling lowers production load, yet how does it affect RPO?
+20. Why don't managed RDS/OSS replication streams necessarily traverse an ECS NIC?
+21. What happens if a backup is KMS-encrypted and Region B lacks decrypt permissions?
+22. If Region B has RDS backups and OSS CRR, but Java lacks images/secrets, is DR complete?
+23. Why keep a recovery manifest linking RDS/OSS/queue timestamps?
+24. Which steps belong inside RTO beyond raw data restore time?
+25. Why can't you fail back after failover simply by flipping DNS back to Region A?
+26. How do Backup Lock/immutability differ from versioning and delete markers?
+27. During a restore drill, what metrics and business invariants must be checked?
+28. Which cross-region backup cost items are most often overlooked?
 
-## 28. Tài liệu tham khảo chính thức
+## 28. Official References
 
-Tài liệu dưới đây được tham chiếu theo nội dung Alibaba Cloud năm 2026. Thực tế hỗ trợ, menu, billing và Region pair thay đổi theo dịch vụ/engine/edition. Cần đọc phiên bản hiện hành trước khi bật production hoặc xóa resource nguồn.
+The documents below reference 2026 Alibaba Cloud content. Real support matrices, menus, billing, and Region pairs vary by service/engine/edition. Always consult current docs before production changes or source deletion.
 
-### ApsaraDB RDS và backup database
+### ApsaraDB RDS and Database Backup
 
-- [RDS MySQL — Cross-region backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-cross-region-backup-feature-of-an-apsaradb-rds-for-mysql-instance) — cơ chế copy local backups, Region, storage constraints, log backup, retention và chi phí.
-- [RDS MySQL — Restore data across regions](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-the-data-of-an-apsaradb-rds-for-mysql-instance-across-regions) — restore workflows và restore-instance limitations.
-- [RDS MySQL — Backup guide](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/backup-guide) — lịch backup, data/log backups và performance impact.
-- [DTS — Enable throttling for data migration](https://www.alibabacloud.com/help/en/dts/user-guide/enable-throttling-for-data-migration) — giới hạn full/incremental và ảnh hưởng tới workload.
-- [DTS — Configure data synchronization task](https://www.alibabacloud.com/help/en/dts/user-guide/configure-a-data-synchronization-task) — full/incremental sync speed/QPS/RPS, data validation và alerts.
-- [DTS — Troubleshoot incremental synchronization lag](https://www.alibabacloud.com/help/en/dts/support/an-incremental-migration-or-synchronization-task-of-dts-is-delayed) — RPS/transaction load, task specification và diagnostics.
+- [RDS MySQL — Cross-region backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-cross-region-backup-feature-of-an-apsaradb-rds-for-mysql-instance) — local backup copying, Regions, storage limits, log backups, retention, and cost.
+- [RDS MySQL — Restore data across regions](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-the-data-of-an-apsaradb-rds-for-mysql-instance-across-regions) — restore workflows and restore-instance limits.
+- [RDS MySQL — Backup guide](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/backup-guide) — schedules, data/log backups, and performance impact.
+- [DTS — Enable throttling for data migration](https://www.alibabacloud.com/help/en/dts/user-guide/enable-throttling-for-data-migration) — full/incremental limits and workload impact.
+- [DTS — Configure data synchronization task](https://www.alibabacloud.com/help/en/dts/user-guide/configure-a-data-synchronization-task) — full/incremental sync speed/QPS/RPS, verification, and alerts.
+- [DTS — Troubleshoot incremental synchronization lag](https://www.alibabacloud.com/help/en/dts/support/an-incremental-migration-or-synchronization-task-of-dts-is-delayed) — RPS/transaction load, task specs, and diagnostics.
 
-### OSS cross-region replication
+### OSS Cross-Region Replication
 
-- [OSS — Cross-region replication overview](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-overview/) — async consistency, history, delete, encryption, Region support và billing.
-- [OSS — CRR within the same account](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-with-the-same-account) — Region pair, config, versioning và cảnh báo rule.
-- [OSS — CRR across accounts](https://www.alibabacloud.com/help/en/oss/user-guide/cross-account-cross-region-replication) — cross-account permissions, deletion semantics và replication acceleration.
-- [OSS — Replication Time Control](https://www.alibabacloud.com/help/en/oss/user-guide/rtc) — 99,99% trong 10 phút với điều kiện và Region pair được hỗ trợ.
-- [OSS — Data replication troubleshooting](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-troubleshooting) — historical progress, permissions, slow replication và event notifications.
-- [OSS — Limits](https://www.alibabacloud.com/help/en/oss/user-guide/limits) — requests, bandwidth và replication quota riêng.
+- [OSS — Cross-region replication overview](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-overview/) — async consistency, history, deletes, encryption, Region support, and billing.
+- [OSS — CRR within the same account](https://www.alibabacloud.com/help/en/oss/user-guide/cross-region-replication-with-the-same-account) — Region pairs, configs, versioning, and rule warnings.
+- [OSS — CRR across accounts](https://www.alibabacloud.com/help/en/oss/user-guide/cross-account-cross-region-replication) — cross-account permissions, deletion semantics, and replication acceleration.
+- [OSS — Replication Time Control](https://www.alibabacloud.com/help/en/oss/user-guide/rtc) — 99.99% within 10 minutes with conditions and supported Region pairs.
+- [OSS — Data replication troubleshooting](https://www.alibabacloud.com/help/en/oss/user-guide/data-replication-troubleshooting) — historical progress, permissions, slow replication, and event notifications.
+- [OSS — Limits](https://www.alibabacloud.com/help/en/oss/user-guide/limits) — requests, bandwidth, and dedicated replication quotas.
 
-### Cloud Backup và ECS snapshots
+### Cloud Backup and ECS Snapshots
 
-- [Cloud Backup — Cross-region backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/cross-region-backup) — backup vault, replication target vault, supported sources, retention và restore.
-- [ECS — Copy a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-a-snapshot) — KMS, retention/tags không copy, bản đầu full và pricing.
-- [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview/) — snapshot data security, storage tiers và source limitations.
+- [Cloud Backup — Cross-region backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/cross-region-backup) — backup vaults, replication target vaults, supported sources, retention, and restore.
+- [ECS — Copy a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/copy-a-snapshot) — KMS, uncopied retention/tags, full initial copy, and pricing.
+- [ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview/) — snapshot security, storage tiers, and source limits.
 
-**Ghi nhớ:** mục tiêu của bản sao ở Region khác là **có thể khôi phục hệ thống theo RPO/RTO đã cam kết khi nguồn gặp sự cố**. Để đạt được, phải chọn đúng cơ chế theo dữ liệu, tính **băng thông thực/burst/backlog**, đo **newest complete recovery point ở đích**, bảo vệ quyền/KMS/retention, và thường xuyên **restore drill toàn ứng dụng**. Một nhãn “replication enabled” hoặc “snapshot copied” tự nó không bảo đảm dữ liệu đúng, mới hoặc khôi phục được.
+**Remember:** the goal of cross-region copies is **recovering the system within committed RPO/RTO when the source fails**. Achieving this requires choosing the right mechanism per dataset, calculating **real bandwidth/bursts/backlog**, measuring the **newest complete recovery point at the destination**, securing permissions/KMS/retention, and running regular **full-application restore drills**. A badge reading "replication enabled" or "snapshot copied" alone never guarantees data is accurate, fresh, or restorable.

@@ -1,173 +1,173 @@
-# Thuật ngữ miền
+# Domain Terminology
 
-## Thuật ngữ miền là gì?
+## What Is Domain Terminology?
 
-Một miền (domain) là phạm vi kiến thức và hoạt động mà một hệ thống phần mềm cần hỗ trợ. Miền có thể là thương mại điện tử, ngân hàng, vận tải, quản lý bệnh viện, xây dựng phần mềm hoặc một lĩnh vực kỹ thuật hẹp hơn. Mỗi miền có các đối tượng, hoạt động, trạng thái, quy tắc và cách gọi riêng.
+A domain is the scope of knowledge and activities that a software system needs to support. A domain can be e-commerce, banking, logistics, hospital management, software construction, or a narrower technical field. Each domain has its own objects, activities, states, rules, and ways of naming things.
 
-**Thuật ngữ miền (domain terms)** là những từ và cụm từ mà người làm trong miền sử dụng để gọi tên các khái niệm đó. Trong miền thương mại điện tử, các thuật ngữ có thể gồm *khách hàng*, *giỏ hàng*, *đơn hàng*, *dòng hàng*, *thanh toán*, *hoàn tiền* và *vận chuyển*. Trong miền vận tải, người dùng có thể nói đến *chuyến*, *điểm nhận*, *điểm giao*, *tải trọng*, *tuyến đường* và *biên bản bàn giao*.
+**Domain terms** are the words and phrases that practitioners in a domain use to name those concepts. In e-commerce, terms may include *customer*, *shopping cart*, *order*, *line item*, *payment*, *refund*, and *shipping*. In logistics, users may talk about *trip*, *pickup point*, *delivery point*, *payload*, *route*, and *handover receipt*.
 
-Thuật ngữ miền mang theo ý nghĩa nghiệp vụ. Chẳng hạn, từ “đơn hàng” không chỉ là một đối tượng có mã định danh trong chương trình. Nó còn gắn với quy tắc về người đặt, mặt hàng, số lượng, giá, trạng thái, thanh toán, hủy và giao hàng. Muốn mô hình hóa đúng miền, người thiết kế cần hiểu ý nghĩa và quan hệ của thuật ngữ, chứ không chỉ chọn tên biến dễ đọc.
+Domain terms carry business meaning. For instance, the word "order" is not merely an object with an identifier in a program. It is also tied to rules regarding the buyer, items, quantities, pricing, status, payment, cancellation, and delivery. To model a domain accurately, designers must understand the meaning and relationships of terms rather than merely picking readable variable names.
 
-Trong thiết kế ngôn ngữ chuyên miền (domain-specific language, DSL), thuật ngữ miền là nền tảng để xây dựng từ vựng của ngôn ngữ. DSL tốt cho phép người dùng diễn đạt vấn đề bằng những từ mà họ hiểu và đang sử dụng trong công việc. Vì vậy, việc thu thập, định nghĩa và thống nhất thuật ngữ là một phần quan trọng của quá trình thiết kế DSL.
+In designing a Domain-Specific Language (DSL), domain terminology is the foundation for building the language's vocabulary. A good DSL allows users to express problems using words they already understand and use in their work. Therefore, collecting, defining, and aligning terminology is a vital part of the DSL design process.
 
-## Phân biệt thuật ngữ miền với từ khóa và cú pháp của DSL
+## Distinguishing Domain Terms from DSL Keywords and Syntax
 
-Ba khái niệm này có liên quan nhưng không đồng nhất:
+These three concepts are related but not identical:
 
-| Khái niệm | Ý nghĩa | Ví dụ trong DSL giả định về đơn hàng |
+| Concept | Meaning | Example in a hypothetical order DSL |
 |---|---|---|
-| Thuật ngữ miền | Từ gọi tên một khái niệm, hoạt động hoặc quy tắc nghiệp vụ | `customer`, `order`, `shipment`, `refund` |
-| Từ khóa của DSL | Từ được ngôn ngữ dành riêng để tạo cấu trúc hoặc chỉ định thao tác | `CREATE`, `WHEN`, `THEN`, `WHERE` |
-| Cú pháp (syntax) | Quy tắc kết hợp từ khóa, tên miền, toán tử và giá trị thành biểu thức hợp lệ | `WHEN order.status IS "PAID" THEN shipment.create()` |
+| Domain term | Word naming a business concept, activity, or rule | `customer`, `order`, `shipment`, `refund` |
+| DSL keyword | Word reserved by the language to form structure or specify operations | `CREATE`, `WHEN`, `THEN`, `WHERE` |
+| Syntax | Rules for combining keywords, domain names, operators, and values into valid expressions | `WHEN order.status IS "PAID" THEN shipment.create()` |
 
-Một thuật ngữ miền có thể được dùng làm tên trong DSL, nhưng không nhất thiết phải là từ khóa. Ví dụ, `order` có thể là tên một loại đối tượng miền; `WHEN` là từ khóa điều khiển cấu trúc; dấu `.` và toán tử `IS` góp phần tạo nên cú pháp. Tách bạch các khái niệm giúp người thiết kế biết phần nào phản ánh nghiệp vụ và phần nào chỉ phục vụ việc viết, phân tích hoặc thực thi chương trình.
+A domain term can be used as an identifier in a DSL, though it does not necessarily have to be a keyword. For example, `order` can be the name of a domain object type; `WHEN` is a control-structure keyword; the dot `.` and the `IS` operator help form the syntax. Separating these concepts helps designers distinguish which parts reflect business meaning and which parts serve only for writing, parsing, or executing programs.
 
-Ngữ nghĩa (semantics) cũng cần được phân biệt với cú pháp. Cú pháp xác định biểu thức nào được viết đúng cấu trúc; ngữ nghĩa xác định biểu thức đó có ý nghĩa gì và có hợp lệ trong miền hay không. Chẳng hạn, `refund.create(order)` có thể đúng cú pháp nhưng vẫn không hợp lệ về nghiệp vụ nếu đơn hàng chưa được thanh toán hoặc đã bị hoàn tiền toàn bộ. Bộ kiểm tra của DSL cần hiểu quy tắc này nếu muốn phát hiện lỗi sớm.
+Semantics must also be distinguished from syntax. Syntax determines which expressions are structurally well-formed; semantics determines what an expression means and whether it is valid in the domain. For example, `refund.create(order)` may be syntactically valid yet business-invalid if the order has not been paid or has already been fully refunded. The DSL's checker must understand this rule to catch errors early.
 
-## Những loại thuật ngữ thường gặp trong một miền
+## Common Categories of Terms in a Domain
 
-Thuật ngữ miền không chỉ là danh từ. Khi khảo sát một lĩnh vực, cần ghi nhận nhiều loại từ khác nhau vì mỗi loại thể hiện một phần của mô hình.
+Domain terminology does not consist solely of nouns. When surveying a field, record multiple parts of speech because each represents a different aspect of the model.
 
-### Đối tượng và khái niệm
+### Objects and Concepts
 
-Danh từ thường gọi tên những đối tượng hoặc khái niệm mà hệ thống cần quản lý, ví dụ `Customer`, `Order`, `Product`, `Invoice` hoặc `Shipment`. Một số khái niệm có vòng đời và danh tính riêng; một số khác chỉ biểu diễn giá trị hoặc đặc tính.
+Nouns typically name objects or concepts the system needs to manage, such as `Customer`, `Order`, `Product`, `Invoice`, or `Shipment`. Some concepts have their own lifecycle and identity; others only represent values or properties.
 
-Trong mô hình hướng đối tượng hoặc thiết kế miền, có thể gặp các cách phân loại như:
+In object-oriented modeling or domain design, classifications such as the following appear:
 
-- **Thực thể (entity):** đối tượng có danh tính ổn định trong miền, chẳng hạn một khách hàng hoặc một đơn hàng. Thuộc tính của nó có thể thay đổi trong suốt vòng đời nhưng vẫn là cùng một thực thể.
-- **Đối tượng giá trị (value object):** khái niệm được xác định bởi giá trị của nó, chẳng hạn địa chỉ giao hàng, khoảng thời gian hoặc số tiền. Hai đối tượng có cùng giá trị theo quy tắc của miền có thể được xem là tương đương.
-- **Tập hợp hoặc nhóm (collection):** một tập các đối tượng được xét cùng nhau, chẳng hạn các dòng hàng trong đơn hàng hoặc danh sách điểm giao của một chuyến.
+- **Entity:** an object with a stable identity in the domain, such as a customer or an order. Its attributes may change over its lifecycle while remaining the same entity.
+- **Value object:** a concept defined by its value, such as a delivery address, time interval, or monetary amount. Two objects with the same value according to domain rules can be considered equivalent.
+- **Collection or group:** a set of objects considered together, such as line items in an order or the list of delivery stops on a trip.
 
-Đây là những cách phân loại hữu ích khi xây dựng mô hình miền, nhưng không phải mọi DSL đều phải biểu diễn chúng bằng lớp hoặc kiểu dữ liệu có cùng tên. Điều quan trọng là hiểu mỗi thuật ngữ đại diện cho điều gì và những thao tác nào có ý nghĩa với nó.
+These classifications are helpful when building a domain model, though not every DSL has to represent them with classes or data types bearing the same names. What matters is understanding what each term represents and which operations make sense on it.
 
-### Hoạt động và hành động
+### Activities and Actions
 
-Động từ thường diễn tả việc người dùng hoặc hệ thống thực hiện, ví dụ `placeOrder`, `cancelOrder`, `capturePayment`, `dispatchShipment` hoặc `issueRefund`. Động từ cần được định nghĩa chính xác vì các từ gần nghĩa có thể biểu thị những hành động khác nhau.
+Verbs usually express actions performed by users or the system, such as `placeOrder`, `cancelOrder`, `capturePayment`, `dispatchShipment`, or `issueRefund`. Verbs must be defined precisely because near-synonyms may denote distinct actions.
 
-Ví dụ, *đặt hàng* là hành động tạo yêu cầu mua hàng; *xác nhận đơn hàng* có thể là bước kiểm tra và chấp nhận yêu cầu; *thanh toán* là quá trình xử lý nghĩa vụ tiền; *ghi nhận thanh toán* có thể chỉ là lưu kết quả từ một cổng thanh toán. Nếu dùng các từ này thay thế cho nhau, DSL có nguy cơ tạo ra hành vi sai.
+For example, *placing an order* is the action of creating a purchase request; *confirming an order* may be the step of validating and accepting the request; *paying* is the process of settling a monetary obligation; *recording a payment* may simply mean storing the result from a payment gateway. If these words are used interchangeably, the DSL risks producing incorrect behavior.
 
-### Trạng thái và vòng đời
+### States and Lifecycles
 
-Tính từ hoặc cụm từ mô tả trạng thái thường cho biết một đối tượng đang ở giai đoạn nào, chẳng hạn `DRAFT`, `PENDING_PAYMENT`, `PAID`, `CANCELLED` hoặc `SHIPPED`. Các trạng thái thường có quan hệ chuyển tiếp: một đơn hàng đang ở trạng thái nháp có thể được gửi đi, nhưng một đơn đã giao có thể không được phép hủy theo cùng quy tắc.
+Adjectives or phrases describing states typically indicate what stage an object is in, such as `DRAFT`, `PENDING_PAYMENT`, `PAID`, `CANCELLED`, or `SHIPPED`. States usually have transition relationships: an order in draft state can be submitted, whereas a delivered order may not be cancelable under the same rules.
 
-Khi định nghĩa thuật ngữ trạng thái, cần làm rõ:
+When defining state terms, clarify:
 
-- Điều kiện để một đối tượng đi vào trạng thái đó.
-- Những hành động nào được phép hoặc bị cấm trong trạng thái đó.
-- Những trạng thái nào có thể chuyển đến tiếp theo.
-- Sự kiện hoặc tác nhân nào làm thay đổi trạng thái.
+- Conditions for an object to enter that state.
+- Which actions are allowed or prohibited in that state.
+- Which states can be transitioned to next.
+- Which events or actors trigger state changes.
 
-Không nên chỉ liệt kê tên trạng thái mà bỏ qua ý nghĩa và quy tắc chuyển trạng thái của chúng.
+Do not merely list state names while omitting their meaning and state transition rules.
 
-### Thuộc tính, đơn vị và giới hạn
+### Attributes, Units, and Limits
 
-Một số thuật ngữ mô tả thuộc tính của đối tượng, ví dụ `quantity`, `unitPrice`, `weight`, `currency`, `deliveryDate` hoặc `capacity`. Định nghĩa cần chỉ rõ kiểu dữ liệu, đơn vị đo, miền giá trị và cách xử lý giá trị không hợp lệ.
+Some terms describe attributes of objects, such as `quantity`, `unitPrice`, `weight`, `currency`, `deliveryDate`, or `capacity`. Definitions must specify data type, unit of measurement, value range, and how invalid values are handled.
 
-Ví dụ, `weight` có thể được hiểu là gram, kilogram hoặc pound. `amount` có thể là số tiền trước thuế, sau thuế hoặc số tiền đã thanh toán. Nếu không ghi rõ, cùng một biểu thức DSL có thể bị diễn giải khác nhau giữa các nhóm hoặc hệ thống.
+For example, `weight` could be interpreted as grams, kilograms, or pounds. `amount` could mean pre-tax amount, post-tax amount, or paid amount. Without specifying clearly, the same DSL expression could be interpreted differently across teams or systems.
 
-### Vai trò và tác nhân
+### Roles and Actors
 
-Các thuật ngữ như `buyer`, `seller`, `approver`, `operator` hoặc `carrier` chỉ vai trò của người hay hệ thống tham gia vào quy trình. Một người có thể giữ nhiều vai trò trong các ngữ cảnh khác nhau. Định nghĩa vai trò cần chỉ rõ quyền, trách nhiệm và phạm vi hành động liên quan.
+Terms such as `buyer`, `seller`, `approver`, `operator`, or `carrier` denote roles of people or systems participating in a workflow. One person may hold multiple roles in different contexts. Role definitions must clarify permissions, responsibilities, and related scopes of action.
 
-### Quy tắc và điều kiện nghiệp vụ
+### Business Rules and Conditions
 
-Các cụm từ như *đơn hàng hợp lệ*, *khách hàng ưu tiên*, *giao hàng miễn phí* hoặc *hạn mức tín dụng* thường là tên gọi ngắn cho một nhóm quy tắc. Ví dụ, “khách hàng ưu tiên” có thể dựa trên hạng thành viên, doanh thu trong một khoảng thời gian hoặc quyết định của bộ phận chăm sóc khách hàng. Khi dùng cụm từ đó trong DSL, cần mô tả tiêu chí xác định thay vì để ý nghĩa phụ thuộc vào suy đoán của người đọc.
+Phrases such as *valid order*, *priority customer*, *free shipping*, or *credit limit* are often shorthand names for a set of rules. For example, "priority customer" could be based on membership tier, revenue over a time period, or a customer care decision. When using such phrases in a DSL, describe the determining criteria rather than leaving meaning to reader guesswork.
 
-## Xây dựng bảng thuật ngữ miền
+## Building a Domain Glossary
 
-Bảng thuật ngữ (glossary) là nơi ghi lại cách gọi thống nhất và ý nghĩa của từng khái niệm. Đây có thể là tài liệu riêng, một phần của đặc tả DSL hoặc dữ liệu có cấu trúc được dùng trong công cụ phát triển.
+A glossary is where agreed-upon names and meanings of concepts are recorded. It can be a standalone document, part of the DSL specification, or structured data used inside development tools.
 
-Một mục thuật ngữ nên có những thông tin phù hợp với miền và quy mô dự án:
+A glossary entry should contain information appropriate to the domain and project scale:
 
-| Trường thông tin | Nội dung cần ghi |
+| Information field | Content to record |
 |---|---|
-| Thuật ngữ chuẩn | Tên được thống nhất để dùng trong tài liệu và DSL |
-| Định nghĩa | Ý nghĩa chính xác trong phạm vi miền đang xét |
-| Loại khái niệm | Đối tượng, hành động, trạng thái, thuộc tính, vai trò hoặc quy tắc |
-| Thuật ngữ liên quan | Các khái niệm có quan hệ trực tiếp với thuật ngữ này |
-| Thuật ngữ đồng nghĩa hoặc tên cũ | Những cách gọi khác cần nhận diện và quy tắc chuyển đổi sang tên chuẩn |
-| Ví dụ và phản ví dụ | Trường hợp minh họa việc dùng đúng hoặc sai thuật ngữ |
-| Ràng buộc | Điều kiện, đơn vị, phạm vi giá trị hoặc quy tắc liên quan |
-| Nguồn xác nhận | Vai trò hoặc tài liệu nghiệp vụ xác nhận định nghĩa |
+| Standard term | Name agreed upon for use in documentation and the DSL |
+| Definition | Exact meaning within the scope of the domain under consideration |
+| Concept kind | Object, action, state, attribute, role, or rule |
+| Related terms | Concepts directly related to this term |
+| Synonyms or legacy names | Alternative names to recognize and rules for mapping to the standard name |
+| Examples and counterexamples | Cases illustrating correct and incorrect usage of the term |
+| Constraints | Conditions, units, value ranges, or related rules |
+| Confirmation source | Business role or document confirming the definition |
 
-Ví dụ rút gọn cho miền thương mại điện tử:
+Condensed example for the e-commerce domain:
 
-| Thuật ngữ chuẩn | Định nghĩa trong miền | Quan hệ hoặc lưu ý |
+| Standard term | Definition in the domain | Relationships or notes |
 |---|---|---|
-| Khách hàng (`Customer`) | Chủ thể tạo và quản lý yêu cầu mua hàng | Có thể sở hữu nhiều đơn hàng |
-| Đơn hàng (`Order`) | Yêu cầu mua một hoặc nhiều sản phẩm của khách hàng | Có trạng thái, dòng hàng và thông tin thanh toán |
-| Dòng hàng (`OrderLine`) | Một mục sản phẩm cùng số lượng trong đơn hàng | Thuộc về một đơn hàng; số lượng phải thỏa quy tắc miền |
-| Thanh toán (`Payment`) | Giao dịch dùng để thanh toán một nghĩa vụ của đơn hàng | Có số tiền, phương thức và trạng thái xử lý |
-| Hoàn tiền (`Refund`) | Giao dịch trả lại một phần hoặc toàn bộ số tiền đã thu | Phải tham chiếu khoản thanh toán hoặc đơn hàng liên quan |
-| Vận đơn (`Shipment`) | Thông tin về việc chuyển hàng đến địa chỉ nhận | Có thể liên quan đến một hoặc nhiều dòng hàng tùy mô hình giao nhận |
+| Customer (`Customer`) | Entity that creates and manages purchase requests | Can own multiple orders |
+| Order (`Order`) | Customer's request to purchase one or more products | Has status, line items, and payment details |
+| Line item (`OrderLine`) | A product entry along with quantity in an order | Belongs to one order; quantity must satisfy domain rules |
+| Payment (`Payment`) | Transaction used to settle an order obligation | Has amount, method, and processing status |
+| Refund (`Refund`) | Transaction returning part or all of a collected amount | Must reference the related payment or order |
+| Shipment (`Shipment`) | Information about delivering goods to the destination address | May relate to one or multiple line items depending on fulfillment model |
 
-Định nghĩa trong bảng chỉ là ví dụ. Mỗi tổ chức cần xác nhận thuật ngữ dựa trên quy trình và chính sách thực tế của mình. Ví dụ, một doanh nghiệp có thể gọi một yêu cầu mua hàng là “đơn đặt hàng” trước khi chấp nhận, trong khi doanh nghiệp khác chỉ dùng “đơn hàng” sau khi đã xác nhận. Sự khác biệt đó ảnh hưởng trực tiếp đến trạng thái và hành động mà DSL cần hỗ trợ.
+Definitions in the table are examples only. Each organization must confirm terms based on its actual workflows and policies. For instance, one business may call a purchase request a "purchase order" before acceptance, while another uses "order" only after confirmation. That difference directly affects the states and actions the DSL needs to support.
 
-## Phát hiện và xử lý sự mơ hồ trong thuật ngữ
+## Detecting and Resolving Terminology Ambiguity
 
-Một từ trong ngôn ngữ tự nhiên có thể mang nhiều nghĩa. Ngược lại, một khái niệm có thể được gọi bằng nhiều từ khác nhau. Đây là nguồn gây nhầm lẫn phổ biến khi biến ngôn ngữ nghiệp vụ thành từ vựng của DSL.
+A single word in natural language can carry multiple meanings. Conversely, a single concept can be called by several different words. This is a common source of confusion when turning business language into DSL vocabulary.
 
-### Một từ có nhiều nghĩa
+### One Word with Multiple Meanings
 
-Ví dụ, từ “tài khoản” có thể chỉ tài khoản đăng nhập, tài khoản khách hàng hoặc tài khoản kế toán. Nếu DSL dùng `account` mà không xác định ngữ cảnh, biểu thức có thể khó hiểu hoặc dẫn đến truy cập nhầm loại dữ liệu.
+For example, the word "account" might mean a login account, a customer account, or a ledger account. If a DSL uses `account` without specifying context, expressions can become hard to understand or lead to accessing the wrong type of data.
 
-Có thể giải quyết bằng cách:
+This can be resolved by:
 
-- Dùng tên cụ thể hơn như `UserAccount`, `CustomerAccount` và `LedgerAccount`.
-- Đặt thuật ngữ trong ngữ cảnh rõ ràng, chẳng hạn `customer.account` và `ledger.account`.
-- Định nghĩa riêng từng nghĩa trong bảng thuật ngữ và chỉ rõ phạm vi sử dụng.
+- Using more specific names such as `UserAccount`, `CustomerAccount`, and `LedgerAccount`.
+- Placing terms in clear context, such as `customer.account` and `ledger.account`.
+- Defining each meaning separately in the glossary and stating its scope of use.
 
-### Một khái niệm có nhiều tên
+### One Concept with Multiple Names
 
-Các nhóm có thể gọi cùng một khái niệm là “người mua”, “khách mua” hoặc “khách hàng”. Cần xác định các từ đó thực sự đồng nghĩa trong miền hay chỉ gần nghĩa. Nếu là một khái niệm, chọn một tên chuẩn cho DSL và ghi lại các tên khác để hỗ trợ tài liệu, chuyển đổi dữ liệu hoặc tương thích với hệ thống cũ.
+Teams may call the same concept "buyer," "purchaser," or "customer." Determine whether those words are truly synonymous in the domain or merely near-synonyms. If they are one concept, choose a standard name for the DSL and record the others to support documentation, data migration, or backward compatibility with legacy systems.
 
-### Một từ gần nghĩa nhưng khác quy tắc
+### Similar Words with Different Rules
 
-“Hủy đơn” và “từ chối đơn” có thể tạo ra kết quả giống nhau ở giao diện, nhưng chủ thể thực hiện và hệ quả nghiệp vụ có thể khác nhau. Người mua có thể hủy yêu cầu của mình; người bán có thể từ chối một yêu cầu chưa được chấp nhận. Nếu gộp cả hai thành `cancel`, hệ thống có thể mất thông tin quan trọng về trách nhiệm và lịch sử xử lý.
+"Cancel order" and "reject order" may produce similar results in a UI, yet the acting party and business consequences can differ. A buyer can cancel their own request; a seller can reject an unaccepted request. Merging both into `cancel` can cause the system to lose important information about responsibility and processing history.
 
-### Thuật ngữ phụ thuộc ngữ cảnh
+### Context-Dependent Terms
 
-Một thuật ngữ có thể có ý nghĩa khác nhau giữa các bộ phận hoặc các phạm vi nghiệp vụ. Chẳng hạn, “khách hàng đang hoạt động” trong bộ phận bán hàng có thể là người có giao dịch gần đây, còn trong hệ thống xác thực có thể là tài khoản chưa bị khóa. Cần ghi rõ ngữ cảnh áp dụng, tiêu chí và chủ thể chịu trách nhiệm xác nhận định nghĩa.
+A term can have different meanings across departments or business scopes. For example, "active customer" in sales might mean someone with a recent transaction, whereas in an authentication system it might mean an account that is not locked. Specify the applicable context, criteria, and owner responsible for confirming the definition.
 
-## Thuật ngữ và ranh giới miền
+## Terminology and Domain Boundaries
 
-Không phải mọi thuật ngữ đều có một định nghĩa duy nhất trên toàn bộ tổ chức. Khi nhiều nhóm nghiệp vụ sử dụng cùng một từ với ý nghĩa khác nhau, việc ép họ dùng chung một định nghĩa có thể làm mô hình trở nên thiếu chính xác.
+Not every term has a single definition across an entire organization. When multiple business groups use the same word with different meanings, forcing them to share one definition can make the model inaccurate.
 
-Trong thiết kế hướng miền (Domain-Driven Design), **ngữ cảnh giới hạn (bounded context)** là ranh giới trong đó một mô hình và cách dùng thuật ngữ nhất quán. Ví dụ, từ “sản phẩm” trong danh mục hàng hóa có thể nhấn mạnh tên, mô tả và thuộc tính hiển thị; trong kho vận, mô hình có thể quan tâm đến mã lưu kho, kích thước và trọng lượng; trong kế toán, trọng tâm có thể là cách ghi nhận giá trị và thuế.
+In Domain-Driven Design (DDD), a **bounded context** is a boundary within which a model and terminology usage are consistent. For example, the word "product" in a merchandise catalog may emphasize name, description, and display attributes; in warehousing, the model may care about SKU, dimensions, and weight; in accounting, the focus may be valuation and tax treatment.
 
-Các ngữ cảnh có thể trao đổi dữ liệu với nhau, nhưng không nên mặc định rằng cùng tên có nghĩa là cùng mô hình. Khi DSL phục vụ một ngữ cảnh cụ thể, từ vựng của nó nên phản ánh đúng ngữ cảnh đó. Nếu DSL kết nối nhiều ngữ cảnh, cần xác định rõ cách ánh xạ thuật ngữ và chuyển đổi ý nghĩa giữa chúng.
+Contexts can exchange data with one another, yet one should not assume that identical names imply identical models. When a DSL serves a specific context, its vocabulary should faithfully reflect that context. If a DSL bridges multiple contexts, clearly define how terms are mapped and meanings translated between them.
 
-Sơ đồ khái quát:
+Conceptual diagram:
 
 ```text
-Ngữ cảnh Bán hàng                 Ngữ cảnh Kho vận
+Sales Context                     Warehouse Context
 ------------------                -----------------
 Product                           StockItem
-  - tên hiển thị                    - mã lưu kho
-  - giá bán                         - vị trí lưu trữ
-  - mô tả                           - số lượng tồn
+  - display name                    - SKU
+  - selling price                   - storage location
+  - description                     - stock quantity
        |                                  |
-       +------ mã sản phẩm / ánh xạ ------+
+       +------ product code / mapping ----+
 ```
 
-Trong ví dụ, `Product` và `StockItem` có thể liên quan đến cùng một mặt hàng nhưng phục vụ những mô hình và quy tắc khác nhau. Việc ánh xạ giữa chúng cần được định nghĩa rõ, thay vì chỉ đổi tên hai đối tượng cho giống nhau.
+In the example, `Product` and `StockItem` may refer to the same physical item yet serve different models and rules. The mapping between them must be explicitly defined rather than merely renaming the two objects to match.
 
-## Từ thuật ngữ miền đến mô hình và biểu thức DSL
+## From Domain Terminology to Models and DSL Expressions
 
-Thu thập từ ngữ mới chỉ là bước đầu. Để tạo ra DSL có thể phân tích và thực thi, cần xác định mối liên hệ giữa thuật ngữ, cấu trúc dữ liệu, hành động và quy tắc.
+Collecting words is only the first step. To build a DSL that can be parsed and executed, establish the links among terms, data structures, actions, and rules.
 
-Một quy trình thực hiện có thể gồm:
+An execution process can include:
 
-1. **Thu thập cách gọi thực tế:** phỏng vấn chuyên gia, quan sát quy trình, đọc biểu mẫu, báo cáo, hợp đồng và tài liệu đang được sử dụng.
-2. **Ghi lại định nghĩa và ngữ cảnh:** với mỗi từ, hỏi nó chỉ đối tượng nào, ai sử dụng, khi nào được dùng và có trường hợp nào mang nghĩa khác không.
-3. **Nhóm các thuật ngữ liên quan:** xác định đối tượng, thuộc tính, hành động, trạng thái, vai trò và quy tắc; làm rõ quan hệ giữa chúng.
-4. **Tìm điểm mơ hồ:** ghi nhận từ đồng nghĩa, từ đồng âm khác nghĩa, tên viết tắt và những khác biệt giữa các nhóm.
-5. **Thống nhất tên chuẩn:** cùng chuyên gia miền chọn từ dễ hiểu, đủ cụ thể và ổn định trong phạm vi đã xác định.
-6. **Chuyển thành mô hình:** xác định kiểu dữ liệu, quan hệ, thao tác, trạng thái và điều kiện hợp lệ tương ứng.
-7. **Thử diễn đạt bằng DSL:** viết các biểu thức đại diện cho tác vụ thông thường và tình huống biên, sau đó nhờ người dùng miền đọc và xác nhận.
-8. **Duy trì bảng thuật ngữ:** quản lý người chịu trách nhiệm, lịch sử thay đổi, thuật ngữ cũ và ảnh hưởng của mỗi lần đổi tên hoặc đổi nghĩa.
+1. **Collect real usage:** interview experts, observe workflows, and read forms, reports, contracts, and documents currently in use.
+2. **Record definitions and contexts:** for each word, ask which object it denotes, who uses it, when it is used, and whether it ever carries another meaning.
+3. **Group related terms:** identify objects, attributes, actions, states, roles, and rules; clarify relationships among them.
+4. **Spot ambiguities:** record synonyms, homonyms, abbreviations, and differences across teams.
+5. **Align on standard names:** together with domain experts, choose names that are understandable, sufficiently specific, and stable within the defined scope.
+6. **Translate into a model:** define corresponding data types, relationships, operations, states, and validity conditions.
+7. **Trial DSL expressions:** write representative expressions for normal tasks and edge cases, then ask domain users to read and confirm them.
+8. **Maintain the glossary:** track owners, change history, deprecated terms, and the impact of every rename or semantic shift.
 
-Ví dụ, sau khi thống nhất thuật ngữ “đơn hàng”, “thanh toán” và “hoàn tiền”, DSL giả định có thể biểu đạt:
+For example, after aligning on the terms "order," "payment," and "refund," a hypothetical DSL might express:
 
 ```text
 WHEN order.status IS "CONFIRMED"
@@ -179,39 +179,39 @@ THEN refund.create(
 )
 ```
 
-Đoạn mã chỉ minh họa cách dùng thuật ngữ. Một DSL thực tế còn phải quy định `CAPTURED` nghĩa là gì, số tiền hoàn có vượt quá số tiền đã thu hay không, đơn vị tiền tệ được xác định ở đâu và ai có quyền tạo yêu cầu hoàn tiền. Những chi tiết này thuộc ngữ nghĩa và quy tắc của miền.
+The snippet only illustrates using terminology. A real DSL must still specify what `CAPTURED` means, whether refund amount can exceed collected amount, where currency is defined, and who has permission to create refund requests. These details belong to domain semantics and rules.
 
-## Nguyên tắc đặt tên thuật ngữ cho DSL
+## Principles for Naming Terms in a DSL
 
-Tên gọi trong DSL cần vừa gần với ngôn ngữ của người dùng miền, vừa đủ rõ để công cụ xử lý nhất quán. Một số nguyên tắc hữu ích:
+Names in a DSL should be close to domain users' language while remaining clear enough for tooling to process consistently. Useful principles include:
 
-- **Ưu tiên từ đang được dùng trong công việc:** tên gọi quen thuộc giúp người dùng đọc và xác nhận biểu thức dễ hơn. Tránh tự tạo thuật ngữ kỹ thuật nếu miền đã có từ rõ nghĩa.
-- **Một tên chuẩn cho một khái niệm trong cùng ngữ cảnh:** hạn chế việc cùng một khái niệm xuất hiện dưới nhiều tên trong DSL. Có thể lưu bí danh ở lớp chuyển đổi nếu cần tương thích.
-- **Tên phải phân biệt được các khái niệm gần nhau:** nếu “người dùng” và “khách hàng” có vai trò khác nhau, không nên đặt cả hai thành `user`.
-- **Thể hiện đúng loại ý nghĩa:** tên hành động nên là động từ; tên đối tượng nên là danh từ; trạng thái nên diễn đạt một tình trạng có thể kiểm tra.
-- **Tránh tên quá rộng hoặc phụ thuộc cách triển khai:** các từ như `data`, `item`, `process` thường không đủ thông tin nếu không có ngữ cảnh cụ thể.
-- **Quy định cách viết nhất quán:** thống nhất chữ hoa, chữ thường, dấu gạch nối, dạng số ít/số nhiều và cách viết tên viết tắt.
-- **Cân nhắc ngôn ngữ và bản địa hóa:** nếu người dùng làm việc bằng tiếng Việt nhưng mã nguồn dùng tiếng Anh, cần xác định rõ tên hiển thị, tên trong DSL và quy tắc ánh xạ; không để hai bộ thuật ngữ phát triển lệch nhau.
-- **Kiểm tra khả năng đọc thành câu:** thử đọc biểu thức như một yêu cầu nghiệp vụ. Nếu người dùng miền hiểu sai, tên hoặc cấu trúc cần được điều chỉnh.
+- **Prefer words already used in work:** familiar names help users read and verify expressions more easily. Avoid inventing technical jargon when the domain already has clear terms.
+- **One standard name per concept within a context:** avoid letting the same concept appear under multiple names in the DSL. Aliases can be kept in a translation layer if compatibility is needed.
+- **Names must distinguish closely related concepts:** if "user" and "customer" have different roles, do not name both `user`.
+- **Reflect the right kind of meaning:** action names should be verbs; object names should be nouns; states should express a testable condition.
+- **Avoid overly broad or implementation-tied names:** words like `data`, `item`, or `process` rarely carry enough information without specific context.
+- **Establish consistent formatting conventions:** standardize capitalization, hyphens/underscores, singular/plural forms, and abbreviation conventions.
+- **Consider language and localization:** if users work in Vietnamese while the source code uses English, clearly define display names, DSL names, and mapping rules; do not let the two sets of terms diverge.
+- **Test readability as a sentence:** try reading expressions as business requirements. If domain users misread them, names or structure need adjustment.
 
-Tên rõ ràng vẫn cần định nghĩa chính xác. Một thuật ngữ nghe quen thuộc không có nghĩa mọi người đều hiểu giống nhau; bảng thuật ngữ và ví dụ sử dụng mới là căn cứ thống nhất.
+Clear names still require exact definitions. A familiar-sounding term does not guarantee everyone understands it the same way; the glossary and usage examples serve as the shared reference.
 
-## Duy trì thuật ngữ khi miền thay đổi
+## Maintaining Terminology as the Domain Changes
 
-Miền nghiệp vụ không đứng yên. Sản phẩm mới, quy định mới, quy trình mới hoặc việc sáp nhập hệ thống có thể làm xuất hiện khái niệm mới và thay đổi ý nghĩa của khái niệm cũ. Vì DSL dựa trên từ vựng miền, những thay đổi này cần được quản lý có chủ đích.
+Business domains do not stand still. New products, new regulations, new processes, or system mergers can introduce new concepts and alter the meaning of old ones. Because a DSL rests on domain vocabulary, these changes must be managed deliberately.
 
-Khi thay đổi một thuật ngữ, cần xác định đó là:
+When changing a term, determine whether it is:
 
-- **Đổi tên:** khái niệm và quy tắc giữ nguyên, chỉ thay cách gọi. Có thể hỗ trợ tên cũ trong một khoảng thời gian và thông báo cách chuyển đổi.
-- **Tách khái niệm:** một thuật ngữ cũ được chia thành nhiều khái niệm cụ thể hơn. Cần xác định dữ liệu và biểu thức cũ ánh xạ sang khái niệm mới ra sao.
-- **Gộp khái niệm:** nhiều thuật ngữ được xác định là cùng một khái niệm trong ngữ cảnh mới. Cần kiểm tra các quy tắc cũ có thực sự tương đương không.
-- **Thay đổi định nghĩa:** tên giữ nguyên nhưng điều kiện hoặc ý nghĩa thay đổi. Đây thường là thay đổi có ảnh hưởng lớn vì biểu thức cũ vẫn có thể hợp cú pháp nhưng cho kết quả khác.
-- **Loại bỏ thuật ngữ:** khái niệm không còn được sử dụng. Cần xác định thời điểm ngừng hỗ trợ và cách xử lý tài liệu hoặc cấu hình cũ.
+- **Rename:** concept and rules remain unchanged, only the name changes. The old name may be supported temporarily alongside migration guidance.
+- **Split concept:** an old term is divided into multiple more specific concepts. Define how legacy data and expressions map to the new concepts.
+- **Merge concepts:** multiple terms are recognized as the same concept in a new context. Verify whether the old rules are truly equivalent.
+- **Definition change:** the name remains unchanged while conditions or meaning change. This is usually a high-impact change because old expressions may remain syntactically valid while producing different results.
+- **Deprecation/removal:** a concept is no longer used. Determine the end-of-support timeline and how legacy documents or configurations are handled.
 
-Quản lý phiên bản bảng thuật ngữ, đặc tả DSL và bộ thực thi giúp nhóm biết một biểu thức được hiểu theo bộ quy tắc nào. Với thay đổi có ảnh hưởng đến kết quả nghiệp vụ, cần có tài liệu chuyển đổi và kiểm thử các trường hợp sử dụng hiện có.
+Versioning the glossary, DSL specification, and execution engine helps the team know under which rule set an expression is interpreted. For changes affecting business outcomes, provide migration documentation and test existing use cases.
 
-## Kết luận
+## Conclusion
 
-Thuật ngữ miền là vốn từ vựng phản ánh cách một lĩnh vực gọi tên đối tượng, hoạt động, trạng thái, thuộc tính, vai trò và quy tắc của nó. Trong DSL, những thuật ngữ này tạo nên lớp ngôn ngữ gần với công việc thực tế của người dùng. Chúng chỉ phát huy tác dụng khi được định nghĩa rõ, đặt trong đúng ranh giới ngữ cảnh, phân biệt với từ khóa và cú pháp, đồng thời được duy trì khi nghiệp vụ thay đổi.
+Domain terminology is the vocabulary reflecting how a field names its objects, activities, states, attributes, roles, and rules. In a DSL, these terms form a language layer close to users' real work. They are effective only when clearly defined, placed within proper context boundaries, distinguished from keywords and syntax, and maintained as the business evolves.
 
-Một bảng thuật ngữ tốt giúp chuyên gia miền và người phát triển cùng hiểu một khái niệm theo một cách thống nhất. Từ nền tảng đó, nhóm có thể xây dựng mô hình, cú pháp và ngữ nghĩa DSL sao cho biểu thức vừa dễ đọc đối với con người vừa đủ chính xác để công cụ kiểm tra và thực thi.
+A good glossary enables domain experts and developers to share a unified understanding of every concept. From that foundation, the team can construct the DSL model, syntax, and semantics so expressions are both readable to humans and precise enough for tools to validate and execute.

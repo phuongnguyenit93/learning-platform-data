@@ -1,25 +1,25 @@
-# Lỗi từng lệnh, ngắt kết nối và xử lý kết quả một phần trong Redis Pipeline và Client-Side Caching
+# Per-Command Errors, Disconnects, and Partial Result Handling in Redis Pipelines and Client-Side Caching
 
-Redis pipelining giúp ứng dụng gửi nhiều lệnh mà **không phải chờ phản hồi của từng lệnh trước khi gửi lệnh kế tiếp**. Cơ chế này giảm chi phí round-trip qua mạng, rất hữu ích với dịch vụ Java phải đọc hoặc ghi hàng trăm key. Tuy nhiên, một pipeline **không phải giao dịch**: lệnh thứ hai có thể lỗi trong khi lệnh thứ nhất và thứ ba vẫn chạy. Nếu mạng đứt giữa chừng, ứng dụng thậm chí có thể **không biết những lệnh nào đã thực thi**, dù Redis đã thay đổi dữ liệu.
+Redis pipelining lets an application send multiple commands **without waiting for each command's reply before sending the next**. This reduces network round-trip overhead, which is very helpful for Java services that read or write hundreds of keys. However, a pipeline **is not a transaction**: the second command can fail while the first and third still execute. If the network drops mid-flight, the application may not even **know which commands executed**, even though Redis has already mutated data.
 
-Với **client-side caching**, vấn đề còn phức tạp hơn. Java có thể lưu bản sao giá trị Redis trong bộ nhớ JVM và nhận thông báo *invalidation* khi dữ liệu thay đổi. Nếu kết nối nhận invalidation bị ngắt, cache cục bộ có thể **bỏ lỡ thông báo**, dẫn tới trả dữ liệu cũ nếu ứng dụng chỉ reconnect mà không điều chỉnh trạng thái cache.
+With **client-side caching**, things are even subtler. Java can store copies of Redis values in JVM memory and receive *invalidation* notifications when data changes. If the invalidation connection drops, the local cache may **miss notifications**, serving stale data if the application merely reconnects without resetting cache state.
 
-Bài học thuộc chương **Pipeline và cache máy khách** của module `DATABASE_ENGINE_KEY_VALUE_REDIS`. Nó kết nối trực tiếp với thiết kế khóa, TTL, giao dịch, Redis Cluster, Java client, replication và chẩn đoán hiệu năng của Redis.
+This lesson belongs to the **Pipelining and Client-Side Caching** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. It connects directly to key design, TTLs, transactions, Redis Cluster, Java clients, replication, and Redis performance diagnostics.
 
-**Sau bài này, bạn cần làm được:**
+**After this lesson, you should be able to:**
 
-1. Phân biệt **pipelining**, `MULTI/EXEC`, lệnh đơn và client-side caching.
-2. Đọc phản hồi **theo từng lệnh và đúng thứ tự**, phát hiện lỗi `WRONGTYPE`, lỗi số nguyên, ACL hay timeout.
-3. Phân loại trạng thái **thành công đã xác nhận, thất bại đã xác nhận, chưa gửi, kết quả không xác định** khi mất kết nối.
-4. Không retry mù các lệnh có tác dụng phụ như `INCR`, `LPUSH`, `XADD`.
-5. Thiết kế batch bounded, backpressure, xử lý kết quả một phần và reconciliation.
-6. Vận hành Redis client tracking, nhận invalidation, xử lý cache khi disconnect/failover và tích hợp đúng cách trong Java.
+1. Distinguish **pipelining**, `MULTI/EXEC`, single commands, and client-side caching.
+2. Read replies **per command and in exact order**, detecting `WRONGTYPE`, integer errors, ACL errors, or timeouts.
+3. Classify states into **confirmed success, confirmed failure, not sent, and unknown outcome** on disconnect.
+4. Avoid blindly retrying commands with side effects such as `INCR`, `LPUSH`, `XADD`.
+5. Design bounded batches, backpressure, partial-result handling, and reconciliation.
+6. Operate Redis client tracking, receive invalidations, handle cache on disconnect/failover, and integrate properly in Java.
 
-## 1. Pipelining giải quyết vấn đề gì?
+## 1. What Problem Does Pipelining Solve?
 
-Giả sử ứng dụng phải đọc 100 key qua một kết nối có độ trễ mạng đáng kể.
+Suppose an application must read 100 keys over a connection with noticeable network latency.
 
-Nếu làm **tuần tự**:
+If done **sequentially**:
 
 ```text
 Client -> GET k1  -> Redis
@@ -31,49 +31,49 @@ Client -> GET k100 -> Redis
 Client <- value100 <- Redis
 ```
 
-Client chờ phản hồi của lệnh trước rồi mới gửi lệnh sau. Thời gian tổng có thể bị chi phối bởi nhiều lần round-trip, chưa kể thời gian Redis thực thi.
+The client waits for the previous command's reply before sending the next command. Total time can be dominated by multiple round trips, aside from Redis execution time.
 
-Với **pipeline**:
+With a **pipeline**:
 
 ```text
 Client -> GET k1, GET k2, ..., GET k100 -> Redis
 Client <- reply1, reply2, ..., reply100 <- Redis
 ```
 
-Client không đợi từng phản hồi để gửi lệnh tiếp theo. Redis vẫn thực thi từng Redis command theo ngữ nghĩa của nó và trả phản hồi tương ứng, **không gộp 100 lệnh thành một lệnh nguyên tử**.
+The client does not wait for each reply before sending the next command. Redis still executes each Redis command with its own semantics and returns its corresponding reply, **without merging 100 commands into one atomic command**.
 
-### 1.1. Cần phân biệt ba kỹ thuật
+### 1.1. Three Techniques to Distinguish
 
-| Cơ chế | Mục tiêu | Tính nguyên tử của cả nhóm | Kết quả |
+| Mechanism | Goal | Whole-Group Atomicity | Result |
 | --- | --- | --- | --- |
-| Lệnh Redis đơn như `INCR`, `SET NX` | Thao tác cụ thể | Theo ngữ nghĩa một lệnh | Một phản hồi |
-| **Pipeline** | Giảm số lần chờ round-trip và overhead mạng | **Không** | Một phản hồi cho từng lệnh |
-| `MULTI/EXEC` | Xếp hàng rồi thực thi liên tiếp khi `EXEC` | Các lệnh transaction không bị client khác chen giữa, **không có rollback SQL** | Danh sách phản hồi từng lệnh |
-| Lua/Redis Functions | Kiểm tra và thao tác trên server | Không bị lệnh client khác chen giữa; không rollback lỗi runtime | Phản hồi từ script/function |
+| Single Redis commands like `INCR`, `SET NX` | Specific operation | Per single-command semantics | One reply |
+| **Pipeline** | Reduce round-trip waits and network overhead | **No** | One reply per command |
+| `MULTI/EXEC` | Queue then execute consecutively upon `EXEC` | Transaction commands are not interleaved by other clients, **no SQL rollback** | List of per-command replies |
+| Lua/Redis Functions | Inspect and mutate on the server | No interleaving by other client commands; no rollback on runtime errors | Reply from script/function |
 
-Trong một số client, API “pipeline” có thể **tùy chọn** bật transaction hoặc tự gói `MULTI/EXEC`. Vì vậy cần xem **cấu hình thực tế**, không suy từ tên phương thức. Bài này nói về **pipeline không transaction**, trừ khi nêu rõ khác đi.
+In some clients, a "pipeline" API may **optionally** enable transactions or wrap `MULTI/EXEC`. Therefore check the **actual configuration**, rather than guessing from method names. This lesson covers **non-transactional pipelines**, unless stated otherwise.
 
-### 1.2. Pipeline không khóa các key
+### 1.2. Pipelining Does Not Lock Keys
 
-Khi hai client cùng hoạt động, các lệnh từ client khác **có thể chen vào giữa những lệnh riêng lẻ của pipeline**. Pipeline bảo toàn thứ tự các lệnh trên **một kết nối**, nhưng không tạo một “critical section” duy nhất bao quanh toàn bộ batch.
+When two clients operate concurrently, commands from another client **can interleave between individual commands of a pipeline**. Pipelining preserves command order on **one connection**, but does not create a single "critical section" around the whole batch.
 
-Ví dụ:
+Example:
 
 ```text
 Client A pipeline: GET balance; SET balance 100
 Client B:          INCR balance
 
-Thứ tự server có thể là:
+Server order can be:
   A.GET -> B.INCR -> A.SET
 ```
 
-Do đó, không dùng pipeline để triển khai “đọc–kiểm tra–ghi” nguyên tử nếu có cạnh tranh cập nhật; hãy cân nhắc lệnh Redis nguyên tử, `WATCH`/`MULTI/EXEC` hoặc Lua phù hợp.
+Therefore, do not use pipelining to implement atomic "read–check–write" under concurrent updates; consider atomic Redis commands, `WATCH`/`MULTI/EXEC`, or appropriate Lua scripts.
 
-## 2. Phản hồi từng lệnh: lỗi thứ hai không tự hủy lệnh khác
+## 2. Per-Command Replies: A Second Error Does Not Cancel Other Commands
 
-Một lỗi trong pipeline bình thường **không tự dừng mọi lệnh theo sau**. Redis có thể trả lỗi cho đúng vị trí đó và tiếp tục xử lý những lệnh còn lại.
+An error in a normal pipeline **does not automatically stop subsequent commands**. Redis can return an error for that exact slot and continue processing the remaining commands.
 
-Xét ba lệnh gửi qua cùng một pipeline:
+Consider three commands sent through the same pipeline:
 
 ```redis
 SET lab:pipe:004:value abc
@@ -81,7 +81,7 @@ INCR lab:pipe:004:value
 GET lab:pipe:004:value
 ```
 
-Phản hồi tương ứng về mặt ngữ nghĩa:
+Corresponding replies semantically:
 
 ```text
 1. SET  -> OK
@@ -89,17 +89,17 @@ Phản hồi tương ứng về mặt ngữ nghĩa:
 3. GET  -> "abc"
 ```
 
-Giải thích:
+Explanation:
 
-1. `SET` thành công, key có giá trị chuỗi `"abc"`.
-2. `INCR` chỉ tăng được chuỗi có biểu diễn số nguyên hợp lệ, nên thất bại.
-3. `GET` vẫn có thể thành công và đọc `"abc"`.
+1. `SET` succeeds; the key holds the string value `"abc"`.
+2. `INCR` can only increment strings representing valid integers, so it fails.
+3. `GET` still succeeds and reads `"abc"`.
 
-Redis không tự rollback `SET` vì `INCR` lỗi. **Một phần kết quả thành công** là trạng thái bình thường của pipeline.
+Redis does not roll back `SET` because `INCR` errored. **Partial success** is a normal state in pipelining.
 
-### 2.1. Dữ liệu để chạy thử lỗi không cần pipeline
+### 2.1. Data to Observe Errors Without Pipelining
 
-Để quan sát riêng ngữ nghĩa Redis command, có thể gửi từng lệnh bằng `redis-cli`:
+To observe Redis command semantics on their own, you can send commands one by one with `redis-cli`:
 
 ```bash
 redis-cli DEL lab:pipe:004:value
@@ -108,9 +108,9 @@ redis-cli INCR lab:pipe:004:value
 redis-cli GET lab:pipe:004:value
 ```
 
-Chuỗi lệnh CLI này chạy **tuần tự qua các kết nối khác nhau**, **không** phải demo pipeline thực sự. Nó chỉ cho thấy vì sao một lệnh lỗi không ngăn lệnh sau chạy. Phần Java bên dưới sẽ tạo pipeline thực bằng một kết nối client.
+This CLI sequence runs **sequentially across separate connections**, **not** a real pipeline demo. It merely shows why one failing command does not block later commands. The Java section below creates a real pipeline over one client connection.
 
-### 2.2. Lỗi WRONGTYPE cũng có thể cục bộ
+### 2.2. WRONGTYPE Errors Can Also Be Local
 
 ```text
 Pipeline:
@@ -119,78 +119,78 @@ Pipeline:
   GET key             -> "hello"
 ```
 
-`LPUSH` cần key kiểu List; một String không phù hợp. Nếu có lỗi kiểu, ứng dụng nên chẩn đoán thiết kế key/namespace thay vì tự động retry lệnh y nguyên.
+`LPUSH` requires a List key; a String is invalid. On a type error, the application should diagnose key/namespace design rather than retrying the exact same command.
 
-## 3. Ghép phản hồi với lệnh theo đúng vị trí
+## 3. Correlating Replies to Commands by Exact Position
 
-Trong Redis request–reply protocol, mỗi command trong pipeline có phản hồi của chính nó. **Thứ tự những phản hồi command thông thường tương ứng thứ tự những lệnh đã gửi trên cùng kết nối**.
+In Redis's request–reply protocol, every command in a pipeline has its own reply. **The order of normal command replies matches the order of commands sent on the same connection**.
 
-Ví dụ:
+Example:
 
-| Vị trí | Lệnh | Phản hồi | Diễn giải |
+| Position | Command | Reply | Interpretation |
 | ---: | --- | --- | --- |
-| 0 | `SET k1 a` | `OK` | Ghi k1 thành công |
-| 1 | `INCR k2` | Integer `8` | Tăng k2 thành công |
-| 2 | `LPUSH k1 x` | `WRONGTYPE` | Chỉ lệnh này lỗi |
-| 3 | `GET k1` | `a` | Đọc k1 thành công |
+| 0 | `SET k1 a` | `OK` | Wrote `k1` successfully |
+| 1 | `INCR k2` | Integer `8` | Incremented `k2` successfully |
+| 2 | `LPUSH k1 x` | `WRONGTYPE` | Only this command errored |
+| 3 | `GET k1` | `a` | Read `k1` successfully |
 
-Đừng bỏ phần tử lỗi khỏi danh sách rồi gán những kết quả còn lại theo index mới. Làm vậy có thể khiến phản hồi của `GET k1` bị hiểu nhầm là phản hồi của `LPUSH k1`.
+Do not strip error elements from the list and assign remaining results by shifted indices. Doing so could mistake `GET k1`'s reply for `LPUSH k1`'s reply.
 
-### 3.1. Không nên coi mọi phản hồi là String
+### 3.1. Do Not Treat Every Reply as a String
 
-Redis có nhiều kiểu phản hồi:
+Redis has multiple reply types:
 
-- Simple String như `OK`.
-- Integer như kết quả `INCR`, `DEL` hoặc `EXISTS`.
-- Bulk String, null reply khi key không có.
-- Array/Map/Set và cấu trúc khác theo RESP2/RESP3 và command.
-- **Error reply** cho một lệnh lỗi.
+- Simple String such as `OK`.
+- Integer such as results of `INCR`, `DEL`, or `EXISTS`.
+- Bulk String, null reply when a key is absent.
+- Array/Map/Set and other structures depending on RESP2/RESP3 and command.
+- **Error reply** for a failing command.
 
-Ở một số Java client, lỗi lệnh được biểu diễn như exception ở **future riêng**; ở client khác, API batch có thể ném exception làm mất khả năng đọc dễ dàng danh sách hoàn chỉnh. Do đó muốn xử lý **từng command** thì phải kiểm tra hợp đồng API client, không mặc định mọi thư viện trả `List<Object>` chứa cả thành công lẫn lỗi.
+In some Java clients, command errors surface as exceptions on an **individual future**; in others, a batch API may throw an exception, preventing easy inspection of the full list. Therefore, to handle **each command**, inspect the client API contract rather than assuming every library returns a `List<Object>` holding both successes and errors.
 
-### 3.2. RESP3 push message không phải phản hồi cho command
+### 3.2. RESP3 Push Messages Are Not Command Replies
 
-Khi sử dụng **client-side caching qua RESP3**, Redis có thể gửi **invalidation dưới dạng push message**. Push message có thể đến xen với phản hồi của những command đang gửi qua cùng kết nối.
+When using **client-side caching over RESP3**, Redis can send **invalidations as push messages**. Push messages can arrive interleaved with replies to commands currently being sent on the same connection.
 
-Một client RESP3 đúng phải phân biệt:
+A compliant RESP3 client must distinguish:
 
 ```text
 GET key1      -> normal reply
-<invalidate>  -> push notification, KHÔNG chiếm slot reply của GET key2
+<invalidate>  -> push notification, DOES NOT consume GET key2's reply slot
 GET key2      -> normal reply
 ```
 
-Không viết parser RESP tự chế theo giả định “nhận thông điệp thứ i thì đó là kết quả lệnh thứ i” khi trên kết nối có cả push. Hãy dùng client hỗ trợ RESP3/tracking và callback invalidation đúng chuẩn.
+Never write a homemade RESP parser assuming "the i-th incoming message is the result of the i-th command" when push notifications share the connection. Use a client that properly supports RESP3/tracking and invalidation callbacks.
 
-## 4. Các nhóm lỗi cần phân loại trước khi retry
+## 4. Error Categories to Classify Before Retrying
 
-Không phải lỗi nào cũng tương đương “Redis đã không làm gì”.
+Not every error means "Redis did nothing".
 
-| Lớp lỗi | Ví dụ | Điều biết được | Cách xử lý thường hợp lý |
+| Error Class | Examples | What Is Known | Usually Appropriate Handling |
 | --- | --- | --- | --- |
-| **Lỗi Redis command được trả về** | `WRONGTYPE`, `ERR invalid integer` | Command đó báo lỗi; command khác có thể chạy | Sửa dữ liệu/cú pháp, kiểm tra từng lệnh |
-| **Thiếu quyền/khả năng** | `NOPERM`, `unknown command` | Lệnh bị từ chối | Sửa ACL/phiên bản, không retry vô hạn |
-| **Lỗi điều kiện nghiệp vụ** | `SET ... NX` trả null | Lệnh hợp lệ nhưng điều kiện không cho ghi | Xử lý nhánh “đã tồn tại” |
-| **Redis bận/tài nguyên** | OOM, timeout trong xử lý | Có thể không rõ kết quả các lệnh khác | Giảm tải, kiểm tra memory, retry có kiểm soát |
-| **Mất kết nối hoặc timeout** | Socket reset khi đang đợi 50 reply | Những lệnh chưa được xác nhận có kết quả **không chắc chắn** | Reconcile/idempotency |
-| **Lỗi ứng dụng** | Deserialize sai, ép kiểu phản hồi sai | Redis có thể đã chạy lệnh | Sửa decoder, không suy command thất bại |
+| **Returned Redis command error** | `WRONGTYPE`, `ERR invalid integer` | That command errored; others could run | Fix data/syntax, inspect per command |
+| **Missing permission/capability** | `NOPERM`, `unknown command` | Command was rejected | Fix ACL/version, do not retry forever |
+| **Business condition failure** | `SET ... NX` returns null | Valid command, condition blocked write | Handle "already exists" branch |
+| **Redis busy/resource limit** | OOM, processing timeout | Other commands' outcomes may be unclear | Shed load, check memory, controlled retry |
+| **Disconnect or timeout** | Socket reset while awaiting 50 replies | Unconfirmed commands have **uncertain** outcomes | Reconcile/idempotency |
+| **Application error** | Bad deserialization, wrong reply cast | Redis may have run the command | Fix decoder; do not infer command failed |
 
-Một lệnh có phản hồi lỗi **không** có nghĩa toàn batch đã fail. Một exception mức batch từ driver cũng **không** chứng minh tất cả command đều chưa chạy.
+One command returning an error **does not** mean the entire batch failed. A batch-level exception from the driver **does not** prove no commands executed either.
 
-### 4.1. Lỗi “đã từ chối” khác timeout “không biết”
+### 4.1. "Rejected" Errors Differ from "Unknown" Timeouts
 
-Nếu nhận được một Redis Error Reply cho `INCR` không hợp lệ, ta biết **lệnh đó** đã bị Redis từ chối vì dữ liệu không đúng. Nếu client timeout và không nhận bất kỳ reply, ta **chưa biết** lệnh có được Redis nhận và xử lý hay không.
+If a Redis Error Reply arrives for an invalid `INCR`, we know **that command** was rejected by Redis due to bad data. If the client times out without receiving any reply, we **do not know** whether Redis received and processed the command.
 
-Hai trường hợp cần hai chính sách retry hoàn toàn khác:
+These two cases demand completely different retry policies:
 
 ```text
-Redis reply: WRONGTYPE -> điều tra/sửa schema, không retry giống hệt
-Network timeout: UNKNOWN -> kiểm tra đã áp dụng chưa hoặc retry idempotent
+Redis reply: WRONGTYPE -> investigate/fix schema, do not retry identically
+Network timeout: UNKNOWN -> check if applied or retry idempotently
 ```
 
-## 5. Ngắt kết nối giữa pipeline: điều gì còn chắc chắn?
+## 5. Disconnect Mid-Pipeline: What Remains Certain?
 
-Giả sử ứng dụng Java định gửi năm command:
+Suppose a Java application intends to send five commands:
 
 ```text
 C1 = SET order:42:status pending
@@ -200,167 +200,167 @@ C4 = SET cache:order:42 ...
 C5 = GET order:42:status
 ```
 
-Mạng bị ngắt ngay sau khi client nhận phản hồi của C1 và C2. Có một số khả năng:
+The network drops right after the client receives replies for C1 and C2. Several possibilities exist:
 
-1. Redis mới chỉ nhận C1 và C2.
-2. Redis đã nhận cả năm command, thực hiện C3–C5 nhưng reply thất lạc.
-3. Redis đã nhận một phần buffer; một số command còn nằm trong bộ nhớ ứng dụng hoặc chưa gửi đủ.
-4. Kết nối tới Redis đã đóng nhưng server **đã xử lý các command nhận đủ trước đó**.
+1. Redis only received C1 and C2.
+2. Redis received all five commands, executed C3–C5, and the replies were lost.
+3. Redis received a partial buffer; some commands remained in application memory or were sent incompletely.
+4. The Redis connection closed, yet the server **already processed the complete commands received earlier**.
 
-Ứng dụng không thể chỉ dựa vào thông báo “socket closed” để phân biệt những tình huống này.
+The application cannot rely on a "socket closed" message alone to tell these cases apart.
 
-### 5.1. Trạng thái xử lý tối thiểu nên theo dõi
+### 5.1. Minimum Execution States to Track
 
-| Trạng thái | Căn cứ | Quy tắc xử lý |
+| State | Evidence | Handling Rule |
 | --- | --- | --- |
-| `CONFIRMED_SUCCESS` | Có phản hồi thành công được ghép đúng command | Không retry chỉ vì batch sau đó lỗi |
-| `CONFIRMED_ERROR` | Có phản hồi Redis lỗi/điều kiện không đạt | Xử lý lỗi riêng của command đó |
-| `NOT_SENT` | Client **chứng minh** command chưa được gửi ra kết nối | Có thể gửi sau khi phục hồi |
-| `UNKNOWN` | Đã gửi hoặc có thể đã gửi, nhưng không có phản hồi đáng tin cậy | **Không retry mù lệnh có tác dụng phụ** |
+| `CONFIRMED_SUCCESS` | Success reply matched to exact command | Do not retry just because a later part of the batch failed |
+| `CONFIRMED_ERROR` | Redis error reply / unmet condition received | Handle that command's specific error |
+| `NOT_SENT` | Client **proves** command never left to the connection | Can be sent after recovery |
+| `UNKNOWN` | Sent or possibly sent, no trustworthy reply received | **Do not blindly retry commands with side effects** |
 
-**Chỉ đánh dấu `NOT_SENT` khi có bằng chứng từ trạng thái queue/transport của client.** Một future chưa hoàn thành không chứng minh lệnh chưa tới Redis.
+**Mark `NOT_SENT` only when backed by proof from the client's queue/transport state.** An incomplete future does not prove the command never reached Redis.
 
-### 5.2. Có phản hồi rồi vẫn cần phân biệt độ bền dữ liệu
+### 5.2. Even With a Reply, Distinguish Data Durability
 
-`CONFIRMED_SUCCESS` nghĩa là Redis đã báo command thành công trên kết nối tại thời điểm đó; nó **không** nhất thiết có nghĩa bản ghi đã được fsync lên đĩa hoặc nhận bởi mọi replica. Nếu primary failover ngay sau đó, hành vi phục hồi còn phụ thuộc replication và RDB/AOF.
+`CONFIRMED_SUCCESS` means Redis reported command success on that connection at that moment; it **does not** necessarily mean the record was fsynced to disk or replicated to every replica. If a primary failover happens immediately afterward, recovery behavior still depends on replication and RDB/AOF.
 
-Trạng thái thành công về **xử lý lệnh** và trạng thái **durability** nên được tách trong thiết kế nghiệp vụ quan trọng.
+Command **execution status** and **durability** status should be kept separate in critical business designs.
 
-## 6. Không được coi thiếu một số reply là “những lệnh cuối chưa chạy”
+## 6. Never Assume Missing Trailing Replies Mean "Trailing Commands Didn't Run"
 
-Một API có thể trả kết quả của một phần đầu batch trước khi gặp lỗi mạng. Nếu có đủ bằng chứng ghép đúng command, ứng dụng biết những phản hồi đã nhận; nhưng:
+An API may return results for the leading portion of a batch before hitting a network error. Given reliable command correlation, the application knows the replies it received; however:
 
-- Redis có thể đã thực thi command ở cuối batch nhưng reply chưa về tới Java.
-- Driver có thể ném exception tổng quát, không cung cấp đủ thông tin để ghép mọi reply.
-- Auto-reconnect của driver có thể bắt đầu retry hoặc gửi lại một số request theo **chính sách thư viện**, không phải theo ý định nghiệp vụ.
-- Timeout client có thể xảy ra khi Redis đang bận; timeout **không** làm rollback command đã gửi.
+- Redis may have executed commands at the end of the batch whose replies never reached Java.
+- The driver may throw a generic exception without enough detail to match all replies.
+- Driver auto-reconnect may start retrying or resending requests according to **library policy**, not business intent.
+- A client timeout can happen while Redis is busy; client timeouts **do not** roll back sent commands.
 
-Vì vậy không thể viết:
+Therefore, never write:
 
 ```java
-// Sai về mặt ngữ nghĩa:
+// Semantically wrong:
 try {
     sendPipeline(batch);
 } catch (Exception e) {
-    sendPipeline(batch); // retry toàn bộ, bất kể đã thực thi đến đâu
+    sendPipeline(batch); // retries everything regardless of how far execution got
 }
 ```
 
-Với `INCR`, `LPUSH`, `ZINCRBY`, `XADD` hoặc chuyển tiền/tồn kho bằng nhiều command, retry mù có thể làm tăng giá trị hai lần, chèn thêm phần tử trùng hoặc phát sinh hai sự kiện.
+With `INCR`, `LPUSH`, `ZINCRBY`, `XADD`, or multi-command balance/inventory transfers, blind retries can double-increment, insert duplicate items, or emit duplicate events.
 
-## 7. Idempotency: điều kiện đầu tiên để retry an toàn
+## 7. Idempotency: The First Prerequisite for Safe Retries
 
-Một thao tác là **idempotent theo trạng thái mong muốn** nếu việc thực hiện lặp lại với cùng ý định không làm thay đổi kết quả nghiệp vụ sau lần đầu.
+An operation is **idempotent with respect to desired state** if repeating it with the same intent does not alter the business outcome after the first execution.
 
-| Redis command | Retry sau outcome UNKNOWN | Lưu ý |
+| Redis Command | Retry After UNKNOWN Outcome | Notes |
 | --- | --- | --- |
-| `GET key` | Thường có thể đọc lại | Giá trị có thể đổi trong lúc retry |
-| `SET key value` | Có thể idempotent về giá trị, **nhưng phải xét concurrency và TTL** | Ghi lại có thể đè thay đổi mới hoặc gia hạn TTL |
-| `DEL key` | Thường idempotent về trạng thái “key không còn” | Reply số key xóa có thể khác; rủi ro key mới cùng tên |
-| `SADD key member` | Thường idempotent về membership | Reply 0/1 có thể khác; cân nhắc lifecycle key |
-| `SET key value NX` | Có thể chống ghi lặp trong cửa sổ key còn tồn tại | Không thay thế toàn bộ nghiệp vụ exactly-once |
-| `INCR`/`INCRBY` | **Không** | Có thể cộng hai lần |
-| `LPUSH`/`RPUSH` | **Không** | Có thể chèn hai phần tử |
-| `XADD key * ...` | **Không** | Có thể tạo hai Stream ID khác nhau |
-| `ZINCRBY` | **Không** | Có thể tăng score hai lần |
+| `GET key` | Usually safe to re-read | Value may have changed in the meantime |
+| `SET key value` | Can be value-idempotent, **must evaluate concurrency and TTL** | Rewriting may overwrite newer updates or reset TTL |
+| `DEL key` | Usually idempotent for "key absent" state | Deleted-count reply may differ; risk if a new key reused the name |
+| `SADD key member` | Usually idempotent for membership | 0/1 reply may differ; consider key lifecycle |
+| `SET key value NX` | Prevents duplicate writes while key exists | Not a complete replacement for end-to-end exactly-once |
+| `INCR`/`INCRBY` | **No** | Can add twice |
+| `LPUSH`/`RPUSH` | **No** | Can insert two elements |
+| `XADD key * ...` | **No** | Can create two distinct Stream IDs |
+| `ZINCRBY` | **No** | Can add score twice |
 
-Không chỉ nhìn tên lệnh. `SET key value EX 60` chạy lần hai có thể **đặt lại deadline TTL**, nên chưa chắc idempotent theo nghiệp vụ retention. `SET` chạy lại sau một phiên bản dữ liệu mới cũng có thể làm **lost update**.
+Do not look solely at command names. Running `SET key value EX 60` a second time can **reset the TTL deadline**, so it may not be idempotent under retention rules. Re-running `SET` after a newer version was written can also cause a **lost update**.
 
-### 7.1. Gắn operation ID với ghi dữ liệu
+### 7.1. Attaching an Operation ID to Writes
 
-Giả sử mỗi yêu cầu thanh toán có `operationId` duy nhất. Một chiến lược đúng hướng là dùng marker idempotency gắn với tác động:
+Suppose each payment request has a unique `operationId`. A sound strategy uses an idempotency marker tied to the mutation:
 
 ```text
 idempotency:{tenant42:order42}:payment-abc
 account:{tenant42:order42}:status
 ```
 
-Một Lua/Function (trên cùng slot nếu dùng Cluster) có thể:
+A Lua script/Function (on the same slot in Cluster) can:
 
-1. Kiểm tra operation ID đã hoàn tất chưa.
-2. Nếu đã hoàn tất, trả lại **kết quả trước đó**, không ghi lần nữa.
-3. Nếu chưa, xác nhận điều kiện và thực hiện cập nhật.
-4. Ghi marker/kết quả cùng logic Redis để những retry tiếp theo biết việc đã làm.
+1. Check whether the operation ID has already completed.
+2. If completed, return the **previous result** without writing again.
+3. Otherwise, validate preconditions and apply the update.
+4. Record the marker/result atomically within Redis logic so subsequent retries know the work is done.
 
-**Cảnh báo:** thiết kế marker đơn giản cũng có các rủi ro. Marker hết TTL quá sớm, ghi marker trước khi tác động thành công, hay dựa trên nhiều hệ thống không cùng transaction đều có thể gây lỗi. Khi nghiệp vụ quan trọng, nên có sổ idempotency trong nguồn transaction chính và một quy trình reconciliation.
+**Warning:** naive marker designs also carry pitfalls. Expiring markers too early, writing the marker before the effect succeeds, or spanning multiple non-transactional systems can all break correctness. For critical workflows, keep an idempotency ledger in the primary transactional store along with a reconciliation process.
 
-## 8. Batch pipeline theo đơn vị có thể khôi phục
+## 8. Batching Pipelines into Recoverable Units
 
-Pipelining hàng trăm nghìn command trong một lần có thể giảm round-trip, nhưng cũng tăng:
+Pipelining hundreds of thousands of commands at once reduces round trips, yet also increases:
 
-- Bộ nhớ đệm command tại client và output buffer phía Redis.
-- Số reply cần đọc/deserialize trước khi bộ nhớ được giải phóng.
-- Số lượng thao tác có outcome UNKNOWN khi mất kết nối.
-- Độ khó tìm command lỗi và retry đúng những command cần retry.
-- Thời gian giữ tài nguyên một kết nối.
+- Client-side command buffering and Redis-side output buffers.
+- Replies to read/deserialize before freeing memory.
+- Operations left with an UNKNOWN outcome on disconnect.
+- Difficulty pinpointing failed commands and retrying only the right ones.
+- Duration holding onto connection resources.
 
-**Không có một batch size tối ưu cho mọi hệ thống.** Có thể bắt đầu kiểm thử với những batch cỡ vài chục/vài trăm command, rồi điều chỉnh bằng benchmark RTT, payload size, memory, throughput và p95/p99 latency.
+**No single batch size is optimal for every system.** Start testing with batches of a few dozen to a few hundred commands, then tune using RTT, payload size, memory, throughput, and p95/p99 latency benchmarks.
 
-### 8.1. Bounded batch và backpressure
+### 8.1. Bounded Batches and Backpressure
 
 ```mermaid
 flowchart TD
-    I["Danh sách operation có ID"] --> B["Chia batch có giới hạn"]
-    B --> S["Gửi pipeline trên connection phù hợp"]
-    S --> R{"Nhận phản hồi?"}
-    R -->|Đủ| M["Ghép result theo command ID"]
-    R -->|Mất kết nối| U["Đánh dấu in-flight UNKNOWN"]
-    M --> E{"Có lỗi từng lệnh?"}
-    E -->|Có| C["Phân loại và xử lý từng command"]
-    E -->|Không| K["Ghi nhận hoàn tất"]
-    U --> Q["Reconcile hoặc retry idempotent"]
+    I["List of operations with IDs"] --> B["Split into bounded batches"]
+    B --> S["Send pipeline on appropriate connection"]
+    S --> R{"Replies received?"}
+    R -->|Complete| M["Match results by command ID"]
+    R -->|Disconnected| U["Mark in-flight as UNKNOWN"]
+    M --> E{"Any per-command errors?"}
+    E -->|Yes| C["Classify and handle each command"]
+    E -->|No| K["Record completion"]
+    U --> Q["Reconcile or idempotent retry"]
     C --> K
     Q --> K
 ```
 
-Một hệ thống nên giới hạn cả:
+A system should bound all of:
 
-1. **Số command trong mỗi batch**.
-2. **Số byte tổng request/reply** dự kiến.
-3. **Số batch đang chờ phản hồi** (in-flight).
-4. **Thời gian tối đa** chờ trước khi phân loại UNKNOWN.
-5. **Tỷ lệ retry** khi Redis hoặc dependency đang quá tải.
+1. **Commands per batch**.
+2. **Estimated total request/reply bytes**.
+3. **Number of batches awaiting replies** (in-flight).
+4. **Maximum wait time** before classifying as UNKNOWN.
+5. **Retry rate** when Redis or dependencies are overloaded.
 
-Đối với command dài hoặc reply lớn như `HGETALL` trên Hash rất lớn, số lượng command nhỏ vẫn có thể tạo lượng dữ liệu khổng lồ. Chỉ giới hạn theo đếm lệnh là chưa đủ.
+For large commands or large replies such as `HGETALL` on a huge Hash, even a small command count can generate massive data volumes. Counting commands alone is insufficient.
 
-## 9. Chiến lược xử lý kết quả một phần
+## 9. Partial Result Handling Strategy
 
-Mục tiêu không phải “cố biến toàn bộ pipeline thành một Boolean thành công”, mà là giữ được **bảng kết quả theo từng thao tác nghiệp vụ**.
+The goal is not "forcing the whole pipeline into one pass/fail Boolean", but maintaining a **result table keyed by each business operation**.
 
-Ví dụ một batch:
+Example batch:
 
 ```text
 operationId    command            status
 evt-001        SET cache:k1 v1    CONFIRMED_SUCCESS
 evt-002        INCR metric:k2     CONFIRMED_SUCCESS
 evt-003        LPUSH k1 x         CONFIRMED_ERROR (WRONGTYPE)
-evt-004        XADD events * ...  UNKNOWN (mất phản hồi)
+evt-004        XADD events * ...  UNKNOWN (lost reply)
 evt-005        GET k1             UNKNOWN
 ```
 
-Quy trình:
+Workflow:
 
-1. **Định danh operation:** mỗi command ghi có business ID/trace ID tương ứng.
-2. **Ghép reply chính xác:** theo vị trí/future, không dựa vào thứ tự complete callback nếu thư viện báo không tuần tự.
-3. **Phân loại lỗi:** xử lý command lỗi riêng, không coi batch đã rollback.
-4. **Tách UNKNOWN:** không gộp với FAILED, tránh kích hoạt retry nguy hiểm.
-5. **Reconcile:** đọc trạng thái Redis hoặc nguồn sự thật và đối chiếu operation ID.
-6. **Retry có giới hạn:** chỉ với thao tác chứng minh an toàn khi lặp, dùng exponential backoff, jitter và circuit breaker khi cần.
-7. **Lưu quyết định:** log/metric kết quả từng loại mà không lộ payload/PII.
+1. **Identify operations:** each write command carries a corresponding business ID/trace ID.
+2. **Correlate replies accurately:** by position/future, never by callback completion order if the library notifies out of order.
+3. **Classify errors:** handle failing commands individually; do not assume the batch rolled back.
+4. **Separate UNKNOWN:** never lump it into FAILED, avoiding dangerous retries.
+5. **Reconcile:** read Redis state or the source of truth and cross-check by operation ID.
+6. **Bounded retry:** only for operations proven safe to repeat, using exponential backoff, jitter, and circuit breakers where needed.
+7. **Record outcomes:** log/emit metrics per outcome category without exposing payloads/PII.
 
-### 9.1. Không dùng thứ tự callback làm thứ tự kết quả
+### 9.1. Do Not Rely on Callback Order as Result Order
 
-Ngay cả khi Redis trả reply theo thứ tự command trên một kết nối, các callback Java có thể được thực thi trên thread khác, hoàn tất sau các thao tác parsing hoặc logic bất đồng bộ. Hãy gắn `operationId` vào future hoặc record đã tạo **trước khi gửi**, thay vì kết luận future hoàn tất trước tương ứng command gửi trước.
+Even when Redis returns replies in command order on one connection, Java callbacks may run on different threads and complete after parsing or async logic. Bind `operationId` to the future or record created **before sending**, rather than assuming the first callback to finish corresponds to the first command sent.
 
-### 9.2. Khi nào phải dừng toàn bộ công việc?
+### 9.2. When Must the Entire Work Stop?
 
-Nếu một command lỗi làm các lệnh còn lại mất ý nghĩa nghiệp vụ (ví dụ số dư không giảm được nhưng lại gửi thông báo xác nhận), pipeline độc lập là **thiết kế sai cho ràng buộc đó**. Cần gom logic trong một lệnh nguyên tử/Lua/transaction phù hợp, hoặc tách workflow có trạng thái và compensation.
+If one command failing invalidates the remaining commands (for instance, balance wasn't deducted yet a confirmation notice gets sent), independent pipelining is the **wrong design for that invariant**. Wrap the logic in a single atomic command/Lua/transaction where appropriate, or split into a stateful workflow with compensation.
 
-Sau khi phát hiện lỗi trong reply, các command theo sau trong batch **có thể đã chạy rồi**; Java không thể “dừng phần còn lại” bằng việc ném exception sau khi nhận reply.
+Once an error reply is detected, subsequent commands in the batch **may already have executed**; Java cannot "halt the rest" by throwing an exception after receiving a reply.
 
-## 10. Java Lettuce: gửi pipeline và xử lý từng future
+## 10. Java Lettuce: Pipelining and Handling Each Future
 
-Lettuce là Redis client Java hỗ trợ API bất đồng bộ. Có thể queue nhiều command trên một kết nối và flush cùng lúc. Ví dụ minh họa dùng một **kết nối dành riêng** để không ảnh hưởng request khác.
+Lettuce is a Java Redis client with async APIs. Multiple commands can be queued on a connection and flushed together. The example uses a **dedicated connection** so other requests are unaffected.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -375,7 +375,7 @@ public final class PipelineErrorsDemo {
         RedisClient client = RedisClient.create("redis://127.0.0.1:6379");
         try (StatefulRedisConnection<String, String> connection =
                  client.connect()) {
-            // Chỉ làm trên kết nối riêng, KHÔNG chia sẻ với worker khác.
+            // Do this ONLY on a dedicated connection, NEVER share with other workers.
             connection.setAutoFlushCommands(false);
 
             RedisFuture<String> write;
@@ -387,16 +387,16 @@ public final class PipelineErrorsDemo {
                 badIncrement = async.incr("lab:pipe:004:lettuce");
                 read = async.get("lab:pipe:004:lettuce");
 
-                // Gửi các command đang chờ flush.
+                // Send pending buffered commands.
                 connection.flushCommands();
             } finally {
-                // Luôn khôi phục cấu hình trước khi tái sử dụng kết nối.
+                // Always restore setting before reusing the connection.
                 connection.setAutoFlushCommands(true);
             }
 
-            // Đọc kết quả từ FUTURE CỦA TỪNG COMMAND.
+            // Read results from EACH COMMAND'S FUTURE.
             inspect("SET", write);
-            inspect("INCR", badIncrement); // Lỗi số nguyên.
+            inspect("INCR", badIncrement); // Integer error.
             inspect("GET", read);
         } finally {
             client.shutdown();
@@ -408,7 +408,7 @@ public final class PipelineErrorsDemo {
             Object value = result.get(2, TimeUnit.SECONDS);
             System.out.println(name + ": SUCCESS " + value);
         } catch (Exception ex) {
-            // Timeout ở đây KHÔNG chứng minh Redis chưa thực thi command.
+            // A timeout here DOES NOT prove Redis didn't execute the command.
             System.out.println(name + ": ERROR_OR_UNKNOWN " +
                                ex.getClass().getSimpleName());
         }
@@ -416,30 +416,30 @@ public final class PipelineErrorsDemo {
 }
 ```
 
-Trên Redis lab ổn định, kết quả mong đợi là `SET` thành công, `INCR` lỗi vì giá trị `"abc"` không phải số nguyên và `GET` thành công với `"abc"`.
+On a healthy lab Redis, expected output is `SET` succeeding, `INCR` erroring because `"abc"` is not an integer, and `GET` succeeding with `"abc"`.
 
-**Giới hạn của ví dụ:**
+**Example limitations:**
 
-- `inspect` chỉ trình bày luồng future. Trong production, phải phân biệt **ExecutionException chứa lỗi Redis đã được trả** với **TimeoutException/connection failure có outcome UNKNOWN**, không gom chung thành một trạng thái.
-- Timeout sau khi flush **không** bảo đảm command chưa chạy. Đừng retry `INCR` hoặc `XADD` mù.
-- `setAutoFlushCommands(false)` ảnh hưởng **toàn kết nối**, không được bật trên kết nối đang chia sẻ giữa nhiều thread/request.
-- Cần kiểm tra API theo phiên bản Lettuce; quản lý auto-reconnect, request queue, timeout và cancellation theo chính sách client đang dùng.
-- Khi mất kết nối giữa batch, nên loại bỏ kết nối có trạng thái không xác định theo quy trình của client, không mặc định bật lại auto-flush là đã khắc phục mọi lỗi.
+- `inspect` only demonstrates the future flow. In production, distinguish **`ExecutionException` wrapping a returned Redis error** from **`TimeoutException`/connection failure with UNKNOWN outcome**, instead of collapsing them into one state.
+- A timeout after flush **does not** guarantee a command didn't run. Never blindly retry `INCR` or `XADD`.
+- `setAutoFlushCommands(false)` affects **the entire connection**; never call it on a connection shared across threads/requests.
+- Check API behavior for your Lettuce version; configure auto-reconnect, request queues, timeouts, and cancellation according to your client policy.
+- On disconnect mid-batch, discard/reset the connection in an uncertain state per client procedure; do not assume re-enabling auto-flush fixes everything.
 
-### 10.1. Phân loại future theo exception
+### 10.1. Classifying Futures by Exception
 
 ```text
 Future completed successfully -> CONFIRMED_SUCCESS
 Future completed with Redis error reply -> CONFIRMED_ERROR
 Future timed out / disconnected before trustworthy reply -> UNKNOWN
-Command definitely never dispatched -> NOT_SENT (chỉ khi chứng minh được)
+Command definitely never dispatched -> NOT_SENT (only when provable)
 ```
 
-Trong Java, nhiều client gói lỗi Redis trong `RedisCommandExecutionException` hoặc dạng tương tự; `ExecutionException` có thể là wrapper. Đọc **cause** và thông điệp lỗi sau khi đã loại bỏ dữ liệu nhạy cảm. Không dựa chỉ vào một exception string để quyết định retry tất cả.
+In Java, many clients wrap Redis errors in `RedisCommandExecutionException` or similar; `ExecutionException` may wrap it. Inspect the **cause** and error message after redacting sensitive data. Never rely on a single exception string to blindly retry everything.
 
-## 11. Spring Data Redis: executePipelined và kết quả
+## 11. Spring Data Redis: executePipelined and Results
 
-`StringRedisTemplate` có hỗ trợ gửi các command dạng pipeline bằng `executePipelined`. Đoạn sau minh họa nhóm các lệnh **không có lỗi**:
+`StringRedisTemplate` supports pipelining via `executePipelined`. The snippet below illustrates commands **without errors**:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -462,43 +462,43 @@ public final class SpringPipelineDemo {
                 .getBytes(StandardCharsets.UTF_8);
             connection.stringCommands().get(k1);
             connection.stringCommands().get(k2);
-            return null; // Theo contract callback pipeline.
+            return null; // Per pipeline callback contract.
         });
     }
 }
 ```
 
-**Điểm cần kiểm tra theo phiên bản Spring Data Redis:**
+**Points to verify for your Spring Data Redis version:**
 
-- `executePipelined` thu thập phản hồi sau khi callback gửi các lệnh; return của callback thường cần `null`.
-- Thư viện có thể deserialize kết quả qua serializer; kết quả khác nhau nếu dùng `RedisTemplate` với cấu hình serializer khác.
-- Nếu một lệnh trong pipeline gây Redis Error Reply, **một số đường xử lý client/template có thể ném exception** thay vì trả đủ danh sách chứa phần tử lỗi. **Không viết business logic quan trọng dựa trên giả định nó luôn trả một List đủ N phần tử.**
-- Nếu cần quản lý từng thao tác không thành công một cách tinh vi, có thể dùng client hỗ trợ **future riêng** hoặc API batch cho phép xác định chắc chắn mapping reply/error.
-- `executePipelined` không tự biến các lệnh thành `MULTI/EXEC`.
+- `executePipelined` collects replies after the callback sends commands; the callback normally must return `null`.
+- The library deserializes results via configured serializers; results differ if using `RedisTemplate` with a different serializer config.
+- If a command in the pipeline triggers a Redis Error Reply, **some client/template execution paths may throw an exception** instead of returning a full list containing error elements. **Never write critical business logic assuming it always returns a List of all N elements.**
+- If you need granular handling of individual failed operations, use a client exposing **individual futures** or a batch API with unambiguous reply/error mapping.
+- `executePipelined` does not turn commands into `MULTI/EXEC`.
 
-### 11.1. Không dùng pipeline để ngụy trang kiểm tra–ghi nguyên tử
+### 11.1. Do Not Disguise Atomic Check-Then-Write as a Pipeline
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
-// Pseudocode sai:
-// Pipeline: GET balance; SET balance (client chưa biết GET trả gì)
-// Không thể quyết định SET dựa trên GET chưa nhận phản hồi.
+// Wrong pseudocode:
+// Pipeline: GET balance; SET balance (client doesn't know what GET returns yet)
+// Cannot decide SET based on an unreceived GET reply.
 ```
 
-Muốn “đọc giá trị rồi dùng nó để quyết định ghi”, cần trả lời câu hỏi về concurrency. Nếu có tranh chấp, dùng `WATCH`/`MULTI/EXEC` hoặc Lua; nếu chỉ cần tăng số, gọi `INCRBY` nguyên tử trực tiếp.
+To "read a value and use it to decide a write", answer the concurrency question first. Under contention, use `WATCH`/`MULTI/EXEC` or Lua; if you just need to increment a number, call atomic `INCRBY` directly.
 
-## 12. Quyết định retry theo loại command và kết quả đã biết
+## 12. Deciding Retries by Command Type and Known Outcomes
 
-Một chiến lược retry an toàn cần xét đồng thời:
+A safe retry strategy weighs three questions together:
 
-**(1) Command có idempotent không?**
+**(1) Is the command idempotent?**
 
-**(2) Client biết command đã được xử lý chưa?**
+**(2) Does the client know whether the command already executed?**
 
-**(3) Lệnh có phụ thuộc dữ liệu mới hơn, TTL hay tác động bên ngoài không?**
+**(3) Does the command depend on newer data, TTL, or external side effects?**
 
-Ví dụ xử lý một batch cache update:
+Example handling a cache update batch:
 
 ```text
 1. SET cache:product:1 payload-v3 -> CONFIRMED_SUCCESS
@@ -506,11 +506,11 @@ Ví dụ xử lý một batch cache update:
 3. DEL cache:product:3        -> NOT_SENT
 ```
 
-Với (2), không nên tự động ghi lại payload v3 nếu có khả năng sản phẩm đã chuyển sang v4 trong thời gian mất mạng. Có thể đọc một **version** hoặc sử dụng cơ chế update có điều kiện thay vì ghi đè mù. Với (3), nếu chắc chắn chưa gửi, thao tác xóa có thể được gửi sau khi nối lại, nhưng vẫn phải xét có key mới được tái sử dụng hay không.
+For (2), do not blindly overwrite `payload-v3` if the product might have moved to `v4` during the network outage. You can read a **version** or use conditional updates instead of blind overwrites. For (3), if provably never sent, the delete can be dispatched after reconnecting, though you must still consider whether a new key reused that name.
 
-### 12.1. Retry có giới hạn và ưu tiên tái thiết lập kết nối
+### 12.1. Bounded Retries and Prioritizing Reconnection
 
-Chiến lược tổng quát:
+General strategy:
 
 ```text
 attempts <= maxAttempts
@@ -523,46 +523,46 @@ if RedisErrorIsPermanent:
     rejectAndAlert()
 ```
 
-Đây là **pseudocode**, không phải API Redis tự thực hiện. Đừng đặt mọi lỗi vào cùng một backoff vô hạn. Một Redis `WRONGTYPE` sẽ không tự biến mất nếu chỉ gửi lại đúng lệnh và cùng dữ liệu.
+This is **pseudocode**, not an automatic Redis API. Never dump every error into the same endless backoff loop. A Redis `WRONGTYPE` will not disappear by resending the exact same command and data.
 
-## 13. Client-side caching: tại sao mất kết nối đặc biệt nguy hiểm?
+## 13. Client-Side Caching: Why Are Disconnects Especially Dangerous?
 
-**Client-side caching** giữ một số giá trị Redis trong bộ nhớ của ứng dụng, thường gọi là **L1 cache**, nhằm giảm số lệnh đọc gửi tới Redis. Khi có Redis server-assisted client-side caching, Redis có thể **theo dõi những key mà client đã đọc** rồi gửi thông báo **invalidation** khi key bị sửa/xóa/expire theo quy tắc tracking.
+**Client-side caching** keeps certain Redis values in application memory—often called an **L1 cache**—to cut the number of reads sent to Redis. With Redis server-assisted client-side caching, Redis **tracks keys the client has read** and sends **invalidation** messages when keys are modified, deleted, or expired per tracking rules.
 
 ```mermaid
 sequenceDiagram
     participant J as Java L1 cache
     participant R as Redis
-    participant W as Writer khác
+    participant W as Other writer
     J->>R: CLIENT TRACKING ON
     J->>R: GET product:42
     R-->>J: value v1
-    Note over J: Lưu v1 vào L1
+    Note over J: Store v1 in L1
     W->>R: SET product:42 v2
     R-->>J: invalidate product:42
-    Note over J: Xóa v1 khỏi L1
+    Note over J: Evict v1 from L1
     J->>R: GET product:42
     R-->>J: value v2
 ```
 
-Thông báo invalidation giúp giảm khả năng giữ dữ liệu cũ lâu dài **khi kênh tracking đang khỏe** và client xử lý notification đúng. Nó không tự biến L1 thành giao dịch phân tán có tính nhất quán mạnh tuyệt đối.
+Invalidation notifications reduce long-lived stale data **while the tracking channel is healthy** and the client processes notifications properly. They do not turn L1 into a strictly consistent distributed transaction.
 
-### 13.1. Phân biệt client cache và Redis cache
+### 13.1. Distinguishing Client Cache from Redis Cache
 
-| Lớp | Nơi lưu | Nguy cơ khi Redis connection hỏng |
+| Layer | Storage Location | Risk When Redis Connection Breaks |
 | --- | --- | --- |
-| Redis key/value | Bộ nhớ Redis server | Key có thể vẫn tồn tại; cần xét failover/persistence |
-| **Client L1 cache** | Bộ nhớ JVM/process | Có thể tiếp tục giữ **giá trị cũ** |
-| Server-side tracking metadata | Redis theo dõi key/client/prefix | Gắn với connection/tracking mode, không phải sổ invalidation bền vững |
-| Notification channel | RESP3 push hoặc phương án redirect | Có thể **mất thông báo** khi kết nối không liên tục |
+| Redis key/value | Redis server memory | Keys may persist; consider failover/persistence |
+| **Client L1 cache** | JVM/process memory | May continue serving **stale values** |
+| Server-side tracking metadata | Redis tracks keys/clients/prefixes | Bound to connection/tracking mode, not a durable invalidation log |
+| Notification channel | RESP3 push or redirect setup | Can **miss notifications** during intermittent connectivity |
 
-Điểm then chốt: **reconnect thành công không chứng minh mọi invalidation đã được chuyển tới ứng dụng**.
+Key takeaway: **a successful reconnect does not prove all invalidations were delivered to the application**.
 
-## 14. CLIENT TRACKING: bật chế độ theo dõi và những tùy chọn
+## 14. CLIENT TRACKING: Enabling Tracking and Its Options
 
-Redis hỗ trợ server-assisted client-side caching từ Redis 6.0; khả năng cụ thể tùy phiên bản server, giao thức RESP và client.
+Redis supports server-assisted client-side caching starting in Redis 6.0; exact capabilities depend on server version, RESP protocol, and client.
 
-Cú pháp khái niệm:
+Conceptual syntax:
 
 ```text
 CLIENT TRACKING ON [REDIRECT client-id] [BCAST] [PREFIX prefix ...]
@@ -571,22 +571,22 @@ CLIENT TRACKING OFF
 CLIENT TRACKINGINFO
 ```
 
-Một số lựa chọn:
+Key options:
 
-| Chế độ | Ý nghĩa | Lưu ý |
+| Mode | Meaning | Note |
 | --- | --- | --- |
-| `CLIENT TRACKING ON` | Theo dõi đọc key của connection theo mặc định | Redis gửi invalidation khi key được tracking thay đổi |
-| `OPTIN` | Chỉ tracking các lệnh đọc được chủ động bật cache | Dùng `CLIENT CACHING YES` theo protocol |
-| `OPTOUT` | Tracking mặc định nhưng có thể tắt cho một số đọc | Dùng `CLIENT CACHING NO` theo quy tắc |
-| `BCAST` + `PREFIX` | Broadcast invalidation cho key có prefix | Không phụ thuộc từng key đã đọc; có thể tạo nhiều thông báo |
-| `REDIRECT` | Gửi invalidation sang client connection khác | Cần setup receiver thích hợp, đặc biệt RESP2 |
-| `NOLOOP` | Không gửi invalidation do chính client thay đổi key | Nguy cơ L1 stale nếu ứng dụng không tự invalidate |
+| `CLIENT TRACKING ON` | Track key reads on the connection by default | Redis sends invalidation when tracked keys change |
+| `OPTIN` | Track only read commands explicitly opted in for caching | Uses `CLIENT CACHING YES` per protocol |
+| `OPTOUT` | Track by default, with ability to opt out specific reads | Uses `CLIENT CACHING NO` per rule |
+| `BCAST` + `PREFIX` | Broadcast invalidations for keys matching prefixes | Does not depend on per-key reads; can generate many messages |
+| `REDIRECT` | Send invalidations to another client connection | Needs proper receiver setup, especially in RESP2 |
+| `NOLOOP` | Suppress invalidations caused by this client's own writes | Risk of stale L1 if the app doesn't self-invalidate |
 
-Không bật tracking đại trà trên mọi connection của pool mà không biết client quản lý notifications thế nào. Theo dõi tracking cũng tiêu thụ tài nguyên Redis và mạng.
+Never enable tracking indiscriminately on every pooled connection without knowing how the client handles notifications. Tracking also consumes Redis and network resources.
 
-### 14.1. OPTIN chỉ áp dụng cho đọc được chọn
+### 14.1. OPTIN Applies Only to Selected Reads
 
-Ví dụ khái niệm **trên cùng connection**:
+Conceptual example **on the same connection**:
 
 ```redis
 CLIENT TRACKING ON OPTIN
@@ -594,47 +594,47 @@ CLIENT CACHING YES
 GET product:42
 ```
 
-`CLIENT CACHING YES` trong chế độ OPTIN cho phép tracking **lệnh đọc kế tiếp** theo quy tắc của Redis, không đồng nghĩa bật cache vĩnh viễn cho mọi lệnh sau. Khi ghép pipelining với OPTIN, phải đảm bảo `CLIENT CACHING YES` được đặt **đúng trước từng lệnh đọc cần tracking** trên đúng connection; không chèn command khác vào giữa một cách tùy tiện.
+In OPTIN mode, `CLIENT CACHING YES` enables tracking for **the next read command** per Redis rules—it does not enable caching permanently for all future commands. When combining pipelining with OPTIN, ensure `CLIENT CACHING YES` sits **immediately before each read command needing tracking** on the exact same connection; never allow other commands to slip in between arbitrarily.
 
-### 14.2. RESP3 và RESP2 REDIRECT
+### 14.2. RESP3 and RESP2 REDIRECT
 
-- Với **RESP3**, invalidation có thể đi đến connection qua **push message**. Client cần cơ chế callback/dispatcher phù hợp.
-- Với **RESP2**, thông thường dùng `REDIRECT <client-id>` để hướng notifications sang một connection nhận (có thể qua kênh Pub/Sub invalidation theo cấu hình hỗ trợ), thay vì trộn push trong giao thức reply thông thường.
-- Receiver connection cần hoạt động, được đăng ký đúng và xử lý reconnect riêng; lấy `CLIENT ID` cũ sau khi connection được tạo lại **không đủ**.
+- With **RESP3**, invalidations arrive on the connection as **push messages**. The client needs a suitable callback/dispatcher.
+- With **RESP2**, `REDIRECT <client-id>` is typically used to route notifications to a dedicated receiver connection (often via the invalidation Pub/Sub channel where supported), rather than mixing pushes into regular reply framing.
+- The receiver connection must stay alive, stay properly subscribed, and handle reconnects independently; reusing an old `CLIENT ID` after a connection rebuild **does not work**.
 
-Chi tiết mapping protocol và hỗ trợ API thay đổi theo client/phiên bản. Hãy kiểm tra tài liệu của Lettuce/Jedis/Spring Data Redis đang dùng thay vì tự parse notifications bằng chuỗi văn bản.
+Protocol mapping and API support vary by client/version. Check the docs for your exact Lettuce/Jedis/Spring Data Redis version instead of hand-parsing notifications as raw text.
 
-## 15. Mất invalidation khi disconnect: phải làm gì?
+## 15. Missed Invalidations on Disconnect: What Must Be Done?
 
-Giả sử L1 cache có `user:42 = v1`:
+Suppose L1 cache holds `user:42 = v1`:
 
 ```text
-T0: Java đọc Redis -> lưu v1
-T1: Connection nhận invalidation bị ngắt
-T2: Client B SET user:42 v2
-T3: Không có invalidation nào tới Java
-T4: Java reconnect, nhưng L1 vẫn giữ v1
-T5: Nếu đọc L1 không kiểm tra, trả v1 đã cũ
+T0: Java reads Redis -> caches v1
+T1: Invalidation connection drops
+T2: Client B executes SET user:42 v2
+T3: No invalidation reaches Java
+T4: Java reconnects, yet L1 still holds v1
+T5: Reading L1 unchecked returns stale v1
 ```
 
-**Một lần reconnect không phát lại chắc chắn toàn bộ notification bị mất trong khoảng mất kết nối.** Tracking không phải Kafka/Stream có consumer offset và replay bền vững.
+**A reconnect never reliably replays notifications missed while disconnected.** Tracking is not Kafka or a Stream with consumer offsets and durable replay.
 
-### 15.1. Chính sách fail-safe cho L1
+### 15.1. Fail-Safe Policy for L1
 
-Khi tracking connection mất, đổi generation hoặc không còn chắc chắn rằng notification đã được nhận đủ:
+When the tracking connection drops, changes generation, or can no longer guarantee notifications were all received:
 
-1. **Đánh dấu L1 cache không đáng tin**; không tiếp tục phục vụ từ L1 theo chính sách freshness yêu cầu.
-2. **Invalidate toàn bộ L1 cache** hoặc phân vùng cache liên quan connection/prefix/tenant. Nếu không biết chính xác phạm vi, flush toàn bộ phân vùng chịu ảnh hưởng là phương án an toàn hơn.
-3. Thiết lập connection mới và **bật lại tracking/redirect/callback** cần thiết.
-4. Bảo đảm tracking đã sẵn sàng **trước khi nhận giá trị dùng để populate lại L1**.
-5. Cho phép cache được làm nóng lại bằng các lần đọc Redis mới.
-6. Ghi metric `tracking_disconnect`, `l1_flush`, `reconnect` và `invalidation_lag` nếu đo được.
+1. **Mark L1 cache untrusted**; stop serving from L1 per required freshness policy.
+2. **Invalidate the entire L1 cache** or the cache partition tied to that connection/prefix/tenant. When exact scope is uncertain, flushing the entire affected partition is safer.
+3. Establish the new connection and **re-enable tracking/redirect/callbacks**.
+4. Ensure tracking is ready **before accepting values to repopulate L1**.
+5. Allow the cache to warm up again from fresh Redis reads.
+6. Emit `tracking_disconnect`, `l1_flush`, `reconnect`, and `invalidation_lag` metrics if measurable.
 
-**Không** chỉ gọi `CLIENT TRACKING ON` rồi giữ nguyên mọi giá trị cũ; khi disconnected, client đã mất khả năng biết key nào thay đổi.
+**Never** just call `CLIENT TRACKING ON` and keep old entries; while disconnected, the client lost visibility into which keys changed.
 
-### 15.2. Dùng cache generation để tránh race
+### 15.2. Using Cache Generation to Prevent Races
 
-Một thiết kế an toàn hơn chỉ lưu kết quả đọc khi **generation** của kết nối tracking không thay đổi:
+A safer design only caches read results when the tracking connection's **generation** has not changed:
 
 ```text
 onRedisTrackingDisconnect:
@@ -647,118 +647,118 @@ onReconnectAndTrackingReady:
 
 readForCache(key):
     g = generation
-    value = redis.GET(key) // request có tracking đúng
+    value = redis.GET(key) // properly tracked request
     if trackingHealthy && g == generation:
         populateWithRaceProtection(key, value)
     return value
 ```
 
-Pseudocode chỉ xử lý **race khi reconnect**. Vẫn cần bảo vệ thứ tự giữa invalidation và reply GET, ví dụ dùng version/tombstone theo key hoặc thuật toán cache library đã kiểm chứng. Không tự cho rằng `generation` một mình giải quyết mọi race trong thời gian connection vẫn khỏe.
+This pseudocode only addresses **reconnect races**. You still need ordering protection between invalidations and `GET` replies, e.g., per-key versions/tombstones or a battle-tested cache library algorithm. Never assume `generation` alone solves every race while the connection is healthy.
 
-### 15.3. Rủi ro invalidation đến sớm hơn việc lưu cache
-
-```text
-GET key -> Redis trả v1
-Writer thay key thành v2 -> invalidation v1
-Ứng dụng xử lý invalidate
-Callback GET cũ mới đặt v1 vào L1
-=> v1 stale được lưu sau khi đã invalidate
-```
-
-Khi callback bất đồng bộ và invalidation nằm ở luồng xử lý khác, cần đồng bộ theo key hoặc dùng generation/version nội bộ để **không cho reply cũ ghi đè một invalidation mới hơn**.
-
-Ví dụ khả thi là tăng version mỗi lần invalidate key, lưu version tại thời điểm gửi GET và chỉ populate nếu version vẫn khớp khi nhận reply. Những update và read này cần synchronization phù hợp (lock/atomic map) chứ không chỉ dựa vào thứ tự log.
-
-## 16. TTL của L1 có thay thế invalidation không?
-
-**Không hoàn toàn.** TTL ngắn có thể giảm khoảng thời gian cache stale nếu miss invalidation, nhưng không đảm bảo dữ liệu luôn mới trong khoảng TTL.
-
-| Chính sách | Ưu điểm | Giới hạn |
-| --- | --- | --- |
-| L1 chỉ có TTL | Dễ vận hành | Có thể stale tới lúc hết hạn |
-| Tracking invalidation | Phản ứng nhanh với nhiều thay đổi Redis | Mất thông báo khi disconnect hoặc cấu hình sai |
-| Tracking + TTL ngắn | Phòng vệ hai lớp | Vẫn cần flush khi mất tracking nếu yêu cầu freshness |
-| Không dùng L1 cho dữ liệu quan trọng | Tránh nhiều lỗi coherence phía JVM | Tăng round-trip/Redis load |
-| Cache theo version + invalidation | Hữu ích khi cần chặn race | Phức tạp hơn, cần nguồn version đáng tin |
-
-**Đối với authorization, số dư, tồn kho và dữ liệu nhạy cảm về tính nhất quán**, phải quyết định ranh giới cache rõ ràng. Không dùng L1 stale làm nguồn quyết định cuối cùng về quyền hay giao dịch, trừ khi kiến trúc đã chứng minh tính an toàn tương ứng.
-
-### 16.1. NOLOOP cần xử lý write-through
-
-Với `NOLOOP`, thay đổi do chính connection của client thực hiện có thể **không tạo invalidation gửi lại cho connection đó**. Nếu ứng dụng tự ghi Redis nhưng không xóa/cập nhật L1, cache có thể stale dù connection không hề bị ngắt.
-
-Giải pháp thường là **invalidate hoặc cập nhật L1 khi write thành công**, đồng thời xử lý outcome UNKNOWN đúng cách. Nếu write bị timeout, không nên giả định “chưa ghi” rồi giữ cache cũ; cần invalidate và đọc lại.
-
-## 17. Pipelining và client caching trong Redis Cluster/replica
-
-Redis Cluster định tuyến key theo hash slot. Một connection tới một primary không tự thực thi được mọi command nhắm tới những slot do các primary khác quản lý. Redis client cluster-aware có thể chia batch theo node, hoặc từ chối một số tổ hợp tùy API.
-
-### 17.1. Thứ tự phản hồi trong cluster không là thứ tự toàn cục
-
-Trong một node/connection, phản hồi command thông thường có thứ tự request. Nhưng nếu client gửi nhiều pipeline tới **nhiều connection/node**, không nên suy rằng một list kết quả được trả qua mọi node có cùng thứ tự completion hoặc một thời điểm snapshot duy nhất.
-
-Để xử lý chính xác, gắn mỗi operation với **node/connection/future/operationId** tương ứng.
-
-### 17.2. Failover có thể làm thay đổi trạng thái
-
-Khi primary đổi:
-
-- Một số write đã có reply có thể chưa được replica nhận ở thời điểm failover.
-- Client connection cũ hoặc tracking receiver có thể bị đóng.
-- Tracking metadata/notifications có thể không liên tục qua topology change.
-- Client phải định tuyến lại và **khôi phục trạng thái L1 an toàn**, không chỉ lặp lại command cũ.
-
-Nếu ứng dụng đọc từ replica, cần xét thêm **replication lag**: đọc lại sau reconnect không nhất thiết thấy write mới nhất trên primary nếu endpoint vẫn là replica đang trễ. Client cache không tự sửa được bất đồng bộ replication.
-
-### 17.3. Đừng dùng cùng một connection cho mọi thứ
-
-Một số client cho phép multiplex nhiều request trên một connection, nhưng những tính năng thay đổi trạng thái connection (ví dụ pipeline auto-flush, Pub/Sub, `CLIENT TRACKING`/`CLIENT CACHING`, `MULTI`) cần được điều phối đúng.
-
-Sử dụng connection dành riêng hoặc abstractions của library có bảo đảm threading/routing phù hợp. Tránh để một request bật `CLIENT CACHING YES` rồi một request khác chen lệnh vào giữa và làm tracking nhầm key.
-
-## 18. Timeout, reconnect và chính sách driver Java
-
-Client library thường có cấu hình:
-
-- Command timeout và connection timeout.
-- Auto-reconnect, request queueing khi connection offline.
-- Giới hạn pending commands.
-- Retry/flush policy khi connection thất bại.
-- Event listener nhận reconnect, reconnect failure hoặc topology change.
-- Client-side caching/tracking notifications (nếu hỗ trợ).
-
-**Không có một chính sách mặc định đúng cho mọi nghiệp vụ.** Cấu hình auto-reconnect có thể hữu ích với `GET` cache, nhưng phải kiểm soát khi gửi `INCR`, `XADD` và các ghi không idempotent.
-
-Một số thư viện có thể giữ command trong queue và gửi sau reconnect; một số có thể đánh dấu failed; một số chỉ xử lý theo chính sách tại thời điểm lỗi. **Hãy kiểm tra tài liệu và test chaos của phiên bản client đang dùng** thay vì tin rằng “driver tự xử lý retry nên không thể duplicate”.
-
-### 18.1. Không retry vô hạn khi Redis đang quá tải
+### 15.3. Risk of Invalidation Arriving Before Cache Population
 
 ```text
-Redis chậm -> client timeout -> đồng loạt retry
-  -> Redis nhận thêm tải -> chậm hơn -> retry nhiều hơn
+GET key -> Redis returns v1
+Writer updates key to v2 -> invalidation for v1
+App processes invalidation
+Delayed GET callback now puts v1 into L1
+=> stale v1 gets stored after invalidation already ran
 ```
 
-Đây là một vòng khuếch đại lỗi. Cần backoff + jitter, giới hạn concurrency/in-flight batch và cân nhắc shed load hoặc chuyển tạm sang cache/local fallback nếu hợp đồng dữ liệu cho phép.
+When async callbacks and invalidations run on separate paths, synchronize per key or use an internal generation/version so **an old reply cannot overwrite a newer invalidation**.
 
-### 18.2. Khi nào phải fail closed?
+A practical approach increments a key version on each invalidation, captures the version when sending `GET`, and populates only if the version still matches when the reply arrives. Those reads and updates require proper synchronization (locks/atomic maps), not just log ordering.
 
-Nếu Redis giữ trạng thái rate limit, phân quyền, hoặc dấu idempotency của giao dịch, việc Redis unavailable không đồng nghĩa được phép **bỏ qua điều kiện kiểm tra**. Hành vi fail-open hay fail-closed phải được chính sách an toàn và sản phẩm quyết định trước, kèm cơ chế xử lý trải nghiệm người dùng phù hợp.
+## 16. Does L1 TTL Replace Invalidation?
 
-## 19. Giám sát lỗi theo command, connection và L1 cache
+**Not completely.** A short TTL caps how long data stays stale if an invalidation is missed, but does not guarantee freshness inside the TTL window.
 
-Một dashboard vận hành nên phân tách:
-
-| Nhóm metric | Ví dụ | Giúp phát hiện |
+| Policy | Pros | Limits |
 | --- | --- | --- |
-| Pipeline batch | batch size, bytes, in-flight | Quá lớn/queue backlog |
-| Command result | success, Redis error, unknown | Lỗi cục bộ vs mạng |
-| Retry | retry attempt, dedup hit, reconciliation pending | Duplicate work và tác động retry |
-| Connection | disconnect, reconnect, timeout, failover | Mạng hoặc topology không ổn định |
-| Client caching | L1 hit/miss, invalidation count, L1 flush, tracking unavailable | Mất coherence |
-| Redis server | CPU, memory, output buffer, commandstats, slowlog | Nghẽn server và reply lớn |
-| Java client | event-loop delay, pool saturation, deserialization time | Bottleneck phía JVM |
+| TTL-only L1 | Easy to operate | Can be stale until expiry |
+| Tracking invalidation | Fast reaction to many Redis changes | Drops messages on disconnect or misconfiguration |
+| Tracking + short TTL | Defense in depth | Still needs flush on lost tracking when freshness matters |
+| No L1 for critical data | Avoids JVM coherence bugs | Higher round trips / Redis load |
+| Versioned cache + invalidation | Useful to block races | More complex, needs reliable version source |
 
-Lệnh Redis tham khảo:
+**For authorization, balances, inventory, and consistency-sensitive data**, define clear cache boundaries. Never use stale L1 as the final authority for permissions or transactions unless the architecture proves it safe.
+
+### 16.1. NOLOOP Requires Write-Through Handling
+
+With `NOLOOP`, mutations performed by the client's own connection **may not send invalidations back to that connection**. If the application writes to Redis without deleting/updating L1, the cache goes stale even without any disconnect.
+
+The usual fix is to **invalidate or update L1 on confirmed write success**, while handling UNKNOWN outcomes safely. If a write times out, never assume "not written" and keep old cache; invalidate and re-read.
+
+## 17. Pipelining and Client Caching in Redis Cluster/Replicas
+
+Redis Cluster routes keys by hash slot. One connection to one primary cannot execute commands targeting slots owned by other primaries. A cluster-aware Redis client can split batches by node or reject certain combinations depending on its API.
+
+### 17.1. Reply Ordering in Cluster Is Not Global
+
+Within one node/connection, normal command replies match request order. When a client pipelines to **multiple connections/nodes**, do not assume a combined result list across nodes shares a single completion order or a single snapshot point in time.
+
+To handle correctly, bind each operation to its **node/connection/future/operationId**.
+
+### 17.2. Failover Can Alter State
+
+When a primary changes:
+
+- Some writes that already returned replies may not have reached the replica before failover.
+- Old client connections or tracking receivers may close.
+- Tracking metadata/notifications may not survive topology changes continuously.
+- The client must reroute and **safely restore L1 state**, not merely replay old commands.
+
+If reading from replicas, also consider **replication lag**: re-reading after reconnect may still miss the latest primary write if the endpoint is a lagging replica. Client caching cannot fix asynchronous replication lag.
+
+### 17.3. Do Not Use the Same Connection for Everything
+
+Some clients multiplex multiple requests onto one connection, yet features that mutate connection state (e.g., pipeline auto-flush, Pub/Sub, `CLIENT TRACKING`/`CLIENT CACHING`, `MULTI`) must be coordinated properly.
+
+Use dedicated connections or library abstractions that guarantee safe threading/routing. Avoid letting one request send `CLIENT CACHING YES` while another slips a command in between and tracks the wrong key.
+
+## 18. Timeouts, Reconnects, and Java Driver Policies
+
+Client libraries typically configure:
+
+- Command timeout and connection timeout.
+- Auto-reconnect and request queueing while offline.
+- Pending command caps.
+- Retry/flush policies upon connection failure.
+- Event listeners for reconnects, reconnect failures, or topology shifts.
+- Client-side caching/tracking notifications (if supported).
+
+**No single default policy fits every business flow.** Auto-reconnect can help cache `GET`s, but must be controlled for `INCR`, `XADD`, and non-idempotent writes.
+
+Some libraries queue commands and flush after reconnect; some fail them immediately; some apply error-time policies. **Verify the docs and chaos-test your exact client version** instead of assuming "the driver handles retries so duplicates are impossible".
+
+### 18.1. Do Not Retry Infinitely When Redis Is Overloaded
+
+```text
+Redis slow -> client timeouts -> mass retries
+  -> Redis receives extra load -> slower -> more retries
+```
+
+This is a failure amplification loop. Use backoff + jitter, cap concurrency/in-flight batches, and consider load shedding or temporary cache/local fallbacks if the data contract allows.
+
+### 18.2. When Must You Fail Closed?
+
+If Redis holds rate limits, authorization state, or transaction idempotency markers, Redis unavailability does not grant permission to **skip the check**. Fail-open vs. fail-closed behavior must be decided upfront by security and product policy, paired with appropriate UX handling.
+
+## 19. Monitoring Errors by Command, Connection, and L1 Cache
+
+An operational dashboard should separate:
+
+| Metric Group | Examples | Helps Detect |
+| --- | --- | --- |
+| Pipeline batch | batch size, bytes, in-flight | Oversized batches / queue backlog |
+| Command result | success, Redis error, unknown | Local logic errors vs. network issues |
+| Retry | retry attempts, dedup hits, pending reconciliation | Duplicate work and retry impact |
+| Connection | disconnects, reconnects, timeouts, failovers | Unstable network or topology |
+| Client caching | L1 hit/miss, invalidation count, L1 flushes, tracking unavailable | Coherence loss |
+| Redis server | CPU, memory, output buffers, commandstats, slowlog | Server saturation and giant replies |
+| Java client | event-loop delay, pool saturation, deserialization time | JVM-side bottlenecks |
+
+Reference Redis commands:
 
 ```bash
 redis-cli INFO clients
@@ -768,17 +768,17 @@ redis-cli SLOWLOG GET 10
 redis-cli CLIENT LIST
 ```
 
-**Chú ý:** một số lệnh `CLIENT`/`INFO` có thể bị hạn chế bởi ACL/managed service. `SLOWLOG` không tính đầy đủ network RTT và thời gian deserialize ở Java; pipeline chậm chưa chắc do CPU Redis.
+**Note:** some `CLIENT`/`INFO` commands may be restricted by ACLs or managed services. `SLOWLOG` does not capture full network RTT or Java deserialization time; a slow pipeline is not automatically caused by Redis CPU.
 
-### 19.1. Không log toàn bộ payload nhạy cảm
+### 19.1. Do Not Log Full Sensitive Payloads
 
-Ghi operation ID, command name, số lượng key/byte, loại lỗi, node và thời gian xử lý. Không ghi token, mật khẩu, session secret, dữ liệu khách hàng hoặc toàn bộ RESP request/response vào log khi không có lý do và quyền xử lý dữ liệu tương ứng.
+Log operation ID, command name, key/byte counts, error type, node, and duration. Never log tokens, passwords, session secrets, customer data, or raw RESP requests/responses without explicit justification and data-handling authorization.
 
-## 20. Lab: lỗi từng lệnh và xử lý kết quả một phần
+## 20. Lab: Per-Command Errors and Partial Result Handling
 
-Các bài tập chỉ dùng Redis test và namespace `lab:pipe:004:`. Một số bước cần chương trình Java để tạo **pipeline thật**; đừng nhầm việc gõ nhiều lệnh CLI nối tiếp với một pipeline.
+Exercises use only a test Redis and the `lab:pipe:004:` namespace. Several steps require a Java program to build a **real pipeline**; do not confuse typing sequential CLI commands with pipelining.
 
-### Bài A — Quan sát lỗi lệnh đơn
+### Exercise A — Observe a Single-Command Error
 
 ```bash
 redis-cli DEL lab:pipe:004:value
@@ -787,11 +787,11 @@ redis-cli INCR lab:pipe:004:value
 redis-cli GET lab:pipe:004:value
 ```
 
-Xác minh `INCR` lỗi và giá trị `abc` vẫn còn.
+Verify `INCR` errors and the value `abc` remains intact.
 
-### Bài B — Gửi pipeline bằng Lettuce
+### Exercise B — Send a Pipeline with Lettuce
 
-Chạy mẫu `PipelineErrorsDemo` ở mục 10 với Redis lab. Ghi lại kết quả từng future:
+Run the `PipelineErrorsDemo` sample from section 10 against lab Redis. Record each future's outcome:
 
 ```text
 SET: SUCCESS OK
@@ -799,7 +799,7 @@ INCR: ERROR_OR_UNKNOWN <Redis command error>
 GET: SUCCESS abc
 ```
 
-Sửa `inspect` thành một hàm phân loại:
+Modify `inspect` into a classification helper:
 
 ```text
 Redis server error -> CONFIRMED_ERROR
@@ -807,11 +807,11 @@ Timeout / lost connection -> UNKNOWN
 Normal reply -> CONFIRMED_SUCCESS
 ```
 
-So sánh tại sao cả ba future vẫn cần được xử lý độc lập, không chỉ chờ future đầu tiên.
+Compare why all three futures must still be checked independently rather than awaiting only the first future.
 
-### Bài C — Mô phỏng lỗi mất kết nối khi ghi
+### Exercise C — Simulate a Disconnect During Writes
 
-Trong **Redis lab có thể chủ động ngắt kết nối**, gửi một batch gồm:
+In a **lab Redis where disconnects can be triggered safely**, send a batch of:
 
 ```text
 SET lab:pipe:004:a x
@@ -820,20 +820,20 @@ XADD lab:pipe:004:events * eventId evt-1
 GET lab:pipe:004:a
 ```
 
-Thử ngắt kết nối sau khi flush nhưng trước khi nhận hết kết quả, theo cơ chế chaos test do nhóm vận hành cho phép. Không chạy `CLIENT KILL` đại trà trên production.
+Trigger a disconnect after flushing but before receiving all replies, using a chaos test mechanism approved by operations. Never run `CLIENT KILL` broadly on production.
 
-Hãy lập bảng:
+Fill in the table:
 
-| Command | Có reply? | Kết quả có chắc chắn? | Có an toàn retry không? |
+| Command | Reply Received? | Outcome Certain? | Safe to Retry? |
 | --- | --- | --- | --- |
-| `SET` | Tùy lần thử | Tùy bằng chứng | Phải xét version/TTL |
-| `INCR` | Tùy lần thử | Nếu mất reply thì UNKNOWN | Không retry mù |
-| `XADD` | Tùy lần thử | Nếu mất reply thì UNKNOWN | Không retry mù |
-| `GET` | Tùy lần thử | Có thể đọc lại | Dữ liệu có thể thay đổi |
+| `SET` | Depends on run | Depends on evidence | Must check version/TTL |
+| `INCR` | Depends on run | If reply lost, UNKNOWN | Do not retry blindly |
+| `XADD` | Depends on run | If reply lost, UNKNOWN | Do not retry blindly |
+| `GET` | Depends on run | Can re-read | Data may have changed |
 
-### Bài D — Dùng operationId để chống trùng
+### Exercise D — Using operationId for Deduplication
 
-Thiết kế pseudocode Lua/Function cho tình huống:
+Design Lua/Function pseudocode for:
 
 ```text
 KEYS[1] = count:{tenant42}
@@ -842,104 +842,104 @@ ARGV[1] = 1
 ARGV[2] = evt-1
 ```
 
-Script cần kiểm tra marker trước khi tăng, lưu kết quả idempotency cùng thao tác và trả trạng thái tương ứng. Bảo đảm hai key **cùng hash slot**, marker không hết hạn trước cửa sổ retry và không cho request ID của tenant khác đi vào namespace.
+The script must check the marker before incrementing, store the idempotency outcome atomically with the update, and return the corresponding state. Ensure both keys share the **same hash slot**, the marker does not expire before the retry window closes, and request IDs from other tenants cannot collide in the namespace.
 
-### Bài E — Kiểm tra giới hạn batch
+### Exercise E — Testing Batch Bounds
 
-Thử các batch kích thước `10`, `50` và `200` với payload nhỏ, đo:
+Test batch sizes `10`, `50`, and `200` with small payloads, measuring:
 
-- Thời gian tổng và p95/p99.
-- Số in-flight futures.
-- Độ trễ từng lệnh và chi phí deserialize.
-- Memory ứng dụng và Redis output buffer.
-- Số command có outcome UNKNOWN khi cố tình ngắt kết nối lab.
+- Total duration and p95/p99.
+- In-flight future count.
+- Per-command latency and deserialization cost.
+- Application memory and Redis output buffers.
+- Number of commands left UNKNOWN when deliberately disconnecting the lab.
 
-Không chỉ chọn batch lớn nhất vì throughput trung bình; cân nhắc độ khó phục hồi và memory peak.
+Do not pick the largest batch solely for average throughput; weigh recovery difficulty and peak memory.
 
-### Bài F — Client tracking và mất invalidation
+### Exercise F — Client Tracking and Missed Invalidations
 
-Trên **môi trường hỗ trợ RESP3/client tracking**, dùng Redis client Java đã hỗ trợ callback invalidation:
+In an **environment supporting RESP3/client tracking**, use a Java Redis client supporting invalidation callbacks:
 
-1. Bật tracking cho một connection được quản lý.
-2. Đọc `lab:pipe:004:tracked` và lưu vào L1.
-3. Một client khác thay đổi key; xác minh L1 đã invalidate.
-4. Ngắt **kênh invalidation** một cách có kiểm soát, thay đổi key lần nữa.
-5. Reconnect; xác minh ứng dụng **flush L1, re-enable tracking trước khi dùng lại L1**.
-6. Thử race: GET reply chậm, invalidation đến sớm; kiểm tra callback không lưu giá trị cũ.
+1. Enable tracking on a managed connection.
+2. Read `lab:pipe:004:tracked` and store in L1.
+3. Have another client mutate the key; verify L1 invalidated.
+4. Break the **invalidation channel** in a controlled way, then mutate the key again.
+5. Reconnect; verify the app **flushes L1 and re-enables tracking before reusing L1**.
+6. Simulate a race: slow GET reply, early invalidation; verify the callback does not cache the stale value.
 
-Trên Redis CLI thuần không có event loop xử lý RESP3 push/L1 cache như ứng dụng, không nên coi việc gõ `CLIENT TRACKING ON` rồi `GET` là test đủ cho tình huống mất notification.
+Plain Redis CLI lacks an application event loop handling RESP3 pushes/L1 caching, so do not treat typing `CLIENT TRACKING ON` then `GET` as a sufficient test for missed notifications.
 
-### Bài G — Đọc lại tính nhất quán sau reconnect
+### Exercise G — Verify Consistency After Reconnect
 
-Giả sử key `lab:pipe:004:tracked` chứa `v1`, writer chuyển thành `v2` trong lúc tracking disconnected. Sau khi khôi phục, kiểm tra:
+Suppose `lab:pipe:004:tracked` held `v1`, and a writer updated it to `v2` while tracking was disconnected. After recovery, verify:
 
-- L1 có tiếp tục trả `v1` hay không?
-- `GET` mới từ primary trả gì?
-- Nếu đọc replica, có replication lag?
-- Cache được populate bằng dữ liệu mới và tiếp tục nhận invalidation không?
-- Log/metric có ghi L1 flush và reconnect không?
+- Does L1 still return `v1`?
+- What does a fresh `GET` from primary return?
+- If reading from a replica, is there replication lag?
+- Is the cache populated with fresh data and continuing to receive invalidations?
+- Do logs/metrics record the L1 flush and reconnect?
 
-### Bài H — Dọn đúng key lab
+### Exercise H — Clean Up Only Lab Keys
 
-Chỉ khi chắc chắn những key này do lab tạo:
+Only when certain these keys were created by your lab:
 
 ```bash
 redis-cli DEL lab:pipe:004:value lab:pipe:004:lettuce lab:pipe:004:k1 lab:pipe:004:k2 lab:pipe:004:a lab:pipe:004:count lab:pipe:004:events lab:pipe:004:tracked
 ```
 
-Không dùng `FLUSHALL`, `FLUSHDB` hoặc `CLIENT KILL` không giới hạn để làm sạch lab trên Redis dùng chung.
+Never use `FLUSHALL`, `FLUSHDB`, or unrestricted `CLIENT KILL` to clean up on a shared Redis.
 
-## 21. Những hiểu nhầm cần tránh
+## 21. Misconceptions to Avoid
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Pipeline tương đương một transaction.” | Pipeline chỉ giảm round-trip; không có tính nguyên tử cả nhóm |
-| “Một command lỗi thì Redis dừng cả pipeline.” | Các command sau thường vẫn được xử lý |
-| “Một exception batch nghĩa là mọi lệnh đều thất bại.” | Có thể nhiều lệnh đã thành công hoặc outcome UNKNOWN |
-| “Phản hồi Redis luôn là String.” | Có integer, bulk, null, error và cấu trúc RESP |
-| “Push invalidation là reply của lệnh GET tiếp theo.” | RESP3 push phải xử lý riêng |
-| “Timeout chứng minh Redis chưa nhận command.” | Command có thể đã chạy nhưng reply mất |
-| “Thiếu ba reply cuối nghĩa là ba lệnh cuối chưa thực thi.” | Server có thể đã thực thi nhưng chưa gửi đủ reply |
-| “Retry cả batch là an toàn.” | `INCR`, `LPUSH`, `XADD` có thể chạy hai lần |
-| “SET luôn idempotent trong mọi tình huống.” | TTL, version và ghi đồng thời có thể thay đổi ý nghĩa |
-| “Có future chưa complete là NOT_SENT.” | Future đang chờ có thể đã được server xử lý |
-| “Chỉ cần reconnect là cache đúng lại.” | Invalidation bị mất không tự replay |
-| “Redis tracking là một hàng đợi notification bền vững.” | Tracking gắn với connection, không phải durable event log |
-| “TTL ở L1 thay thế hoàn toàn invalidation.” | TTL chỉ giới hạn thời gian stale, không bảo đảm luôn mới |
-| “OPTIN bật tracking cho mọi GET sau đó.” | `CLIENT CACHING YES` có phạm vi lệnh theo quy tắc |
-| “NOLOOP không có rủi ro coherence.” | Tự ghi Redis có thể phải tự invalidate L1 |
-| “RESP2 và RESP3 nhận invalidation giống hệt nhau.” | Cơ chế push/redirect và client support khác |
-| “Cluster là một connection có thứ tự trả lời toàn cục.” | Nhiều node/connection cần mapping theo operation |
-| “Một Redis reply thành công là fsync trên mọi replica.” | Durability/replication phải kiểm chứng riêng |
-| “executePipelined chắc chắn trả đủ N reply dù có Redis error.” | API/driver có thể ném exception |
-| “Pipeline có thể dùng để đọc rồi ra quyết định ghi trên cùng batch.” | Client chưa có dữ liệu GET trước khi gửi ghi |
-| “Batch càng lớn luôn càng nhanh và an toàn.” | Memory, output buffer, p99 và unknown scope tăng |
+| "A pipeline equals a transaction." | Pipelining only reduces round trips; no group-wide atomicity |
+| "If one command errors, Redis aborts the whole pipeline." | Subsequent commands still normally execute |
+| "A batch exception means every command failed." | Many commands may have succeeded or remain UNKNOWN |
+| "Redis replies are always Strings." | Replies include integers, bulk strings, nulls, errors, and RESP structures |
+| "An invalidation push is the reply to the next GET." | RESP3 pushes must be handled separately |
+| "A timeout proves Redis never received the command." | Commands may have executed while replies were lost |
+| "Missing the last three replies means the last three commands didn't run." | Server may have run them without all replies arriving |
+| "Retrying the whole batch is safe." | `INCR`, `LPUSH`, `XADD` can execute twice |
+| "SET is always idempotent in every situation." | TTL, versions, and concurrent writes can alter semantics |
+| "An incomplete future means NOT_SENT." | A pending future may already have been processed by the server |
+| "Reconnecting alone fixes the cache." | Missed invalidations do not auto-replay |
+| "Redis tracking is a durable notification queue." | Tracking is tied to connections, not a durable event log |
+| "L1 TTL completely replaces invalidation." | TTL only bounds staleness duration, not real-time freshness |
+| "OPTIN enables tracking for all future GETs." | `CLIENT CACHING YES` applies per command per rules |
+| "NOLOOP has no coherence risks." | Self-writes to Redis may require self-invalidating L1 |
+| "RESP2 and RESP3 receive invalidations identically." | Push/redirect mechanics and client support differ |
+| "Cluster is one connection with global reply order." | Multiple nodes/connections require per-operation mapping |
+| "A successful Redis reply means fsync on all replicas." | Durability/replication must be verified separately |
+| "`executePipelined` guarantees N replies even on Redis errors." | API/driver may throw an exception |
+| "Pipelining can read and then decide writes in the same batch." | Client lacks GET data before sending writes |
+| "Larger batches are always faster and safer." | Memory, output buffers, p99, and unknown scope all grow |
 
-## 22. Câu hỏi tự kiểm tra và tình huống thiết kế
+## 22. Self-Check Questions and Design Scenarios
 
-1. Pipelining giảm latency bằng cách nào? Vì sao nó không có tính nguyên tử của `MULTI/EXEC`?
-2. Trong pipeline `SET k abc`, `INCR k`, `GET k`, kết quả từng lệnh là gì?
-3. Tại sao cần giữ mapping command → future → reply? Điều gì xảy ra nếu bỏ một error reply rồi dồn index?
-4. RESP3 push invalidation khác normal reply của pipeline ở đâu?
-5. Liệt kê bốn trạng thái `CONFIRMED_SUCCESS`, `CONFIRMED_ERROR`, `NOT_SENT`, `UNKNOWN` và bằng chứng cần để phân loại.
-6. Vì sao timeout sau flush không chứng minh `INCR` chưa chạy?
-7. `XADD stream * ...` retry sau mất phản hồi có thể gây chuyện gì với số entry?
-8. Vì sao `SET key value EX 60` chưa chắc idempotent theo nghiệp vụ giữ TTL cố định?
-9. Nếu batch có 100 lệnh, Java chỉ nhận 50 reply đầu và mất mạng, có được coi 50 lệnh cuối chưa chạy không?
-10. Một lệnh `WRONGTYPE` trong pipeline có làm rollback các lệnh trước không?
-11. Redis Cluster có ba primary. Vì sao phải ghép kết quả theo node/connection và operation ID?
-12. Giải thích backpressure và tại sao số byte reply quan trọng không kém số command.
-13. Viết pseudocode xử lý batch trong Java, trong đó lệnh thành công được ghi nhận, lỗi Redis được phân loại, UNKNOWN được reconcile.
-14. Một worker sau timeout gửi lại toàn bộ `INCR` của batch. Hãy đề xuất cơ chế idempotency theo event ID và nói rõ giới hạn TTL của marker.
-15. Redis server đã trả `OK` cho ghi cache trước failover. Nó chứng minh điều gì và không chứng minh điều gì về AOF/replica?
-16. Client-side caching dùng `CLIENT TRACKING` làm gì? Vì sao GET L1 có thể stale sau khi mất connection?
-17. Sau khi reconnect, những bước nào phải làm **trước khi dùng lại giá trị L1**?
-18. Với RESP3, nếu push invalidation đến giữa hai reply GET, client phải xử lý thứ tự ra sao?
-19. Chế độ `OPTIN` và `NOLOOP` ảnh hưởng tính đúng của client cache thế nào?
-20. Mô tả race “invalidation đến trước khi callback GET lưu giá trị” và một cách ngăn stale populate.
-21. Nếu một ứng dụng đọc từ replica sau reconnect, lý do nào khiến kết quả vẫn có thể cũ dù L1 đã flush?
-22. Cần đo những metric nào để chẩn đoán pipeline timeout, in-flight backlog và invalidation loss?
-23. Khi nào chọn Lua/transaction thay vì pipeline cho một luồng nghiệp vụ nhiều bước?
-24. Thiết kế một phép thử chaos trên Redis lab: pipeline `INCR`/`XADD`, cắt connection, theo dõi kết quả UNKNOWN và chứng minh cơ chế retry không tạo trùng.
+1. How does pipelining reduce latency? Why does it lack `MULTI/EXEC` atomicity?
+2. In a pipeline of `SET k abc`, `INCR k`, `GET k`, what is each command's result?
+3. Why maintain command → future → reply mapping? What happens if you drop an error reply and shift indices?
+4. How does a RESP3 push invalidation differ from a normal pipeline reply?
+5. List the four states `CONFIRMED_SUCCESS`, `CONFIRMED_ERROR`, `NOT_SENT`, `UNKNOWN` and the evidence required to classify each.
+6. Why does a post-flush timeout not prove `INCR` didn't execute?
+7. What can retrying `XADD stream * ...` after a lost reply do to entry counts?
+8. Why isn't `SET key value EX 60` necessarily idempotent under fixed-TTL retention rules?
+9. If a 100-command batch receives only the first 50 replies before network loss, can you assume the last 50 didn't run?
+10. Does a `WRONGTYPE` error in a pipeline roll back earlier commands?
+11. Redis Cluster has three primaries. Why must results be correlated by node/connection and operation ID?
+12. Explain backpressure and why reply bytes matter just as much as command count.
+13. Write pseudocode handling a Java batch where succeeded commands are recorded, Redis errors are classified, and UNKNOWNs are reconciled.
+14. After a timeout, a worker re-sends all `INCR`s in a batch. Propose an event-ID idempotency scheme and note marker TTL limits.
+15. Redis returned `OK` for a cache write before failover. What does that prove and not prove about AOF/replicas?
+16. What does client-side caching use `CLIENT TRACKING` for? Why can L1 `GET` turn stale after a disconnect?
+17. After reconnecting, what steps must complete **before reusing L1 values**?
+18. With RESP3, if an invalidation push arrives between two GET replies, how must the client handle ordering?
+19. How do `OPTIN` and `NOLOOP` affect client cache correctness?
+20. Describe the race "invalidation arrives before GET callback stores value" and one way to block stale population.
+21. If an app reads from a replica after reconnecting, why can results still be stale even after flushing L1?
+22. Which metrics should be watched to diagnose pipeline timeouts, in-flight backlogs, and lost invalidations?
+23. When should you pick Lua/transactions over pipelining for a multi-step business flow?
+24. Design a chaos test on a Redis lab: pipeline `INCR`/`XADD`, sever the connection, track UNKNOWN outcomes, and prove retries create no duplicates.
 
-**Ghi nhớ:** Pipeline gửi nhiều lệnh để giảm round-trip, **không** biến chúng thành một transaction. Mỗi command có thể trả thành công hoặc lỗi riêng; đứt kết nối khiến những lệnh chưa có reply rơi vào trạng thái **UNKNOWN**, không phải chắc chắn thất bại. Với `INCR`, `LPUSH` và `XADD`, retry phải dựa trên idempotency/reconciliation, không lặp mù toàn batch. Khi dùng Redis client-side caching, invalidation là tín hiệu gắn với kênh tracking, **không phải nhật ký bền vững có replay**: mất kết nối cần vô hiệu hóa L1, thiết lập tracking lại và ngăn reply cũ ghi đè một invalidation mới. Trong Java, hãy gắn mỗi command với future/operation ID, dùng batch có giới hạn, đo memory/latency và kiểm chứng hành vi disconnect/failover trên đúng client và Redis topology trước khi vận hành.
+**Key Takeaway:** Pipelining sends multiple commands to cut round trips; it **does not** turn them into a transaction. Each command can succeed or fail independently; disconnects leave unacknowledged commands in an **UNKNOWN** state rather than guaranteed failure. For `INCR`, `LPUSH`, and `XADD`, retries must rely on idempotency/reconciliation instead of blindly repeating the batch. When using Redis client-side caching, invalidations are signals tied to a tracking channel, **not a durable replayable log**: disconnects require invalidating L1, re-establishing tracking, and blocking stale replies from overwriting newer invalidations. In Java, bind each command to a future/operation ID, bound batch sizes, measure memory/latency, and verify disconnect/failover behavior on the exact client and Redis topology before running in production.

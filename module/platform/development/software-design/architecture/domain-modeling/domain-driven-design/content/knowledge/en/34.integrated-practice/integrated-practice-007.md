@@ -1,25 +1,25 @@
-# Thiết kế sự kiện tích hợp và phân tích trạng thái thất bại liên ngữ cảnh
+# Designing Integration Events and Analyzing Cross-Context Failure States
 
-Trong một hệ thống được chia thành nhiều Bounded Context, một thay đổi nghiệp vụ thường không kết thúc trong một context. `Order` có thể phát sinh yêu cầu giữ hàng, thanh toán và giao hàng; mỗi context sở hữu một mô hình, một ngôn ngữ và một transaction boundary riêng. Vì vậy, thiết kế tích hợp không chỉ là chọn Kafka, RabbitMQ hay một message broker. Câu hỏi quan trọng hơn là: **sự kiện nào được phép đi qua ranh giới, sự kiện đó có nghĩa gì với context nhận, và hệ thống sẽ biểu diễn điều gì khi một bước trong quy trình thất bại?**
+In a system partitioned into multiple Bounded Contexts, a business change rarely ends inside a single context. An `Order` may trigger stock reservation, payment, and shipping requests; each context owns a separate model, language, and transaction boundary. Therefore, integration design is not just choosing Kafka, RabbitMQ, or a message broker. The deeper questions are: **which events are permitted to cross boundaries, what do those events mean to the receiving context, and how will the system represent the state when a step in the workflow fails?**
 
-Trong Domain-Driven Design, integration event là hợp đồng giao tiếp ở ranh giới Bounded Context. Nó nên diễn tả một sự thật nghiệp vụ đã xảy ra trong context phát hành, còn context nhận tự dịch sự thật đó sang ngôn ngữ và mô hình của mình. Khi giao tiếp là bất đồng bộ, hai context không cùng chia sẻ một transaction. Điều đó làm xuất hiện eventual consistency, duplicate delivery, message ordering, timeout, retry và compensation. Nếu những trạng thái này không được mô hình hóa, hệ thống rất dễ có một trạng thái trung gian mà không ai biết phải xử lý tiếp thế nào.
+In Domain-Driven Design, an integration event is a communication contract at a Bounded Context boundary. It should express a business fact that has occurred in the publishing context, while the receiving context translates that fact into its own language and model. When communication is asynchronous, the two contexts do not share a transaction. That introduces eventual consistency, duplicate delivery, message ordering, timeouts, retries, and compensation. If these states go unmodeled, the system easily lands in intermediate states where nobody knows how to proceed.
 
-Bài này dùng một quy trình đặt hàng làm ví dụ xuyên suốt. Mục tiêu là thiết kế được event contract đủ rõ, xây dựng đường đi đáng tin cậy từ transaction đến broker, và quan trọng nhất là phân biệt được **sự kiện thất bại**, **xử lý thất bại** và **quy trình nghiệp vụ đang ở trạng thái thất bại**.
+This article uses an ordering workflow as a running example. The goal is to design sufficiently clear event contracts, establish a reliable path from transactions to brokers, and—most importantly—distinguish between **failure events**, **failure handling**, and a **business process currently in a failed state**.
 
-## 1. Bắt đầu từ nghiệp vụ, không bắt đầu từ broker
+## 1. Start from Business Semantics, Not the Broker
 
-Giả sử hệ thống có bốn Bounded Context:
+Suppose the system has four Bounded Contexts:
 
-| Bounded Context | Trách nhiệm chính | Một số khái niệm sở hữu |
+| Bounded Context | Primary Responsibility | Some Owned Concepts |
 |---|---|---|
-| Ordering | tiếp nhận và quản lý đơn hàng | Order, OrderLine, OrderStatus |
-| Inventory | giữ và giải phóng tồn kho | Reservation, StockItem |
-| Payment | ủy quyền, thu và hoàn tiền | Payment, Authorization |
-| Shipping | tạo và theo dõi giao hàng | Shipment, Delivery |
+| Ordering | intakes and manages orders | Order, OrderLine, OrderStatus |
+| Inventory | reserves and releases stock | Reservation, StockItem |
+| Payment | authorizes, captures, and refunds | Payment, Authorization |
+| Shipping | creates and tracks deliveries | Shipment, Delivery |
 
-Ordering không nên gửi toàn bộ `Order` object sang Inventory. Inventory không cần biết cách Ordering tính giá, khuyến mại hay địa chỉ hiển thị. Nó cần một sự thật được công bố như `OrderPlaced` với những dữ liệu đủ để quyết định có thể giữ hàng hay không.
+Ordering should not send the entire `Order` object to Inventory. Inventory does not need to know how Ordering calculates prices, promotions, or display addresses. It needs a published fact such as `OrderPlaced` with enough data to decide whether stock can be reserved.
 
-Một quy trình có thể được mô tả như sau:
+A workflow can be illustrated as follows:
 
 ```mermaid
 flowchart LR
@@ -32,31 +32,31 @@ flowchart LR
     O --> S[Shipping<br/>CreateShipment]
     S -->|ShipmentCreated| O
     S -->|ShipmentRejected| O
-    O --> C[Process Manager<br/>theo dõi quy trình]
+    O --> C[Process Manager<br/>tracks workflow]
     C --> R[Retry / Compensation / Manual Review]
 ```
 
-Sơ đồ này cho thấy hai loại thông tin cần tách biệt. Một bên là **business fact** như `PaymentAuthorized`; bên kia là **process state** như `WaitingForPayment` hoặc `CompensationRequired`. Event mô tả điều đã xảy ra. Process state mô tả hệ thống đang chờ hoặc phải làm gì tiếp theo.
+This diagram highlights two types of information that must be kept separate. On one side are **business facts** like `PaymentAuthorized`; on the other side is **process state** like `WaitingForPayment` or `CompensationRequired`. Events describe what happened. Process states describe what the system is waiting for or must do next.
 
-Nếu chỉ có event mà không có mô hình trạng thái, khi `PaymentAuthorized` đến sau `StockReservationRejected`, đội phát triển phải suy luận từ log xem quy trình đang ở đâu. Nếu chỉ có một cột `status = FAILED`, hệ thống cũng không biết thất bại ở bước nào, có thể retry hay phải hoàn tiền. Vì vậy hai lớp này phải được thiết kế cùng nhau.
+If you only have events without a state model, when `PaymentAuthorized` arrives after `StockReservationRejected`, developers must deduce from logs where the workflow stands. If you only have a single column `status = FAILED`, the system still cannot tell which step failed, whether it can retry, or whether a refund is required. Hence these two layers must be designed together.
 
-## 2. Phân biệt Domain Event và Integration Event
+## 2. Distinguishing Domain Events and Integration Events
 
-Domain Event phản ánh một thay đổi có ý nghĩa trong mô hình nội bộ của Bounded Context. Integration Event là biểu diễn được công bố để context khác có thể hiểu và phản ứng.
+A Domain Event reflects a meaningful change inside the internal model of a Bounded Context. An Integration Event is a representation published so other contexts can understand and react.
 
-| Khía cạnh | Domain Event | Integration Event |
+| Aspect | Domain Event | Integration Event |
 |---|---|---|
-| Phạm vi | bên trong một Bounded Context | qua ranh giới context |
-| Người đọc | domain model, handler nội bộ | context khác hoặc hệ thống ngoài |
-| Ngôn ngữ | Ubiquitous Language nội bộ | Published Language của context |
-| Mức coupling | có thể gắn với mô hình nội bộ | phải ổn định và có chiến lược tiến hóa |
-| Giao vận | in-process hoặc cơ chế nội bộ | message broker, queue, topic |
-| Transaction | có thể cùng transaction của context | được phát hành sau khi transaction nguồn đã commit |
-| Mục đích | điều phối thay đổi trong model | truyền một business fact ra ngoài |
+| Scope | inside one Bounded Context | across context boundaries |
+| Audience | domain model, internal handlers | other contexts or external systems |
+| Language | internal Ubiquitous Language | context's Published Language |
+| Coupling | may tie to internal model | must be stable with an evolution strategy |
+| Transport | in-process or internal mechanism | message broker, queue, topic |
+| Transaction | can share context's transaction | published after source transaction commits |
+| Purpose | coordinates changes within model | communicates a business fact outward |
 
-Không nên lấy class Domain Event làm DTO công khai chỉ vì hai cấu trúc đang giống nhau. Khi domain model thay đổi, hợp đồng tích hợp có thể bị phá vỡ nếu hai lớp dùng chung kiểu dữ liệu.
+Do not reuse a Domain Event class as a public DTO just because both shapes currently match. When the domain model changes, integration contracts can break if both layers share the same data types.
 
-Một cách thiết kế rõ ràng là:
+A clean design looks like:
 
 ```text
 Aggregate
@@ -73,25 +73,25 @@ Integration Event
 Outbox -> Message Broker -> Consumer
 ```
 
-Context nhận không cần biết `Order` đã được implement bằng Entity nào, ORM nào hay Aggregate có bao nhiêu child entity. Nó chỉ nhận published contract.
+Receiving contexts do not need to know which Entity implemented `Order`, which ORM was used, or how many child entities the Aggregate contains. They only receive the published contract.
 
-## 3. Xác định event nào đáng để công bố
+## 3. Identifying Which Events Are Worth Publishing
 
-Không phải mọi thay đổi trong aggregate đều nên trở thành integration event. Một event nội bộ như `OrderLinePriceRecalculated` có thể chỉ phục vụ Ordering. Nếu công bố tất cả các thay đổi nhỏ, contract công khai sẽ phản ánh implementation thay vì nghiệp vụ.
+Not every aggregate change should become an integration event. An internal event like `OrderLinePriceRecalculated` may serve Ordering alone. Publishing every minor change exposes implementation details instead of business semantics in public contracts.
 
-Một integration event tốt thường trả lời được ba câu hỏi:
+A good integration event usually answers three questions:
 
-1. Chuyện gì đã xảy ra?
-2. Chuyện đó xảy ra với business object nào?
-3. Context nhận cần dữ kiện nào để quyết định hành động của mình?
+1. What happened?
+2. Which business object did it happen to?
+3. Which facts does the receiving context need to decide its action?
 
-Ví dụ, `OrderPlaced` có ý nghĩa hơn `OrderRowInserted`. `PaymentAuthorized` có ý nghĩa hơn `PaymentStatusColumnUpdated`. Tên event dùng thì quá khứ vì event mô tả một fact đã xảy ra.
+For example, `OrderPlaced` is more meaningful than `OrderRowInserted`. `PaymentAuthorized` is more meaningful than `PaymentStatusColumnUpdated`. Event names use past tense because an event describes a fact that already happened.
 
-### Event notification và event-carried state transfer
+### Event Notification vs. Event-Carried State Transfer
 
-Có hai cách phổ biến để thiết kế payload.
+There are two common ways to design payloads.
 
-**Event notification** mang ít dữ liệu và nói rằng một fact đã xảy ra. Consumer có thể truy vấn thêm dữ liệu qua API nếu thật sự cần.
+**Event notification** carries minimal data and states that a fact occurred. Consumers can query additional data via API if genuinely needed.
 
 ```json
 {
@@ -101,9 +101,9 @@ Có hai cách phổ biến để thiết kế payload.
 }
 ```
 
-Ưu điểm là contract nhỏ. Nhược điểm là consumer có thể trở nên phụ thuộc vào việc gọi ngược producer, làm tăng temporal coupling.
+Advantage: small contract. Disadvantage: consumers may become dependent on calling back to the producer, increasing temporal coupling.
 
-**Event-carried state transfer** mang những dữ kiện mà consumer cần để xử lý.
+**Event-carried state transfer** includes the facts consumers need to act.
 
 ```json
 {
@@ -124,31 +124,31 @@ Có hai cách phổ biến để thiết kế payload.
 }
 ```
 
-Payload không nên là snapshot toàn bộ aggregate. Chỉ công bố các facts và dữ kiện mà published contract cần. Những field như `internalCalculationVersion`, tên bảng hoặc cấu trúc ORM là chi tiết triển khai và không thuộc contract.
+The payload should not be a snapshot of the entire aggregate. Publish only the facts and fields required by the published contract. Fields like `internalCalculationVersion`, table names, or ORM structures are implementation details and do not belong in the contract.
 
-## 4. Thiết kế metadata cho việc truy vết và chống trùng
+## 4. Designing Metadata for Tracing and Deduplication
 
-Một integration event thường cần ít nhất các metadata sau:
+An integration event typically needs at least the following metadata:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| `eventId` | định danh duy nhất của lần phát hành event |
-| `eventType` | loại business fact |
-| `schemaVersion` | phiên bản contract |
-| `occurredAt` | thời điểm fact xảy ra |
-| `aggregateId` | identity của aggregate nguồn |
-| `sequence` | thứ tự thay đổi trong aggregate nếu consumer cần |
-| `correlationId` | gom các message thuộc cùng một business process |
-| `causationId` | cho biết event hiện tại được kích hoạt từ message nào |
-| `producer` | context phát hành |
+| `eventId` | unique identifier for this event publication |
+| `eventType` | type of business fact |
+| `schemaVersion` | contract version |
+| `occurredAt` | timestamp when the fact occurred |
+| `aggregateId` | identity of the source aggregate |
+| `sequence` | change order within the aggregate if consumers need it |
+| `correlationId` | groups messages belonging to one business process |
+| `causationId` | indicates which message triggered the current event |
+| `producer` | publishing context |
 
-`eventId` và `correlationId` phục vụ hai mục tiêu khác nhau. `eventId` giúp phát hiện duplicate của một message cụ thể. `correlationId` giúp theo dõi toàn bộ quy trình qua nhiều message.
+`eventId` and `correlationId` serve two different purposes. `eventId` detects duplicates of a specific message. `correlationId` traces an entire process across many messages.
 
-Không nên dùng timestamp làm idempotency key. Hai event khác nhau có thể có cùng timestamp và một message bị retry vẫn giữ nguyên timestamp. Identity của message phải ổn định qua các lần giao lại.
+Never use timestamps as idempotency keys. Two distinct events can share a timestamp, and a retried message keeps the same timestamp. Message identity must stay stable across redeliveries.
 
-## 5. Outbox giải quyết khoảng trống giữa database và broker
+## 5. Outbox Bridges the Gap Between Database and Broker
 
-Có một lỗi rất dễ gặp:
+There is a very common failure mode:
 
 ```text
 BEGIN TRANSACTION
@@ -162,9 +162,9 @@ publish OrderConfirmed -> broker
         +-- network timeout
 ```
 
-Order đã `CONFIRMED`, nhưng `OrderConfirmed` có thể chưa tới broker. Nếu chỉ retry trong request HTTP ban đầu, retry đó cũng có thể thất bại khi process đã chết.
+The Order is `CONFIRMED`, yet `OrderConfirmed` may never reach the broker. Even if retried during the original HTTP request, that retry also fails if the process dies.
 
-Transactional Outbox đưa publication record vào cùng transaction với thay đổi nghiệp vụ:
+Transactional Outbox inserts the publication record in the same transaction as the business change:
 
 ```text
 BEGIN TRANSACTION
@@ -173,20 +173,20 @@ BEGIN TRANSACTION
 COMMIT
 
 Outbox Publisher
-  -> đọc message chưa publish
-  -> publish broker
-  -> đánh dấu đã publish
+  -> reads unpublished messages
+  -> publishes to broker
+  -> marks as published
 ```
 
-Nếu transaction rollback, cả Order change và outbox record đều rollback. Nếu transaction commit nhưng broker tạm thời lỗi, outbox record vẫn còn để worker retry. Đây là cơ chế để đạt eventual delivery mà không cần giữ transaction database mở trong lúc chờ broker.
+If the transaction rolls back, both the Order change and the outbox record roll back. If the transaction commits while the broker is temporarily down, the outbox record persists for a worker to retry. This achieves eventual delivery without holding database transactions open while waiting on the broker.
 
-Outbox không làm message thành exactly-once. Publisher có thể publish thành công nhưng chết trước khi ghi nhận trạng thái đã publish. Lần chạy sau có thể gửi lại cùng `eventId`. Vì vậy consumer vẫn phải idempotent.
+Outbox does not make delivery exactly-once. The publisher may publish successfully and crash before marking the record published. The next run can resend the same `eventId`. Therefore, consumers must still be idempotent.
 
-## 6. Consumer phải được thiết kế cho at-least-once delivery
+## 6. Consumers Must Be Designed for At-Least-Once Delivery
 
-Giả sử Inventory nhận `OrderPlaced` và tạo reservation. Consumer xử lý thành công rồi crash trước khi ghi nhận rằng message đã hoàn tất. Broker có thể giao lại message.
+Suppose Inventory receives `OrderPlaced` and creates a reservation. The consumer succeeds and crashes before checkpointing the message as completed. The broker may redeliver the message.
 
-Nếu handler không idempotent:
+If the handler is not idempotent:
 
 ```text
 OrderPlaced(eventId=E1)
@@ -194,10 +194,10 @@ OrderPlaced(eventId=E1)
     -> crash
 
 OrderPlaced(eventId=E1)  // redelivery
-    -> Reserve thêm 2 units
+    -> Reserve 2 more units
 ```
 
-Inventory phải nhận diện `E1` đã được xử lý. Có thể dùng Inbox hoặc một bảng deduplication:
+Inventory must recognize that `E1` was already processed. An Inbox or deduplication table can be used:
 
 ```text
 InboxMessage
@@ -209,32 +209,32 @@ resultReference
 UNIQUE(consumerName, eventId)
 ```
 
-Một transaction consumer có thể thực hiện:
+A consumer transaction can perform:
 
 ```text
 BEGIN
   insert InboxMessage(Inventory, E1)
 
-  nếu duplicate:
-      return kết quả đã biết
+  if duplicate:
+      return known result
 
   apply Reservation
-  ghi domain changes
+  save domain changes
 COMMIT
 ```
 
-Điểm quan trọng là thao tác ghi dấu đã xử lý và thay đổi nghiệp vụ phải nằm trong cùng transaction của consumer. Nếu chỉ ghi inbox sau khi nghiệp vụ hoàn tất, crash giữa hai bước vẫn tạo duplicate. Nếu ghi inbox trước nhưng không cùng transaction, message có thể bị đánh dấu đã xử lý trong khi reservation chưa commit.
+Critically, marking the message processed and applying the business changes must happen inside the same consumer transaction. Recording inbox after business work still permits duplicates on a crash in between. Recording inbox before without a shared transaction can mark a message processed while the reservation never committed.
 
-## 7. Không giả định thứ tự toàn cục giữa các context
+## 7. Do Not Assume Global Ordering Across Contexts
 
-Một consumer có thể nhận:
+A consumer may receive:
 
 ```text
 PaymentAuthorized(E2)
 OrderPlaced(E1)
 ```
 
-hoặc:
+or:
 
 ```text
 OrderPlaced(E1)
@@ -242,9 +242,9 @@ PaymentAuthorized(E2)
 PaymentAuthorized(E2)  // duplicate
 ```
 
-Nếu nghiệp vụ yêu cầu thứ tự thay đổi của cùng một aggregate, producer có thể phát hành `sequence` tăng dần và broker có thể partition theo `aggregateId`. Consumer vẫn phải kiểm tra sequence và quyết định xử lý gap như thế nào.
+If the business requires ordering changes for the same aggregate, the producer can emit an increasing `sequence` and the broker can partition by `aggregateId`. The consumer must still check `sequence` and decide how to handle gaps.
 
-Ví dụ:
+For example:
 
 ```text
 Order ORD-10042
@@ -253,30 +253,30 @@ sequence 10 -> OrderPlaced
 sequence 11 -> OrderConfirmed
 ```
 
-Nếu consumer đã xử lý sequence 10 nhưng nhận sequence 12, nó có thể tạm giữ message 12 hoặc yêu cầu cơ chế replay. Không nên tự động coi sequence 12 là hợp lệ chỉ vì message đến trước sequence 11.
+If a consumer has processed sequence 10 and receives sequence 12, it can park message 12 or request a replay mechanism. Do not automatically treat sequence 12 as valid just because it arrived before sequence 11.
 
-Ordering giữa hai aggregate hoặc hai context khác nhau thường không có ý nghĩa tuyệt đối. `PaymentAuthorized` và `StockReserved` có thể đến theo thứ tự khác nhau. Process Manager phải quyết định dựa trên tập trạng thái hiện có, thay vì giả định một thứ tự mạng lưới.
+Ordering across two different aggregates or two different contexts usually has no strict global meaning. `PaymentAuthorized` and `StockReserved` can arrive in either order. The Process Manager must decide based on the current set of states rather than assuming a fixed network order.
 
-## 8. Mô hình hóa trạng thái thất bại
+## 8. Modeling Failure States
 
-`FAILED` là quá ít thông tin cho một quy trình liên ngữ cảnh. Cần phân biệt ít nhất bốn nhóm.
+`FAILED` provides far too little information for a cross-context workflow. Distinguish at least these categories:
 
-| Nhóm | Ví dụ | Có retry? | Hành động tiếp theo |
+| Category | Example | Retry? | Next Action |
 |---|---|---:|---|
-| Transport failure | broker timeout, consumer unavailable | Có | retry với backoff |
-| Duplicate | cùng `eventId` đến lại | Không cần xử lý nghiệp vụ | trả kết quả idempotent |
-| Business rejection | hết hàng, thẻ bị từ chối | Thường không | chuyển process sang nhánh nghiệp vụ tương ứng |
-| Contract failure | schema không hợp lệ, thiếu field bắt buộc | Không mù quáng | quarantine, alert, sửa contract/consumer |
-| Timeout | không có response trong SLA | Có điều kiện | retry hoặc chuyển trạng thái timeout |
-| Compensation failure | hoàn tiền hoặc release stock thất bại | Có điều kiện | retry compensation, sau đó manual review |
+| Transport failure | broker timeout, consumer unavailable | Yes | retry with backoff |
+| Duplicate | same `eventId` arrives again | No business re-processing | return idempotent outcome |
+| Business rejection | out of stock, card declined | Usually no | transition process to corresponding business branch |
+| Contract failure | invalid schema, missing required field | Do not blindly retry | quarantine, alert, fix contract/consumer |
+| Timeout | no response within SLA | Conditional | retry or transition to timeout state |
+| Compensation failure | refund or stock release fails | Conditional | retry compensation, then manual review |
 
-Ví dụ `StockReservationRejected` không phải message delivery failure. Message đã tới Inventory và được xử lý thành công; kết quả nghiệp vụ là **không thể giữ hàng**. Nếu retry vô hạn, hệ thống sẽ lặp lại cùng một quyết định.
+For instance, `StockReservationRejected` is not a message delivery failure. The message reached Inventory and was processed successfully; the business result is **cannot reserve stock**. Retrying infinitely will only repeat the exact same decision.
 
-Ngược lại, `InventoryUnavailable` có thể là lỗi kỹ thuật tạm thời. Retry có thể hợp lý vì trạng thái nghiệp vụ chưa được quyết định.
+Conversely, `InventoryUnavailable` may be a transient technical error. Retrying makes sense because the business decision has not yet been made.
 
-### Một state machine hữu ích
+### A Useful State Machine
 
-Process Manager của checkout có thể dùng các trạng thái:
+A checkout Process Manager might use these states:
 
 ```text
                     +------------------+
@@ -323,13 +323,13 @@ Process Manager của checkout có thể dùng các trạng thái:
                          +----------------------+
 ```
 
-Tên trạng thái nên phản ánh nghiệp vụ. `WaitingPayment` cho biết hệ thống đang chờ fact nào. `CompensationNeeded` cho biết một thay đổi trước đó đã thành công nhưng không thể tiếp tục quy trình theo nhánh bình thường. `ManualReviewRequired` là terminal state cần con người hoặc một quy trình vận hành can thiệp.
+State names should reflect business meaning. `WaitingPayment` indicates which fact the system is waiting for. `CompensationNeeded` indicates a prior change succeeded but the workflow cannot continue down the normal path. `ManualReviewRequired` is a terminal state requiring human or operational intervention.
 
-Không nhất thiết phải lưu toàn bộ state machine vào Order Aggregate. Nếu state này chỉ phục vụ điều phối một quy trình kéo dài qua nhiều context, Process Manager hoặc Saga là nơi phù hợp hơn.
+You do not need to store the entire state machine inside the `Order` Aggregate. When this state only coordinates a workflow spanning multiple contexts, a Process Manager or Saga is a more suitable home.
 
-## 9. Phân tích failure theo từng điểm trong workflow
+## 9. Analyzing Failures at Each Workflow Point
 
-Hãy xem workflow:
+Consider the workflow:
 
 ```text
 OrderPlaced
@@ -339,33 +339,33 @@ OrderPlaced
    -> OrderCompleted
 ```
 
-### Trường hợp A: không publish được `OrderPlaced`
+### Case A: Failing to Publish `OrderPlaced`
 
-Order đã commit nhưng broker không nhận được event.
+`Order` has committed, but the broker never received the event.
 
-**Trạng thái nghiệp vụ:** Order vẫn là `Placed`.
+**Business state:** Order remains `Placed`.
 
-**Trạng thái tích hợp:** Outbox publication pending.
+**Integration state:** Outbox publication pending.
 
-**Hành động:** retry publication. Không tạo Order thứ hai và không đổi Order thành `Failed` chỉ vì broker đang lỗi.
+**Action:** retry publication. Do not create a second Order and do not flip Order to `Failed` merely because the broker is down.
 
-### Trường hợp B: Inventory nhận event nhưng hết hàng
+### Case B: Inventory Receives Event, Out of Stock
 
-Message đã delivered. Inventory trả `StockReservationRejected`.
+Message was delivered. Inventory returns `StockReservationRejected`.
 
-**Trạng thái nghiệp vụ:** Inventory xử lý thành công về mặt kỹ thuật nhưng business operation bị từ chối.
+**Business state:** Inventory processed technically without error, but the business operation was rejected.
 
 **Process state:** `StockRejected`.
 
-**Hành động:** Ordering có thể chuyển Order thành `Rejected`, hoặc mở quy trình thay thế sản phẩm. Không retry vô hạn cùng một yêu cầu nếu dữ liệu tồn kho không thay đổi.
+**Action:** Ordering can move Order to `Rejected` or open a product substitution workflow. Do not retry the exact same request infinitely if inventory data has not changed.
 
-### Trường hợp C: Payment thành công nhưng response bị mất
+### Case C: Payment Succeeds, Response Lost
 
-Payment context đã authorize tiền nhưng Ordering không nhận được `PaymentAuthorized`.
+Payment context authorized funds, yet Ordering never received `PaymentAuthorized`.
 
-Nếu retry bằng một payment request mới, có nguy cơ charge hai lần.
+Retrying with a fresh payment request risks double-charging.
 
-Giải pháp là idempotency key ở Payment, chẳng hạn `paymentOperationId` gắn với `OrderId`. Cùng một operation phải trả lại cùng kết quả đã biết.
+The solution is an idempotency key in Payment, such as `paymentOperationId` tied to `OrderId`. The same operation must return the same known result.
 
 ```text
 AuthorizePayment(operation=PAY-ORD-10042)
@@ -376,11 +376,11 @@ retry AuthorizePayment(operation=PAY-ORD-10042)
     -> same authorization result
 ```
 
-### Trường hợp D: Payment thành công, Shipping thất bại
+### Case D: Payment Succeeds, Shipping Fails
 
-Đây là failure quan trọng về mặt business. Không thể rollback database của Payment bằng một distributed transaction đơn giản.
+This is a significant business failure. You cannot roll back Payment's database via a simple distributed transaction.
 
-Process Manager có thể yêu cầu:
+The Process Manager can request:
 
 ```text
 PaymentAuthorized
@@ -390,11 +390,11 @@ PaymentAuthorized
    -> OrderCancelled
 ```
 
-Đây là **compensation**, không phải rollback. Payment đã thật sự xảy ra; hệ thống tạo một business action mới để hoàn tác tác động của nó.
+This is **compensation**, not rollback. Payment truly occurred; the system issues a new business action to undo its effect.
 
-### Trường hợp E: compensation cũng thất bại
+### Case E: Compensation Also Fails
 
-Nếu `RefundPayment` bị timeout, process không nên quay về `OrderCancelled` một cách giả tạo. Nó phải thể hiện rằng có công việc bù trừ chưa hoàn tất.
+If `RefundPayment` times out, the process must not falsely pretend it reached `OrderCancelled`. It must reflect that compensating work remains incomplete.
 
 ```text
 CompensationNeeded
@@ -409,13 +409,13 @@ CompensationNeeded
         ManualReviewRequired
 ```
 
-Đây là lý do trạng thái thất bại phải được thiết kế như một phần của domain workflow, thay vì chỉ là một exception trong code.
+This is why failure states must be designed as part of the domain workflow rather than just an exception in code.
 
-## 10. Saga và Process Manager dùng khi nào
+## 10. When to Use a Saga or Process Manager
 
-Saga hoặc Process Manager phù hợp khi một business process kéo dài qua nhiều transaction và cần theo dõi kết quả của các bước.
+A Saga or Process Manager fits when a business process spans multiple transactions and must track step outcomes.
 
-Một Process Manager có thể giữ:
+A Process Manager might retain:
 
 ```text
 CheckoutProcessId
@@ -429,9 +429,9 @@ NextActionAt
 CorrelationId
 ```
 
-Nó không nên trở thành Aggregate chứa mọi quy tắc của mọi context. Trách nhiệm của nó là điều phối quy trình: nhận fact, cập nhật process state, phát command tiếp theo và xử lý compensation khi cần.
+It must not turn into an Aggregate holding every rule from every context. Its responsibility is coordinating the workflow: receiving facts, updating process state, dispatching the next command, and handling compensation when needed.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
@@ -455,11 +455,11 @@ sequenceDiagram
     PM->>O: CheckoutCompensated
 ```
 
-Trong thực tế, một số bước có thể chạy song song. Nếu Inventory và Payment độc lập, Process Manager có thể gửi cả hai command sau `OrderPlaced` và đợi cả `StockReserved` lẫn `PaymentAuthorized`. Khi đó state model phải có hai nhánh độc lập thay vì một chuỗi tuyến tính.
+In practice, some steps can run in parallel. If Inventory and Payment are independent, the Process Manager can send both commands after `OrderPlaced` and wait for both `StockReserved` and `PaymentAuthorized`. In that case, the state model must track two independent branches instead of a linear chain.
 
-## 11. Java: biểu diễn integration event và process state
+## 11. Java: Representing Integration Events and Process State
 
-Một contract có thể được biểu diễn bằng record riêng với domain model:
+A contract can be modeled as a separate record from the domain model:
 
 ```java
 public record OrderPlacedIntegrationEvent(
@@ -483,7 +483,7 @@ public record MoneySnapshot(
 ) {}
 ```
 
-Consumer không nên nhận trực tiếp `Order` Aggregate:
+Consumers should not receive the `Order` Aggregate directly:
 
 ```java
 public final class InventoryOrderPlacedHandler {
@@ -506,9 +506,9 @@ public final class InventoryOrderPlacedHandler {
 }
 ```
 
-Đoạn code chỉ minh họa ý tưởng. Trong production, `reserve` và `markProcessed` phải được thiết kế với cùng transaction boundary phù hợp với Inventory. Nếu `Inbox` là database và reservation cũng là database, transaction phải bao phủ cả hai thao tác để tránh trạng thái “đã xử lý nhưng chưa giữ hàng”.
+This snippet illustrates the idea only. In production, `reserve` and `markProcessed` must be designed within the same transaction boundary suitable for Inventory. If both `Inbox` and reservation reside in the database, the transaction must cover both operations to prevent a “marked processed without reserving stock” state.
 
-Process Manager có thể có state rõ ràng:
+The Process Manager can have explicit state:
 
 ```java
 public enum CheckoutStatus {
@@ -533,11 +533,11 @@ public record CheckoutProcess(
 ) {}
 ```
 
-Điểm đáng chú ý là `CheckoutStatus` không phải là `OrderStatus`. Order có ngôn ngữ của Ordering; Process Manager có ngôn ngữ của quy trình liên context. Hai khái niệm có thể liên quan nhưng không nên bị ép thành một enum duy nhất.
+Notice that `CheckoutStatus` is not `OrderStatus`. Order uses Ordering's language; the Process Manager uses the cross-context process language. The two concepts are related yet should not be forced into a single enum.
 
-## 12. Retry phải đi cùng phân loại lỗi
+## 12. Retries Must Pair with Error Classification
 
-Retry không phải một phản xạ chung cho mọi exception.
+Retrying is not a blanket reflex for every exception.
 
 ```text
 message received
@@ -558,33 +558,33 @@ message received
  dead letter / manual review
 ```
 
-Retry policy nên có giới hạn. Một message có lỗi schema không thể tự khỏi bằng cách thử lại 1000 lần. Nó cần được đưa vào quarantine hoặc dead-letter queue để đội sở hữu contract xử lý.
+Retry policies should be bounded. A message with a schema error will not heal itself after 1000 retries. It needs to go to quarantine or a dead-letter queue for the contract-owning team to fix.
 
-Với lỗi transient, exponential backoff và jitter giúp giảm việc nhiều consumer cùng retry tại một thời điểm. Tuy nhiên policy cụ thể phải dựa trên SLA của nghiệp vụ. Không nên chọn `retry 5 lần` chỉ vì đó là con số quen thuộc.
+For transient errors, exponential backoff and jitter prevent many consumers from retrying simultaneously. Still, exact policies must follow business SLAs. Never choose `retry 5 times` just because it is a familiar number.
 
-## 13. Dead letter và quarantine phải giữ đủ ngữ cảnh
+## 13. Dead-Letter and Quarantine Messages Must Preserve Sufficient Context
 
-Một dead-letter message hữu ích không chỉ lưu payload. Nó nên có:
+A useful dead-letter message stores more than just the payload. It should include:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| eventId | tìm message gốc |
-| eventType/version | xác định contract |
-| consumer | biết context nào lỗi |
-| firstReceivedAt | biết tuổi message |
-| lastError | phân tích nguyên nhân |
-| retryCount | biết đã thử bao nhiêu lần |
-| correlationId | truy vết toàn workflow |
-| payload | replay nếu hợp lệ |
-| headers/traceId | nối với observability |
+| `eventId` | locate the original message |
+| `eventType/version` | identify the contract |
+| `consumer` | know which context failed |
+| `firstReceivedAt` | determine message age |
+| `lastError` | diagnose root cause |
+| `retryCount` | know how many attempts occurred |
+| `correlationId` | trace the whole workflow |
+| `payload` | replay if valid |
+| `headers/traceId` | link to observability |
 
-Replay cũng phải idempotent. Đưa một message cũ trở lại queue không có nghĩa là hệ thống có thể bỏ qua những thay đổi nghiệp vụ xảy ra sau đó. Trước khi replay, phải xác định consumer có thể xử lý fact cũ trong trạng thái hiện tại hay cần một use case bù trừ khác.
+Replays must also be idempotent. Putting an old message back on a queue does not mean the system can ignore subsequent business changes. Before replaying, verify whether the consumer can process the old fact in the current state or whether a separate compensating use case is required.
 
-## 14. Anti-Corruption Layer bảo vệ mô hình nhận
+## 14. Anti-Corruption Layer Protects the Receiving Model
 
-Context nhận không nên biến payload ngoài thành domain object bằng cách deserialize thẳng vào Entity. Một Published Language có thể khác Ubiquitous Language của context nhận.
+A receiving context should not turn external payloads into domain objects by deserializing straight into Entities. A Published Language may differ from the receiving context's Ubiquitous Language.
 
-Ví dụ Ordering công bố:
+For instance, Ordering publishes:
 
 ```json
 {
@@ -595,7 +595,7 @@ Ví dụ Ordering công bố:
 }
 ```
 
-Inventory có thể dịch thành:
+Inventory can translate it into:
 
 ```java
 public final class InventoryOrderTranslator {
@@ -612,41 +612,41 @@ public final class InventoryOrderTranslator {
 }
 ```
 
-Sau translator, domain model Inventory không cần biết tên `OrderPlaced`. Nó chỉ biết command hoặc domain concept của chính mình như `ReserveStock`.
+After the translator, Inventory's domain model does not need to know the name `OrderPlaced`. It only knows its own command or domain concept, such as `ReserveStock`.
 
-ACL cũng là nơi hợp lý để xử lý mapping field, đơn vị đo, currency, enum khác nhau và những quy tắc tương thích tạm thời khi producer đang migrate.
+An ACL is also the right place for field mapping, units of measure, currencies, differing enums, and temporary compatibility rules while a producer migrates.
 
-## 15. Versioning integration event
+## 15. Versioning Integration Events
 
-Integration event là contract đã được công bố. Consumer có thể được deploy chậm hơn producer, nên schema phải tiến hóa có chủ đích.
+Integration events are published contracts. Consumers may deploy slower than producers, so schemas must evolve deliberately.
 
-Một thay đổi an toàn thường là thêm field optional:
+A safe change is typically adding an optional field:
 
 ```text
 V1: sku, quantity
 V1 + optional warehouseId
 ```
 
-Consumer cũ vẫn đọc được payload nếu field mới không bắt buộc.
+Older consumers can still read the payload if the new field is optional.
 
-Thay đổi breaking như rename `sku` thành `productCode` cần chiến lược migration:
+Breaking changes like renaming `sku` to `productCode` require a migration strategy:
 
 ```text
 Producer
-  -> phát V1 + V2
-  -> consumer cũ đọc V1
-  -> consumer mới đọc V2
-  -> migrate tất cả consumer
-  -> ngừng V1
+  -> emit V1 + V2
+  -> old consumers read V1
+  -> new consumers read V2
+  -> migrate all consumers
+  -> retire V1
 ```
 
-Không nên dùng tên class Java hoặc package làm contract identity. Tên logical như `inventory.stock-reserved` và `schemaVersion` bền hơn trước refactor code.
+Do not use Java class or package names as contract identity. Logical names such as `inventory.stock-reserved` paired with `schemaVersion` withstand code refactoring much better.
 
-## 16. Observability phải theo business process
+## 16. Observability Must Follow the Business Process
 
-Log riêng lẻ của từng service chưa đủ để phân tích failure liên ngữ cảnh. Cần truyền `correlationId` và `causationId` qua các message.
+Isolated per-service logs are not enough to diagnose cross-context failures. Propagate `correlationId` and `causationId` across messages.
 
-Một trace có thể trông như:
+A trace might look like:
 
 ```text
 Correlation: CHECKOUT-70091
@@ -676,43 +676,43 @@ Ordering
   E7 CheckoutCompensated
 ```
 
-Từ trace này có thể trả lời được: bước nào chậm, event nào bị retry, compensation có thành công không và process nào đang bị mắc kẹt.
+From this trace you can answer: which step was slow, which event was retried, whether compensation succeeded, and which process is stuck.
 
-Nên có metric ở cấp process như:
+Process-level metrics should be tracked:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| publication lag | thời gian từ commit đến publish |
-| consumer lag | message chờ consumer bao lâu |
-| retry count | mức độ không ổn định của integration |
-| duplicate rate | chất lượng idempotency và delivery |
-| compensation rate | số quy trình phải bù trừ |
-| manual review rate | số failure không tự phục hồi |
-| stuck process age | quy trình lâu nhất chưa terminal |
+| publication lag | time from commit to publish |
+| consumer lag | how long messages wait for consumers |
+| retry count | integration instability level |
+| duplicate rate | idempotency and delivery behavior |
+| compensation rate | number of processes requiring compensation |
+| manual review rate | failures unable to self-recover |
+| stuck process age | oldest process not yet terminal |
 
-Metric `manual review rate` đặc biệt hữu ích. Nếu tỷ lệ này tăng, vấn đề có thể nằm ở thiết kế compensation hoặc contract chứ không chỉ ở hạ tầng message broker.
+The `manual review rate` metric is especially informative. If it climbs, the problem may lie in compensation design or contracts rather than message broker infrastructure.
 
-## 17. Test các failure state thay vì chỉ test happy path
+## 17. Testing Failure States Instead of Only Happy Paths
 
-Một integration workflow nên có test cho ít nhất các trường hợp sau:
+An integration workflow should have tests covering at least these cases:
 
-| Scenario | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| DB commit + broker down | outbox còn pending |
-| broker publish + publisher crash | consumer xử lý duplicate an toàn |
-| consumer crash trước commit | message được giao lại |
-| consumer crash sau commit | duplicate không tạo business effect lần hai |
-| event out of order | state machine xử lý gap đúng policy |
-| business rejection | không retry vô hạn |
-| transient failure | retry theo backoff và giới hạn |
-| schema invalid | quarantine/dead-letter |
-| compensation success | process đạt terminal state |
-| compensation failure | `ManualReviewRequired` hoặc state tương đương |
-| old event replay | consumer không phá invariant hiện tại |
+| DB commit + broker down | outbox remains pending |
+| broker publish + publisher crash | consumer handles duplicate safely |
+| consumer crash before commit | message is redelivered |
+| consumer crash after commit | duplicate causes no second business effect |
+| event out of order | state machine handles gap per policy |
+| business rejection | no infinite retries |
+| transient failure | retries with backoff and limit |
+| invalid schema | quarantine/dead-letter |
+| compensation success | process reaches terminal state |
+| compensation failure | `ManualReviewRequired` or equivalent state |
+| old event replay | consumer does not break current invariants |
 
-Một test tốt không chỉ assert `status = FAILED`. Nó phải assert **lý do thất bại và hành động tiếp theo**.
+A good test does not just assert `status = FAILED`. It must assert **failure reason and next action**.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -728,31 +728,31 @@ void should_request_refund_when_shipment_is_rejected_after_payment() {
 }
 ```
 
-Test này kiểm tra business consequence. Nó không phụ thuộc vào Kafka client hay implementation của database.
+This test verifies business consequences. It does not depend on Kafka clients or database implementations.
 
-## 18. Đừng nhầm transport failure với domain failure
+## 18. Do Not Confuse Transport Failures with Domain Failures
 
-Một nguyên tắc hữu ích là đặt câu hỏi: **consumer đã biết và quyết định điều gì chưa?**
+A helpful rule is asking: **what did the consumer already learn and decide?**
 
-- Nếu chưa nhận được message: integration delivery failure.
-- Nếu nhận nhưng không parse được: contract failure.
-- Nếu parse được nhưng hệ thống tạm thời không truy cập database: technical transient failure.
-- Nếu xử lý được và quyết định “hết hàng”: business rejection.
-- Nếu bước trước thành công nhưng bước sau không thể tiếp tục: process compensation state.
+- Never received the message: integration delivery failure.
+- Received but cannot parse: contract failure.
+- Parsed, but system temporarily cannot reach database: technical transient failure.
+- Processed and decided “out of stock”: business rejection.
+- Prior step succeeded, next step cannot proceed: process compensation state.
 
-Các trạng thái này có policy khác nhau. Gộp chúng vào `FAILED` khiến retry và vận hành trở nên mù mờ.
+Each of these states has a distinct policy. Merging them into `FAILED` makes retries and operations blind.
 
-## 19. Khi nào cần synchronous call
+## 19. When Synchronous Calls Are Appropriate
 
-Không phải mọi tương tác giữa context đều phải trở thành event. Nếu use case yêu cầu câu trả lời ngay và không thể chấp nhận eventual consistency, một synchronous API có thể phù hợp.
+Not every interaction between contexts needs to become an event. If a use case requires an immediate answer and cannot accept eventual consistency, a synchronous API may fit.
 
-Tuy nhiên, synchronous call tạo temporal coupling: context gọi phải chờ context được gọi. Nếu một quy trình có thể tiếp tục sau vài giây và chỉ cần biết fact cuối cùng, asynchronous integration event thường phù hợp hơn.
+However, synchronous calls create temporal coupling: the calling context depends on the called context's availability. If a workflow can continue a few seconds later and only needs the eventual fact, asynchronous integration events are usually a better fit.
 
-Có thể dùng cả hai trong một workflow:
+Both can coexist in one workflow:
 
 ```text
 Checkout API
-   -> synchronous validation cần phản hồi ngay
+   -> synchronous validation needing immediate response
    -> commit Order
    -> asynchronous OrderPlaced
        -> Inventory
@@ -760,55 +760,55 @@ Checkout API
        -> Shipping
 ```
 
-Điểm quyết định không phải “event-driven luôn tốt hơn”. Câu hỏi là consistency boundary và latency requirement của business process nằm ở đâu.
+The deciding factor is not “event-driven is always better”. The question is where the business process's consistency boundaries and latency requirements lie.
 
-## 20. Quy trình thiết kế từ Event Storming đến production
+## 20. Design Process from Event Storming to Production
 
-Một quy trình thực tế có thể đi theo các bước sau.
+A practical workflow can follow these steps.
 
-### Bước 1: xác định business facts
+### Step 1: Identify Business Facts
 
-Trong Event Storming, liệt kê các sự kiện có ý nghĩa nghiệp vụ như `OrderPlaced`, `StockReserved`, `PaymentAuthorized`, `ShipmentCreated`.
+During Event Storming, list business-meaningful events such as `OrderPlaced`, `StockReserved`, `PaymentAuthorized`, `ShipmentCreated`.
 
-### Bước 2: gắn owner
+### Step 2: Assign Owners
 
-Mỗi fact phải có Bounded Context sở hữu. Nếu hai context cùng tuyên bố sở hữu một trạng thái, ranh giới domain đang mơ hồ.
+Every fact must have an owning Bounded Context. If two contexts claim ownership over the same state, domain boundaries are blurry.
 
-### Bước 3: xác định published language
+### Step 3: Define Published Language
 
-Chọn những facts thật sự cần đi qua boundary và thiết kế payload độc lập với internal model.
+Select only the facts that genuinely must cross boundaries and design payloads independent of internal models.
 
-### Bước 4: xác định consistency requirement
+### Step 4: Determine Consistency Requirements
 
-Hỏi business expert: điều gì phải đúng ngay trong một transaction, điều gì có thể đúng sau vài giây, và điều gì có thể cần compensation.
+Ask business experts: what must hold true immediately in one transaction, what can settle after a few seconds, and what may require compensation.
 
-### Bước 5: thiết kế failure states
+### Step 5: Design Failure States
 
-Vẽ cả happy path và các nhánh `Rejected`, `Timeout`, `RetryExhausted`, `CompensationNeeded`, `ManualReviewRequired` nếu domain cần.
+Map both the happy path and branches such as `Rejected`, `Timeout`, `RetryExhausted`, `CompensationNeeded`, and `ManualReviewRequired` if the domain requires them.
 
-### Bước 6: chọn delivery mechanism
+### Step 6: Choose Delivery Mechanisms
 
-Sau khi hiểu semantics mới chọn outbox, broker, retry policy, partitioning, dead-letter queue và inbox.
+Only after understanding semantics should you choose outbox, broker, retry policies, partitioning, dead-letter queues, and inbox.
 
-### Bước 7: viết contract và compatibility rules
+### Step 7: Write Contracts and Compatibility Rules
 
-Định nghĩa event type, version, identity, correlation, payload và policy tiến hóa.
+Define event types, versions, identities, correlation, payloads, and evolution policies.
 
-### Bước 8: kiểm thử failure
+### Step 8: Test Failures
 
-Inject crash và timeout tại các điểm khác nhau. Kiểm tra system cuối cùng đạt state nào, message có bị mất không và compensation có lặp an toàn không.
+Inject crashes and timeouts at different points. Check which final state the system reaches, whether any messages are lost, and whether compensation repeats safely.
 
-### Bước 9: observability
+### Step 9: Observability
 
-Đảm bảo một `correlationId` có thể truy vết qua producer, broker, consumer và process manager.
+Ensure a single `correlationId` can be traced across producer, broker, consumer, and process manager.
 
-### Bước 10: vận hành replay
+### Step 10: Replay Operations
 
-Quy định ai được replay, replay từ đâu, replay có idempotent không và khi nào phải chuyển sang manual review.
+Define who is authorized to replay, from where, whether replay is idempotent, and when to escalate to manual review.
 
-## 21. Một mô hình hoàn chỉnh
+## 21. A Complete Layered View
 
-Toàn bộ thiết kế có thể hình dung thành các lớp:
+The entire design can be visualized in layers:
 
 ```mermaid
 flowchart TB
@@ -831,99 +831,99 @@ flowchart TB
     H --> D
 ```
 
-Mỗi lớp có một câu hỏi riêng:
+Each layer answers a distinct question:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 |---|---|
-| Domain Model | Business rule nào vừa xảy ra? |
-| Transaction | Fact có được lưu bền vững cùng thay đổi không? |
-| Integration Contract | Context khác cần biết điều gì? |
-| Transport | Message có thể mất, trùng hoặc đến muộn thế nào? |
-| Consumer Boundary | Payload ngoài được dịch thành model nội bộ ra sao? |
-| Local Domain Model | Context nhận quyết định gì? |
-| Process Manager | Quy trình liên context đang ở trạng thái nào? |
-| Recovery | Khi bước tiếp theo thất bại, retry hay compensation? |
+| Domain Model | Which business rule just occurred? |
+| Transaction | Was the fact durably stored alongside the change? |
+| Integration Contract | What do other contexts need to know? |
+| Transport | How could messages be lost, duplicated, or delayed? |
+| Consumer Boundary | How is external payload translated into internal model? |
+| Local Domain Model | What does the receiving context decide? |
+| Process Manager | What state is the cross-context workflow in? |
+| Recovery | When the next step fails, retry or compensate? |
 
-Nếu một thiết kế không trả lời được một trong các câu hỏi này, failure mode tương ứng thường chưa được mô hình hóa.
+If a design cannot answer one of these questions, the corresponding failure mode is usually unmodeled.
 
-## 22. Các lỗi thiết kế thường gặp
+## 22. Common Design Mistakes
 
-### Gửi Aggregate qua message
+### Sending Aggregates Over Messages
 
-Điều này làm contract phụ thuộc vào cấu trúc nội bộ và khiến mọi thay đổi domain model trở thành integration concern. Hãy gửi business facts và dữ kiện cần thiết.
+This couples contracts to internal structure and turns every domain model change into an integration concern. Send business facts and required data instead.
 
-### Publish trước khi commit
+### Publishing Before Commit
 
-Consumer có thể nhận một fact mà producer cuối cùng rollback. Dùng outbox hoặc cơ chế bảo đảm publication sau commit.
+Consumers can receive a fact that the producer ultimately rolls back. Use an outbox or a mechanism guaranteeing publication after commit.
 
-### Giả định exactly-once
+### Assuming Exactly-Once
 
-Publisher và consumer đều có thể crash giữa hai thao tác. Hãy thiết kế idempotency thay vì dựa vào giả định không thực tế.
+Both publishers and consumers can crash between two operations. Design for idempotency instead of relying on unrealistic assumptions.
 
-### Retry business rejection
+### Retrying Business Rejections
 
-`StockReservationRejected` không tự trở thành `StockReserved` sau lần retry thứ mười. Retry chỉ phù hợp khi nguyên nhân có thể thay đổi hoặc lỗi là transient.
+`StockReservationRejected` does not magically become `StockReserved` on the tenth retry. Retries fit only when the cause can change or the failure is transient.
 
-### Một cột `FAILED` cho mọi lỗi
+### One `FAILED` Column for All Errors
 
-Không thể phân biệt transport failure, business rejection và compensation failure. Mô hình hóa state đủ để quyết định hành động tiếp theo.
+Cannot distinguish transport failures, business rejections, and compensation failures. Model enough states to decide the next action.
 
-### Dùng event để tạo RPC trá hình
+### Using Events to Disguise RPC
 
-Consumer nhận event rồi producer phải chờ response ngay. Nếu use case cần request-response đồng bộ, một API có thể rõ nghĩa hơn.
+Consumer receives an event while producer synchronously waits for a response. If the use case requires synchronous request-response, an API is clearer.
 
-### Để Process Manager sở hữu toàn bộ business rules
+### Letting the Process Manager Own All Business Rules
 
-Process Manager điều phối. Quy tắc về giá, tồn kho, thanh toán và giao hàng vẫn thuộc context tương ứng. Nếu Process Manager bắt đầu tính giá hoặc kiểm tra invariant của Inventory, boundary đang bị phá vỡ.
+The Process Manager orchestrates. Rules for pricing, inventory, payments, and shipping remain inside their respective contexts. If the Process Manager starts computing prices or enforcing Inventory invariants, boundaries are eroding.
 
-### Không có terminal state cho failure
+### Having No Terminal State for Failures
 
-Retry vô hạn có thể làm hệ thống kẹt. Khi một failure không thể tự phục hồi, cần một terminal hoặc operational state như `ManualReviewRequired` và một quy trình xử lý rõ ràng.
+Infinite retries can wedge the system. When a failure cannot self-recover, you need a terminal or operational state like `ManualReviewRequired` and a clear handling procedure.
 
-## 23. Checklist review integration event
+## 23. Integration Event Review Checklist
 
-Trước khi đưa một integration event vào production, có thể dùng checklist sau:
+Before promoting an integration event to production, use this checklist:
 
-- [ ] Event mô tả business fact đã xảy ra.
-- [ ] Có Bounded Context sở hữu event rõ ràng.
-- [ ] Payload không làm lộ cấu trúc internal aggregate.
-- [ ] Event type dùng published language ổn định.
-- [ ] Có `eventId` ổn định cho deduplication.
-- [ ] Có `schemaVersion` hoặc chiến lược compatibility tương đương.
-- [ ] Có `correlationId` cho business process.
-- [ ] Producer lưu publication bền vững cùng transaction khi cần đảm bảo không mất event.
-- [ ] Consumer xử lý duplicate an toàn.
-- [ ] Policy cho out-of-order message đã được xác định.
-- [ ] Retry có giới hạn và phân biệt transient với business rejection.
-- [ ] Contract error có quarantine/dead-letter path.
-- [ ] Business process có state cho timeout hoặc compensation nếu cần.
-- [ ] Compensation là business action mới và idempotent.
-- [ ] Có terminal state cho failure không thể tự phục hồi.
-- [ ] Có trace từ event đầu tiên đến event cuối cùng.
-- [ ] Có test cho crash, duplicate, timeout, out-of-order và replay.
-- [ ] Có người sở hữu vận hành manual review và replay.
+- [ ] Event describes a business fact that has occurred.
+- [ ] Owning Bounded Context is clearly identified.
+- [ ] Payload does not leak internal aggregate structure.
+- [ ] Event type uses a stable published language.
+- [ ] Stable `eventId` exists for deduplication.
+- [ ] `schemaVersion` or equivalent compatibility strategy exists.
+- [ ] `correlationId` exists for the business process.
+- [ ] Producer durably records publication within the transaction when guaranteed non-loss is needed.
+- [ ] Consumers handle duplicates safely.
+- [ ] Policy for out-of-order messages is defined.
+- [ ] Retries are bounded and distinguish transient errors from business rejections.
+- [ ] Contract errors have a quarantine/dead-letter path.
+- [ ] Business process has states for timeouts or compensation if needed.
+- [ ] Compensation is a new, idempotent business action.
+- [ ] Terminal state exists for unrecoverable failures.
+- [ ] End-to-end trace exists from first event to last event.
+- [ ] Tests cover crashes, duplicates, timeouts, out-of-order delivery, and replays.
+- [ ] Operational owners exist for manual review and replay.
 
-## 24. Checklist phân tích một trạng thái thất bại đang xảy ra
+## 24. Checklist for Analyzing an Active Failure State
 
-Khi production báo một checkout đang `FAILED`, hãy phân tích theo thứ tự:
+When production reports a checkout in `FAILED`, analyze in this order:
 
-1. Fact cuối cùng đã commit ở context nào?
-2. Event tương ứng đã được ghi vào outbox chưa?
-3. Event đã publish bao nhiêu lần?
-4. Consumer đã nhận `eventId` chưa?
-5. Consumer fail ở transport, contract hay domain decision?
-6. Nếu domain decision là rejection, process phải đi nhánh nào?
-7. Nếu bước trước đã thành công, có cần compensation không?
-8. Compensation đã được tạo command chưa?
-9. Compensation có thể retry an toàn không?
-10. Process đang chờ event nào, và trạng thái đó có SLA không?
-11. Nếu retry hết giới hạn, state terminal là gì?
-12. Correlation ID có nối được toàn bộ chuỗi message không?
+1. Which fact was last committed, and in which context?
+2. Was the corresponding event written to the outbox?
+3. How many times was the event published?
+4. Did the consumer receive `eventId`?
+5. Did the consumer fail at transport, contract, or domain decision?
+6. If the domain decision was a rejection, which branch must the process take?
+7. If prior steps succeeded, is compensation required?
+8. Was a compensation command created?
+9. Can the compensation be retried safely?
+10. Which event is the process waiting for, and does that state have an SLA?
+11. If retries are exhausted, what is the terminal state?
+12. Does the Correlation ID link the entire message chain?
 
-Cách hỏi này giúp đội vận hành chuyển từ “consumer đang lỗi” sang “business process đang ở state nào và hành động tiếp theo là gì”.
+Asking in this sequence shifts operations from “consumer is erroring” to “which state is the business process in, and what is the next action”.
 
-## Kết luận
+## Conclusion
 
-Thiết kế integration event trong DDD là thiết kế một ranh giới ngôn ngữ và consistency, không chỉ là thiết kế message format. Context phát hành sở hữu sự thật nghiệp vụ; context nhận dịch sự thật đó vào mô hình riêng. Outbox giúp publication gắn với transaction nguồn, inbox và idempotency giúp consumer chịu được duplicate, còn Process Manager hoặc Saga giúp mô hình hóa quy trình kéo dài qua nhiều transaction.
+Designing integration events in DDD is designing language and consistency boundaries, not merely message formats. The publishing context owns the business fact; the receiving context translates that fact into its own model. Outbox ties publication to the source transaction, inbox and idempotency let consumers survive duplicates, and Process Managers or Sagas model workflows spanning multiple transactions.
 
-Phần khó nhất thường xuất hiện khi failure xảy ra. Một hệ thống tốt không chỉ biết message có được giao hay không mà còn biết business process đang chờ gì, bị từ chối vì lý do gì, có thể retry hay phải compensation, và khi nào cần con người can thiệp. Khi các trạng thái này được mô hình hóa ngay từ đầu, eventual consistency trở thành một đặc tính có thể quan sát và vận hành thay vì một nguồn bất ngờ trong production.
+The hardest parts appear when failures happen. A good system knows not only whether a message was delivered, but also what the business process is waiting on, why it was rejected, whether it can retry or must compensate, and when human intervention is required. When these states are modeled from the start, eventual consistency becomes an observable, operable property rather than a source of production surprises.

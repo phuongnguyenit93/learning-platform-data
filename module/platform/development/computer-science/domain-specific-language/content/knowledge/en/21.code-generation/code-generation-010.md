@@ -1,24 +1,24 @@
-# Kiểm tra mã đầu ra
+# Generated Output Validation
 
-Trong một compiler cho ngôn ngữ chuyên biệt theo miền (Domain-Specific Language — DSL), bước sinh mã chuyển AST hoặc IR thành mã nguồn, bytecode, SQL, cấu hình hay một dạng đầu ra khác. Tuy nhiên, việc tạo được một tệp đầu ra chưa chứng minh rằng đầu ra đó hợp lệ hoặc giữ đúng ý nghĩa của chương trình DSL. **Kiểm tra mã đầu ra (generated output validation)** là quá trình xác nhận sản phẩm của code generator đáp ứng hợp đồng của target và bảo toàn semantics đã được định nghĩa cho DSL.
+In a compiler for a Domain-Specific Language (DSL), the code generation step transforms an AST or IR into source code, bytecode, SQL, configurations, or another output form. However, successfully producing an output file does not prove that the output is valid or preserves the intended semantics of the DSL program. **Generated output validation** is the process of confirming that the code generator's product satisfies the target contract and preserves the semantics defined for the DSL.
 
-Kiểm tra mã đầu ra bao gồm nhiều lớp: đầu ra có đúng cú pháp target không, có biên dịch hoặc được nạp thành công không, kiểu và API được dùng có hợp lệ không, hành vi có tương đương với DSL không, và đầu ra có an toàn, ổn định, truy vết được hay không. Tùy target, cách kiểm tra có thể là gọi compiler khác, parse lại đầu ra, chạy test, xác thực schema, thực thi trên sandbox hoặc so sánh với một interpreter tham chiếu.
+Generated output validation spans multiple layers: whether the output follows target syntax, compiles or loads successfully, uses valid types and APIs, behaves equivalently to the DSL, and is safe, deterministic, and traceable. Depending on the target, validation may invoke another compiler, re-parse the output, run tests, validate schemas, execute inside a sandbox, or compare against a reference interpreter.
 
-Đây là bước quan trọng trong pipeline sinh mã vì lỗi ở backend có thể biến một DSL hợp lệ thành chương trình đích sai, khó debug hoặc nguy hiểm. Một chiến lược kiểm tra tốt cần dựa trên hợp đồng target, phân biệt lỗi của người viết DSL với lỗi của code generator và cung cấp thông tin truy ngược về nguồn.
+This is a critical step in the code generation pipeline because backend bugs can turn a valid DSL into a broken, hard-to-debug, or dangerous target program. A sound validation strategy should be grounded in the target contract, distinguish DSL authors' errors from code generator bugs, and provide traceability back to the source.
 
-## 1. Vì sao phải kiểm tra mã đầu ra?
+## 1. Why Validate Generated Output?
 
-Code generator thường xử lý AST hoặc IR đã được phân tích ngữ nghĩa. Dù vậy, backend vẫn có thể sinh ra đầu ra sai do lỗi ánh xạ kiểu, precedence, escape literal, tên target, runtime API hoặc phiên bản target.
+Code generators typically process semantically analyzed ASTs or IR. Even so, the backend can still emit faulty outputs due to errors in type mapping, precedence, literal escaping, target naming, runtime APIs, or target versions.
 
-Ví dụ, DSL có biểu thức:
+For example, the DSL contains the expression:
 
 ```text
 2 + 3 * 4
 ```
 
-Nếu backend sinh `((2 + 3) * 4)` thay vì `2 + (3 * 4)`, mã đích có thể biên dịch thành công nhưng kết quả khác với semantics của DSL. Kiểm tra cú pháp đơn thuần không phát hiện được lỗi này.
+If the backend emits `((2 + 3) * 4)` instead of `2 + (3 * 4)`, target code may compile successfully while yielding a result differing from DSL semantics. Syntax checks alone will not catch this bug.
 
-Một ví dụ khác là DSL truy vấn:
+Another example is a query DSL:
 
 ```text
 query activeCustomers {
@@ -28,36 +28,36 @@ query activeCustomers {
 }
 ```
 
-Backend có thể sinh SQL hợp cú pháp nhưng nối trực tiếp dữ liệu người dùng vào chuỗi truy vấn, dẫn đến SQL injection. Vì vậy, đầu ra phải được kiểm tra cả về cú pháp, hành vi và tính an toàn.
+The backend might emit syntactically valid SQL yet concatenate user data directly into query strings, introducing SQL injection. Therefore, output must be validated for syntax, behavior, and security.
 
-### 1.1. Các mục tiêu chính
+### 1.1. Core Objectives
 
-- Xác nhận đầu ra tuân theo grammar hoặc định dạng của target.
-- Xác nhận mã có thể biên dịch, liên kết, nạp hoặc được hệ thống đích chấp nhận.
-- Kiểm tra mapping kiểu, toán tử, luồng điều khiển và API runtime.
-- Xác nhận hành vi đầu ra tương đương với semantics DSL trong phạm vi được hỗ trợ.
-- Phát hiện lỗi escaping, injection, truy cập ngoài ý muốn và cấu hình không an toàn.
-- Bảo đảm source map, debug metadata và thông tin nguồn có thể sử dụng.
-- Phát hiện output không ổn định hoặc phụ thuộc môi trường ngoài dự kiến.
-- Cung cấp diagnostic rõ ràng để xác định lỗi thuộc DSL, backend hay môi trường target.
+- Confirm output conforms to target grammar or format.
+- Confirm code compiles, links, loads, or is accepted by the target system.
+- Verify mappings of types, operators, control flow, and runtime APIs.
+- Confirm output behavior matches DSL semantics within supported scope.
+- Detect escaping flaws, injections, unintended access, and unsafe configs.
+- Ensure source maps, debug metadata, and provenance remain usable.
+- Detect unstable outputs or unexpected environmental dependencies.
+- Provide clear diagnostics attributing errors to the DSL, backend, or target environment.
 
-### 1.2. Sinh thành công không đồng nghĩa với đầu ra đúng
+### 1.2. Successful Generation Does Not Equal Correct Output
 
-Có thể phân biệt các trạng thái:
+Different verification states can be distinguished:
 
-| Trạng thái | Điều đã được xác nhận | Điều chưa được bảo đảm |
+| State | What Is Confirmed | What Is Not Guaranteed |
 |---|---|---|
-| File được tạo | Backend đã ghi được output | Cú pháp và semantics |
-| Parse thành công | Output có cấu trúc cú pháp hợp lệ | Kiểu, liên kết và hành vi |
-| Compile thành công | Target compiler chấp nhận mã | Hành vi có đúng DSL không |
-| Runtime test thành công | Một số trường hợp chạy đúng | Các trường hợp chưa được kiểm tra |
-| Conformance đạt | Đầu ra đáp ứng bộ hợp đồng và test đã định nghĩa | Mọi lỗi có thể có trong mọi môi trường |
+| File created | Backend successfully wrote output | Syntax and semantics |
+| Parse succeeded | Output has valid syntactic structure | Types, linkage, and behavior |
+| Compile succeeded | Target compiler accepted the code | Whether behavior matches DSL |
+| Runtime tests passed | Checked cases run properly | Unchecked cases |
+| Conformance achieved | Output satisfies defined contract and test suite | Every conceivable bug in every environment |
 
-Kiểm tra cần được mô tả theo phạm vi cụ thể. Một kết quả compile thành công không nên được báo cáo như bằng chứng rằng semantics đã được xác nhận toàn diện.
+Validation should be reported within its specific scope. A successful compile must not be reported as proof that semantics are comprehensively verified.
 
-## 2. Kiểm tra đầu ra nằm ở đâu trong pipeline?
+## 2. Where Does Output Validation Sit in the Pipeline?
 
-Một pipeline có thể tổ chức như sau:
+A pipeline can be organized as follows:
 
 ```text
 DSL source
@@ -93,156 +93,156 @@ Generated output
 Validated artifact
 ```
 
-Không phải mọi dự án cần chạy mọi bước trên trong mỗi lần build. Ví dụ, kiểm tra compile có thể chạy trong CI; test tương đương semantics có thể chạy trong bộ test backend; kiểm tra schema JSON có thể được thực hiện ngay khi output được tạo.
+Not every project needs to run every check above on every build. For instance, compile checks can run in CI; semantic equivalence tests can run in the backend test suite; JSON schema validation can execute immediately upon output creation.
 
-### 2.1. Kiểm tra trước và sau khi sinh mã
+### 2.1. Pre-Generation and Post-Generation Validation
 
-Kiểm tra AST/IR trước khi sinh mã giúp loại bỏ những đầu vào chưa đủ điều kiện: node chưa phân giải, kiểu chưa xác định hoặc tính năng target không hỗ trợ. Kiểm tra sau khi sinh mã xác nhận backend đã chuyển mô hình hợp lệ thành output đúng.
+Validating AST/IR prior to code generation weeds out unqualified inputs: unresolved nodes, unknown types, or features unsupported by the target. Post-generation validation confirms the backend transformed a valid model into valid output.
 
-Hai lớp kiểm tra bổ sung cho nhau. Nếu chỉ kiểm tra đầu vào, lỗi trong emitter có thể lọt qua. Nếu chỉ kiểm tra output, diagnostic có thể khó truy ngược vì thông tin nguồn và ý định DSL đã bị hạ xuống.
+Both layers complement each other. Validating inputs alone lets emitter bugs slip through. Validating outputs alone yields diagnostics hard to trace back because source context and DSL intent have been lowered away.
 
-### 2.2. Validation trong phát triển và production
+### 2.2. Validation in Development vs. Production
 
-Trong môi trường phát triển, compiler có thể thực hiện thêm parse lại, compile thử và test nhanh để cung cấp phản hồi sớm. Trong production, có thể xác thực artifact một lần ở pipeline build, ký hoặc đóng gói artifact đã kiểm tra, rồi triển khai đúng artifact đó.
+In development environments, the compiler can perform extra re-parsing, test compilation, and quick tests for early feedback. In production, artifacts can be validated once in the build pipeline, signed or packaged as verified artifacts, and then deployed identically.
 
-Không nên tạo một output rồi kiểm tra một bản khác hoặc sinh lại sau kiểm tra mà không ràng buộc nội dung. Artifact được triển khai cần là artifact đã được xác thực.
+Never validate one output and then regenerate another unverified version without content-binding hashes. The deployed artifact must be the exact validated artifact.
 
-## 3. Xác định hợp đồng đầu ra (output contract)
+## 3. Defining the Output Contract
 
-Trước khi kiểm tra, cần biết output phải tuân thủ điều gì. Hợp đồng đầu ra mô tả định dạng, phiên bản, runtime, API, giới hạn và semantics mà backend cam kết.
+Before validating, we must know what output must conform to. The output contract specifies format, version, runtime, APIs, limits, and semantics promised by the backend.
 
-Ví dụ target Java:
+Java target example:
 
-| Thuộc tính | Hợp đồng ví dụ |
+| Property | Example Contract |
 |---|---|
-| Ngôn ngữ | Java |
-| Phiên bản | Java 21 |
+| Language | Java |
+| Version | Java 21 |
 | Encoding | UTF-8 |
-| Package | Ánh xạ từ module DSL |
-| Runtime library | `dsl-runtime` phiên bản tương thích |
-| Null model | Optional và kiểm tra null theo DSL |
-| Số thập phân | `BigDecimal` với rounding mode xác định |
-| Error model | Exception runtime có source metadata |
-| Build artifact | Các class và metadata liên quan |
+| Package | Mapped from DSL module |
+| Runtime library | Compatible `dsl-runtime` version |
+| Null model | Optional and null checks per DSL |
+| Decimals | `BigDecimal` with defined rounding mode |
+| Error model | Runtime exceptions carrying source metadata |
+| Build artifacts | Classes and associated metadata |
 
-Với SQL, hợp đồng cần chỉ rõ dialect, schema, parameter binding và semantics null. Với JSON/YAML, hợp đồng cần xác định schema, version và các trường bắt buộc.
+For SQL, the contract must specify dialect, schema, parameter binding, and null semantics. For JSON/YAML, the contract must define schema, version, and required fields.
 
-### 3.1. Kiểm tra đúng target version
+### 3.1. Checking the Right Target Version
 
-Mã có thể hợp lệ ở phiên bản mới nhưng không hợp lệ ở phiên bản mà người dùng đang triển khai. Vì vậy, kiểm tra phải dùng đúng phiên bản target và runtime đã khai báo.
+Code valid in a newer version may be invalid in the version users actually deploy. Validation must use the exact declared target and runtime versions.
 
-### 3.2. Kiểm tra runtime compatibility
+### 3.2. Checking Runtime Compatibility
 
-Output có thể tham chiếu class hoặc function không có trong runtime thực tế. Cần xác nhận dependency và API mà code generator sử dụng tồn tại trong phiên bản runtime được hỗ trợ.
+Output may reference classes or functions missing from the actual runtime. Verify that dependencies and APIs used by the code generator exist in supported runtime versions.
 
-### 3.3. Khả năng của target
+### 3.3. Target Capabilities
 
-Không phải mọi tính năng DSL đều có thể biểu diễn trên mọi target. Hợp đồng cần liệt kê khả năng hỗ trợ hoặc backend phải từ chối các node không thể ánh xạ đúng. Không nên âm thầm sinh một cấu trúc gần giống nhưng có semantics khác.
+Not every DSL feature can be represented on every target. The contract must list supported capabilities, or the backend must reject unmappable nodes. Never silently emit an approximate construct with different semantics.
 
-## 4. Kiểm tra cấu trúc và cú pháp của output
+## 4. Validating Output Structure and Syntax
 
-Lớp đầu tiên là xác nhận output đúng định dạng mà target yêu cầu.
+The first layer confirms output adheres to the format required by the target.
 
-### 4.1. Parse lại mã nguồn được sinh
+### 4.1. Re-Parsing Generated Source Code
 
-Với target là ngôn ngữ có parser, có thể parse lại output bằng parser của target hoặc công cụ tương ứng. Việc này phát hiện lỗi như thiếu dấu ngoặc, sai dấu phân cách, literal không hợp lệ hoặc cấu trúc cú pháp bị emitter tạo sai.
+For targets with parsers, re-parse output using the target parser or equivalent tooling. This catches bugs like missing braces, wrong delimiters, invalid literals, or malformed syntax emitted by the emitter.
 
-Ví dụ, nếu DSL sinh Java, có thể dùng parser Java hoặc gọi compiler Java ở chế độ kiểm tra. Với SQL, có thể dùng parser của dialect hoặc database trong môi trường kiểm thử.
+For example, if the DSL generates Java, invoke a Java parser or run the Java compiler in check mode. For SQL, use a dialect parser or database in a test environment.
 
-Parse lại chỉ xác nhận cú pháp. Nó không chứng minh các symbol tồn tại, kiểu tương thích hoặc hành vi đúng.
+Re-parsing only confirms syntax. It does not prove symbols exist, types align, or behavior is correct.
 
-### 4.2. Xác thực schema cho định dạng dữ liệu
+### 4.2. Schema Validation for Data Formats
 
-Nếu output là JSON, YAML, XML hoặc một định dạng cấu hình, cần kiểm tra cú pháp và schema:
+When output is JSON, YAML, XML, or a configuration format, validate both syntax and schema:
 
-- JSON có parse được không?
-- Các trường bắt buộc có tồn tại không?
-- Kiểu của trường có đúng không?
-- Enum hoặc giá trị có nằm trong tập cho phép không?
-- Các tham chiếu và quan hệ giữa trường có hợp lệ không?
+- Is the JSON parseable?
+- Are required fields present?
+- Are field types accurate?
+- Are enum or scalar values within allowed sets?
+- Are cross-field references and relationships valid?
 
-Ví dụ, output JSON có thể parse thành công nhưng `replicas` lại là chuỗi `"3"` trong khi schema yêu cầu integer. Cần schema validation sau syntax parsing.
+For example, JSON output may parse cleanly while `replicas` is the string `"3"` instead of a schema-mandated integer. Schema validation is needed after syntax parsing.
 
-### 4.3. Kiểm tra cấu trúc file và artifact
+### 4.3. Checking File and Artifact Structure
 
-Với output nhiều file, kiểm tra manifest, package, đường dẫn, tên file, encoding và tập file cần thiết. Một class Java có thể đúng cú pháp nhưng nằm sai package path; một artifact có thể thiếu metadata mà runtime cần.
+For multi-file outputs, check manifests, packages, paths, filenames, encodings, and required file sets. A Java class might be syntactically valid yet sit in the wrong package path; an artifact might lack metadata expected by the runtime.
 
-### 4.4. Không dựa hoàn toàn vào regex
+### 4.4. Do Not Rely Solely on Regex
 
-Regex hữu ích cho một số kiểm tra định dạng đơn giản, nhưng không thay thế parser của target đối với ngôn ngữ lồng nhau hoặc có grammar phức tạp. Ví dụ, tìm chuỗi `;` không thể chứng minh mọi câu lệnh Java đều kết thúc đúng, vì dấu đó có thể xuất hiện trong string hoặc comment.
+Regexes help with simple format checks, yet cannot replace target parsers for nested or complex grammars. For example, searching for `;` cannot prove every Java statement terminates properly because semicolons can appear inside strings or comments.
 
-## 5. Biên dịch, liên kết và nạp thử
+## 5. Compilation, Linking, and Trial Loading
 
-Với target là ngôn ngữ được biên dịch, bước xác thực quan trọng là gọi compiler hoặc linker đích.
+For compiled target languages, a key validation step is invoking the target compiler or linker.
 
-### 5.1. Compile generated source
+### 5.1. Compiling Generated Source
 
-Compile thử phát hiện nhiều lỗi mà parse không phát hiện:
+Trial compilation catches many errors invisible to parsing:
 
-- Kiểu không tương thích.
-- Method hoặc class không tồn tại.
-- Sai package hoặc import.
-- Chữ ký hàm không khớp.
-- Truy cập thành phần private.
-- Generic constraint không thỏa.
-- Phiên bản ngôn ngữ không hỗ trợ cú pháp được sinh.
+- Type mismatches.
+- Non-existent methods or classes.
+- Wrong packages or imports.
+- Mismatched function signatures.
+- Accessing private members.
+- Unsatisfied generic bounds.
+- Generated syntax unsupported by the target language version.
 
-Compiler đích nên được cấu hình với đúng classpath, module path, target version và compiler flags như môi trường build thật.
+The target compiler should be configured with exact classpaths, module paths, target versions, and compiler flags matching real build environments.
 
-### 5.2. Link và resolve dependency
+### 5.2. Linking and Dependency Resolution
 
-Ngay cả khi từng source file compile riêng, toàn bộ artifact có thể thất bại khi link hoặc resolve dependency. Cần kiểm tra các symbol external, thư viện runtime, plugin và module cần thiết.
+Even when individual source files compile in isolation, the full artifact may fail linking or dependency resolution. Verify external symbols, runtime libraries, plugins, and required modules.
 
-### 5.3. Load hoặc instantiate thử
+### 5.3. Trial Loading or Instantiation
 
-Với một số runtime, việc nạp class, module hoặc workflow definition có thể phát hiện lỗi cấu hình chỉ xuất hiện sau compile. Ví dụ, dependency injection container không tìm thấy binding, workflow engine không nhận ra một task type hoặc plugin descriptor không hợp lệ.
+For some runtimes, loading classes, modules, or workflow definitions catches configuration bugs that surface only post-compilation. For instance, a dependency injection container misses a binding, a workflow engine fails to recognize a task type, or a plugin descriptor is invalid.
 
-### 5.4. Môi trường kiểm tra phải được kiểm soát
+### 5.4. Validation Environments Must Be Controlled
 
-Compile hoặc load thử cần dùng môi trường tách biệt, dependency đã khóa phiên bản và không thực hiện tác dụng phụ ngoài ý muốn. Nếu bước kiểm tra có thể chạy code do generator tạo, nên dùng sandbox hoặc giới hạn quyền phù hợp.
+Trial compilation or loading should use isolated environments, pinned dependencies, and produce no unintended side effects. If validation executes generator-created code, apply sandboxing and appropriate privilege limits.
 
-## 6. Kiểm tra ánh xạ kiểu
+## 6. Validating Type Mappings
 
-Một output có thể hợp cú pháp nhưng sai kiểu vì backend ánh xạ type không chính xác.
+Output can be syntactically valid yet type-wrong if the backend maps types inaccurately.
 
-Ví dụ DSL:
+DSL example:
 
 ```text
 let amount: Money = order.total
 ```
 
-Nếu `Money` được ánh xạ thành `double` nhưng semantics DSL yêu cầu decimal chính xác và currency, output có thể compile nhưng làm sai nghiệp vụ.
+If `Money` maps to `double` while DSL semantics mandate exact decimal precision and currency, output may compile yet break business calculations.
 
-### 6.1. Type mapping
+### 6.1. Type Mapping
 
-Kiểm tra cần xác nhận:
+Checks must verify:
 
-- Kiểu nguồn được ánh xạ sang kiểu target đã định nghĩa.
-- Nullable/optional không bị mất.
-- Generic và variance được xử lý đúng.
-- Kiểu miền như `Money`, `CustomerId` không bị gộp sai.
-- Precision, overflow và rounding được giữ.
-- Kiểu kết quả của toán tử đúng với chữ ký runtime.
+- Source types map to defined target types.
+- Nullable/optional modifiers are not lost.
+- Generics and variance are handled accurately.
+- Domain types like `Money` or `CustomerId` are not conflated.
+- Precision, overflow, and rounding are preserved.
+- Operator result types match runtime signatures.
 
-### 6.2. Kiểm tra phép toán
+### 6.2. Checking Operations
 
-Ví dụ, DSL định nghĩa `Money * Percentage -> Money`. Backend cần sinh lời gọi hoặc biểu thức target tương ứng. Nếu sinh `Money * double` nhưng runtime không có phép toán đó, compile sẽ thất bại; nếu có phép toán nhưng rounding khác semantics DSL, compile vẫn thành công mà hành vi có thể sai.
+For example, a DSL defines `Money * Percentage -> Money`. The backend must emit the matching target call or expression. Emitting `Money * double` when the runtime lacks that overload fails compilation; if it exists with different rounding semantics than the DSL, compilation succeeds while behavior diverges.
 
-### 6.3. Nullability và giá trị thiếu
+### 6.3. Nullability and Missing Values
 
-Nếu DSL phân biệt null, missing và unknown, output cần giữ được sự phân biệt này. Ánh xạ tất cả thành `null` hoặc default value có thể làm thay đổi kết quả điều kiện và hành vi truy cập.
+If the DSL distinguishes null, missing, and unknown, output must preserve those distinctions. Collapsing all three into `null` or a default value can alter conditional outcomes and access behaviors.
 
-### 6.4. Kiểm tra type metadata
+### 6.4. Validating Type Metadata
 
-Với target có type erasure hoặc kiểu runtime yếu, compiler có thể cần metadata hoặc runtime checks. Kiểm tra output nên xác nhận metadata được sinh đủ để thực hiện các ràng buộc DSL ở runtime.
+For targets with type erasure or weak runtime typing, compilers may need runtime metadata or checks. Output validation should confirm sufficient metadata is emitted to enforce DSL constraints at runtime.
 
-## 7. Kiểm tra bảo toàn ngữ nghĩa
+## 7. Validating Semantic Preservation
 
-Đây là lớp quan trọng nhất: output phải thực hiện cùng ý nghĩa với chương trình DSL nguồn theo phạm vi tính năng được hỗ trợ.
+This is the most crucial layer: output must execute with the same meaning as the source DSL program across supported features.
 
-### 7.1. So sánh với interpreter tham chiếu
+### 7.1. Comparing Against a Reference Interpreter
 
-Nếu DSL có interpreter, có thể chạy cùng input qua interpreter và chương trình target được sinh rồi so sánh kết quả quan sát được.
+If the DSL has an interpreter, run identical inputs through both the interpreter and the generated target program, then compare observable results.
 
 ```text
                  DSL program
@@ -264,40 +264,40 @@ Nếu DSL có interpreter, có thể chạy cùng input qua interpreter và chư
              +--------compare--+
 ```
 
-So sánh cần bao gồm giá trị trả về, trạng thái được thay đổi, lỗi, thứ tự tác dụng phụ và các kết quả quan sát được khác.
+Comparisons should cover return values, mutated state, errors, order of side effects, and other observable outcomes.
 
-### 7.2. Golden tests
+### 7.2. Golden Tests
 
-Golden test lưu output mong đợi cho một input DSL cụ thể. Khi code generator thay đổi, test so sánh output mới với bản chuẩn.
+Golden tests store expected outputs for specific DSL inputs. When the code generator changes, tests compare new outputs against reference snapshots.
 
-Golden tests hữu ích để phát hiện thay đổi ngoài ý muốn trong tên, format, cấu trúc file và mapping. Tuy nhiên, output khác nhau về whitespace không nhất thiết có nghĩa semantics sai; cần quyết định so sánh byte-for-byte hay chuẩn hóa output trước khi so sánh.
+Golden tests excel at catching unintended shifts in names, formatting, file layouts, and mappings. However, whitespace differences do not necessarily mean broken semantics; decide whether to compare byte-for-byte or normalize outputs before comparing.
 
-### 7.3. Differential testing
+### 7.3. Differential Testing
 
-Differential testing chạy cùng chương trình trên nhiều cách thực thi hoặc nhiều backend rồi so sánh kết quả. Ví dụ interpreter, Java backend và bytecode backend phải cho kết quả tương đương trong phạm vi chung.
+Differential testing executes the same program across multiple execution engines or backends and compares results. For example, an interpreter, a Java backend, and a bytecode backend must produce equivalent outcomes across their shared feature set.
 
-### 7.4. Property-based testing
+### 7.4. Property-Based Testing
 
-Có thể sinh nhiều AST hoặc chương trình DSL hợp lệ, chạy qua interpreter và generated target, rồi kiểm tra các tính chất. Cách này mở rộng vùng đầu vào ngoài một số ví dụ viết tay.
+Generate many valid ASTs or DSL programs, execute through both the interpreter and generated target, and verify invariants. This expands input coverage beyond handwritten examples.
 
-### 7.5. Kiểm tra ranh giới và trường hợp biên
+### 7.5. Boundary and Edge-Case Testing
 
-Các trường hợp cần chú ý gồm:
+Key cases include:
 
-- Số âm, số rất lớn, overflow và rounding.
-- Null, missing và unknown.
-- Chuỗi Unicode, ký tự escape và chuỗi rỗng.
-- Danh sách rỗng, một phần tử và nhiều phần tử.
-- Nhánh điều kiện không được thực hiện.
-- Short-circuit và thứ tự đánh giá.
-- Exception và lỗi từ dịch vụ ngoài.
-- Giá trị biên của refinement type hoặc đơn vị đo.
+- Negative numbers, huge numbers, overflow, and rounding.
+- Null, missing, and unknown values.
+- Unicode strings, escape sequences, and empty strings.
+- Empty lists, single-element lists, and multi-element lists.
+- Untaken conditional branches.
+- Short-circuiting and evaluation order.
+- Exceptions and failures from external services.
+- Boundary values for refinement types or measurement units.
 
-## 8. Kiểm tra luồng điều khiển và thứ tự đánh giá
+## 8. Validating Control Flow and Evaluation Order
 
-Backend có thể sinh mã đúng cú pháp nhưng thay đổi cách nhóm hoặc thứ tự thực thi.
+Backends can emit syntactically valid code that alters grouping or execution order.
 
-### 8.1. Operator precedence
+### 8.1. Operator Precedence
 
 DSL:
 
@@ -305,37 +305,37 @@ DSL:
 a + b * c
 ```
 
-Nếu `*` có precedence cao hơn `+`, output cần giữ `a + (b * c)`. Nếu emitter bỏ ngoặc sai, target có thể tạo cây biểu thức khác.
+If `*` has higher precedence than `+`, output must preserve `a + (b * c)`. If the emitter drops parentheses improperly, the target may construct a different expression tree.
 
 ### 8.2. Associativity
 
-Biểu thức `a - b - c` thường có nghĩa `(a - b) - c`. Backend không được sinh cách nhóm khác nếu target có quy tắc associativity khác hoặc nếu biểu thức đã được lowering thành cấu trúc cụ thể.
+The expression `a - b - c` typically means `(a - b) - c`. The backend must not emit different grouping if the target uses different associativity rules or after lowering expressions into specific structures.
 
-### 8.3. Short-circuit
+### 8.3. Short-Circuiting
 
-Nếu DSL định nghĩa `and` và `or` theo short-circuit, target phải không đánh giá nhánh bị bỏ qua. Việc thay `and` bằng một hàm nhận hai đối số đã được đánh giá trước có thể làm thay đổi tác dụng phụ.
+If the DSL defines `and` and `or` as short-circuiting, the target must not evaluate skipped branches. Replacing `and` with a function taking two eagerly evaluated arguments can alter side effects.
 
-### 8.4. Thứ tự câu lệnh
+### 8.4. Statement Ordering
 
-Các hành động trong block có thể cần chạy tuần tự. Backend không được tái sắp xếp nếu hành động có tác dụng phụ hoặc phụ thuộc trạng thái trước đó.
+Actions inside blocks may require sequential execution. The backend must not reorder them if actions have side effects or depend on prior state.
 
-### 8.5. Exceptions và finally
+### 8.5. Exceptions and Finally
 
-Nếu DSL định nghĩa cleanup, rollback hoặc finally semantics, target cần bảo đảm các bước này xảy ra cả khi có lỗi. Cần kiểm tra đường đi bình thường và đường đi exception.
+If the DSL specifies cleanup, rollback, or finally semantics, the target must guarantee those steps execute even when errors occur. Test both normal paths and exception paths.
 
-## 9. Kiểm tra target SQL
+## 9. Validating SQL Targets
 
-Khi sinh SQL, output validation cần xét cả dialect và cách truy vấn được thực thi.
+When generating SQL, output validation must consider both dialect and execution mechanics.
 
-### 9.1. Parse theo đúng dialect
+### 9.1. Parsing by Exact Dialect
 
-SQL có khác biệt giữa PostgreSQL, SQLite, MySQL, SQL Server và các hệ quản trị khác. Kiểm tra bằng parser hoặc database phải dùng đúng dialect target.
+SQL differs across PostgreSQL, SQLite, MySQL, SQL Server, and other DBMSs. Validation via parsers or databases must use the exact target dialect.
 
-### 9.2. Parameter binding
+### 9.2. Parameter Binding
 
-Giá trị dữ liệu cần được truyền qua bind parameters thay vì nối trực tiếp vào chuỗi SQL.
+Data values should be passed via bind parameters rather than concatenated into SQL strings.
 
-Ví dụ an toàn:
+Safe example:
 
 ```sql
 SELECT id, name
@@ -343,31 +343,31 @@ FROM Customer
 WHERE status = ? AND age >= ?
 ```
 
-Giá trị `ACTIVE` và `18` được truyền riêng qua API parameter. Tên bảng và cột cần lấy từ schema hoặc symbol đã xác thực, sau đó quote theo dialect.
+The values `ACTIVE` and `18` pass separately via parameter APIs. Table and column names must come from validated schemas or symbols, then be quoted per dialect.
 
-### 9.3. Semantics của null và Boolean
+### 9.3. Null and Boolean Semantics
 
-SQL dùng logic ba giá trị trong nhiều biểu thức. Nếu DSL có logic hai giá trị, backend cần chuyển đổi rõ để không làm thay đổi kết quả lọc.
+SQL uses three-valued logic in many expressions. If the DSL uses two-valued logic, the backend must translate explicitly to avoid altering filter outcomes.
 
-### 9.4. Kiểm tra schema và quyền
+### 9.4. Schema and Permission Checks
 
-Query có thể hợp cú pháp nhưng tham chiếu bảng/cột không tồn tại hoặc user database không có quyền. Có thể kiểm tra bằng schema metadata, prepare statement hoặc chạy trong database test có schema đại diện.
+Queries can be syntactically valid yet reference non-existent tables/columns or lack database permissions. Validate using schema metadata, prepared statements, or running against a test database with a representative schema.
 
-### 9.5. Kiểm tra kế hoạch truy vấn
+### 9.5. Query Plan Checks
 
-Với một số DSL truy vấn, có thể kiểm tra query plan để phát hiện full scan hoặc index không được sử dụng. Đây là kiểm tra hiệu năng riêng, không thay thế kiểm tra correctness.
+For some query DSLs, query plans can be inspected to catch full table scans or unused indexes. This is a dedicated performance check and does not replace correctness checks.
 
-## 10. Kiểm tra output JSON, YAML và cấu hình
+## 10. Validating JSON, YAML, and Configuration Outputs
 
-Khi target là định dạng dữ liệu hoặc cấu hình, validation thường gồm nhiều tầng:
+When targets are data formats or configs, validation typically involves multiple layers:
 
-1. Parse cú pháp định dạng.
+1. Parse format syntax.
 2. Validate schema.
-3. Kiểm tra tham chiếu và quan hệ giữa các trường.
-4. Kiểm tra phiên bản schema hoặc API.
-5. Nạp thử vào hệ thống đích trong môi trường an toàn.
+3. Check cross-field references and relationships.
+4. Check schema or API version.
+5. Trial-load into the target system inside a safe environment.
 
-Ví dụ cấu hình triển khai:
+Deployment configuration example:
 
 ```yaml
 service:
@@ -376,55 +376,55 @@ service:
   port: 8080
 ```
 
-YAML parser chỉ xác nhận cú pháp. Schema có thể yêu cầu `replicas` là số nguyên dương, `port` nằm trong khoảng hợp lệ và `name` tuân theo quy tắc đặt tên. Hệ thống đích còn có thể áp dụng chính sách về tài nguyên, network hoặc quyền.
+A YAML parser confirms syntax alone. Schemas may enforce that `replicas` is a positive integer, `port` lies in a valid range, and `name` obeys naming rules. Target systems may also enforce resource, network, or permission policies.
 
-### 10.1. Schema version
+### 10.1. Schema Versions
 
-Output cần khai báo đúng phiên bản schema mà consumer hỗ trợ. Một file hợp lệ với schema mới có thể bị runtime cũ từ chối.
+Outputs must declare the schema version supported by consumers. Files valid under a new schema may be rejected by older runtimes.
 
-### 10.2. Defaults và trường bị bỏ qua
+### 10.2. Defaults and Omitted Fields
 
-Nếu generator bỏ qua trường vì cho rằng target có default, cần xác nhận default của target tương đương với semantics DSL. Default có thể thay đổi giữa phiên bản target.
+If the generator omits a field assuming the target provides a default, verify the target default matches DSL semantics. Defaults can change across target versions.
 
-## 11. Kiểm tra bảo mật đầu ra
+## 11. Output Security Validation
 
-Output generated code có thể trở thành đầu vào cho compiler, database, shell, browser hoặc hệ thống triển khai. Vì vậy, cần kiểm tra cách dữ liệu và identifier được biểu diễn.
+Generated output can become input to compilers, databases, shells, browsers, or deployment systems. Therefore, inspect how data and identifiers are represented.
 
 ### 11.1. Injection
 
-Các rủi ro phổ biến:
+Common risks:
 
-- SQL injection khi nối dữ liệu vào query.
-- Command injection khi sinh shell command.
-- Code injection khi chèn chuỗi người dùng vào source code.
-- Template injection khi dữ liệu được diễn giải như template expression.
-- Path traversal khi tên file hoặc đường dẫn lấy từ input.
+- SQL injection when concatenating data into queries.
+- Command injection when generating shell commands.
+- Code injection when interpolating user strings into source code.
+- Template injection when data is interpreted as template expressions.
+- Path traversal when filenames or paths come from inputs.
 
-Biện pháp chính là phân biệt dữ liệu với cấu trúc mã, dùng parameterization, encoder theo context, allowlist identifier và kiểm tra đường dẫn.
+Primary defenses are separating data from code structure, using parameterization, context-aware encoders, identifier allowlists, and path validation.
 
-### 11.2. Escape theo đúng context
+### 11.2. Context-Aware Escaping
 
-Không có một hàm escape dùng an toàn cho mọi target. Escape Java string, JavaScript string, JSON string, HTML, SQL literal và shell argument có quy tắc khác nhau.
+There is no single escape function safe across all targets. Escaping for Java strings, JavaScript strings, JSON strings, HTML, SQL literals, and shell arguments follows distinct rules.
 
-Generator nên dùng API hoặc thư viện chuyên biệt cho target thay vì tự thay thế một vài ký tự theo cách thủ công.
+Generators should use target-specific APIs or libraries rather than manually replacing a few characters.
 
-### 11.3. Dependency và API được sinh
+### 11.3. Generated Dependencies and APIs
 
-Output có thể tham chiếu thư viện hoặc API nguy hiểm. Có thể kiểm tra danh sách dependency, quyền truy cập và các API được phép theo policy của hệ thống.
+Output may reference dangerous libraries or APIs. Verify dependency lists, access permissions, and allowed APIs against system policies.
 
-### 11.4. Không chạy output không tin cậy trên máy chủ chính
+### 11.4. Never Execute Untrusted Output on Primary Hosts
 
-Nếu cần execution test, chạy trong sandbox với quyền filesystem, network, CPU và memory giới hạn. Không dùng dữ liệu production hoặc credentials thật cho một output chưa được xác thực.
+If execution testing is needed, run inside sandboxes with restricted filesystem, network, CPU, and memory limits. Never expose production data or real credentials to unvalidated output.
 
-### 11.5. Kiểm tra artifact và provenance
+### 11.5. Artifact and Provenance Checks
 
-Với build quan trọng, có thể ghi lại hash output, phiên bản compiler, target profile, dependency và nguồn DSL. Metadata này hỗ trợ audit và xác định artifact đã được tạo từ đầu vào nào.
+For critical builds, record output hashes, compiler versions, target profiles, dependencies, and DSL sources. Metadata aids auditing and pinpoints which inputs produced an artifact.
 
-## 12. Kiểm tra source map và khả năng debug
+## 12. Validating Source Maps and Debuggability
 
-Mã target thường có cấu trúc khác DSL. Source map giúp liên kết vị trí trong output với vị trí nguồn.
+Target code usually differs structurally from the DSL. Source maps link output positions back to source positions.
 
-Ví dụ:
+Example:
 
 ```text
 DSL: rules/shipping.dsl:12
@@ -434,76 +434,76 @@ Generated: ShippingRules.java:48
     context.shipping().setFee(Money.zero());
 ```
 
-### 12.1. Kiểm tra mapping tồn tại
+### 12.1. Checking That Mappings Exist
 
-Có thể xác nhận mỗi đoạn target quan trọng có mapping hoặc được đánh dấu synthetic. Các lỗi runtime ở đoạn target được sinh cần có cách truy về node AST/IR nguồn.
+Confirm every significant target snippet has a mapping or is marked synthetic. Runtime errors in generated target code must trace back to source AST/IR nodes.
 
-### 12.2. Mapping chính xác
+### 12.2. Mapping Accuracy
 
-Kiểm tra không chỉ sự tồn tại mà cả vị trí mapping: source span phải trỏ đến node tương ứng, không lệch sang khai báo hoặc biểu thức bên cạnh.
+Check not only existence but also mapping precision: source spans must point to the exact corresponding node rather than drifting to adjacent declarations or expressions.
 
-### 12.3. Generated code không có source tương ứng
+### 12.3. Generated Code Without Direct Source
 
-Compiler có thể sinh helper, temporary variable hoặc wrapper không xuất hiện trực tiếp trong DSL. Những đoạn này cần được đánh dấu compiler-generated và có liên kết origin nếu hữu ích.
+Compilers can generate helpers, temporary variables, or wrappers not appearing directly in the DSL. Mark these as compiler-generated and attach origin links when helpful.
 
-### 12.4. Unicode và vị trí
+### 12.4. Unicode and Positions
 
-Source map cần thống nhất cách tính offset, dòng và cột giữa DSL và target. UTF-8 byte, UTF-16 code unit và cột hiển thị có thể khác nhau; chuyển đổi sai sẽ làm debugger đánh dấu sai vị trí.
+Source maps must agree on offsets, lines, and columns between DSL and target. UTF-8 bytes, UTF-16 code units, and display columns can differ; faulty conversions skew debugger highlighting.
 
-## 13. Tính xác định và tái lập của output
+## 13. Output Determinism and Reproducibility
 
-Cùng một đầu vào DSL, cùng dependency và cùng cấu hình nên tạo output ổn định. Tính xác định giúp review diff, cache, reproducible builds và điều tra sự cố.
+Identical DSL inputs, dependencies, and configuration should produce stable outputs. Determinism aids diff reviews, caching, reproducible builds, and incident investigation.
 
-Các nguồn gây output không ổn định:
+Sources of non-deterministic output:
 
-- Thứ tự duyệt map hoặc symbol table không xác định.
-- Timestamp hoặc đường dẫn tuyệt đối của máy build.
-- Tên biến tạm sinh ngẫu nhiên.
-- Locale ảnh hưởng số, ngày và định dạng chuỗi.
-- Phiên bản dependency không được khóa.
-- Thứ tự module phụ thuộc cách liệt kê file.
+- Unstable traversal of maps or symbol tables.
+- Timestamps or absolute build machine paths.
+- Randomly generated temporary variable names.
+- Locales affecting numbers, dates, and string formatting.
+- Unpinned dependency versions.
+- Module ordering depending on filesystem listing order.
 
-### 13.1. Kiểm tra determinism
+### 13.1. Determinism Checks
 
-Có thể sinh output nhiều lần từ cùng input trong môi trường cố định rồi so sánh hash hoặc nội dung. Nếu khác nhau, cần xác định phần khác biệt có được phép hay không.
+Generate output multiple times from identical inputs in a fixed environment and compare hashes or contents. When differences appear, determine whether they are permitted or bugs.
 
-### 13.2. Kiểm tra reproducible build
+### 13.2. Reproducible Build Checks
 
-Reproducible build yêu cầu đầu vào, compiler, runtime, dependency và cấu hình được kiểm soát. Output phải có thể tái tạo trên môi trường build khác trong phạm vi cam kết.
+Reproducible builds require controlling inputs, compiler, runtime, dependencies, and configurations. Outputs must be reproducible across build environments within promised boundaries.
 
-### 13.3. Cache và invalidation
+### 13.3. Caching and Invalidation
 
-Cache output cần gắn với hash của DSL source, dependency, compiler version, target profile và runtime contract. Khi một thành phần ảnh hưởng đến output thay đổi, cache phải được invalidated.
+Output caches must key on hashes of DSL sources, dependencies, compiler version, target profile, and runtime contract. Whenever an output-affecting input changes, the cache must invalidate.
 
-## 14. Kiểm tra output nhiều file
+## 14. Validating Multi-File Outputs
 
-Một backend có thể sinh nhiều file source, metadata, resource và manifest. Khi đó, validation cần xét artifact như một tập hợp.
+A backend may emit many source files, metadata, resources, and manifests. Validation must treat the artifact as a cohesive whole.
 
-Các kiểm tra có thể gồm:
+Checks can include:
 
-- Mọi file được tham chiếu trong manifest đều tồn tại.
-- Không có tên file hoặc package trùng ngoài ý muốn.
-- Mọi class/module được import đều có trong output hoặc dependency.
-- Source map trỏ đến file target có thật.
-- Metadata version tương thích với runtime.
-- Không còn file cũ không thuộc build hiện tại nếu build yêu cầu output sạch.
-- Không có đường dẫn vượt ra ngoài thư mục output được phép.
+- Every file referenced in the manifest exists.
+- No unintended duplicate filenames or packages exist.
+- Every imported class/module exists in output or dependencies.
+- Source maps point to real target files.
+- Metadata versions match the runtime.
+- No stale files outside the current build linger if clean output is required.
+- No path escapes permitted output directories.
 
-### 14.1. Manifest output
+### 14.1. Output Manifests
 
-Generator có thể tạo manifest liệt kê file, loại artifact, hash và module liên quan. Validator so sánh manifest với filesystem để phát hiện thiếu hoặc thừa file.
+Generators can emit manifests listing files, artifact kinds, hashes, and associated modules. Validators compare manifests against the filesystem to spot missing or leftover files.
 
-### 14.2. Atomic generation
+### 14.2. Atomic Generation
 
-Nên tránh để lần sinh mã thất bại tạo một output nửa cũ nửa mới. Một chiến lược là sinh vào thư mục tạm, xác thực toàn bộ, rồi thay thế output hiện hành khi mọi bước cần thiết thành công.
+Avoid letting failed runs leave half-old, half-new output. Generate into a temporary directory, validate everything, and replace live output once all required checks pass.
 
-### 14.3. Output stale
+### 14.3. Stale Outputs
 
-Khi một khai báo bị xóa khỏi DSL, file generated cũ tương ứng có thể còn sót lại. Build system cần biết tập file thuộc generator để xóa hoặc đánh dấu file stale một cách an toàn.
+When a declaration is removed from the DSL, its old generated file may linger. Build systems must track generator-owned files to delete or flag stale outputs safely.
 
-## 15. Kiểm tra nhiều backend
+## 15. Validating Multiple Backends
 
-Một DSL có thể sinh Java, SQL và bytecode từ cùng IR. Các backend cần đáp ứng cùng bộ semantics trong phần tính năng chung.
+One DSL can emit Java, SQL, and bytecode from the same IR. Backends must satisfy identical semantics across shared features.
 
 ```text
                  Typed IR
@@ -519,82 +519,82 @@ Một DSL có thể sinh Java, SQL và bytecode từ cùng IR. Các backend cầ
           +---- semantic comparison ----+
 ```
 
-### 15.1. Conformance suite
+### 15.1. Conformance Suites
 
-Có thể xây dựng một bộ test chung gồm chương trình DSL và kết quả mong đợi. Mỗi backend chạy bộ test trên target tương ứng. Những tính năng không được backend hỗ trợ cần được khai báo rõ, không nên bị bỏ qua âm thầm.
+Build a shared test suite of DSL programs and expected outcomes. Each backend executes the suite on its target. Unsupported features per backend must be declared explicitly rather than silently skipped.
 
-### 15.2. So sánh hành vi quan sát được
+### 15.2. Comparing Observable Behavior
 
-Các backend không nhất thiết tạo output giống nhau, nhưng cần có hành vi tương đương: giá trị trả về, trạng thái, lỗi và tác dụng phụ theo semantics DSL.
+Backends do not have to produce identical code, yet must exhibit equivalent observable behavior: return values, state, errors, and side effects per DSL semantics.
 
-### 15.3. Capability matrix
+### 15.3. Capability Matrices
 
-Một bảng capability giúp xác định target nào hỗ trợ tính năng nào:
+A capability matrix tracks which targets support which features:
 
-| Tính năng DSL | Java backend | SQL backend | Bytecode backend |
+| DSL Feature | Java Backend | SQL Backend | Bytecode Backend |
 |---|---|---|---|
-| Boolean expressions | Có | Có, cần mapping null | Có |
-| Custom domain functions | Runtime API | Chỉ nếu có UDF/mapping | Runtime call |
-| Side-effect actions | Có | Thường giới hạn | Có |
-| Workflow retry | Runtime support | Không trực tiếp | Runtime support |
+| Boolean expressions | Yes | Yes, requires null mapping | Yes |
+| Custom domain functions | Runtime API | Only with UDF/mapping | Runtime call |
+| Side-effect actions | Yes | Usually restricted | Yes |
+| Workflow retry | Runtime support | Not direct | Runtime support |
 
-Bảng thực tế phải được duy trì theo phiên bản backend và target profile.
+Actual matrices must be maintained per backend version and target profile.
 
-## 16. Phân loại lỗi khi kiểm tra mã đầu ra
+## 16. Classifying Errors During Output Validation
 
-Khi validation thất bại, cần phân biệt nguyên nhân để người dùng hoặc nhóm phát triển biết bước xử lý.
+When validation fails, distinguish root causes so users or maintainers know who acts next.
 
-| Nhóm lỗi | Ví dụ | Chủ thể có thể cần xử lý |
+| Error Category | Example | Likely Responsible Party |
 |---|---|---|
-| Lỗi DSL nguồn | Biểu thức không hợp lệ hoặc sai kiểu | Người viết DSL hoặc frontend |
-| Lỗi lowering | Node không được chuyển đúng sang IR | Nhóm compiler |
-| Lỗi code generator | Thiếu dấu ngoặc, sai mapping hoặc import | Nhóm backend |
-| Lỗi target compatibility | Dùng API không có ở target version | Cấu hình target hoặc backend |
-| Lỗi dependency | Thiếu runtime library hoặc version conflict | Build/dependency setup |
-| Lỗi semantics | Output chạy nhưng khác hành vi DSL | Compiler/runtime implementation |
-| Lỗi môi trường | Database, filesystem hoặc runtime không sẵn sàng | Môi trường kiểm tra |
-| Lỗi security policy | Output dùng API hoặc dependency bị cấm | Backend/policy configuration |
+| Source DSL error | Invalid expression or type mismatch | DSL author or frontend |
+| Lowering error | Node improperly lowered to IR | Compiler team |
+| Code generator error | Missing brace, wrong mapping, or missing import | Backend team |
+| Target compatibility error | Using API unavailable in target version | Target config or backend |
+| Dependency error | Missing runtime library or version conflict | Build/dependency setup |
+| Semantic error | Output runs yet diverges from DSL behavior | Compiler/runtime implementation |
+| Environment error | Database, filesystem, or runtime unavailable | Test environment |
+| Security policy error | Output uses forbidden API or dependency | Backend/policy configuration |
 
-### 16.1. Diagnostic nên truy về nguồn DSL
+### 16.1. Diagnostics Should Trace Back to DSL Sources
 
-Nếu compiler target báo lỗi ở dòng generated code, source map nên giúp tìm node DSL tương ứng. Diagnostic có thể bao gồm cả vị trí target và vị trí DSL.
+If the target compiler flags an error on a generated line, source maps should locate the matching DSL node. Diagnostics can present both target location and DSL location.
 
-### 16.2. Lỗi nội bộ của generator
+### 16.2. Internal Generator Bugs
 
-Nếu một IR node đã được xác thực nhưng backend không biết sinh nó, đó thường là lỗi thiếu hỗ trợ hoặc lỗi nội bộ backend. Không nên báo người dùng rằng cú pháp DSL sai nếu lỗi xảy ra sau semantic analysis.
+If a validated IR node cannot be emitted by the backend, that is usually missing support or an internal backend bug. Do not tell users DSL syntax is invalid when failures happen after semantic analysis.
 
-### 16.3. Không che lỗi bằng output thay thế
+### 16.3. Do Not Mask Failures with Fallback Output
 
-Khi validation thất bại, không nên tự động dùng một đoạn mã mặc định hoặc output cũ mà không báo. Artifact không hợp lệ cần được đánh dấu thất bại để tránh triển khai nhầm.
+When validation fails, do not silently substitute default snippets or stale outputs. Invalid artifacts must be marked failed to prevent accidental deployment.
 
-## 17. Tổ chức validation pipeline
+## 17. Organizing the Validation Pipeline
 
-Một pipeline có thể chia thành các tầng với chi phí và mục tiêu khác nhau:
+A pipeline can be tiered by cost and purpose:
 
-| Tầng | Nội dung | Thời điểm phù hợp |
+| Tier | Contents | Appropriate Timing |
 |---|---|---|
-| Fast structural checks | File, encoding, syntax, schema và manifest | Mỗi lần sinh |
-| Target compile checks | Compile/link/load với toolchain target | CI hoặc build validation |
-| Semantic tests | So sánh interpreter và generated output | Test suite của backend |
-| Security checks | Injection, dependency, API policy, sandbox | CI và trước release |
-| Reproducibility checks | Sinh lặp và so sánh output/hash | CI hoặc release pipeline |
-| Deployment validation | Nạp thử vào hệ thống đích trong môi trường staging | Trước triển khai |
+| Fast structural checks | Files, encoding, syntax, schemas, and manifests | Every generation pass |
+| Target compile checks | Compile/link/load with target toolchain | CI or build validation |
+| Semantic tests | Comparing interpreter and generated outputs | Backend test suites |
+| Security checks | Injection, dependencies, API policies, sandboxing | CI and pre-release |
+| Reproducibility checks | Repeated generation and output/hash comparisons | CI or release pipelines |
+| Deployment validation | Trial loading in staging target systems | Pre-deployment |
 
-### 17.1. Fail fast
+### 17.1. Fail Fast
 
-Các lỗi cấu trúc và cú pháp nên được phát hiện sớm vì chúng rẻ và có thể chặn các bước tốn kém hơn. Nếu output không parse được, không cần chạy execution tests trên output đó.
+Structural and syntax errors should be caught early because they are cheap and block costlier stages. If output fails parsing, skip running execution tests on it.
 
-### 17.2. Chạy kiểm tra độc lập song song
+### 17.2. Parallelizing Independent Checks
 
-Khi các kiểm tra không phụ thuộc nhau, có thể chạy song song: source map validation, static security scan và determinism checks. Nhưng compile cần output đã ghi xong; runtime test cần artifact compile thành công. Cần tổ chức dependency rõ ràng.
+Independent checks can run concurrently: source map validation, static security scans, and determinism checks. However, compilation requires written outputs, and runtime tests require compiled artifacts. Model dependencies cleanly.
 
-### 17.3. Lưu kết quả có thể truy vết
+### 17.3. Recording Traceable Results
 
-Mỗi lần validation nên ghi nhận compiler version, target profile, input hash, output hash, toolchain version và kết quả từng tầng. Điều này giúp xác định chính xác artifact nào đã được kiểm tra.
+Every validation run should record compiler version, target profile, input hash, output hash, toolchain version, and per-tier outcomes. This identifies precisely which artifact passed verification.
 
-## 18. Ví dụ tổng hợp: xác thực Java output từ DSL
+## 18. Comprehensive Example: Validating Java Output from a DSL
 
-DSL nguồn:
+Source DSL:
 
 ```text
 rule freeShipping {
@@ -604,7 +604,7 @@ rule freeShipping {
 }
 ```
 
-Backend sinh Java:
+Backend generates Java:
 
 ```java
 public final class ShippingRules {
@@ -620,20 +620,20 @@ public final class ShippingRules {
 }
 ```
 
-Một quy trình validation có thể gồm:
+A validation workflow might include:
 
-1. **Structural check:** xác nhận file Java được tạo, encoding UTF-8 và package path đúng.
-2. **Parse/compile:** biên dịch bằng đúng Java version và runtime library.
-3. **Type/API check:** xác nhận `Money`, `Order`, `OrderStatus` và các method được tham chiếu tồn tại với chữ ký phù hợp.
-4. **Semantic test:** tạo đơn hàng dưới ngưỡng, bằng ngưỡng và trên ngưỡng; kiểm tra phí vận chuyển sau khi chạy.
-5. **Boundary test:** kiểm tra currency khác, giá trị null nếu được phép và lỗi khi dữ liệu không hợp lệ.
-6. **Source-map check:** lỗi trong method được sinh có thể truy về dòng rule DSL.
-7. **Determinism check:** sinh lại với cùng input và profile để xác nhận output ổn định.
-8. **Artifact check:** xác nhận mọi class và metadata cần thiết có trong gói output.
+1. **Structural check:** confirm Java file creation, UTF-8 encoding, and package path.
+2. **Parse/compile:** compile using exact Java version and runtime libraries.
+3. **Type/API check:** confirm `Money`, `Order`, `OrderStatus`, and referenced methods exist with matching signatures.
+4. **Semantic test:** construct orders below, at, and above threshold; check shipping fees after execution.
+5. **Boundary test:** test mismatched currencies, null values if allowed, and errors on invalid data.
+6. **Source-map check:** errors inside the generated method trace back to the DSL rule line.
+7. **Determinism check:** regenerate with identical input and profile to confirm output stability.
+8. **Artifact check:** confirm all required classes and metadata exist in the output bundle.
 
-Nếu compile thất bại vì `Money.zero` không tồn tại, đó có thể là lỗi mapping runtime API. Nếu compile thành công nhưng kết quả sai ở ngưỡng, cần xem lại semantics của phép so sánh hoặc cách biểu diễn tiền. Nếu chỉ sai source location, cần xem source-map builder.
+If compilation fails because `Money.zero` does not exist, that is likely a runtime API mapping bug. If compilation succeeds yet threshold checks fail, review comparison semantics or currency representation. If only source locations drift, inspect the source-map builder.
 
-## 19. Ví dụ tổng hợp: xác thực SQL output
+## 19. Comprehensive Example: Validating SQL Output
 
 DSL:
 
@@ -645,7 +645,7 @@ query adultCustomers {
 }
 ```
 
-SQL được sinh:
+Generated SQL:
 
 ```sql
 SELECT id, name
@@ -653,24 +653,24 @@ FROM Customer
 WHERE age >= ? AND status = ?
 ```
 
-Các bước kiểm tra:
+Validation steps:
 
-1. Parse theo SQL dialect được chọn.
-2. Kiểm tra `Customer`, `age`, `status`, `id` và `name` tồn tại trong schema.
-3. Xác nhận bind parameters có kiểu phù hợp.
-4. Prepare statement trong database test.
-5. Chạy trên fixture dữ liệu và so sánh kết quả với interpreter DSL.
-6. Kiểm tra null semantics và collation nếu chúng ảnh hưởng kết quả.
-7. Kiểm tra query plan nếu có yêu cầu hiệu năng.
-8. Xác nhận input dữ liệu không được nối vào SQL text.
+1. Parse against the selected SQL dialect.
+2. Verify `Customer`, `age`, `status`, `id`, and `name` exist in the schema.
+3. Confirm bind parameters have compatible types.
+4. Prepare the statement in a test database.
+5. Execute on data fixtures and compare results against the DSL interpreter.
+6. Verify null semantics and collation when they affect results.
+7. Inspect query plans if performance requirements apply.
+8. Confirm input data is never concatenated into SQL text.
 
-SQL parse được chưa chứng minh query đúng schema hoặc an toàn. Vì vậy cần nhiều tầng kiểm tra.
+Successfully parsing SQL does not prove schema alignment or security. Multiple validation layers are therefore necessary.
 
-## 20. Kiểm thử mã đầu ra trong CI
+## 20. Validating Generated Code in CI
 
-CI có thể tự động hóa validation để mỗi thay đổi compiler hoặc DSL được kiểm tra nhất quán.
+CI can automate validation so every compiler or DSL change is checked consistently.
 
-Một pipeline mẫu:
+Sample pipeline:
 
 ```text
 Checkout source + dependencies
@@ -697,101 +697,101 @@ Run security and reproducibility checks
 Package validated artifact + metadata
 ```
 
-### 20.1. Không bỏ qua lỗi kiểm tra
+### 20.1. Do Not Ignore Validation Failures
 
-Nếu validation là điều kiện bắt buộc, CI phải trả trạng thái thất bại khi một bước quan trọng không đạt. Không nên ghi warning rồi tiếp tục đóng gói artifact không hợp lệ.
+If validation is mandatory, CI must fail whenever an essential step fails. Do not log warnings and proceed to package invalid artifacts.
 
-### 20.2. Phân biệt test bắt buộc và test bổ sung
+### 20.2. Separating Required and Extended Tests
 
-Có thể phân loại kiểm tra theo mức độ:
+Checks can be tiered by criticality:
 
-- Required: parse, schema, compile và các test semantics cốt lõi.
-- Extended: property-based, fuzzing, performance và security scans chuyên sâu.
-- Environment-specific: database hoặc workflow engine trong staging.
+- Required: parsing, schemas, compilation, and core semantic tests.
+- Extended: property-based, fuzzing, performance, and deep security scans.
+- Environment-specific: databases or workflow engines in staging.
 
-Phân loại giúp thời gian CI hợp lý nhưng không được biến một kiểm tra correctness bắt buộc thành tùy chọn mà không có quyết định rõ.
+Tiering keeps CI runtimes reasonable without turning mandatory correctness checks into optional ones unintentionally.
 
-### 20.3. Giữ artifact đã kiểm tra
+### 20.3. Preserving Validated Artifacts
 
-Artifact nên được hash và lưu cùng metadata validation. Khi triển khai, dùng đúng artifact đó thay vì sinh lại ở bước sau với cấu hình có thể khác.
+Artifacts should be hashed and stored with validation metadata. At deployment, use that exact artifact instead of regenerating downstream with potentially differing settings.
 
-## 21. Fuzzing và kiểm tra độ bền của code generator
+## 21. Fuzzing and Resilience Testing of Code Generators
 
-Fuzzing có thể tạo nhiều chương trình DSL hoặc AST đầu vào để tìm trường hợp khiến generator crash, treo, sinh output không parse được hoặc tạo hành vi bất thường.
+Fuzzing generates diverse DSL programs or input ASTs to uncover cases causing generators to crash, hang, emit unparseable output, or behave anomalously.
 
-### 21.1. Grammar-based fuzzing
+### 21.1. Grammar-Based Fuzzing
 
-Sinh input theo grammar giúp tạo nhiều chương trình gần với DSL hợp lệ. Có thể tập trung vào biểu thức lồng sâu, collection lớn, tên Unicode, literal biên và tổ hợp toán tử.
+Generating inputs from grammar yields numerous nearly-valid DSL programs. Focus on deeply nested expressions, large collections, Unicode names, boundary literals, and operator combinations.
 
-### 21.2. Mutation-based fuzzing
+### 21.2. Mutation-Based Fuzzing
 
-Bắt đầu từ chương trình hợp lệ rồi thay đổi token, kiểu, literal hoặc cấu trúc để kiểm tra compiler xử lý đầu vào gần sai như thế nào.
+Start from valid programs and mutate tokens, types, literals, or structures to check how the compiler handles near-invalid inputs.
 
-### 21.3. Kiểm tra invariant
+### 21.3. Checking Invariants
 
-Các invariant hữu ích:
+Useful invariants:
 
-- Generator không crash với AST hợp lệ.
-- Output hợp lệ theo parser target.
-- Mọi symbol được tham chiếu đều có mapping hoặc dependency.
-- Output không vượt giới hạn tài nguyên đã quy định.
-- Cùng input và cấu hình tạo output xác định.
-- Runtime behavior giữ các tính chất semantics đã đặc tả.
+- Generator never crashes on valid ASTs.
+- Output is valid per target parser.
+- Every referenced symbol has a mapping or dependency.
+- Output does not exceed defined resource bounds.
+- Identical inputs and configs produce deterministic outputs.
+- Runtime behavior preserves specified semantic invariants.
 
-Fuzzing bổ sung cho test có ví dụ; nó không thay thế bộ test nghiệp vụ và test conformance.
+Fuzzing complements example-based testing; it does not replace domain tests or conformance suites.
 
-## 22. Hiệu năng của quá trình validation
+## 22. Validation Performance
 
-Kiểm tra output có thể tốn thời gian, đặc biệt khi compile target, chạy database hoặc thực thi nhiều test.
+Output validation can be time-consuming, especially when invoking target compilers, databases, or large test suites.
 
-Có thể quản lý chi phí bằng cách:
+Manage costs by:
 
-- Chạy kiểm tra rẻ trước kiểm tra đắt.
-- Chỉ kiểm tra lại phần output bị ảnh hưởng nếu dependency graph cho phép.
-- Cache kết quả theo hash input, compiler, target profile và toolchain.
-- Chia test thành smoke, conformance và stress suites.
-- Chạy độc lập các bước không phụ thuộc nhau song song.
-- Dùng môi trường test tối giản nhưng tương thích với runtime thật.
+- Running cheap checks before expensive checks.
+- Re-validating only affected outputs when dependency graphs allow.
+- Caching results keyed on input, compiler, target profile, and toolchain hashes.
+- Splitting suites into smoke, conformance, and stress tests.
+- Running independent checks in parallel.
+- Using minimal test environments compatible with real runtimes.
 
-Không nên bỏ qua kiểm tra semantics hoặc security chỉ vì chúng tốn thời gian. Có thể phân tầng thời điểm chạy, nhưng cần bảo đảm các bước bắt buộc vẫn xảy ra trước khi phát hành hoặc triển khai.
+Never skip semantic or security checks merely because they are slow. Schedule when they run, yet ensure mandatory checks execute prior to release or deployment.
 
-## 23. Những lỗi thường gặp khi kiểm tra mã đầu ra
+## 23. Common Pitfalls in Generated Output Validation
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Remedy |
 |---|---|---|
-| Chỉ kiểm tra file tồn tại | Output có thể sai cú pháp hoặc semantics | Parse và compile bằng toolchain target |
-| Chỉ compile mà không chạy test | Mã hợp cú pháp nhưng hành vi sai vẫn lọt | Dùng conformance và differential tests |
-| Kiểm tra bằng sai target version | Kết quả không phản ánh môi trường triển khai | Khóa target profile và toolchain |
-| So sánh text mà không xét semantics | Whitespace khác bị coi là lỗi hoặc lỗi hành vi bị bỏ qua | Kết hợp golden, compile và execution tests |
-| Bỏ qua null và precision | Kết quả nghiệp vụ sai ở trường hợp biên | Kiểm thử kiểu, số học và giá trị thiếu |
-| Dùng raw string cho SQL hoặc code | Injection và hỏng cấu trúc output | Parameterize và encode theo target |
-| Không kiểm tra runtime dependency | Output compile được nhưng không load/run được | Kiểm tra link, load và runtime contract |
-| Không kiểm tra source map | Lỗi target khó truy về DSL | Validate mapping và related spans |
-| Không kiểm tra determinism | Diff và cache không ổn định | Sinh lặp và so sánh output/hash |
-| Dùng output mới sinh thay cho artifact đã kiểm tra | Artifact triển khai có thể khác artifact validation | Hash và phát hành đúng artifact đã xác thực |
-| Không phân loại lỗi | Người dùng không biết lỗi thuộc DSL hay backend | Diagnostic theo tầng và source mapping |
+| Checking only file existence | Output may have broken syntax or semantics | Parse and compile with target toolchain |
+| Compiling without running tests | Syntactically valid code with wrong behavior slips through | Use conformance and differential tests |
+| Validating with wrong target version | Results fail to reflect deployment environments | Pin target profile and toolchain |
+| Comparing text without semantics | Whitespace changes fail builds or behavioral bugs pass | Combine golden, compile, and execution tests |
+| Ignoring null and precision | Business calculations fail at boundaries | Test types, arithmetic, and missing values |
+| Using raw strings for SQL or code | Injections and broken output syntax | Parameterize and encode per target |
+| Not checking runtime dependencies | Output compiles yet fails to load or run | Verify linking, loading, and runtime contracts |
+| Not checking source maps | Target errors are hard to trace back to DSL | Validate mappings and related spans |
+| Not checking determinism | Unstable diffs and caching | Re-generate and compare outputs/hashes |
+| Substituting fresh output for validated artifacts | Deployed artifact may differ from validated one | Hash and ship exact verified artifacts |
+| Not classifying errors | Users cannot tell DSL errors from backend bugs | Tiered diagnostics and source mappings |
 
-## 24. Nguyên tắc thiết kế kiểm tra mã đầu ra
+## 24. Design Principles for Generated Output Validation
 
-Khi xây dựng compiler DSL, có thể áp dụng các nguyên tắc sau:
+When building a DSL compiler, apply these principles:
 
-1. **Xác định output contract trước.** Nêu rõ target version, runtime, schema và giới hạn được hỗ trợ.
-2. **Kiểm tra từ rẻ đến đắt.** Bắt đầu với file, syntax và schema trước compile và execution.
-3. **Dùng công cụ thật của target.** Parse, compile, link hoặc load với đúng phiên bản và cấu hình triển khai.
-4. **Kiểm tra semantics.** So sánh interpreter và generated output trên bộ test đại diện.
-5. **Kiểm tra kiểu và trường hợp biên.** Bao gồm null, precision, overflow, đơn vị và thứ tự đánh giá.
-6. **Kiểm tra an toàn.** Parameterize dữ liệu, encode theo context và giới hạn quyền khi chạy thử.
-7. **Xác thực source map.** Bảo đảm lỗi trong output có thể truy về DSL.
-8. **Kiểm tra nhiều file như một artifact.** Xác nhận manifest, dependency và metadata nhất quán.
-9. **Bảo đảm tính xác định.** Kiểm tra output lặp lại và quản lý cache theo đầy đủ dependency.
-10. **Phân loại diagnostic.** Phân biệt lỗi nguồn, lỗi lowering, lỗi backend, lỗi target và lỗi môi trường.
-11. **Giữ artifact đã xác thực.** Dùng đúng output có hash và kết quả validation khi đóng gói hoặc triển khai.
-12. **Tự động hóa trong CI.** Đặt các kiểm tra bắt buộc thành điều kiện để chấp nhận thay đổi hoặc phát hành.
+1. **Define the output contract first.** Specify target version, runtime, schema, and supported limits.
+2. **Validate from cheap to expensive.** Start with files, syntax, and schemas before compilation and execution.
+3. **Use real target tooling.** Parse, compile, link, or load with exact deployment versions and settings.
+4. **Verify semantics.** Compare interpreter and generated outputs on representative test suites.
+5. **Test types and edge cases.** Cover nulls, precision, overflow, units, and evaluation order.
+6. **Verify security.** Parameterize data, encode by context, and restrict trial execution privileges.
+7. **Validate source maps.** Ensure output errors trace back to the DSL.
+8. **Validate multi-file outputs as one artifact.** Check manifests, dependencies, and metadata consistency.
+9. **Ensure determinism.** Test repeated generation and key caches on all dependencies.
+10. **Classify diagnostics.** Distinguish source, lowering, backend, target, and environment errors.
+11. **Preserve validated artifacts.** Package or deploy exact verified outputs with hashes and validation records.
+12. **Automate in CI.** Make mandatory checks gating conditions for merges or releases.
 
-## 25. Kết luận
+## 25. Conclusion
 
-Kiểm tra mã đầu ra xác nhận rằng sản phẩm của code generator đáp ứng hợp đồng target và giữ đúng ý nghĩa của DSL. Nó bao gồm kiểm tra cấu trúc, parse, schema, compile, link, runtime, semantics, bảo mật, source map, tính xác định và tính toàn vẹn của artifact.
+Generated output validation confirms that a code generator's product satisfies the target contract and preserves DSL meaning. It encompasses structural checks, parsing, schemas, compilation, linking, runtime checks, semantics, security, source maps, determinism, and artifact integrity.
 
-Không có một bước kiểm tra đơn lẻ nào đủ để chứng minh mọi khía cạnh. Parse thành công chỉ nói đầu ra có cấu trúc cú pháp hợp lệ; compile thành công chỉ nói target compiler chấp nhận mã; chỉ các kiểm tra hành vi mới cung cấp bằng chứng rằng output thực hiện đúng semantics DSL trong những trường hợp đã kiểm tra.
+No single check suffices to verify every dimension. Successful parsing shows only valid syntax; successful compilation shows only target compiler acceptance; behavioral tests alone provide evidence that output implements DSL semantics across tested cases.
 
-Một pipeline validation hiệu quả cần bắt đầu từ output contract, dùng đúng toolchain target, kết hợp test cấu trúc với test ngữ nghĩa, bảo vệ ranh giới bảo mật và giữ source mapping để truy vết lỗi. Khi các bước này được tự động hóa và gắn với artifact cụ thể, code generation trở nên đáng tin cậy hơn và dễ bảo trì khi DSL hoặc target phát triển.
+An effective validation pipeline starts with an output contract, uses exact target toolchains, combines structural and semantic tests, enforces security boundaries, and preserves source mappings for error traceability. When automated and bound to concrete artifacts, code generation becomes far more trustworthy and maintainable as the DSL or targets evolve.

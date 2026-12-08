@@ -1,111 +1,111 @@
-# Giới hạn cam kết nhất quán và tránh giả định giao dịch phân tán miễn phí
+# Bounding Consistency Commitments and Avoiding the Free Distributed Transaction Assumption
 
-Trong Domain-Driven Design (DDD), mỗi Bounded Context sở hữu mô hình, dữ liệu và quy tắc nghiệp vụ của mình. Khi một quy trình đi qua nhiều context, chẳng hạn Ordering, Inventory và Payment, hệ thống phải phối hợp nhiều quyết định được lưu ở những nơi khác nhau. Một giao dịch database cục bộ có thể bảo vệ thay đổi trong một consistency boundary, nhưng nó không tự động biến nhiều context thành một đơn vị commit nguyên tử.
+In Domain-Driven Design (DDD), each Bounded Context owns its own model, data, and business rules. When a workflow spans multiple contexts—such as Ordering, Inventory, and Payment—the system must coordinate multiple decisions persisted in different places. A local database transaction can protect changes within one consistency boundary, but it does not automatically turn multiple contexts into a single atomic commit unit.
 
-Nếu thiết kế giả định rằng mọi thay đổi xuyên context đều có thể commit hoặc rollback cùng lúc mà không có chi phí, hệ thống sẽ dễ gặp lỗi khi mạng chậm, dịch vụ ngừng hoạt động, message bị lặp hoặc một bước đã thành công trong khi bước khác thất bại. Distributed transaction có thể cung cấp một số bảo đảm trong những môi trường phù hợp, nhưng thường đòi hỏi phối hợp, khóa, timeout và phụ thuộc vận hành. Trong nhiều hệ thống DDD, một quy trình nhiều bước với eventual consistency, trạng thái trung gian và hành động bù trừ là lựa chọn thực tế hơn.
+If a design assumes every cross-context change can commit or roll back simultaneously at zero cost, the system will easily break when networks slow down, services go offline, messages duplicate, or one step succeeds while another fails. Distributed transactions can provide certain guarantees in suitable environments, yet usually entail coordination, locks, timeouts, and operational dependencies. In many DDD systems, a multi-step workflow with eventual consistency, intermediate states, and compensating actions is a more practical choice.
 
-Bài học này giúp xác định consistency boundary, phân biệt local transaction với distributed transaction, chọn mức cam kết phù hợp cho từng quy tắc nghiệp vụ, và thiết kế quy trình liên context có thể phục hồi khi xảy ra lỗi.
+This lesson helps identify consistency boundaries, distinguish local transactions from distributed transactions, choose the appropriate commitment level for each business rule, and design cross-context workflows capable of recovering from failures.
 
-## 1. Vì sao nhất quán liên context cần được thiết kế?
+## 1. Why Must Cross-Context Consistency Be Designed?
 
-Giả sử khách đặt một đơn hàng. Quy trình cần:
+Suppose a customer places an order. The workflow needs to:
 
-1. Ordering ghi nhận đơn hàng.
-2. Inventory giữ số lượng sản phẩm.
-3. Payment ủy quyền thanh toán.
-4. Ordering xác nhận đơn khi các điều kiện cần thiết đã thỏa mãn.
+1. Ordering records the order.
+2. Inventory reserves product quantities.
+3. Payment authorizes payment.
+4. Ordering confirms the order once necessary conditions are met.
 
-Mỗi context có thể sở hữu một Aggregate và một database transaction riêng. Khi Inventory giữ hàng thành công nhưng Payment từ chối, hệ thống đã có một thay đổi hợp lệ trong Inventory và một thất bại trong Payment. Không thể giả định một lệnh `rollback()` ở Ordering sẽ tự động xóa thay đổi đã commit ở Inventory.
+Each context may own a separate Aggregate and database transaction. When Inventory successfully reserves stock but Payment declines, the system has a valid committed change in Inventory and a failure in Payment. You cannot assume a `rollback()` in Ordering will automatically erase changes already committed in Inventory.
 
 ```mermaid
 sequenceDiagram
     participant O as Ordering
     participant I as Inventory
     participant P as Payment
-    O->>O: Lưu đơn PENDING
+    O->>O: Save order PENDING
     O->>I: ReserveInventory
-    I->>I: Commit giữ hàng
+    I->>I: Commit stock reservation
     I-->>O: InventoryReserved
     O->>P: AuthorizePayment
-    P->>P: Từ chối ủy quyền
+    P->>P: Decline authorization
     P-->>O: PaymentDeclined
-    Note over O,I: Hàng đã được giữ; cần bước bù trừ
+    Note over O,I: Stock is reserved; compensating step needed
     O->>I: ReleaseInventory
-    I->>I: Commit giải phóng hàng
+    I->>I: Commit stock release
     I-->>O: InventoryReleased
 ```
 
-Đây không nhất thiết là một lỗi thiết kế. Nó là đặc tính của một quy trình phân tán nhiều bước. Thiết kế tốt cần mô hình hóa trạng thái trung gian, kết quả thất bại và cách phục hồi thay vì che giấu chúng bằng giả định nguyên tử.
+This is not necessarily a design flaw. It is an inherent characteristic of a multi-step distributed workflow. Good design models intermediate states, failure outcomes, and recovery paths instead of hiding them behind false assumptions of atomicity.
 
-## 2. Consistency Boundary và quyền sở hữu dữ liệu
+## 2. Consistency Boundaries and Data Ownership
 
-Consistency boundary là phạm vi mà trong đó hệ thống có thể bảo vệ một nhóm invariant bằng một cơ chế nhất quán cụ thể. Trong DDD, Aggregate thường là consistency boundary ở cấp domain model: Aggregate Root kiểm tra các invariant của Aggregate trước khi thay đổi được lưu.
+A consistency boundary is the scope within which the system can enforce a set of invariants using a specific consistency mechanism. In DDD, an Aggregate is usually the consistency boundary at the domain model level: the Aggregate Root checks Aggregate invariants before changes are persisted.
 
-Ở cấp hệ thống, một bounded context thường sở hữu dữ liệu và transaction của nó. Context khác truy cập thông qua API, command, event hoặc hợp đồng tích hợp đã xác định.
+At the system level, a bounded context typically owns its data and transactions. Other contexts interact through APIs, commands, events, or defined integration contracts.
 
-Ví dụ:
+Examples:
 
-| Context | Dữ liệu sở hữu | Invariant điển hình |
+| Context | Owned Data | Typical Invariants |
 |---|---|---|
-| Ordering | Đơn hàng, dòng hàng, trạng thái đơn | Đơn đã đặt có ít nhất một dòng hợp lệ; đơn đã xác nhận tuân theo điều kiện xác nhận |
-| Inventory | Tồn kho và lượng đã giữ | Không giữ vượt lượng có thể cấp phát |
-| Payment | Giao dịch và trạng thái thanh toán | Không thu vượt số tiền được phép; một yêu cầu thanh toán không bị thực hiện hai lần |
-| Shipping | Lệnh giao hàng và trạng thái vận chuyển | Không giao một lệnh đã hủy; trạng thái chuyển theo quy trình hợp lệ |
+| Ordering | Orders, order lines, order status | A placed order has at least one valid line; a confirmed order meets confirmation criteria |
+| Inventory | Stock and reserved quantities | Never reserve beyond allocatable stock |
+| Payment | Transactions and payment status | Never capture beyond authorized amount; a payment request is not executed twice |
+| Shipping | Delivery orders and shipping status | Never ship a cancelled order; status transitions follow valid workflow |
 
-Mỗi context chịu trách nhiệm bảo vệ invariant của dữ liệu mình sở hữu. Ordering không nên cập nhật trực tiếp cột tồn kho của Inventory hoặc tự sửa trạng thái giao dịch của Payment. Việc đó bỏ qua consistency boundary và khiến hai mô hình phụ thuộc vào schema của nhau.
+Each context is responsible for protecting the invariants of the data it owns. Ordering should not directly update Inventory's stock column or alter Payment's transaction status. Doing so bypasses consistency boundaries and couples two models to each other's schemas.
 
-### 2.1. Không phải mọi quan hệ đều cần một transaction chung
+### 2.1. Not Every Relationship Needs a Shared Transaction
 
-Một đơn hàng có thể tham chiếu `CustomerId` hoặc `Sku` mà không cần nạp và cập nhật toàn bộ Aggregate của Customer hoặc Catalog trong cùng transaction. Cần hỏi quy tắc nghiệp vụ nào phải được bảo vệ ngay, context nào sở hữu nó và dữ liệu nào chỉ được tham chiếu.
+An order can reference `CustomerId` or `Sku` without loading and updating the entire Customer or Catalog Aggregate in the same transaction. Ask which business rules must be enforced immediately, which context owns them, and which data is merely referenced.
 
-Nếu một invariant thực sự đòi hỏi nhiều dữ liệu phải thay đổi nguyên tử, đó là tín hiệu cần xem xét lại ranh giới Aggregate, quyền sở hữu dữ liệu hoặc cơ chế transaction. Đừng tạo transaction lớn chỉ vì object graph có nhiều quan hệ.
+If an invariant genuinely requires multiple pieces of data to change atomically, that signals a need to revisit Aggregate boundaries, data ownership, or transaction mechanisms. Do not create oversized transactions simply because an object graph has many relationships.
 
-### 2.2. Một bounded context có thể chứa nhiều Aggregate
+### 2.2. A Bounded Context Can Contain Multiple Aggregates
 
-Bounded Context và Aggregate không phải cùng một loại ranh giới. Một context có thể có nhiều Aggregate với các transaction riêng. Một use case trong cùng context vẫn có thể cần phối hợp nhiều Aggregate; khi đó phải xác định quy tắc nào cần nhất quán ngay và liệu một local transaction có thể bao trùm thay đổi đó hay không.
+Bounded Context and Aggregate are not the same kind of boundary. One context can contain multiple Aggregates with separate transactions. A use case within the same context may still need to coordinate multiple Aggregates; when that happens, decide which rules need immediate consistency and whether a single local transaction can span those changes.
 
-## 3. Phân biệt các mức cam kết nhất quán
+## 3. Distinguishing Consistency Commitment Levels
 
-Không phải mọi màn hình hoặc quy trình đều cần cùng một mức nhất quán. Hãy xác định điều nghiệp vụ cần bảo đảm thay vì mặc định “mọi nơi phải thấy dữ liệu mới ngay lập tức”.
+Not every screen or workflow requires the exact same level of consistency. Identify what the business must guarantee rather than defaulting to "everywhere must see new data immediately."
 
-### 3.1. Strong consistency trong một transaction
+### 3.1. Strong Consistency Within a Single Transaction
 
-Sau khi transaction commit, các thao tác đọc tuân theo isolation/consistency model của datastore sẽ thấy trạng thái đã commit theo những bảo đảm mà hệ quản trị cung cấp. Trong một Aggregate, đây thường là cách bảo vệ invariant quan trọng: kiểm tra điều kiện, cập nhật trạng thái và lưu trong một transaction.
+After a transaction commits, reads obeying the datastore's isolation/consistency model observe the committed state according to the guarantees the database provides. Within an Aggregate, this is typically how critical invariants are protected: check conditions, update state, and persist inside one transaction.
 
-Ví dụ, `Inventory.reserve()` kiểm tra lượng khả dụng và tăng lượng đã giữ trong cùng một transaction có concurrency control. Hai request đồng thời không được cùng dùng một số lượng khả dụng cũ để giữ vượt tồn kho.
+For example, `Inventory.reserve()` checks available quantity and increments reserved quantity in the same transaction with concurrency control. Two concurrent requests must not read the same stale available quantity to reserve beyond stock.
 
-Strong consistency không tự giải quyết mọi vấn đề đồng thời. Cần chọn isolation level, optimistic locking, pessimistic locking hoặc câu lệnh cập nhật có điều kiện phù hợp với database và invariant.
+Strong consistency does not automatically solve every concurrency issue. Choose the isolation level, optimistic locking, pessimistic locking, or conditional update statements suited to the database and invariant.
 
-### 3.2. Eventual consistency giữa các context
+### 3.2. Eventual Consistency Across Contexts
 
-Eventual consistency cho phép các bản sao hoặc read model cập nhật trễ. Nếu không có thay đổi mới và thông điệp được xử lý thành công, các phía sẽ hội tụ về trạng thái phù hợp theo quy trình đã thiết kế.
+Eventual consistency allows replicas or read models to update with latency. If no further changes arrive and messages are processed successfully, all sides converge to a compatible state under the designed workflow.
 
-Ví dụ, sau khi đơn được đặt, một event có thể cập nhật read model phục vụ dashboard. Trong một khoảng ngắn, dashboard vẫn hiển thị trạng thái cũ. Điều đó có thể chấp nhận được nếu giao diện thể hiện thời điểm cập nhật và không dùng dashboard làm nguồn quyết định invariant.
+For instance, after an order is placed, an event can update a read model powering a dashboard. For a brief window, the dashboard shows stale status. That is acceptable if the UI indicates freshness timestamps and does not use the dashboard as an invariant decision source.
 
-Eventual consistency không có nghĩa là “có thể sai mãi mãi”. Hệ thống cần cơ chế retry, phát hiện message bị kẹt, xử lý lỗi, đối soát và phục hồi để tiến trình hội tụ.
+Eventual consistency does not mean "allowed to stay wrong forever." The system needs retries, stuck-message detection, error handling, reconciliation, and recovery so workflows converge.
 
-### 3.3. Read-your-writes và trải nghiệm người dùng
+### 3.3. Read-Your-Writes and User Experience
 
-Một người dùng vừa đặt đơn thường kỳ vọng màn hình của chính họ phản ánh kết quả vừa thực hiện. Nếu read model cập nhật trễ, có thể áp dụng một số cách:
+A user who just placed an order typically expects their own screen to reflect the action they just performed. If read models update with latency, several options apply:
 
-- Trả trạng thái và dữ liệu cần thiết trực tiếp từ command response.
-- Hiển thị trạng thái `PENDING` hoặc “Đang xử lý” cho đến khi quy trình hoàn tất.
-- Sau command, truy vấn write model hoặc một nguồn đọc có bảo đảm read-your-writes khi nghiệp vụ yêu cầu.
-- Gắn version hoặc timestamp để client biết dữ liệu đọc có mới hơn kết quả vừa ghi hay chưa.
+- Return the required status and data directly in the command response.
+- Display `PENDING` or "Processing" status until the workflow finishes.
+- After the command, query the write model or a read source with read-your-writes guarantees when required by the business.
+- Attach a version or timestamp so the client knows whether read data is newer than the write result.
 
-Không nên buộc mọi query phải đọc đồng bộ từ tất cả context chỉ để tránh một khoảng trễ nhỏ ở dashboard. Hãy phân biệt trải nghiệm cần phản hồi tức thì với báo cáo có thể cập nhật sau.
+Do not force every query to read synchronously across all contexts just to avoid a brief dashboard lag. Distinguish experiences requiring immediate feedback from reports that can update afterward.
 
-### 3.4. Monotonic reads và dữ liệu theo phiên
+### 3.4. Monotonic Reads and Session Data
 
-Với hệ thống có nhiều replica, người dùng có thể đọc một phiên bản mới rồi sau đó lại thấy phiên bản cũ nếu các request đi đến replica có độ trễ khác nhau. Nếu trải nghiệm yêu cầu dữ liệu không lùi về trạng thái cũ, có thể cần session affinity, version token hoặc định tuyến tới replica đủ mới.
+In systems with multiple replicas, a user might read a newer version and subsequently see an older version if requests hit replicas with different lag. If the experience requires data not to regress to older versions, session affinity, version tokens, or routing to sufficiently fresh replicas may be needed.
 
-Đây là cam kết đọc ở cấp ứng dụng/hạ tầng. Không nên tuyên bố hệ thống có monotonic reads nếu chưa có cơ chế và kiểm thử chứng minh điều đó.
+This is a read guarantee at the application/infrastructure level. Do not claim the system provides monotonic reads without mechanisms and tests proving it.
 
-## 4. Local transaction: bảo vệ điều cần đúng ngay
+## 4. Local Transactions: Protecting What Must Be True Immediately
 
-Local transaction là transaction do một datastore hoặc một transaction manager sở hữu. Nó thường bao quanh việc tải Aggregate, kiểm tra invariant, thay đổi và lưu dữ liệu thuộc cùng consistency boundary.
+A local transaction is owned by a single datastore or single transaction manager. It typically wraps loading an Aggregate, checking invariants, mutating state, and persisting data within the same consistency boundary.
 
-Ví dụ với Inventory:
+Inventory example:
 
 ```java
 public final class ReserveInventoryHandler {
@@ -129,20 +129,20 @@ public final class ReserveInventoryHandler {
             );
 
             stocks.save(stock);
-            // Ghi event vào outbox cùng transaction nếu cần công bố ra ngoài.
+            // Write event to outbox in the same transaction if external publishing is needed.
             unitOfWork.addOutboxEvent(event);
         });
     }
 }
 ```
 
-Ví dụ giả định `UnitOfWork` có thể lưu Aggregate và outbox record trong cùng transaction. Cấu trúc thật phụ thuộc persistence framework. Điểm cốt lõi là invariant tồn kho được kiểm tra tại nơi sở hữu stock và trước khi transaction commit.
+This example assumes `UnitOfWork` can persist both the Aggregate and outbox record in the same transaction. Actual implementation depends on the persistence framework. The core point is that the inventory invariant is checked where stock is owned and before the transaction commits.
 
-### 4.1. Concurrency control là một phần của cam kết
+### 4.1. Concurrency Control Is Part of the Commitment
 
-Nếu hai request cùng đọc `available = 5`, rồi mỗi request giữ 4, chỉ kiểm tra trong Java object có thể chưa đủ nếu cả hai transaction không khóa hoặc kiểm soát version. Cần dùng cơ chế chống lost update hoặc overselling.
+If two requests simultaneously read `available = 5` and each reserves 4, checking inside Java objects alone is insufficient if both transactions fail to lock or check versions. Mechanisms preventing lost updates or overselling are required.
 
-Một chiến lược optimistic locking dùng version:
+An optimistic locking strategy using version:
 
 ```sql
 UPDATE stock_item
@@ -153,13 +153,13 @@ WHERE sku = :sku
   AND version = :expectedVersion;
 ```
 
-Nếu số dòng cập nhật bằng 0, có thể dữ liệu đã thay đổi hoặc lượng khả dụng không đủ. Ứng dụng cần tải lại và quyết định kết quả; không được mặc định lần cập nhật đã thành công.
+If zero rows are updated, either the data changed or available stock is insufficient. The application must reload and decide the outcome; never assume the update succeeded.
 
-## 5. Vì sao distributed transaction không miễn phí?
+## 5. Why Aren't Distributed Transactions Free?
 
-Distributed transaction cố gắng phối hợp nhiều resource manager để một giao dịch xuyên nhiều hệ thống có kết quả commit/rollback chung. Một giao thức quen thuộc là Two-Phase Commit (2PC), gồm giai đoạn prepare và commit.
+Distributed transactions attempt to coordinate multiple resource managers so a transaction spanning multiple systems shares a common commit/rollback result. A familiar protocol is Two-Phase Commit (2PC), consisting of a prepare phase and a commit phase.
 
-Trong giai đoạn prepare, coordinator yêu cầu các participant xác nhận họ có thể commit và giữ trạng thái cần thiết. Sau khi tất cả participant sẵn sàng, coordinator quyết định commit; nếu có participant từ chối, coordinator có thể yêu cầu rollback.
+During prepare, the coordinator asks participants to confirm they can commit and hold necessary state. Once all participants are ready, the coordinator decides to commit; if any participant declines, the coordinator can request rollback.
 
 ```mermaid
 sequenceDiagram
@@ -181,40 +181,40 @@ sequenceDiagram
     P-->>C: COMMITTED
 ```
 
-2PC không phải lựa chọn miễn phí:
+2PC is not free:
 
-- Coordinator và participant cần hỗ trợ giao thức tương thích.
-- Participant có thể phải giữ lock hoặc trạng thái prepared trong thời gian chờ quyết định.
-- Sự cố mạng hoặc coordinator có thể khiến participant chờ xử lý recovery.
-- Transaction kéo dài làm giảm throughput và tăng contention.
-- Khó áp dụng xuyên các nhà cung cấp bên ngoài, API thanh toán hoặc hệ thống SaaS không hỗ trợ XA/2PC.
-- Vận hành, quan sát và khôi phục phức tạp hơn local transaction.
+- Coordinator and participants must support a compatible protocol.
+- Participants may have to hold locks or prepared state while awaiting the decision.
+- Network or coordinator failures can leave participants waiting for recovery.
+- Extended transactions reduce throughput and increase contention.
+- Hard to apply across external providers, payment APIs, or SaaS systems lacking XA/2PC support.
+- Operations, observability, and recovery are more complex than local transactions.
 
-2PC có thể phù hợp trong một số hệ thống được kiểm soát, với resource manager hỗ trợ và yêu cầu nguyên tử rõ ràng. Nhưng không nên giả định mọi REST API, message broker hoặc database độc lập đều có thể tham gia cùng một transaction phân tán.
+2PC can fit in certain controlled systems with supporting resource managers and clear atomicity requirements. Yet do not assume every REST API, message broker, or independent database can join a single distributed transaction.
 
-### 5.1. HTTP call không tham gia transaction database một cách tự động
+### 5.1. HTTP Calls Do Not Automatically Join Database Transactions
 
-Nếu một transaction database gọi Payment API rồi sau đó rollback, giao dịch đã được nhà cung cấp Payment chấp nhận không tự động bị hoàn tác. Tương tự, nếu giữ hàng qua API thành công rồi database Ordering lỗi, hàng vẫn có thể đang được giữ.
+If a database transaction calls a Payment API and later rolls back, the transaction accepted by the Payment provider is not automatically undone. Similarly, if reserving stock via an API succeeds and Ordering's database fails, stock may remain reserved.
 
-Muốn đảo ngược một hành động bên ngoài, thường cần một command bù trừ riêng như `VoidAuthorization` hoặc `ReleaseInventory`. Đó là hành động nghiệp vụ mới, không phải rollback database.
+Reversing an external action typically requires a separate compensating command such as `VoidAuthorization` or `ReleaseInventory`. That is a new business action, not a database rollback.
 
-### 5.2. Transaction phân tán không thay thế thiết kế nghiệp vụ
+### 5.2. Distributed Transactions Do Not Replace Business Design
 
-Ngay cả khi có 2PC, hệ thống vẫn cần xác định quy tắc nào thuộc context nào, trạng thái nào hợp lệ và cách xử lý timeout. Giao thức transaction không quyết định chính sách như “giữ hàng trong bao lâu” hoặc “thanh toán thất bại thì đơn ở trạng thái nào”.
+Even with 2PC, the system still must define which rules belong to which context, which states are valid, and how timeouts are handled. Transaction protocols do not decide policies like "how long to hold stock" or "what order status applies if payment fails."
 
-## 6. Eventual consistency cần có quy trình phục hồi
+## 6. Eventual Consistency Requires Recovery Processes
 
-Khi không dùng distributed transaction, mỗi context commit local transaction của nó rồi phát event hoặc trả kết quả cho process điều phối. Quy trình phải chịu được việc message đến trễ, đến lặp hoặc consumer tạm thời không hoạt động.
+Without distributed transactions, each context commits its local transaction and emits an event or returns an outcome to the coordinating process. The workflow must tolerate delayed messages, duplicate messages, or temporarily unavailable consumers.
 
-Các thành phần thường cần có:
+Commonly needed components:
 
-- **Transactional Outbox:** ghi event cùng transaction với thay đổi dữ liệu nguồn.
-- **Publisher:** gửi outbox record tới broker và đánh dấu trạng thái gửi theo cơ chế retry.
-- **Inbox/Deduplication:** consumer ghi nhận message đã xử lý để tránh lặp tác động.
-- **Idempotent handler:** xử lý cùng command/event nhiều lần mà không tạo thêm hiệu ứng ngoài ý muốn.
-- **Retry policy:** thử lại lỗi tạm thời với giới hạn, backoff và deadline.
-- **Dead-letter/Failure queue:** lưu thông điệp không thể xử lý tự động để điều tra.
-- **Reconciliation:** đối soát trạng thái giữa các context khi có lỗi hoặc sai lệch.
+- **Transactional Outbox:** persist events in the same transaction as source data changes.
+- **Publisher:** send outbox records to the broker and mark delivery status under retry mechanisms.
+- **Inbox/Deduplication:** consumers record processed messages to avoid repeating effects.
+- **Idempotent handlers:** handle the same command/event multiple times without unintended extra side effects.
+- **Retry policies:** retry transient errors with bounds, backoff, and deadlines.
+- **Dead-letter/Failure queues:** hold messages that cannot be processed automatically for investigation.
+- **Reconciliation:** compare states across contexts when errors or discrepancies occur.
 
 ```mermaid
 flowchart LR
@@ -225,53 +225,53 @@ flowchart LR
     E --> F[Consumer / Inbox]
     F --> G[Idempotent local handler]
     G --> H[(Downstream data)]
-    F -->|Lỗi tạm thời| I[Retry with backoff]
+    F -->|Transient error| I[Retry with backoff]
     I --> F
-    F -->|Lỗi lâu dài| J[Dead-letter + alert]
+    F -->|Permanent error| J[Dead-letter + alert]
 ```
 
-Eventual consistency đòi hỏi thiết kế vận hành. Nếu message bị kẹt mãi mãi mà không có cảnh báo hoặc đối soát, hệ thống không có bảo đảm hội tụ thực tế.
+Eventual consistency demands operational design. If messages stay stuck forever without alerts or reconciliation, the system has no practical convergence guarantee.
 
-## 7. Saga: phối hợp nhiều local transaction
+## 7. Saga: Coordinating Multiple Local Transactions
 
-Saga là một quy trình gồm nhiều local transaction, mỗi bước thực hiện một thay đổi trong context sở hữu dữ liệu. Khi bước tiếp theo thành công, saga tiến đến bước kế tiếp. Khi một bước thất bại sau khi các bước trước đã commit, saga có thể chạy compensation để giảm hoặc đảo ngược tác động nghiệp vụ.
+A Saga is a workflow composed of multiple local transactions, where each step performs a change in its data-owning context. When a step succeeds, the saga advances to the next step. When a step fails after prior steps committed, the saga can run compensations to reduce or offset business effects.
 
-Ví dụ quy trình đặt hàng:
+Order workflow example:
 
-| Bước | Context | Command | Kết quả/event |
+| Step | Context | Command | Outcome/Event |
 |---|---|---|---|
-| 1 | Ordering | `PlaceOrder` | `OrderPlaced`, trạng thái `PENDING` |
-| 2 | Inventory | `ReserveInventory` | `InventoryReserved` hoặc `InventoryReservationRejected` |
-| 3 | Payment | `AuthorizePayment` | `PaymentAuthorized` hoặc `PaymentDeclined` |
-| 4 | Ordering | `ConfirmOrder` | `OrderConfirmed` khi đủ điều kiện |
-| Bù trừ | Inventory | `ReleaseInventory` | `InventoryReleased` nếu payment thất bại sau khi giữ hàng |
-| Bù trừ | Payment | `VoidAuthorization` hoặc `RefundPayment` | Kết quả bù trừ theo trạng thái payment thực tế |
+| 1 | Ordering | `PlaceOrder` | `OrderPlaced`, status `PENDING` |
+| 2 | Inventory | `ReserveInventory` | `InventoryReserved` or `InventoryReservationRejected` |
+| 3 | Payment | `AuthorizePayment` | `PaymentAuthorized` or `PaymentDeclined` |
+| 4 | Ordering | `ConfirmOrder` | `OrderConfirmed` when criteria met |
+| Compensation | Inventory | `ReleaseInventory` | `InventoryReleased` if payment fails after reservation |
+| Compensation | Payment | `VoidAuthorization` or `RefundPayment` | Compensation outcome per actual payment state |
 
-Saga không nhất thiết chạy theo một chuỗi cứng. Process manager có thể theo dõi event, lưu trạng thái quy trình và phát command tiếp theo. Với quy trình đơn giản, một orchestrator chủ động điều phối; với quy trình thiên về sự kiện, các policy có thể phản ứng theo event. Dù chọn cách nào, quyền sở hữu invariant vẫn nằm ở từng context.
+A Saga does not have to run strictly linearly. A process manager can listen to events, persist workflow state, and emit the next command. For straightforward flows, an active orchestrator coordinates; for event-centric flows, policies can react to events. Either way, invariant ownership stays within each context.
 
-### 7.1. Orchestration và choreography
+### 7.1. Orchestration and Choreography
 
-**Orchestration:** một process manager điều phối bước tiếp theo dựa trên kết quả đã nhận. Cách này làm trạng thái quy trình và luồng lỗi dễ nhìn thấy, phù hợp khi có nhiều nhánh hoặc timeout.
+**Orchestration:** a process manager coordinates the next step based on received outcomes. This makes workflow state and error paths easy to see, suiting workflows with many branches or timeouts.
 
-**Choreography:** các context phản ứng với event của nhau mà không có một coordinator trung tâm. Cách này giảm phụ thuộc vào một process manager, nhưng luồng tổng thể có thể khó lần theo khi nhiều consumer cùng phát event.
+**Choreography:** contexts react to each other's events without a central coordinator. This reduces coupling to a process manager, though overall flow becomes hard to follow when many consumers emit events.
 
-Không có lựa chọn luôn tốt hơn. Khi quy trình có nhiều nhánh, thời hạn, retry, compensation hoặc yêu cầu theo dõi trạng thái, orchestration thường dễ vận hành hơn. Khi luồng ngắn và quan hệ phản ứng rõ, choreography có thể đơn giản hơn.
+Neither option is universally better. When workflows involve many branches, deadlines, retries, compensations, or status-tracking needs, orchestration is usually easier to operate. When flows are short and reactive relationships are clear, choreography can be simpler.
 
-### 7.2. Compensation là hành động nghiệp vụ mới
+### 7.2. Compensation Is a New Business Action
 
-Rollback khôi phục transaction chưa commit. Compensation là một command mới nhằm bù trừ một thay đổi đã commit. Ví dụ, `ReleaseInventory` giải phóng lượng hàng đã giữ; nó không xóa lịch sử rằng hàng từng được giữ.
+Rollback restores uncommitted transactions. Compensation is a new command aimed at offsetting a committed change. For instance, `ReleaseInventory` frees reserved stock; it does not erase history that stock was ever held.
 
-Compensation có thể thất bại, đến trễ hoặc cần retry. Vì vậy, saga cần trạng thái như `COMPENSATION_PENDING`, `COMPENSATION_FAILED` và cơ chế can thiệp thủ công nếu không thể tự phục hồi.
+Compensation can fail, arrive late, or need retries. Thus, sagas need states such as `COMPENSATION_PENDING`, `COMPENSATION_FAILED`, and manual intervention mechanisms if self-recovery fails.
 
-### 7.3. Không phải mọi hành động đều có thể bù trừ hoàn toàn
+### 7.3. Not Every Action Can Be Fully Compensated
 
-Gửi email, phát hành hàng hoặc thông báo cho đối tác có thể không thể thu hồi. Với các hành động không thể đảo ngược, cần sắp xếp thứ tự hợp lý, trì hoãn hành động cho đến khi đủ điều kiện, hoặc dùng một hành động sửa sai có ý nghĩa nghiệp vụ thay vì giả định có thể rollback.
+Sending emails, shipping goods, or notifying partners may not be recallable. For irreversible actions, sequence steps carefully, defer execution until preconditions are met, or use a meaningful business corrective action instead of assuming rollback is possible.
 
-## 8. Mô hình trạng thái trung gian một cách trung thực
+## 8. Modeling Intermediate States Honestly
 
-Nếu một quy trình cần thời gian để hoàn tất, trạng thái phải thể hiện điều đó. Đừng gán `CONFIRMED` ngay khi mới nhận yêu cầu giữ hàng hoặc mới gửi yêu cầu thanh toán.
+If a workflow takes time to finish, status must reflect that reality. Do not assign `CONFIRMED` as soon as a reservation request is sent or a payment request is submitted.
 
-Một vòng đời đơn giản có thể là:
+A simple lifecycle might look like:
 
 ```mermaid
 stateDiagram-v2
@@ -287,39 +287,39 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Đây là ví dụ minh họa; trạng thái thật cần phản ánh chính sách hủy, thanh toán, giữ hàng và giao vận. Một số hệ thống có thể phân biệt `PAYMENT_PENDING`, `INVENTORY_PENDING` hoặc `PARTIALLY_RESERVED` để người vận hành hiểu chính xác quy trình đang ở đâu.
+This is an illustrative example; real states must reflect cancellation, payment, reservation, and shipping policies. Some systems distinguish `PAYMENT_PENDING`, `INVENTORY_PENDING`, or `PARTIALLY_RESERVED` so operators know precisely where the workflow sits.
 
-### 8.1. Đặt thời hạn cho trạng thái chờ
+### 8.1. Set Deadlines on Waiting States
 
-Trạng thái `PENDING` không nên tồn tại vô thời hạn. Cần xác định:
+`PENDING` states should not exist indefinitely. Define:
 
-- Thời gian tối đa chờ giữ hàng hoặc thanh toán.
-- Điều gì xảy ra khi hết hạn.
-- Ai phát command timeout hoặc compensation.
-- Làm sao tránh xử lý timeout đồng thời với kết quả thành công đến muộn.
-- Cách đối soát nếu không rõ phía ngoài đã xử lý command hay chưa.
+- Maximum wait time for reservation or payment.
+- What happens upon expiration.
+- Who emits timeout or compensation commands.
+- How to avoid handling timeouts simultaneously with late-arriving success outcomes.
+- How to reconcile when uncertain whether the external party processed the command.
 
-Timeout không chứng minh thao tác thất bại. Một request có thể đã được xử lý ở upstream nhưng response bị mất. Trước khi gửi lại một lệnh ghi, cần idempotency key hoặc truy vấn trạng thái theo mã tham chiếu để tránh tạo tác động trùng.
+A timeout does not prove an operation failed. A request may have been processed upstream while the response was lost. Before resending a mutating command, use an idempotency key or query status by reference to avoid duplicate side effects.
 
-### 8.2. Kết quả không xác định (unknown outcome)
+### 8.2. Unknown Outcomes
 
-Giả sử Ordering gửi `AuthorizePayment`, Payment xử lý và commit, nhưng kết nối đứt trước khi response về. Ordering không biết payment đã được ủy quyền hay chưa. Không được tự kết luận thất bại và gửi một lệnh mới với ID khác.
+Suppose Ordering sends `AuthorizePayment`, Payment processes and commits, and the connection drops before the response returns. Ordering does not know whether payment was authorized. Do not jump to concluding failure and send a new command with a different ID.
 
-Hãy dùng một `paymentRequestId` ổn định, cho phép truy vấn trạng thái hoặc retry cùng idempotency key. Khi có kết quả xác thực, process manager mới quyết định bước tiếp theo.
+Use a stable `paymentRequestId`, enabling status queries or retries with the same idempotency key. Only once a verified outcome is known does the process manager decide the next step.
 
-## 9. Idempotency, duplicate và thứ tự message
+## 9. Idempotency, Duplicates, and Message Ordering
 
-Broker có thể giao một message nhiều lần. Consumer phải được thiết kế để việc xử lý lặp không tạo ra nhiều thay đổi ngoài ý muốn.
+Brokers can deliver a message multiple times. Consumers must be designed so repeated processing does not create unintended multiple changes.
 
-Một handler idempotent có thể:
+An idempotent handler can:
 
-- Dùng `eventId` hoặc `commandId` làm khóa duy nhất.
-- Lưu message đã xử lý trong Inbox cùng transaction với thay đổi local.
-- Dùng `reservationId` để bảo đảm cùng một yêu cầu giữ hàng chỉ tạo một reservation.
-- Kiểm tra trạng thái hiện tại trước khi áp dụng chuyển trạng thái.
-- Trả lại kết quả trước đó khi nhận cùng một request idempotency.
+- Use `eventId` or `commandId` as a unique key.
+- Persist processed messages in an Inbox in the same transaction as local changes.
+- Use `reservationId` to ensure the same stock-hold request creates only one reservation.
+- Check current state before applying a state transition.
+- Return the previous result when receiving the same request idempotency key.
 
-Ví dụ bảng inbox:
+Example inbox table:
 
 ```sql
 CREATE TABLE processed_messages (
@@ -330,156 +330,156 @@ CREATE TABLE processed_messages (
 );
 ```
 
-Consumer có thể bắt đầu transaction, insert `message_id`, thực hiện thay đổi local và commit cùng nhau. Nếu khóa chính đã tồn tại, message đã được xử lý và không nên áp dụng lại. Cách xử lý xung đột insert phụ thuộc database và cần tránh để lỗi duplicate làm mất các message hợp lệ khác.
+The consumer can begin a transaction, insert `message_id`, apply local changes, and commit together. If the primary key already exists, the message was already processed and must not be applied again. How insert conflicts are handled depends on the database and must avoid letting duplicate errors drop other valid messages.
 
-### 9.1. Idempotency không giải quyết mọi vấn đề thứ tự
+### 9.1. Idempotency Does Not Solve All Ordering Issues
 
-Hai event khác nhau có thể đến sai thứ tự. Ví dụ, `InventoryReserved` đến sau `InventoryReleased` do retry hoặc nhiều partition. Consumer cần version, sequence hoặc quy tắc chuyển trạng thái để phát hiện event cũ.
+Two distinct events can arrive out of order. For example, `InventoryReserved` may arrive after `InventoryReleased` due to retries or multiple partitions. Consumers need versions, sequences, or state transition rules to detect stale events.
 
-Có thể dùng `aggregateVersion` hoặc sequence number trong event. Consumer so sánh version với trạng thái đã xử lý và từ chối hoặc cách ly event lạc hậu theo chính sách. Không nên dựa hoàn toàn vào thời gian máy vì clock giữa các hệ thống có thể lệch.
+Events can include `aggregateVersion` or sequence numbers. Consumers compare versions against processed state and reject or isolate stale events per policy. Do not rely purely on wall-clock time because clocks across systems can skew.
 
-## 10. Chọn mức nhất quán theo yêu cầu nghiệp vụ
+## 10. Choosing Consistency Levels by Business Requirement
 
-Không nên chọn eventual consistency chỉ vì dễ triển khai, cũng không nên ép strong consistency cho mọi dữ liệu chỉ vì muốn mọi màn hình luôn mới. Hãy đánh giá hậu quả nếu dữ liệu tạm thời chưa đồng bộ.
+Do not choose eventual consistency merely because it is easy to implement, nor force strong consistency on all data just to keep every screen live. Evaluate the consequences if data is temporarily out of sync.
 
-| Dữ liệu/quy tắc | Cam kết thường phù hợp | Lý do |
+| Data/Rule | Typically Appropriate Commitment | Reason |
 |---|---|---|
-| Số lượng tồn kho được giữ | Nhất quán trong Inventory transaction | Tránh giữ vượt lượng khả dụng |
-| Trạng thái thanh toán và số tiền đã thu | Nhất quán trong Payment | Tránh thu/hoàn sai hoặc trùng giao dịch |
-| Đơn đã đủ điều kiện xác nhận | Ordering kiểm tra kết quả đã xác thực trước khi commit `CONFIRMED` | Trạng thái đơn phải phản ánh điều kiện nghiệp vụ |
-| Dashboard doanh thu | Eventual consistency thường chấp nhận được | Báo cáo có thể trễ một khoảng ngắn |
-| Email xác nhận | Xử lý bất đồng bộ sau khi đơn được xác nhận | Gửi email không cần nằm trong transaction tạo đơn |
-| Bộ đếm phân tích | Eventual consistency | Có thể cập nhật dần và đối soát |
-| Quyền truy cập nhạy cảm | Kiểm tra tại thời điểm thao tác có thẩm quyền | Không thể dựa vào projection cũ để cấp quyền |
+| Reserved inventory quantity | Consistent within Inventory transaction | Prevents reserving beyond available stock |
+| Payment status and captured amount | Consistent within Payment | Prevents incorrect/duplicate charges or refunds |
+| Order eligible for confirmation | Ordering checks verified results before committing `CONFIRMED` | Order status must reflect business conditions |
+| Revenue dashboard | Eventual consistency usually acceptable | Reports can tolerate brief lag |
+| Confirmation email | Asynchronous processing after order confirmation | Email sending need not sit inside order creation transaction |
+| Analytics counters | Eventual consistency | Can update gradually and reconcile |
+| Sensitive access permissions | Checked at authoritative operation time | Cannot rely on stale projections to grant access |
 
-Các lựa chọn trong bảng là định hướng. Quyết định cuối cùng phụ thuộc rủi ro, SLA, quy định pháp lý, khả năng datastore và kỳ vọng người dùng.
+Selections in this table are guidance. Final decisions depend on risk, SLAs, regulatory requirements, datastore capabilities, and user expectations.
 
-## 11. Không dùng read model trễ làm nguồn quyết định ghi
+## 11. Do Not Use Lagging Read Models for Write Decisions
 
-Read model thường được tối ưu cho truy vấn và có thể cập nhật bất đồng bộ. Nó phù hợp để hiển thị, tìm kiếm hoặc tổng hợp. Nhưng nếu read model trễ, nó có thể không phản ánh trạng thái mới nhất ở nơi sở hữu invariant.
+Read models are typically optimized for queries and may update asynchronously. They fit display, search, or aggregation. However, if a read model lags, it may fail to reflect the latest state where invariants are owned.
 
-Ví dụ, màn hình hiển thị còn 3 sản phẩm. Một request khác vừa giữ 2 sản phẩm nhưng projection chưa cập nhật. Nếu command tiếp theo dựa vào con số 3 để quyết định giữ thêm 3, Inventory có thể bán vượt tồn kho.
+For example, a screen shows 3 items left. Another request just reserved 2 items, yet the projection has not updated. If the next command relies on the number 3 to reserve another 3, Inventory could oversell.
 
-Query side có thể hiển thị ước lượng hoặc số liệu gần nhất. Quyết định ghi phải được kiểm tra lại trong context sở hữu dữ liệu, bằng transaction và concurrency control thích hợp.
+The query side can display estimates or recent figures. Write decisions must be re-checked inside the data-owning context using appropriate transactions and concurrency control.
 
-## 12. Đối soát và vận hành nhất quán cuối cùng
+## 12. Reconciliation and Operating Eventual Consistency
 
-Eventual consistency cần khả năng phát hiện sai lệch. Ngoài retry, hệ thống nên có reconciliation job hoặc quy trình vận hành để so sánh trạng thái giữa các context.
+Eventual consistency requires discrepancy detection. Beyond retries, systems should have reconciliation jobs or operational processes comparing states across contexts.
 
-Ví dụ đối soát đơn hàng:
+Order reconciliation examples:
 
-- Đơn ở Ordering đang `PENDING` quá thời hạn.
-- Inventory có reservation tương ứng nhưng Payment không có giao dịch.
-- Payment đã authorize nhưng Ordering chưa ghi nhận `PaymentAuthorized`.
-- Reservation đã hết hạn nhưng Ordering vẫn đang chờ.
+- An order in Ordering has been `PENDING` past its deadline.
+- Inventory holds a matching reservation, yet Payment has no transaction.
+- Payment authorized, yet Ordering never recorded `PaymentAuthorized`.
+- A reservation expired, yet Ordering is still waiting.
 
-Một quy trình đối soát có thể truy vấn theo `orderId`, `reservationId` và `paymentRequestId`, sau đó:
+A reconciliation process can query by `orderId`, `reservationId`, and `paymentRequestId`, then:
 
-- Tự phát lại event hoặc yêu cầu đồng bộ trạng thái khi kết quả đã rõ.
-- Phát command bù trừ nếu chính sách cho phép và trạng thái thực tế xác nhận cần bù trừ.
-- Đưa trường hợp mơ hồ vào hàng đợi kiểm tra thủ công.
-- Ghi nhận audit trail để giải thích vì sao trạng thái được sửa.
+- Re-emit events or request state sync once the outcome is clear.
+- Emit compensating commands if policy permits and actual state confirms compensation is needed.
+- Route ambiguous cases to a manual review queue.
+- Record an audit trail explaining why state was repaired.
 
-Không nên tự động “sửa cho khớp” bằng cách ghi đè dữ liệu context khác. Mỗi context vẫn là chủ sở hữu dữ liệu của mình; reconciliation nên yêu cầu context sở hữu thực hiện hành động qua hợp đồng đã định nghĩa.
+Do not auto-"fix" discrepancies by overwriting another context's data. Each context remains the owner of its data; reconciliation should ask the owning context to act via defined contracts.
 
-## 13. Quan sát quy trình phân tán
+## 13. Observing Distributed Workflows
 
-Để vận hành một quy trình liên context, cần có thông tin xuyên suốt:
+Operating a cross-context workflow requires end-to-end visibility:
 
-- `correlationId` để nhóm các hoạt động của cùng một use case.
-- `causationId` để biết message nào gây ra message hiện tại.
-- `orderId`, `reservationId`, `paymentRequestId` làm định danh nghiệp vụ.
-- Event type, schema version và aggregate version.
-- Thời điểm tạo, publish, nhận, bắt đầu xử lý và hoàn tất.
-- Số lần retry, thời gian nằm trong queue và lỗi cuối cùng.
-- Trạng thái saga/process manager và deadline của từng bước.
+- `correlationId` to group activities of the same use case.
+- `causationId` to know which message triggered the current message.
+- `orderId`, `reservationId`, `paymentRequestId` as business identifiers.
+- Event type, schema version, and aggregate version.
+- Timestamps for creation, publish, receipt, processing start, and completion.
+- Retry counts, queue residence time, and last error.
+- Saga/process manager status and per-step deadlines.
 
-Metric hữu ích gồm số quy trình `PENDING` quá hạn, tuổi message lâu nhất, tỷ lệ retry, số dead-letter, tỷ lệ compensation thất bại và độ trễ cập nhật read model. Log không nên chứa thông tin thanh toán hoặc dữ liệu cá nhân nhạy cảm ngoài nhu cầu được phép.
+Useful metrics include overdue `PENDING` workflows, oldest message age, retry rates, dead-letter counts, failed compensation rates, and read-model update lag. Logs should not contain sensitive payment details or personal data beyond permitted needs.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-- **Giả định nhiều database có một transaction chung:** API hoặc message broker không tự tham gia transaction của database.
-- **Mở transaction lâu để gọi nhiều dịch vụ ngoài:** giữ lock trong lúc chờ mạng làm giảm throughput và tăng nguy cơ timeout.
-- **Dùng distributed transaction cho mọi use case:** chi phí phối hợp và vận hành có thể lớn hơn lợi ích.
-- **Dùng eventual consistency cho invariant bắt buộc:** trạng thái sai có thể tồn tại và gây hậu quả trước khi được sửa.
-- **Coi timeout là thất bại chắc chắn:** upstream có thể đã commit dù response bị mất.
-- **Không có trạng thái trung gian:** hệ thống báo `CONFIRMED` khi quy trình chưa hoàn tất.
-- **Saga không có compensation hoặc timeout:** quy trình có thể mắc kẹt sau một bước đã commit.
-- **Cho rằng compensation là rollback:** bù trừ là hành động nghiệp vụ mới và có thể thất bại.
-- **Consumer không idempotent:** message lặp tạo reservation, charge hoặc notification trùng.
-- **Không kiểm soát thứ tự/version:** event cũ ghi đè trạng thái mới.
-- **Read model trễ được dùng để quyết định ghi:** quyết định dựa trên dữ liệu đã lỗi thời.
-- **Không có reconciliation:** sai lệch hoặc message bị kẹt tồn tại mà không ai phát hiện.
-- **Không theo dõi correlation:** khó truy vết một quy trình qua nhiều context.
-- **Dùng một SLA nhất quán cho mọi dữ liệu:** làm tăng chi phí ở nơi không cần và thiếu bảo vệ ở nơi quan trọng.
+- **Assuming multiple databases share one transaction:** APIs or message brokers do not automatically join a database transaction.
+- **Holding transactions open while calling multiple external services:** keeping locks during network waits hurts throughput and raises timeout risks.
+- **Using distributed transactions for every use case:** coordination and operational costs can outweigh benefits.
+- **Using eventual consistency for mandatory invariants:** invalid states can exist and cause harm before being repaired.
+- **Treating timeouts as definite failures:** upstream may have committed even if the response was lost.
+- **Lacking intermediate states:** system reports `CONFIRMED` when the workflow has not finished.
+- **Sagas without compensation or timeouts:** workflows can stall indefinitely after a committed step.
+- **Assuming compensation is rollback:** compensation is a new business action and can fail.
+- **Non-idempotent consumers:** duplicate messages create duplicate reservations, charges, or notifications.
+- **Failing to control order/versions:** stale events overwrite newer state.
+- **Using lagging read models for write decisions:** decisions are based on outdated data.
+- **No reconciliation:** discrepancies or stuck messages persist unnoticed.
+- **Not tracking correlation:** hard to trace a workflow across contexts.
+- **Applying one consistency SLA to all data:** raises costs where unneeded and leaves critical spots unprotected.
 
-## 15. Quy trình thiết kế cam kết nhất quán liên context
+## 15. Cross-Context Consistency Design Process
 
-Khi thiết kế một use case xuyên nhiều context, hãy đi theo các bước:
+When designing a use case spanning multiple contexts, follow these steps:
 
-1. **Liệt kê invariant:** điều gì tuyệt đối không được vi phạm và ai sở hữu từng quy tắc?
-2. **Xác định consistency boundary:** Aggregate và transaction nào có thể bảo vệ invariant cục bộ?
-3. **Tách điều kiện tức thời và công việc sau commit:** điều gì phải đúng trước khi trả thành công, điều gì có thể hoàn tất sau?
-4. **Chọn mức cam kết cho query:** strong, read-your-writes hoặc eventual consistency theo nhu cầu màn hình.
-5. **Thiết kế trạng thái trung gian:** pending, rejected, compensation pending, manual review nếu cần.
-6. **Chọn cơ chế phối hợp:** event, outbox, saga/process manager hoặc distributed transaction khi thực sự phù hợp.
-7. **Thiết kế idempotency và xử lý thứ tự:** xác định ID, version và cách chống message lặp.
-8. **Xác định timeout và unknown outcome:** không coi timeout là bằng chứng thất bại; có cách truy vấn kết quả hoặc retry an toàn.
-9. **Thiết kế compensation:** xác định hành động bù trừ và trường hợp cần can thiệp thủ công.
-10. **Thiết kế reconciliation và observability:** theo dõi quy trình quá hạn, sai lệch, retry và dead-letter.
-11. **Kiểm thử lỗi:** mô phỏng mất kết nối, duplicate, delay, out-of-order và process restart.
+1. **List invariants:** what must never be violated, and who owns each rule?
+2. **Identify consistency boundaries:** which Aggregates and transactions protect local invariants?
+3. **Separate immediate conditions from post-commit work:** what must hold before returning success, and what can complete afterward?
+4. **Choose query consistency levels:** strong, read-your-writes, or eventual consistency based on screen needs.
+5. **Design intermediate states:** pending, rejected, compensation pending, and manual review if needed.
+6. **Choose coordination mechanisms:** events, outbox, saga/process manager, or distributed transactions when genuinely appropriate.
+7. **Design idempotency and ordering:** define IDs, versions, and duplicate-prevention strategies.
+8. **Define timeouts and unknown outcomes:** do not treat timeouts as proof of failure; provide safe lookups or retries.
+9. **Design compensation:** specify compensating actions and cases needing manual intervention.
+10. **Design reconciliation and observability:** monitor overdue workflows, discrepancies, retries, and dead-letters.
+11. **Test failures:** simulate dropped connections, duplicates, delays, out-of-order messages, and process restarts.
 
 ```mermaid
 flowchart TD
-    A[Use case xuyên nhiều context] --> B[Liệt kê invariant và owner]
-    B --> C[Xác định Aggregate / local transaction]
-    C --> D{Cần nguyên tử giữa các resource?}
-    D -->|Có, hạ tầng hỗ trợ| E[Đánh giá distributed transaction và chi phí]
-    D -->|Không hoặc không khả thi| F[Thiết kế local transactions + saga]
-    E --> G[Định nghĩa failure/recovery]
-    F --> H[Định nghĩa pending, timeout, compensation]
+    A[Cross-context use case] --> B[List invariants and owners]
+    B --> C[Identify Aggregates / local transactions]
+    C --> D{Need atomicity across resources?}
+    D -->|Yes, infra supports| E[Evaluate distributed transaction and cost]
+    D -->|No or infeasible| F[Design local transactions + saga]
+    E --> G[Define failure/recovery]
+    F --> H[Define pending, timeout, compensation]
     H --> I[Outbox, inbox, idempotency, retry]
-    G --> J[Reconciliation và observability]
+    G --> J[Reconciliation and observability]
     I --> J
-    J --> K[Kiểm thử lỗi và xác nhận SLA]
+    J --> K[Test failures and confirm SLAs]
 ```
 
 ## 16. Checklist
 
-Trước khi hoàn thiện thiết kế nhất quán liên context, hãy kiểm tra:
+Before finalizing a cross-context consistency design, check:
 
-- [ ] Mỗi invariant có một context hoặc Aggregate sở hữu rõ ràng.
-- [ ] Invariant bắt buộc được bảo vệ trước commit ở consistency boundary phù hợp.
-- [ ] Không cập nhật trực tiếp dữ liệu do context khác sở hữu.
-- [ ] Local transaction có phạm vi ngắn và không giữ lock trong lúc chờ mạng nếu có thể tránh.
-- [ ] Mức nhất quán của từng read model và màn hình được công bố rõ.
-- [ ] Trạng thái pending phản ánh đúng quy trình chưa hoàn tất.
-- [ ] Distributed transaction chỉ được chọn khi participant hỗ trợ và lợi ích vượt chi phí.
-- [ ] Saga có timeout, retry và compensation được mô hình hóa.
-- [ ] Timeout/unknown outcome có cơ chế tra cứu hoặc retry bằng idempotency key.
-- [ ] Outbox/inbox hoặc cơ chế tương đương bảo vệ việc trao đổi message.
-- [ ] Consumer xử lý duplicate và out-of-order theo version/sequence.
-- [ ] Có reconciliation cho quy trình quá hạn hoặc sai lệch.
-- [ ] Có correlation ID, metric, log và cảnh báo vận hành.
-- [ ] Đã kiểm thử mất kết nối, restart, message trễ, lặp và lỗi bù trừ.
+- [ ] Each invariant has a clear owning context or Aggregate.
+- [ ] Mandatory invariants are enforced prior to commit within the proper consistency boundary.
+- [ ] No direct updates are made to data owned by another context.
+- [ ] Local transactions are short-lived and avoid holding locks across network waits where avoidable.
+- [ ] Consistency guarantees of each read model and screen are explicitly documented.
+- [ ] Pending states accurately represent incomplete workflows.
+- [ ] Distributed transactions are chosen only when participants support them and benefits outweigh costs.
+- [ ] Sagas model timeouts, retries, and compensation.
+- [ ] Timeouts/unknown outcomes have lookup or idempotency-key retry mechanisms.
+- [ ] Outbox/inbox or equivalent mechanisms protect message exchange.
+- [ ] Consumers handle duplicates and out-of-order delivery via versions/sequences.
+- [ ] Reconciliation exists for overdue workflows or discrepancies.
+- [ ] Correlation IDs, metrics, logs, and operational alerts are in place.
+- [ ] Disconnections, restarts, delayed/duplicate messages, and compensation failures have been tested.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Consistency boundary là gì và Aggregate bảo vệ invariant nào?
-2. Vì sao một local transaction không thể tự rollback thay đổi đã commit ở context khác?
-3. Strong consistency và eventual consistency phù hợp với những loại dữ liệu nào?
-4. Read-your-writes giúp giải quyết kỳ vọng gì của người dùng?
-5. Những chi phí và giới hạn vận hành nào đi kèm 2PC?
-6. Vì sao HTTP call không tự tham gia transaction database?
-7. Saga khác distributed transaction ở cách commit và phục hồi như thế nào?
-8. Compensation khác rollback ra sao và vì sao compensation có thể thất bại?
-9. Làm thế nào để xử lý timeout khi không biết upstream đã commit hay chưa?
-10. Vì sao consumer cần idempotency và kiểm soát thứ tự event?
-11. Khi nào nên dùng read model eventual consistency và khi nào phải kiểm tra lại ở write model?
-12. Reconciliation và observability giúp hệ thống hội tụ như thế nào?
+1. What is a consistency boundary, and which invariants does an Aggregate protect?
+2. Why can't a local transaction automatically roll back changes already committed in another context?
+3. What types of data suit strong consistency vs. eventual consistency?
+4. What user expectations does read-your-writes address?
+5. What operational costs and limitations accompany 2PC?
+6. Why don't HTTP calls automatically participate in database transactions?
+7. How does a Saga differ from a distributed transaction in commit and recovery?
+8. How does compensation differ from rollback, and why can compensation fail?
+9. How should timeouts be handled when you do not know whether upstream committed?
+10. Why do consumers need idempotency and event ordering control?
+11. When should you use an eventually consistent read model vs. re-checking in the write model?
+12. How do reconciliation and observability help a system converge?
 
-## Kết luận
+## Conclusion
 
-Nhất quán liên context cần được thiết kế theo quyền sở hữu dữ liệu, invariant và hậu quả nghiệp vụ của độ trễ. Aggregate và local transaction bảo vệ những điều kiện phải đúng ngay trong consistency boundary. Event, outbox và saga phối hợp các bước ở nhiều context khi nghiệp vụ chấp nhận trạng thái trung gian. Distributed transaction có thể phù hợp trong một số môi trường nhưng đi kèm chi phí về hỗ trợ giao thức, khóa, độ sẵn sàng và vận hành.
+Cross-context consistency must be designed around data ownership, invariants, and the business consequences of latency. Aggregates and local transactions protect conditions that must hold immediately within a consistency boundary. Events, outboxes, and sagas coordinate steps across multiple contexts when the business tolerates intermediate states. Distributed transactions can fit in certain environments, yet carry costs in protocol support, locking, availability, and operations.
 
-Hãy xác định điều gì phải đúng trước commit, điều gì có thể hoàn tất dần và người dùng cần nhìn thấy trạng thái nào. Mô hình hóa pending, timeout, unknown outcome, retry, idempotency, compensation và reconciliation ngay từ đầu. Khi cam kết nhất quán được diễn đạt rõ, hệ thống có thể phục hồi sau lỗi mà không giả định một giao dịch phân tán miễn phí.
+Identify what must hold before commit, what can finish progressively, and which status users should see. Model pending states, timeouts, unknown outcomes, retries, idempotency, compensation, and reconciliation from the start. When consistency commitments are stated clearly, the system can recover from failures without assuming a free distributed transaction.

@@ -1,97 +1,97 @@
-# Rolling Update, Blue-Green và Canary Deployment
+# Rolling Update, Blue-Green, and Canary Deployment
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Một dịch vụ đang phục vụ người dùng cần được nâng cấp thường xuyên: sửa lỗi, vá bảo mật, thay đổi API, thêm tính năng hoặc tối ưu hiệu năng. Nếu dừng toàn bộ dịch vụ trước khi triển khai, người dùng sẽ gặp lỗi hoặc gián đoạn. Nếu đẩy phiên bản mới tới toàn bộ traffic ngay lập tức, một lỗi nhỏ trong bản phát hành có thể ảnh hưởng toàn hệ thống.
+A user-facing service requires regular upgrades: bug fixes, security patches, API changes, new features, or performance optimizations. Stopping the entire service before deploying causes errors or downtime for users. Pushing a new version to 100% of traffic immediately means a small release defect can impact the entire system.
 
-**Deployment strategy** là cách thay phiên bản đang chạy, điều phối instance và luồng request, kiểm chứng phiên bản mới và phản ứng khi phát hiện sự cố.
+A **deployment strategy** defines how running versions are replaced, how instances and request flows are orchestrated, how new versions are verified, and how the system responds when issues arise.
 
-Bài này tập trung vào ba cách triển khai quan trọng trong kiến trúc Microservices:
+This lesson focuses on three key deployment strategies in Microservices architecture:
 
-1. **Rolling update:** thay các instance cũ bằng instance mới từng phần.
-2. **Blue-green deployment:** duy trì hai môi trường/phân nhóm hoàn chỉnh, chuyển traffic từ nhóm đang hoạt động sang nhóm mới.
-3. **Canary deployment:** đưa một tỷ lệ traffic hoặc một nhóm người dùng nhỏ sang phiên bản mới, giám sát rồi mở rộng dần.
+1. **Rolling update:** replacing old instances with new ones incrementally.
+2. **Blue-green deployment:** maintaining two complete environments/pools and shifting traffic from the active pool to the new pool.
+3. **Canary deployment:** directing a small percentage of traffic or a small user cohort to the new version, monitoring it, and gradually expanding.
 
-Sau khi đọc, người học cần hiểu được cách hoạt động, sự khác nhau về rủi ro, tài nguyên, yêu cầu hạ tầng, giám sát và rollback; biết lựa chọn chiến lược cho từng dịch vụ và xây dựng một quy trình triển khai an toàn.
+After reading, learners should understand how each works, their differences in risk, resource requirements, infrastructure prerequisites, monitoring, and rollback; know how to pick a strategy for each service; and build a safe deployment workflow.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Release và deployment
+### 2.1. Release and Deployment
 
-- **Build artifact:** file/binary/container image được tạo từ mã nguồn, thường có version, build ID, Git commit và image digest.
-- **Release:** tập thay đổi phần mềm được công bố để có thể triển khai.
-- **Deployment:** hành động đưa artifact vào một môi trường cụ thể, thay đổi workload và traffic đang phục vụ.
-- **Rollout:** quá trình đưa version mới tới nhiều instance hoặc nhóm người dùng theo các giai đoạn.
-- **Rollback:** chuyển hệ thống về artifact/cấu hình hoặc luồng traffic trước đó theo một phương án đã chuẩn bị.
-- **Roll forward:** phát hành bản sửa mới thay vì đưa về bản cũ, phù hợp khi dữ liệu/schema không thể quay ngược.
-- **Traffic shifting:** điều chỉnh request đi tới phiên bản cũ và mới theo một quy tắc.
-- **Readiness:** khả năng của instance xử lý request mới ở thời điểm hiện tại.
-- **Liveness:** tín hiệu cho biết tiến trình còn sống/không thể tự phục hồi và có thể cần restart.
-- **Drain:** ngừng nhận request mới, cho các request/connection hiện tại kết thúc có kiểm soát.
+- **Build artifact:** a file/binary/container image produced from source code, typically carrying a version, build ID, Git commit, and image digest.
+- **Release:** a published set of software changes ready to be deployed.
+- **Deployment:** the act of placing an artifact into a specific environment, changing the active workload and serving traffic.
+- **Rollout:** the phased process of delivering a new version to multiple instances or user cohorts.
+- **Rollback:** reverting the system to a prior artifact/configuration or traffic flow following a prepared plan.
+- **Roll forward:** releasing a new fix instead of reverting to the old version, appropriate when data/schemas cannot be reversed.
+- **Traffic shifting:** adjusting the routing of requests between old and new versions according to defined rules.
+- **Readiness:** an instance's current ability to process new requests.
+- **Liveness:** a signal indicating whether a process is alive or unrecoverably stuck and may need a restart.
+- **Drain:** stopping incoming new requests while allowing active requests/connections to finish cleanly.
 
-Một version có thể được triển khai nhiều lần tới các môi trường và vùng khác nhau. Deployment thành công theo CI/CD không tự động đảm bảo rằng người dùng đang nhận hành vi đúng; kết quả runtime mới là điều cần quan sát.
+A single version can be deployed multiple times across different environments and regions. A green CI/CD deployment does not automatically guarantee users receive correct behavior; runtime outcomes must be observed.
 
-### 2.2. Không đồng nhất "zero downtime" với "zero risk"
+### 2.2. Do Not Equate "Zero Downtime" with "Zero Risk"
 
-Triển khai không gián đoạn đòi hỏi nhiều điều kiện: đủ replica, load balancer chuyển hướng đúng, readiness chính xác, xử lý shutdown/long-lived connection và hợp đồng API/database có tương thích. Ngay cả khi request không bị đứt, phiên bản mới vẫn có thể tính sai dữ liệu hoặc tạo side effect không mong muốn.
+Zero-disruption deployment requires multiple conditions: sufficient replicas, accurate load balancer routing, reliable readiness, proper shutdown/long-lived connection handling, and compatible API/database contracts. Even if no requests drop, a new version can still compute wrong data or create unintended side effects.
 
-**Zero downtime** là mục tiêu vận hành; **safe deployment** còn cần correctness, khả năng quan sát và rollback phù hợp.
+**Zero downtime** is an operational goal; **safe deployment** also demands correctness, observability, and viable rollbacks.
 
-### 2.3. Định danh phiên bản nhất quán
+### 2.3. Consistent Version Identification
 
-Nên gắn định danh phiên bản vào:
+Attach version identifiers to:
 
-- Container image digest và build metadata.
-- Kubernetes Deployment/Pod labels hoặc annotations.
-- OpenTelemetry service.version trên spans.
-- Structured logs và metrics ở mức cardinality kiểm soát.
-- Deployment events và dashboard annotations.
-- Feature flag, config revision và migration version nếu có.
+- Container image digests and build metadata.
+- Kubernetes Deployment/Pod labels or annotations.
+- OpenTelemetry `service.version` on spans.
+- Structured logs and metrics with controlled cardinality.
+- Deployment events and dashboard annotations.
+- Feature flags, config revisions, and migration versions if applicable.
 
-Khi hai phiên bản chạy đồng thời, các dữ liệu này giúp xác định request lỗi đã thật sự đi qua instance nào.
+When two versions run concurrently, this metadata reveals which instances actually handled failing requests.
 
-## 3. So sánh tổng quan
+## 3. High-Level Comparison
 
-| Tiêu chí | Rolling update | Blue-green | Canary |
+| Criterion | Rolling Update | Blue-Green | Canary |
 |---|---|---|---|
-| Cách thay bản | Thay dần instance | Giữ hai nhóm rồi chuyển traffic | Chuyển traffic từ ít tới nhiều |
-| Bản cũ/mới cùng tồn tại | Có, trong rollout | Có, thường hai môi trường | Có, trong các giai đoạn |
-| Traffic shift chính | Theo số pod/endpoint được thay | Chuyển selector/router/LB | Theo tỷ lệ, cohort hoặc rule |
-| Tài nguyên thêm | Thường vừa phải | Có thể gần gấp đôi cho môi trường green | Tùy số replica và mức phân tích |
-| Kiểm chứng với traffic thật | Trong rollout, nhưng khó tách chính xác | Có thể smoke test trước switch | Rất phù hợp cho thí nghiệm tăng dần |
-| Rollback | Đưa image cũ trở lại, rolling ngược | Chuyển traffic về blue nếu còn khả dụng | Giảm tỷ lệ/đưa traffic về stable |
-| Rủi ro phổ biến | Lỗi lan dần khi thay pod; mixed versions | Chuyển toàn bộ có blast radius lớn | Mẫu nhỏ nhiễu; routing và đo lường phức tạp |
-| Điều kiện nền tảng | Scheduler, health checks, capacity | Hai nhóm đủ độc lập, switch chính xác | Controller/routing hỗ trợ tỷ lệ hoặc cohort |
-| Trường hợp phù hợp | Thay đổi rủi ro thấp, dịch vụ stateless | Cần chuyển nhanh và rollback traffic | Thay đổi có rủi ro, cần kiểm chứng production |
+| Replacement method | Replace instances incrementally | Maintain two pools, then switch traffic | Shift traffic from small to full share |
+| Old and new coexist | Yes, during rollout | Yes, typically two environments | Yes, across stages |
+| Primary traffic shift | Follows replaced Pods/endpoints | Switch selector/router/LB | By percentage, cohort, or rule |
+| Extra resource overhead | Generally moderate | Potentially near double for green pool | Depends on replica count and analysis scope |
+| Verification on live traffic | During rollout, hard to isolate cleanly | Smoke testing possible before cutover | Well-suited for incremental experiments |
+| Rollback | Re-apply old image, reverse rolling | Switch traffic back to blue if still healthy | Dial percentage down / route back to stable |
+| Common risks | Bugs spread as Pods replace; mixed versions | Full cutover has a large blast radius | Small samples are noisy; routing/metrics complex |
+| Platform prerequisites | Scheduler, health checks, capacity | Two independent pools, accurate switch | Controller/router supporting weights or cohorts |
+| Best suited for | Low-risk changes, stateless services | Fast cutover and traffic-level rollback | Higher-risk changes needing production validation |
 
-Bảng phản ánh đặc điểm thông dụng; thực tế có thể kết hợp chiến lược, ví dụ dùng rolling update để thay replica trong chính nhóm canary, hoặc blue-green kết hợp canary traffic shift.
+This table reflects common traits; in practice, strategies combine—for instance, using rolling updates to replace replicas inside a Green environment, or pairing blue-green pools with canary traffic shifting.
 
-## 4. Rolling Update là gì?
+## 4. What Is a Rolling Update?
 
-**Rolling update** thay instance phiên bản cũ bằng instance mới theo từng đợt, trong khi dịch vụ vẫn phục vụ request.
+A **rolling update** replaces old-version instances with new-version instances in batches while the service continues handling requests.
 
-Ví dụ đang có 6 replica A (bản v1) và muốn chuyển sang v2:
+For example, moving 6 replicas from A (v1) to B (v2):
 
 ~~~text
-Bước 0: A A A A A A
-Bước 1: A A A A A B
-Bước 2: A A A A B B
-Bước 3: A A A B B B
-Bước 4: A A B B B B
-Bước 5: A B B B B B
-Bước 6: B B B B B B
+Step 0: A A A A A A
+Step 1: A A A A A B
+Step 2: A A A A B B
+Step 3: A A A B B B
+Step 4: A A B B B B
+Step 5: A B B B B B
+Step 6: B B B B B B
 ~~~
 
-Trong quá trình này, load balancer có thể đưa các request khác nhau tới A và B. Nếu service là stateless và hợp đồng backward-compatible, người dùng thường không cảm nhận ngắt quãng. Nếu v2 đổi schema hoặc API theo cách không tương thích với v1, sự cùng tồn tại tạo rủi ro.
+Throughout this process, the load balancer sends requests to both A and B. If the service is stateless and contracts are backward-compatible, users usually notice no interruption. If v2 changes schemas or APIs incompatibly with v1, coexistence introduces risk.
 
-### 4.1. Cơ chế trong Kubernetes Deployment
+### 4.1. Mechanics in a Kubernetes Deployment
 
-Kubernetes Deployment hỗ trợ RollingUpdate. Hai tham số quan trọng:
+Kubernetes Deployments support `RollingUpdate` with two key parameters:
 
-- **maxSurge:** số pod được phép tạo thêm so với số replicas mong muốn trong quá trình rollout.
-- **maxUnavailable:** số pod có thể không khả dụng so với số replicas mong muốn trong quá trình rollout.
+- **maxSurge:** how many Pods may be created above the desired replica count during rollout.
+- **maxUnavailable:** how many Pods may be unavailable relative to the desired replica count during rollout.
 
-Ví dụ 6 replica, maxSurge=2 và maxUnavailable=1: controller có thể tạo thêm tối đa 2 pod (thông thường không vượt quá 8 pod theo cấu hình ReplicaSet đang quản lý) và cho phép số available pod giảm tới 5 trong quá trình thay. Giá trị thực theo controller, readiness và trạng thái cluster; không suy rằng mỗi đợt luôn đúng 2 pod.
+For example, with 6 replicas, `maxSurge=2`, and `maxUnavailable=1`: the controller may add up to 2 extra Pods (normally not exceeding 8 total Pods managed by the ReplicaSets) and allow available Pods to drop to 5 during replacement. Exact progression depends on controller behavior, readiness, and cluster state; do not assume every batch strictly swaps 2 Pods at a time.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -133,45 +133,45 @@ spec:
             failureThreshold: 3
 ~~~
 
-Manifest mang tính minh họa. Production nên pin image digest bất biến, cấu hình resources, security, startupProbe nếu khởi động lâu, timeout/probe thresholds phù hợp và quy trình shutdown. Tham số đúng phụ thuộc capacity và SLO của service.
+This manifest is illustrative. Production deployments should pin immutable image digests, define resource requests/limits, security settings, `startupProbe` if startup is slow, appropriate timeouts/probe thresholds, and shutdown handling. Exact values depend on service capacity and SLOs.
 
-### 4.2. maxSurge và maxUnavailable là bài toán capacity
+### 4.2. maxSurge and maxUnavailable Are a Capacity Problem
 
-Một Deployment với 10 replica mà maxUnavailable=3 có thể tạm mất 30% capacity nếu các pod mới chưa ready. Nếu hệ thống đang chạy gần saturation, việc mất capacity sẽ làm latency tăng hoặc phát sinh lỗi.
+A 10-replica Deployment with `maxUnavailable=3` can temporarily lose 30% of capacity while new Pods are not yet ready. If the system runs near saturation, that capacity dip spikes latency or triggers errors.
 
-Cần đặt các tham số theo:
+Set parameters based on:
 
-- Peak RPS và concurrency.
-- Số request tối đa mỗi pod xử lý an toàn.
-- CPU/memory requests và giới hạn node capacity.
-- Startup/warm-up time.
-- Số replica còn có thể nhận request khi pod bị drain.
-- PDB, autoscaling, quota và sự sẵn sàng của cluster.
+- Peak RPS and concurrency.
+- Safe request throughput per Pod.
+- CPU/memory requests and node capacity limits.
+- Startup/warm-up duration.
+- Remaining replicas available to handle requests while Pods drain.
+- PDBs, autoscaling, quotas, and cluster readiness.
 
-maxSurge lớn không có nghĩa capacity thực sự đủ: scheduler có thể không đặt được pod nếu thiếu CPU/memory/quota, hoặc pod mới chưa đủ kết nối tới dependency.
+A large `maxSurge` does not guarantee actual capacity: the scheduler may fail to place surge Pods due to CPU/memory/quota shortages, or new Pods may lack established dependency connections.
 
-### 4.3. Readiness kiểm soát thời điểm nhận traffic
+### 4.3. Readiness Controls When Traffic Arrives
 
-Readiness nên trả thành công khi service đã có khả năng nhận request với hợp đồng dự kiến. Ví dụ ứng dụng đã khởi động HTTP server nhưng chưa load config cần thiết, chưa tạo kết nối tối thiểu hoặc chưa warm cache quan trọng; nếu readiness trả thành công quá sớm, traffic sẽ tới instance chưa chuẩn bị xong.
+Readiness should succeed only when the service can fulfill its expected contract. For example, an app may start its HTTP server before loading required configs, establishing minimum connections, or warming critical caches; if readiness passes too early, traffic hits unprepared instances.
 
-Liveness dùng để quyết định restart tiến trình bị lỗi, không nên phụ thuộc mù vào mọi external dependency. Nếu một database chung có sự cố và tất cả pod cùng fail liveness, hệ thống có thể rơi vào restart storm. Readiness và liveness có mục tiêu khác nhau.
+Liveness decides when to restart a broken process and should not blindly depend on every external service. If a shared database glitches and all Pods fail liveness simultaneously, the system enters a restart storm. Readiness and liveness serve different goals.
 
-### 4.4. Drain và graceful shutdown
+### 4.4. Draining and Graceful Shutdown
 
-Khi thay pod, cần:
+When replacing a Pod:
 
-1. Dừng nhận request mới (readiness false hoặc rút endpoint khỏi router).
-2. Cho load balancer/sidecar đủ thời gian cập nhật danh sách endpoint.
-3. Hoàn tất hoặc hủy có kiểm soát các request in-flight.
-4. Đóng consumer, scheduler, connection và tài nguyên.
-5. Không làm mất job/message chưa được ack.
-6. Chỉ dừng tiến trình khi trong thời gian grace period phù hợp.
+1. Stop accepting new requests (fail readiness or pull endpoint from router).
+2. Allow load balancers/sidecars time to update endpoint lists.
+3. Finish or cleanly cancel in-flight requests.
+4. Close consumers, schedulers, connections, and resources.
+5. Never lose unacknowledged jobs/messages.
+6. Exit the process within an appropriate grace period.
 
-Với gRPC streaming, WebSocket và long polling, cần chiến lược chuyển kết nối; không thể giả định tất cả kết thúc trong vài giây.
+For gRPC streaming, WebSockets, and long polling, design connection-migration strategies; you cannot assume all connections close within seconds.
 
-### 4.5. Rolling rollback
+### 4.5. Rolling Rollback
 
-Nếu rollout v2 có lỗi, có thể dừng progression và trở về revision cũ. Trong Kubernetes, các lệnh như sau thường dùng để quan sát và rollback Deployment:
+If a v2 rollout fails, pause progression and revert to a prior revision. In Kubernetes, commands such as these observe and roll back a Deployment:
 
 ~~~bash
 kubectl rollout status deployment/catalog-api
@@ -179,40 +179,40 @@ kubectl rollout history deployment/catalog-api
 kubectl rollout undo deployment/catalog-api
 ~~~
 
-Những lệnh này là ví dụ cho môi trường Kubernetes có đúng resource và quyền truy cập. Lịch sử revision phụ thuộc cấu hình và những revision còn lưu. Quá trình undo cũng cần thay pod, kiểm tra readiness và có thể mất thời gian. Nếu schema/dữ liệu đã bị thay đổi không tương thích, undo image không tự khôi phục hệ thống.
+These commands are examples for Kubernetes clusters with appropriate resources and permissions. Revision history depends on configuration and retained revisions. An undo still swaps Pods, checks readiness, and takes time. If schemas/data changed incompatibly, undoing the image alone will not restore the system.
 
-## 5. Blue-Green Deployment là gì?
+## 5. What Is a Blue-Green Deployment?
 
-**Blue-green** duy trì hai nhóm phục vụ độc lập ở mức đủ để vận hành:
+**Blue-green** maintains two sufficiently independent serving groups:
 
-- **Blue:** version đang nhận traffic production.
-- **Green:** version mới đã được deploy và chuẩn bị để nhận traffic.
+- **Blue:** the version currently serving production traffic.
+- **Green:** the newly deployed version prepared to take traffic.
 
-Sau kiểm tra, router/load balancer/service selector chuyển traffic từ Blue sang Green. Có thể giữ Blue trong khoảng quan sát để chuyển lại nhanh nếu Green có vấn đề.
+After verification, a router/load balancer/service selector flips traffic from Blue to Green. Blue can remain standing for an observation window to allow rapid switch-back if Green misbehaves.
 
 ~~~text
-Trước switch:
+Before switch:
 Users --> Load Balancer --> BLUE (v1) [active]
                        \-> GREEN (v2) [standby/test]
 
-Sau switch:
+After switch:
 Users --> Load Balancer --> GREEN (v2) [active]
                        \-> BLUE (v1) [standby/rollback]
 ~~~
 
-Blue/green chỉ là nhãn tương đối. Khi một release mới xuất hiện, vai trò có thể đảo lại; không nên xây quy trình cố định "Blue luôn cũ, Green luôn mới".
+Blue and green are purely relative labels. On the next release, their roles swap; never hardcode workflows assuming "Blue is always old, Green is always new."
 
-### 5.1. Cách chuyển traffic
+### 5.1. Traffic Switching Mechanisms
 
-Có nhiều cách:
+Options include:
 
-- Đổi backend của load balancer.
-- Đổi selector của một Kubernetes Service nếu các pod có label đúng.
-- Đổi rule của API Gateway, ingress hoặc service mesh.
-- Đổi DNS, nhưng cần chú ý DNS caching/TTL và kết nối lâu; DNS không thường đảm bảo switch đồng loạt tức thời.
-- Dùng weighted routing để chuyển dần, khi đó blue-green trở thành biến thể kết hợp canary.
+- Updating load balancer backend pools.
+- Changing a Kubernetes Service selector when Pods carry appropriate labels.
+- Updating API Gateway, ingress, or service mesh routing rules.
+- Updating DNS, keeping in mind DNS caching/TTL and long-lived connections; DNS rarely provides instantaneous cutover.
+- Using weighted routing for gradual shifting, turning blue-green into a hybrid with canary.
 
-Ví dụ phân nhóm pod bằng labels và Service selector:
+Example grouping Pods via labels and Service selector:
 
 ~~~yaml
 apiVersion: v1
@@ -228,44 +228,44 @@ spec:
       targetPort: 8080
 ~~~
 
-Khi Green đã ready, hệ thống điều phối có thể cập nhật selector color sang green. Đây là ví dụ cơ chế, không phải quy trình đủ cho production: cần kiểm tra bộ điều khiển hiện tại, traffic từ ingress, kết nối đang tồn tại và việc cập nhật endpoint đã hoàn tất.
+Once Green is ready, automation updates the `color` selector to `green`. This illustrates the mechanism, not a complete production workflow: check active controllers, ingress behavior, existing persistent connections, and full endpoint propagation.
 
-### 5.2. Kiểm thử Green trước khi switch
+### 5.2. Testing Green Before Switching
 
-Có thể chạy:
+Run:
 
-- Smoke test HTTP và contract.
+- HTTP smoke tests and contract checks.
 - Readiness/startup checks.
-- Kết nối database/cache/broker.
-- Kiểm thử cấu hình môi trường.
-- Synthetic transactions có dữ liệu an toàn.
-- Security checks cần thiết.
-- Test nghiệp vụ với sandbox/mock hợp lệ.
+- Database/cache/broker connectivity checks.
+- Environment configuration validation.
+- Safe synthetic transactions.
+- Required security checks.
+- Business tests using valid sandboxes/mocks.
 
-**Lưu ý side effects:** nếu Green dùng chung production database và broker, một lệnh smoke test có thể tạo đơn, gửi mail hoặc thu tiền thật. Cần dùng test account, sandbox provider, dữ liệu được cô lập hoặc thao tác an toàn có thể dọn đúng cách. Không gửi request thử có nguy cơ gây giao dịch thật không thể hoàn tác.
+**Side-effect warning:** if Green shares the production database and broker, a smoke test could place real orders, send emails, or charge cards. Use test accounts, sandbox providers, isolated test data, or safe operations that clean up properly. Never send test requests capable of causing irreversible real transactions.
 
-### 5.3. Rollback bằng switch
+### 5.3. Rollback by Switching Back
 
-Lợi thế lớn của blue-green là có thể chuyển traffic ngược về Blue khi Blue còn khỏe và tương thích dữ liệu. Tuy nhiên vẫn có giới hạn:
+Blue-green's major advantage is fast traffic switch-back to Blue while Blue remains healthy and data-compatible. Still, limits apply:
 
-- Cache và session có thể không tương thích.
-- Green có thể đã ghi dữ liệu mà Blue không đọc được.
-- Persistent connection còn giữ kết nối Green.
-- Queue consumers Green có thể tiếp tục xử lý message sau khi HTTP traffic đã được chuyển.
-- Các bản ghi hoặc side effects tạo bởi Green không tự biến mất.
-- Hạ tầng Blue có thể đã bị scale down quá sớm.
+- Caches and sessions may be incompatible.
+- Green may have written data Blue cannot read.
+- Persistent connections may stay pinned to Green.
+- Green's queue consumers may keep processing messages after HTTP traffic flips back.
+- Records or side effects already created by Green do not vanish.
+- Blue's infrastructure may have been scaled down too early.
 
-Blue-green rollback nhanh ở **lớp routing**, nhưng không có nghĩa rollback được tất cả side effects.
+Blue-green rolls back fast at the **routing layer**, which does not mean all side effects roll back.
 
-### 5.4. Chi phí và điểm cần bảo vệ
+### 5.4. Cost and Protection Requirements
 
-Nếu cả hai môi trường cần đủ replicas, tài nguyên compute/memory có thể tăng mạnh. Với stateful services, database đôi khi vẫn dùng chung; tạo bản sao database độc lập có thể tăng độ phức tạp và rủi ro nhất quán dữ liệu. Phải xác định thành phần nào được duplicate, thành phần nào shared.
+If both environments need full replica counts, compute/memory costs can surge dramatically. For stateful services, databases are often still shared; duplicating databases adds major complexity and data consistency risks. Clarify which components are duplicated and which are shared.
 
-Môi trường Green cần có routing riêng để test trước switch và phải được bảo vệ khỏi traffic không mong muốn. Không để cả Blue và Green cùng chạy scheduler hoặc consumer có side effects nếu chỉ một nhóm được phép giữ quyền xử lý.
+Green needs dedicated test routing before cutover and protection from unintended traffic. Never let both Blue and Green run side-effecting schedulers or consumers simultaneously if only one group should hold processing authority.
 
-## 6. Canary Deployment là gì?
+## 6. What Is a Canary Deployment?
 
-**Canary** là chiến lược gửi một phần nhỏ traffic hoặc một nhóm user/tenant có kiểm soát tới version mới. Quan sát kết quả; nếu ổn thì tăng dần, nếu không thì giảm hoặc dừng traffic.
+A **canary** strategy sends a small slice of traffic or a controlled user/tenant group to the new version. Observe outcomes; expand gradually if healthy, or dial back/halt if issues appear.
 
 ~~~text
 Stage 0: v1 = 100%, v2 =   0%
@@ -276,21 +276,21 @@ Stage 4: v1 =  50%, v2 =  50%
 Stage 5: v1 =   0%, v2 = 100%
 ~~~
 
-Điểm khác rolling update: **canary tập trung vào kiểm soát nhóm traffic và quyết định dựa trên dữ liệu**, không chỉ số pod đã thay. Nếu chỉ có 1 pod mới trong tổng 10 pod mà load balancer phân phối đều, phiên bản mới có thể nhận khoảng 10% request, nhưng không chắc đúng 10% traffic có cùng tính chất; mức thực tế còn phụ thuộc connection/session và routing.
+Difference from rolling updates: **canary focuses on controlled traffic cohorts and data-driven decisions**, not merely how many Pods were swapped. Adding 1 new Pod alongside 9 old Pods behind an even LB might send roughly 10% of requests to the new version, yet not necessarily 10% of equivalent traffic; real ratios depend on connections/sessions and routing.
 
-### 6.1. Các cách chọn canary cohort
+### 6.1. Ways to Select Canary Cohorts
 
-- **Random weighted traffic:** chuyển 1%, 5% hoặc 25% request theo trọng số.
-- **Sticky cohort:** user/tenant/session ổn định ở cùng version trong một khoảng.
-- **Internal users:** nhân viên hoặc nhóm kiểm thử được chỉ định.
-- **Tenant/region:** rollout tới một nhóm khách hàng, vùng hay cluster trước.
-- **Feature exposure:** cùng binary nhưng bật đường code mới cho một phần người dùng.
+- **Random weighted traffic:** shift 1%, 5%, or 25% of requests by weight.
+- **Sticky cohort:** keep a user/tenant/session on the same version for a window.
+- **Internal users:** employees or designated QA testers.
+- **Tenant/region:** roll out to a specific customer group, region, or cluster first.
+- **Feature exposure:** same binary, enabling new code paths for a subset of users.
 
-Canary theo tenant hoặc region có thể tạo sai lệch mẫu vì hành vi user và tải khác stable. Khi so sánh phải ghi lại phương pháp phân nhóm; không mặc định canary và stable tương đương thống kê.
+Canarying by tenant or region can introduce sampling bias because user behavior and load differ from stable cohorts. Document cohort selection methods; never assume canary and stable traffic are statistically identical by default.
 
-### 6.2. Weighted routing
+### 6.2. Weighted Routing
 
-Trong một số kiến trúc, ingress/service mesh/API Gateway có thể điều phối trọng số:
+In some architectures, an ingress, service mesh, or API Gateway controls weights:
 
 ~~~text
             +----> Stable v1 (95%)
@@ -298,37 +298,37 @@ Client -> Router
             +----> Canary v2 (5%)
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- Định tuyến có thể kiểm soát và quan sát được.
-- Bản mới có đủ replica/capacity cho traffic thực.
-- Có metric request volume theo version.
-- Có thể chuyển traffic về stable nhanh.
-- Cơ chế sticky session nếu yêu cầu state compatibility.
-- Logic routing không dựa vào thông tin do client tự khai mà chưa xác thực.
+- Controllable and observable routing.
+- Enough new-version replicas/capacity for live traffic.
+- Request-volume metrics broken down by version.
+- Fast ability to shift traffic back to stable.
+- Sticky session handling if state compatibility demands it.
+- Routing logic never trusting unverified client-supplied headers.
 
-Không đồng nhất "5% pod" với "5% traffic": nếu pod có capacity khác nhau, session affinity hoặc request duration khác nhau, tỷ lệ thực có thể lệch đáng kể.
+Do not equate "5% of Pods" with "5% of traffic": differing Pod capacities, session affinity, or request durations can skew actual traffic splits considerably.
 
-### 6.3. Các bước rollout
+### 6.3. Rollout Stages
 
-Một quy trình ví dụ:
+Example workflow:
 
-1. Deploy canary v2 ở trạng thái không nhận hoặc nhận rất ít traffic.
-2. Chạy readiness/smoke tests.
-3. Chuyển 1% traffic, ghi mốc và bắt đầu cửa sổ phân tích.
-4. Nếu đủ mẫu và guardrails ổn, chuyển 5%.
-5. So sánh cùng route/cohort và tăng 25%.
-6. Quan sát peak load, latency, retry, business metrics.
-7. Tăng 50% rồi 100% theo ngân sách rủi ro.
-8. Theo dõi sau hoàn tất và chỉ loại bỏ stable sau khi rollback window phù hợp.
+1. Deploy canary v2 receiving zero or minimal traffic.
+2. Run readiness/smoke tests.
+3. Shift 1% traffic, record a marker, and begin the analysis window.
+4. If sample size and guardrails pass, advance to 5%.
+5. Compare identical routes/cohorts and advance to 25%.
+6. Monitor peak load, latency, retries, and business metrics.
+7. Advance to 50%, then 100% within your risk budget.
+8. Monitor post-completion and decommission stable only after a suitable rollback window.
 
-Các tỷ lệ và thời gian dừng là ví dụ, không phải ngưỡng mặc định cho mọi hệ thống. Một service có 50 request/ngày cần cách lấy mẫu rất khác service có 50.000 request/phút.
+Percentages and pause durations are examples, not universal defaults. A service handling 50 requests/day needs very different sampling from one handling 50,000 requests/minute.
 
-### 6.4. Controller triển khai nâng cao
+### 6.4. Advanced Deployment Controllers
 
-Các giải pháp progressive delivery như Argo Rollouts, Flagger hoặc khả năng tương tự của nền tảng có thể kết hợp traffic shifting, analysis, metric queries, pause/abort và rollback. Quy tắc cấu hình cụ thể phụ thuộc controller, ingress/service mesh và phiên bản đang dùng.
+Progressive delivery tools such as Argo Rollouts, Flagger, or equivalent platform features combine traffic shifting, metric queries, automated analysis, pause/abort, and rollback. Exact configuration depends on the controller, ingress/service mesh, and version used.
 
-Ví dụ ý tưởng các bước:
+Conceptual step example:
 
 ~~~yaml
 strategy:
@@ -345,49 +345,49 @@ strategy:
       - setWeight: 100
 ~~~
 
-Đoạn YAML là **mảnh cấu hình ý tưởng**, chưa phải manifest Kubernetes đầy đủ và không thể áp trực tiếp nếu cluster chưa cài/đấu nối controller phù hợp. Pause không tự bảo đảm hệ thống an toàn; cần các phân tích SLI và quy tắc ra quyết định.
+This YAML is a **conceptual snippet**, not a complete Kubernetes manifest, and cannot be applied unless a compatible controller is installed and wired up. Pauses alone do not guarantee safety; you need SLI analyses and explicit decision rules.
 
-## 7. Khi nào chọn chiến lược nào?
+## 7. When to Choose Which Strategy?
 
-### 7.1. Dịch vụ stateless, thay đổi tương thích
+### 7.1. Stateless Service, Compatible Changes
 
-Ví dụ API Catalog với 6 replica, không thay đổi schema và có smoke test tốt. **Rolling update** thường là lựa chọn gọn, tiết kiệm tài nguyên, dễ tích hợp với scheduler.
+For example, a 6-replica Catalog API with no schema changes and solid smoke tests. **Rolling update** is usually clean, resource-efficient, and native to the scheduler.
 
-### 7.2. Cần khả năng chuyển traffic nhanh
+### 7.2. Need Fast Traffic Cutover
 
-Ví dụ một ứng dụng web với nhiều service đóng gói cùng một môi trường và có đủ tài nguyên duy trì hai bản. **Blue-green** thuận tiện nếu routing switch và kiểm thử Green được chuẩn hóa.
+For example, a web application bundling several services in one environment with sufficient resources to run two copies. **Blue-green** is convenient once routing switches and Green verification are standardized.
 
-### 7.3. Thay đổi nghiệp vụ nhạy cảm
+### 7.3. Sensitive Business Changes
 
-Ví dụ thay thuật toán đề xuất, đường thanh toán hoặc cách tính cước. **Canary** giúp giới hạn phạm vi tác động ban đầu, đo cả business correctness và tăng traffic có kiểm soát.
+For example, changing a recommendation algorithm, payment path, or pricing engine. **Canary** limits initial blast radius, measures business correctness, and ramps traffic under guardrails.
 
-### 7.4. Dịch vụ có state hoặc kết nối dài
+### 7.4. Stateful Services or Long-Lived Connections
 
-Không có chiến lược nào tự giải quyết tương thích state, WebSocket, gRPC streaming, database migration hoặc message processing. Phải bổ sung phiên bản contract, session migration, graceful shutdown và khả năng resume.
+No deployment strategy solves state compatibility, WebSockets, gRPC streaming, database migrations, or message processing by itself. You must pair it with contract versioning, session migration, graceful shutdown, and resume protocols.
 
-### 7.5. Lựa chọn không loại trừ nhau
+### 7.5. Strategies Are Not Mutually Exclusive
 
-Có thể dùng:
+You can combine:
 
-- Rolling update **bên trong** nhóm Green trước khi switch.
-- Blue-green hai môi trường và weighted routing để canary từ Blue sang Green.
-- Kubernetes rolling update cho các pod của bản canary.
-- Feature flag để bật một tính năng sau khi deploy mã nguồn bằng rolling.
-- Canary theo region cho thay đổi infrastructure, rồi rolling theo từng cluster.
+- Rolling updates **inside** the Green group before cutover.
+- Blue-green environments paired with weighted routing to canary from Blue to Green.
+- Kubernetes rolling updates for canary Pods.
+- Feature flags to activate a feature after deploying code via rolling updates.
+- Regional canarying for infrastructure changes, followed by per-cluster rolling updates.
 
-Lựa chọn nên dựa trên blast radius, mức độ rủi ro, SLO, traffic, chi phí tài nguyên, tốc độ rollback và khả năng đo lường.
+Choose based on blast radius, risk level, SLOs, traffic, resource cost, rollback speed, and measurability.
 
-## 8. Readiness, liveness và startup probes
+## 8. Readiness, Liveness, and Startup Probes
 
-Trong container orchestration, health checks ảnh hưởng trực tiếp đến mức độ an toàn của rollout.
+In container orchestration, health checks directly govern rollout safety.
 
-**Readiness probe:** quyết định pod có nên được đưa vào danh sách endpoint nhận request hay không. Nếu chưa ready, request mới không nên được gửi tới nó.
+**Readiness probe:** decides whether a Pod should join the active endpoint list. If not ready, new requests should not reach it.
 
-**Liveness probe:** nhận diện process bị kẹt nghiêm trọng và cần khởi động lại. Không nên đặt liveness phụ thuộc vào mọi dịch vụ ngoài để tránh vòng lặp restart hàng loạt khi dependency chung lỗi.
+**Liveness probe:** detects severely wedged processes needing restart. Avoid tying liveness to every external service to prevent mass restart loops during shared dependency outages.
 
-**Startup probe:** cho ứng dụng khởi động dài thời gian mà không bị liveness giết sớm. Sau khi startup probe thành công, liveness/readiness tiếp tục đánh giá.
+**Startup probe:** allows slow-starting apps to boot without getting killed prematurely by liveness. Once startup succeeds, liveness/readiness take over.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 containers:
@@ -415,177 +415,177 @@ containers:
       failureThreshold: 3
 ~~~
 
-Cấu hình thời gian cần phản ánh startup distribution thực tế. Nếu readiness phụ thuộc cache warm-up hoặc nguồn cấu hình quan trọng, hãy định nghĩa mức sẵn sàng đúng; tránh làm tất cả pod NotReady khi một optional dependency tạm hỏng nếu service vẫn có thể phục vụ an toàn ở chế độ suy giảm.
+Timing thresholds must reflect real startup distributions. If readiness relies on cache warm-up or critical config sources, define readiness accurately; avoid marking every Pod NotReady during a brief optional-dependency glitch if the service can safely operate in degraded mode.
 
-## 9. Graceful shutdown và in-flight requests
+## 9. Graceful Shutdown and In-Flight Requests
 
-Một pod vừa bị rút khỏi endpoint vẫn có thể xử lý request cũ, hoặc router chưa đồng bộ việc thay endpoint. Nếu container thoát tức thì, request đang chạy có thể lỗi 502/503.
+A Pod pulled from endpoints may still be finishing old requests, or routers may lag behind endpoint updates. Exiting immediately drops active requests with 502/503 errors.
 
-Mô hình mong muốn:
+Desired flow:
 
 ~~~text
-Controller bắt đầu terminate
-  -> pod/người quản lý traffic ngừng route request mới
-  -> connection/request cũ hoàn tất hoặc bị hủy có chủ đích
-  -> consumer ngừng nhận job mới, ack/nack đúng cách
-  -> ứng dụng flush dữ liệu an toàn
-  -> process kết thúc trước grace period
+Controller begins termination
+  -> Pod/traffic manager stops routing new requests
+  -> Old connections/requests complete or cancel intentionally
+  -> Consumers stop pulling new jobs, ack/nack cleanly
+  -> App flushes data safely
+  -> Process exits before grace period expires
 ~~~
 
-Cần kiểm tra:
+Verify:
 
-- HTTP keep-alive/HTTP2/gRPC connections.
-- WebSocket/streaming sessions dài.
-- Batch jobs đang xử lý và message acknowledgement.
-- External side effects đã commit hay chưa.
-- Retry của client khi request đứt giữa chừng.
-- Các hook shutdown của framework.
-- terminationGracePeriodSeconds và preStop hooks khi phù hợp.
+- HTTP keep-alive/HTTP/2/gRPC connections.
+- Long-lived WebSocket/streaming sessions.
+- Active batch jobs and message acknowledgements.
+- Whether external side effects have already committed.
+- Client retries on mid-request disconnects.
+- Framework shutdown hooks.
+- `terminationGracePeriodSeconds` and `preStop` hooks where applicable.
 
-Đặt sleep cố định trước khi thoát không đủ giải quyết mọi race condition. Sử dụng readiness/draining, hooks và thời gian thực phù hợp, rồi kiểm thử với traffic tải cao.
+Adding a fixed sleep before exit does not solve all race conditions. Combine readiness/draining, hooks, and realistic timeouts, then test under heavy load.
 
-## 10. Tính toán capacity trong rollout
+## 10. Capacity Planning During Rollouts
 
-Một ví dụ đơn giản: dịch vụ có 8 pod, mỗi pod xử lý an toàn 100 request/giây, tổng capacity danh nghĩa 800 RPS. Traffic bình thường 600 RPS.
+Simple example: a service has 8 Pods, each safely handling 100 requests/second, giving 800 RPS nominal capacity. Normal traffic is 600 RPS.
 
-Nếu rolling update tạm giảm còn 6 pod ready, capacity danh nghĩa còn 600 RPS, bằng đúng tải đang nhận, rất ít headroom cho burst. Nếu có pod bị cold start hoặc request duration tăng, tail latency dễ xấu đi.
+If a rolling update temporarily leaves 6 Ready Pods, nominal capacity drops to 600 RPS—matching live load with zero burst headroom. If a Pod hits a cold start or slower requests, tail latency degrades quickly.
 
-Với canary 10% của 600 RPS, bản mới dự kiến nhận khoảng 60 RPS nếu weighted routing ổn định. Một pod canary có capacity 100 RPS có vẻ đủ trong ví dụ tĩnh, nhưng thực tế còn ảnh hưởng traffic skew, retry, connection reuse, long-tail request và CPU/memory overhead.
+With a 10% canary on 600 RPS, the new version expects ~60 RPS under stable weighted routing. One canary Pod rated at 100 RPS looks adequate statically, yet traffic skew, retries, connection reuse, long-tail requests, and CPU/memory overhead alter real needs.
 
-Với blue-green hai bộ đủ capacity, chi phí có thể gần gấp đôi trong cửa sổ chuyển đổi. Không nhất thiết phải giữ cả hai ở full capacity lâu dài; có thể scale Green trước switch và scale Blue sau khi hết rollback window, nhưng phải tính thời gian scale up nếu cần chuyển lại.
+With blue-green running two full-capacity pools, costs nearly double during the switch window. You do not always need both at 100% capacity permanently; you can scale Green up before cutover and scale Blue down after the rollback window closes, accounting for scale-up latency if a switch-back is needed.
 
-Các phép tính này là **capacity planning minh họa**, không phải cam kết throughput. Cần dùng load test và metrics thực tế để ước lượng.
+These numbers are **illustrative capacity planning**, not throughput guarantees. Estimate using load tests and real metrics.
 
-## 11. Tương thích giữa các version đang cùng chạy
+## 11. Compatibility Across Concurrently Running Versions
 
-Rolling và canary đều tạo ra giai đoạn mixed-version. Blue-green thường cũng cần backward compatibility trong lúc chuyển traffic hoặc khi hai môi trường dùng chung dữ liệu.
+Both rolling and canary create mixed-version windows. Blue-green typically requires backward compatibility during cutover or when sharing data stores.
 
-### 11.1. Hợp đồng HTTP/gRPC
+### 11.1. HTTP/gRPC Contracts
 
-Thay đổi API an toàn thường theo hướng bổ sung có kiểm soát:
+Safe API evolution generally follows additive, controlled changes:
 
-- Thêm field optional và thiết lập default phù hợp.
-- Giữ endpoint/mã lỗi quan trọng ổn định trong thời gian chuyển tiếp.
-- Consumer không phụ thuộc vào thứ tự field nếu protocol không bảo đảm.
-- Có contract tests giữa version gọi và nhận.
-- Chỉ xóa/đổi nghĩa field sau khi tất cả consumer đã nâng cấp.
+- Add optional fields with safe defaults.
+- Keep critical endpoints/error codes stable during transition.
+- Consumers must not rely on field ordering unless guaranteed by the protocol.
+- Maintain contract tests between calling and receiving versions.
+- Remove or repurpose fields only after all consumers have upgraded.
 
-Một consumer v1 có thể gọi provider v2, đồng thời provider v1 vẫn được gọi bởi consumer v2. Thiết kế compat phải xét cả hai chiều cần hỗ trợ.
+A v1 consumer may call a v2 provider while a v1 provider simultaneously serves a v2 consumer. Design compatibility for every active direction.
 
-### 11.2. Database schema
+### 11.2. Database Schemas
 
-Một thay đổi phá vỡ schema, như xóa cột ngay khi ứng dụng mới được deploy, có thể làm phiên bản cũ lỗi trong rollout hoặc khiến rollback thất bại.
+Breaking schema changes—like dropping a column immediately upon deploying new code—break old versions mid-rollout and block rollbacks.
 
-Mô hình **expand-and-contract**:
+Use **expand-and-contract**:
 
-1. Thêm schema mới tương thích với ứng dụng cũ (expand).
-2. Deploy mã biết ghi/đọc cả biểu diễn cũ và mới khi cần.
-3. Backfill dữ liệu theo lô, kiểm tra tính đúng.
-4. Chuyển traffic/feature flag sang code path mới.
-5. Xác nhận không còn consumer cần schema cũ.
-6. Loại bỏ schema cũ ở một lần triển khai riêng (contract).
+1. Add new schema elements compatible with old code (expand).
+2. Deploy code capable of reading/writing both old and new representations as needed.
+3. Backfill historical data in batches and verify correctness.
+4. Switch traffic/feature flags to the new code path.
+5. Confirm no consumers still depend on the old schema.
+6. Drop the old schema in a separate deployment (contract).
 
-Cần đánh giá online migration, lock, transaction và dữ liệu đã thay đổi. Rollback ứng dụng **không tự đảo ngược** dữ liệu/schema.
+Evaluate online migrations, locks, transactions, and mutated rows. Rolling back application binaries **does not automatically revert** data/schemas.
 
-### 11.3. Message/event schema
+### 11.3. Message/Event Schemas
 
-Producer v2 có thể phát event mà consumer v1 chưa biết đọc. Với event-driven systems:
+A v2 producer may emit events a v1 consumer cannot parse. For event-driven systems:
 
-- Dùng schema version và quy tắc tương thích.
-- Thêm field optional hoặc default phù hợp.
-- Kiểm thử producer/consumer chéo version.
-- Cân nhắc schema registry và contract testing.
-- Đảm bảo consumer idempotent khi broker redeliver.
-- Không đưa cả stable và canary cùng xử lý một job theo cách gây side effect trùng ngoài ý muốn.
+- Use schema versions and compatibility rules.
+- Add optional fields or appropriate defaults.
+- Cross-test producer/consumer version combinations.
+- Consider a schema registry and contract testing.
+- Ensure consumers are idempotent against broker redeliveries.
+- Never let stable and canary process the same job in a way that causes unintended duplicate side effects.
 
-### 11.4. Session và cache compatibility
+### 11.4. Session and Cache Compatibility
 
-Một server mới có thể thay format session hoặc cache key, khiến người dùng chuyển pod bị đăng xuất hoặc nhận dữ liệu sai. Nên dùng shared stateless token, versioned cache keys, backward-compatible session format hoặc sticky routing có kiểm soát khi cần.
+New code may alter session formats or cache keys, logging out users or serving stale/corrupt data when routed across Pods. Use shared stateless tokens, versioned cache keys, backward-compatible session formats, or controlled sticky routing when needed.
 
-Sticky session giúp ổn định trải nghiệm nhưng có thể làm phân phối traffic canary lệch và khiến rollback không tức thì với các session cũ. Phải đo exposure thực tế.
+Sticky sessions stabilize user experience but skew canary traffic distributions and prevent instant rollbacks for active sessions. Measure actual exposure.
 
-## 12. Health checks khác với kiểm tra tính đúng đắn nghiệp vụ
+## 12. Health Checks Differ from Business Correctness Verification
 
-Một service có thể trả /healthz = 200, nhưng chức năng đặt hàng vẫn bị lỗi ở một nhánh hiếm. Vì vậy cần nhiều lớp xác minh:
+A service can return `/healthz = 200` while order placement fails on an edge case. Layered verification is required:
 
-| Loại kiểm tra | Mục tiêu |
+| Check Type | Goal |
 |---|---|
-| Liveness | Process còn đủ khỏe để tiếp tục chạy |
-| Readiness | Có thể nhận request mới an toàn |
-| Startup | Đã qua giai đoạn khởi động |
-| Smoke test | Một số luồng cơ bản chạy được |
-| Contract test | API/event đáp ứng consumer |
-| Synthetic transaction | Luồng end-to-end an toàn hoạt động |
-| Canary SLI analysis | Tác động trên traffic thật |
-| Business invariant | Kết quả nghiệp vụ đúng, không trùng/mất |
-| Post-deploy monitoring | Không có regression sau khi mở rộng |
+| Liveness | Process is healthy enough to keep running |
+| Readiness | Safe to receive new requests |
+| Startup | Past initialization phase |
+| Smoke test | Core flows function |
+| Contract test | API/events satisfy consumers |
+| Synthetic transaction | Safe end-to-end flow succeeds |
+| Canary SLI analysis | Impact on live traffic |
+| Business invariant | Correct business outcomes, no duplicates/losses |
+| Post-deploy monitoring | No regression after expansion |
 
-Không đưa mọi synthetic operation vào readiness vì có thể gây tải, timeout hoặc side effects khi hàng trăm pod liên tục được probe. Dùng kiểm thử phù hợp ở tầng deployment pipeline.
+Do not stuff synthetic business operations into readiness probes, as hundreds of Pods polling them constantly causes load, timeouts, or side effects. Run those checks in the deployment pipeline.
 
-## 13. Canary analysis: đo điều gì?
+## 13. Canary Analysis: What to Measure?
 
-Một rollout có kiểm soát cần guardrails cho cả tính đúng đắn kỹ thuật và nghiệp vụ.
+A controlled rollout needs guardrails covering both technical and business correctness.
 
-| Tín hiệu | Ví dụ câu hỏi |
+| Signal | Example Questions |
 |---|---|
-| Request rate | Canary đã nhận đủ traffic để đánh giá chưa? |
-| Error rate | 5xx, timeout, gRPC errors có tăng không? |
-| Latency | p50/p95/p99 có xấu đi theo route không? |
-| Saturation | CPU, memory, pool, queue có gần giới hạn? |
-| Retry rate | Lỗi có bị che bằng retry làm tăng tải? |
-| DB behavior | Query count, lock wait, connection wait có khác? |
-| External calls | Payment/provider traffic, 429, quota có tăng? |
-| Business success | Checkout hoàn tất, đơn tạo đúng, thanh toán thành công? |
-| Correctness | Có dữ liệu sai, duplicate, missing event không? |
-| Cost | Số lời gọi/chi phí trên một nghiệp vụ có tăng? |
-| Feature exposure | Nhóm nào thực sự được bật logic mới? |
+| Request rate | Has canary received enough traffic to evaluate? |
+| Error rate | Are 5xx, timeouts, or gRPC errors rising? |
+| Latency | Is p50/p95/p99 degrading per route? |
+| Saturation | Are CPU, memory, pools, or queues nearing limits? |
+| Retry rate | Are errors masked by retries inflating load? |
+| DB behavior | Did query counts, lock waits, or connection waits change? |
+| External calls | Did payment/provider calls, 429s, or quotas spike? |
+| Business success | Are checkouts completing, orders valid, payments succeeding? |
+| Correctness | Any corrupt data, duplicates, or missing events? |
+| Cost | Did calls/cost per business transaction rise? |
+| Feature exposure | Which cohort actually executed the new logic? |
 
-Cần định nghĩa baseline, threshold và action. Ví dụ một hệ thống giao dịch có thể dừng rollout ngay nếu phát hiện order/payment consistency violation, dù HTTP error rate chưa tăng.
+Define baselines, thresholds, and actions. For example, a transactional system may halt a rollout immediately upon detecting an order/payment consistency violation even before HTTP error rates climb.
 
-Không có ngưỡng p95 hoặc error rate dùng chung cho mọi hệ thống. Chọn ngưỡng dựa trên SLO, lượng mẫu, mức độ rủi ro và chênh lệch chấp nhận được.
+No single p95 or error-rate threshold fits every system. Choose thresholds based on SLOs, sample size, risk tolerance, and acceptable variance.
 
-### 13.1. So sánh cùng thời điểm
+### 13.1. Same-Window Comparison
 
-Nếu stable và canary chạy đồng thời, so cùng route, region, traffic mix và load. Chỉ so "p95 hôm nay" với "p95 tuần trước" dễ bị ảnh hưởng thời điểm cao điểm, cache state hoặc dependency khác.
+When stable and canary run concurrently, compare identical routes, regions, traffic mixes, and loads. Comparing "today's p95" against "last week's p95" is easily distorted by peak hours, cache states, or dependency shifts.
 
-### 13.2. Chú ý lượng mẫu và bias
+### 13.2. Mind Sample Size and Bias
 
-Canary nhận 1% traffic của dịch vụ ít người dùng có thể chỉ có vài chục request. Một lỗi duy nhất làm tỷ lệ lỗi tăng mạnh dù chưa đủ dữ liệu thống kê. Ngược lại, lỗi hiếm nhưng rất nghiêm trọng có thể cần dừng ngay mà không chờ đủ mẫu.
+A 1% canary on a low-traffic service might see only dozens of requests. A single error spikes the error percentage without statistical significance. Conversely, a rare but severe bug may warrant an immediate stop without waiting for statistical power.
 
-Canary theo một region hoặc khách hàng đặc biệt không phải nhóm ngẫu nhiên; nếu nhóm đó có hành vi khác stable, cần phân tầng hoặc thiết kế cohort phù hợp.
+Canarying on one region or a special customer is not a random sample; if that cohort behaves differently from stable, stratify or redesign cohort assignment.
 
-### 13.3. Tail latency và histogram
+### 13.3. Tail Latency and Histograms
 
-Khi so p95/p99, cần dùng metrics histogram thích hợp và biết rằng percentile từ sample ít có độ bất định lớn. Không cộng hoặc lấy trung bình các p95 của nhiều instance để có p95 toàn cục; hãy tổng hợp histogram/bucket hoặc dữ liệu phân phối theo cách hợp lệ.
+When comparing p95/p99, use proper histogram metrics and recognize that small-sample percentiles carry high uncertainty. Never add or average p95s across instances to get a global p95; aggregate histogram buckets or raw distributions properly.
 
-## 14. Ví dụ phân tích canary bằng metrics
+## 14. Example Canary Analysis Using Metrics
 
-Giả sử 10 phút đầu:
+Suppose during the first 10 minutes:
 
-| Chỉ số | Stable v1 | Canary v2 |
+| Metric | Stable v1 | Canary v2 |
 |---|---:|---:|
-| Requests | 20.000 | 2.000 |
+| Requests | 20,000 | 2,000 |
 | HTTP 5xx | 40 | 12 |
 | p95 latency | 320 ms | 580 ms |
-| Checkout completed | 19.200 | 1.850 |
-| Retry attempts / request | 0,04 | 0,22 |
+| Checkout completed | 19,200 | 1,850 |
+| Retry attempts / request | 0.04 | 0.22 |
 
-Tính:
+Calculations:
 
-- Stable error rate = 40 / 20.000 = 0,20%.
-- Canary error rate = 12 / 2.000 = 0,60%.
-- Stable checkout completion = 19.200 / 20.000 = 96%.
-- Canary checkout completion = 1.850 / 2.000 = 92,5%.
+- Stable error rate = 40 / 20,000 = 0.20%.
+- Canary error rate = 12 / 2,000 = 0.60%.
+- Stable checkout completion = 19,200 / 20,000 = 96%.
+- Canary checkout completion = 1,850 / 2,000 = 92.5%.
 
-Canary có tín hiệu xấu ở cả error rate, p95, completion và retry. Đây là lý do để **tạm dừng tăng traffic** và điều tra; với hệ thống nhạy cảm có thể giảm canary về 0 tùy guardrail. Chưa thể kết luận v2 là nguyên nhân cuối cùng nếu traffic mix, region, dependency hoặc cờ tính năng khác nhau.
+Canary shows degraded signals across error rate, p95, completion, and retries. This warrants **pausing traffic increases** and investigating; sensitive systems may drop canary back to 0% per guardrails. You cannot yet declare v2 the final root cause if traffic mix, region, dependencies, or feature flags differed.
 
-Cần xem trace của request chậm, mã lỗi, dependency và đường xử lý mới; đồng thời đối chiếu số lượng request và thời điểm đổi stage.
+Inspect traces of slow requests, error codes, dependencies, and new code paths, while checking request counts and stage transition timestamps.
 
-## 15. Ví dụ PromQL theo version
+## 15. Example PromQL Queries by Version
 
-Các truy vấn dưới đây giả định hệ thống đã xuất HTTP request classic histogram với labels job, service_version, status và uri. Thay tên metric/label theo exporter thực tế.
+The queries below assume classic HTTP request histograms exported with labels `job`, `service_version`, `status`, and `uri`. Adapt metric/label names to your actual exporter.
 
-### 15.1. Request rate
+### 15.1. Request Rate
 
 ~~~promql
 sum by (service_version) (
@@ -595,9 +595,9 @@ sum by (service_version) (
 )
 ~~~
 
-Mục đích: xác nhận canary nhận traffic thực, không chỉ tồn tại pod mới.
+Purpose: confirm the canary actually receives live traffic rather than just having running Pods.
 
-### 15.2. Tỷ lệ HTTP 5xx
+### 15.2. HTTP 5xx Ratio
 
 ~~~promql
 sum by (service_version) (
@@ -614,9 +614,9 @@ sum by (service_version) (
 )
 ~~~
 
-Nếu mẫu số không có request hoặc series biến mất, không diễn giải như tỷ lệ lỗi 0; dashboard nên hiển thị request volume đồng thời.
+If the denominator has zero requests or the series disappears, do not interpret that as a 0% error rate; display request volume alongside error ratios on dashboards.
 
-### 15.3. p95 latency
+### 15.3. p95 Latency
 
 ~~~promql
 histogram_quantile(
@@ -629,9 +629,9 @@ histogram_quantile(
 )
 ~~~
 
-Ví dụ áp dụng cho classic histogram, không trực tiếp cho mọi native histogram. Percentile ước lượng phụ thuộc bucket và số request.
+This applies to classic histograms, not directly to all native histograms. Estimated percentiles depend on bucket boundaries and request volume.
 
-### 15.4. Phân tích theo route
+### 15.4. Breakdown by Route
 
 ~~~promql
 sum by (service_version, uri) (
@@ -642,55 +642,55 @@ sum by (service_version, uri) (
 )
 ~~~
 
-Dùng route template chuẩn; không gắn raw userId/orderId vào metric labels vì cardinality tăng nhanh và có nguy cơ lộ dữ liệu.
+Use normalized route templates; never attach raw `userId` or `orderId` to metric labels due to cardinality explosion and data exposure risk.
 
-## 16. Khi nào tăng, dừng hoặc hủy rollout?
+## 16. When to Promote, Pause, or Abort a Rollout?
 
-Một mô hình ra quyết định có thể là:
+A decision model may look like:
 
 ~~~text
-Deploy version mới
+Deploy new version
      |
      v
 Readiness + smoke tests OK?
      |
-     +-- Không --> dừng rollout, xử lý lỗi
+     +-- No --> halt rollout, investigate failure
      |
      v
-Chuyển traffic canary nhỏ
+Shift small canary traffic
      |
      v
-Đủ traffic/đủ thời gian đo?
+Sufficient traffic / observation time?
      |
-     +-- Chưa --> tiếp tục quan sát theo ngân sách rủi ro
+     +-- Not yet --> keep observing within risk budget
      |
      v
 Guardrails pass?
      |
-     +-- Không --> pause/abort/rollback/flag off
+     +-- No --> pause/abort/rollback/flag off
      |
      v
-Tăng traffic stage tiếp theo
+Advance to next traffic stage
      |
-     +-- Lặp lại cho tới khi đạt 100%
+     +-- Repeat until reaching 100%
      |
      v
-Theo dõi post-deploy và kết thúc
+Post-deploy monitoring and complete
 ~~~
 
-Điểm khác quan trọng:
+Key distinctions:
 
-- **Pause:** giữ nguyên stage để phân tích thêm; không mặc định có lỗi.
-- **Abort:** hủy tiến trình rollout; tùy controller có thể scale down version mới hoặc chuyển traffic về stable.
-- **Rollback:** phục hồi phiên bản/traffic trước đó theo kế hoạch.
-- **Roll forward:** sửa lỗi bằng version mới khi rollback không an toàn.
-- **Feature flag off:** tắt đường code mới nếu phiên bản hỗ trợ và điều này an toàn.
+- **Pause:** hold the current stage for further analysis; does not necessarily mean an error occurred.
+- **Abort:** cancel rollout progression; depending on the controller, scales down the new version or returns traffic to stable.
+- **Rollback:** restore the previous version/traffic per plan.
+- **Roll forward:** fix forward with a new version when rollback is unsafe.
+- **Feature flag off:** disable the new code path if supported and safe to do so.
 
-Automation chỉ đáng tin khi guardrail, dữ liệu đầu vào và quyền tác động được thiết kế kỹ. Không tự động rollback khi telemetry bị mất mà không phân biệt lỗi hệ thống quan sát với lỗi ứng dụng, trừ khi policy fail-safe đã được phê duyệt cho trường hợp đó.
+Automation is only trustworthy when guardrails, input telemetry, and permissions are carefully engineered. Never auto-rollback on missing telemetry without distinguishing observability outages from application failures, unless an approved fail-safe policy requires it.
 
-## 17. Tổ chức pipeline CI/CD
+## 17. Structuring the CI/CD Pipeline
 
-Một pipeline an toàn có thể gồm:
+A safe pipeline may include:
 
 ~~~text
 Commit / Pull request
@@ -698,8 +698,8 @@ Commit / Pull request
    -> Static analysis + dependency/security scan
    -> Package + immutable image digest
    -> Contract/integration tests
-   -> Deploy staging + smoke test
-   -> Chọn chiến lược production
+   -> Deploy staging + smoke tests
+   -> Select production strategy
    -> Apply manifests / start rollout
    -> Readiness + verify actual traffic
    -> Evaluate metrics, logs, traces, business guards
@@ -708,51 +708,51 @@ Commit / Pull request
    -> Record final deployment outcome
 ~~~
 
-Cần ghi deployment ID, source SHA, image digest, environment, region, config revision, migration status và các traffic stages để liên kết với sự cố sau này.
+Record deployment ID, source SHA, image digest, environment, region, config revision, migration status, and traffic stages to correlate with later incidents.
 
-### 17.1. Immutable artifacts
+### 17.1. Immutable Artifacts
 
-Nên deploy cùng artifact đã qua kiểm thử, dùng digest bất biến nếu nền tảng hỗ trợ. Nếu một tag image được ghi đè giữa các lần deploy, quá trình rollback theo tag có thể lấy một binary khác dự kiến.
+Deploy the exact tested artifact using an immutable digest when the platform supports it. If a mutable image tag is overwritten between deployments, rolling back by tag may pull an unexpected binary.
 
-### 17.2. Idempotent pipeline
+### 17.2. Idempotent Pipelines
 
-Chạy lại một bước deployment không được vô tình tạo tác vụ nghiệp vụ trùng hoặc phá hỏng trạng thái. Các lệnh kiểm tra trạng thái và apply manifest cần có cơ chế an toàn khi re-run. Cần lock/serialise các deployment cùng service và environment khi cần để tránh hai pipeline cùng thay traffic.
+Re-running a deployment step must never inadvertently trigger duplicate business actions or corrupt state. Status checks and manifest applies must be safe on re-run. Lock/serialize deployments for the same service and environment where needed to prevent two pipelines from shifting traffic concurrently.
 
-### 17.3. Migration trước, trong hay sau rollout?
+### 17.3. Migrations Before, During, or After Rollout?
 
-Lập thứ tự dựa trên khả năng tương thích:
+Sequence based on compatibility:
 
-- Expand schema thường diễn ra trước rollout code mới.
-- Backfill có thể chạy nền theo batch có giới hạn.
-- Bật code path mới sau khi dữ liệu đủ.
-- Contract schema cũ chỉ sau khi mọi consumer không còn phụ thuộc.
+- Schema expansion usually precedes new code rollout.
+- Backfills can run in bounded background batches.
+- Enable the new code path once data is ready.
+- Contract old schema only after all consumers stop depending on it.
 
-Không nên đưa một migration không đảo ngược vào cùng bước với traffic switch mà không có kế hoạch xử lý khi rollback.
+Never bundle an irreversible migration into the same step as a traffic cutover without a rollback/remediation plan.
 
-## 18. Feature flags và tách deploy khỏi release
+## 18. Feature Flags and Decoupling Deploy from Release
 
-**Deploy code** là đưa binary mới vào hệ thống. **Release feature** là cho người dùng tiếp cận một hành vi mới. Feature flags cho phép hai việc này diễn ra ở thời điểm khác nhau.
+**Deploying code** places a new binary into the environment. **Releasing a feature** exposes new behavior to users. Feature flags allow these two events to happen at different times.
 
-Ví dụ:
+Example:
 
 ~~~text
-Ngày 1: Deploy Checkout v2.4.1 tới 100% pod
-        new-checkout-flow = OFF cho mọi user
-Ngày 2: Bật flag cho nhân viên nội bộ
-Ngày 3: Bật 5% khách hàng
-Ngày 4: Bật 25% khách hàng
-Ngày 5: Bật 100% sau khi chỉ số ổn
+Day 1: Deploy Checkout v2.4.1 to 100% of Pods
+       new-checkout-flow = OFF for all users
+Day 2: Enable flag for internal employees
+Day 3: Enable for 5% of customers
+Day 4: Enable for 25% of customers
+Day 5: Enable for 100% after metrics stabilize
 ~~~
 
-Lợi ích: có thể tắt nhánh tính năng nhanh nếu phát hiện regression mà không rollback toàn bộ service. Tuy nhiên flag off cũng cần kiểm chứng; nếu bản mới đã thay dữ liệu hoặc có side effect, tắt flag không tự sửa hậu quả.
+Benefit: you can turn off a feature branch quickly on regression without rolling back the entire service. However, disabling a flag also requires validation; if the new code already mutated data or caused side effects, toggling the flag off does not undo those effects.
 
-Cần lưu flag change events, variant exposure, nguồn quyết định và độ trễ cache của flag SDK. Feature flags có tuổi thọ dài nếu không được dọn dẹp; quy trình quản trị nên có owner, mục tiêu và thời điểm loại bỏ flag.
+Log flag change events, variant exposures, evaluation sources, and flag SDK cache latencies. Feature flags linger if uncleaned; governance should assign an owner, goal, and removal target date.
 
-## 19. Observability theo version và rollout stage
+## 19. Observability by Version and Rollout Stage
 
-Mỗi service nên cung cấp đủ thông tin để trả lời "request này đã chạy trên phiên bản nào?".
+Every service should emit enough context to answer: "Which version handled this request?"
 
-Ví dụ metadata:
+Example metadata:
 
 ~~~json
 {
@@ -767,66 +767,66 @@ Ví dụ metadata:
 }
 ~~~
 
-Mẫu trên minh họa structured log; không nên gắn mỗi traceId vào metric label. Trong OpenTelemetry, service.version có thể đặt ở resource; deployment IDs chi tiết có thể truy ngược qua release registry, tránh tạo quá nhiều time series.
+This illustrates structured logging; never attach per-request `traceId` values to metric labels. In OpenTelemetry, `service.version` belongs on the resource; granular deployment IDs can be traced via a release registry to avoid time-series explosion.
 
-**Deployment annotations** nên có start, pod ready, traffic shifted, paused, completed, rollback started/completed. Khi lỗi xuất hiện sau một mốc cụ thể, việc so canary/stable giúp kiểm tra giả thuyết.
+**Deployment annotations** should mark start, Pods ready, traffic shifted, paused, completed, and rollback started/completed. When errors appear after a marker, comparing canary vs. stable tests hypotheses.
 
-Không nhầm correlation với causation: lỗi xuất hiện sau deploy chưa đủ chứng minh deploy gây lỗi; kiểm tra dependency, traffic mix, config/flag/migration và các nhóm không nhận thay đổi.
+Do not confuse correlation with causation: errors appearing after a deploy do not alone prove the deploy caused them; check dependencies, traffic mix, configs/flags/migrations, and unchanged cohorts.
 
-## 20. Bảo đảm rollback có thể thực hiện
+## 20. Ensuring Rollbacks Are Executable
 
-Rollback phải được chuẩn bị **trước** khi triển khai, gồm:
+Rollback plans must be prepared **before** deployment, including:
 
-- Artifact ổn định đã biết, có digest và cấu hình tương thích.
-- Quy tắc chuyển traffic về stable/Blue.
-- Kiểm tra khả năng rollback của schema và dữ liệu.
-- Phiên bản API/event có thể tương thích khi hai bản cùng chạy.
-- Số replica/capacity cần để nhận lại 100% traffic.
-- Quy trình drain version mới và đóng consumer/job.
-- Cách xử lý side effects đã xảy ra, đặc biệt thanh toán/đơn hàng.
-- Quy trình quan sát tính đúng đắn sau rollback.
+- Known-good artifact with digest and compatible configuration.
+- Rules to shift traffic back to stable/Blue.
+- Verified rollback safety for schemas and data.
+- API/event compatibility while two versions run concurrently.
+- Replica counts/capacity required to absorb 100% traffic again.
+- Drain procedures for the new version and shutting down consumers/jobs.
+- Remediation for side effects already emitted, especially payments/orders.
+- Post-rollback correctness verification procedures.
 
-### 20.1. Rollback rolling update
+### 20.1. Rolling Update Rollback
 
-Rolling ngược có thể tốn thời gian và tạo một đợt mixed-version mới. Cần quan sát readiness, unavailable pods và 5xx phát sinh trong quá trình phục hồi.
+Reverse rolling takes time and creates another mixed-version window. Monitor readiness, unavailable Pods, and 5xx rates during recovery.
 
-### 20.2. Rollback blue-green
+### 20.2. Blue-Green Rollback
 
-Nếu Blue còn tồn tại và đủ capacity, có thể đổi routing tương đối nhanh. Nhưng các kết nối cũ, session và dữ liệu do Green ghi có thể khiến lỗi kéo dài. Phải kiểm tra việc switch thực sự hoàn tất và các job nền đã được kiểm soát.
+If Blue remains up with adequate capacity, traffic can switch back quickly. However, stale connections, sessions, and data written by Green may prolong errors. Confirm the switch actually completed and background jobs are controlled.
 
-### 20.3. Rollback canary
+### 20.3. Canary Rollback
 
-Đưa trọng số canary về 0 hoặc loại cohort exposure. Một số connection dài và user sticky có thể vẫn ở version mới; cần cơ chế drain hoặc chuyển session hợp lệ. Hành vi do version mới đã thực hiện không được đảo ngược chỉ bằng cách đổi routing.
+Dial canary weight to 0 or remove cohort exposure. Long-lived connections and sticky users may still hit the new version; apply proper draining or session migration. Actions already executed by the new version are not undone by routing changes alone.
 
-### 20.4. Rollback không phải luôn là lựa chọn đúng
+### 20.4. Rollback Is Not Always the Right Choice
 
-Nếu schema/data migration không thể đảo ngược an toàn, phát hành bản sửa mới có thể ít rủi ro hơn. Với hệ thống tài chính, cần đối soát giao dịch và trạng thái nguồn sự thật trước khi đổi hành vi lần nữa.
+If schema/data migrations cannot be safely reversed, rolling forward with a hotfix may carry less risk. For financial systems, reconcile transactions and sources of truth before changing behavior again.
 
-## 21. Statefulness và các vấn đề đặc biệt
+## 21. Statefulness and Special Cases
 
-### 21.1. Stateful services
+### 21.1. Stateful Services
 
-Database, broker, stateful stream processor hoặc service giữ state trong bộ nhớ không thể coi như stateless HTTP API. Cần replication, leader election, partition assignment, checkpoint và quy trình rolling chuyên biệt. Không dùng cùng một manifest rolling của API stateless để thay cluster lưu trữ dữ liệu mà chưa hiểu cơ chế quorum và consistency.
+Databases, brokers, stateful stream processors, or services holding in-memory state cannot be treated like stateless HTTP APIs. They need replication, leader election, partition assignment, checkpointing, and specialized rolling workflows. Never use a stateless API's rolling manifest to replace a data cluster without understanding its quorum and consistency rules.
 
-### 21.2. Message consumers
+### 21.2. Message Consumers
 
-Nếu stable và canary cùng subscribe một consumer group, broker có thể phân chia partitions giữa hai version; đó có thể là rollout hợp lệ, nhưng không tương đương tỷ lệ HTTP traffic. Nếu cả hai ở hai group khác nhau, mỗi group có thể xử lý cùng message và gây side effects lặp. Phải kiểm soát consumer group và idempotency.
+If stable and canary subscribe to the same consumer group, the broker may split partitions between both versions; this can be a valid rollout, though it does not map linearly to HTTP traffic percentages. If they join separate groups, each group processes the same messages and triggers duplicate side effects. Control consumer groups and idempotency carefully.
 
-### 21.3. Scheduled jobs
+### 21.3. Scheduled Jobs
 
-Trong blue-green, nếu cả Blue và Green đều chạy scheduler, cron có thể thực hiện hai lần. Dùng leader election, distributed locks hoặc tách scheduler thành dịch vụ độc lập; quy tắc thực thi phải rõ trong thời kỳ song song.
+In blue-green, if both Blue and Green run schedulers, cron jobs execute twice. Use leader election, distributed locks, or isolate schedulers into an independent service; execution rules during overlap must be explicit.
 
-### 21.4. Long-lived connection
+### 21.4. Long-Lived Connections
 
-WebSocket, SSE, gRPC streaming và HTTP2 có thể giữ kết nối lâu. Traffic shift chỉ áp dụng request/kết nối mới nếu không có cơ chế chấm dứt hoặc migrate. Cần timeout, resumption, drain và client reconnect behavior phù hợp.
+WebSockets, SSE, gRPC streaming, and HTTP/2 hold long-lived connections. Traffic shifts affect only new requests/connections unless active connections are terminated or migrated. Configure timeouts, resumption, draining, and client reconnect logic.
 
-### 21.5. Sticky sessions
+### 21.5. Sticky Sessions
 
-Session affinity giúp người dùng không nhảy giữa version nhưng làm phân phối canary lệch. Khi rollback, có thể cần xóa/đổi sticky mapping và bảo đảm session data tương thích.
+Session affinity keeps users on one version but skews canary traffic ratios. On rollback, you may need to clear/remap sticky bindings and ensure session data compatibility.
 
-## 22. Triển khai đa vùng và blast radius
+## 22. Multi-Region Deployment and Blast Radius
 
-Một thay đổi có thể phát hành tới từng region hoặc cluster:
+Changes can roll out region by region or cluster by cluster:
 
 ~~~text
 Region A: v2 canary 5%
@@ -834,21 +834,21 @@ Region B: v1 100%
 Region C: v1 100%
         |
         v
-Kiểm tra A ổn -> tăng A lên 100%
+Verify A stable -> promote A to 100%
         |
         v
-Canary B rồi C
+Canary B then C
 ~~~
 
-Ưu điểm là giới hạn phạm vi ảnh hưởng theo địa lý/hạ tầng. Nhưng traffic của mỗi region có thể khác nhau; một lỗi chỉ xảy ra với phương thức thanh toán hoặc dữ liệu ở Region C sẽ không lộ ra khi thử ở A.
+This limits geographic/infrastructure blast radius. However, regional traffic profiles differ; a bug triggered only by payment methods or data in Region C will not surface while testing in A.
 
-Cần theo dõi dependency chung: nếu các region cùng dùng một database hoặc provider, lỗi ở canary A có thể tác động tới vùng khác qua tải/tài nguyên. Blast radius thực tế không luôn bằng phần trăm request trực tiếp tới canary.
+Watch shared dependencies: if regions share a database or provider, a bug in Region A's canary can impact other regions via load/resource exhaustion. Actual blast radius is not always bounded by the direct canary traffic percentage.
 
-Đối với dịch vụ quan trọng, có thể triển khai theo thứ tự internal environment → một region ít rủi ro → nhiều region, với guardrails và mốc phê duyệt cụ thể.
+For critical services, consider staging through internal environments → one low-risk region → remaining regions, with clear guardrails and approval gates.
 
-## 23. Ví dụ hệ thống Order, Inventory và Payment
+## 23. Example System: Order, Inventory, and Payment
 
-Một hệ thống thương mại điện tử có:
+An e-commerce system consists of:
 
 ~~~text
 API Gateway
@@ -858,149 +858,149 @@ API Gateway
        -> Order Service
 ~~~
 
-Cần phát hành Checkout v2 có thuật toán khuyến mãi mới và thay đổi cách gọi Payment.
+Task: release Checkout v2 with a new promotion algorithm and updated Payment call payload.
 
-### Phương án rolling
+### Rolling Approach
 
-Nếu v2 backward-compatible với Payment/Order và chỉ thêm trường optional, có thể rolling 6 replica Checkout. Quan sát tổng tỷ lệ checkout success và request metrics theo version. Vẫn cần test logic giảm giá đúng cho cả request chạm v1 và v2.
+If v2 is backward-compatible with Payment/Order and only adds optional fields, 6 Checkout replicas can be rolling-updated. Watch overall checkout success rates and per-version request metrics. Still verify discount calculations for requests hitting both v1 and v2.
 
-### Phương án blue-green
+### Blue-Green Approach
 
-Tạo môi trường Green với Checkout v2, kiểm thử API và synthetic checkout dùng sandbox hoặc transaction an toàn. Sau đó chuyển router từ Blue v1 sang Green v2. Nếu gặp lỗi, chuyển lại Blue. Phải đảm bảo cả hai dùng dữ liệu/schema tương thích.
+Stand up Green with Checkout v2, test APIs and synthetic checkouts using sandboxes or safe transactions. Then switch the router from Blue v1 to Green v2. On failure, switch back to Blue. Ensure both use compatible data/schemas.
 
-### Phương án canary
+### Canary Approach
 
-Đưa 5% traffic phù hợp vào Checkout v2. Quan sát:
+Send 5% of eligible traffic to Checkout v2. Monitor:
 
-- HTTP 5xx và timeout.
+- HTTP 5xx and timeouts.
 - Checkout completed / checkout started.
-- Payment authorization / duplicate attempts.
-- Order amount so với kỳ vọng theo business rule.
-- Latency p95/p99.
-- Retry, queue backlog và DB connection pool.
-- Cohort/region/payment method.
+- Payment authorizations / duplicate attempts.
+- Order amounts vs. expected business rules.
+- p95/p99 latency.
+- Retries, queue backlogs, and DB connection pools.
+- Cohort/region/payment method breakdowns.
 
-Nếu tỷ lệ checkout thành công giảm hoặc tính tiền sai, dừng rollout; nếu ổn theo guardrails và đủ mẫu, tăng traffic. Đây là ví dụ mà business correctness quan trọng hơn chỉ nhìn HTTP status.
+If checkout completion drops or pricing miscalculates, halt rollout; if guardrails hold with enough samples, increase traffic. Here, business correctness matters far more than raw HTTP status codes.
 
-## 24. Bài tập tính toán
+## 24. Calculation Exercises
 
-### Bài 1: Rolling update và capacity
+### Exercise 1: Rolling Update and Capacity
 
-Dịch vụ có 10 replica, mỗi replica xử lý an toàn 80 RPS, traffic hiện tại 620 RPS. Nếu maxUnavailable=3 và không tính pod surge đang ready:
+A service has 10 replicas, each safely handling 80 RPS, with current traffic at 620 RPS. If `maxUnavailable=3` and surge Pods are not yet ready:
 
-- Số pod ready tối thiểu trong kịch bản cho phép: 10 - 3 = 7.
-- Capacity danh nghĩa còn: 7 × 80 = 560 RPS.
-- 560 RPS thấp hơn 620 RPS; có nguy cơ quá tải.
+- Minimum allowed Ready Pods in the worst case: `10 - 3 = 7`.
+- Remaining nominal capacity: `7 × 80 = 560 RPS`.
+- 560 RPS is below 620 RPS; overload risk exists.
 
-Hỏi: nên cân nhắc thay đổi gì?
+Question: What adjustments should be considered?
 
-Gợi ý: giảm maxUnavailable, tăng maxSurge nếu cluster đủ capacity, tăng replicas/headroom hoặc giảm concurrency/traffic trong rollout; cần kiểm tra khả năng scale thực và startup time.
+Hint: lower `maxUnavailable`, raise `maxSurge` if cluster capacity permits, add baseline replicas/headroom, or throttle concurrency/traffic during rollout; verify real scaling capability and startup time.
 
-### Bài 2: Canary số lượng mẫu
+### Exercise 2: Canary Sample Size
 
-Trong 10 phút stable nhận 30.000 request với 60 lỗi, canary nhận 300 request với 3 lỗi.
+Over 10 minutes, stable sees 30,000 requests with 60 errors; canary sees 300 requests with 3 errors.
 
-- Stable error rate = 60 / 30.000 = 0,20%.
-- Canary error rate = 3 / 300 = 1,00%.
+- Stable error rate = 60 / 30,000 = 0.20%.
+- Canary error rate = 3 / 300 = 1.00%.
 
-Canary có tín hiệu xấu hơn, nhưng chỉ có 300 request; cần xem loại lỗi và mức nghiêm trọng, độ lệch traffic mix, số mẫu cũng như các business guards. Không thể áp một kết luận thống kê chung mà bỏ qua định nghĩa của sự cố.
+Canary looks worse, yet has only 300 requests; inspect error types, severity, traffic mix skew, sample size, and business guards. Avoid applying a generic statistical conclusion while ignoring incident semantics.
 
-### Bài 3: Blue-green và schema
+### Exercise 3: Blue-Green and Schemas
 
-Green v2 ghi một JSON mới vào cột orders.metadata mà Blue v1 không biết đọc. Có nên switch về Blue ngay khi thấy lỗi?
+Green v2 writes a new JSON format into `orders.metadata` that Blue v1 cannot parse. Should you immediately flip traffic back to Blue when errors appear?
 
-Câu trả lời: chưa thể coi đó là rollback an toàn. Cần đánh giá tác động dữ liệu đã ghi, có thể dùng compatibility layer, hotfix hoặc roll forward trước khi chuyển lại. Rollback traffic không tự sửa dữ liệu cũ không hiểu.
+Answer: That cannot yet be considered a safe rollback. Assess the impact on written rows; you may need a compatibility layer, hotfix, or roll forward before switching back. Traffic rollback does not fix unreadable persisted data.
 
-### Bài 4: Async consumer
+### Exercise 4: Async Consumers
 
-Stable v1 và canary v2 cùng tham gia một consumer group. Sau khi scale canary lên 25% số pod, số message canary xử lý có nhất thiết là 25% không?
+Stable v1 and canary v2 join the same consumer group. After scaling canary to 25% of Pods, does canary necessarily process 25% of messages?
 
-Không. Phân phối message phụ thuộc partition assignment, tốc độ xử lý, rebalancing, key distribution và broker semantics, không chỉ tỷ lệ pod. Đo số message thực xử lý theo version và độ trễ/side effects.
+No. Message distribution depends on partition assignment, processing speed, rebalancing, key distribution, and broker semantics, not solely Pod ratio. Measure actual messages processed per version, lag, and side effects.
 
-### Bài 5: Phân tích metric
+### Exercise 5: Metric Analysis
 
-Canary v2 có HTTP 5xx tương đương v1 nhưng checkout completion giảm từ 97% xuống 92%. Có nên tiếp tục tăng traffic vì error rate ổn?
+Canary v2 shows the same HTTP 5xx rate as v1, yet checkout completion drops from 97% to 92%. Should you keep raising traffic because error rates look fine?
 
-Không tự động. Đây là tín hiệu thay đổi hành vi có thể quan trọng. Kiểm tra logic nghiệp vụ, payment/order states, event pipeline và data correctness trước khi tiếp tục.
+Never automatically. That signals a potentially major behavioral change. Inspect business logic, payment/order states, event pipelines, and data correctness before proceeding.
 
-## 25. Runbook mẫu cho một rollout an toàn
+## 25. Sample Runbook for a Safe Rollout
 
-### Trước triển khai
+### Pre-Deployment
 
-- [ ] Artifact đã build/test, có version và image digest bất biến.
-- [ ] Đã xác định thay đổi API, event và database schema; các version chéo tương thích.
-- [ ] Có baseline của technical SLI và business SLI.
-- [ ] Có capacity headroom, resource requests/limits hợp lý.
-- [ ] Có readiness/startup/liveness probes và graceful shutdown.
-- [ ] Có smoke tests và rollback target.
-- [ ] Đã biết xử lý data migration, session và in-flight requests.
-- [ ] Dashboard có service_version, deployment markers và trace/log correlation.
-- [ ] Có owner vận hành và các guardrails rõ ràng.
+- [ ] Artifact built/tested with version and immutable image digest.
+- [ ] API, event, and database schema changes identified; cross-versions compatible.
+- [ ] Baselines established for technical and business SLIs.
+- [ ] Capacity headroom and sensible resource requests/limits in place.
+- [ ] Readiness/startup/liveness probes and graceful shutdown configured.
+- [ ] Smoke tests and rollback target prepared.
+- [ ] Data migration, session, and in-flight request handling verified.
+- [ ] Dashboards include `service_version`, deployment markers, and trace/log correlation.
+- [ ] Operational owner and explicit guardrails assigned.
 
-### Trong triển khai
+### During Deployment
 
-- [ ] Xác nhận pod mới thực sự ready.
-- [ ] Xác nhận tỷ lệ traffic/version thực tế, không chỉ trạng thái pipeline.
-- [ ] Quan sát 5xx, p95/p99, retry, saturation, queue và correctness.
-- [ ] Ghi các mốc tăng traffic và kết quả analysis.
-- [ ] Pause khi dữ liệu chưa đủ hoặc metric bất thường.
-- [ ] Dừng/rollback khi guardrails bị vi phạm.
-- [ ] Giữ thông tin sự kiện thay đổi để điều tra.
+- [ ] Confirm new Pods genuinely reach Ready.
+- [ ] Verify actual traffic/version split, not just pipeline status.
+- [ ] Watch 5xx, p95/p99, retries, saturation, queues, and correctness.
+- [ ] Log traffic-step milestones and analysis outcomes.
+- [ ] Pause if sample data is insufficient or metrics look anomalous.
+- [ ] Halt/roll back if guardrails are breached.
+- [ ] Preserve change event details for investigation.
 
-### Sau triển khai
+### Post-Deployment
 
-- [ ] Xác nhận tất cả request mới đã đi tới version mong muốn.
-- [ ] Kiểm tra instance cũ được drain, consumer và scheduler đúng trạng thái.
-- [ ] Kiểm tra business success, data consistency, logs/traces.
-- [ ] Theo dõi backlog và lỗi xuất hiện muộn.
-- [ ] Ghi deployment outcome và thời điểm hoàn tất.
-- [ ] Giữ rollback window hoặc scale down tài nguyên theo chính sách.
-- [ ] Dọn feature flags/tài nguyên tạm khi thích hợp.
+- [ ] Confirm all new requests route to the target version.
+- [ ] Verify old instances drained cleanly and consumers/schedulers are in proper state.
+- [ ] Check business success, data consistency, and logs/traces.
+- [ ] Watch for delayed backlogs or late-emerging errors.
+- [ ] Record deployment outcome and completion timestamp.
+- [ ] Retain rollback window or scale down old resources per policy.
+- [ ] Clean up feature flags and temporary resources when appropriate.
 
-## 26. Các lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-1. **Deploy một lần 100% mà không có guardrails:** blast radius lớn khi có lỗi.
-2. **Nhầm rolling update với canary:** có pod mới chưa chắc kiểm soát được tỷ lệ traffic và nhóm người dùng.
-3. **Readiness trả OK quá sớm:** pod chưa warm up đã nhận request.
-4. **Liveness kiểm tra dependency không phù hợp:** outage chung gây restart storm.
-5. **Không drain kết nối:** request đang xử lý bị 502/503 khi pod bị kill.
-6. **maxUnavailable quá lớn so với tải:** capacity tụt trong rollout.
-7. **Không đủ cluster capacity cho maxSurge/Green:** rollout treo hoặc degrade.
-8. **Dùng tag image mutable:** rollback không chắc lấy đúng binary.
-9. **API/database schema không tương thích:** v1 và v2 lỗi khi cùng chạy.
-10. **Blue và Green cùng chạy scheduler/consumer có side effects:** xử lý trùng.
-11. **Canary được route vào cohort khác stable:** kết luận sai từ metric.
-12. **Canary quá ít request nhưng tự động promote:** thiếu dữ liệu để thấy lỗi.
-13. **Chỉ giám sát CPU/HTTP 5xx:** bỏ qua sai giá, trùng đơn, mất event.
-14. **Không gắn version vào metrics/traces/logs:** không biết bản nào gây triệu chứng.
-15. **Tăng traffic quá nhanh trước khi metrics ổn định:** chưa nhìn thấy hậu quả delayed.
-16. **Rollback code nhưng không xét data migration:** khôi phục không an toàn.
-17. **Sticky sessions/long-lived connections bị quên:** traffic switch không có hiệu lực ngay.
-18. **Không có quan sát sau deploy:** lỗi muộn từ queue, cache hoặc batch bị bỏ sót.
+1. **Deploying 100% at once without guardrails:** massive blast radius on failure.
+2. **Confusing rolling updates with canary:** having new Pods does not mean traffic ratio and cohorts are controlled.
+3. **Readiness returning OK too early:** un-warmed Pods receive traffic.
+4. **Liveness checking external dependencies improperly:** shared outages trigger restart storms.
+5. **No connection draining:** in-flight requests fail with 502/503 when Pods terminate.
+6. **maxUnavailable too high for current load:** capacity collapses mid-rollout.
+7. **Insufficient cluster capacity for maxSurge/Green:** rollouts stall or degrade.
+8. **Mutable image tags:** rollbacks may fetch the wrong binary.
+9. **Incompatible API/database schemas:** v1 and v2 fail when coexisting.
+10. **Blue and Green both running side-effecting schedulers/consumers:** duplicate execution.
+11. **Canary routed to a non-representative cohort:** misleading metric comparisons.
+12. **Auto-promoting canaries with too few requests:** insufficient data to catch defects.
+13. **Monitoring only CPU/HTTP 5xx:** misses pricing bugs, duplicate orders, and dropped events.
+14. **Omitting versions from metrics/traces/logs:** unable to tell which version caused symptoms.
+15. **Ramping traffic too fast before metrics stabilize:** delayed consequences go unseen.
+16. **Rolling back code without considering data migrations:** unsafe recovery.
+17. **Forgetting sticky sessions/long-lived connections:** traffic switches do not take immediate effect.
+18. **No post-deploy observation:** late errors in queues, caches, or batch jobs slip past.
 
-## 27. Checklist lựa chọn chiến lược
+## 27. Strategy Selection Checklist
 
-Trước khi chọn rolling, blue-green hay canary, cần trả lời:
+Before choosing rolling, blue-green, or canary, answer:
 
-- Dịch vụ có state không? Có long-lived connections hay queue consumers?
-- Thời gian startup/warm-up là bao lâu?
-- Tải đỉnh và headroom của mỗi pod/cluster?
-- Có thể chạy song song v1/v2 và dùng chung database/schema không?
-- Có routing theo tỷ lệ/cohort và đo exposure thực tế không?
-- Cần chuyển traffic về bản cũ nhanh tới mức nào?
-- Có business SLI để nhận diện sai dữ liệu, không chỉ lỗi HTTP không?
-- Một lỗi ở 5% canary có thể ảnh hưởng dependency chung thế nào?
-- Có feature flag phù hợp để tắt tính năng thay vì rollback toàn binary?
-- Chi phí duy trì Blue và Green hoặc canary thêm có chấp nhận được không?
-- Quy trình stop/abort/rollback có được kiểm thử với traffic thật không?
-- Các service phụ thuộc có phù hợp với mixed-version window không?
+- Is the service stateful? Does it hold long-lived connections or queue consumers?
+- How long are startup/warm-up times?
+- What are peak loads and per-Pod/cluster headroom?
+- Can v1 and v2 coexist and share the database/schema safely?
+- Is ratio/cohort-based routing and exposure measurement available?
+- How fast must traffic revert to the previous version?
+- Are business SLIs available to catch data corruption beyond HTTP errors?
+- How might a bug in a 5% canary impact shared dependencies?
+- Are feature flags available to disable features without rolling back the entire binary?
+- Is the cost of running Blue and Green or extra canary replicas acceptable?
+- Have stop/abort/rollback flows been tested under live-like traffic?
+- Do dependent services tolerate the mixed-version window?
 
-Không nên áp một chiến lược duy nhất cho mọi service. Một API stateless ít rủi ro có thể dùng rolling; thay đổi thanh toán hoặc pricing nên cân nhắc canary với business metrics; môi trường cần chuyển traffic nhanh và có đủ tài nguyên có thể dùng blue-green.
+Do not force a single strategy onto every service. Low-risk stateless APIs often suit rolling updates; payment or pricing changes warrant canaries with business metrics; environments needing rapid traffic cutover with ample resources can leverage blue-green.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-**Rolling update** thay pod theo từng bước, thường đơn giản và tiết kiệm tài nguyên. **Blue-green** giữ hai môi trường rồi chuyển traffic, hữu ích khi cần tách môi trường kiểm thử và chuyển lại nhanh. **Canary** tăng dần exposure dựa trên dữ liệu, phù hợp với thay đổi có rủi ro và cần đánh giá trên production.
+**Rolling updates** swap Pods incrementally, offering simplicity and resource efficiency. **Blue-green** maintains two environments and flips traffic, useful when isolated pre-cutover testing and fast switch-back matter. **Canary** ramps exposure incrementally based on live data, fitting higher-risk changes needing production validation.
 
-Cả ba đều cần readiness đáng tin, graceful shutdown, đủ capacity, định danh version, observability, API/database/event compatibility, guardrails và phương án rollback. Không chiến lược nào tự bảo đảm zero downtime hoặc tính đúng đắn nghiệp vụ.
+All three demand reliable readiness, graceful shutdown, adequate capacity, version identification, observability, API/database/event compatibility, guardrails, and rollback plans. No strategy guarantees zero downtime or business correctness by itself.
 
-Trong thực tế, lựa chọn chiến lược chỉ là phần đầu. Điều quyết định độ an toàn là **biết phiên bản nào thực sự phục vụ người dùng, đo đúng tác động, dừng được khi xuất hiện tín hiệu xấu và phục hồi mà không làm hỏng dữ liệu hay giao dịch**.
+In practice, picking the strategy is only step one. What makes deployments safe is **knowing which version actually serves users, measuring real impacts, halting when bad signals appear, and recovering without corrupting data or transactions**.

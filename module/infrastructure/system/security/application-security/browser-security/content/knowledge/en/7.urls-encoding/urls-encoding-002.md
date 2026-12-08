@@ -1,40 +1,40 @@
-# URL normalization: phân tích và chuẩn hóa URL an toàn
+# URL normalization: parsing and normalizing URLs safely
 
-## 1. Vì sao URL normalization quan trọng với bảo mật trình duyệt?
+## 1. Why does URL normalization matter for browser security?
 
-URL là đầu vào xuất hiện ở nhiều vị trí trong ứng dụng web: thanh địa chỉ, liên kết, biểu mẫu, redirect sau đăng nhập, tham số truy vấn, cấu hình API, iframe, hình ảnh và các request do JavaScript tạo ra. Một URL có thể được viết theo nhiều cách nhưng sau khi trình duyệt phân tích, nó lại trỏ tới cùng một địa chỉ. Ngược lại, hai chuỗi trông gần giống nhau có thể trỏ tới hai host hoặc hai đường dẫn hoàn toàn khác nhau.
+URLs are inputs that appear in many places across a web application: the address bar, links, forms, post-login redirects, query parameters, API configurations, iframes, images, and JavaScript-generated requests. A URL can be written in many ways, yet after the browser parses it, it points to the same address. Conversely, two strings that look nearly identical can point to two completely different hosts or paths.
 
-Ví dụ, các URL sau có cách viết khác nhau:
+For example, the following URLs are written differently:
 
 ```text
 HTTPS://Example.COM:443/a/../profile
 https://example.com/profile
 ```
 
-Trình phân tích URL của trình duyệt chuẩn hóa scheme, hostname, port mặc định và các thành phần đường dẫn theo quy tắc URL. Kết quả có thể là cùng một URL được tuần tự hóa. Nếu ứng dụng kiểm tra chuỗi đầu vào trước khi phân tích, nhưng sau đó lại để browser hoặc server diễn giải theo cách khác, kẻ tấn công có thể lợi dụng sự khác biệt đó.
+The browser's URL parser normalizes the scheme, hostname, default port, and path components according to URL rules. The result can be the exact same serialized URL. If an application checks the input string before parsing, but later lets the browser or server interpret it differently, an attacker can exploit that discrepancy.
 
-Trong module `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`, URL normalization liên quan trực tiếp đến ranh giới **origin**, chính sách truy cập, điều hướng, cookie và các cơ chế chống XSS/CSRF. Một lỗi kiểm tra URL có thể dẫn đến:
+In the `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` module, URL normalization relates directly to **origin** boundaries, access policies, navigation, cookies, and anti-XSS/CSRF mechanisms. A URL validation flaw can lead to:
 
-- **Open redirect:** ứng dụng chuyển người dùng tới host do kẻ tấn công kiểm soát.
-- **URL injection / XSS:** dữ liệu không tin cậy được đưa vào thuộc tính URL hoặc các vị trí có thể kích hoạt giao thức nguy hiểm.
-- **Sai lệch kiểm tra origin/host:** allowlist kiểm tra chuỗi nhưng browser diễn giải hostname khác.
-- **Path traversal hoặc bypass kiểm soát route:** các lớp proxy, server và ứng dụng chuẩn hóa dấu chấm hoặc percent-encoding không nhất quán.
-- **Sai lệch cache/chữ ký:** hai thành phần dùng quy tắc chuẩn hóa khác nhau khi tạo cache key hoặc xác minh chữ ký URL.
+- **Open redirect:** the application redirects users to an attacker-controlled host.
+- **URL injection / XSS:** untrusted data is placed into URL attributes or positions that can trigger dangerous protocols.
+- **Origin/host check discrepancy:** an allowlist checks a raw string while the browser interprets a different hostname.
+- **Path traversal or route control bypass:** proxy, server, and application layers normalize dots or percent-encoding inconsistently.
+- **Cache/signature mismatch:** two components use different normalization rules when generating a cache key or verifying a URL signature.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân tích cấu trúc URL và giải thích cách browser parse, resolve và serialize URL.
-2. Phân biệt URL parsing, normalization, percent-encoding và canonicalization theo ngữ nghĩa ứng dụng.
-3. Dùng `URL` và `URLSearchParams` để xử lý URL theo từng thành phần.
-4. Xây dựng allowlist cho origin, protocol và redirect mà không dựa vào so khớp chuỗi thiếu an toàn.
-5. Nhận diện lỗi double decoding, encoded separator, dot segment, Unicode hostname và khác biệt parser giữa browser/proxy/server.
-6. Viết bài kiểm thử chứng minh URL hợp lệ được chấp nhận và URL không hợp lệ bị từ chối.
+1. Analyze URL structure and explain how browsers parse, resolve, and serialize URLs.
+2. Distinguish URL parsing, normalization, percent-encoding, and application-level canonicalization.
+3. Use `URL` and `URLSearchParams` to handle URLs component by component.
+4. Build allowlists for origins, protocols, and redirects without relying on unsafe string matching.
+5. Identify double decoding, encoded separators, dot segments, Unicode hostnames, and parser differentials across browser/proxy/server.
+6. Write tests demonstrating that valid URLs are accepted and invalid URLs are rejected.
 
-## 2. Cấu trúc URL: phải biết mình đang kiểm tra phần nào
+## 2. URL structure: know which part you are checking
 
-Một URL HTTP(S) có thể được phân tích thành các thành phần:
+An HTTP(S) URL can be broken down into components:
 
 ```text
 https://alice:secret@app.example.com:8443/reports/2026?format=pdf&lang=vi#summary
@@ -42,47 +42,47 @@ https://alice:secret@app.example.com:8443/reports/2026?format=pdf&lang=vi#summar
 scheme       credentials       hostname    port       path             query      fragment
 ```
 
-| Thành phần | Ý nghĩa | Câu hỏi bảo mật |
+| Component | Meaning | Security question |
 | --- | --- | --- |
-| Scheme | Giao thức như `https:`, `http:`, `mailto:`, `javascript:` | Có chỉ cho phép giao thức mà tính năng cần không? |
-| Username/password | Thông tin xác thực nhúng trong authority | Có cần từ chối URL chứa credentials để tránh gây nhầm lẫn không? |
-| Hostname | Tên máy chủ hoặc địa chỉ IP | Có khớp chính xác allowlist không? |
-| Port | Cổng kết nối | Có phải cổng được phép không? |
-| Path | Đường dẫn tài nguyên | Có bị dot segment, encoded separator hoặc traversal không? |
-| Query | Các tham số sau dấu `?` | Tham số trùng, thứ tự và cách decode có được xử lý nhất quán không? |
-| Fragment | Phần sau dấu `#` | Có được dùng làm route phía client hoặc vô tình chứa dữ liệu nhạy cảm không? |
+| Scheme | Protocol such as `https:`, `http:`, `mailto:`, `javascript:` | Are only the protocols needed by the feature allowed? |
+| Username/password | Credentials embedded in the authority | Should URLs containing credentials be rejected to avoid confusion? |
+| Hostname | Hostname or IP address | Does it match the allowlist exactly? |
+| Port | Connection port | Is it an allowed port? |
+| Path | Resource path | Is it subject to dot segments, encoded separators, or traversal? |
+| Query | Parameters after `?` | Are duplicate parameters, ordering, and decoding handled consistently? |
+| Fragment | Part after `#` | Is it used for client-side routing or inadvertently holding sensitive data? |
 
-**Fragment không được gửi trong HTTP request tới server.** Tuy nhiên, JavaScript phía client có thể đọc `location.hash` và dùng nó để điều hướng hoặc render nội dung. Do đó fragment vẫn cần được xử lý như dữ liệu không tin cậy khi đưa vào DOM.
+**The fragment is not sent in an HTTP request to the server.** However, client-side JavaScript can read `location.hash` and use it for navigation or rendering content. Therefore, the fragment must still be treated as untrusted data when inserted into the DOM.
 
-Origin của URL HTTP(S) chỉ được xác định từ **scheme + host + port**. Path, query và fragment không thuộc origin. Hai URL có path khác nhau vẫn có thể cùng origin; hai URL có cùng hostname nhưng scheme hoặc port khác thì khác origin.
+The origin of an HTTP(S) URL is determined solely by **scheme + host + port**. Path, query, and fragment do not belong to the origin. Two URLs with different paths can still share the same origin; two URLs with the same hostname but different schemes or ports have different origins.
 
-## 3. Parsing, normalization và canonicalization khác nhau ra sao?
+## 3. How do parsing, normalization, and canonicalization differ?
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa.
+These three concepts are related but not synonymous.
 
-| Khái niệm | Việc thực hiện | Ví dụ |
+| Concept | What it does | Example |
 | --- | --- | --- |
-| **Parsing** | Đọc chuỗi và tách thành các thành phần URL theo một bộ quy tắc | Nhận diện scheme, host, port, path, query |
-| **Normalization** | Chuyển biểu diễn URL về dạng tuần tự hóa theo quy tắc parser | Viết thường scheme/host, loại port mặc định, xử lý dot segment |
-| **Canonicalization** | Chọn một biểu diễn chuẩn theo ngữ nghĩa của một ứng dụng cụ thể để so sánh, ký hoặc lưu | Quy định cách xử lý query trùng, thứ tự tham số, dấu gạch chéo cuối |
+| **Parsing** | Reads a string and splits it into URL components according to a set of rules | Identifies scheme, host, port, path, query |
+| **Normalization** | Converts a URL representation into its serialized form per parser rules | Lowercases scheme/host, removes default port, resolves dot segments |
+| **Canonicalization** | Chooses a canonical representation according to a specific application's semantics for comparison, signing, or storage | Defines how to handle duplicate queries, parameter ordering, trailing slashes |
 
-Browser sử dụng **WHATWG URL Standard** để parse và serialize URL trong các API web hiện đại. Server, reverse proxy, CDN, framework router và thư viện khác có thể sử dụng parser hoặc quy tắc riêng. Vì thế không nên cho rằng một chuỗi sau khi browser serialize chắc chắn sẽ được mọi lớp backend diễn giải giống hệt.
+Browsers use the **WHATWG URL Standard** to parse and serialize URLs in modern web APIs. Servers, reverse proxies, CDNs, framework routers, and other libraries may use different parsers or custom rules. Therefore, you should not assume that a string serialized by a browser will be interpreted identically by every backend layer.
 
-**Normalization không phải là xác thực.** Một URL sau khi parse thành công vẫn có thể trỏ tới host không tin cậy, dùng protocol nguy hiểm, chứa credentials hoặc trỏ tới route không được phép.
+**Normalization is not validation.** A URL that parses successfully can still point to an untrusted host, use a dangerous protocol, contain credentials, or point to a disallowed route.
 
-### 3.1. Những phép chuẩn hóa phổ biến với URL HTTP(S)
+### 3.1. Common normalizations for HTTP(S) URLs
 
-| Thành phần | Hành vi thường thấy khi browser parse/serialize |
+| Component | Typical behavior when parsed/serialized by browser |
 | --- | --- |
-| Scheme | Được chuẩn hóa về chữ thường, ví dụ `HTTPS:` thành `https:` |
-| Hostname | Được chuẩn hóa theo quy tắc host, bao gồm chuyển chữ hoa thành chữ thường và xử lý IDNA |
-| Port mặc định | Port mặc định của scheme thường được loại khỏi dạng serialize, ví dụ `:443` của HTTPS |
-| Path dot segment | Các đoạn `.` và `..` được xử lý để giải quyết đường dẫn; một số dạng percent-encoded của dot segment cũng được nhận diện |
-| Space và ký tự cần encode | Được percent-encode theo quy tắc của từng thành phần |
-| Backslash với special scheme | Với các scheme đặc biệt như HTTP/HTTPS, dấu `\` có thể được xử lý như dấu `/` ở một số vị trí parse |
-| Query và fragment | Được giữ như các thành phần riêng; browser không tự quyết định rằng hai query khác thứ tự luôn có cùng ý nghĩa |
+| Scheme | Normalized to lowercase, e.g., `HTTPS:` becomes `https:` |
+| Hostname | Normalized according to host rules, including lowercasing and IDNA processing |
+| Default port | The scheme's default port is usually removed from serialization, e.g., `:443` for HTTPS |
+| Path dot segments | `.` and `..` segments are processed to resolve the path; some percent-encoded forms of dot segments are also recognized |
+| Spaces and characters needing encoding | Percent-encoded according to each component's rules |
+| Backslash in special schemes | For special schemes like HTTP/HTTPS, `\` may be treated like `/` in certain parsing positions |
+| Query and fragment | Kept as separate components; the browser does not assume two differently ordered queries always have the same meaning |
 
-Ví dụ trong JavaScript:
+Example in JavaScript:
 
 ```js
 const url = new URL("HTTPS://Example.COM:443/a/../profile?view=full#top");
@@ -97,11 +97,11 @@ console.log(url.pathname);
 // "/profile"
 ```
 
-Kết quả minh họa cách serialize theo URL parser của browser. Nếu ứng dụng ký URL, xác minh chữ ký hoặc tạo cache key, cần xác định chính xác thành phần nào tham gia thuật toán và dùng cùng quy tắc ở mọi phía.
+The output illustrates serialization by the browser's URL parser. If an application signs URLs, verifies signatures, or generates cache keys, it must specify exactly which components participate in the algorithm and apply the same rules on all sides.
 
-### 3.2. URL tương đối cần một base URL
+### 3.2. Relative URLs require a base URL
 
-Chuỗi `/account`, `../images/logo.svg` hoặc `//cdn.example.com/app.js` chưa phải lúc nào cũng là một URL tuyệt đối. Browser cần một **base URL** để resolve:
+Strings like `/account`, `../images/logo.svg`, or `//cdn.example.com/app.js` are not always absolute URLs. The browser needs a **base URL** to resolve them:
 
 ```js
 const base = "https://app.example.com/users/42/";
@@ -119,26 +119,26 @@ console.log(new URL("//cdn.example.net/app.js", base).href);
 // https://cdn.example.net/app.js
 ```
 
-Đặc biệt, **URL bắt đầu bằng `//` có thể thay host**. Nếu ứng dụng cho phép người dùng cung cấp đường dẫn redirect tương đối, phải kiểm tra URL sau khi resolve, không chỉ nhìn chuỗi đầu vào.
+In particular, **a URL starting with `//` can change the host**. If an application allows users to provide a relative redirect path, it must validate the URL after resolution, not just inspect the raw input string.
 
-## 4. Percent-encoding: mã hóa đúng thành phần
+## 4. Percent-encoding: encode the right component
 
-Percent-encoding biểu diễn một byte bằng dấu `%` theo sau hai chữ số hex. Ví dụ:
+Percent-encoding represents a byte using `%` followed by two hexadecimal digits. For example:
 
-| Ký tự | Biểu diễn thường gặp |
+| Character | Common representation |
 | --- | --- |
-| Space | `%20` hoặc `+` trong ngữ cảnh form-urlencoded |
-| `/` | `%2F` khi cần biểu diễn trong một thành phần |
-| `?` | `%3F` khi nằm trong giá trị, thay vì làm dấu bắt đầu query |
-| `#` | `%23` khi nằm trong giá trị, thay vì bắt đầu fragment |
-| `&` | `%26` trong giá trị query để không bị hiểu là dấu phân cách tham số |
-| `%` | `%25` khi chính dấu phần trăm là dữ liệu |
+| Space | `%20` or `+` in form-urlencoded context |
+| `/` | `%2F` when needed inside a component |
+| `?` | `%3F` when inside a value, rather than starting the query |
+| `#` | `%23` when inside a value, rather than starting the fragment |
+| `&` | `%26` in a query value so it is not treated as a parameter delimiter |
+| `%` | `%25` when the percent sign itself is data |
 
-Không phải mọi ký tự đều phải encode trong mọi thành phần. Một ký tự có ý nghĩa phân cách trong cấu trúc URL có thể là dữ liệu bình thường bên trong một giá trị đã encode.
+Not every character needs encoding in every component. A character with delimiter meaning in URL structure can be ordinary data inside an encoded value.
 
-### 4.1. Dùng đúng API theo thành phần
+### 4.1. Use the right API per component
 
-**`encodeURIComponent()`** phù hợp khi mã hóa một giá trị thành phần, ví dụ một segment hoặc một giá trị cần chèn vào query. **`encodeURI()`** giữ lại nhiều ký tự phân cách cấu trúc URL nên không phù hợp để encode một giá trị tùy ý.
+**`encodeURIComponent()`** is suitable when encoding a component value, such as a path segment or a value inserted into a query. **`encodeURI()`** preserves many structural URL delimiters and is therefore unsuitable for encoding an arbitrary value.
 
 ```js
 const fileName = "báo cáo tháng 11.pdf";
@@ -150,7 +150,7 @@ url.pathname += "/" + segment;
 console.log(url.href);
 ```
 
-Với query string, ưu tiên `URLSearchParams`:
+For query strings, prefer `URLSearchParams`:
 
 ```js
 const params = new URLSearchParams();
@@ -161,23 +161,23 @@ const url = new URL("https://search.example.com/");
 url.search = params.toString();
 
 console.log(url.href);
-// Query được encode theo quy tắc application/x-www-form-urlencoded.
+// Query is encoded according to application/x-www-form-urlencoded rules.
 ```
 
-Không tự ghép chuỗi query bằng cách nối dữ liệu chưa encode:
+Do not build query strings by concatenating unencoded data:
 
 ```js
-// Không an toàn: giá trị có thể làm thay đổi cấu trúc query.
+// Unsafe: the value can alter the query structure.
 const unsafe = "/search?q=" + userInput;
 
-// An toàn hơn: API xử lý riêng giá trị và dấu phân cách.
+// Safer: the API handles values and delimiters separately.
 const safe = new URL("/search", location.origin);
 safe.searchParams.set("q", userInput);
 ```
 
-### 4.2. Dấu cộng trong query không phải lúc nào cũng là dấu cộng
+### 4.2. A plus sign in a query is not always a literal plus
 
-`URLSearchParams` dùng quy tắc form-urlencoded: khi parse query, dấu `+` được hiểu là space. Nếu dữ liệu thực sự chứa dấu cộng, nó cần được encode thành `%2B`.
+`URLSearchParams` uses form-urlencoded rules: when parsing a query, `+` is interpreted as a space. If the data actually contains a literal plus sign, it must be encoded as `%2B`.
 
 ```js
 const a = new URLSearchParams("q=C++");
@@ -191,32 +191,32 @@ c.set("q", "C++");
 console.log(c.toString()); // q=C%2B%2B
 ```
 
-Khi xử lý dữ liệu query, cần thống nhất cách parse giữa browser và backend. Một framework có thể xử lý `+`, `%20`, tham số trùng hoặc dấu phân cách khác với thư viện phía client.
+When processing query data, align parsing behavior between the browser and the backend. A framework may handle `+`, `%20`, duplicate parameters, or delimiters differently from client-side libraries.
 
-### 4.3. Không decode toàn bộ URL
+### 4.3. Do not decode the entire URL
 
-Một URL có các dấu phân cách cấu trúc như `/`, `?`, `&`, `=`, `#`. Nếu gọi `decodeURIComponent()` trên cả URL, các ký tự vốn được encode như dữ liệu có thể biến thành dấu phân cách, làm thay đổi cấu trúc mà ứng dụng định kiểm tra.
+A URL has structural delimiters such as `/`, `?`, `&`, `=`, and `#`. If you call `decodeURIComponent()` on the whole URL, characters originally encoded as data can turn into delimiters, altering the structure the application intended to inspect.
 
 ```js
 const input = "https://app.example.com/search?q=a%26role%3Dadmin";
 
-// Không làm thế này với toàn bộ URL:
+// Do not do this on the entire URL:
 // decodeURIComponent(input)
 
-// Parse trước, sau đó đọc đúng thành phần cần xử lý:
+// Parse first, then read the exact component to process:
 const parsed = new URL(input);
 const query = parsed.searchParams.get("q");
 
-console.log(query); // "a&role=admin" là một giá trị q duy nhất
+console.log(query); // "a&role=admin" is a single q value
 ```
 
-Chỉ decode tại **đúng ranh giới dữ liệu**, theo đúng số lần mà giao thức của ứng dụng quy định. Decode hai lần có thể biến `%252e%252e` thành `%2e%2e`, rồi thành `..`; điều đó tạo cơ hội cho path traversal nếu các lớp xử lý không nhất quán.
+Only decode at the **exact data boundary**, the exact number of times specified by the application's protocol. Decoding twice can turn `%252e%252e` into `%2e%2e`, and then into `..`, creating an opportunity for path traversal if processing layers are inconsistent.
 
-## 5. Những phép chuẩn hóa cần đặc biệt chú ý
+## 5. Normalizations requiring special attention
 
-### 5.1. Scheme, hostname và port
+### 5.1. Scheme, hostname, and port
 
-Browser thường chuẩn hóa scheme và hostname về chữ thường. Port mặc định của scheme cũng được loại khỏi serialization:
+Browsers typically normalize scheme and hostname to lowercase. Default ports for the scheme are also omitted from serialization:
 
 ```js
 const a = new URL("HTTPS://EXAMPLE.COM:443/a");
@@ -227,80 +227,80 @@ console.log(b.origin); // https://example.com
 console.log(a.origin === b.origin); // true
 ```
 
-Vì vậy, khi so sánh origin, hãy dùng thuộc tính `URL.origin` sau khi parse. Không tự viết biểu thức regex để so sánh chuỗi URL thô.
+Therefore, when comparing origins, use the `URL.origin` property after parsing. Do not write custom regex expressions to compare raw URL strings.
 
-Lưu ý: `origin` không chứa username/password. Một URL như `https://trusted.example@attacker.test/` có hostname thực là `attacker.test`; phần `trusted.example` chỉ là username. Đây là một lý do phải kiểm tra `url.hostname`, `url.origin` và từ chối credentials khi không cần thiết.
+Note: `origin` does not contain username/password. A URL such as `https://trusted.example@attacker.test/` has an actual hostname of `attacker.test`; `trusted.example` is only the username. This is one reason to inspect `url.hostname`, `url.origin`, and reject credentials when unnecessary.
 
-### 5.2. Dot segment và path traversal
+### 5.2. Dot segments and path traversal
 
-Đường dẫn có thể chứa `.` và `..`:
+Paths can contain `.` and `..`:
 
 ```js
 const url = new URL("https://app.example.com/public/../admin");
 console.log(url.pathname); // /admin
 ```
 
-URL parser của browser còn nhận diện một số dạng dot segment được percent-encode. Tuy nhiên, **không được dựa vào một phép parse phía browser để bảo vệ filesystem hoặc router phía server**. Reverse proxy, web server và framework có thể decode hoặc normalize ở những thời điểm khác nhau.
+The browser's URL parser also recognizes certain percent-encoded forms of dot segments. However, **you must not rely on a client-side browser parse to protect server-side filesystems or routers**. Reverse proxies, web servers, and frameworks may decode or normalize at different times.
 
-Một số biểu diễn cần đưa vào bộ kiểm thử:
+Some representations to include in your test suite:
 
-| Đầu vào path | Vấn đề cần kiểm tra |
+| Path input | Issue to test |
 | --- | --- |
-| `/public/../admin` | Dot segment thông thường |
-| `/public/%2e%2e/admin` | Dot segment có percent-encoding |
-| `/public/%252e%252e/admin` | Có thể trở thành dot segment sau hai lần decode |
-| `/public/%2Fadmin` | Encoded slash có thể được giữ như dữ liệu hoặc được lớp backend giải mã thành dấu phân cách |
-| `/public/%5Cadmin` | Encoded backslash; cách xử lý phụ thuộc parser và hệ điều hành/router |
-| `/public//admin` | Nhiều dấu slash; một số thành phần có thể gộp, thành phần khác giữ nguyên |
+| `/public/../admin` | Standard dot segment |
+| `/public/%2e%2e/admin` | Percent-encoded dot segment |
+| `/public/%252e%252e/admin` | Can become a dot segment after two decodes |
+| `/public/%2Fadmin` | Encoded slash may stay as data or be decoded by a backend layer into a separator |
+| `/public/%5Cadmin` | Encoded backslash; handling depends on parser and OS/router |
+| `/public//admin` | Multiple slashes; some components collapse them, others preserve them |
 
-**Nguyên tắc phòng vệ:**
+**Defense principles:**
 
-1. Parse URL bằng parser chuẩn, không kiểm tra chuỗi thô rồi mới parse bằng một bộ quy tắc khác.
-2. Xác định chính xác thành phần nào được phép và chỉ decode dữ liệu đúng một lần ở ranh giới đã chọn.
-3. Thống nhất canonicalization giữa CDN, reverse proxy, web server và application router.
-4. Nếu route hoặc tài nguyên không cho phép encoded slash/backslash, từ chối chúng theo một chính sách rõ ràng ở lớp có thẩm quyền.
-5. Kiểm tra quyền truy cập trên tài nguyên thực tế sau khi router đã xác định đích; không dùng kiểm tra prefix chuỗi thay cho authorization.
+1. Parse URLs with a standard parser; do not validate raw strings and then re-parse with a different rule set.
+2. Define exactly which components are allowed and decode data exactly once at the chosen boundary.
+3. Align canonicalization across CDN, reverse proxy, web server, and application router.
+4. If a route or resource forbids encoded slashes/backslashes, reject them under an explicit policy at the authoritative layer.
+5. Check access permissions on the actual resource after the router resolves the destination; do not use prefix string checks in place of authorization.
 
-### 5.3. Encoded separator và sự khác biệt giữa các lớp
+### 5.3. Encoded separators and differences across layers
 
-Giả sử CDN kiểm tra path trước khi decode, còn application server decode `%2F` thành `/`. Một URL được CDN xem là:
+Suppose a CDN checks the path before decoding, while the application server decodes `%2F` into `/`. A URL seen by the CDN as:
 
 ```text
 /users/alice%2F..%2Fadmin
 ```
 
-nhưng ứng dụng có thể diễn giải thành:
+may be interpreted by the application as:
 
 ```text
 /users/alice/../admin
 ```
 
-Nếu hai lớp không thống nhất, quy tắc kiểm soát truy cập có thể bị bypass. Đây là **parser differential**: cùng một chuỗi nhưng các thành phần diễn giải khác nhau.
+If the two layers disagree, access control rules can be bypassed. This is a **parser differential**: the same string is interpreted differently by different components.
 
-Không có một quy tắc chung rằng mọi server đều giữ hoặc giải mã `%2F`. Hãy xác minh bằng đúng proxy, server và framework đang vận hành. Với dữ liệu nhạy cảm, ưu tiên route có cấu trúc rõ, tham số định danh được xác thực và kiểm tra quyền tại backend.
+There is no universal rule that every server keeps or decodes `%2F`. Verify with the exact proxy, server, and framework in production. For sensitive data, prefer well-structured routes, validated identifier parameters, and backend authorization checks.
 
-### 5.4. Unicode hostname và IDN homograph
+### 5.4. Unicode hostnames and IDN homographs
 
-Tên miền quốc tế hóa (Internationalized Domain Name – IDN) cho phép hostname chứa ký tự Unicode. Browser xử lý hostname theo quy tắc IDNA và có thể chuyển sang dạng ASCII tương ứng gọi là **Punycode**.
+Internationalized Domain Names (IDNs) allow hostnames to contain Unicode characters. Browsers process hostnames according to IDNA rules and can convert them to the corresponding ASCII form called **Punycode**.
 
-Một số ký tự Unicode nhìn gần giống chữ Latin nhưng là ký tự khác. Kẻ tấn công có thể tạo hostname trông giống thương hiệu thật để lừa người dùng. Do đó:
+Some Unicode characters look nearly identical to Latin letters but are different characters. Attackers can craft hostnames that mimic legitimate brands to deceive users. Therefore:
 
-- Không xác minh host bằng cách nhìn chuỗi hiển thị trên giao diện.
-- Khi kiểm tra quyền, dùng hostname đã được URL parser chuẩn hóa và so sánh chính xác với allowlist.
-- Với UI hiển thị link bên ngoài, cân nhắc hiển thị hostname rõ ràng và cảnh báo khi có tên miền quốc tế hóa gây nhầm lẫn.
-- Không dùng so khớp chuỗi kiểu `includes("example.com")` hoặc `endsWith("example.com")` mà không kiểm tra ranh giới domain.
+- Do not verify a host by visually inspecting the string displayed in the UI.
+- When checking permissions, use the hostname normalized by the URL parser and compare it strictly against an allowlist.
+- When displaying external links in UI, consider displaying the hostname clearly and warning on confusing internationalized domains.
+- Do not use string matching like `includes("example.com")` or `endsWith("example.com")` without checking domain boundaries.
 
-Ví dụ kiểm tra sai:
+Incorrect validation example:
 
 ```js
-// Sai: attacker-example.com hoặc example.com.attacker.test
-// có thể làm kiểm tra chuỗi này cho kết quả ngoài ý muốn.
+// Wrong: attacker-example.com or example.com.attacker.test
+// can cause this string check to yield unintended results.
 if (input.includes("example.com")) {
-  // Cho phép?
+  // Allow?
 }
 ```
 
-Thay vào đó:
+Instead:
 
 ```js
 const url = new URL(input);
@@ -310,25 +310,25 @@ const allowedHosts = new Set([
 ]);
 
 if (!allowedHosts.has(url.hostname)) {
-  throw new Error("Host không được phép");
+  throw new Error("Host not allowed");
 }
 ```
 
-Nếu cần cho phép cả subdomain, hãy thiết kế điều kiện theo ranh giới nhãn DNS, ví dụ host bằng chính xác `example.com` hoặc kết thúc bằng `.example.com`; vẫn cần xác định rõ subdomain nào được tin cậy. Không coi mọi subdomain cùng site là đáng tin cậy.
+If subdomains must be allowed, enforce DNS label boundaries, e.g., host equals `example.com` or ends with `.example.com`; you still need to clearly define which subdomains are trusted. Do not assume all same-site subdomains are trustworthy.
 
-## 6. Xác thực URL an toàn trong ứng dụng
+## 6. Safe URL validation in applications
 
-Một quy trình an toàn thường có các bước:
+A safe workflow typically consists of these steps:
 
-1. **Chọn base URL rõ ràng** nếu chấp nhận URL tương đối.
-2. **Parse bằng `new URL()`** và xử lý lỗi parse.
-3. **Kiểm tra protocol** theo yêu cầu tính năng.
-4. **Từ chối credentials** nếu không có trường hợp sử dụng hợp lệ.
-5. **So sánh origin/hostname/port** với allowlist sau khi parse.
-6. **Kiểm tra path, query và fragment** theo quy tắc nghiệp vụ riêng.
-7. Dùng URL đã kiểm tra để điều hướng hoặc tạo request; không quay lại dùng chuỗi đầu vào thô.
+1. **Choose an explicit base URL** if relative URLs are accepted.
+2. **Parse with `new URL()`** and handle parse errors.
+3. **Check the protocol** per feature requirements.
+4. **Reject credentials** unless there is a valid use case.
+5. **Compare origin/hostname/port** against an allowlist after parsing.
+6. **Validate path, query, and fragment** according to specific business rules.
+7. Use the validated URL for navigation or making requests; never revert to using the raw input string.
 
-### 6.1. Hàm kiểm tra URL HTTPS theo allowlist
+### 6.1. Allowlist validation function for HTTPS URLs
 
 ```js
 const ALLOWED_ORIGINS = new Set([
@@ -359,13 +359,13 @@ console.log(accepted?.href); // https://app.example.com/account
 console.log(rejected);       // null
 ```
 
-Hàm trên kiểm tra URL sau khi browser parser resolve và normalize. Danh sách allowlist là **origin tuyệt đối**; không dùng wildcard hoặc so sánh prefix. Nếu ứng dụng cần HTTP ở môi trường local, hãy dùng cấu hình môi trường riêng và giới hạn nó cho môi trường phát triển.
+This function validates the URL after the browser parser resolves and normalizes it. The allowlist consists of **absolute origins**; do not use wildcards or prefix comparisons. If the application needs HTTP in local environments, use separate environment configuration and restrict it to development.
 
-### 6.2. Redirect an toàn
+### 6.2. Safe redirects
 
-Open redirect thường xuất hiện khi ứng dụng nhận tham số như `?returnUrl=...` rồi chuyển hướng tới giá trị đó mà không xác thực. Một URL tương đối cũng có thể dùng dạng `//attacker.test/path` để đổi host.
+Open redirects often occur when an application accepts a parameter like `?returnUrl=...` and redirects to that value without validation. A relative URL can also use the `//attacker.test/path` form to switch hosts.
 
-Nếu tính năng chỉ cho phép redirect trong cùng origin:
+If the feature only allows same-origin redirects:
 
 ```js
 function safeReturnPath(input) {
@@ -386,20 +386,20 @@ function safeReturnPath(input) {
 }
 ```
 
-Nếu nghiệp vụ cần redirect tới nhiều host, dùng allowlist origin cụ thể và kiểm tra từng origin sau parse. Không cho phép mọi host chỉ vì URL dùng HTTPS.
+If the business logic requires redirecting to multiple hosts, use an explicit origin allowlist and check each origin after parsing. Do not permit arbitrary hosts just because the URL uses HTTPS.
 
-### 6.3. Kiểm tra path theo segment
+### 6.3. Segment-based path validation
 
-Kiểm tra prefix thô dễ mắc lỗi:
+Raw prefix checks are error-prone:
 
 ```js
-// Sai: /reports-evil cũng bắt đầu bằng /reports
+// Wrong: /reports-evil also starts with /reports
 if (url.pathname.startsWith("/reports")) {
   allow();
 }
 ```
 
-Nếu chỉ cho phép route báo cáo và các route con:
+If only the reports route and its sub-routes are permitted:
 
 ```js
 function isReportsRoute(pathname) {
@@ -407,23 +407,23 @@ function isReportsRoute(pathname) {
 }
 ```
 
-Đây chỉ là kiểm tra định tuyến ở client. **Quyền xem báo cáo phải được xác minh trên server** sau khi route được phân giải; không dùng URL path làm bằng chứng người dùng có quyền truy cập.
+This is only client-side routing validation. **Permission to view reports must be verified on the server** after the route is resolved; never use the URL path as proof that the user has access rights.
 
-Với route có tham số động, ưu tiên router định nghĩa rõ segment và validate từng tham số. Nếu backend giải mã separator hoặc chuẩn hóa path khác browser, cần kiểm tra bằng test tích hợp thay vì giả định hàm JavaScript đã xử lý hết.
+For routes with dynamic parameters, prefer routers that explicitly define segments and validate each parameter. If the backend decodes separators or normalizes paths differently from the browser, verify with integration tests rather than assuming a JavaScript function covers everything.
 
-## 7. URL trong DOM: tránh URL injection và XSS
+## 7. URLs in the DOM: avoiding URL injection and XSS
 
-URL không chỉ là địa chỉ điều hướng. Khi đưa vào DOM, nó có thể trở thành một **navigation sink** hoặc resource-loading sink. Một giá trị như `javascript:...` có thể nguy hiểm nếu được đặt vào một thuộc tính URL có thể kích hoạt mã.
+A URL is not only a navigation address. When inserted into the DOM, it can become a **navigation sink** or a resource-loading sink. A value like `javascript:...` can be dangerous if placed in a URL attribute capable of executing code.
 
-Không đưa dữ liệu không tin cậy vào HTML bằng cách nối chuỗi:
+Do not inject untrusted data into HTML via string concatenation:
 
 ```js
-// Không an toàn: vừa tạo HTML từ dữ liệu không tin cậy,
-// vừa không kiểm soát protocol của href.
+// Unsafe: both builds HTML from untrusted data
+// and fails to control the href protocol.
 container.innerHTML = '<a href="' + userUrl + '">' + userLabel + '</a>';
 ```
 
-Hãy parse và kiểm tra URL trước, sau đó tạo node bằng DOM API:
+Parse and validate the URL first, then create nodes using DOM APIs:
 
 ```js
 function appendExternalLink(container, rawUrl, label) {
@@ -447,77 +447,77 @@ function appendExternalLink(container, rawUrl, label) {
 }
 ```
 
-Chỉ cho phép HTTP nếu tính năng thực sự cần liên kết HTTP; với ứng dụng nhạy cảm nên yêu cầu HTTPS. `textContent` đặt nhãn dưới dạng text, tránh diễn giải nhãn thành HTML. `noopener` ngăn trang mới điều khiển `window.opener`; `noreferrer` còn giới hạn gửi referrer trong hành vi tương ứng.
+Only allow HTTP if the feature truly requires HTTP links; for sensitive applications, require HTTPS. `textContent` sets the label as plain text, preventing it from being interpreted as HTML. `noopener` prevents the newly opened page from controlling `window.opener`; `noreferrer` also limits sending the referrer per its behavior.
 
-**Kiểm tra protocol phải diễn ra sau parsing.** Đừng chỉ tìm chuỗi `https` ở đầu input, vì input có thể là URL tương đối, URL có credentials, URL protocol-relative hoặc chứa ký tự/encoding làm thay đổi cách diễn giải.
+**Protocol validation must happen after parsing.** Do not just look for `https` at the start of the input, as the input could be a relative URL, a URL with credentials, a protocol-relative URL, or contain characters/encodings that alter interpretation.
 
-## 8. Query parameter: giá trị trùng và thứ tự
+## 8. Query parameters: duplicate values and ordering
 
-Query string không phải lúc nào cũng có một biểu diễn duy nhất. Hai URL:
+A query string does not always have a single unique representation. Two URLs:
 
 ```text
 https://app.example.com/search?a=1&b=2
 https://app.example.com/search?b=2&a=1
 ```
 
-có thể có cùng ý nghĩa với một ứng dụng, nhưng không nhất thiết tương đương đối với mọi hệ thống ký, cache hoặc backend. Tương tự, tham số trùng có thể được hiểu theo nhiều cách:
+may mean the same thing to an application, but are not necessarily equivalent to every signing system, cache, or backend. Similarly, duplicate parameters can be interpreted in multiple ways:
 
 ```text
 ?role=user&role=admin
 ```
 
-Một thư viện có thể lấy giá trị đầu, thư viện khác lấy giá trị cuối, một thư viện khác trả về danh sách. Nếu lớp kiểm soát truy cập và lớp xử lý nghiệp vụ chọn giá trị khác nhau, có thể phát sinh parameter pollution.
+One library might take the first value, another the last value, and another might return a list. If the access control layer and the business logic layer pick different values, parameter pollution can occur.
 
-Với `URLSearchParams`:
+With `URLSearchParams`:
 
 ```js
 const url = new URL(
   "https://app.example.com/action?role=user&role=admin"
 );
 
-console.log(url.searchParams.get("role"));    // Giá trị đầu tiên
+console.log(url.searchParams.get("role"));    // First value
 console.log(url.searchParams.getAll("role")); // ["user", "admin"]
 ```
 
-**Chính sách cần chọn rõ ràng:**
+**Choose an explicit policy:**
 
-- Với tham số đơn trị quan trọng như `redirect`, `role`, `accountId`, có thể từ chối nếu xuất hiện nhiều lần.
-- Với tham số đa trị có chủ đích, xử lý thành danh sách và validate từng giá trị.
-- Backend phải dùng một quy tắc duy nhất xuyên suốt validation, authorization và business logic.
-- Nếu URL được ký, phải thống nhất quy tắc canonicalization của query (thứ tự, encoding, duplicate, empty value) giữa bên ký và bên xác minh.
+- For critical single-value parameters such as `redirect`, `role`, or `accountId`, reject the request if they appear multiple times.
+- For intentionally multi-valued parameters, process them as a list and validate every value.
+- The backend must use one consistent rule across validation, authorization, and business logic.
+- If URLs are signed, query canonicalization rules (ordering, encoding, duplicates, empty values) must match between signer and verifier.
 
-Ví dụ từ chối tham số redirect trùng:
+Example rejecting duplicate redirect parameters:
 
 ```js
 const url = new URL(location.href);
 const redirects = url.searchParams.getAll("returnUrl");
 
 if (redirects.length !== 1) {
-  throw new Error("returnUrl phải xuất hiện đúng một lần");
+  throw new Error("returnUrl must appear exactly once");
 }
 
 const target = parseAllowedHttpsUrl(redirects[0]);
-if (!target) throw new Error("URL chuyển hướng không hợp lệ");
+if (!target) throw new Error("Invalid redirect URL");
 ```
 
-## 9. URL normalization và các ranh giới bảo mật liên quan
+## 9. URL normalization and related security boundaries
 
-| Ranh giới/cơ chế | URL normalization ảnh hưởng thế nào? | Điều cần kiểm tra |
+| Boundary/mechanism | How URL normalization affects it | What to verify |
 | --- | --- | --- |
-| Origin và SOP | Scheme, host và port sau parse quyết định origin | So sánh `URL.origin`, không so chuỗi raw |
-| CORS | Request `Origin` là origin của document, còn URL đích quyết định nơi gửi request | Không dùng URL đích để thay thế allowlist origin gửi |
-| Cookie | URL đích và ngữ cảnh request ảnh hưởng cookie domain/path/SameSite/Secure | Xác định URL thực tế sau redirect và scheme |
-| CSRF | URL điều hướng/action có thể trỏ tới endpoint thay đổi trạng thái | Xác minh nguồn, CSRF token và authorization tại server |
-| CSP | `connect-src`, `img-src`, `frame-src` có thể giới hạn đích tải/kết nối | Kiểm tra URL cuối sau resolve/redirect |
-| XSS | URL đưa vào thuộc tính DOM có thể kích hoạt protocol hoặc navigation nguy hiểm | Parse, allowlist scheme/host và dùng DOM API |
-| Redirect | URL tương đối, protocol-relative và credentials có thể đổi đích | Resolve với base tin cậy, kiểm tra origin |
-| Cache/signature | Cách encode, thứ tự query và path có thể tạo key khác nhau | Dùng một thuật toán canonicalization nhất quán |
+| Origin and SOP | Parsed scheme, host, and port determine the origin | Compare `URL.origin`, not raw strings |
+| CORS | The `Origin` request header is the document's origin, while target URL decides where the request is sent | Do not use target URL in place of an allowed-origin allowlist |
+| Cookie | Target URL and request context affect cookie domain/path/SameSite/Secure | Determine the actual URL after redirects and scheme |
+| CSRF | Navigation/action URLs can point to state-changing endpoints | Verify origin, CSRF token, and server-side authorization |
+| CSP | `connect-src`, `img-src`, `frame-src` can restrict load/connect targets | Check final URL after resolution/redirects |
+| XSS | URLs placed in DOM attributes can trigger dangerous protocols or navigation | Parse, allowlist scheme/host, and use DOM APIs |
+| Redirect | Relative, protocol-relative URLs, and credentials can change destinations | Resolve against trusted base, verify origin |
+| Cache/signature | Encoding, query ordering, and paths can produce different keys | Use a consistent canonicalization algorithm |
 
-URL normalization không thay thế các cơ chế trên. Nó là bước giúp mọi thành phần hiểu **địa chỉ thực sự mà ứng dụng đang xử lý** trước khi áp dụng chính sách tương ứng.
+URL normalization does not replace the mechanisms above. It is the step that helps all components understand **the actual address the application is handling** before enforcing the corresponding policy.
 
-## 10. Thực hành: quan sát browser parse và normalize URL
+## 10. Hands-on: observe how browsers parse and normalize URLs
 
-Mở DevTools → Console trên một trang bất kỳ và chạy đoạn mã:
+Open DevTools → Console on any page and run this snippet:
 
 ```js
 const samples = [
@@ -549,78 +549,78 @@ for (const input of samples) {
 }
 ```
 
-### Bảng dự đoán
+### Prediction Table
 
-| Input | Điều cần xác nhận |
+| Input | What to confirm |
 | --- | --- |
-| `HTTPS://Example.COM:443/a/../profile` | Scheme/host được chuẩn hóa; port mặc định và dot segment được xử lý |
-| `https://example.com/%2e%2e/admin` | Browser nhận diện dạng encoded dot segment theo URL parser |
-| `https://example.com/a%2Fb` | Quan sát encoded slash trong `pathname`; không giả định mọi server giữ nguyên |
-| `https://user:pass@example.com/account` | Host là `example.com`; username/password là thành phần riêng |
-| `https://example.com.attacker.test/` | Host không phải `example.com` |
-| `//cdn.example.net/app.js` | Base URL quyết định scheme, nhưng host chuyển sang `cdn.example.net` |
-| `/login?next=%2Fadmin#form` | Đường dẫn tương đối được resolve theo base; query và fragment là hai thành phần riêng |
+| `HTTPS://Example.COM:443/a/../profile` | Scheme/host are normalized; default port and dot segments are resolved |
+| `https://example.com/%2e%2e/admin` | Browser recognizes encoded dot segments per the URL parser |
+| `https://example.com/a%2Fb` | Observe the encoded slash in `pathname`; do not assume every server preserves it |
+| `https://user:pass@example.com/account` | Host is `example.com`; username/password are separate components |
+| `https://example.com.attacker.test/` | Host is not `example.com` |
+| `//cdn.example.net/app.js` | Base URL determines scheme, but host switches to `cdn.example.net` |
+| `/login?next=%2Fadmin#form` | Relative path is resolved against base; query and fragment are separate components |
 
-**Câu hỏi sau khi chạy:**
+**Questions after running:**
 
-1. Vì sao hai URL đầu tiên có thể serialize về path giống nhau?
-2. Vì sao `url.origin` không thể hiện username/password?
-3. Vì sao `//cdn.example.net/app.js` không phải đường dẫn cùng host với base URL?
-4. Vì sao `pathname` giữ thông tin percent-encoding không có nghĩa backend sẽ xử lý giống browser?
-5. Khi một URL parse thành công, còn những điều kiện nào phải kiểm tra trước khi điều hướng?
+1. Why can the first two URLs serialize to the same path?
+2. Why does `url.origin` not show username/password?
+3. Why is `//cdn.example.net/app.js` not a same-host path with the base URL?
+4. Why does `pathname` preserving percent-encoding not mean the backend will handle it like the browser?
+5. Once a URL parses successfully, what additional conditions must be checked before navigating?
 
-## 11. Bộ kiểm thử bảo mật cho URL normalization
+## 11. Security test suite for URL normalization
 
-Đối với tính năng nhận URL từ người dùng, hãy tạo test case theo từng thành phần thay vì chỉ thử một vài chuỗi thông thường.
+For features accepting user-supplied URLs, create test cases for each component instead of testing only ordinary strings.
 
-| Nhóm | Ví dụ đầu vào | Kết quả chính sách mong muốn |
+| Category | Example input | Desired policy outcome |
 | --- | --- | --- |
-| Scheme không được phép | `javascript:alert(1)`, `data:text/html,...` | Từ chối nếu tính năng chỉ cho HTTP(S) |
-| Host giả mạo | `https://example.com.attacker.test/` | Không khớp allowlist |
-| Credentials | `https://trusted.example@attacker.test/` | Từ chối credentials; xác định hostname thật là attacker.test |
-| Protocol-relative | `//attacker.test/path` | Resolve rồi kiểm tra origin; từ chối nếu host không được phép |
-| Default port | `https://example.com:443/` | So sánh origin đã normalize với HTTPS mặc định |
-| Port ngoài allowlist | `https://example.com:8443/` | Từ chối nếu port không nằm trong origin được phép |
-| Dot segment | `/public/../admin` | Route được phân tích theo canonical path và kiểm tra quyền |
-| Encoded dot segment | `/public/%2e%2e/admin` | Kết quả không được bypass kiểm soát route |
-| Double encoding | `/public/%252e%252e/admin` | Không decode lặp ngoài quy định |
-| Encoded separator | `/users/a%2Fadmin` | Proxy/server/router thống nhất cách xử lý; áp dụng chính sách rõ |
-| Query trùng | `?role=user&role=admin` | Từ chối hoặc xử lý đa trị thống nhất |
-| Query có dấu cộng | `?q=C%2B%2B` và `?q=C++` | Kiểm tra quy tắc decode và giá trị thực |
-| Unicode hostname | Domain có ký tự tương tự chữ Latin | Parse IDNA và so sánh hostname chuẩn hóa; tránh nhầm lẫn hiển thị |
-| URL tương đối | `../account`, `/login` | Resolve bằng base được chỉ định và kiểm tra đích |
+| Disallowed scheme | `javascript:alert(1)`, `data:text/html,...` | Reject if the feature only allows HTTP(S) |
+| Spoofed host | `https://example.com.attacker.test/` | Does not match allowlist |
+| Credentials | `https://trusted.example@attacker.test/` | Reject credentials; identify true hostname as `attacker.test` |
+| Protocol-relative | `//attacker.test/path` | Resolve then check origin; reject if host is disallowed |
+| Default port | `https://example.com:443/` | Compare normalized origin against HTTPS default |
+| Non-allowlisted port | `https://example.com:8443/` | Reject if port is not part of an allowed origin |
+| Dot segment | `/public/../admin` | Route is evaluated by canonical path and permission-checked |
+| Encoded dot segment | `/public/%2e%2e/admin` | Result must not bypass route controls |
+| Double encoding | `/public/%252e%252e/admin` | Do not decode repeatedly beyond specification |
+| Encoded separator | `/users/a%2Fadmin` | Proxy/server/router handle consistently; enforce explicit policy |
+| Duplicate query | `?role=user&role=admin` | Reject or handle multi-values consistently |
+| Query with plus sign | `?q=C%2B%2B` and `?q=C++` | Verify decode rules and actual values |
+| Unicode hostname | Domain with Latin-lookalike characters | Parse IDNA and compare normalized hostname; prevent visual confusion |
+| Relative URL | `../account`, `/login` | Resolve with specified base and validate destination |
 
-### Cách đánh giá kết quả
+### How to evaluate results
 
-Với mỗi test, ghi lại:
+For each test, record:
 
-1. Chuỗi đầu vào nguyên bản.
-2. Giá trị URL sau khi browser parse/serialize.
-3. `origin`, `hostname`, `port`, `pathname`, `searchParams` và fragment.
-4. URL mà request thực tế sử dụng trong Network, gồm cả redirect nếu có.
-5. Cách reverse proxy và backend route/decode giá trị.
-6. Quyết định allow/deny và lý do.
+1. The original raw input string.
+2. The URL value after browser parsing/serialization.
+3. `origin`, `hostname`, `port`, `pathname`, `searchParams`, and fragment.
+4. The URL actually used by the request in Network, including redirects if any.
+5. How the reverse proxy and backend route/decode the value.
+6. The allow/deny decision and rationale.
 
-Không kết luận một test an toàn chỉ vì browser từ chối điều hướng. Cần xác minh **request có được gửi không**, **server nhận path nào**, và **server có thực hiện hành động nhạy cảm không**.
+Do not conclude a test is safe merely because the browser refused to navigate. Verify **whether a request was sent**, **which path the server received**, and **whether the server performed any sensitive action**.
 
-## 12. Tình huống tổng hợp: redirect sau đăng nhập
+## 12. Synthesis scenario: post-login redirect
 
-**Bối cảnh:** ứng dụng `https://app.example.com` nhận tham số `returnUrl` để đưa người dùng về trang ban đầu sau khi đăng nhập. Đoạn code cũ:
+**Context:** the application `https://app.example.com` accepts a `returnUrl` parameter to send users back to their original page after logging in. Legacy code:
 
 ```js
 const target = new URLSearchParams(location.search).get("returnUrl");
 location.href = target || "/home";
 ```
 
-Đoạn code này cho phép nhiều loại URL tương đối và tuyệt đối, kể cả host bên ngoài hoặc scheme không mong muốn. Hãy gia cố theo yêu cầu:
+This code allows many types of relative and absolute URLs, including external hosts or unwanted schemes. Harden it per these requirements:
 
-- Chỉ redirect trong origin `https://app.example.com`.
-- Từ chối tham số `returnUrl` xuất hiện nhiều lần.
-- Từ chối credentials và protocol không phải HTTPS.
-- Dùng URL đã parse, không dùng lại raw input.
-- Nếu không hợp lệ, chuyển về `/home`.
+- Redirect only within the `https://app.example.com` origin.
+- Reject `returnUrl` if it appears multiple times.
+- Reject credentials and non-HTTPS protocols.
+- Use the parsed URL, not the raw input again.
+- If invalid, fall back to `/home`.
 
-Một cách triển khai:
+One implementation:
 
 ```js
 function resolveLoginReturnUrl(search) {
@@ -646,33 +646,33 @@ function resolveLoginReturnUrl(search) {
 location.assign(resolveLoginReturnUrl(location.search));
 ```
 
-**Lưu ý:** kiểm tra ở frontend giúp tránh điều hướng sai trong giao diện, nhưng server vẫn phải kiểm tra redirect nếu endpoint đăng nhập thực hiện redirect bằng HTTP `Location`. Nếu URL được lưu vào session hoặc gửi qua nhiều thành phần, mỗi ranh giới tin cậy cần áp dụng cùng chính sách. Không để một lớp frontend đã validate trở thành lý do bỏ qua kiểm tra server.
+**Note:** frontend validation helps avoid incorrect UI navigation, but the server must still validate redirects if the login endpoint performs redirects via HTTP `Location`. If the URL is stored in session or passed across multiple components, each trust boundary must enforce the same policy. Never let frontend validation become an excuse to skip server checks.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Bài tập đạt khi:
+The exercise is complete when:
 
-- URL hợp lệ trong origin được phép vẫn chuyển hướng đúng.
-- URL ngoài host, khác scheme, khác port, protocol-relative trỏ ra ngoài hoặc có credentials đều bị từ chối.
-- Query parameter trùng được xử lý theo chính sách đã nêu.
-- Kết quả browser parse và kết quả server redirect không mâu thuẫn.
-- Có bằng chứng test từ Console, Network và log server.
+- Valid URLs within the allowed origin still redirect properly.
+- Off-host URLs, different schemes, different ports, outbound protocol-relative URLs, or URLs with credentials are all rejected.
+- Duplicate query parameters are handled per the stated policy.
+- Browser parse results and server redirect results do not conflict.
+- Test evidence exists from Console, Network, and server logs.
 
-## 13. Checklist khi xử lý URL trong ứng dụng web
+## 13. Checklist for handling URLs in web applications
 
-- [ ] Parse bằng API URL chuẩn thay vì regex tự tách chuỗi.
-- [ ] Resolve URL tương đối với base URL tin cậy.
-- [ ] Kiểm tra protocol, hostname, port và origin sau khi parse.
-- [ ] Từ chối username/password nếu tính năng không cần URL credentials.
-- [ ] Dùng allowlist chính xác; không dùng `includes()` hoặc prefix hostname.
-- [ ] Encode theo từng thành phần; dùng `URLSearchParams` cho query.
-- [ ] Không decode toàn bộ URL và không decode lặp.
-- [ ] Quy định rõ cách xử lý dot segment, encoded slash/backslash và query trùng.
-- [ ] Đồng bộ normalization giữa browser, CDN, reverse proxy và backend.
-- [ ] Kiểm tra quyền trên tài nguyên cuối cùng tại server.
-- [ ] Khi đưa URL vào DOM, parse/validate trước và dùng DOM API an toàn.
-- [ ] Kiểm thử redirect, fragment, URL Unicode và các trường hợp parser differential.
+- [ ] Parse using standard URL APIs instead of custom regex string splitting.
+- [ ] Resolve relative URLs with a trusted base URL.
+- [ ] Check protocol, hostname, port, and origin after parsing.
+- [ ] Reject username/password if the feature does not require URL credentials.
+- [ ] Use exact allowlists; do not use `includes()` or hostname prefixes.
+- [ ] Encode per component; use `URLSearchParams` for queries.
+- [ ] Do not decode the entire URL and do not decode repeatedly.
+- [ ] Explicitly define handling for dot segments, encoded slashes/backslashes, and duplicate queries.
+- [ ] Align normalization across browser, CDN, reverse proxy, and backend.
+- [ ] Check permissions on the final resource on the server.
+- [ ] When inserting URLs into the DOM, parse/validate first and use safe DOM APIs.
+- [ ] Test redirects, fragments, Unicode URLs, and parser differential cases.
 
-### Ghi nhớ
+### Takeaway
 
-**URL normalization giúp xác định địa chỉ mà browser thực sự hiểu, nhưng không tự chứng minh địa chỉ đó đáng tin cậy.** Hãy parse trước, kiểm tra từng thành phần sau parse, encode/decode đúng ngữ cảnh và giữ cách diễn giải nhất quán giữa browser với backend. Đặc biệt, origin phải được so sánh từ URL đã parse; redirect và URL sink cần allowlist protocol/host; path, query và percent-encoding cần được kiểm tra theo đúng quy tắc router. Mọi quyền truy cập và hành động nhạy cảm vẫn phải được xác minh ở phía server.
+**URL normalization determines the address the browser actually understands, but does not by itself prove that the address is trustworthy.** Parse first, inspect each component after parsing, encode/decode in the right context, and keep interpretation consistent between browser and backend. In particular, origins must be compared from parsed URLs; redirects and URL sinks require protocol/host allowlists; paths, queries, and percent-encoding must be checked against exact router rules. All access permissions and sensitive actions must still be verified on the server.

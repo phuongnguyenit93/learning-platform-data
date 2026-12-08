@@ -1,30 +1,30 @@
-# Gọi tiếp nhiều lần và nguy cơ lặp tác dụng phụ trong around advice (AOP)
+# Calling Proceed Multiple Times and the Risk of Repeated Side Effects in Around Advice (AOP)
 
-**Around advice** là dạng hành vi bao quanh một điểm can thiệp (*join point*) trong lập trình hướng khía cạnh (Aspect-Oriented Programming, **AOP**). Nó có thể thực hiện việc gì đó **trước**, điều phối việc **tiếp tục chuỗi thực thi**, rồi xử lý **kết quả hoặc lỗi** sau đó. Trong nhiều mô hình AOP, thao tác tiếp tục được gọi là **`proceed`**. Năng lực đặc biệt — và cũng là nguồn rủi ro — là một số cơ chế cho phép around advice **không tiếp tục, tiếp tục một lần hoặc tiếp tục nhiều lần**.
+**Around advice** is a form of behavior wrapping an interception point (*join point*) in Aspect-Oriented Programming (**AOP**). It can perform work **before**, orchestrate **continuing the execution chain**, and handle the **result or error** afterward. In many AOP models, the continuation operation is called **`proceed`**. Its special capability — and also its source of risk — is that some mechanisms allow around advice **not to continue, to continue once, or to continue multiple times**.
 
-Với advice chỉ để đo thời gian hoặc ghi log, **tiếp tục đúng một lần** thường là cách bảo toàn hợp đồng tự nhiên nhất. Khi chủ động tiếp tục nhiều lần để thử lại (*retry*), chương trình có thể **thực thi nghiệp vụ nhiều lần**: gửi hai email, tạo hai bản ghi, trừ tiền hai lần hoặc phát hai sự kiện. Việc lần đầu báo lỗi/timeout **không chứng minh** lần đầu chưa tạo tác dụng phụ.
+For advice solely measuring timing or logging, **continuing exactly once** is usually the most natural way to preserve the contract. When deliberately continuing multiple times to *retry*, the program may **execute business logic multiple times**: send two emails, create two records, debit money twice, or publish two events. A first attempt failing with an error/timeout **does not prove** the first attempt did not already produce side effects.
 
-Bài học này tập trung vào lý do và cơ chế lặp tác dụng phụ, sự khác biệt giữa các loại hành vi, retry an toàn, idempotency, thứ tự các aspect và cách kiểm thử. Những khả năng của `proceed` phụ thuộc mô hình AOP và bộ weaving đang dùng: **không nên mặc định mọi hệ AOP đều hỗ trợ gọi tiếp nhiều lần, thay đối số hoặc bỏ qua điểm nối**. Ví dụ Java 17 sử dụng JDK dynamic proxy để mô phỏng rõ hai lần gọi tiếp; nó **không phải** một bộ weaving bytecode tổng quát.
+This lesson focuses on the causes and mechanics of repeated side effects, differences among operation kinds, safe retries, idempotency, aspect ordering, and testing. Capabilities of `proceed` depend on the AOP model and weaver in use: **never assume every AOP system supports calling proceed multiple times, swapping arguments, or skipping join points**. The Java 17 example uses a JDK dynamic proxy to clearly simulate two continuations; it is **not** a general bytecode weaver.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích rõ ý nghĩa của `proceed` trong chuỗi around advice và phân biệt nó với lệnh `return`, một lời gọi phương thức thông thường hay vòng lặp tùy ý.
-- Xác định những tình huống **0 lần, 1 lần, nhiều lần** tiếp tục và hệ quả đối với kết quả/ngoại lệ.
-- Phân biệt **tác dụng phụ (side effect)**, **độ an toàn khi retry**, **idempotency**, **at-most-once**, **at-least-once** và mục tiêu “một hiệu ứng nghiệp vụ”.
-- Phân tích vì sao timeout/đứt kết nối có thể đến **sau khi thao tác bên ngoài đã hoàn tất**.
-- Thiết kế retry có giới hạn số lần, ngân sách thời gian, bộ lọc lỗi, backoff và khóa chống trùng.
-- Phân tích thứ tự `Retry(Logging(Task))` với `Logging(Retry(Task))`.
-- Kiểm tra advice không vô tình nhân đôi thao tác chính, kết quả, exception, tài nguyên hay thông tin kiểm toán.
-- Nhận biết giới hạn của proxy/interceptor so với weaving thực sự ở các điểm can thiệp khác.
+- Clearly explain the meaning of `proceed` in an around advice chain and distinguish it from `return`, an ordinary method call, or an arbitrary loop.
+- Identify scenarios of **0, 1, or multiple** continuations and their effects on results/exceptions.
+- Distinguish **side effects**, **retry safety**, **idempotency**, **at-most-once**, **at-least-once**, and the goal of "one business effect."
+- Analyze why timeouts/disconnections can arrive **after an external operation already completed**.
+- Design retries with attempt limits, time budgets, error filters, backoff, and deduplication keys.
+- Analyze the ordering of `Retry(Logging(Task))` versus `Logging(Retry(Task))`.
+- Verify that advice does not accidentally duplicate the main operation, results, exceptions, resources, or audit records.
+- Recognize the limitations of proxies/interceptors compared to true weaving at other interception points.
 
-## 2. Proceed là “tiếp tục chuỗi bên trong”, không phải bảo đảm một lần
+## 2. Proceed means "continuing the inner chain," not a guarantee of running once
 
-Hình dung chương trình sau khi kết hợp aspect:
+Visualize a program after weaving aspects:
 
 ```text
-Người gọi
+Caller
    |
    v
 Around A
@@ -40,69 +40,69 @@ Around A
    +-- after A
    |
    v
-Người gọi nhận kết quả / ngoại lệ
+Caller receives result / exception
 ```
 
-Nếu A gọi `proceed()`, nó thường tiếp tục **chuỗi còn lại** dưới A: có thể là một advice B khác rồi mới đến mã nghiệp vụ đích. Do đó “gọi `proceed` hai lần” không chỉ có khả năng gọi đích hai lần; nó còn có thể chạy **các advice bên trong hai lần**.
+If A calls `proceed()`, it typically continues **the remaining chain** below A: possibly another advice B before reaching the target business code. Thus "calling `proceed` twice" does not just risk calling the target twice; it can also run **inner advice twice**.
 
-Ở một số công nghệ, lời gọi tiếp tục có thể được phép nhiều lần. Ở công nghệ khác, cơ chế có thể hạn chế số lần, hình thức hoặc ngữ nghĩa `proceed`. Người học phải tra hợp đồng của hệ AOP cụ thể; không nên viết một vòng retry nếu framework/weaver không cho phép việc gọi tiếp tương ứng.
+In some technologies, repeated continuations are permitted. In others, the mechanism may restrict count, form, or `proceed` semantics. You must consult the contract of the concrete AOP system; never write a retry loop if the framework/weaver does not permit the corresponding continuation.
 
-### 2.1. Ba lựa chọn cơ bản
+### 2.1. Three basic choices
 
-| Hành vi của around advice | Luồng thực thi | Tác động dễ gặp |
+| Around advice behavior | Execution flow | Common impacts |
 | --- | --- | --- |
-| **0 lần tiếp tục** | Advice tự trả kết quả, chặn hoặc ném lỗi | Đích có thể không chạy, như cache hit hoặc kiểm soát quyền từ chối |
-| **1 lần tiếp tục** | Advice chuyển tiếp vào chuỗi bên trong một lần | Dễ bảo toàn hành vi cũ khi chỉ quan sát, nếu không đổi dữ liệu/lỗi |
-| **Nhiều lần tiếp tục** | Advice chạy lại chuỗi bên trong | Có thể lặp nghiệp vụ, advice bên trong, log, sự kiện và giao dịch |
+| **0 continuations** | Advice returns a result itself, blocks, or throws | Target may not run, e.g., cache hit or authorization denial |
+| **1 continuation** | Advice forwards into the inner chain once | Easy to preserve old behavior when observing only, if data/errors remain unchanged |
+| **Multiple continuations** | Advice re-runs the inner chain | Can repeat business logic, inner advice, logs, events, and transactions |
 
-Ngay cả trường hợp **một lần** cũng không tuyệt đối bảo đảm chỉ có một tác dụng phụ: phương thức đích có thể tự phát nhiều sự kiện, gọi dịch vụ khác nhiều lần hoặc có retry nằm ở tầng bên trong. Ngược lại, hai lần tiếp tục không nhất thiết tạo hai hiệu ứng nếu nghiệp vụ được thiết kế chống trùng đúng nghĩa. Số lần gọi tiếp và số hiệu ứng nghiệp vụ là **hai đại lượng khác nhau**.
+Even the **single** case does not strictly guarantee only one side effect: the target method itself might emit multiple events, call external services multiple times, or contain inner retries. Conversely, two continuations do not necessarily produce two effects if business logic is genuinely deduplicated. Continuation count and business effect count are **two different quantities**.
 
-### 2.2. Around advice không chỉ có retry
+### 2.2. Around advice is not only for retry
 
-Around advice còn được dùng để đo thời gian, quản lý bối cảnh, cache, phân quyền, kiểm soát tài nguyên hoặc thay kết quả khi hợp đồng cho phép. Những chính sách đó có đặc điểm khác nhau:
+Around advice is also used for timing, context management, caching, authorization, resource control, or replacing results when permitted by contract. Those policies have different characteristics:
 
-- **Logging/metrics:** thường phải bảo toàn đường thực thi và chỉ gọi tiếp một lần.
-- **Cache:** có thể không gọi tiếp khi đã có dữ liệu hợp lệ; cần xác định cache hit có được phép bỏ qua thao tác gốc không.
-- **Authorization:** có thể chặn trước khi tiếp tục khi chính sách không cho phép.
-- **Retry:** có chủ đích gọi tiếp nhiều lần sau một số lỗi/điều kiện cụ thể.
-- **Fallback:** có thể chuyển sang thao tác khác; không mặc định được quyền thay lỗi bằng kết quả khác.
-- **Transaction/context:** bao quanh vòng đời, đòi hỏi biết phạm vi và thời điểm dọn dẹp.
+- **Logging/metrics:** usually must preserve execution paths and proceed exactly once.
+- **Cache:** may skip proceeding when valid data exists; must determine whether a cache hit is permitted to skip the original operation.
+- **Authorization:** may block before proceeding when policy denies access.
+- **Retry:** intentionally proceeds multiple times after specific errors/conditions.
+- **Fallback:** may switch to another operation; does not automatically grant authority to replace errors with other results.
+- **Transaction/context:** wraps a lifecycle, requiring clear knowledge of scope and cleanup timing.
 
-Không nên suy luận từ việc mọi tình huống đều dùng around advice rằng chúng có cùng tính an toàn.
+Do not conclude from the fact that all cases use around advice that they share the same safety profile.
 
-## 3. Tác dụng phụ là gì?
+## 3. What is a side effect?
 
-**Tác dụng phụ** là thay đổi có thể quan sát được ngoài giá trị trả về trực tiếp của một phép tính. Ví dụ:
+A **side effect** is an observable change outside the direct return value of a computation. Examples:
 
-| Thao tác | Tác dụng phụ có thể xảy ra | Nếu thực thi hai lần |
+| Operation | Possible side effects | If executed twice |
 | --- | --- | --- |
-| Tính `price * quantity` trên dữ liệu bất biến | Thường không có tác dụng phụ bên ngoài | Thường chỉ tốn CPU thêm |
-| Đọc một bản ghi | Có thể ghi số lần đọc, ảnh hưởng cache hoặc log | Có thể tăng chi phí và thay thống kê |
-| `inventory.decrease(1)` | Giảm tồn kho | Có thể giảm hai đơn vị |
-| `account.debit(amount)` | Trừ số dư | Có thể trừ hai lần |
-| `email.send(message)` | Gửi thư | Có thể phát hai thư |
-| `eventBus.publish(event)` | Công bố sự kiện | Người nhận có thể xử lý lặp |
-| `file.append(line)` | Thêm dòng vào tệp | Có thể ghi dòng lặp |
-| `insertOrder(request)` | Ghi bản ghi mới | Có thể tạo hai bản ghi nếu không có ràng buộc chống trùng |
+| Computing `price * quantity` on immutable data | Usually no external side effects | Usually only extra CPU cost |
+| Reading a record | May record read counts, affect cache, or log | Can increase cost and skew statistics |
+| `inventory.decrease(1)` | Decrements inventory | May decrement two units |
+| `account.debit(amount)` | Debits balance | May debit twice |
+| `email.send(message)` | Sends email | May dispatch two emails |
+| `eventBus.publish(event)` | Publishes event | Consumers may process duplicates |
+| `file.append(line)` | Appends line to file | May write duplicate lines |
+| `insertOrder(request)` | Inserts a new record | May create two records without deduplication constraints |
 
-Một hàm được gọi là “đọc” cũng không chắc **thuần túy**: nó có thể đếm lượt xem, refresh token, khởi tạo lazy object hoặc gọi API theo dõi. Khi quyết định cho phép `proceed` nhiều lần, cần đánh giá toàn bộ **chuỗi tác dụng phụ phía trong**, không chỉ tên phương thức.
+A function named "read" is not guaranteed **pure**: it might increment view counts, refresh tokens, lazily initialize objects, or call tracking APIs. When deciding whether to allow multiple `proceed` calls, evaluate the entire **inner side-effect chain**, not just the method name.
 
-### 3.1. Thao tác thuần túy và thao tác không thuần túy
+### 3.1. Pure operations and impure operations
 
-Một phép tính thuần túy (*pure*) với cùng đầu vào thường trả cùng kết quả và không có tác dụng phụ có thể quan sát được. Lặp phép tính ấy chủ yếu làm tăng chi phí.
+A *pure* computation with identical inputs typically returns identical results and has no observable side effects. Repeating that computation mainly adds cost.
 
-Ngược lại, thao tác “tạo đơn”, “gửi tiền”, “đánh dấu đã giao” có thể làm thay đổi trạng thái hệ thống. Gọi lại cùng tham số không đủ chứng minh kết quả và trạng thái cuối sẽ tương đương với một lần gọi.
+Conversely, operations like "create order," "send money," or "mark shipped" can alter system state. Re-invoking with the same parameters does not prove the outcome and final state will equal a single call.
 
 ```text
-Pure:          f(x) -> y                  (không đổi trạng thái ngoài)
-Side-effect:   g(x) -> y + thay đổi S      (trạng thái ngoài bị tác động)
+Pure:          f(x) -> y                  (does not alter external state)
+Side-effect:   g(x) -> y + change to S    (external state is affected)
 ```
 
-Đó là mô hình giải thích; tính thuần túy thực tế phụ thuộc hiện thực và các phụ thuộc được gọi, không chỉ chữ ký Java.
+This is an explanatory model; actual purity depends on implementation and called dependencies, not merely Java signatures.
 
-## 4. Khi nào hai lần gọi tiếp tạo lỗi nghiệp vụ?
+## 4. When do two continuations cause business bugs?
 
-Giả sử một around advice thử tối đa hai lần:
+Suppose an around advice retries at most twice:
 
 ```text
 try:
@@ -111,87 +111,87 @@ catch transientError:
     return proceed()
 ```
 
-Đây là **giả mã**, không phải cú pháp một công nghệ AOP cụ thể. Nếu `proceed` lần đầu thực sự tạo đơn hàng rồi lỗi khi xây dựng phản hồi, lần thứ hai có thể tạo **thêm đơn**. Việc code retry trông rất ngắn che giấu hai hoạt động nghiệp vụ thật sự.
+This is **pseudocode**, not the syntax of any specific AOP technology. If the first `proceed` actually created an order and then failed while building the response, the second attempt can create **an extra order**. Very short retry code hides two real business executions.
 
-### 4.1. Bốn thời điểm lỗi khác nhau
+### 4.1. Four distinct failure timings
 
-Với tác vụ gửi yêu cầu đến hệ thống bên ngoài:
-
-```text
-T0: Chưa gửi yêu cầu
-T1: Đã gửi, bên nhận chưa xử lý
-T2: Bên nhận đã thực hiện tác dụng phụ
-T3: Phản hồi đã về tới người gọi
-```
-
-Một timeout có thể xuất hiện do mạng đứt giữa T1 và T2, hoặc **sau T2 nhưng trước T3**. Trong tình huống sau, phía gọi thấy “timeout” nhưng phía nhận **đã làm xong**. Đây là dạng kết quả **không chắc chắn** (*ambiguous outcome*).
-
-Nếu retry ngay lập tức với một yêu cầu mới không nhận diện được trùng lặp, hệ thống bên nhận có thể làm lại. Vấn đề không phải thiếu `catch`, mà là **không biết hiệu ứng đã xảy ra hay chưa**.
-
-### 4.2. Ngoại lệ không tự chứng minh rollback
-
-Một thao tác có thể:
-
-1. Ghi dữ liệu thành công.
-2. Gửi sự kiện thành công.
-3. Thất bại khi ghi log, đóng kết nối hoặc trả phản hồi.
-4. Ném ngoại lệ ra ngoài.
-
-Around advice bắt được ngoại lệ ở bước 4 nhưng không thể kết luận các bước 1–2 chưa diễn ra. Java exception là tín hiệu về **luồng điều khiển của lời gọi quan sát**, không phải biên bản trạng thái của mọi hệ thống bên ngoài.
-
-Vì vậy một chính sách retry phải xét **tính an toàn của thao tác**. Không retry mù quáng mọi `RuntimeException`, `IOException` hay timeout.
-
-## 5. Idempotency: lặp lời gọi nhưng không lặp hiệu ứng đã cam kết
-
-Một thao tác **idempotent** theo nghĩa nghiệp vụ được thiết kế để lặp cùng **yêu cầu logic** mà không tạo thêm hiệu ứng cần tránh. Cách lý tưởng là sau nhiều lần xử lý cùng yêu cầu, trạng thái nghiệp vụ cuối giống với sau một lần xử lý phù hợp.
+For an operation sending a request to an external system:
 
 ```text
-apply(request) lần 1    -> tạo một hiệu ứng
-apply(request) lần 2    -> nhận ra yêu cầu đã xử lý, không tạo hiệu ứng thứ hai
-apply(request) lần N    -> vẫn không tạo hiệu ứng mới ngoài hợp đồng
+T0: Request not yet sent
+T1: Sent, receiver has not yet processed
+T2: Receiver has executed the side effect
+T3: Response reached the caller
 ```
 
-Khái niệm này không có nghĩa mọi tín hiệu quan sát đều giống nhau: hệ thống có thể ghi thêm **log các lần thử** nhưng vẫn chỉ có **một khoản thanh toán**.
+A timeout can appear due to network loss between T1 and T2, or **after T2 but before T3**. In the latter situation, the caller sees a "timeout" while the receiver **already finished**. This is an **ambiguous outcome**.
+
+If you retry immediately with a new request that cannot be recognized as duplicate, the receiving system may execute again. The issue is not a missing `catch`, but **not knowing whether the effect already occurred**.
+
+### 4.2. Exceptions do not automatically prove rollback
+
+An operation may:
+
+1. Write data successfully.
+2. Send an event successfully.
+3. Fail while writing logs, closing a connection, or returning a response.
+4. Throw an exception outward.
+
+Around advice catches the exception at step 4 but cannot conclude steps 1–2 did not happen. A Java exception is a signal about **the control flow of the observed call**, not a status ledger of every external system.
+
+Hence a retry policy must account for **operation safety**. Never blindly retry every `RuntimeException`, `IOException`, or timeout.
+
+## 5. Idempotency: repeating calls without repeating committed effects
+
+An operation **idempotent** in a business sense is designed so repeating the same **logical request** does not produce additional unwanted effects. Ideally, after processing the same request multiple times, the final business state matches a single proper execution.
+
+```text
+apply(request) time 1   -> creates one effect
+apply(request) time 2   -> recognizes request already processed, creates no second effect
+apply(request) time N   -> still creates no new out-of-contract effect
+```
+
+This concept does not mean every observable signal is identical: the system may record extra **attempt logs** while still having only **one payment**.
 
 ### 5.1. Idempotency key
 
-Một cách thường gặp là dùng **mã yêu cầu duy nhất** cho một hành động logic:
+A common approach uses a **unique request identifier** for one logical action:
 
-- Lời gọi đầu sử dụng khóa `REQ-700`.
-- Nếu lỗi mạng, lần thử lại phải sử dụng **cùng khóa `REQ-700`**.
-- Hệ thống có trách nhiệm thực hiện nghiệp vụ xác định khóa đã hoàn tất hay chưa.
-- Nếu hoàn tất, nó trả lại kết quả phù hợp mà không tạo hiệu ứng trùng.
-- Nếu vẫn đang xử lý, hệ thống có chính sách rõ cho trạng thái *in progress*, chờ hoặc trả trạng thái để đối soát.
+- The first call uses key `REQ-700`.
+- On network error, retries must use **the same key `REQ-700`**.
+- The system responsible for business execution checks whether that key already completed.
+- If completed, it returns the appropriate stored result without creating duplicate effects.
+- If still processing, the system has a clear policy for *in-progress* state: waiting or returning status for reconciliation.
 
-Lưu khóa phải được gắn với danh tính/chủ thể, loại thao tác và nội dung yêu cầu phù hợp. Nếu tái sử dụng cùng khóa nhưng **nội dung khác**, hệ thống nên phát hiện xung đột chứ không âm thầm trả kết quả cũ cho giao dịch mới.
+Stored keys must bind properly to identity/principal, operation type, and request payload. If the same key is reused with **different content**, the system should detect a conflict rather than silently returning an old result for a new transaction.
 
-### 5.2. Chỉ lưu khóa trong bộ nhớ chưa đủ cho hệ thống thật
+### 5.2. Keeping keys in memory alone is insufficient for real systems
 
-Một `HashMap` trong một tiến trình đơn lẻ không bền khi tiến trình khởi động lại và không tự chia sẻ với các tiến trình khác. Nó cũng không đủ an toàn khi nhiều luồng cùng xử lý một khóa nếu không có phối hợp đồng thời.
+A `HashMap` inside a single process does not survive restarts and is not shared across processes. Nor is it safe when concurrent threads process the same key without concurrency coordination.
 
-Trong hệ thống thật có thể cần:
+Real systems often need:
 
-- Ràng buộc duy nhất hoặc thao tác nguyên tử trên bộ lưu trữ bền vững;
-- Ghi trạng thái xử lý cùng hiệu ứng theo ranh giới giao dịch phù hợp;
-- Lưu kết quả hoặc trạng thái kết thúc để phục vụ truy vấn/retry;
-- Quy tắc xử lý yêu cầu đang chạy, lỗi vĩnh viễn và xung đột payload;
-- Cơ chế đối soát nếu hiệu ứng nằm ở hệ thống ngoài, không thể cam kết nguyên tử cùng bộ lưu khóa;
-- Chính sách thời hạn lưu khóa đủ dài so với cửa sổ retry và khả năng nhận yêu cầu lặp.
+- Unique constraints or atomic operations on durable storage;
+- Recording processing state together with effects within appropriate transaction boundaries;
+- Storing results or terminal states for queries/retries;
+- Rules handling in-flight requests, permanent failures, and payload conflicts;
+- Reconciliation mechanisms if effects live in external systems that cannot commit atomically with the key store;
+- Key retention policies longer than the retry window and potential duplicate arrival window.
 
-**Idempotency phải được thực hiện ở nơi có quyền kiểm soát hiệu ứng nghiệp vụ**, không chỉ ở around advice phía người gọi.
+**Idempotency must be enforced where business effects are controlled**, not solely in caller-side around advice.
 
-## 6. Ví dụ Java 17 chạy được: timeout sau khi đã ghi và retry hai lần
+## 6. Runnable Java 17 example: post-commit timeout and retrying twice
 
-Ví dụ dưới đây minh họa điều rất dễ bỏ qua: lần đầu **đã tạo hiệu ứng**, nhưng trước khi nhận phản hồi, người gọi gặp một `ApparentTimeout` giả lập. Around interceptor sẽ thử lại.
+The example below illustrates something easily overlooked: the first pass **already created the effect**, yet before receiving the response, the caller encounters a simulated `ApparentTimeout`. The around interceptor retries.
 
-Chạy hai phiên bản:
+Run two versions:
 
-1. **UnsafeCheckout:** không kiểm tra yêu cầu trùng, nên mỗi lần gọi đều tăng số lần ghi nhận giao dịch.
-2. **IdempotentCheckout:** nhận ra cùng `requestId`, không tạo giao dịch thứ hai.
+1. **UnsafeCheckout:** does not check duplicate requests, so every call increments recorded transactions.
+2. **IdempotentCheckout:** recognizes the same `requestId`, creating no second transaction.
 
-Đây là chương trình **mô phỏng trong một tiến trình** với dữ liệu in-memory để thấy đúng luồng điều khiển, **không phải hiện thực idempotency đủ an toàn cho thanh toán thực**.
+This is an **in-process simulation** with in-memory data to make control flow clear—**not a production-safe payment idempotency implementation**.
 
-Lưu toàn bộ mã sau thành tệp `ProceedTwiceDemo.java`:
+Save all code below as `ProceedTwiceDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -309,14 +309,14 @@ public class ProceedTwiceDemo {
 }
 ```
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ```bash
 javac -encoding UTF-8 ProceedTwiceDemo.java
 java ProceedTwiceDemo
 ```
 
-Đầu ra dự kiến chính xác:
+Exact expected output:
 
 ```text
 UNSAFE
@@ -337,110 +337,110 @@ CALLER RECEIPT-1
 CHARGES 1
 ```
 
-### 6.1. Giải thích từng đường chạy
+### 6.1. Explaining each execution path
 
-**Không chống trùng:**
+**Without deduplication:**
 
-- Advice in `ADVICE attempt 1`, chuyển tiếp lần đầu.
-- `UnsafeCheckout.charge` tăng `charges` lên 1 rồi in `CORE committed #1`. Sau đó nó **cố ý ném timeout giả lập**: lỗi xảy ra sau khi “ghi” đã thực hiện.
-- Advice bắt đúng `ApparentTimeout`, in dòng retry và chuyển tiếp **lần thứ hai**.
-- Đích tăng `charges` từ 1 lên 2: có **hai hiệu ứng**, dù người gọi chỉ gọi `unsafe.charge(...)` một lần.
-- Người gọi nhận `RECEIPT-2`, nhưng đây **không có nghĩa chỉ có một giao dịch**; dòng `CHARGES 2` cho thấy rủi ro.
+- Advice prints `ADVICE attempt 1` and forwards the first time.
+- `UnsafeCheckout.charge` increments `charges` to 1 and prints `CORE committed #1`. Then it **intentionally throws a simulated timeout**: failure occurs after the "write" already took place.
+- Advice catches specifically `ApparentTimeout`, prints the retry line, and forwards **a second time**.
+- Target increments `charges` from 1 to 2: there are **two effects**, even though the caller invoked `unsafe.charge(...)` only once.
+- Caller receives `RECEIPT-2`, yet this **does not mean there was only one transaction**; `CHARGES 2` exposes the risk.
 
-**Có chống trùng trong phạm vi minh họa:**
+**With deduplication within demonstration scope:**
 
-- Lần đầu ghi kết quả cho khóa `REQ-1` trước khi ném timeout.
-- Lần thử thứ hai giữ **nguyên khóa**, phát hiện `receipts` đã có `REQ-1`.
-- Thay vì tăng `charges`, đích in `CORE deduplicated REQ-1` rồi trả lại `RECEIPT-1`.
-- Dòng `CHARGES 1` minh họa “hai lần gọi nhưng một hiệu ứng”. Đây là đúng trong **chương trình tuần tự in-memory này**, không phải bằng chứng hoạt động bền vững hoặc an toàn đồng thời của một hệ thống thanh toán.
+- First attempt records the result for key `REQ-1` before throwing timeout.
+- Second attempt keeps **the same key**, finds `REQ-1` already in `receipts`.
+- Instead of incrementing `charges`, target prints `CORE deduplicated REQ-1` and returns `RECEIPT-1`.
+- `CHARGES 1` illustrates "two invocations but one effect." This holds in **this sequential in-memory program**, not as proof of durable or concurrent-safe operation of a payment system.
 
-### 6.2. Vì sao ví dụ vẫn được xem là minh họa around advice?
+### 6.2. Why is this example still considered an around advice illustration?
 
-`retryOnce` bao quanh lời gọi `Checkout.charge` và quyết định **khi nào, bao nhiêu lần** chuyển tiếp vào đối tượng đích. Nó tương tự một around advice có thể gọi `proceed` nhiều lần.
+`retryOnce` wraps calls to `Checkout.charge` and decides **when and how many times** to forward into the target object. It parallels an around advice capable of calling `proceed` multiple times.
 
-Tuy nhiên, `invokeTarget` ở đây dùng reflection và JDK dynamic proxy, **không phải từ khóa `proceed` của một công nghệ AOP chuyên dụng**. Proxy chỉ chặn những lời gọi đi qua giao diện được đại diện; nếu gọi `new UnsafeCheckout().charge(...)` trực tiếp, logic retry của proxy không chạy.
+However, `invokeTarget` here uses reflection and a JDK dynamic proxy, **not the `proceed` keyword of a dedicated AOP technology**. The proxy intercepts only calls passing through the proxied interface; calling `new UnsafeCheckout().charge(...)` directly skips the proxy's retry logic.
 
-### 6.3. Điều gì là nguyên nhân chứ không phải triệu chứng?
+### 6.3. What is the root cause versus the symptom?
 
-- **Triệu chứng:** `CHARGES 2` xuất hiện sau một yêu cầu của người gọi.
-- **Nguyên nhân trực tiếp:** interceptor chuyển tiếp vào thao tác đích hai lần.
-- **Nguyên nhân rủi ro:** đích tạo hiệu ứng không idempotent khi gọi lại cùng yêu cầu logic.
-- **Yếu tố kích hoạt:** timeout không phân biệt hiệu ứng đã hoàn tất với hiệu ứng chưa xảy ra.
-- **Biện pháp:** quy tắc retry có điều kiện và cơ chế idempotency ở thành phần thực sự sở hữu hiệu ứng.
+- **Symptom:** `CHARGES 2` appears after a single caller request.
+- **Immediate cause:** the interceptor forwarded to the target operation twice.
+- **Risk cause:** the target creates non-idempotent effects when re-invoked with the same logical request.
+- **Triggering factor:** timeout fails to distinguish already-completed effects from unexecuted effects.
+- **Remedy:** conditional retry rules and idempotency mechanisms in the component truly owning the effect.
 
-Chỉ ghi log “attempt=2” giúp quan sát, nhưng **không loại bỏ** lỗi nghiệp vụ.
+Merely logging "attempt=2" aids observation, but **does not eliminate** the business bug.
 
-### 6.4. Giới hạn có chủ đích của code minh họa
+### 6.4. Intentional limitations of the sample code
 
-- `ApparentTimeout` là lỗi giả lập, không phát sinh từ thư viện mạng.
-- Không có cơ sở dữ liệu, khóa giao dịch, kết nối thanh toán hoặc tác vụ thực.
-- `HashMap` không chống trùng an toàn khi có hai luồng cập nhật đồng thời hoặc hai tiến trình.
-- `IdempotentCheckout` không kiểm tra payload khác nhau sử dụng chung `requestId`; hệ thống thật cần phát hiện xung đột nội dung.
-- Không có xử lý trạng thái `IN_PROGRESS`, thời hạn khóa, retry ngân sách thời gian hoặc chiến lược đối soát.
-- Mã mẫu bắt **duy nhất `ApparentTimeout`** để retry, thay vì bắt mọi lỗi. Điều này minh họa việc **chọn nhóm lỗi** có chủ ý.
-- Kết quả `actualCharges` được gọi qua proxy nhưng không thuộc điều kiện retry, do đó không có `ADVICE attempt` cho phương thức này.
-- Dữ liệu `cents` không được dùng để chứng minh tính đúng của giao dịch; mục đích là phân tích **số lần hiệu ứng xảy ra**, không xây dựng ứng dụng tài chính.
+- `ApparentTimeout` is a simulated error, not raised by a networking library.
+- There is no database, transaction lock, payment gateway, or real I/O.
+- `HashMap` does not deduplicate safely under two concurrent threads or multiple processes.
+- `IdempotentCheckout` does not check different payloads sharing the same `requestId`; real systems must detect content conflicts.
+- There is no handling for `IN_PROGRESS` status, key expiration, retry time budgets, or reconciliation strategies.
+- Sample code catches **exclusively `ApparentTimeout`** to retry, rather than catching all errors. This illustrates intentional **error-class selection**.
+- `actualCharges` is called through the proxy yet falls outside the retry condition, so no `ADVICE attempt` appears for this method.
+- `cents` is not used to verify transaction correctness; the focus is analyzing **effect occurrence count**, not building a financial app.
 
-## 7. Idempotent không có nghĩa “an toàn để retry mọi lỗi”
+## 7. Idempotent does not mean "safe to retry every error"
 
-Đây là một nhầm lẫn dễ gặp. Idempotency giải quyết **tính lặp của cùng yêu cầu logic**, nhưng retry vẫn cần điều kiện và giới hạn.
+This is a common confusion. Idempotency addresses **repeatability of the same logical request**, yet retries still require conditions and bounds.
 
-### 7.1. Phân loại lỗi trước khi thử lại
+### 7.1. Classifying errors before retrying
 
-| Loại tình huống | Gợi ý đánh giá |
+| Situation type | Evaluation hint |
 | --- | --- |
-| Lỗi kết nối thoáng qua trước khi yêu cầu chắc chắn được gửi | Có thể cân nhắc retry nếu hợp đồng cho phép |
-| Timeout nhưng không biết máy chủ đã làm xong chưa | Retry chỉ khi có cơ chế phát hiện trùng hoặc đối soát phù hợp |
-| Máy chủ báo quá tải tạm thời | Có thể cân nhắc backoff/jitter và giới hạn ngân sách |
-| Dữ liệu sai định dạng, vi phạm bất biến | Retry cùng dữ liệu thường không giúp |
-| Không có quyền truy cập | Không retry mù quáng để vượt qua chính sách |
-| Xung đột idempotency key với payload khác | Cần báo xung đột/đối soát, không tạo hiệu ứng mới |
-| Tác vụ đã xác nhận hoàn tất | Thường nên trả trạng thái/kết quả cũ thay vì thực hiện lại |
-| Trạng thái xử lý chưa rõ | Có thể cần truy vấn trạng thái hoặc cơ chế hòa giải |
+| Transient connection error before request is definitely sent | May consider retry if contract allows |
+| Timeout without knowing whether server finished | Retry only with deduplication or appropriate reconciliation |
+| Server reports temporary overload | May consider backoff/jitter and bounded budget |
+| Malformed data, invariant violation | Retrying identical data usually does not help |
+| Unauthorized | Never retry blindly to bypass policy |
+| Idempotency key conflict with different payload | Must report conflict/reconcile, never create a new effect |
+| Task confirmed completed | Should normally return old status/result instead of re-executing |
+| Processing status unclear | May need status query or reconciliation mechanism |
 
-Một ngoại lệ Java đơn lẻ có thể đại diện cho nhiều trạng thái thực tế; phải đọc hợp đồng của dịch vụ và loại hoạt động chứ không chỉ so sánh tên lớp exception.
+A single Java exception can represent multiple real-world states; read the service and operation contracts rather than merely comparing exception class names.
 
-### 7.2. Retry phải hữu hạn
+### 7.2. Retries must be bounded
 
-Một vòng retry không giới hạn có thể chiếm luồng, liên tục tạo tải cho hệ thống đang gặp sự cố và tăng cơ hội lặp hiệu ứng.
+An unbounded retry loop can occupy threads, continuously hammer a struggling system, and increase duplicate-effect risk.
 
-Các tham số thường cần quy định rõ:
+Parameters that typically require explicit definition:
 
-- **Số lần thử tối đa** (tính gồm lần đầu hay không phải được định nghĩa nhất quán);
-- **Tổng thời gian cho phép** (deadline/budget), không chỉ số lần;
-- **Khoảng chờ** có thể tăng dần (*exponential backoff*);
-- **Jitter** để tránh nhiều client retry đồng loạt;
-- **Điều kiện dừng** trên lỗi vĩnh viễn, hủy tác vụ hoặc cạn ngân sách;
-- **Điều kiện an toàn khi lặp tác dụng phụ**, bao gồm khóa idempotency;
-- **Điều kiện ghi nhận kết quả** khi cuối cùng vẫn không chắc trạng thái hiệu ứng.
+- **Maximum attempt count** (whether counting includes the initial attempt must be defined consistently);
+- **Total allowed duration** (deadline/budget), not attempt count alone;
+- **Wait intervals**, possibly increasing (*exponential backoff*);
+- **Jitter** to prevent synchronized client retry storms;
+- **Stop conditions** on permanent errors, task cancellation, or exhausted budget;
+- **Safety conditions when repeating side effects**, including idempotency keys;
+- **Result recording rules** when effect status ultimately remains uncertain.
 
-Với `attempt <= 2` trong chương trình mẫu, ta thực hiện **tối đa hai lần thử tổng cộng**: lần gốc và một lần thử lại.
+With `attempt <= 2` in the sample program, we perform **at most two attempts total**: the original attempt and one retry.
 
-### 7.3. Retry có thể làm tăng tải theo cấp số nhân
+### 7.3. Retries can amplify load exponentially
 
-Giả sử một lời gọi bên ngoài có tối đa 3 lần thử và thao tác bên trong cũng có tối đa 3 lần. Trong trường hợp mọi tầng đều retry các lần thất bại phù hợp, số lần thực thi ở đích **có thể tới 9**, không phải 3.
+Suppose an outer call tries up to 3 times and an inner operation also tries up to 3 times. When every layer retries matching failures, executions at the target **can reach 9**, not 3.
 
-Nếu một chuỗi dịch vụ có nhiều tầng đều retry, tải tăng rất nhanh vào đúng lúc hạ tầng đang yếu. Cần quyết định tầng nào chịu trách nhiệm retry và chia sẻ ngân sách chung; đừng đặt retry ở mọi nơi chỉ vì around advice làm việc đó dễ dàng.
+If a service chain retries at multiple layers, load multiplies precisely when infrastructure is weakest. Decide which layer owns retries and share an overall budget; never put retries everywhere merely because around advice makes it easy.
 
-## 8. Thứ tự aspect làm thay đổi số lần đo và log
+## 8. Aspect ordering alters measurement counts and logs
 
-Giả sử ta kết hợp một chính sách retry và một chính sách theo dõi:
+Suppose we combine a retry policy and an observability policy:
 
 ```text
 Retry(Logging(Target))
 ```
 
-Nếu Retry gọi tiếp 2 lần, phần Logging nằm **bên trong** có thể chạy **hai lần**. Khi đó log thể hiện hai **attempt**; hữu ích để chẩn đoán từng lần thử.
+If `Retry` proceeds twice, `Logging` sitting **inside** can run **twice**. Logs then show two **attempts**; useful for diagnosing individual attempts.
 
-Ngược lại:
+Conversely:
 
 ```text
 Logging(Retry(Target))
 ```
 
-Logging ở ngoài thường bao quanh **một lời gọi logic** và có thể ghi **một lần** kết quả cuối, trong khi Retry ở trong tự thực hiện hai attempt.
+`Logging` outside wraps **one logical call** and may log **once** for the final outcome, while inner `Retry` performs two attempts itself.
 
-### 8.1. Minh họa thứ tự
+### 8.1. Illustrating the ordering
 
 ```text
 Retry(Logging(Target)):
@@ -460,104 +460,104 @@ Logging(Retry(Target)):
     Logging request succeeded
 ```
 
-Đây là **mô hình cấu trúc**, không phải quy tắc ưu tiên mặc định của mọi công nghệ AOP. Nếu advice bên trong thay đổi kết quả, nuốt lỗi hoặc có pointcut không khớp mọi lần, diễn biến có thể khác. Phải kiểm tra thứ tự và số lần thực thi thực tế.
+This is a **structural model**, not a default precedence rule across all AOP technologies. If inner advice alters results, swallows errors, or has a pointcut not matching every pass, execution may differ. Always verify actual ordering and execution counts.
 
-### 8.2. Đếm logical request, attempt và side effect riêng
+### 8.2. Counting logical requests, attempts, and side effects separately
 
-Ba loại số liệu nên được phân biệt:
+Three metrics should be kept distinct:
 
-- **Logical request:** một ý định nghiệp vụ do người dùng/hệ thống gửi, ví dụ `REQ-1`.
-- **Attempt:** số lần chuỗi tiếp tục thực thi đích hoặc phần bên trong.
-- **Committed side effect:** số hiệu ứng nghiệp vụ thực sự được xác nhận.
+- **Logical request:** a business intent submitted by user/system, e.g., `REQ-1`.
+- **Attempt:** how many times the chain proceeded to execute the target or inner layers.
+- **Committed side effect:** the number of business effects actually confirmed.
 
-Một request có thể gồm 2 attempts nhưng chỉ 1 effect, hoặc 2 effects nếu không chống trùng. Nếu chỉ nhìn metric “success=1” ở advice ngoài, ta có thể bỏ sót tác dụng phụ thừa. Nên ghi correlation/request ID và attempt ID riêng, trong giới hạn dữ liệu được phép lưu.
+One request can involve 2 attempts yet only 1 effect, or 2 effects without deduplication. Looking only at an outer advice's "success=1" metric can miss extra side effects. Log correlation/request IDs and attempt IDs separately, within data-retention rules.
 
-## 9. Tương tác với giao dịch
+## 9. Interaction with transactions
 
-Một around advice có thể tạo ranh giới giao dịch. Khi kết hợp với retry, thứ tự rất quan trọng:
+An around advice can establish a transaction boundary. When combined with retry, ordering is critical:
 
 ```text
 Transaction(Retry(Target))
 Retry(Transaction(Target))
 ```
 
-Ở cấu trúc đầu, nhiều lần thử có thể diễn ra trong **cùng phạm vi giao dịch** nếu cơ chế đó có ý nghĩa như vậy. Ở cấu trúc sau, mỗi lần thử có thể mở **một giao dịch riêng** nếu transaction advice được thực thi lại.
+In the first structure, multiple attempts may occur within **the same transaction scope** if the mechanism works that way. In the second structure, each attempt may open **a separate transaction** if the transaction advice re-executes.
 
-Không nên tuyên bố một trong hai luôn đúng. Tính phù hợp phụ thuộc lỗi cần xử lý, trạng thái giao dịch sau lỗi, khả năng rollback/commit và hệ thống lưu trữ. Một số lỗi làm giao dịch hiện tại không còn phù hợp để tiếp tục; retry trong cùng giao dịch có thể thất bại hoặc sai logic.
+Do not declare one always right. Suitability depends on the errors handled, transaction state after failure, rollback/commit semantics, and storage engine. Some errors leave the current transaction unfit to continue; retrying inside that same transaction can fail or behave incorrectly.
 
-Đặc biệt, **giao dịch cơ sở dữ liệu không tự kéo ngược hiệu ứng ở hệ thống bên ngoài** như email, HTTP hoặc thanh toán. Nếu effect ngoài đã hoàn tất rồi giao dịch DB rollback, chỉ gọi lại toàn bộ phương thức vẫn có thể lặp effect ngoài.
+In particular, **database transactions do not automatically roll back effects in external systems** such as email, HTTP, or payments. If an external effect completed and then the DB transaction rolled back, re-invoking the whole method can still duplicate the external effect.
 
-### 9.1. Outbox và xử lý lặp ở người nhận
+### 9.1. Outbox and duplicate handling at receivers
 
-Khi cần phát sự kiện cùng thay đổi dữ liệu, một **transactional outbox** có thể giúp lưu ý định phát sự kiện trong cùng giao dịch cơ sở dữ liệu. Tuy nhiên việc phát lại bản ghi outbox vẫn có thể xảy ra sau lỗi mạng; phía nhận cũng cần xử lý idempotent/deduplicate nếu không muốn áp hiệu ứng hai lần.
+When needing to emit events alongside data updates, a **transactional outbox** helps store event-emission intent in the same database transaction. Yet re-delivery of outbox records can still occur after network errors; receivers must still handle idempotency/deduplication to avoid applying effects twice.
 
-Ở đây trọng tâm không phải triển khai outbox, mà là nhớ rằng **retry và truyền sự kiện là hai tầng bảo đảm khác nhau**. Around advice không thể biến toàn bộ mạng phân tán thành một giao dịch nguyên tử chỉ bằng vài lần gọi `proceed`.
+The focus here is not outbox implementation, but remembering that **retry and event delivery are two distinct guarantee layers**. Around advice cannot turn an entire distributed network into an atomic transaction merely through repeated `proceed` calls.
 
-## 10. At-most-once, at-least-once và “exactly once”
+## 10. At-most-once, at-least-once, and "exactly once"
 
-Có thể dùng các khái niệm giao nhận sau để hiểu hệ quả:
+These delivery concepts help explain the consequences:
 
-| Khái niệm | Ý nghĩa trực giác | Đánh đổi |
+| Concept | Intuitive meaning | Trade-off |
 | --- | --- | --- |
-| **At-most-once execution/attempt** | Không tự ý lặp thực thi cùng thao tác trong phạm vi được kiểm soát | Có thể mất cơ hội hoàn tất nếu kết quả không chắc chắn |
-| **At-least-once attempts/delivery** | Có thể lặp để tăng khả năng yêu cầu được xử lý | Có thể phát sinh thao tác trùng nếu không chống trùng |
-| **Effectively-once effect** | Có thể có nhiều lần thử nhưng hệ thống cố bảo đảm một hiệu ứng nghiệp vụ cho một yêu cầu logic | Cần định danh, lưu trạng thái, phối hợp nhất quán và giới hạn rõ |
-| **Exactly-once** | Một cam kết rất mạnh, chỉ có ý nghĩa khi xác định rõ phạm vi thao tác, lỗi và mô hình hệ thống | Không được suy ra từ việc gọi `proceed` hoặc có idempotency key đơn giản |
+| **At-most-once execution/attempt** | Never arbitrarily repeat executing the same operation within controlled scope | May miss completion if outcome is uncertain |
+| **At-least-once attempts/delivery** | May repeat to increase chance the request is processed | Can produce duplicate operations if not deduplicated |
+| **Effectively-once effect** | May involve multiple attempts while the system works to guarantee one business effect per logical request | Requires identity, state storage, consistent coordination, and clear limits |
+| **Exactly-once** | A very strong guarantee meaningful only when operation scope, failures, and system model are tightly defined | Cannot be inferred merely from `proceed` or a simple idempotency key |
 
-Trong hệ thống phân tán, việc đạt “exactly once” end-to-end trên tất cả hiệu ứng là rất khó và thường phải được diễn đạt dưới phạm vi giới hạn có thể chứng minh. Dùng cụm từ **một hiệu ứng nghiệp vụ theo khóa yêu cầu** sẽ rõ ràng hơn tuyên bố “mọi thứ chạy đúng một lần”.
+In distributed systems, achieving end-to-end "exactly once" across all effects is difficult and usually must be stated within provable bounds. Using **"one business effect per request key"** is clearer than claiming "everything runs exactly once."
 
-Ngay cả khi effect chỉ ghi nhận một lần, log **attempt** có thể xuất hiện nhiều lần — điều đó không nhất thiết là lỗi.
+Even when an effect is recorded only once, **attempt** logs may appear multiple times — which is not necessarily a bug.
 
-## 11. Hủy tác vụ, timeout và bất đồng bộ
+## 11. Cancellation, timeouts, and asynchronous execution
 
-Around advice chạy trong một lời gọi đồng bộ có thể thấy một timeout hoặc nhận về đối tượng đại diện cho tác vụ bất đồng bộ. Điều đó không luôn có nghĩa công việc phía dưới đã dừng.
+Around advice running inside a synchronous call may hit a timeout or receive an object representing an async task. That does not always mean underlying work has stopped.
 
-### 11.1. Cancel không đồng nghĩa rollback
+### 11.1. Cancel does not mean rollback
 
-Nếu một luồng gửi yêu cầu mạng, sau đó nhận timeout và hủy tác vụ, máy chủ bên kia **có thể vẫn tiếp tục xử lý**. Việc gọi `Future.cancel(...)` hoặc ngắt luồng ở phía client không chứng minh hiệu ứng bên ngoài được hoàn tác.
+If a thread sends a network request, hits a timeout, and cancels the task, the remote server **may still continue processing**. Calling `Future.cancel(...)` or interrupting the client-side thread does not prove external effects were undone.
 
-Nếu around advice muốn retry sau timeout, điều kiện idempotency và đối soát vẫn cần có dù client nghĩ mình đã “cancel” lần trước.
+If around advice wants to retry after timeout, idempotency and reconciliation rules still apply even though the client thinks it "cancelled" the prior attempt.
 
-### 11.2. Future trả về chưa phải hoàn tất công việc
+### 11.2. Returning a Future is not task completion
 
-Một phương thức có thể nhanh chóng trả `CompletableFuture<Result>` đang pending. Ở ranh giới phương thức đồng bộ, around advice gọi tiếp một lần rồi nhận **future** là một lần return bình thường. Nếu muốn retry khi future thất bại sau này, phải thiết kế ở **ranh giới completion của future**, không đơn thuần bắt ngoại lệ đồng bộ quanh lời gọi trả future.
+A method can quickly return a pending `CompletableFuture<Result>`. At the synchronous method boundary, around advice proceeds once and receives the **future** as a normal return. To retry when the future later fails, design at **the future completion boundary**, rather than merely catching synchronous exceptions around the future-returning call.
 
-Cũng cần quyết định mỗi lần retry có tạo một future mới hay chỉ chờ lại cùng future; chờ lại cùng một future thất bại không biến thành lần thực thi mới. Tương tự, vòng đời tài nguyên và bối cảnh truy vết phải gắn với thời gian xử lý thật, tránh đóng quá sớm.
+Also decide whether each retry creates a new future or merely awaits the same future again; awaiting the same failed future does not constitute a new attempt. Similarly, resource lifecycles and trace contexts must align with real processing time rather than closing prematurely.
 
-### 11.3. Retry đồng thời có thể làm trùng hiệu ứng
+### 11.3. Concurrent retries can duplicate effects
 
-Hai yêu cầu mang cùng idempotency key có thể đến **gần đồng thời**. Nếu cả hai cùng kiểm tra “chưa tồn tại khóa”, rồi cùng tạo hiệu ứng trước khi đánh dấu hoàn tất, chúng vẫn lặp tác dụng phụ.
+Two requests carrying the same idempotency key may arrive **nearly simultaneously**. If both check "key does not exist yet" and then both create the effect before marking completion, they still duplicate side effects.
 
-Một triển khai đúng thường cần thao tác nguyên tử/khóa duy nhất hoặc một mô hình trạng thái `IN_PROGRESS` có phối hợp. Kiểm tra `containsKey` rồi `put` trong một `HashMap` không đủ, kể cả khi mã chạy ổn trong thử nghiệm tuần tự.
+A correct implementation typically needs atomic operations/unique constraints or a coordinated `IN_PROGRESS` state model. Checking `containsKey` and then calling `put` in a `HashMap` is insufficient, even if the code passes sequential tests.
 
-## 12. Khi around advice biến đổi đối số hoặc kết quả
+## 12. When around advice transforms arguments or results
 
-Một số mô hình AOP cho phép `proceed` với đối số thay thế. Điều này làm retry phức tạp hơn:
+Some AOP models permit calling `proceed` with replacement arguments. This complicates retries:
 
-- Nếu **lần thứ hai dùng idempotency key khác**, bên đích có thể coi là yêu cầu mới và tạo effect thứ hai.
-- Nếu lần thứ hai **thay số tiền hoặc sản phẩm**, khóa cũ không nên được dùng để che xung đột nội dung.
-- Nếu advice trả **fallback** sau khi lần đầu đã commit nhưng timeout, người gọi có thể tưởng thao tác chưa xảy ra và tự phát yêu cầu mới.
-- Nếu advice **nuốt lỗi** sau hết retry, telemetry bên ngoài có thể ghi nhận thành công dù thực tế chưa chắc thành công.
-- Nếu advice thực hiện lại quanh **chuỗi aspect** có logic kiểm tra quyền, điều kiện hoặc trạng thái có thể thay đổi giữa các lần thử.
+- If **the second attempt uses a different idempotency key**, the target may treat it as a new request and create a second effect.
+- If the second attempt **changes the amount or product**, the old key must not mask a payload conflict.
+- If advice returns a **fallback** after the first attempt already committed and timed out, the caller may assume the operation never happened and issue a new request.
+- If advice **swallows errors** after exhausting retries, outer telemetry may record success even though success is uncertain.
+- If advice repeats around an **aspect chain** containing authorization checks, conditions or state might change between attempts.
 
-Nói ngắn gọn, gọi tiếp nhiều lần phải có hợp đồng rõ về **đối số nào giữ nguyên, điều kiện dừng, loại lỗi và giá trị trả về cuối**.
+In short, multiple continuations require a clear contract for **which arguments stay identical, stop conditions, error types, and final return value**.
 
-### 12.1. Không đổi overload chỉ vì thay đối số runtime
+### 12.1. Overloads do not re-resolve just from changing runtime arguments
 
-Trong Java, phương thức đã chọn theo overload ở điểm gọi không tự trở thành một overload khác chỉ vì around advice đưa vào một đối tượng runtime có kiểu khác. Khả năng thay đối số theo `proceed` phải tôn trọng kiểu/chữ ký và ngữ nghĩa của cơ chế AOP. Nếu cần gọi một thao tác khác, phải thiết kế rõ đó là **fallback/delegation khác**, không giả định retry tự giải lại overload.
+In Java, a method resolved by overloading at a call site does not automatically become a different overload simply because around advice supplies a runtime object of another type. Argument replacement via `proceed` must respect the type/signature and semantics of the AOP mechanism. If another operation is needed, design it explicitly as a **different fallback/delegation**, rather than assuming retry re-resolves overloads.
 
-## 13. Dọn dẹp tài nguyên qua nhiều attempt
+## 13. Cleaning up resources across multiple attempts
 
-Khi retry, mỗi lần thử có thể:
+When retrying, each attempt may:
 
-- Mở kết nối;
-- Chiếm khóa;
-- Tạo trace span;
-- Gắn bối cảnh vào luồng;
-- Mở hoặc tham gia giao dịch;
-- Đăng ký callback.
+- Open a connection;
+- Acquire a lock;
+- Create a trace span;
+- Attach context to a thread;
+- Open or join a transaction;
+- Register callbacks.
 
-Những tài nguyên đó cần được giải phóng theo **đúng phạm vi**.
+Those resources must be released in the **correct scope**.
 
 ```text
 RetryScope
@@ -566,21 +566,21 @@ RetryScope
     RetryScope cleanup
 ```
 
-Nếu resource advice nằm **bên trong retry**, mỗi attempt thường được tạo và dọn riêng. Nếu resource advice nằm **ngoài retry**, một scope chung bao cả lần thử. Hai cách có thể đều hợp lệ tùy loại tài nguyên; dùng sai phạm vi có thể dẫn tới mở hai lần nhưng đóng một lần, đóng sớm hoặc cố tái sử dụng transaction đã lỗi.
+If resource advice sits **inside retry**, each attempt is usually created and cleaned up separately. If resource advice sits **outside retry**, one shared scope spans all attempts. Both can be valid depending on resource type; picking the wrong scope can cause double-opening with single-closing, premature closing, or reusing a broken transaction.
 
-`finally` đảm bảo chạy trên những đường thoát bình thường/ngoại lệ khi phạm vi đã được thiết lập, **không tự đảm bảo tài nguyên được cấp trước khi vào phạm vi ấy sẽ được dọn**. Nếu cleanup tự ném lỗi, nó còn có thể che lỗi gốc. Nên kiểm tra cả lỗi acquire, lỗi proceed và lỗi close.
+`finally` guarantees execution on normal/exceptional exits once the scope is entered, **not automatically cleaning up resources acquired before entering that scope**. If cleanup itself throws an error, it can mask the original error. Test acquire errors, proceed errors, and close errors alike.
 
-## 14. Điểm can thiệp, self-invocation và proxy
+## 14. Interception points, self-invocation, and proxies
 
-Một bộ retry được cài bằng proxy sẽ chỉ hoạt động khi lời gọi **đi qua proxy**. Nếu một phương thức nội bộ của đích gọi trực tiếp `this.charge(...)`, nó có thể không qua lớp retry ngoài. Ngược lại, nếu nhiều proxy bao cùng một đối tượng hoặc một phương thức chứa lời gọi tới một proxy khác, retry có thể bị **lồng nhau**.
+A proxy-based retry wrapper operates only when calls **pass through the proxy**. If an internal target method directly calls `this.charge(...)`, it may bypass the outer retry layer. Conversely, if multiple proxies wrap the same object or one method calls another proxy, retries can become **nested**.
 
-Với weaving trực tiếp vào mã/bytecode, loại join point và phạm vi có thể khác. Không nên dùng thành công của ví dụ proxy để kết luận mọi cơ chế AOP hỗ trợ method call, method execution, constructor hay field access có cùng hành vi.
+With direct code/bytecode weaving, join point kinds and coverage can differ. Never generalize a proxy example's success to assume all AOP mechanisms supporting method call, method execution, constructor, or field access behave identically.
 
-**Một pointcut khớp** không đủ chứng minh số lần thao tác: phải ghi nhận đúng đường gọi và thứ tự các advice trong chương trình thực.
+**A matching pointcut** is insufficient to prove operation counts: trace actual call paths and advice ordering in the real program.
 
-### 14.1. Tránh advice tự gọi chính nó
+### 14.1. Avoiding advice calling itself
 
-Nếu trong around advice, thay vì tiếp tục chuỗi bên trong, ta gọi lại cùng phương thức **qua chính proxy đang xử lý**, lời gọi có thể lại kích hoạt advice và tạo recursion không giới hạn:
+If inside around advice, instead of continuing the inner chain, you call the same method **through the very proxy currently executing**, the call can re-trigger the advice and create unbounded recursion:
 
 ```text
 proxy.charge()
@@ -590,24 +590,24 @@ proxy.charge()
                  -> ...
 ```
 
-Đây không phải retry được kiểm soát. Cần dùng cơ chế tiếp tục chính thức hoặc đường ủy quyền không tái nhập ngoài ý muốn, và đặt giới hạn số lần rõ ràng.
+This is not controlled retry. Use the official continuation mechanism or a non-reentrant delegation path, with explicit attempt limits.
 
-## 15. Thiết kế một chính sách retry trong around advice
+## 15. Designing a retry policy inside around advice
 
-Một quy trình thực tế nên đi theo thứ tự:
+A practical workflow should follow this order:
 
-1. **Viết hợp đồng nghiệp vụ của thao tác đích.** Tác vụ có side effect không? Side effect nằm ở đâu? Tình huống lỗi sau commit có thể xảy ra không?
-2. **Chỉ rõ điều kiện đủ để thử lại.** Loại lỗi nào được xem là tạm thời? Có thông tin xác nhận thất bại chắc chắn hay trạng thái không chắc chắn?
-3. **Đặt ranh giới chống trùng.** Yêu cầu logic được nhận diện bằng khóa nào? Ai kiểm soát atomicity và thời hạn khóa?
-4. **Quy định ngân sách.** Tối đa bao nhiêu attempt, deadline, backoff/jitter, điều kiện hủy?
-5. **Chọn vị trí trong chuỗi aspect.** Retry nằm trong hay ngoài transaction, audit, tracing, metrics và resource scope?
-6. **Giữ đối số nhất quán.** Cùng logical request phải giữ idempotency key và payload tương thích, hoặc báo lỗi xung đột.
-7. **Bảo toàn lỗi và kết quả.** Khi hết retry, lỗi nào đi ra? Có được trả kết quả trạng thái không chắc chắn không? Không vô tình đổi kết quả.
-8. **Quan sát đủ ba số liệu.** Logical request, số attempt, số effect thật; không lấy metric thành công thay bằng chứng không có hiệu ứng lặp.
-9. **Kiểm thử cả đường bypass và đa luồng.** Pointcut được chọn, proxy/weaving hoạt động, không có retry lồng hoặc race condition.
-10. **Có cách đối soát.** Với trạng thái bên ngoài không chắc chắn, cần khả năng truy vấn trạng thái/giao dịch thay vì luôn gửi thêm một thao tác mới.
+1. **Write the target operation's business contract.** Does the task have side effects? Where do side effects live? Can post-commit failures occur?
+2. **Specify sufficient conditions to retry.** Which error types count as transient? Is there confirmation of definite failure versus uncertain status?
+3. **Establish deduplication boundaries.** Which key identifies a logical request? Who controls atomicity and key retention?
+4. **Define budgets.** Maximum attempts, deadline, backoff/jitter, cancellation conditions?
+5. **Choose position in the aspect chain.** Does retry sit inside or outside transaction, audit, tracing, metrics, and resource scopes?
+6. **Keep arguments consistent.** The same logical request must preserve idempotency key and compatible payload, or raise a conflict error.
+7. **Preserve errors and results.** When retries exhaust, which error exits? Can uncertain-state results be returned? Do not alter results accidentally.
+8. **Observe all three metrics.** Logical requests, attempt count, real effect count; never use success metrics as proof against duplicate effects.
+9. **Test bypass paths and multithreading.** Selected pointcut, active proxy/weaving, no nested retries or race conditions.
+10. **Provide reconciliation.** For uncertain external status, support querying status/transactions instead of always sending another mutating request.
 
-### 15.1. Giả mã retry có ngân sách rõ
+### 15.1. Retry pseudocode with explicit budget
 
 ```text
 around request:
@@ -627,114 +627,114 @@ around request:
             backoffWithinDeadline(attempt)
 ```
 
-Đây là **giả mã thiết kế**, không phải đoạn triển khai chạy độc lập hay lời bảo đảm một bộ AOP hỗ trợ `proceedWithSameRequestAndKey`. `safelyDeduplicated(key)` biểu thị một **hợp đồng an toàn có cơ sở**, không có nghĩa chỉ kiểm tra một biến Boolean ở client là đủ.
+This is **design pseudocode**, not a standalone runnable snippet or a guarantee that an AOP tool supports `proceedWithSameRequestAndKey`. `safelyDeduplicated(key)` denotes a **well-founded safety contract**, not merely checking a client-side boolean flag.
 
-Nếu không thể chứng minh lần thử lại an toàn, **không thử lại tự động** thường tốt hơn cố giấu tình trạng không chắc chắn.
+If retry safety cannot be proven, **not retrying automatically** is usually better than hiding uncertainty.
 
-## 16. Ma trận kiểm thử cần có
+## 16. Essential test matrix
 
-| Kịch bản | Kỳ vọng cần xác minh |
+| Scenario | Expectation to verify |
 | --- | --- |
-| Thành công ở lần đầu | Một lần tiếp tục, một hiệu ứng, kết quả giữ nguyên |
-| Lỗi chắc chắn trước khi có effect | Retry nếu hợp đồng cho phép, không phát sinh effect cũ |
-| Timeout sau khi effect đã commit | Không tạo hiệu ứng thứ hai cho cùng logical request |
-| Lỗi vĩnh viễn | Không retry vô ích |
-| Hết số lần thử | Ngừng đúng ngân sách, truyền lỗi/trạng thái phù hợp |
-| Hai request khác nhau | Được phép tạo hai effect khi thực sự là hai yêu cầu |
-| Cùng khóa, cùng payload | Hiệu ứng không trùng và có kết quả/trạng thái nhất quán |
-| Cùng khóa, payload khác | Bị từ chối/xử lý theo quy tắc xung đột |
-| Hai lời gọi cùng khóa đồng thời | Chỉ một effect nếu đó là cam kết idempotency |
-| Retry ngoài/ trong metrics | Số logical request và số attempt đúng |
-| Retry trong/ngoài transaction | Mỗi phạm vi được tạo, kết thúc hoặc rollback đúng |
-| Hủy/timeout nhưng bên nhận vẫn chạy | Có đối soát, không coi cancel là rollback |
-| Async future thất bại sau khi method trả | Retry ở đúng ranh giới completion, không chỉ ở method return |
-| Đường gọi bỏ qua proxy | Phát hiện cơ chế không chạy thay vì coi là không cần retry |
-| Có nhiều around advice | Thứ tự và số lần thực thi advice bên trong đúng |
-| Cleanup ném lỗi | Không vô tình che lỗi chính nếu hợp đồng cần giữ nó |
+| First-attempt success | One continuation, one effect, result preserved |
+| Definite error before effect | Retry if contract permits, no stale effect produced |
+| Timeout after effect committed | No second effect created for the same logical request |
+| Permanent error | No pointless retries |
+| Retries exhausted | Stops within budget, propagates appropriate error/status |
+| Two distinct requests | Allowed to produce two effects as genuinely two requests |
+| Same key, same payload | Effect not duplicated and consistent result/status |
+| Same key, different payload | Rejected/handled per conflict rules |
+| Two concurrent calls with same key | Only one effect if that is the idempotency promise |
+| Retry outside / inside metrics | Logical request count and attempt count accurate |
+| Retry inside / outside transaction | Each scope created, ended, or rolled back properly |
+| Cancelled/timed out while receiver still runs | Reconciliation exists; cancel not treated as rollback |
+| Async future fails after method returns | Retried at completion boundary, not only method return |
+| Call path bypassing proxy | Detects interceptor skipped instead of assuming no retry needed |
+| Multiple around advice | Ordering and execution counts of inner advice accurate |
+| Cleanup throws error | Does not accidentally mask primary error if contract requires keeping it |
 
-### 16.1. Chỉ test kết quả trả về sẽ bỏ sót lặp effect
+### 16.1. Testing only return values misses duplicate effects
 
-Một test như `assertEquals("RECEIPT-2", charge(...))` có thể **đạt** trong trường hợp không chống trùng nhưng vẫn có hai khoản thu. Cần kiểm tra thêm bộ đếm effect, số bản ghi, số sự kiện thực tế hoặc trạng thái của hệ thống lưu trữ.
+A test like `assertEquals("RECEIPT-2", charge(...))` can **pass** without deduplication while still creating two charges. Verify effect counters, record counts, actual event counts, or storage state as well.
 
-Nếu là thanh toán, hãy kiểm thử dựa trên **biên bản giao dịch được xác nhận** trong môi trường thử nghiệm, không chỉ một thông báo thành công ở phía client.
+For payments, test against **confirmed transaction records** in the test environment, not merely a client-side success message.
 
-## 17. Sai lầm thường gặp
+## 17. Common mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách sửa |
+| Mistake | Why dangerous | Fix |
 | --- | --- | --- |
-| Gọi `proceed` hai lần vì muốn đo độ ổn định | Có thể làm lại toàn bộ nghiệp vụ | Dùng một lần chuyển tiếp cho monitoring thông thường |
-| Retry mọi `Exception` | Retry cả lỗi vĩnh viễn/bất biến | Chỉ chọn lỗi có hợp đồng retry rõ |
-| Cho rằng timeout là chưa thực hiện | Effect có thể đã commit trước timeout | Dùng idempotency/đối soát |
-| Tạo key mới cho mỗi attempt | Bên nhận coi là yêu cầu mới | Giữ cùng key cho cùng logical request |
-| Chỉ deduplicate trong bộ nhớ client | Không chịu được restart/đa instance | Chống trùng ở nơi sở hữu effect với phối hợp bền vững |
-| Kiểm tra key rồi ghi effect không nguyên tử | Hai luồng có thể cùng thấy key chưa tồn tại | Ràng buộc duy nhất/atomic state hoặc giao thức tương đương |
-| Tin transaction DB tự rollback cả email/HTTP | Tác dụng phụ ngoài transaction không được hoàn tác | Thiết kế outbox/đối soát/dedup ở ranh giới phù hợp |
-| Không giới hạn retry | Tăng tải, treo yêu cầu, lặp effect | Max attempts, deadline, backoff/jitter |
-| Hai tầng cùng retry độc lập | Số attempt nhân lên | Thống nhất tầng chịu trách nhiệm và ngân sách |
-| Đặt metrics ở ngoài retry rồi gọi một lần là một attempt | Bỏ sót các lần thử bên trong | Tách metric request và attempt |
-| Catch rồi nuốt lỗi ở attempt cuối | Người gọi nhận trạng thái sai | Giữ lỗi/unknown state đúng hợp đồng |
-| Dùng `finally` sai vòng đời | Rò rỉ hoặc đóng tài nguyên quá sớm | Dọn mỗi scope theo ownership, gồm nhánh lỗi |
-| Tự gọi proxy từ advice thay vì tiếp tục chuỗi | Dễ lặp đệ quy không giới hạn | Dùng cơ chế proceed/delegation đúng |
-| Bắt lỗi đồng bộ cho future rồi tưởng bắt được lỗi async | Future có thể thất bại sau khi phương thức đã return | Gắn xử lý vào completion thật |
-| Chỉ nhìn số lần gọi API mà không nhìn effect | Không phát hiện double charge | Kiểm tra trạng thái xác nhận nghiệp vụ |
+| Calling `proceed` twice to measure stability | May re-execute entire business logic | Use a single continuation for normal monitoring |
+| Retrying every `Exception` | Retries permanent/invariant errors too | Select only errors with explicit retry contracts |
+| Assuming timeout means unexecuted | Effect may have committed before timeout | Use idempotency/reconciliation |
+| Generating a new key per attempt | Receiver treats it as a new request | Keep the same key per logical request |
+| Deduplicating only in client memory | Fails across restarts/multiple instances | Deduplicate where effects are owned with durable coordination |
+| Non-atomic check-key-then-write-effect | Two threads both see key absent | Unique constraints/atomic state or equivalent protocol |
+| Believing DB transaction rolls back email/HTTP | External side effects are not undone | Design outbox/reconciliation/dedup at appropriate boundaries |
+| Unbounded retries | Amplifies load, hangs requests, repeats effects | Max attempts, deadline, backoff/jitter |
+| Two layers retrying independently | Attempt counts multiply | Align owning layer and shared budget |
+| Putting metrics outside retry and calling once per request an attempt | Misses inner attempts | Separate request and attempt metrics |
+| Catching and swallowing error on final attempt | Caller receives wrong status | Preserve error/unknown state per contract |
+| Wrong `finally` lifecycle | Leaks or closes resources prematurely | Clean up per scope by ownership, including error paths |
+| Calling proxy from advice instead of continuing chain | Easily causes unbounded recursion | Use proper proceed/delegation mechanisms |
+| Catching synchronous errors on a future and thinking async errors are caught | Future can fail after method returns | Attach handling to actual completion |
+| Watching only API call counts instead of effects | Fails to detect double charges | Inspect confirmed business state |
 
-## 18. Bài tập vận dụng và đáp án
+## 18. Practice exercises and answers
 
-### Bài 1 — Tác dụng phụ lặp
+### Exercise 1 — Repeated side effects
 
-Một thao tác `sendWelcomeEmail(userId)` được bao bởi around advice retry tối đa ba lần khi timeout. Lần đầu thư đã gửi nhưng phản hồi xác nhận bị mất. Điều gì có thể xảy ra?
+A `sendWelcomeEmail(userId)` operation is wrapped by an around advice retrying up to three times on timeout. On the first try, the email was sent, yet the confirmation response was lost. What can happen?
 
-**Đáp án:** Lần thử lại có thể gửi thêm email cùng nội dung. Timeout không chứng minh email chưa gửi. Cần khóa yêu cầu hoặc cơ chế gửi chống trùng, và phải phân biệt yêu cầu gửi email **một lần** với các attempt kỹ thuật.
+**Answer:** Retries can send additional identical emails. A timeout does not prove the email was not sent. You need a request key or deduplicated sending mechanism, distinguishing **one** logical email request from technical attempts.
 
-### Bài 2 — Chọn thứ tự aspect
+### Exercise 2 — Choosing aspect order
 
-Bạn muốn đo **tổng thời gian** cả chuỗi retry nhưng vẫn muốn biết **độ trễ từng attempt**. Nên đặt hai lớp đo ở đâu?
+You want to measure **total duration** of the entire retry chain while still knowing **each attempt's latency**. Where should the two measurement layers go?
 
-**Đáp án:** Có thể đặt đo tổng bao ngoài `Retry`, và đo từng attempt ở bên trong: `TotalTimer(Retry(AttemptTimer(Target)))`. Cần xác minh thứ tự/precedence thực tế của công nghệ và tránh suy luận đây là thứ tự mặc định.
+**Answer:** Place total timing outside `Retry`, and per-attempt timing inside: `TotalTimer(Retry(AttemptTimer(Target)))`. Verify actual ordering/precedence in your technology and avoid assuming this is the default order.
 
-### Bài 3 — Timeout sau commit
+### Exercise 3 — Timeout after commit
 
-Một request có idempotency key `K1` đã tạo khoản thu, nhưng client mất kết nối. Retry với key `K2` có bảo đảm tránh thu lặp không?
+A request with idempotency key `K1` created a charge, yet the client lost connection. Does retrying with key `K2` guarantee avoiding a duplicate charge?
 
-**Đáp án:** Không. Nếu máy chủ coi `K2` là logical request mới, nó có thể tạo khoản thu thứ hai. Cần giữ `K1` cho cùng ý định nghiệp vụ và có cơ chế xử lý key ở phía chịu trách nhiệm effect.
+**Answer:** No. If the server treats `K2` as a new logical request, it may create a second charge. Keep `K1` for the same business intent and enforce key handling where the effect is owned.
 
-### Bài 4 — Hai luồng cùng key
+### Exercise 4 — Two threads with the same key
 
-Hai luồng cùng kiểm tra `!map.containsKey(key)`, cùng nhận `true`, rồi cùng gọi API tạo đơn trước khi `put(key,...)`. Đã đạt idempotency chưa?
+Two threads both check `!map.containsKey(key)`, both receive `true`, and both call the order-creation API before `put(key,...)`. Is idempotency achieved?
 
-**Đáp án:** Chưa. Check-then-act không nguyên tử tạo race condition. Cần bước đăng ký trạng thái/khóa duy nhất có tính atomic trước hoặc trong ranh giới xử lý effect và chính sách cho yêu cầu đang được xử lý.
+**Answer:** Not yet. Non-atomic check-then-act creates a race condition. You need an atomic unique-key/state registration step before or within the effect-processing boundary plus a policy for in-flight requests.
 
-### Bài 5 — Retry và lỗi nghiệp vụ
+### Exercise 5 — Retry and business errors
 
-Một hàm từ chối đặt hàng vì số lượng âm bằng `IllegalArgumentException`. Around advice bắt mọi `RuntimeException` rồi gọi `proceed` tiếp. Có hữu ích không?
+A function rejects negative quantities with `IllegalArgumentException`. Around advice catches every `RuntimeException` and calls `proceed` again. Is this useful?
 
-**Đáp án:** Thường không: dữ liệu âm không tự thành hợp lệ khi chạy lại. Retry gây thêm tải và có thể che nguyên nhân thật. Chỉ retry các lỗi tạm thời có điều kiện và hợp đồng an toàn phù hợp.
+**Answer:** Usually no: negative input will not become valid on re-execution. Retries add load and may obscure the root cause. Retry only transient errors under appropriate conditions and safety contracts.
 
-### Bài 6 — Số lần chạy advice
+### Exercise 6 — Advice execution counts
 
-Cho cấu trúc `A(Retry(B(Target)))`. Retry thử hai lần. Giả sử A và B đều được áp đúng điểm và B bao quanh mỗi attempt. Mỗi advice chạy bao nhiêu lần?
+Given `A(Retry(B(Target)))`. Retry attempts twice. Assume A and B both apply to the right point and B wraps each attempt. How many times does each advice run?
 
-**Đáp án:** A bao toàn bộ yêu cầu nên thường có **một lần kích hoạt**; B nằm trong Retry nên có **hai lần kích hoạt** nếu mỗi attempt tiếp tục qua B. Đó là kết quả của **cấu trúc lồng giả định**, không phải thứ tự mặc định mọi công cụ.
+**Answer:** A wraps the whole request so it usually triggers **once**; B lies inside Retry so it triggers **twice** if each attempt continues through B. That follows from **the assumed nesting structure**, not a universal tool default.
 
-### Bài 7 — Future và retry
+### Exercise 7 — Future and retry
 
-Một around advice đồng bộ gọi `proceed` rồi nhận `CompletableFuture`. Future hoàn tất ngoại lệ sau vài giây. Khối `catch` quanh `proceed` có tự bắt lỗi completion đó không?
+A synchronous around advice calls `proceed` and receives a `CompletableFuture`. The future completes exceptionally a few seconds later. Does a `catch` block around `proceed` automatically catch that completion error?
 
-**Đáp án:** Không. Phương thức đã trả về future bình thường; lỗi xuất hiện sau trong tác vụ bất đồng bộ. Cần xử lý tại ranh giới completion và làm rõ tạo tác vụ mới hay chỉ chờ future cũ, đồng thời giữ tính an toàn của side effect.
+**Answer:** No. The method already returned the future normally; the error surfaces later in the async task. Handle it at the completion boundary and clarify whether to start a new task or merely inspect the old future, while preserving side-effect safety.
 
-### Bài 8 — Chứng minh một hiệu ứng
+### Exercise 8 — Proving one effect
 
-Một bài test thấy around advice in một dòng `SUCCESS` sau lần retry thứ hai. Có thể khẳng định chỉ một hiệu ứng đã xảy ra không?
+A test observes around advice logging one `SUCCESS` line after the second retry. Can it assert only one effect occurred?
 
-**Đáp án:** Không. Ví dụ Java của bài cho thấy người gọi có thể nhận kết quả thành công sau hai lần ghi. Phải kiểm tra trạng thái nghiệp vụ xác nhận, số hiệu ứng, khóa chống trùng và các đường lỗi trước/sau khi commit.
+**Answer:** No. The Java example in this lesson shows the caller can receive a success result after two writes. You must verify confirmed business state, effect counts, deduplication keys, and pre/post-commit error paths.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **Around advice có thể điều phối việc tiếp tục**, nhưng khả năng gọi `proceed` 0/1/nhiều lần là **phụ thuộc cơ chế AOP**.
-- **Mỗi lần tiếp tục có thể chạy lại cả chuỗi advice bên trong và thao tác đích**, nên có thể lặp log, giao dịch và tác dụng phụ.
-- **Timeout/ngoại lệ không chứng minh thao tác chưa tạo hiệu ứng.** Lỗi sau commit là lý do retry mù quáng rất nguy hiểm.
-- **Idempotency** dùng để giữ một hiệu ứng logic dù có nhiều attempt; chỉ dùng cùng khóa là chưa đủ nếu không có kiểm soát nguyên tử/bền vững tại nơi sở hữu hiệu ứng.
-- **Retry phải có giới hạn và điều kiện**: lỗi được phép, ngân sách, deadline, backoff/jitter, an toàn chống trùng và đối soát.
-- **Thứ tự aspect quyết định số lần advice chạy và phạm vi tài nguyên/giao dịch**; đo request và attempt là hai nhiệm vụ khác nhau.
-- Với async và hệ phân tán, phải xét **khi nào effect thực sự hoàn tất**, không chỉ khi phương thức hoặc future được tạo trả về.
-- Với advice chỉ quan sát, mặc định an toàn là **chuyển tiếp một lần**, bảo toàn kết quả, ngoại lệ và số lần thực thi nghiệp vụ.
+- **Around advice can orchestrate continuation**, yet the ability to call `proceed` 0/1/multiple times **depends on the AOP mechanism**.
+- **Each continuation can re-run the entire inner advice chain and target operation**, potentially repeating logs, transactions, and side effects.
+- **Timeouts/exceptions do not prove an operation produced no effect.** Post-commit failures make blind retries very dangerous.
+- **Idempotency** keeps one logical effect despite multiple attempts; reusing the same key alone is insufficient without atomic/durable enforcement where the effect is owned.
+- **Retries must be bounded and conditional**: allowed error classes, budget, deadline, backoff/jitter, deduplication safety, and reconciliation.
+- **Aspect order determines advice execution counts and resource/transaction scopes**; measuring requests and attempts are two distinct tasks.
+- For async and distributed systems, consider **when the effect truly completes**, not only when the method or newly created future returns.
+- For observational-only advice, the safe default is **proceeding once**, preserving results, exceptions, and business execution counts.

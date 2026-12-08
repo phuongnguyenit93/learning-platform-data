@@ -1,158 +1,158 @@
-# Workflow cancellation — Hủy quy trình nghiệp vụ an toàn
+# Workflow cancellation — Safely cancelling business workflows
 
-## 1. Hủy workflow là thay đổi quyền thực thi của cả quy trình
+## 1. Cancelling a workflow revokes execution authority of the entire run
 
-Một workflow có thể điều phối nhiều bước: kiểm tra đơn hàng, giữ tồn kho, giữ hạn mức, thu tiền, chuẩn bị hàng và bàn giao vận chuyển. Khi người dùng bấm “Hủy”, các bước đó có thể đang nằm ở nhiều nơi: trong cơ sở dữ liệu, trong hàng đợi, trong một worker đang chạy hoặc tại dịch vụ bên ngoài.
+A workflow can orchestrate many steps: order validation, inventory reservation, limit reservation, payment capture, order preparation, and carrier handoff. When a user clicks "Cancel," those steps may be in multiple places: in the database, in a queue, inside a running worker, or at an external service.
 
-Vì vậy, hủy workflow không chỉ là cập nhật một cột `status`. Đây là việc **thu hồi quyền thực hiện các bước tiến tiếp theo, xử lý các bước đã nhận chạy và đưa những tác động đã phát sinh về trạng thái được hợp đồng nghiệp vụ cho phép**.
+Therefore, cancelling a workflow is not just updating a `status` column. It is **revoking the authority to execute further forward steps, handling steps already claimed to run, and bringing incurred effects to a state permitted by the business contract**.
 
-Nếu chỉ đổi trạng thái trên giao diện, hệ thống có thể gặp các lỗi bảo mật logic:
+If only the UI status is changed, the system can suffer logic security flaws:
 
-- Đơn đã báo hủy nhưng worker cũ vẫn thu tiền hoặc giao hàng.
-- Người dùng hủy đơn của người khác bằng cách thay ID trong request.
-- Gửi nhiều yêu cầu hủy làm hoàn tiền hoặc cộng trả tồn kho nhiều lần.
-- Hủy rồi tạo lại workflow để né giới hạn khuyến mãi, hạn mức hoặc bước phê duyệt.
-- Một callback đến muộn làm sống lại quy trình đã hủy.
-- API báo hủy thành công trong khi chưa biết giao dịch bên ngoài có thực hiện hay chưa.
+- Order reports cancelled while an old worker still captures payment or ships goods.
+- A user cancels someone else's order by swapping the ID in the request.
+- Sending multiple cancellation requests triggers duplicate refunds or inventory returns.
+- Cancelling and recreating a workflow to bypass promotion limits, quotas, or approval steps.
+- A late callback resurrects a cancelled workflow.
+- The API reports cancellation succeeded while it is still unknown whether the external transaction executed.
 
-Bài học này tập trung vào quyền hủy theo đối tượng, state machine của việc hủy, ranh giới transaction, phối hợp worker, idempotency và kiểm thử các cuộc đua. Ví dụ xuyên suốt là workflow xử lý đơn hàng có giữ tài nguyên và có bước bàn giao cho bên vận chuyển.
+This lesson focuses on object-level cancellation permissions, cancellation state machines, transaction boundaries, worker coordination, idempotency, and race testing. The running example is an order-processing workflow that holds resources and includes a handoff step to a shipping carrier.
 
-## 2. Phân biệt hủy, tạm dừng, rollback và compensation
+## 2. Distinguish cancellation, pause, rollback, and compensation
 
-| Khái niệm | Mục đích | Điều không được tự suy ra |
+| Concept | Purpose | What must not be automatically inferred |
 | --- | --- | --- |
-| Hủy workflow | Chấm dứt hướng xử lý tiến của một lần chạy theo chính sách nghiệp vụ | Không có nghĩa mọi tác động bên ngoài tự biến mất |
-| Tạm dừng workflow | Ngừng tiến tạm thời, còn khả năng tiếp tục theo cơ chế được thiết kế | Không tự giải phóng tài nguyên hoặc vô hiệu hóa mọi bằng chứng như một lần hủy |
-| Rollback transaction | Hủy các thay đổi chưa commit trong cùng transaction cục bộ | Không dừng được một HTTP request đã gửi hoặc thu hồi thông điệp đã được bên khác xử lý |
-| Transition đảo ngược | Thực hiện một bước nghiệp vụ mới để thu hồi hoặc quay lại một giai đoạn được phép | Không đồng nghĩa kết thúc toàn bộ workflow |
-| Compensation | Thực hiện hành động bù cho một tác động đã xảy ra | Có thể thất bại, cần đối soát và không nhất thiết khôi phục mọi thứ như ban đầu |
-| Chấm dứt tiến trình hoặc ngắt thread | Tác động lên cơ chế chạy chương trình | Không chứng minh nghiệp vụ đã hủy an toàn |
+| Workflow cancellation | Terminate forward processing of a run per business policy | Does not mean all external effects vanish automatically |
+| Workflow pause | Temporarily halt progress while retaining the ability to resume per designed mechanism | Does not automatically release resources or invalidate all evidence like cancellation |
+| Transaction rollback | Abort uncommitted changes within the same local transaction | Cannot stop an HTTP request already sent or revoke a message already processed by another party |
+| Reverse transition | Execute a new business step to revoke or return to a permitted stage | Does not equate to terminating the entire workflow |
+| Compensation | Execute an offsetting action for an effect that already occurred | Can fail, needs reconciliation, and does not necessarily restore everything as before |
+| Process termination or thread interrupt | Act on the program execution mechanism | Does not prove the business workflow was safely cancelled |
 
-Ví dụ, hủy một workflow có thể cần giải phóng reservation tồn kho và hoàn khoản tiền đã thu. Nếu hàng đã được bàn giao không thể thu hồi theo chính sách, chức năng hủy thông thường có thể không còn áp dụng; khi đó phải mở quy trình trả hàng hoặc xử lý ngoại lệ riêng.
+For example, cancelling a workflow may require releasing an inventory reservation and refunding captured funds. If goods have already been handed off and cannot be recalled per policy, standard cancellation may no longer apply; a return flow or separate exception handling must be opened instead.
 
-Một hàm tên `cancel()` trong thư viện chỉ cung cấp đúng bảo đảm mà thư viện đó công bố. Hợp đồng hủy nghiệp vụ phải được ứng dụng định nghĩa và kiểm chứng bằng trạng thái bền vững cùng bằng chứng từ các hệ thống liên quan.
+A library method named `cancel()` only provides the exact guarantees that library documents. The business cancellation contract must be defined by the application and verified using durable state along with evidence from related systems.
 
-## 3. Định nghĩa hợp đồng hủy trước khi viết API
+## 3. Define the cancellation contract before writing the API
 
-Một thiết kế cần trả lời ít nhất sáu câu hỏi:
+A design must answer at least six questions:
 
-1. Ai được hủy, trên đối tượng nào, trong tenant hoặc đơn vị nào?
-2. Trước mốc nghiệp vụ nào thì yêu cầu hủy được chấp nhận?
-3. Khi chấp nhận yêu cầu, những bước mới nào lập tức mất quyền bắt đầu?
-4. Những lệnh đã nhận chạy sẽ được dừng, theo dõi hoặc đối soát như thế nào?
-5. Điều kiện nào đủ để công bố hủy hoàn tất?
-6. Nếu hủy không thể hoàn tất tự động, ai xử lý và hệ thống thể hiện sự thật ra sao?
+1. Who may cancel, on which objects, and within which tenant or organizational unit?
+2. Before which business milestone are cancellation requests accepted?
+3. Once a request is accepted, which new steps immediately lose authority to start?
+4. How will commands already claimed to run be stopped, tracked, or reconciled?
+5. What conditions suffice to declare cancellation completed?
+6. If cancellation cannot complete automatically, who handles it and how does the system reflect reality?
 
-Trong ví dụ của bài, ta chọn hợp đồng sau:
+In this lesson's example, we choose the following contract:
 
-- Người có quyền trên đơn được yêu cầu hủy khi workflow chưa hoàn tất và chưa biết chắc đã vượt mốc bàn giao không thể hủy.
-- Chấp nhận hủy làm mất quyền bắt đầu các bước tiến mới của lần chạy hiện tại.
-- Tác vụ đã nhận chạy phải được xác định kết quả; không coi timeout là đã dừng.
-- Các bước giải phóng hoặc bù bắt buộc phải được xác nhận xong trước khi đặt `CANCELLED`.
-- Nếu có hiệu ứng chưa rõ kết quả hoặc gặp giới hạn không thể tự xử lý, dùng `CANCEL_REVIEW_REQUIRED`.
-- Một workflow đã hủy không được chuyển lại thành đang chạy bằng request hoặc event cũ. Nếu nghiệp vụ cho làm lại, tạo lần xử lý mới và kiểm tra lại toàn bộ điều kiện cần thiết.
+- An actor authorized on the order may request cancellation while the workflow is not yet completed and not definitively past the non-cancellable handoff milestone.
+- Accepting cancellation revokes authority to start new forward steps of the current run.
+- Tasks already claimed to run must have their outcomes determined; timeout is not treated as stopped.
+- Mandatory release or compensating steps must be confirmed finished before setting `CANCELLED`.
+- If an effect has an unknown outcome or hits a limit preventing automatic handling, use `CANCEL_REVIEW_REQUIRED`.
+- A cancelled workflow must not be transitioned back to running by old requests or events. If the business allows retrying, create a new run and re-check all required conditions.
 
-Đây là một lựa chọn hợp đồng cho ví dụ. Một hệ thống khác có thể định nghĩa hủy một phần hoặc chấp nhận một số tác động còn lại, nhưng phải thể hiện rõ trong dữ liệu, API và trải nghiệm người dùng.
+This is one contract choice for the example. Another system may define partial cancellation or accept certain residual effects, but must represent that clearly in data, APIs, and UX.
 
-## 4. State machine của workflow và của yêu cầu hủy
+## 4. State machines of the workflow and the cancellation request
 
-### 4.1. Trạng thái workflow
+### 4.1. Workflow states
 
-| Trạng thái | Ý nghĩa trong ví dụ |
+| State | Meaning in the example |
 | --- | --- |
-| `READY` | Được phép chuẩn bị chạy; có thể đã có tài nguyên giữ chỗ |
-| `RUNNING` | Đang có các bước nghiệp vụ được điều phối |
-| `COMPLETED` | Quy trình tiến đã hoàn tất |
-| `CANCEL_REQUESTED` | Ý định hủy đã commit; cấm nhận thêm bước tiến mới |
-| `CANCELLING` | Đang đối soát bước đã nhận chạy và thực hiện cleanup hoặc compensation |
-| `CANCELLED` | Các điều kiện hoàn tất hủy theo hợp đồng đã được chứng minh |
-| `CANCEL_REVIEW_REQUIRED` | Cần đối soát hoặc quyết định xử lý vì chưa thể kết luận hủy an toàn |
+| `READY` | Permitted to prepare execution; may already hold reserved resources |
+| `RUNNING` | Actively orchestrating business steps |
+| `COMPLETED` | Forward workflow has completed |
+| `CANCEL_REQUESTED` | Cancellation intent committed; claiming new forward steps is forbidden |
+| `CANCELLING` | Reconciling claimed steps and executing cleanup or compensation |
+| `CANCELLED` | Cancellation completion conditions per contract have been proven |
+| `CANCEL_REVIEW_REQUIRED` | Reconciliation or resolution decision required because safe cancellation cannot yet be concluded |
 
 ```mermaid
 stateDiagram-v2
     [*] --> READY
-    READY --> RUNNING: Nhận xử lý
-    RUNNING --> COMPLETED: Hoàn tất quy trình tiến
-    READY --> CANCEL_REQUESTED: Chấp nhận yêu cầu hủy
-    RUNNING --> CANCEL_REQUESTED: Chấp nhận yêu cầu hủy
-    CANCEL_REQUESTED --> CANCELLING: Nhận điều phối hủy
-    CANCELLING --> CANCELLED: Đủ bằng chứng hoàn tất
-    CANCELLING --> CANCEL_REVIEW_REQUIRED: Kết quả chưa rõ hoặc bị chặn
-    CANCEL_REVIEW_REQUIRED --> CANCELLING: Đã đối soát, tiếp tục hủy
-    CANCEL_REVIEW_REQUIRED --> COMPLETED: Xác nhận đã hoàn tất, từ chối hủy
+    READY --> RUNNING: Claim execution
+    RUNNING --> COMPLETED: Forward workflow completed
+    READY --> CANCEL_REQUESTED: Accept cancellation request
+    RUNNING --> CANCEL_REQUESTED: Accept cancellation request
+    CANCEL_REQUESTED --> CANCELLING: Claim cancellation orchestration
+    CANCELLING --> CANCELLED: Sufficient completion evidence
+    CANCELLING --> CANCEL_REVIEW_REQUIRED: Outcome unknown or blocked
+    CANCEL_REVIEW_REQUIRED --> CANCELLING: Reconciled, continue cancellation
+    CANCEL_REVIEW_REQUIRED --> COMPLETED: Confirmed completed, reject cancellation
 ```
 
-Nhánh từ `CANCEL_REVIEW_REQUIRED` về `COMPLETED` chỉ được dùng khi có bằng chứng và quyết định phù hợp, chẳng hạn xác nhận toàn bộ đơn đã hoàn tất và không thể hủy theo chính sách. Nếu chỉ một phần đã vượt mốc, cần giữ quy trình xử lý ngoại lệ phù hợp; không gán `COMPLETED` để che khuất công việc còn dang dở.
+The branch from `CANCEL_REVIEW_REQUIRED` back to `COMPLETED` may only be used with appropriate evidence and decision, such as confirming the entire order completed and is non-cancellable per policy. If only part passed the milestone, keep an appropriate exception-handling workflow; do not assign `COMPLETED` to hide unfinished work.
 
-Với workflow chưa từng tạo tác vụ hoặc giữ tài nguyên, hệ thống có thể tối ưu thành hủy đồng bộ. Ví dụ triển khai trong bài luôn đi qua `CANCEL_REQUESTED` để làm rõ giao thức bất đồng bộ.
+For workflows that have never created tasks or held resources, the system may optimize to synchronous cancellation. The implementation example in this lesson always goes through `CANCEL_REQUESTED` to make the asynchronous protocol explicit.
 
-### 4.2. Trạng thái yêu cầu hủy
+### 4.2. Cancellation request states
 
-Yêu cầu hủy nên có định danh và kết quả riêng, chẳng hạn:
+The cancellation request should have its own identifier and outcome, such as:
 
 ```text
 REQUESTED → PROCESSING → SUCCEEDED
                       ↘ REQUIRES_REVIEW
-REQUIRES_REVIEW → PROCESSING hoặc REJECTED
+REQUIRES_REVIEW → PROCESSING or REJECTED
 ```
 
-Workflow và yêu cầu hủy trả lời hai câu hỏi khác nhau:
+The workflow and the cancellation request answer two different questions:
 
-- Workflow đang ở giai đoạn nghiệp vụ nào?
-- Ý định hủy cụ thể này đã được xử lý đến đâu?
+- What business stage is the workflow currently in?
+- How far has this specific cancellation intent been processed?
 
-Trong ví dụ, `CANCELLED` tương ứng với yêu cầu hủy `SUCCEEDED`. Nếu đối soát chứng minh không thể hủy và workflow thực sự đã hoàn tất, yêu cầu hủy có thể là `REJECTED`, còn workflow là `COMPLETED`.
+In the example, `CANCELLED` corresponds to a `SUCCEEDED` cancellation request. If reconciliation proves cancellation is impossible and the workflow genuinely completed, the cancellation request can be `REJECTED`, while the workflow is `COMPLETED`.
 
-Không để mỗi bảng tự mang một kết luận khác nhau. Những thay đổi kết luận trong cùng cơ sở dữ liệu cần được thực hiện trong cùng transaction.
+Do not let separate tables hold conflicting conclusions. Concluding updates within the same database must execute in the same transaction.
 
-## 5. Các bất biến bảo mật của chức năng hủy
+## 5. Security invariants of cancellation
 
-| Bất biến | Cách vi phạm thường gặp | Kiểm soát cần có |
+| Invariant | Common violation | Required control |
 | --- | --- | --- |
-| Chỉ chủ thể được phép mới hủy đúng đối tượng | Chỉ kiểm tra đã đăng nhập rồi cập nhật theo ID | Kiểm tra tenant, quan hệ đối tượng và quyền hành động |
-| Sau khi chấp nhận hủy, không nhận bước tiến mới | Worker dùng một bản đọc `RUNNING` từ trước | Giao thức nhận bước nguyên tử với trạng thái và thế hệ thực thi |
-| Hủy hoàn tất phải có bằng chứng | Đánh dấu `CANCELLED` ngay sau khi phát event | Kiểm tra kết quả bước đang chạy và các cleanup bắt buộc |
-| Không nhân đôi hiệu ứng bù | Nhiều retry cùng hoàn tiền hoặc cộng trả tài nguyên | Idempotency và ràng buộc nghiệp vụ theo hiệu ứng gốc |
-| Không làm sống lại lần chạy cũ | Event đến muộn đặt lại `RUNNING` | Guard trạng thái, execution epoch và transition hợp lệ |
-| Không mất lịch sử trách nhiệm | Xóa task, approval hoặc log khi hủy | Giữ lịch sử và ghi lý do, actor, command liên quan |
-| Hủy không tạo đường vượt giới hạn | Tạo workflow mới để dùng lại quyền lợi đã tiêu thụ | Kiểm tra hạn mức và tính duy nhất ở cấp đối tượng nghiệp vụ |
-| Cleanup được phép chạy dù bước tiến bị chặn | Hủy toàn bộ job theo workflow ID, gồm cả job hoàn tiền | Phân biệt mục đích bước tiến và bước xử lý hủy |
+| Only authorized actors cancel the exact object | Only checking login and updating by ID | Verify tenant, object relationship, and action permission |
+| After accepting cancellation, no new forward steps are claimed | Worker uses a prior `RUNNING` read | Atomic step-claiming protocol checking state and execution epoch |
+| Completed cancellation must have evidence | Marking `CANCELLED` immediately after emitting an event | Check outcomes of running steps and mandatory cleanups |
+| Do not duplicate compensating effects | Multiple retries refund or restock repeatedly | Idempotency and business constraints bound to the original effect |
+| Do not resurrect an old run | Late event resets state to `RUNNING` | State guards, execution epoch, and valid transitions |
+| Do not lose accountability history | Deleting tasks, approvals, or logs on cancel | Retain history and record reason, actor, and related commands |
+| Cancellation does not create a limit-bypass path | Creating a new workflow to reuse consumed benefits | Check limits and uniqueness at the business object level |
+| Cleanup is allowed to run even while forward steps are blocked | Cancelling all jobs by workflow ID, including refund jobs | Separate purposes of forward steps and cancellation-handling steps |
 
-Một số điều kiện có thể biểu diễn như sau:
+Some conditions can be expressed as:
 
 ```text
-workflow.state thuộc nhóm đang hủy hoặc đã hủy
-    ⇒ không nhận thêm forward step mới
+workflow.state is in cancelling or cancelled group
+    ⇒ do not claim any new forward step
 
 workflow.state == CANCELLED
-    ⇒ không còn forward command đã nhận chạy nhưng chưa rõ kết quả
-       AND mọi cleanup bắt buộc đã được xác nhận hoàn tất
-       AND không còn lệnh tiến bền vững được phép phát hiệu ứng mới
+    ⇒ no claimed forward command with unknown outcome remains
+       AND all mandatory cleanups are confirmed complete
+       AND no durable forward command remains authorized to produce new effects
 ```
 
-Đây là các điều kiện logic, chưa phải một truy vấn SQL đầy đủ. Muốn chúng đúng trong thực tế, mọi đường tạo hoặc nhận lệnh đều phải tuân theo cùng giao thức bảo vệ.
+These are logical conditions, not yet a full SQL query. For them to hold in practice, every path creating or claiming commands must follow the same protection protocol.
 
-## 6. Kiểm tra quyền hủy theo đối tượng
+## 6. Object-level cancellation authorization checks
 
-Một endpoint hủy thường nhận `orderId` hoặc `workflowId`. Kẻ tấn công có thể thay các giá trị này, kể cả khi nút hủy không hiện trên giao diện.
+A cancellation endpoint usually receives `orderId` or `workflowId`. Attackers can substitute these values, even when the cancel button is hidden in the UI.
 
-Server cần kiểm tra:
+The server must verify:
 
-- Danh tính người gọi và tenant được phép thao tác.
-- Workflow thực sự thuộc đơn hàng được nêu trong URL.
-- Người gọi có quan hệ và quyền phù hợp trên đơn hoặc đơn vị sở hữu.
-- Thời hạn, trạng thái và các điều kiện hủy theo chính sách hiện tại.
-- Nếu cần quyền quản lý, xác thực tăng cường hoặc phê duyệt kép, điều kiện đó cũng áp dụng ở server.
+- Caller identity and permitted tenant.
+- The workflow actually belongs to the order named in the URL.
+- The caller has the appropriate relationship and permission on the order or owning unit.
+- Deadlines, state, and cancellation conditions under current policy.
+- If managerial authority, step-up authentication, or dual approval is needed, that condition also applies on the server.
 
-Ví dụ, quyền xem đơn không tự bao gồm quyền hủy. Quyền yêu cầu hủy cũng không tự bao gồm quyền quyết định hoàn tiền thủ công hoặc ghi nhận một lệnh đối soát là đã thành công.
+For example, permission to view an order does not imply permission to cancel it. Permission to request cancellation also does not imply permission to decide manual refunds or mark a reconciliation command as succeeded.
 
-Đối với service account, quyền cleanup nên giới hạn theo loại hành động và phạm vi tài nguyên cần xử lý. Một worker giải phóng reservation không cần một quyền chung cho phép chỉnh tùy ý số dư hoặc trạng thái mọi đơn.
+For service accounts, cleanup permissions should be scoped by action type and target resource scope. A worker releasing a reservation does not need broad permission to arbitrarily adjust balances or statuses of all orders.
 
-Không lấy `actorId`, quyền hoặc tenant từ body rồi coi là đáng tin. Nếu request có tham số chọn tenant hoặc đơn vị, phải đối chiếu với danh tính đã xác thực.
+Do not take `actorId`, roles, or tenant from the body and treat them as trustworthy. If the request carries a parameter selecting tenant or unit, match it against the authenticated identity.
 
-## 7. API phải phân biệt chấp nhận hủy và hủy hoàn tất
+## 7. API must distinguish accepting cancellation from completing cancellation
 
-Ví dụ yêu cầu:
+Example request:
 
 ```http
 POST /orders/ord-123/workflows/wf-456/cancellations
@@ -162,13 +162,13 @@ Content-Type: application/json
 
 {
   "expectedVersion": 18,
-  "reason": "Khách hàng yêu cầu đổi phương án nhận hàng"
+  "reason": "Customer requested delivery method change"
 }
 ```
 
-Client không được quyết định `targetState`, danh sách bước cần bỏ qua, số tiền hoàn hoặc việc có được miễn cleanup hay không. Các quyết định đó thuộc chính sách và dữ liệu tin cậy ở server.
+The client must not decide `targetState`, the list of steps to skip, refund amount, or whether cleanup may be exempted. Those decisions belong to server-side policy and trusted data.
 
-Sau khi transaction tiếp nhận đã commit, API bất đồng bộ có thể trả:
+After the acceptance transaction commits, an asynchronous API may return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -184,82 +184,82 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` cho biết hệ thống đã chấp nhận xử lý ý định hủy; nó không chứng minh mọi tác vụ đã dừng hoặc tiền đã hoàn. Giao diện nên thể hiện “Đang xử lý hủy” cho đến khi đọc được kết quả cuối phù hợp.
+`202 Accepted` indicates the system accepted processing of the cancellation intent; it does not prove all tasks stopped or funds were refunded. The UI should show "Cancellation in progress" until an appropriate final outcome is read.
 
-Kết quả của request ban đầu là một biên nhận tại thời điểm chấp nhận. Nếu request được retry cùng key, server có thể trả lại biên nhận đó. Client dùng `statusUrl` để đọc trạng thái hiện tại, với kiểm tra quyền riêng cho lần đọc.
+The initial request's result is a receipt at acceptance time. If the request is retried with the same key, the server can return that receipt. The client uses `statusUrl` to read current status, with separate authorization checks for the read.
 
-| Tình huống | Hành vi cần định nghĩa |
+| Scenario | Behavior to define |
 | --- | --- |
-| Không có quyền trên workflow | Từ chối, không thay đổi dữ liệu hoặc tiết lộ ngoài phạm vi |
-| `expectedVersion` đã cũ | Báo xung đột để người dùng tải lại thông tin |
-| Đã biết vượt mốc không thể hủy | Từ chối hủy thông thường, chỉ rõ quy trình phù hợp trong phạm vi được phép |
-| Cùng key và cùng nội dung | Trả biên nhận đã lưu sau khi kiểm tra quyền thích hợp |
-| Cùng key nhưng nội dung khác | Xung đột idempotency |
-| Đã có yêu cầu hủy nhưng dùng key mới | Trỏ đến yêu cầu hiện có hoặc báo xung đột theo hợp đồng; không khởi tạo cleanup mới |
-| Đang cần đối soát | Trả trạng thái xử lý ngoại lệ, không giả lập kết quả hủy thành công |
+| No permission on workflow | Reject, do not mutate data or disclose out-of-scope details |
+| Stale `expectedVersion` | Report conflict so the user reloads current state |
+| Already known to be past non-cancellable milestone | Reject normal cancellation, indicate appropriate workflow within permitted scope |
+| Same key and same content | Return saved receipt after checking appropriate permissions |
+| Same key with different content | Idempotency conflict |
+| Cancellation already requested using a new key | Point to existing request or report conflict per contract; do not start new cleanup |
+| Awaiting reconciliation | Return exception-handling status, do not simulate successful cancellation |
 
-## 8. Mô hình dữ liệu và tiếp nhận yêu cầu trong transaction
+## 8. Data model and accepting requests in a transaction
 
-### 8.1. Các bản ghi cần theo dõi
+### 8.1. Records to track
 
-| Nhóm dữ liệu | Vai trò |
+| Data group | Role |
 | --- | --- |
-| `workflow_instance` | Trạng thái, version, execution epoch, đối tượng nghiệp vụ và cancellation ID |
-| `cancellation_request` | Ý định hủy được chấp nhận, actor, lý do và kết quả xử lý |
-| `workflow_task` | Bước nào đã xếp hàng, nhận chạy, hoàn tất hoặc chưa rõ kết quả |
-| `effect_command` | Lệnh tạo hiệu ứng bên ngoài, định danh nghiệp vụ và kết quả quan sát được |
-| `cleanup_action` | Hành động giải phóng hoặc bù bắt buộc, trạng thái và lần thử |
-| `idempotency_record` | Phạm vi key, fingerprint và biên nhận của command đã commit |
-| `workflow_audit` và `outbox` | Lịch sử và sự kiện được phát sau commit |
+| `workflow_instance` | State, version, execution epoch, business object, and cancellation ID |
+| `cancellation_request` | Accepted cancellation intent, actor, reason, and processing outcome |
+| `workflow_task` | Which steps are queued, claimed, completed, or have unknown outcomes |
+| `effect_command` | External-effect command, business identifier, and observed outcome |
+| `cleanup_action` | Mandatory release or compensating action, state, and attempts |
+| `idempotency_record` | Key scope, fingerprint, and receipt of committed command |
+| `workflow_audit` and `outbox` | History and events emitted after commit |
 
-Trong ví dụ, mỗi workflow chỉ có một ý định hủy được chấp nhận. Đặt ràng buộc duy nhất trên `cancellation_request.workflow_id`, với giả định ID workflow là duy nhất toàn hệ thống; nếu ID chỉ duy nhất trong tenant, khóa phải gồm tenant.
+In this example, each workflow has at most one accepted cancellation intent. Place a unique constraint on `cancellation_request.workflow_id`, assuming workflow IDs are globally unique; if IDs are only unique within a tenant, the key must include tenant.
 
-Một phạm vi idempotency phù hợp cho API ví dụ là:
+An appropriate idempotency scope for the example API is:
 
 ```text
 UNIQUE(tenant_id, workflow_id, actor_id, operation, idempotency_key)
 ```
 
-Quy tắc “một ý định hủy cho một workflow” bảo vệ nghiệp vụ ngay cả khi client đổi key. Idempotency key bảo vệ lần retry của một command cụ thể. Hai lớp này bổ sung cho nhau.
+The "one cancellation intent per workflow" rule protects business integrity even if the client changes keys. The idempotency key protects retries of a specific command. These two layers complement each other.
 
-### 8.2. Execution epoch dùng để vô hiệu hóa quyền thực thi cũ
+### 8.2. Execution epoch to invalidate stale execution authority
 
-Giả sử task được tạo với `execution_epoch=7`. Khi chấp nhận hủy:
+Suppose tasks were created with `execution_epoch=7`. Upon accepting cancellation:
 
 ```text
-Trước: state=RUNNING,          version=18, execution_epoch=7
-Sau:   state=CANCEL_REQUESTED, version=19, execution_epoch=8
+Before: state=RUNNING,          version=18, execution_epoch=7
+After:  state=CANCEL_REQUESTED, version=19, execution_epoch=8
 ```
 
-Worker cũ không được nhận thêm bước tiến bằng quyền của epoch 7. Version và epoch đều tiến tới; không đặt lại chúng về giá trị trước đó.
+Old workers must not claim new forward steps under epoch 7 authority. Both version and epoch move forward; never reset them back to prior values.
 
-Epoch chỉ có tác dụng ở những điểm thực sự kiểm tra nó. Một số nguyên trong payload không tự ngăn được dịch vụ bên ngoài thực hiện request đang bay trên mạng. Tác động đã được nhận chạy vẫn phải theo dõi và đối soát.
+Epoch only takes effect at points that actually check it. An integer in a payload cannot prevent an external service from executing a request already in flight over the network. Effects already claimed to run must still be tracked and reconciled.
 
-### 8.3. Trình tự tiếp nhận
+### 8.3. Acceptance sequence
 
 ```text
 BEGIN
-  1. Khóa workflow theo tenant, order và workflow ID.
-  2. Kiểm tra quyền hiện tại trên đối tượng.
-  3. Kiểm tra idempotency; nếu đã thành công thì trả biên nhận cũ.
-  4. Kiểm tra chưa có yêu cầu hủy khác, version và điều kiện nghiệp vụ.
-  5. Tạo cancellation request.
-  6. Chuyển workflow sang CANCEL_REQUESTED, tăng version và epoch.
-  7. Hủy các forward task và command chưa được nhận chạy theo giao thức.
-  8. Ghi audit, outbox và biên nhận idempotency.
+  1. Lock workflow by tenant, order, and workflow ID.
+  2. Check current object-level permissions.
+  3. Check idempotency; if already succeeded, return old receipt.
+  4. Verify no other cancellation request exists, check version and business conditions.
+  5. Create cancellation request.
+  6. Transition workflow to CANCEL_REQUESTED, increment version and epoch.
+  7. Cancel unclaimed forward tasks and commands per protocol.
+  8. Write audit, outbox, and idempotency receipt.
 COMMIT
 ```
 
-Mọi bên nhận task hoặc command của workflow phải khóa cùng bản ghi điều phối trước khi quyết định nhận chạy. Các bản ghi đã `CLAIMED`, `IN_FLIGHT` hoặc `UNKNOWN` không được coi là đã dừng chỉ vì transaction tiếp nhận hủy đã commit.
+Every party claiming tasks or commands of the workflow must lock the same coordination record before deciding to claim execution. Records already `CLAIMED`, `IN_FLIGHT`, or `UNKNOWN` must not be treated as stopped merely because the cancellation-acceptance transaction committed.
 
-### 8.4. Ví dụ service Java
+### 8.4. Java service example
 
-Đây là mã minh họa thiết kế theo Spring transaction. Repository, policy và các kiểu dữ liệu cần được triển khai cụ thể; đoạn mã không phải ứng dụng độc lập. Tất cả repository trong ví dụ dùng cùng cơ sở dữ liệu và transaction manager.
+This code illustrates a design using Spring transactions. Repositories, policies, and data types must be implemented concretely; the snippet is not a standalone application. All repositories in the example use the same database and transaction manager.
 
 ```java
 @Service
 public class WorkflowCancellationService {
-    // Constructor injection cho các dependency được lược bỏ.
+    // Constructor injection for dependencies omitted.
     private final WorkflowRepository workflows;
     private final CancellationRepository cancellations;
     private final TaskRepository tasks;
@@ -282,8 +282,8 @@ public class WorkflowCancellationService {
                 actor.tenantId(), command.orderId(), command.workflowId())
             .orElseThrow(WorkflowNotFoundException::new);
 
-        // Quyền trên đối tượng được kiểm tra cả khi đọc lại biên nhận.
-        // Guard trạng thái và điều kiện chấp nhận được kiểm tra riêng.
+        // Object-level permissions are also checked when re-reading receipt.
+        // State guards and acceptance conditions are checked separately.
         policy.requireCancellationPermission(actor, current);
 
         CommandScope scope = new CommandScope(
@@ -300,7 +300,7 @@ public class WorkflowCancellationService {
         }
 
         if (current.cancellationId() != null) {
-            // Không tạo ý định hủy thứ hai hay ghi đè người yêu cầu cũ.
+            // Do not create a second cancellation intent or overwrite old requester.
             throw new CancellationAlreadyRequestedException(
                     current.cancellationId());
         }
@@ -314,8 +314,8 @@ public class WorkflowCancellationService {
             throw new CancellationNotAllowedException();
         }
 
-        // Dựa trên chính sách và bằng chứng nghiệp vụ đã lưu.
-        // Không gọi nhà cung cấp bên ngoài ở đây.
+        // Based on policy and stored business evidence.
+        // Do not call external providers here.
         policy.requireCancellationEligible(actor, current);
 
         UUID cancellationId = UUID.randomUUID();
@@ -333,8 +333,8 @@ public class WorkflowCancellationService {
             throw new ConcurrentWorkflowChangeException();
         }
 
-        // Chỉ xử lý bước tiến CHƯA được nhận chạy.
-        // Không đổi command IN_FLIGHT hoặc UNKNOWN thành đã hủy.
+        // Only handle forward steps NOT YET claimed to run.
+        // Do not flip IN_FLIGHT or UNKNOWN commands to cancelled.
         tasks.cancelQueuedForwardTasks(
                 actor.tenantId(), current.id(), oldEpoch,
                 cancellationId);
@@ -360,11 +360,11 @@ public class WorkflowCancellationService {
 }
 ```
 
-Các dependency `final` phải được khởi tạo bằng constructor trong mã thực tế. Với Spring transaction qua proxy thông thường, service phải được gọi qua bean được quản lý để annotation có hiệu lực. Không nuốt ngoại lệ rồi trả biên nhận thành công khi một phần ghi dữ liệu thất bại.
+`final` dependencies must be initialized via constructor in real code. With standard Spring proxy-based transactions, the service must be called through a managed bean for the annotation to take effect. Never swallow exceptions and return a success receipt when part of the data writes fails.
 
-Fingerprint cần biểu diễn ổn định các trường quyết định ý định: operation, order ID, workflow ID, expected version và lý do theo quy tắc canonical hóa đã công bố. Không dùng chuỗi JSON có thứ tự field tùy ý làm cơ sở so sánh thiếu ổn định.
+The fingerprint must stably represent fields defining intent: operation, order ID, workflow ID, expected version, and reason following published canonicalization rules. Do not use a JSON string with arbitrary field ordering as an unstable comparison basis.
 
-Một câu SQL cập nhật chính có thể có dạng sau, minh họa theo PostgreSQL:
+The main update SQL might take the following form, illustrated in PostgreSQL:
 
 ```sql
 UPDATE workflow_instance
@@ -381,131 +381,131 @@ WHERE tenant_id = :tenantId
   AND cancellation_id IS NULL;
 ```
 
-Các dấu `:` biểu diễn tham số bind của thư viện truy cập dữ liệu. Thành công yêu cầu số dòng cập nhật bằng 1. Việc kiểm tra quyền và quan hệ order–workflow vẫn cần thực hiện, không được coi điều kiện SQL này là toàn bộ chính sách bảo mật.
+The `:` prefixes denote bound parameters of the data-access library. Success requires updated row count equal to 1. Permission checks and order–workflow relationship checks must still be performed; this SQL condition must not be treated as the entire security policy.
 
-Đường idempotency được kiểm tra trước guard version để lần retry sau commit không thất bại vì chính command đầu đã tăng version. Tất cả lệnh của cùng workflow trong thiết kế này khóa bản ghi workflow trước khi đọc hoặc ghi idempotency, nhờ đó chúng dùng cùng một điểm tuần tự hóa.
+The idempotency path is checked before the version guard so that post-commit retries do not fail because the first command incremented the version. All commands on the same workflow in this design lock the workflow record before reading or writing idempotency, ensuring they share a single serialization point.
 
-## 9. Cuộc đua giữa hủy và worker nhận bước mới
+## 9. Race between cancellation and a worker claiming a new step
 
-### 9.1. Kiểm tra rồi mới chạy vẫn có khoảng đua
+### 9.1. Check-then-run still leaves a race window
 
 ```text
-Worker đọc state=RUNNING, epoch=7.
-API chấp nhận hủy, đổi thành CANCEL_REQUESTED, epoch=8.
-Worker dùng kết quả đọc cũ để bắt đầu bàn giao hàng.
+Worker reads state=RUNNING, epoch=7.
+API accepts cancellation, transitions to CANCEL_REQUESTED, epoch=8.
+Worker uses stale read result to start shipping handoff.
 ```
 
-Đọc trạng thái một lần nữa gần HTTP request chỉ làm khoảng đua ngắn hơn. Cần định nghĩa lúc nào worker thực sự nhận trách nhiệm cho một hiệu ứng cụ thể.
+Re-reading state closer to the HTTP request only narrows the race window. You must define when a worker formally claims responsibility for a specific effect.
 
-### 9.2. Nhận bước bằng giao thức nguyên tử
+### 9.2. Claiming steps via an atomic protocol
 
-Trong transaction nhận bước, worker:
+Inside the step-claiming transaction, the worker:
 
-1. Khóa bản ghi workflow theo cùng thứ tự khóa với API hủy.
-2. Kiểm tra trạng thái cho phép bước tiến và epoch khớp task.
-3. Kiểm tra các điều kiện nghiệp vụ của bước.
-4. Đổi task từ chờ sang đã nhận chạy bằng cập nhật có điều kiện.
-5. Tạo effect command bền vững nếu bước sẽ tác động ra ngoài.
-6. Ghi outbox cần thiết và commit.
+1. Locks the workflow record in the same lock order as the cancellation API.
+2. Checks that the state permits forward steps and the epoch matches the task.
+3. Checks the step's business conditions.
+4. Transitions the task from queued to claimed via a conditional update.
+5. Creates a durable effect command if the step will act externally.
+6. Writes the necessary outbox and commits.
 
-Từ thời điểm đó, effect command là một công việc đã nhận, phải được tính vào đối soát khi hủy.
+From that point on, the effect command is claimed work that must be accounted for during reconciliation when cancelling.
 
-| Bên hoàn tất điểm nhận quyền trước | Hệ quả |
+| Party finishing the claim boundary first | Consequence |
 | --- | --- |
-| Yêu cầu hủy | Worker không nhận được bước tiến mới bằng epoch cũ |
-| Worker nhận bước | Hủy phải thấy bước đã nhận chạy và theo dõi kết quả; không được công bố hủy hoàn tất ngay |
+| Cancellation request | Worker cannot claim any new forward step using the old epoch |
+| Worker claiming step | Cancellation must see the claimed step and track its outcome; cannot immediately declare cancellation completed |
 
-Một command chưa gọi HTTP có thể vẫn được dừng an toàn nếu giao thức dispatch cho phép hủy trước khi gửi. Tuy nhiên, dispatcher và bộ xử lý hủy phải phối hợp trên trạng thái bền vững. Không suy ra “chắc chưa gửi” từ việc chưa có response hoặc chưa thấy log.
+A command that has not yet made its HTTP call may still be safely stopped if the dispatch protocol allows cancelling before sending. However, the dispatcher and cancellation handler must coordinate over durable state. Do not infer "probably not sent" from missing responses or missing logs.
 
-### 9.3. Fencing có giới hạn
+### 9.3. Fencing has limits
 
-Execution epoch, lease token hoặc fencing token giúp từ chối worker cũ tại điểm chấp nhận có kiểm tra token. Nếu nhà cung cấp không hỗ trợ kiểm tra thế hệ, token trong cơ sở dữ liệu của ứng dụng không tự chặn request đã gửi ra ngoài.
+Execution epochs, lease tokens, or fencing tokens reject stale workers at acceptance points that verify tokens. If a provider does not support generation checks, a token in the application's database cannot stop an outbound request already sent.
 
-Vì thế cần kết hợp:
+Therefore, combine:
 
-- Không cho nhận bước tiến mới sau khi hủy được chấp nhận.
-- Theo dõi effect command đã nhận hoặc đang gửi.
-- Dùng idempotency của nhà cung cấp nếu có, đúng phạm vi và thời hạn bảo đảm.
-- Đối soát bằng định danh hiệu ứng gốc khi kết quả chưa rõ.
-- Chỉ kết luận hủy sau khi điều kiện cuối thực sự được xác nhận.
+- Disallowing claiming new forward steps once cancellation is accepted.
+- Tracking effect commands already claimed or being sent.
+- Using provider idempotency if available, within its guaranteed scope and retention window.
+- Reconciling via the original effect identifier when outcomes are unknown.
+- Concluding cancellation only after final conditions are genuinely confirmed.
 
-## 10. Dừng hợp tác trong worker và xử lý tác vụ con
+## 10. Cooperative stopping in workers and handling child tasks
 
-### 10.1. Worker cần checkpoint
+### 10.1. Workers need checkpoints
 
-Với tác vụ dài như chuẩn bị dữ liệu, xuất báo cáo hoặc xử lý nhiều phần, worker nên có điểm kiểm tra tín hiệu hủy giữa các đơn vị công việc có kích thước phù hợp.
+For long tasks such as data preparation, report export, or multi-part processing, workers should check cancellation signals between appropriately sized units of work.
 
 ```java
 for (WorkChunk chunk : plan.chunks()) {
     cancellationControl.requireForwardWorkAllowed(
             workflowId, executionEpoch);
 
-    // Công việc cục bộ có thể dừng ở ranh giới chunk.
+    // Local work can stop at chunk boundaries.
     processLocalChunk(chunk);
 
     progressStore.recordCheckpoint(workflowId, chunk.id());
 }
 ```
 
-Ví dụ trên chỉ minh họa dừng hợp tác đối với công việc cục bộ. `requireForwardWorkAllowed()` rồi gọi một API thu tiền riêng lẻ vẫn có khoảng đua; hiệu ứng bên ngoài phải dùng giao thức nhận lệnh và đối soát ở phần trước.
+The example above only illustrates cooperative stopping for local work. Calling `requireForwardWorkAllowed()` and then calling a standalone charge API still has a race window; external effects must use the command-claiming and reconciliation protocol from the previous section.
 
-Trong Java, `Future.cancel(true)` có thể yêu cầu ngắt một tác vụ đang chạy, nhưng không bảo đảm tác vụ đã dừng. Tác vụ có thể chưa nhận interrupt, không hợp tác hoặc đang thực hiện một thao tác mà interrupt không thu hồi được hiệu ứng.
+In Java, `Future.cancel(true)` requests interrupting a running task, but does not guarantee the task has stopped. The task may not observe interrupts, may be uncooperative, or may be executing an operation whose effects an interrupt cannot retract.
 
-Khi bắt `InterruptedException`, worker cần tuân thủ chính sách ngắt của ứng dụng, thường là truyền lỗi lên hoặc khôi phục cờ interrupt nếu xử lý tại chỗ. Không chỉ bắt lỗi rồi ghi `CANCELLED` cho toàn workflow. Kết quả của các hiệu ứng đã nhận chạy vẫn phải được xác định.
+When catching `InterruptedException`, workers must follow the application's interrupt policy, typically propagating the error or restoring the interrupt flag if handled locally. Do not simply catch the exception and write `CANCELLED` for the entire workflow. Outcomes of already-claimed effects must still be determined.
 
-### 10.2. Không bỏ quên workflow con
+### 10.2. Do not forget child workflows
 
-Nếu workflow cha tạo nhiều workflow hoặc job con, yêu cầu hủy cần theo dõi cả cây công việc:
+If a parent workflow spawns multiple child workflows or jobs, the cancellation request must track the entire work tree:
 
 ```text
-Workflow đơn hàng
-├── Nhánh giữ tồn kho
-├── Nhánh kiểm tra thanh toán
-└── Nhánh chuẩn bị giao hàng
+Order workflow
+├── Inventory reservation branch
+├── Payment verification branch
+└── Shipment preparation branch
 ```
 
-Sau điểm chấp nhận hủy, cha không được tiếp tục sinh nhánh tiến mới. Các nhánh đã tồn tại phải nhận yêu cầu dừng theo giao thức phù hợp và trả bằng chứng kết quả, không chỉ một xác nhận đã nhận thông điệp.
+After the cancellation acceptance point, the parent must stop spawning new forward branches. Existing branches must receive stop requests per the appropriate protocol and return outcome evidence, not merely an acknowledgment that a message was received.
 
-Một bộ điều phối có thể dùng tập task con hoặc bộ đếm bền vững để theo dõi việc hoàn tất. Cơ chế đó phải cập nhật nguyên tử và chống xử lý lặp; một callback bị gửi hai lần không được làm bộ đếm giảm hai lần rồi khiến cha kết luận hủy quá sớm.
+An orchestrator can use a child task set or durable counters to track completion. That mechanism must update atomically and prevent duplicate processing; a callback delivered twice must not decrement a counter twice and cause the parent to conclude cancellation prematurely.
 
-### 10.3. Cleanup cũng cần quyền chạy
+### 10.3. Cleanup also needs execution authority
 
-Không thực hiện một lệnh chung kiểu “hủy mọi job có workflow ID này” mà không phân biệt mục đích. Lệnh đó có thể hủy luôn job giải phóng tồn kho hoặc hoàn tiền.
+Do not run a blanket command like "cancel every job with this workflow ID" without distinguishing purpose. That command could cancel inventory-release or refund jobs too.
 
-Task nên phân biệt rõ, ví dụ:
+Tasks should clearly distinguish purpose, for example:
 
 ```text
 purpose = FORWARD
 purpose = CANCELLATION_CLEANUP
 ```
 
-Forward task cần workflow đang cho phép tiến và đúng execution epoch. Cleanup task cần cancellation ID hợp lệ, quyền thực hiện hành động bù cụ thể và điều kiện tương ứng. Cleanup không được lợi dụng để chạy tùy ý một bước tiến vốn đã bị thu hồi quyền.
+Forward tasks require the workflow to allow forward progress and match the execution epoch. Cleanup tasks require a valid cancellation ID, permission to run the specific compensating action, and corresponding conditions. Cleanup must not be abused to arbitrarily run a forward step whose authority was revoked.
 
-## 11. Outbox, event cũ và callback đến muộn
+## 11. Outbox, stale events, and late callbacks
 
-Tiếp nhận hủy và ghi sự kiện phải có cùng ranh giới transaction cục bộ:
+Accepting cancellation and recording events must share the same local transaction boundary:
 
 ```text
 Transaction:
-  cập nhật workflow
-  tạo cancellation request
-  ghi audit
-  ghi outbox CancellationRequested
+  update workflow
+  create cancellation request
+  write audit
+  write CancellationRequested outbox
 COMMIT
 
 Publisher:
-  đọc outbox và phát sự kiện theo cơ chế giao nhận của hệ thống
+  read outbox and emit event per system delivery mechanism
 ```
 
-Outbox giúp tránh trường hợp trạng thái đã commit nhưng sự kiện cần thiết bị mất giữa hai thao tác ghi độc lập. Nó không tự biến quá trình phát và xử lý thông điệp thành đúng một lần. Consumer vẫn cần xử lý an toàn khi nhận lặp.
+Outbox avoids cases where state committed but the needed event was lost between two independent writes. It does not by itself turn message emission and processing into exactly-once execution. Consumers still need safe handling on redelivery.
 
-### 11.1. Xóa thông điệp trong queue không đủ
+### 11.1. Deleting messages from a queue is insufficient
 
-Thông điệp có thể đã được worker nhận, được giao lặp hoặc được phát lại từ một bản sao khác. Có thể một publisher đã đọc outbox trước khi bản ghi bị đánh dấu hủy.
+Messages may already have been picked up by a worker, redelivered, or replayed from a replica. A publisher may have read the outbox before the record was marked cancelled.
 
-Do đó, thông điệp không được tự cấp quyền tạo hiệu ứng. Dispatcher hoặc consumer phải xác minh command hiện còn được phép thực hiện, và dùng giao thức nhận quyền nguyên tử khi cần.
+Therefore, messages must not by themselves grant authority to create effects. Dispatchers or consumers must verify the command is still currently permitted, and use an atomic claiming protocol when needed.
 
-### 11.2. Sự kiện tiến cũ phải mất hiệu lực
+### 11.2. Old forward events must lose authority
 
 ```json
 {
@@ -516,21 +516,21 @@ Do đó, thông điệp không được tự cấp quyền tạo hiệu ứng. D
 }
 ```
 
-Khi workflow đã sang epoch 8 và đang hủy, sự kiện này không được tạo tác vụ chuẩn bị giao hàng mới.
+Once the workflow has moved to epoch 8 and is cancelling, this event must not create a new shipment preparation task.
 
-Dedupe theo `eventId` chỉ chặn cùng một thông điệp đã từng được xử lý. Một thông điệp cũ chưa từng đến vẫn có thể mới đối với bảng dedupe. Vì vậy cần kiểm tra trạng thái và thế hệ hiện tại, không chỉ event ID hoặc chữ ký nguồn.
+Deduplicating by `eventId` only blocks the exact same message that was already processed. An old message that never arrived before will still look new to a dedupe table. Therefore, check current state and epoch, not just event ID or source signature.
 
-### 11.3. Callback phản ánh hiệu ứng thật không được bị bỏ qua
+### 11.3. Callbacks reflecting real effects must not be ignored
 
-Nếu nhà cung cấp báo đã thu tiền sau khi ứng dụng timeout và nhận yêu cầu hủy, callback cần được xác thực và gắn đúng effect command. Hệ thống có thể phải tạo yêu cầu hoàn tiền hoặc chuyển sang đối soát.
+If a provider reports payment capture after the application timed out and accepted cancellation, the callback must be verified and linked to the exact effect command. The system may need to create a refund request or transition to reconciliation.
 
-Không để callback tự đặt toàn workflow về `RUNNING`. Đồng thời, không bỏ qua bằng chứng thu tiền chỉ vì workflow đang hủy. Điều cần bảo vệ là sự thật nghiệp vụ của cả hiệu ứng và tiến trình hủy.
+Do not let the callback set the entire workflow back to `RUNNING`. At the same time, do not ignore capture evidence just because the workflow is cancelling. What must be protected is the business truth of both the effect and the cancellation progress.
 
-## 12. Giải phóng tài nguyên và compensation an toàn
+## 12. Releasing resources and safe compensation
 
-### 12.1. Tham chiếu tài nguyên đã giữ, không cộng trả theo request
+### 12.1. Reference held resources rather than incrementing back per request
 
-Ví dụ có reservation:
+Suppose there is a reservation:
 
 ```text
 reservation_id = stock-res-321
@@ -539,213 +539,213 @@ quantity = 2
 status = HELD
 ```
 
-Hành động hủy phải giải phóng reservation này bằng transition có điều kiện, chẳng hạn `HELD → RELEASED`. Không cộng 2 vào tồn kho mỗi khi nhận event `CancellationRequested`.
+Cancellation must release this reservation via a conditional transition, such as `HELD → RELEASED`. Do not add 2 back to inventory every time a `CancellationRequested` event is received.
 
-Khóa nghiệp vụ của việc giải phóng nên gắn với reservation gốc. Nếu chỉ dùng một cancellation ID được sinh mới ở mỗi lần retry, cùng một reservation có thể bị giải phóng nhiều lần qua những yêu cầu khác nhau.
+The business key for release should bind to the original reservation. If a newly generated cancellation ID is used on every retry, the same reservation could be released multiple times across different requests.
 
-### 12.2. Xử lý thông điệp đảo thứ tự
+### 12.2. Handling out-of-order messages
 
-Một lỗi khó thấy là:
-
-```text
-1. Lệnh giữ chỗ bị chậm.
-2. Yêu cầu hủy và lệnh giải phóng đến dịch vụ tài nguyên trước.
-3. Dịch vụ thấy chưa có reservation, trả lời đã xử lý.
-4. Lệnh giữ chỗ cũ đến sau và tạo reservation mới.
-```
-
-Muốn tránh khoản giữ chỗ sống lại, dịch vụ tài nguyên cần giao thức phù hợp: lưu dấu hủy theo định danh reservation, kiểm tra generation, bảo đảm thứ tự trong phạm vi cần thiết hoặc có cơ chế tương đương. Không coi “chưa thấy tài nguyên” là bằng chứng mọi lệnh cũ sẽ không thể tạo nó nữa.
-
-### 12.3. Hoàn tiền là nghiệp vụ có quyền và giới hạn riêng
-
-Nếu đã thu tiền, hoàn tiền cần tham chiếu khoản thu gốc, số tiền được phép hoàn và một refund intent bền vững. Retry cùng intent dùng cùng định danh hiệu ứng.
-
-Một bất biến quan trọng là:
+A subtle bug occurs when:
 
 ```text
-tổng đã hoàn thành công
-    + tổng đang được nhận xử lý để hoàn
-    <= số tiền được phép hoàn
+1. Reservation command is delayed.
+2. Cancellation request and release command arrive at the resource service first.
+3. Service sees no reservation yet, replies processed.
+4. Old reservation command arrives later and creates a new reservation.
 ```
 
-Nếu chỉ kiểm tra tổng tiền hoàn thành công, hai worker có thể cùng nhận hoàn phần tiền còn lại rồi vượt giới hạn. Việc nhận quyền hoàn cần được bảo vệ bằng transaction, khóa hoặc cập nhật có điều kiện phù hợp.
+To prevent zombie reservations, the resource service needs an appropriate protocol: recording cancellation tombstones by reservation identifier, checking generation, guaranteeing ordering within needed scopes, or an equivalent mechanism. Do not treat "resource not found" as proof that old commands can no longer create it.
 
-### 12.4. Cleanup thất bại không làm mất nghĩa vụ cleanup
+### 12.3. Refunds are business operations with their own permissions and limits
 
-Khi giải phóng hoặc bù thất bại:
+If funds were captured, refunding must reference the original charge, refundable limit, and a durable refund intent. Retries of the same intent use the same effect identifier.
 
-- Lưu hành động cần làm và kết quả lần thử trong dữ liệu bền vững.
-- Phân loại lỗi tạm thời, lỗi nghiệp vụ và kết quả chưa xác định.
-- Retry lỗi tạm thời có giới hạn theo chính sách, dùng cùng định danh hiệu ứng.
-- Đối soát kết quả chưa rõ trước khi tạo một hiệu ứng mới.
-- Chuyển xử lý thủ công khi cần, kèm bằng chứng để người xử lý quyết định.
+An important invariant is:
 
-Không đặt `CANCELLED` chỉ để đóng yêu cầu rồi để tài nguyên treo không được theo dõi. Nếu hợp đồng sản phẩm cho phép hoàn tất hủy trong khi hoàn tiền còn đang xử lý, phải mô hình hóa và công bố rõ sự khác biệt đó; đó không phải hợp đồng ví dụ đang sử dụng trong bài.
+```text
+total successfully refunded
+    + total currently claimed for refund processing
+    <= refundable amount
+```
 
-## 13. Điều kiện kết thúc hủy phải được kiểm tra nguyên tử
+If you only check total successfully refunded, two workers may concurrently claim the remaining refundable balance and exceed the limit. Claiming refund authority must be protected by appropriate transactions, locks, or conditional updates.
 
-Một bộ điều phối hủy thường thực hiện:
+### 12.4. Failed cleanup does not erase cleanup obligations
+
+When release or compensation fails:
+
+- Persist the required action and attempt outcome in durable data.
+- Classify transient errors, business errors, and unknown outcomes.
+- Retry transient errors within policy bounds, using the same effect identifier.
+- Reconcile unknown outcomes before creating a new effect.
+- Escalate to manual handling when needed, accompanied by evidence for the operator's decision.
+
+Do not set `CANCELLED` just to close the request and leave untracked dangling resources. If a product contract allows completing cancellation while refunds are still processing, model and document that distinction explicitly; that is not the example contract used in this lesson.
+
+## 13. Cancellation termination conditions must be checked atomically
+
+A cancellation orchestrator typically executes:
 
 ```text
 CANCEL_REQUESTED
-  → ngăn nhận bước tiến mới
-  → kiểm kê task và effect command đã nhận
-  → dừng hoặc đối soát các lệnh còn hoạt động
-  → lập và thực hiện cleanup bắt buộc
-  → kiểm tra điều kiện hoàn tất
+  → prevent claiming new forward steps
+  → inventory claimed tasks and effect commands
+  → stop or reconcile active commands
+  → plan and execute mandatory cleanups
+  → verify completion conditions
   → CANCELLED
 ```
 
-Trước bước cuối, cần xác nhận:
+Before the final step, confirm:
 
-1. Không còn forward task hoặc command được phép bắt đầu thêm hiệu ứng.
-2. Mọi hiệu ứng đã nhận chạy có kết quả đủ chắc chắn để quyết định hủy.
-3. Những hiệu ứng cần bù đã được xử lý theo hợp đồng.
-4. Reservation, hạn mức và tài nguyên bắt buộc đã được giải phóng hoặc chuyển về trạng thái cuối được cho phép.
-5. Không có điều kiện buộc từ chối hủy hoặc cần quyết định ngoại lệ.
+1. No forward tasks or commands remain permitted to start new effects.
+2. Every claimed effect has an outcome sufficiently certain to decide cancellation.
+3. Effects requiring compensation have been handled per contract.
+4. Mandatory reservations, limits, and resources have been released or moved to permitted terminal states.
+5. No condition requires rejecting cancellation or an exception decision.
 
-Không kiểm tra các điều kiện này bằng nhiều truy vấn rời rạc rồi cập nhật không khóa. Các bên tạo và kết thúc công việc phải cùng tuân theo giao thức đồng bộ, chẳng hạn khóa workflow trước khi cập nhật tập command hoặc các bộ đếm tổng hợp.
+Do not check these conditions with multiple fragmented queries followed by an unlocked update. Parties creating and concluding work must follow a shared synchronization protocol, such as locking the workflow before updating command sets or aggregate counters.
 
-Một transaction kết luận có thể làm:
+A concluding transaction might perform:
 
 ```text
 BEGIN
-  khóa workflow và cancellation request theo thứ tự cố định
-  đọc lại trạng thái task, effect và cleanup cần thiết
-  nếu thiếu bằng chứng: giữ CANCELLING hoặc chuyển REVIEW_REQUIRED
-  nếu đủ điều kiện:
+  lock workflow and cancellation request in a fixed order
+  re-read required task, effect, and cleanup states
+  if evidence missing: stay CANCELLING or transition to REVIEW_REQUIRED
+  if conditions met:
       workflow → CANCELLED
       cancellation request → SUCCEEDED
-      tăng version
-      ghi audit và outbox CancellationCompleted
+      increment version
+      write audit and CancellationCompleted outbox
 COMMIT
 ```
 
-Khi tài nguyên thuộc dịch vụ khác, dữ liệu cục bộ phải dựa trên xác nhận phù hợp với giao thức của dịch vụ đó. Một ACK “đã nhận yêu cầu giải phóng” không đồng nghĩa reservation đã giải phóng. Một phản hồi “chưa tìm thấy” cũng chưa chắc đủ nếu lệnh giữ chỗ cũ vẫn có thể đến muộn.
+When resources reside in another service, local data must rely on confirmations matching that service's protocol. An ACK saying "release request received" does not mean the reservation was released. A "not found" response may also be insufficient if an old reserve command can still arrive late.
 
-## 14. Hủy không được trở thành đường vượt quy tắc nghiệp vụ
+## 14. Cancellation must not become a path to bypass business rules
 
-### 14.1. Hủy rồi chạy lại
+### 14.1. Cancel and rerun
 
-Tạo workflow mới không được xóa trách nhiệm của đối tượng nghiệp vụ cũ. Nếu đơn hàng chỉ được dùng ưu đãi một lần, kiểm tra đó nên gắn với đơn, người dùng hoặc quyền lợi tương ứng, không chỉ workflow ID.
+Creating a new workflow must not erase the accountability of the old business object. If an order can only use a promotion once, that check should bind to the order, user, or corresponding entitlement, not only the workflow ID.
 
-Ví dụ lỗi:
-
-```text
-Workflow A dùng voucher → người dùng yêu cầu hủy
-Ứng dụng đánh dấu voucher chưa dùng ngay
-Workflow B dùng lại voucher
-Workflow A vẫn hoàn tất một hiệu ứng do đang chạy
-```
-
-Khôi phục quyền lợi cần dựa vào điều kiện hủy thực tế và chính sách ưu đãi. Không tự phục hồi ngay khi mới tiếp nhận ý định hủy.
-
-Nếu được phép đặt lại đơn, server cần kiểm tra lại giá, tồn kho, thời hạn khuyến mãi, hạn mức và quyền hiện tại. Không tái dùng approval hoặc token của lần chạy bị hủy như một quyền thực thi mới.
-
-### 14.2. Lạm dụng chức năng hủy để gây cạn tài nguyên
-
-Tạo nhiều yêu cầu hủy có thể kéo theo đối soát, hoàn tiền hoặc tải lớn lên hệ thống tài nguyên. Cần ràng buộc một ý định hủy cho workflow, chống retry tạo hiệu ứng mới và giới hạn tần suất ở phạm vi phù hợp.
-
-Rate limit không thay thế quyền theo đối tượng và bất biến dữ liệu. Một yêu cầu trái phép duy nhất vẫn có thể hủy đơn quan trọng; một request được phép nhưng tạo refund trùng vẫn sai dù nằm trong hạn mức tốc độ.
-
-### 14.3. Đường quản trị và xử lý thủ công
-
-Một người hỗ trợ có thể cần can thiệp khi workflow mắc ở `CANCEL_REVIEW_REQUIRED`. Thao tác đó vẫn phải có quyền, bằng chứng, điều kiện chuyển trạng thái và audit.
-
-Không cho phép một nút “force cancel” chỉ cập nhật trạng thái rồi bỏ qua effect command chưa rõ kết quả. Nếu chính sách cho phép chấp nhận một nghĩa vụ còn tồn tại, cần ghi nhận rõ quyết định và cách xử lý nghĩa vụ đó thay vì làm mất nó khỏi dữ liệu.
-
-## 15. Audit và quan sát tiến trình hủy
-
-Một lịch sử đủ dùng nên cho biết:
-
-- Ai yêu cầu hủy, trên đơn và workflow nào, trong tenant nào?
-- Trạng thái, version và execution epoch trước và sau khi chấp nhận là gì?
-- Cancellation ID, command ID và correlation ID nào liên kết các bước?
-- Bước nào đã nhận chạy, có thể dừng hay cần đối soát?
-- Những cleanup nào bắt buộc, đã thử bao nhiêu lần và có bằng chứng kết quả nào?
-- Ai ra quyết định khi cần xử lý ngoại lệ, dựa trên dữ liệu nào?
-
-Lý do hủy là dữ liệu không đáng tin: giới hạn kích thước, không dùng nó để quyết định quyền và hiển thị bằng cơ chế escaping phù hợp. Không ghi access token, thông tin thanh toán nhạy cảm hoặc bí mật của nhà cung cấp vào log.
-
-| Tín hiệu | Ý nghĩa cần điều tra |
-| --- | --- |
-| `CANCELLING` kéo dài | Worker mất kết nối, cleanup lỗi hoặc còn hiệu ứng chưa rõ |
-| Nhiều event từ epoch cũ | Hàng đợi trễ, producer lỗi hoặc replay |
-| Nhiều key cùng fingerprint khác nhau | Client dùng key sai hoặc có thay đổi ý định đáng ngờ |
-| Nhiều yêu cầu hủy ngoài phạm vi đối tượng | Có thể đang dò ID hoặc phân quyền chưa đúng |
-| Đã `CANCELLED` nhưng phát sinh forward effect mới | Có đường thực thi không tuân thủ giao thức hủy |
-| Cleanup thành công nhưng tài nguyên lại bị giữ | Có thể có lệnh giữ chỗ đến muộn hoặc lỗi thứ tự thông điệp |
-
-Thông báo tới người dùng cần phản ánh tiến độ và nghĩa vụ còn lại theo hợp đồng. “Đã nhận yêu cầu hủy”, “Đang đối soát” và “Đã hủy hoàn tất” không nên dùng thay thế cho nhau.
-
-## 16. Kiểm thử tình huống tấn công và lỗi phối hợp
-
-### 16.1. Kiểm thử quyền, trạng thái và idempotency
-
-| Tình huống | Kết quả cần chứng minh |
-| --- | --- |
-| Người dùng đổi workflow ID sang đơn của người khác | Không đọc hoặc thay đổi ngoài quyền được cấp |
-| Workflow không thuộc order ID trong URL | Bị từ chối, không chỉ kiểm tra riêng từng ID |
-| Actor tenant A gửi ID tenant B | Không tiếp cận dữ liệu ngoài phạm vi |
-| Client gửi `targetState=CANCELLED` hoặc số tiền hoàn | Không điều khiển dữ liệu ngoài hợp đồng API |
-| Version cũ gọi hủy | Xung đột, không cập nhật dựa trên dữ liệu lỗi thời |
-| Cùng key và nội dung bị gửi đồng thời | Một lần tiếp nhận, một biên nhận bền vững, không tăng epoch nhiều lần |
-| Cùng key nhưng nội dung khác | Xung đột idempotency, không thay lý do hoặc ý định gốc |
-| Dùng nhiều key khác nhau trên cùng workflow | Không tạo nhiều cancellation request hoặc nhiều hiệu ứng cleanup tương đương |
-| Retry sau khi quyền actor bị thu hồi | Áp dụng quyền hiện tại; key không trở thành thông tin xác thực |
-| Hủy workflow đã hoàn tất hoặc vượt mốc không thể hủy | Không mở lại quy trình tiến hoặc giả lập thành công |
-
-### 16.2. Kiểm thử cuộc đua có điều khiển
-
-Dùng hai transaction hoặc worker độc lập với barrier hoặc latch để tạo lịch cụ thể. Không dùng `sleep` làm bằng chứng rằng một cuộc đua đã được kiểm tra.
+Bug example:
 
 ```text
-Lịch A — Hủy thắng trước điểm nhận bước:
-  T1 khóa workflow và chấp nhận hủy.
-  T2 thử nhận forward step của epoch cũ.
-  T1 commit.
-  T2 không nhận được quyền thực thi.
-
-Lịch B — Worker nhận bước trước:
-  T2 khóa workflow, nhận effect command và commit.
-  T1 chấp nhận hủy.
-  Bộ điều phối hủy phải nhìn thấy command đã nhận chạy.
-  Không được kết luận CANCELLED khi command còn chưa rõ kết quả.
+Workflow A uses voucher → user requests cancellation
+Application immediately marks voucher unused
+Workflow B reuses voucher
+Workflow A still completes an in-flight effect
 ```
 
-Nếu bước đã nhận có thể dừng trước khi dispatch, test thêm cuộc đua giữa hủy command và dispatcher. Mỗi kết quả phải có bằng chứng: đã chặn trước gửi, hoặc đã nhận gửi và cần theo dõi. Không chấp nhận trạng thái “có thể đã gửi nhưng được coi là chưa từng tồn tại”.
+Restoring entitlements must depend on actual cancellation completion and promotion policy. Do not automatically restore them right when cancellation intent is accepted.
 
-### 16.3. Kiểm thử bất đồng bộ và hiệu ứng bên ngoài
+If re-ordering is allowed, the server must re-verify price, inventory, promotion validity, limits, and current permissions. Do not reuse approvals or tokens from a cancelled run as new execution authority.
 
-| Tình huống | Kết quả cần chứng minh |
+### 14.2. Abusing cancellation to exhaust resources
+
+Creating many cancellation requests can trigger reconciliation, refunds, or heavy load on resource systems. Enforce one cancellation intent per workflow, prevent retries from creating new effects, and rate limit within appropriate scopes.
+
+Rate limits do not replace object-level authorization and data invariants. A single unauthorized request can still cancel an important order; an authorized request that creates duplicate refunds is still wrong even within rate limits.
+
+### 14.3. Administrative paths and manual handling
+
+A support agent may need to intervene when a workflow is stuck in `CANCEL_REVIEW_REQUIRED`. That operation still needs permissions, evidence, transition conditions, and audit.
+
+Do not allow a "force cancel" button that merely updates status and ignores effect commands with unknown outcomes. If policy permits accepting a remaining obligation, explicitly record that decision and how the obligation is handled rather than dropping it from data.
+
+## 15. Auditing and observing cancellation progress
+
+A sufficient history should show:
+
+- Who requested cancellation, on which order and workflow, within which tenant?
+- What were the state, version, and execution epoch before and after acceptance?
+- Which cancellation ID, command ID, and correlation ID link the steps?
+- Which steps were claimed, could be stopped, or needed reconciliation?
+- Which cleanups were mandatory, how many attempts occurred, and what outcome evidence exists?
+- Who decided when exception handling was needed, based on what data?
+
+The cancellation reason is untrusted data: bound its size, never use it to make authorization decisions, and display it with appropriate escaping. Do not log access tokens, sensitive payment data, or provider secrets.
+
+| Signal | What to investigate |
 | --- | --- |
-| Event yêu cầu hủy được giao lặp | Không tạo hai lần giải phóng hoặc hoàn tiền |
-| Forward event epoch cũ đến sau khi hủy | Không sinh bước tiến mới |
-| Callback thu tiền thành công đến sau timeout | Gắn đúng effect command, không mất bằng chứng và không tự khôi phục workflow |
-| Lệnh giải phóng đến trước lệnh giữ chỗ | Lệnh giữ chỗ cũ đến muộn không làm sống lại reservation |
-| Worker chết sau khi nhận command | Tiến trình hủy chờ phục hồi hoặc đối soát, không kết luận dựa vào việc worker mất lease |
-| Cleanup thất bại ở một dịch vụ | Workflow chưa `CANCELLED` theo hợp đồng ví dụ; nghĩa vụ còn được lưu và theo dõi |
-| Cleanup callback bị giao lặp | Không làm giảm bộ đếm chờ hai lần |
-| Tín hiệu hủy tác động đến mọi job | Cleanup cần thiết vẫn được phép chạy đúng quyền |
-| Provider không hỗ trợ fencing | Không tuyên bố đã chặn request đang bay chỉ dựa vào epoch cục bộ |
-| Hủy rồi tạo workflow mới cho cùng đơn | Các giới hạn, approval và định danh hiệu ứng vẫn được kiểm tra ở cấp nghiệp vụ |
+| Prolonged `CANCELLING` | Worker disconnected, cleanup failing, or unknown effects remain |
+| Many events from old epochs | Queue lag, buggy producer, or replay |
+| Same key with different fingerprints | Client misusing keys or suspicious intent changes |
+| Many cancellation requests outside object scope | Possible ID enumeration or broken authorization |
+| Already `CANCELLED` yet new forward effect occurs | An execution path bypassed the cancellation protocol |
+| Cleanup succeeded yet resource becomes held again | Possible late reserve command or message ordering bug |
 
-### 16.4. Kiểm thử ranh giới transaction
+Notifications to users must reflect progress and remaining obligations per contract. "Cancellation request received," "Reconciling," and "Cancellation completed" should not be used interchangeably.
 
-Chèn lỗi có kiểm soát sau các điểm:
+## 16. Testing attack scenarios and coordination failures
 
-1. Tạo cancellation request nhưng chưa đổi trạng thái workflow.
-2. Đổi trạng thái và epoch nhưng chưa ghi outbox.
-3. Ghi outbox nhưng chưa commit.
-4. Commit thành công nhưng mất response về client.
+### 16.1. Testing authorization, state, and idempotency
 
-Ba điểm đầu phải rollback toàn bộ thay đổi cục bộ bắt buộc. Điểm cuối phải phục hồi bằng cùng idempotency key và trả biên nhận đã lưu.
+| Scenario | Result to prove |
+| --- | --- |
+| User swaps workflow ID to someone else's order | Cannot read or modify outside granted permissions |
+| Workflow does not belong to order ID in URL | Rejected, not merely checking each ID in isolation |
+| Tenant A actor sends tenant B ID | Cannot access out-of-scope data |
+| Client sends `targetState=CANCELLED` or refund amount | Cannot control data outside API contract |
+| Stale version calls cancel | Conflict, does not update based on stale data |
+| Same key and content sent concurrently | One acceptance, one durable receipt, epoch does not increment multiple times |
+| Same key with different content | Idempotency conflict, does not alter original reason or intent |
+| Using multiple different keys on the same workflow | Does not create multiple cancellation requests or duplicate cleanup effects |
+| Retry after actor's permission is revoked | Current permissions apply; key does not become an auth credential |
+| Cancel completed workflow or past non-cancellable milestone | Does not reopen forward workflow or fake success |
 
-Ngoài kiểm tra response, hãy kiểm tra workflow, cancellation request, task, effect command, audit, outbox và tài nguyên liên quan. Mock repository không chứng minh được hành vi khóa, commit và rollback của cơ sở dữ liệu triển khai.
+### 16.2. Controlled race testing
 
-### 16.5. Kiểm thử theo chuỗi hành động
+Use two independent transactions or workers with barriers or latches to construct specific schedules. Do not use `sleep` as proof that a race was tested.
 
-Có thể sinh chuỗi như:
+```text
+Schedule A — Cancel wins before step-claim boundary:
+  T1 locks workflow and accepts cancellation.
+  T2 tries to claim forward step of old epoch.
+  T1 commits.
+  T2 receives no execution authority.
+
+Schedule B — Worker claims step first:
+  T2 locks workflow, claims effect command, and commits.
+  T1 accepts cancellation.
+  Cancellation orchestrator must see the claimed command.
+  Must not conclude CANCELLED while command outcome remains unknown.
+```
+
+If a claimed step can be stopped before dispatch, also test the race between cancelling the command and the dispatcher. Every result must have evidence: blocked before sending, or claimed for sending and tracked. Never accept a state of "may have been sent but treated as never having existed."
+
+### 16.3. Testing asynchrony and external effects
+
+| Scenario | Result to prove |
+| --- | --- |
+| Cancellation-requested event delivered repeatedly | Does not create duplicate releases or refunds |
+| Old-epoch forward event arrives after cancellation | Spawns no new forward steps |
+| Success payment callback arrives after timeout | Binds to exact effect command, preserves evidence, does not resurrect workflow |
+| Release command arrives before reserve command | Late old reserve command does not resurrect reservation |
+| Worker dies after claiming command | Cancellation awaits recovery or reconciliation, does not conclude based on worker lease loss |
+| Cleanup fails at one service | Workflow not yet `CANCELLED` per example contract; obligation remains saved and tracked |
+| Cleanup callback delivered repeatedly | Does not decrement pending counter twice |
+| Cancellation signal affects all jobs | Required cleanups remain permitted to run with proper authority |
+| Provider does not support fencing | Does not claim in-flight requests were stopped solely due to local epoch |
+| Cancel then create new workflow for same order | Limits, approvals, and effect identifiers are re-checked at the business level |
+
+### 16.4. Testing transaction boundaries
+
+Inject controlled faults after the following points:
+
+1. Creating cancellation request before updating workflow state.
+2. Updating state and epoch before writing outbox.
+3. Writing outbox before committing.
+4. Commit succeeds but response to client is lost.
+
+The first three points must roll back all mandatory local changes. The last point must recover with the same idempotency key and return the saved receipt.
+
+Besides checking responses, inspect workflow, cancellation request, tasks, effect commands, audit, outbox, and related resources. Mocking repositories does not prove locking, commit, and rollback behavior of the deployed database.
+
+### 16.5. Sequence-based testing
+
+Sequences such as the following can be generated:
 
 ```text
 start → claim step → request cancel → retry cancel
@@ -754,36 +754,36 @@ start → claim step → request cancel → retry cancel
       → replay old forward event → finalize cancellation
 ```
 
-Sau mỗi hành động, kiểm tra bất biến: không nhận bước tiến trái phép, không nhân đôi hiệu ứng, không mất nghĩa vụ cleanup và không kết luận hủy khi còn kết quả chưa rõ. Những lỗi này thường chỉ xuất hiện qua nhiều lần giao nhận hoặc phục hồi, không hiện ra trong test chỉ gọi endpoint một lần.
+After every action, check invariants: no unauthorized forward step claimed, no duplicated effects, no lost cleanup obligations, and no cancellation finalized while unknown outcomes remain. These bugs often emerge only across multiple deliveries or recoveries, not in single-endpoint call tests.
 
-## 17. Các lỗi triển khai cần tránh
+## 17. Implementation pitfalls to avoid
 
-| Cách làm | Vì sao sai với hợp đồng hủy | Hướng xử lý |
+| Practice | Why it violates the cancellation contract | How to address |
 | --- | --- | --- |
-| Chỉ đặt `status=CANCELLED` | Không thu hồi quyền thực thi ở worker hoặc hệ thống khác | Giao thức hủy có trạng thái, epoch và điều kiện kết thúc |
-| Xóa message khỏi queue rồi báo hoàn tất | Message có thể đã được nhận hoặc giao lại | Kiểm tra command bền vững và quyền thực thi hiện tại |
-| Dùng interrupt làm bằng chứng nghiệp vụ | Thread có thể chưa dừng, hiệu ứng có thể đã xảy ra | Checkpoint, theo dõi command và đối soát |
-| Coi timeout là thất bại | Có thể tác động bên ngoài đã thành công | Trạng thái chưa xác định và tra cứu bằng định danh gốc |
-| Retry sinh ID hoàn tiền mới | Biến một ý định thành nhiều hiệu ứng | Định danh hiệu ứng bền vững và giới hạn nghiệp vụ |
-| Reset version hoặc epoch | Làm quyền hoặc request cũ có thể khớp trở lại | Bộ đếm tiến tới, không tái sử dụng thế hệ cũ |
-| Hủy toàn bộ job gồm cả cleanup | Ngăn chính cơ chế hoàn tất hủy | Tách mục đích và quyền thực hiện từng loại task |
-| Callback tự đặt lại trạng thái chính | Làm sống lại workflow hoặc ghi đè tiến trình hủy | Xử lý hiệu ứng riêng, chuyển trạng thái qua guard |
-| Trả lại mọi quyền lợi ngay khi nhận hủy | Cho phép dùng lại khi hiệu ứng cũ chưa được giải quyết | Chỉ khôi phục khi thỏa điều kiện và chính sách |
-| Force cancel bằng sửa tay dữ liệu | Mất bằng chứng và bỏ sót nghĩa vụ | Quy trình ngoại lệ có quyền, bằng chứng và audit |
+| Only setting `status=CANCELLED` | Does not revoke execution authority in workers or other systems | Cancellation protocol with states, epochs, and termination conditions |
+| Deleting messages from queue and reporting complete | Message may already be claimed or redelivered | Check durable commands and current execution authority |
+| Using thread interrupt as business evidence | Thread may not have stopped; effect may have occurred | Checkpoints, command tracking, and reconciliation |
+| Treating timeout as failure | External effect may have succeeded | Unknown state and lookup using original identifier |
+| Retries generating new refund IDs | Turns one intent into multiple effects | Durable effect identifiers and business limits |
+| Resetting version or epoch | Allows stale permissions or requests to match again | Monotonically advancing counters; never reuse old generations |
+| Cancelling all jobs including cleanup | Blocks the very mechanism completing cancellation | Separate purpose and execution permissions per task type |
+| Callback directly resetting main state | Resurrects workflow or overwrites cancellation progress | Handle effects separately, transition state through guards |
+| Returning all benefits immediately on cancel receipt | Enables reuse while old effects are unresolved | Restore only when conditions and policy are met |
+| Force cancel via manual data edits | Loses evidence and drops obligations | Exception workflow with permissions, evidence, and audit |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế chức năng hủy workflow đơn hàng với ba dịch vụ: điều phối đơn, tồn kho và thanh toán. Giả sử hệ thống vận chuyển không hỗ trợ dừng request đã được nhận xử lý.
+Design cancellation for an order workflow across three services: order orchestration, inventory, and payment. Assume the shipping system does not support stopping requests already claimed for processing.
 
-Hãy mô tả:
+Describe:
 
-1. Mốc nào đóng quyền hủy thông thường và ai được yêu cầu hủy trước mốc đó?
-2. Transaction tiếp nhận hủy thay đổi dữ liệu gì, và worker nhận bước dùng cùng điểm phân định ra sao?
-3. Khi nào giao diện được hiển thị đã hủy hoàn tất?
-4. Nếu thu tiền thành công nhưng response bị mất, cơ chế nào ngăn hoàn hoặc thu tiền trùng?
-5. Nếu giải phóng tồn kho đến trước giữ chỗ, điều gì ngăn reservation sống lại?
-6. Tác vụ cleanup có quyền gì khác với forward task?
-7. Nếu có người yêu cầu tạo workflow mới cho cùng đơn, các giới hạn và hiệu ứng gốc được kiểm tra lại ở đâu?
-8. Lịch kiểm thử nào chứng minh hủy không thể bỏ sót một effect command đã nhận chạy?
+1. Which milestone closes normal cancellation, and who may request cancellation before that milestone?
+2. What data does the cancellation-acceptance transaction mutate, and how do step-claiming workers share the same serialization point?
+3. When may the UI display cancellation completed?
+4. If payment capture succeeds but the response is lost, what mechanism prevents duplicate refunds or charges?
+5. If inventory release arrives before inventory reservation, what prevents a zombie reservation?
+6. What permissions do cleanup tasks have differently from forward tasks?
+7. If someone requests creating a new workflow for the same order, where are limits and original effects re-checked?
+8. What test schedule proves cancellation cannot miss an already-claimed effect command?
 
-Kết quả thiết kế cần thể hiện được trạng thái hiện tại, quyền bắt đầu công việc mới, bằng chứng về tác động đã xảy ra và nghĩa vụ còn phải xử lý. Đó là cơ sở để quyết định một workflow thực sự đã hủy an toàn hay mới chỉ nhận được yêu cầu hủy.
+The design output must express current state, authority to start new work, evidence of effects that occurred, and obligations remaining to process. That is the basis for determining whether a workflow has genuinely been cancelled safely or has merely received a cancellation request.

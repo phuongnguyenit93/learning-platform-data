@@ -1,27 +1,27 @@
-# Tuần tự hóa, lược đồ và thay đổi định dạng dữ liệu theo thời gian
+# Serialization, Schemas, and Data Format Evolution Over Time
 
-Một dịch vụ đặt hàng lưu đơn hàng dưới dạng đối tượng trong bộ nhớ. Khi cần ghi xuống tệp, gửi qua HTTP hoặc phát sự kiện vào hàng đợi, đối tượng ấy phải biến thành một **biểu diễn có thể lưu và truyền**. Vài tháng sau, nhóm phát triển thêm thông tin kênh bán hàng. Dịch vụ mới đã hiểu trường dữ liệu đó, nhưng ứng dụng cũ vẫn đang chạy, một số thông điệp cũ còn nằm trong hàng đợi và dữ liệu lịch sử phải được đọc lại. Làm thế nào để tất cả tiếp tục hoạt động?
+An order service keeps orders as in-memory objects. When writing them to disk, sending them over HTTP, or publishing events to a queue, those objects must turn into a **storable and transmittable representation**. Months later, the team adds sales-channel information. The new service understands that field, yet older applications are still running, old messages still sit in queues, and historical data must be read back. How does everything keep working?
 
-Câu trả lời liên quan đến ba khái niệm khác nhau nhưng gắn bó chặt chẽ: **tuần tự hóa** (*serialization*), **lược đồ dữ liệu** (*schema*) và **tiến hóa lược đồ** (*schema evolution*). Tuần tự hóa chuyển dữ liệu có cấu trúc thành chuỗi byte hoặc văn bản; lược đồ định nghĩa dữ liệu nào được chấp nhận và cách hiểu chúng; tiến hóa lược đồ giúp thay đổi cấu trúc theo thời gian mà không làm hỏng các bên đang dùng dữ liệu.
+The answer involves three distinct yet tightly coupled concepts: **serialization**, **schemas**, and **schema evolution**. Serialization converts structured data into a byte sequence or text; a schema defines what data is accepted and how to interpret it; schema evolution allows structure to change over time without breaking existing consumers.
 
-Đây là một bài học thuộc chương **Mô hình dữ liệu** trong nền tảng khoa học máy tính. Nó kết nối **biểu diễn thông tin**, logic kiểm tra điều kiện, thuật toán xử lý, cấu trúc dữ liệu và độ phức tạp với cách dữ liệu vận hành qua hệ điều hành, mạng, cơ sở dữ liệu và hệ thống thực tế.
+This is a lesson in the **Data Models** chapter of Computer Science Fundamentals. It connects **information representation**, validation logic, processing algorithms, data structures, and complexity to how data flows through operating systems, networks, databases, and real systems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **đối tượng trong bộ nhớ**, **giá trị dữ liệu**, **biểu diễn trên đường truyền** và **ý nghĩa nghiệp vụ**.
-2. Giải thích các bước **serialize → encode → lưu/truyền → decode → deserialize → validate** và giới hạn của từng bước.
-3. Đọc một lược đồ JSON Schema, hiểu trường bắt buộc/tùy chọn, kiểu dữ liệu, ràng buộc và quy tắc xử lý trường lạ.
-4. Phân biệt **tương thích ngược**, **tương thích xuôi** và **tương thích hai chiều** khi producer/consumer khác phiên bản.
-5. Đánh giá tác động của việc **thêm, bỏ, đổi tên, đổi kiểu** trường dữ liệu và thay đổi ý nghĩa của trường.
-6. Thiết kế thay đổi an toàn theo quy trình **mở rộng → chuyển đổi → thu hẹp**, kết hợp kiểm thử hợp đồng và kế hoạch triển khai.
-7. Nhận diện rủi ro khi dùng JSON, CSV, Protocol Buffers, Avro, cơ sở dữ liệu và hàng đợi sự kiện.
-8. Viết ví dụ Python đọc/ghi JSON có kiểm tra dữ liệu, xử lý trường tùy chọn và phân biệt lỗi biểu diễn với lỗi nghiệp vụ.
+1. Distinguish **in-memory objects**, **data values**, **on-the-wire representations**, and **business meaning**.
+2. Explain the steps **serialize → encode → store/transmit → decode → deserialize → validate** and the limits of each step.
+3. Read a JSON Schema, understanding required/optional fields, data types, constraints, and unknown-field rules.
+4. Distinguish **backward compatibility**, **forward compatibility**, and **full compatibility** when producers and consumers differ in version.
+5. Assess the impact of **adding, removing, renaming, changing types** of fields, and changing field semantics.
+6. Design safe changes using the **expand → migrate → contract** process, combined with contract tests and rollout plans.
+7. Recognize risks when using JSON, CSV, Protocol Buffers, Avro, databases, and event queues.
+8. Write Python examples reading/writing JSON with data validation, optional-field handling, and separating representation errors from business errors.
 
-## 1. Dữ liệu trong bộ nhớ không giống dữ liệu đã được gửi
+## 1. Data in Memory Differs from Data Sent Over the Wire
 
-Trong một chương trình, đơn hàng có thể được biểu diễn bằng đối tượng chứa mã đơn, số tiền, loại tiền và thời điểm phát sinh:
+Inside a program, an order can be represented by an object holding order ID, amount, currency, and occurrence timestamp:
 
 ~~~python
 order = {
@@ -32,9 +32,9 @@ order = {
 }
 ~~~
 
-Giá trị `order` là một **cấu trúc dữ liệu của chương trình Python**. Cấu trúc ấy có các tham chiếu, đối tượng chuỗi và số nguyên theo cách runtime Python quản lý. Một chương trình Java hoặc một trình xử lý tệp không thể tự hiểu toàn bộ biểu diễn bộ nhớ nội bộ này.
+`order` is a **Python program data structure**. That structure holds references, string objects, and integers managed according to the Python runtime. A Java program or a file processor cannot directly interpret this internal memory layout.
 
-Muốn trao đổi dữ liệu, ta cần chọn một **định dạng chung**: JSON, CSV, Protocol Buffers, Avro hoặc định dạng khác. Chẳng hạn, sau khi chuyển sang JSON, nội dung biểu diễn có thể là:
+To exchange data, we choose a **common format**: JSON, CSV, Protocol Buffers, Avro, or another format. For instance, after converting to JSON, the representation may look like:
 
 ~~~json
 {
@@ -45,35 +45,35 @@ Muốn trao đổi dữ liệu, ta cần chọn một **định dạng chung**: 
 }
 ~~~
 
-Mỗi trường mang ý nghĩa cụ thể:
+Each field carries a specific meaning:
 
-| Trường | Kiểu dữ liệu trong ví dụ | Ý nghĩa |
+| Field | Data Type in Example | Meaning |
 | --- | --- | --- |
-| `order_id` | Chuỗi | Định danh ổn định của đơn hàng |
-| `amount_minor` | Số nguyên | Số tiền theo **đơn vị nhỏ nhất được quy ước**; với VND trong ví dụ là 1 VND |
-| `currency` | Chuỗi | Mã đơn vị tiền tệ; ở đây chỉ chấp nhận `VND` |
-| `occurred_at` | Chuỗi thời gian | Thời điểm sự kiện xảy ra, có múi giờ rõ ràng |
+| `order_id` | String | Stable identifier of the order |
+| `amount_minor` | Integer | Amount in **the agreed minor unit**; for VND in the example, 1 VND |
+| `currency` | String | Currency code; here only `VND` is accepted |
+| `occurred_at` | Timestamp string | When the event occurred, with explicit timezone |
 
-**Điều quan trọng:** JSON lưu con số `125000`, nhưng **không tự biết** đó là 125.000 VND, 125.000 xu hay số lượng sản phẩm. Ý nghĩa đến từ **hợp đồng dữ liệu** và lược đồ, không chỉ đến từ dấu ngoặc và kiểu số.
+**Key point:** JSON stores the number `125000`, yet **does not inherently know** whether that means 125,000 VND, 125,000 cents, or an item count. Meaning comes from **the data contract** and schema, not just from braces and numeric syntax.
 
-## 2. Tuần tự hóa và giải tuần tự hóa diễn ra thế nào?
+## 2. How Do Serialization and Deserialization Work?
 
-**Tuần tự hóa** (*serialization*) là quá trình chuyển một giá trị/cấu trúc dữ liệu thành biểu diễn có thể ghi hoặc truyền. **Giải tuần tự hóa** (*deserialization*) tạo lại cấu trúc dữ liệu từ biểu diễn ấy.
+**Serialization** is the process of converting a value or data structure into a representation that can be written or transmitted. **Deserialization** reconstructs a data structure from that representation.
 
-Trong hệ thống thực tế, còn có các bước khác:
+In real systems, additional steps take place:
 
 ~~~mermaid
 flowchart LR
-    A["Giá trị trong bộ nhớ"] --> B["Tuần tự hóa theo định dạng"]
-    B --> C["Mã hóa thành byte"]
-    C --> D["Tệp / mạng / hàng đợi"]
-    D --> E["Giải mã byte"]
-    E --> F["Phân tích và giải tuần tự hóa"]
-    F --> G["Kiểm tra lược đồ và nghiệp vụ"]
-    G --> H["Đối tượng dùng trong chương trình"]
+    A["Value in memory"] --> B["Serialize to format"]
+    B --> C["Encode to bytes"]
+    C --> D["File / network / queue"]
+    D --> E["Decode bytes"]
+    E --> F["Parse and deserialize"]
+    F --> G["Validate schema and business rules"]
+    G --> H["Object used in program"]
 ~~~
 
-Ví dụ với JSON:
+Example with JSON:
 
 ~~~python
 import json
@@ -89,36 +89,36 @@ received_value = json.loads(received_text)
 assert received_value == order
 ~~~
 
-Phân biệt:
+Distinguish:
 
-- `json.dumps`: tạo **chuỗi JSON** từ giá trị Python.
-- `.encode("utf-8")`: mã hóa chuỗi ký tự thành **byte**.
-- `.decode("utf-8")`: chuyển byte trở lại chuỗi ký tự.
-- `json.loads`: phân tích văn bản JSON thành giá trị Python.
+- `json.dumps`: produces a **JSON string** from a Python value.
+- `.encode("utf-8")`: encodes a character string into **bytes**.
+- `.decode("utf-8")`: turns bytes back into a character string.
+- `json.loads`: parses JSON text into Python values.
 
-Đối với JSON trao đổi giữa các hệ thống mở, **UTF-8** là cách mã hóa cần dùng theo tiêu chuẩn hiện hành. Việc giải mã byte sai bảng mã có thể gây lỗi hoặc làm hỏng ký tự tiếng Việt.
+For JSON exchanged across open systems, **UTF-8** is the encoding mandated by current standards. Decoding bytes with the wrong character encoding can raise errors or corrupt Vietnamese characters.
 
-### 2.1. Phân tích cú pháp không đồng nghĩa dữ liệu hợp lệ
+### 2.1. Successful Parsing Does Not Equal Valid Data
 
-Xét:
+Consider:
 
 ~~~json
 {"order_id": "DH-101", "amount_minor": -500, "currency": "VND"}
 ~~~
 
-Đây là **JSON hợp lệ về cú pháp**. Nhưng nếu quy tắc của ứng dụng yêu cầu số tiền không âm và có thời điểm phát sinh, bản ghi **không hợp lệ theo lược đồ/nghiệp vụ**.
+This is **syntactically valid JSON**. Yet if application rules require non-negative amounts and an occurrence timestamp, the record is **invalid by schema/business rules**.
 
-Tương tự:
+Similarly:
 
 ~~~json
 {"order_id": 101, "amount_minor": "125000", "currency": "VND"}
 ~~~
 
-Trình phân tích JSON vẫn đọc được, nhưng kiểu của `order_id` và `amount_minor` không đúng hợp đồng ví dụ. **Deserialize thành công không có nghĩa có thể tin dữ liệu.**
+A JSON parser still reads it, yet the types of `order_id` and `amount_minor` violate the example contract. **Successful deserialization does not mean the data can be trusted.**
 
-### 2.2. “Round-trip” không nhất thiết cho ra cùng chuỗi byte
+### 2.2. A "Round-Trip" Does Not Necessarily Produce Identical Bytes
 
-Hai chuỗi JSON sau có thể biểu diễn **cùng một giá trị đối tượng**:
+The following two JSON strings can represent **the exact same object value**:
 
 ~~~json
 {"a":1,"b":2}
@@ -131,42 +131,42 @@ Hai chuỗi JSON sau có thể biểu diễn **cùng một giá trị đối tư
 }
 ~~~
 
-Thứ tự khóa và khoảng trắng khác nhau nhưng ý nghĩa của đối tượng theo mô hình JSON thông thường vẫn tương đương. Do đó:
+Key order and whitespace differ, yet the object's meaning under the standard JSON model remains equivalent. Hence:
 
-- **Round-trip ngữ nghĩa**: đọc rồi ghi lại vẫn giữ những giá trị/ý nghĩa cần thiết.
-- **Round-trip byte**: đầu ra có chính xác cùng các byte như đầu vào hay không.
+- **Semantic round-trip:** reading and writing back preserves required values and meaning.
+- **Byte-for-byte round-trip:** whether output has the exact same bytes as input.
 
-Hai yêu cầu này **khác nhau**. Nếu cần chữ ký số, băm nội dung hoặc cache key ổn định, phải xác định **quy tắc chuẩn hóa/canonicalization** phù hợp, không chỉ gọi một bộ tuần tự hóa bất kỳ.
+These two requirements are **different**. If digital signatures, content hashing, or stable cache keys are needed, define an appropriate **canonicalization** rule rather than calling an arbitrary serializer.
 
-## 3. Lược đồ dữ liệu là gì?
+## 3. What Is a Data Schema?
 
-**Lược đồ** (*schema*) là mô tả có cấu trúc về dữ liệu được phép xuất hiện, các kiểu và ràng buộc. Một lược đồ có thể được viết thành tài liệu, kiểu lập trình, JSON Schema, mô tả Protobuf, Avro schema hoặc cấu trúc bảng của cơ sở dữ liệu.
+A **schema** is a structured description of what data is permitted to appear, its types, and its constraints. A schema can be written as documentation, programming types, JSON Schema, Protobuf definitions, Avro schemas, or database table structures.
 
-Lược đồ của sự kiện `OrderCreated` cần làm rõ:
+The schema for an `OrderCreated` event must clarify:
 
-1. **Tên và ý nghĩa** của từng trường.
-2. Trường nào **bắt buộc**; trường nào **tùy chọn**.
-3. Kiểu và miền giá trị: số nguyên, số thực, chuỗi, enum, mảng, đối tượng.
-4. Quy tắc với **trường không có**, **giá trị null** và **giá trị mặc định**.
-5. Có chấp nhận **trường chưa biết** không.
-6. Những ràng buộc nghiệp vụ: tiền không âm, mã định danh không rỗng, thời gian có múi giờ.
-7. Phiên bản và **chính sách thay đổi** để producer/consumer phối hợp.
+1. **Name and meaning** of each field.
+2. Which fields are **required**; which are **optional**.
+3. Types and value domains: integers, floats, strings, enums, arrays, objects.
+4. Rules for **missing fields**, **`null` values**, and **default values**.
+5. Whether **unknown fields** are accepted.
+6. Business constraints: non-negative money, non-empty identifiers, timezone-aware timestamps.
+7. Versioning and **change policies** so producers and consumers coordinate.
 
-### 3.1. Schema khác dữ liệu cụ thể
+### 3.1. Schema Differs from Concrete Data
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| Schema | `amount_minor` là số nguyên ≥ 0 | Quy tắc áp dụng cho nhiều bản ghi |
-| Record | `"amount_minor": 125000` | Một dữ liệu cụ thể |
-| Định dạng | JSON/Protobuf/Avro | Cách đóng gói và diễn giải dữ liệu |
-| Hợp đồng ngữ nghĩa | “125000 là 125.000 VND, không phải số xu” | Ý nghĩa nghiệp vụ |
-| Phiên bản schema | v1, v2, v3 | Cách theo dõi thay đổi qua thời gian |
+| Schema | `amount_minor` is integer ≥ 0 | Rule applied across many records |
+| Record | `"amount_minor": 125000` | One concrete piece of data |
+| Format | JSON / Protobuf / Avro | How data is packed and parsed |
+| Semantic contract | "125000 means 125,000 VND, not cents" | Business meaning |
+| Schema version | v1, v2, v3 | How changes are tracked over time |
 
-**Đúng kiểu chưa chắc đúng nghĩa.** Một trường `amount_minor` chuyển từ đơn vị VND sang đơn vị đồng xu nhưng vẫn giữ kiểu số nguyên là **thay đổi ngữ nghĩa** có thể làm sai báo cáo, dù bộ kiểm tra schema vẫn cho qua.
+**Right type does not ensure right meaning.** Changing `amount_minor` from VND to cents while keeping the integer type is a **semantic change** that can corrupt reports even though schema validators still pass it.
 
-## 4. Ví dụ hợp đồng JSON Schema
+## 4. JSON Schema Contract Example
 
-Giả sử phiên bản đầu của sự kiện `OrderCreated` chỉ có bốn trường cơ bản. Lược đồ JSON Schema minh họa theo bản nháp **2020-12**:
+Suppose version 1 of `OrderCreated` has only four basic fields. Illustrative JSON Schema following draft **2020-12**:
 
 ~~~json
 {
@@ -201,30 +201,30 @@ Giả sử phiên bản đầu của sự kiện `OrderCreated` chỉ có bốn 
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `type: object`: giá trị gốc phải là đối tượng JSON.
-- `properties`: mô tả các trường đã biết.
-- `required`: danh sách trường bắt buộc **phải xuất hiện**.
-- `minimum: 0`: giới hạn số tiền không âm.
-- `enum: ["VND"]`: ví dụ hiện chỉ cho phép một đơn vị tiền.
-- `additionalProperties: true`: chấp nhận trường khác chưa khai báo; đây là lựa chọn **có chủ đích** để hỗ trợ một số thay đổi tương thích.
+- `type: object`: root value must be a JSON object.
+- `properties`: describes known fields.
+- `required`: list of mandatory fields that **must appear**.
+- `minimum: 0`: constrains amount to be non-negative.
+- `enum: ["VND"]`: the example currently permits one currency.
+- `additionalProperties: true`: accepts undeclared extra fields; this is an **intentional** choice to support certain compatible changes.
 
-### 4.1. Kiểm tra `format` có thể phụ thuộc công cụ
+### 4.1. Checking `format` May Depend on the Tool
 
-Trong hệ sinh thái JSON Schema hiện đại, `format: "date-time"` có thể được xử lý như **thông tin chú thích** hoặc **ràng buộc được thực thi**, tùy bộ xác thực, cấu hình và vocabulary được hỗ trợ. Vì vậy **không được mặc định** mọi thư viện sẽ từ chối thời gian sai định dạng chỉ vì có `format`.
+In the modern JSON Schema ecosystem, `format: "date-time"` may be treated as **annotation metadata** or as an **enforced constraint**, depending on the validator, configuration, and supported vocabulary. Therefore, **never assume** every library rejects malformed timestamps merely because `format` is present.
 
-Ứng dụng cần **xác minh cơ chế bật kiểm tra format** và có thể kiểm tra thời điểm bằng bộ phân tích ngày giờ phù hợp. Bản thân schema cũng chưa tự bảo đảm rằng thời điểm đó thực sự là thời điểm sự kiện được tạo, chỉ giúp kiểm tra cấu trúc.
+Applications must **verify whether format assertion is enabled** and can validate timestamps using an appropriate date-time parser. The schema alone also cannot prove that the timestamp reflects when the event was actually created; it only checks structure.
 
-### 4.2. `additionalProperties` và mức độ nghiêm ngặt
+### 4.2. `additionalProperties` and Strictness Levels
 
-Nếu đặt `additionalProperties: false`, bộ xác thực theo lược đồ trên sẽ từ chối mọi trường không có trong `properties`. Điều này có ích khi cần bắt lỗi gõ sai tên trường hoặc không chấp nhận mở rộng bất ngờ.
+Setting `additionalProperties: false` makes validators reject any field missing from `properties`. This helps catch typos in field names or disallow unexpected extensions.
 
-Nhưng nó cũng khiến một consumer cũ có thể **từ chối bản ghi mới** chỉ vì producer thêm một trường tùy chọn mà consumer cũ vốn không dùng. Không có lựa chọn “đúng trong mọi trường hợp”: phải cân bằng **kiểm soát dữ liệu** và **chiến lược tiến hóa**.
+However, it also means an old consumer can **reject new records** simply because the producer added an optional field the old consumer never used. There is no "always right" choice: balance **data strictness** against **evolution strategy**.
 
-## 5. Thay đổi đầu tiên: thêm trường tùy chọn
+## 5. First Change: Adding an Optional Field
 
-Sau một thời gian, ứng dụng muốn lưu ghi chú giao hàng. Bản ghi **v1**:
+After a while, the app wants to store delivery notes. Record **v1**:
 
 ~~~json
 {
@@ -235,7 +235,7 @@ Sau một thời gian, ứng dụng muốn lưu ghi chú giao hàng. Bản ghi *
 }
 ~~~
 
-Bản ghi **v2** thêm `customer_note`:
+Record **v2** adds `customer_note`:
 
 ~~~json
 {
@@ -243,117 +243,117 @@ Bản ghi **v2** thêm `customer_note`:
   "amount_minor": 125000,
   "currency": "VND",
   "occurred_at": "2026-11-29T08:30:00Z",
-  "customer_note": "Giao trong giờ hành chính"
+  "customer_note": "Deliver during business hours"
 }
 ~~~
 
-Phần cần bổ sung vào `properties` của lược đồ v2 có thể là:
+The addition to `properties` in the v2 schema could be:
 
 ~~~json
 {
   "customer_note": {
     "type": "string",
     "maxLength": 500,
-    "description": "Ghi chú giao hàng, có thể không xuất hiện"
+    "description": "Delivery note, may be absent"
   }
 }
 ~~~
 
-Đoạn trên là **mảnh lược đồ để ghép vào `properties`**, không phải một JSON Schema hoàn chỉnh. Trường `customer_note` **không** được thêm vào `required`, nên bản ghi v1 thiếu trường này vẫn phù hợp với lược đồ v2 nếu các trường còn lại hợp lệ.
+The snippet above is a **schema fragment to merge into `properties`**, not a complete JSON Schema. `customer_note` is **not** added to `required`, so v1 records lacking this field still conform to v2 if the remaining fields are valid.
 
-### 5.1. Vì sao “tùy chọn” quan trọng?
+### 5.1. Why Does "Optional" Matter?
 
-Giả sử trong cơ sở dữ liệu và hàng đợi đang có hàng triệu sự kiện cũ, vốn không chứa `customer_note`. Nếu v2 bắt buộc phải có trường mới, consumer v2 có thể không đọc được các bản ghi lịch sử. Với trường tùy chọn và cách diễn giải vắng mặt rõ ràng, consumer v2 có thể tiếp tục đọc bản ghi cũ.
+Suppose databases and queues hold millions of older events lacking `customer_note`. If v2 made the new field required, v2 consumers could not read historical records. With an optional field and clear interpretation of absence, v2 consumers can keep reading old records.
 
-**Lưu ý:** việc thêm trường tùy chọn chỉ “thường tương thích” khi **cả lược đồ lẫn consumer** cho phép cách thay đổi đó. Consumer cũ có thể bị lỗi nếu nó từ chối trường lạ hoặc giả định đối tượng luôn có đúng bốn khóa.
+**Note:** adding an optional field is "typically compatible" only when **both schema and consumers** permit that change. Older consumers can still fail if they reject unknown fields or assume objects always contain exactly four keys.
 
-### 5.2. Vì sao v1 không nhất thiết hiểu v2?
+### 5.2. Why Doesn't v1 Automatically Understand v2?
 
-Một chương trình cũ có thể:
+An older program might:
 
-- **Bỏ qua** `customer_note` và tiếp tục dùng bốn trường đã biết.
-- **Giữ nguyên trường lạ** để chuyển tiếp sang dịch vụ khác.
-- **Từ chối** bản ghi có trường lạ, nếu đặt quy tắc nghiêm ngặt.
-- **Làm mất trường mới** khi đọc rồi ghi lại với chỉ bốn trường v1.
+- **Ignore** `customer_note` and keep using the four known fields.
+- **Preserve unknown fields** to forward them to another service.
+- **Reject** records containing unknown fields, if strict rules were configured.
+- **Drop the new field** if it reads and rewrites only the four v1 fields.
 
-Do đó không thể suy ra tính tương thích chỉ bằng câu “JSON cho phép thêm khóa”; phải xét **hành vi đọc/ghi của consumer thực tế**.
+Hence compatibility cannot be inferred simply from "JSON allows adding keys"; evaluate **the actual read/write behavior of real consumers**.
 
-## 6. Tương thích ngược, tương thích xuôi và tương thích hai chiều
+## 6. Backward Compatibility, Forward Compatibility, and Full Compatibility
 
-Các thuật ngữ thường dùng:
+Common terms:
 
-- **Tương thích ngược (*backward compatibility*)**: **reader mới đọc được dữ liệu do writer cũ tạo**.
-- **Tương thích xuôi (*forward compatibility*)**: **reader cũ đọc được dữ liệu do writer mới tạo**.
-- **Tương thích hai chiều (*full compatibility*)**: cả hai hướng trên đều được bảo đảm trong phạm vi phiên bản/chính sách đã xác định.
+- **Backward compatibility:** **newer readers can read data created by older writers**.
+- **Forward compatibility:** **older readers can read data created by newer writers**.
+- **Full (bidirectional) compatibility:** both directions hold within a defined version range/policy.
 
-Trong các hệ thống đăng ký lược đồ, cách gọi được định nghĩa theo **writer schema** và **reader schema** cụ thể. Một số hệ thống còn phân biệt kiểm tra **chỉ phiên bản liền trước** với **mọi phiên bản trước đó** (*transitive*). Vì vậy khi đọc từ “backward” trong tài liệu một công cụ, hãy kiểm tra chính xác **hướng đọc** và **phạm vi phiên bản**.
+In schema-registry systems, terminology is defined relative to specific **writer schemas** and **reader schemas**. Some systems also distinguish checking **only the immediately preceding version** from **all prior versions** (*transitive*). Therefore, when reading "backward" in a tool's documentation, verify the exact **read direction** and **version scope**.
 
-### 6.1. Ma trận đọc/ghi cho ví dụ v1/v2
+### 6.1. Read/Write Matrix for the v1/v2 Example
 
-Giả sử tất cả consumer đều hiểu bốn trường cơ bản. Consumer v2 **chấp nhận thiếu ghi chú**; consumer v1 **bỏ qua trường chưa biết**.
+Suppose all consumers understand the four core fields. Consumer v2 **accepts missing notes**; consumer v1 **ignores unknown fields**.
 
-| Reader | Dữ liệu writer v1 | Dữ liệu writer v2 |
+| Reader | Writer v1 Data | Writer v2 Data |
 | --- | --- | --- |
-| Reader v1, bỏ qua trường lạ | Đọc được | Đọc được, bỏ qua `customer_note` |
-| Reader v2, `customer_note` tùy chọn | Đọc được, không có ghi chú | Đọc được, có ghi chú |
+| Reader v1, ignores unknown fields | Readable | Readable, ignores `customer_note` |
+| Reader v2, `customer_note` optional | Readable, no note | Readable, includes note |
 
-Trong những **giả định này**, việc thêm trường tùy chọn đạt tính tương thích theo cả hai hướng.
+Under these **assumptions**, adding an optional field achieves compatibility in both directions.
 
-Nếu thay reader v1 bằng bộ xác thực **từ chối trường lạ**, ô “reader v1 đọc writer v2” trở thành **không tương thích**. Nếu reader v2 bắt buộc `customer_note`, ô “reader v2 đọc writer v1” cũng trở thành **không tương thích**.
+If reader v1 is replaced by a validator that **rejects unknown fields**, the cell "reader v1 reads writer v2" becomes **incompatible**. If reader v2 requires `customer_note`, the cell "reader v2 reads writer v1" also becomes **incompatible**.
 
-### 6.2. Không có tương thích “trừu tượng” độc lập với reader
+### 6.2. There Is No "Abstract" Compatibility Independent of Readers
 
-Đánh giá chính xác cần đủ bốn thông tin:
+Accurate evaluation requires four facts:
 
-1. **Writer cũ** thực sự tạo những trường, kiểu và giá trị nào?
-2. **Writer mới** sẽ tạo những trường, kiểu và giá trị nào?
-3. **Reader cũ** xử lý trường lạ, trường thiếu và kiểu sai ra sao?
-4. **Reader mới** có thể đọc lịch sử và áp dụng giá trị mặc định đúng nghĩa hay không?
+1. Which fields, types, and values does **the old writer** actually emit?
+2. Which fields, types, and values will **the new writer** emit?
+3. How does **the old reader** handle unknown fields, missing fields, and unexpected types?
+4. Can **the new reader** read history and apply meaningful defaults?
 
-Nhiều sự cố “sai định dạng” thực ra là do **giả định ngầm** giữa producer và consumer chứ không phải lỗi trình phân tích JSON.
+Many "malformed format" incidents actually stem from **hidden assumptions** between producer and consumer rather than JSON parser bugs.
 
-## 7. Những kiểu thay đổi schema và mức rủi ro
+## 7. Types of Schema Changes and Risk Levels
 
-| Thay đổi | Mức rủi ro điển hình | Điều kiện để an toàn |
+| Change | Typical Risk Level | Conditions to Be Safe |
 | --- | --- | --- |
-| Thêm trường tùy chọn | Thường thấp | Reader cũ chịu được trường lạ; reader mới chịu được trường thiếu |
-| Thêm trường bắt buộc | Cao | Dữ liệu lịch sử có giá trị/bước chuyển đổi hợp lệ; rollout phối hợp |
-| Xóa trường | Có thể cao | Không reader nào còn phụ thuộc; mọi producer ngừng gửi; có kế hoạch dữ liệu cũ |
-| Đổi tên trường | Cao | Duy trì alias hoặc cả tên cũ/mới trong giai đoạn chuyển tiếp |
-| Đổi kiểu `integer` thành `string` | Cao | Hai bên thống nhất chuyển đổi có kiểm soát; không giả định tự ép kiểu |
-| Đổi đơn vị `VND` thành `cent` nhưng giữ tên trường | Rất cao | Bắt buộc thay hợp đồng ngữ nghĩa/đơn vị và chuyển đổi dữ liệu |
-| Mở rộng enum | Có thể gây lỗi | Reader cũ xử lý được giá trị chưa biết, hoặc bị chặn phát hành |
-| Đổi kiểu thời gian/múi giờ | Cao | Chuẩn hóa theo cùng quy ước thời gian |
-| Đổi `null` thành không có trường | Tùy trường hợp | Consumer phân biệt rõ vắng mặt và giá trị null |
-| Thay nghĩa của một giá trị mặc định | Cao | Các bản ghi cũ được diễn giải đúng theo thời điểm/phạm vi |
+| Add optional field | Usually low | Old readers tolerate unknown fields; new readers tolerate missing field |
+| Add required field | High | Historical data has valid values/migration steps; coordinated rollout |
+| Remove field | Potentially high | No reader depends on it; all producers stop sending; legacy-data plan exists |
+| Rename field | High | Maintain alias or emit both old/new names during transition |
+| Change `integer` to `string` | High | Both sides agree on controlled conversion; no implicit coercion assumptions |
+| Change unit `VND` to `cent` keeping field name | Very high | Must update semantic/unit contract and migrate data |
+| Expand enum | Can break readers | Old readers handle unknown values, or release is gated |
+| Change time format / timezone | High | Standardize under the same time convention |
+| Change `null` to absent field | Case-dependent | Consumers clearly distinguish absence from null |
+| Change meaning of a default value | High | Old records are interpreted accurately by timestamp/scope |
 
-Bảng là **hướng dẫn đánh giá**, không phải luật tự động của mọi định dạng. Ví dụ Protocol Buffers và Avro có những quy tắc tương thích riêng dựa trên **số hiệu trường**, **kiểu wire**, **writer/reader schema** hoặc **default**.
+This table is an **evaluation guide**, not an automatic law across all formats. For example, Protocol Buffers and Avro have their own compatibility rules based on **field numbers**, **wire types**, **writer/reader schemas**, or **defaults**.
 
-### 7.1. Đổi tên chưa chắc chỉ là “thay chuỗi”
+### 7.1. Renaming Is Rarely Just "Replacing a String"
 
-Ví dụ thay:
+For instance, changing:
 
 ~~~json
 {"order_id": "DH-101"}
 ~~~
 
-thành:
+to:
 
 ~~~json
 {"id": "DH-101"}
 ~~~
 
-Consumer cũ đọc `order_id` sẽ không nhận ra `id`; consumer mới chỉ đọc `id` lại không hiểu dữ liệu lịch sử. Thường cần giai đoạn cùng hỗ trợ cả `order_id` và `id`, hoặc một bộ chuyển đổi phiên bản ở ranh giới hệ thống.
+Old consumers reading `order_id` will not recognize `id`; new consumers reading only `id` will not understand historical data. A transition phase supporting both `order_id` and `id`, or a version adapter at system boundaries, is usually required.
 
-### 7.2. Thay kiểu có thể làm mất độ chính xác
+### 7.2. Changing Types Can Lose Precision
 
-Thay số tiền nguyên thành số thực để “dễ tính” có thể tạo sai số dấu chấm động. Với tiền, nên có mô hình đơn vị rõ, dùng số nguyên theo đơn vị nhỏ nhất hoặc kiểu số thập phân cố định có quy tắc làm tròn.
+Changing integer monetary amounts to floats for "easier math" can introduce floating-point precision errors. For money, keep an explicit unit model using minor-unit integers or fixed-precision decimals with rounding rules.
 
-Chuyển số lớn qua JSON và một runtime chỉ dùng số IEEE-754 double cũng có thể làm mất chính xác đối với số nguyên vượt **\(2^{53}-1\)** khi biểu diễn theo kiểu `Number` của JavaScript. Cần thống nhất biểu diễn số lớn, ví dụ chuỗi thập phân kèm quy tắc kiểm tra hoặc kiểu số nguyên của giao thức nhị phân.
+Passing large numbers through JSON and a runtime using IEEE-754 doubles can also lose precision for integers exceeding **\(2^{53}-1\)** when represented as JavaScript `Number`. Agree on large-number representations, such as decimal strings with validation rules or binary-protocol integer types.
 
-## 8. Trường không có, `null` và giá trị mặc định
+## 8. Missing Fields, `null`, and Default Values
 
-Ba trường hợp sau **không giống nhau**:
+The following three cases **are not identical**:
 
 ~~~json
 {"order_id": "DH-101"}
@@ -367,21 +367,21 @@ Ba trường hợp sau **không giống nhau**:
 {"order_id": "DH-101", "customer_note": ""}
 ~~~
 
-Ý nghĩa có thể là:
+Their meanings can be:
 
-- **Không có trường**: producer không gửi; có thể do phiên bản cũ hoặc người dùng chưa nhập.
-- **`null`**: producer chủ động nói “không có giá trị” theo hợp đồng.
-- **Chuỗi rỗng**: có trường với giá trị là một chuỗi độ dài 0.
+- **Absent field:** producer did not send it; perhaps due to an older version or user leaving it blank.
+- **`null`:** producer explicitly signals "no value" per contract.
+- **Empty string:** field is present with a zero-length string value.
 
-Trong JSON Schema, trường không thuộc `required` là **có thể vắng mặt**, nhưng nếu trường ấy xuất hiện với `null` và schema khai báo `type: "string"`, dữ liệu **không hợp lệ**. Muốn chấp nhận `null`, có thể khai báo:
+In JSON Schema, a field outside `required` **may be absent**, yet if that field appears with `null` while the schema declares `type: "string"`, the data is **invalid**. To accept `null`, declare:
 
 ~~~json
 {"type": ["string", "null"]}
 ~~~
 
-### 8.1. `default` không phải lời hứa tự điền dữ liệu
+### 8.1. `default` Is Not a Promise to Auto-Fill Data
 
-JSON Schema cho phép chú thích `default`, ví dụ:
+JSON Schema allows a `default` annotation, e.g.:
 
 ~~~json
 {
@@ -392,65 +392,65 @@ JSON Schema cho phép chú thích `default`, ví dụ:
 }
 ~~~
 
-Nhưng theo ngữ nghĩa chuẩn của JSON Schema, `default` là **metadata/chú thích**. Bộ xác thực **không bắt buộc tự sửa đối tượng** để thêm trường thiếu. Một số thư viện có tiện ích điền mặc định, nhưng phải được cấu hình và thử nghiệm riêng.
+Yet under standard JSON Schema semantics, `default` is **metadata/annotation**. Validators **are not required to mutate objects** to inject missing fields. Some libraries offer default-filling utilities, which must be configured and tested explicitly.
 
-Trong Avro hay Protobuf, các quy tắc default và sự hiện diện của trường có ý nghĩa **khác**, do thiết kế giao thức. Không thể chuyển nguyên xi cách hiểu `default` từ định dạng này sang định dạng khác.
+In Avro or Protobuf, `default` rules and field presence work **differently** by protocol design. Never copy assumptions about `default` verbatim from one format to another.
 
-### 8.2. Phân biệt giá trị mặc định nghiệp vụ
+### 8.2. Distinguishing Business Default Values
 
-Nếu không có `customer_note`, ứng dụng có thể hiện “Không có ghi chú”. Nhưng nếu thiếu `currency`, không được tự đoán VND trừ khi hợp đồng chỉ rõ và đảm bảo mọi dữ liệu cũ đều dùng VND. Một giá trị mặc định không đúng có thể **che giấu sai dữ liệu**.
+If `customer_note` is missing, an application can display "No note". Yet if `currency` is missing, do not guess `VND` unless the contract explicitly states so and guarantees all legacy records used `VND`. A wrong default can **mask corrupt data**.
 
-## 9. Định dạng nào phù hợp với bài toán nào?
+## 9. Which Format Suits Which Problem?
 
-| Định dạng/cách biểu diễn | Đặc điểm chính | Điểm cần lưu ý khi thay đổi |
+| Format / Representation | Key Characteristics | Things to Watch When Changing |
 | --- | --- | --- |
-| **JSON** | Văn bản, dễ đọc, phổ biến trên API | Kiểu số, trường lạ, vắng mặt/`null`, không có schema bắt buộc tích hợp |
-| **CSV** | Bảng hàng/cột đơn giản | Đổi thứ tự cột, thêm cột, dấu phân tách, escape dấu ngoặc kép và xuống dòng |
-| **Protocol Buffers** | Nhị phân, dùng trường có **số hiệu**, có hệ kiểu và công cụ sinh mã | Không tùy tiện tái sử dụng field number; kiểm tra quy tắc kiểu tương thích |
-| **Avro** | Có schema, hỗ trợ cơ chế giải dữ liệu giữa writer và reader schema | Kiểm tra schema resolution, default, union và quy tắc tương thích |
-| **Parquet** | Định dạng cột phục vụ lưu trữ/phân tích dữ liệu | Phụ thuộc kiểu cột, engine đọc và chiến lược schema evolution |
-| **Bảng quan hệ** | Schema nằm ở DB, có khóa và ràng buộc | Migration, dữ liệu đang tồn tại, chỉ mục và phối hợp triển khai ứng dụng |
+| **JSON** | Textual, readable, ubiquitous in APIs | Number precision, unknown fields, absent/`null`, no built-in enforced schema |
+| **CSV** | Simple row/column table | Column reordering, adding columns, delimiters, quote escaping, newlines |
+| **Protocol Buffers** | Binary, uses **numbered** fields, typed with codegen tools | Never arbitrarily reuse field numbers; check type compatibility rules |
+| **Avro** | Schema-driven, supports resolving between writer and reader schemas | Check schema resolution, defaults, unions, and compatibility rules |
+| **Parquet** | Columnar format for analytical storage | Depends on column types, reader engines, and schema evolution strategy |
+| **Relational tables** | Schema lives in DB with keys and constraints | Migrations, existing rows, indexes, and coordinated app rollouts |
 
-Không có định dạng tối ưu cho mọi mục tiêu:
+No format is optimal for every goal:
 
-- JSON thuận tiện khi cần giao tiếp giữa nhiều hệ, dễ kiểm tra thủ công.
-- Định dạng nhị phân có schema thường hữu ích khi cần giao thức chặt chẽ, dữ liệu nhỏ hơn hoặc hiệu suất đọc/ghi cao.
-- Định dạng cột phù hợp các phép quét và tổng hợp phân tích trên lượng dữ liệu lớn.
-- Cơ sở dữ liệu quan hệ mạnh về ràng buộc, giao dịch và truy vấn.
+- JSON is convenient for cross-system integration and easy manual inspection.
+- Schema-based binary formats are useful when strict protocols, smaller payloads, or high read/write throughput are needed.
+- Columnar formats suit analytical scans and aggregations over massive datasets.
+- Relational databases excel at constraints, transactions, and queries.
 
-**Cần tách định dạng khỏi schema:** cùng là JSON nhưng một API có thể áp dụng lược đồ rất nghiêm ngặt, API khác lại nhận mọi object tùy ý. Cùng dùng Protobuf nhưng hai bên vẫn có thể triển khai lỗi khi đổi số hiệu trường hoặc ngữ nghĩa dữ liệu.
+**Separate format from schema:** two APIs can both use JSON yet one enforces a strict schema while the other accepts arbitrary objects. Two teams both using Protobuf can still break integration by changing field numbers or data semantics.
 
-## 10. CSV: một ví dụ về “định dạng đơn giản” nhưng dễ hỏng
+## 10. CSV: An Example of a "Simple Format" That Breaks Easily
 
-Giả sử v1 gửi:
+Suppose v1 sends:
 
 ~~~csv
 order_id,amount_minor,currency
 DH-101,125000,VND
 ~~~
 
-v2 thêm cột:
+v2 adds a column:
 
 ~~~csv
 order_id,amount_minor,currency,customer_note
-DH-101,125000,VND,"Giao buổi sáng, gọi trước"
+DH-101,125000,VND,"Morning delivery, call ahead"
 ~~~
 
-Một consumer cũ **đọc cột theo tên header** và bỏ qua cột lạ có thể hoạt động bình thường. Nhưng nếu code cũ **đòi đúng ba cột** hoặc đọc theo vị trí cố định không kiểm tra header, dữ liệu mới có thể gây lỗi hoặc lệch ý nghĩa.
+An old consumer **reading columns by header name** and ignoring unknown columns may keep working fine. Yet if legacy code **expects exactly three columns** or reads by fixed column index without checking headers, new data can crash or misalign columns.
 
-Ví dụ chú thích có dấu phẩy phải đặt trong dấu ngoặc kép và escape đúng quy tắc CSV. Các trường còn có thể chứa xuống dòng và ký tự Unicode; không nên tự phân tích CSV bằng `line.split(",")` trong trường hợp tổng quát.
+Notes containing commas must be quoted and escaped properly per CSV rules. Fields can also contain newlines and Unicode characters; never parse general CSV with `line.split(",")`.
 
-### 10.1. Schema của CSV thường nằm ngoài tệp
+### 10.1. A CSV's Schema Usually Lives Outside the File
 
-CSV tự thân không buộc cột `amount_minor` là số nguyên không âm. Cùng một chuỗi `"0012"` có thể là mã định danh **phải giữ số 0 đầu** hoặc là số lượng cần chuyển thành 12. Nếu các hệ thống suy kiểu tự động khác nhau, dữ liệu có thể bị biến đổi ngay trong quá trình nhập.
+CSV itself does not force column `amount_minor` to be a non-negative integer. The same string `"0012"` could be an identifier **that must retain leading zeros** or a quantity meant to convert to `12`. When systems perform different automatic type inference, data can be corrupted right during import.
 
-Vì vậy CSV cần **hợp đồng cột**, kiểu, bảng mã, dấu phân tách, quy tắc quote, cách biểu diễn giá trị thiếu và chiến lược phiên bản rõ ràng.
+Therefore CSV needs an explicit **column contract**, types, character encoding, delimiter, quoting rules, missing-value representation, and versioning strategy.
 
-## 11. Protobuf và Avro: tương thích phụ thuộc vào quy tắc wire
+## 11. Protobuf and Avro: Compatibility Depends on Wire Rules
 
-### 11.1. Protocol Buffers sử dụng số hiệu trường
+### 11.1. Protocol Buffers Uses Field Numbers
 
-Ví dụ minh họa một thông điệp Protobuf:
+Illustrative Protobuf message:
 
 ~~~protobuf
 syntax = "proto3";
@@ -464,116 +464,116 @@ message OrderCreated {
 }
 ~~~
 
-Ở đây **số 1, 2, 3, 4, 5** là **field numbers** được ghi vào giao thức nhị phân. Đổi **tên trường** trong mã nguồn nhưng giữ số hiệu và kiểu wire tương thích có thể không đổi cách giải mã ở tầng wire, dù vẫn có thể ảnh hưởng code ứng dụng, JSON mapping hoặc công cụ sinh mã.
+Here **numbers 1, 2, 3, 4, 5** are **field numbers** encoded onto the binary wire. Renaming a **field** in source code while preserving its field number and compatible wire type may not change wire decoding, though it can still impact application code, JSON mappings, or code generators.
 
-Nguyên tắc quan trọng:
+Key rules:
 
-- **Không tùy tiện đổi số hiệu** của trường đã công bố.
-- **Không dùng lại** số hiệu của trường đã xóa cho một ý nghĩa khác; nên khai báo **`reserved`** khi loại trường.
-- Không coi mọi thay đổi kiểu là an toàn chỉ vì cùng chiếm một số hiệu.
-- **Unknown fields** có cách xử lý/phục hồi phụ thuộc thư viện, runtime, phiên bản và đường chuyển đổi; không mặc định mọi consumer sẽ giữ nguyên sau đọc–ghi.
-- Trong proto3, **sự hiện diện của trường** và giá trị mặc định cần xem chính xác khai báo/phiên bản; `optional` làm rõ khả năng theo dõi presence của trường scalar.
+- **Never arbitrarily change the field number** of a published field.
+- **Never reuse** the field number of a deleted field for another meaning; declare **`reserved`** when retiring fields.
+- Do not assume every type change is safe merely because it uses the same field number.
+- Handling/preserving **unknown fields** depends on libraries, runtimes, versions, and conversion pipelines; do not assume every consumer preserves them across read–write hops.
+- In proto3, **field presence** and defaults depend on exact declarations/versions; `optional` enables explicit presence tracking for scalar fields.
 
-**Lưu ý:** đoạn .proto là ví dụ cú pháp, không có yêu cầu biên dịch hay chạy công cụ sinh mã trong bài học.
+**Note:** the `.proto` snippet is a syntax example; compiling or running codegen tools is not required in this lesson.
 
-### 11.2. Avro sử dụng writer schema và reader schema
+### 11.2. Avro Uses Writer Schema and Reader Schema
 
-Ở Avro, dữ liệu thường được hiểu qua cặp:
+In Avro, data is typically interpreted through a pair:
 
-- **Writer schema:** lược đồ mà bên ghi sử dụng.
-- **Reader schema:** lược đồ mà bên đọc muốn nhận.
+- **Writer schema:** the schema used by the writer.
+- **Reader schema:** the schema expected by the reader.
 
-Trong quá trình **schema resolution**, các quy tắc về tên trường, kiểu, default, union, alias và chuyển kiểu được áp dụng theo quy định của Avro. Đọc một bản ghi cũ bằng reader mới **không thể chỉ dựa vào** câu “trường mới có default” nếu không kiểm tra đúng cấu trúc và quy tắc resolution.
+During **schema resolution**, rules for field names, types, defaults, unions, aliases, and type promotions are applied per Avro rules. Reading an old record with a new reader **cannot rely merely on** "the new field has a default" without verifying the exact structure and resolution rules.
 
-Vì vậy khi chọn một giao thức có schema, cần sử dụng **quy tắc tương thích chính thức của định dạng và công cụ đang dùng**, không sao chép máy móc kinh nghiệm từ JSON.
+Therefore, when choosing a schema-driven protocol, follow **the official compatibility rules of the exact format and tooling in use**, rather than mechanically copying habits from JSON.
 
-## 12. Trường hợp đặc biệt: thời gian, số, Unicode và dữ liệu nhị phân
+## 12. Special Cases: Time, Numbers, Unicode, and Binary Data
 
-### 12.1. Thời gian là một hợp đồng, không chỉ là chuỗi
+### 12.1. Time Is a Contract, Not Just a String
 
 ~~~json
 {"occurred_at": "2026-11-29T08:30:00Z"}
 ~~~
 
-Chuỗi này biểu diễn thời điểm **UTC**. Nếu một producer chuyển sang `"2026-11-29T08:30:00"` mà bỏ múi giờ, cùng một ký tự giờ/phút có thể bị diễn giải khác nhau tùy môi trường.
+This string represents a **UTC** instant. If a producer switches to `"2026-11-29T08:30:00"` dropping the timezone, the same hour/minute characters can be interpreted differently depending on environment.
 
-Hợp đồng thời gian nên xác định:
+A time contract should specify:
 
-- Dùng chuỗi chuẩn thời gian có offset hay số nguyên epoch?
-- Đơn vị là **giây**, **mili giây** hay **micro giây**?
-- Giá trị có bắt buộc mang múi giờ không?
-- Thời gian là lúc sự kiện **xảy ra**, lúc **ghi nhận**, hay lúc **nhận ở hệ thống**?
-- Xử lý dữ liệu quá cũ, lệch đồng hồ và đổi múi giờ như thế nào?
+- Standard timestamp string with offset or integer epoch?
+- Units in **seconds**, **milliseconds**, or **microseconds**?
+- Must values always carry timezone info?
+- Does the timestamp mean when the event **occurred**, when it was **recorded**, or when it was **received**?
+- How are very old data, clock skew, and timezone changes handled?
 
-Một trường `timestamp` kiểu integer có thể vẫn hợp lệ về cú pháp nhưng sai hàng nghìn lần nếu một hệ hiểu là **giây** còn hệ khác hiểu **mili giây**.
+An integer `timestamp` field can remain syntactically valid yet be off by a factor of 1,000 if one system assumes **seconds** while another assumes **milliseconds**.
 
-### 12.2. Số thực và tiền tệ
+### 12.2. Floating-Point Numbers and Currency
 
-JSON có kiểu giá trị số nhưng không chỉ định cách mọi ngôn ngữ biểu diễn chính xác mọi số. Các hệ dùng số nguyên 64-bit, số nguyên không giới hạn hoặc dấu chấm động có thể gặp vấn đề khi trao đổi giá trị lớn.
+JSON has a `number` type yet does not dictate how every language represents every number accurately. Systems using 64-bit integers, arbitrary-precision integers, or floats can hit issues exchanging huge values.
 
-Đối với tiền, một hợp đồng tốt thường quy định:
+For money, a solid contract typically states:
 
-- `amount_minor` là số nguyên theo đơn vị nhỏ nhất **của loại tiền được quy định**.
-- `currency` dùng mã rõ ràng.
-- Nếu có loại tiền với số chữ số thập phân khác nhau, không suy mặc định “minor unit luôn bằng cent”.
-- Quy tắc làm tròn và hoàn tiền được xác định riêng.
+- `amount_minor` is an integer in the minor unit **of the specified currency**.
+- `currency` uses an explicit code.
+- If currencies have different decimal places, never assume "minor unit always equals cents".
+- Rounding and refund rules are defined separately.
 
-**Đổi đơn vị mà không đổi hợp đồng là lỗi nguy hiểm hơn đổi kiểu:** dữ liệu vẫn có thể deserialize nhưng mọi phép cộng và thống kê trở nên sai.
+**Changing units without changing the contract is more dangerous than changing types:** data still deserializes cleanly while every sum and report becomes wrong.
 
-### 12.3. Chuỗi Unicode
+### 12.3. Unicode Strings
 
-Hai chuỗi nhìn giống nhau có thể được biểu diễn bằng **chuỗi điểm mã Unicode khác nhau** (ví dụ ký tự có dấu kết hợp so với ký tự dựng sẵn). Nếu dùng chuỗi làm khóa, ký số hoặc so sánh định danh, phải xác định có áp dụng **Unicode normalization** không.
+Two visually identical strings can be represented by **different sequences of Unicode code points** (such as combining accents vs. precomposed characters). When using strings as keys, for digital signatures, or in identifier comparisons, specify whether **Unicode normalization** is applied.
 
-Việc chuyển JSON sang byte bằng UTF-8 đảm bảo một bảng mã chung, nhưng **không tự chuẩn hóa Unicode** và không bảo đảm hai chuỗi hiển thị giống nhau có cùng byte.
+Encoding JSON to bytes via UTF-8 guarantees a common character encoding, yet **does not automatically normalize Unicode** and does not guarantee two visually identical strings share identical bytes.
 
-### 12.4. Byte trong JSON
+### 12.4. Bytes in JSON
 
-JSON không có kiểu byte array nguyên thủy độc lập. Nếu cần truyền ảnh, chữ ký số hay dữ liệu nhị phân bên trong JSON, một phương án là **Base64**, nhưng hợp đồng phải khai báo đó là Base64, loại dữ liệu và giới hạn kích thước. Base64 tăng kích thước so với byte gốc, nên không phải lựa chọn tối ưu cho mọi payload lớn.
+JSON has no native standalone byte-array type. When sending images, digital signatures, or binary blobs inside JSON, one option is **Base64**, provided the contract declares it is Base64, its data type, and size limits. Base64 inflates size compared to raw bytes, so it is not optimal for every large payload.
 
-## 13. Thiết kế hợp đồng sự kiện v1 → v2 → v3
+## 13. Designing an Event Contract v1 → v2 → v3
 
-Giả sử một hệ thống có hai bên:
+Suppose a system has two sides:
 
-- **Producer:** dịch vụ đơn hàng phát sự kiện `OrderCreated`.
-- **Consumer:** dịch vụ báo cáo, thông báo hoặc đồng bộ nhận sự kiện.
+- **Producer:** order service publishing `OrderCreated` events.
+- **Consumer:** reporting, notification, or synchronization service receiving events.
 
-Đích đến là phát hành một thay đổi mà hệ thống cũ vẫn hoạt động trong thời gian triển khai xen kẽ.
+The goal is shipping changes while older systems remain running during overlapping rollouts.
 
-### 13.1. Lịch sử thay đổi
+### 13.1. Change History
 
-| Phiên bản | Thay đổi | Ảnh hưởng chính |
+| Version | Change | Main Impact |
 | --- | --- | --- |
-| v1 | `order_id`, `amount_minor`, `currency`, `occurred_at` | Hợp đồng ban đầu |
-| v2 | Thêm `customer_note` tùy chọn | Reader mới phải chấp nhận dữ liệu v1; reader cũ cần chịu được trường lạ |
-| v3 dự kiến | Đổi tên `order_id` thành `id` | Có nguy cơ phá vỡ cả hai hướng nếu chỉ đổi tên |
+| v1 | `order_id`, `amount_minor`, `currency`, `occurred_at` | Initial contract |
+| v2 | Add optional `customer_note` | New readers must accept v1 data; old readers must tolerate unknown field |
+| Planned v3 | Rename `order_id` to `id` | Risks breaking both directions if simply renamed |
 
-Thay vì thay ngay `order_id` bằng `id`, có thể thiết kế giai đoạn:
+Instead of immediately replacing `order_id` with `id`, design phased steps:
 
-1. Reader mới hiểu **cả `order_id` lẫn `id`**, quy định ưu tiên và kiểm tra nếu hai trường mâu thuẫn.
-2. Writer mới, trong giai đoạn chuyển tiếp, **vẫn phát `order_id`** và có thể phát thêm `id` theo hợp đồng.
-3. Khi mọi consumer còn hoạt động đều có khả năng đọc `id`, chuyển reader sang dùng `id` làm trường chuẩn.
-4. Chỉ sau khi không consumer nào còn cần `order_id` và kế hoạch dữ liệu lịch sử đã được giải quyết, mới ngừng phát rồi loại bỏ trường cũ.
+1. New readers understand **both `order_id` and `id`**, define precedence, and raise errors if both fields conflict.
+2. New writers, during transition, **keep emitting `order_id`** and may also emit `id` per contract.
+3. Once all active consumers can read `id`, switch readers to use `id` as primary.
+4. Only after no consumer needs `order_id` and historical data has a solution, stop emitting and retire the old field.
 
-### 13.2. Tại sao cần xem thứ tự triển khai?
+### 13.2. Why Does Rollout Order Matter?
 
-Trong một hệ thống nhiều dịch vụ, producer và consumer hiếm khi nâng cấp **đồng thời tuyệt đối**. Có những khoảng thời gian:
+In a multi-service system, producers and consumers are rarely upgraded **simultaneously in lockstep**. There are intermediate windows:
 
 ~~~mermaid
 flowchart TD
-    A["Chỉ producer và consumer v1"] --> B["Consumer mới đọc được v1 và v2"]
-    B --> C["Producer bắt đầu gửi v2"]
-    C --> D["Hệ thống chạy xen kẽ nhiều phiên bản"]
-    D --> E["Dữ liệu lịch sử được chuyển đổi hoặc đọc qua adapter"]
-    E --> F["Có thể loại hỗ trợ cũ sau khi xác minh"]
+    A["Only v1 producer and consumer"] --> B["New consumer reads both v1 and v2"]
+    B --> C["Producer starts sending v2"]
+    C --> D["System runs mixed versions concurrently"]
+    D --> E["Historical data migrated or read via adapters"]
+    E --> F["Old support can be retired after verification"]
 ~~~
 
-Nếu đưa producer mới vào trước khi consumer cũ có khả năng đọc, thông điệp có thể bị từ chối ngay cả khi tất cả thành phần đều “đúng” theo phiên bản của riêng mình.
+Deploying a new producer before old consumers can handle the format can cause messages to be rejected even while every component is "correct" for its own version.
 
-**Không có thứ tự triển khai cố định cho mọi thay đổi:** trong nhiều trường hợp, triển khai **reader chịu được cả hai dạng trước** rồi mới thay writer sẽ an toàn hơn. Nhưng kế hoạch cụ thể còn phụ thuộc yêu cầu tương thích, khả năng rollback và cách dịch vụ xử lý schema.
+**There is no single fixed rollout order for all changes:** in many cases, deploying **readers that tolerate both shapes first** and updating writers afterward is safer. Exact ordering depends on compatibility requirements, rollback capability, and how services validate schemas.
 
-## 14. Phiên bản nằm ở đâu? Envelope, header và schema registry
+## 14. Where Does Versioning Live? Envelopes, Headers, and Schema Registries
 
-Một hệ thống có thể chọn **đính kèm metadata** bên ngoài dữ liệu nghiệp vụ:
+A system can choose to **attach metadata** outside the business payload:
 
 ~~~json
 {
@@ -585,45 +585,45 @@ Một hệ thống có thể chọn **đính kèm metadata** bên ngoài dữ li
     "amount_minor": 125000,
     "currency": "VND",
     "occurred_at": "2026-11-29T08:30:00Z",
-    "customer_note": "Giao trong giờ hành chính"
+    "customer_note": "Deliver during business hours"
   }
 }
 ~~~
 
-Đối tượng ngoài được gọi là **envelope**. Các trường nghiệp vụ nằm trong `payload`. Producer/consumer có thể dùng `event_type` và `schema_version` để xác định cách giải mã hoặc chuyển đổi.
+The outer object is called an **envelope**. Business fields sit inside `payload`. Producers and consumers can inspect `event_type` and `schema_version` to determine how to decode or transform the message.
 
-### 14.1. Vì sao chỉ thêm `schema_version` chưa đủ?
+### 14.1. Why Simply Adding `schema_version` Is Insufficient
 
-Nếu consumer cũ **từ chối mọi phiên bản khác 1**, nó vẫn không đọc được v2 dù nội dung chỉ thêm trường tùy chọn. Ngược lại, consumer bỏ qua số phiên bản mà không kiểm tra các thay đổi ngữ nghĩa cũng có thể đọc sai.
+If an old consumer **rejects any version other than 1**, it still fails to read v2 even when only an optional field was added. Conversely, a consumer ignoring the version number without checking semantic changes can misread data.
 
-Phiên bản là **tín hiệu quản lý hợp đồng**, không tự tạo tương thích. Phải có quy tắc rõ khi gặp:
+A version number is a **contract-management signal**; it does not magically create compatibility. Clear rules are needed when encountering:
 
-- Phiên bản được hỗ trợ.
-- Phiên bản chưa biết nhưng có thể đọc theo chính sách cho phép.
-- Phiên bản mới có thay đổi **không tương thích**.
-- Phiên bản cũ đã hết thời hạn hỗ trợ.
+- Supported versions.
+- Unknown versions readable under a permissive policy.
+- New versions with **incompatible** changes.
+- End-of-life old versions.
 
-### 14.2. Schema registry
+### 14.2. Schema Registry
 
-Trong hệ thống sự kiện lớn, có thể lưu các lược đồ vào **schema registry** và đính kèm **schema ID** hoặc thông tin phiên bản với thông điệp. Registry có thể hỗ trợ:
+In large event-driven systems, schemas can be stored in a **schema registry**, attaching a **schema ID** or version info to each message. A registry can assist with:
 
-- Đăng ký và tra cứu writer schema.
-- Kiểm tra thay đổi có thỏa chính sách tương thích không.
-- Tổ chức các lược đồ theo chủ đề, loại sự kiện và phiên bản.
-- Giúp consumer biết định dạng chính xác để giải mã dữ liệu cũ.
+- Registering and looking up writer schemas.
+- Checking whether changes satisfy compatibility policies.
+- Organizing schemas by topic, event type, and version.
+- Helping consumers locate the exact format to decode old data.
 
-Nhưng registry **không tự kiểm tra mọi điều kiện nghiệp vụ**. Ví dụ đổi đơn vị từ VND sang một đơn vị khác mà vẫn giữ kiểu integer có thể vượt qua kiểm tra schema cấu trúc nhưng vẫn làm sai báo cáo.
+Yet a registry **cannot automatically check all business conditions**. For instance, switching currency units from VND to another unit while keeping an integer type passes structural schema checks yet corrupts reports.
 
-## 15. Python: đọc JSON cũ và mới có kiểm tra dữ liệu
+## 15. Python: Reading Old and New JSON with Validation
 
-Ví dụ sau tập trung vào **payload** của `OrderCreated`, chưa xử lý envelope. Nó có các lựa chọn rõ ràng:
+The following example focuses on the `OrderCreated` **payload**, excluding the outer envelope. It makes explicit choices:
 
-- Bốn trường cơ bản là bắt buộc.
-- `customer_note` **có thể thiếu**, nhưng nếu xuất hiện thì phải là chuỗi; `null` không được chấp nhận.
-- Trường chưa biết được giữ trong `extras` để hạn chế mất dữ liệu khi đọc–ghi.
-- Kiểm tra số tiền là `int` thực sự, tránh nhận `bool` (vì trong Python, `bool` là lớp con của `int`).
-- Đầu vào JSON có khóa lặp hoặc giá trị không hữu hạn được từ chối.
-- Thời điểm phải có thông tin múi giờ.
+- Four core fields are required.
+- `customer_note` **may be absent**, yet if present must be a string; `null` is rejected.
+- Unknown fields are preserved in `extras` to limit data loss during round-trips.
+- Money is checked as a genuine `int`, avoiding accepting `bool` (since in Python, `bool` is a subclass of `int`).
+- JSON input with duplicate keys or non-finite numbers is rejected.
+- Timestamps must include timezone info.
 
 ~~~python
 from dataclasses import dataclass
@@ -651,13 +651,13 @@ def reject_duplicate_keys(pairs):
     result = {}
     for key, value in pairs:
         if key in result:
-            raise ValueError(f"Khoa JSON lap: {key}")
+            raise ValueError(f"Duplicate JSON key: {key}")
         result[key] = value
     return result
 
 
 def reject_nonfinite(value):
-    raise ValueError(f"Gia tri JSON khong hop le: {value}")
+    raise ValueError(f"Invalid JSON value: {value}")
 
 
 def parse_order_created(text: str) -> OrderCreated:
@@ -667,14 +667,14 @@ def parse_order_created(text: str) -> OrderCreated:
         parse_constant=reject_nonfinite,
     )
     if type(payload) is not dict:
-        raise ValueError("Payload phai la JSON object")
+        raise ValueError("Payload must be a JSON object")
 
     required = {
         "order_id", "amount_minor", "currency", "occurred_at"
     }
     if not required.issubset(payload):
         missing = sorted(required - payload.keys())
-        raise ValueError(f"Thieu truong bat buoc: {missing}")
+        raise ValueError(f"Missing required fields: {missing}")
 
     order_id = payload["order_id"]
     amount = payload["amount_minor"]
@@ -682,29 +682,29 @@ def parse_order_created(text: str) -> OrderCreated:
     occurred_at = payload["occurred_at"]
 
     if type(order_id) is not str or not order_id.strip():
-        raise ValueError("order_id phai la chuoi khong rong")
+        raise ValueError("order_id must be a non-empty string")
     if type(amount) is not int or amount < 0:
-        raise ValueError("amount_minor phai la so nguyen khong am")
+        raise ValueError("amount_minor must be a non-negative integer")
     if currency != "VND":
-        raise ValueError("Vi du chi ho tro currency=VND")
+        raise ValueError("Example supports currency=VND only")
     if type(occurred_at) is not str:
-        raise ValueError("occurred_at phai la chuoi")
+        raise ValueError("occurred_at must be a string")
 
     try:
         instant = datetime.fromisoformat(
             occurred_at.replace("Z", "+00:00")
         )
     except ValueError as exc:
-        raise ValueError("occurred_at khong phan tich duoc") from exc
+        raise ValueError("occurred_at could not be parsed") from exc
 
     if instant.tzinfo is None or instant.utcoffset() is None:
-        raise ValueError("occurred_at phai co mui gio")
+        raise ValueError("occurred_at must include timezone")
 
     if (
         "customer_note" in payload
         and type(payload["customer_note"]) is not str
     ):
-        raise ValueError("customer_note neu co phai la chuoi")
+        raise ValueError("customer_note if present must be a string")
 
     note = payload.get("customer_note")
     extras = {
@@ -725,7 +725,7 @@ def parse_order_created(text: str) -> OrderCreated:
 
 def serialize_order_created(event: OrderCreated) -> str:
     if set(event.extras) & KNOWN_FIELDS:
-        raise ValueError("extras khong duoc de len truong da biet")
+        raise ValueError("extras must not overwrite known fields")
 
     payload = dict(event.extras)
     payload.update({
@@ -745,7 +745,7 @@ def serialize_order_created(event: OrderCreated) -> str:
     )
 ~~~
 
-### 15.1. Kiểm tra hai phiên bản payload
+### 15.1. Testing Both Payload Versions
 
 ~~~python
 v1 = """
@@ -763,7 +763,7 @@ v2 = """
   "amount_minor": 125000,
   "currency": "VND",
   "occurred_at": "2026-11-29T08:30:00Z",
-  "customer_note": "Giao giờ hành chính",
+  "customer_note": "Deliver during business hours",
   "sales_channel": "mobile"
 }
 """
@@ -772,12 +772,12 @@ old_record = parse_order_created(v1)
 new_record = parse_order_created(v2)
 
 assert old_record.customer_note is None
-assert new_record.customer_note == "Giao giờ hành chính"
+assert new_record.customer_note == "Deliver during business hours"
 assert new_record.extras == {"sales_channel": "mobile"}
 
 round_trip = json.loads(serialize_order_created(new_record))
 assert round_trip["sales_channel"] == "mobile"
-assert round_trip["customer_note"] == "Giao giờ hành chính"
+assert round_trip["customer_note"] == "Deliver during business hours"
 assert round_trip["amount_minor"] == 125000
 
 try:
@@ -789,71 +789,71 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phai tu choi khoa JSON lap")
+    raise AssertionError("Must reject duplicate JSON keys")
 ~~~
 
-**Giới hạn cố ý của ví dụ:**
+**Intentional limitations of the example:**
 
-- Mã không triển khai toàn bộ JSON Schema hay kiểm tra từng giới hạn như `maxLength`, mọi quy tắc định dạng thời gian hoặc quy tắc ISO về mã tiền.
-- `datetime.fromisoformat` chấp nhận một số biểu diễn ISO mà hợp đồng RFC 3339 nghiêm ngặt có thể không chấp nhận. Nếu cần chuẩn cụ thể, phải thêm bước kiểm tra đúng chuẩn ấy.
-- `extras` giúp **giữ dữ liệu trường lạ** trong round-trip khi không bị biến đổi; nó **không chứng minh** ứng dụng hiểu nghĩa trường lạ, cũng không bảo đảm mọi hệ trung gian giữ nguyên dữ liệu.
-- Hàm `serialize_order_created` giả định đối tượng `OrderCreated` đã được tạo qua các bước kiểm tra hợp lệ; với đối tượng được tạo thủ công, cần xác thực trước khi serialize.
-- Đoạn mã xử lý payload JSON, không thay thế cơ chế phiên bản envelope, chữ ký số, bảo mật hoặc quy tắc giới hạn kích thước đầu vào.
+- The code does not implement full JSON Schema or check every constraint like `maxLength`, all timestamp formatting rules, or ISO currency rules.
+- `datetime.fromisoformat` accepts some ISO representations that a strict RFC 3339 contract might reject. If a strict standard is required, add validation for that exact standard.
+- `extras` helps **preserve unknown-field data** across an unaltered round-trip; it **does not prove** the application understands the field's meaning, nor does it guarantee all intermediaries preserve data unchanged.
+- `serialize_order_created` assumes the `OrderCreated` object was created through valid checks; manually constructed objects must be validated before serialization.
+- The snippet processes a JSON payload and does not replace envelope versioning, digital signatures, security checks, or input size limits.
 
-**Điểm cốt lõi:** nhận và giữ được một trường tương lai chưa đủ để ứng dụng sử dụng đúng trường ấy. Đọc thành công chỉ là một lớp trong hợp đồng dữ liệu.
+**Key takeaway:** receiving and preserving a future field is not enough for an application to use that field properly. Successful reading is only one layer in a data contract.
 
-## 16. Mở rộng → chuyển đổi → thu hẹp khi triển khai
+## 16. Expand → Migrate → Contract During Rollouts
 
-Với dữ liệu hoặc API phải phục vụ nhiều phiên bản song song, một chiến lược phổ biến là **expand–migrate–contract**.
+For data or APIs serving multiple versions concurrently, a common strategy is **expand–migrate–contract**.
 
-### 16.1. Bước mở rộng (*expand*)
+### 16.1. Expand Step
 
-Thêm cấu trúc mới **mà chưa phá cấu trúc cũ**:
+Add the new structure **without breaking the old structure**:
 
-- Cho phép reader hiểu trường cũ và mới.
-- Thêm cột mới dưới dạng nullable/tùy chọn nếu phù hợp.
-- Thêm adapter chuyển đổi dữ liệu mà chưa xóa đường xử lý cũ.
-- Đăng ký schema mới và kiểm tra tương thích.
+- Enable readers to understand both old and new fields.
+- Add new columns as nullable/optional where appropriate.
+- Add data-conversion adapters without removing legacy processing paths.
+- Register the new schema and verify compatibility.
 
-Ví dụ đổi tên `order_id` thành `id`: reader mới có thể đọc cả hai trường; nếu cả hai được gửi mà giá trị khác nhau, **phải báo lỗi hoặc có chính sách giải quyết minh bạch**.
+For example, renaming `order_id` to `id`: new readers can read both fields; if both are sent with conflicting values, **raise an error or apply a transparent resolution policy**.
 
-### 16.2. Bước chuyển đổi (*migrate*)
+### 16.2. Migrate Step
 
-Khi consumer mới đã triển khai:
+Once new consumers are deployed:
 
-- Producer có thể phát cả hai trường trong giai đoạn chuyển tiếp.
-- Backfill dữ liệu lịch sử nếu bắt buộc.
-- Chuyển truy vấn và logic ứng dụng sang trường mới.
-- Theo dõi log lỗi schema, tỷ lệ thông điệp bị từ chối, lưu lượng consumer cũ.
-- Bảo đảm khả năng **retry** và **rollback** mà không làm mất dữ liệu.
+- Producers can emit both fields during the transition window.
+- Backfill historical data if mandatory.
+- Switch queries and application logic over to the new field.
+- Monitor schema error logs, rejected message rates, and old-consumer traffic.
+- Ensure **retry** and **rollback** capabilities without losing data.
 
-Với dữ liệu lớn, quá trình backfill có thể cần chạy theo lô, giới hạn tải và đánh dấu tiến độ. Không nên giả định một lần cập nhật hàng triệu bản ghi sẽ hoàn tất ngay.
+For large datasets, backfills may need batching, throttling, and progress checkpoints. Never assume a single update over millions of records completes instantaneously.
 
-### 16.3. Bước thu hẹp (*contract*)
+### 16.3. Contract Step
 
-Chỉ xóa trường/đường xử lý cũ khi:
+Remove old fields/paths only when:
 
-1. Không consumer đang chạy nào còn cần nó.
-2. Các bản ghi lịch sử còn được đọc lại đã có chiến lược tương thích.
-3. Quy trình rollback không còn cần trường cũ hoặc đã có phương án thay thế.
-4. Việc xóa đã được kiểm tra trên dữ liệu và môi trường đại diện.
+1. No running consumer still needs them.
+2. Historical records that may be reread have a compatibility strategy.
+3. Rollback procedures no longer rely on the old field or have an alternative plan.
+4. Removal has been tested on representative data and environments.
 
-**Không nên xóa trường ngay sau khi phiên bản mới “đã deploy”**: ứng dụng di động chưa cập nhật, một worker đang tạm ngừng hoặc sự kiện tồn trong hàng đợi vẫn có thể dùng schema cũ.
+**Do not delete fields immediately after the new version "is deployed"**: un-updated mobile apps, paused workers, or queued events may still rely on the old schema.
 
-## 17. Schema cơ sở dữ liệu và schema của thông điệp không phải một
+## 17. Database Schemas and Message Schemas Are Not Identical
 
-Một ứng dụng có thể có:
+An application can have:
 
-- **Schema của bảng** `orders` trong cơ sở dữ liệu.
-- **Schema của API** `GET /orders/{id}`.
-- **Schema của sự kiện** `OrderCreated`.
-- **Kiểu dữ liệu trong mã** của từng dịch vụ.
+- **Table schema** for `orders` in the database.
+- **API schema** for `GET /orders/{id}`.
+- **Event schema** for `OrderCreated`.
+- **In-code data types** in each service.
 
-Các schema này có quan hệ nhưng **không nhất thiết trùng tên và cấu trúc**. Ví dụ bảng có cột `updated_at`, còn sự kiện tạo đơn chỉ cần `occurred_at`.
+These schemas relate to one another yet **do not have to share identical names and structures**. For example, the table has an `updated_at` column, whereas the order-creation event only needs `occurred_at`.
 
-### 17.1. Ví dụ migration cột
+### 17.1. Column Migration Example
 
-Giả sử cơ sở dữ liệu đang có bảng:
+Suppose the database already has:
 
 ~~~sql
 CREATE TABLE orders (
@@ -863,256 +863,256 @@ CREATE TABLE orders (
 );
 ~~~
 
-Để thêm ghi chú có thể chọn một bước mở rộng như:
+To add notes, an expansion step might be:
 
 ~~~sql
 ALTER TABLE orders
 ADD COLUMN customer_note VARCHAR(500) NULL;
 ~~~
 
-**Lưu ý:** cú pháp, khóa/bảng bị khóa trong lúc DDL, khả năng thao tác online và chi phí migration khác nhau giữa các hệ quản trị. Đoạn SQL chỉ minh họa sự khác nhau giữa **thêm cột tùy chọn** và **thêm cột bắt buộc có dữ liệu ngay lập tức**.
+**Note:** exact syntax, table locking during DDL, online-operation capability, and migration cost differ across DBMSs. The SQL snippet only illustrates the difference between **adding an optional column** and **adding a required column populated immediately**.
 
-### 17.2. Backfill và ràng buộc NOT NULL
+### 17.2. Backfill and `NOT NULL` Constraints
 
-Nếu sau này muốn `customer_note` bắt buộc:
+If `customer_note` must later become required:
 
-1. Xác định **giá trị hợp lệ theo nghiệp vụ** cho bản ghi cũ, không tự bịa thông tin người dùng.
-2. Cập nhật ứng dụng ghi dữ liệu để không tạo bản ghi mới thiếu trường.
-3. Backfill dữ liệu cũ theo quy tắc được chấp nhận.
-4. Xác minh không còn bản ghi thiếu và các consumer đều hiểu cấu trúc mới.
-5. Chỉ sau đó cân nhắc thêm ràng buộc `NOT NULL`.
+1. Determine a **business-valid value** for existing records rather than fabricating user info.
+2. Update writing apps so new records never omit the field.
+3. Backfill legacy data under agreed rules.
+4. Verify no records remain missing and all consumers understand the new structure.
+5. Only then consider adding a `NOT NULL` constraint.
 
-Đây là thay đổi của **schema lưu trữ**. Nó phải được phối hợp với **schema sự kiện/API**; thêm cột database **không tự động** cập nhật payload ngoài mạng.
+This is a **storage-schema** change. It must be coordinated with **event/API schemas**; adding a database column **does not automatically** update network payloads.
 
-## 18. Sự kiện lưu lâu: hôm nay đọc dữ liệu của nhiều năm trước
+## 18. Long-Lived Events: Reading Multi-Year-Old Data Today
 
-Trong hệ thống hàng đợi và nhật ký sự kiện, thông điệp cũ có thể được đọc lại để:
+In queues and event logs, old messages may be reread to:
 
-- Xây dựng lại báo cáo.
-- Khôi phục trạng thái của một dịch vụ.
-- Tạo consumer mới từ dữ liệu lịch sử.
-- Điều tra lỗi hoặc kiểm toán.
+- Rebuild reports.
+- Restore a service's state.
+- Bootstrap new consumers from historical data.
+- Investigate bugs or perform audits.
 
-Giả sử hôm nay reader v5 phải đọc thông điệp v1, v2, v3 và v4. **Chỉ kiểm tra tương thích với v4** chưa bảo đảm reader v5 đọc được v1. Một chính sách tương thích **xuyên suốt các phiên bản trước** hoặc chiến lược chuyển đổi trung gian có thể cần thiết.
+Suppose today reader v5 must read v1, v2, v3, and v4 messages. **Checking compatibility only with v4** does not guarantee reader v5 can read v1. A compatibility policy **spanning all prior versions** or intermediate conversion strategies may be necessary.
 
-### 18.1. Retention và replay
+### 18.1. Retention and Replay
 
-- **Retention:** dữ liệu được giữ bao lâu.
-- **Replay:** đọc lại thông điệp đã lưu để tái xử lý.
-- **Idempotency:** xử lý cùng một sự kiện nhiều lần mà không tạo tác dụng sai không mong muốn.
-- **Schema history:** giữ lược đồ cũ để giải mã những byte đã ghi.
+- **Retention:** how long data is kept.
+- **Replay:** rereading stored messages for reprocessing.
+- **Idempotency:** processing the same event multiple times without unwanted duplicate side effects.
+- **Schema history:** retaining old schemas to decode stored bytes.
 
-Nếu hệ thống xóa định nghĩa của schema cũ trong khi vẫn giữ dữ liệu cũ, consumer có thể không giải mã được. Nếu định nghĩa còn nhưng **logic nghiệp vụ đã đổi nghĩa**, dữ liệu vẫn có thể được decode mà báo cáo sai.
+If a system deletes old schema definitions while keeping old data, consumers may fail to decode it. If definitions survive yet **business logic changed semantics**, data can still decode while generating wrong reports.
 
-**Schema evolution không thay thế idempotency:** đọc đúng một sự kiện hai lần vẫn có thể tạo hai bút toán nếu nghiệp vụ không chống xử lý lặp bằng `event_id` hoặc cơ chế thích hợp.
+**Schema evolution does not replace idempotency:** accurately reading the same event twice can still create two ledger entries unless business logic guards against duplicate processing via `event_id` or an appropriate mechanism.
 
-### 18.2. Thông điệp tới sai thứ tự
+### 18.2. Out-of-Order Messages
 
-Trong mạng hoặc hệ thống phân tán, sự kiện có thể đến trễ hoặc khác thứ tự mong đợi. Schema hợp lệ không chứng minh thứ tự xử lý đúng. Nếu xử lý cần thứ tự, cần quy định khóa phân vùng, sequence number, version của aggregate hoặc chính sách giải quyết xung đột.
+In networks or distributed systems, events can arrive delayed or out of expected order. A valid schema does not prove valid processing order. If ordering is required, define partition keys, sequence numbers, aggregate versions, or conflict-resolution policies.
 
-Một `occurred_at` đúng định dạng cũng không tự bảo đảm thứ tự toàn cục: đồng hồ giữa máy có thể lệch và nhiều sự kiện có thể có cùng thời điểm.
+A well-formatted `occurred_at` also does not guarantee global order: machine clocks can skew and multiple events can share the same timestamp.
 
-## 19. Rủi ro bảo mật và độ tin cậy khi deserialize
+## 19. Security and Reliability Risks During Deserialization
 
-Dữ liệu đến từ API, tệp hay hàng đợi nên được xem là **không đáng tin** cho đến khi kiểm tra phù hợp.
+Data arriving from APIs, files, or queues should be treated as **untrusted** until properly validated.
 
-### 19.1. Không dùng parser có khả năng thực thi mã cho dữ liệu không tin cậy
+### 19.1. Do Not Use Code-Executing Parsers on Untrusted Data
 
-Nếu chỉ cần dữ liệu, nên dùng bộ phân tích dữ liệu **không thực thi mã** và chỉ chấp nhận kiểu đã biết. Một số cơ chế giải tuần tự hóa đối tượng có thể tạo đối tượng tùy ý hoặc kích hoạt hành vi nguy hiểm khi nhận payload được tạo bởi kẻ tấn công.
+When only data is needed, use a **non-code-executing** data parser accepting only known types. Certain object deserialization mechanisms can instantiate arbitrary objects or trigger dangerous behavior on attacker-crafted payloads.
 
-Ví dụ Python: **không dùng `pickle.loads` với dữ liệu không tin cậy**; `pickle` không được thiết kế như định dạng trao đổi an toàn giữa các bên không tin cậy.
+Python example: **never use `pickle.loads` on untrusted data**; `pickle` was not designed as a safe interchange format between untrusted parties.
 
-### 19.2. Kiểm tra giới hạn tài nguyên
+### 19.2. Check Resource Limits
 
-Ngay cả một tài liệu JSON đúng cú pháp vẫn có thể rất lớn hoặc lồng nhau quá sâu, gây tiêu thụ RAM/CPU bất thường. Hệ thống nên có giới hạn về:
+Even syntactically valid JSON can be huge or deeply nested, triggering excessive RAM/CPU consumption. Systems should enforce limits on:
 
-- Kích thước byte của payload.
-- Độ sâu và số phần tử tối đa.
-- Độ dài chuỗi/array.
-- Thời gian xử lý và mức sử dụng bộ nhớ.
-- Số lượng thông điệp xử lý đồng thời.
+- Payload byte size.
+- Maximum nesting depth and element count.
+- String/array lengths.
+- Processing time and memory consumption.
+- Concurrent message processing count.
 
-Bộ xác thực schema không tự động thay thế mọi biện pháp giới hạn tài nguyên.
+Schema validators do not automatically replace all resource-limiting safeguards.
 
-### 19.3. Khóa lặp và giá trị không chuẩn
+### 19.3. Duplicate Keys and Non-Standard Values
 
-Một chuỗi JSON như:
+A JSON string such as:
 
 ~~~json
 {"amount_minor": 100, "amount_minor": 999999}
 ~~~
 
-có **tên khóa trùng lặp**. Các bộ parser có thể xử lý khác nhau: lấy giá trị đầu, lấy giá trị cuối hoặc từ chối. Nếu các lớp kiểm tra và xử lý hiểu khác, dữ liệu có thể vượt qua bước kiểm tra bằng một giá trị rồi được sử dụng theo giá trị khác.
+contains **duplicate key names**. Parsers can behave differently: pick the first value, pick the last value, or reject. If validation and processing layers interpret them differently, data can pass validation with one value and get processed using another.
 
-JSON chuẩn cũng **không có** các số đặc biệt `NaN`, `Infinity` và `-Infinity`. Một số thư viện chấp nhận chúng theo chế độ mở rộng; hợp đồng trao đổi nên từ chối hoặc xử lý tường minh.
+Standard JSON also **excludes** special numbers `NaN`, `Infinity`, and `-Infinity`. Some libraries accept them in extended modes; interchange contracts should explicitly reject or handle them.
 
-### 19.4. Chữ ký số và canonicalization
+### 19.4. Digital Signatures and Canonicalization
 
-Nếu ký số trên **byte payload**, thay đổi khoảng trắng, thứ tự trường hoặc cách escape Unicode có thể làm chữ ký không còn khớp, dù đối tượng JSON vẫn có cùng ý nghĩa. Nếu ký trên **dữ liệu chuẩn hóa**, hai bên phải thống nhất một phương pháp canonicalization chính xác.
+If signing **payload bytes**, changing whitespace, field order, or Unicode escaping invalidates the signature even though the JSON object keeps the same meaning. If signing **canonicalized data**, both sides must agree on an exact canonicalization method.
 
-**Không tự giả định** `sort_keys=True` đã đủ cho một chuẩn chữ ký an toàn: còn những vấn đề như biểu diễn số, ký tự Unicode, khóa trùng, thời gian và cách mã hóa byte. Hãy dùng một chuẩn và thư viện được thiết kế cho mục tiêu mật mã tương ứng.
+**Never assume** `sort_keys=True` suffices for secure signing: issues remain around number formatting, Unicode characters, duplicate keys, timestamps, and byte encoding. Use standards and libraries specifically designed for cryptographic purposes.
 
-## 20. Kiểm thử tương thích phải bao phủ nhiều phiên bản
+## 20. Compatibility Testing Must Cover Multiple Versions
 
-Kiểm thử một schema mới chỉ với một payload mới **chưa đủ**. Cần kiểm tra những cặp writer/reader mà hệ thống sẽ gặp khi deploy và replay.
+Testing a new schema with only a new payload **is insufficient**. Test every writer/reader pairing the system will encounter during rollout and replay.
 
-### 20.1. Ma trận kiểm thử
+### 20.1. Test Matrix
 
-| Dữ liệu | Reader cũ | Reader mới | Kết quả cần quan sát |
+| Data | Old Reader | New Reader | Expected Outcome |
 | --- | --- | --- | --- |
-| Payload v1 đầy đủ | Có | Có | Đúng bốn trường cơ bản |
-| Payload v2 thêm `customer_note` | Có, nếu được hỗ trợ | Có | Reader cũ bỏ qua/giữ được trường theo chính sách |
-| Payload v2 không có ghi chú | Có | Có | Reader mới không giả định trường luôn xuất hiện |
-| Payload với ghi chú `null` | Theo hợp đồng | Theo hợp đồng | Nếu schema chỉ cho `string`, phải từ chối |
-| Payload thiếu `order_id` | Từ chối | Từ chối | Trường bắt buộc |
-| Payload `amount_minor = -1` | Từ chối | Từ chối | Ràng buộc nghiệp vụ |
-| Payload số tiền là chuỗi | Từ chối hoặc adapter tường minh | Tương tự | Không ép kiểu âm thầm |
-| Payload có trường mới chưa biết | Theo chính sách | Theo chính sách | Không crash hay làm mất dữ liệu ngoài ý muốn |
-| Dữ liệu lịch sử từ lưu trữ | Kiểm thử theo nhu cầu | Có | Replay thành công, giữ nghĩa |
-| Payload nhiều MB hoặc quá sâu | Có giới hạn | Có giới hạn | Không làm cạn tài nguyên |
+| Complete v1 payload | Yes | Yes | Correct four core fields |
+| v2 payload with `customer_note` | Yes, if supported | Yes | Old reader ignores/preserves field per policy |
+| v2 payload without note | Yes | Yes | New reader does not assume field always appears |
+| Payload with `null` note | Per contract | Per contract | If schema allows only `string`, must reject |
+| Payload missing `order_id` | Reject | Reject | Required field |
+| Payload `amount_minor = -1` | Reject | Reject | Business constraint |
+| Payload with string amount | Reject or explicit adapter | Same | No silent type coercion |
+| Payload with unknown new field | Per policy | Per policy | No crash or unintended data loss |
+| Historical data from storage | Test as needed | Yes | Replay succeeds, semantics preserved |
+| Multi-MB or deeply nested payload | Bounded | Bounded | No resource exhaustion |
 
-### 20.2. Consumer-driven contract test
+### 20.2. Consumer-Driven Contract Tests
 
-Một cách thực tế là mỗi consumer công bố:
+A practical method has each consumer publish:
 
-- Những trường **cần**.
-- Kiểu dữ liệu và ý nghĩa mà nó dựa vào.
-- Cách xử lý trường tùy chọn và trường lạ.
-- Phiên bản tối thiểu/tối đa mà nó hỗ trợ.
+- Fields it **requires**.
+- Data types and semantics it relies on.
+- How it handles optional and unknown fields.
+- Minimum/maximum versions it supports.
 
-Producer kiểm tra các hợp đồng ấy **trước khi triển khai thay đổi**. Tuy nhiên contract test chỉ bao phủ các trường hợp được mô tả; vẫn cần kiểm thử tích hợp, dữ liệu lịch sử và giám sát khi chạy.
+Producers test against those contracts **before deploying changes**. Yet contract tests cover only documented scenarios; integration tests, historical-data tests, and runtime monitoring remain necessary.
 
-### 20.3. Thử đổi thứ tự triển khai và rollback
+### 20.3. Testing Rollout Order and Rollback
 
-Nên thử tối thiểu các kịch bản:
+Test at least these scenarios:
 
-1. Reader mới + writer cũ.
-2. Reader cũ + writer mới, nếu hệ thống cho phép cấu hình này.
-3. Consumer mới đọc thông điệp cũ từ kho lưu trữ.
-4. Producer mới rollback về phiên bản cũ khi consumer đã nâng cấp.
-5. Thông điệp bị gửi lại hoặc tới trễ trong lúc nhiều phiên bản cùng tồn tại.
+1. New reader + old writer.
+2. Old reader + new writer, if the system permits this configuration.
+3. New consumer reading old messages from storage.
+4. New producer rolling back to old version after consumers have upgraded.
+5. Messages redelivered or arriving delayed while multiple versions coexist.
 
-Một thay đổi chỉ an toàn khi **những cấu hình thực sự có thể xuất hiện** đều đã có cách xử lý rõ ràng.
+A change is safe only when **every configuration that can actually arise** has a clear handling path.
 
-## 21. Chi phí của định dạng và việc đổi phiên bản
+## 21. Cost of Formats and Version Changes
 
-Tuần tự hóa và giải tuần tự hóa có chi phí CPU, RAM, dung lượng truyền và lưu trữ. Lựa chọn định dạng nên căn cứ nhu cầu:
+Serialization and deserialization carry CPU, RAM, network bandwidth, and storage costs. Format choices should follow needs:
 
-| Tiêu chí | Câu hỏi cần xem |
+| Criterion | Questions to Consider |
 | --- | --- |
-| Kích thước payload | Có cần tiết kiệm byte đường truyền hoặc ổ đĩa không? |
-| CPU serialize/deserialize | Có hàng triệu thông điệp mỗi giây không? |
-| Dễ quan sát | Có cần đọc log/thông điệp bằng mắt hoặc `curl` không? |
-| Chi phí schema | Ai quản lý schema, sinh mã, đăng ký phiên bản và kiểm tra tương thích? |
-| Phối hợp nhiều ngôn ngữ | Các bên dùng kiểu số, thời gian, null và Unicode như thế nào? |
-| Truy cập dữ liệu | Cần đọc toàn bộ bản ghi hay chỉ vài cột? |
-| Lưu trữ lâu dài | Có cần replay dữ liệu nhiều năm sau không? |
+| Payload size | Need to save network or disk bytes? |
+| Serialize/deserialize CPU | Millions of messages per second? |
+| Observability | Need to read logs/messages by eye or `curl`? |
+| Schema overhead | Who manages schemas, codegen, version registration, and compatibility checks? |
+| Cross-language coordination | How do parties handle numbers, timestamps, null, and Unicode? |
+| Data access | Read whole records or only a few columns? |
+| Long-term storage | Need to replay data years later? |
 
-### 21.1. Đánh giá độ phức tạp thuật toán của serialize
+### 21.1. Assessing Algorithmic Complexity of Serialization
 
-Nếu một payload gồm n phần tử và ta phải đọc/ghi mọi phần tử, việc tuần tự hóa thường cần ít nhất **Ω(n)** thao tác xử lý phần tử trong mô hình mỗi phần tử có kích thước hằng số; việc xuất một chuỗi byte dài B thường đòi hỏi chi phí liên quan B.
+If a payload has `n` elements and every element must be read/written, serialization typically requires at least **Ω(n)** element-processing steps under a constant-element-size model; emitting a byte sequence of length `B` generally incurs cost tied to `B`.
 
-Nhưng không thể khẳng định mọi thao tác JSON đều O(n) theo số phần tử nếu:
+Yet one cannot claim every JSON operation is `O(n)` in element count if:
 
-- Mỗi chuỗi có thể rất dài.
-- Phải sắp xếp khóa để canonicalize.
-- Có kiểm tra schema phức tạp hoặc ràng buộc liên trường.
-- Có nén, mã hóa bảo mật, chuyển đổi phiên bản hoặc truy cập mạng.
+- Individual strings can be huge.
+- Keys must be sorted for canonicalization.
+- Complex schema or cross-field constraints run.
+- Compression, encryption, version conversion, or network I/O is involved.
 
-**Kích thước phù hợp** có thể là số trường, số phần tử lồng nhau hoặc **tổng số byte**, tùy thuật toán đang phân tích.
+**The right size metric** may be field count, nested element count, or **total byte count**, depending on the algorithm being analyzed.
 
-### 21.2. Đánh đổi khi giữ nhiều phiên bản
+### 21.2. Trade-Offs of Supporting Multiple Versions
 
-Hỗ trợ nhiều phiên bản có thể cần:
+Supporting multiple versions can require:
 
-- Nhiều adapter đọc và ghi.
-- Bộ kiểm thử tương thích theo ma trận.
-- Lưu trữ schema cũ.
-- Thêm byte cho envelope/metadata.
-- Công việc backfill, dual-write và giám sát triển khai.
+- Multiple read and write adapters.
+- Matrix-based compatibility test suites.
+- Retaining historical schemas.
+- Extra bytes for envelopes/metadata.
+- Backfills, dual-writes, and rollout monitoring.
 
-Đây là chi phí có thật. Nhưng bỏ qua tương thích có thể gây lỗi dữ liệu, mất thông điệp, downtime hoặc khó rollback; vì vậy mục tiêu không phải “ít version nhất bằng mọi giá” mà là **chu trình thay đổi có kiểm soát**.
+These costs are real. Yet ignoring compatibility causes data errors, lost messages, downtime, or painful rollbacks; therefore the goal is not "fewest versions at all costs", but **a controlled change lifecycle**.
 
-## 22. Sai lầm thường gặp
+## 22. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Coi JSON hợp lệ cú pháp là dữ liệu hợp lệ | Chấp nhận số tiền âm, sai kiểu hoặc thiếu trường | Kiểm tra schema và ràng buộc nghiệp vụ |
-| Cho rằng thêm trường luôn tương thích | Reader cũ từ chối trường lạ | Thử đúng reader/writer thực tế |
-| Cho rằng trường tùy chọn đồng nghĩa `null` được phép | Sai kiểu khi trường xuất hiện với `null` | Phân biệt vắng mặt và null |
-| Cho rằng `default` trong JSON Schema tự điền | Reader vẫn nhận dữ liệu thiếu | Kiểm tra cách thư viện áp dụng default |
-| Đổi tên trường và xóa tên cũ ngay | Consumer cũ, dữ liệu lịch sử bị lỗi | Dùng adapter hoặc giai đoạn cả hai tên |
-| Giữ kiểu integer nhưng đổi đơn vị đo | Tất cả phép tính có thể sai mà validator không phát hiện | Version hóa cả **ngữ nghĩa** |
-| Dùng `float` tùy ý cho tiền | Có thể mất chính xác | Số nguyên minor units hoặc decimal phù hợp |
-| Đổi giây sang mili giây không thông báo | Thời điểm sai theo hệ số 1.000 | Ghi rõ đơn vị và thực hiện chuyển đổi |
-| Tái sử dụng field number Protobuf | Giải mã nhầm dữ liệu cũ | Giữ số hiệu ổn định, dùng reserved |
-| Chỉ test schema mới với payload mới | Không phát hiện lỗi replay hoặc triển khai xen kẽ | Test ma trận phiên bản và rollback |
-| Xóa schema cũ khi còn dữ liệu cũ | Không giải mã được dữ liệu lịch sử | Giữ schema history và chiến lược chuyển đổi |
-| Bỏ qua unknown fields khi chuyển tiếp | Làm mất thông tin mà dịch vụ tương lai cần | Quy định cách bảo toàn hoặc chuyển đổi |
-| Dùng deserializer đối tượng nguy hiểm với dữ liệu ngoài | Rủi ro thực thi mã | Chọn parser dữ liệu an toàn, giới hạn kiểu |
-| Dùng JSON không chuẩn để ký số | Chữ ký không ổn định giữa hai triển khai | Dùng canonicalization và chuẩn mật mã phù hợp |
-| Nghĩ schema registry thay thế được kiểm thử nghiệp vụ | Schema đúng kiểu nhưng sai nghĩa | Kiểm thử contract và quy tắc nghiệp vụ riêng |
+| Treating syntactically valid JSON as valid data | Accepts negative money, wrong types, or missing fields | Validate schema and business constraints |
+| Assuming adding a field is always compatible | Old readers reject unknown fields | Test against actual readers/writers |
+| Assuming optional field means `null` is allowed | Type error when field appears as `null` | Distinguish absence from null |
+| Assuming `default` in JSON Schema auto-fills | Readers still receive missing data | Check how libraries apply defaults |
+| Renaming a field and dropping the old name immediately | Old consumers and historical data break | Use adapters or dual-field phase |
+| Keeping integer type while changing measurement unit | All math goes wrong unnoticed by validators | Version **semantics** too |
+| Using arbitrary `float` for money | Precision loss | Use minor-unit integers or proper decimals |
+| Switching seconds to milliseconds unannounced | Timestamps off by factor of 1,000 | State units explicitly and convert |
+| Reusing Protobuf field numbers | Misdecodes historical data | Keep field numbers stable, use `reserved` |
+| Testing new schema only with new payloads | Misses replay or mixed-version rollout bugs | Test version matrix and rollbacks |
+| Deleting old schemas while old data remains | Unable to decode historical data | Keep schema history and migration strategy |
+| Dropping unknown fields when forwarding | Loses data future services need | Define preservation or conversion policies |
+| Using dangerous object deserializers on external data | Code-execution risk | Choose safe data parsers, restrict types |
+| Signing non-canonical JSON digitally | Signatures mismatch across implementations | Use canonicalization and cryptographic standards |
+| Thinking a schema registry replaces business tests | Schema is type-valid yet semantically wrong | Test contracts and business rules separately |
 
-## 23. Bài tập tự luyện
+## 23. Self-Practice Exercises
 
-### Bài 1 — Phân biệt các giai đoạn
+### Exercise 1 — Distinguishing Stages
 
-Cho đối tượng Python `{"name": "Hà", "age": 20}`. Hãy giải thích:
+Given Python object `{"name": "Ha", "age": 20}`. Explain:
 
-1. `json.dumps` tạo giá trị thuộc kiểu gì?
-2. `.encode("utf-8")` tạo giá trị thuộc kiểu gì?
-3. `json.loads` có tự kiểm tra `age >= 0` không?
+1. What type of value does `json.dumps` produce?
+2. What type of value does `.encode("utf-8")` produce?
+3. Does `json.loads` automatically validate `age >= 0`?
 
-### Bài 2 — Thêm trường mới
+### Exercise 2 — Adding a New Field
 
-Một API v1 trả `{"id":"S01","name":"Lan"}`. v2 thêm `"avatar_url"` tùy chọn. Hãy mô tả điều kiện cần để **reader mới đọc dữ liệu cũ** và **reader cũ đọc dữ liệu mới**.
+An API v1 returns `{"id":"S01","name":"Lan"}`. v2 adds an optional `"avatar_url"`. Describe the conditions required for **new readers to read old data** and **old readers to read new data**.
 
-### Bài 3 — Bắt buộc và tùy chọn
+### Exercise 3 — Required and Optional
 
-Với schema có `required: ["order_id"]`, khai báo `customer_note` là string nhưng không required, hãy đánh giá:
+With a schema having `required: ["order_id"]` and `customer_note` declared as string without being required, evaluate:
 
-1. Thiếu `customer_note`.
+1. Missing `customer_note`.
 2. `customer_note = ""`.
 3. `customer_note = null`.
-4. Thiếu `order_id`.
+4. Missing `order_id`.
 
-*Gợi ý:* Nếu không có ràng buộc bổ sung, (1) và (2) có thể hợp lệ; (3) sai kiểu; (4) thiếu trường bắt buộc.
+*Hint:* Without extra constraints, (1) and (2) can be valid; (3) has the wrong type; (4) is missing a required field.
 
-### Bài 4 — Ma trận tương thích
+### Exercise 4 — Compatibility Matrix
 
-Reader v1 từ chối tất cả trường lạ. Reader v2 thêm trường `region` tùy chọn và vẫn đọc trường cũ. Writer v2 luôn gửi `region`. Hãy lập ma trận hai reader × hai writer và kết luận thay đổi có tương thích ngược, tương thích xuôi hay cả hai không.
+Reader v1 rejects all unknown fields. Reader v2 adds an optional `region` field and still reads old fields. Writer v2 always sends `region`. Build a two-reader × two-writer matrix and conclude whether the change is backward compatible, forward compatible, or both.
 
-### Bài 5 — Đổi tên trường
+### Exercise 5 — Renaming a Field
 
-Một dịch vụ muốn đổi `student_id` thành `learner_id`. Hãy viết kế hoạch **expand–migrate–contract** với tối thiểu năm bước và nêu trường hợp rollback nào có thể làm lộ lỗi.
+A service wants to rename `student_id` to `learner_id`. Write an **expand–migrate–contract** plan with at least five steps and state which rollback scenario could expose a bug.
 
-### Bài 6 — Đổi đơn vị
+### Exercise 6 — Changing Units
 
-V1 có `duration = 90` nghĩa là **90 giây**. V2 muốn `duration = 90000` nghĩa là **90.000 mili giây**. Vì sao cả hai đều là số nguyên mà vẫn có thể không tương thích? Hãy đề xuất tên trường hoặc phiên bản hóa rõ ràng hơn.
+V1 has `duration = 90` meaning **90 seconds**. V2 wants `duration = 90000` meaning **90,000 milliseconds**. Why can both still be integers yet incompatible? Suggest clearer field naming or versioning.
 
-### Bài 7 — Protobuf
+### Exercise 7 — Protobuf
 
-Một thông điệp đã dùng số hiệu trường 3 cho `currency`. Nhóm phát triển muốn xóa trường này rồi dùng lại số 3 cho `customer_note`. Hãy chỉ ra rủi ro và cách quản lý field number an toàn hơn.
+A message used field number 3 for `currency`. The team wants to delete that field and reuse number 3 for `customer_note`. Point out the risk and safer field-number management.
 
-### Bài 8 — Thông điệp lịch sử
+### Exercise 8 — Historical Messages
 
-Hàng đợi lưu được dữ liệu hai năm; ứng dụng hiện là v5 nhưng một phần dữ liệu là v1. Tại sao kiểm tra tương thích v5 với v4 chưa đủ? Cần kiểm tra những cặp writer/reader nào khi replay?
+A queue retains two years of data; the app is now at v5 yet part of the data is v1. Why is testing compatibility of v5 against v4 alone insufficient? Which writer/reader pairs must be tested for replay?
 
-### Bài 9 — JSON không bảo toàn byte
+### Exercise 9 — JSON Does Not Preserve Bytes
 
-Hai chuỗi `{"a":1,"b":2}` và `{"b":2,"a":1}` có những điểm giống và khác nào? Khi ký số, vì sao phải xác định rõ ký **byte gốc** hay ký **dữ liệu được chuẩn hóa**?
+What similarities and differences exist between `{"a":1,"b":2}` and `{"b":2,"a":1}`? When digitally signing, why must you specify whether you sign **raw bytes** or **canonicalized data**?
 
-### Bài 10 — Validation và tính đúng nghiệp vụ
+### Exercise 10 — Validation vs. Business Correctness
 
-Một payload có `amount_minor=100000` và `currency="VND"`, hoàn toàn hợp lệ theo schema. Nhưng thực tế đơn hàng chỉ có giá trị 10.000 VND. Đây là lỗi tuần tự hóa, lỗi schema hay lỗi nghiệp vụ? Làm sao phát hiện?
+A payload has `amount_minor=100000` and `currency="VND"`, completely valid against the schema. Yet the actual order is worth only 10,000 VND. Is this a serialization error, schema error, or business error? How do you detect it?
 
-### Bài 11 — Đọc và ghi JSON bằng Python
+### Exercise 11 — Reading and Writing JSON in Python
 
-Dựa vào phần 15, hãy bổ sung trường tùy chọn `sales_channel` có giá trị `"web"` hoặc `"mobile"`. Viết quy tắc khi trường thiếu, khi xuất hiện giá trị lạ và khi đọc–ghi qua một consumer chưa hiểu trường.
+Building on section 15, add an optional `sales_channel` field accepting `"web"` or `"mobile"`. Write rules for when the field is missing, when an unknown value appears, and when passing through a consumer that does not yet understand the field.
 
-### Bài 12 — Thời gian và múi giờ
+### Exercise 12 — Time and Timezones
 
-So sánh ba giá trị:
+Compare three values:
 
 ~~~text
 2026-11-29T08:30:00Z
@@ -1120,43 +1120,43 @@ So sánh ba giá trị:
 2026-11-29T08:30:00
 ~~~
 
-Hai giá trị đầu biểu diễn cùng thời điểm không? Giá trị cuối thiếu thông tin nào? Nếu API chỉ truyền số `1795941000`, cần biết thêm điều gì để diễn giải đúng?
+Do the first two represent the same instant? What information is missing in the last one? If an API sends only the number `1795941000`, what else is needed to interpret it correctly?
 
-### Bài 13 — Chọn định dạng
+### Exercise 13 — Choosing Formats
 
-Một dịch vụ yêu cầu JSON dễ debug; hệ thống phân tích dữ liệu cần lưu hàng tỷ sự kiện theo cột; hệ thống RPC cần thông điệp nhị phân có schema. Hãy nêu ưu và nhược điểm khi cân nhắc JSON, Parquet và Protobuf cho từng nhu cầu, tránh chỉ dựa vào kích thước byte.
+One service needs easily debuggable JSON; an analytics system needs to store billions of events column-wise; an RPC system needs typed binary messages with schemas. List pros and cons when evaluating JSON, Parquet, and Protobuf for each need, without judging solely by byte size.
 
-### Bài 14 — Chi phí và bảo mật
+### Exercise 14 — Cost and Security
 
-Một consumer nhận JSON lên tới 100 MB, có thể lồng sâu hàng nghìn lớp. Ngoài việc kiểm tra schema, hãy đề xuất các giới hạn an toàn về kích thước, độ sâu, thời gian, số lượng thông điệp và bộ nhớ.
+A consumer receives JSON up to 100 MB, possibly nested thousands of levels deep. Beyond schema checking, propose safety limits on size, depth, time, message count, and memory.
 
-## 24. Checklist trước khi thay đổi định dạng dữ liệu
+## 24. Pre-Change Checklist for Data Formats
 
-1. **Đối tượng dữ liệu là gì?** Đang thay đổi bảng DB, payload API, sự kiện hay định dạng tệp?
-2. **Định dạng và bảng mã nào?** JSON/UTF-8, CSV, Protobuf, Avro hay định dạng khác?
-3. **Schema mô tả đầy đủ chưa?** Tên, kiểu, đơn vị, miền giá trị, trường bắt buộc, null và default?
-4. **Ý nghĩa nghiệp vụ có thay đổi không?** Đơn vị tiền, thời gian, mã định danh, thứ tự hay trạng thái?
-5. **Reader cũ gặp writer mới sẽ thế nào?** Có chấp nhận trường lạ, kiểu mới và giá trị enum mới?
-6. **Reader mới gặp dữ liệu cũ sẽ thế nào?** Có xử lý trường thiếu và lịch sử không?
-7. **Phiên bản được quản lý ở đâu?** Envelope, header, schema ID, registry hay API version?
-8. **Thay đổi có theo quy tắc định dạng không?** Protobuf field numbers, Avro schema resolution, JSON Schema validation?
-9. **Có lộ trình expand–migrate–contract không?** Thứ tự triển khai, backfill, dual-write, rollback?
-10. **Dữ liệu cũ được giữ bao lâu?** Replay, backup, schema history và consumer chưa cập nhật?
-11. **Phần mềm xử lý trường không biết ra sao?** Bỏ qua, giữ nguyên, chuyển đổi hay từ chối có giải thích?
-12. **Đã kiểm tra các lỗi đặc biệt?** Trường trùng, số lớn, null, chuỗi rỗng, Unicode, thời gian, payload quá lớn?
-13. **Có kiểm thử hợp đồng thực tế?** Ma trận writer/reader, dữ liệu lịch sử, rollback và thử lại?
-14. **Đã xác định chi phí vận hành?** CPU serialize, RAM, byte qua mạng, lưu trữ, backfill?
-15. **Có cách giám sát sau phát hành?** Tỷ lệ lỗi schema, thông điệp bị loại, độ trễ và dữ liệu thiếu?
+1. **What is the data artifact?** Changing a DB table, API payload, event, or file format?
+2. **Which format and character encoding?** JSON/UTF-8, CSV, Protobuf, Avro, or another?
+3. **Is the schema complete?** Names, types, units, domains, required fields, null, and defaults?
+4. **Did business semantics change?** Currency units, timestamps, identifiers, ordering, or statuses?
+5. **What happens when an old reader meets a new writer?** Does it tolerate unknown fields, new types, and new enum values?
+6. **What happens when a new reader meets old data?** Does it handle missing fields and historical data?
+7. **Where is versioning managed?** Envelope, header, schema ID, registry, or API version?
+8. **Does the change obey format rules?** Protobuf field numbers, Avro schema resolution, JSON Schema validation?
+9. **Is there an expand–migrate–contract roadmap?** Rollout sequence, backfill, dual-write, rollback?
+10. **How long is old data kept?** Replay, backups, schema history, and un-updated consumers?
+11. **How does software handle unknown fields?** Ignore, preserve, convert, or reject with explanation?
+12. **Were special edge cases tested?** Duplicate keys, large integers, null, empty strings, Unicode, timestamps, oversized payloads?
+13. **Are there real contract tests?** Writer/reader matrix, historical data, rollback, and retries?
+14. **Have operational costs been assessed?** Serialization CPU, RAM, network bytes, storage, backfill?
+15. **Is post-release monitoring in place?** Schema error rates, rejected messages, latency, and missing data?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Tuần tự hóa** chuyển dữ liệu trong chương trình thành biểu diễn để lưu/truyền; **giải tuần tự hóa** đọc biểu diễn trở lại. JSON hợp lệ về cú pháp **không tự bảo đảm dữ liệu hợp lệ theo nghiệp vụ**.
-- **Lược đồ** mô tả tên trường, kiểu dữ liệu, ràng buộc và cách hiểu giá trị. Hợp đồng còn phải quy định **đơn vị, ý nghĩa và cách xử lý dữ liệu thiếu**.
-- **Tương thích ngược** thường nói reader mới đọc được writer cũ; **tương thích xuôi** nói reader cũ đọc được writer mới. Cần kiểm tra **reader và writer thực tế**, không chỉ so hai tệp schema.
-- **Thêm trường tùy chọn** thường dễ triển khai hơn thêm trường bắt buộc; **đổi tên, đổi kiểu hoặc đổi ý nghĩa** có thể phá vỡ hệ thống mà parser không phát hiện.
-- **Trường vắng mặt, null và mặc định** có thể mang nghĩa khác nhau. JSON Schema `default` không mặc nhiên tự điền dữ liệu.
-- **Các định dạng có quy tắc evolution khác nhau**: Protobuf dùng field numbers, Avro giải lược đồ writer/reader, JSON cần chính sách từ ứng dụng.
-- **Expand–migrate–contract**, schema history, ma trận tương thích, kiểm thử rollback và replay giúp giảm rủi ro khi nhiều phiên bản cùng tồn tại.
-- **Dữ liệu đúng định dạng vẫn có thể sai thực tế**. Cần kết hợp xác thực, kiểm thử nghiệp vụ, quản lý thay đổi, bảo mật deserialize và theo dõi hệ thống.
+- **Serialization** turns in-memory data into a storable/transmittable representation; **deserialization** reads it back. Syntactically valid JSON **does not guarantee business-valid data**.
+- **Schemas** describe field names, data types, constraints, and how values are interpreted. Contracts must also specify **units, semantics, and missing-data handling**.
+- **Backward compatibility** typically means new readers can read old writers; **forward compatibility** means old readers can read new writers. Test **real readers and writers**, not just two schema files.
+- **Adding optional fields** is usually easier to roll out than adding required fields; **renaming, changing types, or changing semantics** can break systems without parsers catching it.
+- **Missing fields, null, and defaults** can carry different meanings. JSON Schema `default` does not automatically populate missing data.
+- **Formats have different evolution rules**: Protobuf uses field numbers, Avro resolves writer/reader schemas, and JSON relies on application-level policies.
+- **Expand–migrate–contract**, schema history, compatibility matrices, rollback tests, and replay testing reduce risks when multiple versions coexist.
+- **Well-formatted data can still be factually wrong.** Combine validation, business tests, change management, safe deserialization, and system monitoring.
 
-**Câu hỏi tự kiểm tra:** Một dịch vụ mới phát sự kiện có thêm trường `customer_note`; dịch vụ cũ đôi khi vẫn chạy, và hệ thống phải đọc lại dữ liệu cách đây hai năm. Những điều kiện nào giúp thay đổi này **đọc được theo cả hai hướng**, và bạn cần kiểm tra gì trước khi kết luận có thể xóa hoàn toàn cách đọc dữ liệu cũ?
+**Self-check question:** A new service emits events with an added `customer_note` field; older services still run occasionally, and the system must reread two-year-old data. Which conditions enable this change to be **readable in both directions**, and what must you verify before concluding that legacy reading logic can be completely removed?

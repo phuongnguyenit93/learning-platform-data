@@ -1,652 +1,652 @@
-# Chia lát dọc để tạo kết quả có thể kiểm chứng
+# Vertical Slicing to Deliver Verifiable Results
 
-Một nhóm nhận yêu cầu: “Người học có thể tiếp tục xem video từ vị trí đã dừng”. Nhóm chia việc thành ba mục: **xây giao diện**, **viết API**, **tạo bảng lưu tiến độ**. Sau một tuần, từng mục đều có thể báo “xong”, nhưng người học vẫn không tiếp tục được bài học: giao diện chưa gọi API đúng, API chưa được tích hợp với dữ liệu thật và hành vi khôi phục chưa được kiểm tra.
+A team receives a requirement: "Learners can resume watching a video from where they stopped." The team splits the work into three items: **build the UI**, **write the API**, and **create the progress table**. After a week, each item can be marked "done," yet learners still cannot resume a lesson: the UI is not calling the API properly, the API is not integrated with real storage, and the restore behavior has never been tested.
 
-Nếu nhóm chia thành một phần nhỏ hơn nhưng **đi xuyên qua các lớp cần thiết** — từ thao tác của người học đến logic nghiệp vụ, lưu trữ và phản hồi trên màn hình — họ có thể kiểm chứng một hành vi hoàn chỉnh sớm hơn. Cách chia này được gọi là **chia lát dọc (vertical slicing)**.
+If the team instead splits into a smaller piece that **cuts across the required layers**—from learner interaction to business logic, persistence, and screen feedback—they can verify a complete behavior much sooner. This approach is called **vertical slicing**.
 
-Trong chương **User story** của module **AGILE_DEVELOPMENT**, mục tiêu không phải đơn thuần “chia ticket nhỏ để làm nhanh”. Nhóm cần tạo ra từng phần sản phẩm có thể dùng và kiểm chứng, từ đó nhận phản hồi sớm, điều chỉnh backlog, giao sản phẩm tăng dần và cải tiến liên tục. Các thực hành Scrum, Kanban, XP và số đo dòng công việc đều hỗ trợ mục tiêu ấy.
+In the **User story** chapter of the **AGILE_DEVELOPMENT** module, the aim is not simply "splitting tickets small to move fast." The team needs to create usable, verifiable slices of the product, gather early feedback, adapt the backlog, deliver incrementally, and continuously improve. Scrum, Kanban, XP, and flow metrics all support that aim.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **lát dọc tạo hành vi đầu cuối** với **cắt ngang theo thành phần kỹ thuật**.
-- Chọn ranh giới một lát dọc theo người dùng, tình huống, quy tắc nghiệp vụ và kết quả mong đợi.
-- Tách một story lớn thành nhiều story nhỏ có giá trị, có tiêu chí chấp nhận và có thể kiểm chứng độc lập.
-- Phân biệt bằng chứng **đã làm đúng** với bằng chứng **thật sự tạo giá trị**.
-- Nhận diện các nguy cơ khi “chia nhỏ” bằng cách trì hoãn kiểm thử, phân quyền, tích hợp hoặc chất lượng cần thiết.
-- Dùng phản hồi, backlog, Sprint Goal, WIP và các chỉ số dòng công việc để cải thiện cách chia lát.
+- Distinguish **vertical slices delivering end-to-end behavior** from **horizontal slices split by technical component**.
+- Choose slice boundaries by user, scenario, business rule, and expected outcome.
+- Break a large story into smaller valuable stories with acceptance criteria and independent verifiability.
+- Distinguish evidence of **building it right** from evidence of **genuinely creating value**.
+- Spot the risks of "splitting small" by deferring testing, authorization, integration, or essential quality.
+- Use feedback, the backlog, Sprint Goals, WIP, and flow metrics to improve slicing.
 
-## 1. Lát dọc là gì?
+## 1. What Is a Vertical Slice?
 
-**Lát dọc (vertical slice)** là một phần chức năng nhỏ thực hiện được **một hành vi có ý nghĩa từ đầu đến cuối**, đi qua những thành phần hệ thống cần thiết cho hành vi đó. Chẳng hạn, trong một hệ thống web, lát dọc có thể bao gồm:
+A **vertical slice** is a small portion of functionality that delivers **one meaningful end-to-end behavior**, passing through whichever system components that behavior needs. For instance, in a web system, a vertical slice might include:
 
-1. Một điểm vào cho người dùng như màn hình, nút hoặc API dành cho ứng dụng khách.
-2. Kiểm tra đầu vào, phân quyền và quy tắc nghiệp vụ cần thiết.
-3. Xử lý và lưu/đọc dữ liệu nếu hành vi cần dữ liệu bền vững.
-4. Một kết quả mà người dùng hoặc hệ thống gọi có thể quan sát, kể cả trường hợp lỗi quan trọng.
-5. Kiểm thử, tích hợp và các điều kiện chất lượng liên quan để phần đó thực sự có thể sử dụng.
+1. An entry point for the user, such as a screen, button, or client-facing API.
+2. Necessary input validation, authorization, and business rules.
+3. Processing and storing/reading data if persistence is required.
+4. An observable result for the user or calling system, including key error states.
+5. Testing, integration, and quality conditions so the slice is genuinely usable.
 
-Đây là cách **chia phạm vi chức năng**, không phải yêu cầu mọi story đều phải tạo đủ giao diện, backend và database mới. Nếu hành vi chỉ cần thay đổi một thành phần đã có, lát dọc có thể chỉ chạm một thành phần. Điều quan trọng là **hành vi đầu cuối hoạt động được**, chứ không phải số lượng lớp code được sửa.
+This is a way of **scoping functionality**, not a rule that every story must touch a brand-new UI, backend, and database. If a behavior only requires changing one existing component, the vertical slice may touch only that component. What matters is that **end-to-end behavior works**, not how many architectural layers were edited.
 
-Ngược lại, **lát ngang (horizontal slice)** phân chia theo bộ phận hoặc lớp kỹ thuật: “hoàn thành toàn bộ database”, “hoàn thành toàn bộ API”, “hoàn thành toàn bộ UI”. Những hạng mục này có thể là công việc kỹ thuật hợp lệ, nhưng thường **không tự mình tạo ra một kết quả người dùng có thể kiểm chứng**.
+By contrast, a **horizontal slice** divides work by role or technical layer: "finish the whole database," "finish the whole API," "finish the whole UI." These items may be valid technical work, yet usually **do not by themselves produce a user-verifiable outcome**.
 
-### Minh họa
+### Illustration
 
 ~~~mermaid
 flowchart LR
-    subgraph Horizontal["Chia ngang: hoàn thành từng lớp"]
+    subgraph Horizontal["Horizontal split: finish each layer"]
         direction TB
-        U1["Toàn bộ UI"]
-        A1["Toàn bộ API"]
-        D1["Toàn bộ cơ sở dữ liệu"]
+        U1["Entire UI"]
+        A1["Entire API"]
+        D1["Entire database"]
         U1 --- A1
         A1 --- D1
     end
 
-    subgraph Vertical["Chia dọc: hoàn thành từng hành vi"]
+    subgraph Vertical["Vertical split: finish each behavior"]
         direction TB
-        V1["Lát A: lưu và khôi phục tiến độ cơ bản"]
-        V2["Lát B: đồng bộ nhiều thiết bị"]
-        V3["Lát C: xử lý mất mạng"]
+        V1["Slice A: basic save and resume progress"]
+        V2["Slice B: cross-device sync"]
+        V3["Slice C: handle offline mode"]
         V1 --> V2
         V2 --> V3
     end
 ~~~
 
-Sơ đồ thể hiện **hai cách tổ chức phạm vi**, không ngụ ý hệ thống thực tế chỉ có ba lớp hay ba lát. Ở cách chia dọc, mỗi lát có những thay đổi UI/API/dữ liệu cần thiết cho chính hành vi của nó và được tích hợp trước khi xem là hoàn tất.
+The diagram shows **two ways to organize scope**; it does not imply real systems have only three layers or three slices. With vertical slicing, each slice contains the UI/API/data changes needed for its own behavior and is integrated before being considered complete.
 
-### Bảng so sánh
+### Comparison Table
 
-| Câu hỏi | Chia ngang theo kỹ thuật | Chia dọc theo hành vi |
+| Question | Horizontal Split by Tech Layer | Vertical Split by Behavior |
 | --- | --- | --- |
-| Đơn vị công việc chính là gì? | Một lớp, thành phần hoặc hoạt động chuyên môn. | Một trường hợp sử dụng nhỏ từ đầu đến cuối. |
-| Sau khi xong một mục, người dùng làm được gì mới? | Có thể chưa làm được gì mới. | Có thể thực hiện một hành vi có ý nghĩa trong phạm vi đã chọn. |
-| Khi nào kiểm chứng tích hợp? | Dễ bị dồn về cuối sau khi các lớp hoàn tất. | Tích hợp và kiểm chứng trong từng lát. |
-| Khi nào nhận phản hồi về sản phẩm? | Thường phải chờ nhiều hạng mục. | Có cơ hội nhận phản hồi sau từng phần đủ dùng. |
-| Có còn các task UI/API/database không? | Thường là các mục giao hàng tách rời. | **Có**, nhưng là task hỗ trợ hoàn thành một story đầu cuối. |
-| Rủi ro thường gặp | Nhiều việc báo “xong” nhưng luồng chưa chạy. | Lát được đặt tên quá nhỏ, thiếu chất lượng hoặc chưa có giá trị. |
+| What is the primary unit of work? | A layer, component, or specialty activity. | A small end-to-end use case. |
+| After one item finishes, what new thing can users do? | Possibly nothing yet. | Perform one meaningful behavior within the chosen scope. |
+| When is integration verified? | Easily pushed to the end after all layers finish. | Integrated and verified within each slice. |
+| When do we get product feedback? | Often after waiting on multiple items. | Opportunity for feedback after each usable piece. |
+| Do UI/API/database tasks still exist? | Usually treated as separate delivery items. | **Yes**, as tasks supporting an end-to-end story. |
+| Common risk | Many items marked "done" while nothing runs yet. | Slice named too small, lacking quality or real value. |
 
-**Phép thử đơn giản:** sau khi một lát được hoàn tất, nhóm có thể **biểu diễn một hành vi thật**, kiểm tra kết quả và giải thích ai được lợi hay chưa? Nếu câu trả lời chỉ là “đã dựng bảng dữ liệu” hoặc “API trả 200 với dữ liệu giả” thì thường chưa phải một lát tạo giá trị.
+**A simple test:** once a slice is finished, can the team **demonstrate real behavior**, verify the result, and explain who benefits? If the answer is only "the table is created" or "the API returns 200 with mock data," it is usually not yet a value-creating slice.
 
-## 2. Vì sao chia lát dọc quan trọng trong Agile?
+## 2. Why Vertical Slicing Matters in Agile
 
-### 2.1. Phản hồi sớm kiểm tra giả định, không chỉ kiểm tra code
+### 2.1. Early Feedback Tests Assumptions, Not Just Code
 
-Mỗi story chứa nhiều giả định: người dùng có cần hành vi không, hiểu giao diện không, quy tắc nghiệp vụ có hợp lý không, hệ thống có thể triển khai an toàn không. Chia dọc cho phép kiểm tra các giả định này qua một phần chạy được, trước khi hoàn thiện toàn bộ tính năng lớn.
+Every story holds assumptions: do users actually need this behavior, do they understand the UI, do business rules make sense, can the system run it safely? Vertical slicing tests these assumptions through a working piece before building out an entire large feature.
 
-Ví dụ, nếu người học không tìm được vị trí nút “Học tiếp”, nhóm cần điều chỉnh điều hướng. Nếu chỉ xây xong backend trước, vấn đề tương tác này bị phát hiện quá muộn. Ngược lại, nếu mới có màn hình bấm thử mà chưa lưu tiến độ thật, nhóm chưa thể xác nhận trải nghiệm “quay lại từ vị trí đã xem” hoạt động.
+For example, if learners cannot locate the "Resume" button, the team needs to fix navigation. Building the entire backend first discovers this interaction issue far too late. Conversely, building a clickable screen with no real progress persistence leaves the team unable to confirm "returning to the exact spot" works.
 
-### 2.2. Giảm lượng việc đang làm dở và chi phí tích hợp
+### 2.2. Reduce Work in Progress and Integration Cost
 
-Khi làm đồng thời “toàn bộ UI”, “toàn bộ API” và “toàn bộ database”, nhóm có thể tích lũy nhiều thay đổi chưa tích hợp. Bất tương thích giao diện, tên trường dữ liệu, xử lý lỗi hoặc quyền truy cập thường lộ ra khi ghép chúng lại.
+Working on "entire UI," "entire API," and "entire database" in parallel accumulates large batches of unintegrated changes. Interface mismatches, field naming bugs, error handling gaps, and authorization flaws surface all at once during integration.
 
-Một lát dọc nhỏ thúc đẩy nhóm giải quyết tích hợp ngay trong phạm vi hẹp. Số mục công việc đang dở (*work in progress* — WIP) có thể giảm, vòng review ngắn hơn và khả năng hoàn thành thực tế được nhìn thấy sớm.
+A small vertical slice pushes the team to resolve integration within a narrow scope right away. Work in progress (**WIP**) drops, review cycles shorten, and true completion status becomes visible early.
 
-### 2.3. Tạo lựa chọn để thay đổi ưu tiên
+### 2.3. Create Options to Reorder Priorities
 
-Sau lát đầu tiên, phản hồi có thể cho thấy người dùng rất cần tiếp tục bài học trên **cùng thiết bị**, nhưng chưa cần đồng bộ qua nhiều thiết bị. Nhóm có thể trì hoãn phần đồng bộ để tập trung vào nội dung hoặc tốc độ phát video. Nếu tính năng chỉ được chia thành một gói kỹ thuật lớn, quyết định đổi hướng sẽ khó hơn.
+After the first slice, feedback may reveal users strongly need resuming on **the same device**, while cross-device sync is rarely needed. The team can defer sync to focus on content or video playback speed. If the feature had been packaged as one giant technical bundle, pivoting would be much harder.
 
-### 2.4. Giao phần tăng trưởng một cách bền vững
+### 2.4. Deliver Increments Sustainably
 
-Trong Scrum, **Increment** phải có thể sử dụng, tích hợp với các Increment trước và đáp ứng **Definition of Done (DoD)**. Một lát dọc là một **cách tổ chức phạm vi** có thể giúp tạo Increment; hai khái niệm không đồng nhất. Một story dọc chưa đạt DoD vẫn chưa được coi là hoàn tất, còn một Increment đã Done chưa nhất thiết được phát hành ra người dùng.
+In Scrum, an **Increment** must be usable, integrated with prior Increments, and meet the **Definition of Done (DoD)**. Vertical slicing is a **scoping technique** that helps create Increments; the two concepts are not identical. A vertical story failing DoD is still incomplete, and a Done Increment does not automatically have to be released to all users.
 
-Lát dọc có ích khi nhóm duy trì cùng lúc **giá trị, tính đúng đắn và khả năng thay đổi tiếp**.
+Vertical slices shine when the team balances **value, correctness, and ongoing changeability**.
 
-## 3. “Kết quả có thể kiểm chứng” gồm hai cấp độ
+## 3. "Verifiable Results" Have Two Levels
 
-Một nhầm lẫn phổ biến là gộp **kiểm chứng hành vi đã làm đúng** và **kiểm tra giá trị thực của hành vi** thành một.
+A common mistake is merging **verifying the solution was built right** with **validating the solution actually delivers value**.
 
-### 3.1. Kiểm chứng giải pháp hoạt động đúng (verification)
+### 3.1. Verifying the Solution Works Properly (Verification)
 
-Nhóm có thể kiểm chứng:
+The team can verify:
 
-- Người dùng đủ quyền bấm “Lưu tiến độ” thì dữ liệu được lưu chính xác.
-- Mở lại bài học hiển thị đúng vị trí đã lưu trong mức sai số được thỏa thuận.
-- Người dùng khác không xem hoặc ghi đè tiến độ của tài khoản không thuộc quyền mình.
-- Nếu lưu không thành công, giao diện không nói sai rằng đã lưu xong.
-- Thay đổi mới không làm hỏng những luồng học tập quan trọng đã tồn tại.
+- Authorized users clicking "Save progress" have their progress stored accurately.
+- Reopening the lesson restores the saved timestamp within agreed tolerance.
+- Other users cannot view or overwrite progress belonging to someone else's account.
+- When saving fails, the UI never falsely claims progress was saved.
+- New changes do not break existing core learning flows.
 
-Đây là kiểm tra **hành vi và chất lượng đã thống nhất**, thường thể hiện bằng acceptance criteria, kiểm thử tự động, kiểm thử tích hợp và DoD.
+This checks **agreed behavior and quality**, typically expressed through acceptance criteria, automated tests, integration tests, and DoD.
 
-### 3.2. Kiểm tra giải pháp có giải quyết nhu cầu (validation)
+### 3.2. Validating the Solution Solves the Need (Validation)
 
-Khi phần chức năng được sử dụng trong phạm vi thử phù hợp, nhóm cần xem:
+Once the slice is used in an appropriate trial scope, the team examines:
 
-- Người học có tìm và sử dụng “Học tiếp” không?
-- Họ có quay lại học trong khoảng thời gian mong đợi không?
-- Việc học tiếp có giảm thời gian tìm vị trí cũ không?
-- Tỷ lệ hoàn tất bài có cải thiện hay vẫn bị cản trở bởi nguyên nhân khác?
+- Do learners find and click "Resume"?
+- Do they return to lessons within the expected timeframe?
+- Does resuming reduce time spent hunting for their previous spot?
+- Do lesson completion rates improve, or do other obstacles still block them?
 
-Đây là câu hỏi về **giá trị sản phẩm**. Một tính năng đạt mọi bài kiểm thử vẫn có thể không giải quyết đúng vấn đề. Để kết luận tác động, nhóm cần xét mẫu quan sát, hành vi nền và các thay đổi bối cảnh; không coi hai giai đoạn trước/sau đơn giản là bằng chứng nhân quả.
+This is a question of **product value**. A feature passing every test case may still fail to solve the real problem. To draw impact conclusions, inspect sample size, baseline behavior, and contextual shifts; never treat simple before/after periods as automatic causal proof.
 
-### Bảng kết nối mục tiêu với bằng chứng
+### Connecting Goals to Evidence
 
-| Lớp câu hỏi | Công cụ minh họa | Ví dụ bằng chứng |
+| Question Layer | Illustrative Tool | Sample Evidence |
 | --- | --- | --- |
-| **Giá trị kỳ vọng** | Product Goal, outcome statement, giả thuyết. | Người học muốn giảm công sức tìm lại bài đang xem. |
-| **Hành vi của lát** | User story và acceptance criteria. | Mở lại bài tại vị trí đã lưu khi đủ quyền truy cập. |
-| **Chất lượng hoàn tất** | Definition of Done, kiểm thử và vận hành. | Phần mềm tích hợp, kiểm thử trọng yếu đạt, không lộ tiến độ tài khoản khác. |
-| **Hiệu quả sản phẩm** | Demo, thử với người dùng, chỉ số kết quả. | Người dùng tiếp tục học dễ hơn và quay lại bài thường xuyên hơn. |
+| **Expected value** | Product Goal, outcome statement, hypothesis. | Learners want less friction finding where they left off. |
+| **Slice behavior** | User story and acceptance criteria. | Reopening a lesson starts at the saved spot when authorized. |
+| **Completion quality** | Definition of Done, testing, and operability. | Software integrated, critical tests pass, no cross-account leaks. |
+| **Product effectiveness** | Demo, user trials, outcome metrics. | Users resume more easily and return to lessons more often. |
 
-Một lát dọc nên được thiết kế sao cho **bước kiểm chứng kỹ thuật có thể thực hiện ngay** và **bước kiểm chứng giá trị có cách thu tín hiệu phù hợp khi được sử dụng**.
+A vertical slice should be designed so **technical verification can happen immediately** and **value validation has a fitting signal once in use**.
 
-## 4. Từ story lớn đến những lát dọc nhỏ: quy trình thực hành
+## 4. From a Large Story to Small Vertical Slices: A Practical Workflow
 
-Không có một công thức chia story đúng cho mọi hệ thống. Quy trình sau giúp nhóm trao đổi với Product Owner, người dùng và các chuyên môn liên quan để tìm những phần nhỏ nhưng có ý nghĩa.
+No single slicing formula fits every system. This workflow helps the team collaborate with the Product Owner, users, and specialists to find small, meaningful pieces.
 
 ~~~mermaid
 flowchart TD
-    A["1. Làm rõ người dùng và kết quả mong đợi"] --> B["2. Vẽ hành trình/thao tác đầu cuối"]
-    B --> C["3. Tìm luồng đơn giản nhất có giá trị"]
-    C --> D["4. Cắt theo biến thể, quy tắc, dữ liệu hoặc nhóm người dùng"]
-    D --> E["5. Viết tiêu chí chấp nhận và ràng buộc chất lượng"]
-    E --> F{"Có thể chạy, kiểm chứng và tạo giá trị?"}
-    F -->|Chưa| G["Điều chỉnh ranh giới hoặc kết hợp lát"]
+    A["1. Clarify user and expected outcome"] --> B["2. Map end-to-end journey/actions"]
+    B --> C["3. Pick simplest valuable path"]
+    C --> D["4. Cut by variants, rules, data, or user groups"]
+    D --> E["5. Write acceptance criteria and quality constraints"]
+    E --> F{"Can it run, be verified, and deliver value?"}
+    F -->|Not yet| G["Adjust boundaries or combine slices"]
     G --> C
-    F -->|Có| H["6. Sắp thứ tự backlog theo mục tiêu và rủi ro"]
-    H --> I["7. Hoàn thành, lấy phản hồi và chia tiếp nếu cần"]
+    F -->|Yes| H["6. Order backlog by goal and risk"]
+    H --> I["7. Finish, gather feedback, and split further if needed"]
     I --> A
 ~~~
 
-### Bước 1 — Mô tả vấn đề và kết quả, đừng mặc định giải pháp
+### Step 1 — Describe Problem and Outcome, Never Default to Solution
 
-Bắt đầu bằng câu hỏi:
+Start by asking:
 
-> “Ai gặp trở ngại gì, và kết quả nào chứng minh họ được hỗ trợ tốt hơn?”
+> "Who faces what obstacle, and what outcome proves they are better supported?"
 
-Ví dụ: “Người học bỏ dở video phải tự tìm lại đoạn đang xem; chúng ta muốn họ tiếp tục học nhanh mà không dò lại nội dung.”
+Example: "Learners who stop mid-video must hunt for where they left off; we want them to resume quickly without scrubbing manually."
 
-Đừng bắt đầu ngay bằng danh sách “tạo bảng progress, thêm API, thêm nút” vì đó là **công việc triển khai**, chưa chỉ ra kết quả của người học.
+Do not start with "create progress table, add API, add button," because those are **implementation tasks**, not learner outcomes.
 
-### Bước 2 — Vẽ hành trình người dùng từ đầu đến cuối
+### Step 2 — Map the User Journey End-to-End
 
-Một hành trình cơ bản có thể gồm:
+A basic journey might include:
 
-1. Người học mở bài đã được cấp quyền.
-2. Xem một đoạn video.
-3. Tạm dừng hoặc rời bài.
-4. Hệ thống lưu vị trí xem.
-5. Người học quay lại.
-6. Hệ thống khôi phục đúng vị trí đã lưu và phản hồi rõ ràng.
+1. Learner opens an authorized lesson.
+2. Watches part of the video.
+3. Pauses or leaves the lesson.
+4. System saves playback position.
+5. Learner returns.
+6. System restores the saved position and gives clear feedback.
 
-Từng bước là **hoạt động trong hành trình**; không nên tự động biến từng bước thành một story độc lập. Nếu chỉ làm “lưu tiến độ” mà chưa có cách khôi phục, người học có thể chưa nhận giá trị trọn vẹn.
+Each step is an **activity within the journey**; do not automatically turn each step into an independent story. Building only "save progress" without any way to restore it leaves learners without usable value.
 
-### Bước 3 — Chọn một luồng mỏng nhất có giá trị
+### Step 3 — Choose the Thinnest Valuable Path
 
-Lát đầu tiên có thể giới hạn:
+The first slice might constrain scope to:
 
-- Chỉ dành cho người đã đăng nhập.
-- Một bài video mà người học có quyền xem.
-- Thiết bị có kết nối mạng tại thời điểm lưu/đọc.
-- Khôi phục vị trí đã lưu ở lần mở bài sau.
-- Có trạng thái rõ khi chưa từng lưu hoặc lưu thất bại.
+- Logged-in users only.
+- A single video lesson the learner is authorized to watch.
+- Device has network connectivity during save/read.
+- Restoring the saved position on the next lesson open.
+- Clear states when no progress exists yet or saving fails.
 
-Giới hạn về **phạm vi hỗ trợ** giúp lát nhỏ; các điều kiện đúng đắn và an toàn quan trọng vẫn phải được đáp ứng.
+Limiting **support scope** keeps the slice small while preserving essential correctness and safety conditions.
 
-### Bước 4 — Tách các biến thể cho các lát kế tiếp
+### Step 4 — Split Out Variants for Later Slices
 
-Sau luồng cơ bản, có thể cân nhắc:
+After the basic path, consider:
 
-- Học tiếp trên thiết bị khác.
-- Đồng bộ khi mất mạng rồi kết nối lại.
-- Xem danh sách các bài đang học dở.
-- Chọn giữa nhiều vị trí lưu nếu người học mở cùng bài trên nhiều thiết bị.
+- Resuming on another device.
+- Syncing after losing network and reconnecting.
+- Viewing a list of all in-progress lessons.
+- Resolving multiple positions if a learner opens the same lesson on two devices.
 
-Mỗi lát tiếp theo cần đặt câu hỏi: **người dùng đạt được khả năng mới nào, và nhóm kiểm chứng điều đó ra sao?**
+For every subsequent slice, ask: **what new capability does the user gain, and how do we verify it?**
 
-### Bước 5 — Xác định acceptance criteria và DoD
+### Step 5 — Define Acceptance Criteria and DoD
 
-Acceptance criteria mô tả các trường hợp chức năng; DoD là tiêu chuẩn chất lượng chung mà phần hoàn tất phải đáp ứng. Không dồn mọi trường hợp nâng cao vào lát đầu tiên, nhưng cũng không bỏ các ràng buộc không thể trì hoãn như phân quyền hay tính đúng đắn dữ liệu.
+Acceptance criteria describe functional cases; DoD defines shared quality standards the finished piece must meet. Do not cram every advanced case into slice one, yet never drop non-negotiable constraints like authorization or data integrity.
 
-### Bước 6 — Sắp thứ tự để giảm rủi ro và học sớm
+### Step 6 — Order to Reduce Risk and Learn Early
 
-Lát đầu thường là luồng có tần suất cao, ít phụ thuộc và tạo giá trị dễ kiểm tra. Tuy nhiên, nếu rủi ro lớn nhất là **khả năng lưu dữ liệu chính xác ở tải thực tế**, nhóm có thể ưu tiên một thử nghiệm kỹ thuật ngắn trước hoặc trong lát đầu để giảm rủi ro.
+The first slice is often the high-frequency path with few dependencies and easily verifiable value. However, if the biggest risk is **accurately storing progress under real load**, the team can prioritize a short technical test before or inside slice one to reduce risk.
 
-### Bước 7 — Hoàn thành và kiểm tra lại kế hoạch
+### Step 7 — Finish and Re-evaluate the Plan
 
-Sau khi demo hoặc phát hành trong phạm vi thích hợp, nhóm quan sát hành vi và quyết định: giữ nguyên, sửa, mở rộng hay bỏ các lát còn lại. **Sơ đồ lát dọc là kế hoạch có thể thay đổi**, không phải cam kết phải xây mọi biến thể từ ngày đầu.
+After demoing or releasing within an appropriate scope, observe behavior and decide: keep as is, refine, expand, or drop remaining slices. **A vertical slicing map is a changeable plan**, not a commitment to build every variant conceived on day one.
 
-## 5. Các mẫu chia lát dọc thường dùng
+## 5. Common Vertical Slicing Patterns
 
-Có thể chia một story lớn theo **phạm vi hành vi**, **quy tắc nghiệp vụ**, **nhóm người dùng**, **dữ liệu**, **kênh sử dụng** hoặc **tình huống cần xử lý**. Các mẫu dưới đây là gợi ý để tạo một lát đầu cuối; chúng không phải bước tuần tự bắt buộc.
+You can split a large story by **behavioral scope**, **business rules**, **user segments**, **data**, **channels**, or **error/edge scenarios**. The patterns below are suggestions for crafting end-to-end slices; they are not mandatory sequential steps.
 
-| Mẫu chia | Story lớn | Lát đầu minh họa | Lát tiếp theo có thể cân nhắc |
+| Splitting Pattern | Large Story | Sample First Slice | Potential Follow-Up Slices |
 | --- | --- | --- | --- |
-| **Theo thao tác đầu cuối** | Quản lý toàn bộ lịch hẹn. | Xem giờ trống và đặt một lịch hợp lệ. | Đổi lịch, hủy lịch, nhắc lịch. |
-| **Theo quy tắc nghiệp vụ** | Áp dụng mọi loại giảm giá. | Áp dụng một mã giảm giá phần trăm theo điều kiện rõ. | Mã giá trị cố định, giới hạn mỗi người, kết hợp khuyến mãi. |
-| **Theo nhóm người dùng** | Mọi vai trò xem báo cáo. | Giáo viên xem báo cáo lớp mình được phân quyền. | Quản trị viên xem nhiều lớp, người học xem tiến độ cá nhân. |
-| **Theo biến thể dữ liệu** | Nhập mọi định dạng danh sách học viên. | Nhập tệp CSV với bộ cột đã thống nhất và báo lỗi hợp lệ. | XLSX, ánh xạ cột tùy chỉnh, xử lý tệp lớn. |
-| **Theo kênh truy cập** | Đặt lịch trên mọi nền tảng. | Đặt lịch qua web cho người dùng đã đăng nhập. | Ứng dụng di động hoặc kênh hỗ trợ khác. |
-| **Theo khả năng tìm kiếm** | Tìm kiếm nâng cao. | Tìm theo từ khóa chính và thấy kết quả phù hợp. | Lọc đa điều kiện, gợi ý, sắp xếp đặc thù. |
-| **Theo mức độ tự động hóa** | Đề xuất khóa học tự động. | Chọn danh sách gợi ý theo một quy tắc rõ và có thể đánh giá. | Mô hình gợi ý phức tạp khi có bằng chứng cần thiết. |
-| **Theo kết quả/đầu ra** | Xuất mọi loại báo cáo. | Xuất một loại báo cáo có dữ liệu đúng và quyền phù hợp. | Mẫu báo cáo khác và cấu hình tùy biến. |
+| **By end-to-end action** | Manage all appointments. | View open slots and book one valid slot. | Reschedule, cancel, reminders. |
+| **By business rule** | Apply every discount type. | Apply one percentage promo code under clear rules. | Fixed-amount codes, per-user limits, stacked promos. |
+| **By user group** | Every role views reports. | Instructors view authorized class reports. | Admins view multi-class rollups; learners view personal stats. |
+| **By data variant** | Import all roster formats. | Import CSV with agreed columns and valid error reporting. | XLSX, custom column mapping, large files. |
+| **By access channel** | Book across all platforms. | Web booking for logged-in users. | Mobile app or other support channels. |
+| **By search capability** | Advanced search. | Search by main keyword and view matching results. | Multi-filter, suggestions, custom sorting. |
+| **By automation level** | Automated course recommendations. | Curate recommendations via one clear, evaluable rule. | Complex recommendation models once evidence supports it. |
+| **By output/artifact** | Export all report formats. | Export one accurate report type with proper permissions. | Additional templates and custom settings. |
 
-Một mẫu chỉ thực sự tạo **lát dọc** khi hoàn thành được hành vi từ điểm bắt đầu đến kết quả. Ví dụ, “chỉ tạo bảng dữ liệu cho mã giảm giá phần trăm” vẫn là nhiệm vụ kỹ thuật dù áp dụng mẫu **theo quy tắc nghiệp vụ**.
+A pattern creates a true **vertical slice** only when it completes a behavior from start to result. For example, "only create the percentage-promo database table" remains a technical task even if motivated by the **business rule** pattern.
 
-### 5.1. Luồng cơ bản trước, biến thể sau — với giới hạn rõ ràng
+### 5.1. Basic Path First, Variants Later — With Clear Guardrails
 
-Nhóm thường chọn **happy path** đầu tiên: trường hợp hợp lệ, phổ biến, có giá trị. Nhưng không được hiểu thành “bỏ hết lỗi và kiểm soát quyền truy cập”.
+Teams often pick the **happy path** first: valid, common, and valuable. Yet that never means "skip errors and access control."
 
-Trong tính năng đặt lịch, luồng cơ bản vẫn phải kiểm tra **khung giờ còn chỗ tại thời điểm xác nhận**, không cho phép đặt trùng nếu nghiệp vụ cấm và phản hồi đúng khi có lỗi. Một tính năng đặt lịch thỉnh thoảng tạo lịch trùng không phải “phiên bản đủ dùng” chỉ vì giao diện đơn giản.
+In a booking feature, even the basic path must verify **slot availability at confirmation time**, block illegal double-bookings, and handle failures properly. A booking feature that occasionally double-books is not a "usable MVP" merely because its UI looks simple.
 
-Có thể trì hoãn **biến thể nâng cao** như đặt lịch theo nhóm nhiều người hoặc tùy chỉnh nhắc lịch; không trì hoãn điều kiện đúng đắn của hành vi đang cung cấp.
+You can defer **advanced variants** like group bookings or custom reminders; never defer correctness guarantees for the behavior you are shipping.
 
-### 5.2. Quy tắc nghiệp vụ đơn giản trước
+### 5.2. Simple Business Rules First
 
-Một hệ thống tính phí có thể hỗ trợ nhiều quy tắc thuế, khuyến mại và đổi trả. Nhóm có thể bắt đầu bằng một trường hợp đã được doanh nghiệp cho phép triển khai, với cách tính chính xác và đủ kiểm soát. Các biến thể được thêm khi thực sự cần.
+A pricing system may support complex tax, promo, and refund rules. The team can begin with one business-approved case calculated accurately with full checks. Additional variants arrive only when genuinely needed.
 
-Nhưng nếu một quy tắc pháp lý áp dụng ngay cho **mọi giao dịch** ở phạm vi dự kiến, không được “để Sprint sau” rồi cho người dùng thật giao dịch sai.
+However, if a legal rule applies immediately to **every transaction** in the target scope, you cannot "push it to next Sprint" while letting real users transact incorrectly.
 
-### 5.3. Một nhóm người dùng trước
+### 5.3. One User Group First
 
-Nếu một nền tảng có học viên, giảng viên và quản trị viên, nhóm có thể làm trước hành vi tạo giá trị cho một nhóm. Điều này giúp giảm số trường hợp giao diện và phân quyền phải triển khai.
+If a platform serves learners, instructors, and admins, the team can build valuable behavior for one group first. That shrinks UI surfaces and permission combinations to build upfront.
 
-**Phân quyền của nhóm đầu tiên vẫn cần đúng.** “Chỉ hỗ trợ giảng viên trong giai đoạn đầu” không đồng nghĩa mọi tài khoản được phép xem dữ liệu giảng viên.
+**Access control for that first group must still be airtight.** "Only supporting instructors initially" does not mean any logged-in account can read instructor data.
 
-### 5.4. Một tích hợp hoặc định dạng trước
+### 5.4. One Integration or Format First
 
-Khi sản phẩm cần xuất dữ liệu ra nhiều hệ thống, có thể bắt đầu với một định dạng có người sử dụng và kiểm chứng rõ. Hệ thống cần xử lý lỗi, dữ liệu sai và quyền truy cập theo phạm vi hỗ trợ. Không nên chọn một định dạng chỉ vì dễ làm nếu người dùng mục tiêu không sử dụng được.
+When a product must export data to multiple systems, start with one format users actually consume and can verify clearly. Handle errors, invalid data, and permissions within supported scope. Never choose a format solely because it is easy if target users cannot use it.
 
-### 5.5. Từ thủ công có kiểm soát tới tự động khi phù hợp
+### 5.5. Controlled Manual Operations Before Full Automation
 
-Ở giai đoạn khám phá, một thao tác nội bộ thủ công có thể là cách nhanh để kiểm chứng giá trị trước khi xây tự động hóa lớn. Tuy nhiên, nếu phần đó là sản phẩm sử dụng thật, nhóm phải minh bạch giới hạn, có năng lực vận hành và bảo vệ dữ liệu. Cách tiếp cận này gần với tư duy MVP, nhưng **không biến một task thủ công tùy ý thành Increment đã Done**.
+During discovery, a manual internal step can quickly test value before investing in heavy automation. Still, if users interact with a live product, be transparent about limits, maintain operational readiness, and protect data. This aligns with MVP thinking, **without calling an ad-hoc manual task a Done Increment**.
 
-### 5.6. Lát dọc không đồng nghĩa chỉ làm “mặt trước”
+### 5.6. Vertical Slices Do Not Mean "Frontend Only"
 
-Một prototype bấm được giúp nhóm kiểm tra giao diện; nó chưa chắc là lát sản phẩm có thể sử dụng thật. Nếu story hứa “người học có thể lưu và xem lại tiến độ”, lát đầu phải có cách lưu và khôi phục đáng tin cậy theo phạm vi đã nêu. Không báo story Done chỉ dựa trên dữ liệu giả, trừ khi story ngay từ đầu có mục tiêu là **thử nghiệm nguyên mẫu**, với kết quả học hỏi và tiêu chí hoàn thành riêng.
+A clickable prototype helps test UI interaction; it is not yet a working product slice. If a story promises "learners can save and revisit progress," slice one needs reliable save and restore within stated scope. Never mark a story Done using mock data unless the story was explicitly scoped as a **prototype experiment** with its own learning goal and completion criteria.
 
-## 6. Ví dụ xuyên suốt: chia tính năng “Học tiếp” thành những lát dọc
+## 6. End-to-End Example: Slicing "Resume Learning" Vertically
 
-Giả sử nhóm phát triển nền tảng học lập kế hoạch cho yêu cầu ban đầu:
+Suppose a learning platform team plans for an initial request:
 
-> “Hệ thống phải ghi nhớ tiến độ của mọi video trên mọi thiết bị, hoạt động cả khi mất mạng, có nhắc học và báo cáo cho giáo viên.”
+> "The system must remember progress for every video across all devices, work offline, send study reminders, and provide teacher reports."
 
-Đây là một phạm vi lớn chứa nhiều hành vi, điều kiện và đối tượng. Nếu làm toàn bộ trước khi lấy phản hồi, nhóm có thể xây những tính năng chưa thật sự cần.
+This is a broad scope mixing multiple behaviors, conditions, and actors. Building everything before getting feedback risks creating features nobody needs.
 
-### 6.1. Tìm mục tiêu sản phẩm
+### 6.1. Find the Product Goal
 
-Sau trao đổi, nhóm thống nhất vấn đề cần giải quyết trước:
+After discussion, the team agrees on the first problem to solve:
 
-> **Người học đã xem dở một video khó tìm lại đoạn đang học; nhóm muốn họ có thể tiếp tục bài nhanh và có cơ sở kiểm chứng việc quay lại học có thuận tiện hơn không.**
+> **Learners who pause a video mid-way struggle to find their spot again; we want them to resume quickly and test whether returning becomes smoother.**
 
-Nhóm chưa khẳng định tính năng chắc chắn tăng tỷ lệ hoàn tất khóa học. Đó là giả thuyết cần thu bằng chứng sau khi người dùng thử.
+The team does not assume the feature automatically boosts course completion. That remains a hypothesis to verify with trial evidence.
 
-### 6.2. Vẽ story map đơn giản
+### 6.2. Draw a Simple Story Map
 
-| Bước trong hành trình | Khởi đầu | Đang xem | Rời bài | Quay lại | Tiếp tục |
+| Journey Step | Start | Watching | Leave Lesson | Return | Resume |
 | --- | --- | --- | --- | --- | --- |
-| **Lát V1: một bài, có mạng** | Mở bài được cấp quyền. | Phát video và thấy vị trí hiện tại. | Lưu vị trí gần nhất. | Mở lại chính bài đó. | Khôi phục vị trí đã lưu. |
-| **Lát V2: nhiều bài** | Mở một trong các bài được cấp quyền. | Theo dõi vị trí từng bài. | Lưu riêng từng bài. | Xem danh sách bài đang học. | Chọn đúng bài để tiếp tục. |
-| **Lát V3: đa thiết bị** | Đăng nhập trên thiết bị khác. | Có quy tắc cập nhật tiến độ. | Lưu an toàn giữa các thiết bị. | Đọc tiến độ dùng chung. | Giải quyết trường hợp tiến độ xung đột. |
-| **Lát V4: mất mạng** | Mở bài có chế độ hỗ trợ. | Có cơ chế ghi nhận cục bộ nếu phù hợp. | Lưu khi offline. | Kết nối trở lại. | Đồng bộ và báo lỗi rõ khi cần. |
+| **Slice V1: single lesson, online** | Open authorized lesson. | Play video and track position. | Save latest position. | Reopen the same lesson. | Restore saved position. |
+| **Slice V2: multiple lessons** | Open one of several authorized lessons. | Track position per lesson. | Persist per lesson. | View in-progress lessons list. | Pick the right lesson to resume. |
+| **Slice V3: cross-device** | Log in on another device. | Define progress update rules. | Save securely across devices. | Read shared progress. | Resolve conflicting progress updates. |
+| **Slice V4: offline** | Open offline-enabled lesson. | Record locally where supported. | Persist while offline. | Regain connectivity. | Sync and report errors clearly when needed. |
 
-Các hàng là **lát ứng viên** xuyên qua hành trình; các cột là **bước trong hành vi**. Đây là một công cụ thảo luận. Tùy sản phẩm thực tế, V1 và V2 có thể gộp hoặc một lát phải tách thêm nếu vẫn quá lớn.
+The rows are **candidate slices** across the journey; the columns are **steps in behavior**. This is a discussion tool. Depending on the real product, V1 and V2 might merge, or one slice might split further if still oversized.
 
-### 6.3. Viết story cho lát V1
+### 6.3. Write the Story for Slice V1
 
-> **Là** người học đã đăng nhập và có quyền xem một video, **tôi muốn** mở lại video tại vị trí đã lưu gần nhất trong lần học trước, **để** không phải tự tìm lại đoạn đang xem.
+> **As a** logged-in learner authorized to watch a video, **I want to** reopen the video at my most recently saved position from my last session, **so that** I do not have to search for where I stopped.
 
-Giới hạn được thỏa thuận:
+Agreed boundaries:
 
-- Hỗ trợ khi thiết bị có kết nối mạng.
-- Có quyền truy cập bài học theo quy tắc hiện tại.
-- Vị trí được lưu cho tài khoản và bài học tương ứng, đủ để khôi phục ở lần mở sau.
-- Các tình huống chưa có tiến độ hoặc lưu lỗi được phản hồi đúng.
-- Chưa cam kết đồng bộ xung đột nhiều thiết bị hoặc chế độ offline trong lát này.
+- Supported while device has network connectivity.
+- Access permission verified under current rules.
+- Position stored per account and lesson, sufficient to restore on reopen.
+- Clear handling when no progress exists or saving fails.
+- Cross-device conflict resolution and offline mode are not promised in this slice.
 
-Câu chuyện trên gắn với **một kết quả người học thực hiện được**, thay vì danh sách công việc “tạo database, API, UI”.
+This story focuses on **an achievable learner outcome** rather than a to-do list of "database, API, UI."
 
-### 6.4. Tiêu chí chấp nhận có thể thực thi
+### 6.4. Executable Acceptance Criteria
 
 ~~~gherkin
-Feature: Tiếp tục xem video từ vị trí đã lưu
+Feature: Resume video from saved position
 
-Scenario: Khôi phục vị trí của người học có quyền truy cập
-  Given người học đã đăng nhập và có quyền xem video "Bài A"
-  And hệ thống đã lưu vị trí 05:40 của người học cho "Bài A"
-  When người học mở lại "Bài A"
-  Then video có thể tiếp tục tại vị trí 05:40 trong sai số được thỏa thuận
-  And màn hình thể hiện đúng tên bài học
+Scenario: Restore position for an authorized learner
+  Given a learner is logged in and authorized to view video "Lesson A"
+  And the system has saved position 05:40 for the learner on "Lesson A"
+  When the learner reopens "Lesson A"
+  Then the video can resume at 05:40 within agreed tolerance
+  And the screen displays the correct lesson title
 
-Scenario: Chưa có vị trí được lưu
-  Given người học đã đăng nhập và có quyền xem video "Bài A"
-  And chưa có vị trí đã lưu cho người học và "Bài A"
-  When người học mở "Bài A"
-  Then video bắt đầu ở đầu bài
-  And hệ thống không báo sai rằng đã khôi phục tiến độ
+Scenario: No saved position exists yet
+  Given a learner is logged in and authorized to view video "Lesson A"
+  And no saved position exists for the learner and "Lesson A"
+  When the learner opens "Lesson A"
+  Then the video starts from the beginning
+  And the system does not falsely claim progress was restored
 
-Scenario: Không được xem tiến độ của tài khoản khác
-  Given tài khoản "Học viên B" không có quyền xem tiến độ của "Học viên A"
-  When "Học viên B" yêu cầu tiến độ thuộc "Học viên A"
-  Then hệ thống từ chối yêu cầu theo chính sách phân quyền
-  And không tiết lộ dữ liệu tiến độ riêng của "Học viên A"
+Scenario: Cannot view another account's progress
+  Given account "Learner B" is not authorized to view progress of "Learner A"
+  When "Learner B" requests progress belonging to "Learner A"
+  Then the system rejects the request per authorization policy
+  And does not disclose "Learner A"'s private progress data
 
-Scenario: Không thể lưu tiến độ
-  Given người học đang xem video có quyền truy cập
-  And thao tác lưu vị trí gặp lỗi máy chủ
-  When ứng dụng nhận kết quả thất bại
-  Then ứng dụng không hiển thị xác nhận lưu thành công sai sự thật
-  And cung cấp phản hồi hoặc cách thử lại theo trải nghiệm đã thống nhất
+Scenario: Progress save fails
+  Given a learner is watching an authorized video
+  And saving position encounters a server error
+  When the app receives the failure response
+  Then the app does not display a false save-success confirmation
+  And provides feedback or a retry option per agreed UX
 ~~~
 
-Đây là ví dụ diễn đạt hành vi. Khi thực hiện thật, nhóm còn phải thống nhất điều kiện lưu (khi tạm dừng, khi rời trang, theo chu kỳ...), sai số cho phép, thời gian xử lý và cách phát lại khi vị trí gần cuối video. Không nên đưa những chi tiết chưa quyết định vào code chỉ bằng suy đoán.
+These are behavioral examples. During implementation, the team also aligns on save triggers (pause, page exit, periodic intervals...), allowed tolerance, processing timeouts, and playback behavior near the end of a video. Never bake undecided details into code by guessing.
 
-### 6.5. Những task kỹ thuật nằm **bên trong** V1
+### 6.5. Technical Tasks **Inside** V1
 
-| Task triển khai | Vì sao cần | Ai có thể thực hiện |
+| Implementation Task | Why Needed | Who Might Do It |
 | --- | --- | --- |
-| Tạo cấu trúc lưu vị trí theo tài khoản và video nếu hệ thống chưa có. | Có dữ liệu bền vững để quay lại. | Thành viên có chuyên môn dữ liệu/backend. |
-| Bổ sung điểm đọc/ghi tiến độ có xác thực và kiểm tra quyền. | Cho phép thực hiện hành vi đúng phạm vi. | Developers phối hợp với người hiểu bảo mật/nghiệp vụ. |
-| Kết nối thao tác trên giao diện xem video với hành vi lưu/khôi phục. | Người học thực sự thao tác được. | Developers có chuyên môn giao diện. |
-| Kiểm thử hành vi, lỗi, phân quyền và tích hợp. | Bảo đảm hoạt động đáng tin, đáp ứng tiêu chuẩn hoàn tất. | Developers và các chuyên môn kiểm thử phù hợp. |
-| Đo tín hiệu sử dụng được phép và quan sát phản hồi. | Kiểm tra giá trị giả thuyết sau khi triển khai thử. | Product Owner, nhóm sản phẩm và kỹ thuật phối hợp. |
+| Create progress persistence structure per account and video if absent. | Durable data to resume later. | Member with data/backend skills. |
+| Add authenticated, authorized read/write progress endpoints. | Perform behavior within valid scope. | Developers collaborating with security/domain peers. |
+| Connect video player interactions to save/restore actions. | Learners can actually use the behavior. | Developers with frontend skills. |
+| Test behaviors, errors, permissions, and integration. | Ensure reliable operation meeting completion bar. | Developers and relevant testing specialists. |
+| Instrument permitted usage signals and gather feedback. | Validate value hypothesis after trial rollout. | Product Owner, product, and engineering together. |
 
-Các task có thể được giao cho người khác nhau nhưng **cùng phục vụ một story có hành vi đầu cuối**. Chúng chưa tự động là những user story độc lập. Nhóm tránh đóng V1 khi mới hoàn tất ba task đầu mà chưa kiểm chứng phần cuối.
+Tasks can be picked up by different people, yet **jointly serve one end-to-end story**. They do not automatically become independent user stories. Avoid closing V1 when only the first three tasks are finished without end-to-end verification.
 
-### 6.6. Tính thế nào là hoàn tất?
+### 6.6. What Counts as Done?
 
-**Acceptance criteria** xác nhận hành vi V1 đúng phạm vi. **Definition of Done** có thể yêu cầu kiểm thử tự động phù hợp, tích hợp vào nhánh chung, kiểm soát thay đổi, rà soát chất lượng, tài liệu vận hành cần thiết và điều kiện bảo mật của tổ chức.
+**Acceptance criteria** confirm V1 behaves within scope. **Definition of Done** may require appropriate automated tests, integration to main branch, change controls, quality reviews, required operational docs, and organizational security checks.
 
-Nếu một phần chưa đạt DoD thì chưa nên gọi là Done trong Scrum. Nếu đã Done nhưng chưa phát hành cho nhóm người học, nhóm đã có Increment có thể sử dụng, **chưa có bằng chứng người dùng thật đã nhận giá trị**.
+If a piece fails DoD, it is not Done in Scrum. If it is Done yet unreleased to learners, the team has a usable Increment **without yet having real user value evidence**.
 
-### 6.7. Thu phản hồi trước khi chọn V2
+### 6.7. Gather Feedback Before Choosing V2
 
-Sau khi phát hành V1 có kiểm soát, nhóm có thể quan sát:
+After a controlled V1 release, the team can observe:
 
-- Tỷ lệ lần mở video có tiến độ được khôi phục thành công.
-- Tỷ lệ người đã dừng học quay lại bài trong khung thời gian đã chọn.
-- Thời gian để người học tiếp tục đúng đoạn so với cách cũ.
-- Các lỗi lưu/đọc hoặc phản ánh về việc mất tiến độ.
-- Người học có thực sự cần “danh sách tất cả bài đang xem dở” hay không.
+- Percentage of video opens where progress restores successfully.
+- Rate at which paused learners return within a chosen timeframe.
+- Time needed to resume the right spot compared to before.
+- Save/read failures or reports of lost progress.
+- Whether learners actually want a "list of all in-progress lessons."
 
-Nếu phản hồi chỉ ra việc người học không tìm được đường dẫn vào bài đang học dở, V2 có thể ưu tiên **đường quay lại từ trang chủ** thay vì đồng bộ đa thiết bị. Nếu dữ liệu cho thấy nhiều người chuyển điện thoại/máy tính, V3 có thể lên cao hơn. **Thứ tự các lát phải phản ánh điều nhóm học được**, không cố định từ lúc viết story map.
+If feedback reveals learners cannot find links back to unfinished lessons, V2 might prioritize **a homepage resume shortcut** instead of cross-device sync. If data shows frequent phone/desktop switching, V3 moves up. **Slice order should reflect what the team learns**, not stay frozen from when the story map was drawn.
 
-## 7. Story đủ nhỏ nhưng vẫn có giá trị: kiểm tra bằng INVEST
+## 7. Stories Small Enough Yet Valuable: Checking with INVEST
 
-INVEST là một bộ gợi ý để thảo luận chất lượng user story:
+INVEST is a guideline set for discussing user story quality:
 
-| Chữ | Ý nghĩa | Câu hỏi với lát dọc |
+| Letter | Meaning | Question for a Vertical Slice |
 | --- | --- | --- |
-| **I – Independent** | Tương đối độc lập. | Lát này có thể được ưu tiên, thử hoặc giao với ít phụ thuộc nhất có thể không? |
-| **N – Negotiable** | Có thể thương lượng. | Nhóm có thể thay đổi cách hiện thực hoặc ranh giới mà vẫn giữ mục tiêu không? |
-| **V – Valuable** | Có giá trị. | Người dùng/bên liên quan được hưởng kết quả cụ thể nào? |
-| **E – Estimable** | Có thể ước lượng hợp lý. | Nhóm đã đủ hiểu phạm vi và bất định để lập kế hoạch chưa? |
-| **S – Small** | Đủ nhỏ. | Có thể hoàn thành và kiểm chứng trong nhịp làm việc phù hợp không? |
-| **T – Testable** | Có thể kiểm thử. | Có ví dụ đầu vào, hành vi và kết quả quan sát được không? |
+| **I – Independent** | Relatively independent. | Can this slice be prioritized, tested, or shipped with minimal dependencies? |
+| **N – Negotiable** | Open to negotiation. | Can the team change implementation or boundaries while keeping the goal? |
+| **V – Valuable** | Valuable. | What concrete outcome do users or stakeholders gain? |
+| **E – Estimable** | Reasonably estimable. | Do we understand scope and uncertainty well enough to plan? |
+| **S – Small** | Small enough. | Can it be finished and verified within a fitting work cadence? |
+| **T – Testable** | Testable. | Are there observable inputs, behaviors, and outcomes? |
 
-**Independent** không có nghĩa không có phụ thuộc thực tế nào. Trong một sản phẩm, V2 có thể phát triển trên V1. Mục tiêu là giảm phụ thuộc làm nhóm phải chờ nhiều story mới tạo được giá trị.
+**Independent** does not mean zero real dependencies. In a product, V2 may build upon V1. The goal is minimizing coupling that forces waiting on many stories before delivering value.
 
-**Small** không có một con số story point tuyệt đối. Lát nhỏ là lát nhóm có khả năng hoàn tất, tích hợp và kiểm chứng trong nhịp giao hàng phù hợp. Nếu story vẫn quá lớn, hãy quay lại xem có biến thể nào có thể tách mà vẫn tạo kết quả.
+**Small** has no absolute story-point limit. A small slice is one the team can finish, integrate, and verify within its delivery cadence. If a story remains too big, check what variants can split while preserving an outcome.
 
-**Valuable** không đòi hỏi mọi lát đều hiện ra một màn hình mới. Một thay đổi về tốc độ tải, quyền truy cập, độ ổn định hoặc khả năng phục hồi có thể mang giá trị đo được cho người dùng và vận hành.
+**Valuable** does not require every slice to display a brand-new screen. Improvements in load speed, access control, reliability, or recoverability can carry measurable value for users and operations.
 
-### Ba câu hỏi kiểm tra nhanh
+### Three Quick Sanity Questions
 
-1. **Demo được gì?** Trình diễn tác vụ hoặc kết quả có ý nghĩa, không chỉ file code hay endpoint đơn lẻ.
-2. **Kiểm thử được gì?** Có trường hợp đúng và sai quan trọng, có tiêu chí chấp nhận quan sát được.
-3. **Học được gì?** Sau khi hoàn thành, nhóm có thể nhận tín hiệu nào để quyết định tiếp tục hay đổi hướng?
+1. **What can we demo?** Demonstrate a meaningful task or outcome, not just code files or a bare endpoint.
+2. **What can we test?** Cover key passing and failing cases with observable acceptance criteria.
+3. **What can we learn?** Once finished, what signal tells us whether to continue or pivot?
 
-Một lát đáp ứng tốt cả ba câu hỏi thường là ứng viên đáng để ưu tiên.
+A slice answering all three well is usually a strong candidate to prioritize.
 
-## 8. Khi cần việc kỹ thuật nền tảng, phải xử lý thế nào?
+## 8. How Should Foundational Technical Work Be Handled?
 
-Có những công việc cần thiết nhưng **không dễ chia ngay thành giá trị người dùng độc lập**, chẳng hạn tạo cơ chế xác thực ban đầu, nâng cấp cơ sở hạ tầng, chuyển dữ liệu, thay chứng chỉ hoặc xử lý rủi ro bảo mật.
+Some necessary work **does not easily split into standalone user value**, such as setting up initial authentication, upgrading infrastructure, migrating data, rotating certificates, or fixing security risks.
 
-Không nên gắn nhãn “user story dọc” cho mọi task để đẹp backlog. Hãy phân biệt:
+Do not slap "vertical user story" onto every task just to make the backlog look uniform. Distinguish:
 
-- **Story tạo giá trị đầu cuối:** người dùng hoặc hệ thống gọi được một hành vi có ý nghĩa.
-- **Enabler/technical task:** công việc hỗ trợ hoặc mở đường, có tiêu chí hoàn tất và lý do rõ ràng.
-- **Spike/PoC có giới hạn:** điều tra nhằm giải đáp một câu hỏi chưa biết, đầu ra là bằng chứng hoặc quyết định, không giả vờ đã có tính năng sản phẩm.
+- **End-to-end value story:** a user or consuming system triggers a meaningful behavior.
+- **Enabler / technical task:** enabling or foundational work with clear completion criteria and justification.
+- **Timeboxed Spike / PoC:** investigation answering an unknown question whose output is evidence or a decision, without pretending a product feature exists.
 
-### Ưu tiên kỹ thuật nền tảng theo nhu cầu gần
+### Right-Size Foundational Tech to Near-Term Needs
 
-Ví dụ, để lưu tiến độ video, hệ thống cần nơi lưu dữ liệu. Thay vì “thiết kế kho tiến độ hỗ trợ mọi loại bài, mọi thiết bị, mọi hoạt động tương lai”, nhóm có thể chọn cấu trúc đáp ứng V1 với tiêu chuẩn chất lượng cần thiết, ghi rõ giả định và mở rộng khi xuất hiện nhu cầu.
+For instance, saving video progress requires storage. Instead of "design a progress warehouse supporting every lesson type, device, and future activity," build a structure serving V1 at required quality, document assumptions, and extend when real needs arrive.
 
-Tuy nhiên, nếu yêu cầu pháp lý, khả năng phục hồi hay giới hạn dữ liệu đã biết đòi hỏi một thiết kế nền tảng cụ thể, đó là điều **cần giải quyết ngay**, không phải cấu trúc “thừa” có thể bỏ qua.
+However, if legal requirements, resilience, or known data constraints demand a specific foundational design, **address that right away** rather than dismissing it as "unnecessary" polish.
 
-### Walking skeleton và lát giá trị
+### Walking Skeleton and Value Slices
 
-**Walking skeleton** là một đường đi mỏng qua các thành phần cần thiết, thường dùng để chứng minh hệ thống có thể kết nối và triển khai. Nó có ích để giảm rủi ro tích hợp, nhưng nếu chỉ hiển thị “Hello world” thì chưa có giá trị người dùng đáng kể.
+A **walking skeleton** is a thin path through core components, often used to prove the system connects and deploys end-to-end. It helps reduce integration risk, yet displaying only "Hello world" delivers negligible user value.
 
-Để biến nó thành lát dọc sản phẩm, hãy bổ sung **hành vi tối thiểu có ích**, ví dụ người dùng xem được một danh sách khóa học thật có quyền truy cập, thay vì chỉ chứng minh frontend gọi được backend.
+To turn it into a vertical product slice, add **minimal useful behavior**, such as letting users view a real list of authorized courses instead of merely proving frontend calls backend.
 
-### Feature flag không biến một phần chưa xong thành Done
+### Feature Flags Do Not Turn Unfinished Work into Done
 
-Feature flag có thể giúp kiểm soát người được dùng một tính năng đã hoàn thiện. Nó không thay thế DoD, kiểm thử hay an toàn. Nếu phần mềm còn lỗi nghiêm trọng nhưng được giấu sau flag, nhóm chưa thể mặc nhiên coi hành vi đó đạt chất lượng.
+Feature flags help control who sees a finished feature. They never replace DoD, testing, or safety. If software contains serious bugs hidden behind a flag, the team cannot claim that behavior meets quality standards.
 
-## 9. Những cách chia sai cần tránh
+## 9. Poor Splitting Patterns to Avoid
 
-| Cách chia chưa tốt | Rủi ro | Cách cải thiện |
+| Poor Split | Risk | Improvement |
 | --- | --- | --- |
-| **“UI story”, “backend story”, “database story”** cùng một hành vi. | Story báo xong nhưng chưa có luồng dùng được. | Tạo một story theo kết quả, chia UI/API/data thành task bên trong. |
-| **Một story quá lớn ôm mọi biến thể.** | Chờ lâu mới tích hợp; khó nhận phản hồi. | Chọn một luồng có ích, sau đó tách theo vai trò, quy tắc và trường hợp. |
-| **Chỉ xây màn hình với dữ liệu giả rồi gọi Done.** | Người dùng không thể thực hiện chức năng thật; hiểu sai tiến độ. | Nếu là prototype, ghi mục tiêu học hỏi; nếu là story sản phẩm, bổ sung xử lý đầu cuối. |
-| **“Happy path trước, bảo mật và lỗi sau”.** | Tạo rủi ro dữ liệu, kết quả sai và mất tin cậy. | Chỉ trì hoãn biến thể phạm vi; giữ kiểm soát và trường hợp lỗi thiết yếu. |
-| **Chia theo nút giao diện rất nhỏ.** | Mỗi ticket “nhỏ” nhưng không có kết quả độc lập. | Nhóm các thao tác đủ hình thành hành vi có ích. |
-| **Mỗi story phụ thuộc bốn story khác mới chạy được.** | Nhiều việc chờ nhau và khó đổi ưu tiên. | Chọn ranh giới hẹp hơn nhưng hoàn chỉnh; giảm phụ thuộc bằng thiết kế và phối hợp. |
-| **Chia lát nhưng trì hoãn tích hợp tới cuối Sprint.** | Mất lợi ích phản hồi sớm, xuất hiện xung đột tích hợp. | Tích hợp, chạy kiểm thử và demo từng lát khi hoàn thành. |
-| **Đo thành công bằng số story đóng.** | Có thể tạo nhiều story rất nhỏ nhưng không tăng giá trị. | Đo thời gian hoàn tất, chất lượng và kết quả người dùng bên cạnh throughput. |
+| **"UI story," "backend story," "database story"** for one behavior. | Stories marked done with no working flow. | Create one outcome-focused story; place UI/API/data as tasks inside it. |
+| **One huge story bundling every variant.** | Long wait before integration; slow feedback. | Pick one useful flow first, then split by role, rule, and case. |
+| **Building screens with mock data and calling it Done.** | Users cannot perform real tasks; false progress. | If it is a prototype, state the learning goal; if a product story, wire end-to-end. |
+| **"Happy path first, security and errors later."** | Risks data corruption, wrong results, and lost trust. | Defer scope variants only; keep essential controls and error handling. |
+| **Splitting down to tiny UI buttons.** | Every ticket is "small" with no standalone outcome. | Group actions enough to form a useful behavior. |
+| **Each story depends on four others to run.** | Heavy waiting and rigid priorities. | Choose narrower yet complete boundaries; reduce coupling via design and collaboration. |
+| **Slicing small yet deferring integration until Sprint end.** | Loses early feedback; causes merge conflicts. | Integrate, run tests, and demo each slice as it finishes. |
+| **Measuring success by closed story counts.** | Encourages fragmenting tickets with no added value. | Track completion time, quality, and user outcomes alongside throughput. |
 
-**Lưu ý:** cùng một hạng mục có thể là story hợp lệ ở một hệ thống và chỉ là task ở hệ thống khác. Ví dụ “API tra cứu giờ trống” có thể là sản phẩm đầu cuối với khách hàng là hệ thống đối tác sử dụng API. Nếu API chỉ phục vụ màn hình của ứng dụng hiện tại, một endpoint đơn lẻ thường chưa đủ tạo kết quả.
+**Note:** the exact same item might be a valid story in one system and merely a task in another. For example, "API to query open slots" can be an end-to-end product for external partners consuming the API. If the API only serves one screen inside the current app, a standalone endpoint rarely produces an outcome by itself.
 
-## 10. Chia lát dọc trong Scrum, Kanban và XP
+## 10. Vertical Slicing in Scrum, Kanban, and XP
 
-### 10.1. Scrum: chọn phần việc có thể hoàn tất trong Sprint
+### 10.1. Scrum: Selecting Work Achievable Within a Sprint
 
-Trong Scrum, Product Owner chịu trách nhiệm tối đa hóa giá trị và sắp thứ tự **Product Backlog**. Developers chịu trách nhiệm tạo kế hoạch thực hiện, chất lượng và Increment có thể sử dụng. Product Backlog refinement giúp các bên làm rõ, chia nhỏ và cải thiện hiểu biết về các mục ưu tiên cao.
+In Scrum, the Product Owner is accountable for maximizing value and ordering the **Product Backlog**. Developers are accountable for the implementation plan, quality, and creating a usable Increment. Product Backlog refinement helps clarify, slice, and deepen understanding of top-priority items.
 
-Ở **Sprint Planning**, nhóm thảo luận một **Sprint Goal** rõ, sau đó lựa chọn phạm vi khả thi. Chia lát dọc giúp Developers chọn phần hành vi có thể hoàn tất trong Sprint thay vì nhận toàn bộ tính năng lớn chưa rõ. Trong Sprint, Developers có thể điều chỉnh **Sprint Backlog** khi học thêm, trao đổi với Product Owner nếu cần làm rõ hoặc thương lượng phạm vi mà vẫn giữ Sprint Goal.
+In **Sprint Planning**, the team crafts a clear **Sprint Goal**, then selects feasible scope. Vertical slicing helps Developers pick behavioral increments completable within the Sprint rather than taking on an oversized, hazy feature. During the Sprint, Developers adapt the **Sprint Backlog** as they learn, negotiating scope with the Product Owner if needed without endangering the Sprint Goal.
 
-Ở **Sprint Review**, một Increment đã Done được xem xét trong bối cảnh mục tiêu sản phẩm và các bên trao đổi phản hồi. Đây là dịp đánh giá lát tiếp theo có còn đáng ưu tiên không.
+In **Sprint Review**, a Done Increment is inspected against product goals and stakeholders share feedback—an opportunity to judge whether the next planned slice still warrants priority.
 
-**Không nên ép story phải tách để mỗi người có một ticket.** Nhóm có thể cộng tác trên cùng một lát; hoàn tất kết quả chung quan trọng hơn tối đa hóa số người “bận”.
+**Never force stories to split just so every person gets their own ticket.** Team members can collaborate on the same slice; finishing a shared outcome matters far more than keeping everyone individually "busy."
 
-### 10.2. Kanban: bớt việc dở, hoàn tất đầu cuối
+### 10.2. Kanban: Less Work in Progress, More End-to-End Completion
 
-Kanban dùng trực quan hóa luồng công việc, chính sách rõ ràng, giới hạn WIP và các số đo dòng chảy để phát hiện điểm nghẽn. Chia dọc giúp một mục đi qua các bước với phạm vi nhỏ hơn, từ đó dễ quan sát thời gian chờ giữa phát triển, review, kiểm thử và phát hành.
+Kanban uses workflow visualization, explicit policies, WIP limits, and flow metrics to expose bottlenecks. Vertical slicing pushes smaller items through the workflow, making wait times between dev, review, testing, and release easier to spot.
 
-Ví dụ: nếu nhiều lát đang chờ kiểm thử, nhóm có thể **tập trung xử lý các lát đang dở** trước khi kéo thêm story mới. Như vậy, giảm WIP có thể rút ngắn thời gian có kết quả thực sự được kiểm chứng.
+For example, if several slices pile up waiting for testing, the team can **swarm to finish active slices** before pulling new stories. Reducing WIP shrinks time to genuinely verified results.
 
-Kanban không yêu cầu mọi mục đều là user story. Các công việc vận hành, lỗi và cải tiến kỹ thuật cũng cần chính sách thực hiện rõ, nhưng khi có thể, vẫn nên tìm cách tạo **giá trị hoàn chỉnh thay vì tích trữ đầu việc nửa chừng**.
+Kanban does not require every item to be a user story. Ops work, bugs, and technical improvements need explicit policies too, yet whenever possible aim for **complete value rather than stockpiling half-finished tasks**.
 
-### 10.3. XP: giữ khả năng chia nhỏ mà không làm hỏng phần mềm
+### 10.3. XP: Keeping Small Slices Safe to Change
 
-Các thực hành của **Extreme Programming (XP)** giúp các lát dọc nhỏ có thể được giao liên tục:
+**Extreme Programming (XP)** practices keep small vertical slices continuously deliverable:
 
-- **TDD và kiểm thử tự động:** diễn đạt hành vi mong đợi dưới dạng kiểm tra có thể chạy lại, phát hiện sai sớm.
-- **Continuous Integration:** tích hợp thay đổi thường xuyên, giảm việc ghép những nhánh tồn tại quá lâu.
-- **Refactoring:** giữ cấu trúc code dễ sửa khi thêm lát mới.
-- **Pair Programming:** hỗ trợ chia sẻ hiểu biết và xử lý những phần tích hợp phức tạp.
-- **Simple Design:** giải quyết yêu cầu hiện tại bằng thiết kế rõ ràng, tránh xây trước mọi khả năng tưởng tượng.
+- **TDD and automated testing:** express expected behavior as repeatable checks, catching regressions fast.
+- **Continuous Integration:** integrate changes frequently, avoiding long-lived branch merges.
+- **Refactoring:** keep code clean and adaptable as new slices arrive.
+- **Pair Programming:** share context and tackle tricky integrations together.
+- **Simple Design:** solve today's requirements cleanly without over-engineering imaginary futures.
 
-Không phải mọi đội bắt buộc phải áp dụng toàn bộ thực hành XP, nhưng nhóm muốn chia lát nhỏ liên tục cần một nền tảng kỹ thuật đủ tin cậy để **mỗi thay đổi không làm tăng chi phí sửa phần cũ quá nhanh**.
+Not every team adopts all XP practices, yet any team aiming for continuous small slicing needs a technical foundation solid enough that **each change does not rapidly inflate the cost of maintaining existing code**.
 
-## 11. Đo hiệu quả chia lát dọc bằng gì?
+## 11. How Do We Measure Vertical Slicing Effectiveness?
 
-Chia nhỏ story là phương tiện. Mục tiêu là tạo giá trị sớm, giảm rủi ro và duy trì chất lượng. Vì thế, không nên đánh giá thành công chỉ bằng **story point hoàn tất** hoặc **số ticket đóng**.
+Splitting stories is a means to an end: delivering value early, reducing risk, and maintaining quality. Never measure success solely by **completed story points** or **closed ticket counts**.
 
-### 11.1. Số đo dòng công việc
+### 11.1. Flow Metrics
 
-| Chỉ số | Cách hiểu | Câu hỏi khi chia lát |
+| Metric | Meaning | Question When Slicing |
 | --- | --- | --- |
-| **Lead time** | Thời gian từ khi yêu cầu được ghi nhận đến khi hoàn tất, theo mốc do nhóm quy ước. | Những yêu cầu nào phải chờ quá lâu trước khi có giá trị? |
-| **Cycle time** | Thời gian từ lúc bắt đầu thực hiện đến khi mục hoàn tất. | Lát có quá lớn, bị chặn hay tích hợp quá muộn không? |
-| **Throughput** | Số mục hoàn thành trong một khoảng thời gian. | Các mục có kích cỡ tương đối ổn định hay số lượng tăng chỉ vì chia quá vụn? |
-| **WIP** | Số mục đã bắt đầu nhưng chưa hoàn thành. | Có quá nhiều lát đang dở ở nhiều bước cùng lúc không? |
-| **Work item age** | Thời gian đã trôi qua của mục vẫn đang thực hiện. | Lát nào tồn quá lâu cần hỗ trợ hoặc chia lại? |
+| **Lead time** | Time from when a request is recorded to completion, per team boundaries. | Which requests wait too long before yielding value? |
+| **Cycle time** | Time from starting work to item completion. | Are slices too big, blocked, or integrated too late? |
+| **Throughput** | Items completed per time window. | Are item sizes reasonably steady, or did counts jump merely from over-splitting? |
+| **WIP** | Items started but not yet finished. | Are too many half-baked slices stuck across stages? |
+| **Work item age** | Elapsed time for items still in progress. | Which slice has aged too long and needs help or re-slicing? |
 
-Một câu chuyện lớn giảm từ 20 ngày xuống hai lát mỗi lát 6 ngày có thể đem lại phản hồi sớm hơn. Tuy nhiên, không nên tự kết luận cách chia đã **tăng năng suất** nếu mỗi lát còn nhiều lỗi, kiểm thử bị bỏ qua hoặc người dùng không nhận lợi ích.
+Breaking a 20-day story into two 6-day slices can yield earlier feedback. Still, do not claim splitting **boosted productivity** if slices carry bugs, skip tests, or fail to help users.
 
-### 11.2. Số đo chất lượng
+### 11.2. Quality Metrics
 
-- Tỷ lệ các lát hoàn tất thực sự đạt DoD.
-- Lỗi xuất hiện ở tích hợp hoặc production, phân loại theo mức nghiêm trọng.
-- Công việc phải sửa lại do hiểu sai acceptance criteria.
-- Thời gian phát hiện và xử lý lỗi ảnh hưởng người dùng.
-- Mức độ ổn định của hành vi đã có sau các lát mới.
+- Share of completed slices actually meeting DoD.
+- Defects found in integration or production, broken down by severity.
+- Rework caused by misunderstood acceptance criteria.
+- Time to detect and resolve user-impacting bugs.
+- Stability of existing behaviors as new slices ship.
 
-Nếu cycle time giảm nhưng lỗi nghiêm trọng tăng, nhóm cần xem liệu phạm vi đã bị cắt theo cách thiếu kiểm soát.
+If cycle time drops while serious defects rise, check whether scope was cut recklessly.
 
-### 11.3. Số đo giá trị
+### 11.3. Value Metrics
 
-Với tính năng “Học tiếp”, nhóm có thể dùng:
+For "Resume learning," the team might track:
 
-- Tỷ lệ người học có thể khôi phục thành công vị trí.
-- Thời gian từ mở bài tới tiếp tục học đúng đoạn.
-- Tỷ lệ quay lại bài sau khi tạm dừng.
-- Tỷ lệ hoàn tất bài/khóa học nếu đây là mục tiêu sản phẩm.
-- Phản hồi trực tiếp về việc tìm lại nội dung có dễ hơn không.
+- Rate of successful playback position restoration.
+- Time from opening a lesson to resuming the right spot.
+- Rate of paused learners returning to lessons.
+- Lesson/course completion rate if that is a product goal.
+- Direct feedback on whether finding prior content feels easier.
 
-**Phân biệt:** khôi phục thành công là một kết quả chức năng; người học quay lại và hoàn tất bài là kết quả sản phẩm rộng hơn. Hai nhóm chỉ số bổ sung cho nhau.
+**Distinction:** successful restoration is a functional outcome; learners returning and finishing lessons are broader product outcomes. Both metric sets complement each other.
 
-### 11.4. Đánh giá thay đổi một cách thận trọng
+### 11.4. Evaluate Changes Cautiously
 
-Giả sử sau khi chia story và giao lát đầu, thời gian từ nhận việc tới Done giảm từ trung vị 14 ngày xuống 6 ngày. Có thể xem đây là **tín hiệu đáng kiểm tra**, nhưng cần xét số lượng mục, độ khó, biến động thành viên, định nghĩa Done và cùng giai đoạn đo. Không khẳng định thay đổi cách chia là nguyên nhân duy nhất nếu chưa đủ bằng chứng.
+Suppose after slicing stories and shipping slice one, median time from start to Done drops from 14 days to 6 days. Treat this as a **promising signal worth examining**, while weighing item count, complexity, team changes, DoD shifts, and measurement window. Never claim slicing alone caused the drop without broader evidence.
 
-## 12. Một buổi refinement để tìm lát dọc
+## 12. A Refinement Session to Find Vertical Slices
 
-Có thể tổ chức buổi thảo luận ngắn với Product Owner, Developers và các bên chuyên môn liên quan. Mục tiêu là rời cuộc họp với **một vài lát có thể kiểm chứng**, không phải hoàn thành toàn bộ thiết kế hệ thống.
+Hold a short discussion with the Product Owner, Developers, and relevant specialists. The aim is leaving with **a few verifiable slices**, not designing the entire system upfront.
 
-### Đầu vào cần có
+### Needed Inputs
 
-- Một vấn đề/người dùng/kết quả mong đợi.
-- Story hoặc epic đang quá lớn và các ví dụ nghiệp vụ tiêu biểu.
-- Các ràng buộc đã biết: quyền truy cập, dữ liệu, vận hành, pháp lý, phụ thuộc.
-- Phản hồi, dữ liệu sử dụng hoặc giả định còn thiếu.
+- A problem, target user, and expected outcome.
+- An oversized story or epic plus representative business examples.
+- Known constraints: permissions, data, operations, legal, dependencies.
+- Available feedback, usage data, or missing assumptions.
 
-### Các bước gợi ý
+### Suggested Steps
 
-1. **Thống nhất mục tiêu:** “Khi xong lát đầu, ai làm được việc gì?”
-2. **Vẽ hành trình:** từ hành động mở đầu tới kết quả người dùng quan sát.
-3. **Tìm đường mỏng:** chọn một nhóm người dùng, một quy tắc và một trường hợp giá trị cao.
-4. **Liệt kê biến thể:** ngoại lệ nghiệp vụ, nhóm khác, định dạng khác, quy mô lớn, tích hợp nâng cao.
-5. **Đặt ranh giới an toàn:** xác định những kiểm soát và trường hợp lỗi không được bỏ.
-6. **Viết tiêu chí chấp nhận:** ít nhất một trường hợp thành công, các trường hợp thất bại quan trọng.
-7. **Kiểm tra tính độc lập:** mỗi lát có thể demo, tích hợp và quyết định ưu tiên riêng không?
-8. **Sắp thứ tự:** chọn lát giảm rủi ro/lấy phản hồi tốt nhất, ghi rõ câu hỏi chưa biết.
+1. **Align on goal:** "Once slice one finishes, who can accomplish what?"
+2. **Map journey:** from initial action to user-observable result.
+3. **Find thin path:** pick one user group, one rule, and one high-value scenario.
+4. **List variants:** business exceptions, other segments, formats, scale, advanced integrations.
+5. **Set safety boundaries:** define non-negotiable controls and error cases.
+6. **Write acceptance criteria:** at least one passing case and key failure cases.
+7. **Check independence:** can each slice be demoed, integrated, and prioritized separately?
+8. **Order slices:** pick the slice that best cuts risk or maximizes feedback; record unknowns.
 
-### Mẫu ghi chép lát dọc
+### Vertical Slice Notes Template
 
 ~~~text
-Tên lát:
-Người dùng hoặc bên hưởng lợi:
-Vấn đề và kết quả mong đợi:
-Hành vi đầu cuối trong phạm vi:
-Biến thể/nhóm đối tượng CHƯA hỗ trợ:
-Ràng buộc chất lượng bắt buộc:
-Ví dụ thành công:
-Ví dụ thất bại cần xử lý:
-Tiêu chí chấp nhận:
-Cách demo/kiểm chứng kỹ thuật:
-Phản hồi hoặc số đo giá trị có thể thu:
-Phụ thuộc và giả định cần xác minh:
-Lát tiếp theo chỉ xem xét khi:
+Slice name:
+User or beneficiary:
+Problem and expected outcome:
+End-to-end behavior in scope:
+Variants / groups NOT yet supported:
+Mandatory quality constraints:
+Success example:
+Failure example to handle:
+Acceptance criteria:
+Demo / technical verification method:
+Value feedback or metrics to collect:
+Dependencies and assumptions to verify:
+Consider next slice only when:
 ~~~
 
-Mẫu này là công cụ trao đổi. Không cần tạo thủ tục điền đầy đủ mọi trường cho mọi sửa lỗi nhỏ; hãy dùng lượng thông tin **đủ để mọi người hiểu cùng một kết quả**.
+This template is a conversation aid. Do not turn it into bureaucracy for tiny bug fixes; capture **just enough for everyone to share the same view of the outcome**.
 
-## 13. Bài tập: chia story lớn thành ba lát dọc
+## 13. Exercise: Split a Large Story into Three Vertical Slices
 
-Một nhóm phát triển nền tảng học trực tuyến có yêu cầu:
+An online learning platform team receives a request:
 
-> “Giảng viên cần xem tiến độ của tất cả người học trong mọi khóa, lọc theo bất kỳ tiêu chí nào, xuất báo cáo PDF và Excel, nhận cảnh báo học viên có nguy cơ bỏ học và dự báo kết quả bằng AI.”
+> "Instructors need to see progress for all learners across all courses, filter by any criterion, export PDF and Excel reports, get dropout-risk alerts, and see AI outcome forecasts."
 
-Giả sử nhu cầu đã quan sát được là: **giảng viên muốn biết ai chưa hoàn thành bài đến hạn để hỗ trợ sớm**. Dữ liệu hoàn thành bài hiện có, quyền truy cập theo lớp học đã được định nghĩa. Nhóm chưa có bằng chứng đủ để ưu tiên AI hay báo cáo tùy biến toàn diện.
+Suppose observed need is: **instructors want to spot learners who missed lesson deadlines so they can offer early support**. Completion data already exists and class-level permissions are defined. The team lacks evidence justifying AI forecasts or fully customizable reports yet.
 
-### Yêu cầu
+### Tasks
 
-1. Viết lại **kết quả mong đợi** dưới góc nhìn giảng viên thay vì liệt kê tính năng.
-2. Chọn một **lát V1** từ giao diện đến dữ liệu và phân quyền, có thể demo và kiểm chứng.
-3. Đề xuất **V2, V3** mở rộng theo nhu cầu có khả năng được xác nhận. Nêu các hạng mục có thể trì hoãn.
-4. Viết ít nhất **ba tiêu chí chấp nhận** cho V1: trường hợp có người quá hạn, không có người quá hạn và không có quyền xem lớp.
-5. Liệt kê các task kỹ thuật của V1 nhưng giải thích vì sao chúng **không phải ba story ngang độc lập**.
-6. Chọn một chỉ số kết quả người dùng và hai số đo dòng công việc để kiểm tra hiệu quả chia lát.
-7. Nêu một bằng chứng khiến nhóm **không tiếp tục xây V3** như kế hoạch ban đầu.
+1. Rewrite the **expected outcome** from an instructor's viewpoint instead of listing features.
+2. Pick a **V1 slice** spanning UI, data, and permissions that can be demoed and verified.
+3. Propose **V2 and V3** expanding toward likely validated needs, noting what can wait.
+4. Write at least **three acceptance criteria** for V1: overdue learners present, none overdue, and unauthorized class access.
+5. List V1's technical tasks and explain why they are **not three standalone horizontal stories**.
+6. Pick one user-outcome metric and two workflow metrics to check slicing effectiveness.
+7. State one piece of evidence that would cause the team **not to build V3** as originally planned.
 
-### Một cách giải tham khảo
+### One Reference Solution
 
-**Kết quả mong đợi:** Giảng viên biết đúng học viên nào trong lớp mình phụ trách chưa hoàn thành bài đến hạn, để có thể hỗ trợ đúng người.
+**Expected outcome:** Instructors accurately see which learners in their assigned classes have overdue lessons so they can reach out to the right people.
 
-| Lát | Hành vi đầu cuối | Điều kiểm chứng |
+| Slice | End-to-End Behavior | What Is Verified |
 | --- | --- | --- |
-| **V1** | Giảng viên đăng nhập, chọn lớp được phân quyền và xem danh sách học viên có bài quá hạn. | Dữ liệu đúng theo lớp, bài và hạn; không lộ dữ liệu lớp khác. |
-| **V2** | Giảng viên lọc danh sách theo bài học hoặc thời gian đến hạn trong lớp mình. | Kết quả lọc chính xác, giúp tìm nhóm cần hỗ trợ nhanh hơn. |
-| **V3** | Giảng viên xuất danh sách học viên quá hạn theo định dạng thật sự cần dùng để liên hệ. | Dữ liệu xuất khớp danh sách, phân quyền được giữ và người dùng sử dụng được đầu ra. |
+| **V1** | Instructor logs in, selects an authorized class, and views the list of learners with overdue lessons. | Accurate data by class, lesson, and deadline; no cross-class data leaks. |
+| **V2** | Instructor filters the list by lesson or due date within their class. | Accurate filtering that speeds up finding learners needing help. |
+| **V3** | Instructor exports the overdue-learner list in the format actually needed for outreach. | Export matches list, preserves permissions, and output is genuinely usable. |
 
-**Chưa ưu tiên:** dự báo AI, báo cáo tùy chỉnh mọi tiêu chí, xuất nhiều định dạng khi chưa xác nhận nhu cầu. Nếu dữ liệu sau V1 cho thấy giảng viên chỉ cần xem và liên hệ trực tiếp trong ứng dụng, V3 “xuất báo cáo” có thể không cần thiết; nhóm nên điều chỉnh backlog thay vì xây theo kế hoạch cũ.
+**Deferred:** AI forecasts, arbitrary custom reporting, and multi-format exports until demand is proven. If post-V1 data shows instructors simply message learners directly inside the app, V3 "export report" may prove unnecessary; adapt the backlog instead of blindly building the old plan.
 
-**Tiêu chí chấp nhận V1 minh họa:**
+**Illustrative V1 acceptance criteria:**
 
 ~~~gherkin
-Feature: Xem học viên có bài quá hạn trong lớp mình phụ trách
+Feature: View learners with overdue lessons in assigned class
 
-Scenario: Lớp có người chưa hoàn thành bài đến hạn
-  Given giảng viên đã đăng nhập và có quyền xem lớp "Java cơ bản"
-  And lớp có người chưa hoàn thành một bài đã quá hạn
-  When giảng viên mở danh sách học viên quá hạn của lớp
-  Then hệ thống hiển thị đúng người học và bài quá hạn thuộc lớp đó
-  And mỗi dòng thể hiện thông tin tối thiểu cần để hỗ trợ người học
+Scenario: Class has learners missing a deadline
+  Given an instructor is logged in and authorized to view class "Java Basics"
+  And the class has learners who have not finished an overdue lesson
+  When the instructor opens the class overdue-learners list
+  Then the system displays the matching learners and overdue lessons for that class
+  And each row includes the minimum details needed to reach out
 
-Scenario: Không có học viên quá hạn
-  Given giảng viên có quyền xem lớp "Java cơ bản"
-  And không có học viên nào quá hạn trong lớp
-  When giảng viên mở danh sách học viên quá hạn
-  Then hệ thống hiển thị trạng thái không có người quá hạn
+Scenario: No overdue learners
+  Given the instructor is authorized to view class "Java Basics"
+  And no learners are overdue in the class
+  When the instructor opens the overdue-learners list
+  Then the system displays an empty state indicating no overdue learners
 
-Scenario: Giảng viên không có quyền xem lớp
-  Given giảng viên không có quyền xem lớp "Lớp B"
-  When giảng viên yêu cầu danh sách học viên quá hạn của "Lớp B"
-  Then hệ thống từ chối truy cập theo chính sách
-  And không tiết lộ dữ liệu của lớp đó
+Scenario: Instructor lacks permission for class
+  Given the instructor is not authorized to view class "Class B"
+  When the instructor requests the overdue-learners list for "Class B"
+  Then the system denies access per policy
+  And discloses no data from that class
 ~~~
 
-**Task của V1:** truy vấn dữ liệu quá hạn, API có xác thực/phân quyền, giao diện danh sách, kiểm thử trường hợp có/không có dữ liệu và truy cập sai quyền. Các task này cùng phục vụ **một kết quả “xem được danh sách đúng của lớp mình”**; nếu tách chúng thành story riêng có thể báo Done nhưng chưa giúp giảng viên sử dụng tính năng.
+**V1 tasks:** overdue-data query, authenticated/authorized API, list UI, tests covering populated/empty states and unauthorized access. Together these serve **one outcome: "view accurate list for my class"**; splitting them into separate stories lets tickets turn Done before instructors can use anything.
 
-**Đo lường:** thời gian giảng viên tìm được người cần hỗ trợ hoặc tỷ lệ giảng viên thực hiện hành động hỗ trợ sau khi xem danh sách; kết hợp **cycle time** và **WIP** của nhóm. Cần theo dõi chất lượng dữ liệu và phản hồi khi danh sách chưa chính xác.
+**Measurement:** time for an instructor to identify someone needing help, or share of instructors taking support action after viewing the list, paired with team **cycle time** and **WIP**. Monitor data accuracy and reports of wrong flags.
 
-## 14. Tự kiểm tra nhanh
+## 14. Quick Self-Check
 
-**Câu 1.** Story “Tạo bảng lưu tiến độ trong database” có phải lát dọc vì nó nhỏ và ước lượng được không?
+**Q1.** Is "Create progress table in database" a vertical slice because it is small and estimable?
 
-**Đáp án:** Thông thường không. Nó là task kỹ thuật hỗ trợ một hành vi. Một lát dọc nên tạo kết quả đầu cuối có thể sử dụng hoặc kiểm chứng theo nhu cầu của người dùng/hệ thống gọi.
+**A:** Usually no. It is a technical task supporting a behavior. A vertical slice should yield an end-to-end result usable or verifiable for a user or consuming system.
 
-**Câu 2.** Có bắt buộc mỗi lát dọc phải sửa UI, API và database không?
+**Q2.** Must every vertical slice modify UI, API, and database?
 
-**Đáp án:** Không. Số lớp phải sửa phụ thuộc thiết kế hiện tại. Lát dọc được xác định bởi **hành vi hoàn chỉnh và kết quả có ý nghĩa**, không phải bởi đủ số tầng công nghệ.
+**A:** No. Which layers change depends on current design. A vertical slice is defined by **a complete behavior and meaningful outcome**, not by touching every tech layer.
 
-**Câu 3.** Có thể chia lát đầu chỉ hỗ trợ một loại giảm giá rồi làm các loại khác sau không?
+**Q3.** Can slice one support just one discount type and add others later?
 
-**Đáp án:** Có, nếu loại giảm giá đầu tiên có giá trị, các điều kiện áp dụng được xác định và tính phí đúng trong phạm vi cho phép. Không được bỏ các ràng buộc bắt buộc đối với giao dịch thật.
+**A:** Yes, if that first discount type carries real value, applicability rules are clear, and pricing is accurate within allowed scope. Never drop mandatory constraints on real transactions.
 
-**Câu 4.** Một màn hình với dữ liệu giả đã được người dùng bấm thử. Có thể coi là lát sản phẩm đã Done không?
+**Q4.** Users clicked through a screen backed by mock data. Can that count as a Done product slice?
 
-**Đáp án:** Nếu mục tiêu là kiểm tra tương tác thì đó có thể là prototype đạt mục tiêu nghiên cứu; nó chưa chứng minh chức năng sản phẩm dùng dữ liệu thật đã tích hợp và đạt DoD.
+**A:** If the goal was testing interaction, that may be a successful research prototype; it does not prove a real-data product slice is integrated and meets DoD.
 
-**Câu 5.** Vì sao tỷ lệ test đạt 100% chưa chứng minh một lát có giá trị?
+**Q5.** Why doesn't a 100% test pass rate prove a slice is valuable?
 
-**Đáp án:** Kiểm thử xác nhận hành vi triển khai đúng theo những điều đã đặc tả. Giá trị đòi hỏi quan sát nhu cầu và kết quả thực của người dùng, có thể khác với giả định ban đầu.
+**A:** Tests verify implementation matches specifications. Value requires observing real user needs and actual outcomes, which can differ from initial assumptions.
 
-**Câu 6.** Story nhỏ tới mức một người làm trong một ngày có chắc tốt không?
+**Q6.** Is a story small enough for one person to finish in one day guaranteed to be good?
 
-**Đáp án:** Không. Nếu mỗi story chỉ là một nút hoặc một lớp code và không tạo giá trị độc lập thì đó là chia vụn theo công việc, không phải chia lát dọc hữu ích.
+**A:** No. If each story is merely a button or a code layer delivering zero standalone value, that is task fragmentation, not useful vertical slicing.
 
-**Câu 7.** Sau V1, người dùng phản hồi không cần V2 mà muốn cải thiện hiệu năng. Nhóm có nên giữ kế hoạch V2 vì đã ước lượng xong không?
+**Q7.** After V1, users say they do not want V2 and instead want better performance. Should the team stick to V2 because it is already estimated?
 
-**Đáp án:** Không nên mặc định. Hãy đánh giá giá trị, rủi ro và tác động của phản hồi; Product Owner có thể điều chỉnh thứ tự backlog. Điều kiện chất lượng và hiệu năng cần thiết có thể được ưu tiên.
+**A:** Not by default. Evaluate value, risk, and feedback impact; the Product Owner can reorder the backlog. Essential quality and performance needs can take priority.
 
-**Câu 8.** Vì sao giới hạn WIP hỗ trợ chia lát dọc?
+**Q8.** Why do WIP limits support vertical slicing?
 
-**Đáp án:** Nó giúp nhóm tập trung hoàn tất, tích hợp và kiểm chứng các lát đang làm trước khi nhận thêm nhiều việc, giảm nút thắt và thời gian chờ phản hồi.
+**A:** They help the team focus on finishing, integrating, and verifying active slices before starting new work, reducing bottlenecks and wait times for feedback.
 
-## 15. Ghi nhớ trọng tâm
+## 15. Key Takeaways
 
-- **Chia lát dọc là chia theo hành vi có kết quả đầu cuối**, không chỉ chia theo UI, backend, database hay số giờ công.
-- **Một lát tốt có thể demo, kiểm thử và tạo cơ sở học hỏi.** Nó đủ nhỏ để hoàn tất nhưng vẫn có ý nghĩa với người dùng hoặc hệ thống tiêu thụ.
-- **User story nêu người hưởng lợi và mục tiêu; acceptance criteria mô tả hành vi; DoD bảo đảm chất lượng hoàn tất.** Ba yếu tố có vai trò khác nhau và cần hỗ trợ lẫn nhau.
-- **Chọn luồng đơn giản, biến thể ít trước** nhưng giữ đúng phân quyền, xử lý lỗi cần thiết, tính toàn vẹn dữ liệu và ràng buộc vận hành trong phạm vi đã hỗ trợ.
-- **Các task kỹ thuật có thể nằm bên trong một story dọc.** Hoàn thành từng task không đồng nghĩa đã hoàn thành kết quả người dùng.
-- **Lát dọc khác prototype, MVP và Increment:** prototype khám phá ý tưởng, MVP kiểm chứng giả thuyết giá trị, còn Increment trong Scrum phải đạt DoD; lát dọc là cách chọn phạm vi chức năng có thể giúp tạo Increment và phục vụ MVP.
-- **Scrum, Kanban và XP** giúp chia rõ giá trị, giảm WIP, tích hợp thường xuyên và giữ phần mềm dễ thay đổi.
-- **Đo cả luồng công việc, chất lượng và kết quả sản phẩm.** Đóng nhiều ticket hơn không tự động có nghĩa người dùng nhận giá trị sớm hơn.
-- **Sau mỗi lát, học từ phản hồi rồi xem lại backlog.** Không cần xây mọi lát đã nghĩ ra nếu mục tiêu hoặc bằng chứng thay đổi.
+- **Vertical slicing splits by end-to-end behavioral outcome**, not merely by UI, backend, database, or hours of effort.
+- **A good slice can be demoed, tested, and learned from.** It is small enough to finish yet meaningful to a user or consuming system.
+- **User stories state beneficiary and goal; acceptance criteria describe behavior; DoD ensures completion quality.** Each plays a distinct, complementary role.
+- **Choose simple flows and fewer variants first** while keeping proper authorization, required error handling, data integrity, and operational constraints in scope.
+- **Technical tasks belong inside a vertical story.** Finishing individual tasks does not mean delivering a user outcome.
+- **Vertical slices differ from prototypes, MVPs, and Increments:** prototypes explore ideas, MVPs test value hypotheses, and Scrum Increments must meet DoD; vertical slicing is a way to scope functionality that supports creating Increments and MVPs.
+- **Scrum, Kanban, and XP** clarify value, curb WIP, integrate often, and keep software easy to change.
+- **Measure workflow, quality, and product outcomes together.** Closing more tickets does not automatically mean users get value sooner.
+- **After each slice, learn from feedback and revisit the backlog.** Never feel obligated to build every planned slice once goals or evidence shift.
 
-Khi nhóm làm chủ cách chia lát dọc, một yêu cầu lớn không còn là khối công việc phải hoàn thành toàn bộ mới biết đúng hay sai. Nó trở thành chuỗi những **bước tiến nhỏ có thể sử dụng, kiểm chứng và điều chỉnh**, phù hợp với tinh thần Agile: giao sản phẩm tăng dần, học từ phản hồi sớm và cải tiến liên tục.
+When a team masters vertical slicing, a big requirement stops being a monolith that must be built completely before learning whether it works. It becomes a series of **small steps that can be used, verified, and adapted**, embodying Agile: incremental delivery, early feedback, and continuous improvement.

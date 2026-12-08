@@ -1,37 +1,37 @@
-# Lựa chọn pipeline, lệnh nhiều phần tử hoặc script trong Redis
+# Choosing Pipelining, Multi-Element Commands, or Scripts in Redis
 
-Một ứng dụng Java có thể phải gọi Redis hàng chục đến hàng nghìn lần trong một request hoặc một tác vụ nền: lấy thông tin nhiều sản phẩm, ghi các field của một Hash, thêm hàng loạt phần tử vào Set, cập nhật cache, hay kiểm tra tồn kho trước khi trừ số lượng. Những công việc ấy đều liên quan đến **nhiều dữ liệu**, nhưng không phải cứ nhiều dữ liệu là phải dùng **pipeline**.
+A Java application may call Redis dozens to thousands of times in a single request or background job: fetching details of many products, writing fields of a Hash, adding bulk members to a Set, updating caches, or checking stock before deducting a quantity. Those tasks all involve **multiple pieces of data**, yet not every multi-item task calls for **pipelining**.
 
-Redis có ba hướng tối ưu khác nhau:
+Redis offers three distinct optimization paths:
 
-1. **Lệnh nhiều phần tử (multi-element/multi-key command):** dùng một lệnh Redis vốn hỗ trợ nhiều key, field hoặc member, chẳng hạn `MGET`, `MSET`, `HMGET`, `HSET`, `SADD`, `ZADD` hoặc `LPUSH`.
-2. **Pipelining:** gửi nhiều lệnh độc lập qua một hoặc một số kết nối mà không chờ từng phản hồi, giúp giảm round-trip mạng và tăng throughput, nhưng **không tự biến nhiều lệnh thành một giao dịch nguyên tử**.
-3. **Lua script hoặc Redis Function:** đưa logic kiểm tra–quyết định–ghi vào Redis để thực thi trong một lần gọi, hữu ích khi các thao tác phụ thuộc kết quả trung gian và cần **không có client khác xen vào lúc script chạy**.
+1. **Multi-element/multi-key commands:** use a single Redis command that natively accepts multiple keys, fields, or members, such as `MGET`, `MSET`, `HMGET`, `HSET`, `SADD`, `ZADD`, or `LPUSH`.
+2. **Pipelining:** send multiple independent commands over one or more connections without awaiting each reply, cutting network round trips and raising throughput, while **not turning multiple commands into an atomic transaction**.
+3. **Lua scripts or Redis Functions:** push check–decide–write logic into Redis to execute in one call, useful when operations depend on intermediate results and must run **without other clients interleaving during execution**.
 
-Ba kỹ thuật giải quyết những nút thắt khác nhau. Chọn nhầm có thể làm hệ thống phức tạp hơn mà vẫn chậm, hoặc gây lỗi đồng thời: pipeline hóa chuỗi `GET → kiểm tra → SET` vẫn không bảo vệ điều kiện; dùng `MGET` xuyên các hash slot trong Redis Cluster có thể lỗi; còn script quá dài có thể giữ Redis bận, khiến các client khác phải chờ.
+These three techniques solve different bottlenecks. Picking the wrong one can add complexity while staying slow, or introduce concurrency bugs: pipelining `GET → check → SET` still does not guard the condition; using `MGET` across hash slots in Redis Cluster can fail; and an overly long script can tie up Redis, forcing other clients to wait.
 
-Bài nằm trong chương **Pipeline và cache máy khách** của mô-đun Redis. Phần kiến thức sẽ kết nối các cấu trúc String, Hash, Set, Sorted Set, Streams, thiết kế khóa, TTL, cache, giao dịch, Redis Cluster, Java Lettuce và quan sát hiệu năng. Mục tiêu chính là xây được **quy tắc lựa chọn kỹ thuật theo tính độc lập, nguyên tử, độ trễ, kích thước batch và giới hạn tài nguyên**, không chỉ thuộc cú pháp lệnh.
+This lesson belongs to the **Pipelining and Client-Side Caching** chapter of the Redis module. It ties together Strings, Hashes, Sets, Sorted Sets, Streams, key design, TTLs, caching, transactions, Redis Cluster, Java Lettuce, and performance observation. The main goal is building **a selection rule based on independence, atomicity, latency, batch size, and resource limits**, rather than merely memorizing command syntax.
 
-> **Phạm vi:** Các ví dụ CLI sử dụng namespace `demo:choice:` trên Redis lab. Không chạy lệnh ghi/xóa hoặc benchmark trên instance dùng chung mà chưa đánh giá tải. Trong Redis Cluster, các lệnh nhiều key và script nhiều key có ràng buộc hash slot; khả năng fan-out hoặc pipelining của thư viện Java phụ thuộc bản driver.
+> **Scope:** CLI examples use the `demo:choice:` namespace on a lab Redis. Never run writes/deletes or benchmarks on a shared instance without assessing load. In Redis Cluster, multi-key commands and multi-key scripts have hash-slot constraints; Java library fan-out or pipelining capabilities depend on the driver version.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **giảm round-trip**, **giảm số command**, **giảm lượng dữ liệu phản hồi** và **đảm bảo cập nhật nguyên tử**.
-- Ưu tiên lệnh Redis nhiều phần tử khi chúng đã thể hiện đúng nghiệp vụ, ví dụ `MGET` thay nhiều `GET` hoặc `HSET` nhiều field thay nhiều `HSET` riêng.
-- Giải thích pipeline tăng throughput nhưng không tự đảm bảo không có interleaving, không rollback và không loại bỏ lỗi từng command.
-- Dùng một script Lua ngắn khi logic cần **đọc–kiểm tra–cập nhật nguyên tử**, và nhận biết những trường hợp `WATCH`/`MULTI` hoặc lệnh đơn tốt hơn.
-- So sánh bảng chi phí mạng, CPU, RAM, kích thước phản hồi và rủi ro retry của ba kỹ thuật.
-- Xử lý đúng response theo thứ tự, lỗi từng lệnh, timeout và các trường hợp kết quả thực thi chưa biết.
-- Thiết kế pipeline có **batch size hữu hạn**, giới hạn in-flight và backpressure để tránh cạn bộ nhớ Redis/Java.
-- Hiểu ràng buộc cùng hash slot của `MGET`/`MSET`, script nhiều key và cách client Cluster định tuyến pipeline.
-- Phân biệt pipelining với **client-side caching** và cơ chế invalidation dựa trên `CLIENT TRACKING`.
-- Thực hiện ví dụ Java Lettuce và lập kế hoạch benchmark có số đo p95/p99, throughput, memory và error rate.
+- Distinguish **reducing round trips**, **reducing command count**, **reducing response payload size**, and **guaranteeing atomic updates**.
+- Prefer multi-element Redis commands when they already express the business intent cleanly, e.g., `MGET` instead of many `GET`s, or multi-field `HSET` instead of separate `HSET`s.
+- Explain why pipelining increases throughput yet does not guarantee non-interleaving, rollback, or error-free execution across commands.
+- Use a short Lua script when logic needs **atomic read–check–update**, and recognize when `WATCH`/`MULTI` or single commands are better.
+- Compare the network, CPU, RAM, reply size, and retry-risk trade-offs across the three techniques.
+- Handle ordered responses, per-command errors, timeouts, and unknown execution outcomes properly.
+- Design pipelines with **bounded batch sizes**, in-flight caps, and backpressure to avoid exhausting Redis or Java memory.
+- Understand same-hash-slot constraints for `MGET`/`MSET` and multi-key scripts, and how Cluster clients route pipelines.
+- Distinguish pipelining from **client-side caching** and `CLIENT TRACKING`-based invalidation.
+- Implement a Java Lettuce example and plan benchmarks capturing p95/p99, throughput, memory, and error rates.
 
-## 2. Ba cách tổ chức công việc: nhìn từ Redis server
+## 2. Three Ways to Organize the Work: From the Redis Server's Perspective
 
-Giả sử một service cần đọc 100 khóa String độc lập:
+Suppose a service needs to read 100 independent String keys:
 
 ```text
 GET product:1
@@ -40,88 +40,88 @@ GET product:2
 GET product:100
 ```
 
-Có ba cách suy nghĩ:
+There are three ways to think about it:
 
-- **Một lệnh nhiều key:** `MGET product:1 ... product:100`. Redis thực thi **một command** và trả array các giá trị theo thứ tự key. Phù hợp khi các key tương thích và cùng phạm vi thực thi của command.
-- **Một pipeline 100 lệnh:** gửi 100 `GET` mà không chờ từng response. Redis vẫn thực thi **100 command**, nhưng client không phải trả chi phí chờ vòng mạng sau mỗi command.
-- **Một script gọi 100 GET:** có thể thực hiện, nhưng chỉ là cách bao nhiều `GET` vào logic Redis. Nếu không có điều kiện nguyên tử cần thiết, script tăng độ phức tạp, có thể giữ server bận lâu và không nhất thiết tốt hơn `MGET`.
+- **One multi-key command:** `MGET product:1 ... product:100`. Redis executes **one command** and returns an array of values in key order. Fits when keys are compatible and within the command's execution scope.
+- **A 100-command pipeline:** sends 100 `GET`s without waiting for each reply. Redis still executes **100 commands**, while the client avoids paying a network round-trip wait after every command.
+- **A script calling 100 GETs:** possible, yet it merely wraps 100 `GET`s inside Redis logic. Without a required atomic condition, a script adds complexity, can hold the server busy longer, and is not necessarily better than `MGET`.
 
 ```mermaid
 flowchart TD
-    Start["Cần nhiều thao tác Redis"] --> Depends{"Một thao tác phụ thuộc<br/>kết quả của thao tác trước?"}
-    Depends -->|"Có, cần kiểm tra rồi ghi nguyên tử"| Script["Script ngắn / Function<br/>hoặc WATCH + MULTI"]
-    Depends -->|"Không"| Native{"Redis có một lệnh nhiều phần tử<br/>thể hiện đúng thao tác?"}
-    Native -->|"Có"| Multi["Ưu tiên MGET, HMGET, MSET,<br/>HSET, SADD, ZADD..."]
-    Native -->|"Không"| Pipe["Pipeline các lệnh độc lập<br/>theo batch hữu hạn"]
-    Multi --> Measure["Đo latency, throughput,<br/>RAM và lỗi"]
+    Start["Need multiple Redis operations"] --> Depends{"Does one operation depend on<br/>the previous operation's result?"}
+    Depends -->|"Yes, need atomic check-then-write"| Script["Short script / Function<br/>or WATCH + MULTI"]
+    Depends -->|"No"| Native{"Does Redis have one multi-element<br/>command expressing the exact work?"}
+    Native -->|"Yes"| Multi["Prefer MGET, HMGET, MSET,<br/>HSET, SADD, ZADD..."]
+    Native -->|"No"| Pipe["Pipeline independent commands<br/>in bounded batches"]
+    Multi --> Measure["Measure latency, throughput,<br/>RAM, and errors"]
     Pipe --> Measure
     Script --> Measure
 ```
 
-Một câu hỏi quan trọng khác: **có yêu cầu nhìn thấy trạng thái đồng bộ giữa nhiều lệnh không?** Nếu có, pipeline thường chưa đủ; cần xem command nguyên tử, `MULTI/EXEC` hoặc script. Nếu không có yêu cầu đó, đừng trả giá phức tạp của transaction chỉ để giảm round-trip.
+Another key question: **must multiple commands observe a synchronized state together?** If yes, pipelining alone usually isn't enough; examine atomic commands, `MULTI/EXEC`, or scripts. If not, do not pay transactional complexity just to save round trips.
 
-### 2.1. Bảng quyết định ngắn
+### 2.1. Short Decision Table
 
-| Tiêu chí | Lệnh nhiều phần tử | Pipeline | Lua script / Function |
+| Criterion | Multi-Element Command | Pipeline | Lua Script / Function |
 | --- | --- | --- | --- |
-| Số command Redis thực thi | Thường **1** | Vẫn là **N** | Một lời gọi script, bên trong có thể chạy nhiều command |
-| Giảm round-trip ở client | **Có** | **Có** | **Có** |
-| Gộp một thao tác thành đơn vị nguyên tử | **Có**, theo ngữ nghĩa command | **Không tự có** | **Có** về thứ tự thực thi của script |
-| Dựa vào kết quả đọc để quyết định ghi trong cùng lượt | Chỉ nếu command hỗ trợ sẵn | **Không** | **Có** |
-| Tự rollback khi lệnh phía sau lỗi | Không phải khái niệm của mọi command | **Không** | **Không** rollback side effect đã chạy |
-| Có thể trả kết quả riêng cho từng tác vụ | Tùy lệnh, ví dụ `MGET` | **Có**, một reply mỗi command | Script tự định nghĩa response |
-| Chi phí lập trình | Thường thấp | Vừa: quản lý batch, future và lỗi | Cao hơn: version, kiểm thử, runtime, timeout |
-| Ràng buộc Cluster | Lệnh nhiều **key** cần phù hợp slot | Client có thể định tuyến theo node, không tự tạo transaction | Script khai báo KEYS và tuân thủ slot |
-| Rủi ro batch quá lớn | Response/payload lớn | Queue, output buffer, in-flight memory | Server bị giữ bận khi script dài |
+| Commands executed by Redis | Usually **1** | Still **N** | One script call, executing multiple internal commands |
+| Cuts client round trips | **Yes** | **Yes** | **Yes** |
+| Combines into an atomic unit | **Yes**, per command semantics | **Not automatically** | **Yes** regarding script execution order |
+| Branches on read result within same trip | Only if natively supported | **No** | **Yes** |
+| Auto-rolls back when a later step errors | Not a general concept of all commands | **No** | **No** rollback of already-executed side effects |
+| Can return separate results per task | Command-dependent, e.g., `MGET` | **Yes**, one reply per command | Script defines its own response |
+| Development overhead | Usually low | Moderate: manage batches, futures, errors | Higher: versioning, testing, runtime, timeouts |
+| Cluster constraints | Multi-**key** commands must fit slot rules | Client can route by node; creates no transaction | Script declares `KEYS` and obeys slots |
+| Oversized batch risks | Large response/payload | Queues, output buffers, in-flight memory | Long scripts stall the server |
 
-`MULTI/EXEC` không nằm trong ba lựa chọn chính nhưng có vị trí riêng: **nhiều lệnh được queue rồi EXEC không cho client khác xen vào**, song cũng không rollback mọi lỗi runtime. Có thể kết hợp `MULTI/EXEC` với pipelining khi client hỗ trợ.
+`MULTI/EXEC` sits outside the main three options with its own niche: **multiple commands queued and `EXEC`uted without other clients interleaving**, though still without general runtime rollback. You can combine `MULTI/EXEC` with pipelining when the client supports it.
 
-## 3. Độ trễ mạng: tối ưu round-trip khác tối ưu CPU
+## 3. Network Latency: Optimizing Round Trips Differs from Optimizing CPU
 
-Ký hiệu:
+Notation:
 
-- `N`: số command mà ứng dụng phải thực hiện.
-- `RTT`: round-trip time giữa client và Redis.
-- `S`: tổng thời gian Redis xử lý các command.
-- `T_ser`: thời gian serialize/deserialize, đóng gói và xử lý bytes.
-- `T_wait`: thời gian queue hoặc chờ tài nguyên.
+- `N`: number of commands the application must run.
+- `RTT`: round-trip time between client and Redis.
+- `S`: total time Redis spends processing commands.
+- `T_ser`: time spent serializing/deserializing, framing, and handling bytes.
+- `T_wait`: time spent queueing or waiting for resources.
 
-Trong một mô hình **đơn giản để hiểu trực giác**, nếu client gửi từng command và đợi kết quả mới gửi command tiếp theo:
+In a **simple intuitive model**, if a client sends each command and waits for its result before sending the next:
 
 \[
 T_{\mathrm{sequential}} \approx N \times RTT + S + T_{\mathrm{ser}} + T_{\mathrm{wait}}
 \]
 
-Với pipeline gửi một batch mà không phải đợi từng reply:
+With a pipeline sending a batch without awaiting each individual reply:
 
 \[
 T_{\mathrm{pipeline}} \approx RTT_{\mathrm{batch}} + S + T_{\mathrm{ser}} + T_{\mathrm{wait}}
 \]
 
-Đây là phép gần đúng, **không phải bảo đảm latency**. Payload lớn, socket buffers, số lần flush, TCP congestion, server CPU, command blocking và kích thước batch ảnh hưởng kết quả thực.
+This is an approximation, **not a latency guarantee**. Large payloads, socket buffers, flush frequency, TCP congestion, server CPU, blocking commands, and batch size all affect real numbers.
 
-Ví dụ mang tính minh họa:
+Illustrative example:
 
-- 50 `GET` độc lập, RTT trung bình 3 ms.
-- Nếu client chờ từng GET, riêng chi phí vòng mạng đã có thể khoảng `50 × 3 = 150 ms`.
-- Với một pipeline, client có thể giảm phần chờ vòng mạng lặp lại; **Redis vẫn thực thi 50 GET** và vẫn phải gửi 50 phản hồi.
-- `MGET` có thể giảm thêm chi phí parser/dispatch của nhiều command và cho một array phản hồi, nhưng cần kiểm tra điều kiện cùng slot và kích thước payload.
+- 50 independent `GET`s, average RTT 3 ms.
+- Waiting per `GET` incurs roughly `50 × 3 = 150 ms` in network round-trip overhead alone.
+- With a pipeline, the client cuts repeated round-trip waits; **Redis still executes 50 GETs** and still returns 50 replies.
+- `MGET` can further trim parser/dispatch overhead across commands and return one array reply, provided same-slot rules and payload size checks pass.
 
-### 3.1. Throughput, latency và tải server là ba phép đo khác nhau
+### 3.1. Throughput, Latency, and Server Load Are Three Different Measures
 
-- **Throughput:** số operation hoàn thành trên một giây, thường đo ops/s.
-- **Latency:** thời gian từ lúc client gửi yêu cầu logic tới lúc nhận/hoàn tất kết quả, quan tâm p50, p95 và p99.
-- **CPU/server work:** số command, loại thao tác, số phần tử duyệt/trả và chi phí serialization bên Redis.
+- **Throughput:** operations completed per second, usually ops/s.
+- **Latency:** elapsed time from when the client submits a logical request until completion, focusing on p50, p95, and p99.
+- **CPU/server work:** command count, operation types, elements scanned/returned, and Redis-side serialization cost.
 
-Một pipeline rất sâu có thể làm **throughput tăng** trong khi **p99 latency tăng** do queuing. Một `MGET` với 1 triệu key cũng có thể gây response khổng lồ dù chỉ một command.
+A very deep pipeline can push **throughput up** while pushing **p99 latency up** due to queueing. An `MGET` of 1 million keys can likewise generate an enormous response despite being just one command.
 
-**Chọn theo SLA nghiệp vụ, không chỉ theo bảng ops/s đẹp nhất.**
+**Optimize for business SLAs, not just the prettiest ops/s chart.**
 
-## 4. Ưu tiên lệnh Redis nhiều phần tử khi ngữ nghĩa phù hợp
+## 4. Prefer Multi-Element Redis Commands When Semantics Match
 
-Redis có nhiều command hỗ trợ nhiều key, field hoặc member. Nhiều lần lựa chọn tối ưu nhất không phải pipeline hay Lua mà là **dùng đúng command đã có**.
+Redis includes many commands supporting multiple keys, fields, or members. Often the best choice is neither pipelining nor Lua, but **using the right built-in command**.
 
-### 4.1. String: `MGET` thay nhiều `GET`
+### 4.1. String: `MGET` Instead of Many `GET`s
 
 ```bash
 redis-cli MSET demo:choice:product:a "A" \
@@ -133,7 +133,7 @@ redis-cli MGET demo:choice:product:a \
                demo:choice:product:c
 ```
 
-Kết quả theo **đúng thứ tự key đầu vào**:
+Results arrive in **exact input key order**:
 
 ```text
 1) "A"
@@ -141,36 +141,36 @@ Kết quả theo **đúng thứ tự key đầu vào**:
 3) "C"
 ```
 
-Những điều cần nhớ:
+Key points to remember:
 
-- `MGET` trả **một vị trí cho mỗi key**; key thiếu thường cho null.
-- Key đang có kiểu dữ liệu không phải String cũng có thể được biểu diễn bằng null trong kết quả `MGET` thay vì lỗi toàn bộ command theo ngữ nghĩa Redis; ứng dụng cần phân biệt nếu schema quan trọng.
-- `MGET` là một command trên node phù hợp nên không bị lệnh client khác xen vào **giữa quá trình thực thi command đó**.
-- Với Redis Cluster, một `MGET` nguyên gốc nhiều key phải đáp ứng quy tắc **cùng hash slot**. Một số Cluster client có thể tự tách request thành nhiều lệnh theo node, nhưng khi đó không còn là snapshot nguyên tử toàn cục.
+- `MGET` returns **one slot per key**; missing keys return null.
+- Keys holding non-String types can also appear as null in `MGET` output rather than failing the entire command per Redis semantics; the app must distinguish if schema integrity matters.
+- `MGET` is a single command on the target node, so other clients' commands cannot interleave **mid-execution**.
+- In Redis Cluster, a native multi-key `MGET` requires **same hash slot**. Some Cluster clients split requests into per-node commands automatically, which no longer provides a global atomic snapshot.
 
-Một màn hình cần 20 key có thể dùng `MGET`; một job cần 1 triệu key cần **chia batch**, vì chính array kết quả cũng có thể trở thành nút thắt.
+A screen needing 20 keys can use `MGET`; a job needing 1 million keys must **chunk into batches**, because the result array itself can become a bottleneck.
 
-### 4.2. `MSET` và `MSETNX`: tính nguyên tử ở cấp command
+### 4.2. `MSET` and `MSETNX`: Command-Level Atomicity
 
 ```bash
 redis-cli MSET demo:choice:stock:a 10 demo:choice:stock:b 20
 redis-cli MGET demo:choice:stock:a demo:choice:stock:b
 ```
 
-Trên standalone, `MSET` cập nhật nhiều String key trong **một command nguyên tử**. Đây là khác biệt nghiệp vụ so với pipeline gồm nhiều `SET`: pipeline cho phép những client khác nhìn thấy trạng thái giữa các lệnh độc lập.
+On standalone, `MSET` updates multiple String keys in **one atomic command**. That is a business-level difference from a pipeline of `SET`s, where other clients can observe intermediate states between individual commands.
 
-Với `MSETNX`:
+With `MSETNX`:
 
 ```bash
 redis-cli MSETNX demo:choice:new:a first demo:choice:new:b second
 redis-cli MSETNX demo:choice:new:a changed demo:choice:new:c third
 ```
 
-Khi lần đầu chạy trên các key chưa tồn tại, lệnh có thể trả `1` và tạo cả hai key. Lần thứ hai gặp `demo:choice:new:a` đã có nên trả `0` và **không ghi bất kỳ key nào** của lệnh thứ hai. `MSETNX` có tính **all-or-none theo điều kiện key chưa tồn tại** trong phạm vi command, không tự hỗ trợ điều kiện tùy ý như “stock còn ít nhất 5”.
+Running first on non-existent keys returns `1` and creates both keys. The second call sees `demo:choice:new:a` already exists, returns `0`, and **writes none of the keys** in that second call. `MSETNX` has **all-or-none semantics for non-existence** within the command scope; it does not support arbitrary conditions like "stock is at least 5".
 
-**TTL:** `MSET` ghi đè value String và có thể xóa TTL trước đó của key giống logic `SET` thông thường. Nếu TTL cần giữ, phải thiết kế đường ghi phù hợp; một pipeline chứa `SET` rồi `EXPIRE` **không** biến hai lệnh thành một command nguyên tử. Nếu mỗi String cần TTL, `SET key value EX seconds` là lựa chọn một lệnh tốt.
+**TTL:** `MSET` overwrites String values and clears prior key TTLs just like standard `SET`. If TTLs must be preserved or set, design the write path accordingly; pipelining `SET` then `EXPIRE` **does not** combine them into one atomic command. When each String needs a TTL, `SET key value EX seconds` is a good single-command option.
 
-### 4.3. Hash: `HMGET` và `HSET` nhiều field
+### 4.3. Hash: Multi-Field `HMGET` and `HSET`
 
 ```bash
 redis-cli HSET demo:choice:user:42 name "Linh" tier "gold" points 120
@@ -178,14 +178,14 @@ redis-cli HMGET demo:choice:user:42 name points unknown
 redis-cli HGETALL demo:choice:user:42
 ```
 
-- `HSET` hỗ trợ nhiều cặp field/value **trong cùng một Hash key**, trả số field **được thêm mới**, không mặc định đếm field vừa thay giá trị.
-- `HMGET` lấy **field được yêu cầu**, giữ đúng thứ tự field và trả null cho field thiếu.
-- `HGETALL` lấy mọi field, dễ tốn RAM/network nếu Hash rất lớn.
-- Trong Redis Cluster, một Hash key vẫn nằm trên một slot; thao tác nhiều **field trong một key** không gặp vấn đề nhiều key khác slot như `MGET`.
+- `HSET` accepts multiple field/value pairs **within the same Hash key**, returning the count of **newly added** fields (not fields whose existing values changed).
+- `HMGET` fetches **requested fields**, preserving order and returning null for missing fields.
+- `HGETALL` fetches every field, risking heavy RAM/network usage on huge Hashes.
+- In Redis Cluster, a single Hash key resides in one slot; operating on multiple **fields of one key** avoids the cross-slot constraints of `MGET`.
 
-Nếu cần đọc 5 field trong một Hash có 10.000 field, `HMGET` thường diễn đạt nhu cầu tốt hơn pipeline 5 `HGET` hoặc `HGETALL` rồi lọc ở Java.
+If you need 5 fields from a 10,000-field Hash, `HMGET` usually expresses the task better than pipelining 5 `HGET`s or calling `HGETALL` and filtering in Java.
 
-### 4.4. Set, Sorted Set và List: thêm nhiều member trong một command
+### 4.4. Set, Sorted Set, and List: Adding Multiple Members in One Command
 
 ```bash
 redis-cli SADD demo:choice:tags backend redis java
@@ -194,31 +194,31 @@ redis-cli RPUSH demo:choice:events first second third
 redis-cli LPUSH demo:choice:events newest another
 ```
 
-- `SADD` nhận nhiều member, **loại trùng** theo ngữ nghĩa Set.
-- `ZADD` nhận nhiều cặp score/member, cùng member sẽ được cập nhật, không tạo bản ghi song song.
-- `RPUSH` với nhiều value giữ thứ tự append trái–phải theo input.
-- `LPUSH` đẩy các value lần lượt vào **đầu List**: khi có nhiều value, thứ tự nhìn từ đầu List có thể **đảo** so với thứ tự các argument.
-- Các thao tác trong **một command** có tính nguyên tử cấp lệnh; không cần dùng script chỉ để thêm ba thành viên nếu lệnh gốc đã hỗ trợ.
+- `SADD` accepts multiple members, **deduplicating** per Set semantics.
+- `ZADD` accepts multiple score/member pairs; existing members are updated rather than duplicated.
+- `RPUSH` with multiple values preserves left-to-right append order matching input order.
+- `LPUSH` pushes values onto the **head of the List** one by one: with multiple values, order viewed from the head **reverses** relative to argument order.
+- Operations inside **one command** are command-atomic; no need for a script just to add three members when the native command supports it.
 
-Nếu nghiệp vụ cần “thêm member vào Set A, xóa member khỏi Set B và cập nhật Hash C” thì một lệnh `SADD` không đủ vì đó là **ba thao tác khác nhau**; cần xem transaction/script.
+If business logic needs to "add a member to Set A, remove a member from Set B, and update Hash C", one `SADD` isn't enough because those are **three separate operations**; look at transactions/scripts.
 
-### 4.5. Xóa nhiều key: `DEL` và `UNLINK`
+### 4.5. Deleting Multiple Keys: `DEL` and `UNLINK`
 
 ```bash
 redis-cli DEL demo:choice:product:a demo:choice:product:b
 redis-cli UNLINK demo:choice:product:c demo:choice:new:b
 ```
 
-- `DEL` xóa key khỏi keyspace; với dữ liệu lớn, việc thu hồi bộ nhớ có thể làm lệnh tốn thời gian.
-- `UNLINK` tách key khỏi keyspace ở đường thực thi chính và hỗ trợ **thu hồi bộ nhớ bất đồng bộ**, có thể giảm thời gian chặn so với giải phóng đồng bộ.
-- `UNLINK` **không** có nghĩa `MEMORY USAGE`/RSS của toàn Redis giảm tức thì; bộ nhớ cần thời gian được xử lý.
-- `DEL/UNLINK` nhiều key trong Cluster cũng chịu ràng buộc của một lệnh nhiều key; đừng giả định một command có thể xóa bất kỳ key ở các slot khác nhau.
+- `DEL` removes keys from the keyspace; for large data structures, memory reclamation can make the command expensive.
+- `UNLINK` detaches keys from the keyspace on the main thread and performs **asynchronous memory reclamation**, reducing blocking time compared to synchronous freeing.
+- `UNLINK` **does not** immediately drop overall Redis `MEMORY USAGE`/RSS; reclamation takes time in the background.
+- Multi-key `DEL`/`UNLINK` in Cluster also obey multi-key slot constraints; never assume one command can delete arbitrary keys across different slots.
 
-**Tóm lại:** có một command thể hiện chính xác nghiệp vụ thì hãy đánh giá nó trước khi thiết kế pipeline hoặc Lua.
+**In short:** when a single command captures the exact intent, evaluate it before designing a pipeline or Lua script.
 
-## 5. Pipelining thực chất là gì?
+## 5. What Is Pipelining Really?
 
-Không pipeline (tuần tự đợi phản hồi):
+Without pipelining (sequential reply waiting):
 
 ```text
 Client                     Redis
@@ -230,7 +230,7 @@ Client                     Redis
   | <--- value(c) --------- |
 ```
 
-Pipeline (gửi một nhóm mà không đợi từng reply):
+With pipelining (sending a group without awaiting each reply):
 
 ```text
 Client                     Redis
@@ -242,20 +242,20 @@ Client                     Redis
   | <--- value(c) --------- |
 ```
 
-Redis **vẫn xử lý ba command** và gửi ba reply. Pipelining chủ yếu tận dụng **network batching**, không phải biến ba command thành một lệnh server.
+Redis **still executes three commands** and sends three replies. Pipelining primarily leverages **network batching**, rather than merging three commands into one server command.
 
-### 5.1. Những đặc tính cần hiểu
+### 5.1. Properties to Understand
 
-1. Trong một connection, các command được gửi theo thứ tự và response tương ứng được nhận theo thứ tự lệnh trên connection đó.
-2. Không cần đợi response của lệnh trước để phát lệnh sau.
-3. Những command độc lập nên được lựa chọn; không thể dùng dữ liệu chưa nhận từ `GET` để quyết định một `SET` ở Java trong cùng lần pipeline.
-4. Không có bảo đảm tự động rằng những client khác không gửi lệnh được thực thi **giữa các command** của pipeline.
-5. Một command sai kiểu/argument có thể trả lỗi trong khi những command khác đã thành công.
-6. Server/client có thể tích lũy dữ liệu command, pending futures và **output buffers**; cần giới hạn kích thước và số lệnh in flight.
+1. Within a single connection, commands are sent in order and corresponding responses arrive in that connection's command order.
+2. You do not have to wait for the previous command's response before emitting the next.
+3. Choose independent commands; you cannot use an unreceived `GET` result in Java to decide a `SET` inside the same pipeline pass.
+4. There is no automatic guarantee preventing other clients' commands from executing **between commands** of the pipeline.
+5. A command with wrong type/arguments can return an error while other commands succeed.
+6. Server and client can accumulate queued commands, pending futures, and **output buffers**; bound batch size and in-flight counts.
 
-### 5.2. Pipeline giúp gì khi có nhiều loại lệnh độc lập?
+### 5.2. How Does Pipelining Help with Mixed Independent Commands?
 
-Một request có thể cần:
+A single request might need:
 
 ```text
 GET demo:choice:profile:42
@@ -264,13 +264,13 @@ ZREVRANK demo:choice:rank user:42
 TTL demo:choice:session:42
 ```
 
-Không có một command đa mục đích tương đương bốn truy vấn khác kiểu này. Nếu các kết quả **không phụ thuộc lẫn nhau** và cùng scope connection/node, pipeline là cách giảm số lần đợi round-trip mà vẫn giữ response riêng theo command.
+No single general-purpose command performs these four distinct queries. When results are **independent** and within connection/node scope, pipelining reduces round-trip waits while keeping separate replies per command.
 
-Không cần viết script chỉ để gom bốn phép đọc độc lập trừ khi có yêu cầu snapshot nguyên tử hoặc hạn chế quan trọng khác.
+There is no need to write a script solely to bundle four independent reads unless you need an atomic snapshot or face another strict constraint.
 
-### 5.3. Pipeline không có khóa hoặc transaction ngầm
+### 5.3. Pipelining Has No Implicit Locks or Transactions
 
-Sai lầm thường gặp:
+Common mistake:
 
 ```text
 Pipeline:
@@ -278,85 +278,85 @@ Pipeline:
   DECRBY balance 10
 ```
 
-Dù cùng pipeline, `DECRBY` không phụ thuộc giá trị GET trong Redis. Một client khác có thể làm balance thay đổi; pipeline không thực thi điều kiện “chỉ trừ khi balance đủ”.
+Even in the same pipeline, `DECRBY` does not depend on the `GET` value inside Redis. Another client can change `balance`; pipelining does not enforce "only deduct if balance is sufficient".
 
-Lệnh này còn có thể đưa balance âm khi không đủ tiền. Đó là vấn đề **ngữ nghĩa đồng thời**, không phải chi phí RTT.
+It can even push `balance` negative when funds are insufficient. That is a **concurrency semantics** problem, not an RTT problem.
 
-## 6. Khi pipeline không phù hợp dù có nhiều command
+## 6. When Pipelining Is Unsuitable Despite Having Many Commands
 
-Có ít nhất năm trường hợp phải cân nhắc kỹ:
+At least five cases demand careful thought:
 
-### 6.1. Mỗi lệnh cần kết quả của lệnh trước
+### 6.1. Each Command Needs the Previous Command's Result
 
-Ví dụ:
+Example:
 
 ```text
 GET stock:item:42
-nếu stock >= 2: DECRBY stock:item:42 2
+if stock >= 2: DECRBY stock:item:42 2
 ```
 
-Client không biết có nên gửi `DECRBY` cho tới khi đã nhận GET. Nếu cố gửi đồng thời trong pipeline, logic kiểm tra bị bỏ qua.
+The client does not know whether to send `DECRBY` until `GET` returns. Sending both concurrently in a pipeline bypasses the check altogether.
 
-Lựa chọn:
+Options:
 
-- `WATCH` + đọc giá trị + `MULTI/EXEC`, retry khi conflict.
-- Lua/Redis Function ngắn kiểm tra–trừ trong Redis.
-- Lệnh đơn có điều kiện nếu Redis đã cung cấp đúng hành vi cần dùng.
+- `WATCH` + read value + `MULTI/EXEC`, retrying on conflict.
+- A short Lua/Redis Function performing check-and-deduct inside Redis.
+- A single conditional command if Redis provides the exact behavior needed.
 
-### 6.2. Nhóm ghi phải không có trạng thái trung gian
+### 6.2. A Group of Writes Must Expose No Intermediate State
 
-Ví dụ cần:
+Example requirement:
 
 ```text
 LPUSH recent:42 event
 LTRIM recent:42 0 99
 ```
 
-Pipeline làm nhanh hơn đường mạng, nhưng một reader có thể thấy List vượt 100 phần tử giữa hai lệnh. Nếu phải đảm bảo reader không quan sát trạng thái trung gian, dùng `MULTI/EXEC` hoặc script ngắn.
+Pipelining speeds up the network trip, yet a concurrent reader can observe the List exceeding 100 items between the two commands. If readers must never see intermediate states, use `MULTI/EXEC` or a short script.
 
-### 6.3. Một command đã có thể làm trọn công việc
+### 6.3. A Single Command Can Already Do the Whole Job
 
-`MGET` thường tốt hơn pipeline hàng chục `GET` trong cùng phạm vi key hợp lệ vì giảm cả round-trip và số command mà server phải phân tích/dispatch.
+`MGET` usually beats pipelining dozens of `GET`s within a valid key scope because it reduces both round trips and the number of commands the server must parse/dispatch.
 
-Tuy nhiên, điều đó **không** có nghĩa MGET luôn tốt hơn trong mọi trường hợp: command có tập key quá lớn, key khác slot hoặc giá trị trả về rất nặng có thể làm cách chia batch hiệu quả hơn.
+However, that **does not** mean `MGET` always wins in every case: huge key sets, cross-slot keys, or massive reply payloads can make chunked batching perform better.
 
-### 6.4. Batch quá lớn tạo áp lực RAM
+### 6.4. Oversized Batches Create RAM Pressure
 
-Một pipeline 500.000 `GET` có thể khiến:
+A pipeline of 500,000 `GET`s can cause:
 
-- Client tạo hàng trăm nghìn future/object để giữ request và response.
-- Redis cần output buffer lớn vì client chưa nhận hết reply.
-- Mạng truyền payload khổng lồ, phát sinh backpressure hoặc client timeout.
-- Một số command nặng gây head-of-line blocking cho các command khác.
+- The client to allocate hundreds of thousands of futures/objects holding requests and responses.
+- Redis to grow large output buffers while the client hasn't drained all replies.
+- Massive network payloads, triggering backpressure or client timeouts.
+- Heavy commands causing head-of-line blocking for other commands.
 
-Chia pipeline theo batch hữu hạn, giới hạn số bytes và số request chưa hoàn thành.
+Split pipelines into bounded batches, capping bytes and outstanding requests.
 
-### 6.5. Có rủi ro retry không idempotent
+### 6.5. Non-Idempotent Retry Risk
 
-Các lệnh `INCR`, `LPUSH`, `ZINCRBY` là ví dụ **không idempotent** nếu lặp lại mù.
+`INCR`, `LPUSH`, and `ZINCRBY` are examples that are **not idempotent** if repeated blindly.
 
-Sau khi client gửi một pipeline và mất kết nối, có thể có command đã chạy, một số chưa chạy và response không còn. Retry toàn bộ pipeline có thể tạo **tác động trùng**. Cần idempotency key/transaction ID, cơ chế đối soát hoặc thiết kế lệnh phù hợp.
+After a client sends a pipeline and loses connection, some commands may have executed, some may not, and responses are gone. Retrying the entire pipeline can create **duplicate effects**. You need an idempotency key/transaction ID, reconciliation, or an appropriate command design.
 
-## 7. Script Lua và Redis Functions: ưu tiên khi logic cần nguyên tử
+## 7. Lua Scripts and Redis Functions: Preferred When Logic Needs Atomicity
 
-Lua script chạy trong Redis và có thể gọi nhiều command, kiểm tra kết quả rồi quyết định nhánh tiếp theo. Đây là điểm pipeline không thể thay thế.
+Lua scripts run inside Redis and can execute multiple commands, inspect results, and branch accordingly. This is where pipelining cannot substitute.
 
-### 7.1. Ví dụ: trừ tồn kho chỉ khi còn đủ
+### 7.1. Example: Deduct Stock Only If Sufficient
 
-Giả định một String key chứa tồn kho số nguyên không âm. Yêu cầu: chỉ trừ số lượng `qty` nếu stock hiện tại đủ, và không cho phép stock âm do hai client cùng đặt hàng.
+Assume a String key stores a non-negative integer stock. Requirement: deduct `qty` only if current stock suffices, never allowing negative stock under concurrent orders.
 
 ```lua
 local stockKey = KEYS[1]
 local qty = tonumber(ARGV[1])
 
--- Kiểm tra đầu vào trước khi có side effect.
+-- Validate input before causing any side effect.
 if not qty or qty < 1 or qty ~= math.floor(qty) then
     return redis.error_reply('INVALID_QUANTITY')
 end
 
 local raw = redis.call('GET', stockKey)
 if raw == false then
-    return -1  -- key tồn kho chưa được tạo
+    return -1  -- stock key not created yet
 end
 
 local current = tonumber(raw)
@@ -365,33 +365,33 @@ if not current or current < 0 or current ~= math.floor(current) then
 end
 
 if current < qty then
-    return 0  -- không đủ hàng; không trừ
+    return 0  -- insufficient stock; do not deduct
 end
 
 redis.call('DECRBY', stockKey, qty)
-return 1      -- đặt chỗ thành công
+return 1      -- reservation succeeded
 ```
 
-**Hợp đồng kết quả:**
+**Result contract:**
 
-| Giá trị | Nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `1` | Đã trừ tồn kho thành công |
-| `0` | Không đủ tồn kho; không thay đổi |
-| `-1` | Chưa có key tồn kho |
-| Error reply | Input hoặc kiểu dữ liệu không hợp lệ |
+| `1` | Stock deducted successfully |
+| `0` | Insufficient stock; unchanged |
+| `-1` | Stock key does not exist |
+| Error reply | Invalid input or data type |
 
-Lệnh GET và DECRBY được chạy trong cùng script, **không có client khác chen vào giữa phần kiểm tra và cập nhật**. Nếu chỉ dùng pipeline `GET` rồi `DECRBY`, không đạt được điều kiện nguyên tử này.
+`GET` and `DECRBY` run in the same script, **with no other client able to interleave between check and update**. Pipelining `GET` then `DECRBY` cannot achieve this atomic condition.
 
-### 7.2. Thử script trên Redis lab
+### 7.2. Testing the Script on a Lab Redis
 
-Trước tiên:
+First:
 
 ```bash
 redis-cli SET demo:choice:stock:item42 2
 ```
 
-Có thể gửi một script ngắn trực tiếp qua `EVAL`:
+Send the short script directly via `EVAL`:
 
 ```bash
 redis-cli EVAL "local q=tonumber(ARGV[1]); if not q or q<1 or q~=math.floor(q) then return redis.error_reply('INVALID_QUANTITY') end; local raw=redis.call('GET',KEYS[1]); if raw==false then return -1 end; local n=tonumber(raw); if not n or n<0 or n~=math.floor(n) then return redis.error_reply('INVALID_STOCK') end; if n<q then return 0 end; redis.call('DECRBY',KEYS[1],q); return 1" 1 demo:choice:stock:item42 1
@@ -399,50 +399,50 @@ redis-cli EVAL "local q=tonumber(ARGV[1]); if not q or q<1 or q~=math.floor(q) t
 redis-cli GET demo:choice:stock:item42
 ```
 
-Nếu không có writer khác, kết quả `EVAL` là `1` và stock còn `1`. Chạy `EVAL` lần thứ hai với `qty=2` sẽ trả `0` và stock vẫn bằng `1`.
+With no other writers, `EVAL` returns `1` and remaining stock is `1`. Running `EVAL` a second time with `qty=2` returns `0` and stock stays `1`.
 
-**Đây chỉ là ví dụ kiểm tra stock.** Nó chưa có idempotency theo order ID, chưa giữ chỗ có thời hạn, chưa xử lý rollback đơn hàng hoặc side effect từ database bên ngoài.
+**This is only a stock-check example.** It lacks per-order-ID idempotency, reservation expiration, order rollback, or side effects in external databases.
 
-### 7.3. Script không rollback mọi side effect khi lỗi runtime
+### 7.3. Scripts Do Not Roll Back Side Effects on Runtime Errors
 
-Redis đảm bảo script **chạy không bị lệnh client khác xen vào** trên node thực thi, nhưng không cung cấp rollback tổng quát nếu script đã ghi rồi gặp lỗi.
+Redis guarantees a script **runs without interleaving from other clients** on the executing node, yet provides no general rollback if a script already wrote before hitting an error.
 
-Ví dụ sai:
+Bad example:
 
 ```lua
 redis.call('DECRBY', KEYS[1], 1)
-redis.call('LPUSH', KEYS[2], ARGV[1])  -- Có thể WRONGTYPE
+redis.call('LPUSH', KEYS[2], ARGV[1])  -- Can hit WRONGTYPE
 return 1
 ```
 
-Nếu `DECRBY` thành công và `LPUSH` lỗi vì `KEYS[2]` là String, lượng stock đã bị trừ có thể vẫn giữ. Cần validate trước khi ghi, định nghĩa dữ liệu theo schema và xây idempotent recovery. Không suy ra “script atomic” đồng nghĩa SQL rollback.
+If `DECRBY` succeeds and `LPUSH` errors because `KEYS[2]` is a String, the deducted stock remains mutated. Validate inputs before writing, enforce schema consistency, and build idempotent recovery. Never equate "atomic script" with SQL rollback.
 
-### 7.4. Redis Functions thay đổi vòng đời mã, không thay ngữ nghĩa thực thi
+### 7.4. Redis Functions Change Code Lifecycle, Not Execution Semantics
 
-Trên bản Redis hỗ trợ Functions (từ Redis 7.0), có thể dùng `FUNCTION LOAD` và `FCALL` để triển khai logic Lua được quản lý ở server. Lựa chọn này hữu ích khi nhiều service gọi cùng nghiệp vụ và cần quản lý code/version.
+On Redis versions supporting Functions (Redis 7.0+), `FUNCTION LOAD` and `FCALL` deploy server-managed Lua logic. This helps when multiple services invoke the same domain logic and need centralized code/version management.
 
-Nhưng một Function:
+However, a Function:
 
-- Vẫn chịu quy tắc Redis execution, kiểu RESP, ACL và khả năng đồng thời.
-- Không biến tác động ngoài Redis thành transaction phân tán.
-- Không tự rollback những thay đổi trước khi có lỗi runtime.
-- Vẫn cần test và kế hoạch nâng cấp/rollback function logic.
+- Remains subject to Redis execution rules, RESP types, ACLs, and concurrency behavior.
+- Does not turn external mutations into distributed transactions.
+- Does not auto-roll back mutations made prior to a runtime error.
+- Still requires tests and an upgrade/rollback plan for function code.
 
-Một script `EVAL` đơn giản đủ cho lab; Functions phù hợp hơn khi muốn quản trị vòng đời nhiều đoạn logic ổn định và version hóa ở production.
+Simple `EVAL` suffices for labs; Functions fit better when managing multiple stable, versioned server routines in production.
 
-## 8. Pipeline, MULTI/EXEC, WATCH và Lua: bốn ngữ nghĩa khác nhau
+## 8. Pipeline, MULTI/EXEC, WATCH, and Lua: Four Distinct Semantics
 
-| Công cụ | Mục tiêu | Bảo đảm chính | Không tự đảm bảo |
+| Tool | Goal | Primary Guarantee | Does Not Automatically Guarantee |
 | --- | --- | --- | --- |
-| **Lệnh đơn nhiều phần tử** | Một thao tác trên nhiều phần tử/key | Atomicity ở cấp command | Điều kiện nghiệp vụ tùy ý, hỗ trợ mọi tổ hợp key |
-| **Pipeline** | Giảm đợi RTT giữa nhiều command | Giữ reply riêng theo command đã gửi | Không interleaving, rollback, CAS |
-| **MULTI/EXEC** | Gom các command thành nhóm thực thi không bị xen lệnh | Chạy các command đã queue theo thứ tự trong EXEC | Rollback lỗi runtime, đọc result trung gian để rẽ nhánh |
-| **WATCH + MULTI/EXEC** | Optimistic concurrency cho read–modify–write | Hủy EXEC khi key được WATCH thay đổi theo luật Redis | Không conflict cao, retry thành công vô hạn |
-| **Lua/Function** | Kiểm tra–tính toán–ghi bên Redis | Chạy logic ngắn mà client khác không xen vào | SQL-style rollback, exactly-once side effect ngoài Redis |
+| **Multi-element single command** | One operation across elements/keys | Command-level atomicity | Arbitrary business conditions, any key combination |
+| **Pipeline** | Reduce RTT waits across commands | Preserves per-command replies in send order | Non-interleaving, rollback, CAS |
+| **MULTI/EXEC** | Group commands into an uninterrupted execution block | Runs queued commands sequentially inside EXEC | Runtime-error rollback, reading intermediate results to branch |
+| **WATCH + MULTI/EXEC** | Optimistic concurrency for read–modify–write | Aborts EXEC when WATCHed keys change per Redis rules | Low conflict rates, guaranteed success under unbounded retries |
+| **Lua/Function** | Check–compute–write inside Redis | Executes short logic without other clients interleaving | SQL-style rollback, exactly-once external side effects |
 
-### 8.1. MULTI/EXEC có thể kết hợp với pipeline
+### 8.1. MULTI/EXEC Can Combine with Pipelining
 
-`MULTI` và `EXEC` đặt **ranh giới nguyên tử về lịch thực thi**. Client có thể gửi `MULTI`, các command và `EXEC` theo dạng pipeline trên cùng connection để giảm round trip, nếu thư viện hỗ trợ quản lý response chính xác.
+`MULTI` and `EXEC` establish an **execution-schedule atomicity boundary**. Clients can pipeline `MULTI`, inner commands, and `EXEC` on the same connection to save round trips, provided the library maps responses cleanly.
 
 ```text
 MULTI
@@ -451,54 +451,54 @@ LTRIM recent:42 0 99
 EXEC
 ```
 
-Trong pipeline này, các lệnh giữa `MULTI` và `EXEC` sẽ nhận `QUEUED`, còn `EXEC` trả **mảng kết quả thực thi**. Không coi `QUEUED` là kết quả update thành công.
+In this pipeline, commands between `MULTI` and `EXEC` receive `QUEUED`, while `EXEC` returns **the array of execution results**. Never mistake `QUEUED` for a successful mutation.
 
-### 8.2. WATCH không phải một bước “pipeline toàn bộ rồi quên”
+### 8.2. WATCH Is Not "Pipeline Everything and Forget"
 
-`WATCH` được dùng **trước MULTI**, và client cần đọc dữ liệu rồi quyết định lệnh tiếp theo. Vì phải chờ để kiểm tra kết quả đọc, không thể gom ngây thơ cả chuỗi `WATCH, GET, kiểm tra ở Java, MULTI, EXEC` vào một pipeline không có điểm xử lý trung gian.
+`WATCH` runs **before MULTI**, and the client must read data and decide subsequent commands. Because it must await and inspect the read result, you cannot naively stuff `WATCH, GET, Java check, MULTI, EXEC` into a single pipeline with no decision point in between.
 
-Lua/Function có thể tránh nhiều vòng đọc–retry với các điều kiện ngắn, nhưng phải giới hạn thời gian script và đánh giá chi phí thay đổi code.
+Lua/Functions avoid extra read–retry round trips for short checks, though script duration and code deployment costs must be weighed.
 
-## 9. Tình huống lựa chọn 1: làm nóng cache cho nhiều sản phẩm
+## 9. Decision Scenario 1: Warming Cache for Multiple Products
 
-**Yêu cầu:** Một endpoint cần nội dung cache cho 20 product ID khác nhau.
+**Requirement:** An endpoint needs cached content for 20 product IDs.
 
-### Nếu mỗi product là một String key, cùng phạm vi hợp lệ
+### If Each Product Is a String Key Within a Valid Scope
 
 ```text
 MGET product:{catalog}:1 product:{catalog}:2 ... product:{catalog}:20
 ```
 
-Nếu các key cùng hash tag `{catalog}`, chúng thuộc cùng slot trong Redis Cluster. Nhưng **chọn cùng tag chỉ để làm MGET** có thể tập trung nhiều dữ liệu trên một shard; đừng ép cả catalog rất lớn về một slot nếu cần scale ngang.
+When keys share `{catalog}`, they map to the same slot in Redis Cluster. Yet **sharing a tag solely to enable MGET** concentrates data onto one shard; never cram an entire massive catalog into one slot if horizontal scaling is needed.
 
-### Nếu các key phân tán qua nhiều slot
+### If Keys Are Spread Across Slots
 
-- Cluster-aware client có thể tự phân chia nhiều `GET` theo node hoặc hỗ trợ fan-out cho một API multi-key ở tầng client, tùy thư viện.
-- Có thể chạy **pipeline theo từng node** hoặc thực hiện asynchronous fan-out với bounded concurrency.
-- Không gọi một `MGET` Redis nguyên gốc cho các key ở slot khác nhau rồi kỳ vọng Cluster tự thực hiện một transaction xuyên node.
+- A Cluster-aware client can split `GET`s per node or provide client-side fan-out in a multi-key API, depending on the library.
+- You can run **per-node pipelines** or async fan-out with bounded concurrency.
+- Never issue one native Redis `MGET` across keys in different slots expecting Cluster to execute a cross-node transaction.
 
-### Nếu dữ liệu đã nằm trong Hash theo nhóm
+### If Data Already Lives Grouped in a Hash
 
 ```bash
 redis-cli HSET demo:choice:catalog:small p1 "item-1" p2 "item-2" p3 "item-3"
 redis-cli HMGET demo:choice:catalog:small p1 p3
 ```
 
-`HMGET` là một command có nhiều field trong một key. Tuy nhiên, việc gom mọi product vào một Hash khổng lồ có thể tạo hot key và làm khó TTL riêng cho từng product. Nên chọn theo vòng đời/key access thực tế.
+`HMGET` is a single command reading multiple fields of one key. Still, packing all products into one giant Hash risks hot keys and prevents per-product TTLs. Choose based on real key lifecycles and access patterns.
 
-**Kết luận:** Ưu tiên command nhóm **trong phạm vi tự nhiên của dữ liệu**, không tái thiết kế toàn bộ keyspace chỉ để giảm vài RTT.
+**Conclusion:** Prefer bulk commands **within the natural boundaries of the data**, rather than redesigning the entire keyspace just to save a few RTTs.
 
-## 10. Tình huống lựa chọn 2: nhiều phép đọc độc lập khác kiểu
+## 10. Decision Scenario 2: Multiple Independent Reads of Different Types
 
-**Yêu cầu:** Hiển thị trang hồ sơ user:
+**Requirement:** Render a user profile page:
 
-- `GET` tên hiển thị đã cache.
-- `SCARD` số người theo dõi.
-- `ZSCORE` điểm hiện tại.
-- `TTL` phiên đăng nhập.
-- `HGET` cấp thành viên trong Hash.
+- `GET` cached display name.
+- `SCARD` follower count.
+- `ZSCORE` current points.
+- `TTL` login session.
+- `HGET` membership tier in Hash.
 
-Không có một lệnh Redis đơn hỗ trợ đúng năm truy vấn khác kiểu. Nếu chúng độc lập, dùng pipeline/futures:
+No single Redis command performs all five heterogeneous queries. Because they are independent, use pipelining/futures:
 
 ```text
 queue GET profile:user42
@@ -509,24 +509,24 @@ queue HGET metadata:user42 tier
 flush / await responses
 ```
 
-Nhưng cần hai cảnh báo:
+Two caveats apply:
 
-1. Các kết quả **không phải snapshot toàn cục**. Client khác có thể cập nhật giữa các command, nên điểm và hạng hoặc số lượng followers có thể thuộc những thời điểm khác nhau.
-2. Trên Cluster, key có thể nằm ở các shard khác nhau. Cần driver định tuyến theo node, chứ không tự gửi một connection standalone tới node bất kỳ.
+1. Results are **not a global snapshot**. Another client can update keys between commands, so score, rank, or follower counts might come from slightly different instants.
+2. In Cluster, keys may reside on different shards. A Cluster-aware driver must route per node rather than sending everything over a standalone connection to an arbitrary node.
 
-Nếu nghiệp vụ yêu cầu số điểm và mức thành viên phải khớp một phiên bản, cần thiết kế consistency/version hoặc gom trạng thái phù hợp, không chỉ pipeline.
+If business logic demands score and membership tier match one consistent version, design explicit consistency/versioning or co-located state instead of relying on pipelining alone.
 
-## 11. Tình huống lựa chọn 3: ghi nhiều field và giới hạn List
+## 11. Decision Scenario 3: Writing Multiple Hash Fields and Capping a List
 
-### Cập nhật các field của một Hash
+### Updating Fields of One Hash
 
 ```bash
 redis-cli HSET demo:choice:order:1001 status packed updatedBy worker-a retryCount 0
 ```
 
-Đây là một **command nhiều field**, thường là lựa chọn rõ ràng hơn pipeline ba `HSET` độc lập.
+This is a single **multi-field command**, normally cleaner than pipelining three separate `HSET`s.
 
-### Thêm event rồi giữ 100 event cuối
+### Pushing an Event and Keeping Only the Last 100 Events
 
 ```text
 MULTI
@@ -535,23 +535,23 @@ LTRIM demo:choice:recent:42 0 99
 EXEC
 ```
 
-`LPUSH` và `LTRIM` là **hai command** cần ranh giới nguyên tử nếu reader không được thấy List lớn hơn 100 giữa hai thao tác. Dùng transaction (có thể pipelined) hoặc script ngắn.
+`LPUSH` and `LTRIM` are **two commands** needing an atomic boundary if readers must never observe a List longer than 100 items in between. Use a transaction (optionally pipelined) or a short script.
 
-Nếu chỉ cần thêm một loạt event vào một List, `LPUSH`/`RPUSH` nhận nhiều value **trong một lệnh**, không cần ba `LPUSH` riêng.
+If you just need to append a batch of events to a List, `LPUSH`/`RPUSH` accept multiple values **in one command**, eliminating separate `LPUSH` calls.
 
-### Không nhầm giới hạn số phần tử với TTL
+### Do Not Confuse Element Cap with TTL
 
-`LTRIM` giới hạn số phần tử trong List; `EXPIRE` xóa **cả key** khi đến hạn. Một pipeline `LPUSH + EXPIRE` không đảm bảo hai bước được thấy nguyên tử. Nếu nghiệp vụ bắt buộc cả ghi và TTL cùng đúng, cần transaction/script hoặc chọn một command đơn đã hỗ trợ expiry theo ngữ nghĩa tương đương.
+`LTRIM` caps element count in a List; `EXPIRE` removes **the entire key** on deadline. A pipeline of `LPUSH + EXPIRE` does not make both steps visible atomically. If both write and TTL must succeed together, use a transaction/script or a single command that natively supports expiry semantics.
 
-## 12. Tình huống lựa chọn 4: kiểm tra điều kiện trước khi ghi
+## 12. Decision Scenario 4: Checking Preconditions Before Writing
 
-Ba ví dụ yêu cầu logic nguyên tử:
+Three examples requiring atomic logic:
 
-1. Trừ stock khi còn đủ.
-2. Chỉ tăng quota nếu chưa vượt limit.
-3. Đặt trạng thái `paid` chỉ khi order đang là `pending`.
+1. Deduct stock only if sufficient.
+2. Increment quota only if under limit.
+3. Set status `paid` only while order is `pending`.
 
-Đây không chỉ là bài toán network. Nếu hai client cùng đọc giá trị cũ, việc gửi nhanh bằng pipeline **không sửa được race condition**.
+This is not merely a network problem. If two clients read stale values concurrently, firing faster with a pipeline **does not fix the race condition**.
 
 ```mermaid
 sequenceDiagram
@@ -562,41 +562,41 @@ sequenceDiagram
     B->>R: GET stock -> 1
     A->>R: DECR stock -> 0
     B->>R: DECR stock -> -1
-    Note over R: Pipeline không tự kiểm tra điều kiện
+    Note over R: Pipelining does not check conditions
 ```
 
-Một script kiểm tra trước ghi như mục 7 là cách dễ hiểu để bảo vệ **một key**. Nếu có nhiều key phải thay cùng nhau, thiết kế script/transaction phải đáp ứng giới hạn slot và validation.
+A check-before-write script like section 7 cleanly protects **a single key**. When multiple keys must change together, script/transaction design must respect slot constraints and validation.
 
-**Quan trọng:** Với yêu cầu “mỗi đơn hàng chỉ được trừ kho đúng một lần”, chỉ kiểm tra `stock >= qty` vẫn chưa đủ khi client retry sau timeout. Cần thêm order ID/idempotency key hoặc kiểm soát nghiệp vụ ở nguồn dữ liệu đích.
+**Important:** For "each order may deduct stock at most once", checking `stock >= qty` alone is still insufficient if the client retries after a timeout. Add an order ID/idempotency key or business guard in the target store.
 
-## 13. Redis Cluster: chọn kỹ thuật theo hash slot
+## 13. Redis Cluster: Selecting Techniques by Hash Slot
 
-Trong Redis Cluster, key được chia vào **16.384 hash slot**. Điều đó làm sự lựa chọn giữa multi-key command, pipeline và script thay đổi.
+In Redis Cluster, keys map into **16,384 hash slots**. That alters the choice among multi-key commands, pipelining, and scripts.
 
-### 13.1. `MGET`/`MSET` và lệnh nhiều key
+### 13.1. `MGET`/`MSET` and Multi-Key Commands
 
-Một lệnh Redis nhiều key, như `MGET keyA keyB`, thông thường cần **mọi key nằm cùng hash slot**. Nếu khác slot, Redis Cluster trả lỗi `CROSSSLOT`.
+A multi-key Redis command like `MGET keyA keyB` normally requires **all keys in the same hash slot**. Otherwise, Redis Cluster returns `CROSSSLOT`.
 
 ```bash
-# Chỉ chạy với Redis Cluster lab ở cổng minh họa 7000.
+# Run only against a lab Redis Cluster at illustrative port 7000.
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'demo:choice:{user42}:profile'
 redis-cli -c -p 7000 CLUSTER KEYSLOT 'demo:choice:{user42}:settings'
 ```
 
-Hai key cùng hash tag `{user42}` có cùng slot. Không tự cho rằng hai key chung tiền tố `demo:choice:` sẽ ở cùng slot nếu không có hash tag.
+Both keys sharing `{user42}` map to the same slot. Never assume two keys sharing a prefix `demo:choice:` land in the same slot without a hash tag.
 
-### 13.2. Pipeline có thể fan-out theo nhiều connection/node
+### 13.2. Pipelining Can Fan Out Across Multiple Connections/Nodes
 
-Một cluster-aware Java client có thể phân phối các command độc lập tới đúng shard và pipeline/async theo node. Tuy vậy:
+A Cluster-aware Java client can distribute independent commands to the right shards and pipeline/async per node. Even so:
 
-- Mỗi node xử lý command trên node của nó.
-- Không có một thứ tự **toàn cục xuyên node** tương đương một transaction.
-- Lỗi topology, `MOVED`/`ASK`, reconnect hoặc failover có thể ảnh hưởng những request đang in flight.
-- Driver có thể tự retry một số command; cần đánh giá an toàn khi command có side effect.
+- Each node processes commands on its own node.
+- There is no **global cross-node ordering** equivalent to a transaction.
+- Topology errors, `MOVED`/`ASK`, reconnects, or failovers can impact in-flight requests.
+- The driver may auto-retry certain commands; evaluate safety for commands with side effects.
 
-Không tự tái triển khai định tuyến slot bằng cách gửi thủ công mọi lệnh tới một primary. Dùng client Cluster-aware và đo hoạt động thực tế.
+Never reimplement slot routing by manually blasting all commands to one primary. Use a Cluster-aware client and measure actual behavior.
 
-### 13.3. Script nhiều key cần KEYS khai báo và cùng slot
+### 13.3. Multi-Key Scripts Need Declared KEYS in the Same Slot
 
 ```text
 cart:{user42}:stock
@@ -604,78 +604,78 @@ cart:{user42}:reservations
 cart:{user42}:dedup
 ```
 
-Script cần các key này nên nhận chúng qua `KEYS` và thiết kế chúng ở cùng slot theo đúng phạm vi nghiệp vụ.
+A script touching these keys should receive them via `KEYS` and keep them in the same slot matching business scope.
 
-Không gom mọi user vào một hash tag `{global}` chỉ để tránh `CROSSSLOT`, vì điều đó có thể biến một slot thành điểm nghẽn về RAM/CPU.
+Never lump every user under one `{global}` hash tag just to dodge `CROSSSLOT`, as that turns one slot into a RAM/CPU bottleneck.
 
-### 13.4. Atomicity không truyền qua shard
+### 13.4. Atomicity Does Not Span Shards
 
-Một pipeline nhiều node không tạo transaction phân tán. Script trong một shard cũng không tự cập nhật nguyên tử một key ở shard khác. Nếu một nghiệp vụ đòi thay nhiều shard hoặc Redis và database ngoài, cần quy trình nhất quán/idempotency ở tầng hệ thống, không chỉ tối ưu RTT.
+A multi-node pipeline does not create a distributed transaction. Nor does a script on one shard atomically mutate a key on another shard. If a workflow must update multiple shards or both Redis and an external database, build system-level consistency/idempotency rather than just cutting RTT.
 
-## 14. Client-side caching: có liên quan nhưng không thay pipeline
+## 14. Client-Side Caching: Related, Not a Replacement for Pipelining
 
-**Client-side caching** giữ một số giá trị Redis ở bộ nhớ của ứng dụng, giúp một lần đọc cache hit có thể **không phải gửi command tới Redis**. Đây là đích tối ưu **khác** với pipelining:
+**Client-side caching** keeps selected Redis values in application memory so a cache hit can **skip sending a command to Redis entirely**. That targets a **different** optimization goal from pipelining:
 
-- **Pipeline:** gửi **nhiều command** hiệu quả hơn.
-- **MGET:** gửi **ít command hơn** cho cùng một loại thao tác.
-- **Client-side caching:** trong trường hợp cache hit, **không gửi command đọc** đó.
-- **Script:** giải quyết **logic phụ thuộc dữ liệu và atomicity**, không phải cache hit.
+- **Pipeline:** send **multiple commands** more efficiently.
+- **MGET:** send **fewer commands** for uniform operations.
+- **Client-side caching:** on a cache hit, **do not send that read command at all**.
+- **Script:** solves **data-dependent logic and atomicity**, not cache hits.
 
-### 14.1. Cache hit, cache miss và invalidation
+### 14.1. Cache Hits, Cache Misses, and Invalidation
 
 ```mermaid
 flowchart TD
-    Request["Java cần profile:user42"] --> Local{"Cache cục bộ có giá trị hợp lệ?"}
-    Local -->|"Có"| Hit["Trả từ RAM của Java"]
-    Local -->|"Không"| Redis["GET / MGET Redis"]
-    Redis --> Populate["Lưu cache cục bộ theo chính sách"]
-    Populate --> Answer["Trả kết quả"]
-    Writer["Client khác ghi key"] --> Invalidate["Redis CLIENT TRACKING<br/>gửi invalidation theo cấu hình"]
+    Request["Java needs profile:user42"] --> Local{"Local cache has valid value?"}
+    Local -->|"Yes"| Hit["Return from Java RAM"]
+    Local -->|"No"| Redis["Redis GET / MGET"]
+    Redis --> Populate["Store in local cache per policy"]
+    Populate --> Answer["Return result"]
+    Writer["Other client writes key"] --> Invalidate["Redis CLIENT TRACKING<br/>sends invalidation per config"]
     Invalidate --> Local
 ```
 
-Redis có **server-assisted client-side caching** thông qua `CLIENT TRACKING` (Redis 6.0 trở lên). Redis có thể theo dõi những key client đã đọc và gửi thông báo khi dữ liệu liên quan bị thay đổi, để client loại bỏ giá trị cũ. Cách nhận invalidation, connection nào nhận và phạm vi tracking phụ thuộc cấu hình RESP2/RESP3, `REDIRECT`, `BCAST`, `NOLOOP` và driver.
+Redis provides **server-assisted client-side caching** via `CLIENT TRACKING` (Redis 6.0+). Redis can track keys a client read and send notifications when underlying data changes so the client evicts stale copies. How invalidations arrive, which connection receives them, and tracking scope depend on RESP2/RESP3, `REDIRECT`, `BCAST`, `NOLOOP`, and driver settings.
 
-### 14.2. Ví dụ khái niệm với RESP3
+### 14.2. Conceptual Example with RESP3
 
-Trên một connection Redis lab có RESP3:
+On a RESP3 lab Redis connection:
 
 ```redis
 CLIENT TRACKING ON
 GET demo:choice:product:a
 ```
 
-Một connection khác sửa key:
+Another connection modifies the key:
 
 ```bash
 redis-cli SET demo:choice:product:a updated
 ```
 
-Connection đang tracking có thể nhận **invalidation push** cho key đã đọc. Nhưng khả năng hiển thị, xếp hàng và xử lý thông báo phụ thuộc CLI/driver. Không coi hai lệnh ở trên là một test hoàn chỉnh về consistency nếu không kiểm tra receiver/client cache.
+The tracked connection can receive an **invalidation push** for the read key. Yet display, queueing, and processing depend on the CLI/driver. Never treat those two commands as a full consistency test without checking the receiver/client cache.
 
-**Không tự viết RESP parser đơn giản rồi giả định response pipeline chỉ gồm kết quả GET/SET**: với RESP3 có thể có thông báo push/invalidation bất đồng bộ. Dùng driver hỗ trợ RESP3/tracking và định nghĩa thứ tự xử lý rõ ràng.
+**Never write a naive RESP parser assuming pipeline responses only hold `GET`/`SET` results**: RESP3 can emit asynchronous push/invalidation messages. Use a driver supporting RESP3/tracking with explicit ordering rules.
 
-### 14.3. Cache cục bộ có thể stale dù dùng pipeline nhanh
+### 14.3. Local Caches Can Still Go Stale Despite Fast Pipelining
 
-Một pipeline nhiều GET nhanh không tránh trường hợp có writer thay đổi dữ liệu **ngay sau khi đọc**. Client-side caching cần cơ chế invalidation/TTL/version, không thể suy ra “đọc trong cùng pipeline” sẽ cho snapshot bền vững.
+A fast `GET` pipeline does not stop a concurrent writer from mutating data **right after the read**. Client-side caching needs invalidation/TTL/versioning; never assume "read inside the same pipeline" yields a durable snapshot.
 
-Nếu dùng `NOLOOP` khi tracking để không nhận invalidation do **chính client** tạo ra, ứng dụng phải tự cập nhật/xóa cache cục bộ sau các lệnh ghi của mình. Với lệnh ghi không idempotent hoặc timeout chưa rõ kết quả, cần đối soát trạng thái để tránh giữ dữ liệu cũ.
+If using `NOLOOP` with tracking to suppress invalidations triggered by **this client itself**, the app must update or evict its local cache after its own writes. For non-idempotent writes or uncertain-outcome timeouts, reconcile state to avoid retaining stale data.
 
-### 14.4. Batch khi cache miss
+### 14.4. Batching Cache Misses
 
-Khi nhiều key bị cache miss cùng lúc, một service có thể:
+When multiple keys miss cache together, a service can:
 
-1. Xác định danh sách ID thực sự cần nạp lại.
-2. Dùng `MGET` cho nhóm key tương thích cùng slot, hoặc pipeline các `GET` độc lập theo node/batch.
-3. Đọc phản hồi đúng vị trí key và xử lý nil/missing key.
-4. Nạp cache cục bộ với version/TTL và xử lý invalidation phát sinh trong quá trình fetch.
-5. Không để một đợt miss lớn gây **cache stampede**; có thể dùng single-flight, TTL jitter hoặc giới hạn concurrency.
+1. Collect the exact list of IDs needing reload.
+2. Use `MGET` for compatible same-slot keys, or pipeline independent `GET`s per node/batch.
+3. Read replies in key order and handle nil/missing keys.
+4. Populate the local cache with version/TTL while handling invalidations arriving mid-fetch.
+5. Prevent a mass miss from causing a **cache stampede** via single-flight, TTL jitter, or concurrency caps.
 
-Đây là điểm kết hợp tự nhiên giữa client-side caching và kỹ thuật batching, nhưng **tính đúng đắn của cache** vẫn phải được thiết kế riêng.
+This is a natural intersection of client-side caching and batching, yet **cache correctness** still needs dedicated design.
 
-## 15. Java Lettuce: ví dụ pipeline có giới hạn
+## 15. Java Lettuce: Bounded Pipeline Example
 
-Lettuce có API bất đồng bộ và cơ chế điều khiển flush trên connection. Ví dụ dưới đây minh họa **pipeline 5 phép tăng độc lập** trong một batch, không yêu cầu Lua. Giả định Java 17, `lettuce-core` tương thích, Redis standalone lab ở `127.0.0.1:6379`.
+Lettuce exposes an async API and connection-level flush control. The example below illustrates **pipelining 5 independent increments** in one batch without Lua. Assumes Java 17, compatible `lettuce-core`, and standalone lab Redis at `127.0.0.1:6379`.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -697,21 +697,21 @@ public final class LettucePipelineExample {
             String prefix = "demo:choice:java:counter:";
             List<RedisFuture<Long>> replies = new ArrayList<>();
 
-            // Dùng một connection dành riêng cho batch này.
+            // Use a dedicated connection for this batch.
             connection.setAutoFlushCommands(false);
             try {
                 for (int i = 1; i <= 5; i++) {
                     replies.add(redis.incr(prefix + i));
                 }
 
-                // Gửi các command đã được buffer mà không đợi từng reply.
+                // Send buffered commands without awaiting each reply.
                 connection.flushCommands();
             } finally {
-                // Khôi phục chế độ bình thường trước thao tác khác.
+                // Restore normal mode before any other operation.
                 connection.setAutoFlushCommands(true);
             }
 
-            // Kết quả vẫn riêng từng command; kiểm tra từng future.
+            // Results remain per-command; inspect each future.
             for (int i = 0; i < replies.size(); i++) {
                 Long value = replies.get(i).get(3, TimeUnit.SECONDS);
                 System.out.println("counter " + (i + 1) + " = " + value);
@@ -723,38 +723,38 @@ public final class LettucePipelineExample {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `setAutoFlushCommands(false)` giữ nhiều command trước khi phát đi; `flushCommands()` chuyển batch xuống network.
-- Mỗi `redis.incr` vẫn là **một lệnh INCR** riêng, không được gộp thành một lệnh nguyên tử cho cả năm key.
-- `RedisFuture` phải được kiểm tra lỗi/timeout **riêng**, không chỉ đợi một Future rồi suy các Future khác thành công.
-- Không chia sẻ connection đã tắt auto-flush cho nhiều request/thread không được điều phối; trạng thái flush là của **connection**.
-- Chương trình chỉ minh họa một batch nhỏ và **không có idempotency**: retry khi chưa biết INCR nào đã chạy có thể làm counter tăng trùng.
-- Khi số lượng task lớn, không lưu danh sách Future không giới hạn và không gửi batch mới nếu backlog chưa được xử lý.
+- `setAutoFlushCommands(false)` buffers commands before dispatch; `flushCommands()` sends the batch onto the network.
+- Each `redis.incr` remains **an individual `INCR` command**, not merged into one atomic operation across all five keys.
+- `RedisFuture`s must be checked for errors/timeouts **individually**; never await one future and assume the rest succeeded.
+- Never share a connection with auto-flush disabled across uncoordinated threads/requests; flush state belongs to the **connection**.
+- This program demonstrates a small batch and has **no idempotency**: retrying when unsure which `INCR`s ran can double-increment counters.
+- With large task counts, never keep unbounded Future lists or submit new batches when backlogs aren't draining.
 
-### 15.1. Dùng lệnh nhiều key/field trực tiếp khi thích hợp
+### 15.1. Use Multi-Key/Multi-Field Commands Directly When Appropriate
 
-Nếu chỉ cần các String key cùng slot, Java client có thể gọi `mget` theo API đồng bộ/bất đồng bộ. Nếu cần Hash field:
+For same-slot String keys, Java clients can call `mget` via sync/async APIs. For Hash fields:
 
 ```java
-// Giả định đã có RedisCommands<String, String> redisSync
-// trên một connection hợp lệ và các field ở cùng một Hash key.
+// Assumes an active RedisCommands<String, String> redisSync
+// on a valid connection and fields within one Hash key.
 String tier = redisSync.hget("demo:choice:user:42", "tier");
 
-// Khi cần nhiều field, dùng HMGET thay vì nhiều HGET độc lập.
+// When multiple fields are needed, use HMGET instead of separate HGETs.
 // redisSync.hmget("demo:choice:user:42", "name", "tier", "points");
 ```
 
-Đây là trích đoạn minh họa API, **không phải class Java độc lập** vì biến `redisSync` được giả định. Khi muốn đo hiệu năng, phải dùng đúng API/codec và version thư viện đang chạy trong dự án.
+This is an API illustration snippet, **not a standalone Java class**, because `redisSync` is assumed. When benchmarking, use the exact API/codec and library version running in your project.
 
-### 15.2. Gọi script qua Lettuce với output type đúng
+### 15.2. Invoking Scripts via Lettuce with the Right Output Type
 
-Mẫu:
+Pattern:
 
 ```java
 import io.lettuce.core.ScriptOutputType;
 
-// Giả định đã có RedisCommands<String, String> redisSync.
+// Assumes an active RedisCommands<String, String> redisSync.
 String stockKey = "demo:choice:stock:item42";
 
 String lua = """
@@ -778,48 +778,48 @@ Long result = redisSync.eval(
 );
 ```
 
-Chọn `ScriptOutputType.INTEGER` vì script trả mã nguyên `-1`, `0`, `1`. Những script trả Array/Map/JSON String cần decoder và contract khác. Với script có nhiều key trong Redis Cluster, đảm bảo cùng slot và driver dùng đúng API route.
+Choose `ScriptOutputType.INTEGER` because the script returns integer codes `-1`, `0`, `1`. Scripts returning Arrays/Maps/JSON Strings require different decoders and contracts. For multi-key scripts in Redis Cluster, verify same-slot placement and ensure the driver routes properly.
 
-**Lưu ý:** ví dụ không có lưu `orderId`/idempotency, nên **không được tự retry mù** sau timeout khi kết quả không xác định.
+**Note:** the snippet does not store an `orderId`/idempotency marker, so **never blindly retry** after an uncertain timeout.
 
-## 16. Thiết kế batch size và backpressure
+## 16. Batch Size Design and Backpressure
 
-Một câu hỏi thường gặp là: **pipeline bao nhiêu lệnh một lần?** Không có một số tối ưu chung cho mọi mạng, command và payload.
+A common question is: **how many commands per pipeline?** No single number is optimal across every network, command, and payload.
 
-### 16.1. Chi phí tăng khi batch quá sâu
+### 16.1. Costs Grow When Batches Get Too Deep
 
-Giả sử mỗi command trả khoảng 10 KB. Batch 10.000 GET có thể tạo **khoảng 100 MB payload phản hồi**, chưa kể protocol, memory allocator, Java object và các reply khác.
+Suppose each command returns ~10 KB. A 10,000-`GET` batch can produce **~100 MB of response payload**, excluding protocol framing, allocator overhead, Java objects, and other replies.
 
-Đây chỉ là ví dụ theo kích thước response giả định. Tương tự, batch `MGET` 10.000 key cũng có thể trả lượng data lớn; vấn đề này không chỉ riêng pipeline.
+This is only an illustration using an assumed reply size. Likewise, a 10,000-key `MGET` can return massive data; this issue is not unique to pipelining.
 
-Các yếu tố quyết định batch size:
+Factors governing batch size:
 
-- RTT thực tế giữa service và Redis.
-- Kích thước command và response trung bình/p99.
-- Loại command: `GET` nhỏ khác `HGETALL` một Hash lớn.
-- Số client đồng thời và socket throughput.
-- CPU Redis và thời gian phục vụ các workload khác.
-- Output buffer, Java heap/GC, timeout của request.
-- Cấu hình Redis Cluster và phân bổ command theo shard.
+- Real RTT between service and Redis.
+- Mean and p99 command and response sizes.
+- Command type: small `GET` differs from `HGETALL` on a large Hash.
+- Concurrent client count and socket throughput.
+- Redis CPU and headroom for other workloads.
+- Output buffers, Java heap/GC, request timeouts.
+- Redis Cluster layout and per-shard command distribution.
 
-### 16.2. Hướng tiếp cận thực nghiệm
+### 16.2. Empirical Approach
 
-Có thể thử tăng dần batch nhỏ → vừa → lớn, chẳng hạn **16, 64, 256** command (chỉ là mức thử nghiệm), đồng thời giữ concurrency trong ngưỡng có kiểm soát.
+Step up gradually from small → medium → large batches, e.g., **16, 64, 256** commands (trial sizes only), while keeping concurrency bounded.
 
-Đo sau mỗi mức:
+Measure after each step:
 
-- Throughput (ops/s và request/s của API).
+- Throughput (ops/s and API requests/s).
 - Client p50/p95/p99 latency.
-- Redis CPU, used memory, output buffer và command time.
-- Network traffic, Java heap/GC, số Future chưa hoàn tất.
-- Timeout, reconnect, error per command.
-- Mức độ ảnh hưởng tới workload khác cùng Redis instance.
+- Redis CPU, used memory, output buffers, and command execution time.
+- Network traffic, Java heap/GC, incomplete Future count.
+- Timeouts, reconnects, per-command errors.
+- Impact on co-located workloads sharing the Redis instance.
 
-Nếu tăng batch từ 64 lên 256 chỉ cải thiện 3% throughput nhưng p99 tăng gấp đôi, đây có thể không phải lựa chọn tốt.
+If raising batch size from 64 to 256 gains only 3% throughput while doubling p99, it is likely a poor trade-off.
 
-### 16.3. Quy tắc backpressure
+### 16.3. Backpressure Rules
 
-Một pipeline scheduler nên giới hạn:
+A pipeline scheduler should bound:
 
 ```text
 maxCommandsPerBatch
@@ -829,21 +829,21 @@ maxOutstandingCommands
 maxWaitForBatchReply
 ```
 
-Khi đạt giới hạn, **ngừng enqueue vô hạn**. Chờ một batch hoàn thành, từ chối/đưa việc sang hàng đợi bền vững hoặc giảm tốc producer theo yêu cầu ứng dụng.
+When limits are hit, **stop unbounded enqueuing**. Wait for a batch to complete, reject/offload work to a durable queue, or throttle producers per application policy.
 
-Không đóng connection chỉ vì một lệnh chậm rồi retry toàn bộ batch chứa write mà không biết tình trạng thực thi.
+Never close a connection over one slow command and retry an entire write batch without knowing execution state.
 
-### 16.4. Tránh trộn các command cực nặng vào cùng batch latency-sensitive
+### 16.4. Avoid Mixing Heavy Commands Into Latency-Sensitive Batches
 
-Một batch có hàng trăm GET nhỏ và một `SMEMBERS` của Set hàng triệu member có thể bị ảnh hưởng bởi lệnh nặng. Dù server có khả năng phục vụ nhanh các GET, reply lớn/độ trễ xử lý có thể khiến batch hoàn thành muộn.
+A batch with hundreds of small `GET`s plus one `SMEMBERS` on a million-member Set suffers from the heavy command. Even if the server could serve the `GET`s fast, the huge reply/processing cost delays batch completion.
 
-Đọc những key lớn với chiến lược phân trang/scan phù hợp và tách khỏi đường latency-critical khi cần.
+Read large keys with appropriate paging/scan strategies and isolate them from latency-critical paths.
 
-## 17. Lỗi, timeout và retry: phải hiểu phạm vi thành công
+## 17. Errors, Timeouts, and Retries: Understand Scope of Success
 
-### 17.1. Một pipeline có thể thành công từng phần
+### 17.1. A Pipeline Can Succeed Partially
 
-Ví dụ:
+Example:
 
 ```text
 Command 1: SET key:a "1"           -> OK
@@ -851,78 +851,78 @@ Command 2: LPUSH key:a "item"       -> WRONGTYPE
 Command 3: SET key:b "2"           -> OK
 ```
 
-`LPUSH` lỗi vì `key:a` đã là String, nhưng điều đó **không rollback** hai `SET` còn lại. Client phải đọc kết quả của từng command.
+`LPUSH` fails because `key:a` is already a String, yet that **does not roll back** the two `SET`s. The client must inspect each command's outcome.
 
-Với lệnh nhiều phần tử, ngữ nghĩa do **một command** quyết định. Chẳng hạn `MSET` là một phép ghi nguyên tử của những key được yêu cầu trên một node phù hợp; không giống pipeline N lệnh `SET`.
+For multi-element commands, semantics belong to **one command**. For example, `MSET` is an atomic write across its keys on an appropriate node—unlike a pipeline of N `SET` commands.
 
-### 17.2. Kết nối mất khi batch đang gửi
+### 17.2. Connection Lost While Batch Is In Flight
 
-Tình huống:
+Scenario:
 
 ```text
-Client enqueue 100 INCR
+Client enqueues 100 INCRs
 flush
-Redis đã chạy một phần hoặc toàn bộ
-Network timeout, client không nhận đủ reply
+Redis already ran part or all of them
+Network timeout; client misses full replies
 ```
 
-Không thể suy ra mọi INCR đều **chưa chạy**. Có thể retry gây tăng thêm lần nữa. Đối với nghiệp vụ có tác động tài chính/đơn hàng, cần:
+You cannot assume none of the `INCR`s ran. Retrying can double-increment. For workflows with financial or order impact, enforce:
 
-1. ID nghiệp vụ duy nhất.
-2. Ghi nhận đã xử lý trong cùng đơn vị cập nhật thích hợp.
-3. Cơ chế đối soát trạng thái sau timeout.
-4. Chính sách retry có giới hạn và đo số lượng duplicate bị ngăn.
-5. Khi cần, nguồn dữ liệu bền vững để khôi phục sau failover.
+1. Unique business IDs.
+2. Recording completion atomically within the same update unit where appropriate.
+3. Post-timeout state reconciliation.
+4. Bounded retry policies and metrics tracking blocked duplicates.
+5. Durable backing stores when failover recovery requires them.
 
-### 17.3. Các lệnh idempotent và không idempotent
+### 17.3. Idempotent vs. Non-Idempotent Commands
 
-| Lệnh/hành vi | Retry mù có an toàn? | Ghi chú |
+| Command / Behavior | Safe to Blindly Retry? | Notes |
 | --- | --- | --- |
-| `GET`, `MGET`, `HMGET` | Không gây ghi trùng | Kết quả đọc có thể thay đổi theo thời gian |
-| `SET key fixedValue` | Thường idempotent về value | TTL/side effect và version có thể khác theo lựa chọn |
-| `HSET field fixedValue` | Thường idempotent về field value | Không thay thế kiểm soát ghi đè cập nhật mới |
-| `INCR`/`INCRBY` | **Không** | Có thể cộng thêm lần nữa |
-| `LPUSH`/`RPUSH` | **Không** theo mặc định | Có thể chèn phần tử trùng |
-| `ZINCRBY` | **Không** | Score có thể cộng trùng |
-| `SADD` cùng member | Idempotent về membership | TTL, metadata và kết quả trả có thể khác |
-| `DEL` key đã xóa | Idempotent về trạng thái “không tồn tại” | Không thể lấy lại dữ liệu nếu xóa nhầm |
-| Script có logic check+write | Tùy thiết kế | Atomicity **khác** idempotency |
+| `GET`, `MGET`, `HMGET` | Causes no duplicate write | Returned data may change over time |
+| `SET key fixedValue` | Usually value-idempotent | TTL/side effects and versions can still differ |
+| `HSET field fixedValue` | Usually field-value idempotent | Does not prevent overwriting newer updates |
+| `INCR`/`INCRBY` | **No** | Can increment again |
+| `LPUSH`/`RPUSH` | **No** by default | Can insert duplicate elements |
+| `ZINCRBY` | **No** | Score can be added twice |
+| `SADD` same member | Membership-idempotent | TTL, metadata, and return counts can differ |
+| `DEL` already-deleted key | Idempotent for "absent" state | Cannot restore mistakenly deleted data |
+| Script with check+write logic | Depends on design | Atomicity **differs from** idempotency |
 
-“Idempotent về trạng thái cuối” không có nghĩa đáp ứng mọi quy tắc nghiệp vụ. Ví dụ retry `SET` sau khi một writer khác vừa cập nhật có thể ghi đè giá trị mới bằng dữ liệu cũ; cần version/conditional update trong những luồng như vậy.
+"Idempotent in final state" does not satisfy every business rule. For example, retrying `SET` after another writer just updated the key can overwrite new data with stale data; use versions or conditional updates in such flows.
 
-## 18. Benchmark lựa chọn, không chỉ benchmark pipelining
+## 18. Benchmark Choices, Not Just Pipelining
 
-### 18.1. Công cụ Redis benchmark cơ bản
+### 18.1. Basic Redis Benchmark Tool
 
-Chạy trên Redis **lab tách biệt**:
+Run on an **isolated lab Redis**:
 
 ```bash
 redis-benchmark -h 127.0.0.1 -p 6379 -n 100000 -c 50 -P 1 -t get,set -q
 redis-benchmark -h 127.0.0.1 -p 6379 -n 100000 -c 50 -P 16 -t get,set -q
 ```
 
-- `-P 1` là mức pipelining một request; `-P 16` cho phép gửi nhiều request trong pipeline.
-- `-c 50` mô phỏng số connection đồng thời theo chế độ benchmark.
-- `-n 100000` là số request mục tiêu, không phải phép đo mặc định cho API Java thật.
-- `-q` in kết quả tóm tắt; tùy phiên bản benchmark có thể có các metric/định dạng khác nhau.
+- `-P 1` pipelines one request at a time; `-P 16` pipelines multiple requests per batch.
+- `-c 50` simulates 50 concurrent connections per benchmark mode.
+- `-n 100000` is the target request count, not a default measurement for real Java APIs.
+- `-q` prints quiet summary lines; metrics/formats can vary by benchmark version.
 
-**Không dùng kết quả này để khẳng định MGET tốt hơn Lua hay ngược lại.** Benchmark chuẩn cần mô phỏng đúng payload, schema, tỷ lệ cache hit, topology, consistency và error path của ứng dụng.
+**Never use these numbers to claim MGET beats Lua or vice versa.** Proper benchmarks model real payloads, schemas, cache hit ratios, topologies, consistency rules, and error paths.
 
-### 18.2. Ma trận kiểm thử
+### 18.2. Test Matrix
 
-| Thử nghiệm | Workload | Điều phải giữ tương đương |
+| Test Case | Workload | Keep Equivalent |
 | --- | --- | --- |
-| GET tuần tự | 100 String key mỗi request | Cùng key/value, concurrency, network |
-| MGET theo batch | 100 String key cùng slot/phạm vi | Cùng tổng bytes trả về, xử lý null |
-| GET pipeline | 100 GET độc lập | Cùng dữ liệu, chia batch, xử lý mọi reply |
-| Lua 100 GET | Script gom 100 GET | Đánh giá thêm server stall, script response |
-| HGET tuần tự | 10 field một Hash | Cùng field tồn tại/thiếu |
-| HMGET | 10 field một Hash | Cùng schema response |
-| N phép tăng độc lập | `INCR` trong pipeline | Kết quả và retry semantics |
-| Conditional stock | Lua/WATCH | Kiểm thử concurrency, tính đúng đắn trước tốc độ |
-| Multi-shard GET | Cluster-aware async | Cùng phân phối key theo slot và tải mỗi shard |
+| Sequential GET | 100 String keys per request | Same keys/values, concurrency, network |
+| Batched MGET | 100 String keys in same slot/scope | Same total reply bytes, null handling |
+| Pipelined GET | 100 independent GETs | Same data, batching, handle all replies |
+| Lua 100 GET | Script wrapping 100 GETs | Also assess server stall and script response |
+| Sequential HGET | 10 fields of one Hash | Same existing/missing fields |
+| HMGET | 10 fields of one Hash | Same response schema |
+| N independent increments | `INCR` in pipeline | Outcomes and retry semantics |
+| Conditional stock | Lua/WATCH | Test concurrency and correctness before speed |
+| Multi-shard GET | Cluster-aware async | Same slot distribution and per-shard load |
 
-### 18.3. Đo những gì?
+### 18.3. What to Measure?
 
 ```bash
 redis-cli INFO commandstats
@@ -933,138 +933,137 @@ redis-cli SLOWLOG GET 10
 redis-cli LATENCY LATEST
 ```
 
-Theo dõi thêm ở ứng dụng:
+Also track on the application side:
 
-- Request throughput và command throughput.
-- p50/p95/p99 latency end-to-end.
-- Tổng bytes nhận/gửi trên một request.
-- Cache hit/miss rate và số invalidation.
-- Số in-flight requests, Future queue depth, Java GC.
-- Conflict retry rate nếu dùng WATCH.
-- Script latency và tỷ lệ error/timeout.
-- Số command trên request và số batch.
-- Cluster node skew/hot slot và replica lag.
+- Request throughput and command throughput.
+- End-to-end p50/p95/p99 latency.
+- Total inbound/outbound bytes per request.
+- Cache hit/miss rate and invalidation count.
+- In-flight requests, Future queue depth, Java GC.
+- Conflict retry rate if using `WATCH`.
+- Script latency and error/timeout rates.
+- Commands per request and batch counts.
+- Cluster node skew/hot slots and replica lag.
 
-`SLOWLOG` phản ánh thời gian server thực thi command/script, **không đo trọn network RTT**. `INFO commandstats` không tự đo đúng SLA của endpoint Java. Cần kết hợp quan sát Redis, client và nghiệp vụ.
+`SLOWLOG` reflects server execution time for commands/scripts, **not full network RTT**. `INFO commandstats` does not measure Java endpoint SLAs. Combine Redis, client, and business telemetry.
 
-## 19. Bảng tình huống: chọn công cụ nào?
+## 19. Scenario Table: Which Tool to Choose?
 
-| Yêu cầu | Lựa chọn ưu tiên | Vì sao |
+| Requirement | Preferred Choice | Why |
 | --- | --- | --- |
-| Lấy 20 String key cùng slot | `MGET` | Một command, trả theo thứ tự |
-| Lấy 5 field trong một Hash | `HMGET` | Không phải gọi 5 `HGET` |
-| Ghi 10 field một Hash | `HSET` nhiều cặp | Cập nhật trong một command |
-| Thêm 50 member vào Set | `SADD` nhiều member | Giảm số command, membership nguyên tử |
-| Thêm 20 cặp score/member | `ZADD` nhiều cặp | Ghi trong một command |
-| Ghi nhiều String key cùng slot | `MSET` | Nguyên tử ở cấp command |
-| Nhiều phép GET/SCARD/TTL độc lập | Pipeline | Không có một command native chung |
-| 1000 key khác slot trong Cluster | Cluster-aware fan-out/pipeline | Không có một MGET Redis cross-slot nguyên tử |
-| Cập nhật List và cắt về N trong một đơn vị thực thi | `MULTI/EXEC` hoặc script | Tránh reader thấy trạng thái trung gian |
-| Trừ tồn kho nếu đủ | Lua/Function hoặc WATCH | Cần kiểm tra–ghi có điều kiện |
-| Chỉ tăng một counter | `INCR` | Một command đã nguyên tử |
-| Ghi String cùng TTL | `SET key value EX n` | Một command đã gộp cả value và expiry |
-| Client thường đọc cùng key ít đổi | Client-side caching có invalidation | Cache hit tránh gửi GET |
-| Cache miss 100 key | MGET/pipeline theo batch và slot | Kết hợp cache và network optimization |
-| Chạy hàng triệu lệnh nền | Pipeline **bounded** theo batch | Không tích lũy reply vô hạn |
-| Nghiệp vụ xuyên nhiều shard hoặc DB | Thiết kế hệ thống có idempotency/outbox | Không có transaction phân tán từ pipeline/Lua |
+| Fetch 20 String keys in same slot | `MGET` | One command, ordered results |
+| Fetch 5 fields in one Hash | `HMGET` | Avoids 5 separate `HGET`s |
+| Write 10 fields in one Hash | Multi-pair `HSET` | Updates in one command |
+| Add 50 members to a Set | Multi-member `SADD` | Fewer commands, atomic membership |
+| Add 20 score/member pairs | Multi-pair `ZADD` | Writes in one command |
+| Write multiple String keys in same slot | `MSET` | Command-level atomicity |
+| Multiple independent GET/SCARD/TTL ops | Pipeline | No single native command covers all |
+| 1,000 keys across slots in Cluster | Cluster-aware fan-out/pipeline | No single atomic cross-slot Redis `MGET` |
+| Push to List and trim to N atomically | `MULTI/EXEC` or script | Prevents readers seeing intermediate state |
+| Deduct stock only if enough | Lua/Function or WATCH | Needs conditional check-and-write |
+| Increment a single counter | `INCR` | Single command is already atomic |
+| Write String with TTL | `SET key value EX n` | One command sets both value and expiry |
+| Client frequently reads slow-changing keys | Client-side caching with invalidation | Cache hits skip sending `GET` |
+| 100-key cache miss | MGET/pipeline by batch and slot | Combines caching and network optimization |
+| Running millions of background commands | **Bounded** pipeline batches | Avoids unbounded reply accumulation |
+| Workflow across shards or external DB | System design with idempotency/outbox | Neither pipelining nor Lua gives distributed transactions |
 
-## 20. Bài thực hành có đáp án
+## 20. Worked Practice Exercises
 
-### Bài 1 — Vì sao MGET khác pipeline ba GET?
+### Exercise 1 — Why Does MGET Differ from Pipelining Three GETs?
 
-Giả sử ba String key cùng slot, mỗi key có giá trị riêng.
+Given three String keys in the same slot, each with its own value.
 
-**Câu hỏi:** Chọn `MGET` hay pipeline ba `GET`? Nếu một key không tồn tại thì sao?
+**Question:** Choose `MGET` or pipeline three `GET`s? What if one key does not exist?
 
-**Đáp án:** `MGET` thường hợp lý hơn vì một command đã diễn đạt đúng công việc. Nó trả ba vị trí theo thứ tự key; vị trí missing là null. Pipeline ba GET vẫn cần ba command và ba reply; có thể phù hợp nếu key khác slot và Cluster client phải fan-out.
+**Answer:** `MGET` is usually cleaner because one command expresses the job directly. It returns three slots in key order, with null at the missing position. Pipelining three `GET`s still runs three commands and produces three replies; it can fit when keys span slots and a Cluster client fans them out.
 
-### Bài 2 — HSET nhiều field có giống MSET nhiều key?
+### Exercise 2 — Is Multi-Field HSET the Same as Multi-Key MSET?
 
-**Đáp án:** Không. `HSET key field value...` cập nhật nhiều **field của một Hash key**; `MSET key value...` cập nhật nhiều **String key**. Chúng khác schema, TTL và ràng buộc Cluster.
+**Answer:** No. `HSET key field value...` updates multiple **fields of one Hash key**; `MSET key value...` updates multiple **String keys**. They differ in schema, TTL behavior, and Cluster constraints.
 
-### Bài 3 — Pipeline có đảm bảo không có interleaving?
+### Exercise 3 — Does Pipelining Prevent Interleaving?
 
 ```text
 LPUSH recent:42 event
 LTRIM recent:42 0 99
 ```
 
-**Đáp án:** Không. Pipeline giảm round-trip nhưng client khác vẫn có thể quan sát List giữa hai command. Dùng `MULTI/EXEC` hoặc script khi yêu cầu hai bước được thực thi liền nhau.
+**Answer:** No. Pipelining cuts round trips, yet another client can observe the List between the two commands. Use `MULTI/EXEC` or a script when both steps must run consecutively.
 
-### Bài 4 — Script có rollback khi một lệnh sau lỗi?
+### Exercise 4 — Does a Script Roll Back When a Later Command Errors?
 
-**Đáp án:** Không. Nếu script đã `INCR` thành công rồi lệnh sau `LPUSH` gặp WRONGTYPE, counter có thể đã tăng. Phải validate trước side effect và thiết kế phục hồi/idempotency.
+**Answer:** No. If a script runs `INCR` successfully and a later `LPUSH` hits `WRONGTYPE`, the counter remains incremented. Validate before side effects and design recovery/idempotency.
 
-### Bài 5 — Vì sao pipeline GET rồi DECRBY không bảo vệ stock?
+### Exercise 5 — Why Doesn't Pipelining GET Then DECRBY Protect Stock?
 
-**Đáp án:** Vì DECRBY vẫn được gửi dù Java chưa biết kết quả GET và Redis không tự kiểm tra điều kiện. Dùng script/Function hoặc WATCH + MULTI/EXEC.
+**Answer:** Because `DECRBY` is already sent before Java knows the `GET` result, and Redis does not check any condition automatically. Use a script/Function or `WATCH + MULTI/EXEC`.
 
-### Bài 6 — Redis Cluster có 8 primary: MGET 100 key ngẫu nhiên có chắc chạy không?
+### Exercise 6 — Redis Cluster with 8 Primaries: Will MGET on 100 Random Keys Always Work?
 
-**Đáp án:** Không. Một lệnh Redis MGET nguyên gốc cần key cùng hash slot. Một số client hỗ trợ fan-out thành nhiều lệnh nhưng kết quả không tạo snapshot nguyên tử xuyên primary.
+**Answer:** No. Native Redis `MGET` requires all keys in the same hash slot. Some clients fan out into multiple commands, yet the combined result is not an atomic cross-primary snapshot.
 
-### Bài 7 — Batch size càng lớn thì p99 luôn giảm?
+### Exercise 7 — Does a Larger Batch Size Always Reduce p99?
 
-**Đáp án:** Không. Batch quá lớn tăng queue, memory, output buffer và thời gian xử lý reply. Đo throughput cùng p95/p99, lỗi và tác động tải khác rồi chọn ngưỡng.
+**Answer:** No. Overly large batches increase queueing, memory, output buffers, and reply processing time. Measure throughput alongside p95/p99, errors, and cross-workload impact before picking a limit.
 
-### Bài 8 — Pipeline 100 INCR timeout: retry toàn bộ có đúng không?
+### Exercise 8 — Pipeline of 100 INCRs Times Out: Is Retrying Everything Correct?
 
-**Đáp án:** Không. Redis có thể đã thực thi một phần/toàn bộ. Retry gây tăng trùng. Cần idempotency key và đối soát trạng thái.
+**Answer:** No. Redis may have run some or all of them. Retrying double-increments. Use idempotency keys and state reconciliation.
 
-### Bài 9 — CLIENT TRACKING ON có thay pipeline bằng cache hit không?
+### Exercise 9 — Does CLIENT TRACKING ON Replace Pipelining with Cache Hits?
 
-**Đáp án:** Client-side caching có thể tránh gửi GET khi cache cục bộ còn hợp lệ; pipeline chỉ tối ưu số lần đợi mạng cho lệnh vẫn phải gửi. Hai cơ chế bổ sung nhau, nhưng cache cần invalidation và handling stale data.
+**Answer:** Client-side caching avoids sending `GET` when local cache entries remain valid; pipelining only reduces round-trip waits for commands that still must be sent. The two complement each other, though caching needs invalidation and stale-data handling.
 
-### Bài 10 — Một API cần 30 field từ 30 Hash key khác nhau. Có một HMGET là đủ không?
+### Exercise 10 — An API Needs 30 Fields from 30 Different Hash Keys. Is One HMGET Enough?
 
-**Đáp án:** `HMGET` chỉ lấy nhiều field của **một Hash key**. Với 30 Hash key, cần nhiều lệnh `HMGET/HGET`, có thể pipeline/fan-out theo slot hoặc xem lại mô hình dữ liệu nếu nghiệp vụ có lý do chính đáng.
+**Answer:** `HMGET` only reads multiple fields of **one Hash key**. Across 30 Hash keys, you need multiple `HMGET`/`HGET` commands, which can be pipelined/fanned out by slot, or revisit the data model if business needs justify it.
 
-### Bài 11 — Khi nào dùng MSETNX thay script?
+### Exercise 11 — When Use MSETNX Instead of a Script?
 
-**Đáp án:** Khi yêu cầu chỉ là “ghi tất cả key nếu **mọi key đều chưa tồn tại**” và chúng thuộc phạm vi command hợp lệ, `MSETNX` đã có ngữ nghĩa nguyên tử. Nếu cần điều kiện phức tạp theo số dư/version/schema, cần kỹ thuật khác.
+**Answer:** When the requirement is strictly "write all keys only if **none of the keys exist yet**" and all keys fit the valid command scope, `MSETNX` natively provides that atomic semantics. For complex checks on balances, versions, or schemas, use another approach.
 
-### Bài 12 — Mục tiêu là giảm CPU Redis, pipeline có đảm bảo tốt hơn lệnh đơn nhiều phần tử không?
+### Exercise 12 — If the Goal Is Reducing Redis CPU, Is Pipelining Guaranteed Better Than a Multi-Element Command?
 
-**Đáp án:** Không. Pipeline vẫn khiến Redis parse và thực thi N command. Lệnh nhiều phần tử phù hợp thường giảm số command, nhưng vẫn phải xử lý dữ liệu và trả response; cần benchmark trên workload thật.
+**Answer:** No. Pipelining still makes Redis parse and execute N commands. An appropriate multi-element command usually reduces command count, though it still processes data and builds responses; benchmark on your real workload.
 
-## 21. Checklist triển khai
+## 21. Deployment Checklist
 
-Trước khi quyết định phương án batching cho một dịch vụ Java:
+Before picking a batching strategy for a Java service:
 
-1. **Ngữ nghĩa:** đây là nhiều thao tác độc lập hay một quy tắc nghiệp vụ cần điều kiện/nguyên tử?
-2. **Native command:** `MGET`/`HMGET`/`HSET`/`SADD`/`ZADD`/`MSET` có giải quyết trực tiếp chưa?
-3. **RTT:** đường mạng có đủ độ trễ để pipeline mang lại lợi ích đáng kể không?
-4. **Payload:** số byte/request và reply có giới hạn chưa? Có lệnh trả toàn bộ key rất lớn không?
-5. **Đồng thời:** client khác có thể nhìn thấy trạng thái giữa các command không?
-6. **Cluster:** mọi key nhiều-key command/script có cùng slot? Pipeline có client cluster-aware không?
-7. **Retry:** command có side effect không idempotent? Timeout có cách đối soát không?
-8. **Batch:** max commands, max bytes và max outstanding futures đã có giới hạn/backpressure chưa?
-9. **Transaction:** khi cần không interleaving, có dùng `MULTI/EXEC` hoặc script, và hiểu không rollback runtime chưa?
-10. **Script:** validation trước ghi, keys qua `KEYS`, timeout và version/Functions được quản lý chưa?
-11. **Client cache:** có tracking/invalidation hoặc TTL/version? Cách xử lý stale/hit/miss có rõ không?
-12. **Java:** kết quả từng Future và lỗi từng lệnh được kiểm tra, connection auto-flush được khôi phục đúng chưa?
-13. **Monitoring:** p50/p95/p99, ops/s, Redis CPU, network, memory, output buffer, timeout và cache hit rate có được đo không?
-14. **Benchmark:** đã so sánh trên cùng dữ liệu, response size, topology và tính đúng đắn chưa?
-15. **Khôi phục:** có kế hoạch khi connection mất, primary failover hoặc batch chỉ thực thi một phần chưa?
+1. **Semantics:** are these independent operations or a business rule needing conditions/atomicity?
+2. **Native commands:** do `MGET`/`HMGET`/`HSET`/`SADD`/`ZADD`/`MSET` solve it directly?
+3. **RTT:** does the network path have enough latency for pipelining to deliver meaningful gains?
+4. **Payloads:** are request/reply bytes bounded? Do any commands read huge full keys?
+5. **Concurrency:** could other clients observe intermediate state between commands?
+6. **Cluster:** do keys in multi-key commands/scripts share a slot? Does the pipeline use a Cluster-aware client?
+7. **Retries:** do commands have non-idempotent side effects? Is there post-timeout reconciliation?
+8. **Batching:** are max commands, max bytes, and max outstanding futures bounded with backpressure?
+9. **Transactions:** when non-interleaving is needed, are `MULTI/EXEC` or scripts used with runtime non-rollback understood?
+10. **Scripts:** are inputs validated before writes, keys passed via `KEYS`, timeouts set, and versions/Functions managed?
+11. **Client caching:** are tracking/invalidation or TTL/versioning configured, with clear hit/miss/stale rules?
+12. **Java:** is every Future's result and error checked, and is connection auto-flush restored cleanly?
+13. **Monitoring:** are p50/p95/p99, ops/s, Redis CPU, network, memory, output buffers, timeouts, and cache hit rates tracked?
+14. **Benchmarking:** were alternatives compared on identical data, reply sizes, topology, and correctness?
+15. **Recovery:** is there a plan for lost connections, primary failovers, or partially executed batches?
 
-## 22. Ghi nhớ
+## 22. Key Takeaways
 
-- **Lệnh nhiều phần tử** thường là lựa chọn đầu tiên nếu Redis đã có command thể hiện đúng công việc. Nó có thể giảm cả RTT lẫn số command.
-- **Pipeline** chủ yếu giảm round-trip và tăng throughput; các command **vẫn độc lập**, có thể bị xen bởi client khác, trả lỗi riêng và không tự rollback.
-- **Lua/Redis Functions** thích hợp khi logic **phải kiểm tra kết quả rồi quyết định ghi** trong Redis, hoặc cần một thao tác server-side ngắn và nguyên tử về lịch thực thi; không có rollback runtime kiểu SQL.
-- **MULTI/EXEC** cung cấp ranh giới thực thi nhiều lệnh không bị xen, có thể kết hợp pipelining; **WATCH** hữu ích cho optimistic concurrency.
-- **Redis Cluster** buộc xem xét hash slot của lệnh nhiều key và script; pipeline có thể fan-out theo node nhưng không tạo transaction toàn Cluster.
-- **Client-side caching** giúp tránh đọc Redis khi cache hit; pipeline giúp gửi những command vẫn cần Redis hiệu quả hơn. Invalidation, TTL và version giải quyết vấn đề tính mới của dữ liệu.
-- **Không retry mù** pipeline, script hay transaction có `INCR`/`LPUSH`/`DECRBY` sau timeout không rõ kết quả.
-- **Batch hữu hạn + backpressure + đo p95/p99** giúp tối ưu có ích mà không làm Redis hoặc Java cạn RAM.
+- **Multi-element commands** are usually the first choice when Redis already has a command expressing the exact job. They can cut both RTT and command count.
+- **Pipelining** primarily reduces round trips and raises throughput; commands **remain independent**, can be interleaved by other clients, fail independently, and do not roll back automatically.
+- **Lua/Redis Functions** fit when logic **must check a result before deciding a write** inside Redis, or needs a short server-side block atomic in execution schedule; they lack SQL-style runtime rollback.
+- **MULTI/EXEC** provides an uninterrupted execution boundary across commands and can be combined with pipelining; **WATCH** supports optimistic concurrency.
+- **Redis Cluster** forces attention to hash slots for multi-key commands and scripts; pipelines can fan out per node yet create no Cluster-wide transaction.
+- **Client-side caching** avoids Redis reads on cache hits; pipelining sends commands that still hit Redis more efficiently. Invalidation, TTLs, and versioning address freshness.
+- **Never blindly retry** pipelines, scripts, or transactions containing `INCR`/`LPUSH`/`DECRBY` after an uncertain timeout.
+- **Bounded batches + backpressure + p95/p99 measurement** capture optimization gains without exhausting Redis or Java RAM.
 
-Kỹ thuật tốt nhất không phải kỹ thuật có tên “nâng cao” nhất. Hãy chọn **lệnh gốc đúng ngữ nghĩa trước**, dùng **pipeline cho các command độc lập**, dùng **script hoặc transaction khi cần đồng thời đúng**, và luôn xác minh **tính đúng đắn, độ trễ cùng chi phí tài nguyên** bằng workload gần thực tế.
+The best technique is not the one with the "most advanced" name. Pick the **semantically right native command first**, use **pipelining for independent commands**, use **scripts or transactions when concurrency requires it**, and always verify **correctness, latency, and resource cost** on a production-like workload.
 
-### Tài liệu tham khảo
+### References
 
 - [Redis pipelining](https://redis.io/docs/latest/develop/using-commands/pipelining/)
 - [Redis transactions](https://redis.io/docs/latest/develop/using-commands/transactions/)
 - [Redis Lua API](https://redis.io/docs/latest/develop/programmability/lua-api/)
 - [Redis client-side caching](https://redis.io/docs/latest/develop/reference/client-side-caching/)
 - [Redis cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/)
-

@@ -1,54 +1,54 @@
-# Tối ưu filter, số field tìm kiếm và truy vấn wildcard
+# Optimizing Filters, Searched Field Count, and Wildcard Queries
 
-## 1. Vì sao cần tối ưu ba thành phần này?
+## 1. Why Optimize These Three Areas?
 
-Một truy vấn Elasticsearch có thể chậm dù index không quá lớn nếu ứng dụng:
+An Elasticsearch query can run slowly even on a moderately sized index if the application:
 
-- Đưa các điều kiện lọc vào query context khiến Elasticsearch phải tính điểm relevance cho những điều kiện không cần xếp hạng.
-- Tìm trên quá nhiều field bằng `multi_match` hoặc wildcard field expansion.
-- Dùng wildcard bắt đầu bằng `*`, buộc hệ thống xem xét một phạm vi term rất rộng.
-- Dùng field sai kiểu, ví dụ tìm chính xác trên `text` thay vì `keyword`.
-- Trả quá nhiều field và quá nhiều hit trong response.
+- Puts filtering conditions in query context, forcing Elasticsearch to compute relevance scores for clauses that do not need ranking.
+- Searches across too many fields via `multi_match` or wildcard field expansion.
+- Uses leading wildcards starting with `*`, forcing the engine to examine a very broad range of terms.
+- Uses the wrong field type, such as exact matching on `text` instead of `keyword`.
+- Returns too many fields and too many hits in the response.
 
-Ba nhóm tối ưu trong bài có liên quan chặt chẽ:
+The three optimization areas in this lesson are closely connected:
 
-1. **Filter:** thu hẹp tập document theo điều kiện chính xác mà không tính điểm relevance cho điều kiện đó.
-2. **Số field tìm kiếm:** kiểm soát số field được mở rộng thành query clause, analyzer, boost và cách kết hợp điểm.
-3. **Wildcard:** chọn đúng kiểu field và chiến lược tìm chuỗi để tránh quét quá nhiều term.
+1. **Filters:** narrow the document set using exact conditions without scoring those conditions.
+2. **Searched field count:** control how many fields expand into query clauses, analyzers, boosts, and score combinations.
+3. **Wildcards:** choose the right field type and string matching strategy to avoid scanning excessive terms.
 
-Không có một cú pháp nhanh nhất cho mọi dữ liệu. Tối ưu phải dựa trên mapping, phân bố dữ liệu, tỷ lệ tái sử dụng filter, số shard, loại truy vấn và latency thực tế.
+No single syntax is fastest for every dataset. Optimization must rely on mappings, data distribution, filter reuse rates, shard counts, query types, and measured latency.
 
-Bài thuộc chương **Tối ưu tìm kiếm** của module `DATABASE_ENGINE_SEARCH_ELASTICSEARCH`. Module học cách lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật và tích hợp Java/Spring Data Elasticsearch.
+This lesson belongs to the **Search Optimization** chapter of the `DATABASE_ENGINE_SEARCH_ELASTICSEARCH` module. The module teaches indexing, full-text search, and document analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations, vector search, shard management, query optimization, security, and Java/Spring Data Elasticsearch integration.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn `filter` hoặc `must` đúng với mục tiêu của từng điều kiện.
-2. Dùng `term`, `terms`, `range` và `exists` theo mapping phù hợp.
-3. Hiểu query cache, request cache và các giới hạn của cache.
-4. Tránh `post_filter` khi mục tiêu là giảm chi phí aggregation.
-5. Giảm số field tìm kiếm và kiểm soát field expansion.
-6. Chọn `multi_match` type hoặc `combined_fields` theo semantics tìm kiếm.
-7. Dùng `copy_to` khi muốn tạo một field search tổng hợp.
-8. Hiểu vì sao leading wildcard tốn kém.
-9. Chọn `prefix`, `index_prefixes`, `edge_ngram`, `search_as_you_type` hoặc `wildcard` field type.
-10. Đo hiệu năng bằng Profile API, slow log và benchmark có kiểm soát.
+1. Choose `filter` or `must` appropriately based on each condition's purpose.
+2. Use `term`, `terms`, `range`, and `exists` with appropriate mappings.
+3. Understand the query cache, request cache, and cache limitations.
+4. Avoid `post_filter` when the goal is reducing aggregation cost.
+5. Reduce searched fields and control field expansion.
+6. Choose `multi_match` types or `combined_fields` according to search semantics.
+7. Use `copy_to` when creating a combined search field makes sense.
+8. Understand why leading wildcards are expensive.
+9. Choose `prefix`, `index_prefixes`, `edge_ngram`, `search_as_you_type`, or the `wildcard` field type.
+10. Measure performance with the Profile API, slow logs, and controlled benchmarks.
 
-## 2. Filter context và query context
+## 2. Filter Context vs. Query Context
 
-Elasticsearch phân biệt hai ngữ cảnh thực thi:
+Elasticsearch distinguishes two execution contexts:
 
-| Ngữ cảnh | Mục đích | Tính relevance score? | Ví dụ |
+| Context | Purpose | Computes Relevance Score? | Example |
 |---|---|---|---|
-| Query context | Tìm mức độ phù hợp của document | Có | `match`, `multi_match` |
-| Filter context | Kiểm tra document có thỏa điều kiện không | Không | `term`, `range`, `exists` bên trong `filter` |
+| Query context | Determine how well a document matches | Yes | `match`, `multi_match` |
+| Filter context | Check whether a document satisfies a condition | No | `term`, `range`, `exists` inside `filter` |
 
-Khi một điều kiện chỉ quyết định document có được xuất hiện hay không, đặt nó trong `bool.filter`. Khi điều kiện cần ảnh hưởng thứ hạng, đặt vào `must` hoặc `should` ở query context.
+When a condition only decides whether a document is included, place it in `bool.filter`. When a condition should influence ranking, place it in `must` or `should` in query context.
 
-### 2.1. Query DSL cơ bản
+### 2.1. Basic Query DSL
 
-Ví dụ tìm sản phẩm theo nội dung, đồng thời giới hạn trạng thái, danh mục, giá và tồn kho:
+Example searching products by text while restricting status, category, price, and stock:
 
 ```http
 GET products/_search
@@ -80,24 +80,24 @@ GET products/_search
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `match` tìm nội dung và đóng góp relevance score.
-- Các điều kiện `filter` chỉ loại document không hợp lệ.
-- Document phải thỏa tất cả filter mới được đưa vào kết quả.
+- `match` searches text content and contributes the relevance score.
+- The `filter` clauses strictly exclude ineligible documents.
+- A document must satisfy all filters to appear in results.
 
-Nếu chuyển `status`, `category`, `price` và `in_stock` sang `must`, Elasticsearch phải tính score cho các điều kiện đó dù ứng dụng không cần chúng quyết định thứ hạng. Điều này làm query phức tạp hơn và score khó giải thích hơn.
+Moving `status`, `category`, `price`, and `in_stock` into `must` forces Elasticsearch to compute scores for those conditions even though the application does not want them affecting rank. That makes queries more complex and scores harder to explain.
 
-### 2.2. Khi nào dùng must, filter và should?
+### 2.2. When to Use `must`, `filter`, and `should`
 
-- `must`: điều kiện bắt buộc, có tính relevance.
-- `filter`: điều kiện bắt buộc, không tính relevance.
-- `should`: điều kiện tăng điểm hoặc điều kiện thay thế tùy `minimum_should_match`.
-- `must_not`: loại document, không tính relevance.
+- `must`: mandatory clause, contributes to relevance score.
+- `filter`: mandatory clause, does not contribute to relevance score.
+- `should`: score-boosting clause or alternative condition depending on `minimum_should_match`.
+- `must_not`: excludes documents, does not contribute to relevance score.
 
-Một lỗi thường gặp là thêm `should` vào bool query đã có `must`/`filter` rồi kỳ vọng ít nhất một should phải khớp. Khi bool query đã có `must` hoặc `filter`, mặc định `minimum_should_match` thường là `0`. Nếu cần một trong các nhánh `should` phải khớp, hãy đặt `minimum_should_match` tường minh.
+A common mistake is adding `should` clauses to a `bool` query that already has `must` or `filter` and expecting at least one `should` to match. When a `bool` query has `must` or `filter`, `minimum_should_match` defaults to `0`. If at least one `should` branch must match, set `minimum_should_match` explicitly.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -114,9 +114,9 @@ Ví dụ:
 }
 ```
 
-### 2.3. Filter-only search
+### 2.3. Filter-Only Search
 
-Nếu chỉ cần lọc mà không cần relevance ranking, có thể dùng `constant_score`:
+If you only need filtering with no relevance ranking, you can use `constant_score`:
 
 ```http
 GET products/_search
@@ -138,24 +138,24 @@ GET products/_search
 }
 ```
 
-`constant_score` cho các document khớp cùng một score. Cách này hữu ích khi kết quả chỉ cần thỏa điều kiện, ví dụ chọn danh sách thiết bị đang hoạt động hoặc lọc theo trạng thái xử lý.
+`constant_score` assigns the same score to every matching document. This is useful when results only need to satisfy conditions, such as listing active devices or filtering by processing state.
 
-## 3. Chọn mapping đúng cho filter
+## 3. Choosing the Right Mapping for Filters
 
-Filter hiệu quả bắt đầu từ mapping phù hợp. Elasticsearch không tự hiểu mọi field string là một giá trị chính xác.
+Efficient filtering starts with appropriate mappings. Elasticsearch does not automatically treat every string field as an exact value.
 
-| Kiểu dữ liệu | Dùng cho | Query thường dùng |
+| Data Type | Used For | Common Queries |
 |---|---|---|
-| `keyword` | ID, trạng thái, mã, danh mục, tag | `term`, `terms`, `prefix`, `wildcard` |
-| `text` | Nội dung ngôn ngữ tự nhiên | `match`, `match_phrase`, `multi_match` |
-| `integer`, `long`, `double`, `scaled_float` | Số lượng, giá, điểm | `term`, `range` |
-| `date` | Thời điểm, khoảng thời gian | `range` |
-| `boolean` | Cờ bật/tắt | `term` |
-| `ip` | Địa chỉ IP và subnet | `term`, `range` |
+| `keyword` | IDs, statuses, codes, categories, tags | `term`, `terms`, `prefix`, `wildcard` |
+| `text` | Natural language content | `match`, `match_phrase`, `multi_match` |
+| `integer`, `long`, `double`, `scaled_float` | Quantities, prices, scores | `term`, `range` |
+| `date` | Timestamps, time ranges | `range` |
+| `boolean` | On/off flags | `term` |
+| `ip` | IP addresses and subnets | `term`, `range` |
 
-### 3.1. Không dùng term query để tìm văn bản đã phân tích
+### 3.1. Do Not Use `term` Queries to Search Analyzed Text
 
-Field `text` được analyzer tách thành token. Với nội dung `Wireless Keyboard`, analyzer có thể tạo token `wireless` và `keyboard`. `term` query không phân tích chuỗi đầu vào, vì vậy:
+A `text` field is split into tokens by an analyzer. For `Wireless Keyboard`, the analyzer may emit tokens `wireless` and `keyboard`. A `term` query does not analyze the input string, so:
 
 ```http
 GET products/_search
@@ -168,7 +168,7 @@ GET products/_search
 }
 ```
 
-thường không khớp như người viết query mong đợi. Dùng `match` cho full-text:
+often fails to match as the query author expected. Use `match` for full-text search:
 
 ```http
 GET products/_search
@@ -181,7 +181,7 @@ GET products/_search
 }
 ```
 
-Nếu cần exact match, tạo multi-field `keyword`:
+If exact matching is needed, add a `keyword` multi-field:
 
 ```json
 {
@@ -201,14 +201,14 @@ Nếu cần exact match, tạo multi-field `keyword`:
 }
 ```
 
-Khi đó:
+Then:
 
-- `title` dùng cho full-text.
-- `title.raw` dùng cho sort, aggregation và exact filter.
+- `title` handles full-text search.
+- `title.raw` handles sorting, aggregations, and exact filtering.
 
-### 3.2. Normalizer cho keyword
+### 3.2. Normalizer for `keyword`
 
-Nếu muốn exact match không phân biệt chữ hoa/thường, có thể dùng keyword normalizer:
+If you want case-insensitive exact matching, you can use a `keyword` normalizer:
 
 ```http
 PUT products-normalized
@@ -247,13 +247,13 @@ GET products-normalized/_search
 }
 ```
 
-Normalizer được áp dụng lúc index và khi xử lý query term trên field đó. Nếu thay đổi analyzer/normalizer của field đã có dữ liệu, thường cần tạo index mới và reindex để dữ liệu cũ được chuẩn hóa nhất quán.
+The normalizer is applied at index time and when processing `term` queries on that field. If you change the analyzer/normalizer of a field that already holds data, you typically need to create a new index and reindex so existing documents are normalized consistently.
 
-## 4. Tối ưu term, terms, range và exists filter
+## 4. Optimizing `term`, `terms`, `range`, and `exists` Filters
 
-### 4.1. Term filter
+### 4.1. `term` Filter
 
-Dùng `term` cho một giá trị chính xác:
+Use `term` for a single exact value:
 
 ```json
 {
@@ -263,11 +263,11 @@ Dùng `term` cho một giá trị chính xác:
 }
 ```
 
-Các giá trị như trạng thái, tenant ID, mã sản phẩm và loại sự kiện thường nên là `keyword`.
+Values such as status, tenant ID, product code, and event type should usually be mapped as `keyword`.
 
-### 4.2. Terms filter
+### 4.2. `terms` Filter
 
-Dùng `terms` khi chấp nhận một trong nhiều giá trị:
+Use `terms` when any one of multiple values is accepted:
 
 ```json
 {
@@ -277,13 +277,13 @@ Dùng `terms` khi chấp nhận một trong nhiều giá trị:
 }
 ```
 
-Đừng tạo nhiều `should` term clause riêng lẻ nếu semantics chỉ là phép OR trên cùng một field. `terms` diễn đạt ý định rõ ràng và tránh tạo một cây query không cần thiết.
+Do not build multiple individual `should` `term` clauses when the semantics are simply an OR on the same field. `terms` expresses intent clearly and avoids an unnecessary query tree.
 
-Danh sách terms quá lớn vẫn có chi phí truyền request, xây dựng query và xử lý. Giữ danh sách ở mức cần thiết, loại giá trị trùng và xem giới hạn `index.max_terms_count` của cluster. Với danh sách rất lớn hoặc thay đổi liên tục, cân nhắc mô hình dữ liệu khác hoặc terms lookup nếu phù hợp.
+Very large term lists still carry request transfer, query construction, and execution costs. Keep lists as small as necessary, deduplicate values, and check the cluster's `index.max_terms_count` limit. For huge or frequently changing lists, consider alternative data modeling or terms lookup if appropriate.
 
-### 4.3. Range filter
+### 4.3. `range` Filter
 
-Ví dụ lọc theo ngày và giá:
+Example filtering by date and price:
 
 ```http
 GET products/_search
@@ -313,11 +313,11 @@ GET products/_search
 }
 ```
 
-Ưu tiên khoảng nửa mở (`gte` + `lt`) cho ranh giới thời gian để tránh trùng giữa hai cửa sổ liền nhau. Chuẩn hóa timezone ở ứng dụng và dùng kiểu `date` thay vì lưu timestamp như chuỗi `text`.
+Prefer half-open intervals (`gte` + `lt`) for time boundaries to avoid overlap between adjacent windows. Normalize timezones in the application and use `date` instead of storing timestamps as `text` strings.
 
-### 4.4. Exists filter
+### 4.4. `exists` Filter
 
-`exists` kiểm tra field có giá trị được index hay không:
+`exists` checks whether a field has an indexed value:
 
 ```json
 {
@@ -327,11 +327,11 @@ GET products/_search
 }
 ```
 
-Một field có trong JSON nguồn chưa chắc được xem là tồn tại trong index: giá trị `null`, mảng rỗng hoặc field bị loại bởi mapping có thể không tạo indexed value.
+A field present in the source JSON is not guaranteed to count as existing in the index: `null` values, empty arrays, or fields excluded by mapping may produce no indexed value.
 
-### 4.5. Kết hợp filter trong bool
+### 4.5. Combining Filters in `bool`
 
-Ví dụ:
+Example:
 
 ```http
 GET products/_search
@@ -352,54 +352,54 @@ GET products/_search
 }
 ```
 
-Không cần sắp xếp filter theo một thứ tự thủ công với giả định điều kiện đầu tiên luôn chạy trước. Elasticsearch/Lucene có thể tối ưu execution plan. Hãy viết query đúng semantics, rồi đo hiệu năng trên dữ liệu thực.
+Do not manually reorder filters assuming the first listed clause always runs first. Elasticsearch/Lucene can optimize the execution plan. Write queries with accurate semantics, then measure performance on real data.
 
-## 5. Query cache và request cache
+## 5. Query Cache and Request Cache
 
-Cache có thể giúp truy vấn lặp lại nhanh hơn, nhưng không phải mọi filter đều được cache và không nên coi cache là cách chữa một query thiết kế kém.
+Caching can speed up repeated queries, but not every filter is cached and caching should never be treated as a cure for a poorly designed query.
 
-### 5.1. Node query cache
+### 5.1. Node Query Cache
 
-Query cache lưu kết quả của một số query trong filter context ở cấp shard/segment theo cơ chế quản lý cache của Elasticsearch. Cache:
+The query cache stores results of certain queries in filter context at the shard/segment level according to Elasticsearch's cache management policies. The cache:
 
-- Được quản lý tự động theo node và segment.
-- Dùng chính sách loại bỏ khi cần dung lượng.
-- Chỉ cache query phù hợp với heuristic của engine.
-- Có thể bị invalidated khi segment thay đổi hoặc merge.
-- Không bảo đảm mọi filter sẽ được cache.
+- Is managed automatically per node and segment.
+- Uses eviction policies when memory is needed.
+- Only caches queries matching the engine's heuristics.
+- Can be invalidated when segments change or merge.
+- Does not guarantee every filter will be cached.
 
-Filter có khả năng tái sử dụng cao như `status=active` hoặc `tenant_id` phổ biến có thể hưởng lợi. Filter chứa giá trị thay đổi liên tục hoặc gần như duy nhất cho từng request có thể ít tái sử dụng.
+Highly reusable filters like `status=active` or popular `tenant_id` values can benefit. Filters containing constantly changing or nearly unique per-request values yield little reuse.
 
-Không nên cố ép cache một filter có cardinality cao và gần như không bao giờ lặp lại. Chi phí lookup/cache management có thể không mang lại lợi ích.
+Do not try to force caching on a high-cardinality filter that almost never repeats. Lookup and cache management overhead may bring no benefit.
 
-### 5.2. Request cache
+### 5.2. Request Cache
 
-Request cache lưu kết quả của search request ở cấp shard. Nó thường hữu ích cho aggregation/search request lặp lại, đặc biệt request không trả hit (`size: 0`). Request cache khác node query cache:
+The request cache stores search request results at the shard level. It is usually beneficial for repeated aggregation/search requests, particularly requests returning no hits (`size: 0`). The request cache differs from the node query cache:
 
-| Cache | Cache cái gì? | Thường hữu ích khi |
+| Cache | What Does It Cache? | Usually Helpful When |
 |---|---|---|
-| Node query cache | Kết quả filter query trên segment | Cùng filter được dùng lại qua nhiều request |
-| Shard request cache | Kết quả toàn bộ search request ở shard | Aggregation/dashboard query lặp lại trên dữ liệu ít thay đổi |
+| Node query cache | Filter query results per segment | Same filter is reused across many requests |
+| Shard request cache | Full search request result at the shard | Repeated aggregation/dashboard queries on slowly changing data |
 
-Request cache có thể invalidated khi shard data thay đổi. Request có nội dung động như `now` thường khó tận dụng cache vì mỗi request có giá trị khác.
+The request cache is invalidated when shard data changes. Requests containing dynamic values such as `now` rarely leverage the cache because each request produces a different value.
 
-### 5.3. Kiểm tra cache statistics
+### 5.3. Inspecting Cache Statistics
 
 ```http
 GET _nodes/stats/indices/query_cache,request_cache
 ```
 
-Theo dõi hit, miss, memory size, eviction và số cache. Cache hit rate thấp không tự động có nghĩa cần tăng cache; trước hết xem query có tính lặp lại và dữ liệu có thay đổi liên tục không.
+Track hits, misses, memory size, evictions, and cache counts. A low cache hit rate does not automatically mean you need a larger cache; first verify whether queries actually repeat and whether data is continuously changing.
 
-### 5.4. Không nhầm cache với filter context
+### 5.4. Do Not Confuse Caching With Filter Context
 
-Đặt query trong `filter` giúp bỏ scoring. Nó không cam kết kết quả được cache. Query cache có heuristic riêng, còn request cache phụ thuộc đặc điểm request và shard.
+Putting a query in `filter` skips scoring. It does not guarantee the result is cached. The query cache has its own heuristics, while the request cache depends on request and shard characteristics.
 
-## 6. Filter trước aggregation và post_filter
+## 6. Filtering Before Aggregations vs. `post_filter`
 
-Filter trong top-level `query` giới hạn tập document được dùng cho cả hits và aggregations. `post_filter` chỉ lọc hits sau khi aggregation đã tính trên tập query ban đầu.
+Filters in top-level `query` narrow the document set used for both hits and aggregations. `post_filter` filters hits only after aggregations have already been computed over the initial query set.
 
-Ví dụ dashboard cần aggregation theo toàn bộ sản phẩm active, nhưng hits chỉ hiển thị danh mục keyboard:
+For example, suppose a dashboard needs aggregations across all active products, while hits should display only the `keyboard` category:
 
 ```http
 GET products/_search
@@ -425,17 +425,17 @@ GET products/_search
 }
 ```
 
-Aggregation `categories` vẫn tính trên tất cả sản phẩm active; danh sách hits mới bị lọc theo category keyboard.
+The `categories` aggregation still runs over all active products; only the hit list is filtered down to the `keyboard` category.
 
-Nếu mục tiêu là giảm công việc cho cả hits và aggregations, đưa điều kiện vào top-level `query.bool.filter`. Dùng `post_filter` chỉ khi cần semantics khác nhau giữa tập aggregation và tập hits.
+If your goal is reducing work for both hits and aggregations, place the condition in top-level `query.bool.filter`. Use `post_filter` only when you intentionally need different scopes for aggregations and hits.
 
-## 7. Tối ưu số field tìm kiếm
+## 7. Optimizing the Number of Searched Fields
 
-Số field trong `multi_match` ảnh hưởng đến số query clause, công việc phân tích và cách tổng hợp relevance score. Tìm trên 50 field không tự động tốt hơn tìm trên 5 field được chọn đúng.
+The number of fields in `multi_match` affects the number of query clauses, text analysis work, and how relevance scores are combined. Searching 50 fields is not automatically better than searching 5 well-chosen fields.
 
-### 7.1. Vì sao field expansion tốn kém?
+### 7.1. Why Field Expansion Is Expensive
 
-Khi query dùng:
+When a query uses:
 
 ```json
 {
@@ -446,19 +446,19 @@ Khi query dùng:
 }
 ```
 
-Elasticsearch phải mở rộng pattern thành các field phù hợp. Nếu mapping có nhiều field, multi-fields, nested properties hoặc dynamic fields, số field được tìm có thể tăng ngoài dự kiến.
+Elasticsearch must expand the pattern to every matching field. If the mapping has many fields, multi-fields, nested properties, or dynamic fields, the number of searched fields can explode unexpectedly.
 
-Hệ quả:
+Consequences:
 
-- Query tree lớn hơn.
-- Nhiều field analyzer phải xử lý.
-- Nhiều score contribution cần kết hợp.
-- Khó kiểm soát boost và semantics giữa title, description, SKU, metadata.
-- Query dễ chạm giới hạn tài nguyên hoặc clause complexity.
+- Larger query tree.
+- More field analyzers executed.
+- More score contributions to combine.
+- Harder to control boosts and semantics across title, description, SKU, and metadata.
+- Higher risk of hitting resource or clause complexity limits.
 
-### 7.2. Khai báo field tường minh
+### 7.2. Declare Fields Explicitly
 
-Thay vì wildcard field expansion, liệt kê những field thực sự cần tìm:
+Instead of wildcard field expansion, list only the fields that genuinely need to be searched:
 
 ```http
 GET products/_search
@@ -477,40 +477,40 @@ GET products/_search
 }
 ```
 
-Ví dụ:
+For example:
 
-- `title^4`: title có trọng số cao.
-- `brand^2`: brand quan trọng nhưng thấp hơn title.
-- `description`: field nội dung hỗ trợ.
+- `title^4`: title carries a high weight.
+- `brand^2`: brand is important but weighted below title.
+- `description`: supporting body field.
 
-Không thêm `sku`, `status`, `category` vào full-text query nếu chúng cần exact filtering. Giữ từng field đúng vai trò giúp query gọn và score dễ dự đoán.
+Do not include `sku`, `status`, or `category` in full-text queries when they require exact filtering. Keeping each field in its proper role keeps queries compact and scores predictable.
 
-### 7.3. Field wildcard khác wildcard query
+### 7.3. Field Wildcards vs. Wildcard Queries
 
-Hai khái niệm dễ bị nhầm:
+Two concepts are frequently confused:
 
-- `fields: ["title", "description"]` là danh sách field được tìm.
-- `fields: ["*_text"]` là pattern mở rộng tên field.
-- `wildcard` query với `value: "*phone*"` là pattern khớp term trong một field.
+- `fields: ["title", "description"]` is an explicit list of fields to search.
+- `fields: ["*_text"]` is a pattern that expands field names.
+- A `wildcard` query with `value: "*phone*"` matches a pattern against terms within a field.
 
-Giảm số field tìm kiếm giải quyết field expansion; tối ưu wildcard query giải quyết việc tìm pattern trên term. Chúng có thể cùng xuất hiện nhưng là hai vấn đề khác nhau.
+Reducing searched fields addresses field expansion; optimizing wildcard queries addresses pattern matching against terms. Both can occur together, but they are separate problems.
 
-## 8. Chọn multi_match type theo ý nghĩa tìm kiếm
+## 8. Choosing `multi_match` Type by Search Semantics
 
-`multi_match` có nhiều type vì cách kết hợp term và field khác nhau. Chọn type sai có thể làm kết quả thiếu hoặc score khó dự đoán.
+`multi_match` offers multiple types because terms and fields can be combined in different ways. Choosing the wrong type can miss results or produce unpredictable scores.
 
-| Type | Cách kết hợp | Dùng khi |
+| Type | How It Combines | Use When |
 |---|---|---|
-| `best_fields` | Tạo query trên từng field, ưu tiên field khớp tốt nhất | Một field riêng lẻ nên chứa phần lớn nội dung query |
-| `most_fields` | Kết hợp điểm từ nhiều field | Một nội dung được index nhiều cách phân tích |
-| `cross_fields` | Xử lý term-centric trên các field có analyzer tương thích | Các term của query có thể nằm rải trên nhiều field |
-| `phrase` | Phrase query trên từng field | Cần cụm từ liền nhau |
-| `phrase_prefix` | Phrase prefix query | Autocomplete cụm từ ở cuối |
-| `bool_prefix` | Match bool prefix trên các field | Search-as-you-type |
+| `best_fields` | Runs query per field, favoring the best-matching field | A single field should contain most of the query |
+| `most_fields` | Combines scores across multiple fields | Same content is indexed with multiple analyzers |
+| `cross_fields` | Term-centric evaluation across fields with compatible analyzers | Query terms may be spread across multiple fields |
+| `phrase` | Phrase query per field | Adjacent phrase matching is required |
+| `phrase_prefix` | Phrase prefix query | Trailing phrase autocomplete |
+| `bool_prefix` | Match bool prefix across fields | Search-as-you-type |
 
-### 8.1. best_fields
+### 8.1. `best_fields`
 
-`best_fields` phù hợp khi muốn một field khớp query tốt hơn các field khác. Ví dụ query có thể khớp title hoặc description, nhưng title nên có ưu tiên cao:
+`best_fields` fits when you want one field matching well to outweigh scattered matches across fields. For example, a query might match title or description, with title prioritized:
 
 ```http
 GET products/_search
@@ -526,24 +526,24 @@ GET products/_search
 }
 ```
 
-`tie_breaker` cho phép một phần điểm từ field khác cũng đóng góp. Không tăng tie_breaker tùy tiện; đo thứ hạng trên query set đại diện.
+`tie_breaker` lets a fraction of scores from other matching fields contribute as well. Do not tune `tie_breaker` arbitrarily; evaluate ranking on a representative query set.
 
-### 8.2. most_fields
+### 8.2. `most_fields`
 
-Dùng `most_fields` khi cùng nội dung được index vào nhiều field với analyzer khác nhau, ví dụ một field chuẩn và một field không dấu hoặc synonym-expanded. Điểm từ nhiều field có thể cộng lại.
+Use `most_fields` when the same content is indexed into multiple fields using different analyzers, such as a standard field paired with an unaccented or synonym-expanded field. Scores from multiple fields can accumulate.
 
-Không dùng `most_fields` chỉ vì có nhiều field metadata. Các field khác nhau về ý nghĩa không nhất thiết nên cộng score.
+Do not use `most_fields` simply because there are many metadata fields. Semantically distinct fields should not necessarily sum their scores.
 
-### 8.3. cross_fields và combined_fields
+### 8.3. `cross_fields` and `combined_fields`
 
-Giả sử dữ liệu có:
+Suppose documents have:
 
 - `first_name`: An
 - `last_name`: Nguyen
 
-Người dùng tìm `An Nguyen`. Nếu query yêu cầu tất cả term trong cùng một field, kết quả có thể không khớp vì mỗi term nằm ở field khác nhau. `cross_fields` hoặc `combined_fields` giải quyết kiểu tìm kiếm term-centric này.
+A user searches `An Nguyen`. If the query requires all terms inside the same field, the document may fail to match because each term sits in a different field. `cross_fields` or `combined_fields` solves this term-centric pattern.
 
-`combined_fields` kết hợp nhiều text field thành một trường logic để tìm theo AND/OR và BM25. Các field cần có analyzer tương thích:
+`combined_fields` combines multiple text fields into a logical field for AND/OR and BM25 scoring. The fields must share compatible analyzers:
 
 ```http
 GET people/_search
@@ -558,13 +558,13 @@ GET people/_search
 }
 ```
 
-Chọn `combined_fields` khi semantics là các term có thể nằm ở bất kỳ field nào trong nhóm. Chọn `best_fields` khi cần một field riêng lẻ chứa phần lớn cụm tìm kiếm. Kiểm tra analyzer và relevance trước khi đổi type.
+Choose `combined_fields` when semantics dictate that terms may appear across any field in the group. Choose `best_fields` when a single field is expected to hold most of the query phrase. Verify analyzers and relevance before changing types.
 
-## 9. Dùng copy_to để giới hạn số field query
+## 9. Using `copy_to` to Limit Queried Fields
 
-Nếu ứng dụng luôn tìm cùng một nhóm field, có thể tạo một field tổng hợp bằng `copy_to`. Elasticsearch index giá trị từ các field nguồn vào field đích để query một field duy nhất.
+If the application always searches the same group of fields, you can build a combined field using `copy_to`. Elasticsearch indexes values from the source fields into the target field so queries hit a single field.
 
-Ví dụ:
+Example:
 
 ```http
 PUT products-search
@@ -610,30 +610,30 @@ GET products-search/_search
 }
 ```
 
-`copy_to` giúp query chỉ cần target field. Giá trị nguồn vẫn nằm trong field gốc; `copy_to` không tạo một thuộc tính tổng hợp trong `_source`.
+`copy_to` lets queries target a single field. Source values remain in their original fields; `copy_to` does not create a combined property inside `_source`.
 
-### 9.1. Trade-off của copy_to
+### 9.1. Trade-offs of `copy_to`
 
-- Giảm số field phải query và làm query đơn giản hơn.
-- Có thể làm mất khả năng boost từng field nguồn nếu chỉ query target field.
-- Cần xác định analyzer của field đích.
-- Dữ liệu được index thêm một lần vào target, làm tăng index size.
-- Khi highlight hoặc giải thích kết quả, cần biết nội dung đến từ field nguồn nào.
+- Reduces the number of fields queried and simplifies Query DSL.
+- Can lose per-source-field boosting if querying only the target field.
+- Requires defining the analyzer on the target field.
+- Indexes the data an extra time into the target field, increasing index size.
+- When highlighting or explaining results, you need to know which source field matched.
 
-Nếu title cần boost cao hơn description, dùng `multi_match` tường minh hoặc thiết kế thêm field/strategy phù hợp. `copy_to` không phải tối ưu mặc định cho mọi trường hợp.
+If `title` requires a higher boost than `description`, use an explicit `multi_match` or design an appropriate field/strategy. `copy_to` is not a universal default optimization.
 
-### 9.2. Giữ field chính xác tách khỏi search_text
+### 9.2. Keep Exact Fields Separate From `search_text`
 
-Không copy các field trạng thái, tenant, timestamp hoặc ID vào field full-text chỉ để giảm số field query. Chúng vẫn nên được filter bằng field typed phù hợp. Tách search semantics khỏi filter semantics giúp relevance và mapping rõ ràng.
+Do not copy status, tenant, timestamp, or ID fields into a full-text field just to reduce queried field count. Keep filtering them using appropriately typed fields. Separating search semantics from filter semantics keeps relevance and mappings clean.
 
-## 10. Wildcard query hoạt động thế nào?
+## 10. How Do Wildcard Queries Work?
 
-Wildcard query tìm term theo pattern:
+A `wildcard` query matches terms against a pattern:
 
-- `*`: khớp không hoặc nhiều ký tự.
-- `?`: khớp đúng một ký tự.
+- `*`: matches zero or more characters.
+- `?`: matches any single character.
 
-Ví dụ:
+Example:
 
 ```http
 GET products/_search
@@ -648,36 +648,36 @@ GET products/_search
 }
 ```
 
-Query trên tìm SKU bắt đầu bằng `KB-10`. Wildcard query không phân tích văn bản như `match`; nó so pattern với term được index trong field.
+This query finds SKUs starting with `KB-10`. Wildcard queries do not analyze text like `match`; they match patterns against indexed terms in the field.
 
-### 10.1. Prefix wildcard và leading wildcard
+### 10.1. Prefix Wildcards vs. Leading Wildcards
 
-Hai pattern có chi phí khác nhau:
+Different patterns carry different costs:
 
-| Pattern | Ý nghĩa | Nhận xét |
+| Pattern | Meaning | Notes |
 |---|---|---|
-| `KB-10*` | Bắt đầu bằng KB-10 | Có prefix cố định, thường dễ tối ưu hơn |
-| `*keyboard` | Kết thúc bằng keyboard | Không có prefix cố định |
-| `*board*` | Chứa board ở bất kỳ vị trí nào | Có thể cần xét phạm vi term rất rộng |
-| `K?B-10*` | Ký tự thứ hai bất kỳ | Pattern phức tạp hơn prefix thuần |
+| `KB-10*` | Starts with `KB-10` | Has a fixed prefix; generally easier to optimize |
+| `*keyboard` | Ends with `keyboard` | No fixed prefix |
+| `*board*` | Contains `board` anywhere | May need to examine a very broad range of terms |
+| `K?B-10*` | Any second character | More complex than a pure prefix |
 
-Leading wildcard như `*phone` hoặc `*board*` thường đắt vì không thể bắt đầu từ một prefix term hẹp. Với index lớn, latency có thể tăng đáng kể.
+Leading wildcards such as `*phone` or `*board*` are typically expensive because they cannot start from a narrow term prefix. On large indices, latency can grow substantially.
 
-### 10.2. Wildcard query không thay thế full-text search
+### 10.2. Wildcard Queries Do Not Replace Full-Text Search
 
-Không dùng wildcard query để tìm nội dung ngôn ngữ tự nhiên trên field `text` như cách thay thế `match`. Wildcard làm việc với term đã index; nó không hiểu từ đồng nghĩa, stemming, tokenization hay ngữ nghĩa câu.
+Do not use wildcard queries to search natural language content on `text` fields as a substitute for `match`. Wildcards operate on indexed terms; they do not understand synonyms, stemming, tokenization, or sentence semantics.
 
-Nếu mục tiêu là tìm `wireless keyboard` theo ngôn ngữ, dùng `match`/`multi_match`. Wildcard phù hợp hơn với mã, định danh hoặc pattern ký tự.
+If the goal is searching `wireless keyboard` linguistically, use `match`/`multi_match`. Wildcards are better suited for codes, identifiers, or character patterns.
 
-### 10.3. Expensive query setting
+### 10.3. Expensive Query Setting
 
-Cluster có thể đặt `search.allow_expensive_queries: false` để chặn một số loại query tốn kém, trong đó có wildcard query. Đây là hàng rào vận hành hữu ích nhưng không thay thế thiết kế query tốt.
+A cluster can set `search.allow_expensive_queries: false` to block certain costly queries, including wildcard queries. This is a useful operational guardrail, though it does not replace proper query design.
 
-Nếu ứng dụng nhận wildcard từ người dùng, giới hạn pattern length, số wildcard, phạm vi index và timeout ở tầng ứng dụng. Không mở lại expensive queries trên toàn cluster chỉ để phục vụ một endpoint chưa được tối ưu.
+If the application accepts wildcards from users, validate pattern length, wildcard count, index scope, and timeouts at the application layer. Do not re-enable expensive queries cluster-wide just to support one unoptimized endpoint.
 
-## 11. Dùng prefix thay cho wildcard khi có thể
+## 11. Use `prefix` Instead of `wildcard` When Possible
 
-Nếu yêu cầu chỉ là “bắt đầu bằng chuỗi X”, dùng `prefix`:
+If the requirement is simply "starts with string X", use `prefix`:
 
 ```http
 GET products/_search
@@ -690,13 +690,13 @@ GET products/_search
 }
 ```
 
-Prefix query diễn đạt chính xác semantics hơn wildcard `KB-10*`. Với keyword field, prefix có thể tận dụng term dictionary và prefix optimization của Lucene; hiệu năng vẫn phụ thuộc cardinality, số term và mapping.
+A `prefix` query expresses the semantics more directly than `KB-10*`. On `keyword` fields, `prefix` can leverage Lucene's term dictionary and prefix optimizations; performance still depends on cardinality, term counts, and mapping.
 
-Không dùng prefix nếu nghiệp vụ cần substring hoặc suffix matching. Thay đổi semantics chỉ để làm query nhanh sẽ trả kết quả sai.
+Do not switch to `prefix` if the business requirement needs substring or suffix matching. Altering semantics solely for speed returns wrong results.
 
-### 11.1. Index prefixes cho text field
+### 11.1. `index_prefixes` for `text` Fields
 
-Với một số use case prefix search trên text, mapping hỗ trợ `index_prefixes`:
+For some prefix search use cases on `text`, mappings support `index_prefixes`:
 
 ```http
 PUT product-suggest-prefix
@@ -715,19 +715,19 @@ PUT product-suggest-prefix
 }
 ```
 
-Sau đó có thể dùng prefix query trên `title`. Elasticsearch index thêm cấu trúc prefix để tăng tốc trong phạm vi cấu hình, đổi lại index size và chi phí ingest lớn hơn.
+You can then run prefix queries on `title`. Elasticsearch indexes additional prefix structures to speed up prefixes within the configured range, at the trade-off of larger index size and higher ingest cost.
 
-Chọn `min_chars`/`max_chars` dựa trên độ dài prefix thực tế người dùng nhập. Đừng mở phạm vi lớn hơn nhu cầu nếu dữ liệu nhiều.
+Choose `min_chars`/`max_chars` based on realistic prefix lengths users type. Do not widen the range beyond what is needed on large datasets.
 
-## 12. Autocomplete bằng edge_ngram hoặc search_as_you_type
+## 12. Autocomplete With `edge_ngram` or `search_as_you_type`
 
-Nếu người dùng cần gõ vài ký tự đầu rồi nhận gợi ý, wildcard không phải lựa chọn đầu tiên. Hãy index prefix ngay từ đầu bằng một field phục vụ autocomplete.
+When users type the first few characters and expect suggestions, wildcards are not the first choice. Index prefixes up front on a field dedicated to autocomplete.
 
-### 12.1. edge_ngram
+### 12.1. `edge_ngram`
 
-`edge_ngram` tạo token prefix ở đầu mỗi token. Ví dụ token `keyboard` với min_gram 2 và max_gram 5 tạo các prefix như `ke`, `key`, `keyb`, `keybo`.
+`edge_ngram` emits prefix tokens from the start of each token. For example, the token `keyboard` with `min_gram: 2` and `max_gram: 5` produces prefixes such as `ke`, `key`, `keyb`, and `keybo`.
 
-Mapping ví dụ:
+Example mapping:
 
 ```http
 PUT products-autocomplete
@@ -785,11 +785,11 @@ GET products-autocomplete/_search
 }
 ```
 
-Field autocomplete tăng số token được index, nên tăng index size và chi phí ingest. `max_gram` cần phù hợp với độ dài prefix tối đa. Nếu search term dài hơn `max_gram`, token có thể không khớp như mong đợi; không tăng max_gram vô hạn mà hãy thiết kế UX và analyzer phù hợp.
+An autocomplete field increases the number of indexed tokens, which increases index size and ingest cost. `max_gram` should fit the maximum prefix length. If a search term exceeds `max_gram`, tokens may fail to match as expected; rather than raising `max_gram` without bound, design the UX and analyzer appropriately.
 
-### 12.2. search_as_you_type
+### 12.2. `search_as_you_type`
 
-`search_as_you_type` là field type dành cho tìm kiếm khi người dùng đang nhập. Elasticsearch tạo các subfield hỗ trợ prefix và shingle.
+`search_as_you_type` is a field type built for search-as-you-type autocomplete. Elasticsearch creates subfields supporting prefixes and shingles.
 
 ```http
 PUT products-sayt
@@ -823,26 +823,26 @@ GET products-sayt/_search
 }
 ```
 
-Dùng `search_as_you_type` khi cần autocomplete theo từ và thứ tự cụm từ. Dùng `edge_ngram` khi cần kiểm soát chi tiết analyzer, min/max gram hoặc muốn tái sử dụng cách index prefix trên field riêng.
+Use `search_as_you_type` when you need word- and phrase-order-aware autocomplete. Use `edge_ngram` when you need fine-grained control over analyzers, `min_gram`/`max_gram`, or want to reuse prefix indexing on a dedicated field.
 
-### 12.3. Chọn giải pháp autocomplete
+### 12.3. Choosing an Autocomplete Strategy
 
-| Nhu cầu | Hướng tiếp cận |
+| Requirement | Approach |
 |---|---|
-| SKU bắt đầu bằng prefix | `prefix` trên keyword |
-| Prefix của từng từ trong tiêu đề | `search_as_you_type` hoặc `edge_ngram` |
-| Tìm substring bất kỳ trong chuỗi dài | Xem xét `wildcard` field type |
-| Tìm nội dung theo ngôn ngữ | `match`/`multi_match` |
-| Exact ID hoặc mã | `term` trên keyword |
+| SKU starting with a prefix | `prefix` on `keyword` |
+| Prefixes of individual words in a title | `search_as_you_type` or `edge_ngram` |
+| Arbitrary substring inside long strings | Consider `wildcard` field type |
+| Linguistic content search | `match`/`multi_match` |
+| Exact ID or code | `term` on `keyword` |
 
-## 13. Wildcard field type cho chuỗi dài và nhiều pattern
+## 13. The `wildcard` Field Type for Long Strings and Many Patterns
 
-Cần phân biệt:
+Distinguish clearly between:
 
-- `wildcard` query là loại query dùng pattern.
-- `wildcard` field type là kiểu mapping tối ưu cho một số use case tìm pattern trên chuỗi.
+- A `wildcard` query, which is a query type using patterns.
+- A `wildcard` field type, which is a mapping type optimized for certain pattern-matching use cases on strings.
 
-Field type `wildcard` được thiết kế cho các chuỗi dài, cardinality cao và truy vấn grep-like với wildcard/regexp. Ví dụ log path, machine identifier hoặc chuỗi định danh có nhiều pattern.
+The `wildcard` field type is designed for long, high-cardinality strings and grep-like queries using wildcard/regexp patterns—for instance, log paths, machine identifiers, or identifier strings queried with varied patterns.
 
 Mapping:
 
@@ -865,7 +865,7 @@ PUT machine-events
 }
 ```
 
-Query substring:
+Substring query:
 
 ```http
 GET machine-events/_search
@@ -880,35 +880,35 @@ GET machine-events/_search
 }
 ```
 
-### 13.1. Khi nào wildcard field hữu ích?
+### 13.1. When Is the `wildcard` Field Useful?
 
-- Chuỗi có thể dài và có nhiều giá trị khác nhau.
-- Người dùng cần tìm pattern ở giữa hoặc cuối chuỗi.
-- Dữ liệu mang tính định danh/log hơn là ngôn ngữ tự nhiên.
-- Wildcard/regexp query là use case quan trọng và đã được benchmark.
+- Strings can be long and have many distinct values.
+- Users need to match patterns in the middle or end of strings.
+- Data is identifier/log-like rather than natural language.
+- Wildcard/regexp queries are a core use case and have been benchmarked.
 
-### 13.2. Khi nào không nên dùng?
+### 13.2. When Should You Avoid It?
 
-- Exact match là truy vấn chính: `keyword` thường phù hợp hơn.
-- Cần sort hoặc aggregation trên giá trị: kiểm tra khả năng field type và cân nhắc multi-field keyword riêng.
-- Nội dung cần full-text analysis: dùng `text`.
-- Chỉ cần prefix: dùng `prefix` hoặc autocomplete field.
+- Exact match is the primary query: `keyword` is usually better.
+- Sorting or aggregations are required on the values: check field type capabilities and consider a separate `keyword` multi-field.
+- Content requires full-text analysis: use `text`.
+- Only prefix matching is needed: use `prefix` or an autocomplete field.
 
-Wildcard field không miễn phí. Nó dùng cấu trúc index khác và có trade-off về storage, indexing và query. Không thay tất cả keyword field bằng wildcard type.
+The `wildcard` field type is not free. It uses a different index structure with storage, indexing, and query trade-offs. Do not replace all `keyword` fields with `wildcard`.
 
-## 14. Tối ưu truy vấn wildcard
+## 14. Optimizing Wildcard Queries
 
-Khi wildcard là yêu cầu nghiệp vụ thật, hãy giảm phạm vi công việc:
+When wildcards are a genuine business requirement, minimize the scope of work:
 
-1. Đưa các điều kiện selective như tenant, trạng thái và thời gian vào `bool.filter`.
-2. Chỉ truy vấn đúng field cần pattern.
-3. Giới hạn `size` và `_source`.
-4. Giới hạn độ dài pattern và số wildcard ở tầng API.
-5. Ưu tiên prefix cố định nếu nghiệp vụ cho phép.
-6. Cân nhắc wildcard field cho chuỗi dài/high-cardinality.
-7. Đo với phân bố term và dữ liệu gần production.
+1. Place selective conditions such as tenant, status, and time range in `bool.filter`.
+2. Query only the exact field needing pattern matching.
+3. Limit `size` and `_source`.
+4. Enforce pattern length and wildcard count limits at the API layer.
+5. Prefer a fixed prefix if business logic allows.
+6. Consider the `wildcard` field type for long/high-cardinality strings.
+7. Benchmark with production-like term distributions and data.
 
-Ví dụ kết hợp filter với wildcard:
+Example combining filters with a wildcard:
 
 ```http
 GET machine-events/_search
@@ -940,28 +940,28 @@ GET machine-events/_search
 }
 ```
 
-Các filter khác thu hẹp tập document cần xét trong query. Tuy nhiên, không nên giả định thứ tự khai báo filter đảm bảo wildcard luôn chạy cuối hoặc được short-circuit theo đúng thứ tự JSON; engine tự tối ưu execution.
+The other filters narrow the candidate document set for the query. However, do not assume the order filters are declared guarantees the wildcard runs last or short-circuits in JSON order; the engine optimizes execution automatically.
 
-### 14.1. Giới hạn pattern từ người dùng
+### 14.1. Validating User-Supplied Patterns
 
-Endpoint tìm wildcard cần validation:
+Wildcard endpoints need validation:
 
-- Từ chối pattern rỗng hoặc chỉ có wildcard.
-- Giới hạn chiều dài pattern.
-- Giới hạn số ký tự `*` và `?`.
-- Bắt buộc prefix cố định nếu use case không cần substring.
-- Giới hạn index/tenant/time range.
-- Dùng timeout và rate limit ở tầng ứng dụng.
+- Reject empty patterns or patterns consisting solely of wildcards.
+- Cap pattern length.
+- Limit the number of `*` and `?` characters.
+- Require a fixed prefix when substring matching is unnecessary.
+- Restrict index/tenant/time range scope.
+- Enforce timeouts and rate limits at the application layer.
 
-Không ghép trực tiếp chuỗi tùy ý từ người dùng vào Query DSL mà không kiểm tra. Một pattern quá rộng có thể tiêu tốn tài nguyên của cluster.
+Never interpolate arbitrary user strings directly into Query DSL without validation. An overly broad pattern can exhaust cluster resources.
 
-## 15. Tối ưu response và phân trang
+## 15. Optimizing Responses and Pagination
 
-Chi phí search không chỉ nằm ở query. Fetch phase và serialization có thể chiếm nhiều thời gian khi response chứa nhiều hit hoặc source lớn.
+Search cost is not limited to the query phase. The fetch phase and serialization can dominate when responses return many hits or large sources.
 
-### 15.1. Giới hạn _source
+### 15.1. Limiting `_source`
 
-Chỉ trả field ứng dụng cần:
+Return only the fields the application needs:
 
 ```http
 GET products/_search
@@ -981,11 +981,11 @@ GET products/_search
 }
 ```
 
-Source filtering giảm payload trả về và lượng dữ liệu cần serialize. Nếu ứng dụng chỉ cần vài scalar field, có thể cân nhắc `docvalue_fields` cho field có doc values; không phải mọi field đều phù hợp.
+Source filtering reduces returned payload and serialization volume. If the application only needs a few scalar fields, consider `docvalue_fields` for fields with doc values; not every field is suitable.
 
-### 15.2. track_total_hits
+### 15.2. `track_total_hits`
 
-Mặc định Elasticsearch có thể dừng đếm chính xác total hits sau một ngưỡng để tiết kiệm công việc. Nếu giao diện chỉ cần hiển thị vài trang đầu, không nhất thiết yêu cầu đếm chính xác toàn bộ kết quả:
+By default, Elasticsearch can stop counting exact total hits after a threshold to save work. If the UI only displays the first few pages, exact counting across all results is unnecessary:
 
 ```json
 {
@@ -993,19 +993,19 @@ Mặc định Elasticsearch có thể dừng đếm chính xác total hits sau m
 }
 ```
 
-Nếu nghiệp vụ cần biết chính xác tổng số document, bật tracking phù hợp. `track_total_hits: true` có thể làm query tốn kém hơn với tập kết quả lớn.
+If business logic requires an exact total document count, enable tracking accordingly. `track_total_hits: true` can make queries more expensive on large result sets.
 
-### 15.3. Tránh deep pagination bằng from/size
+### 15.3. Avoiding Deep Pagination With `from`/`size`
 
-`from` và `size` phù hợp với trang đầu và một số trang nông. Khi offset lớn, Elasticsearch phải giữ nhiều kết quả từ các shard rồi loại phần đầu, làm tăng memory và CPU.
+`from` and `size` suit the first page and shallow pages. When offsets grow large, Elasticsearch must retain many results from shards before discarding the leading items, raising memory and CPU cost.
 
-Với phân trang sâu, dùng `search_after` kết hợp sort ổn định. Nếu cần snapshot nhất quán trong khi dữ liệu thay đổi, dùng Point in Time (PIT):
+For deep pagination, use `search_after` with a stable sort. If you need a consistent snapshot while data changes, use Point in Time (PIT):
 
 ```http
 POST products/_pit?keep_alive=1m
 ```
 
-Sau đó:
+Then:
 
 ```http
 POST /_search
@@ -1031,7 +1031,7 @@ POST /_search
 }
 ```
 
-Giá trị `search_after` của trang tiếp theo phải lấy từ sort values của hit cuối trang trước. Không tự tính offset. Đóng PIT khi không còn dùng:
+The next page's `search_after` values must come from the sort values of the last hit on the previous page. Do not compute offsets manually. Close the PIT when finished:
 
 ```http
 DELETE /_pit
@@ -1040,13 +1040,13 @@ DELETE /_pit
 }
 ```
 
-## 16. Đo và giải thích chi phí query
+## 16. Measuring and Explaining Query Cost
 
-Không kết luận query nhanh hơn chỉ bằng cách nhìn JSON ngắn hơn. Cần đo trên cùng dữ liệu và cùng tải.
+Do not assume a query is faster simply because its JSON is shorter. Measure on the same data and under the same load.
 
 ### 16.1. Profile API
 
-Bật `profile` để xem thời gian thực thi query trên từng shard:
+Enable `profile` to inspect query execution timing on each shard:
 
 ```http
 GET products/_search
@@ -1066,13 +1066,13 @@ GET products/_search
 }
 ```
 
-Profile cho biết breakdown của query components, rewrite và collectors tùy query. Nó hữu ích để xác định thành phần nào chiếm nhiều thời gian, nhưng có overhead đáng kể và không phải phép đo end-to-end latency. Nó không đại diện đầy đủ cho network, queueing, coordination, fetch serialization và client processing.
+Profile reveals breakdowns of query components, rewrites, and collectors depending on the query. It is useful for spotting which component takes the most time, though it incurs significant overhead and is not an end-to-end latency metric. It does not fully represent networking, queuing, coordination, fetch serialization, or client processing.
 
-Chỉ bật Profile khi điều tra và tắt sau khi thu thập đủ bằng chứng.
+Enable Profile only while investigating and turn it off once sufficient evidence is gathered.
 
-### 16.2. Search slow log
+### 16.2. Search Slow Log
 
-Slow log ghi các query hoặc fetch vượt ngưỡng cấu hình ở cấp index:
+Slow logs record queries or fetches exceeding index-level thresholds:
 
 ```http
 PUT products/_settings
@@ -1083,31 +1083,31 @@ PUT products/_settings
 }
 ```
 
-Chọn threshold theo latency SLO và workload. Nếu đặt quá thấp, log có thể tăng nhanh và tạo thêm IO. Slow log hỗ trợ xác định request chậm trong vận hành thực; cần ghép với trace/correlation ID ở ứng dụng để tìm nguồn request.
+Choose thresholds based on latency SLOs and workload. Setting them too low can grow logs rapidly and add disk I/O. Slow logs help identify slow requests in live operations; pair them with application traces/correlation IDs to trace the request origin.
 
-### 16.3. Benchmark có kiểm soát
+### 16.3. Controlled Benchmarking
 
-Khi so sánh hai query hoặc hai mapping:
+When comparing two queries or two mappings:
 
-1. Dùng cùng snapshot dữ liệu và cùng số shard/replica.
-2. Giữ nguyên hardware, JVM, refresh interval và concurrency.
-3. Warm up trước khi đo nếu mục tiêu là steady-state.
-4. Chạy đủ số vòng và nhiều query đại diện.
-5. So sánh p50, p95, p99, throughput, CPU, heap và cache statistics.
-6. Đo cả trường hợp cache nóng và workload ít lặp nếu production có cả hai.
-7. Đổi một yếu tố mỗi lần để biết nguyên nhân cải thiện.
+1. Use the same data snapshot and identical shard/replica counts.
+2. Keep hardware, JVM, refresh interval, and concurrency unchanged.
+3. Warm up before measuring if the goal is steady state.
+4. Run enough iterations across representative queries.
+5. Compare p50, p95, p99, throughput, CPU, heap, and cache statistics.
+6. Test both warm-cache and low-repeat workloads if production exhibits both.
+7. Change one factor at a time so you know what drove the improvement.
 
-Elasticsearch Rally có thể dùng để tạo benchmark lặp lại, lưu track và so sánh các cấu hình. Tránh chỉ đo một request đơn lẻ rồi kết luận cho toàn hệ thống.
+Elasticsearch Rally can run repeatable benchmarks, store tracks, and compare configurations. Avoid judging an entire system from a single request run.
 
-## 17. Mẫu truy vấn tổng hợp đã tối ưu
+## 17. Optimized Composite Query Pattern
 
-Ví dụ một endpoint tìm sản phẩm cần:
+Suppose a product search endpoint needs to:
 
-- Tìm nội dung trong title/brand/description.
-- Ưu tiên title hơn brand và description.
-- Chỉ lấy sản phẩm active trong vùng VN/SG.
-- Lọc theo giá và thời điểm cập nhật.
-- Chỉ trả một số field cần cho trang kết quả.
+- Search content across `title`, `brand`, and `description`.
+- Prioritize `title` over `brand` and `description`.
+- Include only active products in VN/SG regions.
+- Filter by price and update timestamp.
+- Return only the fields needed for the results page.
 
 ```http
 GET products/_search
@@ -1162,129 +1162,129 @@ GET products/_search
 }
 ```
 
-Vì sao cấu trúc này hợp lý:
+Why this structure makes sense:
 
-- Full-text chỉ chạy trên ba field có ý nghĩa tìm kiếm.
-- Boost thể hiện mức ưu tiên của title và brand.
-- Trạng thái, vùng, giá và ngày là filter không scoring.
-- Điều kiện loại sản phẩm đã xóa nằm trong must_not.
-- Response chỉ chứa field cần thiết.
-- Không đếm chính xác toàn bộ hits nếu giao diện không cần.
+- Full-text runs only across the three semantically searchable fields.
+- Boosts express the priority of `title` and `brand`.
+- Status, region, price, and date are non-scoring filters.
+- Deleted-product exclusion sits in `must_not`.
+- The response returns only required fields.
+- Exact total hit counting is skipped if the UI does not require it.
 
-Đây là điểm bắt đầu để benchmark, không phải cấu hình tối ưu cho mọi catalog. Cần điều chỉnh field, boost, filter và k theo dữ liệu thực.
+This is a starting point for benchmarking, not a universal optimum for every catalog. Tune fields, boosts, filters, and parameters against real data.
 
-## 18. Lỗi thường gặp và cách xử lý
+## 18. Common Mistakes and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Filter exact match không có kết quả | Query term trên field text đã analyze | Dùng keyword subfield hoặc mapping keyword |
-| Query có score khó giải thích | Điều kiện trạng thái/range nằm trong must | Chuyển điều kiện không scoring sang filter |
-| Cache hit thấp | Filter thay đổi liên tục hoặc query không đủ điều kiện cache | Kiểm tra reuse pattern; không ép cache |
-| Aggregation vẫn chạy trên nhiều document | Dùng post_filter thay top-level query filter | Đưa filter vào query.bool.filter nếu muốn giảm cả aggregation |
-| Search chậm khi thêm nhiều field | multi_match mở rộng quá nhiều field | Khai báo field tường minh, xem xét copy_to |
-| Term nằm ở nhiều field nhưng query không khớp | Dùng best_fields với operator AND | Xem cross_fields hoặc combined_fields |
-| Wildcard *text* rất chậm | Leading wildcard mở rộng phạm vi term | Dùng prefix/ngram/wildcard field hoặc thu hẹp tập dữ liệu |
-| Wildcard query bị từ chối | search.allow_expensive_queries đang false | Thiết kế lại query; chỉ thay setting khi đã đánh giá rủi ro |
-| Autocomplete không khớp từ dài | edge_ngram.max_gram thấp hơn search term | Điều chỉnh max_gram và analyzer theo UX |
-| Prefix query vẫn chậm | Cardinality cao hoặc thiếu index strategy | Benchmark index_prefixes, autocomplete field hoặc wildcard field |
-| Response chậm dù query profile nhanh | Fetch, source serialization, network hoặc coordination | Giảm _source, size; xem slow log và application trace |
-| Trang sâu tốn nhiều tài nguyên | Offset from lớn | Dùng search_after và PIT |
-| Query profile báo thời gian lớn nhưng user latency khác | Profile có overhead và không đo toàn bộ request | Dùng benchmark end-to-end/slow log để đối chiếu |
+| Exact-match filter returns no results | `term` query on analyzed `text` field | Use a `keyword` subfield or `keyword` mapping |
+| Query scores are hard to explain | Status/range conditions placed in `must` | Move non-scoring clauses to `filter` |
+| Low cache hit rate | Continuously changing filters or ineligible queries | Inspect reuse patterns; do not force caching |
+| Aggregations still process many documents | Using `post_filter` instead of top-level query filter | Move filter to `query.bool.filter` if aggregations should also narrow |
+| Search slows down as fields are added | `multi_match` expanding too many fields | List fields explicitly; consider `copy_to` |
+| Terms span multiple fields but query misses | Using `best_fields` with `operator: and` | Consider `cross_fields` or `combined_fields` |
+| `*text*` wildcard is very slow | Leading wildcard expands a wide term range | Use `prefix`/ngram/`wildcard` field or narrow the dataset |
+| Wildcard query rejected | `search.allow_expensive_queries` is `false` | Redesign query; only change setting after assessing risk |
+| Autocomplete misses longer words | `edge_ngram.max_gram` lower than search term | Adjust `max_gram` and analyzer for UX needs |
+| Prefix query still slow | High cardinality or missing index strategy | Benchmark `index_prefixes`, autocomplete field, or `wildcard` field |
+| Slow response despite fast query profile | Fetch, source serialization, network, or coordination | Reduce `_source`, `size`; check slow logs and application traces |
+| Deep pages consume heavy resources | Large `from` offset | Use `search_after` and PIT |
+| Query profile shows high time differing from user latency | Profile adds overhead and omits end-to-end steps | Cross-check with end-to-end benchmarks and slow logs |
 
-## 19. Checklist tối ưu trước production
+## 19. Pre-Production Optimization Checklist
 
-**Filter và mapping**
+**Filters and Mappings**
 
-- Exact value có dùng keyword hoặc kiểu dữ liệu phù hợp?
-- Full-text có dùng match/multi_match thay term?
-- Điều kiện không cần scoring đã ở bool.filter?
-- Danh sách terms có bị quá lớn?
-- Range date có timezone và boundary rõ?
-- Có tránh post_filter nếu muốn giảm aggregation work?
+- Do exact values use `keyword` or appropriate typed fields?
+- Does full-text search use `match`/`multi_match` instead of `term`?
+- Are non-scoring conditions inside `bool.filter`?
+- Are `terms` lists kept reasonably sized?
+- Do date ranges have clear timezones and boundaries?
+- Is `post_filter` avoided when the goal is reducing aggregation work?
 
-**Số field tìm kiếm**
+**Searched Field Count**
 
-- Field list có tường minh và ngắn gọn?
-- Có tránh fields: ["*"] khi mapping lớn?
-- Boost có phản ánh ý nghĩa nghiệp vụ?
-- multi_match type có phù hợp với cách term phân bố giữa các field?
-- Có cân nhắc combined_fields hoặc copy_to khi phù hợp?
-- Các field filter có tách khỏi full-text fields?
+- Is the field list explicit and concise?
+- Have you avoided `fields: ["*"]` on large mappings?
+- Do boosts reflect business priority?
+- Does `multi_match` type match how terms distribute across fields?
+- Have `combined_fields` or `copy_to` been considered where appropriate?
+- Are filter fields separated from full-text fields?
 
-**Wildcard và autocomplete**
+**Wildcards and Autocomplete**
 
-- Có thể dùng exact term hoặc prefix thay wildcard?
-- Pattern có leading wildcard không?
-- Wildcard field type có phù hợp với chuỗi dài/high-cardinality?
-- Autocomplete có phù hợp hơn bằng search_as_you_type hoặc edge_ngram?
-- Có giới hạn pattern đầu vào, size và query scope?
+- Can exact `term` or `prefix` replace a wildcard?
+- Do patterns contain leading wildcards?
+- Is the `wildcard` field type appropriate for long/high-cardinality strings?
+- Is autocomplete better served by `search_as_you_type` or `edge_ngram`?
+- Are input pattern lengths, `size`, and query scope constrained?
 
-**Hiệu năng và vận hành**
+**Performance and Operations**
 
-- Đã xem query cache/request cache stats?
-- Đã đo profile khi điều tra và slow log khi vận hành?
-- Đã benchmark p50/p95/p99 dưới concurrency gần production?
-- Đã giới hạn _source, size và total hit tracking?
-- Phân trang sâu có dùng search_after/PIT?
-- Có kiểm tra CPU, heap, segment, shard và fetch cost?
+- Have query cache/request cache stats been checked?
+- Have profiles been used for investigation and slow logs for operations?
+- Have p50/p95/p99 been benchmarked under production-like concurrency?
+- Are `_source`, `size`, and total hit tracking constrained?
+- Does deep pagination use `search_after`/PIT?
+- Have CPU, heap, segments, shards, and fetch costs been inspected?
 
-## 20. Bài tập thực hành và câu hỏi tự kiểm tra
+## 20. Practice Exercises and Self-Check Questions
 
-### Bài tập 1 — Chuyển query scoring sang filter
+### Exercise 1 — Moving Scoring Clauses to Filters
 
-Tạo index sản phẩm với title là text và status, category, price là các field có kiểu phù hợp. Viết một query đưa tất cả điều kiện vào must, sau đó chuyển điều kiện trạng thái/danh mục/giá sang filter. So sánh score và Profile API.
+Create a product index with `title` as `text` and `status`, `category`, and `price` with appropriate types. Write a query placing all clauses in `must`, then move status/category/price into `filter`. Compare scores and Profile API output.
 
-### Bài tập 2 — So sánh cache
+### Exercise 2 — Comparing Cache Behavior
 
-Chạy cùng một filter phổ biến nhiều lần, sau đó chạy filter với user ID ngẫu nhiên mỗi lần. Theo dõi node query cache hit/miss/evictions. Giải thích vì sao hai loại filter có reuse khác nhau.
+Run the same popular filter repeatedly, then run filters with a random user ID each time. Monitor node query cache hits/misses/evictions. Explain why the two filters differ in reuse.
 
-### Bài tập 3 — Giảm field expansion
+### Exercise 3 — Reducing Field Expansion
 
-Tạo query multi_match trên nhiều field, sau đó giới hạn còn title, brand và description. So sánh query profile và relevance. Thử best_fields, most_fields và combined_fields với query có term nằm rải giữa first_name/last_name.
+Create a `multi_match` query across many fields, then restrict it to `title`, `brand`, and `description`. Compare query profiles and relevance. Try `best_fields`, `most_fields`, and `combined_fields` on queries with terms spread across `first_name`/`last_name`.
 
-### Bài tập 4 — Wildcard và prefix
+### Exercise 4 — Wildcards and Prefixes
 
-Index một tập SKU lớn. So sánh prefix với wildcard KB-10*, rồi so sánh *10* trên keyword và wildcard field type. Ghi nhận latency, CPU và index size.
+Index a large SKU dataset. Compare `prefix` against wildcard `KB-10*`, then compare `*10*` on `keyword` vs. the `wildcard` field type. Record latency, CPU, and index size.
 
-### Bài tập 5 — Autocomplete
+### Exercise 5 — Autocomplete
 
-Tạo hai index: một dùng edge_ngram, một dùng search_as_you_type. Chạy cùng tập prefix query, đo tốc độ, độ chính xác và dung lượng index.
+Create two indices: one using `edge_ngram` and one using `search_as_you_type`. Run the same prefix query set and measure speed, accuracy, and index size.
 
-### Bài tập 6 — Benchmark có kiểm soát
+### Exercise 6 — Controlled Benchmark
 
-Dùng Elasticsearch Rally hoặc script benchmark để chạy tập query đại diện. Giữ nguyên hardware, dataset và concurrency. Báo cáo p50/p95/p99 trước và sau tối ưu.
+Use Elasticsearch Rally or a benchmark script to run a representative query set. Keep hardware, dataset, and concurrency constant. Report p50/p95/p99 before and after optimization.
 
-### Câu hỏi
+### Questions
 
-1. Filter context khác query context ở điểm nào?
-2. Vì sao filter không scoring không có nghĩa mọi filter đều được cache?
-3. Node query cache khác shard request cache thế nào?
-4. Khi nào nên dùng post_filter?
-5. Vì sao term trên text field thường không cho kết quả mong đợi?
-6. best_fields khác combined_fields thế nào?
-7. Khi nào nên dùng copy_to?
-8. Vì sao wildcard bắt đầu bằng * thường đắt?
-9. prefix khác edge_ngram và search_as_you_type ở đâu?
-10. Khi nào wildcard field type phù hợp?
-11. Vì sao không nên dùng profile làm benchmark end-to-end?
-12. Vì sao search_after phù hợp với phân trang sâu hơn from/size?
+1. How does filter context differ from query context?
+2. Why doesn't a non-scoring filter guarantee every filter is cached?
+3. How does the node query cache differ from the shard request cache?
+4. When should you use `post_filter`?
+5. Why does `term` on a `text` field often fail to return expected results?
+6. How does `best_fields` differ from `combined_fields`?
+7. When should you use `copy_to`?
+8. Why are wildcards starting with `*` typically expensive?
+9. How does `prefix` differ from `edge_ngram` and `search_as_you_type`?
+10. When is the `wildcard` field type appropriate?
+11. Why shouldn't you use Profile as an end-to-end benchmark?
+12. Why is `search_after` better suited for deep pagination than `from`/`size`?
 
-## 21. Tài liệu tham khảo chính thức
+## 21. Official References
 
-- [Query and filter context](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-filter-context): phân biệt scoring và filter.
-- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query): kết hợp must/filter/should/must_not.
-- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): các chiến lược tìm trên nhiều field.
-- [Combined fields query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-combined-fields-query): tìm term trên nhóm text field.
-- [copy_to](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/copy-to): index nhiều field nguồn vào một field đích.
-- [Wildcard query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-wildcard-query): pattern matching và chi phí query.
-- [Wildcard field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword#wildcard-field-type): mapping cho chuỗi pattern/high-cardinality.
-- [Index prefixes](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-prefixes): tăng tốc prefix query trên text.
+- [Query and filter context](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-filter-context): distinguishing scoring and filtering.
+- [Bool query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query): combining `must`/`filter`/`should`/`must_not`.
+- [Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query): strategies for searching across multiple fields.
+- [Combined fields query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-combined-fields-query): searching terms across a group of text fields.
+- [copy_to](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/copy-to): indexing multiple source fields into a target field.
+- [Wildcard query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-wildcard-query): pattern matching and query cost.
+- [Wildcard field type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword#wildcard-field-type): mapping for pattern-matched/high-cardinality strings.
+- [Index prefixes](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-prefixes): accelerating prefix queries on `text`.
 - [Search as you type](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/search-as-you-type): autocomplete field type.
-- [Edge n-gram tokenizer](https://www.elastic.co/docs/reference/text-analysis/analysis-edgengram-tokenizer): tạo prefix token.
-- [Node query cache](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/node-query-cache-settings): cache filter query.
-- [Shard request cache](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache): cache kết quả search request.
-- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): phân tích query execution.
-- [Search slow log](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log): ghi nhận query/fetch chậm.
-- [Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results): from/size, search_after và PIT.
+- [Edge n-gram tokenizer](https://www.elastic.co/docs/reference/text-analysis/analysis-edgengram-tokenizer): generating prefix tokens.
+- [Node query cache](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/node-query-cache-settings): caching filter queries.
+- [Shard request cache](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/shard-request-cache): caching search request results.
+- [Profile search requests](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-profile): analyzing query execution.
+- [Search slow log](https://www.elastic.co/docs/reference/elasticsearch/index-settings/slow-log): logging slow queries/fetches.
+- [Paginate search results](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/paginate-search-results): `from`/`size`, `search_after`, and PIT.
 
-**Ghi nhớ:** Đặt điều kiện không cần xếp hạng vào filter context, chọn mapping đúng cho exact/full-text/range, và chỉ tìm trên các field thật sự cần thiết. Dùng prefix hoặc autocomplete index khi nghiệp vụ cho phép; giữ wildcard cho pattern matching cần thiết và kiểm soát leading wildcard. Đo query bằng profile để điều tra, slow log và benchmark để đánh giá vận hành. Mỗi thay đổi phải được so sánh trên cùng dữ liệu, cùng workload và cả chất lượng kết quả.
+**Key takeaway:** Place non-ranking conditions in filter context, choose proper mappings for exact/full-text/range fields, and search only the fields genuinely needed. Use `prefix` or autocomplete indexing when requirements allow; reserve `wildcard` for genuine pattern matching and constrain leading wildcards. Measure queries with Profile for diagnosis and slow logs plus benchmarks for operational evaluation. Every change must be compared on identical data, identical workloads, and result quality.

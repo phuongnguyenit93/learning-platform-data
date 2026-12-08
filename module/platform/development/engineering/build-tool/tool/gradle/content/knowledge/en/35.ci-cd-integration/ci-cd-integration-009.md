@@ -1,18 +1,18 @@
-# Chỉ cấp thông tin bí mật và quyền phát hành cho nhánh, sự kiện hợp lệ trong Gradle CI/CD
+# Granting Secrets and Release Permissions Only to Valid Branches and Events in Gradle CI/CD
 
-## 1. Tại sao build thành công không có nghĩa được phép phát hành?
+## 1. Why Does a Passing Build Not Mean Release Is Permitted?
 
-Một Java library có thể được biên dịch và kiểm thử từ mọi pull request, kể cả PR đến từ fork. Nhưng credential để ghi Maven repository, private signing key, cloud identity hoặc quyền tạo GitHub Release **không được cấp cho mọi build**. Gradle scripts và Gradle plugins là mã có thể thực thi: khi CI chạy `./gradlew check`, mã trong `settings.gradle.kts`, `build.gradle.kts`, `buildSrc` hoặc external plugins có thể đọc environment, gọi process và truy cập network.
+A Java library can be compiled and tested from any pull request, including PRs coming from forks. Yet credentials to write to a Maven repository, private signing keys, cloud identities, or permissions to create a GitHub Release **must not be granted to every build**. Gradle scripts and Gradle plugins are executable code: when CI runs `./gradlew check`, code inside `settings.gradle.kts`, `build.gradle.kts`, `buildSrc`, or external plugins can read environment variables, spawn processes, and make network calls.
 
-Nếu pipeline đặt `PUBLISH_PASSWORD` trong environment của một job chạy mã PR chưa được review, attacker có thể thêm một đoạn build logic gửi credential ra ngoài. Việc job chỉ gọi `check` chứ không gọi `publish` **không bảo vệ credential** khi secret đã được cấp cho process chạy code không tin cậy.
+If a pipeline puts `PUBLISH_PASSWORD` into the environment of a job running unreviewed PR code, an attacker can add build logic that exfiltrates the credential. The fact that the job only invokes `check` rather than `publish` **does not protect the credential** once the secret has been exposed to a process executing untrusted code.
 
-Nguyên tắc của bài học:
+The principle of this lesson:
 
-> **Xác minh quyền trước khi cấp secret; tách build/test không cần secrets khỏi release job; bảo vệ nguồn mã, Git ref, CI environment và repository write ACL như những lớp kiểm soát độc lập.**
+> **Verify authorization before supplying secrets; separate secret-free build/test jobs from release jobs; protect source code, Git refs, CI environments, and repository write ACLs as independent control layers.**
 
-Đây là bài học trong nhóm **Tích hợp CI/CD với Gradle**. Trọng tâm là kiểm tra **branch, tag, event, source commit, review/approval và identity** trước khi cho phép Maven publishing; không phải hướng dẫn lưu token trong project.
+This lesson belongs to the **CI/CD Integration with Gradle** group. Its focus is checking **branch, tag, event, source commit, review/approval, and identity** before allowing Maven publishing—not storing tokens in a project.
 
-### 1.1. Luồng mong muốn
+### 1.1. Desired Flow
 
 ```text
 Untrusted fork PR / branch
@@ -32,64 +32,64 @@ Release tag push
   -> verify Maven GAV, checksum, signature and provenance
 ```
 
-Nếu một bước không đạt, hệ thống **fail-closed**: không âm thầm chuyển sang token khác, không phát bản stable vào repository thử nghiệm để “chữa cháy”, không cấp credential cho một event không được phép.
+If any step fails, the system **fails closed**: never silently fall back to another token, never push a stable release into a test repository as a "workaround", and never issue credentials for a disallowed event.
 
-## 2. Ma trận độ tin cậy theo sự kiện
+## 2. Trust Matrix by Event
 
-| Sự kiện/ngữ cảnh | Có thể chạy Gradle test? | Được phát stable artifact? |
+| Event / Context | Can Run Gradle Tests? | Allowed to Publish Stable Artifact? |
 | --- | --- | --- |
-| `pull_request` từ fork | Có, nhưng token read-only và không publishing secrets. | **Không**. |
-| `pull_request` từ branch nội bộ | Có, code vẫn chưa được review/merge. | **Không**. |
-| Push feature branch | Có theo CI filter. | **Không**. |
-| Push vào protected `main` | Có, có thể build artifacts kiểm tra. | Không tự phát stable theo policy ví dụ. |
-| Tag `v1.2.3` chưa được bảo vệ | Có thể verify. | **Không** chỉ vì tag có tên đẹp. |
-| Tag bảo vệ, commit không thuộc reviewed main | Có thể verify và phát hiện lỗi. | **Không**. |
-| Tag hợp lệ nhưng checks fail | Verify fail. | **Không**. |
-| Tag hợp lệ, đang chờ environment reviewer | Verify xong. | **Chưa**. |
-| Tag hợp lệ, đúng source, checks và approval pass | Có. | Có, **nếu** backend cho identity quyền ghi. |
-| `workflow_dispatch` manual | Phụ thuộc user/ref, cần validation. | Không mặc nhiên được phép. |
-| `pull_request_target` | Rất cẩn trọng với code PR không tin cậy. | Không chạy PR code với secrets. |
-| `workflow_run` tiếp nhận artifact từ PR | Có thể dùng sau validate. | Không dùng untrusted artifact làm executable/published bytes thiếu provenance. |
+| `pull_request` from fork | Yes, but read-only token and no publishing secrets. | **No**. |
+| `pull_request` from internal branch | Yes; code is still unreviewed/unmerged. | **No**. |
+| Push to feature branch | Yes, per CI filter. | **No**. |
+| Push to protected `main` | Yes, can build verification artifacts. | Does not auto-publish stable per example policy. |
+| Unprotected tag `v1.2.3` | Can verify. | **No**, not just because the tag looks nice. |
+| Protected tag, commit not on reviewed `main` | Can verify and catch the mismatch. | **No**. |
+| Valid tag yet checks fail | Verification fails. | **No**. |
+| Valid tag, awaiting environment reviewer | Verification complete. | **Not yet**. |
+| Valid tag, valid source, checks and approval pass | Yes. | Yes, **if** the backend grants the identity write access. |
+| Manual `workflow_dispatch` | Depends on user/ref; needs validation. | Not permitted by default. |
+| `pull_request_target` | Extreme caution with untrusted PR code. | Never run PR code with secrets. |
+| `workflow_run` receiving artifact from PR | Usable after validation. | Never treat untrusted artifacts as executable/published bytes without provenance. |
 
-**Không có thuộc tính đơn lẻ nào đủ.** `github.base_ref == 'main'` chỉ nói PR **nhắm tới main**, không có nghĩa PR đã được review. `refs/tags/v1.2.3` là tag name, không chứng minh tag creator được tin cậy. `github.event_name == 'push'` không chứng minh commit đã qua bảo vệ branch.
+**No single attribute is sufficient.** `github.base_ref == 'main'` only says the PR **targets `main`**, not that the PR has been reviewed. `refs/tags/v1.2.3` is a tag name, not proof the tag creator is trusted. `github.event_name == 'push'` does not prove the commit passed branch protection.
 
-## 3. Ba lớp enforcement độc lập
+## 3. Three Independent Enforcement Layers
 
-### 3.1. Lớp workflow/job filter
+### 3.1. Workflow/Job Filter Layer
 
-CI xác định event, ref, repository identity và release version hợp lệ trước khi tạo publish job. GitHub Actions dùng `on.push.tags`, `jobs.publish.if`; GitLab dùng `rules:if` với `CI_PIPELINE_SOURCE`, `CI_COMMIT_TAG`, `CI_COMMIT_REF_PROTECTED`.
+CI verifies valid event, ref, repository identity, and release version before creating the publish job. GitHub Actions uses `on.push.tags` and `jobs.publish.if`; GitLab uses `rules:if` with `CI_PIPELINE_SOURCE`, `CI_COMMIT_TAG`, and `CI_COMMIT_REF_PROTECTED`.
 
-### 3.2. Lớp secrets/environment approval
+### 3.2. Secrets/Environment Approval Layer
 
-Environment `maven-release` có protected deployment tag rules và required reviewers. Chỉ publish job tham chiếu environment này và mới được nhận secrets sau khi rules pass. Với GitLab, biến `Protected` và protected environment/runner được cấu hình tương ứng. Không đặt `PUBLISH_PASSWORD` ở workflow-level environment hoặc mọi job.
+The `maven-release` environment enforces protected deployment tag rules and required reviewers. Only the publish job references this environment and receives secrets only after rules pass. In GitLab, `Protected` variables and protected environments/runners are configured accordingly. Never put `PUBLISH_PASSWORD` in workflow-level `env` or across all jobs.
 
-### 3.3. Lớp quyền ghi tại artifact repository
+### 3.3. Write-Permission Layer at the Artifact Repository
 
-Server Maven/Nexus/Artifactory/GitHub Packages/IAM cấp quyền:
+The Maven/Nexus/Artifactory/GitHub Packages/IAM server enforces permissions:
 - Read-only dependency consumer.
-- Snapshot writer nếu quy trình cần snapshots.
-- Stable release writer chỉ được ghi release namespace.
-- Không redeploy/overwrite stable GAV; không quyền admin/delete credentials.
+- Snapshot writer if workflows require snapshots.
+- Stable release writer allowed to write only to the release namespace.
+- No redeploying/overwriting stable GAVs; no admin/delete credential privileges.
 
-Ngay cả khi YAML có bug, backend phải từ chối PUT của identity không được phép. Đừng coi một shell `if` là biên giới bảo mật cuối cùng.
+Even if YAML has a bug, the backend must reject `PUT` requests from unauthorized identities. Never treat a shell `if` as the final security boundary.
 
-## 4. Cách nhận diện event và Git ref trong GitHub Actions
+## 4. Identifying Events and Git Refs in GitHub Actions
 
-| Biến/context | Ví dụ | Dùng làm gì? |
+| Variable/Context | Example | Purpose |
 | --- | --- | --- |
-| `github.event_name` | `push`, `pull_request`, `workflow_dispatch` | Loại sự kiện thực sự. |
-| `github.ref` | `refs/heads/main` | Full branch ref của push event. |
-| `github.ref` | `refs/tags/v1.2.3` | Full tag ref của tag push. |
-| `github.ref` với PR | `refs/pull/24/merge` | Thường không phải protected release ref. |
-| `github.ref_name` | `v1.2.3` | Chỉ tên rút gọn, có thể trùng branch/tag. |
-| `github.repository` | `demo-org/release-gates` | Đảm bảo đúng repository cho phép publish. |
-| `github.base_ref` | `main` | Đích PR; không chứng minh code nguồn đáng tin. |
-| `github.head_ref` | `feature/new-feature` | Source branch do PR author có thể kiểm soát. |
-| `github.sha` | Event-associated commit | Với PR có thể là merge commit do platform tạo. |
-| `secrets.MAVEN_PASSWORD` | Environment secret | Không đọc trong job không có quyền. |
-| `vars.MAVEN_RELEASE_URL` | Environment variable | Cấu hình URL, không phải authorization. |
+| `github.event_name` | `push`, `pull_request`, `workflow_dispatch` | Actual event type. |
+| `github.ref` | `refs/heads/main` | Full branch ref on push event. |
+| `github.ref` | `refs/tags/v1.2.3` | Full tag ref on tag push. |
+| `github.ref` on PR | `refs/pull/24/merge` | Normally not a protected release ref. |
+| `github.ref_name` | `v1.2.3` | Short name only; can collide between branches/tags. |
+| `github.repository` | `demo-org/release-gates` | Ensures the exact repository authorized to publish. |
+| `github.base_ref` | `main` | PR target; does not prove source code is trusted. |
+| `github.head_ref` | `feature/new-feature` | Source branch potentially controlled by PR author. |
+| `github.sha` | Event-associated commit | On PRs, may be a platform-generated merge commit. |
+| `secrets.MAVEN_PASSWORD` | Environment secret | Unavailable in unauthorized jobs. |
+| `vars.MAVEN_RELEASE_URL` | Environment variable | URL configuration, not authorization. |
 
-Đối với event `push`, GitHub workflow syntax cho phép:
+For the `push` event, GitHub workflow syntax allows:
 
 ```yaml
 on:
@@ -101,28 +101,28 @@ on:
       - 'v*'
 ```
 
-`v*` là **glob**, không phải SemVer regular expression. Nó có thể match `vtest` hay `vabc`; chỉ dùng làm bộ lọc sơ bộ. Job publisher phải validate version chặt hơn.
+`v*` is a **glob**, not a SemVer regular expression. It can match `vtest` or `vabc`; use it only as a coarse filter. The publisher job must validate the version more strictly.
 
-## 5. Quyền GITHUB_TOKEN và nguyên tắc least privilege
+## 5. `GITHUB_TOKEN` Permissions and Least Privilege
 
-Đặt mức mặc định hẹp:
+Set a narrow default:
 
 ```yaml
 permissions:
   contents: read
 ```
 
-Với checkout/build/test thông thường, `contents: read` thường đủ. Không cấp `contents: write`, `packages: write`, `actions: write` hoặc `id-token: write` cho mọi job theo thói quen.
+For normal checkout/build/test, `contents: read` usually suffices. Never habitually grant `contents: write`, `packages: write`, `actions: write`, or `id-token: write` to every job.
 
-Khi publish **GitHub Packages**, chỉ publish job mới có thể cần `packages: write`. Khi upload tới internal Maven bằng username/password khác, `GITHUB_TOKEN` có thể vẫn chỉ cần `contents: read`. Nếu dùng OIDC, thêm `id-token: write` **chỉ** vào job đổi OIDC token lấy short-lived credentials và bắt buộc cấu hình IAM trust policy ràng buộc repo/ref/environment.
+When publishing to **GitHub Packages**, only the publish job may need `packages: write`. When uploading to an internal Maven server using separate username/password credentials, `GITHUB_TOKEN` can still stay `contents: read`. When using OIDC, add `id-token: write` **only** to the job exchanging the OIDC token for short-lived credentials, and enforce an IAM trust policy binding repo/ref/environment.
 
-GitHub thường không truyền repository secrets thông thường cho workflow từ fork PR; những ngoại lệ/cấu hình admin về token permissions vẫn tồn tại. **Đừng dựa hoàn toàn vào behavior mặc định của fork**: job publisher cần event/ref/environment/server-side controls riêng.
+GitHub normally does not pass regular repository secrets to workflows from fork PRs; admin exceptions/token permission configurations still exist. **Do not rely solely on default fork behavior**: the publisher job needs its own event/ref/environment/server-side controls.
 
-## 6. Demo Java 17 và Gradle Maven Publish: kiểm thử được mà không có secrets
+## 6. Java 17 and Gradle Maven Publish Demo: Testable Without Secrets
 
-Ví dụ này cố tình tách một **LocalStaging repository** không cần credentials khỏi **ReleaseRepo** có credentials và chỉ đăng ký khi explicit bật remote publication. Nó minh họa rằng developer/PR có thể compile/test và kiểm tra publication model mà không cần quyền release.
+This example intentionally separates a credential-free **LocalStaging repository** from a credentialed **ReleaseRepo** registered only when remote publication is explicitly enabled. It shows that developers/PRs can compile/test and validate the publication model without holding release privileges.
 
-### 6.1. Cây thư mục
+### 6.1. Directory Tree
 
 ```text
 release-gates/
@@ -137,7 +137,7 @@ release-gates/
 └── .github/workflows/release.yml
 ```
 
-Ngoài các file được liệt kê, cần Gradle Wrapper `gradlew`, `gradlew.bat` và `gradle/wrapper/` đã tạo/commit bằng Gradle version hỗ trợ Java 17. Mẫu dùng JDK 17+, dependency JUnit Jupiter từ Maven Central hoặc cache/mirror có sẵn.
+Besides the listed files, you need the Gradle Wrapper `gradlew`, `gradlew.bat`, and `gradle/wrapper/` generated/committed using a Gradle version supporting Java 17. The sample uses JDK 17+ and JUnit Jupiter from Maven Central or an available cache/mirror.
 
 **`settings.gradle.kts`:**
 
@@ -151,9 +151,9 @@ rootProject.name = "release-gates"
 org.gradle.warning.mode=all
 ```
 
-Không lưu password/token/private signing key ở file này trong Git. `releaseVersion` được truyền vào từ tag bởi release CI, còn local build mặc định `0.1.0-SNAPSHOT`.
+Never store passwords/tokens/private signing keys in this file in Git. `releaseVersion` is supplied from the tag by release CI, while local builds default to `0.1.0-SNAPSHOT`.
 
-### 6.2. build.gradle.kts hoàn chỉnh
+### 6.2. Complete `build.gradle.kts`
 
 ```kotlin
 import org.gradle.api.publish.maven.MavenPublication
@@ -234,18 +234,18 @@ publishing {
 }
 ```
 
-**Ý nghĩa từng lớp:**
+**Meaning of each layer:**
 
-- `repositories { mavenCentral() }` dùng **tải dependencies**; `publishing.repositories` là **đích upload**.
-- `LocalStaging` là file-based Maven repo dưới `build/publication-staging`, dùng cho local QA. Nó không cấp quyền remote.
-- `enableRemotePublication` mặc định false nên local `check` hoặc `publishMavenJavaPublicationToLocalStagingRepository` **không cần secrets**.
-- Khi `enableRemotePublication=true`, Gradle mới đăng ký `ReleaseRepo` và task `publishMavenJavaPublicationToReleaseRepoRepository`.
-- `releaseRepoUrl` phải trỏ Maven-compatible releases endpoint đã được cấp phép. `example.org` trong POM chỉ là metadata minh họa, không phải một release service có thật.
-- Username/password lấy từ environment variables `PUBLISH_USER`/`PUBLISH_PASSWORD`, không lưu trong Gradle source.
-- `maven-publish` không tự chạy `check` trước mọi targeted publish task. CI phải đảm bảo verification pass trước publish.
-- Điều kiện enableRemote là defense-in-depth tiện dụng, **không phải** policy độc lập: code Gradle có thể bị thay. Không chạy mã chưa tin cậy trong môi trường chứa secrets.
+- `repositories { mavenCentral() }` **downloads dependencies**; `publishing.repositories` is the **upload target**.
+- `LocalStaging` is a file-based Maven repo under `build/publication-staging` for local QA. It grants no remote permissions.
+- `enableRemotePublication` defaults to `false`, so local `check` or `publishMavenJavaPublicationToLocalStagingRepository` **requires no secrets**.
+- Only when `enableRemotePublication=true` does Gradle register `ReleaseRepo` and task `publishMavenJavaPublicationToReleaseRepoRepository`.
+- `releaseRepoUrl` must point to an authorized Maven-compatible releases endpoint. `example.org` in the POM is merely illustrative metadata, not a real release service.
+- Username/password come from `PUBLISH_USER`/`PUBLISH_PASSWORD` environment variables, never saved in Gradle source.
+- `maven-publish` does not automatically run `check` before every targeted publish task. CI must verify checks pass before publishing.
+- The `enableRemote` condition is a helpful defense-in-depth safeguard, **not** an independent policy: Gradle code can be modified. Never execute untrusted code in an environment holding secrets.
 
-### 6.3. Source Java 17
+### 6.3. Java 17 Source
 
 **`src/main/java/demo/Greeting.java`:**
 
@@ -268,7 +268,7 @@ public final class Greeting {
 }
 ```
 
-Biên dịch/chạy **độc lập Gradle** với JDK 17:
+Compile/run **independently of Gradle** with JDK 17:
 
 ```bash
 mkdir -p manual-out
@@ -276,15 +276,15 @@ javac --release 17 -d manual-out src/main/java/demo/Greeting.java
 java -cp manual-out demo.Greeting
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Hello, Release!
 ```
 
-Đây là Java 17-compatible source không cần thư viện ngoài. Dùng `java -cp` thay vì `java -jar`: Java Library plugin không tự đưa `Main-Class` manifest vào JAR.
+This is Java 17-compatible source requiring no external libraries. Use `java -cp` instead of `java -jar`: the Java Library plugin does not automatically place a `Main-Class` entry in the JAR manifest.
 
-### 6.4. Test thực sự trong check task
+### 6.4. Real Test Inside the `check` Task
 
 **`src/test/java/demo/GreetingTest.java`:**
 
@@ -305,7 +305,7 @@ public class GreetingTest {
 }
 ```
 
-**Build/test không có publishing secrets:**
+**Build/test without publishing secrets:**
 
 ```bash
 ./gradlew --version
@@ -314,7 +314,7 @@ public class GreetingTest {
   publishMavenJavaPublicationToLocalStagingRepository
 ```
 
-Khi chạy publication local, artifact path là:
+When running local publication, the artifact path is:
 
 ```text
 build/publication-staging/
@@ -326,9 +326,9 @@ build/publication-staging/
     ...
 ```
 
-Các file `.module`/checksum có thể xuất hiện theo Gradle version/repository behavior. Không suy ra local `publish` đã upload lên Maven Central. `clean` có thể xóa `build/publication-staging`.
+`.module`/checksum files may appear depending on Gradle version/repository behavior. Do not infer that a local `publish` uploaded to Maven Central. `clean` may delete `build/publication-staging`.
 
-Để kiểm tra Java class từ output jar:
+To test the Java class from the output JAR:
 
 ```bash
 java -cp build/libs/release-gates-1.2.3.jar demo.Greeting
@@ -340,18 +340,18 @@ Stdout:
 Hello, Release!
 ```
 
-## 7. GitHub Actions: workflow verify rộng, publisher rất hẹp
+## 7. GitHub Actions: Broad Verify Workflow, Very Narrow Publisher
 
-Tạo file **`.github/workflows/release.yml`**. Ý tưởng:
-1. `verify` chạy trên PR/push main/tag, chỉ read-only.
-2. `publish` có `needs: verify` nhưng **không chỉ dựa vào test pass**.
-3. Publisher yêu cầu event `push`, full ref `refs/tags/v...` và đúng repository.
-4. Publisher chạy trong protected `maven-release` environment có approval.
-5. Bước shell kiểm tra tag stable version và commit thuộc `main`.
-6. Secrets chỉ xuất hiện ở bước cần chúng sau các gates.
-7. Remote Gradle publication bật explicit, không dùng local credentials.
+Create **`.github/workflows/release.yml`**. Concept:
+1. `verify` runs on PR/push to `main`/tag, strictly read-only.
+2. `publish` has `needs: verify` yet **does not rely solely on tests passing**.
+3. The publisher requires `push` event, full ref `refs/tags/v...`, and exact repository match.
+4. The publisher runs inside the protected `maven-release` environment requiring approval.
+5. A shell step verifies the tag is a stable version and the commit belongs to `main`.
+6. Secrets appear only in the step needing them after all gates pass.
+7. Remote Gradle publication is enabled explicitly, using no local credentials.
 
-### 7.1. release.yml hoàn chỉnh
+### 7.1. Complete `release.yml`
 
 ```yaml
 name: Verify and publish Gradle library
@@ -448,46 +448,46 @@ jobs:
             publishMavenJavaPublicationToReleaseRepoRepository
 ```
 
-**Bắt buộc tùy chỉnh trước khi áp dụng:** `demo-org/release-gates` là repository minh họa. Trong GitHub Settings → Environments tạo `maven-release`, cấu hình **required reviewers**, **selected deployment tags**, tạo environment secrets `MAVEN_USERNAME`, `MAVEN_PASSWORD` và environment variable `MAVEN_RELEASE_URL`. Không dùng ví dụ để publish thật nếu repository/artifact metadata và security policy chưa được phê duyệt.
+**Mandatory customization before applying:** `demo-org/release-gates` is an illustrative repository. In GitHub Settings → Environments, create `maven-release`, configure **required reviewers** and **selected deployment tags**, and create environment secrets `MAVEN_USERNAME`, `MAVEN_PASSWORD` and environment variable `MAVEN_RELEASE_URL`. Never use the example for real publishing unless repository/artifact metadata and security policies are approved.
 
-Các action versions `@v4` là ví dụ có thể dùng với môi trường tương thích, **không cam kết là bản mới nhất**. Supply-chain policy production nên pin actions bằng **full reviewed commit SHA**, verify action provenance và nâng version theo quy trình được duyệt.
+The `@v4` action versions are usable examples in compatible environments, **not guaranteed to be the latest versions**. Production supply-chain policy should pin actions by **reviewed full commit SHA**, verify action provenance, and upgrade versions through an approved process.
 
-### 7.2. Vì sao verify job không nhận secrets?
+### 7.2. Why Does the `verify` Job Receive No Secrets?
 
-Job `verify` chỉ có checkout, JDK setup, Gradle setup và `./gradlew check`. Nó **không tham chiếu environment `maven-release`** và không truyền Maven publishing secrets. Mã PR có thể được execute trong job đó nhưng không có token ghi stable artifacts.
+The `verify` job performs only checkout, JDK setup, Gradle setup, and `./gradlew check`. It **does not reference the `maven-release` environment** and receives no Maven publishing secrets. PR code can execute inside that job without holding tokens able to write stable artifacts.
 
-Với private dependencies phục vụ tests, nếu thực sự cần, dùng **read-only registry credential khác**, giới hạn namespace và không dùng lại publishing token. Đừng biến verify job thành publisher ngầm.
+If private dependencies are genuinely required for tests, use a **separate read-only registry credential**, scope the namespace, and never reuse the publishing token. Never turn the verify job into a hidden publisher.
 
-### 7.3. Vì sao publish.if chưa đủ?
+### 7.3. Why Is `publish.if` Not Enough?
 
-`jobs.publish.if` lọc event/ref/repository **nhưng không phải quyền bất biến**. Người có thể sửa workflow ở trusted source hoặc tạo tag nếu thiếu protection có thể thay condition. Cần GitHub branch protection/rulesets, tag protection, CODEOWNERS/reviews, environment approval và Maven server ACL.
+`jobs.publish.if` filters event/ref/repository, **yet is not an immutable permission**. Anyone able to edit workflows in a trusted source or create unprotected tags could alter the condition. You still need GitHub branch protection/rulesets, tag protection, CODEOWNERS/reviews, environment approvals, and Maven server ACLs.
 
-`needs: verify` đảm bảo verification job pass theo GitHub Actions dependency semantics; nhưng một PR cũng có thể pass tests. Vì vậy publish job phải **độc lập** kiểm tra event/ref/source và permission.
+`needs: verify` ensures the verification job passed per GitHub Actions dependency semantics; however, a PR can also pass tests. Therefore the publish job must **independently** validate event/ref/source and permissions.
 
-### 7.4. Environment phải được cấu hình, không chỉ đặt tên
+### 7.4. Environments Must Be Configured, Not Just Named
 
-Job có:
+A job having:
 
 ```yaml
 environment: maven-release
 ```
 
-không tự tạo reviewer/branch/tag restrictions. GitHub có thể tạo environment chưa tồn tại khi workflow tham chiếu tên mới, trong một số trường hợp **không có protection rules**. Vì thế:
-- Cấu hình **Required reviewers** cho environment.
-- Chọn **Selected branches and tags**, thêm rule **Tag** pattern `v*` theo đúng policy.
-- Đặt secrets ở environment thay vì global repository nếu muốn chỉ publisher có quyền nhận.
-- Bảo vệ workflow edits/branch/tag creation.
-- Xác minh thực tế settings trên repository/plan; một số environment features phụ thuộc plan và visibility.
+does not automatically create reviewer/branch/tag restrictions. GitHub can auto-create a nonexistent environment when referenced, in some cases **with no protection rules**. Therefore:
+- Configure **Required reviewers** on the environment.
+- Choose **Selected branches and tags**, adding a **Tag** pattern rule `v*` per policy.
+- Place secrets at the environment level rather than global repository level so only the publisher can receive them.
+- Protect workflow edits and branch/tag creation.
+- Verify the actual repository/plan settings; some environment features depend on plan and visibility.
 
-Không chọn “Protected branches only” rồi giả định điều đó cũng cho phép mọi tag; branch và tag có deployment policy semantics riêng.
+Never select "Protected branches only" and assume it also permits tags; branches and tags have separate deployment policy semantics.
 
-### 7.5. Tag filter là glob; bước shell kiểm tra strict version
+### 7.5. Tag Filter Is a Glob; Shell Step Validates Strict Version
 
-`tags: ['v*']` có thể kích hoạt workflow với `vtest`. Publisher chạy kiểm tra Bash regex **stable `vMAJOR.MINOR.PATCH`**, ví dụ `v1.2.3`; từ chối `v1.2`, `vabc`, `v01.2.3` hoặc `v1.2.3-rc.1`.
+`tags: ['v*']` can trigger the workflow for `vtest`. The publisher runs a Bash regex check for **stable `vMAJOR.MINOR.PATCH`**, e.g., `v1.2.3`; rejecting `v1.2`, `vabc`, `v01.2.3`, or `v1.2.3-rc.1`.
 
-`git merge-base --is-ancestor HEAD FETCH_HEAD` kiểm tra source commit đã checkout là ancestor của current fetched `main`. Đây là **defense-in-depth**, không xác minh signed tag, không tự kiểm tra người đã tạo tag. Nếu policy chỉ cho release từ **tip của main** thì phải yêu cầu equality `HEAD == origin/main` thay vì ancestry.
+`git merge-base --is-ancestor HEAD FETCH_HEAD` verifies the checked-out source commit is an ancestor of the currently fetched `main`. This is **defense-in-depth**; it does not verify a signed tag or check who created the tag. If policy allows releases only from the **tip of `main`**, require equality `HEAD == origin/main` instead of ancestry.
 
-### 7.6. Ghi version từ tag mà không đánh mất nguồn gốc
+### 7.6. Recording Version from Tag Without Losing Provenance
 
 Bash:
 ```bash
@@ -496,13 +496,13 @@ version="${tag#v}"
 echo "version=$version" >> "$GITHUB_OUTPUT"
 ```
 
-Producer `build.gradle.kts` lấy `releaseVersion` qua `providers.gradleProperty`. GitHub job truyền bằng `ORG_GRADLE_PROJECT_releaseVersion`, Gradle mapping environment-to-project-property. Generated POM/GAV phải khớp tag. Không hard-code phiên bản stable ở nhiều nơi rồi bỏ qua consistency test.
+The producer `build.gradle.kts` reads `releaseVersion` via `providers.gradleProperty`. The GitHub job passes it via `ORG_GRADLE_PROJECT_releaseVersion` using Gradle's environment-to-project-property mapping. The generated POM/GAV must match the tag. Never hard-code the stable version in multiple places and skip consistency checks.
 
-## 8. Vì sao không dùng pull_request_target để chạy Gradle với secrets?
+## 8. Why Not Use `pull_request_target` to Run Gradle with Secrets?
 
-GitHub `pull_request_target` chạy workflow trong **base repository context**. Nếu job có quyền cao rồi checkout PR head và chạy build scripts, PR author có thể thực thi mã với token/credential.
+GitHub's `pull_request_target` runs the workflow in the **base repository context**. If a privileged job checks out the PR head and executes build scripts, the PR author can execute arbitrary code with tokens/credentials.
 
-**Anti-pattern cần tránh:**
+**Anti-pattern to avoid:**
 
 ```yaml
 on:
@@ -520,23 +520,23 @@ jobs:
           PUBLISH_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
 ```
 
-Đây là **ví dụ không an toàn, không được dùng**. Chỉ cần attacker sửa `build.gradle.kts` hoặc `settings.gradle.kts` là có thể đọc environment. Thay bằng `pull_request` với `contents: read` và không publishing secrets. Nếu thực sự cần một privileged step như comment/label, tách nó sang workflow **không execute untrusted PR code**.
+This is an **unsafe example that must never be used**. An attacker only needs to edit `build.gradle.kts` or `settings.gradle.kts` to read the environment. Instead, use `pull_request` with `contents: read` and zero publishing secrets. If a privileged step like commenting/labeling is genuinely needed, isolate it into a workflow that **never executes untrusted PR code**.
 
-### 8.1. workflow_run có rủi ro trust bridge
+### 8.1. `workflow_run` Carries Trust-Bridge Risks
 
-Workflow PR có thể upload một artifact chứa nội dung attacker chọn. Workflow `workflow_run` chạy sau nó với token quyền cao hơn mà tải và **chạy/extract như trusted executable** có thể trở thành cầu nối nguy hiểm. Cần xác minh source repo/ref/SHA, artifact integrity/format, workflow identity và không execute nội dung chưa được tin cậy trong publisher.
+A PR workflow can upload an artifact whose contents are controlled by the attacker. A subsequent `workflow_run` running with higher-privilege tokens that downloads and **executes/extracts it as a trusted executable** becomes a dangerous trust bridge. Verify source repo/ref/SHA, artifact integrity/format, and workflow identity, and never execute untrusted contents inside the publisher.
 
-### 8.2. workflow_dispatch không mặc nhiên được phép publish
+### 8.2. `workflow_dispatch` Is Not Permitted to Publish by Default
 
-Manual run có thể chọn ref hoặc inputs chưa được validate. Nếu bật `workflow_dispatch` trong release workflow, phải thêm allowlist ref, repository, actor/role, environment approval, tag/commit validation và backend ACL. Bài lab cố tình **không bật manual release** để không mở thêm đường publish cần guard.
+A manual run can select an arbitrary ref or unvalidated inputs. If enabling `workflow_dispatch` in a release workflow, enforce ref allowlists, repository checks, actor/role checks, environment approvals, tag/commit validation, and backend ACLs. The lab intentionally **omits manual releases** to avoid opening another publishing path needing guards.
 
-### 8.3. Không dùng github.base_ref để cấp release token
+### 8.3. Never Use `github.base_ref` to Grant Release Tokens
 
-`github.base_ref == 'main'` cũng đúng khi một fork PR hướng vào main. Nó kiểm tra **đích PR**, không kiểm tra source đã merge. Tương tự `github.ref_name == 'main'` không phân biệt branch/tag context. Cần kết hợp event type và full ref với policy nguồn code đã review.
+`github.base_ref == 'main'` is also true when a fork PR targets `main`. It checks the **PR target**, not whether source code was merged. Likewise, `github.ref_name == 'main'` does not distinguish branches from tags. Combine event type and full ref with reviewed-source policies.
 
-## 9. Java 17 standalone policy simulator: kiểm thử deny-by-default
+## 9. Java 17 Standalone Policy Simulator: Testing Deny-by-Default
 
-Một mô hình nhỏ giúp test **logic của một release gate** mà không dùng secrets thật. Nó không thay thế GitHub/GitLab permissions hay server ACL.
+A small model helps test the **logic of a release gate** without real secrets. It does not replace GitHub/GitLab permissions or server ACLs.
 
 **`tools/ReleaseGateDemo.java`:**
 
@@ -593,7 +593,7 @@ public final class ReleaseGateDemo {
 }
 ```
 
-Biên dịch/chạy bằng JDK 17:
+Compile/run with JDK 17:
 
 ```bash
 mkdir -p policy-out
@@ -601,7 +601,7 @@ javac --release 17 -d policy-out tools/ReleaseGateDemo.java
 java -cp policy-out ReleaseGateDemo
 ```
 
-Stdout **chính xác**:
+**Exact stdout:**
 
 ```text
 FORK_PR=false
@@ -612,18 +612,18 @@ TRUSTED_RELEASE=true
 BAD_TAG=false
 ```
 
-Đây là **mô phỏng quyết định**, không xác thực thực tế liệu tag có protected hay environment có được reviewer approve. Những booleans là đầu vào tùy ý; attacker có thể gọi function với `true`. Chỉ GitHub/GitLab rules và server-side IAM/ACL mới thực thi quyền.
+This is a **decision simulation**, not real verification of whether a tag is protected or an environment was approved by a reviewer. Those booleans are arbitrary inputs; an attacker could call the function with `true`. Only GitHub/GitLab rules and server-side IAM/ACLs enforce permissions.
 
-## 10. GitLab CI: protected variables, protected tags và rules
+## 10. GitLab CI: Protected Variables, Protected Tags, and Rules
 
-GitLab có các biến hữu ích:
-- `CI_PIPELINE_SOURCE`: loại pipeline, ví dụ `push` hoặc `merge_request_event`.
-- `CI_COMMIT_TAG`: tag name trong tag pipeline.
-- `CI_COMMIT_REF_PROTECTED`: chuỗi `"true"` khi ref được xem là protected.
-- **Protected CI/CD variables**: mặc định chỉ phát cho protected branch/tag pipelines, với những quy định cụ thể cho một số merge request/merged-results cases.
-- **Protected environments**: điều khiển ai có quyền thực hiện deployment.
+GitLab exposes useful variables:
+- `CI_PIPELINE_SOURCE`: pipeline type, e.g., `push` or `merge_request_event`.
+- `CI_COMMIT_TAG`: tag name in tag pipelines.
+- `CI_COMMIT_REF_PROTECTED`: string `"true"` when the ref is considered protected.
+- **Protected CI/CD variables**: by default passed only to protected branch/tag pipelines, with specific rules for certain merge request/merged-results cases.
+- **Protected environments**: control who is permitted to execute deployments.
 
-### 10.1. .gitlab-ci.yml minh họa
+### 10.1. Illustrative `.gitlab-ci.yml`
 
 ```yaml
 stages:
@@ -656,29 +656,29 @@ publish_release:
     - './gradlew --no-daemon publishMavenJavaPublicationToReleaseRepoRepository'
 ```
 
-Đặt `PUBLISH_USER`, `PUBLISH_PASSWORD` là **Protected, Masked/Hidden** (theo tính năng và policy), `MAVEN_RELEASE_URL` là variable được quản lý. Bảo vệ tag `v*`, protected environment `maven-release` và runner identity; publisher không được phép chạy ở một untrusted feature branch.
+Mark `PUBLISH_USER` and `PUBLISH_PASSWORD` as **Protected, Masked/Hidden** (per available features and policy), and `MAVEN_RELEASE_URL` as a managed variable. Protect `v*` tags, the `maven-release` protected environment, and runner identities; the publisher must never be allowed to run on an untrusted feature branch.
 
-GitLab rules regex ở trên cho phép một số version với leading zero (ví dụ `v01.2.3`). Nếu yêu cầu strict SemVer, bổ sung validation script giống GitHub demo, không coi regex cơ bản là policy đầy đủ. Đồng thời nên kiểm tra tag commit thuộc reviewed main theo governance.
+The GitLab rules regex above permits leading zeros in versions (e.g., `v01.2.3`). If strict SemVer is required, add a validation script like the GitHub demo rather than relying on the basic regex as full policy. Also check that the tagged commit belongs to reviewed `main` per governance.
 
-### 10.2. Protected khác Masked
+### 10.2. Protected Differs from Masked
 
-- **Protected** giới hạn ref/pipeline context nhận biến.
-- **Masked** che một số lần xuất hiện của secret trong logs; không bảo đảm chống mọi exfiltration.
-- **Hidden** hạn chế hiển thị secret value trong UI.
-- **Protected environment** kiểm soát deployment/approvers.
-- **Runner isolation** giảm nguy cơ process/workspace/cache từ job khác nhìn thấy secret.
+- **Protected** restricts which ref/pipeline contexts receive the variable.
+- **Masked** obscures some occurrences of the secret in logs; does not protect against active exfiltration.
+- **Hidden** restricts displaying the secret value in the UI.
+- **Protected environment** controls deployments/approvers.
+- **Runner isolation** reduces the risk of another job's process/workspace/cache seeing secrets.
 
-GitLab docs mô tả trường hợp merge request pipelines **có thể** nhận protected variables khi cả source/target refs protected và thỏa quyền. Do đó, đừng tuyên bố rằng “mọi MR chắc chắn không có protected variables”; chính publisher `rules` vẫn phải loại `merge_request_event` và tất cả event không phải protected tag push.
+GitLab docs note that merge request pipelines **can** receive protected variables when both source and target refs are protected and permissions allow. Hence never claim "no MR ever gets protected variables"; publisher `rules` must still exclude `merge_request_event` and every event other than protected tag pushes.
 
-## 11. Gradle Groovy DSL tương đương với build.gradle.kts
+## 11. Gradle Groovy DSL Equivalent to `build.gradle.kts`
 
-Nếu project dùng Groovy DSL, giữ `Greeting.java` và `GreetingTest.java`. Thay `settings.gradle.kts` bằng:
+If the project uses Groovy DSL, keep `Greeting.java` and `GreetingTest.java`. Replace `settings.gradle.kts` with:
 
 ```groovy
 rootProject.name = 'release-gates'
 ```
 
-Thay **`build.gradle.kts`** bằng:
+Replace **`build.gradle.kts`** with:
 
 ```groovy
 plugins {
@@ -751,11 +751,11 @@ publishing {
 }
 ```
 
-Hai bản Kotlin/Groovy có cùng policy: remote repository chỉ được đăng ký với `enableRemotePublication=true`, credential được đọc từ environment, còn local staging có sẵn không cần token. **Không trộn syntax Kotlin/Groovy trong cùng một script.**
+Both Kotlin and Groovy versions enforce the same policy: the remote repository is registered only when `enableRemotePublication=true`, credentials are read from the environment, and local staging requires no token. **Never mix Kotlin and Groovy syntax in the same script.**
 
-## 12. Version từ tag, commit và Maven GAV phải thống nhất
+## 12. Version from Tag, Commit, and Maven GAV Must Align
 
-Một release được kiểm soát cần liên kết:
+A controlled release must link:
 
 ```text
 Protected Git tag:       v1.2.3
@@ -768,89 +768,89 @@ CI run ID:               exact verified workflow run
 Environment approval:    reviewer + time + policy
 ```
 
-**Git tag name không thay thế source commit SHA**. Tag có thể bị chuyển nếu không protected; cùng source SHA cũng chưa chắc tạo JAR byte-identical nếu toolchain/dependency/plugin versions khác. Vì vậy cần ghi **artifact hashes, Gradle Wrapper/JDK, CI provenance và repository audit**.
+**A Git tag name does not replace the source commit SHA**. Tags can be moved if unprotected; the same source SHA may also not produce byte-identical JARs if toolchain/dependency/plugin versions change. Therefore record **artifact hashes, Gradle Wrapper/JDK, CI provenance, and repository audit logs**.
 
-Nếu tag `v1.2.3` nhưng generated POM ghi `0.1.0-SNAPSHOT`, release phải **fail**. Nếu một stable GAV đã tồn tại, repository không nên cho redeploy; nếu cần sửa lỗi, phát hành `v1.2.4`.
+If the tag is `v1.2.3` while the generated POM declares `0.1.0-SNAPSHOT`, the release must **fail**. If a stable GAV already exists, the repository must reject redeploying it; to fix a bug, release `v1.2.4`.
 
-### 12.1. Source ancestry khác source equality
+### 12.1. Source Ancestry Differs from Source Equality
 
-`git merge-base --is-ancestor HEAD FETCH_HEAD` chỉ yêu cầu tagged commit là ancestor của tip `main`. Nó cho phép tag một commit cũ đã merge. Nếu governance yêu cầu release tại chính tip, kiểm tra **full SHA equality** với current reviewed main. Dù dùng cách nào, tag creation policy và required checks vẫn cần được enforce.
+`git merge-base --is-ancestor HEAD FETCH_HEAD` only requires the tagged commit to be an ancestor of `main`'s tip, allowing tagging an older merged commit. If governance requires releasing exclusively from the **tip** of `main`, check **full SHA equality** with current reviewed `main`. Either way, tag creation policies and required checks still must be enforced.
 
-### 12.2. Stable tag và prerelease tag
+### 12.2. Stable Tags vs Prerelease Tags
 
-Release sample chỉ chấp nhận `vMAJOR.MINOR.PATCH`. Nếu team muốn `v2.0.0-rc.1`, cần policy riêng:
-- Cho phép prerelease đúng SemVer.
-- Tách staging/prerelease repository nếu phù hợp.
-- Không gắn nhãn stable hay nâng latest tag sai.
-- Dùng protected tag rules và source verification tương đương stable.
-- Không tái sử dụng cùng GAV sau khi công bố.
+The release sample accepts only `vMAJOR.MINOR.PATCH`. If the team wants `v2.0.0-rc.1`, define a dedicated policy:
+- Allow SemVer-compliant prereleases.
+- Separate a staging/prerelease repository if appropriate.
+- Never tag as stable or advance a `latest` tag improperly.
+- Apply protected tag rules and source verification equivalent to stable releases.
+- Never reuse the same GAV once published.
 
-Snapshot `-SNAPSHOT` là một quy ước Maven khác stable releases; không để snapshot branch job dùng stable release credentials.
+`-SNAPSHOT` is a different Maven convention from stable releases; never let snapshot branch jobs access stable release credentials.
 
-## 13. Chỉ đưa secrets vào đúng process
+## 13. Pass Secrets Only to the Exact Process That Needs Them
 
-Trong ví dụ, Gradle có thể đọc:
-- `providers.gradleProperty("releaseVersion")` từ `ORG_GRADLE_PROJECT_releaseVersion`.
-- `providers.gradleProperty("releaseRepoUrl")` từ `ORG_GRADLE_PROJECT_releaseRepoUrl`.
-- `providers.environmentVariable("PUBLISH_USER")` và `...("PUBLISH_PASSWORD")` từ publisher step.
+In the example, Gradle reads:
+- `providers.gradleProperty("releaseVersion")` from `ORG_GRADLE_PROJECT_releaseVersion`.
+- `providers.gradleProperty("releaseRepoUrl")` from `ORG_GRADLE_PROJECT_releaseRepoUrl`.
+- `providers.environmentVariable("PUBLISH_USER")` and `...("PUBLISH_PASSWORD")` inside the publisher step.
 
-**Không đưa password lên command line:**
+**Never pass passwords on the command line:**
 
 ```bash
-# ANTI-PATTERN: có nguy cơ lọt vào process listing/CI logs.
+# ANTI-PATTERN: risks leaking into process listings/CI logs.
 ./gradlew publish -PpublishPassword=real-secret-value
 ```
 
-**Không commit secret vào source:**
+**Never commit secrets to source:**
 
 ```properties
 # ANTI-PATTERN:
 publishPassword=real-secret-value
 ```
 
-**Không print secret trong Gradle configuration:**
+**Never print secrets during Gradle configuration:**
 
 ```kotlin
 // ANTI-PATTERN:
 println(providers.environmentVariable("PUBLISH_PASSWORD").get())
 ```
 
-Đây là những **ví dụ không được sử dụng**. Environment variables vẫn có thể bị đọc bởi code đang chạy trong process đó; bảo mật phải bắt đầu **trước khi job nhận secrets**. CI log masking là lớp hỗ trợ, không bảo vệ khỏi malicious network request hoặc cached artifact chứa secret.
+These are **examples not to use**. Environment variables can still be read by code executing within that process; security must begin **before the job receives secrets**. CI log masking is an auxiliary layer and does not defend against malicious network requests or cached artifacts containing secrets.
 
-### 13.1. Khi thiếu secret, phải fail
+### 13.1. Fail When Secrets Are Missing
 
-GitHub sample dùng `test -n` để xác minh secrets/config tồn tại mà **không in giá trị**. Nếu secret rỗng, upload không được phép chạy. Gradle có thể fail khi task cần credentials; tuy nhiên check trước giúp thông báo rõ hơn.
+The GitHub sample uses `test -n` to confirm secrets/config exist without **printing values**. If a secret is empty, upload must not proceed. Gradle itself can fail when a task requires credentials, yet checking early yields clearer errors.
 
-Không fallback sang `mavenLocal()`, anonymous upload hay một shared admin token khi secret không hợp lệ. Đó là thay đổi security policy, không phải error recovery.
+Never fall back to `mavenLocal()`, anonymous uploads, or a shared admin token when credentials are invalid. That alters security policy rather than recovering from an error.
 
-## 14. OIDC: giảm static secrets, không thay điều kiện trust
+## 14. OIDC: Reduces Static Secrets, Does Not Replace Trust Conditions
 
-Khi cloud/artifact provider hỗ trợ OIDC identity federation, release job có thể nhận **short-lived identity token**, đổi lấy temporary credentials. Ưu điểm: không phải cất static password có tuổi thọ dài.
+When cloud/artifact providers support OIDC identity federation, a release job can obtain a **short-lived identity token** and exchange it for temporary credentials. Advantage: avoids storing long-lived static passwords.
 
-Nhưng IAM trust policy phải ràng buộc:
+Yet the IAM trust policy must constrain:
 - Repository/organization identity.
 - Workflow/job identity.
-- Protected ref/tag hoặc environment.
-- Token audience, issuer và thời hạn.
-- Scoped role chỉ upload đúng repository/path.
+- Protected ref/tag or environment.
+- Token audience, issuer, and lifetime.
+- Scoped role authorized only to upload to the exact repository/path.
 
-GitHub job dùng OIDC cần `permissions: id-token: write` **chỉ ở job đó**. Không cấp quyền này cho mọi PR job theo mặc định. Nếu backend Maven chỉ hỗ trợ Basic/token auth, không tự invent OIDC exchange endpoint; có thể dùng static scoped credential trong protected environment với rotation.
+A GitHub job using OIDC needs `permissions: id-token: write` **only on that job**. Never grant this permission to all PR jobs by default. If the Maven backend only supports Basic/token auth, never invent a custom OIDC exchange endpoint; use static scoped credentials inside a protected environment with rotation.
 
-### 14.1. So sánh static token và OIDC
+### 14.1. Comparing Static Tokens and OIDC
 
-| Thuộc tính | Static Maven token | OIDC short-lived |
+| Property | Static Maven Token | Short-Lived OIDC |
 | --- | --- | --- |
-| Secrets trong CI | Cần lưu token/password. | Có thể không lưu long-lived cloud credential. |
-| Thời hạn | Có thể dài; cần rotation. | Ngắn, thường theo job/session. |
-| Quyền | Backend user/ACL. | IAM role/claims/ACL. |
-| Rủi ro | Bị lộ có thể dùng tới khi revoke. | Untrusted job nhận role mạnh vẫn nguy hiểm. |
-| Phù hợp | Nexus/Artifactory chỉ hỗ trợ user/token. | Provider hỗ trợ OIDC federation. |
+| Secrets in CI | Must store token/password. | Avoids storing long-lived cloud credentials. |
+| Lifetime | Can be long; requires rotation. | Short, usually per job/session. |
+| Permissions | Backend user/ACL. | IAM role/claims/ACL. |
+| Risk | If leaked, usable until revoked. | Untrusted job receiving a strong role remains dangerous. |
+| Suitable for | Nexus/Artifactory supporting only user/token. | Providers supporting OIDC federation. |
 
-## 15. Gradle signing và Maven Central cần gate riêng
+## 15. Gradle Signing and Maven Central Require Separate Gates
 
-Nếu release policy yêu cầu OpenPGP signature, private key/passphrase phải chỉ tồn tại ở trusted publisher job sau approval. Gradle `signing` plugin có thể dùng in-memory keys qua `useInMemoryPgpKeys`.
+If release policy requires OpenPGP signatures, the private key/passphrase must exist only in the trusted publisher job after approval. Gradle's `signing` plugin supports in-memory keys via `useInMemoryPgpKeys`.
 
-**Kotlin DSL snippet bổ sung** (chỉ merge vào project đã có `publishing.publications["mavenJava"]`):
+**Additional Kotlin DSL snippet** (merge only into a project that already defines `publishing.publications["mavenJava"]`):
 
 ```kotlin
 plugins {
@@ -867,33 +867,33 @@ signing {
 }
 ```
 
-Truyền `ORG_GRADLE_PROJECT_signingKey` và `ORG_GRADLE_PROJECT_signingPassword` từ protected secrets khi release job được duyệt. **Không dùng key thật trong PR verification**. Nếu signing là bắt buộc, thiếu key phải fail, không tự xuất unsigned artifact.
+Pass `ORG_GRADLE_PROJECT_signingKey` and `ORG_GRADLE_PROJECT_signingPassword` from protected secrets once the release job is approved. **Never use a real key in PR verification**. If signing is mandatory, missing keys must fail rather than silently publishing unsigned artifacts.
 
-**Maven Central lưu ý:** Từ 30/06/2025, legacy OSSRH Maven deployment protocol không còn được Central hỗ trợ; cần Central Publisher Portal-compatible publishing flow/plugin và đáp ứng POM metadata, namespace, license, SCM, signatures. Demo `ReleaseRepo` là Maven-compatible endpoint **khác Central**, không khẳng định task Maven Publish đơn giản có thể upload trực tiếp lên Central Portal.
+**Maven Central note:** as of 2025-06-30, the legacy OSSRH Maven deployment protocol is no longer supported by Central; a Central Publisher Portal-compatible publishing flow/plugin is required alongside POM metadata, namespace, license, SCM, and signatures. The demo `ReleaseRepo` is a Maven-compatible endpoint **distinct from Central**, and we do not claim a simple Maven Publish task can upload directly to Central Portal.
 
-## 16. Rủi ro cache và artifacts đi qua biên giới trust
+## 16. Risks of Caches and Artifacts Crossing Trust Boundaries
 
-Một PR chưa trusted có thể tạo:
+An untrusted PR can produce:
 - Gradle Build Cache outputs.
 - CI uploaded artifacts/test reports.
-- JAR trong workspace.
-- File thay đổi build metadata.
+- Workspace JARs.
+- Files altering build metadata.
 
-Nếu trusted release job tải **untrusted JAR** hoặc dùng remote Build Cache entry mà PR có quyền ghi, attacker có thể đưa bytes không phản ánh nguồn đã review vào publication. Nguyên tắc:
-1. Trusted CI mới được push vào cache namespace dùng cho release; PR pull-only hoặc isolated namespace.
-2. Downloaded artifacts từ workflow khác phải có verified source/run/digest.
-3. Producer verify job lưu source SHA và SHA-256 của artifacts.
-4. Publisher sau approval **promote exact verified bytes**, không rebuild tùy tiện trong môi trường có secrets nếu platform cho phép.
-5. Backend Maven chống overwrite stable GAV.
-6. Không bao giờ cache private keys/tokens trong task outputs.
+If a trusted release job downloads an **untrusted JAR** or uses a remote Build Cache entry writable by PRs, an attacker can inject bytes not matching reviewed source into the publication. Principles:
+1. Only trusted CI may push into cache namespaces used by releases; PRs stay pull-only or isolated.
+2. Artifacts downloaded from another workflow must have verified source/run/digest.
+3. The producer verify job records the source SHA and artifact SHA-256.
+4. After approval, the publisher **promotes the exact verified bytes**, avoiding arbitrary rebuilds inside secret-holding environments where the platform permits.
+5. Maven backend prevents overwriting stable GAVs.
+6. Never cache private keys/tokens inside task outputs.
 
-**Gradle Build Cache credential không phải Maven publication credential**. Tránh dùng cùng token hoặc namespace cho hai chức năng.
+**A Gradle Build Cache credential is not a Maven publication credential**. Avoid sharing tokens or namespaces between the two functions.
 
-## 17. Jenkins và các CI khác: cùng nguyên tắc
+## 17. Jenkins and Other CIs: Same Principles
 
-Một Jenkins declarative pipeline có thể dùng `when { buildingTag() }` và `withCredentials` để giới hạn phạm vi secret. Nhưng `buildingTag()` chỉ nói đó là tag build, không kiểm tra protected/ref/source/approval.
+A Jenkins declarative pipeline can use `when { buildingTag() }` and `withCredentials` to scope secrets. Yet `buildingTag()` only means it is a tag build—it does not verify protection/ref/source/approval.
 
-**Ví dụ stage minh họa, không phải Jenkinsfile hoàn chỉnh:**
+**Illustrative stage example, not a complete `Jenkinsfile`:**
 
 ```groovy
 stage('Publish approved release') {
@@ -914,37 +914,37 @@ stage('Publish approved release') {
 }
 ```
 
-Pipeline thực cần thêm branch/tag protection, strict version validation, commit identity, approval, permission-scoped Jenkins agents, CI tests và Maven ACL. Không đưa `withCredentials` ra global block và không chạy untrusted PR Jenkinsfile/Gradle code trên cùng agent với production credentials.
+A real pipeline needs branch/tag protection, strict version validation, commit identity checks, approvals, permission-scoped Jenkins agents, CI tests, and Maven ACLs. Never lift `withCredentials` to a global block, and never run untrusted PR `Jenkinsfile`/Gradle code on the same agent holding production credentials.
 
-## 18. Vì sao review cả workflow lẫn Gradle source?
+## 18. Why Review Both Workflows and Gradle Source?
 
-Các file thực thi trong CI thường nằm ngoài `src/main/java`:
+Executable code in CI often lives outside `src/main/java`:
 - `.github/workflows/*.yml`, `.gitlab-ci.yml`, `Jenkinsfile`.
-- `settings.gradle(.kts)` và `build.gradle(.kts)`.
+- `settings.gradle(.kts)` and `build.gradle(.kts)`.
 - `buildSrc`, `build-logic`, precompiled script plugins, custom tasks.
 - Gradle init scripts, Wrapper distribution, external plugin coordinates.
-- Shell scripts được gọi bởi CI, code generation và tests.
+- Shell scripts called by CI, code generation, and tests.
 
-Một PR chỉ thay `buildSrc/src/main/java/...` có thể chứa đoạn đọc `System.getenv("PUBLISH_PASSWORD")`. Vì vậy **CODEOWNERS/review rules phải bao quát build logic**, không chỉ workflow YAML. Với third-party plugins/actions, pin version/commit, kiểm tra nguồn và cập nhật có quy trình.
+A PR changing only `buildSrc/src/main/java/...` can execute `System.getenv("PUBLISH_PASSWORD")`. Therefore **CODEOWNERS/review rules must cover build logic**, not only workflow YAML. For third-party plugins/actions, pin versions/commits, inspect sources, and upgrade through a controlled workflow.
 
-## 19. Kiểm chứng quyền: test negative paths không có secret thật
+## 19. Verifying Permissions: Test Negative Paths Without Real Secrets
 
-Một chiến lược kiểm tra gồm:
-- Java `ReleaseGateDemo` kiểm thử các event/ref inputs giả lập.
-- YAML linter/policy scanner phát hiện thiếu `environment` hoặc token permissions quá rộng.
-- PR CI chạy `./gradlew check` với không có publisher secrets.
-- Dry-run `LocalStaging` Maven publication để kiểm tra JAR/POM/GAV không upload remote.
-- Unprotected branch/tag phải không có publish job hoặc bị gate từ chối.
-- Tag không đúng version bị validation từ chối.
-- Protected tag nhưng chưa approval phải chưa giải phóng secret.
-- Missing secret phải fail trước network upload.
-- Remote repo read-only identity phải nhận `403` khi thử PUT trên **test endpoint được kiểm soát**.
-- Stable GAV đã tồn tại phải được server từ chối overwrite.
-- Sau release, tải JAR từ remote và so SHA-256 với manifest.
+A testing strategy includes:
+- Java `ReleaseGateDemo` testing simulated event/ref inputs.
+- YAML linters/policy scanners catching missing `environment` or overly broad token permissions.
+- PR CI running `./gradlew check` with zero publisher secrets.
+- Dry-run `LocalStaging` Maven publication validating JAR/POM/GAV without remote uploads.
+- Unprotected branches/tags must either skip the publish job or be rejected by gates.
+- Invalid version tags rejected by validation.
+- Protected tags without approval must not release secrets.
+- Missing secrets must fail before network upload.
+- A read-only remote repo identity must receive `403` when attempting `PUT` on a **controlled test endpoint**.
+- Existing stable GAVs must be rejected by the server against overwrites.
+- Post-release, download the JAR from remote and compare SHA-256 against the manifest.
 
-Không chạy bài test “liệu PR có exfiltrate được production secret không” bằng secret thật. Dùng fake credentials/test repository/isolated environment cho penetration tests được phê duyệt.
+Never test "can a PR exfiltrate a production secret?" using a real secret. Use dummy credentials, test repositories, or isolated environments for authorized penetration testing.
 
-### 19.1. Kiểm tra local trước
+### 19.1. Local Check First
 
 ```bash
 ./gradlew clean check
@@ -954,122 +954,122 @@ Không chạy bài test “liệu PR có exfiltrate được production secret k
 java -cp build/libs/release-gates-1.2.3.jar demo.Greeting
 ```
 
-Output Java:
+Java output:
 ```text
 Hello, Release!
 ```
 
-Việc này kiểm chứng Java/test/publication trong project, **không** xác nhận permission thật của GitHub/GitLab environment. Muốn xác nhận platform guard, cần xem repository configuration/audit và kiểm thử event thực tế với không có production credential.
+This verifies Java/tests/publication within the project, **not** actual permissions of a GitHub/GitLab environment. To verify platform guards, inspect repository settings/audits and test real events with no production credentials.
 
-## 20. Bảng troubleshooting và xử lý sự cố
+## 20. Troubleshooting and Incident Table
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| PR được chạy publish job | Job `if` thiếu event/ref hoặc workflow bị thay đổi. | Disable publisher, kiểm tra rules, revoke tokens nếu có phơi bày. |
-| Secret có trong verify job | Đặt workflow-level/global env hoặc inherited secrets. | Scope lại vào protected publisher environment. |
-| `pull_request_target` chạy Gradle code từ fork | Privileged execution of untrusted source. | Tách workflow, không checkout/execute PR head với credentials. |
-| Push `main` phát stable nhầm | Chỉ kiểm tra branch mà thiếu tag/version policy. | Publisher phải yêu cầu explicit protected release tag. |
-| Tag `vtest` được publish | Lấy `v*` glob làm SemVer. | Strict version validation trong job/script. |
-| Protected tag nhưng source chưa review | Tag creator/ref protection/ancestry chưa được kiểm tra. | Kiểm tra source SHA thuộc main, siết quyền tag. |
-| Environment job không đợi approval | Environment không có required reviewer rules. | Cấu hình environment thực, không chỉ tên. |
-| GitHub environment không cấp secrets | Rules chưa pass, secrets chưa set, plan/visibility restrictions. | Kiểm tra job/environment settings, không bypass. |
-| GitLab masked variable bị lộ | Masking không chặn malicious code/network. | Revoke secret, giới hạn protected refs, review pipeline. |
-| GitLab `CI_COMMIT_REF_PROTECTED` false | Tag/branch chưa protected. | Thiết lập protected tag/ruleset, không bypass. |
-| Gradle không có ReleaseRepo task | `enableRemotePublication` false hoặc remote repo chưa đăng ký. | Kiểm tra authorized publisher job env. |
-| `releaseRepoUrl` thiếu | Publish property không được cấp. | Fail-closed, cấp biến đúng environment/role. |
-| Maven `401 Unauthorized` | Token/secret sai/hết hạn. | Rotate/reissue scoped credential. |
-| Maven `403 Forbidden` | Backend ACL từ chối. | Xác minh quyền repo/path, không nâng admin tuỳ tiện. |
-| Maven conflict/artifact exists | Stable GAV đã tồn tại. | So hashes; không redeploy/overwrite. |
-| Signing không có private key | Signing secrets không được cấp ở release environment. | Chỉ cấp sau approval, giữ gate fail nếu thiếu. |
-| Java `java -jar` không chạy | Library JAR thiếu Main-Class manifest. | Dùng `java -cp <jar> demo.Greeting`. |
-| Release code không trùng verified SHA | Publisher checkout/rebuild từ source khác. | Ngừng promote, so full commit SHA/artifact hashes. |
-| Gradle test cần publisher token | Tách dependency read credential và publish write credential. | Refactor verify/build setup. |
-| workflow_run publish untrusted artifact | Trust bridge thiếu provenance/checksum validation. | Reject artifacts chưa validate, dùng exact source/run. |
-| OIDC token được grant cho PR | IAM trust policy quá rộng. | Khóa repo/ref/environment/audience/TTL và revoke role. |
-| Runner bị dùng lại với residual secrets | Isolation/workspace cleanup yếu. | Dùng isolated trusted runners, revoke secrets, audit. |
+| PR runs the publish job | Missing event/ref in job `if` or modified workflow | Disable publisher, check rules, revoke tokens if exposed |
+| Secret present in verify job | Placed in workflow-level/global env or inherited secrets | Scope down to protected publisher environment |
+| `pull_request_target` runs Gradle code from fork | Privileged execution of untrusted source | Split workflow; never check out/execute PR head with credentials |
+| Push to `main` accidentally publishes stable | Checked only branch without tag/version policy | Require explicit protected release tags in publisher |
+| Tag `vtest` published | Treated `v*` glob as SemVer | Enforce strict version validation in job/script |
+| Protected tag yet unreviewed source | Unchecked tag creator/ref protection/ancestry | Verify source SHA belongs to `main`, tighten tag rights |
+| Environment job doesn't wait for approval | Environment lacks required reviewer rules | Configure real environment rules, not just the name |
+| GitHub environment doesn't inject secrets | Rules failed, secrets unset, plan/visibility limits | Check job/environment settings; do not bypass |
+| GitLab masked variable leaked | Masking cannot stop malicious code/network calls | Revoke secret, restrict to protected refs, review pipeline |
+| GitLab `CI_COMMIT_REF_PROTECTED` is false | Tag/branch not protected | Configure protected tag/ruleset; do not bypass |
+| Gradle lacks `ReleaseRepo` task | `enableRemotePublication` false or remote repo unregistered | Inspect authorized publisher job env |
+| Missing `releaseRepoUrl` | Publish property not supplied | Fail closed; supply variable in right environment/role |
+| Maven `401 Unauthorized` | Wrong/expired token/secret | Rotate/reissue scoped credential |
+| Maven `403 Forbidden` | Backend ACL rejected request | Verify repo/path permissions; do not escalate to admin |
+| Maven conflict/artifact exists | Stable GAV already exists | Compare hashes; never redeploy/overwrite |
+| Signing lacks private key | Signing secrets not provided to release environment | Supply only after approval; fail gate if missing |
+| `java -jar` fails to run | Library JAR lacks `Main-Class` manifest | Use `java -cp <jar> demo.Greeting` |
+| Release code differs from verified SHA | Publisher checked out/rebuilt a different source | Stop promotion, compare full commit SHAs/artifact hashes |
+| Gradle tests need publisher token | Separate read dependency credential and write publish credential | Refactor verify/build setup |
+| `workflow_run` publishes untrusted artifact | Trust bridge lacks provenance/checksum verification | Reject unvalidated artifacts; use exact source/run |
+| OIDC token granted to PR | IAM trust policy too permissive | Bind repo/ref/environment/audience/TTL and revoke role |
+| Reused runner retains residual secrets | Weak isolation/workspace cleanup | Use isolated trusted runners, revoke secrets, audit |
 
-### 20.1. Incident procedure khi nghi credential đã lộ
+### 20.1. Incident Procedure When Credential Exposure Is Suspected
 
-1. Dừng release pipeline có nguy cơ, chặn credential và tag manipulation.
-2. Revoke/rotate token/private signing key theo ảnh hưởng; invalidate sessions nếu backend hỗ trợ.
-3. Kiểm tra CI job logs, runner/workspace, repo/proxy audit logs và artifact upload history.
-4. Xác minh Maven GAV/SHA-256 đã publish; đánh dấu/revoke artifact bị ảnh hưởng theo incident policy.
-5. Kiểm tra workflow/Gradle source changes và ai có quyền bypass protections.
-6. Chia secrets theo read/write/namespace và thêm negative regression tests.
-7. Khôi phục release qua protected source/tag mới sau khi security checks pass.
+1. Halt the affected release pipeline and block credential and tag manipulation.
+2. Revoke/rotate affected tokens/private signing keys; invalidate sessions if supported by the backend.
+3. Audit CI job logs, runners/workspaces, repo/proxy audit logs, and artifact upload history.
+4. Verify published Maven GAVs/SHA-256s; mark/revoke affected artifacts per incident policy.
+5. Inspect workflow/Gradle source diffs and who had bypass rights.
+6. Split credentials by read/write/namespace and add negative regression tests.
+7. Resume releases via a new protected source/tag after security checks pass.
 
-Không log plaintext secrets trong incident report. Nếu release đã công khai dưới stable GAV, không force-overwrite bằng bytes khác; dùng phiên bản mới và quy trình thông báo phù hợp.
+Never record plaintext secrets in incident reports. If a release was already published under a stable GAV, never force-overwrite it with new bytes; release a new version and follow disclosure procedures.
 
-## 21. Checklist release-gating hoàn chỉnh
+## 21. Complete Release-Gating Checklist
 
-### Source và Git references
+### Source and Git References
 
-- [ ] `main` có required reviews/status checks/branch protection?
-- [ ] CODEOWNERS hoặc policy review bao phủ CI YAML, Gradle scripts, buildSrc và plugin code?
-- [ ] Release tags `v*` được bảo vệ khỏi tạo/sửa/xóa trái phép?
-- [ ] Source commit của tag thuộc reviewed branch theo release policy?
-- [ ] Strict stable version validation không chỉ dùng `v*` glob?
-- [ ] Không bật đường manual/fork/workflow_run phát hành thiếu authorization?
+- [ ] `main` enforces required reviews/status checks/branch protection?
+- [ ] CODEOWNERS or review policies cover CI YAML, Gradle scripts, `buildSrc`, and plugin code?
+- [ ] Release tags `v*` are protected against unauthorized creation/edits/deletion?
+- [ ] Tag source commit belongs to the reviewed branch per release policy?
+- [ ] Strict stable version validation beyond the `v*` glob?
+- [ ] No unauthorized manual/fork/`workflow_run` publishing paths enabled?
 
-### CI event và permissions
+### CI Events and Permissions
 
-- [ ] Verify job chạy PR mà **không có** publisher secrets?
-- [ ] Job publish yêu cầu event `push` + full tag ref + repository identity?
-- [ ] `needs: verify` và required status checks pass?
-- [ ] `GITHUB_TOKEN` ở quyền tối thiểu, job nào không publish không có `packages: write`?
-- [ ] OIDC `id-token: write` chỉ ở job thực sự cần?
-- [ ] Protected environment `maven-release` có rules và required reviewers thật?
-- [ ] GitLab variables protected + publisher `rules` chặn MR/non-tag contexts?
-- [ ] Trusted runner khác untrusted PR runner khi cần?
+- [ ] Verify job runs PRs **without** publisher secrets?
+- [ ] Publish job requires `push` event + full tag ref + repository identity?
+- [ ] `needs: verify` and required status checks pass?
+- [ ] `GITHUB_TOKEN` uses least privilege; non-publish jobs lack `packages: write`?
+- [ ] OIDC `id-token: write` granted only to the job genuinely needing it?
+- [ ] Protected environment `maven-release` has real rules and required reviewers?
+- [ ] GitLab variables are protected and publisher `rules` block MR/non-tag contexts?
+- [ ] Trusted runners separated from untrusted PR runners when needed?
 
-### Secrets và Gradle
+### Secrets and Gradle
 
-- [ ] Credentials không nằm trong source, workflow/global env hay CLI args?
-- [ ] Chỉ publisher job đọc `PUBLISH_USER`/`PUBLISH_PASSWORD`?
-- [ ] `enableRemotePublication` false mặc định và remote task chỉ đăng ký ở authorized job?
-- [ ] Missing credentials/release URL gây fail trước upload?
-- [ ] Gradle Wrapper/JDK/plugins/dependencies được pin/verify?
-- [ ] Java/test/quality gates pass trước publishing?
-- [ ] Source SHA, tag, GAV, POM version và artifact checksum khớp?
-- [ ] Signing keys chỉ cấp ở protected release context nếu yêu cầu?
-- [ ] Maven backend ngăn nonpublisher và stable GAV overwrite?
+- [ ] Credentials never appear in source, workflow/global env, or CLI args?
+- [ ] Only the publisher job reads `PUBLISH_USER`/`PUBLISH_PASSWORD`?
+- [ ] `enableRemotePublication` defaults to `false` and the remote task registers only in authorized jobs?
+- [ ] Missing credentials/release URL fail before upload?
+- [ ] Gradle Wrapper/JDK/plugins/dependencies are pinned/verified?
+- [ ] Java/test/quality gates pass before publishing?
+- [ ] Source SHA, tag, GAV, POM version, and artifact checksum align?
+- [ ] Signing keys provided only in protected release contexts if required?
+- [ ] Maven backend blocks non-publishers and stable GAV overwrites?
 
-### Sau phát hành
+### Post-Release
 
-- [ ] CI lưu approval, run ID, source SHA, release tag, task results?
-- [ ] Kiểm tra remote GAV và SHA-256/signature/provenance?
-- [ ] Không đưa secrets vào Build Cache/artifacts/logs?
-- [ ] Có quy trình rotate/revoke credential và publish hotfix version mới?
-- [ ] Test các deny cases bằng dummy secrets, không bằng production credentials?
+- [ ] CI records approval, run ID, source SHA, release tag, and task results?
+- [ ] Remote GAV and SHA-256/signature/provenance verified?
+- [ ] Secrets never appear in Build Cache/artifacts/logs?
+- [ ] Credential rotation/revocation and hotfix version release procedures exist?
+- [ ] Deny cases tested using dummy secrets, never production credentials?
 
-## 22. Tự kiểm tra kiến thức
+## 22. Knowledge Self-Check
 
-1. **PR từ fork có được chạy Gradle `check` không?** — Có, với read-only permissions và không publishing secrets.
-2. **PR nhắm `main` có phải trusted source?** — Không; `github.base_ref` là đích PR.
-3. **`tags: ['v*']` có đảm bảo strict SemVer không?** — Không, GitHub dùng glob.
-4. **Chỉ có `if: startsWith(github.ref,'refs/tags/v')` đã đủ?** — Không; cần event, repo, source, protected tag, environment approval và backend ACL.
-5. **Environment name đã tự bật required reviewers chưa?** — Chưa; admin phải cấu hình rules.
-6. **Secret masked có an toàn khi untrusted Gradle code chạy không?** — Không; code có thể đọc/exfiltrate secret.
-7. **`maven-publish` tự chạy tests trước upload không?** — Không được mặc định suy luận như vậy; CI cần explicit check gate.
-8. **Vì sao tách LocalStaging/ReleaseRepo?** — Local tests không cần credential; remote chỉ có trong release context.
-9. **OIDC có nghĩa job PR tự an toàn không?** — Không; IAM trust policy phải ràng buộc source/ref/environment.
-10. **Giữ nguyên GAV nhưng thay JAR sau bug có được không?** — Không, phát hành version/tag mới.
-11. **`pull_request_target` chạy source PR có publisher secret an toàn không?** — Không.
-12. **Khi token upload bị lộ phải làm gì đầu tiên?** — Revoke/rotate và dừng đường phát hành nguy hiểm.
+1. **Can a fork PR run Gradle `check`?** — Yes, with read-only permissions and zero publishing secrets.
+2. **Is a PR targeting `main` a trusted source?** — No; `github.base_ref` is only the PR target.
+3. **Does `tags: ['v*']` enforce strict SemVer?** — No, GitHub uses glob matching.
+4. **Is `if: startsWith(github.ref,'refs/tags/v')` alone enough?** — No; event, repo, source, protected tag, environment approval, and backend ACL are all needed.
+5. **Does naming an environment enable required reviewers automatically?** — No; admins must configure rules.
+6. **Is a masked secret safe when untrusted Gradle code executes?** — No; code can read/exfiltrate the secret.
+7. **Does `maven-publish` automatically run tests before upload?** — Never assume so; CI must enforce an explicit check gate.
+8. **Why separate `LocalStaging`/`ReleaseRepo`?** — Local tests need no credentials; remote exists only in the release context.
+9. **Does OIDC make PR jobs automatically safe?** — No; the IAM trust policy must bind source/ref/environment.
+10. **Can you keep the same GAV and swap the JAR after a bug?** — No, release a new version/tag.
+11. **Is `pull_request_target` running PR source with publisher secrets safe?** — No.
+12. **What is the first step when an upload token leaks?** — Revoke/rotate it and halt the exposed release path.
 
-**Kết luận:** Trong Gradle CI/CD, kiểm tra branch hoặc tag là điều kiện cần nhưng **không đủ** để cấp secrets hay quyền publish. Mọi code build/test chưa tin cậy phải chạy trong môi trường không có publishing credentials; release job chỉ được phép từ event/ref/source hợp lệ, sau verification và approval, với quyền ghi do backend kiểm soát. Kết hợp protected branches/tags, workflow job conditions, environment secrets, least-privilege tokens/OIDC, Maven immutable GAV và artifact provenance để bảo vệ chuỗi phát hành từ Git commit đến file JAR cuối cùng.
+**Conclusion:** In Gradle CI/CD, checking a branch or tag is necessary yet **not sufficient** for granting secrets or publishing rights. All untrusted build/test code must run without publishing credentials; release jobs may run only from valid events/refs/sources, after verification and approval, with writes enforced by the backend. Combine protected branches/tags, workflow job conditions, environment secrets, least-privilege tokens/OIDC, immutable Maven GAVs, and artifact provenance to protect the delivery chain from Git commit to final JAR.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [GitHub Actions — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): push branch/tag glob, job if, permissions.
-- [GitHub Actions — Using secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): fork PR, environment secrets, handling.
+- [GitHub Actions — Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax): push branch/tag globs, job `if`, permissions.
+- [GitHub Actions — Using secrets](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets): fork PRs, environment secrets, handling.
 - [GitHub — Deployments and environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments): environment gates and deployment branch/tag rules.
 - [GitHub — Managing environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments): required reviewers and selected tags.
-- [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using_pull_request_target): elevated context and untrusted code risk.
-- [GitHub — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): federation and short-lived identity.
+- [GitHub — Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using_pull_request_target): elevated context and untrusted code risks.
+- [GitHub — OpenID Connect](https://docs.github.com/en/actions/concepts/security/openid-connect): federation and short-lived identities.
 - [GitLab — CI/CD variables](https://docs.gitlab.com/ci/variables/): protected, masked, hidden, MR caveats.
 - [GitLab — CI/CD pipelines](https://docs.gitlab.com/ci/pipelines/): protected branches and runner security.
-- [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): publication tasks, repositories and Maven Central.
+- [Gradle — Maven Publish](https://docs.gradle.org/current/userguide/publishing_maven.html): publication tasks, repositories, and Maven Central.
 - [Gradle — Supported repository protocols](https://docs.gradle.org/current/userguide/supported_repository_protocols.html): credentials and conditional requirements.
 - [Gradle — Build environment](https://docs.gradle.org/current/userguide/build_environment.html): Gradle properties/environment variable mapping.
 - [Gradle — Signing Plugin](https://docs.gradle.org/current/userguide/signing_plugin.html): OpenPGP signing and in-memory keys.

@@ -1,174 +1,174 @@
-# Chi phí phát triển
+# Development Cost
 
-## Chi phí phát triển trong thiết kế DSL là gì?
+## What Is Development Cost in DSL Design?
 
-Xây dựng một ngôn ngữ chuyên miền (domain-specific language, DSL) là một quyết định kiến trúc có ảnh hưởng lâu dài đến sản phẩm, đội ngũ và quy trình vận hành. DSL có thể giúp mô tả nghiệp vụ rõ ràng, giảm lặp lại, trao quyền cho chuyên gia miền và chuẩn hóa cách hệ thống thực thi quy tắc. Tuy nhiên, để có được những lợi ích đó, tổ chức phải đầu tư vào thiết kế ngôn ngữ, parser, semantic model, runtime, tooling, tích hợp host, bảo mật, tài liệu và quản trị phiên bản.
+Building a Domain-Specific Language (DSL) is an architectural decision with long-term impact on the product, teams, and operational workflows. A DSL can express business logic clearly, reduce repetition, empower domain specialists, and standardize how a system executes rules. However, realizing those benefits requires investment in language design, parsers, semantic models, runtimes, tooling, host integration, security, documentation, and version governance.
 
-**Chi phí phát triển (development cost)** là tổng nguồn lực cần thiết để thiết kế, xây dựng, đưa vào sử dụng, duy trì và tiếp tục phát triển DSL trong suốt vòng đời. Chi phí không chỉ là số giờ viết parser hoặc compiler. Nó còn bao gồm chi phí cơ hội, đào tạo, hỗ trợ người dùng, migration, compatibility, infrastructure, testing, security review và xử lý các tình huống vận hành.
+**Development cost** is the total resources required to design, build, adopt, maintain, and evolve a DSL throughout its lifecycle. Cost is not merely the engineering hours spent writing a parser or compiler. It also includes opportunity cost, training, user support, migration, compatibility, infrastructure, testing, security reviews, and operational incident handling.
 
-Ví dụ, một nhóm muốn tạo DSL để cấu hình quy trình phê duyệt. Có thể chỉ cần một parser nhỏ để đọc vài điều kiện. Nhưng khi người dùng cần editor completion, diagnostics, versioning, plugin, audit, workflow persistence, permission control và migration giữa các phiên bản, phạm vi sản phẩm đã lớn hơn nhiều.
+For example, a team may want a DSL to configure approval workflows. Reading a few conditions might take only a tiny parser. Yet once users need editor completion, diagnostics, versioning, plugins, auditing, workflow persistence, permission controls, and cross-version migration, the product scope grows substantially.
 
-Một đánh giá chi phí hợp lý cần trả lời:
+A sound cost assessment should answer:
 
-- DSL giải quyết vấn đề nào mà API hoặc cấu hình hiện tại chưa giải quyết tốt?
-- Có bao nhiêu người sẽ viết, đọc, review và vận hành DSL?
-- Phần nào cần tự xây, phần nào có thể dùng parser framework hoặc compiler infrastructure?
-- Host application phải thay đổi bao nhiêu để tích hợp DSL?
-- Tooling nào là bắt buộc để DSL có thể sử dụng được?
-- Chi phí support và migration qua nhiều năm là bao nhiêu?
-- Lợi ích có đo lường được và có đủ lớn để bù chi phí không?
-- Có thể bắt đầu với một phạm vi nhỏ rồi mở rộng theo nhu cầu không?
+- What problem does the DSL solve that existing APIs or configuration formats do not handle well?
+- How many people will write, read, review, and operate the DSL?
+- Which parts must be built in-house, and which can rely on parser frameworks or compiler infrastructure?
+- How much must the host application change to integrate the DSL?
+- Which tooling is mandatory for the DSL to be usable?
+- What are the multi-year support and migration costs?
+- Are the benefits measurable and large enough to outweigh the costs?
+- Can we start with a narrow scope and expand based on demand?
 
-Chi phí phát triển nên được xem như tổng chi phí sở hữu (Total Cost of Ownership, TCO), không chỉ chi phí tạo phiên bản đầu tiên.
+Development cost should be evaluated as Total Cost of Ownership (TCO), not solely the cost of shipping the first version.
 
-## Vì sao chi phí DSL thường bị đánh giá thấp?
+## Why Is DSL Cost Often Underestimated?
 
-Một prototype DSL có thể được xây dựng nhanh: tokenizer, parser, một số AST node và evaluator. Prototype chứng minh cú pháp có thể hoạt động, nhưng chưa chứng minh ngôn ngữ đủ an toàn, dễ dùng và có thể vận hành lâu dài.
+A DSL prototype can be built quickly: a tokenizer, parser, a few AST nodes, and an evaluator. The prototype proves the syntax can work, yet it does not prove the language is safe, usable, or sustainable in production.
 
-### Phần khó không chỉ nằm ở parser
+### The hard part goes beyond the parser
 
-Một DSL thực tế thường cần:
-- Grammar và type system ổn định.
-- Name resolution và semantic analysis.
-- Error diagnostics có source location.
-- Runtime hoặc code generation.
+A production DSL typically needs:
+- A stable grammar and type system.
+- Name resolution and semantic analysis.
+- Error diagnostics with source locations.
+- A runtime or code generator.
 - Host API bindings.
-- Module và dependency management.
-- Versioning và migration.
-- IDE hoặc Language Server.
-- Test framework và conformance suite.
-- Documentation và examples.
-- Security và permission model.
-- Observability và operational tooling.
+- Module and dependency management.
+- Versioning and migration.
+- IDE integration or a Language Server.
+- A test framework and conformance suite.
+- Documentation and examples.
+- A security and permission model.
+- Observability and operational tooling.
 
-Mỗi phần có thể cần nhiều quyết định kiến trúc và test riêng.
+Each component involves its own architectural decisions and testing effort.
 
-### Chi phí xuất hiện sau khi phát hành
+### Post-release costs
 
-Khi người dùng bắt đầu phụ thuộc vào DSL, nhóm phải duy trì backward compatibility, sửa lỗi semantics, xử lý source cũ, hỗ trợ plugin và cung cấp migration guide. Một thay đổi nhỏ trong grammar có thể ảnh hưởng nhiều repository hoặc process đang chạy.
+Once users depend on the DSL, the team must preserve backward compatibility, fix semantic bugs, support legacy source files, maintain plugins, and publish migration guides. A minor grammar change can impact numerous repositories or running processes.
 
-### Chi phí của trải nghiệm người dùng
+### User experience costs
 
-Nếu diagnostics khó hiểu hoặc không có editor support, người dùng mất thời gian debug. Họ có thể cần hỗ trợ từ developer của DSL. Chi phí này thường không nằm trong estimate ban đầu nhưng có thể vượt chi phí implementation.
+If diagnostics are cryptic or editor support is absent, users spend excessive time debugging and frequently ask DSL developers for help. This support cost rarely appears in initial estimates, yet can exceed implementation cost.
 
-### Chi phí của sự linh hoạt
+### Cost of flexibility
 
-Một DSL càng tổng quát càng cần nhiều quy tắc về scope, type, execution, security và compatibility. Tính năng linh hoạt có thể tăng số trường hợp cần test và làm ngôn ngữ khó học hơn.
+The more general a DSL becomes, the more rules it needs for scoping, typing, execution, security, and compatibility. Flexible features expand test matrices and steepen the learning curve.
 
-### Chi phí tích hợp host
+### Host integration costs
 
-DSL không tồn tại trong khoảng trống. Nó cần kết nối với domain model, database, authentication, transaction, event system, deployment và monitoring. Mỗi integration point có contract và failure mode riêng.
+A DSL does not live in a vacuum. It must connect to domain models, databases, authentication, transactions, event systems, deployment pipelines, and monitoring. Each integration point introduces its own contract and failure modes.
 
-## Các nhóm chi phí trong vòng đời DSL
+## Cost Categories Across the DSL Lifecycle
 
-Có thể chia chi phí thành các nhóm để lập kế hoạch.
+Costs can be grouped into categories for planning.
 
-| Nhóm chi phí | Công việc điển hình | Thời điểm |
+| Cost category | Typical work | Timing |
 |---|---|---|
-| Discovery | Phân tích use case, stakeholder, domain model | Trước thiết kế |
-| Language design | Grammar, type system, semantics, version policy | Thiết kế |
-| Implementation | Lexer, parser, AST, compiler/interpreter, runtime | Xây dựng |
-| Tooling | IDE, diagnostics, formatter, debugger, CLI | Xây dựng và mở rộng |
-| Host integration | API binding, persistence, auth, transaction | Tích hợp |
-| Quality | Unit, integration, compatibility, performance, security tests | Liên tục |
-| Adoption | Documentation, training, migration, support | Triển khai |
-| Operations | Monitoring, incident response, storage, release | Vận hành |
-| Evolution | New features, deprecation, migration, plugin support | Dài hạn |
+| Discovery | Use-case analysis, stakeholder alignment, domain modeling | Pre-design |
+| Language design | Grammar, type system, semantics, version policy | Design |
+| Implementation | Lexer, parser, AST, compiler/interpreter, runtime | Build |
+| Tooling | IDE, diagnostics, formatter, debugger, CLI | Build & expand |
+| Host integration | API bindings, persistence, auth, transactions | Integration |
+| Quality | Unit, integration, compatibility, performance, security tests | Continuous |
+| Adoption | Documentation, training, migration, support | Rollout |
+| Operations | Monitoring, incident response, storage, releases | Operations |
+| Evolution | New features, deprecation, migration, plugin support | Long-term |
 
-### Chi phí trực tiếp
+### Direct costs
 
-Chi phí trực tiếp có thể đo bằng:
-- Giờ công engineer.
-- Chi phí license hoặc dịch vụ.
-- Compute, storage và network.
-- Chi phí test environment.
-- Chi phí security review.
-- Chi phí đào tạo và support.
+Direct costs can be measured through:
+- Engineering hours.
+- License or service fees.
+- Compute, storage, and network resources.
+- Test environment costs.
+- Security review costs.
+- Training and support costs.
 
-### Chi phí gián tiếp
+### Indirect costs
 
-Chi phí gián tiếp gồm:
-- Thời gian domain expert tham gia định nghĩa semantics.
-- Thời gian reviewer học DSL.
-- Opportunity cost khi developer không làm feature khác.
-- Thời gian xử lý incident do rule hoặc workflow sai.
-- Chi phí phối hợp giữa nhiều team.
-- Chi phí giữ tương thích với hệ thống cũ.
+Indirect costs include:
+- Domain experts' time spent defining semantics.
+- Reviewers' time learning the DSL.
+- Opportunity cost of developers not building other product features.
+- Incident response time from faulty rules or workflows.
+- Cross-team coordination overhead.
+- Effort spent maintaining compatibility with legacy systems.
 
-### Chi phí cố định và biến đổi
+### Fixed vs. variable costs
 
-Chi phí cố định thường là thiết kế language core, parser, runtime và tooling nền. Chi phí biến đổi tăng theo số module, người dùng, integration, tenant, version và workload.
+Fixed costs usually cover core language design, the parser, runtime, and foundational tooling. Variable costs scale with the number of modules, users, integrations, tenants, versions, and workload volume.
 
-Một DSL có chi phí khởi đầu cao nhưng chi phí cho mỗi rule thấp có thể phù hợp khi số lượng rule lớn. Ngược lại, nếu chỉ có vài rule ổn định, đầu tư vào language infrastructure có thể không kinh tế.
+A DSL with high upfront cost and low per-rule marginal cost can pay off when rule counts are large. Conversely, if there are only a few stable rules, investing in language infrastructure may not be economical.
 
-## Chi phí discovery và phân tích miền
+## Discovery and Domain Analysis Costs
 
-Giai đoạn discovery xác định DSL cần biểu đạt điều gì và ai sẽ sử dụng nó.
+Discovery determines what the DSL must express and who will use it.
 
-### Thu thập use case
+### Gathering use cases
 
-Cần làm rõ:
-- Các loại definition hiện có.
-- Ai tạo và review definition.
-- Tần suất thay đổi.
-- Độ phức tạp của rule hoặc workflow.
-- Những lỗi thường gặp trong cách làm hiện tại.
-- Yêu cầu audit và compliance.
-- Hệ thống nào sẽ thực thi.
-- Khả năng cần chạy nhiều version cùng lúc.
+Clarify:
+- Existing kinds of definitions.
+- Who authors and reviews definitions.
+- Rate of change.
+- Complexity of rules or workflows.
+- Common errors in the current approach.
+- Audit and compliance requirements.
+- Target execution systems.
+- Whether multiple versions must run concurrently.
 
-Nếu use case chưa rõ, nhóm có thể xây grammar rộng nhưng không giải quyết được pain point thực tế.
+If use cases are unclear, a team may build a broad grammar that fails to solve actual pain points.
 
 ### Domain modeling
 
-Domain expert cần tham gia định nghĩa:
-- Entity và relationship.
+Domain experts must help define:
+- Entities and relationships.
 - Vocabulary.
-- Invariant.
-- State transition.
-- Type và unit.
-- Permission.
+- Invariants.
+- State transitions.
+- Types and units.
+- Permissions.
 - Error semantics.
-- Boundary condition.
+- Boundary conditions.
 
-Chi phí của domain modeling thường bị đánh giá thấp vì cần nhiều vòng thảo luận và xác nhận. Tuy nhiên, sai semantics ở đây có thể khiến mọi lớp kỹ thuật phía sau phải sửa.
+Domain modeling costs are often underestimated because multiple rounds of discussion and validation are needed. Yet getting semantics wrong here forces rework across every technical layer behind it.
 
 ### Stakeholder alignment
 
-Developer, operator, analyst, security team và người dùng DSL có thể có ưu tiên khác nhau. Một cú pháp dễ viết có thể khó review; một runtime linh hoạt có thể khó kiểm soát bảo mật.
+Developers, operators, analysts, security teams, and DSL users often hold different priorities. Syntax that is quick to write may be hard to review; a flexible runtime may be difficult to lock down.
 
-Cần xác định quyết định nào thuộc language design, quyết định nào thuộc host policy và quyết định nào thuộc quy trình tổ chức.
+Determine which decisions belong to language design, which belong to host policy, and which belong to organizational process.
 
-### Prototype và validation
+### Prototyping and validation
 
-Prototype nên kiểm tra các use case có rủi ro cao:
-- Cú pháp có dễ hiểu không?
-- Người dùng có thể đọc diagnostics không?
-- Có thể biểu diễn các rule thực tế không?
-- Host integration có khả thi không?
-- Có thể giới hạn quyền và resource không?
+Prototypes should test high-risk questions:
+- Is the syntax easy to understand?
+- Can users act on diagnostics?
+- Can real-world rules be expressed cleanly?
+- Is host integration feasible?
+- Can permissions and resources be bounded?
 
-Prototype nên có tiêu chí dừng. Không nên tiếp tục mở rộng chỉ vì đã đầu tư một phần parser.
+Prototypes should have stopping criteria. Do not keep expanding simply because part of a parser has already been written.
 
-## Chi phí thiết kế ngôn ngữ
+## Language Design Costs
 
-Language design quyết định mức độ phức tạp của compiler, runtime và tooling.
+Language design drives the complexity of the compiler, runtime, and tooling.
 
 ### Grammar
 
-Grammar cần cân bằng giữa:
-- Khả năng biểu đạt.
-- Tính nhất quán.
-- Khả năng parse.
-- Khả năng mở rộng.
-- Khả năng đọc và viết.
-- Diagnostics khi source sai.
+The grammar must balance:
+- Expressive power.
+- Consistency.
+- Parsability.
+- Extensibility.
+- Readability and writability.
+- Diagnostics on invalid input.
 
-Grammar quá đơn giản có thể buộc người dùng dùng nhiều workaround. Grammar quá phong phú làm parser và tooling phức tạp, tăng số trường hợp cần test.
+An overly simple grammar forces users into workarounds. An overly rich grammar complicates parsers and tooling while inflating the test matrix.
 
 ### Type system
 
-Type system có thể gồm scalar, collection, record, enum, generic, nullable, function và domain type. Mỗi tính năng tăng chi phí:
+A type system may include scalars, collections, records, enums, generics, nullables, functions, and domain types. Every feature adds cost in:
 - Type inference.
 - Overload resolution.
 - Coercion.
@@ -177,157 +177,157 @@ Type system có thể gồm scalar, collection, record, enum, generic, nullable,
 - Host mapping.
 - Compatibility.
 
-Nếu DSL chỉ cần mô tả một số loại rule, một type system nhỏ và rõ có thể đủ.
+If the DSL only expresses a narrow class of rules, a small, clear type system may suffice.
 
 ### Semantics
 
-Cần định nghĩa:
+Define:
 - Evaluation order.
-- Null và missing.
+- Null and missing semantics.
 - Numeric precision.
 - Error handling.
-- Side effect.
+- Side effects.
 - Function purity.
 - Concurrency.
-- Transaction.
+- Transactions.
 - Determinism.
-- Scope và visibility.
+- Scope and visibility.
 
-Semantics thiếu rõ ràng làm tăng chi phí support vì cùng source có thể được hiểu khác nhau bởi compiler, runtime hoặc người dùng.
+Ambiguous semantics drive up support costs because the compiler, runtime, and users may interpret the same source differently.
 
-### Versioning và compatibility
+### Versioning and compatibility
 
-Ngay từ đầu cần quyết định:
-- Language version được khai báo ở đâu.
-- Breaking change được xử lý thế nào.
-- Deprecation window.
-- Migration tool.
-- Artifact format.
-- Support window.
+Decide early:
+- Where language versions are declared.
+- How breaking changes are handled.
+- Deprecation windows.
+- Migration tools.
+- Artifact formats.
+- Support windows.
 - Source compatibility.
 
-Không thiết kế versioning ban đầu có thể tiết kiệm thời gian ngắn hạn nhưng làm migration sau này tốn kém hơn.
+Skipping versioning upfront saves short-term effort yet makes future migrations far costlier.
 
-### Cú pháp khai báo hay imperative
+### Declarative vs. imperative syntax
 
-DSL declarative có thể giúp người dùng mô tả ý định và cho runtime tự chọn cách thực hiện. Nhưng nếu cần biểu đạt control flow tùy ý, DSL có thể dần trở thành ngôn ngữ lập trình tổng quát và kéo theo chi phí lớn hơn.
+A declarative DSL lets users state intent and leaves execution strategy to the runtime. Yet if arbitrary control flow is needed, the DSL can drift toward a general-purpose programming language with substantially higher costs.
 
-Cần xác định giới hạn có chủ đích thay vì thêm mọi construct mà người dùng yêu cầu.
+Establish deliberate boundaries rather than adding every construct users request.
 
-## Chi phí implementation: lexer, parser, AST và semantic analysis
+## Implementation Costs: Lexer, Parser, AST, and Semantic Analysis
 
 ### Lexer
 
-Lexer chuyển source thành token. Chi phí phụ thuộc:
-- Unicode và encoding.
+The lexer turns source text into tokens. Cost depends on:
+- Unicode and encoding rules.
 - String interpolation.
-- Comment và whitespace.
-- Numeric literal.
-- Keyword và identifier.
+- Comments and whitespace.
+- Numeric literals.
+- Keywords and identifiers.
 - Error recovery.
 - Incremental lexing.
 
 ### Parser
 
-Parser tạo AST theo grammar. Có thể dùng:
+The parser builds an AST from the grammar. Approaches include:
 - Recursive descent.
-- Pratt parser.
-- Parser generator.
-- PEG parser.
-- Framework compiler có sẵn.
+- Pratt parsing.
+- Parser generators.
+- PEG parsers.
+- Existing compiler frameworks.
 
-Tự viết parser giúp kiểm soát behavior nhưng cần duy trì grammar và error recovery. Parser generator giảm một số công việc nhưng có learning curve và giới hạn riêng.
+Handwriting a parser gives precise control over behavior while requiring ongoing maintenance of the grammar and recovery logic. Parser generators cut boilerplate yet bring their own learning curve and constraints.
 
-### AST và source mapping
+### AST and source mapping
 
-AST cần đủ thông tin cho semantic analysis, diagnostics và tooling. Source span, comment attachment, stable node identity hoặc incremental tree có thể tăng chi phí memory và implementation.
+The AST must carry enough data for semantic analysis, diagnostics, and tooling. Source spans, comment attachment, stable node IDs, or incremental trees raise memory and implementation costs.
 
 ### Name resolution
 
-Module import, namespace, symbol scope, overload và extension registry tạo thêm độ phức tạp. Nếu DSL chỉ có một file độc lập, có thể không cần module system tổng quát.
+Module imports, namespaces, symbol scopes, overloads, and extension registries add complexity. If a DSL operates on single standalone files, a full module system may be unnecessary.
 
 ### Type checking
 
-Type checker cần kiểm tra expression, function call, conversion, nullability và return type. Type system càng linh hoạt thì diagnostics và test matrix càng lớn.
+The type checker validates expressions, function calls, conversions, nullability, and return types. A more flexible type system enlarges both diagnostics and the test matrix.
 
 ### Error recovery
 
-Parser chỉ dừng ở lỗi đầu tiên có thể phù hợp với batch compiler đơn giản. IDE cần phục hồi để tiếp tục completion và diagnostics. Error recovery là một phần implementation đáng kể nếu cần trải nghiệm editor tốt.
+Stopping at the first syntax error may suffice for a simple batch compiler. An IDE requires recovery to continue providing completion and diagnostics. Error recovery is a major implementation investment whenever rich editor support is needed.
 
-## Chi phí runtime và execution engine
+## Runtime and Execution Engine Costs
 
-DSL cần một cách thực thi semantics đã định nghĩa.
+A DSL needs an execution mechanism for its defined semantics.
 
 ### Interpreter
 
-Interpreter có thể dễ triển khai và linh hoạt:
-- Đánh giá AST trực tiếp.
-- Dễ debug.
-- Hỗ trợ dynamic context.
-- Không cần code generation.
+An interpreter can be easy to build and flexible:
+- Evaluates the AST directly.
+- Easy to debug.
+- Supports dynamic contexts.
+- Requires no code generation.
 
-Nhưng runtime có thể chậm hơn compiled execution và cần quản lý stack, cancellation, memory và resource limits.
+However, runtime execution may be slower than compiled code and must manage stack depth, cancellation, memory, and resource limits.
 
-### Compiler hoặc code generation
+### Compiler or code generation
 
-Compiler có thể tạo bytecode, JVM class, native code, SQL hoặc execution plan. Chi phí gồm:
-- Intermediate representation.
-- Optimization.
+A compiler can target bytecode, JVM classes, native code, SQL, or execution plans. Costs include:
+- Intermediate representations.
+- Optimization passes.
 - Code generation.
-- Debug mapping.
+- Debug source mapping.
 - Artifact versioning.
 - Runtime compatibility.
-- Security sandbox.
+- Security sandboxing.
 
-Không phải mọi DSL cần compiler. Với rule nhỏ và tần suất thấp, interpreter có thể đủ.
+Not every DSL needs a compiler. For small, low-frequency rules, an interpreter may be sufficient.
 
 ### Optimizer
 
-Query DSL hoặc expression DSL có thể cần optimization. Cost model, statistics, plan selection và explain tooling là một khoản đầu tư riêng. Không nên xây cost-based optimizer nếu workload chưa chứng minh cần.
+Query DSLs or expression DSLs may require optimization. Cost models, statistics, plan selection, and explain tooling form a separate investment. Do not build a cost-based optimizer until workloads prove it necessary.
 
 ### Runtime safety
 
-Cần kiểm soát:
-- Timeout.
+Controls needed:
+- Timeouts.
 - Cancellation.
-- Memory budget.
-- Recursion depth.
-- Call stack.
-- Threading.
+- Memory budgets.
+- Recursion depth limits.
+- Call stack bounds.
+- Threading controls.
 - Sandboxing.
-- Host function permission.
-- Side effect.
+- Host function permissions.
+- Side-effect control.
 - Determinism.
 
-Runtime safety không phải tính năng phụ nếu DSL nhận source từ người dùng hoặc chạy trong môi trường multi-tenant.
+Runtime safety is mandatory—not an afterthought—when a DSL accepts user-supplied source or runs in multi-tenant environments.
 
-## Chi phí tooling và developer experience
+## Tooling and Developer Experience Costs
 
-Một DSL không chỉ là parser. Người dùng cần công cụ để viết, hiểu và sửa source.
+A DSL is more than a parser. Users need tools to author, comprehend, and fix source code.
 
 ### Diagnostics
 
-Diagnostics cần:
-- Code ổn định.
-- Severity.
-- Source span.
-- Message dễ hiểu.
-- Expected/found type.
-- Related location.
-- Fix suggestion.
-- Documentation link.
+Diagnostics require:
+- Stable codes.
+- Severities.
+- Source spans.
+- Clear messages.
+- Expected/found types.
+- Related locations.
+- Fix suggestions.
+- Documentation links.
 
-Chẩn đoán kém làm tăng thời gian debug và support.
+Poor diagnostics drive up debugging and support time.
 
 ### Formatter
 
-Formatter chuẩn hóa style và giúp review diff. Cần quyết định có giữ comment, line break và formatting đặc biệt không.
+A formatter standardizes style and eases diff reviews. Decide whether to preserve comments, line breaks, and special formatting.
 
 ### Language Server
 
-Language Server có thể cung cấp:
+A Language Server can provide:
 - Completion.
-- Hover.
+- Hover info.
 - Go to definition.
 - Find references.
 - Diagnostics.
@@ -336,180 +336,180 @@ Language Server có thể cung cấp:
 - Semantic highlighting.
 - Document symbols.
 
-Đây là khoản đầu tư đáng kể nhưng có thể giảm chi phí sử dụng DSL lâu dài.
+This is a substantial investment, yet it lowers long-term DSL usage costs.
 
-### Debugger và explain
+### Debugger and explain tools
 
-Workflow DSL cần trace state transition. Query DSL cần explain plan. Rule DSL cần hiển thị evaluation trace. Debugging tool có thể phức tạp hơn parser nhưng tác động lớn đến productivity.
+Workflow DSLs need state-transition traces. Query DSLs need explain plans. Rule DSLs need evaluation traces. Debugging tools can exceed the parser in complexity while heavily influencing productivity.
 
-### CLI và migration tool
+### CLI and migration tools
 
-CLI giúp validate, format, test, package, inspect và migrate DSL. Nếu thiếu CLI, người dùng có thể phải dùng API nội bộ hoặc thao tác thủ công, làm tăng support cost.
+A CLI enables validating, formatting, testing, packaging, inspecting, and migrating DSL artifacts. Without a CLI, users may rely on internal APIs or manual steps, raising support costs.
 
-### Documentation và examples
+### Documentation and examples
 
-Cần reference grammar, semantic guide, API catalog, cookbook, troubleshooting và migration guide. Documentation phải được version cùng language version.
+Provide a grammar reference, semantic guide, API catalog, cookbook, troubleshooting guide, and migration guide. Documentation must be versioned alongside the language version.
 
-## Chi phí tích hợp với host application
+## Host Application Integration Costs
 
-Host integration thường chiếm phần lớn công việc ngoài language core.
+Host integration often consumes most of the effort outside the language core.
 
 ### Domain object mapping
 
-Cần chuyển host object sang DSL value. Phải quyết định:
+Host objects must be projected into DSL values, requiring decisions on:
 - Type mapping.
 - Nullability.
-- Decimal và timestamp.
+- Decimals and timestamps.
 - Lazy loading.
-- Collection.
-- Immutable projection.
+- Collections.
+- Immutable projections.
 - Object identity.
 
-### Host function và action
+### Host functions and actions
 
-Mỗi function/action cần contract về signature, error, permission, transaction, timeout, idempotency và side effect. API registry càng lớn thì compatibility burden càng cao.
+Each function/action needs a contract covering signatures, errors, permissions, transactions, timeouts, idempotency, and side effects. Larger API registries increase the compatibility burden.
 
-### Persistence và transaction
+### Persistence and transactions
 
-Nếu DSL đọc/ghi database, cần tích hợp transaction manager, repository, optimistic locking và audit. Nếu workflow dài, cần durable state và recovery.
+If the DSL reads/writes databases, it must integrate with transaction managers, repositories, optimistic locking, and auditing. Long-running workflows require durable state and recovery.
 
-### Authentication và authorization
+### Authentication and authorization
 
-Context cần principal và tenant đáng tin cậy. Function hoặc action cần permission riêng. Security review và negative testing là chi phí cần tính trước.
+Contexts need verified principals and tenants. Functions or actions need explicit permissions. Security reviews and negative testing must be budgeted upfront.
 
-### Event và external service
+### Events and external services
 
-DSL có thể gọi API, publish message hoặc tạo task. Cần adapter, retry, timeout, circuit breaker, idempotency và compensation.
+The DSL may call APIs, publish messages, or enqueue tasks. This requires adapters, retries, timeouts, circuit breakers, idempotency, and compensation.
 
 ### Host lifecycle
 
-Runtime cần startup, shutdown, reload, cache invalidation, thread pool và graceful cancellation. Việc tích hợp sai lifecycle có thể tạo leak hoặc race condition.
+The runtime needs clean startup, shutdown, reload, cache invalidation, thread pools, and graceful cancellation. Improper lifecycle integration causes leaks or race conditions.
 
-## Chi phí kiểm thử và đảm bảo chất lượng
+## Testing and Quality Assurance Costs
 
-Mỗi tính năng language mới tạo thêm test cases và tương tác với tính năng cũ.
+Every new language feature adds test cases and interactions with existing features.
 
-### Unit test
+### Unit tests
 
-Kiểm tra lexer, parser, AST, type checker, evaluator và utility.
+Cover lexer, parser, AST, type checker, evaluator, and utilities.
 
-### Golden và conformance tests
+### Golden and conformance tests
 
-Lưu source, AST hoặc expected behavior giúp phát hiện regression qua version. Cần duy trì corpus theo language version.
+Storing source inputs, ASTs, or expected behaviors catches regressions across versions. Maintain a corpus per language version.
 
 ### Integration tests
 
-Kiểm tra DSL với host bindings, repository, transaction, event system và security context.
+Verify the DSL with host bindings, repositories, transactions, event systems, and security contexts.
 
 ### Compatibility tests
 
-Chạy source cũ trên runtime mới, plugin cũ với host API mới, artifact cũ với runtime target và migration tool.
+Run legacy source on new runtimes, legacy plugins against new host APIs, legacy artifacts on target runtimes, and migration tools.
 
-### Property-based và fuzz testing
+### Property-based and fuzz testing
 
-Sinh expression hoặc source ngẫu nhiên để phát hiện parser crash, semantic inconsistency và resource exhaustion. Cần giới hạn CPU/memory và lưu seed để tái hiện.
+Generate random expressions or source files to uncover parser crashes, semantic inconsistencies, and resource exhaustion. Bound CPU/memory and save seeds for reproduction.
 
 ### Performance tests
 
-Đo parse, compile, evaluation, memory, cache hit, concurrency và tail latency. Không nên chỉ benchmark một source nhỏ.
+Measure parsing, compilation, evaluation, memory usage, cache hit rates, concurrency, and tail latency. Never benchmark only tiny inputs.
 
 ### Security tests
 
-Kiểm tra sandbox escape, unauthorized function call, tenant isolation, secret leakage, denial of service và cache poisoning.
+Test sandbox escapes, unauthorized function calls, tenant isolation, secret leakage, denial of service, and cache poisoning.
 
-### Chi phí test maintenance
+### Test maintenance cost
 
-Golden fixture và compatibility matrix tăng theo số feature và version được hỗ trợ. Cần có chính sách support window để không phải test mọi tổ hợp lịch sử vô thời hạn.
+Golden fixtures and compatibility matrices expand with supported features and versions. Establish a support window policy so you do not test every historical combination forever.
 
-## Chi phí migration và backward compatibility
+## Migration and Backward Compatibility Costs
 
-Một DSL càng được sử dụng rộng, chi phí thay đổi càng cao.
+The more widely a DSL is adopted, the more expensive changes become.
 
 ### Deprecation
 
-Cần:
-- Diagnostic code.
-- Version bắt đầu deprecated.
-- Version removal.
-- Replacement.
-- Migration guide.
-- Suppression policy.
-- Telemetry về usage.
+Requires:
+- Diagnostic codes.
+- Deprecation-start version.
+- Removal version.
+- Replacements.
+- Migration guides.
+- Suppression policies.
+- Usage telemetry.
 
-### Migration tool
+### Migration tools
 
-Tool có thể sửa source, schema hoặc serialized artifact. Nó cần preview, dry run, backup, idempotency và validation sau migration.
+Tools may rewrite source files, schemas, or serialized artifacts. They require previews, dry runs, backups, idempotency, and post-migration validation.
 
 ### Dual support
 
-Trong migration window, runtime có thể cần hỗ trợ cả syntax/API cũ và mới. Điều này tăng code path, test matrix và documentation.
+During a migration window, the runtime may need to support both old and new syntax/APIs. This increases code paths, test matrices, and documentation.
 
-### Active workflow
+### Active workflows
 
-Workflow instance đang chạy có thể pin definition cũ. Migration cần mapping state, variable, timer, task và event. Chi phí phụ thuộc số lượng instance và độ phức tạp của process.
+Running workflow instances may pin legacy definitions. Migration requires mapping state, variables, timers, tasks, and events. Cost scales with instance count and process complexity.
 
-### Artifact rebuild
+### Artifact rebuilds
 
-Compiled artifact có thể cần rebuild khi compiler hoặc format thay đổi. Cần source availability và reproducible build.
+Compiled artifacts may need rebuilding when the compiler or format changes. Source availability and reproducible builds are essential.
 
 ### Deprecation debt
 
-Nếu warning bị bỏ qua, hệ thống tích lũy nợ migration. Đến khi version cũ bị loại bỏ, chi phí chuyển đổi có thể tăng đột biến.
+When warnings are ignored, migration debt accumulates. When legacy versions are eventually retired, transition costs can spike sharply.
 
-## Chi phí vận hành và support
+## Operations and Support Costs
 
-Sau khi release, DSL cần được vận hành như một sản phẩm.
+After release, a DSL must be operated like a product.
 
 ### Runtime infrastructure
 
-Chi phí có thể gồm:
-- CPU và memory.
-- Storage source/artifact.
-- Cache.
-- Database.
-- Message broker.
-- Log và trace.
-- Build runner.
-- Sandbox/container.
-- Backup và disaster recovery.
+Costs may include:
+- CPU and memory.
+- Source/artifact storage.
+- Caches.
+- Databases.
+- Message brokers.
+- Logs and traces.
+- Build runners.
+- Sandboxes/containers.
+- Backups and disaster recovery.
 
 ### Monitoring
 
-Cần theo dõi parse error, execution failure, latency, memory, cache, queue, dependency và version distribution.
+Track parse errors, execution failures, latency, memory, cache behavior, queues, dependencies, and version distributions.
 
 ### Incident response
 
-Khi rule hoặc workflow gây lỗi, đội ngũ cần:
-- Tìm source revision.
-- Tái dựng context.
-- Xem execution trace.
-- Rollback hoặc disable definition.
-- Migrate dữ liệu nếu cần.
-- Xác định impact và thông báo.
+When a rule or workflow causes an incident, teams must:
+- Locate the source revision.
+- Reconstruct the execution context.
+- Inspect execution traces.
+- Roll back or disable the definition.
+- Migrate affected data if needed.
+- Assess impact and notify stakeholders.
 
-Tooling tốt có thể giảm thời gian điều tra, nhưng cần được đầu tư và duy trì.
+Good tooling cuts investigation time, yet requires ongoing investment and upkeep.
 
 ### Support burden
 
-Người dùng có thể cần trợ giúp về syntax, type, API, permissions, deployment và migration. Cần tính thời gian của language team, domain expert và support team.
+Users may ask for help with syntax, types, APIs, permissions, deployments, and migrations. Account for time from the language team, domain experts, and support staff.
 
-### Compatibility support window
+### Compatibility support windows
 
-Hỗ trợ nhiều runtime/language version đồng thời làm tăng matrix test và vận hành. Cần công bố N-1/N-2 hoặc support window phù hợp.
+Supporting multiple runtime/language versions simultaneously expands test and operational matrices. Publish an N-1/N-2 or appropriate support window.
 
-## Chi phí con người và tổ chức
+## People and Organizational Costs
 
-DSL thay đổi cách các team phối hợp và phân chia trách nhiệm.
+A DSL changes how teams collaborate and divide responsibilities.
 
 ### Learning curve
 
-Developer cần học grammar, semantics, tooling và debugging. Domain expert cần hiểu giới hạn của DSL và cách kiểm thử rule.
+Developers must learn the grammar, semantics, tooling, and debugging. Domain experts must understand DSL boundaries and rule testing.
 
 ### Training
 
-Training có thể gồm:
+Training materials may cover:
 - Introduction.
-- Syntax và type system.
+- Syntax and type system.
 - Host API catalog.
 - Testing.
 - Security.
@@ -518,43 +518,43 @@ Training có thể gồm:
 
 ### Ownership
 
-Cần xác định ai sở hữu:
+Clarify who owns:
 - Language specification.
 - Compiler/runtime.
 - Host bindings.
-- Plugin API.
+- Plugin APIs.
 - Migration catalog.
 - Documentation.
 - Security policy.
 - Production support.
 
-Không có owner rõ, các thay đổi có thể bị trì hoãn hoặc tạo semantics không nhất quán.
+Without clear ownership, changes stall or introduce inconsistent semantics.
 
 ### Review capacity
 
-DSL source vẫn cần review. Người review cần hiểu domain semantics và có tooling để xem diff, diagnostics, test result và permission requirements.
+DSL source still requires code review. Reviewers need to understand domain semantics and have tooling to inspect diffs, diagnostics, test results, and permission needs.
 
-### Domain expert dependency
+### Domain expert bottlenecks
 
-Nếu chỉ một hoặc hai chuyên gia hiểu DSL, họ có thể trở thành bottleneck. Documentation, examples, test fixture và vocabulary chuẩn giúp phân tán kiến thức.
+If only one or two specialists understand the DSL, they become bottlenecks. Documentation, examples, test fixtures, and shared glossaries distribute knowledge.
 
 ### Organizational change
 
-Trao quyền cho domain expert chỉnh rule có thể giảm phụ thuộc developer, nhưng cũng yêu cầu governance, approval, audit và support. Lợi ích chỉ xuất hiện khi quy trình thực sự thay đổi.
+Empowering domain experts to edit rules reduces developer dependence, yet introduces governance, approval, auditing, and support duties. Real benefits appear only when workflows actually adapt.
 
-## Build hay dùng giải pháp có sẵn?
+## Build vs. Buy / Existing Solutions
 
-Một quyết định quan trọng là tự xây DSL hay dùng language/framework hiện có.
+A key decision is whether to build a custom DSL or adopt an existing language or framework.
 
-### Tự xây
+### Building in-house
 
-Ưu điểm:
-- Cú pháp phù hợp domain.
-- Semantics và permission được kiểm soát.
-- Có thể tích hợp sâu với host.
-- Không bị giới hạn bởi framework tổng quát.
+Pros:
+- Syntax tailored to the domain.
+- Controlled semantics and permissions.
+- Deep host integration.
+- No constraints from general-purpose frameworks.
 
-Chi phí:
+Costs:
 - Parser, compiler/runtime.
 - Tooling.
 - Versioning.
@@ -563,43 +563,43 @@ Chi phí:
 - Compatibility.
 - Security hardening.
 
-### Dùng ngôn ngữ hoặc framework có sẵn
+### Using an existing language or framework
 
-Ưu điểm:
-- Ecosystem và tooling trưởng thành.
-- Developer dễ tuyển và đào tạo hơn.
-- Có parser/runtime được kiểm thử.
-- Nhiều library có sẵn.
+Pros:
+- Mature ecosystem and tooling.
+- Easier hiring and training for developers.
+- Battle-tested parser/runtime.
+- Rich library availability.
 
-Chi phí hoặc hạn chế:
-- Cú pháp có thể không phù hợp domain.
-- Permission model có thể quá rộng.
-- Integration abstraction có thể khó.
-- Dependency và license.
-- Upgrade path của framework.
-- Người dùng cần biết một ngôn ngữ tổng quát.
+Costs or limitations:
+- Syntax may fit the domain poorly.
+- Permission model may be too permissive.
+- Integration abstractions can be awkward.
+- Dependencies and licensing.
+- Framework upgrade paths.
+- Users may need to know a general-purpose language.
 
-### Dùng cấu hình declarative hoặc expression library
+### Using declarative configuration or an expression library
 
-Nếu nhu cầu chỉ là điều kiện, mapping hoặc vài field, JSON/YAML schema, expression library hoặc rule engine có sẵn có thể đủ. Một DSL riêng chỉ đáng xây khi vocabulary và semantics riêng tạo giá trị rõ rệt.
+If requirements cover only conditions, mappings, or a few fields, JSON/YAML schemas, expression libraries, or off-the-shelf rule engines may suffice. A custom DSL is worthwhile only when custom vocabulary and semantics deliver clear value.
 
-### Quyết định theo use case
+### Decision by use case
 
-| Nhu cầu | Lựa chọn có thể phù hợp |
+| Need | Potentially suitable option |
 |---|---|
-| Vài giá trị cấu hình | Config format có schema |
-| Điều kiện đơn giản | Expression library |
-| Rule nghiệp vụ nhiều và thay đổi thường xuyên | Rule engine hoặc DSL |
-| Workflow dài, có state và compensation | Workflow engine/DSL |
-| Query chuyên biệt | Query builder hoặc query DSL |
-| Pipeline build/deploy | CI workflow DSL có sẵn |
-| Ngôn ngữ domain rất đặc thù | Custom DSL có thể đáng đầu tư |
+| A few config values | Schema-validated config format |
+| Simple conditions | Expression library |
+| Many frequently changing business rules | Rule engine or DSL |
+| Long-running workflows with state and compensation | Workflow engine/DSL |
+| Specialized querying | Query builder or query DSL |
+| Build/deploy pipelines | Existing CI workflow DSL |
+| Highly specialized domain language | Custom DSL may justify investment |
 
-Không nên chọn custom DSL chỉ vì có thể viết parser. Cần chứng minh nó giải quyết một vấn đề mà lựa chọn hiện tại không giải quyết tốt.
+Never choose a custom DSL simply because you can write a parser. Prove it solves a problem existing options handle poorly.
 
-## Ước lượng chi phí và mô hình TCO
+## Cost Estimation and TCO Modeling
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
 TCO =
@@ -612,7 +612,7 @@ TCO =
   + MigrationAndSupport
 ~~~
 
-Có thể chia theo năm hoặc release:
+Costs can be broken down by year or release:
 
 ~~~text
 AnnualCost(t) =
@@ -623,248 +623,248 @@ AnnualCost(t) =
   + MigrationCost(t)
 ~~~
 
-### Chi phí ban đầu
+### Initial costs
 
-Bao gồm discovery, design, parser/runtime, host integration, tooling tối thiểu, test và initial rollout.
+Include discovery, design, parser/runtime, host integration, baseline tooling, tests, and initial rollout.
 
-### Chi phí định kỳ
+### Recurring costs
 
-Bao gồm:
+Include:
 - Bug fixes.
 - Feature development.
 - Security updates.
-- Runtime upgrade.
-- Compatibility tests.
+- Runtime upgrades.
+- Compatibility testing.
 - Support.
 - Infrastructure.
 - Documentation.
-- Migration.
+- Migrations.
 
-### Chi phí theo quy mô
+### Scaling costs
 
-Một số chi phí tăng theo:
-- Số module.
-- Số rule.
-- Số người viết DSL.
-- Số tenant.
-- Số runtime version.
-- Số plugin.
-- Số backend.
+Several costs scale with:
+- Number of modules.
+- Number of rules.
+- Number of DSL authors.
+- Number of tenants.
+- Number of runtime versions.
+- Number of plugins.
+- Number of backends.
 - Execution volume.
 
-Mô hình cần tránh giả định chi phí tăng tuyến tính. Ví dụ, số cặp version compatibility có thể tăng nhanh khi số version được hỗ trợ tăng.
+Avoid assuming linear cost growth. For instance, version compatibility pairs can grow quadratically as supported versions increase.
 
 ### Scenario analysis
 
-Nên lập ít nhất ba kịch bản:
-- Conservative: adoption thấp, lợi ích nhỏ, support cao.
-- Expected: mức sử dụng dự kiến và chi phí theo estimate.
-- Growth: adoption lớn, nhiều integration và feature mới.
+Model at least three scenarios:
+- Conservative: low adoption, modest benefit, high support load.
+- Expected: projected usage and estimated costs.
+- Growth: wide adoption, many integrations and new features.
 
-Mỗi kịch bản cần ghi giả định, nguồn dữ liệu và độ không chắc chắn.
+Document assumptions, data sources, and uncertainty for each scenario.
 
 ### Contingency
 
-Estimate cần buffer cho:
-- Grammar redesign.
-- Semantic ambiguity.
-- Integration discovery.
+Estimates need buffers for:
+- Grammar redesigns.
+- Semantic ambiguities.
+- Integration discoveries.
 - Security findings.
 - Performance tuning.
-- Migration issue.
-- Tooling gap.
+- Migration issues.
+- Tooling gaps.
 
-Buffer không nên được dùng để che một phạm vi chưa xác định. Những unknown lớn cần được giảm bằng prototype hoặc spike.
+Do not use buffers to mask an undefined scope. Reduce major unknowns through prototypes or spikes.
 
-## Định lượng lợi ích và ROI
+## Quantifying Benefits and ROI
 
-Chi phí chỉ có ý nghĩa khi so với lợi ích hoặc phương án thay thế.
+Cost is meaningful only when compared against benefits or alternatives.
 
-### Lợi ích năng suất
+### Productivity benefits
 
-Có thể đo:
-- Thời gian tạo rule trước/sau.
-- Thời gian review.
-- Thời gian debug.
-- Số lần cần developer can thiệp.
-- Số lỗi cấu hình.
-- Thời gian release.
-- Số workflow được tái sử dụng.
+Measurable indicators:
+- Rule authoring time before/after.
+- Review time.
+- Debugging time.
+- Frequency of developer intervention.
+- Configuration defect counts.
+- Release lead time.
+- Reusable workflows count.
 
-### Lợi ích chất lượng
+### Quality benefits
 
-- Giảm lỗi do type checking.
-- Diagnostics rõ hơn.
-- Validation trước runtime.
-- Audit tốt hơn.
-- Behavior nhất quán giữa môi trường.
-- Giảm lỗi do copy/paste.
-- Giảm rủi ro quyền thực thi.
+- Fewer errors caught by type checking.
+- Clearer diagnostics.
+- Pre-runtime validation.
+- Stronger auditability.
+- Consistent behavior across environments.
+- Fewer copy/paste bugs.
+- Reduced execution-privilege risks.
 
-### Lợi ích tổ chức
+### Organizational benefits
 
-- Domain expert tự quản lý phần rule được cho phép.
-- Developer tập trung vào platform thay vì chỉnh từng rule.
-- Chuẩn hóa vocabulary giữa team.
-- Tái sử dụng definition.
-- Giảm thời gian onboarding nếu DSL rõ và có tooling.
+- Domain experts manage authorized rules independently.
+- Developers focus on the platform instead of tweaking individual rules.
+- Standardized vocabulary across teams.
+- Definition reuse.
+- Shorter onboarding when the DSL is clear and well-tooled.
 
 ### ROI
 
-Một cách tính đơn giản:
+A simple formula:
 
 ~~~text
 ROI = (MeasuredBenefit - TotalCost) / TotalCost
 ~~~
 
-Cần xác định kỳ đo và loại benefit. Không nên cộng hai lần cùng một lợi ích, ví dụ thời gian developer tiết kiệm đã được tính trong productivity gain thì không cộng lại như labor saving.
+Define the measurement period and benefit categories clearly. Avoid double-counting the same gain—for example, counting saved developer hours under productivity gains and again as labor savings.
 
 ### Break-even point
 
-Nếu lợi ích tích lũy mỗi tháng là B và chi phí ban đầu là C0, có thể ước lượng thời điểm hòa vốn khi:
+If monthly cumulative net benefit is `B` and upfront cost is `C0`, break-even occurs when:
 
 ~~~text
 CumulativeBenefit(t) >= C0 + CumulativeOperatingCost(t)
 ~~~
 
-Mô hình cần dùng số liệu thực tế hoặc giả định được công bố. Không nên trình bày một tháng hòa vốn chính xác nếu dữ liệu đầu vào còn bất định.
+Ground models in empirical data or stated assumptions. Do not present an exact break-even month when inputs remain uncertain.
 
-### Avoided cost
+### Avoided costs
 
-DSL có thể giảm chi phí của phương án hiện tại như:
-- Mỗi thay đổi rule phải tạo release code mới.
-- Cấu hình thủ công giữa môi trường.
-- Debug lỗi do schema không rõ.
-- Duy trì nhiều script không thống nhất.
+A DSL can reduce costs of the current approach, such as:
+- Needing a new code release for every rule tweak.
+- Manual per-environment configuration.
+- Debugging unclear schema failures.
+- Maintaining fragmented ad-hoc scripts.
 
-Avoided cost cần có baseline. Nếu không có dữ liệu về quy trình hiện tại, benefit chỉ là giả thuyết.
+Avoided costs need a baseline. Without data on the current process, claimed benefits are purely hypothetical.
 
-## Chi phí cơ hội và lựa chọn thay thế
+## Opportunity Cost and Alternatives
 
-Xây DSL chiếm thời gian của những người có thể làm sản phẩm hoặc cải thiện hệ thống hiện tại.
+Building a DSL occupies engineers who could otherwise build product features or improve existing systems.
 
 ### Opportunity cost
 
-Nếu nhóm dành sáu tháng xây runtime, họ có thể không hoàn thành các feature khác trong cùng thời gian. Opportunity cost cần được xem trong business case.
+If a team spends six months building a runtime, other features wait during that time. Opportunity cost belongs in the business case.
 
-### Extend existing platform
+### Extending an existing platform
 
-Có thể mở rộng config system, API builder, workflow engine hoặc rule framework hiện tại. Chi phí thường thấp hơn custom DSL nếu kiến trúc đã phù hợp, nhưng có thể tạo giới hạn về UX hoặc semantics.
+Extending an existing config system, API builder, workflow engine, or rule framework generally costs less than a custom DSL when architectures align, though UX or semantics may be constrained.
 
 ### Convention over language
 
-Một số vấn đề có thể giải quyết bằng convention, schema validation và code generation thay vì ngôn ngữ mới.
+Some needs can be solved via conventions, schema validation, and code generation rather than inventing a new language.
 
-### Human workflow
+### Human workflows
 
-Nếu thay đổi rất hiếm và cần review chuyên môn cao, một quy trình form hoặc admin UI có thể ít tốn kém hơn DSL text.
+If changes are rare and require specialist review, a structured form or admin UI may cost less than a text-based DSL.
 
 ### Cost of not building
 
-Không xây DSL cũng có chi phí:
-- Rule phân tán trong code.
-- Copy/paste.
-- Release chậm.
-- Khó audit.
-- Người dùng phụ thuộc developer.
-- Thiếu validation và tooling.
-- Khó chuẩn hóa.
+Not building a DSL also carries costs:
+- Rules scattered across codebases.
+- Copy/paste duplication.
+- Slow releases.
+- Difficult audits.
+- User dependence on developers.
+- Lack of validation and tooling.
+- Poor standardization.
 
-Business case cần so sánh cả chi phí tiếp tục cách hiện tại.
+A business case should compare against the cost of continuing the status quo.
 
-## Trade-off giữa phạm vi DSL và chi phí
+## Trade-Off Between DSL Scope and Cost
 
-Một DSL có thể phát triển theo nhiều mức.
+A DSL can be scoped across several tiers.
 
 ### Narrow DSL
 
-Chỉ hỗ trợ một tập construct nhỏ cho một domain cụ thể.
+Supports only a small set of constructs for a specific domain.
 
-Ưu điểm:
-- Grammar và runtime đơn giản.
-- Dễ học.
-- Dễ validate.
-- Attack surface nhỏ.
-- Test matrix hạn chế.
+Pros:
+- Simple grammar and runtime.
+- Easy to learn.
+- Easy to validate.
+- Small attack surface.
+- Bounded test matrix.
 
-Hạn chế:
-- Ít linh hoạt.
-- Có thể cần mở rộng khi use case mới xuất hiện.
-- Một số logic phải đặt trong host code.
+Limitations:
+- Less flexible.
+- May require expansion when new use cases emerge.
+- Some logic remains in host code.
 
 ### General-purpose-like DSL
 
-Hỗ trợ variable, function, loop, module, type, exception và control flow tổng quát.
+Supports variables, functions, loops, modules, types, exceptions, and general control flow.
 
-Ưu điểm:
-- Biểu đạt được nhiều logic.
-- Có thể tái sử dụng nhiều domain.
-- Giảm nhu cầu thêm host function cho từng case.
+Pros:
+- Expresses broad logic.
+- Reusable across domains.
+- Reduces need to add host functions per case.
 
-Chi phí:
-- Type system và semantics phức tạp.
-- Debugger và tooling lớn.
-- Security sandbox khó hơn.
-- Compatibility burden tăng.
-- Người dùng cần học nhiều hơn.
+Costs:
+- Complex type system and semantics.
+- Large debugger and tooling effort.
+- Harder security sandboxing.
+- Heavier compatibility burden.
+- Higher learning cost for users.
 
-### Declarative hay imperative
+### Declarative vs. imperative
 
-Declarative DSL có thể để runtime quyết định cách thực thi, phù hợp query, policy và configuration. Imperative DSL mô tả thứ tự hành động rõ hơn nhưng cần quản lý control flow, state và side effect.
+Declarative DSLs let the runtime choose execution strategies, fitting queries, policies, and configurations. Imperative DSLs make action order explicit, yet require managing control flow, state, and side effects.
 
-### Static hay dynamic typing
+### Static vs. dynamic typing
 
-Static typing giúp phát hiện lỗi sớm nhưng cần schema và type inference. Dynamic typing linh hoạt hơn nhưng tăng runtime checks và có thể làm diagnostics muộn.
+Static typing catches errors early while requiring schemas and type inference. Dynamic typing offers flexibility at the cost of runtime checks and delayed diagnostics.
 
-### Embedded hay standalone
+### Embedded vs. standalone
 
-Embedded DSL tận dụng host language và runtime nhưng phụ thuộc host API. Standalone DSL có thể portable hơn nhưng cần compiler/runtime và tooling độc lập.
+Embedded DSLs leverage the host language and runtime while coupling to host APIs. Standalone DSLs can be more portable while requiring an independent compiler/runtime and toolchain.
 
-Mỗi lựa chọn thay đổi chi phí ban đầu và chi phí bảo trì. Không có thiết kế miễn phí; cần chọn theo người dùng và use case thực tế.
+Every choice shifts upfront cost and maintenance cost. No design is free; choose according to actual users and use cases.
 
-## Phạm vi MVP và đầu tư theo giai đoạn
+## MVP Scope and Phased Investment
 
-Một cách kiểm soát chi phí là triển khai theo giai đoạn với tiêu chí mở rộng rõ.
+One way to control costs is phased delivery with clear expansion criteria.
 
-### Phase 1: Validate problem
+### Phase 1: Validate the problem
 
-- Chọn một use case có giá trị.
-- Thu thập ví dụ source thực tế.
-- Xác định user và workflow.
-- So sánh giải pháp hiện tại.
-- Xây prototype nhỏ.
-- Đo thời gian và lỗi hiện tại.
+- Select one high-value use case.
+- Collect real source examples.
+- Identify users and workflows.
+- Compare against current solutions.
+- Build a small prototype.
+- Measure current authoring time and error rates.
 
 ### Phase 2: Minimum usable DSL
 
-MVP nên có:
-- Grammar tối thiểu.
-- Type/value model cần thiết.
-- Diagnostics cơ bản.
-- Runtime hoặc evaluator.
-- Host binding tối thiểu.
+An MVP should include:
+- Minimal grammar.
+- Essential type/value model.
+- Basic diagnostics.
+- Runtime or evaluator.
+- Minimal host bindings.
 - Test harness.
-- Documentation và examples.
-- Version declaration nếu source sẽ được lưu lâu dài.
+- Documentation and examples.
+- Version declarations if source files will be persisted long-term.
 
-Không nên bỏ qua security hoặc validation chỉ vì là MVP nếu DSL có thể thực thi side effect.
+Do not skip security or validation in an MVP if the DSL can trigger side effects.
 
 ### Phase 3: Adoption pilot
 
-Thử với một nhóm người dùng:
-- Quan sát thời gian viết và review.
-- Thu thập lỗi syntax/semantic.
-- Đánh giá diagnostics.
-- Đo số lần cần hỗ trợ.
-- Kiểm tra security và operational flow.
-- Xác định feature thực sự cần tiếp theo.
+Trial with a pilot user group:
+- Observe authoring and review times.
+- Collect syntax/semantic errors.
+- Evaluate diagnostics.
+- Track support requests.
+- Verify security and operational flows.
+- Identify which features are genuinely needed next.
 
 ### Phase 4: Production hardening
 
-Bổ sung theo rủi ro:
+Add capabilities driven by risk:
 - Permission model.
-- Audit.
-- Versioning và migration.
+- Auditing.
+- Versioning and migration.
 - Compatibility tests.
 - Performance controls.
 - Backup/restore.
@@ -873,135 +873,135 @@ Bổ sung theo rủi ro:
 
 ### Phase 5: Scale
 
-Chỉ mở rộng plugin ecosystem, multiple backend, advanced optimizer hoặc language features khi có nhu cầu và owner.
+Expand to plugin ecosystems, multiple backends, advanced optimizers, or broader language features only when demand and ownership are clear.
 
-### Stage gate
+### Stage gates
 
-Mỗi phase cần tiêu chí tiếp tục hoặc dừng. Ví dụ:
-- User có thể tự viết và hiểu diagnostics?
-- Lợi ích đo được so với baseline?
-- Host integration có thể vận hành?
-- Security review chấp nhận?
-- Chi phí support nằm trong capacity?
-- Có roadmap cho migration và compatibility?
+Each phase needs go/no-go criteria, such as:
+- Can users author code and understand diagnostics independently?
+- Are measurable gains visible over the baseline?
+- Is host integration operable?
+- Has security review signed off?
+- Does support load fit team capacity?
+- Is there a roadmap for migration and compatibility?
 
-## Quản lý uncertainty trong estimate
+## Managing Uncertainty in Estimates
 
-Chi phí DSL có nhiều unknown, đặc biệt khi domain và user chưa rõ.
+DSL costs carry significant unknowns, especially when domains and users are still emerging.
 
-### Estimate theo độ tin cậy
+### Confidence-tiered estimation
 
-Có thể chia:
-- Known work: đã hiểu và có pattern.
-- Probable work: có thể ước lượng nhưng còn dependency.
-- Unknown work: cần spike hoặc prototype.
+Separate estimates into:
+- Known work: understood with established patterns.
+- Probable work: estimable yet dependent on external pieces.
+- Unknown work: requires a spike or prototype.
 
-Không nên gán một con số chính xác cho phần unknown mà không ghi giả định.
+Never assign a false point estimate to unknown work without stating assumptions.
 
-### Technical spike
+### Technical spikes
 
-Spike nên trả lời một câu hỏi cụ thể:
-- Parser framework nào phù hợp?
-- Có thể tích hợp transaction context không?
-- Language Server có đáp ứng completion/diagnostics không?
-- Host API mapping có an toàn không?
-- Runtime có đáp ứng latency không?
+A spike should answer a specific question:
+- Which parser framework fits best?
+- Can transaction context integrate cleanly?
+- Can the Language Server meet completion/diagnostic targets?
+- Is host API mapping safe?
+- Does the runtime meet latency targets?
 
-Spike có timebox và deliverable. Nó không nên biến thành implementation production không có design review.
+Spikes have a timebox and concrete deliverables. They must not slip into production without a design review.
 
 ### Risk register
 
-Có thể ghi:
-- Rủi ro.
-- Xác suất.
-- Tác động.
-- Dấu hiệu nhận biết.
-- Giảm thiểu.
+Track:
+- Risk.
+- Likelihood.
+- Impact.
+- Early indicators.
+- Mitigation.
 - Owner.
-- Chi phí dự phòng.
+- Contingency reserve.
 
-Ví dụ, grammar khó mở rộng có thể được giảm bằng parser prototype và grammar review trước khi thêm nhiều feature.
+For example, grammar extensibility risk can be mitigated via a parser prototype and grammar review before adding many features.
 
 ### Sensitivity analysis
 
-Thay đổi giả định như số người dùng, số rule, số lần execution, support window hoặc số backend để xem TCO nhạy với yếu tố nào nhất.
+Vary assumptions such as user counts, rule counts, execution volume, support windows, or backend counts to see which factors drive TCO most.
 
-Nếu cost chủ yếu phụ thuộc số language version được hỗ trợ, có thể giới hạn support window. Nếu cost chủ yếu nằm ở training, cần cải thiện UX và documentation.
+If cost is dominated by the number of supported language versions, tighten the support window. If cost is dominated by training, invest in UX and documentation.
 
-## Quản trị scope và kiểm soát chi phí
+## Scope Governance and Cost Control
 
-Một DSL có thể bị mở rộng liên tục vì mỗi team muốn thêm construct riêng.
+A DSL tends to grow continuously as teams request domain-specific constructs.
 
 ### Feature request process
 
-Mỗi đề xuất nên có:
+Every proposal should document:
 - Use case.
-- Người dùng hưởng lợi.
-- Workaround hiện tại.
-- Chi phí implementation.
-- Chi phí tooling và test.
-- Ảnh hưởng compatibility.
+- Benefiting users.
+- Current workaround.
+- Implementation cost.
+- Tooling and test cost.
+- Compatibility impact.
 - Security impact.
 - Maintenance owner.
 
-### Language design review
+### Language design reviews
 
-Feature mới cần được đánh giá về:
-- Grammar conflict.
+Evaluate new features for:
+- Grammar conflicts.
 - Semantics.
-- Type interaction.
-- Host API.
+- Type interactions.
+- Host API impact.
 - Runtime cost.
 - Diagnostics.
 - Versioning.
 - Documentation.
 - Migration.
 
-### Extension point
+### Extension points
 
-Thay vì thêm mọi syntax vào core, có thể dùng plugin hoặc extension point. Tuy nhiên, plugin ecosystem có chi phí versioning, security và support. Extension không miễn phí.
+Instead of putting every syntax request in the core, consider plugins or extension points. Still, plugin ecosystems carry versioning, security, and support costs—extensions are not free.
 
 ### Avoid feature accumulation
 
-Một feature ít được dùng vẫn có thể tạo maintenance burden. Có thể đo usage và deprecate feature không còn giá trị, nhưng cần migration path.
+Rarely used features still impose maintenance overhead. Measure usage and deprecate low-value features with clear migration paths.
 
-### Scope freeze trước release
+### Scope freeze before release
 
-Trước release, cần đóng scope và ưu tiên correctness, migration, diagnostics và documentation. Thêm feature muộn có thể làm tăng regression risk và test matrix.
+Freeze scope ahead of releases and prioritize correctness, migration, diagnostics, and documentation. Late features increase regression risk and expand test matrices.
 
-## Đánh giá chi phí theo từng loại DSL
+## Cost Profiles by DSL Category
 
-Các loại DSL có cost profile khác nhau.
+Different categories of DSLs exhibit different cost drivers.
 
-| Loại DSL | Chi phí thường nổi bật |
+| DSL category | Typically dominant costs |
 |---|---|
-| Configuration DSL | Schema, validation, environment overlay, secrets |
-| Rule DSL | Type system, explain, authoring UX, audit |
+| Configuration DSL | Schemas, validation, environment overlays, secrets |
+| Rule DSL | Type system, explainability, authoring UX, auditing |
 | Query DSL | Optimizer, backend mapping, plan diagnostics |
-| Workflow DSL | Durable state, retry, timer, compensation |
-| Build/deploy DSL | Sandbox, permissions, artifact provenance |
+| Workflow DSL | Durable state, retries, timers, compensation |
+| Build/deploy DSL | Sandboxing, permissions, artifact provenance |
 | Template DSL | Escaping, output safety, context mapping |
-| Policy DSL | Authorization, determinism, audit, testability |
+| Policy DSL | Authorization, determinism, auditing, testability |
 | Data transformation DSL | Type mapping, streaming, performance, schema evolution |
 
-Không nên dùng một estimate mẫu cho mọi DSL. Một workflow DSL có thể cần durable execution và recovery, trong khi configuration DSL có thể tập trung vào schema, merge và secret handling.
+Do not reuse one generic estimate template across all DSL types. A workflow DSL may center on durable execution and recovery, while a configuration DSL focuses on schemas, merging, and secret handling.
 
-## Ví dụ lập business case cho DSL rule
+## Example: Building a Business Case for a Rule DSL
 
-Giả sử một tổ chức hiện có 500 rule nghiệp vụ được triển khai bằng code. Mỗi thay đổi rule cần developer sửa code, review và release. Tổ chức cân nhắc DSL để domain analyst có thể chỉnh một số rule trong phạm vi được kiểm soát.
+Suppose an organization currently maintains 500 business rules in application code. Every rule change requires a developer to edit code, review, and deploy a release. The organization considers a DSL so domain analysts can adjust controlled subsets of rules.
 
-Business case cần thu thập:
-- Số thay đổi rule mỗi tháng.
-- Thời gian developer cho mỗi thay đổi.
-- Thời gian analyst viết và review.
-- Số lỗi do thay đổi rule.
-- Thời gian release.
-- Chi phí xây language/runtime/tooling.
-- Chi phí training.
-- Chi phí support và governance.
-- Chi phí migration 500 rule ban đầu.
+The business case should gather:
+- Monthly rule changes.
+- Developer hours per change.
+- Analyst authoring and review hours.
+- Defects caused by rule changes.
+- Release lead time.
+- Cost to build the language/runtime/tooling.
+- Training cost.
+- Support and governance cost.
+- Initial migration cost for the 500 rules.
 
-Có thể lập mô hình:
+Model the comparison:
 
 ~~~text
 CurrentAnnualCost =
@@ -1021,120 +1021,120 @@ AnnualNetBenefit =
   CurrentAnnualCost - DslAnnualCost
 ~~~
 
-Các con số phải được lấy từ dữ liệu tổ chức. Không nên giả định toàn bộ 500 rule có thể chuyển tự động hoặc analyst có thể tự quản lý mọi rule.
+Ground all numbers in organizational data. Never assume all 500 rules migrate automatically or that analysts can manage every rule independently.
 
-### Phân loại rule trước khi migrate
+### Categorizing rules before migration
 
-Có thể chia:
-- Rule đơn giản, deterministic, ít side effect.
-- Rule cần dữ liệu host.
-- Rule có nhiều dependency.
-- Rule nhạy cảm về tài chính hoặc bảo mật.
-- Rule cần gọi external service.
-- Rule có behavior lịch sử khó xác định.
+Group rules into:
+- Simple, deterministic rules with minimal side effects.
+- Rules requiring host data.
+- Rules with complex dependencies.
+- Financially or security-sensitive rules.
+- Rules calling external services.
+- Rules with poorly understood historical behavior.
 
-MVP có thể chỉ hỗ trợ nhóm đầu. Nhóm còn lại cần host API hoặc workflow phức tạp hơn.
+The MVP may target only the first group. The remaining groups require host APIs or richer workflows.
 
-### Đo pilot
+### Measuring the pilot
 
-Chọn một nhóm rule đại diện, đo:
-- Thời gian chuyển đổi.
-- Thời gian viết rule mới.
-- Tỷ lệ warning/error.
-- Thời gian review.
-- Số lần support.
+Select a representative batch of rules and measure:
+- Conversion time.
+- New rule authoring time.
+- Warning/error rates.
+- Review time.
+- Support frequency.
 - Runtime performance.
-- Incident hoặc rollback.
+- Incidents or rollbacks.
 
-Dùng dữ liệu pilot để cập nhật TCO thay vì dựa vào estimate ban đầu.
+Update the TCO model using pilot measurements instead of relying on initial estimates.
 
-## Những dấu hiệu cho thấy chi phí đang vượt lợi ích
+## Warning Signs That Costs Are Exceeding Benefits
 
-Một DSL có thể đã trở thành gánh nặng nếu:
-- Chỉ một nhóm nhỏ hiểu cách sử dụng.
-- Người dùng vẫn phải nhờ developer sửa mọi rule.
-- Tooling thiếu diagnostics và debug.
-- Nhiều workaround trong host code.
-- Compatibility matrix quá rộng.
-- Migration liên tục bị trì hoãn.
-- Runtime cần nhiều special case.
-- Plugin API khó duy trì.
-- Security review quá tốn kém cho mỗi feature.
-- Infrastructure cost tăng nhanh hơn workload.
-- Feature mới ít được sử dụng.
-- Chi phí support cao hơn thời gian tiết kiệm.
+A DSL may have become a net burden if:
+- Only a tiny group understands how to use it.
+- Users still ask developers to edit every rule.
+- Tooling lacks diagnostics and debugging.
+- Workarounds proliferate in host code.
+- The compatibility matrix has grown unwieldy.
+- Migrations keep getting postponed.
+- The runtime requires numerous special cases.
+- The plugin API is painful to maintain.
+- Security reviews are prohibitively expensive per feature.
+- Infrastructure costs outpace workload growth.
+- New features go largely unused.
+- Support costs exceed saved engineering time.
 
-Các dấu hiệu này không nhất thiết có nghĩa phải bỏ DSL. Có thể thu hẹp phạm vi, cải thiện tooling, giảm version support hoặc chuyển một số logic về host.
+These signs do not automatically mean abandoning the DSL. You can narrow scope, invest in tooling, shrink supported version windows, or move specialized logic back to the host.
 
-## Những lỗi thường gặp khi ước lượng chi phí
+## Common Cost Estimation Mistakes
 
-### Chỉ estimate parser
+### Estimating only the parser
 
-Parser chỉ là một phần của hệ sinh thái. Cần tính semantic analysis, runtime, tooling, integration và operations.
+The parser is just one piece of the ecosystem. Account for semantic analysis, runtime, tooling, integration, and operations.
 
-### Coi MVP là prototype
+### Confusing an MVP with a prototype
 
-Một prototype có thể bỏ qua security, versioning và recovery. MVP production cần đủ khả năng vận hành cho use case thực tế.
+A prototype can skip security, versioning, and recovery. A production MVP must be operable for real use cases.
 
-### Không tính chi phí người dùng
+### Ignoring user-side costs
 
-Training, documentation, review và support là chi phí thật. Nếu user không thể tự sử dụng, lợi ích trao quyền không xuất hiện.
+Training, documentation, reviews, and support are real costs. If users cannot work autonomously, empowerment gains never materialize.
 
-### Bỏ qua migration và compatibility
+### Neglecting migration and compatibility
 
-Source được lưu lâu dài tạo nghĩa vụ hỗ trợ. Không có versioning và migration plan sẽ làm chi phí nâng cấp tăng mạnh.
+Long-lived source files create support obligations. Without versioning and migration plans, upgrade costs escalate sharply.
 
-### Xây quá tổng quát từ đầu
+### Over-generalizing from day one
 
-Type system, module system, plugin và control flow tổng quát có thể vượt nhu cầu ban đầu. Mở rộng khi có evidence giúp giảm cost.
+Full type systems, module systems, plugins, and general control flow often exceed initial needs. Expand based on evidence to control costs.
 
-### Bỏ qua security
+### Overlooking security
 
-DSL có thể thực thi action hoặc truy cập dữ liệu. Permission, sandbox và audit cần được tính từ đầu.
+A DSL can execute actions or access sensitive data. Permissions, sandboxes, and auditing must be budgeted from the outset.
 
-### Đếm benefit trùng lặp
+### Double-counting benefits
 
-Thời gian tiết kiệm của developer, giảm release lead time và giảm labor cost có thể là cùng một lợi ích được nhìn từ nhiều góc. Cần tránh double counting.
+Saved developer time, shorter release cycles, and lower labor costs may represent the same gain counted from different angles. Avoid double-counting.
 
-### Không tính opportunity cost
+### Ignoring opportunity cost
 
-Đội ngũ xây DSL có thể đang trì hoãn feature khác. Business case cần so sánh với phương án thay thế.
+Engineers building the DSL are delaying other initiatives. Compare against alternative investments in the business case.
 
-### Không có owner dài hạn
+### Lacking a long-term owner
 
-Nếu không có team sở hữu language core và migration, chi phí sẽ dồn vào một số developer hoặc tạo technical debt.
+Without a team owning the language core and migrations, burden falls on a few individuals or turns into technical debt.
 
-### Không đo sau rollout
+### Skipping post-rollout measurement
 
-Không có baseline và telemetry thì không biết DSL có đạt mục tiêu năng suất hoặc chất lượng hay không.
+Without baselines and telemetry, you cannot tell whether the DSL achieved productivity or quality goals.
 
-## Quy trình đánh giá và quản lý chi phí phát triển DSL
+## Process for Assessing and Managing DSL Development Cost
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical workflow can follow these steps:
 
-1. **Xác định pain point:** ghi nhận chi phí và hạn chế của cách làm hiện tại.
-2. **Xác định người dùng:** developer, analyst, operator, tenant admin và reviewer.
-3. **Thu thập use case:** chọn ví dụ thực tế và phân loại độ phức tạp.
-4. **So sánh phương án:** config/schema, expression library, framework có sẵn, embedded DSL hoặc custom DSL.
-5. **Định nghĩa phạm vi:** chọn construct tối thiểu và các giới hạn có chủ đích.
-6. **Ước lượng language core:** grammar, type system, semantics, parser, runtime.
-7. **Ước lượng tooling:** diagnostics, formatter, IDE, CLI, debugger và documentation.
-8. **Ước lượng host integration:** data, API, transaction, auth, event và persistence.
-9. **Ước lượng quality:** unit, integration, compatibility, performance và security testing.
-10. **Ước lượng lifecycle:** versioning, migration, support, operations và retirement.
-11. **Lập TCO scenarios:** initial cost, recurring cost, scale assumptions và contingency.
-12. **Định lượng benefit:** baseline, productivity, error reduction, release time và avoided cost.
-13. **Chạy prototype/pilot:** kiểm chứng unknown và thu dữ liệu thực tế.
-14. **Đặt stage gate:** tiếp tục, thu hẹp hoặc dừng theo tiêu chí.
-15. **Theo dõi sau release:** đo adoption, support load, runtime cost và migration debt.
-16. **Review scope định kỳ:** loại bỏ feature không còn giá trị và đầu tư vào tooling có tác động lớn.
+1. **Identify pain points:** document the costs and limitations of the current approach.
+2. **Identify users:** developers, analysts, operators, tenant admins, and reviewers.
+3. **Collect use cases:** gather real examples and classify complexity.
+4. **Compare alternatives:** config/schema, expression libraries, existing frameworks, embedded DSLs, or custom DSLs.
+5. **Define scope:** select minimal constructs and intentional limits.
+6. **Estimate language core:** grammar, type system, semantics, parser, runtime.
+7. **Estimate tooling:** diagnostics, formatter, IDE, CLI, debugger, and documentation.
+8. **Estimate host integration:** data, APIs, transactions, auth, events, and persistence.
+9. **Estimate quality:** unit, integration, compatibility, performance, and security testing.
+10. **Estimate lifecycle:** versioning, migration, support, operations, and retirement.
+11. **Build TCO scenarios:** initial cost, recurring costs, scaling assumptions, and contingency.
+12. **Quantify benefits:** baseline, productivity, defect reduction, release time, and avoided costs.
+13. **Run prototypes/pilots:** resolve unknowns and gather empirical data.
+14. **Enforce stage gates:** proceed, narrow scope, or stop against explicit criteria.
+15. **Track post-release metrics:** adoption, support load, runtime costs, and migration debt.
+16. **Review scope periodically:** retire low-value features and invest in high-impact tooling.
 
-Một decision record nên lưu assumptions, alternatives, estimate range, risks, owner và tiêu chí đánh giá lại. Điều này giúp quyết định xây DSL có thể được xem xét lại khi số người dùng, use case hoặc chi phí vận hành thay đổi.
+A decision record should document assumptions, alternatives, estimate ranges, risks, owners, and reassessment triggers. This allows revisiting the decision to build a DSL as user counts, use cases, or operating costs evolve.
 
-## Kết luận
+## Conclusion
 
-Chi phí phát triển DSL bao gồm toàn bộ vòng đời: discovery, language design, parser/runtime, tooling, host integration, testing, adoption, operations, compatibility và migration. Parser có thể là phần dễ nhìn thấy nhất, nhưng diagnostics, security, versioning, workflow recovery, documentation và support thường quyết định chi phí sở hữu dài hạn.
+DSL development cost spans the entire lifecycle: discovery, language design, parser/runtime, tooling, host integration, testing, adoption, operations, compatibility, and migration. While the parser is often the most visible component, diagnostics, security, versioning, workflow recovery, documentation, and support usually dominate long-term total cost of ownership.
 
-Đánh giá hợp lý cần so sánh custom DSL với configuration schema, expression library, workflow/rule engine hoặc ngôn ngữ có sẵn. TCO cần tính cả chi phí trực tiếp, gián tiếp, opportunity cost và chi phí duy trì nhiều version. Lợi ích phải được đo bằng baseline như thời gian tạo rule, release lead time, lỗi, support load và khả năng tái sử dụng.
+A sound evaluation weighs a custom DSL against configuration schemas, expression libraries, existing workflow/rule engines, or general-purpose languages. TCO must capture direct, indirect, opportunity, and multi-version maintenance costs. Benefits must be measured against concrete baselines such as rule-authoring time, release lead time, defect rates, support load, and reuse.
 
-Một cách giảm rủi ro là bắt đầu bằng phạm vi hẹp, kiểm chứng bằng prototype và pilot, đặt stage gate, rồi mở rộng khi có bằng chứng. DSL chỉ tạo giá trị bền vững khi lợi ích cho người viết và người vận hành lớn hơn chi phí xây dựng, quản trị và duy trì nó.
+One way to limit risk is starting with a narrow scope, validating through prototypes and pilots, enforcing stage gates, and expanding only when backed by evidence. A DSL delivers sustainable value only when the gains for authors and operators exceed the costs of building, governing, and maintaining it.

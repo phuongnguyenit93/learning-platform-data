@@ -1,900 +1,900 @@
-# Liên kết tự chủ của nhóm với mục tiêu và trách nhiệm giải trình
+# Aligning Team Autonomy with Goals and Accountability
 
-## 1. Tự chủ để giao giá trị, không phải tự quyết mọi thứ
+## 1. Autonomy to Deliver Value, Not to Decide Everything Arbitrarily
 
-Một Scrum Team xây dựng nền tảng học trực tuyến được giao mục tiêu **giúp học viên quay lại học dễ dàng hơn**. Product Owner tin tưởng Developers tự thiết kế giải pháp. Một nhóm đề xuất làm hệ thống gợi ý bài học dựa trên trí tuệ nhân tạo, nhóm khác muốn sửa nút “Tiếp tục học”, còn người phụ trách bảo mật cảnh báo việc sử dụng dữ liệu tiến độ có thể vượt phạm vi cho phép.
+A Scrum Team building an online learning platform is given the goal of **helping learners return to studying more easily**. The Product Owner trusts the Developers to design the solution. One group proposes building an AI-based lesson recommendation system, another wants to fix the "Resume Learning" button, while the security lead warns that using progress data may exceed permitted boundaries.
 
-Mọi người đều nói mình đang thực hiện Agile, nhưng ba câu hỏi chưa được trả lời:
+Everyone claims they are doing Agile, yet three questions remain unanswered:
 
-1. **Kết quả nào thật sự quan trọng đối với học viên?** Là tìm được bài tiếp theo, mở bài đúng quyền hay sử dụng gợi ý thông minh?
-2. **Nhóm được tự quyết trong những giới hạn nào?** Có được thay đổi cách dùng dữ liệu cá nhân, ngân sách và hợp đồng API?
-3. **Ai giải trình về kết quả và rủi ro?** Ai xác nhận mục tiêu sản phẩm, ai bảo vệ Definition of Done, ai xử lý khi thử nghiệm gây lỗi?
+1. **Which outcome actually matters to learners?** Is it finding the next lesson, opening a lesson with the right authorization, or using smart recommendations?
+2. **Within what limits can the team make decisions independently?** May they change how personal data, budgets, and API contracts are used?
+3. **Who is accountable for outcomes and risks?** Who confirms the product goal, who protects the Definition of Done, and who handles failures when an experiment causes defects?
 
-Nếu thiếu các câu trả lời, “tự chủ” có thể biến thành mỗi người tự chọn việc mình thích; “quản trị” có thể biến thành mọi thay đổi đều chờ phê duyệt. Cả hai cực đoan đều làm phản hồi chậm, giảm chất lượng và khiến việc phát triển tăng dần khó thực hiện.
+Without these answers, "autonomy" can turn into everyone picking whatever work they like; "governance" can turn into every change waiting for approval. Both extremes slow down feedback, reduce quality, and make incremental development difficult to sustain.
 
-Trong phạm vi **AGILE_DEVELOPMENT**, tự chủ có ý nghĩa khi nhóm **hiểu mục tiêu, được quyền chọn cách đạt mục tiêu trong ranh giới rõ ràng và chịu trách nhiệm minh bạch về chất lượng, kết quả và điều học được**. Đây là cách kết nối các giá trị Agile với user story, Product Backlog, Scrum, Kanban, XP, đo lường luồng và cải tiến liên tục.
+Within the scope of **AGILE_DEVELOPMENT**, autonomy is meaningful when a team **understands the goal, is empowered to choose how to achieve it within clear boundaries, and takes transparent accountability for quality, outcomes, and what is learned**. This is how Agile values connect with user stories, the Product Backlog, Scrum, Kanban, XP, flow metrics, and continuous improvement.
 
-> **Nguyên tắc cốt lõi:** Trao cho nhóm **quyền quyết định gần nơi có thông tin nhất**, đồng thời giữ **mục tiêu chung, giới hạn không thể vượt và cơ chế kiểm tra kết quả** rõ ràng.
+> **Core principle:** Give the team **decision-making authority closest to where the information resides**, while keeping **shared goals, non-negotiable boundaries, and outcome-verification mechanisms** clear.
 
-Một nhóm có tự chủ thực chất không phải nhóm được phép bỏ qua bảo mật, luật hoặc thỏa thuận với người dùng. Đó là nhóm **không cần xin phép cho từng quyết định kỹ thuật nhỏ**, nhưng **biết khi nào phải tham vấn, cung cấp bằng chứng hoặc dừng để xử lý rủi ro**.
+A genuinely autonomous team is not one allowed to ignore security, law, or user agreements. It is a team that **does not need to ask permission for every small technical decision**, yet **knows when to consult, provide evidence, or stop to address risk**.
 
-## 2. Phân biệt tự chủ, quyền hạn, trách nhiệm và trách nhiệm giải trình
+## 2. Distinguishing Autonomy, Authority, Responsibility, and Accountability
 
-Những từ này thường được dùng lẫn nhau, đặc biệt khi công việc trải qua nhiều nhóm.
+These terms are often used interchangeably, especially when work spans multiple teams.
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to Answer | Example |
 | --- | --- | --- |
-| **Autonomy – tự chủ** | Trong phạm vi nào nhóm có thể lựa chọn cách làm? | Developers tự chọn chia lát, thiết kế code và chiến lược test để đạt Sprint Goal |
-| **Authority – thẩm quyền** | Ai được phép ra quyết định cụ thể? | Product Owner quyết định thứ tự Product Backlog; người có thẩm quyền bảo mật chấp thuận ngoại lệ chính sách |
-| **Responsibility – trách nhiệm thực hiện** | Ai sẽ làm việc hoặc phối hợp thực hiện? | Developers triển khai, kiểm thử và tích hợp tính năng |
-| **Accountability – trách nhiệm giải trình** | Ai phải làm rõ kết quả, quyết định và cách xử lý khi không đạt? | Product Owner giải trình về việc quản lý Product Backlog hiệu quả; Developers chịu trách nhiệm về Increment đạt DoD |
-| **Transparency – minh bạch** | Người liên quan nhìn thấy mục tiêu, quyết định và bằng chứng không? | Có Sprint Goal, bản ghi quyết định, tiêu chí chấp nhận và tín hiệu kết quả |
-| **Governance – quản trị** | Cơ chế nào định hướng, đặt ranh giới và giám sát rủi ro? | Chính sách dữ liệu, ngân sách, DoD, quyền quyết định và quy trình xử lý ngoại lệ |
+| **Autonomy** | Within what scope can the team choose how to do the work? | Developers choose vertical slicing, code design, and test strategy to achieve the Sprint Goal |
+| **Authority** | Who is permitted to make a specific decision? | Product Owner decides Product Backlog ordering; security authority approves policy exceptions |
+| **Responsibility** | Who will perform or coordinate the work? | Developers implement, test, and integrate the feature |
+| **Accountability** | Who must account for outcomes, decisions, and corrective actions when targets are missed? | Product Owner is accountable for effective Product Backlog management; Developers are accountable for creating an Increment that meets DoD |
+| **Transparency** | Can stakeholders see goals, decisions, and evidence? | Sprint Goal, decision records, acceptance criteria, and outcome signals exist |
+| **Governance** | What mechanisms set direction, define boundaries, and oversee risk? | Data policies, budgets, DoD, decision rights, and exception-handling processes |
 
-### Một người có thể thực hiện công việc nhưng không có quyền đổi chính sách
+### Someone Can Perform the Work Without Having Authority to Change Policy
 
-Developer được giao xây API ghi danh có thể **tự chọn cấu trúc service**, nhưng không thể tự đổi quy tắc “khóa cần duyệt chỉ cấp quyền sau khi ACTIVE” thành “gửi yêu cầu là được học ngay”. Đó là **quyết định nghiệp vụ và quyền truy cập** cần xác nhận bởi người có thẩm quyền.
+A Developer tasked with building an enrollment API can **freely choose the service structure**, but cannot unilaterally change the rule "courses requiring approval only grant access after ACTIVE" to "sending a request grants immediate access." That is a **business and access-control decision** requiring confirmation by an authorized role.
 
-Ngược lại, Product Owner có trách nhiệm làm rõ giá trị, không nên vì vậy yêu cầu Developers dùng một design pattern hay một thư viện cụ thể khi quyết định kỹ thuật nằm trong phạm vi tự quản của họ.
+Conversely, a Product Owner accountable for clarifying value should not dictate that Developers use a specific design pattern or library when technical decisions fall within the team's self-management scope.
 
-### Accountability không phải tìm người để đổ lỗi
+### Accountability Is Not Finding Someone to Blame
 
-Một lỗi production có thể liên quan yêu cầu mơ hồ, mã sai, test thiếu và quy trình release. **Trách nhiệm giải trình** là khả năng giải thích **điều gì đã được quyết định, bằng chứng nào đã có, tác động ra sao và nhóm sẽ làm gì tiếp theo**. Việc tìm nguyên nhân hệ thống và sửa lỗi không loại bỏ trách nhiệm của từng vai trò, nhưng khác với công kích cá nhân.
+A production incident may involve ambiguous requirements, defective code, missing tests, and release procedures. **Accountability** is the ability to explain **what was decided, what evidence existed, what the impact was, and what the team will do next**. Identifying systemic root causes and fixing defects does not erase role accountability, but it differs from personal blame.
 
-### Tự chủ cũng không đồng nghĩa làm việc một mình
+### Autonomy Does Not Mean Working in Isolation
 
-Nhóm tự quản vẫn cần phối hợp với người dùng, Product Owner, các nhóm API, vận hành và người có chuyên môn. Tự chủ tốt thường **tăng chất lượng trao đổi ngang hàng**, không biến từng người thành một “ốc đảo” không ai hiểu lựa chọn của nhau.
+A self-managing team still needs to collaborate with users, the Product Owner, API teams, operations, and domain specialists. Good autonomy typically **increases the quality of peer collaboration**, rather than turning individuals into isolated silos where no one understands each other's choices.
 
-## 3. Mô hình ba yếu tố: mục tiêu – ranh giới – quyền quyết định
+## 3. The Three-Element Model: Direction – Guardrails – Decision Rights
 
-Một cách thiết kế tự chủ là làm rõ ba thành phần trước khi giao một bài toán:
+One way to design autonomy is to clarify three components before assigning a problem:
 
-1. **Mục tiêu (direction):** người dùng cần đạt điều gì và vì sao điều đó có giá trị?
-2. **Ranh giới (guardrails):** chất lượng tối thiểu, an toàn, dữ liệu, ngân sách, thời gian và cam kết nào phải được bảo vệ?
-3. **Quyền quyết định (decision rights):** trong ranh giới ấy, nhóm tự quyết gì, khi nào cần tham vấn và khi nào cần người khác chấp thuận?
+1. **Direction:** What do users need to achieve, and why is it valuable?
+2. **Guardrails:** What minimum quality, safety, data, budget, timeline, and commitments must be protected?
+3. **Decision rights:** Within those boundaries, what does the team decide alone, when must they consult, and when do they need someone else's approval?
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu sản phẩm và giá trị người dùng"] --> B["Nhóm hiểu vấn đề + kết quả mong muốn"]
-    C["Guardrails: DoD, bảo mật, dữ liệu, ngân sách, chất lượng"] --> B
-    D["Quyền quyết định, quyền tham vấn và escalation"] --> B
-    B --> E["Nhóm tự chọn lát giá trị, thiết kế và cách làm"]
-    E --> F["Increment có thể dùng + dữ liệu thực nghiệm"]
-    F --> G["Minh bạch: outcome, flow, chất lượng, rủi ro"]
-    G --> H["Kiểm tra với PO / stakeholder và thích ứng"]
+    A["Product goal and user value"] --> B["Team understands problem + desired outcome"]
+    C["Guardrails: DoD, security, data, budget, quality"] --> B
+    D["Decision rights, consultation rights, and escalation"] --> B
+    B --> E["Team chooses value slices, design, and approach"]
+    E --> F["Usable Increment + empirical data"]
+    F --> G["Transparency: outcome, flow, quality, risk"]
+    G --> H["Inspect with PO / stakeholders and adapt"]
     H --> A
-    H -. "Cập nhật giới hạn khi có căn cứ" .-> C
+    H -. "Update boundaries when warranted" .-> C
 ~~~
 
-Nếu chỉ có mục tiêu mà không có guardrail, nhóm có thể **giao nhanh nhưng cấp quyền sai**. Nếu chỉ có guardrail mà không trao quyền, nhóm phải xin duyệt từng thay đổi nhỏ. Nếu có quyền nhưng không có mục tiêu, nhóm có thể **tối ưu những chỉ số kỹ thuật không tạo giá trị**.
+With direction alone and no guardrails, a team may **deliver fast but grant incorrect permissions**. With guardrails alone and no empowerment, the team must ask approval for every minor change. With decision rights alone and no clear goal, the team may **optimize technical metrics that create no value**.
 
-### Ví dụ một thỏa thuận ngắn
+### Example of a Short Agreement
 
-> **Mục tiêu:** học viên đủ điều kiện tìm và mở đúng bài tiếp theo nhanh hơn.
+> **Direction:** Eligible learners find and open the right next lesson faster.
 >
-> **Không được đánh đổi:** phân quyền nội dung, tính toàn vẹn tiến độ, dữ liệu cá nhân, Definition of Done và khả năng khôi phục khi release.
+> **Non-negotiable:** Content authorization, progress integrity, personal data protection, Definition of Done, and release recoverability.
 >
-> **Nhóm tự quyết:** chia user story, cách tổ chức mã, kiểm thử, trình tự làm việc, đề xuất thử nghiệm giao diện trong phạm vi được đồng ý.
+> **Team decides independently:** Splitting user stories, code organization, testing, work sequencing, and proposing UI experiments within agreed scope.
 >
-> **Cần tham vấn hoặc phê duyệt:** thay đổi quy tắc ghi danh, dùng dữ liệu cho mục đích mới, hợp đồng API tác động tới bên ngoài, vượt ngân sách hoặc thay đổi chính sách an toàn.
+> **Requires consultation or approval:** Changing enrollment rules, using data for a new purpose, API contracts affecting external consumers, exceeding budget, or changing safety policies.
 >
-> **Bằng chứng:** acceptance tests, dữ liệu mở bài thành công, phản hồi học viên, lỗi và khả năng khôi phục.
+> **Evidence:** Acceptance tests, successful lesson-open metrics, learner feedback, defect rates, and recoverability.
 
-Đây là ví dụ **thiết kế ranh giới**, không phải một mô hình thẩm quyền bắt buộc cho mọi tổ chức. Phân quyền thực tế phải theo cơ cấu, hợp đồng và nghĩa vụ của đơn vị.
+This is an example of **boundary design**, not a mandatory authority model for every organization. Actual delegation must follow each organization's structure, contracts, and obligations.
 
-## 4. Liên kết mục tiêu tổ chức, Product Goal và Sprint Goal
+## 4. Linking Organizational Strategy, Product Goal, and Sprint Goal
 
-Tự chủ không thể vận hành nếu công việc hằng ngày mất kết nối với vấn đề cần giải quyết. Cần làm rõ **vì sao** một Sprint hoặc user story xứng đáng được thực hiện.
+Autonomy cannot operate effectively if daily work loses connection to the problem being solved. It must be clear **why** a Sprint or user story deserves to be done.
 
-### Các lớp mục tiêu hỗ trợ nhau
+### Mutually Supporting Goal Layers
 
-| Cấp/thành phần | Câu hỏi | Ví dụ nền tảng học |
+| Level / Component | Question | Learning Platform Example |
 | --- | --- | --- |
-| **Định hướng chiến lược** | Tổ chức đang cố tạo giá trị bền vững gì? | Giúp người học hoàn thành khóa với trải nghiệm đáng tin |
-| **Product Goal** | Trạng thái tương lai nào của sản phẩm cần đạt? | Người học có thể tiếp tục khóa xuyên thiết bị với tiến độ nhất quán |
-| **Outcome/KPI có ngữ cảnh** | Có dấu hiệu nào cho thấy người dùng đạt lợi ích? | Tỷ lệ học viên quay lại và mở đúng bài tiếp theo |
-| **Sprint Goal** | Vì sao Sprint hiện tại có giá trị thống nhất? | Học viên khóa tuyến tính đủ điều kiện có thể dùng “Tiếp tục học” an toàn |
-| **Product Backlog Items** | Những lát giá trị nào giúp tiến về mục tiêu? | Xác định bài tiếp theo, điều hướng, kiểm tra quyền, đồng bộ |
-| **Definition of Done** | Chất lượng chung để Increment được coi là hoàn tất? | Đã tích hợp, test phù hợp, không có lỗi chặn theo chính sách |
-| **Phản hồi thực tế** | Giả thuyết sản phẩm có đúng không? | Quan sát hành trình, lỗi, hỗ trợ và tỷ lệ sử dụng |
+| **Strategic direction** | What sustainable value is the organization trying to create? | Help learners complete courses with a trustworthy experience |
+| **Product Goal** | What future state of the product needs to be achieved? | Learners can resume courses across devices with consistent progress |
+| **Contextualized Outcome / KPI** | What signals show users are gaining benefit? | Rate of learners returning and opening the right next lesson |
+| **Sprint Goal** | Why does the current Sprint have a coherent purpose? | Eligible linear-course learners can safely use "Resume Learning" |
+| **Product Backlog Items** | Which value slices move toward the goal? | Next-lesson resolution, navigation, authorization checks, synchronization |
+| **Definition of Done** | What shared quality standard makes an Increment complete? | Integrated, appropriately tested, no policy-blocking defects |
+| **Empirical feedback** | Is the product hypothesis right? | Journey observation, errors, support tickets, and usage rates |
 
-Trong Scrum, **Product Goal là commitment của Product Backlog; Sprint Goal là commitment của Sprint Backlog; Definition of Done là commitment của Increment**. Chúng giúp duy trì minh bạch và tập trung vào kết quả thay vì chỉ đếm task.
+In Scrum, **the Product Goal is the commitment of the Product Backlog; the Sprint Goal is the commitment of the Sprint Backlog; the Definition of Done is the commitment of the Increment**. They maintain transparency and keep focus on outcomes rather than merely counting tasks.
 
-### Đây không phải chuỗi mệnh lệnh cứng
+### This Is Not a Rigid Chain of Command
 
-Không nhất thiết mọi tổ chức phải dùng OKR hoặc phân rã một mục tiêu cấp công ty thành hàng chục KPI cá nhân. **Mục tiêu nên kết nối được bằng lý do**, nhưng nhóm vẫn có quyền phản hồi rằng một hướng đi không khả thi, thiếu bằng chứng hoặc có rủi ro.
+Not every organization needs to use OKRs or cascade a company goal into dozens of individual KPIs. **Goals should connect through rationale**, while teams retain the right to give feedback when a direction is unfeasible, lacks evidence, or carries unacceptable risk.
 
-Ví dụ, Product Goal muốn học viên quay lại thường xuyên hơn. Developers có thể chỉ ra vấn đề không nằm ở thiếu thông báo, mà ở việc **đường dẫn tiếp tục học đôi khi sai tiến độ**. Bằng chứng đó có thể khiến Product Owner ưu tiên chất lượng và đồng bộ trước một chiến dịch nhắc học.
+For example, the Product Goal aims for learners to return more frequently. Developers may point out that the issue is not a lack of notifications, but that **the resume-learning path sometimes points to stale progress**. That evidence can lead the Product Owner to prioritize quality and synchronization before a reminder campaign.
 
-### Mục tiêu tốt mô tả kết quả, không ép giải pháp
+### Good Goals Describe Outcomes, Not Forced Solutions
 
-- Thiên về giải pháp: “Trong Sprint này phải viết hệ thống gợi ý AI”.
-- Thiên về outcome: “Học viên đủ điều kiện tìm đúng bài tiếp theo mà không cần hỗ trợ”.
-- Thiên về Sprint Goal có phạm vi: “Trong Sprint này, giao được hành trình tiếp tục học đúng quyền cho khóa tuyến tính và đủ bằng chứng để thử với cohort nhỏ”.
+- Solution-biased: "This Sprint we must build an AI recommendation system."
+- Outcome-oriented: "Eligible learners find the right next lesson without needing support."
+- Scoped Sprint Goal: "This Sprint, deliver properly authorized resume-learning for linear courses with enough evidence to trial with a small cohort."
 
-Mức outcome cho phép nhóm **tự khám phá giải pháp** và thay đổi hướng khi phản hồi cho thấy một phương án đơn giản hơn hiệu quả hơn.
+An outcome-level framing lets the team **explore solutions autonomously** and pivot when feedback shows a simpler option works better.
 
-## 5. Tự quản trong Scrum và những accountability không thể bỏ qua
+## 5. Self-Management in Scrum and Non-Skippable Accountabilities
 
-Scrum Team là **self-managing**: các thành viên cùng quyết định nội bộ **ai làm gì, khi nào và như thế nào** để tạo giá trị. Điều đó không làm các accountability của Scrum biến mất.
+A Scrum Team is **self-managing**: members internally decide **who does what, when, and how** to create value. That does not make Scrum accountabilities disappear.
 
-| Accountability | Trách nhiệm cốt lõi | Liên quan tới tự chủ và giải trình |
+| Accountability | Core Responsibility | Relation to Autonomy and Accountability |
 | --- | --- | --- |
-| **Product Owner** | Tối đa hóa giá trị sản phẩm và quản lý Product Backlog hiệu quả | Làm rõ Product Goal, Product Backlog Items, thứ tự và quyết định sản phẩm trong phạm vi thẩm quyền |
-| **Developers** | Tạo kế hoạch cho Sprint, thích ứng hằng ngày, tuân thủ DoD và chịu trách nhiệm chuyên môn với nhau | Tự chọn cách xây Increment, làm rõ phụ thuộc, bảo vệ chất lượng và chủ động nêu rủi ro |
-| **Scrum Master** | Thiết lập Scrum như được định nghĩa và giúp Scrum Team/đơn vị tăng hiệu quả | Huấn luyện self-management, hỗ trợ loại bỏ trở ngại, giúp các bên hiểu nhịp kiểm tra và thích ứng |
-| **Scrum Team nói chung** | Cộng tác để tạo Increment có giá trị, sử dụng được | Minh bạch về tiến độ, điều đã học và thay đổi cần thiết |
+| **Product Owner** | Maximizing product value and effective Product Backlog management | Clarifies Product Goal, Product Backlog Items, ordering, and product decisions within authority |
+| **Developers** | Creating a plan for the Sprint, adapting daily, adhering to DoD, and holding each other professionally accountable | Choose how to build the Increment, surface dependencies, protect quality, and raise risks proactively |
+| **Scrum Master** | Establishing Scrum as defined and helping the Scrum Team and organization increase effectiveness | Coaches self-management, helps remove impediments, helps stakeholders understand inspect-and-adapt cadence |
+| **Scrum Team as a whole** | Collaborating to create a valuable, useful Increment | Maintains transparency on progress, learnings, and needed changes |
 
-### Những điều không phải Scrum
+### What Is Not Scrum
 
-- Product Owner phân task chi tiết và yêu cầu Developers phải viết mã theo từng bước.
-- Scrum Master là “sếp Sprint” có quyền chấm điểm từng người dựa trên velocity.
-- Developers tự ý thay Product Goal hoặc phạm vi quyền dữ liệu của người dùng mà không trao đổi.
-- Stakeholder dùng Sprint Review như cổng phê duyệt một Increment chưa đáp ứng DoD.
-- Mọi quyết định kỹ thuật đều phải được một hội đồng bên ngoài chấp thuận trước khi thử.
+- The Product Owner assigns detailed tasks and tells Developers how to write code step by step.
+- The Scrum Master acts as a "Sprint boss" grading individuals based on velocity.
+- Developers unilaterally change the Product Goal or user data permissions without discussion.
+- Stakeholders use Sprint Review as an approval gate for an Increment that does not meet DoD.
+- Every technical decision must be approved by an external board before trying anything.
 
-### Một điểm tinh tế: ai quyết định Sprint Goal?
+### A Subtle Point: Who Decides the Sprint Goal?
 
-Product Owner đề xuất hướng giá trị và bối cảnh; **cả Scrum Team cùng làm rõ Sprint Goal trong Sprint Planning**. Developers lựa chọn các Product Backlog Items phù hợp và lập kế hoạch thực hiện. Khi xuất hiện điều mới trong Sprint, Developers thích ứng Sprint Backlog; nếu phạm vi cần thay đổi, họ trao đổi với Product Owner để **không làm mất Sprint Goal và giá trị đã thống nhất**.
+The Product Owner proposes value direction and context; **the entire Scrum Team collaborates to craft the Sprint Goal during Sprint Planning**. Developers select appropriate Product Backlog Items and plan how to deliver them. When new discoveries emerge during the Sprint, Developers adapt the Sprint Backlog; if scope needs adjustment, they collaborate with the Product Owner so **the Sprint Goal and agreed value are not lost**.
 
-### DoD không phải quyền tùy nghi bỏ qua
+### DoD Is Not Optional
 
-Một nhóm có thể tự chọn công cụ và cách kiểm thử, nhưng **không được gọi Increment Done nếu chưa đáp ứng Definition of Done hiện hành**. Nếu tổ chức có tiêu chuẩn chất lượng bắt buộc, DoD của Scrum Team không được thấp hơn tiêu chuẩn ấy. Đây là **ranh giới chất lượng** giúp tự chủ không gây hại cho người dùng.
+A team can choose its own tools and testing techniques, but **cannot call an Increment Done if it does not meet the current Definition of Done**. If the organization mandates quality standards, the Scrum Team's DoD cannot fall below those standards. This is the **quality boundary** ensuring autonomy never harms users.
 
-## 6. Dùng “quyền quyết định” thay vì bảng phê duyệt mọi hành động
+## 6. Using "Decision Rights" Instead of an Approval Table for Every Action
 
-Để nhóm tự chủ thực chất, cần trả lời câu hỏi **quyết định nào ở gần người làm, quyết định nào cần người có thẩm quyền khác**. Một ma trận có thể giúp.
+For genuine team autonomy, you must answer **which decisions stay close to the doers and which require another authority**. A decision-rights matrix can help.
 
-### Ví dụ ma trận quyền quyết định cho nền tảng học
+### Example Decision-Rights Matrix for the Learning Platform
 
-| Quyết định | Người/nhóm chủ động | Cần trao đổi với ai? | Trường hợp phải nâng cấp |
+| Decision | Primary Owner / Group | Who Must Be Consulted? | When Escalation Is Required |
 | --- | --- | --- | --- |
-| **Cách chia user story và phân công nội bộ** | Developers cùng Scrum Team trong Sprint | Product Owner khi ảnh hưởng giá trị/phạm vi | Không thể đáp ứng Sprint Goal hoặc vượt năng lực/ràng buộc |
-| **Thiết kế cấu trúc nội bộ, refactor nhỏ** | Developers | Người chịu trách nhiệm thành phần liên quan | Phá hợp đồng công khai hoặc ảnh hưởng kiến trúc chung |
-| **Thứ tự Product Backlog** | Product Owner | Stakeholder, Developers, người dùng | Xung đột chiến lược/ngân sách vượt thẩm quyền PO |
-| **Tiêu chí hành vi của PBI** | Product Owner xác nhận giá trị; Developers cùng làm rõ tính kiểm chứng | Nghiệp vụ, tester, hỗ trợ | Quy tắc liên quan hợp đồng/pháp lý chưa được chốt |
-| **Phân quyền truy cập học viên** | Người phụ trách chính sách nghiệp vụ và kỹ thuật theo quy định | PO, security/privacy, Developers | Nguy cơ lộ dữ liệu hoặc thay đổi chính sách bắt buộc |
-| **Thay đổi API liên nhóm** | Developers bên cung cấp/tiêu thụ phối hợp | Những bên đang phụ thuộc | Phá tương thích hoặc làm sai cam kết dịch vụ |
-| **Bật feature flag trong cohort đã được phê duyệt** | Nhóm được giao quyền vận hành | PO, vận hành, người theo dõi chất lượng | Tín hiệu guardrail xấu hoặc mở rộng ngoài phạm vi cho phép |
-| **Vượt ngân sách/hợp đồng với bên thứ ba** | Người có thẩm quyền tài chính/hợp đồng | PO, nhóm kỹ thuật đề xuất | Không có quyền tự phê duyệt từ nhóm delivery |
-| **Ứng phó incident nghiêm trọng** | Người/nhóm trực theo quy trình sự cố | Bảo mật, vận hành, chủ sản phẩm tùy mức độ | Khi vượt ngưỡng ứng phó hoặc có nghĩa vụ báo cáo |
-| **Thay đổi tiêu chuẩn DoD bắt buộc** | Các bên có thẩm quyền chất lượng và Scrum Team theo cơ chế tổ chức | Security, compliance, Developers | Không được hạ dưới chuẩn tổ chức bắt buộc |
+| **How to split user stories and assign work internally** | Developers within the Scrum Team during the Sprint | Product Owner when value or scope is affected | Cannot meet Sprint Goal or exceeds capacity/constraints |
+| **Internal structure design, small refactors** | Developers | Owners of affected components | Breaks public contracts or affects shared architecture |
+| **Product Backlog ordering** | Product Owner | Stakeholders, Developers, users | Strategic or budget conflict beyond PO authority |
+| **PBI behavioral criteria** | Product Owner confirms value; Developers co-clarify testability | Domain experts, testers, support | Contractual or legal rules remain unresolved |
+| **Learner access authorization** | Business and technical policy owners per regulations | PO, security/privacy, Developers | Risk of data exposure or mandatory policy change |
+| **Cross-team API changes** | Provider and consumer Developers collaborating | Dependent consumers/teams | Breaks compatibility or violates service commitments |
+| **Enabling a feature flag in an approved cohort** | Team granted operational authority | PO, operations, quality monitors | Guardrail signals degrade or rollout expands beyond allowed scope |
+| **Exceeding budget or third-party contract limits** | Financial/contractual authority | PO, proposing technical team | Delivery team lacks self-approval authority |
+| **Responding to a severe incident** | On-call / incident team per incident process | Security, operations, product owner depending on severity | Exceeds response threshold or triggers reporting obligations |
+| **Changing mandatory DoD standards** | Quality authorities and Scrum Team per organizational governance | Security, compliance, Developers | Cannot lower below mandatory organizational standards |
 
-**Ma trận trên là minh họa**, không phải mẫu quyền quyết định pháp lý hay cấu trúc tổ chức bắt buộc. Tại mỗi đơn vị cần biết **ai thật sự có quyền ký, chấp thuận ngoại lệ và chịu trách nhiệm về dữ liệu/chi phí**.
+**The matrix above is illustrative**, not a legally binding decision template or mandatory org chart. Every organization must know **who actually holds signing authority, grants exceptions, and bears accountability for data and cost**.
 
-### Tránh dùng RACI như cách thay thế Scrum accountability
+### Avoid Using RACI as a Replacement for Scrum Accountability
 
-RACI hoặc DACI có thể giúp làm rõ người quyết định/tham vấn ở công việc liên nhóm, nhưng chúng **không tự thay đổi** các accountability của Scrum. Ví dụ, gọi một kiến trúc sư là “Accountable” cho một task trong RACI không có nghĩa Product Owner mất accountability về Product Backlog hoặc Developers không còn chịu trách nhiệm tạo Increment chất lượng.
+RACI or DACI can clarify decision-makers and consultees in cross-team work, but they **do not alter** Scrum accountabilities. For instance, labeling an architect "Accountable" for a task in RACI does not mean the Product Owner loses accountability for the Product Backlog or Developers stop being accountable for a quality Increment.
 
-### Không chỉ định hai người “quyết cuối” cho cùng một vấn đề
+### Do Not Assign Two "Final Deciders" to the Same Question
 
-Nếu Product Owner nói chỉ PO được chọn cấu trúc database còn một architect nói chỉ architect được chọn mọi tiêu chí sản phẩm, cơ chế đang chồng chéo. Hãy tách **quy tắc nghiệp vụ, tiêu chuẩn kỹ thuật bắt buộc và giải pháp triển khai**; xác định rõ người có thẩm quyền ở từng phạm vi.
+If the Product Owner says only the PO can pick the database structure while an architect says only the architect can approve every product criterion, authority is overlapping. Separate **business rules, mandatory technical standards, and implementation solutions**, and define clear authority for each domain.
 
-## 7. Mức trao quyền thay đổi theo rủi ro và khả năng đảo ngược
+## 7. Varying Empowerment Levels by Risk and Reversibility
 
-Không phải quyết định nào cũng cần cùng mức giám sát. Một thay đổi nội bộ dễ đảo ngược khác xa migration xóa dữ liệu hoặc công bố thông tin học viên cho bên thứ ba.
+Not every decision requires the same oversight. A reversible internal refactor differs vastly from a destructive data migration or sharing learner data with a third party.
 
-### Năm mức trao quyền minh họa
+### Five Illustrative Empowerment Levels
 
-1. **Làm theo chính sách đã định:** nhóm thực hiện một quy tắc bắt buộc, không tự đổi phạm vi; phản hồi nếu chính sách cản trở.
-2. **Đề xuất để được chốt:** nhóm đưa phương án và bằng chứng, người có thẩm quyền phê duyệt.
-3. **Quyết định sau tham vấn:** nhóm chịu trách nhiệm quyết định nhưng phải lấy ý kiến của các bên liên quan trước.
-4. **Quyết định rồi thông báo:** nhóm tự quyết trong ranh giới, ghi lại điều có tác động để người khác theo kịp.
-5. **Tự quyết trong phạm vi nhỏ:** nhóm thực hiện thay đổi có rủi ro thấp, không tạo phê duyệt thừa; vẫn kiểm tra chất lượng.
+1. **Follow established policy:** The team executes a mandatory rule without changing its scope; they give feedback if the policy impedes work.
+2. **Propose for approval:** The team presents options and evidence; an authorized role approves.
+3. **Decide after consultation:** The team owns the decision but must gather input from relevant parties first.
+4. **Decide and inform:** The team decides independently within guardrails and records impactful choices so others stay aligned.
+5. **Decide independently in small scope:** The team executes low-risk changes with no extra approvals while still verifying quality.
 
-Các mức này chỉ là **khung hội thoại**, không phải một tiêu chuẩn chính thức của Scrum hoặc Kanban. Với mỗi loại quyết định, tổ chức cần gắn mức trao quyền với **rủi ro, độ khó đảo ngược, tác động và năng lực nhóm**.
+These levels are merely a **conversation framework**, not an official Scrum or Kanban standard. For each decision category, the organization should tie empowerment to **risk, irreversibility, impact, and team capability**.
 
-### Ví dụ phân loại theo tính đảo ngược
+### Example Classification by Reversibility
 
-| Loại thay đổi | Tính đảo ngược | Gợi ý cơ chế |
+| Type of Change | Reversibility | Suggested Mechanism |
 | --- | --- | --- |
-| Đổi tên biến private, refactor có test | Cao, ảnh hưởng hẹp | Developers tự quyết, CI/review phù hợp |
-| Thử hai cách sắp xếp nút trên cohort hợp lệ | Tương đối cao nếu feature flag an toàn | Nhóm đề xuất, PO xác nhận mục tiêu; theo dõi outcome/guardrail |
-| Chuyển giao diện API đang có client dùng | Trung bình, cần tương thích | Tham vấn bên tiêu thụ, contract test, migration plan |
-| Đổi mục đích xử lý dữ liệu tiến độ cá nhân | Có thể bị ràng buộc pháp lý/hợp đồng | Cần người có thẩm quyền privacy/legal đánh giá |
-| Xóa dữ liệu lịch sử bằng migration phá hủy | Khó đảo ngược, tác động lớn | Quy trình thay đổi và phục hồi theo chính sách, không tự quyết tùy hứng |
+| Rename a private variable, refactor covered by tests | High, narrow impact | Developers decide independently; standard CI/review |
+| Test two button layouts on an eligible cohort | Relatively high if feature flag is safe | Team proposes, PO confirms goal; monitor outcomes/guardrails |
+| Change an API interface actively used by clients | Medium, compatibility required | Consult consumers, contract tests, migration plan |
+| Change the processing purpose of personal progress data | Potentially constrained by law/contract | Privacy/legal authority review required |
+| Delete historical data via destructive migration | Hard to reverse, high impact | Policy-governed change and recovery process, not ad-hoc choice |
 
-### “Xin phê duyệt cho an toàn” cũng có chi phí
+### "Asking Approval to Be Safe" Also Has a Cost
 
-Nếu mọi lựa chọn kỹ thuật đều qua một quản lý duyệt, người duyệt trở thành hàng đợi. Nhóm mất khả năng phản hồi nhanh, còn quản lý phải xử lý quyết định thiếu ngữ cảnh. Với thay đổi rủi ro thấp, **chính sách và kiểm thử tự động** có thể hữu ích hơn nhiều cấp chữ ký.
+If every technical choice must go through a manager for sign-off, the approver becomes a queue. The team loses fast feedback, while the manager makes decisions without full context. For low-risk changes, **clear policies and automated tests** are often far more useful than multiple signature layers.
 
-## 8. Tạo guardrail rõ: điều không được đánh đổi
+## 8. Setting Clear Guardrails: What Must Not Be Traded Away
 
-Guardrail là **điều kiện bảo vệ** để nhóm có thể thử nghiệm mà không vượt quá rủi ro chấp nhận được. Nó khác với một bản hướng dẫn kỹ thuật quá chi tiết.
+A guardrail is a **protective boundary** allowing the team to experiment without exceeding acceptable risk. It differs from overly prescriptive technical instructions.
 
-### Các nhóm guardrail thường gặp
+### Common Guardrail Categories
 
-| Lĩnh vực | Ràng buộc minh họa | Bằng chứng kiểm chứng |
+| Domain | Illustrative Constraint | Verification Evidence |
 | --- | --- | --- |
-| **Giá trị người dùng** | Không làm giảm khả năng hoàn tất hành trình học cốt lõi | Outcome, phản hồi, kiểm thử chấp nhận |
-| **Phân quyền/bảo mật** | Người chưa ACTIVE không được truy cập bài hạn chế | API/security integration tests và giám sát |
-| **Dữ liệu/quyền riêng tư** | Không dùng tiến độ cho mục đích mới khi chưa có cơ sở và thẩm quyền | Quyết định có dấu vết, kiểm tra yêu cầu dữ liệu |
-| **Chất lượng** | Increment phải đạt DoD đã thống nhất | CI, review, kiểm thử hồi quy phù hợp |
-| **Độ tin cậy** | Thay đổi không làm vượt ngưỡng vận hành được chấp thuận | SLI/SLO hoặc guardrail có định nghĩa |
-| **Hợp đồng hệ thống** | Không phá client/API hiện hữu khi chưa có kế hoạch chuyển đổi | Contract tests, versioning, rollout |
-| **Chi phí** | Thử nghiệm trong hạn mức đã được trao quyền | Số liệu sử dụng hạ tầng/ngân sách |
-| **Thời hạn bắt buộc** | Có mốc giao theo nghĩa vụ đã được xác nhận | Kế hoạch, phụ thuộc, trao đổi rủi ro sớm |
-| **Làm việc bền vững** | Không mặc định giải pháp luôn là làm thêm giờ | WIP, năng lực, phản hồi và chính sách nhân sự |
+| **User value** | Do not degrade completion of core learning journeys | Outcomes, user feedback, acceptance testing |
+| **Authorization / security** | Non-ACTIVE users cannot access restricted lessons | API/security integration tests and monitoring |
+| **Data / privacy** | Do not repurpose progress data without valid basis and authority | Traceable decision record, data-requirement checks |
+| **Quality** | Increment must meet the agreed DoD | CI, code review, appropriate regression tests |
+| **Reliability** | Changes must not breach accepted operational thresholds | Defined SLIs/SLOs or operational guardrails |
+| **System contracts** | Do not break existing clients/APIs without a transition plan | Contract tests, versioning, rollout plan |
+| **Cost** | Experiment within authorized spend limits | Infrastructure/budget usage metrics |
+| **Hard deadlines** | Meet confirmed milestone obligations | Plans, dependencies, early risk communication |
+| **Sustainable pace** | Do not treat overtime as the default solution | WIP, capacity, feedback, and HR policies |
 
-### Phân biệt guardrail với sở thích
+### Distinguishing Guardrails from Preferences
 
-“Không được cấp quyền sai cho học viên” là ranh giới chất lượng. “Phải dùng đúng framework web mà một quản lý thích” **không tự động** là ranh giới bắt buộc; cần bằng chứng về bảo trì, bảo mật, khả năng vận hành hoặc tương thích nếu muốn áp dụng như một chính sách chung.
+"Do not grant invalid access to learners" is a quality boundary. "Must use the exact web framework a manager likes" is **not automatically** a mandatory guardrail; enforcing it as policy requires evidence around maintainability, security, operability, or compatibility.
 
-### Guardrail phải có cách phát hiện vi phạm
+### Guardrails Must Have Violation Detection
 
-“Bảo vệ dữ liệu” là ý định tốt nhưng chưa đủ. Cần hỏi: dữ liệu nào, ai có quyền, thay đổi nào cần phê duyệt, kiểm thử hoặc giám sát nào sẽ phát hiện sai lệch, ai có thể dừng rollout và phản ứng khi có vi phạm?
+"Protect data" is good intent, not enough. Ask: which data, who has access, which changes need approval, what tests or monitoring detect violations, and who can halt rollout and respond when a breach occurs?
 
-### Đừng dùng con số tùy ý làm tiêu chuẩn chung
+### Do Not Use Arbitrary Numbers as Universal Standards
 
-Ví dụ đặt một SLO “99,9% yêu cầu hợp lệ thành công trong 28 ngày” chỉ có ý nghĩa khi **mẫu số, chức năng và mục tiêu phục vụ** đã được xác nhận. Đây không phải ngưỡng mặc định cho mọi dịch vụ học trực tuyến.
+For instance, setting an SLO like "99.9% of valid requests succeed over 28 days" only makes sense once the **denominator, function, and service objective** are confirmed. It is not a default threshold for every online learning service.
 
-## 9. Mục tiêu outcome, output và guardrail không thay thế nhau
+## 9. Outcome Goals, Outputs, and Guardrails Do Not Replace Each Other
 
-Một nhóm có thể hoàn tất nhiều story nhưng không giúp người học. Ngược lại, một chỉ số người dùng tốt có thể xuất hiện trong lúc nhóm **âm thầm tạo rủi ro về dữ liệu**. Vì vậy, một cơ chế accountability trưởng thành xem **kết quả, chất lượng và cách làm** cùng nhau.
+A team can finish many stories without helping learners. Conversely, a positive user metric can appear while the team **quietly accumulates data risk**. Mature accountability therefore examines **outcomes, quality, and delivery process** together.
 
-### Ví dụ minh họa có mẫu số
+### Illustrative Example with Explicit Denominator
 
-Giả sử trong một đợt quan sát ban đầu có **200 học viên đủ điều kiện quay lại học**, trong đó **80 người mở đúng bài tiếp theo thành công**. Tỷ lệ theo định nghĩa là:
+Suppose an initial observation window has **200 eligible returning learners**, of whom **80 successfully open the right next lesson**. By definition, the rate is:
 
 ~~~text
-Tỷ lệ mở đúng bài tiếp theo
-  = Số học viên đủ điều kiện quay lại và mở đúng bài
-    / Tổng số học viên đủ điều kiện quay lại trong cửa sổ đo
+Correct next-lesson open rate
+  = Eligible returning learners who open the right lesson
+    / Total eligible returning learners in measurement window
     × 100%
 
-Baseline minh họa = 80 / 200 × 100% = 40%
+Illustrative baseline = 80 / 200 × 100% = 40%
 ~~~
 
-Nhóm cân nhắc mục tiêu thử **nâng tỷ lệ lên 50%** trong cohort phù hợp mà không thay đổi quy tắc cấp quyền. Nếu một đợt thử khác có 220 học viên đủ điều kiện và 110 người mở đúng bài, kết quả quan sát là **110/220 = 50%**.
+The team considers an experiment goal to **raise the rate to 50%** in an eligible cohort without altering authorization rules. If another trial observes 220 eligible learners and 110 open the right lesson, the observed rate is **110 / 220 = 50%**.
 
-| Loại thông tin | Ví dụ | Điều không thể kết luận |
+| Information Type | Example | What Cannot Be Concluded |
 | --- | --- | --- |
-| **Outcome** | Tỷ lệ mở đúng bài tăng từ 40% lên 50% trong hai tập quan sát | Không tự chứng minh một thay đổi gây ra mức tăng |
-| **Output** | Giao một nút “Tiếp tục học” và hai API liên quan | Không chứng minh người học sử dụng thành công |
-| **Quality guardrail** | Không có trường hợp cấp quyền trái phép được phát hiện; kiểm thử quyền đạt | Không chứng minh mọi rủi ro bảo mật đều đã bị loại |
-| **Flow** | Lead time của story cùng loại giảm | Không tự chứng minh giá trị hoặc chất lượng tốt |
-| **Học hỏi** | Người dùng báo giảm khó hiểu và nhóm xác nhận một giả thuyết hành vi | Vẫn cần biết cách chọn mẫu và giới hạn quan sát |
+| **Outcome** | Correct lesson-open rate rose from 40% to 50% across two observation sets | Does not by itself prove one change caused the increase |
+| **Output** | Delivered one "Resume Learning" button and two related APIs | Does not prove learners use it successfully |
+| **Quality guardrail** | Zero unauthorized access cases detected; auth tests passed | Does not prove all security risks have been eliminated |
+| **Flow** | Lead time for comparable stories decreased | Does not by itself prove value or good quality |
+| **Learning** | Users reported less confusion and the team validated a behavioral hypothesis | Still requires understanding sampling and observation limits |
 
-**Mức tăng từ 40% lên 50% là 10 điểm phần trăm, tương đương 25% tăng tương đối** so với mức ban đầu. Hai cách diễn đạt khác nhau; báo cáo cần ghi rõ để không làm người đọc hiểu sai.
+**An increase from 40% to 50% is 10 percentage points, equivalent to a 25% relative increase** over baseline. Those two expressions mean different things; reports must state which is used to avoid misleading readers.
 
-### Không biến outcome thành KPI cưỡng ép cá nhân
+### Do Not Turn Outcomes into Coercive Individual KPIs
 
-Outcome chịu ảnh hưởng bởi chất lượng sản phẩm, nhu cầu người dùng, mùa học, nguồn nội dung, chiến dịch truyền thông và các thay đổi khác. Một Scrum Team có thể **có accountability về việc chọn thử nghiệm, đo và thích ứng** mà không thể bảo đảm một tỷ lệ chuyển đổi tuyệt đối trong mọi điều kiện.
+Outcomes are shaped by product quality, user demand, academic seasons, content supply, marketing campaigns, and concurrent changes. A Scrum Team can be **accountable for choosing experiments, measuring, and adapting**, without guaranteeing an absolute conversion rate under all conditions.
 
-### OKR có thể hỗ trợ nhưng không phải yêu cầu Agile
+### OKRs Can Help, but Are Not an Agile Requirement
 
-Nếu tổ chức dùng Objectives and Key Results, một Objective như “Học viên quay lại học dễ dàng và đáng tin” có thể gắn với Key Results về tỷ lệ mở đúng bài, số trường hợp cần hỗ trợ và lỗi quyền. Nhưng phải tránh dùng **số ticket, story point hoặc velocity** làm đại diện duy nhất cho giá trị.
+If an organization uses Objectives and Key Results, an Objective like "Learners return to studying easily and reliably" can pair with Key Results on correct lesson opens, support tickets, and authorization defects. Avoid using **ticket counts, story points, or velocity** as the sole proxy for value.
 
-## 10. Từ mục tiêu tới user story và Increment có thể kiểm chứng
+## 10. From Goals to Testable User Stories and Increments
 
-Muốn tự chủ tạo giá trị, nhóm cần **chuyển mục tiêu thành lát công việc nhỏ có thể kiểm tra**, không chỉ nhận một danh sách yêu cầu cố định.
+For autonomy to create value, the team must **translate goals into small, verifiable slices of work**, rather than merely executing a fixed specification list.
 
-### Ví dụ chia lát tính năng “Tiếp tục học”
+### Example Slicing of "Resume Learning"
 
-| Lát giá trị | User story/khả năng | Ranh giới phạm vi |
+| Value Slice | User Story / Capability | Scope Boundary |
 | --- | --- | --- |
-| **A** | Học viên có quyền mở bài tiếp theo trong khóa tuyến tính | Chưa gồm khóa tự chọn hoặc đồng bộ nhiều thiết bị |
-| **B** | Khi hoàn thành bài cuối, hiển thị trạng thái hoàn tất | Chưa gồm chứng chỉ hoặc bài kiểm tra phức tạp |
-| **C** | Đồng bộ tiến độ giữa hai phiên theo chính sách đã chốt | Chưa gồm mọi loại thiết bị offline |
-| **D** | Người không có quyền không thể mở bài qua đường dẫn/API trực tiếp | Bảo vệ xuyên các lát theo DoD, không để lại lỗ hổng chờ story riêng |
-| **E** | Thu phản hồi và quan sát tỷ lệ học viên mở đúng bài | Có bảo vệ dữ liệu và định nghĩa metric |
+| **A** | Authorized learner opens the next lesson in a linear course | Excludes elective tracks and multi-device sync |
+| **B** | When finishing the final lesson, show completion status | Excludes certificates or complex exams |
+| **C** | Sync progress across two sessions per agreed policy | Excludes full offline support across all devices |
+| **D** | Unauthorized users cannot open lessons via direct URL/API | Enforced across slices per DoD; never deferred to a separate story |
+| **E** | Gather feedback and observe correct lesson-open rate | Protected by data rules and metric definitions |
 
-**Điểm quan trọng:** các kiểm soát quyền bắt buộc không thể bị đẩy hết sang một story sau này nếu lát trước đã cung cấp nội dung bị hạn chế cho người dùng. **Từng Increment phải đáp ứng DoD và điều kiện an toàn tương ứng**.
+**Critical point:** Mandatory access controls cannot be deferred to a later story if an earlier slice already exposes restricted content to users. **Every Increment must satisfy DoD and applicable safety conditions**.
 
-### Ví dụ user story
+### Example User Story
 
-> Là học viên đã đăng nhập và có quyền học khóa tuyến tính, tôi muốn chọn “Tiếp tục học” để mở đúng bài chưa hoàn thành tiếp theo mà không phải tự tìm trong danh sách.
+> As a signed-in learner authorized for a linear course, I want to select "Resume Learning" to open the exact next unfinished lesson without searching the list manually.
 
-Một bộ ví dụ chấp nhận có thể được thống nhất trước khi lập trình:
+A set of acceptance examples can be agreed upon before coding:
 
 ~~~gherkin
-Feature: Tiếp tục học đúng quyền và đúng tiến độ
+Feature: Resume learning with valid authorization and accurate progress
 
-  Scenario: Học viên mở bài tiếp theo
-    Given học viên đã đăng nhập và có quyền học khóa tuyến tính
-    And khóa có ba bài theo thứ tự
-    And học viên đã hoàn thành bài thứ nhất
-    When học viên chọn "Tiếp tục học"
-    Then hệ thống mở bài thứ hai
+  Scenario: Learner opens the next lesson
+    Given the learner is signed in and authorized for a linear course
+    And the course has three sequential lessons
+    And the learner has completed the first lesson
+    When the learner selects "Resume Learning"
+    Then the system opens the second lesson
 
-  Scenario: Học viên đã hoàn thành toàn bộ khóa
-    Given học viên có quyền học và đã hoàn thành ba bài
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không điều hướng đến bài thứ tư
+  Scenario: Learner has completed the entire course
+    Given the learner is authorized and has completed all three lessons
+    When the learner opens the course page
+    Then the system displays the completion status
+    And does not navigate to a fourth lesson
 
-  Scenario: Người không có quyền thử mở bài trực tiếp
-    Given người dùng không có quyền truy cập nội dung khóa
-    When người dùng gửi yêu cầu API mở bài bị hạn chế
-    Then hệ thống từ chối cấp nội dung bị hạn chế
-    And không tiết lộ tiến độ riêng của học viên khác
+  Scenario: Unauthorized user attempts direct lesson access
+    Given a user has no permission to access the course content
+    When the user sends a direct API request to open a restricted lesson
+    Then the system denies access to the restricted content
+    And does not disclose another learner's private progress
 ~~~
 
-### Tại sao ví dụ chấp nhận hỗ trợ tự chủ?
+### Why Acceptance Examples Support Autonomy
 
-Product Owner xác nhận **hành vi cần đạt**, Developers tự chọn **thiết kế và kiểm thử** phù hợp. Tester/người có tư duy chất lượng cùng hỏi về trường hợp biên. Khi mọi người có chung cách nhận biết thành công, nhóm **không phải xin phép cho từng dòng mã**, nhưng vẫn biết khi nào một thay đổi làm lệch mục tiêu.
+The Product Owner confirms **required behavior**, while Developers choose appropriate **design and test implementation**. Testers and quality-minded team members probe edge cases together. When everyone shares a clear definition of success, the team **does not need permission for every line of code**, yet knows immediately when a change drifts from the goal.
 
-### Khi giả thuyết sai, được phép điều chỉnh
+### When a Hypothesis Is Wrong, Adjustment Is Permitted
 
-Nếu quan sát cho thấy học viên không cần gợi ý AI, chỉ cần nút rõ và dữ liệu tiến độ đúng, nhóm có thể đề nghị đổi thứ tự backlog. **Được phép đề xuất và học** không có nghĩa Developers tự ý đảo Product Backlog mà không trao đổi với Product Owner.
+If observations show learners do not need AI recommendations—just a clear button and accurate progress data—the team can propose reordering the backlog. **Being empowered to propose and learn** does not mean Developers reorder the Product Backlog unilaterally without consulting the Product Owner.
 
-## 11. Quyết định minh bạch: ghi vừa đủ, không biến thành hồ sơ phê duyệt
+## 11. Transparent Decisions: Document Just Enough Without Creating Approval Bureaucracy
 
-Tự chủ cần khả năng **giải thích quyết định** cho người không có mặt trong cuộc họp, người trực vận hành hoặc thành viên mới. Không phải mọi rename biến đều cần tài liệu, nhưng quyết định ảnh hưởng hợp đồng, dữ liệu, sản phẩm hoặc bảo mật nên có dấu vết.
+Autonomy requires the ability to **explain decisions** to people absent from a meeting, on-call engineers, or new team members. Not every variable rename needs documentation, but decisions affecting contracts, data, product behavior, or security should leave a trail.
 
-### Mẫu Decision Record tối giản
+### Minimal Decision Record Template
 
 ~~~text
 ID: DEC-014
-Bối cảnh: Học viên có thể mở bài cũ khi đổi thiết bị
-Mục tiêu: Đồng bộ tiến độ phù hợp, giữ đúng quyền học
-Ràng buộc: DoD, bảo mật, không mất dữ liệu tiến độ, client cũ còn dùng API
-Lựa chọn xem xét:
-  A. Giữ cache nhưng version hóa và kiểm tra dữ liệu mới
-  B. Đọc từ nguồn có thẩm quyền cho yêu cầu nhạy cảm
-  C. Thay kiến trúc lưu tiến độ dài hạn
-Bằng chứng hiện có: Test đa phiên, trace, dữ liệu hỗ trợ đã xử lý an toàn
-Quyết định: <phương án được chọn sau đánh giá>
-Người có quyền chốt: <theo ma trận quyền quyết định>
-Người được tham vấn: <các đội phụ thuộc + an toàn dữ liệu nếu cần>
-Hệ quả/trade-off: <độ trễ, chi phí, dữ liệu, tương thích>
-Kiểm chứng: <acceptance, integration, guardrails, rollout>
-Điều kiện xem lại: <tín hiệu hoặc thời điểm>
+Context: Learners can land on an older lesson when switching devices
+Goal: Synchronize progress appropriately while preserving access rights
+Constraints: DoD, security, no progress data loss, legacy clients still using API
+Options considered:
+  A. Keep cache with versioning and freshness checks
+  B. Read from authoritative source for sensitive requests
+  C. Redesign long-term progress storage architecture
+Current evidence: Multi-session tests, traces, safely anonymized support data
+Decision: <selected option after evaluation>
+Decision authority: <per decision-rights matrix>
+Consulted: <dependent teams + data security if applicable>
+Consequences / trade-offs: <latency, cost, data, compatibility>
+Verification: <acceptance, integration, guardrails, rollout>
+Review trigger: <signal or date>
 ~~~
 
-Mẫu trên là **tài liệu phục vụ hiểu biết chung**, không phải biểu mẫu bắt buộc cho mọi commit.
+This template supports **shared understanding**, not a mandatory form for every commit.
 
-### Ghi rõ điều chưa biết
+### State Unknowns Explicitly
 
-Nếu chưa xác nhận số người dùng bị ảnh hưởng hoặc độ trễ cache, hãy ghi **“chưa biết; cách kiểm tra là...”**. Trách nhiệm giải trình không yêu cầu giả vờ mọi quyết định đều chắc chắn; nó yêu cầu **minh bạch về mức độ tin cậy và kế hoạch học thêm**.
+If affected user counts or cache latency have not been confirmed, write **"unknown; verification plan is..."**. Accountability does not require pretending every decision is certain; it requires **transparency about confidence levels and learning plans**.
 
-### Bản ghi quyết định khác biên bản cuộc họp
+### A Decision Record Differs from Meeting Minutes
 
-Biên bản có thể ghi “A nói, B nói, C nói”. Decision Record cần giúp người đọc biết **vì sao chọn phương án, rủi ro nào được chấp nhận, ai có quyền quyết định và khi nào cần xem lại**. Những câu hỏi chưa chốt cần có owner để không mất trong chat.
+Meeting minutes might say "A said X, B said Y, C said Z." A Decision Record must tell readers **why an option was chosen, what risks were accepted, who held decision authority, and when to revisit it**. Open questions need an owner so they do not vanish in chat.
 
-## 12. Escalation: khi nào nhóm nên dừng để xin hỗ trợ?
+## 12. Escalation: When Should a Team Stop and Ask for Support?
 
-**Escalation** không phải dấu hiệu nhóm thiếu tự chủ. Đó là cơ chế **đưa quyết định tới đúng quyền hạn khi rủi ro, phụ thuộc hoặc xung đột vượt ranh giới đã giao**.
+**Escalation** is not a sign of weak autonomy. It is the mechanism for **routing a decision to the right authority when risk, dependency, or conflict exceeds delegated boundaries**.
 
-### Các tín hiệu cần nâng cấp
+### Escalation Signals
 
-- Nguy cơ **truy cập dữ liệu trái phép, lộ thông tin hoặc mất dữ liệu**.
-- Thay đổi phạm vi **chính sách nghiệp vụ, hợp đồng hoặc nghĩa vụ pháp lý** không thuộc thẩm quyền nhóm.
-- Cần **ngân sách, nhân lực hoặc hợp đồng bên ngoài** vượt giới hạn được trao.
-- Phụ thuộc liên nhóm không có owner hoặc quyết định bị treo quá lâu.
-- Sprint Goal có nguy cơ không đạt vì bối cảnh thay đổi lớn và cần Product Owner thảo luận.
-- Hai chính sách bắt buộc mâu thuẫn nhau, chưa rõ ai được quyền giải quyết.
-- Một release có guardrail báo động nhưng có người yêu cầu “vẫn phát hành cho kịp”.
+- Risk of **unauthorized data access, data exposure, or data loss**.
+- Changes affecting **business policy, contracts, or legal obligations** beyond team authority.
+- Need for **budget, staffing, or external vendor contracts** beyond delegated limits.
+- Cross-team dependency with no owner or stalled decision blocking progress too long.
+- Sprint Goal at risk because context shifted significantly and needs Product Owner discussion.
+- Two mandatory policies conflict with no clear authority to resolve them.
+- A release triggers guardrail alarms yet someone asks to "ship anyway to hit the date."
 
-### Mẫu yêu cầu nâng cấp ngắn
+### Short Escalation Request Template
 
 ~~~text
-Vấn đề: Dữ liệu tiến độ có thể mất khi migration phiên bản mới
-Phạm vi ảnh hưởng: <cohort/dịch vụ đã xác minh>
-Quyết định cần có: Có tiếp tục rollout không? Có cần khôi phục dữ liệu?
-Những gì nhóm đã thử/xác minh: <test, backup, canary, giới hạn>
-Lựa chọn: Tạm dừng / rollback an toàn / forward fix theo điều kiện
-Rủi ro mỗi lựa chọn: <tác động, đảo ngược, thời gian>
-Người cần quyết định: <theo quy trình vận hành và dữ liệu>
-Thời điểm cần chốt: <mốc phụ thuộc/rủi ro>
-Đầu mối: <người cập nhật tình trạng>
+Issue: Progress data may be lost during new version migration
+Affected scope: <verified cohort / services>
+Decision needed: Proceed with rollout? Execute data recovery?
+What the team has tried / verified: <tests, backups, canary, scope limits>
+Options: Pause / safe rollback / conditional forward fix
+Risk of each option: <impact, reversibility, time>
+Decision maker needed: <per operational and data governance>
+Decision deadline: <dependency/risk milestone>
+Point of contact: <person updating status>
 ~~~
 
-### Escalation khác chuyển trách nhiệm lên cấp trên
+### Escalation Is Not Passing Accountability Upward
 
-Nhóm vẫn cần cung cấp **bằng chứng, lựa chọn và tác động**, thay vì chỉ nói “cấp trên quyết đi”. Người có thẩm quyền cần ra quyết định **trong phạm vi của mình**, tránh thay nhóm chọn toàn bộ phương án kỹ thuật chi tiết khi không cần.
+The team must still supply **evidence, options, and impact analysis**, rather than simply saying "management, decide." Authorities should decide **within their scope**, without unnecessarily dictating every technical detail for the team.
 
-### Sự cố khẩn không chờ Sprint Review
+### Urgent Incidents Do Not Wait for Sprint Review
 
-Với vấn đề đang gây hại cho dữ liệu hoặc quyền truy cập, áp dụng **quy trình incident và bảo mật ngay**, không chờ cuộc họp định kỳ hoặc lịch phê duyệt thông thường. Sau khi ổn định mới dùng Sprint Review/Retrospective hoặc postmortem để kiểm tra hướng sản phẩm và cải tiến hệ thống.
+For issues actively harming data or access control, invoke **incident and security procedures immediately**, without waiting for scheduled ceremonies or routine approval cycles. Use Sprint Review, Retrospective, or postmortems afterward to inspect product direction and improve the system.
 
-## 13. Minh bạch tiến độ và rủi ro mà không biến thành giám sát vi mô
+## 13. Making Progress and Risk Transparent Without Micromanagement
 
-Một hệ thống có trách nhiệm giải trình không cần quản lý hỏi từng thành viên **“Hôm nay viết mấy dòng code?”**. Minh bạch tốt giúp người liên quan nhìn thấy **mục tiêu, Increment, trở ngại, chất lượng và dữ liệu kết quả**.
+An accountable system does not require managers to ask every member **"How many lines of code did you write today?"** Good transparency lets stakeholders see **goals, Increments, impediments, quality, and outcome data**.
 
-### Một bảng trạng thái có ích
+### A Useful Status View
 
-| Thành phần | Ví dụ hiển thị | Câu hỏi hỗ trợ |
+| Element | Example Visibility | Supporting Question |
 | --- | --- | --- |
-| **Product Goal/Sprint Goal** | Đường đi tới hành trình tiếp tục học tin cậy | Chúng ta đang làm đúng việc quan trọng? |
-| **Product/Sprint Backlog** | Các PBI và tiêu chí chấp nhận đã làm rõ | Phạm vi nào gần được giao? |
-| **WIP và blocker** | Story đang làm, chờ quyết định hay chờ review | Điểm nghẽn ở đâu, ai có thể giúp? |
-| **Increment/DoD** | Những lát đã đạt chất lượng chung | Sản phẩm thực sự có gì dùng được? |
-| **Release/availability** | Cohort nào đã dùng được, feature flag ở trạng thái nào | Người dùng đã tiếp cận kết quả chưa? |
-| **Outcome** | Tỷ lệ mở đúng bài, phản hồi người học | Giả thuyết giá trị có được hỗ trợ? |
-| **Guardrails** | Lỗi quyền, tính toàn vẹn tiến độ, độ tin cậy | Có đang đánh đổi an toàn hoặc chất lượng? |
-| **Decision/risks** | Câu hỏi chưa chốt, chủ thể quyết định, thời hạn | Điều gì cần phối hợp hoặc escalation? |
+| **Product Goal / Sprint Goal** | Path toward a reliable resume-learning journey | Are we working on the most important thing? |
+| **Product / Sprint Backlog** | Clarified PBIs and acceptance criteria | What scope is close to delivery? |
+| **WIP and blockers** | Stories in progress, waiting on decisions, or awaiting review | Where are bottlenecks, and who can help? |
+| **Increment / DoD** | Slices that meet shared quality standards | What usable product actually exists? |
+| **Release / availability** | Which cohort has access, current feature flag state | Have users reached the outcome yet? |
+| **Outcome** | Correct lesson-open rate, learner feedback | Is the value hypothesis supported? |
+| **Guardrails** | Authorization defects, progress integrity, reliability | Are we trading away safety or quality? |
+| **Decisions / risks** | Open questions, decision owners, due dates | What needs coordination or escalation? |
 
-### Không nhầm “đã làm nhiều” với “đang tiến tới mục tiêu”
+### Do Not Confuse "Busy Work" with "Progress Toward the Goal"
 
-Một Sprint có thể hoàn thành 30 task kỹ thuật nhưng chưa tạo được Increment mở bài đúng quyền. Báo cáo **“95% task Done”** không chứng minh Sprint Goal gần hoàn thành nếu 5% còn lại là kiểm thử tích hợp và quyền truy cập bắt buộc.
+A Sprint may complete 30 technical tasks without producing a properly authorized lesson-opening Increment. Reporting **"95% of tasks Done"** does not prove the Sprint Goal is nearly achieved if the remaining 5% is integration testing and mandatory access control.
 
-### Trách nhiệm đi cùng quyền nhìn thấy thông tin
+### Accountability Goes Hand in Hand with Visibility
 
-Nếu Product Owner yêu cầu giải trình về tiến độ nhưng không có quyền truy cập dữ liệu release, hoặc Developers phải cam kết thời gian mà không biết phụ thuộc vận hành, cơ chế đang thiếu minh bạch. Cần làm rõ **những dữ liệu nào được phép chia sẻ, ai cập nhật và nhịp xem lại**.
+If the Product Owner is held accountable for progress without access to release data, or Developers must commit to timelines without visibility into operational dependencies, the system lacks transparency. Clarify **what data can be shared, who updates it, and the review cadence**.
 
-### Bảo vệ quyền riêng tư trong dashboard
+### Protect Privacy in Dashboards
 
-Không đưa thông tin tiến độ học cá nhân, token, dữ liệu thanh toán hoặc hồ sơ nhạy cảm vào bảng công khai chỉ để theo dõi outcome. Dùng **tổng hợp, phân quyền và dữ liệu tối thiểu** theo yêu cầu hợp lệ.
+Never put personal learning progress, tokens, payment records, or sensitive profiles into a public board just to track outcomes. Use **aggregation, access control, and data minimization** per valid requirements.
 
-## 14. Accountability bằng outcome, flow và chất lượng: không thưởng cho số đẹp
+## 14. Accountability via Outcomes, Flow, and Quality: Do Not Reward Vanity Numbers
 
-Chỉ số có thể tạo ra hành vi tốt hoặc **đẩy nhóm tối ưu lệch**. Nếu chỉ thưởng vì giao nhiều story point, một nhóm có thể chia ticket hình thức hoặc né việc khó. Nếu chỉ thưởng vì không có bug, mọi người có thể ngại báo lỗi.
+Metrics can encourage healthy behavior or **push teams to game the system**. Rewarding story points alone encourages splitting tickets artificially or avoiding hard problems. Rewarding "zero bugs" discourages reporting defects.
 
-### Bộ ba thấu kính đo lường
+### Three Measurement Lenses
 
-| Thấu kính | Ví dụ chỉ số | Cần hiểu giới hạn |
+| Lens | Example Metrics | Limitations to Understand |
 | --- | --- | --- |
-| **Value/outcome** | Học viên mở bài thành công; tỷ lệ hoàn tất hành trình; phản hồi có ý nghĩa | Có yếu tố bên ngoài; cần định nghĩa mẫu số và cohort |
-| **Flow** | Lead time, cycle time, throughput, work item age, WIP | Nhanh không đồng nghĩa đúng; phải thống nhất ranh giới đo |
-| **Quality/risk** | Lỗi lọt production, sai quyền, thời gian khôi phục, kết quả DoD | Đếm bug không đủ; xem mức độ ảnh hưởng và khả năng phát hiện |
+| **Value / outcome** | Learners opening lessons successfully; journey completion rate; meaningful feedback | External factors exist; numerator/denominator and cohort must be defined |
+| **Flow** | Lead time, cycle time, throughput, work item age, WIP | Fast does not mean right; measurement boundaries must be agreed |
+| **Quality / risk** | Escaped production defects, authorization errors, recovery time, DoD pass results | Bug counts alone miss severity and detection capability |
 
-Một chỉ số thứ tư có thể là **sức khỏe cộng tác**: thời gian chờ quyết định, phản hồi của nhóm, mức ổn định của WIP và khả năng nêu rủi ro sớm. Không nên biến số tin nhắn, thời gian online hoặc số lần phát biểu thành thước đo năng suất cá nhân.
+A fourth signal can be **collaboration health**: decision wait time, team feedback, WIP stability, and willingness to surface risks early. Never turn message counts, online hours, or meeting speaking frequency into individual productivity metrics.
 
-### Ví dụ báo cáo có giải trình
+### Example Accountable Report
 
 ~~~text
-Mục tiêu: Người học khóa tuyến tính tiếp tục đúng bài nhanh hơn
-Đã giao: Điều hướng bài tiếp theo, trạng thái hoàn thành và kiểm tra quyền
-Đã đạt DoD: <các PBI cụ thể, bằng chứng CI/integration>
-Đã sẵn có: <cohort, phiên bản, thời điểm>
-Outcome quan sát: <số học viên, tỷ lệ, cửa sổ và giới hạn mẫu>
-Guardrails: <các lỗi quyền/dữ liệu/độ tin cậy đã kiểm tra>
-Rủi ro còn mở: <một số loại khóa chưa hỗ trợ hoặc dữ liệu chưa đủ>
-Quyết định tiếp theo: <tiếp tục, đổi backlog, thu hẹp hay dừng>
+Goal: Linear-course learners resume the right lesson faster
+Delivered: Next-lesson navigation, completion state, and access checks
+Met DoD: <specific PBIs, CI/integration evidence>
+Available to: <cohort, version, timestamp>
+Observed outcome: <learner count, rate, window, and sample limits>
+Guardrails: <authorization, data, and reliability checks verified>
+Open risks: <unsupported course types or insufficient data>
+Next decision: <continue, adjust backlog, narrow scope, or stop>
 ~~~
 
-### Vì sao không nên dùng velocity để đánh giá “tự chủ”?
+### Why Velocity Should Not Measure "Autonomy"
 
-Velocity và story points (nếu nhóm có dùng) chủ yếu hỗ trợ **lập kế hoạch trong ngữ cảnh nhóm**, không có đơn vị tiêu chuẩn so sánh giữa các nhóm. Tăng velocity bằng cách nâng điểm ước lượng không tạo thêm giá trị. Accountability cần **giữ câu chuyện kết quả và bằng chứng**, không biến chỉ số hỗ trợ thành mục tiêu tự thân.
+Velocity and story points (if used) primarily support **within-team planning**, with no standardized unit across teams. Inflating velocity by raising point estimates creates zero value. Accountability should **preserve the narrative of outcomes and evidence**, rather than turning supporting metrics into targets themselves.
 
-## 15. Dự báo, deadline và năng lực: tự chủ không phải hứa điều chưa biết
+## 15. Forecasting, Deadlines, and Capacity: Autonomy Does Not Mean Promising the Unknown
 
-Khi stakeholder yêu cầu một mốc phát hành, nhóm cần thể hiện **độ bất định** thay vì nhận một ngày chắc chắn rồi giải quyết bằng làm thêm giờ.
+When stakeholders ask for a release date, the team should express **uncertainty** rather than accepting a hard date and absorbing the gap via overtime.
 
-### Tách ba câu hỏi
+### Separate Three Questions
 
-1. **Điều gì bắt buộc tại mốc thời gian?** Có nghĩa vụ đã chốt hay chỉ mong muốn?
-2. **Giá trị tối thiểu an toàn là gì?** Có thể chia sản phẩm thành lát có thể dùng và phù hợp DoD?
-3. **Xác suất hoàn thành đến đâu?** Dựa trên throughput, cycle time, phụ thuộc và rủi ro hiện tại, điều gì còn bất định?
+1. **What is truly mandatory at that date?** Is it a confirmed obligation or a wish?
+2. **What is the minimum safe value?** Can the product be sliced into a usable Increment meeting DoD?
+3. **What is the likelihood of completion?** Given current throughput, cycle time, dependencies, and risks, what remains uncertain?
 
-### Ví dụ giới hạn thời gian và phạm vi
+### Example of Time and Scope Constraints
 
-Giả sử một đợt khai giảng bắt đầu sau ba tuần. Nền tảng muốn hỗ trợ “Tiếp tục học” cho **khóa tuyến tính**, còn phiên bản dành cho khóa tự chọn chưa đủ rõ.
+Suppose a new cohort launches in three weeks. The platform wants "Resume Learning" for **linear courses**, while the version for elective courses is not yet clear.
 
-| Lựa chọn | Tác động giá trị | Rủi ro |
+| Option | Value Impact | Risk |
 | --- | --- | --- |
-| Giao lát tuyến tính đạt DoD trước đợt khai giảng | Học viên có hành trình cơ bản, có thể nhận phản hồi sớm | Chưa hỗ trợ mọi loại khóa |
-| Cố triển khai cả tuyến tính lẫn tự chọn, giảm test để kịp | Phạm vi rộng trên giấy | Có thể cấp sai quyền, sai tiến độ, khó rollback |
-| Dời toàn bộ release đến khi mọi loại khóa hoàn hảo | Ít phải phân biệt cohort ở thời điểm đầu | Chậm học hỏi và bỏ lỡ giá trị khả dụng sớm |
+| Deliver the linear slice meeting DoD before launch | Learners get the core journey and team gets early feedback | Does not yet support all course types |
+| Force both linear and elective, cutting tests to make the date | Broad scope on paper | Risk of wrong permissions, corrupted progress, hard rollback |
+| Delay the entire release until every course type is perfect | Fewer cohort distinctions upfront | Slow learning and missed early usable value |
 
-Quyết định sản phẩm có thể chọn **lát tuyến tính có guardrail**, nếu phù hợp nhu cầu và ràng buộc thực tế. Developers tự quyết cách triển khai trong phạm vi ấy nhưng không được tự bỏ test bảo mật để “đúng deadline”.
+Product decisions can select the **linear slice with guardrails** if it fits real needs and constraints. Developers decide implementation within that scope, without dropping security tests to "hit the deadline."
 
-### Tính đến phụ thuộc và hàng đợi
+### Account for Dependencies and Queues
 
-Nếu PBI cần API của nhóm khác hoặc phê duyệt dữ liệu, thời gian chờ **thuộc lead time thực tế**. Không được loại nó ra khi báo thời gian từ yêu cầu tới giao. Nhóm có thể đo riêng blocked time để tìm cách giảm chờ và nâng cấp phụ thuộc sớm.
+If a PBI requires another team's API or data approval, that wait time **belongs to actual lead time**. Do not exclude it when reporting request-to-delivery duration. Teams may track blocked time separately to reduce waits and escalate dependencies early.
 
-### Dự báo có điều kiện tốt hơn cam kết giả
+### Conditional Forecasts Beat False Commitments
 
-“Với 10 story tiêu chuẩn cùng loại, chúng tôi có mức thời gian lịch sử ...; nếu không có thay đổi lớn ở API và kiểm thử, mục tiêu khả thi là lát A/B, còn lát C cần đánh giá thêm”. Đó là cách giải trình trung thực hơn câu **“Toàn bộ tính năng chắc chắn xong vào thứ Sáu”** khi chưa có bằng chứng.
+"For 10 standard stories of this type, our historical duration is...; assuming no major API or testing changes, slices A and B are feasible, while slice C needs further assessment." That is far more accountable than claiming **"The entire feature will definitely be done Friday"** without evidence.
 
-## 16. Quản trị dựa trên rủi ro thay vì phê duyệt theo cấp bậc
+## 16. Risk-Based Governance Instead of Hierarchical Sign-Offs
 
-Một quyết định nhỏ, dễ đảo ngược không nên mất ba ngày xin chữ ký; một migration dữ liệu quan trọng không nên được triển khai vì “nhóm có quyền tự chủ”.
+A small, easily reversible decision should not take three days of signatures; a high-impact data migration should not ship unreviewed in the name of "team autonomy."
 
-### Phân loại thay đổi theo tác động
+### Classifying Changes by Impact
 
-| Nhóm rủi ro | Ví dụ | Cơ chế phù hợp |
+| Risk Tier | Example | Appropriate Mechanism |
 | --- | --- | --- |
-| **Thấp, phạm vi hẹp** | Refactor private method có kiểm thử | Developers tự làm, review/CI theo chính sách |
-| **Trung bình, có phụ thuộc** | Đổi hợp đồng API nội bộ có client liên quan | Contract tests, tham vấn bên tiêu thụ, cách chuyển tiếp |
-| **Cao, ảnh hưởng dữ liệu/quyền** | Thay quy tắc ghi danh, schema lưu tiến độ, quyền xem nội dung | Đánh giá liên chức năng, kiểm thử tích hợp/bảo mật, rollout kiểm soát |
-| **Nghiêm trọng hoặc nghĩa vụ bên ngoài** | Dữ liệu cá nhân, sự cố lộ thông tin, vượt ngân sách lớn | Người có thẩm quyền hợp lệ và quy trình bắt buộc |
+| **Low, narrow scope** | Refactor private method covered by tests | Developers decide independently; standard review/CI per policy |
+| **Medium, with dependencies** | Modify internal API contract with active clients | Contract tests, consult consumers, transition plan |
+| **High, affecting data / permissions** | Change enrollment rules, progress schema, content access | Cross-functional review, integration/security tests, controlled rollout |
+| **Critical or external obligation** | Personal data, exposure incident, major budget overrun | Authorized decision-makers and mandatory procedures |
 
-### Ba cách giảm gánh quản trị mà không giảm an toàn
+### Three Ways to Reduce Governance Burden Without Reducing Safety
 
-- **Chuẩn hóa tiêu chuẩn đã lặp lại:** CI, kiểm thử hợp đồng, DoD, chính sách code review rõ ràng.
-- **Trao quyền theo giới hạn:** thỏa thuận budget, cohort, loại quyết định và ngưỡng rủi ro trước khi làm.
-- **Kiểm tra theo tín hiệu:** chỉ nâng cấp khi vượt ranh giới hoặc guardrail, thay vì duyệt mọi task.
+- **Standardize repeatable checks:** Clear CI, contract tests, DoD, and code review policies.
+- **Pre-delegate within limits:** Agree on budget, cohorts, decision classes, and risk thresholds before work starts.
+- **Inspect by exception/signal:** Escalate when boundaries or guardrails are crossed, rather than approving every task.
 
-### Governance có thể tạo giá trị khi giảm chờ
+### Governance Creates Value When It Cuts Wait Time
 
-Một quy trình phê duyệt khiến đội chờ nhiều ngày có thể là rủi ro delivery. Hãy hỏi **“Quyết định này thật sự cần chuyên môn hoặc thẩm quyền gì?”** Nếu câu trả lời chỉ là “vì từ trước tới giờ phải có chữ ký”, cần xem lại chính sách với người có quyền thay đổi.
+An approval step that stalls teams for days is a delivery risk. Ask: **"What expertise or authority does this decision genuinely require?"** If the answer is merely "we have always required a signature," review the policy with those authorized to change it.
 
-### Đừng làm mờ tính bắt buộc của chuẩn pháp lý/hợp đồng
+### Do Not Blur Mandatory Legal or Contractual Standards
 
-Một team không thể dùng lý do “Agile linh hoạt” để bỏ kiểm soát dữ liệu, nghĩa vụ hợp đồng hoặc chính sách an toàn đã được tổ chức áp dụng hợp lệ. Khi chưa rõ yêu cầu, cần **xác minh với chuyên gia có thẩm quyền**, không tự tuyên bố điều gì là đủ tuân thủ.
+A team cannot invoke "Agile flexibility" to skip data protections, contractual obligations, or validly enacted safety policies. When requirements are unclear, **verify with authorized experts** rather than declaring compliance unilaterally.
 
-## 17. Cộng tác liên nhóm mà không làm mất quyền tự quyết
+## 17. Cross-Team Collaboration Without Losing Local Autonomy
 
-Nhiều mục tiêu sản phẩm vượt ranh giới một Scrum Team. Nền tảng học có thể cần phối hợp **Identity (xác thực)**, **Learning (tiến độ)** và **Experience (giao diện)**.
+Many product goals span beyond a single Scrum Team. A learning platform may require coordination across **Identity (authentication)**, **Learning (progress)**, and **Experience (UI)**.
 
-### Mục tiêu chung, quyền quyết định tách rõ
+### Shared Goals, Clear Decision Boundaries
 
-| Vấn đề | Cần thống nhất liên nhóm | Vẫn có thể để nhóm tự quyết |
+| Issue | Must Align Cross-Team | Can Remain Team-Autonomous |
 | --- | --- | --- |
-| **Người học được cấp quyền khi nào?** | Quy tắc nghiệp vụ, API authorization và hợp đồng trạng thái | Thiết kế nội bộ của mỗi service |
-| **Tiến độ giữa thiết bị có nhất quán?** | Semantics cập nhật, conflict, thời gian đồng bộ chấp nhận | Cách tối ưu cache/adapter trong giới hạn |
-| **Khi API thay đổi** | Versioning, contract, compatibility và lịch chuyển | Cấu trúc lớp/hàm và chiến lược unit testing |
-| **Incident liên thành phần** | Người trực, severity, kênh phản hồi, quyền rollback | Khắc phục kỹ thuật cục bộ trong quyền được giao |
-| **Khả năng quan sát** | ID tương quan, định nghĩa một số business metrics và guardrail | Cách triển khai telemetry phù hợp từng môi trường |
+| **When is a learner granted access?** | Business rules, authorization APIs, state contracts | Internal design of each service |
+| **Is cross-device progress consistent?** | Update semantics, conflict rules, acceptable sync lag | Cache/adapter optimization within limits |
+| **When an API changes** | Versioning, contracts, compatibility, migration schedule | Class/function structure and unit test strategy |
+| **Cross-component incident** | On-call owners, severity, response channel, rollback rights | Local technical remediation within authority |
+| **Observability** | Correlation IDs, shared business metrics, guardrails | Environment-specific telemetry implementation |
 
-### Một API contract có thể là “ranh giới tự chủ”
+### An API Contract Can Be an "Autonomy Boundary"
 
-Nếu Experience cần trường trạng thái **PENDING/ACTIVE/REJECTED**, Learning có thể refactor nội bộ nhưng **không tự đổi nghĩa trạng thái** mà không điều phối với bên tiêu thụ. Contract tests và versioning tạo điều kiện để các đội **phát triển độc lập nhưng không gây bất ngờ**.
+If Experience relies on **PENDING/ACTIVE/REJECTED** statuses, Learning can refactor internally but **cannot unilaterally change status semantics** without coordinating consumers. Contract tests and versioning let teams **evolve independently without surprises**.
 
-### Điều phối không đồng nghĩa phải có thêm một cấp quản lý
+### Coordination Does Not Require Another Management Layer
 
-Một cuộc trao đổi ngắn giữa người có đủ kiến thức và quyền quyết định đôi khi hiệu quả hơn một hội đồng lớn. Có thể dùng **RFC ngắn, decision log, integration test và thời hạn phản hồi**, rồi chỉ nâng cấp khi quyền, rủi ro hoặc xung đột vượt phạm vi.
+A short conversation among people with context and decision authority often beats a large committee. Use **brief RFCs, decision logs, integration tests, and response SLAs**, escalating only when authority, risk, or conflict exceeds scope.
 
-### Đo phụ thuộc như vấn đề của hệ thống
+### Measure Dependencies as System Problems
 
-Nếu story thường xuyên chờ nhóm khác, theo dõi **work item age, blocked time, cycle time và rủi ro Sprint Goal**. Đừng đổ lỗi cho một cá nhân chỉ vì người ấy không thể thay đổi lịch ưu tiên của đội khác.
+If stories routinely wait on another team, track **work item age, blocked time, cycle time, and Sprint Goal risk**. Do not blame an individual who cannot alter another team's priorities.
 
-## 18. Lãnh đạo và stakeholder tạo điều kiện tự chủ như thế nào?
+## 18. How Leaders and Stakeholders Enable Autonomy
 
-Trao quyền không có nghĩa **người quản lý bỏ mặc nhóm**. Vai trò hỗ trợ có thể bao gồm làm rõ chiến lược, ngân sách, nghĩa vụ, ranh giới ra quyết định và loại bỏ trở ngại ngoài quyền hạn nhóm.
+Empowerment does not mean **leaders abandon the team**. Supportive leadership clarifies strategy, budget, obligations, decision boundaries, and removes impediments outside the team's authority.
 
-### Hành vi hỗ trợ hữu ích
+### Helpful Supportive Behaviors
 
-| Thay vì... | Hãy thử... |
+| Instead of... | Try... |
 | --- | --- |
-| “Dùng công cụ này vì tôi đã quyết” | “Mục tiêu, rủi ro và yêu cầu tương thích là gì? Nhóm đề xuất phương án và bằng chứng ra sao?” |
-| “Báo cáo từng người làm gì mỗi ngày” | “Sprint Goal, Increment, blocker, outcome và chất lượng đang như thế nào?” |
-| “Mọi việc đều xin phép tôi” | “Những quyết định nào nhóm tự chốt, những ngưỡng nào phải trao đổi?” |
-| “Đã cam kết thì không được đổi” | “Thông tin mới có làm thay đổi cách đạt mục tiêu không? Đánh đổi nào cần PO quyết định?” |
-| “Lỗi này do ai?” | “Hệ thống đã bỏ sót kiểm tra nào, tác động ra sao, phòng ngừa bằng gì?” |
-| “Tăng velocity thêm 30%” | “Điểm nghẽn nào làm lead time dài và chất lượng xấu? Có cải tiến nào đo được?” |
+| "Use this tool because I said so" | "What are the goals, risks, and compatibility needs? What options and evidence does the team propose?" |
+| "Report what each person did today" | "How are the Sprint Goal, Increment, blockers, outcomes, and quality progressing?" |
+| "Ask my permission for everything" | "Which decisions does the team own, and which thresholds require discussion?" |
+| "You committed, so nothing can change" | "Does new information change how we reach the goal? What trade-offs should the PO decide?" |
+| "Whose fault is this bug?" | "Which check did the system miss, what was the impact, and how do we prevent recurrence?" |
+| "Increase velocity by 30%" | "Which bottlenecks extend lead time and hurt quality? What measurable improvements can we try?" |
 
-### Lãnh đạo có thể giữ giới hạn mà không kiểm soát giải pháp
+### Leaders Can Hold Boundaries Without Dictating Solutions
 
-Ví dụ một quản lý có thể thông báo **“Dự án không được vượt hạn mức ngân sách đã duyệt và phải tuân thủ chính sách dữ liệu”**. Trong phạm vi ấy, Scrum Team nên có quyền đề xuất cách chia lát, lựa chọn kỹ thuật và kế hoạch thử nghiệm. Nếu giới hạn làm mục tiêu bất khả thi, **nhóm có trách nhiệm nêu bằng chứng và trade-off** thay vì âm thầm giảm chất lượng.
+For example, a manager can state: **"The initiative must stay within the approved budget cap and comply with data policy."** Within those bounds, the Scrum Team should propose slicing, technical choices, and test plans. If constraints make the goal unfeasible, **the team is responsible for presenting evidence and trade-offs** instead of silently cutting quality.
 
-### Trách nhiệm hai chiều
+### Two-Way Accountability
 
-Nhóm có trách nhiệm **minh bạch kết quả, nêu rủi ro sớm và đề xuất phương án**. Người trao quyền có trách nhiệm **giữ ranh giới ổn định, phản hồi đúng lúc và không đòi quyết định vượt quyền đã giao**. Nếu quyền hạn luôn bị rút lại sau mỗi lần thất bại, nhóm sẽ học cách xin phép tất cả để tự bảo vệ.
+The team is accountable for **transparent results, early risk escalation, and actionable options**. The empowering leader is accountable for **stable boundaries, timely responses, and not reclaiming delegated decisions unexpectedly**. If authority is revoked after every setback, teams learn to ask permission for everything to protect themselves.
 
-## 19. An toàn tâm lý và accountability hỗ trợ nhau
+## 19. Psychological Safety and Accountability Reinforce Each Other
 
-Một nhóm không thể giải trình trung thực nếu mọi người sợ báo lỗi hoặc phản biện người có quyền lực. Nhưng cũng không thể tạo niềm tin lâu dài nếu ai cũng có thể nói mà **không ai chịu trách nhiệm thực hiện quyết định**.
+A team cannot account honestly for results if people fear reporting defects or challenging authority. Yet long-term trust also fails if everyone speaks up while **no one takes responsibility for executing decisions**.
 
-### Ví dụ cách ứng xử khi phát hiện lỗi
+### Example Behavior When a Defect Is Found
 
-Trong lúc review, tester chỉ ra rằng khóa cần duyệt đã cho học viên PENDING mở bài hạn chế. Phản ứng tốt:
+During review, a tester spots that an approval-required course lets PENDING learners open restricted lessons. A healthy response:
 
-1. **Dừng hoặc giới hạn đường phát hành rủi ro** theo quy trình.
-2. **Xác minh bằng test/API** và làm rõ phạm vi ảnh hưởng.
-3. **Cảm ơn thông tin được nêu sớm**, không coi việc báo lỗi là phá tiến độ.
-4. **Chỉ định người theo dõi khắc phục**, phân quyền rõ những quyết định phải chốt.
-5. **Bổ sung lớp phòng ngừa**, ví dụ acceptance criteria và security integration tests.
-6. **Kiểm tra hiệu quả**, không chỉ đóng ticket.
+1. **Halt or restrict the risky release path** per process.
+2. **Verify via API/tests** and clarify the blast radius.
+3. **Thank the person who surfaced it early**, never treating bug reports as slowing progress.
+4. **Assign a remediation owner** and clarify who decides the fix and release.
+5. **Add preventive layers**, such as acceptance criteria and security integration tests.
+6. **Verify effectiveness**, rather than merely closing the ticket.
 
-### Blameless không có nghĩa không có tiêu chuẩn
+### Blameless Does Not Mean Standardless
 
-Nếu mã không đạt DoD, nhóm cần sửa trước khi gọi Increment Done. Nếu có hành vi cố tình che giấu sự cố, vấn đề phải được xử lý qua quy trình có thẩm quyền. **Cách điều tra dựa trên hệ thống** khác với bỏ qua trách nhiệm bảo mật hoặc nghĩa vụ nghề nghiệp.
+If code fails DoD, the team must fix it before calling the Increment Done. If someone deliberately conceals an incident, it must go through authorized disciplinary or governance channels. **System-focused investigation** differs from excusing negligence toward security or professional duties.
 
-### Người ít có quyền lực cần kênh góp ý thực chất
+### Less Powerful Voices Need Real Input Channels
 
-Trong nhóm phân tán, quyết định có thể bị chốt trong cuộc họp của một văn phòng. Hãy cho người liên quan **ngữ cảnh trước, cửa sổ phản hồi, decision log và đường escalation**. Được mời vào chat sau khi mọi thứ đã quyết xong không phải cơ hội đóng góp công bằng.
+In distributed teams, decisions can get settled in one office's meeting. Give stakeholders **advance context, feedback windows, decision logs, and escalation paths**. Being invited into chat after everything is already decided is not fair participation.
 
-## 20. Tình huống xuyên suốt: cân bằng tốc độ ra mắt và quyền học viên
+## 20. End-to-End Scenario: Balancing Launch Speed and Learner Authorization
 
-### 20.1. Bối cảnh
+### 20.1. Context
 
-Một nền tảng học chuẩn bị mở đợt khai giảng sau ba tuần. Product Owner muốn tăng khả năng người học quay lại, còn nhóm vận hành yêu cầu không ảnh hưởng dữ liệu tiến độ. Bộ phận kinh doanh đề nghị thêm chức năng gợi ý bài học cho mọi loại khóa, trong khi Developers cho biết **luồng “Tiếp tục học” của khóa tuyến tính** là lát có thể kiểm chứng sớm.
+A learning platform is preparing for a cohort launch in three weeks. The Product Owner wants to increase learner retention, while operations insists progress data remain intact. Commercial stakeholders ask for lesson recommendations across all course types, whereas Developers note that **the "Resume Learning" flow for linear courses** is a slice verifiable early.
 
-Những ràng buộc đã xác nhận trong ví dụ:
+Confirmed constraints in this example:
 
-- Học viên chưa có quyền không được xem nội dung hạn chế.
-- Tiến độ học không được bị ghi lùi hoặc mất khi đổi thiết bị ngoài quy tắc đã công bố.
-- Increment phải đáp ứng DoD của sản phẩm.
-- Đợt thử chỉ dùng cohort và ngân sách đã được chấp thuận.
-- Việc dùng dữ liệu cho mục đích mới phải qua thẩm quyền tương ứng.
-- Deadline đợt khai giảng là mốc mong muốn có tầm quan trọng cao, **không phải lý do bỏ kiểm soát bắt buộc**.
+- Unauthorized learners must not view restricted content.
+- Learning progress must not regress or be lost when switching devices outside published rules.
+- Every Increment must meet the product's DoD.
+- Trials only use approved cohorts and budgets.
+- Using data for a new purpose requires proper authorization.
+- The launch date is a high-priority target milestone, **not a justification to bypass mandatory controls**.
 
-### 20.2. Thỏa thuận quyền tự chủ
+### 20.2. Autonomy Agreement
 
-| Quyết định | Ví dụ áp dụng |
+| Decision | Applied Example |
 | --- | --- |
-| **Product Owner quyết định hướng giá trị và thứ tự backlog** | Ưu tiên lát khóa tuyến tính có khả năng đến người học sớm |
-| **Developers quyết định thiết kế và cách triển khai** | Chọn thuật toán tìm bài tiếp theo, API, refactoring, test |
-| **Scrum Team thống nhất Sprint Goal** | Giao hành trình tuyến tính đúng quyền cho cohort thử |
-| **Người phụ trách bảo mật/dữ liệu theo thẩm quyền** | Đánh giá thay đổi xử lý dữ liệu nếu phát sinh mục đích mới |
-| **Người được trao quyền vận hành** | Bật/tắt rollout trong cohort đã chốt, kích hoạt quy trình incident khi cần |
-| **Stakeholder hỗ trợ bằng dữ liệu và phản hồi** | Chia sẻ vấn đề người học, nhưng không tự chèn task vào Sprint Backlog mà không trao đổi |
+| **Product Owner owns value direction and backlog order** | Prioritizes the linear-course slice able to reach learners early |
+| **Developers own design and implementation approach** | Choose next-lesson logic, APIs, refactoring, and tests |
+| **Scrum Team aligns on the Sprint Goal** | Delivers properly authorized linear journey for trial cohort |
+| **Security/data authorities per mandate** | Assess data-processing changes if new purposes arise |
+| **Authorized operations owners** | Toggle rollout within approved cohort, trigger incident process if needed |
+| **Stakeholders support with data and feedback** | Share learner pain points without injecting tasks directly into Sprint Backlog |
 
-### 20.3. Sprint Goal ứng viên
+### 20.3. Candidate Sprint Goal
 
-> “Học viên đủ điều kiện trong khóa tuyến tính có thể tiếp tục đúng bài, với kiểm soát quyền và dữ liệu tiến độ được xác minh, đủ an toàn để thử trên cohort đã thống nhất”.
+> "Eligible learners in linear courses can resume the exact right lesson, with verified access controls and progress integrity, safe enough to trial with the agreed cohort."
 
-Đây là mục tiêu có hướng giá trị; nó không khóa Developers vào một thiết kế duy nhất. Những user story có thể chọn là xác định bài tiếp theo, trạng thái hoàn tất, API kiểm tra quyền và tích hợp thử nghiệm theo DoD.
+This is a value-oriented goal; it does not lock Developers into a single technical design. Selected user stories can include next-lesson resolution, completion state, authorization APIs, and integration tests per DoD.
 
-### 20.4. Quyết định khó xảy ra giữa Sprint
+### 20.4. A Tough Mid-Sprint Decision
 
-Đến giữa Sprint, nhóm phát hiện:
+Mid-Sprint, the team discovers:
 
-- Test đơn vị thuật toán đã xanh.
-- Kiểm thử tích hợp cho hai thiết bị phát hiện cache có thể trả tiến độ cũ.
-- Thiết kế lại toàn bộ cache sẽ khó kịp đợt khai giảng.
-- Một phần stakeholder yêu cầu vẫn bật rollout toàn bộ vì đã truyền thông.
+- Algorithm unit tests pass.
+- Cross-device integration tests reveal cache can return stale progress.
+- Redesigning the entire cache won't finish before cohort launch.
+- Some stakeholders demand full rollout anyway because marketing already announced it.
 
-Nhóm **không nên** chỉ nhìn tỷ lệ task Done rồi tuyên bố hoàn tất. Họ cần đối chiếu:
+The team **must not** look at task completion percentage and declare victory. They evaluate:
 
-1. **Sprint Goal:** lát nào đủ giá trị khi chỉ có dữ liệu một thiết bị hoặc khi chưa bật tính năng đồng bộ?
-2. **DoD:** Increment có đáp ứng tiêu chuẩn chất lượng bắt buộc chưa?
-3. **Guardrail:** có nguy cơ cấp sai quyền, ghi lùi tiến độ hoặc làm mất dữ liệu không?
-4. **Khả năng phát hành:** có thể giới hạn cohort và đường đi chức năng để tránh tác động ngoài phạm vi không?
-5. **Quyền quyết định:** quyết định đổi phạm vi thuộc Product Owner, còn cách triển khai và kiểm chứng thuộc Developers trong ranh giới.
+1. **Sprint Goal:** Which slice remains valuable with single-device data or before enabling multi-device sync?
+2. **DoD:** Does the Increment meet mandatory quality standards?
+3. **Guardrails:** Is there risk of wrong permissions, progress regression, or data loss?
+4. **Releasability:** Can cohort and feature paths be scoped to prevent out-of-bounds impact?
+5. **Decision rights:** Scope changes belong to the Product Owner; implementation and verification belong to Developers within guardrails.
 
-Một lựa chọn khả thi có thể là **giữ chức năng tuyến tính trên luồng dữ liệu đã được kiểm chứng**, chưa bật tính năng đồng bộ mới, ghi rõ phần chưa phục vụ và bổ sung PBI tiếp theo. Nhưng nếu ngay cả lát tối thiểu cũng **không đạt DoD hoặc gây sai quyền**, không được gọi Done và phát hành chỉ để đáp ứng mốc.
+A viable option may be **keeping the linear feature on the verified data path**, keeping the new sync disabled, clearly documenting current limitations, and adding follow-up PBIs. However, if even the minimal slice **fails DoD or risks wrong authorization**, it must not be marked Done or released just to hit the date.
 
-### 20.5. Mẫu báo cáo giải trình sau Sprint
+### 20.5. Post-Sprint Accountability Report Template
 
 ~~~text
-Mục tiêu Sprint: Tiếp tục học đúng quyền cho khóa tuyến tính
-Increment đạt DoD: <phạm vi đã xác minh>
-Phạm vi chưa giao: <đồng bộ đa thiết bị hoặc loại khóa chưa đạt>
-Quyết định scope/release: <PO + các bên có thẩm quyền, lý do>
-Chất lượng: <acceptance, security, integration tests, lỗi còn mở>
-Availability: <cohort thực sự dùng được>
-Outcome: <số học viên, tỷ lệ mở đúng bài, khung đo>
-Guardrail: <quyền, tiến độ, sự cố, dữ liệu>
-Phụ thuộc: <điều cần đội khác xác nhận>
-Điều học được: <giả thuyết nào đúng/sai/chưa đủ dữ liệu>
-Bước tiếp theo: <Product Backlog và cải tiến cách làm>
+Sprint Goal: Properly authorized resume-learning for linear courses
+Increment meeting DoD: <verified scope>
+Scope not delivered: <multi-device sync or unsupported course types>
+Scope/release decision: <PO + authorized roles, rationale>
+Quality: <acceptance, security, integration tests, open defects>
+Availability: <cohort with active access>
+Outcome: <learner count, correct open rate, measurement window>
+Guardrails: <authorization, progress integrity, incidents, data>
+Dependencies: <confirmations needed from other teams>
+Learnings: <which hypotheses passed/failed/need data>
+Next steps: <Product Backlog and process improvements>
 ~~~
 
-**Mức độ giải trình** ở đây là kể được câu chuyện **mục tiêu → quyết định → Increment → bằng chứng → điều chỉnh**, không phải cố khẳng định tất cả mục tiêu đã đạt khi dữ liệu chưa đủ.
+**Accountability here** means telling the coherent story **goal → decision → Increment → evidence → adaptation**, not claiming every target succeeded when data is insufficient.
 
-## 21. Khi áp dụng Kanban, XP và Lean thì tự chủ được vận hành ra sao?
+## 21. How Autonomy Operates Under Kanban, XP, and Lean
 
-### Kanban: chính sách luồng và quyền kéo việc
+### Kanban: Flow Policies and Pull Authority
 
-Kanban giúp hiển thị WIP, blocked items, cycle time, throughput và work item age. Nhóm có thể tự điều chỉnh cách kéo việc, giới hạn WIP hoặc chính sách review **trong những mục tiêu, chất lượng và thẩm quyền đã thống nhất**.
+Kanban visualizes WIP, blocked items, cycle time, throughput, and work item age. The team can adjust pull policies, WIP limits, or review rules **within agreed goals, quality standards, and authority**.
 
-Ví dụ:
+Example:
 
-- **Mục tiêu:** giảm thời gian từ bắt đầu tới Increment đạt DoD.
-- **Quyền tự chủ:** nhóm thử giới hạn WIP ở Review/Test và hỗ trợ hoàn tất trước khi mở việc mới.
-- **Ranh giới:** không bỏ test bảo mật, không ép làm thêm giờ, không đổi định nghĩa Done để làm số đẹp.
-- **Bằng chứng:** phân phối cycle time, số story bị blocker, lỗi hồi quy và chất lượng review.
+- **Goal:** Reduce time from start to DoD-compliant Increment.
+- **Autonomy:** Team trials a WIP limit in Review/Test and swarms to finish items before pulling new work.
+- **Guardrails:** Never skip security tests, force overtime, or weaken Done to look good.
+- **Evidence:** Cycle time distribution, blocked story counts, regression defects, and review quality.
 
-**Một chính sách WIP không phải hình thức giám sát cá nhân**. Nó điều phối dòng công việc của cả hệ thống và có thể được cải tiến khi dữ liệu cho thấy hạn mức không còn phù hợp.
+**A WIP policy is not individual surveillance**. It coordinates the entire flow system and can be adjusted when data shows limits no longer fit.
 
-### XP: tự chủ kỹ thuật phải đi với phản hồi sớm
+### XP: Technical Autonomy Paired with Early Feedback
 
-XP nhấn mạnh **TDD, refactoring, continuous integration, pair programming và thiết kế đơn giản**. Developers có quyền lựa chọn cách thiết kế và cải thiện mã, nhưng test và CI tạo bằng chứng để lựa chọn ấy **không phá hành vi đã cam kết**.
+XP emphasizes **TDD, refactoring, continuous integration, pair programming, and simple design**. Developers are empowered to design and improve code, while tests and CI provide evidence that choices **do not break committed behavior**.
 
-Ví dụ, nhóm có thể tự quyết dùng refactoring để gom quy tắc phân quyền, nhưng không tự đổi **ý nghĩa của trạng thái ACTIVE**, và phải giữ các kiểm thử quyền ở tầng API/tích hợp phù hợp.
+For instance, the team can independently refactor to centralize authorization rules, but cannot unilaterally alter **what ACTIVE means**, and must keep authorization tests at the appropriate API/integration layer.
 
-### Lean: tự chủ để tối ưu toàn dòng giá trị
+### Lean: Autonomy to Optimize the End-to-End Value Stream
 
-Lean thúc đẩy giảm thời gian chờ, làm lại và quyết định muộn. Một nhóm chỉ tối ưu tốc độ viết code nhưng khiến QA hoặc vận hành thành hàng đợi thì **không cải thiện lead time người dùng**.
+Lean targets wait times, rework, and delayed decisions. A team optimizing coding speed while turning QA or operations into a queue **does not improve customer lead time**.
 
-Tự chủ hữu ích khi có **mục tiêu end-to-end**, nhiều nhóm chia sẻ tín hiệu và quyền điều chỉnh được đưa tới nơi có thông tin. Điều đó cũng đòi hỏi lãnh đạo phối hợp tháo những phụ thuộc **vượt phạm vi một Scrum Team**.
+Autonomy thrives with **end-to-end goals**, shared signals across teams, and adjustment rights pushed to where information lives. This also requires leadership to help clear dependencies **beyond a single Scrum Team's boundary**.
 
-### Không một framework nào tự giải quyết xung đột thẩm quyền
+### No Framework Resolves Authority Conflicts Automatically
 
-Scrum, Kanban, XP và Lean cung cấp khái niệm/thực hành có ích, nhưng tổ chức vẫn phải làm rõ **ai chịu trách nhiệm về dữ liệu, ngân sách, tuân thủ, cam kết bên ngoài và ngoại lệ**. Đổi tên chức danh hoặc thay board không tự tạo ra quyền tự chủ có trách nhiệm.
+Scrum, Kanban, XP, and Lean provide helpful concepts and practices, yet organizations must still clarify **who owns data, budgets, compliance, external commitments, and exceptions**. Renaming titles or switching boards does not automatically create responsible autonomy.
 
-## 22. Những phản mẫu làm tự chủ và trách nhiệm giải trình lệch nhau
+## 22. Anti-Patterns That Misalign Autonomy and Accountability
 
-| Phản mẫu | Hậu quả | Cách cải thiện |
+| Anti-Pattern | Consequence | Better Practice |
 | --- | --- | --- |
-| **Giao mục tiêu mơ hồ “làm sản phẩm tốt hơn”** | Nhóm tự tối ưu những thứ không có ưu tiên chung | Nêu Product Goal, outcome, người dùng và ràng buộc |
-| **Đưa nguyên solution và gọi là tự chủ** | Developers không có quyền tìm cách phù hợp | Giao vấn đề/kết quả, giữ chuẩn bắt buộc |
-| **Mọi quyết định đều phải xin ký duyệt** | Hàng đợi tăng, nhóm mất trách nhiệm thực chất | Phân quyền theo rủi ro và khả năng đảo ngược |
-| **Tự chủ nghĩa được bỏ DoD** | Increment rủi ro và chất lượng kém | Giữ DoD như commitment và guardrail |
-| **Stakeholder đổi thứ tự việc trực tiếp trong Sprint** | Sprint Goal mất tập trung | Trao đổi qua PO và Scrum Team theo accountability |
-| **PO chỉ đạo cấu trúc mã chi tiết** | Giảm tự quản kỹ thuật và chất lượng tranh luận | PO làm rõ giá trị; Developers quyết định kỹ thuật trong ranh giới |
-| **Developers tự đổi quy tắc nghiệp vụ** | Có thể giao đúng code nhưng sai quyền hoặc giá trị | Làm rõ acceptance criteria với người có thẩm quyền |
-| **Scrum Master thành người phê duyệt mọi task** | Sai accountability và tạo hàng đợi | Hỗ trợ Scrum Team tự quản và tháo trở ngại |
-| **Chỉ đo story points hoặc số ticket Done** | Tối ưu output giả, che rủi ro | Xem outcome, flow và quality guardrails |
-| **Che rủi ro để giữ báo cáo xanh** | Phản hồi đến muộn, gây hại người dùng | Tạo an toàn tâm lý và kênh escalation sớm |
-| **Lấy velocity so đội để thưởng/phạt** | Ước lượng méo, né việc khó | Dùng dữ liệu nội bộ để lập kế hoạch, không chấm con người |
-| **Phê duyệt compliance theo thủ tục nhưng không kiểm chứng** | Có chữ ký mà rủi ro còn nguyên | Kết hợp thẩm quyền, test, giám sát và bằng chứng |
-| **Ranh giới không rõ khiến nhóm tự kiểm duyệt** | Mọi quyết định nhỏ cũng phải hỏi quản lý | Viết decision rights và giới hạn được trao |
-| **Quyền quyết định không đi cùng thông tin** | Người có quyền chốt thiếu bằng chứng | Chia sẻ telemetry, phương án và tác động theo quyền hợp lệ |
-| **Một người chịu trách nhiệm nhưng không có quyền xử lý** | Blocker kéo dài, đổ lỗi sai đối tượng | Ghi owner, thẩm quyền và đường escalation |
-| **Không có nguồn sự thật cho quyết định** | Nhóm phân tán làm sai khác biệt | Decision log ngắn, kết luận dễ tìm |
-| **Deadline được dùng để bỏ kiểm thử** | Có thể phát hành sai quyền/mất dữ liệu | Chia phạm vi hoặc thương lượng mốc, giữ guardrail |
-| **Thấy rủi ro nhưng vẫn release vì đã hứa** | Thiệt hại có thể lớn hơn việc lùi chức năng | Chính sách dừng rollout và phản ứng theo severity |
-| **Không xem lại guardrail khi bối cảnh đổi** | Chính sách cản trở hoặc không còn bảo vệ đủ | Review định kỳ dựa trên rủi ro và bằng chứng |
-| **Đồng nhất accountability với truy lỗi cá nhân** | Giấu lỗi, không dám nói sự thật | Tách giải trình kết quả khỏi công kích con người |
-| **Phê duyệt mọi ngoại lệ bằng chat riêng** | Thiếu dấu vết và người liên quan không biết | Ghi quyết định, phạm vi, thời hạn và kiểm soát |
-| **Chỉ báo cáo outcome đẹp** | Bỏ qua lỗi, dữ liệu thiếu và người dùng bị ảnh hưởng | Báo đầy đủ mẫu số, guardrail, rủi ro và giới hạn |
+| **Vague goal like "make the product better"** | Team optimizes things lacking shared priority | State Product Goal, outcomes, users, and constraints |
+| **Prescribe an entire solution and call it autonomy** | Developers lose space to find better designs | Assign problem/outcome while keeping mandatory standards |
+| **Every decision needs signature approval** | Queues grow, team loses real ownership | Delegate by risk and reversibility |
+| **Autonomy means skipping DoD** | Risky Increments and poor quality | Treat DoD as commitment and guardrail |
+| **Stakeholders reorder Sprint tasks directly** | Sprint Goal loses focus | Route changes via PO and Scrum Team per accountabilities |
+| **PO dictates detailed code structure** | Erodes technical self-management and debate quality | PO clarifies value; Developers own technical choices within bounds |
+| **Developers alter business rules unilaterally** | Right code built for wrong permissions or value | Clarify acceptance criteria with authorized owners |
+| **Scrum Master acts as task approver** | Wrong accountability and added bottleneck | Support Scrum Team self-management and remove impediments |
+| **Measure only story points or Done tickets** | Optimizes fake output, hides risk | Track outcomes, flow, and quality guardrails |
+| **Hide risks to keep reports green** | Late feedback, potential user harm | Build psychological safety and early escalation paths |
+| **Compare team velocity for rewards/punishment** | Distorted estimates, avoidance of hard work | Keep velocity internal for planning, never grade people |
+| **Rubber-stamp compliance without verification** | Paper approvals while risk persists | Combine authority, tests, monitoring, and real evidence |
+| **Unclear boundaries cause self-censorship** | Team asks manager permission for trivial items | Document decision rights and delegated limits |
+| **Decision authority separated from information** | Approvers lack evidence to decide well | Share telemetry, options, and impact within access rules |
+| **Accountability without authority to act** | Prolonged blockers, misplaced blame | Align owner, decision rights, and escalation path |
+| **No single source of truth for decisions** | Distributed teams diverge silently | Keep brief, discoverable decision logs |
+| **Deadlines used to drop testing** | Risks shipping broken permissions or data loss | Slice scope or negotiate dates; preserve guardrails |
+| **Release despite red guardrails because "promised"** | Damage outweighs delaying a feature | Enforce stop-rollout policies and severity response |
+| **Never revisit guardrails as context shifts** | Policies either block work or stop protecting | Review periodically using risk and evidence |
+| **Equating accountability with personal blame** | Hidden errors, fear of speaking honestly | Separate outcome explanation from personal attack |
+| **Approving exceptions in private chat** | No audit trail and stakeholders stay unaware | Record decision, scope, expiry, and compensating controls |
+| **Reporting only flattering outcomes** | Ignores errors, missing data, affected users | Report full denominators, guardrails, risks, and limits |
 
-## 23. Bài thực hành: thiết kế tự chủ có trách nhiệm cho một Scrum Team
+## 23. Practice Exercise: Designing Responsible Autonomy for a Scrum Team
 
-### 23.1. Bối cảnh
+### 23.1. Scenario
 
-Scrum Team xây nền tảng học có **10 ngày làm việc** trước một đợt giới thiệu chức năng. Stakeholder muốn ba khả năng:
+A Scrum Team building the learning platform has **10 working days** before a feature showcase. Stakeholders ask for three capabilities:
 
-1. Học viên đã ghi danh xem bài tiếp theo.
-2. Học viên đang PENDING cũng được mở bài để “trải nghiệm nhanh”.
-3. Hệ thống gợi ý bài theo dữ liệu lịch sử, chưa rõ cơ sở sử dụng dữ liệu.
+1. Enrolled learners view the next lesson.
+2. PENDING learners can also open lessons for a "quick preview."
+3. System recommends lessons using historical data, with unclear data-usage authorization.
 
-Product Owner cho biết mục tiêu quan trọng là **học viên có quyền mở đúng bài tiếp theo**. Developers ước tính lát thứ nhất có thể hoàn thành đạt DoD trong nhịp hiện tại; lát thứ hai có nguy cơ vi phạm quy tắc quyền học, lát thứ ba cần xác minh dữ liệu và thêm nghiên cứu.
+The Product Owner states the primary goal is **authorized learners opening the exact right next lesson**. Developers estimate the first slice can reach DoD in the current cadence; the second risks violating access rules; the third needs data authorization and further discovery.
 
-Những sự kiện khác:
+Additional context:
 
-- Một người quản lý muốn duyệt **mọi PR** vì gần đây có một sự cố.
-- Một Developer đề xuất bỏ kiểm thử tích hợp để kịp hạn.
-- Nhóm vận hành muốn có khả năng dừng rollout khi lỗi tăng.
-- Người kiểm thử từ xa phát hiện trường hợp gọi API trực tiếp vượt qua kiểm tra UI.
-- Hai nhóm khác nhau phụ trách Identity và Learning.
-- Sprint Goal dự thảo là “Hoàn thành cả ba tính năng”, chưa được Scrum Team cùng xác nhận.
+- A manager wants to approve **every PR** due to a recent incident.
+- One Developer suggests skipping integration tests to hit the date.
+- Operations wants the ability to halt rollout if errors spike.
+- A remote tester discovers direct API calls bypass UI checks.
+- Two separate teams own Identity and Learning.
+- The draft Sprint Goal is "Finish all three features," not yet agreed by the Scrum Team.
 
-### 23.2. Nhiệm vụ
+### 23.2. Tasks
 
-1. Viết lại **mục tiêu theo giá trị người dùng**, không theo danh sách giải pháp.
-2. Đề xuất **Sprint Goal ứng viên** có thể tập trung trong thời gian còn lại.
-3. Phân biệt **ít nhất năm quyết định nhóm tự chủ** với **năm quyết định cần tham vấn/nâng cấp**.
-4. Xây một bảng **guardrail** về quyền, dữ liệu, DoD, release và ngân sách.
-5. Giải thích vì sao “PENDING được mở bài hạn chế” **không phải chỉ là thay đổi UI**.
-6. Đề xuất **ba acceptance examples** có thể tự động hóa ở tầng phù hợp.
-7. Đề xuất **hai outcome/guardrail metrics**, nêu tử số, mẫu số và cửa sổ quan sát khi thích hợp.
-8. Nêu cách xử lý đề xuất “mọi PR phải có chữ ký quản lý” sao cho vẫn bảo vệ chất lượng.
-9. Nếu phát hiện API cho người PENDING đọc dữ liệu khi sắp release, ai cần biết và xử lý ra sao?
-10. Mô tả **một bản giải trình sau Sprint** không dùng story points làm thành tích cá nhân.
-11. Nếu Product Owner muốn mở rộng sang gợi ý AI ngay trong Sprint, nhóm nên thảo luận quyền quyết định và rủi ro thế nào?
-12. Chọn một hành động cải tiến cho Retrospective, có owner, mốc xem lại và bằng chứng.
+1. Rewrite the **goal around user value**, not a feature list.
+2. Propose a focused **candidate Sprint Goal** for the remaining time.
+3. Distinguish **at least five autonomous team decisions** from **five requiring consultation/escalation**.
+4. Build a **guardrails** table covering access, data, DoD, release, and budget.
+5. Explain why "let PENDING open restricted lessons" is **not merely a UI change**.
+6. Propose **three acceptance examples** automatable at appropriate test layers.
+7. Propose **two outcome/guardrail metrics**, specifying numerator, denominator, and observation window where appropriate.
+8. Address the proposal "every PR needs manager sign-off" while still protecting quality.
+9. If the API is found letting PENDING users read data right before release, who must be notified and how should it be handled?
+10. Describe a **post-Sprint accountability report** that does not treat story points as personal achievement.
+11. If the Product Owner wants to add AI recommendations mid-Sprint, how should the team discuss decision rights and risk?
+12. Pick one Retrospective improvement action with owner, review milestone, and evidence.
 
-### 23.3. Đáp án tham khảo: mục tiêu và Sprint Goal
+### 23.3. Reference Solution: Goal and Sprint Goal
 
-**Mục tiêu sản phẩm:** “Học viên có quyền có thể quay lại đúng vị trí học mà không phải tìm thủ công và không bị cấp sai quyền truy cập”.
+**Product goal:** "Authorized learners can resume their exact study position without manual searching and without granting improper access."
 
-**Sprint Goal ứng viên:** “Cung cấp hành trình tiếp tục học đáng tin cho khóa tuyến tính của học viên đủ điều kiện, đạt DoD và có bằng chứng kiểm soát quyền để thử với cohort được chấp thuận”.
+**Candidate Sprint Goal:** "Deliver a reliable resume-learning journey for linear courses for eligible learners, meeting DoD with verified access controls ready to trial with an approved cohort."
 
-Điểm mạnh là **mô tả kết quả**, để nhóm tự quyết thiết kế nội bộ, cách kiểm thử và chi tiết giao diện. Mục tiêu không hứa làm ba giải pháp chưa được làm rõ; Product Owner và Scrum Team cần xác nhận dựa trên năng lực và Product Goal.
+Its strength is **describing the outcome**, leaving internal design, test strategy, and UI details to the team. It avoids promising three unclarified features; the Product Owner and Scrum Team confirm it against capacity and the Product Goal.
 
-### 23.4. Đáp án tham khảo: quyền quyết định
+### 23.4. Reference Solution: Decision Rights
 
-| Quyết định nhóm tự chủ trong phạm vi | Quyết định phải tham vấn hoặc có thẩm quyền chốt |
+| Team Autonomous Decisions Within Bounds | Decisions Requiring Consultation or Formal Authority |
 | --- | --- |
-| Chia lát story tuyến tính nhỏ đủ kiểm chứng | Đổi quy tắc nghiệp vụ PENDING/ACTIVE |
-| Chọn thiết kế service, interface nội bộ | Đổi hợp đồng API với nhóm Identity/Learning |
-| Chọn unit, integration và security tests phù hợp DoD | Dùng dữ liệu lịch sử học cho mục đích mới |
-| Phân công, pairing, refactoring và cách review nội bộ | Vượt ngân sách, hợp đồng hoặc mốc bắt buộc đã cam kết |
-| Điều chỉnh Sprint Backlog để tiến tới Sprint Goal | Quyết định mở rộng rollout ngoài cohort đã chốt |
-| Đề xuất test tự động và cải tiến CI | Phê duyệt ngoại lệ chính sách bắt buộc |
+| Slicing the linear story small enough to verify | Changing PENDING/ACTIVE business rules |
+| Choosing service design and internal interfaces | Changing API contracts with Identity/Learning |
+| Selecting unit, integration, and security tests for DoD | Using learning history data for a new purpose |
+| Internal tasking, pairing, refactoring, and peer review | Exceeding committed budget, contracts, or hard dates |
+| Adapting Sprint Backlog toward the Sprint Goal | Expanding rollout beyond the approved cohort |
+| Proposing test automation and CI improvements | Approving exceptions to mandatory policies |
 
-Những quyết định trong cột trái **không vô điều kiện**; nếu xuất hiện rủi ro dữ liệu, bảo mật hoặc vượt chuẩn tổ chức, cần nâng cấp theo chính sách. Cột phải không phải tất cả do một quản lý duy nhất quyết định.
+Decisions in the left column are **not unconditional**; if data risk, security risk, or organizational policy limits arise, escalate per policy. Items on the right are not all decided by one single manager.
 
-### 23.5. Đáp án tham khảo: guardrails
+### 23.5. Reference Solution: Guardrails
 
-| Lĩnh vực | Điều không được đánh đổi | Bằng chứng |
+| Domain | Non-Negotiable Boundary | Evidence |
 | --- | --- | --- |
-| **Quyền học** | PENDING không được mở nội dung hạn chế theo quy tắc đã xác nhận | API/security integration tests |
-| **Tiến độ** | Học viên đủ điều kiện không bị mở sai bài hoặc ghi lùi dữ liệu | Acceptance examples, integration tests |
-| **DoD** | Increment phải đạt tiêu chuẩn chất lượng chung | CI, review, kiểm tra bắt buộc |
-| **Dữ liệu cá nhân** | Không tự dùng dữ liệu cho mục đích gợi ý khi chưa được đánh giá hợp lệ | Bản ghi quyết định với người có thẩm quyền |
-| **Rollout** | Không mở rộng khi guardrail xấu hoặc thiếu khả năng kiểm soát | Feature flag/cohort, telemetry, phương án ứng phó |
-| **Chi phí/thời gian** | Không tự vượt giới hạn hoặc bù bằng làm thêm giờ kéo dài | Dự báo, phạm vi chia lát, escalation sớm |
+| **Access control** | PENDING users must not open restricted content per confirmed rules | API/security integration tests |
+| **Progress** | Eligible learners never open the wrong lesson or lose progress | Acceptance examples, integration tests |
+| **DoD** | Increment meets shared quality standards | CI, reviews, mandatory checks |
+| **Personal data** | Never repurpose data for recommendations without valid review | Decision record with authorized owners |
+| **Rollout** | Do not expand if guardrails degrade or controls are missing | Feature flag/cohort, telemetry, response plan |
+| **Cost / time** | Do not exceed caps unilaterally or rely on sustained overtime | Forecasts, vertical slicing, early escalation |
 
-### 23.6. Đáp án tham khảo: Gherkin và tầng kiểm thử
+### 23.6. Reference Solution: Gherkin and Test Layers
 
 ~~~gherkin
-Feature: Tiếp tục học trong phạm vi được phép
+Feature: Resume learning within permitted scope
 
-  Scenario: Học viên ACTIVE mở đúng bài tiếp theo
-    Given học viên có đăng ký ACTIVE và đủ điều kiện
-    And khóa tuyến tính có ba bài
-    And học viên đã hoàn tất bài một
-    When học viên yêu cầu tiếp tục học
-    Then hệ thống cho phép mở bài hai
+  Scenario: ACTIVE learner opens the right next lesson
+    Given the learner has an ACTIVE eligible enrollment
+    And the linear course has three lessons
+    And the learner has completed lesson one
+    When the learner requests to resume learning
+    Then the system allows opening lesson two
 
-  Scenario: Người PENDING không được cấp quyền nội dung hạn chế
-    Given học viên đã gửi yêu cầu ghi danh và đang PENDING
-    When học viên gửi yêu cầu API trực tiếp mở bài hạn chế
-    Then hệ thống từ chối cấp nội dung
-    And không tiết lộ dữ liệu tiến độ riêng của người khác
+  Scenario: PENDING user is denied restricted content
+    Given the learner submitted an enrollment request and is PENDING
+    When the learner sends a direct API request for a restricted lesson
+    Then the system denies access to the content
+    And does not leak another user's private progress
 
-  Scenario: Không có bài sau khi đã hoàn tất khóa
-    Given học viên ACTIVE và đã hoàn thành cả ba bài
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không tạo liên kết đến bài thứ tư
+  Scenario: No next lesson after course completion
+    Given the learner is ACTIVE and completed all three lessons
+    When the learner opens the course page
+    Then the system displays completion status
+    And does not link to a fourth lesson
 ~~~
 
-Quy tắc chọn bài thuần có thể dùng **unit tests**. Quyền mở bài cần có **API/security integration tests** vì chỉ ẩn nút UI không chặn request trực tiếp. Hành trình giao diện cần một số **end-to-end tests** trọng yếu. Nếu dữ liệu cập nhật giữa hai thiết bị, cần thêm kiểm thử tích hợp cho sự nhất quán theo hợp đồng.
+Pure lesson-selection rules suit **unit tests**. Access rules require **API/security integration tests** because hiding a UI button does not block direct requests. UI journeys need key **end-to-end tests**. Cross-device updates need integration tests verifying contract consistency.
 
-### 23.7. Đáp án tham khảo: đo lường và giải trình
+### 23.7. Reference Solution: Measurement and Accountability
 
-Một **outcome metric** có thể là:
+A candidate **outcome metric**:
 
 ~~~text
-Tỷ lệ tiếp tục học thành công
-  = Số học viên đủ điều kiện mở đúng bài tiếp theo trong cửa sổ
-    / Tổng số học viên đủ điều kiện quay lại cần tiếp tục học
+Successful resume-learning rate
+  = Eligible learners opening the right next lesson within window
+    / Total eligible returning learners needing to resume
     × 100%
 ~~~
 
-Một **guardrail** là số trường hợp **cấp quyền trái quy tắc được xác nhận** và tín hiệu rủi ro quyền. Với rủi ro nghiêm trọng, phải xử lý theo quy trình ngay, không chỉ chờ báo cáo cuối kỳ. Có thể theo dõi thêm **lead time từ PBI được nhận đến availability** hoặc **lỗi tiến độ**, nhưng cần mô tả ranh giới và cách đo.
+A **guardrail** is the count of **confirmed unauthorized access events** and authorization risk signals. Critical risks require immediate process response rather than waiting for end-of-period reports. Teams can also track **lead time from PBI start to availability** or **progress defects**, provided boundaries and definitions are explicit.
 
-**Báo cáo sau Sprint:** nêu Sprint Goal, Increment đạt DoD, phạm vi đã/ chưa cung cấp, cohort dùng được, dữ liệu người học, lỗi/guardrail, quyết định thay đổi scope và việc tiếp theo. Đừng chỉ trình bày số story point hoặc phần trăm task hoàn thành.
+**Post-Sprint report:** State the Sprint Goal, Increment meeting DoD, delivered vs. deferred scope, active cohort, learner data, defects/guardrails, scope decisions, and next steps. Never present story points or percent of tasks completed alone.
 
-### 23.8. Đáp án tham khảo: xử lý áp lực và cải tiến
+### 23.8. Reference Solution: Handling Pressure and Improving
 
-**Mọi PR có chữ ký quản lý:** thay vì mặc định bắt buộc, phân tích sự cố trước đó và xem yêu cầu thực tế là bảo vệ rủi ro nào. Có thể đặt **review theo chuyên môn, contract/security tests và điều kiện escalated cho thay đổi rủi ro cao**; người quản lý chỉ chốt những điều vượt ranh giới đã trao. Nếu tổ chức đã có chính sách bắt buộc, nhóm phải thực hiện và đề xuất sửa qua thẩm quyền đúng.
+**Every PR signed by a manager:** Rather than defaulting to blanket sign-off, analyze the past incident to see what risk actually needs protection. Use **expert peer review, contract/security tests, and escalation triggers for high-risk changes**; managers only approve items crossing delegated boundaries. If organizational policy currently mandates sign-off, comply while proposing policy updates through proper authority.
 
-**Cảnh báo từ tester:** xác minh lập tức, giới hạn rollout nếu cần, áp dụng kiểm thử API và quyền, báo người trực sự cố hoặc người có thẩm quyền an toàn; không đợi Retrospective. Người nêu rủi ro không bị coi là cản tiến độ.
+**Tester's alert:** Verify immediately, restrict rollout if needed, run API/authorization tests, and alert on-call or security authorities; do not wait for Retrospective. Never treat someone raising risk as blocking progress.
 
-**Gợi ý AI giữa Sprint:** xem nó giúp Product Goal thế nào, dữ liệu có quyền sử dụng chưa, mức bất định và tác động tới Sprint Goal. Product Owner làm rõ thứ tự backlog; Developers đánh giá phương án và khả năng triển khai; không âm thầm đổi Sprint Goal hoặc bỏ DoD.
+**Mid-Sprint AI recommendations:** Assess how it serves the Product Goal, whether data use is authorized, uncertainty level, and Sprint Goal impact. The Product Owner clarifies backlog ordering; Developers assess feasibility and options; never alter the Sprint Goal silently or drop DoD.
 
-**Action Retrospective:** “Trong hai Sprint tới, với story liên quan quyền và trạng thái đăng ký, thử Three Amigos ngắn trước khi vào In Progress; một Developer đầu mối theo dõi cùng PO và tester. Xem lại số câu hỏi nghiệp vụ đến muộn, lỗi quyền và thời gian chuẩn bị; chỉ giữ nếu cải thiện mà không tăng ma sát quá mức”. Đây là **thử nghiệm có thể kiểm chứng**, không chỉ khẩu hiệu “giao tiếp tốt hơn”.
+**Retrospective action:** "For the next two Sprints, on stories involving authorization and enrollment state, run a brief Three Amigos session before moving to In Progress; one Developer point person tracks it with the PO and tester. Review late business questions, authorization defects, and prep time; keep only if it improves outcomes without excessive friction." This is a **testable experiment**, not a slogan like "communicate better."
 
-## 24. Mẫu thỏa thuận tự chủ và giải trình cho nhóm
+## 24. Team Autonomy and Accountability Agreement Template
 
-Nhóm có thể dùng một bản **Team Charter hoặc Working Agreement** ngắn để kết nối giá trị với quyền quyết định. Không nhất thiết tạo thêm một tài liệu dài nếu những thông tin này đã nằm ở nơi khác và dễ truy cập.
+A team can use a concise **Team Charter or Working Agreement** to link value with decision rights. Avoid creating another lengthy document if this information already lives cleanly elsewhere.
 
 ~~~text
-Tên nhóm / sản phẩm:
-Product Goal và người dùng mục tiêu:
-Sprint Goal hoặc mục tiêu luồng hiện tại:
+Team / product name:
+Product Goal and target users:
+Current Sprint Goal or flow objective:
 
-Kết quả cần tạo và bằng chứng:
-  - Outcome / mẫu số / cohort / cửa sổ đo:
+Expected outcomes and evidence:
+  - Outcome / denominator / cohort / measurement window:
   - Increment / acceptance criteria:
-  - Rủi ro chưa biết và giả thuyết cần kiểm tra:
+  - Unknown risks and hypotheses to test:
 
-Quyền tự chủ:
-  - Những quyết định Developers / nhóm được tự chọn:
-  - Những việc phải tham vấn Product Owner / stakeholder:
-  - Những quyết định cần security/privacy/finance/ops phê duyệt:
+Autonomy:
+  - Decisions Developers / team make independently:
+  - Items requiring consultation with Product Owner / stakeholders:
+  - Decisions needing security / privacy / finance / ops approval:
 
 Guardrails:
   - Definition of Done:
-  - Quyền học và bảo vệ dữ liệu:
-  - Hợp đồng API / chất lượng / vận hành:
-  - Ngân sách / thời hạn / nghĩa vụ:
+  - Access control and data protection:
+  - API contracts / quality / operations:
+  - Budget / deadlines / obligations:
 
-Minh bạch và phối hợp:
-  - Product/Sprint Backlog và board:
-  - Decision log, owner, thời điểm phản hồi:
-  - Escalation khi có blocker hoặc nguy cơ:
-  - Phương án rollout, phát hiện lỗi và khôi phục:
+Transparency and collaboration:
+  - Product/Sprint Backlog and board:
+  - Decision log, owners, response times:
+  - Escalation path for blockers or hazards:
+  - Rollout, defect detection, and recovery plan:
 
-Nhịp kiểm tra và thích ứng:
-  - Khi nào xem outcome, flow và guardrail:
-  - Ai có thẩm quyền quyết định thay đổi phạm vi:
-  - Khi nào xem lại ranh giới tự chủ:
+Inspect-and-adapt cadence:
+  - When to review outcomes, flow, and guardrails:
+  - Who holds authority for scope changes:
+  - When to revisit autonomy boundaries:
 ~~~
 
-### Cách sử dụng bản thỏa thuận
+### How to Use the Agreement
 
-1. **Cùng soạn và cùng hiểu:** Product Owner, Developers, Scrum Master và các bên có thẩm quyền cần đóng góp đúng phạm vi.
-2. **Bắt đầu tối giản:** chỉ ghi những quyền/rủi ro thường gây chờ hoặc hiểu nhầm.
-3. **Dùng trong quyết định thật:** khi một PBI cần đổi scope, tham chiếu ma trận quyền và guardrail.
-4. **Xem lại bằng bằng chứng:** nếu thỏa thuận tạo hàng đợi thừa hoặc bỏ sót rủi ro, đề xuất điều chỉnh.
-5. **Giữ trách nhiệm pháp lý/tổ chức:** bản Team Charter không tự thay thế hợp đồng hoặc chính sách bắt buộc.
+1. **Co-create and share understanding:** Product Owner, Developers, Scrum Master, and relevant authorities each contribute within scope.
+2. **Start minimal:** Only capture rights and risks that commonly cause waits or misunderstandings.
+3. **Use it in real decisions:** When a PBI needs a scope change, reference the decision matrix and guardrails.
+4. **Review with evidence:** If the agreement creates excess queues or misses risks, propose adjustments.
+5. **Respect legal/organizational authority:** A Team Charter does not replace contracts or mandatory policies.
 
-## 25. Checklist liên kết tự chủ với mục tiêu và trách nhiệm giải trình
+## 25. Checklist for Linking Autonomy with Goals and Accountability
 
-- [ ] Nhóm hiểu **người dùng, vấn đề, Product Goal** và giá trị cần tạo?
-- [ ] Sprint Goal hoặc mục tiêu luồng được mô tả bằng **kết quả**, không chỉ danh sách task?
-- [ ] Có phân biệt **autonomy, authority, responsibility và accountability**?
-- [ ] Scrum Team tự quản cách làm trong phạm vi, nhưng các **accountability của PO/Developers/SM** vẫn rõ?
-- [ ] Những quyết định **nhóm tự làm, phải tham vấn và cần phê duyệt** đã được giải thích?
-- [ ] Ranh giới quyền quyết định dựa trên **rủi ro, tác động, tính đảo ngược và thẩm quyền**?
-- [ ] Có guardrail cụ thể về **DoD, quyền truy cập, dữ liệu, API, vận hành và ngân sách**?
-- [ ] Guardrail có **bằng chứng kiểm tra và đường hành động** khi bị vi phạm?
-- [ ] Những quy tắc nghiệp vụ mơ hồ được người có thẩm quyền làm rõ trước khi code?
-- [ ] User stories được chia thành **lát có giá trị, sử dụng được và đạt DoD**, không chỉ task kỹ thuật?
-- [ ] Acceptance criteria phản ánh **hành vi có thể quan sát**, gồm cả trường hợp rủi ro?
-- [ ] Người ngoài nhóm có thể hiểu **quyết định, lý do, rủi ro và điều chưa chắc chắn** qua bản ghi thích hợp?
-- [ ] Có cơ chế **escalation** khi thay đổi vượt quyền hoặc có rủi ro khẩn?
-- [ ] Không chờ sự kiện Scrum định kỳ mới phản ứng với **sự cố bảo mật, mất dữ liệu hoặc gián đoạn lớn**?
-- [ ] Các phụ thuộc liên nhóm có **owner, hợp đồng và thời hạn phản hồi** minh bạch?
-- [ ] Báo cáo kết quả xem **outcome + flow + quality/guardrails**, không chỉ velocity/story points?
-- [ ] Lead time/cycle time có **ranh giới đo** nhất quán để không làm số đẹp giả?
-- [ ] Forecast nêu **độ bất định, phụ thuộc và trade-off**, không hứa chắc khi thiếu dữ liệu?
-- [ ] Deadline được xử lý bằng **chia phạm vi và phối hợp**, không bằng bỏ DoD hoặc làm thêm giờ vô hạn?
-- [ ] Stakeholder có cơ hội cung cấp bằng chứng và phản hồi đúng lúc nhưng không **điều khiển task tùy hứng**?
-- [ ] Lãnh đạo trao quyền đi cùng **thông tin, hỗ trợ và khả năng tháo blocker**?
-- [ ] Khi có lỗi, nhóm giải trình bằng **sự kiện, tác động, quyết định và hành động phòng ngừa**, không công kích cá nhân?
-- [ ] Scrum, Kanban, XP và Lean được dùng để **học hỏi và cải tiến dòng giá trị**, không chỉ đổi nghi thức?
-- [ ] Ranh giới tự chủ và các chính sách có được **xem lại khi dữ liệu hoặc bối cảnh thay đổi**?
-- [ ] Sau khi giao Increment, nhóm vẫn theo dõi **người dùng thực sự nhận giá trị và rủi ro có nằm trong giới hạn**?
+- [ ] Does the team understand **users, problems, the Product Goal**, and value to create?
+- [ ] Is the Sprint Goal or flow objective stated as an **outcome**, not a task list?
+- [ ] Are **autonomy, authority, responsibility, and accountability** clearly distinguished?
+- [ ] Does the Scrum Team self-manage execution within scope while keeping **PO/Developers/SM accountabilities** clear?
+- [ ] Are decisions the **team makes alone, consults on, and needs approval for** explained?
+- [ ] Are decision-right boundaries grounded in **risk, impact, reversibility, and authority**?
+- [ ] Are concrete guardrails defined for **DoD, access control, data, APIs, operations, and budget**?
+- [ ] Do guardrails have **verification evidence and response paths** when violated?
+- [ ] Are ambiguous business rules clarified by authorized roles before coding?
+- [ ] Are user stories sliced into **valuable, usable Increments meeting DoD**, not mere technical tasks?
+- [ ] Do acceptance criteria capture **observable behavior**, including risk scenarios?
+- [ ] Can people outside the team understand **decisions, rationale, risks, and unknowns** via proper records?
+- [ ] Is there an **escalation** path when changes exceed authority or urgent risks emerge?
+- [ ] Do teams respond immediately to **security incidents, data loss, or major outages** instead of waiting for scheduled Scrum events?
+- [ ] Do cross-team dependencies have transparent **owners, contracts, and response SLAs**?
+- [ ] Do outcome reports combine **outcomes + flow + quality/guardrails**, not just velocity/story points?
+- [ ] Do lead time and cycle time have consistent **measurement boundaries** so numbers aren't gamed?
+- [ ] Do forecasts state **uncertainty, dependencies, and trade-offs**, avoiding false certainty when data is lacking?
+- [ ] Are deadlines handled via **scope slicing and collaboration**, not dropping DoD or endless overtime?
+- [ ] Do stakeholders provide timely evidence and feedback without **micromanaging tasks**?
+- [ ] Does leadership pair empowerment with **information, support, and blocker removal**?
+- [ ] When defects occur, does the team account via **facts, impact, decisions, and preventive actions** instead of personal blame?
+- [ ] Are Scrum, Kanban, XP, and Lean applied to **learn and improve value flow**, not merely perform ceremonies?
+- [ ] Are autonomy boundaries and policies **reviewed when data or context changes**?
+- [ ] After releasing an Increment, does the team monitor whether **users truly gain value and risks stay within limits**?
 
-**Ghi nhớ:** **Tự chủ của nhóm chỉ tạo giá trị khi đi cùng định hướng, giới hạn rõ ràng và trách nhiệm giải trình có bằng chứng.** Product Goal và Sprint Goal giúp nhóm hiểu *vì sao* cần hành động; quyền quyết định và guardrail giúp nhóm biết *được tự lựa chọn đến đâu*; Definition of Done, phản hồi người dùng và các chỉ số outcome–flow–quality giúp kiểm tra *kết quả có thực sự tốt hay không*. Khi các yếu tố ấy hoạt động cùng nhau, Scrum Team có thể chọn cách xây sản phẩm linh hoạt, phối hợp ngang hàng, xử lý rủi ro sớm và cải tiến liên tục **mà không cần đánh đổi sự an toàn, chất lượng hoặc niềm tin của người dùng**.
+**Remember:** **Team autonomy creates value only when paired with clear direction, explicit boundaries, and evidence-based accountability.** The Product Goal and Sprint Goal clarify *why* the team acts; decision rights and guardrails clarify *how far* the team decides independently; and the Definition of Done, user feedback, and outcome–flow–quality metrics verify *whether the result truly works*. When these work together, a Scrum Team can build flexibly, collaborate as peers, address risks early, and improve continuously **without trading away safety, quality, or user trust**.

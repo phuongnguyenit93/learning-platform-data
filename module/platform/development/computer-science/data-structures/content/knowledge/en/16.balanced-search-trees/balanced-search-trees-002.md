@@ -1,22 +1,22 @@
-# Phép quay trái, quay phải và bảo toàn thứ tự BST
+# Left Rotation, Right Rotation, and Preserving BST Order
 
-Một cây tìm kiếm nhị phân (BST) có thể đúng về thứ tự khóa nhưng vẫn bị lệch thành một đường dài. Khi đó tìm kiếm, chèn và xóa có thể tốn O(n) thay vì O(log n). Các cây tìm kiếm cân bằng khắc phục vấn đề này bằng cách **điều chỉnh hình dạng cây nhưng vẫn giữ nguyên thứ tự khóa**. Công cụ nền tảng để làm việc đó là **phép quay trái** và **phép quay phải**.
+A binary search tree (BST) can be valid in key order yet still skew into a long path. When that happens, search, insertion, and deletion can cost O(n) instead of O(log n). Balanced search trees solve this problem by **adjusting the tree shape while preserving the exact key order**. The foundational tools for doing so are **left rotation** and **right rotation**.
 
-Một phép quay thay đổi một nhóm liên kết cha–con cục bộ. Nó không đổi khóa, không thêm hoặc xóa nút, và không thay đổi thứ tự inorder. Nhờ vậy, cấu trúc vẫn là BST sau khi quay. Các thuật toán như AVL và red-black tree dùng phép quay cùng các quy tắc cân bằng hoặc tô màu để khôi phục bất biến riêng của chúng.
+A rotation changes a small local group of parent–child links. It does not change keys, does not add or remove nodes, and does not alter the inorder sequence. As a result, the structure remains a BST after rotation. Algorithms such as AVL and red-black trees use rotations alongside balance or coloring rules to restore their respective invariants.
 
-Bài thuộc chương **Cây tìm kiếm cân bằng** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, tập trung vào **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Trọng tâm bài này là hiểu chính xác liên kết nào đổi khi quay, vì sao thứ tự BST được bảo toàn, cách cập nhật gốc/cây con/metadata và vai trò của quay đơn, quay kép trong cây cân bằng.
+This lesson belongs to the **Balanced Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on **invariants, operations, and time/space complexity**. The focus of this lesson is understanding exactly which links change during a rotation, why BST order is preserved, how to update roots/subtrees/metadata, and the role of single and double rotations in balanced trees.
 
-## 1. Vì sao cần phép quay?
+## 1. Why Are Rotations Needed?
 
-BST duy trì bất biến thứ tự:
+A BST maintains the ordering invariant:
 
-- Mọi khóa trong toàn bộ cây con trái của nút k nhỏ hơn k.
-- Mọi khóa trong toàn bộ cây con phải của nút k lớn hơn k.
-- Hai cây con cũng tự là BST theo cùng comparator và chính sách khóa trùng.
+- Every key in the entire left subtree of node k is less than k.
+- Every key in the entire right subtree of node k is greater than k.
+- Both subtrees are themselves BSTs under the same comparator and duplicate-key policy.
 
-Bất biến này cho phép tìm kiếm đi về một phía sau mỗi phép so sánh. Tuy nhiên, nó **không tự kiểm soát chiều cao**.
+This invariant lets search commit to one side after each comparison. However, it **does not control height on its own**.
 
-Nếu lần lượt chèn các khóa tăng dần 10, 20, 30, 40, 50 vào BST không tự cân bằng, cây có thể thành:
+If ascending keys 10, 20, 30, 40, 50 are inserted sequentially into a non-self-balancing BST, the tree can become:
 
 ~~~text
 10
@@ -30,12 +30,12 @@ Nếu lần lượt chèn các khóa tăng dần 10, 20, 30, 40, 50 vào BST kh�
             50
 ~~~
 
-Cây vẫn là BST vì mọi nút bên phải đều lớn hơn nút phía trên. Nhưng chiều cao là n-1. Tìm 50 phải đi qua gần như mọi nút, chi phí O(n).
+The tree is still a BST because every node on the right is greater than the node above it. Yet the height is n-1. Finding 50 requires traversing nearly every node, costing O(n).
 
-Một phép quay có thể chuyển cấu trúc này sang dạng thấp hơn mà không sắp xếp lại dữ liệu:
+Rotations can transform this structure into a shorter shape without re-sorting the data:
 
 ~~~text
-Trước quay:             Sau một số lần cân bằng:
+Before rotations:             After some rebalancing steps:
 
 10                            30
   \                          /  \
@@ -48,13 +48,13 @@ Trước quay:             Sau một số lần cân bằng:
             50
 ~~~
 
-Hình bên phải minh họa một hình dạng cân bằng hơn, không phải kết quả của chỉ một phép quay. Mỗi phép quay đơn chỉ thay đổi một vùng cục bộ; thuật toán cân bằng quyết định cần quay ở đâu và bao nhiêu lần.
+The diagram on the right illustrates a more balanced shape, not the result of just one rotation. Each single rotation only changes a local region; the balancing algorithm decides where and how many times to rotate.
 
-## 2. Ký hiệu các cây con A, B, C
+## 2. Notation for Subtrees A, B, C
 
-Để hiểu phép quay mà không bị rối bởi khóa cụ thể, ta dùng các cây con ký hiệu A, B, C. Mỗi chữ đại diện cho **một cây BST có thể rỗng hoặc có nhiều nút**.
+To understand rotations without being distracted by specific keys, we use labeled subtrees A, B, C. Each letter represents **a BST that may be empty or contain multiple nodes**.
 
-Trước phép quay trái, cấu trúc có dạng:
+Before a left rotation, the structure has the form:
 
 ~~~text
              x
@@ -64,22 +64,22 @@ Trước phép quay trái, cấu trúc có dạng:
              B   C
 ~~~
 
-Vì đây là BST, mọi khóa phải theo thứ tự:
+Because this is a BST, all keys must follow the order:
 
 \[
 A < x < B < y < C
 \]
 
-Ký hiệu này có nghĩa:
+This notation means:
 
-- Mọi khóa trong A nhỏ hơn x.
-- x nhỏ hơn mọi khóa trong B.
-- Mọi khóa trong B nhỏ hơn y.
-- y nhỏ hơn mọi khóa trong C.
+- Every key in A is less than x.
+- x is less than every key in B.
+- Every key in B is less than y.
+- y is less than every key in C.
 
-Nếu A, B hoặc C rỗng, các điều kiện tương ứng được hiểu là không có khóa nào cần kiểm tra.
+If A, B, or C is empty, the corresponding conditions are vacuously satisfied.
 
-Sau phép quay trái tại x:
+After a left rotation at x:
 
 ~~~text
                y
@@ -89,21 +89,21 @@ Sau phép quay trái tại x:
            A   B
 ~~~
 
-Các nút không bị thay đổi; chỉ có quan hệ cha–con cục bộ đổi:
+The nodes are unchanged; only local parent–child relationships change:
 
-- y trở thành gốc mới của vùng cây đang quay.
-- x trở thành con trái của y.
-- C vẫn là cây con phải của y.
-- B chuyển thành cây con phải của x.
-- A vẫn là cây con trái của x.
+- y becomes the new root of the rotated region.
+- x becomes the left child of y.
+- C remains the right child of y.
+- B moves to become the right child of x.
+- A remains the left child of x.
 
-Đây là **phép quay trái tại x** (*left rotation at x*).
+This is a **left rotation at x**.
 
-## 3. Phép quay trái: từng liên kết thay đổi
+## 3. Left Rotation: Every Link That Changes
 
-Điều kiện để quay trái tại x là **x có con phải y**. Nếu x.right rỗng, không có nút để đưa lên làm gốc mới, nên phép quay trái không thực hiện được.
+The precondition for rotating left at x is that **x has a right child y**. If x.right is empty, there is no node to lift as the new root, so a left rotation cannot be performed.
 
-Trước:
+Before:
 
 ~~~text
              x
@@ -113,7 +113,7 @@ Trước:
              B   C
 ~~~
 
-Sau:
+After:
 
 ~~~text
                y
@@ -123,20 +123,20 @@ Sau:
            A   B
 ~~~
 
-Thao tác con trỏ có thể mô tả theo thứ tự:
+The pointer steps can be described in order:
 
-1. Lưu y = x.right.
-2. Lưu B = y.left.
-3. Đặt y.left = x.
-4. Đặt x.right = B.
-5. Trả về y như gốc mới của cây con.
+1. Save y = x.right.
+2. Save B = y.left.
+3. Set y.left = x.
+4. Set x.right = B.
+5. Return y as the new root of the subtree.
 
 Pseudocode:
 
 ~~~text
 rotate_left(x):
-    nếu x rỗng hoặc x.right rỗng:
-        báo lỗi hoặc trả trạng thái không thể quay
+    if x is empty or x.right is empty:
+        raise error or return cannot-rotate status
 
     y = x.right
     B = y.left
@@ -147,11 +147,11 @@ rotate_left(x):
     return y
 ~~~
 
-**Phải lưu B trước khi ghi đè y.left.** Nếu bỏ qua bước đó, ta mất liên kết tới cây con B. Nút trong B khi ấy bị tách khỏi cây dù không hề bị xóa có chủ đích.
+**You must save B before overwriting y.left.** Skipping that step loses the link to subtree B. Nodes in B are then detached from the tree even though they were never intentionally deleted.
 
-### 3.1. Ví dụ với khóa cụ thể
+### 3.1. Example with Concrete Keys
 
-Trước:
+Before:
 
 ~~~text
           20
@@ -161,7 +161,7 @@ Trước:
            30   50
 ~~~
 
-Ở đây x = 20, y = 40 và B là cây con gốc 30. Quay trái tại 20:
+Here x = 20, y = 40, and B is the subtree rooted at 30. Left-rotate at 20:
 
 ~~~text
            40
@@ -171,23 +171,23 @@ Trước:
       10   30
 ~~~
 
-Cây con 30 được chuyển từ bên trái của 40 sang bên phải của 20. Nó vẫn nằm giữa 20 và 40, nên vị trí mới là hợp lệ.
+Subtree 30 moves from the left of 40 to the right of 20. It still lies between 20 and 40, so the new position is valid.
 
-### 3.2. Không làm mất cây con giữa B
+### 3.2. Do Not Lose the Middle Subtree B
 
-B là phần dễ bị bỏ quên nhất. Trước quay, B nằm **bên trái y**, nên mọi khóa trong B nhỏ hơn y. Đồng thời B nằm **bên phải x**, nên mọi khóa trong B lớn hơn x. Do đó:
+B is the easiest part to overlook. Before rotation, B is **to the left of y**, so every key in B is less than y. At the same time, B is **to the right of x**, so every key in B is greater than x. Therefore:
 
 \[
 x < B < y.
 \]
 
-Sau quay, B trở thành cây con phải của x, vẫn đúng vị trí vì mọi khóa trong B lớn hơn x. B cũng nằm trong cây con trái của y, nên mọi khóa trong B nhỏ hơn y. Cận toàn cục được giữ nguyên.
+After rotation, B becomes the right subtree of x, still in a valid position because every key in B is greater than x. B also lies in the left subtree of y, so every key in B is less than y. The global bounds are preserved.
 
-## 4. Phép quay phải: đối xứng với quay trái
+## 4. Right Rotation: Symmetric to Left Rotation
 
-Phép quay phải tại y yêu cầu **y có con trái x**.
+A right rotation at y requires **y to have a left child x**.
 
-Trước:
+Before:
 
 ~~~text
                y
@@ -197,13 +197,13 @@ Trước:
            A   B
 ~~~
 
-Theo BST:
+By the BST property:
 
 \[
 A < x < B < y < C.
 \]
 
-Sau phép quay phải:
+After right rotation:
 
 ~~~text
              x
@@ -213,20 +213,20 @@ Sau phép quay phải:
              B   C
 ~~~
 
-Các bước:
+Steps:
 
-1. Lưu x = y.left.
-2. Lưu B = x.right.
-3. Đặt x.right = y.
-4. Đặt y.left = B.
-5. Trả về x làm gốc mới của vùng cây.
+1. Save x = y.left.
+2. Save B = x.right.
+3. Set x.right = y.
+4. Set y.left = B.
+5. Return x as the new root of the tree region.
 
 Pseudocode:
 
 ~~~text
 rotate_right(y):
-    nếu y rỗng hoặc y.left rỗng:
-        báo lỗi hoặc trả trạng thái không thể quay
+    if y is empty or y.left is empty:
+        raise error or return cannot-rotate status
 
     x = y.left
     B = x.right
@@ -237,9 +237,9 @@ rotate_right(y):
     return x
 ~~~
 
-### 4.1. Ví dụ với khóa cụ thể
+### 4.1. Example with Concrete Keys
 
-Trước:
+Before:
 
 ~~~text
           40
@@ -249,7 +249,7 @@ Trước:
      10   30
 ~~~
 
-Quay phải tại 40:
+Right-rotate at 40:
 
 ~~~text
           20
@@ -259,84 +259,84 @@ Quay phải tại 40:
            30   50
 ~~~
 
-Cây con B gốc 30 được chuyển từ bên phải của 20 sang bên trái của 40. Vì 20 < mọi khóa trong B < 40, vị trí mới vẫn thỏa BST.
+Middle subtree B rooted at 30 moves from the right of 20 to the left of 40. Because 20 < every key in B < 40, the new position still satisfies the BST property.
 
-### 4.2. Hai phép quay là ảnh gương
+### 4.2. The Two Rotations Are Mirror Images
 
-| Phép quay | Điều kiện | Gốc mới | Cây con giữa B chuyển tới |
+| Rotation | Precondition | New root | Middle subtree B moves to |
 | --- | --- | --- | --- |
-| Quay trái tại x | x.right = y tồn tại | y | x.right |
-| Quay phải tại y | y.left = x tồn tại | x | y.left |
+| Left rotate at x | x.right = y exists | y | x.right |
+| Right rotate at y | y.left = x exists | x | y.left |
 
-Quay trái làm gốc mới đi lên từ bên phải; quay phải làm gốc mới đi lên từ bên trái. Hai thao tác đối xứng về cấu trúc.
+Left rotation brings the new root up from the right; right rotation brings the new root up from the left. The two operations are structurally symmetric.
 
-## 5. Chứng minh phép quay bảo toàn thứ tự BST
+## 5. Proving That Rotations Preserve BST Order
 
-Một phép quay không giữ nguyên cấu trúc liên kết, nhưng giữ nguyên **thứ tự inorder** của tất cả các khóa.
+A rotation does not preserve the link structure, but it preserves the **inorder sequence** of all keys.
 
-Trước quay trái, inorder của cây con là:
-
-\[
-inorder(A),\ x,\ inorder(B),\ y,\ inorder(C).
-\]
-
-Sau quay trái, cây có gốc y, con trái x, con phải C; inorder vẫn là:
+Before left rotation, the inorder traversal of the subtree is:
 
 \[
 inorder(A),\ x,\ inorder(B),\ y,\ inorder(C).
 \]
 
-Vì thứ tự các đoạn không đổi nên dãy khóa inorder không đổi.
+After left rotation, the tree has root y, left child x, right child C; its inorder traversal is still:
 
-Tương tự với quay phải:
+\[
+inorder(A),\ x,\ inorder(B),\ y,\ inorder(C).
+\]
 
-- Trước quay phải tại y: A, x, B, y, C.
-- Sau quay phải tại y: A, x, B, y, C.
+Because the order of the segments is unchanged, the inorder key sequence is unchanged.
 
-Do BST với khóa duy nhất có inorder tăng nghiêm ngặt, phép quay giữ tính chất BST.
+Similarly for right rotation:
 
-### 5.1. Chứng minh bằng các khoảng khóa
+- Before right rotation at y: A, x, B, y, C.
+- After right rotation at y: A, x, B, y, C.
 
-Trước quay trái, ta có:
+Because a BST with unique keys has a strictly increasing inorder sequence, rotation preserves the BST property.
+
+### 5.1. Proof via Key Intervals
+
+Before left rotation, we have:
 
 \[
 A < x < B < y < C.
 \]
 
-Sau quay trái:
+After left rotation:
 
-- A vẫn ở cây con trái x.
-- B là cây con phải x, nhưng vẫn ở cây con trái y.
-- C vẫn ở cây con phải y.
+- A remains in x's left subtree.
+- B is in x's right subtree, yet still in y's left subtree.
+- C remains in y's right subtree.
 
-Mỗi cây con vẫn nằm trong khoảng hợp lệ của mọi tổ tiên bên ngoài vùng quay. Vì thế phép quay không phá bất biến BST ở bên trong hoặc bên ngoài vùng đó.
+Every subtree remains within the valid bounds of all ancestors outside the rotated region. Therefore rotation does not break the BST invariant inside or outside that region.
 
-Lập luận đối xứng áp dụng cho quay phải.
+The symmetric argument applies to right rotation.
 
-### 5.2. Những gì phép quay không thay đổi
+### 5.2. What a Rotation Does Not Change
 
-Một phép quay trái/phải chuẩn:
+A standard left/right rotation:
 
-- Không tạo hoặc xóa nút.
-- Không đổi khóa hay payload.
-- Không đổi số nút của cây.
-- Không đổi thứ tự inorder.
-- Không làm thay đổi tập khóa.
-- Chỉ đổi một số liên kết cha–con trong vùng cục bộ và vị trí gốc của vùng đó.
+- Does not create or delete nodes.
+- Does not change keys or payloads.
+- Does not change the node count of the tree.
+- Does not change the inorder sequence.
+- Does not alter the set of keys.
+- Only changes a few parent–child links in the local region and the root position of that region.
 
-Nó **có thể thay đổi độ sâu, chiều cao của các nút và chiều cao cây con**. Đó chính là mục đích của phép quay trong thuật toán cân bằng.
+It **can change node depths, node heights, and subtree heights**. That is the very purpose of rotations in balancing algorithms.
 
-## 6. Phải nối lại gốc cây con với cây cha
+## 6. Reattaching the Subtree Root to the Parent Tree
 
-Sơ đồ quay thường chỉ vẽ một vùng cây con. Trong cây lớn, vùng đó có thể là:
+Rotation diagrams often show only a subtree region. In a larger tree, that region may be:
 
-- Toàn bộ cây, khi x hoặc y là gốc.
-- Cây con trái của một nút cha.
-- Cây con phải của một nút cha.
+- The entire tree, when x or y is the root.
+- The left subtree of a parent node.
+- The right subtree of a parent node.
 
-Nếu quay một cây con nhưng không nối **gốc mới** trở lại cha cũ, phần còn lại của cây sẽ không còn tham chiếu tới vùng vừa quay.
+If you rotate a subtree without connecting the **new root** back to the old parent, the rest of the tree will no longer reference the rotated region.
 
-Ví dụ:
+For example:
 
 ~~~text
           P
@@ -348,7 +348,7 @@ Ví dụ:
         B   C
 ~~~
 
-Quay trái tại x tạo:
+Left-rotating at x produces:
 
 ~~~text
           P
@@ -360,16 +360,16 @@ Quay trái tại x tạo:
         B
 ~~~
 
-Nếu x là con trái của P, phải gán P.left = y. Nếu x là con phải của P, phải gán P.right = y. Nếu x là gốc toàn cây, phải cập nhật root = y.
+If x was P's left child, you must assign P.left = y. If x was P's right child, you must assign P.right = y. If x was the root of the entire tree, you must update root = y.
 
-### 6.1. Hàm quay trả về gốc mới
+### 6.1. Rotation Functions Returning the New Root
 
-Một thiết kế API đơn giản là mỗi phép quay nhận gốc cây con và **trả về gốc mới**:
+A simple API design has each rotation take the subtree root and **return the new root**:
 
 ~~~python
 def rotate_left(x):
     if x is None or x.right is None:
-        raise ValueError("Không thể quay trái: thiếu con phải")
+        raise ValueError("Cannot rotate left: missing right child")
 
     y = x.right
     beta = y.left
@@ -382,7 +382,7 @@ def rotate_left(x):
 
 def rotate_right(y):
     if y is None or y.left is None:
-        raise ValueError("Không thể quay phải: thiếu con trái")
+        raise ValueError("Cannot rotate right: missing left child")
 
     x = y.left
     beta = x.right
@@ -393,36 +393,36 @@ def rotate_right(y):
     return x
 ~~~
 
-Caller chịu trách nhiệm nối kết quả về đúng vị trí:
+The caller is responsible for reattaching the result in the right place:
 
 ~~~python
-# Quay toàn cây
+# Rotate whole tree
 root = rotate_left(root)
 
-# Hoặc quay cây con trái của parent
+# Or rotate parent's left subtree
 parent.left = rotate_right(parent.left)
 
-# Hoặc quay cây con phải của parent
+# Or rotate parent's right subtree
 parent.right = rotate_left(parent.right)
 ~~~
 
-Đây là cách triển khai phù hợp khi node **không lưu con trỏ parent**. Nếu node có parent pointer, phép quay còn phải cập nhật các tham chiếu parent tương ứng.
+This implementation style fits when nodes **do not store parent pointers**. If nodes have parent pointers, the rotation must also update the corresponding parent references.
 
-### 6.2. Khi dùng parent pointer
+### 6.2. When Using Parent Pointers
 
-Nếu mỗi node lưu parent, khi quay cần cập nhật:
+If each node stores a parent pointer, rotating requires updating:
 
-- Parent cũ của gốc vùng quay phải trỏ tới gốc mới.
-- Gốc mới có parent là parent cũ.
-- Gốc cũ có parent là gốc mới.
-- Cây con giữa B, nếu tồn tại, có parent là gốc cũ sau khi chuyển.
-- Con trỏ root của toàn cây phải đổi nếu vùng quay là toàn cây.
+- The old parent of the rotated region's root must point to the new root.
+- The new root's parent becomes the old parent.
+- The old root's parent becomes the new root.
+- The middle subtree B, if it exists, gets the old root as its parent after moving.
+- The tree-wide root pointer must change if the rotated region was the whole tree.
 
-Chỉ cập nhật left/right mà quên parent sẽ làm cấu trúc không nhất quán. Những thao tác đi ngược lên cha, tính tổ tiên hoặc xóa node sau đó có thể sai.
+Updating only left/right while forgetting parent makes the structure inconsistent. Subsequent operations that walk upward to parents, compute ancestors, or delete nodes can fail.
 
-## 7. Ví dụ Python đầy đủ: quay và kiểm tra BST
+## 7. Complete Python Example: Rotations and BST Validation
 
-Ví dụ dùng node không có parent pointer. Các hàm quay trả về gốc mới. Validator truyền cận min/max để kiểm tra bất biến BST trên toàn cây.
+This example uses nodes without parent pointers. Rotation functions return the new root. The validator passes min/max bounds to check the BST invariant across the entire tree.
 
 ~~~python
 class Node:
@@ -434,7 +434,7 @@ class Node:
 
 def rotate_left(x):
     if x is None or x.right is None:
-        raise ValueError("Không thể quay trái")
+        raise ValueError("Cannot rotate left")
 
     y = x.right
     beta = y.left
@@ -446,7 +446,7 @@ def rotate_left(x):
 
 def rotate_right(y):
     if y is None or y.left is None:
-        raise ValueError("Không thể quay phải")
+        raise ValueError("Cannot rotate right")
 
     x = y.left
     beta = x.right
@@ -491,7 +491,7 @@ def validate_bst(root):
     return check(root, None, None)
 ~~~
 
-### 7.1. Kiểm tra quay trái và bảo toàn inorder
+### 7.1. Testing Left Rotation and Inorder Preservation
 
 ~~~python
 #        20                 40
@@ -519,7 +519,7 @@ assert root.left.key == 20
 assert root.left.right.key == 30
 ~~~
 
-### 7.2. Quay phải trở lại cấu trúc ban đầu
+### 7.2. Right-Rotating Back to the Initial Structure
 
 ~~~python
 root = rotate_right(root)
@@ -530,7 +530,7 @@ assert root.key == 20
 assert root.right.key == 40
 ~~~
 
-### 7.3. Quay một cây con rồi nối lại
+### 7.3. Rotating a Subtree and Reattaching
 
 ~~~text
              80
@@ -540,7 +540,7 @@ assert root.right.key == 40
          20   60
 ~~~
 
-Nếu quay trái tại 40, kết quả là:
+If we left-rotate at 40, the result is:
 
 ~~~text
              80
@@ -552,50 +552,50 @@ Nếu quay trái tại 40, kết quả là:
        20
 ~~~
 
-Mã gọi:
+Calling code:
 
 ~~~python
 parent.left = rotate_left(parent.left)
 ~~~
 
-Nếu bỏ phép gán lại cho parent.left, cây cha vẫn trỏ tới gốc cũ 40 và không còn phản ánh đúng gốc mới 60 của vùng đã quay.
+If you omit the reassignment to parent.left, the parent still points to the old root 40 and no longer reflects the rotated region's new root 60.
 
-### 7.4. Giới hạn của validator minh họa
+### 7.4. Limitations of the Illustrative Validator
 
-Validator dùng None để biểu diễn cận không tồn tại, nên ví dụ giới hạn khóa là số nguyên; nếu None có thể là khóa hợp lệ, cần sentinel riêng. Mã cũng giả định khóa duy nhất và comparator số học. Trong hệ thống thực, validator phải dùng đúng comparator và chính sách khóa trùng của cây.
+The validator uses None to represent absent bounds, so the example limits keys to integers; if None could be a valid key, a separate sentinel is required. The code also assumes unique keys and numeric comparison. In a production system, the validator must use the tree's exact comparator and duplicate-key policy.
 
-## 8. Độ phức tạp của một phép quay
+## 8. Complexity of a Single Rotation
 
-Một phép quay chỉ thực hiện một số lượng cố định thao tác tham chiếu:
+A rotation performs only a fixed number of reference operations:
 
-- Đọc một hoặc hai nút.
-- Lưu cây con giữa.
-- Gán lại hai liên kết con.
-- Trả về gốc mới.
-- Có thể cập nhật một số metadata cục bộ như height hoặc balance factor.
+- Read one or two nodes.
+- Save the middle subtree.
+- Reassign two child links.
+- Return the new root.
+- Optionally update some local metadata such as height or balance factor.
 
-Vì số phép gán không phụ thuộc số nút trong A, B, C:
+Because the number of assignments does not depend on the number of nodes in A, B, C:
 
 \[
 T_{\text{rotation}}=O(1).
 \]
 
-Bộ nhớ phụ cũng O(1) nếu chỉ dùng một số biến tham chiếu tạm.
+Auxiliary memory is also O(1) if only a few temporary reference variables are used.
 
-Tuy nhiên, **một phép quay O(1) không có nghĩa toàn bộ thao tác insert/delete của cây cân bằng là O(1)**. Thuật toán vẫn phải tìm vị trí cập nhật và đi ngược đường tổ tiên để cập nhật metadata hoặc cân bằng. Với cây cân bằng chiều cao O(log n), đường đi đó thường O(log n).
+However, **an O(1) rotation does not mean the entire insert/delete operation of a balanced tree is O(1)**. The algorithm still has to locate the update position and walk back up the ancestor path to update metadata or rebalance. In an O(log n)-height balanced tree, that path is typically O(log n).
 
-### 8.1. Cập nhật chiều cao sau quay
+### 8.1. Updating Height After Rotation
 
-Nếu mỗi nút lưu height, phải cập nhật các nút bị thay đổi cấu trúc. Với quy ước:
+If each node stores height, nodes whose structure changed must be updated. Under the convention:
 
-- Cây rỗng có height = -1.
-- Lá có height = 0.
-- Nút khác có height = 1 + max(height(left), height(right)).
+- Empty tree has height = -1.
+- Leaf has height = 0.
+- Other nodes have height = 1 + max(height(left), height(right)).
 
-Sau quay trái tại x thành y:
+After left-rotating at x to y:
 
-1. Cập nhật height của x trước, vì x đã trở thành con của y.
-2. Cập nhật height của y sau, vì chiều cao y phụ thuộc chiều cao x mới.
+1. Update x's height first, because x has become a child of y.
+2. Update y's height second, because y's height depends on x's new height.
 
 Pseudocode:
 
@@ -615,34 +615,34 @@ rotate_left(x):
     return y
 ~~~
 
-Nếu cập nhật theo thứ tự ngược, height của y có thể được tính dựa trên height cũ của x và trở nên sai.
+If updated in the reverse order, y's height may be computed from x's stale height and become wrong.
 
-## 9. Quay đơn và quay kép trong AVL
+## 9. Single and Double Rotations in AVL
 
-AVL là BST tự cân bằng với điều kiện tại mỗi nút:
+An AVL tree is a self-balancing BST with the condition at every node:
 
 \[
 |height(left)-height(right)|\le 1.
 \]
 
-Đặt balance factor:
+Define balance factor:
 
 \[
 BF(v)=height(v.left)-height(v.right).
 \]
 
-- BF = +1, 0 hoặc -1: nút đang cân bằng.
-- BF > +1: cây con trái cao hơn quá mức.
-- BF < -1: cây con phải cao hơn quá mức.
+- BF = +1, 0, or -1: node is balanced.
+- BF > +1: left subtree is excessively taller.
+- BF < -1: right subtree is excessively taller.
 
-Sau chèn hoặc xóa, một số nút trên đường từ vị trí thay đổi lên gốc có thể vi phạm điều kiện. Thuật toán xác định trường hợp dựa trên hướng lệch và vị trí lệch sâu hơn.
+After insertion or deletion, some nodes along the path from the modified position up to the root may violate the condition. The algorithm identifies the case based on the direction of imbalance and where the deeper imbalance lies.
 
-### 9.1. Trường hợp LL: lệch trái–trái
+### 9.1. LL Case: Left–Left Skew
 
-Nút z mất cân bằng về trái; con trái y cũng nặng trái hoặc cân bằng. Quay phải tại z:
+Node z is left-heavy; left child y is also left-heavy or balanced. Right-rotate at z:
 
 ~~~text
-Trước:                  Sau quay phải:
+Before:                 After right rotation:
 
           z                       y
          / \                     / \
@@ -651,14 +651,14 @@ Trước:                  Sau quay phải:
       A   B                       B   C
 ~~~
 
-Đây là **một phép quay phải**.
+This is **a single right rotation**.
 
-### 9.2. Trường hợp RR: lệch phải–phải
+### 9.2. RR Case: Right–Right Skew
 
-Nút z mất cân bằng về phải; con phải y cũng nặng phải hoặc cân bằng. Quay trái tại z:
+Node z is right-heavy; right child y is also right-heavy or balanced. Left-rotate at z:
 
 ~~~text
-Trước:                  Sau quay trái:
+Before:                 After left rotation:
 
       z                         y
      / \                       / \
@@ -667,17 +667,17 @@ Trước:                  Sau quay trái:
       B   C                 A   B
 ~~~
 
-Đây là **một phép quay trái**.
+This is **a single left rotation**.
 
-### 9.3. Trường hợp LR: lệch trái–phải
+### 9.3. LR Case: Left–Right Skew
 
-Nút z nặng trái, nhưng con trái y nặng phải. Không thể chỉ quay phải tại z vì cấu trúc giữa cần đưa lên. Thực hiện:
+Node z is left-heavy, but left child y is right-heavy. A single right rotation at z will not work because the middle structure needs to rise. Perform:
 
-1. Quay trái tại y.
-2. Quay phải tại z.
+1. Left-rotate at y.
+2. Right-rotate at z.
 
 ~~~text
-Trước:                    Sau hai lần quay:
+Before:                   After two rotations:
 
           z                       x
          / \                     / \
@@ -688,17 +688,17 @@ Trước:                    Sau hai lần quay:
         B   C
 ~~~
 
-Sau bước đầu, x trở thành gốc cây con trái của z; bước thứ hai đưa x lên làm gốc vùng.
+After the first step, x becomes the root of z's left subtree; the second step brings x up as the region's root.
 
-### 9.4. Trường hợp RL: lệch phải–trái
+### 9.4. RL Case: Right–Left Skew
 
-Nút z nặng phải, nhưng con phải y nặng trái. Thực hiện:
+Node z is right-heavy, but right child y is left-heavy. Perform:
 
-1. Quay phải tại y.
-2. Quay trái tại z.
+1. Right-rotate at y.
+2. Left-rotate at z.
 
 ~~~text
-Trước:                    Sau hai lần quay:
+Before:                   After two rotations:
 
       z                           x
      / \                         / \
@@ -709,66 +709,66 @@ Trước:                    Sau hai lần quay:
     B   C
 ~~~
 
-### 9.5. Bảng nhận diện bốn trường hợp
+### 9.5. Identification Table for the Four Cases
 
-| Trường hợp | Hướng từ z tới nút nặng hơn | Phép quay |
+| Case | Direction from z to heavier node | Rotations |
 | --- | --- | --- |
-| LL | Trái rồi trái | Quay phải tại z |
-| RR | Phải rồi phải | Quay trái tại z |
-| LR | Trái rồi phải | Quay trái tại con trái, rồi quay phải tại z |
-| RL | Phải rồi trái | Quay phải tại con phải, rồi quay trái tại z |
+| LL | Left then left | Right-rotate at z |
+| RR | Right then right | Left-rotate at z |
+| LR | Left then right | Left-rotate at left child, then right-rotate at z |
+| RL | Right then left | Right-rotate at right child, then left-rotate at z |
 
-Tên LL/RR/LR/RL mô tả đường đi từ nút mất cân bằng tới vị trí chèn làm nhánh nặng lên trong trường hợp chèn. Với xóa, việc chọn trường hợp cần xét balance factor của con; không nên chỉ suy ra từ hướng của nút vừa xóa.
+The names LL/RR/LR/RL describe the path from the unbalanced node toward the insertion site that made the branch heavier in insertion cases. For deletion, choosing the case requires checking the child's balance factor; it should not be inferred solely from the direction of the deleted node.
 
-## 10. Quay trong red-black tree và các cây khác
+## 10. Rotations in Red-Black Trees and Other Trees
 
-Red-black tree cũng dùng quay trái/phải để điều chỉnh hình dạng, nhưng bất biến của nó gồm:
+Red-black trees also use left/right rotations to adjust shape, but their invariants include:
 
-- Mỗi nút có màu đỏ hoặc đen.
-- Gốc thường được quy ước màu đen.
-- Nút đỏ không có con đỏ.
-- Mọi đường từ một nút tới lá NIL có cùng số nút đen (black-height), theo định nghĩa của biến thể.
+- Every node is red or black.
+- The root is conventionally black.
+- A red node has no red children.
+- Every path from a node to NIL leaves has the same number of black nodes (black-height), per the variant's definition.
 
-**Phép quay tự nó chỉ bảo toàn thứ tự BST**. Nó không tự đảm bảo các quy tắc màu đỏ/đen sau chèn hoặc xóa. Thuật toán red-black phải kết hợp quay với **đổi màu** và các trường hợp sửa vi phạm.
+**Rotation itself only preserves BST order**. It does not automatically ensure red/black color rules after insertion or deletion. The red-black algorithm must combine rotations with **recoloring** and violation-fixup cases.
 
-Các cấu trúc khác cũng dùng phép quay:
+Other structures also use rotations:
 
-- **Splay tree:** đưa nút vừa truy cập lên gần hoặc tới gốc bằng các chuỗi quay, nhằm đạt bảo đảm khấu hao.
-- **Treap:** kết hợp thứ tự BST theo key với thứ tự heap theo priority; quay để khôi phục priority sau chèn/xóa.
-- **AVL:** dùng chiều cao/balance factor và các trường hợp LL/RR/LR/RL.
+- **Splay tree:** brings the recently accessed node near or to the root via rotation sequences to achieve amortized guarantees.
+- **Treap:** combines BST order by key with heap order by priority; rotates to restore priority after insert/delete.
+- **AVL:** uses height/balance factor and LL/RR/LR/RL cases.
 
-Không nên áp dụng một quy tắc quay độc lập mà bỏ qua bất biến bổ sung của loại cây đang cài.
+You should not apply a rotation rule in isolation while ignoring the additional invariants of the tree type being implemented.
 
-## 11. Những lỗi thường gặp khi cài đặt phép quay
+## 11. Common Mistakes When Implementing Rotations
 
-1. **Không lưu B trước khi gán lại liên kết.** Mất cả cây con giữa.
-2. **Không trả về gốc mới.** Caller tiếp tục giữ gốc cũ, làm mất đường tới một phần cây.
-3. **Quay ở cây con nhưng không gắn lại với cha.** Phần cây vừa quay bị tách khỏi cấu trúc tổng.
-4. **Quên cập nhật root của toàn cây.** Khi quay tại gốc, gốc mới phải được lưu.
-5. **Đổi nhầm trái/phải.** Quay trái và quay phải là hai phép đối xứng; nhầm hướng có thể tạo chu trình hoặc sai BST.
-6. **Quên cập nhật parent pointer.** Liên kết đi xuống và đi lên không còn nhất quán.
-7. **Quên cập nhật height hoặc balance metadata.** Cây có thể vẫn là BST nhưng validator cân bằng báo sai hoặc thao tác sau dùng metadata lỗi.
-8. **Cập nhật height sai thứ tự.** Nút cũ trở thành con phải/cần cập nhật trước gốc mới.
-9. **Tưởng phép quay tự cân bằng toàn cây.** Quay chỉ là thao tác cục bộ; thuật toán phải chọn vị trí và chuỗi quay đúng.
-10. **Nhầm bảo toàn BST với bảo toàn AVL/red-black.** Thứ tự khóa có thể đúng nhưng điều kiện cân bằng/màu vẫn sai.
-11. **Cho rằng quay thay đổi thứ tự inorder.** Nếu cài đúng, thứ tự inorder phải giữ nguyên.
-12. **Không kiểm tra trường hợp thiếu pivot.** Quay trái cần con phải; quay phải cần con trái.
-13. **Chỉ kiểm tra vài khóa tìm kiếm.** Cần validator toàn cục và so sánh inorder trước/sau.
-14. **Không xét khóa trùng/comparator.** Điều kiện thứ tự nghiêm ngặt trong validator phải khớp chính sách dữ liệu.
+1. **Not saving B before reassigning links.** Loses the entire middle subtree.
+2. **Not returning the new root.** The caller keeps holding the old root, losing paths to part of the tree.
+3. **Rotating a subtree without reattaching it to the parent.** The rotated portion gets detached from the overall structure.
+4. **Forgetting to update the tree-wide root.** When rotating at the root, the new root must be saved.
+5. **Swapping left/right by mistake.** Left and right rotations are symmetric; mixing up directions can create cycles or invalid BSTs.
+6. **Forgetting to update parent pointers.** Downward and upward links become inconsistent.
+7. **Forgetting to update height or balance metadata.** The tree may remain a BST, yet balance validators fail or later operations use stale metadata.
+8. **Updating heights in the wrong order.** The old node becoming a child must be updated before the new root.
+9. **Thinking rotation automatically balances the whole tree.** Rotation is only a local operation; the algorithm must choose the right location and rotation sequence.
+10. **Confusing preserving BST with preserving AVL/red-black.** Key order can be valid while balance/color conditions remain broken.
+11. **Assuming rotations alter inorder order.** When implemented properly, the inorder sequence must remain unchanged.
+12. **Not checking for a missing pivot child.** Left rotation requires a right child; right rotation requires a left child.
+13. **Testing only a few key lookups.** A global validator and before/after inorder comparison are needed.
+14. **Ignoring duplicates/comparator.** Strict ordering conditions in the validator must match the data policy.
 
-## 12. Kiểm thử phép quay theo bất biến
+## 12. Testing Rotations via Invariants
 
-Với một phép quay đúng, có thể kiểm tra đồng thời:
+For a correct rotation, you can simultaneously verify:
 
-- Tập khóa trước và sau giống nhau.
-- Inorder trước và sau giống nhau.
-- Validator BST trả true sau quay.
-- Số nút không đổi.
-- Gốc vùng quay đúng như dự kiến.
-- Cây con giữa B vẫn truy cập được.
-- Nếu có parent pointer hoặc metadata, chúng vẫn nhất quán.
+- The set of keys before and after is identical.
+- The inorder traversal before and after is identical.
+- The BST validator returns true after rotation.
+- Node count is unchanged.
+- The rotated region's root matches expectation.
+- Middle subtree B remains reachable.
+- If parent pointers or metadata exist, they remain consistent.
 
-Ví dụ các kiểm tra quan trọng:
+Example of key checks:
 
 ~~~python
 root = Node(20)
@@ -795,95 +795,95 @@ assert validate_bst(restored_root)
 assert restored_root.key == 20
 ~~~
 
-Kiểm thử âm:
+Negative tests:
 
 ~~~python
 try:
-    rotate_left(Node(10))  # không có con phải
-    assert False, "Phải từ chối quay trái"
+    rotate_left(Node(10))  # no right child
+    assert False, "Should reject left rotation"
 except ValueError:
     pass
 
 try:
-    rotate_right(Node(10))  # không có con trái
-    assert False, "Phải từ chối quay phải"
+    rotate_right(Node(10))  # no left child
+    assert False, "Should reject right rotation"
 except ValueError:
     pass
 ~~~
 
-Trong môi trường thực, nên thêm kiểm thử cho quay cây con trái/phải của một parent, cây con giữa rỗng, cây con giữa có nhiều nút, gốc toàn cây, và cập nhật metadata sau quay.
+In a real environment, you should add tests for rotating a parent's left/right subtree, an empty middle subtree, a multi-node middle subtree, the whole-tree root, and post-rotation metadata updates.
 
-## 13. Độ phức tạp và vai trò trong thao tác cân bằng
+## 13. Complexity and Role in Balancing Operations
 
-Một phép quay đơn:
+A single rotation:
 
-- Thời gian thay đổi liên kết: **O(1)**.
-- Bộ nhớ phụ: **O(1)**.
-- Số nút: không đổi.
-- Thứ tự inorder: không đổi.
+- Link-modification time: **O(1)**.
+- Auxiliary memory: **O(1)**.
+- Node count: unchanged.
+- Inorder order: unchanged.
 
-Một phép quay kép là hai phép quay đơn nên phần thay đổi liên kết vẫn **O(1)**.
+A double rotation is two single rotations, so the link-modification part remains **O(1)**.
 
-Tuy nhiên, thao tác chèn/xóa trên AVL hoặc red-black tree còn phải:
+However, an insert/delete operation on an AVL or red-black tree still has to:
 
-1. Tìm vị trí nút: O(log n) khi cây đang cân bằng.
-2. Thêm/xóa và nối lại liên kết.
-3. Cập nhật chiều cao, balance factor hoặc màu trên đường tổ tiên.
-4. Thực hiện một số phép quay phù hợp.
+1. Find the node position: O(log n) when the tree is balanced.
+2. Add/remove and relink.
+3. Update height, balance factor, or color along the ancestor path.
+4. Perform appropriate rotations.
 
-Do đó thao tác cập nhật tổng thể vẫn O(log n) theo bảo đảm của cấu trúc cân bằng. **Không được lấy O(1) của một phép quay để kết luận insert/delete O(1).**
+Thus the overall update operation remains O(log n) under the balanced structure's guarantee. **Do not take the O(1) cost of one rotation and conclude insert/delete is O(1).**
 
-## 14. Bài tập tự luyện và gợi ý
+## 14. Practice Exercises and Hints
 
-**Bài 1.** Với cây gốc x = 20, cây con trái A = {10}, con phải y = 40, cây con trái B = {30}, cây con phải C = {50}, hãy vẽ kết quả sau quay trái tại x.
+**Exercise 1.** Given a tree with root x = 20, left subtree A = {10}, right child y = 40, left subtree B = {30}, right subtree C = {50}, draw the result after left-rotating at x.
 
-*Gợi ý:* Gốc mới 40; 20 thành con trái; 30 chuyển thành con phải của 20; 50 vẫn là con phải của 40.
+*Hint:* New root 40; 20 becomes left child; 30 moves to become right child of 20; 50 remains right child of 40.
 
-**Bài 2.** Vì sao phải lưu B = y.left trước khi gán y.left = x trong phép quay trái?
+**Exercise 2.** Why must B = y.left be saved before assigning y.left = x in a left rotation?
 
-*Gợi ý:* B là cây con nằm giữa x và y theo thứ tự khóa. Nếu ghi đè trước khi lưu, mất tham chiếu tới B.
+*Hint:* B is the subtree lying between x and y in key order. Overwriting before saving loses the reference to B.
 
-**Bài 3.** Hãy chứng minh inorder trước và sau quay trái đều là A, x, B, y, C.
+**Exercise 3.** Prove that inorder before and after left rotation is A, x, B, y, C.
 
-*Gợi ý:* Trước quay: duyệt A, x, cây con y gồm B, y, C. Sau quay: cây con x gồm A, x, B, sau đó y và C.
+*Hint:* Before rotation: traverse A, x, subtree y containing B, y, C. After rotation: subtree x containing A, x, B, then y and C.
 
-**Bài 4.** Một cây con đang là con phải của P. Sau khi quay phải tại gốc cây con, caller cần cập nhật liên kết nào?
+**Exercise 4.** A subtree is currently the right child of P. After right-rotating at the subtree root, which link must the caller update?
 
-*Gợi ý:* Gán P.right bằng gốc mới mà hàm quay trả về.
+*Hint:* Assign P.right to the new root returned by the rotation function.
 
-**Bài 5.** Nếu node có parent pointer, những nút nào cần cập nhật parent sau quay trái?
+**Exercise 5.** If nodes have parent pointers, which nodes need their parent updated after a left rotation?
 
-*Gợi ý:* Gốc mới y nhận parent cũ của x; x.parent = y; B.parent = x nếu B tồn tại; parent cũ phải trỏ tới y hoặc root toàn cây phải đổi.
+*Hint:* New root y takes x's old parent; x.parent = y; B.parent = x if B exists; the old parent must point to y or the whole-tree root must change.
 
-**Bài 6.** Quay trái có thể làm cây thấp hơn trong mọi trường hợp không?
+**Exercise 6.** Does a left rotation always make a tree shorter in every case?
 
-*Gợi ý:* Không. Phép quay bảo toàn thứ tự nhưng thay đổi chiều cao cục bộ; thuật toán cân bằng chọn phép quay dựa trên metadata và hình dạng cụ thể.
+*Hint:* No. Rotation preserves order while changing shape locally; the balancing algorithm chooses rotations based on specific metadata and shape.
 
-**Bài 7.** Một AVL bị lệch trái rồi phải (LR). Cần thực hiện những phép quay nào và theo thứ tự nào?
+**Exercise 7.** An AVL tree has a left-then-right (LR) skew. Which rotations are needed and in what order?
 
-*Gợi ý:* Quay trái tại con trái trước, sau đó quay phải tại nút mất cân bằng.
+*Hint:* Left-rotate at the left child first, then right-rotate at the unbalanced node.
 
-**Bài 8.** Vì sao một phép quay có thể giữ BST nhưng vẫn chưa khôi phục red-black tree?
+**Exercise 8.** Why might a rotation preserve the BST property yet fail to restore a red-black tree?
 
-*Gợi ý:* Quay không tự cập nhật màu và black-height. Cần các quy tắc đổi màu/sửa vi phạm riêng.
+*Hint:* Rotations do not automatically update colors and black-height. Separate recoloring/violation-fixup rules are needed.
 
-**Bài 9.** Một phép quay đơn có bao nhiêu thao tác tham chiếu cốt lõi và độ phức tạp là gì, không tính cập nhật metadata trên đường tổ tiên?
+**Exercise 9.** Roughly how many core reference operations does a single rotation take and what is its complexity, excluding ancestor-path metadata updates?
 
-*Gợi ý:* Một số cố định phép đọc/gán liên kết; O(1) thời gian và O(1) bộ nhớ phụ.
+*Hint:* A fixed number of link reads/assignments; O(1) time and O(1) auxiliary space.
 
-**Bài 10.** Vì sao BST có inorder tăng trước khi quay vẫn phải được kiểm tra sau khi cài đặt rotation?
+**Exercise 10.** Why must a BST that had an increasing inorder sequence before rotation still be validated after implementing rotation?
 
-*Gợi ý:* Lỗi con trỏ có thể làm mất cây con hoặc nối sai vị trí. So sánh inorder và validator toàn cục kiểm tra cả dữ liệu lẫn cấu trúc sau thao tác.
+*Hint:* Pointer bugs can drop a subtree or attach it in the wrong place. Inorder comparison and a global validator check both data and structure after the operation.
 
-## 15. Ghi nhớ trọng tâm
+## 15. Key Takeaways
 
-- **Quay trái** tại x cần x có con phải y; y lên làm gốc vùng, x thành con trái của y, cây con giữa B chuyển thành con phải của x.
-- **Quay phải** tại y cần y có con trái x; x lên làm gốc vùng, y thành con phải của x, B chuyển thành con trái của y.
-- Thứ tự khóa trước và sau quay vẫn là **A, x, B, y, C**; vì vậy inorder không đổi và bất biến BST được bảo toàn.
-- Phải **lưu cây con giữa trước khi ghi đè liên kết**, trả về gốc mới và nối lại đúng cha hoặc root toàn cây.
-- Nếu có parent pointer hoặc metadata như height/subtree size, phải cập nhật chúng nhất quán; trong AVL, cập nhật nút cũ trước rồi gốc mới.
-- Một phép quay đơn hoặc quay kép có chi phí cục bộ **O(1)**; điều đó không làm toàn bộ insert/delete của cây cân bằng trở thành O(1).
-- AVL dùng LL, RR, LR, RL để chọn quay đơn/kép; red-black tree còn cần đổi màu và kiểm tra black-height.
-- **Quay bảo toàn thứ tự BST, không tự bảo toàn mọi bất biến cân bằng**. Thuật toán của từng loại cây quyết định khi nào quay và phải cập nhật metadata nào.
+- **Left rotation** at x requires x to have a right child y; y rises as the region root, x becomes y's left child, and middle subtree B moves to become x's right child.
+- **Right rotation** at y requires y to have a left child x; x rises as the region root, y becomes x's right child, and B moves to become y's left child.
+- Key order before and after rotation remains **A, x, B, y, C**; therefore inorder is unchanged and the BST invariant is preserved.
+- You must **save the middle subtree before overwriting links**, return the new root, and reattach it properly to the parent or tree-wide root.
+- If parent pointers or metadata like height/subtree size exist, update them consistently; in AVL, update the lower old node first, then the new root.
+- A single or double rotation has **O(1)** local cost; that does not make the entire balanced-tree insert/delete O(1).
+- AVL uses LL, RR, LR, RL to select single/double rotations; red-black trees also require recoloring and black-height checks.
+- **Rotation preserves BST order, not all balance invariants on its own**. Each tree type's algorithm dictates when to rotate and which metadata to update.
 
-Phép quay là một thao tác nhỏ nhưng có vai trò lớn: nó thay đổi hình dạng cây để giảm chiều cao mà vẫn giữ nguyên thứ tự khóa. Khi hiểu được vị trí của cây con giữa B và chứng minh được inorder không đổi, bạn có thể đọc, cài đặt và kiểm tra các thuật toán AVL hoặc red-black tree với nền tảng vững chắc hơn.
+Rotation is a small operation with a big role: it reshapes a tree to reduce height while keeping key order intact. Once you understand where the middle subtree B goes and can prove inorder invariance, you can read, implement, and test AVL or red-black tree algorithms on a much firmer foundation.

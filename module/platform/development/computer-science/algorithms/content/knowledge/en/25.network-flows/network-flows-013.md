@@ -1,43 +1,43 @@
-# Thế năng và đổi trọng số trong bài toán luồng chi phí
+# Potentials and Reweighting in Cost Flow Problems
 
-## 1. Bối cảnh: tại sao min-cost flow cần thế năng?
+## 1. Context: Why Does Min-Cost Flow Need Potentials?
 
-Một mạng luồng có **dung lượng** và **chi phí trên mỗi đơn vị luồng**. Cùng một giá trị luồng từ nguồn tới đích, ta có thể phân phối qua những đường khác nhau với **tổng chi phí khác nhau**. Bài toán **luồng chi phí nhỏ nhất** (*minimum-cost flow*) yêu cầu vừa đáp ứng lượng luồng cần gửi, vừa tối thiểu hóa chi phí; biến thể **minimum-cost maximum-flow** trước hết tối đa hóa giá trị luồng, sau đó trong các luồng cực đại chọn luồng có chi phí nhỏ nhất.
+A flow network has **capacities** and **costs per unit of flow**. For the same flow value from source to sink, we can distribute it along different paths with **different total costs**. The **minimum-cost flow** problem requires both satisfying the required flow amount and minimizing cost; the **minimum-cost maximum-flow** variant first maximizes the flow value, and then among maximum flows chooses the one with the minimum cost.
 
-Khó khăn xuất hiện khi triển khai thuật toán **đường tăng luồng ngắn nhất** (*successive shortest augmenting path*, SSP):
+A difficulty arises when implementing the **successive shortest augmenting path** (SSP) algorithm:
 
-- Mạng dư chứa **cạnh thuận** và **cạnh ngược**.
-- Cạnh ngược có **chi phí đối dấu** với cạnh thuận gốc, nên ngay cả khi chi phí đầu vào không âm, mạng dư sau một lần tăng có thể có **cung chi phí âm**.
-- Dijkstra chuẩn **không bảo đảm đúng** nếu áp dụng trực tiếp trên các cung có chi phí âm.
-- Dùng Bellman–Ford để tìm đường ở **mọi lần tăng** có thể chậm.
+- The residual network contains **forward edges** and **reverse edges**.
+- A reverse edge has the **opposite sign of cost** from its original forward edge, so even when input costs are nonnegative, the residual network after one augmentation can contain **negative-cost arcs**.
+- Standard Dijkstra is **not guaranteed to be correct** if applied directly on arcs with negative costs.
+- Using Bellman–Ford to find a path in **every augmentation** can be slow.
 
-Giải pháp là gán cho mỗi đỉnh một **thế năng** `\pi[v]` (*potential*) và dùng **chi phí đã đổi trọng số** (*reduced cost*):
+The solution is to assign each vertex a **potential** `\pi[v]` and use **reduced cost**:
 
 \[
 \boxed{c_{\pi}(u,v)=c(u,v)+\pi[u]-\pi[v].}
 \]
 
-Nếu duy trì `c_{\pi}(u,v)\ge0` trên mọi **cung dư có dung lượng dương**, ta được quyền dùng Dijkstra để tìm đường tăng theo **chi phí đã đổi**, nhưng thứ tự tối ưu của các đường `s\to t` theo **chi phí gốc** vẫn không đổi.
+If we maintain `c_{\pi}(u,v)\ge0` on every **residual arc with positive capacity**, we are allowed to use Dijkstra to find an augmenting path by **reduced cost**, while the optimal ordering of `s\to t` paths by **original cost** remains unchanged.
 
-**Trọng tâm bài học:** thế năng không thay đổi bài toán luồng, không làm mất chi phí âm gốc, và không phải “phí bổ sung” phải cộng vào nghiệm. Nó là một phép biến đổi đại số để tìm đường ngắn nhất nhanh hơn, trong khi tổng chi phí cuối cùng vẫn phải tính theo **chi phí gốc trên từng cạnh vật lý**.
+**Core takeaway of the lesson:** potentials do not change the flow problem, do not eliminate original negative costs, and are not an “extra fee” to add to the solution. They are an algebraic transformation to find shortest paths faster, while the final total cost must still be computed using the **original cost on each physical edge**.
 
-Bài học trình bày công thức, chứng minh bất biến, Bellman–Ford khởi tạo thế năng, Dijkstra trên mạng dư, cập nhật thế năng sau mỗi lần tăng, vai trò cạnh ngược, các giới hạn khi có chu trình âm, ví dụ **Java 17+ chạy độc lập** và kiểm thử đối chứng vét cạn.
+The lesson presents the formulas, invariant proofs, Bellman–Ford for initializing potentials, Dijkstra on the residual network, updating potentials after each augmentation, the role of reverse edges, limitations when negative cycles exist, a **standalone Java 17+ example**, and exhaustive verification testing.
 
-## 2. Mô hình toán học và hai biến thể mục tiêu
+## 2. Mathematical Model and Two Objective Variants
 
-Xét mạng có hướng `G=(V,E)`, nguồn `s`, đích `t`, `s\ne t`. Mỗi cạnh gốc `e=(u,v)` có:
+Consider a directed network `G=(V,E)`, source `s`, sink `t`, `s\ne t`. Each original edge `e=(u,v)` has:
 
-- **Dung lượng** `cap_e\ge0`.
-- **Chi phí đơn vị** `cost_e`, có thể âm, bằng `0` hoặc dương.
-- **Luồng gốc** `f_e` thỏa `0\le f_e\le cap_e`.
+- **Capacity** `cap_e\ge0`.
+- **Unit cost** `cost_e`, which may be negative, `0`, or positive.
+- **Original flow** `f_e` satisfying `0\le f_e\le cap_e`.
 
-Mỗi đơn vị gửi qua cạnh gốc `e` đóng góp `cost_e` vào tổng chi phí:
+Each unit sent through original edge `e` contributes `cost_e` to the total cost:
 
 \[
 \boxed{Cost(f)=\sum_{e\in E}f_e\,cost_e.}
 \]
 
-Luồng phải thỏa **bảo toàn** tại mọi đỉnh khác `s,t`:
+The flow must satisfy **conservation** at every vertex other than `s,t`:
 
 \[
 \sum_{e:\,to(e)=v}f_e
@@ -45,151 +45,151 @@ Luồng phải thỏa **bảo toàn** tại mọi đỉnh khác `s,t`:
 \sum_{e:\,from(e)=v}f_e.
 \]
 
-Giá trị luồng là lượng ròng rời nguồn:
+The flow value is the net amount leaving the source:
 
 \[
 |f|=\sum_{e:\,from(e)=s}f_e
 -\sum_{e:\,to(e)=s}f_e.
 \]
 
-### 2.1. Min-cost flow với lượng yêu cầu F
+### 2.1. Min-Cost Flow with Required Amount F
 
-Cho một giá trị yêu cầu `F\ge0`, cần tìm luồng khả thi thỏa `|f|=F` và có **`Cost(f)` nhỏ nhất**. Nếu mạng không đủ dung lượng, **không có lời giải cho yêu cầu đúng `F`**, dù ta vẫn có thể tìm luồng tối ưu cho lượng nhỏ hơn.
+Given a required value `F\ge0`, we want to find a feasible flow satisfying `|f|=F` with the **smallest `Cost(f)`**. If the network lacks capacity, **there is no solution for exact requirement `F`**, even though we can still find the optimal flow for a smaller amount.
 
-Trong API mẫu, tham số `limit=F` có nghĩa “gửi **nhiều nhất `F`** theo cách tối ưu”. Nếu thuật toán chỉ gửi được `x<F`, trả `flow=x` và trạng thái **không đáp ứng đủ yêu cầu**; không được nói đã giải xong bài toán *exact-F*.
+In the sample API, parameter `limit=F` means “send **at most `F`** in an optimal way.” If the algorithm can only send `x<F`, it returns `flow=x` and a status of **not fully meeting the requirement**; it must not claim to have solved the *exact-F* problem.
 
-### 2.2. Minimum-cost maximum-flow
+### 2.2. Minimum-Cost Maximum-Flow
 
-Đây là tối ưu từ điển theo hai tiêu chí:
+This is lexicographic optimization by two criteria:
 
-1. Tối đa hóa `|f|`.
-2. Trong các luồng có giá trị lớn nhất ấy, tối thiểu hóa `Cost(f)`.
+1. Maximize `|f|`.
+2. Among flows with that maximum value, minimize `Cost(f)`.
 
-Không phải chỉ tìm luồng có **chi phí tổng nhỏ nhất bất kể lượng**. Nếu mọi cạnh có chi phí dương, luồng `0` có chi phí `0`, nhưng không phải max flow.
+It is not simply finding a flow with the **smallest total cost regardless of amount**. If all edges have positive costs, the `0` flow has cost `0`, but it is not a max flow.
 
-Chương trình dùng `limit=null` để gửi tới khi không còn đường tăng luồng, từ đó tìm **min-cost max-flow**. Nếu có giới hạn `F`, chương trình dừng khi đã gửi đủ hoặc không còn đường.
+The program uses `limit=null` to keep sending until no augmenting path remains, thereby finding **min-cost max-flow**. If a limit `F` is given, the program stops when enough has been sent or no path remains.
 
-### 2.3. Bài toán chi phí trên đường khác đường ngắn nhất đơn thuần
+### 2.3. Cost on Paths Differs from Simple Shortest Path
 
-Một đường có chi phí đơn vị nhỏ nhất chưa đủ mô tả nghiệm cuối. Khi gửi `\Delta` đơn vị trên đường `P`, tổng chi phí thay đổi:
+A single path with minimum unit cost is not enough to describe the final solution. When sending `\Delta` units along path `P`, total cost changes by:
 
 \[
 \Delta Cost=\Delta\sum_{a\in P}cost(a).
 \]
 
-Thuật toán có thể phải chọn **nhiều đường tăng**, và một đường tăng có thể chứa **cạnh ngược để hoàn tác luồng cũ**. Mỗi lần phải tìm đường ngắn nhất trong **mạng dư hiện tại**, không phải mãi trên đồ thị gốc.
+The algorithm may have to choose **multiple augmenting paths**, and an augmenting path may contain **reverse edges to undo old flow**. Each time, we must find the shortest path in the **current residual network**, not always on the original graph.
 
-## 3. Mạng dư với cả dung lượng và chi phí
+## 3. Residual Network with Both Capacity and Cost
 
-Với mỗi cạnh gốc có hướng `e=(u,v)`, dung lượng `cap_e`, chi phí đơn vị `cost_e` và luồng `f_e`, tạo **hai cung dư riêng**.
+For each original directed edge `e=(u,v)` with capacity `cap_e`, unit cost `cost_e`, and flow `f_e`, create **two separate residual arcs**.
 
-**Cung dư thuận** `u\to v`:
+**Forward residual arc** `u\to v`:
 
 \[
 r_{\mathrm{forward}}(e)=cap_e-f_e,
 \qquad c_{\mathrm{forward}}(e)=cost_e.
 \]
 
-**Cung dư ngược** `v\to u`:
+**Reverse residual arc** `v\to u`:
 
 \[
 r_{\mathrm{reverse}}(e)=f_e,
 \qquad c_{\mathrm{reverse}}(e)=-cost_e.
 \]
 
-Khi tăng `\Delta` trên cung dư thuận, luồng gốc `f_e` **tăng** `\Delta` và chi phí tăng `\Delta\,cost_e`.
+When augmenting `\Delta` along the forward residual arc, original flow `f_e` **increases** by `\Delta` and cost increases by `\Delta\,cost_e`.
 
-Khi tăng `\Delta` trên cung dư ngược, luồng gốc `f_e` **giảm** `\Delta` và chi phí thay đổi:
+When augmenting `\Delta` along the reverse residual arc, original flow `f_e` **decreases** by `\Delta` and cost changes by:
 
 \[
 \Delta Cost=-\Delta\,cost_e.
 \]
 
-Điều này giải thích vì sao **chi phí ngược phải là đối dấu** chứ không phải `0` hay cùng dấu.
+This explains why **the reverse cost must have the opposite sign**, rather than `0` or the same sign.
 
-### 3.1. Ví dụ cạnh chi phí âm
+### 3.1. Example of a Negative-Cost Edge
 
-Cạnh gốc `A\to B` có dung lượng `5` và chi phí `-4`/đơn vị. Nếu đã gửi `3` đơn vị:
+Original edge `A\to B` has capacity `5` and cost `-4`/unit. If `3` units have already been sent:
 
 ```text
-Cạnh gốc A -> B:
+Original edge A -> B:
   capacity = 5, flow = 3, unit cost = -4
 
-Cung dư A -> B:
+Residual arc A -> B:
   residual = 2, unit cost = -4
 
-Cung dư B -> A:
+Residual arc B -> A:
   residual = 3, unit cost = +4
 ```
 
-Dùng cung ngược `B\to A` với `\Delta=2` làm luồng trên cạnh gốc giảm `3\to1`, nên tổng chi phí tăng `2\cdot4=8` (bớt đi hai đơn vị lợi ích chi phí âm). Đó là cách tính **đúng** theo chi phí gốc.
+Using reverse arc `B\to A` with `\Delta=2` reduces the flow on the original edge from `3\to1`, so total cost increases by `2\cdot4=8` (giving back two units of negative-cost benefit). That is the **correct** calculation according to original costs.
 
-### 3.2. Cạnh ngược dư không phải cạnh gốc ngược chiều
+### 3.2. A Residual Reverse Arc Is Not an Opposite Original Edge
 
-Nếu đầu vào có cả `u\to v` và `v\to u` như **hai cạnh vật lý độc lập**, mỗi cạnh vẫn tạo **một cặp cung dư riêng**. Không được lấy cạnh gốc `v\to u` làm đối tượng reverse của cạnh gốc `u\to v`.
+If the input has both `u\to v` and `v\to u` as **two independent physical edges**, each edge still creates **its own pair of residual arcs**. You must not treat original edge `v\to u` as the reverse object of original edge `u\to v`.
 
-Ví dụ:
+Example:
 
 ```text
 ID 0: u -> v, cap 5, cost 2
 ID 1: v -> u, cap 7, cost 9
 ```
 
-Ta có tổng cộng **4 đối tượng cung dư**:
+We have a total of **4 residual arc objects**:
 
-- ID 0 thuận: `u\to v` chi phí `+2`; ID 0 ngược: `v\to u` chi phí `-2`.
-- ID 1 thuận: `v\to u` chi phí `+9`; ID 1 ngược: `u\to v` chi phí `-9`.
+- ID 0 forward: `u\to v` cost `+2`; ID 0 reverse: `v\to u` cost `-2`.
+- ID 1 forward: `v\to u` cost `+9`; ID 1 reverse: `u\to v` cost `-9`.
 
-Cùng hướng `v\to u` có thể xuất hiện hai cung khác nhau với **chi phí `-2` và `+9`**. Nếu gộp theo cặp đỉnh, ta có thể làm hỏng cả dung lượng, chi phí và thao tác hoàn tác.
+In the same direction `v\to u`, two different arcs can appear with **costs `-2` and `+9`**. If you merge them by vertex pair, you can corrupt capacities, costs, and the undo operation.
 
-### 3.3. Bất biến của một cặp cung dư
+### 3.3. Invariant of a Residual Arc Pair
 
-Với mỗi cạnh vật lý:
+For each physical edge:
 
 \[
 r_{\mathrm{forward}}+r_{\mathrm{reverse}}=cap_e.
 \]
 
-Hai chi phí gốc của cặp có tổng bằng `0`:
+The two original costs of the pair sum to `0`:
 
 \[
 c_{\mathrm{forward}}+c_{\mathrm{reverse}}=0.
 \]
 
-Công thức thứ hai cũng đúng **sau đổi trọng số**, vì:
+The second formula also holds **after reweighting**, because:
 
 \[
 [c+\pi[u]-\pi[v]]
 +[-c+\pi[v]-\pi[u]]=0.
 \]
 
-Do đó nếu một cung dư thuận và cung ngược **đều có dư dương**, không thể đòi **cả hai reduced cost đều dương nghiêm ngặt**. Nếu ta duy trì **cả hai không âm**, chúng buộc phải cùng bằng `0`. Đây là một tính chất quan trọng của nghiệm luồng tối ưu cho lượng hiện tại.
+Therefore, if both a forward residual arc and its reverse arc **have positive residual capacity**, we cannot require **both reduced costs to be strictly positive**. If we maintain **both as nonnegative**, they are forced to both equal `0`. This is an important property of an optimal flow solution for the current flow value.
 
-## 4. Thế năng đỉnh và reduced cost
+## 4. Vertex Potentials and Reduced Cost
 
-Chọn một số `\pi[v]` cho mỗi đỉnh `v`. Với **mỗi cung dư** `a=(u,v)` (thuận hoặc ngược), định nghĩa:
+Choose a number `\pi[v]` for each vertex `v`. For **each residual arc** `a=(u,v)` (forward or reverse), define:
 
 \[
 \boxed{c_{\pi}(a)=c(a)+\pi[u]-\pi[v].}
 \]
 
-Có tài liệu chọn quy ước dấu ngược:
+Some references choose the opposite sign convention:
 
 \[
 c'_{\pi}(u,v)=c(u,v)-\pi[u]+\pi[v].
 \]
 
-**Cả hai đều có thể đúng**, nhưng công thức cập nhật thế năng phải dùng đúng **cùng một quy ước**. Bài này thống nhất:
+**Both can be correct**, but the potential update formula must use the exact **same convention**. This lesson standardizes on:
 
 \[
 \color{#333}{c_{\pi}=c+\pi[\mathrm{from}]-\pi[\mathrm{to}].}
 \]
 
-Vì thế, cập nhật ở phần sau là **`\pi[v]\gets\pi[v]+dist_{\pi}(s,v)`**, không phải trừ khoảng cách.
+Therefore, the update later on is **`\pi[v]\gets\pi[v]+dist_{\pi}(s,v)`**, not subtracting the distance.
 
-### 4.1. Tại sao đổi trọng số không thay đường ngắn nhất?
+### 4.1. Why Does Reweighting Not Change Shortest Paths?
 
-Xét một đường dư `P` từ `s=v_0` tới `t=v_k`. Tổng reduced cost:
+Consider a residual path `P` from `s=v_0` to `t=v_k`. Total reduced cost:
 
 \[
 \begin{aligned}
@@ -201,13 +201,13 @@ c_{\pi}(P)
 \end{aligned}
 \]
 
-Các thế năng trung gian **triệt tiêu theo dạng tổng telescoping**. Suy ra:
+Intermediate potentials **cancel out as a telescoping sum**. Hence:
 
 \[
 \boxed{c(P)=c_{\pi}(P)-\pi[s]+\pi[t].}
 \]
 
-Với **mọi đường cùng bắt đầu ở `s` và kết thúc ở `t`**, lượng điều chỉnh `\pi[s]-\pi[t]` là **hằng số**. Vì vậy:
+For **all paths starting at `s` and ending at `t`**, the adjustment `\pi[s]-\pi[t]` is a **constant**. Therefore:
 
 \[
 \operatorname*{arg\,min}_{P:s\to t} c(P)
@@ -215,24 +215,24 @@ Với **mọi đường cùng bắt đầu ở `s` và kết thúc ở `t`**, l�
 \operatorname*{arg\,min}_{P:s\to t} c_{\pi}(P).
 \]
 
-Đây là lý do ta có thể tìm đường tăng luồng theo reduced cost mà vẫn chọn **đúng đường có chi phí gốc nhỏ nhất**.
+This is why we can find an augmenting path using reduced costs and still pick the **exact path with minimum original cost**.
 
-**Không kết luận** rằng `c_{\pi}(P)=c(P)`; chúng khác nhau một hằng phụ thuộc hai đầu đường. Khi cộng chi phí nghiệm, phải dùng **`c(P)` gốc** hoặc đổi ngược bằng công thức trên.
+**Do not conclude** that `c_{\pi}(P)=c(P)`; they differ by a constant depending on the path endpoints. When accumulating the solution cost, you must use **original `c(P)`** or convert back using the formula above.
 
-### 4.2. Ví dụ đổi trọng số một đường
+### 4.2. Example of Reweighting a Path
 
-Giả sử đường có ba cung:
+Suppose a path has three arcs:
 
 ```text
 s -> a : cost  4
 a -> b : cost -6
 b -> t : cost  5
 
-Thế năng:
+Potentials:
 pi[s] = 0, pi[a] = 2, pi[b] = -3, pi[t] = 1
 ```
 
-Reduced cost từng cung:
+Reduced cost of each arc:
 
 \[
 c_{\pi}(s,a)=4+0-2=2,
@@ -246,188 +246,188 @@ c_{\pi}(a,b)=-6+2-(-3)=-1,
 c_{\pi}(b,t)=5+(-3)-1=1.
 \]
 
-Tổng reduced cost là `2-1+1=2`, còn tổng gốc `4-6+5=3`. Công thức telescoping cho:
+The total reduced cost is `2-1+1=2`, while the original sum is `4-6+5=3`. The telescoping formula gives:
 
 \[
 2=3+\pi[s]-\pi[t]=3+0-1.
 \]
 
-**Ví dụ này chỉ minh họa tính bảo toàn thứ tự đường.** Thế năng tùy chọn ở đây tạo một cung reduced cost âm, nên **chưa đủ điều kiện dùng Dijkstra**. Ta cần thế năng **khả thi** ở phần tiếp theo.
+**This example only illustrates preservation of path ordering.** The arbitrary potentials here produce a negative reduced-cost arc, so they **are not yet valid for Dijkstra**. We need **feasible potentials** in the next section.
 
-## 5. Thế năng khả thi (feasible potential)
+## 5. Feasible Potential
 
-Một thế năng `\pi` được gọi là **khả thi cho mạng dư đang xét** nếu với **mọi cung dư có dung lượng dương**:
+A potential `\pi` is called **feasible for the current residual network** if for **every residual arc with positive capacity**:
 
 \[
 \boxed{c(a)+\pi[from(a)]-\pi[to(a)]\ge0.}
 \]
 
-Viết tương đương:
+Written equivalently:
 
 \[
 \pi[v]\le\pi[u]+c(u,v)
 \]
 
-cho mọi cung dư dương `u\to v`.
+for every positive residual arc `u\to v`.
 
-Đây chính là hệ **bất đẳng thức khoảng cách ngắn nhất**. Khi thỏa mãn, mọi reduced cost có thể dùng trong Dijkstra đều **không âm**.
+This is precisely the system of **shortest-path distance inequalities**. When satisfied, every reduced cost usable in Dijkstra is **nonnegative**.
 
-### 5.1. Điều kiện chỉ áp dụng cho cung dư dương
+### 5.1. The Condition Applies Only to Positive Residual Arcs
 
-Mạng dư luôn lưu cả cung thuận/ngược của mỗi cạnh gốc, nhưng một số cung có **dung lượng dư bằng `0`**. Những cung ấy **không được dùng** trong đường tăng và không cần bảo đảm reduced cost không âm ở thời điểm đó.
+The residual network always stores both forward and reverse arcs of each original edge, but some arcs have **residual capacity `0`**. Those arcs **cannot be used** in an augmenting path and do not need to guarantee nonnegative reduced cost at that moment.
 
-Ví dụ lúc `f_e=0`, cung ngược có dư `0`; chi phí ngược có thể âm nhưng **không được Dijkstra đi qua**. Khi một lần tăng tạo dư dương cho cung ngược, cách cập nhật thế năng phải bảo đảm reduced cost của cung mới dùng được vẫn không âm.
+For example, when `f_e=0`, the reverse arc has residual `0`; its reverse cost may be negative, yet it **is not traversed by Dijkstra**. When an augmentation creates positive residual capacity on a reverse arc, the potential update must ensure that the newly usable arc's reduced cost remains nonnegative.
 
-### 5.2. Vì sao thế năng khả thi liên quan chu trình âm?
+### 5.2. Why Is Feasible Potential Connected to Negative Cycles?
 
-Tổng các hiệu `\pi[u]-\pi[v]` trên một chu trình bằng `0`. Bởi vậy:
+The sum of differences `\pi[u]-\pi[v]` along a cycle equals `0`. Therefore:
 
 \[
 c_{\pi}(C)=c(C)
 \]
 
-với mọi chu trình `C`.
+for every cycle `C`.
 
-Nếu mạng dư có một **chu trình chi phí âm**, tổng reduced cost trên chu trình vẫn âm. Không thể có mọi reduced cost của các cung trên chu trình đều không âm. Vậy:
-
-\[
-\boxed{\text{Có chu trình âm trong mạng dư}
-\implies\text{không tồn tại thế năng khả thi toàn cục}.}
-\]
-
-Ngược lại, nếu mạng dư hữu hạn **không có chu trình âm**, có thể xây thế năng khả thi bằng **khoảng cách ngắn nhất từ một siêu nguồn** có cạnh chi phí `0` tới mọi đỉnh. Bellman–Ford là một cách tìm các khoảng cách đó.
-
-### 5.3. Gắn thế năng với đối ngẫu của bài toán
-
-Có thể xem `\pi[v]` là biến **đối ngẫu (dual variable)** gắn với điều kiện bảo toàn luồng tại đỉnh. Reduced cost đóng vai trò đo chi phí biên sau khi đã điều chỉnh theo các thế năng đỉnh.
-
-- Nếu một cung dư có reduced cost âm, thay đổi luồng theo hướng ấy có thể là dấu hiệu của một khả năng cải thiện chi phí mà biểu diễn thế năng hiện tại chưa xử lý đúng.
-- Nếu **mọi cung dư dương đều có reduced cost không âm**, mạng dư không có chu trình âm; vì thế luồng hiện tại là **chi phí nhỏ nhất cho giá trị luồng đang gửi**.
-- Các cung có reduced cost bằng `0` là những hướng có thể đổi luồng mà không làm tăng chi phí sau điều chỉnh thế năng, đặc biệt xuất hiện khi tạo cung ngược của đường tăng ngắn nhất.
-
-Không nên nói đơn giản rằng “mọi reduced cost bằng `0` mới tối ưu”. Các cung dư không được dùng hoàn toàn có thể có reduced cost dương; chỉ cần **không có reduced cost âm trên cung dư dương** để bảo đảm tính tối ưu theo giá trị luồng cố định.
-
-## 6. Khởi tạo thế năng bằng Bellman–Ford
-
-### 6.1. Trường hợp mọi chi phí gốc không âm
-
-Khi khởi tạo luồng `f=0`, các cung dư dương duy nhất là những cung thuận của cạnh gốc có dung lượng dương.
-
-Nếu tất cả cạnh gốc có chi phí `\ge0`, đặt:
+If the residual network has a **negative-cost cycle**, the total reduced cost around the cycle remains negative. It is impossible for all reduced costs of arcs on that cycle to be nonnegative. Thus:
 
 \[
-\boxed{\pi[v]=0\text{ cho mọi }v}
+\boxed{\text{Negative cycle in residual network}
+\implies\text{no global feasible potential exists}.}
 \]
 
-là thế năng khả thi ngay. Không cần Bellman–Ford khởi tạo.
+Conversely, if a finite residual network has **no negative cycles**, a feasible potential can be constructed using **shortest-path distances from a super-source** with `0`-cost edges to every vertex. Bellman–Ford is one way to compute those distances.
 
-Sau lần tăng đầu, cung ngược có thể có chi phí gốc âm; nhưng nếu cập nhật thế năng đúng, **reduced cost** của nó vẫn không âm.
+### 5.3. Connecting Potentials to Problem Duality
 
-### 6.2. Nếu có cạnh gốc chi phí âm
+We can view `\pi[v]` as a **dual variable** associated with the flow conservation constraint at vertex `v`. Reduced cost acts as a measure of marginal cost after adjusting for vertex potentials.
 
-Nếu đặt mọi `\pi=0`, reduced cost bằng chi phí gốc; Dijkstra có thể sai nếu một cung có chi phí âm.
+- If a residual arc has negative reduced cost, shifting flow in that direction may signal an opportunity for cost improvement not yet handled by the current potential representation.
+- If **every positive residual arc has nonnegative reduced cost**, the residual network has no negative cycles; hence the current flow has **minimum cost for the amount currently sent**.
+- Arcs with reduced cost `0` are directions where flow can be changed without increasing potential-adjusted cost, notably occurring when activating reverse arcs of a shortest augmenting path.
 
-Cách thường gặp: chạy **Bellman–Ford từ nguồn `s`** trên mạng dư ban đầu để lấy `dist(s,v)` và đặt `\pi[v]=dist(s,v)` cho các đỉnh tới được. Với các đỉnh không tới được, cần một quy ước và chứng minh riêng nếu muốn duy trì reduced cost không âm **toàn cục**.
+One should not oversimplify by saying “all reduced costs must be `0` to be optimal.” Unused residual arcs can certainly have positive reduced costs; we only need **no negative reduced costs on positive residual arcs** to guarantee optimality for the fixed flow value.
 
-Trong chương trình mẫu, ta chọn một cách rõ ràng và mạnh hơn:
+## 6. Initializing Potentials with Bellman–Ford
 
-> Thêm một **siêu nguồn tưởng tượng** `q`, nối `q\to v` với chi phí `0` tới **mọi đỉnh** `v`. Chạy Bellman–Ford từ `q` để lấy thế năng `\pi[v]`.
+### 6.1. Case Where All Original Costs Are Nonnegative
 
-Không cần tạo đỉnh/cạnh siêu nguồn thật trong mã. Ta chỉ việc khởi tạo:
+When initialized with `f=0`, the only positive residual arcs are forward arcs of original edges with positive capacity.
+
+If all original edges have costs `\ge0`, setting:
+
+\[
+\boxed{\pi[v]=0\text{ for all }v}
+\]
+
+is immediately a feasible potential. No Bellman–Ford initialization is needed.
+
+After the first augmentation, reverse arcs may have negative original costs; however, with proper potential updates, their **reduced costs** remain nonnegative.
+
+### 6.2. If There Are Negative-Cost Original Edges
+
+If we set all `\pi=0`, reduced costs equal original costs; Dijkstra may fail if an arc has negative cost.
+
+A common approach: run **Bellman–Ford from source `s`** on the initial residual network to obtain `dist(s,v)` and set `\pi[v]=dist(s,v)` for reachable vertices. For unreachable vertices, a separate convention and proof are required if you want to maintain nonnegative reduced costs **globally**.
+
+In the sample program, we choose a clearer and stronger approach:
+
+> Add an **imaginary super-source** `q`, connecting `q\to v` with cost `0` to **every vertex** `v`. Run Bellman–Ford from `q` to obtain potentials `\pi[v]`.
+
+There is no need to create an actual super-source vertex or edges in code. We simply initialize:
 
 ```text
-pi[v] = 0 cho mọi v
-lặp thư giãn các cạnh gốc có capacity > 0
+pi[v] = 0 for all v
+repeatedly relax original edges with capacity > 0
 ```
 
-Vì mỗi đỉnh đã có đường chi phí `0` từ siêu nguồn, mọi đỉnh có khoảng cách hữu hạn; cạnh có chi phí âm có thể kéo thế năng của đỉnh xuống dưới `0`.
+Because every vertex already has a `0`-cost path from the super-source, every vertex has a finite distance; negative-cost edges can pull vertex potentials below `0`.
 
-### 6.3. Bất biến Bellman–Ford
+### 6.3. Bellman–Ford Invariant
 
-Với mạng ban đầu không chứa chu trình chi phí âm trên các cung dư dương:
+For an initial network containing no negative-cost cycle on positive residual arcs:
 
 \[
 \pi[v]\le\pi[u]+c(u,v)
 \]
 
-trên mọi cung dư dương, tức:
+on every positive residual arc, meaning:
 
 \[
 c_{\pi}(u,v)\ge0.
 \]
 
-Vì thế, sau khi khởi tạo thế năng, ta có thể gọi Dijkstra cho lần tăng luồng đầu tiên.
+Therefore, after initializing potentials, we can invoke Dijkstra for the first flow augmentation.
 
-### 6.4. Nếu Bellman–Ford phát hiện chu trình âm
+### 6.4. If Bellman–Ford Detects a Negative Cycle
 
-Chương trình minh họa **từ chối** một mạng có chu trình chi phí âm với dung lượng dương **ở trạng thái luồng ban đầu**. Đây là **giới hạn có chủ đích** của biến thể SSP sử dụng thế năng khả thi toàn cục.
+The demonstration program **rejects** a network that has a negative-cost cycle with positive capacity **at the initial zero-flow state**. This is an **intentional limitation** of the SSP variant using global feasible potentials.
 
-Tại sao không cứ bỏ qua chu trình âm?
+Why not just ignore the negative cycle?
 
-Ví dụ `s=0,t=3`, có một chu trình âm `1\to2\to1` không nằm trên bất kỳ đường `s\to t` nào. Nếu mô hình cho phép **circulation** (luồng chạy vòng và không làm thay đổi giá trị luồng), ta có thể gửi lượng tối đa cho phép quanh chu trình âm để giảm tổng chi phí mà không đổi `|f|`. Một thuật toán chỉ thêm các đường `s\to t` và không xử lý chu trình âm có thể bỏ lỡ nghiệm min-cost toàn cục.
+For example, with `s=0,t=3`, suppose there is a negative cycle `1\to2\to1` not lying on any `s\to t` path. If the model allows **circulation** (flow circulating in a loop without changing the `s\to t` flow value), we can push the maximum allowed amount around the negative cycle to lower total cost without changing `|f|`. An algorithm that only adds `s\to t` paths without handling negative cycles can miss the global min-cost solution.
 
-Có các kỹ thuật khác như **cycle canceling** hoặc các biến thể min-cost circulation để xử lý bài toán tổng quát hơn. Chương trình này không tự nhận đã giải trường hợp đó; nó báo lỗi rõ.
+Other techniques exist, such as **cycle canceling** or min-cost circulation variants, to handle the more general problem. This program does not claim to solve that case; it explicitly reports an error.
 
-**Cạnh chi phí âm đơn lẻ không phải lý do từ chối.** Một DAG có thể có nhiều cạnh âm mà không chứa chu trình, và Bellman–Ford vẫn khởi tạo được thế năng khả thi.
+**Single negative-cost edges are not a reason for rejection.** A DAG can have many negative edges without forming any cycle, and Bellman–Ford can still initialize feasible potentials.
 
-## 7. Dijkstra trên mạng dư đã đổi trọng số
+## 7. Dijkstra on the Reweighted Residual Network
 
-Sau khi có thế năng khả thi, mỗi lần cần tìm đường tăng từ `s` tới `t`:
+Once feasible potentials are available, each time we need an augmenting path from `s` to `t`:
 
-1. Chỉ xét **cung dư `r(a)>0`**.
-2. Tính reduced cost của cung ấy:
+1. Consider only **residual arcs `r(a)>0`**.
+2. Compute the arc's reduced cost:
 
 \[
 c_{\pi}(a)=c(a)+\pi[from]-\pi[to].
 \]
 
-3. Chạy **Dijkstra** với trọng số `c_{\pi}(a)\ge0`.
-4. Lưu **đối tượng cung cha cụ thể** `parentArc[v]` cho mỗi đỉnh `v`.
-5. Nếu `t` không tới được, không còn đường tăng luồng.
-6. Nếu `t` tới được, lần ngược `parentArc` lấy đường `P` có chi phí **gốc nhỏ nhất** trong mạng dư hiện tại.
+3. Run **Dijkstra** with weights `c_{\pi}(a)\ge0`.
+4. Store the **specific parent arc object** `parentArc[v]` for each vertex `v`.
+5. If `t` is unreachable, no augmenting path remains.
+6. If `t` is reachable, trace back `parentArc` to obtain path `P` with the **minimum original cost** in the current residual network.
 
-### 7.1. Vì sao parentArc không chỉ là parentVertex?
+### 7.1. Why parentArc Instead of Just parentVertex?
 
-Mạng có thể có:
+The network may have:
 
-- Nhiều cạnh gốc song song cùng chiều.
-- Một cạnh gốc theo chiều `u\to v` và một cạnh gốc khác `v\to u`.
-- Cung dư ngược của một cạnh có cùng hướng với cung dư thuận của cạnh khác.
+- Multiple parallel original edges in the same direction.
+- An original edge in direction `u\to v` and another original edge `v\to u`.
+- The reverse residual arc of one edge sharing the same direction as the forward residual arc of another edge.
 
-Chỉ lưu đỉnh cha `parentVertex[v]` không nói được **cung cụ thể** nào được chọn và cần điều chỉnh dung lượng của cặp nào.
+Storing only `parentVertex[v]` cannot identify which **specific arc** was chosen and which pair's residual capacities need adjustment.
 
-Mẫu Java lưu cả `from` trong mỗi cung dư và `parentArc[to]`, nên truy vết đúng đối tượng, đúng chi phí và đúng cặp reverse.
+The Java sample stores both `from` in each residual arc and `parentArc[to]`, tracing the exact arc object, exact cost, and exact reverse counterpart.
 
-### 7.2. Dijkstra phải chạy tới hết những đỉnh tới được
+### 7.2. Dijkstra Must Run Across All Reachable Vertices
 
-Trong nhiều bài đường đi ngắn nhất, có thể dừng Dijkstra ngay khi lấy đỉnh `t` ra khỏi hàng đợi ưu tiên. Nhưng ở cách cập nhật thế năng trong bài này, ta cần **khoảng cách tới mọi đỉnh còn tới được từ `s`**, không chỉ `t`.
+In many shortest-path problems, Dijkstra can stop as soon as vertex `t` is popped from the priority queue. However, with the potential update rule in this lesson, we need **distances to all vertices reachable from `s`**, not only `t`.
 
-Do đó, chương trình **không dừng sớm tại `t`**. Nó tính trọn mảng `dist_{\pi}[v]` để dùng trong cập nhật thế năng **toàn cục**.
+Therefore, the program **does not stop early at `t`**. It computes the full `dist_{\pi}[v]` array to use in the **global** potential update.
 
-Nếu dừng sớm rồi dùng những khoảng cách còn **chưa chốt**, có thể phá bất biến reduced cost không âm ở một số cung dư, khiến lần Dijkstra kế tiếp không còn hợp lệ.
+Stopping early and using **unfinalized** distances can break the nonnegative reduced-cost invariant on some residual arcs, making the next Dijkstra pass invalid.
 
-## 8. Cập nhật thế năng sau Dijkstra
+## 8. Updating Potentials After Dijkstra
 
-Gọi `d[v]` là khoảng cách từ `s` tới `v` bằng **reduced cost hiện tại** trong mạng dư, đối với những đỉnh còn tới được.
+Let `d[v]` be the shortest distance from `s` to `v` using the **current reduced costs** in the residual network, for reachable vertices.
 
-Đối với đỉnh tới được, cập nhật cơ bản:
+For reachable vertices, the core update is:
 
 \[
 \boxed{\pi_{\mathrm{new}}[v]
 =\pi_{\mathrm{old}}[v]+d[v].}
 \]
 
-Với quy ước `c_{\pi}=c+\pi[u]-\pi[v]`, **cộng** `d[v]` là đúng dấu.
+Under convention `c_{\pi}=c+\pi[u]-\pi[v]`, **adding** `d[v]` has the right sign.
 
-### 8.1. Chứng minh reduced cost mới không âm trên cung tới được
+### 8.1. Proof That New Reduced Costs Are Nonnegative on Reachable Arcs
 
-Với một cung dư dương `u\to v` mà cả hai đỉnh đều tới được từ `s`, tính chất đường đi ngắn nhất cho:
+For a positive residual arc `u\to v` where both endpoints are reachable from `s`, the shortest-path property gives:
 
 \[
 d[v]\le d[u]+c_{\pi_{\mathrm{old}}}(u,v).
 \]
 
-Vì thế:
+Hence:
 
 \[
 \begin{aligned}
@@ -437,91 +437,91 @@ c_{\pi_{\mathrm{new}}}(u,v)
 \end{aligned}
 \]
 
-Vậy sau khi cộng các khoảng cách Dijkstra, reduced cost trên các cung có thể được dùng từ vùng tới được vẫn không âm.
+Thus, after adding Dijkstra distances, reduced costs on arcs usable within the reachable region remain nonnegative.
 
-### 8.2. Đỉnh không tới được: một bẫy khi cài đặt
+### 8.2. Unreachable Vertices: An Implementation Trap
 
-Một cách cài phổ biến chỉ cập nhật:
+A common implementation only updates:
 
 ```text
-if dist[v] hữu hạn:
+if dist[v] is finite:
     pi[v] += dist[v]
 ```
 
-Điều này đủ trong một số chứng minh và thiết kế **chỉ yêu cầu reduced cost không âm ở vùng tới được từ s**. Nhưng nó không tự bảo đảm mọi cung dư dương trên **toàn đồ thị** đều có reduced cost không âm, đặc biệt cung từ vùng không tới được vào vùng tới được.
+This suffices in certain proofs and designs that **only require nonnegative reduced costs in the region reachable from s**. However, it does not automatically guarantee that all positive residual arcs across the **entire graph** have nonnegative reduced costs, especially arcs going from the unreachable region into the reachable region.
 
-Để có một bất biến **toàn cục**, mã trong bài dùng một quy tắc đồng nhất:
+To preserve a **global** invariant, the code in this lesson uses a uniform rule:
 
-Đặt:
+Let:
 
 \[
-M=\max_{\{v:d[v]\text{ hữu hạn}\}}d[v].
+M=\max_{\{v:d[v]\text{ finite}\}}d[v].
 \]
 
-Vì các reduced cost không âm, `d[s]=0`, nên `M\ge0`. Cập nhật:
+Since reduced costs are nonnegative and `d[s]=0`, we have `M\ge0`. Update:
 
 \[
 \boxed{
 \pi_{\mathrm{new}}[v]=
 \begin{cases}
 \pi_{\mathrm{old}}[v]+d[v],
-&v\text{ tới được},\\
+&v\text{ reachable},\\
 \pi_{\mathrm{old}}[v]+M,
-&v\text{ không tới được}.
+&v\text{ unreachable}.
 \end{cases}
 }
 \]
 
-### 8.3. Vì sao cách cập nhật cả đỉnh không tới được giữ tính khả thi?
+### 8.3. Why Updating Unreachable Vertices Preserves Global Feasibility
 
-Xét một cung dư dương `u\to v`. Có bốn trường hợp:
+Consider a positive residual arc `u\to v`. There are four cases:
 
-1. **Cả `u,v` tới được:** nhờ bất đẳng thức tam giác của Dijkstra, reduced cost mới không âm.
-2. **Cả `u,v` không tới được:** cả hai thế năng đều cộng `M`, nên reduced cost **không đổi**.
-3. **`u` không tới được, `v` tới được:** reduced cost mới bằng reduced cost cũ cộng `M-d[v]\ge0`. Do cả hai hạng không âm, vẫn hợp lệ.
-4. **`u` tới được, `v` không tới được:** **không thể tồn tại cung dư dương như vậy**. Nếu có, từ nguồn đi tới `u` rồi qua cung đó sẽ tới được `v`, mâu thuẫn với việc `v` không tới được.
+1. **Both `u,v` reachable:** by Dijkstra's triangle inequality, the new reduced cost is nonnegative.
+2. **Both `u,v` unreachable:** both potentials increase by `M`, so the reduced cost **is unchanged**.
+3. **`u` unreachable, `v` reachable:** the new reduced cost equals the old reduced cost plus `M-d[v]\ge0`. Since both terms are nonnegative, it remains valid.
+4. **`u` reachable, `v` unreachable:** **no such positive residual arc can exist**. If it did, reaching `u` from the source and crossing that arc would reach `v`, contradicting that `v` is unreachable.
 
-Vậy sau khi cập nhật theo quy tắc `M`, **tất cả cung dư đang có dung lượng dương** vẫn có reduced cost không âm.
+Therefore, after updating with rule `M`, **all residual arcs currently having positive capacity** still have nonnegative reduced costs.
 
-### 8.4. Cung ngược được kích hoạt sau khi tăng thì sao?
+### 8.4. What About Reverse Arcs Activated After Augmentation?
 
-Một đường tăng `P` do Dijkstra tìm được gồm các cung đang có dung lượng dư dương. Với mỗi cung `u\to v` nằm trên **đường ngắn nhất** theo cây cha:
+An augmenting path `P` found by Dijkstra consists of arcs currently having positive residual capacity. For each arc `u\to v` lying on the **shortest path** according to the parent tree:
 
 \[
 d[v]=d[u]+c_{\pi_{\mathrm{old}}}(u,v).
 \]
 
-Sau khi cập nhật thế năng:
+After updating potentials:
 
 \[
 c_{\pi_{\mathrm{new}}}(u,v)
 =c_{\pi_{\mathrm{old}}}(u,v)+d[u]-d[v]=0.
 \]
 
-Khi ta tăng luồng, dung lượng dư của cung này giảm và dung lượng của **cung ngược** tăng. Vì hai reduced cost của một cặp cung đối nhau, **cung ngược vừa được kích hoạt cũng có reduced cost bằng `0`**.
+When we augment flow, this arc's residual capacity decreases and its **reverse arc's** capacity increases. Because the two reduced costs of a pair are negatives of each other, the **newly activated reverse arc also has reduced cost `0`**.
 
-Đây là lý do việc tạo các cung ngược có **chi phí gốc âm** không phá Dijkstra: điều mà Dijkstra nhìn thấy ở vòng kế tiếp là **reduced cost không âm**, không phải chi phí gốc.
+This is why creating reverse arcs with **negative original costs** does not break Dijkstra: what Dijkstra sees on the next iteration is a **nonnegative reduced cost**, not the original cost.
 
-### 8.5. Trình tự đúng trong một lần tăng
+### 8.5. Correct Order of Operations in One Augmentation
 
 ```text
-1. Dijkstra trên residual hiện tại theo reduced cost.
-2. Nếu sink unreachable: kết thúc.
-3. Lấy đường cha, bottleneck và tổng chi phí gốc đường.
-4. Cập nhật potential dùng tất cả khoảng cách Dijkstra.
-5. Trừ delta khỏi residual các cung trên đường.
-6. Cộng delta vào residual của cung reverse.
+1. Run Dijkstra on current residual network using reduced costs.
+2. If sink unreachable: terminate.
+3. Extract parent path, bottleneck, and original total path cost.
+4. Update potentials using all Dijkstra distances.
+5. Subtract delta from residual capacities of path arcs.
+6. Add delta to residual capacities of reverse arcs.
 7. flow += delta
 8. totalCost += delta * originalPathCost
 ```
 
-Có thể hoán đổi một số thao tác nếu chứng minh tương đương, nhưng không được dùng **khoảng cách Dijkstra đã lỗi thời** sau khi sửa mạng dư hoặc tính chi phí nghiệm bằng reduced cost mà quên bù thế năng.
+Some steps can be reordered if equivalence is proven, but you must never use **stale Dijkstra distances** after mutating the residual network or compute solution cost from reduced costs while forgetting to adjust for potentials.
 
-## 9. Một ví dụ có cạnh âm và cần hoàn tác luồng
+## 9. An Example with a Negative Edge Requiring Flow Undo
 
-Xét mạng bốn đỉnh `s=0`, `a=1`, `b=2`, `t=3`, mỗi cạnh có dung lượng `1`:
+Consider a four-vertex network `s=0`, `a=1`, `b=2`, `t=3`, where each edge has capacity `1`:
 
-| ID | Cạnh gốc | Dung lượng | Chi phí đơn vị |
+| ID | Original edge | Capacity | Unit cost |
 |---:|---|---:|---:|
 | 0 | `0\to1` | 1 | 0 |
 | 1 | `0\to2` | 1 | 0 |
@@ -529,21 +529,21 @@ Xét mạng bốn đỉnh `s=0`, `a=1`, `b=2`, `t=3`, mỗi cạnh có dung lư�
 | 3 | `1\to3` | 1 | 0 |
 | 4 | `2\to3` | 1 | 0 |
 
-Mạng cho phép gửi tổng cộng **2 đơn vị**, vì có hai cạnh đi ra nguồn và hai cạnh đi vào đích, mỗi cạnh capacity `1`.
+The network allows sending **2 units** in total, as there are two edges leaving the source and two entering the sink, each of capacity `1`.
 
-### 9.1. Thế năng ban đầu bằng Bellman–Ford
+### 9.1. Initial Potentials via Bellman–Ford
 
-Khởi tạo khoảng cách siêu nguồn `0` tới mọi đỉnh bằng `0` rồi relax cạnh có chi phí âm `1\to2`:
+Initialize super-source distances to `0` at all vertices, then relax the negative-cost edge `1\to2`:
 
 ```text
 pi[0]=0, pi[1]=0, pi[2]=-2, pi[3]=-2.
 ```
 
-Giá trị `pi[3]=-2` đến từ đường `1\to2\to3` sau khi siêu nguồn tưởng tượng nối chi phí `0` tới `1`.
+The value `pi[3]=-2` comes from path `1\to2\to3` after the imaginary super-source connects with cost `0` to `1`.
 
-Reduced cost các cạnh gốc đang có dư:
+Reduced costs of original edges currently having residual capacity:
 
-| ID | Chi phí gốc | Reduced cost |
+| ID | Original cost | Reduced cost |
 |---:|---:|---:|
 | 0: `0→1` | 0 | `0+0-0=0` |
 | 1: `0→2` | 0 | `0+0-(-2)=2` |
@@ -551,186 +551,186 @@ Reduced cost các cạnh gốc đang có dư:
 | 3: `1→3` | 0 | `0+0-(-2)=2` |
 | 4: `2→3` | 0 | `0+(-2)-(-2)=0` |
 
-Tất cả reduced cost đều **không âm**, nên Dijkstra hợp lệ.
+All reduced costs are **nonnegative**, so Dijkstra is valid.
 
-### 9.2. Đường tăng đầu: chi phí âm
+### 9.2. First Augmenting Path: Negative Cost
 
-Dijkstra tìm:
+Dijkstra finds:
 
 \[
 P_1=0\to1\to2\to3,
 \]
 
-với tổng reduced cost `0`, nhưng **tổng chi phí gốc**:
+with total reduced cost `0`, yet **total original cost**:
 
 \[
 c(P_1)=0+(-2)+0=-2.
 \]
 
-Theo công thức đổi trọng số:
+By the reweighting formula:
 
 \[
 c(P_1)=c_{\pi}(P_1)-\pi[0]+\pi[3]
 =0-0-2=-2.
 \]
 
-Bottleneck `\Delta_1=1`, nên:
+Bottleneck `\Delta_1=1`, so:
 
 \[
 flow=1,\qquad totalCost=-2.
 \]
 
-Cạnh ID 2 `1\to2` bão hòa và tạo **cung dư ngược `2\to1` chi phí gốc `+2`**.
+Edge ID 2 `1\to2` becomes saturated and creates **reverse residual arc `2\to1` with original cost `+2`**.
 
-### 9.3. Đường tăng thứ hai: dùng cạnh ngược
+### 9.3. Second Augmenting Path: Using a Reverse Edge
 
-Sau lần đầu, để tăng thêm, đường dư còn khả thi là:
+After the first step, to augment further, the remaining feasible residual path is:
 
 \[
 P_2=0\to2\to1\to3,
 \]
 
-trong đó bước **`2\to1` là cung dư ngược của ID 2**, có chi phí gốc `+2`.
+where step **`2\to1` is the reverse residual arc of ID 2**, with original cost `+2`.
 
-Tổng chi phí gốc:
+Total original cost:
 
 \[
 c(P_2)=0+(+2)+0=+2.
 \]
 
-Tăng thêm `\Delta_2=1`:
+Augmenting by `\Delta_2=1`:
 
 \[
 flow=2,\qquad totalCost=-2+2=0.
 \]
 
-Luồng cuối trên các cạnh gốc là:
+Final flows on original edges are:
 
 ```text
 ID 0 (0->1): 1
 ID 1 (0->2): 1
-ID 2 (1->2): 0   <- đã hoàn tác
+ID 2 (1->2): 0   <- undone
 ID 3 (1->3): 1
 ID 4 (2->3): 1
 
-Tổng giá trị luồng = 2
-Tổng chi phí gốc = 0
+Total flow value = 2
+Total original cost = 0
 ```
 
-Thực tế hai đơn vị luồng cuối đi:
+Effectively, the two final flow units travel along:
 
 ```text
-0 -> 1 -> 3 : 1 đơn vị, chi phí 0
-0 -> 2 -> 3 : 1 đơn vị, chi phí 0
+0 -> 1 -> 3 : 1 unit, cost 0
+0 -> 2 -> 3 : 1 unit, cost 0
 ```
 
-Không thể tiếp tục giữ đường chi phí `-2` và vẫn gửi thêm đơn vị thứ hai, vì `1\to2` chiếm mất khả năng phân phối giữa hai nhánh. Cung ngược cho phép **đổi lại một phần lựa chọn cũ** để tối đa hóa lượng.
+It is impossible to keep the `-2` path and still send the second unit, because `1\to2` consumes distribution capacity across the two branches. The reverse arc allows **reversing part of an earlier choice** to maximize flow value.
 
-### 9.4. Thế năng sau lần tăng thứ hai
+### 9.4. Potentials After the Second Augmentation
 
-Sau lần đầu, thế năng vẫn là `[0,0,-2,-2]`. Trong lần Dijkstra thứ hai, các khoảng cách reduced cost từ nguồn là:
+After the first step, potentials are still `[0,0,-2,-2]`. In the second Dijkstra pass, reduced-cost distances from the source are:
 
 ```text
 d[0]=0, d[2]=2, d[1]=2, d[3]=4.
 ```
 
-Cập nhật:
+Updating gives:
 
 \[
 \pi_{\mathrm{new}}=[0,2,0,2].
 \]
 
-Cung ngược `2\to1` đã được dùng trong đường tăng có reduced cost bằng `0` theo thế năng mới. Tất cả cung dư dương còn lại tiếp tục có reduced cost không âm.
+Reverse arc `2\to1` used in the augmenting path has reduced cost `0` under the new potentials. All remaining positive residual arcs continue to have nonnegative reduced costs.
 
-### 9.5. Vì sao chi phí tổng có thể tăng khi tăng lượng luồng?
+### 9.5. Why Can Total Cost Increase When Increasing Flow Value?
 
-Hàm chi phí tối ưu theo lượng `F` không nhất thiết giảm theo `F`. Ví dụ:
+The optimal cost function by flow amount `F` is not necessarily decreasing in `F`. Example:
 
-| Lượng gửi | Chi phí nhỏ nhất cho đúng lượng đó |
+| Amount sent | Minimum cost for that exact amount |
 |---:|---:|
 | 0 | 0 |
 | 1 | -2 |
 | 2 | 0 |
 
-Đường tăng thứ hai có chi phí biên `+2`. Như vậy muốn đạt max flow `2`, ta phải chấp nhận tổng cost tăng từ `-2` lên `0`. Đừng nhầm mục tiêu **min-cost max-flow** với việc “dừng khi đường tăng có chi phí dương” — làm vậy có thể chỉ tìm được một luồng rẻ nhưng **chưa cực đại**.
+The second augmenting path has marginal cost `+2`. Thus, to reach max flow `2`, we must accept total cost increasing from `-2` to `0`. Do not confuse the **min-cost max-flow** objective with “stopping when an augmenting path has positive cost” — doing so can yield a cheap flow that is **not yet maximum**.
 
-## 10. Bất biến tối ưu theo lượng và chứng minh thuật toán SSP
+## 10. Fixed-Flow Optimality Invariant and Proof of the SSP Algorithm
 
-### 10.1. Bất biến của mạng dư
+### 10.1. Residual Network Invariants
 
-Sau mỗi lần tăng:
+After every augmentation:
 
-1. Luồng gốc hợp lệ: `0\le f_e\le cap_e`.
-2. Bảo toàn luồng tại mọi đỉnh trung gian.
-3. Cặp cung dư của mỗi cạnh có `r_{\rm forward}=cap_e-f_e` và `r_{\rm reverse}=f_e`.
-4. Chi phí ngược của mỗi cung là đối dấu với cung thuận; chi phí đã đổi của cặp cũng đối nhau.
-5. Thế năng khả thi: mọi cung dư dương có `c_{\pi}\ge0`.
-6. Trong số các luồng có **cùng giá trị đã gửi**, luồng đang có **chi phí nhỏ nhất**.
+1. Original flow is valid: `0\le f_e\le cap_e`.
+2. Flow conservation holds at every intermediate vertex.
+3. Each edge's residual pair has `r_{\rm forward}=cap_e-f_e` and `r_{\rm reverse}=f_e`.
+4. Each arc's reverse cost is the negation of its forward cost; reduced costs of the pair are also negatives of each other.
+5. Feasible potentials: every positive residual arc satisfies `c_{\pi}\ge0`.
+6. Among flows with the **same sent value**, the current flow has the **minimum cost**.
 
-Bất biến (6) mạnh hơn khả thi đơn thuần, và là mục tiêu chính của min-cost flow.
+Invariant (6) is stronger than mere feasibility and is the central goal of min-cost flow.
 
-### 10.2. Cơ sở tại luồng 0
+### 10.2. Base Case at Zero Flow
 
-Bài này giả định **mạng ban đầu không có chu trình chi phí âm với dung lượng dương**, nên luồng `0` có chi phí `0` là tối ưu trong số các luồng giá trị `0`. Nếu có một circulation chi phí âm, luồng giá trị `0` có thể đạt tổng chi phí âm bằng cách gửi vòng; do đó giả định “không có chu trình âm” là quan trọng.
+This lesson assumes the **initial network has no negative-cost cycle with positive capacity**, so the `0` flow with cost `0` is optimal among all value-`0` flows. If a negative-cost circulation existed, a value-`0` flow could achieve negative total cost by circulating around it; hence the “no negative cycles” assumption is essential.
 
-Bellman–Ford từ siêu nguồn tìm một thế năng khả thi. Không có cung dư âm theo reduced cost, nên bất biến khởi đầu được thiết lập.
+Bellman–Ford from the super-source finds a feasible potential. There are no residual arcs with negative reduced cost, establishing the initial invariant.
 
-### 10.3. Bước tăng bằng đường ngắn nhất
+### 10.3. Shortest-Path Augmentation Step
 
-Giả sử luồng hiện tại tối ưu cho giá trị `F` và ta muốn tăng thêm `\Delta`. Mạng dư biểu diễn mọi thay đổi hợp lệ của luồng, gồm gửi thêm trên cạnh gốc và hoàn tác trên cung ngược.
+Suppose the current flow is optimal for value `F` and we want to increase it by `\Delta`. The residual network represents all valid flow modifications, including sending more on original edges and undoing flow on reverse arcs.
 
-Dijkstra theo reduced cost tìm đường `s\to t` có **chi phí gốc nhỏ nhất** (do tổng các hiệu thế năng triệt tiêu). Tăng `\Delta` bằng bottleneck, hoặc ít hơn nếu đã gần đạt lượng yêu cầu.
+Dijkstra by reduced cost finds an `s\to t` path with **minimum original cost** (since intermediate potential differences cancel). We augment by `\Delta` equal to the bottleneck, or less if nearing the required flow limit.
 
-Cập nhật thế năng bằng khoảng cách Dijkstra giữ mọi reduced cost dương ở mức không âm; các cung ngược mới kích hoạt trên đường ngắn nhất có reduced cost `0`. Do đó mạng dư sau tăng **không có chu trình chi phí âm**.
+Updating potentials with Dijkstra distances keeps all positive residual reduced costs nonnegative; newly activated reverse arcs along the shortest path get reduced cost `0`. Therefore, the residual network after augmentation has **no negative-cost cycles**.
 
-Một định lý chuẩn về min-cost flow phát biểu:
+A standard theorem on min-cost flow states:
 
 \[
 \boxed{
-f\text{ tối ưu cho một lượng cố định}
+f\text{ is optimal for a fixed flow value}
 \iff
-\text{mạng dư của }f
-\text{ không chứa chu trình chi phí âm}.
+\text{the residual network of }f
+\text{ contains no negative-cost cycle}.
 }
 \]
 
-**Chiều ⇒:** nếu có chu trình âm với dư dương, đẩy một lượng dương quanh chu trình không thay giá trị luồng, nhưng giảm chi phí, mâu thuẫn tối ưu.
+**Direction ⇒:** if there is a negative cycle with positive residual capacity, pushing a positive amount around the cycle leaves the flow value unchanged while reducing cost, contradicting optimality.
 
-**Chiều ⇐:** giả sử có luồng khác `g` cùng giá trị mà rẻ hơn. Hiệu `g-f` biểu diễn một **circulation trong mạng dư** của `f`, có thể phân rã thành các chu trình có hướng với lượng không âm. Nếu chi phí tổng hiệu âm, phải có ít nhất một chu trình âm, mâu thuẫn.
+**Direction ⇐:** suppose there is a cheaper flow `g` of the same value. The difference `g-f` represents a **circulation in the residual network** of `f`, which can be decomposed into directed cycles with nonnegative amounts. If the total cost difference is negative, at least one cycle in the decomposition must have negative cost, a contradiction.
 
-Nhờ duy trì thế năng khả thi, mạng dư sau mỗi lần tăng không có chu trình âm, nên luồng mới tối ưu cho lượng `F+\Delta`.
+By maintaining feasible potentials, the residual network after each augmentation contains no negative cycles, so the new flow is optimal for value `F+\Delta`.
 
-### 10.4. Dừng khi không còn đường dư
+### 10.4. Terminating When No Residual Path Remains
 
-Nếu không còn đường tăng luồng `s\to t` trong mạng dư, theo định lý **max-flow/min-cut**, giá trị hiện tại là **max flow**.
+If no `s\to t` augmenting path remains in the residual network, by the **max-flow/min-cut theorem**, the current value is a **max flow**.
 
-Kết hợp:
+Combining both facts:
 
-- Không còn đường tăng ⇒ **giá trị cực đại**.
-- Không còn chu trình chi phí âm ⇒ **chi phí nhỏ nhất trong các luồng có giá trị đó**.
+- No augmenting path left ⇒ **maximum value**.
+- No negative-cost cycle ⇒ **minimum cost among flows of that value**.
 
-Vì vậy, nghiệm cuối là **min-cost maximum-flow**.
+Therefore, the final solution is a **min-cost maximum-flow**.
 
-Nếu dừng chỉ vì đã gửi đủ `limit=F`, ta có luồng **min-cost cho đúng `F`** trong điều kiện đã gửi được đủ, nhưng không được tuyên bố nó là max flow khi chưa xác minh không còn đường dư.
+If termination occurs solely because `limit=F` was reached, we have a **min-cost flow for exact value `F`** provided the full amount was sent, but we must not claim it is a max flow without verifying that no residual path remains.
 
-## 11. Mã Java 17+ hoàn chỉnh: Dijkstra, thế năng và cạnh ngược
+## 11. Complete Java 17+ Code: Dijkstra, Potentials, and Reverse Edges
 
-Chương trình bên dưới thực hiện một biến thể **successive shortest augmenting path với feasible potentials toàn cục**:
+The program below implements a **successive shortest augmenting path variant with global feasible potentials**:
 
-- Mỗi cạnh gốc có **một cặp Arc thuận/ngược riêng**, bao gồm cạnh song song, cạnh ngược chiều thật và khuyên.
-- Dung lượng đầu vào là `long\ge0`; đơn giá đầu vào là `long` có dấu.
-- Dùng **`BigInteger`** cho dung lượng dư, thế năng, khoảng cách, bottleneck, chi phí đường và tổng chi phí. Cách này tránh tràn khi tổng luồng vượt `Long.MAX_VALUE` hoặc khi tạo chi phí ngược của `Long.MIN_VALUE`.
-- Bellman–Ford với mọi `\pi[v]=0` tương đương siêu nguồn nối tất cả đỉnh chi phí `0`; từ chối chu trình chi phí âm ban đầu.
-- Dijkstra dùng `c_{\pi}\ge0` và tính khoảng cách tới **mọi đỉnh tới được**, không dừng sớm ở đích.
-- Cập nhật `\pi[v]` bằng `d[v]` cho đỉnh tới được và `M=\max d[v]` cho đỉnh không tới được, duy trì feasible potentials **toàn cục**.
-- Khi tăng, ghi lịch sử đường với ký hiệu **F** (forward) và **R** (reverse), ID cạnh gốc và chi phí đơn vị gốc của đường.
-- Sau mỗi lần tăng, kiểm tra reduced cost không âm; cuối thuật toán kiểm tra dung lượng, bảo toàn và tổng chi phí tính lại từ cạnh gốc.
-- Khi hết đường tăng, trích xuất min-cut từ tập nguồn tới được, kiểm tra `flow=cutCapacity`. Khi dừng sớm ở `limit`, **không** tự khẳng định đã cực đại.
-- Có oracle vét cạn trên mạng nhỏ để đối chiếu cả **giá trị luồng** lẫn **chi phí nhỏ nhất**.
+- Each original edge has **its own forward/reverse Arc pair**, supporting parallel edges, true opposing edges, and self-loops.
+- Input capacities are `long\ge0`; input unit costs are signed `long`.
+- Uses **`BigInteger`** for residual capacities, potentials, distances, bottleneck, path cost, and total cost. This avoids overflow when total flow exceeds `Long.MAX_VALUE` or when negating a cost of `Long.MIN_VALUE`.
+- Bellman–Ford starting with all `\pi[v]=0` is equivalent to a super-source connected to all vertices with cost `0`; rejects initial negative-cost cycles.
+- Dijkstra uses `c_{\pi}\ge0` and computes distances to **all reachable vertices**, without stopping early at the sink.
+- Updates `\pi[v]` by `d[v]` for reachable vertices and `M=\max d[v]` for unreachable vertices, maintaining **global** feasible potentials.
+- When augmenting, records path history with markers **F** (forward) and **R** (reverse), original edge ID, and original unit cost of the path.
+- After each augmentation, checks nonnegative reduced costs; at the end of the algorithm, verifies capacities, conservation, and total cost recomputed from original edges.
+- When no augmenting path remains, extracts a min-cut from the reachable source set and checks `flow=cutCapacity`. When stopping early at `limit`, it does **not** falsely claim maximality.
+- Includes a brute-force oracle on small networks to cross-check both **flow value** and **minimum cost**.
 
-**Hợp đồng:** `n\ge2`, `s,t` hợp lệ và khác nhau; capacity không âm; tổng cost không bị giới hạn trong `long`. Nếu đầu vào có chu trình cost âm với capacity dương, solver **ném ngoại lệ** để tránh giải sai trường hợp yêu cầu cycle canceling. `limit=null` có nghĩa tìm min-cost max-flow; `limit=F\ge0` có nghĩa gửi tối đa `F` đơn vị, ưu tiên đạt lượng lớn nhất trong giới hạn rồi tối ưu chi phí.
+**Contract:** `n\ge2`, `s,t` valid and distinct; capacities nonnegative; total cost not bounded by `long`. If the input contains a negative-cost cycle with positive capacity, the solver **throws an exception** to avoid incorrectly solving cases that require cycle canceling. `limit=null` means find min-cost max-flow; `limit=F\ge0` means send at most `F` units, prioritizing reaching the largest flow within the limit and then optimizing cost.
 
-Tên tệp **`MinCostFlowPotentialsDemo.java`**:
+Filename **`MinCostFlowPotentialsDemo.java`**:
 
 ```java
 import java.math.BigInteger;
@@ -838,8 +838,8 @@ public final class MinCostFlowPotentialsDemo {
         }
     }
 
-    // Tương đương Bellman-Ford từ siêu nguồn q
-    // với cạnh q->v chi phí 0 tới mọi đỉnh.
+    // Equivalent to Bellman-Ford from super-source q
+    // with 0-cost edges q->v to every vertex.
     private static BigInteger[] initialPotential(
             int n, List<Arc> originals) {
         BigInteger[] pi = new BigInteger[n];
@@ -880,7 +880,7 @@ public final class MinCostFlowPotentialsDemo {
             .subtract(pi[a.to]);
     }
 
-    // Đảm bảo mọi cung dư dương đều có reduced cost >= 0.
+    // Ensure every positive residual arc has reduced cost >= 0.
     private static void assertFeasiblePotential(
             List<List<Arc>> graph, BigInteger[] pi) {
         for (List<Arc> arcs : graph) {
@@ -915,7 +915,7 @@ public final class MinCostFlowPotentialsDemo {
         dist[source] = BigInteger.ZERO;
         pq.add(new State(source, BigInteger.ZERO));
 
-        // Không dừng sớm tại sink: cần mọi dist[v] hữu hạn.
+        // Do not stop early at sink: need every finite dist[v].
         while (!pq.isEmpty()) {
             State current = pq.poll();
             int u = current.vertex();
@@ -1055,8 +1055,7 @@ public final class MinCostFlowPotentialsDemo {
                 }
             }
 
-            // Kiểm tra quy tắc telescoping trước khi
-            // thay đổi thế năng.
+            // Verify telescoping rule before updating potentials.
             BigInteger fromReduced =
                 search.dist()[t]
                     .subtract(pi[s]).add(pi[t]);
@@ -1066,7 +1065,7 @@ public final class MinCostFlowPotentialsDemo {
                 );
             }
 
-            // Cập nhật toàn cục: đỉnh unreachable cộng M.
+            // Global update: add M to unreachable vertices.
             BigInteger maxDistance = BigInteger.ZERO;
             for (BigInteger d : search.dist()) {
                 if (d != null
@@ -1193,8 +1192,8 @@ public final class MinCostFlowPotentialsDemo {
         return String.join(" ", parts);
     }
 
-    // Oracle độc lập cho dữ liệu cực nhỏ: duyệt toàn bộ
-    // cách gán flow nguyên lên các cạnh vật lý.
+    // Independent oracle for tiny inputs: enumerate all
+    // integer flow assignments on physical edges.
     private static void enumerate(
             int id, List<InputEdge> edges,
             long[] net, long cost,
@@ -1365,8 +1364,8 @@ public final class MinCostFlowPotentialsDemo {
             "Invalid capacity rejected: " + capacityRejected
         );
 
-        // 280 mạng nhỏ: DAG có cost âm và mạng tổng quát
-        // có thế năng đảm bảo không có chu trình âm.
+        // 280 small networks: DAGs with negative costs and general networks
+        // with potentials guaranteeing no negative cycles.
         Random random = new Random(339L);
         int checked = 0;
 
@@ -1384,7 +1383,7 @@ public final class MinCostFlowPotentialsDemo {
                 int u, v;
                 long cost;
                 if (trial % 3 == 0) {
-                    // DAG: có thể có chi phí âm bất kỳ.
+                    // DAG: can have arbitrary negative costs.
                     u = random.nextInt(n - 1);
                     v = u + 1 + random.nextInt(n - u - 1);
                     cost = random.nextInt(11) - 5L;
@@ -1399,8 +1398,8 @@ public final class MinCostFlowPotentialsDemo {
                     cost = nonnegative
                         + presetPotential[v]
                         - presetPotential[u];
-                    // Tổng cost trên chu trình bằng tổng
-                    // 'nonnegative', nên không có chu trình âm.
+                    // Cycle cost sum equals sum of
+                    // 'nonnegative', so no negative cycle.
                 }
 
                 long cap = random.nextInt(3);
@@ -1453,14 +1452,14 @@ public final class MinCostFlowPotentialsDemo {
 }
 ```
 
-Biên dịch và chạy với **JDK 17+**:
+Compile and run with **JDK 17+**:
 
 ```bash
 javac -encoding UTF-8 MinCostFlowPotentialsDemo.java
 java MinCostFlowPotentialsDemo
 ```
 
-**Đầu ra chuẩn** với mã và thứ tự cạnh nêu trên:
+**Expected standard output** with the code and edge ordering shown above:
 
 ```text
 Main: flow=2 cost=0 maximal=true
@@ -1481,370 +1480,370 @@ Invalid capacity rejected: true
 Random exhaustive checks: 280
 ```
 
-### 11.1. Vì sao main có chi phí 0 dù đường đầu tiên cost -2?
+### 11.1. Why Does Main Have Cost 0 Even Though the First Path Costs -2?
 
-Vì mục tiêu với `limit=null` là **max flow trước**, chứ không phải dừng ở luồng `1` rẻ nhất. Luồng `2` bắt buộc cần điều chỉnh lựa chọn đường đầu tiên. Cung dư ngược `2\to1` hoàn tác ID 2, làm chi phí tăng `2`. Tổng `-2+2=0` là nhỏ nhất trong các luồng cực đại lượng `2`.
+Because with `limit=null`, the objective is **max flow first**, not stopping at the cheapest flow of `1`. Achieving flow `2` requires adjusting the first path choice. Reverse residual arc `2\to1` undoes ID 2, increasing cost by `2`. Total `-2+2=0` is the minimum among maximum flows of value `2`.
 
-### 11.2. Ý nghĩa ký hiệu F/R
+### 11.2. Meaning of the F/R Notation
 
 ```text
-1->2[F2]  : dùng cung thuận của cạnh gốc ID 2.
-2->1[R2]  : dùng cung ngược của chính ID 2.
+1->2[F2]  : uses the forward residual arc of original edge ID 2.
+2->1[R2]  : uses the reverse residual arc of that same ID 2.
 ```
 
-Hai bước xuất hiện ở **hai lần tăng khác nhau**. `R2` làm giảm luồng gốc ID 2, không tạo cạnh vật lý mới trong mạng đầu vào.
+The two steps occur in **two different augmentations**. `R2` reduces the original flow on ID 2, without creating a new physical edge in the input network.
 
-### 11.3. Vì sao finalPotential được in là [0,2,0,2]?
+### 11.3. Why Is finalPotential Printed as [0,2,0,2]?
 
-Khi Dijkstra lần đầu thấy đường cost âm, Bellman–Ford đã đổi chi phí để các cung dư dương có trọng số giảm `\ge0`. Sau lần tăng đầu, khoảng cách reduced của các đỉnh cần dùng để tìm đường thứ hai thay đổi. Cộng các khoảng cách ở lần hai cho thế năng `[0,2,0,2]`.
+When Dijkstra first finds the negative-cost path, Bellman–Ford has reweighted costs so positive residual arcs have reduced weights `\ge0`. After the first augmentation, reduced distances to vertices needed for the second path change. Adding the distances from the second pass produces potentials `[0,2,0,2]`.
 
-Không cần các thế năng “trông giống chi phí gốc”. Thế năng chỉ là một hệ số đổi trọng số; mọi đường `s\to t` đều nhận **cùng hiệu `\pi[s]-\pi[t]`**, và nghiệm vẫn được tính chi phí gốc.
+Potentials do not need to “look like original costs.” A potential is just a reweighting offset; every `s\to t` path receives the **same difference `\pi[s]-\pi[t]`**, and the solution still has its cost evaluated on original costs.
 
-### 11.4. Tại sao mã kiểm tra pathUnitCost?
+### 11.4. Why Does the Code Check pathUnitCost?
 
-Mã tính tổng **chi phí gốc** của các Arc nằm trên đường tăng:
+The code sums the **original costs** of the Arcs on the augmenting path:
 
 ```java
 pathUnitCost = pathUnitCost.add(a.cost);
 ```
 
-Đồng thời, từ khoảng cách Dijkstra reduced:
+At the same time, from Dijkstra's reduced distance:
 
 ```java
 fromReduced = dist[t] - pi[s] + pi[t];
 ```
 
-Hai giá trị phải bằng nhau theo phép triệt tiêu thế năng. Nếu khác, rất có thể đang cộng nhầm dấu ở cạnh reverse hoặc nhầm dấu thế năng.
+The two values must be equal by potential telescoping. If they differ, there is very likely a sign error on reverse edges or a sign error in the potential update.
 
-### 11.5. Vì sao các số lớn vẫn chính xác?
+### 11.5. Why Are Huge Numbers Still Exact?
 
-Trong mẫu `huge` có hai cạnh song song từ `0` tới `1`, mỗi cạnh capacity `Long.MAX_VALUE` và cost `-3`. Giá trị max flow là:
+In the `huge` test case there are two parallel edges from `0` to `1`, each with capacity `Long.MAX_VALUE` and cost `-3`. The max flow value is:
 
 \[
 2\cdot 9223372036854775807
 =18446744073709551614.
 \]
 
-Tổng chi phí gốc là:
+The total original cost is:
 
 \[
 -3\cdot18446744073709551614
 =-55340232221128654842.
 \]
 
-Cả hai đều vượt phạm vi `long` có dấu. Mã dùng `BigInteger` cho lượng luồng và chi phí, vì vậy không xảy ra tràn số.
+Both exceed the signed `long` range. The code uses `BigInteger` for flow values and costs, so no overflow occurs.
 
-Ngoài ra, nếu cost gốc là `Long.MIN_VALUE`, cung reverse có chi phí `-Long.MIN_VALUE`, cũng vượt `Long.MAX_VALUE`. Mã gọi `BigInteger.valueOf(cost).negate()` thay vì `-cost` trên `long`.
+In addition, if an original cost is `Long.MIN_VALUE`, the reverse arc has cost `-Long.MIN_VALUE`, which also exceeds `Long.MAX_VALUE`. The code calls `BigInteger.valueOf(cost).negate()` instead of `-cost` on `long`.
 
-### 11.6. Vì sao không dùng reduced cost để cộng totalCost?
+### 11.6. Why Not Use Reduced Cost to Accumulate totalCost?
 
-Đường đã đổi chi phí có tổng:
+A reweighted path has total:
 
 \[
 c_{\pi}(P)=c(P)+\pi[s]-\pi[t].
 \]
 
-Nếu cộng `c_{\pi}(P)` trực tiếp vào totalCost, kết quả thường sai vì thế năng thay đổi giữa các lần tăng. Mã sử dụng **`pathUnitCost` gốc** nhân `\Delta`, rồi đối chiếu tổng cuối với:
+If you add `c_{\pi}(P)` directly into totalCost, the result is usually wrong because potentials change between augmentations. The code multiplies **original `pathUnitCost`** by `\Delta`, then cross-checks the final total against:
 
 \[
 \sum_e f_e\,cost_e.
 \]
 
-Đây là một bước QA rất hữu ích cho mọi cài đặt min-cost flow.
+This is a very useful QA step for any min-cost flow implementation.
 
-### 11.7. Ý nghĩa maximal và giới hạn luồng
+### 11.7. Meaning of maximal and Flow Limits
 
-- `maximal=true`: lần tìm đường dư đã xác nhận **không còn đường `s\to t`**, nên có chứng chỉ min-cut.
-- `maximal=false`: chương trình có thể chỉ dừng vì đã đạt `limit`. Không được tự suy ra rằng tổng flow đã là cực đại.
-- `Demand 3: flow=2 ... complete=false`: mạng chỉ có khả năng gửi tối đa `2`, không thể đáp ứng yêu cầu chính xác `3`.
+- `maximal=true`: the residual path search confirmed **no `s\to t` path remains**, so a min-cut certificate exists.
+- `maximal=false`: the program may have stopped only because `limit` was reached. You must not infer that total flow is already maximum.
+- `Demand 3: flow=2 ... complete=false`: the network can only send at most `2`, so it cannot meet an exact demand of `3`.
 
-## 12. Chi phí âm, chu trình âm và phạm vi của thuật toán
+## 12. Negative Costs, Negative Cycles, and Algorithm Scope
 
-### 12.1. Có cung cost âm vẫn hoàn toàn bình thường
+### 12.1. Having Negative-Cost Arcs Is Completely Normal
 
-Một cạnh gốc chi phí `-2` trong DAG có thể là lựa chọn rẻ. Sau Bellman–Ford khởi tạo thế năng, reduced cost của nó có thể bằng `0`. Dijkstra chạy trên reduced cost không âm, nên xử lý chính xác cạnh âm mà không cần bỏ cạnh.
+An original edge with cost `-2` in a DAG can be a cheap option. After Bellman–Ford initializes potentials, its reduced cost can be `0`. Dijkstra runs on nonnegative reduced costs, so it handles negative edges accurately without dropping edges.
 
-Điểm cần tránh là **chạy Dijkstra trực tiếp trên cost âm gốc**, rồi giả định kết quả luôn đúng.
+What must be avoided is **running Dijkstra directly on negative original costs**, and assuming the result is always right.
 
-### 12.2. Chu trình âm và min-cost circulation
+### 12.2. Negative Cycles and Min-Cost Circulation
 
-Một chu trình dư có **tổng cost âm** nghĩa là có thể đẩy một lượng dương quanh chu trình đó và giảm tổng chi phí **mà không đổi giá trị luồng**. Vì thế, để một luồng đang có là tối ưu cho giá trị hiện tại, mạng dư không được còn chu trình âm.
+A residual cycle with **negative total cost** means you can push a positive amount around that cycle and decrease total cost **without changing the flow value**. Therefore, for a current flow to be optimal for its present value, the residual network must contain no negative cycles.
 
-Ví dụ:
+Example:
 
 ```text
 0 -> 1 : cap 1, cost -4
 1 -> 0 : cap 1, cost +1
 
-Chu trình 0->1->0 có tổng cost -3.
+Cycle 0->1->0 has total cost -3.
 ```
 
-Có thể gửi một đơn vị quanh chu trình và giảm tổng chi phí `3` mà không tạo thêm luồng ròng ở nguồn/đích. Chỉ tìm đường `s\to t` không đủ để xét thay đổi này.
+You can send one unit around the cycle and decrease total cost by `3` without changing net flow at the source/sink. Searching only for `s\to t` paths is insufficient to capture this modification.
 
-Chương trình **từ chối** input ban đầu có chu trình cost âm với capacity dương. Đây là giới hạn minh bạch, không phải khẳng định mọi bài min-cost flow có chu trình âm đều “không có nghiệm”.
+The program **rejects** initial inputs containing a negative-cost cycle with positive capacity. This is a transparent scope boundary, not a claim that every min-cost flow instance with negative cycles has “no solution.”
 
-**Quan trọng:** khác với bài toán shortest walk trên chu trình âm có thể lặp vô hạn, ở min-cost flow các cạnh có **capacity hữu hạn**, nên bài toán tối ưu có thể vẫn có nghiệm hữu hạn. Cách giải có thể cần **cycle canceling** hoặc giảm về **min-cost circulation**, không thể đơn giản báo `-\infty` chỉ vì có chu trình âm hữu hạn dung lượng.
+**Important:** unlike shortest walk with negative cycles which can repeat infinitely, in min-cost flow the edges have **finite capacities**, so the optimization problem may still have a finite solution. Solving it may require **cycle canceling** or reducing to **min-cost circulation**, rather than simply reporting `-\infty` merely because a finite-capacity negative cycle exists.
 
-### 12.3. Negative cycle sau các lần tăng?
+### 12.3. Negative Cycles After Augmentations?
 
-Nếu khởi tạo luồng tối ưu cho lượng `0` và mỗi lần tăng theo đường ngắn nhất với thế năng được cập nhật đúng, mạng dư sau mỗi lần tăng có thế năng khả thi. Vì tổng chi phí reduced của mọi chu trình bằng tổng cost gốc và mọi cung dư dương có reduced cost không âm, **không có chu trình âm** được tạo ra trong mạng dư còn sử dụng được.
+If we initialize with a flow optimal for value `0` and each time augment along a shortest path with properly updated potentials, the residual network after each augmentation has feasible potentials. Because the total reduced cost of any cycle equals its original cost and every positive residual arc has nonnegative reduced cost, **no negative cycle** is ever created in the usable residual network.
 
-Nếu công cụ kiểm tra thấy một cung dư dương có reduced cost âm sau cập nhật, đây là tín hiệu **bug cài đặt hoặc giả định đầu vào bị vi phạm**, không được tiếp tục chạy Dijkstra một cách mù.
+If an assertion detects a positive residual arc with negative reduced cost after an update, that signals an **implementation bug or violated input assumption**, and you must not blindly continue running Dijkstra.
 
-### 12.4. Bài toán có lower bound, nhiều nguồn/đích, hoặc balance tại đỉnh
+### 12.4. Problems with Lower Bounds, Multiple Sources/Sinks, or Vertex Balances
 
-Mô hình trong chương trình có `0\le f_e\le cap_e` và một cặp `s,t`. Nếu bài yêu cầu **cận dưới `low_e\le f_e\le cap_e`**, cung–cầu tại nhiều đỉnh, hoặc min-cost feasible circulation, cần biến đổi ràng buộc, cập nhật balance và xây mạng phụ thích hợp. Không thể chỉ thay `capacity` bằng `capacity-low` mà quên yêu cầu cân bằng dòng tại các đỉnh.
+The model in this program has `0\le f_e\le cap_e` and a single pair `s,t`. If a problem requires **lower bounds `low_e\le f_e\le cap_e`**, supplies/demands at multiple vertices, or min-cost feasible circulation, you must transform constraints, update vertex balances, and build an appropriate auxiliary network. You cannot simply replace `capacity` with `capacity-low` while forgetting vertex balance requirements.
 
-Thế năng/reduced cost vẫn là công cụ hữu ích trong các thuật toán liên quan, nhưng API này không tuyên bố giải trực tiếp tất cả các biến thể đó.
+Potentials and reduced costs remain useful tools in those related algorithms, but this API does not claim to solve all of those variants directly.
 
-## 13. Độ phức tạp thực tế của thuật toán
+## 13. Practical Complexity of the Algorithm
 
-Đặt `V=|V|`, `E=|E|` (cạnh vật lý ban đầu), `A` là số lần tăng luồng thành công.
+Let `V=|V|`, `E=|E|` (initial physical edges), and `A` be the number of successful augmentations.
 
-- Xây cặp cung dư: **`O(V+E)`** thời gian và bộ nhớ.
-- Khởi tạo Bellman–Ford từ siêu nguồn: **`O(VE)`** phép relax; chỉ dùng cung dư dương của cạnh gốc khi flow `0`.
-- Một Dijkstra bằng binary heap trên `2E` cung dư: **`O((V+E)\log V)`** phép toán hàng đợi/cạnh.
-- Cập nhật thế năng: **`O(V)`**.
-- Cập nhật đường tăng: tối đa **`O(V)`** cho một đường đơn.
-- Kiểm tra feasible potentials trong ví dụ: **`O(E)`** mỗi lần tăng.
-- Tổng thời gian theo các phép toán chuẩn:
+- Building residual arc pairs: **`O(V+E)`** time and memory.
+- Bellman–Ford initialization from super-source: **`O(VE)`** relaxations; uses only positive residual arcs of original edges at zero flow.
+- One Dijkstra with binary heap over `2E` residual arcs: **`O((V+E)\log V)`** queue/edge operations.
+- Potential update: **`O(V)`**.
+- Path augmentation update: at most **`O(V)`** for a simple path.
+- Feasible potential check in the example: **`O(E)`** per augmentation.
+- Total time in standard operations:
 
 \[
 \boxed{O(VE+A(V+E)\log V).}
 \]
 
-Nếu mọi capacity là số nguyên và mỗi lần tăng có `\Delta\ge1`, số lần tăng `A` không vượt **giá trị luồng đã gửi** `F`. Khi `F` cực lớn, cận này phụ thuộc độ lớn số học của capacity, không tự động là một thuật toán đa thức mạnh theo kích thước mã hóa input. Thuật toán **successive shortest path** rất hữu ích cho mạng vừa/nhỏ hoặc khi lượng luồng cần gửi không quá lớn, nhưng có thể không phù hợp nhất cho mọi dữ liệu quy mô cực lớn.
+If all capacities are integers and each augmentation has `\Delta\ge1`, the number of augmentations `A` cannot exceed the **sent flow value** `F`. When `F` is huge, this bound depends on the numeric magnitude of capacities and is not automatically strongly polynomial in the input encoding size. The **successive shortest path** algorithm is very practical for small/medium networks or when the required flow is not huge, though it may not suit every ultra-large scale instance.
 
-Bộ nhớ cốt lõi:
+Core memory:
 
 \[
 \boxed{O(V+E)}
 \]
 
-cho đồ thị, thế năng, khoảng cách, parent và priority queue (bỏ qua các bản ghi trùng lặp tạm trong heap vẫn có thể lên `O(E)`). Nếu **lưu toàn bộ lịch sử `A` đường tăng**, cần thêm tối đa `O(AV)` mục Step. Chương trình cố tình lưu history để minh họa.
+for graph, potentials, distances, parents, and priority queue (even allowing stale duplicate entries in the heap stays within `O(E)`). If **storing the entire history of `A` augmenting paths**, an extra `O(AV)` Step entries may be used at most. The program deliberately stores history for demonstration.
 
-Khi dùng `BigInteger`, phép cộng/trừ/nhân và so sánh có chi phí phụ thuộc độ dài bit của các số. Các cận trên đếm thao tác cấu trúc, không phải chi phí bit chính xác với giá trị số nguyên không giới hạn.
+When using `BigInteger`, addition, subtraction, multiplication, and comparison depend on the bit lengths of the numbers. The bounds above count structural operations, not exact bit complexity for arbitrary-precision integers.
 
-### Khi nào nên cân nhắc thuật toán khác?
+### When Should You Consider Another Algorithm?
 
-- Chỉ cần **max flow không quan tâm cost**: Edmonds–Karp, Dinic hoặc push–relabel có thể phù hợp hơn.
-- Chỉ cần **shortest path tĩnh**: Dijkstra/Bellman–Ford, không cần quản lý residual flow.
-- Mạng min-cost flow rất lớn hoặc có nhiều ràng buộc: xét các kỹ thuật nâng cao như capacity scaling, cost scaling, primal–dual hoặc giải min-cost circulation.
-- Có **chu trình cost âm ban đầu**: cần một thuật toán cho phạm vi tổng quát hơn, thay vì gọi trực tiếp solver này.
+- Only need **max flow without cost**: Edmonds–Karp, Dinic, or push–relabel may be more suitable.
+- Only need **static shortest path**: Dijkstra/Bellman–Ford without residual flow management.
+- Very large min-cost flow networks or many constraints: consider advanced techniques such as capacity scaling, cost scaling, primal–dual, or min-cost circulation solvers.
+- **Initial negative-cost cycles** present: need a more general solver rather than calling this one directly.
 
-## 14. Oracle độc lập: vét cạn mọi cách gán luồng trên cạnh nhỏ
+## 14. Independent Oracle: Exhaustive Enumeration on Small Graphs
 
-Một cách kiểm thử min-cost flow thật sự độc lập là **không dùng Dijkstra, thế năng hay đường tăng** để tính đáp án dự kiến.
+A truly independent way to test min-cost flow is **not using Dijkstra, potentials, or augmenting paths** to compute expected answers.
 
-Giả sử mạng nhỏ có tối đa `8` cạnh, capacity mỗi cạnh `0,1,2`. Ta duyệt mọi tổ hợp:
+Suppose a small network has at most `8` edges, each with capacity `0,1,2`. We enumerate all combinations:
 
 \[
 f_e\in\{0,1,\ldots,cap_e\}.
 \]
 
-Với mỗi tổ hợp:
+For each combination:
 
-1. Kiểm tra mọi `0\le f_e\le cap_e`.
-2. Tính **net outflow** tại từng đỉnh.
-3. Chỉ giữ tổ hợp có bảo toàn ở các đỉnh trung gian và `net[s]=-net[t]\ge0`.
-4. Ghi lại `F=net[s]` và `Cost=\sum_e f_e\,cost_e`.
-5. Với mỗi `F`, lấy **chi phí nhỏ nhất** trong mọi tổ hợp hợp lệ.
-6. Chọn `F` lớn nhất để có min-cost max-flow; hoặc chọn `\min(F,F_{\rm limit})` để đối chiếu biến thể giới hạn.
+1. Verify every `0\le f_e\le cap_e`.
+2. Compute **net outflow** at each vertex.
+3. Keep only combinations with conservation at intermediate vertices and `net[s]=-net[t]\ge0`.
+4. Record `F=net[s]` and `Cost=\sum_e f_e\,cost_e`.
+5. For each `F`, keep the **smallest cost** among all valid combinations.
+6. Pick the largest `F` for min-cost max-flow; or pick `\min(F,F_{\rm limit})` to check the limited variant.
 
-Bằng cách này, ta kiểm tra đồng thời:
+In this way, we simultaneously verify:
 
-- Luồng giá trị lớn nhất.
-- Chi phí tối ưu **trong cùng một lượng luồng**.
-- Đúng dấu cạnh reverse, vì solver có thể sai cost dù tìm đúng giá trị flow.
-- Các mạng có cạnh song song, khuyên, cạnh gốc ngược chiều, cost âm hợp lệ và capacity `0`.
+- Maximum flow value.
+- Optimal cost **within each flow value**.
+- Correct reverse edge signs, because a solver can miscompute cost while still finding the right flow value.
+- Networks with parallel edges, self-loops, opposing original edges, valid negative costs, and `0` capacities.
 
-### 14.1. Sinh mạng không có chu trình âm nhưng vẫn có cost âm
+### 14.1. Generating Networks with Negative Costs but No Negative Cycles
 
-Không chỉ nên sinh mạng toàn cost không âm; như vậy sẽ ít thử được phần Bellman–Ford và reduced cost.
+You should not generate only networks with all nonnegative costs; doing so rarely exercises Bellman–Ford and reduced-cost logic.
 
-Ba nhóm dữ liệu hữu ích:
+Three useful test families:
 
-1. **DAG với cost âm tùy ý:** sinh cạnh `u\to v` với `u<v`. Vì không có chu trình, không thể có chu trình cost âm, dù có cạnh âm.
-2. **Đồ thị tổng quát có cost không âm:** có thể có khuyên, cạnh song song và chu trình nhưng tổng cost chu trình không âm.
-3. **Đồ thị có hướng tổng quát với cost âm được kiểm soát:** chọn trước một thế năng giả `h[v]` tùy ý, sau đó đặt:
+1. **DAGs with arbitrary negative costs:** generate edges `u\to v` with `u<v`. Because there are no cycles, negative-cost cycles cannot exist despite negative edges.
+2. **General graphs with nonnegative costs:** can include self-loops, parallel edges, and cycles whose total cycle costs are nonnegative.
+3. **General directed graphs with controlled negative costs:** preselect an arbitrary synthetic potential `h[v]`, then set:
 
 \[
 cost(u,v)=base(u,v)+h[v]-h[u]
 \]
 
-với `base(u,v)\ge0`. Trên mọi chu trình, tổng các hiệu `h[v]-h[u]` triệt tiêu, nên tổng cost bằng tổng `base\ge0`. Như vậy sinh được mạng có **cạnh âm, cả chu trình có hướng** nhưng **không có chu trình cost âm**.
+with `base(u,v)\ge0`. On every cycle, the `h[v]-h[u]` differences cancel out, so the total cost equals the sum of `base\ge0`. Thus we generate networks with **negative edges and directed cycles** yet **no negative-cost cycles**.
 
-Đây là một kỹ thuật kiểm thử mạnh vì không cần dựa vào chính hàm Bellman–Ford của solver để xác nhận tiền điều kiện.
+This is a strong testing technique because it does not rely on the solver's own Bellman–Ford routine to validate the precondition.
 
-### 14.2. Kiểm thử giới hạn lượng
+### 14.2. Testing Flow Limits
 
-Với mỗi mạng, hãy gọi solver:
+For each network, invoke the solver with:
 
 ```text
 limit = null    -> min-cost max-flow
-limit = 0       -> flow 0, cost 0 (nếu không có negative cycle)
-limit = 1       -> gửi tối đa 1 đơn vị, chi phí tối ưu
-limit = 2       -> gửi tối đa 2 đơn vị, chi phí tối ưu
-limit > maxFlow -> chỉ gửi được maxFlow, báo không đủ
+limit = 0       -> flow 0, cost 0 (if no negative cycle)
+limit = 1       -> send at most 1 unit, optimal cost
+limit = 2       -> send at most 2 units, optimal cost
+limit > maxFlow -> sends only maxFlow, reports incomplete
 ```
 
-Oracle vét cạn lưu **minimum cost của từng lượng luồng**, nên có thể xác minh cả các trường hợp dừng sớm mà không đánh đồng với nghiệm max-flow.
+The brute-force oracle records the **minimum cost for every flow value**, so it can also verify early-stopping cases without confusing them with max-flow solutions.
 
-### 14.3. Kiểm tra bất biến giữa các lần tăng
+### 14.3. Checking Invariants Between Augmentations
 
-Ngoài so đáp án cuối, nên kiểm tra:
+Besides comparing the final answer, check:
 
-- Mọi `Arc.residual\ge0`.
-- `forward.residual+reverse.residual=capacity` cho mỗi cạnh vật lý.
-- Chi phí reverse đúng bằng **đối dấu** chi phí forward.
-- Mọi cung dư dương có reduced cost **không âm**.
-- Nếu cung nằm trên đường ngắn nhất, reduced cost sau cập nhật thế năng bằng `0`.
-- Mỗi đường tăng có bottleneck dương và `delta\le bottleneck`.
-- `flow` tăng đúng `delta`, tổng chi phí tăng đúng `delta\cdot originalPathCost`.
-- Tổng chi phí tính lại từ từng edge flow bằng tổng tích lũy theo history.
-- Kết thúc max-flow: `flow=cutCapacity` trên một min-cut tìm được từ residual reachable.
+- Every `Arc.residual\ge0`.
+- `forward.residual+reverse.residual=capacity` for each physical edge.
+- Reverse cost equals the **negation** of forward cost.
+- Every positive residual arc has **nonnegative** reduced cost.
+- If an arc lies on the shortest path, its reduced cost after the potential update is `0`.
+- Every augmenting path has a positive bottleneck and `delta\le bottleneck`.
+- `flow` increases by exactly `delta`, and total cost increases by exactly `delta\cdot originalPathCost`.
+- Total cost recomputed from individual edge flows equals the accumulated sum from history.
+- At max-flow termination: `flow=cutCapacity` on a min-cut found from residual reachability.
 
-Chương trình Java kiểm tra nhiều bất biến này trong `assertFeasiblePotential`, phần cập nhật đường và phần tính lại `recomputedCost`.
+The Java program checks many of these invariants in `assertFeasiblePotential`, the path update loop, and `recomputedCost` verification.
 
-## 15. Những lỗi phổ biến và cách tránh
+## 15. Common Mistakes and How to Avoid Them
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng Dijkstra trực tiếp trên cost gốc có cạnh âm | Có thể tìm sai đường tăng ngắn nhất | Khởi tạo và duy trì feasible potentials, dùng reduced cost |
-| Dùng `c+\pi[v]-\pi[u]` nhưng cập nhật theo quy ước `c+\pi[u]-\pi[v]` | Reduced cost có thể âm, thuật toán sai | Chốt **một quy ước dấu duy nhất** |
-| Lấy reduced cost làm totalCost gốc | Báo sai chi phí nghiệm | Dùng cost gốc hoặc bù `-\pi[s]+\pi[t]` |
-| Không tạo reverse arc | Không thể hoàn tác và điều chỉnh luồng | Mỗi cạnh gốc tạo cặp cung dư thuận–ngược |
-| Reverse arc có cost bằng `0` hoặc cùng dấu cost thuận | Sai mức thay đổi chi phí khi hủy luồng | Reverse cost `=-original cost` |
-| Gộp cung ngược với cạnh gốc ngược chiều thật | Làm sai dữ liệu và flow/cost từng cạnh | Cặp Arc riêng cho mỗi ID cạnh vật lý |
-| Gộp nhiều cạnh song song thành một cờ | Mất capacity hoặc nhầm cost | Giữ mỗi cạnh và cặp reverse riêng |
-| Cho Dijkstra đi qua cung residual bằng `0` | Đường tăng giả, bottleneck `0` | Chỉ xét residual `>0` |
-| Chỉ lưu đỉnh cha khi có cạnh song song | Không biết phải cập nhật cặp Arc nào | Lưu **parentArc** cụ thể |
-| Đọc `dist[v]` của đỉnh không tới được như `0` | Làm hỏng cập nhật thế năng | Dùng null/INF và quy tắc `M` đã chứng minh |
-| Dừng Dijkstra sớm ở `t` rồi cập nhật toàn bộ thế năng | Khoảng cách các đỉnh khác chưa chốt, có thể phá feasible invariant | Chạy Dijkstra tới hết reachable |
-| Cập nhật thế năng không đồng nhất ở vùng không tới được nhưng vẫn đòi khả thi toàn cục | Có thể xuất hiện reduced cost âm trên cung U→R | Chứng minh phạm vi invariant hoặc dùng `M=max reachable distance` |
-| Cập nhật potential sau khi sửa mạng rồi dùng lại dist cũ không có chứng minh | Có thể phá bất biến | Thống nhất thứ tự rõ ràng |
-| Quên reverse arcs mới có reduced cost 0 sau cập nhật | Khó giải thích tính đúng | Dùng tính chất đường ngắn nhất và telescoping |
-| Không kiểm tra cost âm của chu trình ban đầu | Có thể không có feasible potential toàn cục | Bellman–Ford từ siêu nguồn, hoặc chọn thuật toán xử lý negative cycle |
-| Tự kết luận chu trình cost âm ⇒ cost `-\infty` | Sai khi capacity hữu hạn | Xét min-cost circulation/cycle canceling; không mặc định vô hạn |
-| Chỉ tối thiểu hóa cost mà bỏ qua giá trị max flow | Dừng quá sớm ở luồng rẻ | Min-cost max-flow tối đa hóa flow **trước** |
-| Dừng khi path cost dương trong bài min-cost max-flow | Có thể chưa đạt max flow | Tiếp tục tăng nếu còn đường s→t |
-| Nói đạt limit nghĩa là max flow toàn cục | Sai khi còn đường dư | Phân biệt dừng vì limit và dừng vì hết đường |
-| Không kiểm tra net flow tại các đỉnh trung gian | Có thể trả flow không khả thi | Tính lại conservation |
-| Cộng chi phí bằng `long` với cap lớn | Tràn tích `flow*cost` hoặc tổng | Dùng `BigInteger`, `Math.multiplyExact` hoặc giới hạn có chứng minh |
-| Viết `-cost` trên `long` khi cost=Long.MIN_VALUE | Bị tràn, reverse cost sai | Chuyển sang BigInteger **trước** khi negate |
-| Dùng oracle cùng thuật toán SSP | Có thể đồng ý với một bug chung | Vét cạn cách gán flow/cost trên mạng nhỏ |
-| Nhầm min-cost flow với shortest path | Không xét dung lượng và hoàn tác | Phân biệt đường tăng trong mạng dư |
-| Nhầm min-cost flow với max-flow thuần | Tối ưu sai tiêu chí | Phân biệt value và cost |
-| Nghĩ mọi thế năng hợp lệ đều là khoảng cách thật từ `s` | Không đúng sau thay đổi/gốc | Thế năng chỉ cần thỏa reduced cost không âm trên cung dư dương |
+| Running Dijkstra directly on original costs with negative edges | May pick the wrong shortest augmenting path | Initialize and maintain feasible potentials, use reduced costs |
+| Using `c+\pi[v]-\pi[u]` while updating potentials under `c+\pi[u]-\pi[v]` | Reduced costs can become negative, breaking correctness | Lock down **one single sign convention** |
+| Using reduced cost as original totalCost | Reports wrong solution cost | Use original costs or adjust by `-\pi[s]+\pi[t]` |
+| Omitting reverse arcs | Cannot undo or reroute previous flow | Create a forward–reverse residual pair for each original edge |
+| Setting reverse arc cost to `0` or same sign as forward cost | Wrong cost delta when canceling flow | Reverse cost `=-original cost` |
+| Merging a reverse residual arc with an opposing original edge | Corrupts per-edge data, flow, and cost | Separate Arc pair per physical edge ID |
+| Merging parallel edges into one entry | Loses capacity or mixes up costs | Keep each edge and reverse pair separate |
+| Letting Dijkstra traverse arcs with residual `0` | Invalid augmenting paths, bottleneck `0` | Only consider residual `>0` |
+| Storing only parent vertex when parallel edges exist | Unclear which Arc pair to update | Store specific **`parentArc`** |
+| Treating unreachable `dist[v]` as `0` | Corrupts potential updates | Use null/INF and the proven `M` rule |
+| Stopping Dijkstra early at `t` then updating all potentials | Other vertices' distances are unfinalized, breaking feasibility | Run Dijkstra across all reachable vertices |
+| Updating unreachable potentials inconsistently while expecting global feasibility | Negative reduced cost can appear on U→R arcs | Prove scope or use `M=max reachable distance` |
+| Updating potentials after mutating the network using stale distances without proof | Can violate invariants | Follow a clean, consistent order |
+| Forgetting that newly activated reverse arcs get reduced cost 0 after update | Harder to verify correctness | Use shortest-path property and telescoping |
+| Skipping initial negative-cost cycle checks | Global feasible potentials may not exist | Run Bellman–Ford from super-source or use negative-cycle algorithm |
+| Assuming a negative-cost cycle ⇒ cost `-\infty` | False when capacities are finite | Consider min-cost circulation/cycle canceling; do not assume unboundedness |
+| Minimizing cost while ignoring max-flow value | Stops prematurely on a cheap flow | Min-cost max-flow maximizes flow **first** |
+| Stopping when path cost turns positive in min-cost max-flow | Fails to reach max flow | Keep augmenting while an s→t path exists |
+| Treating reaching `limit` as global max flow | False if residual paths still exist | Distinguish limit termination from exhaustion |
+| Not checking net flow at intermediate vertices | Can return infeasible flow | Re-verify conservation |
+| Accumulating costs with `long` on large capacities | Overflow on `flow*cost` or total sum | Use `BigInteger`, `Math.multiplyExact`, or proven bounds |
+| Writing `-cost` on `long` when cost=Long.MIN_VALUE | Overflows, giving wrong reverse cost | Convert to BigInteger **before** negating |
+| Using an oracle based on the same SSP algorithm | Can share the same bug | Brute-force flow/cost assignments on small graphs |
+| Confusing min-cost flow with shortest path | Ignores capacities and flow undoing | Distinguish augmenting paths in residual networks |
+| Confusing min-cost flow with pure max-flow | Optimizes the wrong objective | Distinguish value and cost |
+| Thinking every valid potential equals true distances from `s` | False in general | Potentials only need nonnegative reduced costs on positive residual arcs |
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice Exercises with Answers
 
-**Bài 1 — Reduced cost.** Cho cung dư `u\to v` chi phí gốc `7`, `\pi[u]=-2`, `\pi[v]=3`. Tính reduced cost.
+**Exercise 1 — Reduced cost.** Given residual arc `u\to v` with original cost `7`, `\pi[u]=-2`, `\pi[v]=3`. Compute its reduced cost.
 
-*Đáp án:* `7+(-2)-3=2`. Cung có reduced cost không âm nên hợp lệ đối với Dijkstra nếu tất cả các cung sử dụng được khác cũng không âm.
+*Answer:* `7+(-2)-3=2`. The arc has nonnegative reduced cost, so it is valid for Dijkstra if all other usable arcs are also nonnegative.
 
-**Bài 2 — Dấu của thế năng.** Với quy ước `c_{\pi}=c+\pi[u]-\pi[v]`, sau Dijkstra có `d[v]=5`. Cập nhật `\pi[v]` bằng cộng hay trừ?
+**Exercise 2 — Sign of potentials.** Under convention `c_{\pi}=c+\pi[u]-\pi[v]`, Dijkstra gives `d[v]=5`. Do we update `\pi[v]` by adding or subtracting?
 
-*Đáp án:* **cộng** `5`, tức `\pi_{\rm new}[v]=\pi_{\rm old}[v]+5`.
+*Answer:* **add** `5`, i.e. `\pi_{\rm new}[v]=\pi_{\rm old}[v]+5`.
 
-**Bài 3 — Telescoping.** Đường `s\to a\to t` có chi phí gốc tổng `9`, `\pi[s]=3` và `\pi[t]=-1`. Tổng reduced cost là bao nhiêu?
+**Exercise 3 — Telescoping.** Path `s\to a\to t` has total original cost `9`, `\pi[s]=3`, and `\pi[t]=-1`. What is the total reduced cost?
 
-*Đáp án:* `9+3-(-1)=13`. Mọi đường `s\to t` đều được cộng cùng hiệu `4`, nên thứ tự đường ngắn nhất không thay.
+*Answer:* `9+3-(-1)=13`. Every `s\to t` path gets shifted by the same difference `4`, so shortest-path ordering does not change.
 
-**Bài 4 — Công thức ngược.** Nếu Dijkstra trả `dist_{\pi}[t]=8` và `\pi[s]=2,\pi[t]=-3`, chi phí gốc của đường là bao nhiêu?
+**Exercise 4 — Inverse formula.** If Dijkstra returns `dist_{\pi}[t]=8` and `\pi[s]=2,\pi[t]=-3`, what is the path's original cost?
 
-*Đáp án:* `8-2+(-3)=3`.
+*Answer:* `8-2+(-3)=3`.
 
-**Bài 5 — Reverse cost.** Một cạnh gốc `A\to B` cost `-5` đang có flow `2`. Chi phí của cung dư `B\to A` là bao nhiêu và dư ngược bằng bao nhiêu?
+**Exercise 5 — Reverse cost.** Original edge `A\to B` with cost `-5` currently carries flow `2`. What is the cost of residual arc `B\to A` and its reverse residual capacity?
 
-*Đáp án:* cost ngược `+5`, dung lượng dư ngược `2`.
+*Answer:* reverse cost `+5`, reverse residual capacity `2`.
 
-**Bài 6 — Tăng qua reverse.** Nếu tăng `1` trên cung ngược ở bài 5, flow gốc đổi thế nào và totalCost đổi thế nào?
+**Exercise 6 — Augmenting through reverse.** If we augment `1` along the reverse arc in Exercise 5, how do original flow and totalCost change?
 
-*Đáp án:* flow gốc giảm `2\to1`; totalCost tăng `5` (bớt một đơn vị cost âm `-5`).
+*Answer:* original flow decreases `2\to1`; totalCost increases by `5` (giving up one unit of `-5` cost).
 
-**Bài 7 — Dijkstra có cạnh gốc âm.** Mạng ban đầu có cost âm nhưng không có chu trình cost âm. Có dùng Dijkstra trên cost gốc ngay được không?
+**Exercise 7 — Dijkstra with negative original edges.** Initial network has negative costs but no negative-cost cycles. Can Dijkstra be run directly on original costs?
 
-*Đáp án:* không có bảo đảm; chạy Bellman–Ford để lấy feasible potentials rồi dùng Dijkstra trên reduced cost không âm.
+*Answer:* no guarantee of correctness; run Bellman–Ford to obtain feasible potentials, then run Dijkstra on nonnegative reduced costs.
 
-**Bài 8 — Siêu nguồn.** Vì sao khởi tạo `\pi[v]=0` cho mọi đỉnh rồi Bellman–Ford relax các cạnh gốc tương đương thêm một siêu nguồn nối chi phí `0` tới mọi đỉnh?
+**Exercise 8 — Super-source.** Why is initializing `\pi[v]=0` for all vertices and relaxing original edges via Bellman–Ford equivalent to adding a super-source with `0`-cost edges to all vertices?
 
-*Đáp án:* từ siêu nguồn, mỗi đỉnh ban đầu có một đường chi phí `0`. Bellman–Ford tìm các đường rẻ hơn (có thể âm) qua cạnh gốc và bảo đảm `\pi[v]\le\pi[u]+cost(u,v)`.
+*Answer:* from the super-source, every vertex initially has a `0`-cost path. Bellman–Ford finds cheaper (possibly negative) paths through original edges and ensures `\pi[v]\le\pi[u]+cost(u,v)`.
 
-**Bài 9 — Cạnh âm vs chu trình âm.** Một DAG có cạnh cost `-10` có bắt buộc bị solver từ chối không?
+**Exercise 9 — Negative edges vs negative cycles.** Must a DAG with a `-10` cost edge be rejected by the solver?
 
-*Đáp án:* không. DAG không có chu trình nào; Bellman–Ford vẫn tạo được feasible potential.
+*Answer:* no. A DAG has no cycles at all; Bellman–Ford still produces feasible potentials.
 
-**Bài 10 — Cập nhật unreachable.** Sau Dijkstra, `d` hữu hạn bằng `[0,3,7]` trên ba đỉnh tới được, còn đỉnh `x` không tới được. Theo quy tắc trong bài, thế năng `x` được cộng bao nhiêu?
+**Exercise 10 — Updating unreachable vertices.** After Dijkstra, finite `d` values are `[0,3,7]` on three reachable vertices, while vertex `x` is unreachable. By the rule in this lesson, how much is added to `x`'s potential?
 
-*Đáp án:* cộng `M=\max(0,3,7)=7`. Quy tắc này giữ reduced cost không âm cả trên cung dư từ vùng không tới được sang vùng tới được.
+*Answer:* add `M=\max(0,3,7)=7`. This rule preserves nonnegative reduced costs even on residual arcs from the unreachable region to the reachable region.
 
-**Bài 11 — Cung mới kích hoạt.** Vì sao cung reverse được tạo dư dương sau khi tăng trên một đường ngắn nhất có reduced cost `0`?
+**Exercise 11 — Newly activated arcs.** Why does a reverse arc gaining positive residual capacity after augmenting along a shortest path have reduced cost `0`?
 
-*Đáp án:* mỗi cung của đường ngắn nhất thỏa `d[v]=d[u]+c_\pi(u,v)`, nên sau cập nhật `c_{\pi_{\rm new}}(u,v)=0`. Cung reverse có reduced cost đối dấu, cũng bằng `0`.
+*Answer:* every arc on the shortest path satisfies `d[v]=d[u]+c_\pi(u,v)`, so after updating, `c_{\pi_{\rm new}}(u,v)=0`. Its reverse arc has negated reduced cost, also `0`.
 
-**Bài 12 — Lượng 1 và 2.** Với mạng ở phần 9, chi phí tối ưu khi gửi `1` và `2` đơn vị lần lượt là bao nhiêu?
+**Exercise 12 — Amounts 1 and 2.** For the network in Section 9, what are the optimal costs for sending `1` and `2` units respectively?
 
-*Đáp án:* `-2` và `0`.
+*Answer:* `-2` and `0`.
 
-**Bài 13 — Tại sao đường thứ hai dùng R2?** Trong mạng phần 9, sau đường `0\to1\to2\to3`, đường tăng tiếp theo là gì và vì sao?
+**Exercise 13 — Why does the second path use R2?** In Section 9's network, after path `0\to1\to2\to3`, what is the next augmenting path and why?
 
-*Đáp án:* `0\to2\to1\to3`; bước `2\to1` là reverse ID 2, hoàn tác flow `1\to2` để phân phối lại hai đơn vị qua hai nhánh đến đích.
+*Answer:* `0\to2\to1\to3`; step `2\to1` is reverse ID 2, undoing flow on `1\to2` to redistribute two units across both branches to the sink.
 
-**Bài 14 — Chi phí tổng.** Hai cạnh song song s→t mỗi capacity `Long.MAX_VALUE`, cost `-3`. Tính max flow và min cost.
+**Exercise 14 — Total cost.** Two parallel edges s→t each with capacity `Long.MAX_VALUE`, cost `-3`. Compute max flow and min cost.
 
-*Đáp án:* flow `18446744073709551614`, cost `-55340232221128654842`, vượt `long` có dấu.
+*Answer:* flow `18446744073709551614`, cost `-55340232221128654842`, exceeding signed `long`.
 
-**Bài 15 — Chu trình âm có capacity hữu hạn.** Có một chu trình cost âm và capacity hữu hạn. Có thể mặc định kết quả min-cost là `-\infty` không?
+**Exercise 15 — Negative cycle with finite capacity.** Suppose there is a negative-cost cycle with finite capacity. Can we assume the min-cost answer is `-\infty`?
 
-*Đáp án:* không. Capacity hạn chế lượng đi vòng; một nghiệm hữu hạn có thể tồn tại. Nhưng SSP chỉ tăng đường s-t chưa đủ để xử lý circulation cost âm; cần thuật toán tương ứng hoặc từ chối theo hợp đồng.
+*Answer:* no. Capacities limit circular flow; a finite optimal solution can exist. However, SSP augmenting only s-t paths cannot handle negative-cost circulations; a corresponding algorithm or contract-based rejection is needed.
 
-**Bài 16 — Chứng minh.** Tại sao mọi đường từ `s` tới `t` được cộng cùng một giá trị khi đổi trọng số?
+**Exercise 16 — Proof.** Why do all paths from `s` to `t` get shifted by the same value during reweighting?
 
-*Đáp án:* trên đường, tổng các thế năng trung gian triệt tiêu, chỉ còn `\pi[s]-\pi[t]`. Vì vậy thứ tự chi phí giữa các đường không đổi.
+*Answer:* along a path, intermediate potentials cancel out, leaving only `\pi[s]-\pi[t]`. Hence relative cost ordering among paths does not change.
 
-**Bài 17 — Giới hạn lượng.** Nếu nhu cầu `F=5` nhưng max flow chỉ bằng `3`, chương trình nên báo thế nào?
+**Exercise 17 — Flow limit.** If demand `F=5` yet max flow is only `3`, how should the program report?
 
-*Đáp án:* báo đã gửi `3` và **không đáp ứng đủ `F=5`**. Không được gọi kết quả đó là nghiệm exact-F.
+*Answer:* report `3` sent and **not meeting `F=5`**. Do not call that result an exact-F solution.
 
-**Bài 18 — Oracle.** Hãy tạo mạng nhỏ `m\le8`, capacity `0..2`, cost có dấu nhưng không có chu trình âm; liệt kê mọi cách gán luồng cạnh, kiểm tra conservation và ghi min cost cho từng flow.
+**Exercise 18 — Oracle.** Construct a small network `m\le8`, capacities `0..2`, signed costs with no negative cycles; enumerate all edge flow assignments, check conservation, and record min cost per flow value.
 
-*Đáp án mong đợi:* min-cost flow qua SSP phải khớp min cost vét cạn cho **mỗi lượng khả thi**, không chỉ khớp max-flow value.
+*Expected outcome:* SSP min-cost flow must match brute-force min cost for **every feasible flow value**, not just max-flow value.
 
-**Bài 19 — Phân biệt thuật toán.** Dijkstra có thể dùng sau khi mạng dư xuất hiện một cung cost gốc âm không?
+**Exercise 19 — Algorithm distinction.** Can Dijkstra be used after a negative original-cost arc appears in the residual network?
 
-*Đáp án:* có, **nếu reduced cost của mọi cung dư dương mà Dijkstra sẽ xét không âm** nhờ feasible potentials. Không chạy trực tiếp trên cost gốc.
+*Answer:* yes, **if the reduced costs of all positive residual arcs examined by Dijkstra remain nonnegative** via feasible potentials. Never run directly on original costs.
 
-**Bài 20 — Chứng chỉ kết thúc.** Nếu `limit=null` và Dijkstra không tới được đích, còn thế năng khả thi, ta kết luận gì?
+**Exercise 20 — Termination certificate.** If `limit=null`, Dijkstra cannot reach the sink, and potentials remain feasible, what do we conclude?
 
-*Đáp án:* luồng có **giá trị cực đại** vì hết đường tăng, và **chi phí tối thiểu ở giá trị cực đại ấy** vì không có chu trình cost âm trong residual. Đây là min-cost max-flow.
+*Answer:* the flow has **maximum value** (no augmenting paths remain) and **minimum cost for that maximum value** (no negative-cost cycles in the residual network). This is a min-cost max-flow.
 
-## 17. Checklist áp dụng trong bài thi và hệ thống thực tế
+## 17. Checklist for Exams and Production Systems
 
-1. Bài yêu cầu **đúng F**, “nhiều nhất F”, hay **min-cost max-flow**? Chốt rõ mục tiêu và điều kiện không đáp ứng đủ.
-2. Mạng là **có hướng**? Dung lượng có **không âm**? Chi phí có thể âm?
-3. Có **cạnh gốc song song, cạnh ngược chiều thật, khuyên**? Mỗi ID cạnh gốc có cặp Arc dư riêng?
-4. Với mỗi cạnh gốc, đã đặt `forward residual=cap-flow` và `reverse residual=flow`?
-5. Chi phí cung ngược có đúng **`-cost gốc`**, tính bằng kiểu số không tràn?
-6. Quy ước reduced cost là `c+\pi[u]-\pi[v]` hay quy ước dấu ngược? Cách cập nhật pi có đồng nhất không?
-7. Nếu cost gốc âm, đã **khởi tạo feasible potential** (Bellman–Ford hoặc cách có chứng minh) trước Dijkstra?
-8. Mạng ban đầu có **chu trình chi phí âm** không? Solver có thực sự hỗ trợ cycle canceling hay cần từ chối?
-9. Dijkstra có **chỉ đi cung dư dương**, dùng **reduced cost không âm**, và lưu **Arc cha cụ thể**?
-10. Có tính đủ mọi `d[v]` cần cho cập nhật thế năng, không dừng sớm khiến dist chưa chốt?
-11. Với unreachable, có quy tắc cập nhật thế năng được chứng minh, ví dụ **cộng `M=maxDist`** để giữ khả thi toàn cục?
-12. Mọi cung trên đường ngắn nhất có reduced cost mới bằng `0` trước khi kích hoạt reverse?
-13. Bottleneck có đúng min residual? Nếu gần đạt limit, có giới hạn `\Delta` theo phần còn thiếu?
-14. Mỗi lần tăng có cập nhật **cả hai residual** của cặp Arc?
-15. Có cộng **chi phí gốc** `\Delta\cdot pathUnitCost`, không cộng nhầm reduced cost?
-16. Có kiểm tra `0\le f_e\le cap_e`, conservation, totalCost tính lại từ từng cạnh?
-17. Khi hết đường, có chứng chỉ min-cut cho giá trị max-flow? Khi dừng vì limit có phân biệt chưa chứng nhận max?
-18. Trọng số `long`, cost ngược và tích `flow\cdot cost` có thể tràn không? Có dùng `BigInteger`/cận đúng?
-19. Có kiểm thử mạng gây **reverse rerouting**, mạng có cost âm nhưng không chu trình âm, mạng trống và capacity cực lớn?
-20. Có **oracle vét cạn độc lập** trên mạng nhỏ, so cả **giá trị luồng lẫn chi phí tối ưu**?
+1. Does the problem ask for **exact F**, “at most F”, or **min-cost max-flow**? Lock down the objective and shortfall handling.
+2. Is the network **directed**? Are capacities **nonnegative**? Can costs be negative?
+3. Are there **parallel original edges, true opposing edges, self-loops**? Does each original edge ID have its own residual Arc pair?
+4. For each original edge, have you set `forward residual=cap-flow` and `reverse residual=flow`?
+5. Is the reverse arc's cost exactly **`-original cost`**, computed with an overflow-safe numeric type?
+6. Is your reduced cost convention `c+\pi[u]-\pi[v]` or the opposite sign? Is the `pi` update consistent with it?
+7. If original costs can be negative, did you **initialize feasible potentials** (Bellman–Ford or proven method) before Dijkstra?
+8. Does the initial network have **negative-cost cycles**? Does your solver truly support cycle canceling or should it reject them?
+9. Does Dijkstra **traverse only positive residual arcs**, use **nonnegative reduced costs**, and store **specific parent Arcs**?
+10. Do you compute all `d[v]` needed for the potential update without stopping early with unfinalized distances?
+11. For unreachable vertices, do you use a proven potential update rule such as **adding `M=maxDist`** to maintain global feasibility?
+12. Do all arcs along the shortest path have new reduced cost `0` before activating reverse arcs?
+13. Is the bottleneck the exact minimum residual? Near `limit`, is `\Delta` capped by the remaining amount?
+14. Does every augmentation update **both residuals** of the Arc pair?
+15. Do you add **original cost** `\Delta\cdot pathUnitCost`, rather than accidentally adding reduced cost?
+16. Do you verify `0\le f_e\le cap_e`, conservation, and `totalCost` recomputed from individual edges?
+17. When no path remains, do you verify the min-cut certificate for max-flow? When stopping on `limit`, do you avoid claiming maximality?
+18. Can `long` weights, negated costs, or `flow\cdot cost` products overflow? Do you use `BigInteger` or proven bounds?
+19. Have you tested networks requiring **reverse rerouting**, networks with negative costs but no negative cycles, empty networks, and huge capacities?
+20. Do you have an **independent brute-force oracle** on small graphs comparing both **flow value and optimal cost**?
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong mạng dư min-cost flow, mỗi cạnh gốc `e=(u,v)` sinh:
+In a min-cost flow residual network, each original edge `e=(u,v)` produces:
 
 \[
 \boxed{
@@ -1853,7 +1852,7 @@ r_r=f_e,\quad c_r=-cost_e.
 }
 \]
 
-Với quy ước thế năng `\pi` của bài:
+With this lesson's potential convention `\pi`:
 
 \[
 \boxed{
@@ -1861,16 +1860,16 @@ c_{\pi}(u,v)=c(u,v)+\pi[u]-\pi[v].
 }
 \]
 
-Tổng trên một đường `s\to t` đổi theo hằng số:
+The total along any `s\to t` path shifts by a constant:
 
 \[
 \boxed{c_{\pi}(P)=c(P)+\pi[s]-\pi[t],}
 \]
 
-nên **đường ngắn nhất không thay**.
+so **shortest paths do not change**.
 
-Khi thế năng khả thi làm **mọi reduced cost của cung dư dương không âm**, ta dùng **Dijkstra**. Sau mỗi lượt, cập nhật `\pi[v]` bằng khoảng cách reduced ngắn nhất `d[v]` cho đỉnh tới được; nếu cần khả thi toàn cục, có thể cộng `M=\max d` cho đỉnh không tới được như đã chứng minh.
+When feasible potentials keep **all positive residual reduced costs nonnegative**, we can use **Dijkstra**. After each iteration, update `\pi[v]` by the shortest reduced distance `d[v]` for reachable vertices; if global feasibility is desired, add `M=\max d` for unreachable vertices as proven.
 
-Đi qua cung dư reverse nghĩa là **giảm luồng gốc và trả lại chi phí tương ứng**, không tạo một cạnh vật lý mới. Tăng đường ngắn nhất và cập nhật thế năng đúng sẽ giữ mạng dư không có chu trình chi phí âm, vì vậy **luồng luôn có chi phí tối thiểu cho lượng hiện tại**.
+Traversing a reverse residual arc means **reducing original flow and refunding its corresponding cost**, not adding a new physical edge. Augmenting along shortest paths and updating potentials properly preserves the absence of negative-cost cycles in the residual network, so **the flow always has minimum cost for its current amount**.
 
-**Luồng chi phí nhỏ nhất không chỉ là tìm đường ngắn nhất. Thế năng biến chi phí để tìm đường nhanh, cạnh ngược cho phép sửa luồng cũ, và bất biến reduced cost không âm bảo đảm mỗi lần tăng vẫn dẫn đến nghiệm chi phí tối ưu.**
+**Minimum-cost flow is not merely finding a shortest path. Potentials reweight costs for fast pathfinding, reverse edges allow revising earlier flow choices, and the nonnegative reduced-cost invariant ensures every augmentation continues toward an optimal-cost solution.**

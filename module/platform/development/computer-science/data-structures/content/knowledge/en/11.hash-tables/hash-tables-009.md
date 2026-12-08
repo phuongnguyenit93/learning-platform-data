@@ -1,78 +1,78 @@
-# Hệ số tải và ảnh hưởng đến tìm kiếm, chèn, xóa
+# Load Factor and Its Impact on Lookup, Insertion, and Deletion
 
-## 1. Vì sao cùng một bảng băm có lúc nhanh, lúc chậm?
+## 1. Why is the same hash table sometimes fast and sometimes slow?
 
-Một **bảng băm** (*hash table*) dùng hàm băm để xác định vùng tìm kiếm của một khóa. Khi dữ liệu được phân bố hợp lý, các thao tác **tìm kiếm**, **chèn** và **xóa** thường có thời gian kỳ vọng gần hằng số. Nhưng điều đó không có nghĩa cứ có hàm `hash` là mọi thao tác đều luôn `O(1)`.
+A **hash table** uses a hash function to determine the search region for a key. When data is spread evenly enough, **lookup**, **insertion**, and **deletion** usually take nearly constant expected time. Yet that does not mean merely having a `hash` function makes every operation always `O(1)`.
 
-Giả sử hai bảng băm cùng chứa 700 khóa:
+Suppose two hash tables both store 700 keys:
 
-- Bảng thứ nhất có **1.000 ô** để phân bố khóa.
-- Bảng thứ hai có **800 ô**.
+- The first table has **1,000 slots** across which to distribute keys.
+- The second table has **800 slots**.
 
-Bảng thứ hai có mật độ sử dụng cao hơn. Khi các khóa cùng rơi vào một vị trí hoặc phải dò qua các ô đang bị chiếm, công tìm kiếm và chèn có thể tăng. Nếu chọn bảng quá rộng, thời gian có thể tốt hơn nhưng lại dùng nhiều bộ nhớ dự phòng.
+The second table has higher occupancy density. As keys land in the same spot or must probe across occupied slots, search and insertion work can rise. Choosing an overly wide table can improve speed while consuming lots of spare memory.
 
-Đại lượng mô tả mức sử dụng này là **hệ số tải** (*load factor*). Đây là tham số cốt lõi để cân đối **tốc độ, bộ nhớ và chi phí mở rộng bảng**.
+The metric describing this utilization is the **load factor**. It is the central parameter balancing **speed, memory, and table-expansion cost**.
 
-Trong chương **Bảng băm** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài học này gắn với mục tiêu chọn cấu trúc dữ liệu dựa trên **bất biến, thao tác và độ phức tạp thời gian–bộ nhớ**. Bảng băm phục vụ `map`/`set`, nhưng các ứng dụng như bảng ghi nhớ khi duyệt đồ thị, bộ đếm tần suất, cache hay chỉ mục phụ cũng cần hiểu giới hạn của nó; không nên nhầm sự tiện dụng của hash table với đặc tính của mảng, danh sách liên kết, stack, queue, cây hoặc heap.
+In the **Hash Tables** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson ties to the goal of selecting data structures based on **invariants, operations, and time–memory complexity**. Hash tables serve `map`/`set`, yet applications like visited tables during graph traversal, frequency counters, caches, or secondary indices must understand their limits; do not confuse a hash table's convenience with the properties of arrays, linked lists, stacks, queues, trees, or heaps.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Tính `α = n/m` và phân biệt ý nghĩa của nó ở **separate chaining** với **open addressing**.
-2. Giải thích hệ số tải tác động thế nào đến tìm kiếm thành công, tìm kiếm thất bại, chèn và xóa.
-3. Nhận diện **tombstone** và phân biệt tải theo số phần tử sống với mức chiếm dụng thực tế của dãy dò.
-4. Phân tích ngưỡng tăng dung lượng, **rehash**, thu hẹp bảng và độ phức tạp *amortized*.
-5. Cài và kiểm tra hai mô hình bảng băm, tránh các lỗi về va chạm, khóa trùng, khóa khả biến và xóa sai.
+1. Compute `α = n/m` and distinguish its meaning in **separate chaining** vs. **open addressing**.
+2. Explain how load factor affects successful lookup, unsuccessful lookup, insertion, and deletion.
+3. Recognize **tombstones** and distinguish live-element load from effective occupancy along probe chains.
+4. Analyze expansion thresholds, **rehashing**, table shrinking, and *amortized* complexity.
+5. Implement and test both hash table models, avoiding collisions, duplicate-key, mutable-key, and bad-deletion bugs.
 
-## 2. Mô hình cơ bản: `n`, `m` và `α`
+## 2. Basic model: `n`, `m`, and `α`
 
-Ta ký hiệu:
+Denote:
 
-- `n`: số **khóa phân biệt đang tồn tại** trong bảng.
-- `m`: số **bucket** hoặc **slot**, tùy phương pháp xử lý va chạm.
-- `α`: hệ số tải:
+- `n`: number of **distinct keys currently existing** in the table.
+- `m`: number of **buckets** or **slots**, depending on collision-resolution method.
+- `α`: load factor:
 
 \[
 \boxed{\alpha=\frac{n}{m}}
 \]
 
-Ví dụ, bảng chứa `n=12` khóa trên `m=16` vị trí có `α=12/16=0{,}75`. Nếu chèn thêm một **khóa mới**, `n` tăng lên 13 và `α=13/16=0{,}8125`, trừ khi thao tác chèn đồng thời làm bảng mở rộng.
+For example, a table holding `n=12` keys across `m=16` positions has `α=12/16=0.75`. Inserting a **new key** raises `n` to 13 and `α=13/16=0.8125`, unless insertion simultaneously triggers table expansion.
 
-Ngược lại, nếu chỉ **thay giá trị của khóa đã có** trong map thì số khóa phân biệt **không đổi**: `n` và `α` đều giữ nguyên.
+Conversely, merely **updating the value of an existing key** in a map leaves the distinct key count **unchanged**: both `n` and `α` remain the same.
 
-### 2.1. Cùng công thức, ý nghĩa khác nhau
+### 2.1. Same formula, different meanings
 
-| Phương pháp xử lý va chạm | `m` là gì? | Hệ số tải có thể lớn hơn 1 không? |
+| Collision-handling method | What is `m`? | Can load factor exceed 1? |
 | --- | --- | --- |
-| **Separate chaining** (nối chuỗi) | Số bucket; một bucket chứa được nhiều phần tử | **Có.** `α>1` nghĩa là trung bình nhiều hơn một khóa mỗi bucket |
-| **Open addressing** (địa chỉ mở) | Số slot trong chính bảng, mỗi slot chứa tối đa một mục sống | Trong bảng hợp lệ, `0≤α≤1`; thường giữ `α<1` để còn slot trống |
+| **Separate chaining** | Number of buckets; one bucket can hold multiple elements | **Yes.** `α>1` means more than one key per bucket on average |
+| **Open addressing** | Number of slots in the table itself; each slot holds at most one live entry | In a valid table, `0≤α≤1`; usually kept `α<1` to retain empty slots |
 
-Vì vậy, `α=1{,}2` **không phải lỗi** với chaining, nhưng không thể là trạng thái của open addressing nếu mỗi khóa sống dùng một slot và không có nơi lưu trữ phụ.
+Thus, `α=1.2` **is not an error** with chaining, whereas it cannot be a state of open addressing when each live key uses one slot and no overflow storage exists.
 
-### 2.2. Hệ số tải không đo trực tiếp số va chạm
+### 2.2. Load factor does not directly measure collision count
 
-`α` chỉ là **tỉ lệ số khóa trên số vị trí**, không cho biết chính xác các khóa phân bố ra sao. Hai bảng có cùng `n` và `m` vẫn có thể rất khác hiệu năng:
+`α` is only the **ratio of keys to positions**, not a specification of how keys are distributed. Two tables with identical `n` and `m` can still differ sharply in performance:
 
 ```text
-Ví dụ chaining: n = 8, m = 4, α = 2
+Chaining example: n = 8, m = 4, α = 2
 
-Phân bố tương đối đều:
+Fairly uniform distribution:
 bucket 0: A → B
 bucket 1: C → D
 bucket 2: E → F
 bucket 3: G → H
 
-Phân bố xấu:
+Poor distribution:
 bucket 0: A → B → C → D → E → F → G → H
-bucket 1: (rỗng)
-bucket 2: (rỗng)
-bucket 3: (rỗng)
+bucket 1: (empty)
+bucket 2: (empty)
+bucket 3: (empty)
 ```
 
-Cả hai đều có `α=2`, nhưng bảng thứ hai có một chuỗi dài 8 phần tử. **Hệ số tải thấp không cứu được hàm băm tệ** hoặc đầu vào đối kháng; ngược lại, chọn hàm băm tốt cũng không xóa được ảnh hưởng khi bảng trở nên quá đầy.
+Both have `α=2`, yet the second table has an 8-element chain. **Low load factor cannot rescue a bad hash function** or adversarial input; conversely, choosing a good hash function cannot erase the effects when a table becomes too full.
 
-## 3. Trước khi phân tích: va chạm và hai cách xử lý
+## 3. Before analyzing: collisions and two ways to handle them
 
-**Va chạm** (*collision*) xảy ra khi các khóa khác nhau được ánh xạ tới cùng một vị trí ban đầu. Ví dụ với `m=7` và `h(k)=k\bmod 7`:
+A **collision** occurs when distinct keys map to the same starting position. For example, with `m=7` and `h(k)=k\bmod 7`:
 
 ```text
 h(10) = 3
@@ -80,207 +80,207 @@ h(17) = 3
 h(24) = 3
 ```
 
-Ba khóa khác nhau cùng có bucket/slot khởi đầu `3`.
+Three distinct keys share starting bucket/slot `3`.
 
-**Separate chaining** đặt nhiều mục vào cùng bucket, thường dưới dạng danh sách, mảng động nhỏ hoặc cấu trúc phụ:
+**Separate chaining** places multiple entries in the same bucket, usually via a list, small dynamic array, or auxiliary structure:
 
 ```text
 bucket 3 ──► (10, A) ──► (17, B) ──► (24, C)
 ```
 
-**Open addressing** đặt các mục trực tiếp trong mảng slot; khi slot ban đầu bận thì dò sang các slot khác theo một chuỗi `probe`:
+**Open addressing** places entries directly in the slot array; when the initial slot is busy, it probes other slots along a `probe` sequence:
 
 ```text
-Chọn linear probing với m = 7:
+Choose linear probing with m = 7:
 slot 0: ·
 slot 1: ·
 slot 2: ·
 slot 3: (10, A)      <- h(10)=3
-slot 4: (17, B)      <- h(17)=3, thử slot 3 rồi 4
-slot 5: (24, C)      <- h(24)=3, thử 3,4 rồi 5
+slot 4: (17, B)      <- h(17)=3, try slot 3 then 4
+slot 5: (24, C)      <- h(24)=3, try 3, 4 then 5
 slot 6: ·
 ```
 
-**Điểm khác biệt quyết định:** trong chaining, một bucket có thể dài ra. Trong open addressing, các slot của cả bảng là tài nguyên hữu hạn dùng chung; khi ít slot trống, chuỗi dò thường dài ra.
+**Decisive difference:** in chaining, a single bucket can grow longer. In open addressing, all slots of the table are a shared finite resource; as empty slots grow scarce, probe sequences lengthen.
 
-## 4. Separate chaining: `α` và độ dài chuỗi
+## 4. Separate chaining: `α` and chain length
 
-Với chaining, mỗi bucket chứa một **dãy các mục**. Nếu `n` khóa được phân bố tương đối đều vào `m` bucket, độ dài chuỗi **trung bình** là:
+With chaining, each bucket holds a **sequence of entries**. If `n` keys are distributed fairly uniformly across `m` buckets, the **average** chain length is:
 
 \[
-\text{độ dài chuỗi trung bình}=\frac{n}{m}=\alpha.
+\text{average chain length}=\frac{n}{m}=\alpha.
 \]
 
-Ví dụ `m=8`:
+Example `m=8`:
 
-| Số khóa `n` | `α=n/m` | Trực giác |
+| Key count `n` | `α=n/m` | Intuition |
 | ---: | ---: | --- |
-| 2 | 0,25 | Nhiều bucket rỗng |
-| 8 | 1 | Trung bình một khóa/bucket |
-| 16 | 2 | Trung bình hai khóa/bucket |
-| 40 | 5 | Trung bình năm khóa/bucket |
+| 2 | 0.25 | Many empty buckets |
+| 8 | 1 | One key per bucket on average |
+| 16 | 2 | Two keys per bucket on average |
+| 40 | 5 | Five keys per bucket on average |
 
-Từ “trung bình” **không** có nghĩa mọi bucket chứa đúng số mục đó.
+"On average" **does not** mean every bucket holds that exact number of entries.
 
-### 4.1. Tìm kiếm thành công
+### 4.1. Successful lookup
 
-Khi tìm khóa đang có, thuật toán:
+When looking up an existing key, the algorithm:
 
-1. Tính hash và bucket tương ứng.
-2. Duyệt các mục trong bucket cho tới khi thấy khóa bằng khóa cần tìm.
-3. Trả giá trị hoặc kết quả tìm thấy.
+1. Computes the hash and corresponding bucket.
+2. Scans entries in the bucket until finding a key equal to the target.
+3. Returns the value or match result.
 
-Với phân bố băm gần đều, tìm kiếm trên bucket dạng danh sách có chi phí kỳ vọng `O(1+\alpha)`. Trong mô hình các mục xuất hiện ở vị trí ngẫu nhiên trong chuỗi, số phép so sánh khóa cho một truy vấn thành công có thể xấp xỉ `1+\alpha/2`, tùy giả định về thứ tự chèn và cách chọn khóa cần tìm.
+With near-uniform hash distribution, searching a list-backed bucket has expected cost `O(1+\alpha)`. In a model where entries appear at random positions in the chain, key comparisons for a successful query can approximate `1+\alpha/2`, depending on insertion-order and query-selection assumptions.
 
-**Trường hợp xấu nhất:** tất cả `n` khóa vào một bucket; tra khóa ở cuối chuỗi có thể tốn `O(n)`.
+**Worst case:** all `n` keys land in one bucket; looking up the key at the end of the chain can take `O(n)`.
 
-### 4.2. Tìm kiếm thất bại
+### 4.2. Unsuccessful lookup
 
-Nếu khóa **không có trong bảng**, ta vẫn phải kiểm tra hết bucket tương ứng mới kết luận vắng mặt. Với giả định băm đều, số mục được duyệt trong bucket trung bình là khoảng `α`; tính cả chi phí cố định để chọn bucket, thời gian kỳ vọng là `O(1+\alpha)`.
+If the key **is not in the table**, we still must inspect the entire corresponding bucket before concluding absence. Under a uniform-hashing assumption, the expected number of entries traversed in the bucket is around `α`; counting constant overhead to locate the bucket, expected time is `O(1+\alpha)`.
 
-Khác với tìm thành công có thể dừng giữa chuỗi, **tìm thất bại** thường phải đi hết chuỗi đó. Vì thế tăng `α` có thể khiến truy vấn thất bại tốn công rõ rệt.
+Unlike successful searches that can stop midway, an **unsuccessful search** normally must walk to the end of that chain. Increasing `α` can therefore make absent-key queries noticeably costlier.
 
-### 4.3. Chèn khóa mới và cập nhật khóa cũ
+### 4.3. Inserting a new key and updating an old key
 
-Nếu map không cho khóa trùng:
+If a map disallows duplicate keys:
 
-- Muốn chèn **khóa mới**, thường phải kiểm tra bucket để biết khóa đã tồn tại chưa; sau đó thêm mục mới.
-- Nếu **khóa đã tồn tại**, chỉ cập nhật giá trị của mục hiện có, không tăng `n`.
+- To insert a **new key**, it usually must inspect the bucket to check whether the key already exists; then add the new entry.
+- If the **key already exists**, only update the existing entry's value without increasing `n`.
 
-Khi có thao tác `insert` kiểu “cho phép nhiều khóa trùng”, cấu trúc đó có ngữ nghĩa khác `map` thông thường; không được dùng cùng công thức `n` nếu `n` đang định nghĩa là số khóa phân biệt.
+When an `insert` operation has "allow duplicate keys" semantics, that structure differs from a standard `map`; do not apply the same `n` formula if `n` is defined as distinct keys.
 
-Với bucket là danh sách và yêu cầu phát hiện trùng, thao tác chèn map có chi phí kỳ vọng `O(1+\alpha)`; việc gắn node mới vào đầu bucket riêng lẻ có thể `O(1)` nhưng không thay thế chi phí kiểm tra khóa. Chèn rất nhiều khóa có thể cần **rehash** để giữ `α` trong khoảng mong muốn.
+With list buckets and duplicate detection, map insertion has expected cost `O(1+\alpha)`; prepending a single node to a bucket head alone may be `O(1)` yet does not remove the key-checking cost. Inserting many keys may require **rehashing** to keep `α` within the desired range.
 
-### 4.4. Xóa khóa
+### 4.4. Key deletion
 
-Để xóa một khóa, tìm đúng bucket, tìm mục tương ứng rồi tháo nó ra. Nếu đã có **tham chiếu tới node và tiền nhiệm**, thao tác nối liên kết có thể `O(1)`; nhưng **xóa theo khóa** vẫn cần tìm mục trong bucket, kỳ vọng `O(1+\alpha)`.
+To delete a key, locate the right bucket, find the corresponding entry, and remove it. Given a **direct reference to the node and its predecessor**, unlinking can be `O(1)`; yet **deleting by key** still requires locating the entry in the bucket, taking `O(1+\alpha)` expected.
 
-Sau khi xóa thành công, `n` giảm đi một. Các bucket khác không phải dịch chuyển; riêng bucket chứa mục đã xóa được cập nhật.
+After a successful deletion, `n` decreases by one. Other buckets need no shifting; only the bucket containing the deleted entry is updated.
 
-### 4.5. Bất biến của chaining
+### 4.5. Invariants of chaining
 
-1. Mỗi khóa đang có được lưu **đúng một lần** trong bucket xác định bởi hash và `m` hiện tại.
-2. Không tồn tại hai mục có khóa **bằng nhau theo quy tắc equality của map**.
-3. `n` bằng tổng số mục sống trong tất cả các bucket.
-4. Khi resize thay `m`, các khóa phải được **phân phối lại** theo chỉ số bucket mới.
-5. Hash và equality phải nhất quán: hai khóa được xem là bằng nhau phải có hash bằng nhau.
+1. Every present key is stored **exactly once** in the bucket determined by the hash and current `m`.
+2. No two entries have keys considered **equal under the map's equality rule**.
+3. `n` equals the sum of live entries across all buckets.
+4. When resizing changes `m`, keys must be **redistributed** by their new bucket indices.
+5. Hash and equality must be consistent: keys considered equal must have equal hashes.
 
-## 5. Open addressing: tại sao không nên để `α` tiến sát 1?
+## 5. Open addressing: why should `α` not approach 1?
 
-Với open addressing, mỗi slot chứa tối đa một mục sống. Ví dụ:
+With open addressing, each slot holds at most one live entry. For example:
 
 ```text
 capacity = m = 8
-n = 6 mục sống
+n = 6 live entries
 
 slot:   0   1   2   3   4   5   6   7
       [ A | B | · | C | D | E | · | F ]
 
-α = 6/8 = 0,75
+α = 6/8 = 0.75
 ```
 
-Chỉ còn hai slot trống. Một lần tìm kiếm khóa không tồn tại có thể phải đi qua nhiều slot bị chiếm trước khi gặp **slot thật sự trống** và kết luận thất bại.
+Only two empty slots remain. A search for an absent key may have to traverse many occupied slots before hitting a **truly empty slot** and concluding failure.
 
-Các phương án dò thường gặp:
+Common probing schemes:
 
-- **Linear probing:** thử `h(k), h(k)+1, h(k)+2,...` theo modulo `m`.
-- **Quadratic probing:** dùng khoảng nhảy phụ thuộc bình phương bước dò; cần thiết kế để chuỗi dò tìm được slot thích hợp.
-- **Double hashing:** dùng một hàm băm thứ hai làm bước nhảy; cần bảo đảm bước nhảy và kích thước bảng cho phép thăm đủ vị trí cần thiết.
+- **Linear probing:** try `h(k), h(k)+1, h(k)+2,...` modulo `m`.
+- **Quadratic probing:** use step offsets depending on the square of the probe step; requires design so probe sequences find suitable slots.
+- **Double hashing:** use a second hash function as the step size; must ensure step size and table size visit enough positions.
 
-Khác nhau về chiến lược dò tạo ra hiện tượng **clustering** khác nhau. Hệ số tải cao nói chung làm tăng xác suất phải dò nhiều lần, nhưng số lần dò cụ thể còn phụ thuộc hàm băm và chuỗi dò.
+Different probing strategies create different **clustering** behaviors. Higher load factors generally raise the likelihood of needing many probes, though exact probe counts still depend on the hash function and probe sequence.
 
-### 5.1. Tìm thành công và không thành công
+### 5.1. Successful and unsuccessful lookups
 
-Với open addressing và **mô hình băm đều lý tưởng** (*uniform hashing*), khi `0≤α<1`, các cận trung bình kinh điển cho số lần dò (bỏ qua chi phí tính hash) là:
+With open addressing and the idealized **uniform hashing** model, when `0≤α<1`, classic average bounds for probe count (ignoring hash computation cost) are:
 
-- **Tìm thất bại:** tối đa khoảng `1/(1-\alpha)` lần dò kỳ vọng.
-- **Tìm thành công:** với `α>0`, tối đa khoảng `(1/\alpha)\ln(1/(1-\alpha))` lần dò kỳ vọng, dưới các giả định ngẫu nhiên và lịch sử chèn phù hợp.
+- **Unsuccessful lookup:** at most roughly `1/(1-\alpha)` expected probes.
+- **Successful lookup:** for `α>0`, at most roughly `(1/\alpha)\ln(1/(1-\alpha))` expected probes, under suitable randomness and insertion-history assumptions.
 
-Các biểu thức này **không phải bảo đảm thực nghiệm cho linear probing, quadratic probing hay mọi cài đặt**. Chúng dựa trên mô hình phân bố chuỗi dò lý tưởng, thường được xét khi chưa có tombstone và có thể khác đáng kể với dữ liệu thực.
+These expressions are **not empirical guarantees for linear probing, quadratic probing, or arbitrary implementations**. They rest on an idealized probe-distribution model, usually analyzed without tombstones, and can differ significantly on real data.
 
-| `α` | `1/(1-α)` — tham chiếu cho tìm thất bại | Nhận xét |
+| `α` | `1/(1-α)` — reference for miss | Observation |
 | ---: | ---: | --- |
-| 0,50 | 2 | Còn nửa số slot trống |
-| 0,75 | 4 | Khả năng phải dò nhiều hơn |
-| 0,90 | 10 | Rất ít slot trống |
-| 0,95 | 20 | Chi phí dự kiến nhạy với tăng tải |
+| 0.50 | 2 | Half the slots remain empty |
+| 0.75 | 4 | Higher chance of probing more |
+| 0.90 | 10 | Very few empty slots |
+| 0.95 | 20 | Projected cost very sensitive to rising load |
 
-Số 2, 4, 10, 20 chỉ **minh họa biểu thức theo giả định**, không phải số lần dò đo được của một bảng cụ thể.
+The numbers 2, 4, 10, 20 merely **illustrate the formula under assumptions**, not measured probe counts of a specific table.
 
-### 5.2. Linear probing và cụm va chạm
+### 5.2. Linear probing and collision clusters
 
-Với linear probing, các slot liên tiếp bị chiếm tạo thành **cụm** (*primary clustering*). Cụm dài có thể hút thêm khóa có vị trí băm khởi đầu trong vùng đó, làm nhiều lần dò còn tốn công hơn khi `α` tăng.
+With linear probing, contiguous occupied slots form **clusters** (*primary clustering*). Long clusters absorb additional keys whose starting hash slots fall within them, making probes even costlier as `α` rises.
 
-Trong mô hình băm ngẫu nhiên thích hợp, **không có xóa**, các công thức xấp xỉ cổ điển cho linear probing là:
+In a suitable randomized hashing model **without deletions**, classic approximate formulas for linear probing are:
 
 \[
 \begin{aligned}
-E[\text{dò khi tìm thành công}]
+E[\text{probes on hit}]
 &\approx\frac{1}{2}\left(1+\frac{1}{1-\alpha}\right),\\[3pt]
-E[\text{dò khi tìm thất bại}]
+E[\text{probes on miss}]
 &\approx\frac{1}{2}\left(1+\frac{1}{(1-\alpha)^2}\right).
 \end{aligned}
 \]
 
-Ở `α=0{,}9`, biểu thức thứ hai cho khoảng `50{,}5` lần dò — lớn hơn nhiều so với cận minh họa trong mô hình *uniform hashing* ở trên. Không nên đem hai bộ công thức dùng lẫn nhau vì **giả định phân bố khác nhau**. Chúng cùng cho thấy một điều quan trọng: **khi bảng gần đầy, tìm thất bại có thể rất đắt**.
+At `α=0.9`, the second expression gives roughly `50.5` probes — far larger than the illustrative bound in the *uniform hashing* model above. Do not mix the two formula sets because their **distribution assumptions differ**. Together they show an important lesson: **when a table nears capacity, unsuccessful lookups can become very expensive**.
 
-### 5.3. Tác động tới thao tác chèn
+### 5.3. Impact on insertion
 
-Muốn chèn khóa `k`, bảng phải tìm vị trí chứa `k` cũ (để cập nhật) hoặc xác định slot hợp lệ cho khóa mới. Vì thế **chèn khóa mới** thường mang chi phí gần với **tìm kiếm thất bại**, cộng một phép ghi vào slot.
+To insert key `k`, the table must find an existing slot holding `k` (to update) or identify a valid slot for the new key. Hence **inserting a new key** usually carries a cost close to an **unsuccessful lookup**, plus writing to the slot.
 
-Khi `α` cao, số lần dò tăng; nếu không còn slot có thể chèn, thao tác phải mở rộng bảng hoặc báo đầy, tùy API. Với kiểu bảng động, chiến lược thông thường là kích hoạt **resize/rehash trước khi quá đầy**.
+When `α` is high, probe counts rise; if no insertable slot exists, the operation must expand the table or report full, depending on the API. For dynamic tables, the standard strategy is triggering **resize/rehash before getting too full**.
 
-### 5.4. Tác động tới thao tác xóa
+### 5.4. Impact on deletion
 
-Xóa theo khóa vẫn phải **tìm ra khóa**. Nhưng sau khi tìm thấy, không phải lúc nào ta cũng có thể biến slot đó thành `EMPTY` ngay lập tức. Với nhiều kỹ thuật open addressing, điều đó có thể phá chuỗi dò của các khóa phía sau.
+Deletion by key still must **find the key**. Yet once found, we cannot always turn that slot into `EMPTY` immediately. In many open-addressing techniques, doing so breaks the probe chain for trailing keys.
 
-Vì vậy ta cần hiểu riêng trạng thái **tombstone**.
+Therefore we must examine the **tombstone** state separately.
 
-## 6. Xóa với tombstone: `α` nhỏ chưa chắc bảng tìm kiếm nhanh
+## 6. Deletion with tombstones: a small `α` does not guarantee fast lookup
 
-Xét linear probing với `m=7` và `h(k)=k\bmod 7`. Chèn theo thứ tự `10, 17, 24`:
-
-```text
-Chỉ số:  0    1    2    3    4    5    6
-Slot:   ·    ·    ·   10   17   24    ·
-                     ↑
-             h(10)=h(17)=h(24)=3
-```
-
-Muốn tìm `17`, thuật toán bắt đầu từ slot 3. Nó thấy `10` (không khớp), thử slot 4, thấy `17`.
-
-Nếu xóa `10` bằng cách đánh dấu slot 3 **hoàn toàn trống**, tìm `17` có thể dừng ngay tại slot 3 và **kết luận sai rằng `17` không có**.
-
-### 6.1. Ba trạng thái của một slot
-
-Một thiết kế phổ biến dùng:
-
-- `EMPTY`: slot **chưa từng bị sử dụng** trong chuỗi dò hiện tại kể từ lần xây bảng gần nhất; có thể kết thúc tìm kiếm khóa không tồn tại khi gặp nó.
-- `OCCUPIED(key, value)`: slot chứa một mục sống.
-- `DELETED` (*tombstone*): trước đây có mục nhưng đã xóa; **không được dùng để dừng** tìm kiếm khóa.
-
-Sau khi xóa `10`:
+Consider linear probing with `m=7` and `h(k)=k\bmod 7`. Insert `10, 17, 24` in order:
 
 ```text
-Chỉ số:  0    1    2       3          4    5    6
-Slot:   ·    ·    ·   TOMBSTONE      17   24    ·
-
-Tìm 17:
-    3 là TOMBSTONE → tiếp tục
-    4 chứa 17     → tìm thấy
+Index:   0    1    2    3    4    5    6
+Slot:    ·    ·    ·   10   17   24    ·
+                        ↑
+              h(10)=h(17)=h(24)=3
 ```
 
-Khi chèn khóa mới, thuật toán có thể **tái sử dụng tombstone**; nhưng nếu map không cho phép khóa trùng, nó thường phải **dò tiếp để chắc chắn khóa chưa xuất hiện ở phía sau**. Gặp tombstone không đủ để kết luận một khóa mới hoàn toàn.
+To find `17`, the algorithm starts at slot 3. It sees `10` (mismatch), tries slot 4, sees `17`.
 
-### 6.2. Hai đại lượng cần theo dõi
+If `10` is deleted by marking slot 3 **completely empty**, searching for `17` can stop right at slot 3 and **wrongly conclude `17` is absent**.
 
-Đặt:
+### 6.1. Three states of a slot
 
-- `n`: số mục **sống**.
-- `d`: số slot **tombstone**.
-- `m`: tổng số slot.
+A common design uses:
 
-Ta có:
+- `EMPTY`: slot **has never been used** in the current probe chain since the latest table build; search can end as not found upon seeing it.
+- `OCCUPIED(key, value)`: slot holds a live entry.
+- `DELETED` (*tombstone*): previously held an entry that was deleted; **must not be used to stop** key search.
+
+After deleting `10`:
+
+```text
+Index:   0    1    2       3          4    5    6
+Slot:    ·    ·    ·   TOMBSTONE      17   24    ·
+
+Lookup 17:
+    3 is TOMBSTONE → continue
+    4 holds 17     → found
+```
+
+When inserting a new key, the algorithm can **reuse a tombstone**; yet if the map disallows duplicate keys, it usually must **probe onward to make sure the key does not already appear later**. Seeing a tombstone does not suffice to conclude a key is brand new.
+
+### 6.2. Two quantities to track
+
+Let:
+
+- `n`: count of **live** entries.
+- `d`: count of **tombstone** slots.
+- `m`: total slot count.
+
+We have:
 
 \[
 \alpha_{\text{live}}=\frac{n}{m},
@@ -288,149 +288,149 @@ Ta có:
 \beta_{\text{used}}=\frac{n+d}{m}.
 \]
 
-`α_live` là hệ số tải tính theo khóa sống; `β_used` mô tả tỷ lệ slot chưa còn ở trạng thái `EMPTY`.
+`α_live` is the load factor counting live keys; `β_used` describes the fraction of slots no longer `EMPTY`.
 
-Ví dụ `m=16`, lúc đầu `n=11`, `d=0`:
+Example `m=16`, initially `n=11`, `d=0`:
 
 ```text
-Trước xóa:
+Before deletion:
 n = 11, d = 0, m = 16
-α_live = 11/16 = 0,6875
-β_used = 11/16 = 0,6875
+α_live = 11/16 = 0.6875
+β_used = 11/16 = 0.6875
 
-Sau khi xóa 7 khóa, để lại 7 tombstone:
+After deleting 7 keys, leaving 7 tombstones:
 n = 4, d = 7, m = 16
-α_live =  4/16 = 0,25
-β_used = 11/16 = 0,6875
+α_live =  4/16 = 0.25
+β_used = 11/16 = 0.6875
 ```
 
-Mặc dù chỉ còn bốn khóa sống, các truy vấn đi qua tombstone vẫn có thể phải tiếp tục dò. Vì thế dùng riêng `n/m` để đánh giá chi phí tìm kiếm **sau nhiều lần xóa** có thể quá lạc quan.
+Even with only four live keys left, queries passing tombstones still must probe further. Using `n/m` alone to judge search cost **after heavy deletions** can therefore be overly optimistic.
 
-**Bất biến:** `n+d≤m`; tombstone không được trả về như một khóa sống; tìm kiếm chỉ được kết thúc khi gặp điều kiện dừng hợp lệ của chuỗi dò, không phải chỉ vì gặp tombstone.
+**Invariant:** `n+d≤m`; tombstones must never be returned as live keys; searches may stop only upon reaching a valid probe-sequence stopping condition, not merely upon hitting a tombstone.
 
-### 6.3. Các cách xử lý khác
+### 6.3. Alternative handling approaches
 
-Không phải mọi open addressing đều dùng tombstone vĩnh viễn:
+Not all open addressing keeps tombstones permanently:
 
-- **Rehash cùng kích thước:** xây lại bảng từ các khóa sống, bỏ hết tombstone; `d` trở về 0.
-- **Backward-shift deletion** trong một số biến thể linear probing: dồn các mục phía sau theo quy tắc đúng để bảo toàn khả năng tìm kiếm; không thể áp dụng tùy tiện cho mọi chuỗi dò.
-- **Robin Hood hashing** hoặc những biến thể hiện đại: có quy tắc dò/xóa/metadata riêng; phải theo đúng bất biến triển khai.
+- **Same-size rehash:** rebuild the table from live keys, dropping all tombstones; `d` returns to 0.
+- **Backward-shift deletion** in some linear probing variants: shift subsequent entries backward by proper rules to preserve searchability; cannot be applied arbitrarily to every probe sequence.
+- **Robin Hood hashing** or modern variants: carry their own probe/deletion/metadata rules; must follow the implementation's invariants.
 
-Điểm chung: **xóa phải bảo toàn khả năng tìm thấy các khóa còn sống**. Không thể đánh đổi tính đúng để giảm vài phép gán.
+Common principle: **deletion must preserve reachability of remaining live keys**. Correctness cannot be traded away to save a few assignments.
 
-## 7. Rehash, tăng capacity và ngưỡng tải
+## 7. Rehash, capacity growth, and load thresholds
 
-**Rehash** là quá trình xây lại cách đặt các mục trong bảng. Nó thường diễn ra khi:
+**Rehashing** is rebuilding how entries are placed in the table. It typically occurs when:
 
-1. Hệ số tải vượt **ngưỡng tăng**.
-2. Bảng chứa quá nhiều tombstone, cần **làm sạch** dù số khóa sống không nhiều.
-3. Bảng quá thưa trong thời gian dài và muốn **thu hẹp bộ nhớ**.
+1. Load factor exceeds an **expansion threshold**.
+2. The table holds too many tombstones, requiring **cleanup** even when live keys are few.
+3. The table stays very sparse for a long time and wants to **shrink memory**.
 
-### 7.1. Ví dụ tăng gấp đôi
+### 7.1. Doubling example
 
-Giả sử một open addressing có `m=16`, `n=11`, ngưỡng tải dùng cho mô hình là `0{,}70`:
-
-\[
-\alpha=\frac{11}{16}=0{,}6875.
-\]
-
-Chèn thêm **một khóa mới** mà không resize làm `n=12`, `α=0{,}75>0{,}70`. Nếu chính sách kiểm tra **tải sau chèn**, bảng sẽ mở rộng trước hoặc trong thao tác. Với capacity mới `m'=32`:
+Suppose an open-addressing table has `m=16`, `n=11`, and the model's load threshold is `0.70`:
 
 \[
-\alpha'=\frac{12}{32}=0{,}375.
+\alpha=\frac{11}{16}=0.6875.
 \]
 
-**Ngưỡng 0,70 chỉ là giá trị minh họa.** Chaining thường chấp nhận hệ số tải cao hơn open addressing; một số biến thể open addressing được thiết kế với ngưỡng khác. Không có ngưỡng bắt buộc áp dụng cho mọi hash table.
+Inserting **one more new key** without resizing would give `n=12`, `α=0.75>0.70`. If the policy checks **post-insert load**, the table expands before or during the operation. With new capacity `m'=32`:
 
-### 7.2. Vì sao phải phân bố lại từng khóa?
+\[
+\alpha'=\frac{12}{32}=0.375.
+\]
 
-Nếu chỉ chép nguyên các slot sang buffer dài hơn, không có gì bảo đảm vị trí mới đúng:
+**The `0.70` threshold is only illustrative.** Chaining typically tolerates higher load factors than open addressing; some open-addressing variants are designed with different thresholds. No mandatory threshold applies to every hash table.
+
+### 7.2. Why must each key be redistributed?
+
+Merely copying slots verbatim into a longer buffer gives no guarantee new positions are right:
 
 ```text
-m_cũ = 8,  h(13) = 13 mod 8  = 5
-m_mới = 16, h(13) = 13 mod 16 = 13
+m_old = 8,  h(13) = 13 mod 8  = 5
+m_new = 16, h(13) = 13 mod 16 = 13
 ```
 
-Khóa `13` phải được đưa vào chuỗi dò/bucket tương ứng với **kích thước mới**. Với chaining, ta phân bucket lại; với open addressing, ta chèn lại các mục sống vào các slot mới và **không chép tombstone**.
+Key `13` must be placed into the bucket/probe chain corresponding to the **new size**. With chaining, we re-bucket; with open addressing, we reinsert live entries into new slots and **do not copy tombstones**.
 
-Một quy trình rehash:
+A rehash procedure:
 
 ```text
 REHASH(new_capacity):
-    cấp phát bảng mới đủ lớn
-    for mỗi mục (key, value) đang sống trong bảng cũ:
-        tìm vị trí theo hash và quy tắc va chạm trên bảng mới
-        chèn (key, value) vào bảng mới
-    thay bảng cũ bằng bảng mới
-    cập nhật capacity và metadata
+    allocate sufficiently large new table
+    for each live (key, value) entry in old table:
+        find position via hash and collision rule on new table
+        insert (key, value) into new table
+    replace old table with new table
+    update capacity and metadata
 ```
 
-Chi phí một lần rehash có thể là `O(m+n)` nếu phải quét `m` slot cũ và xử lý `n` mục sống; với chaining còn có khởi tạo `m'` bucket mới. Nếu `m` và `m'` cùng bậc với `n` theo chính sách duy trì tải, chi phí thường được mô tả gọn là `O(n)`.
+One rehash can cost `O(m+n)` if scanning `m` old slots and processing `n` live entries; with chaining there is also initializing `m'` new buckets. If `m` and `m'` stay proportional to `n` under load maintenance policies, cost is often summarized as `O(n)`.
 
-### 7.3. Vì sao chèn vẫn `O(1)` *amortized*?
+### 7.3. Why can insertion still be `O(1)` *amortized*?
 
-Nếu capacity tăng theo một hệ số cố định `g>1` khi bảng đạt ngưỡng, số mục phải chuyển qua các đợt resize tạo thành tổng gần chuỗi hình học. Sau `N` lần chèn mới, tổng công việc rehash thông thường là `O(N)` trong mô hình khóa băm xử lý hằng số và mức tải được kiểm soát.
+If capacity grows by a constant factor `g>1` upon reaching the threshold, the entries moved across resize rounds form roughly a geometric series. After `N` new insertions, total rehash work is typically `O(N)` in models where key hashing/handling is constant and load is controlled.
 
-Vì vậy:
+Therefore:
 
-- **Một lần chèn cụ thể** gây rehash có thể mất `O(n)`.
-- **Tổng chi phí phân bổ trên nhiều lần chèn** có thể cho `O(1)` *amortized* cho mỗi lần.
-- **Tìm kiếm** không được hưởng lợi trực tiếp từ khái niệm amortized của resize: phải phân tích chi phí truy vấn với tải hiện tại.
+- **One specific insertion** triggering a rehash can take `O(n)`.
+- **Total cost spread over many insertions** can yield `O(1)` *amortized* per insertion.
+- **Lookup** does not benefit directly from resize amortization: query cost must be analyzed under the current load.
 
-Lập luận trên còn dựa vào giả định hash và phân bố dò đủ tốt. Nếu tất cả khóa va chạm bất thường, việc tăng capacity không tự khôi phục chi phí tra cứu kỳ vọng `O(1)`.
+This argument also rests on assumptions that hash and probe distributions are good enough. If all keys collide pathologically, increasing capacity does not restore expected `O(1)` lookup cost.
 
-### 7.4. Thu hẹp bảng và tránh dao động
+### 7.4. Shrinking the table and avoiding oscillation
 
-Nếu bảng có rất ít khóa sau nhiều lần xóa, có thể thu hẹp để tiết kiệm RAM. Nhưng nếu vừa thu hẹp khi `α<0{,}50` rồi tăng ngay khi `α>0{,}50`, chuỗi thêm/xóa quanh cùng một ngưỡng có thể gây **resize lặp lại**.
+If a table holds very few keys after heavy deletion, shrinking can save RAM. Yet if it shrinks whenever `α<0.50` and grows right back whenever `α>0.50`, alternating insert/delete sequences around that threshold cause **repeated resizing**.
 
-Một cách thiết kế là dùng **hysteresis**: ngưỡng thu hẹp thấp hơn đáng kể ngưỡng tăng, ví dụ minh họa tăng khi tải vượt `0{,}70` và chỉ cân nhắc thu hẹp khi tải thấp hơn `0{,}20`, cùng giới hạn capacity tối thiểu. Chọn giá trị chính xác phải theo khối lượng công việc và thư viện đang dùng.
+One design approach uses **hysteresis**: a shrink threshold considerably lower than the growth threshold—for example, growing above `0.70` and considering shrinking only below `0.20`, alongside a minimum capacity floor. Exact choices must match the workload and library in use.
 
-### 7.5. Ảnh hưởng tới bộ nhớ đỉnh
+### 7.5. Impact on peak memory
 
-Khi rehash cấp phát bảng mới, bảng cũ và mới có thể tồn tại cùng lúc. Bộ nhớ **đỉnh** lớn hơn đáng kể mức sử dụng sau khi rehash:
+When rehashing allocates a new table, old and new tables coexist. **Peak** memory is considerably higher than post-rehash steady-state usage:
 
 ```text
-Trước:    [m slot cũ] + [n mục sống]
-Trong:    [m slot cũ] + [m' slot mới] + dữ liệu/metadata cần chuyển
-Sau:                     [m' slot mới] + [n mục sống]
+Before:  [m old slots] + [n live entries]
+During:  [m old slots] + [m' new slots] + data/metadata being moved
+After:                   [m' new slots] + [n live entries]
 ```
 
-Với chaining, mỗi mục có thể cần cấp phát riêng; với open addressing, phần lớn dữ liệu/metadata của slot thường nằm trong buffer. Vì vậy cần đo cả **số byte mỗi slot**, **số mục sống**, **chi phí đối tượng** và **overhead của bộ nhớ trung gian**.
+With chaining, each entry may need separate allocation; with open addressing, most slot data/metadata sits inside the buffer. Thus measure **bytes per slot**, **live entry count**, **object overhead**, and **transient buffer overhead**.
 
-## 8. Độ phức tạp tổng hợp: đừng nhầm kỳ vọng với trường hợp xấu
+## 8. Complexity summary: do not confuse expected with worst case
 
-| Phương pháp | Tìm có khóa | Tìm không có khóa | Chèn khóa mới | Xóa theo khóa |
+| Method | Lookup present | Lookup absent | Insert new key | Delete by key |
 | --- | --- | --- | --- | --- |
-| Chaining, băm đều | `O(1+α)` kỳ vọng | `O(1+α)` kỳ vọng | `O(1+α)` kỳ vọng nếu kiểm tra trùng, chưa tính resize | `O(1+α)` kỳ vọng |
-| Open addressing, tải giữ thấp, ít tombstone | `O(1)` kỳ vọng dưới giả định dò tốt | `O(1)` kỳ vọng dưới giả định dò tốt | `O(1)` kỳ vọng/amortized nếu tăng theo hệ số | `O(1)` kỳ vọng để tìm và đánh dấu/xử lý xóa |
-| Chaining, trường hợp va chạm xấu | `O(n)` | `O(n)` | `O(n)` nếu phải kiểm tra trùng | `O(n)` |
-| Open addressing, trường hợp dò xấu | `O(m)` | `O(m)` | `O(m)` trước resize hoặc khi tìm slot | `O(m)` để tìm khóa |
+| Chaining, uniform hash | `O(1+α)` expected | `O(1+α)` expected | `O(1+α)` expected with duplicate check, excluding resize | `O(1+α)` expected |
+| Open addressing, load kept low, few tombstones | `O(1)` expected under good probe assumptions | `O(1)` expected under good probe assumptions | `O(1)` expected/amortized if geometric growth | `O(1)` expected to locate and mark/handle deletion |
+| Chaining, bad collisions | `O(n)` | `O(n)` | `O(n)` if duplicate check needed | `O(n)` |
+| Open addressing, bad probing | `O(m)` | `O(m)` | `O(m)` before resize or while seeking slot | `O(m)` to locate key |
 
-**Đọc bảng đúng cách:**
+**Reading the table correctly:**
 
-- `O(1+α)` không có nghĩa `O(1)` nếu `α` tăng không giới hạn cùng `n`.
-- Với chaining, giữ `α≤C` cho một hằng số phù hợp giúp thời gian **kỳ vọng** mỗi thao tác là `O(1)`.
-- Với open addressing, giữ tải cách xa 1 **và** xử lý tombstone là điều kiện quan trọng; ngay cả vậy vẫn còn phụ thuộc chất lượng hash/probe.
-- Mức `O(m)` biểu thị bảng có thể phải dò tối đa số slot. Với chính sách duy trì `m=\Theta(n)`, nó cũng là `O(n)`.
-- Các thuật toán dùng `map`/`set` thường tính thao tác hash là `O(1)` đối với khóa có kích thước cố định. Khóa chuỗi dài có thể cần thêm thời gian tính hash và so sánh.
+- `O(1+α)` does not mean `O(1)` if `α` grows unboundedly with `n`.
+- With chaining, keeping `α≤C` for a suitable constant keeps **expected** time per operation `O(1)`.
+- With open addressing, keeping load well away from 1 **and** managing tombstones are critical; even then it still depends on hash/probe quality.
+- `O(m)` indicates the table may probe up to all slots. Under policies keeping `m=\Theta(n)`, that is also `O(n)`.
+- Algorithms using `map`/`set` usually count hashing as `O(1)` for fixed-size keys. Long string keys can incur extra hashing and comparison time.
 
-### 8.1. Bộ nhớ tiệm cận
+### 8.1. Asymptotic space
 
-- **Chaining:** thường `O(m+n)` vì có `m` bucket cùng `n` mục/node. Nếu mỗi node mang con trỏ, header hoặc allocator metadata, overhead có thể đáng kể.
-- **Open addressing:** `O(m)` cho mảng slot và metadata kèm theo; ở tải thấp, nhiều slot trống tiêu tốn bộ nhớ dự phòng.
-- **Cả hai:** cần tính memory peak khi rehash, overhead của đối tượng khóa/giá trị và chi phí lưu hash nếu triển khai giữ bản hash đã tính.
+- **Chaining:** typically `O(m+n)` for `m` buckets plus `n` entries/nodes. If each node carries pointers, headers, or allocator metadata, overhead can be substantial.
+- **Open addressing:** `O(m)` for slot array and metadata; at low load, many empty slots consume spare memory.
+- **Both:** factor in peak memory during rehash, key/value object overhead, and cached-hash storage if implementations save precomputed hashes.
 
-Tối ưu bộ nhớ bằng tăng `α` có thể làm chậm truy vấn. Giảm `α` để chạy nhanh hơn lại tăng bộ nhớ và có thể làm tăng chi phí quét bảng. Đó là **đánh đổi**, không phải một tối ưu đơn chiều.
+Saving memory by raising `α` can slow queries. Lowering `α` for speed uses more memory and can raise table-scan cost. It is a **trade-off**, not a one-way optimization.
 
-## 9. Ví dụ Python 1: bảng băm chaining không tự resize
+## 9. Python example 1: chained hash table without auto-resize
 
-Ví dụ này **cố tình giữ `m` cố định** để quan sát `α` khi chèn/xóa. Nó không phải lớp tối ưu và không xử lý toàn bộ tình huống production; mục đích là minh họa trực tiếp bucket, khóa trùng và độ dài chuỗi.
+This example **intentionally keeps `m` fixed** to observe `α` across insertions and deletions. It is not an optimized class and does not cover all production scenarios; its goal is to illustrate buckets, duplicate keys, and chain lengths directly.
 
 ```python
 class ChainingMap:
     def __init__(self, bucket_count=8):
         if bucket_count <= 0:
-            raise ValueError("bucket_count phải dương")
+            raise ValueError("bucket_count must be positive")
         self._buckets = [[] for _ in range(bucket_count)]
         self._size = 0
 
@@ -449,7 +449,7 @@ class ChainingMap:
         bucket = self._bucket(key)
         for i, (old_key, _) in enumerate(bucket):
             if old_key == key:
-                bucket[i] = (key, value)  # Cập nhật, không tăng size.
+                bucket[i] = (key, value)  # Update, do not increment size.
                 return
         bucket.append((key, value))
         self._size += 1
@@ -488,15 +488,15 @@ table.delete(10)
 print(len(table), table.load_factor)  # 2 0.285714...
 ```
 
-Với ví dụ dùng khóa số nguyên nhỏ, `hash(10) % 7`, `hash(17) % 7` và `hash(24) % 7` đều cho cùng bucket `3`, nên tạo ra chuỗi dài 3. Khi **cập nhật khóa `17`**, số mục sống không tăng. Khi xóa `10`, `α` giảm ngay vì `n` giảm, và không cần tombstone ở thiết kế chaining này.
+In the example with small integer keys, `hash(10) % 7`, `hash(17) % 7`, and `hash(24) % 7` all land in bucket `3`, producing a chain of length 3. When **updating key `17`**, live entry count does not increase. Upon deleting `10`, `α` drops immediately because `n` drops, and no tombstone is needed in this chaining design.
 
-**Vấn đề nếu không resize:** với `m` cố định và `n` tăng liên tục, `α=n/m` tăng không giới hạn. Thời gian duyệt bucket có thể ngày càng lớn. Bảng băm động thật thường có chính sách mở rộng bucket.
+**Problem without resizing:** with `m` fixed and `n` growing continuously, `α=n/m` grows without bound. Bucket scanning time can grow larger and larger. Real dynamic hash tables normally have bucket-expansion policies.
 
-## 10. Ví dụ Python 2: linear probing với tombstone và rehash
+## 10. Python example 2: linear probing with tombstones and rehash
 
-Lớp dưới đây mô phỏng một hash map dùng **open addressing + linear probing**. Nó phân biệt ba trạng thái bằng hai đối tượng marker riêng `_EMPTY` và `_DELETED`; giá trị `None` vẫn có thể được lưu như dữ liệu thật.
+The class below models a hash map using **open addressing + linear probing**. It distinguishes three states using two dedicated marker objects `_EMPTY` and `_DELETED`; `None` values can still be stored as real data.
 
-Để giữ ví dụ dễ theo dõi, bảng tăng theo hệ số 2 khi cần và dùng ngưỡng tải `0{,}70`. Khi có nhiều tombstone nhưng số khóa sống còn thấp, lớp có thể **rehash cùng capacity** để loại tombstone.
+To keep the example easy to follow, the table grows by a factor of 2 when needed and uses load threshold `0.70`. When there are many tombstones yet live keys remain low, the class can **rehash at the same capacity** to strip tombstones.
 
 ```python
 class LinearProbingMap:
@@ -506,7 +506,7 @@ class LinearProbingMap:
 
     def __init__(self, capacity=8):
         if capacity < 2:
-            raise ValueError("capacity phải ít nhất 2")
+            raise ValueError("capacity must be at least 2")
         self._slots = [self._EMPTY] * capacity
         self._size = 0
         self._deleted = 0
@@ -527,8 +527,8 @@ class LinearProbingMap:
         return (self._size + self._deleted) / self.capacity
 
     def _find_slot(self, key):
-        """Trả (index, found). Ghi nhớ tombstone đầu tiên nhưng
-        không dừng trước khi kiểm tra khóa ở phía sau."""
+        """Return (index, found). Save first tombstone yet
+        keep scanning to check for keys further down."""
         start = hash(key) % self.capacity
         first_deleted = None
 
@@ -550,7 +550,7 @@ class LinearProbingMap:
             if stored_key == key:
                 return index, True
 
-        # Có thể xảy ra khi mọi slot đều đã được sử dụng.
+        # Can occur when every slot has been used.
         return first_deleted, False
 
     def _rehash(self, new_capacity):
@@ -574,17 +574,17 @@ class LinearProbingMap:
             self._slots[index] = (key, value)
             return
 
-        # Ngưỡng bảo thủ: giả sử chèn thêm một mục sẽ dùng
-        # một slot chưa bao giờ sử dụng.
+        # Conservative threshold: assume inserting a new entry consumes
+        # a never-before-used slot.
         projected_used = (
             self._size + self._deleted + 1
         ) / self.capacity
 
         if projected_used > self.MAX_USED_LOAD:
             if (self._size + 1) / self.capacity > self.MAX_USED_LOAD:
-                self._rehash(self.capacity * 2)  # Tăng kích thước.
+                self._rehash(self.capacity * 2)  # Grow size.
             else:
-                self._rehash(self.capacity)      # Dọn tombstone.
+                self._rehash(self.capacity)      # Clear tombstones.
             index, found = self._find_slot(key)
 
         assert index is not None and not found
@@ -617,163 +617,163 @@ for key in (3, 11, 19):
 print(table.live_load, table.used_load)   # 0.375 0.375
 print(table.get(11))                      # 11
 
-table.delete(3)                           # Tạo tombstone.
+table.delete(3)                           # Creates tombstone.
 print(table.live_load, table.used_load)   # 0.25 0.375
-print(table.get(11))                      # Vẫn tìm thấy 11.
+print(table.get(11))                      # Still finds 11.
 
-table.put(11, "updated")                  # Không tạo khóa trùng.
+table.put(11, "updated")                  # Does not create duplicate key.
 print(len(table), table.get(11))          # 2 updated
 ```
 
-### 10.1. Đọc đúng ý nghĩa của ví dụ
+### 10.1. Reading the example accurately
 
-- `_find_slot` ghi lại tombstone đầu tiên để **tái sử dụng khi chèn**, nhưng vẫn dò tiếp để tìm **khóa đã tồn tại**.
-- `get` và `delete` không dừng ở tombstone; vì thế vẫn tìm được khóa nằm sau vị trí vừa xóa.
-- Sau `delete`, `live_load` giảm còn `2/8=0{,}25`, nhưng `used_load` vẫn bằng `3/8=0{,}375`.
-- Khi rehash, chỉ các mục **đang sống** được đưa sang bảng mới; `_deleted` trở về 0.
-- Marker `_EMPTY`, `_DELETED` được so sánh bằng **danh tính `is`**, không so giá trị bằng `==`; một giá trị map là `None` không bị nhầm với ô rỗng.
+- `_find_slot` records the first tombstone for **reuse on insert**, yet continues probing to find any **existing key**.
+- `get` and `delete` do not stop at tombstones; thus keys beyond a deleted slot remain findable.
+- After `delete`, `live_load` drops to `2/8=0.25`, while `used_load` stays `3/8=0.375`.
+- On rehash, only **live** entries carry over to the new table; `_deleted` resets to 0.
+- Markers `_EMPTY`, `_DELETED` are compared by **identity `is`**, not value equality `==`; a map value of `None` is not confused with an empty slot.
 
-**Giới hạn mô hình:** lớp không hỗ trợ xóa tự động thu hẹp, iterators, concurrency, đặt giới hạn bộ nhớ hay chiến lược kháng tấn công băm. Trong môi trường sản xuất, nên sử dụng `dict`/`set` hoặc thư viện đã được kiểm thử thay vì tự cài map với mức kiểm chứng minh họa này.
+**Model limitations:** the class does not support automatic shrinking on delete, iterators, concurrency, memory caps, or hash-flooding defenses. In production environments, use built-in `dict`/`set` or tested libraries rather than writing your own map at this illustrative verification level.
 
-### 10.2. Bất biến quan trọng của ví dụ linear probing
+### 10.2. Key invariants of the linear probing example
 
-1. Mỗi khóa sống xuất hiện đúng một lần trong một slot dạng `(key, value)`.
-2. `_size` đúng bằng số slot sống; `_deleted` đúng bằng số slot tombstone.
+1. Each live key appears exactly once in a `(key, value)` slot.
+2. `_size` equals live slot count; `_deleted` equals tombstone slot count.
 3. `0≤_size+_deleted≤capacity`.
-4. Chuỗi dò từ `hash(key) % capacity` đến slot chứa khóa **không đi qua một ô `EMPTY` trước đó** theo quy tắc dò.
-5. Khi chèn khóa đã có, chỉ thay giá trị; `_size` và `_deleted` không đổi.
-6. Khi xóa thành công, số mục sống giảm một và số tombstone tăng một.
+4. The probe sequence from `hash(key) % capacity` to the slot holding the key **passes no prior `EMPTY` slot** under the probing rule.
+5. Updating an existing key changes only the value; `_size` and `_deleted` stay unchanged.
+6. Deleting successfully decrements live count by one and increments tombstone count by one.
 
-Trong code trên, thao tác `put` có thể kích hoạt **rehash chủ động** dựa trên `used_load`. Đây là một chính sách cụ thể để minh họa; các thư viện khác có thể dọn tombstone theo cách và thời điểm khác.
+In the code above, `put` can trigger an **eager rehash** based on `used_load`. That is one specific policy to illustrate; other libraries may clean tombstones differently and at different times.
 
-## 11. Những yếu tố ngoài `α` cũng ảnh hưởng hiệu năng
+## 11. Factors beyond `α` that also affect performance
 
-### 11.1. Chất lượng của hàm băm
+### 11.1. Quality of the hash function
 
-Nếu nhiều khóa khác nhau có hash trùng hoặc vị trí khởi đầu tập trung, việc giữ `α` nhỏ **không bảo đảm** thao tác nhanh. Một hàm băm tốt cần phân bố khóa tương đối đều trên bucket/slot và tuân thủ quy tắc **khóa bằng nhau phải có hash bằng nhau**.
+If many distinct keys share hashes or concentrate on starting slots, keeping `α` small **does not guarantee** fast operations. A good hash function needs to spread keys fairly uniformly across buckets/slots and obey **equal keys must have equal hashes**.
 
-Với đầu vào có thể bị kẻ tấn công điều khiển, va chạm cố ý có thể gây tiêu tốn CPU. Hệ thống cần xem xét hàm băm phù hợp, randomization hoặc cách xử lý va chạm có giới hạn xấu tốt hơn, tùy ngôn ngữ và yêu cầu an toàn.
+With attacker-controllable input, deliberate collisions can consume heavy CPU. Systems must choose suitable hash functions, randomization, or collision handling with better worst-case bounds depending on language and security requirements.
 
-### 11.2. Kích thước và tính khả biến của khóa
+### 11.2. Key size and mutability
 
-Tính hash của một chuỗi dài có thể tốn thời gian theo độ dài chuỗi, trừ khi kết quả đã được cache trong cách cài đặt cụ thể. So sánh equality giữa hai khóa cũng có thể không hằng số.
+Hashing a long string can take time proportional to string length, unless cached in a specific implementation. Equality comparison between two keys may also be non-constant.
 
-Khóa khả biến là nguồn lỗi nghiêm trọng: nếu hash/equality của khóa thay đổi **sau khi chèn**, bảng có thể không tìm được chính mục đó ở vị trí cũ. Trong Python, list và dict không được dùng làm khóa hash map thông thường; với đối tượng tự định nghĩa cần bảo đảm quan hệ hash/equality nhất quán trong thời gian làm khóa.
+Mutable keys are a serious bug source: if a key's hash/equality changes **after insertion**, the table may fail to find that entry at its old slot. In Python, lists and dicts cannot be used as standard hash map keys; for custom objects, ensure hash/equality stays consistent while serving as a key.
 
-### 11.3. Locality và overhead cấp phát
+### 11.3. Locality and allocation overhead
 
-Chaining với mỗi mục là một node có thể phải truy cập nhiều vùng nhớ khác nhau khi duyệt bucket. Open addressing thường lưu các slot trong một buffer, có thể thuận lợi hơn cho tính cục bộ cache; đổi lại phải dành capacity trống và có thể bị clustering.
+Chaining where each entry is a node may touch scattered memory addresses when scanning a bucket. Open addressing keeps slots inside one buffer, often improving cache locality; in return it requires reserved empty slots and can suffer clustering.
 
-**Kích thước slot** cũng ảnh hưởng: slot chứa cặp khóa–giá trị trực tiếp, con trỏ tới mục, hash đã tính hay một byte metadata trạng thái sẽ có chi phí khác nhau. Không thể so hai thư viện chỉ bằng số `α` mà bỏ qua bố trí bộ nhớ.
+**Slot size** matters too: slots holding inline key–value pairs, pointers to entries, cached hashes, or a byte of state metadata carry different costs. Two libraries cannot be compared on `α` alone without accounting for memory layout.
 
-### 11.4. Kiểu truy vấn
+### 11.4. Query mix
 
-Hệ thống có nhiều **tìm kiếm thất bại** (kiểm tra khóa chưa tồn tại) có thể nhạy hơn với tải và tombstone so với hệ thống chủ yếu truy cập khóa đang có. Hệ thống thường xuyên cập nhật **giá trị của khóa sẵn có** không làm `n` tăng, nhưng vẫn trả chi phí dò để xác định mục.
+Systems with many **unsuccessful lookups** (checking absent keys) can be more sensitive to load and tombstones than systems mostly accessing existing keys. Systems frequently updating **values of existing keys** do not grow `n`, yet still pay probing costs to locate entries.
 
-Nếu cần **duyệt có thứ tự** hoặc tìm khóa nhỏ nhất/lớn nhất, hash table thông thường không bảo đảm thứ tự khóa; cây tìm kiếm cân bằng có thể phù hợp hơn, với chi phí `O(log n)` cho thao tác theo khóa nhưng hỗ trợ truy vấn khoảng.
+If **sorted iteration** or minimum/maximum key queries are needed, standard hash tables do not guarantee key order; a balanced search tree can suit better, at `O(log n)` per key operation while supporting range queries.
 
-## 12. Tình huống tính toán và quyết định ngưỡng tải
+## 12. Load calculation and threshold-decision scenario
 
-Xét một bảng open addressing với capacity `m=16` và ngưỡng dùng minh họa `0{,}70`.
+Consider an open-addressing table with capacity `m=16` and illustrative usage threshold `0.70`.
 
-| Trạng thái | `n` sống | `d` tombstone | `m` | `α_live` | `β_used` | Diễn giải |
+| State | Live `n` | Tombstone `d` | `m` | `α_live` | `β_used` | Interpretation |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| Sau 8 lần chèn khóa mới | 8 | 0 | 16 | 0,50 | 0,50 | Còn 8 slot chưa dùng |
-| Sau 11 lần chèn | 11 | 0 | 16 | 0,6875 | 0,6875 | Gần ngưỡng |
-| Dự tính chèn khóa thứ 12 | 12 | 0 | 16 | 0,75 | 0,75 | Vượt ngưỡng 0,70 nếu không resize |
-| Sau khi mở rộng lên 32 rồi chèn | 12 | 0 | 32 | 0,375 | 0,375 | Nhiều slot trống hơn |
-| Sau khi xóa 7 khóa, giữ tombstone | 5 | 7 | 32 | 0,15625 | 0,375 | Tải sống thấp nhưng dấu vết dò vẫn còn |
-| Rehash cùng 32 slot để dọn | 5 | 0 | 32 | 0,15625 | 0,15625 | Tìm khóa vắng mặt có thể dừng sớm hơn |
+| After 8 new inserts | 8 | 0 | 16 | 0.50 | 0.50 | 8 unused slots remain |
+| After 11 inserts | 11 | 0 | 16 | 0.6875 | 0.6875 | Near threshold |
+| Projected 12th insert | 12 | 0 | 16 | 0.75 | 0.75 | Exceeds 0.70 without resize |
+| After expanding to 32 and inserting | 12 | 0 | 32 | 0.375 | 0.375 | Many more empty slots |
+| After deleting 7 keys, keeping tombstones | 5 | 7 | 32 | 0.15625 | 0.375 | Live load low yet probe trails remain |
+| Same-size rehash at 32 slots to clean | 5 | 0 | 32 | 0.15625 | 0.15625 | Absent-key lookups can stop earlier |
 
-Các con số là **một kịch bản tính toán**, không phải log của thư viện Python. Khi áp dụng chính sách cụ thể:
+The numbers are **a calculation scenario**, not logs from a Python library. When applying a concrete policy:
 
-- Ngưỡng tăng cần xem **tải sống** và/hoặc **tải gồm tombstone**, tùy open addressing được chọn.
-- Rehash cùng kích thước có ích nếu `d` lớn nhưng `n` còn thấp.
-- Thu hẹp bảng chỉ đáng làm nếu tiết kiệm bộ nhớ vượt chi phí rehash và không gây dao động liên tục.
-- Nên đo riêng **thời gian tìm thành công**, **tìm thất bại**, **chèn khóa mới** và **xóa**, vì chúng chịu tải khác nhau.
+- Expansion thresholds must examine **live load** and/or **load including tombstones**, depending on the chosen open addressing.
+- Same-size rehash helps when `d` is large while `n` remains low.
+- Shrinking is worthwhile only if memory savings outweigh rehash cost and avoid repeated oscillation.
+- Measure **hit lookup time**, **miss lookup time**, **new-key insert time**, and **deletion time** separately, since they respond differently to load.
 
-## 13. Lựa chọn cấu trúc và chính sách resize theo bài toán
+## 13. Choosing structures and resize policies by problem
 
-| Tình huống | Hướng lựa chọn | Lý do |
+| Situation | Choice direction | Reason |
 | --- | --- | --- |
-| Map/set thường tra cứu khóa, dữ liệu phân bố khá đều | Hash table, theo dõi load factor | Tra/chèn/xóa kỳ vọng nhanh |
-| Chèn/xóa liên tục, cần hạn chế tombstone | Chaining hoặc open addressing có cleanup rõ ràng | Bảo toàn tìm kiếm và giữ chuỗi dò ngắn |
-| Bộ nhớ hạn chế, rất nhiều phần tử nhỏ | Cân nhắc open addressing và kích thước slot | Hạn chế node/allocator metadata; không hạ ngưỡng tải quá thấp vô lý |
-| Có thể cần xử lý khóa đối kháng | Chọn hàm băm/thiết kế va chạm kháng tấn công | Load factor thấp không đủ chống va chạm cố ý |
-| Cần khóa có thứ tự và truy vấn khoảng | Cây tìm kiếm cân bằng hoặc mảng sắp xếp | Hash không bảo đảm thứ tự |
-| Miền khóa là số nguyên liên tiếp nhỏ | Mảng đánh dấu hoặc bitset | Truy cập trực tiếp, tránh overhead hash nếu miền phù hợp |
-| Chỉ cần quản lý phần tử theo FIFO/LIFO | Queue/stack | Không cần chi phí hash nếu không tra cứu theo khóa |
-| Cần lấy phần tử ưu tiên nhất | Heap/priority queue | Hash table không cung cấp thứ tự ưu tiên tự động |
+| Map/set with frequent key lookups, fairly well-spread data | Hash table, monitor load factor | Fast expected lookup/insert/delete |
+| Heavy insert/delete churn, need to limit tombstones | Chaining or open addressing with clear cleanup | Preserves lookups and keeps probe sequences short |
+| Tight memory, very many small elements | Consider open addressing and slot layout | Reduces node/allocator metadata; avoid needlessly tiny load thresholds |
+| Possible adversarial keys | Choose attack-resistant hash/collision design | Low load factor alone does not stop deliberate collisions |
+| Need sorted keys and range queries | Balanced search tree or sorted array | Hashing does not guarantee order |
+| Key domain is small contiguous integers | Marker array or bitset | Direct access, avoids hash overhead when domain fits |
+| Only need FIFO/LIFO management | Queue/stack | No hashing cost needed when not looking up by key |
+| Need highest-priority element | Heap/priority queue | Hash tables do not automatically maintain priority order |
 
-**Quy trình ra quyết định:**
+**Decision workflow:**
 
-1. Xác định `n` dự kiến, đặc tính khóa, tần suất tăng/giảm dữ liệu.
-2. Chọn chaining hoặc open addressing và đặt **ý nghĩa của `m`**.
-3. Ước lượng số truy vấn có/không tìm thấy, cùng yêu cầu độ trễ tối đa.
-4. Đặt chính sách tăng capacity, xử lý tombstone và, nếu cần, thu hẹp.
-5. Kiểm tra hash/equality và khả năng đầu vào tạo nhiều va chạm.
-6. Đo trên dữ liệu đại diện: số lần dò, chiều dài bucket, RAM đỉnh khi rehash và throughput.
+1. Estimate expected `n`, key characteristics, and growth/shrink frequency.
+2. Pick chaining or open addressing and define the **meaning of `m`**.
+3. Estimate hit/miss query mix along with maximum latency targets.
+4. Set capacity-growth, tombstone-handling, and if needed shrinking policies.
+5. Verify hash/equality and exposure to collision-heavy inputs.
+6. Measure on representative data: probe counts, bucket lengths, peak RAM during rehash, and throughput.
 
-## 14. Các lỗi suy luận và cài đặt thường gặp
+## 14. Common reasoning and implementation mistakes
 
-### Lỗi 1 — Coi `α>1` luôn là bảng sai
+### Mistake 1 — Treating `α>1` as always invalid
 
-`α>1` có thể hợp lệ với **chaining**. Với **open addressing** không có lưu trữ phụ, số khóa sống không thể vượt số slot.
+`α>1` can be valid in **chaining**. In **open addressing** without overflow storage, live keys cannot exceed slot count.
 
-### Lỗi 2 — Coi `α` bằng tỉ lệ bucket đã có phần tử
+### Mistake 2 — Treating `α` as the fraction of non-empty buckets
 
-Với chaining, `n/m` là **số mục trung bình trên bucket**, không phải phần trăm bucket không rỗng. Một bucket có thể chứa nhiều khóa, nên “số bucket đang dùng” và `n` khác nhau.
+In chaining, `n/m` is the **average entries per bucket**, not the percentage of non-empty buckets. One bucket can hold multiple keys, so "occupied bucket count" and `n` differ.
 
-### Lỗi 3 — Cho rằng hash tốt loại bỏ mọi va chạm
+### Mistake 3 — Assuming a good hash eliminates all collisions
 
-Khi số khóa lớn hơn số bucket, va chạm là không thể tránh theo nguyên lý Dirichlet. Hash tốt giúp **phân bố** va chạm thay vì xóa chúng.
+When keys outnumber buckets, collisions are unavoidable by the pigeonhole principle. Good hashes **spread** collisions rather than eliminating them.
 
-### Lỗi 4 — Chỉ đo tìm thành công
+### Mistake 4 — Benchmarking only successful lookups
 
-Truy vấn khóa vắng mặt có thể phải duyệt hết bucket hoặc chuỗi dò dài. Đo riêng tìm **thành công** và **thất bại**, đặc biệt sau nhiều lần xóa.
+Absent-key queries may scan whole buckets or long probe paths. Measure **hits** and **misses** separately, especially after heavy deletions.
 
-### Lỗi 5 — Xóa ô bằng `EMPTY` trong linear probing
+### Mistake 5 — Deleting slots with `EMPTY` in linear probing
 
-Điều này có thể khiến tìm kiếm dừng sớm, bỏ sót mục sống ở phía sau. Dùng tombstone hoặc thuật toán dồn slot được chứng minh đúng cho biến thể đang dùng.
+This can stop lookups early and miss live entries further down. Use tombstones or a slot-shifting algorithm proved valid for your variant.
 
-### Lỗi 6 — Chèn ngay vào tombstone đầu tiên mà không tìm khóa trùng
+### Mistake 6 — Inserting immediately at the first tombstone without checking for duplicates
 
-Khóa đang cần cập nhật có thể tồn tại **sau tombstone** trong chuỗi dò. Nếu chèn ngay, map có thể chứa hai mục có cùng khóa, phá bất biến.
+The key being updated may exist **beyond the tombstone** in the probe sequence. Inserting immediately can create two entries with the same key, breaking invariants.
 
-### Lỗi 7 — Đổi capacity nhưng không rehash
+### Mistake 7 — Changing capacity without rehashing
 
-Đổi `m` làm thay đổi `hash(k) mod m`. Sao chép nguyên vị trí cũ mà không phân bố lại có thể khiến tìm kiếm đi theo chuỗi dò mới và không tìm được khóa.
+Changing `m` alters `hash(k) mod m`. Copying old positions without redistributing can make searches follow new probe sequences and miss keys.
 
-### Lỗi 8 — Dùng `n/m` để đánh giá open addressing có nhiều tombstone
+### Mistake 8 — Using `n/m` alone to judge open addressing with many tombstones
 
-`n` giảm khi xóa, nhưng tombstone vẫn ảnh hưởng chuỗi dò. Theo dõi thêm `(n+d)/m` hoặc chính sách dọn dẹp phù hợp.
+`n` drops on deletion, yet tombstones still affect probe sequences. Track `(n+d)/m` or apply suitable cleanup policies.
 
-### Lỗi 9 — Nhầm `O(1)` kỳ vọng với `O(1)` trường hợp xấu nhất
+### Mistake 9 — Confusing `O(1)` expected with `O(1)` worst case
 
-Khi khóa va chạm nặng hoặc hash/equality đắt, thao tác có thể tuyến tính. Khi resize, **một lần chèn** cũng có thể phải chuyển toàn bộ mục. Phân biệt **kỳ vọng**, **amortized** và **worst-case**.
+Under heavy collisions or costly hash/equality, operations can become linear. During resize, **one insertion** may also relocate all entries. Distinguish **expected**, **amortized**, and **worst-case**.
 
-### Lỗi 10 — Thu hẹp ngay mỗi khi xóa
+### Mistake 10 — Shrinking immediately on every deletion
 
-Nếu resize quá dễ xảy ra theo hai chiều, chuỗi thêm/xóa gần ngưỡng có thể gây nhiều lần cấp phát lại. Dùng hysteresis, capacity tối thiểu hoặc chiến lược dọn tombstone riêng.
+If resizing triggers too easily in both directions, insert/delete sequences near the threshold cause repeated reallocations. Use hysteresis, a minimum capacity floor, or separate tombstone cleanup.
 
-### Lỗi 11 — Coi cập nhật giá trị là chèn khóa mới
+### Mistake 11 — Counting value updates as new-key insertions
 
-Trong map, cập nhật `key` đã tồn tại không làm `n` tăng. Đếm sai khiến `α`, ngưỡng resize và thống kê lệch thực tế.
+In a map, updating an existing `key` does not increment `n`. Miscounting skews `α`, resize thresholds, and statistics.
 
-## 15. Kiểm thử bất biến và đo số lần dò
+## 15. Testing invariants and measuring probe counts
 
-Khi tự xây dựng hash table, nên viết bài kiểm thử với một **mô hình tham chiếu** (ví dụ `dict` Python) để kiểm tra kết quả logic, đồng thời đo số lần duyệt bucket/slot trong phiên bản tự cài.
+When building a hash table yourself, write tests against a **reference model** (such as Python's `dict`) to check logical results while measuring bucket/slot checks in your implementation.
 
-### 15.1. Kiểm thử logic map
+### 15.1. Testing map logic
 
-Với hai lớp minh họa phía trên:
+With the two illustrative classes above:
 
 ```python
 def exercise_map(map_factory):
     table = map_factory()
     table.put("alpha", 1)
     table.put("beta", 2)
-    table.put("alpha", 3)        # Cập nhật khóa cũ.
+    table.put("alpha", 3)        # Update existing key.
 
     assert len(table) == 2
     assert table.get("alpha") == 3
@@ -787,9 +787,9 @@ def exercise_map(map_factory):
     except KeyError:
         pass
     else:
-        raise AssertionError("Khóa đã xóa vẫn tìm thấy")
+        raise AssertionError("Deleted key still found")
 
-    table.put("alpha", None)     # Giá trị None hợp lệ.
+    table.put("alpha", None)     # Valid None value.
     assert table.get("alpha") is None
     assert len(table) == 2
 
@@ -798,62 +798,62 @@ exercise_map(lambda: ChainingMap(bucket_count=8))
 exercise_map(lambda: LinearProbingMap(capacity=8))
 ```
 
-Đoạn code trên cần được đặt **sau** định nghĩa `ChainingMap` và `LinearProbingMap` trong cùng chương trình. Đây là kiểm thử hành vi cơ bản, không thay thế toàn bộ kiểm thử ngẫu nhiên, kiểm thử hiệu năng và tình huống cấp phát thất bại.
+The snippet above must be placed **after** the definitions of `ChainingMap` and `LinearProbingMap` in the same program. This is a basic behavior test, not a substitute for full randomized testing, performance testing, and allocation-failure scenarios.
 
-### 15.2. Bộ trường hợp biên quan trọng
+### 15.2. Essential edge-case suite
 
-1. Bảng rỗng: tìm/xóa khóa chưa tồn tại.
-2. Nhiều khóa khác nhau cùng hash/bucket.
-3. Cập nhật một khóa đã có: `size` không tăng.
-4. Xóa khóa ở **đầu, giữa, cuối** của chuỗi dò.
-5. Chèn khóa vào bảng có tombstone rồi tìm khóa đã có **ở phía sau tombstone**.
-6. Kích hoạt rehash khi bảng đang có nhiều khóa; mọi giá trị cũ vẫn tìm thấy.
-7. Rehash chỉ để dọn tombstone, không đổi `n`.
-8. Xóa rồi chèn lại cùng một khóa nhiều lần.
-9. Giá trị `None`, số `0` hoặc chuỗi rỗng: không được lẫn với marker slot.
-10. Khóa có hash trùng nhưng equality khác; khóa bằng nhau phải có hash bằng nhau.
+1. Empty table: search/delete non-existent key.
+2. Multiple distinct keys sharing a hash/bucket.
+3. Updating an existing key: `size` does not increase.
+4. Deleting keys at the **start, middle, end** of a probe chain.
+5. Inserting a key into a table with tombstones, then looking up an existing key **beyond the tombstone**.
+6. Triggering rehash when the table holds many keys; all old values remain retrievable.
+7. Rehashing solely to clear tombstones without changing `n`.
+8. Repeatedly deleting and reinserting the same key.
+9. Values like `None`, `0`, or empty strings: never confused with slot markers.
+10. Keys with matching hashes yet distinct equality; equal keys must have equal hashes.
 
-### 15.3. Đo đúng đại lượng
+### 15.3. Measuring the right metrics
 
-Ngoài thời gian chạy, có thể ghi:
+Besides runtime, record:
 
-- **Chaining:** độ dài bucket trung bình, độ dài bucket dài nhất, số so sánh khóa trên lượt tìm có/không thấy.
-- **Open addressing:** số probe trên lượt tìm có/không thấy, chiều dài cụm slot bị chiếm, `α_live` và `β_used`.
-- **Rehash:** số lần cấp phát lại, số mục chuyển, thời gian và bộ nhớ đỉnh trong lần resize.
-- **Workload:** số khóa mới, số lần cập nhật giá trị khóa cũ, số lần xóa, phần trăm truy vấn thất bại.
+- **Chaining:** average bucket length, maximum bucket length, key comparisons on hit/miss lookups.
+- **Open addressing:** probes on hit/miss lookups, occupied-slot cluster lengths, `α_live`, and `β_used`.
+- **Rehash:** reallocation count, entries moved, resize time, and peak memory.
+- **Workload:** new keys, existing-key updates, deletions, percentage of unsuccessful queries.
 
-Các thống kê này giúp phân biệt **bảng quá đầy**, **tombstone tích lũy**, **hash phân bố tệ** và **khóa quá đắt để hash/so sánh**.
+These metrics help distinguish an **overfull table**, **accumulated tombstones**, **poorly distributed hash**, and **keys too expensive to hash/compare**.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-check exercises
 
-**Bài 1 — Tính hệ số tải.** Một bảng chaining có `m=10` bucket, `n=24` khóa phân biệt. Tính `α`. Trạng thái này có hợp lệ không? Nếu thêm 6 khóa mới, `α` thành bao nhiêu?
+**Exercise 1 — Computing load factor.** A chaining table has `m=10` buckets and `n=24` distinct keys. Compute `α`. Is this state valid? If 6 more new keys are added, what does `α` become?
 
-**Bài 2 — Cùng tải, khác phân bố.** Hai bảng có `m=5`, `n=10` nhưng một bảng chia đều 2 mục/bucket, bảng kia dồn 8 mục vào một bucket. Vì sao cùng `α=2` nhưng thời gian tìm kiếm có thể khác nhau?
+**Exercise 2 — Same load, different distribution.** Two tables have `m=5`, `n=10`, yet one splits evenly at 2 entries/bucket while the other piles 8 entries into one bucket. Why can search times differ despite having the same `α=2`?
 
-**Bài 3 — Tra thất bại trong open addressing.** Giả sử `α=0{,}75` và `α=0{,}90`. Tính `1/(1-\alpha)` ở mỗi trường hợp; giải thích vì sao kết quả chỉ có ý nghĩa trong mô hình giả định tương ứng.
+**Exercise 3 — Unsuccessful lookup in open addressing.** Suppose `α=0.75` and `α=0.90`. Compute `1/(1-\alpha)` in each case; explain why the results are meaningful only under the corresponding model assumptions.
 
-**Bài 4 — Xóa trong linear probing.** Với `m=7` và khóa `10,17,24` cùng hash về slot 3, hãy mô tả vị trí sau chèn. Nếu xóa `10`, tại sao không được biến slot 3 thành `EMPTY`? Khi tìm `24`, phải đi qua trạng thái nào?
+**Exercise 4 — Deletion in linear probing.** With `m=7` and keys `10,17,24` all hashing to slot 3, describe positions after insertion. If `10` is deleted, why must slot 3 not become `EMPTY`? When looking up `24`, what states must be traversed?
 
-**Bài 5 — Tải sống và tải đã sử dụng.** Một bảng có `m=32`, `n=10` mục sống và `d=12` tombstone. Tính `α_live`, `β_used`. Nếu rehash cùng `m` để dọn tombstone, hai đại lượng đổi thế nào?
+**Exercise 5 — Live load and used load.** A table has `m=32`, `n=10` live entries, and `d=12` tombstones. Compute `α_live` and `β_used`. If rehashing at the same `m` to clear tombstones, how do those two quantities change?
 
-**Bài 6 — Chèn khóa cũ.** Map có `n=100`, `m=128`. Gọi `put("A", new_value)` khi `"A"` đã tồn tại có làm `n` tăng không? Điều gì xảy ra nếu thuật toán chèn không tiếp tục dò sau tombstone?
+**Exercise 6 — Inserting an existing key.** A map has `n=100`, `m=128`. Does calling `put("A", new_value)` when `"A"` already exists increase `n`? What happens if insertion fails to keep probing past a tombstone?
 
-**Bài 7 — Resize.** Với `m=16`, `n=11` và ngưỡng `0{,}70`, một lần chèn khóa mới cần quyết định gì? Nếu tăng `m` lên 32, `α` sau thao tác là bao nhiêu? Tại sao phải rehash?
+**Exercise 7 — Resizing.** With `m=16`, `n=11`, and threshold `0.70`, what decision must a new-key insertion make? If `m` increases to 32, what is `α` afterward? Why is rehashing required?
 
-**Bài 8 — Phân tích tổng chi phí.** Giải thích vì sao một lần chèn có thể `O(n)` do resize nhưng chuỗi chèn nhiều khóa vẫn có thời gian **amortized** `O(1)`, với những giả định cần thiết.
+**Exercise 8 — Total cost analysis.** Explain why one insertion can take `O(n)` due to resizing yet a sequence of many insertions achieves **amortized** `O(1)` time, stating the necessary assumptions.
 
-**Bài 9 — Chọn cấu trúc.** Ứng dụng A có nhiều truy vấn khóa vắng mặt; ứng dụng B chèn/xóa liên tục; ứng dụng C cần truy vấn các khóa nằm trong khoảng `[a,b]` theo thứ tự. Bạn sẽ theo dõi đại lượng nào và cân nhắc hash table hay cây cân bằng thế nào?
+**Exercise 9 — Choosing structures.** Application A has heavy absent-key queries; Application B churns inserts/deletes continuously; Application C needs range queries `[a,b]` in sorted order. What metrics would you monitor, and how would you weigh hash tables vs. balanced trees?
 
-**Bài 10 — Thiết kế phép đo.** Hãy đề xuất một benchmark so sánh hai ngưỡng tải, chẳng hạn `0{,}55` và `0{,}80`, trên cùng các tập khóa. Phải đo những loại truy vấn và chi phí bộ nhớ nào để tránh kết luận sai?
+**Exercise 10 — Designing a benchmark.** Propose a benchmark comparing two load thresholds, e.g. `0.55` and `0.80`, on the same key sets. Which query types and memory costs must be measured to avoid misleading conclusions?
 
-### Gợi ý đáp án ngắn
+### Short answer hints
 
-- **Bài 1:** `α=24/10=2{,}4`; hợp lệ trong chaining. Sau thêm 6 khóa, `α=30/10=3`.
-- **Bài 3:** với `α=0{,}75` được `4`; với `α=0{,}90` được `10`. Đó là giá trị biểu thức tham chiếu theo giả định uniform hashing, không phải đo trực tiếp.
-- **Bài 4:** `10,17,24` lần lượt ở slot `3,4,5`. Xóa `10` cần tombstone; tìm `24` phải đi qua tombstone ở 3, khóa `17` ở 4 rồi tới 5.
-- **Bài 5:** `α_live=10/32=0{,}3125`, `β_used=22/32=0{,}6875`. Dọn tombstone giữ `α_live`, đưa `β_used` về `0{,}3125`.
-- **Bài 7:** nếu không resize thì `12/16=0{,}75>0{,}70`; tăng lên 32 cho `12/32=0{,}375`. Vị trí theo hash và phép modulo thay đổi khi capacity thay đổi.
+- **Exercise 1:** `α=24/10=2.4`; valid in chaining. After adding 6 keys, `α=30/10=3`.
+- **Exercise 3:** With `α=0.75` you get `4`; with `α=0.90` you get `10`. Those are reference formula values under uniform hashing assumptions, not direct measurements.
+- **Exercise 4:** `10,17,24` land at slots `3,4,5` respectively. Deleting `10` requires a tombstone; looking up `24` passes the tombstone at 3, key `17` at 4, then reaches 5.
+- **Exercise 5:** `α_live=10/32=0.3125`, `β_used=22/32=0.6875`. Clearing tombstones preserves `α_live` and drops `β_used` to `0.3125`.
+- **Exercise 7:** Without resize, `12/16=0.75>0.70`; growing to 32 gives `12/32=0.375`. Positions under hashing and modulo change when capacity changes.
 
-## 17. Ghi nhớ
+## 17. Key takeaway
 
-**Hệ số tải** `α=n/m` là chỉ báo cơ bản về mật độ sử dụng bảng băm. Với **separate chaining**, `α` là số khóa trung bình trên mỗi bucket và **có thể lớn hơn 1**; tìm/chèn/xóa theo khóa có thời gian kỳ vọng `O(1+\alpha)` khi băm phân bố tốt. Với **open addressing**, `α` phải nhỏ hơn 1 để duy trì slot trống; khi `α` tiến gần 1, đặc biệt với linear probing, số lần dò khi tìm thất bại và chèn có thể tăng mạnh. Sau khi xóa, **tombstone** làm xuất hiện khác biệt giữa tải khóa sống `n/m` và tải slot đã dùng `(n+d)/m`. **Rehash** giúp mở rộng, dọn tombstone hoặc thu hẹp nhưng có chi phí riêng lẻ lớn; chiến lược tăng theo hệ số có thể cho chi phí chèn **amortized `O(1)`** trong điều kiện thích hợp. Hãy đánh giá **phân bố hash, kiểu truy vấn, bộ nhớ đỉnh và bất biến xóa** bên cạnh hệ số tải để lựa chọn và vận hành bảng băm đúng.
+**Load factor** `α=n/m` is the basic indicator of hash table utilization density. With **separate chaining**, `α` is the average number of keys per bucket and **can exceed 1**; key-based lookup/insert/delete take `O(1+\alpha)` expected time under well-distributed hashing. With **open addressing**, `α` must stay under 1 to maintain free slots; as `α` nears 1, especially in linear probing, probes for misses and insertions can spike. After deletion, **tombstones** separate live-key load `n/m` from used-slot load `(n+d)/m`. **Rehashing** grows, cleans tombstones, or shrinks the table, yet carries significant individual cost; geometric growth strategies can achieve **amortized `O(1)`** insertion cost under suitable conditions. Evaluate **hash distribution, query patterns, peak memory, and deletion invariants** alongside load factor to pick and operate hash tables properly.

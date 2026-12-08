@@ -1,73 +1,73 @@
-# Chọn giải pháp đơn giản hơn khi chưa có nhu cầu về họ sản phẩm
+# Choosing a Simpler Solution When There Is No Need for Product Families
 
-**Abstract Factory** giải quyết bài toán tạo ra nhiều **loại sản phẩm liên quan** theo từng **họ sản phẩm**, để client có thể đổi cả bộ mà không phải biết các lớp triển khai. Tuy nhiên, không phải ứng dụng nào có nhiều lớp, nhiều cấu hình hay nhiều nhà cung cấp cũng cần Abstract Factory. Nếu chỉ có một loại đối tượng cần thay thế, hoặc các đối tượng thay đổi độc lập, việc lập tức tạo một hệ thống factory nhiều tầng thường tăng độ phức tạp mà chưa mang lại giá trị.
+**Abstract Factory** solves the problem of creating multiple **related product types** per **product family**, allowing clients to swap the whole suite without knowing concrete implementation classes. However, not every application with multiple classes, configurations, or providers needs Abstract Factory. If only one kind of object needs to be swapped, or objects vary independently, immediately building a multi-layered factory hierarchy often increases complexity without delivering value.
 
-Bài học thuộc chương **Chi phí và đánh đổi** của module **Học về abstract factory trong design pattern**. Trọng tâm là cách chọn **giải pháp đơn giản hơn khi chưa có nhu cầu về họ sản phẩm**, đồng thời nhận diện những tín hiệu cụ thể cho thấy đã đến lúc nâng cấp thiết kế. Chúng ta sẽ so sánh khởi tạo trực tiếp, dependency injection, Strategy, simple factory và Abstract Factory qua tình huống xuất hóa đơn bằng Java.
+This lesson belongs to the **Costs and Trade-offs** chapter of the **Learning Abstract Factory in Design Patterns** module. The focus is on choosing **a simpler solution when there is no need for product families**, while recognizing concrete signals indicating it is time to upgrade the design. We will compare direct instantiation, dependency injection, Strategy, simple factory, and Abstract Factory through a Java receipt-export scenario.
 
-## 1. Bắt đầu từ nhu cầu hiện tại, không bắt đầu từ tên pattern
+## 1. Start from current needs, not from a pattern name
 
-Giả sử một ứng dụng bán hàng cần xuất hóa đơn. Phiên bản đầu tiên chỉ cần trả về hóa đơn dạng văn bản. Sau đó có thể thêm HTML. Yêu cầu nghiệp vụ là:
+Suppose a retail application needs to export receipts. The first version only needs to return a plain-text receipt. Later, HTML may be added. The business requirements are:
 
-- Nhận danh sách dòng hàng, số lượng và đơn giá.
-- Tính tổng tiền theo cùng quy tắc.
-- Chuyển hóa đơn thành **một kết quả xuất** ở định dạng đã chọn.
+- Accept a list of line items, quantities, and unit prices.
+- Calculate the total amount using the same rule.
+- Turn the receipt into **one exported output** in the selected format.
 
-Trong trường hợp này, client chỉ cần một vai trò: **`ReceiptRenderer`**. Có hai cách triển khai `TextReceiptRenderer` và `HtmlReceiptRenderer` không có nghĩa ta đã có hai họ với nhiều loại sản phẩm cần phối hợp. Đó mới là **hai chiến lược để thực hiện cùng một nhiệm vụ**.
+In this case, the client needs only one role: **`ReceiptRenderer`**. Having two implementations, `TextReceiptRenderer` and `HtmlReceiptRenderer`, does not mean we already have two families with multiple coordinating product types. Those are simply **two strategies for performing the same task**.
 
-| Câu hỏi | Tình huống xuất hóa đơn ban đầu | Ý nghĩa thiết kế |
+| Question | Initial receipt-export scenario | Design implication |
 | --- | --- | --- |
-| Client cần mấy loại sản phẩm? | Một `ReceiptRenderer` | Chưa cần factory tạo nhiều loại sản phẩm |
-| Có mấy cách thực hiện? | Text trước, HTML sau | Một interface và hai implementation có thể đủ |
-| Các sản phẩm có phải phối hợp theo họ? | Chưa có các sản phẩm rời cần kết hợp | Chưa có lý do chính để dùng Abstract Factory |
-| Có cần thay implementation không? | Có, theo định dạng được chọn | Strategy hoặc DI có thể đáp ứng |
-| Có nhiều nhánh khởi tạo phức tạp không? | Không | Có thể dùng `new` trực tiếp tại điểm cấu hình |
+| How many product types does the client need? | One `ReceiptRenderer` | No need yet for a factory creating multiple product types |
+| How many ways to perform it? | Text first, HTML later | One interface and two implementations may suffice |
+| Must products coordinate by family? | No separate products needing pairing | No primary reason yet for Abstract Factory |
+| Is swapping implementations needed? | Yes, by selected format | Strategy or DI can satisfy this |
+| Are there complex instantiation branches? | No | Can use `new` directly at the configuration site |
 
-Điểm mấu chốt là phân biệt **biến thể của một sản phẩm** với **một họ gồm nhiều loại sản phẩm tương thích**. Abstract Factory chủ yếu hữu ích cho trường hợp thứ hai.
+The key point is distinguishing **variants of a single product** from **a family of multiple compatible product types**. Abstract Factory is primarily useful for the second case.
 
-## 2. Abstract Factory bổ sung những chi phí gì?
+## 2. What costs does Abstract Factory add?
 
-Một thiết kế Abstract Factory thường có **abstract factory**, các **concrete factories**, **product interfaces** và các **concrete products**. Với hai họ và ba loại sản phẩm, ta có thể cần ba product interfaces, một factory interface, hai concrete factories và sáu concrete products. Đây chỉ là cách đếm minh họa theo cấu trúc thông dụng; thực tế có thể tái sử dụng các lớp, adapter hoặc thành phần chung.
+An Abstract Factory design typically involves an **abstract factory**, **concrete factories**, **product interfaces**, and **concrete products**. With two families and three product types, you might need three product interfaces, one factory interface, two concrete factories, and six concrete products. This is only an illustrative count under the common structure; in practice, classes, adapters, or shared components may be reused.
 
-Nếu không có ràng buộc phối hợp giữa các loại sản phẩm, chi phí này chưa chắc được bù đắp:
+Without coordination constraints across product types, this cost may not pay for itself:
 
-| Chi phí | Biểu hiện trong dự án | Hệ quả khi bài toán còn nhỏ |
+| Cost | Manifestation in the project | Consequence when the problem is still small |
 | --- | --- | --- |
-| **Nhiều kiểu và lớp** | Thêm interface factory, concrete factories, product interfaces | Người mới phải đi qua nhiều tệp mới tìm được đoạn tạo đối tượng |
-| **Nhiều bước điều hướng** | Client gọi factory, factory chọn sản phẩm rồi trả interface | Khó lần theo logic hơn một lời gọi constructor trực tiếp |
-| **Đổi loại sản phẩm tốn công** | Thêm `createNewProduct()` vào interface và mọi concrete factory | Một thay đổi nhỏ có thể chạm nhiều triển khai |
-| **Kiểm thử thêm quan hệ** | Kiểm tra từng factory tạo các sản phẩm đúng họ | Tăng số ca kiểm thử và trách nhiệm bảo trì |
-| **Thiết kế hợp đồng sớm** | Phải quyết định các loại sản phẩm và hành vi chung | Dễ đoán sai abstraction khi yêu cầu chưa ổn định |
-| **Khó biểu đạt năng lực riêng** | Một họ không hỗ trợ phương thức mà họ khác có | Dễ sinh `null`, `instanceof` hoặc `UnsupportedOperationException` |
+| **More types and classes** | Adds factory interface, concrete factories, product interfaces | Newcomers must navigate more files to find object creation |
+| **More indirection steps** | Client calls factory, factory picks product and returns interface | Harder to trace logic than a direct constructor call |
+| **Costly product-type changes** | Adding `createNewProduct()` touches the interface and every concrete factory | A small change can affect many implementations |
+| **Testing extra relationships** | Verifying each factory creates products of the right family | Increases test cases and maintenance responsibility |
+| **Premature contract design** | Must decide shared product types and behaviors upfront | Easy to guess the wrong abstraction before requirements stabilize |
+| **Hard to express specialized capabilities** | One family lacks a method another family has | Tends to produce `null`, `instanceof`, or `UnsupportedOperationException` |
 
-Chi phí đáng kể nhất thường không phải vài dòng `new`, mà là **đóng băng một ranh giới abstraction quá sớm**. Khi requirement đổi, cả hệ thống factory có thể phải thay theo một cấu trúc được thiết kế trên giả định chưa được kiểm chứng.
+The largest cost is usually not a few lines of `new`, but **freezing an abstraction boundary too early**. When requirements change, the whole factory hierarchy may have to adapt around a structure built on unverified assumptions.
 
-> **Nguyên tắc thực dụng:** Chỉ trả chi phí của Abstract Factory khi có lợi ích rõ ràng từ việc tạo và thay thế **nhiều loại sản phẩm theo một họ tương thích**.
+> **Pragmatic rule:** Only pay the cost of Abstract Factory when there is a clear benefit from creating and replacing **multiple product types as a compatible family**.
 
-## 3. Các lựa chọn đơn giản hơn và phạm vi của từng lựa chọn
+## 3. Simpler alternatives and their scope
 
-| Giải pháp | Dùng khi nào? | Đánh đổi cần chấp nhận |
+| Solution | When to use? | Trade-offs to accept |
 | --- | --- | --- |
-| **Khởi tạo trực tiếp** `new Concrete()` | Một triển khai ổn định, ít nơi tạo và chưa có nhu cầu thay thế | Client hoặc điểm cấu hình biết concrete class |
-| **Constructor injection theo interface** | Client cần dễ kiểm thử hoặc tráo một dependency | Phải có nơi khởi tạo và truyền dependency |
-| **Strategy** | Cần thay **một thuật toán/hành vi** theo cấu hình hoặc lúc chạy | Mỗi chiến lược phải tuân thủ cùng hợp đồng |
-| **Simple Factory** | Logic chọn **một đối tượng** trở nên lặp lại hoặc phức tạp | Hàm chọn có thể phải sửa khi thêm biến thể |
-| **Abstract Factory** | Cần một **bộ nhiều loại sản phẩm** liên quan và thay đồng bộ theo họ | Tăng số lớp và khó thêm loại sản phẩm mới vào họ |
+| **Direct instantiation** `new Concrete()` | One stable implementation, few creation sites, no immediate need to swap | Client or configuration site knows the concrete class |
+| **Interface-based constructor injection** | Client needs easy testability or swapping a single dependency | Must have a site to instantiate and pass the dependency |
+| **Strategy** | Need to swap **one algorithm/behavior** by config or at runtime | Each strategy must conform to the same contract |
+| **Simple Factory** | Logic to choose **one object** becomes repetitive or complex | Selection function may need edits when adding variants |
+| **Abstract Factory** | Need a **suite of multiple related product types** swapped together by family | Increases class count and makes adding new product types harder |
 
-Các phương án không hoàn toàn loại trừ nhau. Có thể dùng một interface `ReceiptRenderer` theo cách Strategy, chọn implementation bằng một hàm simple factory tại composition root rồi inject vào service. Đó vẫn là thiết kế đơn giản nếu client chỉ cần một renderer.
+These options are not mutually exclusive. You can use a `ReceiptRenderer` interface as a Strategy, select the implementation via a simple factory function in the composition root, and inject it into the service. That remains a simple design if the client needs only one renderer.
 
-### 3.1. Khởi tạo trực tiếp không phải lúc nào cũng là lỗi
+### 3.1. Direct instantiation is not always a mistake
 
-Nếu ứng dụng chỉ có một định dạng văn bản:
+If the application only has a plain-text format:
 
 ```java
 ReceiptService service = new ReceiptService(new TextReceiptRenderer());
 ```
 
-Câu lệnh này ở **composition root** là lựa chọn bình thường. Composition root là chỗ quyết định các dependency cụ thể và lắp chúng lại; việc nó biết lớp `TextReceiptRenderer` không phá vỡ khả năng tái sử dụng của `ReceiptService`.
+This statement in the **composition root** is a normal choice. The composition root is where concrete dependencies are decided and wired together; its awareness of `TextReceiptRenderer` does not break the reusability of `ReceiptService`.
 
-Không nhất thiết phải thêm `ReceiptAbstractFactory` chỉ để thay thế một lời gọi `new` duy nhất.
+There is no need to add `ReceiptAbstractFactory` just to replace a single `new` call.
 
-### 3.2. Khi cần nhiều biến thể của một hành vi, Strategy đã đủ
+### 3.2. When multiple variants of one behavior are needed, Strategy is enough
 
 ```java
 interface ReceiptRenderer {
@@ -87,13 +87,13 @@ final class ReceiptService {
 }
 ```
 
-Service không cần hỏi renderer là text hay HTML. Nó chỉ biết `render()`. Khi có một loại sản phẩm duy nhất, việc này đạt gần như toàn bộ mục tiêu thay thế mà ứng dụng đang cần.
+The service does not need to ask whether the renderer is text or HTML. It only knows `render()`. When there is only a single product type, this achieves nearly all the replaceability the application currently needs.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: Thiết kế đơn giản cho một vai trò
+## 4. Complete Java 17 example: A simple design for a single role
 
-Ví dụ sau cho thấy một giải pháp đủ dùng khi chưa có họ sản phẩm. Mỗi renderer tạo **toàn bộ hóa đơn**; `ReceiptService` chỉ nhận một renderer qua constructor, và một hàm chọn implementation nằm ở điểm cấu hình. Cách tính tổng nằm trong dữ liệu nghiệp vụ để tránh chênh lệch giữa hai định dạng.
+The following example shows a sufficient solution when no product families exist yet. Each renderer produces **the entire receipt**; `ReceiptService` receives only one renderer via its constructor, and an implementation-selection function sits at the configuration site. Total calculation lives in the business data to avoid discrepancies between formats.
 
-Lưu toàn bộ mã thành `Demo.java`:
+Save all code as `Demo.java`:
 
 ```java
 import java.util.List;
@@ -134,7 +134,7 @@ public final class Demo {
         }
     }
 
-    // Một product interface: đủ cho nhu cầu hiện tại.
+    // One product interface: enough for current needs.
     public interface ReceiptRenderer {
         String render(Receipt receipt);
     }
@@ -144,12 +144,12 @@ public final class Demo {
         @Override
         public String render(Receipt receipt) {
             Objects.requireNonNull(receipt, "receipt");
-            StringBuilder result = new StringBuilder("HOA DON\n");
+            StringBuilder result = new StringBuilder("RECEIPT\n");
             for (ReceiptLine line : receipt.lines()) {
                 result.append("- ").append(line.name())
                     .append(": ").append(line.amount()).append("\n");
             }
-            return result.append("Tong: ").append(receipt.total()).toString();
+            return result.append("Total: ").append(receipt.total()).toString();
         }
     }
 
@@ -167,19 +167,19 @@ public final class Demo {
         public String render(Receipt receipt) {
             Objects.requireNonNull(receipt, "receipt");
             StringBuilder result = new StringBuilder(
-                "<article><h1>Hóa đơn</h1><ul>"
+                "<article><h1>Receipt</h1><ul>"
             );
             for (ReceiptLine line : receipt.lines()) {
                 result.append("<li>").append(escapeHtml(line.name()))
                     .append(": ").append(line.amount()).append("</li>");
             }
-            return result.append("</ul><strong>Tổng: ")
+            return result.append("</ul><strong>Total: ")
                 .append(receipt.total())
                 .append("</strong></article>").toString();
         }
     }
 
-    // Client sử dụng hành vi qua abstraction.
+    // Client consumes behavior through an abstraction.
     public static final class ReceiptService {
         private final ReceiptRenderer renderer;
 
@@ -194,7 +194,7 @@ public final class Demo {
 
     public enum OutputFormat { TEXT, HTML }
 
-    // Simple factory cho một sản phẩm, chưa phải Abstract Factory.
+    // Simple factory for a single product, not yet Abstract Factory.
     public static ReceiptRenderer rendererFor(OutputFormat format) {
         return switch (Objects.requireNonNull(format, "format")) {
             case TEXT -> new TextReceiptRenderer();
@@ -202,7 +202,7 @@ public final class Demo {
         };
     }
 
-    // Composition root lắp service với một renderer được chọn.
+    // Composition root wires the service with a chosen renderer.
     public static void main(String[] args) {
         OutputFormat format = args.length > 0
                 && args[0].equalsIgnoreCase("html")
@@ -210,8 +210,8 @@ public final class Demo {
             : OutputFormat.TEXT;
 
         Receipt receipt = new Receipt(List.of(
-            new ReceiptLine("Sach", 50, 2),
-            new ReceiptLine("But", 20, 1)
+            new ReceiptLine("Book", 50, 2),
+            new ReceiptLine("Pen", 20, 1)
         ));
         ReceiptService service = new ReceiptService(rendererFor(format));
         System.out.println(service.export(receipt));
@@ -219,7 +219,7 @@ public final class Demo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or newer:
 
 ```bash
 javac -encoding UTF-8 Demo.java
@@ -227,26 +227,26 @@ java Demo text
 java Demo html
 ```
 
-Với `java Demo text`, kết quả là:
+With `java Demo text`, the output is:
 
 ```text
-HOA DON
-- Sach: 100
-- But: 20
-Tong: 120
+RECEIPT
+- Book: 100
+- Pen: 20
+Total: 120
 ```
 
-Với `java Demo html`, kết quả được kết xuất thành một chuỗi HTML:
+With `java Demo html`, the output is rendered as an HTML string:
 
 ```html
-<article><h1>Hóa đơn</h1><ul><li>Sach: 100</li><li>But: 20</li></ul><strong>Tổng: 120</strong></article>
+<article><h1>Receipt</h1><ul><li>Book: 100</li><li>Pen: 20</li></ul><strong>Total: 120</strong></article>
 ```
 
-Thiết kế này chỉ có **một product interface** và hai implementation. `rendererFor(...)` chọn một renderer, vì thế nó là **simple factory**, không phải Abstract Factory. `ReceiptService` được giữ độc lập với biến thể triển khai nhờ constructor injection. Không có quan hệ nhiều product types cần bảo đảm cùng họ.
+This design has only **one product interface** and two implementations. `rendererFor(...)` picks one renderer, making it a **simple factory**, not an Abstract Factory. `ReceiptService` stays decoupled from implementation variants through constructor injection. There are no relationships across multiple product types that must be kept in the same family.
 
-### 4.1. Vì sao vẫn dễ kiểm thử?
+### 4.1. Why is it still easy to test?
 
-Ta có thể inject một fake renderer mà không cần tạo cả họ fake products:
+You can inject a fake renderer without creating an entire family of fake products:
 
 ```java
 import java.util.List;
@@ -264,7 +264,7 @@ class ReceiptServiceTest {
         };
         Demo.ReceiptService service = new Demo.ReceiptService(fake);
         Demo.Receipt receipt = new Demo.Receipt(List.of(
-            new Demo.ReceiptLine("Sach", 50, 2)
+            new Demo.ReceiptLine("Book", 50, 2)
         ));
 
         assertEquals("total=100", service.export(receipt));
@@ -283,7 +283,7 @@ class ReceiptServiceTest {
         String html = service.export(receipt);
         assertTrue(html.contains("&lt;VIP&gt;"));
         assertFalse(html.contains("<VIP>"));
-        assertTrue(html.contains("Tổng: 100"));
+        assertTrue(html.contains("Total: 100"));
     }
 
     @Test
@@ -302,51 +302,51 @@ class ReceiptServiceTest {
 }
 ```
 
-Các test dùng **JUnit Jupiter 5** và cần cấu hình dependency tương ứng trong dự án. Trong ứng dụng thực, nên đặt kỳ vọng cụ thể hơn cho dữ liệu, cấu trúc output và định dạng tiền tệ. Ví dụ chỉ mô phỏng tiền bằng số nguyên để tập trung vào lựa chọn mẫu thiết kế.
+The tests use **JUnit Jupiter 5** and require configuring the corresponding dependency in the project. In real applications, set more specific expectations for data, output structure, and currency formatting. The example models money as integers solely to focus on design pattern choice.
 
-Khi có bug trong việc tính tổng, ta sửa `Receipt.total()`; khi có bug HTML escape, ta sửa `HtmlReceiptRenderer`. Hai vấn đề đều không đòi hỏi hệ thống Abstract Factory.
+When a bug occurs in total calculation, fix `Receipt.total()`; when a bug occurs in HTML escaping, fix `HtmlReceiptRenderer`. Neither issue calls for an Abstract Factory hierarchy.
 
-## 5. Một cây quyết định trước khi thêm factory
+## 5. A decision tree before adding a factory
 
 ```mermaid
 flowchart TD
-    A["Có nhu cầu tạo đối tượng"] --> B{"Client cần nhiều loại sản phẩm liên quan?"}
-    B -->|"Chưa"| C{"Có cần thay implementation?"}
-    C -->|"Không"| D["Khởi tạo trực tiếp tại điểm cấu hình"]
-    C -->|"Có"| E["Interface + DI / Strategy"]
-    E --> F{"Logic chọn một đối tượng lặp lại hoặc phức tạp?"}
-    F -->|"Có"| G["Thêm simple factory"]
-    F -->|"Không"| H["Giữ injection đơn giản"]
-    B -->|"Có"| I{"Các loại có phải cùng họ, thay đồng bộ và tương thích?"}
-    I -->|"Không"| J["DI/Strategy hoặc factory theo từng trách nhiệm"]
-    I -->|"Có"| K{"Mọi họ có hợp đồng chung phù hợp?"}
-    K -->|"Không"| L["Xem lại ranh giới/capability trước"]
-    K -->|"Có"| M["Cân nhắc Abstract Factory"]
+    A["Need to create objects"] --> B{"Does the client need multiple related product types?"}
+    B -->|"Not yet"| C{"Need to swap implementations?"}
+    C -->|"No"| D["Instantiate directly at configuration site"]
+    C -->|"Yes"| E["Interface + DI / Strategy"]
+    E --> F{"Is single-object selection logic repetitive or complex?"}
+    F -->|"Yes"| G["Add simple factory"]
+    F -->|"No"| H["Keep simple injection"]
+    B -->|"Yes"| I{"Must types belong to the same family, swap together, and stay compatible?"}
+    I -->|"No"| J["DI/Strategy or per-responsibility factory"]
+    I -->|"Yes"| K{"Do all families share a fitting contract?"}
+    K -->|"No"| L["Revisit boundaries/capabilities first"]
+    K -->|"Yes"| M["Consider Abstract Factory"]
 ```
 
-Đây là **công cụ suy nghĩ**, không phải thuật toán thay thế đánh giá kiến trúc. Ví dụ, một hệ thống có ba loại sản phẩm nhưng tất cả nằm hoàn toàn bên trong `ReceiptRenderer`, client chỉ dùng `render()` thì interface duy nhất vẫn có thể đủ. Việc code nội bộ có nhiều component **không tự tạo ra nhu cầu** cho client nhận nhiều product interfaces.
+This is a **thinking aid**, not an algorithm that replaces architectural judgment. For example, if a system has three product types but all of them live completely inside `ReceiptRenderer` and the client only calls `render()`, a single interface can still suffice. Internal code having multiple components **does not automatically create a need** for clients to consume multiple product interfaces.
 
-### 5.1. Năm câu hỏi kiểm tra nhu cầu thật
+### 5.1. Five questions to verify real need
 
-1. Client có thực sự gọi **nhiều phương thức tạo khác nhau** như `createHeader()`, `createTable()` và `createFooter()` không?
-2. Các sản phẩm được tạo có **bất biến phối hợp** nào không, ví dụ cùng định dạng, schema, theme hoặc transaction context?
-3. Khi đổi biến thể, có cần **thay cả bộ** để duy trì tính đúng đắn không?
-4. Mọi họ dự kiến hỗ trợ có **cùng các loại sản phẩm cốt lõi** và cùng ngữ nghĩa hành vi không?
-5. Số họ sản phẩm có khả năng tăng trong khi **tập loại sản phẩm tương đối ổn định** không?
+1. Does the client genuinely invoke **multiple distinct creation methods** such as `createHeader()`, `createTable()`, and `createFooter()`?
+2. Do the created products have any **coordination invariants**, such as sharing the same format, schema, theme, or transaction context?
+3. When switching variants, is it necessary to **swap the entire suite** to preserve correctness?
+4. Do all supported families share **the same core product types** and the same behavioral semantics?
+5. Is the number of product families likely to grow while **the set of product types remains relatively stable**?
 
-Nếu câu trả lời chủ yếu là “chưa”, lựa chọn đơn giản hơn thường giúp giảm chi phí hiện tại. Nếu nhiều câu trả lời là “có”, đặc biệt câu 2 và 3, hãy xem xét Abstract Factory.
+If the answers are mostly "not yet," a simpler option usually cuts immediate costs. If many answers are "yes," especially questions 2 and 3, consider Abstract Factory.
 
-## 6. Khi nào bài toán hóa đơn thực sự có thể cần Abstract Factory?
+## 6. When might the receipt problem genuinely need Abstract Factory?
 
-Giả sử yêu cầu mới xuất hiện: một bộ công cụ xuất tài liệu cho phép client **tạo và sắp xếp từng phần** của hóa đơn trong nhiều workflow. Client cần ba loại sản phẩm riêng:
+Suppose a new requirement emerges: a document-export toolkit lets clients **create and arrange individual parts** of a receipt across multiple workflows. Clients need three distinct product types:
 
-- `HeaderRenderer`: tạo phần tiêu đề.
-- `LineItemsRenderer`: tạo phần các mặt hàng.
-- `TotalsRenderer`: tạo phần tổng cộng.
+- `HeaderRenderer`: produces the header section.
+- `LineItemsRenderer`: produces the line-items section.
+- `TotalsRenderer`: produces the totals section.
 
-Đồng thời, một hóa đơn phải giữ **cùng định dạng** ở cả ba phần, vì assembler xử lý chúng theo các quy tắc tương thích. Người dùng có thể chuyển **cả bộ** giữa HTML và text, và các workflow có thể chỉ dùng một số thành phần.
+At the same time, one receipt must maintain **the same format** across all three parts, because the assembler processes them under compatibility rules. Users can switch **the whole suite** between HTML and text, and workflows may use only a subset of the components.
 
-Lúc đó mới có căn cứ để dùng:
+Only then is there justification for using:
 
 ```java
 interface HeaderRenderer {
@@ -368,9 +368,9 @@ interface ReceiptFamilyFactory {
 }
 ```
 
-Các kiểu `Fragment` và `ReceiptLine` trong đoạn minh họa này là những kiểu trung lập về định dạng do ứng dụng định nghĩa; `Fragment` cần có quy tắc về định dạng và cách ghép phù hợp, không phải một chuỗi tùy ý mà assembler nào cũng hiểu.
+The `Fragment` and `ReceiptLine` types in this illustrative snippet are format-neutral types defined by the application; `Fragment` needs explicit rules regarding format and proper composition, not an arbitrary string understood by any assembler.
 
-Mỗi concrete factory tạo **ba loại sản phẩm của cùng một họ**:
+Each concrete factory creates **three product types belonging to the same family**:
 
 ```java
 final class HtmlReceiptFamilyFactory implements ReceiptFamilyFactory {
@@ -388,120 +388,120 @@ final class HtmlReceiptFamilyFactory implements ReceiptFamilyFactory {
 }
 ```
 
-Các lớp concrete trên minh họa kiến trúc dự kiến, **không nằm trong ví dụ `Demo.java` chạy độc lập ở mục 4**. Khi hiện thực đầy đủ, cần khai báo tương ứng các interface, fragment và các concrete product của từng định dạng. Mã client dùng chung chỉ nhận `ReceiptFamilyFactory` và sử dụng ba interface sản phẩm.
+The concrete classes above illustrate the intended architecture and are **not part of the standalone `Demo.java` example in Section 4**. When implementing fully, declare the corresponding interfaces, fragments, and concrete products for each format. Shared client code receives only `ReceiptFamilyFactory` and uses the three product interfaces.
 
-Việc chuyển từ simple factory sang Abstract Factory chỉ đáng làm khi **client cần phối hợp nhiều loại sản phẩm như vậy**. Nếu yêu cầu vẫn chỉ là `render(receipt)` cho một kết quả xuất hoàn chỉnh, giữ `ReceiptRenderer` thường đơn giản và hiệu quả hơn, ngay cả khi renderer nội bộ tách thành nhiều helper.
+Moving from simple factory to Abstract Factory is only worth doing when **clients must coordinate multiple product types like this**. If the requirement remains `render(receipt)` producing one complete output, keeping `ReceiptRenderer` is usually simpler and more effective, even when the renderer internally splits work across multiple helpers.
 
-## 7. So sánh chi phí thay đổi qua ba kịch bản
+## 7. Comparing change costs across three scenarios
 
-| Yêu cầu thay đổi | Một renderer + DI/Strategy | Abstract Factory gồm nhiều renderer |
+| Change request | One renderer + DI/Strategy | Abstract Factory with multiple renderers |
 | --- | --- | --- |
-| Thêm định dạng CSV xuất trọn hóa đơn | Viết `CsvReceiptRenderer` và thêm lựa chọn vào composition root | Thêm `CsvHeaderRenderer`, `CsvLineItemsRenderer`, `CsvTotalsRenderer` và concrete factory nếu ba loại là bắt buộc |
-| Đổi cách tính tổng tiền | Sửa domain logic trong `Receipt` | Vẫn nên sửa domain logic chung, không nhân bản trong từng product |
-| Thêm loại sản phẩm `DiscountSummaryRenderer` cho tất cả định dạng | Có thể xử lý trong renderer hiện có nếu client không cần dùng riêng | Thêm product interface, phương thức factory và triển khai tại **mọi họ** |
-| Cần dùng tiêu đề HTML và bảng text trong cùng một tài liệu | Client vẫn chỉ chọn một renderer; renderer tự xử lý theo hợp đồng | Cần xác định trộn đó có hợp lệ không; Abstract Factory thường nhằm giữ bộ tương thích |
-| Cần client chọn riêng header/table/totals, nhưng luôn cùng định dạng | Một renderer tổng có thể trở nên khó tái sử dụng giữa workflow | Abstract Factory có thể giảm lỗi trộn họ và gom điểm chọn triển khai |
+| Add CSV format exporting full receipt | Write `CsvReceiptRenderer` and add option in composition root | Add `CsvHeaderRenderer`, `CsvLineItemsRenderer`, `CsvTotalsRenderer`, and concrete factory if all three types are required |
+| Change total calculation | Modify domain logic in `Receipt` | Should still modify shared domain logic rather than duplicating across products |
+| Add `DiscountSummaryRenderer` product type for all formats | Can be handled inside existing renderers if clients do not use it separately | Add product interface, factory method, and implementations in **every family** |
+| Need an HTML header and text table in the same document | Client still picks one renderer; renderer handles it per contract | Must decide if mixing is valid; Abstract Factory usually aims to keep compatible suites |
+| Clients need to pick header/table/totals separately, always same format | A monolithic renderer may become hard to reuse across workflows | Abstract Factory can prevent family-mixing bugs and centralize implementation selection |
 
-**Không nên suy từ số dòng mã rằng Abstract Factory luôn tốn thời gian hơn**. Nếu nhiều workflow phải tự điều phối những bộ sản phẩm tương thích, không có factory có thể khiến logic chọn định dạng bị lặp và lỗi trộn họ khó phát hiện. Lợi ích phụ thuộc vào số lượng nơi sử dụng và tần suất thay đổi **cả họ**, không phụ thuộc riêng số lượng class.
+**Do not infer from line counts alone that Abstract Factory is always more time-consuming.** If multiple workflows must coordinate compatible product suites themselves, lacking a factory can duplicate format-selection logic and make family-mixing bugs harder to spot. The payoff depends on the number of usage sites and how often **the whole family** changes, not on class count alone.
 
-### 7.1. Chi phí của thay đổi theo hai chiều
+### 7.1. Cost of change along two axes
 
-Với Abstract Factory, ta thường có hai chiều mở rộng:
+With Abstract Factory, there are typically two extension axes:
 
-- **Thêm một họ mới:** tạo các concrete products tương ứng và một concrete factory; client dùng chung thường không đổi nếu interface ổn định.
-- **Thêm một loại sản phẩm mới:** bổ sung product interface, phương thức tạo và triển khai trong các concrete factories; đây là trường hợp có chi phí lan rộng hơn.
+- **Adding a new family:** create corresponding concrete products and one concrete factory; shared clients usually remain unchanged if interfaces are stable.
+- **Adding a new product type:** add a product interface, a factory method, and implementations across concrete factories; this case has broader propagation cost.
 
-Nếu roadmap liên tục thêm **loại sản phẩm** mà hiếm khi thêm **họ sản phẩm**, việc chuẩn hóa một abstract factory lớn ngay từ đầu có thể làm thay đổi đơn giản trở nên tốn kém.
+If the roadmap continually adds **product types** while rarely adding **product families**, standardizing a large abstract factory upfront can make simple changes expensive.
 
-## 8. Quy trình tiến hóa an toàn từ thiết kế đơn giản
+## 8. Safe evolution process from a simple design
 
-Không cần dự đoán trước toàn bộ các họ sản phẩm có thể xuất hiện trong vài năm nữa. Một hướng triển khai theo bằng chứng:
+You do not need to predict all product families that might appear years from now. An evidence-driven approach:
 
-1. **Viết phiên bản trực tiếp trước nếu yêu cầu đơn giản.** Đặt các lệnh `new` ở một số ít nơi dễ tìm, ưu tiên composition root.
-2. **Trích một product interface khi có lợi ích rõ.** Chẳng hạn cần thay renderer hoặc kiểm thử service thì tạo `ReceiptRenderer`, inject qua constructor.
-3. **Thêm một hàm chọn implementation nếu việc chọn lặp lại.** `rendererFor(OutputFormat)` tập trung lựa chọn mà chưa cần nhiều loại sản phẩm.
-4. **Theo dõi các thay đổi có thật.** Nếu thường xuyên có yêu cầu “thay đồng bộ Header, Lines và Totals”, hãy ghi nhận đó là bằng chứng về họ sản phẩm.
-5. **Viết characterization/contract tests bảo vệ hành vi cũ.** Ví dụ số tiền, nội dung xuất, xử lý ký tự đặc biệt và quy tắc lỗi phải giữ đúng khi cấu trúc thay đổi.
-6. **Chỉ lúc đó trích các product interfaces và abstract factory.** Di chuyển logic khởi tạo theo từng bước, giữ client dùng chung không phụ thuộc concrete class, kiểm tra mỗi factory tạo đúng họ.
-7. **Loại bỏ đường tạo cũ khi migration hoàn tất.** Không giữ đồng thời nhiều cơ chế chọn sản phẩm công khai nếu chúng cho phép caller trộn họ hoặc gây mơ hồ về nguồn cấu hình.
+1. **Write the direct version first if requirements are simple.** Keep `new` calls in a few easy-to-find places, preferring the composition root.
+2. **Extract one product interface when there is clear value.** For instance, needing to swap renderers or test the service motivates creating `ReceiptRenderer` and injecting it via constructor.
+3. **Add a selection function if selection logic repeats.** `rendererFor(OutputFormat)` centralizes selection without requiring multiple product types.
+4. **Track real changes.** If requests regularly ask to "swap Header, Lines, and Totals in sync," record that as evidence of product families.
+5. **Write characterization/contract tests protecting old behavior.** For example, totals, exported contents, special-character escaping, and error rules must hold while structure changes.
+6. **Only then extract product interfaces and the abstract factory.** Migrate creation logic incrementally, keep shared clients free of concrete classes, and test that each factory produces the right family.
+7. **Remove legacy creation paths once migration completes.** Do not keep multiple public product-selection mechanisms simultaneously if they allow callers to mix families or create ambiguity over configuration sources.
 
-**Điểm lưu ý:** Refactor là thay đổi cấu trúc mà về nguyên tắc giữ nguyên hành vi đã được cam kết. Việc thêm một định dạng hoặc chức năng mới là thay đổi tính năng; nên tách hai loại thay đổi để kiểm thử và review dễ xác nhận nguyên nhân.
+**Note:** Refactoring is a structural change that in principle preserves committed behavior. Adding a new format or feature is a feature change; keep the two kinds of changes separate so testing and reviews can easily verify root causes.
 
-## 9. Dấu hiệu đã thiết kế quá mức
+## 9. Signs of over-engineering
 
-| Dấu hiệu trong code review | Vì sao đáng xem lại? | Phương án gọn hơn |
+| Code review sign | Why is it worth revisiting? | Leaner alternative |
 | --- | --- | --- |
-| `FactoryOfFactories` chỉ để trả về một `ReceiptRenderer` | Có thêm tầng nhưng không tạo ra họ nhiều loại sản phẩm | Một hàm `rendererFor(...)` |
-| Mọi factory chỉ có đúng một `createRenderer()` | Chưa có phối hợp giữa các product types | Strategy + DI |
-| Mỗi lớp mới đều phải thêm interface mặc dù chỉ có một caller cố định | Ranh giới biến thể chưa có bằng chứng | Dùng class cụ thể, trích interface khi cần |
-| Thêm `WindowsHeaderFactory`, `WindowsFooterFactory` cho một báo cáo đơn giản | Chia nhỏ điểm tạo nhưng client không cần các phần rời | Renderer tổng nếu đủ cho workflow |
-| Phải tạo fake của năm product để test một phép tính tổng | Thiết kế đưa quá nhiều phụ thuộc vào logic nghiệp vụ | Đưa phép tính vào domain object thuần |
-| Nhiều implementation trả `null` hoặc ném `UnsupportedOperationException` | Hợp đồng không phù hợp với mọi họ | Tách capability hoặc giảm tập product types |
-| Mọi client đều có `if (factory instanceof ...)` | Abstraction không che được khác biệt quan trọng | Thiết kế lại contract hoặc giữ luồng riêng |
-| Tạo nhiều họ dự phòng nhưng chưa có yêu cầu sử dụng | Đang gánh chi phí bảo trì của giả định tương lai | Xây dựng khi có use case cụ thể |
+| `FactoryOfFactories` just to return one `ReceiptRenderer` | Adds a layer without creating a multi-type product family | A single `rendererFor(...)` function |
+| Every factory has only a single `createRenderer()` | No coordination across product types exists yet | Strategy + DI |
+| Every new class gets an interface despite having one fixed caller | Variant boundary lacks evidence | Use a concrete class; extract an interface when needed |
+| Adding `WindowsHeaderFactory`, `WindowsFooterFactory` for a simple report | Splits creation points when clients do not need separate parts | A single renderer if sufficient for the workflow |
+| Must fake five products just to test a sum calculation | Design pulls too many dependencies into business logic | Move calculation into a pure domain object |
+| Many implementations return `null` or throw `UnsupportedOperationException` | Contract does not fit every family | Split capabilities or shrink the product-type set |
+| Every client has `if (factory instanceof ...)` | Abstraction fails to hide important differences | Redesign the contract or keep separate flows |
+| Creating speculative backup families with no actual usage | Carrying maintenance cost for future assumptions | Build when a concrete use case arrives |
 
-Tránh hiểu **YAGNI** (*You Aren't Gonna Need It*) là “không được trừu tượng hóa”. Một interface nhỏ giúp test hoặc thay dependency hiện có là quyết định có lợi ích rõ. YAGNI ở đây nhắc ta **không xây cả một cấu trúc họ sản phẩm dựa trên nhu cầu chưa xuất hiện**.
+Avoid misinterpreting **YAGNI** (*You Aren't Gonna Need It*) as "never abstract." A small interface that makes testing or swapping an existing dependency easier has clear value. Here, YAGNI reminds us **not to build an entire product-family hierarchy based on needs that have not appeared**.
 
-## 10. Ba tình huống đối chiếu
+## 10. Three comparison scenarios
 
-### 10.1. Chỉ thay thuật toán sắp xếp
+### 10.1. Swapping only a sorting algorithm
 
-Ứng dụng cần sắp xếp sản phẩm theo giá, điểm đánh giá hoặc ngày đăng. Client chỉ cần `SortStrategy.sort(...)`. Mỗi chiến lược tạo ra một thứ tự khác nhau, không phải một bộ nhiều loại sản phẩm cần đi cùng nhau. **Strategy** thường rõ ràng hơn Abstract Factory.
+An application needs to sort products by price, rating, or posting date. The client needs only `SortStrategy.sort(...)`. Each strategy produces a different ordering, not a suite of multiple product types that must go together. **Strategy** is usually clearer than Abstract Factory.
 
-### 10.2. Chọn driver lưu trữ
+### 10.2. Choosing a storage driver
 
-Ứng dụng chỉ cần một `DocumentRepository` để lưu và đọc tài liệu; có thể triển khai bằng database hoặc object storage. Nếu client chỉ tiêu thụ một repository interface và không có các product types liên quan phải chuyển cùng nhau, **DI với một interface repository** có thể đã đủ. Khi repository, transaction và query builder phải chia sẻ một context tương thích, khi đó mới nên xem xét một factory cấp phiên hoặc đơn vị công việc.
+An application only needs a `DocumentRepository` to save and load documents; it may be backed by a database or object storage. If the client consumes only one repository interface and there are no related product types that must switch together, **DI with a single repository interface** may already suffice. When repository, transaction, and query builder must share a compatible context, a session-level or unit-of-work factory should be considered then.
 
-### 10.3. Bộ widget giao diện đa nền tảng
+### 10.3. Cross-platform UI widget suite
 
-Một màn hình cần `Button`, `Checkbox` và `Dialog` theo cùng theme và cùng nền tảng. Cần đổi toàn bộ bộ widget giữa Windows/macOS, đồng thời các thành phần có quy ước tương tác nhất quán. Đây là **ứng viên tốt cho Abstract Factory** vì có nhiều product types và một bất biến rõ ràng về họ. Tuy nhiên, nếu framework UI đã cung cấp cơ chế theme và widget nhất quán sẵn, không cần tạo thêm tầng factory chỉ để mô phỏng lại cơ chế đó.
+A screen needs `Button`, `Checkbox`, and `Dialog` in the same theme and platform. The whole widget set must swap between Windows and macOS, while components have consistent interaction conventions. This is a **good candidate for Abstract Factory** because there are multiple product types and a clear family invariant. However, if the UI framework already provides a built-in consistent theme and widget mechanism, there is no need to add another factory layer just to replicate it.
 
-## 11. Bảng quyết định cho một yêu cầu mới
+## 11. Decision table for a new requirement
 
-Trước khi chọn pattern, có thể điền:
+Before choosing a pattern, you can fill out:
 
-| Câu cần trả lời | Ví dụ hiện tại | Tác động đến quyết định |
+| Question to answer | Current example | Impact on decision |
 | --- | --- | --- |
-| Client cần kết quả gì? | Một chuỗi hóa đơn đã xuất | Ưu tiên một `ReceiptRenderer` |
-| Có bao nhiêu product types client phải gọi? | Một | Chưa cần Abstract Factory |
-| Có biến thể nào đang cần hỗ trợ? | Text và HTML | Chọn implementation qua Strategy/DI |
-| Bất biến giữa các loại sản phẩm là gì? | Chưa có nhiều loại sản phẩm | Không cần cơ chế kiểm tra họ |
-| Có cần thay cả bộ khi đổi cấu hình? | Chỉ thay một renderer | Simple factory nếu cần tập trung chọn |
-| Hành vi chung có ổn định không? | `render(Receipt)` phù hợp cả hai định dạng | Giữ interface nhỏ |
-| Tín hiệu tương lai nào khiến ta xem lại? | Client bắt đầu dùng các renderer phần riêng, phải tương thích cùng format | Đánh giá lại Abstract Factory |
+| What output does the client need? | One exported receipt string | Prefer a single `ReceiptRenderer` |
+| How many product types must the client invoke? | One | Do not need Abstract Factory yet |
+| Which variants need support now? | Text and HTML | Select implementation via Strategy/DI |
+| What is the invariant across product types? | Not yet multiple product types | No need for family verification mechanisms |
+| Must a whole suite swap when config changes? | Only swapping one renderer | Simple factory if centralizing selection is helpful |
+| Is shared behavior stable? | `render(Receipt)` fits both formats | Keep interface small |
+| What future signal triggers re-evaluation? | Clients start using separate section renderers that must match the same format | Re-evaluate Abstract Factory |
 
-Kết luận cho ví dụ hiện tại: chọn **`ReceiptRenderer` + constructor injection**, và thêm `rendererFor(...)` nếu muốn tập trung nơi chọn định dạng. Khi nhu cầu thay đổi theo hướng nhiều loại sản phẩm liên quan, dùng kết quả của bảng này làm điểm bắt đầu để thiết kế lại.
+Conclusion for the current example: choose **`ReceiptRenderer` + constructor injection**, and add `rendererFor(...)` if you want to centralize format selection. When requirements shift toward multiple related product types, use the results of this table as the starting point for redesign.
 
-## 12. Bài tập vận dụng
+## 12. Practice exercises
 
-### Bài tập 1 — Có nên tạo họ sản phẩm không?
+### Exercise 1 — Should we create product families?
 
-Một ứng dụng chỉ cần gửi thông báo qua email hoặc SMS. Ban đầu có `NotificationSender.send(message)` với hai implementation. Hãy giải thích vì sao một Strategy có thể đáp ứng yêu cầu. Sau đó giả sử hệ thống cần cả `MessageComposer`, `DeliveryClient` và `DeliveryReceiptParser` của cùng một giao thức nhà cung cấp, không được kết hợp khác họ. Xác định tín hiệu nào khiến Abstract Factory trở nên đáng cân nhắc; chỉ ra các khác biệt về khả năng như attachment của email so với giới hạn SMS cần được xử lý thế nào.
+An application only needs to send notifications via email or SMS. Initially there is `NotificationSender.send(message)` with two implementations. Explain why Strategy can satisfy the requirement. Next, suppose the system also needs `MessageComposer`, `DeliveryClient`, and `DeliveryReceiptParser` from the same provider protocol, which must not be mixed across families. Identify the signals that make Abstract Factory worth considering; explain how capability differences such as email attachments vs. SMS length limits should be handled.
 
-### Bài tập 2 — Rút gọn thiết kế
+### Exercise 2 — Simplifying a design
 
-Một đồng đội tạo `ReceiptAbstractFactory`, `ReceiptFactoryProvider`, `TextReceiptFactory`, `HtmlReceiptFactory` và `ReceiptRenderer`, trong khi mỗi factory chỉ trả về **một** `ReceiptRenderer`. Hãy đề xuất cách tổ chức gọn hơn cho cùng yêu cầu, nêu những class nào có thể gộp hoặc bỏ, và viết một test chứng minh `ReceiptService` vẫn thay renderer được.
+A teammate created `ReceiptAbstractFactory`, `ReceiptFactoryProvider`, `TextReceiptFactory`, `HtmlReceiptFactory`, and `ReceiptRenderer`, while each factory returns only **one** `ReceiptRenderer`. Propose a leaner organization for the same requirement, list which classes can be merged or removed, and write a test proving `ReceiptService` can still swap renderers.
 
-### Bài tập 3 — Nhận diện thời điểm nâng cấp
+### Exercise 3 — Identifying when to upgrade
 
-Từ `Demo.java`, giả sử yêu cầu mới buộc client được tạo và dùng độc lập ba loại `HeaderRenderer`, `LineItemsRenderer` và `TotalsRenderer` trong nhiều quy trình xuất. Mỗi biến thể HTML/text phải dùng cùng `Format` khi ghép một hóa đơn.
+Starting from `Demo.java`, suppose a new requirement forces clients to create and use three types independently—`HeaderRenderer`, `LineItemsRenderer`, and `TotalsRenderer`—across multiple export pipelines. Each HTML/text variant must use the same `Format` when assembling a receipt.
 
-1. Vẽ ma trận **loại sản phẩm × họ sản phẩm**.
-2. Thiết kế `ReceiptFamilyFactory` trả về ba product interfaces.
-3. Chỉ ra nơi chọn factory và nơi kiểm tra các fragment cùng định dạng.
-4. Viết một negative test với factory cố tình trộn header HTML và totals text.
-5. So sánh số nơi cần đổi khi thêm một họ Markdown với khi thêm loại sản phẩm `TaxSummaryRenderer`.
+1. Draw the **product type × product family** matrix.
+2. Design `ReceiptFamilyFactory` returning the three product interfaces.
+3. Point out where the factory is chosen and where same-format fragments are verified.
+4. Write a negative test with a factory intentionally mixing an HTML header and text totals.
+5. Compare how many places must change when adding a Markdown family vs. adding a `TaxSummaryRenderer` product type.
 
-### Bài tập 4 — Phản biện quyết định kiến trúc
+### Exercise 4 — Critiquing an architectural proposal
 
-Nhóm phát triển dự định tạo `CloudPlatformFactory` gồm `createEmailSender()`, `createCache()` và `createPaymentGateway()` chỉ vì cả ba có thể dùng cùng nhà cung cấp. Hãy nêu **bất biến phối hợp** nào cần chứng minh trước khi chấp nhận đề xuất. Nếu ba dịch vụ có thể đổi nhà cung cấp độc lập, đề xuất cách inject từng interface thay vì buộc cả ứng dụng đổi thành một họ.
+The development team plans to create `CloudPlatformFactory` with `createEmailSender()`, `createCache()`, and `createPaymentGateway()` solely because all three can use the same cloud vendor. State the **coordination invariant** that must be proved before accepting the proposal. If the three services can switch vendors independently, propose injecting each interface separately instead of forcing the entire application to swap as one family.
 
-## 13. Các nguyên tắc cần ghi nhớ
+## 13. Principles to remember
 
-- **Một biến thể không phải một họ:** hai cách thực hiện một hành vi thường chỉ cần Strategy hoặc một interface đơn giản.
-- **Một họ cần lý do phối hợp:** có nhiều loại sản phẩm liên quan, phải tương thích và thường được thay đồng bộ.
-- **Đơn giản không đồng nghĩa bỏ thiết kế:** đặt `new` ở ranh giới cấu hình, giữ domain logic độc lập và viết test hành vi vẫn là cấu trúc tốt.
-- **Chỉ nâng cấp khi có bằng chứng:** quan sát nhu cầu tạo nhiều product types, yêu cầu cùng context/format và các lỗi trộn họ thực sự có thể xảy ra.
-- **Hiểu chi phí của cả hai chiều thay đổi:** Abstract Factory thường thuận tiện khi thêm họ mới, nhưng việc thêm loại sản phẩm mới có thể tác động mọi factory.
+- **A variant is not a family:** two ways of performing one behavior usually need only Strategy or a simple interface.
+- **A family needs a coordination reason:** multiple related product types that must be compatible and are typically swapped together.
+- **Simplicity does not mean abandoning design:** placing `new` at the configuration boundary, keeping domain logic independent, and writing behavioral tests remain good architecture.
+- **Upgrade only with evidence:** observe the need to create multiple product types, shared context/format constraints, and real risk of family-mixing bugs.
+- **Understand the cost of both change axes:** Abstract Factory is usually convenient when adding new families, whereas adding new product types can affect every factory.
 
-**Ghi nhớ:** Với bài toán **Học về abstract factory trong design pattern**, điều quan trọng không phải áp dụng Abstract Factory ở mọi nơi mà là **nhận ra khi nào nhu cầu về họ sản phẩm đã hình thành**. Khi chưa có nhu cầu đó, một class đơn giản, một interface với dependency injection hoặc Strategy có thể rõ ràng, dễ kiểm thử và ít chi phí hơn. Khi nhiều loại sản phẩm bắt đầu có ràng buộc tương thích và phải thay theo bộ, lúc ấy Abstract Factory mới đem lại giá trị phù hợp với chi phí của nó.
+**Takeaway:** For **Learning Abstract Factory in Design Patterns**, what matters is not applying Abstract Factory everywhere, but **recognizing when the need for product families has genuinely formed**. Until that need exists, a simple class, an interface with dependency injection, or Strategy can be clearer, easier to test, and lower cost. Once multiple product types begin carrying compatibility constraints and must be swapped as a suite, Abstract Factory delivers value commensurate with its cost.

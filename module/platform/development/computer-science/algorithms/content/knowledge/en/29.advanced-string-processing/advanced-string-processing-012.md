@@ -1,84 +1,84 @@
-# Chọn chỉ mục theo số lượng truy vấn và kích thước văn bản
+# Choosing an Index by Query Count and Text Size
 
-**Chọn chỉ mục theo số lượng truy vấn và kích thước văn bản** là bài toán quyết định **nên quét văn bản cho từng mẫu hay trả chi phí tiền xử lý để xây một cấu trúc tra cứu có thể dùng lại**. Cùng một thuật toán tìm kiếm chuỗi có thể rất phù hợp trong một bài có vài truy vấn, nhưng trở thành nút thắt khi có hàng nghìn truy vấn trên văn bản không thay đổi. Ngược lại, xây một chỉ mục nặng cho một truy vấn duy nhất có thể chậm hơn nhiều so với quét trực tiếp.
+**Choosing an index by query count and text size** is the decision problem of **whether to scan the text for each pattern or pay a preprocessing cost to build a reusable lookup structure**. The exact same string-search algorithm may fit well when only a few queries arrive, yet become a bottleneck under thousands of queries against an unchanged text. Conversely, building a heavy index for a single query can be far slower than a direct scan.
 
-Bài thuộc nhóm **Xử lý chuỗi nâng cao** của Computer Science Algorithms. Ta sẽ thiết lập một mô hình chi phí theo kích thước văn bản, số truy vấn và bộ nhớ; so sánh tìm trực tiếp, KMP, Z-function, suffix array, suffix automaton, suffix tree, Aho–Corasick, rolling hash và chỉ mục nén; đưa ra quy trình quyết định thực tế; sau đó dùng **Java 17** để minh họa cách chọn chiến lược, tìm chính xác mọi vị trí mẫu bằng KMP hoặc suffix array, và kiểm chứng với oracle vét cạn.
+This lesson belongs to **Advanced String Processing** in Computer Science Algorithms. We establish a cost model over text size, query count, and memory; compare naive search, KMP, Z-function, suffix array, suffix automaton, suffix tree, Aho–Corasick, rolling hash, and compressed indices; outline a practical decision procedure; and then use **Java 17** to illustrate strategy selection, exact pattern location with KMP and suffix array, and verification against a brute-force oracle.
 
-**Thông điệp cốt lõi:** không có “chỉ mục tốt nhất” cho mọi bài. Cần xét **bài toán truy vấn cụ thể**, **số lần tái sử dụng chỉ mục**, **chi phí xây dựng**, **chi phí trả lời và xuất kết quả**, **bộ nhớ**, và **văn bản có bị cập nhật hay không**.
+**Core message:** there is no single “best index” for every problem. You must weigh the **specific query task**, **how many times the index is reused**, **build cost**, **query and output cost**, **memory**, and **whether the text is mutated**.
 
-## 1. Xác định workload trước khi chọn thuật toán
+## 1. Characterize the Workload Before Choosing an Algorithm
 
-Đặt:
-- `n=|T|`: độ dài văn bản T. Trong phần Java của bài, độ dài đo bằng **Unicode code point**.
-- `q`: tổng số truy vấn tìm mẫu trên cùng một phiên bản của T.
-- `P_i`: mẫu ở truy vấn thứ i, có độ dài `m_i`.
-- `k_i`: số vị trí khớp được trả về ở truy vấn thứ i.
-- `M`: ngân sách bộ nhớ cho chỉ mục.
-- `u`: số lần văn bản bị sửa trong khoảng thời gian sử dụng.
-- `\Sigma`: bảng ký tự, ảnh hưởng tới cấu trúc chuyển cạnh và chi phí so sánh.
+Let:
+- `n=|T|`: length of text T. In this lesson's Java code, length is measured in **Unicode code points**.
+- `q`: total number of pattern queries against the same version of T.
+- `P_i`: the i-th query pattern, of length `m_i`.
+- `k_i`: number of matching positions returned for the i-th query.
+- `M`: memory budget for the index.
+- `u`: number of times the text is modified during usage.
+- `\Sigma`: symbol alphabet, affecting transition structures and comparison cost.
 
-Hai tổng thường quan trọng:
+Two sums matter frequently:
 
 \[
 \sum_{i=1}^{q}m_i
-\qquad\text{và}\qquad
+\qquad\text{and}\qquad
 \sum_{i=1}^{q}k_i.
 \]
 
-Không nên chỉ nhìn `n` rồi chọn thuật toán; cùng n nhưng `q=1` và `q=100000` có tính kinh tế tiền xử lý hoàn toàn khác nhau.
+Never look solely at `n` to pick an algorithm; the same `n` with `q=1` versus `q=100000` has completely different preprocessing economics.
 
-### Những câu hỏi cần trả lời
+### Questions to Answer
 
-1. **Một mẫu hay nhiều mẫu?** Một mẫu duy nhất chạy một lần; nhiều mẫu biết sẵn và có thể xử lý đồng thời; hay mẫu đến dần sau khi văn bản đã chuẩn bị?
-2. **Văn bản tĩnh hay động?** Một tệp không đổi, các phiên bản cập nhật thỉnh thoảng, hay luồng đang nhận dữ liệu liên tục?
-3. **Loại câu hỏi:** mẫu có xuất hiện không; xuất hiện bao nhiêu lần; ở những vị trí nào; đoạn con bất kỳ; tiền tố chung; truy vấn xấp xỉ?
-4. **Số kết quả:** một truy vấn trả 0 vị trí hay hàng triệu vị trí? Dù chỉ mục tra cứu rất nhanh, **ghi ra k kết quả cần ít nhất Ω(k)** thời gian.
-5. **Bộ nhớ:** có đủ giữ chỉ mục O(n) phần tử hay không? Trong Java, `Integer[]`, đối tượng và HashMap có overhead không nhỏ.
-6. **Ký tự và chuẩn hóa:** dữ liệu là byte ASCII, Unicode code point, UTF-16, token từ ngữ, hay thứ tự từ điển theo ngôn ngữ?
-7. **Thời gian thực / latency:** cần trả một truy vấn cực nhanh, hay chỉ cần tổng thời gian cho cả batch nhỏ nhất?
-8. **Cần định vị vị trí khớp hay chỉ đếm?** Một số chỉ mục có thể kiểm tra tồn tại/đếm nhanh nhưng muốn xuất vị trí lại cần dữ liệu bổ sung.
+1. **One pattern or many patterns?** A single one-off pattern; many known patterns batch-processed simultaneously; or patterns arriving dynamically after text preparation?
+2. **Static or dynamic text?** An immutable file, occasional version updates, or a continuously arriving stream?
+3. **Query type:** does the pattern occur; how many times; at which positions; arbitrary slices; common prefixes; approximate queries?
+4. **Output size:** does a query return 0 positions or millions? Regardless of index lookup speed, **emitting k results takes at least Ω(k)** time.
+5. **Memory:** is there room for an O(n)-element index? In Java, `Integer[]`, objects, and `HashMap` carry substantial overhead.
+6. **Characters and normalization:** ASCII bytes, Unicode code points, UTF-16, word tokens, or linguistic dictionary order?
+7. **Latency vs. throughput:** must the very first query respond immediately, or does only total batch time matter?
+8. **Need exact positions or just counts?** Some indices test existence/count rapidly, yet listing positions requires extra data.
 
-**Phải biết đầu ra trước khi tối ưu cấu trúc.** Ví dụ suffix automaton rất hợp để hỏi “P có là một chuỗi con của T không?” nhưng không tự cấp phát một danh sách các vị trí bắt đầu trong thời gian O(m+k) nếu chưa bổ sung cơ chế truy vết vị trí.
+**Know your output before optimizing the structure.** For instance, a suffix automaton is great for asking “is P a substring of T?”, yet does not automatically yield a list of starting positions in `O(m+k)` without adding position-tracking mechanisms.
 
-## 2. Quét trực tiếp, KMP và Z: không cần chỉ mục lớn
+## 2. Direct Scan, KMP, and Z: No Large Index Needed
 
-### Quét ngây thơ (naive search)
+### Naive Scan
 
-Với mỗi vị trí j từ 0 tới n−m, thử so mẫu P với đoạn T bắt đầu ở j, dừng ngay khi khác.
+For each position j from 0 to `n−m`, compare pattern P with the slice of T starting at j, stopping on the first mismatch.
 
-- Một truy vấn: **O(nm)** trong trường hợp xấu.
-- Bộ nhớ phụ nếu không tính kết quả: **O(1)** cho con trỏ/so sánh.
-- Rất dễ cài, hữu ích làm **oracle để kiểm chứng** thuật toán khác.
-- Với mẫu ngắn và dữ liệu thực tế không đối kháng, nhiều phép so thất bại sớm; hiệu năng có thể tốt, nhưng **không được xem thời gian trung bình tốt là bảo đảm O(n)**.
+- One query: **O(nm)** worst case.
+- Extra memory excluding output: **O(1)** for pointers/comparisons.
+- Very easy to implement; useful as an **oracle to verify** other algorithms.
+- On short patterns and non-adversarial real data, mismatches fail early; practical performance can be good, yet **never treat good average speed as an O(n) guarantee**.
 
-Ví dụ `T="aaaaaaaa..."` và `P="aaaaab"` có thể gây rất nhiều phép so lại, làm quét trực tiếp tốn gần nm.
+For example, `T="aaaaaaaa..."` and `P="aaaaab"` force repeated comparisons, pushing naive scan close to `nm`.
 
-### KMP — xây thông tin cho mẫu, quét văn bản
+### KMP — Preprocess the Pattern, Scan the Text
 
-KMP dùng prefix function/failure links để không so lại tiền tố của mẫu khi một bước khớp thất bại.
+KMP uses a prefix function / failure links to avoid re-comparing matched prefixes of the pattern when a match fails.
 
-- Tiền xử lý **mẫu P**: O(m), lưu mảng `pi[]` O(m).
-- Quét **một văn bản T**: O(n), tìm được mọi vị trí khớp, kể cả chồng lấn.
-- Mỗi truy vấn mẫu độc lập: **O(n+m)** thời gian, O(m) bộ nhớ phụ ngoài các vị trí trả về.
-- Có thể quét T theo **luồng** mà không phải lưu cả văn bản trong một mảng chỉ mục.
+- Preprocess **pattern P**: O(m), storing `pi[]` of size O(m).
+- Scan **text T**: O(n), finding all match positions including overlaps.
+- Each independent pattern query: **O(n+m)** time, O(m) auxiliary space beyond output positions.
+- Can scan T in **streaming** fashion without holding the entire text in an index array.
 
-KMP rất phù hợp khi **q nhỏ**, T có thể đổi giữa các truy vấn, bộ nhớ hạn chế, hoặc cần triển khai an toàn với độ phức tạp tuyến tính được chứng minh.
+KMP fits well when **q is small**, T can change between queries, memory is tight, or a safe implementation with proven linear time is desired.
 
-### Z-function và chuỗi ghép
+### Z-Function and Concatenated Strings
 
-Một cách tương tự về độ phức tạp là tạo dãy `P + sentinel + T`, tính Z trên dãy, rồi kiểm tra `Z[m+1+j]≥m` cho mỗi vị trí j trong T.
+A complexity-equivalent alternative builds `P + sentinel + T`, computes Z across the combined sequence, and checks `Z[m+1+j]≥m` for each position j in T.
 
-- Mỗi truy vấn: **O(n+m)** thời gian.
-- Bản lưu toàn bộ dãy ghép và mảng Z: **O(n+m)** bộ nhớ.
-- Thuận tiện cho bài tiền tố khớp và xử lý chuỗi ghép; nhưng nếu chỉ cần quét T với ít bộ nhớ, **KMP thường thuận lợi hơn về không gian**.
+- Each query: **O(n+m)** time.
+- Storing the full concatenated sequence and Z array: **O(n+m)** space.
+- Convenient for prefix matching and concatenated-string tasks; yet when simply scanning T with minimal memory, **KMP is usually more space-friendly**.
 
-**Điểm quan trọng:** việc xây mảng pi cho từng P không phải là xây một chỉ mục lớn dùng lại cho **mọi P trên T**. Với q mẫu khác nhau, KMP/Z vẫn duyệt T về cơ bản một lần **cho mỗi mẫu**.
+**Key point:** building `pi` per P is not building a reusable text index across **all P on T**. With q distinct patterns, KMP/Z essentially scans T once **per pattern**.
 
-## 3. Chỉ mục trên văn bản: suffix array
+## 3. Text Indexing: Suffix Array
 
-**Suffix array (SA)** lưu vị trí bắt đầu của tất cả **hậu tố không rỗng** của T, theo thứ tự từ điển. Sau khi xây, mọi hậu tố có tiền tố P tạo thành **một đoạn liên tiếp trong SA**.
+A **suffix array (SA)** stores the starting positions of all **nonempty suffixes** of T in lexicographic order. Once built, all suffixes having prefix P form **one contiguous segment in SA**.
 
-Giả sử T="banana":
+Suppose `T="banana"`:
 
 ~~~text
 SA = [5,3,1,0,4,2]
@@ -92,147 +92,147 @@ rank  start  suffix
 5     2      nana
 ~~~
 
-Khi hỏi P="ana", chỉ cần **hai binary search** tìm hai biên của nhóm hậu tố bắt đầu bằng "ana". Vùng SA khớp chứa các vị trí [3,1] theo thứ tự từ điển; nếu muốn trả kết quả tăng theo vị trí văn bản, sort thành **[1,3]**.
+When querying `P="ana"`, **two binary searches** find both boundaries of the suffix group starting with `"ana"`. The matched SA slice holds positions `[3,1]` in lexicographic order; if ascending text positions are desired, sort to **[1,3]**.
 
-### Chi phí bản prefix doubling trong Java
+### Cost of Prefix Doubling in Java
 
-Bản minh họa xây SA bằng cách:
-1. Gán rank ban đầu theo giá trị code point.
-2. Lần lượt so cặp `(rank[i],rank[i+len])` với len = 1,2,4,8,...
-3. Với `i+len≥n`, dùng sentinel hạng **−1**, đứng trước mọi code point.
-4. Sort chỉ số hậu tố theo cặp rank cũ, nén rank mới, dừng khi mọi hậu tố khác hạng.
+The illustrative implementation builds SA by:
+1. Assigning initial ranks by code point value.
+2. Comparing pairs `(rank[i],rank[i+len])` for `len = 1,2,4,8,...`.
+3. For `i+len≥n`, using sentinel rank **−1**, smaller than every code point.
+4. Sorting suffix indices by old rank pairs, compressing new ranks, and stopping once all suffixes have distinct ranks.
 
-Nếu dùng `Arrays.sort(Integer[], comparator)`, mỗi vòng sort O(n log n), có O(log n) vòng:
-
-\[
-\boxed{\text{Xây SA: }O(n\log^2 n)\text{ thời gian, }O(n)\text{ bộ nhớ phụ}.}
-\]
-
-Đây là độ phức tạp **của bản Java trong bài**, không phải giới hạn tốt nhất. Có thể dùng counting/radix sort cặp hạng để đạt O(n log n), hoặc các thuật toán xây tuyến tính trong mô hình phù hợp.
-
-Với mẫu dài m:
-- **Có xuất hiện không / đếm số hậu tố khớp:** hai binary search, mỗi lần so có thể đọc tối đa m code point, nên **O(m log n)**.
-- **Trả k vị trí theo thứ tự SA:** O(m log n + k).
-- **Trả k vị trí tăng theo thứ tự trong T:** cần thêm sort k vị trí, thành **O(m log n + k log k)**.
-
-Chỉ mục **không xóa đi chi phí xuất k kết quả**. Nếu `T="aaaa..."` và `P="a"`, k≈n, thì dù tìm hai biên cực nhanh vẫn phải trả gần n vị trí.
-
-### Suffix array hợp với dạng truy vấn nào?
-
-- Cùng một T **ít hoặc không đổi**, có nhiều mẫu P đến **lần lượt và không biết trước**.
-- Cần tra tiền tố của hậu tố, đếm số lần xuất hiện, định vị vị trí.
-- Cần thêm các truy vấn như LCP, số chuỗi con phân biệt, đoạn lặp, thứ tự từ điển của chuỗi con: có thể dùng thêm **LCP và RMQ** tùy câu hỏi.
-
-Không nên xây SA chỉ vì T dài, nếu **q=1** và cần tìm một mẫu chính xác: bản KMP O(n+m) thường là lựa chọn cơ sở dễ triển khai hơn.
-
-### LCP và các phần bổ trợ có chi phí
-
-Mảng `LCP[r]` giữa hai hậu tố kề nhau theo SA có thể được xây O(n) bằng Kasai sau khi có SA. Một RMQ trên LCP giúp trả lời LCP của hai hậu tố bất kỳ, nhưng RMQ cũng cần tiền xử lý/bộ nhớ riêng. Không tính những phần bổ trợ này là “miễn phí” nếu workload không cần chúng.
-
-## 4. Suffix automaton và suffix tree: khi truy vấn thay đổi
-
-### Suffix automaton (SAM)
-
-Suffix automaton biểu diễn tất cả **chuỗi con** của một T bằng trạng thái và chuyển cạnh.
-
-- Xây dựng thường **O(n)** theo số ký tự trong mô hình giả định thao tác chuyển cạnh phù hợp; số state tối đa O(n) (thường không quá 2n−1 cho n≥2).
-- Hỏi một P có xuất hiện dưới dạng chuỗi con hay không: đi theo các cạnh ký tự, **O(m)** kỳ vọng/được bảo đảm theo cấu trúc map, tùy kiểu chuyển cạnh.
-- Có thể đếm số lần xuất hiện nếu xây thêm thông tin `endpos`/occurrence count và lan truyền đúng theo thứ tự độ dài.
-- Muốn **liệt kê vị trí bắt đầu** cần thiết kế thêm phần truy vết, không thể coi mặc định mọi truy vấn vị trí đều O(m).
-
-SAM rất đáng cân nhắc cho **rất nhiều truy vấn membership**, bài toán chuỗi con khác nhau, hoặc **văn bản chỉ được nối thêm ở cuối** và mô hình cập nhật phù hợp. Xóa/chèn giữa văn bản không thể tự giả định SAM cập nhật O(1).
-
-### Suffix tree
-
-Suffix tree nén trie của mọi hậu tố, cho phép lần theo cạnh theo các đoạn ký tự:
-- Có thuật toán xây thời gian tuyến tính trong một số giả thiết bảng chữ cái và mô hình thao tác.
-- Tìm mẫu về bản chất theo độ dài mẫu, thường **O(m)** để xác định locus, rồi còn chi phí **O(k)** nếu liệt kê k vị trí.
-- Có thể dùng cho LCP, chuỗi lặp, nhiều truy vấn chuỗi con.
-
-Đổi lại, cài đặt khá khó; số đối tượng, pointer và nhãn cạnh có thể làm bộ nhớ lớn hơn SA mảng trên thực tế. Không chọn suffix tree chỉ dựa vào cận Big-O đẹp khi bộ nhớ và độ phức tạp triển khai là hạn chế.
-
-### Khi nào SAM hơn SA?
-
-Nếu truy vấn chỉ hỏi **"P có tồn tại không?"** trên T lớn, nhiều lần, và bộ nhớ cho chuyển trạng thái phù hợp, SAM có thể trả lời O(m), không có nhân log n của binary search trên SA. Nếu cần thường xuyên **danh sách vị trí** hoặc **thứ tự từ điển của hậu tố**, SA thường là lựa chọn trực tiếp, dễ hình dung hơn.
-
-## 5. Aho–Corasick: nhiều mẫu biết trước, quét văn bản một lượt
-
-Đây là một trục quyết định **khác** với “xây chỉ mục trên T”. Nếu **cả bộ mẫu** `P_1,...,P_q` đã biết trước và cần tìm chúng trong **cùng T**, thay vì xây SA trên T, ta có thể xây **trie và failure links trên các mẫu** rồi duyệt T **một lần** bằng Aho–Corasick.
-
-Đặt `L=\sum_i |P_i|` là tổng độ dài các mẫu, `K` là tổng số kết quả khớp của mọi mẫu.
-
-Trong cách cài đặt có chuyển cạnh hiệu quả, độ phức tạp điển hình là:
+Using `Arrays.sort(Integer[], comparator)`, each round sorts in O(n log n) across O(log n) rounds:
 
 \[
-\boxed{O(L+n+K)\text{ cho xây bộ mẫu và quét văn bản},}
+\boxed{\text{SA build: }O(n\log^2 n)\text{ time, }O(n)\text{ auxiliary space}.}
 \]
 
-với chi phí chuyển trạng thái phụ thuộc cách lưu bảng chữ cái và failure transitions. Bộ nhớ theo số nút trie và các cạnh chuyển; cách lưu dense transition table có thể tốn nhiều hơn sparse map, đặc biệt trên Unicode.
+This is the complexity **of this lesson's Java code**, not the optimal bound. Counting/radix sort on rank pairs achieves O(n log n), and linear-time builders exist in suitable models.
 
-**Ưu thế thực tế:** thay vì q lần quét T bằng KMP, ta chỉ quét T một lượt cho cả q mẫu. Đây có thể là chiến lược tốt nhất khi **q rất lớn và tất cả mẫu đã được cho trước**.
+For a pattern of length m:
+- **Existence check / counting matching suffixes:** two binary searches, each comparison reading up to m code points, so **O(m log n)**.
+- **Returning k positions in SA order:** `O(m log n + k)`.
+- **Returning k positions in ascending text order:** requires sorting k positions, becoming **`O(m log n + k log k)`**.
 
-Ví dụ một bộ 10.000 từ khóa đã cố định, cần tìm mọi lần chúng xuất hiện trong một log dài: Aho–Corasick là ứng viên tự nhiên. Nếu các mẫu tới **từng truy vấn độc lập theo thời gian**, không biết trước toàn bộ, việc xây lại automaton của cả bộ mỗi lần thay đổi không còn hấp dẫn như trong batch tĩnh.
+An index **does not eliminate output cost**. If `T="aaaa..."` and `P="a"`, `k≈n`, so even instant boundary lookup must emit nearly n positions.
 
-**Chú ý:** kết quả có thể cực lớn khi nhiều mẫu có tiền tố/hậu tố trùng nhau và văn bản lặp; thuật toán vẫn phải trả `K` kết quả nếu đề yêu cầu liệt kê tất cả. Mẫu rỗng cần quy ước/hợp đồng riêng; nhiều thư viện Aho–Corasick thường không hỗ trợ mẫu rỗng giống cách đếm mọi ranh giới.
+### Which Queries Suit Suffix Arrays?
 
-### Aho xây trên mẫu, SA/SAM xây trên văn bản
+- Same **static or rarely updated T**, with many patterns P arriving **sequentially and unknown upfront**.
+- Querying prefixes of suffixes, counting occurrences, locating positions.
+- Additional queries like LCP, distinct substrings, repeated segments, substring lexicographic order: add **LCP and RMQ** as needed.
 
-Đây là khác biệt chiến lược:
-- **SA/SAM:** trả chi phí xây trên **T** để đáp ứng nhiều P bất kỳ.
-- **Aho–Corasick:** trả chi phí xây trên **tập P biết trước** để quét **T một lượt**.
-- **KMP/Z:** trả chi phí nhẹ theo từng P, duyệt T mỗi lần.
+Do not build SA just because T is long if **`q=1`** and you only need exact pattern matching: KMP in O(n+m) is the simpler baseline.
 
-Vì thế trước khi hỏi “nên xây chỉ mục gì?”, hãy xác định **bên nào được tái sử dụng**: văn bản, tập mẫu, hay cả hai.
+### LCP and Auxiliaries Have Their Own Costs
 
-## 6. Rolling hash, n-gram và chỉ mục theo độ dài cố định
+The `LCP[r]` array between adjacent suffixes in SA can be built in O(n) via Kasai after SA. An RMQ on LCP answers LCP between arbitrary suffixes, yet RMQ adds its own preprocessing and memory. Never treat these add-ons as “free” if the workload does not need them.
 
-**Rolling hash** có thể tính hash của những đoạn con bằng tiền tố băm và luỹ thừa, để so hash đoạn con trong O(1) sau tiền xử lý. Nó hữu ích cho:
-- kiểm tra đoạn con bằng nhau sau nhiều truy vấn;
-- binary search độ dài đoạn trùng;
-- gom nhóm nhiều đoạn con độ dài cố định;
-- xây bảng băm vị trí của các k-gram khi tất cả mẫu có cùng độ dài k.
+## 4. Suffix Automaton and Suffix Tree: When Queries Change
 
-Nhưng có hai lưu ý quan trọng:
-1. **Hash collision:** hai chuỗi khác nội dung có thể có cùng giá trị hash. Với yêu cầu **không được sai**, cần xác minh ký tự thật khi hash bằng nhau hoặc dùng phương án có bảo đảm.
-2. **Một bảng băm cho độ dài k** không tự nhiên là chỉ mục tổng quát tốt cho hàng nghìn mẫu với **mọi độ dài khác nhau**. Nếu tạo bảng cho mọi độ dài, chi phí lưu trữ có thể tăng đến O(n²).
+### Suffix Automaton (SAM)
 
-Đối với nhiều truy vấn chứa từ hoặc token, **inverted index** (ánh xạ token → danh sách tài liệu/vị trí) có thể hợp hơn. Nó phục vụ tìm theo **từ/cụm từ** sau tokenization, **không đồng nhất** với phép tìm chuỗi con ký tự tùy ý. Ví dụ tìm "ana" trong "banana" là substring matching; chỉ mục token theo từ "banana" không tự trả ra kết quả substring "ana".
+A suffix automaton represents all **substrings** of T via states and character transitions.
 
-### FM-index và chỉ mục nén
+- Build is typically **O(n)** in character count under suitable transition-lookup models; maximum states O(n) (at most `2n−1` for `n≥2`).
+- Testing whether P occurs as a substring: follow character transitions in **expected/guaranteed O(m)** depending on map/array transitions.
+- Can count occurrences if `endpos`/occurrence metadata is propagated in length order.
+- **Listing starting positions** requires extra position-tracing design; do not assume every location query is O(m).
 
-Với tập văn bản rất lớn và bộ nhớ quan trọng, có thể cân nhắc **FM-index** dựa trên Burrows–Wheeler transform và cấu trúc rank. Nó cho phép **backward search** để đếm/kiểm tra mẫu với không gian nén trong các cài đặt phù hợp. Tuy nhiên:
-- Chi phí thao tác phụ thuộc cấu trúc rank/select và cách mã hóa bảng chữ cái.
-- Muốn **liệt kê vị trí**, cần thêm cấu trúc lấy mẫu SA hoặc hỗ trợ locate; không được coi vị trí xuất ra miễn phí.
-- Xây chỉ mục nén, hỗ trợ Unicode/tập văn bản lớn, và cập nhật có thể phức tạp.
+SAM is compelling for **heavy membership query workloads**, distinct-substring problems, or **append-only texts** under suitable update models. Arbitrary middle insertions/deletions do not update SAM in O(1).
 
-Nếu có giới hạn RAM nghiêm ngặt và dữ liệu chủ yếu đọc, FM-index là ứng viên để nghiên cứu/benchmark. Không thể chỉ so Big-O mà bỏ qua chi phí truy xuất, tỷ lệ nén, thời gian build và độ phức tạp bảo trì.
+### Suffix Tree
 
-## 7. Bảng so sánh theo nhu cầu
+A suffix tree compresses the trie of all suffixes, allowing edge-label traversal across slices:
+- Linear-time builders exist under suitable alphabet and operational models.
+- Pattern lookup follows edge labels, typically **O(m)** to reach the locus, plus **O(k)** if listing k positions.
+- Supports LCP, repeated segments, and many substring queries.
 
-| Phương án | Tiền xử lý | Một truy vấn mẫu dài m | Bộ nhớ chỉ mục (không tính kết quả) | Điểm phù hợp |
+In exchange, implementation is tricky; object, pointer, and edge-label overhead often makes practical memory larger than array-based SA. Do not pick a suffix tree purely for an attractive Big-O bound when RAM and engineering complexity are constrained.
+
+### When Does SAM Beat SA?
+
+If queries mostly ask **“does P exist?”** repeatedly on large T and transition memory fits, SAM answers in O(m), avoiding SA's `log n` binary search factor. If you frequently need **position lists** or **suffix lexicographic order**, SA is usually more direct and transparent.
+
+## 5. Aho–Corasick: Many Known Patterns, Single Text Scan
+
+This represents a **different** decision axis from “indexing T”. When **the entire pattern set** `P_1,...,P_q` is known upfront and searched in **the same T**, instead of indexing T with SA, build a **trie and failure links over the patterns** and scan T **once** with Aho–Corasick.
+
+Let `L=\sum_i |P_i|` be total pattern length and `K` be total matches across all patterns.
+
+With efficient transitions, typical complexity is:
+
+\[
+\boxed{O(L+n+K)\text{ to build over patterns and scan text},}
+\]
+
+with transition cost depending on alphabet representation and failure handling. Space scales with trie nodes and transitions; dense transition tables consume far more space than sparse maps, especially on Unicode.
+
+**Practical advantage:** instead of q KMP scans of T, T is scanned just once for all q patterns. This is often the best strategy when **q is large and all patterns are known beforehand**.
+
+For example, a fixed dictionary of 10,000 keywords to locate inside a long log: Aho–Corasick is a natural fit. If patterns arrive **one by one independently over time**, rebuilding the multi-pattern automaton on every change is far less attractive than in a static batch.
+
+**Warning:** outputs can explode when many patterns share prefixes/suffixes on repetitive text; the algorithm still emits `K` results if all matches are requested. Empty patterns need a separate contract; many Aho–Corasick libraries do not treat empty patterns as matching every boundary.
+
+### Aho Indexes Patterns; SA/SAM Index Text
+
+This is the strategic distinction:
+- **SA/SAM:** pays build cost on **T** to answer arbitrary future P.
+- **Aho–Corasick:** pays build cost on **known pattern set P** to scan **T once**.
+- **KMP/Z:** pays tiny cost per P, scanning T each time.
+
+Before asking “which index should I build?”, identify **which side is reused**: the text, the pattern set, or both.
+
+## 6. Rolling Hash, n-Grams, and Fixed-Length Indices
+
+**Rolling hash** computes slice hashes from prefix hashes and powers to compare slice hashes in O(1) after preprocessing. It helps for:
+- testing slice equality across many queries;
+- binary searching common-segment length;
+- grouping many fixed-length slices;
+- building a position hash table of k-grams when all patterns have fixed length k.
+
+Two crucial caveats:
+1. **Hash collisions:** distinct strings can share identical hashes. When **zero errors** are allowed, verify characters on hash hits or use an exact method.
+2. **A hash table for length k** does not generalize cleanly to thousands of patterns of **varying lengths**. Indexing every length scales storage up to O(n²).
+
+For queries matching whole words or tokens, an **inverted index** (token → document/position list) often fits better. It searches **words/phrases** post-tokenization, which is **not identical** to arbitrary character-level substring matching. Searching `"ana"` inside `"banana"` is substring matching; a word index on `"banana"` will not find `"ana"`.
+
+### FM-Index and Compressed Indices
+
+For huge texts where memory is critical, consider an **FM-index** based on the Burrows–Wheeler transform and rank structures. It enables **backward search** to count/test patterns in compressed space in appropriate implementations. However:
+- Operation cost depends on rank/select structures and alphabet encoding.
+- **Listing positions** requires SA sampling or locate structures; output location is not free.
+- Building compressed indices, handling Unicode/large texts, and updating can be complex.
+
+Under strict RAM budgets on mostly read-only data, FM-index is worth studying and benchmarking. Never compare Big-O alone while ignoring access latency, compression ratio, build time, and maintenance complexity.
+
+## 7. Practical Comparison Table
+
+| Approach | Preprocessing | Single length-m pattern query | Index memory (excluding results) | Best fit |
 | --- | --- | --- | --- | --- |
-| Quét trực tiếp | O(1) | O(nm) xấu nhất | O(1) | Thử nghiệm, oracle, mẫu nhỏ |
-| KMP | O(m) cho từng mẫu | O(n+m) | O(m) | Ít truy vấn, streaming, T thay đổi |
-| Z với P + sentinel + T | O(n+m) mỗi lần | O(n+m) | O(n+m) | Bài tiền tố, chuỗi ghép |
-| Suffix array (bản comparator) | O(n log²n) cho T | O(m log n + k log k) để trả k vị trí tăng dần | O(n) | T tĩnh, nhiều P độc lập, cần vị trí |
-| Suffix automaton | Thường O(n) trên T | O(m) tìm tồn tại, không gồm locate | O(n) state/transitions ở mô hình phù hợp | Nhiều truy vấn membership |
-| Suffix tree | Có thuật toán O(n) xây | O(m+k) khi tìm và xuất vị trí | O(n), hằng số lớn | Truy vấn tiền tố hậu tố phức tạp |
-| Aho–Corasick | O(L) hoặc có thêm chi phí theo alphabet | Quét một lượt T: O(n+K) sau build | O(L) nodes/transitions tùy cài đặt | Bộ nhiều mẫu **biết trước** |
-| Hash k-gram | O(n) cho một k | Truy xuất hash và xác minh ứng viên, chi phí phụ thuộc số ứng viên | O(n) cho k cố định | Rất nhiều mẫu cùng chiều dài |
-| FM-index | Theo cài đặt | Backward search theo m và cấu trúc rank; locate cộng thêm | Dạng nén | Văn bản rất lớn, truy vấn đọc |
-| Inverted index | Theo số token/dữ liệu | Tra token/postings, không phải substring bất kỳ | Theo postings | Tìm từ/ngữ nghĩa token |
+| Direct scan | O(1) | O(nm) worst case | O(1) | Prototyping, oracle, tiny patterns |
+| KMP | O(m) per pattern | O(n+m) | O(m) | Few queries, streaming, mutating T |
+| Z on `P + sentinel + T` | O(n+m) per query | O(n+m) | O(n+m) | Prefix problems, concatenated strings |
+| Suffix array (comparator build) | O(n log²n) on T | `O(m log n + k log k)` for k sorted positions | O(n) | Static T, many ad-hoc P, positions needed |
+| Suffix automaton | Typically O(n) on T | O(m) existence, excluding locate | O(n) states/transitions in suitable model | Heavy membership queries |
+| Suffix tree | O(n) builders exist | O(m+k) to locate and list | O(n), large constant | Complex prefix/suffix queries |
+| Aho–Corasick | O(L) or alphabet-dependent | One scan of T: O(n+K) post-build | O(L) nodes/transitions | Large **known** pattern batch |
+| k-gram hash | O(n) for fixed k | Hash lookup + candidate verification | O(n) for fixed k | Many patterns of identical length |
+| FM-index | Implementation-dependent | Backward search via m + rank; locate extra | Compressed | Massive texts, read-heavy queries |
+| Inverted index | Token/data dependent | Token/postings lookup, not arbitrary substring | Postings size | Word/token semantic search |
 
-**Chú giải:** k trong cột thời gian là số lần khớp được trả về; L là tổng độ dài của các mẫu đã biết, K là tổng số kết quả khi quét nhiều mẫu. Các cận của SAM, suffix tree và Aho giả định cấu trúc chuyển cạnh tương ứng có chi phí phù hợp; trên bảng chữ cái Unicode hoặc sparse maps, hằng số/cận có thể thay đổi.
+**Notes:** k is returned match count; L is total length of known patterns; K is total batch matches. Bounds for SAM, suffix tree, and Aho assume appropriate transition structures; on Unicode or sparse maps, constants/bounds vary.
 
-## 8. Công thức hòa vốn (break-even) cho chỉ mục
+## 8. Break-Even Formula for Indexing
 
-Để so một chiến lược **quét từng truy vấn** với một chiến lược **xây chỉ mục trên T**, đặt:
-- `B`: chi phí xây chỉ mục một lần.
-- `S`: chi phí quét một truy vấn **không có chỉ mục**.
-- `R`: chi phí trả lời một truy vấn **sau khi có chỉ mục**.
-- `q`: số truy vấn được thực hiện trên **cùng phiên bản văn bản**.
+To compare **per-query scanning** against **building an index on T**, let:
+- `B`: one-time index build cost.
+- `S`: cost of scanning one query **without an index**.
+- `R`: cost of answering one query **with the index**.
+- `q`: number of queries executed against **the same text version**.
 
-Tổng chi phí xấp xỉ:
+Approximate total cost:
 
 \[
 C_{scan}=qS,
@@ -240,23 +240,23 @@ C_{scan}=qS,
 C_{index}=B+qR.
 \]
 
-Chỉ mục có lợi về tổng chi phí khi:
+Indexing wins on total cost when:
 
 \[
 B+qR<qS.
 \]
 
-Nếu `S>R`, chuyển vế:
+If `S>R`, rearranging gives:
 
 \[
 \boxed{q>\frac{B}{S-R}.}
 \]
 
-Đây là **ngưỡng số truy vấn hòa vốn**, về ý tưởng. Nếu `S≤R`, chỉ mục không có lợi theo mô hình chi phí đơn giản đó. Dĩ nhiên phải **đủ bộ nhớ** và không bị chi phí cập nhật làm mất lợi ích.
+This is the conceptual **break-even query threshold**. If `S≤R`, indexing never pays off under this simple cost model. Naturally, **memory must suffice** and update rebuilds must not erase the benefit.
 
-### Mô hình đơn vị thao tác minh họa cho SA
+### Illustrative Operation-Count Model for SA
 
-Đặt một truy vấn có mẫu trung bình dài `\bar m` và dùng bản SA comparator:
+Assume average pattern length `\bar m` and comparator-based SA:
 
 \[
 B\approx n(\log_2 n)^2,\quad
@@ -264,7 +264,7 @@ S\approx n+\bar m,\quad
 R\approx \bar m\log_2 n.
 \]
 
-Khi đó:
+Then:
 
 \[
 C_{scan}\approx q(n+\bar m),\qquad
@@ -272,106 +272,106 @@ C_{SA}\approx n(\log_2 n)^2+
 q\bar m\log_2 n.
 \]
 
-Đây **chỉ là mô hình tính toán/giáo dục**, không phải thời gian đo thực tế. Nó **bỏ qua** hằng số của comparator, cấp phát/GC trong Java, chi phí truy cập bộ nhớ, sort k vị trí kết quả, sự khác nhau của độ dài mẫu và các tối ưu chỉ mục khác.
+This is **purely an educational analytical model**, not measured wall-clock time. It **ignores** comparator constants, Java allocation/GC, memory locality, sorting k output positions, pattern-length variance, and other index optimizations.
 
-Với `n=1.000.000`, `\bar m=8`, `\log_2 n≈20`:
-- Xây SA theo mô hình: khoảng `1.000.000×20²=400.000.000` đơn vị.
-- Một lần quét KMP: khoảng `1.000.008` đơn vị.
-- Một truy vấn SA: khoảng `8×20=160` đơn vị chưa tính xuất kết quả.
-- Ngưỡng hòa vốn theo mô hình nằm quanh **400 truy vấn**.
+For `n=1,000,000`, `\bar m=8`, `\log_2 n≈20`:
+- SA build in model: roughly `1,000,000×20²=400,000,000` units.
+- One KMP scan: roughly `1,000,008` units.
+- One SA query: roughly `8×20=160` units before emitting results.
+- Model break-even lies around **400 queries**.
 
-Vì thế:
-- Chỉ **q=2** truy vấn: quét KMP hai lần là lựa chọn hợp lý.
-- **q=5.000** truy vấn độc lập trên T tĩnh, bộ nhớ đủ: xây SA trở nên hấp dẫn.
-- Nếu cả 5.000 mẫu đã biết sẵn và chỉ cần quét T một lần, **Aho–Corasick có thể còn phù hợp hơn**.
+Thus:
+- Only **`q=2`** queries: running KMP twice is sensible.
+- **`q=5,000`** independent queries on static T with sufficient RAM: building SA becomes attractive.
+- If all 5,000 patterns are known upfront and T is scanned once, **Aho–Corasick can fit even better**.
 
-Không nên biến ngưỡng 400 thành một quy tắc cố định cho mọi máy hay dữ liệu. Nó thay đổi rất mạnh theo thuật toán xây SA, độ dài trung bình/độ phân bố mẫu, số kết quả, JVM warm-up, cache, cách đọc/ghi và ngân sách RAM.
+Never turn 400 into a rigid universal rule across machines or datasets. It shifts dramatically with SA builder choice, pattern-length distribution, result counts, JVM warm-up, cache behavior, I/O, and RAM budget.
 
-### Những chi phí dễ bị quên
+### Easily Overlooked Costs
 
-**Chi phí kết quả.** Nếu một mẫu xuất hiện k lần, dù chỉ mục xác định nhanh đoạn hậu tố khớp, vẫn phải tạo, lưu, truyền hoặc in k vị trí. Khi k gần n, phần xuất kết quả có thể áp đảo thời gian tra cứu.
+**Output cost.** If a pattern occurs k times, no matter how quickly the index locates the matching suffix interval, k positions must still be allocated, stored, transmitted, or printed. When k approaches n, output generation dominates lookup time.
 
-**Chi phí cập nhật.** Với T sửa u lần, suffix array thường phải xây lại sau mỗi phiên bản mới nếu không có kỹ thuật duy trì động. Tổng chi phí có thể thành `(u+1)B`, chứ không còn B. Nếu mỗi phiên bản chỉ có vài truy vấn, việc tái xây chỉ mục nhiều lần không đáng.
+**Update cost.** If T is edited u times, a static suffix array usually must be rebuilt per version unless dynamic maintenance is implemented. Total build cost can become `(u+1)B`, not B. If each version sees only a few queries, repeated rebuilds do not pay off.
 
-**Bộ nhớ.** Big-O O(n) không tự bảo đảm vừa RAM. Trong Java, một mảng `int[]` n phần tử dùng khoảng 4n byte cho payload; nhiều mảng, `Integer[]`, object boxing, SA/LCP và overhead GC làm bộ nhớ thực tế cao hơn đáng kể. Khi n=10⁷ hoặc hơn, cần ước lượng byte và benchmark.
+**Memory.** Big-O O(n) does not guarantee fitting in RAM. In Java, an `int[]` of n elements uses ~4n bytes of payload; multiple arrays, `Integer[]` boxing, SA/LCP, and GC overhead push real memory far higher. For `n=10⁷` or above, estimate byte footprints and benchmark.
 
-**Trạng thái cache và latency.** Chi phí tổng thời gian q truy vấn không đồng nghĩa độ trễ của **truy vấn đầu tiên**. Xây chỉ mục trước khi trả câu hỏi đầu có thể không phù hợp một hệ thống bắt buộc phản hồi ngay.
+**Cold-start latency vs. throughput.** Total time across q queries differs from **first-query latency**. Building an index upfront before answering the first question may violate strict real-time responsiveness requirements.
 
-## 9. Quy trình chọn chiến lược
+## 9. Strategy Selection Procedure
 
-**Bước 1 — Xác định chính xác bài toán.** Nếu đề chỉ hỏi substring exact match, các phương án trên phù hợp. Nếu muốn tìm không dấu, fuzzy match, edit distance, token search hay xếp hạng tài liệu, phải thay đổi mô hình trước.
+**Step 1 — Pin down the exact problem.** If exact substring matching is asked, the options above apply. If accent-insensitive matching, fuzzy search, edit distance, token search, or document ranking is desired, change the problem model first.
 
-**Bước 2 — Kiểm tra tính sẵn có của mẫu.**
-- **Một/một vài mẫu, chưa cần tái sử dụng:** KMP hoặc Z, đôi khi brute force đủ.
-- **Rất nhiều mẫu biết trước và quét một văn bản/batch:** Aho–Corasick.
-- **Mẫu đến về sau, độc lập, T dùng lâu và ít thay đổi:** chỉ mục trên T như SA hoặc SAM.
+**Step 2 — Check pattern availability.**
+- **One or a few patterns, no reuse:** KMP or Z, sometimes brute force suffices.
+- **Many known patterns scanning a text/batch:** Aho–Corasick.
+- **Ad-hoc patterns arriving later against long-lived, rarely updated T:** text index like SA or SAM.
 
-**Bước 3 — Chốt loại câu hỏi.**
-- Chỉ tồn tại hay không: SAM có thể rất mạnh khi có nhiều truy vấn.
-- Cần danh sách vị trí: SA hỗ trợ trực tiếp đoạn kết quả; KMP vẫn đơn giản cho q nhỏ.
-- Cần LCP, thứ tự hậu tố, số chuỗi con phân biệt: SA + LCP đáng xem xét.
-- Cần tìm token trong nhiều tài liệu: inverted index thay vì suffix structure của từng ký tự.
-- Cần nén trên bộ dữ liệu rất lớn: cân nhắc FM-index và chi phí locate.
+**Step 3 — Lock down query semantics.**
+- Existence only: SAM can excel under heavy queries.
+- Position lists required: SA directly yields match slices; KMP remains simple for small q.
+- LCP, suffix order, distinct substrings: SA + LCP is worth considering.
+- Token search across documents: inverted index instead of character-level suffix structures.
+- Compression on massive read-only corpora: consider FM-index and locate cost.
 
-**Bước 4 — Kiểm tra vòng đời văn bản.**
-- T tĩnh: index-build amortization dễ tính.
-- T chỉ nối thêm: KMP streaming cho luồng truy vấn; SAM có thể hỗ trợ nối thêm với một số mục tiêu.
-- T liên tục chèn/xóa giữa: SA tĩnh phải xây lại; xem xét phương án cập nhật động chuyên biệt hoặc quét theo lần.
+**Step 4 — Check text lifecycle.**
+- Static T: index-build amortization is straightforward.
+- Append-only T: streaming KMP for query streams; SAM supports appending for some targets.
+- Frequent middle insertions/deletions: static SA must rebuild; consider specialized dynamic indices or per-query scans.
 
-**Bước 5 — Tính ngưỡng và bộ nhớ.** Ước lượng q, phân bố m, k, số phiên bản, byte index. Loại phương án vượt RAM hoặc latency. Đừng coi số truy vấn quá khứ là số truy vấn chắc chắn sẽ đến trong tương lai.
+**Step 5 — Check break-even and memory.** Estimate q, distributions of m and k, version count, and index bytes. Eliminate options exceeding RAM or latency limits. Never mistake past query counts for guaranteed future query volume.
 
-**Bước 6 — Benchmark trên dữ liệu đại diện.** Đo riêng thời gian build, thời gian từng truy vấn, tổng thời gian, p95 latency, peak memory/GC và tốc độ xuất kết quả. Warm-up JVM hợp lý; dùng cùng tập mẫu và cùng yêu cầu đầu ra khi so.
+**Step 6 — Benchmark on representative data.** Measure build time, per-query time, total time, p95 latency, peak heap/GC, and output emission speed separately. Warm up the JVM appropriately and keep patterns and output formats identical when comparing.
 
-**Bước 7 — Xác minh tính đúng bằng oracle.** Với dữ liệu nhỏ, so tất cả vị trí của KMP/SA/Aho... với so khớp trực tiếp; có mẫu rỗng, Unicode và các lần khớp chồng lấn.
+**Step 7 — Verify correctness via an oracle.** On small data, check all returned positions from KMP/SA/Aho against direct matching, including empty patterns, Unicode, and overlapping hits.
 
-### Cây quyết định tóm tắt
+### Summary Decision Tree
 
 ~~~text
-Có q truy vấn cần xử lý?
-├─ Không → không cần xây chỉ mục
-└─ Có
-   ├─ T cập nhật thường xuyên?
-   │  └─ Có → ưu tiên quét/KMP hoặc cấu trúc động phù hợp
-   ├─ Bộ nhớ không đủ cho chỉ mục?
-   │  └─ Có → KMP/streaming, cân nhắc cấu trúc nén
-   ├─ Tất cả mẫu đã biết trước và cùng được quét?
-   │  └─ Có → cân nhắc Aho–Corasick
-   └─ Mẫu đến độc lập trên T tĩnh
-      ├─ q dưới ngưỡng hòa vốn → KMP/Z
-      └─ q vượt ngưỡng và đủ RAM
-         ├─ Cần vị trí/thứ tự suffix → suffix array
-         ├─ Chủ yếu hỏi tồn tại → suffix automaton
-         └─ Corpus nén cực lớn → FM-index
+Are there q queries to process?
+├─ No → no index needed
+└─ Yes
+   ├─ Does T update frequently?
+   │  └─ Yes → prefer scan/KMP or suitable dynamic structure
+   ├─ Insufficient memory for an index?
+   │  └─ Yes → KMP/streaming, consider compressed structures
+   ├─ Are all patterns known upfront and scanned together?
+   │  └─ Yes → consider Aho–Corasick
+   └─ Independent patterns arriving on static T
+      ├─ q below break-even → KMP/Z
+      └─ q above break-even and sufficient RAM
+         ├─ Need positions / suffix order → suffix array
+         ├─ Mostly existence queries → suffix automaton
+         └─ Massive compressed corpus → FM-index
 ~~~
 
-Cây này giúp **thu hẹp lựa chọn**, không phải thuật toán chọn tuyệt đối. Trong trường hợp ranh giới, benchmark luôn có giá trị hơn việc dùng một ngưỡng cứng.
+This tree helps **narrow choices**, not act as an absolute rule. On borderline cases, benchmarking always beats a rigid heuristic threshold.
 
-## 10. Case study: ba workload, cùng một văn bản
+## 10. Case Study: Three Workloads, One Text
 
-Giả sử hệ thống có T dài khoảng **một triệu code point**, mẫu trung bình dài 8.
+Suppose a system holds T of roughly **one million code points**, with average pattern length 8.
 
-| Workload | Mục tiêu | Lựa chọn cần cân nhắc |
+| Workload | Goal | Choices to consider |
 | --- | --- | --- |
-| **A:** 2 truy vấn, T đọc một lần | Tìm tất cả vị trí hai mẫu | KMP hai lần; xây SA khó hoàn vốn |
-| **B:** 5.000 truy vấn đến từ người dùng theo thời gian, T không đổi | Tìm vị trí nhiều P khác nhau | SA có thể hoàn vốn và giảm thời gian truy vấn |
-| **C:** 5.000 mẫu biết trước, cần tìm tất cả trong một lượt quét | Quét batch từ khóa | Aho–Corasick thường rất đáng cân nhắc |
+| **A:** 2 queries, T read once | Find all positions of two patterns | Run KMP twice; building SA is unlikely to pay off |
+| **B:** 5,000 user queries over time, T unchanged | Find positions of many distinct P | SA can amortize build cost and cut query time |
+| **C:** 5,000 known patterns, find all in one pass | Batch keyword scan | Aho–Corasick is often a very strong fit |
 
-Nếu T đổi sau mỗi 3 truy vấn, workload B trở thành nhiều phiên bản khác nhau. Phải tính lại lợi ích chỉ mục theo **q trên từng phiên bản**, không dùng q cộng gộp mọi phiên bản.
+If T changes every 3 queries, Workload B fragments into many versions. You must compute indexing benefit using **q per version**, never q summed across all versions.
 
-Nếu workload B chỉ hỏi **mẫu có tồn tại không**, không cần vị trí, một suffix automaton có thể thay đổi lựa chọn. Nếu workload B chủ yếu có mẫu "a" trong văn bản toàn chữ a, số vị trí kết quả k rất lớn, việc xây SA không loại bỏ thời gian xuất kết quả.
+If Workload B asks only **whether a pattern exists**, needing no positions, a suffix automaton changes the trade-off. If Workload B mostly queries `"a"` in an all-`'a'` text, output size k is huge, and building SA will not eliminate output emission time.
 
-### Khi một truy vấn chỉ cần số lượng khớp
+### When a Query Needs Only Match Count
 
-Trong suffix array, hai biên `[lo,hi)` chứa tất cả hậu tố bắt đầu bằng P, nên số lần xuất hiện bằng **hi−lo**, không cần sort/vật chất hóa k vị trí. Tùy ứng dụng, **đếm k** có thể nhanh hơn rất nhiều so với **liệt kê k**. Trong Java minh họa dưới đây, phương thức trả **tất cả vị trí**, vì thế còn chi phí sort kết quả.
+In a suffix array, bounds `[lo,hi)` bracket all suffixes starting with P, so the occurrence count equals **`hi−lo`** without sorting or materializing k positions. Depending on the application, **counting k** can be dramatically faster than **listing k**. In the Java demo below, the method returns **all positions**, hence incurring result-sorting cost.
 
-## 11. Java 17: cùng một text, KMP và suffix array
+## 11. Java 17: Same Text, KMP and Suffix Array
 
-Chương trình đầy đủ sau có ba phần tách biệt:
-1. **Công cụ quyết định minh họa** `recommend` dùng mô hình chi phí build/quét/truy vấn, phân biệt T thay đổi, bộ mẫu biết trước, và giới hạn RAM. Nó chỉ trả **gợi ý**, không phải bằng chứng phương án nhanh nhất.
-2. Hai thuật toán **đã cài đầy đủ và thực thi được**: KMP không xây chỉ mục trên T và prefix-doubling suffix array có thể dùng lại cho nhiều mẫu. Chương trình **không cài đặt Aho–Corasick**, dù bộ gợi ý có thể đề xuất nó cho workload nhiều mẫu biết trước.
-3. Bộ kiểm thử độc lập dùng `naiveMatches` và `naiveSuffixArray` để so kết quả của KMP và SA.
+The complete program below has three distinct parts:
+1. **Illustrative decision helper** `recommend` using a build/scan/query cost model accounting for mutating T, upfront pattern batches, and RAM limits. It returns **a recommendation**, not a proof of fastest execution.
+2. Two **fully implemented, runnable algorithms**: non-indexing KMP on T and a reusable prefix-doubling suffix array supporting multiple patterns. The program **does not implement Aho–Corasick**, even though `recommend` may suggest it for known-batch workloads.
+3. Independent test suite using `naiveMatches` and `naiveSuffixArray` to verify KMP and SA outputs.
 
-Các vị trí trả về đều là **0-based Unicode code point offset**. Hàm đổi sang **UTF-16 Java String offset** được cung cấp riêng. Mẫu rỗng được quy định khớp tại **n+1 ranh giới**, kể cả sau ký tự cuối của text.
+All returned positions are **0-based Unicode code point offsets**. Conversion to **UTF-16 Java String offsets** is provided separately. By convention, the empty pattern matches at **all `n+1` boundaries**, including after the final character.
 
 ~~~java
 import java.util.ArrayList;
@@ -387,8 +387,8 @@ public class ChoosingTextIndexDemo {
         SUFFIX_ARRAY
     }
 
-    // Heuristic giao duc, KHONG phai benchmark.
-    // canKeepIndex: du RAM cho persistent text index.
+    // Educational heuristic, NOT a benchmark.
+    // canKeepIndex: enough RAM for a persistent text index.
     static Recommendation recommend(
             long n, long q, long averagePatternLength,
             boolean textChanges,
@@ -438,8 +438,8 @@ public class ChoosingTextIndexDemo {
         return result;
     }
 
-    // O(n+m), khong xay chi muc lau dai tren text.
-    // Xuat moi vi tri, ke ca khop chong lan.
+    // O(n+m), builds no persistent index on text.
+    // Outputs every position, including overlapping matches.
     static int[] kmp(int[] text, int[] p) {
         int n = text.length, m = p.length;
         if (m == 0) return boundaries(n);
@@ -462,7 +462,7 @@ public class ChoosingTextIndexDemo {
             if (text[i] == p[j]) j++;
             if (j == m) {
                 hits.add(i - m + 1);
-                // Cho phep lan khop tiep theo CHONG LAN.
+                // Allow OVERLAPPING subsequent matches.
                 j = pi[j - 1];
             }
         }
@@ -486,7 +486,7 @@ public class ChoosingTextIndexDemo {
         return listToArray(hits);
     }
 
-    // So sanh suffix truc tiep, CHI DUNG LAM ORACLE.
+    // Direct suffix comparison, FOR ORACLE USE ONLY.
     static int compareSuffix(int[] text, int a, int b) {
         while (a < text.length && b < text.length) {
             if (text[a] != text[b]) {
@@ -513,7 +513,7 @@ public class ChoosingTextIndexDemo {
         return sa;
     }
 
-    // Xay SA prefix doubling: O(n log^2 n) thoi gian.
+    // Prefix doubling SA build: O(n log^2 n) time.
     static int[] buildSuffixArray(int[] text) {
         int n = text.length;
         if (n == 0) return new int[0];
@@ -584,7 +584,7 @@ public class ChoosingTextIndexDemo {
             return kmp(text, points(pattern));
         }
 
-        // 0 neu pattern la tien to cua suffix.
+        // 0 if pattern is a prefix of suffix.
         int compareSuffixPrefix(int start, int[] p) {
             int available = text.length - start;
             for (int j = 0; j < p.length; j++) {
@@ -596,7 +596,7 @@ public class ChoosingTextIndexDemo {
             return 0;
         }
 
-        // 2 binary search, sau do sort ket qua theo vi tri.
+        // 2 binary searches, then sort results by text position.
         int[] suffixArrayFind(String pattern) {
             int[] p = points(pattern);
             int n = sa.length;
@@ -630,7 +630,7 @@ public class ChoosingTextIndexDemo {
             return hits;
         }
 
-        // Doi 0-based code-point offset sang Java UTF-16.
+        // Convert 0-based code-point offsets to Java UTF-16.
         int[] toUtf16Offsets(int[] positions) {
             int[] offsets = new int[text.length + 1];
             for (int i = 0; i < text.length; i++) {
@@ -724,7 +724,7 @@ public class ChoosingTextIndexDemo {
     static Stats verify() {
         Counter c = new Counter();
 
-        // 255 text (do dai 0..7) va 63 mau (0..5).
+        // 255 texts (length 0..7) and 63 patterns (0..5).
         List<String> texts2 =
                 allWords(new String[]{"a", "b"}, 7);
         List<String> pats2 =
@@ -733,7 +733,7 @@ public class ChoosingTextIndexDemo {
             checkText(text, pats2, c);
         }
 
-        // 364 text (0..5) va 121 mau (0..4).
+        // 364 texts (0..5) and 121 patterns (0..4).
         List<String> texts3 =
                 allWords(new String[]{"a", "b", "c"}, 5);
         List<String> pats3 =
@@ -742,7 +742,7 @@ public class ChoosingTextIndexDemo {
             checkText(text, pats3, c);
         }
 
-        // 1.200 cap Unicode xac dinh, code-point dai 0..19/0..7.
+        // 1,200 deterministic Unicode pairs, code-point length 0..19 / 0..7.
         String[] symbols = {
             "a", "b", "🙂", "🍎", "ắ", "é", "#", "𝄞"
         };
@@ -761,8 +761,8 @@ public class ChoosingTextIndexDemo {
                     List.of(p.toString()), c);
         }
 
-        // 255 + 364 + 1200 = 1819 van ban.
-        // 255*63 + 364*121 + 1200 = 61309 truy van.
+        // 255 + 364 + 1200 = 1819 texts.
+        // 255*63 + 364*121 + 1200 = 61309 queries.
         if (c.texts != 1819 || c.queries != 61309) {
             throw new AssertionError(
                     "Unexpected verification counts");
@@ -837,14 +837,14 @@ public class ChoosingTextIndexDemo {
 }
 ~~~
 
-Lưu mã vào tệp **ChoosingTextIndexDemo.java** và chạy bằng JDK 17 trở lên:
+Save to **`ChoosingTextIndexDemo.java`** and run with JDK 17 or newer:
 
 ~~~bash
 javac ChoosingTextIndexDemo.java
 java ChoosingTextIndexDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 banana.sa=[5, 3, 1, 0, 4, 2]
@@ -870,232 +870,232 @@ verifiedTexts=1819
 verifiedQueries=61309
 ~~~
 
-### Giải thích output
+### Output Explanation
 
-- `banana.sa=[5,3,1,0,4,2]` là thứ tự vị trí bắt đầu các hậu tố của "banana" theo từ điển.
-- Với mẫu "ana" trong "banana", KMP và suffix array đều tìm vị trí `[1,3]`. Trong "banana🍎banana", hai thuật toán cùng trả `[1,3,8,10]` theo **code point**.
-- Chuỗi "banana🍎banana" có **13 code point nhưng 14 UTF-16 char**, vì 🍎 là một code point ngoài BMP, chiếm hai char. Vị trí "ana" theo UTF-16 là `[1,3,9,11]`.
-- Mẫu "ban" nằm tại `[0,7]` theo code point; mẫu rỗng trả mọi ranh giới `0..13`; mẫu "zz" không có lần xuất hiện.
-- `recommend.few` khuyến nghị KMP vì quá ít truy vấn để bù chi phí xây chỉ mục; `recommend.many` gợi ý suffix array với q lớn, text tĩnh và đủ RAM.
-- `recommend.batch` gợi ý **Aho–Corasick** khi mẫu đã biết trước. **Không có code Aho–Corasick trong chương trình**; đây chỉ là nhánh khuyến nghị theo workload.
-- `recommend.mutable` ưu tiên KMP khi T thay đổi; `recommend.lowMemory` chọn cách không giữ chỉ mục; `recommend.zero` không xây gì khi không có truy vấn.
-- `verifiedTexts` và `verifiedQueries` là số kiểm thử thực hiện, **không phải benchmark thời gian**.
+- `banana.sa=[5,3,1,0,4,2]` is the lexicographic starting-position order of `"banana"`'s suffixes.
+- For `"ana"` in `"banana"`, both KMP and suffix array find `[1,3]`. In `"banana🍎banana"`, both return `[1,3,8,10]` in **code points**.
+- `"banana🍎banana"` has **13 code points yet 14 UTF-16 `char`s**, because `🍎` is a non-BMP code point taking two `char`s. Positions of `"ana"` in UTF-16 are `[1,3,9,11]`.
+- `"ban"` sits at `[0,7]` in code points; empty pattern returns all boundaries `0..13`; `"zz"` has no occurrences.
+- `recommend.few` suggests KMP because too few queries arrive to amortize index build cost; `recommend.many` suggests suffix array for large q, static text, and sufficient RAM.
+- `recommend.batch` suggests **Aho–Corasick** when patterns are known upfront. **There is no Aho–Corasick code in this program**; it is solely a workload recommendation branch.
+- `recommend.mutable` prefers KMP when T changes; `recommend.lowMemory` avoids keeping an index; `recommend.zero` builds nothing when no queries arrive.
+- `verifiedTexts` and `verifiedQueries` count executed verification checks, **not a timing benchmark**.
 
-### Hai điểm kỹ thuật đáng chú ý trong Java
+### Two Technical Details Worth Noting in Java
 
-**1. KMP với khớp chồng lấn.** Sau khi đã khớp hết m ký tự, chương trình đặt `j=pi[j−1]`, không đặt về 0. Nhờ đó với T="aaaa", P="aa" nó trả `[0,1,2]`.
+**1. KMP with overlapping matches.** After matching all m characters, the code sets `j=pi[j−1]` rather than resetting to 0. Hence on `T="aaaa"`, `P="aa"`, it returns `[0,1,2]`.
 
-**2. Suffix array với snapshot rank cũ.** Trong mỗi vòng doubling, comparator giữ tham chiếu `oldRank` cố định; chỉ sau khi sort và nén rank mới thay rank. Các hạng ngoài mảng là −1, đảm bảo hậu tố ngắn hơn đứng trước khi tiền tố bằng nhau.
+**2. Suffix array with oldRank snapshots.** In each doubling round, the comparator holds a fixed `oldRank` reference; `rank` updates only after sorting and rank compression finish. Out-of-bounds ranks are `−1`, ensuring shorter prefix suffixes come first.
 
-Một chi tiết khác: `suffixArrayFind` dùng comparator trả **0 khi P là tiền tố của suffix**, không đòi cả suffix bằng P. Đó là điều kiện đúng để các suffix chứa mẫu tạo một đoạn liên tiếp, sau đó tìm hai biên bằng binary search.
+Another detail: `suffixArrayFind` uses a comparator returning **0 when P is a prefix of the suffix**, without requiring the entire suffix to equal P. That ensures matching suffixes form one contiguous range, located via two binary searches.
 
-## 12. Kiểm thử độc lập trên 61.309 truy vấn
+## 12. Independent Verification Across 61,309 Queries
 
-Để phát hiện lỗi so sánh, ranh giới, chồng lấn và Unicode, bài dùng **oracle độc lập**:
-- `naiveSuffixArray` sort hậu tố bằng cách so trực tiếp từng code point tới khi khác nhau hoặc có hậu tố kết thúc.
-- `naiveMatches` thử mọi vị trí bắt đầu và so từng ký tự của P với T.
-- `kmp` tính prefix function và quét T mà không dùng suffix array.
-- `suffixArrayFind` dùng hai binary search trên SA do prefix doubling tạo.
+To catch comparison, boundary, overlap, and Unicode bugs, the code uses **independent oracles**:
+- `naiveSuffixArray` sorts suffixes by directly comparing code points until a mismatch or suffix termination.
+- `naiveMatches` tries every starting position and compares P character-by-character against T.
+- `kmp` computes the prefix function and scans T without using the suffix array.
+- `suffixArrayFind` runs two binary searches on the prefix-doubling SA.
 
-Với từng văn bản, mã kiểm tra SA khớp **hoàn toàn** với naïve sort. Với từng mẫu, **toàn bộ danh sách vị trí** của KMP và SA phải **bằng đúng** oracle — bao gồm vị trí, thứ tự tăng dần và khớp chồng lấn.
+For every text, the code asserts SA matches naive sorting **exactly**. For every pattern, **the entire position list** from KMP and SA must **match the oracle exactly**—positions, ascending order, and overlapping matches.
 
-Các nhóm kiểm thử:
+Test groups:
 
-| Nhóm dữ liệu | Văn bản | Mẫu trên mỗi văn bản | Số truy vấn |
+| Data group | Texts | Patterns per text | Queries |
 | --- | ---: | ---: | ---: |
-| Alphabet {a,b}, T dài 0..7, P dài 0..5 | 255 | 63 | 16.065 |
-| Alphabet {a,b,c}, T dài 0..5, P dài 0..4 | 364 | 121 | 44.044 |
-| Unicode giả ngẫu nhiên xác định, n=0..19, m=0..7 | 1.200 | 1 | 1.200 |
-| **Tổng** | **1.819** | | **61.309** |
+| Alphabet `{a,b}`, T length `0..7`, P length `0..5` | 255 | 63 | 16,065 |
+| Alphabet `{a,b,c}`, T length `0..5`, P length `0..4` | 364 | 121 | 44,044 |
+| Deterministic pseudo-random Unicode, `n=0..19`, `m=0..7` | 1,200 | 1 | 1,200 |
+| **Total** | **1,819** | | **61,309** |
 
-Nhóm Unicode có các ký hiệu `a, b, 🙂, 🍎, ắ, é, #, 𝄞`. Bộ sinh số giả ngẫu nhiên với seed cố định giúp tái tạo đúng đầu vào. Từng offset theo code point sau khi tìm được đổi sang **offset UTF-16**, đối chiếu với `String.startsWith(pattern,offset)` để xác minh các vị trí dùng được với Java String API.
+The Unicode group includes symbols `a, b, 🙂, 🍎, ắ, é, #, 𝄞`. A fixed-seed pseudo-random generator reproduces inputs deterministically. Each found code-point offset is converted to a **UTF-16 offset** and verified via `String.startsWith(pattern,offset)` to confirm compatibility with Java's `String` API.
 
-Trong những truy vấn exhaustive, có cả:
-- Chuỗi và mẫu rỗng;
-- Mẫu dài hơn văn bản;
-- Văn bản lặp cùng ký tự;
-- Khớp nhiều lần, kể cả chồng lấn;
-- Mẫu không xuất hiện;
-- Unicode ngoài BMP và dấu #;
-- Hậu tố ngắn là tiền tố của hậu tố dài.
+Exhaustive cases cover:
+- Empty text and empty pattern;
+- Pattern longer than text;
+- Repeated identical-character texts;
+- Multiple matches, including overlaps;
+- Absent patterns;
+- Non-BMP Unicode and `#`;
+- Short suffixes that are prefixes of longer suffixes.
 
-**Kiểm thử hữu hạn không thay chứng minh thuật toán.** Nó giúp bắt lỗi cài đặt, còn bảo đảm trên input bất kỳ đến từ tính đúng của prefix function KMP, bất biến prefix doubling và tính đơn điệu của đoạn các suffix cùng tiền tố.
+**Finite testing does not replace algorithm proofs.** It catches implementation bugs, whereas general guarantees on arbitrary inputs come from KMP prefix-function correctness, the prefix-doubling invariant, and monotonicity of prefix-sharing suffix intervals.
 
-## 13. Tính đúng: vì sao hai cách tìm vị trí tương đương
+## 13. Correctness: Why Both Search Methods Agree
 
-### A. KMP quét đúng và không bỏ khớp chồng lấn
+### A. KMP Scans Accurately Without Dropping Overlaps
 
-`pi[j−1]` là độ dài tiền tố thích hợp dài nhất của mẫu đồng thời là hậu tố của phần vừa khớp. Khi có mismatch, KMP chuyển j tới border thích hợp thay vì thử lại một đoạn đã chắc chắn trùng. Nhờ thế nó không bỏ qua vị trí nào có thể khớp, đồng thời mỗi bước chỉ tiến/giảm j một số lần amortized O(n+m).
+`pi[j−1]` is the longest proper prefix of the pattern that is also a suffix of the matched segment. On mismatch, KMP falls back to that border instead of retesting guaranteed matches. Thus it misses no valid match position while advancing/decreasing j an amortized O(n+m) times.
 
-Khi đủ m ký tự, vị trí bắt đầu là `i−m+1`. Chuyển j về `pi[m−1]` giữ phần khớp chung có thể dùng tiếp, do đó không bỏ những lần xuất hiện chồng lấn.
+Upon reaching m matched characters, the match starts at `i−m+1`. Resetting `j=pi[m−1]` preserves the reusable matched suffix, ensuring overlapping occurrences are never skipped.
 
-### B. Suffix array giữ đúng thứ tự từ điển
+### B. Suffix Array Maintains Lexicographic Order
 
-Ban đầu rank phân biệt các tiền tố dài 1. Giả sử rank đúng thứ tự của các khối dài tối đa len. Tiền tố dài 2len gồm hai khối liên tiếp, nên so cặp `(rank[i],rank[i+len])` là so đúng thứ tự từ điển của tiền tố dài 2len; phần ngoài chuỗi mang hạng −1 để hậu tố ngắn hơn đứng trước. Sort cặp và gán rank mới giữ bất biến. Khi mọi hậu tố khác hạng (hoặc len đã bao phủ chuỗi), SA đúng.
+Initially `rank` distinguishes length-1 prefixes. Assuming `rank` accurately orders blocks up to length `len`, prefixes of length `2len` comprise two consecutive blocks, so comparing `(rank[i],rank[i+len])` compares length-`2len` prefixes lexicographically; out-of-bounds ranks take `−1` so shorter suffixes precede. Sorting pairs and compressing ranks preserves the invariant. Once all suffixes have distinct ranks (or `len` covers the string), SA is exact.
 
-### C. Các hậu tố chứa P nằm liên tiếp
+### C. Suffixes Containing P Lie Contiguously
 
-Trong thứ tự từ điển, tất cả chuỗi có tiền tố P nằm trong cùng một khoảng: nếu A và B đều bắt đầu bằng P thì bất kỳ chuỗi X nằm giữa A và B theo thứ tự từ điển cũng bắt đầu bằng P. Do đó sau khi sort suffix, các hậu tố có tiền tố P tạo **một đoạn liên tiếp**.
+In lexicographic order, all strings having prefix P lie in one interval: if A and B both start with P, any string X lexicographically between A and B must also start with P. Hence after sorting suffixes, those starting with P form **one contiguous segment**.
 
-Comparator trong chương trình trả:
-- âm nếu suffix nhỏ hơn P ở ký tự khác đầu tiên, hoặc suffix kết thúc trước khi P hết;
-- 0 khi P là tiền tố của suffix;
-- dương nếu suffix lớn hơn P ở ký tự khác đầu tiên.
+The program's comparator returns:
+- negative if suffix is smaller than P at the first differing character, or ends before P finishes;
+- 0 when P is a prefix of suffix;
+- positive if suffix is greater than P at the first differing character.
 
-Những giá trị này tạo ba vùng theo thứ tự **âm, bằng 0, dương**, nên lower/upper bound tìm đúng đoạn bằng 0. Các SA positions trong đoạn là **mọi vị trí xuất hiện** của P, không thiếu/không thừa.
+These values partition SA into **negative, zero, positive** regions, so lower/upper bounds pinpoint the zero segment. SA entries in that segment are **all occurrences** of P, missing none and adding none.
 
-### D. Mẫu rỗng
+### D. Empty Pattern
 
-Theo quy ước đề bài, mẫu rỗng khớp tại mọi ranh giới của n code point, gồm `0..n`. Mã KMP và SA đều xử lý riêng bằng `boundaries(n)`, nên hoàn toàn nhất quán; không phải suy ra từ SA chỉ gồm n hậu tố không rỗng.
+By problem convention, the empty pattern matches at every boundary of the n code points, covering `0..n`. Both KMP and SA handle it explicitly via `boundaries(n)`, staying completely consistent rather than inferring from an SA holding only n nonempty suffixes.
 
-## 14. Những lỗi chọn chỉ mục thường gặp
+## 14. Common Index-Selection Pitfalls
 
-| Lỗi tư duy/triển khai | Hậu quả | Cách sửa |
+| Conceptual / implementation mistake | Consequence | Fix |
 | --- | --- | --- |
-| Thấy n lớn nên xây SA cho q=1 | Build có thể đắt hơn quét | Xem cả n, q, m, k |
-| Có q rất lớn nhưng T sửa liên tục | Mỗi phiên bản có thể phải rebuild | Tính q **trên từng phiên bản** |
-| Đã biết toàn bộ mẫu nhưng vẫn quét T q lần | Lãng phí batch matching | Xem Aho–Corasick |
-| Dùng SAM để hứa trả mọi vị trí O(m) | Bỏ qua công tìm location | Phân biệt membership/count/locate |
-| So chỉ thời gian truy vấn SA, bỏ thời gian build | Kết luận sai tổng chi phí | Đo tổng build+queries |
-| Bỏ qua bộ nhớ chỉ mục | OOM hoặc GC nặng | Ước lượng byte/heap |
-| Bỏ qua số kết quả k | Benchmark không so công bằng | Tính/đo output cost |
-| Gọi mọi thuật toán SA là O(n log n) | Sai với bản comparator doubling | Dùng O(n log²n) cho mã này |
-| Dùng chỉ mục token như substring index | Không tìm được mẫu nằm giữa một token | Chọn abstraction đúng |
-| Tin rolling hash không có collision | Có thể báo khớp giả | Xác minh hoặc chấp nhận xác suất rõ ràng |
-| KMP đặt j=0 sau một lần khớp | Bỏ lần khớp chồng lấn | Đặt j=pi[m−1] |
-| SA comparator so toàn bộ suffix ở mỗi vòng doubling | Trở về chi phí so đắt | So hai rank số nguyên |
-| SA binary search so suffix == pattern đầy đủ | Không tìm các suffix có P làm tiền tố | Comparator dừng khi hết P |
-| Dùng rank ngoài biên bằng 0 trùng hạng hợp lệ | Xếp sai hậu tố ngắn | Dùng −1 |
-| Gộp code point với UTF-16 offset | Sai vị trí khi có emoji | Chuyển chỉ số rõ ràng |
-| Không làm rõ mẫu rỗng | Hai triển khai trả kết quả khác nhau | Chốt quy ước n+1 ranh giới |
-| Tự gán ngưỡng cố định q=100 cho mọi bài | Không phản ánh runtime/cấu trúc/dữ liệu | Dùng mô hình + benchmark |
-| Chỉ đo latency sau warm-up, bỏ latency đầu | Chỉ mục trả chậm lần đầu | Đo cả build / cold start |
-| Bỏ qua normalization và case folding | Tìm thiếu hoặc sai theo yêu cầu | Chuẩn hóa hai phía nhất quán |
+| Seeing large n and building SA for `q=1` | Build can cost far more than scanning | Weigh n, q, m, k together |
+| Large q while T mutates frequently | Every version may force a rebuild | Compute q **per version** |
+| Knowing all patterns upfront yet scanning T q times | Wastes batch-matching opportunity | Consider Aho–Corasick |
+| Using SAM and promising all positions in O(m) | Ignores location-extraction work | Separate membership / count / locate |
+| Comparing only SA query time while ignoring build time | Misjudges total cost | Measure build + queries |
+| Ignoring index memory | OOM or heavy GC | Estimate bytes/heap |
+| Ignoring result count k | Unfair benchmark comparisons | Measure output cost |
+| Calling every SA algorithm O(n log n) | False for comparator doubling | State O(n log²n) for this code |
+| Using a token index as a substring index | Cannot find patterns inside tokens | Pick the right abstraction |
+| Trusting rolling hash to be collision-free | False matches possible | Verify or accept probabilistic risk explicitly |
+| Resetting `j=0` in KMP after a match | Drops overlapping matches | Set `j=pi[m−1]` |
+| SA comparator comparing full suffixes per doubling round | Falls back to expensive comparisons | Compare two integer ranks |
+| SA binary search checking full `suffix == pattern` | Misses suffixes having P as a prefix | Stop comparator when P ends |
+| Using out-of-bounds rank 0 overlapping valid ranks | Misorders short suffixes | Use `−1` |
+| Mixing code points with UTF-16 offsets | Wrong positions with emoji | Convert indices explicitly |
+| Leaving empty pattern undefined | Divergent outputs across implementations | Lock down `n+1` boundary rule |
+| Hardcoding `q=100` as universal threshold | Ignores runtime, structure, and data | Model + benchmark |
+| Measuring only post-warmup latency, skipping cold start | Index stalls on first query | Measure build / cold start too |
+| Ignoring normalization and case folding | Missing or spurious matches | Normalize consistently on both sides |
 
-### Không tự đồng nhất các loại chỉ mục
+### Do Not Conflate Index Types
 
-“Chỉ mục chuỗi” có thể chỉ những cấu trúc rất khác nhau:
-- Mảng hậu tố cho văn bản tĩnh;
-- Automaton cho tập chuỗi con;
-- Trie/failure links cho nhiều mẫu biết trước;
-- Posting lists cho token;
-- BWT/rank cho chỉ mục nén;
-- Hash k-gram cho đoạn cố định;
-- Chỉ mục động chuyên biệt khi cần cập nhật.
+“String index” can refer to vastly different structures:
+- Suffix array for static text;
+- Automaton for substring sets;
+- Trie/failure links for known pattern batches;
+- Posting lists for tokens;
+- BWT/rank for compressed indices;
+- k-gram hashes for fixed-length slices;
+- Specialized dynamic indices when updates occur.
 
-Chọn đúng **đối tượng được lập chỉ mục** và **hợp đồng truy vấn** quan trọng hơn việc thuộc tên cấu trúc.
+Choosing the right **indexed object** and **query contract** matters more than memorizing structure names.
 
-## 15. Bài tập tự luyện kèm đáp án
+## 15. Self-Practice Exercises with Answers
 
-**Bài 1 — q nhỏ.** T dài 10⁶ ký tự, chỉ có một mẫu dài 15. Nên bắt đầu với KMP hay xây suffix array comparator?
+**Exercise 1 — Small q.** T has `10⁶` characters and a single pattern has length 15. Start with KMP or comparator-based suffix array?
 
-*Đáp án:* KMP O(n+m) thường là lựa chọn cơ sở. Xây SA O(n log²n) để dùng một lần khó hoàn vốn, trừ khi index còn phục vụ nhiều tác vụ khác.
+*Answer:* KMP in O(n+m) is the standard baseline. Building an O(n log²n) SA for one query rarely pays off unless the index serves additional tasks.
 
-**Bài 2 — nhiều truy vấn độc lập.** T không đổi nhiều ngày, 50.000 mẫu được hỏi từng lúc, cần vị trí. Phương án nào đáng cân nhắc?
+**Exercise 2 — Many independent queries.** T stays unchanged for days, 50,000 ad-hoc patterns arrive over time, and positions are needed. Which option makes sense?
 
-*Đáp án:* Suffix array (hoặc cấu trúc văn bản khác), vì chi phí build được chia cho nhiều truy vấn. Phải xét bộ nhớ và tổng số vị trí đầu ra.
+*Answer:* Suffix array (or another persistent text index), amortizing build cost across many queries. Account for RAM and total output positions.
 
-**Bài 3 — nhiều mẫu biết trước.** Có 8.000 từ khóa và cần quét một log dài đúng một lượt. Nên cân nhắc gì?
+**Exercise 3 — Known batch of patterns.** You have 8,000 keywords and need to scan a long log in one pass. What should you consider?
 
-*Đáp án:* Aho–Corasick xây từ tập mẫu, quét T một lượt; không bắt buộc xây suffix array trên T.
+*Answer:* Aho–Corasick built over the pattern set, scanning T once; building a suffix array on T is unnecessary.
 
-**Bài 4 — streaming.** Văn bản đến liên tục từng ký tự, mẫu P cố định, cần báo vị trí ngay khi khớp. Thuật toán thuận tiện?
+**Exercise 4 — Streaming.** Text arrives continuously character by character, pattern P is fixed, and matches must be emitted immediately. Which algorithm fits well?
 
-*Đáp án:* KMP có thể duy trì trạng thái j và xử lý theo stream O(1) amortized cho mỗi ký tự, sau O(m) tiền xử lý.
+*Answer:* KMP maintains state j and processes streams in amortized O(1) per character after O(m) preprocessing.
 
-**Bài 5 — chỉ hỏi tồn tại.** Một văn bản tĩnh và hàng triệu truy vấn hỏi P có phải substring không, không cần vị trí. Lựa chọn khác SA?
+**Exercise 5 — Existence only.** A static text receives millions of queries asking whether P is a substring, without needing positions. An alternative to SA?
 
-*Đáp án:* Suffix automaton có thể trả lời membership bằng đi theo các chuyển cạnh của P trong O(m) tùy cấu trúc chuyển, sau khi build.
+*Answer:* A suffix automaton checks membership by following P's transitions in O(m) depending on transition lookup, once built.
 
-**Bài 6 — dữ liệu cập nhật.** T thay đổi sau mỗi 2 truy vấn; tại sao không thể chỉ lấy q tổng cả tháng để tính hòa vốn SA?
+**Exercise 6 — Mutating data.** T changes every 2 queries; why can't you take total monthly q to compute SA break-even?
 
-*Đáp án:* Chỉ mục cũ thường không còn hợp lệ cho T mới. Phải chia q theo từng phiên bản và cộng chi phí rebuild.
+*Answer:* Old indices become invalid for updated T. You must divide q per text version and include rebuild costs.
 
-**Bài 7 — ngưỡng hòa vốn.** Build B=1000 đơn vị, quét S=100 đơn vị/truy vấn, index R=10. Từ bao nhiêu truy vấn index có lợi?
+**Exercise 7 — Break-even threshold.** Build `B=1000` units, scan `S=100` units/query, indexed `R=10`. At how many queries does indexing pay off?
 
-*Đáp án:* `q>1000/(100−10)=11,11…`; với q nguyên, bắt đầu từ **12** truy vấn.
+*Answer:* `q>1000/(100−10)=11.11…`; for integer q, starting from **12** queries.
 
-**Bài 8 — không hòa vốn.** Nếu R≥S trong cùng mô hình và B>0, có khi nào chỉ mục giúp giảm tổng chi phí không?
+**Exercise 8 — Never breaking even.** If `R≥S` in the same model and `B>0`, can indexing ever lower total cost?
 
-*Đáp án:* Không theo mô hình đơn giản B+qR so với qS; cần thay đổi phương án, dữ liệu hoặc yêu cầu.
+*Answer:* Not under the simple `B+qR` vs `qS` model; you need a different approach, data representation, or requirements.
 
-**Bài 9 — output size.** T là một triệu chữ a, P="a". Tại sao không thể trả tất cả vị trí trong O(log n) tổng thời gian?
+**Exercise 9 — Output size.** T is a million `'a'`s and `P="a"`. Why can't all positions be returned in `O(log n)` total time?
 
-*Đáp án:* Có k≈n vị trí. Riêng việc xuất k kết quả đã cần Ω(k).
+*Answer:* There are `k≈n` positions. Emitting k results alone requires `Ω(k)`.
 
-**Bài 10 — thứ tự kết quả.** SA tìm được đoạn chứa vị trí [3,1]. API yêu cầu vị trí tăng dần. Làm gì?
+**Exercise 10 — Result order.** SA locates a slice holding `[3,1]`. The API requires ascending positions. What do you do?
 
-*Đáp án:* Sort các start positions thành [1,3], chịu thêm O(k log k).
+*Answer:* Sort the start positions to `[1,3]`, paying `O(k log k)`.
 
-**Bài 11 — suffix automaton.** Build xong SAM và kiểm tra P tồn tại O(m). Có được nói luôn trả mọi vị trí O(m) không?
+**Exercise 11 — Suffix automaton.** After building SAM and checking P exists in O(m), can you claim returning all positions also takes O(m)?
 
-*Đáp án:* Không. Muốn locate phải có cấu trúc/phép truy xuất và tính thêm chi phí k.
+*Answer:* No. Locating positions requires extra structure/traversal plus output cost proportional to k.
 
-**Bài 12 — rolling hash.** Hai đoạn có hash bằng nhau có chắc chắn bằng nhau không?
+**Exercise 12 — Rolling hash.** Do two slices with matching hashes definitely have equal contents?
 
-*Đáp án:* Không, có thể va chạm; muốn exact thì xác minh nội dung hoặc dùng thuật toán bảo đảm.
+*Answer:* No, collisions are possible; for exactness, verify contents or use a deterministic algorithm.
 
-**Bài 13 — token vs substring.** Một inverted index theo từ có trả trực tiếp vị trí "ana" trong "banana" không?
+**Exercise 13 — Token vs. substring.** Does a word-based inverted index directly return positions of `"ana"` in `"banana"`?
 
-*Đáp án:* Không mặc định; chỉ mục token khác với substring index ký tự.
+*Answer:* Not by default; a token index differs from a character-level substring index.
 
-**Bài 14 — Z vs KMP.** Cả hai tìm một mẫu dài m trong T dài n trong bao lâu?
+**Exercise 14 — Z vs. KMP.** How long do both take to find a length-m pattern in length-n text T?
 
-*Đáp án:* O(n+m). KMP có thể dùng O(m) bộ nhớ phụ và quét luồng; Z với chuỗi ghép thường giữ O(n+m) bộ nhớ.
+*Answer:* `O(n+m)`. KMP can use O(m) auxiliary space and stream; Z with concatenation typically holds O(n+m) space.
 
-**Bài 15 — so cặp rank.** Prefix doubling đang ở len=4, hạng thứ hai cho hậu tố bắt đầu ở i lấy từ đâu?
+**Exercise 15 — Rank pairs.** Prefix doubling is at `len=4`; where does the second rank for suffix starting at i come from?
 
-*Đáp án:* `rank[i+4]` nếu i+4<n; nếu vượt cuối chuỗi dùng −1.
+*Answer:* `rank[i+4]` if `i+4<n`; otherwise `−1` past the end.
 
-**Bài 16 — chọn kết quả.** Chỉ cần **đếm** số vị trí khớp. SA có cần sort danh sách k vị trí không?
+**Exercise 16 — Counting only.** If only the **count** of match positions is needed, must SA sort the k positions?
 
-*Đáp án:* Không. Hai biên SA cho số lần khớp bằng hi−lo.
+*Answer:* No. The two SA bounds give the match count directly as `hi−lo`.
 
-**Bài 17 — Unicode.** T="banana🍎banana", P="ana". Vị trí theo code point là gì, theo UTF-16?
+**Exercise 17 — Unicode.** `T="banana🍎banana"`, `P="ana"`. What are code-point positions vs. UTF-16 positions?
 
-*Đáp án:* Code point `[1,3,8,10]`, UTF-16 `[1,3,9,11]`.
+*Answer:* Code point `[1,3,8,10]`, UTF-16 `[1,3,9,11]`.
 
-**Bài 18 — mẫu rỗng.** Với T có n=4 code point, chương trình trả vị trí nào cho P=""?
+**Exercise 18 — Empty pattern.** For T of `n=4` code points, what positions does the program return for `P=""`?
 
-*Đáp án:* `[0,1,2,3,4]`, tức n+1 ranh giới.
+*Answer:* `[0,1,2,3,4]`, the `n+1` boundaries.
 
-**Bài 19 — throughput và latency.** Vì sao SA có thể tốt cho 10.000 truy vấn nhưng tệ cho truy vấn đầu?
+**Exercise 19 — Throughput and latency.** Why can SA excel across 10,000 queries yet lag on the first query?
 
-*Đáp án:* Build trả chi phí lớn trước câu hỏi đầu, nhưng tổng chi phí build được amortize qua nhiều truy vấn; đo riêng cold-start latency và tổng throughput.
+*Answer:* Upfront build pays a heavy cost before the first answer, which amortizes over many queries; measure cold-start latency and total throughput separately.
 
-**Bài 20 — memory.** Một suffix array O(n) có mặc nhiên nhẹ hơn một thuật toán O(n log n) khác không?
+**Exercise 20 — Memory.** Is an O(n) suffix array automatically lighter than an O(n log n) alternative?
 
-*Đáp án:* Không. Big-O không phản ánh hằng số byte, boxing, object pointers, sparse/dense transitions, GC và áp lực heap.
+*Answer:* No. Big-O hides byte constants, boxing, object pointers, sparse/dense transitions, GC, and heap pressure.
 
-**Bài 21 — text động.** Văn bản chỉ nối thêm ở cuối, cần membership nhiều chuỗi con. Có cấu trúc nào có thể phát triển cùng văn bản?
+**Exercise 21 — Dynamic text.** Text is append-only, needing membership queries for many substrings. Which structure can grow with the text?
 
-*Đáp án:* Suffix automaton có thể cập nhật theo kiểu append trong mô hình xây SAM chuẩn; nhưng nếu cần chèn/xóa giữa, không tự giả định vẫn rẻ.
+*Answer:* A suffix automaton supports append updates in standard online construction; however, for middle insertions/deletions, do not assume updates stay cheap.
 
-**Bài 22 — chỉ mục nén.** Với văn bản rất lớn chủ yếu đọc, cần tiết kiệm RAM và đếm mẫu, nên tìm hiểu chỉ mục nào?
+**Exercise 22 — Compressed index.** For a massive mostly-read text needing tight RAM and pattern counts, which index should you investigate?
 
-*Đáp án:* FM-index/BWT với rank structure; nhớ kiểm tra chi phí locate nếu cần vị trí.
+*Answer:* FM-index/BWT with rank structures; remember to account for locate cost if positions are needed.
 
-## 16. Checklist cuối cùng
+## 16. Final Checklist
 
-1. **Viết lại hợp đồng truy vấn:** exact substring, token, membership, count, locate hay fuzzy.
-2. **Đo đúng n, q, m_i, k_i**, và q theo **mỗi phiên bản văn bản**.
-3. **Chốt pattern availability:** các mẫu biết trước trong một batch hay đến dần.
-4. **Chốt tính động:** tĩnh, append-only, cập nhật giữa, số lần rebuild.
-5. **Ước lượng build + queries + output**, không chỉ tra cứu sau khi có chỉ mục.
-6. **Tính ngưỡng hòa vốn** và kiểm tra chỉ mục có lợi theo q thực tế.
-7. **Ước lượng byte RAM** theo cấu trúc cụ thể, không chỉ Big-O.
-8. **Phân biệt** KMP/Z không index text, Aho index mẫu, SA/SAM index văn bản.
-9. **Không mặc định** SAM trả vị trí ngay, rolling hash không collision, token index tìm substring.
-10. **Bảo toàn tính đúng**: thử mẫu chồng lấn, rỗng, mẫu dài hơn T, ký tự Unicode, và vị trí theo code point/UTF-16.
-11. **Benchmark cùng dữ liệu, cùng đầu ra**, bao gồm build, cold start, warm queries, peak memory và GC.
-12. **Dùng oracle nhỏ** để so toàn bộ danh sách vị trí khi thay cấu trúc.
+1. **Restate the query contract:** exact substring, token, membership, count, locate, or fuzzy.
+2. **Measure `n, q, m_i, k_i` accurately**, with q **per text version**.
+3. **Determine pattern availability:** known upfront in a batch or arriving incrementally.
+4. **Determine mutability:** static, append-only, middle edits, rebuild frequency.
+5. **Estimate build + queries + output**, not solely post-build lookup.
+6. **Compute break-even** and check whether indexing pays off for actual q.
+7. **Estimate RAM bytes** for the concrete structure, not Big-O alone.
+8. **Distinguish:** KMP/Z do not index text; Aho indexes patterns; SA/SAM index text.
+9. **Never assume:** SAM returns positions automatically, rolling hash never collides, or token indices find arbitrary substrings.
+10. **Preserve correctness:** test overlaps, empty strings, patterns longer than T, Unicode, and code-point vs. UTF-16 positions.
+11. **Benchmark identical data and identical outputs**, covering build, cold start, warm queries, peak memory, and GC.
+12. **Use a small oracle** to verify full position lists whenever switching structures.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Ít truy vấn / văn bản thay đổi:** KMP hoặc Z thường đơn giản, tuyến tính theo n+m, không cần chỉ mục text lớn.
-- **Nhiều mẫu đã biết trước cần quét đồng thời:** Aho–Corasick xây trên tập mẫu, có thể quét T một lượt.
-- **Nhiều truy vấn độc lập trên T tĩnh:** suffix array là lựa chọn chuẩn nếu đủ bộ nhớ; suffix automaton nổi bật khi chủ yếu hỏi sự tồn tại chuỗi con.
-- **Text rất lớn và RAM hạn chế:** cân nhắc chỉ mục nén như FM-index; **token search** nên xét inverted index thay vì chỉ mục substring.
-- **Thời gian thực tế** là tổng **tiền xử lý + số truy vấn × chi phí trả lời + chi phí xuất kết quả + chi phí cập nhật**.
-- **Điểm hòa vốn** thay đổi theo implementation/data; heuristic chỉ là khởi đầu, benchmark mới giúp chốt lựa chọn.
-- Chương trình Java 17 dùng KMP và suffix array so sánh chính xác cùng mẫu, đồng thời minh họa một heuristic workload. Bộ đối chiếu độc lập **61.309 truy vấn trên 1.819 văn bản** kiểm tra equality kết quả, nhưng **không đo tốc độ** hay chứng minh heuristic luôn nhanh nhất.
+- **Few queries / mutating text:** KMP or Z is simple, linear in `n+m`, and avoids large text indices.
+- **Many known patterns scanned together:** Aho–Corasick indexes the pattern set and scans T in one pass.
+- **Many ad-hoc queries on static T:** suffix array is standard when memory fits; suffix automaton stands out for existence queries.
+- **Massive text and tight RAM:** consider compressed indices like FM-index; for **token search**, consider an inverted index instead of a substring index.
+- **Real total time** equals **preprocessing + query count × per-query cost + output emission cost + update cost**.
+- **Break-even** varies by implementation and dataset; heuristics are only a starting point, and benchmarks settle the choice.
+- The Java 17 program runs KMP and suffix array on the exact same patterns while demonstrating a workload heuristic. Independent cross-checking over **61,309 queries across 1,819 texts** verifies result equality, though it **does not measure speed** or prove the heuristic is always optimal.

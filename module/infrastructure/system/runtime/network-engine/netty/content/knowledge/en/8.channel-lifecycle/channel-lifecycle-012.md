@@ -1,25 +1,25 @@
-# Quản lý nhiều Channel bằng ChannelGroup
+# Managing Multiple Channels with ChannelGroup
 
-Một TCP server Netty thường có **một listening `Channel`** và rất nhiều **child `Channel`**, mỗi child đại diện cho một kết nối client. Khi phải gửi thông báo cho tất cả client, ngắt một nhóm phiên hoặc dọn hàng nghìn kết nối khi shutdown, việc tự duy trì một danh sách `Channel` rồi lặp qua đó dễ sinh lỗi đồng bộ, quên xóa kết nối đã đóng và xử lý `ByteBuf` không đúng.
+A Netty TCP server typically has **one listening `Channel`** and many **child `Channel`s**, each representing a client connection. When you need to broadcast a notice to all clients, disconnect a group of sessions, or clean up thousands of connections during shutdown, manually maintaining a `Channel` list and iterating over it easily causes concurrency bugs, forgotten closed connections, and improper `ByteBuf` handling.
 
-Netty cung cấp `ChannelGroup` (thường hiện thực bởi `DefaultChannelGroup`) để **quản lý tập hợp Channel**, thực hiện thao tác trên nhiều Channel và theo dõi kết quả bằng `ChannelGroupFuture`. Bài học thuộc chương **Channel và vòng đời** của module `RUNTIME_NETWORK_ENGINE_NETTY`: xây dựng client/server bất đồng bộ, hiểu `EventLoop` và pipeline, quản lý buffer và reference counting, xử lý backpressure và kiểm thử bằng `EmbeddedChannel` mà không chặn event loop.
+Netty provides `ChannelGroup` (commonly implemented by `DefaultChannelGroup`) to **manage a collection of Channels**, perform bulk operations across multiple Channels, and track results with `ChannelGroupFuture`. This lesson belongs to the **Channel and Lifecycle** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module: building asynchronous clients/servers, understanding `EventLoop` and pipelines, managing buffers and reference counting, handling backpressure, and testing with `EmbeddedChannel` without blocking the event loop.
 
-> **Tư tưởng chính:** `ChannelGroup` quản lý **membership và thao tác hàng loạt** trên các `Channel`. Nó **không** tự định nghĩa ai được phép nhận dữ liệu, không tự giải quyết rate limiting, không đảm bảo client đã xử lý thông điệp và không thay thế việc quản lý trạng thái phiên nghiệp vụ.
+> **Core Idea:** `ChannelGroup` manages **membership and bulk operations** over `Channel`s. It **does not** define who is authorized to receive data, does not solve rate limiting on its own, does not guarantee clients processed messages, and does not replace managing business session state.
 
-## 1. Vì sao không nên tự giữ một danh sách Channel?
+## 1. Why Not Maintain Your Own Channel List?
 
-Một cách tiếp cận ban đầu có thể là thêm `Channel` vào `ArrayList<Channel>` mỗi khi client kết nối rồi duyệt danh sách để broadcast. Phương án đó có nhiều vấn đề:
+An initial approach might add each `Channel` to an `ArrayList<Channel>` on connect and loop over it to broadcast. That approach has several problems:
 
-- Client có thể đóng kết nối đột ngột; nếu không tự xóa kịp, danh sách chứa channel đã chết.
-- Nhiều worker `EventLoop` có thể thêm/xóa/duyệt đồng thời; `ArrayList` không cung cấp cơ chế an toàn luồng.
-- Một lời gọi gửi tới một client có thể thành công còn client khác thất bại; cần theo dõi kết quả riêng.
-- Broadcast `ByteBuf` với reference counting không đơn giản như gửi cùng một object cho nhiều kết nối.
-- Khi shutdown, server phải ngừng accept, đóng hàng loạt child channel và xử lý các kết nối đến trong lúc đóng.
-- Một client nhận chậm có thể làm hàng đợi outbound tăng dù các kết nối khác vẫn hoạt động tốt.
+- Clients can disconnect abruptly; without timely removal, the list retains dead channels.
+- Multiple worker `EventLoop`s may add/remove/iterate concurrently; `ArrayList` provides no thread safety.
+- Sending to one client may succeed while failing for another; individual results must be tracked.
+- Broadcasting a reference-counted `ByteBuf` is not as simple as passing one object to many connections.
+- On shutdown, the server must stop accepting, close child channels in bulk, and handle connections arriving mid-shutdown.
+- One slow-reading client can inflate outbound queues even while other connections remain healthy.
 
-`DefaultChannelGroup` giải quyết phần **tập hợp thread-safe, tự loại bỏ channel đã đóng và phát lệnh hàng loạt**. Phần **hạn mức tài nguyên, quyền truy cập, chính sách gửi/lỗi và graceful shutdown** vẫn thuộc ứng dụng.
+`DefaultChannelGroup` solves **thread-safe collection management, automatic removal of closed channels, and bulk command dispatch**. **Resource caps, access permissions, send/error policies, and graceful shutdown** still belong to the application.
 
-## 2. ChannelGroup hoạt động ở vị trí nào trong kiến trúc Netty?
+## 2. Where Does ChannelGroup Sit in Netty's Architecture?
 
 ~~~text
                          ServerBootstrap
@@ -46,32 +46,32 @@ Một cách tiếp cận ban đầu có thể là thêm `Channel` vào `ArrayLis
                          close() / disconnect()
 ~~~
 
-`ChannelGroup` **không phải một `EventLoopGroup`**:
+`ChannelGroup` **is not an `EventLoopGroup`**:
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 | --- | --- | --- |
-| `EventLoopGroup` | Cung cấp event loop và phân công thread xử lý I/O | `new NioEventLoopGroup()` |
-| `EventLoop` | Điều phối I/O và callback cho nhiều channel | Worker EventLoop của child A và C |
-| `Channel` | Một kết nối hoặc một transport endpoint | `SocketChannel` của client A |
-| `ChannelPipeline` | Chuỗi handler riêng của một channel | Frame decoder → business handler |
-| `ChannelGroup` | Tập hợp nhiều `Channel` để thao tác hàng loạt | Broadcast thông báo tới A/B/C |
-| `ChannelGroupFuture` | Tập hợp future cho kết quả thao tác nhóm | Xem child nào ghi/đóng thành công |
+| `EventLoopGroup` | Provides event loops and assigns threads to drive I/O | `new NioEventLoopGroup()` |
+| `EventLoop` | Drives I/O and callbacks for multiple channels | Worker EventLoop of children A and C |
+| `Channel` | One connection or transport endpoint | Client A's `SocketChannel` |
+| `ChannelPipeline` | Handler chain dedicated to one channel | Frame decoder -> business handler |
+| `ChannelGroup` | Collection of multiple `Channel`s for bulk actions | Broadcast notice to A/B/C |
+| `ChannelGroupFuture` | Aggregate future for bulk group operation results | Inspect which children succeeded/failed writing or closing |
 
-Một `ChannelGroup` có thể chứa channel đang được điều phối bởi **nhiều EventLoop khác nhau**. Nó không tạo thread I/O và không chuyển mọi callback của các channel thành một callback chung. Các thao tác `writeAndFlush` vẫn đi qua pipeline và cơ chế outbound của **từng channel**.
+A `ChannelGroup` can hold channels driven by **different EventLoops**. It creates no I/O threads and does not collapse all channel callbacks into one callback. `writeAndFlush` operations still traverse **each channel's own pipeline and outbound mechanism**.
 
-### Nhóm nào chứa parent, nhóm nào chứa child?
+### Which Group Holds the Parent, and Which Holds Children?
 
-Có thể đưa cả `ServerChannel` (listening channel) và non-server `Channel` vào một `ChannelGroup`. Tuy nhiên, với tác vụ broadcast nghiệp vụ, thường nên:
+It is possible to put both `ServerChannel` (listening channel) and non-server `Channel`s into one `ChannelGroup`. However, for business broadcast operations, it is usually better to:
 
-- Giữ **listening channel** bằng biến/thành phần quản lý server riêng.
-- Dùng một `ChannelGroup` cho **các child TCP channel** đang hoạt động.
-- Nếu cần nhóm riêng theo tenant/phòng chat/loại kết nối, ứng dụng tự tổ chức membership sau khi xác thực; không lấy việc socket kết nối thành công làm bằng chứng đã có quyền.
+- Hold the **listening channel** in a dedicated server-management variable/component.
+- Use a `ChannelGroup` for active **child TCP channels**.
+- If separate groups are needed per tenant/chat room/connection type, let the application manage membership after authentication; never treat a socket connecting successfully as proof of authorization.
 
-Các thao tác ghi/broadcast của `ChannelGroup` dành cho **non-server channels**. Đóng `ChannelGroup` có chứa parent server channel có thể ảnh hưởng luôn socket lắng nghe; vì thế tránh trộn chúng nếu bạn muốn dừng nhận kết nối và drain client theo **hai giai đoạn độc lập**.
+`ChannelGroup` write/broadcast operations target **non-server channels**. Closing a `ChannelGroup` containing the parent server channel also affects the listening socket; avoid mixing them if you want to stop accepting connections and drain clients in **two independent phases**.
 
-## 3. Tạo DefaultChannelGroup và quản lý membership
+## 3. Creating DefaultChannelGroup and Managing Membership
 
-Một nhóm phổ biến:
+A common group setup:
 
 ~~~java
 import io.netty.channel.group.ChannelGroup;
@@ -81,18 +81,18 @@ import io.netty.util.concurrent.GlobalEventExecutor;
 ChannelGroup clients = new DefaultChannelGroup(
         "connected-clients",
         GlobalEventExecutor.INSTANCE,
-        true); // stayClosed: group đã close thì child thêm vào sẽ bị đóng
+        true); // stayClosed: once group closes, newly added children are closed
 ~~~
 
-Ba thành phần ở constructor:
+Three constructor arguments:
 
-- `"connected-clients"` là tên giúp phân biệt nhóm khi quan sát và debug; nó không tự biến thành metric hay policy.
-- `GlobalEventExecutor.INSTANCE` là `EventExecutor` dùng để thông báo kết quả một số hoạt động của group. **Nó không thay thế worker EventLoop dùng để đọc/ghi TCP.** Nếu không muốn phụ thuộc executor chung, có thể truyền một executor do ứng dụng quản lý phù hợp.
-- `stayClosed = true` là chính sách hữu ích khi shutdown: sau khi nhóm đã `close()`, một channel thêm vào nhóm sẽ được đóng thay vì sống sót qua quá trình dọn kết nối. Tùy chọn này **không** tự chặn việc accept ở listening socket; vẫn cần đóng parent.
+- `"connected-clients"` is a name distinguishing the group for observation and debugging; it does not automatically become a metric or policy.
+- `GlobalEventExecutor.INSTANCE` is an `EventExecutor` used to notify results of certain group operations. **It does not replace worker EventLoops used to read/write TCP.** If you prefer not to rely on the global executor, pass an appropriate application-managed executor.
+- `stayClosed = true` is a useful shutdown policy: after the group has `close()`d, any channel added to it gets closed instead of slipping past connection cleanup. This option **does not** automatically stop accepting on the listening socket; you still need to close the parent.
 
-### Thêm child khi channelActive
+### Adding a Child in channelActive
 
-Khi kết nối được khởi tạo, bạn có thể đăng ký nó vào group trong handler:
+When a connection starts, you can register it into the group inside a handler:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -109,64 +109,64 @@ final class MembershipHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void channelActive(ChannelHandlerContext ctx) {
         clients.add(ctx.channel());
-        ctx.fireChannelActive(); // Giữ luồng event cho handler inbound sau.
+        ctx.fireChannelActive(); // Keep event flowing to downstream inbound handlers.
     }
 
     @Override
     public void channelInactive(ChannelHandlerContext ctx) {
-        // DefaultChannelGroup tự loại channel khi closeFuture hoàn thành.
+        // DefaultChannelGroup auto-removes channel when closeFuture completes.
         ctx.fireChannelInactive();
     }
 }
 ~~~
 
-`DefaultChannelGroup` đăng ký listener trên `Channel.closeFuture()` và **tự loại channel khỏi group khi nó đóng**. Vì thế không cần duy trì một `HashSet` thứ hai chỉ để chống channel rác. Bạn vẫn có thể gọi `clients.remove(channel)` khi nghiệp vụ muốn loại khỏi nhóm **trước khi kết nối đóng** (ví dụ user rời phòng chat nhưng vẫn giữ TCP connection).
+`DefaultChannelGroup` registers a listener on `Channel.closeFuture()` and **automatically removes the channel from the group when it closes**. Thus there is no need to maintain a second `HashSet` just to purge dead channels. You can still call `clients.remove(channel)` whenever business logic wants to remove membership **before the connection closes** (e.g., a user leaves a chat room while keeping the TCP connection open).
 
-Điểm phân biệt quan trọng:
+Important distinctions:
 
-- `clients.add(channel)`: thêm membership; **không** tự gửi thông báo và không tự xác thực user.
-- `clients.remove(channel)`: bỏ membership; **không** đồng nghĩa `channel.close()`.
-- `channel.close()`: đóng connection; `DefaultChannelGroup` tự bỏ membership khi future đóng hoàn thành.
-- `clients.close()`: yêu cầu **đóng các channel trong nhóm**, trả về tập future để theo dõi.
+- `clients.add(channel)`: adds membership; **does not** send notifications or authenticate the user.
+- `clients.remove(channel)`: removes membership; **not** equivalent to `channel.close()`.
+- `channel.close()`: closes the connection; `DefaultChannelGroup` auto-removes membership when the close future completes.
+- `clients.close()`: requests **closing the channels in the group**, returning an aggregate future to track.
 
-Một group đang được thêm/xóa bởi nhiều EventLoop cần coi `size()` và các lần duyệt là **quan sát tại một thời điểm**, không phải bản chụp giao dịch ổn định. Nếu cần thống kê chính xác theo tenant hoặc quota, ứng dụng cần cơ chế cập nhật đồng bộ phù hợp với nghiệp vụ.
+A group modified concurrently by multiple EventLoops should treat `size()` and iterations as **point-in-time observations**, not consistent transactional snapshots. If exact per-tenant statistics or quotas are required, the application needs synchronization matching business rules.
 
-## 4. Những thao tác quan trọng của ChannelGroup
+## 4. Key ChannelGroup Operations
 
-| API | Ý nghĩa | Điều cần nhớ |
+| API | Meaning | Things to remember |
 | --- | --- | --- |
-| `add(channel)` | Thêm channel vào nhóm | Channel đã đóng sẽ tự được gỡ qua close future |
-| `remove(channel)` | Loại một channel khỏi nhóm | Không tự đóng kết nối |
-| `contains(channel)` / `size()` | Kiểm tra/tổng số phần tử hiện tại | Không thay thế điều kiện authorization hay snapshot nhất quán |
-| `write(message)` | Gửi dữ liệu đến các non-server channel nhưng chưa yêu cầu flush ngay | Chỉ áp dụng khi bạn có chiến lược flush phù hợp |
-| `flush()` | Yêu cầu flush dữ liệu đã xếp hàng trên các non-server channel | Không có nghĩa peer đã xử lý |
-| `writeAndFlush(message)` | Viết và flush trên các non-server channel | Trả `ChannelGroupFuture` gồm nhiều write future |
-| `writeAndFlush(msg, matcher)` | Viết tới các channel thỏa điều kiện | `ChannelMatcher` chọn recipient; không tự tạo authorization |
-| `close()` | Đóng các channel trong group | Thường dùng ở pha đóng child khi shutdown |
-| `disconnect()` / `deregister()` | Thao tác transport/lifecycle hàng loạt | Không dùng thay `close()` một cách máy móc |
-| `newCloseFuture()` | Theo dõi thời điểm các channel đang nằm trong group đóng | Không tự ra lệnh đóng; cần hiểu tập channel được theo dõi |
+| `add(channel)` | Adds a channel to the group | Closed channels are auto-removed via close future |
+| `remove(channel)` | Removes one channel from the group | Does not automatically close the connection |
+| `contains(channel)` / `size()` | Membership check / current element count | Does not replace authorization checks or consistent snapshots |
+| `write(message)` | Writes data to non-server channels without flushing yet | Use only with a matching flush strategy |
+| `flush()` | Requests flushing queued writes on non-server channels | Does not mean peers processed them |
+| `writeAndFlush(message)` | Writes and flushes on non-server channels | Returns `ChannelGroupFuture` wrapping individual write futures |
+| `writeAndFlush(msg, matcher)` | Writes to channels matching condition | `ChannelMatcher` selects recipients; does not provide authorization |
+| `close()` | Closes channels in the group | Typically used in the child-closing phase of shutdown |
+| `disconnect()` / `deregister()` | Bulk transport/lifecycle operations | Never substitute mechanically for `close()` |
+| `newCloseFuture()` | Tracks when channels currently in the group close | Does not command closing; understand which channels are tracked |
 
-`ChannelGroupFuture` là **kết quả tổng hợp**, không phải một connection chung. Các `ChannelFuture` bên trong gắn với từng channel và có thể thành công/thất bại khác nhau.
+`ChannelGroupFuture` is an **aggregate result**, not a single shared connection. The inner `ChannelFuture`s belong to individual channels and can succeed or fail independently.
 
-### Broadcast tới tất cả client
+### Broadcasting to All Clients
 
-Với `StringEncoder` được đặt trong pipeline của từng child, ứng dụng có thể phát cùng chuỗi tới cả nhóm:
+With `StringEncoder` installed in each child's pipeline, the application can broadcast the same string to the whole group:
 
 ~~~java
 ChannelGroupFuture writes =
-        clients.writeAndFlush("SERVER: Xin chào!\n");
+        clients.writeAndFlush("SERVER: Hello everyone!\n");
 
-// Gửi không chặn; writes sẽ hoàn thành sau khi các write future
-// tương ứng hoàn tất ở phạm vi Netty.
+// Non-blocking send; writes will complete after corresponding write futures
+// finish within Netty's scope.
 ~~~
 
-`String` là object không reference-counted, còn `StringEncoder` của từng child mã hóa thành `ByteBuf` outbound. Chuỗi này cần có delimiter `\n` vì giao thức ví dụ dùng bản tin theo dòng. Nếu giao thức dùng length-prefix, phải có encoder phù hợp ở pipeline của **từng client**.
+`String` is a non-reference-counted object, and each child's `StringEncoder` encodes it into an outbound `ByteBuf`. The string needs the `\n` delimiter because the example protocol uses line-delimited messages. If the protocol uses length-prefixing, an appropriate encoder must sit in **each client's** pipeline.
 
-**Không được suy ra `writeAndFlush` đã gửi một “TCP packet duy nhất”.** TCP là luồng byte; decoder ở đầu nhận vẫn phải tách thông điệp. Một `ChannelGroupFuture` thành công cũng không chứng minh mọi client đã hiển thị hoặc xử lý tin nhắn: đó phải là ACK của giao thức ứng dụng.
+**Never infer that `writeAndFlush` sent a "single TCP packet."** TCP is a byte stream; the receiving decoder still splits messages. A successful `ChannelGroupFuture` also does not prove every client displayed or processed the message: that requires an application-protocol ACK.
 
-### Broadcast có chọn lọc: ChannelMatcher
+### Selective Broadcast: ChannelMatcher
 
-Một use case của phòng chat là **gửi tới mọi client trừ người gửi**:
+A chat room use case is **sending to all clients except the sender**:
 
 ~~~java
 import io.netty.channel.group.ChannelMatchers;
@@ -176,9 +176,9 @@ clients.writeAndFlush(
         ChannelMatchers.isNot(senderChannel));
 ~~~
 
-`ChannelMatchers.isNot(...)` lựa chọn theo **đối tượng Channel**. Nó không kiểm tra người gửi có quyền broadcast hay không. Nếu gửi theo quyền, hãy duy trì trạng thái danh tính đã xác thực và xây `ChannelMatcher` có điều kiện phù hợp với thiết kế authorization.
+`ChannelMatchers.isNot(...)` filters by **Channel object**. It does not verify whether the sender has broadcast permission. When sending by authorization, maintain authenticated identity state and construct a `ChannelMatcher` enforcing your authorization rules.
 
-Ví dụ chọn những connection còn active và có khả năng nhận thêm outbound tại thời điểm kiểm tra:
+Example selecting connections that are active and currently able to accept more outbound data at check time:
 
 ~~~java
 import io.netty.channel.group.ChannelMatcher;
@@ -191,11 +191,11 @@ clients.writeAndFlush(
         currentlyWritable);
 ~~~
 
-Đây chỉ là chính sách **best-effort**: các client không writable bị **bỏ qua**, nên dữ liệu có thể bị mất ở góc độ nghiệp vụ. Tình trạng `isWritable()` cũng có thể thay đổi ngay sau khi chọn. Với notification cần giao bảo đảm, phải có hàng đợi có giới hạn, cơ chế ACK/retry và khả năng tiếp tục khi writable trở lại; không dùng matcher như một giao thức giao hàng đáng tin cậy.
+This is strictly a **best-effort** policy: non-writable clients are **skipped**, so data may be lost from a business standpoint. `isWritable()` status can also flip immediately after selection. For notifications requiring guaranteed delivery, use bounded queues, application ACK/retry mechanisms, and resumption when writable returns; never treat a matcher as a reliable delivery protocol.
 
-## 5. Theo dõi kết quả hàng loạt bằng ChannelGroupFuture
+## 5. Tracking Bulk Results with ChannelGroupFuture
 
-Broadcast có thể gặp lỗi một phần: client A ghi được, B đã đóng, C có lỗi I/O. `ChannelGroupFuture` giúp quan sát **future cho từng Channel**, không gộp tất cả lỗi thành một thông tin mơ hồ.
+Broadcasts can partially fail: client A succeeds, B already closed, C hit an I/O error. `ChannelGroupFuture` lets you inspect **individual Channel futures**, rather than collapsing all errors into vague info.
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -209,7 +209,7 @@ broadcast.addListener((ChannelGroupFutureListener) result -> {
     if (!result.isSuccess()) {
         for (ChannelFuture one : result) {
             if (!one.isSuccess()) {
-                // Ví dụ chỉ đếm lỗi, không in payload hoặc token.
+                // Example: count error only, avoid printing payloads or tokens.
                 recordWriteFailure(one.channel(), one.cause());
             }
         }
@@ -217,21 +217,21 @@ broadcast.addListener((ChannelGroupFutureListener) result -> {
 });
 ~~~
 
-`recordWriteFailure` là hàm quan sát do ứng dụng xây dựng; đoạn trên minh họa cách đọc future. Khi nhóm không có recipient phù hợp, tập future có thể rỗng, nên không được suy luận “đã gửi thành công cho ít nhất một người” chỉ từ trạng thái chung.
+`recordWriteFailure` is an application-written observation function; the snippet illustrates reading the future. When the group has no matching recipients, the future set may be empty, so never conclude "sent successfully to at least one recipient" from overall status alone.
 
-**Lưu ý về callback và thread:** listener của group có thể chạy trên executor mà group được cấu hình, **không nhất thiết là EventLoop của mọi channel**. Nếu listener cập nhật trạng thái thuộc một channel, cần đưa phần thao tác đó về đúng `channel.eventLoop().execute(...)` hoặc áp dụng cơ chế thread-safe phù hợp. Đừng chặn callback bằng `await()`, `sync()`, JDBC blocking hoặc vòng lặp CPU dài.
+**Note on callbacks and threads:** a group listener can run on the executor configured for the group, **not necessarily the EventLoop of every channel**. If the listener updates per-channel state, dispatch that work back to `channel.eventLoop().execute(...)` or use appropriate thread-safe mechanisms. Never block the callback with `await()`, `sync()`, blocking JDBC, or long CPU loops.
 
-Có thể dùng `isPartialSuccess()` và `isPartialFailure()` để mô tả kết quả trộn thành công/thất bại. Dù vậy, tiêu chí nghiệp vụ vẫn phải xét theo từng recipient: một broadcast “thành công một phần” cần quyết định retry, bỏ qua hay đánh dấu người nhận offline, và phải tránh gửi lặp không kiểm soát.
+`isPartialSuccess()` and `isPartialFailure()` can describe mixed success/failure results. Even so, business criteria must evaluate per recipient: a "partially successful" broadcast must decide whether to retry, skip, or mark the recipient offline, while avoiding uncontrolled duplicate sends.
 
-## 6. Ví dụ hoàn chỉnh: TCP broadcast server với ChannelGroup
+## 6. Complete Example: TCP Broadcast Server with ChannelGroup
 
-Ví dụ dưới đây xây dựng server Netty 4.x phục vụ nhiều TCP client trên `127.0.0.1:9000`, giao thức **mỗi lệnh một dòng UTF-8**:
+The example below builds a Netty 4.x server serving multiple TCP clients on `127.0.0.1:9000`, using a **UTF-8 one-command-per-line** protocol:
 
-- `MSG <nội dung>`: broadcast tới mọi client **trừ người gửi**; người gửi nhận `QUEUED` (nghĩa là server đã chấp nhận xử lý lệnh, không phải tất cả người nhận đã ACK).
-- `QUIT`: trả `BYE` rồi đóng connection đó.
-- Lệnh khác: phản hồi `ERR:UNKNOWN_COMMAND`.
+- `MSG <text>`: broadcasts to all clients **except the sender**; the sender receives `QUEUED` (meaning the server accepted processing the command, not that every recipient ACKed).
+- `QUIT`: returns `BYE` and closes that connection.
+- Other commands: replies `ERR:UNKNOWN_COMMAND`.
 
-Server dùng một `ChannelGroup` cho các child channel, `LineBasedFrameDecoder` để tách đúng ranh giới dòng và `StringDecoder`/`StringEncoder` để chuyển byte ↔ text. Mỗi connection có pipeline riêng.
+The server uses one `ChannelGroup` for child channels, `LineBasedFrameDecoder` to split line boundaries accurately, and `StringDecoder`/`StringEncoder` to convert bytes <-> text. Each connection has its own pipeline.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -260,7 +260,7 @@ public final class GroupBroadcastServer {
         EventLoopGroup bosses = new NioEventLoopGroup(1);
         EventLoopGroup workers = new NioEventLoopGroup();
 
-        // stayClosed=true bảo vệ race giữa close() và child mới được thêm.
+        // stayClosed=true guards race between close() and newly added child.
         ChannelGroup clients = new DefaultChannelGroup(
                 "active-clients", GlobalEventExecutor.INSTANCE, true);
 
@@ -283,7 +283,7 @@ public final class GroupBroadcastServer {
                         }
                     })
                     .bind("127.0.0.1", 9000)
-                    .sync() // Main thread, không phải callback EventLoop.
+                    .sync() // Main thread, not an EventLoop callback.
                     .channel();
 
             Channel server = listening;
@@ -297,8 +297,8 @@ public final class GroupBroadcastServer {
                 listening.close().syncUninterruptibly();
             }
 
-            // Demo đóng mọi child ngay khi server dừng.
-            // Production cần drain các thông điệp quan trọng trước khi close.
+            // Demo closes all children immediately on server stop.
+            // Production must drain critical messages before close.
             clients.close().awaitUninterruptibly();
 
             bosses.shutdownGracefully().syncUninterruptibly();
@@ -331,8 +331,8 @@ public final class GroupBroadcastServer {
             }
 
             if (command.startsWith("MSG ")) {
-                // Đây chỉ là demo: production cần auth, quota,
-                // giới hạn tốc độ gửi và kiểm tra nội dung.
+                // Demo only: production needs auth, quotas,
+                // send rate limiting, and content validation.
                 String text = command.substring(4);
                 String from = ctx.channel().id().asShortText();
                 String message = from + ": " + text + "\n";
@@ -349,28 +349,28 @@ public final class GroupBroadcastServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Production: ghi log có kiểm soát, đo metric.
+            // Production: controlled logging, record metrics.
             ctx.close();
         }
     }
 }
 ~~~
 
-### Vì sao mã ví dụ không tự duyệt Set?
+### Why Does the Example Avoid Manually Iterating a Set?
 
-- Khi client kết nối, `channelActive` thêm child vào `clients`. Những worker khác có thể thêm child cùng lúc; `DefaultChannelGroup` được thiết kế cho thao tác membership đồng thời.
-- `clients.writeAndFlush(...)` chọn các child thỏa matcher, chuyển outbound event qua pipeline riêng của từng child. `StringEncoder` có mặt trong tất cả pipeline nên mọi tin nhắn dạng `String` được chuyển thành byte.
-- Khi client `QUIT`, `ChannelFutureListener.CLOSE` đóng channel sau khi thao tác ghi phản hồi kết thúc. `DefaultChannelGroup` tự xóa channel đã đóng khỏi nhóm.
-- Khi listening channel đóng, demo đi vào `finally` và đóng các child còn lại, sau đó shutdown `EventLoopGroup`. Không gọi `sync()`/`await()` trong handler.
-- `ChannelGroup` chỉ chứa child trong ví dụ; listening channel không bị broadcast hoặc đóng nhầm thông qua một nhóm nghiệp vụ.
+- When a client connects, `channelActive` adds the child to `clients`. Other workers can add children simultaneously; `DefaultChannelGroup` is built for concurrent membership operations.
+- `clients.writeAndFlush(...)` selects matching children and dispatches outbound events through each child's own pipeline. `StringEncoder` is present in every pipeline, so `String` messages are converted to bytes.
+- When a client sends `QUIT`, `ChannelFutureListener.CLOSE` closes the channel after the reply write completes. `DefaultChannelGroup` automatically removes the closed channel from the group.
+- When the listening channel closes, the demo enters `finally`, closes remaining children, and shuts down `EventLoopGroup`s. No `sync()`/`await()` is called inside handlers.
+- `ChannelGroup` holds only children in the example; the listening channel cannot be mistakenly broadcast to or closed via a business group.
 
-**Lưu ý về broadcast và race:** một channel có thể rời nhóm ngay sau khi matcher xét nó, nên một write future riêng lẻ vẫn có thể thất bại. Ngoài ra, `QUEUED` chỉ xác nhận nhánh xử lý của server đã xếp công việc gửi; muốn báo “tất cả thành viên nhận được” phải có cơ chế giao nhận/ACK riêng ở giao thức ứng dụng.
+**Note on broadcasts and races:** a channel can leave the group right after the matcher checks it, so an individual write future can still fail. Moreover, `QUEUED` only confirms the server's processing branch queued the sends; reporting "all members received" requires an application-protocol delivery/ACK mechanism.
 
-## 7. ByteBuf, reference counting và broadcast
+## 7. ByteBuf, Reference Counting, and Broadcasting
 
-Trường hợp gửi `String` qua `StringEncoder` như trên tránh việc người viết handler tự quản lý `ByteBuf` cho từng recipient. Nhưng giao thức nhị phân thường gửi `ByteBuf` trực tiếp. **Một `ByteBuf` được tham chiếu đếm không được ghi bừa cùng một instance đến nhiều Channel rồi release tùy tiện**.
+Sending `String` via `StringEncoder` as above avoids making handler authors manage `ByteBuf` per recipient. However, binary protocols often send `ByteBuf` directly. **A reference-counted `ByteBuf` must never be naively written as the same instance to multiple Channels and released arbitrarily.**
 
-Đối với triển khai `DefaultChannelGroup` trong Netty 4.x, các lời gọi `write(...)`/`writeAndFlush(...)` xử lý việc tạo bản sao thích hợp cho từng recipient và giải phóng reference ban đầu của message. Vì vậy, khi chuyển một `ByteBuf` cho group, **không tự release thêm** đối tượng gốc sau lời gọi:
+In Netty 4.x's `DefaultChannelGroup` implementation, `write(...)`/`writeAndFlush(...)` handle creating appropriate duplicates per recipient and releasing the message's original reference. Therefore, once handing a `ByteBuf` to the group, **do not manually release** the original object afterward:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -379,38 +379,38 @@ import io.netty.buffer.Unpooled;
 ByteBuf payload = Unpooled.copiedBuffer(
         "BROADCAST\n", StandardCharsets.UTF_8);
 
-// Các channel nhận ByteBuf phải có pipeline outbound tương thích.
+// Channels receiving ByteBuf must have compatible outbound pipelines.
 clients.writeAndFlush(payload);
 
-// Không payload.release() ở đây: quyền sở hữu đã chuyển vào group.
-// Không sửa/ghi lại payload sau khi đã truyền cho group.
+// Do NOT call payload.release() here: ownership moved into the group.
+// Do NOT modify/write to payload after handing it to the group.
 ~~~
 
-Nếu cần gửi **các byte khác nhau** theo mỗi client, phải tạo message riêng hoặc quản lý `retainedDuplicate()/retain()/release()` đúng theo hợp đồng ownership. Nếu cần sử dụng lại dữ liệu sau broadcast, hãy sao chép dữ liệu hoặc giữ reference riêng **trước** khi chuyển quyền sở hữu; không tiếp tục đọc/ghi buffer đã được giao mà không kiểm soát vòng đời.
+If **different bytes** must be sent to each client, create separate messages or manage `retainedDuplicate()/retain()/release()` strictly per ownership contracts. If you need to reuse the data after broadcasting, copy the data or retain a separate reference **before** transferring ownership; never keep reading/writing a handed-over buffer without lifecycle control.
 
-Với inbound, `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release message sau `channelRead0()`. Nếu handler giữ buffer để gửi bất đồng bộ hoặc lưu lâu hơn callback, phải retain/copy phù hợp. Nếu dùng `ChannelInboundHandlerAdapter` và **tiêu thụ** một `ByteBuf` mà không forward, phải tự release. Leak và double-release có thể làm direct memory tăng hoặc gây `IllegalReferenceCountException`.
+On inbound, `SimpleChannelInboundHandler<ByteBuf>` auto-releases messages after `channelRead0()` by default. If a handler keeps the buffer for async sending or longer than the callback, retain/copy appropriately. When using `ChannelInboundHandlerAdapter` and **consuming** a `ByteBuf` without forwarding, release it yourself. Leaks and double-releases can grow direct memory or throw `IllegalReferenceCountException`.
 
-## 8. Broadcast không đồng nghĩa backpressure đã được giải quyết
+## 8. Broadcasting Does Not Mean Backpressure Is Solved
 
-Một ChannelGroup giúp **gửi một-to-many**, nhưng không giới hạn tổng lượng dữ liệu pending. Giả sử server có 5.000 client, mỗi client nhận chậm và server broadcast liên tục:
+A ChannelGroup facilitates **one-to-many sending**, yet does not cap total pending data. Suppose a server has 5,000 clients, each reading slowly while the server broadcasts continuously:
 
-- Mỗi client có outbound buffer riêng; những write chưa ra được socket có thể tích lũy.
-- `Channel.isWritable()` cùng `WriteBufferWaterMark` giúp nhận biết ngưỡng pending outbound; chúng không tự buộc một upstream message producer ngừng phát.
-- Một lời gọi `clients.writeAndFlush(...)` có thể xếp thao tác đến nhiều channel, tạo tải CPU/memory lớn.
-- Trạng thái `isWritable()` là tín hiệu về outbound capacity, **không** phải ACK rằng client đã xử lý message.
+- Each client has its own outbound buffer; writes not yet pushed to sockets can pile up.
+- `Channel.isWritable()` and `WriteBufferWaterMark` detect pending outbound thresholds; they do not automatically force an upstream message producer to stop emitting.
+- A single `clients.writeAndFlush(...)` call can queue operations across thousands of channels, generating heavy CPU/memory load.
+- `isWritable()` is a signal of outbound capacity, **not** an ACK that clients processed the message.
 
-Các chính sách thường cần kết hợp:
+Policies often need to be combined:
 
-| Yêu cầu giao hàng | Chính sách nên cân nhắc |
+| Delivery requirement | Policy to consider |
 | --- | --- |
-| Thông báo best-effort | Chỉ gửi tới những channel còn active/writable; chấp nhận bỏ qua và đo số lần bỏ |
-| Thông báo phải nhận đủ | Có message ID, ACK ứng dụng, hàng đợi bền vững/có hạn và retry có idempotency |
-| Peer nhận rất chậm | Pause producer, giới hạn queue hoặc chủ động đóng peer vi phạm chính sách |
-| Dữ liệu nhạy cảm theo tenant | Tách nhóm/kiểm tra quyền trước khi gửi; không broadcast toàn hệ thống |
-| Quá nhiều kết nối | Quota kết nối, admission control và quan sát Group size/traffic |
-| Graceful shutdown | Ngừng accept, dừng producer, drain bounded in-flight, đóng child và shutdown groups |
+| Best-effort notices | Send only to active/writable channels; accept drops and count skipped sends |
+| Must-deliver notices | Message IDs, application ACKs, durable/bounded queues, and idempotent retries |
+| Very slow receiver | Pause producer, cap queues, or proactively close policy-violating peers |
+| Tenant-sensitive data | Partition groups / check permissions before sending; never broadcast globally |
+| Too many connections | Connection quotas, admission control, and monitoring group size/traffic |
+| Graceful shutdown | Stop accepting, stop producers, drain bounded in-flight, close children, shut down groups |
 
-Ví dụ phản ứng với thay đổi khả năng ghi ở **từng child handler**:
+Example reacting to writability changes inside **each child handler**:
 
 ~~~java
 @Override
@@ -418,33 +418,33 @@ public void channelWritabilityChanged(ChannelHandlerContext ctx)
         throws Exception {
     boolean canAcceptMore = ctx.channel().isWritable();
 
-    // Ứng dụng tự hiện thực logic điều tiết producer.
+    // Application implements producer throttling logic.
     updateSubscriptionProducer(ctx.channel(), canAcceptMore);
 
     super.channelWritabilityChanged(ctx);
 }
 ~~~
 
-`updateSubscriptionProducer` là hàm minh họa, không phải Netty API. Nếu chỉ tắt `AUTO_READ` ở một child, dữ liệu có thể vẫn nằm trong kernel buffer; việc quản lý inbound flow và outbound congestion cần được thiết kế theo từng giao thức, không dựa vào một thao tác duy nhất.
+`updateSubscriptionProducer` is an illustrative function, not a Netty API. Turning off `AUTO_READ` on a child alone still leaves data in kernel buffers; managing inbound flow and outbound congestion must be designed per protocol rather than relying on a single operation.
 
-**Không chạy gửi hàng loạt kèm xử lý nặng trong EventLoop:** mã hóa mỗi message cho hàng nghìn recipient, truy vấn đồng bộ để lọc người nhận hoặc thống kê nặng có thể giữ thread I/O lâu. Hãy giảm công việc trên loop, cân nhắc partition recipient, batch/cadence và executor có giới hạn. Cũng không nên chuyển toàn bộ `writeAndFlush` của mỗi channel vào một hàng đợi ứng dụng vô hạn.
+**Do not run heavy bulk-sending work inside an EventLoop:** encoding per-recipient messages for thousands of recipients, running synchronous queries to filter recipients, or heavy stats can stall the I/O thread. Reduce per-loop work, consider recipient partitioning, batching/cadence, and bounded executors. Also never dump every channel's `writeAndFlush` into an unbounded application queue.
 
-## 9. ChannelGroup không thay thế authentication, TLS và quản lý session
+## 9. ChannelGroup Does Not Replace Authentication, TLS, and Session Management
 
-`ChannelGroup` chỉ biết các đối tượng `Channel`, không biết identity hay role của user.
+`ChannelGroup` knows only about `Channel` objects, not user identities or roles.
 
-- **Chỉ thêm vào nhóm có quyền sau khi xác thực.** `channelActive()` xác nhận kênh TCP hoạt động, không bảo đảm TLS handshake hoặc login hoàn tất.
-- Với TLS, `SslHandler` phải được thêm vào pipeline đúng chỗ; sau handshake và application authentication, ứng dụng mới quyết định membership có quyền nhận dữ liệu.
-- Một user có thể có **nhiều connection** (nhiều thiết bị) hoặc reconnect và nhận `ChannelId` mới. Vì vậy, `ChannelId` không phải user ID bền vững.
-- Khi group quản lý membership theo tenant/phòng, phải kiểm tra permission ở cả bước join và khi publish. Tránh để client tự chọn tenant ID tùy ý mà không được xác thực.
-- Nếu yêu cầu “mỗi user chỉ một phiên”, ứng dụng cần registry/logic thay thế phiên và xử lý race; `ChannelGroup` không tự áp đặt quy tắc này.
+- **Add to privileged groups only after authentication.** `channelActive()` confirms the TCP channel works, not that TLS handshakes or login succeeded.
+- With TLS, `SslHandler` must sit at the right place in the pipeline; only after handshake and application authentication does the application grant membership authorized to receive data.
+- A user may hold **multiple connections** (multiple devices) or reconnect and receive a new `ChannelId`. Thus `ChannelId` is not a durable user ID.
+- When groups manage tenant/room membership, verify permissions on both join and publish. Prevent clients from picking arbitrary tenant IDs without authentication.
+- If enforcing "one session per user," the application needs a registry/session-replacement logic and race handling; `ChannelGroup` does not enforce this rule automatically.
 
-Ví dụ thứ tự sự kiện hợp lý:
+Example sensible event sequence:
 
 ~~~text
 TCP accept
   ↓
-child pipeline + SslHandler (nếu dùng TLS)
+child pipeline + SslHandler (if using TLS)
   ↓
 TLS handshake OK
   ↓
@@ -452,52 +452,52 @@ authenticate application user
   ↓
 authorize room / tenant
   ↓
-ChannelGroup.add(channel) vào nhóm được phép
+ChannelGroup.add(channel) into authorized group
   ↓
-nhận và broadcast message có giới hạn
+receive and broadcast bounded messages
   ↓
-channelInactive / closeFuture → tự rời nhóm
+channelInactive / closeFuture → auto-leave group
 ~~~
 
-**Tránh nhầm thứ tự:** mẫu `BroadcastHandler` phía trên thêm channel ngay khi active **chỉ để dạy membership**. Nó **không phải** mô hình an toàn cho server public vì chưa có authentication. Production phải đưa logic join xuống sau khi có danh tính và quyền hợp lệ.
+**Avoid mixing up the order:** the `BroadcastHandler` sample above adds the channel right on active **solely to teach membership**. It is **not** a secure pattern for public servers because authentication is absent. Production must move join logic downstream of valid identity and permissions.
 
-## 10. Graceful shutdown với parent, child và ChannelGroup
+## 10. Graceful Shutdown with Parent, Child, and ChannelGroup
 
-Việc quản lý vòng đời thường cần **thứ tự** rõ ràng hơn một lời gọi `clients.close()`:
+Lifecycle management normally requires a clearer **order** than a single `clients.close()` call:
 
-1. **Đánh dấu server đang shutdown** để từ chối connection/request mới theo chính sách.
-2. **Đóng listening channel** để ngừng accept; vẫn có thể có child mới xuất hiện từ các accept gần đồng thời.
-3. **Ngừng upstream producer**, gửi thông báo kết thúc phiên nếu giao thức yêu cầu và nếu còn writable.
-4. **Chờ hoàn tất có deadline** cho message/ACK quan trọng; đừng đợi vô hạn trên EventLoop.
-5. **Đóng toàn bộ child** qua `ChannelGroup.close()` (hoặc phân nhóm theo chính sách), quan sát future thất bại.
-6. **Shutdown các EventLoopGroup** và executor nghiệp vụ sau khi không còn công việc phụ thuộc vào chúng.
+1. **Mark server as shutting down** to reject new connections/requests per policy.
+2. **Close the listening channel** to stop accepting; new children may still appear from nearly simultaneous accepts.
+3. **Stop upstream producers**, send session-termination notices if protocol requires and while writable.
+4. **Wait with a deadline** for critical messages/ACKs; never wait indefinitely on an EventLoop.
+5. **Close all children** via `ChannelGroup.close()` (or grouped by policy), observing failed futures.
+6. **Shut down EventLoopGroups** and business executors once no work depends on them.
 
-`DefaultChannelGroup(..., true)` giúp xử lý race khi có channel đến sau `close()` của nhóm: channel mới thêm vào sẽ bị đóng. Tuy nhiên, nó **không đóng parent socket** và không tự drain các request nghiệp vụ.
+`DefaultChannelGroup(..., true)` helps handle races when a channel arrives after the group's `close()`: newly added channels get closed. However, it **does not close the parent socket** and does not automatically drain business requests.
 
-Ví dụ đóng nhóm **bất đồng bộ** mà không chặn EventLoop:
+Example closing the group **asynchronously** without blocking the EventLoop:
 
 ~~~java
 import io.netty.channel.group.ChannelGroupFuture;
 import io.netty.channel.group.ChannelGroupFutureListener;
 
-// Giả sử đã đóng parent và dừng producer.
-// Không được kết luận message đã được peer xử lý chỉ vì future success.
+// Assume parent is closed and producers stopped.
+// Never conclude peers processed messages merely because future succeeded.
 ChannelGroupFuture closing = clients.close();
 closing.addListener((ChannelGroupFutureListener) result -> {
     if (!result.isSuccess()) {
-        recordCloseFailures(result); // Hàm quan sát do ứng dụng viết.
+        recordCloseFailures(result); // Application-written observation function.
     }
-    // Tiếp tục shutdown lifecycle trên coordinator thích hợp.
+    // Continue shutdown lifecycle on the appropriate coordinator.
 });
 ~~~
 
-Trong ví dụ server hoàn chỉnh phía trên, `clients.close().awaitUninterruptibly()` chạy ở **main thread trong `finally`** chứ không chạy trong `channelRead0()`. Nếu cần graceful drain với deadline, phải xây lifecycle coordinator riêng thay vì biến listener thành một vòng `sync()` chặn EventLoop.
+In the full server example earlier, `clients.close().awaitUninterruptibly()` ran on the **main thread inside `finally`**, never inside `channelRead0()`. For graceful draining with deadlines, build a dedicated lifecycle coordinator rather than turning listeners into `sync()` loops blocking the EventLoop.
 
-Sự khác nhau giữa `newCloseFuture()` và `close()` cũng quan trọng: `newCloseFuture()` giúp quan sát **các channel hiện có** được đóng, còn `close()` chủ động gửi lệnh đóng. Cả hai không tự giải quyết vấn đề “client mới vừa vào nhóm” hoặc “request vẫn còn đang xử lý” trừ khi ứng dụng đóng admission và điều phối vòng đời đúng cách.
+The difference between `newCloseFuture()` and `close()` also matters: `newCloseFuture()` lets you observe **currently present channels** closing, whereas `close()` proactively sends close commands. Neither automatically solves "a new client just joined the group" or "requests are still in flight" unless the application closes admission and coordinates lifecycles properly.
 
-## 11. Kiểm thử ChannelGroup bằng EmbeddedChannel
+## 11. Testing ChannelGroup with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm tra membership, outbound codec, broadcast và cleanup **không cần mở socket TCP thật**. Ví dụ JUnit 5 và Netty 4.x:
+`EmbeddedChannel` lets you verify membership, outbound codecs, broadcasts, and cleanup **without opening real TCP sockets**. JUnit 5 and Netty 4.x example:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -515,7 +515,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChannelGroupTest {
 
     @Test
-    void broadcastVaTuLoaiChannelDaDong() {
+    void broadcastAndAutoRemoveClosedChannel() {
         ChannelGroup clients = new DefaultChannelGroup(
                 "test-clients", GlobalEventExecutor.INSTANCE, true);
 
@@ -573,47 +573,47 @@ class ChannelGroupTest {
 }
 ~~~
 
-Test trên minh họa ba hợp đồng: **thêm hai channel vào nhóm**, **broadcast đến đúng từng pipeline outbound**, và **tự loại channel đã đóng**. Các `ByteBuf` lấy từ `readOutbound()` thuộc ownership của test và phải được `release()` sau assert. `finishAndReleaseAll()` dọn message còn lại trong `EmbeddedChannel`.
+The test above demonstrates three contracts: **adding two channels to the group**, **broadcasting to each outbound pipeline**, and **automatically removing closed channels**. `ByteBuf`s retrieved from `readOutbound()` belong to the test and must be `release()`d after assertions. `finishAndReleaseAll()` cleans up remaining messages inside `EmbeddedChannel`.
 
-**Giới hạn kiểm thử:** `EmbeddedChannel` không chạy TCP `Selector` thật, không chứng minh `ChannelGroupFuture` tương ứng một peer đã nhận được data, cũng không đo hiệu năng broadcast tới hàng nghìn client. Các bài test tích hợp cần kiểm tra client disconnect/reconnect, race khi server shutdown, write failure, client đọc chậm, TLS handshake và quyền truy cập ở môi trường mạng thực.
+**Testing limitations:** `EmbeddedChannel` does not run a real TCP `Selector`, does not prove `ChannelGroupFuture` means a peer received data, and does not measure broadcast performance to thousands of clients. Integration tests must cover client disconnect/reconnect, server-shutdown races, write failures, slow-reading clients, TLS handshakes, and permissions over real networks.
 
-### Bộ tình huống nên bổ sung
+### Additional Scenarios to Test
 
-| Test | Điều cần xác nhận |
+| Test | What to confirm |
 | --- | --- |
-| Gửi đến nhóm rỗng | Không leak buffer và không coi là “đã giao cho người nhận” |
-| Client đóng giữa lúc broadcast | Có future thất bại/đường dọn hợp lệ, không gây crash vòng lặp |
-| Thêm channel sau `close()` với `stayClosed=true` | Channel thêm muộn bị đóng, không sống vượt shutdown |
-| `ChannelMatchers.isNot(sender)` | Người gửi không nhận lại broadcast nếu hợp đồng quy định |
-| Đóng 1 child | Child khác và listening server tiếp tục hoạt động |
-| Broadcast `ByteBuf` | Không leak hoặc double release ở mọi recipient |
-| Client nhận rất chậm | Bounded queue và chính sách pause/drop/close đúng |
-| Reconnect với danh tính đã xác thực | Membership cũ sạch và quyền nhóm mới được cấp đúng |
+| Send to empty group | No buffer leaks and do not treat as "delivered to recipients" |
+| Client closes mid-broadcast | Failed future / valid cleanup path without crashing the loop |
+| Add channel after `close()` with `stayClosed=true` | Late-added channel closes, does not outlive shutdown |
+| `ChannelMatchers.isNot(sender)` | Sender does not receive its own broadcast if contract specifies |
+| Close 1 child | Other children and listening server continue running |
+| Broadcast `ByteBuf` | No leaks or double releases on any recipient |
+| Very slow receiving client | Bounded queues and proper pause/drop/close policy |
+| Reconnect with authenticated identity | Old membership cleared and new group permissions properly granted |
 
-## 12. Tình huống thực tế: thông báo bảo trì tới nhiều phiên
+## 12. Real-World Scenario: Maintenance Notice to Multiple Sessions
 
-Giả sử một nền tảng có 12.000 kết nối WebSocket/TCP sử dụng Netty, chia theo tenant. Bộ phận vận hành cần gửi thông báo “bảo trì sau 5 phút” tới **những phiên có quyền**.
+Suppose a platform has 12,000 WebSocket/TCP connections using Netty, partitioned by tenant. Operations needs to send a "maintenance in 5 minutes" notice to **authorized sessions**.
 
-Cách thiết kế hợp lý:
+Sensible design:
 
-1. Client hoàn tất TLS và authentication, ứng dụng xác định tenant/role rồi thêm `Channel` vào nhóm phù hợp hoặc lưu metadata đi kèm để filter.
-2. Khi publish, kiểm tra quyền của **người phát**, chuẩn hóa message và giới hạn số lượng/kích thước recipient.
-3. Broadcast qua `ChannelGroup.writeAndFlush(...)` hoặc gửi theo lô phù hợp với backpressure; mỗi child dùng codec/protocol đúng của mình.
-4. Quan sát `ChannelGroupFuture` và các failure; nếu thông báo bắt buộc nhận, dùng message ID/ACK tầng ứng dụng và cơ chế lưu trữ/retry có kiểm soát.
-5. Khi client disconnect, `DefaultChannelGroup` tự gỡ channel. Khi server dừng, ngừng accept, drain message quan trọng, đóng child rồi shutdown các EventLoop.
+1. Clients finish TLS and authentication; the application resolves tenant/role and adds the `Channel` to the appropriate group or stores attached metadata for filtering.
+2. When publishing, verify the **publisher's** permissions, normalize the message, and bound recipient count/size.
+3. Broadcast via `ChannelGroup.writeAndFlush(...)` or send in backpressure-aware batches; each child uses its own codec/protocol.
+4. Monitor `ChannelGroupFuture` and failures; if delivery is mandatory, use application-layer message IDs/ACKs and controlled storage/retries.
+5. When clients disconnect, `DefaultChannelGroup` auto-removes channels. When the server stops, stop accepting, drain critical messages, close children, then shut down EventLoops.
 
-Nếu một tenant có 10.000 kết nối nhưng chỉ 5.000 `Channel` còn writable, **không** được tuyên bố “10.000 thiết bị đã nhận thông báo” chỉ vì `writeAndFlush` được gọi một lần. Tình trạng socket, write future và xác nhận nghiệp vụ là **ba mức độ khác nhau**.
+If a tenant has 10,000 connections yet only 5,000 `Channel`s are writable, **never** claim "10,000 devices received the notice" just because `writeAndFlush` was called once. Socket state, write futures, and business confirmations are **three distinct levels**.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **`ChannelGroup` có tạo EventLoop riêng cho từng client không?** Không. Nó quản lý tập membership, còn `EventLoopGroup` điều phối I/O.
-2. **`DefaultChannelGroup` có tự loại child sau khi đóng không?** Có; nó theo dõi `closeFuture()` để tự xóa membership.
-3. **`remove(channel)` có làm socket bị đóng không?** Không; đó chỉ là loại khỏi nhóm.
-4. **`ChannelGroupFuture.isSuccess()` có chứng minh mọi client đã xử lý bản tin không?** Không; nếu cần xác nhận nghiệp vụ phải có ACK ứng dụng.
-5. **Có thể broadcast `ByteBuf` rồi luôn gọi `release()` lên buffer gốc không?** Không; khi chuyển message cho `DefaultChannelGroup.writeAndFlush`, quyền sở hữu đã được chuyển theo hợp đồng API.
-6. **`isWritable()` false có tự dừng producer bên ngoài Netty không?** Không. Ứng dụng phải điều tiết nguồn và giới hạn hàng đợi.
-7. **Nên thêm channel vào nhóm có quyền ngay trong `channelActive()` không?** Chỉ khi chính sách đã đảm bảo channel có quyền; với dịch vụ public cần chờ xác thực/TLS theo yêu cầu.
-8. **`clients.close()` thay thế cho đóng listening channel không?** Không, nếu listening channel không nằm trong `clients`.
-9. **Có thể đợi `ChannelGroupFuture.await()` trong `channelRead0()` không?** Không nên: chặn EventLoop có thể làm các write/close cần nó không tiến triển.
+1. **Does `ChannelGroup` create a separate EventLoop per client?** No. It manages membership sets, while `EventLoopGroup` drives I/O.
+2. **Does `DefaultChannelGroup` automatically remove closed children?** Yes; it watches `closeFuture()` to auto-remove membership.
+3. **Does `remove(channel)` close the socket?** No; it only removes the channel from the group.
+4. **Does `ChannelGroupFuture.isSuccess()` prove all clients processed the message?** No; business confirmation requires application ACKs.
+5. **Can you broadcast a `ByteBuf` and always call `release()` on the original buffer afterward?** No; once passing the message to `DefaultChannelGroup.writeAndFlush`, ownership is transferred per the API contract.
+6. **Does `isWritable()` false automatically stop an external producer outside Netty?** No. The application must throttle the source and bound queues.
+7. **Should you add a channel to an authorized group directly inside `channelActive()`?** Only if policy already ensures authorization; public services must wait for required authentication/TLS.
+8. **Does `clients.close()` replace closing the listening channel?** No, unless the listening channel was placed in `clients`.
+9. **Can you call `ChannelGroupFuture.await()` inside `channelRead0()`?** No: blocking the EventLoop can stall the very writes/closes it needs to finish.
 
-**Ghi nhớ:** `ChannelGroup` là công cụ thuận tiện và an toàn hơn để **theo dõi tập Channel, broadcast, áp dụng matcher và đóng hàng loạt**. `DefaultChannelGroup` tự gỡ channel đã đóng; `ChannelGroupFuture` hỗ trợ theo dõi kết quả riêng từng recipient. Ứng dụng vẫn phải định nghĩa authentication, membership nghiệp vụ, giới hạn tài nguyên, ByteBuf ownership, backpressure, ACK và trình tự shutdown — không chặn `EventLoop` chỉ để chờ các thao tác nhóm.
+**Takeaway:** `ChannelGroup` is a convenient and safer tool for **tracking Channel sets, broadcasting, applying matchers, and bulk closing**. `DefaultChannelGroup` automatically purges closed channels; `ChannelGroupFuture` aids inspecting per-recipient outcomes. Applications still must define authentication, business membership, resource limits, `ByteBuf` ownership, backpressure, ACKs, and shutdown sequencing—never blocking the `EventLoop` just to wait on group operations.

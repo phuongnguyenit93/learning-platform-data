@@ -1,57 +1,57 @@
-# Permission inheritance: kế thừa Permissions Policy qua nested iframe
+# Permission Inheritance: Inheriting Permissions Policy Across Nested iframes
 
-## 1. Vì sao cần hiểu permission inheritance?
+## 1. Why Is Understanding Permission Inheritance Necessary?
 
-Một ứng dụng có thể nhúng nhiều lớp nội dung: trang chính nhúng widget đối tác, widget lại nhúng bản đồ hoặc trình phát media của nhà cung cấp khác. Các frame này có thể cần dùng một số tính năng của browser như Geolocation, Camera, Microphone, Fullscreen hoặc Payment Request.
+An application can embed multiple layers of content: the main page embeds a partner widget, and the widget in turn embeds another provider's map or media player. These frames may need certain browser features such as Geolocation, Camera, Microphone, Fullscreen, or Payment Request.
 
-**Permissions Policy** cho phép trang kiểm soát những tính năng nào được sử dụng trong document hiện tại và các browsing context được nhúng. Chính sách được cấu hình bằng HTTP response header `Permissions-Policy`; từng phần tử `iframe` có thể dùng thuộc tính `allow` để cấp hoặc giới hạn tính năng cho frame cụ thể.
+**Permissions Policy** enables a page to control which features may be used in the current document and embedded browsing contexts. Policies are configured using the `Permissions-Policy` HTTP response header; individual `iframe` elements can use the `allow` attribute to grant or restrict features for a specific frame.
 
-Khi có nhiều lớp iframe, quyền được đánh giá qua từng ranh giới cha-con. Một frame chỉ có thể truyền tiếp tính năng nếu chính nó đang được phép sử dụng tính năng đó. Nếu một cấp đã vô hiệu hóa tính năng, frame con không thể tự bật lại bằng cách đặt `allow` rộng hơn.
+When multiple iframe layers exist, permissions are evaluated across each parent-child boundary. A frame can only forward a feature if it is itself permitted to use that feature. If any level has disabled the feature, a child frame cannot re-enable it on its own by setting a broader `allow`.
 
-Ví dụ, trang `shop.example` nhúng `checkout.example`, rồi checkout nhúng `identity.example`. Nếu camera được cấp cho checkout nhưng checkout không được phép chuyển tiếp camera cho identity, frame identity không thể dùng camera dù thẻ iframe cuối có khai báo `allow="camera"`.
+For example, `shop.example` embeds `checkout.example`, and then checkout embeds `identity.example`. If camera is granted to checkout, yet checkout is not allowed to forward camera to identity, the identity frame cannot use the camera even if the final iframe tag declares `allow="camera"`.
 
-Bài học này tập trung vào kiểm thử nested iframe và cách allowlist được kế thừa qua nhiều cấp. Mục tiêu là hiểu đúng vai trò của response header, iframe container policy, default allowlist và policy riêng của từng document.
+This lesson focuses on testing nested iframes and how allowlists are inherited across multiple levels. The goal is to properly understand the roles of response headers, iframe container policies, default allowlists, and each document's own policy.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt declared policy, inherited policy và container policy.
-- Đọc đúng cú pháp `Permissions-Policy` header và iframe `allow`.
-- Giải thích vì sao phải cấp quyền ở từng ranh giới cha-con.
-- Phân biệt quyền của frame hiện tại với quyền frame đó có thể delegate tiếp.
-- Kiểm thử chuỗi top-level → middle iframe → nested iframe.
-- Chẩn đoán trường hợp một cấp từ chối tính năng và các cấp sau không thể bật lại.
-- Phân biệt Permissions Policy với quyền người dùng, secure context, sandbox và Same-Origin Policy.
+- Distinguish declared policy, inherited policy, and container policy.
+- Accurately read `Permissions-Policy` header syntax and iframe `allow` syntax.
+- Explain why permissions must be granted at each parent-child boundary.
+- Distinguish a frame's own permission to use a feature from its permission to delegate onward.
+- Test the chain top-level → middle iframe → nested iframe.
+- Diagnose cases where one level denies a feature and subsequent levels cannot re-enable it.
+- Distinguish Permissions Policy from user permissions, secure context, `sandbox`, and Same-Origin Policy.
 
-## 2. Các khái niệm cần phân biệt
+## 2. Concepts to Distinguish
 
-Permissions Policy có nhiều lớp chính sách. Dùng đúng tên giúp tránh nhầm rằng một iframe `allow` có thể ghi đè mọi cấu hình ở cấp trên.
+Permissions Policy involves multiple policy layers. Using precise terms helps prevent assuming an iframe `allow` can override every upstream configuration.
 
-| Khái niệm | Ý nghĩa |
+| Concept | Meaning |
 | --- | --- |
-| Policy-controlled feature | Tính năng/API mà browser cho phép policy kiểm soát, ví dụ `geolocation`, `camera`, `microphone`, `fullscreen`. |
-| Declared policy | Chính sách document khai báo qua response header `Permissions-Policy`. |
-| Inherited policy | Trạng thái Enabled/Disabled document nhận từ parent document và container iframe của nó. |
-| Container policy | Chính sách trên ranh giới iframe, được tạo từ thuộc tính `allow` (và một số thuộc tính legacy). |
-| Allowlist | Tập origin được phép dùng một feature trong policy tương ứng. |
-| Default allowlist | Quy tắc mặc định của từng feature khi header hoặc iframe `allow` không khai báo feature đó. |
+| Policy-controlled feature | A browser feature/API controllable by policy, e.g., `geolocation`, `camera`, `microphone`, `fullscreen`. |
+| Declared policy | The policy a document declares via the `Permissions-Policy` response header. |
+| Inherited policy | The Enabled/Disabled state a document receives from its parent document and its container iframe. |
+| Container policy | Policy at the iframe boundary, constructed from the `allow` attribute (and certain legacy attributes). |
+| Allowlist | Set of origins permitted to use a feature in the corresponding policy. |
+| Default allowlist | Each feature's default rule when the header or iframe `allow` does not declare that feature. |
 
-### 2.1 Response header thuộc về document
+### 2.1 Response Headers Belong to the Document
 
-`Permissions-Policy` là HTTP response header. Server gửi header cùng response HTML của document. Browser dùng policy đó cho document và việc delegate tính năng tới các browsing context con.
+`Permissions-Policy` is an HTTP response header. The server sends the header alongside the document's HTML response. The browser uses that policy for the document and for delegating features to child browsing contexts.
 
-Ví dụ:
+Example:
 
 ```http
 Permissions-Policy: geolocation=(self "https://maps.example")
 ```
 
-Header trên giới hạn Geolocation trong document và các frame được xét theo allowlist của document. `self` là origin của document nhận response; origin bên ngoài được ghi thành chuỗi có dấu ngoặc kép theo cú pháp Structured Fields.
+The header above restricts Geolocation in the document and frames evaluated against the document's allowlist. `self` is the origin of the document receiving the response; external origins are written as double-quoted strings per Structured Fields syntax.
 
-Không đặt `Permissions-Policy` trong thẻ `<meta>` để thay thế response header. Policy này được giao qua HTTP response.
+Do not place `Permissions-Policy` inside a `<meta>` tag as a substitute for a response header. This policy is delivered over HTTP responses.
 
-### 2.2 iframe allow là container policy
+### 2.2 iframe `allow` Is a Container Policy
 
-Thuộc tính `allow` được đặt trên phần tử `<iframe>` ở document cha:
+The `allow` attribute is placed on the `<iframe>` element in the parent document:
 
 ```html
 <iframe
@@ -60,55 +60,55 @@ Thuộc tính `allow` được đặt trên phần tử `<iframe>` ở document 
 </iframe>
 ```
 
-Nó tạo container policy cho browsing context mà iframe chứa. Policy này được xét khi browser tạo document con và quyết định feature có được kế thừa qua ranh giới đó hay không.
+It creates a container policy for the browsing context contained by the iframe. This policy is evaluated when the browser creates the child document and determines whether the feature is inherited across that boundary.
 
-`allow` không phải một quyền toàn cục cho toàn bộ cây frame. Mỗi iframe có container policy riêng.
+`allow` is not a global permission for the entire frame tree. Each iframe has its own container policy.
 
-### 2.3 Inherited policy là trạng thái bật/tắt được truyền xuống
+### 2.3 Inherited Policy Is an Enabled/Disabled State Passed Down
 
-Document con nhận inherited policy từ policy của document cha và container policy của iframe chứa nó. Nếu feature bị Disabled ở bước kế thừa, response header của document con không thể bật lại feature đó.
+The child document receives an inherited policy derived from the parent document's policy and the containing iframe's container policy. If a feature is Disabled during inheritance, the child document's response header cannot re-enable that feature.
 
-Khi feature được kế thừa ở trạng thái Enabled, document con có thể tiếp tục giới hạn việc sử dụng và delegate cho iframe con theo policy do chính document con khai báo cùng `allow` trên iframe con.
+When a feature is inherited in the Enabled state, the child document can further restrict usage and delegate to child iframes according to the policy declared by the child document itself along with `allow` on its child iframes.
 
-Điểm quan trọng: trạng thái kế thừa và allowlist do document hiện tại khai báo là hai phần khác nhau. Không nên coi allowlist của response header ở top-level như một danh sách nguyên văn phải lặp lại trong mọi iframe sâu hơn; mỗi cấp được đánh giá theo policy hiệu lực của document cha trực tiếp.
+Important point: the inherited state and the allowlist declared by the current document are two distinct parts. The top-level response header's allowlist should not be treated as a verbatim list that must be repeated in every deeper iframe; each level is evaluated against its immediate parent document's effective policy.
 
-## 3. Browser kết hợp các lớp policy như thế nào?
+## 3. How Does the Browser Combine Policy Layers?
 
-Khi tạo một document trong iframe, browser xét các điều kiện theo ranh giới cha-con:
+When creating a document inside an iframe, the browser evaluates conditions at the parent-child boundary:
 
-1. Feature có đang được bật trong policy của document cha không?
-2. Policy của document cha có cho phép origin của document con không?
-3. Container policy từ thuộc tính `allow` của iframe có khớp origin document con không?
-4. Nếu iframe không khai báo feature trong `allow`, default allowlist của feature có cho phép kế thừa tự động không?
-5. Khi document con tải response, header `Permissions-Policy` của chính nó có tiếp tục giới hạn feature cho document đó và các frame mà nó nhúng không?
+1. Is the feature currently enabled in the parent document's policy?
+2. Does the parent document's policy allow the child document's origin?
+3. Does the container policy from the iframe's `allow` attribute match the child document's origin?
+4. If the iframe omits the feature in `allow`, does the feature's default allowlist permit automatic inheritance?
+5. When the child document loads its response, does its own `Permissions-Policy` header further restrict the feature for that document and frames it embeds?
 
-Nếu một trong các bước kế thừa cần thiết trả về Disabled, frame con không thể khôi phục quyền chỉ bằng cách thêm một allowlist rộng hơn ở cấp dưới.
+If any required inheritance step returns Disabled, the child frame cannot restore permission simply by adding a broader allowlist at a lower level.
 
-### 3.1 Feature phải được bật trong document cha
+### 3.1 The Feature Must Be Enabled in the Parent Document
 
-Một document không thể delegate feature mà chính nó đã bị policy vô hiệu hóa. Ví dụ, nếu top-level response trả:
+A document cannot delegate a feature that is already disabled for itself by policy. For example, if the top-level response returns:
 
 ```http
 Permissions-Policy: geolocation=()
 ```
 
-thì Geolocation bị tắt trong top-level và các document con. Dù iframe có `allow="geolocation"` và document con trả header cho phép mọi origin, trạng thái inherited Disabled vẫn chặn feature.
+then Geolocation is disabled in the top-level and child documents. Even if the iframe has `allow="geolocation"` and the child document returns a header allowing all origins, the inherited Disabled state still blocks the feature.
 
-### 3.2 Origin của child phải được cho phép ở ranh giới hiện tại
+### 3.2 The Child's Origin Must Be Allowed at the Current Boundary
 
-Giả sử parent có header:
+Suppose the parent has the header:
 
 ```http
 Permissions-Policy: geolocation=(self "https://middle.example")
 ```
 
-Parent chỉ cho phép document cùng origin và `https://middle.example` nhận feature theo header này. Một iframe tới `https://untrusted.example` không được nhận Geolocation chỉ vì nó có `allow="geolocation"`.
+The parent only allows same-origin documents and `https://middle.example` to receive the feature under this header. An iframe pointing to `https://untrusted.example` does not receive Geolocation simply because it has `allow="geolocation"`.
 
-Với cross-origin iframe, cần có cả quyền từ policy của parent và sự delegate phù hợp trên iframe. Chỉ liệt kê origin trong header không tự động cấp feature cho iframe cross-origin.
+For cross-origin iframes, both permission from the parent's policy and proper delegation on the iframe are required. Merely listing an origin in the header does not automatically grant the feature to a cross-origin iframe.
 
-### 3.3 iframe allow phải cấp cho document được nhúng
+### 3.3 iframe `allow` Must Grant to the Embedded Document
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
@@ -117,61 +117,61 @@ Ví dụ:
 </iframe>
 ```
 
-`allow="geolocation"` là dạng rút gọn của `allow="geolocation 'src'"`. Token `'src'` đại diện cho origin của URL trong thuộc tính `src` tại thời điểm khai báo container policy.
+`allow="geolocation"` is shorthand for `allow="geolocation 'src'"`. The `'src'` token represents the origin of the URL in the `src` attribute when the container policy is declared.
 
-Nếu header của parent đã cho phép `middle.example`, iframe `allow` này cho phép document được tải từ origin đó nhận feature qua ranh giới iframe.
+If the parent's header already allows `middle.example`, this iframe `allow` permits the document loaded from that origin to receive the feature across the iframe boundary.
 
-### 3.4 Policy riêng của document con có thể giới hạn cấp tiếp theo
+### 3.4 The Child Document's Own Policy Can Restrict the Next Level
 
-Sau khi document middle được phép dùng Geolocation, response của nó có thể khai báo:
+Once the middle document is permitted to use Geolocation, its response can declare:
 
 ```http
 Permissions-Policy: geolocation=(self "https://leaf.example")
 ```
 
-Khi middle nhúng leaf, policy của middle được xét cho origin leaf và iframe `allow` của middle cũng phải delegate feature. Nếu middle khai báo `geolocation=()`, leaf không thể bật lại.
+When middle embeds leaf, middle's policy is evaluated for leaf's origin and middle's iframe `allow` must also delegate the feature. If middle declares `geolocation=()`, leaf cannot re-enable it.
 
-Nếu middle không khai báo directive `geolocation`, inherited feature vẫn có thể được delegate tiếp bằng `allow` trên iframe con, theo default allowlist và các điều kiện ở ranh giới đó. Hãy phân biệt trường hợp không khai báo directive với trường hợp khai báo allowlist chỉ gồm `self`.
+If middle omits the `geolocation` directive, the inherited feature can still be delegated onward using `allow` on the child iframe, subject to the default allowlist and conditions at that boundary. Distinguish omitting a directive from declaring an allowlist containing only `self`.
 
-## 4. Cú pháp HTTP Permissions-Policy
+## 4. HTTP `Permissions-Policy` Syntax
 
-Header dùng cú pháp Structured Fields. Mỗi feature là một dictionary member; nhiều feature phân cách bằng dấu phẩy.
+The header uses Structured Fields syntax. Each feature is a dictionary member; multiple features are separated by commas.
 
-Ví dụ:
+Example:
 
 ```http
 Permissions-Policy: geolocation=(self "https://maps.example"), camera=(), microphone=()
 ```
 
-Một số dạng allowlist:
+Several allowlist forms:
 
-| Giá trị header | Ý nghĩa |
+| Header Value | Meaning |
 | --- | --- |
-| `geolocation=*` | Cho phép feature ở mọi origin theo policy này. |
-| `geolocation=()` | Không cho phép origin nào dùng feature. |
-| `geolocation=(self)` | Chỉ cho phép origin của document nhận header. |
-| `geolocation=(self "https://maps.example")` | Cho phép document hiện tại và origin được liệt kê. |
-| `geolocation=("https://maps.example")` | Chỉ cho phép origin được liệt kê; document hiện tại cũng có thể bị chặn nếu không nằm trong allowlist. |
+| `geolocation=*` | Allows the feature on all origins under this policy. |
+| `geolocation=()` | Allows no origin to use the feature. |
+| `geolocation=(self)` | Allows only the origin of the document receiving the header. |
+| `geolocation=(self "https://maps.example")` | Allows the current document and the listed origin. |
+| `geolocation=("https://maps.example")` | Allows only the listed origin; the current document can also be blocked if not in the allowlist. |
 
-Origin trong header được đặt trong dấu ngoặc kép. `self` là token không đặt trong dấu ngoặc kép.
+Origins in the header are enclosed in double quotes. `self` is an unquoted token.
 
-### 4.1 Allowlist hẹp hơn thường an toàn hơn
+### 4.1 Narrower Allowlists Are Usually Safer
 
-Không dùng `*` cho camera, microphone, geolocation hoặc các tính năng nhạy cảm nếu không có yêu cầu rõ ràng. Liệt kê origin đối tác cụ thể giúp giới hạn nơi được nhận feature.
+Do not use `*` for camera, microphone, geolocation, or sensitive features without a clear requirement. Listing specific partner origins helps limit where the feature can be received.
 
-Subdomain khác nhau là cross-origin dù có thể cùng site. Port khác nhau cũng tạo origin khác nhau. Ví dụ `https://app.example` và `https://widget.example` cần được xét riêng; `http://localhost:3000` và `http://localhost:3001` cũng là hai origin khác nhau.
+Different subdomains are cross-origin even though they may be same-site. Different ports also create different origins. For example, `https://app.example` and `https://widget.example` must be evaluated separately; `http://localhost:3000` and `http://localhost:3001` are also two distinct origins.
 
-### 4.2 Header không khai báo một feature
+### 4.2 Header Omitting a Feature
 
-Nếu response không khai báo directive cho một feature, document không tự động bị từ chối chỉ vì thiếu directive. Việc kế thừa và delegate tiếp phụ thuộc default allowlist của feature, policy kế thừa và container policy của iframe.
+If a response omits a directive for a feature, the document is not automatically denied solely due to the missing directive. Inheritance and onward delegation depend on the feature's default allowlist, inherited policy, and iframe container policy.
 
-Default allowlist không giống nhau cho mọi feature. Một số feature có default `self`, một số có default `*`. Hãy tra default allowlist của đúng feature thay vì suy luận từ một ví dụ khác.
+Default allowlists are not identical for all features. Some features default to `self`, and some default to `*`. Look up the exact feature's default allowlist instead of inferring from another example.
 
-## 5. Cú pháp iframe allow
+## 5. iframe `allow` Syntax
 
-Giá trị `allow` dùng cú pháp HTML attribute serialization, không phải cú pháp Structured Fields của HTTP header.
+The `allow` value uses HTML attribute serialization syntax, not the Structured Fields syntax of the HTTP header.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
@@ -180,25 +180,25 @@ Ví dụ:
 </iframe>
 ```
 
-| Giá trị iframe | Ý nghĩa |
+| Iframe Value | Meaning |
 | --- | --- |
-| `geolocation 'src'` | Cho phép origin được khai báo bởi URL `src` của iframe. |
-| `geolocation 'self'` | Cho phép origin của document chứa phần tử iframe. |
-| `geolocation https://maps.example` | Cho phép origin được chỉ định. Origin trong attribute không đặt trong dấu ngoặc kép. |
-| `geolocation 'none'` | Không cho phép origin nào dùng feature trong frame này. |
-| `geolocation *` | Cho phép mọi origin trong container policy này. |
+| `geolocation 'src'` | Allows the origin declared by the iframe's `src` URL. |
+| `geolocation 'self'` | Allows the origin of the document containing the iframe element. |
+| `geolocation https://maps.example` | Allows the specified origin. Origins in the attribute are unquoted. |
+| `geolocation 'none'` | Allows no origin to use the feature in this frame. |
+| `geolocation *` | Allows all origins in this container policy. |
 
-`'src'`, `'self'` và `'none'` là các keyword có dấu nháy đơn trong attribute. Origin thông thường được ghi trực tiếp, không có dấu nháy.
+`'src'`, `'self'`, and `'none'` are single-quoted keywords inside the attribute. Regular origins are written directly without quotes.
 
-### 5.1 Feature không được liệt kê trong allow
+### 5.1 Feature Omitted from `allow`
 
-Nếu `allow` không liệt kê một feature, browser dùng default allowlist của feature để quyết định container policy. Vì thế, thiếu `allow` không có nghĩa mọi feature đều bị chặn hoặc đều được bật.
+If `allow` omits a feature, the browser uses the feature's default allowlist to determine the container policy. Therefore, lacking `allow` does not mean all features are blocked or all are enabled.
 
-Với các feature như Geolocation có default allowlist `self`, cross-origin iframe thường cần được delegate rõ ràng. Cách rõ ràng nhất là khai báo feature và allowlist mong muốn trên iframe.
+For features such as Geolocation with default allowlist `self`, cross-origin iframes typically need explicit delegation. The clearest approach is to declare the desired feature and allowlist on the iframe.
 
-### 5.2 Không dùng cú pháp header trong attribute
+### 5.2 Do Not Use Header Syntax in the Attribute
 
-Ví dụ đúng:
+Correct example:
 
 ```html
 <iframe
@@ -207,35 +207,35 @@ Ví dụ đúng:
 </iframe>
 ```
 
-Header tương ứng có cú pháp khác:
+The corresponding header has different syntax:
 
 ```http
 Permissions-Policy: geolocation=(self "https://maps.example")
 ```
 
-Không sao chép nguyên văn chuỗi `geolocation=(self "...")` của header vào thuộc tính `allow`.
+Do not copy the header's `geolocation=(self "...")` string verbatim into the `allow` attribute.
 
-## 6. Mô hình ba cấp: top-level, middle và leaf
+## 6. Three-Level Model: Top-Level, Middle, and Leaf
 
-Dùng ba origin để quan sát quá trình kế thừa:
+Use three origins to observe the inheritance process:
 
-| Vai trò | Origin | Trách nhiệm |
+| Role | Origin | Responsibility |
 | --- | --- | --- |
-| A — top-level | `http://localhost:3000` | Quyết định có cấp Geolocation cho middle hay không. |
-| B — middle iframe | `http://localhost:3001` | Nhận quyền từ A và quyết định có delegate cho leaf hay không. |
-| C — leaf iframe | `http://localhost:3002` | Chỉ dùng Geolocation nếu được cấp qua cả ranh giới A→B và B→C. |
+| A — top-level | `http://localhost:3000` | Decides whether to grant Geolocation to middle. |
+| B — middle iframe | `http://localhost:3001` | Receives permission from A and decides whether to delegate to leaf. |
+| C — leaf iframe | `http://localhost:3002` | Can only use Geolocation if granted across both A→B and B→C boundaries. |
 
-Các port khác nhau tạo các origin khác nhau, dù cùng hostname `localhost`.
+Different ports create different origins, even with the same `localhost` hostname.
 
-### 6.1 Cấu hình response của A
+### 6.1 Configuring A's Response
 
-Server A trả header:
+Server A returns header:
 
 ```http
 Permissions-Policy: geolocation=(self "http://localhost:3001")
 ```
 
-HTML của A:
+A's HTML:
 
 ```html
 <iframe
@@ -245,17 +245,17 @@ HTML của A:
 </iframe>
 ```
 
-Header cho phép origin A và B. Thuộc tính `allow` delegate Geolocation qua iframe A→B.
+The header allows origins A and B. The `allow` attribute delegates Geolocation across iframe A→B.
 
-### 6.2 Cấu hình response của B
+### 6.2 Configuring B's Response
 
-Server B trả header:
+Server B returns header:
 
 ```http
 Permissions-Policy: geolocation=(self "http://localhost:3002")
 ```
 
-HTML của B:
+B's HTML:
 
 ```html
 <iframe
@@ -265,11 +265,11 @@ HTML của B:
 </iframe>
 ```
 
-Header của B cho phép B và C. Thuộc tính `allow` trên iframe của B delegate Geolocation qua ranh giới B→C.
+B's header allows B and C. The `allow` attribute on B's iframe delegates Geolocation across the B→C boundary.
 
-### 6.3 Document C kiểm tra tính năng
+### 6.3 Document C Checks the Feature
 
-Trang leaf có thể kiểm tra policy và gọi API:
+The leaf page can inspect policy and call the API:
 
 ```javascript
 const policy = document.permissionsPolicy || document.featurePolicy;
@@ -291,66 +291,66 @@ function requestLocation() {
 }
 ```
 
-`allowsFeature()` là API introspection có mức hỗ trợ khác nhau giữa browser. Nếu API không có, kiểm tra Console và kết quả gọi feature trong browser mục tiêu.
+`allowsFeature()` is an introspection API with varying support across browsers. If the API is unavailable, inspect Console and feature call outcomes in target browsers.
 
-## 7. Vì sao quyền không tự truyền qua mọi cấp?
+## 7. Why Do Permissions Not Automatically Propagate Across All Levels?
 
-Permissions Policy không hoạt động như một cờ toàn cục bật ở top-level rồi tự động cho phép mọi frame sâu hơn. Mỗi document con phải được tạo với inherited policy phù hợp, và từng document có thể áp dụng declared policy của riêng nó.
+Permissions Policy does not act like a global flag turned on at top-level that automatically permits every deeper frame. Each child document must be created with an appropriate inherited policy, and each document can apply its own declared policy.
 
-Một cách đọc hữu ích:
+A helpful way to read this:
 
-- A phải được phép dùng feature và phải delegate qua iframe A→B.
-- B phải nhận feature ở trạng thái Enabled.
-- Policy response của B có thể tiếp tục giới hạn những origin được phép nhận feature từ B.
-- B phải delegate qua iframe B→C.
-- C chỉ được dùng feature nếu mọi điều kiện cần thiết tại hai ranh giới đều đạt.
+- A must be allowed to use the feature and must delegate across iframe A→B.
+- B must receive the feature in the Enabled state.
+- B's response policy can further limit which origins are permitted to receive the feature from B.
+- B must delegate across iframe B→C.
+- C can only use the feature if all necessary conditions at both boundaries are met.
 
-Việc B được phép dùng Geolocation không có nghĩa mọi iframe mà B tạo ra đều tự động được phép. Việc C có `allow="geolocation"` cũng không thể sửa một lần từ chối đã xảy ra ở A→B hoặc trong policy của B.
+B being permitted to use Geolocation does not mean every iframe B creates is automatically permitted. C having `allow="geolocation"` also cannot fix a denial that occurred at A→B or in B's policy.
 
-### 7.1 Tách biệt inherited state và allowlist của từng document
+### 7.1 Separating Inherited State and Each Document's Allowlist
 
-Giả sử A chỉ khai báo `geolocation=(self "http://localhost:3001")`. Header này cho B quyền kế thừa tại ranh giới A→B. Sau khi B đã được phép, B có thể khai báo policy riêng để giới hạn các frame con, ví dụ chỉ `self` và `http://localhost:3002`.
+Suppose A only declares `geolocation=(self "http://localhost:3001")`. This header gives B inheritance permission at the A→B boundary. Once B is allowed, B can declare its own policy to restrict child frames, such as `self` and `http://localhost:3002` only.
 
-Nếu B không khai báo directive `geolocation`, B vẫn có thể delegate cho C bằng iframe `allow` phù hợp, miễn là feature còn Enabled trong B và default/container policy cho phép. Nếu B khai báo `geolocation=(self)`, B giữ quyền cho chính nó nhưng không cho origin C kế thừa qua B.
+If B omits the `geolocation` directive, B can still delegate to C with an appropriate iframe `allow`, provided the feature remains Enabled in B and default/container policies allow it. If B declares `geolocation=(self)`, B keeps permission for itself yet prevents origin C from inheriting through B.
 
-Đây là lý do cần kiểm tra header của từng document, thay vì chỉ đọc header top-level và suy ra trạng thái mọi hậu duệ.
+This is why each document's header must be inspected instead of reading only the top-level header and inferring the state of all descendants.
 
-## 8. Default allowlist và quyền delegate tự động
+## 8. Default Allowlists and Automatic Delegation Rights
 
-Mỗi feature có default allowlist riêng. Hai dạng phổ biến:
+Each feature has its own default allowlist. Two common forms:
 
-- `self`: feature mặc định được kế thừa bởi document cùng origin với parent; cross-origin child cần được delegate rõ ràng.
-- `*`: feature mặc định có thể được kế thừa bởi mọi origin, trừ khi policy hoặc container policy giới hạn lại.
+- `self`: feature is inherited by default by same-origin documents of the parent; cross-origin children require explicit delegation.
+- `*`: feature can be inherited by default by all origins, unless restricted by policy or container policy.
 
-Ví dụ Geolocation thường có default allowlist là `self`. Vì vậy, iframe cross-origin cần được cấp rõ ràng. Không suy ra default của Camera, Microphone, Fullscreen hoặc feature khác từ Geolocation; kiểm tra danh sách feature và default allowlist mà browser hỗ trợ.
+For example, Geolocation typically has a default allowlist of `self`. Therefore, cross-origin iframes must be granted explicitly. Do not infer defaults of Camera, Microphone, Fullscreen, or other features from Geolocation; check the list of features and default allowlists supported by the browser.
 
-### 8.1 Không khai báo header khác với khai báo empty allowlist
+### 8.1 Omitting the Header Differs from Declaring an Empty Allowlist
 
-Hai trường hợp sau có ý nghĩa khác nhau:
+The following two cases have different meanings:
 
 ```http
-# Không có directive geolocation trong response
+# No geolocation directive in response
 ```
 
-và:
+and:
 
 ```http
 Permissions-Policy: geolocation=()
 ```
 
-Trường hợp đầu không tạo declared restriction cho feature đó; default allowlist và container policy quyết định việc kế thừa. Trường hợp thứ hai chủ động vô hiệu hóa Geolocation cho mọi origin trong phạm vi policy của document, bao gồm nested browsing contexts.
+The first case creates no declared restriction for that feature; the default allowlist and container policy determine inheritance. The second case actively disables Geolocation for all origins within the document's policy scope, including nested browsing contexts.
 
-### 8.2 iframe allow không khai báo feature
+### 8.2 iframe `allow` Omitting a Feature
 
-Nếu iframe không liệt kê Geolocation trong `allow`, browser áp dụng default allowlist của Geolocation cho container policy. Với default `self`, cùng-origin child có thể được tự động cho phép khi parent đã có feature; cross-origin child sẽ không tự được cấp.
+If an iframe does not list Geolocation in `allow`, the browser applies Geolocation's default allowlist to the container policy. With default `self`, a same-origin child can be automatically allowed when the parent already has the feature; a cross-origin child will not be granted automatically.
 
-Nếu iframe có khai báo `allow="geolocation"`, container policy dùng `'src'` làm allowlist mặc định cho feature được nêu. Đây là một cơ chế delegate rõ ràng cho origin được khai báo trong `src`.
+If the iframe declares `allow="geolocation"`, the container policy uses `'src'` as the default allowlist for the stated feature. This is an explicit delegation mechanism for the origin declared in `src`.
 
-## 9. Điều hướng iframe sang origin khác
+## 9. Navigating an iframe to Another Origin
 
-Một iframe có thể điều hướng sau khi tải lần đầu. Policy được cấp cho origin ban đầu không tự động áp dụng cho mọi origin mà frame có thể chuyển tới.
+An iframe can navigate after initial load. A policy granted to the initial origin does not automatically apply to every origin the frame may move to.
 
-Ví dụ:
+Example:
 
 ```html
 <iframe
@@ -359,9 +359,9 @@ Ví dụ:
 </iframe>
 ```
 
-`allow="geolocation"` tương đương `'src'`, tức origin của URL `src` được khai báo. Nếu document trong iframe điều hướng sang `https://next.example`, origin mới không được tự động nhận policy dành cho origin ban đầu.
+`allow="geolocation"` is equivalent to `'src'`, i.e., the origin of the declared `src` URL. If the document inside the iframe navigates to `https://next.example`, the new origin does not automatically inherit the policy intended for the initial origin.
 
-Nếu luồng điều hướng là chủ đích và origin đích đã được tin cậy, có thể liệt kê rõ các origin được phép:
+If navigation is intentional and the destination origin is trusted, the permitted origins can be listed explicitly:
 
 ```html
 <iframe
@@ -370,54 +370,54 @@ Nếu luồng điều hướng là chủ đích và origin đích đã được 
 </iframe>
 ```
 
-Response header của parent cũng phải cho phép origin phù hợp. Đừng thêm origin đích vào `allow` nếu không kiểm soát hoặc không tin cậy nội dung có thể được tải tại đó.
+The parent's response header must also allow the appropriate origin. Do not add a destination origin to `allow` if you do not control or trust the content that could be loaded there.
 
-### 9.1 Test navigation
+### 9.1 Testing Navigation
 
-1. Tạo iframe tới origin B với `allow="geolocation"` và xác nhận B được cấp feature.
-2. Cho B điều hướng sang origin C.
-3. Quan sát C không nhận quyền chỉ dựa trên `'src'` của origin B.
-4. Thêm origin C vào allowlist iframe và policy response của parent theo nhu cầu.
-5. Reload, lặp lại test và xác nhận origin ngoài allowlist vẫn bị chặn.
+1. Create an iframe to origin B with `allow="geolocation"` and confirm B is granted the feature.
+2. Have B navigate to origin C.
+3. Observe C does not receive permission solely based on `'src'` from origin B.
+4. Add origin C to the iframe allowlist and parent response policy as needed.
+5. Reload, repeat the test, and confirm origins outside the allowlist remain blocked.
 
-## 10. Permissions Policy không thay thế quyền người dùng
+## 10. Permissions Policy Does Not Replace User Permissions
 
-Permissions Policy là giới hạn do website/embedding document đặt ra. Nó không tự cấp quyền truy cập thiết bị hoặc dữ liệu cho người dùng.
+Permissions Policy is a restriction set by the website/embedding document. It does not automatically grant device or data access on behalf of the user.
 
-Để Geolocation hoạt động, còn cần:
+For Geolocation to work, it also requires:
 
-- Browser hỗ trợ feature và API tương ứng.
-- Document chạy trong secure context theo yêu cầu của API.
-- Permissions Policy cho phép feature ở document hiện tại.
-- Người dùng chưa từ chối quyền Geolocation cho website/browser.
-- Hệ điều hành và thiết bị cho phép truy cập vị trí.
+- Browser supports the feature and corresponding API.
+- Document runs in a secure context as required by the API.
+- Permissions Policy allows the feature in the current document.
+- User has not denied Geolocation permission for the website/browser.
+- Operating system and device permit location access.
 
-Với Camera/Microphone, còn phụ thuộc thiết bị có phần cứng, quyền hệ điều hành và trạng thái permission của browser. Một iframe được policy cho phép vẫn có thể nhận lỗi khi người dùng từ chối quyền.
+For Camera/Microphone, it also depends on hardware availability, OS permissions, and browser permission state. An iframe permitted by policy can still receive an error when the user denies permission.
 
-### 10.1 Policy cho phép nhưng người dùng từ chối
+### 10.1 Policy Allows but User Denies
 
-Nếu `allowsFeature("geolocation")` trả về `true`, điều đó chỉ nói policy không chặn feature cho document đang kiểm tra. Nó không chứng minh người dùng đã cấp quyền hoặc vị trí hiện có thể truy xuất.
+If `allowsFeature("geolocation")` returns `true`, that only states policy does not block the feature for the inspected document. It does not prove the user granted permission or that location can currently be retrieved.
 
-### 10.2 Policy chặn dù người dùng đã cấp quyền
+### 10.2 Policy Blocks Even Though User Granted Permission
 
-Ngược lại, người dùng có thể đã cấp quyền Geolocation cho site nhưng Permissions Policy của một iframe vẫn chặn feature. Quyền người dùng và policy là hai lớp kiểm soát độc lập; cả hai phải cho phép thì API mới có thể hoạt động.
+Conversely, the user may have granted Geolocation permission for a site yet an iframe's Permissions Policy still blocks the feature. User permission and policy are two independent control layers; both must allow it for the API to work.
 
-## 11. Phân biệt Permissions Policy với sandbox, SOP và CSP
+## 11. Distinguishing Permissions Policy from `sandbox`, SOP, and CSP
 
-| Cơ chế | Kiểm soát chính | Không thay thế |
+| Mechanism | Primary Control | Does Not Replace |
 | --- | --- | --- |
-| Permissions Policy | Feature/API mà document được phép sử dụng. | User permission, sandbox, SOP hoặc CSP. |
-| iframe `sandbox` | Khả năng của nội dung nhúng như scripts, forms, origin và một số hành vi khác. | Allowlist feature của Permissions Policy. |
-| Same-Origin Policy (SOP) | Quyền truy cập dữ liệu/DOM giữa các origin. | Việc một API như Geolocation được bật hay tắt. |
-| Content Security Policy (CSP) | Nguồn script, style, frame, kết nối và các loại tài nguyên khác. | Việc cấp quyền Camera, Microphone hoặc Geolocation. |
+| Permissions Policy | Features/APIs a document is permitted to use. | User permission, `sandbox`, SOP, or CSP. |
+| iframe `sandbox` | Capabilities of embedded content such as scripts, forms, origin, and other behaviors. | Permissions Policy feature allowlists. |
+| Same-Origin Policy (SOP) | Data/DOM access between origins. | Whether an API like Geolocation is enabled or disabled. |
+| Content Security Policy (CSP) | Sources for scripts, styles, frames, connections, and other resource types. | Granting Camera, Microphone, or Geolocation permissions. |
 
-Các cơ chế có thể cùng áp dụng. Ví dụ, iframe có thể được Permissions Policy cấp Geolocation nhưng `sandbox` làm origin của nó trở thành opaque; khi đó origin không khớp allowlist như một origin thông thường. Một iframe cũng có thể được policy cho phép Camera nhưng CSP hoặc sandbox vẫn hạn chế các hành vi khác.
+Mechanisms can apply together. For example, an iframe may be granted Geolocation by Permissions Policy yet `sandbox` makes its origin opaque; in that case the origin does not match allowlists as a normal origin. An iframe can also be permitted Camera by policy yet CSP or `sandbox` still restricts other behaviors.
 
-Không dùng `allow` như một cách bỏ sandbox, bỏ SOP hoặc bỏ CSP. Mỗi cơ chế giải quyết một lớp bảo vệ khác nhau.
+Do not use `allow` as a way to bypass `sandbox`, bypass SOP, or bypass CSP. Each mechanism addresses a different protection layer.
 
-## 12. Kiểm tra policy trong JavaScript
+## 12. Inspecting Policy in JavaScript
 
-Một số browser triển khai API introspection để kiểm tra policy hiệu lực:
+Some browsers implement an introspection API to inspect effective policy:
 
 ```javascript
 const policy =
@@ -432,11 +432,11 @@ if (policy && typeof policy.allowsFeature === "function") {
 }
 ```
 
-`document.permissionsPolicy` là tên API theo specification hiện hành. `document.featurePolicy` là tên cũ còn xuất hiện ở một số browser. Cả API introspection và danh sách feature hỗ trợ đều có thể khác nhau theo browser.
+`document.permissionsPolicy` is the API name per current specification. `document.featurePolicy` is the older name still appearing in some browsers. Both the introspection API and the list of supported features can vary by browser.
 
-### 12.1 Kiểm tra iframe element
+### 12.1 Inspecting the `iframe` Element
 
-Specification cũng định nghĩa `iframe.permissionsPolicy` để quan sát policy của container:
+The specification also defines `iframe.permissionsPolicy` to observe the container's policy:
 
 ```javascript
 const frame = document.querySelector("#middle");
@@ -449,31 +449,31 @@ console.log(
 );
 ```
 
-Kết quả trên iframe element chỉ phản ánh policy có thể quan sát từ document cha và thuộc tính iframe. Nó không chứng minh document cross-origin bên trong đã nhận feature, vì response header của document con hoặc navigation sau đó có thể tiếp tục giới hạn quyền.
+The result on the `iframe` element only reflects the policy observable from the parent document and iframe attribute. It does not prove the cross-origin document inside received the feature, because the child document's response header or subsequent navigation may further restrict permissions.
 
-### 12.2 API introspection không thay thế kiểm thử thực tế
+### 12.2 API Introspection Does Not Replace Real Testing
 
-Nếu API introspection không có hoặc không thống nhất, dùng ba nguồn:
+If the introspection API is unavailable or inconsistent, use three sources:
 
-1. Response header của từng document trong Network.
-2. Console message khi browser chặn feature do Permissions Policy.
-3. Kết quả gọi API thật trong từng frame, sau khi đã xử lý user permission.
+1. Response headers of each document in Network.
+2. Console messages when the browser blocks a feature due to Permissions Policy.
+3. Outcomes of calling the real API in each frame, after handling user permissions.
 
-Đừng chỉ kiểm tra ở top-level rồi suy ra kết quả ở leaf iframe.
+Do not inspect only at top-level and infer the result for leaf iframes.
 
-## 13. Lab: kiểm thử kế thừa qua ba origin
+## 13. Lab: Testing Inheritance Across Three Origins
 
-Lab sử dụng:
+The lab uses:
 
 - A: `http://localhost:3000`
 - B: `http://localhost:3001`
 - C: `http://localhost:3002`
 
-Mỗi port là một origin khác nhau. `localhost` thường được browser xem là potentially trustworthy để thử API yêu cầu secure context, nhưng cần xác nhận trên browser mục tiêu.
+Each port is a distinct origin. `localhost` is typically treated as potentially trustworthy by browsers for testing APIs requiring a secure context, though this should be confirmed on target browsers.
 
-### 13.1 Phát response header trên A
+### 13.1 Serving Response Header on A
 
-Nếu dùng Express, middleware của server A:
+If using Express, middleware for server A:
 
 ```javascript
 app.use((req, res, next) => {
@@ -485,11 +485,11 @@ app.use((req, res, next) => {
 });
 ```
 
-Trang A:
+Page A:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <body>
   <h1>Top-level A</h1>
   <iframe
@@ -502,7 +502,7 @@ Trang A:
 </html>
 ```
 
-### 13.2 Phát response header trên B
+### 13.2 Serving Response Header on B
 
 Server B:
 
@@ -516,11 +516,11 @@ app.use((req, res, next) => {
 });
 ```
 
-Trang B:
+Page B:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <body>
   <h2>Middle B</h2>
   <iframe
@@ -533,13 +533,13 @@ Trang B:
 </html>
 ```
 
-### 13.3 Trang C gọi Geolocation
+### 13.3 Page C Calls Geolocation
 
-Trang C:
+Page C:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <body>
   <h3>Leaf C</h3>
   <button id="locate">Request location</button>
@@ -576,64 +576,64 @@ Trang C:
 </html>
 ```
 
-Trong browser, cho phép Geolocation cho các origin lab nếu browser yêu cầu. Nhấn nút trong frame C và quan sát Console, kết quả API cùng policy introspection.
+In the browser, allow Geolocation for the lab origins if prompted. Click the button in frame C and observe Console, API output, and policy introspection.
 
-### 13.4 Kết quả mong đợi của cấu hình cơ sở
+### 13.4 Expected Outcome of Baseline Configuration
 
-Với header A cho phép B, header B cho phép C và cả hai iframe đều có `allow="geolocation"`:
+With A's header allowing B, B's header allowing C, and both iframes having `allow="geolocation"`:
 
-- A có thể dùng Geolocation nếu người dùng và browser cho phép.
-- B nhận Geolocation qua ranh giới A→B.
-- C nhận Geolocation qua ranh giới B→C.
-- C vẫn cần secure context và user permission phù hợp.
+- A can use Geolocation if the user and browser allow it.
+- B receives Geolocation across the A→B boundary.
+- C receives Geolocation across the B→C boundary.
+- C still requires a secure context and appropriate user permission.
 
-## 14. Ma trận kiểm thử nested iframe
+## 14. Nested iframe Test Matrix
 
-Thay đổi từng cấu hình một để xác định chính xác ranh giới gây chặn.
+Change one configuration at a time to pinpoint the exact boundary causing a block.
 
-| Ca kiểm thử | Header A | iframe A→B | Header B | iframe B→C | Kết quả mong đợi tại C |
+| Test Case | Header A | iframe A→B | Header B | iframe B→C | Expected Result at C |
 | --- | --- | --- | --- | --- | --- |
-| T1 — Cấp đủ hai cấp | Cho phép A và B | `allow="geolocation"` | Cho phép B và C | `allow="geolocation"` | Được policy cho phép. |
-| T2 — A không delegate | Cho phép A và B | Bỏ `allow` | Cho phép B và C | `allow="geolocation"` | B bị chặn; C cũng bị chặn. |
-| T3 — A tắt feature | `geolocation=()` | `allow="geolocation"` | Cho phép B và C | `allow="geolocation"` | B và C bị chặn. |
-| T4 — B tắt feature | Cho phép A và B | `allow="geolocation"` | `geolocation=()` | `allow="geolocation"` | B và C bị chặn. |
-| T5 — B chỉ cho self | Cho phép A và B | `allow="geolocation"` | `geolocation=(self)` | `allow="geolocation"` | B được policy cho phép; C bị chặn. |
-| T6 — B không khai báo directive | Cho phép A và B | `allow="geolocation"` | Không có directive geolocation | `allow="geolocation"` | B có thể delegate tiếp cho C. |
-| T7 — B cho phép C nhưng iframe thiếu allow | Cho phép A và B | `allow="geolocation"` | Cho phép B và C | Bỏ `allow` | C bị chặn nếu default allowlist không tự cấp cross-origin. |
-| T8 — Origin C ngoài allowlist B | Cho phép A và B | `allow="geolocation"` | Chỉ cho B và origin khác | `allow="geolocation"` | C bị chặn. |
+| T1 — Both levels granted | Allows A and B | `allow="geolocation"` | Allows B and C | `allow="geolocation"` | Allowed by policy. |
+| T2 — A does not delegate | Allows A and B | `allow` omitted | Allows B and C | `allow="geolocation"` | B is blocked; C is also blocked. |
+| T3 — A disables feature | `geolocation=()` | `allow="geolocation"` | Allows B and C | `allow="geolocation"` | B and C are blocked. |
+| T4 — B disables feature | Allows A and B | `allow="geolocation"` | `geolocation=()` | `allow="geolocation"` | B and C are blocked. |
+| T5 — B allows `self` only | Allows A and B | `allow="geolocation"` | `geolocation=(self)` | `allow="geolocation"` | B is allowed by policy; C is blocked. |
+| T6 — B omits directive | Allows A and B | `allow="geolocation"` | No `geolocation` directive | `allow="geolocation"` | B can delegate onward to C. |
+| T7 — B allows C but iframe lacks `allow` | Allows A and B | `allow="geolocation"` | Allows B and C | `allow` omitted | C is blocked if default allowlist does not auto-grant cross-origin. |
+| T8 — Origin C outside B's allowlist | Allows A and B | `allow="geolocation"` | Only B and another origin | `allow="geolocation"` | C is blocked. |
 
-Ở T6, B không khai báo directive cho Geolocation nên không thêm giới hạn allowlist riêng cho feature đó. B vẫn phải nhận inherited feature từ A và phải delegate qua iframe B→C.
+In T6, B omits the Geolocation directive and therefore adds no separate allowlist restriction for that feature. B must still receive the inherited feature from A and must delegate via iframe B→C.
 
-Ở T7, `allow` không liệt kê Geolocation nên browser dùng default allowlist. Với Geolocation mặc định `self`, cross-origin C không được tự động cấp.
+In T7, `allow` does not list Geolocation, so the browser uses the default allowlist. With Geolocation defaulting to `self`, cross-origin C is not automatically granted.
 
-## 15. Quy trình thực hiện lab
+## 15. Lab Execution Procedure
 
-Thực hiện theo thứ tự để tránh thay nhiều policy cùng lúc:
+Follow the order below to avoid changing multiple policies simultaneously:
 
-1. Khởi chạy ba ứng dụng tại port 3000, 3001 và 3002.
-2. Xác nhận A trả header cho phép origin B.
-3. Xác nhận iframe A→B có `allow="geolocation"`.
-4. Xác nhận B trả header cho phép chính B và origin C.
-5. Xác nhận iframe B→C có `allow="geolocation"`.
-6. Mở A, kiểm tra response header của cả A và B trong Network.
-7. Kiểm tra Console tại từng frame; gọi API từ B và C.
-8. Cấp quyền Geolocation cho các origin lab khi browser hỏi.
-9. Chạy từng ca T1–T8 trong ma trận, mỗi lần chỉ đổi một điều kiện.
-10. Ghi lại origin, header, thuộc tính iframe, policy introspection và kết quả API.
+1. Start the three applications on ports 3000, 3001, and 3002.
+2. Confirm A returns a header allowing origin B.
+3. Confirm iframe A→B has `allow="geolocation"`.
+4. Confirm B returns a header allowing B itself and origin C.
+5. Confirm iframe B→C has `allow="geolocation"`.
+6. Open A and inspect response headers of both A and B in Network.
+7. Check Console in each frame; call the API from B and C.
+8. Grant Geolocation permission to the lab origins when the browser prompts.
+9. Run each case T1–T8 in the matrix, changing only one condition at a time.
+10. Record origin, header, iframe attributes, policy introspection, and API result.
 
-### 15.1 Kiểm tra đúng response của từng document
+### 15.1 Inspecting the Right Response for Each Document
 
-Trong DevTools → Network:
+In DevTools → Network:
 
-- Chọn request document A và xem Response Headers.
-- Chọn request `middle.html` và xem header do server B trả.
-- Chọn request `leaf.html` và xác nhận response cuối của C.
-- Kiểm tra redirect nếu URL ban đầu không phải URL cuối cùng.
-- Đảm bảo header được phát trên HTML response thực tế, không chỉ nằm trong cấu hình server hoặc response nội bộ phía sau reverse proxy.
+- Select document A's request and inspect Response Headers.
+- Select the `middle.html` request and inspect the header returned by server B.
+- Select the `leaf.html` request and confirm C's final response.
+- Inspect redirects if the initial URL is not the final URL.
+- Ensure headers are emitted on actual HTML responses, not merely sitting in server config or internal responses behind a reverse proxy.
 
-### 15.2 Kiểm tra từng frame
+### 15.2 Inspecting Each Frame
 
-Mở Console execution context selector và chọn lần lượt A, B, C. Chạy:
+Open the Console execution context selector and select A, B, and C in turn. Run:
 
 ```javascript
 ({
@@ -646,114 +646,114 @@ Mở Console execution context selector và chọn lần lượt A, B, C. Chạy
 });
 ```
 
-Nếu browser không có API introspection, giá trị policy sẽ là `undefined`; tiếp tục kiểm tra bằng Console message và thao tác Geolocation thật.
+If the browser lacks the introspection API, the policy value will be `undefined`; continue checking via Console messages and real Geolocation operations.
 
-## 16. Kiểm thử origin và navigation
+## 16. Testing Origins and Navigation
 
-Nested iframe thường phức tạp hơn khi có redirect, đổi `src` hoặc điều hướng bằng script. Hãy kiểm tra các tình huống sau.
+Nested iframes often become more complex when redirects, `src` changes, or script-driven navigations occur. Test the following scenarios.
 
-### 16.1 Cùng site nhưng khác origin
+### 16.1 Same-Site but Different Origin
 
-Ví dụ:
+Examples:
 
 - `https://app.example.com`
 - `https://widget.example.com`
 
-Hai hostname có thể cùng site nhưng là hai origin khác nhau. Allowlist `self` không tự bao gồm subdomain khác. Tương tự, hai URL `http://localhost:3000` và `http://localhost:3001` khác origin vì port khác nhau.
+Two hostnames can be same-site yet are two different origins. The `self` allowlist does not automatically include other subdomains. Similarly, `http://localhost:3000` and `http://localhost:3001` are different origins because their ports differ.
 
-### 16.2 Cùng origin nhưng khác path
+### 16.2 Same Origin but Different Path
 
-`https://app.example.com` và `https://app.example.com/embed` cùng origin. Không cần liệt kê riêng path trong allowlist; policy đánh giá origin, không đánh giá path.
+`https://app.example.com` and `https://app.example.com/embed` share the same origin. There is no need to list paths separately in allowlists; policy evaluates origins, not paths.
 
-### 16.3 Origin đích sau redirect
+### 16.3 Target Origin After Redirect
 
-Nếu iframe ban đầu khai báo origin B nhưng response redirect tới C, đừng mặc định rằng quyền dành cho B cũng áp dụng cho C. Kiểm tra origin cuối cùng, header của response và allowlist trên container. Khi cần cho phép điều hướng có chủ đích, liệt kê origin đích cụ thể trong iframe `allow` và trong policy của parent.
+If an iframe initially declares origin B yet the response redirects to C, do not assume permissions meant for B also apply to C. Check the final origin, response headers, and container allowlist. When intentional navigation must be allowed, list the specific destination origin in iframe `allow` and in the parent's policy.
 
-### 16.4 Sandbox và opaque origin
+### 16.4 `sandbox` and Opaque Origins
 
-Iframe dùng `sandbox` mà không có `allow-same-origin` có thể nhận opaque origin. Opaque origin không khớp một origin cụ thể trong allowlist. Không mở rộng allowlist thành `*` chỉ để làm một iframe sandbox hoạt động; trước hết xác định vì sao frame cần feature và có thể thiết kế capability an toàn hơn hay không.
+An iframe using `sandbox` without `allow-same-origin` can receive an opaque origin. An opaque origin does not match a specific origin in an allowlist. Do not widen the allowlist to `*` just to make a sandboxed iframe work; first identify why the frame needs the feature and whether a safer capability design is possible.
 
-## 17. Các lỗi thường gặp và cách chẩn đoán
+## 17. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| B không dùng được Geolocation dù A header liệt kê B | Thiếu `allow` trên iframe A→B hoặc origin B không khớp chính xác. | Kiểm tra container policy, `src`, scheme, host và port. |
-| C không dùng được dù B được phép | B không delegate qua iframe B→C, hoặc header B giới hạn allowlist chỉ còn `self`. | Kiểm tra response header của B và thuộc tính `allow` trên iframe C. |
-| `allow` rộng nhưng feature vẫn bị chặn | Parent hoặc một document tổ tiên đã disable feature. | Kiểm tra header và Console tại từng cấp từ top-level xuống. |
-| Same-site iframe bị chặn | Same-site không đồng nghĩa same-origin. | So sánh scheme, hostname và port. |
-| Feature hoạt động trong B nhưng không ở C | B có quyền dùng nhưng policy của B không cho C kế thừa. | Kiểm tra declared policy của B và container policy B→C. |
-| API trả permission denied dù policy introspection true | Người dùng, OS hoặc browser chưa cấp quyền; secure context hoặc thiết bị có thể không đáp ứng. | Kiểm tra permission UI, `isSecureContext`, Console và trạng thái thiết bị. |
-| Chỉ lỗi sau redirect/navigation | Origin cuối không nằm trong allowlist được áp dụng. | Theo dõi redirect chain và kiểm tra `src`/origin cuối. |
-| Header có trong cấu hình nhưng không có ở Network | Reverse proxy, CDN hoặc route đã bỏ/ghi đè header. | Kiểm tra response cuối mà browser nhận. |
-| Feature không bị giới hạn như dự kiến | Tên directive sai hoặc browser không hỗ trợ feature. | Kiểm tra feature token và browser support. |
+| B cannot use Geolocation even though A header lists B | Missing `allow` on iframe A→B or origin B mismatch. | Inspect container policy, `src`, scheme, host, and port. |
+| C cannot use it even though B is allowed | B did not delegate across iframe B→C, or B's header restricts allowlist to `self` only. | Check B's response header and `allow` attribute on iframe C. |
+| Broad `allow` yet feature remains blocked | Parent or an ancestor document disabled the feature. | Inspect headers and Console at every level from top-level down. |
+| Same-site iframe blocked | Same-site does not mean same-origin. | Compare scheme, hostname, and port. |
+| Feature works in B but not in C | B has permission to use it but B's policy does not let C inherit. | Check B's declared policy and B→C container policy. |
+| API returns permission denied despite policy introspection `true` | User, OS, or browser has not granted permission; secure context or device may not meet requirements. | Check permission UI, `isSecureContext`, Console, and device status. |
+| Fails only after redirect/navigation | Final origin is not in the applied allowlist. | Trace redirect chain and inspect `src`/final origin. |
+| Header is in config but missing in Network | Reverse proxy, CDN, or route stripped/overwrote header. | Inspect the final response received by the browser. |
+| Feature is not restricted as expected | Wrong directive name or browser does not support feature. | Check feature token and browser support. |
 
-### 17.1 Không suy luận chỉ từ lỗi API
+### 17.1 Do Not Infer Solely from API Errors
 
-Geolocation có thể trả lỗi permission denied vì policy, user permission hoặc cấu hình thiết bị. Một lỗi API riêng lẻ không chỉ ra chính xác cấp iframe gây chặn. Đối chiếu response headers, Console, policy introspection và kiểm thử control ở top-level.
+Geolocation can return a permission denied error due to policy, user permission, or device configuration. A single API error does not pinpoint which iframe level caused the block. Cross-reference response headers, Console, policy introspection, and a top-level control test.
 
-### 17.2 Không nhầm allow với user permission
+### 17.2 Do Not Confuse `allow` with User Permission
 
-Thêm `allow="camera"` chỉ delegate feature qua iframe. Nó không tự bấm nút cấp quyền của browser, không mở quyền camera trong hệ điều hành và không bảo đảm người dùng chấp thuận.
+Adding `allow="camera"` only delegates the feature across the iframe. It does not click the browser's allow button, does not enable camera permissions in the OS, and does not guarantee user approval.
 
-## 18. Hướng dẫn thiết kế policy cho ứng dụng nhiều cấp
+## 18. Policy Design Guidelines for Multi-Level Applications
 
-Khi xây dựng widget hoặc micro-frontend nhiều lớp:
+When building multi-layered widgets or micro-frontends:
 
-1. Liệt kê feature thật sự cần dùng ở mỗi document.
-2. Ghi lại origin của top-level, từng iframe và mọi origin có thể được điều hướng tới.
-3. Ở mỗi document, dùng `Permissions-Policy` để đặt giới hạn tối đa mà document đó được phép delegate.
-4. Trên từng iframe, dùng `allow` để cấp đúng feature cho đúng origin.
-5. Tránh `*` với feature nhạy cảm; chỉ dùng khi mọi origin trong phạm vi thực sự được tin cậy.
-6. Không khai báo directive nếu muốn giữ default behavior chỉ sau khi đã hiểu default allowlist của feature.
-7. Kiểm thử cả nhánh thành công và nhánh bị từ chối trước khi phát hành.
-8. Kiểm tra lại policy khi thêm đối tác, thay subdomain, đổi CDN hoặc thêm redirect.
-9. Ghi nhận policy trong tài liệu triển khai để nhóm vận hành có thể kiểm tra response thật.
+1. Inventory features genuinely needed in each document.
+2. Document origins of top-level, each iframe, and any origin that could be navigated to.
+3. In each document, use `Permissions-Policy` to set the maximum boundary that document is allowed to delegate.
+4. On each iframe, use `allow` to grant the exact features to the exact origins.
+5. Avoid `*` for sensitive features; use only when all origins in scope are truly trusted.
+6. Omit a directive to keep default behavior only after understanding that feature's default allowlist.
+7. Test both success and denial branches before release.
+8. Re-verify policies when adding partners, changing subdomains, changing CDNs, or adding redirects.
+9. Document policies in deployment docs so operations teams can verify real responses.
 
-### 18.1 Quyền tối thiểu theo từng frame
+### 18.1 Minimal Permissions per Frame
 
-Ví dụ, trang chính chỉ cần Geolocation cho widget bản đồ, còn widget quảng cáo không cần bất kỳ quyền thiết bị nào. Hãy đặt policy cho phép origin bản đồ, sau đó chỉ thêm `allow="geolocation"` vào iframe bản đồ. Các iframe khác không được delegate feature.
+For example, the main page only needs Geolocation for a map widget, while an ad widget needs no device permissions at all. Set the policy to allow the map origin, then add `allow="geolocation"` only to the map iframe. Other iframes are not delegated the feature.
 
-### 18.2 Giới hạn ở document con
+### 18.2 Restricting in Child Documents
 
-Nếu một widget được phép dùng Geolocation nhưng không cần chuyển quyền đó cho nội dung do người dùng tạo, response của widget có thể khai báo `geolocation=(self)` hoặc `geolocation=()` tùy yêu cầu. Sau đó, các iframe con sẽ không thể tự mở rộng quyền đã bị giới hạn.
+If a widget is allowed to use Geolocation yet does not need to pass that permission down to user-generated content, the widget's response can declare `geolocation=(self)` or `geolocation=()` as required. Child iframes will then be unable to widen those restricted permissions on their own.
 
-## 19. Checklist kiểm thử nested iframe
+## 19. Nested iframe Testing Checklist
 
-- [ ] Đã liệt kê chính xác origin của top-level, middle và leaf.
-- [ ] Đã xác định default allowlist của feature đang kiểm thử.
-- [ ] Đã kiểm tra `Permissions-Policy` trên response của từng document.
-- [ ] Đã kiểm tra `allow` trên từng iframe container.
-- [ ] Đã xác nhận parent được phép dùng feature trước khi delegate.
-- [ ] Đã kiểm tra trường hợp thiếu `allow` ở mỗi ranh giới.
-- [ ] Đã kiểm tra trường hợp parent header dùng empty allowlist.
-- [ ] Đã kiểm tra child header chỉ cho `self`.
-- [ ] Đã kiểm tra child không khai báo directive và delegate tiếp.
-- [ ] Đã thử same-site nhưng cross-origin và khác port.
-- [ ] Đã thử iframe redirect/navigation sang origin khác.
-- [ ] Đã thử sandbox/opaque origin nếu ứng dụng có dùng.
-- [ ] Đã phân biệt policy denial với user permission denial.
-- [ ] Đã xác nhận header trên response cuối qua reverse proxy/CDN.
-- [ ] Đã kiểm tra trên các browser mục tiêu.
+- [ ] Accurately listed origins of top-level, middle, and leaf.
+- [ ] Identified the default allowlist of the feature under test.
+- [ ] Checked `Permissions-Policy` on each document's response.
+- [ ] Checked `allow` on each iframe container.
+- [ ] Confirmed parent is allowed to use the feature before delegating.
+- [ ] Tested missing `allow` at each boundary.
+- [ ] Tested parent header using an empty allowlist.
+- [ ] Tested child header allowing `self` only.
+- [ ] Tested child omitting directive and delegating onward.
+- [ ] Tested same-site yet cross-origin and different-port cases.
+- [ ] Tested iframe redirects/navigation to another origin.
+- [ ] Tested `sandbox`/opaque origins if used by the application.
+- [ ] Distinguished policy denial from user permission denial.
+- [ ] Confirmed header on final responses through reverse proxy/CDN.
+- [ ] Tested on target browsers.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Declared policy khác inherited policy ở điểm nào?
-2. Thuộc tính iframe `allow` tạo ra loại policy nào?
-3. Vì sao một child không thể bật lại feature đã bị parent vô hiệu hóa?
-4. `allow="geolocation"` tương đương allowlist nào?
-5. Vì sao header của parent liệt kê origin chưa đủ để cấp feature cho cross-origin iframe?
-6. Nếu middle không khai báo directive Geolocation, middle có thể delegate cho leaf trong điều kiện nào?
-7. Nếu middle khai báo `geolocation=(self)`, leaf cross-origin sẽ nhận kết quả gì?
-8. Vì sao `self` không bao gồm subdomain khác hoặc port khác?
-9. Điều gì xảy ra khi iframe điều hướng sang origin không nằm trong allowlist?
-10. Permissions Policy khác user permission như thế nào?
-11. Vì sao `allowsFeature()` trả về true chưa chứng minh API chắc chắn hoạt động?
-12. Cần kiểm tra những response và iframe attribute nào khi leaf frame bị chặn?
+1. How does declared policy differ from inherited policy?
+2. What type of policy does the iframe `allow` attribute create?
+3. Why can a child not re-enable a feature disabled by a parent?
+4. Which allowlist is `allow="geolocation"` equivalent to?
+5. Why is a parent header listing an origin not enough to grant a feature to a cross-origin iframe?
+6. If middle omits the Geolocation directive, under what conditions can middle delegate to leaf?
+7. If middle declares `geolocation=(self)`, what result will a cross-origin leaf receive?
+8. Why does `self` not include other subdomains or other ports?
+9. What happens when an iframe navigates to an origin not in the allowlist?
+10. How does Permissions Policy differ from user permissions?
+11. Why does `allowsFeature()` returning `true` not prove the API will definitely work?
+12. Which responses and iframe attributes must be checked when a leaf frame is blocked?
 
-## 21. Tổng kết
+## 21. Summary
 
-Permissions Policy kiểm soát việc document sử dụng và delegate các browser features qua response header `Permissions-Policy` và container policy từ iframe `allow`. Khi browser tạo một nested document, inherited policy được xác định từ policy của document cha cùng container policy của iframe. Nếu feature bị Disabled tại một ranh giới, document con và các hậu duệ không thể bật lại bằng allowlist rộng hơn.
+Permissions Policy controls document usage and delegation of browser features via the `Permissions-Policy` response header and container policies from iframe `allow`. When the browser creates a nested document, the inherited policy is determined from the parent document's policy and the iframe's container policy. If a feature is Disabled at a boundary, the child document and its descendants cannot re-enable it using a broader allowlist.
 
-Mỗi document có thể khai báo policy riêng để giới hạn feature cho chính nó và các frame mà nó nhúng. Vì vậy, cần phân biệt inherited Enabled/Disabled với declared allowlist của từng document. Với chuỗi A→B→C, A phải cấp feature cho B; sau khi B nhận feature, policy của B và iframe B→C quyết định C có được nhận tiếp hay không. Header của A không phải một danh sách origin cần sao chép nguyên văn vào mọi cấp.
+Each document can declare its own policy to restrict features for itself and frames it embeds. Therefore, inherited Enabled/Disabled state must be distinguished from each document's declared allowlist. For an A→B→C chain, A must grant the feature to B; once B receives the feature, B's policy and iframe B→C decide whether C receives it onward. A's header is not a list of origins to copy verbatim into every level.
 
-Khi kiểm thử, xác nhận response header của từng document, thuộc tính `allow` trên từng iframe, origin cuối sau redirect/navigation và default allowlist của feature. Cuối cùng, nhớ rằng policy chỉ là một lớp kiểm soát: secure context, user permission, sandbox, SOP và CSP vẫn có thể ảnh hưởng tới kết quả sử dụng API.
+When testing, verify each document's response header, each iframe's `allow` attribute, the final origin after redirects/navigation, and the feature's default allowlist. Finally, remember that policy is only one control layer: secure context, user permission, `sandbox`, SOP, and CSP can still affect API outcomes.

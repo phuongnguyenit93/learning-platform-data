@@ -1,31 +1,31 @@
-# NLB cho kết nối TCP, UDP và tải ở tầng truyền tải
+# NLB for TCP, UDP Connections, and Transport-Layer Load
 
-## 1. Bài toán và mục tiêu học tập
+## 1. Problem Statement and Learning Objectives
 
-Một ứng dụng không phải lúc nào cũng chỉ phục vụ HTTP. Hệ thống có thể cần tiếp nhận kết nối TCP kéo dài từ thiết bị IoT, game server, dịch vụ truyền tệp, message broker hoặc gói UDP từ bộ thu thập telemetry, dịch vụ thời gian thực và một số giao thức mạng. Khi số lượng client tăng, một máy chủ đơn lẻ khó đảm bảo năng lực và khả năng sẵn sàng; đồng thời việc cho người dùng truy cập thẳng IP của từng máy khiến mở rộng và thay thế backend trở nên khó khăn.
+Applications do not always serve HTTP only. Systems may need to accept long-lived TCP connections from IoT devices, game servers, file transfer services, or message brokers, or UDP datagrams from telemetry collectors, real-time services, and custom network protocols. As client counts grow, a single server struggles to ensure capacity and availability; meanwhile, having users connect directly to individual machine IPs makes scaling and backend replacement difficult.
 
-**Network Load Balancer (NLB)** của Alibaba Cloud phân phối lưu lượng ở **tầng 4 (transport layer)**, chủ yếu theo thông tin kết nối TCP/UDP và chính sách phân phối tới các backend khỏe mạnh. NLB cung cấp điểm vào ổn định cho dịch vụ, hỗ trợ nhiều vùng khả dụng, cơ chế health check, chọn server group và cấu hình bảo mật phù hợp. Nó không cần hiểu đường dẫn URL hay nội dung nghiệp vụ để chọn server như một bộ cân bằng tải HTTP tầng 7.
+Alibaba Cloud **Network Load Balancer (NLB)** distributes traffic at **Layer 4 (the transport layer)**, primarily using TCP/UDP connection attributes and distribution policies across healthy backends. NLB provides a stable entry point for services, supporting multiple availability zones, health checks, server group selection, and appropriate security controls. It does not need to inspect URL paths or business payloads to pick servers like a Layer 7 HTTP load balancer.
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học thiết kế và vận hành ứng dụng trên Alibaba Cloud qua tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu, container, serverless và sự kiện; đồng thời phải cân bằng an toàn, khả năng mở rộng, giám sát và chi phí. Bài thuộc chương **DNS và cân bằng tải** này giải thích cách dùng NLB để triển khai dịch vụ **TCP, UDP và TLS trên TCP** trong VPC, từ chọn kiến trúc tới kiểm thử và vận hành.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners design and operate applications on Alibaba Cloud spanning accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, and events, while balancing security, scalability, monitoring, and cost. This lesson in the **DNS and Load Balancing** chapter explains how to use NLB to deploy **TCP, UDP, and TLS-over-TCP** services in a VPC, from architecture choices through testing and operations.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích được NLB hoạt động ở tầng 4 và phân biệt nó với ALB/CLB cùng các giới hạn đối với giao thức ứng dụng.
-- Thiết kế NLB công khai hoặc nội bộ, IPv4 hoặc dual stack, nhiều zone và phân giải DNS theo tên miền riêng.
-- Tạo logic **listener → server group → backend** với thuật toán điều phối và health check đúng giao thức.
-- Xác định cách giữ IP client qua **Client IP Preservation** hoặc **Proxy Protocol** và các điều kiện tương thích.
-- Giải thích điểm khác nhau giữa TCP connection, UDP datagram, độ bền kết nối, health check và connection draining.
-- Xây dựng một bài lab TCP/UDP, thử failover, theo dõi metric và ước tính các nhóm chi phí liên quan.
+- Explain how NLB operates at Layer 4 and distinguish it from ALB/CLB along with its limits regarding application protocols.
+- Design public or private NLBs, IPv4 or dual-stack, multi-zone, and DNS resolution via custom domains.
+- Build **listener → server group → backend** flows with protocol-appropriate scheduling algorithms and health checks.
+- Determine how to preserve client IPs via **Client IP Preservation** or **Proxy Protocol** and their compatibility constraints.
+- Explain differences between TCP connections, UDP datagrams, connection persistence, health checks, and connection draining.
+- Build a TCP/UDP lab, test failover, monitor metrics, and estimate associated cost buckets.
 
-## 2. NLB ở tầng 4 giải quyết điều gì?
+## 2. What Does NLB Solve at Layer 4?
 
-Trong mô hình OSI, tầng 4 có các khái niệm cổng (port), kết nối TCP và datagram UDP. Khi client kết nối tới điểm vào NLB, NLB lựa chọn backend theo listener, server group, thuật toán và trạng thái sức khỏe; sau đó chuyển lưu lượng theo khả năng của sản phẩm.
+In the OSI model, Layer 4 handles ports, TCP connections, and UDP datagrams. When a client connects to an NLB entry point, NLB chooses a backend based on listener, server group, algorithm, and health status, then forwards traffic according to product capabilities.
 
 ```mermaid
 flowchart LR
-    TCP["TCP client: kết nối tới :9000"]
-    UDP["UDP client: gửi datagram tới :9001"]
-    DNS["DNS tên miền ứng dụng"]
+    TCP["TCP client: connect to :9000"]
+    UDP["UDP client: send datagram to :9001"]
+    DNS["Application domain DNS"]
     NLB["Alibaba Cloud NLB<br/>Layer 4"]
     LT["TCP listener :9000"]
     LU["UDP listener :9001"]
@@ -45,214 +45,214 @@ flowchart LR
     GU --> U2
 ```
 
-Sơ đồ là kiến trúc logic; mỗi listener phải liên kết tới nhóm backend có protocol phù hợp. Một NLB có thể phục vụ nhiều listener và nhóm server khác nhau trong giới hạn/quota được hỗ trợ.
+This diagram is a logical architecture; each listener must link to a server group using a matching protocol. One NLB can serve multiple listeners and server groups within supported quotas/limits.
 
-### 2.1. So sánh NLB, ALB và CLB
+### 2.1. Comparing NLB, ALB, and CLB
 
-| Tiêu chí | NLB | ALB | CLB |
+| Criterion | NLB | ALB | CLB |
 |---|---|---|---|
-Tầng chính | L4, TCP/UDP/TCPSSL | L7, HTTP/HTTPS và các tính năng web tùy phiên bản | Dịch vụ cân bằng tải cổ điển, hỗ trợ cả L4 và một số L7 |
-Đơn vị điều phối | Kết nối/luồng theo thuộc tính giao vận | Request HTTP và điều kiện ứng dụng | Theo loại listener được dùng |
-Định tuyến theo path, header HTTP | Không phải chức năng chính của TCP/UDP listener | Có, phù hợp website/API | Phụ thuộc loại listener |
-Ví dụ tải | TCP lâu dài, UDP telemetry, TCP TLS offloading | REST API, website, route theo hostname/path | Workload sử dụng CLB hoặc cần tương thích thiết kế cũ |
-Tình huống nên chọn | Cần bảo toàn ngữ nghĩa L4, TCP/UDP hoặc kết nối nhiều và ổn định | Cần phân tuyến/kiểm soát HTTP chi tiết | Có yêu cầu cụ thể hoặc hệ thống đã dùng CLB |
+Primary layer | L4, TCP/UDP/TCPSSL | L7, HTTP/HTTPS and web features per edition | Classic load balancing service supporting L4 and some L7 |
+Scheduling unit | Connections/flows by transport attributes | HTTP requests and application conditions | Depends on listener type used |
+Routing by path, HTTP headers | Not a core function of TCP/UDP listeners | Yes, suited for websites/APIs | Depends on listener type |
+Example workloads | Long-lived TCP, UDP telemetry, TCP TLS offloading | REST APIs, websites, host/path routing | Workloads using CLB or needing legacy compatibility |
+When to choose | Need L4 semantics preserved, TCP/UDP, or high stable connections | Need granular HTTP routing/control | Specific constraints or systems already on CLB |
 
-Một API Spring Boot chỉ có REST/HTTP thông thường thường thuận tiện hơn với **ALB** nếu cần định tuyến theo path, host, header hoặc các khả năng ở tầng 7. NLB vẫn có thể chuyển TCP chứa HTTP nhưng không cung cấp những luật định tuyến HTTP tương đương.
+A typical REST/HTTP Spring Boot API is usually easier to operate with **ALB** if you need routing by path, host, headers, or Layer 7 features. NLB can still forward TCP carrying HTTP, but does not offer equivalent HTTP routing rules.
 
-### 2.2. NLB không tự sửa đặc tính của giao thức
+### 2.2. NLB Does Not Alter Protocol Semantics
 
-- **TCP** là luồng byte có kết nối, xác nhận và truyền lại gói. NLB phân phối một kết nối đã chọn tới backend; không thể tự bảo đảm giao dịch ứng dụng tiếp tục nguyên vẹn trên máy khác khi kết nối bị đứt.
-- **UDP** không có handshake và xác nhận ở tầng vận chuyển. NLB nhận và phân phối datagram; ứng dụng vẫn phải tự xử lý mất gói, thứ tự, retry, idempotency và session logic nếu cần.
-- **TLS** có thể được kết thúc ở NLB qua listener TCPSSL hoặc đi xuyên TCP listener để backend tự xử lý. Chọn phương án theo yêu cầu bảo mật và certificate.
-- **NLB không biến một giao thức stateful thành stateless**. Backend lưu trạng thái phiên cục bộ có thể cần cơ chế affinity hoặc đồng bộ trạng thái phù hợp.
+- **TCP** is a connection-oriented byte stream with acknowledgments and retransmissions. NLB routes a chosen connection to a backend; it cannot transparently migrate an active transaction mid-stream to another host if the connection breaks.
+- **UDP** lacks transport-layer handshakes and acknowledgments. NLB receives and forwards datagrams; the application must still handle packet loss, reordering, retries, idempotency, and session logic if needed.
+- **TLS** can be terminated at NLB via a TCPSSL listener or passed straight through a TCP listener for backends to handle. Choose based on security and certificate requirements.
+- **NLB does not turn a stateful protocol into a stateless one.** Backends storing local session state may still need affinity or appropriate state synchronization.
 
-## 3. Thành phần của Alibaba Cloud NLB
+## 3. Components of Alibaba Cloud NLB
 
-| Thành phần | Vai trò | Điểm cần xác minh |
+| Component | Role | What to verify |
 |---|---|---|
-NLB instance | Điểm vào logic trong một region, liên kết VPC và các zone/vSwitch | Loại mạng, IP version, zone, hạn mức và bảo vệ xóa/sửa |
-VIP/EIP | VIP nội bộ trên VPC và EIP cho public NLB | Địa chỉ theo zone; không hard-code một VIP để làm phương án HA |
-DNS name của NLB | Tên do Alibaba Cloud cấp, quản lý phân giải tới các IP phù hợp | Dùng **CNAME từ tên miền ứng dụng** theo hướng dẫn sản phẩm |
-Listener | Nhận TCP, UDP hoặc TCPSSL trên port/cấu hình cụ thể | Port, timeout, Proxy Protocol, TLS settings, server group |
-Server group | Tập backend để phân phối lưu lượng | Loại server/IP, protocol, trọng số, thuật toán, health check |
-Backend server | ECS/ENI/ECI hoặc địa chỉ IP private theo loại group | Dịch vụ phải thực sự lắng nghe port, có đường mạng và đủ năng lực |
-Health check | Quyết định backend có đáp ứng điều kiện kiểm tra không | Chọn TCP/HTTP/UDP và tiêu chí đúng với workload |
-Security group/ACL liên quan | Điều khiển luồng vào và ra tại các lớp tương ứng | Chính sách tại NLB khác chính sách host/backend |
-CloudMonitor/RAM/ActionTrail | Quan sát, phân quyền, kiểm toán thay đổi | Quyền và nguồn metric/log cần cấu hình đúng |
+NLB instance | Logical entry point in a region, linked to VPC and zones/vSwitches | Network type, IP version, zones, quotas, and deletion/modification protection |
+VIP/EIP | Private VIP in VPC and EIP for public NLB | Per-zone addresses; do not hardcode one VIP as an HA strategy |
+NLB DNS name | Alibaba Cloud-provided name resolving to active IPs | Point a **CNAME from the application domain** per product docs |
+Listener | Accepts TCP, UDP, or TCPSSL on a specific port/config | Port, timeouts, Proxy Protocol, TLS settings, server group |
+Server group | Pool of backends for distributing traffic | Server/IP type, protocol, weights, algorithm, health check |
+Backend server | ECS/ENI/ECI or private IP per group type | Service must listen on the port, have routes, and have capacity |
+Health check | Decides whether backends pass check criteria | Choose TCP/HTTP/UDP and criteria matching workload |
+Related Security Groups/ACLs | Controls inbound/outbound flows at each layer | NLB policies differ from host/backend policies |
+CloudMonitor/RAM/ActionTrail | Observability, permissions, configuration auditing | Configure permissions and metric/log sources properly |
 
-**Server-type group** hỗ trợ các backend được sản phẩm chấp nhận như ECS, ENI và ECI trong VPC liên quan. **IP-type group** sử dụng địa chỉ IP riêng; một số trường hợp có thể trỏ tới backend khác VPC, khác region hoặc IDC nếu mạng/route đáp ứng điều kiện. Không được đưa **public IP** trực tiếp vào IP-type server group, và không coi kết nối cross-VPC/IDC tự hoạt động nếu chưa có CEN/VPN/Express Connect cùng route hai chiều thích hợp.
+**Server-type groups** support product-accepted backends like ECS, ENI, and ECI inside the linked VPC. **IP-type groups** use private IPs; some scenarios can point to backends in other VPCs, other regions, or IDCs if networking/routes meet requirements. You cannot put **public IPs** directly into an IP-type server group, and cross-VPC/IDC reachability will not work automatically without CEN/VPN/Express Connect and bidirectional routes.
 
-## 4. Chọn NLB public, private và kiểu IP
+## 4. Choosing Public/Private NLB and IP Versions
 
-### 4.1. Public hay internal?
+### 4.1. Public or Internal?
 
-- **Internet-facing (public) NLB** dành cho dịch vụ mà client ngoài Internet cần truy cập. Dịch vụ gắn EIP và thành phần băng thông Internet theo hình thức cấu hình; chịu phí liên quan.
-- **Internal-facing (private) NLB** dành cho ứng dụng nội bộ VPC hoặc mạng kết nối riêng được hỗ trợ. NLB nhận VIP riêng; việc client từ mạng khác VPC có truy cập được hay không còn phụ thuộc route/DNS và chính sách.
-- NLB có thể hỗ trợ thay đổi loại mạng public/private theo điều kiện sản phẩm; **đổi loại mạng là thay đổi ảnh hưởng kết nối**, phải đánh giá DNS và EIP trước khi thực hiện.
+- **Internet-facing (public) NLB** serves clients accessing from the Internet. It attaches EIPs and Internet bandwidth configurations, incurring corresponding fees.
+- **Internal-facing (private) NLB** serves applications inside a VPC or supported private interconnects. NLB receives private VIPs; reachability from other VPCs still depends on routes/DNS and policies.
+- NLB may allow switching network types between public and private under product conditions; **changing network type impacts connectivity**, so evaluate DNS and EIPs beforehand.
 
-Ví dụ: hệ thống nhận telemetry từ thiết bị ngoài Internet có thể dùng public NLB UDP; backend quản trị giỏ hàng chỉ được gọi từ microservices khác có thể dùng private NLB TCP.
+Example: a system collecting telemetry from devices on the Internet can use a public UDP NLB; a cart backend called only by internal microservices can use a private TCP NLB.
 
-### 4.2. IPv4 và dual stack
+### 4.2. IPv4 and Dual Stack
 
-NLB hỗ trợ IPv4 hoặc **IPv4/IPv6 dual stack** tại những region được hỗ trợ. Dual stack cho phép client dùng cả hai họ địa chỉ, nhưng đường backend vẫn cần lựa chọn cấu hình hợp lệ và kiểm thử theo từng họ. Theo tài liệu sản phẩm hiện hành, **chỉ chọn dual stack khi tạo NLB mới; NLB IPv4 đang tồn tại không chuyển trực tiếp thành dual stack**. Do đó cần lên kế hoạch tạo NLB mới và chuyển DNS khi mở IPv6 cho một hệ thống cũ.
+NLB supports IPv4 or **IPv4/IPv6 dual stack** in supported regions. Dual stack allows clients to use both address families, though backend paths still require valid configuration and testing for each family. Per current product documentation, **dual stack can only be chosen when creating a new NLB; an existing IPv4 NLB cannot be converted directly to dual stack**. Therefore, plan to provision a new NLB and shift DNS when enabling IPv6 for a legacy system.
 
-Việc client IPv6 truy cập backend IPv4 có thể làm thay đổi cách giữ địa chỉ IP nguồn; cần xem phần **Proxy Protocol** trước khi thiết kế audit hoặc rate limit theo IP.
+IPv6 clients reaching IPv4 backends can change how source IPs are preserved; check the **Proxy Protocol** section before designing IP-based auditing or rate limiting.
 
-## 5. Luồng TCP: chọn backend và quản lý kết nối
+## 5. TCP Flow: Backend Selection and Connection Management
 
-TCP có ba bước bắt tay (SYN, SYN-ACK, ACK), sau đó truyền dữ liệu qua một **byte stream**. NLB có thể phân phối kết nối theo thông tin L4 thay vì hiểu câu lệnh riêng của ứng dụng.
+TCP uses a three-way handshake (SYN, SYN-ACK, ACK) followed by a **byte stream**. NLB distributes connections using L4 metadata rather than parsing application-specific commands.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as TCP client
     participant N as NLB TCP listener
-    participant B as Backend TCP
-    C->>N: SYN tới hostname:port
-    N->>B: Chuyển kết nối tới backend được chọn
-    B-->>N: SYN-ACK / đáp ứng TCP
-    N-->>C: Kết nối TCP được thiết lập
-    C->>N: Dữ liệu ứng dụng qua TCP
-    N->>B: Chuyển các byte của luồng
-    B-->>N: Phản hồi ứng dụng
-    N-->>C: Dữ liệu trả về
-    Note over C,B: Kết nối đang mở không tự chuyển nguyên trạng sang backend khác khi lỗi
+    participant B as TCP Backend
+    C->>N: SYN to hostname:port
+    N->>B: Forward connection to selected backend
+    B-->>N: SYN-ACK / TCP response
+    N-->>C: TCP connection established
+    C->>N: Application data over TCP
+    N->>B: Forward stream bytes
+    B-->>N: Application reply
+    N-->>C: Returned data
+    Note over C,B: An open connection does not migrate intact to another backend on failure
 ```
 
-Sơ đồ lược bớt chi tiết triển khai của NLB; mục tiêu là minh họa tính nhất quán của một kết nối và việc backend phải tự quản lý trạng thái nghiệp vụ.
+The diagram omits internal NLB implementation details; its purpose is illustrating per-connection consistency and why backends must manage business state themselves.
 
-### 5.1. Một ví dụ thực tế
+### 5.1. Practical Example
 
-Ứng dụng có máy chủ TCP ở port `9000`. Client gửi bản tin nhị phân và giữ kết nối trong 10 phút. Khi thêm ECS B vào group, **kết nối mới** có thể được phân phối tới B; những kết nối đang hoạt động trên A vẫn thuộc đường đi/phiên tương ứng. Nếu A lỗi, client cần có **reconnect**, cơ chế tiếp tục phiên hoặc gửi lại dữ liệu theo protocol ứng dụng; NLB không tự phục hồi các byte/giao dịch đang xử lý.
+An application runs a TCP server on port `9000`. Clients send binary frames and hold connections open for 10 minutes. When ECS B is added to the group, **new connections** can be routed to B; active connections on A stay pinned to their current path/session. If A fails, clients need **reconnect**, session resumption, or application-level retransmission; NLB does not automatically recover in-flight bytes or transactions.
 
-### 5.2. Timeout và giới hạn tài nguyên
+### 5.2. Timeouts and Resource Limits
 
-- **Idle timeout:** kết nối không truyền dữ liệu đủ lâu có thể bị đóng theo cấu hình. Cần thiết kế application-level heartbeat/keepalive và timeout của client/server phù hợp.
-- **New connections per second:** tải có nhiều kết nối ngắn khác tải ít kết nối giữ lâu; phải đo cả hai, ngoài tổng băng thông.
-- **Concurrent connections:** bộ nhớ, file descriptor, thread/event loop và connection pool của backend phải chịu được số kết nối đồng thời; scale NLB không nâng giới hạn OS của ECS.
-- **Connection draining:** khi đưa backend khỏi server group hoặc rolling deployment, cần xác minh cách NLB duy trì/đóng kết nối hiện hữu theo cấu hình. Không chỉ xóa server và cho rằng mọi client đã xử lý xong.
-- **Application protocol:** nếu giao thức yêu cầu affinity hoặc sticky state, lựa chọn thuật toán điều phối, store phiên và reconnect phải nhất quán.
+- **Idle timeout:** connections carrying no traffic long enough may be closed per configuration. Design application-level heartbeats/keepalives and align client/server timeouts.
+- **New connections per second:** workloads with many short-lived connections behave differently from few long-lived connections; measure both alongside total bandwidth.
+- **Concurrent connections:** backend memory, file descriptors, threads/event loops, and connection pools must withstand concurrent connection counts; scaling NLB does not raise OS limits on ECS.
+- **Connection draining:** when removing a backend or during rolling deployments, verify how NLB keeps/closes existing connections per config. Never simply remove a server assuming every client finished immediately.
+- **Application protocol:** if the protocol needs affinity or sticky state, align scheduling algorithm, session store, and reconnect behavior.
 
-## 6. Luồng UDP: datagram, affinity và tính trạng thái ứng dụng
+## 6. UDP Flow: Datagrams, Affinity, and Application State
 
-UDP gửi **datagram**; không có phiên TCP hay ACK mặc định. Một datagram có thể mất, đến trễ hoặc đến khác thứ tự; tự NLB không bổ sung độ tin cậy. Các hệ thống game, telemetry, DNS, thoại hoặc protocol tùy biến có thể cần UDP vì độ trễ, kích thước header hoặc đặc điểm giao thức.
+UDP sends **datagrams**; there is no TCP session or built-in acknowledgment. A datagram can be lost, delayed, or arrive out of order; NLB itself adds no delivery guarantees. Gaming, telemetry, DNS, voice, or custom protocols often pick UDP for latency, header size, or protocol traits.
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant C as UDP client
     participant N as NLB UDP listener
-    participant B as Backend UDP
-    C->>N: Datagram #1 tới :9001
-    N->>B: Forward tới backend theo thuật toán
-    B-->>N: Datagram phản hồi nếu ứng dụng có gửi
-    N-->>C: Phản hồi
+    participant B as UDP Backend
+    C->>N: Datagram #1 to :9001
+    N->>B: Forward to backend per algorithm
+    B-->>N: Reply datagram if app sends one
+    N-->>C: Response
     C->>N: Datagram #2
-    N->>B: Forward theo logic luồng/affinity đang cấu hình
-    Note over C,B: Không có xác nhận/đảm bảo gửi nhận ở tầng UDP
+    N->>B: Forward per configured flow/affinity logic
+    Note over C,B: No delivery acknowledgment/guarantee at UDP layer
 ```
 
-### 6.1. Chọn thuật toán theo protocol
+### 6.1. Choosing an Algorithm by Protocol
 
-| Tình huống | Cân nhắc điều phối | Rủi ro cần xử lý |
+| Scenario | Scheduling consideration | Risks to handle |
 |---|---|---|
-Mỗi UDP datagram tự chứa đủ dữ liệu | Weighted round robin hoặc cách phân phối phù hợp | Trùng/lạc gói, xử lý idempotent |
-Một client có trạng thái trên một backend | Source IP hashing hoặc 4-tuple hashing nếu phù hợp | Nhiều client chung NAT một IP; thay backend phá state |
-QUIC hoặc protocol có connection ID | QUIC ID hashing khi tính năng/thuật toán hỗ trợ | Không dùng thuật toán phân phối không hiểu connection ID cho session QUIC stateful |
-Giao thức cần duy trì phiên lâu | Thiết kế affinity và state store riêng | Khi backend chết, client phải kết nối/khôi phục phiên |
+Each UDP datagram is self-contained | Weighted round robin or suitable distribution | Duplicate/dropped packets, idempotent processing |
+A client keeps state on one backend | Source IP hashing or 4-tuple hashing if suitable | Many clients behind one NAT IP; changing backends breaks state |
+QUIC or protocols with connection IDs | QUIC ID hashing where supported | Avoid non-connection-ID-aware algorithms for stateful QUIC sessions |
+Protocols needing long-lived sessions | Dedicated affinity and external state store | When a backend dies, clients must reconnect/recover sessions |
 
-Theo tài liệu NLB hiện hành, server group có các thuật toán **round robin, weighted round robin, source IP hashing, four-element hashing và QUIC ID hashing** tùy giao thức/tính năng. Thuật toán dựa trên hash có thể giữ luồng đi cùng backend trong điều kiện hoạt động bình thường, nhưng **không thay thế** thiết kế session khi thêm/bớt backend, failover hoặc thay đổi cấu hình.
+Per current NLB docs, server groups support **round robin, weighted round robin, source IP hashing, four-element hashing, and QUIC ID hashing** depending on protocol/features. Hash-based algorithms tend to pin flows to the same backend under normal conditions, yet **do not replace** session design when backends are added/removed, failed over, or reconfigured.
 
-### 6.2. Lưu ý về UDP response
+### 6.2. Notes on UDP Responses
 
-Trong UDP, việc client gửi gói tới NLB không bảo đảm server sẽ gửi gói phản hồi; điều đó phụ thuộc protocol. Nếu ứng dụng dùng một chiều (telemetry fire-and-forget), bài kiểm tra “gửi gói không báo lỗi” **không chứng minh** backend đã nhận được. Cần xác minh số gói nhận trong ứng dụng, metric hoặc phản hồi được thiết kế riêng.
+With UDP, a client successfully sending a packet to NLB does not guarantee the server sends a reply packet; that depends on the protocol. If the app is unidirectional (fire-and-forget telemetry), a "sent packet without error" test **does not prove** the backend received it. Verify received packet counts in application logs, metrics, or explicit response messages.
 
-## 7. Listener: TCP, UDP và TCPSSL
+## 7. Listeners: TCP, UDP, and TCPSSL
 
-| Listener | Client gửi gì? | Backend group | Khi dùng |
+| Listener | What client sends | Backend group | When to use |
 |---|---|---|---|
-**TCP** | Luồng TCP thông thường, có thể chứa TLS end-to-end | Backend TCP | Dịch vụ TCP nhị phân, TLS do backend kết thúc |
-**UDP** | Datagram UDP | Backend UDP | Telemetry, thời gian thực, UDP protocol |
-**TCPSSL** | TCP có TLS, NLB xử lý TLS handshake/certificate | Backend TCP theo tài liệu sản phẩm | Muốn giảm xử lý TLS ở backend hoặc quản trị cert tại điểm vào |
+**TCP** | Standard TCP stream, optionally carrying end-to-end TLS | TCP backend | Binary TCP services, TLS terminated by backends |
+**UDP** | UDP datagrams | UDP backend | Telemetry, real-time, UDP protocols |
+**TCPSSL** | TCP with TLS; NLB handles TLS handshake/certificates | TCP backend per product docs | Offload TLS CPU from backends or centralize cert management at ingress |
 
-### 7.1. TCPSSL khác TCP passthrough
+### 7.1. TCPSSL vs. TCP Passthrough
 
 ```text
-Phương án A: TCP listener, TLS end-to-end
-Client --TLS/TCP--> NLB (chuyển tiếp TCP) --TLS/TCP--> Backend
-  -> Certificate và TLS endpoint được backend quản lý.
+Option A: TCP listener, end-to-end TLS
+Client --TLS/TCP--> NLB (TCP forwarding) --TLS/TCP--> Backend
+  -> Certificates and TLS endpoints are managed by backends.
 
-Phương án B: TCPSSL listener, TLS offload
-Client --TLS/TCP--> NLB (giải mã TLS) --TCP plaintext--> Backend
-  -> Certificate và TLS policy được cấu hình trên NLB.
+Option B: TCPSSL listener, TLS offload
+Client --TLS/TCP--> NLB (TLS decryption) --plaintext TCP--> Backend
+  -> Certificates and TLS policies are configured on NLB.
 ```
 
-**TCPSSL listener của NLB có ràng buộc quan trọng:** server group backend phải dùng TCP và **không thể bật Client IP Preservation** cho group gắn TCPSSL. Muốn backend biết IP nguồn, cấu hình **Proxy Protocol** khi cả listener và backend hỗ trợ. Do dữ liệu từ NLB tới backend là plaintext theo chế độ offloading này, phải đánh giá đường mạng riêng, bảo mật dữ liệu và chính sách của tổ chức. Nếu cần mã hóa tới tận backend, cân nhắc TCP listener chuyển tiếp TLS hoặc giải pháp được hỗ trợ khác.
+**NLB TCPSSL listeners carry an important constraint:** backend server groups must use TCP and **cannot enable Client IP Preservation** on groups attached to TCPSSL. If backends need source IPs, configure **Proxy Protocol** where both listener and backend support it. Because traffic from NLB to backends is plaintext in this offload mode, evaluate private network security, data sensitivity, and organizational policies. If encryption all the way to backends is mandatory, consider a TCP listener passing TLS through or another supported solution.
 
-Không hiểu TCPSSL thành router HTTPS theo path/header; TLS offload L4 không thay thế routing logic L7.
+Never confuse TCPSSL with an HTTP path/header router; L4 TLS offloading does not replace L7 routing logic.
 
-## 8. Server groups và thuật toán phân phối
+## 8. Server Groups and Scheduling Algorithms
 
-### 8.1. Các loại backend
+### 8.1. Backend Types
 
-**Server-type group** cho phép đăng ký ECS/ENI/ECI phù hợp trong VPC; **IP-type group** đăng ký địa chỉ IP private. Với IP-type backend ngoài VPC, còn phải có kết nối mạng, route hai chiều và quyền truy cập thích hợp. Sự kiện một IP “nằm ngoài CIDR VPC” không có nghĩa NLB có thể tự tìm đường tới nó.
+**Server-type groups** register eligible ECS/ENI/ECI in the VPC; **IP-type groups** register private IP addresses. For IP-type backends outside the VPC, network connectivity, bidirectional routes, and access permissions are required. Entering an IP "outside the VPC CIDR" does not magically teach NLB how to route to it.
 
-Một listener chuyển lưu lượng tới server group được cấu hình. Backend có thể có **weight**; trọng số cao thường nhận phần lớn kết nối mới hơn theo thuật toán cân bằng tương ứng. Trọng số không phải cam kết số kết nối hoặc lượng byte chính xác, vì kết nối có độ dài và tải khác nhau.
+A listener routes traffic to a configured server group. Backends can have **weights**; higher weights typically receive a larger share of new connections under weighted scheduling. Weights do not guarantee exact connection counts or byte volumes, because connections differ in duration and load.
 
-### 8.2. Ví dụ lựa chọn
+### 8.2. Selection Example
 
-| Backend | Port | Weight minh họa | Vai trò |
+| Backend | Port | Illustrative weight | Role |
 |---|---|---|---|
-`ecs-tcp-a` | `9000` | 100 | Service TCP zone A |
-`ecs-tcp-b` | `9000` | 100 | Service TCP zone B |
-`ecs-udp-a` | `9001` | 100 | Service UDP zone A |
-`ecs-udp-b` | `9001` | 100 | Service UDP zone B |
+`ecs-tcp-a` | `9000` | 100 | TCP service zone A |
+`ecs-tcp-b` | `9000` | 100 | TCP service zone B |
+`ecs-udp-a` | `9001` | 100 | UDP service zone A |
+`ecs-udp-b` | `9001` | 100 | UDP service zone B |
 
-Đây là **hai server group khác nhau** do protocol TCP và UDP. Một NLB có thể có hai listener cùng hoạt động trên hai port, song mỗi listener cần trỏ đúng nhóm/giao thức.
+These are **two separate server groups** due to TCP vs. UDP protocols. One NLB can host both listeners on two ports concurrently, with each listener pointing to its matching group/protocol.
 
-### 8.3. Khi nào dùng connection draining?
+### 8.3. When to Use Connection Draining?
 
-Khi chuẩn bị triển khai bản mới hoặc rút một ECS khỏi group, hãy dùng quy trình drain nếu phù hợp. NLB cho phép đặt thời gian connection draining trong giới hạn của dịch vụ. Theo tài liệu server group, tính năng này **mặc định tắt**; khi bật, NLB duy trì kết nối hiện hữu tới thời hạn drain rồi chủ động đóng; khi tắt, kết nối hiện hữu có thể tiếp tục cho tới lúc client ngắt hoặc phiên hết hạn theo cơ chế NLB. Vì thế trạng thái “đã remove backend” không luôn có nghĩa mọi kết nối biến mất ngay.
+Before deploying a new version or removing an ECS from a group, follow a draining workflow if appropriate. NLB allows setting a connection draining duration within service limits. Per server group docs, this feature is **disabled by default**; when enabled, NLB preserves existing connections until the drain timeout expires and then actively closes them; when disabled, existing connections can persist until closed by the client or session expiration under NLB mechanics. Thus "backend removed" does not always mean every connection vanishes instantly.
 
-Ứng dụng cần hỗ trợ graceful shutdown, reject new work, timeout và cơ chế reconnect; phải thử với kết nối TCP kéo dài và luồng UDP có trạng thái.
+Applications should implement graceful shutdown, stop accepting new work, tune timeouts, and support client reconnects; test with long-lived TCP connections and stateful UDP flows.
 
-## 9. Health check: khác nhau giữa socket sống và nghiệp vụ khỏe
+## 9. Health Checks: Open Socket vs. Healthy Business Logic
 
-Health check quyết định backend nào được coi là đủ điều kiện nhận lưu lượng. Nhưng một kiểm tra không đúng có thể cho kết quả **healthy giả** hoặc **unhealthy giả**.
+Health checks determine which backends qualify to receive traffic. An improper check can yield **false healthy** or **false unhealthy** results.
 
-| Loại kiểm tra | Cách hoạt động điển hình | Đo được điều gì? | Giới hạn |
+| Check type | Typical behavior | What it measures | Limitation |
 |---|---|---|---|
-**TCP** | Gửi SYN, chờ SYN-ACK trên port | Port TCP mở và phản hồi | Không chứng minh nghiệp vụ, DB, queue hoạt động |
-**HTTP** | Gọi GET/HEAD tới path và xét status | Endpoint ứng dụng trả lời theo tiêu chí | Cần backend hỗ trợ HTTP ở port kiểm tra |
-**UDP port** | Kết hợp ICMP reachability và UDP probe, xem phản hồi lỗi port | Tín hiệu khả dụng UDP theo cách kiểm tra | Có thể bị ảnh hưởng ICMP/firewall; không chứng minh xử lý nghiệp vụ |
-**UDP custom request/response** | Gửi payload kiểm tra và so khớp response | Xác minh handler UDP thực sự xử lý gói thăm dò | Cần backend triển khai logic trả đúng thông điệp |
+**TCP** | Sends SYN, waits for SYN-ACK on port | TCP port is open and responding | Does not prove business logic, DB, or queues work |
+**HTTP** | Calls GET/HEAD on a path and checks status | App endpoint replies per criteria | Requires backend to speak HTTP on the check port |
+**UDP port** | Combines ICMP reachability and UDP probes, checking port-error responses | UDP availability per probe logic | Can be affected by ICMP/firewalls; does not prove business handling |
+**UDP custom request/response** | Sends test payload and matches response | Verifies UDP handler actually processes probe packets | Requires backend to implement matching reply logic |
 
-Một TCP health check có thể hoàn thành handshake rồi gửi **RST**; backend có thể ghi một số thông báo `Connection reset by peer` trong log. Không vội suy ra có tấn công hoặc lỗi ứng dụng khi nguồn chính là probe đã biết. Tài liệu NLB cũng mô tả **best-effort mode** khi mọi backend đều unhealthy, có thể vẫn chuyển request đến các backend để cố duy trì dịch vụ; vì thế không được xem health check là cam kết ngắt hoàn toàn lưu lượng trong mọi tình huống.
+A TCP health check may complete a handshake and send **RST**; backends might log occasional `Connection reset by peer` messages. Do not mistake known health probes for attacks or app bugs. NLB docs also describe **best-effort mode** when all backends are unhealthy, where NLB may still forward requests to backends to keep the service alive; never assume health checks guarantee a complete traffic cutoff in every scenario.
 
-### 9.1. Chọn check cho TCP
+### 9.1. Choosing Checks for TCP
 
-Đối với Spring Boot HTTP trên TCP, nếu chỉ kiểm tra port `8080` có thể không phát hiện DB bị lỗi. Có thể cấu hình **HTTP health check** vào endpoint `/actuator/health/readiness` hoặc endpoint phù hợp, nếu đã khai báo dependency và chế độ readiness đúng. Cần cân đối: probe phụ thuộc quá nhiều downstream có thể làm tất cả backend “unhealthy” chỉ vì một dependency tạm thời lỗi.
+For HTTP Spring Boot apps over TCP, checking only port `8080` may miss DB failures. You can configure an **HTTP health check** against `/actuator/health/readiness` or an appropriate endpoint if dependencies and readiness mode are configured properly. Balance carefully: probes depending on too many downstreams can mark every backend "unhealthy" over a transient dependency hiccup.
 
-Với protocol TCP nhị phân không có HTTP endpoint, có thể dùng TCP port check kèm **synthetic business probe** riêng, hoặc dựng một health endpoint kiểm tra đủ điều kiện phục vụ.
+For binary TCP protocols lacking an HTTP endpoint, pair TCP port checks with a **separate synthetic business probe**, or expose a dedicated health endpoint verifying serving readiness.
 
-### 9.2. Chọn check cho UDP
+### 9.2. Choosing Checks for UDP
 
-Nếu ứng dụng UDP có thể trả lời payload chuẩn, hãy chọn **UDP custom request/response** để chứng minh server xử lý datagram. Nếu chỉ dùng kiểu UDP port probe với ICMP, phải xem xét firewall và cách backend xử lý cổng đóng/mở. Không dùng response mẫu giống credential hoặc dữ liệu khách hàng.
+If the UDP application can reply to a standard payload, pick **UDP custom request/response** to prove the server processes datagrams. If relying only on UDP port/ICMP probes, check firewalls and how the backend OS handles open/closed ports. Never use credentials or customer data in probe payloads/responses.
 
-### 9.3. Một tình huống sai cấu hình
+### 9.3. A Misconfiguration Scenario
 
-Nhóm bật UDP listener `9001` nhưng health check HTTP trỏ vào `/health` trên `9001`, trong khi backend port đó chỉ xử lý UDP. Probe thất bại vì protocol không tương thích dù ứng dụng UDP vẫn chạy. Cần đổi health check sang UDP theo cơ chế hỗ trợ hoặc cung cấp HTTP health port riêng và kiểm chứng hành vi.
+A team enables UDP listener `9001` yet sets an HTTP health check pointing to `/health` on `9001`, while the backend port handles UDP only. Probes fail due to protocol mismatch even though the UDP app is running fine. Switch the health check to a supported UDP check or expose a dedicated HTTP health port and verify behavior.
 
-## 10. Multi-zone, DNS và khả năng sẵn sàng
+## 10. Multi-Zone, DNS, and Availability
 
-Một NLB có thể được triển khai trên **nhiều availability zone** bằng các vSwitch tương ứng. Public NLB có EIP theo zone; private NLB có VIP theo zone. Sử dụng **tên miền riêng trỏ bằng CNAME tới DNS name NLB** thay vì cấu hình client gọi cố định một VIP/EIP, vì cơ chế DNS của NLB có thể loại bỏ địa chỉ ở zone không khỏe.
+An NLB can span **multiple availability zones** using corresponding vSwitches. Public NLBs hold per-zone EIPs; private NLBs hold per-zone VIPs. Use **a custom domain pointing via CNAME to the NLB DNS name** instead of hardcoding a single VIP/EIP in clients, because NLB's DNS mechanism can withdraw addresses from unhealthy zones.
 
 ```mermaid
 flowchart TB
-    C["Client TCP / UDP"]
-    HOST["tcp.example.com hoặc udp.example.com"]
-    CNAME["CNAME -> DNS name của NLB"]
-    NLB["NLB nhiều zone"]
+    C["TCP / UDP Client"]
+    HOST["tcp.example.com or udp.example.com"]
+    CNAME["CNAME -> NLB DNS name"]
+    NLB["Multi-zone NLB"]
     Z1["Zone A: VIP/EIP + backend A"]
     Z2["Zone B: VIP/EIP + backend B"]
     C --> HOST --> CNAME --> NLB
@@ -260,105 +260,105 @@ flowchart TB
     NLB --> Z2
 ```
 
-NLB hỗ trợ cấu hình **cross-zone load balancing**: có thể phân phối từ một zone tới backend ở zone khác theo quy tắc và trạng thái tương ứng. Cần quan sát độ trễ, traffic và mức độ phụ thuộc giữa zone trước khi thay đổi.
+NLB supports **cross-zone load balancing**: distributing traffic from one zone to backends in another zone per rules and health status. Monitor latency, traffic, and cross-zone dependencies before toggling it.
 
-Theo FAQ của Alibaba Cloud, dùng IP VIP trực tiếp cho sản xuất **không được hưởng cơ chế failover theo DNS của NLB** như truy cập qua CNAME. Một ứng dụng mới nên dùng hostname nghiệp vụ; chỉ dùng VIP khi chẩn đoán có mục tiêu.
+Per Alibaba Cloud FAQs, using VIPs directly in production **misses out on NLB's DNS-based failover** compared to accessing via CNAME. New applications should use a business hostname; reserve direct VIP usage for targeted diagnostics.
 
-### 10.1. Điểm cần tránh khi đổi DNS
+### 10.1. Pitfalls When Changing DNS
 
-- Đổi DNS/CNAME có thể chịu ảnh hưởng TTL và cache resolver của thiết bị IoT/client; lưu kế hoạch chuyển đổi và phương án chạy song song.
-- Địa chỉ kết nối TCP đang mở không tự chuyển theo DNS mới; client cần reconnect và resolve lại hostname khi phù hợp.
-- Với UDP, client gửi vào IP đã cache có thể tiếp tục gửi tới địa chỉ cũ; thiết kế TTL/refresh địa chỉ và telemetry đo lỗi.
-- NLB mới có thể yêu cầu **tên miền ứng dụng CNAME trỏ tới DNS name NLB**; không dựa vào việc truy cập trực tiếp tên miền mặc định của NLB. Xem tài liệu **ALB/NLB domain name upgrade**.
-- Nếu hệ thống cần truy cập nội bộ tới private NLB, dùng PrivateZone/DNS nội bộ theo thiết kế; đừng tái sử dụng hostname công khai cho mọi đường mạng khi điều đó không được hỗ trợ.
+- Updating DNS/CNAME is subject to TTL and resolver caches on IoT devices/clients; maintain a cutover plan and parallel run window.
+- Open TCP connections do not automatically migrate when DNS updates; clients must reconnect and re-resolve hostnames as appropriate.
+- For UDP, clients sending to a cached IP may keep hitting the old address; design address refresh/TTL logic and error telemetry.
+- Newer NLBs may require **an application domain CNAME pointing to the NLB DNS name**; do not rely on direct access to NLB's default domain. See **ALB/NLB domain name upgrade** documentation.
+- If internal access to a private NLB is required, use PrivateZone/internal DNS by design; do not reuse public hostnames for all network paths unless supported.
 
-## 11. Client IP Preservation và Proxy Protocol
+## 11. Client IP Preservation and Proxy Protocol
 
-Địa chỉ IP nguồn giúp rate limit, audit, chống gian lận hoặc phân tích lưu lượng. Với NLB, **cách backend nhận IP gốc phụ thuộc loại listener, server group, IP version và cấu hình**.
+Source IP addresses support rate limiting, auditing, fraud prevention, and traffic analytics. With NLB, **how backends see the original IP depends on listener type, server group type, IP version, and configuration**.
 
-| Tình huống | Hướng xử lý | Điều cần kiểm chứng |
+| Scenario | Approach | What to verify |
 |---|---|---|
-TCP/UDP server-type group tương thích | Bật **Client IP Preservation** khi được hỗ trợ | Backend thấy IP client thật, route và SG phù hợp |
-TCPSSL listener | Dùng **Proxy Protocol** nếu cần thông tin client | TCPSSL không kết hợp group bật Client IP Preservation |
-IP-type server group | Cân nhắc **Proxy Protocol** để lấy IP nguồn | Client IP preservation không tự chuyển IP gốc theo cách mong muốn |
-IPv6 client → IPv4 backend | Dùng Proxy Protocol nếu cần IP nguồn | Backend/parser xử lý đúng họ IP |
-Backend không hỗ trợ Proxy Protocol | Giữ nguyên truyền TCP thông thường hoặc chọn giải pháp khác | Bật Proxy Protocol có thể làm parser protocol lỗi |
+Compatible TCP/UDP server-type group | Enable **Client IP Preservation** where supported | Backend sees real client IP; routes and SG align |
+TCPSSL listener | Use **Proxy Protocol** if client info is needed | TCPSSL cannot combine with groups using Client IP Preservation |
+IP-type server group | Consider **Proxy Protocol** to obtain source IP | Client IP preservation does not automatically pass original IPs |
+IPv6 client → IPv4 backend | Use Proxy Protocol if source IP is needed | Backend/parser handles IP address families properly |
+Backend lacks Proxy Protocol support | Keep standard TCP forwarding or pick another design | Enabling Proxy Protocol can break protocol parsers |
 
-**Proxy Protocol** thêm metadata đầu luồng/packet theo phiên bản được hỗ trợ để server biết IP, port gốc. Nó **không phải HTTP header `X-Forwarded-For`**. Khi bật ở listener, ứng dụng hoặc proxy phía backend phải hiểu đúng định dạng; nếu là server TCP tùy biến chưa hỗ trợ, các byte Proxy Protocol có thể bị hiểu nhầm thành dữ liệu ứng dụng và làm lỗi giao thức.
+**Proxy Protocol** prepends stream/packet metadata per supported version so servers know original client IPs and ports. It is **not the HTTP `X-Forwarded-For` header**. Once enabled on a listener, the backend app or proxy must parse that exact format; if a custom TCP server does not support it, Proxy Protocol bytes are misread as application data and break the protocol.
 
-Chỉ tin metadata Proxy Protocol từ đường kết nối NLB được kiểm soát. Không để client tùy ý gửi dữ liệu trông giống metadata mà backend lại coi là danh tính được xác thực. Giữ chính sách source IP/allowlist, access log và parser địa chỉ IPv6 thống nhất.
+Only trust Proxy Protocol metadata arriving over controlled NLB connections. Do not let untrusted clients inject fake Proxy Protocol headers directly into backends. Keep source IP/allowlist policies, access logs, and IPv6 address parsers consistent.
 
-## 12. Bảo mật NLB và các backend
+## 12. Securing NLB and Backends
 
-NLB là đầu vào mạng, không thay thế IAM của ứng dụng, TLS hay bảo vệ nghiệp vụ. Khi mở dịch vụ TCP/UDP ra Internet, nên thiết kế các lớp kiểm soát sau:
+NLB is a network entry point, not a substitute for application IAM, TLS, or business-layer defenses. When exposing TCP/UDP services to the Internet, design these control layers:
 
-1. **NLB security group/ACL theo khả năng sản phẩm:** giới hạn nguồn, protocol và cổng cần thiết. Đánh giá cả IPv4/IPv6; đừng vô tình mở `0.0.0.0/0` hoặc `::/0` cho cổng quản trị.
-2. **Backend security group/host firewall:** chỉ cho phép lưu lượng từ nguồn thực tế do kiến trúc NLB sử dụng. Nếu bật Client IP Preservation, backend có thể nhìn thấy địa chỉ client thật, không còn là một địa chỉ NLB cố định.
-3. **TLS:** với TCP protocol cần bảo vệ, chọn TCP passthrough để backend xử lý TLS hoặc TCPSSL với security policy/certificate; đánh giá đoạn plaintext từ NLB tới backend trong phương án offload.
-4. **Authentication/authorization nghiệp vụ:** một thiết bị kết nối được TCP/UDP chưa được phép đọc dữ liệu hay gửi lệnh quản trị.
-5. **Rate limit và chống lạm dụng:** xác định số kết nối mới, số datagram/giây, giới hạn payload và chính sách DDoS theo dịch vụ được hỗ trợ. NLB không tự cung cấp mọi luật HTTP/WAF tầng ứng dụng.
-6. **Quản trị tài nguyên:** dùng RAM role/policy tối thiểu để tạo/sửa listener, server group, EIP và NLB; bật log audit thay đổi cấu hình khi được hỗ trợ.
-7. **Tách môi trường:** dev/test/prod dùng server group và danh tính tách biệt; tránh cho NLB thử nghiệm trỏ vào database hoặc listener production.
+1. **NLB security groups/ACLs per product capabilities:** restrict allowed sources, protocols, and ports. Check both IPv4 and IPv6; never open `0.0.0.0/0` or `::/0` on admin ports accidentally.
+2. **Backend security groups/host firewalls:** permit traffic only from the real source addresses used by your NLB design. When Client IP Preservation is enabled, backends see real client IPs rather than a fixed NLB IP.
+3. **TLS:** for TCP protocols needing encryption, choose TCP passthrough for backend-terminated TLS or TCPSSL with security policies/certificates; evaluate the plaintext NLB-to-backend hop under offloading.
+4. **Business authentication/authorization:** a device opening a TCP/UDP socket must not automatically read data or run admin commands.
+5. **Rate limiting and abuse protection:** set limits for new connections, datagrams/second, payload sizes, and DDoS protections per supported services. NLB does not provide full L7 HTTP/WAF rules.
+6. **Resource governance:** apply least-privilege RAM roles/policies for creating/editing listeners, server groups, EIPs, and NLBs; enable config audit logging where supported.
+7. **Environment isolation:** separate server groups and identities across dev/test/prod; prevent test NLBs from pointing to production listeners or databases.
 
-### 12.1. Kiểm tra lớp bảo vệ theo đường kết nối
+### 12.1. Checking Defense Layers Along the Path
 
 ```text
 Internet client
   -> EIP / NLB security rules
   -> TCP/UDP listener + protocol features
-  -> server group / health check
+  -> server group / health checks
   -> backend SG / host firewall
   -> application authentication + authorization
   -> database/queue/storage permissions
 ```
 
-Một NLB listener khỏe mạnh mà backend cho phép đăng nhập admin không mật khẩu vẫn là hệ thống nguy hiểm. Security group chỉ làm một phần việc, không thay thế xác thực và kiểm soát dữ liệu.
+A healthy NLB listener fronting a backend that allows unauthenticated admin logins is still dangerous. Security groups do only part of the job; they never replace authentication and data access controls.
 
-## 13. Quy trình triển khai NLB TCP/UDP
+## 13. TCP/UDP NLB Deployment Workflow
 
-Các bước theo thứ tự phụ thuộc, với giao diện console và giới hạn có thể thay đổi theo region/tài khoản.
+Steps ordered by dependency; console labels and limits may vary by region/account.
 
-### Bước 1 — Kiểm kê workload và chọn điểm vào
+### Step 1 — Inventory Workloads and Choose Entry Point
 
-Ghi rõ protocol, port, số kết nối đồng thời, connection rate, băng thông, tần suất UDP, độ dài phiên TCP, các yêu cầu IP client, TLS, region/zone, IPv6 và quy định truy cập Internet. Xác định **public hay private NLB** và điều kiện bảo mật của từng listener.
+Document protocols, ports, concurrent connections, connection rates, bandwidth, UDP frequency, TCP session lengths, client IP needs, TLS, region/zones, IPv6, and Internet access rules. Decide **public vs. private NLB** and security criteria for each listener.
 
-### Bước 2 — Chuẩn bị VPC và nhiều vSwitch
+### Step 2 — Prepare VPC and Multiple vSwitches
 
-Tạo/chọn VPC cùng ít nhất hai zone khi cần HA. Đảm bảo vSwitch đủ địa chỉ trống, backend ECS/ENI có private IP và route hoạt động. Một NLB có thể tiêu thụ nhiều địa chỉ trong mỗi vSwitch cho VIP, giao tiếp backend và health check; tài liệu NLB khuyến nghị **dự phòng ít nhất tám địa chỉ trống** trong mỗi vSwitch để phục vụ co giãn.
+Create/pick a VPC with at least two zones when HA is needed. Ensure vSwitches have enough free IPs, backend ECS/ENIs have private IPs, and routes work. One NLB consumes multiple IPs in each vSwitch for VIPs, backend communication, and health checks; NLB docs recommend **reserving at least eight free IPs** per vSwitch for scaling.
 
-### Bước 3 — Chuẩn bị backend
+### Step 3 — Prepare Backends
 
-Triển khai dịch vụ TCP port `9000` trên hai ECS, dịch vụ UDP port `9001` trên hai ECS hoặc một tập backend khác. Mở đúng firewall/security group, kiểm tra CPU, RAM, file descriptor, giới hạn kết nối và log. Cấu hình readyness/liveness riêng cho ứng dụng khi phù hợp.
+Deploy TCP port `9000` service on two ECS instances and UDP port `9001` service on two ECS instances (or another backend pool). Open exact firewall/security group rules; check CPU, RAM, file descriptors, connection limits, and logs. Configure application readiness/liveness where appropriate.
 
-### Bước 4 — Tạo NLB instance
+### Step 4 — Create NLB Instance
 
-Chọn region, VPC, public/private, IPv4/dual stack và các zone/vSwitch. Nếu public, cấu hình EIP và phương án Internet bandwidth; bật service-linked role **`AliyunServiceRoleForNlb`** khi console yêu cầu và tổ chức cho phép. Gắn resource group/tag/owner, cân nhắc deletion protection cho production.
+Select region, VPC, public/private, IPv4/dual stack, and zones/vSwitches. If public, configure EIPs and Internet bandwidth billing; enable the service-linked role **`AliyunServiceRoleForNlb`** if prompted by the console and allowed by organization policy. Attach resource groups/tags/owner and consider deletion protection for production.
 
-### Bước 5 — Tạo hai server group
+### Step 5 — Create Two Server Groups
 
-- TCP server group: backend protocol TCP, add ECS A/B port `9000`, thuật toán và weight phù hợp.
-- UDP server group: backend protocol UDP, add ECS A/B port `9001`; chọn UDP custom health check nếu ứng dụng có response phù hợp.
-- Cấu hình client IP preservation hoặc Proxy Protocol theo loại backend/listener **trước** khi đưa vào production.
-- Bật/điều chỉnh connection draining và health thresholds dựa trên đặc điểm giao thức.
+- TCP server group: backend protocol TCP, add ECS A/B port `9000`, set scheduling algorithm and weights.
+- UDP server group: backend protocol UDP, add ECS A/B port `9001`; select UDP custom health check if the app supports matching responses.
+- Configure client IP preservation or Proxy Protocol per backend/listener type **before** going to production.
+- Enable/tune connection draining and health thresholds based on protocol traits.
 
-### Bước 6 — Tạo listener
+### Step 6 — Create Listeners
 
-Tạo TCP listener `9000` → TCP group; UDP listener `9001` → UDP group. Nếu cần TLS termination tại NLB, chọn TCPSSL listener theo ràng buộc riêng, certificate/TLS policy và backend TCP. Kiểm tra protocol/port xung đột, hạn mức listener và timeout.
+Create TCP listener `9000` → TCP group; UDP listener `9001` → UDP group. If TLS termination at NLB is needed, pick TCPSSL per its constraints, certificates/TLS policies, and TCP backends. Check protocol/port conflicts, listener quotas, and timeouts.
 
-### Bước 7 — Cấu hình DNS đúng cách
+### Step 7 — Configure DNS Properly
 
-Tạo hostname như `tcp.example.com` hoặc `udp.example.com`, thêm **CNAME tới DNS name của NLB** theo tài liệu. Nếu private NLB, dùng tên miền riêng nội bộ/PrivateZone để client nằm trong phạm vi mạng hợp lệ phân giải. Không triển khai production bằng cách pin một VIP.
+Create hostnames like `tcp.example.com` or `udp.example.com`, adding a **CNAME to the NLB DNS name** per documentation. For private NLBs, use internal domains/PrivateZone so clients in valid network scopes resolve them. Never go to production pinning a single VIP.
 
-### Bước 8 — Kiểm thử, quan sát và hoàn tất
+### Step 8 — Test, Observe, and Finalize
 
-Thử TCP/UDP từ mạng mục tiêu, quan sát ứng dụng nhận thông điệp và phản hồi; kiểm tra health status, connection count, throughput, latency và lỗi. Thực hiện deploy/drain và mô phỏng mất backend/zone theo kế hoạch. Bật cảnh báo và dự báo chi phí.
+Test TCP/UDP from target networks, confirming apps receive messages and reply; inspect health status, connection counts, throughput, latency, and errors. Run deployment/drain drills and planned backend/zone failure simulations. Enable alerts and cost forecasting.
 
-## 14. Ví dụ Spring Boot: TCP backend qua NLB
+## 14. Spring Boot Example: TCP Backend Behind NLB
 
-Một API Spring Boot chạy trên ECS port `8080` có thể được NLB TCP chuyển tiếp, dù NLB không đọc path HTTP. Cấu hình ứng dụng tối thiểu:
+A Spring Boot API on ECS port `8080` can be forwarded by an NLB TCP listener, even though NLB does not inspect HTTP paths. Minimal app configuration:
 
 ```yaml
-# application.yml - cấu hình Spring Boot minh họa
+# application.yml - illustrative Spring Boot configuration
 server:
   port: 8080
 
@@ -373,17 +373,17 @@ management:
         enabled: true
 ```
 
-Khi dùng Spring Boot Actuator tương thích, endpoint readiness thường được cung cấp tại `/actuator/health/readiness` nếu probes được bật và môi trường hỗ trợ. Cần bổ sung dependency Actuator, xác minh path và readiness group thực tế trước khi đặt NLB HTTP health check. Nếu chưa có health endpoint, dùng TCP check trong lab nhưng không coi đó là phép kiểm chứng nghiệp vụ.
+With a compatible Spring Boot Actuator dependency, the readiness endpoint is typically exposed at `/actuator/health/readiness` when probes are enabled and supported. Add the Actuator dependency and verify actual paths and readiness groups before configuring an NLB HTTP health check. Without a health endpoint, use TCP checks in labs while recognizing they do not prove business health.
 
-Tình huống lựa chọn:
+Choosing between options:
 
-- Nếu chỉ cần cân bằng kết nối HTTP trên TCP, NLB có thể chuyển tiếp `8080`.
-- Nếu muốn định tuyến `/api/orders` và `/api/catalog` tới các service group khác nhau theo URL, nên đánh giá **ALB**.
-- Nếu client yêu cầu HTTPS và muốn TLS do Spring Boot terminate, dùng TCP passthrough với HTTPS listener ở backend; nếu chọn TCPSSL, TLS terminate tại NLB và backend nhận plaintext TCP theo chế độ đó.
+- If you only need TCP-level balancing of HTTP connections, NLB can forward `8080`.
+- If you want to route `/api/orders` and `/api/catalog` to different service groups by URL, evaluate **ALB**.
+- If clients require HTTPS and Spring Boot should terminate TLS, use TCP passthrough with HTTPS on the backend; if choosing TCPSSL, TLS terminates at NLB and backends receive plaintext TCP.
 
-## 15. Ví dụ Java UDP echo dành cho lab
+## 15. Java UDP Echo Example for Lab Testing
 
-Để health check UDP thực sự thử handler thay vì chỉ kiểm tra cổng, có thể tạo UDP server đơn giản phản hồi chuỗi kiểm tra. Ví dụ dưới đây dùng **JDK** để minh họa mạng, không dùng cho dữ liệu thật hoặc public production.
+To let UDP health checks actually test the handler rather than just checking the port, you can build a simple UDP server replying to probe strings. The example below uses the **JDK** for network illustration; do not expose it directly to real data or public production.
 
 ```java
 import java.net.DatagramPacket;
@@ -416,113 +416,113 @@ public class UdpLabServer {
 }
 ```
 
-Với lab, cấu hình UDP listener `9001` và UDP server group có custom health request `NLB_HEALTH`, expected response `NLB_OK` theo chức năng NLB trong region. Chạy cùng chương trình trên ECS A/B; phân biệt backend bằng log hoặc response có instance identifier khi muốn chứng minh phân phối. Thử từ client trong mạng được cho phép. **Không mở ví dụ echo ra Internet rộng rãi**, vì nó chưa có authentication, giới hạn payload, rate limiting hay kiểm soát abuse.
+In the lab, configure UDP listener `9001` and a UDP server group with custom health request `NLB_HEALTH` and expected response `NLB_OK` per regional NLB features. Run the same program on ECS A/B; differentiate backends via logs or an instance ID in the reply when proving distribution. Test from clients on authorized networks. **Do not expose this echo example openly to the Internet**, as it lacks authentication, payload limits, rate limiting, and abuse controls.
 
-Lệnh thử UDP bằng `nc` (cú pháp thay đổi theo OS/phiên bản):
+Testing UDP with `nc` (syntax varies by OS/version):
 
 ```bash
-# TCP backend được NLB nhận qua DNS và listener 9000
+# TCP backend reached through NLB via DNS and listener 9000
 nc -vz -w 5 tcp.example.com 9000
 
-# Gửi UDP datagram qua NLB tới backend
+# Send a UDP datagram through NLB to backend
 printf 'NLB_HEALTH' | nc -u -w 3 udp.example.com 9001
 
-# Kiểm tra DNS tên miền custom đã trỏ đúng NLB
+# Verify custom domain DNS points to NLB
 dig CNAME tcp.example.com +short
 dig A tcp.example.com +short
 ```
 
-Một số bản `nc` không hiển thị UDP response ổn định dù đã gửi thành công. Hãy đối chiếu log/metric backend hoặc dùng client UDP có timeout nhận phản hồi rõ ràng. Đối với TCP, `nc -vz` chỉ chứng minh mở kết nối, chưa chứng minh nghiệp vụ hoạt động.
+Some `nc` builds do not display UDP replies consistently even after sending successfully. Cross-check backend logs/metrics or use a UDP client with explicit receive timeouts. For TCP, `nc -vz` proves socket connection only, not business functionality.
 
-## 16. Kiểm thử thực tế: phép thử nào chứng minh điều gì?
+## 16. Practical Testing: Which Test Proves What?
 
-| Phép thử | Kỳ vọng | Bằng chứng |
+| Test | Expected outcome | Evidence |
 |---|---|---|
-DNS CNAME của hostname ứng dụng | Resolve tới điểm vào NLB theo thiết kế | `dig`/resolver phù hợp |
-Client TCP mở kết nối | Có handshake và trao đổi protocol thành công | TCP client + log server |
-Client UDP gửi datagram | Server nhận và phản hồi theo protocol | Log/metric backend và UDP response |
-Backend A bị rút khỏi group | Kết nối mới tới backend còn healthy | Metric group, log A/B |
-TCP kết nối lâu đang mở khi drain | Hành vi phù hợp timeout/ứng dụng | Log ngắt kết nối và reconnect |
-Backend không trả UDP health | NLB đánh dấu theo chính sách health | Trạng thái target, log health |
-Backend TCP còn port nhưng DB hỏng | TCP check có thể vẫn healthy | Synthetic business probe phát hiện lỗi |
-Thử IP client preservation | IP source theo mong đợi | Log nguồn + cấu hình server group |
-TCPSSL bật Proxy Protocol | Backend parser đọc IP gốc đúng | Test định dạng Proxy Protocol |
-Một zone gặp sự cố | Tên miền phục vụ qua zone còn khả dụng theo thiết kế | DNS, synthetic probe nhiều mạng |
-Rule chặn port trái phép | Traffic bị từ chối | SG/firewall logs, client failure |
-Giới hạn băng thông/connections | Phát hiện điểm nghẽn dưới tải | NLB/host metric, test có kiểm soát |
+Application hostname DNS CNAME | Resolves to NLB entry point as designed | `dig` / matching resolver |
+TCP client opens connection | Handshake and protocol exchange succeed | TCP client + server logs |
+UDP client sends datagram | Server receives and replies per protocol | Backend logs/metrics and UDP response |
+Backend A removed from group | New connections go to remaining healthy backends | Group metrics, A/B logs |
+Long-lived TCP open during drain | Matches timeout/app design | Disconnect and reconnect logs |
+Backend fails UDP health check | NLB marks according to health policy | Target status, health logs |
+TCP backend port open while DB down | TCP check may stay healthy | Synthetic business probe catches error |
+Test Client IP Preservation | Source IP matches expectation | Source logs + server group config |
+TCPSSL with Proxy Protocol | Backend parser reads original IP properly | Proxy Protocol format test |
+One zone fails | Domain keeps serving via available zone per design | DNS, multi-network synthetic probes |
+Rule blocks unauthorized port | Traffic rejected | SG/firewall logs, client error |
+Bandwidth/connection limits | Bottlenecks found under load | NLB/host metrics, controlled tests |
 
-**Lưu ý quan trọng:** khi mọi backend cùng fail health check, NLB có thể vào **best-effort mode** và vẫn thử forward. Khi thử failover, cần quan sát thật thay vì suy rằng “toàn bộ backend unhealthy” đồng nghĩa mọi kết nối sẽ bị chặn hoàn toàn.
+**Important note:** when all backends fail health checks together, NLB can enter **best-effort mode** and still try forwarding. During failover tests, observe actual behavior instead of assuming "all backends unhealthy" blocks 100% of connections.
 
-## 17. Quan sát, lỗi thường gặp và chẩn đoán
+## 17. Observability, Common Errors, and Diagnostics
 
-### 17.1. Dashboard tối thiểu
+### 17.1. Minimal Dashboard
 
-| Nhóm metric | Ví dụ cần đo | Hành động khi bất thường |
+| Metric group | Example measures | Action on anomaly |
 |---|---|---|
-Kết nối TCP | New connections/s, active connections, reset/error | Kiểm tra idle timeout, backend sockets, file descriptors |
-UDP | Packets/s, throughput, drop/response rate ở ứng dụng | Kiểm tra NLB UDP group, port, payload và firewall |
-Health | Số target healthy/unhealthy theo group và zone | Kiểm tra port/service readiness và route |
-Latency | RTT TCP/UDP probe, latency nghiệp vụ theo zone | Phân biệt network và ứng dụng |
-Traffic/LCU | Băng thông, connection rate, bytes xử lý, LCU | Điều chỉnh năng lực và dự báo hóa đơn |
-Client IP | Phân bố nguồn, IPv4/IPv6, Proxy Protocol parsing | Kiểm tra policy/độ tin cậy dữ liệu nguồn |
-Audit | Thay listener, weight, SG, server group, loại mạng | Đối chiếu change window và người thực hiện |
-Business SLO | Tỷ lệ telemetry được nhận, lệnh TCP xử lý thành công | Không đánh đồng health mạng với sức khỏe nghiệp vụ |
+TCP connections | New connections/s, active connections, resets/errors | Check idle timeouts, backend sockets, file descriptors |
+UDP | Packets/s, throughput, app drop/response rate | Check NLB UDP group, ports, payloads, and firewalls |
+Health | Healthy/unhealthy targets by group and zone | Check ports/service readiness and routes |
+Latency | TCP/UDP probe RTT, business latency by zone | Separate network from application |
+Traffic/LCU | Bandwidth, connection rate, processed bytes, LCU | Adjust capacity and forecast billing |
+Client IP | Source distribution, IPv4/IPv6, Proxy Protocol parsing | Audit policy/source-IP integrity |
+Audit | Listener, weight, SG, server group, network-type changes | Cross-check change windows and actors |
+Business SLO | Telemetry ingestion rate, successful TCP commands | Do not equate network health with business health |
 
-Sử dụng **CloudMonitor** cho metric hỗ trợ của NLB và máy chủ; **ActionTrail** để theo dõi thay đổi cấu hình; **SLS/ARMS** hoặc APM/log application tùy kiến trúc. Không mặc định NLB cung cấp đầy đủ log payload TCP/UDP; thiết kế log nghiệp vụ tại server và giữ riêng credential/token nhạy cảm.
+Use **CloudMonitor** for supported NLB and host metrics; **ActionTrail** to track configuration changes; **SLS/ARMS** or APM/app logs per architecture. Do not assume NLB provides full TCP/UDP payload logs automatically; build server-side business logging while keeping credentials/tokens out of logs.
 
-### 17.2. Chẩn đoán theo triệu chứng
+### 17.2. Symptom-Based Diagnostics
 
-| Triệu chứng | Khả năng nguyên nhân | Cách điều tra |
+| Symptom | Likely causes | How to investigate |
 |---|---|---|
-`CNAME` resolve nhưng không kết nối | SG/firewall, listener sai port/protocol, NLB instance chưa sẵn sàng | DNS → listener → NLB/SG → backend |
-TCP `connection refused` | Backend không listen, target unhealthy, policy mạng | `ss -lnt`, health check, SG |
-UDP gửi thành công nhưng không phản hồi | Gói không tới server, backend không trả lời, UDP firewall/route | Backend packet count, socket, server group |
-UDP target unhealthy | ICMP bị chặn, UDP probe/response sai hoặc app không xử lý custom health | Kiểm tra method, payload, firewall và log |
-HTTP chạy qua NLB nhưng route theo path không được | NLB không phải reverse proxy HTTP L7 | Đánh giá ALB hoặc định tuyến tại app |
-Ứng dụng thấy IP NLB thay vì client | Client IP Preservation bị tắt/không hỗ trợ, thiếu Proxy Protocol | Loại group, listener, phiên bản IP, parser |
-Backend báo giao thức sai sau khi bật Proxy Protocol | Server không parse phần mở đầu/metadata | Bật parser tương ứng hoặc tắt chức năng |
-TCPSSL hoạt động nhưng backend không thấy TLS | TLS đã kết thúc tại NLB | Kiểm tra offload design và bảo vệ private path |
-Một số client lỗi sau khi đổi DNS | Client cache IP cũ, pin VIP, resolver TTL | Xem DNS, reconnect và rollback rollout |
-Lỗi khi tăng số connection | Giới hạn socket/port/CPU backend hoặc năng lực NLB | Theo dõi concurrent/new connections, LCU, ENI/vSwitch IP |
-Backend bị remove nhưng socket vẫn tồn tại | Draining hoặc hành vi kết nối hiện hữu | Kiểm tra trạng thái drain và timeout |
+`CNAME` resolves but cannot connect | SG/firewall, wrong listener port/protocol, NLB instance unready | DNS → listener → NLB/SG → backend |
+TCP `connection refused` | Backend not listening, target unhealthy, network policy | `ss -lnt`, health checks, SG |
+UDP sends fine yet no reply | Packets never reach server, backend doesn't reply, UDP firewall/route | Backend packet counts, sockets, server group |
+UDP target unhealthy | ICMP blocked, wrong UDP probe/response, or app ignores custom health | Check method, payload, firewall, and logs |
+HTTP over NLB fails path routing | NLB is not an L7 HTTP reverse proxy | Evaluate ALB or route inside app |
+App sees NLB IP instead of client | Client IP Preservation off/unsupported, missing Proxy Protocol | Group type, listener, IP version, parser |
+Backend reports protocol errors after enabling Proxy Protocol | Server fails to parse preamble/metadata | Enable matching parser or disable feature |
+TCPSSL works yet backend sees no TLS | TLS already terminated at NLB | Check offload design and protect private path |
+Some clients fail after DNS change | Clients cache old IP, pinned VIP, resolver TTL | Inspect DNS, reconnect, and rollout rollback |
+Errors as connections climb | Backend socket/port/CPU limits or NLB capacity | Monitor concurrent/new connections, LCU, ENI/vSwitch IPs |
+Backend removed yet sockets persist | Draining or existing connection behavior | Inspect drain status and timeouts |
 
-Đối với NLB, thao tác tối ưu đầu tiên là tìm **lớp lỗi**: DNS, loại mạng/EIP, listener, server group, health check, SG/route, host socket hay protocol ứng dụng. Thay đổi nhiều cấu hình cùng lúc làm mất bằng chứng nguyên nhân.
+With NLB, the best first step is isolating the **fault layer**: DNS, network type/EIP, listener, server group, health check, SG/route, host sockets, or application protocol. Changing multiple configs simultaneously destroys root-cause evidence.
 
-## 18. Chi phí và năng lực
+## 18. Cost and Capacity
 
-Theo mô hình tính phí hiện hành, NLB thường gồm **instance fee**, **Load Balancer Capacity Unit (LCU) fee** và **Internet transfer/bandwidth fee** nếu là public NLB. Các thành phần đi kèm như EIP, Internet Shared Bandwidth, log và backend ECS cũng cần tính vào tổng chi phí ứng dụng.
+Under current pricing models, NLB typically consists of **instance fee**, **Load Balancer Capacity Unit (LCU) fee**, and **Internet transfer/bandwidth fee** if public. Supporting items like EIPs, Internet Shared Bandwidth, logs, and backend ECS also belong in total application cost.
 
-| Thành phần | Yếu tố ảnh hưởng | Hướng kiểm soát |
+| Component | Cost drivers | Control measures |
 |---|---|---|
-NLB instance | Số instance và thời gian tồn tại | Dọn lab theo lịch; gắn owner và environment |
-LCU | New connections, concurrent connections, data processing và chỉ số liên quan theo biểu phí | Đo tải thật, giới hạn connection flood và tối ưu protocol |
-Internet transfer/EIP | Lưu lượng public, phương thức tính phí, số EIP | Chọn public/private phù hợp và theo dõi egress |
-Backend ECS/ECI | CPU/RAM, network throughput, instances, số zone | Scale theo demand đo được |
-Observability | Metric, log ingest, retention, synthetic probes | Thu thập có mục đích, tránh log payload nhạy cảm |
-Sự sẵn sàng | Thêm zone, số backend, test failover | Gắn năng lực dự phòng với SLO |
+NLB instance | Instance count and lifetime | Clean up labs on schedule; tag owner and environment |
+LCU | New connections, concurrent connections, processed bytes, and tariff factors | Measure real load, throttle connection floods, optimize protocol |
+Internet transfer/EIP | Public traffic, billing mode, EIP count | Pick public/private appropriately and watch egress |
+Backend ECS/ECI | CPU/RAM, network throughput, instances, zones | Scale to measured demand |
+Observability | Metrics, log ingest, retention, synthetic probes | Collect purposefully, avoid logging sensitive payloads |
+Availability | Extra zones, backend counts, failover tests | Align reserve capacity with SLOs |
 
-Không dùng một mức giá hoặc hạn mức LCU cố định cho mọi region. Khi báo giá phải xác minh **ngày, region, cấu hình, billing method và quota**, nhất là với public/dual stack, TLS offloading và lưu lượng lớn.
+Never apply a single fixed price or LCU cap across all regions. When quoting costs, verify **date, region, configuration, billing method, and quotas**, especially for public/dual-stack, TLS offloading, and high traffic.
 
-Tối ưu NLB không đồng nghĩa giảm số backend tối thiểu cho HA. Với dịch vụ kết nối lâu, cần dự trù tốc độ reconnect hàng loạt sau deploy/failover, vì nó có thể làm tăng new connections/s đột biến.
+Optimizing NLB does not mean cutting minimum HA backends. For long-lived connection services, plan for mass reconnect rates after deploys/failovers, as they can trigger sudden spikes in new connections/s.
 
-## 19. Bài thực hành: dịch vụ nhận lệnh TCP và telemetry UDP
+## 19. Practice Lab: TCP Command Service and UDP Telemetry
 
-### 19.1. Bối cảnh
+### 19.1. Context
 
-Một đội xây dựng nền tảng thiết bị thông minh:
+A team builds a smart-device platform:
 
-- Thiết bị gửi **TCP message** đến dịch vụ điều khiển port `9000`, kết nối thường giữ lâu.
-- Thiết bị gửi **UDP telemetry** đến port `9001`, mỗi datagram chứa số đo độc lập; backend cần ghi nhận đủ tỷ lệ gói trong giới hạn được xác định.
-- Hạ tầng có hai ECS ở hai zone, VPC không chồng lấn, đội cần failover, audit, ngân sách và đường nâng cấp ứng dụng.
-- Đây là lab, chỉ dùng dữ liệu giả lập; nếu triển khai public thật phải bổ sung xác thực thiết bị, giới hạn gói và chống lạm dụng.
+- Devices send **TCP messages** to a control service on port `9000` over mostly long-lived connections.
+- Devices send **UDP telemetry** to port `9001`, each datagram carrying an independent reading; backends must capture packets within a defined loss target.
+- Infrastructure uses two ECS instances across two zones, non-overlapping VPCs; the team needs failover, auditing, budgeting, and an upgrade path.
+- This is a lab using simulated data only; real public deployments must add device authentication, packet caps, and anti-abuse controls.
 
-### 19.2. Thiết kế đề xuất
+### 19.2. Recommended Design
 
 ```mermaid
 flowchart TB
-    DEV["Client giả lập TCP/UDP"]
-    DNS["CNAME tới DNS name NLB"]
-    NLB["NLB public hoặc private theo bài tập"]
+    DEV["Simulated TCP/UDP clients"]
+    DNS["CNAME to NLB DNS name"]
+    NLB["Public or private NLB per exercise"]
     TLIST["TCP listener :9000"]
     ULIST["UDP listener :9001"]
     TSG["TCP server group"]
@@ -541,69 +541,69 @@ flowchart TB
     B -. "telemetry" .-> MET
 ```
 
-### 19.3. Các bước thực hiện
+### 19.3. Execution Steps
 
-1. Tạo VPC, hai vSwitch ở hai zone, hai ECS. Bảo đảm security group chỉ mở TCP/9000 và UDP/9001 từ mạng test, cộng với cổng health check cần thiết.
-2. Chạy ứng dụng TCP test trên cả hai ECS; chạy Java UDP lab ở trên hoặc service UDP hỗ trợ trả lời custom health.
-3. Tạo NLB; chọn public/private nhất quán với vị trí client. Lưu ID, DNS name, zone, loại IP, owner và ngân sách.
-4. Tạo TCP server group và UDP server group, mỗi group có hai backend; cấu hình health đúng loại.
-5. Tạo TCP listener và UDP listener, associate nhóm, xác minh state healthy. Đặt hostname nghiệp vụ và CNAME.
-6. Thử client TCP mở kết nối liên tục, gửi lệnh có request ID; thử UDP theo một bộ request có sequence number để đo số gói nhận/mất.
-7. Thêm hoặc loại backend theo quy trình có kiểm soát; quan sát connection draining, session reset, retry và luồng mới.
-8. Chạy kịch bản failover một backend, so sánh lỗi TCP/UDP, thời gian hồi phục, alert và hành vi phía client.
-9. Kiểm tra log nguồn IP khi thay Client IP Preservation/Proxy Protocol trên môi trường thử; không đưa trực tiếp vào production nếu backend chưa hỗ trợ.
-10. Ghi metric, đối chiếu chi phí, rollback/dọn tài nguyên sau khi kết thúc lab.
+1. Create a VPC, two vSwitches in two zones, and two ECS instances. Ensure security groups only allow TCP/9000 and UDP/9001 from test networks, plus needed health check ports.
+2. Run a TCP test app on both ECS instances; run the Java UDP lab above or a UDP service supporting custom health replies.
+3. Create the NLB; choose public/private consistent with client locations. Record ID, DNS name, zones, IP type, owner, and budget.
+4. Create TCP and UDP server groups, each with both backends; configure matching health checks.
+5. Create TCP and UDP listeners, link groups, verify healthy states. Set up business hostnames and CNAMEs.
+6. Test TCP clients holding connections and sending commands with request IDs; test UDP with sequenced bursts to measure received/lost packet counts.
+7. Add or remove backends under control; observe connection draining, session resets, retries, and new flows.
+8. Run a single-backend failover scenario, comparing TCP/UDP errors, recovery time, alerts, and client behavior.
+9. Check source IP logs when toggling Client IP Preservation/Proxy Protocol in test; never enable directly in production unless backends support it.
+10. Record metrics, verify bills, and roll back/clean up resources after finishing the lab.
 
-### 19.4. Bảng đánh giá
+### 19.4. Evaluation Rubric
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing condition |
 |---|---|
-DNS | Client dùng tên miền ứng dụng với CNAME tới NLB |
-TCP | Kết nối và yêu cầu ứng dụng thành công qua NLB |
-UDP | Backend ghi nhận datagram, có cách xác minh phản hồi hoặc số gói |
-Healthy target | Probe đúng protocol; không có kết luận healthy giả do check sai |
-Nhiều zone | Khi lỗi một backend, dịch vụ còn đường tới backend khỏe khác |
-Graceful deploy | Có đo connection close/retry, không hứa giữ nguyên TCP session |
-Security | Chỉ port/source được phép; không có secret hoặc test payload nhạy cảm trong log |
-Observability | Có metric kết nối, packet, target health và tỷ lệ lỗi nghiệp vụ |
-Chi phí | Có owner, tag, ngưỡng cảnh báo và kế hoạch thu hồi |
+DNS | Clients use application domain with CNAME to NLB |
+TCP | Connections and app requests succeed through NLB |
+UDP | Backends record datagrams with response or packet-count verification |
+Healthy targets | Probes match protocol; no false healthy results from mismatched checks |
+Multi-zone | When one backend fails, service continues via the healthy backend |
+Graceful deploy | Connection closes/retries measured, without promising unbroken TCP sessions |
+Security | Only allowed ports/sources; no secrets or sensitive payloads in logs |
+Observability | Metrics cover connections, packets, target health, and business error rates |
+Cost | Owner, tags, alert thresholds, and teardown plan in place |
 
-## 20. Sai lầm phổ biến
+## 20. Common Misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-“NLB cân bằng từng HTTP request giống ALB.” | NLB hoạt động ở L4, không định tuyến theo path/header như ALB. |
-“Có NLB là TCP reconnect không mất dữ liệu.” | Client và ứng dụng vẫn phải quản lý reconnect, state và idempotency. |
-“UDP listener tự làm gói UDP đáng tin cậy.” | UDP không có cơ chế giao hàng bảo đảm; cần logic ứng dụng và metric. |
-“TCP port healthy chứng minh xử lý đặt hàng OK.” | Port còn mở chưa chứng minh DB và nghiệp vụ khỏe. |
-“Tất cả backend UDP nhận health probe như nhau.” | Method có thể dùng ICMP/UDP hoặc request-response tùy cấu hình. |
-“Server group có thể nhận mọi public IP.” | IP-type group chỉ nhận private IP, cần kết nối/route hợp lệ. |
-“Bật TCPSSL là backend vẫn nhận ciphertext.” | TCPSSL offload giải mã ở NLB và forward TCP plaintext tới backend. |
-“TCPSSL có thể bật Client IP Preservation như TCP.” | TCPSSL không gắn group bật preservation; dùng Proxy Protocol nếu cần IP gốc. |
-“Bật Proxy Protocol không cần sửa server.” | Server phải có parser tương ứng, nếu không payload bị hiểu sai. |
-“Pin EIP/VIP giúp dịch vụ ổn định hơn DNS.” | Pin một IP có thể mất lợi ích chuyển zone qua DNS của NLB. |
-“Hai zone thì ứng dụng chắc chắn HA.” | Backend, database, session, DNS và client reconnect phải cùng chịu lỗi. |
-“Chỉ cần xem NLB healthy metric.” | Cần synthetic probe và metric xử lý nghiệp vụ. |
-“Private NLB không bao giờ cần bảo mật.” | Mạng nội bộ vẫn cần SG, IAM, xác thực và phân đoạn. |
-“Dùng NLB sẽ tự giảm chi phí.” | Vẫn có instance fee, LCU, Internet transfer và phí backend. |
+"NLB balances individual HTTP requests like ALB." | NLB operates at L4 and does not route by path/headers like ALB. |
+"With NLB, TCP reconnects never lose data." | Clients and apps must still manage reconnects, state, and idempotency. |
+"UDP listeners automatically make UDP reliable." | UDP has no guaranteed delivery; application logic and metrics are needed. |
+"TCP port healthy proves order processing is OK." | An open port does not prove DB and business logic are healthy. |
+"All UDP backends get probed identically." | Probes may use ICMP/UDP or request-response depending on config. |
+"Server groups accept any public IP." | IP-type groups accept private IPs only and need valid paths/routes. |
+"Enabling TCPSSL means backends still receive ciphertext." | TCPSSL offloads decryption at NLB and forwards plaintext TCP to backends. |
+"TCPSSL supports Client IP Preservation like TCP." | TCPSSL cannot attach to preservation-enabled groups; use Proxy Protocol for original IP. |
+"Enabling Proxy Protocol needs no server changes." | Servers need a matching parser or payloads become corrupted. |
+"Pinning an EIP/VIP is more stable than DNS." | Pinning one IP forfeits NLB's DNS-based zone failover. |
+"Two zones guarantee the app is HA." | Backends, databases, sessions, DNS, and client reconnects must all tolerate faults. |
+"Checking NLB healthy metrics alone is enough." | Synthetic probes and business transaction metrics are required. |
+"Private NLBs never need security." | Internal networks still require SGs, IAM, authentication, and segmentation. |
+"Using NLB automatically lowers costs." | Instance fees, LCUs, Internet transfers, and backend costs still apply. |
 
-## 21. Câu hỏi ôn tập
+## 21. Review Questions
 
-1. Tại sao NLB phù hợp với TCP/UDP nhưng không thay thế ALB cho routing HTTP theo URL?
-2. Listener, server group và backend có vai trò khác nhau ra sao? Một TCP listener có thể dùng UDP backend trực tiếp không?
-3. Đối với TCP connection giữ 30 phút, điều gì xảy ra nếu ECS đang phục vụ nó bị lỗi?
-4. UDP custom health check giải quyết vấn đề gì so với chỉ kiểm tra ICMP/port?
-5. Tại sao một backend TCP đã mở port nhưng truy vấn DB thất bại vẫn có thể được TCP health check đánh dấu healthy?
-6. Tại sao dùng CNAME tới DNS name của NLB quan trọng hơn hard-code VIP cho thiết kế multi-zone?
-7. Nêu khác biệt giữa Client IP Preservation và Proxy Protocol khi backend cần log IP nguồn.
-8. Khi nào chọn TCPSSL và khi nào chọn TCP TLS passthrough? Đoạn kết nối nào được mã hóa trong mỗi phương án?
-9. Vì sao source IP hashing không tự bảo đảm session của client UDP sống sót sau failover?
-10. Đề xuất các phép thử và metric chứng minh dịch vụ TCP/UDP đáp ứng SLO sau khi rút một backend khỏi server group.
-11. Những nhóm chi phí nào cần báo cáo khi dùng public NLB cho lưu lượng lớn?
+1. Why is NLB suited for TCP/UDP yet unable to replace ALB for URL-based HTTP routing?
+2. How do listeners, server groups, and backends differ? Can a TCP listener use a UDP backend group directly?
+3. For a 30-minute TCP connection, what happens if the serving ECS fails?
+4. What problem does a UDP custom health check solve compared to ICMP/port checks alone?
+5. Why can a TCP backend with an open port whose DB queries fail still be marked healthy by a TCP health check?
+6. Why is using a CNAME to the NLB DNS name more important than hardcoding a VIP in multi-zone designs?
+7. State the difference between Client IP Preservation and Proxy Protocol when backends need to log source IPs.
+8. When should you pick TCPSSL vs. TCP TLS passthrough? Which hop is encrypted in each option?
+9. Why does source IP hashing not guarantee a UDP client's session survives failover?
+10. Propose tests and metrics proving a TCP/UDP service meets its SLO after removing a backend from the server group.
+11. Which cost components should be reported when using a public NLB for high-volume traffic?
 
-## 22. Tài liệu chính thức và giới hạn áp dụng
+## 22. Official Documentation and Applicability Limits
 
-Tài liệu dưới đây là nguồn kiểm tra tiếp theo khi chọn region, loại listener, quota, phiên bản IP, mức phí và quy trình console/API; các tính năng có thể thay đổi theo thời điểm:
+The documents below are references for checking regional availability, listener types, quotas, IP versions, fees, and console/API workflows; features are subject to change:
 
 - [Alibaba Cloud — What is NLB?](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/what-is-nlb/)
 - [Alibaba Cloud — Create and manage NLB instances](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/create-and-manage-an-nlb-instance)
@@ -617,6 +617,6 @@ Tài liệu dưới đây là nguồn kiểm tra tiếp theo khi chọn region, 
 - [Alibaba Cloud — NLB frequently asked questions](https://www.alibabacloud.com/help/en/slb/network-load-balancer/nlb-faq)
 - [Alibaba Cloud — NLB billable items](https://www.alibabacloud.com/help/en/slb/network-load-balancer/product-overview/nlb-billable-items)
 
-**Mốc đối chiếu nội dung:** tháng 11/2026. Trước khi triển khai production phải xác minh tính khả dụng theo region, phiên bản tài nguyên, listener/server group, mạng IPv4/IPv6, giá và giới hạn hiện hành.
+**Content reference date:** November 2026. Before deploying to production, verify regional availability, resource editions, listener/server group types, IPv4/IPv6 networking, pricing, and current limits.
 
-NLB giúp đặt một điểm vào TCP/UDP có thể mở rộng và quan sát được trước nhiều backend. Một thiết kế tin cậy cần đồng thời đúng **listener, thuật toán phân phối, health check, server group, DNS/CNAME, bảo vệ nguồn IP, mạng backend và cơ chế reconnect của client**; chính các lựa chọn đó quyết định dịch vụ còn hoạt động hay không khi lưu lượng tăng hoặc backend gặp sự cố.
+NLB puts a scalable, observable TCP/UDP entry point in front of multiple backends. A reliable design gets **listeners, scheduling algorithms, health checks, server groups, DNS/CNAME, source IP protection, backend networking, and client reconnect logic** right together; those choices determine whether a service stays up under traffic spikes or backend failures.

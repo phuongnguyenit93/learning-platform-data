@@ -1,28 +1,28 @@
-# Thiết lập log, số đo và công cụ chẩn đoán JVM
+# Setting Up Logging, Metrics, and JVM Diagnostic Tools
 
-Một dịch vụ Netty có thể tiếp nhận hàng nghìn kết nối đồng thời, xử lý dữ liệu qua nhiều handler và thực hiện phần lớn công việc trên một nhóm EventLoop nhỏ. Khi độ trễ tăng, kết nối bị ngắt hoặc bộ nhớ trực tiếp cạn, chỉ nhìn vào log lỗi thường không đủ để tìm nguyên nhân. Ta cần kết hợp log có ngữ cảnh, metrics có thể so sánh theo thời gian và công cụ quan sát JVM để trả lời ba câu hỏi: chuyện gì đã xảy ra, mức độ ảnh hưởng ra sao và tài nguyên nào đang bị nghẽn.
+A Netty service can accept thousands of concurrent connections, process data across multiple handlers, and execute most of its work on a small group of EventLoops. When latency spikes, connections drop, or direct memory runs out, looking solely at error logs is rarely enough to pinpoint the cause. We need to combine contextual logs, time-comparable metrics, and JVM observability tools to answer three questions: what happened, how widespread is the impact, and which resource is bottlenecked.
 
-Bài học này tập trung vào một dịch vụ client/server Netty dùng TCP hoặc UDP. Các ví dụ dùng Java, SLF4J, Logback và Micrometer; có thể thay thư viện ghi log hoặc metrics bằng lựa chọn tương đương của dự án. Các lệnh JVM áp dụng cho HotSpot/OpenJDK; một số lệnh và tùy chọn phụ thuộc phiên bản JDK, vì vậy cần đối chiếu với runtime đang triển khai.
+This lesson focuses on a Netty client/server service using TCP or UDP. The examples use Java, SLF4J, Logback, and Micrometer; you can substitute equivalent logging or metrics libraries used by your project. JVM commands apply to HotSpot/OpenJDK; some commands and flags depend on JDK version, so check against your deployed runtime.
 
-## 1. Ba lớp quan sát cần phối hợp
+## 1. Three Observability Layers to Coordinate
 
-| Lớp | Câu hỏi trả lời | Ví dụ trong dịch vụ Netty |
+| Layer | Question Answered | Examples in a Netty Service |
 |---|---|---|
-| Log | Sự kiện cụ thể nào đã xảy ra, ở kết nối hoặc yêu cầu nào? | Kết nối đóng, TLS handshake thất bại, frame sai định dạng, timeout |
-| Metrics | Hiện tượng xảy ra thường xuyên đến đâu và đang tăng hay giảm? | Số channel hoạt động, thông lượng byte, độ trễ handler, số channel không writable |
-| Chẩn đoán và profiling | JVM hoặc luồng nào đang tiêu thụ hay chờ tài nguyên? | Thread dump, GC log, JFR, heap/direct memory, CPU profile |
+| Logs | What specific event occurred, and on which connection or request? | Connection closed, TLS handshake failed, malformed frame, timeout |
+| Metrics | How frequently is it occurring, and is it trending up or down? | Active channels, byte throughput, handler latency, unwritable channels |
+| Diagnostics & profiling | Which JVM component or thread is consuming or waiting on resources? | Thread dumps, GC logs, JFR, heap/direct memory, CPU profiles |
 
-Log giúp điều tra một sự kiện; metrics cho biết phạm vi và xu hướng; profiling giúp tìm nguyên nhân bên trong tiến trình. Ba lớp phải dùng chung các khái niệm như transport, loại thao tác và mã kết quả để có thể nối dữ kiện. Nếu hệ thống có distributed tracing, hãy truyền trace ID qua ranh giới bất đồng bộ và ghi trace ID vào log tại những điểm xử lý quan trọng.
+Logs help investigate individual events; metrics reveal scope and trends; profiling uncovers causes inside the process. All three layers must share common concepts such as transport, operation type, and result codes so facts can be correlated. If the system uses distributed tracing, propagate trace IDs across async boundaries and include trace IDs in logs at key processing points.
 
-Một bộ quan sát tốt không cần ghi mọi byte hoặc tạo metric cho mọi kết nối. Nó cần cung cấp tín hiệu đủ để phân biệt lỗi mạng, lỗi giao thức, nghẽn EventLoop, backpressure, GC và thiếu bộ nhớ.
+A good observability setup does not need to log every byte or emit a metric per connection. It needs to provide clear enough signals to distinguish network failures, protocol errors, EventLoop stalls, backpressure, GC, and memory exhaustion.
 
-## 2. Thiết lập logging
+## 2. Setting Up Logging
 
-### 2.1. Chọn backend và mức log
+### 2.1. Choosing a Backend and Log Levels
 
-Netty sử dụng lớp logging nội bộ và có thể tích hợp với SLF4J khi backend SLF4J hiện diện trên classpath. Trong ứng dụng, nên thống nhất một facade như SLF4J và cấu hình backend tại một nơi. Không thay đổi logger factory sau khi các lớp Netty đã được khởi tạo.
+Netty uses an internal logging abstraction and integrates with SLF4J when an SLF4J backend is on the classpath. Within an application, standardize on a single facade like SLF4J and configure the backend in one place. Do not change logger factories after Netty classes have initialized.
 
-Ví dụ cấu hình Logback tối giản:
+Minimal Logback configuration example:
 
 ~~~xml
 <configuration>
@@ -41,28 +41,28 @@ Ví dụ cấu hình Logback tối giản:
 </configuration>
 ~~~
 
-Trong môi trường phát triển, có thể tăng mức log của package ứng dụng hoặc bật DEBUG cho một thành phần cụ thể. Ở production, giữ mức mặc định vừa đủ và tăng log có thời hạn khi điều tra. Không bật DEBUG/TRACE toàn bộ Netty trong thời gian dài nếu chưa ước lượng dung lượng, chi phí CPU và lượng dữ liệu có thể lộ ra.
+In development environments, you can raise log levels for application packages or enable DEBUG for a specific component. In production, keep default levels lean and raise logs temporarily during investigation. Never leave DEBUG/TRACE enabled across all of Netty long-term without estimating volume, CPU cost, and potential data exposure.
 
-| Mức | Nên dùng cho |
+| Level | When to Use |
 |---|---|
-| ERROR | Lỗi làm hỏng thao tác hoặc khiến kết nối không thể tiếp tục |
-| WARN | Bất thường có thể phục hồi, retry, timeout hoặc cấu hình đáng ngờ |
-| INFO | Vòng đời dịch vụ, thay đổi cấu hình, sự kiện vận hành quan trọng |
-| DEBUG | Chi tiết xử lý cần để điều tra một luồng hoặc một nhóm kết nối |
-| TRACE | Dấu vết rất chi tiết, chỉ bật ngắn hạn và có phạm vi giới hạn |
+| ERROR | Failures that break an operation or render a connection unable to continue |
+| WARN | Recoverable anomalies, retries, timeouts, or suspicious configuration |
+| INFO | Service lifecycle, configuration changes, key operational events |
+| DEBUG | Processing details needed to investigate a flow or group of connections |
+| TRACE | Very fine-grained traces; enable only short-term and narrowly scoped |
 
-### 2.2. Ghi log có ngữ cảnh
+### 2.2. Contextual Logging
 
-Một log hữu ích thường có thời điểm, mức độ, tên thành phần, tên sự kiện và một tập trường có ý nghĩa ổn định. Với Netty, các trường thường hữu ích gồm:
+A useful log entry normally includes timestamp, level, component name, event name, and a set of fields with stable semantics. For Netty, helpful fields include:
 
-- **channelId**: định danh channel do Netty cấp, thuận tiện nối các sự kiện trong cùng vòng đời kết nối.
-- **remoteAddress**: địa chỉ peer khi thực sự cần điều tra kết nối; cân nhắc che hoặc loại bỏ theo chính sách riêng tư.
-- **transport**: giá trị giới hạn như tcp hoặc udp.
-- **event** và **result**: tên sự kiện và kết quả như connected, closed, timeout, rejected.
-- **protocol** và **handler**: giao thức hoặc giai đoạn pipeline liên quan.
-- **traceId/requestId**: định danh yêu cầu nếu đã có cơ chế truyền context phù hợp.
+- **channelId**: Netty-assigned channel identifier, convenient for linking events within a connection's lifecycle.
+- **remoteAddress**: peer address when genuinely needed for connection investigation; mask or omit per privacy policy.
+- **transport**: bounded values such as tcp or udp.
+- **event** and **result**: event name and outcome such as connected, closed, timeout, rejected.
+- **protocol** and **handler**: relevant protocol or pipeline stage.
+- **traceId/requestId**: request identifier when a proper context propagation mechanism is in place.
 
-Ví dụ log sự kiện đóng kết nối:
+Example logging a connection close event:
 
 ~~~java
 private static final Logger log =
@@ -77,15 +77,15 @@ public void channelInactive(ChannelHandlerContext ctx) throws Exception {
 }
 ~~~
 
-Hãy ghi log tại một ranh giới chịu trách nhiệm xử lý lỗi. Nếu một exception đi qua nhiều handler, việc mỗi handler đều ghi stack trace sẽ tạo nhiều bản ghi cho cùng một lỗi. Handler trung gian có thể bổ sung ngữ cảnh hoặc chuyển tiếp exception; điểm cuối chịu trách nhiệm quyết định log, đóng channel hay trả lỗi cho phía gọi.
+Log at a boundary responsible for handling errors. If an exception propagates through multiple handlers, logging a stack trace in every handler creates duplicate records for the same fault. Intermediate handlers can add context or forward the exception; the terminal boundary decides whether to log, close the channel, or return an error to the caller.
 
-Không ghi payload tùy tiện. Dữ liệu mạng có thể chứa mật khẩu, token, cookie, dữ liệu cá nhân hoặc nội dung độc hại được thiết kế để làm hỏng log viewer. Nếu cần kiểm tra giao thức, chỉ ghi metadata, độ dài, loại frame và một đoạn dữ liệu đã được lọc trong môi trường kiểm soát. Không ghi khóa TLS, bí mật xác thực hoặc toàn bộ header nhạy cảm.
+Never log arbitrary payloads. Network traffic can contain passwords, tokens, cookies, personal data, or crafted content meant to break log viewers. When protocol inspection is necessary, log only metadata, lengths, frame types, and sanitized excerpts in controlled environments. Never log TLS keys, auth secrets, or sensitive headers in full.
 
-### 2.3. Cẩn thận với MDC trong xử lý bất đồng bộ
+### 2.3. Caution with MDC in Asynchronous Processing
 
-MDC của nhiều backend logging dựa trên ThreadLocal. Trong Netty, một yêu cầu có thể đi qua các thread khác nhau khi chuyển từ EventLoop sang worker pool rồi quay lại. Việc đặt MDC ở thread nhận yêu cầu không đảm bảo giá trị sẽ có mặt ở thread xử lý tiếp theo; một thread cũng có thể phục vụ nhiều channel theo thời gian.
+MDC in many logging backends relies on ThreadLocal. In Netty, a request can hop across threads when moving from an EventLoop to a worker pool and back. Setting MDC on the receiving thread does not guarantee the value will exist on the next thread; one thread also serves many channels over time.
 
-Với thông tin gắn với kết nối, có thể lưu metadata có vòng đời rõ ràng trong Channel Attribute:
+For connection-scoped metadata, store lifecycle-managed metadata in a Channel Attribute:
 
 ~~~java
 static final AttributeKey<String> CONNECTION_ID =
@@ -94,42 +94,42 @@ static final AttributeKey<String> CONNECTION_ID =
 channel.attr(CONNECTION_ID).set(connectionId);
 ~~~
 
-Với thông tin riêng của từng request, hãy truyền nó trong message/context hoặc dùng cơ chế context propagation của tracing framework. Nếu tự đặt MDC quanh một đoạn xử lý, luôn khôi phục hoặc xóa giá trị trong finally. Không dùng một request ID lưu ở cấp channel cho giao thức multiplex nhiều request đồng thời, vì các request có thể ghi đè context của nhau.
+For per-request data, carry it inside the message/context or use your tracing framework's context propagation. If manually setting MDC around a block of work, always restore or clear it in finally. Never store a request ID at the channel level for a protocol multiplexing concurrent requests, because requests will overwrite each other's context.
 
-### 2.4. Dùng LoggingHandler đúng phạm vi
+### 2.4. Using LoggingHandler Within Proper Scope
 
-Netty cung cấp **LoggingHandler** để quan sát sự kiện channel và pipeline:
+Netty provides **LoggingHandler** to inspect channel and pipeline events:
 
 ~~~java
 pipeline.addLast("diagnosticLogger",
         new LoggingHandler(LogLevel.DEBUG));
 ~~~
 
-Đây là công cụ hữu ích khi kiểm tra thứ tự handler, sự kiện active/inactive, read/write hoặc lỗi pipeline. Tuy nhiên, log ở mức chi tiết có thể hiển thị nội dung ByteBuf dưới dạng hex dump. Chỉ thêm handler này vào pipeline cần điều tra, trong môi trường phù hợp hoặc trong một khoảng thời gian ngắn. Xác nhận chính sách dữ liệu trước khi bật log nội dung.
+This is a useful tool when inspecting handler ordering, active/inactive events, reads/writes, or pipeline errors. However, verbose levels can dump ByteBuf contents as hex dumps. Only add this handler to pipelines under investigation, in appropriate environments, or for a short duration. Verify data policies before enabling content logging.
 
-Log sink cũng có thể gây nghẽn. Tránh thực hiện I/O đồng bộ, serialize đối tượng lớn hoặc dựng stack trace tốn kém trên EventLoop cho mỗi thông điệp. Nếu dùng async appender, đặt giới hạn hàng đợi, theo dõi số log bị loại bỏ và chọn hành vi khi hàng đợi đầy. Một appender bất đồng bộ với hàng đợi vô hạn chỉ chuyển vấn đề nghẽn sang nơi khác và có thể làm heap tăng liên tục.
+Log sinks themselves can become bottlenecks. Avoid synchronous I/O, serializing large objects, or building expensive stack traces on the EventLoop per message. If using an async appender, set queue bounds, monitor dropped log counts, and define queue-full behavior. An async appender with an unbounded queue merely shifts the bottleneck elsewhere and can cause steady heap growth.
 
-## 3. Thiết kế metrics cho Netty
+## 3. Designing Metrics for Netty
 
-### 3.1. Chọn tín hiệu theo vòng đời và điểm nghẽn
+### 3.1. Choosing Signals by Lifecycle and Bottleneck
 
-Metrics nên bao phủ cả vòng đời kết nối lẫn đường đi của dữ liệu. Bảng sau là bộ khởi đầu; không nhất thiết phải thu mọi chỉ số ngay từ ngày đầu.
+Metrics should cover both connection lifecycle and data path. The table below is a starting set; you do not need to collect every metric on day one.
 
-| Nhóm | Metrics gợi ý | Ý nghĩa |
+| Category | Suggested Metrics | Meaning |
 |---|---|---|
-| Kết nối | netty.channels.active, số kết nối mở/đóng, số handshake thành công/thất bại | Phát hiện connection leak, churn hoặc lỗi TLS |
-| Lưu lượng | byte và message vào/ra, theo transport và loại message giới hạn | Đo throughput và thay đổi tải |
-| Độ trễ | thời gian xử lý handler, thời gian request, thời gian TLS handshake | Tìm giai đoạn làm tăng latency |
-| Lỗi | timeout, decode failure, write failure, connection reset | Phân biệt lỗi ứng dụng và lỗi kết nối |
-| Backpressure | số channel không writable, thời gian ở trạng thái không writable, số message bị từ chối | Nhận biết outbound buffer hoặc producer bị nghẽn |
-| EventLoop | pending task, độ trễ thực thi task, số channel phân bổ trên loop | Nhận biết loop quá tải hoặc có tác vụ chặn |
-| Bộ nhớ | heap, direct memory, allocator usage, GC pause, allocation rate | Phân biệt heap pressure và direct-buffer pressure |
+| Connections | netty.channels.active, opens/closes, handshake successes/failures | Detect connection leaks, churn, or TLS errors |
+| Traffic | inbound/outbound bytes and messages, by transport and bounded message type | Measure throughput and load shifts |
+| Latency | handler processing time, request duration, TLS handshake duration | Pinpoint stages driving up latency |
+| Errors | timeouts, decode failures, write failures, connection resets | Separate application errors from transport errors |
+| Backpressure | unwritable channel count, time spent unwritable, rejected messages | Identify congested outbound buffers or producers |
+| EventLoop | pending tasks, task execution lag, channels assigned per loop | Detect overloaded loops or blocking tasks |
+| Memory | heap, direct memory, allocator usage, GC pauses, allocation rate | Separate heap pressure from direct-buffer pressure |
 
-Đối với TCP, số channel đang hoạt động và thời gian kết nối có ý nghĩa lớn. Với UDP, không có vòng đời kết nối tương tự; nên tập trung vào datagram nhận/gửi, lỗi decode, packet bị loại và kích thước payload. Với TLS, theo dõi handshake latency, handshake failure và timeout để phân biệt vấn đề chứng chỉ, cấu hình và tải CPU.
+For TCP, active channel counts and connection duration matter greatly. For UDP, which lacks a similar connection lifecycle, focus on datagrams received/sent, decode errors, dropped packets, and payload sizes. For TLS, track handshake latency, handshake failures, and timeouts to separate certificate issues, misconfiguration, and CPU load.
 
-### 3.2. Đăng ký metrics với Micrometer
+### 3.2. Registering Metrics with Micrometer
 
-Micrometer cung cấp facade để xuất metrics sang Prometheus hoặc backend khác. Ví dụ dưới đây đăng ký một gauge cho số channel hoạt động và counter cho byte vào/ra:
+Micrometer provides a facade for exporting metrics to Prometheus or other backends. The example below registers a gauge for active channels and counters for inbound/outbound bytes:
 
 ~~~java
 public final class NettyMetrics {
@@ -169,7 +169,7 @@ public final class NettyMetrics {
 }
 ~~~
 
-Một handler có thể gọi bộ metrics dùng chung:
+A handler can invoke the shared metrics instance:
 
 ~~~java
 public final class TrafficMetricsHandler extends ChannelDuplexHandler {
@@ -217,13 +217,13 @@ public final class TrafficMetricsHandler extends ChannelDuplexHandler {
 }
 ~~~
 
-Đặt handler ở vị trí phù hợp với câu hỏi cần đo. Nếu đặt trước decoder, số byte phản ánh dữ liệu thô nhận từ transport; nếu đặt sau decoder, handler có thể nhận object đã giải mã và không còn thấy ByteBuf. Tương tự, vị trí trước hoặc sau encoder sẽ làm thay đổi ý nghĩa số byte outbound. Không gọi retain/release trong handler đo lường; chỉ đọc readableBytes rồi chuyển tiếp message như bình thường.
+Place the handler at the position matching the question you want to measure. Placed before the decoder, byte counts reflect raw transport bytes; placed after the decoder, the handler may receive decoded objects and no longer see ByteBufs. Similarly, placement before or after an encoder changes what outbound byte counts represent. Never call retain/release inside a measurement handler; only read readableBytes and forward the message normally.
 
-Đây là ví dụ minh họa. Trong ứng dụng thật, bảo đảm mỗi channel chỉ tăng active một lần và giảm active một lần; kiểm thử cả đường đóng bình thường lẫn exception. Đăng ký gauge một lần khi khởi tạo bộ metrics, không tạo gauge mới cho mỗi channel.
+This is an illustrative example. In production code, ensure each channel increments active once and decrements active once; test both normal closes and exceptions. Register gauges once when initializing the metrics set, not per channel.
 
-### 3.3. Đo latency và lỗi
+### 3.3. Measuring Latency and Errors
 
-Dùng Timer để đo thời gian của một thao tác có ranh giới rõ ràng, chẳng hạn thời gian xử lý request hoặc thời gian chạy một handler. Với thao tác bất đồng bộ, bắt đầu đo khi nhận request và kết thúc khi promise/future hoàn tất; không kết thúc timer ngay sau khi gọi write nếu thao tác thực tế vẫn đang chờ I/O.
+Use a Timer to measure operations with clear boundaries, such as request handling duration or handler execution time. For asynchronous operations, start timing when receiving the request and stop when the promise/future completes; do not stop the timer immediately after calling write if the operation is still waiting on I/O.
 
 ~~~java
 Timer requestTimer = Timer.builder("netty.request.duration")
@@ -231,82 +231,82 @@ Timer requestTimer = Timer.builder("netty.request.duration")
         .register(registry);
 
 Timer.Sample sample = Timer.start(registry);
-// Khi kết quả xử lý request đã hoàn tất:
+// When request processing finishes:
 sample.stop(requestTimer);
 ~~~
 
-Tạo counter riêng cho các loại kết quả có tập giá trị hữu hạn, ví dụ success, timeout, rejected và decode_error. Dùng histogram/percentile phù hợp để quan sát p50, p95 và p99; giá trị trung bình có thể che khuất một nhóm request rất chậm.
+Create dedicated counters for bounded outcome categories, such as success, timeout, rejected, and decode_error. Use appropriate histograms/percentiles to observe p50, p95, and p99; averages can hide a tail of very slow requests.
 
-### 3.4. Đo backpressure và tải EventLoop
+### 3.4. Measuring Backpressure and EventLoop Load
 
-Netty dùng high/low write buffer watermarks để điều khiển trạng thái writable dựa trên lượng byte đang chờ ghi. Trong trường hợp mặc định, khi pending outbound bytes vượt high watermark, **channel.isWritable()** trả về false; khi lượng byte giảm xuống dưới low watermark, channel có thể trở lại writable. Ứng dụng cũng có thể thay đổi user-defined writability, vì vậy trạng thái false không phải lúc nào cũng chỉ do outbound buffer. Handler có thể quan sát chuyển trạng thái:
+Netty uses high/low write buffer watermarks to drive writable state based on pending outbound bytes. By default, when pending outbound bytes exceed the high watermark, **channel.isWritable()** returns false; when bytes fall below the low watermark, the channel can become writable again. Applications can also toggle user-defined writability, so false is not always strictly caused by the outbound buffer. Handlers can observe transitions:
 
 ~~~java
 @Override
 public void channelWritabilityChanged(ChannelHandlerContext ctx)
         throws Exception {
     if (!ctx.channel().isWritable()) {
-        // Tăng counter hoặc ghi nhận thời điểm bắt đầu bị backpressure.
-        // Không log từng lần chuyển trạng thái ở mức INFO.
+        // Increment counter or record timestamp when backpressure begins.
+        // Do not log every transition at INFO level.
     }
     ctx.fireChannelWritabilityChanged();
 }
 ~~~
 
-Khi channel không writable, producer nên giảm tốc, tạm dừng phát dữ liệu hoặc đưa công việc vào hàng đợi có giới hạn. Có thể dùng **bytesBeforeUnwritable()** và **bytesBeforeWritable()** để quan sát khoảng đệm còn lại. Không tiếp tục thêm message vào một hàng đợi vô hạn; việc đó làm tăng heap và khiến hệ thống sụp muộn hơn thay vì giải quyết nghẽn.
+When a channel is not writable, producers should throttle, pause emission, or buffer into a bounded queue. You can inspect **bytesBeforeUnwritable()** and **bytesBeforeWritable()** to see remaining headroom. Never push messages into an unbounded queue; doing so inflates heap and causes delayed failure instead of resolving congestion.
 
-Với EventLoop, cần theo dõi số task đang chờ và độ trễ từ lúc task được lên lịch đến lúc bắt đầu chạy. Một số implementation Netty cung cấp **pendingTasks()** trên executor cụ thể; khả năng truy cập phụ thuộc loại executor và phiên bản. Nếu dùng chỉ số này, lấy mẫu định kỳ và xác nhận API của phiên bản Netty đang chạy. Đo thêm thời gian thực thi handler để phát hiện callback dài. Không chạy một phép đo nặng hoặc quét toàn bộ channel trên EventLoop.
+For EventLoops, monitor pending task counts and scheduling delay from submission to execution start. Some Netty implementations expose **pendingTasks()** on concrete executors; availability depends on executor type and version. If using this metric, sample periodically and confirm the API in your running Netty version. Also measure handler execution time to catch long callbacks. Never run heavy measurements or scan all channels on the EventLoop.
 
-### 3.5. Giữ cardinality có giới hạn
+### 3.5. Keeping Cardinality Bounded
 
-Label của metrics phải có số giá trị hữu hạn. Những label như **channelId**, **requestId**, **userId**, IP peer, URL đầy đủ hoặc exception message có thể tạo ra hàng triệu time series và làm backend metrics quá tải. Đưa định danh chi tiết vào log hoặc trace; trong metrics chỉ dùng nhóm ổn định như transport, protocol, handler, result và instance.
+Metric labels must have a bounded set of values. Labels such as **channelId**, **requestId**, **userId**, peer IP, full URL, or exception messages can generate millions of time series and overwhelm the metrics backend. Keep fine-grained identifiers in logs or traces; in metrics, use only stable dimensions like transport, protocol, handler, result, and instance.
 
-Tránh tạo meter động theo từng channel. Nếu cần quan sát channel cụ thể, dùng log có channelId hoặc một công cụ tracing có sampling. Khi thêm metric mới, hãy xác định câu hỏi vận hành mà nó trả lời, cách tính, đơn vị, nhãn và ngưỡng cảnh báo trước khi triển khai.
+Avoid dynamically creating meters per channel. If you need per-channel visibility, use logs with channelId or a sampled tracing tool. Whenever adding a new metric, specify the operational question it answers, calculation method, unit, labels, and alert thresholds before shipping.
 
-## 4. Chẩn đoán JVM và Netty
+## 4. Diagnosing JVM and Netty
 
-### 4.1. Bật tín hiệu nền ngay từ lúc khởi động
+### 4.1. Enabling Baseline Signals at Startup
 
-Với JDK 9 trở lên, có thể bật unified GC logging:
+On JDK 9 and newer, enable unified GC logging:
 
 ~~~text
 -Xlog:gc*,safepoint:file=logs/gc.log:time,uptime,level,tags:filecount=5,filesize=20M
 ~~~
 
-Tạo thư mục log trước khi khởi động và bảo đảm tiến trình có quyền ghi. Chính sách rotation phải phù hợp dung lượng đĩa và thời gian cần lưu dữ liệu. GC log cho biết thời gian và loại GC, thời gian dừng safepoint, kích thước heap trước/sau và các dấu hiệu allocation pressure.
+Create the log directory before startup and ensure write permissions. Rotation policies must fit disk capacity and retention needs. GC logs reveal GC frequency and types, safepoint pauses, heap sizes before/after, and signs of allocation pressure.
 
-Có thể thêm:
+You can add:
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
 -XX:HeapDumpPath=logs/
 ~~~
 
-Heap dump hỗ trợ điều tra OutOfMemoryError trên heap nhưng có thể rất lớn và chứa dữ liệu nhạy cảm trong bộ nhớ. Bảo vệ quyền truy cập, dung lượng đĩa và thời gian lưu. Heap dump cũng không tự giải thích đầy đủ direct-memory exhaustion.
+Heap dumps help investigate heap OutOfMemoryErrors, though they can be huge and contain sensitive in-memory data. Secure access permissions, disk capacity, and retention periods. Heap dumps also do not by themselves fully explain direct-memory exhaustion.
 
-Nếu cần theo dõi native memory bằng Native Memory Tracking (NMT), phải bật từ lúc JVM khởi động, ví dụ:
+To track native memory with Native Memory Tracking (NMT), it must be enabled at JVM startup, for example:
 
 ~~~text
 -XX:NativeMemoryTracking=summary
 ~~~
 
-NMT có chi phí tài nguyên và không thay thế metrics của Netty allocator. Chỉ bật khi cần và đánh giá overhead trên workload thực tế.
+NMT carries resource overhead and does not replace Netty allocator metrics. Enable only when needed and benchmark overhead under realistic workloads.
 
-### 4.2. Các công cụ dòng lệnh thường dùng
+### 4.2. Common Command-Line Tools
 
-| Công cụ | Lệnh hoặc thao tác | Dùng để |
+| Tool | Command or Action | Purpose |
 |---|---|---|
-| jcmd | jcmd -l | Liệt kê JVM đang chạy và PID |
-| jcmd | jcmd <pid> VM.version và VM.flags | Xem phiên bản JVM, cờ khởi động |
-| jcmd | jcmd <pid> Thread.print -l | Lấy thread dump kèm thông tin khóa |
-| jcmd | jcmd <pid> GC.heap_info | Xem thông tin heap |
-| jcmd | jcmd <pid> GC.class_histogram | Xem số lượng/kích thước instance theo lớp |
-| jstat | jstat -gcutil <pid> 1000 10 | Lấy mẫu trạng thái GC mỗi giây, 10 lần |
-| jstack | jstack -l <pid> | Lấy thread dump khi jcmd không thuận tiện |
-| JFR | jcmd <pid> JFR.start ... | Ghi lại sự kiện JVM để phân tích |
-| JMC | Mở file .jfr | Phân tích CPU, allocation, GC, lock và I/O |
+| jcmd | jcmd -l | List running JVMs and PIDs |
+| jcmd | jcmd <pid> VM.version and VM.flags | Inspect JVM version and startup flags |
+| jcmd | jcmd <pid> Thread.print -l | Capture thread dump with lock info |
+| jcmd | jcmd <pid> GC.heap_info | Inspect heap summary |
+| jcmd | jcmd <pid> GC.class_histogram | Inspect instance counts and sizes by class |
+| jstat | jstat -gcutil <pid> 1000 10 | Sample GC status every second, 10 times |
+| jstack | jstack -l <pid> | Capture thread dump when jcmd is inconvenient |
+| JFR | jcmd <pid> JFR.start ... | Record JVM events for analysis |
+| JMC | Open .jfr file | Analyze CPU, allocations, GC, locks, and I/O |
 
-Thay **<pid>** bằng PID thực tế. Ví dụ lấy ba thread dump cách nhau vài giây:
+Replace **<pid>** with the actual PID. Example taking three thread dumps a few seconds apart:
 
 ~~~text
 jcmd <pid> Thread.print -l > thread-1.txt
@@ -314,38 +314,38 @@ jcmd <pid> Thread.print -l > thread-2.txt
 jcmd <pid> Thread.print -l > thread-3.txt
 ~~~
 
-Một snapshot đơn lẻ có thể bắt gặp chờ đợi tạm thời. So sánh nhiều snapshot giúp nhận ra thread bị kẹt lâu, lặp lại cùng stack hoặc tranh chấp lock. Khi đọc dump, tìm các thread có tên dạng **nioEventLoopGroup-...** hoặc tên EventLoop do ứng dụng đặt. Nếu stack của EventLoop thường xuyên nằm trong JDBC, HTTP client đồng bộ, file I/O, sleep hoặc chờ lock, có khả năng một handler đang chặn loop.
+A single snapshot may catch transient waiting. Comparing multiple snapshots reveals threads stuck long-term, repeating identical stacks, or contending on locks. When reading dumps, look for threads named **nioEventLoopGroup-...** or your application's custom EventLoop names. If EventLoop stacks repeatedly sit inside JDBC, synchronous HTTP clients, file I/O, sleep, or lock waits, a handler is likely blocking the loop.
 
-**GC.class_histogram** có thể tạo safepoint và gây tác động đáng kể trên heap lớn. Chỉ chạy khi cần, ưu tiên thời điểm đã đánh giá ảnh hưởng. Không dùng lệnh chẩn đoán nặng liên tục trong lúc hệ thống đang quá tải.
+**GC.class_histogram** can trigger a safepoint and impose noticeable pause overhead on large heaps. Run it only when necessary, ideally after evaluating impact. Avoid running heavy diagnostic commands continuously while a system is overloaded.
 
-### 4.3. Ghi Java Flight Recorder
+### 4.3. Recording Java Flight Recorder
 
-JFR thu thập sự kiện JVM với overhead thường phù hợp cho điều tra ngắn hạn và một số cấu hình chạy dài hạn. Ví dụ ghi profile trong 60 giây:
+JFR collects JVM events with overhead generally low enough for short-term investigations and certain always-on profiles. Example recording a 60-second profile:
 
 ~~~text
 jcmd <pid> JFR.start name=NettyProfile settings=profile duration=60s filename=netty-profile.jfr
 ~~~
 
-Mở file bằng Java Mission Control (JMC) và kiểm tra:
+Open the file in Java Mission Control (JMC) and inspect:
 
-- CPU usage và execution samples để tìm phương thức chiếm CPU.
-- Allocation và object statistics để tìm nơi tạo nhiều object.
-- Garbage collection và heap summary để hiểu áp lực bộ nhớ.
-- Java monitor enter, thread park và lock contention để phát hiện tranh chấp hoặc chờ đợi.
-- Socket read/write và các sự kiện I/O nếu cấu hình JFR/runtime ghi nhận chúng.
+- CPU usage and execution samples to find CPU-heavy methods.
+- Allocations and object statistics to locate hot allocation sites.
+- Garbage collection and heap summary to understand memory pressure.
+- Java monitor enter, thread park, and lock contention to spot lock waits or contention.
+- Socket read/write and I/O events if recorded by your JFR/runtime configuration.
 
-JFR giúp xác định vùng cần đọc code sâu hơn; nó không thay thế log nghiệp vụ hoặc metrics về trạng thái channel. Khi ghi profile trên production, giới hạn thời lượng, đặt nơi lưu file an toàn và theo dõi ảnh hưởng tài nguyên.
+JFR identifies which code paths warrant deeper inspection; it does not replace business logs or channel state metrics. When profiling in production, bound duration, choose a safe output path, and monitor resource impact.
 
-### 4.4. Phân biệt heap, direct memory và ByteBuf
+### 4.4. Distinguishing Heap, Direct Memory, and ByteBuf
 
-Netty thường dùng pooled allocator và có thể cấp phát ByteBuf trên direct memory. Vì vậy heap có thể còn dung lượng trong khi tiến trình vẫn gặp lỗi cấp phát direct buffer. Theo dõi riêng:
+Netty commonly uses pooled allocators and may allocate ByteBufs in direct memory. Consequently, heap can still have plenty of room while the process fails direct buffer allocations. Monitor separately:
 
-- Heap usage, allocation rate và GC pause từ JVM.
-- Direct memory usage và giới hạn direct memory của JVM.
-- Metrics của allocator Netty nếu ứng dụng dùng PooledByteBufAllocator.
-- Số channel, lưu lượng và thời gian giữ buffer ở các tầng xử lý.
+- Heap usage, allocation rate, and GC pauses from the JVM.
+- Direct memory usage and the JVM's direct memory limit.
+- Netty allocator metrics if the application uses PooledByteBufAllocator.
+- Channel counts, traffic volume, and buffer retention time across processing stages.
 
-Ví dụ đọc số liệu allocator mặc định khi ứng dụng thực sự dùng allocator này:
+Example reading the default allocator metrics when the application actually uses that allocator:
 
 ~~~java
 PooledByteBufAllocatorMetric allocatorMetric =
@@ -355,83 +355,83 @@ long usedDirectMemory = allocatorMetric.usedDirectMemory();
 long usedHeapMemory = allocatorMetric.usedHeapMemory();
 ~~~
 
-Nếu channel được cấu hình allocator riêng, hãy đo allocator đang được dùng thay vì giả định luôn là DEFAULT. Một số giá trị có thể chưa khả dụng hoặc thay đổi theo phiên bản Netty và loại allocator.
+If channels are configured with a custom allocator, measure the allocator actually in use rather than assuming DEFAULT. Some values may vary or be unavailable depending on Netty version and allocator type.
 
-Khi nghi ngờ rò rỉ ByteBuf, bật leak detector ở mức phù hợp trong môi trường kiểm thử:
+When suspecting a ByteBuf leak, enable the leak detector at an appropriate level in test environments:
 
 ~~~text
 -Dio.netty.leakDetection.level=advanced
 ~~~
 
-Mức **paranoid** kiểm tra thường xuyên hơn và có overhead cao; chỉ dùng trong kiểm thử có kiểm soát. Leak detector là công cụ phát hiện hỗ trợ, không thay thế việc tuân thủ ownership và reference counting. Kiểm tra mọi đường đi của buffer: ai cấp phát, ai chuyển quyền sở hữu, ai retain và ai release khi thành công, exception, timeout hoặc hủy request.
+The **paranoid** level checks much more frequently and carries high overhead; use only in controlled testing. The leak detector is a diagnostic aid, not a substitute for enforcing ownership and reference counting. Audit every buffer path: who allocates, who transfers ownership, who retains, and who releases on success, exception, timeout, or cancellation.
 
-Lệnh **jcmd <pid> VM.native_memory summary** chỉ hữu ích khi NMT đã được bật từ lúc khởi động. Kết quả NMT giúp xem các nhóm native memory của JVM; để hiểu riêng Netty direct buffer, hãy kết hợp với allocator metrics và giới hạn direct memory như **-XX:MaxDirectMemorySize** nếu ứng dụng có cấu hình giới hạn đó. Đừng tăng giới hạn bộ nhớ trước khi xác định buffer có được giải phóng đúng và có hàng đợi nào tăng không giới hạn.
+The command **jcmd <pid> VM.native_memory summary** is only useful when NMT was enabled at startup. NMT output shows JVM native memory categories; to isolate Netty direct buffers, combine it with allocator metrics and direct memory limits like **-XX:MaxDirectMemorySize** if configured. Never raise memory limits before confirming buffers are properly released and no queue is growing unbounded.
 
-## 5. Đọc tín hiệu theo triệu chứng
+## 5. Reading Signals by Symptom
 
-| Triệu chứng | Tín hiệu cần đối chiếu | Hướng điều tra đầu tiên |
+| Symptom | Signals to Correlate | First Investigation Direction |
 |---|---|---|
-| Latency tăng, CPU không cao | p95/p99 request, thread dump, EventLoop pending task, JFR thread park/lock | Tìm I/O đồng bộ, lock hoặc callback dài trên EventLoop |
-| CPU tăng cao | CPU profile/JFR execution samples, allocation rate, throughput | Tìm vòng lặp tốn CPU, encode/decode, copy buffer hoặc log quá nhiều |
-| GC pause tăng | GC log, allocation rate, heap occupancy, JFR allocation | Tìm object ngắn hạn tạo nhiều, cache tăng hoặc queue phình |
-| Direct memory tăng hoặc cấp phát thất bại | allocator direct usage, channel count, leak detector, NMT | Rà soát ownership ByteBuf, buffer giữ quá lâu và hàng đợi outbound |
-| Throughput giảm, write chậm | channel không writable, bytesBeforeWritable, write failure, queue depth | Kiểm tra peer chậm, watermark và cơ chế backpressure |
-| Kết nối/TLS thất bại tăng | connect error, handshake duration/failure, timeout, exception đã phân loại | Kiểm tra mạng, chứng chỉ, cấu hình TLS và tải CPU |
+| High latency, low CPU | p95/p99 requests, thread dumps, EventLoop pending tasks, JFR thread park/lock | Look for synchronous I/O, locks, or long callbacks on the EventLoop |
+| High CPU | CPU profile / JFR execution samples, allocation rate, throughput | Look for tight CPU loops, encode/decode, buffer copies, or excessive logging |
+| Increasing GC pauses | GC logs, allocation rate, heap occupancy, JFR allocations | Look for high short-lived object churn, growing caches, or bloated queues |
+| Direct memory growth or allocation failure | allocator direct usage, channel count, leak detector, NMT | Audit ByteBuf ownership, long-held buffers, and outbound queues |
+| Dropping throughput, slow writes | unwritable channels, bytesBeforeWritable, write failures, queue depth | Check slow peers, watermarks, and backpressure mechanisms |
+| Rising connect/TLS failures | connect errors, handshake duration/failures, timeouts, categorized exceptions | Check network, certificates, TLS settings, and CPU load |
 
-Đừng kết luận từ một chỉ số đơn lẻ. Ví dụ, heap thấp không chứng minh bộ nhớ đang an toàn nếu direct memory tăng; CPU thấp không chứng minh EventLoop khỏe nếu các loop đang chờ một lời gọi đồng bộ; số channel active cao có thể là tải hợp lệ hoặc là kết nối không được đóng đúng.
+Do not draw conclusions from a single metric. For example, low heap does not guarantee memory safety if direct memory is climbing; low CPU does not prove EventLoops are healthy if loops are blocked waiting on synchronous calls; high active channel count might be legitimate traffic or leaked unclosed connections.
 
-## 6. Quy trình điều tra sự cố
+## 6. Incident Investigation Workflow
 
-1. **Xác định phạm vi và mốc thời gian.** Ghi nhận thời điểm bắt đầu, phiên bản triển khai, transport bị ảnh hưởng, tỷ lệ lỗi và nhóm khách hàng bị ảnh hưởng. Dùng log và dashboard để xác định sự kiện đầu tiên.
-2. **Đối chiếu metrics.** So sánh lưu lượng, active channel, latency p95/p99, error rate, backpressure, EventLoop và bộ nhớ với baseline bình thường.
-3. **Thu thập bằng chứng JVM.** Khi nghi ngờ thread bị chặn, lấy nhiều thread dump. Khi nghi ngờ CPU, allocation, GC hoặc lock, ghi JFR trong khoảng thời gian ngắn. Giữ lại GC log cùng mốc thời gian.
-4. **Khoanh vùng pipeline.** Xác định handler/decoder/encoder liên quan, vị trí đo byte, thời gian xử lý và exception. Kiểm tra xem tác vụ blocking có chạy trên EventLoop hay không.
-5. **Kiểm tra quyền sở hữu buffer và backpressure.** Theo dõi channel writability, queue có giới hạn hay không và mọi đường release ByteBuf, kể cả đường lỗi/hủy.
-6. **Thay đổi một yếu tố và đo lại.** Dùng cùng workload hoặc cùng cửa sổ tải để so sánh latency, throughput, lỗi, GC và direct memory. Lưu lại lệnh, thời điểm và kết quả để người khác có thể lặp lại.
+1. **Define scope and timeline.** Record start time, deployed version, affected transport, error rates, and impacted client groups. Use logs and dashboards to identify the first anomaly.
+2. **Correlate metrics.** Compare traffic, active channels, p95/p99 latency, error rates, backpressure, EventLoop health, and memory against normal baselines.
+3. **Collect JVM evidence.** If blocked threads are suspected, take multiple thread dumps. If CPU, allocations, GC, or locks are suspected, record a short JFR. Save aligned GC logs.
+4. **Isolate the pipeline stage.** Identify relevant handlers/decoders/encoders, byte measurement points, processing times, and exceptions. Verify whether blocking work runs on an EventLoop.
+5. **Audit buffer ownership and backpressure.** Check channel writability, whether queues are bounded, and all ByteBuf release paths including errors/cancellations.
+6. **Change one variable and re-measure.** Use the same workload or load window to compare latency, throughput, errors, GC, and direct memory. Record commands, timestamps, and outcomes so others can reproduce.
 
-Không bật tất cả log TRACE, leak detector paranoid, heap histogram và profiling nặng cùng lúc trên production. Chọn công cụ theo giả thuyết cần kiểm chứng, giới hạn thời gian thu thập và đánh giá overhead.
+Never turn on full TRACE logging, paranoid leak detection, heap histograms, and heavy profiling simultaneously in production. Pick tools based on the hypothesis under test, bound collection duration, and monitor overhead.
 
-## 7. Những lỗi quan sát thường gặp
+## 7. Common Observability Mistakes
 
-- **Log mọi message hoặc payload:** làm tăng CPU, I/O và dung lượng lưu trữ; có thể làm lộ dữ liệu. Hãy ghi sự kiện và metadata có chọn lọc.
-- **Đưa ID duy nhất vào label metrics:** gây cardinality cao. Đưa định danh vào log/trace và giữ label ở tập hữu hạn.
-- **Đo thời gian đến lúc gọi write thay vì lúc hoàn tất:** báo latency thấp giả tạo. Với API bất đồng bộ, kết thúc phép đo khi future/promise hoàn tất.
-- **Đo buffer sau khi decoder đã tiêu thụ:** có thể thu được số byte khác với dữ liệu transport. Đặt handler theo đúng lớp dữ liệu muốn đo.
-- **Chạy chẩn đoán nặng trên EventLoop:** làm chính sự cố nặng hơn. Thu thập từ thread quản trị hoặc công cụ ngoài tiến trình.
-- **Coi heap là toàn bộ bộ nhớ:** bỏ sót direct memory và native memory. Theo dõi từng vùng bằng công cụ tương ứng.
-- **Tăng watermark hoặc giới hạn memory để che nghẽn:** có thể chỉ trì hoãn lỗi. Trước hết tìm producer nhanh hơn consumer, peer chậm hoặc queue không giới hạn.
-- **Dựa hoàn toàn vào MDC:** context có thể mất khi chuyển thread. Truyền context tường minh qua ranh giới bất đồng bộ.
+- **Logging every message or payload:** spikes CPU, I/O, and storage; risks leaking sensitive data. Log events and metadata selectively.
+- **Putting unique IDs into metric labels:** causes high cardinality. Keep IDs in logs/traces and keep metric labels bounded.
+- **Timing until write() returns instead of completion:** reports artificially low latency. With async APIs, stop timers when the future/promise completes.
+- **Measuring buffers after decoders consumed them:** yields different byte counts than transport traffic. Place handlers at the exact layer you intend to measure.
+- **Running heavy diagnostics on the EventLoop:** worsens the incident itself. Collect from management threads or external tools.
+- **Treating heap as total memory:** misses direct and native memory. Monitor each memory pool with its corresponding tool.
+- **Raising watermarks or memory limits to mask congestion:** merely delays failure. First locate producers outpacing consumers, slow peers, or unbounded queues.
+- **Relying solely on MDC:** context gets lost across thread hops. Propagate context explicitly across async boundaries.
 
-## 8. Bài thực hành
+## 8. Practice Exercise
 
-Giả sử một server TCP Netty nhận request, giải mã frame, xử lý nghiệp vụ rồi ghi response. Khi tải tăng, p99 latency tăng và direct memory cũng tăng.
+Suppose a Netty TCP server accepts requests, decodes frames, executes business logic, and writes responses. Under rising load, p99 latency climbs and direct memory grows.
 
-**Nhiệm vụ A — Tạo tín hiệu nền**
+**Task A — Establish Baseline Signals**
 
-1. Cấu hình backend logging với INFO mặc định và DEBUG cho package ứng dụng trong môi trường phát triển.
-2. Ghi log có channelId cho connect, close, timeout và lỗi pipeline. Không ghi payload hoặc thông tin xác thực.
-3. Đăng ký gauge active channel, counter byte vào/ra và timer xử lý request.
-4. Thêm số channel không writable và một chỉ số queue depth có giới hạn.
+1. Configure logging with INFO default and DEBUG for the application package in development.
+2. Log connect, close, timeout, and pipeline errors with channelId. Omit payloads and credentials.
+3. Register an active channel gauge, inbound/outbound byte counters, and a request duration timer.
+4. Add an unwritable channel count and a bounded queue depth metric.
 
-**Nhiệm vụ B — Thu thập bằng chứng**
+**Task B — Collect Evidence**
 
-1. Chạy tải ổn định để ghi baseline throughput, p99, active channel, direct memory và GC pause.
-2. Tạo một tình huống consumer xử lý chậm để quan sát channel chuyển sang non-writable. Xác nhận producer giảm tốc hoặc từ chối công việc khi queue đạt giới hạn.
-3. Lấy ba thread dump trong lúc latency tăng. Kiểm tra EventLoop có nằm trong I/O đồng bộ, chờ lock hoặc xử lý handler quá lâu hay không.
-4. Ghi JFR ngắn và xem CPU, allocation, thread park, lock contention cùng GC.
-5. Bật leak detector advanced trong môi trường kiểm thử và kiểm tra các đường giải phóng ByteBuf khi decode lỗi hoặc request bị hủy.
+1. Run steady load to record baseline throughput, p99, active channels, direct memory, and GC pauses.
+2. Simulate a slow consumer to observe channels turning non-writable. Verify the producer throttles or rejects work when the queue hits its limit.
+3. Capture three thread dumps while latency climbs. Check whether EventLoops are stuck in synchronous I/O, lock waits, or slow handlers.
+4. Record a short JFR and inspect CPU, allocations, thread park, lock contention, and GC.
+5. Enable the advanced leak detector in a test environment and verify ByteBuf release paths on decode errors and request cancellations.
 
-**Nhiệm vụ C — Viết kết luận có bằng chứng**
+**Task C — Write an Evidence-Based Summary**
 
-Ghi lại triệu chứng, thời điểm, metrics trước/sau, stack hoặc sự kiện JFR liên quan, giả thuyết nguyên nhân và phép đo xác nhận. Đề xuất thay đổi cụ thể như chuyển blocking I/O sang bounded worker pool, giới hạn queue, sửa ownership ByteBuf hoặc giảm allocation. Chạy lại cùng workload và so sánh p99, throughput, error rate, GC và direct memory để xác nhận kết quả.
+Document symptoms, timestamps, before/after metrics, relevant stack traces or JFR events, root-cause hypothesis, and verification measurements. Propose concrete fixes such as moving blocking I/O to a bounded worker pool, bounding queues, fixing ByteBuf ownership, or reducing allocations. Re-run the same workload and compare p99, throughput, error rate, GC, and direct memory to verify the improvement.
 
-## 9. Tiêu chí hoàn thành
+## 9. Completion Criteria
 
-- Log có cấu trúc và đủ ngữ cảnh để nối các sự kiện trong vòng đời channel; không làm lộ payload nhạy cảm.
-- Metrics bao phủ kết nối, lưu lượng, latency, lỗi, backpressure và bộ nhớ; label có cardinality hữu hạn.
-- Việc đo lường không chặn EventLoop, không thay đổi ownership ByteBuf và không tạo hàng đợi không giới hạn.
-- Có thể lấy thread dump, GC log và JFR để điều tra một sự cố JVM thực tế.
-- Phân biệt được heap, direct memory và native memory; biết khi nào dùng leak detector và allocator metrics.
-- Báo cáo sự cố nêu rõ bằng chứng, giả thuyết, thay đổi đã thử và số liệu xác nhận.
+- Logs are structured with enough context to link events across a channel's lifecycle without leaking sensitive payloads.
+- Metrics cover connections, traffic, latency, errors, backpressure, and memory with bounded label cardinality.
+- Instrumentation does not block the EventLoop, alter ByteBuf ownership, or introduce unbounded queues.
+- You can capture thread dumps, GC logs, and JFR recordings to investigate a real JVM incident.
+- You distinguish heap, direct memory, and native memory, and know when to use leak detection and allocator metrics.
+- Incident reports clearly state evidence, hypothesis, attempted change, and verification metrics.
 
-Khi hoàn thành các bước này, nhóm vận hành có thể nối sự kiện ở tầng ứng dụng với tình trạng channel, EventLoop và JVM. Điều đó giúp khoanh vùng sự cố Netty bằng dữ kiện có thể kiểm tra và so sánh qua các lần triển khai.
+Completing these steps allows operations teams to connect application-layer events with channel, EventLoop, and JVM state, isolating Netty issues with verifiable data across deployments.

@@ -1,36 +1,36 @@
-# Ghi đè phiên bản có chủ đích và kiểm tra Effective POM trong Maven
+# Intentional version overrides and inspecting the Effective POM in Maven
 
-## 1. Bối cảnh: BOM quản lý phiên bản nhưng đôi khi cần ngoại lệ
+## 1. Context: BOMs manage versions, yet exceptions are sometimes needed
 
-Trong một hệ thống Maven có nhiều thư viện và module, **Bill of Materials (BOM)** giúp quản lý đồng bộ phiên bản của một nhóm artifact. Thay vì mỗi module ghi một phiên bản cho từng dependency, các module **import BOM** và khai báo những thư viện thực sự sử dụng trong `<dependencies>`.
+In a Maven system with many libraries and modules, a **Bill of Materials (BOM)** helps keep versions of a group of artifacts synchronized. Instead of every module writing a version for each dependency, modules **import the BOM** and declare the libraries they actually use in `<dependencies>`.
 
-Tuy nhiên, đôi khi bạn cần dùng **một phiên bản khác với phiên bản BOM quản lý**, chẳng hạn:
-- vá một lỗi hoặc vấn đề bảo mật đã được xác minh;
-- sử dụng một API được bổ sung ở phiên bản mới hơn;
-- thử một bản phát hành tương thích trước khi tổ chức cập nhật toàn bộ BOM;
-- tránh một phiên bản có lỗi hồi quy trong môi trường cụ thể.
+However, sometimes you need **a version different from the one managed by the BOM**, for instance:
+- patching a verified bug or security issue;
+- using an API added in a newer release;
+- testing a compatible release before the organization updates the entire BOM;
+- avoiding a version with a regression in a specific environment.
 
-Đây là **intentional version override — ghi đè phiên bản có chủ đích**. Nó phải được thể hiện rõ trong POM, có lý do và có kiểm chứng. Không nên “thử đổi version cho đến khi build xanh” hoặc lệ thuộc một cách tình cờ vào thứ tự dependency.
+This is an **intentional version override**. It must be expressed explicitly in the POM, backed by a clear reason, and verified. You should not "try changing versions until the build turns green" or rely accidentally on dependency order.
 
-Ví dụ tình huống:
+Example scenario:
 
 ```text
 team-bom:1.0.0
 ├── org.apache.commons:commons-text:1.11.0
 └── org.apache.commons:commons-lang3:3.14.0
 
-Ứng dụng import team-bom:1.0.0
-├── commons-text:1.12.0       <- ngoại lệ được khai báo tường minh
-└── commons-lang3:3.14.0      <- giữ phiên bản do BOM quản lý
+Application imports team-bom:1.0.0
+├── commons-text:1.12.0       <- explicitly declared exception
+└── commons-lang3:3.14.0      <- keeps BOM-managed version
 ```
 
-Hai phiên bản Commons Text `1.11.0` và `1.12.0`, cùng Commons Lang `3.14.0`, là các phiên bản phát hành thực tế. Đây là **bài thực hành chọn phiên bản**, không có nghĩa mọi bộ phiên bản tùy ý kết hợp đều tương thích.
+Both Commons Text versions `1.11.0` and `1.12.0`, along with Commons Lang `3.14.0`, are real published versions. This is a **version-selection exercise**, not a claim that arbitrary version combinations are always compatible.
 
-**Mục tiêu học tập:** biết viết ghi đè đúng chỗ, phân biệt cách ghi đè và phạm vi của chúng, xem **Effective POM** để xác nhận mô hình Maven đã hợp nhất, rồi dùng **dependency:tree** và test để kiểm chứng artifact thực sự được giải quyết.
+**Learning goals:** know where to place overrides properly, distinguish override approaches and their scope, inspect the **Effective POM** to confirm the merged Maven model, and use **`dependency:tree`** and tests to verify the actually resolved artifacts.
 
-## 2. Các khái niệm phải phân biệt trước khi ghi đè
+## 2. Concepts to distinguish before overriding
 
-### 2.1. dependencies — thư viện mà module sử dụng
+### 2.1. dependencies — libraries the module uses
 
 ```xml
 <dependencies>
@@ -41,9 +41,9 @@ Hai phiên bản Commons Text `1.11.0` và `1.12.0`, cùng Commons Lang `3.14.0`
 </dependencies>
 ```
 
-Đây là **đoạn POM**. Dependency không ghi version có thể được Maven hoàn thiện từ `dependencyManagement` của project, parent hoặc BOM import. Nhưng nếu thiếu một nguồn quản lý phiên bản hợp lệ, build có thể lỗi vì Maven không biết version cần dùng.
+This is a **POM snippet**. A dependency without a version can be completed by Maven from `dependencyManagement` of the project, parent, or imported BOM. However, without a valid version-management source, the build can fail because Maven does not know which version to use.
 
-### 2.2. dependencyManagement — nơi quản lý version
+### 2.2. dependencyManagement — where versions are managed
 
 ```xml
 <dependencyManagement>
@@ -57,13 +57,13 @@ Hai phiên bản Commons Text `1.11.0` và `1.12.0`, cùng Commons Lang `3.14.0`
 </dependencyManagement>
 ```
 
-`dependencyManagement` cung cấp thông tin mặc định hoặc quản lý cho các dependency khớp. **Chỉ có khai báo ở đây không tự thêm thư viện vào classpath.** Muốn dùng Commons Text trong source của module, vẫn cần dependency trong `<dependencies>` hoặc được đưa vào graph bằng một dependency phù hợp.
+`dependencyManagement` supplies defaults or management rules for matching dependencies. **Declaring it here alone does not automatically add the library to the classpath.** To use Commons Text in the module's sources, a dependency is still needed in `<dependencies>` or brought into the graph by an appropriate dependency.
 
-`dependencyManagement` còn có thể điều chỉnh version của **transitive dependencies**, và theo tài liệu Maven, dependency management có ưu tiên hơn quy tắc chọn đường phụ thuộc gần nhất trong trường hợp quản lý transitive dependency.
+`dependencyManagement` can also adjust versions of **transitive dependencies**, and per Maven documentation, dependency management takes precedence over the nearest-definition path rule when managing transitive dependencies.
 
-### 2.3. BOM được import
+### 2.3. Imported BOM
 
-BOM trong Maven 3 thường là một POM `<packaging>pom</packaging>` chứa `dependencyManagement`. Project tiêu thụ import nó bằng một dependency **bên trong `dependencyManagement`**, với:
+A BOM in Maven 3 is typically a `<packaging>pom</packaging>` POM containing `dependencyManagement`. A consuming project imports it using a dependency **inside `dependencyManagement`** with:
 
 ```xml
 <dependency>
@@ -75,30 +75,30 @@ BOM trong Maven 3 thường là một POM `<packaging>pom</packaging>` chứa `d
 </dependency>
 ```
 
-`<scope>import</scope>` ở đây không phải một runtime/test dependency scope thông thường. Nó yêu cầu Maven **thay thế mục import bằng danh sách dependency đã quản lý của BOM được chỉ định**.
+`<scope>import</scope>` here is not an ordinary runtime/test dependency scope. It tells Maven to **replace the import entry with the managed dependency list of the specified BOM**.
 
-*Không* thêm mục BOM này vào `<dependencies>` cấp project rồi kỳ vọng nó hoạt động như BOM import. Không dùng `scope=import` cho dependency type `jar`. Import BOM **khác kế thừa parent POM**: import tập trung vào danh sách dependency được quản lý, không mang toàn bộ cấu hình build/plugin của BOM vào project.
+*Do not* add this BOM entry to project-level `<dependencies>` expecting it to act as a BOM import. Do not use `scope=import` for a `jar`-typed dependency. Importing a BOM **differs from inheriting a parent POM**: importing focuses on the managed dependency list, without bringing the BOM's full build/plugin configuration into the project.
 
-## 3. Quy tắc ưu tiên khi muốn ghi đè phiên bản
+## 3. Precedence rules when overriding a version
 
-Không có một câu “BOM luôn thắng” áp dụng cho mọi tình huống. Cần phân biệt nguồn cấu hình và cách Maven hợp nhất.
+There is no single "BOM always wins" statement that applies to every situation. You must distinguish configuration sources and how Maven merges them.
 
-| Trường hợp | Hành vi nên hiểu | Cách kiểm tra |
+| Case | Expected behavior | How to inspect |
 | --- | --- | --- |
-| Project import BOM, không tự quản lý artifact | Version đến từ BOM được import | Effective POM: `dependencyManagement` |
-| Project có mục **tường minh** cùng artifact trong `dependencyManagement` | Mục khai báo trực tiếp trong POM hiện tại ưu tiên hơn mục mang vào từ imported BOM | Effective POM, xem version cuối |
-| POM con ghi đè một mục quản lý từ parent | Khai báo quản lý tại POM con được ưu tiên theo quy tắc kế thừa | Effective POM của POM con |
-| Hai BOM được import cùng quản lý một artifact, project không tự ghi đè | BOM **được import trước** cung cấp version cho mục trùng | Kiểm tra import order và Effective POM |
-| Dependency **trực tiếp** tự ghi `<version>` | Đã chỉ định version cụ thể cho dependency trực tiếp, thay vì nhận mặc định từ management | Xem `dependencies` trong Effective POM và dependency tree |
-| Plugin dependency có version conflict | `dependencyManagement` của project **không quản lý graph dependency của plugin theo cùng cách** | Kiểm tra plugin configuration/graph riêng |
+| Project imports BOM, does not manage artifact itself | Version comes from the imported BOM | Effective POM: `dependencyManagement` |
+| Project has an **explicit** entry for the same artifact in `dependencyManagement` | The entry declared directly in the current POM takes precedence over the entry brought in from the imported BOM | Effective POM, inspect final version |
+| Child POM overrides a managed entry from parent | Managed declaration in child POM takes precedence per inheritance rules | Effective POM of child POM |
+| Two imported BOMs both manage one artifact, project does not override | The BOM **imported earlier** supplies the version for the duplicate entry | Inspect import order and Effective POM |
+| **Direct** dependency itself specifies `<version>` | Specifies an explicit version for the direct dependency rather than receiving a management default | Inspect `dependencies` in Effective POM and dependency tree |
+| Plugin dependency has a version conflict | Project `dependencyManagement` **does not manage a plugin's dependency graph in the same way** | Inspect separate plugin configuration/graph |
 
-Trong ví dụ bài này, app sẽ import `team-bom` rồi thêm khai báo riêng cho `commons-text` trong cùng `dependencyManagement`. Chính mục khai báo riêng ấy làm ngoại lệ có chủ đích. Mục `commons-lang3` không bị ghi đè nên tiếp tục nhận version từ BOM.
+In this lesson's example, `app` imports `team-bom` and then adds its own declaration for `commons-text` inside the same `dependencyManagement`. That separate declaration creates the intentional exception. `commons-lang3` is not overridden and therefore continues to receive its version from the BOM.
 
-**Chú ý về identity:** khi dependency có `type` hoặc `classifier` không mặc định, management phải khớp chính xác khóa liên quan; chỉ so `groupId:artifactId` rồi bỏ qua biến thể là chưa đủ để giải thích mọi kết quả.
+**Note on identity:** when a dependency has a non-default `type` or `classifier`, management must match the exact corresponding key; comparing only `groupId:artifactId` and ignoring variants is not enough to explain all outcomes.
 
-## 4. Bài thực hành đầy đủ: BOM riêng + ứng dụng Java 17
+## 4. Complete hands-on lab: custom BOM + Java 17 application
 
-Ta tạo hai project Maven **độc lập** trong một thư mục thực hành:
+Let's create two **independent** Maven projects in one practice directory:
 
 ```text
 bom-override-demo/
@@ -112,11 +112,11 @@ bom-override-demo/
                 └── com/example/override/App.java
 ```
 
-Hai thư mục là hai Maven project có POM riêng; **không khai báo một reactor parent `<modules>` trong ví dụ**. Điều này có chủ đích: Maven phải **resolve được BOM trước khi app import nó**. Vì vậy chúng ta sẽ cài BOM vào local repository trước khi build app.
+The two directories are two Maven projects with separate POMs; **no reactor parent `<modules>` is declared in this example**. This is intentional: Maven must **be able to resolve the BOM before `app` imports it**. Thus we will install the BOM into the local repository before building `app`.
 
-Yêu cầu: JDK 17 trở lên, Maven 3 tương thích, và mạng truy cập Maven Central hoặc repository nội bộ có đủ plugin/dependency. Maven Wrapper có thể thay `mvn` nếu mỗi project đã chuẩn bị Wrapper; ví dụ dưới đây dùng lệnh `mvn` được cài đặt.
+Requirements: JDK 17 or newer, compatible Maven 3, and network access to Maven Central or an internal repository with the needed plugins/dependencies. Maven Wrapper can substitute for `mvn` if each project has a Wrapper prepared; the examples below use an installed `mvn` command.
 
-### 4.1. File team-bom/pom.xml — khai báo baseline versions
+### 4.1. File team-bom/pom.xml — declaring baseline versions
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -147,30 +147,30 @@ Yêu cầu: JDK 17 trở lên, Maven 3 tương thích, và mạng truy cập Mav
 </project>
 ```
 
-POM này hợp lệ và chỉ quản lý phiên bản hai thư viện. Nó **không tự biên dịch Java, không tự tải hai thư viện vào classpath để chạy chương trình**, và không cần có `src/main/java`. `<packaging>pom</packaging>` phù hợp vai trò BOM.
+This POM is valid and only manages versions of two libraries. It **does not compile Java, does not automatically download the two libraries onto a classpath to run a program**, and needs no `src/main/java`. `<packaging>pom</packaging>` fits the BOM role.
 
-Trong dự án thực tế, BOM thường được publish lên repository của tổ chức. Ở bài này, chúng ta dùng `mvn install` để cài POM BOM vào local repository, tránh phải cấu hình server deploy.
+In real projects, BOMs are typically published to an organizational repository. In this lesson, we use `mvn install` to install the BOM POM into the local repository, avoiding deploy server setup.
 
-### 4.2. Cài BOM trước khi build app
+### 4.2. Installing the BOM before building app
 
-Tại thư mục `bom-override-demo`, chạy:
+In `bom-override-demo`, run:
 
 ```bash
 mvn -B -ntp -f team-bom/pom.xml install
 ```
 
-Lệnh sẽ cài artifact POM `com.example.training:team-bom:1.0.0` vào local repository của máy chạy Maven, thường theo đường dẫn:
+This installs the POM artifact `com.example.training:team-bom:1.0.0` into the Maven machine's local repository, typically at:
 
 ```text
 ~/.m2/repository/com/example/training/team-bom/1.0.0/
     team-bom-1.0.0.pom
 ```
 
-Đường dẫn thực tế có thể khác nếu cấu hình `settings.xml` hoặc `-Dmaven.repo.local`. Việc có BOM trong local repository đảm bảo app có thể import nó **tại thời điểm xây dựng effective model**.
+The actual path may differ depending on `settings.xml` or `-Dmaven.repo.local`. Having the BOM in the local repository ensures `app` can import it **at effective-model construction time**.
 
-Nếu chưa `install` và BOM không có trong remote repository, app có thể báo `Non-resolvable import POM`. Đừng diễn giải lỗi đó là quy tắc override bị sai; đó là lỗi **không tìm thấy BOM**.
+If not installed and the BOM is absent from remote repositories, `app` may report `Non-resolvable import POM`. Do not interpret that error as a broken override rule; it is a **missing BOM** error.
 
-### 4.3. File app/pom.xml — import BOM và override một version
+### 4.3. File app/pom.xml — importing BOM and overriding one version
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -191,7 +191,7 @@ Nếu chưa `install` và BOM không có trong remote repository, app có thể 
 
     <dependencyManagement>
         <dependencies>
-            <!-- Import bộ version chuẩn của nhóm -->
+            <!-- Import the team's standard version set -->
             <dependency>
                 <groupId>com.example.training</groupId>
                 <artifactId>team-bom</artifactId>
@@ -200,7 +200,7 @@ Nếu chưa `install` và BOM không có trong remote repository, app có thể 
                 <scope>import</scope>
             </dependency>
 
-            <!-- Ngoại lệ có chủ đích: dùng Commons Text 1.12.0 -->
+            <!-- Intentional exception: use Commons Text 1.12.0 -->
             <dependency>
                 <groupId>org.apache.commons</groupId>
                 <artifactId>commons-text</artifactId>
@@ -232,16 +232,16 @@ Nếu chưa `install` và BOM không có trong remote repository, app có thể 
 </project>
 ```
 
-Phân tích theo đúng cấu trúc:
+Structural breakdown:
 
-1. `<dependencyManagement>` import `team-bom:1.0.0` qua `type=pom` và `scope=import`.
-2. Cùng `<dependencyManagement>` có một **mục quản lý tường minh** cho `commons-text:1.12.0`. Đây là nơi ghi đè phiên bản của BOM.
-3. `<dependencies>` khai báo `commons-text` và `commons-lang3` **không ghi version**; Maven sẽ lấy version đã được quản lý.
-4. Vì chỉ `commons-text` được ghi đè, `commons-lang3` tiếp tục sử dụng `3.14.0` từ BOM.
-5. POM không có dependency `team-bom` ở `<dependencies>`. BOM import không phải thư viện được nạp vào runtime.
-6. `maven-compiler-plugin` chỉ là cấu hình plugin build, không được quản lý bởi team BOM theo ví dụ này.
+1. `<dependencyManagement>` imports `team-bom:1.0.0` via `type=pom` and `scope=import`.
+2. The same `<dependencyManagement>` has an **explicit managed entry** for `commons-text:1.12.0`. This is where the BOM version is overridden.
+3. `<dependencies>` declares `commons-text` and `commons-lang3` **without writing versions**; Maven picks up the managed versions.
+4. Because only `commons-text` is overridden, `commons-lang3` continues to use `3.14.0` from the BOM.
+5. The POM has no `team-bom` dependency in `<dependencies>`. A BOM import is not a library loaded at runtime.
+6. `maven-compiler-plugin` is just build plugin configuration, not managed by the team BOM in this example.
 
-Đặt khai báo quản lý ngoại lệ ngay sau import giúp người đọc thấy rõ “baseline + override”. Thứ tự dòng này **không phải lý do bản override thắng**: nó là một khai báo quản lý **trực tiếp của POM hiện tại**, không phải một entry có thứ tự ưu tiên bất kỳ từ nhiều BOM.
+Placing the exception management entry right after the import lets readers clearly see "baseline + override." This line ordering **is not the reason the override wins**: it is a **direct managed declaration in the current POM**, not an arbitrary precedence entry from multiple BOMs.
 
 ### 4.4. File app/src/main/java/com/example/override/App.java
 
@@ -262,39 +262,39 @@ public final class App {
 }
 ```
 
-Đây là Java 17 hợp lệ. `StringEscapeUtils.escapeHtml4` có trong Commons Text của bài; `StringUtils.upperCase` có trong Commons Lang. Ứng dụng gọi trực tiếp hai thư viện, nên POM **khai báo trực tiếp hai dependency** thay vì dựa vào transitive dependency.
+This is valid Java 17. `StringEscapeUtils.escapeHtml4` exists in Commons Text in this lesson; `StringUtils.upperCase` exists in Commons Lang. The app calls both libraries directly, so the POM **declares both dependencies directly** rather than relying on transitive dependencies.
 
-Khi đã build thành công và đưa đủ project dependencies lên classpath, **hai dòng do chương trình in** là:
+When built successfully with all project dependencies on the classpath, the **two lines printed by the program** are:
 
 ```text
 HTML: A &amp; B
 Lang: MAVEN
 ```
 
-Không coi output này là bằng chứng Maven đã chọn Commons Text phiên bản `1.12.0`, vì các phương thức trên tồn tại ở nhiều phiên bản. Việc xác minh **version được resolve** phải dùng dependency tree.
+Do not treat this output as proof that Maven chose Commons Text version `1.12.0`, because these methods exist in multiple versions. Verifying the **resolved version** must use the dependency tree.
 
-## 5. Xác minh Effective POM: phiên bản sau import và override
+## 5. Verifying the Effective POM: versions after import and override
 
-Maven Help Plugin có goal `help:effective-pom` để hiển thị **effective model** sau kế thừa, import BOM, nội suy và những active profile của lần build.
+Maven Help Plugin has the `help:effective-pom` goal to display the **effective model** after inheritance, BOM imports, interpolation, and active profiles of the build.
 
-Từ thư mục `app`:
+From the `app` directory:
 
 ```bash
 cd app
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Doutput=effective-pom.xml
 ```
 
-Hoặc cách ngắn nếu Maven đã resolve được plugin prefix `help`:
+Or the shorter form if Maven can resolve the `help` plugin prefix:
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Tệp `effective-pom.xml` dài hơn source `pom.xml` nhiều lần vì còn chứa các giá trị mặc định và cấu hình được Maven tổng hợp. **Đừng copy cả file effective POM thay thế POM nguồn**: nó là kết quả chẩn đoán, không phải nơi cần sửa.
+`effective-pom.xml` is many times longer than the source `pom.xml` because it also includes Maven defaults and merged configurations. **Do not copy the effective POM file to replace your source POM**: it is a diagnostic output, not a file to edit.
 
-### 5.1. Kiểm tra đúng nhánh dependencyManagement
+### 5.1. Inspecting the right dependencyManagement branch
 
-Trong effective POM, tìm `<dependencyManagement>` rồi xác định entry:
+In the effective POM, locate `<dependencyManagement>` and find the entry:
 
 ```xml
 <dependency>
@@ -304,131 +304,131 @@ Trong effective POM, tìm `<dependencyManagement>` rồi xác định entry:
 </dependency>
 ```
 
-**Đây là trích đoạn các phần tử quan trọng**, không phải cam kết toàn bộ định dạng hoặc thứ tự thẻ của tệp tạo thật. Điểm cần kiểm là **`commons-text` được quản lý ở version `1.12.0`**, không còn `1.11.0` cho cùng entry trong effective dependency management của ứng dụng.
+**This is an excerpt of the key elements**, not a guarantee of exact formatting or tag ordering in the generated file. The point to verify is that **`commons-text` is managed at version `1.12.0`**, no longer `1.11.0`, for that entry in the application's effective dependency management.
 
-Trong cùng vùng dependency management, `commons-lang3` vẫn được quản lý ở `3.14.0`. Vì bản override chỉ nhắm Commons Text, đó là một phép kiểm soát phạm vi thay đổi.
+In the same `dependencyManagement` area, `commons-lang3` remains managed at `3.14.0`. Because the override targets only Commons Text, this verifies the scope of the change.
 
-### 5.2. Kiểm tra dependencies của chính ứng dụng
+### 5.2. Inspecting the application's own dependencies
 
-Tiếp tục tìm nhánh `<dependencies>` ở cấp `<project>`, **không nhầm** với `<dependencies>` nằm trong `<dependencyManagement>`. Với ví dụ này, entry dùng Commons Text dự kiến có version được hoàn thiện thành `1.12.0`, còn Commons Lang thành `3.14.0`.
+Next, find the `<dependencies>` branch at `<project>` level, **not confusing it** with `<dependencies>` inside `<dependencyManagement>`. In this example, the entry using Commons Text is expected to have its version filled in as `1.12.0`, and Commons Lang as `3.14.0`.
 
-Nếu chỉ tìm chuỗi `1.12.0` trong XML mà không xác định entry nằm ở **`dependencyManagement` hay `dependencies`**, rất dễ kết luận sai. Effective POM có thể có nhiều phiên bản cho **những artifact khác nhau**, thậm chí cùng tên artifact trong các ngữ cảnh quản lý và build plugin riêng.
+If you merely search for the string `1.12.0` in the XML without checking whether the entry sits in **`dependencyManagement` or `dependencies`**, it is easy to draw wrong conclusions. The Effective POM may contain multiple versions for **different artifacts**, or even the same artifact name in separate management and build-plugin contexts.
 
-### 5.3. Truy dấu nguồn bằng -Dverbose=true
+### 5.3. Tracing origin with -Dverbose=true
 
-Khi muốn biết **giá trị đến từ đâu**, dùng:
+When you want to know **where a value came from**, use:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-verbose.xml
 ```
 
-Tham số `verbose` (Maven Help Plugin 3.2.0 trở lên) yêu cầu bổ sung XML comments về **nguồn gốc phần tử**. Trong bài thực hành, tìm `commons-text` trong `dependencyManagement` rồi xem chú thích gần đó để xác định mục `1.12.0` đến từ POM ứng dụng thay vì entry `1.11.0` của BOM.
+The `verbose` parameter (Maven Help Plugin 3.2.0 and newer) adds XML comments showing **element origins**. In the lab, locate `commons-text` inside `dependencyManagement` and inspect the nearby comment to confirm `1.12.0` came from the application POM rather than the `1.11.0` entry in the BOM.
 
-**Giới hạn cần nhớ:** origin comments là gợi ý truy dấu input; khi có merge/phân giải nhiều cấp, một comment không nhất thiết mô tả toàn bộ chuỗi thuật toán dẫn tới giá trị cuối. Kết luận phải dựa trên effective model kết hợp với POM nguồn.
+**Limitation to remember:** origin comments are input-tracing hints; when multi-level merges/resolutions occur, a single comment may not describe the entire algorithmic chain leading to the final value. Conclusions must rest on the effective model combined with source POMs.
 
-### 5.4. Kiểm chứng baseline trước khi override
+### 5.4. Verifying the baseline before overriding
 
-Để nhìn thấy khác biệt rõ ràng, thử trên bản sao của bài thực hành hoặc một lượt chỉnh POM có kiểm soát:
+To see the difference clearly, test on a copy of the lab or a controlled POM edit:
 
-1. Trong `app/pom.xml`, **tạm thời bỏ duy nhất dependency quản lý Commons Text `1.12.0`**, giữ nguyên BOM import và direct dependencies không có version.
-2. Chạy `help:effective-pom -Doutput=effective-baseline.xml`.
-3. Tìm managed version `commons-text:1.11.0` trong effective POM.
-4. **Khôi phục mục override `1.12.0`**, chạy lại `help:effective-pom -Doutput=effective-override.xml`.
-5. So sánh đúng `commons-text`: trước `1.11.0`, sau `1.12.0`. `commons-lang3` vẫn `3.14.0`.
+1. In `app/pom.xml`, **temporarily remove only the managed entry for Commons Text `1.12.0`**, keeping the BOM import and versionless direct dependencies intact.
+2. Run `help:effective-pom -Doutput=effective-baseline.xml`.
+3. Find managed version `commons-text:1.11.0` in the effective POM.
+4. **Restore the `1.12.0` override entry** and run `help:effective-pom -Doutput=effective-override.xml`.
+5. Compare specifically `commons-text`: `1.11.0` before, `1.12.0` after. `commons-lang3` stays `3.14.0`.
 
-Không cần chỉnh `team-bom/pom.xml` để thay đổi riêng app; đó chính là lợi ích của override cục bộ có chủ đích. Đừng giữ hai mục quản lý trực tiếp duplicate cho Commons Text trong cùng POM.
+There is no need to edit `team-bom/pom.xml` to change only `app`; that is the benefit of an intentional local override. Do not leave two duplicate direct managed entries for Commons Text in the same POM.
 
-## 6. Effective POM chưa đủ: xác minh version resolved bằng dependency:tree
+## 6. Effective POM is not enough: verifying resolved versions with dependency:tree
 
-Effective POM giúp kiểm tra **cấu hình mô hình**. Để xác minh Maven thực sự giải quyết dependency nào cho project, dùng Maven Dependency Plugin:
+The Effective POM verifies **model configuration**. To verify which dependencies Maven actually resolves for the project, use Maven Dependency Plugin:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree
 ```
 
-Có thể lọc hai artifact bài thực hành:
+You can filter for the two artifacts in the lab:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree -Dincludes=org.apache.commons:commons-text,org.apache.commons:commons-lang3
 ```
 
-Trong cây của app, các tọa độ **được chọn** cần tương ứng:
+In `app`'s tree, the **selected** coordinates should match:
 
 ```text
 org.apache.commons:commons-text:jar:1.12.0:compile
 org.apache.commons:commons-lang3:jar:3.14.0:compile
 ```
 
-Hai dòng trên là **mốc đối chiếu**, không phải bản sao nguyên văn toàn bộ stdout. Tree thực tế còn thể hiện thụt dòng, dependency root, nhánh bắc cầu và các mục khác. `commons-lang3` có thể xuất hiện như dependency direct và/hoặc có nhánh transitive bị rút gọn.
+These two lines are **reference markers**, not a verbatim copy of all stdout. The real tree also displays indentation, the root dependency, transitive branches, and other entries. `commons-lang3` may appear as a direct dependency and/or with a condensed transitive branch.
 
-Muốn xem vì sao một version bắc cầu bị bỏ qua:
+To see why a transitive version was omitted:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree -Dverbose=true
 ```
 
-`-Dverbose=true` của **Dependency Plugin** dùng để hiển thị thêm các node bị bỏ qua do conflict/duplicate trong định dạng được hỗ trợ. Nó **khác** `-Dverbose=true` của **Help Plugin**, vốn bổ sung origin comments trong effective POM. Cùng tên tham số nhưng hai plugin thực hiện hai mục đích khác nhau.
+`-Dverbose=true` in the **Dependency Plugin** displays additional nodes omitted due to conflicts/duplicates in supported formats. It **differs** from `-Dverbose=true` in the **Help Plugin**, which adds origin comments in the effective POM. Same parameter name, two different plugin purposes.
 
-Để lưu báo cáo:
+To save the report:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree -DoutputFile=dependency-tree.txt
 ```
 
-Khi so sánh baseline và override, đổi tên output cho từng lượt, ví dụ `dependency-baseline.txt` và `dependency-override.txt`; tránh ghi đè bằng một tên duy nhất rồi tưởng đã có đủ hai phiên bản.
+When comparing baseline and override, use distinct output filenames for each run, such as `dependency-baseline.txt` and `dependency-override.txt`; avoid overwriting a single file and thinking you have both versions captured.
 
-### Điều gì xảy ra nếu dependency management và tree có vẻ khác?
+### What if dependency management and the tree appear to differ?
 
-Hãy kiểm tra theo thứ tự:
+Check in order:
 
-- Đã chạy lệnh tại đúng module `app` hoặc chỉ đúng POM bằng `-f` chưa?
-- Có direct dependency khai báo `<version>` tường minh không?
-- Có profile/parent POM bổ sung management hoặc dependency không?
-- Artifact bạn đọc có cùng `groupId:artifactId:type:classifier` không?
-- Có `scope`, `optional` hoặc `exclusions` loại một đường bắc cầu không?
-- Artifact version có thực sự tải/resolve được từ repository không?
-- Lệnh Help Plugin và Dependency Plugin có chạy **cùng settings/profile/Maven version** không?
+- Did you run the command in the right `app` module or specify the right POM with `-f`?
+- Does a direct dependency declare an explicit `<version>`?
+- Is a profile or parent POM adding different management or dependencies?
+- Does the artifact you are reading have the exact same `groupId:artifactId:type:classifier`?
+- Are `scope`, `optional`, or `exclusions` eliminating a transitive path?
+- Is that artifact version actually downloadable/resolvable from a repository?
+- Did the Help Plugin and Dependency Plugin commands run with **the same settings/profiles/Maven version**?
 
-Đừng sửa file effective POM để làm dependency tree trông giống kỳ vọng. Chỉnh POM nguồn, sinh lại, rồi kiểm chứng.
+Do not edit the effective POM file to make the dependency tree look as expected. Edit the source POM, regenerate, and re-verify.
 
-## 7. Build và chạy Java 17 sau khi đã chốt version
+## 7. Building and running Java 17 after locking in versions
 
-Sau khi BOM được `install` và app đã có POM override, từ thư mục `app`:
+After the BOM is `install`ed and `app` has the override POM, from the `app` directory:
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Lệnh đi qua các phase default lifecycle đến `package`, biên dịch Java và tạo `target/bom-override-app-1.0.0.jar` nếu build thành công. JAR thông thường này **không phải fat JAR**: dependencies Commons Text/Lang không tự được gói chung chỉ nhờ `packaging=jar`.
+The command executes the default lifecycle phases through `package`, compiles Java, and produces `target/bom-override-app-1.0.0.jar` if the build succeeds. This ordinary JAR **is not a fat JAR**: Commons Text/Lang dependencies are not automatically bundled just from `packaging=jar`.
 
-Để chạy chương trình mà không cần tự ghép classpath khác nhau giữa Linux và Windows, dùng Maven Exec Plugin `exec:java`, vốn xây dựng classpath từ project và dependencies:
+To run the program without manually assembling classpaths across Linux and Windows, use Maven Exec Plugin `exec:java`, which constructs the classpath from the project and its dependencies:
 
 ```bash
 mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=com.example.override.App
 ```
 
-Chương trình in:
+The program prints:
 
 ```text
 HTML: A &amp; B
 Lang: MAVEN
 ```
 
-Đây là **output của chương trình**. Log Maven/plugin có thể khác tùy CLI flag và môi trường. Nếu dùng `-q`, phần log thông thường được giảm bớt; không sử dụng log đó làm phép kiểm phiên bản.
+This is **program output**. Maven/plugin logs may vary by CLI flags and environment. If `-q` is passed, normal logs are suppressed; do not use those logs as a version check.
 
-Chú ý:
-- `exec:java` chạy class trong cùng JVM của Maven, không phải một tiến trình Java tách biệt; với ứng dụng phức tạp có thread hoặc xử lý signal, cần nghiên cứu hướng chạy phù hợp.
-- Nếu chỉ chạy `java -cp target/classes com.example.override.App` mà không thêm JAR dependency, có thể gặp `ClassNotFoundException` vì `target/classes` không chứa Commons Text/Lang.
-- Nếu compile/test lỗi sau override, không nên chỉ ép build tiếp; kiểm tra compatibility API và transitive dependency tree rồi điều chỉnh có căn cứ.
+Notes:
+- `exec:java` runs the class in the same JVM as Maven, not a separate Java process; for complex apps with threads or signal handling, consider an appropriate execution method.
+- Running `java -cp target/classes com.example.override.App` alone without dependency JARs may throw `ClassNotFoundException` because `target/classes` does not contain Commons Text/Lang.
+- If compile/tests fail after an override, do not force the build through; check API compatibility and the transitive dependency tree and adjust with justification.
 
-## 8. Ba cách “ghi đè” và hậu quả khác nhau
+## 8. Three ways to "override" and their different consequences
 
-### 8.1. Ghi đè trong dependencyManagement của project — cách phù hợp bài này
+### 8.1. Overriding in the project's dependencyManagement — suitable for this lesson
 
 ```xml
 <dependencyManagement>
     <dependencies>
-        <!-- BOM import nằm trong cùng danh sách -->
+        <!-- BOM import sits in the same list -->
         <dependency>
             <groupId>com.example.training</groupId>
             <artifactId>team-bom</artifactId>
@@ -437,7 +437,7 @@ Chú ý:
             <scope>import</scope>
         </dependency>
 
-        <!-- Quyết định phiên bản do project kiểm soát -->
+        <!-- Version decision controlled by the project -->
         <dependency>
             <groupId>org.apache.commons</groupId>
             <artifactId>commons-text</artifactId>
@@ -447,14 +447,14 @@ Chú ý:
 </dependencyManagement>
 ```
 
-Đoạn này **đã nằm trong POM hoàn chỉnh ở mục 4.3**, không phải phần thứ hai cần thêm trùng. Nó thể hiện chính sách ở một chỗ, giúp những dependency dùng `commons-text` nhận version phù hợp khi Maven áp dụng management.
+This snippet is **already part of the complete POM in section 4.3**, not a second section to duplicate. It expresses policy in one place, letting dependencies using `commons-text` receive the appropriate version when Maven applies management.
 
-Phù hợp khi:
-- project cần tạm thay một version BOM;
-- nhiều module kế thừa parent có cùng ngoại lệ;
-- muốn kiểm soát cả những đường phụ thuộc bắc cầu liên quan.
+Appropriate when:
+- a project needs to temporarily replace one BOM version;
+- multiple modules inheriting a parent share the same exception;
+- you want to control related transitive dependency paths as well.
 
-### 8.2. Ghi version ngay ở dependency trực tiếp
+### 8.2. Writing the version directly on the direct dependency
 
 ```xml
 <dependencies>
@@ -466,26 +466,26 @@ Phù hợp khi:
 </dependencies>
 ```
 
-Ở đây project **nói rõ** dependency trực tiếp là `1.12.0`, không cần nhận version mặc định từ BOM. Điều này có thể đủ cho **một module** dùng trực tiếp Commons Text.
+Here the project **explicitly states** the direct dependency is `1.12.0`, rather than taking the BOM's default version. This may suffice for **one module** directly using Commons Text.
 
-Tuy nhiên:
-- Bạn có thể lặp version ngoại lệ ở nhiều module;
-- Nó không phải chính sách quản lý version chung cho mọi transitive path của các module khác;
-- Nếu muốn parent của tổ chức làm nguồn quản lý tập trung, đặt ngoại lệ ở đúng `dependencyManagement` thường phù hợp hơn.
+However:
+- You may duplicate the exception version across many modules;
+- It is not a shared version-management policy for transitive paths across other modules;
+- If an organization parent is meant to be the central management source, placing the exception in `dependencyManagement` is usually better.
 
-**Không thêm hai dependency trực tiếp trùng tọa độ Commons Text với version khác nhau** rồi mong Maven an toàn phân xử. Duplicate dependency declaration là cấu hình khó bảo trì và có thể bị Maven cảnh báo/lỗi.
+**Do not add two direct dependencies with duplicate Commons Text coordinates and different versions** expecting Maven to arbitrate safely. Duplicate dependency declarations are hard to maintain and may trigger Maven warnings/errors.
 
-### 8.3. Thay version trong parent POM hoặc BOM nguồn
+### 8.3. Changing the version in the parent POM or source BOM
 
-Nếu cả tổ chức đã thống nhất cập nhật, có thể sửa **BOM nguồn** `1.11.0 → 1.12.0` rồi phát hành **một phiên bản BOM mới**, chẳng hạn `team-bom:1.1.0`. Sau đó các project import version BOM mới.
+If the entire organization agrees on the update, edit the **source BOM** `1.11.0 → 1.12.0` and release **a new BOM version**, such as `team-bom:1.1.0`. Projects then import the new BOM version.
 
-Lợi ích: mọi consumer có thể nhận bộ version chuẩn mới, không cần duy trì ngoại lệ lâu dài. Đổi lại, đây là **tác động phạm vi rộng**, đòi kiểm thử tính tương thích, cập nhật release note và CI của các module bị ảnh hưởng.
+Benefit: every consumer can receive the new standard version set without maintaining long-lived exceptions. Trade-off: this has **wide-reaching impact**, requiring compatibility testing, release notes, and CI across affected modules.
 
-**Không tái xuất bản cùng một tọa độ BOM release với nội dung thay đổi** nếu repository và quy trình release yêu cầu immutability; hãy phát hành version mới để build có thể tái lập.
+**Do not republish the same BOM release coordinates with modified contents** when repositories and release processes require immutability; publish a new version so builds remain reproducible.
 
-## 9. Ghi đè bằng property: đúng ngữ cảnh parent, không nhầm import BOM
+## 9. Overriding via property: valid in parent context, do not confuse with BOM import
 
-Một số parent POM dùng properties để biểu diễn version:
+Some parent POMs use properties to express versions:
 
 ```xml
 <properties>
@@ -503,17 +503,17 @@ Một số parent POM dùng properties để biểu diễn version:
 </dependencyManagement>
 ```
 
-Đây là **đoạn POM minh họa**. Nếu child **kế thừa parent POM** phù hợp, nó có thể ghi đè property trong child và thay đổi version sau nội suy theo cơ chế inheritance/interpolation.
+This is an **illustrative POM snippet**. When a child **inherits an appropriate parent POM**, it can override the property in the child and change the interpolated version via inheritance/interpolation mechanisms.
 
-Tuy nhiên, **đừng suy ra cùng cách luôn có tác dụng với một BOM được import**. Một BOM import là mô hình POM riêng; các properties nội bộ dùng để tính version trong BOM thường được nội suy **trong ngữ cảnh BOM**, rồi các managed entries được import. Chỉ tạo `<commons.text.version>1.12.0</commons.text.version>` trong app **không bảo đảm đổi** version Commons Text của BOM import.
+However, **do not assume the same trick always works with an imported BOM**. An imported BOM is a separate POM model; internal properties used to compute versions inside the BOM are normally interpolated **in the BOM's context**, and then the managed entries are imported. Merely adding `<commons.text.version>1.12.0</commons.text.version>` in `app` **does not guarantee changing** the Commons Text version from the imported BOM.
 
-Ví dụ trong bài này, team BOM đã khai báo version trực tiếp `1.11.0`, không dùng property tên `commons.text.version`. Vì thế cách chắc chắn, dễ kiểm chứng là **khai báo riêng một managed dependency ở app** như mục 4.3, thay vì cố thay property không được BOM công bố cho mục đích override.
+In this lesson's example, `team-bom` declared `1.11.0` directly without using a `commons.text.version` property. Thus the reliable, verifiable approach is **declaring a separate managed dependency in `app`** as in section 4.3, rather than trying to alter a property the BOM never exposed for overriding.
 
-**Nguyên tắc:** Nếu dùng một framework/parent cụ thể có cơ chế ghi đè property được tài liệu chính thức hỗ trợ, hãy làm theo tài liệu của framework đó. Với Maven BOM import tổng quát, chủ động ghi đè dependency management và kiểm tra effective POM là cách ít gây hiểu nhầm.
+**Principle:** When using a specific framework/parent with an officially documented property-override mechanism, follow that framework's documentation. For general Maven BOM imports, explicitly overriding `dependencyManagement` and checking the effective POM causes far less confusion.
 
-## 10. Trường hợp hai BOM cùng quản lý một dependency
+## 10. Case where two BOMs manage the same dependency
 
-Giả sử app import hai BOM:
+Suppose `app` imports two BOMs:
 
 ```text
 platform-a-bom
@@ -527,11 +527,11 @@ app
 └── import platform-b-bom
 ```
 
-Nếu app **không** tự quản lý `commons-text`, Maven áp dụng quy tắc import: **entry từ BOM được khai báo/import trước** được chọn cho mục trùng (giả định cả hai BOM đã resolve hợp lệ và không có thay đổi do management từ nguồn khác).
+If `app` does **not** manage `commons-text` itself, Maven applies the import rule: **the entry from the earlier-declared/imported BOM** is chosen for the duplicate entry (assuming both BOMs resolved validly and no other management source alters it).
 
-Đó là quy tắc **thứ tự BOM import**, không phải nearest-wins của dependency tree. Hai điều này thuộc hai giai đoạn khác nhau của mô hình dependency.
+That is the **BOM import order** rule, not nearest-wins on the dependency tree. Those two belong to different stages of the dependency model.
 
-Nếu app thêm:
+If `app` adds:
 
 ```xml
 <dependency>
@@ -541,17 +541,17 @@ Nếu app thêm:
 </dependency>
 ```
 
-**ngay trong `<dependencyManagement><dependencies>` của app**, thì entry tường minh sẽ có ưu tiên thay cho giá trị từ BOM import, như ví dụ chính của bài. Nếu cần phiên bản cụ thể, **đừng chỉ đảo vị trí hai BOM** cho đến khi tình cờ nhận version mong muốn; thể hiện override có chủ đích giúp reviewer thấy chính sách rõ ràng.
+**directly inside `app`'s `<dependencyManagement><dependencies>`**, then that explicit entry takes precedence over the imported BOM values, as in the main example of this lesson. When a specific version is needed, **do not merely swap the two BOMs** until you happen to get the desired version; expressing an intentional override helps reviewers see the policy clearly.
 
-### Nhận diện entry quản lý
+### Identifying managed entries
 
-Đối với dependency management, Maven phân biệt các entry qua các yếu tố như `groupId`, `artifactId`, `type` và `classifier`. Ví dụ `jar` thường và `test-jar` có classifier `tests` là biến thể khác; một entry quản lý JAR chính không nhất thiết điều chỉnh đúng một test JAR có classifier.
+For dependency management, Maven distinguishes entries by factors such as `groupId`, `artifactId`, `type`, and `classifier`. For instance, a regular `jar` and a `test-jar` with classifier `tests` are distinct variants; an entry managing the main JAR does not necessarily adjust a classified test JAR.
 
-Khi một override dường như “không thắng”, kiểm tra đúng key thay vì chỉ so tên thư viện giống nhau.
+When an override appears "not to win," verify the exact key rather than matching only the library name.
 
-## 11. Ghi đè từ POM con với parent POM
+## 11. Overriding from a child POM with a parent POM
 
-Ví dụ hệ thống doanh nghiệp:
+Enterprise system example:
 
 ```text
 company-parent/pom.xml
@@ -563,23 +563,23 @@ service-a/pom.xml
 ├── dependencyManagement
 │   └── commons-text:1.12.0
 └── dependencies
-    └── commons-text (không ghi version)
+    └── commons-text (version omitted)
 ```
 
-Đây là sơ đồ minh họa, **không phải nội dung repo hiện có**. Với parent-child inheritance, Maven cho phép POM con ghi đè một managed dependency từ parent bằng khai báo tường minh cho cùng artifact. Do đó `service-a` nhận version `1.12.0`; các module anh em không tự bị thay đổi nếu chúng vẫn kế thừa quản lý `1.11.0`.
+This is an illustrative diagram, **not existing repo content**. With parent-child inheritance, Maven allows a child POM to override a managed dependency from its parent with an explicit declaration for the same artifact. Thus `service-a` gets version `1.12.0`; sibling modules are not changed automatically as long as they still inherit `1.11.0`.
 
-Cách kiểm tra:
-1. Chạy `mvn -f service-a/pom.xml help:effective-pom` với đúng cấu hình profile.
-2. Đọc `dependencyManagement` cuối cùng của `service-a`.
-3. Chạy `mvn -f service-a/pom.xml dependency:tree` để xem phiên bản resolved thực tế.
-4. Xác nhận những module khác không bị ảnh hưởng không mong muốn.
-5. Sau khi toàn hệ thống đã sẵn sàng, đưa cập nhật vào parent/BOM chung và xóa override cục bộ thừa.
+How to verify:
+1. Run `mvn -f service-a/pom.xml help:effective-pom` with the exact profile setup.
+2. Read the final `dependencyManagement` of `service-a`.
+3. Run `mvn -f service-a/pom.xml dependency:tree` to check the actually resolved version.
+4. Confirm other modules are not affected unexpectedly.
+5. Once the whole system is ready, promote the update into the shared parent/BOM and remove redundant local overrides.
 
-**Không nhầm** parent-child inheritance với BOM import: parent POM có thể mang `pluginManagement`, `build`, properties và nhiều loại cấu hình khác, còn import BOM chỉ nhắm các managed dependency.
+**Do not confuse** parent-child inheritance with BOM import: a parent POM can carry `pluginManagement`, `build`, properties, and many other configurations, whereas a BOM import targets only managed dependencies.
 
-## 12. Profile và tham số CLI có thể thay đổi kết quả
+## 12. Profiles and CLI arguments can alter the outcome
 
-Có thể có những profile khác nhau:
+Different profiles may exist:
 
 ```xml
 <profiles>
@@ -598,9 +598,9 @@ Có thể có những profile khác nhau:
 </profiles>
 ```
 
-Đây là **một đoạn để chèn vào `<project>`** của một POM phù hợp, không phải POM riêng. Với POM hiện tại đã có override `1.12.0` trong dependency management, thêm profile `next` cùng version **không thay đổi kết quả**. Nếu bạn muốn dùng profile để bật/tắt một ngoại lệ, cần thiết kế POM sao cho baseline không đồng thời có một override cố định ngoài profile.
+This is **a snippet to insert inside `<project>`** of a suitable POM, not a standalone POM. In the current POM that already has a `1.12.0` override in `dependencyManagement`, adding the `next` profile with the same version **does not change the result**. If you want a profile to toggle an exception on/off, design the POM so the baseline does not simultaneously hardcode a fixed override outside the profile.
 
-Kiểm tra hai ngữ cảnh:
+Check both contexts:
 
 ```bash
 mvn help:active-profiles
@@ -610,117 +610,117 @@ mvn help:effective-pom -Doutput=effective-default.xml
 mvn -Pnext help:effective-pom -Doutput=effective-next.xml
 ```
 
-Các lệnh phải chạy từ đúng module/POM mà bạn muốn phân tích. Khi dùng `-Pnext`, Maven tính lại effective model cho **lượt chạy này**. Không suy rằng `-P` được lưu giữa các lệnh.
+Run commands from the exact module/POM you want to analyze. When passing `-Pnext`, Maven recomputes the effective model for **that run**. Do not assume `-P` persists across commands.
 
-Các user properties `-D...` cũng có thể ảnh hưởng giá trị được nội suy trong POM, nhưng **không phải mọi BOM version đều được thiết kế để override qua property**. Hãy kiểm tra effective POM thay vì chỉ dựa vào tên biến được truyền.
+User properties `-D...` can also influence interpolated values in a POM, yet **not every BOM version is designed to be overridden via properties**. Always check the effective POM instead of relying solely on passed variable names.
 
-## 13. Rủi ro và nguyên tắc an toàn khi thay version
+## 13. Risks and safety principles when changing versions
 
-### 13.1. BOM có thể là bộ version đã được kiểm thử đồng thời
+### 13.1. A BOM may be a concurrently tested version set
 
-BOM thường đại diện cho tập thư viện được chọn để hoạt động cùng nhau. Nâng một dependency riêng lẻ có thể:
-- thay đổi API hoặc hành vi runtime;
-- kéo thêm/bớt dependency bắc cầu;
-- tạo xung đột phiên bản trong đồ thị;
-- làm test chạy khác với baseline;
-- bỏ qua giả định tương thích của framework hoặc stack đang dùng.
+A BOM often represents a suite of libraries selected to work together. Upgrading a single dependency can:
+- change APIs or runtime behavior;
+- add or remove transitive dependencies;
+- introduce version conflicts in the graph;
+- cause tests to behave differently from the baseline;
+- violate compatibility assumptions of the framework or stack in use.
 
-**Ghi đè thành công không phải bằng chứng tương thích.** Effective POM đúng chỉ chứng minh Maven đã tạo mô hình như mong đợi; dependency tree đúng chỉ chứng minh version được resolve. Phải chạy test phù hợp, tối thiểu unit test và integration test trong ngữ cảnh ứng dụng.
+**A successful override is not proof of compatibility.** A correct Effective POM only proves Maven constructed the expected model; a correct dependency tree only proves which versions resolved. You must run relevant tests—at minimum unit tests and integration tests in the application's context.
 
-### 13.2. Nên ghi nhận lý do ghi đè
+### 13.2. Record the reason for overriding
 
-Trong code review hoặc issue tracking, nên có các thông tin:
-- Artifact bị override: đầy đủ `groupId:artifactId:type:classifier` khi cần;
-- Version baseline từ BOM và version chọn thay;
-- Lý do: API bug, compatibility fix, CVE đã xác minh hoặc dependency policy;
-- Phạm vi: một module hay toàn bộ parent project;
-- Cách kiểm chứng: effective POM, dependency tree, test/report;
-- Điều kiện gỡ override: phiên bản BOM chung nào sẽ thay thế.
+In code reviews or issue tracking, include:
+- Overridden artifact: full `groupId:artifactId:type:classifier` when applicable;
+- Baseline version from BOM and chosen replacement version;
+- Reason: API bug, compatibility fix, verified CVE, or dependency policy;
+- Scope: single module or entire parent project;
+- Verification method: effective POM, dependency tree, test/report;
+- Condition to remove the override: which shared BOM release will supersede it.
 
-Một chú thích ngắn trong POM có thể hữu ích, nhưng đừng ghi URL nội bộ có secret, dữ liệu xác thực hay thông tin nhạy cảm vào comment.
+A brief comment in the POM can help, yet never put internal URLs containing secrets, credentials, or sensitive data into comments.
 
-### 13.3. Không dùng management sai phạm vi
+### 13.3. Do not use management outside its scope
 
-`<dependencyManagement>` của project dùng để quản lý **project dependencies**. Nó không có nghĩa tự động điều chỉnh mọi dependency transitively của Maven plugins, build extensions hay Maven runtime. Nếu xung đột xuất hiện trong plugin classloader, cần điều chỉnh **plugin configuration/versions/dependencies** đúng nơi và kiểm tra tài liệu plugin.
+A project's `<dependencyManagement>` manages **project dependencies**. It does not automatically adjust transitive dependencies of Maven plugins, build extensions, or the Maven runtime. If a conflict occurs inside a plugin classloader, adjust **plugin configuration/versions/dependencies** in the proper place and check the plugin's documentation.
 
-Đừng đưa `exec-maven-plugin` hoặc `maven-compiler-plugin` vào `<dependencies>` như một thư viện runtime chỉ để chốt plugin version. Các plugin thuộc `<build><plugins>` hoặc `<pluginManagement>`.
+Do not put `exec-maven-plugin` or `maven-compiler-plugin` into `<dependencies>` as runtime libraries merely to pin plugin versions. Plugins belong in `<build><plugins>` or `<pluginManagement>`.
 
-## 14. Lỗi thường gặp khi override BOM
+## 14. Common mistakes when overriding a BOM
 
-| Hiện tượng | Nguyên nhân đáng kiểm tra | Cách xử lý |
+| Symptom | Causes worth checking | How to handle |
 | --- | --- | --- |
-| `Non-resolvable import POM` | Chưa install/deploy BOM; sai tọa độ, repository hoặc quyền mạng | Install BOM đúng version hoặc cấu hình repository hợp lệ |
-| `dependencies.dependency.version is missing` | Import BOM không khớp artifact hoặc POM chưa có management | Kiểm tra groupId/artifactId/type/classifier và effective POM |
-| Commons Text vẫn ở `1.11.0` | Đã thêm property nhưng BOM import không lấy property đó, hoặc sửa sai POM | Khai báo managed override tường minh rồi đọc effective POM |
-| Cấu hình có version `1.12.0` nhưng tree khác | Có direct version, management/profile/parent khác hoặc artifact key khác | So `dependencies`, `dependencyManagement` và dependency tree |
-| Không thấy Commons Text trong dependency tree | Chỉ khai báo management, chưa dùng dependency thực tế | Thêm dependency hoặc xác định đường transitive |
-| Tree có version đúng nhưng ứng dụng lỗi runtime | Binary/API compatibility hoặc transitive dependency khác | Kiểm tra test, stack trace và runtime classpath |
-| Đổi thứ tự hai BOM làm version đổi | Hai BOM trùng managed entry và first import wins | Đặt override rõ ràng, xác minh trước/sau |
-| User nghĩ BOM import giống parent | Import không mang toàn bộ build/plugin config của BOM | Phân biệt BOM import và `<parent>` |
-| File effective POM không thấy comment nguồn | Chưa bật `-Dverbose=true` hoặc Help Plugin quá cũ | Dùng phiên bản Help Plugin hỗ trợ verbose |
-| `mvn dependency:tree` thành công nhưng build vẫn thất bại | Resolve graph đúng không đảm bảo source/test tương thích | Chạy compile/test/verify và xem lỗi thực tế |
-| CI và máy local chọn version khác nhau | POM/profile/settings/BOM cache/Maven version khác | Đối chiếu command, repository, effective POM và dependency tree |
-| Java báo thiếu Commons Text class | Chạy bằng `java -cp target/classes` không có dependencies | Dùng `exec:java` hoặc xây classpath đầy đủ |
-| Override nhầm test JAR bằng quản lý JAR chính | Khác `type/classifier` | Khai báo đúng variant và đọc effective model |
+| `Non-resolvable import POM` | BOM not installed/deployed yet; wrong coordinates, repository, or network permissions | Install the right BOM version or configure valid repository |
+| `dependencies.dependency.version is missing` | BOM import does not match artifact or POM lacks management | Check groupId/artifactId/type/classifier and effective POM |
+| Commons Text stays at `1.11.0` | Added a property yet imported BOM does not read it, or edited wrong POM | Declare an explicit managed override and read effective POM |
+| Config shows `1.12.0` yet tree differs | Direct version, different management/profile/parent, or different artifact key | Compare `dependencies`, `dependencyManagement`, and dependency tree |
+| Commons Text missing from dependency tree | Only declared management, not used as an actual dependency | Add dependency or verify transitive path |
+| Tree has right version yet app fails at runtime | Binary/API compatibility or different transitive dependency | Check tests, stack trace, and runtime classpath |
+| Swapping two BOMs changed version | Both BOMs collide on managed entry and first import wins | Add an explicit override; verify before/after |
+| User assumes BOM import works like parent | Import does not carry over full build/plugin config from BOM | Distinguish BOM import from `<parent>` |
+| Effective POM file lacks origin comments | `-Dverbose=true` not enabled or Help Plugin too old | Use a Help Plugin version supporting verbose |
+| `mvn dependency:tree` succeeds yet build fails | Graph resolution does not guarantee source/test compatibility | Run compile/test/verify and inspect actual error |
+| CI and local machine pick different versions | Different POM/profile/settings/BOM cache/Maven version | Compare command, repository, effective POM, and dependency tree |
+| Java fails missing Commons Text class | Running with `java -cp target/classes` without dependencies | Use `exec:java` or construct full classpath |
+| Accidentally overrode test JAR via main JAR management | Different `type/classifier` | Declare the exact variant and read effective model |
 
-### Quy trình gỡ lỗi theo thứ tự
+### Sequential debugging workflow
 
-1. Chạy `mvn -version` để biết Maven và JDK thực tế.
-2. Xác định **POM đang được Maven build** và BOM có resolve được không.
-3. Chạy `help:effective-pom -Dverbose=true`, kiểm tra **managed version** và nguồn gốc của nó.
-4. Chạy `dependency:tree`, kiểm tra artifact/version thực sự được đưa vào graph.
-5. So sánh phiên bản baseline/override và các transitive dependencies có thể khác.
-6. Chạy `clean verify`, kiểm tra test và mã thoát thay vì chỉ nhìn “tạo được POM”.
-7. Khi đã xác minh, mô tả ngoại lệ trong code review và lên kế hoạch đưa về BOM chung.
+1. Run `mvn -version` to see the actual Maven and JDK.
+2. Identify **which POM Maven is building** and whether the BOM resolves.
+3. Run `help:effective-pom -Dverbose=true`; inspect the **managed version** and its origin.
+4. Run `dependency:tree`; inspect the artifact/version actually placed in the graph.
+5. Compare baseline/override versions and any differing transitive dependencies.
+6. Run `clean verify`; check test results and exit code rather than stopping at "POM generated."
+7. Once verified, describe the exception in code review and plan its promotion back into the shared BOM.
 
-## 15. Bài tập thực hành nâng cao
+## 15. Advanced practice exercises
 
-### Bài 1: Baseline và override
+### Exercise 1: Baseline and override
 
-- Cài `team-bom:1.0.0` theo mục 4.2.
-- Xóa tạm **một** managed entry Commons Text `1.12.0` trong app.
-- Sinh `effective-baseline.xml` và `dependency-baseline.txt`.
-- Khôi phục entry `1.12.0`.
-- Sinh `effective-override.xml` và `dependency-override.txt`.
-- Chỉ rõ những vị trí thể hiện `1.11.0 → 1.12.0` và xác nhận Commons Lang vẫn `3.14.0`.
+- Install `team-bom:1.0.0` per section 4.2.
+- Temporarily remove **one** managed entry for Commons Text `1.12.0` in `app`.
+- Generate `effective-baseline.xml` and `dependency-baseline.txt`.
+- Restore the `1.12.0` entry.
+- Generate `effective-override.xml` and `dependency-override.txt`.
+- Point out the exact places showing `1.11.0 → 1.12.0` and confirm Commons Lang stays `3.14.0`.
 
-### Bài 2: Đổi version trực tiếp thay vì quản lý
+### Exercise 2: Changing direct version instead of management
 
-- Tạm bỏ managed override của Commons Text.
-- Ghi `<version>1.12.0</version>` trong **dependency trực tiếp** của app.
-- Kiểm tra effective POM và dependency tree có cùng version được chọn không.
-- So sánh độ dễ quản trị khi 10 module cùng phải làm ngoại lệ này.
+- Temporarily remove the managed override for Commons Text.
+- Write `<version>1.12.0</version>` inside `app`'s **direct dependency**.
+- Check whether the effective POM and dependency tree pick the same version.
+- Compare maintainability when 10 modules must apply the same exception.
 
-### Bài 3: BOM mới thay cho ngoại lệ
+### Exercise 3: New BOM instead of an exception
 
-- Tạo bản phát hành BOM mới (ví dụ `1.1.0`) với Commons Text `1.12.0`; không sửa bản release `1.0.0` đã dùng.
-- Chọn BOM mới trong app và gỡ managed override cục bộ.
-- Xem effective POM và dependency tree của app có giữ version mong muốn không.
-- Từ đó giải thích vì sao override thường là **giải pháp có thời hạn**, còn việc cập nhật BOM chung là hướng chuẩn hóa sau khi được kiểm thử.
+- Create a new BOM release (e.g., `1.1.0`) with Commons Text `1.12.0`; do not modify the already-used `1.0.0` release.
+- Select the new BOM in `app` and remove the local managed override.
+- Check whether `app`'s effective POM and dependency tree retain the desired version.
+- Explain from this why overrides are usually **temporary solutions**, whereas updating the shared BOM is the standardization path once tested.
 
-### Bài 4: Giải thích một xung đột có nhiều BOM
+### Exercise 4: Explaining a multi-BOM conflict
 
-- Giả sử BOM A quản lý dependency X là `1.0`, BOM B quản lý X là `2.0`.
-- Nếu không có managed entry riêng trong app, BOM nào thắng khi A import trước?
-- Nếu app tự quản lý X version `2.0`, kết quả nào được chờ đợi?
-- Thứ tự import BOM và quy tắc nearest dependency path có phải cùng một quy tắc không?
+- Suppose BOM A manages dependency X as `1.0` and BOM B manages X as `2.0`.
+- Without a separate managed entry in `app`, which BOM wins when A is imported first?
+- If `app` itself manages X at version `2.0`, what result is expected?
+- Are BOM import order and the nearest-dependency-path rule the same rule?
 
-**Tiêu chí hoàn thành:** Người học có thể chỉ ra **version chuẩn từ BOM**, **khai báo override tường minh**, **giá trị sau hợp nhất trong Effective POM**, **version được resolve trong dependency tree**, và **bằng chứng test** trước khi chấp nhận thay đổi.
+**Completion criteria:** Learners can point out the **standard version from the BOM**, the **explicit override declaration**, the **merged value in the Effective POM**, the **resolved version in the dependency tree**, and **test evidence** before accepting changes.
 
-## 16. Tóm tắt
+## 16. Summary
 
-- BOM giúp quản lý tập version; import đúng bằng `<type>pom</type>` và `<scope>import</scope>` trong `<dependencyManagement>`.
-- Khi cần ngoại lệ, khai báo **một managed dependency tường minh** cho artifact tại POM áp dụng, thay vì sửa trực tiếp file effective POM hoặc dựa vào thứ tự BOM một cách ngẫu nhiên.
-- **POM hiện tại có thể ưu tiên hơn managed entries từ imported BOM**; khi hai BOM trùng nhau mà không có override, BOM import trước thường thắng.
-- Viết version trong dependency trực tiếp là cách khác, nhưng không thay thế chính sách management tập trung cho nhiều module.
-- Không giả định một property của app luôn ghi đè property nội bộ của BOM import.
-- **Effective POM** xác nhận cấu hình Maven đã hợp nhất; **dependency:tree** xác nhận dependency resolved; **build/test** mới kiểm chứng chức năng thực tế.
+- A BOM manages version sets; import properly using `<type>pom</type>` and `<scope>import</scope>` inside `<dependencyManagement>`.
+- When an exception is needed, declare **an explicit managed dependency** for the artifact in the applicable POM instead of editing the effective POM file directly or relying on accidental BOM order.
+- **The current POM can take precedence over managed entries from imported BOMs**; when two BOMs collide without an override, the earlier-imported BOM typically wins.
+- Writing a version on a direct dependency is an alternative, yet does not replace centralized management policy across many modules.
+- Do not assume an application property always overrides internal properties of an imported BOM.
+- **Effective POM** confirms the merged Maven configuration; **`dependency:tree`** confirms resolved dependencies; **build/tests** verify actual functionality.
 
-## Tài liệu tham khảo chính thức
+## Official documentation
 
-- [Apache Maven — Introduction to the Dependency Mechanism (management, BOM và import precedence)](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism (management, BOM, and import precedence)](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — POM Reference, dependencyManagement](https://maven.apache.org/pom.html)
-- [Maven Help Plugin — help:effective-pom và verbose](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
+- [Maven Help Plugin — help:effective-pom and verbose](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
 - [Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
 - [Apache Commons Text — Release History](https://commons.apache.org/proper/commons-text/changes.html)
 - [Exec Maven Plugin — exec:java usage](https://www.mojohaus.org/exec-maven-plugin/usage.html)

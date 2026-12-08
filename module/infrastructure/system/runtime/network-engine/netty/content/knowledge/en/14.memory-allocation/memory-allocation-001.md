@@ -1,46 +1,46 @@
-# ByteBufAllocator và lựa chọn cách cấp phát
+# ByteBufAllocator and Allocation Strategy Choices
 
-Trong module **`RUNTIME_NETWORK_ENGINE_NETTY`**, chúng ta xây dựng client/server mạng bất đồng bộ bằng Netty, tìm hiểu `EventLoop`, `Channel`, pipeline handler, codec và transport TCP/UDP; đồng thời rèn kỹ năng quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Chương **Cấp phát bộ nhớ** tập trung vào một quyết định dễ bị bỏ qua: **buffer dùng để nhận, giải mã và gửi dữ liệu sẽ được cấp phát từ đâu, theo chính sách nào và ai phải trả nó?**
+In the **`RUNTIME_NETWORK_ENGINE_NETTY`** module, we build asynchronous network clients and servers using Netty, explore `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transport; while also practicing `ByteBuf` management, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the event loop. The **Memory Allocation** chapter focuses on an easily overlooked decision: **where are the buffers used to receive, decode, and send data allocated from, under what policy, and who is responsible for releasing them?**
 
-Netty cung cấp `ByteBufAllocator` làm abstraction cấp phát `ByteBuf`. Khi làm việc với nó, ta cần tách ít nhất hai trục quyết định **độc lập**:
+Netty provides `ByteBufAllocator` as the abstraction for allocating `ByteBuf`. When working with it, we need to separate at least two **independent** decision axes:
 
-- **Heap hay direct:** bytes nằm trong vùng heap Java hay vùng off-heap/native memory có khả năng phù hợp với một số đường I/O.
-- **Pooled hay unpooled:** allocator có tái sử dụng những vùng nhớ đã trả về để giảm chi phí cấp phát liên tục hay không.
+- **Heap vs. direct:** whether the bytes reside in the Java heap or in off-heap/native memory that may suit certain I/O paths.
+- **Pooled vs. unpooled:** whether the allocator reuses returned memory regions to reduce the cost of repeated allocations.
 
-Một buffer **pooled không đồng nghĩa direct**, và **direct không mặc định là pooled**. Lựa chọn tốt phụ thuộc kích thước message, mức đồng thời, cách sử dụng codec/TLS, số lần copy, ngân sách heap/direct memory, tải thực tế và hành vi GC. Bài này giải thích các API, nguyên tắc chọn, ví dụ Netty chạy được và cách kiểm tra bằng số liệu thay vì suy đoán.
+A **pooled buffer is not synonymous with direct**, and **direct is not pooled by default**. A good choice depends on message size, concurrency level, codec/TLS usage, copy count, heap/direct memory budgets, actual workload, and GC behavior. This lesson explains the APIs, selection principles, runnable Netty examples, and how to verify choices with metrics instead of guesswork.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `ByteBufAllocator`, `ByteBufAllocator.DEFAULT` và `channel.alloc()`.
-2. Phân biệt `PooledByteBufAllocator`, `UnpooledByteBufAllocator` và các utility factory trong `Unpooled`.
-3. Chọn `buffer()`, `heapBuffer()`, `directBuffer()`, `ioBuffer()` với ý nghĩa chính xác.
-4. Hiểu những đánh đổi của heap/direct và pooled/unpooled, bao gồm footprint, độ trễ, GC và fragmentation.
-5. Giải thích `initialCapacity`, `maxCapacity`, `capacity()`, `ensureWritable(...)` và chi phí mở rộng.
-6. Cấu hình allocator cho TCP client/server, phân biệt allocator ByteBuf với receive-buffer allocator và socket buffers.
-7. Quản lý `retain/release` và ownership khi outbound, codec hoặc tác vụ bất đồng bộ giữ buffer.
-8. Dùng `CompositeByteBuf` khi cần ghép dữ liệu mà không sao chép không cần thiết, đồng thời hiểu giới hạn của nó.
-9. Đo bộ nhớ bằng metric phù hợp và điều tra leak, không nhầm bộ nhớ của pool với live bytes.
-10. Tạo TCP Echo dùng allocator của Channel và kiểm thử ownership bằng `EmbeddedChannel`.
+1. Explain the roles of `ByteBufAllocator`, `ByteBufAllocator.DEFAULT`, and `channel.alloc()`.
+2. Distinguish between `PooledByteBufAllocator`, `UnpooledByteBufAllocator`, and the utility factories in `Unpooled`.
+3. Choose `buffer()`, `heapBuffer()`, `directBuffer()`, and `ioBuffer()` with accurate intent.
+4. Understand the trade-offs of heap/direct and pooled/unpooled, including footprint, latency, GC, and fragmentation.
+5. Explain `initialCapacity`, `maxCapacity`, `capacity()`, `ensureWritable(...)`, and expansion overhead.
+6. Configure the allocator for TCP clients/servers, distinguishing the ByteBuf allocator from the receive-buffer allocator and socket buffers.
+7. Manage `retain/release` and ownership when outbound paths, codecs, or asynchronous tasks hold buffers.
+8. Use `CompositeByteBuf` when combining data without unnecessary copying, while understanding its limitations.
+9. Measure memory using appropriate metrics and investigate leaks without confusing pooled memory with live bytes.
+10. Build a TCP Echo server using the Channel's allocator and test ownership with `EmbeddedChannel`.
 
-## 2. ByteBufAllocator nằm ở đâu trong đường dữ liệu Netty?
+## 2. Where Does ByteBufAllocator Sit in the Netty Data Path?
 
-Một kết nối TCP có thể tạo nhiều buffer ở các giai đoạn khác nhau: nhận bytes từ socket, tích lũy frame, giải mã payload, mã hóa phản hồi, TLS và pending outbound writes. Việc lựa chọn allocator tác động lên **nhiều lần cấp phát**, không chỉ một lần gọi `Unpooled.buffer()` ở tầng ứng dụng.
+A TCP connection can create multiple buffers across different stages: receiving bytes from the socket, accumulating frames, decoding payloads, encoding responses, TLS, and pending outbound writes. Choosing an allocator affects **many allocations**, not just a single `Unpooled.buffer()` call at the application layer.
 
 ```mermaid
 flowchart TD
-    App["TCP/UDP client hoặc server"]
+    App["TCP/UDP client or server"]
     Channel["Channel + ChannelConfig"]
-    Alloc["ByteBufAllocator<br/>cấp phát ByteBuf"]
-    Type{"Vùng nhớ"}
+    Alloc["ByteBufAllocator<br/>allocates ByteBuf"]
+    Type{"Memory region"}
     Heap["Heap ByteBuf"]
     Direct["Direct ByteBuf"]
-    Policy{"Chiến lược"}
+    Policy{"Strategy"}
     Pooled["Pooled allocator"]
     Unpooled["Unpooled allocator"]
     Pipeline["Decoder / Encoder / Handler / TLS"]
-    Recycle["release -> trả ownership<br/>pool có thể tái sử dụng vùng nhớ"]
+    Recycle["release -> returns ownership<br/>pool can reuse memory region"]
     App --> Channel
     Channel --> Alloc
     Alloc --> Type
@@ -54,11 +54,11 @@ flowchart TD
     Pipeline --> Recycle
 ```
 
-Sơ đồ có hai nhánh **phân loại khác nhau**, không phải quy trình “chọn heap rồi sau đó bắt buộc chọn pooled”. Một allocator có thể cấp phát nhiều loại buffer theo API yêu cầu. `ByteBuf` khi được dùng trong pipeline thường là **reference-counted**: vòng đời của nó phải kết thúc bằng release hoặc được chuyển quyền sở hữu cho thành phần khác.
+The diagram has two **distinct classification branches**, not a workflow of "choose heap and then be forced to choose pooled." An allocator can allocate multiple buffer types according to the requested API. A `ByteBuf` used in a pipeline is typically **reference-counted**: its lifecycle must end with a release or by transferring ownership to another component.
 
-## 3. ByteBufAllocator là gì?
+## 3. What Is ByteBufAllocator?
 
-`io.netty.buffer.ByteBufAllocator` là interface biểu diễn **chính sách tạo buffer**. Các ví dụ:
+`io.netty.buffer.ByteBufAllocator` is an interface representing a **buffer creation policy**. For example:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -71,51 +71,51 @@ try {
     buffer.writeInt(12345);
     System.out.println("readable=" + buffer.readableBytes());
 } finally {
-    buffer.release(); // Vì method còn là owner của buffer.
+    buffer.release(); // Because the method is still the owner of the buffer.
 }
 ```
 
-Từ `ByteBufAllocator`, ta không chỉ tạo `ByteBuf` đơn mà còn tạo `CompositeByteBuf` hoặc chọn rõ heap/direct cho các trường hợp cụ thể.
+From `ByteBufAllocator`, we can create not only single `ByteBuf` instances, but also `CompositeByteBuf` or explicitly choose heap/direct for specific cases.
 
-### Danh sách API thường gặp
+### Common API List
 
-| API | Ý nghĩa chính | Điều cần lưu ý |
+| API | Main Meaning | Things to Keep in Mind |
 |---|---|---|
-| `buffer()` | Tạo buffer với chính sách/capacity mặc định của allocator | Có thể chọn heap hoặc direct theo preference |
-| `buffer(initialCapacity)` | Yêu cầu capacity ban đầu | Không phải dữ liệu đã ghi; writerIndex thường bắt đầu 0 |
-| `buffer(initialCapacity, maxCapacity)` | Đặt giới hạn tăng trưởng của buffer | Phải bảo đảm `0 <= initial <= max` |
-| `heapBuffer(...)` | Yêu cầu buffer với storage heap | Không khẳng định pooled hay unpooled |
-| `directBuffer(...)` | Yêu cầu buffer với storage direct/off-heap | Không đồng nghĩa chắc chắn zero-copy trên mạng |
-| `ioBuffer(...)` | Gợi ý buffer phù hợp đường I/O theo allocator/platform | Không bắt buộc luôn direct trên mọi môi trường |
-| `compositeBuffer(...)` | Tạo `CompositeByteBuf` gồm nhiều component | Có hợp đồng ownership riêng với các component |
-| `calculateNewCapacity(min, max)` | Hỗ trợ chiến lược tăng capacity | Không phải một API tạo payload hay đảm bảo có thể mở rộng vô hạn |
+| `buffer()` | Creates a buffer using the allocator's default policy/capacity | May choose heap or direct based on preference |
+| `buffer(initialCapacity)` | Requests an initial capacity | Not written data; `writerIndex` typically starts at 0 |
+| `buffer(initialCapacity, maxCapacity)` | Sets the growth limit of the buffer | Must ensure `0 <= initial <= max` |
+| `heapBuffer(...)` | Requests a buffer with heap storage | Does not guarantee pooled or unpooled |
+| `directBuffer(...)` | Requests a buffer with direct/off-heap storage | Does not guarantee zero-copy over the network |
+| `ioBuffer(...)` | Suggests a buffer suitable for the I/O path based on allocator/platform | Not guaranteed to always be direct on every environment |
+| `compositeBuffer(...)` | Creates a `CompositeByteBuf` consisting of multiple components | Has its own ownership contract with components |
+| `calculateNewCapacity(min, max)` | Assists with the capacity growth strategy | Not a payload creation API or guarantee of unbounded expansion |
 
-Chữ **`initialCapacity`** nói dung lượng ban đầu của vùng chứa; **`writerIndex`** mới giới hạn dữ liệu logic đã ghi. Cấp phát 64 KiB không có nghĩa được phép gửi 64 KiB payload nếu mới chỉ ghi 100 byte.
+The term **`initialCapacity`** specifies the initial capacity of the container; **`writerIndex`** bounds the logical data actually written. Allocating 64 KiB does not mean you are allowed to send a 64 KiB payload if only 100 bytes have been written.
 
-## 4. Tách hai trục lựa chọn: vị trí lưu trữ và chiến lược tái sử dụng
+## 4. Separating the Two Choice Axes: Storage Location and Reuse Strategy
 
-Một cách nhìn trực quan:
+An intuitive view:
 
 | | **Heap ByteBuf** | **Direct ByteBuf** |
 |---|---|---|
-| **Pooled** | Vùng heap được allocator quản lý để tái sử dụng | Vùng direct/native được allocator quản lý để tái sử dụng |
-| **Unpooled** | Cấp phát heap không dùng pool của Netty | Cấp phát direct không dùng pool của Netty |
+| **Pooled** | Heap region managed by the allocator for reuse | Direct/native region managed by the allocator for reuse |
+| **Unpooled** | Heap allocation without Netty's pool | Direct allocation without Netty's pool |
 
-Không có ô nào mặc nhiên tốt nhất cho mọi ứng dụng. Lưu ý:
+No single cell is inherently best for every application. Keep in mind:
 
-- `isDirect()` cho biết đặc tính **storage của một ByteBuf**, không cho biết nó được cấp từ pool hay không.
-- `hasArray()`/`array()` liên quan khả năng truy cập Java backing array của buffer, **không** phải cách kiểm tra pooled.
-- `ByteBuf.refCnt()` phản ánh reference counting, **không** tiết lộ buffer đang dùng pool nào.
-- Một allocator pooled có thể cấp buffer nhỏ/lớn theo chiến lược khác nhau và giữ bộ nhớ để tái sử dụng.
-- Một số view/composite có storage đặc thù; không nên gán nhãn đơn giản chỉ từ tên class.
+- `isDirect()` indicates the **storage characteristic of a ByteBuf**, not whether it was allocated from a pool.
+- `hasArray()`/`array()` relates to accessing the buffer's Java backing array, **not** a way to check whether it is pooled.
+- `ByteBuf.refCnt()` reflects reference counting, **not** which pool the buffer is using.
+- A pooled allocator may allocate small/large buffers under different strategies and retain memory for reuse.
+- Some views/composites have specialized storage; do not label them simply from the class name.
 
-Nếu cần biết một phép cấp phát là heap/direct, dùng `buf.isDirect()`. Nếu cần xác định chiến lược allocator, biết chính xác instance đã cấp phát và kiểm tra cấu hình/metric, thay vì diễn dịch từ `refCnt` hoặc tên class của buffer.
+If you need to know whether an allocation is heap or direct, use `buf.isDirect()`. If you need to determine the allocator strategy, know the exact instance that performed the allocation and inspect configuration/metrics rather than inferring from `refCnt` or the buffer's class name.
 
-## 5. Heap ByteBuf: ưu điểm và hạn chế
+## 5. Heap ByteBuf: Advantages and Limitations
 
-Heap buffer sử dụng bộ nhớ heap Java theo mô hình được allocator triển khai. Với buffer hỗ trợ Java backing array, có thể truy cập `array()` khi `hasArray() == true`.
+A heap buffer uses Java heap memory according to the model implemented by the allocator. For buffers backed by a Java backing array, you can access `array()` when `hasArray() == true`.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuf heap = allocator.heapBuffer(64, 256);
@@ -130,34 +130,34 @@ try {
         int begin = heap.arrayOffset() + heap.readerIndex();
         int end = begin + heap.readableBytes();
 
-        // Đọc đúng [begin, end); backing có thể lớn hơn payload.
+        // Read strictly [begin, end); backing may be larger than the payload.
         System.out.println("range=" + begin + ".." + end);
-        // KHÔNG tự biến cả backing array thành message hợp lệ.
+        // DO NOT treat the entire backing array as a valid message.
     }
 } finally {
     heap.release();
 }
 ```
 
-Đây là **một ví dụ API**, giả định `allocator` đã được tạo ở scope ngoài. Không phải mọi ByteBuf đều cho phép truy cập array trực tiếp; cần kiểm tra `hasArray()`, và `arrayOffset()` có thể không bằng 0.
+This is **an API example**, assuming `allocator` has been created in an outer scope. Not every `ByteBuf` allows direct array access; you must check `hasArray()`, and `arrayOffset()` may be non-zero.
 
-**Ưu điểm thường gặp:**
+**Common advantages:**
 
-- Dễ tương tác với code Java hiện có dùng `byte[]`, một số thư viện mã hóa/giải mã hoặc thuật toán thao tác với heap object.
-- Trong những workload nhỏ hoặc ít cấp phát, lựa chọn đơn giản có thể đủ tốt.
-- Dữ liệu thuộc vùng heap có thể dễ khảo sát bằng các công cụ heap profiling phù hợp.
+- Easy to interoperate with existing Java code using `byte[]`, certain encoding/decoding libraries, or algorithms operating on heap objects.
+- In small workloads or with infrequent allocations, the simpler choice may be sufficient.
+- Data residing in the heap can be inspected more easily with appropriate heap profiling tools.
 
-**Giới hạn:**
+**Limitations:**
 
-- Chuyển dữ liệu giữa heap buffer và native socket/TLS implementation có thể phát sinh thêm copy tùy đường I/O.
-- Nhiều buffer heap sống dài làm tăng áp lực heap và có thể ảnh hưởng garbage collector.
-- Heap buffer không tự bảo đảm mọi API đang dùng đều hiệu quả nhất; phụ thuộc buffer layout, độ lớn và số bước copy.
+- Moving data between heap buffers and native socket/TLS implementations may incur extra copies depending on the I/O path.
+- Many long-lived heap buffers increase heap pressure and can affect the garbage collector.
+- A heap buffer does not automatically guarantee that every API used is optimal; it depends on buffer layout, size, and copy steps.
 
-**Không gán mọi lần chậm do I/O cho heap allocation** nếu chưa profiling. Với payload nhỏ, chi phí tạo message, syscall, TLS, logging hoặc network round-trip có thể lớn hơn chi phí copy.
+**Do not blame every I/O slowdown on heap allocation** without profiling first. For small payloads, message creation overhead, syscalls, TLS, logging, or network round-trips can outweigh copy costs.
 
-## 6. Direct ByteBuf: ưu điểm và hạn chế
+## 6. Direct ByteBuf: Advantages and Limitations
 
-Direct buffer đặt nội dung ở vùng memory ngoài Java heap theo abstraction. Những đường I/O native có thể làm việc hiệu quả với direct memory hơn trong một số hoàn cảnh, nhưng direct buffer vẫn có chi phí allocate, bookkeeping, reference counting và có thể có copy khi codec/TLS cần biến đổi nội dung.
+A direct buffer places its contents in a memory region outside the Java heap according to the abstraction. Native I/O paths can work more efficiently with direct memory in certain circumstances, yet direct buffers still incur allocation cost, bookkeeping, reference counting, and possible copies when codecs/TLS need to transform contents.
 
 ```java
 ByteBuf direct = allocator.directBuffer(64, 256);
@@ -167,7 +167,7 @@ try {
     System.out.println("direct=" + direct.isDirect()); // true
     System.out.println("readable=" + direct.readableBytes());
 
-    // Không gọi direct.array() khi không hỗ trợ backing array.
+    // Do not call direct.array() when a backing array is not supported.
     if (!direct.hasArray()) {
         System.out.println("No accessible heap byte[] backing");
     }
@@ -176,21 +176,21 @@ try {
 }
 ```
 
-Các đặc điểm nên nhớ:
+Characteristics to remember:
 
-- **Off-heap không có nghĩa miễn giới hạn bộ nhớ.** Direct/native memory vẫn tiêu tốn RAM và chịu giới hạn JVM/process/container/OS.
-- Direct ByteBuf **không luôn nhanh hơn** heap ByteBuf, nhất là với workload nhỏ hoặc khi toàn bộ dữ liệu cần copy qua các thư viện dựa trên `byte[]`.
-- `ByteBuf.release()` rất quan trọng để allocator có thể trả lại quyền sử dụng; chờ GC của wrapper không phải chiến lược quản lý lifetime cho đường I/O.
-- Direct memory có thể khó phản ánh đầy đủ trong heap dump Java thông thường. Cần đo thêm direct memory, allocator metrics và RSS/container limits.
-- `isDirect()==true` không chứng minh “không copy” từ ứng dụng đến peer: TLS, compression, socket buffers, framing và giao thức vẫn có thể tạo bản sao/biến đổi.
+- **Off-heap does not mean unlimited memory.** Direct/native memory still consumes RAM and is subject to JVM/process/container/OS limits.
+- Direct `ByteBuf` is **not always faster** than heap `ByteBuf`, especially for small workloads or when all data must be copied through `byte[]`-based libraries.
+- `ByteBuf.release()` is critical so the allocator can reclaim usage rights; relying on GC of the wrapper is not a lifetime management strategy for the I/O path.
+- Direct memory can be difficult to see fully in a standard Java heap dump. You must also measure direct memory, allocator metrics, and RSS/container limits.
+- `isDirect()==true` does not prove "zero copies" from application to peer: TLS, compression, socket buffers, framing, and protocols can still create copies or transformations.
 
-### Có nên dùng direct cho mọi buffer outbound?
+### Should Direct Be Used for Every Outbound Buffer?
 
-Không nên coi đó là quy tắc tuyệt đối. Với nhiều payload do codec tạo, `channel.alloc().ioBuffer(...)` hoặc allocator mặc định có thể là lựa chọn hợp lý; với dữ liệu cần xử lý sâu bằng thuật toán Java hoặc copy từ `byte[]`, heap có thể phù hợp hơn. Hãy **đo đường dữ liệu hoàn chỉnh** thay vì benchmark một hàm allocate tách rời.
+Do not treat this as an absolute rule. For many codec-created payloads, `channel.alloc().ioBuffer(...)` or the default allocator can be a reasonable choice; for data requiring deep Java processing or copying from `byte[]`, heap may be more suitable. **Measure the complete data path** rather than benchmarking an isolated allocation call.
 
-## 7. PooledByteBufAllocator: tái sử dụng vùng nhớ
+## 7. PooledByteBufAllocator: Reusing Memory Regions
 
-`io.netty.buffer.PooledByteBufAllocator` quản lý các vùng nhớ theo cơ chế pool. Ý tưởng là giảm công việc allocate/free trực tiếp lặp đi lặp lại khi hệ thống phục vụ nhiều connection và thông điệp trong thời gian dài.
+`io.netty.buffer.PooledByteBufAllocator` manages memory regions using a pooling mechanism. The idea is to reduce repeated direct allocation/deallocation work when a system serves many connections and messages over a long period.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -210,35 +210,35 @@ try {
 }
 ```
 
-Khi buffer được release về reference count 0, allocator có thể đưa phần bộ nhớ về pool để cấp lại. Vì vậy **đã release không có nghĩa RSS hoặc metric memory lập tức giảm về 0**.
+When a buffer is released to a reference count of 0, the allocator can return the memory to the pool for reallocation. Therefore, **having released does not mean RSS or memory metrics immediately drop to 0**.
 
-### Lợi ích tiềm năng
+### Potential Benefits
 
-- Giảm tần suất cấp phát/giải phóng native buffers trong workload lặp lại.
-- Có thể cải thiện throughput và giảm biến động latency khi khối lượng allocation cao.
-- Tái sử dụng các vùng kích thước phổ biến thay vì luôn tạo storage mới.
-- Có metric giúp quan sát cấu hình arena, cache và bộ nhớ pool trong những bản Netty hỗ trợ.
+- Reduces the frequency of allocating/freeing native buffers in repetitive workloads.
+- Can improve throughput and reduce latency jitter when allocation volume is high.
+- Reuses common size regions instead of always creating new storage.
+- Provides metrics to observe arena, cache, and pooled memory configurations in supported Netty versions.
 
-### Chi phí và rủi ro
+### Costs and Risks
 
-- Pool giữ memory dự trữ/cached để tái sử dụng, nên footprint lúc idle có thể cao hơn kỳ vọng.
-- Cấu hình arenas/thread-local caches, số EventLoop/thread và dải kích thước buffer tác động tới mức sử dụng RAM.
-- Không phải mọi kích thước đều được tái sử dụng theo cùng cách; allocation rất lớn hoặc khác thường có thể đi theo đường đặc biệt.
-- Tăng số thread/allocator không kiểm soát có thể tạo thêm pool/cache và tăng footprint.
-- Pooling không giải quyết memory leak ở **application queue** và không tự giới hạn outbound pending data.
+- Pools retain reserved/cached memory for reuse, so idle footprint can be higher than expected.
+- Configuration of arenas/thread-local caches, number of EventLoops/threads, and buffer size ranges affect RAM usage.
+- Not every size is reused in the same way; very large or unusual allocations may take a special path.
+- Uncontrolled growth in threads/allocators can create extra pools/caches and increase footprint.
+- Pooling does not solve memory leaks in **application queues** and does not automatically cap pending outbound data.
 
-**Đừng suy từ RSS cao rằng leak đã xảy ra.** Cần xem throughput, allocations sống, retained queued buffers, pool metrics và hành vi memory theo thời gian khi tải giảm.
+**Do not infer from high RSS that a leak has occurred.** Inspect throughput, live allocations, retained queued buffers, pool metrics, and memory behavior over time as load drops.
 
-## 8. UnpooledByteBufAllocator: cấp phát không dùng pool Netty
+## 8. UnpooledByteBufAllocator: Allocation Without Netty's Pool
 
-`io.netty.buffer.UnpooledByteBufAllocator` cung cấp policy không sử dụng pooling của Netty cho các ByteBuf nó tạo. Điều này không loại bỏ cơ chế reference counting hay trách nhiệm release.
+`io.netty.buffer.UnpooledByteBufAllocator` provides a policy that does not use Netty's pooling for the `ByteBuf` instances it creates. This does not eliminate reference counting or the responsibility to release.
 
 ```java
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.UnpooledByteBufAllocator;
 
 UnpooledByteBufAllocator unpooled =
-    new UnpooledByteBufAllocator(false); // Prefer heap khi dùng buffer().
+    new UnpooledByteBufAllocator(false); // Prefer heap when using buffer().
 
 ByteBuf heap = unpooled.heapBuffer(128);
 ByteBuf direct = unpooled.directBuffer(128);
@@ -252,11 +252,11 @@ try {
 }
 ```
 
-Unpooled phù hợp trong nhiều trường hợp như test nhỏ, workload ít cấp phát hoặc khi muốn cô lập hành vi bộ nhớ; nhưng **không mặc định rẻ hơn** pooled. Cấp phát direct liên tục không dùng pool có thể tốn chi phí đáng kể dưới tải lớn.
+Unpooled fits many cases such as small tests, low-allocation workloads, or when isolating memory behavior; however, it is **not inherently cheaper** than pooled. Repeatedly allocating unpooled direct buffers can be significantly expensive under heavy load.
 
-### `Unpooled` không giống `UnpooledByteBufAllocator`
+### `Unpooled` Is Not the Same as `UnpooledByteBufAllocator`
 
-`io.netty.buffer.Unpooled` là tập **static factory/helper methods**:
+`io.netty.buffer.Unpooled` is a collection of **static factory/helper methods**:
 
 ```java
 ByteBuf heap = Unpooled.buffer(64);
@@ -276,18 +276,18 @@ try {
 }
 ```
 
-Các API có ngữ nghĩa khác nhau:
+The APIs have different semantics:
 
-- `wrappedBuffer(byte[])` tạo một ByteBuf dựa trên mảng có sẵn, **có thể chia sẻ backing array**; không tự cung cấp snapshot bất biến nếu caller còn sửa mảng.
-- `copiedBuffer(...)` sao chép nội dung vào vùng lưu trữ của một buffer mới, có ownership riêng.
-- `Unpooled.buffer(...)` là factory tiện dụng, không phải lệnh buộc mọi Channel dùng allocator đó.
-- Dù không pool, reference-counted ByteBuf vẫn cần release khi caller còn ownership; với wrapper đặc biệt, hành vi memory thực tế phụ thuộc loại backing storage.
+- `wrappedBuffer(byte[])` creates a `ByteBuf` backed by an existing array, **potentially sharing the backing array**; it does not provide an immutable snapshot if the caller still mutates the array.
+- `copiedBuffer(...)` copies the contents into the storage of a new buffer with its own ownership.
+- `Unpooled.buffer(...)` is a convenience factory, not a command forcing every Channel to use that allocator.
+- Even when unpooled, a reference-counted `ByteBuf` still needs to be released while the caller holds ownership; for specialized wrappers, actual memory behavior depends on the backing storage type.
 
-## 9. `ByteBufAllocator.DEFAULT` có phải luôn pooled và direct?
+## 9. Is `ByteBufAllocator.DEFAULT` Always Pooled and Direct?
 
-**Không viết logic phụ thuộc vào một giả định cố định như vậy.** Giá trị default và cách allocator chọn heap/direct có thể phụ thuộc **phiên bản Netty, cấu hình JVM/system property, platform capability và đường khởi tạo**.
+**Do not write logic depending on such a fixed assumption.** The default value and how an allocator chooses heap/direct can depend on **Netty version, JVM/system property configuration, platform capabilities, and initialization path**.
 
-Các cách thường gặp:
+Common ways to inspect:
 
 ```java
 ByteBufAllocator configured = ByteBufAllocator.DEFAULT;
@@ -302,27 +302,27 @@ try {
 }
 ```
 
-Ví dụ này kiểm tra **thực tế ở runtime**. Nếu nhu cầu yêu cầu rõ pooled hoặc unpooled, hãy cấu hình instance theo ý định và theo dõi metrics. Dùng `PooledByteBufAllocator.DEFAULT` là một cách yêu cầu allocator pooled của Netty; dùng `new UnpooledByteBufAllocator(false)` là cách tạo allocator unpooled ưu tiên heap cho các API theo preference.
+This example checks **the actual behavior at runtime**. If requirements explicitly call for pooled or unpooled, configure the intended instance and monitor metrics. Using `PooledByteBufAllocator.DEFAULT` is one way to request Netty's pooled allocator; using `new UnpooledByteBufAllocator(false)` is a way to create an unpooled allocator preferring heap for preference-based APIs.
 
-**Không lấy một lời khuyên ở phiên bản Netty khác để kết luận default của môi trường đang chạy.** Khi cần migration, ghi rõ phiên bản Netty, transport NIO/native, Java version, allocator property và môi trường deployment.
+**Do not take advice from another Netty version to conclude the default of your running environment.** When migrating, document the Netty version, NIO/native transport, Java version, allocator properties, and deployment environment.
 
-## 10. `buffer()`, `heapBuffer()`, `directBuffer()` và `ioBuffer()`
+## 10. `buffer()`, `heapBuffer()`, `directBuffer()`, and `ioBuffer()`
 
-### Chọn API theo mục đích sử dụng
+### Choosing an API by Intended Use
 
-| Tình huống | API khởi đầu thường hợp lý | Lý do |
+| Scenario | Usually Reasonable Starting API | Reason |
 |---|---|---|
-| Payload thông thường, không có yêu cầu memory cụ thể | `channel.alloc().buffer(size)` | Dùng policy của Channel |
-| Buffer sẽ tương tác thường xuyên với mảng byte Java | `channel.alloc().heapBuffer(size)` | Yêu cầu storage heap |
-| Đường I/O native có lợi từ direct memory, đã đo | `channel.alloc().directBuffer(size)` | Yêu cầu direct |
-| Buffer phục vụ socket I/O, muốn allocator/platform chọn | `channel.alloc().ioBuffer(size)` | Dùng preference phục vụ I/O |
-| Hợp nhất header và payload không muốn copy bytes | `channel.alloc().compositeBuffer(...)` | Cần quản lý ownership components |
-| Một unit test chỉ cần dữ liệu nhỏ | `Unpooled.wrappedBuffer(...)` hoặc allocator test | Đơn giản, dự đoán dễ |
-| Một message chứa dữ liệu cần snapshot độc lập | `Unpooled.copiedBuffer(...)` hoặc `copy()` | Bản sao lifetime riêng |
+| Normal payload, no specific memory requirement | `channel.alloc().buffer(size)` | Uses the Channel's policy |
+| Buffer will frequently interact with Java byte arrays | `channel.alloc().heapBuffer(size)` | Requests heap storage |
+| Native I/O path benefits from direct memory, measured | `channel.alloc().directBuffer(size)` | Requests direct storage |
+| Buffer for socket I/O, let allocator/platform choose | `channel.alloc().ioBuffer(size)` | Uses I/O-oriented preference |
+| Combine header and payload without copying bytes | `channel.alloc().compositeBuffer(...)` | Requires managing component ownership |
+| A unit test only needs small data | `Unpooled.wrappedBuffer(...)` or test allocator | Simple, predictable |
+| A message needs data in an independent snapshot | `Unpooled.copiedBuffer(...)` or `copy()` | Copy with independent lifetime |
 
-`ioBuffer` **thường ưu tiên** buffer phù hợp direct/native I/O nếu nền tảng/allocator hỗ trợ, nhưng không phải hợp đồng “luôn direct”. Hãy kiểm tra `isDirect()` nếu lựa chọn lưu trữ là một yêu cầu bắt buộc.
+`ioBuffer` **generally prefers** a buffer suitable for direct/native I/O if the platform/allocator supports it, but it is not an "always direct" contract. Check `isDirect()` if the storage choice is a strict requirement.
 
-### Các overload có ý nghĩa gì?
+### What Do the Overloads Mean?
 
 ```java
 ByteBuf a = allocator.buffer();
@@ -331,9 +331,9 @@ ByteBuf c = allocator.buffer(256, 4096);
 ByteBuf d = allocator.ioBuffer(1024, 8192);
 
 try {
-    // Chưa write thì chưa có 256 byte payload hợp lệ.
-    System.out.println(b.readableBytes()); // Thường là 0.
-    System.out.println(b.writableBytes()); // Ban đầu theo capacity.
+    // Nothing written yet, so there are not 256 valid payload bytes.
+    System.out.println(b.readableBytes()); // Usually 0.
+    System.out.println(b.writableBytes()); // Initially equal to capacity.
 
     c.writeByte(42);
     System.out.println(c.readableBytes()); // 1.
@@ -345,11 +345,11 @@ try {
 }
 ```
 
-`allocator` trong trích đoạn đã được khai báo trước. Hãy đặt `maxCapacity` phù hợp với giới hạn protocol và lượng memory chấp nhận được. Nếu request dài 4 MiB xuất hiện trong giao thức vốn chỉ cho phép 64 KiB, **đừng cấp buffer 4 MiB chỉ vì client khai length như vậy**.
+`allocator` in the snippet has been declared earlier. Set `maxCapacity` in line with protocol limits and acceptable memory usage. If a 4 MiB request arrives on a protocol that only permits 64 KiB, **do not allocate a 4 MiB buffer just because the client declared that length**.
 
-## 11. Capacity, maxCapacity và chi phí mở rộng
+## 11. Capacity, maxCapacity, and Expansion Overhead
 
-ByteBuf dùng các chỉ số:
+`ByteBuf` uses these indices:
 
 ```text
 0 <= readerIndex <= writerIndex <= capacity <= maxCapacity
@@ -358,42 +358,42 @@ readableBytes() = writerIndex - readerIndex
 writableBytes() = capacity - writerIndex
 ```
 
-Khi `writeBytes` cần thêm chỗ, ByteBuf có thể mở rộng capacity nếu implementation và maxCapacity cho phép. `ensureWritable(n)` yêu cầu có ít nhất `n` byte writable; nó **không ghi n byte payload**.
+When `writeBytes` needs more room, `ByteBuf` can expand capacity if the implementation and `maxCapacity` allow. `ensureWritable(n)` requests at least `n` writable bytes; it **does not write `n` payload bytes**.
 
-Ví dụ:
+Example:
 
 ```java
 ByteBuf buf = allocator.buffer(8, 64);
 
 try {
     buf.writeBytes(new byte[] {1, 2, 3, 4, 5, 6});
-    // reader=0, writer=6, capacity có thể là 8.
+    // reader=0, writer=6, capacity might be 8.
 
     int before = buf.capacity();
     buf.ensureWritable(20);
     int after = buf.capacity();
 
     System.out.println("capacity: " + before + " -> " + after);
-    System.out.println("readable=" + buf.readableBytes()); // Vẫn 6.
+    System.out.println("readable=" + buf.readableBytes()); // Still 6.
 
     buf.writeBytes(new byte[20]);
-    // Bây giờ mới có thêm 20 byte logical payload.
+    // Only now are there 20 additional logical payload bytes.
 } finally {
     buf.release();
 }
 ```
 
-Đừng dự đoán chính xác `after` chỉ bằng `8 + 20`: growth policy khác nhau theo allocator/phiên bản; API cần bảo đảm số byte writable, không nhất thiết chọn capacity đúng bằng minimum.
+Do not predict the exact value of `after` simply as `8 + 20`: growth policies vary by allocator/version; the API guarantees sufficient writable bytes, not choosing a capacity equal to the exact minimum.
 
-**Cấp quá ít** có thể gây nhiều lần mở rộng/copy; **cấp quá nhiều** làm tăng footprint, nhất là khi có hàng chục nghìn Channel và buffer per-connection. Ước lượng kích thước theo distribution của payload thực tế, đặt hard limit và đo.
+**Allocating too little** can cause many expansions/copies; **allocating too much** increases footprint, especially with tens of thousands of Channels and per-connection buffers. Estimate sizes from actual payload distributions, enforce hard limits, and measure.
 
-### `clear()` không giải phóng memory
+### `clear()` Does Not Free Memory
 
-`buf.clear()` chỉ đưa readerIndex/writerIndex về 0; nó không release reference, không hủy pooled allocation và không zero-fill backing bytes. `discardReadBytes()` dồn unread bytes về đầu nếu phù hợp, cũng không thay thế release. Với thông tin nhạy cảm, cần chính sách scrubbing/lifetime riêng; đừng coi reset index là xóa bí mật.
+`buf.clear()` only resets `readerIndex`/`writerIndex` to 0; it does not release a reference, cancel a pooled allocation, or zero-fill backing bytes. `discardReadBytes()` compacts unread bytes toward the front when appropriate, and likewise does not replace `release()`. For sensitive information, a dedicated scrubbing/lifetime policy is required; do not treat resetting indices as erasing secrets.
 
-## 12. Dùng allocator của Channel thay vì tự tạo bộ cấp phát trong handler
+## 12. Using the Channel's Allocator Instead of Creating Allocators per Handler
 
-Netty cho phép hỏi allocator từ Channel hoặc context:
+Netty lets you obtain the allocator from the Channel or context:
 
 ```java
 @Override
@@ -402,28 +402,28 @@ public void channelRead0(ChannelHandlerContext ctx, ByteBuf incoming) {
 
     ByteBuf reply = alloc.buffer(incoming.readableBytes());
 
-    // Sao chép nội dung readable vào buffer mới.
+    // Copy readable contents into the new buffer.
     reply.writeBytes(
         incoming, incoming.readerIndex(), incoming.readableBytes()
     );
 
-    // Sau writeAndFlush, ownership reply thuộc outbound pipeline.
+    // After writeAndFlush, reply ownership belongs to the outbound pipeline.
     ctx.writeAndFlush(reply)
         .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
 }
 ```
 
-Đoạn trên là trích đoạn trong `SimpleChannelInboundHandler<ByteBuf>`, dùng import `ByteBufAllocator` và `ChannelFutureListener`; `incoming` sẽ được auto-release khi callback kết thúc. Việc đọc bằng overload có `srcIndex`/`length` tránh thay đổi readerIndex của inbound.
+The snippet above is inside `SimpleChannelInboundHandler<ByteBuf>`, using imports `ByteBufAllocator` and `ChannelFutureListener`; `incoming` will be auto-released when the callback finishes. Reading via the overload taking `srcIndex`/`length` avoids mutating the inbound buffer's `readerIndex`.
 
-**`ctx.alloc()` / `ctx.channel().alloc()`** giúp tôn trọng allocator mà Channel đang dùng. Tạo `new PooledByteBufAllocator(...)` cho **mỗi request** là anti-pattern: có thể tạo thêm cấu trúc quản lý và memory cache không cần thiết.
+Using **`ctx.alloc()` / `ctx.channel().alloc()`** respects the allocator configured for the Channel. Creating `new PooledByteBufAllocator(...)` for **each request** is an anti-pattern: it can create unnecessary management structures and memory caches.
 
-Nếu cần allocator custom, cấu hình **tại ranh giới Channel/component**, tái sử dụng instance theo lifecycle và giám sát memory budget.
+If a custom allocator is needed, configure it **at the Channel/component boundary**, reuse the instance across its lifecycle, and monitor the memory budget.
 
-## 13. Cấu hình allocator trên Bootstrap và ServerBootstrap
+## 13. Configuring the Allocator on Bootstrap and ServerBootstrap
 
-Có thể đặt allocator trong `ChannelOption.ALLOCATOR`.
+You can set the allocator via `ChannelOption.ALLOCATOR`.
 
-### Client TCP
+### TCP Client
 
 ```java
 ByteBufAllocator alloc = PooledByteBufAllocator.DEFAULT;
@@ -435,9 +435,9 @@ Bootstrap client = new Bootstrap()
     .handler(new ClientInitializer());
 ```
 
-`clientGroup` và `ClientInitializer` phải được ứng dụng định nghĩa. Sau khi connect, có thể lấy `channel.alloc()` để cấp outbound request.
+`clientGroup` and `ClientInitializer` must be defined by the application. After connecting, `channel.alloc()` can be used to allocate outbound requests.
 
-### TCP server: phân biệt listener và accepted child
+### TCP Server: Distinguishing Listener and Accepted Child
 
 ```java
 ByteBufAllocator alloc = PooledByteBufAllocator.DEFAULT;
@@ -449,30 +449,30 @@ ServerBootstrap server = new ServerBootstrap()
     .childHandler(new ChannelInitializer<SocketChannel>() {
         @Override
         protected void initChannel(SocketChannel child) {
-            // alloc() của mỗi accepted child theo ChannelConfig.
+            // Each accepted child's alloc() follows ChannelConfig.
             ByteBufAllocator childAlloc = child.alloc();
             child.pipeline().addLast(new BusinessHandler(childAlloc));
         }
     });
 ```
 
-`bossGroup`, `workerGroup` và `BusinessHandler` là thành phần ứng dụng minh họa. `childOption(...)` áp dụng option cho **TCP accepted child Channel**; `option(...)` của `ServerBootstrap` áp dụng cho **listening server Channel**. Nếu mục tiêu là buffer I/O của các kết nối client vừa accept, không được tùy tiện thay `childOption` bằng `option` rồi giả định hiệu lực giống nhau.
+`bossGroup`, `workerGroup`, and `BusinessHandler` are illustrative application components. `childOption(...)` applies options to **TCP accepted child Channels**; `option(...)` on `ServerBootstrap` applies to the **listening server Channel**. If the goal is I/O buffers for newly accepted client connections, do not casually replace `childOption` with `option` and assume the effect is the same.
 
-### Hai option rất dễ bị nhầm
+### Options That Are Often Confused
 
-| Tùy chọn | Loại đối tượng | Tác động |
+| Option | Object Type | Effect |
 |---|---|---|
-| `ChannelOption.ALLOCATOR` | `ByteBufAllocator` | Cấp phát ByteBuf dùng bởi Channel/pipeline khi hỏi allocator |
-| `ChannelOption.RCVBUF_ALLOCATOR` | `RecvByteBufAllocator` | Điều khiển chiến lược ước lượng/kích thước buffer nhận inbound ở một số transport |
-| `ChannelOption.SO_RCVBUF` | Socket option (số nguyên) | Gợi ý kích thước receive buffer của **kernel socket** |
-| `ChannelOption.SO_SNDBUF` | Socket option (số nguyên) | Gợi ý kích thước send buffer của kernel |
-| `ChannelOption.WRITE_BUFFER_WATER_MARK` | `WriteBufferWaterMark` | Tín hiệu low/high cho pending outbound writability của Channel |
+| `ChannelOption.ALLOCATOR` | `ByteBufAllocator` | Allocates `ByteBuf` used by the Channel/pipeline when querying the allocator |
+| `ChannelOption.RCVBUF_ALLOCATOR` | `RecvByteBufAllocator` | Controls the inbound receive-buffer size estimation/sizing strategy in some transports |
+| `ChannelOption.SO_RCVBUF` | Socket option (integer) | Hints the **kernel socket** receive buffer size |
+| `ChannelOption.SO_SNDBUF` | Socket option (integer) | Hints the kernel send buffer size |
+| `ChannelOption.WRITE_BUFFER_WATER_MARK` | `WriteBufferWaterMark` | Low/high signals for pending outbound writability of the Channel |
 
-Đặt `SO_RCVBUF=65536` **không** có nghĩa mỗi `ByteBufAllocator.buffer()` được cấp capacity 65536. `RecvByteBufAllocator` cũng **không** tương đương pooled memory allocator. Cần phân biệt tầng **application buffer**, **transport read sizing** và **OS socket buffer**.
+Setting `SO_RCVBUF=65536` does **not** mean every `ByteBufAllocator.buffer()` gets capacity 65536. `RecvByteBufAllocator` is also **not** equivalent to a pooled memory allocator. Distinguish between the **application buffer**, **transport read sizing**, and **OS socket buffer** layers.
 
-## 14. Ví dụ độc lập: quan sát allocator, heap/direct và refCnt
+## 14. Standalone Example: Observing Allocator, Heap/Direct, and refCnt
 
-Lưu `AllocatorChoicesDemo.java` trong dự án dùng Netty 4.1.x. Chương trình chạy không cần mạng, tạo buffer qua pooled/unpooled allocator, ghi/đọc và giải phóng ngay.
+Save `AllocatorChoicesDemo.java` in a project using Netty 4.1.x. The program runs without networking, creates buffers via pooled/unpooled allocators, writes/reads, and releases immediately.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -509,7 +509,7 @@ public final class AllocatorChoicesDemo {
                 name, buffer.capacity(), buffer.readableBytes()
             );
         } finally {
-            // inspect() được trao ownership của buffer.
+            // inspect() is handed ownership of the buffer.
             buffer.release();
         }
     }
@@ -537,24 +537,24 @@ public final class AllocatorChoicesDemo {
 }
 ```
 
-Đầu ra không cần giống hệt giữa JVM/OS/Netty version: class name, capacity sau `ensureWritable` và `isDirect()` của `ioBuffer` có thể khác. Điều phải xác minh là **heapBuffer cấp heap**, **directBuffer cấp direct**, `readableBytes` chỉ phản ánh bytes đã ghi, và cuối cùng mỗi buffer được release một lần theo ownership.
+Output need not be identical across JVM/OS/Netty versions: class names, capacity after `ensureWritable`, and `isDirect()` for `ioBuffer` may differ. What must be verified is that **`heapBuffer` allocates heap**, **`directBuffer` allocates direct**, `readableBytes` reflects only written bytes, and finally each buffer is released once according to ownership.
 
-### Kiểm tra nhanh kết quả
+### Quick Result Check
 
-Với chuỗi UTF-8 `netty` dài năm byte:
+With the five-byte UTF-8 string `netty`:
 
 ```text
-Ngay sau allocation:     reader=0, writer=0, readable=0
-Sau writeBytes("netty"): reader=0, writer=5, readable=5
-Sau ensureWritable(32):  reader=0, writer=5, readable=5
-Sau release cuối:        không còn được đọc/ghi buffer đó
+Immediately after allocation: reader=0, writer=0, readable=0
+After writeBytes("netty"):    reader=0, writer=5, readable=5
+After ensureWritable(32):     reader=0, writer=5, readable=5
+After final release:          buffer may no longer be read or written
 ```
 
-Dùng `isDirect()` để xem vùng lưu trữ và đo tổng memory riêng; không coi `refCnt()==1` là bằng chứng đã chọn pool/unpool nào.
+Use `isDirect()` to inspect the storage region and measure total memory separately; do not treat `refCnt()==1` as proof of which pooled/unpooled strategy was selected.
 
-## 15. Reference counting và quyền sở hữu sau cấp phát
+## 15. Reference Counting and Ownership After Allocation
 
-`ByteBuf` thông thường bắt đầu với `refCnt()==1`. Allocator giúp tạo buffer, nhưng **không tự release cho ứng dụng** khi bạn đã nhận quyền sở hữu.
+A typical `ByteBuf` starts with `refCnt()==1`. The allocator creates the buffer, but **does not release it automatically for the application** once you take ownership.
 
 ```java
 ByteBuf buf = channel.alloc().buffer(128);
@@ -567,7 +567,7 @@ try {
 }
 ```
 
-`encodeLocally` và `inspectLocally` là hàm ứng dụng tự định nghĩa, giả định **không chuyển ownership**. Nếu chuyển buffer cho pipeline, pattern khác:
+`encodeLocally` and `inspectLocally` are application-defined methods assumed **not to transfer ownership**. If passing the buffer into the pipeline, the pattern differs:
 
 ```java
 ByteBuf outbound = channel.alloc().ioBuffer(64, 1024);
@@ -581,23 +581,23 @@ channel.writeAndFlush(outbound)
         }
     });
 
-// Không outbound.release() ở đây: đã transfer ownership.
+// Do not call outbound.release() here: ownership has been transferred.
 ```
 
-Các quy tắc:
+Rules:
 
-1. **Allocate → owner:** caller nhận reference ban đầu.
-2. **Consume locally:** owner release trong `finally` sau xử lý.
-3. **Forward/write:** owner chuyển reference sang downstream/outbound; không release lại.
-4. **Share:** thêm reference bằng `retain()`/`retainedDuplicate()`, hoặc copy để có buffer độc lập.
-5. **Cancel/offline queue:** nếu application vẫn giữ buffer và chưa transfer, phải release trong nhánh hủy.
-6. **Close/timeout/error:** cleanup phải giải phóng mọi buffer còn thuộc application queue/request state.
+1. **Allocate → owner:** the caller receives the initial reference.
+2. **Consume locally:** the owner releases in `finally` after processing.
+3. **Forward/write:** the owner transfers the reference downstream/outbound; do not release again.
+4. **Share:** add a reference with `retain()`/`retainedDuplicate()`, or copy to obtain an independent buffer.
+5. **Cancel/offline queue:** if the application still holds the buffer and has not transferred it, it must release on cancellation paths.
+6. **Close/timeout/error:** cleanup must release all buffers still belonging to application queues/request state.
 
-Không dùng `refCnt()` để “đoán” có quyền release hay không khi ownership bị thiết kế mơ hồ. Ngay cả khi refCnt lớn hơn 1, bạn vẫn chỉ được trả reference mà bạn sở hữu.
+Do not use `refCnt()` to "guess" whether you have the right to release when ownership is poorly designed. Even if `refCnt` is greater than 1, you may only release the reference you actually own.
 
-## 16. Allocator và SimpleChannelInboundHandler
+## 16. Allocator and SimpleChannelInboundHandler
 
-`SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release inbound message mà handler nhận và xử lý sau `channelRead0`. Vì vậy code echo thường cần một **reference giữ lại** nếu muốn đưa cùng dữ liệu sang outbound:
+`SimpleChannelInboundHandler<ByteBuf>` by default auto-releases the inbound message it receives and handles after `channelRead0`. Thus, echo code typically needs a **retained reference** if forwarding the same data outbound:
 
 ```java
 @Override
@@ -608,12 +608,12 @@ protected void channelRead0(ChannelHandlerContext ctx,
     ctx.writeAndFlush(reply)
         .addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
 
-    // inbound sẽ được auto-release.
-    // reply đã được transfer cho outbound.
+    // inbound will be auto-released.
+    // reply has been transferred to outbound.
 }
 ```
 
-Nếu muốn copy độc lập thay vì chia sẻ backing bytes:
+If you want an independent copy instead of sharing backing bytes:
 
 ```java
 @Override
@@ -623,7 +623,7 @@ protected void channelRead0(ChannelHandlerContext ctx,
         inbound.readableBytes()
     );
 
-    // Sao chép vùng readable, không làm lệch readerIndex inbound.
+    // Copy the readable region without shifting inbound's readerIndex.
     reply.writeBytes(
         inbound, inbound.readerIndex(), inbound.readableBytes()
     );
@@ -633,25 +633,25 @@ protected void channelRead0(ChannelHandlerContext ctx,
 }
 ```
 
-**Đánh đổi:** `retainedDuplicate` thường tránh copy nhưng chia sẻ nội dung và có ràng buộc lifetime; `alloc().buffer + writeBytes` tạo buffer mới, có thể dễ quản lý khi cần sửa payload/đưa sang thread khác, nhưng tốn memory/copy.
+**Trade-off:** `retainedDuplicate` usually avoids copying but shares contents and introduces lifetime coupling; `alloc().buffer + writeBytes` creates a new buffer, which can be easier to manage when modifying the payload or moving to another thread, at the cost of memory/copying.
 
-**Đừng quên:** `ChannelInboundHandlerAdapter` **không** auto-release message mà nó tiêu thụ. Người viết handler phải `ReferenceCountUtil.release(msg)` ở đúng nhánh hoặc chuyển ownership bằng `ctx.fireChannelRead(msg)`. Không thực hiện double release vì nhầm hai base class.
+**Do not forget:** `ChannelInboundHandlerAdapter` does **not** auto-release messages it consumes. Handler authors must call `ReferenceCountUtil.release(msg)` on the proper branches or transfer ownership with `ctx.fireChannelRead(msg)`. Do not double-release by confusing the two base classes.
 
-## 17. CompositeByteBuf: kết hợp nhiều vùng mà hạn chế copy
+## 17. CompositeByteBuf: Combining Multiple Regions While Limiting Copies
 
-Khi cần tạo frame gồm header và payload, đôi lúc không muốn copy toàn bộ payload vào buffer mới. `CompositeByteBuf` cho phép biểu diễn nhiều component dưới một buffer logic.
+When constructing a frame consisting of a header and payload, you sometimes do not want to copy the entire payload into a new buffer. `CompositeByteBuf` lets you represent multiple components as a single logical buffer.
 
 ```text
 Logical CompositeByteBuf:
-  [4 byte header] + [N byte payload] + [optional trailer]
+  [4-byte header] + [N-byte payload] + [optional trailer]
            |                |
       component A       component B
 
-Sử dụng indices logic của composite
-nhưng dữ liệu có thể nằm ở nhiều backing buffers.
+Uses the composite's logical indices
+while data may reside across multiple backing buffers.
 ```
 
-Ví dụ trích đoạn với các biến đã được khai báo:
+Snippet example with previously declared variables:
 
 ```java
 ByteBuf header = alloc.buffer(4, 4);
@@ -661,41 +661,41 @@ header.writeInt(3);
 body.writeBytes(new byte[] {'c', 'a', 't'});
 
 CompositeByteBuf frame = alloc.compositeBuffer(2);
-// Giả định addComponents thành công.
+// Assumes addComponents succeeds.
 frame.addComponents(true, header, body);
 
-// addComponents bàn giao quyền sở hữu các component cho composite.
-// Không header.release()/body.release() riêng sau thành công.
-channel.writeAndFlush(frame); // Bàn giao composite cho outbound.
+// addComponents transfers ownership of the components to the composite.
+// Do not call header.release()/body.release() separately after success.
+channel.writeAndFlush(frame); // Hands over composite to outbound.
 ```
 
-Cần import `CompositeByteBuf`; `alloc` và `channel` do ứng dụng cung cấp. Đoạn này minh họa **đường thành công**. Trong code sản phẩm, nếu tạo header/body nhưng add component hoặc write không thành công **trước khi ownership được chuyển**, phải release những buffer còn do caller sở hữu; theo dõi rõ từng bước để tránh double release khi composite đã nhận một phần component.
+Requires importing `CompositeByteBuf`; `alloc` and `channel` are provided by the application. This snippet illustrates the **happy path**. In production code, if header/body are created but adding components or writing fails **before ownership is transferred**, you must release any buffers still owned by the caller; track each step explicitly to avoid double release when the composite has already accepted some components.
 
-Lợi ích tiềm năng: tránh copy toàn bộ dữ liệu lớn. Hạn chế:
+Potential benefits: avoids copying large payloads. Limitations:
 
-- Nhiều component khiến xử lý indices, I/O vector và codec phức tạp hơn.
-- Một số thao tác cần vùng nhớ liên tục có thể phải **consolidate** và copy.
-- TLS/compression/encoder có thể tạo buffer mới, nên không đảm bảo “zero-copy từ ứng dụng đến socket”.
-- Nếu composite giữ các component rất lớn trong queue, memory vẫn bị giữ tới khi release/transfer hoàn tất.
-- Cấu trúc component có ownership riêng; không release input component sau khi đã bàn giao cho composite.
+- Multiple components complicate index handling, I/O vectors, and codecs.
+- Operations requiring contiguous memory may have to **consolidate** and copy.
+- TLS/compression/encoders may create new buffers, so "zero-copy from application to socket" is not guaranteed.
+- If a composite holds very large components in a queue, memory remains pinned until release/transfer completes.
+- Component structures have their own ownership rules; do not release input components after handing them over to the composite.
 
-### Khi nào copy tốt hơn composite?
+### When Is Copying Better Than Composite?
 
-Với payload nhỏ hoặc ít component, một buffer liên tục có thể đơn giản và nhanh hơn. Nếu tính chi phí tổng gồm allocator, component bookkeeping, network/TLS và số syscall, kết quả có thể khác dự đoán. Dùng benchmark đại diện workload và xem tỷ lệ frame sizes thực tế.
+For small payloads or few components, a single contiguous buffer can be simpler and faster. When accounting for total cost including allocator, component bookkeeping, network/TLS, and syscall count, results may differ from intuition. Use benchmarks representative of your workload and examine real frame size distributions.
 
-## 18. TCP Echo hoàn chỉnh dùng Channel allocator
+## 18. Complete TCP Echo Using the Channel Allocator
 
-Demo dưới đây dùng API Netty 4.1.x trên Java NIO. Một TCP server bind loopback vào port do OS chọn; một TCP client kết nối, cấp phát payload bằng **`client.alloc().ioBuffer(...)`**, gửi frame length-prefixed, nhận Echo.
+The demo below uses the Netty 4.1.x API on Java NIO. A TCP server binds loopback on an OS-assigned port; a TCP client connects, allocates its payload via **`client.alloc().ioBuffer(...)`**, sends a length-prefixed frame, and receives the Echo.
 
-Đặc điểm:
+Characteristics:
 
-- Cấu hình `ChannelOption.ALLOCATOR` cho accepted child và client Channel bằng `PooledByteBufAllocator.DEFAULT`.
-- `LengthFieldBasedFrameDecoder` tách frame dài tối đa 2.048 byte; `LengthFieldPrepender` thêm header outbound 4 byte.
-- Server `SimpleChannelInboundHandler<ByteBuf>` giữ một reference mới cho echo bằng `retainedDuplicate()`.
-- Client nhận dữ liệu trong callback; `CountDownLatch` chỉ được đợi ở thread `main`.
-- Đóng Channel và EventLoopGroup có kiểm soát; không chặn EventLoop.
+- Configures `ChannelOption.ALLOCATOR` for accepted child and client Channels using `PooledByteBufAllocator.DEFAULT`.
+- `LengthFieldBasedFrameDecoder` splits frames up to 2,048 bytes; `LengthFieldPrepender` adds a 4-byte outbound header.
+- The server `SimpleChannelInboundHandler<ByteBuf>` retains a new reference for the echo using `retainedDuplicate()`.
+- The client receives data in a callback; `CountDownLatch` is awaited only on the `main` thread.
+- Closes Channels and EventLoopGroups cleanly without blocking the EventLoop.
 
-Lưu file `AllocatorTcpEchoDemo.java` trong project có dependency Netty 4.1.x:
+Save `AllocatorTcpEchoDemo.java` in a project with Netty 4.1.x dependencies:
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -758,7 +758,7 @@ public final class AllocatorTcpEchoDemo {
                 });
 
             listener = server.bind("127.0.0.1", 0)
-                .sync()     // Chỉ blocking trong main.
+                .sync()     // Blocking only in main.
                 .channel();
             int port = ((InetSocketAddress)
                 listener.localAddress()).getPort();
@@ -792,8 +792,8 @@ public final class AllocatorTcpEchoDemo {
                 request.capacity()
             );
 
-            // Đã chuyển request vào outbound pipeline:
-            // không release lại trong main.
+            // Request handed off to outbound pipeline:
+            // do not release again in main.
             ChannelFuture sent = client.writeAndFlush(request);
             sent.addListener((ChannelFutureListener) result -> {
                 if (!result.isSuccess()) {
@@ -833,8 +833,8 @@ public final class AllocatorTcpEchoDemo {
                 inbound.refCnt()
             );
 
-            // Inbound được auto-release khi callback kết thúc.
-            // Outbound cần reference mới để tiếp tục sống.
+            // Inbound is auto-released when callback finishes.
+            // Outbound needs a new reference to stay alive.
             ByteBuf echo = inbound.retainedDuplicate();
 
             ctx.writeAndFlush(echo)
@@ -871,7 +871,7 @@ public final class AllocatorTcpEchoDemo {
             System.out.println("Client received: " +
                 reply.toString(CharsetUtil.UTF_8));
             received.countDown();
-            // reply được SimpleChannelInboundHandler auto-release.
+            // reply is auto-released by SimpleChannelInboundHandler.
         }
 
         @Override
@@ -884,7 +884,7 @@ public final class AllocatorTcpEchoDemo {
 }
 ```
 
-Đầu ra **minh họa**, không phải snapshot từ một hệ thống thật:
+**Illustrative** output, not a snapshot from a real system:
 
 ```text
 Outbound direct=true readable=14 capacity=64
@@ -892,15 +892,15 @@ Server buffer direct=true readable=14 refCnt=1
 Client received: allocator-demo
 ```
 
-Các trường `direct`, `capacity` hoặc `refCnt` có thể khác theo allocator/derived view/Netty version. Điều cần học là: dữ liệu đã ghi chỉ dài `readableBytes()`, allocator được lấy từ Channel, quyền sở hữu outbound được transfer đúng chỗ và không có blocking I/O trong handler.
+Fields such as `direct`, `capacity`, or `refCnt` may vary by allocator/derived view/Netty version. The key takeaways are: written data is only `readableBytes()` long, the allocator is obtained from the Channel, outbound ownership is transferred properly, and there is no blocking I/O in the handlers.
 
-**Chạy thử trong môi trường của bạn:** Netty dependency đúng phiên bản, Java tương thích, port loopback được phép bind. Demo không có TLS/auth hoặc production-grade retry/timeout logic, nên không dùng nguyên trạng để tiếp nhận client không tin cậy.
+**Trying it in your environment:** requires a matching Netty dependency version, compatible Java, and permission to bind a loopback port. The demo lacks TLS/auth or production-grade retry/timeout logic, so do not use it as-is for untrusted clients.
 
-## 19. Kiểm thử allocator trong EmbeddedChannel
+## 19. Testing the Allocator in EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra handler sử dụng allocator của Channel và trả quyền sở hữu đúng cách mà không mở TCP socket. Ví dụ dưới đây ép allocator unpooled ưu tiên heap trong test, gửi một `ByteBuf` inbound, nhận một `ByteBuf` outbound mới rồi giải phóng nó.
+`EmbeddedChannel` helps verify that handlers use the Channel's allocator and release ownership properly without opening a TCP socket. The example below forces an unpooled heap-preferring allocator in the test, writes an inbound `ByteBuf`, reads the new outbound `ByteBuf`, and releases it.
 
-Lưu file `AllocatorEmbeddedCheck.java`:
+Save `AllocatorEmbeddedCheck.java`:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -926,12 +926,12 @@ public final class AllocatorEmbeddedCheck {
                         inbound, inbound.readerIndex(), size
                     );
                     ctx.writeAndFlush(outbound);
-                    // inbound sẽ auto-release.
+                    // inbound will be auto-released.
                 }
             }
         );
 
-        // ChannelConfig dùng allocator do bài test chỉ định.
+        // ChannelConfig uses the allocator specified by the test.
         channel.config().setAllocator(
             new UnpooledByteBufAllocator(false)
         );
@@ -941,7 +941,7 @@ public final class AllocatorEmbeddedCheck {
                 "PING", CharsetUtil.UTF_8
             );
 
-            channel.writeInbound(input); // Ownership thuộc pipeline.
+            channel.writeInbound(input); // Ownership belongs to pipeline.
 
             ByteBuf output = channel.readOutbound();
             if (output == null) {
@@ -956,7 +956,7 @@ public final class AllocatorEmbeddedCheck {
                     );
                 }
             } finally {
-                // Test đã lấy ownership từ readOutbound().
+                // Test took ownership from readOutbound().
                 output.release();
             }
 
@@ -970,21 +970,21 @@ public final class AllocatorEmbeddedCheck {
 }
 ```
 
-Test kiểm tra: handler sử dụng `ctx.alloc()`, output được cấp heap một cách tường minh, input được auto-release, test release output sau khi đọc. Nó **không chứng minh** allocator pooled thật giảm latency hoặc direct memory của JVM không thể leak; các câu hỏi đó cần integration test/stress test và số liệu phù hợp.
+The test verifies: the handler uses `ctx.alloc()`, output is explicitly heap-allocated, input is auto-released, and the test releases the output after reading. It does **not prove** that a real pooled allocator reduces latency or that JVM direct memory cannot leak; those questions require integration/stress tests and proper metrics.
 
-### Các ca kiểm thử nên bổ sung
+### Additional Test Cases to Add
 
-1. Tạo buffer với `initialCapacity` nhỏ và `maxCapacity` có giới hạn, thử `ensureWritable` và kiểm tra lỗi nếu vượt max.
-2. Với `UnpooledByteBufAllocator(false)`, kiểm tra `heapBuffer`/`directBuffer` phản ánh đúng `isDirect`.
-3. Với `PooledByteBufAllocator.DEFAULT`, cấp/release nhiều buffer nhưng **không** khẳng định memory metric lập tức về 0.
-4. Đóng Channel trước khi handler xử lý hết outbound, bảo đảm buffer chưa write do application sở hữu được release.
-5. Dùng `EmbeddedChannel` test `SimpleChannelInboundHandler` auto-release và retained echo.
-6. Test worker pool từ chối task và request timeout, bảo đảm không giữ direct ByteBuf vô hạn trong queue ứng dụng.
-7. Kiểm tra không có giá trị hoặc secret cũ xuất hiện trong message mới khi ByteBuf được tái sử dụng.
+1. Create a buffer with small `initialCapacity` and bounded `maxCapacity`, call `ensureWritable`, and verify failure when exceeding max.
+2. With `UnpooledByteBufAllocator(false)`, verify `heapBuffer`/`directBuffer` reflect `isDirect` accurately.
+3. With `PooledByteBufAllocator.DEFAULT`, allocate/release many buffers but **do not** assert that memory metrics immediately drop to 0.
+4. Close the Channel before the handler finishes outbound processing, ensuring unwritten buffers still owned by the application are released.
+5. Use `EmbeddedChannel` to test `SimpleChannelInboundHandler` auto-release and retained echo.
+6. Test worker pool task rejection and request timeouts, ensuring direct `ByteBuf` instances are not retained indefinitely in application queues.
+7. Verify that stale values or secrets do not appear in new messages when a `ByteBuf` is reused.
 
-## 20. Pooled allocator metrics: đo đúng ý nghĩa của bộ nhớ
+## 20. Pooled Allocator Metrics: Measuring the True Meaning of Memory
 
-Netty cung cấp metric cho allocator. Với `PooledByteBufAllocator` trong Netty 4.1.x, có thể xem `PooledByteBufAllocatorMetric`:
+Netty provides metrics for allocators. For `PooledByteBufAllocator` in Netty 4.1.x, you can inspect `PooledByteBufAllocatorMetric`:
 
 ```java
 import io.netty.buffer.PooledByteBufAllocator;
@@ -1001,48 +1001,48 @@ System.out.println("usedHeapMemory=" + metric.usedHeapMemory());
 System.out.println("usedDirectMemory=" + metric.usedDirectMemory());
 ```
 
-**Quan trọng:** các chỉ số này phản ánh cách allocator thống kê memory theo implementation; không mặc định là tổng byte **đang readable** hay tổng capacity của **những ByteBuf còn sống**. Pool có thể tiếp tục giữ chunks/arenas để tái sử dụng sau khi mọi request của một giai đoạn đã hoàn thành.
+**Important:** these values reflect how the allocator accounts for memory per its implementation; by default they are not total **readable** bytes or total capacity of **live `ByteBuf` instances**. The pool may continue retaining chunks/arenas for reuse after all requests in a phase have completed.
 
-Đừng suy:
+Do not assume:
 
 ```text
-usedDirectMemory không về 0 sau release => chắc chắn leak
+usedDirectMemory does not return to 0 after release => definite leak
 ```
 
-Thay bằng câu hỏi:
+Instead, ask:
 
-- Memory tăng mãi theo số message dù tải và số Channel đã ổn định?
-- Khi dừng producer và hoàn tất pending requests, buffer sở hữu bởi ứng dụng còn ở đâu?
-- Pool memory có tiến đến một mức ổn định hay tăng không giới hạn?
-- RSS/container memory/GC/direct memory cùng thay đổi thế nào?
-- Có còn những reference được giữ trong async worker queue, timer, reorder buffer hay attribute không?
-- Leak detector có cảnh báo buffer không release trên nhánh lỗi/hủy nào?
+- Does memory keep growing with message count even when load and Channel count have stabilized?
+- When producers stop and pending requests complete, where are application-owned buffers still held?
+- Does pool memory converge to a steady plateau or grow unboundedly?
+- How do RSS/container memory/GC/direct memory change together?
+- Are references still held in async worker queues, timers, reorder buffers, or attributes?
+- Does the leak detector warn about unreleased buffers on any error/cancellation branch?
 
-### Metrics cần nhìn cùng nhau
+### Metrics to Observe Together
 
-| Metric/quan sát | Ý nghĩa |
+| Metric / Observation | Meaning |
 |---|---|
-| Heap use và GC pause | Chi phí quản lý object/buffer trên heap |
-| Direct/native memory | RAM ngoài heap dùng cho I/O và phần native khác |
-| Pooled allocator used heap/direct memory | Footprint theo kế toán của allocator |
-| Số connection active/closing | Quy mô state và receive/outbound queues |
-| Pending outbound bytes và `isWritable()` | Client chậm/backpressure |
-| In-flight requests/worker tasks | Dữ liệu còn được ứng dụng giữ |
-| Tỷ lệ allocation/reallocation và phân bố size | Độ phù hợp của lựa chọn capacity/allocator |
-| Throughput, p95/p99 latency | Tác động hiệu năng end-to-end |
-| Leak warnings và crash/OOM | Triệu chứng cần truy dấu theo ownership |
+| Heap usage and GC pauses | Cost of managing objects/buffers on the heap |
+| Direct/native memory | Off-heap RAM used for I/O and other native components |
+| Pooled allocator used heap/direct memory | Footprint according to the allocator's accounting |
+| Active/closing connection counts | Scale of state and receive/outbound queues |
+| Pending outbound bytes and `isWritable()` | Slow clients / backpressure |
+| In-flight requests/worker tasks | Data still retained by the application |
+| Allocation/reallocation rate and size distribution | Suitability of capacity/allocator choices |
+| Throughput, p95/p99 latency | End-to-end performance impact |
+| Leak warnings and crashes/OOM | Symptoms requiring ownership tracing |
 
-Đừng dùng `ChannelId` riêng của từng connection làm label metric ở quy mô lớn; nó gây **high cardinality**. Dùng log/trace để theo dõi ChannelId, metric nên gom theo nhóm kích thước/transport/loại request và trạng thái.
+Do not use each connection's individual `ChannelId` as a metric label at scale; it causes **high cardinality**. Use logs/traces to track `ChannelId`, while metrics should aggregate by size bucket, transport, request type, and state.
 
-## 21. Leak detection và giám sát lifetime
+## 21. Leak Detection and Lifetime Monitoring
 
-`ResourceLeakDetector` hỗ trợ phát hiện một số trường hợp `ByteBuf` bị bỏ quên release. Trong test hoặc đợt debug chuyên biệt, có thể bật:
+`ResourceLeakDetector` helps detect certain cases where a `ByteBuf` is forgotten and not released. In tests or dedicated debugging runs, you can enable:
 
 ```text
 -Dio.netty.leakDetection.level=advanced
 ```
 
-Hoặc theo API tương ứng:
+Or via the corresponding API:
 
 ```java
 ResourceLeakDetector.setLevel(
@@ -1050,42 +1050,42 @@ ResourceLeakDetector.setLevel(
 );
 ```
 
-Cần import `io.netty.util.ResourceLeakDetector`. Chế độ kiểm tra sâu có overhead, nhất là khi số allocation lớn; nên dùng hợp lý cho môi trường phát triển/kiểm thử hoặc đợt chẩn đoán có kiểm soát.
+Requires importing `io.netty.util.ResourceLeakDetector`. Deep inspection modes incur overhead, especially at high allocation rates; use them appropriately in development/test environments or controlled diagnostics.
 
-**Không có cảnh báo leak không chứng minh không leak.** Detector có thể sampling, chỉ ghi nhận khi object đủ điều kiện GC, hoặc test chưa chạm nhánh lỗi. Ngược lại, nhiều ByteBuf còn refCnt hợp lệ nhưng bị giữ quá lâu trong queue vẫn làm memory tăng mà chưa chắc bị đánh dấu là leak.
+**No leak warnings does not prove there is no leak.** The detector may sample, only record when an object becomes eligible for GC, or tests might not exercise error branches. Conversely, many `ByteBuf` instances with valid `refCnt` held too long in queues still raise memory without necessarily being flagged as leaks.
 
-### Sơ đồ truy vết ownership
+### Ownership Tracing Diagram
 
 ```mermaid
 flowchart TD
-    A["Một ByteBuf được allocator cấp"] --> B{"Ứng dụng có giữ không?"}
-    B -- "Có" --> C["Owner phải release hoặc transfer"]
-    B -- "Không, đã transfer" --> D["Pipeline / next owner chịu trách nhiệm"]
-    C --> E{"Có thêm retain/copy?"}
-    E -- "Có" --> F["Thêm owner -> thêm cleanup"]
-    E -- "Không" --> G["Release khi xong"]
-    D --> H["Pipeline release khi tiêu thụ xong"]
+    A["A ByteBuf is allocated by the allocator"] --> B{"Does the application keep it?"}
+    B -- "Yes" --> C["Owner must release or transfer"]
+    B -- "No, transferred" --> D["Pipeline / next owner is responsible"]
+    C --> E{"Additional retain/copy?"}
+    E -- "Yes" --> F["Additional owner -> additional cleanup"]
+    E -- "No" --> G["Release when done"]
+    D --> H["Pipeline releases when consumption finishes"]
     F --> G
-    H --> I["Bộ nhớ có thể được trả về pool"]
+    H --> I["Memory can be returned to the pool"]
     G --> I
 ```
 
-Để điều tra leak, lập bảng mọi đường xử lý: success, connect/bind fail, write fail, timeout, Channel close, worker reject, task cancel, pool shutdown và reconnect. Mỗi buffer/retained reference cần có **đường dọn rõ ràng**.
+To investigate leaks, list every execution path: success, connect/bind failure, write failure, timeout, Channel close, worker rejection, task cancellation, pool shutdown, and reconnect. Every buffer or retained reference must have a **clear cleanup path**.
 
-## 22. Allocator và an toàn dữ liệu
+## 22. Allocator and Data Safety
 
-Allocator pooled có thể tái sử dụng backing memory. Khi một buffer được cấp lại, **không giả định toàn bộ vùng writable đã được xóa bằng 0**. Điều này đặc biệt quan trọng nếu code tăng `writerIndex` quá vùng byte thực sự đã ghi rồi gửi đi.
+A pooled allocator can reuse backing memory. When a buffer is reallocated, **do not assume the entire writable region has been zeroed**. This is especially critical if code advances `writerIndex` past the bytes actually written and then sends it.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 ByteBuf b = alloc.buffer(64);
 b.setByte(0, 'A');
-b.writerIndex(64); // SAI: công bố cả vùng chưa được khởi tạo.
+b.writerIndex(64); // WRONG: exposes the entire uninitialized region.
 channel.writeAndFlush(b);
 ```
 
-Mẫu đúng:
+Correct pattern:
 
 ```java
 ByteBuf b = alloc.buffer(64);
@@ -1093,34 +1093,34 @@ b.writeByte('A');
 channel.writeAndFlush(b); // readableBytes = 1.
 ```
 
-Đừng nhầm:
+Do not confuse:
 
-- `clear()`: reset reader/writer indices, **không** xóa bytes vật lý.
-- `release()`: trả quyền sở hữu storage, **không** bảo đảm scrub dữ liệu nhạy cảm.
-- `capacity()`: độ dài vùng có thể dùng, **không** phải độ dài payload hợp lệ.
-- `readableBytes()`: số bytes được công bố là unread trong logic ByteBuf, vẫn cần validate protocol.
-- `isDirect()`: mô tả vị trí storage, **không** phải chỉ báo dữ liệu đã được mã hóa an toàn.
+- `clear()`: resets reader/writer indices; does **not** erase physical bytes.
+- `release()`: returns storage ownership; does **not** guarantee scrubbing of sensitive data.
+- `capacity()`: length of usable storage; **not** valid payload length.
+- `readableBytes()`: number of unread bytes logically exposed by the `ByteBuf`; still requires protocol validation.
+- `isDirect()`: describes storage location; **not** an indicator that data is safely encrypted.
 
-Nếu dữ liệu có bí mật như token/khóa, cần chính sách giữ tối thiểu, không log plaintext, xác định ai có thể tiếp cận memory dump và cân nhắc zeroing được thực hiện đúng lúc khi ứng dụng còn sở hữu buffer. Zeroing riêng cũng phải được thiết kế cẩn thận với shared views và lifecycle; **TLS không thay thế kiểm soát lifetime của plaintext buffer** trong application.
+If data contains secrets such as tokens or keys, enforce a minimal retention policy, avoid logging plaintext, identify who can access memory dumps, and consider zeroing at the right time while the application still owns the buffer. Explicit zeroing must also be carefully designed with respect to shared views and lifecycle; **TLS does not replace plaintext buffer lifetime control** in the application.
 
-## 23. Async offload, TLS và tác động của allocator
+## 23. Async Offload, TLS, and Allocator Impact
 
-### Tác vụ ở worker pool
+### Tasks in a Worker Pool
 
-Nếu worker xử lý message sau khi `channelRead0` kết thúc, input `ByteBuf` của `SimpleChannelInboundHandler` có thể đã được auto-release.
+If a worker processes a message after `channelRead0` returns, the input `ByteBuf` from `SimpleChannelInboundHandler` may already have been auto-released.
 
-Hai lựa chọn:
+Two options:
 
-**Copy sang dữ liệu riêng:**
+**Copy to independent data:**
 
 ```java
 byte[] snapshot = new byte[message.readableBytes()];
 message.getBytes(message.readerIndex(), snapshot);
 
-// Sau đó mới submit snapshot vào bounded worker pool.
+// Only then submit the snapshot to the bounded worker pool.
 ```
 
-**Giữ một reference:**
+**Retain a reference:**
 
 ```java
 ByteBuf held = message.retainedDuplicate();
@@ -1139,19 +1139,19 @@ try {
 }
 ```
 
-`boundedPool`, `processReadOnly`, `message` và `ctx` là biến/hàm ứng dụng minh họa. Nếu worker task được nhận nhưng bị hủy/loại khỏi queue **trước khi chạy**, `finally` bên trong Runnable sẽ không chạy: owner của task queue phải có đường cleanup riêng. Không dùng `Thread.sleep` hay `Future.sync()` trong EventLoop để chờ worker rảnh.
+`boundedPool`, `processReadOnly`, `message`, and `ctx` are illustrative application variables/methods. If a worker task is accepted and later cancelled/drained from the queue **before running**, the `finally` block inside the `Runnable` will not execute: the owner of the task queue must have a separate cleanup path. Do not use `Thread.sleep` or `Future.sync()` on the EventLoop to wait for a free worker.
 
-Với pooled direct buffer, giữ retained reference trong queue lâu sẽ giữ vùng memory pool không thể tái sử dụng cho việc khác. Vì vậy **pooling có thể làm áp lực footprint trở nên khó thấy hơn nếu queue không giới hạn**; giải pháp là quota byte/task và backpressure, không chỉ thêm pool.
+With pooled direct buffers, holding retained references in a queue for long durations prevents those pool memory regions from being reused elsewhere. Therefore, **pooling can make footprint pressure harder to notice if queues are unbounded**; the solution is byte/task quotas and backpressure, not merely adding pooling.
 
 ### TLS
 
-`SslHandler` có buffer và công việc TLS riêng theo Channel. Direct vs heap có thể ảnh hưởng số lần copy/đường mã hóa, nhưng không được mặc định mọi buffer phải direct để TLS nhanh nhất. `SslContext` có thể được tái sử dụng theo hợp đồng; `SslHandler` thường tạo riêng per connection.
+`SslHandler` maintains its own per-Channel TLS buffers and work. Direct vs. heap may affect copy count and encryption paths, but do not assume every buffer must be direct for fastest TLS. `SslContext` can be reused per contract; `SslHandler` is typically created per connection.
 
-TCP `channelActive` không đồng nghĩa TLS handshake hoàn tất; theo dõi handshake future. Không retain plaintext buffer chỉ để trì hoãn cleanup vô hạn. Khi handshake lỗi hoặc Channel đóng, giải phóng mọi application-owned queue/buffer, đồng thời để TLS handler xử lý phần ownership mà nó nhận theo pipeline.
+TCP `channelActive` does not mean the TLS handshake has completed; track the handshake future. Do not retain plaintext buffers just to postpone cleanup indefinitely. When the handshake fails or the Channel closes, release all application-owned queues/buffers while letting the TLS handler manage ownership it received along the pipeline.
 
 ### UDP
 
-`NioDatagramChannel` dùng `DatagramPacket` với `ByteBuf content()`. Mỗi datagram là một đơn vị dữ liệu; vẫn cần đọc `readableBytes()`, giới hạn message size và release đúng ownership:
+`NioDatagramChannel` uses `DatagramPacket` with `ByteBuf content()`. Each datagram is a unit of data; you still need to read `readableBytes()`, bound message size, and release ownership properly:
 
 ```java
 ByteBuf payload = datagramChannel.alloc().ioBuffer(32);
@@ -1160,149 +1160,149 @@ payload.writeBytes(new byte[] {1, 2, 3});
 datagramChannel.writeAndFlush(
     new DatagramPacket(payload, recipient)
 );
-// Ownership của DatagramPacket + content được transfer.
-// Không payload.release() ngay sau đó.
+// Ownership of DatagramPacket + content is transferred.
+// Do not call payload.release() immediately afterward.
 ```
 
-`datagramChannel`, `recipient` và imports do ứng dụng cung cấp. UDP không có TCP handshake hay đảm bảo delivery/ordering; reference counting và allocator không giải quyết cơ chế reliability của giao thức.
+`datagramChannel`, `recipient`, and imports are provided by the application. UDP has no TCP handshake or delivery/ordering guarantees; reference counting and allocators do not solve protocol reliability.
 
-## 24. Backpressure: khi vấn đề không phải allocator chậm
+## 24. Backpressure: When the Problem Is Not a Slow Allocator
 
-Một ứng dụng gửi nhanh hơn client có thể đọc sẽ tạo pending data:
+An application sending faster than the client can read builds up pending data:
 
 ```text
 Producer -> application queue -> codec/TLS -> Netty outbound -> kernel socket -> peer
                |                    |                |
-             buffers              buffers          pending
-             chưa write           trung gian        messages
+             unwritten           intermediate     pending
+             buffers             buffers          messages
 ```
 
-Dù pooled allocator cấp buffer cực nhanh, **tốc độ tạo vượt tốc độ tiêu thụ** vẫn làm tổng số ByteBuf sống tăng.
+Even if a pooled allocator allocates buffers extremely fast, **a production rate exceeding consumption rate** still increases the total number of live `ByteBuf` instances.
 
-Các giới hạn cần phối hợp:
+Limits to coordinate:
 
-- `Channel.isWritable()` và `channelWritabilityChanged(...)` để điều tiết producer outbound.
-- `ChannelOption.WRITE_BUFFER_WATER_MARK` làm tín hiệu high/low của Netty; **không phải memory cap cứng**.
-- Số request in-flight, size message, tổng bytes của application queue, worker queue và reorder buffer.
-- `AUTO_READ`/`read()` nếu dùng chính sách tạm dừng inbound khi handler/worker không theo kịp.
-- Timeout, hủy request, close Channel và release mọi buffer application còn sở hữu.
+- `Channel.isWritable()` and `channelWritabilityChanged(...)` to throttle the outbound producer.
+- `ChannelOption.WRITE_BUFFER_WATER_MARK` as Netty's high/low signal; **not a hard memory cap**.
+- In-flight request count, message size, and total bytes in application queues, worker queues, and reorder buffers.
+- `AUTO_READ`/`read()` if using a policy to pause inbound reads when handlers/workers cannot keep up.
+- Timeouts, request cancellation, closing the Channel, and releasing all buffers still owned by the application.
 
-**`ByteBuf.isWritable()` khác `Channel.isWritable()`.** Cái đầu cho biết `writerIndex` còn cách `capacity` bao xa; cái sau là tín hiệu về pending outbound ở cấp Channel. Gọi `ensureWritable(...)` trên một buffer **không sửa được** client đọc chậm.
+**`ByteBuf.isWritable()` differs from `Channel.isWritable()`.** The former tells how far `writerIndex` is from `capacity`; the latter signals Channel-level pending outbound state. Calling `ensureWritable(...)` on a buffer **does not fix** a slow-reading client.
 
-## 25. Cách lựa chọn dựa trên workload, không dựa trên khẩu hiệu
+## 25. Choosing Based on Workload, Not Slogans
 
-Đừng thiết kế tiêu chí “always pooled, always direct” cho mọi hệ thống. Một bảng quyết định thực dụng:
+Do not design around an "always pooled, always direct" dogma for every system. A pragmatic decision table:
 
-| Đặc điểm workload | Khởi đầu cân nhắc | Cần đo thêm |
+| Workload Characteristic | Reasonable Starting Consideration | Further Measurements Needed |
 |---|---|---|
-| Nhiều TCP connection, cấp phát thường xuyên, message nhỏ/vừa | Dùng allocator theo Channel; cân nhắc pooled | Allocation rate, p99 latency, pool footprint |
-| Tác vụ test đơn lẻ, ít message, cần dễ kiểm soát | Unpooled heap hoặc test allocator | Thời gian chạy, correctness, release |
-| I/O thuần socket với payload lớn | `ioBuffer` / direct nếu lợi ích đo được | Copies, throughput, direct memory, TLS |
-| Xử lý Java cần `byte[]` thường xuyên | Heap buffer hoặc snapshot thích hợp | Chi phí copy, GC, peak heap |
-| Header + payload lớn, muốn tránh copy | Composite buffer có giới hạn component | Throughput, component overhead, TLS path |
-| Nhiều buffer rất lớn nhưng tồn tại lâu | Quota bộ nhớ, giới hạn in-flight; kiểm tra pooling | RSS, queue bytes, fragmentation |
-| Service trong container có hạn RAM chặt | Giới hạn concurrency/caches/memory, profiling | RSS, native memory, cgroup OOM, GC |
-| Dữ liệu nhạy cảm | Init đầy đủ, retention tối thiểu, chính sách scrub | Khả năng leak/log và lifecycle plaintext |
+| Many TCP connections, frequent allocations, small/medium messages | Use Channel's allocator; consider pooled | Allocation rate, p99 latency, pool footprint |
+| Standalone test tasks, few messages, ease of control | Unpooled heap or test allocator | Execution time, correctness, release |
+| Pure socket I/O with large payloads | `ioBuffer` / direct if benefits are measured | Copies, throughput, direct memory, TLS |
+| Java processing frequently needing `byte[]` | Heap buffer or appropriate snapshot | Copy cost, GC, peak heap |
+| Large header + payload wanting to avoid copies | Composite buffer with component limits | Throughput, component overhead, TLS path |
+| Many very large, long-lived buffers | Memory quotas, in-flight limits; evaluate pooling | RSS, queue bytes, fragmentation |
+| Service in tightly RAM-constrained container | Limit concurrency/caches/memory, profile | RSS, native memory, cgroup OOM, GC |
+| Sensitive data | Full initialization, minimal retention, scrub policy | Leak/logging exposure and plaintext lifecycle |
 
-**Một benchmark phù hợp** cần cố định hoặc ghi nhận: phiên bản Netty và JDK, OS/container, transport NIO/epoll/kqueue, số EventLoop, TLS bật/tắt, phân bố kích thước message, tỷ lệ heap/direct, số connection đồng thời, trạng thái warm-up, thời gian chạy và cơ chế tạo tải.
+**A proper benchmark** must fix or record: Netty and JDK versions, OS/container, transport (NIO/epoll/kqueue), EventLoop count, TLS on/off, message size distribution, heap/direct ratio, concurrent connections, warm-up state, run duration, and load generation mechanism.
 
-So sánh ít nhất:
+Compare at least:
 
-1. Throughput và p50/p95/p99 latency end-to-end, không chỉ độ nhanh của `alloc.buffer()`.
-2. CPU, GC, heap và native/direct memory.
-3. Peak memory/RSS và footprint khi idle sau khi tải đã hạ.
-4. Số allocation, tỷ lệ lớn/nhỏ, retry/failure và lỗi leak.
-5. Backpressure và độ sâu queue khi peer chậm.
-6. Tính đúng: framing, reference counting, timeout và cleanup khi Channel close.
+1. End-to-end throughput and p50/p95/p99 latency, not just the speed of `alloc.buffer()`.
+2. CPU, GC, heap, and native/direct memory.
+3. Peak memory/RSS and idle footprint after load drops.
+4. Allocation count, large/small ratio, retries/failures, and leak errors.
+5. Backpressure and queue depth with slow peers.
+6. Correctness: framing, reference counting, timeouts, and cleanup on Channel close.
 
-## 26. Những sai lầm thường gặp
+## 26. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `capacity()` làm payload length | Có thể gửi byte chưa được ghi/đã tiêu thụ | Dùng `readableBytes()` và validate frame |
-| Coi pooled là direct | Nhầm hai trục thiết kế | Xác định allocator và `isDirect()` riêng |
-| Coi direct luôn nhanh hơn heap | Tối ưu sai workload | Benchmark đường I/O thực, có TLS/codec nếu dùng |
-| Coi unpooled không cần release | Leak/lifetime lỗi | Quản lý ownership mọi ByteBuf theo contract |
-| Tạo `new PooledByteBufAllocator` cho mỗi message | Overhead, footprint bất thường | Dùng allocator chung/Channel allocator |
-| Quên `release()` khi xử lý locally | Memory không được trả lại đúng lúc | `try/finally` khi còn là owner |
-| `release()` sau `writeAndFlush(buf)` | Double release/use-after-release | Transfer ownership cho pipeline |
-| `retainedDuplicate()` rồi không release phần giữ thêm | Leak/giữ pool chunk lâu | Owner downstream/task phải release |
-| Gọi `clear()` tưởng free/zero memory | Không giải phóng hoặc xóa dữ liệu | Release và scrubbing policy đúng |
-| Nghĩ `usedDirectMemory>0` sau idle là leak | Pool có thể giữ memory để tái sử dụng | Đo trend, sống lâu, queues, RSS |
-| Bật `SO_RCVBUF` để đổi kích thước mọi ByteBuf | Sai tầng OS socket vs application | Chọn `ChannelOption.ALLOCATOR` hoặc `RCVBUF_ALLOCATOR` đúng mục đích |
-| Dùng `buffer(...)` rồi khẳng định buffer chắc chắn direct | Default phụ thuộc preference và runtime | Dùng `directBuffer(...)` khi bắt buộc |
-| Ép `ensureWritable` với length không tin cậy | RAM tăng/OOM | Giới hạn frame/message size trước |
-| Tăng số EventLoop + caches vô hạn | Footprint native/heap tăng | Chọn thread/arena/caches theo benchmark |
-| Dùng `isWritable()` của ByteBuf thay backpressure Channel | Producer không giảm tốc khi peer chậm | `channel.isWritable()`, quota, watermark |
-| Giữ ByteBuf trong worker queue không giới hạn | Memory tăng dù pool và refCnt đúng | Bounded executor/byte quotas |
-| Chia sẻ một ByteBuf mutable cho nhiều thread | Data race ở indices/backing bytes | Copy/immutable snapshot/owner executor |
-| Composite addComponents rồi release component lần nữa | Double release | Bàn giao ownership theo hợp đồng composite |
-| Cho rằng `EmbeddedChannel` test performance của pool | Không có socket/transport thật | Integration + benchmark |
-| Tưởng TLS tự xử lý mọi plaintext buffer lifetime | Leaks ở app queue vẫn có thể xảy ra | Theo dõi ownership đến từng boundary |
+| Using `capacity()` as payload length | May send unwritten/already-consumed bytes | Use `readableBytes()` and validate frames |
+| Assuming pooled means direct | Conflates two design axes | Choose allocator and `isDirect()` independently |
+| Assuming direct is always faster than heap | Misoptimizes workload | Benchmark the real I/O path, including TLS/codec if used |
+| Assuming unpooled needs no release | Leaks/lifetime bugs | Manage ownership of every `ByteBuf` per contract |
+| Creating `new PooledByteBufAllocator` per message | Overhead, abnormal footprint | Use shared/Channel allocator |
+| Forgetting `release()` during local processing | Memory not returned promptly | `try/finally` while still owner |
+| Calling `release()` after `writeAndFlush(buf)` | Double release/use-after-release | Transfer ownership to pipeline |
+| Calling `retainedDuplicate()` and failing to release retained part | Leak/long-lived pool chunk retention | Downstream owner/task must release |
+| Calling `clear()` thinking it frees/zeros memory | Does not release or erase data | Proper `release()` and scrubbing policy |
+| Thinking `usedDirectMemory>0` while idle means leak | Pool may retain memory for reuse | Measure trend, live counts, queues, RSS |
+| Tuning `SO_RCVBUF` to resize all `ByteBuf` instances | Wrong layer: OS socket vs. application | Choose `ChannelOption.ALLOCATOR` or `RCVBUF_ALLOCATOR` appropriately |
+| Calling `buffer(...)` and assuming it is definitely direct | Default depends on preference and runtime | Use `directBuffer(...)` when required |
+| Forcing `ensureWritable` with untrusted length | RAM spike/OOM | Bound frame/message size first |
+| Scaling EventLoops + caches without bounds | Native/heap footprint grows | Choose threads/arenas/caches via benchmarks |
+| Using `ByteBuf.isWritable()` instead of Channel backpressure | Producer does not slow down for slow peers | `channel.isWritable()`, quotas, watermarks |
+| Holding `ByteBuf` in unbounded worker queues | Memory grows even with pooling and valid `refCnt` | Bounded executor/byte quotas |
+| Sharing a mutable `ByteBuf` across threads | Data race on indices/backing bytes | Copy/immutable snapshot/owning executor |
+| Composite `addComponents` then releasing components again | Double release | Hand over ownership per composite contract |
+| Assuming `EmbeddedChannel` tests pool performance | No real socket/transport | Integration + benchmark |
+| Assuming TLS manages all plaintext buffer lifetimes | Leaks in app queues can still occur | Track ownership across every boundary |
 
-## 27. Bài tập thực hành
+## 27. Hands-On Exercises
 
-**Bài 1 — Hai trục lựa chọn.** Tạo bốn buffer: pooled heap, pooled direct, unpooled heap và unpooled direct. In `isDirect`, capacity, readableBytes, refCnt. Giải thích vì sao không thể suy “pooled” từ `isDirect`.
+**Exercise 1 — Two decision axes.** Create four buffers: pooled heap, pooled direct, unpooled heap, and unpooled direct. Print `isDirect`, capacity, `readableBytes`, and `refCnt`. Explain why "pooled" cannot be inferred from `isDirect`.
 
-**Bài 2 — Channel allocator.** Cấu hình `ChannelOption.ALLOCATOR` cho TCP client, `childOption(ChannelOption.ALLOCATOR,...)` cho accepted server child. In class allocator của `channel.alloc()` và `child.alloc()`; kiểm tra đúng scope.
+**Exercise 2 — Channel allocator.** Configure `ChannelOption.ALLOCATOR` for a TCP client and `childOption(ChannelOption.ALLOCATOR, ...)` for accepted server children. Print the allocator class of `channel.alloc()` and `child.alloc()`; verify proper scope.
 
-**Bài 3 — Phân biệt receive buffer.** Viết bảng mô tả `SO_RCVBUF`, `RCVBUF_ALLOCATOR` và `ALLOCATOR`: tầng OS, quyết định kích thước mỗi read, và cấp phát ByteBuf. Thử thay một option, giải thích vì sao không tương đương thay hai option còn lại.
+**Exercise 3 — Distinguishing receive buffers.** Write a table describing `SO_RCVBUF`, `RCVBUF_ALLOCATOR`, and `ALLOCATOR`: OS layer, per-read size decision, and `ByteBuf` allocation. Change one option and explain why it is not equivalent to changing the other two.
 
-**Bài 4 — Capacity và dữ liệu hợp lệ.** Cấp buffer `initialCapacity=16`, `maxCapacity=128`, ghi đúng 5 byte. Gọi `ensureWritable(60)`; xác minh `readableBytes` vẫn là 5. Đừng gửi cả capacity.
+**Exercise 4 — Capacity and valid data.** Allocate a buffer with `initialCapacity=16`, `maxCapacity=128`, and write exactly 5 bytes. Call `ensureWritable(60)`; verify `readableBytes` remains 5. Do not send the entire capacity.
 
-**Bài 5 — Ownership của Echo.** Chạy `AllocatorTcpEchoDemo` và viết phiên bản dùng `ctx.alloc().buffer(...)` + copy thay vì `retainedDuplicate()`. Kiểm tra response đúng và không double-release khi input auto-release.
+**Exercise 5 — Echo ownership.** Run `AllocatorTcpEchoDemo` and write a version using `ctx.alloc().buffer(...)` + copy instead of `retainedDuplicate()`. Verify correct responses and no double-release when input auto-releases.
 
-**Bài 6 — EmbeddedChannel.** Chạy `AllocatorEmbeddedCheck`, chuyển cấu hình sang pooled allocator, so sánh nội dung output và lifecycle (không assert memory metric về 0 sau close). Thêm trường hợp handler ném exception, đảm bảo mọi buffer ứng dụng còn sở hữu được dọn.
+**Exercise 6 — EmbeddedChannel.** Run `AllocatorEmbeddedCheck`, switch configuration to a pooled allocator, and compare output contents and lifecycle (do not assert memory metrics return to 0 after close). Add a case where the handler throws an exception, ensuring all application-owned buffers are cleaned up.
 
-**Bài 7 — Composite buffer.** Tạo header 4 byte + body 2 KiB, ghép bằng `CompositeByteBuf`, so sánh với bản copy vào một buffer. Kiểm tra correctness và release khi write fail/Channel close.
+**Exercise 7 — Composite buffer.** Create a 4-byte header + 2 KiB body, combine them with `CompositeByteBuf`, and compare against copying into a single buffer. Verify correctness and release on write failure/Channel close.
 
-**Bài 8 — Worker queue và direct memory.** Offload xử lý payload sang bounded executor. So sánh snapshot `byte[]` và `retainedDuplicate`, thêm tình huống pool reject, task cancel trước khi chạy, shutdown và completion sau Channel close. Xác định ai cleanup từng reference.
+**Exercise 8 — Worker queue and direct memory.** Offload payload processing to a bounded executor. Compare `byte[]` snapshots with `retainedDuplicate`, adding pool rejection, task cancellation before execution, shutdown, and completion after Channel close. Identify who cleans up each reference.
 
-**Bài 9 — Benchmark có kiểm soát.** Chạy tải loopback nhiều kích thước (ví dụ 64 B, 4 KiB và 256 KiB) với cấu hình pooled/unpooled, heap/direct, có và không TLS. Đo latency percentile, throughput, GC, direct memory, RSS và queue depth; giải thích tại sao một kết quả đơn lẻ không đủ kết luận mặc định.
+**Exercise 9 — Controlled benchmark.** Run loopback load across multiple sizes (e.g., 64 B, 4 KiB, and 256 KiB) with pooled/unpooled and heap/direct configurations, with and without TLS. Measure latency percentiles, throughput, GC, direct memory, RSS, and queue depth; explain why a single result is insufficient to declare a universal default.
 
-### Câu hỏi nhanh và đáp án
+### Quick Q&A
 
-1. **`ByteBufAllocator` làm gì?** Cấp phát ByteBuf theo chính sách, không tự quản lý toàn bộ request lifecycle của ứng dụng.
-2. **Pooled có nghĩa direct?** Không, pooled có thể cấp heap hoặc direct.
-3. **Direct có nghĩa unpooled?** Không.
-4. **`ByteBufAllocator.DEFAULT` luôn một implementation cố định?** Không nên giả định khi có khác biệt cấu hình/phiên bản.
-5. **`heapBuffer()` có tự tạo payload không?** Không, buffer mới thường chưa có readable bytes.
-6. **`ioBuffer()` chắc chắn direct?** Không phải hợp đồng tuyệt đối ở mọi runtime.
-7. **`isDirect()` nói được buffer pooled hay không?** Không.
-8. **Unpooled ByteBuf có cần release?** Có khi caller sở hữu reference-counted buffer.
-9. **`ensureWritable(n)` có thay writerIndex không?** Không, chỉ bảo đảm khả năng ghi nếu có thể.
-10. **`clear()` có release buffer không?** Không.
-11. **`channel.alloc()` dùng để làm gì?** Lấy allocator từ config Channel.
-12. **`ServerBootstrap.childOption(ALLOCATOR,...)` áp dụng cho ai?** Accepted TCP child Channels.
-13. **`SO_RCVBUF` có phải capacity của mọi ByteBuf?** Không, nó là socket option.
-14. **`ByteBuf.isWritable()` có nghĩa Channel có thể gửi nhanh?** Không.
-15. **Pool metric không về 0 sau release có chắc leak?** Không, pool có thể giữ chunks để tái sử dụng.
-16. **Reference counting đúng có bảo đảm memory không tăng?** Không, các buffer được giữ hợp lệ trong queue vô hạn vẫn có thể làm OOM.
-17. **`retainedDuplicate()` có copy payload độc lập không?** Không, có thể chia sẻ backing memory.
-18. **Composite có tự đảm bảo zero-copy trên TLS/socket?** Không.
-19. **Memory direct có thể gây OOM container?** Có, nó vẫn tiêu tốn RAM ngoài heap.
-20. **Allocator nhanh có thay thế backpressure?** Không; phải điều tiết producer và giới hạn pending data.
+1. **What does `ByteBufAllocator` do?** Allocates `ByteBuf` instances according to a policy; it does not automatically manage the application's entire request lifecycle.
+2. **Does pooled mean direct?** No, pooled can allocate heap or direct.
+3. **Does direct mean unpooled?** No.
+4. **Is `ByteBufAllocator.DEFAULT` always a single fixed implementation?** Do not assume so across differing configurations/versions.
+5. **Does `heapBuffer()` populate a payload automatically?** No, a newly allocated buffer normally has no readable bytes yet.
+6. **Is `ioBuffer()` guaranteed to be direct?** Not an absolute contract across all runtimes.
+7. **Does `isDirect()` tell whether a buffer is pooled?** No.
+8. **Does an unpooled `ByteBuf` need to be released?** Yes, whenever the caller owns a reference-counted buffer.
+9. **Does `ensureWritable(n)` change `writerIndex`?** No, it only ensures writable room if possible.
+10. **Does `clear()` release a buffer?** No.
+11. **What is `channel.alloc()` used for?** Retrieving the allocator from the Channel's configuration.
+12. **Who does `ServerBootstrap.childOption(ALLOCATOR, ...)` apply to?** Accepted TCP child Channels.
+13. **Is `SO_RCVBUF` the capacity of every `ByteBuf`?** No, it is a socket option.
+14. **Does `ByteBuf.isWritable()` mean the Channel can send fast?** No.
+15. **If pool metrics do not return to 0 after release, is it definitely a leak?** No, the pool may retain chunks for reuse.
+16. **Does correct reference counting guarantee memory will not grow?** No, buffers validly held in unbounded queues can still cause OOM.
+17. **Does `retainedDuplicate()` create an independent payload copy?** No, it can share backing memory.
+18. **Does `CompositeByteBuf` guarantee zero-copy over TLS/sockets?** No.
+19. **Can direct memory cause container OOM?** Yes, it still consumes RAM outside the heap.
+20. **Does a fast allocator replace backpressure?** No; you must throttle producers and bound pending data.
 
-## 28. Checklist thiết kế cấp phát bộ nhớ
+## 28. Memory Allocation Design Checklist
 
-- [ ] Đã phân biệt rõ quyết định pooled/unpooled và heap/direct, không gộp thành một nhãn.
-- [ ] Mỗi loại buffer có lý do về throughput/latency/copy/footprint thay vì suy đoán.
-- [ ] Handler dùng `ctx.alloc()`/`channel.alloc()` và không tạo allocator mới mỗi request.
-- [ ] `initialCapacity` dựa vào phân bố payload thực tế; `maxCapacity` theo giới hạn protocol và memory budget.
-- [ ] Chỉ sử dụng `[readerIndex,writerIndex)` làm vùng unread; không gửi cả capacity.
-- [ ] Đã phân biệt `ChannelOption.ALLOCATOR`, `RCVBUF_ALLOCATOR` và `SO_RCVBUF`.
-- [ ] Phần ownership khi allocate, transfer, retain/copy, close và fail đều có cleanup.
-- [ ] Inbound auto-release/handler adapter được sử dụng đúng loại.
-- [ ] Outbound buffer đã transfer không bị release thủ công lần nữa.
-- [ ] Composite components được giải phóng theo đúng hợp đồng; lỗi partial handoff có handling.
-- [ ] Không dùng chung ByteBuf mutable qua thread mà thiếu synchronization/ownership.
-- [ ] Quota in-flight, pending bytes, worker tasks và outbound backpressure có giới hạn.
-- [ ] Metrics pool/heap/direct/RSS và p95/p99 latency được quan sát cùng nhau.
-- [ ] Leak detector và test bao phủ exception, timeout, cancel, reconnect và Channel close.
-- [ ] Dữ liệu nhạy cảm không được công bố qua vùng chưa khởi tạo hoặc retention quá dài.
+- [ ] Clearly separate pooled/unpooled and heap/direct decisions instead of merging them into one label.
+- [ ] Justify each buffer choice via throughput/latency/copy/footprint rather than guesswork.
+- [ ] Handlers use `ctx.alloc()`/`channel.alloc()` and do not create a new allocator per request.
+- [ ] `initialCapacity` is based on actual payload distribution; `maxCapacity` follows protocol limits and memory budgets.
+- [ ] Only `[readerIndex, writerIndex)` is used as unread data; never send the full capacity.
+- [ ] Distinguish `ChannelOption.ALLOCATOR`, `RCVBUF_ALLOCATOR`, and `SO_RCVBUF`.
+- [ ] Allocation, transfer, retain/copy, close, and failure ownership paths all have cleanup.
+- [ ] Inbound auto-release vs. handler adapter base classes are used appropriately.
+- [ ] Outbound buffers already transferred are not manually released again.
+- [ ] Composite components are released per contract; partial handoff failures are handled.
+- [ ] Mutable `ByteBuf` instances are not shared across threads without synchronization/ownership rules.
+- [ ] Quotas for in-flight work, pending bytes, worker tasks, and outbound backpressure are bounded.
+- [ ] Pool/heap/direct/RSS metrics and p95/p99 latency are observed together.
+- [ ] Leak detector and tests cover exceptions, timeouts, cancellations, reconnects, and Channel close.
+- [ ] Sensitive data is not exposed via uninitialized regions or excessive retention.
 
-## 29. Tổng kết
+## 29. Summary
 
-**`ByteBufAllocator` quyết định cách cấp phát vùng chứa dữ liệu; nó không thay thế việc quản lý chỉ số, quyền sở hữu và giới hạn bộ nhớ.** Heap/direct nói về vị trí lưu trữ; pooled/unpooled nói về khả năng tái sử dụng. `buffer`, `heapBuffer`, `directBuffer`, `ioBuffer` và `compositeBuffer` nên được chọn theo mục tiêu rõ ràng và kết quả đo trên chính workload.
+**`ByteBufAllocator` governs how data containers are allocated; it does not replace managing indices, ownership, and memory limits.** Heap/direct addresses storage location; pooled/unpooled addresses reuse capability. `buffer`, `heapBuffer`, `directBuffer`, `ioBuffer`, and `compositeBuffer` should be selected based on clear goals and measurements on your actual workload.
 
-Trong Netty, mặc định hợp lý thường là **bắt đầu bằng allocator của Channel**, giới hạn capacity theo protocol, chuyển quyền sở hữu `ByteBuf` đúng lúc, release buffer do mình còn sở hữu và dùng backpressure để ngăn tích tụ. Khi cần tối ưu, hãy xem đồng thời throughput, latency, GC, native memory, allocator metrics và pending queues; đừng kết luận chỉ từ một giá trị `refCnt` hoặc một lần benchmark. Cách tiếp cận này giúp hệ thống TCP/UDP có codec, TLS và xử lý bất đồng bộ vừa hiệu quả vừa kiểm soát được tài nguyên.
+In Netty, a sensible default is usually to **start with the Channel's allocator**, bound capacity per protocol, transfer `ByteBuf` ownership cleanly, release buffers you still own, and apply backpressure to prevent buildup. When optimizing, inspect throughput, latency, GC, native memory, allocator metrics, and pending queues together; never draw conclusions from a single `refCnt` value or a single benchmark. This approach keeps TCP/UDP systems with codecs, TLS, and async processing both efficient and resource-controlled.

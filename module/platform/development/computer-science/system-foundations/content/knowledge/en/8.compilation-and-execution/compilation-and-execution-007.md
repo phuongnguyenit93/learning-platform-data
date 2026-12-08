@@ -1,76 +1,76 @@
-# ABI, bố trí dữ liệu và tương thích giữa các thành phần đã biên dịch
+# ABI, Data Layout, and Compatibility Between Compiled Components
 
-## Vì sao hai chương trình đã biên dịch vẫn có thể không tương thích?
+## Why Can Two Compiled Programs Still Be Incompatible?
 
-Một chương trình có thể biên dịch thành công nhưng vẫn không liên kết được với thư viện, không nạp được trên hệ điều hành hoặc chạy sai khi gọi một thành phần khác. Nguyên nhân thường nằm ở hợp đồng nhị phân mà các thành phần phải tuân theo.
+A program can compile cleanly yet still fail to link with a library, fail to load on an operating system, or misbehave when calling another component. The cause usually lies in the binary contract that the components must follow.
 
-Khi biên dịch, compiler chuyển mã nguồn thành mã máy và thông tin đối tượng. Linker kết hợp các object file và thư viện; dynamic loader nạp executable cùng các thư viện cần thiết khi chương trình bắt đầu chạy. Ở mỗi bước, các thành phần phải thống nhất cách biểu diễn hàm, dữ liệu, symbol, địa chỉ, thanh ghi và quy tắc gọi.
+During compilation, the compiler converts source code into machine code and object metadata. The linker combines object files and libraries; the dynamic loader loads the executable along with required libraries when the program starts. At every step, components must agree on how functions, data, symbols, addresses, registers, and calling conventions are represented.
 
-**Application Programming Interface (API)** mô tả hợp đồng ở mức mã nguồn: tên hàm, kiểu tham số, kiểu trả về và cách sử dụng. **Application Binary Interface (ABI)** mô tả hợp đồng ở mức nhị phân: cách hàm nhận tham số, trả kết quả, bố trí dữ liệu trong bộ nhớ, tên symbol sau khi biên dịch, cách liên kết, xử lý ngoại lệ và tương tác với runtime hoặc hệ điều hành.
+The **Application Programming Interface (API)** describes the contract at the source-code level: function names, parameter types, return types, and usage rules. The **Application Binary Interface (ABI)** describes the contract at the binary level: how functions receive arguments, return results, lay out data in memory, name compiled symbols, link, handle exceptions, and interact with the runtime or operating system.
 
-Hai thư viện có thể cung cấp API giống nhau nhưng ABI khác nhau. Khi đó, mã nguồn ứng dụng có thể biên dịch lại với thư viện mới, nhưng executable cũ không nhất thiết dùng được thư viện mới mà không build lại.
+Two libraries can provide identical APIs yet have different ABIs. In that case, application source code can be recompiled against the new library, but an existing executable cannot necessarily use the new library without rebuilding.
 
-Bài học này thuộc mạch biên dịch và thực thi của COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS. Nó kết nối mã nguồn, compiler, linker, loader, kiến trúc CPU và hệ điều hành để giải thích vì sao các thành phần đã biên dịch cần tuân thủ cùng một hợp đồng nhị phân.
+This lesson belongs to the compilation and execution track of COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS. It connects source code, compiler, linker, loader, CPU architecture, and the operating system to explain why compiled components must adhere to a shared binary contract.
 
-## ABI bao gồm những gì?
+## What Does an ABI Include?
 
-ABI không phải một quy tắc đơn lẻ. Nó là tập hợp quy ước để mã đã biên dịch có thể phối hợp.
+An ABI is not a single rule. It is a collection of conventions enabling compiled code to interoperate.
 
-| Thành phần ABI | Hợp đồng cần thống nhất | Hậu quả khi không tương thích |
+| ABI Component | Contract to Agree Upon | Consequence of Incompatibility |
 |---|---|---|
-| Calling convention | Tham số đặt ở thanh ghi hay stack; thanh ghi nào phải bảo toàn; cách trả kết quả | Hàm đọc sai tham số, hỏng thanh ghi hoặc stack |
-| Kiểu dữ liệu và kích thước | Độ rộng integer, pointer, enum, bool và kiểu đặc thù | Đọc/ghi sai byte hoặc diễn giải sai giá trị |
-| Bố trí cấu trúc | Thứ tự field, padding, alignment, packing, bitfield | Field nằm sai offset, ghi đè dữ liệu |
-| Symbol và name mangling | Tên symbol mà linker tìm kiếm | Undefined symbol hoặc gọi nhầm hàm |
-| Object format và relocation | ELF, PE/COFF, Mach-O; cách biểu diễn symbol và địa chỉ cần hiệu chỉnh | Linker/loader không đọc được hoặc không xử lý đúng object |
-| Dynamic linking | SONAME, import/export, symbol versioning, search path | Không tìm thấy thư viện hoặc nạp nhầm phiên bản |
-| Exception và stack unwinding | Metadata unwind, runtime exception, quy tắc truyền exception qua biên module | Crash, terminate hoặc unwind sai stack |
-| Runtime và quản lý tài nguyên | Allocator, TLS, vtable, RTTI, ownership và callback | Free sai allocator, hỏng object hoặc lỗi khi hủy |
-| Quy ước hệ điều hành | System call ABI, TLS, signal, process startup và một số cấu trúc kernel-user | Không thể chạy đúng trên OS hoặc môi trường đích |
+| Calling convention | Whether arguments sit in registers or on the stack; which registers must be preserved; how results are returned | Function reads wrong arguments, corrupts registers or stack |
+| Data types and sizes | Widths of integers, pointers, enums, booleans, and platform-specific types | Misreads/miswrites bytes or misinterprets values |
+| Struct layout | Field order, padding, alignment, packing, bitfields | Fields sit at wrong offsets, overwriting data |
+| Symbols and name mangling | Symbol names searched by the linker | Undefined symbol or calling the wrong function |
+| Object format and relocation | ELF, PE/COFF, Mach-O; how symbols and relocations are represented | Linker/loader cannot read or properly process objects |
+| Dynamic linking | SONAME, import/export, symbol versioning, search paths | Library not found or wrong version loaded |
+| Exceptions and stack unwinding | Unwind metadata, exception runtime, rules for propagating exceptions across module boundaries | Crash, terminate, or corrupted stack unwinding |
+| Runtime and resource management | Allocators, TLS, vtables, RTTI, ownership, and callbacks | Freeing with the wrong allocator, corrupted objects, or teardown crashes |
+| OS conventions | System call ABI, TLS, signals, process startup, and kernel-user structures | Cannot run properly on target OS or environment |
 
-Một hệ thống cụ thể có thể định nghĩa ABI theo nhiều lớp. Ví dụ, trên Linux x86-64, System V AMD64 ABI mô tả quy tắc gọi hàm và nhiều chi tiết nhị phân; ELF quy định định dạng object và executable; Linux user-space ABI quy định cách chương trình tương tác với kernel. Một executable thường cần thỏa mãn cả những hợp đồng liên quan.
+A given system may define its ABI across multiple layers. For instance, on x86-64 Linux, the System V AMD64 ABI specifies calling conventions and many binary details; ELF specifies the object and executable format; and the Linux user-space ABI specifies how programs interact with the kernel. An executable generally must satisfy all relevant contracts.
 
-### ABI không đồng nghĩa với API hay giao thức mạng
+### ABI Is Not Synonymous with API or Network Protocol
 
-API là giao diện lập trình; ABI là giao diện ở mức máy. Giao thức mạng là hợp đồng trao đổi byte giữa các tiến trình qua một kênh truyền. Ba khái niệm có liên hệ nhưng khác phạm vi.
+An API is a programming interface; an ABI is a machine-level interface. A network protocol is a contract for exchanging bytes between processes over a transport channel. The three concepts are related yet distinct in scope.
 
-Ví dụ:
+Examples:
 
-- Hai module C++ dùng chung header có thể thống nhất API, nhưng vẫn không tương thích nếu khác compiler ABI hoặc standard library ABI.
-- Hai tiến trình có thể dùng cùng API ở mã nguồn nhưng trao đổi dữ liệu qua JSON hoặc Protocol Buffers; định dạng serialization mới là hợp đồng dữ liệu trên wire.
-- Hai thư viện có ABI tương thích có thể được thay thế mà không cần biên dịch lại ứng dụng, nếu các điều kiện khác như symbol version, dependency và hành vi cũng được đáp ứng.
+- Two C++ modules sharing a header may agree on the API, yet still be incompatible if they differ in compiler ABI or standard library ABI.
+- Two processes may use the same source-level API while exchanging data via JSON or Protocol Buffers; the serialization format is the wire data contract.
+- Two ABI-compatible libraries can be swapped without recompiling the application, provided other conditions such as symbol versions, dependencies, and observable behavior are also met.
 
-### Tương thích nguồn và tương thích nhị phân
+### Source Compatibility vs. Binary Compatibility
 
-- **Source compatibility:** mã nguồn cũ vẫn biên dịch được với header/API mới.
-- **Binary compatibility:** executable hoặc thư viện đã biên dịch có thể tiếp tục liên kết và chạy với thành phần mới mà không cần build lại.
-- **Backward compatibility:** phiên bản mới tiếp tục hỗ trợ client hoặc binary cũ.
-- **Forward compatibility:** thành phần cũ có thể làm việc với client hoặc dữ liệu từ phiên bản mới trong phạm vi đã thiết kế.
-- **Behavioral compatibility:** hành vi quan sát được vẫn đáp ứng hợp đồng, kể cả khi API và ABI đều còn nguyên.
+- **Source compatibility:** older source code still compiles against the new header/API.
+- **Binary compatibility:** already-compiled executables or libraries continue linking and running against the new component without rebuilding.
+- **Backward compatibility:** a newer version continues supporting older clients or binaries.
+- **Forward compatibility:** an older component can work with clients or data from a newer version within designed bounds.
+- **Behavioral compatibility:** observable behavior still meets the contract, even when API and ABI remain intact.
 
-Một thay đổi có thể giữ source compatibility nhưng phá binary compatibility. Ví dụ, thêm một field vào cuối struct công khai có thể khiến mã nguồn cũ vẫn biên dịch sau khi build lại, nhưng executable cũ vẫn cấp phát struct theo kích thước cũ. Nếu thư viện mới ghi vào field vừa thêm, nó có thể ghi vượt vùng nhớ của client.
+A change can preserve source compatibility while breaking binary compatibility. For instance, adding a field at the end of a public struct may allow old source code to recompile cleanly, yet an older executable still allocates the struct at the old size. If the new library writes to the newly added field, it may write past the client's allocated memory.
 
-## Calling convention: hai phía thống nhất cách gọi hàm
+## Calling Conventions: How Two Sides Agree on Function Calls
 
-Calling convention quy định caller (bên gọi) và callee (hàm được gọi) phối hợp ra sao. Compiler dựa vào quy ước này để sinh mã máy cho lời gọi hàm và phần thân hàm.
+A calling convention specifies how the caller and callee coordinate. The compiler relies on this convention when generating machine code for call sites and function bodies.
 
-Một calling convention thường xác định:
+A calling convention typically defines:
 
-- tham số được truyền qua thanh ghi nào và tham số nào đặt trên stack;
-- giá trị trả về nằm trong thanh ghi hay vùng nhớ do caller cung cấp;
-- thanh ghi nào caller phải tự bảo toàn và thanh ghi nào callee phải khôi phục;
-- stack tăng theo hướng nào và phải căn chỉnh bao nhiêu byte;
-- ai chịu trách nhiệm dọn các tham số trên stack nếu chúng được đặt ở đó;
-- cách truyền struct, vector, floating-point, variadic argument và giá trị lớn;
-- cách gọi hàm thành viên, callback và hàm có linkage đặc biệt.
+- which arguments are passed in registers and which on the stack;
+- whether the return value sits in a register or caller-provided memory;
+- which registers the caller must preserve and which the callee must restore;
+- which direction the stack grows and its required byte alignment;
+- who is responsible for cleaning up stack arguments if used;
+- how structs, vectors, floating-point values, variadic arguments, and large values are passed;
+- how member functions, callbacks, and specially linked functions are invoked.
 
-Nếu caller và callee dùng quy ước khác nhau, một bên có thể đọc tham số từ thanh ghi sai, làm hỏng stack hoặc hiểu sai giá trị trả về.
+If caller and callee use different conventions, one side may read arguments from the wrong registers, corrupt the stack, or misinterpret the return value.
 
-### Ví dụ: quy ước System V AMD64 trên Linux x86-64
+### Example: System V AMD64 Convention on x86-64 Linux
 
-Với các hàm integer/pointer thông thường, sáu tham số integer hoặc pointer đầu tiên thường được truyền qua các thanh ghi:
+For ordinary integer/pointer functions, the first six integer or pointer arguments are typically passed in registers:
 
-| Thứ tự tham số | Thanh ghi |
+| Argument Index | Register |
 |---|---|
 | 1 | RDI |
 | 2 | RSI |
@@ -78,17 +78,17 @@ Với các hàm integer/pointer thông thường, sáu tham số integer hoặc 
 | 4 | RCX |
 | 5 | R8 |
 | 6 | R9 |
-| Tiếp theo | Stack theo quy tắc ABI |
+| Subsequent | Stack per ABI rules |
 
-Giá trị integer/pointer trả về thường nằm trong RAX; kết quả floating-point thường dùng XMM0. Quy tắc thực tế còn phụ thuộc loại và cách phân loại tham số. Struct có thể được tách thành nhiều phần và truyền qua thanh ghi, hoặc được truyền qua vùng nhớ tùy kích thước và phân loại ABI.
+Integer/pointer return values typically reside in `RAX`; floating-point results typically use `XMM0`. Actual rules also depend on argument types and classification. Structs may be split across registers or passed via memory depending on size and ABI classification.
 
-Một số thanh ghi là caller-saved (caller phải lưu nếu còn cần giá trị sau lời gọi), số khác là callee-saved (callee phải khôi phục theo quy định). Stack pointer phải đáp ứng alignment tại các điểm được ABI quy định; trên System V AMD64, stack được căn chỉnh 16 byte tại ranh giới lời gọi theo quy tắc của ABI, với chi tiết liên quan đến địa chỉ return address được đẩy lên stack.
+Some registers are caller-saved (caller must save if still needed after the call), while others are callee-saved (callee must restore as specified). The stack pointer must meet alignment at ABI-defined points; on System V AMD64, the stack is 16-byte aligned at call boundaries per ABI rules, accounting for the return address pushed onto the stack.
 
-Các thanh ghi và quy tắc trên chỉ là ví dụ cho System V AMD64. Windows x64, AArch64 và các ABI khác dùng cách phân bổ thanh ghi, shadow space, alignment và quy tắc bảo toàn khác nhau. Không được suy rộng bảng thanh ghi này cho mọi CPU hoặc hệ điều hành.
+These registers and rules apply specifically to System V AMD64. Windows x64, AArch64, and other ABIs use different register assignments, shadow space, alignment, and preservation rules. Do not generalize this register table to all CPUs or operating systems.
 
-### Caller và callee phối hợp
+### Caller and Callee Coordination
 
-Giả sử mã nguồn có:
+Suppose the source code is:
 
 ~~~c
 long add(long left, long right)
@@ -97,29 +97,29 @@ long add(long left, long right)
 }
 ~~~
 
-Compiler có thể sinh mã để caller đặt `left` và `right` vào thanh ghi theo ABI, sau đó nhảy đến địa chỉ hàm. Callee đọc các thanh ghi tương ứng, tính tổng và đặt kết quả vào vị trí trả về mà ABI quy định.
+The compiler can emit code for the caller to place `left` and `right` in ABI registers and jump to the function address. The callee reads the corresponding registers, computes the sum, and places the result in the ABI-designated return location.
 
-Nếu object file của caller được biên dịch theo một ABI, còn callee theo ABI khác, hai bên có thể vẫn có symbol tên `add` nhưng diễn giải thanh ghi khác nhau. Linker có thể không phát hiện được sai lệch này vì symbol resolution thường không kiểm tra đầy đủ calling convention của mọi hàm.
+If the caller's object file was compiled under one ABI and the callee's under another, both sides may share the symbol name `add` while interpreting registers differently. The linker may fail to detect this mismatch because symbol resolution generally does not verify every function's calling convention.
 
-### Stack frame và alignment
+### Stack Frames and Alignment
 
-Hàm thường dùng stack để lưu return address, biến cục bộ, thanh ghi cần bảo toàn và dữ liệu tạm. Compiler có thể tạo stack frame hoặc tối ưu bỏ frame pointer; hình dạng cụ thể không phải lúc nào cũng giống nhau.
+Functions typically use the stack to hold the return address, local variables, saved registers, and temporary data. Compilers can build stack frames or optimize away the frame pointer; exact shapes are not uniform.
 
-Alignment là yêu cầu địa chỉ của một đối tượng phải chia hết cho một giá trị nhất định. Ví dụ, một kiểu 8 byte có thể yêu cầu địa chỉ căn chỉnh 8 byte. Alignment giúp CPU truy cập dữ liệu hiệu quả và đáp ứng yêu cầu của kiến trúc. Một số lệnh vector hoặc atomic có yêu cầu alignment riêng.
+Alignment requires an object's address to be divisible by a specific value. For example, an 8-byte type may require an 8-byte aligned address. Alignment helps the CPU access data efficiently and meets architectural constraints. Certain vector or atomic instructions impose strict alignment requirements.
 
-Nếu code ép con trỏ sang địa chỉ không đáp ứng alignment, hành vi có thể không xác định theo ngôn ngữ C/C++, có thể chậm hoặc gây fault tùy kiến trúc và lệnh được sinh ra. Vì vậy, không nên tự giả định mọi kiến trúc xử lý unaligned access giống nhau.
+Casting a pointer to an unaligned address can invoke undefined behavior in C/C++, slow down execution, or raise a fault depending on architecture and emitted instructions. Do not assume all architectures handle unaligned accesses identically.
 
-### Variadic functions
+### Variadic Functions
 
-Các hàm nhận số tham số thay đổi như `printf` có quy tắc đặc biệt. Caller và callee cần thống nhất cách truyền tham số theo kiểu và cách truy cập danh sách biến thiên. Hàm variadic thường không có đủ thông tin kiểu tại runtime để tự phát hiện mọi cách gọi sai.
+Functions accepting a variable number of arguments, such as `printf`, follow special rules. Caller and callee must agree on how typed arguments are passed and how the variable argument list is traversed. Variadic functions generally lack sufficient runtime type information to catch every invalid call automatically.
 
-Ví dụ `printf("%d", value)` yêu cầu đối số tương ứng với định dạng `%d`. Nếu truyền một kiểu không phù hợp, chương trình có thể đọc sai thanh ghi hoặc stack và dẫn đến undefined behavior. ABI quy định cách truyền dữ liệu; format string vẫn là hợp đồng ở mức API của hàm.
+For example, `printf("%d", value)` expects an argument matching `%d`. Passing an incompatible type can cause the function to read the wrong register or stack slot and trigger undefined behavior. The ABI defines how data is passed; the format string remains part of the function's API contract.
 
-## Bố trí dữ liệu trong bộ nhớ
+## Data Layout in Memory
 
-ABI quy định kích thước, alignment và offset của các field trong struct, union và một số kiểu dữ liệu khác. Compiler có thể chèn padding bytes giữa các field hoặc ở cuối struct để thỏa alignment. Padding không phải field có ý nghĩa của ứng dụng, nhưng ảnh hưởng đến sizeof, offsetof, cách truyền struct và định dạng nhị phân nếu chương trình ghi trực tiếp struct ra file hoặc gửi qua mạng.
+The ABI specifies the size, alignment, and offsets of fields in structs, unions, and other data types. The compiler may insert padding bytes between fields or at the end of a struct to satisfy alignment. Padding carries no application meaning, yet affects `sizeof`, `offsetof`, struct passing, and binary formats if a program writes a struct directly to a file or network socket.
 
-### Ví dụ về padding
+### Padding Example
 
 ~~~c
 #include <stdint.h>
@@ -132,19 +132,19 @@ struct Record {
 };
 ~~~
 
-Trên một ABI phổ biến có uint32_t alignment 4 byte và double alignment 8 byte, bố trí có thể là:
+On a common ABI with 4-byte `uint32_t` alignment and 8-byte `double` alignment, the layout may be:
 
-| Thành phần | Offset ví dụ | Kích thước |
+| Component | Example Offset | Size |
 |---|---:|---:|
-| kind | 0 | 1 byte |
-| Padding | 1 | 3 byte |
-| count | 4 | 4 byte |
-| value | 8 | 8 byte |
-| Tổng kích thước struct | 0–15 | 16 byte |
+| `kind` | 0 | 1 byte |
+| Padding | 1 | 3 bytes |
+| `count` | 4 | 4 bytes |
+| `value` | 8 | 8 bytes |
+| Total struct size | 0–15 | 16 bytes |
 
-sizeof(struct Record) thường là 16 trên ABI được giả định. Đây là ví dụ minh họa, không phải bảo đảm chung cho mọi compiler, kiến trúc hoặc tùy chọn packing. ABI của nền tảng quyết định alignment và layout thực tế.
+`sizeof(struct Record)` is typically 16 on the assumed ABI. This is an illustrative example, not a universal guarantee across all compilers, architectures, or packing flags. The platform ABI governs actual alignment and layout.
 
-Có thể kiểm tra offset và kích thước bằng sizeof và offsetof:
+You can inspect offsets and sizes using `sizeof` and `offsetof`:
 
 ~~~c
 #include <stdio.h>
@@ -167,73 +167,73 @@ int main(void)
 }
 ~~~
 
-Khi hai module cùng build bằng một ABI và cùng định nghĩa struct, compiler thường tạo layout thống nhất. Nhưng nếu một bên dùng pragma pack, compiler option khác, header khác phiên bản hoặc ABI khác, offset có thể thay đổi. Kết quả là một bên đọc field ở vị trí mà bên kia đang lưu field khác.
+When two modules are built under the same ABI with the same struct definition, the compiler usually produces consistent layouts. However, if one side uses `#pragma pack`, different compiler flags, a different header version, or a different ABI, offsets can diverge. As a result, one side reads a field at an offset where the other stored a different field.
 
-### Field order, alignment và packed struct
+### Field Order, Alignment, and Packed Structs
 
-Field có alignment lớn đặt trước có thể giảm padding. Tuy nhiên, thay đổi thứ tự field trong một struct công khai là thay đổi ABI vì offset của các field đổi. Chỉ nên sắp xếp lại khi kiểm soát được mọi bên sử dụng và có thể build lại chúng.
+Placing fields with larger alignment first can reduce padding. However, reordering fields in a public struct is an ABI break because field offsets change. Reorder fields only when you control all consumers and can rebuild them.
 
-C cung cấp _Alignof trong các phiên bản chuẩn tương ứng; C++ dùng alignof. Địa chỉ của một object phải thỏa alignment mà kiểu yêu cầu. Compiler có thể chèn padding vào struct để field bắt đầu ở offset phù hợp và kích thước struct thường là bội số của alignment lớn nhất trong struct.
+C provides `_Alignof` in corresponding standards; C++ provides `alignof`. An object's address must satisfy its type's alignment requirement. Compilers insert struct padding so fields begin at valid offsets and total struct size is typically a multiple of its largest field alignment.
 
-Một số compiler hỗ trợ pragma pack hoặc thuộc tính packed để giảm padding. Đây là extension của compiler, không phải cú pháp portable của C chuẩn. Field có thể nằm ở offset không căn chỉnh. Trên một số kiến trúc, truy cập trực tiếp có thể chậm hoặc không hợp lệ; compiler có thể sinh mã đặc biệt để xử lý. Packed struct phù hợp khi mô tả layout nhị phân đã được đặc tả, nhưng khi giải mã byte buffer, thường an toàn hơn nếu kiểm tra chiều dài rồi copy hoặc giải mã từng field.
+Some compilers support `#pragma pack` or the `packed` attribute to reduce padding. These are compiler extensions, not portable standard C syntax. Fields may sit at unaligned offsets. On some architectures, direct access may be slow or invalid; the compiler may emit special access code. Packed structs are useful when describing specified binary layouts, though when decoding byte buffers, it is generally safer to validate lengths and copy or decode field by field.
 
-Compiler flags cũng có thể là một phần của ABI: -fshort-enums có thể thay đổi kích thước enum, -fpack-struct thay đổi alignment của field, tùy chọn target như -mabi có thể chọn quy ước nhị phân, còn -fabi-version của GCC điều khiển một số lựa chọn C++ ABI. Không nên trộn object file được build với các tùy chọn không tương thích trong cùng một thư viện.
+Compiler flags can also affect the ABI: `-fshort-enums` can alter enum size, `-fpack-struct` alters field alignment, target options such as `-mabi` select binary conventions, and GCC's `-fabi-version` controls certain C++ ABI choices. Do not mix object files built with incompatible flags inside the same library.
 
-### Union, bitfield và flexible array member
+### Unions, Bitfields, and Flexible Array Members
 
-union cho phép nhiều member dùng chung vùng nhớ. Kích thước union đủ để chứa member lớn nhất theo quy tắc alignment của ABI. Các bên phải thống nhất member nào đang hoạt động và cách diễn giải byte.
+A `union` lets multiple members share storage. Union size is large enough to hold its largest member per ABI alignment rules. Both sides must agree on which member is active and how to interpret its bytes.
 
-Bitfield như unsigned mode : 3; có cách phân bổ bit phụ thuộc implementation và ABI: thứ tự bit trong storage unit, cách chọn đơn vị chứa, padding và signedness có thể khác. Không nên dùng bitfield làm định dạng trao đổi nhị phân portable nếu không có đặc tả ABI cụ thể.
+Bitfields such as `unsigned mode : 3;` have implementation- and ABI-dependent bit allocation: bit ordering within storage units, unit selection, padding, and signedness can vary. Avoid bitfields as a portable binary interchange format without a specific ABI specification.
 
-Flexible array member ở cuối struct, ví dụ uint8_t data[];, cho phép cấp phát struct kèm vùng dữ liệu biến thiên. ABI của phần header vẫn phải thống nhất; code cấp phát cần cộng kích thước có kiểm tra overflow. Không được giả định sizeof(struct) đã bao gồm phần payload.
+A flexible array member at the end of a struct, such as `uint8_t data[];`, allows allocating a struct together with a variable-length payload. The header layout's ABI must still match; allocation code must add sizes while checking for overflow. Do not assume `sizeof(struct)` includes the payload.
 
-### Enum, bool, pointer và kích thước kiểu
+### Enums, Booleans, Pointers, and Type Sizes
 
-Không phải kiểu nào cũng có kích thước giống nhau trên mọi nền tảng:
+Not all types share the same size across platforms:
 
-- char có kích thước 1 byte theo định nghĩa C, nhưng số bit trong byte và signedness của plain char có thể phụ thuộc implementation.
-- int, long và long long có giới hạn kích thước tối thiểu theo chuẩn; ABI cụ thể xác định kích thước thực tế.
-- size_t có thể biểu diễn kích thước object và thường có cùng độ rộng với pointer trên ABI phổ biến, nhưng không nên giả định mọi kiểu integer có độ rộng cố định.
-- Kích thước và biểu diễn của enum trong C có thể phụ thuộc implementation; C++ có thể chỉ định underlying type cho enum class.
-- Pointer phụ thuộc kiến trúc và ABI; không thể coi pointer là số nguyên 32-bit cố định.
-- wchar_t, time_t, off_t và một số typedef của hệ điều hành có thể khác giữa nền tảng hoặc cấu hình build.
+- `char` has size 1 byte by C definition, yet the number of bits per byte and signedness of plain `char` can be implementation-defined.
+- `int`, `long`, and `long long` have minimum size requirements per the standard; the concrete ABI sets actual sizes.
+- `size_t` represents object sizes and typically matches pointer width on common ABIs, though one should not assume all integer types have fixed widths.
+- Enum size and representation in C can be implementation-defined; C++ can specify an underlying type for `enum class`.
+- Pointers depend on architecture and ABI; pointers cannot be assumed to be fixed 32-bit integers.
+- `wchar_t`, `time_t`, `off_t`, and OS typedefs can differ across platforms or build configurations.
 
-Hai data model thường gặp trên nền tảng 64-bit:
+Two common 64-bit data models:
 
-| Data model | int | long | Pointer | Ví dụ phổ biến |
+| Data Model | `int` | `long` | Pointer | Common Examples |
 |---|---:|---:|---:|---|
-| LP64 | 32 bit | 64 bit | 64 bit | Linux/Unix 64-bit |
-| LLP64 | 32 bit | 32 bit | 64 bit | Windows 64-bit |
+| LP64 | 32-bit | 64-bit | 64-bit | 64-bit Linux/Unix |
+| LLP64 | 32-bit | 32-bit | 64-bit | 64-bit Windows |
 
-Vì vậy, struct có field long có thể khác kích thước giữa Linux 64-bit và Windows 64-bit dù cả hai đều dùng pointer 64-bit. Nếu ABI cần dùng chung giữa các nền tảng, hãy chọn kiểu có độ rộng xác định như uint32_t, int64_t cho các trường cần kích thước cố định; dùng size_t hoặc pointer-sized integer chỉ khi hợp đồng thực sự muốn phụ thuộc độ rộng địa chỉ.
+Thus, a struct containing a `long` field can differ in size between 64-bit Linux and 64-bit Windows even though both use 64-bit pointers. When an ABI must span platforms, choose fixed-width types such as `uint32_t` and `int64_t` for fixed-size fields; use `size_t` or pointer-sized integers only when the contract intentionally tracks address width.
 
 ### Endianness
 
-Endianness quy định thứ tự byte của một giá trị nhiều byte trong bộ nhớ:
+Endianness defines the byte order of multi-byte values in memory:
 
-- Little-endian: byte ít quan trọng nhất nằm ở địa chỉ thấp hơn.
-- Big-endian: byte quan trọng nhất nằm ở địa chỉ thấp hơn.
+- Little-endian: the least significant byte resides at the lowest address.
+- Big-endian: the most significant byte resides at the lowest address.
 
-Giá trị 32-bit 0x12345678 được lưu thành các byte khác nhau:
+The 32-bit value `0x12345678` is stored as distinct bytes:
 
-| Địa chỉ tăng dần | Little-endian | Big-endian |
+| Increasing Address | Little-Endian | Big-Endian |
 |---|---|---|
-| byte 0 | 0x78 | 0x12 |
-| byte 1 | 0x56 | 0x34 |
-| byte 2 | 0x34 | 0x56 |
-| byte 3 | 0x12 | 0x78 |
+| byte 0 | `0x78` | `0x12` |
+| byte 1 | `0x56` | `0x34` |
+| byte 2 | `0x34` | `0x56` |
+| byte 3 | `0x12` | `0x78` |
 
-Trong một tiến trình, các module native thường chạy trên cùng CPU và dùng cùng native endianness. Nhưng nếu ghi nguyên struct vào file, chia sẻ memory với một thiết bị hoặc gửi byte trực tiếp qua network, endianness trở thành một phần của định dạng dữ liệu. Giao thức mạng Internet thường quy định network byte order là big-endian cho các trường số nhiều byte; cần chuyển đổi bằng hàm phù hợp như htonl/ntohl trong môi trường hỗ trợ.
+Within a single process, native modules typically run on the same CPU and share native endianness. However, when writing raw structs to files, sharing memory with a device, or sending bytes over a network, endianness becomes part of the data format. Internet protocols typically specify network byte order as big-endian for multi-byte numeric fields; convert using appropriate functions such as `htonl`/`ntohl` where supported.
 
-Không nên gửi trực tiếp sizeof(struct) byte qua socket rồi giả định bên nhận có layout giống hệt. Hãy serialize từng field theo wire format đã định nghĩa, kiểm tra độ dài và chuyển đổi byte order rõ ràng.
+Do not send `sizeof(struct)` raw bytes directly over a socket assuming the receiver shares an identical layout. Serialize each field explicitly according to a defined wire format, validate lengths, and convert byte order explicitly.
 
-## Symbol, object file và liên kết
+## Symbols, Object Files, and Linking
 
-Compiler thường tạo object file chứa mã máy, dữ liệu, symbol và relocation. Linker kết hợp các object file và thư viện, giải quyết tham chiếu giữa các symbol rồi tạo executable hoặc shared library.
+The compiler typically emits object files containing machine code, data, symbols, and relocations. The linker combines object files and libraries, resolves references among symbols, and produces an executable or shared library.
 
-Symbol là tên mà toolchain dùng để tham chiếu đến hàm, biến hoặc thực thể được export. Object file có thể định nghĩa symbol cho hàm calculate và có tham chiếu chưa được giải quyết đến hàm log_message. Linker tìm định nghĩa tương ứng trong object file hoặc thư viện.
+A symbol is the name the toolchain uses to reference a function, variable, or exported entity. An object file might define a symbol for `calculate` and carry an unresolved reference to `log_message`. The linker locates the matching definition in another object file or library.
 
-Tên symbol ở mức nhị phân không nhất thiết giống tên trong mã nguồn. Với C++, compiler thường thực hiện name mangling để mã hóa namespace, tên class, tên hàm và kiểu tham số vào symbol. Nhờ đó, có thể có nhiều hàm overload cùng tên nguồn nhưng khác symbol.
+Binary symbol names do not necessarily match source-level names. In C++, the compiler typically performs name mangling to encode namespaces, class names, function names, and parameter types into the symbol. This permits multiple overloaded functions with the same source name to have distinct symbols.
 
 ~~~cpp
 namespace math {
@@ -242,35 +242,35 @@ namespace math {
 }
 ~~~
 
-Hai overload có cùng tên add ở mức nguồn nhưng compiler tạo symbol khác nhau. Quy tắc name mangling phụ thuộc ABI của compiler và nền tảng. GCC và Clang trên nhiều hệ Unix thường dùng quy tắc Itanium C++ ABI; MSVC dùng quy tắc riêng. Không thể giả định symbol C++ từ một toolchain luôn tương thích với toolchain khác.
+Both overloads share the source name `add`, yet the compiler emits distinct symbols. Name mangling rules depend on compiler and platform ABI. GCC and Clang on many Unix systems typically follow the Itanium C++ ABI; MSVC uses its own convention. One cannot assume C++ symbols from one toolchain are compatible with another toolchain.
 
-### C linkage và extern C
+### C Linkage and `extern "C"`
 
-C++ cho phép khai báo hàm với C language linkage:
+C++ allows declaring functions with C language linkage:
 
 ~~~cpp
 extern "C" int plugin_init(int version);
 ~~~
 
-Điều này thường yêu cầu symbol dùng quy tắc liên kết kiểu C, tránh name mangling theo C++ cho hàm đó. Đây là kỹ thuật phổ biến để tạo plugin interface hoặc FFI ổn định hơn.
+This requests C-style symbol linkage, avoiding C++ name mangling for that function. It is a common technique for building more stable plugin interfaces or FFI boundaries.
 
-Tuy nhiên, extern C không tự biến toàn bộ ABI thành portable. Calling convention, kích thước kiểu, struct layout, symbol visibility, exception, allocator và quy tắc ownership vẫn phải thống nhất. Cũng không nên truyền C++ class, template, STL container hoặc exception qua biên C linkage rồi kỳ vọng các compiler khác nhau hiểu giống nhau.
+However, `extern "C"` does not automatically make an entire ABI portable. Calling conventions, type sizes, struct layouts, symbol visibility, exceptions, allocators, and ownership rules must still align. Nor should one pass C++ classes, templates, STL containers, or exceptions across a C linkage boundary expecting different compilers to understand them identically.
 
-### Object format và relocation
+### Object Formats and Relocations
 
-Các hệ điều hành và toolchain dùng định dạng object khác nhau:
+Operating systems and toolchains use different object formats:
 
-- ELF phổ biến trên Linux và nhiều hệ Unix.
-- PE/COFF dùng trên Windows cho object, executable và DLL.
-- Mach-O dùng trên macOS và các hệ điều hành Apple.
+- ELF is common on Linux and many Unix systems.
+- PE/COFF is used on Windows for objects, executables, and DLLs.
+- Mach-O is used on macOS and Apple operating systems.
 
-Relocation là thông tin để linker hoặc loader điều chỉnh địa chỉ tham chiếu khi ghép object hoặc nạp chương trình. Với shared library, địa chỉ thực tế có thể chỉ được xác định khi loader đặt thư viện vào không gian địa chỉ tiến trình. Position-independent code (PIC) cho phép mã thư viện dùng được dù địa chỉ load thay đổi.
+Relocations provide information for the linker or loader to patch reference addresses when combining objects or loading a program. For shared libraries, actual addresses may be determined only when the loader places the library in the process's address space. Position-independent code (PIC) allows library code to execute even as load addresses vary.
 
-Nếu object file sai định dạng hoặc sai kiến trúc, linker thường báo lỗi file format không hợp lệ hoặc kiến trúc không tương thích. Nếu symbol không tìm thấy, lỗi có thể là undefined reference ở bước link hoặc undefined symbol khi nạp/chạy.
+If an object file has the wrong format or architecture, the linker typically reports an invalid file format or incompatible architecture error. If a symbol is missing, the error may be `undefined reference` at link time or `undefined symbol` at load/run time.
 
-### Kiểm tra symbol và object file
+### Inspecting Symbols and Object Files
 
-Trên Linux, một số công cụ thường dùng:
+On Linux, common tools include:
 
 ~~~bash
 file app
@@ -280,57 +280,57 @@ nm -D --defined-only libexample.so
 objdump -T libexample.so
 ~~~
 
-- file nhận diện định dạng và kiến trúc.
-- readelf -h hiển thị ELF header, class, endianness và machine.
-- readelf -Ws liệt kê symbol trong ELF.
-- nm -D xem dynamic symbol table.
-- objdump -T hiển thị dynamic symbol và thông tin liên quan.
+- `file` identifies format and architecture.
+- `readelf -h` displays the ELF header, class, endianness, and machine.
+- `readelf -Ws` lists ELF symbols.
+- `nm -D` inspects the dynamic symbol table.
+- `objdump -T` displays dynamic symbols and related metadata.
 
-Trên Windows có thể dùng dumpbin /EXPORTS và /DEPENDENTS; trên macOS có thể dùng otool và nm.
+On Windows you can use `dumpbin /EXPORTS` and `/DEPENDENTS`; on macOS you can use `otool` and `nm`.
 
-## Static linking và dynamic linking
+## Static Linking and Dynamic Linking
 
-Static linking kết hợp mã thư viện cần thiết vào executable trong quá trình link. Executable thường ít phụ thuộc vào shared library tương ứng lúc chạy, nhưng file có thể lớn hơn và bản vá thư viện thường yêu cầu link lại hoặc phát hành lại executable.
+Static linking embeds needed library code into the executable at link time. The executable typically has fewer runtime dependencies on that shared library, though the file can be larger and library patches generally require relinking or re-releasing the executable.
 
-Dynamic linking để executable tham chiếu đến shared library được nạp khi chạy. Nhiều tiến trình có thể chia sẻ trang mã thư viện trong RAM; thư viện có thể được cập nhật độc lập nếu ABI được giữ tương thích và loader tìm được phiên bản phù hợp.
+Dynamic linking lets the executable reference a shared library loaded at runtime. Multiple processes can share library code pages in RAM; libraries can be updated independently if ABI compatibility is maintained and the loader finds a matching version.
 
-| Tiêu chí | Static linking | Dynamic linking |
+| Criterion | Static Linking | Dynamic Linking |
 |---|---|---|
-| Thành phần thư viện | Mã được đưa vào executable khi link | Thư viện được nạp lúc chạy |
-| Kích thước executable | Thường lớn hơn | Thường nhỏ hơn |
-| Cập nhật thư viện | Thường cần link/phát hành lại executable | Có thể cập nhật thư viện độc lập nếu ABI tương thích |
-| Phụ thuộc lúc chạy | Ít phụ thuộc shared library hơn | Phải tìm được đúng shared library |
-| Chia sẻ mã trong RAM | Các executable có thể chứa bản mã riêng | Có thể chia sẻ trang mã của cùng thư viện |
-| Rủi ro | Binary cũ có thể giữ mã thư viện có lỗ hổng | Thay thư viện sai ABI có thể làm chương trình lỗi |
+| Library component | Code embedded into executable at link time | Library loaded at runtime |
+| Executable size | Usually larger | Usually smaller |
+| Library updates | Usually requires relinking/re-releasing executable | Can update library independently if ABI-compatible |
+| Runtime dependencies | Fewer shared library dependencies | Must locate the right shared library |
+| Code sharing in RAM | Executables may carry private code copies | Can share code pages of the same library |
+| Risk | Old binaries may retain vulnerable library code | Swapping an ABI-incompatible library can break the program |
 
-Static linking không loại bỏ mọi dependency: executable vẫn có thể phụ thuộc kernel ABI, thiết bị, cấu hình hoặc các thư viện khác nếu không liên kết tĩnh toàn bộ. Dynamic linking cũng không tự động làm chương trình an toàn hơn; lợi ích cập nhật phụ thuộc quy trình quản lý phiên bản và triển khai.
+Static linking does not eliminate all dependencies: executables can still depend on the kernel ABI, devices, configuration, or other libraries unless fully statically linked. Dynamic linking does not automatically make software safer either; update benefits depend on versioning and deployment discipline.
 
-### Shared library trên Linux: SONAME
+### Shared Libraries on Linux: SONAME
 
-Một shared library thường có tên file thật kèm phiên bản, ví dụ:
+A shared library typically has a versioned real filename, for example:
 
 ~~~text
 libexample.so.2.4.1
 ~~~
 
-Nó có thể có symbolic link:
+It may have symbolic links:
 
 ~~~text
 libexample.so.2 -> libexample.so.2.4.1
 libexample.so -> libexample.so.2
 ~~~
 
-- libexample.so.2.4.1 là file thư viện cụ thể.
-- libexample.so.2 thường là SONAME được executable ghi nhận làm dependency.
-- libexample.so thường được dùng khi link từ mã nguồn và thường thuộc gói development.
+- `libexample.so.2.4.1` is the concrete library file.
+- `libexample.so.2` is typically the SONAME recorded as a dependency by executables.
+- `libexample.so` is typically used when linking from source and belongs to development packages.
 
-SONAME biểu thị ABI major của thư viện theo chính sách phát hành. Nếu thay đổi ABI không tương thích, nhà phát triển thường tăng SONAME major để executable cũ không vô tình nạp thư viện mới có ABI khác.
+The SONAME indicates the major ABI version of the library under release policies. When making an ABI-incompatible change, developers typically increment the major SONAME so older executables do not accidentally load a newer ABI-incompatible library.
 
-SONAME không tự chứng minh hai bản thư viện tương thích. Nhà phát hành phải tuân thủ chính sách ABI và kiểm tra thay đổi; một thư viện vẫn có thể phá ABI dù giữ nguyên SONAME nếu quy trình phát hành sai.
+SONAME alone does not prove two library releases are compatible. Maintainers must enforce ABI rules and test changes; a library can still break ABI while keeping the same SONAME if release hygiene fails.
 
-### Dynamic loader tìm thư viện như thế nào?
+### How Does the Dynamic Loader Find Libraries?
 
-Executable ELF có thể chứa dependency trong dynamic section. Loader tìm shared library theo quy tắc của nền tảng, có thể xét RPATH/RUNPATH, biến môi trường như LD_LIBRARY_PATH, cache linker và các thư mục mặc định. Thứ tự và chi tiết phụ thuộc loader, tag ELF, secure-execution mode và cấu hình hệ thống.
+An ELF executable can list dependencies in its dynamic section. The loader searches for shared libraries according to platform rules, considering `RPATH`/`RUNPATH`, environment variables such as `LD_LIBRARY_PATH`, the linker cache, and default directories. Exact ordering and details depend on loader, ELF tags, secure-execution mode, and system configuration.
 
 ~~~bash
 readelf -d ./app
@@ -338,23 +338,23 @@ ldd ./app
 ldconfig -p
 ~~~
 
-readelf -d xem dynamic section và dependency. ldd hiển thị thư viện mà loader dự kiến dùng trong môi trường hiện tại; chỉ chạy ldd với binary đáng tin cậy vì cách triển khai trên một số hệ thống có thể thực thi code trong binary. ldconfig -p xem cache thư viện do hệ thống quản lý.
+`readelf -d` inspects the dynamic section and dependencies. `ldd` shows the libraries the loader expects to use in the current environment; run `ldd` only on trusted binaries because some implementations can execute code within the binary. `ldconfig -p` inspects the system-managed library cache.
 
-Không nên giải quyết mọi lỗi bằng cách thêm thư mục tùy tiện vào LD_LIBRARY_PATH. Một đường dẫn ưu tiên sai có thể làm chương trình nạp nhầm thư viện cùng tên nhưng khác ABI. Với ứng dụng đóng gói, cần quản lý runtime dependency và đường dẫn thư viện một cách có kiểm soát.
+Do not fix every error by indiscriminately adding directories to `LD_LIBRARY_PATH`. A misplaced search path priority can cause a program to load a same-named library with the wrong ABI. For packaged applications, manage runtime dependencies and library paths deliberately.
 
-### Symbol versioning
+### Symbol Versioning
 
-Một số ABI, điển hình là ELF trên GNU/Linux, hỗ trợ symbol versioning. Một shared library có thể export các phiên bản symbol khác nhau để giữ tương thích với executable đã link trước đó.
+Some ABIs, notably ELF on GNU/Linux, support symbol versioning. A shared library can export distinct versions of a symbol to stay compatible with previously linked executables.
 
-Ví dụ, executable cũ có thể yêu cầu function@LIBEXAMPLE_1.0, trong khi executable mới yêu cầu function@LIBEXAMPLE_2.0. Thư viện có thể cung cấp cả hai phiên bản nếu nhà phát triển duy trì chúng. Đây là cơ chế hữu ích cho thư viện hệ thống, nhưng không thay thế kiểm thử ABI và chính sách versioning rõ ràng.
+For example, an older executable might request `function@LIBEXAMPLE_1.0`, while a newer executable requests `function@LIBEXAMPLE_2.0`. The library can provide both versions if maintainers keep them. This is a useful mechanism for system libraries, though it does not replace ABI testing and explicit versioning policies.
 
-## C++ ABI và ranh giới giữa thư viện
+## C++ ABI and Library Boundaries
 
-C++ có nhiều đặc điểm làm ABI phức tạp hơn một tập hàm C đơn giản: overload, template, class layout, virtual dispatch, RTTI, exception, name mangling và standard library.
+C++ introduces features that make its ABI more complex than a simple set of C functions: overloads, templates, class layout, virtual dispatch, RTTI, exceptions, name mangling, and the standard library.
 
-### Layout của class và vtable
+### Class Layout and Vtables
 
-Một class có thể chứa base class, member, virtual function, virtual inheritance và padding. ABI quyết định layout object, vị trí subobject, cách biểu diễn virtual table (vtable), cách gọi virtual function và cách chuyển con trỏ giữa base/derived.
+A class can have base classes, members, virtual functions, virtual inheritance, and padding. The ABI defines object layout, subobject offsets, virtual table (vtable) representation, virtual call dispatch, and base/derived pointer adjustments.
 
 ~~~cpp
 class Base {
@@ -370,39 +370,39 @@ public:
 };
 ~~~
 
-Một object Derived có thể chứa phần Base, các field riêng và metadata cần cho virtual dispatch theo ABI. Nếu hai module hiểu layout hoặc vtable khác nhau, lời gọi virtual có thể nhảy đến địa chỉ sai hoặc đọc nhầm field.
+A `Derived` object can contain the `Base` subobject, its own fields, and metadata required for virtual dispatch under the ABI. If two modules disagree on layout or vtable format, virtual calls may jump to wrong addresses or read wrong fields.
 
-Không nên coi layout của C++ class là định dạng dữ liệu ổn định giữa các compiler. Nếu cần một plugin ABI bền, thường nên cung cấp opaque handle và hàm C thay vì yêu cầu plugin tự cấp phát hoặc truy cập trực tiếp class nội bộ.
+Do not treat C++ class layout as a stable binary data format across compilers. For durable plugin ABIs, prefer opaque handles and C functions instead of requiring plugins to allocate or directly access internal classes.
 
-### Template và inline function
+### Templates and Inline Functions
 
-Template thường được instantiate ở phía sử dụng. Inline function có thể được compiler nhúng trực tiếp vào caller. Vì vậy, thay đổi nội dung template hoặc inline function trong header có thể khiến các module đã build trước đó tiếp tục chứa logic cũ trong khi module mới dùng logic mới.
+Templates are typically instantiated on the consumer side. Inline functions may be inlined directly into callers by the compiler. Consequently, changing a template or inline function in a header can leave previously built modules running old logic while new modules use the new logic.
 
-Một thư viện có thể giữ ABI của các symbol export nhưng vẫn thay đổi hành vi khi client build với header mới. Để quản lý, cần xác định rõ phần nào là API header-only và phần nào là binary interface do thư viện cung cấp.
+A library can preserve the ABI of exported symbols while still changing behavior when clients rebuild with updated headers. To manage this, clearly distinguish header-only APIs from binary interfaces supplied by the library.
 
-### Exception, RTTI và standard library
+### Exceptions, RTTI, and the Standard Library
 
-Truyền C++ exception qua biên shared library đòi hỏi các bên thống nhất exception ABI, runtime, unwind metadata và cách quản lý type information. Nếu compiler hoặc runtime khác nhau, việc unwind có thể không an toàn.
+Throwing C++ exceptions across shared library boundaries requires both sides to agree on the exception ABI, runtime, unwind metadata, and type-information management. If compilers or runtimes differ, stack unwinding may be unsafe.
 
-Các kiểu như std::string, std::vector, std::map, std::function hoặc smart pointer phụ thuộc ABI của standard library, allocator và compiler. Trên GNU libstdc++, lựa chọn dual ABI từng tạo ra hai ABI cho một số kiểu, thể hiện qua symbol name có phần std::__cxx11. Hai phía có thể cùng dùng tên kiểu ở mã nguồn nhưng không liên kết được nếu build với lựa chọn ABI khác.
+Types such as `std::string`, `std::vector`, `std::map`, `std::function`, or smart pointers depend on the ABI of the standard library, allocator, and compiler. In GNU `libstdc++`, the dual-ABI option once produced two ABIs for certain types, visible in symbol names containing `std::__cxx11`. Two sides can use identical source-level types yet fail to link if built with different ABI choices.
 
-Không nên truyền container STL, exception hoặc object được cấp phát bởi một runtime qua biên plugin nếu không kiểm soát chặt compiler, standard library, runtime và allocator ở mọi phía.
+Avoid passing STL containers, exceptions, or runtime-allocated objects across plugin boundaries unless compiler, standard library, runtime, and allocator are strictly controlled on all sides.
 
-### Allocator và ownership
+### Allocators and Ownership
 
-Một lỗi ABI phổ biến xuất hiện khi một module cấp phát bộ nhớ nhưng module khác giải phóng bằng allocator khác. Hai runtime có thể dùng heap, metadata hoặc quy tắc căn chỉnh khác nhau. Gọi free hoặc delete ở sai phía có thể gây heap corruption, crash hoặc rò rỉ bộ nhớ.
+A common ABI bug happens when one module allocates memory and another frees it using a different allocator. Two runtimes may use distinct heaps, metadata, or alignment rules. Calling `free` or `delete` on the wrong side can cause heap corruption, crashes, or memory leaks.
 
-Một quy tắc an toàn cho plugin là thành phần nào cấp phát thì cung cấp hàm giải phóng tương ứng. Ví dụ, thư viện cung cấp engine_create thì cũng cung cấp engine_destroy. Client không tự gọi delete trên object nội bộ của thư viện.
+A safe plugin rule is that whichever component allocates an object should provide the corresponding deallocation function. For example, if a library provides `engine_create`, it should also provide `engine_destroy`. Clients should not directly call `delete` on internal library objects.
 
-Tương tự, phải quy định rõ ai sở hữu buffer, callback context và object handle; thời điểm nào dữ liệu hết hiệu lực; callback có thể được gọi đồng thời hay không; hàm hủy có được gọi từ thread khác không. Ownership mơ hồ là vấn đề API, nhưng khi object và allocator đi qua biên binary thì nó trở thành rủi ro ABI thực tế.
+Similarly, define explicitly who owns buffers, callback contexts, and object handles; when data becomes invalid; whether callbacks can be invoked concurrently; and whether teardown functions can be called from other threads. Ambiguous ownership is an API flaw, and across binary boundaries it becomes a real ABI hazard.
 
-## Thiết kế ABI ổn định bằng giao diện C
+## Designing Stable ABIs with C Interfaces
 
-C ABI thường được dùng làm ranh giới giữa các ngôn ngữ và compiler vì đơn giản hơn C++ ABI. Tuy nhiên, một C ABI bền vẫn cần quy định kiểu dữ liệu, layout, calling convention, symbol export, ownership và versioning.
+C ABIs are commonly used as boundaries across languages and compilers because they are simpler than C++ ABIs. Nevertheless, a durable C ABI must still specify data types, layouts, calling conventions, symbol exports, ownership, and versioning.
 
-### Ưu tiên opaque handle
+### Prefer Opaque Handles
 
-Thay vì cho client biết cấu trúc nội bộ của thư viện, khai báo một kiểu không đầy đủ (incomplete type):
+Rather than exposing the library's internal struct layout to clients, declare an incomplete type:
 
 ~~~c
 #include <stdint.h>
@@ -416,22 +416,22 @@ int32_t engine_process(struct engine *engine,
 void engine_destroy(struct engine *engine);
 ~~~
 
-Client chỉ giữ con trỏ đến struct engine và không truy cập field bên trong. Thư viện tự cấp phát, quản lý và giải phóng object. Có thể thay đổi layout nội bộ mà không làm client phụ thuộc vào offset field.
+The client holds only a pointer to `struct engine` and never accesses internal fields. The library allocates, manages, and frees the object itself. Internal layout can evolve without making clients dependent on field offsets.
 
-Trong hợp đồng cần ghi rõ:
+The contract should explicitly state:
 
-- engine_create trả handle do thư viện sở hữu và engine_destroy phải được gọi để giải phóng;
-- input chỉ được mượn trong thời gian engine_process chạy, nếu đó là quy ước được chọn;
-- hàm có thể trả mã lỗi nào và cách lấy thông tin lỗi;
-- các hàm có thread-safe hay cần khóa bên ngoài;
-- handle có được dùng sau khi destroy hay không;
-- thư viện có giữ lại pointer input hoặc gọi callback bất đồng bộ hay không.
+- `engine_create` returns a library-owned handle and `engine_destroy` must be called to free it;
+- `input` is borrowed only for the duration of `engine_process`, if that is the chosen rule;
+- which error codes functions may return and how to query error details;
+- whether functions are thread-safe or require external locking;
+- whether handles may be used after destruction;
+- whether the library retains input pointers or invokes callbacks asynchronously.
 
-Ví dụ trên dùng uint8_t và uint32_t để làm rõ độ rộng dữ liệu. Kích thước buffer bị giới hạn bởi uint32_t theo hợp đồng; nếu cần xử lý buffer lớn hơn, phải thiết kế lại kiểu độ dài hoặc có hàm phiên bản mới. Không truyền struct C++ hoặc STL qua interface này.
+This example uses `uint8_t` and `uint32_t` to fix data widths. Buffer size is bounded by `uint32_t` per contract; handling larger buffers would require redesigning the length type or adding a new versioned function. Do not pass C++ structs or STL types across this interface.
 
-### Không truyền exception qua C boundary
+### Do Not Propagate Exceptions Across C Boundaries
 
-Nếu implementation bên trong dùng C++, hàm export C nên bắt exception và chuyển thành mã lỗi:
+If the internal implementation uses C++, C-exported functions should catch exceptions and translate them into error codes:
 
 ~~~cpp
 #include <stdint.h>
@@ -452,11 +452,11 @@ extern "C" int32_t engine_process(
 }
 ~~~
 
-Đây là ví dụ khung, giả định kiểu engine và các mã lỗi đã được định nghĩa trong implementation. Cần kiểm tra handle, pointer, kích thước và trạng thái trước khi sử dụng. Mọi exception phải được xử lý bên trong module trước khi trả về qua ABI C. Mã lỗi cần được định nghĩa ổn định và không dùng giá trị phụ thuộc enum layout ngoài hợp đồng.
+This is a skeleton example assuming `engine` and error codes are defined in the implementation. Validate handles, pointers, sizes, and state before use. All exceptions must be caught inside the module before returning across a C ABI. Error codes must be stably defined and not depend on unspecified enum layouts.
 
-### Struct có size và version
+### Size- and Version-Tagged Structs
 
-Khi cần truyền nhiều tùy chọn, có thể dùng struct có trường size và version:
+When passing many options, you can use a struct with `size` and `version` fields:
 
 ~~~c
 #include <stdint.h>
@@ -474,142 +474,142 @@ int32_t engine_create_with_options(
     struct engine **out_engine);
 ~~~
 
-Client khởi tạo size bằng sizeof(struct engine_options_v1) và version bằng 1. Thư viện kiểm tra pointer, size tối thiểu, version được hỗ trợ và chỉ đọc những field nằm trong vùng mà client cho biết là hợp lệ.
+The client initializes `size` to `sizeof(struct engine_options_v1)` and `version` to `1`. The library validates the pointer, minimum size, and supported version, and reads only fields within the valid region reported by the client.
 
-Nếu phiên bản sau thêm field ở cuối, thư viện mới có thể đọc field đó khi size đủ lớn; với client cũ, thư viện dùng giá trị mặc định. Nếu thư viện cần ghi dữ liệu vào struct do client cấp, phải tôn trọng size mà client truyền và không ghi vượt vùng nhớ. Cần xác định rõ field nào bắt buộc, field nào có mặc định và cách xử lý version không hỗ trợ.
+If a later version appends fields at the end, the newer library can read them when `size` is large enough; for older clients, it uses defaults. If the library writes data into a client-allocated struct, it must respect the client-provided `size` and not write out of bounds. Document clearly which fields are mandatory, which have defaults, and how unsupported versions are handled.
 
-Mô hình size/version chỉ có ích khi hai phía tuân thủ quy tắc kiểm tra kích thước. Nó không tự làm cho mọi thay đổi struct tương thích. Không được chèn field vào giữa, đổi kiểu field cũ hoặc thay đổi alignment của struct công khai nếu muốn giữ ABI cũ.
+The size/version pattern helps only when both sides enforce size checks. It does not magically make arbitrary struct edits compatible. Never insert fields in the middle, change types of existing fields, or alter alignment of a public struct if preserving the old ABI.
 
-### Quy ước ownership và buffer
+### Ownership and Buffer Conventions
 
-Một API binary ổn định cần định nghĩa rõ:
+A stable binary API must clearly define:
 
-| Tài nguyên | Câu hỏi phải trả lời |
+| Resource | Questions to Answer |
 |---|---|
-| Handle | Thành phần nào tạo và hủy? Handle có thể copy không? |
-| Buffer đầu vào | Thư viện mượn trong thời gian gọi hay giữ lại sau khi return? |
-| Buffer đầu ra | Ai cấp phát và ai giải phóng? Có hàm release riêng không? |
-| String | Encoding là UTF-8 hay encoding khác? Có null terminator không? |
-| Callback | Có thể gọi đồng thời, gọi sau khi hàm gốc return hoặc từ thread khác không? |
-| Error | Dùng mã lỗi cố định, error object hay hàm truy vấn chi tiết? |
-| Thread safety | Hàm nào an toàn khi gọi đồng thời trên cùng handle? |
-| Version | Cách phát hiện phiên bản runtime và tính năng được hỗ trợ? |
+| Handle | Who creates and destroys it? Can handles be copied? |
+| Input buffer | Does the library borrow it during the call or retain it after return? |
+| Output buffer | Who allocates and frees it? Is there a dedicated release function? |
+| String | Is encoding UTF-8 or something else? Is it null-terminated? |
+| Callback | Can it run concurrently, after the original call returns, or from another thread? |
+| Error | Fixed error codes, error objects, or detail query functions? |
+| Thread safety | Which functions are safe for concurrent calls on the same handle? |
+| Version | How to query runtime version and supported capabilities? |
 
-Nếu thư viện trả pointer đến vùng nhớ nội bộ, cần quy định thời hạn pointer còn hợp lệ. Một lần gọi tiếp theo có thể làm buffer bị thay thế; client giữ pointer quá lâu có thể đọc dữ liệu đã hết hiệu lực.
+If a library returns a pointer to an internal buffer, specify how long that pointer remains valid. A subsequent call might overwrite the buffer; a client holding the pointer too long could read stale data.
 
-### Export symbol có kiểm soát
+### Controlled Symbol Exports
 
-Thư viện nên chỉ export các symbol thuộc public ABI. Symbol nội bộ có thể đặt visibility hidden hoặc dùng export map/definition file. Điều này giảm bề mặt ABI cần duy trì và tránh vô tình biến hàm nội bộ thành hợp đồng lâu dài.
+A library should export only symbols belonging to its public ABI. Internal symbols can be given hidden visibility or filtered via export maps/definition files. This reduces the ABI surface to maintain and avoids accidentally turning internal helpers into long-term contracts.
 
-Trên Windows, DLL thường dùng cơ chế export như __declspec(dllexport) hoặc file .def; client liên kết với import library hoặc dùng API nạp động. Trên ELF, có thể dùng visibility attribute hoặc version script. Trên Mach-O, linker có các tùy chọn kiểm soát symbol export. Cú pháp và công cụ khác nhau nhưng mục tiêu giống nhau: public surface phải rõ ràng.
+On Windows, DLLs commonly control exports via `__declspec(dllexport)` or `.def` files; clients link against import libraries or load dynamically. On ELF, visibility attributes or version scripts can be used. On Mach-O, the linker provides options to control symbol exports. Syntax and tools vary, yet the goal is identical: keep the public surface explicit.
 
-## FFI: gọi qua ranh giới ngôn ngữ
+## FFI: Calling Across Language Boundaries
 
-Foreign Function Interface (FFI) cho phép một ngôn ngữ gọi hàm hoặc truy cập dữ liệu được định nghĩa bằng ngôn ngữ khác. FFI chỉ an toàn khi hai phía thống nhất ABI và cách chuyển kiểu.
+A Foreign Function Interface (FFI) allows one language to call functions or access data defined in another language. FFI is safe only when both sides agree on the ABI and type marshaling.
 
-Ví dụ:
+Examples:
 
-- Python dùng ctypes hoặc cffi để gọi thư viện C shared library.
-- Rust dùng khai báo extern C và repr(C) để tương tác với ABI C.
-- Java có JNI hoặc Foreign Function and Memory API để gọi native code.
-- C# có P/Invoke để gọi hàm trong DLL hoặc shared library.
-- C/C++ có thể gọi thư viện được viết bằng Rust, Go hoặc ngôn ngữ khác nếu thư viện cung cấp C ABI phù hợp.
+- Python uses `ctypes` or `cffi` to call C shared libraries.
+- Rust uses `extern "C"` and `#[repr(C)]` to interoperate with a C ABI.
+- Java offers JNI or the Foreign Function and Memory API to invoke native code.
+- C# provides P/Invoke to call functions in DLLs or shared libraries.
+- C/C++ can call libraries written in Rust, Go, or other languages if those libraries expose a compatible C ABI.
 
-Không được coi ABI nội bộ mặc định của mọi ngôn ngữ là ổn định. Ví dụ, Rust ABI mặc định không phải một hợp đồng tương thích lâu dài; khi cần giao tiếp native phổ biến, phải khai báo C ABI và layout tương ứng. Với Rust, repr(C) điều khiển layout theo quy tắc C cho kiểu được đánh dấu, còn extern C xác định calling convention của hàm. Cả hai cần dùng đúng nơi.
+Do not treat any language's default internal ABI as stable. For instance, Rust's default ABI is not a long-term compatibility contract; for standard native interop, declare a C ABI and matching layout. In Rust, `repr(C)` governs C-compatible layout on marked types, while `extern "C"` governs function calling convention. Both must be applied appropriately.
 
-FFI cũng phải xử lý lifetime, ownership, thread affinity, exception/panic và callback. Một con trỏ hợp lệ về mặt ABI vẫn có thể trỏ đến vùng nhớ đã giải phóng; FFI không tự kiểm tra được mọi quy tắc an toàn của ngôn ngữ nguồn.
+FFI must also respect lifetimes, ownership, thread affinity, exceptions/panics, and callbacks. An ABI-valid pointer can still point to freed memory; FFI cannot automatically enforce every safety invariant of the source language.
 
-## Quản lý phiên bản và tiến hóa ABI
+## Versioning and ABI Evolution
 
-Một thư viện cần chính sách rõ ràng về những thay đổi nào được phép trong bản vá, bản minor và bản major. Semantic Versioning là quy ước hữu ích, nhưng chỉ có ý nghĩa khi nhóm phát triển định nghĩa rõ ABI nào được cam kết ổn định.
+A library needs a clear policy on which changes are allowed in patch, minor, and major releases. Semantic Versioning is a useful convention, but is meaningful only when maintainers clearly specify which ABI guarantees are upheld.
 
-### Thay đổi thường phá ABI
+### Changes That Commonly Break ABI
 
-Các thay đổi sau thường có nguy cơ phá binary compatibility:
+The following changes carry a high risk of breaking binary compatibility:
 
-- đổi calling convention hoặc cách truyền/nhận tham số;
-- đổi kiểu trả về hoặc kiểu tham số đã export;
-- đổi tên symbol hoặc name mangling;
-- xóa symbol public hoặc đổi visibility;
-- đổi offset, alignment, kích thước hoặc thứ tự field của struct/class công khai;
-- thêm field vào struct mà client cũ cấp phát trực tiếp, đặc biệt khi thư viện ghi vào field mới;
-- thay đổi layout class, base class, virtual function hoặc vtable;
-- đổi kiểu underlying hoặc kích thước enum;
-- thay đổi exception ABI, allocator hoặc runtime ownership;
-- đổi SONAME major hoặc yêu cầu runtime dependency không còn tương thích.
+- changing calling conventions or how arguments/results are passed;
+- changing exported return types or parameter types;
+- changing symbol names or name mangling;
+- removing public symbols or changing visibility;
+- changing offsets, alignment, size, or field order of public structs/classes;
+- adding fields to a struct allocated directly by older clients, especially when the library writes to the new fields;
+- changing class layout, base classes, virtual functions, or vtables;
+- changing underlying enum types or sizes;
+- changing exception ABI, allocators, or runtime ownership;
+- changing major SONAME or requiring incompatible runtime dependencies.
 
-Ngay cả khi một thay đổi không làm symbol name đổi, nó vẫn có thể phá ABI. Linker thường kiểm tra tên và một phần metadata, không xác minh đầy đủ cách hai phía diễn giải từng tham số hoặc layout object.
+Even if a change leaves symbol names unchanged, it can still break the ABI. The linker generally checks names and partial metadata, not full agreement on argument interpretation or object layout.
 
-### Thay đổi có thể giữ ABI nếu hợp đồng cho phép
+### Changes That Can Preserve ABI Under Proper Design
 
-Một số thay đổi có thể tương thích nếu thiết kế ban đầu đã dự trù:
+Certain changes can stay compatible if anticipated by the initial design:
 
-- thêm symbol mới mà không xóa hay đổi symbol cũ;
-- thêm một API mới thay vì đổi signature cũ;
-- bổ sung field ở cuối một struct versioned khi cả hai phía tuân thủ trường size/version;
-- thêm giá trị enum nếu ABI và client được thiết kế để xử lý giá trị chưa biết;
-- sửa implementation nội bộ mà không thay đổi observable contract;
-- tối ưu code hoặc thay đổi cấu trúc private không lộ ra public ABI.
+- adding new symbols without deleting or changing existing symbols;
+- adding a new API instead of mutating an old signature;
+- appending fields to a versioned struct when both sides enforce size/version checks;
+- adding enum values if the ABI and clients handle unknown values gracefully;
+- modifying internal implementation without altering the observable contract;
+- optimizing code or refactoring private structures not exposed in the public ABI.
 
-Không có danh sách tuyệt đối áp dụng cho mọi nền tảng. Ví dụ, thêm field vào struct có thể tương thích trong một giao thức versioned cụ thể, nhưng không tương thích nếu struct được truyền by value, nhúng trong struct khác hoặc client cũ cấp phát kích thước cũ mà thư viện mới ghi toàn bộ struct.
+No universal checklist applies to every platform. For example, appending a field to a struct may be compatible in a specific versioned protocol, yet incompatible if the struct is passed by value, embedded in another struct, or allocated by old clients at the old size while the new library writes the entire struct.
 
-### Versioning của shared library
+### Shared Library Versioning
 
-Trên Linux, dự án có thể dùng SONAME để biểu thị ABI major và giữ symlink runtime phù hợp. Hệ thống build như CMake có thể khai báo VERSION và SOVERSION cho shared library; cách đóng gói cụ thể phụ thuộc project và distribution.
+On Linux, projects can use SONAME to denote the major ABI and maintain matching runtime symlinks. Build systems like CMake can declare `VERSION` and `SOVERSION` for shared libraries; exact packaging depends on project and distribution.
 
-Một chính sách đơn giản:
+A simple policy:
 
-- bản patch sửa lỗi nhưng giữ ABI;
-- bản minor bổ sung symbol/API mới mà không phá ABI cũ;
-- bản major có thể phá ABI và tăng SONAME major.
+- patch releases fix bugs while preserving ABI;
+- minor releases add new symbols/APIs without breaking existing ABI;
+- major releases may break ABI and bump the major SONAME.
 
-Chính sách chỉ có giá trị khi được kiểm chứng. Không nên chỉ đổi số phiên bản vì quy trình release yêu cầu; cần so sánh ABI thực tế và chạy kiểm thử với client đã biên dịch từ phiên bản trước.
+A policy has value only when verified. Do not bump version numbers merely to satisfy release checklists; run actual ABI comparisons and test against clients compiled from earlier releases.
 
-### Plugin ABI
+### Plugin ABIs
 
-Ứng dụng hỗ trợ plugin thường cần tồn tại lâu hơn một phiên bản compiler hoặc thư viện runtime. Vì vậy, plugin interface nên được thiết kế như một hợp đồng công khai:
+Applications supporting plugins often outlive a single compiler or runtime version. A plugin interface should therefore be designed as a public contract:
 
-- dùng C linkage và kiểu có độ rộng xác định;
-- dùng opaque handle thay vì public class layout;
-- export một entry point ổn định để lấy API table;
-- đặt version và size trong API table;
-- cung cấp hàm create/destroy ở cùng module;
-- quy định callback, thread safety, ownership và thứ tự shutdown;
-- không để exception hoặc panic vượt qua ranh giới;
-- quy định chính sách tương thích giữa host và plugin.
+- use C linkage and fixed-width types;
+- use opaque handles instead of public class layouts;
+- export a stable entry point to retrieve an API table;
+- include version and size fields in the API table;
+- provide create/destroy functions within the same module;
+- define callbacks, thread safety, ownership, and shutdown order;
+- never let exceptions or panics cross the boundary;
+- specify host-plugin compatibility policies.
 
-Nếu host unload plugin trong khi callback hoặc object của plugin vẫn còn được dùng, tiến trình có thể nhảy vào code đã bị tháo khỏi memory. Vì vậy, API cần có quy trình unregister callback, chờ tác vụ đang chạy hoàn tất và hủy object trước khi unload.
+If the host unloads a plugin while plugin callbacks or objects are still active, the process may jump into unmapped code. APIs must therefore unregister callbacks, wait for active tasks to finish, and destroy objects before unloading.
 
-## Kiểm thử và kiểm tra ABI trong quy trình phát hành
+## Testing and Checking ABI in Release Workflows
 
-Kiểm thử source code không đủ để phát hiện mọi lỗi ABI. Một thư viện có thể build thành công với header mới nhưng làm executable cũ crash khi chạy. Nên kết hợp kiểm tra symbol, ABI diff và chạy binary từ phiên bản trước.
+Source-level tests cannot catch every ABI break. A library might build cleanly against updated headers yet crash older executables at runtime. Combine symbol checks, ABI diffs, and running binaries built from prior versions.
 
-### Quy trình kiểm tra
+### Verification Workflow
 
-1. Lưu lại public headers, shared library và build artifacts của bản phát hành trước.
-2. Build bản mới bằng cùng kiến trúc, toolchain và cấu hình mục tiêu.
-3. So sánh symbol export, symbol version, SONAME và dependency.
-4. Dùng công cụ ABI diff để phát hiện thay đổi type, field, function signature và symbol.
-5. Link một client mới với thư viện mới để kiểm tra source/API compatibility.
-6. Chạy client đã biên dịch từ bản cũ với thư viện mới để kiểm tra backward binary compatibility.
-7. Kiểm thử FFI/plugin bằng các client build từ toolchain được hỗ trợ.
-8. Chạy test trên các kiến trúc, hệ điều hành và data model nằm trong phạm vi hỗ trợ.
-9. Kiểm tra ownership, allocator, callback, exception boundary và unload/reload.
-10. Chỉ phát hành khi thay đổi ABI đã được phân loại, ghi nhận và có kế hoạch versioning phù hợp.
+1. Archive public headers, shared libraries, and build artifacts of the previous release.
+2. Build the new release with the target architecture, toolchain, and configuration.
+3. Compare exported symbols, symbol versions, SONAME, and dependencies.
+4. Run an ABI diff tool to detect changes in types, fields, function signatures, and symbols.
+5. Link a new client against the new library to verify source/API compatibility.
+6. Run a client compiled from the old release against the new library to verify backward binary compatibility.
+7. Test FFI/plugins using clients built with supported toolchains.
+8. Run tests across supported architectures, operating systems, and data models.
+9. Verify ownership, allocators, callbacks, exception boundaries, and unload/reload cycles.
+10. Release only once ABI changes have been classified, documented, and properly versioned.
 
-### Công cụ trên Linux
+### Linux Tools
 
-| Công cụ | Mục đích |
+| Tool | Purpose |
 |---|---|
-| `file` | Nhận diện kiến trúc và định dạng binary |
-| `readelf` | Xem ELF header, section, symbol, relocation và dynamic section |
-| `nm` | Liệt kê symbol trong object hoặc thư viện |
-| `objdump` | Xem disassembly, symbol và thông tin object |
-| `ldd` | Xem shared library dependency mà loader dự kiến dùng |
-| `abidiff` | So sánh ABI giữa hai phiên bản ELF library/executable trong hệ sinh thái libabigail |
-| `abi-dumper` và `abi-compliance-checker` | Tạo và so sánh báo cáo ABI trong một số quy trình Linux |
+| `file` | Identifies binary architecture and format |
+| `readelf` | Inspects ELF headers, sections, symbols, relocations, and dynamic section |
+| `nm` | Lists symbols in object files or libraries |
+| `objdump` | Displays disassembly, symbols, and object metadata |
+| `ldd` | Displays shared library dependencies the loader expects to use |
+| `abidiff` | Compares ABIs between two ELF library/executable versions in the libabigail ecosystem |
+| `abi-dumper` and `abi-compliance-checker` | Generates and compares ABI reports in certain Linux workflows |
 
-Ví dụ kiểm tra binary và symbol:
+Example binary and symbol checks:
 
 ~~~bash
 file ./app
@@ -619,17 +619,17 @@ nm -D --defined-only libexample.so
 readelf -Ws libexample.so
 ~~~
 
-Nếu có libabigail, có thể so sánh hai bản thư viện:
+With libabigail installed, you can compare two library versions:
 
 ~~~bash
 abidiff old/libexample.so new/libexample.so
 ~~~
 
-Kết quả công cụ cần được đọc cùng chính sách ABI của dự án. Công cụ có thể phát hiện thay đổi type hoặc symbol trong phạm vi metadata có sẵn, nhưng không chứng minh hành vi ứng dụng đúng, không phát hiện mọi lỗi ownership và không thay thế kiểm thử runtime.
+Tool outputs must be interpreted alongside the project's ABI policy. Tools can detect type or symbol changes within available metadata, yet do not prove application logic is correct, catch every ownership bug, or replace runtime testing.
 
-### Kiểm tra layout ngay trong build
+### Build-Time Layout Checks
 
-Với struct công khai, có thể dùng static assertion để phát hiện layout thay đổi ngoài dự kiến:
+For public structs, static assertions can catch unintended layout changes:
 
 ~~~c
 #include <stddef.h>
@@ -647,26 +647,26 @@ _Static_assert(offsetof(struct packet_header, length) == 4,
                "packet_header ABI offset changed");
 ~~~
 
-Các assertion này phải gắn với ABI mục tiêu cụ thể. Nếu build cho nhiều kiến trúc có layout khác nhau, có thể dùng assertion theo target hoặc kiểm thử riêng cho từng ABI. Đừng ép một layout của nền tảng này thành tiêu chuẩn cho mọi nền tảng nếu hợp đồng không yêu cầu điều đó.
+These assertions must be scoped to the target ABI. When building across architectures with differing layouts, use target-specific assertions or per-ABI tests. Do not force one platform's layout onto every platform unless the contract requires it.
 
-## Các lỗi tương thích thường gặp
+## Common Compatibility Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| undefined reference khi link | Thiếu symbol, tên mangling khác, thư viện không được link | nm, readelf -Ws, kiểm tra linkage và thứ tự thư viện |
-| undefined symbol khi chạy | Shared library thiếu symbol mà executable yêu cầu | readelf -d, readelf -Ws, SONAME và phiên bản thư viện |
-| wrong ELF class hoặc sai machine | Trộn binary 32/64-bit hoặc kiến trúc khác | file, ELF header, target compiler |
-| Hàm gọi được nhưng tham số sai | Calling convention hoặc kiểu tham số không khớp | Header, compiler flags, ABI target và disassembly |
-| Field struct có giá trị vô lý | Offset, padding, packing hoặc kích thước kiểu khác | sizeof, offsetof, alignment và header hai phía |
-| Crash khi free/delete | Bộ nhớ được cấp phát và giải phóng bởi allocator/runtime khác | Ownership contract và hàm destroy/release |
-| Crash khi virtual call | Class layout, vtable hoặc compiler ABI không khớp | Compiler, standard library, class hierarchy và symbol |
-| Exception làm terminate | Exception/unwind runtime không tương thích hoặc exception vượt biên | Catch exception trong module, kiểm tra runtime và unwind metadata |
-| Plugin không load | Export symbol, object format, architecture hoặc dependency sai | file, readelf, loader log và symbol table |
-| Chạy được ở máy build nhưng lỗi ở máy khác | Loader tìm thư viện khác, SONAME/dependency hoặc OS ABI khác | ldd, search path, package version và runtime environment |
+| `undefined reference` at link time | Missing symbol, mangling mismatch, library not linked | `nm`, `readelf -Ws`, linkage, and library order |
+| `undefined symbol` at runtime | Shared library lacks a symbol required by the executable | `readelf -d`, `readelf -Ws`, SONAME, and library version |
+| `wrong ELF class` or wrong machine | Mixing 32/64-bit binaries or incompatible architectures | `file`, ELF header, compiler target |
+| Function call succeeds but arguments are wrong | Calling convention or parameter type mismatch | Headers, compiler flags, ABI target, and disassembly |
+| Struct fields hold nonsensical values | Offset, padding, packing, or type size mismatch | `sizeof`, `offsetof`, alignment, and headers on both sides |
+| Crash on `free`/`delete` | Memory allocated and freed by different allocators/runtimes | Ownership contract and destroy/release functions |
+| Crash on virtual call | Class layout, vtable, or compiler ABI mismatch | Compiler, standard library, class hierarchy, and symbols |
+| Exception calls `terminate` | Incompatible exception/unwind runtime or exception crossing boundary | Catch exceptions inside module, check runtime and unwind metadata |
+| Plugin fails to load | Wrong exported symbol, object format, architecture, or dependencies | `file`, `readelf`, loader logs, and symbol tables |
+| Runs on build machine but fails elsewhere | Loader resolves a different library, SONAME/dependency, or OS ABI mismatch | `ldd`, search paths, package versions, and runtime environment |
 
-### Ví dụ: nâng cấp thư viện làm hỏng client cũ
+### Example: Library Upgrade Breaking Old Clients
 
-Giả sử phiên bản 1 có public struct:
+Suppose version 1 defines a public struct:
 
 ~~~c
 struct image_info {
@@ -675,7 +675,7 @@ struct image_info {
 };
 ~~~
 
-Client cũ biên dịch và cấp phát đúng 8 byte cho struct. Phiên bản 2 thêm field:
+An old client compiles and allocates exactly 8 bytes for the struct. Version 2 adds a field:
 
 ~~~c
 struct image_info {
@@ -685,42 +685,42 @@ struct image_info {
 };
 ~~~
 
-Mã nguồn client khi build lại với header mới có thể hoạt động. Nhưng executable cũ vẫn chỉ cấp phát 8 byte. Nếu thư viện phiên bản 2 ghi cả stride vào struct mà không biết kích thước client cung cấp, nó ghi vượt vùng nhớ và có thể làm hỏng dữ liệu lân cận.
+Client source code rebuilt against the new header works fine. However, the old executable still allocates only 8 bytes. If the version 2 library writes `stride` into the struct without knowing the size supplied by the client, it writes past the allocation and can corrupt adjacent data.
 
-Các cách thiết kế an toàn hơn:
+Safer designs:
 
-- dùng opaque handle và hàm getter để client không phụ thuộc layout;
-- giữ struct v1 và tạo struct v2 cùng API mới;
-- dùng trường size/version và chỉ đọc/ghi phần mà hai bên đã thỏa thuận;
-- cung cấp hàm tạo/hủy và copy dữ liệu qua buffer do client cấp với capacity rõ ràng.
+- use opaque handles and getter functions so clients do not depend on layout;
+- preserve `struct v1` and introduce `struct v2` with a new API;
+- use `size`/`version` fields and read/write only the agreed portion;
+- provide create/destroy functions and copy data into caller-supplied buffers with explicit capacity.
 
-Đây là lý do thay đổi header và thay đổi ABI cần được xem xét riêng. Biên dịch lại toàn bộ có thể che giấu lỗi tương thích mà người dùng binary cũ vẫn gặp.
+This is why header changes and ABI changes must be evaluated separately. Rebuilding everything from source can mask compatibility breaks that users of precompiled binaries still hit.
 
-## Phạm vi tương thích: CPU, hệ điều hành và runtime
+## Compatibility Scope: CPU, OS, and Runtime
 
-ABI thường gắn với một tổ hợp cụ thể gồm kiến trúc CPU, hệ điều hành, định dạng object, calling convention, compiler ABI và runtime. Một shared library Linux x86-64 không thể mặc nhiên nạp vào Windows x64 hoặc Linux AArch64 chỉ vì mã nguồn giống nhau.
+An ABI is tied to a specific combination of CPU architecture, operating system, object format, calling convention, compiler ABI, and runtime. A Linux x86-64 shared library cannot natively be loaded on Windows x64 or Linux AArch64 merely because the source code is identical.
 
-Khi phân phối binary, cần xác định:
+When distributing binaries, specify:
 
-- kiến trúc và instruction set tối thiểu;
-- hệ điều hành và phiên bản ABI hệ thống;
-- object format và dynamic loader;
-- calling convention và data model;
-- phiên bản compiler runtime và standard library;
-- shared library dependency và symbol version;
-- yêu cầu alignment, endianness và tính năng CPU;
-- chính sách hỗ trợ các phiên bản cũ của client.
+- minimum CPU architecture and instruction set extensions;
+- operating system and system ABI version;
+- object format and dynamic loader;
+- calling convention and data model;
+- compiler runtime and standard library versions;
+- shared library dependencies and symbol versions;
+- alignment, endianness, and CPU feature requirements;
+- support policy for older client versions.
 
-Cross-compilation tạo binary cho target khác host. Compiler, linker và sysroot phải cùng mô tả ABI của target. Dùng nhầm header host hoặc link nhầm thư viện host có thể tạo binary build thành công nhưng không chạy đúng trên thiết bị đích.
+Cross-compilation builds binaries for a target different from the host. The compiler, linker, and sysroot must all describe the target ABI. Mixing host headers or linking host libraries can yield a build that compiles cleanly yet fails on the target device.
 
-Container không tự giải quyết mọi vấn đề ABI. Container thường chia sẻ kernel host; image có user-space library riêng nhưng vẫn phải tương thích kiến trúc CPU, kernel ABI và các interface host mà ứng dụng sử dụng. Một image x86-64 không chạy trực tiếp trên CPU ARM64 nếu không có binary phù hợp hoặc lớp giả lập/translation tương ứng.
+Containers do not automatically solve every ABI issue. Containers typically share the host kernel; an image carries its own user-space libraries, yet must still match the CPU architecture, kernel ABI, and host interfaces the application relies on. An x86-64 image does not run natively on an ARM64 CPU without matching binaries or an emulation/translation layer.
 
-## Ghi nhớ
+## Key Takeaways
 
-ABI là hợp đồng nhị phân giữa các thành phần đã biên dịch. Nó bao gồm calling convention, kiểu dữ liệu, layout và alignment, symbol naming, object format, linking, runtime, exception và quy ước hệ điều hành. API giống nhau không bảo đảm ABI giống nhau; build thành công cũng không bảo đảm binary cũ chạy đúng với thư viện mới.
+An ABI is the binary contract between compiled components. It encompasses calling conventions, data types, layout and alignment, symbol naming, object formats, linking, runtime, exceptions, and OS conventions. Matching APIs do not guarantee matching ABIs; a clean build does not guarantee old binaries will work with a new library.
 
-Struct layout phụ thuộc padding, alignment, data model và ABI. Pointer, long, enum, bitfield và endianness không nên được giả định giống nhau trên mọi nền tảng. Không gửi nguyên struct native qua network như một wire format portable; hãy serialize theo định dạng được đặc tả.
+Struct layout depends on padding, alignment, data model, and ABI. Pointers, `long`, enums, bitfields, and endianness cannot be assumed identical across platforms. Never send raw native structs over a network as a portable wire format; serialize according to an explicit specification.
 
-Dynamic linking giúp chia sẻ và cập nhật thư viện, nhưng đòi hỏi quản lý SONAME, symbol version và dependency. C++ ABI còn phụ thuộc name mangling, class layout, vtable, exception, standard library và allocator. Với plugin hoặc FFI, C interface, opaque handle, kiểu có độ rộng xác định, ownership rõ ràng và struct size/version thường tạo ranh giới bền hơn.
+Dynamic linking enables library sharing and updates, yet requires disciplined management of SONAMEs, symbol versions, and dependencies. C++ ABIs further depend on name mangling, class layout, vtables, exceptions, the standard library, and allocators. For plugins or FFI, C interfaces, opaque handles, fixed-width types, explicit ownership, and size/version-tagged structs generally create more durable boundaries.
 
-Muốn giữ binary compatibility, cần kiểm tra ABI diff, symbol export, layout, loader dependency và chạy executable cũ với thư viện mới. Phải xác định rõ target CPU, OS, compiler ABI và runtime trước khi phát hành. Versioning là cam kết kỹ thuật được kiểm chứng bằng công cụ và test, không chỉ là con số phiên bản.
+To preserve binary compatibility, run ABI diffs, verify symbol exports, check layouts and loader dependencies, and test older executables against the newer library. Specify target CPU, OS, compiler ABI, and runtime prior to release. Versioning is an engineering commitment verified by tools and tests, not merely a version number.

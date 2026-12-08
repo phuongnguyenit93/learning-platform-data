@@ -1,12 +1,12 @@
-# Dùng _analyze để quan sát token, vị trí và offset trong Elasticsearch
+# Using _analyze to Inspect Tokens, Positions, and Offsets in Elasticsearch
 
-## 1. Bài toán: tại sao cùng một văn bản lại có nhiều kết quả tìm kiếm?
+## 1. The Problem: Why Does the Same Text Produce Different Search Results?
 
-Trong chương **Phân tích văn bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta học cách nhìn trực tiếp kết quả mà Elasticsearch tạo ra khi xử lý một chuỗi văn bản. Module bao quát lập chỉ mục document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java hoặc Spring Data Elasticsearch. Trong số đó, **text analysis** là mắt xích quan trọng vì kết quả phân tích quyết định các term được đưa vào inverted index và cách một số truy vấn toàn văn được diễn giải.
+In the **Text Analysis** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we learn how to directly inspect the output Elasticsearch generates when processing a text string. The module covers document indexing, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard management, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Among these, **text analysis** is a crucial link because analysis output determines which terms enter the inverted index and how full-text queries are interpreted.
 
-Ví dụ người dùng nhập `Blue Running Shoes`, còn dữ liệu sản phẩm chứa `blue running shoes!`. Một truy vấn `match` có thể tìm thấy sản phẩm vì analyzer biến cả hai chuỗi thành những token tương thích. Nhưng với một mã SKU cần khớp chính xác, cách phân tích kiểu toàn văn có thể lại là lựa chọn sai.
+For example, a user types `Blue Running Shoes`, while the product data contains `blue running shoes!`. A `match` query can find the product because the analyzer converts both strings into compatible tokens. However, for a SKU code requiring exact matching, full-text style analysis may be the wrong choice.
 
-Để biết hệ thống thực sự đang tạo những token nào, hãy dùng **Analyze API**:
+To see which tokens the system actually produces, use the **Analyze API**:
 
 ```http
 POST /_analyze
@@ -16,47 +16,47 @@ POST /_analyze
 }
 ```
 
-API này trả về các token sau khi phân tích chuỗi, **không tạo document hoặc ghi nội dung vào index**. Đây là công cụ quan sát và thử nghiệm analyzer trước khi chọn mapping, đánh giá truy vấn hoặc tìm nguyên nhân search không khớp.
+This API returns the tokens produced after analyzing the string **without creating a document or writing content to an index**. It is an observation and testing tool for analyzers before choosing mappings, evaluating queries, or diagnosing search mismatches.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chạy `/_analyze` và `/{index}/_analyze` với built-in analyzer, field mapping hoặc chuỗi xử lý tùy chỉnh.
-2. Đọc `token`, `position`, `start_offset`, `end_offset` và `type` từ phản hồi.
-3. Phân biệt thứ tự token với vị trí, và phân biệt offset ký tự với số byte UTF-8.
-4. Quan sát tác động của lowercase, stop words, char filters, synonym và mảng giá trị.
-5. Dùng `explain: true` để lần theo các bước xử lý, kết nối kết quả với `match`, `match_phrase`, highlighting và index-time/search-time analysis.
+1. Run `/_analyze` and `/{index}/_analyze` with a built-in analyzer, field mapping, or custom component chain.
+2. Read `token`, `position`, `start_offset`, `end_offset`, and `type` from the response.
+3. Distinguish token order from position, and character offsets from UTF-8 byte counts.
+4. Observe the effects of lowercasing, stop words, character filters, synonyms, and value arrays.
+5. Use `explain: true` to trace processing steps and connect results to `match`, `match_phrase`, highlighting, and index-time/search-time analysis.
 
-## 2. Anatomy của một analyzer
+## 2. Anatomy of an Analyzer
 
-Một analyzer dành cho field `text` thường gồm ba nhóm thành phần chạy theo thứ tự:
+An analyzer for a `text` field typically consists of three groups of components executed in order:
 
 ```mermaid
 flowchart LR
-    A["Văn bản gốc"] --> B["Character filter<br/>0 hoặc nhiều"]
-    B --> C["Tokenizer<br/>đúng một"]
-    C --> D["Token filter<br/>0 hoặc nhiều"]
+    A["Original text"] --> B["Character filter<br/>0 or more"]
+    B --> C["Tokenizer<br/>exactly one"]
+    C --> D["Token filter<br/>0 or more"]
     D --> E["Token stream<br/>term, position, offset, type"]
 ```
 
-| Thành phần | Nhiệm vụ | Ví dụ | Tác động cần quan sát |
+| Component | Responsibility | Examples | Impact to Observe |
 |---|---|---|---|
-| **Character filter** | Xử lý chuỗi ký tự **trước khi chia token**. | `html_strip`, `mapping`. | Có thể xóa/thay ký tự; offset cần được ánh xạ về văn bản gốc. |
-| **Tokenizer** | Chia văn bản thành token và ghi nhận vị trí, offset ban đầu. | `standard`, `whitespace`, `keyword`. | Quyết định ranh giới từ và thứ tự token. |
-| **Token filter** | Biến đổi, loại bỏ hoặc bổ sung token sau khi đã chia. | `lowercase`, `stop`, `asciifolding`, `synonym_graph`. | Có thể thay term, tạo khoảng trống vị trí hoặc token cùng vị trí. |
+| **Character filter** | Processes the character string **before tokenization**. | `html_strip`, `mapping`. | Can delete/replace characters; offsets must map back to the original text. |
+| **Tokenizer** | Splits text into tokens and records initial positions and offsets. | `standard`, `whitespace`, `keyword`. | Determines word boundaries and token order. |
+| **Token filter** | Transforms, removes, or adds tokens after splitting. | `lowercase`, `stop`, `asciifolding`, `synonym_graph`. | Can alter terms, create position gaps, or emit tokens at the same position. |
 
-Analyzer được dùng ở hai thời điểm:
+Analyzers are used at two times:
 
-- **Index time:** phân tích giá trị field `text` khi document được lập chỉ mục; những term tạo ra phục vụ inverted index.
-- **Search time:** phân tích chuỗi trong truy vấn toàn văn như `match` và `match_phrase` trước khi so khớp với index.
+- **Index time:** analyzes `text` field values when documents are indexed; the resulting terms populate the inverted index.
+- **Search time:** analyzes strings in full-text queries such as `match` and `match_phrase` before matching against the index.
 
-Thông thường hai bên nên dùng quy tắc phân tích tương thích. Một analyzer không phù hợp ở một trong hai bên có thể khiến người dùng tìm không thấy dữ liệu, hoặc tìm ra kết quả khác dự kiến dù `_source` chứa đúng chữ đã nhập.
+Normally both sides should use compatible analysis rules. An incompatible analyzer on either side can cause users to miss documents or get unexpected results even when `_source` contains the exact text searched.
 
-## 3. Analyze API: các cách gọi phổ biến
+## 3. Analyze API: Common Ways to Call It
 
-Elasticsearch hỗ trợ `POST` (và `GET`) đối với Analyze API. Chúng ta nhất quán dùng **POST** vì request có JSON body. Trong **Kibana Dev Tools Console**:
+Elasticsearch supports `POST` (and `GET`) for the Analyze API. We consistently use **POST** because requests carry a JSON body. In **Kibana Dev Tools Console**:
 
 ```http
-# Dùng built-in analyzer, chưa cần tạo index.
+# Use a built-in analyzer without needing an index yet.
 POST /_analyze
 {
   "analyzer": "standard",
@@ -64,7 +64,7 @@ POST /_analyze
 }
 ```
 
-Khi cần quan sát analyzer thực sự gắn với field, dùng index-specific endpoint:
+When you need to inspect the analyzer actually attached to a field, use the index-specific endpoint:
 
 ```http
 POST /lab-text-analysis-003/_analyze
@@ -74,7 +74,7 @@ POST /lab-text-analysis-003/_analyze
 }
 ```
 
-Request thứ hai **chỉ hoạt động sau khi index tồn tại**, với field thích hợp; phần tạo index nằm ở mục 8. Nếu chỉ cần thử trước một chuỗi xử lý chưa lưu vào index, có thể gửi các thành phần:
+The second request **only works after the index exists** with the appropriate field; index creation is in section 8. If you only want to test a processing chain not yet saved to an index, you can pass the components directly:
 
 ```http
 POST /_analyze
@@ -85,24 +85,24 @@ POST /_analyze
 }
 ```
 
-Các tham số quan trọng:
+Key parameters:
 
-| Tham số | Ý nghĩa | Lưu ý |
+| Parameter | Meaning | Notes |
 |---|---|---|
-| `text` | Chuỗi hoặc mảng chuỗi cần phân tích. | `text` là dữ liệu đầu vào của analyzer, không phải Query DSL. |
-| `analyzer` | Tên built-in hoặc analyzer khai báo trong index. | Với analyzer tùy chỉnh đã lưu, thường cần endpoint có index. |
-| `field` | Lấy analyzer theo mapping của một field. | Phải chỉ rõ index; `analyzer` tường minh có độ ưu tiên cao hơn `field`. |
-| `tokenizer` | Tokenizer khi thử chuỗi xử lý tùy chỉnh. | Có thể kết hợp `char_filter` và `filter`. |
-| `char_filter` | Các bước xử lý ký tự, chạy trước tokenizer. | Có thể làm thay đổi độ dài chuỗi trung gian. |
-| `filter` | Các token filter, chạy theo thứ tự chỉ định. | Thứ tự filter có thể thay đổi token cuối cùng. |
-| `explain` | Trả thông tin chi tiết các bước phân tích. | Phản hồi có thể lớn và có thuộc tính phụ thuộc phiên bản. |
-| `attributes` | Giới hạn các token attributes bổ sung khi dùng `explain`. | Không làm thay đổi token thực tế được sinh ra. |
+| `text` | String or array of strings to analyze. | `text` is input data for the analyzer, not Query DSL. |
+| `analyzer` | Name of a built-in analyzer or one declared in the index. | For saved custom analyzers, the index-scoped endpoint is usually needed. |
+| `field` | Uses the analyzer from a field's mapping. | Must specify an index; an explicit `analyzer` takes precedence over `field`. |
+| `tokenizer` | Tokenizer when testing an inline processing chain. | Can be combined with `char_filter` and `filter`. |
+| `char_filter` | Character processing steps running before the tokenizer. | Can change the length of the intermediate string. |
+| `filter` | Token filters running in the specified order. | Filter order can change the final tokens. |
+| `explain` | Returns detailed information about analysis steps. | Response can be large and includes version-dependent attributes. |
+| `attributes` | Limits additional token attributes returned when `explain` is enabled. | Does not alter the actual tokens produced. |
 
-Nếu không chỉ định index hay analyzer, API sử dụng analyzer mặc định áp dụng cho ngữ cảnh đó, thường là `standard`. Để bài thực hành có thể đối chiếu rõ ràng, hãy **chỉ định analyzer tường minh** khi muốn so sánh kết quả.
+If neither an index nor an analyzer is specified, the API uses the default analyzer applicable to that context, typically `standard`. To make lab comparisons unambiguous, **explicitly specify the analyzer** when comparing outputs.
 
-## 4. Đọc chính xác `token`, `position` và `offset`
+## 4. Reading `token`, `position`, and `offset` Accurately
 
-Chạy request sau:
+Run the following request:
 
 ```http
 POST /_analyze
@@ -112,7 +112,7 @@ POST /_analyze
 }
 ```
 
-Với chuỗi ASCII ngắn này, kết quả có dạng:
+For this short ASCII string, the result looks like:
 
 ```json
 {
@@ -135,44 +135,44 @@ Với chuỗi ASCII ngắn này, kết quả có dạng:
 }
 ```
 
-Giải thích:
+Explanation:
 
-| Thuộc tính | Giá trị ví dụ | Cách hiểu |
+| Property | Example Value | How to Interpret |
 |---|---|---|
-| `token` | `hello` | Nội dung term sau phân tích; không nhất thiết trùng chữ trong input. |
-| `position` | `0` | Vị trí logic của token trong chuỗi token; thường bắt đầu từ 0. |
-| `start_offset` | `0` | Điểm bắt đầu token so với văn bản nguồn. |
-| `end_offset` | `5` | Điểm **kết thúc không bao gồm** của token so với văn bản nguồn. |
-| `type` | `<ALPHANUM>` | Nhãn loại token do tokenizer gán; có thể khác theo tokenizer. |
+| `token` | `hello` | Term value after analysis; does not necessarily match raw input casing/characters. |
+| `position` | `0` | Logical position of the token in the token stream; typically starts at 0. |
+| `start_offset` | `0` | Start index of the token relative to the source text. |
+| `end_offset` | `5` | **Exclusive end** index of the token relative to the source text. |
+| `type` | `<ALPHANUM>` | Token type label assigned by the tokenizer; varies by tokenizer. |
 
-Văn bản `Hello, WORLD!` có các vị trí ký tự:
+The string `Hello, WORLD!` has character positions:
 
 ```text
-Ký tự:       H e l l o ,   W O R L D !
+Chars:       H e l l o ,   W O R L D !
 Offset:      0 1 2 3 4 5 6 7 8 9 101112
              |---------|   |---------|
 Token:       hello         world
-Khoảng:      [0,5)         [7,12)
+Range:       [0,5)         [7,12)
 ```
 
-Ở đây dấu phẩy tại offset 5, dấu cách tại 6 và dấu chấm than tại 12 không thành token. Hai token còn lại có **position 0 và 1**. Token `world` giữ offset `[7,12)` theo chuỗi gốc dù đã được chuyển thành chữ thường.
+Here the comma at offset 5, space at 6, and exclamation mark at 12 do not become tokens. The two remaining tokens have **positions 0 and 1**. The token `world` keeps offset `[7,12)` from the original string even though it was lowercased.
 
-### 4.1. Offset là khoảng ký tự, không phải vị trí trong danh sách token
+### 4.1. Offsets Are Character Ranges, Not Token List Indexes
 
-- `position` dùng để lý giải thứ tự/khoảng cách logic giữa các term, rất quan trọng với phrase và proximity query.
-- `start_offset` và `end_offset` dùng để liên kết token với **đoạn văn bản nguồn**, hữu ích cho highlighting và chẩn đoán chuẩn hóa ký tự.
-- `end_offset` có ngữ nghĩa exclusive: `[start_offset, end_offset)`.
-- Không lấy `start_offset` làm vị trí của token trong mảng JSON kết quả.
+- `position` is used to determine logical order/distance between terms, which is crucial for phrase and proximity queries.
+- `start_offset` and `end_offset` tie a token back to a **span of source text**, useful for highlighting and diagnosing character normalization.
+- `end_offset` has exclusive semantics: `[start_offset, end_offset)`.
+- Do not mistake `start_offset` for the token's index in the JSON result array.
 
-**Lưu ý Unicode:** Elasticsearch/Lucene báo offset theo vị trí ký tự trong cách biểu diễn văn bản, **không phải số byte của chuỗi UTF-8**. Khi ký tự nằm ngoài Basic Multilingual Plane hoặc có dấu kết hợp Unicode, không nên tự tính offset bằng số byte hay số ký tự hiển thị. Với Java, các thư viện có thể đếm độ dài theo UTF-16 code units; cần kiểm tra cách cắt chuỗi thực tế nếu dùng offset để highlight ngoài Elasticsearch. Ví dụ ASCII ở trên được chọn để không có khác biệt biểu diễn.
+**Unicode note:** Elasticsearch/Lucene reports offsets by character position in the text representation, **not UTF-8 byte count**. When characters fall outside the Basic Multilingual Plane or use Unicode combining marks, do not calculate offsets using byte count or visual grapheme count. In Java, libraries may count length in UTF-16 code units; verify actual string slicing behavior if you use offsets to highlight outside Elasticsearch. The ASCII example above was chosen so there is no representation difference.
 
-### 4.2. Token và từ hiển thị không phải lúc nào giống nhau
+### 4.2. Tokens and Displayed Words Are Not Always Identical
 
-Token filter `lowercase` khiến `WORLD` thành `world`. Stemming có thể khiến `running` thành gốc ngắn hơn; synonym có thể tạo thêm token; stop-word filter có thể loại một token. Vì vậy đừng đọc trường `token` như “bản sao của một từ trong `_source`”.
+The `lowercase` token filter turns `WORLD` into `world`. Stemming can shorten `running` to a shorter stem; synonyms can add extra tokens; stop-word filters can remove tokens. Do not read the `token` field as "a literal copy of a word from `_source`".
 
-## 5. So sánh tokenizer với cùng một đầu vào
+## 5. Comparing Tokenizers on the Same Input
 
-Hãy thử lần lượt:
+Run these sequentially:
 
 ```http
 POST /_analyze
@@ -197,25 +197,25 @@ POST /_analyze
 }
 ```
 
-Các quan sát dự kiến:
+Expected observations:
 
-| Tokenizer | Các token sau `lowercase` | Điều cần nhận ra |
+| Tokenizer | Tokens After `lowercase` | Key Takeaway |
 |---|---|---|
-| `standard` | `hello`, `world` | Phân tách từ và thường bỏ dấu câu ở ranh giới. |
-| `whitespace` | `hello,`, `world!` | Tách tại khoảng trắng, **giữ dấu câu** bên trong token. |
-| `keyword` | `hello, world!` | Toàn bộ chuỗi là **một token**. |
+| `standard` | `hello`, `world` | Segments words and usually strips boundary punctuation. |
+| `whitespace` | `hello,`, `world!` | Splits at whitespace, **keeping punctuation** inside tokens. |
+| `keyword` | `hello, world!` | The entire string is **one token**. |
 
-Tokenizer `keyword` ở đây chỉ là một **thành phần của analyzer thử nghiệm**; nó khác mapping field `keyword` trong Elasticsearch. Field `keyword` thường không đi qua analyzer toàn văn mà có thể dùng **normalizer** để chuẩn hóa một term phục vụ khớp chính xác.
+The `keyword` tokenizer here is only a **component of an inline test analyzer**; it differs from the `keyword` field mapping type in Elasticsearch. A `keyword` field typically does not pass through a full-text analyzer and can instead use a **normalizer** to normalize a single term for exact matching.
 
-Từ ba request, bạn có thể thấy **số token, giá trị token, offset và position phụ thuộc vào tokenizer**. Vì thế việc chọn tokenizer cần dựa trên ý nghĩa của field: mô tả sản phẩm, mã hàng, đường dẫn, email, URL hay câu tiếng Việt có thể có yêu cầu khác nhau.
+From these three requests, you can see that **token count, token values, offsets, and positions depend on the tokenizer**. Therefore, choosing a tokenizer should be based on field semantics: product descriptions, SKUs, paths, emails, URLs, or Vietnamese sentences may each have different requirements.
 
-## 6. `position` không đơn giản là số thứ tự trong mảng tokens
+## 6. `position` Is Not Simply the Array Index in `tokens`
 
-Với `standard` trên một câu thông thường, position có thể tăng lần lượt `0, 1, 2...`. Nhưng token filters có thể **xóa token**, **thêm token cùng vị trí** hoặc tạo cấu trúc biểu diễn nhiều đường đi. Khi đó position có thể nhảy hoặc lặp.
+With `standard` on an ordinary sentence, positions may increment `0, 1, 2...`. However, token filters can **remove tokens**, **add tokens at the same position**, or build structures representing multiple paths. Positions can then skip or repeat.
 
-### 6.1. Stop words tạo khoảng trống vị trí
+### 6.1. Stop Words Create Position Gaps
 
-Thử loại từ `and`:
+Try removing `and`:
 
 ```http
 POST /_analyze
@@ -232,23 +232,23 @@ POST /_analyze
 }
 ```
 
-Kết quả có thể quan sát theo bảng:
+The results can be observed in the table:
 
-| Token sau filter | `position` | `start_offset` | `end_offset` |
+| Token After Filter | `position` | `start_offset` | `end_offset` |
 |---|---:|---:|---:|
 | `quick` | 0 | 0 | 5 |
 | `clever` | 2 | 10 | 16 |
 | `fox` | 3 | 17 | 20 |
 
-Từ `and` đã bị loại, nhưng chỗ của nó trong dòng vị trí **được giữ thành một khoảng trống**. Vì thế position của `clever` là **2** thay vì 1. Đây là lý do không thể tính `position` bằng cách lấy chỉ số của phần tử trong `tokens[]`.
+The word `and` was removed, yet its slot in the position sequence **was preserved as a gap**. Thus `clever` has position **2** instead of 1. This is why you cannot determine `position` from the element index in `tokens[]`.
 
-Trong các truy vấn phrase/proximity, khoảng cách vị trí quan trọng hơn việc nhìn thấy “hai token đứng cạnh nhau trong JSON response”. Tùy analyzer ở index/search time, việc loại stop words có thể tác động trực tiếp tới khả năng khớp cụm từ.
+In phrase/proximity queries, position distance matters more than seeing "two tokens sitting next to each other in the JSON response". Depending on index- and search-time analyzers, stop-word removal can directly impact phrase matching.
 
-### 6.2. Token cùng vị trí và `positionLength`
+### 6.2. Co-located Tokens and `positionLength`
 
-Một số token filter, chẳng hạn `asciifolding` với `preserve_original: true`, có thể sinh **hai dạng token** (dạng gốc và dạng đã gỡ dấu) tại **cùng một vị trí**. Trong trường hợp synonym nhiều từ, các token còn có thể tạo **token graph**, và các thuộc tính mở rộng như `positionLength` giúp biểu diễn một token trải qua nhiều vị trí.
+Some token filters, such as `asciifolding` with `preserve_original: true`, can emit **two token forms** (the original form and the folded form) at the **same position**. With multi-word synonyms, tokens can also form a **token graph**, and extended attributes such as `positionLength` describe a token spanning multiple positions.
 
-Ví dụ chỉ để quan sát hai cách viết:
+Example solely to observe two spellings:
 
 ```http
 POST /_analyze
@@ -265,9 +265,9 @@ POST /_analyze
 }
 ```
 
-Hãy quan sát `café` và `cafe` cùng position nếu phiên bản/filter hiện tại sinh cả hai dạng. **Không coi hai token ở cùng position là hai từ đứng cạnh nhau**; chúng đại diện cho các cách biểu diễn thay thế ở cùng một chỗ trong dòng token.
+Observe `café` and `cafe` sharing the same position if your current version/filter emits both forms. **Do not treat two tokens at the same position as two adjacent words**; they represent alternative forms at the same slot in the token stream.
 
-Muốn xem graph/synonym chi tiết hơn, có thể thử `synonym_graph` trong môi trường lab:
+To inspect graphs/synonyms in more detail, you can test `synonym_graph` in a lab environment:
 
 ```http
 POST /_analyze
@@ -284,11 +284,11 @@ POST /_analyze
 }
 ```
 
-Các token và position sau filter có thể tạo nhiều đường tương ứng với `ny` và `new york`. Để đọc chính xác, dùng `explain` và quan sát các attributes mà phiên bản Elasticsearch trả về. Việc triển khai synonym trong production phải xét **index-time so với search-time** và cách token graph được xử lý; bài này dùng ví dụ để quan sát vị trí, chưa phải thiết kế synonym hoàn chỉnh.
+The resulting tokens and positions can form multiple paths corresponding to `ny` and `new york`. To read this accurately, enable `explain` and inspect the attributes returned by your Elasticsearch version. Production synonym deployment must weigh **index-time vs. search-time** and how token graphs are handled; this lesson uses the example to observe positions, not as a complete synonym design.
 
-## 7. Character filter: vì sao offset không bằng vị trí trong chuỗi đã biến đổi?
+## 7. Character Filters: Why Offsets Do Not Match Positions in the Transformed String
 
-Character filter chạy **trước tokenizer** và có thể biến đổi độ dài văn bản. Ví dụ `html_strip` loại bỏ thẻ HTML:
+Character filters run **before the tokenizer** and can change the length of the text. For example, `html_strip` removes HTML tags:
 
 ```http
 POST /_analyze
@@ -301,18 +301,18 @@ POST /_analyze
 }
 ```
 
-Khái quát:
+Overview:
 
 ```text
-Input gốc:              <b>Blue</b> shoes
-Sau character filter:   Blue shoes
-Token dự kiến:          blue, shoes
-Offset của token:       cần ánh xạ ngược về input gốc
+Original input:         <b>Blue</b> shoes
+After character filter: Blue shoes
+Expected tokens:        blue, shoes
+Token offsets:          must map back to original input
 ```
 
-Elasticsearch/Lucene dùng cơ chế hiệu chỉnh offset (*offset correction*) để gắn token với vị trí của văn bản **trước khi char filter thay đổi**. Đó là lý do không nên tự cắt chuỗi đã strip HTML bằng offset rồi cho rằng vị trí phải trùng.
+Elasticsearch/Lucene uses *offset correction* to tie tokens back to positions in the text **before character filters altered it**. That is why you should not slice an HTML-stripped string using offsets and expect the indices to align.
 
-Ví dụ khác là mapping char filter thay một ký hiệu bằng chuỗi dài hơn:
+Another example is a `mapping` character filter replacing a symbol with a longer string:
 
 ```http
 POST /_analyze
@@ -330,11 +330,11 @@ POST /_analyze
 }
 ```
 
-Sau biến đổi, tokenizer có thể thấy `Tom and Jerry`, trong khi văn bản gốc chỉ có một ký tự `&`. Hãy đọc `detail.charfilters` và token offsets để nhận biết sự khác biệt. **Character filters có thể điều chỉnh offset; token filters không được tùy tiện thay đổi offsets của token**. Việc mở rộng/thu gọn chuỗi là một lý do cần thử analyzer trước khi xây dựng highlighting theo chuỗi gốc.
+After transformation, the tokenizer sees `Tom and Jerry`, whereas the original text only had the single character `&`. Inspect `detail.charfilters` and token offsets to see the difference. **Character filters can adjust offsets; token filters must not arbitrarily alter token offsets.** String expansion/contraction is one reason to test analyzers before building highlighting against the original string.
 
-## 8. Tạo một custom analyzer và quan sát theo field mapping
+## 8. Creating a Custom Analyzer and Inspecting by Field Mapping
 
-Để lặp lại cùng một cấu hình trong ứng dụng thực tế, hãy khai báo analyzer ở **index settings** rồi gắn vào field trong **mapping**. Ví dụ tạo index lab `lab-text-analysis-003`. Các lệnh tiếp theo dùng **Kibana Dev Tools Console**, giả sử cluster hoạt động và tài khoản có quyền tạo index, ghi document, đọc mapping.
+To reuse the same configuration in a real application, declare the analyzer in **index settings** and attach it to a field in the **mapping**. For example, create a lab index `lab-text-analysis-003`. The following commands use **Kibana Dev Tools Console**, assuming a healthy cluster and an account permitted to create indexes, write documents, and read mappings.
 
 ```http
 PUT /lab-text-analysis-003
@@ -367,9 +367,9 @@ PUT /lab-text-analysis-003
 }
 ```
 
-Đây là lab một primary, không replica để đơn giản hóa cluster một data node; **không phải mẫu cấu hình chịu lỗi cho production**. Nếu index đã tồn tại, Elasticsearch không tạo đè; chọn tên lab khác thay vì xóa tài nguyên chưa xác minh.
+This is a single-primary, zero-replica lab setup to keep a single-data-node cluster simple; **it is not a fault-tolerant production configuration**. If the index already exists, Elasticsearch will not overwrite it; pick a different lab name instead of deleting an unverified resource.
 
-Phân tích theo mapping của `title`:
+Analyze using `title`'s mapping:
 
 ```http
 POST /lab-text-analysis-003/_analyze
@@ -379,9 +379,9 @@ POST /lab-text-analysis-003/_analyze
 }
 ```
 
-Theo cấu hình, token được chuẩn hóa dự kiến là `cafe`, `running`, `shoes`; `asciifolding` bỏ dấu ở những ký tự Latin được hỗ trợ. Vị trí/offset phải đọc từ phản hồi thực tế. Chẳng hạn `Café` có thể thành `cafe` **nhưng offset vẫn chỉ vào đoạn `Café` trong input**.
+Under this configuration, normalized tokens are expected to be `cafe`, `running`, and `shoes`; `asciifolding` removes diacritics on supported Latin characters. Read actual positions and offsets from the live response. For example, `Café` becomes `cafe`, **yet its offsets still point to the `Café` span in the input**.
 
-Kiểm tra analyzer đã khai báo trực tiếp theo tên:
+Check the declared analyzer directly by name:
 
 ```http
 POST /lab-text-analysis-003/_analyze
@@ -391,20 +391,20 @@ POST /lab-text-analysis-003/_analyze
 }
 ```
 
-Và xem mapping/settings để biết field đang dùng cấu hình gì:
+And inspect mappings/settings to see what configuration the field uses:
 
 ```http
 GET /lab-text-analysis-003/_mapping
 GET /lab-text-analysis-003/_settings
 ```
 
-### 8.1. So với field `keyword`
+### 8.1. Comparing Against a `keyword` Field
 
-`title.raw` và `sku` trong ví dụ là các field `keyword`, thường phục vụ lọc chính xác, sorting hoặc aggregation. Không dùng kết quả `_analyze` với `standard` để suy ra một truy vấn `term` trên `keyword` sẽ tự tách từ. **`term` query không phân tích chuỗi như `match` query**.
+`title.raw` and `sku` in the example are `keyword` fields, typically used for exact filtering, sorting, or aggregations. Do not use `_analyze` results with `standard` to infer that a `term` query on `keyword` will tokenize words automatically. **A `term` query does not analyze strings the way a `match` query does.**
 
-Với field `keyword`, có thể dùng **normalizer** nếu cần chuẩn hóa nhất quán nhưng vẫn giữ một term; cách này khác với analyzer toàn văn có thể phát nhiều token. Trước khi chọn field, xác định nghiệp vụ đang cần tìm từng từ trong tiêu đề hay cần khớp nguyên mã/nhãn.
+For `keyword` fields, you can use a **normalizer** when consistent normalization is needed while preserving a single term; this differs from a full-text analyzer that can emit multiple tokens. Before choosing a field type, confirm whether the business requirement is searching individual words in a title or matching exact codes/labels.
 
-### 8.2. Đọc nội dung sau khi index
+### 8.2. Reading Content After Indexing
 
 ```http
 PUT /lab-text-analysis-003/_doc/p001?refresh=wait_for
@@ -423,11 +423,11 @@ GET /lab-text-analysis-003/_search
 }
 ```
 
-Với analyzer minh họa, document `p001` thường có thể khớp cả `cafe` và `shoes`. Đó không có nghĩa `_source.title` bị sửa thành `cafe running shoes`: `_source` vẫn biểu diễn dữ liệu nguồn theo cách lưu trữ đã cấu hình. Analysis quyết định **term để tìm kiếm**, không đồng nghĩa thao tác sửa văn bản gốc.
+With the sample analyzer, document `p001` can typically match both `cafe` and `shoes`. That does not mean `_source.title` was rewritten to `cafe running shoes`: `_source` still preserves the source data as configured. Analysis determines **searchable terms**, not a rewrite of the original text.
 
-## 9. `explain: true`: nhìn vào từng bước xử lý
+## 9. `explain: true`: Looking at Each Processing Step
 
-Phản hồi mặc định của Analyze API chỉ cần trường `tokens`. Khi bật `explain`, Elasticsearch trả thông tin `detail` về analyzer và một số thành phần trung gian:
+The default Analyze API response only needs the `tokens` field. When `explain` is enabled, Elasticsearch returns `detail` information about the analyzer and intermediate steps:
 
 ```http
 POST /_analyze
@@ -445,20 +445,20 @@ POST /_analyze
 }
 ```
 
-Tùy kiểu analyzer và phiên bản, bạn có thể thấy:
+Depending on the analyzer type and version, you may see:
 
-| Phần phản hồi | Câu hỏi có thể giải đáp |
+| Response Section | Question It Helps Answer |
 |---|---|
-| `detail.custom_analyzer` | Đây có phải analyzer tùy chỉnh gồm các thành phần riêng? |
-| `detail.charfilters` | Có biến đổi chuỗi đầu vào trước tokenizer không? |
-| `detail.tokenizer.tokens` | Tokenizer ban đầu chia câu thành những token/offset/position nào? |
-| `detail.tokenfilters` | Sau từng filter, token nào bị đổi, loại bỏ hoặc bổ sung? |
-| `detail.analyzer.tokens` | Kết quả cuối cùng của analyzer được mô tả theo một cấu trúc trả về chi tiết. |
-| Các token attributes bổ sung | Có thuộc tính như `keyword`, `positionLength` hoặc thông tin khác không? |
+| `detail.custom_analyzer` | Is this a custom analyzer composed of separate components? |
+| `detail.charfilters` | Was the input string modified before the tokenizer? |
+| `detail.tokenizer.tokens` | Which initial tokens, offsets, and positions did the tokenizer emit? |
+| `detail.tokenfilters` | After each filter, which tokens were altered, dropped, or added? |
+| `detail.analyzer.tokens` | Final analyzer output described in a detailed structure. |
+| Additional token attributes | Are attributes such as `keyword`, `positionLength`, or others present? |
 
-**Không giả định phản hồi luôn có tất cả các khóa trên**: định dạng `detail` khác nhau giữa built-in analyzer và custom analyzer; phần thông tin Lucene bổ sung được tài liệu đánh dấu là có thể thay đổi. Để chẩn đoán, hãy đọc phản hồi thật của cluster bạn sử dụng.
+**Do not assume the response always includes all of these keys:** the `detail` format differs between built-in and custom analyzers, and the Lucene extra info is documented as subject to change. For diagnostics, inspect the actual response from your cluster.
 
-Có thể giới hạn danh sách attributes phụ bằng:
+You can limit the extra attributes list with:
 
 ```http
 POST /_analyze
@@ -471,25 +471,25 @@ POST /_analyze
 }
 ```
 
-`attributes` **không yêu cầu analyzer sửa token**; chỉ giới hạn những thuộc tính bổ sung được trình bày trong chế độ giải thích.
+`attributes` **does not instruct the analyzer to alter tokens**; it only filters which extra attributes are displayed in explain mode.
 
-### 9.1. Cách so sánh từng bước có hệ thống
+### 9.1. A Systematic Step-by-Step Comparison Method
 
-Với câu `Quick and clever fox`:
+For `"Quick and clever fox"`:
 
-1. Chạy chỉ `tokenizer: standard` để lấy ranh giới từ và offset ban đầu.
-2. Thêm `lowercase`, so sánh nội dung token với các offset và position.
-3. Thêm `stop` loại `and`, kiểm tra token biến mất nhưng `position` của `clever` vẫn nhảy.
-4. Bật `explain` để quan sát từng filter.
-5. Thay `text` bằng câu thực tế của ứng dụng rồi ghi nhận các trường hợp token bất thường.
+1. Run only `tokenizer: standard` to see initial word boundaries and offsets.
+2. Add `lowercase` and compare token text with offsets and positions.
+3. Add `stop` removing `and` and observe that the token disappears while `clever`'s `position` still skips forward.
+4. Enable `explain` to inspect each filter.
+5. Replace `text` with real application sentences and note any unusual tokens.
 
-Quy trình này cụ thể hơn việc chỉ nhận xét “analyzer có vẻ không khớp”, vì nó chỉ ra **bước xử lý nào gây ra sự khác biệt**.
+This workflow is far more concrete than saying "the analyzer doesn't seem to match", because it pinpoints **which step introduced the discrepancy**.
 
-## 10. `position` và phrase/proximity query
+## 10. `position` and Phrase/Proximity Queries
 
-Vị trí term được dùng trong những truy vấn cần thứ tự hoặc khoảng cách, như `match_phrase` và một số span/proximity query.
+Term positions are used in queries that care about order or distance, such as `match_phrase` and span/proximity queries.
 
-Ví dụ với document:
+Example with a document:
 
 ```http
 PUT /lab-text-analysis-003/_doc/p002?refresh=wait_for
@@ -499,10 +499,10 @@ PUT /lab-text-analysis-003/_doc/p002?refresh=wait_for
 }
 ```
 
-Analyzing `Red Running Shoes` bằng `catalog_text` tạo các token `red`, `running`, `shoes` ở vị trí liên tiếp `0, 1, 2`.
+Analyzing `Red Running Shoes` with `catalog_text` produces `red`, `running`, and `shoes` at consecutive positions `0, 1, 2`.
 
 ```http
-# Hai token đứng cạnh nhau trong title.
+# Two tokens next to each other in title.
 GET /lab-text-analysis-003/_search
 {
   "query": {
@@ -512,7 +512,7 @@ GET /lab-text-analysis-003/_search
   }
 }
 
-# Hai token red và shoes cách nhau bởi running.
+# red and shoes separated by running.
 GET /lab-text-analysis-003/_search
 {
   "query": {
@@ -526,13 +526,13 @@ GET /lab-text-analysis-003/_search
 }
 ```
 
-Với `p002`, query `running shoes` có thể khớp theo cụm từ; `red shoes` với `slop: 0` **không khớp theo cụm liền kề** do có token `running` ở giữa. Nếu tăng slop phù hợp, query có thể cho phép khoảng cách đó. Đây là lý do **hai query có cùng term nhưng khác khoảng cách/position có thể cho kết quả khác nhau**.
+For `p002`, `running shoes` can match as a phrase; `red shoes` with `slop: 0` **does not match as an adjacent phrase** because `running` sits between them. Increasing `slop` appropriately allows that gap. This is why **two queries with the same terms but different spacing/positions can yield different results**.
 
-Để kiểm tra thực tế, so sánh `match` và `match_phrase` trên cùng input. `match` thường chú trọng sự xuất hiện của term theo boolean/scoring; `match_phrase` quan tâm thêm thứ tự và vị trí.
+To verify in practice, compare `match` and `match_phrase` on the same input. `match` focuses on term presence via boolean/scoring logic; `match_phrase` additionally requires order and positional proximity.
 
-### 10.1. Mảng chuỗi và `position_increment_gap`
+### 10.1. String Arrays and `position_increment_gap`
 
-Elasticsearch hỗ trợ field `text` chứa nhiều chuỗi, ví dụ:
+Elasticsearch supports `text` fields containing multiple strings, for example:
 
 ```json
 {
@@ -540,9 +540,9 @@ Elasticsearch hỗ trợ field `text` chứa nhiều chuỗi, ví dụ:
 }
 ```
 
-Mặc định Elasticsearch thêm **khoảng cách vị trí giả** giữa những giá trị chuỗi của một field được phân tích. Tham số mapping `position_increment_gap` thường có giá trị mặc định **100**, nhằm tránh hầu hết phrase query vô tình nối token ở hai phần tử khác nhau.
+By default, Elasticsearch inserts an **artificial position gap** between string elements of an analyzed field. The mapping parameter `position_increment_gap` typically defaults to **100** to prevent most phrase queries from accidentally spanning across separate array elements.
 
-Hãy thử:
+Try:
 
 ```http
 POST /lab-text-analysis-003/_analyze
@@ -555,33 +555,33 @@ POST /lab-text-analysis-003/_analyze
 }
 ```
 
-Quan sát `position` giữa `running` và `shoes`: đó không còn là hai token liền nhau của cùng một chuỗi. Đừng suy rằng hai phần tử `text[]` tự động ghép thành một câu liên tục. Khi dùng phrase query với `slop` rất lớn, việc vượt qua khoảng cách giả **vẫn có thể xảy ra**; muốn thay đổi hành vi, phải hiểu và cấu hình `position_increment_gap` thích hợp.
+Observe `position` between `running` and `shoes`: they are no longer adjacent tokens from the same string. Do not assume two elements in `text[]` automatically concatenate into one continuous sentence. When using a phrase query with a very large `slop`, crossing the artificial gap **can still happen**; to change this behavior, understand and configure `position_increment_gap` appropriately.
 
-## 11. Offset liên hệ thế nào với highlighting?
+## 11. How Do Offsets Relate to Highlighting?
 
-Highlighting cần xác định đoạn văn bản nguồn tương ứng với term khớp. `start_offset`/`end_offset` từ `_analyze` giúp bạn hiểu tại sao một token có dạng đã chuẩn hóa nhưng vẫn được liên kết với một đoạn có chữ hoa, dấu tiếng Việt hoặc ký tự HTML trong nội dung gốc.
+Highlighting needs to locate the source text span corresponding to a matched term. `start_offset`/`end_offset` from `_analyze` show why a normalized token can still map back to a span with uppercase letters, Vietnamese diacritics, or HTML characters in the original content.
 
-Tuy nhiên, **`_analyze` không chứng minh rằng index đã lưu offsets trong postings hoặc term vectors**. Cấu hình lưu vị trí/offset khi index là một vấn đề khác:
+However, **`_analyze` does not prove the index stored offsets in postings or term vectors**. Storing positions/offsets at index time is a separate mapping concern:
 
-- `index_options: positions` hỗ trợ thông tin vị trí term cho phrase/proximity ở nhiều chế độ index.
-- `index_options: offsets` có thể lưu thêm start/end offsets trong postings để phục vụ một số kiểu highlighting.
-- `term_vector: with_positions_offsets` có thể lưu term vectors cho từng document và phục vụ một số loại highlighter, đổi lại chi phí dung lượng.
+- `index_options: positions` supports term position data for phrase/proximity queries in many indexing modes.
+- `index_options: offsets` can additionally store start/end offsets in postings to support certain highlighting modes.
+- `term_vector: with_positions_offsets` can store per-document term vectors to serve certain highlighters, at the trade-off of disk space.
 
-Không cần bật tất cả những setting này chỉ để chạy Analyze API. Khi debug **tokenization**, dùng `_analyze`; khi cần kiểm tra các term thực sự liên quan **một document đã lưu**, xem **Term Vectors API**; khi debug **vì sao document được chấm điểm/khớp**, dùng `_explain` hoặc công cụ profile truy vấn trong ngữ cảnh phù hợp.
+You do not need to enable all of those settings just to run the Analyze API. To debug **tokenization**, use `_analyze`; to inspect terms actually tied to **a stored document**, check the **Term Vectors API**; to debug **why a document scored or matched**, use `_explain` or query profiling in the appropriate context.
 
-Các API phục vụ câu hỏi khác nhau:
+Each API answers a different question:
 
-| API | Trả lời câu hỏi |
+| API | Question Answered |
 |---|---|
-| `POST /_analyze` | *Chuỗi này sẽ được analyzer chia thành những token, vị trí và offset nào?* |
-| `POST /index/_analyze` với `field` | *Analyzer theo mapping của field trong index này xử lý chuỗi ra sao?* |
-| `GET /index/_termvectors/id` | *Term, vị trí/offset của document đã lưu có thể được truy xuất như thế nào?* |
-| `GET /index/_explain/id` | *Một truy vấn cụ thể có khớp document này và vì sao được chấm điểm như vậy?* |
-| `GET /index/_search` + `highlight` | *Những đoạn nội dung nào được highlight khi truy vấn tìm kiếm thực tế?* |
+| `POST /_analyze` | *Into which tokens, positions, and offsets will the analyzer split this string?* |
+| `POST /index/_analyze` with `field` | *How does the analyzer mapped to this field in this index process the string?* |
+| `GET /index/_termvectors/id` | *How can the terms and positions/offsets of a stored document be retrieved?* |
+| `GET /index/_explain/id` | *Does a specific query match this document and why was it scored that way?* |
+| `GET /index/_search` + `highlight` | *Which text snippets are highlighted in an actual search query?* |
 
-## 12. Văn bản tiếng Việt: đọc token trước khi kết luận “đúng nghĩa”
+## 12. Vietnamese Text: Read Tokens Before Concluding "Semantic Accuracy"
 
-Một ví dụ cho dữ liệu tiếng Việt:
+An example for Vietnamese data:
 
 ```http
 POST /_analyze
@@ -591,17 +591,17 @@ POST /_analyze
 }
 ```
 
-Đây là thử nghiệm hữu ích để xem `standard` phân tách theo ranh giới Unicode và chuẩn hóa chữ. Nhưng **không nên giả định mỗi token tạo ra là một từ/cụm từ có nghĩa tiếng Việt**. Chẳng hạn `điện thoại` là một khái niệm gồm nhiều âm tiết; analyzer chung có thể tách nó theo ranh giới khoảng trắng/thành phần và không tự hiểu đó là một thực thể ngôn ngữ thống nhất.
+This is a useful test to see `standard` split on Unicode boundaries and normalize case. However, **do not assume every generated token is a meaningful Vietnamese word or phrase**. For example, `điện thoại` is a multi-syllable concept; a general analyzer may split it at whitespace/component boundaries without recognizing it as a unified linguistic unit.
 
-Hãy ghi nhận:
+Take note of:
 
-- Analyzer tạo bao nhiêu token, có giữ dấu/hoa thường không?
-- Các token trong từ ghép xuất hiện ở position nào?
-- Offset có chỉ đúng vùng chữ gốc không, nhất là văn bản có dấu Unicode?
-- Câu truy vấn người dùng có được phân tích **tương thích** với văn bản đã index không?
-- Việc dùng `asciifolding` có làm giảm khả năng phân biệt những từ/địa danh khác nghĩa hay không?
+- How many tokens does the analyzer produce, and does it preserve diacritics and case?
+- At which positions do tokens of a compound word appear?
+- Do offsets point accurately to the original text spans, especially with Unicode diacritics?
+- Is the user's query analyzed in a way that is **compatible** with the indexed text?
+- Does using `asciifolding` reduce the ability to distinguish words or place names with different meanings?
 
-Ví dụ thử loại dấu ở cấp token:
+Example testing token-level diacritic stripping:
 
 ```http
 POST /_analyze
@@ -615,17 +615,17 @@ POST /_analyze
 }
 ```
 
-So sánh token với request không dùng `asciifolding`. Không tự coi cấu hình này là một **Vietnamese word segmenter** hoàn chỉnh: tách từ tiếng Việt, đồng nghĩa, xử lý tên riêng và relevance cần giải pháp/phân tích riêng và thử nghiệm trên dữ liệu thật. Một số ký tự, dấu kết hợp hoặc dạng chuẩn hóa Unicode có thể làm kết quả khác kỳ vọng; khi đánh giá độ chính xác, cần dùng bộ test từ vựng thực tế.
+Compare the tokens with a request without `asciifolding`. Do not treat this configuration as a complete **Vietnamese word segmenter**: Vietnamese word segmentation, synonyms, proper-noun handling, and relevance require dedicated solutions/analysis and testing on real data. Certain characters, combining marks, or Unicode normalization forms can produce unexpected outputs; evaluate accuracy against a real lexical test suite.
 
-## 13. Gọi Analyze API bằng curl và tích hợp luồng phát triển
+## 13. Calling the Analyze API with curl and Integrating into Dev Workflows
 
-**Kibana Dev Tools** thuận tiện cho thử nghiệm bằng tay; **curl** thích hợp để tái lập một request từ terminal hoặc quy trình CI. Dưới đây là ví dụ cho Bash/Zsh, dùng endpoint Elasticsearch HTTPS và API key đã được cấp quyền:
+**Kibana Dev Tools** is convenient for manual experiments; **curl** is suited for reproducing requests from a terminal or CI pipeline. Below is an example for Bash/Zsh using an HTTPS Elasticsearch endpoint and an authorized API key:
 
 ```bash
 ES_URL='https://localhost:9200'
 ES_CA='./http_ca.crt'
 
-# ES_API_KEY phải được cấp từ nguồn bí mật của môi trường trước khi chạy.
+# ES_API_KEY must be supplied from your environment's secret store before running.
 curl --cacert "$ES_CA" \
   --request POST "$ES_URL/_analyze" \
   --header "Authorization: ApiKey $ES_API_KEY" \
@@ -636,9 +636,9 @@ curl --cacert "$ES_CA" \
   }'
 ```
 
-Với Elasticsearch không dùng API key, dùng cơ chế xác thực được cluster hỗ trợ. Trong Bash, `curl --user elastic` thường nhắc nhập mật khẩu Basic authentication nếu không truyền mật khẩu trên dòng lệnh. Dùng `--cacert` để xác minh CA trong môi trường TLS tự quản lý; không dùng `--insecure` làm giải pháp mặc định.
+For Elasticsearch clusters not using API keys, use the authentication method supported by the cluster. In Bash, `curl --user elastic` typically prompts interactively for the Basic authentication password if no password is passed on the command line. Use `--cacert` to verify the CA in self-managed TLS environments; do not default to `--insecure`.
 
-Để kiểm tra analyzer theo field sau khi tạo index:
+To check the field analyzer after creating an index:
 
 ```bash
 curl --cacert "$ES_CA" \
@@ -651,78 +651,78 @@ curl --cacert "$ES_CA" \
   }'
 ```
 
-Trong một ứng dụng Java/Spring Data Elasticsearch, hãy coi analyzer là một phần của **hợp đồng mapping**. Bài thử `_analyze` có thể được dùng như phép kiểm tra lúc thiết kế hoặc sau khi triển khai index: nếu cùng một chuỗi test đột nhiên tạo token khác, hãy xem lại mapping, settings, phiên bản Elasticsearch/plugin và pipeline phân tích trước khi sửa Query DSL. **Không gọi `_analyze` cho từng document trong luồng ghi production chỉ để tạo token**: quá trình index text field đã tự sử dụng analyzer của mapping.
+In a Java/Spring Data Elasticsearch application, treat the analyzer as part of the **mapping contract**. `_analyze` tests can serve as checks during design or after index deployment: if the same test string suddenly produces different tokens, inspect mappings, settings, Elasticsearch/plugin versions, and the analysis pipeline before changing Query DSL. **Do not call `_analyze` for every document in a production write path just to generate tokens**: indexing a `text` field already applies the mapped analyzer automatically.
 
-## 14. Lỗi thường gặp và cách chẩn đoán
+## 14. Common Mistakes and How to Diagnose Them
 
-| Biểu hiện | Nguyên nhân có thể gặp | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| `_analyze` trả 404 khi dùng `/index/_analyze` | Index không tồn tại hoặc tên sai. | Kiểm tra `GET /_cat/indices?v` và tên index thực tế. |
-| Analyzer được khai báo nhưng API báo không tìm thấy | Gọi `/_analyze` toàn cục thay vì `/{index}/_analyze`; tên analyzer sai. | Gọi endpoint có index, đọc `_settings`. |
-| Phân tích với `standard` khác kết quả query thực tế | Field có custom analyzer hoặc `search_analyzer` khác. | Kiểm tra mapping/settings và thử đúng analyzer ở index/search time. |
-| Chuỗi có dấu câu cho số token khác kỳ vọng | Chọn `whitespace` thay vì `standard`, hoặc có character filter. | So sánh hai tokenizer và bật `explain`. |
-| Các position bị nhảy | Stop filter loại token hoặc có khoảng cách đa giá trị. | Quan sát từng giai đoạn filter và `position_increment_gap`. |
-| Hai token có cùng position | Synonym hoặc filter tạo dạng thay thế. | Bật `explain`, xem token graph/attributes. |
-| Offset không trùng chỉ số byte trong file | Offset không phải UTF-8 byte offset, có Unicode hoặc char filter. | So sánh với chuỗi nguồn, inspect character filter. |
-| Phrase query không khớp dù các từ đều tồn tại | Thứ tự, khoảng cách vị trí, analyzer hoặc `slop` không phù hợp. | So sánh `match`, `match_phrase` và positions từ `_analyze`. |
-| `term` query trên field `text` không tìm thấy chữ gốc | `term` không thực hiện text analysis như `match`. | Dùng `match` cho full text, `keyword` cho exact match. |
-| Request quá dài tạo quá nhiều token | Analyzer sinh token hàng loạt do ngram/synonym hoặc input quá lớn. | Rút nhỏ dữ liệu test, xem `index.analyze.max_token_count`; đừng chạy thử trên khối dữ liệu vô hạn. |
-| HTTP 401/403 | Credential chưa đúng hoặc thiếu quyền gọi API. | Dùng quyền phù hợp, kiểm tra cấu hình xác thực. |
+| `_analyze` returns 404 when calling `/index/_analyze` | Index does not exist or name is wrong. | Check `GET /_cat/indices?v` and the actual index name. |
+| Analyzer is declared, but API says not found | Calling global `/_analyze` instead of `/{index}/_analyze`, or analyzer name is misspelled. | Call the index-scoped endpoint and inspect `_settings`. |
+| Analysis with `standard` differs from live query results | Field uses a custom analyzer or a different `search_analyzer`. | Inspect mapping/settings and test the right analyzer for index/search time. |
+| String with punctuation yields unexpected token count | Using `whitespace` instead of `standard`, or a character filter is present. | Compare the two tokenizers and enable `explain`. |
+| Positions jump unexpectedly | Stop filter dropped tokens, or multi-value field gap. | Inspect each filter stage and `position_increment_gap`. |
+| Two tokens share the same position | Synonym or filter emits alternative forms. | Enable `explain`, inspect token graph/attributes. |
+| Offsets do not match file byte indexes | Offsets are not UTF-8 byte offsets, or Unicode/character filters are present. | Compare against source string and inspect character filters. |
+| Phrase query fails even though all words exist | Order, position distance, analyzer, or `slop` mismatch. | Compare `match`, `match_phrase`, and positions from `_analyze`. |
+| `term` query on `text` field misses original text | `term` does not run text analysis like `match`. | Use `match` for full text, `keyword` for exact match. |
+| Very long request generates too many tokens | Analyzer generates bulk tokens via n-grams/synonyms or huge input. | Shrink test data, check `index.analyze.max_token_count`; avoid testing unbounded payloads. |
+| HTTP 401/403 | Invalid credentials or missing API privileges. | Use appropriate credentials and check auth configuration. |
 
-**Lưu ý tài nguyên:** Analyze API có giới hạn số token sinh ra nhằm tránh dùng quá nhiều bộ nhớ; với endpoint không chỉ rõ index, tài liệu hiện hành quy định giới hạn thường là **10.000 token**. Đừng dùng `_analyze` với một tài liệu khổng lồ hoặc tokenizer tạo số tổ hợp quá lớn để thử nghiệm tùy tiện. Tách mẫu dữ liệu thành những ca nhỏ có chủ đích.
+**Resource note:** The Analyze API enforces a limit on generated tokens to avoid excessive memory usage; on endpoints without an index context, current documentation typically specifies a limit of **10,000 tokens**. Do not test `_analyze` with a massive document or a tokenizer that explodes combinations indiscriminately. Break test data into small, targeted cases.
 
-### 14.1. Một quy trình debug có thể lặp lại
+### 14.1. A Repeatable Debugging Workflow
 
-1. Lưu **chuỗi nguồn** và **chuỗi query** gây lỗi, không chỉ screenshot kết quả search.
-2. Lấy mapping `GET /index/_mapping` và settings `GET /index/_settings`; xác định field `text`, `keyword` hay multi-field.
-3. Chạy `POST /index/_analyze` với `field` cho chuỗi nguồn; nếu có `search_analyzer` riêng, thử cả analyzer đó trên chuỗi query.
-4. So sánh token, position, offset; thêm `explain: true` để truy nguyên filter tạo khác biệt.
-5. Chạy `match` hoặc `match_phrase` tối giản với đúng field, rồi tăng dần số điều kiện.
-6. Chỉ sau khi xác nhận phân tích đúng mới đánh giá scoring, boosting, synonym policy, ngram hoặc thay mapping. Thay index analyzer trên field đã lập chỉ mục thường cần **index mới và reindex**.
+1. Save the exact **source string** and **query string** that failed, not just a screenshot of search results.
+2. Fetch `GET /index/_mapping` and `GET /index/_settings`; verify whether the field is `text`, `keyword`, or a multi-field.
+3. Run `POST /index/_analyze` with `field` on the source string; if a separate `search_analyzer` exists, also test it on the query string.
+4. Compare tokens, positions, and offsets; add `explain: true` to trace which filter caused the difference.
+5. Run minimal `match` or `match_phrase` queries against the exact field, then add conditions incrementally.
+6. Only after confirming analysis is right should you evaluate scoring, boosting, synonym policies, n-grams, or mapping changes. Changing an index analyzer on a field that already has indexed documents usually requires **a new index and reindexing**.
 
-## 15. Bài tập quan sát token, vị trí, offset
+## 15. Exercises for Observing Tokens, Positions, and Offsets
 
-**Bài 1 — Tự đọc offsets.** Chạy `standard` với `text: "Hello, WORLD!"`. Vì sao `world` có `start_offset: 7` dù `position: 1`?
+**Exercise 1 — Reading offsets yourself.** Run `standard` on `text: "Hello, WORLD!"`. Why does `world` have `start_offset: 7` even though `position: 1`?
 
-*Đáp án:* position là thứ tự logic token; offset 7 chỉ vùng chữ `WORLD` trong chuỗi gốc sau dấu phẩy và dấu cách.
+*Answer:* `position` is the logical token order; offset 7 points to the span of `WORLD` in the original string after the comma and space.
 
-**Bài 2 — Đếm position có gap.** Chạy pipeline `standard → lowercase → stop(and)` với `Quick and clever fox`. `clever` có position nào và vì sao?
+**Exercise 2 — Counting positions with gaps.** Run `standard → lowercase → stop(and)` on `Quick and clever fox`. What is the position of `clever` and why?
 
-*Đáp án:* `position: 2`. Token `and` tại position 1 bị loại, nhưng khoảng trống vị trí còn được bảo lưu.
+*Answer:* `position: 2`. The token `and` at position 1 was removed, but its position slot was preserved.
 
-**Bài 3 — So sánh ba tokenizer.** Chạy `standard`, `whitespace`, `keyword` với `Hello, WORLD!`. Dấu câu nằm ở đâu?
+**Exercise 3 — Comparing three tokenizers.** Run `standard`, `whitespace`, and `keyword` on `Hello, WORLD!`. Where does the punctuation end up?
 
-*Đáp án:* `standard` thường bỏ dấu câu ranh giới; `whitespace` giữ dấu câu trong token; `keyword` giữ toàn chuỗi làm một token.
+*Answer:* `standard` usually removes boundary punctuation; `whitespace` keeps punctuation inside tokens; `keyword` keeps the entire string as a single token.
 
-**Bài 4 — Quan sát char filter.** Chạy `html_strip` với `<b>Blue</b> shoes` và bật `explain`. Cần so sánh gì?
+**Exercise 4 — Observing character filters.** Run `html_strip` on `<b>Blue</b> shoes` with `explain` enabled. What should you compare?
 
-*Đáp án:* so sánh input gốc, `detail.charfilters`, token sau tokenizer và offsets được ánh xạ về input.
+*Answer:* Compare the original input, `detail.charfilters`, tokens after the tokenizer, and offsets mapped back to the input.
 
-**Bài 5 — Kiểm tra analyzer mapping.** Tạo index lab ở mục 8. Phân tích `Café Running Shoes` bằng `field: title` rồi bằng `analyzer: standard`. Vì sao term đầu có thể khác?
+**Exercise 5 — Checking a mapped analyzer.** Create the lab index from section 8. Analyze `Café Running Shoes` using `field: title` and then `analyzer: standard`. Why can the first term differ?
 
-*Đáp án:* `catalog_text` thêm `asciifolding` để tạo dạng `cafe`, còn `standard` không được cấu hình giống hệt.
+*Answer:* `catalog_text` adds `asciifolding` to produce `cafe`, whereas `standard` is not configured the same way.
 
-**Bài 6 — Phân biệt token và relevance.** Hai document có thể tạo cùng một token `shoes` nhưng điểm `_score` khác nhau không?
+**Exercise 6 — Distinguishing tokens from relevance.** Can two documents produce the same token `shoes` yet receive different `_score` values?
 
-*Đáp án:* có. Analyzer tạo term để truy vấn; score còn phụ thuộc tần suất term, độ dài field, thống kê shard, similarity và chi tiết query.
+*Answer:* Yes. Analyzers produce terms for lookup; scores also depend on term frequency, field length, shard statistics, similarity, and query details.
 
-**Bài 7 — Mảng `text`.** Với `title: ["red running", "shoes sale"]`, vì sao `match_phrase` thường không coi `running shoes` là cụm liền nhau?
+**Exercise 7 — `text` arrays.** With `title: ["red running", "shoes sale"]`, why doesn't `match_phrase` usually treat `running shoes` as adjacent?
 
-*Đáp án:* `position_increment_gap` tạo khoảng cách giả giữa hai phần tử, mặc định thường là 100.
+*Answer:* `position_increment_gap` inserts an artificial gap between elements, typically defaulting to 100.
 
-**Bài 8 — Thử tiếng Việt.** So sánh `standard` và `standard + lowercase + asciifolding` cho `Hà Nội, Café`. Có đủ cơ sở tuyên bố bộ analyzer này giải quyết đúng mọi từ ghép tiếng Việt chưa?
+**Exercise 8 — Testing Vietnamese.** Compare `standard` and `standard + lowercase + asciifolding` on `Hà Nội, Café`. Is there enough evidence to claim this analyzer solves all Vietnamese compound words?
 
-*Đáp án:* chưa. Quan sát token là bước đầu; cần bài kiểm thử phân đoạn từ, đồng nghĩa, dấu Unicode và chất lượng tìm kiếm trên tập dữ liệu thực.
+*Answer:* No. Inspecting tokens is a first step; you need tests for word segmentation, synonyms, Unicode diacritics, and search quality on a real dataset.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Elastic — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): cú pháp `_analyze`, analyzer theo field, `explain` và token attributes.
-- [Elastic — Anatomy of an analyzer](https://www.elastic.co/docs/manage-data/data-store/text-analysis/anatomy-of-an-analyzer): character filters, tokenizer và token filters.
-- [Elastic — Index and search analysis](https://www.elastic.co/docs/manage-data/data-store/text-analysis/index-search-analysis): quan hệ giữa index-time và search-time analysis.
-- [Elastic — Specify an analyzer](https://www.elastic.co/docs/manage-data/data-store/text-analysis/specify-an-analyzer): quy tắc chọn analyzer cho field và query.
-- [Elastic — Stop token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stop-tokenfilter): loại stop words và cấu hình filter.
-- [Elastic — Position increment gap](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/position-increment-gap): vị trí của token giữa các giá trị chuỗi trong mảng.
-- [Elastic — Index options](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-options): thông tin position và offset trong postings.
-- [Elastic — Term vectors](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/term-vector): dữ liệu term/position/offset lưu theo document.
+- [Elastic — Analyze API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-indices-analyze): `_analyze` syntax, field-based analysis, `explain`, and token attributes.
+- [Elastic — Anatomy of an analyzer](https://www.elastic.co/docs/manage-data/data-store/text-analysis/anatomy-of-an-analyzer): character filters, tokenizers, and token filters.
+- [Elastic — Index and search analysis](https://www.elastic.co/docs/manage-data/data-store/text-analysis/index-search-analysis): relationship between index-time and search-time analysis.
+- [Elastic — Specify an analyzer](https://www.elastic.co/docs/manage-data/data-store/text-analysis/specify-an-analyzer): rules for selecting analyzers on fields and queries.
+- [Elastic — Stop token filter](https://www.elastic.co/docs/reference/text-analysis/analysis-stop-tokenfilter): stop word removal and filter configuration.
+- [Elastic — Position increment gap](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/position-increment-gap): token positions between array string values.
+- [Elastic — Index options](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/index-options): position and offset storage in postings.
+- [Elastic — Term vectors](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/term-vector): per-document term/position/offset data.
 
-**Nguyên tắc thực hành:** khi gặp hiện tượng search lạ, hãy xem **dòng token trước khi sửa truy vấn**. `token` cho biết term sẽ được so khớp, `position` cho biết thứ tự/khoảng cách logic, còn `start_offset`/`end_offset` giúp liên hệ term với văn bản gốc. Kết hợp `/_analyze`, `explain` và mapping thật sẽ giúp bạn chẩn đoán chính xác vấn đề phân tích văn bản thay vì đoán theo chuỗi JSON trong `_source`.
+**Practical rule:** when encountering strange search behavior, inspect **the token stream before modifying the query**. `token` shows which term will be matched, `position` shows logical order and spacing, and `start_offset`/`end_offset` tie terms back to the original text. Combining `/_analyze`, `explain`, and the actual mapping lets you diagnose text analysis issues accurately instead of guessing from JSON strings in `_source`.

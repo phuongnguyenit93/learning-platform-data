@@ -1,201 +1,201 @@
-# Ngắt phần cứng, ngoại lệ bộ xử lý và công việc trì hoãn trong nhân
+# Hardware Interrupts, Processor Exceptions, and Deferred Work in the Kernel
 
-CPU không chỉ chạy lần lượt các lệnh của chương trình. Trong lúc chương trình đang thực thi, thiết bị có thể cần CPU xử lý dữ liệu mới, bộ xử lý có thể phát hiện một điều kiện đặc biệt khi thực hiện lệnh, hoặc bộ định thời có thể báo đã đến lúc lập lịch lại. Những sự kiện này được đưa vào hệ điều hành thông qua **ngắt (interrupt)** và **ngoại lệ (exception)**.
+A CPU does not merely execute program instructions sequentially. While a program is running, a device may need the CPU to handle newly arrived data, the processor may detect a special condition while executing an instruction, or a timer may signal that it is time to reschedule. These events are delivered into the operating system through **interrupts** and **exceptions**.
 
-Khi sự kiện xảy ra, CPU tạm dừng luồng thực thi hiện tại và chuyển sang mã xử lý của nhân. Tuy nhiên, không phải công việc nào cũng nên làm ngay trong ngữ cảnh ngắt: một số thao tác cần chờ I/O, lấy mutex hoặc xử lý lượng dữ liệu lớn. Nhân hệ điều hành vì vậy cung cấp các cơ chế **công việc trì hoãn (deferred work)** để phần xử lý nặng tiếp tục ở ngữ cảnh phù hợp.
+When an event occurs, the CPU pauses the current execution stream and transfers control to kernel handling code. However, not all work should be performed immediately inside an interrupt context: some operations need to wait for I/O, acquire a mutex, or process large amounts of data. The kernel therefore provides **deferred work** mechanisms so heavier processing can continue in an appropriate context.
 
-## 1. Ngắt và ngoại lệ là gì?
+## 1. What Are Interrupts and Exceptions?
 
-Ngắt và ngoại lệ đều làm thay đổi luồng thực thi bình thường để CPU chuyển tới một trình xử lý sự kiện. Khác biệt cơ bản nằm ở nguyên nhân và thời điểm phát sinh:
+Both interrupts and exceptions alter normal execution flow so the CPU transfers control to an event handler. The fundamental difference lies in their origin and timing:
 
-- **Ngắt phần cứng (hardware interrupt):** thường là sự kiện bất đồng bộ do thiết bị hoặc bộ điều khiển ngắt phát ra. Nó có thể xảy ra giữa hai lệnh mà chương trình đang thực hiện.
-- **Ngoại lệ bộ xử lý (processor exception):** thường phát sinh đồng bộ khi CPU thực hiện một lệnh hoặc phát hiện điều kiện liên quan tới lệnh đó, ví dụ chia cho 0 hoặc truy cập trang nhớ chưa được ánh xạ.
-- **Ngắt phần mềm hoặc cơ chế gọi hệ thống:** chương trình chủ động yêu cầu chuyển quyền điều khiển vào nhân bằng một lệnh hoặc cơ chế kiến trúc. Tùy kiến trúc, thao tác này được mô tả như trap, software interrupt hoặc system-call instruction.
+- **Hardware interrupt:** typically an asynchronous event issued by a device or interrupt controller. It can occur between two instructions the program is executing.
+- **Processor exception:** typically arises synchronously when the CPU executes an instruction or detects a condition tied to that instruction, such as division by zero or accessing an unmapped memory page.
+- **Software interrupt or system call mechanism:** a program intentionally requests transfer of control into the kernel via an architectural instruction or mechanism. Depending on the architecture, this operation is described as a trap, software interrupt, or system-call instruction.
 
-| Đặc điểm | Ngắt phần cứng | Ngoại lệ bộ xử lý |
+| Characteristic | Hardware interrupt | Processor exception |
 | --- | --- | --- |
-| Nguồn phát sinh | Thiết bị, timer hoặc interrupt controller | CPU phát hiện khi thực hiện lệnh |
-| Quan hệ với lệnh đang chạy | Bất đồng bộ; không nhất thiết do lệnh hiện tại gây ra | Đồng bộ với lệnh hoặc điều kiện thực thi cụ thể |
-| Ví dụ | Card mạng nhận gói tin, timer hết hạn, thiết bị hoàn tất DMA | Page fault, chia cho 0, breakpoint, lệnh không hợp lệ |
-| Mục tiêu xử lý | Phục vụ thiết bị, cập nhật thời gian hoặc điều phối CPU | Xử lý lỗi, điều kiện đặc biệt hoặc chuyển sang dịch vụ nhân |
+| Source | Device, timer, or interrupt controller | Detected by the CPU while executing an instruction |
+| Relation to running instruction | Asynchronous; not necessarily caused by the current instruction | Synchronous with a specific instruction or execution condition |
+| Examples | Network card receives a packet, timer expires, device finishes DMA | Page fault, divide by zero, breakpoint, invalid instruction |
+| Handling goal | Service device, update time, or schedule CPU | Handle errors, special conditions, or enter kernel services |
 
-Ngắt bất đồng bộ thường được xử lý tại ranh giới lệnh do CPU quy định. Ngoại lệ gắn với lệnh cụ thể nên CPU phải cung cấp đủ thông tin để hệ điều hành xác định lệnh hoặc điều kiện gây ra ngoại lệ.
+Asynchronous interrupts are usually taken at instruction boundaries defined by the CPU. Exceptions are tied to a specific instruction, so the CPU must provide enough information for the operating system to identify the instruction or condition that triggered the exception.
 
-## 2. Các loại ngoại lệ: fault, trap và abort
+## 2. Exception Types: Fault, Trap, and Abort
 
-Trên kiến trúc x86, ngoại lệ thường được phân loại thành **fault**, **trap** và **abort**. Cách phân loại này giúp hiểu CPU sẽ báo vị trí lệnh nào và hệ điều hành có thể tiếp tục chương trình ra sao.
+On the x86 architecture, exceptions are commonly categorized into **faults**, **traps**, and **aborts**. This classification helps explain which instruction address the CPU reports and how the operating system can resume the program.
 
-- **Fault:** được báo trước khi lệnh hoàn tất về mặt kiến trúc. Địa chỉ lệnh lưu lại thường trỏ tới lệnh gây fault, vì vậy sau khi hệ điều hành xử lý điều kiện, CPU có thể thử thực hiện lại lệnh đó. Page fault là ví dụ điển hình.
-- **Trap:** được báo sau khi lệnh liên quan đã thực thi. Địa chỉ lệnh lưu lại thường trỏ tới lệnh tiếp theo. Breakpoint là ví dụ thường gặp trong gỡ lỗi.
-- **Abort:** báo một lỗi nghiêm trọng mà vị trí hoặc trạng thái thực thi có thể không đủ tin cậy để tiếp tục bình thường. Machine check là ví dụ trên x86.
+- **Fault:** reported before the instruction completes architecturally. The saved instruction pointer usually points to the faulting instruction, so after the OS resolves the condition, the CPU can retry executing that instruction. A page fault is a classic example.
+- **Trap:** reported after the associated instruction has executed. The saved instruction pointer usually points to the next instruction. A breakpoint is a common example in debugging.
+- **Abort:** reports a severe error where the exact instruction location or execution state may not be reliable enough to resume normally. Machine check is an example on x86.
 
-Ví dụ, khi tiến trình truy cập một trang nhớ hợp lệ nhưng chưa được nạp vào RAM, CPU phát sinh page fault. Kernel có thể nạp trang từ bộ nhớ phụ hoặc cấp phát trang mới, cập nhật page table rồi cho tiến trình chạy lại lệnh. Ngược lại, nếu tiến trình truy cập vùng nhớ không có quyền, kernel có thể gửi tín hiệu như `SIGSEGV` thay vì sửa lỗi và tiếp tục.
+For example, when a process accesses a valid memory page that has not yet been loaded into RAM, the CPU raises a page fault. The kernel can load the page from secondary storage or allocate a new page, update the page table, and let the process re-execute the instruction. Conversely, if a process accesses a region without permission, the kernel may send a signal such as `SIGSEGV` instead of fixing the error and resuming.
 
-Các tên gọi và chi tiết lưu trạng thái phụ thuộc kiến trúc. Không phải mọi kiến trúc đều dùng đúng thuật ngữ fault/trap/abort theo cách x86 sử dụng.
+Exact terminology and state-saving details depend on the architecture. Not all architectures use the exact terms fault, trap, and abort in the same way x86 does.
 
-## 3. Ví dụ về các sự kiện CPU thường gặp
+## 3. Examples of Common CPU Events
 
-| Sự kiện | Loại điển hình | Cách hệ điều hành có thể xử lý |
+| Event | Typical category | How the OS may handle it |
 | --- | --- | --- |
-| Page fault | Fault | Ánh xạ trang, nạp trang từ đĩa, copy-on-write hoặc báo lỗi truy cập. |
-| Chia số nguyên cho 0 | Fault trên x86 | Chuyển thành tín hiệu hoặc ngoại lệ ngôn ngữ tùy môi trường. |
-| Breakpoint | Trap | Dừng tại điểm gỡ lỗi và trao quyền cho debugger. |
-| Lệnh không hợp lệ | Fault trên x86 | Báo lỗi tiến trình hoặc xử lý theo chính sách hệ thống. |
-| Machine check | Thường thuộc nhóm abort trên x86 | Ghi nhận lỗi phần cứng; có thể cô lập CPU/bộ nhớ hoặc dừng hệ thống. |
-| System call | Chuyển vào kernel có chủ đích | Kiểm tra tham số và thực hiện dịch vụ nhân được yêu cầu. |
+| Page fault | Fault | Map a page, load a page from disk, perform copy-on-write, or report an access error. |
+| Integer division by zero | Fault on x86 | Translate into a signal or language exception depending on the environment. |
+| Breakpoint | Trap | Pause at the debug point and hand control to the debugger. |
+| Invalid instruction | Fault on x86 | Terminate/signal the process or handle per system policy. |
+| Machine check | Usually abort on x86 | Log hardware error; possibly offline CPU/memory or halt the system. |
+| System call | Intentional kernel entry | Validate arguments and perform the requested kernel service. |
 
-Một system call không phải lỗi của chương trình. Nó là một điểm chuyển quyền có chủ đích để ứng dụng yêu cầu dịch vụ mà chỉ kernel có quyền thực hiện, chẳng hạn tạo tiến trình, đọc tệp hoặc gửi dữ liệu qua socket.
+A system call is not a program error. It is an intentional privilege transition point for an application to request a service that only the kernel has authority to perform, such as creating a process, reading a file, or sending data over a socket.
 
-## 4. Phần cứng đưa ngắt tới CPU như thế nào?
+## 4. How Does Hardware Deliver Interrupts to the CPU?
 
-Thiết bị thường không tự quyết định CPU nào sẽ xử lý sự kiện. Một **interrupt controller** nhận tín hiệu hoặc thông điệp ngắt, áp dụng chính sách ưu tiên và định tuyến sự kiện tới CPU phù hợp.
+Devices usually do not decide on their own which CPU will handle an event. An **interrupt controller** receives interrupt signals or messages, applies priority rules, and routes events to the appropriate CPU.
 
-Trên các hệ thống PC x86 hiện đại, các thành phần thường gặp gồm:
+On modern x86 PC systems, common components include:
 
-- **Local APIC:** nhận và quản lý các ngắt được định tuyến tới một CPU logic cụ thể, đồng thời hỗ trợ một số ngắt nội bộ và timer.
-- **I/O APIC:** nhận các đường ngắt từ thiết bị kiểu pin-based và định tuyến chúng tới local APIC phù hợp.
-- **MSI/MSI-X:** thiết bị phát ngắt bằng cách gửi một thông điệp ghi tới địa chỉ được cấu hình, thay vì kéo một đường tín hiệu ngắt vật lý. MSI-X hỗ trợ nhiều vector hơn và cấu hình linh hoạt hơn MSI.
+- **Local APIC:** receives and manages interrupts routed to a specific logical CPU, and also supports certain local interrupts and timers.
+- **I/O APIC:** receives pin-based interrupt lines from devices and routes them to the appropriate local APIC.
+- **MSI/MSI-X:** devices signal an interrupt by writing a message to a configured memory address rather than asserting a physical interrupt pin. MSI-X supports more vectors and more flexible configuration than MSI.
 
-Trên hệ thống ARM, **Generic Interrupt Controller (GIC)** đảm nhiệm việc nhận, ưu tiên và phân phối ngắt tới các lõi CPU. Tên gọi và cấu trúc bộ điều khiển khác nhau, nhưng mục tiêu chung là quản lý sự kiện và định tuyến chúng tới CPU xử lý.
+On ARM systems, the **Generic Interrupt Controller (GIC)** handles receiving, prioritizing, and distributing interrupts to CPU cores. Controller names and structures vary, but the common goal is managing events and routing them to handling CPUs.
 
-### Vector ngắt và IRQ không nhất thiết là một số
+### Interrupt Vector and IRQ Are Not Necessarily the Same Number
 
-CPU thường nhận diện loại sự kiện qua một **vector** hoặc mã sự kiện. Trên x86, IDT (Interrupt Descriptor Table) ánh xạ vector tới entry point của trình xử lý. IRQ là số định danh ngắt ở lớp thiết bị hoặc interrupt controller. Kernel có thể ánh xạ một IRQ sang vector CPU; hai con số này không nhất thiết giống nhau.
+CPUs typically identify an event type via a **vector** or event code. On x86, the IDT (Interrupt Descriptor Table) maps vectors to handler entry points. An IRQ is an interrupt identifier at the device or interrupt-controller layer. The kernel can map an IRQ to a CPU vector; these two numbers do not have to match.
 
-Vì vậy, khi đọc log hoặc tài liệu phần cứng, cần phân biệt IRQ line, interrupt vector và số thứ tự handler mà kernel hiển thị.
+Therefore, when reading logs or hardware manuals, distinguish the IRQ line, the interrupt vector, and any handler index displayed by the kernel.
 
-### Ngắt edge-triggered và level-triggered
+### Edge-Triggered and Level-Triggered Interrupts
 
-Hai cách báo hiệu thường gặp:
+Two common signaling modes:
 
-- **Edge-triggered:** ngắt được nhận diện khi tín hiệu có cạnh chuyển trạng thái. Nếu sự kiện xuất hiện trong lúc ngắt bị che hoặc xử lý chưa đúng, thiết kế phần cứng/driver phải bảo đảm sự kiện không bị bỏ sót.
-- **Level-triggered:** ngắt được duy trì ở mức kích hoạt cho tới khi thiết bị được phục vụ hoặc trạng thái yêu cầu ngắt được xóa. Nếu handler không xử lý hoặc không xác nhận đúng, CPU có thể nhận lại ngắt liên tục.
+- **Edge-triggered:** the interrupt is recognized on a signal transition edge. If an event arrives while masked or mishandled, hardware/driver design must ensure events are not lost.
+- **Level-triggered:** the interrupt stays asserted at the active level until the device is serviced or the interrupt request status is cleared. If the handler fails to service or properly acknowledge the source, the CPU may immediately receive the interrupt again repeatedly.
 
-Driver phải tuân theo quy tắc của thiết bị và interrupt controller để xác nhận hoặc xóa nguồn ngắt. Việc gửi EOI (End Of Interrupt) cho controller và việc xóa trạng thái ngắt bên trong thiết bị là hai thao tác có thể khác nhau; thứ tự đúng phụ thuộc phần cứng và driver.
+Drivers must follow the device and interrupt controller rules to acknowledge or clear interrupt sources. Sending an EOI (End Of Interrupt) to the controller and clearing internal interrupt status on the device are two potentially distinct steps; the right order depends on hardware and driver specifications.
 
-## 5. CPU chuyển sang trình xử lý như thế nào?
+## 5. How Does the CPU Transition to a Handler?
 
-Khi nhận một ngắt hoặc ngoại lệ, CPU dùng thông tin vector hoặc loại sự kiện để tìm entry point của handler. CPU lưu một phần trạng thái cần thiết theo kiến trúc, chuyển mức đặc quyền nếu cần và chuyển điều khiển tới mã nhân.
+Upon receiving an interrupt or exception, the CPU uses the vector or event type to locate the handler entry point. The CPU saves part of the required state according to architecture rules, switches privilege levels if necessary, and transfers control to kernel code.
 
-Trên x86, bảng IDT mô tả entry cho các vector. Entry có thể là interrupt gate hoặc trap gate với quy tắc khác nhau về trạng thái cho phép ngắt. Kernel entry code tiếp tục lưu các thanh ghi cần thiết, thiết lập ngữ cảnh nhân rồi gọi handler phù hợp.
+On x86, the IDT describes entries for vectors. An entry can be an interrupt gate or a trap gate with different rules regarding whether interrupts remain enabled. Kernel entry code saves remaining registers, sets up the kernel execution context, and calls the appropriate handler.
 
-Luồng khái quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A[Thiết bị phát sự kiện] --> B[Interrupt controller nhận và định tuyến]
-    B --> C[CPU nhận vector ngắt]
-    C --> D[CPU chuyển tới entry của kernel]
-    D --> E[Kernel lưu trạng thái cần thiết]
+    A[Device raises event] --> B[Interrupt controller receives and routes]
+    B --> C[CPU receives interrupt vector]
+    C --> D[CPU jumps to kernel entry]
+    D --> E[Kernel saves required state]
     E --> F[Interrupt handler / top half]
-    F --> G{Có công việc cần trì hoãn?}
-    G -->|Không| H[Hoàn tất, xác nhận ngắt và trở về]
-    G -->|Có| I[Đưa công việc vào hàng đợi]
+    F --> G{Work to defer?}
+    G -->|No| H[Finish, acknowledge interrupt, and return]
+    G -->|Yes| I[Enqueue deferred work]
     I --> H
     I --> J[Softirq / workqueue / IRQ thread]
-    J --> K[Xử lý phần việc còn lại]
+    J --> K[Process remaining work]
 ```
 
-Đây là mô hình khái quát. Một số sự kiện như exception đồng bộ không đi qua interrupt controller; CPU tạo ngoại lệ trực tiếp. Đường vào kernel và cách lưu trạng thái cũng khác giữa x86, ARM và các kiến trúc khác.
+This is a conceptual model. Some events such as synchronous exceptions do not pass through an interrupt controller; the CPU generates the exception directly. Kernel entry paths and state-saving mechanisms also differ across x86, ARM, and other architectures.
 
-## 6. Interrupt handler cần làm gì?
+## 6. What Should an Interrupt Handler Do?
 
-**Interrupt handler** (trình xử lý ngắt) là mã nhân được gọi để xử lý một sự kiện ngắt. Phần chạy ngay trong ngữ cảnh ngắt thường được gọi là **top half**.
+An **interrupt handler** is kernel code invoked to service an interrupt event. The portion that runs immediately inside interrupt context is commonly called the **top half**.
 
-Handler thường thực hiện các việc ngắn và cần thiết ngay:
+The handler usually performs brief, immediately necessary steps:
 
-1. Xác định thiết bị hoặc nguồn ngắt có thực sự cần xử lý hay không.
-2. Đọc trạng thái thiết bị và lấy thông tin tối thiểu cần thiết.
-3. Xác nhận hoặc xóa nguồn ngắt theo yêu cầu của phần cứng.
-4. Ghi nhận sự kiện, cập nhật cấu trúc dữ liệu hoặc đưa phần việc còn lại vào hàng đợi.
-5. Trả về để kernel tiếp tục điều phối CPU.
+1. Determine whether the device or interrupt source actually needs servicing.
+2. Read device status and collect the minimum required information.
+3. Acknowledge or clear the interrupt source as required by hardware.
+4. Record the event, update data structures, or enqueue remaining work.
+5. Return so the kernel can resume scheduling the CPU.
 
-Ví dụ, card mạng có thể báo rằng một hàng đợi nhận đã có gói tin. Handler có thể xác nhận nguồn ngắt và lên lịch cho cơ chế NAPI xử lý một lô gói tin sau đó. Việc phân tích giao thức và xử lý nội dung gói tin không nên làm toàn bộ trong hard interrupt handler.
+For example, a network card may signal that a receive queue has incoming packets. The handler can acknowledge the interrupt source and schedule NAPI to process a batch of packets later. Parsing protocols and processing packet payloads should not be done entirely inside the hard interrupt handler.
 
-### Vì sao handler phải ngắn?
+### Why Must the Handler Be Short?
 
-Trong khi CPU đang xử lý ngắt, một số ngắt khác có thể bị che hoặc bị trì hoãn tùy loại ngắt và chính sách kernel. Handler kéo dài làm tăng **interrupt latency** cho sự kiện khác, có thể khiến thiết bị tràn buffer hoặc làm giảm khả năng đáp ứng của hệ thống.
+While the CPU is executing an interrupt handler, other interrupts may be masked or delayed depending on interrupt type and kernel policy. A long-running handler increases **interrupt latency** for other events, potentially causing device buffer overflows or degrading system responsiveness.
 
-Một handler nhanh giúp:
+A fast handler helps:
 
-- Giảm thời gian CPU bị giữ trong ngữ cảnh ngắt.
-- Giảm nguy cơ bỏ lỡ sự kiện từ thiết bị tốc độ cao.
-- Cho phép scheduler và các tiến trình khác có cơ hội chạy sớm hơn.
-- Giảm thời gian giữ khóa và nguy cơ tranh chấp giữa CPU.
+- Reduce the time the CPU is pinned in interrupt context.
+- Reduce the risk of dropping events from high-speed devices.
+- Allow the scheduler and other processes a chance to run sooner.
+- Reduce lock hold times and contention across CPUs.
 
-## 7. Những điều không nên làm trong hard interrupt context
+## 7. What Not to Do in Hard Interrupt Context
 
-Hard interrupt handler chạy trong ngữ cảnh đặc biệt của kernel, không phải một tiến trình bình thường. Trong Linux, handler loại này thường không được phép ngủ (sleep) hoặc chờ một thao tác có thể block.
+A hard interrupt handler runs in a special kernel context, not in a normal process. In Linux, this kind of handler is normally not allowed to sleep or wait on an operation that can block.
 
-Tránh thực hiện các việc sau trong hard IRQ handler:
+Avoid performing the following inside a hard IRQ handler:
 
-- Gọi hàm có thể ngủ hoặc chờ I/O hoàn tất.
-- Lấy mutex hoặc semaphore dạng có thể block.
-- Chờ một tiến trình hay worker khác hoàn thành.
-- Thực hiện vòng lặp dài hoặc xử lý lượng dữ liệu lớn.
-- Giữ khóa quá lâu hoặc thực hiện thao tác cấp phát không phù hợp với ngữ cảnh nguyên tử.
+- Calling functions that may sleep or wait for I/O completion.
+- Acquiring a mutex or blocking semaphore.
+- Waiting for another process or worker to finish.
+- Executing long loops or processing large volumes of data.
+- Holding locks too long or performing memory allocations incompatible with atomic context.
 
-Nếu cần đồng bộ với mã tiến trình có thể chạy trên CPU khác, driver thường dùng spinlock hoặc cơ chế đồng bộ phù hợp. Khi cùng một dữ liệu được truy cập từ cả process context và hard IRQ context, có thể cần biến thể khóa có lưu trạng thái ngắt như `spin_lock_irqsave()` để tránh deadlock do handler ngắt ngược đoạn mã đang giữ khóa.
+When synchronization is needed with process-context code that may run on another CPU, drivers typically use spinlocks or appropriate synchronization primitives. When the same data is accessed from both process context and hard IRQ context, interrupt-saving lock variants such as `spin_lock_irqsave()` may be needed to avoid deadlock if an interrupt handler preempts code already holding the lock.
 
-Các quy tắc chính xác phụ thuộc kernel và API. Nguyên tắc quan trọng là phải biết mã đang chạy trong hard IRQ, softirq hay process context trước khi gọi hàm có thể ngủ.
+Exact rules depend on the kernel and APIs. The essential principle is knowing whether code is executing in hard IRQ, softirq, or process context before calling functions that can sleep.
 
-## 8. Công việc trì hoãn trong nhân (deferred work)
+## 8. Deferred Work in the Kernel
 
-Nhiều sự kiện cần một phản ứng tức thì để xác nhận phần cứng, nhưng phần xử lý chính có thể mất nhiều thời gian hơn. **Deferred work** tách phần việc tối thiểu trong handler khỏi phần việc còn lại.
+Many events need an immediate response to acknowledge hardware, while the bulk of the processing takes longer. **Deferred work** separates minimal work in the handler from the remaining work.
 
-Ví dụ khi card mạng nhận dữ liệu:
+For example, when a network card receives data:
 
-- Hard IRQ xác nhận sự kiện và thông báo rằng hàng đợi nhận cần được xử lý.
-- Kernel lên lịch một cơ chế xử lý trì hoãn.
-- Phần xử lý trì hoãn lấy các descriptor và gói tin, cập nhật trạng thái hàng đợi rồi chuyển dữ liệu lên lớp mạng.
+- The hard IRQ acknowledges the event and signals that the receive queue needs servicing.
+- The kernel schedules a deferred processing mechanism.
+- The deferred handler drains descriptors and packets, updates queue state, and passes data up to the network stack.
 
-Tách công việc giúp handler ngắn, giảm độ trễ và cho phép kernel gom nhiều sự kiện thành một lượt xử lý. Tuy nhiên, cơ chế deferred work cũng cần quản lý hàng đợi, thứ tự, đồng bộ và áp lực tải.
+Splitting work keeps handlers short, lowers latency, and lets the kernel batch multiple events into a single processing pass. However, deferred work mechanisms also require managing queues, ordering, synchronization, and load pressure.
 
-## 9. Các cơ chế deferred work phổ biến trong Linux
+## 9. Common Deferred Work Mechanisms in Linux
 
-Linux có nhiều cơ chế thực thi công việc sau khi handler ngắt kết thúc. Chúng khác nhau về ngữ cảnh, khả năng ngủ và cách lập lịch.
+Linux provides multiple mechanisms to execute work after an interrupt handler finishes. They differ in execution context, ability to sleep, and scheduling behavior.
 
-| Cơ chế | Ngữ cảnh chạy | Có thể ngủ? | Công dụng điển hình |
+| Mechanism | Execution context | Can sleep? | Typical use |
 | --- | --- | --- | --- |
-| Hard IRQ handler | Ngữ cảnh ngắt cứng | Không | Xác nhận sự kiện, xử lý tối thiểu, lên lịch phần việc khác. |
-| Softirq | Ngữ cảnh softirq/atomic | Không | Xử lý công việc cần độ trễ thấp và có thể chạy với tải cao, ví dụ một số phần của mạng. |
-| Tasklet | Được thực thi dựa trên softirq | Không | Cơ chế bottom half lịch sử cho công việc ngắn; cùng một tasklet được tuần tự hóa khi chạy. |
-| Workqueue | Ngữ cảnh worker thread | Có | Công việc có thể ngủ, chờ I/O hoặc dùng mutex. |
-| Threaded IRQ | Ngữ cảnh kernel thread | Có trong thread handler | Xử lý ngắt cần phần việc dài hơn hoặc cần thao tác có thể ngủ. |
-| NAPI poll | Thường chạy trong softirq context hoặc cơ chế poll được điều phối | Không trong phần poll nguyên tử thông thường | Gom và xử lý lô gói tin mạng theo budget. |
+| Hard IRQ handler | Hard interrupt context | No | Acknowledge event, minimal processing, schedule remaining work. |
+| Softirq | Softirq/atomic context | No | Low-latency work capable of running under high load, such as parts of networking. |
+| Tasklet | Executed on top of softirq | No | Historical bottom-half mechanism for short tasks; the same tasklet is serialized when running. |
+| Workqueue | Worker thread context | Yes | Work that may sleep, wait for I/O, or use mutexes. |
+| Threaded IRQ | Kernel thread context | Yes in thread handler | Interrupt handling requiring longer work or sleepable operations. |
+| NAPI poll | Typically runs in softirq context or coordinated poll mechanism | No in normal atomic poll part | Batch and process network packets within a budget. |
 
 ### Softirq
 
-**Softirq** là cơ chế bottom half có mức ưu tiên và cách thực thi được kernel quản lý. Softirq thường dùng cho những công việc cần phản hồi nhanh, có thể chạy trên nhiều CPU và phải được thiết kế an toàn khi truy cập dữ liệu đồng thời.
+**Softirq** is a bottom-half mechanism whose priority and execution are managed by the kernel. Softirqs are typically used for tasks requiring fast response that can run across multiple CPUs and must be designed to handle concurrent data access safely.
 
-Softirq chạy trong ngữ cảnh nguyên tử nên không được ngủ. Nếu khối lượng công việc kéo dài, Linux có thể chuyển phần xử lý sang kernel thread `ksoftirqd` để tránh giữ CPU quá lâu trong ngữ cảnh softirq.
+Softirqs run in atomic context and must not sleep. If the workload persists, Linux can offload processing to `ksoftirqd` kernel threads to avoid monopolizing the CPU in softirq context for too long.
 
 ### Tasklet
 
-**Tasklet** là một cơ chế xây dựng trên softirq, từng được dùng rộng rãi để trì hoãn phần việc ngắn của driver. Cùng một tasklet không chạy đồng thời trên nhiều CPU, nhưng các tasklet khác nhau có thể chạy song song. Tasklet không được ngủ và không phù hợp cho công việc cần chờ lâu.
+**Tasklets** are a mechanism built on top of softirqs, formerly used widely to defer short driver work. Two instances of the same tasklet do not run concurrently across multiple CPUs, though different tasklets can run in parallel. Tasklets cannot sleep and are unsuitable for tasks that wait for long periods.
 
-Tasklet vẫn xuất hiện trong mã kernel và tài liệu cũ. Khi thiết kế driver mới, cần cân nhắc liệu softirq, workqueue, threaded IRQ hoặc một cơ chế chuyên biệt có phù hợp hơn không; lựa chọn phụ thuộc loại công việc và phiên bản kernel.
+Tasklets still appear in older kernel code and documentation. When designing new drivers, evaluate whether softirqs, workqueues, threaded IRQs, or another specialized mechanism are more appropriate; the choice depends on the workload and kernel version.
 
 ### Workqueue
 
-**Workqueue** đưa công việc vào hàng đợi để một hoặc nhiều kernel worker thread thực hiện. Vì worker chạy trong process context, hàm xử lý có thể ngủ, lấy mutex, chờ I/O hoặc thực hiện thao tác kéo dài hơn.
+**Workqueues** enqueue work items for one or more kernel worker threads to execute. Because workers run in process context, handler functions can sleep, acquire mutexes, wait for I/O, or perform longer operations.
 
-Ví dụ, handler ngắt chỉ ghi nhận sự kiện rồi gọi `schedule_work()`. Worker sau đó đọc trạng thái mở rộng của thiết bị, gửi lệnh quản lý hoặc chờ tài nguyên cần thiết.
+For example, an interrupt handler simply records an event and calls `schedule_work()`. The worker later reads extended device state, issues management commands, or waits on required resources.
 
-Workqueue có chi phí lập lịch và chuyển ngữ cảnh. Không nên đưa mọi thao tác nhỏ vào workqueue nếu có thể xử lý nhanh hơn trong cơ chế phù hợp; cần chọn hàng đợi và mức đồng thời dựa trên yêu cầu.
+Workqueues incur scheduling and context-switch overhead. Do not push every tiny operation into a workqueue if it can be handled faster in a suitable mechanism; choose queues and concurrency levels based on requirements.
 
-## 10. Threaded interrupt
+## 10. Threaded Interrupts
 
-Linux hỗ trợ **threaded IRQ** để tách một phần handler chạy trong hard IRQ khỏi phần xử lý chạy trong kernel thread. Driver có thể cung cấp một primary handler ngắn và một thread function.
+Linux supports **threaded IRQs** to separate a brief primary handler running in hard IRQ context from processing running in a kernel thread. A driver can supply a short primary handler and a thread function.
 
-Luồng khái quát:
+General flow:
 
-1. Primary handler chạy trong hard IRQ context, kiểm tra nguồn ngắt và thực hiện thao tác tối thiểu.
-2. Nếu cần xử lý thêm, handler trả `IRQ_WAKE_THREAD`.
-3. Kernel đánh thức IRQ thread tương ứng.
-4. Thread function chạy trong process context và có thể thực hiện công việc có thể ngủ.
+1. The primary handler runs in hard IRQ context, checks the interrupt source, and performs minimal work.
+2. If further processing is required, the handler returns `IRQ_WAKE_THREAD`.
+3. The kernel wakes up the corresponding IRQ thread.
+4. The thread function executes in process context and can perform operations that sleep.
 
-Ví dụ API (đã lược bỏ phần khởi tạo thiết bị và xử lý lỗi):
+API example (omitting device initialization and error handling):
 
 ```c
 static irqreturn_t device_irq_top(int irq, void *data)
@@ -213,22 +213,22 @@ static irqreturn_t device_irq_thread(int irq, void *data)
 {
     struct device_state *dev = data;
 
-    process_device_events(dev); /* Có thể ngủ nếu API cho phép */
+    process_device_events(dev); /* May sleep if API permits */
     return IRQ_HANDLED;
 }
 
-/* Trong bước đăng ký driver: */
+/* During driver registration: */
 request_threaded_irq(irq, device_irq_top, device_irq_thread,
                      IRQF_ONESHOT, "example-device", dev);
 ```
 
-`IRQF_ONESHOT` thường được dùng khi cần giữ nguồn ngắt bị che trong lúc thread handler xử lý, theo ngữ nghĩa của loại IRQ và controller. Driver phải tuân theo cách xác nhận ngắt của thiết bị; ví dụ trên chỉ minh họa cấu trúc API, không phải mã dùng trực tiếp cho phần cứng bất kỳ.
+`IRQF_ONESHOT` is commonly used when the interrupt source needs to remain masked while the thread handler runs, depending on the IRQ type and controller semantics. Drivers must follow their device's interrupt acknowledgment rules; the example above only illustrates API structure, not ready-to-use code for arbitrary hardware.
 
-Threaded IRQ hữu ích khi xử lý cần ngữ cảnh có thể ngủ nhưng vẫn gắn chặt với sự kiện ngắt. Nếu công việc không cần chạy ngay hoặc có thể gom nhóm, workqueue có thể phù hợp hơn.
+Threaded IRQs are useful when handling requires a sleepable context yet remains tightly coupled to an interrupt event. If the work does not need to run immediately or can be grouped, a workqueue may be better suited.
 
-## 11. Ví dụ: handler ngắt đưa công việc vào workqueue
+## 11. Example: Interrupt Handler Queueing Work to a Workqueue
 
-Giả sử một thiết bị có thanh ghi trạng thái và cần thực hiện thêm thao tác quản lý sau khi phát ngắt. Driver có thể xử lý theo mô hình:
+Suppose a device has a status register and requires further management operations after raising an interrupt. A driver can follow this pattern:
 
 ```c
 static void device_deferred_work(struct work_struct *work)
@@ -236,7 +236,7 @@ static void device_deferred_work(struct work_struct *work)
     struct device_state *dev =
         container_of(work, struct device_state, work);
 
-    /* Process context: có thể chờ hoặc dùng mutex khi phù hợp. */
+    /* Process context: may wait or use a mutex when appropriate. */
     process_pending_events(dev);
 }
 
@@ -254,115 +254,115 @@ static irqreturn_t device_irq_handler(int irq, void *data)
 }
 ```
 
-Ví dụ giả định driver đã khởi tạo `workqueue`, `work_struct`, thanh ghi và quy tắc xác nhận ngắt. Cách đọc/ghi thanh ghi, xử lý nhiều sự kiện trước khi worker chạy và cách tránh mất sự kiện phải tuân theo đặc tả thiết bị. `queue_work()` không có nghĩa mỗi lần gọi luôn tạo một bản sao công việc mới; một work item đang được xếp hàng hoặc đang chạy có thể được gộp theo ngữ nghĩa của API.
+The example assumes the driver has initialized `workqueue`, `work_struct`, register mappings, and interrupt acknowledgment rules. How registers are read/written, how multiple events before the worker runs are handled, and how missed events are avoided must follow the device specification. Calling `queue_work()` does not mean every call creates a new separate job instance; a work item already queued or running can be coalesced per API semantics.
 
-Điểm chính là handler đọc trạng thái tối thiểu, xác nhận nguồn ngắt và lên lịch công việc. Phần xử lý dài chạy ở worker thread thay vì giữ CPU trong hard IRQ context.
+The key point is that the handler reads minimal state, acknowledges the interrupt source, and schedules work. Long processing executes in a worker thread rather than holding the CPU in hard IRQ context.
 
-## 12. NAPI: xử lý ngắt và polling trong mạng
+## 12. NAPI: Combining Interrupts and Polling in Networking
 
-Card mạng tốc độ cao có thể nhận hàng nghìn hoặc hàng triệu gói tin mỗi giây. Nếu mỗi gói tin đều gây một hard IRQ và kernel xử lý toàn bộ gói ngay trong handler, chi phí ngắt có thể quá lớn.
+High-speed network cards can receive thousands or millions of packets per second. If every packet generated a hard IRQ and the kernel processed the whole packet in the handler, interrupt overhead would be overwhelming.
 
-Linux dùng **NAPI (New API)** để kết hợp thông báo bằng ngắt với polling theo lô:
+Linux uses **NAPI (New API)** to combine interrupt notification with batched polling:
 
-1. Thiết bị phát ngắt khi có dữ liệu nhận hoặc sự kiện cần xử lý.
-2. Handler lên lịch NAPI poll và thường tạm che ngắt của hàng đợi tương ứng.
-3. NAPI poll lấy nhiều descriptor/gói tin theo một **budget** giới hạn.
-4. Nếu đã dùng hết budget và vẫn còn việc, poll tiếp tục được lên lịch.
-5. Khi hàng đợi đã được xử lý hết, NAPI hoàn tất chu kỳ và cho phép bật lại ngắt theo quy tắc driver.
+1. The device raises an interrupt when received data or an event needs attention.
+2. The handler schedules a NAPI poll and typically temporarily masks interrupts for the corresponding queue.
+3. NAPI poll consumes multiple descriptors/packets up to a bounded **budget**.
+4. If the budget is exhausted and work remains, polling continues to be scheduled.
+5. When the queue is drained, NAPI completes the cycle and re-enables interrupts according to driver rules.
 
 ```mermaid
 flowchart TD
-    A[Card mạng có gói tin] --> B[Phát IRQ]
-    B --> C[Handler lên lịch NAPI]
-    C --> D[Che ngắt hàng đợi phù hợp]
-    D --> E[NAPI poll xử lý tối đa budget]
-    E --> F{Còn gói tin hoặc hết budget?}
-    F -->|Còn việc| E
-    F -->|Đã xử lý hết| G[Hoàn tất NAPI]
-    G --> H[Bật lại ngắt]
+    A[Network card has packets] --> B[Raise IRQ]
+    B --> C[Handler schedules NAPI]
+    C --> D[Mask appropriate queue IRQ]
+    D --> E[NAPI poll processes up to budget]
+    E --> F{More packets or budget left?}
+    F -->|Work remaining| E
+    F -->|Queue drained| G[Complete NAPI]
+    G --> H[Re-enable interrupt]
 ```
 
-Polling theo budget giúp kernel xử lý nhiều gói trong một lượt và hạn chế số lần ngắt. Budget cũng ngăn một hàng đợi mạng chiếm CPU vô hạn. Cơ chế thực tế có thể liên quan tới nhiều hàng đợi, CPU affinity, RSS và các tùy chọn của driver.
+Budget-bounded polling lets the kernel handle many packets in one pass and limits interrupt frequency. The budget also prevents a single network queue from monopolizing the CPU indefinitely. Real mechanisms can involve multiple queues, CPU affinity, RSS, and driver-specific settings.
 
-## 13. Đồng bộ giữa handler và phần việc trì hoãn
+## 13. Synchronization Between Handlers and Deferred Work
 
-Handler và deferred worker có thể chạy trên các CPU khác nhau hoặc xen kẽ với tiến trình khác. Chúng thường chia sẻ cấu trúc dữ liệu như ring buffer, danh sách sự kiện, bộ đếm hoặc trạng thái thiết bị.
+Handlers and deferred workers can run on different CPUs or interleave with other threads. They often share data structures such as ring buffers, event lists, counters, or device state.
 
-Driver cần xác định rõ:
+A driver must clearly specify:
 
-- Thành phần nào ghi và thành phần nào đọc từng trường dữ liệu.
-- Có thể có nhiều handler chạy đồng thời hay không.
-- Worker có thể được xếp lịch nhiều lần trong khi một lượt đang chạy không.
-- Khi tháo driver, làm sao ngăn handler hoặc worker truy cập vùng nhớ đã giải phóng.
-- Thứ tự cập nhật dữ liệu và thông báo cho CPU khác cần được bảo đảm bằng cơ chế nào.
+- Which component writes and which reads each data field.
+- Whether multiple handlers can run concurrently.
+- Whether a worker can be scheduled repeatedly while one run is active.
+- During driver removal, how to prevent handlers or workers from accessing freed memory.
+- Which mechanism guarantees ordering when updating data and notifying another CPU.
 
-Các công cụ đồng bộ thường gặp trong Linux:
+Common synchronization tools in Linux:
 
-- **Spinlock:** bảo vệ vùng dữ liệu ngắn trong ngữ cảnh không được ngủ.
-- **`spin_lock_irqsave()`:** lưu trạng thái ngắt cục bộ rồi khóa spinlock; hữu ích khi dữ liệu được chia sẻ giữa process context và hard IRQ trên cùng CPU.
-- **Mutex:** bảo vệ vùng dữ liệu trong process context khi có thể ngủ; không dùng trong hard IRQ hoặc softirq context.
-- **Atomic operations:** cập nhật một số giá trị đơn giản theo thao tác nguyên tử; không thay thế khóa khi cần bảo vệ một cấu trúc nhiều trường.
-- **Per-CPU data:** giảm tranh chấp khi mỗi CPU có vùng dữ liệu riêng, nhưng cần xử lý tổng hợp và truy cập từ CPU khác đúng cách.
+- **Spinlock:** protects short data sections in contexts that cannot sleep.
+- **`spin_lock_irqsave()`:** saves local interrupt state and acquires the spinlock; useful when data is shared between process context and hard IRQ on the same CPU.
+- **Mutex:** protects data in process context where sleeping is allowed; must not be used in hard IRQ or softirq context.
+- **Atomic operations:** updates simple values atomically; does not replace locks when protecting multi-field invariants.
+- **Per-CPU data:** reduces contention when each CPU has its own data region, though aggregation and cross-CPU access must be handled properly.
 
-Không nên giữ spinlock trong lúc xử lý dài hoặc gọi hàm có thể ngủ. Khi dùng khóa, phải thiết kế cả thứ tự lấy khóa và đường thoát khi lỗi để tránh deadlock.
+Do not hold a spinlock during long processing or while calling sleepable functions. When using locks, design both lock acquisition ordering and error exit paths to prevent deadlocks.
 
-## 14. Ngắt chia sẻ, ngắt giả và interrupt storm
+## 14. Shared Interrupts, Spurious Interrupts, and Interrupt Storms
 
-Một số bus hoặc thiết bị cho phép nhiều thiết bị chia sẻ cùng đường IRQ. Khi đó, handler phải kiểm tra trạng thái của thiết bị mình quản lý. Nếu không có sự kiện thuộc thiết bị đó, handler trả `IRQ_NONE`; nếu đã xử lý nguồn ngắt của mình, trả `IRQ_HANDLED`.
+Some buses or devices allow multiple devices to share the same IRQ line. When that happens, each handler must inspect the status of the device it manages. If there is no pending event for its device, the handler returns `IRQ_NONE`; if it handled its device's interrupt source, it returns `IRQ_HANDLED`.
 
-**Spurious interrupt (ngắt giả)** là ngắt mà tại thời điểm handler kiểm tra không có nguồn hợp lệ tương ứng hoặc controller báo một sự kiện không còn chờ xử lý. Driver và kernel phải xử lý theo quy tắc nền tảng, tránh xác nhận nhầm nguồn ngắt của thiết bị khác.
+A **spurious interrupt** is an interrupt where, at the moment the handler checks, no valid corresponding source exists or the controller reports an event no longer pending. Drivers and the kernel must follow platform rules to avoid mistakenly acknowledging another device's interrupt source.
 
-**Interrupt storm** xảy ra khi một nguồn ngắt liên tục được kích hoạt mà hệ thống không xử lý hoặc xóa được điều kiện gây ngắt. CPU có thể dành phần lớn thời gian xử lý ngắt, khiến tiến trình bình thường gần như không chạy.
+An **interrupt storm** occurs when an interrupt source fires continuously while the system fails to handle or clear the triggering condition. The CPU may spend most of its time servicing interrupts, starving normal processes from running.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Driver quên xóa bit trạng thái hoặc xác nhận nguồn ngắt.
-- Thiết bị tiếp tục báo ngắt vì hàng đợi chưa được xử lý.
-- Cấu hình edge/level không phù hợp.
-- Handler trả kết quả sai hoặc không xác định đúng thiết bị chia sẻ IRQ.
-- Phần cứng hoặc firmware có lỗi.
+- Driver forgets to clear a status bit or acknowledge the interrupt source.
+- Device keeps asserting the interrupt because a queue has not been drained.
+- Mismatched edge/level configuration.
+- Handler returns the wrong status or misidentifies the device on a shared IRQ.
+- Hardware or firmware bugs.
 
-Khi điều tra, cần xem số lần ngắt tăng nhanh bất thường, CPU time trong IRQ/softirq, trạng thái thanh ghi thiết bị và log kernel. Che ngắt có thể là biện pháp bảo vệ tạm thời, nhưng không thay thế việc tìm nguyên nhân gốc.
+When investigating, look for abnormally rising interrupt counts, CPU time spent in IRQ/softirq, device register state, and kernel logs. Masking the interrupt can serve as temporary protection, but does not replace finding the root cause.
 
-## 15. Độ trễ ngắt và khả năng đáp ứng
+## 15. Interrupt Latency and Responsiveness
 
-**Interrupt latency** là khoảng thời gian từ khi sự kiện ngắt xảy ra đến khi CPU bắt đầu hoặc hoàn thành một phần xử lý tương ứng, tùy cách đo. Độ trễ phụ thuộc vào:
+**Interrupt latency** is the interval from when an interrupt event occurs until the CPU begins or completes a corresponding stage of handling, depending on measurement definition. Latency depends on:
 
-- Thời gian CPU đang che hoặc trì hoãn ngắt.
-- Handler khác đang chạy và thời gian giữ khóa.
-- Ưu tiên, định tuyến và affinity của ngắt.
-- Thời gian CPU chuyển vào kernel và lưu trạng thái.
-- Tải của softirq, workqueue và các vCPU/CPU khác.
-- Việc thiết bị phải chờ DMA, bus hoặc bộ điều khiển hoàn tất.
+- How long the CPU has interrupts masked or disabled.
+- Other running handlers and lock hold times.
+- Interrupt priority, routing, and affinity.
+- Time for the CPU to enter the kernel and save state.
+- Softirq, workqueue, and other CPU/vCPU load.
+- Delays waiting for DMA, bus transactions, or controllers to finish.
 
-Hệ thống thời gian thực thường cần giới hạn độ trễ xấu nhất (worst-case latency), không chỉ độ trễ trung bình. Kernel có cấu hình preemption và cơ chế threaded IRQ để cải thiện khả năng đáp ứng, nhưng vẫn phải đánh giá toàn bộ đường xử lý.
+Real-time systems generally require bounding worst-case latency, not just average latency. Kernels have preemption configurations and threaded IRQ mechanisms to improve responsiveness, yet the entire handling path must still be evaluated.
 
-Ngắt ưu tiên cao hoặc NMI có thể được xử lý theo quy tắc riêng. **NMI (Non-Maskable Interrupt)** không bị che bởi cơ chế maskable interrupt thông thường trên x86, nhưng vẫn có thể bị ảnh hưởng bởi các điều kiện kiến trúc khác. NMI thường dành cho sự kiện đặc biệt như watchdog hoặc lỗi phần cứng nghiêm trọng, không phải lựa chọn thay thế cho IRQ thông thường.
+High-priority interrupts or NMIs may follow special rules. An **NMI (Non-Maskable Interrupt)** is not masked by standard maskable-interrupt disabling mechanisms on x86, though it can still be subject to other architectural conditions. NMIs are typically reserved for special events such as watchdogs or critical hardware errors, not as a substitute for regular IRQs.
 
-## 16. Timer interrupt và lập lịch tiến trình
+## 16. Timer Interrupts and Process Scheduling
 
-Timer là nguồn ngắt quan trọng của hệ điều hành. Timer có thể tạo sự kiện định kỳ hoặc one-shot để kernel cập nhật thời gian, kiểm tra timeout và quyết định có cần lập lịch lại hay không.
+Timers are an essential interrupt source for an operating system. A timer can generate periodic or one-shot events so the kernel can update time, check timeouts, and decide whether rescheduling is needed.
 
-Trong hệ thống cũ, timer tick định kỳ thường được dùng để lấy lại CPU từ tiến trình đang chạy. Các kernel hiện đại có thể dùng tickless operation và high-resolution timer để giảm ngắt định kỳ không cần thiết, đồng thời vẫn cung cấp thời điểm đánh thức chính xác hơn cho tác vụ cần thiết.
+In older systems, periodic timer ticks were often used to take the CPU back from running processes. Modern kernels can use tickless operation and high-resolution timers to cut unnecessary periodic interrupts while providing more accurate wakeups for tasks that need them.
 
-Khi timer interrupt xảy ra, kernel có thể cập nhật bộ đếm thời gian và đánh dấu một tác vụ cần chạy. Việc chuyển sang tiến trình khác thường diễn ra tại điểm an toàn theo quy tắc preemption và scheduler; không phải mọi timer interrupt đều lập tức chuyển tiến trình.
+When a timer interrupt fires, the kernel can update time counters and mark a task as needing to run. Switching to another process typically occurs at a safe point per preemption and scheduler rules; not every timer interrupt triggers an immediate process switch.
 
-Timer callback cũng thường chạy trong ngữ cảnh không được ngủ. Nếu callback cần thao tác có thể block, nó nên lên lịch công việc sang workqueue hoặc một ngữ cảnh phù hợp khác.
+Timer callbacks also usually run in a non-sleepable context. If a callback needs blocking operations, it should schedule work onto a workqueue or another suitable context.
 
-## 17. Chẩn đoán vấn đề liên quan đến ngắt
+## 17. Diagnosing Interrupt-Related Issues
 
-Khi hệ thống có độ trễ cao, CPU usage bất thường hoặc thiết bị phản hồi chậm, có thể kiểm tra:
+When a system experiences high latency, unusual CPU usage, or sluggish device response, check the following:
 
-| Dấu hiệu | Khả năng cần xem xét |
+| Symptom | Possibilities to investigate |
 | --- | --- |
-| Số IRQ tăng đột biến | Thiết bị phát nhiều ngắt, cấu hình sai hoặc interrupt storm. |
-| Softirq CPU cao | Mạng, block I/O hoặc một cơ chế bottom half đang xử lý nhiều việc. |
-| CPU dành nhiều thời gian ở `ksoftirqd` | Softirq backlog kéo dài hoặc tải xử lý trì hoãn cao. |
-| Workqueue bị tồn đọng | Worker thiếu CPU, handler quá chậm hoặc công việc bị chặn chờ tài nguyên. |
-| Độ trễ tăng khi tải mạng cao | IRQ affinity, RSS, NAPI budget, hàng đợi hoặc driver cần xem xét. |
-| Thiết bị báo ngắt liên tục | Nguồn ngắt chưa được xác nhận hoặc trạng thái phần cứng còn pending. |
+| Sudden spike in IRQ counts | Device firing excessive interrupts, misconfiguration, or interrupt storm. |
+| High softirq CPU usage | Networking, block I/O, or a bottom-half mechanism handling heavy load. |
+| CPU spending lots of time in `ksoftirqd` | Sustained softirq backlog or high deferred-processing load. |
+| Workqueue backlog | Workers starved for CPU, slow handlers, or work blocked waiting on resources. |
+| Latency spikes under high network load | Check IRQ affinity, RSS, NAPI budget, queues, or driver. |
+| Device continuously signaling interrupts | Unacknowledged interrupt source or pending hardware state. |
 
-Trên Linux, các nguồn thông tin hữu ích gồm:
+On Linux, useful sources of information include:
 
 ```bash
 cat /proc/interrupts
@@ -370,31 +370,31 @@ cat /proc/softirqs
 watch -n 1 cat /proc/interrupts
 ```
 
-`/proc/interrupts` hiển thị số lần ngắt theo CPU và nguồn IRQ; `/proc/softirqs` hiển thị số lần xử lý các loại softirq. Các công cụ như `top`, `mpstat`, `perf`, tracepoint/ftrace và log kernel có thể giúp xác định CPU đang dành thời gian ở hard IRQ, softirq hay worker thread.
+`/proc/interrupts` displays interrupt counts by CPU and IRQ source; `/proc/softirqs` shows invocation counts across softirq types. Tools like `top`, `mpstat`, `perf`, tracepoints/ftrace, and kernel logs help identify whether CPU time is spent in hard IRQ, softirq, or worker threads.
 
-Số đếm cao không tự động chứng minh có lỗi: card mạng tải lớn có thể tạo nhiều ngắt hợp lệ. Cần so sánh tốc độ tăng, mức tải thực tế, phân bố theo CPU, độ trễ ứng dụng và trạng thái thiết bị.
+High counts alone do not prove a bug: a heavily loaded network card can legitimately generate many interrupts. Compare growth rate, actual load, per-CPU distribution, application latency, and device status.
 
-## 18. Ví dụ tổng hợp: card mạng nhận một gói tin
+## 18. End-to-End Example: Network Card Receiving a Packet
 
-Giả sử card mạng nhận dữ liệu và ghi gói tin vào vùng nhớ được driver chuẩn bị bằng DMA:
+Suppose a network card receives data and writes a packet into memory prepared by the driver via DMA:
 
-1. Thiết bị ghi dữ liệu vào buffer và cập nhật descriptor trong receive ring.
-2. Thiết bị báo sự kiện bằng MSI-X hoặc cơ chế ngắt được cấu hình.
-3. Interrupt controller định tuyến vector tới CPU phù hợp.
-4. CPU chuyển vào kernel; handler của driver xác nhận nguồn ngắt và lên lịch NAPI poll.
-5. NAPI poll xử lý các descriptor theo budget, tạo cấu trúc packet và chuyển lên network stack.
-6. Nếu còn nhiều gói, NAPI tiếp tục poll ở lượt sau; khi hàng đợi đã hết, driver hoàn tất NAPI và bật lại ngắt theo quy tắc thiết bị.
-7. Network stack tiếp tục xử lý giao thức và chuyển dữ liệu tới socket của tiến trình nhận.
+1. The device writes packet data into a buffer and updates a descriptor in the receive ring.
+2. The device signals an event using MSI-X or the configured interrupt mechanism.
+3. The interrupt controller routes the vector to the appropriate CPU.
+4. The CPU enters the kernel; the driver's handler acknowledges the interrupt source and schedules NAPI poll.
+5. NAPI poll drains descriptors up to its budget, builds packet structures, and passes them up to the network stack.
+6. If more packets remain, NAPI keeps polling in subsequent passes; once the queue is empty, the driver completes NAPI and re-enables interrupts per device rules.
+7. The network stack processes the protocols and delivers data to the receiving process's socket.
 
-Trong ví dụ này, hard IRQ handler chỉ khởi động chu kỳ xử lý. Công việc nhận và xử lý nhiều gói được trì hoãn để giảm số lần vào/ra ngữ cảnh ngắt và tránh giữ CPU quá lâu trong handler.
+In this example, the hard IRQ handler only kicks off the processing cycle. Receiving and processing batches of packets are deferred to reduce interrupt-context transitions and avoid holding the CPU too long inside the handler.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Ngắt phần cứng thường bất đồng bộ; ngoại lệ bộ xử lý thường đồng bộ với lệnh gây ra điều kiện.
-- Fault, trap và abort mô tả những loại ngoại lệ khác nhau; khả năng tiếp tục lệnh phụ thuộc loại sự kiện và kiến trúc.
-- Interrupt controller nhận, ưu tiên và định tuyến sự kiện; vector CPU không nhất thiết giống số IRQ ở lớp thiết bị.
-- Hard IRQ handler cần ngắn và không được ngủ; nó nên xác nhận nguồn ngắt và lên lịch phần việc dài hơn.
-- Deferred work tách xử lý tức thời khỏi công việc còn lại; softirq/tasklet không được ngủ, còn workqueue và threaded IRQ chạy trong process context có thể ngủ.
-- NAPI kết hợp ngắt với polling theo budget để xử lý hiệu quả các luồng gói tin mạng tốc độ cao.
-- Handler và worker phải đồng bộ đúng cách khi chia sẻ dữ liệu; spinlock, mutex, atomic và per-CPU data có ngữ cảnh sử dụng khác nhau.
-- Interrupt storm, softirq backlog và workqueue backlog có thể làm hệ thống chậm; cần đọc số đếm và đo độ trễ trong bối cảnh tải thực tế.
+- Hardware interrupts are usually asynchronous; processor exceptions are usually synchronous with the instruction causing the condition.
+- Fault, trap, and abort describe different exception categories; whether an instruction can resume depends on the event type and architecture.
+- The interrupt controller receives, prioritizes, and routes events; CPU vectors do not necessarily match device-layer IRQ numbers.
+- A hard IRQ handler must be short and must not sleep; it should acknowledge the interrupt source and schedule longer work.
+- Deferred work separates immediate handling from remaining processing; softirqs/tasklets cannot sleep, whereas workqueues and threaded IRQs run in process context and may sleep.
+- NAPI combines interrupts with budgeted polling to handle high-rate network packet streams efficiently.
+- Handlers and workers must synchronize properly when sharing data; spinlocks, mutexes, atomics, and per-CPU data apply to different contexts.
+- Interrupt storms, softirq backlogs, and workqueue backlogs can slow the system down; inspect counters and measure latency under realistic load.

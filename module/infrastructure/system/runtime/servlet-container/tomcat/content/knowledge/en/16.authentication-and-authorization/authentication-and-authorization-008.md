@@ -1,46 +1,46 @@
-# LockOutRealm và chính sách xử lý đăng nhập thất bại
+# LockOutRealm and Failed-Login Handling Policies
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Một endpoint đăng nhập trên ứng dụng Java web có thể bị thử mật khẩu liên tục, sử dụng một danh sách mật khẩu phổ biến hoặc dùng thông tin đăng nhập đã rò rỉ từ dịch vụ khác. Nếu không giới hạn, kẻ tấn công có thể gửi hàng nghìn lần xác thực đến Tomcat, gây nguy cơ dò tài khoản, tăng tải lên kho người dùng và làm khó công tác phát hiện sự cố.
+A login endpoint on a Java web application can face repeated password guessing using common password lists or credentials leaked from external services. Without throttling, attackers can send thousands of authentication attempts to Tomcat, creating account-enumeration risks, overloading the user store, and complicating incident detection.
 
-Trong Apache Tomcat, **Realm** là thành phần hỗ trợ container xác thực danh tính và lấy các vai trò (role) của người dùng. **LockOutRealm** là một Realm đặc biệt có thể bọc các Realm thực hiện xác thực, theo dõi các lần xác thực thất bại theo tên người dùng và từ chối đăng nhập trong một khoảng thời gian khi vượt ngưỡng đã cấu hình.
+In Apache Tomcat, a **Realm** is the component helping the container authenticate identities and look up user roles. **LockOutRealm** is a specialized Realm that wraps authenticating Realms, tracks failed authentication attempts by username, and rejects logins for a configured duration once a threshold is exceeded.
 
-Tuy nhiên, khóa tài khoản không phải là giải pháp phòng vệ tuyệt đối. Nếu áp dụng không phù hợp, chính sách này có thể bị lợi dụng để **khóa tài khoản hợp lệ**, khiến người dùng bị từ chối dịch vụ. Vì vậy, cần hiểu phạm vi tác dụng, cách cấu hình, thời gian mở khóa, hành vi khi chạy nhiều node và những lớp bảo vệ cần kết hợp.
+However, account lockout is not a silver bullet. Applied carelessly, the policy can be abused to **lock out legitimate accounts**, causing denial of service for real users. Therefore, you must understand its scope, configuration, unlock timing, multi-node behavior, and complementary protective layers.
 
-Mục tiêu của bài:
+Lesson goals:
 
-- Phân biệt đăng nhập thất bại, xác thực, phân quyền và session.
-- Hiểu vai trò của `LockOutRealm` trong cây Realm của Tomcat.
-- Cấu hình các thuộc tính như `failureCount`, `lockOutTime` và `cacheSize` ở mức phù hợp.
-- Biết cách kiểm thử khóa và mở khóa an toàn bằng tài khoản thử nghiệm.
-- Xác định giới hạn với application-managed login, reverse proxy, nhiều node và lưu trữ tạm.
-- Thiết kế chính sách xử lý lỗi đăng nhập cân bằng giữa bảo mật, tính sẵn sàng và khả năng quan sát.
+- Distinguish failed logins, authentication, authorization, and sessions.
+- Understand `LockOutRealm`'s role in Tomcat's Realm tree.
+- Configure attributes such as `failureCount`, `lockOutTime`, and `cacheSize` appropriately.
+- Know how to test locking and unlocking safely using test accounts.
+- Identify limitations with application-managed logins, reverse proxies, multiple nodes, and in-memory caching.
+- Design a failed-login policy balancing security, availability, and observability.
 
-## 2. Authentication, authorization và session không phải một
+## 2. Authentication, authorization, and sessions are not the same thing
 
-Các khái niệm dễ bị nhầm trong luồng đăng nhập:
+Concepts often confused during login flows:
 
-| Khái niệm | Câu hỏi trả lời | Thành phần có thể liên quan |
+| Concept | Question answered | Components potentially involved |
 |---|---|---|
-| Authentication (xác thực) | Ai đang gửi yêu cầu? Thông tin đăng nhập có hợp lệ không? | Realm, Authenticator Valve, kho người dùng |
-| Authorization (phân quyền) | Danh tính đã xác thực được làm gì? | Role, security constraint, `isUserInRole()` |
-| Session management | Duy trì trạng thái giữa các request thế nào? | `HttpSession`, `JSESSIONID`, Session Manager |
-| Login throttling / lockout | Một danh tính được thử đăng nhập bao nhiêu lần và tạm chặn ra sao? | LockOutRealm, gateway, hệ thống xác thực |
-| Audit | Ai đã thử đăng nhập, từ đâu và kết quả thế nào? | Log bảo mật, SIEM, metric, alert |
+| Authentication | Who is sending the request? Are the credentials valid? | Realm, Authenticator Valve, user store |
+| Authorization | What is the authenticated identity allowed to do? | Roles, security constraints, `isUserInRole()` |
+| Session management | How is state maintained across requests? | `HttpSession`, `JSESSIONID`, Session Manager |
+| Login throttling / lockout | How many login attempts may an identity make, and how is it temporarily blocked? | `LockOutRealm`, gateway, auth system |
+| Audit | Who tried to log in, from where, and with what outcome? | Security logs, SIEM, metrics, alerts |
 
-Ví dụ người dùng `alice` gõ sai mật khẩu năm lần: LockOutRealm có thể từ chối lần thử tiếp theo theo chính sách cấu hình. Việc đó **không có nghĩa** mọi session đã đăng nhập từ trước của `alice` tự động bị hủy. Nếu muốn thu hồi session hoặc token sau một sự kiện an ninh, ứng dụng và hệ thống IAM phải có cơ chế riêng.
+Suppose user `alice` enters the wrong password five times: `LockOutRealm` may reject subsequent attempts per its policy. That **does not mean** all previously logged-in sessions for `alice` are automatically destroyed. Revoking sessions or tokens after a security event requires separate application and IAM mechanisms.
 
-Một request trả `403 Forbidden` cũng không nhất thiết là đăng nhập thất bại. Nó có thể đã xác thực thành công nhưng thiếu quyền truy cập tài nguyên. LockOutRealm tập trung vào kết quả **authenticate**, không phải mọi lỗi HTTP 401, 403 hoặc 500 của ứng dụng.
+A request returning `403 Forbidden` is not necessarily a failed login either. It may have authenticated successfully yet lacked permission to access the resource. `LockOutRealm` focuses strictly on **authenticate** outcomes, not every HTTP 401, 403, or 500 returned by the application.
 
-## 3. Realm của Tomcat nằm ở đâu trong luồng HTTP?
+## 3. Where does Tomcat's Realm sit in the HTTP flow?
 
-Ở mô hình **container-managed authentication**, Tomcat xử lý yêu cầu bảo vệ tài nguyên dựa trên security constraint, phương thức xác thực và Realm được cấu hình.
+In **container-managed authentication**, Tomcat protects resources based on security constraints, authentication methods, and the configured Realm.
 
-Luồng đơn giản:
+Simplified flow:
 
 ~~~text
-Client gửi request đến URL được bảo vệ
+Client sends request to protected URL
                   |
                   v
 Tomcat Connector / Catalina pipeline
@@ -49,76 +49,76 @@ Tomcat Connector / Catalina pipeline
 Authenticator Valve (BASIC, FORM, DIGEST, ...)
                   |
                   v
-LockOutRealm: kiểm tra trạng thái khóa
+LockOutRealm: check lock state
                   |
-           Chưa bị khóa?
-            /          \
-          Không         Có
-           |            |
-           v            v
-    Từ chối xác thực   Realm con:
-                       kiểm tra thông tin đăng nhập
-                              |
-                       +------+------+
-                       |             |
-                    Thất bại      Thành công
-                       |             |
-                       v             v
-                 Ghi nhận fail   Principal/roles
-                       |             |
-                       +-------> Authenticator
-                                      |
-                                      v
-                              Kiểm tra quyền
-                                      |
-                                      v
+            Not locked?
+             /          \
+           No            Yes
+            |             |
+            v             v
+    Reject auth       Child Realm:
+                      verify credentials
+                             |
+                      +------+------+
+                      |             |
+                    Fail          Success
+                      |             |
+                      v             v
+               Record failure   Principal/roles
+                      |             |
+                      +-------> Authenticator
+                                     |
+                                     v
+                              Check permissions
+                                     |
+                                     v
                                   Servlet
 ~~~
 
-Sơ đồ minh họa trách nhiệm logic, không khẳng định thứ tự gọi từng method nội bộ trong mọi bản Tomcat. Với `FORM`, container có thể chuyển hướng đến trang đăng nhập; với `BASIC`, client nhận challenge; mã phản hồi và cách hiển thị phụ thuộc phương thức xác thực.
+This diagram illustrates logical responsibilities rather than asserting the exact internal method call order across every Tomcat version. With `FORM`, the container may redirect to a login page; with `BASIC`, the client receives a challenge; exact status codes and presentation depend on the authentication method.
 
-**Realm không phải nơi lưu HttpSession.** Realm xác minh credentials và trả về một `Principal` hoặc kết quả xác thực thất bại. Session có thể được tạo ở bước tiếp theo để duy trì trạng thái đăng nhập; vòng đời session do các thành phần khác quản lý.
+**A Realm does not store HttpSession.** A Realm verifies credentials and returns a `Principal` or an authentication failure. Sessions may be created in a subsequent step to persist login state; session lifecycles are managed by separate components.
 
-## 4. LockOutRealm là gì?
+## 4. What is LockOutRealm?
 
-`org.apache.catalina.realm.LockOutRealm` thuộc cơ chế Realm của Tomcat và mở rộng khả năng kết hợp Realm của `CombinedRealm`. Nó có thể chứa một hoặc nhiều Realm con, chẳng hạn `UserDatabaseRealm`, `DataSourceRealm`, `JDBCRealm` hoặc Realm tích hợp với hệ thống danh tính được hỗ trợ.
+`org.apache.catalina.realm.LockOutRealm` belongs to Tomcat's Realm subsystem and extends the Realm-composition capability of `CombinedRealm`. It can wrap one or more child Realms such as `UserDatabaseRealm`, `DataSourceRealm`, `JDBCRealm`, or Realms integrated with supported identity systems.
 
-LockOutRealm có các nhiệm vụ chính:
+`LockOutRealm` has five main responsibilities:
 
-1. Quan sát các lần xác thực không thành công theo tên người dùng mà client cung cấp.
-2. Dùng một bộ nhớ đệm giới hạn để lưu trạng thái thử đăng nhập của các username gần đây.
-3. Khi số lần thất bại đạt ngưỡng, tạm coi username đó bị khóa theo thời gian cấu hình.
-4. Từ chối xác thực tiếp theo cho username đang bị khóa theo quy tắc của implementation.
-5. Cho phép thử xác thực trở lại sau khi hết khoảng thời gian khóa hoặc khi một thao tác quản trị hợp lệ mở khóa.
+1. Observe failed authentication attempts by the client-supplied username.
+2. Use a bounded cache to store recent login-attempt state per username.
+3. When failures reach the threshold, treat that username as temporarily locked for the configured duration.
+4. Reject subsequent authentication attempts for locked usernames per implementation rules.
+5. Allow authentication attempts again after the lockout period expires or when a valid administrative action unlocks the account.
 
-Điểm quan trọng là LockOutRealm làm việc ở **ranh giới xác thực do Tomcat Realm quản lý**. Nếu một ứng dụng tự tạo endpoint `/api/login` rồi gọi trực tiếp database để so mật khẩu hoặc xác minh JWT trong service mà không đi qua Realm, LockOutRealm **không tự động biết những lần đăng nhập thất bại đó**.
+Crucially, `LockOutRealm` operates at the **authentication boundary managed by Tomcat Realms**. If an application implements its own `/api/login` endpoint calling a database directly to compare passwords or validating JWTs inside a service without passing through a Realm, `LockOutRealm` **is completely unaware of those failed login attempts**.
 
-Một hệ thống dùng Spring Security, OIDC, SAML, OAuth 2.0 hoặc một Identity Provider bên ngoài cần đặt chính sách lockout ở nơi thực hiện xác thực thật sự, hoặc tích hợp rõ ràng với cơ chế đó. Không nên cài LockOutRealm rồi mặc nhiên cho rằng mọi endpoint đăng nhập đã được bảo vệ.
+Systems using Spring Security, OIDC, SAML, OAuth 2.0, or an external Identity Provider must enforce lockout policies where authentication actually happens, or explicitly integrate with that mechanism. Never install `LockOutRealm` and assume every login endpoint is automatically protected.
 
-## 5. Phạm vi áp dụng theo Engine, Host và Context
+## 5. Scope across Engine, Host, and Context
 
-Tomcat có thể cấu hình Realm ở nhiều cấp trong cây Catalina:
+Tomcat allows configuring Realms at multiple levels in the Catalina tree:
 
 ~~~text
 Server
   └── Service
        └── Engine
-            ├── Realm (có thể dùng chung cho các Host/Context thừa kế)
+            ├── Realm (shared across inheriting Hosts/Contexts)
             └── Host
-                 ├── Realm (tùy chọn, có thể override)
+                 ├── Realm (optional, can override)
                  └── Context /shop
-                      └── Realm (tùy chọn, riêng application)
+                      └── Realm (optional, application-specific)
 ~~~
 
-Một Realm ở cấp Engine có thể phục vụ các Context thừa kế cấu hình đó. Nếu Context có Realm riêng, nó có thể dùng cơ chế xác thực khác. Trước khi thay đổi chính sách, phải xác định **Realm thực sự áp dụng cho URL đang được bảo vệ**.
+An Engine-level Realm serves Contexts that inherit that configuration. If a Context defines its own Realm, it can use a different authentication mechanism. Before altering policy, identify **which Realm actually governs the protected URL**.
 
-Không nhầm scope theo cấu hình với scope theo user database. Hai web application cùng kế thừa một Realm không có nghĩa dữ liệu session được chia sẻ. Ngược lại, một tài khoản có cùng tên tồn tại trong nhiều Context có thể chịu các chính sách login khác nhau nếu chúng dùng các Realm riêng biệt.
+Do not confuse configuration scope with user-database scope. Two web applications inheriting one Realm do not share session data. Conversely, an identically named account across multiple Contexts can face different login policies if those Contexts use separate Realms.
 
-Việc đặt LockOutRealm ở cấp rộng có thể ảnh hưởng nhiều ứng dụng; hãy cân nhắc ảnh hưởng đến client kỹ thuật, admin console, automation và user khi thay đổi ngưỡng.
+Placing `LockOutRealm` at a broad scope can impact multiple applications; consider effects on technical clients, admin consoles, automation, and end users when tuning thresholds.
 
-## 6. Cấu hình LockOutRealm với UserDatabaseRealm
+## 6. Configuring LockOutRealm with UserDatabaseRealm
 
-Ví dụ trong `conf/server.xml`, một Realm ở cấp Engine có thể được cấu hình:
+Example in `conf/server.xml` configuring an Engine-level Realm:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -137,45 +137,45 @@ Ví dụ trong `conf/server.xml`, một Realm ở cấp Engine có thể đượ
 </Engine>
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-- Realm ngoài cùng là LockOutRealm.
-- Realm con `UserDatabaseRealm` thực hiện xác thực theo UserDatabase đã cấu hình trong Tomcat.
-- LockOutRealm thêm chính sách đếm thất bại và khóa tạm thời lên kết quả xác thực.
-- `failureCount="5"` và `lockOutTime="300"` minh họa ngưỡng năm lần thất bại và khóa trong 300 giây theo semantics của thuộc tính.
-- `cacheSize` và `cacheRemovalWarningTime` liên quan đến bộ nhớ đệm theo dõi username và cảnh báo khi bản ghi phải bị loại bỏ.
+- The outer Realm is `LockOutRealm`.
+- The child `UserDatabaseRealm` performs authentication against Tomcat's configured `UserDatabase`.
+- `LockOutRealm` layers failure counting and temporary lockouts over authentication results.
+- `failureCount="5"` and `lockOutTime="300"` illustrate a threshold of five failures and a 300-second lockout per attribute semantics.
+- `cacheSize` and `cacheRemovalWarningTime` govern the username tracking cache and warnings when entries must be evicted.
 
-Các giá trị trên chỉ là **bộ tham số minh họa cho phòng thử nghiệm**, không phải khuyến nghị áp dụng đồng loạt hay tuyên bố về giá trị mặc định của mọi phiên bản. Hãy đối chiếu thuộc tính với tài liệu Tomcat đang chạy, đo lưu lượng đăng nhập thực và đánh giá nguy cơ lockout DoS.
+These values are **illustrative parameters for a test lab**, not blanket production recommendations or claims about every version's defaults. Check attributes against the documentation for your running Tomcat version, measure actual login traffic, and assess lockout DoS risk.
 
-Cấu hình Realm nằm trong đúng Engine/Host/Context được sử dụng, không phải một XML tự do có thể copy vào bất kỳ vị trí nào. Sau khi thay đổi server.xml, thường cần restart instance theo quy trình quản lý; không dựa vào việc sửa file xong là cấu hình đang chạy lập tức thay đổi.
+Place the Realm inside the exact Engine/Host/Context in use—never paste XML arbitrarily into any location. After modifying `server.xml`, restart the instance per change-management procedure; never assume editing the file changes live runtime behavior immediately.
 
-## 7. Giải thích failureCount
+## 7. Explaining failureCount
 
-`failureCount` xác định số lần xác thực thất bại trước khi username bị khóa theo chính sách LockOutRealm.
+`failureCount` specifies the number of failed authentication attempts before a username is locked under `LockOutRealm` policy.
 
-Ví dụ `failureCount="5"`:
+Example with `failureCount="5"`:
 
 ~~~text
 Username: demo_user
 
-Lần 1: mật khẩu sai -> thất bại
-Lần 2: mật khẩu sai -> thất bại
-Lần 3: mật khẩu sai -> thất bại
-Lần 4: mật khẩu sai -> thất bại
-Lần 5: mật khẩu sai -> đạt ngưỡng khóa
-Lần 6: mật khẩu đúng nhưng vẫn trong thời gian khóa -> bị từ chối
-Hết thời gian khóa -> thử lại theo quy tắc Realm
+Attempt 1: wrong password -> fail
+Attempt 2: wrong password -> fail
+Attempt 3: wrong password -> fail
+Attempt 4: wrong password -> fail
+Attempt 5: wrong password -> lockout threshold reached
+Attempt 6: right password while locked -> denied
+Lockout period ends -> retry permitted per Realm rules
 ~~~
 
-Đây là kịch bản kiểm thử khái niệm. Ngưỡng xử lý, thứ tự cập nhật cache và việc kiểm tra lockout cụ thể cần xác minh trên phiên bản Tomcat triển khai.
+This is a conceptual test scenario. Exact threshold handling, cache update ordering, and lockout checks should be verified on the target Tomcat version.
 
-Ngưỡng quá thấp làm tăng số lần tài khoản hợp lệ bị khóa do người dùng nhập sai hoặc do một cuộc tấn công nhắm vào username của nạn nhân. Ngưỡng quá cao làm giảm tác dụng hạn chế thử mật khẩu. Chọn giá trị dựa trên yêu cầu rủi ro, mô hình người dùng, hệ thống cảnh báo và các biện pháp bổ sung như MFA hoặc giới hạn tốc độ ở gateway.
+Too low a threshold increases lockouts of legitimate users from typos or targeted attacks on victim usernames. Too high a threshold reduces resistance to password guessing. Choose values based on risk requirements, user patterns, alerting, and complementary defenses such as MFA or gateway rate limiting.
 
-Không dùng `failureCount` như giải pháp thay thế cho kiểm tra mật khẩu mạnh, rate limit, CredentialHandler an toàn hoặc phát hiện credential stuffing.
+Never use `failureCount` as a substitute for strong passwords, rate limits, secure `CredentialHandler` hashing, or credential-stuffing detection.
 
-## 8. Giải thích lockOutTime
+## 8. Explaining lockOutTime
 
-`lockOutTime` thể hiện thời lượng khóa tạm thời, tính theo **giây**. Ví dụ:
+`lockOutTime` specifies the temporary lockout duration in **seconds**. Example:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.LockOutRealm"
@@ -186,52 +186,52 @@ Không dùng `failureCount` như giải pháp thay thế cho kiểm tra mật kh
 </Realm>
 ~~~
 
-Với ví dụ trên, username sau khi bị khóa sẽ cần chờ một khoảng theo chính sách trước khi có thể được xác thực thành công trở lại, trừ khi được mở khóa bởi công cụ quản trị phù hợp.
+In this example, a locked username must wait for the policy window before authenticating successfully again, unless unlocked via a supported administrative operation.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **Lockout duration:** thời gian tên người dùng bị từ chối xác thực theo LockOutRealm.
-- **Session timeout:** thời gian HttpSession hết hạn do không hoạt động.
-- **Credential/token expiry:** hiệu lực của password reset token, JWT, access token hoặc các thông tin xác thực khác.
-- **Rate limit window:** khoảng thời gian mà API gateway/WAF đếm số request trên IP hoặc định danh.
+- **Lockout duration:** how long a username is blocked from authenticating by `LockOutRealm`.
+- **Session timeout:** how long an idle `HttpSession` remains valid.
+- **Credential/token expiry:** lifetime of password reset tokens, JWTs, access tokens, or other credentials.
+- **Rate limit window:** interval over which an API gateway/WAF counts requests per IP or identity.
 
-Các thời hạn này giải quyết vấn đề khác nhau. Tăng `lockOutTime` không làm session đã đăng nhập hết hạn nhanh hơn và không hủy token đang hợp lệ.
+These durations address different problems. Increasing `lockOutTime` does not expire already-logged-in sessions faster or revoke valid tokens.
 
-Một hệ thống production nên có cơ chế hỗ trợ người dùng khi bị khóa, nhưng không cung cấp thông tin quá chi tiết khiến kẻ tấn công xác định username hợp lệ và thời gian thử tiếp theo dễ dàng.
+Production systems should offer user support for locked accounts without disclosing excessive detail that helps attackers confirm valid usernames or exact retry windows.
 
-## 9. cacheSize và bộ nhớ đệm thất bại
+## 9. cacheSize and the failure tracking cache
 
-LockOutRealm cần nhớ lịch sử xác thực thất bại. Bộ nhớ đệm lưu thông tin theo username không phải cơ sở dữ liệu lịch sử vô hạn.
+`LockOutRealm` needs to remember failed authentication history. Its per-username cache is bounded rather than an infinite historical database.
 
-`cacheSize` đặt giới hạn số entry được giữ; nếu số username bị thử rất lớn, entry cũ có thể bị loại bỏ theo chính sách cache. Ví dụ một chiến dịch gửi yêu cầu cho nhiều tên giả hoặc tên ngẫu nhiên có thể gây **cache churn**: trạng thái của một username khác bị đẩy khỏi cache, làm giảm hiệu quả của cơ chế đếm thất bại.
+`cacheSize` limits how many entries are retained; under heavy attempts across many usernames, older entries may be evicted per cache policy. For instance, an attack spraying bogus or random usernames can cause **cache churn**, pushing another username's tracking state out of cache and blunting the failure counter.
 
-`cacheRemovalWarningTime` điều khiển chính sách log cảnh báo khi cache phải loại entry, theo tuổi bản ghi hoặc điều kiện của phiên bản. Mục đích là cung cấp tín hiệu rằng bộ nhớ đệm có thể không đủ cho tải thực tế. Không xem warning này là một số liệu chính xác về số attacker hoặc một bộ đếm rate-limit toàn hệ thống.
+`cacheRemovalWarningTime` controls warning logs when entries are evicted early based on entry age or version conditions. Its purpose is signaling that the cache may be undersized for actual load. Never treat this warning as an exact attacker count or a system-wide rate-limit counter.
 
-Những điểm vận hành:
+Operational points:
 
-- Nếu `cacheSize` quá nhỏ so với số username nhận request, kết quả lockout có thể không ổn định vì entry bị eviction.
-- Nếu `cacheSize` quá lớn, bộ nhớ và chi phí theo dõi cũng tăng.
-- Không chỉ tăng cacheSize vô hạn để chống tấn công; cần chặn lưu lượng bất thường gần rìa mạng.
-- Dùng metric/login audit phù hợp để phát hiện số lượng username bị thử khác nhau tăng đột ngột.
-- Kiểm tra cảnh báo cache eviction trong log Tomcat theo version và môi trường.
+- If `cacheSize` is too small relative to active usernames, lockouts become erratic due to eviction.
+- If `cacheSize` is too large, memory usage and tracking overhead grow.
+- Do not simply raise `cacheSize` infinitely against attacks; block anomalous traffic near the network edge.
+- Use proper login audit metrics to detect sudden spikes in distinct attempted usernames.
+- Verify cache eviction warning messages in Tomcat logs for your version and environment.
 
-Một cache đếm failed login ở JVM không phải nguồn dữ liệu bền vững cho audit. Sự kiện an ninh cần được tổng hợp vào hệ thống log/giám sát phù hợp với chính sách lưu trữ.
+An in-JVM failed-login cache is not durable audit storage. Security events should be aggregated into a log/monitoring pipeline matching retention policies.
 
-## 10. Realm con mới là nơi xác minh credentials
+## 10. Child Realms actually verify credentials
 
-LockOutRealm không tự thay thế database người dùng hoặc thuật toán kiểm tra password. Nó bọc các Realm con và dựa vào chúng để quyết định credentials có hợp lệ.
+`LockOutRealm` does not replace a user database or password-verification algorithm. It wraps child Realms and relies on them to decide whether credentials are valid.
 
-Các lựa chọn có thể gặp:
+Options you may encounter:
 
-| Realm con | Nguồn danh tính | Lưu ý |
+| Child Realm | Identity source | Notes |
 |---|---|---|
-| `UserDatabaseRealm` | UserDatabase đã cấu hình, thường dùng trong ví dụ/quản trị | Phù hợp môi trường nhỏ hoặc lab; không tự coi là IAM production |
-| `JDBCRealm` | Database thông qua JDBC | Cần kiểm tra pool, hiệu năng và cấu hình credential |
-| `DataSourceRealm` | DataSource JNDI | Phù hợp khi quản lý datasource và pool do container cung cấp |
-| `JNDIRealm` | Directory/LDAP theo cấu hình | Cần timeout, TLS, account policy và thống nhất với chính sách ở directory |
-| Realm tùy biến | Nguồn danh tính được tích hợp rõ ràng | Cần kiểm tra contract authenticate và xử lý lỗi |
+| `UserDatabaseRealm` | Configured `UserDatabase`, often used in examples/admin | Suited to small environments or labs; not a production IAM by itself |
+| `JDBCRealm` | Database over JDBC | Requires checking pooling, performance, and credential config |
+| `DataSourceRealm` | JNDI DataSource | Suited to container-managed datasources and connection pools |
+| `JNDIRealm` | Configured Directory/LDAP | Requires timeouts, TLS, account policies, and alignment with directory policies |
+| Custom Realm | Explicitly integrated identity source | Requires verifying `authenticate` contract and error handling |
 
-Ví dụ cấu trúc với DataSourceRealm, minh họa **không có credentials thực**:
+Structural example with `DataSourceRealm`, illustrative **without real credentials**:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.LockOutRealm"
@@ -248,13 +248,13 @@ Ví dụ cấu trúc với DataSourceRealm, minh họa **không có credentials 
 </Realm>
 ~~~
 
-Ví dụ này chưa cấu hình DataSource hoặc CredentialHandler đầy đủ. Để sử dụng production, cần khai báo JNDI Resource, thiết lập cách băm/kiểm tra mật khẩu an toàn, cấp quyền database tối thiểu và xác minh schema đúng với implementation Realm của phiên bản Tomcat.
+This example lacks a complete DataSource or `CredentialHandler`. Production requires declaring the JNDI Resource, configuring secure password hashing/verification, least-privilege DB grants, and matching the schema to your Tomcat version's Realm implementation.
 
-Không lưu mật khẩu dạng rõ trong database chỉ để cấu hình Realm đơn giản. Dùng credential hashing được hỗ trợ và một quy trình di chuyển hash có kiểm thử, chú ý chống timing leak và xử lý tài khoản không tồn tại.
+Never store plaintext passwords in a database merely to simplify Realm setup. Use supported credential hashing and a tested hash-migration workflow, paying attention to timing-leak mitigation and nonexistent accounts.
 
-## 11. CombinedRealm và nhiều nguồn danh tính
+## 11. CombinedRealm and multiple identity sources
 
-Vì LockOutRealm kế thừa khả năng kết hợp Realm, nó có thể chứa nhiều Realm con được kiểm tra theo quy tắc của CombinedRealm. Ví dụ khái quát:
+Because `LockOutRealm` inherits Realm composition, it can hold multiple child Realms evaluated under `CombinedRealm` rules. General example:
 
 ~~~xml
 <Realm className="org.apache.catalina.realm.LockOutRealm"
@@ -268,40 +268,40 @@ Vì LockOutRealm kế thừa khả năng kết hợp Realm, nó có thể chứa
 </Realm>
 ~~~
 
-Đây chỉ minh họa cấu trúc; `com.example.security.ExternalRealm` không phải lớp Tomcat có sẵn. Ứng dụng phải cung cấp và kiểm tra Realm tùy biến nếu dùng.
+This illustrates structure only; `com.example.security.ExternalRealm` is not a built-in Tomcat class. Applications must provide and test any custom Realm.
 
-Khi nhiều Realm có username trùng nhau, cần hiểu cách Realm tìm và trả về Principal, role và kết quả xác thực, tránh trường hợp người dùng không có ở hệ A nhưng được xác thực ở hệ B với quyền không mong muốn.
+When multiple Realms share overlapping usernames, understand how the Realm resolves and returns `Principal`, roles, and authentication outcomes—avoiding cases where a user missing from System A authenticates against System B with unintended permissions.
 
-Kết hợp nhiều nguồn danh tính cũng làm tăng độ khó chẩn đoán: một backend timeout hoặc ngừng hoạt động không nên bị ghi nhận mù quáng như “người dùng nhập sai mật khẩu”. Hãy theo dõi sức khỏe backend và các loại lỗi riêng để không làm tăng false lockout khi có sự cố.
+Combining identity sources also complicates diagnostics: a backend timeout or outage must not be blindly counted as "user entered wrong password." Monitor backend health and error types separately so outages do not trigger false lockouts.
 
-Ở production, thường nên có một hệ thống quản lý danh tính rõ ràng, hoặc kiến trúc federation có định nghĩa nhất quán thay vì chồng nhiều Realm tùy ý.
+In production, prefer a single clear identity system or a coherent federation architecture rather than stacking arbitrary Realms.
 
-## 12. Điều kiện để LockOutRealm thực sự có tác dụng
+## 12. Conditions required for LockOutRealm to actually take effect
 
-Chỉ đặt Realm vào server.xml chưa bảo đảm endpoint đăng nhập đi qua nó. Cần xác định luồng xác thực thực tế:
+Placing a Realm in `server.xml` does not guarantee login endpoints invoke it. Verify the actual authentication path:
 
-**Trường hợp có thể được LockOutRealm áp dụng:** Tomcat container-managed security dùng `web.xml` security constraint và `BASIC`, `DIGEST`, `FORM` hoặc cơ chế phù hợp mà Authenticator gọi Realm.
+**Cases where `LockOutRealm` applies:** Tomcat container-managed security using `web.xml` security constraints and `BASIC`, `DIGEST`, `FORM`, or compatible mechanisms where the Authenticator invokes the Realm.
 
-**Trường hợp không tự động được áp dụng:** Controller `POST /login` tự kiểm tra mật khẩu qua JDBC hoặc framework; endpoint OAuth/OIDC chỉ xác minh access token; Spring Security tự dùng `AuthenticationManager` không ủy quyền sang Tomcat Realm.
+**Cases where it does not apply automatically:** a Controller `POST /login` checking passwords directly via JDBC or a framework; OAuth/OIDC endpoints validating access tokens; Spring Security using its own `AuthenticationManager` without delegating to Tomcat's Realm.
 
-Một đoạn code tự xác thực như sau **không được bảo vệ tự động** bởi LockOutRealm:
+Custom authentication code like this **is not automatically protected** by `LockOutRealm`:
 
 ~~~java
 @PostMapping("/api/login")
 public ResponseEntity<?> login(@RequestBody LoginRequest input) {
-    // Ứng dụng tự gọi một service để kiểm tra mật khẩu.
-    // Nếu không đi qua Tomcat Realm, LockOutRealm không biết lần thử này.
+    // App calls its own service to verify the password.
+    // Without going through Tomcat Realm, LockOutRealm never sees this attempt.
     return authService.authenticate(input);
 }
 ~~~
 
-Đoạn ví dụ là Spring-style pseudocode chỉ để chỉ ra ranh giới tích hợp, không phải mẫu Spring đầy đủ. Với authentication do ứng dụng hoặc Identity Provider sở hữu, rate limiting, lockout, password hashing và MFA phải được thiết kế ở chính lớp đó.
+This snippet is Spring-style pseudocode purely to show the integration boundary, not a full Spring template. When authentication is owned by the application or Identity Provider, rate limiting, lockout, password hashing, and MFA must be built into that layer.
 
-Đừng đặt hai chính sách khóa tách biệt mà không thống nhất: Tomcat có thể khóa 5 phút trong khi IdP khóa 30 phút, khiến người dùng và đội hỗ trợ không hiểu điều kiện mở khóa.
+Avoid maintaining two uncoordinated lockout policies: Tomcat locking for 5 minutes while an IdP locks for 30 minutes confuses both users and support teams about unlock conditions.
 
-## 13. Kích hoạt container-managed authentication để kiểm tra
+## 13. Enabling container-managed authentication for testing
 
-Một ví dụ `WEB-INF/web.xml` dùng BASIC authentication, bảo vệ URL `/private/*`:
+An example `WEB-INF/web.xml` using BASIC authentication, protecting `/private/*`:
 
 ~~~xml
 <web-app xmlns="https://jakarta.ee/xml/ns/jakartaee"
@@ -332,100 +332,100 @@ Một ví dụ `WEB-INF/web.xml` dùng BASIC authentication, bảo vệ URL `/pr
 </web-app>
 ~~~
 
-Điều kiện để thử nghiệm có ý nghĩa:
+Conditions for a meaningful test:
 
-1. Realm con phải có tài khoản `demo_user` tồn tại với password được kiểm soát.
-2. Tài khoản phải có role `operator` nếu cần kiểm tra truy cập thành công.
-3. URL `/private/status` phải thực sự tồn tại trong ứng dụng và nằm trong security constraint.
-4. WAR phải tương thích với Servlet/Jakarta Servlet version của Tomcat.
-5. Kết nối nên dùng HTTPS trong môi trường thật. BASIC gửi credential có thể giải mã từ Base64 nếu kênh truyền không được TLS bảo vệ.
+1. The child Realm must have account `demo_user` with a controlled password.
+2. The account must hold role `operator` to test authorized access.
+3. URL `/private/status` must genuinely exist in the app and match the security constraint.
+4. The WAR must match Tomcat's Servlet/Jakarta Servlet version.
+5. Connections in real environments must use HTTPS. BASIC sends credentials recoverable from Base64 if the channel lacks TLS.
 
-Ví dụ namespace Jakarta Servlet 6.0 phù hợp nhánh Tomcat hỗ trợ Servlet 6.0. Với Tomcat 9 dùng Servlet 4.0, schema và namespace descriptor tương ứng cần được đổi theo nền tảng.
+The Jakarta Servlet 6.0 namespace fits Tomcat branches supporting Servlet 6.0. For Tomcat 9 using Servlet 4.0, adjust schemas and descriptor namespaces to match the platform.
 
-## 14. Phân biệt HTTP 401, 403 và trạng thái khóa
+## 14. Distinguishing HTTP 401, 403, and lockout state
 
-Khi kiểm thử, không dựa riêng vào status code để kết luận tình trạng LockOutRealm.
+When testing, do not infer `LockOutRealm` state from status codes alone.
 
-| Kết quả | Ý nghĩa khả dĩ |
+| Outcome | Possible meaning |
 |---|---|
-| `401 Unauthorized` | Chưa xác thực thành công, credentials sai, tài khoản đang bị khóa hoặc challenge cần tiếp tục |
-| `403 Forbidden` | Có thể đã xác thực nhưng không có role cần thiết, hoặc bị cơ chế bảo vệ khác từ chối |
-| Redirect đến trang login | Thường gặp với FORM authentication; có thể chỉ là bắt đầu/tiếp tục luồng login |
-| `200 OK` sau request | Endpoint xử lý thành công, nhưng cần xác định đúng user, role và backend |
-| `429 Too Many Requests` | Có thể do gateway/rate limiter; không phải mặc định nghĩa vụ của LockOutRealm |
-| `500/503` | Sự cố server/backend/ứng dụng; không nên mặc định người dùng sai password |
+| `401 Unauthorized` | Not authenticated, bad credentials, locked account, or ongoing challenge |
+| `403 Forbidden` | Possibly authenticated yet missing required role, or blocked by another control |
+| Redirect to login page | Common with FORM auth; may simply start/continue the login flow |
+| `200 OK` after request | Endpoint succeeded, yet verify the exact user, role, and backend |
+| `429 Too Many Requests` | Likely gateway/rate limiter; not a default responsibility of `LockOutRealm` |
+| `500/503` | Server/backend/application outage; do not assume wrong user password |
 
-LockOutRealm điều khiển khả năng xác thực, còn cách giao diện trình bày lỗi phụ thuộc Authenticator và ứng dụng.
+`LockOutRealm` governs authentication eligibility, while error presentation depends on the Authenticator and application.
 
-Với FORM login, tránh thông báo kiểu “Tài khoản alice đang tồn tại nhưng bị khóa đúng 300 giây”. Thông điệp công khai nên phù hợp với chính sách không tiết lộ username hợp lệ. Nội bộ có thể ghi sự kiện lockout đã được chuẩn hóa để đội vận hành hỗ trợ chính xác.
+With FORM login, avoid messages like "Account alice exists and is locked for exactly 300 seconds." Public messages should follow policies preventing username enumeration. Internal logs can record normalized lockout events so operators can assist accurately.
 
-## 15. Username, chuẩn hóa và nguy cơ enumeration
+## 15. Usernames, normalization, and enumeration risks
 
-Bộ đếm theo username đặt ra các câu hỏi:
+Tracking counters by username raises important questions:
 
-- `Alice` và `alice` có được xem là cùng một tài khoản không?
-- Kho danh tính cho phép email có Unicode hoặc nhiều định dạng không?
-- Chuỗi username rỗng, quá dài, chứa ký tự bất thường có được chấp nhận không?
-- Realm và gateway có chuẩn hóa tên người dùng theo cùng quy tắc không?
+- Are `Alice` and `alice` treated as the same account?
+- Does the identity store allow Unicode emails or multiple aliases?
+- Are empty, oversized, or unusual-character usernames accepted?
+- Do the Realm and gateway normalize usernames identically?
 
-Nếu backend coi tên tài khoản không phân biệt hoa thường nhưng lớp đếm thất bại lưu các chuỗi khác nhau, có thể xuất hiện cách thử sai vòng qua hạn mức. Ngược lại, chuẩn hóa quá mức có thể gộp nhầm những tài khoản mà backend coi là khác nhau.
+If the backend treats usernames case-insensitively while the failure cache stores raw strings distinctly, attackers can bypass thresholds using varied casing. Conversely, over-aggressive normalization can merge accounts the backend treats as separate.
 
-Hãy xác định chính sách định danh ở tầng sở hữu user database, giới hạn độ dài input, từ chối dữ liệu không hợp lệ và thử các biến thể username trong môi trường kiểm thử.
+Define identity policy in the layer owning the user database, bound input lengths, reject invalid inputs, and test username variants in test environments.
 
-Về enumeration, giao diện login không nên trả về kết quả có thời gian hay nội dung quá khác biệt cho “tài khoản không tồn tại”, “mật khẩu sai” và “bị khóa” đến mức dễ suy đoán. Đồng thời hệ thống hỗ trợ vẫn cần một kênh xác minh danh tính phù hợp để xử lý tài khoản bị khóa.
+Regarding enumeration, login responses should not vary so noticeably in timing or wording between "nonexistent account," "wrong password," and "locked" that attackers can guess valid accounts. At the same time, support workflows still need a proper identity-verification channel to assist locked users.
 
-## 16. Account lockout DoS: nhược điểm lớn nhất
+## 16. Account lockout DoS: the biggest drawback
 
-LockOutRealm giới hạn số lần thử sai theo tên người dùng. Một attacker **không cần biết mật khẩu đúng** để cố tình khiến username của người khác bị khóa: họ chỉ cần gửi đủ lần thử sai đến cơ chế login được bảo vệ.
+`LockOutRealm` throttles failed attempts per username. An attacker **does not need the real password** to lock out someone else's account: submitting enough failed attempts to the protected login endpoint suffices.
 
-Kịch bản:
+Scenario:
 
 ~~~text
-Attacker biết email đăng nhập của nhân viên trực ca
+Attacker knows the on-call engineer's login email
                 |
                 v
-Gửi các lần xác thực sai cho username đó
+Sends bad authentication attempts for that username
                 |
                 v
-LockOutRealm đạt failureCount
+LockOutRealm reaches failureCount
                 |
                 v
-Nhân viên đăng nhập đúng trong thời gian khóa
+Engineer enters correct password during lockout window
                 |
                 v
-Xác thực bị từ chối -> gián đoạn công việc
+Authentication rejected -> operational disruption
 ~~~
 
-Vì vậy, quyết định dùng lockout phải cân bằng với **availability**:
+Therefore, lockout decisions must be balanced against **availability**:
 
-- Không đặt ngưỡng khóa vĩnh viễn cho người dùng thông thường nếu không có cơ chế mở khóa an toàn.
-- Cân nhắc thông báo hoặc quy trình support được xác thực.
-- Kết hợp rate limit theo IP, mạng hoặc tín hiệu thiết bị tại gateway để giảm lưu lượng xấu trước khi chạm Realm.
-- Khi dùng captcha/challenge hoặc MFA, phải đánh giá khả năng truy cập và trải nghiệm người dùng.
-- Không công khai trạng thái lockout chi tiết giúp attacker xác nhận danh tính.
-- Với tài khoản quản trị khẩn cấp, chuẩn bị quy trình break-glass có kiểm soát và audit riêng.
+- Never configure permanent lockouts for standard users without a secure unlock workflow.
+- Consider notifications or authenticated support channels.
+- Combine per-IP, network, or device-signal rate limits at the gateway to filter abusive traffic before hitting the Realm.
+- When using CAPTCHAs/challenges or MFA, evaluate accessibility and user experience.
+- Never expose detailed lockout status externally that lets attackers verify identities.
+- For emergency administrative accounts, prepare controlled break-glass procedures with separate auditing.
 
-Không áp dụng chặn IP một cách máy móc nếu nhiều người dùng hợp lệ cùng NAT, VPN hoặc proxy. Một IP có thể đại diện cho hàng trăm nhân viên; chặn cả IP sau vài lần sai có thể gây sự cố lớn hơn.
+Avoid blunt IP blocks when many legitimate users share NAT, VPNs, or proxies. One IP may represent hundreds of employees; banning that IP after a few bad passwords can cause a wider outage.
 
-## 17. Phối hợp throttling, MFA và bảo vệ rìa mạng
+## 17. Coordinating throttling, MFA, and edge protection
 
-Một chính sách thực tế nên gồm nhiều lớp:
+A practical policy spans multiple layers:
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Goal | Example |
 |---|---|---|
-| Reverse proxy / WAF | Chặn burst, bot và pattern bất thường trước khi vào Tomcat | Rate limit theo IP/route, đánh giá tín hiệu mạng |
-| Identity Provider / authentication service | Bảo vệ danh tính và quản lý credential | MFA, login anomaly, password reset, risk-based challenge |
-| Tomcat LockOutRealm | Tạm từ chối các lần xác thực Realm thất bại liên tiếp | failureCount và lockOutTime |
-| Ứng dụng | Kiểm tra quyền và session, hiển thị lỗi an toàn | Role checks, CSRF, session rotation |
-| Observability / SIEM | Cảnh báo và điều tra | Failed-login spikes, lockouts, high cardinality usernames |
+| Reverse proxy / WAF | Block bursts, bots, and anomalous patterns before Tomcat | Per-IP/route rate limits, network signal checks |
+| Identity Provider / auth service | Protect identities and manage credentials | MFA, login anomaly detection, password reset, risk-based challenges |
+| Tomcat `LockOutRealm` | Temporarily block consecutive failed Realm authentications | `failureCount` and `lockOutTime` |
+| Application | Check permissions and sessions, display safe errors | Role checks, CSRF, session rotation |
+| Observability / SIEM | Alert and investigate | Failed-login spikes, lockouts, high-cardinality usernames |
 
-LockOutRealm có thể hữu ích như một lớp gần ứng dụng khi dùng container-managed authentication, nhưng không đủ để chống credential stuffing quy mô lớn. Nếu authentication thực tế do IdP sở hữu, lớp bảo vệ hiệu quả nhất thường phải nằm tại IdP và proxy, không chỉ trong Tomcat.
+`LockOutRealm` works well as an app-adjacent safeguard for container-managed authentication, yet it cannot defeat large-scale credential stuffing alone. When an IdP owns authentication, the primary protections belong at the IdP and proxy, not solely inside Tomcat.
 
-Một yêu cầu rất quan trọng là không tính lỗi hệ thống thành lỗi người dùng. Nếu LDAP/database down, trả kết quả và metric chỉ rõ sự cố hạ tầng; tránh tăng hàng loạt bộ đếm lockout vì backend không phản hồi.
+Crucially, never count system failures as user errors. When LDAP/the database goes down, emit outcomes and metrics pinpointing infrastructure failure rather than inflating lockout counters because the backend stopped responding.
 
-## 18. Failover và giới hạn trong nhiều Tomcat node
+## 18. Failover and limitations across multiple Tomcat nodes
 
-Khi có nhiều Tomcat node sau load balancer:
+When multiple Tomcat nodes sit behind a load balancer:
 
 ~~~text
                 Load balancer
@@ -436,199 +436,199 @@ Khi có nhiều Tomcat node sau load balancer:
           failed count  failed count
                 |           |
                 +---?---?---+
-                (không tự đồng bộ)
+                (not auto-synced)
 ~~~
 
-Bộ nhớ đệm theo dõi thất bại của LockOutRealm là trạng thái **local của Realm/JVM**. Nó không tự trở thành distributed counter khi hai node dùng chung user database. Do đó:
+`LockOutRealm`'s failure-tracking cache is **local state inside that Realm/JVM**. It does not become a distributed counter simply because two nodes share a user database. Consequently:
 
-- Node A có thể đã khóa username trong khi Node B chưa thấy lịch sử tương ứng.
-- Nếu load balancer phân phối lần thử qua nhiều node, ngưỡng hiệu quả trên toàn hệ thống có thể khác.
-- Restart hoặc redeploy làm thay đổi vòng đời cache; không coi lockout local là trạng thái bền vững.
-- Sticky session không tự giải quyết bài toán. Trước khi login thành công, client cũng có thể chưa có session affinity ổn định.
+- Node A may lock a username while Node B has no record of those attempts.
+- If the load balancer distributes attempts across nodes, the effective system-wide threshold changes.
+- Restarts or redeploys reset local cache state; never treat local lockouts as durable state.
+- Sticky sessions do not solve this automatically: before successful login, clients may not have stable session affinity.
 
-Nếu yêu cầu là một chính sách nhất quán trên nhiều node, hãy dùng cơ chế được thiết kế ở **authentication service/IdP hoặc distributed rate limiter**, với atomic updates, TTL, kiểm soát race conditions và failover rõ ràng.
+When policy requires consistent enforcement across nodes, implement it at the **authentication service/IdP or a distributed rate limiter** with atomic updates, TTLs, race-condition handling, and explicit failover.
 
-Không tự chia sẻ object cache của LockOutRealm qua filesystem, NFS hay sao chép bộ nhớ giữa các node. Đây không phải API cluster state được Tomcat định nghĩa để đồng bộ theo cách đó.
+Never attempt to share `LockOutRealm` cache objects across nodes via filesystem, NFS, or ad-hoc memory copying. Tomcat does not define cluster state synchronization for that cache in that way.
 
-## 19. Restart, redeploy và tính bền vững của lockout
+## 19. Restarts, redeploys, and lockout persistence
 
-Session persistence và LockOutRealm lockout state là hai cơ chế khác nhau:
+Session persistence and `LockOutRealm` lockout state are separate mechanisms:
 
-- `HttpSession` có thể được lưu qua restart bằng Session Manager phù hợp.
-- LockOutRealm dùng trạng thái theo dõi xác thực thất bại trong Realm; không tự có hợp đồng persistence như Session Manager.
-- Khi tiến trình hoặc Realm được tạo lại, trạng thái các bộ đếm local có thể không còn.
+- `HttpSession` can be persisted across restarts using an appropriate Session Manager.
+- `LockOutRealm` keeps failure-tracking state inside the Realm without a Session Manager-style persistence contract.
+- When the process or Realm restarts, local counters may vanish.
 
-Do đó, không dùng LockOutRealm như sổ ghi nhận vi phạm lâu dài hoặc điều kiện buộc khóa trên mọi node. Nếu một tài khoản cần khóa do gian lận hoặc vi phạm chính sách, trạng thái khóa có chủ đích nên được lưu tại hệ thống quản lý danh tính có kiểm soát, không chỉ dựa vào bộ đếm temporary failed login.
+Therefore, never use `LockOutRealm` as a long-term violation ledger or an organization-wide hard lock. If an account must be locked for fraud or policy violations, persist that intentional lock in a controlled identity management system rather than relying on temporary failed-login counters.
 
-Cũng cần xét tác động của rolling deployment: một node cũ và node mới có thể có cache lockout khác nhau, kể cả khi cùng đọc một cơ sở dữ liệu người dùng.
+Also consider rolling deployments: an older node and a newly deployed node hold different local lockout caches even while querying the same user database.
 
-## 20. Cảnh báo và ghi log: theo dõi điều gì?
+## 20. Alerting and logging: what to monitor?
 
-Khi triển khai, nên thu thập các tín hiệu:
+When deploying, collect signals such as:
 
-| Metric / event | Ý nghĩa | Sử dụng |
+| Metric / event | Meaning | Usage |
 |---|---|---|
-| Số lần authenticate thất bại | Cường độ thử credential | Phát hiện brute force, credential stuffing |
-| Số username khác nhau bị thử | Cardinality danh tính | Phát hiện account spraying hoặc cache churn |
-| Số username bị khóa | Ảnh hưởng của policy | Theo dõi lockout DoS và tải support |
-| Lỗi backend IAM/LDAP/JDBC | Hạ tầng xác thực có ổn định không? | Tránh kết luận sai rằng user nhập mật khẩu sai |
-| Cache eviction/warning | Cache không đủ chứa trạng thái | Kiểm tra cacheSize và traffic pattern |
-| Số lần đăng nhập hợp lệ sau mở khóa | Khả năng phục hồi trải nghiệm | Phát hiện người dùng vẫn bị khóa không mong muốn |
-| Thời gian phản hồi login p95/p99 | Chất lượng phục vụ | Phân biệt bottleneck xác thực và request latency |
+| Failed authentication count | Credential-guessing intensity | Detect brute force and credential stuffing |
+| Distinct attempted usernames | Identity cardinality | Detect account spraying or cache churn |
+| Locked username count | Policy impact | Track lockout DoS and support load |
+| IAM/LDAP/JDBC backend errors | Auth infrastructure stability | Avoid misdiagnosing outages as bad user passwords |
+| Cache eviction/warnings | Cache undersized for state | Review `cacheSize` and traffic patterns |
+| Successful logins post-unlock | Recovery experience | Spot users stuck unexpectedly locked |
+| Login response latency p95/p99 | Service quality | Separate auth bottlenecks from general request latency |
 
-Tomcat có thể ghi warning liên quan đến LockOutRealm trong Catalina logs, nhưng **không nên giả định nó cung cấp đầy đủ các metric như một sản phẩm IAM**. Nếu cần dashboard, có thể tích hợp thêm ở hệ thống authentication/proxy hoặc phân tích log đã được chuẩn hóa.
+Tomcat logs warnings related to `LockOutRealm` in Catalina logs, **but do not assume it provides full IAM-grade metrics out of the box**. For dashboards, integrate metrics at the auth service/proxy or parse structured logs.
 
-Log an ninh nên chứa timestamp, loại sự kiện, tên ứng dụng, node, nguồn request tin cậy, correlation ID và mã lý do. Không ghi mật khẩu, Basic Authorization header, cookie phiên, bearer token hoặc thông tin nhạy cảm.
+Security logs should include timestamp, event type, application name, node, trusted request origin, correlation ID, and reason code. Never log passwords, Basic `Authorization` headers, session cookies, bearer tokens, or sensitive secrets.
 
-Thông tin username, IP, user agent là dữ liệu có thể nhận dạng người dùng. Cần hạn chế quyền truy cập, thời gian lưu và che/mã hóa theo chính sách tổ chức.
+Usernames, IPs, and user agents are identifiable user data. Restrict read access, bound retention, and mask/encrypt per organizational policy.
 
-## 21. Reverse proxy và địa chỉ IP thật
+## 21. Reverse proxies and real client IP addresses
 
-Trong triển khai production, Tomcat thường nằm sau Nginx, Apache HTTP Server, CDN hoặc load balancer. Nếu cần rate limit theo IP, phải biết IP mà request thực sự đến từ đâu.
+In production, Tomcat usually runs behind Nginx, Apache HTTP Server, a CDN, or a load balancer. IP-based rate limiting requires knowing the true originating client IP.
 
-Các header như `X-Forwarded-For` hoặc `Forwarded` do client có thể giả mạo nếu proxy không ghi đè/chuẩn hóa. Không tự lấy phần tử đầu tiên từ header đó rồi coi là IP xác thực. Chỉ tin các header từ proxy có địa chỉ được cấu hình tin cậy, kết hợp cơ chế như `RemoteIpValve` nếu phù hợp với phiên bản Tomcat.
+Headers such as `X-Forwarded-For` or `Forwarded` can be spoofed by clients unless the proxy strips/normalizes them. Never blindly trust the first element of that header as a verified IP. Trust headers exclusively from configured trusted proxy addresses, pairing with `RemoteIpValve` where supported by your Tomcat version.
 
-LockOutRealm tự nó quản lý lockout theo username, **không phải thay thế một rate limiter theo IP**. Nếu bổ sung chặn IP ở gateway, hãy xử lý NAT, proxy chain và danh sách trusted proxy để không khóa nhầm nhiều người dùng.
+`LockOutRealm` enforces lockouts by username, **not as a replacement for an IP rate limiter**. If adding IP blocks at the gateway, account for NAT, proxy chains, and trusted proxy lists so legitimate user groups are not blocked en masse.
 
-Một cách kiểm chứng là so sánh log request ở edge, gateway và Tomcat với cùng correlation ID; xác định chuỗi IP nào được tin cậy và policy thực sự được áp dụng ở tầng nào.
+Verify by tracing edge, gateway, and Tomcat logs with the same correlation ID to confirm which IP chain is trusted and which layer enforced the policy.
 
-## 22. Xử lý người dùng bị khóa
+## 22. Handling locked-out users
 
-Cần quy trình hỗ trợ có kiểm soát:
+Maintain a controlled support workflow:
 
-1. Nhận yêu cầu hỗ trợ qua kênh được xác thực độc lập.
-2. Kiểm tra username, thời điểm, số lần thất bại và lịch sử sự kiện.
-3. Xác định nguyên nhân: người dùng nhập sai, credential bị lộ, bot attack, phần mềm dùng mật khẩu cũ hay backend lỗi.
-4. Nếu cần, hướng dẫn người dùng chờ hết thời gian khóa hoặc xử lý mở khóa theo thao tác admin được hỗ trợ.
-5. Đánh giá có cần reset password, thu hồi session, bật MFA hoặc kiểm tra tài khoản khác không.
-6. Ghi nhận ai đã mở khóa, lý do và thời điểm.
+1. Receive support requests through an independently authenticated channel.
+2. Inspect username, timestamp, failure counts, and event history.
+3. Identify root cause: user typos, leaked credentials, bot attacks, stale passwords in automated clients, or backend outages.
+4. Where appropriate, instruct the user to wait out the lockout or unlock via supported administrative tooling.
+5. Evaluate whether password reset, session revocation, MFA enrollment, or checking related accounts is warranted.
+6. Record who unlocked the account, why, and when.
 
-Tomcat có API quản trị liên quan tới LockOutRealm như thao tác mở khóa username trong implementation của các phiên bản phù hợp. Cách gọi qua JMX/MBean và quyền truy cập phụ thuộc nhánh Tomcat, cấu hình JMX và quy trình quản trị. Không công khai một endpoint HTTP gọi trực tiếp `unlock()` mà không kiểm soát danh tính/role và audit.
+Tomcat provides management APIs on `LockOutRealm` such as unlocking a username in supported versions. Exact JMX/MBean invocation and permissions depend on the Tomcat branch, JMX config, and operational procedures. Never expose an unauthenticated or unaudited HTTP endpoint that calls `unlock()` directly.
 
-**Mở khóa** khác **đặt lại mật khẩu** và khác **thu hồi session**. Không thực hiện tất cả một cách máy móc; cần quyết định dựa trên rủi ro thực tế. Một tài khoản bị tấn công liên tục có thể bị khóa lại ngay sau khi mở nếu không chặn nguồn tấn công.
+**Unlocking** differs from **resetting a password** and from **revoking sessions**. Do not execute all three mechanically; decide based on actual risk. An account under active attack may re-lock immediately after unlocking unless the attack source is blocked.
 
-## 23. Kịch bản thực hành kiểm thử trên staging
+## 23. Staging test scenario
 
-Chỉ kiểm thử với tài khoản và hạ tầng được phép; không thử brute-force trên hệ thống công cộng hoặc account production.
+Test only against authorized accounts and infrastructure; never run brute-force tests against public systems or production accounts.
 
-### Chuẩn bị
+### Preparation
 
-- Cài Tomcat nhánh tương thích với ứng dụng đang học.
-- Tạo một user thử nghiệm `demo_user` và một password kiểm thử, gán role `operator`.
-- Bật LockOutRealm ở đúng Realm dùng bởi ứng dụng.
-- Dùng `failureCount="3"`, `lockOutTime="60"` **chỉ trên staging** để tiết kiệm thao tác thử nghiệm; phục hồi chính sách thật sau bài lab.
-- Deploy một WAR có security constraint bảo vệ `/private/*`.
-- Bảo đảm URL thử nghiệm đi qua Realm đã cấu hình, không phải Controller tự login.
-- Kiểm tra log, thời gian hệ thống và đúng node đã nhận request.
+- Install a Tomcat branch matching the application under study.
+- Create test user `demo_user` with a test password and role `operator`.
+- Enable `LockOutRealm` wrapping the application's Realm.
+- Set `failureCount="3"`, `lockOutTime="60"` **in staging only** to keep manual testing quick; restore real policy afterward.
+- Deploy a WAR with a security constraint protecting `/private/*`.
+- Ensure the test URL routes through the configured Realm rather than a custom login Controller.
+- Verify logs, system clock, and which node receives traffic.
 
-### Kiểm tra hành vi bình thường
+### Testing normal behavior
 
-Trên localhost, sử dụng `curl` để gọi tài nguyên được bảo vệ:
+On localhost, use `curl` against the protected resource:
 
 ~~~bash
 curl -i --basic --user demo_user \
   http://127.0.0.1:8080/demo/private/status
 ~~~
 
-Nếu chỉ cung cấp username cho tùy chọn `--user`, curl có thể yêu cầu nhập password tương tác. Không đặt mật khẩu thật vào command line, script, history hoặc log. BASIC chỉ an toàn với HTTPS; lệnh HTTP loopback ở trên chỉ phục vụ phòng thử nghiệm trên máy được kiểm soát.
+Providing only the username to `--user` lets curl prompt interactively for the password. Never place real passwords in command lines, scripts, history, or logs. BASIC is safe only over HTTPS; the loopback HTTP command above is strictly for an isolated local test machine.
 
-Với tài khoản có role hợp lệ và password đúng, kết quả có thể là response thành công của endpoint. Nếu thiếu role, request có thể bị từ chối vì authorization ngay cả khi authentication đúng. Vì vậy, cần kiểm tra cả `Principal` và role khi lab.
+With a valid role and right password, the endpoint returns success. If lacking the role, the request is denied by authorization even when authentication succeeds. Verify both `Principal` and roles during the lab.
 
-### Kiểm tra lockout
+### Testing lockout
 
-1. Đảm bảo username không bị khóa từ trước và đang có response thành công với password đúng.
-2. Nhập password sai ba lần theo policy lab, trong cùng instance.
-3. Ngay sau đó nhập password đúng; xác nhận xác thực vẫn bị từ chối khi tên người dùng còn bị khóa.
-4. Ghi thời điểm sự kiện khóa và các log tương ứng.
-5. Sau khi hết `lockOutTime`, thử lại password đúng và kiểm tra khả năng login.
-6. Thử một username khác để xác nhận policy không vô tình khóa toàn bộ hệ thống.
-7. Restart instance trong lab để quan sát trạng thái local của cache.
-8. Nếu có hai node, lặp lại theo từng node để thấy cache không tự chia sẻ.
+1. Confirm the username is unlocked and succeeds with the right password.
+2. Submit three wrong passwords per lab policy against the same instance.
+3. Immediately submit the right password; confirm authentication remains denied while locked.
+4. Record the lockout timestamp and corresponding logs.
+5. After `lockOutTime` elapses, retry the right password and verify login succeeds again.
+6. Test a second username to verify policy does not inadvertently lock the entire system.
+7. Restart the lab instance to observe the local nature of the cache.
+8. If two nodes exist, repeat per node to confirm caches do not synchronize automatically.
 
-Không chạy vòng lặp gửi hàng nghìn request để “chứng minh” lockout; kiểm thử bằng số lần tối thiểu với một user riêng là đủ. Những phép thử chịu tải hoặc red-team chỉ thực hiện theo quy trình an ninh có phê duyệt và giới hạn cụ thể.
+Do not run loops firing thousands of requests to "prove" lockout; the minimum failure count against a dedicated test user suffices. Load tests or red-team exercises require explicit security approval and strict scope bounds.
 
-### Kết quả cần ghi lại
+### Results to record
 
-| Kiểm tra | Kỳ vọng |
+| Check | Expected |
 |---|---|
-| Password đúng trước lockout | Authentication thành công, nếu user và role đã cấu hình đúng |
-| Password sai dưới ngưỡng | Thất bại, bộ đếm được ghi theo username |
-| Đủ ngưỡng failureCount | Username vào trạng thái khóa theo policy |
-| Password đúng trong thời gian khóa | Không vượt qua lockout |
-| Password đúng khi hết thời gian khóa | Có thể xác thực lại theo semantics Realm |
-| User khác | Không tự động bị khóa chỉ vì user thứ nhất |
-| Node khác | Cache thất bại không tự đồng bộ với node đã thử |
-| App tự xác thực riêng | Không được LockOutRealm bảo vệ nếu request không đi qua Realm |
+| Right password before lockout | Authentication succeeds if user and role are configured properly |
+| Wrong password below threshold | Fails; counter incremented per username |
+| Reaching `failureCount` | Username enters locked state per policy |
+| Right password during lockout | Cannot bypass lockout |
+| Right password after lockout expires | Can authenticate again per Realm semantics |
+| Different user | Not locked just because the first user is locked |
+| Different node | Failure cache not automatically synced with the tested node |
+| App managing auth itself | Not protected by `LockOutRealm` if requests bypass Realm |
 
-## 24. Bảng xử lý sự cố
+## 24. Troubleshooting table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Sai mật khẩu liên tục nhưng không bị khóa | Endpoint login không đi qua Realm, Realm đặt sai cấp hoặc cấu hình chưa reload | Kiểm tra Authenticator, Realm inheritance và phiên bản đang chạy |
-| User đăng nhập đúng vẫn bị từ chối sau nhiều lần sai | Đang trong lockOutTime | Kiểm tra log, chính sách và thời điểm |
-| User bị khóa ngay dù mới thử một lần | Các lần sai trước vẫn còn trong cache hoặc client tự retry | Kiểm tra audit, browser, mobile app và automation |
-| User khác bị ảnh hưởng | Username trùng, chuẩn hóa identity sai hoặc môi trường chia sẻ realm | Kiểm tra policy username và scope Realm |
-| Khóa có tác dụng ở Node A nhưng Node B cho login | Cache local, không distributed | Áp dụng policy thống nhất tại IdP/rate limiter |
-| Sau restart không còn khóa | Bộ đếm local gắn với JVM/Realm | Không xem LockOutRealm là persistence lâu dài |
-| Cảnh báo cache eviction nhiều | cacheSize thấp hoặc attack quét nhiều username | Đo cardinality, áp dụng edge rate limit và sizing có kiểm soát |
-| Đăng nhập thất bại hàng loạt khi DB/LDAP lỗi | Sự cố backend bị hiểu thành authentication failure | Kiểm tra health, timeout, logs và phân loại lỗi |
-| Nhiều HTTP 403 dù password đúng | User được xác thực nhưng thiếu role | Đọc security constraint và role mapping |
-| Log ghi sai IP người dùng | Không xử lý forwarded header từ trusted proxy đúng | Kiểm tra reverse proxy và RemoteIpValve |
-| Tài khoản bị khóa liên tục sau khi mở | Bot tiếp tục tấn công hoặc client dùng mật khẩu cũ | Chặn nguồn, cập nhật credential của service và giám sát |
-| Login thành công nhưng phiên mất sau request | Vấn đề Session Manager/cookie, không nhất thiết LockOutRealm | Kiểm tra JSESSIONID, Path/Domain, timeout và session persistence |
+| Repeated bad passwords never lock | Login endpoint bypasses Realm, Realm at wrong level, or config not reloaded | Check Authenticator, Realm inheritance, and running config |
+| Right password still rejected after multiple errors | Still inside `lockOutTime` | Check logs, policy, and timestamps |
+| Locked after seemingly one attempt | Prior failures remained in cache or client auto-retried | Check audits, browser, mobile app, and automation |
+| Other users affected | Colliding usernames, bad identity normalization, or shared realm scope | Check username policy and Realm scoping |
+| Locked on Node A yet Node B allows login | Local cache, not distributed | Enforce unified policy at IdP/rate limiter |
+| Lock cleared after restart | Local counter bound to JVM/Realm | Never treat `LockOutRealm` as durable persistence |
+| Frequent cache eviction warnings | Low `cacheSize` or attack spraying usernames | Measure cardinality, add edge rate limits, tune sizing carefully |
+| Mass login failures during DB/LDAP outage | Backend outage counted as auth failures | Check health, timeouts, logs, and error classification |
+| Many HTTP 403 despite right password | User authenticated yet lacks role | Inspect security constraints and role mappings |
+| Logs record wrong client IP | Forwarded headers from trusted proxy unhandled | Check reverse proxy and `RemoteIpValve` |
+| Account re-locks immediately after unlock | Ongoing bot traffic or service using stale password | Block source, update service credentials, and monitor |
+| Login succeeds yet session drops next request | Session Manager/cookie issue, not necessarily `LockOutRealm` | Check `JSESSIONID`, `Path`/`Domain`, timeouts, and persistence |
 
-Khi điều tra, đi theo thứ tự: **client → reverse proxy → Authenticator → LockOutRealm → Realm con → Principal/roles → session → application**. Một login failure có thể có nhiều nguyên nhân ở các bước khác nhau. Không quy tất cả các lỗi 401/403 vào lockout.
+Investigate in order: **client → reverse proxy → Authenticator → LockOutRealm → child Realm → Principal/roles → session → application**. A login failure can stem from multiple layers. Never blame every 401/403 on lockout.
 
-## 25. Thiết kế chính sách cho người dùng và tài khoản máy
+## 25. Designing policies for interactive users vs. machine accounts
 
-Một hệ thống có thể có nhiều nhóm đăng nhập:
+A system often serves multiple caller types:
 
-- **Người dùng tương tác:** có thể nhập sai password, cần hỗ trợ, thông báo rõ ràng nhưng không lộ username hợp lệ.
-- **Tài khoản quản trị:** cần kiểm soát chặt, MFA, break-glass và giám sát ưu tiên.
-- **Service account:** không nên đăng nhập bằng mật khẩu tĩnh qua BASIC nếu có cơ chế token/certificate tốt hơn; retry lỗi cấu hình có thể tự gây lockout.
-- **Tích hợp bên ngoài:** có thể sử dụng IdP, OAuth hoặc API key; LockOutRealm có thể không nằm trên đường xác thực.
+- **Interactive users:** make typos, need support, and clear messaging that avoids leaking valid usernames.
+- **Administrative accounts:** require strict controls, MFA, break-glass plans, and priority monitoring.
+- **Service accounts:** should not rely on static passwords over BASIC when token/certificate auth is viable; misconfigured retries can self-lock.
+- **External integrations:** may use IdP, OAuth, or API keys; `LockOutRealm` may not lie on their auth path at all.
 
-Vì vậy, đừng áp một cấu hình ngưỡng duy nhất cho mọi loại danh tính nếu các luồng auth không giống nhau. Chính sách cần xác định:
+Avoid applying a single threshold blindly across dissimilar auth flows. Your policy should answer:
 
-1. Ai sở hữu credential verification?
-2. Đếm thất bại ở đâu, trong thời gian bao lâu và theo khóa nào?
-3. Khi bị khóa, ai được mở khóa và bằng kênh gì?
-4. Làm thế nào tránh khóa nhầm do retry tự động?
-5. Có yêu cầu MFA, password reset hay revocation không?
-6. Có cần một chính sách nhất quán trên mọi node và mọi ứng dụng không?
+1. Who owns credential verification?
+2. Where are failures counted, for how long, and by what key?
+3. When locked, who may unlock and via which channel?
+4. How are accidental self-lockouts from automated retries avoided?
+5. Are MFA, password reset, or revocation required?
+6. Is unified enforcement required across all nodes and applications?
 
-Một chính sách có tài liệu, monitoring và quy trình support thường hữu ích hơn một `failureCount` thấp nhưng không ai biết vì sao người dùng bị khóa.
+A documented policy with monitoring and a support workflow outperforms a low `failureCount` where nobody understands why users are locked out.
 
-## 26. Checklist production
+## 26. Production checklist
 
-**Cấu hình và tích hợp**
+**Configuration and integration**
 
-- Xác nhận login thực sự đi qua Tomcat Realm; không nhầm với Spring Security hoặc IdP riêng.
-- Đặt LockOutRealm ở đúng cấp Engine/Host/Context và bọc Realm con thích hợp.
-- Kiểm tra `failureCount`, `lockOutTime`, `cacheSize` và cảnh báo cache theo version Tomcat.
-- Kiểm tra username normalization và vai trò của các Realm con.
-- Không cấu hình backend password theo dạng rõ; dùng CredentialHandler/password hashing an toàn.
-- Test các security constraint, role và phương thức BASIC/FORM tương ứng.
+- Verify logins genuinely pass through a Tomcat Realm; do not confuse with Spring Security or a separate IdP.
+- Place `LockOutRealm` at the right Engine/Host/Context wrapping the right child Realm.
+- Verify `failureCount`, `lockOutTime`, `cacheSize`, and eviction warnings for your Tomcat version.
+- Check username normalization and child Realm roles.
+- Never configure backend passwords in plaintext; use `CredentialHandler`/secure password hashing.
+- Test security constraints, roles, and BASIC/FORM flows.
 
-**Bảo vệ an ninh và tính sẵn sàng**
+**Security and availability**
 
-- Giới hạn tốc độ đăng nhập ở proxy/IdP và bật MFA khi phù hợp.
-- Tránh policy khiến attacker có thể khóa tài khoản quan trọng dễ dàng.
-- Không phân biệt quá chi tiết username không tồn tại/sai password/bị khóa trong phản hồi công khai.
-- Dùng HTTPS, cookie Secure/HttpOnly và CSRF protection khi có session.
-- Không đặt mật khẩu hoặc token trong log, URL, command line và exception message.
-- Có quy trình mở khóa được xác thực và audit.
+- Rate-limit logins at the proxy/IdP and enable MFA where appropriate.
+- Avoid policies letting attackers easily lock critical accounts.
+- Do not reveal granular differences among nonexistent username, wrong password, and locked state publicly.
+- Require HTTPS, `Secure`/`HttpOnly` cookies, and CSRF protections for sessions.
+- Keep passwords and tokens out of logs, URLs, command lines, and exception messages.
+- Maintain an authenticated, audited unlock workflow.
 
-**Vận hành**
+**Operations**
 
-- Theo dõi failed login, lockout, backend outage, eviction và login latency.
-- Kiểm thử user thật và tài khoản máy trên staging với ngưỡng nhỏ.
-- Kiểm tra kết quả khi restart/redeploy, khi chạy nhiều node hoặc khi proxy thay đổi.
-- Xác nhận người dùng bị khóa không bị mất session ngoài ý muốn do các quy tắc khác.
-- Định kỳ rà soát policy khi lưu lượng, kiến trúc và hành vi tấn công thay đổi.
+- Monitor failed logins, lockouts, backend outages, evictions, and login latency.
+- Test real users and machine accounts in staging using low thresholds.
+- Verify behavior across restarts/redeploys, multiple nodes, and proxy changes.
+- Confirm locked users do not lose active sessions unintentionally due to unrelated rules.
+- Periodically review policies as traffic, architecture, and attack patterns evolve.
 
-## 27. Kết luận
+## 27. Conclusion
 
-`LockOutRealm` của Tomcat là một lớp bảo vệ hữu ích cho **container-managed authentication**: nó bao bọc Realm xác thực, đếm số lần đăng nhập thất bại theo username và khóa tạm thời khi đạt ngưỡng. Cấu hình những thuộc tính như `failureCount`, `lockOutTime` và `cacheSize` giúp vận hành một chính sách rõ ràng, nhưng không tự xử lý mọi nguy cơ credential stuffing, password spraying và distributed brute force.
+Tomcat's `LockOutRealm` is a useful safeguard for **container-managed authentication**: it wraps authenticating Realms, counts failed logins per username, and temporarily locks accounts when thresholds are reached. Attributes such as `failureCount`, `lockOutTime`, and `cacheSize` enforce a clear local policy, though they do not solve credential stuffing, password spraying, or distributed brute force on their own.
 
-Giới hạn thực tế cần nhớ là **cache khóa mang tính local**, không thay thế rate limit phân tán hoặc hệ thống IAM, và có thể bị lạm dụng để khóa tài khoản hợp lệ. Vì vậy, hãy phối hợp LockOutRealm với bảo vệ ở gateway/IdP, MFA, logging phù hợp, chính sách hỗ trợ mở khóa và kiểm thử trên đúng Tomcat/Realm đang chạy. Một hệ thống bảo mật tốt phải đồng thời chống truy cập trái phép và duy trì khả năng đăng nhập cho người dùng hợp lệ.
+Key practical limits to remember: **lockout caches are local**, do not replace distributed rate limiting or IAM platforms, and can be abused to lock out legitimate users. Pair `LockOutRealm` with gateway/IdP protections, MFA, proper logging, support unlock workflows, and testing against the exact running Tomcat/Realm setup. A resilient security posture both blocks unauthorized access and preserves login availability for legitimate users.

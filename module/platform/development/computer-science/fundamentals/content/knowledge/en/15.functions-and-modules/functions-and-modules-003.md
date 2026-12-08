@@ -1,30 +1,30 @@
-# Tham số, giá trị trả về và truyền sự phụ thuộc rõ ràng
+# Parameters, Return Values, and Explicit Dependency Passing
 
-Giả sử nền tảng học tập cần ghi nhận một học viên đã hoàn thành bài học. Việc đơn giản nhất là viết một hàm `complete_lesson`. Tuy nhiên, một cách viết có thể **lấy mã học viên từ biến toàn cục**, **đọc thời điểm hiện tại từ đồng hồ hệ thống**, **truy vấn cơ sở dữ liệu** và **gửi thông báo** ngay trong hàm. Cách khác nhận mã học viên, mã bài học và những thành phần cần thiết thông qua giao diện tường minh, rồi trả về kết quả được đặc tả.
+Suppose a learning platform needs to record that a learner has completed a lesson. The simplest approach is writing a function `complete_lesson`. However, one implementation might **fetch the learner ID from a global variable**, **read the current time from the system clock**, **query the database**, and **send notifications** directly inside the function. Another approach receives the learner ID, lesson ID, and required components through an explicit interface, then returns a specified result.
 
-Cả hai có thể cho kết quả giống nhau trong một lần chạy. Nhưng cách thứ hai thường **dễ hiểu, dễ kiểm thử, dễ thay đổi môi trường thực thi và dễ phân tích độ đúng** hơn, vì ít phụ thuộc ẩn. Chìa khóa nằm ở **tham số**, **giá trị trả về** và **cách truyền sự phụ thuộc**.
+Both can produce the same outcome in a single run. Yet the second approach is usually **easier to understand, test, adapt across execution environments, and verify for correctness**, because it has fewer hidden dependencies. The key lies in **parameters**, **return values**, and **how dependencies are passed**.
 
-Bài thuộc chương **Hàm và mô-đun** của **COMPUTER_SCIENCE_FUNDAMENTALS**. Phạm vi module là xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời kết nối các khái niệm với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế. Bài sử dụng **Python 3.10+** để minh họa nhưng các nguyên tắc thiết kế áp dụng cho nhiều ngôn ngữ.
+This lesson belongs to the **Functions and Modules** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. The module builds computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting those concepts to how programs run on operating systems, networks, databases, and real-world problems. Examples use **Python 3.10+**, though the design principles apply across many languages.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **tham số** (*parameter*) trong định nghĩa hàm và **đối số** (*argument*) ở lời gọi.
-2. Thiết kế một **hợp đồng hàm** xác định tiền điều kiện, hậu điều kiện, giá trị trả về và tác động phụ.
-3. Sử dụng đúng đối số **theo vị trí**, **theo tên**, tham số có **giá trị mặc định**, `*args`, `**kwargs`, cùng ký hiệu `/` và `*` trong chữ ký Python.
-4. Phân biệt **trả về giá trị** với **in ra màn hình**, **thay đổi đối tượng đầu vào** và **ném ngoại lệ**.
-5. Hiểu cách gắn tên tham số với đối tượng trong Python; dự đoán đúng **mutation**, **rebinding**, **aliasing** và lỗi giá trị mặc định khả biến.
-6. Nhận biết sự phụ thuộc **tường minh** và **ẩn**, đặc biệt đồng hồ, cơ sở dữ liệu, mạng, tệp, ngẫu nhiên và biến môi trường.
-7. Truyền sự phụ thuộc bằng **đối tượng, hàm hoặc giao diện trừu tượng**, không buộc logic nghiệp vụ tự khởi tạo mọi tài nguyên.
-8. Tổ chức mô-đun theo trách nhiệm, đặt ranh giới tác động phụ và tạo kiểm thử độc lập, lặp lại được.
-9. Đánh giá đánh đổi về tính đúng, độ phức tạp, khả năng tái sử dụng, hiệu năng và độ an toàn khi chương trình chạy đồng thời.
+1. Distinguish a **parameter** in a function definition from an **argument** at a call site.
+2. Design a **function contract** specifying preconditions, postconditions, return values, and side effects.
+3. Correctly use **positional** arguments, **keyword** arguments, parameters with **default values**, `*args`, `**kwargs`, plus `/` and `*` markers in Python signatures.
+4. Distinguish **returning a value** from **printing to output**, **mutating input objects**, and **raising exceptions**.
+5. Understand how parameter names bind to objects in Python; accurately predict **mutation**, **rebinding**, **aliasing**, and mutable default-value bugs.
+6. Recognize **explicit** and **hidden** dependencies, especially clocks, databases, networks, files, randomness, and environment variables.
+7. Pass dependencies via **objects, functions, or abstract interfaces**, rather than forcing business logic to construct every resource itself.
+8. Organize modules by responsibility, place side-effect boundaries, and write isolated, repeatable tests.
+9. Evaluate trade-offs regarding correctness, complexity, reusability, performance, and safety under concurrency.
 
-## 2. Hàm là một giao diện có hợp đồng
+## 2. Functions as Interfaces with Contracts
 
-Ở mức đơn giản, một hàm mô tả cách biến **đầu vào** thành **đầu ra**. Trong chương trình thực, hàm còn có thể thay đổi trạng thái và tương tác với những hệ thống bên ngoài.
+At a basic level, a function describes how to transform **inputs** into **outputs**. In real programs, functions can also mutate state and interact with external systems.
 
-Ví dụ hàm xác định học viên có đạt điểm tối thiểu hay không:
+Example function checking whether a learner met the minimum passing score:
 
 ```python
 def passed(score: float, threshold: float) -> bool:
@@ -35,18 +35,18 @@ assert passed(8.0, 5.0) is True
 assert passed(3.0, 5.0) is False
 ```
 
-Hợp đồng của `passed`:
+Contract of `passed`:
 
-- **Đầu vào:** `score` và `threshold` là hai số có thể so sánh.
-- **Đầu ra:** một giá trị Boolean, đúng nếu `score ≥ threshold`.
-- **Tác động phụ:** không thay đổi đối tượng đầu vào, không truy cập I/O hay trạng thái bên ngoài.
-- **Tính xác định:** cùng hai giá trị đầu vào cho cùng kết quả trong mô hình số học đã chọn.
+- **Inputs:** `score` and `threshold` are two comparable numbers.
+- **Output:** a Boolean value, true if `score ≥ threshold`.
+- **Side effects:** does not mutate input objects, performs no I/O or external state access.
+- **Determinism:** identical input values produce identical results under the chosen arithmetic model.
 
-Trong thực tế cần làm rõ thêm giới hạn giá trị, cách xử lý `NaN`, quy tắc làm tròn và việc điểm có nằm trong miền cho phép hay không. Một chữ ký có kiểu dữ liệu **không tự thay thế toàn bộ đặc tả nghiệp vụ**.
+In practice, value bounds, `NaN` handling, rounding rules, and whether scores lie within allowed ranges must also be clarified. A typed signature **does not replace a complete business specification**.
 
-### 2.1. Tiền điều kiện và hậu điều kiện
+### 2.1. Preconditions and Postconditions
 
-Ví dụ hàm tính tỷ lệ hoàn thành:
+Example function computing completion rate:
 
 ```python
 def completion_rate(completed: int, total: int) -> float:
@@ -58,7 +58,7 @@ def completion_rate(completed: int, total: int) -> float:
         or total <= 0
         or not 0 <= completed <= total
     ):
-        raise ValueError("Cần 0 <= completed <= total và total > 0")
+        raise ValueError("Require 0 <= completed <= total and total > 0")
 
     return completed / total
 
@@ -67,25 +67,25 @@ assert completion_rate(3, 4) == 0.75
 assert completion_rate(0, 10) == 0.0
 ```
 
-**Tiền điều kiện:** `total > 0` và `0 ≤ completed ≤ total`, cả hai đều là số nguyên thực sự (không nhận Boolean). **Hậu điều kiện:** trả đúng tỷ lệ `completed/total`, nằm trong đoạn `[0,1]`. Đầu vào trái tiền điều kiện được từ chối bằng `ValueError`.
+**Preconditions:** `total > 0` and `0 ≤ completed ≤ total`, both true integers (rejecting Booleans). **Postconditions:** returns the exact ratio `completed/total`, within `[0,1]`. Inputs violating preconditions are rejected with `ValueError`.
 
-Không nên tự giả định `total=0` thì tỷ lệ bằng 0 hay 100%. Đó là quyết định nghiệp vụ phải được xác định ở **ranh giới hợp đồng**.
+Do not silently assume `total=0` yields 0 or 100. That is a business decision that must be stated at the **contract boundary**.
 
-### 2.2. Hàm thuần và hàm có tác động phụ
+### 2.2. Pure Functions vs. Functions with Side Effects
 
-| Khía cạnh | Hàm thuần (*pure function*) | Hàm có tác động phụ |
+| Aspect | Pure function | Function with side effects |
 | --- | --- | --- |
-| Kết quả phụ thuộc vào | Đầu vào tường minh | Có thể phụ thuộc trạng thái/nguồn bên ngoài |
-| Thay đổi trạng thái bên ngoài | Không | Có thể |
-| Ví dụ | Tính tỷ lệ, lọc dữ liệu vào tập mới | Ghi DB, gửi HTTP, ghi file |
-| Kiểm thử | Thường chỉ cần cung cấp đầu vào và so sánh đầu ra | Cần kiểm soát hoặc quan sát các tương tác |
-| Tái sử dụng | Thường thuận tiện trong thuật toán | Cần quan tâm môi trường và thứ tự gọi |
+| Result depends on | Explicit inputs | May depend on external state/sources |
+| Changes external state | No | Possibly |
+| Examples | Compute ratio, filter into a new collection | Write DB, send HTTP, write file |
+| Testing | Usually just supply inputs and compare outputs | Must control or observe interactions |
+| Reuse | Often convenient inside algorithms | Must consider environment and call order |
 
-Không phải hàm có tác động phụ là sai: chương trình phải có cách lưu dữ liệu, gửi thông báo, đọc tệp. Mục tiêu là **làm rõ và đặt các tác động đó ở ranh giới thích hợp**.
+Functions with side effects are not wrong: programs must persist data, send notifications, and read files. The goal is to **make those effects explicit and place them at appropriate boundaries**.
 
-## 3. Tham số khác đối số như thế nào?
+## 3. How Parameters Differ from Arguments
 
-**Tham số** xuất hiện trong định nghĩa hàm, đóng vai trò tên đại diện cho dữ liệu mà hàm sẽ nhận. **Đối số** là biểu thức hoặc giá trị được cung cấp tại thời điểm gọi hàm.
+**Parameters** appear in a function definition, acting as placeholder names for data the function will receive. **Arguments** are the expressions or values supplied at the time the function is called.
 
 ```python
 def calculate_score(correct: int, total: int) -> float:
@@ -96,15 +96,15 @@ result = calculate_score(8, 10)
 assert result == 0.8
 ```
 
-Trong ví dụ:
+In this example:
 
-- `correct`, `total` là **tham số**.
-- `8`, `10` là **đối số**.
-- `0.8` là **giá trị trả về**, được gắn với tên `result`.
+- `correct`, `total` are **parameters**.
+- `8`, `10` are **arguments**.
+- `0.8` is the **return value**, bound to the name `result`.
 
-Để đọc mã dễ hơn, hãy phân biệt “tham số hàm cần” với “đối số người gọi truyền” ngay cả khi hai từ được dùng gần nhau trong hội thoại hằng ngày.
+To read code more clearly, distinguish "the parameters the function expects" from "the arguments the caller passes," even if the two words are used loosely in casual conversation.
 
-### 3.1. Một lời gọi tạo phạm vi tên riêng
+### 3.1. Each Call Creates Its Own Name Scope
 
 ```python
 def add_bonus(score: int, bonus: int) -> int:
@@ -119,28 +119,28 @@ assert score == 70
 assert updated == 75
 ```
 
-Tên `new_score` là tên cục bộ trong lời gọi hàm. Việc gán tên trong hàm không tự làm đổi tên `score` ở phạm vi người gọi. Nhưng nếu đối số là đối tượng khả biến, **sửa chính đối tượng đó** có thể được người gọi quan sát; phần 8 sẽ phân tích kỹ.
+`new_score` is a local name within the function call. Binding names inside the function does not rebind `score` in the caller's scope. However, if the argument is a mutable object, **mutating that object itself** can be observed by the caller; Section 8 analyzes this in detail.
 
-### 3.2. Đầu vào nên thể hiện nghĩa nghiệp vụ
+### 3.2. Inputs Should Express Business Meaning
 
-So sánh:
+Compare:
 
 ```python
-# Dễ nhầm vị trí vì cả hai đối số đều là số.
+# Easy to mix up positions since both arguments are numbers.
 def f(a: int, b: int) -> bool:
     return a >= b
 
 
-# Ý nghĩa rõ ràng hơn.
+# Clearer meaning.
 def meets_threshold(score: int, minimum_score: int) -> bool:
     return score >= minimum_score
 ```
 
-Tên hàm và tên tham số là **một phần giao diện đọc hiểu**. Chúng không bảo đảm độ đúng, nhưng giảm gánh nặng suy luận cho người gọi và người bảo trì.
+Function names and parameter names are **part of the readable interface**. They do not guarantee correctness, yet they reduce cognitive load for callers and maintainers.
 
-## 4. Đối số theo vị trí và theo tên
+## 4. Positional and Keyword Arguments
 
-Python cho phép gọi các tham số thông thường theo **thứ tự** hoặc theo **tên**:
+Python lets ordinary parameters be passed by **position** or by **name (keyword)**:
 
 ```python
 def format_progress(learner_id: str, completed: int, total: int) -> str:
@@ -157,11 +157,11 @@ b = format_progress(
 assert a == b == "sv-01: 3/5"
 ```
 
-Với đối số theo tên, thứ tự viết không quyết định vị trí tham số. Tuy nhiên, một tham số không được cung cấp **hai lần**, và không thể tùy tiện đặt đối số vị trí thông thường sau đối số đã gọi theo tên.
+With keyword arguments, written order does not determine parameter binding. However, a parameter cannot be supplied **twice**, nor can ordinary positional arguments appear after keyword arguments.
 
-### 4.1. Khi nào nên ưu tiên đối số theo tên?
+### 4.1. When Should Keyword Arguments Be Preferred?
 
-Các lời gọi chứa nhiều giá trị cùng kiểu dễ gây lỗi đảo vị trí:
+Calls containing multiple values of the same type are prone to argument-swapping bugs:
 
 ```python
 def create_window(start: int, end: int, limit: int) -> tuple[int, int, int]:
@@ -172,19 +172,19 @@ window = create_window(start=10, end=20, limit=100)
 assert window == (10, 20, 100)
 ```
 
-Đối số theo tên đặc biệt hữu ích cho **cờ Boolean**, **ngưỡng**, **timeout**, **retry**, **định dạng**, hoặc các phụ thuộc có tên rõ ràng.
+Keyword arguments are especially helpful for **Boolean flags**, **thresholds**, **timeouts**, **retries**, **formatting options**, or clearly named dependencies.
 
-### 4.2. Không thay đổi ý nghĩa tham số khi đổi cách gọi
+### 4.2. Do Not Change Parameter Meaning Based on Call Style
 
-Một API tốt không nên có hành vi khác nhau tùy người gọi truyền cùng giá trị bằng vị trí hay bằng tên. Hai cơ chế chỉ là **cách ánh xạ đối số vào tham số**; ngữ nghĩa hàm nên gắn với tên và giá trị tham số, trừ trường hợp API chủ ý xác định các loại tham số khác nhau.
+A well-designed API should not behave differently depending on whether a caller passes the same values positionally or by keyword. Those two mechanisms are merely **ways of mapping arguments to parameters**; function semantics should tie to parameter names and values unless an API intentionally separates distinct parameter kinds.
 
-## 5. `/` và `*` trong chữ ký: định rõ cách truyền
+## 5. `/` and `*` in Signatures: Defining Passing Modes
 
-Python hỗ trợ phân loại tham số:
+Python supports categorizing parameters:
 
-- **Chỉ theo vị trí** (*positional-only*): xuất hiện trước `/`.
-- **Theo vị trí hoặc theo tên**: phần thông thường.
-- **Chỉ theo tên** (*keyword-only*): xuất hiện sau dấu `*` đơn lẻ hoặc sau nhóm `*args`.
+- **Positional-only**: appearing before `/`.
+- **Positional-or-keyword**: ordinary parameters.
+- **Keyword-only**: appearing after a bare `*` or after `*args`.
 
 ```python
 def build_report(
@@ -214,39 +214,39 @@ assert report["learner"] == "sv-01"
 assert report["max_items"] == 50
 ```
 
-Trong chữ ký này:
+In this signature:
 
-| Tham số | Cách truyền hợp lệ |
+| Parameter | Valid passing style |
 | --- | --- |
-| `learner_id` | Chỉ theo vị trí |
-| `course_id` | Theo vị trí hoặc theo tên |
-| `include_details` | Chỉ theo tên |
-| `max_items` | Chỉ theo tên |
+| `learner_id` | Positional-only |
+| `course_id` | Positional or keyword |
+| `include_details` | Keyword-only |
+| `max_items` | Keyword-only |
 
-Lệnh `build_report(learner_id="sv-01", course_id="cs-fundamentals")` không hợp lệ vì `learner_id` chỉ theo vị trí. Lệnh `build_report("sv-01", "cs-fundamentals", True)` không hợp lệ vì `include_details` chỉ theo tên.
+`build_report(learner_id="sv-01", course_id="cs-fundamentals")` is invalid because `learner_id` is positional-only. `build_report("sv-01", "cs-fundamentals", True)` is invalid because `include_details` is keyword-only.
 
-### 5.1. Lý do thiết kế
+### 5.1. Design Rationale
 
-Tham số **chỉ theo vị trí** có ích khi tên tham số là chi tiết triển khai hoặc giao diện mô tả một phép toán quen thuộc. Tham số **chỉ theo tên** làm rõ những tùy chọn quan trọng, tránh phụ thuộc vào thứ tự và giảm nguy cơ truyền nhầm các đối số cùng kiểu.
+**Positional-only** parameters are useful when parameter names are implementation details or the interface models a familiar mathematical operation. **Keyword-only** parameters highlight important options, avoid ordering dependencies, and reduce the risk of misordering arguments of the same type.
 
-Không nên áp dụng một kiểu cho mọi API. Với hàm công khai dùng lâu dài, việc chọn `/` và `*` còn là quyết định về **tính tương thích khi thay đổi chữ ký**.
+Do not force one style onto every API. For long-lived public functions, choosing `/` and `*` is also a decision about **compatibility when evolving signatures**.
 
-## 6. Giá trị mặc định và lỗi đối tượng khả biến được dùng chung
+## 6. Default Values and Shared Mutable-Object Bugs
 
-Giá trị mặc định giúp đơn giản hóa lời gọi:
+Default values simplify calls:
 
 ```python
-def greeting(name: str, *, prefix: str = "Xin chào") -> str:
+def greeting(name: str, *, prefix: str = "Hello") -> str:
     return f"{prefix}, {name}!"
 
 
-assert greeting("Lan") == "Xin chào, Lan!"
-assert greeting("Lan", prefix="Chào mừng") == "Chào mừng, Lan!"
+assert greeting("Lan") == "Hello, Lan!"
+assert greeting("Lan", prefix="Welcome") == "Welcome, Lan!"
 ```
 
-**Trong Python, biểu thức giá trị mặc định được đánh giá tại lúc định nghĩa hàm**, không phải tạo lại ở mỗi lời gọi. Điều này đặc biệt quan trọng với danh sách, từ điển hoặc tập hợp mutable.
+**In Python, default value expressions are evaluated when the function is defined**, not recreated on every call. This matters especially for mutable lists, dictionaries, or sets.
 
-### 6.1. Một mẫu sai kinh điển
+### 6.1. A Classic Anti-Pattern
 
 ```python
 def bad_add_lesson(lesson: str, completed: list[str] = []) -> list[str]:
@@ -262,9 +262,9 @@ assert second == ["cs-01", "logic-01"]
 assert first is second
 ```
 
-Hai lời gọi không truyền `completed` cùng sửa **một đối tượng danh sách mặc định**. Người viết có thể tưởng `first` giữ trạng thái chỉ có `cs-01`, nhưng nó đã bị lời gọi sau làm thay đổi.
+Both calls omitting `completed` mutate **the same default list object**. An author might expect `first` to remain `["cs-01"]`, yet the second call altered it.
 
-### 6.2. Cách sửa bằng sentinel `None`
+### 6.2. Fixing with a `None` Sentinel
 
 ```python
 def add_lesson(
@@ -285,11 +285,11 @@ assert second == ["logic-01"]
 assert first is not second
 ```
 
-Lời gọi không truyền danh sách sẽ tạo danh sách mới. **Tuy nhiên, nếu người gọi có truyền một danh sách thật, hàm vẫn sửa chính danh sách đó.** Vì vậy, sửa lỗi mặc định không tự làm hàm trở thành hàm thuần.
+Calls omitting a list create a fresh list. **However, if a caller explicitly passes an existing list, the function still mutates that list in place.** Thus fixing the default bug does not automatically make the function pure.
 
-### 6.3. Khi `None` cũng là một giá trị hợp lệ
+### 6.3. When `None` Is Also a Valid Value
 
-Nếu cần phân biệt ba trường hợp “không truyền tham số”, “truyền `None`” và “truyền giá trị khác”, dùng sentinel riêng:
+To distinguish "omitted," "`None` passed," and "another value passed," use a dedicated sentinel:
 
 ```python
 _MISSING = object()
@@ -297,21 +297,21 @@ _MISSING = object()
 
 def describe_optional(value: object = _MISSING) -> str:
     if value is _MISSING:
-        return "Không được cung cấp"
+        return "Not provided"
     if value is None:
-        return "Được cung cấp với giá trị None"
-    return f"Được cung cấp: {value!r}"
+        return "Provided with value None"
+    return f"Provided: {value!r}"
 
 
-assert describe_optional() == "Không được cung cấp"
-assert describe_optional(None) == "Được cung cấp với giá trị None"
+assert describe_optional() == "Not provided"
+assert describe_optional(None) == "Provided with value None"
 ```
 
-Sentinel là **một đối tượng có danh tính riêng**. Kiểm tra bằng `is` thay vì `==` để không phụ thuộc cách một đối tượng khác định nghĩa phép so sánh bằng nhau.
+A sentinel is **an object with unique identity**. Compare using `is` rather than `==` so it does not depend on how another object defines equality.
 
-## 7. `*args` và `**kwargs`: tập hợp và chuyển tiếp đối số
+## 7. `*args` and `**kwargs`: Collecting and Forwarding Arguments
 
-`*args` thu nhận những đối số vị trí còn lại thành tuple; `**kwargs` thu nhận các đối số theo tên còn lại thành dict. Đây là **tên quy ước phổ biến**, không phải từ khóa đặc biệt ngoài dấu `*` và `**`.
+`*args` collects remaining positional arguments into a tuple; `**kwargs` collects remaining keyword arguments into a dict. These are **common naming conventions**, not special keywords beyond the `*` and `**` syntax.
 
 ```python
 def record_call(*args: object, **kwargs: object) -> tuple:
@@ -326,7 +326,7 @@ assert positionals == ("sv-01", "cs-01")
 assert keywords == {"source": "mobile", "retry": False}
 ```
 
-### 7.1. Mở rộng tuple/list và dict tại lời gọi
+### 7.1. Unpacking Tuples/Lists and Dicts at Call Sites
 
 ```python
 def calculate(a: int, b: int, *, scale: int = 1) -> int:
@@ -339,27 +339,27 @@ options = {"scale": 4}
 assert calculate(*numbers, **options) == 20
 ```
 
-`*numbers` mở rộng thành các đối số vị trí; `**options` mở rộng thành đối số theo tên. Các khóa khi mở rộng `**` vào chữ ký thông thường cần là tên tham số dạng chuỗi phù hợp; truyền lặp một tên có thể gây `TypeError`.
+`*numbers` unpacks into positional arguments; `**options` unpacks into keyword arguments. Keys unpacked via `**` into a regular signature must be valid string parameter names; passing the same parameter twice raises `TypeError`.
 
-### 7.2. Không lạm dụng đối số biến thiên
+### 7.2. Do Not Overuse Variadic Arguments
 
-Một hàm công khai viết:
+A public function written as:
 
 ```python
-# Ít rõ nghĩa đối với một API nghiệp vụ:
+# Unclear for a business API:
 # def complete_lesson(*args, **kwargs):
 #     ...
 ```
 
-không cho người đọc biết nó cần **mã học viên**, **mã bài**, **repository**, **clock** hay các tùy chọn gì. Khi hợp đồng đã biết, **tham số đặt tên rõ ràng** thường dễ phát hiện lỗi và hỗ trợ IDE/kiểm tra kiểu hơn.
+does not tell readers whether it needs **learner ID**, **lesson ID**, **repository**, **clock**, or which options. When the contract is known, **explicitly named parameters** catch bugs earlier and improve IDE/type-checker support.
 
-`*args` và `**kwargs` có ích cho **hàm bọc**, bộ công cụ chung hoặc những API thực sự chấp nhận số lượng đối số linh hoạt. Với hàm nghiệp vụ, hãy ưu tiên chữ ký thể hiện trách nhiệm của nó.
+`*args` and `**kwargs` are useful for **wrappers**, general utilities, or APIs that genuinely accept flexible argument counts. For business functions, prefer signatures expressing their responsibilities.
 
-## 8. Truyền đối tượng trong Python: mutation và rebinding
+## 8. Object Passing in Python: Mutation vs. Rebinding
 
-Trong Python, lời gọi hàm gắn tên tham số với **đối tượng được truyền vào**. Không có bản sao sâu tự động của mọi đối số. Cũng không phải mọi phép gán lại tham số sẽ làm thay đổi tên ở phía người gọi.
+In Python, a function call binds parameter names to the **objects passed in**. There is no automatic deep copy of arguments. Nor does rebinding a parameter inside a function rebind a variable in the caller.
 
-### 8.1. Sửa đối tượng được chia sẻ
+### 8.1. Mutating a Shared Object
 
 ```python
 def append_lesson(completed: list[str], lesson: str) -> None:
@@ -376,13 +376,13 @@ assert alias == lessons
 assert alias is lessons
 ```
 
-`append` sửa danh sách tại chỗ. Vì cả người gọi và hàm đều truy cập cùng danh sách, trạng thái được quan sát từ bên ngoài thay đổi.
+`append` mutates the list in place. Because both caller and function hold references to the same list, state observed outside changes.
 
-### 8.2. Gán lại tên cục bộ không sửa tên của người gọi
+### 8.2. Local Rebinding Does Not Change the Caller's Binding
 
 ```python
 def replace_local(items: list[int]) -> None:
-    items = [9, 9]  # Gắn tên items ở phạm vi hàm với list mới.
+    items = [9, 9]  # Rebinds local name items to a new list.
 
 
 numbers = [1, 2]
@@ -390,9 +390,9 @@ replace_local(numbers)
 assert numbers == [1, 2]
 ```
 
-Nếu thay dòng trên bằng `items[:] = [9, 9]`, danh sách ban đầu sẽ bị sửa. Hai câu lệnh nhìn khá giống nhau nhưng hợp đồng trạng thái khác nhau.
+If that line were `items[:] = [9, 9]`, the original list would be mutated. Two statements look quite similar yet have different state contracts.
 
-### 8.3. Hàm giữ nguyên đầu vào và trả kết quả mới
+### 8.3. Returning New Results While Preserving Inputs
 
 ```python
 def with_lesson(completed: frozenset[str], lesson: str) -> frozenset[str]:
@@ -406,86 +406,86 @@ assert before == frozenset({"cs-01"})
 assert after == frozenset({"cs-01", "logic-01"})
 ```
 
-Hàm tạo **giá trị tập mới** thay vì sửa biến chứa tập cũ. Đây là một cách tốt để tách **phép chuyển trạng thái logic** khỏi **nơi công bố trạng thái mới**.
+The function creates a **new set value** rather than mutating a variable holding the old set. This is a clean way to separate **logical state transitions** from **publishing the new state**.
 
-### 8.4. Bảng ngữ nghĩa
+### 8.4. Semantics Table
 
-| Hành động | Đối tượng cũ bị sửa? | Người gọi giữ alias có thấy thay đổi? |
+| Action | Is old object mutated? | Do callers holding aliases see the change? |
 | --- | --- | --- |
-| `items.append(x)` | Có | Có |
-| `items[0] = x` | Có | Có |
-| `items = [x]` trong hàm | Không | Không |
-| `items = items + [x]` | Không sửa list cũ | Không qua alias cũ |
-| `items += [x]` với list | Thường cập nhật list tại chỗ | Có |
-| Trả tuple/frozenset mới | Không sửa giá trị cũ | Không |
+| `items.append(x)` | Yes | Yes |
+| `items[0] = x` | Yes | Yes |
+| `items = [x]` inside function | No | No |
+| `items = items + [x]` | Does not mutate old list | Not via old alias |
+| `items += [x]` on list | Usually updates list in place | Yes |
+| Returning new tuple/frozenset | Does not mutate old value | No |
 
-**Bất biến** không có nghĩa “không thể gán lại biến”: phép `count = count+1` gắn tên với một số nguyên mới, không sửa đối tượng số nguyên cũ.
+**Immutability** does not mean "a variable cannot be reassigned": `count = count + 1` rebinds the name to a new integer without mutating the old integer object.
 
-## 9. Giá trị trả về khác in ra màn hình và tác động phụ
+## 9. Return Values vs. Printing and Side Effects
 
-`return` **chuyển giá trị** cho người gọi và kết thúc lời gọi hàm hiện tại. `print` gửi nội dung ra **luồng xuất chuẩn**, thường để hiển thị hoặc gỡ lỗi; nó không thay thế kết quả trả về.
+`return` **hands back a value** to the caller and ends the current function call. `print` writes text to **standard output**, typically for display or debugging; it is not a substitute for returning a result.
 
 ```python
 def print_score(score: int) -> None:
-    print(f"Điểm: {score}")
+    print(f"Score: {score}")
 
 
 def format_score(score: int) -> str:
-    return f"Điểm: {score}"
+    return f"Score: {score}"
 
 
 result = format_score(85)
-assert result == "Điểm: 85"
+assert result == "Score: 85"
 ```
 
-`print_score(85)` không có `return` tường minh nên Python trả `None`. Người gọi không nhận chuỗi `"Điểm: 85"` như giá trị của lời gọi, dù người dùng có thể nhìn thấy nó trên màn hình.
+`print_score(85)` has no explicit `return`, so Python returns `None`. The caller does not receive `"Score: 85"` as the call's value, even though a user sees it on screen.
 
-### 9.1. Một hàm có thể trả sớm
+### 9.1. Early Returns
 
 ```python
 def grading_label(score: int) -> str:
     if score < 0 or score > 100:
-        raise ValueError("Điểm phải trong 0..100")
+        raise ValueError("Score must be in 0..100")
     if score >= 85:
-        return "Giỏi"
+        return "Excellent"
     if score >= 70:
-        return "Khá"
+        return "Good"
     if score >= 50:
-        return "Đạt"
-    return "Chưa đạt"
+        return "Pass"
+    return "Fail"
 
 
-assert grading_label(90) == "Giỏi"
-assert grading_label(75) == "Khá"
-assert grading_label(50) == "Đạt"
-assert grading_label(49) == "Chưa đạt"
+assert grading_label(90) == "Excellent"
+assert grading_label(75) == "Good"
+assert grading_label(50) == "Pass"
+assert grading_label(49) == "Fail"
 ```
 
-Mỗi nhánh `return` kết thúc hàm, nên không cần `else` lồng nhau sau các điều kiện đã trả về. Nhưng cần bảo đảm **mọi đường đi hợp lệ** trả kết quả có kiểu và ý nghĩa đúng hợp đồng.
+Each `return` exits the function, avoiding nested `else` blocks after returning guards. Still, ensure **every valid path** returns a value matching the contract's type and semantics.
 
-### 9.2. Không có `return` nghĩa là `None`
+### 9.2. Falling Off Without `return` Means `None`
 
 ```python
 def maybe_result(ok: bool) -> str | None:
     if ok:
         return "success"
-    # Không có return ở nhánh False -> None.
+    # No return in False branch -> None.
 
 
 assert maybe_result(True) == "success"
 assert maybe_result(False) is None
 ```
 
-Trong ví dụ, `None` là kết quả **được chủ ý cho phép** theo kiểu trả về. Nếu người gọi cần một chuỗi trong mọi trường hợp, một nhánh không `return` là lỗi hợp đồng chứ không phải lựa chọn mặc định hợp lệ.
+Here `None` is **intentionally permitted** by the return type. If callers expect a string in every case, a branch missing `return` is a contract bug, not a valid default.
 
-## 10. Một giá trị trả về, nhiều thông tin
+## 10. One Return Value, Multiple Pieces of Information
 
-Python có thể trả về tuple chứa nhiều giá trị:
+Python can return a tuple containing multiple values:
 
 ```python
 def divmod_nonnegative(a: int, b: int) -> tuple[int, int]:
     if a < 0 or b <= 0:
-        raise ValueError("Cần a >= 0 và b > 0")
+        raise ValueError("Require a >= 0 and b > 0")
     return a // b, a % b
 
 
@@ -493,9 +493,9 @@ quotient, remainder = divmod_nonnegative(17, 5)
 assert (quotient, remainder) == (3, 2)
 ```
 
-Đây là **một đối tượng tuple** được trả về, sau đó người gọi **unpack** thành hai tên. Nếu số trường lớn hoặc có ý nghĩa khác nhau khó nhớ, nên cân nhắc một **bản ghi có tên trường**.
+This returns **one tuple object**, which the caller **unpacks** into two names. When there are many fields or distinct meanings that are easy to mix up, consider a **named-field record**.
 
-### 10.1. Bản ghi kết quả bằng `dataclass`
+### 10.1. Result Records with `dataclass`
 
 ```python
 from dataclasses import dataclass
@@ -512,9 +512,9 @@ def summarize_grade(
     correct: int, total: int, *, required_ratio: float = 0.6
 ) -> GradeSummary:
     if total <= 0 or not 0 <= correct <= total:
-        raise ValueError("Cần 0 <= correct <= total và total > 0")
+        raise ValueError("Require 0 <= correct <= total and total > 0")
     if not 0.0 <= required_ratio <= 1.0:
-        raise ValueError("required_ratio phải trong [0,1]")
+        raise ValueError("required_ratio must be in [0,1]")
 
     return GradeSummary(
         total_items=total,
@@ -529,23 +529,23 @@ assert summary.correct_items == 7
 assert summary.passed is True
 ```
 
-Bản ghi kết quả giúp **giảm lỗi nhầm thứ tự trường** và mở rộng tài liệu hóa. `frozen=True` chủ yếu ngăn gán lại thuộc tính thông thường, **không làm bất biến sâu** mọi đối tượng con nếu bản ghi chứa list/dict mutable.
+Named result records **reduce field-order mistakes** and scale cleanly with documentation. `frozen=True` mainly blocks ordinary attribute reassignment; it **does not deeply freeze** nested mutable lists/dicts inside the record.
 
-### 10.2. Kết quả thông thường và lỗi
+### 10.2. Normal Outcomes vs. Errors
 
-Không nên dùng những giá trị như `-1`, chuỗi rỗng hoặc `None` làm dấu lỗi nếu chúng cũng có thể là **dữ liệu hợp lệ** mà không có quy tắc phân biệt rõ.
+Avoid using sentinel values like `-1`, empty string, or `None` for errors if they can also be **valid data** without an unambiguous rule distinguishing them.
 
-Ba cách biểu diễn hay gặp:
+Three common representations:
 
-- **Ném ngoại lệ:** đầu vào sai hợp đồng hoặc thao tác I/O thất bại.
-- **Giá trị tùy chọn:** trả `T | None` khi “không tìm thấy” là tình huống bình thường.
-- **Bản ghi kết quả có trạng thái:** chứa `ok`, dữ liệu và thông tin lỗi theo một giao diện thống nhất.
+- **Raise exceptions:** contract-violating inputs or failed I/O operations.
+- **Optional value:** return `T | None` when "not found" is a normal scenario.
+- **Status result record:** holds `ok`, payload, and error details under a uniform interface.
 
-Không có lựa chọn đúng cho mọi API. Quan trọng là người gọi hiểu **đường thành công**, **đường không có dữ liệu** và **đường lỗi** khác nhau như thế nào.
+No single option fits every API. What matters is that callers understand how the **success path**, **no-data path**, and **error path** differ.
 
-## 11. Kiểu dữ liệu trong chữ ký: lời hứa cho người đọc, không phải phép kiểm tra tự động
+## 11. Types in Signatures: A Promise to Readers, Not Automatic Runtime Validation
 
-Python hỗ trợ **type hints** để diễn đạt kiểu của tham số và giá trị trả về:
+Python supports **type hints** to express parameter and return types:
 
 ```python
 def find_lesson(
@@ -557,11 +557,11 @@ def find_lesson(
     return None
 ```
 
-Kiểu `int | None` nói rằng kết quả là chỉ số nguyên hoặc `None`. Nhưng **trình thông dịch Python không tự từ chối mọi đối số sai kiểu chỉ vì có annotation**. Cần kết hợp bộ kiểm tra kiểu tĩnh, kiểm tra runtime tại ranh giới nhận dữ liệu và kiểm thử.
+`int | None` states that the result is an integer index or `None`. However, **the Python interpreter does not automatically reject mistyped arguments just because annotations exist**. Combine static type checkers, runtime validation at data boundaries, and tests.
 
-### 11.1. Dùng kiểu trừu tượng khi không cần thao tác cụ thể
+### 11.1. Use Abstract Types When Concrete Operations Are Unneeded
 
-Nếu hàm chỉ đọc tuần tự, `Sequence[str]` có thể phù hợp hơn `list[str]`:
+If a function only reads sequentially, `Sequence[str]` may fit better than `list[str]`:
 
 ```python
 from collections.abc import Sequence
@@ -575,47 +575,47 @@ assert count_items(["a", "b"]) == 2
 assert count_items(("a", "b", "c")) == 3
 ```
 
-Nếu hàm chỉ cần lặp, `Iterable[str]` là hợp đồng rộng hơn; nếu cần `len` hoặc truy cập `lessons[i]` thì phải chọn giao diện có những thao tác đó. **Không chọn kiểu quá rộng nếu mã thực sự cần nhiều khả năng hơn.**
+If it only iterates, `Iterable[str]` is a broader contract; if it needs `len` or `lessons[i]`, choose an interface offering those operations. **Do not pick an overly broad type if the code actually needs more capabilities.**
 
-### 11.2. Kiểu không thay thế kiểm tra miền
+### 11.2. Types Do Not Replace Domain Checks
 
-`score: float` không nói điểm nằm trong `[0,100]`; `total: int` không nói nó dương; `learner_id: str` không nói mã học viên tồn tại.
+`score: float` does not state the score is in `[0,100]`; `total: int` does not state it is positive; `learner_id: str` does not guarantee the learner ID exists.
 
-Hợp đồng tốt thường gồm:
+A solid contract typically covers:
 
-1. **Kiểu cấu trúc:** dữ liệu có hình dạng gì?
-2. **Ràng buộc miền:** giá trị nào hợp lệ?
-3. **Quan hệ giữa các tham số:** `completed ≤ total`, `start ≤ end`.
-4. **Ngữ nghĩa lỗi:** khi điều kiện không đúng thì xử lý ra sao?
+1. **Structural types:** what shape is the data?
+2. **Domain constraints:** which values are valid?
+3. **Cross-parameter relations:** `completed ≤ total`, `start ≤ end`.
+4. **Error semantics:** how are violated conditions handled?
 
-## 12. Truyền sự phụ thuộc rõ ràng là gì?
+## 12. What Is Explicit Dependency Passing?
 
-**Sự phụ thuộc** (*dependency*) là thành phần mà một hàm hoặc mô-đun cần để thực hiện công việc. Đó có thể là:
+A **dependency** is a component a function or module needs to perform its job. It can be:
 
-- Một **giá trị cấu hình**: ngưỡng điểm, tập bài bắt buộc.
-- Một **nguồn thời gian**: đồng hồ hiện tại.
-- Một **nguồn sinh định danh hoặc ngẫu nhiên**.
-- Một **nơi lưu dữ liệu**: repository, cơ sở dữ liệu, tệp.
-- Một **kênh gửi thông báo**: email, HTTP, message broker.
-- Một **logger** hoặc bộ thu thập metrics.
+- A **configuration value**: passing threshold, required lesson set.
+- A **time source**: current clock.
+- An **ID or random generator**.
+- A **data store**: repository, database, file.
+- A **notification channel**: email, HTTP, message broker.
+- A **logger** or metrics collector.
 
-**Truyền sự phụ thuộc rõ ràng** nghĩa là thành phần sử dụng **nhận** những khả năng nó cần qua tham số hàm, đối tượng được khởi tạo hoặc một giao diện đã công bố; nó không âm thầm tự tìm và tự dựng mọi tài nguyên ở bên trong.
+**Explicit dependency passing** means a component **receives** the capabilities it needs via function parameters, constructor arguments, or a published interface, rather than silently discovering and constructing every resource internally.
 
-### 12.1. Ví dụ về sự phụ thuộc ẩn
+### 12.1. Example of a Hidden Dependency
 
 ```python
 from datetime import datetime, timezone
 
 
 def make_message_hidden(learner_id: str) -> str:
-    # Trực tiếp đọc đồng hồ thực ở bên trong.
+    # Directly reads the real clock inside.
     now = datetime.now(timezone.utc)
-    return f"{learner_id} lúc {now.isoformat()}"
+    return f"{learner_id} at {now.isoformat()}"
 ```
 
-Kết quả của cùng đầu vào `learner_id` khác nhau theo thời điểm chạy. Điều này không sai nếu chức năng cần thời gian hiện tại, nhưng làm kiểm thử mong đợi một chuỗi chính xác trở nên kém chủ động.
+The output for the same `learner_id` varies with execution time. That is fine if current time is required, yet it makes tests asserting an exact output string fragile.
 
-### 12.2. Truyền giá trị thời gian như một tham số
+### 12.2. Passing the Timestamp as a Parameter
 
 ```python
 from datetime import datetime, timezone
@@ -624,32 +624,32 @@ from datetime import datetime, timezone
 def make_message(
     learner_id: str, *, recorded_at: datetime
 ) -> str:
-    return f"{learner_id} lúc {recorded_at.isoformat()}"
+    return f"{learner_id} at {recorded_at.isoformat()}"
 
 
 fixed_time = datetime(2026, 1, 2, 9, 30, tzinfo=timezone.utc)
 assert make_message(
     "sv-01", recorded_at=fixed_time
-) == "sv-01 lúc 2026-01-02T09:30:00+00:00"
+) == "sv-01 at 2026-01-02T09:30:00+00:00"
 ```
 
-Hàm `make_message` giờ chỉ **định dạng dữ liệu được cung cấp**. Thành phần gọi hàm quyết định **thời điểm nào** được dùng và có thể truyền cùng một thời điểm trong nhiều bước của một giao dịch nghiệp vụ.
+`make_message` now solely **formats provided data**. The caller decides **which timestamp** is used and can pass the exact same timestamp across multiple steps of a business transaction.
 
-### 12.3. Hai cách đưa dependency vào
+### 12.3. Two Ways to Supply Dependencies
 
-| Cách | Ví dụ | Khi phù hợp |
+| Approach | Example | When appropriate |
 | --- | --- | --- |
-| Truyền **giá trị** | `recorded_at=datetime(...)` | Chỉ cần một dữ kiện ở lần gọi |
-| Truyền **khả năng/hành vi** | `clock.now()` hoặc `get_now()` | Hàm cần chủ động yêu cầu thời gian trong quá trình chạy |
-| Truyền **giao diện dịch vụ** | `repository.get/save` | Nhiều thao tác và trạng thái tài nguyên có vòng đời |
+| Pass a **value** | `recorded_at=datetime(...)` | Only a single datum is needed for the call |
+| Pass a **capability/behavior** | `clock.now()` or `get_now()` | The function must actively request time during execution |
+| Pass a **service interface** | `repository.get/save` | Multiple operations and stateful resource lifecycles |
 
-Không nên tiêm một hệ thống đối tượng lớn nếu chỉ cần một giá trị nguyên đơn giản. Mục tiêu là **giảm phụ thuộc ẩn**, không phải tăng độ trừu tượng bằng mọi giá.
+Do not inject a heavy object graph when a simple integer suffices. The goal is **reducing hidden dependencies**, not maximizing abstraction at all costs.
 
-## 13. Truyền một hàm như dependency
+## 13. Passing a Function as a Dependency
 
-Trong Python, hàm có thể được truyền như một giá trị. Đây là cách nhẹ để đưa hành vi thay thế vào thuật toán.
+In Python, functions are first-class values. Passing a function is a lightweight way to inject substitutable behavior into an algorithm.
 
-### 13.1. Truyền cách tính phí
+### 13.1. Passing a Pricing Strategy
 
 ```python
 from collections.abc import Callable, Iterable
@@ -673,11 +673,11 @@ assert total_cost(
 ) == 70
 ```
 
-Hàm `total_cost` không cần biết giá được lấy từ **dict, cache hay database**. Nó chỉ yêu cầu một hành vi: từ mã sản phẩm (ở đây là số nguyên) trả đơn giá nguyên.
+`total_cost` does not need to know whether prices come from a **dict, cache, or database**. It only expects a behavior: given an item ID (here an integer), return an integer unit price.
 
-Tuy nhiên, nếu `price_of` gọi mạng hoặc có tác động phụ, **hàm tổng hợp không còn thuần** trong thực thi thực tế; kết quả cũng có thể thay đổi giữa các lượt. Truyền dependency làm sự phụ thuộc rõ ràng hơn, không biến một tài nguyên ngoài thành hàm thuần.
+However, if `price_of` calls the network or has side effects, **the aggregate function is no longer pure** at runtime and outputs can vary across runs. Passing dependencies makes dependencies explicit; it does not turn an external resource into a pure function.
 
-### 13.2. Truyền chính sách thay vì dùng cờ khó hiểu
+### 13.2. Passing a Policy Instead of Confusing Flags
 
 ```python
 from collections.abc import Callable, Sequence
@@ -698,26 +698,26 @@ assert select_scores(
 ) == [75, 90]
 ```
 
-Đây là **truyền hành vi** (*higher-order function*), không nhất thiết là một hệ thống dependency injection phức tạp. Nó cho phép thuật toán duyệt dữ liệu tái sử dụng **quy tắc chọn** được truyền rõ từ bên ngoài.
+This is **passing behavior** (*higher-order function*), not necessarily a complex dependency injection framework. It lets the traversal algorithm reuse an explicitly passed **selection rule**.
 
-### 13.3. Hàm được truyền cũng có thể mang trạng thái
+### 13.3. Passed Callables Can Also Carry State
 
-Một closure có thể đọc/ghi biến được đóng trong phạm vi xung quanh; một callable object cũng có thể lưu bộ đếm hay cache. Vì vậy, **“nhận callback” không tự bảo đảm không có tác động phụ**. Nếu yêu cầu tính thuần hoặc thread-safety, phải quy định trong **hợp đồng của callback** và kiểm thử.
+A closure can read/write variables enclosed in surrounding scope; a callable object can hold counters or caches. Thus, **"accepting a callback" does not guarantee absence of side effects**. If purity or thread safety is required, specify it in the **callback's contract** and test it.
 
-## 14. Tình huống xuyên suốt: hoàn thành bài học với repository và đồng hồ
+## 14. Running Case Study: Completing a Lesson with a Repository and Clock
 
-Xét nghiệp vụ: học viên `sv-01` đánh dấu hoàn thành `logic-01`. Hệ thống cần:
+Consider the use case: learner `sv-01` marks `logic-01` completed. The system must:
 
-1. Kiểm tra mã bài nằm trong danh mục bài hợp lệ.
-2. Đọc tiến độ học viên hiện tại.
-3. Nếu bài đã hoàn thành, **không ghi lại** và không tăng phiên bản.
-4. Nếu chưa hoàn thành, tạo tiến độ mới với bài vừa thêm, thời điểm cập nhật và phiên bản tăng một.
-5. Yêu cầu kho lưu trữ ghi trạng thái mới, có kiểm tra phiên bản cũ.
+1. Verify the lesson ID exists in the valid lesson catalog.
+2. Read the learner's current progress.
+3. If the lesson is already completed, **do not write again** and do not increment the version.
+4. If not yet completed, build new progress adding the lesson, update timestamp, and increment version by one.
+5. Ask the repository to save the new state, checking the prior version.
 
-Một cách thiết kế khó kiểm thử là để hàm nghiệp vụ **tự kết nối DB** và **tự đọc đồng hồ hệ thống**:
+A hard-to-test design lets the business function **connect to the DB directly** and **read the system clock directly**:
 
 ```python
-# Phác thảo không nên dùng trực tiếp trong ứng dụng:
+# Sketch — avoid using directly in application logic:
 #
 # def complete_lesson_hidden(learner_id, lesson_id):
 #     db = create_production_connection()
@@ -726,12 +726,12 @@ Một cách thiết kế khó kiểm thử là để hàm nghiệp vụ **tự k
 #     ...
 #     db.save(...)
 #
-# Lỗi thiết kế: kết nối và thời gian bị ẩn trong hàm nghiệp vụ.
+# Design flaw: connection and clock are hidden inside business logic.
 ```
 
-Chúng ta sẽ truyền **repository** và **clock** qua tham số chỉ theo tên. Điều này không làm mất yêu cầu lưu dữ liệu, nhưng tách **quyết định nghiệp vụ** khỏi **cách cung cấp hạ tầng**.
+Instead, we pass **repository** and **clock** via keyword-only parameters. This preserves persistence requirements while separating **business decisions** from **infrastructure provisioning**.
 
-### 14.1. Định nghĩa bản ghi trạng thái bất biến
+### 14.1. Defining an Immutable State Record
 
 ```python
 from __future__ import annotations
@@ -749,16 +749,16 @@ class Progress:
     updated_at: datetime | None = None
 ```
 
-Trường `completed` sử dụng `frozenset` chứa các mã bài là chuỗi; vì vậy khi tạo trạng thái mới, các bài đã hoàn thành của phiên bản cũ không bị sửa tại chỗ. `version` sẽ hỗ trợ kiểm tra xung đột khi ghi. `updated_at` chỉ được thay khi có cập nhật thực sự.
+`completed` uses a `frozenset` of lesson-ID strings, so constructing a new state never mutates the previous version's completed lessons in place. `version` supports conflict detection on save. `updated_at` updates only when an actual change occurs.
 
-**Ranh giới mô hình:** đây là bản ghi minh họa, không phải toàn bộ mô hình quản lý tiến độ sản xuất. Ví dụ chưa chứa điểm, lịch sử nộp bài, phân quyền, thông tin khóa học hoặc quy tắc chứng nhận.
+**Model boundary:** this is an illustrative record, not a full production progress-tracking model. For instance, it omits grades, submission history, permissions, course metadata, and certificate rules.
 
-### 14.2. Định nghĩa khả năng cần thiết bằng `Protocol`
+### 14.2. Defining Required Capabilities via `Protocol`
 
 ```python
 class ProgressRepository(Protocol):
     def get(self, learner_id: str) -> Progress:
-        """Đọc tiến độ; ném KeyError khi không tồn tại."""
+        """Load progress; raise KeyError if missing."""
         ...
 
     def save(
@@ -767,24 +767,24 @@ class ProgressRepository(Protocol):
         *,
         expected_version: int,
     ) -> None:
-        """Ghi khi phiên bản hiện hành vẫn đúng expected_version.
+        """Persist if current version still matches expected_version.
 
-        Nếu xung đột phải báo lỗi; không âm thầm ghi đè.
+        Must raise an error on conflict; never silently overwrite.
         """
         ...
 
 
 class Clock(Protocol):
     def now(self) -> datetime:
-        """Trả thời điểm hiện tại."""
+        """Return current timestamp."""
         ...
 ```
 
-`ProgressRepository` và `Clock` mô tả **những thao tác nghiệp vụ cần**, không ràng buộc ngay với PostgreSQL, SQLite, API, file hay một thư viện đồng hồ cụ thể. Đây là cách **phụ thuộc vào giao diện** (*depend on abstractions*) ở quy mô vừa phải.
+`ProgressRepository` and `Clock` describe **the operations business logic needs**, without tying immediately to PostgreSQL, SQLite, an HTTP API, files, or a specific clock library. This is moderate-scale **dependency on abstractions**.
 
-Trong Python, `Protocol` hỗ trợ kiểm tra kiểu theo **cấu trúc**: đối tượng có các phương thức tương ứng có thể phù hợp mà không nhất thiết kế thừa trực tiếp. Điều này chủ yếu được các công cụ kiểu tĩnh sử dụng; **annotation không tự kiểm chứng hoàn toàn giao diện khi chạy**.
+In Python, `Protocol` supports **structural typing**: objects implementing matching methods satisfy the protocol without explicit inheritance. Static type checkers primarily enforce this; **annotations do not fully verify interface behavior at runtime**.
 
-### 14.3. Logic nghiệp vụ nhận dependency tường minh
+### 14.3. Business Logic Receiving Explicit Dependencies
 
 ```python
 def complete_lesson(
@@ -795,28 +795,28 @@ def complete_lesson(
     repository: ProgressRepository,
     clock: Clock,
 ) -> Progress:
-    """Ghi tiến độ mới; trả Progress đã lưu hoặc Progress hiện có.
+    """Record new progress; return saved or existing Progress.
 
-    Các dependency repository, clock do nơi gọi cung cấp.
+    repository and clock dependencies are supplied by the caller.
     """
     if not isinstance(learner_id, str) or not learner_id:
-        raise ValueError("learner_id không hợp lệ")
+        raise ValueError("Invalid learner_id")
     if (
         not isinstance(lesson_id, str)
         or not lesson_id
         or lesson_id not in catalog
     ):
-        raise ValueError("lesson_id không thuộc catalog")
+        raise ValueError("lesson_id not in catalog")
 
     current = repository.get(learner_id)
     if current.learner_id != learner_id:
-        raise ValueError("Repository trả sai learner_id")
+        raise ValueError("Repository returned mismatched learner_id")
     if not current.completed <= catalog:
-        raise ValueError("Dữ liệu tiến độ không phù hợp catalog")
+        raise ValueError("Progress data inconsistent with catalog")
     if current.version < 0:
-        raise ValueError("Phiên bản tiến độ không hợp lệ")
+        raise ValueError("Invalid progress version")
 
-    # Idempotent về trạng thái: không ghi lại nếu đã hoàn thành.
+    # State-level idempotency: do not re-save if already completed.
     if lesson_id in current.completed:
         return current
 
@@ -833,18 +833,18 @@ def complete_lesson(
     return proposed
 ```
 
-Đọc chữ ký ta biết ngay các đầu vào:
+Reading the signature immediately reveals all inputs:
 
-- `learner_id`, `lesson_id`: dữ liệu nghiệp vụ.
-- `catalog`: danh mục bài được phép hoàn thành.
-- `repository`: khả năng đọc/ghi tiến độ.
-- `clock`: nguồn cung cấp thời gian.
+- `learner_id`, `lesson_id`: business data.
+- `catalog`: allowed lesson catalog.
+- `repository`: progress persistence capability.
+- `clock`: time source.
 
-Phần `*` bắt buộc truyền các dependency **theo tên**, giúp tránh nhầm giữa những đối tượng đóng vai trò khác nhau.
+The `*` forces dependencies to be passed **by keyword**, preventing mix-ups across objects playing different roles.
 
-### 14.4. Bất biến và hậu điều kiện
+### 14.4. Invariants and Postconditions
 
-Đặt `C` là tập bài đã hoàn thành và `U` là tập mã bài hợp lệ. Nếu `C ⊆ U` và `x ∈ U` thì:
+Let `C` be the set of completed lessons and `U` be the valid catalog set. If `C ⊆ U` and `x ∈ U`, then:
 
 ```text
 C' = C ∪ {x}
@@ -852,15 +852,15 @@ C' = C ∪ {x}
 ⇒ C ⊆ C'.
 ```
 
-Do đó, phép cập nhật **không làm mất bài đã hoàn thành** và vẫn giữ các mã thuộc catalog. Nếu x đã thuộc C, kết quả `C' = C`; hàm không ghi để giữ đúng hợp đồng idempotent về nội dung và phiên bản.
+Hence the update **never loses previously completed lessons** and stays within the catalog. If x is already in C, `C' = C`; the function skips saving to uphold content and version idempotency.
 
-**Quan trọng:** việc gọi `repository.save` được thiết kế để báo xung đột phiên bản. Nếu cách hiện thực thật không thực hiện kiểm tra đó **nguyên tử**, lời gọi rõ ràng cũng không thể ngăn tình trạng mất cập nhật giữa nhiều tiến trình.
+**Important:** `repository.save` is designed to report version conflicts. If the real implementation does not perform that check **atomically**, explicit parameters alone cannot prevent lost updates across multiple processes.
 
-## 15. Hiện thực dependency và kiểm thử không cần cơ sở dữ liệu
+## 15. Implementing Dependencies and Testing Without a Database
 
-Một lợi ích của giao diện `ProgressRepository` là có thể cung cấp một **fake** lưu trong bộ nhớ cho kiểm thử. Fake mô phỏng hành vi thiết yếu, không cần kết nối DB thật.
+One benefit of `ProgressRepository` is providing an in-memory **fake** for testing. A fake simulates essential behavior without needing a live DB connection.
 
-### 15.1. Fake repository và đồng hồ cố định
+### 15.1. Fake Repository and Fixed Clock
 
 ```python
 class VersionConflict(Exception):
@@ -885,9 +885,9 @@ class InMemoryProgressRepository:
     ) -> None:
         current = self._records[progress.learner_id]
         if current.version != expected_version:
-            raise VersionConflict("Dữ liệu đã được cập nhật")
+            raise VersionConflict("Data was already updated")
         if progress.version != expected_version + 1:
-            raise ValueError("Phiên bản đề xuất không liên tiếp")
+            raise ValueError("Proposed version is not sequential")
         self._records[progress.learner_id] = progress
         self.save_calls += 1
 
@@ -902,11 +902,11 @@ class FixedClock:
         return self._instant
 ```
 
-Fake này là mô hình **tuần tự**. Hai thao tác “đọc phiên bản hiện hành” và “ghi” trong `save` **không được bảo vệ bằng khóa**; vì vậy nó **không phải** một repository an toàn cho nhiều luồng hoặc nhiều tiến trình. Mục tiêu là kiểm thử **hợp đồng nghiệp vụ** trước khi kiểm thử riêng adapter DB.
+This fake models **sequential** execution. The "read current version" and "write" steps inside `save` **are not lock-protected**; thus it is **not** thread-safe or multi-process-safe. Its purpose is testing the **business contract** before separately testing DB adapters.
 
-### 15.2. Kiểm thử đường thành công
+### 15.2. Testing the Success Path
 
-Các đoạn mã mục 15 giả sử những lớp ở mục 14 đã được định nghĩa trong cùng ngữ cảnh:
+Snippets in Section 15 assume the Section 14 definitions exist in the same context:
 
 ```python
 catalog = frozenset({"cs-01", "logic-01", "db-01"})
@@ -936,9 +936,9 @@ assert repo.save_calls == 1
 assert clock.calls == 1
 ```
 
-Kiểm thử không phải **giả vờ sửa đồng hồ hệ điều hành**. Ta chỉ truyền vào một đối tượng `FixedClock` trả thời điểm đã định, do đó kết quả chính xác, lặp lại được.
+Tests do not need to **fake or patch the OS clock**. Passing a `FixedClock` returning a fixed timestamp yields exact, repeatable results.
 
-### 15.3. Kiểm thử tính idempotent
+### 15.3. Testing Idempotency
 
 ```python
 same = complete_lesson(
@@ -950,13 +950,13 @@ same = complete_lesson(
 )
 
 assert same is updated
-assert repo.save_calls == 1    # Không có lần ghi thứ hai.
-assert clock.calls == 1       # Không lấy thời gian mới nếu không đổi.
+assert repo.save_calls == 1    # No second write.
+assert clock.calls == 1       # Did not fetch new time when unchanged.
 ```
 
-Đây là **idempotency của phép chuyển trạng thái** với cùng bài đã hoàn thành. Nó không có nghĩa toàn hệ thống tự đạt **exactly-once processing** khi mạng lỗi; việc gửi sự kiện và xác nhận vẫn cần thiết kế độc lập.
+This is **idempotency of the state transition** for an already-completed lesson. It does not mean the whole system automatically achieves **exactly-once processing** under network failures; event emission and acknowledgments still require separate design.
 
-### 15.4. Kiểm thử đầu vào sai trước khi đụng vào repository
+### 15.4. Testing Invalid Input Before Touching the Repository
 
 ```python
 reads_before = repo.read_calls
@@ -972,15 +972,15 @@ try:
 except ValueError:
     pass
 else:
-    raise AssertionError("Phải từ chối bài không thuộc catalog")
+    raise AssertionError("Must reject lesson not in catalog")
 
 assert repo.read_calls == reads_before
 assert repo.save_calls == 1
 ```
 
-Kết quả kiểm thử cho thấy **xác thực dữ liệu trước truy cập hạ tầng** giúp giảm tác động không cần thiết. Tùy nghiệp vụ, vẫn có những kiểm tra phải làm **sau khi đọc** dữ liệu hiện tại.
+The test confirms that **validating inputs before touching infrastructure** avoids unnecessary I/O. Depending on the domain, some checks must still occur **after reading** current state.
 
-### 15.5. Đồng hồ hệ thống chỉ được đưa vào ở ranh giới
+### 15.5. System Clock Supplied Only at the Boundary
 
 ```python
 class SystemClock:
@@ -988,22 +988,22 @@ class SystemClock:
         return datetime.now(timezone.utc)
 ```
 
-Trong ứng dụng thật, nơi lắp ghép các thành phần (*composition root*) có thể chọn `SystemClock`. Trong kiểm thử, thay bằng `FixedClock` mà **không cần sửa `complete_lesson`**.
+In production, the **composition root** selects `SystemClock`. In tests, it swaps in `FixedClock` **without changing `complete_lesson`**.
 
-## 16. Dependency injection là cách cung cấp phụ thuộc, không chỉ một thư viện
+## 16. Dependency Injection Is a Way of Providing Dependencies, Not Just a Library
 
-**Dependency injection (DI)** nghĩa là một thành phần **nhận** các dependency nó cần từ phía bên ngoài thay vì tự tạo hoặc tự tìm ngầm bên trong. Có nhiều dạng:
+**Dependency injection (DI)** means a component **receives** needed dependencies from outside rather than creating or looking them up implicitly inside. Common forms include:
 
-| Dạng | Cách thực hiện | Phù hợp khi |
+| Form | How it works | When appropriate |
 | --- | --- | --- |
-| **Function/parameter injection** | Truyền `repository=...` vào lời gọi | Hàm thuần hoặc hàm nghiệp vụ ít trạng thái |
-| **Constructor injection** | Truyền dependency khi khởi tạo đối tượng | Một service sử dụng cùng dependency qua nhiều phương thức |
-| **Setter/property injection** | Gán dependency sau khi tạo đối tượng | Cần cấu hình thay thế, nhưng phải kiểm soát trạng thái chưa sẵn sàng |
-| **Factory injection** | Truyền khả năng tạo tài nguyên khi cần | Mỗi tác vụ cần phiên tài nguyên riêng |
+| **Function/parameter injection** | Pass `repository=...` at call time | Pure or lightly stateful business functions |
+| **Constructor injection** | Pass dependencies when instantiating an object | A service reuses the same dependencies across methods |
+| **Setter/property injection** | Assign dependencies after object creation | Swappable config, though uninitialized state must be guarded |
+| **Factory injection** | Pass a capability to create resources on demand | Each task needs its own resource session |
 
-Không nhất thiết phải dùng một **DI container** hoặc framework để có DI. Một lời gọi Python cung cấp `repository` và `clock` đúng cách đã là dạng DI.
+You do not need a **DI container** or framework to practice DI. A Python call supplying `repository` and `clock` cleanly is already DI.
 
-### 16.1. Constructor injection cho service
+### 16.1. Constructor Injection for a Service
 
 ```python
 class ProgressService:
@@ -1031,9 +1031,9 @@ service = ProgressService(repo, clock, catalog)
 assert service.complete("sv-01", "logic-01") == updated
 ```
 
-Các dependency được lưu trong đối tượng service, rồi các phương thức dùng lại. **Không cần truyền cả repository và clock ở từng lời gọi phương thức** nếu chúng là phụ thuộc ổn định của service.
+Dependencies live inside the service instance and are reused across method calls. **Callers do not need to pass `repository` and `clock` on every call** when they are stable dependencies of the service.
 
-### 16.2. Sơ đồ quan hệ
+### 16.2. Relationship Diagram
 
 ```mermaid
 flowchart TD
@@ -1043,38 +1043,38 @@ flowchart TD
     SERVICE --> LOGIC["complete_lesson"]
     LOGIC --> IREPO["ProgressRepository (Protocol)"]
     LOGIC --> ICLOCK["Clock (Protocol)"]
-    REPO -. thực hiện .-> IREPO
-    CLOCK -. thực hiện .-> ICLOCK
+    REPO -. implements .-> IREPO
+    CLOCK -. implements .-> ICLOCK
 ```
 
-Sơ đồ phân biệt **logic sử dụng giao diện** với **thành phần cụ thể thực hiện giao diện**. Các mũi tên không có nghĩa mọi đối tượng đều chạy trong một tiến trình hoặc mọi chức năng đều cần lớp đối tượng phức tạp.
+The diagram separates **logic consuming interfaces** from **concrete implementations**. Arrows do not imply all objects live in one process or every feature requires heavy class hierarchies.
 
-### 16.3. Đừng đặt dependency ở nơi không có trách nhiệm
+### 16.3. Do Not Inject Dependencies Where There Is No Responsibility
 
-Ví dụ hàm `completion_rate` chỉ cần hai số. Nếu bắt nó nhận `repository`, `logger`, `http_client` và `clock` để “đồng nhất với framework”, giao diện trở nên cồng kềnh và làm tăng phụ thuộc vô ích.
+For instance, `completion_rate` only needs two numbers. Forcing it to take `repository`, `logger`, `http_client`, and `clock` to "match a framework" bloats its interface and creates useless coupling.
 
-**Nguyên tắc:** truyền **đúng khả năng tối thiểu** cần cho nhiệm vụ; những giá trị đã có không nên bị biến thành service chỉ để giống một mẫu kiến trúc.
+**Principle:** pass the **minimum capabilities** needed for the task; existing values should not be turned into services just to mimic an architectural pattern.
 
-## 17. Composition root: nơi lắp ghép hạ tầng với logic
+## 17. Composition Root: Wiring Infrastructure to Logic
 
-**Composition root** là ranh giới ở đó chương trình chọn các hiện thực cụ thể, khởi tạo tài nguyên và nối chúng với các hàm/service nghiệp vụ.
+The **composition root** is the boundary where the program selects concrete implementations, initializes resources, and connects them to business functions/services.
 
-Trong một ứng dụng:
+In an application:
 
 ```text
-Khởi động ứng dụng
+Application startup
     |
-    +-- Đọc cấu hình, xác nhận biến môi trường
-    +-- Tạo kết nối/adapter repository
-    +-- Tạo nguồn thời gian, logger, HTTP client
-    +-- Lắp ProgressService(repository, clock, catalog)
-    +-- Chạy handler/API/job
-    +-- Đóng tài nguyên khi kết thúc
+    +-- Read config, validate environment variables
+    +-- Create repository connections/adapters
+    +-- Create clock, logger, HTTP client
+    +-- Assemble ProgressService(repository, clock, catalog)
+    +-- Run handlers/APIs/jobs
+    +-- Close resources on shutdown
 ```
 
-Hàm nghiệp vụ chỉ thấy những dependency **đã được cung cấp**, không cần biết cách đọc mật khẩu DB từ môi trường, cách mở kết nối hay cách đăng ký logger.
+Business functions see only **provided dependencies**, without needing to know how to read DB passwords from the environment, open connections, or configure loggers.
 
-### 17.1. Ví dụ chạy cục bộ không cần DB thật
+### 17.1. Running Locally Without a Real DB
 
 ```python
 def run_example() -> Progress:
@@ -1099,14 +1099,14 @@ def run_example() -> Progress:
 assert "logic-01" in run_example().completed
 ```
 
-**Chỉ vì có composition root không có nghĩa dependency phải là global**. Một hàm khởi tạo có thể tạo các đối tượng cần thiết và truyền chúng trực tiếp vào những phần của chương trình sở hữu vòng đời phù hợp.
+**Having a composition root does not mean dependencies must be global.** An initialization function can create the needed objects and pass them directly to components with matching lifecycles.
 
-### 17.2. Nơi cấp phát cũng là nơi cân nhắc giải phóng
+### 17.2. Where Resources Are Allocated Is Also Where Disposal Must Be Planned
 
-Kết nối DB, HTTP client, tệp hay transaction không chỉ là tham số: chúng có **vòng đời tài nguyên**.
+DB connections, HTTP clients, files, and transactions are not mere parameters: they have **resource lifecycles**.
 
 ```python
-# Phác thảo: có thể dùng context manager của thư viện thật.
+# Sketch: use the real library's context manager.
 #
 # with open_repository(config) as repository:
 #     service = ProgressService(
@@ -1116,16 +1116,16 @@ Kết nối DB, HTTP client, tệp hay transaction không chỉ là tham số: c
 #     )
 #     handle_requests(service)
 #
-# Khi rời with, repository được đóng theo hợp đồng của adapter.
+# Exiting `with` closes the repository per the adapter's contract.
 ```
 
-Không nên tạo một kết nối mới cho mỗi phép tính đơn giản hoặc giữ mãi một phiên giao dịch trong một singleton toàn cục nếu vòng đời đó không phù hợp với tài nguyên và cách chạy đồng thời.
+Do not open a new connection per simple calculation, nor hold a single transaction open inside a global singleton if that lifecycle breaks concurrency or resource cleanup.
 
-## 18. Hàm trả về kết quả, hay tự thực hiện hành động?
+## 18. Should a Function Return a Result or Perform an Action Directly?
 
-Đôi khi nên tách một hàm **quyết định việc phải làm** khỏi một hàm **thực hiện tác động bên ngoài**.
+Sometimes it helps to separate a function **deciding what to do** from a function **executing the external effect**.
 
-Ví dụ:
+For example:
 
 ```python
 from dataclasses import dataclass
@@ -1144,44 +1144,44 @@ def compose_notification(
 ) -> Notification:
     return Notification(
         learner_id=learner_id,
-        subject="Hoàn thành bài học",
-        message=f"Bạn đã hoàn thành: {lesson_title}",
+        subject="Lesson completed",
+        message=f"You have completed: {lesson_title}",
     )
 
 
 notification = compose_notification(
-    "sv-01", "Logic mệnh đề"
+    "sv-01", "Propositional Logic"
 )
 assert notification.learner_id == "sv-01"
-assert "Logic mệnh đề" in notification.message
+assert "Propositional Logic" in notification.message
 ```
 
-Hàm `compose_notification` **trả về dữ liệu mô tả thông báo**, không gửi email. Một thành phần khác có thể quyết định gửi qua email, ghi vào queue hoặc lưu làm lịch sử.
+`compose_notification` **returns data describing the notification** without sending an email. Another component can decide to send it via email, push it to a queue, or store it in history.
 
-### 18.1. Lợi ích của việc tách
+### 18.1. Benefits of Separating Decision from Execution
 
-- Logic tạo nội dung có thể kiểm thử chỉ bằng **đầu vào và đầu ra**.
-- Thành phần gửi có thể được thay thế theo môi trường.
-- Khi gửi lỗi, chương trình còn có **một mô tả thông báo** để retry hoặc ghi nhận.
-- Có thể chuẩn hóa bước kiểm tra quyền, giới hạn và logging ở ranh giới I/O.
+- Content-generation logic is testable purely by **inputs and outputs**.
+- The delivery component can be swapped per environment.
+- When delivery fails, the program holds a **notification descriptor** ready to retry or log.
+- Permission checks, rate limits, and logging can be standardized at the I/O boundary.
 
-### 18.2. Không thể hoàn tác tác động bên ngoài bằng gán lại biến
+### 18.2. You Cannot Undo External Effects by Rebinding Variables
 
-Giả sử hàm gửi email thành công rồi phát sinh ngoại lệ khi cập nhật DB. Việc tạo lại một đối tượng `Progress` cũ **không thu hồi email đã gửi**.
+Suppose an email sends successfully and then the DB update raises an exception. Recreating an old `Progress` object **does not recall the sent email**.
 
-Khi một quy trình cần đồng bộ nhiều hệ thống, có thể phải dùng **transaction**, *outbox pattern*, tác vụ bù trừ hoặc idempotency key. DI giúp **nhìn thấy và thay thế dependency**, nhưng **không tự bảo đảm tính nguyên tử xuyên DB và mạng**.
+When a workflow must coordinate multiple systems, you may need **transactions**, the *outbox pattern*, compensating actions, or idempotency keys. DI makes dependencies **visible and swappable**, yet **does not automatically ensure atomicity across DB and network**.
 
-## 19. Ngoại lệ, kết quả không tìm thấy và lỗi hạ tầng
+## 19. Exceptions, Not-Found Results, and Infrastructure Errors
 
-Hàm có thể thất bại vì ba nhóm nguyên nhân khác nhau:
+A function can fail for three distinct groups of reasons:
 
-1. **Đầu vào sai hợp đồng:** mã bài rỗng, tỷ lệ không hợp lệ, kích thước âm.
-2. **Kết quả hợp lệ nhưng không tồn tại:** tìm học viên không có trong một tập dữ liệu, tìm phần tử không thấy.
-3. **Lỗi vận hành:** hết kết nối DB, timeout mạng, ghi dữ liệu xung đột hoặc bị từ chối quyền truy cập.
+1. **Invalid inputs per contract:** empty lesson ID, out-of-range rate, negative size.
+2. **Valid query, missing item:** searching for a learner absent from a dataset, element not found.
+3. **Operational errors:** exhausted DB connections, network timeouts, write conflicts, permission denied.
 
-Không nên gộp mọi trường hợp thành `return None` nếu điều đó khiến người gọi không biết có nên **hiển thị “không tìm thấy”**, **sửa dữ liệu** hay **thử lại**.
+Do not collapse all cases into `return None` if callers then cannot tell whether to **display "not found,"** **fix input data**, or **retry**.
 
-### 19.1. Ví dụ giá trị tùy chọn cho tìm kiếm
+### 19.1. Example Optional Value for Search
 
 ```python
 def find_first(
@@ -1197,47 +1197,47 @@ assert find_first(["A", "B"], "B") == 1
 assert find_first(["A", "B"], "C") is None
 ```
 
-`None` ở đây có nghĩa **không thấy phần tử**, không có I/O hoặc lỗi hạ tầng. Nếu danh sách không hợp lệ thì cần xác định riêng chính sách kiểm tra.
+Here `None` means **element not found**, with no I/O or infrastructure errors involved. If the list itself might be invalid, specify a separate validation policy.
 
-### 19.2. Không giả định ghi thất bại đồng nghĩa chưa ghi
+### 19.2. Do Not Assume Write Failure Means Nothing Was Written
 
-Một yêu cầu ghi DB qua mạng có thể **đã được máy chủ chấp nhận** nhưng client mất phản hồi. Khi đó, việc bắt ngoại lệ và retry mù quáng có thể tạo **bản ghi trùng** hoặc phát nhiều sự kiện.
+A DB write over the network might **have been accepted by the server** before the client lost the response. Catching the error and retrying blindly can create **duplicate records** or emit multiple events.
 
-Cần thiết kế **idempotency**, kiểm tra trạng thái hiện tại, định danh yêu cầu hoặc transaction tùy loại thao tác. Một giao diện repository tốt nên công bố **ngữ nghĩa lỗi và retry** trong hợp đồng, không chỉ tên phương thức `save`.
+Design **idempotency**, current-state checks, request identifiers, or transactions depending on the operation. A solid repository interface documents **error and retry semantics** in its contract, not merely the method name `save`.
 
-### 19.3. Không nuốt mọi ngoại lệ
+### 19.3. Do Not Swallow All Exceptions
 
 ```python
-# Nguy hiểm nếu không rõ ngữ nghĩa:
+# Dangerous if semantics are unclear:
 # try:
 #     repository.save(progress)
 # except Exception:
 #     return progress
 #
-# Trả "thành công" dù save có thể thất bại.
+# Reports "success" even though save may have failed.
 ```
 
-Chỉ bắt những nhóm lỗi có cách xử lý xác định. Nếu không có cách phục hồi, nên để ngoại lệ đi lên lớp ứng dụng phù hợp, nơi có thể ghi log và trả phản hồi lỗi chính xác.
+Catch only error categories with a defined recovery path. If there is no safe recovery, let the exception propagate to an appropriate application layer to log and return an accurate error response.
 
-## 20. Trạng thái phiên bản và cập nhật đồng thời
+## 20. Versioned State and Concurrent Updates
 
-Hai yêu cầu có thể đọc cùng một tiến độ `version=7`, rồi tính hai trạng thái mới khác nhau:
+Two requests can read the same progress `version=7` and compute two different new states:
 
 ```text
-Trạng thái ban đầu: {cs-01}, version 7
+Initial state: {cs-01}, version 7
 
-A đọc version 7, thêm logic-01 -> đề xuất version 8
-B đọc version 7, thêm db-01    -> đề xuất version 8
+A reads version 7, adds logic-01 -> proposes version 8
+B reads version 7, adds db-01    -> proposes version 8
 
-Nếu B ghi đè sau A:
-  thay đổi logic-01 có thể bị mất.
+If B overwrites after A:
+  the logic-01 update can be lost.
 ```
 
-Đối tượng `Progress` bất biến giúp mỗi yêu cầu giữ được **bản trạng thái riêng**, nhưng không giải quyết việc **ai được ghi phiên bản mới vào nơi lưu trữ chính thức**.
+An immutable `Progress` object gives each request its **own state snapshot**, yet does not solve **who is allowed to commit the next version to official storage**.
 
-### 20.1. Hợp đồng kiểm tra phiên bản tại DB
+### 20.1. Version-Checking Contract in the DB
 
-Ví dụ lệnh SQL mang tính minh họa:
+Illustrative SQL statement:
 
 ```sql
 UPDATE course_progress
@@ -1248,89 +1248,89 @@ WHERE learner_id = :learner_id
   AND version = :expected_version;
 ```
 
-Repository cần kiểm tra **số hàng được cập nhật**. Nếu 0, phải phân biệt bản ghi không có hoặc có xung đột phiên bản theo hợp đồng; không được coi đó là thành công.
+The repository must check the **number of updated rows**. If 0, distinguish missing record from version conflict per the contract; never treat 0 updated rows as success.
 
-Trong một transaction phù hợp, điều kiện `version = expected_version` và thao tác tăng phiên bản được thực thi cùng **một câu lệnh cập nhật nguyên tử** ở DB. Mã fake ở mục 15 chỉ mô phỏng việc kiểm tra phiên bản **trong một luồng tuần tự**.
+Inside an appropriate transaction, `version = expected_version` and incrementing the version execute together as **one atomic DB update**. The Section 15 fake only simulates version checking **in a single sequential thread**.
 
-### 20.2. Cách xử lý xung đột
+### 20.2. Handling Conflicts
 
-Nếu một thao tác có thể áp dụng lại:
+If an operation can be reapplied:
 
-1. Đọc lại trạng thái mới.
-2. Kiểm tra yêu cầu đã được áp dụng hay chưa.
-3. Nếu chưa, tính một trạng thái đề xuất từ phiên bản mới.
-4. Thử ghi theo chính sách số lần retry và timeout.
+1. Reload the latest state.
+2. Check whether the request has already been applied.
+3. If not, compute a new proposed state from the fresh version.
+4. Attempt to save under bounded retry and timeout policies.
 
-Việc thử lại phải xét **tác động phụ**: nếu gửi email trước bước ghi, retry có thể gửi nhiều lần. Cần đặt ranh giới transaction và thông báo đúng vị trí.
+Retries must account for **side effects**: if an email was sent before saving, retrying can send multiple emails. Place transaction and notification boundaries carefully.
 
-### 20.3. Sự phụ thuộc rõ ràng không tự đồng nghĩa thread-safe
+### 20.3. Explicit Dependencies Do Not Guarantee Thread Safety
 
-Ngay cả khi một service nhận `repository` và `clock` qua constructor, việc chia sẻ **một đối tượng repository không an toàn giữa nhiều luồng** vẫn có thể gây lỗi. Hợp đồng DI phải làm rõ:
+Even when a service receives `repository` and `clock` via constructor injection, sharing **one non-thread-safe repository across threads** can still corrupt state. DI contracts must clarify:
 
-- Dependency có thể được **chia sẻ** hay phải tạo riêng cho từng request?
-- Có **trạng thái mutable** nội bộ không?
-- Việc đọc/ghi có **đồng bộ** hoặc có ràng buộc transaction không?
-- Vòng đời dependency kết thúc khi nào?
+- Can the dependency be **shared**, or must it be created per request?
+- Does it hold internal **mutable state**?
+- Are reads/writes **synchronized** or transactionally scoped?
+- When does the dependency's lifecycle end?
 
-## 21. Ranh giới mô-đun: công bố giao diện, giấu chi tiết hiện thực
+## 21. Module Boundaries: Expose Interfaces, Hide Implementations
 
-**Mô-đun** là một đơn vị tổ chức mã, thường gom những hàm, lớp, hằng số liên quan và cho phép các phần khác **import**. Trong Python, một tệp `.py` thường là một module. Nhưng “đã tách thành nhiều tệp” **không tự tạo thiết kế tốt**; điều quan trọng là trách nhiệm và hướng phụ thuộc.
+A **module** is a code organization unit grouping related functions, classes, and constants that other parts **import**. In Python, a `.py` file is typically a module. Yet "splitting into many files" **does not automatically produce good design**; what matters is responsibility and dependency direction.
 
-Một cách phân trách nhiệm cho ví dụ tiến độ:
+One responsibility split for the progress example:
 
-| Thành phần khái niệm | Trách nhiệm chính |
+| Conceptual component | Primary responsibility |
 | --- | --- |
-| `domain` | Quy tắc hoàn thành bài, bất biến tiến độ |
-| `ports` | Giao diện `ProgressRepository`, `Clock` |
-| `adapters` | Hiện thực đọc/ghi DB, đồng hồ, HTTP, logger |
-| `application` | Điều phối thao tác, lỗi, transaction theo use case |
-| `entrypoint` | Tạo dependency thật, khởi động ứng dụng, xử lý request |
+| `domain` | Lesson completion rules, progress invariants |
+| `ports` | `ProgressRepository`, `Clock` interfaces |
+| `adapters` | Concrete DB, clock, HTTP, logger implementations |
+| `application` | Orchestrating operations, errors, transactions per use case |
+| `entrypoint` | Creating concrete dependencies, starting the app, handling requests |
 
-Đây là **sơ đồ trách nhiệm minh họa**, không phải yêu cầu phải tạo các thư mục hoặc tệp tương ứng cho mọi dự án. Với chương trình nhỏ, một module có các hàm được đặt tên tốt có thể rõ ràng hơn một hệ thống nhiều lớp.
+This is an **illustrative responsibility map**, not a mandate to create matching directories or files in every project. For small programs, one module with well-named functions can be clearer than many layers.
 
-### 21.1. Tránh import vòng
+### 21.1. Avoiding Circular Imports
 
-Nếu A import B, B lại import A để dùng một hàm khởi tạo, việc tải module có thể gặp lỗi **module đang khởi tạo dở**. Một dấu hiệu thiết kế cần xem xét là logic nghiệp vụ phải import module “khởi động ứng dụng” chỉ để lấy repository hoặc cấu hình.
+If A imports B and B imports A to call an initialization helper, module loading can fail with a **partially initialized module** error. A design smell worth checking is business logic importing the "application startup" module just to grab a repository or configuration.
 
-Cách tách đơn giản:
+A clean separation:
 
 ```text
 entrypoint -> application -> domain/ports
 entrypoint -> adapters    -> ports
 
-domain và ports không import entrypoint
+domain and ports do not import entrypoint
 ```
 
-**Hướng phụ thuộc** rõ hơn khi các thành phần cụ thể dựa vào giao diện do phần nghiệp vụ công bố, thay vì phần nghiệp vụ tự import mọi adapter cụ thể.
+**Dependency direction** is cleaner when concrete components depend on interfaces published by business logic, rather than business logic importing every concrete adapter.
 
-### 21.2. Đừng thực hiện I/O nặng khi import module
+### 21.2. Do Not Perform Heavy I/O at Module Import Time
 
 ```python
-# Tránh đặt hành động này ở cấp module nếu chỉ import:
+# Avoid placing this at module top level if only importing:
 #
 # repository = connect_to_production_database()
 # start_background_worker()
 #
-# Việc import trong một bài kiểm thử cũng có thể mở DB
-# hoặc khởi động worker ngoài ý muốn.
+# Merely importing in a test could open a DB connection
+# or start a worker unexpectedly.
 ```
 
-Nên lắp dependency và thực hiện hành động khởi động **một cách tường minh ở entrypoint**. Một script độc lập thường dùng:
+Assemble dependencies and trigger startup actions **explicitly at the entrypoint**. A standalone script commonly uses:
 
 ```python
 def main() -> None:
-    print("Khởi động chương trình theo cấu hình cụ thể")
+    print("Starting program with concrete configuration")
 
 
 if __name__ == "__main__":
     main()
 ```
 
-Đoạn mã chỉ minh họa **guard cho script**; trong một server hoặc framework, entrypoint có thể do framework gọi theo cách khác. Guard không có tác dụng biến mọi I/O thành an toàn nếu mã import khác đã gây tác động phụ.
+This snippet illustrates a **script guard**; in a server or framework, the entrypoint may be invoked differently. The guard does not make I/O safe if other imported modules already executed top-level side effects.
 
-## 22. Cấu hình, bí mật và nguồn thời gian cũng là dependency
+## 22. Configuration, Secrets, and Time Sources Are Also Dependencies
 
-Không phải dependency nào cũng nên là đối tượng phức tạp. Cấu hình thường có thể được **xác thực một lần ở ranh giới** rồi truyền cho các hàm sử dụng:
+Not every dependency should be a complex service object. Configuration can often be **validated once at the boundary** and passed to functions that use it:
 
 ```python
 from dataclasses import dataclass
@@ -1356,42 +1356,42 @@ policy = GradingPolicy(pass_threshold=60.0, max_attempts=3)
 assert classify_attempt(75.0, policy=policy) == "passed"
 ```
 
-**Giới hạn ví dụ:** hàm `classify_attempt` chỉ dùng ngưỡng `pass_threshold`, chưa thực thi quy tắc `max_attempts`. Trong ứng dụng thực, nơi tạo `GradingPolicy` phải kiểm tra `0≤pass_threshold≤100`, `max_attempts≥0`, các kiểu dữ liệu và chính sách làm tròn.
+**Example limitation:** `classify_attempt` only uses `pass_threshold` and does not enforce `max_attempts`. In a real app, whoever constructs `GradingPolicy` must validate `0≤pass_threshold≤100`, `max_attempts≥0`, types, and rounding rules.
 
-### 22.1. Truyền dữ liệu hợp lệ thay vì đọc môi trường mọi nơi
+### 22.1. Pass Validated Data Instead of Reading Environment Variables Everywhere
 
-Một mô-đun nghiệp vụ không nên gọi `os.getenv("PASS_THRESHOLD")` ở từng lời gọi nếu giá trị đó là **cấu hình ổn định của ứng dụng**. Cách dễ quản lý hơn:
+A business module should not call `os.getenv("PASS_THRESHOLD")` on every invocation if that value is **stable application config**. A more manageable flow:
 
-1. Entry point đọc biến môi trường.
-2. Kiểm tra có tồn tại, kiểu và miền hợp lệ.
-3. Tạo một bản ghi cấu hình.
-4. Truyền cấu hình cho phần dùng nó.
+1. Entrypoint reads environment variables.
+2. Validates presence, types, and valid ranges.
+3. Builds a config record.
+4. Passes config to components needing it.
 
-Nếu ứng dụng có **cấu hình động**, cần quy định rõ thời điểm đọc phiên bản mới và cách đồng bộ; không thể giả định mọi tham chiếu tự nhìn thấy một bản chụp nhất quán.
+If the app uses **dynamic configuration**, specify when new versions are read and how updates synchronize; never assume every reference automatically sees a consistent snapshot.
 
-### 22.2. Không đưa bí mật vào log hoặc thông báo lỗi
+### 22.2. Do Not Put Secrets in Logs or Error Messages
 
-Credential, token và khóa API là dữ liệu nhạy cảm. Nếu phải được cung cấp cho adapter:
+Credentials, tokens, and API keys are sensitive data. When supplied to an adapter:
 
-- Giới hạn **phạm vi** thành phần có quyền truy cập.
-- Không in, serialize hoặc ghi log nguyên văn bí mật.
-- Ưu tiên dịch vụ quản lý bí mật và cơ chế làm mới phù hợp.
-- Không giấu việc dùng credential sâu trong hàm tính toán không liên quan.
+- Limit the **scope** of components permitted to access them.
+- Never print, serialize, or log raw secrets.
+- Prefer secret managers and proper rotation mechanisms.
+- Never bury credential usage inside unrelated computation functions.
 
-DI giúp biết **thành phần nào nhận khả năng truy cập**, nhưng không tự thực hiện phân quyền, mã hóa hay lưu trữ bí mật an toàn.
+DI clarifies **which component receives access**, though it does not itself enforce authorization, encryption, or secure secret storage.
 
-## 23. Dependency injection, service locator và biến toàn cục
+## 23. Dependency Injection, Service Locators, and Globals
 
-So sánh hai cách một hàm tìm repository:
+Compare two ways a function locates a repository:
 
 ```python
-# Cách phụ thuộc ẩn (phác thảo):
+# Hidden dependency approach (sketch):
 #
 # def complete_hidden(learner_id, lesson_id):
 #     repo = global_services.get("progress_repository")
 #     ...
 
-# Cách phụ thuộc tường minh:
+# Explicit dependency approach:
 #
 # def complete_explicit(
 #     learner_id, lesson_id, *, repository: ProgressRepository
@@ -1399,32 +1399,32 @@ So sánh hai cách một hàm tìm repository:
 #     ...
 ```
 
-**Service locator** là mô hình nơi một thành phần tìm dependency từ một kho dịch vụ chung. Nó có thể hợp lệ ở một số điểm khởi tạo hạ tầng, nhưng nếu **mọi hàm nghiệp vụ gọi bộ tìm dịch vụ toàn cục**, chữ ký hàm không còn thể hiện nó thật sự cần gì.
+A **service locator** is a pattern where a component fetches dependencies from a central registry. It may have a role at certain infrastructure bootstrap points, yet if **every business function queries a global service registry**, signatures stop showing what functions actually require.
 
-### 23.1. Tác hại của dependency ẩn
+### 23.1. Harms of Hidden Dependencies
 
-- Người đọc chữ ký không biết hàm truy cập DB hoặc clock.
-- Kiểm thử cần sửa hoặc vá (*patch*) trạng thái toàn cục.
-- Thứ tự chạy kiểm thử có thể ảnh hưởng nhau.
-- Khó có hai bản cấu hình khác nhau trong cùng một tiến trình.
-- Vòng đời tài nguyên không rõ ràng.
+- Reading the signature does not reveal DB or clock access.
+- Tests must mutate or *patch* global state.
+- Test execution order can leak state across tests.
+- Running two distinct configurations in one process becomes hard.
+- Resource lifecycles become unclear.
 
-### 23.2. Không phải biến toàn cục nào cũng xấu
+### 23.2. Not Every Global Variable Is Bad
 
-Một hằng số bất biến như `MAX_SCORE = 100` dùng để mô tả **quy tắc cố định** có thể hoàn toàn hợp lý ở cấp module. Vấn đề là **trạng thái hoặc khả năng bên ngoài bị phụ thuộc ngầm**, nhất là những dependency cần thay theo môi trường, yêu cầu hoặc kiểm thử.
+An immutable constant like `MAX_SCORE = 100` expressing a **fixed domain rule** can be completely reasonable at module scope. The problem is **implicitly depending on mutable state or external capabilities**, especially dependencies that vary by environment, request, or test.
 
-Không nhất thiết tiêm mọi phép toán toán học hoặc hằng số chuẩn. Phân biệt **phụ thuộc gây tác động/có cấu hình** với **khái niệm ổn định, không thay đổi**.
+You do not need to inject standard math operators or fixed constants. Distinguish **effectful/configurable dependencies** from **stable, unchanging concepts**.
 
-## 24. Giá trị trả về và tác động phụ trong thuật toán đệ quy
+## 24. Return Values and Side Effects in Recursive Algorithms
 
-Đệ quy cũng sử dụng tham số để **mang trạng thái từng bài toán con** và giá trị trả về để **ghép kết quả**.
+Recursion also uses parameters to **carry subproblem state** and return values to **combine results**.
 
-### 24.1. Truyền kích thước bài toán con
+### 24.1. Passing Subproblem Size
 
 ```python
 def factorial(n: int) -> int:
     if isinstance(n, bool) or not isinstance(n, int) or n < 0:
-        raise ValueError("n phải là số nguyên không âm")
+        raise ValueError("n must be a non-negative integer")
     if n == 0:
         return 1
     return n * factorial(n - 1)
@@ -1434,19 +1434,19 @@ assert factorial(0) == 1
 assert factorial(5) == 120
 ```
 
-Mỗi lời gọi có **tham số n cục bộ** và trả kết quả của bài toán con. Trong mô hình số học đơn vị chi phí, thời gian `T(n)=T(n-1)+Θ(1)=Θ(n)`; độ sâu ngăn xếp `Θ(n)`. Với số lớn, chi phí phép nhân theo số bit và giới hạn đệ quy Python phải được xem xét riêng.
+Each call has a **local parameter n** and returns the subproblem result. Under a unit-cost arithmetic model, time is `T(n)=T(n-1)+Θ(1)=Θ(n)` and stack depth is `Θ(n)`. For large integers, bit-level multiplication cost and Python's recursion limit must be considered separately.
 
-### 24.2. Không dùng trạng thái toàn cục để tích lũy một cách không cần thiết
+### 24.2. Avoid Unnecessary Global State Accumulation
 
 ```python
-# Không nên dùng một biến total toàn cục để tính:
+# Avoid using a global total variable to compute:
 # global_total = 0
 # def sum_rec(values, i):
 #     global global_total
 #     ...
 ```
 
-Có thể trả kết quả của bài toán con:
+Return the subproblem result instead:
 
 ```python
 def sum_recursive(values: tuple[int, ...], i: int = 0) -> int:
@@ -1458,21 +1458,21 @@ def sum_recursive(values: tuple[int, ...], i: int = 0) -> int:
 assert sum_recursive((2, 3, 5)) == 10
 ```
 
-Hàm trên giả định `i` ban đầu hợp lệ `0≤i≤len(values)`; ví dụ không kiểm tra đầy đủ nếu người gọi truyền i sai. Với dữ liệu dài, cách lặp thường tránh giới hạn stack và phù hợp hơn.
+This function assumes initial `i` satisfies `0≤i≤len(values)`; the example omits full validation if callers pass invalid i. For long sequences, iteration avoids stack limits and fits better.
 
-### 24.3. Truyền dependency trong đệ quy
+### 24.3. Passing Dependencies in Recursion
 
-Nếu một thuật toán đệ quy cần **quy tắc đánh giá** từ bên ngoài, có thể truyền quy tắc đó qua tham số và giữ nó không đổi ở các lời gọi con. Nhưng phải cân nhắc:
+If a recursive algorithm needs an external **evaluation rule**, pass that rule via a parameter and forward it unchanged down recursive calls. Still, ask:
 
-- Mỗi lời gọi có cần truy cập dịch vụ ngoài không?
-- Có thể **tải dữ liệu một lần** ở tầng điều phối rồi đệ quy trên dữ liệu thuần không?
-- Dependency có trạng thái mutable hay cache cần đồng bộ không?
+- Does every recursive call truly need to hit an external service?
+- Can we **load the data once** in the orchestration layer and recurse over pure data?
+- Does the dependency carry mutable state or caches needing synchronization?
 
-Gọi database ở **mỗi nút cây đệ quy** có thể tạo rất nhiều truy vấn. Một giao diện đẹp chưa bảo đảm hiệu năng tốt nếu mô hình tương tác với I/O chưa phù hợp.
+Querying a database at **every node of a recursion tree** can trigger huge numbers of queries. A clean interface does not guarantee good performance if the I/O interaction model is wrong.
 
-## 25. Chi phí của tham số và giá trị trả về
+## 25. Cost of Parameters and Return Values
 
-Khi truyền một tham chiếu tới đối tượng trong Python, lời gọi thông thường **không sao chép toàn bộ danh sách/đối tượng**. Vì vậy, truyền một list có n phần tử như một tham số không tự tạo chi phí `Θ(n)`.
+When passing an object reference in Python, an ordinary call **does not copy the entire list/object**. Thus passing an n-element list as a parameter does not inherently incur `Θ(n)` cost.
 
 ```python
 def count_lessons(lessons: list[str]) -> int:
@@ -1483,75 +1483,75 @@ lessons = ["cs-01", "logic-01"]
 assert count_lessons(lessons) == 2
 ```
 
-Tuy nhiên, nếu hàm **duyệt**, **sao chép** hoặc **serialize** nội dung thì chi phí phụ thuộc kích thước:
+However, if the function **iterates**, **copies**, or **serializes** the contents, cost scales with size:
 
-| Thao tác trong Python | Chi phí thường gặp |
+| Operation in Python | Typical cost |
 | --- | --- |
-| Truyền tham chiếu list vào hàm | `O(1)` cho bản thân thao tác truyền trong mô hình thông thường |
+| Passing a list reference to a function | `O(1)` for passing itself in the standard model |
 | `len(list)` | `O(1)` |
-| `list.copy()` | `O(n)` cho n phần tử ở cấp ngoài |
-| `tuple(list)` | `O(n)` khi xây tuple mới từ list |
-| `sum(numbers)` | `O(n)` phép cộng |
-| Trả danh sách đã được tạo | Không tự sao chép các phần tử chỉ vì có `return` |
-| Tạo bản sao sâu | Phụ thuộc đồ thị dữ liệu, có thể lớn hoặc không hỗ trợ |
+| `list.copy()` | `O(n)` for n top-level elements |
+| `tuple(list)` | `O(n)` to build a new tuple from the list |
+| `sum(numbers)` | `O(n)` additions |
+| Returning an already-constructed list | Does not copy elements merely due to `return` |
+| Deep copying | Depends on the object graph; may be large or unsupported |
 
-### 25.1. Trả về cấu trúc mutable và quyền sở hữu
+### 25.1. Returning Mutable Structures and Ownership
 
 ```python
 def get_items_bad() -> list[str]:
-    # Phác thảo: trả thẳng danh sách dùng chung của module.
+    # Sketch: directly returns module's shared list.
     return shared_items
 ```
 
-Nếu `shared_items` là danh sách mutable được giữ trong module, người gọi có thể sửa trạng thái chung ngoài ý muốn. Khi công bố một giao diện:
+If `shared_items` is a module-level mutable list, callers can mutate shared state unexpectedly. When publishing an interface:
 
-- Có thể trả **bản sao** nếu muốn người gọi sửa độc lập.
-- Có thể trả **tuple/frozenset** nếu dữ liệu phù hợp và cần ảnh chụp bất biến.
-- Có thể trả một **giao diện chỉ đọc**, nhưng phải phân biệt **view đang thay đổi** với **snapshot độc lập**.
-- Có thể công bố phương thức thao tác có kiểm soát thay vì trả trực tiếp cấu trúc nội bộ.
+- Return a **copy** if callers should mutate independently.
+- Return a **tuple/frozenset** when appropriate for an immutable snapshot.
+- Return a **read-only view**, clearly distinguishing a **live changing view** from an **independent snapshot**.
+- Expose controlled mutation methods instead of returning internal structures directly.
 
-Quyền sở hữu dữ liệu là một phần của hợp đồng hàm, không chỉ là vấn đề tối ưu bộ nhớ.
+Data ownership is part of the function contract, not just a memory optimization concern.
 
-### 25.2. Chi phí của dependency thật
+### 25.2. Cost of Real Dependencies
 
-Một lần gọi `clock.now()`, truy vấn DB, gửi HTTP hay lấy dữ liệu từ đĩa có chi phí và cơ chế lỗi khác nhau. Khi phân tích:
+Calling `clock.now()`, querying a DB, sending HTTP, or reading from disk each have distinct costs and failure modes. When analyzing:
 
 ```text
 T_total =
   T_logic
   + T_repository
   + T_clock
-  + T_network_or_storage (nếu có)
+  + T_network_or_storage (if any)
 ```
 
-Đây là cách **phân rã chi phí có tính khái niệm**, không phải công thức thời gian thực cố định trong môi trường song song. Cần đo và phân tích **các thao tác thực sự** thay vì coi mọi dòng Python là một phép `O(1)` giống nhau.
+This is a **conceptual cost breakdown**, not a fixed wall-clock formula under parallelism. Measure and analyze **actual operations** instead of treating every Python line as an identical `O(1)` step.
 
-## 26. Những sai lầm thường gặp khi thiết kế giao diện hàm
+## 26. Common Mistakes in Function Interface Design
 
-| Sai lầm | Hệ quả | Cách tránh |
+| Mistake | Consequence | How to avoid |
 | --- | --- | --- |
-| Đảo nhầm tham số cùng kiểu | Logic nghiệp vụ sai nhưng không báo lỗi kiểu | Đặt tên rõ, dùng keyword-only khi phù hợp |
-| Dùng `[]` hoặc `{}` làm giá trị mặc định | Nhiều lời gọi chia sẻ đối tượng mutable | Dùng `None` hoặc sentinel riêng rồi tạo mới |
-| Tưởng gán lại tham số sẽ đổi biến người gọi | Phán đoán sai trạng thái | Phân biệt rebinding và mutation |
-| Tưởng `print` là giá trị trả về | Người gọi nhận `None` thay vì dữ liệu | Dùng `return` để chuyển kết quả |
-| Không trả về ở một số nhánh | Kết quả `None` bất ngờ | Thiết kế mọi đường đi của hợp đồng |
-| Dùng tuple nhiều trường khó nhớ | Nhầm vị trí các giá trị khi unpack | Dùng bản ghi có tên trường |
-| Cho rằng type hints tự xác thực đầu vào | Dữ liệu ngoài miền vẫn vào hàm | Kiểm tra runtime ở ranh giới thích hợp |
-| Trả danh sách nội bộ mutable | Người gọi sửa trạng thái chia sẻ | Định nghĩa ownership, trả bản sao hoặc dữ liệu bất biến |
-| Hàm nghiệp vụ tự đọc clock/DB/config | Kết quả và kiểm thử phụ thuộc môi trường | Truyền dependency hoặc giá trị từ bên ngoài |
-| Bắt mọi ngoại lệ rồi trả thành công | Mất lỗi DB/mạng; báo thành công giả | Chỉ xử lý lỗi đã hiểu, giữ đúng trạng thái kết quả |
-| Tin fake repository chứng minh DB thật an toàn | Fake có thể thiếu đồng thời, transaction và lỗi mạng | Kiểm thử adapter và tích hợp riêng |
-| Inject mọi dịch vụ vào mọi hàm | Giao diện cồng kềnh, phụ thuộc quá rộng | Truyền khả năng tối thiểu thực sự cần |
-| Lấy dependency từ registry toàn cục khắp nơi | Phụ thuộc ẩn, kiểm thử phụ thuộc thứ tự | Lắp ghép tại composition root |
-| Khởi tạo kết nối trong lúc import | Import cũng gây I/O hoặc mở tài nguyên | Trì hoãn đến entrypoint/vòng đời rõ ràng |
-| Coi DI tự bảo đảm atomicity | Vẫn có lost update hoặc ghi trùng | Dùng transaction, version, idempotency |
-| Không xác định vòng đời tài nguyên | Rò kết nối, dùng đối tượng đã đóng | Chủ thể tạo/quản lý phải có cơ chế đóng phù hợp |
+| Swapping same-typed parameters | Wrong business logic with no type error | Clear names, keyword-only parameters where helpful |
+| Using `[]` or `{}` as default value | Calls share one mutable default object | Use `None` or a sentinel and allocate fresh inside |
+| Thinking parameter rebinding changes caller's variable | Wrong predictions of state | Distinguish rebinding from mutation |
+| Confusing `print` with return value | Caller receives `None` instead of data | Use `return` to hand back results |
+| Missing `return` on some branch | Unexpected `None` output | Ensure every path satisfies the contract |
+| Multi-field tuples hard to remember | Unpacking values in wrong positions | Use named-field records |
+| Assuming type hints validate inputs at runtime | Out-of-domain data enters function | Validate at runtime at trust boundaries |
+| Returning internal mutable lists | Callers mutate shared state | Define ownership; return copies or immutable data |
+| Business function reads clock/DB/config directly | Behavior and tests tied to environment | Inject dependencies or pass values from outside |
+| Catching all exceptions and returning success | Silent DB/network failures; fake success | Handle only understood errors; preserve accurate status |
+| Trusting fake repositories to prove real DB safety | Fakes omit concurrency, transactions, network errors | Write adapter and integration tests separately |
+| Injecting every service into every function | Bloated interfaces, excessive coupling | Pass only minimal needed capabilities |
+| Pulling dependencies from global registry everywhere | Hidden dependencies, order-dependent tests | Wire dependencies at the composition root |
+| Opening connections at module import time | Importing triggers I/O or opens resources | Defer to entrypoint/explicit lifecycle |
+| Assuming DI automatically provides atomicity | Lost updates or duplicate writes still occur | Use transactions, versioning, idempotency |
+| Failing to define resource lifecycles | Leaked connections, using closed objects | Whoever creates/owns resources must ensure cleanup |
 
-## 27. Bài tập thực hành có đáp án
+## 27. Practice Exercises with Solutions
 
-### Bài 1 — Xác định tham số, đối số, kết quả
+### Exercise 1 — Identify Parameters, Arguments, and Results
 
-**Đề:** Với:
+**Prompt:** Given:
 
 ```python
 def multiply(a: int, b: int) -> int:
@@ -1561,87 +1561,87 @@ def multiply(a: int, b: int) -> int:
 answer = multiply(6, 7)
 ```
 
-Hãy chỉ ra tham số, đối số, giá trị trả về.
+Identify parameters, arguments, and return value.
 
-**Đáp án:** `a` và `b` là **tham số**; `6` và `7` là **đối số**. Lời gọi trả `42`, được gắn với tên `answer`.
+**Answer:** `a` and `b` are **parameters**; `6` and `7` are **arguments**. The call returns `42`, bound to `answer`.
 
-### Bài 2 — Đối số theo tên
+### Exercise 2 — Keyword Arguments
 
-**Đề:** Hàm `def span(start: int, end: int, *, inclusive: bool=False): ...`. Cách gọi `span(2, 8, True)` có hợp lệ không? Viết cách gọi đúng.
+**Prompt:** Given `def span(start: int, end: int, *, inclusive: bool=False): ...`, is `span(2, 8, True)` valid? Write a valid call.
 
-**Đáp án:** Không hợp lệ vì `inclusive` là tham số **chỉ theo tên**. Gọi `span(2, 8, inclusive=True)` hoặc `span(start=2, end=8, inclusive=True)`.
+**Answer:** Invalid because `inclusive` is **keyword-only**. Call `span(2, 8, inclusive=True)` or `span(start=2, end=8, inclusive=True)`.
 
-### Bài 3 — Dấu `/`
+### Exercise 3 — The `/` Marker
 
-**Đề:** Với `def f(x, /, y): return x + y`, `f(x=1,y=2)` có hợp lệ không?
+**Prompt:** Given `def f(x, /, y): return x + y`, is `f(x=1,y=2)` valid?
 
-**Đáp án:** Không; `x` chỉ được truyền theo vị trí. `f(1, y=2)` là hợp lệ, kết quả 3.
+**Answer:** No; `x` is positional-only. `f(1, y=2)` is valid and returns 3.
 
-### Bài 4 — Giá trị mặc định mutable
+### Exercise 4 — Mutable Default Values
 
-**Đề:** Hai lời gọi `collect("A")`, `collect("B")` với hàm `def collect(x, items=[]): items.append(x); return items` cho kết quả thế nào?
+**Prompt:** What do two calls `collect("A")`, `collect("B")` produce for `def collect(x, items=[]): items.append(x); return items`?
 
-**Đáp án:** Danh sách mặc định **được chia sẻ** giữa các lời gọi: cả hai kết quả tham chiếu cùng list cuối cùng chứa `["A","B"]`. Sửa bằng `items=None` rồi tạo list mới khi `items is None`.
+**Answer:** The default list **is shared** across calls: both results point to the same final list containing `["A","B"]`. Fix by defaulting to `items=None` and creating a fresh list when `items is None`.
 
-### Bài 5 — Rebinding hay mutation?
+### Exercise 5 — Rebinding or Mutation?
 
-**Đề:** Hàm nhận list `items`, làm `items = items + [1]` nhưng không trả kết quả. List gốc của người gọi có đổi không?
+**Prompt:** A function receives a list `items`, executes `items = items + [1]`, and returns nothing. Does the caller's original list change?
 
-**Đáp án:** Không. Biểu thức tạo list mới và **gán lại tên tham số cục bộ**; người gọi vẫn tham chiếu list cũ. Nếu muốn người gọi nhận giá trị mới, cần `return items` và gán nhận; nếu muốn sửa tại chỗ, phải mô tả tác động phụ rõ ràng.
+**Answer:** No. The expression builds a new list and **rebinds the local parameter name**; the caller still references the old list. To give the caller the new value, `return items` and assign it; to mutate in place, document the side effect explicitly.
 
-### Bài 6 — `return` khác `print`
+### Exercise 6 — `return` vs. `print`
 
-**Đề:** `def show(x): print(x)`. Biến `y=show(5)` nhận gì?
+**Prompt:** `def show(x): print(x)`. What does `y=show(5)` receive?
 
-**Đáp án:** Lệnh `print` ghi 5 ra đầu ra chuẩn, còn `y is None`. Muốn trả số 5 cho người gọi thì dùng `return x`.
+**Answer:** `print` writes 5 to standard output, while `y is None`. To hand 5 back to the caller, use `return x`.
 
-### Bài 7 — Thiết kế kết quả tìm kiếm
+### Exercise 7 — Designing Search Results
 
-**Đề:** Một hàm tìm vị trí phần tử trong list phải trả `None` nếu không có. Vì sao kết quả 0 không được dùng làm dấu “không tìm thấy”?
+**Prompt:** A function finding an element's position in a list must return `None` if absent. Why must 0 never be used as the "not found" signal?
 
-**Đáp án:** Chỉ số **0** là vị trí hợp lệ của phần tử đầu. Dùng `int | None` hoặc kiểu kết quả có trạng thái riêng để không trộn “không có” với vị trí đầu.
+**Answer:** Index **0** is a valid position for the first element. Use `int | None` or a dedicated status result type so "absent" is never confused with index 0.
 
-### Bài 8 — Truyền đồng hồ
+### Exercise 8 — Passing a Clock
 
-**Đề:** Một hàm tạo thông báo dùng `datetime.now()` bên trong nên kiểm thử chuỗi đầu ra khó ổn định. Hãy nêu một cách sửa.
+**Prompt:** A message-formatting function calls `datetime.now()` inside, making output strings unstable in tests. Suggest a fix.
 
-**Đáp án:** Truyền `recorded_at` qua tham số chỉ theo tên, hoặc truyền `Clock` có phương thức `now()`. Trong kiểm thử cung cấp thời điểm cố định; trong ứng dụng thật dùng đồng hồ hệ thống tại composition root.
+**Answer:** Pass `recorded_at` as a keyword-only parameter, or pass a `Clock` with a `now()` method. Provide a fixed timestamp in tests and use the system clock at the composition root in production.
 
-### Bài 9 — Tạo fake repository
+### Exercise 9 — Fake Repositories
 
-**Đề:** Logic hoàn thành bài nhận `repository` có `get` và `save`. Vì sao một fake lưu trong dict giúp kiểm thử nhanh hơn mà vẫn chưa chứng minh ứng dụng không mất cập nhật trong DB thật?
+**Prompt:** Lesson-completion logic accepts a `repository` with `get` and `save`. Why does an in-memory dict fake speed up tests yet fail to prove the real DB won't suffer lost updates?
 
-**Đáp án:** Fake cho phép kiểm tra hành vi mà không cần hạ tầng, thời gian chờ hoặc dữ liệu DB thật. Nhưng nó có thể không mô phỏng **transaction, xung đột đồng thời, lỗi mạng, timeout và ràng buộc DB**. Cần kiểm thử adapter và tích hợp riêng.
+**Answer:** A fake tests business logic without real infrastructure, latency, or setup overhead. However, it may omit **transactions, concurrency conflicts, network errors, timeouts, and DB constraints**. Separate adapter and integration tests are required.
 
-### Bài 10 — Trường hợp không thay đổi
+### Exercise 10 — No-Op Case
 
-**Đề:** Học viên đã hoàn thành bài `logic-01` và cùng yêu cầu đến lần nữa. Theo hợp đồng ở mục 14, hàm có nên tăng `version` hoặc gọi `clock.now()` không?
+**Prompt:** A learner already completed `logic-01` and the same request arrives again. Per Section 14's contract, should the function increment `version` or call `clock.now()`?
 
-**Đáp án:** **Không.** Hàm trả trạng thái hiện tại, không ghi lại và không cập nhật thời điểm; kiểm thử có thể xác nhận `save_calls` và `clock.calls` không tăng.
+**Answer:** **No.** The function returns the current state without re-saving or updating the timestamp; tests can assert `save_calls` and `clock.calls` do not increase.
 
-### Bài 11 — Xung đột phiên bản
+### Exercise 11 — Version Conflict
 
-**Đề:** A và B cùng đọc `version=7`, cả hai dự kiến ghi `version=8`. Sau khi A ghi thành công, B nên được xử lý thế nào?
+**Prompt:** A and B both read `version=7`, both intending to write `version=8`. After A commits first, how should B be handled?
 
-**Đáp án:** Repository cần **từ chối ghi theo expected_version=7** khi trạng thái hiện tại đã là 8. Nếu nghiệp vụ cho phép retry, B phải đọc lại trạng thái, tính lại thay đổi và ghi theo phiên bản mới; không ghi đè vô điều kiện.
+**Answer:** The repository must **reject writing with `expected_version=7`** when the current version is already 8. If business rules allow retries, B reloads state, recomputes changes, and writes against the new version—never overwriting unconditionally.
 
-### Bài 12 — Chọn mức trừu tượng
+### Exercise 12 — Choosing Abstraction Level
 
-**Đề:** Một hàm chỉ cần tính `score >= threshold`. Có cần inject repository, HTTP client, clock và logger không?
+**Prompt:** A function only evaluates `score >= threshold`. Should we inject a repository, HTTP client, clock, and logger?
 
-**Đáp án:** Không. Truyền `score` và `threshold` là đủ nếu không có yêu cầu khác. Phụ thuộc tối thiểu giúp hàm dễ hiểu, kiểm thử và tái sử dụng.
+**Answer:** No. Passing `score` and `threshold` suffices unless further requirements exist. Minimal dependencies keep the function readable, testable, and reusable.
 
-### Bài 13 — Phân biệt dữ liệu và khả năng
+### Exercise 13 — Data vs. Capability
 
-**Đề:** Một hàm cần tạo báo cáo tại **thời điểm đã chốt trước đó**. Nên truyền `recorded_at` hay `Clock`?
+**Prompt:** A function must build a report for a **previously fixed timestamp**. Should it take `recorded_at` or `Clock`?
 
-**Đáp án:** Nếu nghiệp vụ yêu cầu dùng một **thời điểm đã được xác định**, truyền chính giá trị `recorded_at` là giao diện đơn giản và chính xác hơn. Chỉ truyền `Clock` khi hàm thực sự cần **chủ động lấy thời gian** trong quá trình xử lý.
+**Answer:** If the business case uses an **already-determined timestamp**, passing the `recorded_at` value directly is a simpler, cleaner interface. Only pass `Clock` when the function must **actively query time** during processing.
 
-### Bài 14 — Sửa dependency ẩn
+### Exercise 14 — Fixing Hidden Dependencies
 
-**Đề:** Hàm `notify(learner_id)` tự đọc global `MAILER` và global `CURRENT_COURSE`. Hãy đề xuất chữ ký rõ nghĩa hơn.
+**Prompt:** `notify(learner_id)` directly reads globals `MAILER` and `CURRENT_COURSE`. Propose a clearer signature.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```python
 from typing import Protocol
@@ -1658,75 +1658,75 @@ def notify(
     course_id: str,
     mailer: Mailer,
 ) -> None:
-    message = f"Thông báo cho {learner_id}, khóa {course_id}"
+    message = f"Notification for {learner_id}, course {course_id}"
     mailer.send(learner_id, message)
 ```
 
-Ở đây `recipient` chỉ là mã học viên cho mục đích minh họa; một hệ thống email thật cần **địa chỉ người nhận hợp lệ, quyền gửi, định dạng, retry và xử lý lỗi**. Điểm chính là cả `course_id` và `mailer` được truyền tường minh thay vì lấy từ biến toàn cục.
+Here `recipient` is just a learner ID for illustration; a real email system needs **valid recipient addresses, sending permissions, formatting, retries, and error handling**. The main point is passing both `course_id` and `mailer` explicitly instead of reading globals.
 
-### Bài 15 — Trạng thái mutable của đối tượng trả về
+### Exercise 15 — Mutable State of Returned Objects
 
-**Đề:** Một hàm trả trực tiếp `self._items` là list nội bộ. Người gọi thực hiện `result.clear()`. Điều gì có thể xảy ra?
+**Prompt:** A function directly returns its internal list `self._items`. The caller runs `result.clear()`. What can happen?
 
-**Đáp án:** List nội bộ bị xóa phần tử do **aliasing**, dù đối tượng quản lý chưa cho phép thao tác xóa qua API chính thức. Có thể trả tuple, bản sao hoặc một đối tượng đọc phù hợp; cần phân biệt **ảnh chụp** với **góc nhìn trực tiếp**.
+**Answer:** The internal list is cleared due to **aliasing**, even though the owning object provided no delete operation in its official API. Return a tuple, copy, or appropriate read interface; distinguish **snapshots** from **live views**.
 
-### Bài 16 — Phân biệt lỗi mạng và không có dữ liệu
+### Exercise 16 — Network Errors vs. Missing Data
 
-**Đề:** Hàm `find_learner` trả `None` khi học viên không tồn tại. Nếu truy vấn DB bị timeout, có nên trả `None` không?
+**Prompt:** `find_learner` returns `None` when a learner does not exist. If the DB query times out, should it return `None`?
 
-**Đáp án:** Thường **không**: timeout không chứng minh bản ghi không tồn tại. Cần báo lỗi vận hành hoặc kết quả có trạng thái lỗi riêng để người gọi quyết định retry, thông báo hoặc ghi log.
+**Answer:** Generally **no**: a timeout does not prove the record does not exist. Raise an operational error or return a distinct error status so callers can decide whether to retry, alert, or log.
 
-## 28. Checklist thiết kế hàm và mô-đun
+## 28. Function and Module Design Checklist
 
-Trước khi công bố một hàm trong module, hãy tự kiểm:
+Before publishing a function in a module, check:
 
-1. **Tên hàm** có mô tả hành động hoặc giá trị được tính không?
-2. **Tham số** đã nêu đầy đủ dữ liệu và dependency thực sự cần chưa?
-3. Các tham số cùng kiểu dễ nhầm có nên là **keyword-only** không?
-4. **Giá trị mặc định** có phải là đối tượng mutable dùng chung ngoài ý muốn không?
-5. Có phân biệt **không cung cấp**, **cung cấp `None`** và giá trị bình thường khi nghiệp vụ cần không?
-6. **Kiểu và miền đầu vào** đã được mô tả/kiểm tra ở ranh giới thích hợp chưa?
-7. **Đường trả về** nào cũng đáp ứng hợp đồng, kể cả trường hợp rỗng và lỗi?
-8. Người gọi có cần biết **hàm sửa đối tượng được truyền vào** không?
-9. Hàm có đọc **đồng hồ, biến môi trường, trạng thái toàn cục, file, mạng, DB** ở nơi không rõ ràng không?
-10. Dependency có thể là **một giá trị hoặc callback nhỏ** thay vì cả một service lớn không?
-11. Mô-đun nghiệp vụ có phụ thuộc vào **giao diện** thay vì import thẳng adapter sản xuất không?
-12. **Composition root** có quản lý việc tạo và đóng tài nguyên không?
-13. Test có thể truyền **fixed clock**, **fake repository** hoặc **fake notifier** và kiểm tra kết quả lặp lại được không?
-14. Kiểm thử có xác nhận **không phát sinh tác động phụ khi không cần**, đặc biệt những yêu cầu lặp lại không đổi trạng thái không?
-15. Nếu nhiều yêu cầu chạy đồng thời, có cơ chế **transaction/phiên bản/đồng bộ** đúng hợp đồng không?
-16. Có nhầm **tính đúng của fake** với **tính đúng của adapter DB/mạng** hay không?
-17. Có đo đúng chi phí **sao chép, serialize, truy cập I/O và cấp phát** không?
-18. Có tránh **I/O lúc import** và phụ thuộc vòng giữa các module không?
+1. Does the **function name** clearly describe the action or computed value?
+2. Do **parameters** express all truly needed data and dependencies?
+3. Should same-typed parameters that are easy to swap be **keyword-only**?
+4. Do any **default values** create accidentally shared mutable objects?
+5. Are **"omitted,"** **"provided `None`,"** and normal values distinguished when needed?
+6. Are **input types and domains** documented and validated at appropriate boundaries?
+7. Do all **return paths** satisfy the contract, including empty and error cases?
+8. Do callers need to know if the **function mutates passed objects**?
+9. Does the function implicitly read the **clock, environment variables, global state, files, network, or DB**?
+10. Can a dependency be a **simple value or small callback** instead of a large service?
+11. Does the business module depend on **interfaces** rather than directly importing production adapters?
+12. Does the **composition root** manage resource creation and cleanup?
+13. Can tests pass a **fixed clock**, **fake repository**, or **fake notifier** for repeatable assertions?
+14. Do tests verify **no unnecessary side effects occur**, especially on idempotent/no-op repeats?
+15. Under concurrent requests, are there **transaction/version/synchronization** mechanisms matching the contract?
+16. Have we avoided confusing **passing fake tests** with **proving real DB/network adapters safe**?
+17. Have we accounted for **copying, serialization, I/O, and allocation** costs?
+18. Have we avoided **import-time I/O** and circular dependencies between modules?
 
-### Bảng ghi nhớ nhanh
+### Quick Reference Table
 
-| Khái niệm | Điều cần nhớ |
+| Concept | Key point |
 | --- | --- |
-| **Parameter** | Tên đại diện đầu vào trong định nghĩa hàm |
-| **Argument** | Giá trị/biểu thức được cung cấp khi gọi |
-| **Positional argument** | Được ánh xạ theo vị trí |
-| **Keyword argument** | Được ánh xạ theo tên tham số |
-| **Keyword-only** | Tham số sau dấu `*`, bắt buộc gọi bằng tên |
-| **Positional-only** | Tham số trước dấu `/`, bắt buộc gọi bằng vị trí |
-| **Mutable default** | Có thể bị chia sẻ giữa nhiều lời gọi nếu sửa tại chỗ |
-| **Return** | Trả giá trị cho người gọi, khác với `print` |
-| **Mutation** | Sửa nội dung một đối tượng hiện có |
-| **Rebinding** | Gắn tên với một đối tượng khác |
-| **Aliasing** | Nhiều tên/tham chiếu trỏ cùng đối tượng |
-| **Dependency** | Dữ liệu, hành vi hoặc tài nguyên mà thành phần cần |
-| **Dependency injection** | Cung cấp dependency từ bên ngoài thay vì tự tìm/ngầm tạo |
-| **Protocol/port** | Giao diện mô tả khả năng mà logic cần |
-| **Adapter** | Hiện thực cụ thể giao diện bằng DB, file, HTTP, clock |
-| **Composition root** | Nơi chọn và lắp các hiện thực cùng vòng đời của chúng |
-| **Fake** | Hiện thực thay thế phục vụ kiểm thử theo hành vi cần thiết |
-| **Idempotency** | Lặp một thao tác không làm thay đổi kết quả trạng thái thêm lần nữa theo hợp đồng |
-| **Optimistic concurrency** | Ghi khi phiên bản hiện tại còn khớp phiên bản đã đọc |
+| **Parameter** | Input placeholder name in the function definition |
+| **Argument** | Value/expression supplied at the call site |
+| **Positional argument** | Mapped by position |
+| **Keyword argument** | Mapped by parameter name |
+| **Keyword-only** | Parameters after `*`, must be passed by name |
+| **Positional-only** | Parameters before `/`, must be passed by position |
+| **Mutable default** | Can be shared across calls if mutated in place |
+| **Return** | Hands a value back to the caller, unlike `print` |
+| **Mutation** | Modifying the contents of an existing object |
+| **Rebinding** | Binding a name to a different object |
+| **Aliasing** | Multiple names/references pointing to the same object |
+| **Dependency** | Data, behavior, or resource a component needs |
+| **Dependency injection** | Supplying dependencies from outside instead of implicit lookup/creation |
+| **Protocol/port** | Interface describing capabilities required by logic |
+| **Adapter** | Concrete implementation of an interface via DB, file, HTTP, clock |
+| **Composition root** | Where concrete implementations and their lifecycles are wired |
+| **Fake** | Substitutable test implementation modeling required behavior |
+| **Idempotency** | Repeating an operation produces no further state change per contract |
+| **Optimistic concurrency** | Writing only if the current version matches the previously read version |
 
-## 29. Kết luận
+## 29. Conclusion
 
-**Tham số** xác định dữ liệu và khả năng mà hàm cần nhận; **giá trị trả về** xác định thông tin mà hàm cung cấp lại cho người gọi. Một hợp đồng hàm tốt còn nêu **miền hợp lệ, tác động phụ, trạng thái có thể thay đổi và cơ chế báo lỗi**. Trong Python, hiểu rõ tham số theo vị trí/tên, giá trị mặc định, `*args`, `**kwargs`, mutation và rebinding giúp tránh những lỗi tinh vi ngay cả ở hàm ngắn.
+**Parameters** specify the data and capabilities a function needs; **return values** specify what information it hands back to the caller. A solid function contract also states **valid domains, side effects, mutable state, and error behavior**. In Python, understanding positional/keyword parameters, default values, `*args`, `**kwargs`, mutation, and rebinding prevents subtle bugs even in short functions.
 
-**Truyền sự phụ thuộc rõ ràng** là bước tiếp theo để chương trình có cấu trúc: thay vì để logic nghiệp vụ âm thầm đọc DB, đồng hồ, biến toàn cục hoặc mạng, ta truyền **giá trị**, **callback** hay **giao diện** cần thiết vào hàm hoặc service. Điều này giúp kiểm thử bằng fake, cô lập tác động phụ, thay thế môi trường thực thi và dễ nhìn thấy ranh giới trách nhiệm giữa các module.
+**Explicit dependency passing** is the next step toward structured programs: instead of letting business logic silently hit a DB, clock, global variable, or network, we pass needed **values**, **callbacks**, or **interfaces** into functions or services. This enables fake-based testing, isolates side effects, makes runtime environments swappable, and clarifies module boundaries.
 
-Tuy nhiên, DI không thay thế **kiểm tra đầu vào, transaction, đồng bộ, idempotency, quản lý tài nguyên hay phân tích hiệu năng**. Chúng vẫn phải được thiết kế và kiểm chứng theo hợp đồng của hệ thống. Khi chọn **giao diện nhỏ, rõ ý định**, trả **giá trị có ý nghĩa** và làm **dependency hiển lộ**, người học xây dựng được những thành phần dễ suy luận, dễ thử nghiệm và đủ linh hoạt để phục vụ từ thuật toán đơn lẻ đến dịch vụ vận hành trên hệ điều hành, mạng và cơ sở dữ liệu.
+However, DI does not replace **input validation, transactions, synchronization, idempotency, resource management, or performance analysis**. Those must still be designed and verified against the system's contracts. By choosing **small, clear-intention interfaces**, returning **meaningful values**, and keeping **dependencies visible**, learners can build components that are easy to reason about, test, and scale from standalone algorithms to services running over operating systems, networks, and databases.

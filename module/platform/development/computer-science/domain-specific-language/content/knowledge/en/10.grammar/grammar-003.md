@@ -1,60 +1,60 @@
-# Đệ quy và lặp
+# Recursion and Repetition
 
-Trong thiết kế ngữ pháp cho một **Domain-Specific Language (DSL)**, đệ quy và lặp là hai cách mô tả những cấu trúc có thể xuất hiện nhiều lần hoặc lồng nhau. Đệ quy cho phép một quy tắc ngữ pháp sử dụng lại chính nó, trực tiếp hoặc thông qua quy tắc khác. Lặp cho phép một thành phần xuất hiện không lần nào, một lần hoặc nhiều lần theo giới hạn được xác định. Hai kỹ thuật này giúp ngữ pháp mô tả được danh sách, chuỗi câu lệnh, biểu thức lồng nhau, khối lồng nhau và nhiều cấu trúc thường gặp trong ngôn ngữ lập trình.
+In grammar design for a **Domain-Specific Language (DSL)**, recursion and repetition are two ways of describing constructs that can appear multiple times or be nested. Recursion allows a grammar rule to reuse itself, directly or through another rule. Repetition allows a component to appear zero times, once, or multiple times within specified bounds. These two techniques enable a grammar to describe lists, statement sequences, nested expressions, nested blocks, and many structures commonly found in programming languages.
 
-Ví dụ, một DSL cấu hình có thể cho phép một dịch vụ chứa nhiều thuộc tính, một pipeline chứa nhiều bước, và một biểu thức điều kiện chứa các biểu thức con. Nếu ngữ pháp chỉ mô tả một thuộc tính hoặc một bước duy nhất, ngôn ngữ sẽ rất hạn chế. Nếu ngữ pháp không mô tả đúng cách lồng nhau, parser có thể không phân tích được những cấu trúc tự nhiên như ngoặc biểu thức hoặc khối điều kiện bên trong khối khác.
+For example, a configuration DSL may allow a service to contain multiple properties, a pipeline to contain multiple steps, and a conditional expression to contain subexpressions. If the grammar describes only a single property or a single step, the language is severely limited. If the grammar does not properly describe nesting, the parser may fail to parse natural structures such as parenthesized expressions or conditional blocks inside other blocks.
 
-## 1. Vì sao ngữ pháp cần đệ quy và lặp?
+## 1. Why Do Grammars Need Recursion and Repetition?
 
-Ngôn ngữ thường có các cấu trúc lặp lại hoặc có độ sâu không cố định:
+Languages commonly have repeating structures or structures of unbounded depth:
 
-- Một file có thể chứa nhiều khai báo.
-- Một khối có thể chứa nhiều câu lệnh.
-- Một danh sách có thể có số lượng phần tử bất kỳ.
-- Một biểu thức có thể gồm nhiều toán hạng và toán tử.
-- Một biểu thức có thể chứa biểu thức con trong dấu ngoặc.
-- Một khối có thể chứa khối khác, tạo ra nhiều cấp lồng nhau.
+- A file can contain multiple declarations.
+- A block can contain multiple statements.
+- A list can have an arbitrary number of elements.
+- An expression can consist of multiple operands and operators.
+- An expression can contain subexpressions inside parentheses.
+- A block can contain another block, creating multiple levels of nesting.
 
-Ngữ pháp cần mô tả được những cấu trúc đó mà không phải viết một quy tắc riêng cho từng số lượng phần tử hoặc từng độ sâu. Đệ quy và lặp cung cấp cách mô tả tổng quát.
+A grammar needs to describe those structures without writing a separate rule for every element count or every nesting depth. Recursion and repetition provide a general way to describe them.
 
-Ví dụ, một quy tắc chỉ cho phép một câu lệnh:
+For example, a rule that allows only one statement:
 
 ```ebnf
 block = "{", statement, "}" ;
 ```
 
-không thể mô tả khối rỗng hoặc khối có nhiều câu lệnh. Có thể dùng lặp:
+cannot describe an empty block or a block with multiple statements. Repetition can be used:
 
 ```ebnf
 block = "{", { statement }, "}" ;
 ```
 
-Hoặc mô tả danh sách câu lệnh bằng đệ quy:
+Or a statement list can be described using recursion:
 
 ```ebnf
 block = "{", statementList, "}" ;
 statementList = statement, [ statementList ] ;
 ```
 
-Hai cách biểu diễn có thể mô tả cùng một họ cấu trúc, nhưng cách viết, cây phân tích và độ thuận tiện khi triển khai parser có thể khác nhau.
+Both representations can describe the same family of structures, but the notation, parse tree, and convenience of parser implementation can differ.
 
-## 2. Đệ quy trong ngữ pháp là gì?
+## 2. What Is Recursion in a Grammar?
 
-Một quy tắc ngữ pháp có tính **đệ quy (recursion)** khi quá trình khai triển quy tắc có thể quay lại chính quy tắc đó. Có hai hình thức cơ bản:
+A grammar rule is **recursive** when expanding the rule can lead back to the same rule. There are two basic forms:
 
-- **Đệ quy trực tiếp (direct recursion)**: quy tắc xuất hiện lại ngay trong vế phải của chính nó.
-- **Đệ quy gián tiếp (indirect recursion)**: quy tắc dẫn tới một hoặc nhiều quy tắc khác, rồi các quy tắc đó quay lại quy tắc ban đầu.
+- **Direct recursion**: the rule appears directly on its own right-hand side.
+- **Indirect recursion**: the rule leads to one or more other rules, which then lead back to the original rule.
 
-Ví dụ đệ quy trực tiếp:
+Example of direct recursion:
 
 ```ebnf
 expression = "(", expression, ")"
            | number ;
 ```
 
-Một `expression` có thể là một số hoặc một biểu thức khác được đặt trong ngoặc. Quy tắc cho phép biểu thức lồng nhau ở độ sâu tùy ý, miễn là cuối cùng có một trường hợp cơ sở là `number`.
+An `expression` can be a number or another expression enclosed in parentheses. The rule allows expressions nested to arbitrary depth, as long as there is ultimately a base case of `number`.
 
-Ví dụ đệ quy gián tiếp:
+Example of indirect recursion:
 
 ```ebnf
 expression = term
@@ -64,170 +64,170 @@ term = number
      | "(", expression, ")" ;
 ```
 
-`expression` có thể dẫn đến `term`, còn `term` có thể chứa lại `expression`. Vì vậy, `expression` quay lại chính nó thông qua `term`.
+`expression` can lead to `term`, and `term` can in turn contain `expression`. Thus, `expression` returns to itself through `term`.
 
-### 2.1. Trường hợp cơ sở và bước đệ quy
+### 2.1. Base Case and Recursive Case
 
-Một quy tắc đệ quy hữu ích thường có hai thành phần:
+A useful recursive rule usually has two components:
 
-1. **Trường hợp cơ sở (base case)**: một dạng cấu trúc có thể kết thúc mà không cần khai triển đệ quy thêm.
-2. **Bước đệ quy (recursive case)**: một dạng cấu trúc chứa lại thành phần đang được định nghĩa, thường làm cấu trúc lớn hơn hoặc sâu hơn.
+1. **Base case**: a form of the construct that can terminate without further recursive expansion.
+2. **Recursive case**: a form of the construct that contains the component being defined again, usually making the structure larger or deeper.
 
-Ví dụ:
+Example:
 
 ```ebnf
 expression = number
            | "(", expression, ")" ;
 ```
 
-`number` là trường hợp cơ sở. Nhánh `"(", expression, ")"` là bước đệ quy. Khi phân tích `(42)`, parser có thể đi từ `expression` đến nhánh ngoặc, rồi phân tích `42` bằng trường hợp cơ sở.
+`number` is the base case. The `"(", expression, ")"` branch is the recursive case. When parsing `(42)`, the parser can go from `expression` to the parenthesized branch, then parse `42` using the base case.
 
-Nếu không có trường hợp cơ sở phù hợp, quy tắc có thể khai triển vô hạn hoặc parser không bao giờ tìm được cách kết thúc. Ví dụ:
+Without a proper base case, a rule can expand infinitely or the parser can never find a way to terminate. Example:
 
 ```ebnf
 expression = "(", expression, ")" ;
 ```
 
-Quy tắc này luôn yêu cầu một `expression` khác bên trong ngoặc nhưng không định nghĩa cách tạo ra biểu thức đơn giản. Nó không sinh ra được chuỗi hữu hạn hợp lệ.
+This rule always requires another `expression` inside parentheses without defining how to produce a simple expression. It cannot generate any valid finite string.
 
-## 3. Đệ quy trái và đệ quy phải
+## 3. Left Recursion and Right Recursion
 
-Vị trí xuất hiện của quy tắc đệ quy trong vế phải ảnh hưởng đến cách parser xử lý.
+The position of the recursive rule on the right-hand side affects how a parser processes it.
 
-### 3.1. Đệ quy trái
+### 3.1. Left Recursion
 
-Một quy tắc có **đệ quy trái (left recursion)** nếu nó có thể khai triển thành chính nó ở vị trí đầu tiên của vế phải.
+A rule has **left recursion** if it can expand into itself at the first position on the right-hand side.
 
-Đệ quy trái trực tiếp:
+Direct left recursion:
 
 ```ebnf
 expression = expression, "+", term
            | term ;
 ```
 
-Quy tắc này mô tả một biểu thức gồm một biểu thức trước đó, dấu `+` và một `term`, hoặc chỉ một `term`. Cách viết này tự nhiên khi muốn biểu diễn phép cộng kết hợp trái: `a + b + c` được nhóm thành `(a + b) + c`.
+This rule describes an expression consisting of a preceding expression, a `+` sign, and a `term`, or just a `term`. This notation is natural when expressing left-associative addition: `a + b + c` is grouped as `(a + b) + c`.
 
-Tuy nhiên, parser đệ quy xuống (recursive descent) dạng đơn giản có thể gặp vấn đề. Khi gọi hàm `parseExpression()`, nhánh đầu tiên lại gọi ngay `parseExpression()` trước khi tiêu thụ token nào. Điều đó tạo ra lời gọi lặp vô hạn và có thể dẫn đến tràn ngăn xếp.
+However, a naive recursive descent parser can run into trouble. When calling `parseExpression()`, the first branch immediately calls `parseExpression()` again before consuming any tokens. That causes an infinite loop of calls and can lead to a stack overflow.
 
-### 3.2. Đệ quy phải
+### 3.2. Right Recursion
 
-Một quy tắc có **đệ quy phải (right recursion)** khi thành phần đệ quy xuất hiện ở cuối vế phải.
+A rule has **right recursion** when the recursive component appears at the end of the right-hand side.
 
 ```ebnf
 expression = term, [ "+", expression ] ;
 ```
 
-Quy tắc này có thể phân tích chuỗi `a + b + c` bằng cách đọc `a`, sau đó đọc `+` và tiếp tục phân tích phần còn lại. Với parser đệ quy xuống, lời gọi đệ quy xảy ra sau khi parser đã tiêu thụ một phần đầu vào, vì vậy tránh được vòng gọi tức thời của đệ quy trái.
+This rule can parse `a + b + c` by reading `a`, then reading `+`, and continuing to parse the remainder. For a recursive descent parser, the recursive call happens after the parser has consumed part of the input, thereby avoiding the immediate loop of left recursion.
 
-Đệ quy phải thường thuận tiện cho parser đệ quy xuống, nhưng nó có thể tạo cây phân tích khác với đệ quy trái. Nếu cấu trúc cần kết hợp trái, parser có thể phải xây dựng lại cây AST bằng vòng lặp hoặc phép gấp trái (left fold).
+Right recursion is often convenient for recursive descent parsers, though it can produce a different parse tree than left recursion. If the construct requires left associativity, the parser may have to rebuild the AST using a loop or a left fold.
 
-### 3.3. So sánh
+### 3.3. Comparison
 
-| Đặc điểm | Đệ quy trái | Đệ quy phải |
+| Characteristic | Left Recursion | Right Recursion |
 |---|---|---|
-| Vị trí quy tắc tự gọi | Đầu vế phải | Cuối vế phải |
-| Parser đệ quy xuống đơn giản | Có thể gây gọi vô hạn | Thường xử lý thuận tiện hơn |
-| Cách nhóm chuỗi toán tử | Thường biểu đạt kết hợp trái tự nhiên | Thường tạo cấu trúc lồng phải nếu giữ nguyên cây phân tích |
-| Xử lý trong LL parser | Thường cần loại bỏ hoặc biến đổi | Có thể phù hợp nếu grammar đáp ứng điều kiện LL |
-| Xử lý trong LR parser | Có thể được hỗ trợ tự nhiên | Cũng có thể được hỗ trợ |
+| Position of self-call | Beginning of right-hand side | End of right-hand side |
+| Naive recursive descent parser | Can cause infinite calls | Usually more convenient to handle |
+| Operator chain grouping | Often naturally expresses left associativity | Often produces right-nested structure if parse tree is kept as-is |
+| Handling in LL parsers | Usually needs elimination or transformation | Can be suitable if the grammar satisfies LL conditions |
+| Handling in LR parsers | Can be supported naturally | Also supported |
 
-Đệ quy trái không phải là sai trong mọi ngữ pháp. Nhiều parser kiểu LR xử lý đệ quy trái hiệu quả và quy tắc này có thể giúp grammar biểu đạt toán tử kết hợp trái tự nhiên. Cần lựa chọn cách viết dựa trên loại parser và cấu trúc AST mong muốn.
+Left recursion is not wrong in every grammar. Many LR-style parsers handle left recursion efficiently, and this rule style can help the grammar express left-associative operators naturally. The choice should be based on the parser type and the desired AST structure.
 
-## 4. Lặp trong ngữ pháp
+## 4. Repetition in Grammars
 
-Lặp (repetition) mô tả một thành phần có thể xuất hiện nhiều lần. Trong EBNF, các dấu ngoặc nhọn thường biểu thị lặp không hoặc nhiều lần; cú pháp cụ thể có thể thay đổi theo công cụ grammar.
+Repetition describes a component that can appear multiple times. In EBNF, curly braces usually denote zero-or-more repetition; exact syntax may vary by grammar tool.
 
-Các dạng lặp phổ biến:
+Common forms of repetition:
 
-| Ký hiệu EBNF | Ý nghĩa | Ký hiệu tương đương thường gặp |
+| EBNF Notation | Meaning | Common Equivalent Notation |
 |---|---|---|
-| `{ item }` | Không hoặc nhiều lần | `item*` |
-| `item, { item }` | Ít nhất một lần | `item+` |
-| `[ item ]` | Không hoặc một lần | `item?` |
+| `{ item }` | Zero or more times | `item*` |
+| `item, { item }` | At least once | `item+` |
+| `[ item ]` | Zero or one time | `item?` |
 
-Ví dụ, một file có thể chứa không hoặc nhiều khai báo:
+For example, a file can contain zero or more declarations:
 
 ```ebnf
 program = { declaration } ;
 ```
 
-Một danh sách cần ít nhất một phần tử:
+A list requires at least one element:
 
 ```ebnf
 nonEmptyList = item, { ",", item } ;
 ```
 
-Một khai báo có thể có chú thích tùy chọn:
+A declaration can have an optional comment:
 
 ```ebnf
 declaration = "let", identifier, "=", expression,
               [ "#", string ] ;
 ```
 
-### 4.1. Lặp không hoặc nhiều lần
+### 4.1. Zero-or-More Repetition
 
-Lặp không hoặc nhiều lần cho phép thành phần không xuất hiện. Ví dụ:
+Zero-or-more repetition allows the component to be absent. Example:
 
 ```ebnf
 arguments = "(", [ expression, { ",", expression } ], ")" ;
 ```
 
-Quy tắc này cho phép lời gọi không có tham số như `run()` và lời gọi có nhiều tham số như `run(a, b, c)`. Phần trong ngoặc vuông là tùy chọn; nếu có biểu thức đầu tiên thì các biểu thức tiếp theo có thể được lặp lại sau dấu phẩy.
+This rule allows calls with no arguments like `run()` and calls with multiple arguments like `run(a, b, c)`. The part in square brackets is optional; if a first expression is present, subsequent expressions can be repeated after commas.
 
-### 4.2. Lặp ít nhất một lần
+### 4.2. One-or-More Repetition
 
-Nếu cấu trúc bắt buộc phải có ít nhất một phần tử, cần đặt một phần tử ở ngoài nhóm lặp:
+If a construct must have at least one element, one element must be placed outside the repetition group:
 
 ```ebnf
 items = item, { ",", item } ;
 ```
 
-Nhờ đó, `items` không thể rỗng. Nếu dùng `{ item }`, parser sẽ chấp nhận chuỗi rỗng và có thể khiến các quy tắc ngữ nghĩa phải xử lý thêm trường hợp không mong muốn.
+As a result, `items` cannot be empty. Using `{ item }` would allow the parser to accept an empty sequence and might force semantic rules to handle unwanted cases.
 
-### 4.3. Lặp có dấu phân cách
+### 4.3. Repetition with Separators
 
-Danh sách thường có dấu phân cách như dấu phẩy hoặc dấu chấm phẩy. Một lỗi phổ biến là đặt dấu phân cách bên trong nhóm lặp theo cách khiến dấu phân cách xuất hiện sau phần tử cuối, dù ngôn ngữ không cho phép dấu phân cách cuối.
+Lists often have separators such as commas or semicolons. A common mistake is placing the separator inside the repetition group in a way that causes a separator to appear after the last element even when the language disallows a trailing separator.
 
-Danh sách không cho phép dấu phẩy cuối:
+List disallowing a trailing comma:
 
 ```ebnf
 argumentList = expression, { ",", expression } ;
 ```
 
-Danh sách cho phép dấu phẩy cuối:
+List allowing a trailing comma:
 
 ```ebnf
 argumentList = expression, { ",", expression }, [ "," ] ;
 ```
 
-Ví dụ hợp lệ với quy tắc thứ nhất là `f(a, b, c)`. Với quy tắc thứ hai, `f(a, b, c,)` cũng hợp lệ. Chính sách này nên được lựa chọn có chủ đích và áp dụng nhất quán cho các danh sách trong DSL.
+A valid example for the first rule is `f(a, b, c)`. Under the second rule, `f(a, b, c,)` is also valid. This policy should be chosen deliberately and applied consistently to lists across the DSL.
 
-## 5. Quan hệ giữa đệ quy và lặp
+## 5. Relationship Between Recursion and Repetition
 
-Đệ quy và lặp có thể biểu diễn nhiều cấu trúc tương đương. Ví dụ, một danh sách có thể được mô tả bằng lặp:
+Recursion and repetition can represent many equivalent structures. For example, a list can be described using repetition:
 
 ```ebnf
 identifierList = identifier, { ",", identifier } ;
 ```
 
-Hoặc bằng đệ quy:
+Or using recursion:
 
 ```ebnf
 identifierList = identifier
                | identifier, ",", identifierList ;
 ```
 
-Cả hai mô tả một hoặc nhiều định danh được ngăn cách bằng dấu phẩy. Dạng lặp thường dễ đọc và dễ triển khai hơn trong nhiều grammar thực tế. Dạng đệ quy thể hiện trực tiếp cấu trúc danh sách như một phần tử cộng với phần danh sách còn lại.
+Both describe one or more comma-separated identifiers. The repetition form is usually easier to read and implement in many practical grammars. The recursive form directly expresses the list structure as a first element plus the rest of the list.
 
-Có thể chuyển một dạng đệ quy phải đơn giản thành vòng lặp trong parser. Ngược lại, một nhóm lặp trong EBNF có thể được mở rộng thành quy tắc đệ quy. Việc chọn dạng nào phụ thuộc công cụ parser, cách biểu diễn AST và mức độ dễ hiểu của grammar đối với người bảo trì.
+A simple right-recursive form can be converted into a loop in a parser. Conversely, an EBNF repetition group can be expanded into a recursive rule. Which form to choose depends on the parser tool, AST representation, and readability for maintainers.
 
-Không nên nhầm lẫn lặp trong grammar với vòng lặp khi chương trình DSL chạy. Lặp trong grammar quy định một cấu trúc văn bản có thể xuất hiện nhiều lần, ví dụ nhiều câu lệnh trong khối. Vòng lặp trong chương trình DSL là một cấu trúc ngôn ngữ có thể khiến runtime thực hiện một hành động nhiều lần, ví dụ `for each item in items`. Hai khái niệm có thể cùng xuất hiện nhưng thuộc hai giai đoạn khác nhau.
+Grammar repetition must not be confused with loops when the DSL program runs. Grammar repetition specifies that a textual construct can appear multiple times, such as multiple statements in a block. A loop construct in a DSL program is a language feature that causes the runtime to execute an action multiple times, such as `for each item in items`. Both concepts can appear together, but they belong to different phases.
 
-## 6. Dùng đệ quy để mô tả cấu trúc lồng nhau
+## 6. Using Recursion to Describe Nested Structures
 
-Một trong những ứng dụng quan trọng nhất của đệ quy là mô tả cấu trúc có thể lồng nhau ở độ sâu không cố định.
+One of the most important applications of recursion is describing structures that can nest to arbitrary depth.
 
-Ví dụ, DSL biểu diễn biểu thức số học có thể định nghĩa:
+For example, a DSL representing arithmetic expressions can define:
 
 ```ebnf
 expression = number
@@ -237,9 +237,9 @@ expression = number
            | expression, "*", expression ;
 ```
 
-Quy tắc trên minh họa ý tưởng nhưng chưa đủ để quy định độ ưu tiên và tính kết hợp của toán tử. Nó có thể cho phép nhiều cách phân tích đối với một chuỗi như `a + b * c`. Cần phân tầng grammar để xác định rõ phép nhân được xử lý trước phép cộng.
+The rule above illustrates the idea but is not sufficient to specify operator precedence and associativity. It can permit multiple parses for a string such as `a + b * c`. The grammar needs to be stratified to make clear that multiplication is processed before addition.
 
-Một cách viết rõ ràng hơn:
+A clearer way to write it:
 
 ```ebnf
 expression = additive ;
@@ -255,18 +255,18 @@ primary = number
         | "(", expression, ")" ;
 ```
 
-Trong grammar này:
+In this grammar:
 
-- `primary` mô tả một số, định danh hoặc biểu thức trong ngoặc.
-- `multiplicative` mô tả một `primary` theo sau bởi không hoặc nhiều phép nhân/chia.
-- `additive` mô tả một `multiplicative` theo sau bởi không hoặc nhiều phép cộng/trừ.
-- `expression` là điểm vào của hệ thống biểu thức.
+- `primary` describes a number, an identifier, or a parenthesized expression.
+- `multiplicative` describes a `primary` followed by zero or more multiplication/division operations.
+- `additive` describes a `multiplicative` followed by zero or more addition/subtraction operations.
+- `expression` is the entry point of the expression system.
 
-Do `additive` chứa `multiplicative`, còn `multiplicative` chứa `primary`, phép nhân và chia được nhóm ở tầng sâu hơn phép cộng và trừ. Vì vậy, `a + b * c` được hiểu là `a + (b * c)`.
+Because `additive` contains `multiplicative` and `multiplicative` contains `primary`, multiplication and division are grouped at a deeper level than addition and subtraction. Thus, `a + b * c` is understood as `a + (b * c)`.
 
-### 6.1. Biểu thức trong ngoặc
+### 6.1. Parenthesized Expressions
 
-Quy tắc `primary` có nhánh `"(", expression, ")"`. Nhánh này cho phép một biểu thức đầy đủ xuất hiện bên trong ngoặc. Vì `expression` lại có thể chứa `primary`, cấu trúc ngoặc có thể lồng nhau:
+The `primary` rule has the branch `"(", expression, ")"`. This branch allows a full expression to appear inside parentheses. Since `expression` can again contain `primary`, parentheses can nest:
 
 ```text
 (a + b)
@@ -274,11 +274,11 @@ Quy tắc `primary` có nhánh `"(", expression, ")"`. Nhánh này cho phép m�
 (a * (b + (c - d)))
 ```
 
-Không cần quy định trước độ sâu tối đa trong grammar. Tuy nhiên, parser và runtime vẫn có thể đặt giới hạn độ sâu để bảo vệ tài nguyên khi xử lý đầu vào quá lớn hoặc bất thường.
+There is no need to prescribe a maximum depth in the grammar. However, the parser and runtime can still enforce depth limits to protect resources when handling overly large or abnormal inputs.
 
-### 6.2. Khối lồng nhau
+### 6.2. Nested Blocks
 
-Đệ quy cũng thường dùng để mô tả khối chứa câu lệnh, trong đó một câu lệnh có thể là một khối khác:
+Recursion is also commonly used to describe blocks containing statements, where a statement can be another block:
 
 ```ebnf
 block = "{", { statement }, "}" ;
@@ -291,7 +291,7 @@ ifStatement = "if", "(", expression, ")", block,
               [ "else", block ] ;
 ```
 
-Vì `statement` có thể là `block`, còn `block` chứa nhiều `statement`, grammar cho phép lồng khối ở nhiều cấp. Ví dụ:
+Because `statement` can be `block`, and `block` contains multiple `statement`s, the grammar allows multi-level block nesting. Example:
 
 ```text
 if (user.isActive) {
@@ -301,20 +301,20 @@ if (user.isActive) {
 }
 ```
 
-Parser cần theo dõi đúng dấu mở và đóng khối để không nhầm phạm vi của câu lệnh bên trong và bên ngoài.
+The parser must properly track opening and closing block delimiters so it does not confuse the scope of inner and outer statements.
 
-## 7. Đệ quy và lặp trong parser đệ quy xuống
+## 7. Recursion and Repetition in Recursive Descent Parsers
 
-Parser đệ quy xuống (recursive descent parser) thường ánh xạ mỗi quy tắc ngữ pháp thành một hàm. Hàm phân tích một quy tắc có thể gọi hàm khác; nếu grammar có đệ quy thì các hàm có thể gọi lại chính chúng hoặc gọi qua nhau.
+A recursive descent parser typically maps each grammar rule to a function. A function parsing one rule can call another function; if the grammar has recursion, functions can call themselves or each other.
 
-Ví dụ cho grammar biểu thức không có đệ quy trái:
+Example for an expression grammar without left recursion:
 
 ```ebnf
 expression = term, { ( "+" | "-" ), term } ;
 term = number | identifier ;
 ```
 
-Mã giả:
+Pseudocode:
 
 ```text
 parseExpression():
@@ -337,18 +337,18 @@ parseTerm():
     error("Expected a number or identifier")
 ```
 
-Đoạn mã dùng vòng `while` để xử lý phần lặp của `expression`. Mỗi lần đọc một toán tử và một `term`, parser tạo một node mới với node trước đó làm vế trái. Với `a - b - c`, AST được tạo theo hướng `(a - b) - c`, đúng với tính kết hợp trái thông thường của phép trừ.
+The code uses a `while` loop to handle the repeating part of `expression`. Each time it reads an operator and a `term`, the parser creates a new node with the previous node as the left-hand side. For `a - b - c`, the AST is built toward `(a - b) - c`, matching the usual left associativity of subtraction.
 
-### 7.1. Vì sao đệ quy trái gây vấn đề với recursive descent?
+### 7.1. Why Does Left Recursion Cause Issues for Recursive Descent?
 
-Giả sử grammar:
+Suppose the grammar is:
 
 ```ebnf
 expression = expression, "+", term
            | term ;
 ```
 
-Một hàm được sinh trực tiếp từ nhánh đầu có thể hoạt động như sau:
+A function generated directly from the first branch might behave as follows:
 
 ```text
 parseExpression():
@@ -358,35 +358,35 @@ parseExpression():
     return BinaryExpression(left, "+", right)
 ```
 
-Hàm gọi `parseExpression()` ngay lập tức trước khi đọc token. Lời gọi tiếp theo lại làm điều tương tự, dẫn đến đệ quy vô hạn. Trong thực tế, parser có thể tràn stack trước khi báo lỗi hữu ích.
+The function immediately calls `parseExpression()` before reading any token. The next call does the same, leading to infinite recursion. In practice, the parser may overflow the stack before reporting a useful error.
 
-### 7.2. Loại bỏ đệ quy trái trực tiếp
+### 7.2. Eliminating Direct Left Recursion
 
-Một quy tắc dạng:
+A rule of the form:
 
 ```ebnf
 A = A, alpha | beta ;
 ```
 
-có thể được chuyển thành:
+can be transformed into:
 
 ```ebnf
 A = beta, { alpha } ;
 ```
 
-Đây là phép biến đổi phổ biến để loại bỏ đệ quy trái trực tiếp trong những trường hợp phù hợp. Với ví dụ phép cộng:
+This is a common transformation to eliminate direct left recursion in suitable cases. For the addition example:
 
 ```ebnf
 expression = term, { "+", term } ;
 ```
 
-Parser đọc một `term` trước, rồi lặp qua các cặp dấu cộng và `term`. Khi xây AST, cần dùng vòng lặp để gấp trái như ví dụ trước nếu toán tử kết hợp trái.
+The parser reads a `term` first, then loops over pairs of plus signs and `term`s. When constructing the AST, a loop is needed to fold left as in the previous example if the operator is left-associative.
 
-Biến đổi này không phải lúc nào cũng có thể áp dụng máy móc. Với đệ quy trái gián tiếp hoặc grammar có nhiều nhánh, cần phân tích tập FIRST/FOLLOW và thứ tự khai triển. Một số parser generator hỗ trợ xử lý đệ quy trái; khi đó có thể giữ grammar tự nhiên nếu công cụ và cấu hình cho phép.
+This transformation cannot always be applied mechanically. For indirect left recursion or grammars with multiple branches, FIRST/FOLLOW sets and expansion order must be analyzed. Some parser generators support left recursion directly; in that case, the natural grammar can be kept if the tool and configuration allow it.
 
-## 8. Đệ quy gián tiếp và chu trình quy tắc
+## 8. Indirect Recursion and Rule Cycles
 
-Đệ quy gián tiếp xuất hiện khi một quy tắc quay lại chính nó qua một chuỗi quy tắc khác. Ví dụ:
+Indirect recursion occurs when a rule loops back to itself through a chain of other rules. Example:
 
 ```ebnf
 statement = declaration | expressionStatement ;
@@ -394,56 +394,56 @@ expressionStatement = expression, ";" ;
 expression = primary | "(", statement, ")" ;
 ```
 
-`statement` có thể dẫn đến `expressionStatement`, rồi `expression`, rồi quay lại `statement` thông qua nhánh ngoặc. Đây là chu trình giữa các quy tắc.
+`statement` can lead to `expressionStatement`, then `expression`, then back to `statement` via the parenthesized branch. This is a cycle among rules.
 
-Không phải chu trình nào cũng sai. Chu trình có thể là cách hợp lệ để mô tả cấu trúc lồng nhau. Điều cần xem xét là liệu quá trình khai triển có tiêu thụ token trước khi quay lại cùng trạng thái hay không, và parser được chọn có hỗ trợ dạng đệ quy đó hay không.
+Not every cycle is wrong. Cycles can be a valid way to describe nested structures. What needs to be examined is whether the expansion process consumes a token before returning to the same state, and whether the chosen parser supports that form of recursion.
 
-### 8.1. Đệ quy trái gián tiếp
+### 8.1. Indirect Left Recursion
 
-Một chu trình gián tiếp có thể tạo ra đệ quy trái ngay cả khi không có quy tắc nào tự gọi ở ký hiệu đầu một cách hiển nhiên:
+An indirect cycle can produce left recursion even when no rule obviously calls itself as its first symbol:
 
 ```ebnf
 A = B, "x" | "a" ;
 B = A, "y" | "b" ;
 ```
 
-`A` dẫn đến `B`, còn `B` có nhánh bắt đầu bằng `A`. Tùy cách khai triển, parser có thể quay lại `A` mà chưa tiêu thụ token. Với parser LL hoặc recursive descent, cần phát hiện và biến đổi chu trình này nếu công cụ không hỗ trợ left recursion.
+`A` leads to `B`, while `B` has a branch starting with `A`. Depending on the expansion, the parser can return to `A` without consuming a token. For LL or recursive descent parsers, this cycle must be detected and transformed if the tool does not support left recursion.
 
-### 8.2. Quy tắc nullable và nguy cơ vòng lặp
+### 8.2. Nullable Rules and Loop Risks
 
-Một quy tắc được gọi là **nullable** nếu nó có thể sinh ra chuỗi rỗng. Ví dụ:
+A rule is called **nullable** if it can derive the empty string. Example:
 
 ```ebnf
 optionalLabel = [ identifier ] ;
 ```
 
-Quy tắc nullable có thể hữu ích, nhưng khi kết hợp với đệ quy hoặc lặp, cần tránh một vòng khai triển không tiêu thụ token. Ví dụ:
+Nullable rules can be useful, but when combined with recursion or repetition, an expansion loop that consumes no tokens must be avoided. Example:
 
 ```ebnf
 items = { optionalLabel } ;
 ```
 
-Nếu `optionalLabel` có thể rỗng, nhóm lặp có thể lặp lại mà không tiêu thụ đầu vào. Parser sinh từ grammar cần có cơ chế tránh vòng lặp này, và người thiết kế nên sửa grammar để mỗi vòng lặp tiêu thụ một cấu trúc thực sự.
+If `optionalLabel` can be empty, the repetition group could repeat without consuming input. A parser generated from a grammar needs a mechanism to avoid this loop, and the designer should revise the grammar so each iteration consumes an actual construct.
 
-## 9. Cây phân tích và AST khi có đệ quy/lặp
+## 9. Parse Trees and ASTs Under Recursion and Repetition
 
-Đệ quy và lặp không chỉ ảnh hưởng đến việc parser có nhận diện được chuỗi hay không; chúng còn ảnh hưởng đến hình dạng cây phân tích.
+Recursion and repetition affect not only whether a parser recognizes a string; they also affect the shape of the parse tree.
 
-Ví dụ, danh sách:
+For example, the list:
 
 ```text
 alpha, beta, gamma
 ```
 
-có thể được biểu diễn bằng cây danh sách với một node chứa ba phần tử, hoặc bằng cấu trúc đệ quy gồm phần tử đầu và phần danh sách còn lại. Với AST dùng cho các bước sau, dạng danh sách thường thuận tiện hơn vì có thể duyệt bằng vòng lặp.
+can be represented as a list tree with a single node containing three elements, or as a recursive structure consisting of the head element and the rest of the list. For an AST used in later stages, the list form is usually more convenient because it can be traversed with a loop.
 
-Biểu thức:
+The expression:
 
 ```text
 a + b + c
 ```
 
-nếu được phân tích theo kết hợp trái có cây:
+when parsed with left associativity has the tree:
 
 ```mermaid
 flowchart TD
@@ -453,23 +453,23 @@ flowchart TD
     B --> E[b]
 ```
 
-Nếu được nhóm phải, cây sẽ có node `+` ở gốc, `a` ở nhánh trái và một node `+` khác ở nhánh phải. Hai cây có thể cho kết quả khác nhau đối với phép toán không có tính kết hợp như phép trừ hoặc phép chia. Vì vậy, grammar và AST phải thống nhất với ngữ nghĩa toán tử.
+If grouped to the right, the tree would have a `+` node at the root, `a` on the left branch, and another `+` node on the right branch. The two trees can yield different results for non-associative operations such as subtraction or division. Therefore, the grammar and AST must agree with operator semantics.
 
-Với lặp, parser thường có thể lưu các phần tử trong một danh sách hoặc collection. Với đệ quy, parser có thể tạo node lồng nhau. Cách biểu diễn nào phù hợp phụ thuộc vào cấu trúc miền và cách các giai đoạn semantic analysis, interpreter hoặc code generator sẽ sử dụng AST.
+With repetition, the parser can usually store elements in a list or collection. With recursion, the parser can create nested nodes. Which representation is suitable depends on the domain structure and how semantic analysis, the interpreter, or the code generator will use the AST.
 
-## 10. Phân biệt lặp cú pháp với cấu trúc lặp khi thực thi
+## 10. Distinguishing Syntactic Repetition from Runtime Loop Constructs
 
-Đây là điểm dễ nhầm khi đọc grammar DSL. Có hai loại lặp khác nhau:
+This is a common point of confusion when reading DSL grammars. There are two different kinds of repetition:
 
-**Lặp trong grammar** quy định số lần một thành phần văn bản có thể xuất hiện. Ví dụ:
+**Repetition in a grammar** specifies how many times a textual construct can appear. Example:
 
 ```ebnf
 program = { declaration } ;
 ```
 
-Quy tắc này cho phép file chứa nhiều khai báo.
+This rule allows a file to contain multiple declarations.
 
-**Cấu trúc lặp trong DSL** là cú pháp mà người dùng viết để yêu cầu chương trình thực hiện một thao tác nhiều lần. Ví dụ:
+**A loop construct in a DSL** is syntax written by users to instruct the program to perform an operation multiple times. Example:
 
 ```text
 for each item in order.items {
@@ -477,72 +477,72 @@ for each item in order.items {
 }
 ```
 
-Grammar có thể mô tả cấu trúc `for each` như sau:
+The grammar might describe the `for each` construct as follows:
 
 ```ebnf
 forStatement = "for", "each", identifier,
                "in", expression, block ;
 ```
 
-Ở đây, grammar chỉ nói rằng một `forStatement` gồm từ khóa, biến lặp, biểu thức nguồn và khối lệnh. Số lần vòng lặp thực sự chạy phụ thuộc dữ liệu và ngữ nghĩa runtime, không được quyết định bởi `{ ... }` trong EBNF.
+Here, the grammar only states that a `forStatement` consists of keywords, a loop variable, a source expression, and a block. How many times the loop actually runs depends on runtime data and semantics, not on `{ ... }` in EBNF.
 
-Tương tự, đệ quy trong grammar không đồng nghĩa với việc chương trình DSL phải gọi hàm đệ quy khi chạy. Grammar có thể dùng đệ quy để mô tả khối lồng nhau, trong khi runtime xử lý các khối đó bằng stack, hàng đợi hoặc một cấu trúc dữ liệu khác.
+Similarly, recursion in a grammar does not mean the DSL program must make recursive function calls at runtime. A grammar can use recursion to describe nested blocks while the runtime processes those blocks using a stack, a queue, or another data structure.
 
-## 11. Lựa chọn giữa EBNF lặp và quy tắc đệ quy
+## 11. Choosing Between EBNF Repetition and Recursive Rules
 
-Trong tài liệu grammar, EBNF thường giúp diễn đạt các cấu trúc lặp ngắn gọn. Ví dụ:
+In grammar documentation, EBNF often helps express repeating constructs concisely. For example:
 
 ```ebnf
 parameterList = identifier, { ",", identifier } ;
 ```
 
-thường dễ đọc hơn một quy tắc đệ quy:
+is usually easier to read than a recursive rule:
 
 ```ebnf
 parameterList = identifier
               | identifier, ",", parameterList ;
 ```
 
-Tuy nhiên, không nên coi một dạng luôn tốt hơn dạng kia. Một số công cụ parser dùng grammar theo kiểu BNF thuần, không hỗ trợ dấu ngoặc nhọn hoặc ngoặc vuông của EBNF. Khi đó, nhóm lặp cần được mở rộng thành quy tắc đệ quy. Một số grammar cũng cần thể hiện cấu trúc cây cụ thể, khi đó đệ quy có thể trực quan hơn.
+However, one form should not always be treated as superior to the other. Some parser tools use pure BNF-style grammars and do not support EBNF curly braces or square brackets. In that case, repetition groups need to be expanded into recursive rules. Some grammars also need to reflect a specific tree structure, in which case recursion can be more intuitive.
 
-| Tình huống | Cách biểu diễn thường thuận tiện |
+| Situation | Usually Convenient Representation |
 |---|---|
-| Danh sách có dấu phân cách | EBNF lặp hoặc quy tắc list riêng |
-| Biểu thức có ngoặc lồng nhau | Đệ quy |
-| Khối chứa câu lệnh và khối con | Đệ quy kết hợp lặp |
-| File chứa nhiều khai báo | Lặp không hoặc nhiều lần |
-| Parser LL đơn giản | Tránh đệ quy trái; dùng lặp hoặc đệ quy phải phù hợp |
-| Parser LR | Có thể giữ đệ quy trái nếu grammar và generator hỗ trợ |
+| Lists with separators | EBNF repetition or a dedicated list rule |
+| Parenthesized nested expressions | Recursion |
+| Blocks containing statements and sub-blocks | Recursion combined with repetition |
+| Files containing multiple declarations | Zero-or-more repetition |
+| Simple LL parsers | Avoid left recursion; use repetition or suitable right recursion |
+| LR parsers | Can keep left recursion if the grammar and generator support it |
 
-## 12. Những lỗi thường gặp khi thiết kế đệ quy và lặp
+## 12. Common Mistakes When Designing Recursion and Repetition
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Quy tắc đệ quy không có trường hợp cơ sở | Không tạo được chuỗi hữu hạn hoặc parser không kết thúc | Bổ sung nhánh cơ sở rõ ràng |
-| Đệ quy trái trong recursive descent đơn giản | Gọi hàm parser vô hạn trước khi tiêu thụ token | Loại bỏ đệ quy trái hoặc dùng parser hỗ trợ nó |
-| Lặp chứa thành phần có thể rỗng | Vòng lặp parser có thể không tiêu thụ đầu vào | Bảo đảm mỗi lần lặp tiêu thụ token hoặc cấu trúc |
-| Dùng `{ item }` cho danh sách bắt buộc có phần tử | Parser chấp nhận danh sách rỗng ngoài ý muốn | Dùng `item, { separator, item }` |
-| Không quy định dấu phân cách cuối | Các parser hoặc công cụ hiểu khác nhau | Đặc tả rõ trailing separator có hợp lệ không |
-| Không phân tầng độ ưu tiên toán tử | Biểu thức có nhiều cách phân tích | Dùng các tầng grammar riêng hoặc quy tắc precedence rõ |
-| Chọn đệ quy phải nhưng không dựng lại AST đúng kết hợp | Kết quả tính toán có thể sai với toán tử không kết hợp | Dùng phép gấp trái hoặc xây AST theo ngữ nghĩa |
-| Cho phép lồng nhau không giới hạn mà không có bảo vệ | Đầu vào sâu có thể làm tràn stack hoặc tiêu tốn tài nguyên | Giới hạn độ sâu và xử lý lỗi có kiểm soát |
-| Nhầm lặp trong grammar với vòng lặp runtime | Đặc tả và triển khai sai trách nhiệm | Tách rõ cú pháp, ngữ nghĩa và thực thi |
+| Recursive rule without a base case | Cannot produce finite strings or parser fails to terminate | Add a clear base branch |
+| Left recursion in naive recursive descent | Infinite parser function calls before consuming tokens | Eliminate left recursion or use a parser that supports it |
+| Repetition containing a nullable component | Parser loop may fail to consume input | Ensure every iteration consumes a token or construct |
+| Using `{ item }` for a list requiring elements | Parser accepts empty lists unexpectedly | Use `item, { separator, item }` |
+| Not specifying trailing separators | Different parsers or tools interpret differently | Explicitly specify whether trailing separators are valid |
+| Not stratifying operator precedence | Expressions have multiple parses | Use separate grammar levels or clear precedence rules |
+| Choosing right recursion without rebuilding AST with right associativity | Evaluation results may be wrong for non-associative operators | Use left folding or build AST according to semantics |
+| Allowing unbounded nesting without safeguards | Deep inputs can overflow the stack or exhaust resources | Enforce depth limits and handle errors gracefully |
+| Confusing grammar repetition with runtime loops | Specification and implementation misallocate responsibilities | Clearly separate syntax, semantics, and execution |
 
-## 13. Quy trình thiết kế quy tắc đệ quy và lặp
+## 13. Process for Designing Recursive and Repetitive Rules
 
-Khi cần mô tả một cấu trúc có thể lặp hoặc lồng nhau, có thể thực hiện theo trình tự sau:
+When describing a construct that can repeat or nest, you can follow this sequence:
 
-1. **Thu thập ví dụ thực tế**: viết một chuỗi có một phần tử, nhiều phần tử, trường hợp rỗng và trường hợp lồng nhau nếu có.
-2. **Xác định số lượng hợp lệ**: thành phần có thể xuất hiện không lần nào, ít nhất một lần, tối đa một lần hay theo giới hạn cụ thể?
-3. **Xác định trường hợp cơ sở**: cấu trúc đơn giản nhất tạo thành một thành phần hợp lệ là gì?
-4. **Xác định bước mở rộng**: một cấu trúc lớn hơn được tạo bằng cách thêm phần tử, dấu phân cách hoặc thành phần lồng nào?
-5. **Chọn cách biểu diễn**: dùng EBNF repetition, đệ quy trực tiếp hay quy tắc kết hợp nhiều tầng.
-6. **Xem xét loại parser**: grammar có đệ quy trái, đệ quy gián tiếp hoặc chu trình nullable không?
-7. **Xác định hình dạng AST**: danh sách sẽ thành collection hay node đệ quy; toán tử sẽ kết hợp trái hay phải?
-8. **Kiểm tra đầu vào biên**: chuỗi rỗng, một phần tử, nhiều phần tử, dấu phân cách cuối, ngoặc thiếu và độ sâu lớn.
-9. **Kiểm thử parser**: xác nhận chuỗi hợp lệ được chấp nhận, chuỗi không hợp lệ bị từ chối và diagnostics chỉ ra đúng vị trí.
+1. **Collect real examples**: write strings with one element, multiple elements, empty cases, and nested cases if applicable.
+2. **Determine valid multiplicity**: can the component appear zero times, at least once, at most once, or within specific bounds?
+3. **Identify the base case**: what is the simplest structure that forms a valid component?
+4. **Identify the expansion step**: how is a larger structure built by adding elements, separators, or nested parts?
+5. **Choose the representation**: use EBNF repetition, direct recursion, or multi-level combined rules.
+6. **Consider the parser type**: does the grammar have left recursion, indirect recursion, or nullable cycles?
+7. **Define the AST shape**: will lists become collections or recursive nodes; will operators be left- or right-associative?
+8. **Check boundary inputs**: empty strings, single element, many elements, trailing separators, missing parentheses, and deep nesting.
+9. **Test the parser**: verify valid strings are accepted, invalid strings are rejected, and diagnostics point to the right location.
 
-Ví dụ với danh sách tham số, bộ trường hợp nên bao gồm:
+For example, with a parameter list, the test suite should include:
 
 ```text
 run()
@@ -552,18 +552,18 @@ run(a, b, c)
 run(a,)
 ```
 
-Nếu grammar cho phép danh sách rỗng và không cho phép dấu phẩy cuối, bốn trường hợp đầu hợp lệ, còn `run(a,)` không hợp lệ. Các ví dụ này giúp xác nhận chính xác ý nghĩa của dấu ngoặc vuông và ngoặc nhọn trong EBNF.
+If the grammar allows an empty list and disallows a trailing comma, the first four cases are valid, while `run(a,)` is invalid. These examples help confirm the exact meaning of square brackets and curly braces in EBNF.
 
-## 14. Đệ quy và lặp trong vòng đời phát triển DSL
+## 14. Recursion and Repetition in the DSL Lifecycle
 
-Khi DSL phát triển, grammar có thể bổ sung cấu trúc lặp, cho phép khối lồng nhau hoặc mở rộng biểu thức. Những thay đổi này ảnh hưởng đến parser, AST, semantic validator, formatter, syntax highlighting và tài liệu.
+As a DSL evolves, the grammar may add repeating constructs, allow nested blocks, or extend expressions. These changes affect the parser, AST, semantic validator, formatter, syntax highlighting, and documentation.
 
-Một thay đổi từ danh sách bắt buộc sang danh sách tùy chọn có thể khiến các chương trình trước đây không hợp lệ được chấp nhận. Ngược lại, thay đổi từ lặp không giới hạn sang giới hạn số lượng có thể làm chương trình cũ không còn hợp lệ. Vì vậy, cần xem xét tương thích ngữ nghĩa chứ không chỉ tương thích cú pháp.
+A change from a mandatory list to an optional list can cause previously invalid programs to be accepted. Conversely, changing from unbounded repetition to a bounded count can make old programs invalid. Therefore, semantic compatibility—not just syntactic compatibility—must be considered.
 
-Nên duy trì các bộ ví dụ grammar và test parser theo từng phiên bản. Khi thêm nhánh đệ quy hoặc thay đổi độ ưu tiên, cần kiểm tra xem chuỗi đã hợp lệ có còn tạo ra cùng AST và cùng hành vi hay không. Nếu thay đổi làm khác ý nghĩa, cần ghi rõ phiên bản ngôn ngữ hoặc cung cấp hướng dẫn chuyển đổi.
+Maintain grammar example suites and parser tests per version. When adding a recursive branch or changing precedence, verify whether previously valid strings still yield the same AST and the same behavior. If a change alters meaning, document the language version or provide a migration guide.
 
-## 15. Tiêu chí của một grammar có đệ quy và lặp tốt
+## 15. Criteria for a Grammar with Good Recursion and Repetition
 
-Một grammar sử dụng đệ quy và lặp hiệu quả cần mô tả được cả cấu trúc đơn giản lẫn cấu trúc phức tạp, đồng thời cho parser một cách xử lý kết thúc rõ ràng. Các quy tắc cần có trường hợp cơ sở, quy tắc lặp cần xác định số lượng tối thiểu và dấu phân cách, còn những cấu trúc biểu thức phải thể hiện đúng độ ưu tiên và tính kết hợp.
+A grammar that uses recursion and repetition effectively should describe both simple and complex constructs while giving the parser a clear way to terminate. Rules need base cases, repetition rules need minimum counts and separators specified, and expression structures must reflect proper precedence and associativity.
 
-Người bảo trì nên có thể nhìn vào grammar và nhận ra ngay: thành phần nào có thể lặp, thành phần nào có thể lồng, trường hợp nào kết thúc và parser cần tiêu thụ token ở đâu. Khi các quy tắc này rõ ràng, DSL có thể hỗ trợ danh sách, biểu thức và khối lồng nhau ở nhiều cấp mà vẫn giữ được khả năng phân tích và chẩn đoán lỗi đáng tin cậy.
+Maintainers should be able to look at the grammar and immediately recognize: which components can repeat, which components can nest, which cases terminate, and where the parser needs to consume tokens. When these rules are clear, a DSL can support multi-level lists, expressions, and nested blocks while retaining reliable parsing and error diagnostics.

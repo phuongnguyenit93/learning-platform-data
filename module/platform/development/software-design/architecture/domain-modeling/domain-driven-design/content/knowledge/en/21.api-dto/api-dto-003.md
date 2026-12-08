@@ -1,85 +1,85 @@
-# Thiết kế API theo hành động thay vì công bố setter của mô hình
+# Designing Action-Oriented APIs Instead of Exposing Model Setters
 
-Trong Domain-Driven Design (DDD), API là ranh giới để người dùng hoặc hệ thống khác yêu cầu một khả năng nghiệp vụ. Vì vậy, API nên thể hiện điều caller muốn đạt được, chẳng hạn đặt hàng, xác nhận đơn, hủy đơn, phê duyệt yêu cầu hoặc hoàn tiền. API không nên vô tình biến cấu trúc nội bộ của Domain Model thành một tập setter công khai để client tự thay đổi trạng thái.
+In Domain-Driven Design (DDD), an API is the boundary through which users or other systems request a business capability. Therefore, the API should express what the caller wants to achieve, such as placing an order, confirming an order, cancelling an order, approving a request, or issuing a refund. An API should not accidentally turn the internal structure of the Domain Model into a set of public setters for clients to mutate state directly.
 
-Ví dụ, thay vì cho client gửi PATCH để đặt trực tiếp trạng thái đơn hàng thành CONFIRMED, API có thể cung cấp hành động xác nhận đơn. Application nhận yêu cầu, tải Order Aggregate, gọi hành vi confirm(), lưu thay đổi và trả kết quả. Aggregate tự kiểm tra đơn có đủ điều kiện xác nhận hay không. Client chỉ yêu cầu một hành động; nó không quyết định trạng thái nội bộ sẽ được gán bằng cách nào.
+For example, instead of letting a client send a `PATCH` to directly set an order's status to `CONFIRMED`, the API can provide an order confirmation action. Application receives the request, loads the Order Aggregate, calls the `confirm()` behavior, saves the change, and returns the result. The Aggregate itself checks whether the order is eligible for confirmation. The client only requests an action; it does not decide how internal state is assigned.
 
-Thiết kế theo hành động không có nghĩa mọi API phải là RPC tùy ý. Có thể giữ cấu trúc resource-oriented của HTTP, dùng POST trên một resource hành động hoặc resource con khi cần biểu diễn chuyển trạng thái nghiệp vụ. Với dữ liệu thực sự có thể chỉnh sửa độc lập, PUT hoặc PATCH vẫn phù hợp. Điều cần tránh là ánh xạ máy móc mọi setter của mô hình thành một endpoint công khai.
+Action-oriented design does not mean every API must become arbitrary RPC. You can preserve HTTP's resource-oriented structure, using `POST` on an action resource or sub-resource when representing business state transitions. For data that can genuinely be edited independently, `PUT` or `PATCH` remains appropriate. What should be avoided is mechanically mapping every setter on the model into a public endpoint.
 
-## 1. API là hợp đồng của khả năng nghiệp vụ
+## 1. An API Is a Contract of Business Capabilities
 
-Một API tốt trả lời được ba câu hỏi:
+A good API answers three questions:
 
-- Caller có thể yêu cầu hệ thống thực hiện điều gì?
-- Điều kiện nào quyết định yêu cầu có được chấp nhận không?
-- Kết quả nào được trả về sau khi hệ thống xử lý?
+- What can the caller ask the system to do?
+- What conditions determine whether the request is accepted?
+- What outcome is returned after the system processes it?
 
-Những câu hỏi này gắn API với use case và ngôn ngữ nghiệp vụ. Ví dụ trong một Bounded Context bán hàng:
+These questions tie the API to use cases and business language. For example, in a sales Bounded Context:
 
-| Ý định của caller | Hành động API có thể biểu diễn |
+| Caller's Intent | API Action That Can Be Expressed |
 |---|---|
-| Tạo một đơn hàng | Đặt hàng |
-| Chốt đơn nháp | Xác nhận đơn |
-| Ngừng xử lý đơn chưa giao | Hủy đơn |
-| Ghi nhận đơn đã bàn giao vận chuyển | Đánh dấu đã gửi |
-| Hoàn lại khoản đã thu | Hoàn tiền |
-| Duyệt một yêu cầu | Phê duyệt yêu cầu |
+| Create an order | Place order |
+| Finalize a draft order | Confirm order |
+| Stop processing an undelivered order | Cancel order |
+| Record that an order was handed over for shipping | Mark as shipped |
+| Return a collected payment | Refund |
+| Approve a request | Approve request |
 
-Tên hành động nên dùng thuật ngữ mà chuyên gia nghiệp vụ và đội phát triển cùng hiểu. Nếu nghiệp vụ gọi là xác nhận đơn, API nên diễn đạt confirm order thay vì update status.
+Action names should use terminology shared by domain experts and the development team. If the business calls it confirming an order, the API should express `confirm order` rather than `update status`.
 
-### 1.1. API không phải bản sao của Domain Model
+### 1.1. The API Is Not a Mirror of the Domain Model
 
-Domain Model có thể có hàng chục phương thức nội bộ để bảo vệ bất biến, tính toán hoặc phối hợp các đối tượng. Không phải phương thức nào cũng là khả năng cần công bố cho caller.
+A Domain Model may have dozens of internal methods to protect invariants, perform calculations, or coordinate objects. Not every method is a capability that should be exposed to callers.
 
-Ví dụ, Order có thể có các phương thức:
+For example, `Order` might have methods like:
 
-- addLine()
-- removeLine()
-- recalculateSubtotal()
-- changeStatusInternally()
-- confirm()
-- cancel()
+- `addLine()`
+- `removeLine()`
+- `recalculateSubtotal()`
+- `changeStatusInternally()`
+- `confirm()`
+- `cancel()`
 
-Một API công khai không nên tự động tạo endpoint cho từng phương thức. API chỉ nên công bố những hành động mà actor hoặc hệ thống tích hợp thực sự cần yêu cầu. Một số phương thức chỉ là chi tiết triển khai bên trong Aggregate.
+A public API should not automatically create an endpoint for every method. It should expose only the actions that actors or integrating systems actually need to request. Some methods are purely internal implementation details inside the Aggregate.
 
-### 1.2. Hành động thể hiện ý định, setter chỉ thể hiện thao tác
+### 1.2. Actions Express Intent; Setters Only Express Manipulation
 
-So sánh:
+Compare:
 
-| API dựa trên setter | API theo ý định nghiệp vụ |
+| Setter-Based API | Business-Intent API |
 |---|---|
-| PATCH /orders/123 với status=CONFIRMED | POST /orders/123/confirmations |
-| PATCH /orders/123 với status=CANCELLED | POST /orders/123/cancellations |
-| PATCH /loan-requests/456 với approved=true | POST /loan-requests/456/approvals |
-| PATCH /shipments/789 với delivered=true | POST /shipments/789/delivery-confirmations |
+| `PATCH /orders/123` with `status=CONFIRMED` | `POST /orders/123/confirmations` |
+| `PATCH /orders/123` with `status=CANCELLED` | `POST /orders/123/cancellations` |
+| `PATCH /loan-requests/456` with `approved=true` | `POST /loan-requests/456/approvals` |
+| `PATCH /shipments/789` with `delivered=true` | `POST /shipments/789/delivery-confirmations` |
 
-Ở cột bên phải, caller yêu cầu một hành động. Hệ thống có thể từ chối nếu điều kiện không hợp lệ và có thể ghi nhận người thực hiện, thời điểm, lý do hoặc sự kiện nghiệp vụ.
+In the right column, the caller requests an action. The system can reject it if conditions are invalid and can record the actor, timestamp, reason, or business event.
 
-## 2. Vì sao không nên công bố setter của mô hình?
+## 2. Why Model Setters Should Not Be Exposed
 
-Một setter thường thay đổi một thuộc tính đơn lẻ. Nhưng một chuyển trạng thái nghiệp vụ thường liên quan đến nhiều điều kiện, nhiều thuộc tính và các side effect có ý nghĩa.
+A setter typically changes a single attribute. However, a business state transition usually involves multiple conditions, multiple attributes, and meaningful side effects.
 
-Ví dụ, xác nhận đơn hàng có thể yêu cầu:
+For example, confirming an order might require:
 
-- Đơn đang ở trạng thái DRAFT.
-- Đơn có ít nhất một dòng hàng hợp lệ.
-- Giá và điều kiện bán đã được chốt.
-- Hàng đã được giữ hoặc quy trình giữ hàng đã chấp nhận.
-- Người thực hiện có quyền xác nhận.
+- The order is in `DRAFT` status.
+- The order has at least one valid line item.
+- Prices and sales terms have been finalized.
+- Inventory has been reserved or the reservation process succeeded.
+- The actor has permission to confirm.
 
-Khi xác nhận thành công, hệ thống có thể:
+Upon successful confirmation, the system may:
 
-- Chuyển trạng thái đơn.
-- Ghi thời điểm xác nhận.
-- Lưu người xác nhận.
-- Ghi nhận Domain Event OrderConfirmed.
-- Khởi động bước thanh toán hoặc xử lý tiếp theo.
+- Transition the order status.
+- Record the confirmation timestamp.
+- Store the confirming user.
+- Record an `OrderConfirmed` Domain Event.
+- Trigger payment or downstream fulfillment steps.
 
-Một request đặt status=CONFIRMED không diễn đạt đủ những điều kiện và kết quả này.
+A request setting `status=CONFIRMED` fails to express these conditions and outcomes.
 
-### 2.1. Setter công khai dễ phá vỡ bất biến
+### 2.1. Public Setters Easily Break Invariants
 
-Giả sử Aggregate có:
+Suppose the Aggregate has:
 
 ~~~java
 public void setStatus(OrderStatus status) {
@@ -87,9 +87,9 @@ public void setStatus(OrderStatus status) {
 }
 ~~~
 
-Nếu API hoặc Application gọi setter này trực tiếp, bất kỳ luồng nào cũng có thể đặt Order thành CONFIRMED, SHIPPED hoặc CANCELLED mà không đi qua quy tắc tương ứng.
+If the API or Application calls this setter directly, any flow can set an Order to `CONFIRMED`, `SHIPPED`, or `CANCELLED` without passing through the corresponding rules.
 
-Thay vào đó, Aggregate cung cấp hành vi có ý nghĩa:
+Instead, the Aggregate provides meaningful behavior:
 
 ~~~java
 public void confirm() {
@@ -106,34 +106,34 @@ public void confirm() {
 }
 ~~~
 
-Hành vi này kiểm tra điều kiện, thay đổi trạng thái, ghi nhận thời điểm và phát sinh sự kiện miền. Các chi tiết được bảo vệ bên trong Aggregate Root.
+This behavior checks conditions, changes state, records the timestamp, and emits a domain event. Those details are protected inside the Aggregate Root.
 
-### 2.2. Setter làm lộ cấu trúc lưu trữ
+### 2.2. Setters Expose Storage Structure
 
-Nếu API được thiết kế theo từng field của Entity, client sẽ phụ thuộc vào tên thuộc tính và cấu trúc nội bộ. Khi Domain thay đổi từ một status đơn giản sang state machine hoặc nhiều Value Object, API có thể phải thay đổi theo.
+If an API is designed around individual Entity fields, clients become coupled to internal property names and structures. When the Domain evolves from a simple status to a state machine or multiple Value Objects, the API may be forced to change as well.
 
-API theo use case giữ hợp đồng ổn định hơn vì nó diễn đạt ý định nghiệp vụ. Bên trong, Domain có thể thay đổi cách thực hiện miễn là hành vi và kết quả công khai vẫn giữ đúng cam kết.
+A use-case-oriented API keeps the contract more stable because it expresses business intent. Internally, the Domain can change how it implements that behavior as long as the public behavior and outcomes remain faithful to the commitment.
 
-### 2.3. Setter tạo nguy cơ mass assignment
+### 2.3. Setters Create Mass Assignment Risks
 
-Nếu request được bind thẳng vào Entity hoặc DTO có quá nhiều field, caller có thể gửi thêm các field mà endpoint không định cho phép thay đổi, chẳng hạn:
+If a request is bound directly to an Entity or an overly broad DTO, callers may submit fields the endpoint never intended to allow changing, such as:
 
-- status
-- approvedBy
-- discountRate
-- totalAmount
-- paymentState
-- internalNote
+- `status`
+- `approvedBy`
+- `discountRate`
+- `totalAmount`
+- `paymentState`
+- `internalNote`
 
-API nên dùng request DTO chỉ chứa dữ liệu caller được phép cung cấp. Các giá trị do hệ thống quyết định phải được lấy từ nguồn đáng tin cậy hoặc tính trong Domain.
+The API should use a request DTO containing only data the caller is authorized to supply. System-decided values must come from trusted sources or be calculated within the Domain.
 
-## 3. Resource-oriented API vẫn có thể biểu diễn hành động
+## 3. Resource-Oriented APIs Can Still Express Actions
 
-Thiết kế theo hành động không bắt buộc bỏ REST. HTTP cung cấp các method và resource để biểu diễn thao tác. Có thể chọn một trong các cách đặt route nhất quán.
+Action-oriented design does not require abandoning REST. HTTP provides methods and resources to express operations. You can choose a consistent routing convention.
 
-### 3.1. Resource con biểu diễn kết quả hành động
+### 3.1. Sub-Resources Representing Action Outcomes
 
-Một cách thường dùng là tạo resource con đại diện cho hành động hoặc kết quả:
+A common approach is creating a sub-resource representing the action or its outcome:
 
 ~~~http
 POST /orders/123/confirmations
@@ -142,11 +142,11 @@ POST /loan-requests/456/approvals
 POST /shipments/789/delivery-confirmations
 ~~~
 
-Ví dụ POST /orders/123/confirmations có thể tạo một bản ghi xác nhận hoặc yêu cầu xác nhận được xử lý. Cách này phù hợp khi hành động có dữ liệu riêng như lý do, người thực hiện, thời điểm hoặc kết quả cần truy vấn.
+For instance, `POST /orders/123/confirmations` can create a confirmation record or a processed confirmation request. This fits well when the action carries its own data—such as reason, actor, timestamp, or an outcome that needs to be queried.
 
-### 3.2. Action endpoint rõ ràng
+### 3.2. Explicit Action Endpoints
 
-Một số API chọn route thể hiện trực tiếp động từ:
+Some APIs choose routes that directly express the verb:
 
 ~~~http
 POST /orders/123/confirm
@@ -154,48 +154,48 @@ POST /orders/123/cancel
 POST /loan-requests/456/approve
 ~~~
 
-Cách này dễ đọc và phù hợp với API thiên về command. Nó vẫn có thể sử dụng HTTP method đúng mục đích: POST yêu cầu server thực hiện một hành động.
+This style is easy to read and fits command-heavy APIs. It still uses the HTTP method appropriately: `POST` asks the server to perform an action.
 
-### 3.3. Chọn một quy ước nhất quán
+### 3.3. Choose a Consistent Convention
 
-Không có một mẫu URL duy nhất phù hợp với mọi tổ chức. Hãy chọn cách biểu diễn nhất quán trong API và xem xét:
+No single URL pattern fits every organization. Choose a consistent representation across the API and consider:
 
-- Hành động có tạo một resource kết quả riêng không?
-- Có cần truy vấn lịch sử hoặc trạng thái xử lý của hành động không?
-- Hành động có dữ liệu đầu vào riêng không?
-- Có thể thực hiện đồng bộ trong request hay cần xử lý bất đồng bộ?
-- API hiện tại đang dùng quy ước resource nào?
+- Does the action create a distinct outcome resource?
+- Is there a need to query the history or processing status of the action?
+- Does the action have its own input data?
+- Can it complete synchronously within the request, or does it need asynchronous processing?
+- What resource conventions does the existing API already use?
 
-Tránh tạo route tùy tiện như /doConfirmOrder hoặc /changeStatusToConfirmed. Tên route cần ổn định, dễ hiểu và gắn với resource hoặc use case.
+Avoid arbitrary routes like `/doConfirmOrder` or `/changeStatusToConfirmed`. Route names should be stable, intuitive, and tied to resources or use cases.
 
-## 4. Phân biệt cập nhật thuộc tính với chuyển trạng thái nghiệp vụ
+## 4. Distinguishing Attribute Updates from Business State Transitions
 
-Không phải mọi PATCH đều sai. Có những thuộc tính thực sự được phép chỉnh sửa độc lập, ví dụ tên hiển thị, ghi chú giao hàng hoặc địa chỉ nhận hàng trong một giai đoạn nhất định.
+Not every `PATCH` is wrong. Some attributes genuinely can be edited independently, such as display names, delivery notes, or a delivery address during a specific phase.
 
-Điểm phân biệt là liệu việc thay đổi field có mang ý nghĩa nghiệp vụ riêng và cần bảo vệ điều kiện hay không.
+The distinction lies in whether changing the field carries its own business meaning and requires protecting preconditions.
 
-| Thay đổi | API phù hợp thường gặp |
+| Change | Typical Appropriate API |
 |---|---|
-| Sửa tên hiển thị của hồ sơ | PATCH /customers/123 |
-| Thay đổi địa chỉ giao khi đơn còn nháp | PATCH /orders/123/delivery-address |
-| Xác nhận đơn hàng | POST /orders/123/confirmations |
-| Hủy đơn và cung cấp lý do | POST /orders/123/cancellations |
-| Phê duyệt khoản vay | POST /loan-requests/456/approvals |
-| Ghi nhận đã giao hàng | POST /shipments/789/delivery-confirmations |
+| Edit profile display name | `PATCH /customers/123` |
+| Change delivery address while order is draft | `PATCH /orders/123/delivery-address` |
+| Confirm order | `POST /orders/123/confirmations` |
+| Cancel order with reason | `POST /orders/123/cancellations` |
+| Approve loan | `POST /loan-requests/456/approvals` |
+| Record delivery completed | `POST /shipments/789/delivery-confirmations` |
 
-### 4.1. PUT và PATCH vẫn có chỗ đứng
+### 4.1. PUT and PATCH Still Have Their Place
 
-- PUT thường thay thế toàn bộ representation của resource theo hợp đồng API.
-- PATCH thường áp dụng một phần thay đổi lên resource.
-- POST thường tạo resource hoặc yêu cầu thực hiện một hành động.
+- `PUT` generally replaces the entire representation of a resource according to the API contract.
+- `PATCH` generally applies a partial modification to a resource.
+- `POST` generally creates a resource or requests the execution of an action.
 
-Các method có semantics HTTP riêng. Không nên dùng PUT/PATCH như một đường tắt để bỏ qua quy tắc miền. Nếu một thay đổi có thể làm chuyển state machine, nên cân nhắc một use case có tên.
+HTTP methods have distinct semantics. Do not use `PUT`/`PATCH` as a shortcut to bypass domain rules. If a change triggers a state machine transition, consider a named use case.
 
-### 4.2. Field update cũng cần hành vi miền
+### 4.2. Field Updates Still Need Domain Behavior
 
-Ngay cả khi API cho phép PATCH một field, Application không nên gọi setter tùy tiện nếu thay đổi đó chịu điều kiện nghiệp vụ.
+Even when an API allows `PATCH` on a field, Application should not call arbitrary setters if that change is subject to business conditions.
 
-Ví dụ:
+Example:
 
 ~~~java
 public void changeDeliveryAddress(Address newAddress) {
@@ -206,13 +206,13 @@ public void changeDeliveryAddress(Address newAddress) {
 }
 ~~~
 
-API PATCH /orders/123/delivery-address có thể gọi use case ChangeOrderDeliveryAddress. Application tải Order, chuyển DTO thành Address Value Object, gọi changeDeliveryAddress() và lưu Aggregate. Quy tắc vẫn nằm trong Domain.
+`PATCH /orders/123/delivery-address` can invoke the `ChangeOrderDeliveryAddress` use case. Application loads the Order, converts the DTO into an `Address` Value Object, calls `changeDeliveryAddress()`, and saves the Aggregate. The rule still lives in the Domain.
 
-## 5. Mô hình hóa state transition trong Aggregate
+## 5. Modeling State Transitions Inside the Aggregate
 
-Một Aggregate thường có vòng đời hoặc state machine. Không phải mọi trạng thái đều có thể chuyển sang mọi trạng thái khác.
+An Aggregate typically has a lifecycle or state machine. Not every state can transition to every other state.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
@@ -223,7 +223,7 @@ flowchart TD
     SHIPPED -->|deliver| DELIVERED
 ~~~
 
-Aggregate Root là nơi bảo vệ các chuyển trạng thái hợp lệ:
+The Aggregate Root is where valid state transitions are protected:
 
 ~~~java
 public void ship(ShipmentId shipmentId) {
@@ -236,31 +236,31 @@ public void ship(ShipmentId shipmentId) {
 }
 ~~~
 
-Không nên để client gửi PATCH status=SHIPPED. Client yêu cầu đánh dấu gửi hàng hoặc xác nhận bàn giao; hệ thống kiểm tra điều kiện và thực hiện hành vi.
+Do not let clients send `PATCH status=SHIPPED`. The client requests marking the order as shipped or confirming handover; the system checks conditions and executes the behavior.
 
-### 5.1. Chuyển trạng thái có thể cần nhiều dữ liệu
+### 5.1. State Transitions May Require Additional Data
 
-Một hành động như cancel có thể cần:
+An action like `cancel` may require:
 
-- Lý do hủy.
-- Actor thực hiện.
-- Nguồn yêu cầu.
-- Thời điểm yêu cầu.
-- Mã tham chiếu từ hệ thống ngoài.
+- Cancellation reason.
+- Acting actor.
+- Request source.
+- Request timestamp.
+- External system reference ID.
 
-Các dữ liệu này thuộc request DTO hoặc command, sau đó được chuyển thành kiểu miền phù hợp. Không nên dùng một field status để thay thế toàn bộ ý nghĩa của hành động.
+This data belongs in the request DTO or command and is then converted into appropriate domain types. Do not use a single `status` field to replace the full meaning of the action.
 
-## 6. Luồng từ HTTP API đến Aggregate
+## 6. Flow from HTTP API to Aggregate
 
-Một luồng phổ biến trong DDD:
+A common flow in DDD:
 
-1. Controller nhận request và xác thực cấu trúc dữ liệu.
-2. Controller chuyển request thành command có ý nghĩa use case.
-3. Application kiểm tra quyền ở mức use case và tải Aggregate.
-4. Application gọi hành vi miền.
-5. Aggregate kiểm tra bất biến, đổi trạng thái và ghi nhận Domain Event.
-6. Application lưu Aggregate trong transaction phù hợp.
-7. Application trả kết quả; adapter chuyển thành HTTP response.
+1. Controller receives the request and validates data structure.
+2. Controller converts the request into a command with use-case meaning.
+3. Application checks use-case-level permissions and loads the Aggregate.
+4. Application invokes domain behavior.
+5. Aggregate checks invariants, transitions state, and records Domain Events.
+6. Application saves the Aggregate within an appropriate transaction.
+7. Application returns a result; the adapter converts it into an HTTP response.
 
 ~~~mermaid
 sequenceDiagram
@@ -282,19 +282,19 @@ sequenceDiagram
     API-->>Client: 200 / 201 response
 ~~~
 
-Controller không cần biết Order thay đổi những field nào. Application không tự đặt status. Aggregate không biết HTTP, URL hoặc JSON.
+The Controller does not need to know which fields `Order` modifies. Application does not set `status` directly. The Aggregate knows nothing about HTTP, URLs, or JSON.
 
-## 7. Ví dụ: API xác nhận đơn hàng
+## 7. Example: Order Confirmation API
 
-Giả sử một đơn chỉ được xác nhận khi:
+Suppose an order can only be confirmed when:
 
-- Đang ở trạng thái DRAFT.
-- Có ít nhất một dòng hàng.
-- Địa chỉ giao hàng hợp lệ.
+- It is in `DRAFT` status.
+- It has at least one order line.
+- The delivery address is valid.
 
 ### 7.1. Request DTO
 
-Nếu hành động xác nhận không cần dữ liệu bổ sung, request body có thể rỗng. Nếu cần ghi chú hoặc thông tin xác nhận, dùng DTO riêng:
+If the confirmation action needs no additional data, the request body can be empty. If a note or confirmation details are needed, use a dedicated DTO:
 
 ~~~java
 public record ConfirmOrderRequest(
@@ -302,7 +302,7 @@ public record ConfirmOrderRequest(
 ) {}
 ~~~
 
-Không nhận status mới từ client. Trạng thái tiếp theo do Aggregate quyết định.
+Do not accept a new `status` from the client. The next state is decided by the Aggregate.
 
 ### 7.2. Command
 
@@ -313,7 +313,7 @@ public record ConfirmOrderCommand(
 ) {}
 ~~~
 
-Actor ID được lấy từ security context đã xác thực ở Application, không nhận một actorId tùy ý trong body. Command phản ánh yêu cầu của use case và chỉ chứa dữ liệu cần thiết để xử lý yêu cầu.
+The actor ID is obtained from the authenticated security context in Application, rather than accepting an arbitrary `actorId` in the body. The command reflects the use-case request and contains only the data needed to process it.
 
 ### 7.3. Aggregate
 
@@ -347,7 +347,7 @@ public final class Order extends AggregateRoot {
 }
 ~~~
 
-Ví dụ minh họa các kiểu miền và lớp AggregateRoot được giả định đã có. Trong ứng dụng thực tế, quy tắc địa chỉ có thể được bảo vệ bởi Address Value Object hoặc một chính sách miền phù hợp. Aggregate ghi nhận sự kiện sau khi hành vi thành công.
+The example assumes domain types and the `AggregateRoot` class are already defined. In a real application, address rules may be protected by an `Address` Value Object or an appropriate domain policy. The Aggregate records the event after the behavior succeeds.
 
 ### 7.4. Application Service
 
@@ -387,7 +387,7 @@ public final class ConfirmOrderService {
 }
 ~~~
 
-Ví dụ cho thấy Application tải Aggregate, cung cấp actor và thời điểm, gọi hành vi và lưu kết quả. Nếu command chứa actorId, use case cần bảo đảm giá trị đó được tạo từ danh tính đã xác thực chứ không phải dữ liệu do caller tự khai.
+The example shows Application loading the Aggregate, providing the actor and timestamp, invoking the behavior, and saving the outcome. If the command contains `actorId`, the use case must ensure that value comes from the authenticated identity rather than caller-supplied data.
 
 ### 7.5. Controller
 
@@ -420,11 +420,11 @@ public final class OrderController {
 }
 ~~~
 
-Đây là ví dụ rút gọn về cấu trúc, không phải một controller hoàn chỉnh để sao chép nguyên trạng. ConfirmOrderService lấy actor từ CurrentUser, một adapter cung cấp danh tính đã xác thực. Controller chỉ xử lý giao thức và mapping.
+This is a simplified structural example, not a complete copy-paste controller. `ConfirmOrderService` obtains the actor from `CurrentUser`, an adapter providing the authenticated identity. The Controller handles only protocol concerns and mapping.
 
-## 8. Thiết kế API hủy đơn có lý do
+## 8. Designing an Order Cancellation API with a Reason
 
-Hủy đơn là ví dụ rõ về lý do API nên thể hiện hành động. Một request có thể gồm:
+Order cancellation clearly illustrates why an API should express actions. A request may include:
 
 ~~~java
 public record CancelOrderRequest(
@@ -445,7 +445,7 @@ Content-Type: application/json
 }
 ~~~
 
-Application chuyển request thành CancelOrderCommand, lấy actor đã xác thực, tải Order và gọi:
+Application converts the request into `CancelOrderCommand`, obtains the authenticated actor, loads the Order, and calls:
 
 ~~~java
 order.cancel(
@@ -455,13 +455,13 @@ order.cancel(
 );
 ~~~
 
-Aggregate quyết định đơn có thể hủy ở trạng thái hiện tại không. Nếu đã giao hàng, hành động có thể bị từ chối hoặc phải chuyển sang quy trình trả hàng. API không nên cho client đặt trực tiếp status=CANCELLED.
+The Aggregate decides whether the order can be cancelled in its current state. If it has already been delivered, the action may be rejected or routed to a return process. The API should not let clients directly set `status=CANCELLED`.
 
-## 9. API action không có nghĩa là đưa mọi thao tác thành endpoint
+## 9. Action-Oriented APIs Do Not Mean Turning Every Operation into an Endpoint
 
-Không nên biến mọi phương thức trong Domain thành endpoint. Chỉ công bố hành động khi nó đại diện cho một mục tiêu hoặc khả năng mà actor cần sử dụng.
+Do not turn every Domain method into an endpoint. Expose an action only when it represents a goal or capability an actor needs to invoke.
 
-Ví dụ không nên:
+What to avoid:
 
 ~~~http
 POST /orders/123/set-status
@@ -470,9 +470,9 @@ POST /orders/123/set-confirmed-at
 POST /orders/123/set-customer-id
 ~~~
 
-Những route này vẫn lộ cấu trúc nội bộ dưới hình thức động từ. Chúng không thể hiện mục tiêu nghiệp vụ rõ ràng.
+These routes still expose internal structure dressed up as verbs. They do not express clear business goals.
 
-Nên cân nhắc:
+Consider instead:
 
 ~~~http
 POST /orders/123/confirmations
@@ -480,83 +480,83 @@ POST /orders/123/cancellations
 POST /orders/123/refunds
 ~~~
 
-Các hành động như tính lại tổng tiền có thể là chi tiết nội bộ được thực hiện khi thêm hoặc sửa dòng hàng. Không cần công bố nếu caller không có lý do nghiệp vụ để yêu cầu riêng.
+Operations like recalculating totals can be internal details executed when adding or modifying order lines. There is no need to expose them if callers have no business reason to request them separately.
 
-## 10. Authorization theo hành động
+## 10. Action-Based Authorization
 
-Khi API công bố hành động, quyền truy cập có thể gắn với ý nghĩa cụ thể:
+When an API exposes actions, access permissions can be tied to specific meanings:
 
-| Hành động | Quyền có thể cần |
+| Action | Possible Required Permission |
 |---|---|
-| Xem đơn | order:read |
-| Sửa địa chỉ khi còn nháp | order:edit |
-| Xác nhận đơn | order:confirm |
-| Hủy đơn | order:cancel |
-| Hoàn tiền | payment:refund |
-| Phê duyệt yêu cầu | request:approve |
+| View order | `order:read` |
+| Edit address while draft | `order:edit` |
+| Confirm order | `order:confirm` |
+| Cancel order | `order:cancel` |
+| Refund payment | `payment:refund` |
+| Approve request | `request:approve` |
 
-Không nên chỉ kiểm tra caller có quyền PATCH resource hay không. Một người có quyền sửa ghi chú có thể không có quyền phê duyệt hoặc hoàn tiền.
+Do not merely check whether the caller has permission to `PATCH` a resource. Someone allowed to edit a note may not have permission to approve or issue a refund.
 
-Application hoặc authorization policy kiểm tra actor có quyền thực hiện use case. Aggregate tiếp tục bảo vệ bất biến miền. Hai lớp kiểm tra này không thay thế nhau:
+Application or an authorization policy checks whether the actor is permitted to execute the use case. The Aggregate continues to protect domain invariants. These two checks do not replace each other:
 
-- Authorization trả lời actor có được phép yêu cầu hành động không.
-- Domain trả lời hành động có hợp lệ trong trạng thái và điều kiện nghiệp vụ hiện tại không.
+- Authorization answers whether the actor is permitted to request the action.
+- Domain answers whether the action is valid in the current state and business conditions.
 
-## 11. Validation đầu vào và quy tắc miền
+## 11. Input Validation and Domain Rules
 
-API cần phân biệt:
+An API must distinguish:
 
-### Structural validation
+### Structural Validation
 
-Kiểm tra request có đúng hình dạng:
+Checks that the request has the right shape:
 
-- Trường bắt buộc có mặt.
-- Lý do không rỗng.
-- Chuỗi không vượt giới hạn.
-- Mã định danh đúng định dạng.
-- Kiểu dữ liệu có thể parse.
+- Required fields are present.
+- Reason is non-empty.
+- Strings do not exceed limits.
+- Identifiers match the expected format.
+- Data types can be parsed.
 
-### Semantic validation
+### Semantic Validation
 
-Kiểm tra ý nghĩa nghiệp vụ:
+Checks business meaning:
 
-- Đơn có thể xác nhận không?
-- Đơn đã giao có thể hủy không?
-- Yêu cầu đã được phê duyệt trước đó chưa?
-- Tài khoản có đủ số dư để chuyển tiền không?
-- Người dùng có thể đổi địa chỉ ở giai đoạn hiện tại không?
+- Can the order be confirmed?
+- Can a delivered order be cancelled?
+- Has the request already been approved?
+- Does the account have sufficient balance for the transfer?
+- Can the user change the address at the current stage?
 
-Structural validation thường ở adapter/request boundary. Semantic validation thuộc Aggregate, Value Object, Domain Service hoặc Policy phù hợp. Không nên chỉ kiểm tra ở Controller vì use case có thể được gọi từ message consumer hoặc adapter khác.
+Structural validation usually sits at the adapter/request boundary. Semantic validation belongs in the appropriate Aggregate, Value Object, Domain Service, or Policy. Do not perform checks only in the Controller, because the use case may also be invoked by a message consumer or another adapter.
 
-## 12. Mã phản hồi HTTP cho hành động
+## 12. HTTP Response Codes for Actions
 
-Mã HTTP nên phản ánh kết quả giao tiếp và trạng thái xử lý:
+HTTP status codes should reflect the communication outcome and processing state:
 
-| Tình huống | Mã có thể dùng | Ghi chú |
+| Situation | Possible Status Code | Notes |
 |---|---:|---|
-| Hành động hoàn tất đồng bộ | 200 OK | Có thể trả response mô tả trạng thái mới. |
-| Tạo resource kết quả | 201 Created | Ví dụ tạo cancellation record. |
-| Đã nhận yêu cầu xử lý bất đồng bộ | 202 Accepted | Trả operation ID hoặc URL theo dõi. |
-| Request sai cấu trúc | 400 Bad Request | Validation tại ranh giới. |
-| Không tìm thấy Aggregate | 404 Not Found | Theo hợp đồng API. |
-| Xung đột với trạng thái hiện tại | 409 Conflict | Ví dụ đơn đã giao nên không thể hủy. |
-| Không được phép | 403 Forbidden | Actor không có quyền. |
-| Thiếu hoặc sai xác thực | 401 Unauthorized | Theo cơ chế authentication. |
-| Không thỏa điều kiện nghiệp vụ | 422 Unprocessable Content | Có thể dùng nếu quy ước API phân biệt với conflict. |
+| Action completed synchronously | 200 OK | May return a response describing the new state. |
+| Outcome resource created | 201 Created | E.g., creating a cancellation record. |
+| Request accepted for async processing | 202 Accepted | Returns an operation ID or tracking URL. |
+| Malformed request | 400 Bad Request | Boundary validation failure. |
+| Aggregate not found | 404 Not Found | Per API contract. |
+| Conflict with current state | 409 Conflict | E.g., order already delivered so cannot be cancelled. |
+| Unauthorized action | 403 Forbidden | Actor lacks permission. |
+| Missing or invalid authentication | 401 Unauthorized | Per authentication mechanism. |
+| Business condition not met | 422 Unprocessable Content | Can be used if the API convention distinguishes it from conflict. |
 
-Không có một mapping duy nhất cho mọi ứng dụng. Điều quan trọng là chọn quy ước nhất quán và trả mã lỗi ổn định để client có thể xử lý.
+There is no single mapping for all applications. What matters is choosing a consistent convention and returning stable error codes so clients can handle them.
 
-### 12.1. Không trả thành công chỉ vì request đã đến server
+### 12.1. Do Not Return Success Just Because the Request Reached the Server
 
-Nếu hành động được xử lý bất đồng bộ, 202 Accepted có nghĩa server đã nhận yêu cầu để xử lý, không có nghĩa nghiệp vụ đã hoàn tất. Response nên có operation ID hoặc resource để client theo dõi trạng thái.
+If an action is processed asynchronously, `202 Accepted` means the server has accepted the request for processing, not that the business operation is complete. The response should include an operation ID or resource for the client to track status.
 
-## 13. Idempotency cho action endpoint
+## 13. Idempotency for Action Endpoints
 
-POST thường không được xem là idempotent theo HTTP semantics. Nhưng một số hành động nghiệp vụ cần chịu được client retry do timeout hoặc mất kết nối.
+`POST` is normally not considered idempotent under HTTP semantics. Yet some business actions must tolerate client retries caused by timeouts or lost connections.
 
-Ví dụ client gửi yêu cầu hoàn tiền, server thực hiện thành công nhưng response bị mất. Client gửi lại; nếu hệ thống thực hiện refund lần nữa thì có thể gây thiệt hại.
+For example, a client sends a refund request, the server executes it successfully, but the response is lost. The client retries; if the system executes the refund again, financial loss can occur.
 
-Một cách là nhận Idempotency-Key:
+One approach is accepting an `Idempotency-Key`:
 
 ~~~http
 POST /payments/456/refunds
@@ -570,47 +570,47 @@ Content-Type: application/json
 }
 ~~~
 
-Application lưu key và kết quả trong transaction hoặc cơ chế phù hợp. Khi cùng key được gửi lại, hệ thống trả lại kết quả đã ghi nhận thay vì thực hiện side effect lần nữa.
+Application stores the key and outcome within a transaction or suitable mechanism. When the same key is sent again, the system returns the recorded outcome instead of executing the side effect again.
 
-Idempotency key cần được ràng buộc với actor, operation và nội dung request phù hợp. Nếu cùng key nhưng payload khác, API nên từ chối thay vì âm thầm trả kết quả cũ.
+The idempotency key should be bound to the actor, operation, and relevant request content. If the same key is sent with a different payload, the API should reject it rather than silently returning the old result.
 
-Không nên giả định mọi action endpoint đều tự động idempotent. Hãy xác định theo rủi ro của nghiệp vụ.
+Do not assume every action endpoint is automatically idempotent. Evaluate based on the business risk.
 
-## 14. Concurrency và cập nhật trạng thái
+## 14. Concurrency and State Updates
 
-Hai caller có thể cùng yêu cầu một hành động trên cùng Aggregate:
+Two callers can request an action on the same Aggregate concurrently:
 
 ~~~text
 Request A: confirm order-123
 Request B: cancel order-123
 ~~~
 
-Nếu cả hai cùng tải version cũ, hệ thống cần cơ chế bảo vệ cập nhật đồng thời. Có thể dùng:
+If both load the old version, the system needs a mechanism to protect concurrent updates. Options include:
 
-- Optimistic locking với version của Aggregate.
-- Conditional update tại persistence.
-- Pessimistic locking khi yêu cầu phù hợp.
-- State transition check trong Aggregate.
+- Optimistic locking using the Aggregate's version.
+- Conditional updates in persistence.
+- Pessimistic locking when requirements warrant it.
+- State transition checks inside the Aggregate.
 
-Ví dụ optimistic locking:
+Optimistic locking example:
 
 ~~~http
 POST /orders/123/confirmations
 If-Match: "order-v7"
 ~~~
 
-Nếu phiên bản hiện tại không còn là v7, server có thể trả 412 Precondition Failed hoặc một lỗi xung đột theo hợp đồng. Dù có If-Match, Aggregate vẫn phải kiểm tra trạng thái hợp lệ vì version check không thay thế quy tắc miền.
+If the current version is no longer `v7`, the server can return `412 Precondition Failed` or a conflict error according to the contract. Even with `If-Match`, the Aggregate must still verify valid state because a version check does not replace domain rules.
 
-## 15. Hành động bất đồng bộ và trạng thái trung gian
+## 15. Asynchronous Actions and Intermediate States
 
-Một số hành động không thể hoàn thành ngay trong HTTP request:
+Some actions cannot finish immediately within an HTTP request:
 
-- Phê duyệt cần nhiều bước.
-- Thanh toán chờ nhà cung cấp phản hồi.
-- Gửi hàng chờ hãng vận chuyển xác nhận.
-- Quy trình cần phối hợp nhiều Bounded Context.
+- Approvals requiring multiple steps.
+- Payments waiting for a provider's response.
+- Shipments waiting for carrier confirmation.
+- Workflows coordinating multiple Bounded Contexts.
 
-API có thể trả 202 Accepted và một operation resource:
+The API can return `202 Accepted` and an operation resource:
 
 ~~~http
 POST /orders/123/confirmations
@@ -619,13 +619,13 @@ HTTP/1.1 202 Accepted
 Location: /operations/op-789
 ~~~
 
-Client truy vấn:
+The client queries:
 
 ~~~http
 GET /operations/op-789
 ~~~
 
-Response có thể cho biết:
+The response might indicate:
 
 ~~~json
 {
@@ -635,13 +635,13 @@ Response có thể cho biết:
 }
 ~~~
 
-Application hoặc Process Manager điều phối workflow và cập nhật trạng thái operation. Không nên trả CONFIRMED ngay khi mới nhận yêu cầu nếu các bước nghiệp vụ chưa hoàn tất.
+Application or a Process Manager orchestrates the workflow and updates the operation status. Do not return `CONFIRMED` right upon receiving the request if the business steps have not yet completed.
 
-## 16. API action và Domain Event
+## 16. API Actions and Domain Events
 
-Action endpoint nhận một ý định; Domain Event ghi nhận một sự việc đã xảy ra.
+An action endpoint receives an intent; a Domain Event records a fact that has occurred.
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /orders/123/cancellations
@@ -656,49 +656,49 @@ Order.cancel()
 OrderCancelled Domain Event
 ~~~
 
-Command có thể bị từ chối. Domain Event chỉ được ghi nhận sau khi hành vi thành công. Application lưu Aggregate và sự kiện theo chiến lược transaction; Integration Event có thể được công bố sau commit hoặc qua Transactional Outbox.
+A command can be rejected. A Domain Event is recorded only after the behavior succeeds. Application saves the Aggregate and events according to its transaction strategy; Integration Events can be published after commit or via a Transactional Outbox.
 
-Không nên phát OrderCancelled ngay khi Controller nhận request. Request chưa chứng minh rằng đơn đã được hủy.
+Do not emit `OrderCancelled` as soon as the Controller receives the request. A request does not prove the order has been cancelled.
 
-## 17. Không để API trở thành một lớp CRUD tổng quát
+## 17. Do Not Turn the API into a Generic CRUD Layer
 
-CRUD là cách hữu ích để quản lý dữ liệu đơn giản, nhưng không phải mọi Aggregate đều phù hợp với CRUD tự do.
+CRUD is useful for managing simple data, but not every Aggregate fits freeform CRUD.
 
-Một bảng so sánh:
+A comparison table:
 
-| Kiểu CRUD trực tiếp | Use case có ý nghĩa |
+| Direct CRUD Style | Meaningful Use Case |
 |---|---|
 | Update status | Confirm, Cancel, Reject, Ship |
-| Update approved flag | Approve hoặc Reject request |
+| Update approved flag | Approve or Reject request |
 | Update payment state | Capture, Refund, Void payment |
 | Update inventory quantity | Receive stock, Reserve, Release reservation |
-| Delete subscription | Cancel subscription hoặc End subscription |
+| Delete subscription | Cancel subscription or End subscription |
 
-Các hành động bên phải có thể ghi nhận lý do, actor, thời điểm, sự kiện và lịch sử. Chúng thể hiện quy trình nghiệp vụ tốt hơn một phép cập nhật field.
+The actions on the right can record reasons, actors, timestamps, events, and history. They express business processes better than updating a field.
 
-### 17.1. Không phải CRUD nào cũng sai
+### 17.1. Not All CRUD Is Wrong
 
-CRUD vẫn phù hợp với dữ liệu tham chiếu hoặc cấu hình có vòng đời đơn giản, ví dụ:
+CRUD still fits reference data or configuration with simple lifecycles, for example:
 
-- Sửa tên nhãn hiển thị.
-- Cập nhật mô tả một danh mục.
-- Thay đổi một tùy chọn giao diện.
+- Editing a display label name.
+- Updating a category description.
+- Changing a UI preference.
 
-Nhưng khi thao tác có điều kiện, chuyển trạng thái, side effect hoặc ý nghĩa kiểm toán, hãy mô hình hóa thành hành động rõ ràng.
+However, when an operation has conditions, state transitions, side effects, or audit significance, model it as an explicit action.
 
-## 18. DTO của action nên chứa dữ liệu cần thiết
+## 18. Action DTOs Should Contain Necessary Data
 
-Mỗi hành động có thể có request DTO riêng:
+Each action can have its own request DTO:
 
-| Hành động | Request DTO có thể gồm |
+| Action | Request DTO May Include |
 |---|---|
-| ConfirmOrder | Ghi chú xác nhận nếu cần |
-| CancelOrder | Lý do hủy |
-| ApproveLoan | Hạn mức, ghi chú phê duyệt theo quyền |
-| RefundPayment | Số tiền, lý do, tham chiếu giao dịch |
-| ShipOrder | Mã vận đơn, đơn vị vận chuyển |
+| ConfirmOrder | Confirmation note if needed |
+| CancelOrder | Cancellation reason |
+| ApproveLoan | Credit limit, approval note per authority |
+| RefundPayment | Amount, reason, transaction reference |
+| ShipOrder | Tracking code, carrier |
 
-Không nên tạo một DTO tổng quát có mọi trường optional như:
+Do not create a generic DTO with all optional fields such as:
 
 ~~~java
 public record UpdateOrderRequest(
@@ -711,39 +711,39 @@ public record UpdateOrderRequest(
 ) {}
 ~~~
 
-DTO này cho phép nhiều tổ hợp field không hợp lệ và khiến API khó xác định caller đang yêu cầu hành động gì. Tách request theo use case giúp validation, authorization và audit rõ hơn.
+This DTO allows many invalid field combinations and makes it hard for the API to tell what action the caller is requesting. Separating requests by use case makes validation, authorization, and auditing clearer.
 
-## 19. Audit và lịch sử hành động
+## 19. Auditing and Action History
 
-Action endpoint thường tạo cơ hội ghi nhận lịch sử nghiệp vụ:
+Action endpoints provide a natural point to record business history:
 
-- Ai thực hiện?
-- Hành động gì?
-- Khi nào?
-- Vì lý do gì?
-- Trạng thái trước và sau là gì?
-- Yêu cầu đến từ kênh nào?
-- Có correlation ID nào để truy vết không?
+- Who performed it?
+- What action?
+- When?
+- For what reason?
+- What were the before and after states?
+- Which channel did the request come from?
+- Is there a correlation ID for tracing?
 
-Không nên tin actor ID do client gửi. Actor phải đến từ security context đã xác thực. Lý do và metadata cần được xác thực theo chính sách và tránh lưu dữ liệu nhạy cảm không cần thiết.
+Do not trust a client-supplied actor ID. The actor must come from the authenticated security context. Reasons and metadata should be validated against policy, and storing unnecessary sensitive data should be avoided.
 
-Audit record có thể được ghi cùng transaction với thay đổi nghiệp vụ nếu cần tính nguyên tử. Domain Event có thể cung cấp thông tin cho lịch sử hoặc downstream, nhưng audit compliance có thể cần cơ chế lưu trữ riêng với retention và quyền truy cập cụ thể.
+An audit record can be written in the same transaction as the business change if atomicity is required. Domain Events can supply information for history or downstream consumers, though compliance auditing may require separate storage with specific retention and access controls.
 
-## 20. Thiết kế API cho nhiều loại actor
+## 20. Designing APIs for Multiple Actor Types
 
-Cùng một hành động có thể được gọi bởi người dùng, nhân viên nội bộ hoặc hệ thống tích hợp. Không nhất thiết tạo nhiều endpoint nếu use case giống nhau và authorization có thể phân biệt actor.
+The same action may be called by end users, internal staff, or integrating systems. Separate endpoints are not strictly necessary if the use case is the same and authorization can distinguish the actors.
 
-Ví dụ:
+Examples:
 
-- Khách hàng yêu cầu hủy đơn.
-- Nhân viên hỗ trợ hủy đơn theo yêu cầu khách.
-- Hệ thống chống gian lận yêu cầu khóa đơn.
+- Customer requests order cancellation.
+- Support staff cancels an order on the customer's request.
+- Anti-fraud system requests locking an order.
 
-Các actor có thể có quyền và lý do khác nhau. Application xác định danh tính và quyền; Domain bảo vệ bất biến và chính sách nghiệp vụ. Nếu quy trình thực sự khác nhau, có thể tách use case hoặc command riêng thay vì thêm nhiều flag khó hiểu vào một request.
+Actors may have different permissions and reasons. Application determines identity and permissions; Domain protects invariants and business policies. If the processes genuinely differ, separate use cases or commands can be introduced rather than stuffing confusing flags into a single request.
 
-## 21. Tổ chức controller và application service
+## 21. Organizing Controllers and Application Services
 
-Controller nên mỏng:
+Controllers should be thin:
 
 ~~~java
 @PostMapping("/{orderId}/cancellations")
@@ -761,7 +761,7 @@ public ResponseEntity<CancelOrderResponse> cancel(
 }
 ~~~
 
-Application Service thể hiện trình tự:
+The Application Service expresses the sequence:
 
 ~~~java
 public CancelOrderResult handle(CancelOrderCommand command) {
@@ -775,7 +775,7 @@ public CancelOrderResult handle(CancelOrderCommand command) {
 }
 ~~~
 
-Aggregate sở hữu quy tắc:
+The Aggregate owns the rules:
 
 ~~~java
 public void cancel(
@@ -794,138 +794,138 @@ public void cancel(
 }
 ~~~
 
-Các đoạn code là minh họa, các kiểu và dependency được giả định đã tồn tại. Controller xử lý HTTP, Application điều phối, Aggregate bảo vệ quy tắc. Mỗi lớp có một lý do thay đổi rõ ràng.
+The code snippets are illustrative; the types and dependencies are assumed to exist. The Controller handles HTTP, Application orchestrates, and the Aggregate protects rules. Each class has a clear reason to change.
 
-## 22. Kiểm thử API theo hành động
+## 22. Testing Action-Oriented APIs
 
-Kiểm thử nên xác nhận hợp đồng và hành vi:
+Tests should verify both the contract and behavior:
 
-### API contract test
+### API Contract Tests
 
-- Route và HTTP method đúng.
-- Request DTO chỉ nhận trường được công bố.
-- Response có schema ổn định.
-- Mã lỗi và cấu trúc lỗi nhất quán.
+- Route and HTTP method are correct.
+- Request DTO accepts only published fields.
+- Response has a stable schema.
+- Error codes and error structures are consistent.
 
-### Application test
+### Application Tests
 
-- Command được chuyển đến đúng use case.
-- Aggregate được tải theo ID.
-- Hành vi được gọi và kết quả được lưu.
-- Hệ thống ngoài chỉ được gọi khi workflow yêu cầu.
+- Command is routed to the right use case.
+- Aggregate is loaded by ID.
+- Behavior is invoked and the result is saved.
+- External systems are called only when the workflow requires it.
 
-### Domain test
+### Domain Tests
 
-- Hành động hợp lệ chuyển trạng thái đúng.
-- Hành động không hợp lệ bị từ chối.
-- Trạng thái không bị thay đổi khi hành động thất bại.
-- Domain Event chỉ được ghi nhận khi hành động thành công.
+- Valid actions transition state properly.
+- Invalid actions are rejected.
+- State is not mutated when an action fails.
+- Domain Events are recorded only when the action succeeds.
 
-### Authorization test
+### Authorization Tests
 
-- Actor có quyền được phép thực hiện.
-- Actor thiếu quyền bị từ chối.
-- Quyền sửa field không tự động cho phép thực hiện hành động nhạy cảm.
+- Authorized actors are allowed to execute.
+- Unauthorized actors are rejected.
+- Permission to edit a field does not automatically grant permission to perform sensitive actions.
 
-Ví dụ bảng test:
+Example test table:
 
-| Trạng thái hiện tại | Hành động | Kết quả mong đợi |
+| Current State | Action | Expected Outcome |
 |---|---|---|
 | DRAFT | Confirm | CONFIRMED |
-| CONFIRMED | Confirm lần nữa | Trả kết quả idempotent hoặc conflict theo policy |
-| SHIPPED | Cancel | Bị từ chối hoặc chuyển sang quy trình return |
+| CONFIRMED | Confirm again | Returns idempotent result or conflict per policy |
+| SHIPPED | Cancel | Rejected or transitioned to return process |
 | DRAFT | Cancel | CANCELLED |
-| DELIVERED | Ship | Bị từ chối |
+| DELIVERED | Ship | Rejected |
 
-## 23. Những sai lầm thường gặp
+## 23. Common Mistakes
 
-### Công bố status setter qua PATCH
+### Exposing Status Setters via PATCH
 
-Client có thể tạo ra trạng thái không hợp lệ và bỏ qua quy tắc của Aggregate. Hãy công bố hành động nghiệp vụ.
+Clients can create invalid states and bypass Aggregate rules. Expose business actions instead.
 
-### Tạo endpoint cho mọi phương thức Domain
+### Creating an Endpoint for Every Domain Method
 
-Không phải phương thức nội bộ nào cũng là khả năng của API. Chỉ công bố use case mà actor thực sự cần.
+Not every internal method is an API capability. Expose only the use cases actors truly need.
 
-### Dùng action route nhưng vẫn bỏ qua Domain
+### Using Action Routes While Still Bypassing the Domain
 
-Route /confirm không có ích nếu Application chỉ gọi setStatus(CONFIRMED). Hành vi Aggregate vẫn phải bảo vệ bất biến.
+A `/confirm` route does no good if Application simply calls `setStatus(CONFIRMED)`. Aggregate behavior must still protect invariants.
 
-### Dồn mọi thay đổi vào một UpdateRequest
+### Cramming All Changes into One UpdateRequest
 
-DTO quá rộng với nhiều field optional làm mờ ý định và tăng nguy cơ mass assignment. Dùng request riêng cho các hành động khác nhau.
+An overly broad DTO with many optional fields obscures intent and increases mass assignment risk. Use separate requests for different actions.
 
-### Nhầm authorization với business rule
+### Confusing Authorization with Business Rules
 
-Actor có quyền confirm không có nghĩa mọi Order đều có thể confirm. Cả quyền truy cập và điều kiện miền đều phải được kiểm tra.
+An actor having permission to confirm does not mean every Order can be confirmed. Both access permissions and domain conditions must be checked.
 
-### Cho rằng POST luôn an toàn khi retry
+### Assuming POST Is Always Safe on Retry
 
-POST có thể tạo side effect lặp. Hãy dùng idempotency key hoặc business invariant phù hợp.
+`POST` can create duplicate side effects. Use idempotency keys or appropriate business invariants.
 
-### Dùng action endpoint cho mọi field đơn giản
+### Using Action Endpoints for Every Simple Field
 
-Một thuộc tính thực sự có thể chỉnh sửa độc lập vẫn có thể dùng PATCH. Không cần tạo command endpoint cho mọi lần sửa mô tả.
+An attribute that can genuinely be edited independently can still use `PATCH`. You do not need a command endpoint for every description edit.
 
-### Để controller chứa state transition
+### Putting State Transitions in the Controller
 
-Controller không nên tự đọc status, quyết định trạng thái tiếp theo và gán field. Nó chỉ chuyển yêu cầu tới use case.
+Controllers should not read `status`, decide the next state, and assign fields. They only forward requests to use cases.
 
-### Không xác định kết quả bất đồng bộ
+### Not Defining Asynchronous Outcomes
 
-Nếu hành động cần nhiều context hoặc thời gian dài, không trả kết quả hoàn tất khi mới tiếp nhận. Dùng 202 và operation resource khi phù hợp.
+If an action requires multiple contexts or takes a long time, do not return a completed result upon initial acceptance. Use `202` and an operation resource when appropriate.
 
-## 24. Quy trình thiết kế API theo hành động
+## 24. Workflow for Designing Action-Oriented APIs
 
-Khi thiết kế một endpoint thay đổi dữ liệu, hãy đi theo các bước:
+When designing a state-changing endpoint, follow these steps:
 
-1. **Xác định ý định của actor:** họ muốn hoàn thành mục tiêu nghiệp vụ nào?
-2. **Xác định resource và Aggregate sở hữu:** đối tượng nào có trách nhiệm bảo vệ trạng thái?
-3. **Xác định chuyển trạng thái hợp lệ:** điều kiện trước, sau và các bất biến liên quan.
-4. **Thiết kế route và HTTP method:** resource con hoặc action endpoint theo quy ước nhất quán.
-5. **Thiết kế Request DTO:** chỉ nhận dữ liệu caller được phép cung cấp.
-6. **Thiết kế Command:** chuyển request thành use case có ý nghĩa.
-7. **Thiết kế Application Service:** tải Aggregate, kiểm tra quyền, gọi hành vi và lưu.
-8. **Thiết kế Domain behavior:** Aggregate kiểm tra điều kiện và ghi nhận event nếu cần.
-9. **Xác định lỗi, idempotency và concurrency:** xử lý retry, conflict và cập nhật đồng thời.
-10. **Thiết kế Response:** trả trạng thái/kết quả thực tế, hoặc operation resource nếu bất đồng bộ.
-11. **Kiểm thử contract, application, domain và authorization.**
+1. **Identify the actor's intent:** what business goal do they want to accomplish?
+2. **Identify the owning resource and Aggregate:** which object is responsible for protecting state?
+3. **Identify valid state transitions:** preconditions, postconditions, and related invariants.
+4. **Design the route and HTTP method:** sub-resource or action endpoint following a consistent convention.
+5. **Design the Request DTO:** accept only data the caller is allowed to supply.
+6. **Design the Command:** translate the request into a meaningful use case.
+7. **Design the Application Service:** load the Aggregate, check permissions, invoke behavior, and save.
+8. **Design the Domain behavior:** Aggregate checks conditions and records events if needed.
+9. **Define errors, idempotency, and concurrency:** handle retries, conflicts, and concurrent updates.
+10. **Design the Response:** return the actual status/result, or an operation resource if asynchronous.
+11. **Test contracts, application, domain, and authorization.**
 
 ~~~mermaid
 flowchart TD
-    A[Actor muốn đạt mục tiêu] --> B[Xác định use case và resource]
-    B --> C[Xác định Aggregate sở hữu]
-    C --> D[Xác định điều kiện và state transition]
-    D --> E[Thiết kế action route và Request DTO]
-    E --> F[Map thành Command]
-    F --> G[Application điều phối]
-    G --> H[Aggregate thực hiện hành vi]
-    H --> I{Hợp lệ?}
-    I -->|Không| J[Trả lỗi nghiệp vụ]
-    I -->|Có| K[Lưu Aggregate và Domain Event]
-    K --> L[Trả kết quả hoặc operation status]
+    A[Actor Wants to Achieve a Goal] --> B[Identify Use Case and Resource]
+    B --> C[Identify Owning Aggregate]
+    C --> D[Identify Conditions and State Transitions]
+    D --> E[Design Action Route and Request DTO]
+    E --> F[Map to Command]
+    F --> G[Application Orchestrates]
+    G --> H[Aggregate Executes Behavior]
+    H --> I{Valid?}
+    I -->|No| J[Return Business Error]
+    I -->|Yes| K[Save Aggregate and Domain Event]
+    K --> L[Return Result or Operation Status]
 ~~~
 
-## 25. Checklist thiết kế
+## 25. Design Checklist
 
-- [ ] API diễn đạt mục tiêu nghiệp vụ mà caller muốn đạt được.
-- [ ] Không công bố setter hoặc field trạng thái nội bộ như một cách điều khiển Aggregate.
-- [ ] Resource và route có tên rõ, nhất quán.
-- [ ] PUT/PATCH chỉ dùng cho dữ liệu thực sự được phép cập nhật theo hợp đồng.
-- [ ] Chuyển trạng thái nghiệp vụ được biểu diễn bằng use case/action phù hợp.
-- [ ] Request DTO chỉ chứa dữ liệu caller được phép gửi.
-- [ ] Actor và quyền được lấy từ nguồn xác thực, không tin dữ liệu tự khai.
-- [ ] Application tải Aggregate và điều phối use case.
-- [ ] Aggregate bảo vệ bất biến và chuyển trạng thái.
-- [ ] Domain Event chỉ được ghi nhận sau hành vi thành công.
-- [ ] Retry và duplicate được xử lý theo yêu cầu idempotency.
-- [ ] Cập nhật đồng thời có cơ chế version/concurrency phù hợp.
-- [ ] Lỗi nghiệp vụ và lỗi giao thức được ánh xạ nhất quán.
-- [ ] Hành động bất đồng bộ trả trạng thái pending và cách theo dõi phù hợp.
-- [ ] Có kiểm thử API contract, Application, Domain và authorization.
+- [ ] The API expresses the business goal the caller wants to achieve.
+- [ ] Internal setters or status fields are not exposed as a way to control the Aggregate.
+- [ ] Resources and routes have clear, consistent names.
+- [ ] `PUT`/`PATCH` is used only for data genuinely permitted to be updated under the contract.
+- [ ] Business state transitions are expressed via appropriate use cases/actions.
+- [ ] Request DTOs contain only data the caller is allowed to send.
+- [ ] Actors and permissions come from authenticated sources, not self-declared data.
+- [ ] Application loads the Aggregate and orchestrates the use case.
+- [ ] The Aggregate protects invariants and transitions state.
+- [ ] Domain Events are recorded only after behavior succeeds.
+- [ ] Retries and duplicates are handled according to idempotency requirements.
+- [ ] Concurrent updates have appropriate version/concurrency mechanisms.
+- [ ] Business errors and protocol errors are mapped consistently.
+- [ ] Asynchronous actions return a pending status and appropriate tracking mechanism.
+- [ ] Tests cover API contracts, Application, Domain, and authorization.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Thiết kế API theo hành động giúp hợp đồng giao tiếp phản ánh ý định nghiệp vụ thay vì phơi bày các setter của mô hình. Caller yêu cầu xác nhận, hủy, phê duyệt, giao hàng hoặc hoàn tiền; Application điều phối use case; Aggregate kiểm tra bất biến, thực hiện chuyển trạng thái và ghi nhận sự kiện. API có thể dùng resource con hoặc action route, trong khi PUT/PATCH vẫn phù hợp với các thuộc tính thực sự được phép chỉnh sửa độc lập.
+Designing action-oriented APIs ensures the communication contract reflects business intent instead of exposing model setters. Callers request confirmation, cancellation, approval, shipment, or refund; Application orchestrates the use case; and the Aggregate checks invariants, performs state transitions, and records events. APIs can use sub-resources or action routes, while `PUT`/`PATCH` remains suitable for attributes that can genuinely be edited independently.
 
-Không cần biến mọi phương thức Domain thành endpoint, cũng không nên gom mọi thay đổi vào một request DTO tổng quát. Hãy bắt đầu từ mục tiêu của actor, xác định Aggregate sở hữu quy tắc, rồi thiết kế route, command, response và cơ chế bảo vệ phù hợp. Cách này giữ API ổn định theo ngôn ngữ nghiệp vụ, hạn chế mass assignment và cho phép mô hình miền tiến hóa mà không làm lộ cấu trúc nội bộ.
+You do not need to turn every Domain method into an endpoint, nor should you bundle every change into a generic update DTO. Start from the actor's goal, identify the Aggregate that owns the rules, and then design the route, command, response, and safeguards accordingly. This keeps the API stable in business language, limits mass assignment, and allows the domain model to evolve without exposing its internal structure.

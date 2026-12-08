@@ -1,49 +1,49 @@
-# So sánh mô hình phản ứng, luồng nền tảng và luồng ảo có cùng tải
+# Comparing Reactive, Platform Thread, and Virtual Thread Models Under Equal Load
 
-Khi một dịch vụ phải xử lý nhiều thao tác đồng thời, ba cách tổ chức thực thi thường được đem ra so sánh: mô hình reactive dựa trên Publisher và luồng sự kiện, mô hình blocking dùng platform thread, và mô hình blocking dùng virtual thread. Cả ba có thể phục vụ cùng một API và nghiệp vụ, nhưng cách chúng sử dụng thread, bộ nhớ, hàng đợi và tài nguyên I/O khác nhau. Muốn chọn đúng, cần so sánh chúng dưới cùng một tải và đo cả độ trễ lẫn chi phí tài nguyên.
+When a service must handle many concurrent operations, three execution models are often compared: the reactive model built on Publishers and event streams, the blocking model using platform threads, and the blocking model using virtual threads. All three can serve the same API and business logic, yet they differ in how they use threads, memory, queues, and I/O resources. Making the right choice requires comparing them under identical load while measuring both latency and resource cost.
 
-Bài học thuộc chương **Hiệu năng** của module **REACTIVE_PROGRAMMING**. Module hướng dẫn tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành **Mono**, **Flux**, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Bài này đặt mô hình reactive cạnh platform thread và virtual thread, chỉ ra điều kiện để benchmark công bằng và cách diễn giải kết quả theo loại tải.
+This lesson belongs to the **Performance** chapter of the **REACTIVE_PROGRAMMING** module. The module teaches reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice **Mono**, **Flux**, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. This lesson places the reactive model alongside platform threads and virtual threads, highlighting the conditions for fair benchmarks and how to interpret results by workload type.
 
-## Ba cách tổ chức thực thi
+## Three ways to organize execution
 
-Trước khi so sánh, cần phân biệt mô hình lập trình với loại thread. Reactive là cách mô hình hóa dữ liệu, sự kiện, demand và kết quả bất đồng bộ. Nó không phải một loại thread. Một ứng dụng Reactor có thể dùng event loop chạy trên platform thread, dùng Scheduler với pool platform thread, hoặc tích hợp một số tác vụ trên virtual thread. Ngược lại, virtual thread là một loại `Thread` trong JVM và thường được dùng để viết mã blocking theo phong cách tuần tự.
+Before comparing, distinguish programming models from thread types. Reactive is a way of modeling asynchronous data, events, demand, and results. It is not a thread type. A Reactor application may run event loops on platform threads, use Schedulers backed by platform thread pools, or integrate some tasks on virtual threads. Conversely, a virtual thread is a JVM `Thread` type typically used to write sequential-style blocking code.
 
-| Mô hình | Cách xử lý một thao tác I/O | Đơn vị thực thi thường thấy | Điểm cần quản lý |
+| Model | How an I/O operation is handled | Typical execution unit | What must be managed |
 |---|---|---|---|
-| Blocking với platform thread | Thread gọi bị giữ trong lúc chờ I/O | Một platform thread cho mỗi request đang xử lý, thường qua pool có giới hạn | Kích thước pool, hàng đợi, thời gian chờ và context switch |
-| Blocking với virtual thread | Virtual thread có thể nhường carrier khi chờ ở API hỗ trợ | Một virtual thread cho mỗi tác vụ hoặc request | Giới hạn tài nguyên downstream, pinning, số tác vụ và vòng đời |
-| Reactive với I/O non-blocking | Pipeline đăng ký I/O rồi tiếp tục khi có tín hiệu, không giữ thread chỉ để chờ | Event loop hoặc Scheduler dùng ít thread hơn số thao tác đang chờ | Backpressure, demand, queue, scheduler boundary và cancellation |
+| Blocking with platform threads | Calling thread is held while waiting on I/O | One platform thread per active request, usually via a bounded pool | Pool size, queues, wait time, and context switches |
+| Blocking with virtual threads | Virtual thread can yield its carrier while waiting on supported APIs | One virtual thread per task or request | Downstream resource limits, pinning, task counts, and lifecycle |
+| Reactive with non-blocking I/O | Pipeline registers I/O and resumes on signals without holding threads just to wait | Event loops or Schedulers using fewer threads than waiting operations | Backpressure, demand, queues, scheduler boundaries, and cancellation |
 
-Platform thread là thread do hệ điều hành lập lịch. Nó có stack và chi phí quản lý lớn hơn virtual thread. Trong mô hình thread-per-request, một request đang chờ database hoặc HTTP thường giữ một platform thread trong suốt thời gian chờ.
+A platform thread is scheduled by the OS. It carries a larger stack and management footprint than a virtual thread. In thread-per-request designs, a request waiting on a database or HTTP call typically holds a platform thread for the entire wait.
 
-Virtual thread là thread nhẹ do JVM quản lý và được ánh xạ lên các platform thread gọi là carrier. Với các thao tác blocking được JDK hỗ trợ, virtual thread có thể tạm nhường carrier trong lúc chờ; carrier đó có thể chạy virtual thread khác. Nhờ vậy, mã blocking tuần tự có thể phục vụ nhiều tác vụ chờ I/O mà không cần tạo một platform thread cho mỗi tác vụ.
+A virtual thread is a lightweight JVM-managed thread mapped onto platform threads called carriers. On JDK-supported blocking operations, a virtual thread can unmount from its carrier while waiting, freeing that carrier to run another virtual thread. Thus, sequential blocking code can serve many I/O-waiting tasks without creating one platform thread per task.
 
-Reactive pipeline thường đăng ký thao tác I/O non-blocking và xử lý tín hiệu khi kết quả sẵn sàng. Một event loop có thể phục vụ nhiều connection vì nó không bị giữ trong lúc chờ socket. Publisher và Subscriber phối hợp demand qua Reactive Streams khi nguồn hỗ trợ giao thức này.
+A reactive pipeline typically registers non-blocking I/O and processes signals once results arrive. One event loop can serve many connections because it is not blocked waiting on sockets. Publisher and Subscriber coordinate demand via Reactive Streams when sources support the protocol.
 
-## Không so sánh sai khái niệm
+## Do not confuse the concepts
 
-Ba cách tổ chức không phải ba lựa chọn loại trừ tuyệt đối:
+These three approaches are not strictly mutually exclusive:
 
-- Reactive mô tả cách biểu diễn và kết hợp luồng dữ liệu bất đồng bộ.
-- Platform thread và virtual thread mô tả đơn vị thực thi trong JVM.
-- Một ứng dụng reactive vẫn có thể gọi thư viện blocking trên pool platform thread hoặc trên virtual thread.
-- Một ứng dụng dùng virtual thread vẫn có thể phát sự kiện, dùng `CompletionStage` hoặc tích hợp Publisher.
+- Reactive describes how asynchronous data streams are represented and composed.
+- Platform threads and virtual threads describe execution units in the JVM.
+- A reactive app can still invoke blocking libraries on platform thread pools or virtual threads.
+- A virtual-thread app can still emit events, use `CompletionStage`, or integrate Publishers.
 
-Do đó, benchmark cần mô tả chính xác cấu hình. Ví dụ, WebFlux không tự động có nghĩa toàn bộ stack non-blocking: nếu controller gọi JDBC trực tiếp, event loop vẫn có thể bị chặn. Tương tự, virtual thread không làm JDBC trở thành non-blocking; nó chỉ giúp việc chờ blocking ít chiếm carrier hơn nếu driver và JVM có thể unmount virtual thread trong tình huống đó.
+Consequently, benchmarks must specify exact configurations. For instance, WebFlux does not automatically imply an end-to-end non-blocking stack: if a controller calls JDBC directly, event loops can still be blocked. Similarly, virtual threads do not make JDBC non-blocking; they only make blocking waits consume carriers less often when the driver and JVM can unmount virtual threads in that path.
 
-Khi so sánh kiến trúc đầu cuối, hãy ghi rõ:
+When comparing end-to-end architectures, document:
 
-1. Server framework và cách dispatch request.
-2. Client HTTP, driver database và các API thực sự blocking hay non-blocking.
-3. Scheduler, executor và giới hạn concurrency.
-4. Kích thước connection pool, giới hạn database và các dependency dùng chung.
-5. Phiên bản JDK, framework, driver và cấu hình JVM.
+1. Server framework and request dispatch model.
+2. HTTP client, database driver, and whether APIs are genuinely blocking or non-blocking.
+3. Schedulers, executors, and concurrency limits.
+4. Connection pool sizes, database limits, and shared dependencies.
+5. JDK, framework, driver versions, and JVM flags.
 
-## Platform thread: pool có giới hạn và hàng đợi
+## Platform threads: bounded pools and queues
 
-Mô hình blocking truyền thống thường dùng thread pool. Một request chiếm một platform thread trong lúc chạy controller, gọi dịch vụ và chờ I/O. Pool có giới hạn giúp kiểm soát số thread hoạt động, nhưng nếu mọi thread đều đang chờ I/O, request mới phải đợi trong hàng đợi hoặc bị từ chối.
+Traditional blocking models commonly use thread pools. Each request occupies a platform thread while running controller logic, calling services, and waiting on I/O. Bounded pools cap active threads, though if all threads block on I/O, new requests must wait in a queue or get rejected.
 
-Ví dụ một executor với số worker và hàng đợi có giới hạn:
+Example of an executor with bounded workers and queue:
 
 ~~~java
 ThreadPoolExecutor requestExecutor = new ThreadPoolExecutor(
@@ -56,13 +56,13 @@ ThreadPoolExecutor requestExecutor = new ThreadPoolExecutor(
 );
 ~~~
 
-Pool có 32 worker và hàng đợi tối đa 500 tác vụ. Khi cả worker lẫn hàng đợi đều đầy, `AbortPolicy` từ chối tác vụ. Đây là một dạng admission control ở tầng executor. Ứng dụng cần chuyển việc từ chối thành phản hồi phù hợp, chẳng hạn HTTP 503, thay vì để hàng đợi tăng vô hạn.
+This pool has 32 workers and a queue of at most 500 tasks. When both workers and queue fill up, `AbortPolicy` rejects new tasks. This acts as admission control at the executor layer. The application should translate rejections into an appropriate response, such as HTTP 503, rather than allowing unbounded queue growth.
 
-Ưu điểm của mô hình này là dễ hiểu, dễ tích hợp với thư viện blocking và có thể đặt giới hạn tài nguyên rõ ràng. Nhược điểm là mỗi thao tác đang chờ vẫn giữ một platform thread. Tăng pool quá mức có thể làm tăng stack memory, context switch và cạnh tranh CPU. Giảm pool quá mức có thể làm request chờ lâu dù database vẫn còn năng lực.
+Advantages of this model include simplicity, easy integration with blocking libraries, and explicit resource caps. Drawbacks include holding a platform thread per waiting operation. Sizing the pool too large increases stack memory, context switching, and CPU contention. Sizing it too small leaves requests waiting even when the database still has capacity.
 
-## Virtual thread: giữ phong cách blocking với chi phí thread thấp hơn
+## Virtual threads: keeping blocking style with lower thread cost
 
-Java 21 chuẩn hóa virtual thread. Có thể tạo một virtual thread cho mỗi tác vụ bằng:
+Java 21 standardized virtual threads. You can create one virtual thread per task via:
 
 ~~~java
 try (ExecutorService executor =
@@ -75,11 +75,11 @@ try (ExecutorService executor =
 }
 ~~~
 
-Mỗi tác vụ được chạy trên một virtual thread. Khi `findById` chờ ở API blocking tương thích, JVM có thể unmount virtual thread khỏi carrier để carrier thực hiện công việc khác. Mã ứng dụng vẫn tuần tự và có thể dùng `try/catch`, `try-with-resources` cùng thư viện blocking quen thuộc.
+Each task executes on a virtual thread. When `findById` blocks on a compatible blocking API, the JVM can unmount the virtual thread from its carrier so the carrier runs other work. Application code stays sequential and can use familiar `try/catch`, `try-with-resources`, and blocking libraries.
 
-Không nên tạo pool để tái sử dụng virtual thread như cách làm với platform thread. Mô hình thường dùng là tạo virtual thread cho từng tác vụ; JVM quản lý và tái sử dụng carrier. Khi cần giới hạn số thao tác truy cập một dependency, dùng semaphore, bulkhead, connection pool hoặc giới hạn concurrency ở tầng nghiệp vụ.
+Do not pool virtual threads for reuse as done with platform threads. The standard pattern is creating a virtual thread per task while the JVM manages and reuses carriers. To bound concurrent calls to a dependency, use semaphores, bulkheads, connection pools, or business-layer concurrency limits.
 
-Ví dụ, nếu dịch vụ chỉ cho phép tối đa 40 lời gọi blocking đồng thời, có thể dùng semaphore làm bulkhead:
+For example, if a service permits at most 40 concurrent blocking calls, use a semaphore as a bulkhead:
 
 ~~~java
 private final Semaphore permits = new Semaphore(40);
@@ -94,22 +94,22 @@ Customer findCustomer(String id) throws InterruptedException {
 }
 ~~~
 
-Virtual thread có thể chờ ở `acquire()` mà không cần giữ carrier như một platform thread bị chặn trong mọi tình huống tương thích. Semaphore giới hạn số lời gọi đang đi vào dependency; nó không giới hạn số virtual thread đã được tạo. Nếu không muốn tạo quá nhiều tác vụ chờ permit, cần thêm admission control ở tầng nhận request.
+A virtual thread can wait in `acquire()` without holding a carrier the way a blocked platform thread holds an OS thread in compatible situations. The semaphore limits calls entering the dependency; it does not limit how many virtual threads are created. To prevent spawning too many tasks waiting on permits, add admission control at request ingress.
 
-Virtual thread làm giảm chi phí chờ thread, nhưng không tạo thêm năng lực cho database, dịch vụ HTTP hoặc CPU. Nếu 10.000 virtual thread cùng đợi một connection pool chỉ có 50 connection, phần lớn vẫn phải chờ connection. Nếu chúng cùng chạy phép tính CPU nặng, số virtual thread lớn không làm CPU xử lý nhanh hơn số core.
+Virtual threads cut the cost of waiting threads, yet they do not add capacity to databases, HTTP services, or CPUs. If 10,000 virtual threads wait on a 50-connection pool, most still wait for connections. If they execute heavy CPU math, abundant virtual threads cannot make the CPU run faster than its core count.
 
-Một số điểm cần chú ý:
+Key caveats to watch:
 
-- Không giữ monitor hoặc thực hiện native/foreign call theo cách khiến virtual thread bị pin carrier trong lúc chờ. Hành vi pinning phụ thuộc phiên bản JDK; trên JDK 21–23, blocking khi đang giữ monitor `synchronized` có thể pin carrier. JDK 24 cải thiện đáng kể tình huống pinning do monitor theo JEP 491, nhưng native/foreign call và các trường hợp khác vẫn cần kiểm tra theo phiên bản.
-- ThreadLocal hoạt động với virtual thread, nhưng tạo nhiều virtual thread cùng các giá trị ThreadLocal lớn có thể tăng bộ nhớ. Với dữ liệu ngữ cảnh theo tác vụ, hãy cân nhắc vòng đời và kích thước dữ liệu.
-- Không dùng số lượng virtual thread như giới hạn concurrency cho dependency. Dùng giới hạn tài nguyên tường minh.
-- Hủy tác vụ hoặc interrupt không đảm bảo mọi thư viện blocking dừng ngay. Khả năng hủy vẫn phụ thuộc API và driver.
+- Avoid holding monitors or running native/foreign calls in ways that pin a virtual thread to its carrier while waiting. Pinning behavior depends on JDK version; on JDK 21–23, blocking while holding a `synchronized` monitor can pin the carrier. JDK 24 substantially improves monitor-related pinning per JEP 491, though native/foreign calls and other cases still require version-specific verification.
+- ThreadLocal works with virtual threads, yet creating vast numbers of virtual threads carrying large ThreadLocal values can increase memory usage. For per-task context, mind object lifetimes and sizes.
+- Never use virtual thread counts as a dependency concurrency limit. Enforce explicit resource limits.
+- Task cancellation or interruption does not guarantee every blocking library stops immediately. Cancellation behavior still depends on APIs and drivers.
 
-## Reactive: nhiều thao tác đang chờ trên ít thread
+## Reactive: many waiting operations on few threads
 
-Trong mô hình reactive, một request có thể được biểu diễn thành `Mono` hoặc `Flux`. Với client và driver non-blocking, pipeline đăng ký I/O rồi tiếp tục khi có tín hiệu. Thread event loop không phải ngồi chờ response cho từng request.
+In the reactive model, a request can be represented as a `Mono` or `Flux`. With non-blocking clients and drivers, the pipeline registers I/O and continues when signals arrive. Event-loop threads do not sit idle waiting for each request's response.
 
-Ví dụ với WebClient:
+Example with WebClient:
 
 ~~~java
 Mono<CustomerView> customer =
@@ -120,7 +120,7 @@ Mono<CustomerView> customer =
         .map(CustomerView::from);
 ~~~
 
-Publisher mô tả thao tác; I/O được thực thi khi có subscription. Nếu client thực sự non-blocking, thread không bị giữ chỉ để chờ response. Nếu downstream gọi thêm một API blocking, phần đó cần được cô lập:
+The Publisher describes the operation; I/O executes upon subscription. When the client is truly non-blocking, no thread is held merely waiting for the response. If downstream calls a blocking API, that segment must be isolated:
 
 ~~~java
 Mono<CustomerView> customer =
@@ -129,74 +129,74 @@ Mono<CustomerView> customer =
         .map(CustomerView::from);
 ~~~
 
-Ví dụ thứ hai vẫn là thao tác blocking. `boundedElastic` cô lập nó khỏi event loop nhưng worker vẫn bị giữ trong lúc thư viện chờ. Vì vậy, benchmark reactive cần phân biệt stack non-blocking hoàn toàn với reactive pipeline có adapter blocking.
+This second example remains a blocking operation. `boundedElastic` isolates it from the event loop, yet a worker thread is still held while the library waits. Hence, reactive benchmarks must distinguish fully non-blocking stacks from reactive pipelines wrapping blocking adapters.
 
-Reactive Streams bổ sung cơ chế demand cho Publisher và Subscriber. Với nguồn tuân thủ backpressure, downstream có thể yêu cầu từng lô phần tử và giảm tốc độ phát. Điều này hữu ích với luồng dữ liệu, nhưng không thay thế giới hạn concurrency, giới hạn buffer hoặc admission control ở những nguồn không thể điều tiết.
+Reactive Streams adds a demand mechanism for Publishers and Subscribers. With backpressure-compliant sources, downstream can request element batches and throttle emission rates. This benefits data streams, though it does not replace concurrency bounds, buffer bounds, or admission control on sources that cannot throttle.
 
-## Dự đoán hiệu năng theo loại tải
+## Predicting performance by workload type
 
-Không có mô hình thắng trong mọi tình huống. Kết quả phụ thuộc tỷ lệ thời gian chờ I/O so với thời gian CPU, số thao tác đồng thời, driver và cách giới hạn tài nguyên.
+No single model wins in every scenario. Outcomes depend on the ratio of I/O wait time to CPU time, concurrency levels, drivers, and resource bounds.
 
-| Loại tải | Platform thread | Virtual thread | Reactive |
+| Workload type | Platform threads | Virtual threads | Reactive |
 |---|---|---|---|
-| I/O blocking, concurrency vừa phải | Đơn giản, nhưng thread bị giữ khi chờ | Thường phục vụ nhiều tác vụ chờ với ít carrier hơn | Có thể hiệu quả nếu I/O non-blocking; adapter blocking vẫn giữ worker |
-| I/O blocking, concurrency rất cao | Có thể cần nhiều thread và bộ nhớ | Thường phù hợp với mã blocking có nhiều lần chờ | Phù hợp nếu toàn bộ đường I/O hỗ trợ non-blocking và backpressure |
-| CPU-bound | Cần pool gần số core hữu ích | Không tăng năng lực CPU; nhiều virtual thread có thể tranh CPU | Scheduler CPU-bound cũng cần giới hạn theo số core |
-| Luồng dữ liệu lớn | Cần queue và xử lý batch | Có thể dùng blocking iterator, nhưng vẫn phải giới hạn buffer | Demand/backpressure giúp điều tiết nếu nguồn hỗ trợ |
-| Thư viện cũ chỉ có API blocking | Tích hợp tự nhiên | Tích hợp tự nhiên, giảm chi phí thread chờ | Cần cô lập trên Scheduler blocking |
-| Cần composition, cancellation và stream processing | Có thể cần tự quản lý callback hoặc queue | Có thể dùng API blocking/structured concurrency | Có sẵn operator cho ghép luồng, lỗi, demand và cancellation |
+| Blocking I/O, moderate concurrency | Simple, though threads stay held while waiting | Often serves many waiting tasks using fewer carriers | Can be efficient with non-blocking I/O; blocking adapters still hold workers |
+| Blocking I/O, very high concurrency | Can require excessive threads and memory | Typically fits blocking code with high wait counts | Fits well when the entire I/O path supports non-blocking and backpressure |
+| CPU-bound | Needs a pool sized near useful core count | Adds no CPU capacity; excess virtual threads may contend for CPU | CPU-bound schedulers must also be bounded by core count |
+| Large data streams | Needs queues and batch processing | Can use blocking iterators, yet still requires bounded buffers | Demand/backpressure throttles flow when sources support it |
+| Legacy blocking-only libraries | Natural integration | Natural integration, lowers waiting thread cost | Requires isolation on a blocking Scheduler |
+| Needs composition, cancellation, and stream processing | May require manual callback or queue management | Can use blocking APIs / structured concurrency | Built-in operators for stream composition, errors, demand, and cancellation |
 
-Với workload chủ yếu chờ I/O, virtual thread có thể mang lại mô hình đơn giản với khả năng đồng thời cao. Reactive có thể đạt hiệu quả tốt khi stack I/O thực sự non-blocking, có luồng dữ liệu cần backpressure hoặc cần kết hợp nhiều nguồn bất đồng bộ. Với CPU-bound, cả ba mô hình đều bị giới hạn bởi số core và hiệu quả thuật toán; thay thread model không thay thế tối ưu hóa phép tính.
+For workloads dominated by I/O waits, virtual threads can provide a simple programming model with high concurrency. Reactive can excel when the I/O stack is genuinely non-blocking, streams require backpressure, or multiple asynchronous sources must be composed. For CPU-bound workloads, all three models are bounded by core count and algorithmic efficiency; switching thread models never replaces computation optimization.
 
-## Thiết kế benchmark công bằng
+## Designing a fair benchmark
 
-Một benchmark có ích phải giữ nguyên nghiệp vụ và các điều kiện bên ngoài. Nếu một phiên bản dùng connection pool 200 còn phiên bản khác dùng pool 20, kết quả không còn phản ánh riêng mô hình thực thi. Tương tự, nếu một bên trả kết quả đã cache còn bên kia truy vấn database, throughput không thể so sánh trực tiếp.
+A useful benchmark keeps business logic and external conditions identical. If one variant uses a 200-connection pool and another uses 20, results no longer isolate the execution model. Likewise, if one variant returns cached data while another queries the database, throughput cannot be directly compared.
 
-Hãy thiết lập cùng một workload:
+Establish an identical workload:
 
-1. Cùng endpoint, dữ liệu đầu vào, payload và logic nghiệp vụ.
-2. Cùng database, dịch vụ phụ thuộc, mạng và connection pool.
-3. Cùng timeout, retry, deadline, giới hạn request và chính sách lỗi.
-4. Cùng tài nguyên máy: CPU, RAM, container limit và JVM heap.
-5. Cùng phiên bản JDK hoặc ghi rõ khác biệt phiên bản khi benchmark tính năng phụ thuộc JDK.
-6. Cùng thời gian warm-up, thời gian đo và số lần lặp.
-7. Cùng công cụ tạo tải và vị trí chạy load generator.
+1. Identical endpoints, input data, payloads, and business logic.
+2. Identical databases, dependent services, networks, and connection pools.
+3. Identical timeouts, retries, deadlines, request limits, and error policies.
+4. Identical machine resources: CPU, RAM, container limits, and JVM heap.
+5. Identical JDK version, or document version differences explicitly when testing JDK-dependent features.
+6. Identical warm-up durations, measurement durations, and repetition counts.
+7. Identical load-generation tool and generator placement.
 
-Tách ít nhất hai loại thử nghiệm:
+Separate at least two test profiles:
 
-- **I/O-bound:** mỗi request chờ một hoặc nhiều dịch vụ bên ngoài, với thời gian phản hồi và tỷ lệ lỗi được kiểm soát. Dùng để đánh giá khả năng giữ nhiều thao tác chờ.
-- **CPU-bound:** mỗi request thực hiện lượng tính toán xác định, không phụ thuộc network. Dùng để thấy giới hạn CPU, scheduler và chi phí phối hợp.
+- **I/O-bound:** each request waits on one or more external services with controlled response times and error rates. Used to evaluate handling many concurrent waits.
+- **CPU-bound:** each request runs a deterministic amount of computation without network dependencies. Used to observe CPU limits, schedulers, and coordination overhead.
 
-Nên thử cả tải ổn định lẫn burst. Một hệ thống có throughput tốt ở tải ổn định vẫn có thể thất bại khi request đến dồn dập. Hãy quan sát thời gian hàng đợi tăng, hành vi từ chối và tốc độ hồi phục sau burst.
+Test both steady load and bursts. A system with strong steady-state throughput can still collapse when requests arrive in bursts. Observe queue growth duration, rejection behavior, and post-burst recovery speed.
 
-### Closed-loop và open-loop load
+### Closed-loop vs. open-loop load
 
-Load generator closed-loop chỉ gửi request mới khi request trước hoàn tất hoặc khi slot client được giải phóng. Cách này phù hợp để đo throughput tại mức concurrency cố định, nhưng khi server chậm, tốc độ gửi cũng tự giảm.
+A closed-loop load generator sends a new request only when a previous one completes or a client slot frees up. This suits measuring throughput at fixed concurrency, though when the server slows down, send rate drops automatically.
 
-Load generator open-loop phát request theo tốc độ đến đã định trước, độc lập với thời gian hoàn tất của request trước. Cách này hữu ích để kiểm tra SLA dưới một arrival rate cụ thể và phát hiện queue growth khi hệ thống không theo kịp. Công cụ phải ghi nhận latency đúng cách để tránh coordinated omission, tức bỏ qua khoảng thời gian mà client không gửi request mới chỉ vì đang chờ request cũ.
+An open-loop load generator sends requests at a scheduled arrival rate independent of previous completion times. This is useful for verifying SLAs under a target arrival rate and exposing queue growth when the system falls behind. The tool must account for latency accurately to avoid coordinated omission—ignoring intervals where clients skipped sending only because they awaited older requests.
 
-Ghi rõ loại load model trong báo cáo. Không so sánh throughput closed-loop của một mô hình với latency open-loop của mô hình khác.
+State the load model clearly in reports. Never compare closed-loop throughput of one model against open-loop latency of another.
 
-## Chỉ số cần đo
+## Metrics to measure
 
-Requests per second là một chỉ số, không phải toàn bộ kết luận. Cần đo đồng thời:
+Requests per second is one metric, not the whole verdict. Measure simultaneously:
 
-| Nhóm | Chỉ số | Ý nghĩa |
+| Group | Metrics | Meaning |
 |---|---|---|
-| Thông lượng | Throughput, số tác vụ hoàn tất/giây | Năng lực xử lý ở mức tải đã thử |
-| Độ trễ | p50, p95, p99, max | Trải nghiệm điển hình và tail latency |
-| Lỗi | Error rate, timeout, reject, retry | Chất lượng xử lý khi tải tăng |
-| Thread | Platform thread count, virtual thread count, carrier utilization | Chi phí và mức sử dụng môi trường thực thi |
-| CPU | CPU utilization, thời gian CPU mỗi request | Khả năng tận dụng core và chi phí điều phối |
-| Bộ nhớ | Heap, live set, allocation rate, GC pause | Chi phí giữ request, queue và object |
-| Hàng đợi | Queue depth, queue age, pending task | Tình trạng backlog và độ trễ chờ |
-| I/O | Connection pool active/pending, socket, database latency | Nút thắt ở dependency |
+| Throughput | Throughput, completed tasks/second | Processing capacity at tested load |
+| Latency | p50, p95, p99, max | Typical experience and tail latency |
+| Errors | Error rate, timeouts, rejections, retries | Processing quality as load rises |
+| Threads | Platform thread count, virtual thread count, carrier utilization | Execution environment overhead and utilization |
+| CPU | CPU utilization, CPU time per request | Core utilization and orchestration cost |
+| Memory | Heap, live set, allocation rate, GC pauses | Cost of retaining requests, queues, and objects |
+| Queues | Queue depth, queue age, pending tasks | Backlog state and waiting delay |
+| I/O | Connection pool active/pending, sockets, database latency | Dependency bottlenecks |
 
-Đặc biệt chú ý p99. Một hệ thống có p50 tốt nhưng p99 tăng mạnh có thể đang gặp queueing, pool exhaustion, GC hoặc một số request chờ dependency quá lâu. Throughput cao trong khi error rate tăng không phải là cải thiện.
+Pay close attention to p99. A system with good p50 yet spiking p99 may suffer from queueing, pool exhaustion, GC, or slow dependency waits. Higher throughput accompanied by climbing error rates is not an improvement.
 
-## Ví dụ tổ chức cùng một tác vụ I/O
+## Example organizing the same I/O task
 
-Giả sử một thao tác đọc hồ sơ từ client đồng bộ. Có thể viết phiên bản platform thread dùng executor giới hạn:
+Suppose a task reads a profile from a synchronous client. A platform-thread version can use a bounded executor:
 
 ~~~java
 ExecutorService platformPool =
@@ -207,7 +207,7 @@ Future<Customer> platformResult =
         blockingClient.findCustomer(customerId));
 ~~~
 
-Phiên bản virtual thread:
+Virtual-thread version:
 
 ~~~java
 ExecutorService virtualExecutor =
@@ -218,14 +218,14 @@ Future<Customer> virtualResult =
         blockingClient.findCustomer(customerId));
 ~~~
 
-Phiên bản reactive cần client non-blocking:
+Reactive version requiring a non-blocking client:
 
 ~~~java
 Mono<Customer> reactiveResult =
     reactiveClient.findCustomer(customerId);
 ~~~
 
-Ba đoạn mã chỉ minh họa cách dispatch cùng một thao tác; chúng chưa phải benchmark hoàn chỉnh. Khi đo, phải submit cùng số request, dùng cùng server và dữ liệu, áp dụng cùng giới hạn dependency, chờ kết quả và thu thập metric. Nếu dùng blocking client trong phiên bản reactive:
+These three snippets merely illustrate dispatching the same operation; they are not complete benchmarks. When measuring, submit identical request counts, target identical servers and data, enforce identical dependency bounds, await results, and collect metrics. If using a blocking client inside the reactive variant:
 
 ~~~java
 Mono<Customer> reactiveAdapter =
@@ -234,49 +234,49 @@ Mono<Customer> reactiveAdapter =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Hãy báo cáo nó là reactive adapter trên blocking I/O. Không gộp kết quả này với phiên bản dùng reactive client native.
+Report it clearly as a reactive adapter over blocking I/O. Never lump its results with a variant using a native non-blocking reactive client.
 
-Đoạn mã platform pool và virtual executor chỉ minh họa cách dispatch. Trong ứng dụng thật, cần quản lý vòng đời executor, xử lý rejection hoặc interruption và bảo đảm mọi phiên bản áp dụng cùng giới hạn số thao tác đồng thời vào dependency. Không so sánh một phiên bản có queue/reject với một phiên bản nhận vô hạn tác vụ mà không ghi rõ chính sách admission khác nhau.
+The platform pool and virtual executor snippets illustrate dispatch only. In real applications, manage executor lifecycles, handle rejections or interruptions, and ensure every variant enforces identical concurrent-operation limits into dependencies. Do not compare a variant with bounded queues/rejections against one accepting unbounded tasks without noting differing admission policies.
 
-Trong cả ba phiên bản, nếu database chỉ cho phép 40 connection đồng thời, hãy giới hạn concurrency hoặc cấu hình pool theo cùng một giá trị. Virtual thread có thể tạo nhiều tác vụ chờ connection; reactive pipeline cũng có thể tạo nhiều subscription chờ connection. Không có mô hình nào làm giới hạn database biến mất.
+Across all three variants, if a database permits only 40 concurrent connections, bound concurrency or configure pools to that same limit. Virtual threads can spawn many tasks waiting for connections; reactive pipelines can likewise spawn many subscriptions waiting for connections. Neither model makes database limits vanish.
 
-## Diễn giải kết quả và chọn mô hình
+## Interpreting results and choosing a model
 
-Một báo cáo benchmark tốt cần trả lời câu hỏi “mô hình nào phù hợp với workload và giới hạn này?” thay vì chỉ xếp hạng một con số.
+A good benchmark report answers "which model fits this workload and these constraints?" rather than ranking a single number.
 
-- Nếu platform thread đạt throughput mục tiêu và p99 ổn định với pool nhỏ, sự đơn giản của nó có thể là đủ.
-- Nếu workload chủ yếu blocking I/O và cần nhiều tác vụ đồng thời, virtual thread có thể giảm chi phí quản lý thread mà không buộc phải chuyển toàn bộ code sang reactive.
-- Nếu pipeline cần stream processing, demand, composition nhiều nguồn, cancellation và driver non-blocking, reactive có thể đem lại lợi ích về khả năng điều tiết và sử dụng thread.
-- Nếu reactive stack chứa JDBC hoặc SDK blocking, cần đo riêng phần worker bị giữ và giới hạn `boundedElastic`; đừng suy luận rằng API trả `Mono` đã loại bỏ blocking.
-- Nếu CPU là nút thắt, hãy tối ưu thuật toán, batch, dữ liệu và số core trước khi thay thread model.
+- If platform threads hit target throughput and steady p99 with a small pool, their simplicity may be sufficient.
+- If the workload is mostly blocking I/O needing high concurrency, virtual threads can cut thread overhead without forcing a full reactive rewrite.
+- If pipelines require stream processing, demand, multi-source composition, cancellation, and non-blocking drivers, reactive offers strong flow control and thread efficiency.
+- If a reactive stack contains JDBC or blocking SDKs, measure held workers and `boundedElastic` limits separately; never assume returning `Mono` eliminates blocking.
+- If CPU is the bottleneck, optimize algorithms, batching, data, and core allocation before changing thread models.
 
-Ngoài hiệu năng, hãy cân nhắc độ phức tạp vận hành, khả năng debug, thư viện hiện có, kỹ năng nhóm, transaction model và yêu cầu tương thích. Một lựa chọn tốt là lựa chọn đáp ứng SLA và giới hạn tài nguyên với chi phí vận hành chấp nhận được.
+Beyond raw performance, weigh operational complexity, debuggability, library support, team familiarity, transaction models, and compatibility requirements. A good choice meets SLAs and resource budgets at an acceptable operational cost.
 
-## Những lỗi thường gặp khi benchmark
+## Common benchmarking mistakes
 
-| Cách làm | Vì sao kết quả sai lệch | Cách khắc phục |
+| Mistake | Why results mislead | Fix |
 |---|---|---|
-| Dùng dữ liệu hoặc dependency khác nhau | Đo cả khác biệt của database/cache/network | Dùng cùng dependency và trạng thái dữ liệu |
-| So sánh reactive dùng JDBC với reactive driver non-blocking mà không ghi rõ | Hai cấu hình có hành vi I/O khác nhau | Gắn nhãn native non-blocking và blocking adapter |
-| Tăng virtual thread vô hạn rồi kết luận hệ thống mở rộng vô hạn | Database, pool, CPU và bộ nhớ vẫn hữu hạn | Đặt concurrency cap và đo queue/pool |
-| Chỉ báo cáo requests/second | Bỏ qua p99, lỗi và độ trễ hàng đợi | Báo cáo throughput, latency percentiles và error rate |
-| Chỉ chạy tải ổn định | Không thấy phản ứng khi burst hoặc overload | Thử steady-state, ramp-up và burst |
-| So sánh open-loop với closed-loop | Arrival rate và latency measurement không tương đương | Dùng cùng load model và ghi rõ cấu hình |
-| Bỏ qua warm-up và JIT | Đo một phiên bản ở trạng thái chưa ổn định | Warm-up đủ và lặp nhiều lần |
-| Dùng `Thread.sleep` làm đại diện duy nhất cho I/O | Không mô phỏng connection pool, socket, driver và cancellation | Dùng dependency thử nghiệm gần với hành vi thật |
-| Không theo dõi queue và pool | Không biết nút thắt nằm ở executor hay dependency | Thu thập queue depth, pool pending và worker utilization |
+| Using different data or dependencies | Measures database/cache/network differences instead | Use identical dependencies and data state |
+| Comparing JDBC-backed reactive vs. non-blocking reactive without noting it | Two configurations have distinct I/O behavior | Label native non-blocking vs. blocking adapters |
+| Spawning unbounded virtual threads and claiming infinite scaling | Databases, pools, CPU, and memory remain finite | Apply concurrency caps and measure queues/pools |
+| Reporting only requests/second | Hides p99, errors, and queueing delays | Report throughput, latency percentiles, and error rates |
+| Running only steady load | Misses behavior during bursts or overload | Test steady-state, ramp-up, and bursts |
+| Comparing open-loop with closed-loop | Arrival rates and latency accounting are incomparable | Use the same load model and document settings |
+| Skipping warm-up and JIT | Measures an unstabilized build | Warm up sufficiently and repeat runs |
+| Using `Thread.sleep` as the sole stand-in for I/O | Fails to model connection pools, sockets, drivers, and cancellation | Use test dependencies resembling real behavior |
+| Ignoring queues and pools | Unclear whether bottleneck sits in executors or dependencies | Collect queue depth, pool pending, and worker utilization |
 
-## Nguyên tắc lựa chọn
+## Selection guidelines
 
-Trước khi quyết định giữa reactive, platform thread và virtual thread, hãy xác định:
+Before deciding among reactive, platform threads, and virtual threads, determine:
 
-1. Workload chủ yếu chờ I/O hay tiêu thụ CPU?
-2. Driver và thư viện có API non-blocking thực sự không?
-3. Số thao tác đồng thời và giới hạn connection pool là bao nhiêu?
-4. Có cần backpressure và stream processing xuyên suốt các tầng không?
-5. Hàng đợi, concurrency, timeout và cancellation được kiểm soát ở đâu?
-6. Benchmark có cùng tải, dependency, tài nguyên, load model và thời gian warm-up không?
-7. Kết quả có bao gồm p95/p99, lỗi, CPU, bộ nhớ, thread và queue không?
-8. Độ phức tạp triển khai và vận hành của từng phương án có phù hợp với nhóm không?
+1. Is the workload primarily I/O-waiting or CPU-consuming?
+2. Do drivers and libraries offer genuinely non-blocking APIs?
+3. What are concurrency levels and connection pool limits?
+4. Are backpressure and stream processing needed across layers?
+5. Where are queues, concurrency, timeouts, and cancellation controlled?
+6. Do benchmarks share identical loads, dependencies, resources, load models, and warm-up?
+7. Do results include p95/p99, errors, CPU, memory, threads, and queues?
+8. Does each option's implementation and operational complexity fit the team?
 
-Reactive, platform thread và virtual thread giải quyết các khía cạnh khác nhau của bài toán đồng thời. Platform thread phù hợp với mô hình blocking có pool được kiểm soát; virtual thread giúp giữ phong cách blocking khi có nhiều thao tác chờ; reactive phối hợp luồng sự kiện và demand hiệu quả khi các nguồn I/O hỗ trợ non-blocking. Chỉ benchmark cùng tải, cùng giới hạn tài nguyên và đo cả tail latency lẫn chi phí vận hành mới cho thấy lựa chọn nào phù hợp với dịch vụ thực tế.
+Reactive, platform threads, and virtual threads address different facets of concurrency. Platform threads fit blocking models with controlled pools; virtual threads preserve blocking style under high wait concurrency; reactive coordinates event streams and demand cleanly when I/O sources support non-blocking. Only benchmarking under equal load, identical resource limits, and measuring both tail latency and operational cost reveals which model suits a real service.

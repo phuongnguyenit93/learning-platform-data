@@ -1,703 +1,703 @@
-# Dành năng lực cho kiểm tra lại, hồi quy và thay đổi đột xuất
+# Reserving Capacity for Retesting, Regression, and Emergent Changes
 
-**Chương:** Nguồn lực  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Resources  
+**Module Scope:** `VALIDATION_TESTING_STRATEGY`
 
-Nhóm kiểm thử thường phải xử lý đồng thời nhiều loại công việc: kiểm tra lại lỗi sau khi được sửa, chạy hồi quy để phát hiện ảnh hưởng ngoài dự kiến, xác minh thay đổi mới và phản ứng với sự cố hoặc yêu cầu phát sinh. Nếu toàn bộ năng lực đã được phân bổ cho kế hoạch kiểm thử ban đầu, nhóm sẽ khó tiếp nhận công việc đột xuất. Nếu giữ quá nhiều thời gian trống để chờ phát sinh, năng lực có thể bị sử dụng kém hiệu quả.
+Testing teams routinely handle multiple workstreams simultaneously: retesting defects after fixes, running regression checks to catch unintended side effects, verifying new changes, and responding to incidents or emergent requests. If 100% of capacity is locked into the initial test plan, the team struggles to absorb urgent surprises. Conversely, holding excessive idle buffer waiting for disruptions wastes capacity.
 
-Dành năng lực là hoạt động lập kế hoạch và điều chỉnh thời gian, con người, môi trường, dữ liệu và công cụ để các hoạt động kiểm thử quan trọng có thể được thực hiện đúng thời điểm. Việc phân bổ cần tính đến tính không chắc chắn của lỗi, số vòng sửa và kiểm tra lại, phạm vi hồi quy, mức độ thay đổi trong chu kỳ và các công việc ngoài kế hoạch.
+Reserving capacity means planning and adjusting time, people, environments, data, and tools so vital testing activities happen on time. Allocations must reflect defect uncertainty, fix-and-retest loops, regression scope, mid-cycle churn, and unplanned work.
 
-Bài học này trình bày cách phân biệt các loại công việc, ước lượng tải kiểm thử, xây dựng phần dự phòng, ưu tiên theo rủi ro, điều phối nhân lực và môi trường, cũng như điều chỉnh kế hoạch khi có thay đổi đột xuất. Mục tiêu là giúp nhóm duy trì khả năng kiểm tra có chất lượng mà vẫn đáp ứng tiến độ và nghĩa vụ phát hành.
+This lesson explains how to distinguish work types, estimate testing load, size buffers, prioritize by risk, coordinate staff and environments, and adjust plans transparently when emergent changes arrive. The aim is helping teams protect verification quality while honoring schedules and release commitments.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt kiểm tra lại (retesting), kiểm thử hồi quy và kiểm thử thay đổi mới.
-- Ước lượng năng lực thực tế sau khi trừ các hoạt động không trực tiếp tạo test execution.
-- Dự báo công sức cho retest, regression và xử lý thay đổi đột xuất.
-- Dành phần dự phòng dựa trên dữ liệu lịch sử và mức độ bất định.
-- Ưu tiên công việc theo rủi ro, tác động, thời hạn và phụ thuộc.
-- Điều phối nhân lực, môi trường, dữ liệu và chuyên gia hỗ trợ.
-- Theo dõi tải, WIP, thời gian chờ và mức sử dụng dự phòng.
-- Điều chỉnh kế hoạch minh bạch khi phát sinh công việc ngoài dự kiến.
+- Distinguish retesting, regression testing, and testing new changes.
+- Estimate real capacity after subtracting activities that do not directly produce test execution.
+- Forecast effort for retesting, regression, and emergent change handling.
+- Reserve contingency buffers grounded in historical data and uncertainty.
+- Prioritize work by risk, impact, deadlines, and dependencies.
+- Coordinate staff, environments, data, and specialist support.
+- Track load, WIP, wait times, and buffer consumption.
+- Adjust plans transparently when unplanned work arises.
 
-## 1. Ba nhóm công việc cần được bảo đảm năng lực
+## 1. Three Work Categories Requiring Protected Capacity
 
-Các nhóm công việc có mục tiêu và đặc điểm khác nhau. Nếu gộp tất cả vào một con số “giờ kiểm thử”, nhóm sẽ khó dự báo và khó giải thích vì sao kế hoạch bị quá tải.
+Each category carries distinct goals and dynamics. Lumping all of them into one number called "testing hours" makes forecasting brittle and overload hard to explain.
 
-### 1.1. Kiểm tra lại sau khi sửa lỗi (retesting)
+### 1.1. Retesting After Bug Fixes
 
-Retesting xác minh một lỗi cụ thể đã được sửa và hành vi gây lỗi không còn xuất hiện trong điều kiện đã xác định. Công việc thường gồm:
+Retesting verifies that a specific defect is fixed and the failing behavior no longer occurs under defined conditions. Typical tasks include:
 
-- Đọc lại báo cáo lỗi và điều kiện tái hiện.
-- Xác nhận bản sửa đã được triển khai vào đúng build/môi trường.
-- Chuẩn bị dữ liệu và trạng thái cần thiết.
-- Chạy lại ca đã thất bại hoặc ca tái hiện lỗi.
-- Kiểm tra bằng chứng và xác nhận kết quả.
-- Mở lại lỗi nếu vấn đề vẫn tồn tại hoặc phát sinh sai lệch khác.
+- Rereading the defect report and reproduction steps.
+- Confirming the fix is deployed to the right build/environment.
+- Preparing required data and states.
+- Rerunning the failed case or reproduction scenario.
+- Checking evidence and confirming results.
+- Reopening the defect if the issue persists or triggers a different mismatch.
 
-Một lỗi có thể cần nhiều vòng retest nếu bản sửa chưa hoàn chỉnh, môi trường chưa sẵn sàng hoặc lỗi chỉ xuất hiện trong một cấu hình cụ thể. Vì vậy, không nên dự toán retest bằng cách giả định mỗi lỗi chỉ cần chạy lại đúng một lần.
+A single defect may need multiple retest rounds if the fix is incomplete, the environment is unready, or the failure appears only in specific configurations. Never budget retesting by assuming every bug passes on the first rerun.
 
-### 1.2. Kiểm thử hồi quy (regression testing)
+### 1.2. Regression Testing
 
-Regression xác minh thay đổi không làm hỏng hành vi đã hoạt động trước đó. Phạm vi có thể bao gồm:
+Regression verifies that changes did not break previously working behavior. Scope can include:
 
-- Các chức năng trực tiếp liên quan đến vùng thay đổi.
-- Thành phần phụ thuộc và consumer của API/event đã sửa.
-- Luồng nghiệp vụ có sử dụng dữ liệu hoặc logic dùng chung.
-- Ca kiểm thử gắn với rủi ro cao và lỗi lịch sử.
-- Bộ smoke hoặc release gate bắt buộc.
+- Features directly adjacent to modified code.
+- Dependent components and consumers of updated APIs/events.
+- Business flows sharing data or common logic.
+- Test cases tied to high risks and historical bugs.
+- Mandatory smoke or release-gate suites.
 
-Regression có thể chạy ở nhiều tầng: unit, integration, API, system và E2E. Mỗi tầng có chi phí, thời gian và độ bao phủ khác nhau. Kế hoạch cần xác định rõ tập hồi quy nào phải chạy cho mỗi loại thay đổi.
+Regression runs across layers: unit, integration, API, system, and E2E. Each layer carries different cost, runtime, and coverage. Plans must specify which regression sets must run for each type of change.
 
-### 1.3. Thay đổi và công việc đột xuất
+### 1.3. Emergent Changes and Unplanned Work
 
-Thay đổi đột xuất là công việc không được dự kiến đầy đủ trong kế hoạch ban đầu nhưng cần được xem xét trong chu kỳ hiện tại. Ví dụ:
+Emergent changes are tasks not fully anticipated in the initial plan yet requiring attention within the current cycle. Examples:
 
-- Bản sửa nóng cho lỗi nghiêm trọng.
-- Thay đổi yêu cầu hoặc cấu hình sát thời điểm phát hành.
-- Nâng cấp thư viện, chứng thư hoặc endpoint đối tác.
-- Phát hiện lỗi mới trong UAT hoặc production.
-- Yêu cầu kiểm tra thêm do rủi ro hoặc kết quả kiểm toán.
-- Môi trường kiểm thử bị gián đoạn và cần xác minh lại sau phục hồi.
+- Hotfixes for severe defects.
+- Late requirement or configuration changes near release.
+- Upgrades to libraries, certificates, or partner endpoints.
+- New defects uncovered in UAT or production.
+- Extra checks mandated by risks or audit findings.
+- Test environment outages requiring post-recovery re-verification.
 
-Không phải mọi yêu cầu đột xuất đều phải chen vào ngay lập tức. Nhóm cần đánh giá mức khẩn cấp, tác động nếu trì hoãn, công sức và công việc nào sẽ bị ảnh hưởng khi tiếp nhận.
+Not every emergent request deserves immediate interruption. Evaluate urgency, cost of delay, effort, and what planned work must be displaced upon acceptance.
 
-### 1.4. Phân biệt mục tiêu và đầu ra
+### 1.4. Distinguishing Goals and Outputs
 
-| Công việc | Câu hỏi chính | Đầu ra |
+| Work Type | Key Question | Output |
 |---|---|---|
-| Retesting | Lỗi cụ thể đã được sửa chưa? | Kết quả tái hiện, bằng chứng và trạng thái lỗi |
-| Regression | Thay đổi có làm hỏng hành vi liên quan khác không? | Phạm vi hồi quy đã chạy, kết quả và rủi ro còn lại |
-| Kiểm tra thay đổi mới | Hành vi mới đáp ứng yêu cầu và không tạo rủi ro không chấp nhận được không? | Bằng chứng xác minh yêu cầu mới và tác động liên quan |
-| Công việc đột xuất | Rủi ro mới cần phản ứng thế nào và ảnh hưởng kế hoạch ra sao? | Quyết định ưu tiên, phạm vi kiểm tra và kế hoạch điều chỉnh |
+| Retesting | Has the specific defect been fixed? | Reproduction results, evidence, and defect status |
+| Regression | Did changes break other related behaviors? | Executed regression scope, results, and residual risk |
+| Testing new changes | Does new behavior meet requirements without unacceptable risk? | Verification evidence for new requirements and related impacts |
+| Emergent work | How should we respond to the new risk and how does it affect the plan? | Priority decision, check scope, and adjusted plan |
 
-Retesting thành công không thay thế regression. Một lỗi có thể được sửa đúng tại vị trí tái hiện nhưng bản sửa vẫn ảnh hưởng đến luồng khác.
+Successful retesting does not replace regression. A bug can be fixed at the exact reproduction spot while breaking an upstream or downstream flow.
 
-## 2. Xác định năng lực thực tế của nhóm
+## 2. Determining Real Team Capacity
 
-Tổng số giờ làm việc theo lịch không phải toàn bộ thời gian có thể dành cho kiểm thử. Nhóm còn họp, lập kế hoạch, review, hỗ trợ phát triển, xử lý môi trường, đào tạo và nghỉ phép.
+Calendar working hours do not equal dedicated testing hours. Teams spend time in meetings, planning, reviews, developer support, environment maintenance, training, and leave.
 
-### 2.1. Tính năng lực khả dụng
+### 2.1. Calculating Available Capacity
 
-Một mô hình đơn giản:
-
-\[
-\text{Năng lực khả dụng} = \text{Tổng giờ theo lịch} - \text{Giờ vắng mặt} - \text{Giờ hoạt động chung}
-\]
-
-Ví dụ, nhóm có 5 người, mỗi người có 40 giờ làm việc trong tuần:
-
-- Tổng giờ theo lịch: \(5 \times 40 = 200\) giờ.
-- Nghỉ phép, ngày nghỉ hoặc thời gian không sẵn sàng: 16 giờ.
-- Họp, planning, review, hỗ trợ chung và đào tạo: 34 giờ.
-
-Năng lực còn lại cho công việc chuyên môn là:
+A simple model:
 
 \[
-200 - 16 - 34 = 150\text{ giờ}
+\text{Available Capacity} = \text{Total Calendar Hours} - \text{Absence Hours} - \text{Shared Overhead Hours}
 \]
 
-Con số 150 giờ vẫn cần được phân bổ cho thiết kế test, chuẩn bị dữ liệu, thực thi, phân tích kết quả, retest, regression và các hoạt động khác. Không nên coi toàn bộ là thời gian chạy test.
+For example, a 5-person team works 40 hours/week each:
 
-### 2.2. Tách thời gian thực thi và thời gian xử lý kết quả
+- Total calendar hours: \(5 \times 40 = 200\) hours.
+- Leave, holidays, or unavailability: 16 hours.
+- Meetings, planning, reviews, general support, and training: 34 hours.
 
-Một ca kiểm thử có thể chạy tự động trong vài phút nhưng vẫn cần người xem kết quả, xác minh log và phân loại thất bại. Với kiểm thử thủ công, thời gian thao tác có thể nhỏ hơn thời gian chuẩn bị và ghi nhận.
+Remaining capacity for specialized testing work:
 
-Khi ước lượng, nên tách:
+\[
+200 - 16 - 34 = 150\text{ hours}
+\]
 
-- Chuẩn bị môi trường và dữ liệu.
-- Đọc yêu cầu, phân tích thay đổi và thiết kế phạm vi.
-- Thực thi test và quan sát hành vi.
-- Phân tích thất bại, thu thập bằng chứng và báo cáo.
-- Retest sau sửa lỗi.
-- Regression bổ sung hoặc mở rộng.
-- Điều phối, trao đổi và cập nhật trạng thái.
+Those 150 hours still cover test design, data prep, execution, result analysis, retesting, regression, and coordination. Never treat all 150 hours as pure test execution time.
 
-Việc tách các loại thời gian giúp nhận ra điểm nghẽn. Nếu phần lớn năng lực dành cho điều tra lỗi môi trường, tăng số người chạy test có thể không giải quyết được vấn đề.
+### 2.2. Separating Execution Time from Result Handling
 
-### 2.3. Dùng dữ liệu thực tế để hiệu chỉnh
+An automated test may run in minutes yet still require human review of results, log checks, and failure triage. In manual testing, hands-on execution can take less time than setup and logging.
 
-Ước lượng ban đầu nên được cập nhật từ dữ liệu của các chu kỳ trước:
+When estimating, separate:
 
-- Số lỗi được chuyển sang kiểm thử mỗi tuần.
-- Số vòng retest trung bình theo loại lỗi.
-- Tỷ lệ bản sửa không đạt lần đầu.
-- Thời gian regression theo phạm vi và tầng.
-- Số thay đổi đột xuất và công sức xử lý.
-- Thời gian chờ build, môi trường, dữ liệu hoặc người hỗ trợ.
-- Số giờ phân tích flaky test và lỗi không tái hiện.
+- Environment and data preparation.
+- Reading requirements, analyzing changes, and scoping.
+- Executing tests and observing behavior.
+- Analyzing failures, gathering evidence, and reporting.
+- Retesting after fixes.
+- Additional or expanded regression.
+- Coordination, discussions, and status updates.
 
-Không nên dùng một tỷ lệ cố định cho mọi dự án. Hệ thống mới, hệ thống tích hợp nhiều đối tác và sản phẩm ổn định lâu năm có mức bất định khác nhau.
+Separating these buckets exposes real bottlenecks. If most capacity goes into debugging broken environments, adding testers to run more tests fixes nothing.
 
-## 3. Dự báo tải retesting
+### 2.3. Calibrating with Historical Actuals
 
-Retesting thường có thể ước lượng từ số lỗi dự kiến được sửa, mức độ phức tạp, số cấu hình cần xác minh và xác suất phải kiểm tra lại nhiều vòng.
+Update initial estimates from recent cycles using actual metrics:
 
-### 3.1. Ước lượng theo loại lỗi
+- Defects handed over for verification per week.
+- Average retest rounds by defect type.
+- First-pass fix failure rate.
+- Regression duration by scope and layer.
+- Count and effort of emergent changes.
+- Wait times for builds, environments, data, or support.
+- Hours spent investigating flaky tests and non-reproducible bugs.
 
-Phân loại lỗi theo đặc tính ảnh hưởng đến công sức:
+Avoid applying one fixed ratio across all projects. New systems, partner-heavy integrations, and mature products carry very different volatility.
 
-| Loại lỗi | Công việc retest thường cần |
+## 3. Forecasting Retesting Load
+
+Retesting can usually be forecast from expected fixed defects, complexity, configurations to check, and likelihood of multi-round verification.
+
+### 3.1. Estimating by Defect Type
+
+Group defects by characteristics driving verification effort:
+
+| Defect Type | Typical Retest Work |
 |---|---|
-| Lỗi giao diện đơn giản | Tái hiện thao tác, xác minh màn hình và trình duyệt liên quan |
-| Lỗi quy tắc nghiệp vụ | Kiểm tra dữ liệu, điều kiện biên và kết quả tính toán |
-| Lỗi API/hợp đồng | Xác minh request/response, mã lỗi, quyền và consumer |
-| Lỗi dữ liệu/transaction | Chuẩn bị dữ liệu, xác minh lưu/đọc lại và trạng thái sau lỗi |
-| Lỗi concurrency/bất đồng bộ | Tạo điều kiện cạnh tranh, kiểm tra nhiều lần và phân tích trace |
-| Lỗi bảo mật/phân quyền | Chuẩn bị danh tính/role, xác minh quyền được phép và bị từ chối |
-| Lỗi môi trường/triển khai | Kiểm tra cấu hình, readiness, health check và luồng sau phục hồi |
+| Simple UI bug | Re-run UI steps across relevant screens and browsers |
+| Business logic bug | Verify data, boundary cases, and calculation outputs |
+| API/contract bug | Verify requests/responses, error codes, auth, and consumers |
+| Data/transaction bug | Prepare data, verify persistence/reads, and post-error states |
+| Concurrency/async bug | Recreate race conditions, run repeated iterations, inspect traces |
+| Security/authorization bug | Set up identities/roles, test both allowed and denied access |
+| Environment/deployment bug | Verify configs, readiness, health checks, and post-recovery flows |
 
-Loại lỗi chỉ là cơ sở ước lượng. Phạm vi thật còn phụ thuộc mức nghiêm trọng, số nền tảng và chất lượng bằng chứng từ người sửa.
+Defect type is only a starting basis. Actual effort also depends on severity, platform count, and evidence quality supplied by the fixer.
 
-### 3.2. Tính đến số vòng retest
+### 3.2. Accounting for Multiple Retest Rounds
 
-Nếu một lỗi thường cần nhiều hơn một lần kiểm tra, có thể ước lượng công sức kỳ vọng:
+When bugs frequently require more than one check, estimate expected effort as:
 
 \[
 E(H_{retest}) = N_{defect} \times H_{per\ round} \times E(Rounds)
 \]
 
-Trong đó:
+Where:
 
-- \(N_{defect}\): số lỗi dự kiến cần retest.
-- \(H_{per\ round}\): giờ trung bình cho một vòng kiểm tra.
-- \(E(Rounds)\): số vòng trung bình kỳ vọng, lấy từ dữ liệu lịch sử.
+- \(N_{defect}\): expected defects needing retesting.
+- \(H_{per\ round}\): average hours per verification round.
+- \(E(Rounds)\): expected average rounds, drawn from historical data.
 
-Ví dụ, nhóm dự kiến nhận 18 lỗi, mỗi vòng retest tốn trung bình 0,75 giờ và lịch sử cho thấy trung bình 1,4 vòng mỗi lỗi:
+For example, expecting 18 defects averaging 0.75 hours per round and 1.4 historical rounds per defect:
 
 \[
-18 \times 0,75 \times 1,4 = 18,9\text{ giờ}
+18 \times 0.75 \times 1.4 = 18.9\text{ hours}
 \]
 
-Đây là giá trị kỳ vọng để lập kế hoạch, không có nghĩa mỗi lỗi chắc chắn cần 1,4 lần. Một số lỗi đạt ngay, một số cần nhiều vòng. Với lỗi rủi ro cao, cần có dự phòng riêng thay vì chỉ dựa trên trung bình.
+This is a planning expectation—not a claim that every bug takes 1.4 rounds. Some pass immediately; others bounce repeatedly. For high-risk bugs, reserve dedicated contingency rather than relying solely on averages.
 
-### 3.3. Tránh tính trùng retest và regression
+### 3.3. Avoid Double-Counting Retests and Regression
 
-Một ca tái hiện lỗi có thể đồng thời là một phần của regression suite. Khi lập kế hoạch, cần phân biệt mục tiêu và ghi nhận thời gian một lần thực thi ở đâu để không cộng hai lần. Tuy nhiên, nếu sau retest cần chạy thêm tập hồi quy rộng hơn, phần công sức bổ sung phải được tính riêng.
+A bug-reproduction case may also belong to the regression suite. Track where that single run's time is budgeted so you do not count it twice. However, if passing the retest triggers a wider regression sweep afterward, budget that extra effort separately.
 
-### 3.4. Yêu cầu đầu vào để retest hiệu quả
+### 3.4. Inputs Required for Efficient Retesting
 
-Người sửa lỗi nên cung cấp:
+Fixers should supply:
 
-- Build hoặc commit chứa bản sửa.
-- Mô tả nguyên nhân và thay đổi chính.
-- Điều kiện tái hiện ban đầu.
-- Dữ liệu, cấu hình hoặc feature flag liên quan.
-- Kết quả mong đợi sau sửa.
-- Rủi ro phụ hoặc thành phần có thể bị ảnh hưởng.
+- Build or commit containing the fix.
+- Description of root cause and key changes.
+- Original reproduction conditions.
+- Relevant data, configs, or feature flags.
+- Expected post-fix behavior.
+- Side-effect risks or potentially affected components.
 
-Thiếu thông tin có thể làm tăng thời gian điều tra. Nhóm nên ghi nhận thời gian chờ và yêu cầu bổ sung thay vì âm thầm tính toàn bộ vào thời gian thực thi test.
+Missing context inflates investigation time. Log waiting times and request missing details rather than silently absorbing them into test execution estimates.
 
-## 4. Dự báo tải regression
+## 4. Forecasting Regression Load
 
-Regression phụ thuộc vào phạm vi thay đổi, mức rủi ro, số tầng kiểm thử và thời gian chạy. Một thay đổi nhỏ ở thư viện dùng chung có thể cần phạm vi rộng; một thay đổi lớn nhưng cô lập có thể cần tập kiểm tra tập trung.
+Regression demand depends on change blast radius, risk, test layers, and runtime. A small tweak in a shared library may demand wide regression; a large yet isolated feature may need a focused suite.
 
-### 4.1. Phân tầng tập hồi quy
+### 4.1. Tiering Regression Suites
 
-Có thể tổ chức thành các nhóm:
+Suites can be organized into tiers:
 
-- **Smoke:** xác nhận hệ thống khởi động và các luồng tối thiểu hoạt động.
-- **Fast regression:** unit, API và integration test có phản hồi nhanh.
-- **Risk-focused regression:** ca liên quan vùng thay đổi, rủi ro cao và lỗi lịch sử.
-- **Full regression:** phạm vi rộng trên các luồng, vai trò, cấu hình và tích hợp.
-- **Specialized regression:** hiệu năng, bảo mật, phục hồi, tương thích hoặc các kiểm tra chuyên biệt.
+- **Smoke:** confirms system startup and minimal core flows work.
+- **Fast regression:** quick unit, API, and integration feedback.
+- **Risk-focused regression:** cases covering modified areas, high risks, and historical bugs.
+- **Full regression:** broad coverage across journeys, roles, configs, and integrations.
+- **Specialized regression:** performance, security, resilience, compatibility, or specialized checks.
 
-Mỗi nhóm cần có tiêu chí vào, thời gian dự kiến, môi trường và người chịu trách nhiệm. Không nên chỉ dựa vào tên suite mà không đo thời gian và phạm vi thật.
+Each tier needs entry criteria, expected duration, target environment, and an owner. Never rely on suite names alone without measuring actual runtime and scope.
 
-### 4.2. Ước lượng theo thành phần
+### 4.2. Estimating by Impacted Components
 
-Với mỗi thay đổi, xác định:
+For each change, map:
 
-1. Thành phần được sửa trực tiếp.
-2. Thành phần gọi hoặc được gọi bởi phần thay đổi.
-3. Dữ liệu, schema, event và API có liên quan.
-4. Luồng nghiệp vụ sử dụng các thành phần đó.
-5. Lỗi lịch sử hoặc rủi ro nghiêm trọng trong vùng tác động.
-6. Các ca bắt buộc theo chính sách phát hành.
+1. Directly modified components.
+2. Components calling or called by modified parts.
+3. Related data, schemas, events, and APIs.
+4. Business journeys consuming those components.
+5. Historical defects or severe risks inside the blast radius.
+6. Mandatory checks required by release policy.
 
-Sau đó, ước lượng công sức theo từng tầng. Ví dụ, 30 phút chạy unit suite không đồng nghĩa tổng công sức regression chỉ là 30 phút nếu cần chuẩn bị môi trường tích hợp và phân tích kết quả E2E.
+Then estimate effort layer by layer. A 30-minute unit run does not mean total regression effort is 30 minutes if integration environments must be prepped and E2E results analyzed.
 
-### 4.3. Tính chi phí của regression tự động
+### 4.3. Accounting for Automated Regression Costs
 
-Với test tự động, cần tính:
+For automated tests, include:
 
-- Thời gian runner thực thi.
-- Chi phí môi trường và dịch vụ.
-- Thời gian theo dõi, phân loại kết quả và xử lý flaky test.
-- Thời gian chuẩn bị dữ liệu và cleanup.
-- Thời gian phân tích thất bại và retest.
+- Runner execution duration.
+- Environment and service costs.
+- Monitoring, result triage, and flaky test handling.
+- Data prep and cleanup time.
+- Failure investigation and retesting.
 
-Không quy đổi toàn bộ thời gian máy chạy thành giờ nhân lực. Nhưng nếu runner hoặc môi trường là tài nguyên khan hiếm, thời gian sử dụng vẫn cần được tính trong kế hoạch năng lực.
+Do not convert all machine runtime into human hours. Yet when runners or environments are scarce, machine occupancy still constrains capacity planning.
 
-### 4.4. Xác định phạm vi bắt buộc và phạm vi có thể điều chỉnh
+### 4.4. Separating Mandatory vs. Adjustable Scope
 
-Một số kiểm tra cần luôn chạy trước phát hành, ví dụ kiểm tra bảo mật hoặc tính toàn vẹn dữ liệu có hậu quả nghiêm trọng. Phần còn lại có thể được chọn theo vùng thay đổi và lịch sử lỗi.
+Certain checks must always run pre-release, such as critical security or data-integrity validations. Remaining scope can be tailored to change impact and defect history.
 
-Nếu cần thu hẹp regression vì thời gian, phải ghi rõ:
+Whenever narrowing regression under time pressure, record:
 
-- Ca nào đã chạy.
-- Ca nào bị hoãn hoặc bỏ qua.
-- Lý do và bằng chứng cho quyết định.
-- Rủi ro còn lại.
-- Người có thẩm quyền chấp nhận rủi ro.
+- Which cases ran.
+- Which cases were deferred or skipped.
+- Rationale and supporting evidence.
+- Residual risks.
+- Authorized person accepting the risk.
 
-Không báo cáo “regression passed” nếu chỉ chạy một tập con mà không nêu phạm vi.
+Never report "regression passed" when running only a subset without stating scope boundaries.
 
-## 5. Dành năng lực cho thay đổi đột xuất
+## 5. Reserving Capacity for Emergent Changes
 
-Thay đổi đột xuất khó dự báo chính xác. Cách quản lý phù hợp là dùng dữ liệu lịch sử, dành một phần năng lực có giới hạn và có quy tắc tiếp nhận rõ ràng.
+Emergent work is hard to predict precisely. Manage it via historical baselines, bounded reserve capacity, and strict intake rules.
 
-### 5.1. Phân loại mức khẩn cấp
+### 5.1. Classifying Urgency
 
-Có thể phân loại:
+Urgency tiers can be defined as:
 
-| Mức | Đặc điểm | Ví dụ phản ứng |
+| Level | Characteristics | Typical Response |
 |---|---|---|
-| P0 - Khẩn cấp | Sự cố nghiêm trọng, rủi ro an toàn/dữ liệu/tài chính hoặc phát hành bị chặn | Tổ chức phản ứng ngay, xác định kiểm tra tối thiểu bắt buộc và người quyết định |
-| P1 - Cao | Lỗi ảnh hưởng luồng chính hoặc thay đổi bắt buộc trong chu kỳ | Đánh giá trong ngày, điều chỉnh kế hoạch và phân bổ người phù hợp |
-| P2 - Bình thường | Yêu cầu mới có tác động giới hạn, có thể sắp xếp trong chu kỳ | Xếp vào backlog và xử lý theo năng lực còn lại |
-| P3 - Thấp | Cải tiến hoặc yêu cầu chưa có thời hạn gần | Đưa vào kế hoạch kế tiếp hoặc khi có năng lực |
+| P0 - Urgent | Severe incident; safety/data/financial risk; or blocked release | Mobilize immediately; define minimum mandatory checks and decision-maker |
+| P1 - High | Defect breaking core flows or mandatory in-cycle change | Triage same day; adjust plan and assign appropriate staff |
+| P2 - Normal | New request with bounded impact, schedulable within cycle | Queue in backlog and handle with remaining capacity |
+| P3 - Low | Improvements or requests without near deadlines | Defer to next cycle or idle capacity |
 
-Tên mức và thời gian phản ứng cần được thống nhất với quy trình của tổ chức. Không nên tự động coi mọi yêu cầu đến từ quản lý hoặc khách hàng là P0.
+Align tier names and SLAs with organizational processes. Never automatically treat every executive or customer request as P0.
 
-### 5.2. Dành phần dự phòng (capacity buffer)
+### 5.2. Reserving a Capacity Buffer
 
-Buffer là năng lực chưa phân bổ cứng cho kế hoạch thông thường, được giữ để xử lý biến động đã biết là có thể xảy ra. Buffer có thể được tính theo giờ, tỷ lệ năng lực hoặc một số ngày công.
+A buffer is capacity withheld from rigid baseline commitments to absorb known volatility. Buffers can be expressed in hours, capacity percentages, or person-days.
 
-Ví dụ, nhóm có 150 giờ khả dụng mỗi tuần và dựa trên dữ liệu trước đó dành 15% cho việc đột xuất:
-
-\[
-150 \times 15\% = 22,5\text{ giờ dự phòng}
-\]
-
-Phần năng lực có thể lập kế hoạch trước là:
+For example, with 150 available weekly hours and 15% reserved for emergent work based on history:
 
 \[
-150 - 22,5 = 127,5\text{ giờ}
+150 \times 15\% = 22.5\text{ buffer hours}
 \]
 
-Tỷ lệ 15% chỉ là ví dụ. Nhóm cần hiệu chỉnh theo mức biến động, giai đoạn phát hành, số lỗi trung bình, mức trưởng thành của sản phẩm và lịch sử công việc khẩn cấp.
+Capacity available for upfront commitments:
 
-### 5.3. Dùng dữ liệu để đặt buffer
+\[
+150 - 22.5 = 127.5\text{ hours}
+\]
 
-Có thể xem xét:
+The 15% figure is purely illustrative. Calibrate for volatility, release stage, average defect inflows, product maturity, and urgent-request history.
 
-- Tổng giờ công đột xuất trong các chu kỳ gần đây.
-- Tỷ lệ thời gian dành cho retest ngoài dự kiến.
-- Số lỗi nghiêm trọng xuất hiện sau khi code freeze.
-- Mức độ thay đổi yêu cầu và tích hợp đối tác.
-- Độ biến động giữa các tuần, không chỉ giá trị trung bình.
-- Giai đoạn hiện tại: đầu sprint, trước release hay sau triển khai.
+### 5.3. Sizing Buffers Using Data
 
-Nếu tải đột xuất thường tập trung trước release, buffer có thể được phân bổ khác giữa đầu và cuối chu kỳ. Một tỷ lệ cố định cho cả dự án có thể không phản ánh đúng thời điểm rủi ro.
+Examine:
 
-### 5.4. Buffer không phải thời gian nhàn rỗi
+- Total emergent hours in recent cycles.
+- Share of time spent on unplanned retests.
+- Severe bugs appearing post-code-freeze.
+- Churn in requirements and partner integrations.
+- Week-to-week variance, not just averages.
+- Current phase: early sprint, pre-release, or post-deployment.
 
-Khi không có yêu cầu khẩn cấp, nhóm có thể dùng phần dự phòng cho công việc có thể tạm dừng hoặc tạo giá trị dài hạn:
+If emergent work spikes pre-release, adjust buffer weights across early vs. late cycle rather than applying one flat percentage everywhere.
 
-- Rà soát và cải thiện dữ liệu test.
-- Giảm flaky test hoặc rút ngắn suite.
-- Bổ sung test cho lỗi lịch sử.
-- Tự động hóa kiểm tra lặp lại.
-- Cập nhật tài liệu, môi trường và runbook.
-- Kiểm tra chất lượng báo cáo và khả năng truy vết.
+### 5.4. Buffers Are Not Idle Waiting Time
 
-Những công việc này nên được chọn sao cho có thể tạm dừng khi buffer được kích hoạt. Không nên dùng toàn bộ buffer cho nhiệm vụ có cam kết thời hạn cứng rồi vẫn coi đó là năng lực dự phòng.
+When no urgent requests appear, use buffer hours for interruptible, high-value quality work:
 
-## 6. Xây dựng mô hình phân bổ năng lực
+- Reviewing and improving test data.
+- Fixing flaky tests or trimming slow suites.
+- Adding tests for past defects.
+- Automating repetitive manual checks.
+- Updating docs, environments, and runbooks.
+- Auditing report quality and traceability.
 
-Sau khi xác định năng lực khả dụng, nhóm phân chia theo các loại công việc và rà soát định kỳ.
+Pick tasks pauseable immediately when the buffer is triggered. Never fill the entire buffer with hard-deadlined commitments and still call it reserve capacity.
 
-### 6.1. Phân bổ theo danh mục công việc
+## 6. Building a Capacity Allocation Model
 
-Một cấu trúc tham khảo:
+After calculating available capacity, split it across work categories and review periodically.
 
-| Danh mục | Mục đích | Cách ước lượng |
+### 6.1. Allocation by Work Category
+
+A reference breakdown:
+
+| Category | Purpose | Estimation Approach |
 |---|---|---|
-| Kiểm thử thay đổi theo kế hoạch | Xác minh tính năng mới và yêu cầu đã cam kết | Story, task, test design và effort dự kiến |
-| Retesting | Xác minh lỗi sau sửa | Số lỗi × thời gian mỗi vòng × số vòng kỳ vọng |
-| Regression | Xác minh không phát sinh lỗi liên quan | Phạm vi thay đổi × suite × thời gian xử lý kết quả |
-| Công việc đột xuất | Sự cố, hotfix, thay đổi khẩn | Buffer dựa trên lịch sử và mức bất định |
-| Cải thiện chất lượng | Giảm flaky, dữ liệu, framework và tài liệu | Phần năng lực có thể tạm dừng hoặc mục tiêu riêng |
+| Planned change testing | Verify new features and committed stories | Stories, tasks, test design, and estimated effort |
+| Retesting | Verify bug fixes | Defect count × hours per round × expected rounds |
+| Regression | Confirm no unintended breakage | Change scope × suites × result-handling time |
+| Emergent work | Incidents, hotfixes, urgent changes | Buffer based on history and uncertainty |
+| Quality improvements | Cut flakiness, improve data, framework, docs | Interruptible capacity or dedicated goals |
 
-Không có tỷ lệ chuẩn cho mọi nhóm. Phân bổ phải dựa trên dữ liệu, mức rủi ro và mục tiêu chu kỳ.
+No universal split fits every team. Base allocations on historical data, risk, and cycle goals.
 
-### 6.2. Ví dụ phân bổ theo tuần
+### 6.2. Weekly Allocation Example
 
-Giả sử năng lực khả dụng sau khi trừ hoạt động chung là 150 giờ. Nhóm quyết định lập kế hoạch như sau:
+Suppose net available capacity after shared overhead is 150 hours. The team plans:
 
-| Danh mục | Giờ dự kiến | Tỷ lệ |
+| Category | Planned Hours | Share |
 |---|---:|---:|
-| Kiểm thử thay đổi theo kế hoạch | 72 | 48% |
+| Planned change testing | 72 | 48% |
 | Retesting | 24 | 16% |
 | Regression | 24 | 16% |
-| Buffer cho công việc đột xuất | 22,5 | 15% |
-| Cải thiện chất lượng có thể tạm dừng | 7,5 | 5% |
-| **Tổng** | **150** | **100%** |
+| Buffer for emergent work | 22.5 | 15% |
+| Interruptible quality improvements | 7.5 | 5% |
+| **Total** | **150** | **100%** |
 
-Đây là kế hoạch minh họa. Khi công việc đột xuất không dùng hết buffer, nhóm có thể chuyển phần còn lại sang cải thiện chất lượng hoặc backlog đã sẵn sàng. Khi buffer không đủ, cần đánh giá lại phạm vi và thời hạn thay vì âm thầm kéo dài giờ làm.
+This is an illustrative plan. If emergent demands leave buffer unused, shift remaining hours into quality improvements or ready backlog items. If demand overflows the buffer, renegotiate scope and timelines instead of silently forcing overtime.
 
-### 6.3. Lập kế hoạch theo vai trò và kỹ năng
+### 6.3. Planning by Role and Skill
 
-Tổng số giờ có thể đủ nhưng nhóm vẫn thiếu năng lực nếu chỉ một người hiểu kiểm thử bảo mật, migration hoặc tích hợp đối tác. Cần phân bổ theo kỹ năng:
+Total hours can look adequate while a team still bottlenecks if only one person understands security testing, migrations, or partner integrations. Allocate by skill:
 
-- Người thiết kế và phân tích kiểm thử.
-- Người kiểm thử API, tích hợp và dữ liệu.
-- Người kiểm thử UI/E2E hoặc thiết bị.
-- Người phụ trách tự động hóa và pipeline.
-- Chuyên gia nghiệp vụ hoặc người phê duyệt kết quả.
-- Người vận hành môi trường và dịch vụ phụ thuộc.
+- Test designers and analysts.
+- API, integration, and data testers.
+- UI/E2E or device testers.
+- Automation and pipeline owners.
+- Domain experts or result approvers.
+- Environment and dependency operators.
 
-Không nên giả định mọi thành viên có thể thay thế nhau hoàn toàn. Kế hoạch cần xác định người dự phòng, chia sẻ kiến thức và thời gian hỗ trợ từ nhóm khác.
+Never assume team members are 100% interchangeable. Plans must identify backups, cross-training, and external support schedules.
 
-### 6.4. Phân bổ năng lực môi trường và công cụ
+### 6.4. Allocating Environment and Tool Capacity
 
-Năng lực không chỉ là giờ con người. Một nhóm có thể bị chặn bởi:
+Human hours are not the only constraint. Teams get blocked by:
 
-- Số runner hoặc thiết bị kiểm thử.
-- Môi trường tích hợp dùng chung.
-- Tài khoản sandbox và quota API.
-- Dữ liệu lớn hoặc thời gian reset database.
-- Cổng triển khai và cửa sổ bảo trì.
-- Chứng thư, quyền truy cập hoặc người phê duyệt.
+- Runner or test-device counts.
+- Shared integration environments.
+- Sandbox accounts and API quotas.
+- Large datasets or database reset durations.
+- Deployment gates and maintenance windows.
+- Certificates, access permissions, or approvers.
 
-Khi lập kế hoạch, xác định thời gian đặt môi trường, thời gian chờ và thời gian cleanup. Nếu hai nhóm cần cùng một môi trường, phải có lịch và cơ chế ưu tiên.
+Plan environment booking windows, waits, and cleanups. If two teams share an environment, set clear schedules and prioritization rules.
 
-## 7. Ước lượng công sức tổng hợp
+## 7. Aggregated Effort Forecasting
 
-Một mô hình dự báo có thể kết hợp công việc kế hoạch, retest, regression và buffer:
+A forecast model can combine planned work, retesting, regression, and buffers:
 
 \[
 H_{total} = H_{planned} + H_{retest} + H_{regression} + H_{unplanned} + H_{coordination}
 \]
 
-Trong đó các hạng mục phải được định nghĩa để tránh tính trùng. Nếu (H_{planned}) đã bao gồm regression, không cộng lại cùng giờ vào (H_{regression}). Tương tự, buffer là phần năng lực được giữ lại, còn (H_{unplanned}) là công việc thực tế sử dụng buffer; không cộng cả hai như hai loại nhu cầu độc lập.
+Define buckets strictly to prevent double counting. If \(H_{planned}\) already includes regression, do not add the same hours again in \(H_{regression}\). Similarly, a buffer is capacity *set aside*, while \(H_{unplanned}\) is emergent work consuming that buffer—do not count both as separate additive demands.
 
-### 7.1. Ví dụ dự báo một chu kỳ
+### 7.1. Cycle Forecast Example
 
-Giả sử nhóm có 150 giờ khả dụng:
+Suppose a team has 150 available hours:
 
-- Kiểm thử thay đổi theo kế hoạch: 70 giờ.
-- Retest dự kiến: 18 giờ.
-- Regression theo phạm vi hiện tại: 28 giờ.
-- Điều phối, phân tích và báo cáo chưa được tính trong các mục trên: 8 giờ.
-- Buffer cho việc đột xuất: 20 giờ.
+- Planned change testing: 70 hours.
+- Expected retesting: 18 hours.
+- Current-scope regression: 28 hours.
+- Coordination, analysis, and reporting not included above: 8 hours.
+- Buffer for emergent work: 20 hours.
 
-Tổng phân bổ:
+Total allocation:
 
 \[
-70 + 18 + 28 + 8 + 20 = 144\text{ giờ}
+70 + 18 + 28 + 8 + 20 = 144\text{ hours}
 \]
 
-Nhóm còn 6 giờ linh hoạt. Nếu phát sinh hotfix cần thêm 12 giờ, có thể dùng 12 giờ từ buffer và còn 8 giờ dự phòng. Nếu có thêm một yêu cầu 15 giờ, tổng nhu cầu vượt năng lực. Nhóm cần thương lượng phạm vi, thời hạn hoặc hỗ trợ nguồn lực.
+Six hours remain flexible. If a hotfix needs 12 test hours, draw 12 hours from the buffer, leaving 8 reserve hours. If another 15-hour request arrives, demand exceeds capacity. The team must negotiate scope, deadlines, or extra staffing.
 
-### 7.2. Dùng khoảng ước lượng
+### 7.2. Using Range Estimates
 
-Với công việc bất định, có thể lập ba mức:
+For uncertain work, define three tiers:
 
-- **Lạc quan:** bản sửa rõ, dữ liệu sẵn sàng, test ổn định và không có lỗi mới.
-- **Cơ sở:** có một vòng điều tra hoặc retest bổ sung.
-- **Thận trọng:** nhiều vòng sửa, phạm vi hồi quy mở rộng hoặc môi trường bị gián đoạn.
+- **Optimistic:** clear fixes, ready data, stable tests, zero new bugs.
+- **Baseline:** one investigation loop or extra retest round.
+- **Conservative:** multiple fix loops, expanded regression, or environment disruptions.
 
-Ví dụ retest 20 lỗi có thể cần 12–18 giờ ở kịch bản cơ sở và 25–30 giờ nếu nhiều lỗi không tái hiện hoặc cần nhiều cấu hình. Khoảng này giúp người quản lý hiểu rủi ro lịch trình.
+For instance, retesting 20 bugs might take 12–18 hours in the baseline scenario and 25–30 hours if several fail to reproduce or require multiple configurations. Ranges give managers clear schedule-risk visibility.
 
-### 7.3. Ước lượng theo throughput lịch sử
+### 7.3. Forecasting via Historical Throughput
 
-Nếu nhóm đã có dữ liệu ổn định, có thể dùng số lượng lỗi xử lý, số story hoàn tất hoặc giờ kiểm thử trung bình theo tuần để dự báo. Tuy nhiên, throughput chỉ có ý nghĩa khi định nghĩa công việc và điều kiện tương đối nhất quán.
+With stable data, weekly counts of verified bugs, completed stories, or testing hours can guide forecasts—provided work definitions and conditions stay consistent.
 
-Không dùng số ca test hoàn tất làm thước đo năng suất độc lập. Một ca đơn giản và một ca cần thiết lập nhiều hệ thống không có cùng công sức hoặc giá trị.
+Never measure individual productivity purely by completed test case count. A simple UI check and a multi-service setup test carry vastly different effort and value.
 
-## 8. Ưu tiên khi năng lực không đủ
+## 8. Prioritizing When Capacity Is Insufficient
 
-Khi nhu cầu vượt năng lực, nhóm cần ra quyết định dựa trên rủi ro và tác động. Không nên giải quyết bằng cách chia đều thời gian cho mọi yêu cầu.
+When demand exceeds capacity, decide by risk and impact—never by slicing every request equally.
 
-### 8.1. Các tiêu chí ưu tiên
+### 8.1. Prioritization Criteria
 
-- Mức độ nghiêm trọng nếu lỗi lọt.
-- Khả năng xảy ra hoặc tái diễn.
-- Phạm vi người dùng, dữ liệu và hệ thống ảnh hưởng.
-- Mức liên quan đến thay đổi hiện tại.
-- Thời hạn phát hành hoặc nghĩa vụ hợp đồng.
-- Khả năng phát hiện lỗi sớm bằng ca đang xét.
-- Công sức, thời gian và phụ thuộc môi trường.
-- Có phương án kiểm soát tạm thời hoặc kiểm tra thay thế không.
+- Severity if a bug escapes.
+- Likelihood of occurrence or recurrence.
+- Blast radius across users, data, and systems.
+- Proximity to current changes.
+- Release deadlines or contractual obligations.
+- Early bug-detection power of the candidate check.
+- Effort, runtime, and environment dependencies.
+- Availability of compensating controls or alternative checks.
 
-### 8.2. Ma trận quyết định
+### 8.2. Decision Matrix
 
-| Tình huống | Hướng xử lý |
+| Situation | Response |
 |---|---|
-| Lỗi nghiêm trọng, bản sửa ảnh hưởng giao dịch hoặc dữ liệu | Ưu tiên retest và regression liên quan trước khi phát hành |
-| Thay đổi nhỏ, rủi ro thấp, có thể rollback | Chọn tập kiểm tra tập trung và ghi phạm vi còn lại |
-| Lỗi bảo mật hoặc quyền truy cập | Giữ kiểm tra bắt buộc và yêu cầu người có thẩm quyền đánh giá |
-| Môi trường không sẵn sàng | Ghi blocked, xử lý phụ thuộc và điều chỉnh lịch; không đánh dấu đạt |
-| Yêu cầu mới không khẩn cấp | Đưa vào backlog và lập lịch theo năng lực |
-| Nhiều công việc P0 cùng lúc | Kích hoạt cơ chế điều phối khẩn cấp và thương lượng phạm vi/nguồn lực |
+| Severe bug; fix touches transactions or data | Prioritize retest and related regression pre-release |
+| Small low-risk change, easily reversible | Run targeted checks and document remaining scope |
+| Security or access-control bug | Retain mandatory checks and require authorized evaluation |
+| Unready environment | Log as blocked, fix dependencies, adjust schedule; never mark passed |
+| Non-urgent new request | Route to backlog and schedule per available capacity |
+| Multiple simultaneous P0 tasks | Trigger emergency triage and negotiate scope/resources |
 
-### 8.3. Quy tắc không được hy sinh
+### 8.3. Non-Negotiable Rules
 
-Không nên bỏ qua các kiểm tra bảo vệ dữ liệu, quyền truy cập, an toàn hoặc yêu cầu bắt buộc chỉ để đạt một mốc thời gian. Nếu không thể hoàn tất, cần ghi nhận rủi ro và chuyển quyết định chấp nhận rủi ro cho đúng người có thẩm quyền.
+Never drop data-protection, access-control, safety, or compliance checks just to hit a calendar date. If uncompletable, record the risk and escalate risk acceptance to the authorized decision-maker.
 
-### 8.4. Thu hẹp phạm vi có kiểm soát
+### 8.4. Controlled Scope Reduction
 
-Khi phải giảm phạm vi regression:
+When regression scope must shrink:
 
-1. Giữ test bắt buộc và luồng rủi ro cao.
-2. Giữ test trực tiếp vùng thay đổi và phụ thuộc gần.
-3. Giữ ca liên quan lỗi lịch sử có cùng nguyên nhân.
-4. Chuyển các ca ít liên quan sang bộ hồi quy mở rộng hoặc lịch chạy kế tiếp.
-5. Ghi rõ ca chưa chạy và lý do.
-6. Xác định người chấp nhận rủi ro và thời điểm hoàn tất phần còn lại.
+1. Keep mandatory checks and high-risk flows.
+2. Keep tests directly covering changed areas and immediate dependencies.
+3. Keep cases tied to historical bugs with matching root causes.
+4. Shift less-related cases to extended or scheduled future suites.
+5. Explicitly record skipped cases and reasons.
+6. Identify the risk acceptor and target date to run remaining checks.
 
-Thu hẹp phạm vi là quyết định quản trị rủi ro, không phải cách thay đổi định nghĩa “đạt”.
+Scope reduction is a risk-governance decision, not a way to redefine "pass."
 
-## 9. Quản lý WIP và luồng công việc
+## 9. Managing WIP and Workflow
 
-WIP (Work in Progress) là số công việc đang được xử lý cùng lúc. Nếu mỗi người nhận quá nhiều lỗi, test case hoặc yêu cầu thay đổi, công việc có thể bị chuyển đổi ngữ cảnh liên tục và kéo dài thời gian hoàn tất.
+WIP (Work in Progress) is the count of tasks open concurrently. Picking up too many bugs, test cases, or changes simultaneously induces constant context switching and stretches completion times.
 
-### 9.1. Giới hạn công việc đang làm
+### 9.1. Limiting Work in Progress
 
-Nhóm có thể đặt giới hạn WIP theo vai trò hoặc loại công việc. Ví dụ, mỗi người chỉ điều tra một lỗi phức tạp tại một thời điểm, trong khi một nhóm nhỏ phụ trách retest nhanh.
+Set WIP limits by role or task type. For instance, one engineer investigates at most one complex bug at a time while a small pair handles quick retests.
 
-Giới hạn WIP giúp:
+Limiting WIP helps:
 
-- Giảm chuyển đổi ngữ cảnh.
-- Làm rõ điểm nghẽn.
-- Tăng khả năng hoàn tất công việc đã bắt đầu.
-- Giúp công việc khẩn cấp được tiếp nhận có chủ đích.
-- Tránh mở quá nhiều test đang chờ môi trường hoặc dữ liệu.
+- Cut context switching.
+- Surface bottlenecks visibly.
+- Raise completion rates for started tasks.
+- Enable deliberate intake of urgent work.
+- Prevent opening dozens of tests stalled on environments or data.
 
-Giới hạn WIP cần được điều chỉnh theo tính chất công việc. Không nên dùng một con số cứng cho mọi nhóm.
+Tune WIP limits to work characteristics rather than enforcing one rigid number across all teams.
 
-### 9.2. Trạng thái công việc rõ ràng
+### 9.2. Explicit Task States
 
-Một luồng đơn giản có thể gồm:
+A straightforward flow:
 
 `Ready → In progress → Waiting for build/environment → Executing → Analyzing → Done`
 
-Với lỗi, có thể thêm trạng thái `Awaiting fix` hoặc `Ready for retest`. Mỗi trạng thái cần có định nghĩa để phân biệt công việc đang tiêu tốn nhân lực với công việc đang chờ phụ thuộc.
+For defects, add `Awaiting fix` or `Ready for retest`. Define each state clearly to separate tasks burning staff effort from tasks waiting on dependencies.
 
-### 9.3. Theo dõi thời gian chờ
+### 9.3. Tracking Wait Times
 
-Thời gian chờ build, môi trường, dữ liệu hoặc phản hồi của người phát triển có thể chiếm phần lớn lead time. Ghi nhận thời gian chờ giúp nhóm tìm nguyên nhân thay vì chỉ tăng số giờ thực thi.
+Waiting for builds, environments, data, or developer replies can dominate lead time. Measuring wait times directs fixes to root causes rather than blindly adding testing hours.
 
-Nếu tester chờ một build nhiều giờ, có thể cải thiện quy trình bàn giao hoặc build pipeline. Nếu môi trường dùng chung gây xếp hàng, cần điều phối lịch hoặc tăng khả năng môi trường.
+If testers wait hours for builds, fix handoff or pipeline speed. If shared environments create queues, coordinate schedules or expand environment capacity.
 
-### 9.4. Giữ buffer có người điều phối
+### 9.4. Assign Buffer Governance
 
-Một phần dự phòng nên có người hoặc vai trò chịu trách nhiệm điều phối. Nếu mọi người tự lấy buffer cho các yêu cầu riêng, nhóm có thể không còn khả năng phản ứng với sự cố thật.
+Someone or some role should steward the buffer. If everyone freely spends buffer hours on minor requests, zero capacity remains for genuine emergencies.
 
-## 10. Điều phối giữa các vai trò và nhóm
+## 10. Coordinating Across Roles and Teams
 
-Retest và regression thường cần phối hợp giữa kiểm thử, phát triển, vận hành, sản phẩm và chuyên gia nghiệp vụ.
+Retesting and regression routinely require tight coordination across testing, engineering, operations, product, and domain experts.
 
-### 10.1. Trách nhiệm của các bên
+### 10.1. Stakeholder Responsibilities
 
-| Vai trò | Trách nhiệm liên quan đến năng lực |
+| Role | Capacity-Related Responsibilities |
 |---|---|
-| Test lead/QA lead | Dự báo tải, phân bổ, ưu tiên, theo dõi rủi ro và báo cáo thiếu năng lực |
-| Tester | Ước lượng, thực thi, thu thập bằng chứng và cập nhật trạng thái |
-| Developer | Cung cấp build, nguyên nhân sửa, dữ liệu và hỗ trợ điều tra |
-| Product owner/BA | Làm rõ mức ưu tiên nghiệp vụ và tiêu chí chấp nhận |
-| DevOps/SRE | Bảo đảm runner, môi trường, quyền và quan sát vận hành |
-| Security/data specialist | Hỗ trợ kiểm tra chuyên môn và đánh giá rủi ro đặc thù |
-| Release manager | Điều phối cổng phát hành và quyết định theo thẩm quyền |
+| Test lead/QA lead | Forecasts load, allocates work, prioritizes, tracks risks, escalates capacity gaps |
+| Tester | Estimates, executes, gathers evidence, updates status |
+| Developer | Delivers builds, fix notes, data, and debugging support |
+| Product owner/BA | Clarifies business priorities and acceptance criteria |
+| DevOps/SRE | Maintains runners, environments, access, and observability |
+| Security/data specialist | Supports specialized checks and domain risk assessments |
+| Release manager | Coordinates release gates and authorized decisions |
 
-### 10.2. Thỏa thuận thời gian bàn giao bản sửa
+### 10.2. Fix Handoff Agreements
 
-Retest chỉ bắt đầu hiệu quả khi có build đúng, mô tả bản sửa và môi trường sẵn sàng. Nhóm có thể thống nhất:
+Retesting starts smoothly only when the right build, fix notes, and environment are ready. Agree on:
 
-- Thông tin tối thiểu khi chuyển lỗi sang `Ready for retest`.
-- Cách thông báo build chứa bản sửa.
-- Thời gian phản hồi mục tiêu theo mức ưu tiên.
-- Cơ chế báo khi bản sửa chưa triển khai đúng môi trường.
-- Người hỗ trợ nếu lỗi không tái hiện hoặc cần log bổ sung.
+- Minimum information required before moving a bug to `Ready for retest`.
+- How builds containing fixes are announced.
+- Target response SLAs by priority.
+- Escalation path when fixes fail to deploy to the right environment.
+- Points of contact if bugs fail to reproduce or need extra logs.
 
-### 10.3. Tránh phụ thuộc vào một cá nhân
+### 10.3. Avoid Single-Person Dependencies
 
-Nếu chỉ một người có thể kiểm tra một hệ thống hoặc thiết bị, năng lực thực tế thấp hơn tổng giờ của nhóm. Cần chia sẻ runbook, dữ liệu, quyền cần thiết và đào tạo chéo. Với kiểm thử chuyên môn, có thể đặt lịch hỗ trợ trước thay vì giả định chuyên gia luôn sẵn sàng.
+If only one person can verify a system or device, effective team capacity is smaller than total hours suggest. Share runbooks, data, and access safely and cross-train backups. Book specialized testing windows early rather than assuming experts sit idle waiting.
 
-## 11. Điều chỉnh kế hoạch khi có thay đổi đột xuất
+## 11. Adjusting Plans When Emergent Changes Strike
 
-Khi một yêu cầu mới xuất hiện, nhóm cần đánh giá tác động lên kế hoạch hiện tại trước khi nhận cam kết.
+Whenever a new request appears, assess plan impacts before committing.
 
-### 11.1. Quy trình tiếp nhận
+### 11.1. Intake Process
 
-1. Ghi nhận yêu cầu và lý do phát sinh.
-2. Xác định mức khẩn cấp, tác động và thời hạn.
-3. Ước lượng phạm vi test, retest, regression và môi trường cần dùng.
-4. Kiểm tra năng lực buffer còn lại.
-5. Xác định công việc nào sẽ bị trì hoãn nếu tiếp nhận.
-6. Thống nhất người quyết định và thông báo cho bên liên quan.
-7. Cập nhật kế hoạch, người sở hữu và mốc thời gian.
-8. Theo dõi kết quả và mức sử dụng buffer.
+1. Log the request and why it arose.
+2. Determine urgency, impact, and deadline.
+3. Estimate testing, retest, regression, and environment needs.
+4. Check remaining buffer capacity.
+5. Identify which planned tasks get displaced if accepted.
+6. Align on the decision-maker and notify stakeholders.
+7. Update the plan, owners, and milestones.
+8. Monitor execution and buffer consumption.
 
-### 11.2. Ví dụ thay đổi khẩn cấp
+### 11.2. Urgent Change Example
 
-Giả sử nhóm có 150 giờ khả dụng trong tuần, đã lập kế hoạch 130 giờ và còn 20 giờ buffer. Một hotfix liên quan đến quyền truy cập cần 14 giờ kiểm thử. Nhóm có thể tiếp nhận trong buffer và còn 6 giờ dự phòng.
+Suppose a team has 150 weekly capacity hours: 130 planned and 20 buffered. An access-control hotfix arrives needing 14 test hours. The team absorbs it inside the buffer, leaving 6 reserve hours.
 
-Sau đó, một thay đổi tích hợp đối tác cần thêm 18 giờ. Tổng phần phát sinh là 32 giờ, vượt buffer 12 giờ. Nhóm cần chọn một trong các phương án:
+Next, a partner integration change demands 18 more hours. Total emergent load hits 32 hours, exceeding the buffer by 12 hours. Options:
 
-- Hoãn công việc ít rủi ro đã được thống nhất.
-- Giảm phạm vi kiểm thử có căn cứ, nhưng giữ các ca bắt buộc.
-- Nhờ nhóm khác hỗ trợ nếu có năng lực và kiến thức phù hợp.
-- Chuyển một phần công việc sang chu kỳ tiếp theo.
-- Điều chỉnh thời hạn phát hành nếu rủi ro không thể chấp nhận.
+- Defer agreed low-risk tasks.
+- Narrow scope on solid grounds while protecting mandatory checks.
+- Borrow qualified capacity from another team.
+- Shift non-critical work to the next cycle.
+- Adjust the release date if residual risk is unacceptable.
 
-Không nên mặc định nhóm sẽ hấp thụ phần vượt bằng làm thêm giờ. Làm thêm có thể là biện pháp ngắn hạn được phê duyệt, nhưng không thay thế kế hoạch năng lực bền vững.
+Never assume the team will absorb overruns via default overtime. Approved overtime may solve rare short spikes yet never replaces sustainable capacity planning.
 
-### 11.3. Ghi nhận quyết định và trade-off
+### 11.3. Recording Decisions and Trade-Offs
 
-Mỗi lần thay đổi kế hoạch nên ghi:
+Every plan adjustment should log:
 
-- Công việc mới và lý do ưu tiên.
-- Năng lực dự phòng đã dùng.
-- Công việc bị hoãn hoặc thu hẹp.
-- Kiểm tra bắt buộc vẫn được giữ.
-- Rủi ro còn lại và người chấp nhận.
-- Tác động đến mốc phát hành hoặc cam kết khác.
+- New work and priority justification.
+- Buffer hours consumed.
+- Deferred or narrowed tasks.
+- Mandatory checks preserved.
+- Residual risks and who accepted them.
+- Impact on release dates or other commitments.
 
-Ghi nhận giúp nhóm giải thích biến động tiến độ và cải thiện dự báo cho chu kỳ sau.
+Good records explain schedule shifts and improve next cycle's forecasts.
 
-## 12. Theo dõi và cải thiện mô hình năng lực
+## 12. Monitoring and Improving the Capacity Model
 
-Kế hoạch chỉ có giá trị khi được so sánh với thực tế. Nhóm nên theo dõi một số chỉ số để biết buffer có phù hợp và công việc có đang bị tắc nghẽn hay không.
+Plans gain value only when checked against actuals. Track metrics to verify buffer sizing and catch workflow clogs.
 
-### 12.1. Chỉ số về tải và dự báo
+### 12.1. Load and Forecast Metrics
 
-- **Năng lực khả dụng:** số giờ thực tế sau khi trừ vắng mặt và hoạt động chung.
-- **Nhu cầu đã cam kết:** giờ dự kiến cho thay đổi, retest và regression.
-- **Sai lệch ước lượng:** chênh lệch giữa giờ dự báo và giờ thực tế.
-- **Tỷ lệ buffer sử dụng:** giờ công việc đột xuất chia cho buffer đã dành.
-- **Tỷ lệ vượt buffer:** số chu kỳ nhu cầu đột xuất vượt năng lực dự phòng.
-- **Tải theo vai trò:** mức sử dụng và thời gian chờ của từng kỹ năng khan hiếm.
+- **Available capacity:** actual hours after absences and overhead.
+- **Committed demand:** planned hours for changes, retests, and regression.
+- **Estimate variance:** gap between forecast and actual hours.
+- **Buffer utilization:** emergent hours divided by reserved buffer.
+- **Buffer overrun rate:** frequency of emergent demand exceeding buffer.
+- **Role-level load:** utilization and wait times on scarce specialties.
 
-### 12.2. Chỉ số về luồng công việc
+### 12.2. Workflow Metrics
 
-- **Lead time:** thời gian từ lúc yêu cầu sẵn sàng đến khi hoàn tất.
-- **Cycle time:** thời gian công việc thực sự ở trạng thái đang xử lý.
-- **WIP:** số công việc đang mở.
-- **Thời gian chờ:** thời gian chờ build, môi trường, dữ liệu hoặc người hỗ trợ.
-- **Tỷ lệ retest đạt lần đầu:** tỷ lệ lỗi được xác minh đã sửa ở vòng retest đầu tiên.
-- **Tỷ lệ mở lại:** tỷ lệ lỗi phải mở lại sau khi retest.
-- **Thời gian regression:** thời gian hoàn tất tập hồi quy theo từng loại thay đổi.
+- **Lead time:** time from request ready to completion.
+- **Cycle time:** time spent in active execution.
+- **WIP:** open task count.
+- **Waiting time:** waits for builds, environments, data, or support.
+- **First-pass retest rate:** share of fixes passing on the first retest round.
+- **Reopen rate:** share of bugs reopened after retesting.
+- **Regression duration:** time to complete regression per change category.
 
-### 12.3. Chỉ số về chất lượng
+### 12.3. Quality Metrics
 
-- Lỗi lọt sau phát hành và mức nghiêm trọng.
-- Lỗi tái diễn có nguyên nhân tương tự.
-- Tỷ lệ test flaky trong tập regression quan trọng.
-- Tỷ lệ kiểm tra bắt buộc hoàn tất đúng hạn.
-- Số rủi ro được chấp nhận do không đủ năng lực.
+- Escaped post-release defects and severity.
+- Recurring defects sharing root causes.
+- Flakiness rate in critical regression suites.
+- On-time completion rate of mandatory checks.
+- Count of risks accepted due to capacity gaps.
 
-Không nên dùng số lỗi retest đạt lần đầu làm chỉ tiêu cá nhân. Tỷ lệ thấp có thể phản ánh bản sửa chưa tốt, nhưng cũng có thể do lỗi phức tạp hoặc điều kiện môi trường chưa ổn định. Chỉ số cần phục vụ cải thiện quy trình, không tạo động lực che giấu vấn đề.
+Never use first-pass retest rate as an individual performance quota. Low pass rates can reflect tricky defects or unstable environments as much as poor fixes. Metrics serve process improvement, never incentivizing people to hide issues.
 
-### 12.4. Rà soát buffer định kỳ
+### 12.4. Periodic Buffer Calibration
 
-Nếu buffer thường xuyên không đủ, xem lại tải đột xuất, mức dự phòng và quy trình thay đổi. Nếu buffer liên tục không được sử dụng, có thể giảm hoặc chuyển một phần sang cải thiện chất lượng. Cần xem cả độ biến động và các sự cố hiếm có hậu quả lớn, không chỉ trung bình.
+If buffers constantly run dry, examine emergent demand drivers, reserve sizing, and change governance. If buffers go untouched cycle after cycle, trim them or shift hours intentionally into quality engineering. Factor in variance and rare high-impact disruptions—not averages alone.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-### 13.1. Phân bổ 100% năng lực cho kế hoạch
+### 13.1. Allocating 100% of Capacity to Planned Work
 
-Kế hoạch không có dự phòng dễ bị vỡ khi lỗi hoặc thay đổi phát sinh. Hãy dành buffer phù hợp với dữ liệu và mức bất định.
+Plans with zero contingency shatter on the first bug or change. Reserve buffers grounded in data and uncertainty.
 
-### 13.2. Coi mọi lỗi cần một vòng retest
+### 13.2. Assuming Every Bug Takes One Retest Round
 
-Một số lỗi cần nhiều vòng, nhiều cấu hình hoặc điều tra bổ sung. Dùng dữ liệu lịch sử và khoảng ước lượng thay vì giả định một lần duy nhất.
+Complex bugs bounce across rounds, configs, and investigations. Use historical averages and ranges instead of assuming single-pass verification.
 
-### 13.3. Gộp retest với regression
+### 13.3. Conflating Retesting and Regression
 
-Retest xác minh bản sửa cho lỗi cụ thể; regression kiểm tra tác động rộng hơn. Gộp hai hoạt động có thể làm thiếu phạm vi hoặc tính sai công sức.
+Retesting confirms one specific bug fix; regression checks wider side effects. Merging them blurs scope and skews effort estimates.
 
-### 13.4. Dành buffer nhưng không có quy tắc kích hoạt
+### 13.4. Creating a Buffer Without Activation Rules
 
-Nếu không xác định ai được dùng buffer và mức ưu tiên nào được phép chen vào, phần dự phòng có thể bị tiêu hết cho công việc thông thường.
+Without rules defining who unlocks buffer hours and at what priority, everyday tasks quietly consume all reserves.
 
-### 13.5. Chỉ tính giờ con người
+### 13.5. Counting Only Human Hours
 
-Runner, môi trường, sandbox, dữ liệu và thiết bị cũng là nguồn lực giới hạn. Bỏ qua chúng có thể khiến kế hoạch có đủ người nhưng không thể thực thi.
+Runners, environments, sandboxes, data, and devices are bounded too. Ignoring them leaves staff ready yet blocked from executing.
 
-### 13.6. Đánh giá năng lực chỉ bằng số ca hoàn tất
+### 13.6. Measuring Capacity Purely by Test Case Count
 
-Các ca có độ phức tạp và giá trị khác nhau. Cần theo dõi công sức, rủi ro, độ bao phủ, chất lượng bằng chứng và kết quả phát hiện lỗi.
+Cases vary dramatically in setup and depth. Track effort, risk, coverage, evidence quality, and defect findings instead.
 
-### 13.7. Nhận mọi yêu cầu đột xuất mà không điều chỉnh
+### 13.7. Accepting Every Emergent Request Without Adjusting Commitments
 
-Tiếp nhận công việc mới nhưng không thay đổi phạm vi hoặc thời hạn làm tăng WIP và kéo dài mọi công việc. Mỗi yêu cầu cần có quyết định về trade-off.
+Piling work onto fixed dates inflates WIP and slows everything down. Every intake decision demands an explicit trade-off.
 
-### 13.8. Giữ người dự phòng nhưng không duy trì kỹ năng
+### 13.8. Naming Backups Without Maintaining Readiness
 
-Người được coi là backup nhưng không có quyền, dữ liệu hoặc kiến thức thực tế sẽ không thể hỗ trợ khi cần. Cần đào tạo chéo và thực hành định kỳ.
+A designated backup lacking permissions, data knowledge, or practice cannot help in a crunch. Cross-train and drill periodically.
 
-### 13.9. Dùng làm thêm giờ như năng lực mặc định
+### 13.9. Treating Overtime as Standard Capacity
 
-Làm thêm liên tục làm tăng mệt mỏi, lỗi thao tác và giảm chất lượng đánh giá. Nếu nhu cầu thường xuyên vượt năng lực, cần điều chỉnh phạm vi, lịch, quy trình hoặc nguồn lực.
+Chronic overtime breeds fatigue, human error, and weak judgment. When demand persistently outstrips supply, adjust scope, dates, workflows, or staffing.
 
-## 14. Quy trình lập kế hoạch năng lực cho một chu kỳ
+## 14. Cycle Capacity Planning Process
 
-Nhóm có thể áp dụng trình tự sau ở đầu sprint, tuần hoặc giai đoạn phát hành:
+Teams can follow this sequence at the start of each sprint, week, or release cycle:
 
-1. **Xác định năng lực khả dụng:** tính theo người, vai trò, ngày nghỉ và hoạt động chung.
-2. **Tập hợp nhu cầu kế hoạch:** thay đổi mới, test design, thực thi và kiểm tra chấp nhận.
-3. **Dự báo retest:** dùng số lỗi dự kiến, công sức mỗi vòng và số vòng lịch sử.
-4. **Dự báo regression:** phân tích vùng thay đổi, rủi ro, lịch sử lỗi và suite cần chạy.
-5. **Đánh giá biến động:** xem hotfix, thay đổi yêu cầu, sự cố và lịch sử công việc đột xuất.
-6. **Dành buffer:** xác định lượng giờ, phạm vi kích hoạt và người điều phối.
-7. **Kiểm tra nguồn lực phi nhân sự:** runner, môi trường, dữ liệu, sandbox và thiết bị.
-8. **Ưu tiên và giới hạn WIP:** giữ kiểm tra bắt buộc, chọn công việc có giá trị cao và xác định việc có thể hoãn.
-9. **Thống nhất trade-off:** công khai công việc bị ảnh hưởng nếu có thay đổi khẩn.
-10. **Theo dõi thực tế:** cập nhật tải, thời gian chờ, buffer và rủi ro.
-11. **Rút kinh nghiệm:** so sánh dự báo với thực tế và điều chỉnh chu kỳ sau.
+1. **Determine available capacity:** calculate by person, role, leave, and overhead.
+2. **Collect planned demand:** new changes, test design, execution, and acceptance.
+3. **Forecast retesting:** use expected bugs, hours per round, and historical round counts.
+4. **Forecast regression:** analyze blast radius, risk, defect history, and required suites.
+5. **Assess volatility:** review hotfixes, churn, incidents, and emergent work history.
+6. **Reserve buffer:** set reserve hours, trigger criteria, and a buffer steward.
+7. **Check non-human resources:** runners, environments, data, sandboxes, and devices.
+8. **Prioritize and cap WIP:** protect mandatory checks, pick high-value work, flag deferrable tasks.
+9. **Align on trade-offs:** make displaced work visible whenever urgent work enters.
+10. **Track actuals:** monitor load, waits, buffers, and risks.
+11. **Inspect and adapt:** reconcile forecasts vs. actuals and refine the next cycle.
 
-## 15. Mẫu bảng theo dõi năng lực
+## 15. Capacity Tracking Table Template
 
-Nhóm có thể dùng một bảng đơn giản để theo dõi kế hoạch và thực tế:
+A simple table helps track planned vs. actual hours:
 
-| Danh mục | Năng lực phân bổ | Thực tế sử dụng | Chênh lệch | Ghi chú |
+| Category | Allocated Capacity | Actual Used | Variance | Notes |
 |---|---:|---:|---:|---|
-| Thay đổi theo kế hoạch | 72 giờ |  |  |  |
-| Retesting | 24 giờ |  |  |  |
-| Regression | 24 giờ |  |  |  |
-| Buffer đột xuất | 22,5 giờ |  |  |  |
-| Cải thiện chất lượng | 7,5 giờ |  |  | Có thể tạm dừng khi buffer kích hoạt |
-| **Tổng** | **150 giờ** |  |  |  |
+| Planned changes | 72 hours | | | |
+| Retesting | 24 hours | | | |
+| Regression | 24 hours | | | |
+| Emergent buffer | 22.5 hours | | | |
+| Quality improvements | 7.5 hours | | | Pauseable when buffer activates |
+| **Total** | **150 hours** | | | |
 
-Các con số chỉ là ví dụ. Bảng thực tế nên có thêm người sở hữu, mức ưu tiên, thời hạn, trạng thái, phụ thuộc và rủi ro còn lại. Cập nhật theo nhịp đủ ngắn để nhóm phát hiện sớm khi dự báo không còn đúng.
+Numbers above are illustrative. Real trackers should add owners, priorities, deadlines, statuses, dependencies, and residual risks. Update frequently enough to catch forecast drift early.
 
-### 15.1. Mẫu ghi nhận công việc đột xuất
+### 15.1. Emergent Work Log Template
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| Mã yêu cầu/lỗi | Định danh có thể truy vết |
-| Mức ưu tiên | P0/P1/P2/P3 theo quy ước nhóm |
-| Lý do | Sự cố, hotfix, yêu cầu mới hoặc thay đổi môi trường |
-| Công sức ước lượng | Giờ/ngày theo vai trò và môi trường |
-| Năng lực lấy từ | Buffer, công việc hoãn hoặc nguồn hỗ trợ bổ sung |
-| Công việc bị ảnh hưởng | Phạm vi hoặc thời hạn phải điều chỉnh |
-| Kiểm tra bắt buộc | Các ca không được bỏ qua |
-| Rủi ro còn lại | Điều chưa thể xác minh trong thời gian hiện có |
-| Người quyết định | Người có thẩm quyền chấp nhận trade-off |
+| Request / Defect ID | Traceable identifier |
+| Priority | P0/P1/P2/P3 per team convention |
+| Reason | Incident, hotfix, new requirement, or environment change |
+| Estimated effort | Hours/days by role and environment |
+| Capacity source | Buffer, deferred work, or extra support |
+| Displaced work | Scope or deadlines adjusted |
+| Mandatory checks | Cases that cannot be skipped |
+| Residual risk | What cannot be verified in available time |
+| Decision-maker | Authorized person accepting trade-offs |
 
-## 16. Danh sách rà soát trước khi chốt phân bổ
+## 16. Pre-Lock Allocation Review Checklist
 
-Trước khi xác nhận kế hoạch kiểm thử cho một chu kỳ, hãy kiểm tra:
+Before locking a cycle's test plan, verify:
 
-- [ ] Năng lực khả dụng đã trừ nghỉ phép và hoạt động chung.
-- [ ] Thời gian thiết kế, chuẩn bị, thực thi, phân tích và báo cáo được tính đến.
-- [ ] Retest được ước lượng theo số lỗi, độ phức tạp và số vòng kỳ vọng.
-- [ ] Regression được chọn theo vùng thay đổi, rủi ro và lịch sử lỗi.
-- [ ] Các kiểm tra bắt buộc được giữ trong kế hoạch.
-- [ ] Công việc đột xuất có buffer và quy tắc kích hoạt rõ.
-- [ ] Buffer được hiệu chỉnh từ dữ liệu lịch sử và mức bất định.
-- [ ] Nguồn lực môi trường, runner, dữ liệu và quota được kiểm tra.
-- [ ] Kỹ năng khan hiếm có người dự phòng và kế hoạch hỗ trợ.
-- [ ] WIP và thời gian chờ được theo dõi.
-- [ ] Có quy trình điều chỉnh khi nhu cầu vượt năng lực.
-- [ ] Công việc bị hoãn và rủi ro còn lại được ghi nhận.
-- [ ] Dữ liệu thực tế sẽ được dùng để hiệu chỉnh kế hoạch tiếp theo.
+- [ ] Available capacity subtracts leave and shared overhead.
+- [ ] Time is included for design, prep, execution, analysis, and reporting.
+- [ ] Retesting is estimated by defect count, complexity, and expected rounds.
+- [ ] Regression scope matches change blast radius, risk, and defect history.
+- [ ] Mandatory checks remain protected in the plan.
+- [ ] Emergent work has a buffer with explicit activation rules.
+- [ ] Buffers are calibrated against historical data and uncertainty.
+- [ ] Environment, runner, data, and quota capacity have been checked.
+- [ ] Scarce skills have backups and support plans.
+- [ ] WIP and waiting times are tracked.
+- [ ] An adjustment workflow exists when demand exceeds capacity.
+- [ ] Deferred work and residual risks are logged.
+- [ ] Actuals will feed into calibrating the next cycle's plan.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Dành năng lực cho retesting, regression và thay đổi đột xuất là một phần của quản lý rủi ro kiểm thử. Retesting xác minh bản sửa cho lỗi cụ thể; regression kiểm tra ảnh hưởng đến hành vi liên quan; công việc đột xuất cần một cơ chế tiếp nhận và điều chỉnh minh bạch. Ba nhóm này có đặc điểm và mức bất định khác nhau nên cần được dự báo riêng.
+Reserving capacity for retesting, regression, and emergent changes is an integral part of test risk management. Retesting confirms fixes for specific defects; regression checks broader side effects; emergent work demands a transparent intake and adjustment mechanism. Because these three categories carry distinct dynamics and uncertainty, forecast them separately.
 
-Nhóm cần tính năng lực thực tế, dùng dữ liệu lịch sử để ước lượng số vòng retest và phạm vi regression, dành buffer phù hợp, đồng thời quản lý cả con người lẫn môi trường và công cụ. Khi nhu cầu vượt năng lực, phải ưu tiên theo rủi ro, ghi rõ công việc bị ảnh hưởng và chuyển quyết định chấp nhận rủi ro cho đúng thẩm quyền. Việc so sánh dự báo với thực tế qua từng chu kỳ giúp mô hình phân bổ ngày càng sát hơn, giảm quá tải và bảo đảm các kiểm tra quan trọng có đủ nguồn lực.
+Teams must calculate real capacity, leverage historical data to estimate retest loops and regression scope, hold calibrated buffers, and manage environments and tools alongside people. When demand surpasses capacity, prioritize by risk, document impacted work, and escalate risk acceptance to authorized decision-makers. Reconciling forecasts against actuals every cycle sharpens allocation accuracy, curtails overload, and keeps critical verification properly resourced.

@@ -1,47 +1,47 @@
-# Dùng sơ đồ, bảng quyết định và ví dụ để kiểm tra cách hiểu
+# Using Diagrams, Decision Tables, and Examples to Validate Understanding
 
-Trong Domain-Driven Design (DDD), mô hình miền được hình thành qua trao đổi liên tục giữa chuyên gia nghiệp vụ và đội phát triển. Một định nghĩa nghe có vẻ rõ ràng trong cuộc họp vẫn có thể ẩn chứa nhiều cách hiểu khác nhau. Từ “đơn đã xác nhận” có thể được hiểu là khách đã gửi yêu cầu, thanh toán đã được ủy quyền hoặc kho đã giữ hàng. Nếu chỉ ghi lại thuật ngữ mà không kiểm tra bằng tình huống cụ thể, đội ngũ có thể xây dựng một mô hình nhất quán về mặt cú pháp nhưng sai với quy tắc nghiệp vụ.
+In Domain-Driven Design (DDD), the domain model is shaped through continuous conversation between domain experts and the development team. A definition that sounds clear in a meeting can still hide multiple interpretations. The phrase “confirmed order” might be understood as the customer having submitted a request, payment having been authorized, or the warehouse having reserved inventory. If the team only writes down terms without testing them against concrete situations, they risk building a syntactically consistent model that violates business rules.
 
-Sơ đồ, bảng quyết định và ví dụ là ba công cụ giúp đưa cách hiểu từ lời nói thành những biểu diễn có thể xem xét, chất vấn và kiểm chứng. Sơ đồ cho thấy khái niệm, quan hệ, trạng thái hoặc luồng tương tác. Bảng quyết định làm rõ điều kiện và kết quả của một quy tắc. Ví dụ mô tả tình huống cụ thể để xem mô hình có đưa ra kết quả mà chuyên gia nghiệp vụ mong đợi hay không.
+Diagrams, decision tables, and examples are three tools that turn spoken understanding into representations that can be inspected, questioned, and verified. Diagrams show concepts, relationships, states, or interaction flows. Decision tables clarify the conditions and outcomes of a rule. Examples describe specific situations to see whether the model produces the outcome domain experts expect.
 
-Các công cụ này không thay thế việc trao đổi với chuyên gia. Chúng giúp mọi người nhìn vào cùng một biểu diễn, phát hiện phần còn mơ hồ và thống nhất mô hình trước khi chi tiết kỹ thuật che khuất vấn đề nghiệp vụ.
+These tools do not replace talking with domain experts. They help everyone look at the same representation, uncover ambiguities, and align on the model before technical details obscure the business problem.
 
-## 1. Vì sao cần kiểm tra cách hiểu của mô hình?
+## 1. Why Validate the Model's Understanding?
 
-Mô hình miền là một cách diễn đạt có chọn lọc về nghiệp vụ. Nó chứa những khái niệm quan trọng, mối quan hệ, hành vi, quy tắc và giới hạn mà phần mềm cần bảo vệ. Mô hình không phải bản sao đầy đủ của thế giới thực, cũng không chỉ là sơ đồ class được tạo ra từ mã nguồn.
+A domain model is a selective expression of the business. It contains the key concepts, relationships, behaviors, rules, and boundaries that software must protect. The model is neither a complete replica of the real world nor merely a class diagram generated from source code.
 
-Trong quá trình xây dựng mô hình, có một số rủi ro thường gặp:
+Several common risks arise while building a model:
 
-- **Thuật ngữ chưa rõ nghĩa:** các nhóm dùng cùng một từ nhưng hiểu khác nhau hoặc dùng nhiều từ cho cùng một khái niệm.
-- **Quan hệ bị giả định:** đội phát triển cho rằng một khách hàng có thể có nhiều tài khoản, trong khi nghiệp vụ chưa xác nhận quy tắc đó.
-- **Quy tắc thiếu điều kiện:** “đơn được miễn phí giao hàng” chưa nói rõ giá trị đơn, khu vực, phương thức giao hay nhóm khách hàng nào đủ điều kiện.
-- **Trạng thái bị gộp:** một trạng thái `CONFIRMED` có thể đang đại diện cho nhiều sự kiện khác nhau.
-- **Ngoại lệ bị bỏ qua:** mô hình chỉ mô tả đường đi thành công, không giải thích trường hợp hết hàng, thanh toán thất bại hoặc khách hủy đơn.
-- **Mô hình kỹ thuật lấn át nghiệp vụ:** sơ đồ có nhiều class, bảng và service nhưng không trả lời được ai quyết định điều gì và vì sao.
+- **Ambiguous terminology:** groups use the same word with different meanings, or different words for the same concept.
+- **Assumed relationships:** developers assume one customer can hold multiple accounts without the business confirming that rule.
+- **Underspecified rules:** “orders qualify for free shipping” fails to specify which order value, region, delivery method, or customer group qualifies.
+- **Collapsed states:** a single `CONFIRMED` state may be representing several distinct events.
+- **Ignored exceptions:** the model only describes the happy path and fails to explain out-of-stock items, failed payments, or customer cancellations.
+- **Technical structure overshadowing business logic:** diagrams show many classes, tables, and services without answering who decides what and why.
 
-Kiểm tra mô hình có nghĩa là đặt ra những tình huống đủ cụ thể để xem các khái niệm và quy tắc có nhất quán hay không. Nếu hai người nhìn cùng một sơ đồ nhưng dự đoán hai kết quả khác nhau, đó là tín hiệu cần làm rõ.
+Validating the model means posing concrete scenarios to verify whether concepts and rules stay consistent. When two people look at the same diagram yet predict two different outcomes, that is a signal to clarify.
 
-## 2. Chọn công cụ biểu diễn phù hợp với câu hỏi
+## 2. Choosing the Right Representation for the Question
 
-Không có một loại sơ đồ hoặc bảng nào trả lời được mọi câu hỏi. Hãy chọn công cụ dựa trên điều đội ngũ đang muốn kiểm tra.
+No single diagram or table answers every question. Pick the tool based on what the team needs to verify.
 
-| Câu hỏi cần trả lời | Công cụ phù hợp | Điều cần kiểm tra |
+| Question to Answer | Suitable Tool | What to Verify |
 |---|---|---|
-| Những khái niệm nghiệp vụ nào tồn tại và liên hệ ra sao? | Sơ đồ mô hình miền | Tên, danh tính, thuộc tính, quan hệ và số lượng |
-| Một đối tượng có thể chuyển qua những trạng thái nào? | Sơ đồ trạng thái hoặc bảng chuyển trạng thái | Sự kiện kích hoạt, điều kiện và trạng thái kế tiếp |
-| Các vai trò hoặc context phối hợp theo trình tự nào? | Sơ đồ trình tự hoặc luồng sự kiện | Trách nhiệm, thứ tự và kết quả trao đổi |
-| Quy tắc phụ thuộc vào nhiều điều kiện ra sao? | Bảng quyết định | Tổ hợp điều kiện, kết quả, ưu tiên và trường hợp còn thiếu |
-| Mô hình xử lý một tình huống cụ thể thế nào? | Ví dụ, kịch bản Given–When–Then | Kết quả mong đợi và ngoại lệ |
+| Which business concepts exist and how do they relate? | Domain model diagram | Names, identities, attributes, relationships, and multiplicity |
+| Which states can an object transition through? | State diagram or state transition table | Triggering events, preconditions, and next state |
+| In what order do roles or contexts collaborate? | Sequence diagram or event flow | Responsibilities, ordering, and exchanged outcomes |
+| How does a rule depend on multiple conditions? | Decision table | Condition combinations, outcomes, precedence, and missing cases |
+| How does the model handle a concrete scenario? | Examples, Given–When–Then scenarios | Expected outcomes and exceptions |
 
-Một chủ đề có thể cần nhiều biểu diễn. Ví dụ, sơ đồ miền cho thấy `Order` có các `OrderLine`; bảng quyết định làm rõ khi nào đơn được miễn phí giao hàng; sơ đồ trạng thái mô tả khi nào đơn có thể hủy; ví dụ cụ thể xác nhận các quy tắc đó hoạt động cùng nhau.
+A single topic may require several representations. For instance, a domain diagram shows that `Order` contains `OrderLine`s; a decision table clarifies when an order qualifies for free shipping; a state diagram describes when an order can be cancelled; concrete examples verify that those rules work together.
 
-## 3. Dùng sơ đồ để làm rõ khái niệm và quan hệ
+## 3. Using Diagrams to Clarify Concepts and Relationships
 
-### 3.1. Sơ đồ mô hình miền
+### 3.1. Domain Model Diagrams
 
-Sơ đồ mô hình miền thể hiện các khái niệm nghiệp vụ và quan hệ giữa chúng. Ở giai đoạn khám phá, có thể dùng các hộp đơn giản thay cho UML đầy đủ. Mục tiêu là để chuyên gia nghiệp vụ xác nhận những gì tồn tại và cách chúng liên hệ.
+A domain model diagram illustrates business concepts and the relationships among them. During discovery, simple boxes can be used instead of full UML. The goal is for domain experts to confirm what exists and how concepts relate.
 
-Ví dụ trong bounded context Ordering:
+Example in the Ordering bounded context:
 
 ```mermaid
 classDiagram
@@ -64,69 +64,69 @@ classDiagram
     class CustomerId {
         UUID value
     }
-    Order "1" *-- "0..*" OrderLine : gồm
-    Order --> CustomerId : được đặt bởi
-    OrderLine --> Money : có đơn giá
-    Order --> Money : có tổng tiền
+    Order "1" *-- "0..*" OrderLine : contains
+    Order --> CustomerId : placed by
+    OrderLine --> Money : has unit price
+    Order --> Money : has total
 ```
 
-Quan hệ `0..*` cho phép một đơn nháp chưa có dòng hàng. Quy tắc của hành vi `PlaceOrder` có thể yêu cầu phải có ít nhất một dòng hợp lệ trước khi đơn được ghi nhận. Đây là invariant cần kiểm tra bằng ví dụ, không nhất thiết phải biểu diễn chỉ bằng bội số tĩnh.
+The `0..*` relationship allows a draft order to exist without lines yet. The rule on `PlaceOrder` may require at least one valid line before the order is recorded. That is an invariant to validate with examples, rather than relying solely on static multiplicity.
 
-Sơ đồ gợi ra một số câu hỏi cần xác nhận:
+The diagram prompts several questions to confirm:
 
-- Một đơn hàng có bắt buộc phải có ít nhất một dòng hàng không?
-- `OrderLine` có danh tính riêng hay chỉ tồn tại bên trong đơn hàng?
-- Đơn giá của dòng hàng được chụp tại thời điểm đặt hay luôn lấy giá hiện tại từ Pricing?
-- Tổng tiền được tính theo quy tắc nào và có bao gồm thuế, phí giao hàng hoặc chiết khấu không?
-- Ordering cần lưu toàn bộ `Customer` hay chỉ cần một định danh khách hàng?
+- Must an order contain at least one order line?
+- Does `OrderLine` have its own identity, or does it exist only inside an order?
+- Is a line's unit price captured at placement time, or always fetched at the current price from Pricing?
+- By which rules is the total calculated, and does it include taxes, shipping fees, or discounts?
+- Does Ordering need to store the full `Customer`, or only a customer identifier?
 
-Đừng xem các mũi tên và bội số trên sơ đồ là sự thật đã được xác nhận. Chúng là giả thuyết của mô hình cần được kiểm tra với nghiệp vụ.
+Do not treat arrows and multiplicities on a diagram as already-confirmed truths. They are modeling hypotheses that must be checked against the business.
 
-### 3.2. Phân biệt quan hệ và quyền sở hữu
+### 3.2. Distinguishing Relationships from Ownership
 
-Hai khái niệm có liên quan không có nghĩa là chúng phải nằm trong cùng một aggregate hoặc bounded context. Ví dụ, `Order` tham chiếu `CustomerId` không có nghĩa Ordering được phép thay đổi hồ sơ khách hàng. Sơ đồ nên giúp nhìn ra mối liên hệ, còn quyền sở hữu cần được xác nhận bằng trách nhiệm và quy tắc.
+Two concepts being related does not mean they belong in the same aggregate or bounded context. For example, `Order` referencing `CustomerId` does not mean Ordering is allowed to modify the customer's profile. Diagrams should reveal connections, while ownership must be confirmed via responsibilities and rules.
 
-Với mỗi quan hệ, hãy hỏi:
+For each relationship, ask:
 
-- Quan hệ này có ý nghĩa nghiệp vụ gì?
-- Một phía có thể tồn tại độc lập không?
-- Phía nào tạo, thay đổi hoặc kết thúc vòng đời?
-- Có cần đảm bảo hai phía thay đổi trong cùng một giao dịch không?
-- Quan hệ có đi qua ranh giới bounded context không?
+- What business meaning does this relationship carry?
+- Can one side exist independently?
+- Which side creates, modifies, or ends the lifecycle?
+- Do both sides need to change within the same transaction?
+- Does the relationship cross a bounded context boundary?
 
-Nếu quan hệ chỉ phục vụ truy vấn hoặc tham chiếu, có thể dùng ID hoặc dữ liệu đã chụp thay vì kết hợp trực tiếp hai mô hình. Cách làm cụ thể phụ thuộc vào nhu cầu nhất quán và hợp đồng giữa các context.
+If a relationship only serves queries or references, using an ID or snapshot data may work better than coupling two models directly. The specific choice depends on consistency requirements and contracts between contexts.
 
-### 3.3. Sơ đồ trạng thái
+### 3.3. State Diagrams
 
-Sơ đồ trạng thái giúp kiểm tra vòng đời của một đối tượng và các điều kiện chuyển trạng thái. Nó hữu ích khi nghiệp vụ có những hành động chỉ được phép ở một số thời điểm.
+A state diagram helps validate an object's lifecycle and transition conditions. It is useful when the business restricts certain actions to specific moments.
 
-Ví dụ, vòng đời đơn hàng trong Ordering có thể được mô tả như sau:
+For example, the order lifecycle in Ordering can be illustrated as follows:
 
 ```mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> Placed: PlaceOrder [có ít nhất một dòng]
-    Draft --> Draft: PlaceOrder [không hợp lệ] / từ chối
-    Placed --> Confirmed: ConfirmOrder [đã giữ hàng và thanh toán đủ điều kiện]
-    Placed --> Cancelled: CancelOrder [được phép hủy]
-    Confirmed --> Cancelled: CancelOrder [chưa bàn giao vận chuyển]
+    Draft --> Placed: PlaceOrder [at least one line]
+    Draft --> Draft: PlaceOrder [invalid] / reject
+    Placed --> Confirmed: ConfirmOrder [stock reserved and payment eligible]
+    Placed --> Cancelled: CancelOrder [cancellation allowed]
+    Confirmed --> Cancelled: CancelOrder [not yet handed to carrier]
     Confirmed --> Dispatched: ShipmentDispatched
     Dispatched --> [*]
     Cancelled --> [*]
 ```
 
-Đây là mô hình minh họa. Quy trình thật có thể có trạng thái chờ thanh toán, chờ giữ hàng, hoàn tiền hoặc giao một phần. Sơ đồ giúp chuyên gia đặt câu hỏi:
+This is an illustrative model. Real workflows may include awaiting payment, awaiting reservation, refunds, or partial deliveries. The diagram helps domain experts ask questions:
 
-- Đơn có thể được xác nhận khi chưa có kết quả giữ hàng không?
-- Đơn đã xác nhận có thể hủy không?
-- Sau khi giao cho đơn vị vận chuyển, khách còn có thể yêu cầu hủy hay cần một quy trình trả hàng?
-- Khi command không hợp lệ, trạng thái có giữ nguyên hay phát sinh một sự kiện từ chối?
+- Can an order be confirmed before a stock reservation result arrives?
+- Can a confirmed order be cancelled?
+- Once handed over to the shipping carrier, can a customer still request cancellation, or is a return workflow required?
+- When a command is invalid, does the state stay unchanged or emit a rejection event?
 
-Nếu một sơ đồ trạng thái chứa quá nhiều nhánh, có thể các vòng đời khác nhau đang bị gộp vào cùng một đối tượng hoặc cần tách rõ trạng thái nghiệp vụ với trạng thái của context khác.
+If a state diagram contains too many branches, separate lifecycles may be lumped into one object, or business state may need to be separated from states owned by other contexts.
 
-### 3.4. Sơ đồ trình tự và luồng sự kiện
+### 3.4. Sequence Diagrams and Event Flows
 
-Sơ đồ trình tự hữu ích để làm rõ thứ tự trao đổi giữa actor, application, aggregate hoặc bounded context. Ví dụ, Ordering ghi nhận đơn rồi gửi yêu cầu giữ hàng; Inventory trả kết quả; sau đó Payment thực hiện bước tiếp theo theo chính sách đã thống nhất.
+Sequence diagrams clarify the exchange order among actors, applications, aggregates, or bounded contexts. For example, Ordering records the order and sends a reservation request; Inventory returns the result; Payment then executes the next step according to agreed policy.
 
 ```mermaid
 sequenceDiagram
@@ -135,200 +135,200 @@ sequenceDiagram
     participant Inventory
     participant Payment
     Customer->>Ordering: PlaceOrder
-    Ordering-->>Ordering: Kiểm tra và ghi nhận đơn
+    Ordering-->>Ordering: Validate and record order
     Ordering-->>Inventory: ReserveInventory
     Inventory-->>Ordering: InventoryReserved
     Ordering-->>Payment: AuthorizePayment
     Payment-->>Ordering: PaymentAuthorized
-    Ordering-->>Customer: Thông báo đơn đã xác nhận
+    Ordering-->>Customer: Notify order confirmed
 ```
 
-Sơ đồ này giả định Ordering điều phối quy trình. Một hệ thống khác có thể dùng Policy hoặc process manager để điều phối. Sơ đồ cần phản ánh kiến trúc và quy tắc đã chọn, đồng thời làm rõ các nhánh thất bại và cách xử lý thông điệp lặp, đến trễ.
+This diagram assumes Ordering orchestrates the workflow. Another system might use a Policy or a process manager for coordination. Diagrams should reflect the chosen architecture and rules while clarifying failure branches and how duplicate or late messages are handled.
 
-## 4. Dùng bảng quyết định để kiểm tra quy tắc
+## 4. Using Decision Tables to Validate Rules
 
-Một quy tắc nghiệp vụ thường phụ thuộc vào nhiều điều kiện. Nếu chỉ mô tả bằng một câu dài, người đọc có thể bỏ sót trường hợp hoặc hiểu sai thứ tự ưu tiên. Bảng quyết định đưa các điều kiện và kết quả vào cùng một nơi để dễ xem xét.
+A business rule often depends on multiple conditions. Describing it in one long sentence risks missing cases or misinterpreting precedence. A decision table brings conditions and outcomes together in one place for clear inspection.
 
-### 4.1. Cấu trúc bảng quyết định
+### 4.1. Structure of a Decision Table
 
-Một bảng quyết định cơ bản có:
+A basic decision table includes:
 
-- **Điều kiện (conditions):** những yếu tố nghiệp vụ cần kiểm tra.
-- **Quy tắc (rules):** các tổ hợp giá trị của điều kiện.
-- **Kết quả/hành động (actions):** điều xảy ra khi một quy tắc được thỏa mãn.
-- **Giá trị không quan tâm (don't care):** điều kiện không ảnh hưởng đến kết quả của một dòng cụ thể.
+- **Conditions:** the business factors to evaluate.
+- **Rules:** combinations of condition values.
+- **Actions/Outcomes:** what happens when a rule is satisfied.
+- **Don't-care values:** conditions that do not affect the outcome of a particular row.
 
-Mỗi dòng cần diễn đạt một trường hợp có thể hiểu và kiểm tra. Bảng tốt giúp phát hiện dòng bị trùng, trường hợp bị bỏ sót hoặc kết quả mâu thuẫn.
+Each row should express an understandable, testable case. A well-constructed table helps reveal duplicate rows, missing combinations, or conflicting outcomes.
 
-### 4.2. Ví dụ: điều kiện miễn phí giao hàng
+### 4.2. Example: Free Shipping Conditions
 
-Giả sử chính sách minh họa của cửa hàng quy định khách được miễn phí giao hàng tiêu chuẩn khi đồng thời thỏa mãn ba điều kiện: địa chỉ nằm trong vùng phục vụ, tổng giá trị hàng đạt ít nhất 500.000 đồng và khách chọn phương thức giao tiêu chuẩn.
+Suppose a store's illustrative policy grants free standard shipping when three conditions hold simultaneously: the address is within the service area, the order total is at least 500,000 VND, and the customer selects standard delivery.
 
-| Quy tắc | Địa chỉ thuộc vùng phục vụ? | Tổng tiền từ 500.000đ? | Chọn giao tiêu chuẩn? | Kết quả |
+| Rule | Address in service area? | Total >= 500,000 VND? | Standard delivery selected? | Outcome |
 |---|---|---|---|---|
-| R1 | Không | — | — | Không thể giao đến địa chỉ này |
-| R2 | Có | Không | — | Có tính phí giao hàng |
-| R3 | Có | Có | Không | Có tính phí giao hàng theo phương thức đã chọn |
-| R4 | Có | Có | Có | Miễn phí giao hàng tiêu chuẩn |
+| R1 | No | — | — | Cannot deliver to this address |
+| R2 | Yes | No | — | Shipping fee applies |
+| R3 | Yes | Yes | No | Shipping fee applies per selected method |
+| R4 | Yes | Yes | Yes | Free standard shipping |
 
-Trong bảng, dấu `—` nghĩa là điều kiện đó không ảnh hưởng đến kết quả của quy tắc đang xét. Các dòng được sắp theo thứ tự ưu tiên: địa chỉ ngoài vùng phục vụ được xử lý trước; chỉ khi địa chỉ hợp lệ mới xét giá trị đơn và phương thức giao.
+In the table, `—` means that condition does not affect the outcome of the row. Rows are ordered by precedence: an out-of-area address is handled first; only when the address is valid are order total and delivery method evaluated.
 
-Bảng giúp đội ngũ xác nhận những chi tiết có thể bị bỏ qua:
+The table helps the team confirm details that might otherwise be missed:
 
-- Tổng tiền được tính trước hay sau chiết khấu?
-- Phí giao hàng có được tính vào ngưỡng 500.000 đồng không?
-- Đơn có nhiều kiện hoặc giao từ nhiều kho thì áp dụng ngưỡng trên toàn đơn hay từng lô?
-- Khách chọn giao nhanh có thể được miễn phí theo một chương trình khác không?
-- Nếu địa chỉ chưa xác định được vùng phục vụ, hệ thống cần từ chối hay yêu cầu bổ sung thông tin?
+- Is the order total calculated before or after discounts?
+- Does the shipping fee count toward the 500,000 VND threshold?
+- If an order has multiple parcels or ships from multiple warehouses, does the threshold apply to the whole order or per shipment?
+- Can express delivery receive free shipping under another promotion?
+- If the service area cannot be determined for an address, should the system reject it or ask for additional details?
 
-Nếu chuyên gia chưa trả lời được những câu hỏi này, bảng cần ghi nhận đó là điểm chưa quyết định. Không nên tự thêm giả định vào chính sách.
+If experts cannot answer those questions yet, mark them as undecided in the table rather than inventing assumptions inside the policy.
 
-### 4.3. Kiểm tra tính đầy đủ và không mâu thuẫn
+### 4.3. Checking Completeness and Consistency
 
-Khi rà soát bảng quyết định, hãy kiểm tra:
+When reviewing a decision table, verify:
 
-1. **Đầy đủ:** các tổ hợp điều kiện có thể xảy ra đã được bao phủ chưa?
-2. **Không chồng lấn:** một trường hợp có rơi vào nhiều dòng với kết quả khác nhau không?
-3. **Nhất quán:** những trường hợp tương đương có cùng kết quả không?
-4. **Ưu tiên:** nếu nhiều quy tắc có thể cùng đúng, quy tắc nào được áp dụng trước?
-5. **Giá trị thiếu:** điều gì xảy ra khi dữ liệu không có, chưa biết hoặc không hợp lệ?
-6. **Ngoại lệ:** có quy tắc đặc biệt cho nhóm khách, khu vực, thời gian hoặc loại sản phẩm không?
+1. **Completeness:** are all feasible combinations of conditions covered?
+2. **Non-overlapping:** can a single case match multiple rows with different outcomes?
+3. **Consistency:** do equivalent cases produce the same outcome?
+4. **Precedence:** if multiple rules can be true at once, which takes priority?
+5. **Missing values:** what happens when data is absent, unknown, or invalid?
+6. **Exceptions:** are there special rules for specific customer tiers, regions, times, or product categories?
 
-Không phải bảng nào cũng cần liệt kê toàn bộ tổ hợp theo kiểu tích Descartes. Có thể dùng dấu không quan tâm hoặc phân nhóm, nhưng phải giữ cho quy tắc rõ ràng và không tạo ra vùng kết quả mơ hồ.
+Not every table needs a full Cartesian product of all combinations. Don't-care markers or groupings can be used, provided the rules remain unambiguous and leave no gray areas.
 
-### 4.4. Khi nào nên dùng bảng quyết định?
+### 4.4. When Should You Use a Decision Table?
 
-Bảng quyết định đặc biệt hữu ích với:
+Decision tables are especially effective for:
 
-- Điều kiện đủ tư cách hoặc eligibility.
-- Chính sách giá, chiết khấu, phí và thuế.
-- Quy tắc phê duyệt theo vai trò hoặc hạn mức.
-- Phân loại yêu cầu theo nhiều thuộc tính.
-- Điều kiện chuyển trạng thái và xử lý ngoại lệ.
-- Quy tắc phân bổ hoặc chọn phương án xử lý.
+- Eligibility rules.
+- Pricing, discount, fee, and tax policies.
+- Approval rules by role or monetary threshold.
+- Request classification across multiple attributes.
+- State transition conditions and exception handling.
+- Allocation or routing selection rules.
 
-Nếu quy tắc chỉ có một điều kiện đơn giản, một câu mô tả hoặc một ví dụ có thể đã đủ. Không cần tạo bảng lớn cho mọi hành vi.
+If a rule involves only a single simple condition, a short sentence or example may suffice. There is no need to build large tables for every behavior.
 
-## 5. Dùng ví dụ để kiểm chứng mô hình
+## 5. Using Examples to Verify the Model
 
-Ví dụ là tình huống cụ thể gồm bối cảnh, dữ liệu đầu vào, hành động và kết quả mong đợi. Ví dụ giúp kiểm tra xem các thuật ngữ và quy tắc có diễn đạt được nghiệp vụ thật hay không.
+An example is a concrete scenario comprising context, input data, action, and expected outcome. Examples check whether terms and rules accurately express real business behavior.
 
-Một ví dụ tốt nên cụ thể đủ để hai người độc lập có thể dự đoán cùng một kết quả. Thay vì nói “đơn hàng hợp lệ”, hãy nêu rõ đơn có hai dòng hàng, mỗi dòng có số lượng dương, địa chỉ nằm trong vùng phục vụ và phương thức giao đã được chọn.
+A good example is specific enough that two independent readers predict the exact same result. Rather than saying “a valid order,” specify that the order has two lines, each with positive quantity, an address in the service area, and a selected delivery method.
 
-### 5.1. Ví dụ bình thường, biên và ngoại lệ
+### 5.1. Normal, Boundary, and Exception Examples
 
-Khi kiểm tra một quy tắc, nên có nhiều loại ví dụ:
+When checking a rule, include several kinds of examples:
 
-- **Ví dụ bình thường:** tình huống phổ biến mà quy tắc được kỳ vọng hoạt động.
-- **Ví dụ biên:** giá trị nằm đúng ngưỡng hoặc tại ranh giới chuyển trạng thái.
-- **Ví dụ ngoại lệ:** dữ liệu thiếu, không hợp lệ, xung đột hoặc quy trình thất bại.
-- **Phản ví dụ:** tình huống gần giống ví dụ đúng nhưng phải cho kết quả khác, giúp xác định ranh giới của quy tắc.
+- **Normal examples:** common scenarios where the rule is expected to apply.
+- **Boundary examples:** values sitting right on thresholds or state transition edges.
+- **Exception examples:** missing, invalid, conflicting data, or failed steps.
+- **Counterexamples:** scenarios closely resembling valid cases that must yield a different outcome, pinning down rule boundaries.
 
-Với chính sách miễn phí giao hàng, các ví dụ có thể là:
+For the free-shipping policy, examples might include:
 
-| Tình huống | Địa chỉ phục vụ | Tổng tiền | Phương thức | Kết quả mong đợi |
+| Case | Service Area Address | Total Amount | Method | Expected Outcome |
 |---|---|---:|---|---|
-| A | Có | 600.000đ | Tiêu chuẩn | Miễn phí |
-| B | Có | 500.000đ | Tiêu chuẩn | Miễn phí, nếu ngưỡng là “từ 500.000đ” |
-| C | Có | 499.000đ | Tiêu chuẩn | Có phí |
-| D | Có | 600.000đ | Nhanh | Có phí theo chính sách minh họa |
-| E | Không | 600.000đ | Tiêu chuẩn | Không thể giao |
+| A | Yes | 600,000 VND | Standard | Free |
+| B | Yes | 500,000 VND | Standard | Free, if threshold is “at least 500,000 VND” |
+| C | Yes | 499,000 VND | Standard | Fee applies |
+| D | Yes | 600,000 VND | Express | Fee applies per illustrative policy |
+| E | No | 600,000 VND | Standard | Cannot deliver |
 
-Ví dụ B đặc biệt quan trọng vì nó kiểm tra cách hiểu “từ 500.000đ” so với “trên 500.000đ”. Một thay đổi nhỏ trong cách diễn đạt có thể tạo ra kết quả khác ở đúng ngưỡng.
+Case B is particularly important because it tests “at least 500,000 VND” versus “over 500,000 VND.” A slight phrasing shift changes the result right at the threshold.
 
-### 5.2. Viết ví dụ theo Given–When–Then
+### 5.2. Writing Examples with Given–When–Then
 
-Given–When–Then là cách diễn đạt kịch bản bằng ba phần:
+Given–When–Then expresses a scenario in three parts:
 
-- **Given:** bối cảnh hoặc trạng thái ban đầu.
-- **When:** hành động hoặc sự kiện được thực hiện.
-- **Then:** kết quả có thể quan sát và kiểm chứng.
+- **Given:** initial context or state.
+- **When:** action or event executed.
+- **Then:** observable and verifiable outcome.
 
-Ví dụ cho quy tắc đặt đơn:
-
-```gherkin
-Scenario: Ghi nhận đơn hàng có ít nhất một dòng hợp lệ
-  Given khách hàng có một giỏ hàng với một dòng sản phẩm hợp lệ
-  And địa chỉ giao hàng đã được cung cấp
-  When khách hàng gửi yêu cầu PlaceOrder
-  Then Ordering ghi nhận đơn hàng
-  And phát sinh sự kiện OrderPlaced
-```
-
-Ví dụ phản chứng:
+Example for placing an order:
 
 ```gherkin
-Scenario: Từ chối đơn hàng không có dòng hàng
-  Given khách hàng có một giỏ hàng rỗng
-  When khách hàng gửi yêu cầu PlaceOrder
-  Then Ordering từ chối yêu cầu
-  And không phát sinh sự kiện OrderPlaced
+Scenario: Record an order with at least one valid line
+  Given the customer has a cart with one valid product line
+  And a shipping address has been provided
+  When the customer submits the PlaceOrder request
+  Then Ordering records the order
+  And emits the OrderPlaced event
 ```
 
-Hai kịch bản giúp làm rõ “đặt đơn” là một yêu cầu và `OrderPlaced` chỉ xuất hiện khi việc ghi nhận đơn thành công. Nếu chuyên gia nghiệp vụ cho rằng đơn rỗng vẫn có thể được tạo ở trạng thái nháp, mô hình cần điều chỉnh và kịch bản cũng phải thay đổi theo.
+Counterexample:
 
-### 5.3. Ví dụ làm lộ ra thiếu sót của mô hình
+```gherkin
+Scenario: Reject an order with no order lines
+  Given the customer has an empty cart
+  When the customer submits the PlaceOrder request
+  Then Ordering rejects the request
+  And does not emit the OrderPlaced event
+```
 
-Giả sử sơ đồ miền cho thấy `Order` có `status` và phương thức `cancel()`. Một ví dụ cụ thể đặt câu hỏi: khách yêu cầu hủy sau khi hàng đã được bàn giao cho đơn vị vận chuyển. Nếu `cancel()` luôn chuyển đơn sang `CANCELLED`, mô hình đã bỏ qua sự khác biệt giữa hủy trước giao và trả hàng sau giao.
+These two scenarios clarify that “placing an order” is a request and `OrderPlaced` appears only when recording the order succeeds. If domain experts decide an empty order can still be created in draft status, the model must adapt and the scenarios must change accordingly.
 
-Ví dụ này có thể dẫn đến những thay đổi:
+### 5.3. Examples Uncover Model Gaps
 
-- Làm rõ trạng thái và thời điểm bàn giao vận chuyển.
-- Xác định điều kiện cho phép hủy đơn.
-- Tách yêu cầu trả hàng thành một khái niệm hoặc quy trình riêng nếu nghiệp vụ yêu cầu.
-- Xác định trách nhiệm của Ordering, Fulfillment và Payment trong từng bước.
+Suppose a domain diagram shows `Order` with a `status` and a `cancel()` method. A concrete example asks: the customer requests cancellation after the goods have been handed to the carrier. If `cancel()` always moves the order to `CANCELLED`, the model misses the distinction between pre-dispatch cancellation and post-dispatch returns.
 
-Như vậy, ví dụ không chỉ kiểm thử code. Nó còn giúp khám phá và cải thiện mô hình miền.
+This example can lead to concrete refinements:
 
-## 6. Kết hợp sơ đồ, bảng quyết định và ví dụ
+- Clarifying shipment handover status and timing.
+- Defining preconditions allowing order cancellation.
+- Separating return requests into a distinct concept or workflow if the business requires it.
+- Defining responsibilities of Ordering, Fulfillment, and Payment at each step.
 
-Ba công cụ có vai trò bổ sung cho nhau. Một quy trình thực hành có thể bắt đầu từ khái niệm, sau đó làm rõ trạng thái và quy tắc, cuối cùng kiểm tra bằng ví dụ.
+Thus, examples do more than test code—they actively discover and improve the domain model.
 
-### Bước 1: Xác định câu hỏi nghiệp vụ
+## 6. Combining Diagrams, Decision Tables, and Examples
 
-Chọn một hành vi hoặc quy tắc đang chưa rõ, ví dụ “khi nào một đơn được xác nhận?” hoặc “khách nào được miễn phí giao hàng?”. Viết câu hỏi cụ thể để workshop không bị lan sang những chủ đề không liên quan.
+The three tools complement one another. A practical workflow can start from concepts, refine states and rules, and finally verify with examples.
 
-### Bước 2: Thu thập thuật ngữ và ví dụ thực tế
+### Step 1: Identify the Business Question
 
-Yêu cầu chuyên gia mô tả các trường hợp đã xảy ra, cách xử lý hiện tại và ngoại lệ. Ghi lại từ ngữ họ sử dụng. Nếu các bên dùng cùng một từ với ý nghĩa khác nhau, giữ lại từng cách hiểu để phân tích.
+Pick a behavior or rule that needs clarification—for example, “when is an order confirmed?” or “which customers qualify for free shipping?” Write a specific question so the workshop stays focused instead of drifting to unrelated topics.
 
-### Bước 3: Vẽ sơ đồ khái niệm hoặc trạng thái
+### Step 2: Gather Terms and Real Scenarios
 
-Biểu diễn các đối tượng, quan hệ hoặc vòng đời liên quan. Dùng ngôn ngữ nghiệp vụ, tránh đưa chi tiết framework hoặc database vào quá sớm. Hỏi người tham gia xem sơ đồ có phản ánh đúng đối tượng và quy tắc họ nhận biết không.
+Ask experts to describe past cases, current handling, and exceptions. Record the exact words they use. If stakeholders use the same word with different meanings, keep every interpretation for analysis.
 
-### Bước 4: Lập bảng quyết định cho quy tắc có nhiều điều kiện
+### Step 3: Draw Conceptual or State Diagrams
 
-Liệt kê điều kiện, kết quả và thứ tự ưu tiên. Đánh dấu giá trị không quan tâm, trường hợp chưa rõ và trường hợp có thể chồng lấn. Nhờ chuyên gia xác nhận từng dòng bằng một tình huống thực tế.
+Represent relevant objects, relationships, or lifecycles. Use business language and avoid introducing framework or database details too early. Ask participants whether the diagram reflects the objects and rules they recognize.
 
-### Bước 5: Viết ví dụ bình thường và ngoại lệ
+### Step 4: Build a Decision Table for Multi-Condition Rules
 
-Chọn ví dụ tại ngưỡng, ví dụ thất bại và phản ví dụ. Viết Given–When–Then để người đọc có thể kiểm tra kết quả mong đợi. Nếu một ví dụ không thể được phân loại rõ ràng bằng sơ đồ và bảng, mô hình còn thiếu thông tin.
+List conditions, outcomes, and precedence. Mark don't-care values, unclear cases, and potential overlaps. Ask experts to confirm each row with a real-world situation.
 
-### Bước 6: Cập nhật mô hình và kiểm tra lại ngôn ngữ
+### Step 5: Write Normal and Exception Examples
 
-Khi phát hiện khác biệt, xác định đó là vấn đề thuật ngữ, quan hệ, trạng thái, invariant hay chính sách. Cập nhật mô hình và ví dụ cùng lúc để tránh tài liệu mô tả một quy tắc trong khi code hoặc test diễn đạt quy tắc khác.
+Choose threshold examples, failure cases, and counterexamples. Write Given–When–Then scenarios so readers can check expected outcomes. If an example cannot be clearly classified using the diagrams and table, the model is missing information.
 
-### Bước 7: Chuyển thành kiểm thử phù hợp
+### Step 6: Update the Model and Recheck the Language
 
-Những ví dụ đã thống nhất có thể trở thành unit test, domain test, acceptance test hoặc contract test tùy phạm vi. Test bảo vệ quyết định đã thống nhất; khi nghiệp vụ thay đổi, ví dụ và mô hình cần được xem xét lại cùng nhau.
+When discrepancies appear, identify whether the issue lies in terminology, relationships, states, invariants, or policies. Update the model and examples together so documentation never describes one rule while code or tests express another.
+
+### Step 7: Turn Scenarios into Appropriate Tests
+
+Agreed examples can become unit tests, domain tests, acceptance tests, or contract tests depending on scope. Tests safeguard agreed decisions; when the business changes, examples and the model must be reviewed together.
 
 ```mermaid
 flowchart TD
-    A[Câu hỏi nghiệp vụ cần làm rõ] --> B[Thu thập thuật ngữ và tình huống]
-    B --> C[Vẽ sơ đồ khái niệm hoặc trạng thái]
-    C --> D[Lập bảng quyết định]
-    D --> E[Viết ví dụ bình thường, biên và ngoại lệ]
-    E --> F{Các bên dự đoán cùng kết quả?}
-    F -->|Không| G[Làm rõ thuật ngữ, quy tắc hoặc ranh giới]
+    A[Business question to clarify] --> B[Gather terms and scenarios]
+    B --> C[Draw concept or state diagram]
+    C --> D[Build decision table]
+    D --> E[Write normal, boundary, and exception examples]
+    E --> F{Do stakeholders predict the same outcome?}
+    F -->|No| G[Clarify terms, rules, or boundaries]
     G --> C
-    F -->|Có| H[Cập nhật mô hình và kiểm thử]
+    F -->|Yes| H[Update model and tests]
 ```
 
-## 7. Ví dụ tổng hợp: xác nhận đơn hàng
+## 7. Integrated Example: Order Confirmation
 
-Giả sử Ordering chịu trách nhiệm quản lý vòng đời đơn hàng. Đơn chỉ được xác nhận khi đã có ít nhất một dòng hàng hợp lệ, hàng đã được giữ và điều kiện thanh toán của đơn được đáp ứng.
+Suppose Ordering is responsible for managing the order lifecycle. An order is confirmed only when it has at least one valid line, inventory has been reserved, and payment conditions are satisfied.
 
-### 7.1. Sơ đồ khái niệm
+### 7.1. Conceptual Diagram
 
 ```mermaid
 classDiagram
@@ -352,118 +352,118 @@ classDiagram
     OrderLine --> Money
 ```
 
-Sơ đồ cho phép đơn nháp chưa có dòng hàng; invariant của `PlaceOrder` yêu cầu ít nhất một dòng hợp lệ khi ghi nhận đơn. Đơn giá được lưu trong dòng hàng để phản ánh giá tại thời điểm đặt; đây là quyết định cần xác nhận theo nghiệp vụ và chính sách thay đổi giá.
+The diagram permits a draft order with no lines yet; the invariant of `PlaceOrder` requires at least one valid line when recording the order. Unit price is stored on the order line to reflect the price at placement time; that is a decision to confirm against business and price-change policies.
 
-### 7.2. Bảng quyết định xác nhận đơn
+### 7.2. Order Confirmation Decision Table
 
-Giả sử quy tắc minh họa là đơn chỉ được xác nhận khi có dòng hàng, tồn kho đã được giữ và thanh toán đã đạt điều kiện xác nhận.
+Suppose the illustrative rule states an order is confirmed only when it has order lines, inventory is reserved, and payment satisfies confirmation criteria.
 
-| Quy tắc | Có dòng hàng? | Đã giữ hàng? | Thanh toán đủ điều kiện? | Kết quả |
+| Rule | Has order lines? | Stock reserved? | Payment eligible? | Outcome |
 |---|---|---|---|---|
-| R1 | Không | — | — | Từ chối xác nhận |
-| R2 | Có | Không | — | Chưa thể xác nhận; chờ kết quả giữ hàng |
-| R3 | Có | Có | Không | Chưa thể xác nhận; chờ thanh toán hoặc xử lý thất bại |
-| R4 | Có | Có | Có | Cho phép xác nhận |
+| R1 | No | — | — | Reject confirmation |
+| R2 | Yes | No | — | Cannot confirm yet; await reservation result |
+| R3 | Yes | Yes | No | Cannot confirm yet; await payment or handle failure |
+| R4 | Yes | Yes | Yes | Allow confirmation |
 
-Ở đây “chưa thể xác nhận” không nhất thiết là lỗi. Nó có thể là trạng thái chờ. Cần làm rõ hệ thống sẽ chờ bao lâu, có retry hay không và khi nào chuyển sang thất bại.
+Here, “cannot confirm yet” is not necessarily an error. It may represent a waiting state. Clarify how long the system waits, whether retries occur, and when it transitions to failure.
 
-### 7.3. Bảng chuyển trạng thái
+### 7.3. State Transition Table
 
-| Trạng thái hiện tại | Command | Điều kiện | Trạng thái tiếp theo | Event |
+| Current State | Command | Precondition | Next State | Event |
 |---|---|---|---|---|
-| `DRAFT` | `PlaceOrder` | Có ít nhất một dòng hợp lệ | `PLACED` | `OrderPlaced` |
-| `PLACED` | `ConfirmOrder` | Đã giữ hàng và thanh toán đủ điều kiện | `CONFIRMED` | `OrderConfirmed` |
-| `PLACED` | `ConfirmOrder` | Thiếu một điều kiện | Giữ nguyên, chờ xử lý | Không phát `OrderConfirmed` |
-| `CONFIRMED` | `CancelOrder` | Chính sách cho phép hủy và chưa bàn giao vận chuyển | `CANCELLED` | `OrderCancelled` |
-| `DISPATCHED` | `CancelOrder` | Đã bàn giao vận chuyển | Giữ nguyên | Từ chối hủy; xem quy trình trả hàng |
+| `DRAFT` | `PlaceOrder` | At least one valid line | `PLACED` | `OrderPlaced` |
+| `PLACED` | `ConfirmOrder` | Stock reserved and payment eligible | `CONFIRMED` | `OrderConfirmed` |
+| `PLACED` | `ConfirmOrder` | Missing a precondition | Unchanged, awaiting handling | Do not emit `OrderConfirmed` |
+| `CONFIRMED` | `CancelOrder` | Policy allows cancellation and not yet dispatched | `CANCELLED` | `OrderCancelled` |
+| `DISPATCHED` | `CancelOrder` | Already handed over for delivery | Unchanged | Reject cancel; refer to return process |
 
-Bảng này giúp phân biệt trạng thái hiện tại, command được gửi, điều kiện bảo vệ và event kết quả. Nếu nhóm không thống nhất “thanh toán đủ điều kiện” nghĩa là đã ủy quyền hay đã thu tiền, cần quay lại làm rõ thuật ngữ trước khi hoàn thiện bảng.
+This table distinguishes current state, incoming command, guard conditions, and resulting event. If the team disagrees on whether “payment eligible” means authorized or captured, return to clarifying the term before finalizing the table.
 
-### 7.4. Ví dụ kiểm tra
+### 7.4. Verification Examples
 
 ```gherkin
-Scenario: Xác nhận đơn khi các điều kiện đã thỏa mãn
-  Given đơn hàng đang ở trạng thái PLACED
-  And đơn có ít nhất một dòng hàng hợp lệ
-  And tồn kho đã được giữ cho toàn bộ dòng hàng
-  And thanh toán đã đạt điều kiện xác nhận
-  When Ordering nhận command ConfirmOrder
-  Then trạng thái đơn chuyển thành CONFIRMED
-  And phát sinh event OrderConfirmed
+Scenario: Confirm order when all conditions are satisfied
+  Given the order is in PLACED status
+  And the order has at least one valid line
+  And inventory is reserved for all order lines
+  And payment satisfies confirmation criteria
+  When Ordering receives the ConfirmOrder command
+  Then the order status becomes CONFIRMED
+  And the OrderConfirmed event is emitted
 
-Scenario: Không xác nhận đơn khi chưa giữ đủ hàng
-  Given đơn hàng đang ở trạng thái PLACED
-  And một dòng hàng chưa được giữ
-  And thanh toán đã đạt điều kiện xác nhận
-  When Ordering nhận command ConfirmOrder
-  Then trạng thái đơn vẫn là PLACED
-  And không phát sinh event OrderConfirmed
+Scenario: Do not confirm order when inventory is not fully reserved
+  Given the order is in PLACED status
+  And one order line is not reserved
+  And payment satisfies confirmation criteria
+  When Ordering receives the ConfirmOrder command
+  Then the order status remains PLACED
+  And the OrderConfirmed event is not emitted
 
-Scenario: Không hủy đơn sau khi đã bàn giao vận chuyển
-  Given đơn hàng đang ở trạng thái DISPATCHED
-  When Ordering nhận command CancelOrder
-  Then yêu cầu hủy bị từ chối
-  And trạng thái đơn vẫn là DISPATCHED
+Scenario: Cannot cancel order after dispatch
+  Given the order is in DISPATCHED status
+  When Ordering receives the CancelOrder command
+  Then the cancellation request is rejected
+  And the order status remains DISPATCHED
 ```
 
-Những ví dụ này làm rõ điều kiện và kết quả ở cả đường thành công lẫn thất bại. Chúng cũng cho thấy một số điều kiện được cung cấp bởi context khác. Ordering cần nhận kết quả đã giữ hàng và trạng thái thanh toán qua hợp đồng, nhưng vẫn chịu trách nhiệm quyết định trạng thái của chính đơn hàng.
+These examples clarify conditions and outcomes for both success and failure paths. They also reveal that some conditions come from other contexts. Ordering receives reservation results and payment status via contracts while remaining responsible for deciding the order's own state.
 
-## 8. Giữ sơ đồ và bảng dễ đọc, dễ kiểm chứng
+## 8. Keeping Diagrams and Tables Readable and Verifiable
 
-Một biểu diễn có ích cần phục vụ cuộc trao đổi. Một số nguyên tắc giúp tránh tạo tài liệu đẹp nhưng khó dùng:
+A useful representation must serve conversation. Several principles prevent creating attractive yet impractical artifacts:
 
-- **Một sơ đồ, một mục tiêu chính:** đừng gộp mô hình khái niệm, triển khai hạ tầng và luồng vận hành vào cùng một hình nếu người đọc không thể phân biệt.
-- **Dùng tên theo ngôn ngữ chung:** thuật ngữ trong sơ đồ, bảng, ví dụ và mã nguồn nên thống nhất trong cùng bounded context.
-- **Ghi rõ giả định:** nếu chưa xác nhận bội số, quyền sở hữu hoặc điều kiện, hãy đánh dấu là giả thuyết thay vì trình bày như sự thật.
-- **Không lạm dụng chi tiết kỹ thuật:** chỉ thêm class, bảng, endpoint hoặc queue khi chúng cần thiết cho câu hỏi đang kiểm tra.
-- **Đặt ví dụ cạnh quy tắc:** người đọc nên dễ đối chiếu dòng bảng với tình huống cụ thể.
-- **Kiểm tra cả trường hợp âm:** ví dụ “không được phép” thường giúp xác định ranh giới quy tắc tốt hơn việc chỉ mô tả đường thành công.
-- **Giữ phiên bản và nguồn quyết định:** khi chính sách thay đổi, ghi nhận ai xác nhận và tạo phẩm nào cần cập nhật.
+- **One diagram, one main purpose:** do not cram conceptual models, infrastructure deployment, and operational flows into one figure if readers cannot tell them apart.
+- **Name elements using the Ubiquitous Language:** terms across diagrams, tables, examples, and source code should stay consistent within the same bounded context.
+- **State assumptions explicitly:** if multiplicity, ownership, or conditions are unconfirmed, mark them as hypotheses rather than presenting them as facts.
+- **Avoid excessive technical detail:** only add classes, tables, endpoints, or queues when required for the question being tested.
+- **Place examples next to rules:** readers should easily cross-check table rows with concrete situations.
+- **Test negative cases too:** “disallowed” examples often define rule boundaries better than happy paths alone.
+- **Track versions and decision sources:** when policies change, record who confirmed the change and which artifacts need updating.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-- **Vẽ sơ đồ trước khi hiểu thuật ngữ:** hình vẽ làm cho giả định trông có vẻ chắc chắn dù các khái niệm chưa được thống nhất.
-- **Coi sơ đồ class là mô hình miền hoàn chỉnh:** sơ đồ có thể chỉ phản ánh cấu trúc code mà không cho thấy quy tắc nghiệp vụ.
-- **Bảng quyết định thiếu trường hợp:** chỉ liệt kê đường phổ biến và bỏ qua ngưỡng, dữ liệu thiếu hoặc ngoại lệ.
-- **Các dòng trong bảng chồng lấn:** một tình huống có thể khớp nhiều quy tắc nhưng cho kết quả khác nhau mà không có ưu tiên rõ.
-- **Dùng từ mơ hồ trong điều kiện:** “khách tốt”, “đơn lớn”, “thanh toán hợp lệ” cần được định nghĩa bằng tiêu chí quan sát được.
-- **Chỉ dùng ví dụ thành công:** mô hình không được kiểm tra với dữ liệu sai, từ chối, hủy hoặc xử lý lại.
-- **Viết ví dụ không có kết quả quan sát:** Given–When–Then cần nêu kết quả cụ thể, không chỉ nhắc lại hành động.
-- **Để ví dụ và mô hình lệch nhau:** code đã thay đổi nhưng bảng quyết định hoặc tài liệu vẫn mô tả chính sách cũ.
-- **Nhầm kiểm thử với xác nhận nghiệp vụ:** test có thể chạy đúng theo code nhưng vẫn sai với mong muốn của doanh nghiệp nếu ví dụ ban đầu chưa được chuyên gia xác nhận.
-- **Tạo quá nhiều biểu diễn trùng lặp:** nhiều sơ đồ mô tả cùng một quy tắc nhưng không có nguồn cập nhật rõ ràng sẽ nhanh chóng mâu thuẫn.
+- **Drawing diagrams before understanding terminology:** visuals make assumptions look solid before concepts are even agreed upon.
+- **Treating a class diagram as a complete domain model:** diagrams may only reflect code structure without showing business rules.
+- **Decision tables with missing cases:** listing only common paths while omitting thresholds, missing data, or exceptions.
+- **Overlapping rows in a table:** a single case matches multiple rules yielding different outcomes without clear precedence.
+- **Using vague words in conditions:** terms like “good customer,” “large order,” or “valid payment” must be defined by observable criteria.
+- **Using only happy-path examples:** the model goes untested against invalid data, rejections, cancellations, or retries.
+- **Writing examples without observable outcomes:** Given–When–Then must state concrete results, not merely restate the action.
+- **Letting examples and the model drift apart:** code changes while decision tables or docs still describe old policies.
+- **Confusing passing tests with business validation:** tests may pass against the code yet still violate business intent if the original examples were never confirmed by experts.
+- **Creating too many duplicate representations:** multiple diagrams describing the same rule without a clear single source of updates quickly contradict one another.
 
-## 10. Checklist kiểm tra mô hình bằng biểu diễn
+## 10. Checklist for Validating Models with Representations
 
-Trước khi xem một mô hình là đủ rõ để triển khai, hãy kiểm tra:
+Before treating a model as clear enough for implementation, verify:
 
-- [ ] Các khái niệm và tên gọi được chuyên gia nghiệp vụ hiểu thống nhất.
-- [ ] Sơ đồ thể hiện đúng quan hệ và bội số đã được xác nhận.
-- [ ] Quyền sở hữu và vòng đời của các đối tượng quan trọng đã rõ.
-- [ ] Các trạng thái có ý nghĩa riêng và điều kiện chuyển trạng thái được mô tả.
-- [ ] Bảng quyết định bao phủ các tổ hợp điều kiện quan trọng.
-- [ ] Các dòng quyết định không mâu thuẫn hoặc chồng lấn ngoài ý muốn.
-- [ ] Giá trị biên, dữ liệu thiếu và ngoại lệ đã được xem xét.
-- [ ] Có ví dụ bình thường, ví dụ biên và phản ví dụ cho quy tắc quan trọng.
-- [ ] Given–When–Then mô tả kết quả quan sát được.
-- [ ] Những giả định chưa xác nhận được ghi lại cùng người phụ trách.
-- [ ] Sơ đồ, bảng, ví dụ, test và mã nguồn dùng cùng ngôn ngữ trong bounded context.
+- [ ] Concepts and names are understood consistently by domain experts.
+- [ ] Diagrams accurately show confirmed relationships and multiplicities.
+- [ ] Ownership and lifecycles of key objects are clear.
+- [ ] States have distinct meanings and transition conditions are documented.
+- [ ] Decision tables cover important condition combinations.
+- [ ] Decision rows do not contradict or overlap unintentionally.
+- [ ] Boundary values, missing data, and exceptions have been examined.
+- [ ] Normal examples, boundary examples, and counterexamples exist for key rules.
+- [ ] Given–When–Then scenarios describe observable outcomes.
+- [ ] Unverified assumptions are recorded alongside an owner.
+- [ ] Diagrams, tables, examples, tests, and code share the same language within the bounded context.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao mô hình miền cần được kiểm tra bằng nhiều loại biểu diễn?
-2. Sơ đồ mô hình miền giúp phát hiện những giả định nào về khái niệm và quan hệ?
-3. Khi nào nên dùng sơ đồ trạng thái thay vì sơ đồ trình tự?
-4. Bảng quyết định gồm những thành phần nào và giúp phát hiện trường hợp thiếu ra sao?
-5. Dấu `—` trong bảng quyết định có ý nghĩa gì?
-6. Vì sao cần kiểm tra cả ví dụ biên và phản ví dụ?
-7. Given–When–Then giúp biến cách hiểu nghiệp vụ thành kịch bản kiểm chứng như thế nào?
-8. Nếu một sơ đồ và một bảng quyết định đưa ra kết quả khác nhau, đội ngũ nên làm gì?
-9. Vì sao một test chạy thành công chưa đủ chứng minh mô hình đúng nghiệp vụ?
-10. Trong quy trình đặt hàng, bạn sẽ dùng sơ đồ, bảng quyết định và ví dụ nào để kiểm tra điều kiện xác nhận hoặc hủy đơn?
+1. Why does a domain model need to be validated using multiple kinds of representations?
+2. Which assumptions about concepts and relationships can a domain model diagram uncover?
+3. When should you use a state diagram instead of a sequence diagram?
+4. What components make up a decision table, and how does it uncover missing cases?
+5. What does the `—` symbol mean in a decision table?
+6. Why is it important to check both boundary examples and counterexamples?
+7. How does Given–When–Then turn business understanding into verifiable scenarios?
+8. If a diagram and a decision table yield different outcomes, what should the team do?
+9. Why is a passing test insufficient on its own to prove the model matches the business?
+10. In an ordering workflow, which diagram, decision table, and examples would you use to validate confirmation or cancellation conditions?
 
-## Kết luận
+## Conclusion
 
-Sơ đồ giúp mọi người nhìn thấy khái niệm, quan hệ, trạng thái và luồng phối hợp. Bảng quyết định làm rõ cách điều kiện dẫn đến kết quả. Ví dụ cụ thể kiểm tra xem mô hình có xử lý đúng tình huống bình thường, trường hợp biên và ngoại lệ hay không.
+Diagrams help everyone see concepts, relationships, states, and coordination flows. Decision tables clarify how conditions lead to outcomes. Concrete examples verify whether the model handles normal situations, boundary cases, and exceptions properly.
 
-Hãy bắt đầu từ câu hỏi nghiệp vụ cần làm rõ, chọn biểu diễn phù hợp, xác nhận từng giả định với chuyên gia và cập nhật mô hình cùng các ví dụ đã thống nhất. Khi sơ đồ, bảng quyết định và kịch bản cùng diễn đạt một ngôn ngữ và một bộ quy tắc, đội ngũ có cơ sở tốt hơn để triển khai, kiểm thử và thay đổi phần mềm an toàn.
+Start from the business question that needs clarity, choose the matching representation, verify each assumption with experts, and update the model together with agreed examples. When diagrams, decision tables, and scenarios all express the same language and rule set, the team gains a much stronger foundation for implementing, testing, and safely evolving the software.

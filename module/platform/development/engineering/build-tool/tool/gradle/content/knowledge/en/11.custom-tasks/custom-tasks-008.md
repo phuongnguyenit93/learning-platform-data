@@ -1,105 +1,106 @@
-# Xử lý thay đổi tệp bằng `InputChanges` cho task tăng dần trong Gradle
+# Handling File Changes with `InputChanges` for Incremental Tasks in Gradle
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and objectives
 
-Giả sử một task tùy chỉnh phải chuyển hàng nghìn file `.txt` thành file viết hoa, tạo mã Java từ schema hoặc xử lý từng tài nguyên. Ở lần chạy đầu, Gradle cần xử lý toàn bộ đầu vào. Khi người dùng chỉ sửa **một** file, nếu task luôn duyệt và xử lý lại tất cả file, build sẽ chậm dù công việc thực sự thay đổi rất ít.
+Suppose a custom task must convert thousands of `.txt` files to uppercase, generate Java code from schemas, or process individual assets. On the first run, Gradle needs to process all inputs. When a user edits just **one** file, if the task always iterates and reprocesses every file, builds become slow even though very little actual work changed.
 
-Gradle hỗ trợ hai tầng tối ưu khác nhau:
+Gradle supports two distinct optimization layers:
 
-1. **Up-to-date check (incremental build cơ bản):** Gradle so sánh trạng thái đầu vào/đầu ra đã khai báo; nếu không có thay đổi hợp lệ, **bỏ qua cả task action**, có thể hiện `UP-TO-DATE`.
-2. **Incremental task action:** khi task **phải chạy**, action nhận `org.gradle.work.InputChanges` để biết **những file cụ thể** có sự kiện `ADDED`, `MODIFIED` hoặc `REMOVED`, rồi chỉ xử lý phần cần thiết.
+1. **Up-to-date check (basic incremental build):** Gradle compares declared input/output states; if no valid changes exist, it **skips the entire task action**, potentially showing `UP-TO-DATE`.
+2. **Incremental task action:** when the task **must run**, the action receives `org.gradle.work.InputChanges` to inspect **which specific files** have `ADDED`, `MODIFIED`, or `REMOVED` events, processing only what is needed.
 
-Bài học tập trung vào tầng thứ hai. Bạn sẽ:
+This lesson focuses on the second layer. You will:
 
-- Khai báo input file/directory và output bằng **typed Gradle properties** cùng annotations.
-- Viết `@TaskAction` nhận tham số `InputChanges` do Gradle cung cấp.
-- Phân biệt `inputChanges.incremental == true` với `false` và xử lý được cả hai.
-- Xử lý chính xác file mới, thay đổi và bị xóa; giữ cấu trúc thư mục bằng `normalizedPath`.
-- Hiểu tác động của non-file input, output bị sửa/xóa, `--rerun-tasks`, đổi Gradle version và nguồn dữ liệu chưa có lịch sử.
-- Tự kiểm bằng lệnh chạy ở Bash và PowerShell, phân biệt incremental execution, `UP-TO-DATE`, build cache và configuration cache.
-- Tránh những lỗi làm task sai kết quả dù log “BUILD SUCCESSFUL”.
+- Declare file/directory inputs and outputs using **typed Gradle properties** and annotations.
+- Write a `@TaskAction` accepting the `InputChanges` parameter supplied by Gradle.
+- Distinguish `inputChanges.incremental == true` vs `false` and handle both cleanly.
+- Handle added, modified, and removed files accurately; preserve directory hierarchy via `normalizedPath`.
+- Understand the impact of non-file inputs, modified/deleted outputs, `--rerun-tasks`, Gradle version changes, and missing history.
+- Verify behavior with commands in Bash and PowerShell, distinguishing incremental execution, `UP-TO-DATE`, build cache, and configuration cache.
+- Avoid bugs that make a task produce wrong results despite logging "BUILD SUCCESSFUL".
 
-**Ý chính:** task tăng dần không có nghĩa “chỉ dùng `getFileChanges` là xong”. Trước tiên phải khai báo **tất cả input và output ảnh hưởng đến kết quả**; sau đó mới tối ưu phần xử lý thay đổi.
+**Core idea:** an incremental task does not mean "just call `getFileChanges` and you are done". First declare **all inputs and outputs that affect results**; only then optimize change processing.
 
-## 2. Mô hình hoạt động của Gradle
+## 2. How Gradle's model operates
 
 ```text
-Task đã đăng ký
+Registered task
       |
       v
-Gradle chụp/truy vết các @Input, @InputFiles/@InputDirectory,
-@OutputFile/@OutputDirectory và lịch sử từ lần thực thi trước
+Gradle snapshots/tracks @Input, @InputFiles/@InputDirectory,
+@OutputFile/@OutputDirectory, and history from prior execution
       |
-      +-- Input/output không thay đổi, điều kiện hợp lệ?
+      +-- Inputs/outputs unchanged, conditions valid?
       |         |
-      |         +-- Có --> Task UP-TO-DATE --> KHÔNG chạy @TaskAction
+      |         +-- Yes --> Task UP-TO-DATE --> SKIP @TaskAction
       |         |
-      |         +-- Không --> phải chạy task action
+      |         +-- No --> must run task action
       |                         |
       |                         v
-      |                Có đủ lịch sử và chỉ incremental file inputs đổi?
+      |                Sufficient history and only incremental file inputs changed?
       |                         |
       |                +--------+--------+
       |                |                 |
-      |                Có                Không
+      |               Yes                No
       |                |                 |
       |                v                 v
       |           isIncremental=true  isIncremental=false
-      |           Chỉ báo file đổi   Tất cả file hiện có
-      |           ADDED/MODIFIED/    được báo như ADDED
+      |           Report changed      All existing files
+      |           files only:         reported as ADDED
+      |           ADDED/MODIFIED/
       |           REMOVED
       |                |                 |
       |                +--------+--------+
       |                         v
-      |               Tạo/cập nhật/xóa output đúng cách
+      |               Create/update/delete outputs properly
       |                         |
       v                         v
- Gradle lưu thông tin cần cho lần kế tiếp
+ Gradle stores state needed for next run
 ```
 
-Sơ đồ trên mô tả logic; trong build bật build cache, Gradle còn có thể **khôi phục output từ cache mà không chạy action**. Thứ tự ưu tiên tối ưu do Gradle quyết định, không nên suy ra mọi lần output thay đổi đều đi qua `@TaskAction`.
+The diagram above illustrates the logic; in builds with the build cache enabled, Gradle can also **restore outputs from cache without running the action**. Optimization precedence is decided by Gradle, so never assume every output change goes through `@TaskAction`.
 
-**Phân biệt rõ:**
+**Clear distinction:**
 
-| Cơ chế | Dùng để làm gì? | Có gọi `@TaskAction` không? |
+| Mechanism | What is it for? | Calls `@TaskAction`? |
 | --- | --- | --- |
-| `UP-TO-DATE` | Task có input/output hợp lệ, không cần làm lại | Không |
-| Incremental execution | Task phải chạy, nhưng chỉ một phần file đổi | Có, `InputChanges.isIncremental() == true` |
-| Non-incremental execution | Task phải tái xử lý toàn bộ input file được báo | Có, `InputChanges.isIncremental() == false` |
-| Build cache (`FROM-CACHE`) | Tái sử dụng task outputs đã lưu theo fingerprints | Thường không |
-| Configuration cache | Tái sử dụng kết quả **configuration/task graph**, không phải output | Không quyết định riêng task action có chạy hay không |
+| `UP-TO-DATE` | Task has valid inputs/outputs, no rework needed | No |
+| Incremental execution | Task must run, yet only a subset of files changed | Yes, `InputChanges.isIncremental() == true` |
+| Non-incremental execution | Task must reprocess all reported input files | Yes, `InputChanges.isIncremental() == false` |
+| Build cache (`FROM-CACHE`) | Reuses stored task outputs matching fingerprints | Usually no |
+| Configuration cache | Reuses **configuration/task graph** results, not outputs | Does not independently decide whether task action runs |
 
-Task ở chế độ non-incremental **không phải** task làm sai; đó là nhánh hợp lệ khi Gradle không đủ dữ liệu để xác định tập file đổi.
+A task running in non-incremental mode is **not** broken; it is the valid fallback branch whenever Gradle lacks sufficient metadata to isolate changed files.
 
-## 3. API và annotations cần biết
+## 3. Essential APIs and annotations
 
-| API / annotation | Vai trò |
+| API / annotation | Role |
 | --- | --- |
-| `@TaskAction` trên method nhận `InputChanges` | Đánh dấu **incremental task action**; Gradle cung cấp đối tượng `InputChanges` khi chạy task |
-| `@Incremental` | Đánh dấu input file property có thể được hỏi danh sách thay đổi qua `getFileChanges(...)` |
-| `@InputDirectory` | DirectoryProperty là directory đầu vào được Gradle kiểm tra |
-| `@InputFiles` | FileCollection/collection file đầu vào; dùng khi source là tập file thay vì một directory |
-| `@SkipWhenEmpty` | Trên `@InputFiles` hoặc `@InputDirectory`, yêu cầu skip khi không có nguồn; annotation này **đã hàm ý incremental** |
-| `@PathSensitive(PathSensitivity.RELATIVE)` | Chuẩn hóa đường dẫn tương đối để fingerprint và `normalizedPath` ít phụ thuộc đường dẫn tuyệt đối |
-| `@OutputDirectory` | Khai báo thư mục output do task chịu trách nhiệm |
-| `@Input` | Khai báo input giá trị thông thường, ví dụ tùy chọn prefix hoặc mode |
-| `DirectoryProperty` | Provider có kiểu cho thư mục input/output, giữ identity ổn định |
-| `InputChanges.isIncremental()` | Cho biết có thể dùng thông tin thay đổi so với lần trước không |
-| `InputChanges.getFileChanges(inputDir)` | Trả các `FileChange` cho input đã đánh dấu incremental |
-| `FileChange.changeType` | `ADDED`, `MODIFIED` hoặc `REMOVED` |
-| `FileChange.file` | Tệp đang thay đổi; **có thể không tồn tại** ở trường hợp `REMOVED` |
-| `FileChange.normalizedPath` | Path đã chuẩn hóa theo `PathSensitivity` |
-| `FileChange.fileType` | Loại file, thường cần bỏ qua `FileType.DIRECTORY` khi chỉ xử lý file |
+| `@TaskAction` on method accepting `InputChanges` | Marks an **incremental task action**; Gradle supplies the `InputChanges` instance when running the task |
+| `@Incremental` | Marks an input file property eligible to be queried for change lists via `getFileChanges(...)` |
+| `@InputDirectory` | `DirectoryProperty` acting as an input directory checked by Gradle |
+| `@InputFiles` | `FileCollection`/collection of input files; used when sources are a file set rather than one directory |
+| `@SkipWhenEmpty` | On `@InputFiles` or `@InputDirectory`, requests skipping when no sources exist; **already implies incremental** |
+| `@PathSensitive(PathSensitivity.RELATIVE)` | Normalizes relative paths so fingerprints and `normalizedPath` avoid depending on absolute paths |
+| `@OutputDirectory` | Declares the output directory owned by the task |
+| `@Input` | Declares scalar/value inputs, such as prefix or mode options |
+| `DirectoryProperty` | Typed provider for input/output directories, maintaining stable identity |
+| `InputChanges.isIncremental()` | Indicates whether delta information against the previous run is available |
+| `InputChanges.getFileChanges(inputDir)` | Returns `FileChange` entries for an input marked incremental |
+| `FileChange.changeType` | `ADDED`, `MODIFIED`, or `REMOVED` |
+| `FileChange.file` | The changed file; **may not exist** in the `REMOVED` case |
+| `FileChange.normalizedPath` | Path normalized according to `PathSensitivity` |
+| `FileChange.fileType` | File type; typically ignore `FileType.DIRECTORY` when processing only files |
 
-Để `InputChanges.getFileChanges(...)` hoạt động, **tham số phải là đúng input file property** có annotation `@Incremental` hoặc `@SkipWhenEmpty`. Đừng truyền một `files(...)` mới tạo tùy ý từ đường dẫn tương tự: property cần có **identity ổn định** để Gradle khớp nó với metadata đã thu thập.
+For `InputChanges.getFileChanges(...)` to work, **the argument must be the exact input file property** annotated with `@Incremental` or `@SkipWhenEmpty`. Do not pass a newly created `files(...)` collection wrapping a similar path: the property needs a **stable identity** so Gradle matches it with collected metadata.
 
-**Giới hạn chữ ký:** chỉ nên có **một incremental task action** trong một task; method đó nhận **một tham số `InputChanges`**. Không tự gọi constructor `InputChanges`, không lấy `InputChanges` trong phase configuration, và không đưa nó vào `doLast { ... }` như tham số tùy ý. API nằm trong `org.gradle.work`, không nhầm với `org.gradle.api.tasks.incremental` của những ví dụ Gradle rất cũ.
+**Signature constraints:** there should be **only one incremental task action** per task; that method takes **one `InputChanges` parameter**. Never instantiate `InputChanges` yourself, retrieve `InputChanges` during configuration, or pass it arbitrarily into `doLast { ... }`. The API lives in `org.gradle.work`; do not confuse it with `org.gradle.api.tasks.incremental` from very old Gradle examples.
 
-## 4. Ví dụ độc lập: chuyển `.txt` sang chữ hoa theo từng file
+## 4. Standalone example: uppercasing `.txt` files incrementally
 
-Ví dụ dưới đây dùng **Gradle Groovy DSL**, không cần plugin bên ngoài, không yêu cầu code Java ứng dụng. Task `uppercaseIncremental` đọc các file dưới `inputs/`, ghi output tương ứng dưới `build/uppercase/`, có thể xử lý các thay đổi kể cả **xóa file**. Các file con giữ nguyên cấu trúc thư mục.
+The example below uses **Gradle Groovy DSL**, requires no external plugins, and needs no application Java code. Task `uppercaseIncremental` reads files under `inputs/`, writes corresponding outputs under `build/uppercase/`, and handles changes including **file deletions**. Subdirectory structure is preserved for nested files.
 
-### 4.1. Tạo cấu trúc
+### 4.1. Creating the structure
 
 ```text
 inputchanges-demo/
@@ -121,15 +122,15 @@ inputchanges-demo/
 rootProject.name = 'inputchanges-demo'
 ```
 
-`inputs/first.txt`, lưu dưới dạng UTF-8 với nội dung:
+`inputs/first.txt`, saved as UTF-8 with content:
 
 ```text
 hello gradle
 ```
 
-Có thể để một newline ở cuối file; không ảnh hưởng ý nghĩa ví dụ. Nếu repository đã có Gradle Wrapper, dùng Wrapper được commit. Nếu làm thư mục hoàn toàn mới, cần cài Gradle tạm để chạy `gradle wrapper` lần đầu rồi dùng `./gradlew` hoặc `.\gradlew.bat` cho các lệnh tiếp theo. Ví dụ phù hợp với Gradle hiện đại có `InputChanges` (API từ Gradle 5.4); dùng Wrapper và JDK phiên bản được Gradle tương ứng hỗ trợ.
+A trailing newline may be present; it does not alter the example's meaning. If the repository already has a Gradle Wrapper, use the committed Wrapper. In a brand-new folder, temporarily install Gradle to run `gradle wrapper` once, then use `./gradlew` or `.\gradlew.bat` for subsequent commands. The example suits modern Gradle supporting `InputChanges` (introduced in Gradle 5.4); use a compatible Wrapper and JDK version.
 
-### 4.2. Toàn bộ `build.gradle` chạy được
+### 4.2. Complete runnable `build.gradle`
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -169,18 +170,18 @@ abstract class UppercaseIncrementalTask extends DefaultTask {
         )
 
         inputChanges.getFileChanges(sourceDir).each { change ->
-            // Sự kiện directory không phải tệp văn bản cần chuyển đổi.
+            // Directory events are not text files to convert.
             if (change.fileType == FileType.DIRECTORY) {
                 return
             }
 
-            // Relative path tạo tên output ổn định theo inputDir.
+            // Relative path produces stable output names matching inputDir.
             String relativePath = change.normalizedPath
             File target = destinationDir.file(relativePath).get().asFile
 
             switch (change.changeType) {
                 case ChangeType.REMOVED:
-                    // Input đã bị xóa: không cố đọc change.file!
+                    // Input was deleted: do not try reading change.file!
                     if (target.exists() && !target.delete()) {
                         throw new GradleException(
                             "Cannot delete output: ${target}"
@@ -191,7 +192,7 @@ abstract class UppercaseIncrementalTask extends DefaultTask {
 
                 case ChangeType.ADDED:
                 case ChangeType.MODIFIED:
-                    // Input vẫn tồn tại: tạo/cập nhật đúng một output.
+                    // Input still exists: create/update exactly one output.
                     if (!target.parentFile.exists() &&
                             !target.parentFile.mkdirs()) {
                         throw new GradleException(
@@ -211,7 +212,7 @@ abstract class UppercaseIncrementalTask extends DefaultTask {
 
 tasks.register('uppercaseIncremental', UppercaseIncrementalTask) {
     group = 'learning'
-    description = 'Viết hoa các file văn bản theo thay đổi đầu vào'
+    description = 'Uppercase text files based on input changes'
 
     sourceDir.set(layout.projectDirectory.dir('inputs'))
     destinationDir.set(layout.buildDirectory.dir('uppercase'))
@@ -219,70 +220,70 @@ tasks.register('uppercaseIncremental', UppercaseIncrementalTask) {
 }
 ```
 
-**Những chi tiết không thể bỏ qua:**
+**Details you cannot overlook:**
 
-1. `@Incremental` + `@InputDirectory` cho Gradle biết `sourceDir` là **file input dùng để truy vấn thay đổi**, không chỉ một thư mục để task tự duyệt.
-2. `@PathSensitive(PathSensitivity.RELATIVE)` dùng đường dẫn tương đối từ input root. Ví dụ `inputs/nested/a.txt` tương ứng `build/uppercase/nested/a.txt`. Đường dẫn dưới root được Gradle chuẩn hóa, tránh mang đường dẫn tuyệt đối máy developer vào output mapping.
-3. `@OutputDirectory` để Gradle theo dõi output. Không ghi file vào `inputs/`, vì vừa sửa input vừa xử lý nó có thể tạo vòng cập nhật liên tục.
-4. `@Input` trên `prefix` bảo đảm khi tùy chọn này đổi, Gradle biết kết quả chuyển đổi có thể đổi **với mọi file**, không thể chỉ lấy file vừa sửa.
-5. Trong `REMOVED` dùng `normalizedPath` để tìm và **xóa output cũ**; không đọc `change.file.text` vì file nguồn có thể không tồn tại.
-6. Trong `ADDED` và `MODIFIED`, task chỉ xử lý file tương ứng; dùng `UTF-8` và `Locale.ROOT` để tránh hành vi khác nhau giữa môi trường ngôn ngữ và encoding.
-7. `DirectoryProperty` giữ đối tượng property ổn định; `getFileChanges(sourceDir)` nhận **chính property** đã gắn annotation.
-8. `tasks.register(...)` tạo task theo cơ chế lazy, không tự realize task lúc cấu hình build.
-9. Các file output đặt trong `layout.buildDirectory`; hãy coi thư mục `build/uppercase` là vùng output **chỉ do task này sở hữu**.
+1. `@Incremental` + `@InputDirectory` tells Gradle `sourceDir` is a **file input queried for changes**, not merely a directory walked manually by the task.
+2. `@PathSensitive(PathSensitivity.RELATIVE)` uses paths relative to the input root. For instance, `inputs/nested/a.txt` maps to `build/uppercase/nested/a.txt`. Paths under the root are normalized by Gradle, avoiding developer-machine absolute paths leaking into output mappings.
+3. `@OutputDirectory` lets Gradle track outputs. Never write files back into `inputs/`, as modifying inputs while processing them creates continuous update loops.
+4. `@Input` on `prefix` ensures that when this option changes, Gradle knows conversion results can change **for every file**, rather than only recently edited files.
+5. In `REMOVED`, use `normalizedPath` to locate and **delete stale outputs**; do not read `change.file.text` because the source file may no longer exist.
+6. In `ADDED` and `MODIFIED`, the task only processes the affected file; use `UTF-8` and `Locale.ROOT` to avoid behavioral differences across machine locales and encodings.
+7. `DirectoryProperty` maintains stable property identity; `getFileChanges(sourceDir)` receives the **exact annotated property**.
+8. `tasks.register(...)` creates the task lazily without realizing it during build configuration.
+9. Output files reside in `layout.buildDirectory`; treat `build/uppercase` as an output area **owned solely by this task**.
 
-**Phạm vi của ví dụ:** chỉ phù hợp với **text UTF-8**. Một file nhị phân bị đưa vào `inputs/` không nên xử lý bằng `getText` và `setText`; với build thật có thể dùng `FileTree` + input filtering hoặc kiểm tra extension/type trước khi chuyển đổi và khai báo đầy đủ logic đó. Cũng cần quy định rõ cách xử lý symlink, file permission và tên file không hợp lệ trên OS nếu dữ liệu có thể đến từ người dùng không tin cậy.
+**Scope of the example:** only suitable for **UTF-8 text**. A binary file placed in `inputs/` should not be handled with `getText` and `setText`; in real builds use `FileTree` + input filtering or check extensions/types before converting, declaring that logic fully. Also define clear policies for symlinks, file permissions, and OS-illegal filenames if data comes from untrusted users.
 
-## 5. Kịch bản kiểm chứng `ADDED`, `MODIFIED` và `REMOVED`
+## 5. Verification scenarios for `ADDED`, `MODIFIED`, and `REMOVED`
 
-Các kết quả dưới đây giả định mỗi lần chỉ thay đổi đúng file được nêu, dùng cùng phiên bản Gradle/đường dẫn build và không có process khác sửa output. `-q` ẩn phần lớn log Gradle để dễ nhìn dòng của task.
+Results below assume only the stated file changes per step, using the same Gradle version/build path without external processes modifying outputs. `-q` suppresses most Gradle logs to highlight task lines.
 
-### 5.1. Lần đầu: không có lịch sử -> chạy toàn bộ
+### 5.1. First run: no history -> full run
 
 ```bash
 ./gradlew -q uppercaseIncremental
 ```
 
-Các dòng do task in:
+Lines printed by task:
 
 ```text
 MODE=FULL
 ADDED: first.txt
 ```
 
-Đọc file:
+Read file:
 
 ```bash
 cat build/uppercase/first.txt
 ```
 
-Nội dung:
+Content:
 
 ```text
 HELLO GRADLE
 ```
 
-**Vì sao `MODE=FULL`?** Chưa có lịch sử thực thi để Gradle so sánh, nên `inputChanges.incremental == false`. Khi đó `getFileChanges(sourceDir)` báo **mọi file hiện có** như `ADDED`, dù người dùng chưa “thêm” chúng trong lượt chạy này.
+**Why `MODE=FULL`?** There is no prior execution history for Gradle to compare against, so `inputChanges.incremental == false`. In that case, `getFileChanges(sourceDir)` reports **every existing file** as `ADDED`, even though you did not "add" them in this invocation.
 
-Nếu source file có newline, output cũng chứa newline. Kết quả phía trên trình bày nội dung nhìn thấy, không ép câu trả lời chứa byte newline đặc biệt.
+If the source file had a trailing newline, the output does too. Displayed outputs above show visible text without enforcing special newline representation.
 
-### 5.2. Lần hai: không thay đổi -> task bị `UP-TO-DATE`
+### 5.2. Second run: unchanged -> task is `UP-TO-DATE`
 
 ```bash
 ./gradlew uppercaseIncremental --console=plain
 ```
 
-Gradle có thể in dòng tương tự:
+Gradle may print a line like:
 
 ```text
 > Task :uppercaseIncremental UP-TO-DATE
 ```
 
-**Không có** `MODE=INCREMENTAL` hay `ADDED`: Gradle **không gọi action**, nên không thể có một danh sách `getFileChanges` của lần này. Lệnh `-q` có thể không in gì khi task được bỏ qua; không hiểu “không in” là “task bị mất”.
+**Neither** `MODE=INCREMENTAL` nor `ADDED` appears: Gradle **skips the action**, so no `getFileChanges` list runs this time. `-q` may print nothing when the task is skipped; do not mistake "no output" for "task disappeared".
 
-### 5.3. Sửa đúng một file -> `MODIFIED`
+### 5.3. Editing a single file -> `MODIFIED`
 
-Trên Linux/macOS với Bash/zsh:
+On Linux/macOS with Bash/zsh:
 
 ```bash
 printf 'changed data\n' > inputs/first.txt
@@ -290,22 +291,22 @@ printf 'changed data\n' > inputs/first.txt
 cat build/uppercase/first.txt
 ```
 
-Dòng từ task (không bao gồm dòng do `cat`):
+Lines from task (excluding `cat` output):
 
 ```text
 MODE=INCREMENTAL
 MODIFIED: first.txt
 ```
 
-Nội dung output:
+Output content:
 
 ```text
 CHANGED DATA
 ```
 
-Gradle chỉ báo file có nội dung thay đổi; task không duyệt và chuyển đổi lại các file chưa đổi.
+Gradle reports only the file whose content changed; the task does not walk or reconvert unchanged files.
 
-### 5.4. Thêm file mới -> `ADDED`
+### 5.4. Adding a new file -> `ADDED`
 
 ```bash
 printf 'second\n' > inputs/second.txt
@@ -313,22 +314,22 @@ printf 'second\n' > inputs/second.txt
 cat build/uppercase/second.txt
 ```
 
-Dòng từ task:
+Lines from task:
 
 ```text
 MODE=INCREMENTAL
 ADDED: second.txt
 ```
 
-File mới có nội dung:
+New file content:
 
 ```text
 SECOND
 ```
 
-Task chỉ tạo `build/uppercase/second.txt`, vẫn giữ output `first.txt` hợp lệ từ lần trước.
+The task creates only `build/uppercase/second.txt`, leaving the valid `first.txt` output from earlier untouched.
 
-### 5.5. Xóa file nguồn -> `REMOVED` và xóa output tương ứng
+### 5.5. Deleting a source file -> `REMOVED` and deleting matching output
 
 ```bash
 rm inputs/second.txt
@@ -336,76 +337,76 @@ rm inputs/second.txt
 test ! -e build/uppercase/second.txt && echo 'Output removed'
 ```
 
-Các dòng do task in:
+Lines printed by task:
 
 ```text
 MODE=INCREMENTAL
 REMOVED: second.txt
 ```
 
-Dòng cuối do lệnh `test/echo` in:
+Last line printed by `test/echo`:
 
 ```text
 Output removed
 ```
 
-Nếu chỉ xử lý ADDED/MODIFIED mà bỏ qua `REMOVED`, file `second.txt` cũ vẫn nằm trong output, dễ bị đóng gói nhầm vào artifact. **Đây là lỗi logic rất thường gặp ở custom incremental task**.
+If you only handle `ADDED`/`MODIFIED` while ignoring `REMOVED`, the old `second.txt` remains inside outputs and risks getting packaged into artifacts by mistake. **This is a very common logic bug in custom incremental tasks**.
 
-### 5.6. Đổi non-file input -> Gradle phải xử lý toàn bộ
+### 5.6. Changing a non-file input -> Gradle must reprocess everything
 
-`prefix` được khai báo bằng `@Input` và ảnh hưởng đến mọi output. Chạy:
+`prefix` is declared with `@Input` and affects every output. Run:
 
 ```bash
 ./gradlew -q uppercaseIncremental -Pprefix=CI-
 cat build/uppercase/first.txt
 ```
 
-Phần stdout task kỳ vọng:
+Expected task stdout:
 
 ```text
 MODE=FULL
 ADDED: first.txt
 ```
 
-Nội dung file:
+File content:
 
 ```text
 CI-CHANGED DATA
 ```
 
-Dù nội dung `inputs/first.txt` không đổi so với lần trước, **giá trị `prefix` đổi** khiến Gradle không thể khẳng định chỉ một số file bị ảnh hưởng. Nó báo mọi source file hiện có là `ADDED` trong **non-incremental execution**. Khi quay lại default bằng cách bỏ `-Pprefix`, một lần xử lý toàn bộ có thể diễn ra nữa do input giá trị đổi ngược.
+Even though `inputs/first.txt` did not change since the prior run, **the `prefix` value changed**, so Gradle cannot guarantee only a subset of files is affected. It reports all existing source files as `ADDED` in a **non-incremental execution**. Returning to the default by omitting `-Pprefix` will trigger another full pass because the scalar input changed back.
 
-Đây là lý do bắt buộc khai báo **non-file inputs** có tác động tới output, thay vì đọc `System.getenv` hoặc `project.findProperty` trực tiếp trong task action mà Gradle không biết.
+This is why declaring **non-file inputs** affecting outputs is mandatory, rather than reading `System.getenv` or `project.findProperty` directly inside the task action behind Gradle's back.
 
-### 5.7. Xóa/sửa output hoặc yêu cầu chạy lại -> non-incremental
+### 5.7. Deleting/modifying outputs or forcing a rerun -> non-incremental
 
 ```bash
 ./gradlew -q uppercaseIncremental --rerun-tasks
 ```
 
-Lượt chạy này thường in:
+This run typically prints:
 
 ```text
 MODE=FULL
 ADDED: first.txt
 ```
 
-Tương tự, khi file output do task quản lý bị sửa/xóa ngoài Gradle, lần chạy kế tiếp có thể phải **rebuild toàn bộ** vì Gradle không thể suy ra mapping giữa thay đổi output tùy ý và từng input file.
+Similarly, when task-managed output files are altered/deleted outside Gradle, the next run may have to **rebuild everything** because Gradle cannot map arbitrary output edits back to individual input files.
 
-Theo hợp đồng incremental tasks của Gradle, khi chuyển sang non-incremental execution, Gradle xử lý việc loại bỏ **output cũ của task** trước khi action tái sinh kết quả. Action trong ví dụ chỉ cần đi qua tất cả đầu vào được báo `ADDED`; **không tự xóa tất cả output trong mọi lượt chạy incremental**, vì làm thế sẽ mất những file output hợp lệ tương ứng với input không đổi.
+Per Gradle's incremental task contract, when falling back to non-incremental execution, Gradle handles cleaning up **stale task outputs** before the action regenerates results. The action in the example simply iterates all inputs reported as `ADDED`; **do not manually wipe all outputs on every incremental run**, as doing so destroys valid outputs belonging to unchanged inputs.
 
-## 6. Thực hành trên Windows PowerShell
+## 6. Practicing on Windows PowerShell
 
-Các **Gradle task declarations không đổi** giữa Linux, macOS và Windows. Chỉ cú pháp shell và đường dẫn khi thao tác file khác nhau.
+**Gradle task declarations do not change** between Linux, macOS, and Windows. Only shell syntax and path notation when manipulating files differ.
 
-Tại root thư mục demo:
+At the demo root directory:
 
 ```powershell
 .\gradlew.bat -q uppercaseIncremental
 Get-Content build\uppercase\first.txt
 ```
 
-Để sửa file nguồn và chạy lại, có thể viết UTF-8 (không BOM) bằng .NET:
+To edit a source file and rerun, you can write UTF-8 (without BOM) using .NET:
 
 ```powershell
 [System.IO.File]::WriteAllText(
@@ -417,26 +418,26 @@ Get-Content build\uppercase\first.txt
 Get-Content build\uppercase\first.txt
 ```
 
-Phần log của task trong điều kiện có lịch sử hợp lệ:
+Task log output when valid history exists:
 
 ```text
 MODE=INCREMENTAL
 MODIFIED: first.txt
 ```
 
-Nội dung output tương ứng:
+Corresponding output content:
 
 ```text
 UPDATED ON WINDOWS
 ```
 
-Thêm file bằng `[IO.File]::WriteAllText(...)`; xóa bằng `Remove-Item inputs\second.txt`. Sau mỗi thay đổi, gọi `.\gradlew.bat -q uppercaseIncremental`. Trong Command Prompt, dùng `gradlew.bat` (không có `.\` nếu đang ở thư mục chứa script). Không dùng cú pháp `printf`, `rm` hoặc `BUILD_ID=x command` của Bash nguyên xi trong PowerShell.
+Add files via `[IO.File]::WriteAllText(...)`; delete via `Remove-Item inputs\second.txt`. After each change, invoke `.\gradlew.bat -q uppercaseIncremental`. In Command Prompt, use `gradlew.bat` (without `.\` when inside the script directory). Do not paste Bash syntax like `printf`, `rm`, or `BUILD_ID=x command` verbatim into PowerShell.
 
-**Lưu ý ký tự xuống dòng:** Windows thường dùng CRLF, Linux/macOS thường dùng LF. Vì `getText`, `toUpperCase`, `setText` **không thay đổi newline**, output giữ kiểu newline của nguồn. Hai file có nội dung nhìn thấy giống nhau nhưng bytes LF/CRLF khác vẫn có thể tạo `MODIFIED`. Nếu ứng dụng coi LF và CRLF tương đương, cân nhắc `@NormalizeLineEndings` hoặc bước chuẩn hóa output được tài liệu hóa, nhưng đừng âm thầm biến đổi dữ liệu ngoài yêu cầu.
+**Line ending note:** Windows typically uses CRLF while Linux/macOS use LF. Because `getText`, `toUpperCase`, and `setText` **do not alter newlines**, outputs keep the source's newline style. Two files with identical visible text yet differing LF/CRLF bytes will still trigger `MODIFIED`. If your application treats LF and CRLF as equivalent, consider `@NormalizeLineEndings` or a documented output normalization step, rather than silently transforming data beyond requirements.
 
-## 7. Vì sao phải có `@Incremental` hoặc `@SkipWhenEmpty`?
+## 7. Why is `@Incremental` or `@SkipWhenEmpty` required?
 
-Một task có `@InputDirectory` hoặc `@InputFiles`, `@OutputDirectory` và `@TaskAction` **chưa đủ** để hỏi `getFileChanges(...)` từng file trong incremental action. Property cần annotation:
+Having `@InputDirectory` or `@InputFiles`, `@OutputDirectory`, and `@TaskAction` **is not enough** to query `getFileChanges(...)` per file in an incremental action. The property needs an annotation:
 
 ```groovy
 @Incremental
@@ -445,7 +446,7 @@ Một task có `@InputDirectory` hoặc `@InputFiles`, `@OutputDirectory` và `@
 abstract DirectoryProperty getSourceDir()
 ```
 
-`@Incremental` cho Gradle biết file input đó có thể phân tích thay đổi để task action sử dụng. Nếu không có, `getFileChanges(sourceDir)` có thể không hợp lệ cho property này. Nếu bạn cần skip khi không có nguồn:
+`@Incremental` informs Gradle that this file input can be analyzed for deltas for the task action to consume. Without it, `getFileChanges(sourceDir)` may be invalid for that property. If you want to skip when no sources exist:
 
 ```groovy
 @SkipWhenEmpty
@@ -454,13 +455,13 @@ abstract DirectoryProperty getSourceDir()
 abstract DirectoryProperty getSourceDir()
 ```
 
-`@SkipWhenEmpty` **hàm ý `@Incremental`** theo API; không cần đặt cả hai chỉ để yêu cầu truy vết file changes. Khi tất cả input file properties mang `@SkipWhenEmpty` đều rỗng, task thường có outcome `NO-SOURCE` và không chạy action. Trong ví dụ chính chọn `@Incremental` để có thể quan sát cả nhánh không có sự kiện; với pipeline không có source thì `@SkipWhenEmpty` thường hợp hơn.
+`@SkipWhenEmpty` **implies `@Incremental`** per the API; you do not need both just to request change tracking. When all input file properties carrying `@SkipWhenEmpty` are empty, the task normally finishes with `NO-SOURCE` without running the action. The main example picks `@Incremental` so the empty-events branch can also be observed; for source-less pipelines, `@SkipWhenEmpty` is usually better.
 
-**Không dùng `@Input` cho DirectoryProperty khi mục tiêu là snapshot nội dung file:** `@Input` dùng cho giá trị; đối với file content phải khai báo `@InputFile`/`@InputFiles`/`@InputDirectory` phù hợp. File chỉ tham gia dưới dạng chuỗi đường dẫn không đảm bảo Gradle kiểm tra thay đổi nội dung.
+**Do not use `@Input` on `DirectoryProperty` when intending to snapshot file contents:** `@Input` is for values; for file contents you must declare `@InputFile`/`@InputFiles`/`@InputDirectory` accordingly. Treating files merely as path strings does not ensure Gradle checks content changes.
 
-### 7.1. Khi đầu vào là `ConfigurableFileCollection`
+### 7.1. When the input is `ConfigurableFileCollection`
 
-Một task có thể nhận file từ nhiều nguồn:
+A task can receive files from multiple sources:
 
 ```groovy
 import org.gradle.api.file.ConfigurableFileCollection
@@ -478,65 +479,65 @@ abstract class MultiSourceTask extends DefaultTask {
     @TaskAction
     void process(InputChanges changes) {
         changes.getFileChanges(sources).each { change ->
-            // Xử lý change.file, change.changeType, change.normalizedPath.
+            // Handle change.file, change.changeType, change.normalizedPath.
         }
     }
 }
 ```
 
-Đây là **trích đoạn giải thích API**, chưa phải task production hoàn chỉnh: cần khai báo output, logic mapping/xóa output và những imports khác trong class. `InputChanges.getFileChanges(FileCollection)` hỗ trợ `ConfigurableFileCollection` khi property được đánh dấu incremental. Nếu các file đến từ nhiều root có đường dẫn giống nhau, phải giải quyết **output name collisions**; không được mặc định mọi `normalizedPath` là duy nhất khi thay đổi root/sensitivity.
+This is an **API explanation snippet**, not a complete production task: it still needs output declarations, mapping/output-deletion logic, and remaining imports inside the class. `InputChanges.getFileChanges(FileCollection)` supports `ConfigurableFileCollection` when the property is marked incremental. If files come from multiple roots with matching relative paths, resolve **output name collisions**; never assume every `normalizedPath` is unique across different roots/sensitivities.
 
-### 7.2. Nhiều input properties
+### 7.2. Multiple input properties
 
-Có thể có một `@InputFiles` chứa Java files và một `@InputFiles` chứa JSON schemas; mỗi property phải có annotation/phạm vi thích hợp, và action có thể gọi `getFileChanges` **cho từng property riêng**. Nếu một input **không incremental** đổi, Gradle có thể chuyển cả task sang `isIncremental=false`, chứ không cho bạn danh sách thay đổi đáng tin của phần còn lại.
+You can have one `@InputFiles` holding Java files and another `@InputFiles` holding JSON schemas; each property must have proper annotations/scopes, and the action can call `getFileChanges` **for each property separately**. If a **non-incremental** input changes, Gradle can fall back the entire task to `isIncremental=false`, rather than giving you reliable change lists for the remaining inputs.
 
-Không trộn hai loại file khác nhau vào một collection rồi dùng `.endsWith(...)` ngầm để dự đoán role nếu việc phân loại cần tính ổn định. Tên property và output mapping phải nói rõ loại dữ liệu nào tạo ra file nào.
+Avoid mixing two distinct kinds of files into one collection and guessing roles via `.endsWith(...)` if stability matters. Property names and output mappings should clearly express which data produces which files.
 
-## 8. `PathSensitivity` và `normalizedPath` quyết định tính đúng đắn
+## 8. `PathSensitivity` and `normalizedPath` determine correctness
 
-`normalizedPath` là path do Gradle tạo dựa trên chiến lược chuẩn hóa đầu vào, **không đơn giản là `change.file.absolutePath`**.
+`normalizedPath` is a path constructed by Gradle from the input normalization strategy, **not simply `change.file.absolutePath`**.
 
-| Chiến lược | Ý nghĩa | Khi nên xem xét |
+| Strategy | Meaning | When to consider |
 | --- | --- | --- |
-| `PathSensitivity.RELATIVE` | So sánh relative path, bỏ phần root tuyệt đối | Thường phù hợp cho thư mục input có cấu trúc lồng |
-| `PathSensitivity.NAME_ONLY` | Quan tâm tên file, không phân biệt cây thư mục đầy đủ | Chỉ phù hợp khi tên file đủ để nhận diện, tránh va chạm |
-| `PathSensitivity.NONE` | Không coi file path là thành phần quan trọng của fingerprint | Khi output hoàn toàn không phụ thuộc tên/path input |
-| `PathSensitivity.ABSOLUTE` | Path tuyệt đối ảnh hưởng fingerprint | Chỉ khi đường dẫn thực sự là phần kết quả; ít portable |
+| `PathSensitivity.RELATIVE` | Compares relative paths, stripping absolute roots | Usually fits nested input directory structures |
+| `PathSensitivity.NAME_ONLY` | Cares only about filename, ignoring full directory tree | Only suitable when filenames suffice uniquely without collisions |
+| `PathSensitivity.NONE` | Does not treat file path as a significant fingerprint component | When output is completely independent of input name/path |
+| `PathSensitivity.ABSOLUTE` | Absolute path affects fingerprint | Only when exact path is part of result; low portability |
 
-Ví dụ có:
+Suppose we have:
 
 ```text
 inputs/a/info.txt
 inputs/b/info.txt
 ```
 
-Nếu output yêu cầu giữ hai nhánh `a` và `b`, hãy dùng `RELATIVE`. Dùng `NAME_ONLY` rồi ghi `outputDir.file(change.normalizedPath)` có thể làm hai input khác nhau cùng trỏ vào một output `info.txt`, gây ghi đè hoặc xóa nhầm. `NONE` có thể báo một lần sửa như cặp `ADDED` + `REMOVED` thay vì `MODIFIED` theo hợp đồng `getFileChanges`; vì thế logic xử lý file cần chấp nhận tập sự kiện thực tế do Gradle báo.
+If outputs must preserve branches `a` and `b`, use `RELATIVE`. Using `NAME_ONLY` and writing `outputDir.file(change.normalizedPath)` makes two distinct inputs map to the same `info.txt` output, causing overwrites or accidental deletions. `NONE` can report an edit as an `ADDED` + `REMOVED` pair instead of `MODIFIED` per `getFileChanges` semantics; thus file-handling logic must accept whatever valid event sequence Gradle emits.
 
-**Đừng xem normalizedPath là path tuyệt đối hoặc URL.** Với task sinh artifact, dùng `DirectoryProperty.file(relativePath)` và đảm bảo output thuộc thư mục task sở hữu. Trong môi trường nhiều root, cần chiến lược tên ổn định và không collision. Với nội dung không tin cậy, validate đường dẫn/traversal và không để task ghi ngoài output root.
+**Do not treat `normalizedPath` as an absolute path or URL.** For artifact-producing tasks, use `DirectoryProperty.file(relativePath)` and ensure outputs stay inside the task-owned directory. In multi-root setups, ensure a stable, collision-free naming strategy. For untrusted inputs, validate path traversal and prevent writes outside the output root.
 
-## 9. Xử lý `REMOVED` và đổi tên tệp
+## 9. Handling `REMOVED` and file renames
 
-Gradle cung cấp **ba loại thay đổi**:
+Gradle provides **three change types**:
 
-- `ChangeType.ADDED`: một file hiện có trong snapshot mới nhưng không tương ứng snapshot trước, hoặc **toàn bộ file** khi chạy non-incremental.
-- `ChangeType.MODIFIED`: file tồn tại ở cả hai snapshot nhưng metadata/contents được theo dõi thay đổi theo normalization.
-- `ChangeType.REMOVED`: file có trong snapshot trước nhưng không còn trong snapshot mới.
+- `ChangeType.ADDED`: a file present in the new snapshot without a counterpart in the previous snapshot, or **all files** in a non-incremental run.
+- `ChangeType.MODIFIED`: a file existing in both snapshots whose tracked metadata/contents changed per normalization.
+- `ChangeType.REMOVED`: a file present in the previous snapshot and no longer present in the new snapshot.
 
-**Không có `ChangeType.RENAMED`.** Khi người dùng đổi tên `a.txt` thành `b.txt`, Gradle thường báo `REMOVED: a.txt` và `ADDED: b.txt`. Task phải **xóa output cũ** và tạo output mới theo đường dẫn mới. Nếu lỡ chỉ xử lý `MODIFIED`, artifact sau nhiều lần đổi tên sẽ tích lũy file rác.
+**There is no `ChangeType.RENAMED`.** When a user renames `a.txt` to `b.txt`, Gradle typically reports `REMOVED: a.txt` and `ADDED: b.txt`. The task must **delete the stale output** and create the new output at the new path. If you mistakenly handle only `MODIFIED`, artifacts will accumulate junk files across renames.
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```groovy
-// Sai: change.file có thể đã bị xóa!
+// Wrong: change.file may already be deleted!
 if (change.changeType == ChangeType.REMOVED) {
     println change.file.text
 }
 ```
 
-Sửa:
+Fix:
 
 ```groovy
-// Đúng hướng: mapping path cũ -> output cũ, không đọc input đã xóa.
+// Right direction: map old path -> old output, never read deleted input.
 if (change.changeType == ChangeType.REMOVED) {
     File stale = destinationDir.file(change.normalizedPath).get().asFile
     if (stale.exists() && !stale.delete()) {
@@ -545,82 +546,82 @@ if (change.changeType == ChangeType.REMOVED) {
 }
 ```
 
-Đoạn trên **cần các property/imports và context từ task đầy đủ ở phần 4**. Sau khi xóa file, có thể còn thư mục output rỗng. Có thể dọn thư mục trống nằm **bên trong output root** bằng logic riêng, nhưng không xóa thư mục mà task khác đang sở hữu hoặc xóa cả build root theo phản xạ.
+The snippet above **requires the properties/imports and context from the full task in section 4**. After deleting a file, empty output directories may remain. You can prune empty directories **inside the output root** with custom logic, but never delete directories owned by another task or reflexively delete the entire build root.
 
-## 10. Những trường hợp khiến `isIncremental == false`
+## 10. Cases that cause `isIncremental == false`
 
-Task action phải xử lý được trạng thái **không thể phân tích incremental**. Những lý do thường gặp:
+A task action must handle states where **incremental analysis is unavailable**. Common causes:
 
-| Tình huống | Điều Gradle có thể quyết định |
+| Situation | What Gradle may decide |
 | --- | --- |
-| Lần chạy đầu tiên, không có execution history | `false`, tất cả file hiện có báo `ADDED` |
-| Chạy bằng Gradle version khác so với lịch sử trước | Có thể không tái sử dụng lịch sử task, phải chạy full |
-| `--rerun-tasks` | Bỏ qua tối ưu up-to-date, incremental action nhận thông tin non-incremental |
-| Input giá trị `@Input` đổi, ví dụ `prefix` | Mọi output có thể bị ảnh hưởng, phải xử lý lại |
-| Một file input **không** đánh dấu incremental đổi | Không đủ cơ sở xác định tập thay đổi an toàn, thường full |
-| Output file/thư mục do task quản lý bị sửa hoặc thiếu | Trạng thái output không khớp lịch sử; Gradle phải tạo lại |
-| Tiêu chí `upToDateWhen` tùy chỉnh trả `false` | Task bị yêu cầu làm lại, không có danh sách change incremental đáng tin |
-| Xóa `build/`/clean, đổi vị trí checkout với lịch sử không phù hợp | Thiếu lịch sử/output trước đó, full |
+| First run, no execution history | `false`, all existing files reported as `ADDED` |
+| Running with a different Gradle version than prior history | May not reuse task history, forces full run |
+| `--rerun-tasks` | Bypasses up-to-date optimization, incremental action receives non-incremental info |
+| Scalar `@Input` changed, e.g., `prefix` | Any output may be affected, must reprocess all |
+| A file input **not** marked incremental changed | Insufficient basis to isolate safe deltas, usually full |
+| Task-managed output files/directories modified or missing | Output state mismatches history; Gradle must regenerate |
+| Custom `upToDateWhen` predicate returns `false` | Task forced to redo work without reliable incremental delta list |
+| Deleted `build/`/clean, or moved checkout with incompatible history | Prior history/outputs missing, full |
 
-Khi `isIncremental=false`, lời gọi `getFileChanges(sourceDir)` **không có nghĩa danh sách “file được thêm mới từ filesystem”**. Nó trả về toàn bộ file input hiện tại với `ChangeType.ADDED` để task có thể rebuild đầy đủ.
+When `isIncremental=false`, calling `getFileChanges(sourceDir)` **does not mean a list of "files newly added to the filesystem"**. It returns all current input files with `ChangeType.ADDED` so the task can perform a complete rebuild.
 
-**Output cleanup:** tài liệu Gradle về incremental tasks mô tả Gradle tự loại bỏ output cũ khi task chạy non-incrementally. Vì thế ví dụ chính không tự `deleteRecursively()` output ở mọi lần chạy. Nếu task còn tạo dữ liệu ngoài `@OutputDirectory`, Gradle không thể bảo vệ hoặc dọn dẹp dữ liệu không khai báo; đây là dấu hiệu cần sửa model outputs chứ không phải thêm lệnh xóa tùy ý.
+**Output cleanup:** Gradle's incremental task docs describe Gradle automatically removing stale outputs when a task runs non-incrementally. That is why the main example does not call `deleteRecursively()` on outputs on every run. If a task writes data outside `@OutputDirectory`, Gradle cannot protect or clean undeclared data; that signals a broken output model rather than a need for arbitrary delete calls.
 
-## 11. Incremental execution không thay cho quản lý task inputs/outputs
+## 11. Incremental execution does not replace managing task inputs/outputs
 
-### 11.1. Đừng đọc file ngầm ngoài property đã khai báo
+### 11.1. Never read hidden files outside declared properties
 
 ```groovy
-// Anti-pattern: Gradle chỉ thấy sourceDir, nhưng task còn đọc file khác.
+// Anti-pattern: Gradle only sees sourceDir, yet task reads another file.
 def extraRules = file('/home/alice/custom-rules.txt').text
 ```
 
-Nếu output phụ thuộc `custom-rules.txt` mà task không khai báo file là input, Gradle có thể coi task `UP-TO-DATE` sai hoặc chạy incremental khi lẽ ra phải full. Giải pháp: đưa rule file vào `RegularFileProperty` với `@InputFile`, hoặc đưa checksum/content đã xác định vào `@Input`, tùy nội dung và ngữ nghĩa. Nếu rule file ảnh hưởng **tất cả file**, thay đổi rule thường yêu cầu **full rebuild**, không chỉ xử lý một source file.
+If outputs depend on `custom-rules.txt` yet the task fails to declare it as an input, Gradle can wrongly mark the task `UP-TO-DATE` or run incrementally when a full rebuild is needed. Fix: place the rules file in an `@InputFile RegularFileProperty`, or put a deterministic checksum/content into `@Input`, depending on semantics. If the rules file affects **every file**, changing rules normally requires a **full rebuild**, not just reprocessing one source file.
 
-### 11.2. Không lấy dữ liệu từ `Project` trong task action khi cần configuration cache
+### 11.2. Avoid reading from `Project` in task actions for configuration cache compatibility
 
-Trong task action, tránh đọc `project.file(...)`, `project.findProperty(...)` hoặc tự duyệt task/project model. Tập trung vào **input properties của task**. Cấu hình file paths/Providers trong `tasks.register { ... }`; task đọc property đã được inject/wire khi thực thi. Đây cũng là cơ sở để task dễ kiểm thử và cấu hình cache tương thích hơn.
+Inside task actions, avoid reading `project.file(...)`, `project.findProperty(...)`, or traversing task/project models. Stick to **task input properties**. Configure file paths/Providers inside `tasks.register { ... }`; the task reads injected/wired properties at execution time. This also makes the task easier to test and compatible with the configuration cache.
 
-### 11.3. Đăng ký output đầy đủ và không dùng chung tùy tiện
+### 11.3. Register all outputs and avoid arbitrary sharing
 
-Nếu hai task cùng khai báo một `@OutputDirectory` rồi cùng ghi file, Gradle khó xác định ai sở hữu output, làm suy yếu incremental/build cache và có thể xảy ra race. Hãy phân vùng thư mục output theo task, hoặc thiết kế producer/consumer rõ ràng. Cũng đừng cho task vừa dùng `@InputDirectory` vừa ghi ngay dưới directory input, vì một lần sinh output sẽ trở thành **input change của chính nó**.
+If two tasks both declare the same `@OutputDirectory` and write files into it, Gradle cannot determine output ownership, breaking incremental/build caching and risking races. Partition output directories by task, or design explicit producer/consumer wiring. Also never make a task both use `@InputDirectory` and write right back into that input directory, because producing outputs becomes an **input change to itself**.
 
-### 11.4. Không dựa vào thứ tự các `FileChange`
+### 11.4. Do not rely on `FileChange` iteration order
 
-`InputChanges.getFileChanges(...)` cung cấp iterable các sự kiện; không coi thứ tự liệt kê là contract nghiệp vụ, nhất là khi có nhiều file hoặc directory lồng nhau. Nếu thứ tự xử lý tác động đến nội dung chung, phải thiết kế thứ tự deterministic hoặc thay mô hình incremental thành tổng hợp có kiểm soát.
+`InputChanges.getFileChanges(...)` provides an iterable of events; never treat enumeration order as a business contract, especially across many files or nested directories. If processing order affects combined contents, enforce deterministic sorting or switch from incremental updates to controlled aggregation.
 
-Trong demo, mỗi file input tạo một output độc lập nên thứ tự xử lý không ảnh hưởng kết quả. Các ví dụ stdout chỉ dự đoán thứ tự khi **một file duy nhất thay đổi**.
+In the demo, each input file produces one independent output, so processing order does not affect results. Sample stdout predictions only anticipate order when **a single file changes**.
 
-## 12. Khi nào nên và không nên dùng `InputChanges`?
+## 12. When should and shouldn't you use `InputChanges`?
 
-**Rất phù hợp:**
+**Great fit:**
 
-- Mỗi `.proto`/schema tạo một file mã nguồn độc lập và mapping có thể xác định.
-- Mỗi file asset tạo một asset được tối ưu hóa, giữ cùng relative path.
-- Mỗi tài liệu Markdown tạo một file HTML tương ứng và dễ xóa khi tài liệu nguồn bị xóa.
-- Tập file lớn, thời gian xử lý mỗi file đáng kể, chỉ một số ít file đổi giữa các lần build.
+- Each `.proto`/schema generates one independent source file with a deterministic mapping.
+- Each asset file produces one optimized asset preserving relative paths.
+- Each Markdown document renders one corresponding HTML file that is easy to delete when the source is removed.
+- Large file sets with non-trivial per-file processing cost where only a few files change between builds.
 
-**Cần thận trọng hoặc full rebuild có thể hợp lý hơn:**
+**Use caution or prefer full rebuilds when:**
 
-- Một file thay đổi làm ảnh hưởng đến **mọi** output, ví dụ index toàn cục hoặc bundle chứa tất cả source.
-- Xử lý phụ thuộc thứ tự, nội dung các file liên quan lẫn nhau, hoặc output tạo từ tổng hợp N file.
-- Số file rất nhỏ, chi phí snapshot/mapping/cleanup lớn hơn chi phí làm lại.
-- Task dùng công cụ bên ngoài có side effect, trạng thái không deterministic hoặc không mô tả được outputs.
-- Build từ file thay đổi theo thời gian, network hay môi trường mà không thể khai báo thành input có thể fingerprint.
+- One changed file affects **all** outputs, e.g., a global index or a single bundle combining all sources.
+- Processing depends on ordering, cross-file references, or outputs aggregated from N files.
+- File count is tiny, making snapshot/mapping/cleanup overhead exceed simply reprocessing everything.
+- Task invokes external tools with side effects, non-deterministic state, or indescribable outputs.
+- Build depends on time, network, or environment variables that cannot be modeled as fingerprintable inputs.
 
-Với task tổng hợp một file từ nhiều nguồn, có thể dùng `InputChanges` để biết phần nào đổi nhưng vẫn cần **tính lại toàn bộ output**; tối ưu hóa partial chỉ đúng nếu thuật toán có thể cập nhật an toàn. Đừng tối ưu trước khi đo thời gian và xác định chính xác dependency dữ liệu.
+For tasks aggregating one file from many sources, you may use `InputChanges` to detect whether anything changed while still **recomputing the entire output**; partial updates are only safe if the algorithm handles incremental mutations accurately. Never optimize prematurely before measuring time and mapping data dependencies.
 
-## 13. Ghép output Provider sang task khác
+## 13. Wiring output Providers to downstream tasks
 
-Với Gradle, một pipeline mạnh hơn “task A chạy trước B” là **task B nhận provider của output task A**. Ví dụ có task tạo ra một directory và một task tiêu thụ nó, ta có thể nối các file properties trong configuration để Gradle suy ra dependency:
+In Gradle, a stronger pipeline than "task A runs before B" is **task B receives the provider of task A's output**. For instance, with a task producing a directory and a downstream consumer, wire file properties during configuration so Gradle infers the dependency:
 
 ```groovy
-// Trích đoạn minh họa trong cùng build.gradle với class ở phần 4.
+// Illustrative excerpt in the same build.gradle as the class in section 4.
 def transform = tasks.named('uppercaseIncremental', UppercaseIncrementalTask)
 
 tasks.register('listTransformedFiles') {
-    // Đây chỉ là ví dụ đọc output; task production nên dùng typed input
-    // để khai báo chính xác dữ liệu tiêu thụ và khả năng caching.
+    // This is just an output-reading demo; production tasks should use typed inputs
+    // to accurately declare consumed data and caching.
     dependsOn(transform)
     doLast {
         println "Output directory: ${transform.get().destinationDir.get().asFile}"
@@ -628,106 +629,106 @@ tasks.register('listTransformedFiles') {
 }
 ```
 
-Đoạn code này là **minh họa mối quan hệ đơn giản**, không phải ví dụ được khuyến nghị cho task production vì `doLast` truy cập task provider/project model. Với task thực tế, hãy tạo task type có `@InputDirectory DirectoryProperty` và kết nối:
+This code is a **simple relationship illustration**, not recommended for production tasks because `doLast` accesses task provider/project model state. In real tasks, create a task type with `@InputDirectory DirectoryProperty` and wire:
 
 ```groovy
-// Ý tưởng wiring: consumer có property "inputDir" với @InputDirectory.
+// Wiring concept: consumer has an "inputDir" property with @InputDirectory.
 consumer.inputDir.set(transform.flatMap { it.destinationDir })
 ```
 
-`flatMap` từ `TaskProvider` tới `DirectoryProperty` giữ metadata producer; Gradle có thể suy ra dependency cần thiết khi consumer được chọn. Tên `consumer` ở đây là đối tượng/task consumer đã được định nghĩa trong build logic của dự án; **không phải đoạn code độc lập**. Với demo `listTransformedFiles`, chỉ dùng nó để hiểu `dependsOn`, không dùng làm mẫu configuration-cache task action.
+`flatMap` from `TaskProvider` to `DirectoryProperty` preserves producer metadata; Gradle infers the needed dependency whenever the consumer is selected. `consumer` here stands for a consumer object/task defined in your project's build logic; **not a standalone snippet**. Use the `listTransformedFiles` demo only to understand `dependsOn`, not as a template for configuration-cache task actions.
 
-**Lựa chọn:** nếu một consumer cần artifact output, ưu tiên input/output Provider; nếu cần thực hiện prerequisite có side effect không mô hình hóa bằng file, `dependsOn` tường minh vẫn có chỗ dùng.
+**Choice:** if a consumer needs output artifacts, prefer input/output Providers; if you need a prerequisite with side effects not modeled as files, explicit `dependsOn` still has its place.
 
-## 14. Đo hiệu quả, test và debug
+## 14. Benchmarking, testing, and debugging
 
-### 14.1. Bảng lệnh chẩn đoán
+### 14.1. Diagnostic commands table
 
-| Câu hỏi | Lệnh |
+| Question | Command |
 | --- | --- |
-| Gradle dùng phiên bản nào? | `./gradlew --version` |
-| Task có trong build không? | `./gradlew tasks --all` |
-| Task lần hai có `UP-TO-DATE` không? | `./gradlew uppercaseIncremental --console=plain` |
-| Vì sao task chạy lại? | `./gradlew uppercaseIncremental --info` |
-| Muốn cố tình thử non-incremental? | `./gradlew uppercaseIncremental --rerun-tasks` |
-| Có thể reuse configuration không? | Chạy hai lần `./gradlew uppercaseIncremental --configuration-cache` |
-| Muốn xem dạng hiển thị task graph mà không chạy action? | `./gradlew uppercaseIncremental --dry-run` |
+| Which Gradle version is running? | `./gradlew --version` |
+| Is the task in the build? | `./gradlew tasks --all` |
+| Is the task `UP-TO-DATE` on the second run? | `./gradlew uppercaseIncremental --console=plain` |
+| Why did the task rerun? | `./gradlew uppercaseIncremental --info` |
+| Want to intentionally force non-incremental? | `./gradlew uppercaseIncremental --rerun-tasks` |
+| Can configuration be reused? | Run twice `./gradlew uppercaseIncremental --configuration-cache` |
+| Want to preview the task graph without running actions? | `./gradlew uppercaseIncremental --dry-run` |
 
-**Không trộn nhầm các công cụ:** `--dry-run` không thực thi action nên **không thể kiểm tra `InputChanges`**; `--rerun-tasks` làm non-incremental nên **không dùng để chứng minh phần xử lý từng file**; `--info` hữu ích để Gradle giải thích lý do không up-to-date.
+**Do not mix up these tools:** `--dry-run` does not execute actions so it **cannot test `InputChanges`**; `--rerun-tasks` forces non-incremental mode so **do not use it to verify per-file delta processing**; `--info` helps Gradle explain why a task was not up-to-date.
 
-### 14.2. Kịch bản kiểm thử tối thiểu cho task tăng dần
+### 14.2. Minimum test scenarios for an incremental task
 
-1. **Clean build:** tạo input file rồi chạy task lần đầu; `isIncremental=false`, tất cả đầu vào được xử lý.
-2. **No change:** chạy lần hai; task được skip nếu metadata/output hợp lệ.
-3. **Modify:** sửa một file trong nhiều file; chỉ output tương ứng đổi, output khác giữ nguyên.
-4. **Add:** thêm source mới; có output mới mà không rebuild những output cũ.
-5. **Remove:** xóa source; output tương ứng được xóa, không còn file stale.
-6. **Rename:** đổi tên source; output cũ biến mất, output mới xuất hiện.
-7. **Non-file property:** đổi `-Pprefix`; mọi source được tái xử lý (full).
-8. **Output corruption:** sửa hoặc xóa output ngoài Gradle; chạy lại để xác nhận task rebuild, không giữ artifact sai.
-9. **Different OS:** chạy cùng repo trên Windows/Linux/macOS để kiểm tra encoding, path, case sensitivity và permission.
-10. **Cache compatibility:** bật `--configuration-cache` và kiểm tra task action không truy cập project state trái quy tắc; build cache là phép thử riêng.
+1. **Clean build:** create input files and run the task first time; `isIncremental=false`, all inputs processed.
+2. **No change:** run a second time; task is skipped if metadata/outputs remain valid.
+3. **Modify:** edit one file among many; only its output changes, other outputs stay untouched.
+4. **Add:** add a new source; new output appears without rebuilding old outputs.
+5. **Remove:** delete a source; matching output is deleted, no stale files remain.
+6. **Rename:** rename a source; old output disappears, new output appears.
+7. **Non-file property:** change `-Pprefix`; all sources reprocessed (full).
+8. **Output corruption:** edit or delete output outside Gradle; rerun to confirm task rebuilds rather than keeping broken artifacts.
+9. **Different OSes:** run the same repo on Windows/Linux/macOS to verify encoding, paths, case sensitivity, and permissions.
+10. **Cache compatibility:** enable `--configuration-cache` and ensure task actions avoid illegal project state access; build cache is a separate check.
 
-Tập trung xác minh **nội dung output và tính đúng khi xóa file**, không chỉ dựa vào số dòng log. Sử dụng thư mục test riêng tránh làm hỏng nguồn sản xuất.
+Focus on verifying **output contents and accurate deletion handling**, not just counting log lines. Use isolated test directories to avoid corrupting production sources.
 
-### 14.3. Khi muốn có unit/integration test thật
+### 14.3. Writing real unit/integration tests
 
-Đối với task reusable đóng gói thành **binary plugin** hoặc convention plugin, có thể viết test bằng **Gradle TestKit**: tạo project tạm, chạy task, sửa/đổi tên/xóa file, chạy lại, kiểm tra task outcome và nội dung file output sau mỗi lần. TestKit giúp bảo vệ behavior của task khi nâng Gradle/Java và bắt lỗi “stale outputs” mà demo chạy tay dễ bỏ qua.
+For reusable tasks packaged in a **binary plugin** or convention plugin, write tests with **Gradle TestKit**: create a temporary project, run the task, edit/rename/delete files, rerun, and assert task outcomes and output file contents after each step. TestKit protects task behavior across Gradle/Java upgrades and catches "stale outputs" bugs that manual demos easily miss.
 
-Nếu logic xử lý mỗi file phức tạp, tách thuật toán ra khỏi Gradle API thành class thuần Java/Kotlin và unit test riêng; task `@TaskAction` chỉ điều phối InputChanges + file I/O. Việc này giữ mô hình build dễ đọc và tiết kiệm chi phí kiểm thử.
+If per-file processing logic is complex, extract the algorithm out of Gradle APIs into plain Java/Kotlin classes and unit-test them separately; `@TaskAction` merely orchestrates `InputChanges` + file I/O. This keeps the build model readable and reduces testing cost.
 
-## 15. Các lỗi thường gặp
+## 15. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `getFileChanges` báo lỗi property không incremental | Thiếu `@Incremental`/`@SkipWhenEmpty` hoặc truyền không đúng property | Đánh dấu `@InputFiles`/`@InputDirectory` phù hợp, truyền đúng property |
-| Task luôn `MODE=FULL` | Mỗi lần chạy đều thiếu lịch sử, đổi input giá trị, output bị sửa, `--rerun-tasks`, hoặc non-incremental input đổi | Dùng `--info` và kiểm tra output ownership, inputs, Gradle version |
-| Task không chạy khi file không đổi | Gradle đã đánh dấu `UP-TO-DATE` | Đây là tối ưu đúng; không dùng task log làm điều kiện kiểm thử duy nhất |
-| Đổi nội dung file mà task không chạy | File không được khai báo input, hoặc task snapshot/normalization sai | Dùng đúng `@InputDirectory`/`@InputFiles` và file property |
-| Xóa input nhưng output vẫn tồn tại | Bỏ qua `ChangeType.REMOVED` | Dùng `normalizedPath` tìm và xóa output cũ |
-| Task lỗi `FileNotFoundException` khi remove | Đọc `change.file` cho `REMOVED` | Không mở file đã xóa; chỉ dùng path của nó để xóa output |
-| Đổi tên input làm tích lũy file cũ | Không xử lý cả remove/add | Kiểm tra mapping và output cleanup |
-| Output bị mất của file không đổi | Task tự xóa cả outputDir trong lần incremental | Chỉ sửa/xóa output được `getFileChanges` báo; rebuild toàn bộ khi non-incremental |
-| Hai input khác folder ghi chung một output | `PathSensitivity.NAME_ONLY` hoặc mapping không duy nhất | Dùng `RELATIVE`, xác định namespace cho từng root |
-| Không thấy `MODIFIED` mà thấy remove/add | Dùng `PathSensitivity.NONE` hoặc path normalization khiến identity đổi | Đọc `getFileChanges` như change events, xử lý add/remove đúng |
-| File rỗng/không có source | `@InputDirectory` trỏ directory thiếu, hoặc task không thiết kế nhánh no-source | Xác định required input, cân nhắc `@SkipWhenEmpty` và `NO-SOURCE` |
-| Task hoạt động local nhưng CI khác | Đường dẫn tuyệt đối, default charset, locale, file path case, JDK/Gradle version khác | Dùng Gradle Wrapper, UTF-8, `Locale.ROOT`, relative paths, multi-OS CI |
-| Task `UP-TO-DATE` dù flag ảnh hưởng output đổi | Flag chưa có `@Input` | Thêm typed Property + `@Input`, nối Provider từ `-P`/Gradle properties |
-| Build cache tái sử dụng output không đúng | Input/output hoặc side effect chưa được mô tả đủ | Hoàn thiện task contract, kiểm tra cacheability trước khi bật `@CacheableTask` |
-| Configuration cache lỗi | Task action truy cập `Project`/Gradle model hoặc dữ liệu ngoài contract | Chuyển sang typed task inputs/outputs, sửa theo configuration cache report |
+| `getFileChanges` complains property is not incremental | Missing `@Incremental`/`@SkipWhenEmpty` or wrong property passed | Mark `@InputFiles`/`@InputDirectory` appropriately, pass the exact property |
+| Task always prints `MODE=FULL` | Every run lacks history, scalar input changed, outputs modified, `--rerun-tasks`, or non-incremental input changed | Run with `--info` and verify output ownership, inputs, Gradle version |
+| Task does not run when files are unchanged | Gradle marked it `UP-TO-DATE` | Expected optimization; never rely on task logs as sole test proof |
+| Edited file contents yet task does not run | File not declared as input, or wrong task snapshot/normalization | Use proper `@InputDirectory`/`@InputFiles` and file properties |
+| Deleted input yet output remains | Ignored `ChangeType.REMOVED` | Use `normalizedPath` to find and delete stale outputs |
+| Task throws `FileNotFoundException` on remove | Read `change.file` during `REMOVED` | Never open deleted files; only use path to delete output |
+| Renaming inputs accumulates old files | Missing remove/add handling | Verify mapping and output cleanup |
+| Unchanged files lose their outputs | Task deletes entire outputDir during incremental runs | Update/delete only outputs reported by `getFileChanges`; rebuild fully when non-incremental |
+| Two inputs in different folders overwrite one output | `PathSensitivity.NAME_ONLY` or non-unique mapping | Use `RELATIVE`, namespace each root distinctly |
+| Saw remove/add instead of `MODIFIED` | Used `PathSensitivity.NONE` or normalization changed identity | Treat `getFileChanges` as change events, handle add/remove properly |
+| Empty/missing source files | `@InputDirectory` points to missing directory, or no no-source branch | Check required input, consider `@SkipWhenEmpty` and `NO-SOURCE` |
+| Task works locally yet differs on CI | Absolute paths, default charset, locale, filename casing, JDK/Gradle version differences | Use Gradle Wrapper, UTF-8, `Locale.ROOT`, relative paths, multi-OS CI |
+| Task stays `UP-TO-DATE` even when output-affecting flag changes | Flag lacks `@Input` | Add typed Property + `@Input`, wire Provider from `-P`/Gradle properties |
+| Build cache reuses incorrect output | Incomplete input/output or side effect modeling | Complete task contract, verify cacheability before enabling `@CacheableTask` |
+| Configuration cache fails | Task action accesses `Project`/Gradle model or out-of-contract data | Switch to typed task inputs/outputs, fix per configuration cache report |
 
-## 16. Checklist nghiệm thu
+## 16. Acceptance checklist
 
-- **Input file property** có `@InputFiles` hoặc `@InputDirectory`, thêm `@Incremental` hoặc `@SkipWhenEmpty` và path sensitivity phù hợp.
-- **Output property** có `@OutputFile`/`@OutputDirectory`, task sở hữu riêng path đầu ra.
-- **Non-file inputs** ảnh hưởng kết quả có `@Input`, không đọc ngầm trong action.
-- **Action** nhận đúng một tham số `InputChanges` và dùng `getFileChanges` trên chính property đã khai báo.
-- **`ADDED`/`MODIFIED`:** tạo hoặc cập nhật đúng output; **`REMOVED`:** xóa output stale mà không đọc file đã xóa.
-- **`isIncremental=false`:** có thể rebuild toàn bộ, không giả định mọi thay đổi đều là từng file riêng lẻ.
-- **Path mapping** deterministic, không collision, không hardcode absolute path.
-- **Encoding/locale** không phụ thuộc máy; dùng Gradle Wrapper/JDK tương thích.
-- **Không có side effect ẩn** như ghi ngoài output dir, sửa input, lấy network/random/secret không khai báo.
-- **Test đầy đủ**: lần đầu, không đổi, sửa, thêm, xóa, đổi tên, đổi non-file input, hỏng output và build sạch trên CI.
-- **Hiểu rõ các lớp cache**: `UP-TO-DATE`, incremental processing, build cache và configuration cache không giống nhau.
+- **Input file property** has `@InputFiles` or `@InputDirectory`, plus `@Incremental` or `@SkipWhenEmpty` and suitable path sensitivity.
+- **Output property** has `@OutputFile`/`@OutputDirectory`, with the task owning its output paths exclusively.
+- **Non-file inputs** affecting results carry `@Input`, never read implicitly in the action.
+- **Action** accepts exactly one `InputChanges` parameter and calls `getFileChanges` on the declared property itself.
+- **`ADDED`/`MODIFIED`:** creates or updates matching output; **`REMOVED`:** deletes stale output without reading the deleted file.
+- **`isIncremental=false`:** can rebuild completely, never assuming every change arrives per file.
+- **Path mapping** is deterministic, collision-free, and free of hardcoded absolute paths.
+- **Encoding/locale** are machine-independent; compatible Gradle Wrapper/JDK used.
+- **No hidden side effects** such as writing outside output dir, mutating inputs, or reading undeclared network/random/secrets.
+- **Thoroughly tested**: first run, no change, modify, add, delete, rename, non-file input change, corrupted output, and clean CI build.
+- **Clear understanding of cache layers**: `UP-TO-DATE`, incremental processing, build cache, and configuration cache are distinct.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- `InputChanges` tối ưu **bên trong một task đang được thực thi**, không thay thế up-to-date check.
-- `@Incremental`/`@SkipWhenEmpty` đánh dấu **file input** cho phép xem sự kiện thay đổi qua `getFileChanges`.
-- `isIncremental=true`: dùng danh sách `ADDED`/`MODIFIED`/`REMOVED` để cập nhật đúng phần output. `false`: xem mọi input file như `ADDED` để rebuild toàn bộ.
-- `REMOVED` phải xóa output cũ; không đọc file đã bị xóa. Rename thường là remove + add.
-- `@Input` giá trị và `@OutputDirectory` quyết định Gradle có thể phát hiện thay đổi đúng không.
-- `@PathSensitive(RELATIVE)` giúp output mapping theo cấu trúc thư mục, nhưng vẫn cần tránh va chạm nếu nhiều nguồn.
-- Cấu hình task bằng `tasks.register` và Provider; để action chỉ dùng typed task properties nhằm phù hợp configuration cache.
-- Bắt đầu bằng tính **đúng**, đo performance rồi mới tối ưu incremental.
+- `InputChanges` optimizes **inside an executing task**, without replacing up-to-date checks.
+- `@Incremental`/`@SkipWhenEmpty` mark **file inputs** enabling change event inspection via `getFileChanges`.
+- `isIncremental=true`: use `ADDED`/`MODIFIED`/`REMOVED` lists to update matching outputs. `false`: treat all input files as `ADDED` for a full rebuild.
+- `REMOVED` must delete stale outputs; never read deleted files. Renames usually appear as remove + add.
+- `@Input` values and `@OutputDirectory` determine whether Gradle detects changes accurately.
+- `@PathSensitive(RELATIVE)` maps outputs following directory hierarchy, though collisions across multiple roots must still be avoided.
+- Configure tasks via `tasks.register` and Providers; keep actions using only typed task properties for configuration cache compatibility.
+- Start with **correctness**, measure performance, and then optimize incrementally.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Advanced Tasks: Incremental tasks](https://docs.gradle.org/current/userguide/custom_tasks.html#incremental_tasks): ví dụ `InputChanges`, `@Incremental`, nguyên nhân non-incremental, các kịch bản ADD/MODIFY/REMOVE.
-- [Gradle — InputChanges API](https://docs.gradle.org/current/javadoc/org/gradle/work/InputChanges.html): hợp đồng `isIncremental` và `getFileChanges`.
-- [Gradle — FileChange API](https://docs.gradle.org/current/javadoc/org/gradle/work/FileChange.html): `changeType`, `normalizedPath`, `fileType` và `file`.
-- [Gradle — SkipWhenEmpty API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/SkipWhenEmpty.html): `NO-SOURCE`, điều kiện sử dụng và tính incremental ngầm định.
-- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task inputs/outputs và custom task design.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_builds.html): đầu vào, đầu ra, path normalization, up-to-date.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): cache task outputs và cacheability.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): cache của configuration/task graph và các giới hạn đối với task action.
+- [Gradle — Advanced Tasks: Incremental tasks](https://docs.gradle.org/current/userguide/custom_tasks.html#incremental_tasks): `InputChanges` examples, `@Incremental`, causes of non-incremental runs, ADD/MODIFY/REMOVE scenarios.
+- [Gradle — InputChanges API](https://docs.gradle.org/current/javadoc/org/gradle/work/InputChanges.html): `isIncremental` and `getFileChanges` contracts.
+- [Gradle — FileChange API](https://docs.gradle.org/current/javadoc/org/gradle/work/FileChange.html): `changeType`, `normalizedPath`, `fileType`, and `file`.
+- [Gradle — SkipWhenEmpty API](https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/SkipWhenEmpty.html): `NO-SOURCE`, usage conditions, and implicit incrementality.
+- [Gradle — Implementing Custom Tasks](https://docs.gradle.org/current/userguide/implementing_custom_tasks.html): task inputs/outputs and custom task design.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_builds.html): inputs, outputs, path normalization, up-to-date.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): caching task outputs and cacheability.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): configuration/task graph caching and constraints on task actions.

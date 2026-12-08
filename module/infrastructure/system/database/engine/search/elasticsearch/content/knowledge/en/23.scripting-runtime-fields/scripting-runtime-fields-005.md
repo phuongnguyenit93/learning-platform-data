@@ -1,41 +1,41 @@
-# Khai báo runtime_mappings cho từng yêu cầu tìm kiếm
+# Declaring runtime_mappings Per Search Request
 
-## 1. Mục tiêu và bối cảnh
+## 1. Goal and Context
 
-Bài thuộc chương **Script và trường tính toán** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Khi lập chỉ mục dữ liệu, đôi khi ta chưa biết hết nhu cầu phân tích hoặc cần thử một trường dẫn xuất trước khi quyết định thay đổi mapping và pipeline ingest. Một ví dụ quen thuộc là tính tổng tiền của đơn hàng từ số lượng và đơn giá, nhóm thời điểm theo thứ trong tuần, chuẩn hóa một giá trị cũ hoặc trích xuất thuộc tính từ cấu trúc document.
+This lesson belongs to the **Scripting and Computed Fields** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. When indexing data, sometimes we do not yet know all analytical requirements or need to test a derived field before deciding to change mappings and ingest pipelines. A familiar example is calculating order line totals from quantity and unit price, grouping timestamps by day of the week, normalizing legacy values, or extracting attributes from a document structure.
 
-Elasticsearch hỗ trợ **runtime fields**: các trường được tính khi truy vấn thay vì lưu sẵn trong inverted index hoặc doc values. Với Search API, có thể khai báo trường runtime ngay trong phần **runtime_mappings** của từng request. Trường này chỉ tồn tại trong ngữ cảnh request đó, nên phù hợp để khám phá dữ liệu, thử công thức hoặc phục vụ một báo cáo riêng mà chưa cần thay đổi mapping của index.
+Elasticsearch supports **runtime fields**: fields computed at query time rather than pre-stored in an inverted index or doc values. With the Search API, runtime fields can be declared directly in the **`runtime_mappings`** section of each request. Such a field exists only within the scope of that request, making it ideal for exploring data, testing formulas, or serving an ad-hoc report without altering the index mapping.
 
-Bài này tập trung vào request-level runtime_mappings, cách viết Painless script, kiểm tra giá trị thiếu, sử dụng trường runtime trong query/sort/aggregation và đánh giá chi phí thực thi.
+This lesson focuses on request-level `runtime_mappings`, writing Painless scripts, checking for missing values, using runtime fields in queries/sorting/aggregations, and evaluating execution cost.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích runtime field và phạm vi tồn tại của runtime_mappings trong Search API.
-2. Khai báo runtime field với type, script, params và emit.
-3. Truy cập field qua doc values và xử lý document thiếu giá trị.
-4. Dùng runtime field trong query, sort, aggregation và fields response.
-5. Phân biệt runtime_mappings cấp request với runtime mapping cấp index.
-6. So sánh runtime field, script_fields và field được index sẵn.
-7. Đánh giá chi phí Painless, script compilation, heap và latency.
-8. Thiết kế ví dụ tính toán an toàn, có kiểu dữ liệu rõ ràng.
-9. Tích hợp request vào Java/Spring Boot.
-10. Xác định khi nào nên chuyển trường runtime thành field được tính ở ingest hoặc index time.
+1. Explain runtime fields and the lifetime of `runtime_mappings` in the Search API.
+2. Declare a runtime field with `type`, `script`, `params`, and `emit`.
+3. Access fields via doc values and handle documents with missing values.
+4. Use runtime fields in queries, sorting, aggregations, and response `fields`.
+5. Distinguish request-level `runtime_mappings` from index-level runtime mappings.
+6. Compare runtime fields, `script_fields`, and pre-indexed fields.
+7. Evaluate Painless cost, script compilation, heap, and latency.
+8. Design safe calculation examples with explicit data types.
+9. Integrate requests into Java/Spring Boot.
+10. Determine when to promote a runtime field to an ingest-time or index-time computed field.
 
-> **Nguyên tắc:** runtime_mappings cho phép bổ sung một trường tính toán trong đúng một search request. Nó giúp thử nghiệm nhanh và tránh thay đổi index, nhưng script phải chạy khi Elasticsearch cần giá trị đó. Nếu một trường được dùng thường xuyên để lọc, sắp xếp hoặc tổng hợp trên tập dữ liệu lớn, hãy cân nhắc index sẵn giá trị.
+> **Principle:** `runtime_mappings` allows adding a computed field within a single search request. It enables rapid experimentation and avoids altering indices, but the script must run whenever Elasticsearch needs that value. If a field is used frequently for filtering, sorting, or aggregating over large datasets, consider pre-indexing the value.
 
-## 2. Runtime field là gì?
+## 2. What Is a Runtime Field?
 
-Runtime field là field được đánh giá tại query time. Elasticsearch chạy script cho document cần giá trị và phát ra một hoặc nhiều giá trị theo type đã khai báo.
+A runtime field is a field evaluated at query time. Elasticsearch executes a script for documents requiring the value and emits one or more values matching the declared `type`.
 
-Một runtime field có thể giúp:
+A runtime field can help:
 
-- Tạo field dẫn xuất mà không reindex dữ liệu.
-- Thử schema hoặc công thức trước khi đưa vào mapping chính thức.
-- Chuẩn hóa dữ liệu không đồng nhất trong lúc tìm kiếm.
-- Ghi đè cách diễn giải một field hiện có trong phạm vi truy vấn.
-- Dùng cùng một giá trị tính toán cho query, sort, aggregation và response fields.
+- Create derived fields without reindexing data.
+- Test schemas or formulas before promoting them to official mappings.
+- Normalize heterogeneous data at search time.
+- Override how an existing field is interpreted within the scope of a query.
+- Reuse the same computed value across queries, sorting, aggregations, and response `fields`.
 
-Ví dụ, document lưu số lượng và đơn giá:
+For example, a document stores quantity and unit price:
 
 ~~~json
 {
@@ -45,44 +45,44 @@ Ví dụ, document lưu số lượng và đơn giá:
 }
 ~~~
 
-Ta có thể tính tổng dòng hàng:
+We can compute the line total:
 
 \[
 line\_total = quantity \times unit\_price
 \]
 
-Nếu cần thử báo cáo trong một request, không cần bổ sung field line_total vào từng document. Ta khai báo runtime field và để Elasticsearch tính khi chạy request.
+If you need to test a report in a single request, there is no need to add `line_total` to every document. Declare a runtime field and let Elasticsearch compute it while running the request.
 
-### 2.1. Runtime field không phải field được index
+### 2.1. A runtime field is not an indexed field
 
-Runtime field không được ghi vào inverted index như keyword/text field thông thường. Giá trị được tính khi truy vấn cần đến nó. Vì vậy:
+Runtime fields are not written to an inverted index like regular keyword/text fields. Values are computed when a query needs them. Therefore:
 
-- Không làm tăng index size theo cách của một field được index sẵn.
-- Không cần reindex chỉ để thêm định nghĩa runtime field.
-- Có thể tốn CPU và tăng latency vì script được thực thi trong quá trình tìm kiếm.
-- Không thể mặc định có cùng hiệu năng với field được index và có doc values.
-- Giá trị runtime không xuất hiện trong _source của document gốc.
+- It does not increase index size in the way a pre-indexed field does.
+- Reindexing is not needed just to add a runtime field definition.
+- It can consume CPU and increase latency because the script executes during search.
+- It cannot be assumed to match the performance of an indexed field with doc values.
+- Runtime values do not appear in the original document's `_source`.
 
-### 2.2. Sơ đồ xử lý
+### 2.2. Processing flow
 
 ~~~mermaid
 flowchart TD
     REQ["Search request"] --> MAP["runtime_mappings"]
     MAP --> SCRIPT["Painless script + params"]
-    DOC["Document đã index"] --> INPUT["doc values / _source"]
+    DOC["Indexed document"] --> INPUT["doc values / _source"]
     INPUT --> SCRIPT
     SCRIPT --> EMIT["emit(value)"]
     EMIT --> USE["query / sort / aggregation / fields"]
     USE --> RESP["Search response"]
 ~~~
 
-Runtime field chỉ được tính khi có phần request cần đọc giá trị. Ví dụ dùng nó trong aggregation có thể khiến script chạy trên nhiều document phù hợp; chỉ lấy field runtime trong response của top hits thường có phạm vi thực thi nhỏ hơn.
+A runtime field is evaluated only when a part of the request needs to read its value. For example, using it in an aggregation may run the script across many matching documents; retrieving the runtime field only in the response for top hits generally has a smaller execution scope.
 
-## 3. runtime_mappings trong Search API
+## 3. runtime_mappings in the Search API
 
-Đặt runtime_mappings ở cấp cao nhất của search request, cùng cấp với query, sort, aggs, fields và size.
+Place `runtime_mappings` at the top level of a search request, alongside `query`, `sort`, `aggs`, `fields`, and `size`.
 
-Cấu trúc tổng quát:
+General structure:
 
 ~~~http
 GET /my-index/_search
@@ -104,37 +104,37 @@ GET /my-index/_search
 }
 ~~~
 
-Một field definition thường có:
+A field definition typically includes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Tên field | Tên runtime field mà query có thể tham chiếu |
-| type | Kiểu dữ liệu của giá trị được emit |
-| script.source | Mã Painless tạo giá trị |
-| script.params | Tham số thay đổi theo request |
-| format | Định dạng cho runtime field kiểu date khi cần |
-| on_script_error | Chính sách xử lý lỗi script nếu được cấu hình |
+| Field name | Name of the runtime field that queries can reference |
+| `type` | Data type of emitted values |
+| `script.source` | Painless code producing values |
+| `script.params` | Request-varying parameters |
+| `format` | Format for `date`-typed runtime fields when needed |
+| `on_script_error` | Script error handling policy if configured |
 
-Trong phần lớn trường hợp, ta chỉ cần type, script.source và có thể thêm script.params.
+In most cases, only `type`, `script.source`, and optionally `script.params` are needed.
 
-### 3.1. Cùng cấu trúc với runtime mapping
+### 3.1. Same structure as mapping-level runtime fields
 
-Định nghĩa trong runtime_mappings của request sử dụng cùng dạng field definition với runtime section ở index mapping. Khác biệt chính là phạm vi:
+Definitions in a request's `runtime_mappings` use the same field definition format as the `runtime` section in an index mapping. The primary difference is scope:
 
-- runtime_mappings: chỉ áp dụng cho search request hiện tại.
-- mappings.runtime: định nghĩa runtime field trong mapping của index, có hiệu lực cho các truy vấn trên index đó.
+- `runtime_mappings`: applies only to the current search request.
+- `mappings.runtime`: defines runtime fields in the index mapping, active across queries against that index.
 
-Không cần sửa mapping index để thử request-level runtime field.
+You do not need to modify the index mapping to try a request-level runtime field.
 
-### 3.2. Trường runtime cùng tên với field đã index
+### 3.2. A runtime field sharing a name with an indexed field
 
-Runtime field khai báo trong request có thể dùng cùng tên với field trong mapping. Khi đó định nghĩa runtime trong request được ưu tiên trong phạm vi request và che khuất giá trị field đã map.
+A runtime field declared in a request can use the same name as a field in the mapping. In that case, the request's runtime definition takes precedence within the scope of that request and shadows the mapped field's value.
 
-Đây là khả năng hữu ích khi kiểm tra một cách diễn giải khác, nhưng cũng là nguồn lỗi khó phát hiện. Tránh đặt tên trùng trong truy vấn nghiệp vụ thông thường. Nếu cố ý override, hãy đặt tên rõ trong code review và test để biết query đang đọc giá trị nào.
+This is useful when testing an alternative interpretation, but it can also cause hard-to-spot bugs. Avoid reusing existing field names in normal business queries. If you intentionally override one, document it clearly in code reviews and tests so it is clear which value the query reads.
 
-## 4. Chuẩn bị index thực hành
+## 4. Preparing the Hands-On Index
 
-Ta dùng ví dụ đơn hàng. Index lưu dữ liệu gốc như số lượng, đơn giá, trạng thái và thời gian tạo. Trường tổng tiền chưa được lưu.
+We will use an orders example. The index stores raw data such as quantity, unit price, status, and creation time. The line total field is not stored yet.
 
 ~~~http
 PUT /orders-runtime-lab
@@ -171,7 +171,7 @@ PUT /orders-runtime-lab
 }
 ~~~
 
-Nạp dữ liệu mẫu:
+Load sample data:
 
 ~~~http
 POST /orders-runtime-lab/_bulk?refresh=wait_for
@@ -189,13 +189,13 @@ POST /orders-runtime-lab/_bulk?refresh=wait_for
 {"order_id":"ORD-1006","tenant_id":"tenant-a","status":"paid","category":"audio","unit_price":350000,"created_at":"2026-11-06T11:10:00Z"}
 ~~~
 
-Document ORD-1006 không có quantity. Ví dụ này giúp kiểm tra việc xử lý field thiếu. Document ORD-1005 có quantity bằng 0; giá trị bằng 0 khác với giá trị không tồn tại.
+Document `ORD-1006` has no `quantity`. This example tests handling missing fields. Document `ORD-1005` has `quantity` equal to `0`; a value of `0` is distinct from an absent value.
 
-## 5. Viết Painless script và emit giá trị
+## 5. Writing Painless Scripts and Emitting Values
 
-Runtime field script sử dụng Painless. Trong runtime field context, script cần gọi emit để trả giá trị; return không thay thế emit.
+Runtime field scripts use Painless. In the runtime field context, the script must call `emit` to return values; `return` does not replace `emit`.
 
-Ví dụ khai báo tổng tiền dòng hàng:
+Example declaring order line total:
 
 ~~~http
 GET /orders-runtime-lab/_search
@@ -224,9 +224,9 @@ GET /orders-runtime-lab/_search
 }
 ~~~
 
-Với document có đủ hai field, script nhân quantity với unit_price và emit một số double. Với document thiếu quantity hoặc unit_price, script không gọi emit; không có giá trị runtime được tạo cho document đó.
+For documents containing both fields, the script multiplies `quantity` by `unit_price` and emits a `double`. For documents missing `quantity` or `unit_price`, the script does not call `emit`; no runtime value is produced for that document.
 
-Response rút gọn có dạng:
+Abbreviated response:
 
 ~~~json
 {
@@ -248,27 +248,27 @@ Response rút gọn có dạng:
 }
 ~~~
 
-Kết quả runtime nằm trong phần fields. Nó không được ghi ngược vào _source hoặc index.
+The runtime result appears in `fields`. It is not written back into `_source` or the index.
 
-### 5.1. Type phải khớp với emit
+### 5.1. Type must match emit
 
-Kiểu type quyết định kiểu giá trị mà emit chấp nhận. Ví dụ:
+`type` determines which value types `emit` accepts. For example:
 
-| Runtime type | Giá trị thường emit |
+| Runtime Type | Typical Emitted Value |
 |---|---|
-| keyword | String |
-| long | Số nguyên kiểu long |
-| double | Số thực |
-| boolean | true hoặc false |
-| date | Giá trị thời gian theo dạng được runtime field hỗ trợ |
-| ip | Địa chỉ IP hợp lệ |
-| geo_point | Giá trị điểm địa lý theo định dạng được hỗ trợ |
+| `keyword` | `String` |
+| `long` | `long`-compatible integer |
+| `double` | Floating-point number |
+| `boolean` | `true` or `false` |
+| `date` | Timestamp in a format supported by runtime fields |
+| `ip` | Valid IP address |
+| `geo_point` | Geographic point in a supported format |
 
-Nếu script emit sai kiểu, request có thể lỗi ở query phase. Hãy khai báo type theo dữ liệu đầu ra và kiểm tra trên sample document có đủ, thiếu và giá trị biên.
+If a script emits the wrong type, the request can fail during the query phase. Declare `type` to match the output data and test against sample documents with complete, missing, and boundary values.
 
-### 5.2. Có thể emit nhiều giá trị
+### 5.2. Emitting multiple values is supported
 
-Một runtime field có thể emit nhiều giá trị cho một document. Điều này hữu ích khi tạo các tag hoặc nhóm dẫn xuất:
+A runtime field can emit multiple values for a single document. This is helpful when generating derived tags or groups:
 
 ~~~http
 GET /orders-runtime-lab/_search
@@ -292,22 +292,22 @@ GET /orders-runtime-lab/_search
 }
 ~~~
 
-Mỗi lần emit tạo thêm một giá trị trong runtime field. Với field nhiều giá trị, hãy xác định semantics rõ: aggregation đếm document theo term, còn response fields có thể chứa nhiều value.
+Each `emit` call adds another value to the runtime field. For multi-valued fields, define clear semantics: aggregations count documents per term, while response `fields` may contain multiple values.
 
-## 6. Xử lý field thiếu và giá trị không hợp lệ
+## 6. Handling Missing Fields and Invalid Values
 
-Lỗi thường gặp nhất trong Painless là đọc .value khi document không có giá trị cho field đó.
+The most common mistake in Painless is reading `.value` when a document has no value for that field.
 
-### 6.1. Kiểm tra mapping và giá trị của document
+### 6.1. Checking mapping and document values
 
-Có hai phép kiểm tra khác nhau:
+There are two distinct checks:
 
-- doc.containsKey('field'): kiểm tra field có trong mapping/doc-value lookup của document context hay không. Hữu ích khi truy vấn alias nhiều index có mapping không đồng nhất.
-- doc['field'].size() != 0: kiểm tra document hiện tại có giá trị cho field hay không.
+- `doc.containsKey('field')`: checks whether the field exists in the mapping/doc-value lookup of the document context. Helpful when querying an alias spanning multiple indices with inconsistent mappings.
+- `doc['field'].size() != 0`: checks whether the current document has a value for the field.
 
-Nếu field không được map ở một index trong alias, truy cập trực tiếp có thể gây lỗi. Nếu field có mapping nhưng document không chứa giá trị, size() trả về 0.
+If a field is not mapped in one index under an alias, accessing it directly can throw an error. If the field is mapped but the document contains no value, `size()` returns `0`.
 
-Mẫu an toàn:
+Safe pattern:
 
 ~~~painless
 if (doc.containsKey('quantity') && doc['quantity'].size() != 0) {
@@ -315,21 +315,21 @@ if (doc.containsKey('quantity') && doc['quantity'].size() != 0) {
 }
 ~~~
 
-### 6.2. Phân biệt missing, zero và null
+### 6.2. Distinguishing missing, zero, and null
 
-Với số lượng:
+For quantity:
 
-- Không có field quantity: size() bằng 0.
-- quantity = 0: size() lớn hơn 0 và value bằng 0.
-- quantity có giá trị dương: size() lớn hơn 0 và value lớn hơn 0.
+- No `quantity` field: `size()` equals `0`.
+- `quantity = 0`: `size()` is greater than `0` and `value` equals `0`.
+- Positive `quantity`: `size()` is greater than `0` and `value` is greater than `0`.
 
-Không dùng điều kiện value != 0 để thay cho kiểm tra missing nếu số 0 là dữ liệu hợp lệ.
+Do not use `value != 0` in place of a missing check if `0` is valid data.
 
-### 6.3. Không emit null
+### 6.3. Never emit null
 
-emit không chấp nhận null. Nếu dữ liệu thiếu, hãy bỏ qua emit hoặc áp dụng giá trị mặc định theo nghiệp vụ.
+`emit` does not accept `null`. If data is missing, either skip calling `emit` or apply a business-defined default.
 
-Ví dụ nếu thiếu discount thì coi discount là 0:
+For example, if missing discount means zero discount:
 
 ~~~painless
 if (doc['unit_price'].size() != 0 && doc['quantity'].size() != 0) {
@@ -342,13 +342,13 @@ if (doc['unit_price'].size() != 0 && doc['quantity'].size() != 0) {
 }
 ~~~
 
-Chỉ dùng default khi nghiệp vụ định nghĩa rõ. Nếu thiếu discount có nghĩa dữ liệu lỗi hoặc chưa hoàn chỉnh, bỏ qua document hoặc gắn trạng thái kiểm tra thay vì âm thầm coi là 0.
+Only use a default when business rules explicitly define one. If a missing discount indicates corrupted or incomplete data, skip the document or flag it for review rather than silently treating it as `0`.
 
-## 7. Truyền tham số bằng params
+## 7. Passing Parameters with params
 
-Không nối giá trị biến vào chuỗi source. Hãy truyền tham số qua params để giữ script source ổn định và giảm số lần biên dịch script khác nhau.
+Do not concatenate variable values into the `source` string. Pass parameters via `params` to keep the script source stable and reduce compilations of distinct scripts.
 
-Ví dụ tính giá sau thuế với tax_rate thay đổi theo request:
+Example calculating tax-inclusive price with a request-varying `tax_rate`:
 
 ~~~http
 GET /orders-runtime-lab/_search
@@ -375,26 +375,26 @@ GET /orders-runtime-lab/_search
 }
 ~~~
 
-Có thể thay tax_rate thành 1.08 ở request tiếp theo mà không phải tạo source string mới.
+`tax_rate` can be changed to `1.08` in the next request without constructing a new `source` string.
 
-### 7.1. Vì sao nên dùng params?
+### 7.1. Why use params?
 
-- Giữ source ổn định để tận dụng script compilation cache.
-- Tách logic tính toán khỏi dữ liệu đầu vào.
-- Giảm rủi ro tạo script source từ input người dùng.
-- Giúp review và test công thức dễ hơn.
+- Keeps the source stable to leverage the script compilation cache.
+- Separates calculation logic from input data.
+- Reduces the risk of constructing script sources from user input.
+- Makes formulas easier to review and test.
 
-### 7.2. Không cho client điều khiển script tùy ý
+### 7.2. Never let clients control arbitrary scripts
 
-Client chỉ nên gửi tham số nghiệp vụ nằm trong allowlist, ví dụ tax rate hoặc ngưỡng phân loại. Backend kiểm tra miền giá trị trước khi tạo request.
+Clients should only send allowlisted business parameters, such as a tax rate or classification threshold. The backend validates value ranges before building the request.
 
-Không nhận trực tiếp Painless source, tên field tùy ý hoặc script body từ người dùng cuối. Nếu cần nhiều công thức, chọn một tập công thức được định nghĩa trong backend.
+Never accept raw Painless source, arbitrary field names, or script bodies from end users. If multiple formulas are needed, select from a backend-defined set of formulas.
 
-## 8. Dùng runtime field trong query
+## 8. Using Runtime Fields in Queries
 
-Sau khi khai báo runtime_mappings, query DSL có thể tham chiếu field như một field thông thường.
+After declaring `runtime_mappings`, Query DSL can reference the field like a regular field.
 
-Ví dụ tìm đơn hàng đã thanh toán có tổng tiền từ một triệu trở lên:
+Example finding paid orders with a line total of at least one million:
 
 ~~~http
 GET /orders-runtime-lab/_search
@@ -441,32 +441,32 @@ GET /orders-runtime-lab/_search
 }
 ~~~
 
-Các filter tenant và status sử dụng field được index để thu hẹp tập document trước. Range trên line_total cần đánh giá runtime script trên những document liên quan.
+The `tenant_id` and `status` filters use indexed fields to narrow the document set first. The `range` on `line_total` evaluates the runtime script on relevant documents.
 
-### 8.1. Kết hợp query field đã index với runtime field
+### 8.1. Combining indexed field queries with runtime fields
 
-Nên ưu tiên điều kiện có thể dùng inverted index/doc values để giảm tập document trước khi tính field runtime.
+Prioritize conditions that can use the inverted index/doc values to shrink the document set before computing runtime fields.
 
-Ví dụ:
+For example:
 
-1. Lọc tenant_id bằng term.
-2. Lọc status bằng term.
-3. Lọc created_at bằng range.
-4. Dùng runtime field để áp dụng điều kiện tính toán.
+1. Filter `tenant_id` via `term`.
+2. Filter `status` via `term`.
+3. Filter `created_at` via `range`.
+4. Use a runtime field for the computed condition.
 
-Thứ tự trong bool.filter không phải lời hứa rằng Elasticsearch thực thi đúng thứ tự viết. Ý chính là thiết kế query có các điều kiện indexed/selective để engine có thể giảm candidate trước khi phải đánh giá script.
+The order inside `bool.filter` is not a guarantee that Elasticsearch executes clauses in the exact written order. The key is designing queries with selective indexed conditions so the engine can prune candidates before evaluating scripts.
 
-### 8.2. Runtime field không phải script query
+### 8.2. A runtime field is not a script query
 
-Script query trả kết quả boolean trực tiếp từ script. Runtime field tạo một field có type và emit giá trị; sau đó các query như range, term, exists có thể tham chiếu field đó.
+A script query returns a boolean directly from the script. A runtime field defines a typed field and emits values; queries like `range`, `term`, and `exists` can then reference that field.
 
-Runtime field thường dễ tái sử dụng trong cùng request cho query, sort, aggregation và fields. Tuy nhiên, nó vẫn có chi phí tính toán tại query time.
+Runtime fields are generally easier to reuse within the same request across queries, sorting, aggregations, and `fields`. However, they still incur query-time computation cost.
 
-## 9. Dùng runtime field trong aggregation
+## 9. Using Runtime Fields in Aggregations
 
-Một điểm mạnh của runtime field là có thể dùng trong aggregation mà không cần index lại dữ liệu.
+A major strength of runtime fields is their usability in aggregations without reindexing data.
 
-Ví dụ thống kê tổng tiền và nhóm đơn hàng theo ngày trong tuần:
+Example computing total amount statistics and grouping orders by day of the week:
 
 ~~~http
 GET /orders-runtime-lab/_search
@@ -507,25 +507,25 @@ GET /orders-runtime-lab/_search
 }
 ~~~
 
-created_day dùng giá trị ngày trong tuần từ date doc value. line_total tính tổng dòng hàng. Cả hai chỉ được tính trong request này.
+`created_day` uses the day-of-week value from the `date` doc value. `line_total` computes the order line total. Both are evaluated solely within this request.
 
-### 9.1. Aggregation có thể khiến script chạy trên nhiều document
+### 9.1. Aggregations can trigger script execution over many documents
 
-Khi aggregation cần giá trị runtime của toàn bộ tập document phù hợp, script có thể được đánh giá trên rất nhiều document. Một request có size: 0 vẫn có thể tốn tài nguyên nếu aggregation chạy trên tập lớn.
+When an aggregation needs runtime values for the entire matching document set, the script may be evaluated across very many documents. Even a `size: 0` request can be resource-intensive if the aggregation spans a large set.
 
-Giới hạn dữ liệu đầu vào bằng filter được index, giới hạn bucket và đo latency với cardinality thực tế.
+Restrict input data using indexed filters, limit bucket counts, and measure latency against realistic cardinality.
 
-### 9.2. Metric và bucket aggregation
+### 9.2. Metric and bucket aggregations
 
-Runtime field số có thể dùng trong avg, sum, stats, min/max và các aggregation phù hợp. Runtime field keyword có thể dùng trong terms hoặc composite aggregation nếu loại field và aggregation hỗ trợ.
+Numeric runtime fields can be used in `avg`, `sum`, `stats`, `min`/`max`, and other compatible aggregations. `keyword` runtime fields can be used in `terms` or `composite` aggregations where the field type and aggregation support it.
 
-Đừng giả định runtime field tự động có cùng hiệu năng hoặc mọi khả năng như indexed field. Kiểm tra mapping, query type và chi phí trên version Elasticsearch đang triển khai.
+Do not assume runtime fields automatically match the performance or full capabilities of indexed fields. Verify mappings, query types, and costs on your deployed Elasticsearch version.
 
-## 10. Dùng runtime field để sort và trả về fields
+## 10. Using Runtime Fields for Sorting and Returning Fields
 
-### 10.1. Sort theo giá trị tính toán
+### 10.1. Sorting by computed value
 
-Ví dụ sắp xếp đơn hàng theo tổng tiền:
+Example sorting orders by line total:
 
 ~~~http
 GET /orders-runtime-lab/_search
@@ -557,11 +557,11 @@ GET /orders-runtime-lab/_search
 }
 ~~~
 
-Sort trên runtime field cần tính giá trị cho các document tham gia sắp xếp. Với tập kết quả lớn, đây có thể là phần chi phí đáng kể.
+Sorting on a runtime field requires computing values for the documents participating in the sort. With large result sets, this can be a significant cost.
 
-### 10.2. Trả runtime value qua fields
+### 10.2. Returning runtime values via fields
 
-Runtime field không được thêm vào _source. Muốn đọc giá trị, yêu cầu trong fields:
+Runtime fields are not added to `_source`. To read their values, request them in `fields`:
 
 ~~~json
 {
@@ -572,7 +572,7 @@ Runtime field không được thêm vào _source. Muốn đọc giá trị, yêu
 }
 ~~~
 
-Trong mỗi hit, phần fields thường trả giá trị dưới dạng mảng, kể cả field chỉ có một giá trị:
+In each hit, `fields` typically returns values as arrays, even when a field has only a single value:
 
 ~~~json
 {
@@ -587,17 +587,17 @@ Trong mỗi hit, phần fields thường trả giá trị dưới dạng mảng,
 }
 ~~~
 
-Nếu chỉ muốn trả giá trị runtime cho top hits, dùng fields và source filtering để giới hạn payload. Đừng mong tìm thấy line_total trong _source vì runtime field không sửa document gốc.
+If you only want to return runtime values for top hits, use `fields` and source filtering to limit payload size. Do not expect to find `line_total` inside `_source` because runtime fields do not modify original documents.
 
-## 11. Đọc dữ liệu từ doc values và _source
+## 11. Reading Data from Doc Values and _source
 
-Painless runtime field script có thể truy cập dữ liệu qua doc và _source. Chọn nguồn đọc phù hợp.
+Painless runtime field scripts can access data via `doc` and `_source`. Choose the appropriate source.
 
-### 11.1. Ưu tiên doc values khi có thể
+### 11.1. Prefer doc values when possible
 
-doc values là cấu trúc cột được lưu phục vụ truy vấn và aggregation. Truy cập qua doc thường phù hợp cho keyword, số, ngày và các field có doc values.
+Doc values are columnar structures stored to serve queries and aggregations. Access via `doc` is generally suitable for `keyword`, numeric, `date`, and fields with doc values.
 
-Ví dụ:
+Example:
 
 ~~~painless
 if (doc['unit_price'].size() != 0) {
@@ -605,13 +605,13 @@ if (doc['unit_price'].size() != 0) {
 }
 ~~~
 
-Field text thường không có doc values mặc định. Nếu cần đọc token/giá trị chính xác để tính toán, hãy dùng multi-field keyword phù hợp như title.keyword hoặc cân nhắc _source khi thực sự cần nội dung gốc.
+`text` fields do not have doc values by default. If you need exact tokens/values for computation, use an appropriate `keyword` multi-field such as `title.keyword` or consider `_source` when original content is truly needed.
 
-Không bật fielddata trên text chỉ để tránh thiết kế field phù hợp; fielddata có thể tiêu tốn heap đáng kể.
+Do not enable `fielddata` on `text` fields merely to avoid proper field modeling; `fielddata` can consume substantial heap memory.
 
-### 11.2. Đọc _source khi cần cấu trúc gốc
+### 11.2. Reading _source when raw structure is needed
 
-Ví dụ document có customer object:
+Example document with a `customer` object:
 
 ~~~json
 {
@@ -622,7 +622,7 @@ Ví dụ document có customer object:
 }
 ~~~
 
-Runtime field tạo full_name:
+Runtime field producing `full_name`:
 
 ~~~http
 GET /customers/_search
@@ -644,19 +644,19 @@ GET /customers/_search
 }
 ~~~
 
-Đọc _source linh hoạt nhưng thường tốn chi phí hơn doc values vì phải truy cập và giải cấu trúc source. Với aggregation trên nhiều document, hãy đo cẩn thận.
+Reading `_source` is flexible, though typically more expensive than doc values because source must be fetched and deserialized. For aggregations over many documents, benchmark carefully.
 
-### 11.3. Field lồng nhau và mảng object
+### 11.3. Nested fields and arrays of objects
 
-Nếu _source chứa object hoặc array, script phải kiểm tra null và kiểu cấu trúc trước khi truy cập. Không giả định mọi document đều có cùng shape.
+If `_source` contains objects or arrays, the script must check for `null` and structural types before accessing fields. Do not assume every document has the exact same shape.
 
-Khi dữ liệu lồng nhau có semantics nested, cần phân biệt root document với nested document và context của aggregation/query. Runtime script không tự thay đổi quan hệ nested trong mapping.
+When nested data has `nested` semantics, distinguish root documents from nested documents and their query/aggregation contexts. A runtime script does not automatically alter `nested` relationships in a mapping.
 
-## 12. Nhiều index và mapping không đồng nhất
+## 12. Multiple Indices and Heterogeneous Mappings
 
-Một alias hoặc data stream có thể trỏ tới nhiều index được tạo ở những thời điểm khác nhau. Một số index có field quantity, index khác chưa có.
+An alias or data stream can point to multiple indices created at different times. Some indices may have a `quantity` field while others do not.
 
-Dùng doc.containsKey để kiểm tra field có được map trước khi truy cập:
+Use `doc.containsKey` to check whether the field is mapped before accessing it:
 
 ~~~painless
 if (doc.containsKey('quantity') && doc['quantity'].size() != 0) {
@@ -664,126 +664,126 @@ if (doc.containsKey('quantity') && doc['quantity'].size() != 0) {
 }
 ~~~
 
-Tuy nhiên, containsKey không giải quyết mọi khác biệt schema. Nếu cùng tên field có type khác nhau giữa các index, script có thể vẫn gặp lỗi hoặc nhận semantics không tương thích. Hãy chuẩn hóa mapping bằng index template hoặc xử lý từng index phù hợp.
+However, `containsKey` does not resolve all schema differences. If the same field name has different types across indices, scripts may still error or encounter incompatible semantics. Standardize mappings with index templates or handle each index appropriately.
 
-### 12.1. Runtime field có thể che field mapped
+### 12.1. Runtime fields can shadow mapped fields
 
-Search request có thể định nghĩa runtime field cùng tên với mapped field và runtime definition được ưu tiên trong request đó. Điều này giúp chuyển đổi cách diễn giải tạm thời, ví dụ đọc một giá trị cũ và tạo type mới.
+A search request can define a runtime field with the same name as a mapped field, and the runtime definition takes precedence within that request. This allows temporarily changing how data is interpreted, such as reading a legacy value and emitting a new type.
 
-Dùng tính năng này thận trọng. Một query dùng cùng tên field có thể cho kết quả khác query khác nếu chỉ một request khai báo runtime_mappings.
+Use this feature cautiously. Two queries referencing the same field name can yield different results if only one request declares `runtime_mappings`.
 
-### 12.2. Kiểm tra field capabilities
+### 12.2. Checking field capabilities
 
-Trước khi chạy query trên alias nhiều index, kiểm tra mapping và field capabilities để biết type và doc values của field. Nếu schema khác nhau, xử lý rõ thay vì dựa vào giả định rằng mọi index đều giống nhau.
+Before querying across a multi-index alias, inspect mappings and field capabilities to verify field types and doc value availability. If schemas differ, handle them explicitly instead of assuming all indices are identical.
 
-## 13. Request-level runtime_mappings và các cách tiếp cận khác
+## 13. Request-Level runtime_mappings vs. Other Approaches
 
-| Cách tiếp cận | Phạm vi | Có thể query/filter | Có thể sort/aggregate | Có cần reindex |
-|---|---|---:|---:|---:|
-| Request runtime_mappings | Một search request | Có | Có | Không |
-| Mapping-level runtime field | Index mapping | Có | Có | Không chỉ để thêm runtime definition |
-| script_fields | Giá trị trả về của hits | Không dùng như field query thông thường | Không dùng như field aggregation thông thường | Không |
-| Script query | Điều kiện boolean của query | Có | Không tạo field tái sử dụng | Không |
-| Indexed field | Giá trị được index sẵn | Có | Có | Thường cần ingest/reindex để backfill |
+| Approach | Scope | Queryable/Filterable? | Sortable/Aggregatable? | Requires Reindex? |
+|---|---|---|---|---|
+| Request `runtime_mappings` | One search request | Yes | Yes | No |
+| Mapping-level runtime field | Index mapping | Yes | Yes | Not just to add a runtime definition |
+| `script_fields` | Hit return values | Not usable as a regular query field | Not usable as a regular aggregation field | No |
+| Script query | Query boolean condition | Yes | Does not create a reusable field | No |
+| Indexed field | Pre-indexed value | Yes | Yes | Usually requires ingest/reindex for backfill |
 
-### 13.1. Khi dùng request-level runtime_mappings
+### 13.1. When to use request-level runtime_mappings
 
-Dùng khi:
+Use when:
 
-- Muốn thử một phép tính trong một báo cáo.
-- Một endpoint cần trường dẫn xuất riêng.
-- Đang khám phá dữ liệu hoặc sửa cách diễn giải tạm thời.
-- Chưa muốn thay đổi mapping dùng chung.
-- Cần kiểm tra tác động trước khi materialize field.
+- Testing a calculation in a single report.
+- One endpoint needs a dedicated derived field.
+- Exploring data or temporarily adjusting interpretation.
+- You do not want to alter shared mappings yet.
+- Validating impact before materializing a field.
 
-### 13.2. Khi dùng mapping-level runtime field
+### 13.2. When to use mapping-level runtime fields
 
-Dùng khi nhiều request cần cùng một định nghĩa runtime field và muốn quản lý nó như một phần của schema index. Định nghĩa nằm trong mappings.runtime và có thể được dùng bởi nhiều search request.
+Use when multiple requests need the same runtime field definition and you want to manage it as part of the index schema. The definition lives in `mappings.runtime` and can be used by any search request.
 
-Mapping-level runtime field vẫn được tính lúc query time; việc đưa định nghĩa vào mapping không biến nó thành indexed field.
+Mapping-level runtime fields are still computed at query time; placing the definition in the mapping does not turn it into an indexed field.
 
-### 13.3. Khi dùng script_fields
+### 13.3. When to use script_fields
 
-script_fields phù hợp khi chỉ cần trả một giá trị tính toán cho các hit đã chọn. Nó không cung cấp cùng khả năng dùng field trong query, sort và aggregation như runtime field.
+`script_fields` fits when you only need to return a computed value for already-selected hits. It does not offer the same query, sort, and aggregation capabilities as a runtime field.
 
-Nếu cần lọc theo giá trị tính toán hoặc group theo giá trị đó, runtime field thường phù hợp hơn.
+If you need to filter or group by the computed value, a runtime field is generally more appropriate.
 
-### 13.4. Khi materialize field
+### 13.4. When to materialize a field
 
-Nếu trường dẫn xuất được dùng thường xuyên để lọc, sắp xếp hoặc tổng hợp trên lượng document lớn, hãy cân nhắc:
+If a derived field is frequently used for filtering, sorting, or aggregating across large document volumes, consider:
 
-- Tính trong ứng dụng trước khi index.
-- Dùng ingest pipeline.
-- Tạo field indexed và doc values.
-- Backfill dữ liệu cũ bằng reindex/update-by-query khi phù hợp.
+- Computing it in the application before indexing.
+- Using an ingest pipeline.
+- Creating an indexed field with doc values.
+- Backfilling existing data via reindex/update-by-query as appropriate.
 
-Chi phí ingest và storage tăng lên, nhưng query không cần tính lại công thức trên từng document.
+Ingest and storage costs increase, but queries avoid recomputing the formula on every document.
 
-## 14. Hiệu năng và giới hạn vận hành
+## 14. Performance and Operational Limits
 
-### 14.1. Chi phí phụ thuộc số document cần tính
+### 14.1. Cost scales with documents requiring computation
 
-Runtime script không chạy một lần cho toàn request rồi tái sử dụng như một giá trị đã index. Khi query, sort hoặc aggregation cần field runtime trên nhiều document, script có thể được thực thi nhiều lần.
+Runtime scripts do not run once per request and cache like a pre-indexed value. When a query, sort, or aggregation requires the runtime field across many documents, the script may execute many times.
 
-Tác động phụ thuộc:
+Impact depends on:
 
-- Số document đi vào query phase.
-- Số document cần sort hoặc aggregate.
-- Độ phức tạp script.
-- Nguồn dữ liệu đọc qua doc values hay _source.
-- Số runtime field trong request.
-- Số shard và mức độ phân tán của request.
+- Number of documents entering the query phase.
+- Number of documents requiring sorting or aggregation.
+- Script complexity.
+- Data source: doc values versus `_source`.
+- Number of runtime fields in the request.
+- Number of shards and request fan-out.
 
-### 14.2. Lọc bằng indexed field trước
+### 14.2. Filter with indexed fields first
 
-Giữ các filter chọn lọc như tenant_id, status, timestamp và category dưới dạng indexed fields. Chỉ dùng runtime field cho phép tính không thể biểu diễn trực tiếp bằng field có sẵn.
+Keep selective filters like `tenant_id`, `status`, `timestamp`, and `category` as indexed fields. Use runtime fields only for calculations that cannot be directly expressed with existing fields.
 
-Ví dụ lọc tenant và khoảng thời gian trước khi tính line_total. Không dùng runtime script thay cho mọi điều kiện cơ bản nếu đã có field index phù hợp.
+For example, filter by tenant and time range before computing `line_total`. Never replace all basic conditions with runtime scripts when indexed fields already fit.
 
 ### 14.3. Script compilation cache
 
-Elasticsearch biên dịch Painless script và có cache cho các script phù hợp. Nếu source thay đổi liên tục do nhúng giá trị vào chuỗi, số biến thể script tăng và có thể làm tăng compilation overhead.
+Elasticsearch compiles Painless scripts and caches eligible scripts. If `source` changes continuously due to embedding values into the string, script variants proliferate and compilation overhead increases.
 
-Giữ script source ổn định, truyền biến qua params và theo dõi script compilation/cache metrics.
+Keep script sources stable, pass variables via `params`, and monitor script compilation/cache metrics.
 
 ### 14.4. Expensive queries
 
-Runtime fields không có index riêng để tìm kiếm trực tiếp như indexed fields. Elasticsearch xem query trên runtime fields là thao tác tốn kém. Nếu cluster đặt search.allow_expensive_queries=false, truy vấn runtime field có thể bị từ chối.
+Runtime fields lack their own index for direct lookups like indexed fields. Elasticsearch classifies queries on runtime fields as expensive operations. If the cluster sets `search.allow_expensive_queries=false`, runtime field queries may be rejected.
 
-Hãy xác minh cấu hình cluster và kiểm thử request trong môi trường tương ứng. Không bật expensive queries trên production chỉ để làm một query runtime chạy được mà chưa đánh giá tải và quyền sử dụng.
+Verify cluster settings and test requests in a matching environment. Never enable expensive queries in production just to make a runtime query pass without assessing load and authorization.
 
-### 14.5. Đặt giới hạn request
+### 14.5. Enforcing request limits
 
-- Giới hạn thời gian và khoảng dữ liệu mà endpoint cho phép.
-- Giới hạn size, số bucket và mức concurrency.
-- Không cho client gửi script source tùy ý.
-- Dùng timeout và cancellation ở tầng ứng dụng.
-- Theo dõi P50/P95/P99, CPU, heap, search thread pool, timeout và shard failure.
-- Benchmark trên snapshot và workload gần production.
+- Bound time ranges and data windows permitted by endpoints.
+- Limit `size`, bucket counts, and concurrency levels.
+- Prohibit clients from submitting arbitrary script sources.
+- Apply application-level timeouts and cancellation.
+- Monitor P50/P95/P99, CPU, heap, search thread pools, timeouts, and shard failures.
+- Benchmark on snapshots and workloads close to production.
 
-## 15. Kiểm tra và debug Painless script
+## 15. Testing and Debugging Painless Scripts
 
-### 15.1. Kiểm tra từng bước
+### 15.1. Step-by-step verification
 
-Khi runtime field lỗi:
+When a runtime field fails:
 
-1. Xác nhận index có đúng field nguồn.
-2. Kiểm tra mapping và type của field nguồn.
-3. Dùng size() để kiểm tra giá trị có mặt.
-4. Đảm bảo emit đúng type.
-5. Kiểm tra script source và params.
-6. Thử trên một tập document nhỏ.
-7. Sau đó mới thêm query, sort hoặc aggregation phức tạp.
+1. Confirm the index contains the expected source fields.
+2. Check mappings and types of source fields.
+3. Use `size()` to check for value presence.
+4. Ensure `emit` outputs the right type.
+5. Inspect script `source` and `params`.
+6. Test on a small subset of documents.
+7. Only then add complex queries, sorting, or aggregations.
 
-### 15.2. Lỗi return thay cho emit
+### 15.2. Error from using return instead of emit
 
-Runtime field context yêu cầu emit để phát giá trị. Đoạn sau không đúng:
+The runtime field context requires `emit` to output values. The following is incorrect:
 
 ~~~painless
 return doc['quantity'].value * doc['unit_price'].value;
 ~~~
 
-Sửa thành:
+Fix it to:
 
 ~~~painless
 if (doc['quantity'].size() != 0 && doc['unit_price'].size() != 0) {
@@ -791,31 +791,31 @@ if (doc['quantity'].size() != 0 && doc['unit_price'].size() != 0) {
 }
 ~~~
 
-return có thể xuất hiện trong các Painless context khác, nhưng không dùng nó để trả giá trị runtime field.
+`return` may appear in other Painless contexts, or by itself to exit early, but never use it to return a runtime field's value.
 
-### 15.3. Lỗi do thiếu field hoặc type mismatch
+### 15.3. Errors from missing fields or type mismatches
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| all shards failed | Script lỗi trên document hoặc type mismatch | Xem root_cause và thử từng script đơn giản |
-| No field found for [x] | Field không tồn tại trong mapping của index/shard | Kiểm tra mapping, dùng containsKey khi cần |
-| A document doesn't have a value | Document thiếu giá trị | Kiểm tra size trước khi đọc value |
-| Cannot cast ... to void | Script dùng return thay vì emit | Gọi emit với giá trị đúng type |
-| Field runtime không xuất hiện trong _source | Runtime field không được ghi vào source | Lấy qua fields |
-| Query bị từ chối là expensive | search.allow_expensive_queries=false | Đánh giá indexed field hoặc chính sách cluster |
-| Kết quả khác dự kiến | Runtime field che mapped field cùng tên hoặc default sai | Đổi tên field và kiểm tra logic |
+| `all shards failed` | Script failed on a document or type mismatch | Inspect `root_cause` and test simpler scripts incrementally |
+| `No field found for [x]` | Field does not exist in index/shard mapping | Check mapping, use `containsKey` if needed |
+| `A document doesn't have a value` | Document missing a value | Check `size` before reading `value` |
+| `Cannot cast ... to void` | Script used `return` instead of `emit` | Call `emit` with the right type |
+| Runtime field absent from `_source` | Runtime fields are not written into source | Retrieve via `fields` |
+| Query rejected as expensive | `search.allow_expensive_queries=false` | Evaluate indexed fields or cluster policy |
+| Unexpected results | Runtime field shadowed a mapped field of the same name or wrong default | Rename field and verify logic |
 
-### 15.4. Xem lỗi chi tiết
+### 15.4. Inspecting detailed errors
 
-Không chỉ đọc thông báo "all shards failed". Kiểm tra error.root_cause, phase và reason để phân biệt compile error, runtime exception, mapping conflict và expensive query rejection.
+Do not stop at reading `"all shards failed"`. Inspect `error.root_cause`, `phase`, and `reason` to distinguish compile errors, runtime exceptions, mapping conflicts, and expensive query rejections.
 
-Tài liệu Elastic có hướng dẫn debug runtime field exception và ví dụ lỗi return/emit ở phần tham khảo cuối bài.
+Elastic documentation covers debugging runtime field exceptions and `return`/`emit` mistake examples in the references at the end of this lesson.
 
-## 16. Tích hợp Java và Spring Boot
+## 16. Java and Spring Boot Integration
 
-### 16.1. Xây request body bằng Map và Jackson
+### 16.1. Building request bodies with Map and Jackson
 
-Ví dụ Java 17 dùng HttpClient và Jackson. Cách này giữ JSON DSL rõ ràng và tránh nối chuỗi thủ công:
+Java 17 example using `HttpClient` and Jackson. This keeps the JSON DSL clear and avoids manual string concatenation:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -917,34 +917,34 @@ public class RuntimeOrderSearchClient {
 }
 ~~~
 
-Trong Spring Boot, đăng ký HttpClient và client Elasticsearch dưới dạng bean dùng chung thay vì tạo kết nối mới cho từng request. Đưa URL và credential vào cấu hình an toàn/secret manager; không hard-code API key trong source.
+In Spring Boot, register `HttpClient` and Elasticsearch clients as shared beans instead of creating new connections per request. Store URLs and credentials in secure configuration / a secret manager; never hard-code API keys in source code.
 
-### 16.2. Dùng Elasticsearch Java API Client
+### 16.2. Using the Elasticsearch Java API Client
 
-Elasticsearch Java API Client cung cấp kiểu dữ liệu cho search request và runtime mappings. Tên builder và cách biểu diễn RuntimeField có thể khác giữa các phiên bản client. Khi dùng typed client:
+The Elasticsearch Java API Client provides typed models for search requests and runtime mappings. Builder names and `RuntimeField` representations can vary across client versions. When using the typed client:
 
-1. Kiểm tra version của elasticsearch-java trong dependency tree.
-2. Dùng SearchRequest.Builder/runtimeMappings theo API của đúng version.
-3. Đảm bảo script.source và params được serialize đúng JSON.
-4. Kiểm tra response.fields để đọc runtime values.
-5. Không giả định runtime field có trong hit.source.
+1. Check the `elasticsearch-java` version in the dependency tree.
+2. Use `SearchRequest.Builder`/`runtimeMappings` matching your exact version's API.
+3. Verify `script.source` and `params` serialize to the expected JSON.
+4. Read runtime values from `response.fields`.
+5. Never assume runtime fields exist in `hit.source`.
 
-Nếu DSL thay đổi thường xuyên, có thể serialize một request body bằng Jackson và gửi qua transport đã cấu hình của ứng dụng. Tránh tạo một HTTP client mới cho mỗi lần gõ hoặc mỗi request.
+If the DSL changes frequently, you can serialize a request body with Jackson and send it through the application's configured transport. Avoid instantiating a new HTTP client per call or per request.
 
 ### 16.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch cung cấp ElasticsearchOperations và NativeQuery để làm việc với Query DSL. Với runtime_mappings cấp request, hãy xác minh builder API của phiên bản Spring Data đang dùng có hỗ trợ đầy đủ runtime fields và params. Nếu không, gửi raw search request bằng Java API Client/REST client đã cấu hình rồi map response về DTO.
+Spring Data Elasticsearch provides `ElasticsearchOperations` and `NativeQuery` for complex Query DSL. For request-level `runtime_mappings`, verify whether your Spring Data version's builder API fully supports runtime fields and `params`. If not, send raw search requests via the configured Java API Client/REST client and map responses to DTOs.
 
-Không đặt script logic rải rác trong nhiều repository method. Tách:
-- Bộ tạo runtime field definition.
-- Bộ tạo query filter đã được authorization.
-- Client thực thi search.
-- Mapper đọc fields và aggregation response.
-- Metrics/logging không chứa dữ liệu nhạy cảm.
+Avoid scattering script logic across multiple repository methods. Separate:
+- Runtime field definition builders.
+- Authorized query filter builders.
+- Search execution clients.
+- Mappers reading `fields` and aggregation responses.
+- Metrics/logging free of sensitive data.
 
-### 16.4. Đọc runtime value từ response
+### 16.4. Reading runtime values from responses
 
-Runtime values được trả dưới fields. Ví dụ parse bằng Jackson:
+Runtime values are returned under `fields`. Example parsing with Jackson:
 
 ~~~java
 JsonNode root = objectMapper.readTree(responseBody);
@@ -958,151 +958,151 @@ for (JsonNode hit : hits) {
     JsonNode totals = hit.path("fields").path("line_total");
     if (!totals.isMissingNode() && !totals.isEmpty()) {
         double lineTotal = totals.get(0).asDouble();
-        // Map orderId và lineTotal vào DTO.
+        // Map orderId and lineTotal into DTO.
     }
 }
 ~~~
 
-Kiểm tra field có tồn tại và có phần tử trước khi gọi get(0). Document thiếu field nguồn có thể không có runtime value.
+Verify the field exists and is non-empty before calling `get(0)`. Documents missing source fields may not have runtime values.
 
-## 17. Bảo mật và độ tin cậy
+## 17. Security and Reliability
 
-Painless chạy trong sandbox của Elasticsearch, nhưng điều đó không có nghĩa mọi script đầu vào đều an toàn hoặc rẻ.
+Painless executes inside Elasticsearch's sandbox, but that does not make every input script safe or cheap.
 
-- Chỉ backend định nghĩa script source đã được review.
-- Client chỉ truyền params nằm trong allowlist.
-- Không cho phép client chọn tên field tùy ý nếu field có thể vượt phạm vi nghiệp vụ.
-- Áp dụng tenant authorization trong query bằng security context đã xác thực.
-- Không để runtime field ghi đè field mapped có ý nghĩa bảo mật.
-- Không đưa secret, token hoặc dữ liệu cá nhân vào script params nếu không cần.
-- Giới hạn query range, size, aggregation buckets và concurrency.
-- Xử lý timeout, shard failures và script exceptions như lỗi request; không biến lỗi thành kết quả rỗng mà không quan sát.
-- Ghi log script ID/version và loại request; tránh ghi raw dữ liệu nhạy cảm.
+- Only the backend defines reviewed script sources.
+- Clients pass only allowlisted `params`.
+- Do not let clients pick arbitrary field names if those fields could exceed business scope.
+- Enforce tenant authorization in queries using the authenticated security context.
+- Do not allow runtime fields to override security-relevant mapped fields.
+- Do not pass secrets, tokens, or personal data in script `params` unnecessarily.
+- Bound query ranges, `size`, aggregation buckets, and concurrency.
+- Treat timeouts, shard failures, and script exceptions as request errors; do not silently turn errors into empty results without observability.
+- Log script ID/version and request type; avoid logging raw sensitive data.
 
-Runtime field không thay thế document-level security hoặc authorization. Một script có thể tạo giá trị dẫn xuất từ dữ liệu document mà người dùng không được phép xem; query phải giới hạn tập document ngay từ đầu.
+Runtime fields do not replace document-level security or authorization. A script can compute derived values from document data a user is unauthorized to view; queries must restrict the document set from the start.
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common Pitfalls and Fixes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Khai báo runtime_mappings sai cấp | Search request không hợp lệ | Đặt ở top-level cùng query/aggs |
-| Quên type | Không xác định kiểu giá trị đầu ra | Khai báo type rõ ràng |
-| Dùng return thay emit | Script compile/runtime error | Dùng emit(value) |
-| Đọc .value khi field thiếu | Document làm request lỗi | Kiểm tra containsKey và size |
-| Coi zero là missing | Bỏ mất giá trị hợp lệ | Phân biệt size() và value |
-| Emit null | Runtime field exception | Bỏ qua emit hoặc dùng default theo nghiệp vụ |
-| Emit sai type | Lỗi chuyển kiểu | Đồng bộ type với giá trị script |
-| Dùng text field qua doc values | Không có doc values hoặc cần fielddata | Dùng keyword multi-field hoặc _source có kiểm soát |
-| Nối params vào source | Nhiều script source và tăng compilation | Dùng script.params |
-| Dùng runtime field cho mọi filter | Query chậm trên tập lớn | Ưu tiên indexed fields để lọc |
-| Nghĩ runtime field nằm trong _source | Ứng dụng không đọc được giá trị | Yêu cầu fields |
-| Dùng script_fields cho aggregation | Không thể group/filter như runtime field | Chuyển sang runtime_mappings |
-| Không để ý field trùng tên | Runtime value che mapped value | Đặt tên riêng hoặc kiểm tra override có chủ đích |
-| Aggregation trên tập quá rộng | CPU/latency tăng | Filter indexed fields và giới hạn bucket |
-| Runtime query bị chặn | Request rejected khi expensive queries tắt | Dùng indexed field hoặc điều chỉnh thiết kế theo policy |
-| Client gửi script tùy ý | Rủi ro bảo mật và tài nguyên | Backend quản lý script, client chỉ gửi params |
+| Declaring `runtime_mappings` at wrong level | Invalid search request | Place at top-level alongside `query`/`aggs` |
+| Omitting `type` | Cannot determine output value type | Declare `type` explicitly |
+| Using `return` instead of `emit` | Script compile/runtime error | Use `emit(value)` |
+| Reading `.value` when field is missing | Document causes request failure | Check `containsKey` and `size` |
+| Treating zero as missing | Drops valid values | Distinguish `size()` and `value` |
+| Emitting `null` | Runtime field exception | Skip `emit` or apply business default |
+| Emitting wrong `type` | Type conversion error | Align `type` with emitted script value |
+| Using `text` field via doc values | No doc values or requires `fielddata` | Use `keyword` multi-field or controlled `_source` |
+| Concatenating params into `source` | Many script sources and high compilation | Use `script.params` |
+| Using runtime fields for all filters | Slow queries on large sets | Prefer indexed fields for filtering |
+| Expecting runtime field in `_source` | Application fails to read value | Request via `fields` |
+| Using `script_fields` for aggregations | Cannot group/filter like a runtime field | Switch to `runtime_mappings` |
+| Unnoticed field name collision | Runtime value shadows mapped value | Use a distinct name or verify intentional override |
+| Aggregating over too broad a set | Increased CPU/latency | Filter indexed fields and bound buckets |
+| Runtime query blocked | Request rejected when expensive queries disabled | Use indexed field or adjust design per policy |
+| Client sending arbitrary scripts | Security and resource risks | Backend manages scripts, client sends only `params` |
 
-## 19. Quy trình thiết kế và quyết định materialize
+## 19. Design Workflow and Materialization Decisions
 
-Khi cần một field tính toán mới, đi theo quy trình:
+When a new computed field is needed, follow this process:
 
-1. **Mô tả nghiệp vụ:** xác định công thức, đơn vị, null/missing và giá trị biên.
-2. **Kiểm tra mapping:** xác nhận type, doc values và sự khác nhau giữa các index.
-3. **Tạo runtime_mappings:** dùng tên field riêng, type rõ và script source ổn định.
-4. **Kiểm thử script:** có document đủ field, thiếu field, zero, null và giá trị cực trị.
-5. **Kiểm tra query usage:** thử fields, query, sort và aggregation theo đúng use case.
-6. **Đo hiệu năng:** dùng cùng data snapshot, filter, concurrency và workload.
-7. **Đánh giá tần suất:** xác định field có được dùng ở nhiều endpoint hay không.
-8. **Quyết định:** giữ request-level, chuyển thành mapping-level runtime hoặc materialize thành indexed field.
-9. **Theo dõi:** ghi latency, error, timeout, script compilation và thay đổi dữ liệu.
+1. **Business specification:** define formula, units, null/missing semantics, and boundary values.
+2. **Inspect mapping:** verify types, doc values, and cross-index differences.
+3. **Create `runtime_mappings`:** use a distinct field name, explicit `type`, and stable script source.
+4. **Test the script:** test complete fields, missing fields, zero, `null`, and extreme values.
+5. **Test query usage:** verify `fields`, queries, sorting, and aggregations for the actual use case.
+6. **Measure performance:** use a representative data snapshot, filters, concurrency, and workload.
+7. **Assess frequency:** determine whether the field is used across many endpoints.
+8. **Decide:** keep request-level, promote to mapping-level runtime, or materialize as an indexed field.
+9. **Monitor:** track latency, errors, timeouts, script compilations, and data changes.
 
-### 19.1. Khi nào nên materialize?
+### 19.1. When should you materialize?
 
-Cân nhắc indexed field nếu:
-- Runtime field được dùng trong hầu hết request.
-- Query cần lọc/selectivity cao trên giá trị dẫn xuất.
-- Aggregation phải quét hàng triệu document thường xuyên.
-- SLO latency nghiêm ngặt.
-- Công thức ổn định và có thể tính ở ingest.
-- Có thể chấp nhận storage/indexing cost và quy trình backfill.
+Consider an indexed field if:
+- The runtime field is used in most requests.
+- Queries require high-selectivity filtering on the derived value.
+- Aggregations frequently scan millions of documents.
+- Latency SLOs are strict.
+- The formula is stable and computable at ingest.
+- Storage/indexing costs and backfill workflows are acceptable.
 
-Giữ runtime field nếu:
-- Chỉ dùng trong báo cáo ít thường xuyên.
-- Đang khám phá hoặc thử nghiệm schema.
-- Công thức thay đổi theo request.
-- Tập document nhỏ hoặc đã được lọc mạnh.
-- Cần tránh reindex trong giai đoạn xác minh.
+Keep a runtime field if:
+- It is only used in infrequent reports.
+- You are exploring or experimenting with schemas.
+- The formula varies per request.
+- The document set is small or tightly pre-filtered.
+- You need to avoid reindexing during validation.
 
-### 19.2. Chuyển từ runtime sang indexed field
+### 19.2. Migrating from runtime to indexed fields
 
-Khi công thức được chốt:
-1. Bổ sung field vào mapping/index template.
-2. Tính field trong ứng dụng hoặc ingest pipeline.
-3. Backfill document cũ bằng reindex hoặc update-by-query theo kế hoạch.
-4. So sánh giá trị indexed với runtime field trên sample.
-5. Chuyển query sang indexed field.
-6. Theo dõi latency và tính nhất quán sau rollout.
+Once the formula is finalized:
+1. Add the field to the mapping/index template.
+2. Compute the field in the application or an ingest pipeline.
+3. Backfill historical documents via planned reindex or update-by-query.
+4. Compare indexed values against the runtime field on a sample.
+5. Switch queries over to the indexed field.
+6. Monitor latency and consistency post-rollout.
 
-Giữ công thức runtime làm oracle đối chiếu trong giai đoạn migration nếu cần, rồi loại bỏ khi dữ liệu đã được xác minh.
+Keep the runtime formula as a comparison oracle during migration if helpful, then remove it once data is verified.
 
-## 20. Bài tập thực hành
+## 20. Hands-On Exercises
 
-### Bài 1 — Tính line_total
+### Exercise 1 — Computing `line_total`
 
-Trên index orders-runtime-lab, khai báo line_total = quantity × unit_price. Trả line_total bằng fields và kiểm tra document thiếu quantity.
+On `orders-runtime-lab`, declare `line_total = quantity × unit_price`. Return `line_total` via `fields` and test documents missing `quantity`.
 
-### Bài 2 — Phân biệt missing và zero
+### Exercise 2 — Distinguishing missing and zero
 
-Tạo thêm document có quantity bằng 0, document không có quantity và document có quantity dương. Viết script chỉ emit khi đủ field, sau đó ghi lại kết quả của từng trường hợp.
+Add a document with `quantity` equal to `0`, a document without `quantity`, and a document with positive `quantity`. Write a script that emits only when fields are present, then record the outcome for each case.
 
-### Bài 3 — Truyền params
+### Exercise 3 — Passing `params`
 
-Tạo runtime field gross_total với tax_rate nhận từ params. Chạy hai request với tax_rate khác nhau và giữ nguyên script source.
+Create a `gross_total` runtime field taking `tax_rate` from `params`. Run two requests with different `tax_rate` values while keeping the script source unchanged.
 
-### Bài 4 — Query theo runtime field
+### Exercise 4 — Querying on a runtime field
 
-Dùng range query để lọc line_total từ một triệu trở lên. Kết hợp tenant_id, status và created_at là indexed filters.
+Use a `range` query to filter `line_total` >= 1,000,000. Combine with `tenant_id`, `status`, and `created_at` as indexed filters.
 
-### Bài 5 — Aggregation theo runtime field
+### Exercise 5 — Aggregating on a runtime field
 
-Tính stats trên line_total và terms aggregation trên một runtime keyword field. Đo latency khi số document tăng từ 1.000 lên 100.000.
+Compute `stats` on `line_total` and a `terms` aggregation on a runtime `keyword` field. Measure latency as document count scales from 1,000 to 100,000.
 
-### Bài 6 — Sort theo runtime field
+### Exercise 6 — Sorting by a runtime field
 
-Sắp xếp đơn hàng giảm dần theo line_total. So sánh latency với một field total_amount đã được index sẵn.
+Sort orders descending by `line_total`. Compare latency against a pre-indexed `total_amount` field.
 
-### Bài 7 — doc values và _source
+### Exercise 7 — Doc values and `_source`
 
-Tạo một runtime keyword field từ title.keyword, sau đó tạo một runtime field khác đọc từ _source. So sánh độ phức tạp script và latency.
+Create a runtime `keyword` field from `title.keyword`, then create another reading from `_source`. Compare script complexity and latency.
 
-### Bài 8 — Multi-index mapping
+### Exercise 8 — Multi-index mappings
 
-Tạo hai index có schema khác nhau: một index có quantity, index còn lại thiếu field. Dùng alias và doc.containsKey để tránh lỗi khi query.
+Create two indices with differing schemas: one has `quantity`, the other lacks the field. Use an alias and `doc.containsKey` to prevent errors during queries.
 
-### Bài 9 — Quyết định materialize
+### Exercise 9 — Materialization decision
 
-Đo cùng một workload với runtime line_total và indexed total_amount. So sánh indexing cost, index size, CPU, P95/P99 và độ phức tạp vận hành. Viết quyết định giữ runtime hay materialize cùng lý do.
+Measure the same workload using runtime `line_total` versus indexed `total_amount`. Compare indexing cost, index size, CPU, P95/P99, and operational complexity. Write a justified decision on whether to keep runtime or materialize.
 
-## 21. Kiến thức cần ghi nhớ
+## 21. Key Concepts to Remember
 
-- runtime_mappings khai báo runtime field trong đúng một search request; định nghĩa không được lưu vào mapping index.
-- Field definition dùng type và script; Painless runtime field phải dùng emit để phát giá trị.
-- Runtime field có thể dùng trong query, sort, aggregation và fields response.
-- Runtime value không xuất hiện trong _source; hãy lấy qua fields.
-- doc.containsKey kiểm tra field có trong mapping context; size() kiểm tra document hiện tại có giá trị.
-- Không emit null; type phải khớp giá trị emit.
-- Dùng params thay vì nối giá trị vào script source để giữ script ổn định và giảm compilation overhead.
-- Ưu tiên doc values; đọc _source khi thật sự cần cấu trúc gốc và đã đo chi phí.
-- Request runtime field có thể che mapped field cùng tên trong request đó.
-- Runtime fields tiết kiệm index storage và tránh reindex nhưng tăng chi phí query time.
-- Filter bằng indexed fields trước; tránh script runtime trên tập document rộng khi có thể thu hẹp candidate.
-- Script_fields chỉ trả giá trị cho hits; runtime field có thể tham gia query/sort/aggregation.
-- Nếu runtime field được dùng thường xuyên và cần latency thấp, cân nhắc tính ở ingest/index time.
-- Bảo vệ script source, params, tenant filter và dữ liệu nhạy cảm ở backend.
+- `runtime_mappings` declares a runtime field for a single search request; the definition is not saved into the index mapping.
+- Field definitions specify `type` and `script`; Painless runtime fields must call `emit` to output values.
+- Runtime fields can be used in queries, sorting, aggregations, and `fields` responses.
+- Runtime values do not appear in `_source`; retrieve them via `fields`.
+- `doc.containsKey` checks whether the field is in the mapping context; `size()` checks whether the current document has a value.
+- Never emit `null`; `type` must match emitted values.
+- Use `params` instead of concatenating values into script sources to keep scripts stable and reduce compilation overhead.
+- Prefer doc values; read `_source` only when raw structure is genuinely needed and cost has been measured.
+- Request runtime fields can shadow mapped fields of the same name within that request.
+- Runtime fields save index storage and avoid reindexing, but increase query-time cost.
+- Filter using indexed fields first; avoid runtime scripts over broad document sets when candidates can be narrowed.
+- `script_fields` only returns values on hits; runtime fields can participate in queries/sorting/aggregations.
+- If a runtime field is used frequently and requires low latency, consider computing at ingest/index time.
+- Protect script sources, `params`, tenant filters, and sensitive data on the backend.
 
-runtime_mappings giúp bổ sung một lớp tính toán linh hoạt ngay trong Search API. Hãy dùng nó để thử nghiệm và giải quyết nhu cầu có phạm vi rõ ràng, sau đó đo hiệu năng và chuyển sang indexed field khi công thức trở thành một phần thường xuyên của workload.
+`runtime_mappings` adds a flexible computation layer directly inside the Search API. Use it to experiment and address scoped requirements, then measure performance and transition to indexed fields once formulas become a regular part of your workload.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Define runtime fields in a search request](https://www.elastic.co/docs/manage-data/data-store/mapping/define-runtime-fields-in-search-request)
 - [Runtime fields](https://www.elastic.co/docs/manage-data/data-store/mapping/runtime-fields)

@@ -1,10 +1,10 @@
-# Đọc cây phụ thuộc và truy tìm đường dẫn dẫn đến một thư viện
+# Reading the Dependency Tree and Tracing the Path to a Library
 
-Một ứng dụng Java thường sử dụng nhiều thư viện bên ngoài. Bạn có thể chỉ khai báo một vài dependency trực tiếp trong build script hoặc `pom.xml`, nhưng khi build tool phân giải chúng, nó còn tìm thêm các thư viện mà những dependency đó cần. Vì vậy, classpath thực tế có thể chứa hàng chục hoặc hàng trăm module mà bạn chưa từng khai báo trực tiếp.
+A Java application typically uses many external libraries. You may declare only a few direct dependencies in a build script or `pom.xml`, yet when the build tool resolves them, it also fetches the libraries those dependencies require. As a result, the actual classpath can contain dozens or hundreds of modules that you never declared directly.
 
-Khi một thư viện xuất hiện trong ứng dụng, câu hỏi quan trọng không chỉ là “thư viện này có trong classpath không?” mà còn là “dependency nào đã đưa nó vào?”. Cây phụ thuộc (dependency tree) giúp nhìn thấy quan hệ trực tiếp và bắc cầu. Từ cây đó, bạn có thể lần theo đường đi từ project đến một thư viện cụ thể, hiểu vì sao nó được chọn, xác định phiên bản và scope/configuration, rồi quyết định cách xử lý nếu thư viện không mong muốn hoặc gây xung đột.
+When a library appears in an application, the critical question is not just "is this library on the classpath?" but also "which dependency brought it in?". The dependency tree reveals direct and transitive relationships. From that tree, you can trace the path from the project to a specific library, understand why it was selected, identify its version and scope/configuration, and decide how to handle it if the library is unwanted or causes a conflict.
 
-Ví dụ, build script chỉ khai báo `web-client`, nhưng cây phụ thuộc có thể trông như sau:
+For example, a build script declares only `web-client`, but the dependency tree may look like this:
 
 ```text
 my-app
@@ -15,11 +15,11 @@ my-app
         └── logging-api
 ```
 
-`logging-api` là dependency bắc cầu (transitive dependency). Có hai đường đi dẫn đến cùng một module. Build tool sẽ phân giải các yêu cầu đó và chọn một phiên bản phù hợp theo quy tắc của công cụ, cấu hình và metadata dependency.
+`logging-api` is a transitive dependency. There are two paths leading to the same module. The build tool resolves those requests and selects an appropriate version according to the tool's rules, configuration, and dependency metadata.
 
-## 1. Dependency trực tiếp và dependency bắc cầu
+## 1. Direct dependencies and transitive dependencies
 
-**Dependency trực tiếp** là thư viện mà project khai báo rõ ràng trong build script hoặc POM. Ví dụ Gradle:
+A **direct dependency** is a library explicitly declared by the project in its build script or POM. Gradle example:
 
 ```groovy
 dependencies {
@@ -27,7 +27,7 @@ dependencies {
 }
 ```
 
-Ví dụ Maven:
+Maven example:
 
 ```xml
 <dependency>
@@ -37,37 +37,37 @@ Ví dụ Maven:
 </dependency>
 ```
 
-Khi `web-client` phụ thuộc vào `http-core` và `json-support`, các thư viện đó có thể được đưa vào graph mà không cần project khai báo từng thư viện riêng. Chúng là dependency bắc cầu của `my-app`.
+When `web-client` depends on `http-core` and `json-support`, those libraries can be brought into the graph without the project declaring each one individually. They are transitive dependencies of `my-app`.
 
 ```text
 my-app
-└── web-client:2.4.0                 (trực tiếp)
-    ├── http-core:5.1.0              (bắc cầu)
-    │   └── logging-api:1.3.0        (bắc cầu)
-    └── json-support:3.2.0           (bắc cầu)
-        └── logging-api:1.2.0        (bắc cầu)
+└── web-client:2.4.0                 (direct)
+    ├── http-core:5.1.0              (transitive)
+    │   └── logging-api:1.3.0        (transitive)
+    └── json-support:3.2.0           (transitive)
+        └── logging-api:1.2.0        (transitive)
 ```
 
-Sơ đồ trên mô tả các phiên bản được yêu cầu trên từng nhánh. Nó chưa khẳng định cả hai phiên bản `logging-api` đều được đưa vào runtime classpath. Build tool cần giải quyết xung đột giữa những yêu cầu đó và thường chọn một phiên bản cho cùng module trong một configuration.
+The diagram above depicts the versions requested on each branch. It does not assert that both versions of `logging-api` end up on the runtime classpath. The build tool must resolve the conflict between those requests and usually selects a single version for the same module within a configuration.
 
-### Vì sao cần đọc dependency bắc cầu?
+### Why should you read transitive dependencies?
 
-Dependency bắc cầu có thể ảnh hưởng đến:
+Transitive dependencies can affect:
 
-- **Classpath:** lớp và tài nguyên nào có thể được ứng dụng sử dụng khi biên dịch hoặc chạy.
-- **Kích thước artifact:** thư viện nào được đóng gói cùng ứng dụng, nếu kiểu đóng gói của dự án gom dependency.
-- **Tương thích:** hai thư viện có thể yêu cầu các phiên bản API khác nhau của cùng một module.
-- **Bảo mật:** một thư viện gián tiếp có thể chứa phiên bản có lỗ hổng.
-- **Thời gian build:** graph lớn hơn có thể làm tăng thời gian phân giải, tải và xử lý dependency.
-- **Tính tái lập:** thay đổi metadata hoặc version được chọn có thể làm thay đổi classpath dù mã nguồn project không đổi.
+- **Classpath:** which classes and resources are available to the application at compile time or runtime.
+- **Artifact size:** which libraries are packaged with the application if the project's packaging format bundles dependencies.
+- **Compatibility:** two libraries may request different API versions of the same module.
+- **Security:** an indirect library may contain a vulnerable version.
+- **Build time:** a larger graph can increase dependency resolution, download, and processing time.
+- **Reproducibility:** changes in metadata or selected versions can alter the classpath even when project source code has not changed.
 
-Không nên thêm mọi dependency bắc cầu thành dependency trực tiếp chỉ vì nhìn thấy chúng trong cây. Hãy khai báo trực tiếp khi mã nguồn của project thật sự sử dụng API của thư viện đó hoặc khi project cần kiểm soát version theo chính sách rõ ràng.
+Do not promote every transitive dependency to a direct dependency just because you see it in the tree. Declare a dependency directly when your project's source code genuinely uses that library's API or when the project needs to control its version under an explicit policy.
 
-## 2. Cây phụ thuộc biểu diễn điều gì?
+## 2. What does a dependency tree represent?
 
-Dependency tree là cách trình bày một phần của dependency graph dưới dạng phân cấp. Mỗi nhánh cho biết dependency nào yêu cầu dependency tiếp theo.
+A dependency tree is a hierarchical presentation of part of a dependency graph. Each branch indicates which dependency requests the next dependency.
 
-Ví dụ:
+For example:
 
 ```text
 application
@@ -80,127 +80,127 @@ application
     └── logging-api:1.7 -> 2.0
 ```
 
-Đọc từ trên xuống dưới:
+Reading from top to bottom:
 
-1. `application` khai báo `framework-web:4.2` và `metrics-client:2.5`.
-2. `framework-web` yêu cầu `framework-core` và `json-adapter`.
-3. `framework-core` yêu cầu `logging-api:2.0`.
-4. `metrics-client` yêu cầu `logging-api:1.7`, nhưng graph cuối cùng chọn `2.0` cho module đó. Mũi tên trong sơ đồ minh họa sự thay thế phiên bản; định dạng hiển thị thực tế phụ thuộc build tool.
+1. `application` declares `framework-web:4.2` and `metrics-client:2.5`.
+2. `framework-web` requires `framework-core` and `json-adapter`.
+3. `framework-core` requires `logging-api:2.0`.
+4. `metrics-client` requests `logging-api:1.7`, but the final graph selects `2.0` for that module. The arrow in the diagram illustrates version replacement; actual display formatting depends on the build tool.
 
-Một cây phụ thuộc có thể cho biết:
+A dependency tree can show:
 
-- Dependency gốc nào đưa một module vào graph.
-- Đường dẫn trực tiếp hoặc bắc cầu dẫn đến module.
-- Phiên bản được khai báo/yêu cầu và phiên bản được chọn.
-- Scope hoặc configuration mà dependency thuộc về.
-- Một số lý do chọn version, chẳng hạn conflict resolution, constraint, rule hoặc platform.
-- Dependency nào bị loại trừ, không được chọn hoặc không thuộc configuration đang xem, tùy mức chi tiết của báo cáo.
+- Which root dependency brings a module into the graph.
+- Direct or transitive paths leading to the module.
+- Declared/requested versions and selected versions.
+- The scope or configuration to which the dependency belongs.
+- Certain version selection reasons, such as conflict resolution, constraints, rules, or platforms.
+- Which dependencies are excluded, omitted, or outside the inspected configuration, depending on report verbosity.
 
-### Cây phụ thuộc không phải danh sách mọi JAR trên máy
+### A dependency tree is not a list of every JAR on the machine
 
-Kết quả phụ thuộc vào project, configuration, repository, thuộc tính môi trường và các quy tắc phân giải đang có hiệu lực. Một thư viện có thể xuất hiện trong `runtimeClasspath` nhưng không xuất hiện trong `testRuntimeClasspath` của một module khác; một thư viện có thể được yêu cầu trong test nhưng không có trong production runtime.
+Results depend on the project, configuration, repositories, environment attributes, and active resolution rules. A library may appear in `runtimeClasspath` but not in `testRuntimeClasspath` of another module; a library may be required in tests but absent from production runtime.
 
-Vì thế, khi điều tra một lỗi, hãy xem đúng configuration mà tác vụ đang sử dụng. Không kết luận rằng thư viện “không có trong dự án” chỉ vì nó không xuất hiện trong một cây phụ thuộc khác.
+Therefore, when investigating an error, inspect the exact configuration used by the failing task. Do not conclude that a library is "not in the project" merely because it does not appear in a different dependency tree.
 
-## 3. Đọc cây phụ thuộc bằng Gradle
+## 3. Reading the dependency tree with Gradle
 
-Gradle cung cấp task `dependencies` để in dependency graph của một project configuration.
+Gradle provides the `dependencies` task to print the dependency graph of a project configuration.
 
-### Xem các configuration và dependency
+### Viewing configurations and dependencies
 
-Trong project Gradle có Java plugin, chạy:
+In a Gradle project with the Java plugin, run:
 
 ```shell
 ./gradlew dependencies
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat dependencies
 ```
 
-Lệnh này in báo cáo dependency theo các configuration có thể xem được. Dự án nhiều module có thể có rất nhiều configuration, vì vậy kết quả dài là bình thường.
+This command prints dependency reports across viewable configurations. Multi-module projects can have many configurations, so long output is normal.
 
-Để giới hạn vào configuration thường dùng:
+To limit output to commonly used configurations:
 
 ```shell
 ./gradlew dependencies --configuration compileClasspath
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat dependencies --configuration compileClasspath
 .\gradlew.bat dependencies --configuration runtimeClasspath
 ```
 
-Hai configuration này trả lời hai câu hỏi khác nhau:
+These two configurations answer two different questions:
 
-- `compileClasspath`: những dependency cần thiết để biên dịch source set `main`.
-- `runtimeClasspath`: những dependency cần thiết để chạy source set `main`.
+- `compileClasspath`: dependencies required to compile the `main` source set.
+- `runtimeClasspath`: dependencies required to run the `main` source set.
 
-Ví dụ, một thư viện chỉ cần trong lúc biên dịch có thể xuất hiện ở `compileClasspath` mà không có trong `runtimeClasspath`, tùy cách khai báo dependency và mô hình plugin.
+For instance, a library needed only during compilation may appear in `compileClasspath` without appearing in `runtimeClasspath`, depending on how the dependency is declared and the plugin model.
 
-### Xem dependency của một module trong multi-project build
+### Viewing dependencies of a module in a multi-project build
 
-Nếu build có các module `app`, `domain` và `infra`, hãy chỉ rõ project:
+If a build has modules `app`, `domain`, and `infra`, specify the project:
 
 ```shell
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ./gradlew :domain:dependencies --configuration compileClasspath
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat :app:dependencies --configuration runtimeClasspath
 ```
 
-Đường dẫn `:app:dependencies` chỉ task trong project `app`. Nếu bỏ đường dẫn project, bạn có thể xem dependency của project hiện tại hoặc root project, tùy thư mục và cách gọi wrapper.
+The `:app:dependencies` path targets the task in the `app` project. Omitting the project path may display dependencies of the current project or root project, depending on the working directory and how the wrapper is invoked.
 
-### Nhận biết ký hiệu trong báo cáo Gradle
+### Recognizing notation in Gradle reports
 
-Gradle có thể dùng các ký hiệu để biểu thị trạng thái dependency. Một số dạng thường gặp:
+Gradle uses notations to denote dependency status. Common forms include:
 
-| Dạng hiển thị | Cách hiểu |
+| Display format | Interpretation |
 |---|---|
-| `group:module:1.2` | Module được phân giải ở version `1.2`. |
-| `1.1 -> 1.2` | Có yêu cầu version `1.1`, nhưng version được chọn là `1.2`. |
-| `(*)` | Nhánh đã được trình bày trước đó trong báo cáo được rút gọn để tránh lặp. |
-| `(c)` | Constraint được hiển thị trong graph. |
-| `FAILED` | Không phân giải được dependency hoặc có lỗi trong quá trình phân giải. |
+| `group:module:1.2` | The module resolved to version `1.2`. |
+| `1.1 -> 1.2` | Version `1.1` was requested, but version `1.2` was selected. |
+| `(*)` | A branch already shown earlier in the report is omitted to avoid repetition. |
+| `(c)` | A constraint shown in the graph. |
+| `FAILED` | The dependency could not be resolved or encountered a resolution error. |
 
-Ký hiệu cụ thể có thể thay đổi theo loại dependency và phiên bản Gradle. Khi cần biết chính xác lý do chọn một phiên bản, hãy dùng `dependencyInsight` thay vì chỉ suy luận từ mũi tên trong cây.
+Exact notation may vary by dependency type and Gradle version. When you need the exact reason a version was chosen, use `dependencyInsight` rather than relying solely on arrows in the tree.
 
-## 4. Dùng `dependencyInsight` để tìm đường dẫn đến một thư viện trong Gradle
+## 4. Using `dependencyInsight` to find the path to a library in Gradle
 
-`dependencies` cho bạn cái nhìn tổng quan. Khi đã biết tên thư viện cần điều tra, task `dependencyInsight` giúp trả lời sâu hơn: module này được yêu cầu từ đâu và vì sao phiên bản cuối cùng được chọn?
+`dependencies` gives you an overview. Once you know the name of the library to investigate, the `dependencyInsight` task answers deeper questions: where is this module requested from, and why was the final version selected?
 
-Ví dụ, tìm `logging-api` trong runtime classpath của project:
+For example, finding `logging-api` in the project's runtime classpath:
 
 ```shell
 ./gradlew dependencyInsight --dependency logging-api --configuration runtimeClasspath
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat dependencyInsight --dependency logging-api --configuration runtimeClasspath
 ```
 
-Trong multi-project build:
+In a multi-project build:
 
 ```shell
 ./gradlew :app:dependencyInsight --dependency logging-api --configuration runtimeClasspath
 ```
 
-`--dependency` nhận chuỗi để lọc module cần tìm. Có thể dùng tên module hoặc một phần định danh phù hợp. `--configuration` xác định graph cần điều tra. Nếu không chỉ rõ configuration phù hợp, task có thể không tìm thấy dependency hoặc báo cáo một graph không liên quan đến lỗi.
+`--dependency` accepts a string to filter for the target module. You can use the module name or part of a matching identifier. `--configuration` specifies which graph to inspect. If you omit the appropriate configuration, the task may not find the dependency or may report on a graph unrelated to the issue.
 
-### Đọc kết quả `dependencyInsight`
+### Reading `dependencyInsight` output
 
-Ví dụ minh họa rút gọn:
+Abbreviated illustrative example:
 
 ```text
 logging-api:2.0
@@ -218,18 +218,18 @@ logging-api:2.0
           \--- runtimeClasspath
 ```
 
-Đây chỉ là ví dụ minh họa định dạng. Ý nghĩa cần chú ý:
+This is an illustrative formatting example. Key points to note:
 
-- `logging-api:2.0` là version được chọn trong configuration đang xem.
-- `1.7 -> 2.0` cho thấy một nhánh yêu cầu `1.7`, nhưng kết quả phân giải là `2.0`.
-- Các dòng thụt lề chỉ ra đường đi từ dependency gốc đến module đang được tìm.
-- `Selection reasons` giải thích quy tắc hoặc yếu tố khiến Gradle chọn version đó.
+- `logging-api:2.0` is the version selected in the inspected configuration.
+- `1.7 -> 2.0` shows that one branch requested `1.7`, yet resolution resulted in `2.0`.
+- Indented lines show paths from root dependencies to the searched module.
+- `Selection reasons` explains the rules or factors that caused Gradle to pick that version.
 
-Khi có nhiều đường dẫn, hãy ghi lại tất cả dependency gốc liên quan. Một module có thể được đưa vào graph qua nhiều thư viện khác nhau; chỉ loại bỏ một nhánh chưa chắc đã làm module biến mất.
+When multiple paths exist, record all relevant root dependencies. A module can be introduced into the graph through multiple libraries; removing just one branch may not make the module disappear.
 
-### Lần theo đường dẫn từ project đến thư viện
+### Tracing the path from project to library
 
-Giả sử kết quả cho biết:
+Suppose the output indicates:
 
 ```text
 com.example:logging-api:2.0
@@ -238,26 +238,26 @@ com.example:logging-api:2.0
           \--- runtimeClasspath
 ```
 
-Bạn có thể diễn giải:
+You can interpret this as:
 
-1. Project có dependency `framework-web` trong `runtimeClasspath`.
-2. `framework-web` yêu cầu `framework-core`.
-3. `framework-core` yêu cầu `logging-api`.
-4. Do đó, `logging-api` được đưa vào ứng dụng qua đường dẫn `framework-web -> framework-core -> logging-api`.
+1. The project has dependency `framework-web` in `runtimeClasspath`.
+2. `framework-web` requires `framework-core`.
+3. `framework-core` requires `logging-api`.
+4. Therefore, `logging-api` is brought into the application via the path `framework-web -> framework-core -> logging-api`.
 
-Nếu có một đường đi khác qua `metrics-client`, hãy ghi lại riêng đường đi đó. Đây là căn cứ để quyết định nên cập nhật thư viện gốc, khai báo version trực tiếp, thêm constraint hay loại trừ một dependency.
+If there is another path through `metrics-client`, record that path separately. This provides the basis for deciding whether to update the root library, declare the version directly, add a constraint, or exclude a dependency.
 
-## 5. Đọc cây phụ thuộc bằng Maven
+## 5. Reading the dependency tree with Maven
 
-Maven Dependency Plugin cung cấp goal `dependency:tree` để in cây dependency của project.
+The Maven Dependency Plugin provides the `dependency:tree` goal to print the project's dependency tree.
 
-Chạy:
+Run:
 
 ```shell
 mvn dependency:tree
 ```
 
-Kết quả minh họa:
+Illustrative output:
 
 ```text
 com.example:my-app:jar:1.0.0
@@ -269,55 +269,55 @@ com.example:my-app:jar:1.0.0
 \- com.example:metrics-client:jar:2.5.0:runtime
 ```
 
-Định dạng trên minh họa cách Maven biểu diễn groupId, artifactId, type, version và scope. Cây thật có thể dài hơn và phụ thuộc vào phiên bản Maven Dependency Plugin.
+The format above illustrates how Maven represents `groupId`, `artifactId`, `type`, `version`, and `scope`. Real trees can be longer and depend on the Maven Dependency Plugin version.
 
-### Lọc cây theo một thư viện
+### Filtering the tree by library
 
-Nếu muốn tìm riêng `logging-api`, dùng `includes`:
+To search specifically for `logging-api`, use `includes`:
 
 ```shell
 mvn dependency:tree -Dincludes=com.example:logging-api
 ```
 
-Có thể lọc theo group hoặc artifact. Ví dụ:
+You can filter by group or artifact. For example:
 
 ```shell
 mvn dependency:tree -Dincludes=com.example:*
 mvn dependency:tree -Dincludes=*:logging-api
 ```
 
-Pattern include của Dependency Plugin hỗ trợ các thành phần tọa độ dependency; cú pháp cụ thể có thể mở rộng với type, classifier và version. Khi lọc, hãy dùng đúng `groupId` và `artifactId` của module.
+The Dependency Plugin's include pattern supports dependency coordinate components; specific syntax can extend to type, classifier, and version. When filtering, use the module's exact `groupId` and `artifactId`.
 
-### Hiển thị cả dependency bị loại do conflict
+### Showing dependencies omitted due to conflict
 
-Maven thường rút gọn cây và ẩn các dependency bị loại khỏi kết quả cuối cùng. Thêm `-Dverbose` để xem các node bị bỏ qua và lý do:
+Maven normally condenses the tree and hides dependencies omitted from the final result. Add `-Dverbose` to view omitted nodes and their reasons:
 
 ```shell
 mvn dependency:tree -Dverbose
 ```
 
-Kết hợp với bộ lọc:
+Combined with a filter:
 
 ```shell
 mvn dependency:tree -Dverbose -Dincludes=com.example:logging-api
 ```
 
-Thông tin `omitted for conflict` giúp bạn thấy một nhánh đã yêu cầu version nào và version nào được chọn theo quy tắc mediation của Maven.
+The `omitted for conflict` note helps you see which version a branch requested and which version was selected according to Maven's mediation rules.
 
-### Giới hạn theo scope
+### Restricting by scope
 
-Maven dependency tree có thể được giới hạn theo scope:
+The Maven dependency tree can be filtered by scope:
 
 ```shell
 mvn dependency:tree -Dscope=runtime
 mvn dependency:tree -Dscope=test
 ```
 
-Các scope Maven như `compile`, `provided`, `runtime`, `test`, `system` và `import` có quy tắc truyền dependency khác nhau. Đọc cây theo đúng scope giúp bạn xác định thư viện có mặt khi biên dịch, chạy hoặc chỉ chạy kiểm thử.
+Maven scopes such as `compile`, `provided`, `runtime`, `test`, `system`, and `import` have different dependency propagation rules. Reading the tree under the right scope helps determine whether a library is present at compile time, runtime, or only during testing.
 
-## 6. Cách lần theo đường dẫn trong Maven
+## 6. How to trace a path in Maven
 
-Giả sử cây phụ thuộc rút gọn là:
+Suppose the abbreviated dependency tree is:
 
 ```text
 com.example:my-app:jar:1.0.0
@@ -326,7 +326,7 @@ com.example:my-app:jar:1.0.0
       \- org.example:xml-parser:jar:4.0:compile
 ```
 
-Đường dẫn đến `xml-parser` là:
+The path to `xml-parser` is:
 
 ```text
 my-app
@@ -335,25 +335,25 @@ my-app
   -> xml-parser:4.0
 ```
 
-Để điều tra:
+To investigate:
 
-1. Chạy `mvn dependency:tree -Dincludes=org.example:xml-parser`.
-2. Nếu cần biết các nhánh bị loại, thêm `-Dverbose`.
-3. Ghi lại dependency trực tiếp của project ở đầu mỗi nhánh.
-4. Đọc scope để biết đường dẫn thuộc compile, runtime hay test.
-5. Mở POM của dependency cha trong repository hoặc source tương ứng để xem khai báo dependency đã đưa thư viện vào.
+1. Run `mvn dependency:tree -Dincludes=org.example:xml-parser`.
+2. If you need to see omitted branches, add `-Dverbose`.
+3. Note the project's direct dependency at the top of each branch.
+4. Read the scope to see whether the path belongs to compile, runtime, or test.
+5. Open the parent dependency's POM in the repository or corresponding source to inspect the declaration that introduced the library.
 
-Dependency tree thường đủ để tìm đường dẫn. Nếu cần xem dependency khai báo trong POM hiệu lực sau khi kế thừa parent, profile và dependency management, có thể dùng:
+The dependency tree is usually sufficient to find paths. If you need to see the dependencies declared in the effective POM after parent inheritance, profiles, and dependency management, you can use:
 
 ```shell
 mvn help:effective-pom
 ```
 
-Effective POM giúp hiểu cấu hình Maven sau khi áp dụng kế thừa và interpolation. Nó không thay thế dependency tree: POM cho biết cấu hình khai báo, còn dependency tree cho biết graph đã phân giải.
+The effective POM helps you understand the Maven configuration after inheritance and interpolation are applied. It does not replace the dependency tree: the POM shows declared configuration, whereas the dependency tree shows the resolved graph.
 
-## 7. Hiểu version được yêu cầu và version được chọn
+## 7. Understanding requested versions and selected versions
 
-Một module có thể được nhiều dependency yêu cầu ở các version khác nhau. Ví dụ:
+A module may be requested by multiple dependencies at different versions. For example:
 
 ```text
 web-framework -> logging-api:1.7
@@ -361,13 +361,13 @@ metrics-client -> logging-api:2.0
 my-app        -> logging-api:1.5
 ```
 
-Dependency graph cần một kết quả phân giải cho module `logging-api` trong configuration đang xét. Cách chọn version của Gradle và Maven khác nhau.
+The dependency graph needs a resolution outcome for the `logging-api` module in the configuration under examination. Gradle and Maven select versions differently.
 
-### Gradle: conflict resolution và selection reasons
+### Gradle: conflict resolution and selection reasons
 
-Trong quy tắc mặc định, khi các dependency yêu cầu nhiều version của cùng module, Gradle thường chọn version cao nhất theo quy tắc so sánh version của nó. Các constraint, rich version, platform, resolution rule hoặc component metadata có thể ảnh hưởng kết quả.
+Under default rules, when dependencies request multiple versions of the same module, Gradle generally selects the highest version according to its version comparison rules. Constraints, rich versions, platforms, resolution rules, or component metadata can influence the outcome.
 
-Ví dụ `dependencyInsight` có thể hiển thị:
+For example, `dependencyInsight` may show:
 
 ```text
 logging-api:2.0
@@ -375,13 +375,13 @@ Selection reasons:
   - By conflict resolution: between versions 1.7 and 2.0
 ```
 
-Điều này cho biết Gradle thấy ít nhất hai yêu cầu version và đã chọn `2.0` theo conflict resolution. Đừng chỉ dựa vào quy tắc “version cao hơn” nếu project có constraint hoặc rule tùy chỉnh; hãy đọc selection reasons trong báo cáo.
+This shows that Gradle saw at least two version requests and selected `2.0` via conflict resolution. Do not rely solely on the "higher version" rule if the project has custom constraints or rules; read the selection reasons in the report.
 
 ### Maven: nearest definition
 
-Maven thường dùng quy tắc *nearest definition* (định nghĩa gần nhất): dependency xuất hiện ở độ sâu ít hơn tính từ project có ưu tiên. Nếu hai dependency có cùng độ sâu, thứ tự khai báo trong POM có thể quyết định dependency nào được chọn.
+Maven typically uses the *nearest definition* rule: the dependency appearing at shallower depth from the project takes precedence. If two dependencies are at the same depth, declaration order in the POM can determine which dependency is chosen.
 
-Ví dụ:
+For example:
 
 ```text
 my-app
@@ -392,15 +392,15 @@ my-app
         └── common-util:2.0
 ```
 
-`common-util:1.4` ở độ sâu hai, còn `common-util:2.0` ở độ sâu ba. Theo nearest definition, Maven chọn `1.4`. Đây là một điểm khác biệt quan trọng với cách Gradle mặc định giải quyết xung đột version.
+`common-util:1.4` is at depth two, while `common-util:2.0` is at depth three. By nearest definition, Maven picks `1.4`. This is an important difference from how Gradle resolves version conflicts by default.
 
-Nếu hai nhánh cùng yêu cầu `common-util` ở độ sâu bằng nhau, thứ tự khai báo dependency trong POM có thể ảnh hưởng kết quả. Để kiểm soát version rõ ràng, có thể dùng `dependencyManagement` hoặc khai báo dependency trực tiếp theo chính sách dự án.
+If two branches both request `common-util` at equal depth, the order of dependency declarations in the POM can affect the result. To control versions explicitly, use `dependencyManagement` or declare the dependency directly in accordance with project policy.
 
-### Không nhầm dependency management với dependency declaration
+### Do not confuse dependency management with dependency declarations
 
-Trong Maven, phần `dependencyManagement` quản lý version và một số thuộc tính cho dependency khi chúng được khai báo. Chỉ đưa một dependency vào `dependencyManagement` không tự động thêm nó vào classpath.
+In Maven, the `dependencyManagement` section manages versions and certain attributes for dependencies when they are declared. Simply placing a dependency in `dependencyManagement` does not automatically add it to the classpath.
 
-Ví dụ:
+For example:
 
 ```xml
 <dependencyManagement>
@@ -414,26 +414,26 @@ Ví dụ:
 </dependencyManagement>
 ```
 
-Module chỉ được sử dụng khi có dependency declaration trong `<dependencies>` ở project hoặc một dependency cha truyền xuống. `dependencyManagement` cung cấp quy tắc version cho declaration đó.
+A module is used only when there is a dependency declaration in `<dependencies>` in the project or propagated from a parent dependency. `dependencyManagement` supplies the version rule for that declaration.
 
-Gradle cũng có dependency constraints và platform để quản lý version tập trung. Constraint ảnh hưởng quá trình chọn version khi module được yêu cầu; bản thân constraint không nhất thiết thêm module vào graph.
+Gradle also has dependency constraints and platforms for centralized version management. Constraints influence version selection when a module is requested; a constraint by itself does not necessarily add the module to the graph.
 
-## 8. Từ cây phụ thuộc đến quyết định sửa lỗi
+## 8. From dependency tree to fix decision
 
-Sau khi tìm được đường dẫn, hãy xác định mục tiêu trước khi thay đổi dependency. Các cách xử lý phổ biến gồm:
+After locating the path, clarify your goal before changing dependencies. Common approaches include:
 
-- Nâng version của dependency trực tiếp đã đưa thư viện cũ vào graph.
-- Khai báo dependency trực tiếp nếu mã nguồn project sử dụng API của thư viện đó.
-- Thêm constraint hoặc quản lý version tập trung để thống nhất phiên bản.
-- Loại trừ dependency bắc cầu khi thật sự không cần nó và có giải pháp thay thế phù hợp.
-- Chọn version tương thích của thư viện cha nếu nó không hỗ trợ version mới.
-- Cập nhật plugin/platform/BOM quản lý một nhóm dependency.
+- Upgrading the version of the direct dependency that brought the older library into the graph.
+- Declaring the dependency directly if the project's source code uses that library's API.
+- Adding a constraint or centralized version management to align versions.
+- Excluding a transitive dependency when it is genuinely unnecessary and an appropriate alternative exists.
+- Choosing a compatible version of the parent library if it does not support the newer version.
+- Updating the plugin/platform/BOM managing a group of dependencies.
 
-Không nên thêm một `force` hoặc exclusion chỉ để làm cây trông gọn hơn. Thay đổi resolution có thể khiến thư viện cha không tương thích với version mới được chọn. Sau khi điều chỉnh, cần chạy lại kiểm thử phù hợp và đọc cây phụ thuộc mới để xác nhận kết quả.
+Do not add a `force` or exclusion solely to make the tree look cleaner. Changing resolution can leave a parent library incompatible with the newly selected version. After making adjustments, run relevant tests and inspect the updated dependency tree to confirm the result.
 
-## 9. Loại trừ dependency bắc cầu trong Gradle
+## 9. Excluding transitive dependencies in Gradle
 
-Nếu một dependency cụ thể không cần module bắc cầu nào đó, Gradle cho phép khai báo exclusion trên dependency:
+If a specific dependency does not need a certain transitive module, Gradle allows declaring an exclusion on the dependency:
 
 ```groovy
 dependencies {
@@ -443,13 +443,13 @@ dependencies {
 }
 ```
 
-Exclusion trên dependency này loại module khỏi nhánh được khai báo. Nếu một dependency khác cũng đưa `old-logging-bridge` vào graph, module vẫn có thể xuất hiện qua nhánh kia. Vì vậy, sau khi thêm exclusion, hãy chạy lại `dependencies` hoặc `dependencyInsight` để xác nhận module đã biến mất khỏi configuration.
+An exclusion on this dependency removes the module from the declared branch. If another dependency also pulls `old-logging-bridge` into the graph, the module can still appear via that other branch. Therefore, after adding an exclusion, run `dependencies` or `dependencyInsight` again to confirm the module has disappeared from the configuration.
 
-Không nên exclude một thư viện chỉ vì bạn không thấy nó được import trực tiếp. Một dependency cha có thể cần nó ở runtime hoặc dùng reflection/service loading. Hãy đọc tài liệu của thư viện cha và kiểm tra chức năng thực tế trước khi loại bỏ.
+Do not exclude a library simply because you do not see it imported directly. A parent dependency may need it at runtime or use reflection/service loading. Read the parent library's documentation and verify actual functionality before removing it.
 
-## 10. Loại trừ dependency bắc cầu trong Maven
+## 10. Excluding transitive dependencies in Maven
 
-Trong Maven, exclusion được khai báo bên trong dependency cha:
+In Maven, an exclusion is declared inside the parent dependency:
 
 ```xml
 <dependency>
@@ -465,54 +465,54 @@ Trong Maven, exclusion được khai báo bên trong dependency cha:
 </dependency>
 ```
 
-Exclusion áp dụng cho nhánh dependency được khai báo. Nếu một dependency khác đưa cùng module vào graph, nó vẫn có thể còn trong cây. Dùng lại:
+The exclusion applies to the declared dependency branch. If another dependency pulls the same module into the graph, it may still remain in the tree. Run again:
 
 ```shell
 mvn dependency:tree -Dincludes=org.example:old-logging-bridge -Dverbose
 ```
 
-để kiểm tra còn đường dẫn nào khác hay không.
+to check whether any other paths remain.
 
-Nếu ứng dụng cần thư viện thay thế, hãy khai báo dependency thay thế một cách rõ ràng và bảo đảm API tương thích. Exclusion chỉ loại một nhánh; nó không tự cung cấp chức năng thay thế.
+If the application needs a replacement library, declare the replacement dependency explicitly and ensure API compatibility. An exclusion only removes a branch; it does not provide replacement functionality on its own.
 
-## 11. Phân biệt scope và configuration khi điều tra
+## 11. Distinguishing scopes and configurations during investigation
 
-Một thư viện có thể có mặt trong một classpath nhưng không có mặt trong classpath khác. Đây là lý do cần chọn đúng scope/configuration khi đọc cây.
+A library may be present on one classpath yet absent from another. This is why it is necessary to pick the right scope/configuration when reading the tree.
 
-### Gradle configurations thường gặp
+### Common Gradle configurations
 
-Với Java plugin, một số configuration quen thuộc:
+With the Java plugin, familiar configurations include:
 
-| Configuration | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `compileClasspath` | Dependency cần khi biên dịch mã nguồn chính. |
-| `runtimeClasspath` | Dependency cần khi chạy ứng dụng chính. |
-| `testCompileClasspath` | Dependency cần khi biên dịch mã kiểm thử. |
-| `testRuntimeClasspath` | Dependency cần khi chạy kiểm thử. |
-| `annotationProcessor` | Bộ xử lý annotation dùng khi biên dịch source set chính. |
+| `compileClasspath` | Dependencies needed when compiling main source code. |
+| `runtimeClasspath` | Dependencies needed when running the main application. |
+| `testCompileClasspath` | Dependencies needed when compiling test code. |
+| `testRuntimeClasspath` | Dependencies needed when running tests. |
+| `annotationProcessor` | Annotation processors used when compiling the main source set. |
 
-Các configuration này được tạo bởi Java plugin và plugin liên quan. Dự án có thể thêm configuration riêng hoặc dùng plugin framework có mô hình khác.
+These configurations are created by the Java plugin and related plugins. Projects may add custom configurations or use framework plugins with different models.
 
-Ví dụ, thư viện test framework thường được khai báo bằng `testImplementation`, nên không xuất hiện trong `runtimeClasspath` của ứng dụng chính. Nếu tìm nó trong configuration đó, kết quả có thể rỗng dù thư viện vẫn được dùng khi chạy test.
+For example, a test framework library is usually declared with `testImplementation`, so it does not appear in the main application's `runtimeClasspath`. Searching for it in that configuration may yield empty results even though the library is used when running tests.
 
-### Maven scopes thường gặp
+### Common Maven scopes
 
-| Scope | Ý nghĩa khái quát |
+| Scope | General meaning |
 |---|---|
-| `compile` | Mặc định; có trong compile classpath và thường được truyền bắc cầu. |
-| `provided` | Cần khi biên dịch và test nhưng môi trường chạy dự kiến cung cấp. |
-| `runtime` | Không cần cho compile classpath của project hiện tại nhưng cần khi chạy. |
-| `test` | Chỉ dùng cho compile/test runtime của kiểm thử, không truyền như dependency runtime thông thường. |
-| `system` | Tham chiếu JAR theo đường dẫn cục bộ; thường khó di chuyển và không khuyến khích. |
-| `import` | Dùng trong `dependencyManagement` để nhập BOM có packaging `pom`. |
+| `compile` | Default; present on compile classpath and typically propagated transitively. |
+| `provided` | Needed for compile and test, but expected to be provided by the runtime environment. |
+| `runtime` | Not needed on the current project's compile classpath, but needed at runtime. |
+| `test` | Used only for test compilation/execution; not propagated like regular runtime dependencies. |
+| `system` | References a JAR via local path; generally non-portable and discouraged. |
+| `import` | Used in `dependencyManagement` to import a BOM with `pom` packaging. |
 
-Scope có quy tắc truyền dependency theo quan hệ giữa project cha và project tiêu thụ. Khi đọc cây, hãy để ý scope ở từng nhánh thay vì chỉ nhìn tên module.
+Scopes have dependency propagation rules determined by the relationship between parent and consuming projects. When reading the tree, pay attention to the scope on each branch rather than only the module name.
 
-## 12. Tìm nguồn gốc một thư viện có lỗ hổng hoặc không mong muốn
+## 12. Finding the origin of a vulnerable or unwanted library
 
-Khi công cụ bảo mật báo một thư viện có vấn đề, báo cáo thường cung cấp tọa độ như `group:artifact:version`. Hãy dùng đúng tọa độ đó để tìm dependency graph.
+When a security tool flags a problematic library, the report typically provides coordinates such as `group:artifact:version`. Use those exact coordinates to query the dependency graph.
 
-Ví dụ với Gradle:
+For example, with Gradle:
 
 ```shell
 ./gradlew :app:dependencyInsight \
@@ -520,28 +520,28 @@ Ví dụ với Gradle:
   --configuration runtimeClasspath
 ```
 
-Với Maven:
+With Maven:
 
 ```shell
 mvn dependency:tree -Dverbose -Dincludes=org.example:vulnerable-library
 ```
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. Xác nhận tọa độ và version bị báo cáo.
-2. Xác định module và configuration/scope bị ảnh hưởng.
-3. Tìm mọi đường dẫn từ dependency trực tiếp đến module có vấn đề.
-4. Xác định version được yêu cầu ở từng nhánh và version cuối cùng được chọn.
-5. Tìm dependency gốc có thể nâng cấp hoặc cấu hình quản lý version.
-6. Chọn cách sửa ít ảnh hưởng nhất: nâng thư viện cha, constraint/BOM hoặc exclusion có chủ đích.
-7. Chạy lại dependency report và các kiểm thử cần thiết.
-8. Lưu lại version cuối cùng, source của dependency và bằng chứng xác nhận vấn đề đã được xử lý.
+1. Confirm the reported coordinates and version.
+2. Identify the affected module and configuration/scope.
+3. Find every path from direct dependencies to the problematic module.
+4. Identify the version requested on each branch and the final selected version.
+5. Identify root dependencies that can be upgraded or configured via version management.
+6. Choose the least disruptive fix: upgrading the parent library, applying a constraint/BOM, or adding an intentional exclusion.
+7. Re-run dependency reports and required tests.
+8. Document the final version, dependency source, and verification evidence confirming the issue is resolved.
 
-Một thư viện có thể xuất hiện trong nhiều configuration hoặc nhiều module. Đừng chỉ sửa một module nếu báo cáo bảo mật cho thấy nhiều artifact có cùng dependency bắc cầu.
+A library can appear in multiple configurations or multiple modules. Do not fix only one module if the security report indicates multiple artifacts share the same transitive dependency.
 
-## 13. Xuất báo cáo dependency để chia sẻ hoặc lưu trữ
+## 13. Exporting dependency reports for sharing or archiving
 
-Khi điều tra trên CI hoặc cần gửi thông tin cho đồng đội, bạn có thể lưu dependency tree vào tệp.
+When investigating on CI or sharing details with teammates, you can save the dependency tree to a file.
 
 PowerShell:
 
@@ -563,59 +563,59 @@ Maven:
 mvn dependency:tree -Dverbose > dependency-tree.txt
 ```
 
-Hãy lưu ý rằng báo cáo phụ thuộc có thể chứa tên module nội bộ, repository hoặc thông tin về cấu trúc hệ thống. Chỉ chia sẻ theo chính sách của dự án. Không đưa credentials hoặc token vào lệnh hay báo cáo.
+Note that dependency reports can contain internal module names, repository names, or information about system structure. Share them only in accordance with project policy. Never include credentials or tokens in commands or reports.
 
-Với Maven, có thể xuất cây theo định dạng khác nếu plugin phiên bản đang dùng hỗ trợ, ví dụ dạng JSON hoặc DOT. Xem trợ giúp của goal để biết các tham số chính xác:
+With Maven, you can export the tree in other formats if supported by the plugin version in use, such as JSON or DOT. View goal help for exact parameters:
 
 ```shell
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-dependency-plugin -Dgoal=tree -Ddetail
 ```
 
-## 14. Một quy trình thực tế để truy tìm dependency
+## 14. A practical workflow for tracing a dependency
 
-Khi cần biết một thư viện đến từ đâu, thực hiện tuần tự:
+When you need to know where a library comes from, proceed step by step:
 
-1. **Xác định module:** lỗi hoặc báo cáo xảy ra ở module nào?
-2. **Xác định classpath:** compile, runtime, test hay configuration riêng?
-3. **Lấy tọa độ thư viện:** group, artifact và version từ log hoặc báo cáo.
-4. **In cây tổng quan:** dùng Gradle `dependencies` hoặc Maven `dependency:tree`.
-5. **Lọc thư viện cần tìm:** dùng Gradle `dependencyInsight` hoặc Maven `-Dincludes`.
-6. **Lần ngược từng nhánh:** tìm dependency trực tiếp đầu tiên đã đưa thư viện vào graph.
-7. **Đọc lý do chọn version:** xem conflict, constraint, platform, nearest definition hoặc selection reason.
-8. **Chọn cách xử lý:** nâng dependency cha, quản lý version, thêm dependency trực tiếp hoặc exclusion khi phù hợp.
-9. **Tái tạo báo cáo:** xác nhận graph sau thay đổi.
-10. **Kiểm tra hành vi:** chạy compile, test và các kiểm thử runtime liên quan.
+1. **Identify the module:** in which module did the error or report occur?
+2. **Identify the classpath:** compile, runtime, test, or a custom configuration?
+3. **Obtain the library coordinates:** group, artifact, and version from logs or reports.
+4. **Print the overview tree:** use Gradle `dependencies` or Maven `dependency:tree`.
+5. **Filter for the target library:** use Gradle `dependencyInsight` or Maven `-Dincludes`.
+6. **Trace back each branch:** find the first direct dependency that introduced the library into the graph.
+7. **Read version selection reasons:** inspect conflicts, constraints, platforms, nearest definition, or selection reasons.
+8. **Choose a resolution action:** upgrade the parent dependency, manage the version, add a direct dependency, or exclude when appropriate.
+9. **Regenerate the report:** verify the graph after the change.
+10. **Verify behavior:** run compilation, tests, and relevant runtime checks.
 
-Ví dụ, nếu `xml-parser:4.0` xuất hiện trong ứng dụng nhưng không được khai báo trực tiếp, dependencyInsight có thể chỉ ra đường đi `reporting -> chart-engine -> xml-parser`. Bạn có thể kiểm tra phiên bản `reporting` mới hơn có loại bỏ dependency cũ hoặc nâng parser lên version đã được hỗ trợ hay không. Nếu cần loại bỏ nhánh, xác nhận `chart-engine` không cần parser đó ở runtime trước khi thêm exclusion.
+For example, if `xml-parser:4.0` appears in the application without being declared directly, `dependencyInsight` may point to the path `reporting -> chart-engine -> xml-parser`. You can check whether a newer version of `reporting` removes the old dependency or upgrades the parser to a supported version. If you need to remove the branch, confirm that `chart-engine` does not require that parser at runtime before adding an exclusion.
 
-## 15. Những nhầm lẫn thường gặp
+## 15. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| Dependency không khai báo trong build script thì không thể có trong classpath | Dependency bắc cầu có thể được đưa vào bởi thư viện trực tiếp. |
-| Dependency tree chỉ hiển thị những gì project khai báo | Nó hiển thị graph đã phân giải cho configuration/scope đang xem, gồm dependency bắc cầu. |
-| Một thư viện xuất hiện hai lần nghĩa là có hai JAR cùng version trong classpath | Hai nhánh có thể yêu cầu cùng module; build tool thường phân giải thành một version cho graph tương ứng. |
-| Chạy một cây dependency bất kỳ đủ để giải thích lỗi | Phải chọn đúng module và compile/runtime/test configuration hoặc Maven scope. |
-| Version được yêu cầu luôn là version được chọn | Conflict resolution, constraints, platform hoặc Maven mediation có thể chọn version khác. |
-| Gradle và Maven luôn chọn version xung đột theo cùng quy tắc | Gradle mặc định thường chọn version cao nhất; Maven thường dùng nearest definition. |
-| Exclusion ở một nhánh sẽ xóa module khỏi toàn bộ graph | Một nhánh khác vẫn có thể đưa module vào. |
-| Đưa version vào Maven `dependencyManagement` tự thêm thư viện vào classpath | `dependencyManagement` quản lý version cho dependency được khai báo; nó không tự thêm dependency. |
-| `compileClasspath` và `runtimeClasspath` giống nhau | Hai configuration có mục đích khác nhau và có thể chứa tập dependency khác nhau. |
-| Nâng version trực tiếp luôn giải quyết được dependency bắc cầu | Thư viện cha, constraint hoặc quy tắc resolution có thể vẫn ảnh hưởng; phải kiểm tra graph sau thay đổi. |
+| A dependency not declared in the build script cannot be on the classpath | Transitive dependencies can be introduced by direct libraries. |
+| The dependency tree shows only what the project declares | It shows the resolved graph for the inspected configuration/scope, including transitive dependencies. |
+| A library appearing twice means two JARs of the same version are on the classpath | Two branches may request the same module; the build tool typically resolves to one version for the corresponding graph. |
+| Running any dependency tree is enough to explain an error | You must pick the right module and compile/runtime/test configuration or Maven scope. |
+| The requested version is always the selected version | Conflict resolution, constraints, platforms, or Maven mediation may choose a different version. |
+| Gradle and Maven always resolve conflicting versions by the same rule | Gradle defaults to selecting the highest version; Maven typically uses nearest definition. |
+| Excluding on one branch deletes the module from the entire graph | Another branch may still bring the module in. |
+| Putting a version in Maven `dependencyManagement` adds the library to the classpath | `dependencyManagement` manages versions for declared dependencies; it does not add dependencies by itself. |
+| `compileClasspath` and `runtimeClasspath` are identical | The two configurations serve different purposes and can contain different sets of dependencies. |
+| Upgrading a direct version always fixes a transitive dependency | Parent libraries, constraints, or resolution rules may still take effect; verify the graph after changes. |
 
-## 16. Bài thực hành
+## 16. Hands-on exercise
 
-Thực hành trên một dự án Java có ít nhất hai dependency trực tiếp và một dependency bắc cầu:
+Practice on a Java project that has at least two direct dependencies and one transitive dependency:
 
-1. Chạy `./gradlew dependencies --configuration runtimeClasspath` hoặc `mvn dependency:tree` để xem cây tổng quan.
-2. Chọn một thư viện không được khai báo trực tiếp trong build script/POM và tìm nhánh đưa nó vào graph.
-3. Với Gradle, chạy `dependencyInsight --dependency <module> --configuration runtimeClasspath`. Với Maven, dùng `dependency:tree -Dincludes=<groupId>:<artifactId> -Dverbose`.
-4. Ghi lại tất cả đường dẫn dẫn đến thư viện, version được yêu cầu ở mỗi nhánh và version được chọn.
-5. Tìm một module được yêu cầu ở hai version khác nhau. So sánh quy tắc chọn version của Gradle và Maven.
-6. Xem cùng thư viện trong compile classpath và runtime classpath. Giải thích vì sao kết quả có thể khác nhau.
-7. Tạo một exclusion trong ví dụ thử nghiệm. Chạy lại cây và xác định module còn được đưa vào qua nhánh nào khác không.
-8. Trong Maven, thêm một version vào `dependencyManagement` rồi kiểm tra rằng nó không tự xuất hiện nếu chưa có dependency declaration.
-9. Thử nâng dependency trực tiếp đã đưa thư viện cũ vào graph. Kiểm tra lại version được chọn và chạy test.
-10. Lưu dependency tree thành tệp và ghi chú đường dẫn dependency để một thành viên khác có thể tái hiện kết quả.
+1. Run `./gradlew dependencies --configuration runtimeClasspath` or `mvn dependency:tree` to inspect the overview tree.
+2. Pick a library not declared directly in the build script/POM and find the branch introducing it into the graph.
+3. With Gradle, run `dependencyInsight --dependency <module> --configuration runtimeClasspath`. With Maven, use `dependency:tree -Dincludes=<groupId>:<artifactId> -Dverbose`.
+4. Record every path leading to the library, the version requested on each branch, and the selected version.
+5. Find a module requested at two different versions. Compare Gradle's and Maven's version selection rules.
+6. Inspect the same library in the compile classpath and runtime classpath. Explain why the results may differ.
+7. Add an exclusion in a test example. Re-run the tree and check whether the module is still introduced via another branch.
+8. In Maven, add a version to `dependencyManagement` and verify that it does not appear automatically without a dependency declaration.
+9. Try upgrading the direct dependency that introduced an older library into the graph. Re-check the selected version and run tests.
+10. Save the dependency tree to a file and document the dependency path so another team member can reproduce the result.
 
-Sau bài thực hành, bạn cần đọc được quan hệ trực tiếp/bắc cầu, xác định đúng configuration hoặc scope, lần theo mọi đường dẫn dẫn đến một thư viện, giải thích vì sao version được chọn và biết cách xác nhận một thay đổi dependency đã có hiệu lực. Đây là kỹ năng nền tảng để xử lý xung đột thư viện, điều tra lỗ hổng bảo mật và kiểm soát classpath trong dự án Java.
+After this exercise, you should be able to read direct and transitive relationships, select the right configuration or scope, trace every path leading to a library, explain why a version was chosen, and confirm that a dependency change has taken effect. This is a foundational skill for handling library conflicts, investigating security vulnerabilities, and controlling the classpath in Java projects.

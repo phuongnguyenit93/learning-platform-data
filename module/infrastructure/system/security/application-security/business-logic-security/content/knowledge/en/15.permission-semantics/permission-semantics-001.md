@@ -1,60 +1,60 @@
-# Permission naming — Đặt tên quyền theo đúng ý nghĩa nghiệp vụ
+# Permission naming — Naming permissions according to true business semantics
 
-## 1. Tên quyền là một phần của hợp đồng bảo mật
+## 1. Permission names are part of the security contract
 
-**Permission naming** là việc đặt mã định danh ổn định cho một khả năng được cấp phép, sao cho người thiết kế, lập trình viên, người cấp quyền và người điều tra hiểu thống nhất hành động mà mã đó đại diện.
+**Permission naming** is the practice of assigning a stable identifier to a grantable capability so that designers, developers, permission grantors, and investigators share a consistent understanding of the action that the code represents.
 
-Tên quyền không chỉ để hiển thị trên màn hình quản trị. Nó xuất hiện trong policy, role, token, cấu hình, code kiểm tra quyền và audit. Một mã mơ hồ có thể khiến cùng một nhóm người được quyền nhiều hơn dự định mà không có thay đổi rõ ràng ở giao diện cấp quyền.
+A permission name is not merely for display on an administration screen. It appears in policies, roles, tokens, configurations, authorization check code, and audits. An ambiguous code can cause the same group of people to receive more privileges than intended without any obvious change in the permission-granting interface.
 
-Ví dụ, hệ thống ban đầu dùng `ORDER_WRITE` để sửa đơn nháp. Sau đó lập trình viên dùng lại mã này cho chức năng phê duyệt vì “đều là cập nhật đơn”. Tất cả người đang được sửa nháp có thể vô tình được phê duyệt. Lỗi nằm ở ngữ nghĩa và cách sử dụng quyền, không phải chỉ ở việc viết hoa hay dùng dấu phân cách nào.
+For example, a system initially uses `ORDER_WRITE` to edit draft orders. Later, a developer reuses this code for the approval function because "both are order updates." Everyone who is allowed to edit drafts may accidentally become able to approve orders. The flaw lies in the semantics and usage of the permission, not merely in capitalization or which separator is used.
 
-Bài thuộc chương **Permission Semantics** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Mục tiêu là đặt tên quyền giúp bảo vệ quy tắc nghiệp vụ trước sửa giá, bỏ qua bước phê duyệt, thao tác sai quyền và thực hiện yêu cầu trùng. Mã quyền phải làm rõ hành động; quyền trên đối tượng, state machine, transaction và idempotency vẫn cần được thực thi riêng.
+This lesson belongs to the **Permission Semantics** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module. Its goal is to name permissions in a way that helps protect business rules against price tampering, bypassing approval steps, unauthorized operations, and duplicate request execution. Permission codes must clarify the action; object-level authorization, state machines, transactions, and idempotency still need to be enforced separately.
 
-Sau bài học, người học cần phân biệt được mã quyền với role và grant, xây dựng một quy ước tên có giới hạn rõ ràng, tránh suy diễn quyền từ chuỗi ký tự và biết cách đổi tên/tách quyền mà không âm thầm mở rộng đặc quyền.
+After this lesson, learners should be able to distinguish permission codes from roles and grants, establish a naming convention with clear boundaries, avoid inferring permissions from character strings, and rename or split permissions without silently expanding privileges.
 
-## 2. Phân biệt permission, role, grant, scope và policy
+## 2. Distinguishing permission, role, grant, scope, and policy
 
-| Khái niệm | Ví dụ | Điều nó biểu diễn |
+| Concept | Example | What it represents |
 | --- | --- | --- |
-| Permission code | `procurement.purchase_order.approve` | Loại hành động được xét cấp phép |
-| Role | `PURCHASING_REVIEWER` | Một tập quyền phục vụ một vai trò công việc |
-| Grant hoặc role binding | Cấp quyền phê duyệt cho An trong project P1 | Ai được dùng quyền, trong phạm vi và điều kiện nào |
-| Resource scope | Tenant T1, project P1 hoặc một đơn cụ thể | Tập tài nguyên mà grant bao phủ |
-| Constraint | Hạn mức, thời hạn, yêu cầu xác thực | Điều kiện giới hạn một grant hoặc quyết định |
-| Policy | Reviewer không được duyệt đơn do mình tạo | Quy tắc đánh giá đầy đủ để cho phép/từ chối |
-| Display label | “Phê duyệt đơn mua hàng” | Nhãn cho con người đọc, có thể dịch theo ngôn ngữ |
+| Permission code | `procurement.purchase_order.approve` | The type of action evaluated for authorization |
+| Role | `PURCHASING_REVIEWER` | A set of permissions serving a job function |
+| Grant or role binding | Granting approval permission to An in project P1 | Who can use the permission, within what scope and conditions |
+| Resource scope | Tenant T1, project P1, or a specific order | The set of resources covered by the grant |
+| Constraint | Amount limit, validity period, authentication requirement | Conditions limiting a grant or decision |
+| Policy | A reviewer cannot approve an order they created | The full evaluation rule to allow/deny |
+| Display label | "Approve purchase order" | A human-readable label that can be localized |
 
-Không dùng `ADMIN` làm mã quyền cho mọi hành động chỉ vì đã có một role quản trị. Cũng không dùng tên quyền để thay thế toàn bộ policy, chẳng hạn cho rằng một người có mã `approve` thì luôn được duyệt mọi đơn.
+Do not use `ADMIN` as the permission code for every action just because an administrative role exists. Nor should you use a permission name to replace the entire policy, such as assuming someone with the `approve` code is always allowed to approve every order.
 
-Một phép kiểm tra hoàn chỉnh có thể có dạng:
+A complete check may take the form:
 
 ```text
-Có mã quyền phù hợp trong một grant có hiệu lực
-    AND grant bao phủ đúng tenant và tài nguyên
-    AND điều kiện của grant được thỏa mãn
-    AND invariant nghiệp vụ không bị vi phạm
-    => mới có cơ sở cho phép hành động.
+Has a matching permission code in an effective grant
+    AND the grant covers the right tenant and resource
+    AND the grant conditions are satisfied
+    AND business invariants are not violated
+    => only then is there a basis to allow the action.
 ```
 
-### 2.1. Mã máy ổn định, nhãn hiển thị có thể thay đổi
+### 2.1. Stable machine codes, changeable display labels
 
-Mã quyền nên là định danh có kiểm soát, không phụ thuộc bản dịch hoặc tên nút hiện tại. Ví dụ mã giữ nguyên, còn nhãn tiếng Việt có thể đổi từ “Duyệt đơn” thành “Phê duyệt đề nghị mua hàng” để diễn đạt rõ hơn.
+A permission code should be a controlled identifier that does not depend on translations or current button names. For instance, the code remains unchanged while the Vietnamese label can be updated from "Duyệt đơn" to "Phê duyệt đề nghị mua hàng" for clearer wording.
 
-Không dùng nhãn do quản trị viên nhập hoặc chuỗi được dịch ở frontend để làm khóa kiểm tra quyền. Hai nhãn giống nhau không có nghĩa hai quyền tương đương; đổi tên một nút cũng không tự làm thay đổi hợp đồng cấp phép.
+Do not use administrator-entered labels or frontend-translated strings as keys for permission checks. Two identical labels do not mean two permissions are equivalent; renaming a button does not automatically change the authorization contract.
 
-### 2.2. OAuth scope không mặc nhiên là permission nội bộ
+### 2.2. An OAuth scope is not implicitly an internal permission
 
-Scope của access token có thể được ánh xạ tới permission nội bộ, nhưng quan hệ đó phải được thiết kế. Không mặc định mọi chuỗi trong một claim bất kỳ đều là quyền mà resource service hiểu và tin cậy.
+Access token scopes can be mapped to internal permissions, but that relationship must be explicitly designed. Do not assume every string in an arbitrary claim is a permission understood and trusted by the resource service.
 
-RFC 6749 định nghĩa giá trị scope là danh sách các chuỗi phân biệt hoa/thường, phân cách bằng dấu cách và được authorization server định nghĩa. Nó không quy định một từ như `write` trong hệ thống của bạn phải cho phép những hành động nghiệp vụ nào. [RFC 6749, mục 3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3).
+RFC 6749 defines the scope value as a list of space-delimited, case-sensitive strings defined by the authorization server. It does not dictate which business actions a word like `write` must permit in your system. [RFC 6749, Section 3.3](https://www.rfc-editor.org/rfc/rfc6749.html#section-3.3).
 
-Việc ánh xạ còn phải gắn với issuer, bên nhận token và ngữ cảnh tin cậy phù hợp. Một mã trùng tên trong token của hệ thống khác không tự có cùng thẩm quyền.
+Mapping must also be bound to the appropriate issuer, token audience, and trust context. A code with the same name in another system's token does not automatically carry the same authority.
 
-## 3. Chọn cấu trúc tên dựa trên nghiệp vụ
+## 3. Choosing a business-driven naming structure
 
-### 3.1. Một quy ước minh họa
+### 3.1. An illustrative convention
 
-Trong bài dùng quy ước:
+This lesson uses the convention:
 
 ```text
 <business_namespace>.<resource_type>.<action>
@@ -65,87 +65,87 @@ procurement.purchase_order.submit
 procurement.purchase_order.approve
 ```
 
-Đây là quy ước thiết kế của ví dụ, không phải chuẩn bắt buộc cho mọi framework hoặc sản phẩm.
+This is an example design convention, not a mandatory standard for every framework or product.
 
-Các quy tắc cú pháp được chọn:
+The chosen syntax rules are:
 
-- Có đúng ba thành phần, ngăn bằng dấu chấm.
-- Dùng chữ ASCII thường, chữ số và dấu gạch dưới bên trong từng thành phần.
-- Dùng tên loại tài nguyên ở số ít: `purchase_order`.
-- Action là động từ hoặc cụm động từ có nghĩa nghiệp vụ rõ ràng.
-- Không có khoảng trắng, dấu wildcard hoặc ID tài nguyên trong mã canonical.
-- So khớp chính xác, phân biệt hoa/thường; chỉ chấp nhận mã đã đăng ký.
+- Exactly three components, separated by dots.
+- Lowercase ASCII letters, digits, and underscores inside each component.
+- Singular resource type name: `purchase_order`.
+- The action is a verb or verb phrase with clear business meaning.
+- No spaces, wildcards, or resource IDs in the canonical code.
+- Exact, case-sensitive matching; only registered codes are accepted.
 
-Có thể chọn dấu `:` hoặc cấu trúc khác nếu hệ thống đã có quy ước. Điều quan trọng là cú pháp có một cách diễn giải nhất quán và ngữ nghĩa không thay đổi theo người viết kiểm tra.
+You may choose `:` or another structure if the system already has an established convention. What matters is that the syntax has a consistent interpretation and semantics that do not shift depending on who writes the check.
 
-### 3.2. Namespace thể hiện miền nghiệp vụ ổn định
+### 3.2. Namespaces express a stable business domain
 
-`procurement` cho biết mã thuộc miền mua sắm. Nó không cần chứa tên pod, repository, package Java hoặc service triển khai hiện tại.
+`procurement` indicates the code belongs to the procurement domain. It does not need to contain the current pod name, repository, Java package, or deployment service.
 
-Nếu một microservice được tách thành hai service, việc quyền `approve` của miền mua sắm còn giữ nguyên ý nghĩa không nên buộc toàn bộ grant phải đổi tên. Ngược lại, hai miền có cùng từ `approve` nhưng tác dụng khác nhau cần namespace hoặc resource type đủ rõ để tránh đụng mã.
+If a microservice is split into two services, the fact that the `approve` permission in the procurement domain keeps the same meaning should not force all grants to be renamed. Conversely, two domains sharing the word `approve` with different effects need sufficiently clear namespaces or resource types to avoid code collisions.
 
-### 3.3. Đặt tên theo action, không theo thao tác HTTP
+### 3.3. Name after the action, not the HTTP operation
 
-Một request `POST` có thể tạo nháp, gửi duyệt, phê duyệt hoặc hủy. Dùng `POST_ORDER` không giúp biết hành động nào được cấp phép.
+A `POST` request might create a draft, submit for review, approve, or cancel. Using `POST_ORDER` does not tell you which action is permitted.
 
-Tương tự, một màn hình có thể gọi nhiều endpoint. Quyền `page_order_detail` không nên vô tình cho phép mọi mutation xuất phát từ màn hình đó. Nếu cần quyền điều hướng UI, phải phân biệt nó với quyền thực thi nghiệp vụ phía server.
+Similarly, a screen may call multiple endpoints. A permission like `page_order_detail` should not accidentally permit every mutation originating from that screen. If UI navigation permissions are needed, they must be separated from server-side business execution permissions.
 
-## 4. Tách các hành động có rủi ro và trách nhiệm khác nhau
+## 4. Separating actions with different risks and responsibilities
 
-### 4.1. Danh mục minh họa cho đơn mua hàng
+### 4.1. Illustrative catalog for purchase orders
 
-| Mã quyền | Khả năng có thể được cấp | Không được tự suy ra |
+| Permission code | Capability that may be granted | Must not be inferred automatically |
 | --- | --- | --- |
-| `procurement.purchase_order.read` | Đọc representation cơ sở được policy cho phép | Đọc mọi field nhạy cảm hoặc mọi đơn |
-| `procurement.purchase_order.read_sensitive_fields` | Bổ sung quyền đọc một nhóm field nhạy cảm đã định nghĩa | Quyền đọc object gốc hoặc export toàn bộ dữ liệu |
-| `procurement.purchase_order.create` | Tạo đề nghị trong phạm vi được cấp | Tạo thay mọi người hoặc tự phê duyệt |
-| `procurement.purchase_order.edit_draft` | Sửa các trường được phép ở bản nháp | Sửa nội dung đã được duyệt hoặc đổi trạng thái tùy ý |
-| `procurement.purchase_order.submit` | Gửi bản hợp lệ vào quy trình duyệt | Quyết định kết quả phê duyệt |
-| `procurement.purchase_order.approve` | Thực hiện action chấp thuận khi đủ điều kiện | Sửa giá, tự duyệt hoặc duyệt mọi tenant |
-| `procurement.purchase_order.reject` | Ghi quyết định từ chối hợp lệ | Quyền sửa hoặc hủy đối tượng theo action khác |
-| `procurement.purchase_order.cancel_pending` | Hủy trong giai đoạn chờ theo policy | Hủy một đơn đã được phê duyệt/thực thi |
-| `procurement.purchase_order.amend_approved` | Khởi tạo/thực hiện quy trình chỉnh sửa sau duyệt được định nghĩa | Giữ nguyên hiệu lực phê duyệt cho nội dung mới |
-| `procurement.purchase_order.export` | Yêu cầu xuất dữ liệu trong phạm vi cho phép | Vượt phạm vi đọc hoặc xuất thêm field nhạy cảm |
+| `procurement.purchase_order.read` | Read the base representation allowed by policy | Reading all sensitive fields or all orders |
+| `procurement.purchase_order.read_sensitive_fields` | Supplemental permission to read a defined group of sensitive fields | Permission to read the base object or export all data |
+| `procurement.purchase_order.create` | Create a request within the granted scope | Creating on behalf of anyone or self-approving |
+| `procurement.purchase_order.edit_draft` | Edit allowed fields in draft state | Editing approved content or changing state arbitrarily |
+| `procurement.purchase_order.submit` | Submit a valid draft into the approval workflow | Deciding the approval outcome |
+| `procurement.purchase_order.approve` | Perform the approval action when conditions are met | Editing prices, self-approving, or approving across any tenant |
+| `procurement.purchase_order.reject` | Record a valid rejection decision | Permission to edit or cancel the object via another action |
+| `procurement.purchase_order.cancel_pending` | Cancel while pending according to policy | Canceling an already approved/executed order |
+| `procurement.purchase_order.amend_approved` | Initiate/execute a defined post-approval amendment workflow | Retaining approval validity for new content |
+| `procurement.purchase_order.export` | Request data export within the permitted scope | Exceeding read scope or exporting additional sensitive fields |
 
-Trong quy ước này, `read_sensitive_fields` là quyền bổ sung: đọc field nhạy cảm còn cần `read` trên cùng tài nguyên và policy field phù hợp. `export` cũng cần giao với phạm vi đọc/xuất của các tài nguyên liên quan. Không dựa vào hình dạng tên để suy ra các quan hệ đó.
+In this convention, `read_sensitive_fields` is a supplemental permission: reading sensitive fields also requires `read` on the same resource and the appropriate field policy. `export` also needs to intersect with the read/export scope of the related resources. Do not rely on the shape of the name to infer those relationships.
 
-### 4.2. “Write” thường che nhiều hành động khác nhau
+### 4.2. "Write" often hides many different actions
 
-`write`, `manage`, `process`, `handle` hoặc `full_access` có thể phù hợp với một khả năng thật sự được định nghĩa rộng. Tuy nhiên, nếu không mô tả rõ, chúng dễ gom chung các trách nhiệm đáng lẽ phải tách.
+`write`, `manage`, `process`, `handle`, or `full_access` may fit a capability that is genuinely defined broadly. However, without a clear description, they easily lump together responsibilities that ought to be separated.
 
-Đối với quy trình phê duyệt, ít nhất cần phân biệt các ý định như:
+For an approval workflow, at a minimum you need to distinguish intents such as:
 
 ```text
-Tạo hoặc sửa đề nghị
-    -> Gửi vào quy trình
-    -> Chấp thuận hoặc từ chối
-    -> Thực thi tác dụng được cho phép
+Create or edit request
+    -> Submit into workflow
+    -> Approve or reject
+    -> Execute the authorized effect
 ```
 
-Có quyền yêu cầu hoàn tiền không đồng nghĩa được duyệt hoặc thực hiện hoàn tiền. Có quyền chỉnh đơn nháp không đồng nghĩa được duyệt đơn. Chỉ dùng tên `write` ở tất cả các bước sẽ làm việc phân tách trách nhiệm khó kiểm tra.
+Having permission to request a refund does not mean being allowed to approve or execute the refund. Having permission to edit a draft order does not mean being allowed to approve the order. Using only the name `write` across all steps makes separation of duties hard to verify.
 
-### 4.3. Không biến tên thành bản sao của mọi điều kiện động
+### 4.3. Do not turn names into copies of every dynamic condition
 
-Các tên như `approve_under_100m_in_pending_before_5pm` đưa nhiều dữ kiện thay đổi vào mã định danh. Chúng tạo ra danh mục phình to và khó bảo trì khi hạn mức hoặc giờ làm việc thay đổi.
+Names such as `approve_under_100m_in_pending_before_5pm` embed many changing facts into the identifier. They create a bloated catalog that is hard to maintain when limits or business hours change.
 
-Trong ví dụ, `approve` là capability ổn định; hạn mức, tiền tệ, phạm vi tài nguyên và thời hạn nằm ở grant/policy. `edit_draft` được tách riêng vì đó là khả năng nghiệp vụ mà quản trị viên cần cấp khác với chỉnh sửa sau duyệt.
+In the example, `approve` is the stable capability; limits, currency, resource scope, and validity period live in the grant/policy. `edit_draft` is separated because it is a business capability that administrators need to grant differently from post-approval amendments.
 
-Tiêu chí là: hai hành động có cần được cấp, thu hồi hoặc kiểm toán độc lập hay không? Nếu có, thường cần hai quyền hoặc hai khả năng được mô tả rõ. Nếu chỉ khác giá trị một tham số giới hạn, thường nên dùng constraint có kiểu dữ liệu và ý nghĩa xác định.
+The criterion is: do two actions need to be granted, revoked, or audited independently? If yes, they usually require two permissions or two clearly described capabilities. If they differ only in the value of a bounding parameter, a typed constraint with a defined meaning is usually better.
 
-## 5. Tách mã quyền khỏi phạm vi và điều kiện cấp
+## 5. Separating permission codes from scope and grant conditions
 
-### 5.1. Không nhét resource ID vào danh mục quyền
+### 5.1. Do not embed resource IDs into the permission catalog
 
-Tránh sinh mã như:
+Avoid generating codes such as:
 
 ```text
 procurement.purchase_order.approve_order_123
 procurement.purchase_order.approve_tenant_t1
 ```
 
-Chúng trộn loại khả năng với một lần cấp cụ thể. Danh mục sẽ tăng theo số tài nguyên và khó xác định hai grant có cùng ngữ nghĩa hay không.
+They mix a capability type with a specific grant instance. The catalog will grow with the number of resources, and it becomes difficult to determine whether two grants share the same semantics.
 
-Một grant có cấu trúc minh họa:
+An illustrative grant structure:
 
 ```json
 {
@@ -164,93 +164,93 @@ Một grant có cấu trúc minh họa:
 }
 ```
 
-Đây là dữ liệu ví dụ, không phải payload mà client được tự gửi để cấp quyền cho mình. Operation quản lý grant phải xác minh quyền của người cấp và các giới hạn được phép cấp.
+This is example data, not a payload that a client is allowed to send to grant itself permissions. Grant management operations must verify the grantor's authority and the limits they are allowed to grant.
 
-`scope` ở đây là phạm vi tài nguyên của grant nội bộ, khác với trường `scope` dạng chuỗi trong OAuth. Dùng cùng một từ không có nghĩa hai cấu trúc tự động thay thế cho nhau.
+`scope` here is the resource scope of an internal grant, which differs from the string `scope` field in OAuth. Using the same word does not mean the two structures are automatically interchangeable.
 
-### 5.2. Các điều kiện phải thuộc cùng một grant phù hợp
+### 5.2. Conditions must belong to the same matching grant
 
-Giả sử một người có:
+Suppose a person has:
 
-| Grant | Permission | Phạm vi | Hạn mức |
+| Grant | Permission | Scope | Limit |
 | --- | --- | --- | --- |
-| G1 | `procurement.purchase_order.approve` | Project A | 500 triệu VND |
-| G2 | `procurement.purchase_order.approve` | Project B | 50 triệu VND |
+| G1 | `procurement.purchase_order.approve` | Project A | 500 million VND |
+| G2 | `procurement.purchase_order.approve` | Project B | 50 million VND |
 
-Người đó không được dùng G1 lấy hạn mức 500 triệu rồi dùng G2 lấy phạm vi B để duyệt đơn 200 triệu ở B. Cùng mã permission không cho phép ghép tùy ý các mảnh điều kiện có lợi từ nhiều grant.
+That person must not take the 500 million limit from G1 and the Project B scope from G2 to approve a 200 million order in B. Sharing the same permission code does not allow arbitrarily combining favorable condition fragments from multiple grants.
 
-Với mô hình grant cho phép của ví dụ:
+With the example's allow-grant model:
 
 ```text
-Có ít nhất một grant mà đồng thời:
-    permission khớp chính xác
-    AND chủ thể/phạm vi khớp
-    AND thời gian còn hiệu lực
-    AND toàn bộ constraint của grant được thỏa mãn.
+There is at least one grant where simultaneously:
+    the permission matches exactly
+    AND the subject/scope matches
+    AND the validity period is active
+    AND all constraints of that grant are satisfied.
 
-Ngoài ra, tất cả invariant bắt buộc của action vẫn phải đúng.
+In addition, all mandatory invariants of the action must still hold.
 ```
 
-Nếu hệ thống hỗ trợ explicit deny, phải định nghĩa cách kết hợp deny và allow của engine đó. Không mặc định mọi sản phẩm có cùng quy tắc ưu tiên, cũng không suy ra cách kết hợp từ một tiền tố tên quyền.
+If the system supports explicit deny, the engine's deny-and-allow combination rules must be defined. Do not assume every product shares the same precedence rules, nor infer combination semantics from a permission name prefix.
 
-### 5.3. “Own” phải có nghĩa nghiệp vụ xác định
+### 5.3. "Own" must have a defined business meaning
 
-Một quyền như `edit_own` chỉ rõ hơn `edit` khi tài liệu định nghĩa “own” là gì: người tạo, người đứng tên yêu cầu, người đang phụ trách hay một quan hệ khác.
+A permission like `edit_own` is clearer than `edit` only when documentation defines what "own" means: the creator, the requester on record, the current assignee, or another relationship.
 
-Đổi owner hiện tại không được vô tình xóa lịch sử requester–reviewer. Trong nhiều trường hợp nên giữ mã capability ổn định và biểu diễn quan hệ `REQUESTER` hoặc một loại scope có ngữ nghĩa rõ trong grant/policy.
+Changing the current owner must not accidentally erase requester–reviewer history. In many cases it is better to keep the capability code stable and represent the `REQUESTER` relationship or a semantically clear scope type in the grant/policy.
 
-Nếu vẫn dùng `own` và `any` như hai khả năng độc lập, phải ghi rõ phạm vi của `any`. Nó có thể là mọi tài nguyên trong project được cấp, không mặc nhiên là mọi tenant trên hệ thống.
+If `own` and `any` are still used as two independent capabilities, the scope of `any` must be stated clearly. It might mean every resource in the granted project, not implicitly every tenant on the system.
 
-## 6. So khớp tên chính xác và không suy diễn quyền ngầm
+## 6. Exact name matching and no implicit permission inference
 
-### 6.1. Không dùng substring hoặc prefix thay cho permission check
+### 6.1. Do not use substring or prefix checks instead of a permission check
 
 ```java
-// Sai: quyền có tên chứa chuỗi này chưa chắc là quyền cần kiểm tra.
+// Wrong: a permission whose name contains this string is not necessarily the permission to check.
 boolean allowed = authorityText.contains("purchase_order.approve");
 
-// Sai nếu chưa định nghĩa rõ một mô hình wildcard/hierarchy an toàn.
+// Wrong unless a safe wildcard/hierarchy model has been explicitly defined.
 boolean allowedByPrefix = grantedCode.startsWith("procurement.purchase_order");
 ```
 
-Các mã `approve`, `approve_comment` và `approve_override` không mặc nhiên tương đương. Một chuỗi do bên ngoài cung cấp có chứa tên mong muốn cũng không trở thành grant hợp lệ.
+The codes `approve`, `approve_comment`, and `approve_override` are not implicitly equivalent. An externally supplied string containing the desired name does not become a valid grant either.
 
-So khớp mã canonical bằng equality sau khi nguồn cấp quyền đã được xác minh. Mã có đúng cú pháp nhưng không có trong registry vẫn là mã không được biết, không được tự cấp nghĩa.
+Match canonical codes by equality after the grant source has been verified. A syntactically valid code that is absent from the registry is still an unknown code and must not be assigned meaning automatically.
 
-### 6.2. Dấu phân cách không tạo ra quan hệ kế thừa
+### 6.2. Separators do not create inheritance relationships
 
-Theo quy ước trong bài:
+Under the convention in this lesson:
 
 ```text
 procurement.purchase_order.approve
-    không tự bao hàm procurement.purchase_order.read
-    không tự bao hàm procurement.purchase_order.reject
-    không tự bao hàm procurement.purchase_order.edit_draft.
+    does not automatically imply procurement.purchase_order.read
+    does not automatically imply procurement.purchase_order.reject
+    does not automatically imply procurement.purchase_order.edit_draft.
 ```
 
-Role reviewer nếu cần cả đọc, approve và reject thì liệt kê các quyền tương ứng. Một quan hệ implication nếu cần phải được đăng ký và kiểm thử rõ, giữ đúng scope/constraint khi suy ra quyền. Không tạo hierarchy chỉ bằng `split(".")` hoặc độ dài chuỗi.
+If the reviewer role needs read, approve, and reject, list the corresponding permissions explicitly. Any implication relationship, if needed, must be explicitly registered and tested, preserving scope/constraints when deriving permissions. Do not create a hierarchy merely via `split(".")` or string length.
 
-### 6.3. Wildcard có thể cấp cả hành động chưa tồn tại hôm nay
+### 6.3. Wildcards can grant actions that do not even exist today
 
-Quy ước canonical của ví dụ không cho phép `*`. Nếu tầng role/policy khác hỗ trợ wildcard, cần xác định nó bao gồm quyền tương lai hay chỉ một tập đã chốt.
+The example's canonical convention does not allow `*`. If another role/policy layer supports wildcards, it must define whether they include future permissions or only a frozen set.
 
-Ví dụ `procurement.purchase_order.*` hôm nay có thể gồm read và sửa nháp; khi thêm action mới nhạy cảm, người có wildcard có thể nhận thêm quyền mà không qua một lần cấp riêng. Tài liệu Kubernetes RBAC nêu cụ thể rủi ro wildcard tự bao phủ resource/subresource/verb mới trong mô hình của Kubernetes. Đây là ví dụ về tác động của semantics wildcard, không phải quy tắc chung cho mọi engine. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+For example, `procurement.purchase_order.*` today might include read and edit draft; when a sensitive new action is added, holders of the wildcard may receive the new permission without a separate grant. Kubernetes RBAC documentation specifically calls out the risk of wildcards automatically covering new resources/subresources/verbs in Kubernetes' model. This is an example of wildcard semantics impact, not a universal rule for every engine. [Kubernetes: Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-Một cách vô tình tạo wildcard trong code Java là dùng `EnumSet.allOf(Permission.class)` để xây role nghiệp vụ thông thường. Thêm enum mới sẽ thay đổi role đó. Các bundle quyền nghiệp vụ nên có danh sách rõ hoặc cơ chế quản lý thay đổi tương đương.
+One way to accidentally create a wildcard in Java code is using `EnumSet.allOf(Permission.class)` to build a regular business role. Adding a new enum constant will alter that role. Business permission bundles should have explicit lists or an equivalent change-management mechanism.
 
-### 6.4. Không “sửa hộ” mọi chuỗi gần giống
+### 6.4. Do not "auto-fix" similar-looking strings
 
-Với quy ước canonical được chọn, không tự trim khoảng trắng, đổi mọi dấu `:` thành `.`, chuyển chữ hoa thành chữ thường hoặc ánh xạ mọi từ gần nghĩa tại nhiều service khác nhau.
+With the chosen canonical convention, do not automatically trim whitespace, convert all `:` to `.`, lowercase strings, or map near-synonyms across different services.
 
-Những bước chuẩn hóa không thống nhất có thể làm nơi cấp quyền và nơi kiểm tra hiểu khác nhau. Nếu cần hỗ trợ tên cũ, dùng bảng alias có kiểm soát, mục tiêu rõ và thời hạn chuyển đổi, thay vì sửa chuỗi tùy ý.
+Inconsistent normalization steps can cause the granting point and the checking point to interpret things differently. If legacy names must be supported, use a controlled alias table with clear targets and a migration deadline, rather than rewriting strings arbitrarily.
 
-Các ký tự Unicode nhìn giống chữ ASCII cũng không được chấp nhận như cùng một mã. Dùng nhãn hiển thị đa ngôn ngữ cho con người; mã máy canonical tuân tập ký tự đã chọn.
+Unicode characters that look like ASCII letters must also not be accepted as the same code. Use multilingual display labels for humans; canonical machine codes follow the chosen character set.
 
-## 7. Quản lý danh mục quyền như một hợp đồng có chủ sở hữu
+## 7. Managing the permission catalog as an owned contract
 
-### 7.1. Tên cần đi cùng định nghĩa
+### 7.1. Names must be accompanied by definitions
 
-Một entry registry minh họa:
+An illustrative registry entry:
 
 ```yaml
 code: procurement.purchase_order.approve
@@ -264,8 +264,8 @@ grantableScopes:
   - PROJECT
   - RESOURCE
 description: >-
-  Cho phép yêu cầu ghi quyết định chấp thuận trên đơn nằm trong scope
-  của grant, khi mọi điều kiện authorization và nghiệp vụ đều đạt.
+  Allows requesting to record an approval decision on an order within the
+  grant scope, when all authorization and business conditions are met.
 doesNotImply:
   - procurement.purchase_order.edit_draft
   - procurement.purchase_order.reject
@@ -277,13 +277,13 @@ requiredPolicies:
   - valid_source_state
 ```
 
-Đây là hợp đồng minh họa. Các tên trong `requiredPolicies` là tham chiếu thiết kế; viết chúng vào YAML không làm engine tự thực thi nếu không có implementation và kiểm tra tương ứng.
+This is an illustrative contract. The names in `requiredPolicies` are design references; writing them into YAML does not make the engine enforce them automatically without corresponding implementation and checks.
 
-Registry nên giúp xác định mã duy nhất, chủ sở hữu định nghĩa, trạng thái vòng đời, phạm vi được cấp, tác dụng cho phép và những điều không được suy ra. Không chỉ có một danh sách tên mà mỗi service tự giải thích.
+The registry should help identify unique codes, definition owners, lifecycle statuses, grantable scopes, allowed effects, and what must not be implied. It should not be just a list of names that each service interprets on its own.
 
-### 7.2. Kiểu dữ liệu Java giúp tránh lỗi chuỗi rải rác
+### 7.2. Java types help avoid scattered string bugs
 
-Ví dụ một tập con của registry được biểu diễn bằng enum:
+Example of a subset of the registry represented as an enum:
 
 ```java
 import java.util.Arrays;
@@ -326,13 +326,13 @@ public enum Permission {
 }
 ```
 
-Tên enum là chi tiết code Java; chuỗi `code()` mới là mã canonical trong hợp đồng. Không dùng `name()` rồi tùy tiện thay đổi convention khi serialize ra token hoặc audit.
+The enum constant name is a Java code detail; the `code()` string is the canonical code in the contract. Do not use `name()` and arbitrarily alter conventions when serializing to tokens or audits.
 
-Đoạn này chỉ ánh xạ mã chính xác, chưa xác minh ai cấp mã, scope hoặc quyền trên object. Exception với mã không biết phải được đường gọi xử lý thành từ chối/lỗi cấu hình an toàn trước khi có tác dụng nghiệp vụ, không bắt exception rồi chuyển thành `ALLOW`.
+This snippet only maps exact codes; it does not yet verify who granted the code, the scope, or object-level permissions. Exceptions for unknown codes must be handled by the call path as a safe denial/configuration error before any business effect occurs—never catch the exception and turn it into `ALLOW`.
 
-Trong hệ thống lớn, có thể sinh các định nghĩa cần thiết từ một registry được quản lý để giảm lệch giữa enum, tài liệu và identity provider. Mọi service vẫn phải biết phần hợp đồng mình hỗ trợ; enum ở đây chỉ là tập con minh họa, không phải toàn bộ danh mục ở phần trước.
+In large systems, the necessary definitions can be generated from a managed registry to reduce drift between enums, documentation, and the identity provider. Every service must still know the part of the contract it supports; the enum here is only an illustrative subset, not the full catalog from earlier.
 
-### 7.3. Backend quyết định action cần quyền nào
+### 7.3. The backend decides which permission an action requires
 
 ```java
 public void approveOrder(ApproveOrderCommand cmd, TrustedActor actor) {
@@ -349,33 +349,33 @@ public void approveOrder(ApproveOrderCommand cmd, TrustedActor actor) {
 }
 ```
 
-Đây là khung minh họa application service; các dependency là hợp đồng chưa được triển khai trong bài. Permission bắt buộc được operation chọn bằng hằng số, không lấy từ trường `required_permission` mà client có thể đổi sang quyền đọc.
+This is an illustrative application service skeleton; the dependencies are contracts not implemented in this lesson. The required permission is selected by the operation as a constant, not taken from a `required_permission` field that the client could swap for a read permission.
 
-`authorization.require` phải kiểm tra grant, scope và constraint; `businessRules` cùng đường ghi bảo vệ trạng thái, nội dung và các invariant còn lại. Tên quyền tốt không thay thế các bước đó.
+`authorization.require` must check the grant, scope, and constraints; `businessRules` together with the write path protect state, content, and the remaining invariants. A good permission name does not replace those steps.
 
-## 8. Những kiểu tên dễ làm lệch ý nghĩa
+## 8. Naming patterns that easily distort meaning
 
-| Tên hoặc cách dùng mơ hồ | Vấn đề | Hướng diễn đạt rõ hơn |
+| Ambiguous name or usage | Problem | Clearer phrasing direction |
 | --- | --- | --- |
-| `ADMIN` dùng như một permission duy nhất | Trộn role với mọi hành động | Role có tập permission và phạm vi được mô tả rõ |
-| `ORDER_WRITE` | Không biết gồm sửa, submit, approve hay hủy | Tách action cần cấp/thu hồi độc lập |
-| `button_approve_order` | Gắn bảo mật vào UI cụ thể | `procurement.purchase_order.approve` |
-| `POST_ORDER` | Gắn với HTTP verb, bỏ qua ý định nghiệp vụ | `create`, `submit` hoặc `approve` theo operation thật |
-| `order_123_approve` | Trộn loại quyền với một object | Permission ổn định và resource scope có cấu trúc |
-| `approve_under_500m` | Đưa tham số động vào danh mục mã | Capability approve và constraint số tiền/tiền tệ |
-| `approve_admin` | Gắn action với người giữ role hiện tại | Action ổn định, role mapping tách riêng |
-| `read_all` | Không biết “all” là mọi field, object hay tenant | Tách projection và scope có định nghĩa rõ |
-| `delete` dùng chung cho archive/cancel/purge | Các tác dụng khác nhau bị coi như đồng nghĩa | Dùng động từ nghiệp vụ thật và định nghĩa tác dụng |
-| `process` cho cả yêu cầu lẫn thực thi | Dễ bỏ qua bước phê duyệt | Tách create/request, approve và execute nếu cần độc lập |
-| `edit_v2` vì endpoint chuyển sang `/v2` | Trộn phiên bản transport với nghĩa quyền | Giữ mã nếu ngữ nghĩa không đổi; version API quản lý riêng |
+| `ADMIN` used as a single permission | Mixes a role with every action | A role with explicitly described permissions and scopes |
+| `ORDER_WRITE` | Unclear whether it includes edit, submit, approve, or cancel | Split actions that need independent granting/revocation |
+| `button_approve_order` | Ties security to a specific UI element | `procurement.purchase_order.approve` |
+| `POST_ORDER` | Ties to an HTTP verb, ignoring business intent | `create`, `submit`, or `approve` per the real operation |
+| `order_123_approve` | Mixes a permission type with a single object | Stable permission and structured resource scope |
+| `approve_under_500m` | Embeds dynamic parameters into the code catalog | `approve` capability plus amount/currency constraint |
+| `approve_admin` | Ties the action to the current role holder | Stable action with separate role mapping |
+| `read_all` | Unclear if "all" means all fields, objects, or tenants | Split projections and explicitly defined scopes |
+| `delete` shared for archive/cancel/purge | Different effects treated as synonymous | Use the real business verb and define the effect |
+| `process` for both request and execution | Easy to bypass approval steps | Split create/request, approve, and execute if needed independently |
+| `edit_v2` because the endpoint moved to `/v2` | Mixes transport version with permission meaning | Keep the code if semantics are unchanged; version the API separately |
 
-Không phải cứ tên dài hơn là rõ hơn. Một tên ngắn nhưng có định nghĩa ổn định và được kiểm tra đúng thường tốt hơn chuỗi chứa nhiều từ nhưng mỗi nơi diễn giải khác nhau.
+Longer names are not automatically clearer. A short name with a stable definition that is properly checked is usually better than a multi-word string interpreted differently in different places.
 
-## 9. Quyền, role và ủy quyền phải được thay đổi có kiểm soát
+## 9. Permissions, roles, and delegation must change under control
 
-### 9.1. Role là tập quyền tường minh
+### 9.1. Roles are explicit sets of permissions
 
-Ví dụ role reviewer có thể chứa:
+For example, a reviewer role might contain:
 
 ```text
 PURCHASING_REVIEWER
@@ -384,122 +384,122 @@ PURCHASING_REVIEWER
   - procurement.purchase_order.reject
 ```
 
-Đây mới là tập capability. Binding của role còn cần phạm vi tài nguyên và các constraint. Role không tự cấp quyền sửa giá chỉ vì có chữ `PURCHASING`, cũng không vượt maker–checker vì người dùng đang có nhiều role.
+This is only the capability set. Role bindings still require resource scope and constraints. A role does not automatically grant price-editing rights just because it contains the word `PURCHASING`, nor does it bypass maker–checker simply because a user holds multiple roles.
 
-Thêm một quyền vào role đang được nhiều người sử dụng là thay đổi quyền thực tế. Cần xem ai bị ảnh hưởng, scope nào được bao phủ và có phá phân tách trách nhiệm không.
+Adding a permission to a role already used by many people is an effective privilege change. You must review who is affected, which scopes are covered, and whether it breaks separation of duties.
 
-### 9.2. Cấp quyền không được trở thành quyền tự nâng đặc quyền
+### 9.2. Granting permissions must not become self-privilege escalation
 
-Một khả năng quản lý grant không nên mặc nhiên cho phép cấp mọi mã trong registry cho bản thân hoặc cho người khác.
+A grant-management capability should not implicitly allow granting every code in the registry to oneself or to others.
 
-Policy cần xác định người cấp được ủy quyền những permission nào, trong scope nào, hạn mức/thời hạn tối đa ra sao và có được cấp lại quyền quản trị grant hay không. Chỉ đặt tên `permission_grant.create` không giải quyết được các giới hạn này.
+Policy must specify which permissions a grantor may delegate, within which scopes, what maximum limits/durations apply, and whether grant-administration rights themselves may be re-granted. Merely naming it `permission_grant.create` does not solve these limits.
 
-Trong quy trình ủy quyền, giữ danh tính người thực hiện và người được đại diện theo policy. Đổi chuỗi mã permission hoặc tạo role mới không được dùng để né quy tắc requester và reviewer phải độc lập.
+In delegation workflows, preserve the identities of both the executor and the represented party according to policy. Changing a permission code string or creating a new role must not be used to evade the rule that requester and reviewer must be independent.
 
-### 9.3. Tên gần nhau không có nghĩa được thay thế cho nhau
+### 9.3. Similar names do not mean interchangeable
 
-`approve`, `approve_override`, `approve_emergency` nếu cùng tồn tại phải có khác biệt được định nghĩa. Không dùng một phép `startsWith("approve")` để chấp nhận tất cả như quyền thông thường.
+If `approve`, `approve_override`, and `approve_emergency` coexist, their differences must be explicitly defined. Do not use a `startsWith("approve")` check to accept all of them as regular permission.
 
-Một action ngoại lệ có thể cần policy và bằng chứng khác, nhưng vẫn phải có phạm vi và trách nhiệm rõ. Không đặt tên ngoại lệ rồi triển khai nó như lối tắt bỏ mọi kiểm tra.
+An exception action may require different policies and evidence, yet it must still have a clear scope and accountability. Do not name an exception and then implement it as a shortcut that skips all checks.
 
-## 10. Đổi tên, tách quyền và quản lý vòng đời
+## 10. Renaming, splitting permissions, and lifecycle management
 
-### 10.1. Đổi nhãn không cần đổi mã
+### 10.1. Changing labels does not require changing codes
 
-Nếu chỉ sửa bản dịch, mô tả hoặc bố cục UI, giữ mã canonical. Việc đổi mã kéo theo identity provider, token đang sống, role, cache, audit và các service tiêu thụ; không nên làm chỉ vì sở thích trình bày.
+If you are only fixing translations, descriptions, or UI layout, keep the canonical code. Changing a code impacts the identity provider, live tokens, roles, caches, audits, and consuming services; it should not be done merely for stylistic preference.
 
-### 10.2. Đổi mã thật sự cần kế hoạch tương thích
+### 10.2. Truly renaming a code requires a compatibility plan
 
-Nếu cần đổi mã nhưng ngữ nghĩa giữ nguyên:
+If a code must be renamed while keeping its semantics unchanged:
 
-1. Ghi rõ ánh xạ cũ–mới và xác nhận hai capability thật sự tương đương.
-2. Giới hạn alias tại điểm ánh xạ được kiểm soát; không để mỗi service tự chuẩn hóa tên.
-3. Theo dõi nơi cấp và nơi dùng mã cũ, cập nhật role/grant và giao diện quản trị.
-4. Xử lý token/cache còn chứa mã cũ theo cơ chế hiệu lực/thu hồi của hệ thống.
-5. Chốt thời điểm ngừng cấp mới, sau đó ngừng chấp nhận mã cũ theo kế hoạch.
-6. Giữ khả năng giải thích audit lịch sử: mã nào đã được dùng và policy/catalog version nào áp dụng.
+1. Document the old–new mapping explicitly and confirm the two capabilities are truly equivalent.
+2. Restrict aliases to controlled mapping points; do not let every service normalize names on its own.
+3. Track where the old code is granted and used, and update roles/grants and admin UIs.
+4. Handle tokens/caches still containing the old code according to the system's validity/revocation mechanism.
+5. Set a cutoff for stopping new grants, then stop accepting the old code on schedule.
+6. Preserve historical audit interpretability: which code was used and which policy/catalog version applied.
 
-Không tái sử dụng một mã đã bỏ cho hành động khác. Audit cũ và token chưa hết hiệu lực có thể bị diễn giải sai.
+Do not reuse a retired code for a different action. Old audits and unexpired tokens could be misinterpreted.
 
-### 10.3. Tách quyền rộng không được tự động trao mọi quyền mới
+### 10.3. Splitting a broad permission must not automatically grant all new permissions
 
-Giả sử `ORDER_WRITE` trước đây thực tế chỉ cho sửa draft. Khi tách thành `edit_draft`, `submit` và `approve`, không được ánh xạ mọi holder cũ sang cả ba.
+Suppose `ORDER_WRITE` previously only allowed editing drafts in practice. When splitting it into `edit_draft`, `submit`, and `approve`, do not map all previous holders to all three.
 
-Phải đối chiếu hành vi và thẩm quyền đã được cấp trước đó. Nếu quyền cũ quá mơ hồ để xác định entitlement, cần làm rõ/cấp lại theo quy trình quản lý quyền. “Tương thích ngược” không phải lý do để tự bổ sung khả năng phê duyệt.
+Reconcile what behavior and authority were actually granted previously. If the old permission was too ambiguous to determine entitlement, clarify or re-grant through the permission governance process. "Backward compatibility" is not a reason to automatically add approval capabilities.
 
-Nếu quyền cũ thực sự bao gồm nhiều action, việc thu hẹp hoặc thay đổi mapping cũng là thay đổi cần quản lý. Không chỉ đổi tên đẹp hơn rồi giả định rủi ro đã biến mất.
+If the old permission genuinely covered multiple actions, narrowing or changing the mapping is also a change that must be governed. Do not simply give it a nicer name and assume the risk has disappeared.
 
-### 10.4. Phân biệt đổi capability với đổi policy
+### 10.4. Distinguish capability changes from policy changes
 
-Điều chỉnh policy mà vẫn giữ cùng loại hành động có thể giữ mã permission và tăng version policy, nhưng tác động cấp quyền vẫn phải được đánh giá. Nới hạn mức, mở scope hoặc bỏ điều kiện độc lập đều có thể làm tăng quyền thực tế dù tên không đổi.
+Adjusting a policy while keeping the same action type can keep the permission code and bump the policy version, but the privilege impact must still be assessed. Raising limits, widening scopes, or removing an independence check can all increase effective privilege even when the name does not change.
 
-Nếu tác dụng nghiệp vụ thay đổi đáng kể, tạo capability mới hoặc định nghĩa lại bằng một quy trình migration rõ ràng. Chỉ thêm trường `semanticsVersion` vào registry mà không thay đổi cách hệ thống kiểm tra token/grant không tự ngăn grant cũ được dùng theo nghĩa mới.
+If the business effect changes significantly, create a new capability or redefine it with a clear migration process. Merely adding a `semanticsVersion` field to the registry without changing how the system checks tokens/grants does not automatically prevent old grants from being used under the new meaning.
 
-Trạng thái `DEPRECATED` có thể cho phép dùng grant cũ theo nghĩa cũ nhưng chặn cấp mới. Trạng thái `RETIRED` cần được nơi kiểm tra quyền hiểu đúng và từ chối theo chính sách. Đừng chỉ đổi màu trên màn hình quản trị.
+A `DEPRECATED` status may allow existing grants to work under the old meaning while blocking new grants. A `RETIRED` status must be properly understood by permission-checking points and denied per policy. Do not just change a badge color on the admin screen.
 
-## 11. Gắn mã quyền với thực thi, audit và kiểm thử
+## 11. Tying permission codes to enforcement, auditing, and testing
 
-### 11.1. Những invariant mà tên quyền không thay thế
+### 11.1. Invariants that a permission name cannot replace
 
-Một người có `procurement.purchase_order.approve` vẫn phải bị chặn nếu:
+Someone holding `procurement.purchase_order.approve` must still be blocked if:
 
-- Đơn nằm ngoài tenant/project/resource scope được cấp.
-- Người đó không độc lập với phía maker theo policy.
-- Đơn chưa qua bước bắt buộc hoặc đã hết hiệu lực.
-- Giá/nội dung đã đổi so với phiên bản được xét duyệt.
-- Số tiền/tiền tệ vượt constraint của grant phù hợp.
+- The order is outside the granted tenant/project/resource scope.
+- That person is not independent from the maker per policy.
+- The order has not passed a required step or has expired.
+- The price/content changed compared to the reviewed version.
+- The amount/currency exceeds the matching grant's constraints.
 
-Nếu request đã được commit rồi mất response, retry phải dùng idempotency để trả kết quả cũ, không ghi thêm lần duyệt. Nếu hai lệnh tranh chấp, transaction/version phải bảo vệ trạng thái. Đặt tên `approve_once` không tự tạo ra các bảo đảm này.
+If a request was already committed and the response was lost, retries must use idempotency to return the previous result without recording an extra approval. If two commands race, transactions/versions must protect state. Naming it `approve_once` does not automatically create these guarantees.
 
-Nguyên tắc quyền tối thiểu và mặc định từ chối hỗ trợ việc thêm action mới mà không trao rộng quyền ngoài dự định. Các kiểm tra phải được thực thi, không chỉ thể hiện trong nhãn của permission. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
+The principles of least privilege and fail-safe defaults support adding new actions without unintentionally granting broad privileges. Checks must be enforced, not merely expressed in a permission's label. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html).
 
-### 11.2. Audit cần ghi mã và căn cứ, không chỉ label
+### 11.2. Audits must record codes and bases, not just labels
 
-Audit có thể lưu permission canonical được yêu cầu, operation thực tế, principal, scope/resource, grant hoặc policy version, kết quả và reason code. Nếu có alias, lưu đủ thông tin để biết đầu vào đã được ánh xạ như thế nào theo hợp đồng.
+Audits can record the required canonical permission, the actual operation, principal, scope/resource, grant or policy version, outcome, and reason code. If aliases exist, store enough information to show how the input was mapped under the contract.
 
-Nhãn hiển thị đổi theo ngôn ngữ không nên làm mất khả năng tìm kiếm cùng một capability qua thời gian. Cũng không ghi token nguyên văn chỉ để nhớ user có những quyền nào.
+Display labels changing by language should not break searching for the same capability over time. Nor should raw tokens be logged verbatim just to remember which permissions a user held.
 
-Cache quyền phải xét mã canonical cùng principal, scope, resource và các version/ngữ cảnh liên quan. Đổi catalog hoặc thu hồi grant có thể cần invalidation hoặc cơ chế kiểm tra độ mới; tên mã đúng không tự bảo đảm cache còn đúng.
+Permission caches must consider the canonical code together with principal, scope, resource, and relevant versions/contexts. Changing the catalog or revoking a grant may require invalidation or freshness checks; a right code name does not guarantee a cache is still valid.
 
-### 11.3. Kiểm thử ngữ nghĩa quan trọng hơn kiểm tra chuỗi có đẹp không
+### 11.3. Testing semantics matters more than checking whether a string looks nice
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Outcome to guarantee |
 | --- | --- |
-| Mã đúng cú pháp nhưng chưa đăng ký | Không được tự cấp nghĩa hoặc cho phép action |
-| Mã có khoảng trắng, sai hoa/thường hoặc ký tự nhìn giống | Xử lý đúng hợp đồng canonical, không tự nâng quyền |
-| Có `read`, gọi `approve` | Bị từ chối nếu không có grant approve phù hợp |
-| Có `edit_draft`, gọi action sau phê duyệt | Không được dùng quyền nháp để sửa nội dung đã duyệt |
-| Có `approve`, không có `reject` | Không suy ra reject từ tên hoặc role chưa được cấp |
-| Có `read_sensitive_fields` nhưng không có quyền đọc object | Không đọc dữ liệu chỉ nhờ quyền field bổ sung |
-| Có export nhưng object nằm ngoài scope đọc/xuất | Không xuất tài nguyên ngoài quyền |
-| Grant cùng mã ở hai project có hạn mức khác nhau | Không ghép scope của grant này với hạn mức của grant khác |
-| Thêm permission nhạy cảm vào registry | Role nghiệp vụ cũ không tự nhận chỉ vì enum/wildcard |
-| Client đổi `required_permission` thành quyền dễ hơn | Backend vẫn dùng permission cố định của operation |
-| Cùng tên mã từ issuer/bên nhận không phù hợp | Không chấp nhận như entitlement tin cậy |
-| Đổi label hoặc bản dịch | Không thay đổi quyền thực tế |
-| Alias mã cũ sang mã mới | Chỉ ánh xạ đã định nghĩa, không mở rộng capability |
-| Tách `write` thành nhiều action | Không tự cấp approve cho mọi holder cũ |
-| Permission đã retired còn trong token/cache | Xử lý theo hiệu lực hiện tại đã định nghĩa, không cho qua ngầm |
-| Reviewer là maker hoặc tài nguyên ngoài tenant | Bị policy theo đối tượng chặn dù mã permission đúng |
-| Retry một action đã commit | Không tạo thêm tác dụng nghiệp vụ |
-| Policy/registry lỗi hoặc không có cấu hình | Không rơi vào nhánh mặc định cho phép |
+| Syntactically valid but unregistered code | Must not be auto-assigned meaning or allow the action |
+| Code with whitespace, wrong case, or lookalike characters | Handled strictly per canonical contract, no silent elevation |
+| Has `read`, calls `approve` | Denied without a matching approve grant |
+| Has `edit_draft`, calls post-approval action | Draft permission cannot be used to edit approved content |
+| Has `approve`, lacks `reject` | Reject is not inferred from name or ungranted role |
+| Has `read_sensitive_fields` without object read permission | Cannot read data solely via supplemental field permission |
+| Has `export` but object is outside read/export scope | Cannot export out-of-scope resources |
+| Grants with the same code in two projects with different limits | Cannot combine scope of one grant with limit of another |
+| Sensitive permission added to registry | Legacy business roles do not auto-receive it via enum/wildcard |
+| Client swaps `required_permission` to an easier permission | Backend still uses the operation's fixed permission |
+| Same code name from an untrusted issuer/audience | Not accepted as a trusted entitlement |
+| Label or translation changed | Does not alter effective privileges |
+| Alias from old code to new code | Only defined mappings apply, no capability expansion |
+| Splitting `write` into multiple actions | Does not auto-grant approve to all legacy holders |
+| Retired permission still present in token/cache | Handled per defined current validity, not silently allowed |
+| Reviewer is maker or resource is outside tenant | Blocked by object/business policy even if permission code matches |
+| Retry of an already committed action | Does not produce additional business effects |
+| Policy/registry error or missing configuration | Does not fall back to a default-allow branch |
 
-Kiểm thử nên xác minh kết quả hành động và dữ liệu đã commit, không chỉ kiểm tra enum chứa một chuỗi. Với một action bị từ chối, bảo đảm không có thay đổi state, decision, outbox hoặc tác dụng phụ trái phép.
+Tests should verify action outcomes and committed data, not just assert that an enum contains a string. For a denied action, ensure there are no state changes, decisions, outbox events, or unauthorized side effects.
 
-Các khung Java và cấu trúc trong bài mang tính minh họa thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+The Java skeletons and structures in this lesson are design illustrations; they have not been run as a complete application.
 
-## 12. Bài tập thiết kế danh mục quyền
+## 12. Permission catalog design exercise
 
-Một hệ thống hiện có ba tên `ORDER_VIEW`, `ORDER_WRITE` và `ORDER_ADMIN`. Tính năng thực tế gồm đọc đơn, xem dữ liệu nhạy cảm, sửa nháp, gửi duyệt, approve/reject, xuất báo cáo và chỉnh sửa sau khi đã duyệt.
+A system currently has three names: `ORDER_VIEW`, `ORDER_WRITE`, and `ORDER_ADMIN`. Actual features include reading orders, viewing sensitive data, editing drafts, submitting for review, approving/rejecting, exporting reports, and amending after approval.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Lập danh sách action cần được cấp hoặc thu hồi độc lập; đặt tên theo một convention thống nhất.
-2. Mô tả rõ tác dụng và những quyền không được suy ra cho từng mã.
-3. Tách tenant/project/resource scope và hạn mức khỏi mã canonical.
-4. Định nghĩa các role cần dùng, liệt kê tường minh capability và điều kiện binding.
-5. Xác định dữ liệu nào cho biết holder của `ORDER_WRITE` cũ thật sự đã được cấp action gì; nêu những mapping không thể tự suy đoán.
-6. Thiết kế kế hoạch alias/deprecation, xử lý token/cache và giữ nghĩa audit lịch sử.
-7. Viết các trường hợp phủ định chứng minh người sửa nháp không được duyệt, reviewer không tự duyệt và grant ở project này không mở quyền project khác.
+1. List the actions that must be granted or revoked independently; name them using a consistent convention.
+2. Clearly describe the effect and what permissions must not be inferred for each code.
+3. Separate tenant/project/resource scopes and limits from canonical codes.
+4. Define the required roles, explicitly listing capabilities and binding conditions.
+5. Identify which data shows what actions holders of legacy `ORDER_WRITE` were actually granted; call out mappings that cannot be guessed automatically.
+6. Design an alias/deprecation plan, token/cache handling, and preservation of historical audit meaning.
+7. Write negative test cases proving that a draft editor cannot approve, a reviewer cannot self-approve, and a grant in one project does not unlock another project.
 
-Một tên permission tốt giúp nhận diện chính xác khả năng đang được yêu cầu và giữ hợp đồng đó ổn định qua thời gian. Thiết kế an toàn còn phải gắn mã với grant có phạm vi, policy được thực thi và cơ chế thay đổi quyền không âm thầm mở rộng thẩm quyền nghiệp vụ.
+A good permission name accurately identifies the requested capability and keeps that contract stable over time. Safe design also requires binding codes to scoped grants, enforced policies, and permission-change mechanisms that do not silently expand business authority.

@@ -1,188 +1,188 @@
-# Nén tọa độ và bảo toàn quan hệ thứ tự
+# Coordinate Compression and Preserving Order Relations
 
-**Nén tọa độ (coordinate compression)** là kỹ thuật thay các giá trị ban đầu có thể rất lớn, rất nhỏ, âm hoặc thưa thớt bằng **thứ hạng của chúng trong danh sách giá trị phân biệt đã sắp xếp**. Kết quả là những số nguyên nhỏ, liên tiếp, rất tiện làm chỉ số cho mảng tần suất, Fenwick Tree, Segment Tree và nhiều thuật toán xử lý thứ tự.
+**Coordinate compression** is a technique that replaces original values—which may be very large, very small, negative, or sparse—with **their ranks in a sorted list of distinct values**. The result is a set of small, contiguous integers convenient for indexing frequency arrays, Fenwick Trees, Segment Trees, and many order-based algorithms.
 
-Mục tiêu quan trọng **không phải thu nhỏ giá trị số học mà là giữ nguyên quan hệ thứ tự**. Với nén tọa độ chuẩn, nếu `x<y` thì mã nén của `x` nhỏ hơn mã nén của `y`; nếu `x=y` thì hai mã bằng nhau. Ngược lại, **hiệu số, khoảng cách, tỉ lệ và tổng của giá trị gốc không được bảo toàn**.
+The central goal **is not shrinking arithmetic magnitudes, but preserving order relations**. Under standard coordinate compression, if `x<y` then the compressed code of `x` is less than that of `y`; if `x=y` then their codes are equal. Conversely, **differences, distances, ratios, and sums of the original values are not preserved**.
 
-Xét mảng:
+Consider the array:
 
 ```text
-Giá trị gốc:       [40, -10, 40, 7, -10, 1000000000]
-Giá trị phân biệt
-đã sắp tăng:       [-10, 7, 40, 1000000000]
-Thứ hạng 0-based:    0   1   2       3
+Original values:    [40, -10, 40, 7, -10, 1000000000]
+Sorted distinct
+values:             [-10, 7, 40, 1000000000]
+0-based ranks:        0   1   2       3
 
-Dãy sau nén:       [ 2,  0,  2, 1,   0,       3]
+Compressed array:   [ 2,  0,  2, 1,   0,       3]
 ```
 
-Số `1.000.000.000` rất lớn nhưng chỉ có **3** giá trị phân biệt đứng trước nó, nên được mã hóa thành `3`. Hai lần xuất hiện `40` cùng nhận mã `2`, hai lần xuất hiện `-10` cùng nhận mã `0`. Thứ tự **các vị trí trong mảng ban đầu vẫn giữ nguyên**; chỉ giá trị tại mỗi vị trí được thay bằng mã.
+The number `1,000,000,000` is huge, yet only **3** distinct values precede it, so it is encoded as `3`. Both occurrences of `40` receive code `2`, and both occurrences of `-10` receive code `0`. The **positions in the original array remain unchanged**; only the value at each position is replaced by its code.
 
-## 1. Định nghĩa chính xác
+## 1. Exact Definition
 
-Cho dãy `a` có `n` phần tử. Gọi `U` là dãy gồm **các giá trị phân biệt của `a`**, được sắp tăng nghiêm ngặt:
+Given a sequence `a` of `n` elements. Let `U` be the sequence of **distinct values of `a`**, sorted in strictly increasing order:
 
 \[
 U[0]<U[1]<\cdots<U[m-1],\qquad 0\le m\le n.
 \]
 
-Định nghĩa hàm nén `rank(x)` cho mỗi giá trị `x` có mặt trong `U` là **chỉ số duy nhất** `r` sao cho `U[r]=x`.
+Define the compression function `rank(x)` for each value `x` present in `U` as the **unique index** `r` such that `U[r]=x`.
 
-Với quy ước **0-based**, các mã liên tiếp từ `0` đến `m-1`. Dãy nén là:
+Under the **0-based** convention, codes are contiguous from `0` to `m-1`. The compressed sequence is:
 
 \[
 c[i]=\operatorname{rank}(a[i]),\quad 0\le i<n.
 \]
 
-Dãy `U` chính là **bảng giải mã** (dictionary): từ mã `r` ta lấy lại giá trị gốc `U[r]`. Nếu chỉ giữ `c` mà bỏ `U`, không thể khôi phục các giá trị gốc một cách duy nhất.
+The array `U` acts as the **decoding dictionary**: from code `r` we recover the original value `U[r]`. Keeping `c` while discarding `U` makes it impossible to uniquely restore original values.
 
-### Những tính chất được bảo toàn
+### Preserved Properties
 
-Với mọi giá trị `x,y` thuộc tập giá trị đã đăng ký trong `U`:
+For all values `x,y` belonging to the values registered in `U`:
 
-- **Bảo toàn thứ tự nghiêm ngặt:** `x<y` khi và chỉ khi `rank(x)<rank(y)`.
-- **Bảo toàn bằng nhau:** `x=y` khi và chỉ khi `rank(x)=rank(y)`.
-- **Bảo toàn quan hệ không giảm:** `x<=y` khi và chỉ khi `rank(x)<=rank(y)`.
-- **Bảo toàn dấu so sánh của từng cặp trong dãy:** `a[i]>a[j]` khi và chỉ khi `c[i]>c[j]`.
-- **Bảo toàn số lần xuất hiện:** mỗi vị trí vẫn tồn tại, các bản sao của một giá trị vẫn cùng mã.
-- **Bảo toàn thứ tự vị trí:** phần tử ban đầu ở vị trí `i` vẫn nằm ở vị trí `i` của dãy nén.
+- **Strict order preservation:** `x<y` if and only if `rank(x)<rank(y)`.
+- **Equality preservation:** `x=y` if and only if `rank(x)=rank(y)`.
+- **Non-decreasing order preservation:** `x<=y` if and only if `rank(x)<=rank(y)`.
+- **Pairwise comparison sign preservation:** `a[i]>a[j]` if and only if `c[i]>c[j]`.
+- **Occurrence count preservation:** every position still exists, and duplicates of a value share the same code.
+- **Position order preservation:** the element originally at position `i` remains at position `i` in the compressed sequence.
 
-Điều này làm nén tọa độ phù hợp với những bài toán chỉ cần **so sánh giá trị hoặc đếm các phần tử nhỏ hơn/lớn hơn**: nghịch thế, số thứ hạng, LIS, truy vấn tần suất theo giá trị hay thống kê thứ tự.
+This makes coordinate compression well suited for problems that only require **comparing values or counting elements smaller/greater than others**: inversions, order statistics, LIS, value-based frequency queries, or rank queries.
 
-### Những tính chất không được bảo toàn
+### Properties That Are Not Preserved
 
-Nén tọa độ **không phải phép biến đổi tuyến tính**:
+Coordinate compression **is not a linear transformation**:
 
 ```text
-Giá trị gốc:     [-100, 4, 1000000]
-Mã nén:          [   0, 1,       2]
+Original values: [-100, 4, 1000000]
+Compressed codes:[   0, 1,       2]
 
-Khoảng cách gốc:
+Original distances:
   4 - (-100) = 104
   1000000 - 4 = 999996
 
-Khoảng cách mã:
+Code distances:
   1 - 0 = 1
   2 - 1 = 1
 ```
 
-Vì vậy, nếu bài toán hỏi **khoảng cách tọa độ**, **tổng giá trị**, **trung bình**, **độ rộng đoạn trên trục số**, **ngưỡng chênh lệch `x-y>=d`** hoặc một phép tính hình học phụ thuộc khoảng cách thực, không được thay trực tiếp giá trị bằng mã rồi tính trên mã như thể số học được giữ nguyên.
+Therefore, if a problem asks for **coordinate distances**, **value sums**, **averages**, **interval widths on the number line**, **difference thresholds `x-y>=d`**, or geometric computations depending on true distances, you must not substitute codes directly and compute with them as if arithmetic were preserved.
 
-Nén còn có thể làm mất ý nghĩa **các vị trí nguyên không xuất hiện**: giữa `U[1]=4` và `U[2]=1000000` là rất nhiều số nguyên, nhưng trong miền chỉ số nén chỉ có hai mã liên tiếp. Nếu thuật toán cần đo độ dài khoảng giữa hai mốc, phải dùng lại `U` hoặc lưu trọng số của những khoảng đó.
+Compression also loses information about **unrepresented integer positions**: between `U[1]=4` and `U[2]=1000000` lie many integers, whereas in the compressed index space there are only two consecutive codes. If an algorithm needs to measure interval lengths between coordinates, it must refer back to `U` or store interval weights.
 
-## 2. Quy ước 0-based, 1-based và vai trò của mảng U
+## 2. 0-Based vs. 1-Based Conventions and the Role of Array U
 
-Hai hệ đánh số thường gặp:
+Two common indexing schemes:
 
-| Ý nghĩa | 0-based | 1-based |
+| Meaning | 0-based | 1-based |
 |---|---:|---:|
-| Giá trị nhỏ nhất trong `U` | 0 | 1 |
-| Giá trị nhỏ thứ hai **phân biệt** | 1 | 2 |
-| Giá trị lớn nhất trong `U` | `m-1` | `m` |
-| Chuyển từ mã 0-based | `r` | `r+1` |
-| Chuyển ngược về 0-based | `r` | `r-1` |
+| Minimum value in `U` | 0 | 1 |
+| Second smallest **distinct** value | 1 | 2 |
+| Maximum value in `U` | `m-1` | `m` |
+| Converting from 0-based code | `r` | `r+1` |
+| Converting back to 0-based | `r` | `r-1` |
 
-Trong Java, mảng dùng chỉ số **0-based**. Khi chỉ cần tra bảng `U` hoặc dùng Segment Tree trên đoạn `[0,m)`, mã `0..m-1` thường tự nhiên. Với **Fenwick Tree (Binary Indexed Tree)**, cấu trúc thường được cài với chỉ số **1-based**, nên sau khi nén cần dùng `rank+1` khi cập nhật.
+In Java, arrays use **0-based** indexing. When merely indexing into `U` or using a Segment Tree over `[0,m)`, codes `0..m-1` are natural. With a **Fenwick Tree (Binary Indexed Tree)**, implementations typically use **1-based** indices, so updates after compression should use `rank+1`.
 
-Ví dụ:
-
-```text
-Giá trị gốc:      [40, -10, 40, 7, -10, 1000000000]
-Mã nén 0-based:   [ 2,   0,  2, 1,   0,          3]
-Chỉ số Fenwick:   [ 3,   1,  3, 2,   1,          4]
-```
-
-**Không nên trộn lẫn hai hệ:** `rank=0` là mã hợp lệ của giá trị nhỏ nhất, nhưng nếu đưa trực tiếp chỉ số `0` vào một hàm cập nhật Fenwick với vòng `index += index & -index`, chỉ số có thể không tăng và gây vòng lặp vô hạn. Đổi sang `rank+1` đúng một lần ở ranh giới API.
-
-Một cách đặt tên biến giảm sai sót là `zeroBasedRank` và `fenwickIndex`. Đừng gọi cả hai là `index` nếu không giải thích.
-
-### Hai loại thứ hạng dễ nhầm
-
-- **Thứ hạng của giá trị phân biệt:** nén mỗi giá trị có mặt thành một mã duy nhất. Ví dụ `[2,2,5]` nén thành `[0,0,1]`.
-- **Thứ hạng của từng lần xuất hiện trong mảng sắp:** cả hai bản sao `2` có thể chiếm các vị trí thứ `1` và `2` trong danh sách ba phần tử. Đó là cách đếm order statistics **có lặp**, không phải quy tắc cấp mã nén.
-
-Nén tọa độ **không xóa** bản sao khỏi dãy đầu vào. Ta chỉ loại bản sao khi xây **danh sách từ điển `U`**, rồi gán lại mã cho mọi phần tử gốc. Việc `m<n` là bình thường khi dữ liệu có trùng.
-
-## 3. Quy trình nén tọa độ bằng sắp xếp và loại trùng
-
-Với mảng đầu vào `a`, cách triển khai offline cổ điển gồm:
-
-1. Sao chép tất cả các giá trị của `a` sang mảng `sorted`; không thay đổi `a`.
-2. Sắp `sorted` tăng dần bằng `Arrays.sort`.
-3. Duyệt mảng đã sắp, **giữ đúng một lần xuất hiện** cho mỗi giá trị để tạo `U`.
-4. Với mỗi `a[i]` trong mảng gốc, tìm vị trí bằng `Arrays.binarySearch(U,a[i])` để có `c[i]`.
-5. Giữ đồng thời `U` và `c` nếu cần giải mã hoặc truy vấn ngưỡng sau này.
-
-Ví dụ với `a=[50,10,50,-2,10]`:
+Example:
 
 ```text
-Bước 1: copy                  [50, 10, 50, -2, 10]
-Bước 2: sort                  [-2, 10, 10, 50, 50]
-Bước 3: unique = U            [-2, 10, 50]
-Bước 4: gán mã theo U         [ 2,  1,  2,  0,  1]
-Bước 5: giữ U để giải mã      U[2] = 50, U[0] = -2
+Original values:  [40, -10, 40, 7, -10, 1000000000]
+0-based codes:    [ 2,   0,  2, 1,   0,          3]
+Fenwick indices:  [ 3,   1,  3, 2,   1,          4]
 ```
 
-**Bất biến của bước loại trùng:** `sorted[0..write)` luôn chứa các giá trị phân biệt đã thấy theo thứ tự tăng, còn `write` là số giá trị phân biệt đã giữ. Khi giá trị mới khác giá trị cuối được giữ, ghi nó vào `sorted[write]` rồi tăng `write`. Từ dữ liệu đã sắp, các bản sao cùng giá trị nằm cạnh nhau nên so với giá trị cuối đã giữ là đủ.
+**Avoid mixing the two systems:** `rank=0` is a valid code for the minimum value, but passing index `0` directly into a Fenwick update loop `index += index & -index` will fail to advance the index and cause an infinite loop. Convert to `rank+1` once at the API boundary.
 
-**Không trừ hai số `int` để so sánh thứ tự:** nếu giá trị có thể là `Integer.MIN_VALUE` hoặc `Integer.MAX_VALUE`, biểu thức `x-y` có thể tràn số. Sử dụng toán tử `<`/`>`, `Integer.compare` hoặc tìm kiếm nhị phân của thư viện.
+A naming convention that reduces errors is `zeroBasedRank` and `fenwickIndex`. Avoid naming both `index` without clarification.
 
-### Ví dụ so sánh trước và sau
+### Two Easily Confused Types of Rank
 
-| Truy vấn trên giá trị gốc | Truy vấn tương đương trên mã | Kết quả có giữ nguyên? |
+- **Rank of distinct values:** compress each present value to a unique code. For example, `[2,2,5]` compresses to `[0,0,1]`.
+- **Rank of each occurrence in the sorted array:** both copies of `2` might occupy ranks `1` and `2` in a three-element list. That is order statistics **with duplicates**, not the coordinate compression encoding rule.
+
+Coordinate compression **does not delete** duplicates from the input sequence. We only deduplicate when building the **dictionary `U`**, then assign codes to all original elements. Having `m<n` is completely normal when data contains duplicates.
+
+## 3. Coordinate Compression Pipeline via Sorting and Deduplication
+
+Given an input array `a`, the classic offline pipeline is:
+
+1. Copy all values of `a` into an array `sorted`; do not modify `a`.
+2. Sort `sorted` in ascending order using `Arrays.sort`.
+3. Scan the sorted array, **retaining exactly one occurrence** of each value to build `U`.
+4. For each `a[i]` in the original array, find its index via `Arrays.binarySearch(U,a[i])` to get `c[i]`.
+5. Keep both `U` and `c` if decoding or threshold queries are needed later.
+
+Example with `a=[50,10,50,-2,10]`:
+
+```text
+Step 1: copy                  [50, 10, 50, -2, 10]
+Step 2: sort                  [-2, 10, 10, 50, 50]
+Step 3: unique = U            [-2, 10, 50]
+Step 4: assign codes via U    [ 2,  1,  2,  0,  1]
+Step 5: keep U for decoding   U[2] = 50, U[0] = -2
+```
+
+**Deduplication step invariant:** `sorted[0..write)` always holds the distinct values seen so far in ascending order, and `write` is the count of retained distinct values. When a new value differs from the last retained value, write it to `sorted[write]` and increment `write`. Because the array is sorted, equal values are adjacent, so comparing against the last retained value is sufficient.
+
+**Do not subtract two `int`s to compare order:** if values can be `Integer.MIN_VALUE` or `Integer.MAX_VALUE`, `x-y` can overflow. Use `<`/`>` operators, `Integer.compare`, or the library's binary search.
+
+### Before-and-After Query Comparison
+
+| Query on original values | Equivalent query on codes | Result preserved? |
 |---|---|---|
-| `x < y` | `rank(x) < rank(y)` | Có, với `x,y` đã có trong `U` |
-| `x == y` | `rank(x) == rank(y)` | Có |
-| `x <= y` | `rank(x) <= rank(y)` | Có |
-| Đếm `a[i] < a[j]` | Đếm `c[i] < c[j]` | Có |
-| Tìm vị trí phần tử lớn nhất | Tìm vị trí có mã lớn nhất | Có |
-| `x-y` là bao nhiêu? | `rank(x)-rank(y)` | **Không** |
-| `x+y` là bao nhiêu? | `rank(x)+rank(y)` | **Không** |
-| Có bao nhiêu số nguyên nằm giữa `x` và `y`? | Chênh lệch hai mã | **Không**: mã chỉ đếm giá trị phân biệt có mặt trong `U` |
+| `x < y` | `rank(x) < rank(y)` | Yes, for `x,y` already in `U` |
+| `x == y` | `rank(x) == rank(y)` | Yes |
+| `x <= y` | `rank(x) <= rank(y)` | Yes |
+| Count `a[i] < a[j]` | Count `c[i] < c[j]` | Yes |
+| Find index of maximum element | Find index with maximum code | Yes |
+| What is `x-y`? | `rank(x)-rank(y)` | **No** |
+| What is `x+y`? | `rank(x)+rank(y)` | **No** |
+| How many integers lie between `x` and `y`? | Difference of two codes | **No**: codes only count distinct values present in `U` |
 
-Dòng cuối là một nhầm lẫn quan trọng: `rank(y)-rank(x)-1` (nếu `x<y` và cả hai có mặt) đếm **bao nhiêu giá trị phân biệt của từ điển nằm nghiêm ngặt giữa chúng**, không đếm mọi số nguyên nằm giữa hai tọa độ gốc.
+The last row highlights an important mistake: `rank(y)-rank(x)-1` (when `x<y` and both are present) counts **how many distinct dictionary values lie strictly between them**, not all integers between the two original coordinates.
 
-## 4. Tra cứu khi giá trị truy vấn không thuộc từ điển
+## 4. Lookups When a Query Value Is Not in the Dictionary
 
-Một từ điển được xây **chỉ từ dữ liệu đã biết**. Nếu có truy vấn `x` **không xuất hiện trong `U`**, phải phân biệt ba thao tác:
+A dictionary is built **solely from known data**. If a query `x` **does not appear in `U`**, distinguish three operations:
 
-1. **Tra mã chính xác `rankOfKnown(x)`:** chỉ hợp lệ khi `x` thuộc `U`. Nếu không, trả dấu hiệu không tồn tại hoặc ném lỗi có chủ đích.
-2. **`lowerBound(x)`:** số phần tử của `U` **nhỏ hơn nghiêm ngặt `x`**, đồng thời là vị trí chèn đầu tiên để vẫn giữ thứ tự.
-3. **`upperBound(x)`:** số phần tử của `U` **nhỏ hơn hoặc bằng `x`**, tức vị trí chèn sau tất cả phần tử bằng `x`.
+1. **Exact code lookup `rankOfKnown(x)`:** only valid when `x` belongs to `U`. Otherwise, return a sentinel indicating absence or intentionally throw an exception.
+2. **`lowerBound(x)`:** the number of elements in `U` **strictly less than `x`**, which is also the first insertion index maintaining order.
+3. **`upperBound(x)`:** the number of elements in `U` **less than or equal to `x`**, i.e., the insertion index after all elements equal to `x`.
 
-Ví dụ với `U=[-10,7,40,1000000000]`:
+Example with `U=[-10,7,40,1000000000]`:
 
 ```text
 rankOfKnown(7)   = 1
-rankOfKnown(39)  = KHÔNG TỒN TẠI (39 không có trong U)
+rankOfKnown(39)  = DOES NOT EXIST (39 is not in U)
 
-lowerBound(39)   = 2   (có 2 giá trị: -10 và 7 < 39)
-upperBound(40)   = 3   (có 3 giá trị: -10, 7, 40 <= 40)
+lowerBound(39)   = 2   (2 values: -10 and 7 < 39)
+upperBound(40)   = 3   (3 values: -10, 7, 40 <= 40)
 lowerBound(-11)  = 0
 upperBound(1000000000) = 4
 ```
 
-Các kết quả `lowerBound`/`upperBound` nằm trong khoảng **`0..m`**, nên `m` có thể là kết quả hợp lệ để chỉ vị trí sau cuối. Đó **không phải mã nén của một giá trị thuộc `U`** (mã hợp lệ chỉ là `0..m-1`).
+`lowerBound`/`upperBound` results lie in **`0..m`**, so `m` can be a valid return value denoting the position past the end. That is **not a compressed code of a value in `U`** (valid codes are only `0..m-1`).
 
-Khi cần đếm số **lần xuất hiện trong dãy gốc** có giá trị dưới ngưỡng `x`, `lowerBound(x)` chỉ cho biết **ranh giới theo giá trị phân biệt**. Cần thêm mảng tần suất, prefix sums hoặc Fenwick Tree trên các mã để đếm **số bản sao**. Không được lấy trực tiếp `lowerBound(x)` làm số phần tử gốc thỏa điều kiện khi có giá trị trùng.
+When counting **occurrences in the original sequence** below a threshold `x`, `lowerBound(x)` only gives the **boundary by distinct values**. You need a frequency array, prefix sums, or a Fenwick Tree over codes to count **multiplicities**. Do not take `lowerBound(x)` directly as the count of original elements satisfying the condition when duplicates exist.
 
-### Thêm một giá trị mới sau khi nén
+### Adding a New Value After Compression
 
-Ví dụ `U=[10,50]` tạo `10→0`, `50→1`. Nếu sau đó bổ sung `30`, từ điển đúng sẽ là `[10,30,50]` và `50` đổi mã từ `1` sang `2`.
+Suppose `U=[10,50]` yields `10→0`, `50→1`. If `30` is added later, the correct dictionary becomes `[10,30,50]` and `50`'s code changes from `1` to `2`.
 
-Vì vậy, nén tọa độ chuẩn chủ yếu là **tiền xử lý offline**: phải biết trước các giá trị cần đưa vào thứ tự chung. Nếu có các **truy vấn/cập nhật với giá trị mới**, có thể gom toàn bộ giá trị từ dữ liệu và thao tác dự kiến trước khi nén. Nếu không thể biết trước, cân nhắc cây tìm kiếm cân bằng có thống kê thứ tự, cấu trúc có thể mở rộng động, hoặc cách tiếp cận khác. Không được âm thầm gán mã mới ở cuối cho `30`, vì như vậy phá quan hệ `10<30<50`.
+Hence, standard coordinate compression is primarily **offline preprocessing**: all values needing to share a common order must be known beforehand. If there are **queries/updates introducing new values**, collect all values from both initial data and planned operations before compressing. If they cannot be known upfront, consider a balanced search tree with order statistics, a dynamically expandable structure, or another approach. Never silently assign a new code at the end for `30`, as that breaks `10<30<50`.
 
-## 5. Chương trình Java 17+ hoàn chỉnh
+## 5. Complete Java 17+ Program
 
-Chương trình sau tự xây từ điển và các mã nén, không phụ thuộc thư viện ngoài JDK. Nó minh họa:
+The following program constructs the dictionary and compressed codes itself with no external dependencies beyond the JDK. It demonstrates:
 
-- Nén thành các mã **0-based** theo thứ tự tăng, không thay đổi đầu vào.
-- Chuyển sang chỉ số **1-based** khi cần tích hợp Fenwick Tree.
-- Giải mã bằng `U[rank]`, tra mã chính xác và tìm `lowerBound/upperBound`.
-- Ứng dụng bảo toàn quan hệ thứ tự để **đếm nghịch thế** với Fenwick Tree, tính cả các bản sao đúng cách.
+- Compressing into **0-based** codes in ascending order without mutating the input.
+- Converting to **1-based** indices when integrating with a Fenwick Tree.
+- Decoding via `U[rank]`, exact code lookup, and `lowerBound`/`upperBound`.
+- Applying order preservation to **count inversions** with a Fenwick Tree, handling duplicates properly.
 
-Định nghĩa nghịch thế chuẩn: cặp chỉ số `i<j` sao cho `a[i]>a[j]`. Một phép nén đúng giữ nguyên kết quả đếm vì điều kiện so sánh trước/sau tương đương.
+Standard inversion definition: index pairs `i<j` such that `a[i]>a[j]`. A valid compression preserves the count because the comparison condition before and after is equivalent.
 
-Lưu tệp **`CoordinateCompressionDemo.java`**:
+Save as **`CoordinateCompressionDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -204,7 +204,7 @@ public final class CoordinateCompressionDemo {
             return unique.length;
         }
 
-        // Trả về bản sao, không để người gọi chỉnh dữ liệu nội bộ.
+        // Returns a copy so callers cannot mutate internal state.
         int[] uniqueValues() {
             return Arrays.copyOf(unique, unique.length);
         }
@@ -221,7 +221,7 @@ public final class CoordinateCompressionDemo {
             return oneBased;
         }
 
-        // Chỉ nhận giá trị đã có trong từ điển.
+        // Only accepts values already present in the dictionary.
         int rankOfKnown(int value) {
             int index = Arrays.binarySearch(unique, value);
             if (index < 0) {
@@ -241,7 +241,7 @@ public final class CoordinateCompressionDemo {
             return unique[zeroBasedRank];
         }
 
-        // Số giá trị PHÂN BIỆT nhỏ hơn x, có thể bằng m.
+        // Count of DISTINCT values strictly less than x; may equal m.
         int lowerBound(int x) {
             int lo = 0;
             int hi = unique.length;
@@ -256,7 +256,7 @@ public final class CoordinateCompressionDemo {
             return lo;
         }
 
-        // Số giá trị PHÂN BIỆT nhỏ hơn hoặc bằng x.
+        // Count of DISTINCT values less than or equal to x.
         int upperBound(int x) {
             int lo = 0;
             int hi = unique.length;
@@ -272,8 +272,8 @@ public final class CoordinateCompressionDemo {
         }
     }
 
-    // Đầu vào khác null; tạo từ điển tăng nghiêm ngặt
-    // và mã 0-based, không làm thay đổi mảng input.
+    // Non-null input; builds strictly increasing dictionary
+    // and 0-based codes without modifying the input array.
     static Compression compress(int[] input) {
         if (input == null) {
             throw new IllegalArgumentException(
@@ -296,13 +296,13 @@ public final class CoordinateCompressionDemo {
         int[] ranks = new int[input.length];
 
         for (int i = 0; i < input.length; i++) {
-            // Giá trị input[i] chắc chắn có trong unique.
+            // input[i] is guaranteed to exist in unique.
             ranks[i] = Arrays.binarySearch(unique, input[i]);
         }
         return new Compression(unique, ranks);
     }
 
-    // Fenwick Tree lưu số lần xuất hiện, chỉ số 1-based.
+    // Fenwick Tree storing occurrence counts, 1-based indexing.
     static final class Fenwick {
         private final long[] tree;
 
@@ -314,7 +314,7 @@ public final class CoordinateCompressionDemo {
             for (int i = oneBasedIndex; i < tree.length; ) {
                 tree[i] += delta;
                 int step = i & -i;
-                // Không để phép cộng chỉ số tràn int.
+                // Prevent int overflow when advancing index.
                 if (step > tree.length - 1 - i) {
                     break;
                 }
@@ -331,22 +331,22 @@ public final class CoordinateCompressionDemo {
         }
     }
 
-    // Đếm cặp (i,j), i<j và a[i]>a[j].
+    // Count pairs (i,j) with i<j and a[i]>a[j].
     static long inversionCount(int[] input) {
         Compression compressed = compress(input);
         Fenwick fenwick = new Fenwick(compressed.distinctCount());
         long inversions = 0L;
 
-        // Khi duyệt từ phải sang trái, Fenwick chỉ lưu
-        // những phần tử nằm ở phía PHẢI vị trí i.
+        // Traversing right to left, Fenwick only stores
+        // elements located to the RIGHT of index i.
         for (int i = input.length - 1; i >= 0; i--) {
             int zeroBasedRank = compressed.ranks[i];
 
-            // Các giá trị nhỏ hơn nghiêm ngặt có mã
-            // 0..rank-1, tương ứng prefix Fenwick (rank).
+            // Strictly smaller values have codes
+            // 0..rank-1, matching Fenwick prefix(rank).
             inversions += fenwick.prefixSum(zeroBasedRank);
 
-            // Chỉ số Fenwick bắt đầu từ 1.
+            // Fenwick indices start at 1.
             fenwick.add(zeroBasedRank + 1, 1L);
         }
         return inversions;
@@ -402,14 +402,14 @@ public final class CoordinateCompressionDemo {
 }
 ```
 
-**Biên dịch và chạy** bằng JDK 17 trở lên:
+**Compile and run** with JDK 17 or higher:
 
 ```bash
 javac CoordinateCompressionDemo.java
 java CoordinateCompressionDemo
 ```
 
-**Kết quả chuẩn:**
+**Exact output:**
 
 ```text
 Original: [40, -10, 40, 7, -10, 1000000000]
@@ -428,184 +428,184 @@ Empty ranks: []
 Extreme ranks: [2, 0, 1, 0]
 ```
 
-### Giải thích những dòng quan trọng
+### Explanation of Key Lines
 
-- `unique` là từ điển tăng **nghiêm ngặt**, không có bản sao. `ranks` có **cùng chiều dài và cùng thứ tự vị trí** với mảng gốc.
-- Giá trị `40` có mã `2` vì đúng hai giá trị phân biệt `-10`, `7` đứng trước nó; giá trị `-10` có mã `0` tại cả hai lần xuất hiện.
-- Mã 1-based là các mã 0-based cộng `1`, dùng làm chỉ số cho Fenwick Tree.
-- `rankOfKnown(39)` bị từ chối vì `39` không được đưa vào `unique`. Nhưng `lowerBound(39)=2` vẫn hợp lệ vì hai giá trị phân biệt nhỏ hơn `39`.
-- Với `data`, có `6` nghịch thế theo vị trí ban đầu. `inversionCount` đếm bằng quan hệ mã `rank(a[i])>rank(a[j])`, không bằng khoảng cách số học giữa mã.
-- `[5,-2,5,3,-2]` có `6` nghịch thế; hai lần xuất hiện `5` cùng một mã nhưng được Fenwick ghi nhận là **hai lần cập nhật tần suất** khi duyệt.
-- Mọi giá trị bằng `8` nhận mã `0`, nhưng **ba phần tử gốc vẫn còn đủ ba vị trí**.
-- Với dãy rỗng, từ điển và mã đều rỗng. Với các giá trị `Integer.MIN_VALUE` và `Integer.MAX_VALUE`, thuật toán không dùng phép trừ để so sánh nên tránh tràn số.
+- `unique` is a **strictly increasing** dictionary with no duplicates. `ranks` has the **same length and position order** as the original array.
+- Value `40` gets code `2` because exactly two distinct values `-10`, `7` precede it; value `-10` gets code `0` at both occurrences.
+- 1-based codes are 0-based codes plus `1`, used as Fenwick Tree indices.
+- `rankOfKnown(39)` is rejected because `39` was not registered in `unique`. Yet `lowerBound(39)=2` is valid because two distinct values are less than `39`.
+- For `data`, there are `6` inversions by original positions. `inversionCount` counts using the code relation `rank(a[i])>rank(a[j])`, not arithmetic distances between codes.
+- `[5,-2,5,3,-2]` has `6` inversions; the two occurrences of `5` share one code yet are recorded by the Fenwick Tree as **two frequency updates** during traversal.
+- All values equal to `8` receive code `0`, while **all three original elements retain their three positions**.
+- For an empty sequence, both the dictionary and codes are empty. For `Integer.MIN_VALUE` and `Integer.MAX_VALUE`, the algorithm avoids subtraction for comparisons and thus prevents overflow.
 
-### Vì sao Fenwick dùng `prefixSum(rank)` chứ không phải `prefixSum(rank+1)`?
+### Why Does Fenwick Use `prefixSum(rank)` Instead of `prefixSum(rank+1)`?
 
-Trong bản Fenwick này, mã nén 0-based của giá trị `x` là `r`; nó được cập nhật ở **chỉ số 1-based `r+1`**. Khi đang ở vị trí `i` và đã xử lý các phần tử **bên phải**, ta muốn đếm **chỉ những phần tử nhỏ hơn nghiêm ngặt `a[i]`**.
+In this Fenwick implementation, a value `x` with 0-based code `r` is updated at **1-based index `r+1`**. When at position `i` having processed elements **to the right**, we want to count **only elements strictly less than `a[i]`**.
 
-Các phần tử ấy có mã `0..r-1`, tức ở các chỉ số Fenwick `1..r`. Vì thế truy vấn `prefixSum(r)` mới đúng; truy vấn `prefixSum(r+1)` còn bao gồm những phần tử **bằng `a[i]`**, khiến nghịch thế bị đếm thừa khi có bản sao.
+Those elements have codes `0..r-1`, which correspond to Fenwick indices `1..r`. Thus querying `prefixSum(r)` is right; querying `prefixSum(r+1)` would also include elements **equal to `a[i]`**, overcounting inversions when duplicates exist.
 
-Ví dụ `[5,5]` có `0` nghịch thế. Nếu dùng tiền tố tới chỉ số của `5` thay vì tiền tố đứng trước nó, phần tử `5` ở bên trái sẽ bị tính nhầm với bản sao bên phải.
+For instance, `[5,5]` has `0` inversions. Querying the prefix up to `5`'s index instead of before it would mistakenly pair the left `5` with its right duplicate.
 
-## 6. Chứng minh nén tọa độ bảo toàn thứ tự
+## 6. Proving Coordinate Compression Preserves Order
 
-Ta chứng minh tính chất chính thức của hàm `rank`.
+We prove the formal property of `rank`.
 
-Vì `U` chứa **mỗi giá trị phân biệt đúng một lần** theo **thứ tự tăng nghiêm ngặt**, mỗi giá trị gốc có đúng một chỉ số tương ứng.
+Because `U` contains **each distinct value exactly once** in **strictly increasing order**, every original value corresponds to a unique index.
 
-**Nếu `x<y`:** do `U` sắp tăng, `x` phải xuất hiện trước `y`; vậy `rank(x)<rank(y)`.
+**If `x<y`:** since `U` is sorted ascending, `x` must appear before `y`; hence `rank(x)<rank(y)`.
 
-**Nếu `rank(x)<rank(y)`:** chỉ số nhỏ hơn trong một dãy tăng nghiêm ngặt có giá trị nhỏ hơn, nên `U[rank(x)]<U[rank(y)]`, tức `x<y`.
+**If `rank(x)<rank(y)`:** a smaller index in a strictly increasing sequence has a smaller value, so `U[rank(x)]<U[rank(y)]`, meaning `x<y`.
 
-**Nếu `x=y`:** vì chỉ có một vị trí cho mỗi giá trị phân biệt, hai giá trị nhận cùng một mã. Ngược lại, nếu mã bằng nhau thì cùng truy về một phần tử của `U`, nên giá trị gốc cũng bằng nhau.
+**If `x=y`:** because there is only one slot per distinct value, both receive the same code. Conversely, equal codes decode to the same element of `U`, so the original values are equal.
 
-Ba mệnh đề trên bao phủ mọi kiểu so sánh `<`, `==`, `>` và từ đó suy ra `<=`, `>=`. Đặc biệt, với mọi vị trí `i,j`:
+These three statements cover all comparisons `<`, `==`, `>`, and consequently `<=`, `>=`. In particular, for all positions `i,j`:
 
 \[
 a[i]>a[j]\iff c[i]>c[j].
 \]
 
-**Hệ quả:** số nghịch thế, số cặp tăng/giảm theo so sánh, kết quả tìm thứ hạng phân biệt và vị trí của giá trị cực tiểu/cực đại được bảo toàn. Nếu thuật toán dựa **chỉ** vào kết quả các phép so sánh và số lần xuất hiện, việc thay bằng mã không đổi đáp án logic của nó.
+**Corollary:** inversion counts, comparison-based increasing/decreasing pair counts, distinct rank lookups, and positions of minimum/maximum values are all preserved. If an algorithm depends **solely** on comparison outcomes and occurrence counts, replacing values with codes does not change its logical output.
 
-**Giới hạn:** phép nén không phải **đẳng cự**, cũng không bảo toàn cộng/trừ. Chẳng hạn `x=7` và `y=40` có `y-x=33` nhưng mã của chúng chỉ khác `1`. Dùng `rank(y)-rank(x)` để suy ra `33` là lỗi về bản chất, không chỉ lỗi triển khai.
+**Limitation:** compression is neither an **isometry** nor addition/subtraction-preserving. For example, `x=7` and `y=40` satisfy `y-x=33`, yet their codes differ by only `1`. Using `rank(y)-rank(x)` to infer `33` is a conceptual error, not merely an implementation bug.
 
-### Vì sao không nén bằng một phép băm tùy ý?
+### Why Not Compress Using an Arbitrary Hash?
 
-Một `HashMap` gán mã theo **thứ tự gặp** có thể cho:
+A `HashMap` assigning codes in **order of encounter** could yield:
 
 ```text
-Dữ liệu:             [40, -10, 7]
-Mã theo thứ tự gặp:  [ 0,   1, 2]
+Data:                 [40, -10, 7]
+Order-of-encounter:   [ 0,   1, 2]
 ```
 
-Ở đây `40 > -10` nhưng `0 < 1`, làm **đảo quan hệ thứ tự**. Việc mỗi giá trị có mã riêng không đủ; nén tọa độ cần **thứ hạng theo giá trị đã sắp**. Có thể dùng `HashMap<Integer,Integer>` để **tra nhanh** từ giá trị sang mã **sau khi đã sắp và cấp mã đúng**; không được lấy thứ tự duyệt HashMap hoặc thứ tự đầu vào làm thứ tự của các mã.
+Here `40 > -10` yet `0 < 1`, **inverting the order relation**. Giving each value a distinct code is insufficient; coordinate compression requires **ranks by sorted value**. You may use a `HashMap<Integer,Integer>` for **fast lookup** from value to code **after sorting and assigning codes properly**; never use HashMap iteration order or input order as the code order.
 
-## 7. Độ phức tạp và lựa chọn triển khai
+## 7. Complexity and Implementation Choices
 
-Giả sử mảng có `n` phần tử và `m` giá trị phân biệt (`0<=m<=n`).
+Suppose the array has `n` elements and `m` distinct values (`0<=m<=n`).
 
-| Bước | Thời gian | Bộ nhớ |
+| Step | Time | Space |
 |---|---|---|
-| Sao chép dãy và sắp tăng | `O(n log n)` với sắp so sánh thông dụng | `O(n)` cho bản sao, thêm chi phí nội bộ tùy thuật toán sắp |
-| Loại trùng từ dãy đã sắp | `O(n)` | `O(m)` nếu tạo mảng `U` riêng |
-| Tìm mã cho `n` phần tử bằng tìm kiếm nhị phân trên `U` | `O(n log m)` nếu `m>=2` | `O(n)` cho mảng mã |
-| **Toàn bộ nén offline như ví dụ** | **`O(n log n)`** | **`O(n)`** |
-| Tra mã chính xác, giải mã | `O(log m)` / `O(1)` | `O(1)` |
-| `lowerBound/upperBound` trên `U` | `O(log m)` nếu `m>=2` | `O(1)` |
-| Fenwick duyệt một lần sau nén | `O(n log m)` | `O(m)` |
+| Copy array and sort ascending | `O(n log n)` with standard comparison sort | `O(n)` for copy, plus internal sort overhead |
+| Deduplicate from sorted array | `O(n)` | `O(m)` if allocating separate `U` |
+| Find codes for `n` elements via binary search on `U` | `O(n log m)` if `m>=2` | `O(n)` for code array |
+| **Entire offline compression as in example** | **`O(n log n)`** | **`O(n)`** |
+| Exact code lookup, decoding | `O(log m)` / `O(1)` | `O(1)` |
+| `lowerBound/upperBound` on `U` | `O(log m)` if `m>=2` | `O(1)` |
+| Single Fenwick pass after compression | `O(n log m)` | `O(m)` |
 
-Với `m=0` hoặc `m=1`, số bước của những phép tra là hằng số; không nên lấy `log 0` làm một chi phí có ý nghĩa.
+When `m=0` or `m=1`, lookup step counts are constant; do not treat `log 0` as a meaningful cost.
 
-Nếu cần tra rất nhiều lần, có thể tạo thêm `HashMap<Integer,Integer>` từ từng giá trị `U[r]` tới mã `r`, giúp tra chính xác ở thời gian **kỳ vọng `O(1)`** cho mỗi giá trị đã có. Tuy nhiên `lowerBound` và `upperBound` vẫn cần một cấu trúc duy trì **thứ tự giá trị**, như mảng `U` đã sắp. Bản dùng tìm kiếm nhị phân có ưu điểm đơn giản, không cần bảng băm và có giới hạn tra cứu `O(log m)`.
+If very frequent exact lookups are required, you can build an additional `HashMap<Integer,Integer>` mapping each `U[r]` to `r`, providing **expected `O(1)`** exact lookup for known values. However, `lowerBound` and `upperBound` still need a structure maintaining **value order**, such as the sorted array `U`. The binary-search approach is simpler, needs no hash table, and bounds lookups at `O(log m)`.
 
-### Khi nào nén có lợi về bộ nhớ?
+### When Does Compression Save Memory?
 
-Giả sử giá trị là mã khách hàng từ `-2.000.000.000` đến `+2.000.000.000` nhưng dãy chỉ có vài nghìn giá trị phân biệt. Cấp phát mảng tần suất theo **giá trị gốc** vừa không thực tế vừa có vấn đề với chỉ số âm. Nén thành `0..m-1` cho phép cấp phát mảng dài khoảng `m` thay vì phụ thuộc miền giá trị số học khổng lồ.
+Suppose values are customer IDs from `-2,000,000,000` to `+2,000,000,000`, yet the sequence only has a few thousand distinct values. Allocating a frequency array indexed by **original values** is both impractical and problematic for negative indices. Compressing into `0..m-1` lets us allocate an array of length `m` instead of depending on a gigantic numeric domain.
 
-Với các bài toán truy vấn hàng chục triệu lần, chi phí **tiền xử lý ban đầu** có thể được bù lại bởi việc các thao tác sau đó dùng một miền chỉ số gọn, thích hợp cho Fenwick, Segment Tree hoặc mảng đếm. Tuy nhiên, nén tự nó **không làm mất `O(n log n)` tiền xử lý** và không khiến mọi truy vấn tự động thành `O(1)`; chi phí phụ thuộc cấu trúc dữ liệu dùng sau nén.
+For workloads with tens of millions of queries, the **initial preprocessing cost** can be amortized by later operations using a compact index domain suitable for Fenwick Trees, Segment Trees, or counting arrays. Nonetheless, compression itself **does not eliminate the `O(n log n)` preprocessing** and does not automatically make every query `O(1)`; query cost depends on the data structure used afterward.
 
-## 8. Ứng dụng và cách chọn mốc nén
+## 8. Applications and Choosing Compression Coordinates
 
-### 8.1. Đếm nghịch thế
+### 8.1. Counting Inversions
 
-Muốn đếm cặp `i<j` và `a[i]>a[j]`, nén bảo toàn chính xác phép so sánh `>`. Fenwick Tree quản lý số lần xuất hiện theo mã; duyệt phải sang trái, truy vấn số phần tử có mã nhỏ hơn rồi cập nhật mã hiện tại. Thời gian `O(n log n)` kể cả tiền xử lý, bộ nhớ `O(n)`.
+To count pairs `i<j` with `a[i]>a[j]`, compression exactly preserves the `>` comparison. A Fenwick Tree tracks occurrence counts by code; traverse right to left, query the count of elements with smaller codes, then update the current code. Time is `O(n log n)` including preprocessing, space is `O(n)`.
 
-### 8.2. Đếm số phần tử nhỏ hơn một ngưỡng
+### 8.2. Counting Elements Below a Threshold
 
-Với từ điển `U` và mảng tần suất `freq[r]`, muốn đếm số lần xuất hiện của giá trị **nhỏ hơn `x`**, lấy:
+Given dictionary `U` and frequency array `freq[r]`, to count occurrences of values **strictly less than `x`**, compute:
 
 \[
 b=\operatorname{lowerBound}(x),\qquad
 \text{answer}=\sum_{r=0}^{b-1}freq[r].
 \]
 
-Với dấu **nhỏ hơn hoặc bằng `x`**, thay `b` bằng `upperBound(x)`. Hai công thức đúng cả khi `x` **không xuất hiện** trong `U`.
+For **less than or equal to `x`**, replace `b` with `upperBound(x)`. Both formulas work even when `x` **does not appear** in `U`.
 
-Lưu ý: `b` là số **giá trị phân biệt** dưới ngưỡng; tổng `freq` mới là số **phần tử gốc tính cả bản sao**.
+Note: `b` is the number of **distinct values** below the threshold; the sum of `freq` is the number of **original elements including duplicates**.
 
-### 8.3. Dãy con tăng dài nhất (LIS) và thống kê thứ hạng
+### 8.3. Longest Increasing Subsequence (LIS) and Order Statistics
 
-Khi xử lý điều kiện **tăng nghiêm ngặt `a[j]<a[i]`**, có thể thay bằng `rank(a[j])<rank(a[i])`. Khi xử lý **không giảm `a[j]<=a[i]`**, thay bằng `rank(a[j])<=rank(a[i])`. Hai trường hợp khác nhau khi giá trị trùng; nén không xóa sự khác biệt đó. Với Segment Tree hoặc Fenwick lưu DP, việc truy vấn `<` hay `<=` quyết định ranh giới chỉ số được lấy.
+When handling **strictly increasing `a[j]<a[i]`**, replace with `rank(a[j])<rank(a[i])`. When handling **non-decreasing `a[j]<=a[i]`**, replace with `rank(a[j])<=rank(a[i])`. The two cases differ on duplicate values; compression does not erase that distinction. With a Segment Tree or Fenwick Tree storing DP values, querying `<` vs. `<=` determines the index boundary queried.
 
-### 8.4. Các khoảng tọa độ và quét đường thẳng
+### 8.4. Coordinate Intervals and Sweep Line
 
-Trong bài hình học hoặc quét sự kiện, ta thường chỉ cần xử lý những **mốc tọa độ xuất hiện**. Nén giúp mảng/Segment Tree dùng chỉ số gọn. Nhưng nếu tính **độ dài phủ**, phải dùng hiệu `U[r+1]-U[r]` (trong kiểu số đủ lớn), **không** dùng `(r+1)-r=1`.
+In geometry or event-sweep problems, we often only need to process **coordinate landmarks that appear**. Compression keeps arrays/Segment Trees compact in index space. However, when computing **covered length**, you must use `U[r+1]-U[r]` (in a sufficiently wide numeric type), **never** `(r+1)-r=1`.
 
-Một số bài yêu cầu biểu diễn **đoạn trống giữa các mốc**, ví dụ thao tác đóng/mở ô trên trục nguyên. Khi đó có thể phải nén thêm các mốc ranh giới, giá trị lân cận hoặc **đoạn giữa các mốc** tùy định nghĩa khoảng đóng/nửa mở. Việc thêm `x+1` phải được kiểm tra tràn số nếu `x` có thể đạt giới hạn của kiểu số.
+Some problems require representing **gaps between landmarks**, such as opening/closing cells on an integer axis. In that case, you may need to compress boundary points, adjacent coordinates, or **inter-landmark segments** depending on closed/half-open interval conventions. Adding `x+1` must be checked for overflow if `x` can reach type limits.
 
-### 8.5. Truy vấn offline có cập nhật
+### 8.5. Offline Queries with Updates
 
-Nếu đề cho trước toàn bộ thao tác, có thể thu thập cả giá trị xuất hiện ở các lần cập nhật và ngưỡng truy vấn cần tham chiếu trước khi nén. Với ngưỡng chỉ dùng trong điều kiện `<`/`<=`, đôi khi không cần thêm ngưỡng vào `U` vì có `lowerBound/upperBound`. Nhưng **giá trị được chèn vào cấu trúc tần suất** phải có mã chính xác; cần có trong từ điển ngay từ đầu hoặc có cơ chế bổ sung lại cấu trúc.
+If all operations are given upfront, collect values appearing in updates as well as query thresholds needing exact codes before compressing. For thresholds used only in `<`/`<=` comparisons, adding them to `U` is sometimes unnecessary thanks to `lowerBound`/`upperBound`. However, **values inserted into the frequency structure** must have exact codes; they must exist in the dictionary from the start or be supported by a dynamic rebuild mechanism.
 
-## 9. Lỗi phổ biến
+## 9. Common Mistakes
 
-| Lỗi | Vì sao sai | Cách khắc phục |
+| Mistake | Why it is wrong | Fix |
 |---|---|---|
-| Gán mã theo thứ tự xuất hiện | Mã có thể không tăng theo giá trị | Sắp các **giá trị phân biệt** trước khi gán mã |
-| Không loại trùng khi xây từ điển | Một giá trị có thể có nhiều chỉ số, làm rối định nghĩa rank | Duyệt mảng đã sắp và giữ một lần mỗi giá trị |
-| Loại trùng ngay trong **dãy gốc** | Mất vị trí, mất số lần xuất hiện cần cho bài toán | Chỉ loại trùng khi tạo từ điển `U` |
-| Dùng mã làm giá trị số học để tính hiệu/tổng | Không bảo toàn khoảng cách và độ lớn | Tính trên giá trị gốc hoặc giải mã qua `U` |
-| Trộn rank 0-based với Fenwick 1-based | Có thể sai kết quả hoặc vòng lặp tại chỉ số 0 | `fenwickIndex=rank+1`, thống nhất ở API |
-| Truy vấn Fenwick `prefixSum(rank+1)` để đếm giá trị **nhỏ hơn nghiêm ngặt** | Đếm cả các phần tử bằng nhau | Dùng `prefixSum(rank)` |
-| Gọi `Arrays.binarySearch` rồi dùng kết quả âm như mã | Không có giá trị đó trong từ điển | Kiểm tra trả về; với ngưỡng dùng lower/upper bound |
-| Lấy `lowerBound(x)` làm số bản sao nhỏ hơn `x` | Chỉ đếm giá trị phân biệt, không đếm số lần xuất hiện | Cộng tần suất của các mã trước ranh giới |
-| Thêm giá trị mới mà không cập nhật thứ hạng cũ | Phá tính bảo toàn thứ tự khi giá trị chen vào giữa | Gom giá trị offline hoặc dùng cấu trúc động |
-| Dùng `a-b` làm comparator | Tràn `int` ở giá trị cực trị | Dùng `Integer.compare(a,b)` |
-| Quên lưu `U` khi cần giải mã | Mã không cho biết giá trị ban đầu | Lưu mảng giá trị phân biệt đã sắp |
-| Dùng `x+1` trên `Integer.MAX_VALUE` khi thêm mốc ranh giới | Tràn về số âm | Nâng kiểu trước phép cộng, kiểm tra miền |
-| Nhầm giá trị thứ hạng phân biệt với phần tử nhỏ thứ `k` tính cả lặp | Sai khi dãy có bản sao | Xác nhận quy ước rank và dùng tần suất phù hợp |
+| Assigning codes in order of appearance | Codes may not increase with values | Sort **distinct values** before assigning codes |
+| Not deduplicating when building the dictionary | One value gets multiple indices, breaking `rank` uniqueness | Scan sorted array and keep one copy per value |
+| Deduplicating directly in the **original sequence** | Loses positions and occurrence counts needed by the problem | Only deduplicate when constructing dictionary `U` |
+| Using codes as arithmetic values to compute sums/differences | Does not preserve distances or magnitudes | Compute on original values or decode via `U` |
+| Mixing 0-based ranks with 1-based Fenwick indices | Produces wrong results or infinite loop at index 0 | `fenwickIndex=rank+1`, standardized at the API boundary |
+| Querying Fenwick `prefixSum(rank+1)` to count **strictly smaller** values | Includes equal elements in the count | Use `prefixSum(rank)` |
+| Calling `Arrays.binarySearch` and using a negative result as a code | Value is absent from the dictionary | Check return value; use lower/upper bound for thresholds |
+| Treating `lowerBound(x)` as the count of duplicates `< x` | Only counts distinct values, not occurrences | Sum frequencies of codes before the boundary |
+| Inserting new values without updating old ranks | Breaks order preservation when values fall in between | Collect values offline or use a dynamic structure |
+| Using `a-b` as a comparator | Overflows `int` on extreme values | Use `Integer.compare(a,b)` |
+| Forgetting to store `U` when decoding is needed | Codes alone cannot recover original values | Store the sorted distinct-values array |
+| Using `x+1` on `Integer.MAX_VALUE` when adding boundary coordinates | Overflows to negative | Widen type before adding, validate bounds |
+| Confusing distinct rank with `k`-th smallest element counting duplicates | Wrong when duplicates exist | Verify rank convention and use frequencies accordingly |
 
-## 10. Kiểm thử các bất biến
+## 10. Testing Invariants
 
-Nên kiểm tra không chỉ đầu ra một ví dụ, mà cả những tính chất bắt buộc:
+You should verify not just a single example output, but mandatory invariants:
 
-1. **Từ điển:** `U` tăng nghiêm ngặt, mọi giá trị gốc xuất hiện đúng một lần trong `U`.
-2. **Giải mã:** với mọi `i`, `U[c[i]]==a[i]`.
-3. **Bảo toàn quan hệ:** với mọi cặp `i,j` trên bộ dữ liệu nhỏ, dấu của phép so sánh giữa `a[i]` và `a[j]` phải bằng dấu so sánh giữa `c[i]` và `c[j]`.
-4. **Bảo toàn bản sao:** `a[i]==a[j]` khi và chỉ khi `c[i]==c[j]`.
-5. **Ranh giới:** mảng rỗng, một phần tử, toàn bộ phần tử bằng nhau, âm/dương xen kẽ, đã tăng, đã giảm.
-6. **Giá trị cực trị:** `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, `0` và các giá trị sát nhau.
-7. **Ngưỡng không có trong `U`:** kiểm tra `lowerBound/upperBound` ở trước nhỏ nhất, giữa hai giá trị và sau lớn nhất.
-8. **Ứng dụng Fenwick:** so số nghịch thế đếm bằng nén với một phương pháp brute-force `O(n²)` trên mảng nhỏ, bao gồm trường hợp nhiều giá trị bằng nhau.
+1. **Dictionary:** `U` is strictly increasing, and every original value appears exactly once in `U`.
+2. **Decoding:** for all `i`, `U[c[i]]==a[i]`.
+3. **Relation preservation:** for every pair `i,j` on small datasets, the comparison sign between `a[i]` and `a[j]` equals that between `c[i]` and `c[j]`.
+4. **Duplicate preservation:** `a[i]==a[j]` if and only if `c[i]==c[j]`.
+5. **Boundaries:** empty array, single element, all equal elements, alternating positive/negative, already increasing, already decreasing.
+6. **Extreme values:** `Integer.MIN_VALUE`, `Integer.MAX_VALUE`, `0`, and adjacent values.
+7. **Thresholds absent from `U`:** test `lowerBound`/`upperBound` below minimum, between two values, and above maximum.
+8. **Fenwick application:** compare inversion count via compression against an `O(n²)` brute-force method on small arrays, including heavy duplicates.
 
-Một bộ kiểm thử ngẫu nhiên có thể tạo mảng dài `0..50` với các giá trị trong miền nhỏ để tạo nhiều bản sao; đối chiếu `compress` và `inversionCount` với cách làm chậm dễ hiểu. **Chứng minh tính bảo toàn thứ tự** vẫn là cơ sở tổng quát, còn kiểm thử giúp phát hiện lỗi triển khai, chỉ số và tràn số.
+A randomized test suite can generate arrays of length `0..50` with values from a small range to force many duplicates; compare `compress` and `inversionCount` against a slow, obvious reference. **The proof of order preservation** remains the general foundation, while testing catches implementation, indexing, and overflow bugs.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercises
 
-**Bài 1 — Nén cơ bản.** Cho dãy `[100,-7,100,0,-7,8]`. Viết từ điển `U` và dãy nén 0-based.
+**Exercise 1 — Basic compression.** Given `[100,-7,100,0,-7,8]`. Write dictionary `U` and the 0-based compressed sequence.
 
-*Đáp án đối chiếu:* `U=[-7,0,8,100]`; dãy nén là `[3,0,3,1,0,2]`. Các vị trí vẫn giữ nguyên.
+*Reference answer:* `U=[-7,0,8,100]`; compressed sequence is `[3,0,3,1,0,2]`. Positions remain unchanged.
 
-**Bài 2 — Phân biệt hai hệ chỉ số.** Với `U=[-7,0,8,100]`, giá trị `8` có mã 0-based bao nhiêu và dùng chỉ số Fenwick bao nhiêu?
+**Exercise 2 — Distinguishing two indexing schemes.** Given `U=[-7,0,8,100]`, what is the 0-based code of `8` and what Fenwick index does it use?
 
-*Đáp án:* mã `2`, chỉ số Fenwick `3`.
+*Answer:* code `2`, Fenwick index `3`.
 
-**Bài 3 — Truy vấn giá trị chưa có.** Với `U=[-10,7,40,1000000000]`, tính `lowerBound(39)`, `upperBound(7)` và giải thích tại sao không được trả `rankOfKnown(39)=2`.
+**Exercise 3 — Querying an absent value.** Given `U=[-10,7,40,1000000000]`, compute `lowerBound(39)`, `upperBound(7)`, and explain why `rankOfKnown(39)=2` must not be returned.
 
-*Đáp án:* `lowerBound(39)=2`, `upperBound(7)=2`. Giá trị `39` không thuộc từ điển; số `2` là **vị trí chèn**, không phải mã hiện có của `39`.
+*Answer:* `lowerBound(39)=2`, `upperBound(7)=2`. Value `39` is not in the dictionary; `2` is an **insertion position**, not an existing code for `39`.
 
-**Bài 4 — Bảo toàn so sánh, không bảo toàn độ dài.** Cho `x=-100`, `y=4`, `z=1000000`. Tại sao `rank(z)-rank(y)=1` nhưng `z-y` lại rất lớn?
+**Exercise 4 — Comparison preserved, length not preserved.** Given `x=-100`, `y=4`, `z=1000000`. Why is `rank(z)-rank(y)=1` while `z-y` is huge?
 
-*Gợi ý:* rank chỉ đếm **bao nhiêu mốc phân biệt đứng trước**, không đo khoảng cách số học.
+*Hint:* `rank` only counts **how many distinct landmarks precede a value**, not arithmetic distance.
 
-**Bài 5 — Đếm nghịch thế.** Cho `a=[5,-2,5,3,-2]`. Tìm dãy nén 0-based và đếm các cặp `i<j` với `a[i]>a[j]`.
+**Exercise 5 — Counting inversions.** Given `a=[5,-2,5,3,-2]`. Find the 0-based compressed sequence and count pairs `i<j` with `a[i]>a[j]`.
 
-*Đáp án:* `U=[-2,3,5]`, dãy nén `[2,0,2,1,0]`, số nghịch thế **`6`**. Nếu đếm theo mã vẫn phải được `6`.
+*Answer:* `U=[-2,3,5]`, compressed sequence `[2,0,2,1,0]`, inversion count **`6`**. Counting by codes must still give `6`.
 
-**Bài 6 — Ngưỡng tính cả bản sao.** Có dãy `[2,2,5,9,9,9]`, từ điển `U=[2,5,9]`. Có bao nhiêu phần tử gốc `<=5`? Có bao nhiêu **giá trị phân biệt** `<=5`?
+**Exercise 6 — Threshold including duplicates.** Given `[2,2,5,9,9,9]`, dictionary `U=[2,5,9]`. How many original elements are `<=5`? How many **distinct values** are `<=5`?
 
-*Đáp án:* có **3** lần xuất hiện (`2,2,5`) nhưng chỉ **2** giá trị phân biệt (`2,5`). `upperBound(5)=2` chỉ trả đáp án loại thứ hai; muốn đếm bản sao phải cộng `freq[0]+freq[1]=2+1=3`.
+*Answer:* **3** occurrences (`2,2,5`), but only **2** distinct values (`2,5`). `upperBound(5)=2` only returns the second kind of answer; counting occurrences requires summing `freq[0]+freq[1]=2+1=3`.
 
-**Bài 7 — Dữ liệu thay đổi.** Từ điển ban đầu `U=[10,50]`, sau đó xuất hiện `30`. Nêu vì sao không thể tùy tiện cấp `30→2` và vẫn khẳng định nén bảo toàn thứ tự.
+**Exercise 7 — Dynamic data.** Initial dictionary `U=[10,50]`, then `30` arrives. Explain why we cannot arbitrarily assign `30→2` and still claim compression preserves order.
 
-*Đáp án:* vì `10<30<50` nhưng mã mới `0<2` lại lớn hơn mã `1` của `50`; cần xây lại `U=[10,30,50]` hoặc có thiết kế thứ tự động phù hợp.
+*Answer:* because `10<30<50`, yet the new code `2` is greater than `50`'s code `1`; we must rebuild `U=[10,30,50]` or use an appropriate dynamic order design.
 
-**Bài 8 — Đoạn hình học.** Hai mốc `x=10`, `y=1.000.010` được nén thành `0` và `1`. Nếu một thuật toán cần chiều dài thật của đoạn `[x,y)`, phải trả bao nhiêu?
+**Exercise 8 — Geometric interval.** Two coordinates `x=10`, `y=1,000,010` are compressed to `0` and `1`. If an algorithm needs the true length of `[x,y)`, what must it return?
 
-*Đáp án:* chiều dài thật là `1.000.000` đơn vị, không phải `1`; cần hiệu giá trị từ điển `U[1]-U[0]` với kiểu số phù hợp.
+*Answer:* the true length is `1,000,000` units, not `1`; take the dictionary value difference `U[1]-U[0]` in a suitable numeric type.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Nén tọa độ = sắp các giá trị phân biệt, gán thứ hạng liên tiếp, rồi thay mỗi phần tử gốc bằng thứ hạng tương ứng.** Nó bảo toàn hoàn toàn **`<`, `>`, `==`, `<=` và `>=`** giữa các giá trị thuộc từ điển, nhưng **không bảo toàn khoảng cách và phép cộng/trừ**. Mảng mã vẫn giữ độ dài, vị trí và số lần xuất hiện của dãy gốc.
+**Coordinate compression = sort distinct values, assign contiguous ranks, and replace each original element with its corresponding rank.** It completely preserves **`<`, `>`, `==`, `<=`, and `>=`** among dictionary values, while **not preserving distances and addition/subtraction**. The code array preserves the length, positions, and occurrence counts of the original sequence.
 
-Trước khi nén, hãy xác nhận bài toán chỉ cần **thứ tự hay cần độ dài số học**, có xử lý **giá trị trùng** không, dùng rank **0-based hay 1-based**, và có **giá trị mới phát sinh sau tiền xử lý** không. Khi kết hợp Fenwick/Segment Tree, ranh giới `lowerBound/upperBound` và phép cộng `1` ở chỉ số phải được định nghĩa nhất quán. Đó là điều giúp kỹ thuật biến một miền giá trị khổng lồ thành miền chỉ số nhỏ mà vẫn **không làm sai quan hệ thứ tự**.
+Before compressing, verify whether the problem needs **only order or arithmetic length**, whether **duplicates** exist, whether ranks are **0-based or 1-based**, and whether **new values arrive after preprocessing**. When integrating with Fenwick/Segment Trees, `lowerBound`/`upperBound` boundaries and `+1` index offsets must be defined consistently. That is what lets this technique turn a huge value range into a compact index range **without breaking order relations**.

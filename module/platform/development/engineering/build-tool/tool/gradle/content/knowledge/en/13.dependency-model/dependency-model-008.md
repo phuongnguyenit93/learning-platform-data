@@ -1,36 +1,36 @@
-# Đọc đồ thị dependency trước khi quyết định thay đổi cấu hình Gradle
+# Reading the Dependency Graph Before Deciding to Change Gradle Configuration
 
-## 1. Mục tiêu: hiểu điều gì đang thực sự được giải quyết
+## 1. Goal: Understand What Is Actually Being Resolved
 
-Trong Gradle, dòng khai báo `implementation 'group:artifact:version'` chỉ diễn tả **yêu cầu ban đầu** của một project. Thư viện thực sự nằm trên classpath có thể khác yêu cầu vì dependency bắc cầu (*transitive*), xung đột phiên bản, constraint, platform/BOM, quy tắc chọn phiên bản, variant, hoặc dependency locking. Nếu sửa `build.gradle` chỉ bằng cách nhìn một dòng khai báo, bạn có thể:
+In Gradle, the declaration line `implementation 'group:artifact:version'` expresses only a project's **initial request**. The actual library placed on the classpath can differ from that request due to *transitive* dependencies, version conflicts, constraints, platforms/BOMs, version selection rules, variants, or dependency locking. Editing `build.gradle` merely by looking at one declaration line can cause you to:
 
-- Nâng cấp/thay phiên bản nhưng classpath thực tế không thay đổi.
-- Xóa một khai báo trực tiếp mà thư viện vẫn xuất hiện qua đường dẫn bắc cầu khác.
-- Loại một dependency đang cần ở runtime và gây `NoClassDefFoundError`.
-- Dùng `resolutionStrategy.force` để che triệu chứng, làm mất dấu nguyên nhân thực.
-- Sửa nhầm `compileClasspath` trong khi lỗi chỉ ở `testRuntimeClasspath`.
-- Thay version mà không nhận ra nó do BOM, constraint hoặc lockfile đang quyết định.
+- Upgrade or change a version while the actual classpath stays unchanged.
+- Delete a direct declaration while the library still appears through another transitive path.
+- Exclude a dependency that is needed at runtime, causing `NoClassDefFoundError`.
+- Use `resolutionStrategy.force` to mask symptoms and obscure the real cause.
+- Edit `compileClasspath` by mistake when the error exists only on `testRuntimeClasspath`.
+- Change a version without realizing it is controlled by a BOM, constraint, or lockfile.
 
-**Nguyên tắc:** trước khi thay dependency, phải trả lời **đúng project, đúng configuration, artifact nào được yêu cầu, phiên bản/variant nào được chọn, ai kéo nó vào và vì sao chọn như vậy**. Sau khi sửa, đọc lại **chính những báo cáo đó** và chạy các kiểm chứng liên quan.
+**Principle:** before changing a dependency, answer **which exact project, which exact configuration, which artifact is requested, which version/variant is selected, who pulls it in, and why it was chosen that way**. After making edits, re-read **those exact same reports** and run relevant verifications.
 
-Bài học thuộc **Mô hình dependency** của Gradle, không phải đồ thị *task dependency*. Những task như `dependencies` hoặc `dependencyInsight` chỉ là công cụ **xem đồ thị các module/thành phần** được giải quyết cho một configuration.
+This lesson belongs to Gradle's **Dependency Model**, not the *task dependency* graph. Tasks such as `dependencies` and `dependencyInsight` are tools for **inspecting the graph of modules/components** resolved for a configuration.
 
-## 2. Bốn lớp thông tin cần tách riêng
+## 2. Four Layers of Information to Separate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Declared/requested dependency** | Một project hoặc dependency khác yêu cầu module và phiên bản nào. | `commons-codec:commons-codec:1.15` |
-| **Resolved/selected component** | Gradle chọn phiên bản thành phần nào cho một configuration. | `commons-codec:commons-codec:1.16.0` |
-| **Path/origin** | Chuỗi module nào dẫn đến dependency, trực tiếp hay bắc cầu. | `app → httpclient → commons-codec` |
-| **Variant/artifact** | Gradle chọn biến thể phù hợp yêu cầu compile/runtime, thuộc tính, capabilities, nền tảng; sau đó lấy artifact tương ứng. | Biến thể `java-api` cho compile, `java-runtime` cho runtime ở các thành phần công bố variant tương ứng. |
+| **Declared/requested dependency** | Which module and version a project or another dependency requests. | `commons-codec:commons-codec:1.15` |
+| **Resolved/selected component** | Which component version Gradle selects for a configuration. | `commons-codec:commons-codec:1.16.0` |
+| **Path/origin** | Which chain of modules leads to the dependency, direct or transitive. | `app → httpclient → commons-codec` |
+| **Variant/artifact** | Gradle picks the variant matching compile/runtime requirements, attributes, capabilities, and platform; then fetches the corresponding artifact. | `java-api` variant for compile, `java-runtime` for runtime on components publishing those variants. |
 
-**Không nhầm resolved version với số phiên bản bạn thấy trong `build.gradle`.** Chỉ khi đã đọc báo cáo resolution mới có cơ sở khẳng định phiên bản được dùng trong classpath cụ thể.
+**Do not confuse the resolved version with the version number you see in `build.gradle`.** Only after reading a resolution report do you have evidence to claim which version is used on a specific classpath.
 
-Cũng cần tách **graph resolution** (chọn thành phần/biến thể theo metadata và rules) khỏi **artifact resolution** (lấy file JAR/AAR...). Một module có thể được lựa chọn trong dependency graph nhưng thất bại tải artifact vì kết nối, xác thực hoặc checksum; sửa version chưa chắc giải quyết nguyên nhân.
+Also separate **graph resolution** (selecting components/variants from metadata and rules) from **artifact resolution** (fetching the JAR/AAR file). A module can be selected in the dependency graph yet fail to download its artifact due to network, authentication, or checksum issues; changing the version does not necessarily fix the root cause.
 
-### 2.1. Cấu trúc cây và một mũi tên chọn phiên bản
+### 2.1. Tree Structure and a Version Selection Arrow
 
-Đây là **ví dụ sơ đồ minh họa**, không phải output cố định của mọi dự án:
+This is an **illustrative diagram example**, not fixed output from every project:
 
 ```text
 runtimeClasspath
@@ -39,55 +39,55 @@ runtimeClasspath
 \--- org.example:codec:1.5
 ```
 
-Đọc theo thứ tự:
+Read in order:
 
-1. `runtimeClasspath` là configuration đang được giải quyết.
-2. `client:2.0` yêu cầu bắc cầu `codec:1.2`.
-3. Dự án cũng yêu cầu `codec:1.5` trực tiếp.
-4. Biểu diễn `1.2 -> 1.5` nghĩa **yêu cầu 1.2 nhưng cuối cùng chọn 1.5 trong configuration này**.
-5. Không thể kết luận chỉ từ mũi tên rằng nguyên nhân là conflict mặc định; constraint, platform hoặc rule cũng có thể tham gia. Phải chạy `dependencyInsight` để xem **Selection reasons**.
+1. `runtimeClasspath` is the configuration being resolved.
+2. `client:2.0` transitively requests `codec:1.2`.
+3. The project also requests `codec:1.5` directly.
+4. `1.2 -> 1.5` means **1.2 was requested, yet 1.5 was ultimately selected in this configuration**.
+5. You cannot conclude solely from the arrow that default conflict resolution caused it; constraints, platforms, or rules may also be involved. Run `dependencyInsight` to inspect **Selection reasons**.
 
-## 3. Chọn đúng configuration trước khi đọc báo cáo
+## 3. Choose the Right Configuration Before Reading Reports
 
-Configuration vừa biểu diễn **phạm vi sử dụng**, vừa có **vai trò** trong dependency management. Với Gradle hiện đại, nên phân biệt:
+Configurations represent both **usage scope** and **role** in dependency management. In modern Gradle, distinguish:
 
-| Vai trò | Ví dụ với Java plugin | Chức năng |
+| Role | Examples with Java plugin | Function |
 | --- | --- | --- |
-| **Declarable / dependency bucket** | `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation` | Nơi bạn **khai báo** dependency. |
-| **Resolvable** | `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath` | Nơi Gradle **chọn thành phần và file** cho quá trình compile/test/run. |
-| **Consumable** | `apiElements`, `runtimeElements` ở các project/plugin thích hợp | Biến thể đầu ra mà project khác có thể tiêu thụ. |
+| **Declarable / dependency bucket** | `implementation`, `compileOnly`, `runtimeOnly`, `testImplementation` | Where you **declare** dependencies. |
+| **Resolvable** | `compileClasspath`, `runtimeClasspath`, `testCompileClasspath`, `testRuntimeClasspath` | Where Gradle **selects components and files** for compile/test/run. |
+| **Consumable** | `apiElements`, `runtimeElements` in appropriate projects/plugins | Outgoing variants consumable by other projects. |
 
-`implementation` **không phải** là nơi cần lấy tập JAR đã resolved để điều tra conflict. Hãy dùng `runtimeClasspath` hoặc `compileClasspath` theo đúng tình huống. Một report trên configuration bucket không-resolvable có thể chỉ hiển thị khai báo hoặc dấu `(n)`, không đại diện cho cây resolved cuối cùng.
+`implementation` is **not** where you look for the resolved set of JARs to investigate conflicts. Use `runtimeClasspath` or `compileClasspath` depending on the situation. A report on a non-resolvable bucket configuration may display only declarations or `(n)`, not the final resolved tree.
 
-**Chọn scope theo triệu chứng:**
+**Choose scope by symptom:**
 
-| Triệu chứng | Configuration nên xem đầu tiên |
+| Symptom | Configuration to inspect first |
 | --- | --- |
-| Compile mã nguồn chính thất bại vì thiếu API | `compileClasspath` |
-| Ứng dụng khởi động lỗi class/classpath | `runtimeClasspath` |
-| Test không compile | `testCompileClasspath` |
-| Test chạy thất bại vì thiếu/bất tương thích library | `testRuntimeClasspath` |
-| Không rõ configuration nào tồn tại | Task `resolvableConfigurations` để liệt kê các configuration có thể resolve. |
-| Plugin hoặc dependency của chính build script | `buildEnvironment` (không phải `runtimeClasspath` của app). |
+| Main source compilation fails due to missing API | `compileClasspath` |
+| Application startup fails with class/classpath error | `runtimeClasspath` |
+| Tests fail to compile | `testCompileClasspath` |
+| Tests fail at runtime due to missing/incompatible library | `testRuntimeClasspath` |
+| Unsure which configurations exist | Run `resolvableConfigurations` to list resolvable configurations. |
+| Plugin or build script dependency issue | `buildEnvironment` (not the app's `runtimeClasspath`). |
 
-Tên configuration **phụ thuộc plugin**. Java, Android Gradle Plugin, Kotlin Multiplatform và plugin riêng có những configuration khác nhau. Với Android, phải chọn đúng variant như `debugRuntimeClasspath` hoặc `releaseRuntimeClasspath` (nếu project có chúng), chứ không giả định lúc nào cũng tồn tại `runtimeClasspath` chung.
+Configuration names **depend on plugins**. Java, the Android Gradle Plugin, Kotlin Multiplatform, and custom plugins define different configurations. For Android, pick the exact variant such as `debugRuntimeClasspath` or `releaseRuntimeClasspath` (if present in the project), rather than assuming a generic `runtimeClasspath` always exists.
 
-### 3.1. Multi-project: chọn đúng project
+### 3.1. Multi-Project: Choose the Right Project
 
-Trong multi-project build, task `dependencies` mặc định báo cáo **một project**, không tự gom toàn bộ các subproject:
+In a multi-project build, the `dependencies` task reports on **one project** by default rather than aggregating all subprojects:
 
 ```bash
 ./gradlew -q :app:dependencies --configuration runtimeClasspath
 ./gradlew -q :service:dependencies --configuration testRuntimeClasspath
 ```
 
-Hai lệnh trên **chỉ chạy được** nếu project có đường dẫn `:app` và `:service` như ví dụ. Nếu đang ở single-project Java build, dùng `./gradlew -q dependencies --configuration runtimeClasspath`.
+These two commands **only work** if the project has `:app` and `:service` paths as in the example. In a single-project Java build, run `./gradlew -q dependencies --configuration runtimeClasspath`.
 
-Với Gradle Wrapper trên Windows PowerShell, thay `./gradlew` bằng `.\gradlew.bat`. Mọi lệnh trong bài giả định chạy tại root có Wrapper hợp lệ và JDK tương thích.
+With the Gradle Wrapper on Windows PowerShell, replace `./gradlew` with `.\gradlew.bat`. All commands in this lesson assume execution from a root containing a valid Wrapper and compatible JDK.
 
-## 4. Công cụ 1: dependencies — nhìn toàn cảnh đồ thị
+## 4. Tool 1: `dependencies` — Seeing the Big Picture of the Graph
 
-Task `dependencies` tích hợp trong Gradle, không cần cài plugin ngoài:
+The `dependencies` task is built into Gradle and requires no external plugin:
 
 ```bash
 ./gradlew dependencies
@@ -96,20 +96,20 @@ Task `dependencies` tích hợp trong Gradle, không cần cài plugin ngoài:
 ./gradlew -q dependencies --configuration testRuntimeClasspath
 ```
 
-Lệnh đầu hiển thị báo cáo nhiều configuration nên có thể rất dài; khi chẩn đoán một lỗi, ưu tiên `--configuration` đúng. Cờ `-q` / `--quiet` làm log gọn hơn, không đổi đồ thị dependency. Đây là lệnh **đọc báo cáo**, không làm thay đổi `build.gradle`, nhưng lần đầu có thể truy cập repository và tải metadata/artifacts vào cache tùy loại resolution.
+The first command outputs reports for many configurations and can be very long; when diagnosing an issue, prefer specifying the right `--configuration`. The `-q` / `--quiet` flag trims Gradle logs without altering the dependency graph. This is a **read-only reporting** command that does not edit `build.gradle`, though on a cold cache it may access repositories to download metadata/artifacts depending on resolution needs.
 
-### 4.1. Đọc ký hiệu thường gặp
+### 4.1. Reading Common Symbols
 
-| Ký hiệu trong report | Cách hiểu đúng |
+| Symbol in Report | Correct Interpretation |
 | --- | --- |
-| `+---` và `\---` | Nhánh/thành phần trong cây dependency. |
-| `1.0 -> 2.0` | Module được yêu cầu ở phiên bản 1.0, resolution chọn 2.0. |
-| `(*)` | Nhánh bắc cầu đã được mở rộng ở vị trí trước đó, nên lặp lại chỉ hiển thị gốc. **Không có nghĩa bị bỏ dependency**. |
-| `(c)` | Một **constraint**, không phải dependency mới được tải bởi chính dòng đó. Tìm dòng module thực sự được chọn trong cây. |
-| `(n)` | Dependency/configuration không phân giải được trong ngữ cảnh report. Không suy diễn là “Gradle đã chọn version đó”. |
-| `FAILED` | Có yêu cầu không giải quyết thành công; đọc nguyên nhân từ phần lỗi để phân biệt không tìm thấy module, sai repository, xác thực, variant mismatch... |
+| `+---` and `\---` | Branch/component in the dependency tree. |
+| `1.0 -> 2.0` | Module requested at version `1.0`; resolution selected `2.0`. |
+| `(*)` | Transitive subtree was already expanded earlier, so repeated occurrences show only the root node. **Does not mean the dependency was dropped**. |
+| `(c)` | A **constraint**, not an additional dependency downloaded by that line alone. Look for where the module is actually selected in the tree. |
+| `(n)` | Dependency/configuration cannot be resolved in the report context. Do not infer "Gradle selected that version." |
+| `FAILED` | A request failed to resolve; read the failure cause to distinguish missing modules, wrong repositories, authentication, variant mismatches, etc. |
 
-Ví dụ **minh họa** cách đọc BOM/constraint và nhánh lặp:
+**Illustrative example** of reading BOM/constraints and repeated branches:
 
 ```text
 runtimeClasspath
@@ -121,22 +121,22 @@ runtimeClasspath
      \--- org.example:util:2.0 (c)
 ```
 
-`(*)` cho thấy `util` cũng được yêu cầu từ nhánh B nhưng cây con đã xuất hiện trước đó. `(c)` từ BOM biểu thị version constraint cho util, **không phải một JAR độc lập cùng tên**. Khi thấy nhiều đường đến cùng một module, chỉ loại một đường có thể **không** làm module biến mất.
+`(*)` shows `util` is also requested from branch B, with its subtree already displayed earlier. `(c)` from the BOM represents a version constraint on `util`, **not a separate duplicate JAR**. When multiple paths reach the same module, removing just one path may **not** make the module disappear.
 
-### 4.2. Hãy đọc cả cha của dependency
+### 4.2. Read the Parents of a Dependency Too
 
-Gặp `commons-codec` trong cây không đủ để biết vì sao nó có mặt. Hãy theo thụt lề từ module đó lên các node cha:
+Finding `commons-codec` in the tree is not enough to explain why it is there. Follow the indentation upward to parent nodes:
 
-- Node nằm ngay dưới configuration: thường là yêu cầu trực tiếp hoặc platform/constraint gắn ngay ở cấu hình.
-- Node nằm dưới một module khác: là đường yêu cầu **bắc cầu**.
-- Node xuất hiện ở nhiều nhánh: có **nhiều đường dẫn**. Nếu muốn loại, phải kiểm tra tất cả đường dẫn và xác định library vẫn cần ở đâu.
-- Cùng module với nhiều requested versions: Gradle sẽ thực hiện conflict/constraint/rule resolution và chọn theo quy tắc hiện có.
+- Directly under the configuration: usually a direct request or a platform/constraint attached directly to that configuration.
+- Nested under another module: a **transitive** request path.
+- Appearing in multiple branches: **multiple paths**. If you want to remove it, inspect all paths and check where the library is still needed.
+- Same module with multiple requested versions: Gradle applies conflict/constraint/rule resolution and selects according to active rules.
 
-**Quan trọng:** cây `dependencies` cho bạn xem **kết quả cuối**, nhưng không phải lúc nào cũng nêu đủ chi tiết *lý do* Gradle chọn một phiên bản hay một variant. Đó là lúc dùng `dependencyInsight`.
+**Important:** the `dependencies` tree shows the **final result**, yet does not always explain in full *why* Gradle chose a version or variant. That is where `dependencyInsight` comes in.
 
-## 5. Công cụ 2: dependencyInsight — vì sao chọn phiên bản này?
+## 5. Tool 2: `dependencyInsight` — Why Was This Version Chosen?
 
-Để điều tra một module duy nhất trong một configuration:
+To investigate a single module within one configuration:
 
 ```bash
 ./gradlew -q dependencyInsight \
@@ -144,18 +144,18 @@ Gặp `commons-codec` trong cây không đủ để biết vì sao nó có mặt
   --dependency commons-codec:commons-codec
 ```
 
-Cờ `--dependency` nhận tên `group:artifact` hoặc chuỗi khớp một phần. Nên dùng **group:artifact** khi có thể để tránh khớp nhầm nhiều module có tên gần giống. Cờ `--configuration` nên luôn ghi rõ, kể cả ở Java project nơi task có thể mặc định `compileClasspath`; một kết luận về compile classpath chưa chắc áp dụng cho runtime.
+The `--dependency` flag accepts `group:artifact` or a partial match string. Prefer **`group:artifact`** when possible to avoid matching multiple similarly named modules. Always pass `--configuration` explicitly, even in Java projects where the task might default to `compileClasspath`; conclusions about the compile classpath do not necessarily apply to runtime.
 
-### 5.1. Những thông tin đáng đọc nhất
+### 5.1. The Most Valuable Information to Read
 
-Báo cáo `dependencyInsight` thường trình bày:
+The `dependencyInsight` report typically displays:
 
-1. **Selected component/version**: module và version cuối cùng được chọn.
-2. **Selection reasons**: vì sao được chọn, thí dụ conflict resolution, dependency constraint, forced selection, rule, requested version.
-3. **Paths leading to this component**: các nhánh yêu cầu nó từ project/configuration.
-4. **Variant attributes** nếu metadata cho phép: loại variant được cung cấp/chọn và yêu cầu của consumer.
+1. **Selected component/version**: the final chosen module and version.
+2. **Selection reasons**: why it was selected—for example conflict resolution, dependency constraint, forced selection, rule, or requested version.
+3. **Paths leading to this component**: the branches requesting it from the project/configuration.
+4. **Variant attributes** if metadata permits: the variant provided/selected and consumer requirements.
 
-Một phần output có thể có nội dung đại ý:
+Part of the output may look roughly like:
 
 ```text
 commons-codec:commons-codec:1.16.0
@@ -166,22 +166,22 @@ commons-codec:commons-codec:1.15 -> 1.16.0
 \--- runtimeClasspath
 ```
 
-**Đây là sơ đồ đầu ra rút gọn**, không phải cam kết chính xác từng dòng hay thứ tự từ mọi phiên bản Gradle. Khi thấy `By conflict resolution`, kiểm tra những version được yêu cầu từ đâu, rồi đánh giá **version cuối cùng** có tương thích và đáp ứng yêu cầu dự án không.
+**This is an abbreviated output illustration**, not a guarantee of exact lines or ordering across every Gradle version. When you see `By conflict resolution`, check where each version was requested, then assess whether the **final version** is compatible and meets project requirements.
 
-### 5.2. Các “Selection reasons” thường gặp
+### 5.2. Common "Selection reasons"
 
-| Reason | Diễn giải | Bước tiếp theo |
+| Reason | Interpretation | Next Step |
 | --- | --- | --- |
-| **By conflict resolution** | Có nhiều yêu cầu phiên bản, Gradle chọn version thích hợp theo quy tắc resolution. | Truy hai hay nhiều đường gây xung đột; đọc compatibility và test. |
-| **By constraint** | Constraint/BOM tham gia chọn version. | Tìm platform/constraint, không chỉ tìm `implementation`. |
-| **Forced** | Phiên bản bị áp đặt bởi force/enforced platform hoặc chiến lược tương tự. | Tìm nơi đặt force/platform, đánh giá tính cần thiết. |
-| **Selected by rule** | Dependency resolution rule đổi kết quả lựa chọn. | Tìm rules, dependency substitution/component selection. |
-| **Was requested** | Phiên bản/nguồn yêu cầu trực tiếp hoặc bắc cầu; có thể kèm ghi chú `because`. | Xem module cha và khai báo liên quan. |
-| **By ancestor** | Rich version `strictly` ở một nhánh bậc trên chi phối lựa chọn. | Kiểm tra mức version strict và cách lan truyền. |
+| **By conflict resolution** | Multiple version requests exist; Gradle picked the appropriate version per resolution rules. | Trace the two or more conflicting paths; check compatibility and test. |
+| **By constraint** | A constraint/BOM participated in choosing the version. | Locate the platform/constraint, not only `implementation`. |
+| **Forced** | Version imposed by `force`, `enforcedPlatform`, or a similar strategy. | Find where force/enforced platform is set and evaluate necessity. |
+| **Selected by rule** | A dependency resolution rule altered the selection. | Locate rules, dependency substitutions, or component selection rules. |
+| **Was requested** | Direct or transitive requested version/source; may include a `because` note. | Inspect the parent module and relevant declaration. |
+| **By ancestor** | A `strictly` rich version on an ancestor branch governed selection. | Inspect strict version bounds and propagation. |
 
-Có thể có **nhiều reason cùng lúc**; không mặc định lúc nào cũng có duy nhất một lý do.
+**Multiple reasons can appear at once**; do not assume there is always only a single reason.
 
-### 5.3. Các cờ hữu ích
+### 5.3. Useful Flags
 
 ```bash
 ./gradlew -q dependencyInsight --configuration runtimeClasspath \
@@ -191,21 +191,21 @@ Có thể có **nhiều reason cùng lúc**; không mặc định lúc nào cũn
   --dependency commons-codec:commons-codec --all-variants
 ```
 
-- `--single-path` chỉ hiện **một** đường đến module, hữu ích khi output quá dài; **không dùng** nó để khẳng định chỉ có một nguồn kéo dependency.
-- `--all-variants` yêu cầu bổ sung thông tin các variants khi Gradle/metadata hỗ trợ. Khi có lỗi do variant, attributes hoặc capability, điều tra này hữu ích hơn việc đổi version một cách mù quáng. Tính hữu ích phụ thuộc metadata được công bố của module.
-- Với mâu thuẫn sâu về variant selection, xem cả `resolvableConfigurations` của consumer và `outgoingVariants` của project producer (nếu plugin tạo những report đó).
+- `--single-path` shows only **one** path to the module, useful when output is too long; **do not** use it to claim there is only one source pulling the dependency.
+- `--all-variants` requests additional variant details when supported by Gradle/metadata. When failures stem from variants, attributes, or capabilities, this investigation is far more useful than changing versions blindly. Usefulness depends on the module's published metadata.
+- For deep variant selection mismatches, also check `resolvableConfigurations` on the consumer and `outgoingVariants` on the producer project (if plugins provide those reports).
 
-## 6. Ví dụ chạy được: nhìn requested khác selected
+## 6. Runnable Example: Observing Requested vs. Selected
 
-Mục này tạo một **Java project thực hành**, khai báo hai phiên bản của cùng module để mô phỏng conflict có thể quan sát. Dùng Gradle Wrapper hợp lệ, JDK tương thích; cần mạng để tải dependency từ Maven Central lần đầu.
+This section creates a **practice Java project** declaring two versions of the same module to simulate an observable conflict. Requires a valid Gradle Wrapper and compatible JDK; requires network on the first run to download dependencies from Maven Central.
 
-**File `settings.gradle`:**
+**`settings.gradle`:**
 
 ```groovy
 rootProject.name = 'dependency-graph-lab'
 ```
 
-**File `build.gradle`:**
+**`build.gradle`:**
 
 ```groovy
 plugins {
@@ -217,11 +217,11 @@ repositories {
 }
 
 dependencies {
-    // Hai yêu cầu cho cùng một group:artifact để quan sát conflict:
+    // Two requests for the same group:artifact to observe a conflict:
     implementation 'commons-codec:commons-codec:1.15'
     implementation 'commons-codec:commons-codec:1.16.0'
 
-    // JUnit 4 chỉ phục vụ test; nó có dependency bắc cầu.
+    // JUnit 4 is for tests only; it has transitive dependencies.
     testImplementation 'junit:junit:4.13.2'
 }
 
@@ -230,15 +230,15 @@ tasks.named('test', Test) {
 }
 ```
 
-Hai khai báo `commons-codec` được đặt **cố ý để làm bài tập phân tích**, không phải cách nên viết build sản xuất. Gradle thường chọn phiên bản mới hơn trong hai yêu cầu tương thích khi không có strict constraint/force/rule khác — ở ví dụ này là `1.16.0`. Chọn version cao hơn **không bảo đảm** API/ABI hoặc runtime compatibility; đó là vấn đề cần kiểm thử.
+The two `commons-codec` declarations are placed **deliberately as an analysis exercise**, not as a pattern for production builds. Gradle typically selects the newer of two compatible requests when no strict constraint/force/rule intervenes — `1.16.0` in this example. Picking a higher version **does not guarantee** API/ABI or runtime compatibility; that must be tested.
 
-### 6.1. Đọc runtimeClasspath
+### 6.1. Reading `runtimeClasspath`
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath
 ```
 
-Bạn sẽ tìm những dòng tương tự (lược bỏ header của report và những dòng có thể phát sinh do Gradle/version môi trường):
+You should find lines similar to (omitting report headers and lines that vary by Gradle version/environment):
 
 ```text
 runtimeClasspath - Runtime classpath of source set 'main'.
@@ -246,9 +246,9 @@ runtimeClasspath - Runtime classpath of source set 'main'.
 \--- commons-codec:commons-codec:1.16.0
 ```
 
-Điều quan trọng là `requested 1.15` đã được chuyển thành `selected 1.16.0`. Đừng nhìn chỉ dòng đầu rồi kết luận runtime đang dùng 1.15.
+The key point is that `requested 1.15` resolved to `selected 1.16.0`. Do not look only at the first line and conclude runtime uses `1.15`.
 
-Sau đó:
+Next:
 
 ```bash
 ./gradlew -q dependencyInsight \
@@ -256,9 +256,9 @@ Sau đó:
   --dependency commons-codec:commons-codec
 ```
 
-Tìm `Selection reasons` và hai đường yêu cầu. Trong dự án ví dụ này, lý do là **conflict resolution** giữa `1.15` và `1.16.0`. Đồ thị chỉ có một component version được chọn cho module đó trong configuration.
+Look for `Selection reasons` and the two request paths. In this example project, the reason is **conflict resolution** between `1.15` and `1.16.0`. Only one selected component version exists for that module in the graph for this configuration.
 
-### 6.2. So sánh với testRuntimeClasspath
+### 6.2. Comparing with `testRuntimeClasspath`
 
 ```bash
 ./gradlew -q dependencies --configuration testRuntimeClasspath
@@ -267,11 +267,11 @@ Tìm `Selection reasons` và hai đường yêu cầu. Trong dự án ví dụ n
   --dependency org.hamcrest:hamcrest-core
 ```
 
-Với metadata chuẩn của `junit:junit:4.13.2`, bạn thường thấy `org.hamcrest:hamcrest-core:1.3` được JUnit kéo vào ở test classpath. Nó không phải dependency trực tiếp của ứng dụng và không nhất thiết có trong `runtimeClasspath` chính. Đây là lý do phải hỏi "**lỗi xảy ra ở classpath nào?**" trước khi dùng `exclude` hoặc chỉnh `runtimeOnly`.
+With standard `junit:junit:4.13.2` metadata, you typically see `org.hamcrest:hamcrest-core:1.3` pulled in by JUnit on the test classpath. It is not a direct application dependency and does not appear on main's `runtimeClasspath`. That is why you must ask **"which classpath is failing?"** before using `exclude` or changing `runtimeOnly`.
 
-### 6.3. Thêm bài test Java 17 để kiểm tra tác động
+### 6.3. Adding a Java 17 Test to Verify Impact
 
-Tạo **`src/test/java/CodecTest.java`**:
+Create **`src/test/java/CodecTest.java`**:
 
 ```java
 import org.junit.Test;
@@ -287,49 +287,49 @@ public class CodecTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew test --console=plain
 ```
 
-Khi các repository có thể truy cập và cấu hình đúng, test **PASS**; `Hex.encodeHexString` của Commons Codec biến hai byte `0x61`, `0x62` thành chuỗi `6162`. Task test không in `6162` ra stdout: đây là **giá trị được so sánh trong assertion**. Kết quả console cụ thể tùy trạng thái cache/up-to-date và Gradle version. Nếu test FAIL, đọc report kiểm thử thay vì giả định mâu thuẫn version là nguyên nhân duy nhất.
+When repositories are reachable and configured properly, the test **PASSES**; Commons Codec's `Hex.encodeHexString` encodes the two bytes `0x61`, `0x62` into `"6162"`. The test task does not print `6162` to stdout: that is the **value compared in the assertion**. Exact console output depends on cache/up-to-date status and Gradle version. If tests FAIL, read the test report rather than assuming version conflicts are the only cause.
 
-### 6.4. Một thay đổi nhỏ có thể không đổi classpath
+### 6.4. A Small Edit Might Not Change the Classpath
 
-Hãy **chỉ trong bản project thực hành**, xóa dòng:
+**Only in the practice project**, remove:
 
 ```groovy
 implementation 'commons-codec:commons-codec:1.15'
 ```
 
-giữ lại:
+keeping:
 
 ```groovy
 implementation 'commons-codec:commons-codec:1.16.0'
 ```
 
-Chạy lại `dependencies` và `dependencyInsight`. Requested 1.15 biến mất, nhưng **selected version vẫn là 1.16.0**. Đây là minh họa thực tế cho quy tắc: **một thay đổi trong khai báo không đồng nghĩa thay đổi effective dependency graph**.
+Re-run `dependencies` and `dependencyInsight`. Requested `1.15` vanishes, yet the **selected version remains `1.16.0`**. This practically illustrates the rule: **a change in declarations does not necessarily change the effective dependency graph**.
 
-Nếu nhu cầu là giảm rủi ro cho production, thay đổi này thường dễ review hơn việc lập tức áp dụng global `force`. Tuy nhiên hãy kiểm tra các cấu hình khác và task test trước khi kết luận an toàn.
+If the goal is lowering production risk, this change is much easier to review than immediately applying a global `force`. Still, check other configurations and run test tasks before concluding it is safe.
 
-## 7. Quy trình “đọc trước – quyết định – kiểm chứng sau”
+## 7. Workflow: "Read First – Decide – Verify After"
 
-### Bước 1 — Xác định triệu chứng và phạm vi
+### Step 1 — Identify the Symptom and Scope
 
-Ghi lại lỗi thực tế và nơi xuất hiện:
+Record the actual error and where it appears:
 
-- Compile: thiếu symbol hoặc API thay đổi? Kiểm tra `compileClasspath`.
-- Runtime: `NoClassDefFoundError`, `NoSuchMethodError` hoặc classpath conflict? Kiểm tra `runtimeClasspath`.
-- Test: mismatch chỉ ở test? Kiểm tra `testRuntimeClasspath` hoặc `testCompileClasspath`.
-- Plugin build: lỗi ở `plugins`/buildscript? Kiểm tra `buildEnvironment` và plugin resolution chứ không chỉ dependencies ứng dụng.
-- Android/multiplatform: đúng build variant, source set, flavor và target?
+- Compile: missing symbol or API change? Inspect `compileClasspath`.
+- Runtime: `NoClassDefFoundError`, `NoSuchMethodError`, or classpath conflict? Inspect `runtimeClasspath`.
+- Test: mismatch only in tests? Inspect `testRuntimeClasspath` or `testCompileClasspath`.
+- Build plugin: failure in `plugins`/buildscript? Inspect `buildEnvironment` and plugin resolution, not just app dependencies.
+- Android/multiplatform: right build variant, source set, flavor, and target?
 
-Ghi đúng project path `:app` / `:lib`. Một lỗi ở `:service` không nhất thiết được phản ánh trong report của root project.
+Note the exact project path `:app` / `:lib`. An error in `:service` will not necessarily show up in the root project's report.
 
-### Bước 2 — Lưu baseline **trước khi sửa**
+### Step 2 — Save a Baseline **Before Editing**
 
-Trên Bash (Linux/macOS) hoặc shell hỗ trợ redirection tương ứng:
+In Bash (Linux/macOS) or a shell supporting equivalent redirection:
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath \
@@ -340,39 +340,39 @@ Trên Bash (Linux/macOS) hoặc shell hỗ trợ redirection tương ứng:
   > codec-insight-before.txt
 ```
 
-Hai file trên là log kiểm tra cho project đang khảo sát; có thể lưu **ngoài repository** nếu nhóm không muốn commit chúng. Nếu dùng Windows PowerShell, chạy lệnh trên **một dòng** với `.\gradlew.bat` và toán tử `>`; lưu ý encoding của output redirect phụ thuộc phiên bản PowerShell. Không nên chỉnh `build.gradle` trước khi biết baseline.
+These two files are inspection logs for the project under investigation; store them **outside the repository** if the team does not want them committed. On Windows PowerShell, run commands on **one line** with `.\gradlew.bat` and `>`; note that output redirection encoding depends on the PowerShell version. Do not edit `build.gradle` before capturing a baseline.
 
-Ghi thêm môi trường: phiên bản Gradle Wrapper (`./gradlew --version`), JDK, repository, chế độ offline/online, lockfile có hay không; việc resolve dependency động trong thời điểm khác có thể khác nếu không khóa version.
+Also record environment details: Gradle Wrapper version (`./gradlew --version`), JDK, repositories, offline/online mode, and whether a lockfile is present; resolving dynamic dependencies at different times can yield different results if versions are unlocked.
 
-### Bước 3 — Tìm nguyên nhân, không chỉ tìm tên JAR
+### Step 3 — Find the Root Cause, Not Just the JAR Name
 
-Dựa vào báo cáo:
+Using the reports:
 
-1. **Đi theo cây** từ root configuration đến module có vấn đề.
-2. **So requested → selected** và ghi cả hai version.
-3. **Dùng dependencyInsight** để tìm mọi path và selection reasons.
-4. **Kiểm tra constraint/BOM** nếu gặp `(c)` hoặc `By constraint`.
-5. **Kiểm tra rule/force/lock** nếu lý do không phải conflict mặc định.
-6. **Kiểm tra variant** khi xuất hiện lỗi `No matching variant`, capabilities hoặc attributes.
-7. **Khoanh vùng đúng usage**: compile, runtime, test, debug/release.
+1. **Trace down the tree** from the root configuration to the problematic module.
+2. **Compare requested → selected** and note both versions.
+3. **Use `dependencyInsight`** to find all paths and selection reasons.
+4. **Check constraints/BOMs** if you see `(c)` or `By constraint`.
+5. **Check rules/force/locks** if the reason is not default conflict resolution.
+6. **Check variants** when `No matching variant`, capabilities, or attributes appear.
+7. **Isolate the right usage**: compile, runtime, test, debug/release.
 
-Đừng coi `dependencies` là danh sách “toàn bộ file đã được tải” hay bằng chứng một module không bao giờ xuất hiện ở cấu hình khác.
+Do not treat `dependencies` as a list of "all downloaded files" or proof that a module never appears in another configuration.
 
-### Bước 4 — Viết giả thuyết và chọn biện pháp nhỏ nhất
+### Step 4 — Form a Hypothesis and Pick the Minimal Change
 
-Ví dụ báo cáo kết luận: “`commons-codec` được yêu cầu ở 1.15 trực tiếp và 1.16.0 trực tiếp; `runtimeClasspath` chọn 1.16.0 bằng conflict resolution”. Lúc đó mới quyết định:
+For example, suppose the report shows: "`commons-codec` is requested at `1.15` directly and `1.16.0` directly; `runtimeClasspath` selected `1.16.0` via conflict resolution." Only then decide:
 
-- Nếu hai khai báo lặp vô ý: xóa hoặc cập nhật khai báo cũ.
-- Nếu transitive kéo version không mong muốn: thử nâng dependency trực tiếp cấp cha, hoặc thêm constraint hợp lý nếu version cần kiểm soát.
-- Nếu platform/BOM chủ định căn chỉnh nhiều module: thay BOM/platform tại nguồn, không override một thành viên tùy tiện.
-- Nếu lỗi chỉ là sai variant: sửa usage/attributes/capabilities/configuration, không mặc nhiên hạ version.
-- Nếu phụ thuộc không cần thiết và chỉ đến từ đường dẫn cụ thể: mới cân nhắc `exclude` có phạm vi hẹp.
+- If two declarations were duplicated accidentally: remove or update the older declaration.
+- If a transitive dependency pulls an unwanted version: try upgrading the parent direct dependency, or add a sensible constraint if the version must be controlled.
+- If a platform/BOM intentionally aligns multiple modules: update the BOM/platform at its source rather than arbitrarily overriding one member.
+- If the error is solely a variant mismatch: fix usage/attributes/capabilities/configuration rather than blindly downgrading versions.
+- If a dependency is genuinely unused and arrives from one specific path: only then consider a narrowly scoped `exclude`.
 
-**Không vội dùng `resolutionStrategy.force`**: nó áp đặt version, có thể che những yêu cầu khác và làm nguyên nhân khó thấy. Nếu policy thật sự cần version chặt, tìm hiểu dependency constraints, rich version `strictly`, `prefer`, `reject` hoặc platform/BOM, và đánh giá khả năng truyền constraint cho consumer.
+**Do not jump straight to `resolutionStrategy.force`**: it imposes a version, hides competing requirements, and obscures root causes. If policy truly requires tight version control, explore dependency constraints, rich versions (`strictly`, `prefer`, `reject`), or platforms/BOMs, and evaluate how constraints propagate to consumers.
 
-### Bước 5 — Chỉ sửa một nhóm nguyên nhân, rồi so sánh “after”
+### Step 5 — Fix One Root Cause Group, Then Compare "After"
 
-Sau thay đổi thử nghiệm:
+After an experimental edit:
 
 ```bash
 ./gradlew -q dependencies --configuration runtimeClasspath \
@@ -385,26 +385,26 @@ Sau thay đổi thử nghiệm:
 ./gradlew test --console=plain
 ```
 
-So sánh before/after bằng công cụ diff của nhóm, đọc cả changes trên `compileClasspath` và `testRuntimeClasspath` khi liên quan. Đối với ứng dụng Java, chạy integration/smoke tests quan trọng, vì dependency resolve thành công **không** đồng nghĩa tất cả mã runtime tương thích. Nếu thay đổi liên quan tới bảo mật, đối chiếu advisories từ nguồn chính thức và kiểm tra dependency verification/lock state theo chính sách tổ chức.
+Diff before/after using your team's diff tool, and also check changes in `compileClasspath` and `testRuntimeClasspath` when relevant. For Java applications, running integration/smoke tests matters because successful dependency resolution **does not** guarantee runtime code compatibility. If the change is security-related, check official advisories and verify dependency verification/lock state per organizational policy.
 
-## 8. Quyết định thay đổi theo dấu hiệu của đồ thị
+## 8. Deciding Edits Based on Graph Signals
 
-| Quan sát | Điều phải kiểm tra | Hướng xử lý ưu tiên |
+| Observation | What to Check | Preferred Action |
 | --- | --- | --- |
-| `1.1 -> 1.5` | Module nào yêu cầu 1.1, vì sao 1.5 được chọn? | `dependencyInsight`, rồi thống nhất khai báo/version khi cần. |
-| Nhiều nhánh tới một module | Có còn path khác nếu bỏ một khai báo? | Chỉ loại dependency khi đã xét mọi path. |
-| `(c)` hoặc **By constraint** | Constraint từ platform, BOM, project hay thư viện nào? | Sửa ở nơi khai báo policy hoặc constraint có chủ đích. |
-| **Forced** | Có enforced platform, force hoặc rule không? | Kiểm tra chủ ý và loại force không cần thiết. |
-| **Selected by rule** | Substitution/selection rule nào can thiệp? | Sửa rule/metadata theo chính sách, không chồng thêm force. |
-| **No matching variant** | Consumer yêu cầu attributes/capabilities nào, producer cung cấp gì? | Kiểm tra variants/configurations, thay vì sửa version ngẫu nhiên. |
-| `FAILED` hoặc `(n)` | Repository, credentials, metadata, network, role của configuration? | Xác định nguyên nhân resolution cụ thể trước khi sửa. |
-| Chỉ lỗi ở `testRuntimeClasspath` | Dependency chỉ của test hay transitive? | Chỉnh `testImplementation`/test runtime đúng chỗ. |
-| Dependency “không biến mất” sau `exclude` | Có nhánh khác yêu cầu module? | Đọc lại cây, giới hạn exclude đúng cạnh. |
-| Không thay đổi version dù sửa `libs.versions.toml` | Có dependency/constraint, BOM hoặc lockfile đang quyết định? | Truy nguồn version bằng insight; kiểm tra mọi khai báo liên quan. |
+| `1.1 -> 1.5` | Which module requested `1.1`, why was `1.5` chosen? | Run `dependencyInsight`, then align declarations/versions if needed. |
+| Multiple paths to one module | Do other paths remain if one declaration is removed? | Remove a dependency only after examining all paths. |
+| `(c)` or **By constraint** | Which platform, BOM, project, or library imposed the constraint? | Fix at the policy declaration or add an intentional constraint. |
+| **Forced** | Is an enforced platform, `force`, or rule active? | Verify intent and remove unnecessary forcing. |
+| **Selected by rule** | Which substitution/selection rule intervened? | Update the rule/metadata per policy instead of layering `force` on top. |
+| **No matching variant** | Which attributes/capabilities did the consumer ask for vs. what did the producer publish? | Inspect variants/configurations instead of guessing versions. |
+| `FAILED` or `(n)` | Repository, credentials, metadata, network, or configuration role? | Identify the exact resolution cause before editing. |
+| Error only in `testRuntimeClasspath` | Is the dependency test-only or transitive? | Fix `testImplementation`/test runtime in the right place. |
+| Dependency "won't disappear" after `exclude` | Does another branch request the module? | Re-read the tree; scope `exclude` to the right edge or fix all paths. |
+| Version unchanged despite editing `libs.versions.toml` | Is another dependency/constraint, BOM, or lockfile controlling it? | Trace version origin with `insight`; check all related declarations. |
 
-### 8.1. Dependency constraints không phải dependency trực tiếp
+### 8.1. Dependency Constraints Are Not Direct Dependencies
 
-Ví dụ **minh họa API**:
+**API illustration** example:
 
 ```groovy
 dependencies {
@@ -412,19 +412,19 @@ dependencies {
 
     constraints {
         implementation('commons-codec:commons-codec:1.16.0') {
-            because 'Mức phiên bản được nhóm kiểm thử'
+            because 'Version level tested by the team'
         }
     }
 }
 ```
 
-Constraint **tham gia chọn phiên bản** khi module có mặt trong graph; nó không tự thêm module như `implementation` trực tiếp. Report có thể hiển thị dấu `(c)` và `dependencyInsight` có lý do `By constraint`. Đây là đoạn **thay thế để minh họa**, không thêm vào bài thực hành mục 6 cùng hai version nếu bạn chưa chủ đích thử một biến thể giải quyết khác.
+A constraint **participates in version selection** when the module is present in the graph; it does not add the module by itself like direct `implementation`. Reports may display `(c)`, and `dependencyInsight` shows reason `By constraint`. This is an **alternative illustrative snippet**—do not add it to the section 6 exercise alongside the two versions unless you intentionally want to test a different resolution variant.
 
-Không nhầm constraint thông thường với `strictly`: một yêu cầu/constraint version thông thường có thể được nâng theo đồ thị; `strictly` thu hẹp tập phiên bản cho phép và có thể khiến resolution thất bại nếu các điều kiện không tương thích.
+Do not confuse a normal constraint with `strictly`: a normal version request/constraint can be upgraded along the graph; `strictly` narrows allowed versions and can fail resolution if requirements are incompatible.
 
-### 8.2. Exclude chỉ khi có bằng chứng
+### 8.2. Exclude Only with Evidence
 
-Ví dụ một dependency có transitive module không cần dùng:
+Example of a dependency pulling an unneeded transitive module:
 
 ```groovy
 dependencies {
@@ -434,31 +434,31 @@ dependencies {
 }
 ```
 
-Đây là **ví dụ cú pháp**, không phải đề xuất dùng phiên bản cũ ở production. Exclusion gắn vào **một cạnh dependency**; nếu đường dẫn khác cũng kéo `commons-collections` thì module vẫn có thể xuất hiện. Chỉ dùng sau khi hiểu chức năng của thư viện bị loại; có trường hợp compile thành công nhưng runtime thiếu class. Tránh global exclude tràn lan khi chưa đánh giá toàn bộ graph.
+This is a **syntax example**, not a recommendation to use an old version in production. An exclusion attaches to **one dependency edge**; if another path also pulls `commons-collections`, the module can still appear. Use only after verifying what the excluded library does; code can compile cleanly and fail at runtime with missing classes. Avoid sweeping global excludes without evaluating the entire graph.
 
-### 8.3. Dynamic version, cache và dependency locking
+### 8.3. Dynamic Versions, Caching, and Dependency Locking
 
-Nếu dự án khai báo `1.+` hoặc khoảng phiên bản động, lần resolve ở những thời điểm khác nhau có thể chọn phiên bản mới khi repository có bản phát hành mới. Các chính sách cache metadata và thời gian kiểm tra làm kết quả có thể thay đổi ngay cả khi file build không đổi.
+If a project declares `1.+` or dynamic version ranges, resolving at different times can pick a newer version once published to the repository. Metadata cache policies and TTLs can alter results even when build files haven't changed.
 
-- Ưu tiên **version cố định đã kiểm thử** khi cần reproducibility.
-- Nếu tổ chức cho phép dynamic version, dùng **dependency locking** cho configuration quan trọng và quản lý lockfile bằng quy trình rõ ràng.
-- Đọc lại report **trước và sau** thay đổi; đánh giá bản khóa nếu lockfile được cập nhật.
-- `--refresh-dependencies` buộc Gradle kiểm tra lại metadata/caches theo cơ chế của nó; **không phải** “sửa mọi conflict” hay lý do để bỏ kiểm tra graph.
-- `--offline` chỉ dùng artifact/metadata có sẵn trong cache; nếu chưa được tải, resolution có thể fail. Không đồng nhất offline failure với “version không tồn tại ở Maven Central”.
+- Prefer **fixed, tested versions** when reproducibility is needed.
+- If an organization permits dynamic versions, use **dependency locking** for critical configurations and manage lockfiles through a clear workflow.
+- Re-read reports **before and after** changes; review lock diffs whenever a lockfile is updated.
+- `--refresh-dependencies` tells Gradle to re-verify metadata/caches per its caching rules; it is **not** a "fix all conflicts" switch or an excuse to skip graph inspection.
+- `--offline` uses only artifacts/metadata already cached; if not yet downloaded, resolution can fail. Do not equate an offline failure with "version does not exist on Maven Central."
 
-**Cẩn trọng với `--write-locks`**: nếu dependency locking đang bật, cờ này có thể tạo hoặc **ghi đè** trạng thái lockfile cho các configuration được resolve. Nó không phải bước xem report read-only, nên không chạy khi chỉ muốn chẩn đoán.
+**Be careful with `--write-locks`**: when dependency locking is enabled, this flag can create or **overwrite** lockfile state for resolved configurations. It is not a read-only reporting step, so do not run it when merely diagnosing.
 
-## 9. Variant-aware resolution: một module không chỉ có một JAR
+## 9. Variant-Aware Resolution: A Module Is Not Just One JAR
 
-Một module/project Gradle có thể công bố nhiều variants với các **attributes** như usage (Java API hay Java runtime), JVM version, library elements, target platform và capabilities. Consumer có attributes yêu cầu tương ứng. Gradle chọn variant và artifact phù hợp, không đơn thuần lấy JAR có cùng group/name/version.
+A Gradle module/project can publish multiple variants with **attributes** such as usage (Java API vs. Java runtime), JVM version, library elements, target platform, and capabilities. Consumers carry matching requested attributes. Gradle chooses the right variant and artifact rather than blindly grabbing any JAR with the same `group:name:version`.
 
-Những điều cần biết:
+Things to know:
 
-- `compileClasspath` và `runtimeClasspath` có **usage khác nhau**. Với Java library đã công bố variants đầy đủ, Gradle có thể chọn `apiElements` ở compile và `runtimeElements` ở runtime.
-- Một thư viện được xuất bản bằng Maven POM đơn giản có thể không có cùng lượng metadata variant như một Gradle project với Gradle Module Metadata. Đừng suy ra mọi module đều có tên variants giống nhau.
-- Lỗi `No matching variant of project :lib was found` thường là dấu hiệu attributes/capabilities/usage không khớp. Điều tra đúng configuration/variant trước khi áp đặt phiên bản hoặc bỏ dependency.
+- `compileClasspath` and `runtimeClasspath` have **different usages**. For a Java library publishing full variants, Gradle can pick `apiElements` at compile time and `runtimeElements` at runtime.
+- A library published with only a plain Maven POM may not carry as much variant metadata as a Gradle project with Gradle Module Metadata. Do not assume every module has identical variant names.
+- `No matching variant of project :lib was found` is usually a sign of mismatched attributes/capabilities/usage. Investigate the exact configuration/variant before forcing versions or dropping dependencies.
 
-Lệnh gợi ý (trên project có `:lib`):
+Suggested commands (on a project containing `:lib`):
 
 ```bash
 ./gradlew -q :app:resolvableConfigurations
@@ -467,131 +467,131 @@ Lệnh gợi ý (trên project có `:lib`):
   --configuration runtimeClasspath --dependency lib --all-variants
 ```
 
-Các lệnh trên **không chạy được y nguyên** nếu project không có `:app`/`:lib` hoặc không có report task tương ứng. Trên single-project Java demo, dùng `./gradlew -q resolvableConfigurations` và `dependencyInsight` cho module thực tế. Đọc attributes hiển thị trong báo cáo và so sánh bên consumer/producer.
+These commands **will not run verbatim** if your project lacks `:app`/`:lib` or the corresponding reporting tasks. In the single-project Java demo, run `./gradlew -q resolvableConfigurations` and `dependencyInsight` for an actual module. Inspect attributes shown in the reports and compare consumer vs. producer.
 
-### 9.1. Vì sao lỗi variant không phải lúc nào cũng là lỗi version?
+### 9.1. Why Aren't Variant Errors Always Version Errors?
 
-Giả sử consumer yêu cầu một Java runtime variant phù hợp JVM đang dùng, nhưng producer chỉ cung cấp biến thể tương thích một JVM cao hơn hoặc chỉ có API variant. Cùng version module vẫn có thể không được chọn vì **không có matching variant**. Việc hạ version một cách mù quáng có thể tạo thêm lỗi. Cần xác minh:
+Suppose a consumer requests a Java runtime variant compatible with its JVM, while the producer only provides a variant targeting a higher JVM or only an API variant. Even the same module version can fail selection because there is **no matching variant**. Blindly downgrading the version can introduce additional bugs. Verify:
 
-1. Consumer đang resolve configuration nào?
-2. Attributes mà configuration đó yêu cầu là gì?
-3. Producer công bố những variants nào?
-4. Java toolchain/target compatibility/capability nào đang hạn chế việc chọn?
-5. Có plugin hoặc component metadata rule nào làm biến đổi attributes?
+1. Which configuration is the consumer resolving?
+2. Which attributes does that configuration request?
+3. Which variants does the producer expose?
+4. Which Java toolchain / target compatibility / capability limits selection?
+5. Are any plugins or component metadata rules modifying attributes?
 
-Chỉ sau khi biết nguyên nhân mới quyết định đổi plugin, target JVM, variant metadata hoặc dependency.
+Only after knowing the cause should you decide to change plugins, JVM targets, variant metadata, or dependencies.
 
-## 10. Những nơi khác có thể điều khiển graph
+## 10. Other Places That Can Control the Graph
 
-Nếu version được chọn không khớp trực giác, hãy xem **những điểm khai báo có thể ảnh hưởng resolution**, nhưng chỉ sau khi báo cáo cho biết dấu hiệu thích hợp:
+If the selected version contradicts intuition, inspect **declaration points that can influence resolution**, but only after reports show relevant clues:
 
-| Nguồn | Tác động cần tìm |
+| Source | Effect to Look For |
 | --- | --- |
-| `build.gradle` / `build.gradle.kts` | Khai báo `implementation`, `runtimeOnly`, test scopes, constraints. |
-| `gradle/libs.versions.toml` | Version catalog định nghĩa alias/version khai báo; không đảm bảo selected version cuối. |
-| Platform hoặc BOM | Căn chỉnh/áp đặt constraints cho một nhóm module. |
-| `enforcedPlatform` | Chính sách cưỡng chế version có thể lan sang consumers trong một số trường hợp. |
-| `constraints { }` | Ràng buộc phiên bản được giải quyết, có thể dùng rich versions. |
+| `build.gradle` / `build.gradle.kts` | `implementation`, `runtimeOnly`, test scopes, constraints. |
+| `gradle/libs.versions.toml` | Version catalog defines declared aliases/versions; does not guarantee final selected version. |
+| Platform or BOM | Aligns/applies constraints across a group of modules. |
+| `enforcedPlatform` | Enforces version policy that can propagate to consumers in some scenarios. |
+| `constraints { }` | Bounds resolved versions, potentially using rich versions. |
 | `resolutionStrategy` | Force, substitutions, component selection/replacement rules. |
-| `gradle.lockfile` và lockfiles liên quan | Cố định kết quả resolution theo configuration đang được lock. |
-| `settings.gradle` / repository management | Nơi chọn repositories, content filters, plugin resolution. |
-| Dependency metadata từ repository | POM, Gradle Module Metadata, transitive relations, variants/capabilities. |
+| `gradle.lockfile` and related lockfiles | Pins resolution results per locked configuration. |
+| `settings.gradle` / repository management | Configures repositories, content filters, plugin resolution. |
+| Dependency metadata from repository | POM, Gradle Module Metadata, transitive relations, variants/capabilities. |
 
-**Không chỉnh tất cả những nơi này cùng lúc.** Lý tưởng là xác định **một nguyên nhân**, áp dụng **một thay đổi có thể review**, rồi xác nhận selected graph và tests.
+**Do not edit all of these at once.** Ideally, pinpoint **one root cause**, apply **one reviewable change**, then verify the selected graph and tests.
 
-## 11. Các lỗi phân tích thường gặp
+## 11. Common Analysis Mistakes
 
-| Sai lầm | Vì sao nguy hiểm | Cách đúng |
+| Mistake | Why It Is Dangerous | Right Approach |
 | --- | --- | --- |
-| Chỉ tìm `implementation 'x:y:v'` rồi kết luận runtime đang dùng v. | Resolution có thể chọn version khác. | Xem `runtimeClasspath` và `dependencyInsight`. |
-| Chạy `dependencies` ở root khi lỗi ở `:app`. | Report sai project. | Chỉ rõ `:app:dependencies`. |
-| Xem bucket `implementation` thay vì resolved classpath. | Không thấy cây resolution cuối. | Chọn `compileClasspath`/`runtimeClasspath`. |
-| Đọc `(*)` là dependency đã bị loại. | Đó là subtree lặp được thu gọn. | Tìm nơi subtree đã được mở rộng. |
-| Đọc `(c)` là một thư viện được tải thêm. | Constraint không tự kéo artifact vào graph. | Tìm occurrence của module và reason. |
-| Đọc `1.2 -> 1.5` là chỉ do “Gradle luôn chọn newest”. | Có thể là constraint/forced/rule. | Đọc selection reasons. |
-| Chỉ dùng `--single-path` để kết luận đường duy nhất. | Cờ cố ý ẩn các path khác. | Bỏ `--single-path` khi cần điều tra mọi nguồn. |
-| Exclude module ngay khi thấy tên bất ngờ. | Có thể là runtime dependency quan trọng. | Truy nguồn và test đầy đủ. |
-| Force version khi chưa hiểu conflict. | Che nguyên nhân; risk incompatibility. | Thử upgrade nguồn yêu cầu hoặc constraint có lý do. |
-| Cho rằng `--refresh-dependencies` luôn làm đổi version. | Chỉ ảnh hưởng kiểm tra cache/metadata, không thay luật chọn. | Phân biệt cache với resolution strategy. |
-| Đổi build file nhưng không xem lockfile. | Lock có thể giữ hoặc từ chối graph mới. | Kiểm tra trạng thái dependency locking. |
-| Thấy `FAILED` và đổi version ngay. | Có thể do repository, credentials, network hoặc variant. | Đọc lỗi gốc và metadata. |
-| Coi dependency report là báo cáo task graph. | Hai loại graph khác nhau. | Dùng `dependencies` cho module; `--dry-run` cho task graph. |
+| Looking only at `implementation 'x:y:v'` and concluding runtime uses `v`. | Resolution may pick a different version. | Inspect `runtimeClasspath` and `dependencyInsight`. |
+| Running `dependencies` at root when the error is in `:app`. | Reports on the wrong project. | Specify `:app:dependencies`. |
+| Inspecting the `implementation` bucket instead of a resolved classpath. | Does not show the final resolved tree. | Pick `compileClasspath`/`runtimeClasspath`. |
+| Reading `(*)` as a dropped dependency. | It is a collapsed duplicate subtree. | Find where that subtree was already expanded. |
+| Reading `(c)` as an extra downloaded library. | Constraints do not pull artifacts by themselves. | Look for actual occurrences of the module and reasons. |
+| Assuming `1.2 -> 1.5` always means "Gradle just picks newest." | It could be a constraint/forced/rule. | Read selection reasons. |
+| Using `--single-path` alone to claim there is only one path. | That flag intentionally hides other paths. | Omit `--single-path` when investigating all sources. |
+| Excluding a module immediately upon seeing an unfamiliar name. | It may be a critical runtime dependency. | Trace its origin and test thoroughly. |
+| Forcing a version without understanding the conflict. | Hides root causes; risks incompatibility. | Try upgrading the requesting source or adding a documented constraint. |
+| Assuming `--refresh-dependencies` always changes versions. | Only refreshes cache/metadata checks; doesn't change selection rules. | Separate caching from resolution strategy. |
+| Editing the build file without checking lockfiles. | Lockfiles may hold or reject the new graph. | Check dependency locking status. |
+| Seeing `FAILED` and changing the version immediately. | Could be repository, credentials, network, or variant mismatch. | Read the underlying error and metadata. |
+| Treating the dependency report as the task graph. | They are two different graphs. | Use `dependencies` for modules; `--dry-run` for the task graph. |
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Hands-On Exercises and Self-Check Questions
 
-### Bài 1 — Hai yêu cầu, một phiên bản được chọn
+### Exercise 1 — Two Requests, One Selected Version
 
-Dùng nguyên `build.gradle` mục 6:
+Using the `build.gradle` from section 6 unchanged:
 
-1. Chạy `dependencies --configuration runtimeClasspath`.
-2. Ghi hai requested versions của `commons-codec`.
-3. Ghi selected version.
-4. Chạy `dependencyInsight --dependency commons-codec:commons-codec --configuration runtimeClasspath` và đọc `Selection reasons`.
-5. Xóa yêu cầu 1.15 rồi chạy lại hai báo cáo.
+1. Run `dependencies --configuration runtimeClasspath`.
+2. Note the two requested versions of `commons-codec`.
+3. Note the selected version.
+4. Run `dependencyInsight --dependency commons-codec:commons-codec --configuration runtimeClasspath` and read `Selection reasons`.
+5. Remove the `1.15` request and re-run both reports.
 
-**Đáp án trọng tâm:** requested 1.15 và 1.16.0, selected 1.16.0 (trong ví dụ không bị policy bên ngoài can thiệp). Khi bỏ 1.15, selected version vẫn 1.16.0 nhưng path/conflict reason thay đổi.
+**Key answer:** requested `1.15` and `1.16.0`, selected `1.16.0` (in this example with no external policy intervening). After removing `1.15`, the selected version remains `1.16.0`, while paths and conflict reasons change.
 
-### Bài 2 — Dependency chỉ xuất hiện trong test
+### Exercise 2 — Dependency Appearing Only in Tests
 
-Chạy `dependencies --configuration runtimeClasspath` và `dependencies --configuration testRuntimeClasspath`. Tìm `org.hamcrest:hamcrest-core` do JUnit 4 kéo theo. Giải thích vì sao không nên sửa `runtimeClasspath` chỉ vì thư viện xuất hiện trong test scope.
+Run `dependencies --configuration runtimeClasspath` and `dependencies --configuration testRuntimeClasspath`. Locate `org.hamcrest:hamcrest-core` pulled in by JUnit 4. Explain why you should not modify `runtimeClasspath` just because the library appears in the test scope.
 
-### Bài 3 — Chỉ báo cáo một đường dẫn
+### Exercise 3 — Reporting Only One Path
 
-Chạy hai lần `dependencyInsight` cho cùng một module: lần đầu không cờ phụ, lần hai thêm `--single-path`. Vì sao kết quả lần hai không đủ để đưa ra quyết định loại bỏ tất cả các nguồn kéo dependency?
+Run `dependencyInsight` twice for the same module: first without extra flags, second with `--single-path`. Why is the second result insufficient to justify removing all sources of a dependency?
 
-### Bài 4 — Constraint và exclusion
+### Exercise 4 — Constraints vs. Exclusions
 
-Đọc ví dụ `constraints` trong mục 8.1 và `exclude` trong mục 8.2. So sánh:
+Read the `constraints` example in section 8.1 and `exclude` in section 8.2. Compare:
 
-- Constraint tham gia **chọn version**, không thêm module trực tiếp.
-- Exclude cắt một số **đường dẫn yêu cầu**, có thể làm module mất khỏi graph chỉ nếu không còn đường cần module đó.
+- Constraints participate in **version selection** without adding a module directly.
+- Excludes sever specific **request paths**, removing a module from the graph only if no other path requires it.
 
-Nêu rủi ro khi loại module đang cần ở runtime.
+Describe the risk of excluding a module needed at runtime.
 
-### Bài 5 — Multi-project / variant
+### Exercise 5 — Multi-Project / Variant
 
-Giả sử lỗi chỉ xảy ra khi chạy `:service:test` trong multi-project build. Nên bắt đầu từ `:service:dependencies --configuration testRuntimeClasspath` hay báo cáo root? Nếu gặp `No matching variant`, cần xem những attributes nào trước khi đổi version?
+Suppose an error happens only when running `:service:test` in a multi-project build. Should you start with `:service:dependencies --configuration testRuntimeClasspath` or the root report? If `No matching variant` occurs, which attributes should you check before changing versions?
 
-### Bài 6 — Báo cáo trước/sau
+### Exercise 6 — Before/After Report
 
-Với một thay đổi dependency được giao, chuẩn bị bảng review:
+For an assigned dependency change, prepare a review table:
 
-| Trường | Trước | Sau |
+| Field | Before | After |
 | --- | --- | --- |
-| Project và configuration | ... | ... |
-| Module group:name | ... | ... |
+| Project and configuration | ... | ... |
+| Module `group:name` | ... | ... |
 | Requested versions | ... | ... |
 | Selected version | ... | ... |
 | Selection reasons | ... | ... |
 | Dependency paths | ... | ... |
-| Variant / attributes nếu liên quan | ... | ... |
-| Kết quả compile/test/runtime checks | ... | ... |
+| Variant / attributes if relevant | ... | ... |
+| Compile/test/runtime check results | ... | ... |
 
-Chỉ đánh dấu “xong” khi đã biết **điều gì đổi thật** trong resolved graph và đã kiểm tra hành vi build.
+Only mark "done" once you know **what actually changed** in the resolved graph and have verified build behavior.
 
-### Câu hỏi nhanh
+### Quick Questions
 
-1. **`implementation` có luôn là configuration được resolve không?** Không; với Java plugin, nó là bucket khai báo, còn classpath cần xem là `compileClasspath`/`runtimeClasspath`.
-2. **`1.15 -> 1.16.0` nghĩa là có hai JAR version 1.15 và 1.16.0 được dùng cùng lúc?** Không; Gradle cho biết yêu cầu chuyển sang một version được chọn cho module trong graph đó.
-3. **`(*)` nghĩa là bị loại bỏ không?** Không; nhánh lặp được thu gọn.
-4. **`(c)` là gì?** Dependency constraint.
-5. **Tại sao vẫn cần `dependencyInsight` khi đã có cây?** Để biết lý do chọn version và những đường kéo dependency.
-6. **Có nên dùng `force` hoặc `exclude` ngay không?** Không; cần biết nguyên nhân và tác động.
-7. **Bỏ một direct dependency có đảm bảo module biến mất?** Không, nó có thể còn được kéo bởi dependency bắc cầu khác.
-8. **Graph resolve thành công có đảm bảo application chạy được không?** Không; cần kiểm tra compile/test/runtime và khả năng tương thích.
-9. **`--write-locks` có phải lệnh xem thuần túy không?** Không; có thể ghi lockfiles.
-10. **Tại sao `--all-variants` hữu ích khi có lỗi matching?** Nó hiển thị thêm thông tin variants được công bố để phân tích attributes/usage.
+1. **Is `implementation` always a resolvable configuration?** No; with the Java plugin, it is a declaration bucket, whereas the classpaths to inspect are `compileClasspath`/`runtimeClasspath`.
+2. **Does `1.15 -> 1.16.0` mean both `1.15` and `1.16.0` JARs are used simultaneously?** No; Gradle shows the request resolved to one selected version for that module in the graph.
+3. **Does `(*)` mean excluded?** No; it is a collapsed repeated subtree.
+4. **What is `(c)`?** A dependency constraint.
+5. **Why is `dependencyInsight` still needed when you already have the tree?** To see version selection reasons and the paths pulling in the dependency.
+6. **Should you apply `force` or `exclude` right away?** No; understand the cause and impact first.
+7. **Does removing one direct dependency guarantee the module disappears?** No; it can still be pulled in by another transitive dependency.
+8. **Does successful graph resolution guarantee the application runs properly?** No; you must verify compile/test/runtime behavior and compatibility.
+9. **Is `--write-locks` a pure read-only inspection command?** No; it can write lockfiles.
+10. **Why is `--all-variants` helpful on matching errors?** It displays additional published variant information for analyzing attributes and usage.
 
-## 13. Tài liệu chính thức
+## 13. Official References
 
-- **Gradle — Viewing Dependencies**: cách dùng `dependencies`, `dependencyInsight`, ký hiệu cây, selection reasons, `--single-path`, `--all-variants`: https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html
-- **Gradle — Creating Dependency Configurations**: declarable/resolvable/consumable và inheritance: https://docs.gradle.org/current/userguide/declaring_configurations.html
-- **Gradle — Declaring Dependency Constraints**: constraint/BOM, rich versions: https://docs.gradle.org/current/userguide/dependency_constraints.html
+- **Gradle — Viewing Dependencies**: using `dependencies`, `dependencyInsight`, tree symbols, selection reasons, `--single-path`, `--all-variants`: https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html
+- **Gradle — Creating Dependency Configurations**: declarable/resolvable/consumable and inheritance: https://docs.gradle.org/current/userguide/declaring_configurations.html
+- **Gradle — Declaring Dependency Constraints**: constraints/BOMs, rich versions: https://docs.gradle.org/current/userguide/dependency_constraints.html
 - **Gradle — Declaring Versions and Ranges**: `strictly`, `prefer`, `reject`: https://docs.gradle.org/current/userguide/dependency_versions.html
-- **Gradle — How to Exclude Transitive Dependencies**: tác động từng path và rủi ro: https://docs.gradle.org/current/userguide/how_to_exclude_transitive_dependencies.html
-- **Gradle — Locking Versions**: dependency locking và `--write-locks`: https://docs.gradle.org/current/userguide/dependency_locking.html
-- **Gradle — Variants and Attributes**: lựa chọn artifact/variants: https://docs.gradle.org/current/userguide/variant_attributes.html
-- **Gradle — Using Resolution Rules**: force, substitutions và selection rules: https://docs.gradle.org/current/userguide/resolution_rules.html
-- **Gradle — Best Practices for Dependencies**: đổi cấu hình có chủ đích: https://docs.gradle.org/current/userguide/best_practices_dependencies.html
+- **Gradle — How to Exclude Transitive Dependencies**: per-path effects and risks: https://docs.gradle.org/current/userguide/how_to_exclude_transitive_dependencies.html
+- **Gradle — Locking Versions**: dependency locking and `--write-locks`: https://docs.gradle.org/current/userguide/dependency_locking.html
+- **Gradle — Variants and Attributes**: selecting artifacts/variants: https://docs.gradle.org/current/userguide/variant_attributes.html
+- **Gradle — Using Resolution Rules**: force, substitutions, and selection rules: https://docs.gradle.org/current/userguide/resolution_rules.html
+- **Gradle — Best Practices for Dependencies**: intentional configuration edits: https://docs.gradle.org/current/userguide/best_practices_dependencies.html
 
-**Kết luận:** Đừng sửa dependency chỉ vì thấy một version trong script hoặc một JAR trên máy. Hãy xác định đúng **project → configuration → requested paths → selected component/variant → selection reasons**, rồi chỉ thay điều cần thay và **đối chiếu before/after** cùng kiểm thử.
+**Conclusion:** Never edit a dependency solely because you saw a version in a script or a JAR on disk. Identify the exact **project → configuration → requested paths → selected component/variant → selection reasons**, change only what needs changing, and **compare before/after** alongside tests.

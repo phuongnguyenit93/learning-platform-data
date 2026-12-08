@@ -1,39 +1,39 @@
-# Kho cục bộ, kho từ xa và bộ nhớ đệm của công cụ build
+# Local Repositories, Remote Repositories, and Build Tool Caches
 
-Một dự án Java thường sử dụng nhiều thư viện bên ngoài. Thay vì tải từng file JAR và chép vào thư mục dự án, build tool phân giải dependency từ các **repository** (kho lưu trữ). Repository có thể nằm trên máy lập trình viên, trên máy chủ của tổ chức hoặc trên một dịch vụ công khai như Maven Central.
+A Java project typically uses many external libraries. Rather than downloading individual JAR files and copying them into the project directory, build tools resolve dependencies from **repositories**. A repository can reside on a developer's machine, on an organization's server, or on a public service such as Maven Central.
 
-Để build nhanh hơn và giảm việc tải lại cùng một dữ liệu, công cụ build còn sử dụng **cache** (bộ nhớ đệm). Cache có thể lưu metadata dependency, artifact đã tải, kết quả biến đổi artifact hoặc output của task build. Repository và cache đều có thể chứa file JAR, nhưng chúng có mục đích và vòng đời khác nhau.
+To speed up builds and reduce redundant downloads of the same data, build tools also use **caches**. A cache can store dependency metadata, downloaded artifacts, artifact transformation results, or build task outputs. Both repositories and caches can contain JAR files, but they have different purposes and lifecycles.
 
-Hiểu rõ sự khác biệt này giúp xử lý các tình huống thường gặp:
+Understanding this distinction helps resolve common situations:
 
-- Vì sao máy cá nhân build được khi mất mạng nhưng máy CI mới lại không build được?
-- Vì sao đã publish một JAR mới nhưng Gradle vẫn sử dụng version cũ?
-- Vì sao xóa thư mục `build/` không làm dependency được tải lại?
-- Vì sao `mavenLocal()` có thể khiến máy lập trình viên dùng một JAR cũ khác với JAR trên repository chung?
-- Khi nào nên dùng offline mode, refresh dependency hoặc xóa cache?
-- Làm thế nào để kiểm soát nguồn tải dependency, credential và tính toàn vẹn của artifact?
+- Why does a personal machine build successfully offline while a fresh CI machine fails to build?
+- Why does Gradle keep using an old version even after a new JAR has been published?
+- Why does deleting the `build/` directory not cause dependencies to be re-downloaded?
+- Why can `mavenLocal()` cause a developer's machine to use a stale JAR that differs from the shared repository?
+- When should you use offline mode, refresh dependencies, or clear the cache?
+- How do you control dependency download sources, credentials, and artifact integrity?
 
-## 1. Repository và cache là hai khái niệm khác nhau
+## 1. Repositories and Caches Are Two Different Concepts
 
-**Repository** là nơi lưu trữ và phân phối module/artifact cùng metadata. Build tool truy cập repository để tìm dependency theo tọa độ hoặc tên module, version, variant và các thông tin liên quan.
+A **repository** is a place for storing and distributing modules/artifacts along with metadata. Build tools access repositories to locate dependencies by coordinates or module name, version, variant, and related information.
 
-**Cache** là vùng lưu trữ cục bộ để tái sử dụng dữ liệu đã phân giải hoặc kết quả build. Cache giảm thời gian truy cập mạng và tránh thực hiện lại những công việc không cần thiết.
+A **cache** is a local storage area for reusing already resolved data or build results. Caches reduce network latency and avoid repeating unnecessary work.
 
-| Khái niệm | Mục đích | Ví dụ |
+| Concept | Purpose | Examples |
 |---|---|---|
-| Local repository | Kho artifact trên máy hoặc trong vùng lưu trữ cục bộ được công cụ quản lý | Maven `~/.m2/repository`; một Maven repository dạng file; `mavenLocal()` trong Gradle |
-| Remote repository | Kho artifact được truy cập qua mạng hoặc dịch vụ repository | Maven Central, Nexus, Artifactory, GitHub Packages |
-| Dependency cache | Lưu metadata và artifact đã phân giải để dùng lại | Gradle dependency cache; Maven local repository khi tải dependency từ remote |
-| Build cache | Lưu output của task build để tái sử dụng khi input tương đương | Gradle local/remote build cache |
-| Wrapper distribution cache | Lưu bản phân phối Gradle/Maven Wrapper đã tải | Gradle distributions trong Gradle User Home |
+| Local repository | An artifact repository on the machine or in tool-managed local storage | Maven `~/.m2/repository`; a file-based Maven repository; `mavenLocal()` in Gradle |
+| Remote repository | An artifact repository accessed over a network or repository service | Maven Central, Nexus, Artifactory, GitHub Packages |
+| Dependency cache | Stores resolved metadata and artifacts for reuse | Gradle dependency cache; Maven local repository when downloading dependencies from remote |
+| Build cache | Stores build task outputs for reuse when inputs are equivalent | Gradle local/remote build cache |
+| Wrapper distribution cache | Stores downloaded Gradle/Maven Wrapper distributions | Gradle distributions in Gradle User Home |
 
-Một repository có thể là local hoặc remote theo vị trí truy cập. Một cache thường nằm trên máy đang chạy build và có thể bị xóa, làm mới hoặc tái tạo. Không nên xem cache là nguồn phát hành chính thức của thư viện.
+A repository can be local or remote depending on its access location. A cache typically resides on the machine running the build and can be deleted, refreshed, or regenerated. A cache should not be treated as the official release source of a library.
 
-## 2. Luồng phân giải dependency tổng quát
+## 2. General Dependency Resolution Flow
 
-Khi build cần một dependency, công cụ build xác định module và version được yêu cầu, sau đó tìm metadata và artifact trong các nguồn đã cấu hình. Nếu dữ liệu đã có trong cache và còn hợp lệ theo chính sách cache, công cụ có thể dùng lại mà không cần tải lại.
+When a build requires a dependency, the build tool identifies the requested module and version, then searches for metadata and artifacts across configured sources. If the data is already present in the cache and still valid according to cache policy, the tool can reuse it without downloading again.
 
-Luồng khái quát:
+General flow:
 
 ```text
 Build script / POM
@@ -42,39 +42,39 @@ Build script / POM
 Dependency request
        |
        v
-Kiểm tra cache cục bộ
+Check local cache
        |
-       +---- Có dữ liệu hợp lệ ----> Dùng lại artifact/metadata
+       +---- Valid data exists ----> Reuse artifact/metadata
        |
-       +---- Thiếu hoặc cần refresh
+       +---- Missing or refresh needed
                      |
                      v
               Remote repository
                      |
                      v
-             Tải metadata/artifact
+             Download metadata/artifact
                      |
                      v
-               Lưu vào cache
+               Store in cache
                      |
                      v
-               Tiếp tục build
+               Continue build
 ```
 
-Đây là mô hình khái quát. Quy tắc lựa chọn repository, metadata, version, variant và thời hạn cache cụ thể phụ thuộc Maven hoặc Gradle cũng như cấu hình của dự án.
+This is a general model. Specific rules for selecting repositories, metadata, versions, variants, and cache lifetimes depend on Maven or Gradle as well as project configuration.
 
-## 3. Maven local repository
+## 3. Maven Local Repository
 
-Maven dùng local repository để lưu artifact và metadata mà Maven đã tải hoặc cài đặt. Vị trí mặc định thường là:
+Maven uses a local repository to store artifacts and metadata that Maven has downloaded or installed. The default location is usually:
 
 ```text
 Linux/macOS: ~/.m2/repository
 Windows:     %USERPROFILE%\.m2\repository
 ```
 
-Đường dẫn có thể thay đổi qua cấu hình `<localRepository>` trong `settings.xml`.
+The path can be changed via the `<localRepository>` setting in `settings.xml`.
 
-Ví dụ cấu trúc repository:
+Example repository structure:
 
 ```text
 ~/.m2/repository/
@@ -87,11 +87,11 @@ Ví dụ cấu trúc repository:
                 └── order-service-2.4.0.jar.sha1
 ```
 
-Các thành phần trong đường dẫn phản ánh `groupId`, `artifactId` và `version`. Repository có thể lưu thêm sources, Javadoc, checksum, metadata và những artifact classifier khác.
+Path components reflect `groupId`, `artifactId`, and `version`. The repository may also store sources, Javadoc, checksums, metadata, and artifacts with other classifiers.
 
-### 3.1. Maven tải dependency từ remote vào local repository
+### 3.1. Maven Downloads Dependencies from Remote to Local Repository
 
-Khi POM khai báo:
+When a POM declares:
 
 ```xml
 <dependency>
@@ -101,21 +101,21 @@ Khi POM khai báo:
 </dependency>
 ```
 
-Maven tìm module trong local repository và các remote repository được cấu hình. Nếu artifact chưa có trong local repository, Maven có thể tải từ remote repository phù hợp rồi lưu vào local repository để lần sau dùng lại.
+Maven searches for the module in the local repository and configured remote repositories. If the artifact is not yet in the local repository, Maven can download it from an appropriate remote repository and store it in the local repository for future reuse.
 
-Vì vậy, local repository Maven vừa đóng vai trò kho cục bộ cho artifact đã cài đặt, vừa là nơi cache dependency đã tải từ xa.
+Thus, Maven's local repository serves both as a local store for installed artifacts and as a cache for remotely downloaded dependencies.
 
-### 3.2. Cài artifact của project vào local repository
+### 3.2. Installing a Project Artifact into the Local Repository
 
-Lệnh:
+The command:
 
 ```bash
 mvn install
 ```
 
-thực hiện lifecycle tới phase `install`, trong đó artifact của project được cài vào local repository của người dùng. Project khác trên cùng máy có thể khai báo dependency tới tọa độ đó và sử dụng artifact đã cài.
+executes the lifecycle up to the `install` phase, during which the project's artifact is installed into the user's local repository. Other projects on the same machine can declare a dependency on those coordinates and use the installed artifact.
 
-Ví dụ module:
+Example module:
 
 ```xml
 <groupId>com.example</groupId>
@@ -123,17 +123,17 @@ Ví dụ module:
 <version>1.0.0-SNAPSHOT</version>
 ```
 
-Sau khi chạy `mvn install`, artifact có thể xuất hiện trong:
+After running `mvn install`, the artifact may appear in:
 
 ```text
 ~/.m2/repository/com/example/reporting-library/1.0.0-SNAPSHOT/
 ```
 
-`install` chỉ cài vào local repository của môi trường hiện tại. Nó không publish lên server chung và không làm cho các máy khác tự nhìn thấy artifact.
+`install` only installs into the current environment's local repository. It does not publish to a shared server and does not make the artifact automatically visible to other machines.
 
-### 3.3. Cài một file JAR bên ngoài vào local repository
+### 3.3. Installing an External JAR File into the Local Repository
 
-Trong trường hợp cần đưa một JAR không có trong repository vào Maven local repository, có thể dùng `maven-install-plugin:install-file` với tọa độ phù hợp:
+When you need to place a JAR that is not in any repository into the Maven local repository, you can use `maven-install-plugin:install-file` with appropriate coordinates:
 
 ```bash
 mvn install:install-file \
@@ -144,22 +144,22 @@ mvn install:install-file \
   -Dpackaging=jar
 ```
 
-Lệnh này tạo/cài metadata và artifact theo tọa độ đã cung cấp. Nếu không có POM gốc hoặc metadata dependency chính xác, Maven không thể tự suy ra toàn bộ dependency bắc cầu của JAR đó. Cần quản lý dependency bổ sung và nguồn gốc artifact một cách rõ ràng.
+This command creates/installs metadata and the artifact under the provided coordinates. Without the original POM or accurate dependency metadata, Maven cannot automatically infer all transitive dependencies of that JAR. Additional dependencies and artifact provenance must be managed explicitly.
 
-Không nên dùng local repository như một cách phân phối lâu dài cho cả nhóm. Nếu nhiều project hoặc nhiều máy cần artifact, hãy publish lên repository chung có quản lý version và quyền truy cập.
+Do not use the local repository as a long-term distribution method for an entire team. If multiple projects or machines need an artifact, publish it to a shared repository with version and access management.
 
-## 4. Maven remote repository
+## 4. Maven Remote Repositories
 
-Remote repository là kho artifact được truy cập qua mạng, thường dùng giao thức HTTPS. Các nguồn phổ biến:
+A remote repository is an artifact repository accessed over a network, typically using HTTPS. Common sources:
 
-- Maven Central cho thư viện công khai.
-- Repository nội bộ của tổ chức.
-- Repository do Nexus hoặc Artifactory quản lý.
-- Repository của nền tảng lưu trữ package.
+- Maven Central for public libraries.
+- An organization's internal repository.
+- Repositories managed by Nexus or Artifactory.
+- Package hosting platform repositories.
 
-Maven có thể lấy dependency từ nhiều remote repository. Project có thể khai báo repository trong POM; người dùng hoặc tổ chức cũng có thể cấu hình repository và mirror qua `settings.xml`.
+Maven can retrieve dependencies from multiple remote repositories. Projects can declare repositories in the POM; users or organizations can also configure repositories and mirrors via `settings.xml`.
 
-### 4.1. Khai báo repository trong POM
+### 4.1. Declaring Repositories in the POM
 
 ```xml
 <repositories>
@@ -176,15 +176,15 @@ Maven có thể lấy dependency từ nhiều remote repository. Project có th�
 </repositories>
 ```
 
-`id` là định danh repository trong cấu hình Maven. `url` là địa chỉ kho. `releases` và `snapshots` cho phép cấu hình repository có phục vụ loại version tương ứng hay không.
+`id` is the repository identifier in Maven configuration. `url` is the repository address. `releases` and `snapshots` configure whether the repository serves the corresponding version types.
 
-Thông thường, repository release không nên cho phép snapshot. Tách kho release và snapshot giúp kiểm soát việc phát hành ổn định và artifact đang phát triển.
+Typically, a release repository should not allow snapshots. Separating release and snapshot repositories helps control stable releases and in-development artifacts.
 
-### 4.2. Repository cho Maven plugin
+### 4.2. Repositories for Maven Plugins
 
-Maven có khái niệm `pluginRepositories` riêng để phân giải plugin build. Dependency của ứng dụng và plugin dùng các cấu hình repository tương ứng.
+Maven has a separate `pluginRepositories` concept for resolving build plugins. Application dependencies and plugins use their respective repository configurations.
 
-Ví dụ:
+Example:
 
 ```xml
 <pluginRepositories>
@@ -195,23 +195,23 @@ Ví dụ:
 </pluginRepositories>
 ```
 
-Không nên giả định một cấu hình repository dependency luôn thay thế mọi cấu hình plugin repository trong mọi trường hợp. Khi lỗi tải plugin Maven, hãy kiểm tra phần repository dành cho plugin và mirror trong `settings.xml`.
+Do not assume a dependency repository configuration always replaces all plugin repository configurations in every case. When Maven plugin downloads fail, check the plugin repository section and mirrors in `settings.xml`.
 
-## 5. Maven `settings.xml`, mirror và credential
+## 5. Maven `settings.xml`, Mirrors, and Credentials
 
-`settings.xml` chứa cấu hình theo người dùng hoặc môi trường Maven, chẳng hạn local repository, mirror, proxy, server credentials và profile. File thường nằm tại:
+`settings.xml` contains per-user or per-environment Maven configuration, such as local repository location, mirrors, proxies, server credentials, and profiles. The file is typically located at:
 
 ```text
 ~/.m2/settings.xml
 ```
 
-Trên Windows:
+On Windows:
 
 ```text
 %USERPROFILE%\.m2\settings.xml
 ```
 
-Có thể cấu hình mirror để chuyển mọi yêu cầu repository qua một repository manager nội bộ:
+You can configure a mirror to route all repository requests through an internal repository manager:
 
 ```xml
 <settings>
@@ -225,11 +225,11 @@ Có thể cấu hình mirror để chuyển mọi yêu cầu repository qua mộ
 </settings>
 ```
 
-`mirrorOf` xác định repository nào được thay thế bởi mirror. Giá trị `*` có nghĩa mirror áp dụng cho tất cả repository phù hợp. Tổ chức có thể dùng mirror để kiểm soát nguồn tải, cache dependency tập trung và áp dụng chính sách bảo mật.
+`mirrorOf` specifies which repositories are replaced by the mirror. The value `*` means the mirror applies to all matching repositories. Organizations can use mirrors to control download sources, centralize dependency caching, and enforce security policies.
 
-### 5.1. Credential trong Maven settings
+### 5.1. Credentials in Maven Settings
 
-Credential nên được cấu hình trong `settings.xml` theo `id` khớp với repository hoặc mirror cần xác thực:
+Credentials should be configured in `settings.xml` using an `id` matching the repository or mirror requiring authentication:
 
 ```xml
 <settings>
@@ -243,13 +243,13 @@ Credential nên được cấu hình trong `settings.xml` theo `id` khớp với
 </settings>
 ```
 
-Ví dụ dùng environment variable để minh họa việc lấy credential từ môi trường. Cần bảo đảm biến môi trường được cấp an toàn và không in giá trị ra log. Maven hỗ trợ password encryption, nhưng cơ chế mã hóa Maven không thay thế một secret manager hoặc chính sách bảo vệ máy người dùng.
+The example uses environment variables to illustrate retrieving credentials from the environment. Ensure environment variables are provided securely and not printed to logs. Maven supports password encryption, but Maven's encryption mechanism does not replace a secret manager or workstation security policies.
 
-Không commit credential thật vào POM hoặc `settings.xml` được chia sẻ. Với CI, nên dùng secret store của nền tảng và tạo file settings tạm hoặc truyền cấu hình phù hợp trong job.
+Do not commit real credentials into a POM or shared `settings.xml`. For CI, use the platform's secret store and generate a temporary settings file or pass appropriate configuration within the job.
 
-### 5.2. Proxy
+### 5.2. Proxies
 
-Nếu môi trường cần proxy để truy cập repository, Maven có thể cấu hình proxy trong `settings.xml`:
+If an environment requires a proxy to access repositories, Maven can configure the proxy in `settings.xml`:
 
 ```xml
 <settings>
@@ -266,13 +266,13 @@ Nếu môi trường cần proxy để truy cập repository, Maven có thể c�
 </settings>
 ```
 
-Thông tin proxy ở ví dụ là placeholder. Nếu proxy yêu cầu xác thực, credential cũng phải được bảo vệ như các credential repository.
+The proxy information in the example is a placeholder. If the proxy requires authentication, credentials must also be protected just like repository credentials.
 
-## 6. Gradle repositories
+## 6. Gradle Repositories
 
-Gradle khai báo nơi tìm dependency trong `repositories {}` hoặc trong dependency resolution management ở `settings.gradle`.
+Gradle declares where to look for dependencies in `repositories {}` or in dependency resolution management in `settings.gradle`.
 
-Ví dụ trong `build.gradle`:
+Example in `build.gradle`:
 
 ```groovy
 repositories {
@@ -285,11 +285,11 @@ repositories {
 }
 ```
 
-Gradle sẽ dùng các repository được cấu hình để phân giải module. Thứ tự khai báo có ý nghĩa: khi một module được tìm thấy trong repository, Gradle gắn kết việc phân giải module đó với repository tương ứng và tìm artifact của module từ cùng nguồn theo metadata. Không nên dựa vào việc Gradle sẽ lấy metadata từ một repository rồi tùy ý lấy JAR từ repository khác.
+Gradle uses configured repositories to resolve modules. Declaration order matters: when a module is found in a repository, Gradle binds the resolution of that module to the corresponding repository and looks up the module's artifacts from the same source according to metadata. Do not rely on Gradle taking metadata from one repository and arbitrarily fetching the JAR from another.
 
-### 6.1. Khai báo repository tập trung trong settings
+### 6.1. Centralizing Repository Declarations in Settings
 
-Với dự án nhiều project, có thể quản lý repository dependency tập trung ở `settings.gradle`:
+For multi-project builds, dependency repositories can be centrally managed in `settings.gradle`:
 
 ```groovy
 dependencyResolutionManagement {
@@ -305,13 +305,13 @@ dependencyResolutionManagement {
 }
 ```
 
-`FAIL_ON_PROJECT_REPOS` yêu cầu project không tự khai báo repository riêng, giúp tổ chức kiểm soát nguồn dependency tập trung. Gradle còn có các chế độ repository management khác; chọn chế độ tùy chính sách của build.
+`FAIL_ON_PROJECT_REPOS` forbids projects from declaring their own repositories, helping organizations centrally control dependency sources. Gradle also offers other repository management modes; choose a mode based on build policy.
 
-`pluginManagement { repositories { ... } }` trong settings là cấu hình repository để phân giải Gradle plugins. Nó khác với `dependencyResolutionManagement` dành cho dependency của project. Khi plugin không tải được, cần kiểm tra `pluginManagement` thay vì chỉ xem `repositories` trong build script.
+`pluginManagement { repositories { ... } }` in settings configures repositories for resolving Gradle plugins. It is separate from `dependencyResolutionManagement` for project dependencies. When a plugin fails to download, check `pluginManagement` rather than looking only at `repositories` in the build script.
 
-### 6.2. Dùng `mavenLocal()` trong Gradle
+### 6.2. Using `mavenLocal()` in Gradle
 
-Gradle có thể đọc Maven local repository bằng:
+Gradle can read the Maven local repository via:
 
 ```groovy
 repositories {
@@ -320,105 +320,105 @@ repositories {
 }
 ```
 
-`mavenLocal()` trỏ tới local Maven repository của người dùng, thường là `~/.m2/repository`. Đây là cách hữu ích khi phát triển hai project độc lập và muốn thử một thư viện vừa `mvn install` vào local repository.
+`mavenLocal()` points to the user's local Maven repository, typically `~/.m2/repository`. This is useful when developing two independent projects and wanting to test a library just installed via `mvn install` into the local repository.
 
-Tuy nhiên, `mavenLocal()` có thể làm build phụ thuộc vào trạng thái riêng trên máy. Một artifact cũ đã được cài cục bộ có thể được chọn thay cho artifact mới trên repository chung, khiến kết quả build khác nhau giữa máy cá nhân và CI.
+However, `mavenLocal()` can make builds depend on machine-specific state. An older locally installed artifact might be selected over a newer artifact in the shared repository, causing build results to differ between personal machines and CI.
 
-Chỉ nên dùng `mavenLocal()` khi có mục đích phát triển cụ thể. Với build CI và build cần tái lập, nên ưu tiên repository có version rõ ràng và nguồn phát hành dùng chung.
+Use `mavenLocal()` only for specific development purposes. For CI builds and builds requiring reproducibility, prefer repositories with explicit versions and shared release sources.
 
-## 7. Gradle dependency cache
+## 7. Gradle Dependency Cache
 
-Gradle có dependency cache riêng, thường nằm dưới Gradle User Home:
+Gradle has its own dependency cache, usually located under Gradle User Home:
 
 ```text
 Linux/macOS: ~/.gradle/caches/
 Windows:     %USERPROFILE%\.gradle\caches\
 ```
 
-Một số dữ liệu liên quan đến dependency được lưu trong vùng như:
+Some dependency-related data is stored in areas such as:
 
 ```text
 ~/.gradle/caches/modules-2/
 ```
 
-Dependency cache có thể lưu:
+The dependency cache may store:
 
-- Metadata module và thông tin repository.
-- Kết quả phân giải version.
-- Artifact đã tải.
-- Thông tin về dependency graph.
-- Các dữ liệu cần thiết để tái sử dụng kết quả phân giải.
+- Module metadata and repository information.
+- Version resolution results.
+- Downloaded artifacts.
+- Dependency graph information.
+- Data needed to reuse resolution results.
 
-Đường dẫn và cấu trúc nội bộ có thể thay đổi theo phiên bản Gradle; không nên dựa vào tên thư mục nội bộ như một API ổn định.
+Internal paths and structures can change between Gradle versions; do not rely on internal directory names as a stable API.
 
-### 7.1. Dependency cache không phải thư mục output của project
+### 7.1. The Dependency Cache Is Not the Project Output Directory
 
-Gradle project thường có thư mục `.gradle/` riêng chứa trạng thái build của project, còn `build/` chứa output của các task. Gradle User Home chứa cache dùng chung giữa các build của cùng người dùng.
+A Gradle project usually has its own `.gradle/` directory containing project build state, while `build/` contains task outputs. Gradle User Home contains caches shared across builds for the same user.
 
-| Vị trí | Vai trò thường gặp |
+| Location | Typical Role |
 |---|---|
-| `<project>/.gradle/` | Trạng thái và dữ liệu build cục bộ của project |
-| `<project>/build/` | Class file, resource, archive và output task |
-| `GRADLE_USER_HOME/caches/` | Dependency cache, build cache cục bộ và dữ liệu cache khác |
-| `GRADLE_USER_HOME/wrapper/dists/` | Gradle distributions đã tải qua Wrapper |
+| `<project>/.gradle/` | Project-local build state and data |
+| `<project>/build/` | Class files, resources, archives, and task outputs |
+| `GRADLE_USER_HOME/caches/` | Dependency cache, local build cache, and other cache data |
+| `GRADLE_USER_HOME/wrapper/dists/` | Gradle distributions downloaded via the Wrapper |
 
-Xóa `build/` không đồng nghĩa xóa dependency cache. Chạy `clean` thường chỉ xóa output build của project, không xóa toàn bộ dependency đã tải.
+Deleting `build/` is not the same as deleting the dependency cache. Running `clean` typically deletes only the project's build outputs, not all downloaded dependencies.
 
-### 7.2. Gradle dùng cache khi nào?
+### 7.2. When Does Gradle Use the Cache?
 
-Khi một dependency đã được phân giải và artifact còn trong cache, Gradle có thể sử dụng lại mà không tải lại toàn bộ dữ liệu. Với version cố định và metadata còn hợp lệ, việc này giúp build nhanh hơn và có thể cho phép build offline.
+When a dependency has been resolved and the artifact is in the cache, Gradle can reuse it without re-downloading all the data. With fixed versions and valid metadata, this speeds up builds and can enable offline builds.
 
-Với dynamic version như `1.+`, hoặc changing module như snapshot/chưa ổn định, Gradle cần chính sách cache để xác định khi nào kiểm tra lại repository. Thời hạn cache mặc định có thể thay đổi theo loại dependency và cấu hình; không nên dựa vào cache để bảo đảm luôn nhận được bản mới nhất ngay lập tức.
+With dynamic versions like `1.+`, or changing modules such as snapshots/unstable versions, Gradle needs a cache policy to determine when to check the repository again. Default cache durations can vary by dependency type and configuration; do not rely on the cache to guarantee always receiving the newest build immediately.
 
-## 8. Gradle dependency cache và Gradle build cache khác nhau
+## 8. Gradle Dependency Cache vs. Gradle Build Cache
 
-Hai loại cache này thường bị nhầm vì đều nằm trong Gradle User Home.
+These two caches are often confused because both reside inside Gradle User Home.
 
-**Dependency cache** lưu thông tin phân giải dependency và artifact từ repository.
+The **dependency cache** stores dependency resolution information and artifacts from repositories.
 
-**Build cache** lưu output của task build có thể tái sử dụng dựa trên input và cache key.
+The **build cache** stores reusable build task outputs based on inputs and cache keys.
 
-| Đặc điểm | Dependency cache | Build cache |
+| Characteristic | Dependency Cache | Build Cache |
 |---|---|---|
-| Lưu gì? | Metadata dependency và artifact đã tải | Output của task build có thể cache |
-| Dùng để làm gì? | Tránh tải/phân giải dependency lặp lại | Tránh thực hiện lại task khi input tương đương |
-| Nguồn dữ liệu | Repository và dependency resolution | Task output từ build trước hoặc remote build cache |
-| Cấu hình thường gặp | `repositories`, dependency cache policy | `buildCache`, `outputs.cacheIf`, task input/output |
-| Ví dụ | JAR của Jackson đã tải | Output của task compile hoặc code generation đủ điều kiện cache |
+| What does it store? | Dependency metadata and downloaded artifacts | Cacheable build task outputs |
+| What is it used for? | Avoiding repeated dependency downloads/resolution | Avoiding re-running tasks when inputs are equivalent |
+| Data source | Repositories and dependency resolution | Task outputs from previous builds or a remote build cache |
+| Common configuration | `repositories`, dependency cache policy | `buildCache`, `outputs.cacheIf`, task inputs/outputs |
+| Example | Downloaded Jackson JAR | Output of a compile task or cacheable code generation task |
 
-Một task có thể không cần chạy lại vì output còn up-to-date ngay trong project, hoặc output được khôi phục từ build cache. Điều đó khác với việc Gradle dùng JAR đã tải từ dependency cache.
+A task may not need to run again because outputs are still up-to-date within the project, or because outputs were restored from the build cache. That is different from Gradle using a downloaded JAR from the dependency cache.
 
-Ví dụ bật build cache:
+Example of enabling the build cache:
 
 ```bash
 ./gradlew build --build-cache
 ```
 
-Build cache cần task có input/output được khai báo đúng và task có thể cache an toàn. Không phải mọi task đều có thể hoặc nên được cache, đặc biệt task có tác dụng phụ bên ngoài hoặc output phụ thuộc trạng thái không được khai báo.
+The build cache requires tasks to have properly declared inputs/outputs and to be safely cacheable. Not every task can or should be cached, especially tasks with external side effects or outputs depending on undeclared state.
 
-## 9. Gradle Wrapper distribution cache
+## 9. Gradle Wrapper Distribution Cache
 
-Gradle Wrapper tải bản phân phối Gradle được khai báo trong:
+The Gradle Wrapper downloads the Gradle distribution declared in:
 
 ```text
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Ví dụ:
+Example:
 
 ```properties
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.5-bin.zip
 ```
 
-Bản phân phối đã tải được lưu trong Gradle User Home, thường ở `wrapper/dists/`. Đây là cache của chính Gradle distribution, không phải dependency cache của project.
+The downloaded distribution is stored in Gradle User Home, typically under `wrapper/dists/`. This is the cache for the Gradle distribution itself, not the project's dependency cache.
 
-Nếu build mới chạy được trên máy cá nhân nhưng máy CI phải tải Gradle trước, có thể đơn giản là máy CI chưa có distribution trong cache. Khi mạng không có sẵn và distribution chưa được cache, Wrapper không thể tự tạo ra bản phân phối cần thiết.
+If a build runs on a personal machine while a CI machine has to download Gradle first, the CI machine may simply not have the distribution in its cache yet. When the network is unavailable and the distribution is not cached, the Wrapper cannot synthesize the required distribution on its own.
 
-## 10. Cache policy, dynamic version và changing module
+## 10. Cache Policy, Dynamic Versions, and Changing Modules
 
-### 10.1. Version cố định
+### 10.1. Fixed Versions
 
-Khai báo version cụ thể giúp dependency resolution ổn định hơn:
+Declaring specific versions makes dependency resolution more stable:
 
 ```groovy
 dependencies {
@@ -426,11 +426,11 @@ dependencies {
 }
 ```
 
-Với version cố định, build yêu cầu đúng version `1.4.2`. Nếu artifact trên repository bị thay thế bằng nội dung khác nhưng giữ nguyên version, đó là hành vi không tốt của repository và có thể làm build không tái lập. Release artifact nên được xem là bất biến.
+With a fixed version, the build requests the exact version `1.4.2`. If the artifact in the repository is replaced with different contents while keeping the same version, that is poor repository behavior and can break build reproducibility. Release artifacts should be treated as immutable.
 
-### 10.2. Dynamic version
+### 10.2. Dynamic Versions
 
-Ví dụ dynamic version trong Gradle:
+Example of a dynamic version in Gradle:
 
 ```groovy
 dependencies {
@@ -438,15 +438,15 @@ dependencies {
 }
 ```
 
-Gradle cần tra metadata để chọn version phù hợp với dynamic selector. Kết quả có thể thay đổi theo thời gian khi repository xuất hiện version mới. Cache dynamic version giúp tránh truy vấn repository ở mọi lần build, nhưng cũng có nghĩa build có thể tiếp tục dùng kết quả cũ trong thời gian cache còn hiệu lực.
+Gradle needs to inspect metadata to select a version matching the dynamic selector. The result can change over time when new versions appear in the repository. Caching dynamic versions avoids querying the repository on every build, but it also means builds may continue using an older result while the cache remains valid.
 
-Với ứng dụng cần build tái lập, nên ưu tiên version cụ thể hoặc dùng dependency locking/constraints để kiểm soát kết quả.
+For applications requiring reproducible builds, prefer explicit versions or use dependency locking/constraints to control outcomes.
 
-### 10.3. Changing module và SNAPSHOT
+### 10.3. Changing Modules and SNAPSHOTs
 
-Một changing module có thể được cập nhật nội dung trong khi version string không đổi. Ví dụ Maven `1.0-SNAPSHOT` thường trỏ tới snapshot build mới nhất của dòng version đó. Repository dùng metadata snapshot để ánh xạ version `1.0-SNAPSHOT` tới artifact timestamped cụ thể.
+A changing module can have its contents updated while the version string remains unchanged. For instance, Maven's `1.0-SNAPSHOT` typically points to the latest snapshot build of that version line. Repositories use snapshot metadata to map `1.0-SNAPSHOT` to a specific timestamped artifact.
 
-Gradle có thể đánh dấu dependency là changing:
+Gradle can mark a dependency as changing:
 
 ```groovy
 dependencies {
@@ -456,19 +456,19 @@ dependencies {
 }
 ```
 
-Với changing module, Gradle áp dụng cache policy cho việc kiểm tra nội dung/metadata mới. Nếu cần cập nhật sớm, có thể dùng `--refresh-dependencies`, nhưng không nên biến mọi build thành việc tải lại mọi artifact.
+For changing modules, Gradle applies cache policies to check for updated contents/metadata. If an early update is needed, `--refresh-dependencies` can be used, though you should not turn every build into re-downloading all artifacts.
 
-Maven có chính sách update cho snapshot trong repository và local metadata. Có thể dùng `-U` để yêu cầu Maven kiểm tra snapshot cập nhật và một số artifact release còn thiếu theo quy tắc Maven:
+Maven has update policies for snapshots in repositories and local metadata. You can use `-U` to instruct Maven to check for updated snapshots and certain missing release artifacts according to Maven rules:
 
 ```bash
 mvn -U verify
 ```
 
-### 10.4. Thời hạn cache của Gradle
+### 10.4. Gradle Cache Expiration
 
-Gradle có thời gian cache mặc định cho dynamic versions và changing modules; có thể điều chỉnh bằng `resolutionStrategy.cacheDynamicVersionsFor(...)` và `cacheChangingModulesFor(...)`.
+Gradle has default cache durations for dynamic versions and changing modules; these can be adjusted with `resolutionStrategy.cacheDynamicVersionsFor(...)` and `cacheChangingModulesFor(...)`.
 
-Ví dụ:
+Example:
 
 ```groovy
 configurations.configureEach {
@@ -479,78 +479,78 @@ configurations.configureEach {
 }
 ```
 
-Ví dụ trên rút ngắn thời hạn cache để minh họa. Không nên đặt TTL quá thấp nếu không có nhu cầu, vì build sẽ truy cập repository thường xuyên hơn. Với dependency release bất biến, dùng version cố định vẫn là lựa chọn dễ kiểm soát hơn dynamic version.
+The example above shortens cache lifetimes for illustration. Do not set TTLs too low unnecessarily, as builds will query repositories more frequently. For immutable release dependencies, using fixed versions remains easier to control than dynamic versions.
 
-## 11. Offline mode
+## 11. Offline Mode
 
-Offline mode yêu cầu build tool không truy cập repository mạng và chỉ dùng dữ liệu đã có sẵn ở local/cache.
+Offline mode instructs the build tool not to access network repositories and to use only data already available locally/in caches.
 
-### 11.1. Gradle offline
+### 11.1. Gradle Offline
 
 ```bash
 ./gradlew build --offline
 ```
 
-Nếu tất cả dependency cần thiết đã có trong Gradle dependency cache và các task không cần tài nguyên mạng khác, build có thể hoàn tất. Nếu thiếu một artifact hoặc metadata cần thiết, Gradle báo lỗi vì không thể tải thêm.
+If all required dependencies are already in the Gradle dependency cache and tasks require no other network resources, the build can complete. If a needed artifact or metadata is missing, Gradle reports an error because it cannot download more.
 
-Offline mode không có nghĩa mọi task đều không sử dụng mạng. Một custom task có thể tự gọi HTTP client hoặc chạy lệnh tải file. `--offline` điều khiển dependency resolution của Gradle; nó không tự chặn mọi kết nối mạng do logic tùy chỉnh thực hiện.
+Offline mode does not mean every task avoids the network. A custom task might make its own HTTP client call or run a download command. `--offline` controls Gradle's dependency resolution; it does not automatically block network connections made by custom logic.
 
-### 11.2. Maven offline
+### 11.2. Maven Offline
 
 ```bash
 mvn -o verify
 ```
 
-Maven chỉ dùng các artifact/plugin có sẵn trong local repository. Nếu một plugin hoặc dependency chưa được tải, build sẽ thất bại.
+Maven uses only artifacts/plugins already present in the local repository. If a plugin or dependency has not been downloaded yet, the build fails.
 
-### 11.3. Khi nào dùng offline mode?
+### 11.3. When to Use Offline Mode?
 
-Offline mode hữu ích khi:
+Offline mode is useful when:
 
-- Làm việc trên máy bay hoặc môi trường mạng bị giới hạn.
-- Xác nhận một build có thể tái sử dụng cache đã chuẩn bị.
-- CI có bước tải dependency riêng và bước build sau cần chạy không truy cập mạng.
-- Điều tra một lỗi phụ thuộc vào repository từ xa.
+- Working on a plane or in a network-restricted environment.
+- Verifying that a build can reuse a prepared cache.
+- CI has a separate dependency download step and a subsequent build step must run without network access.
+- Investigating an issue that depends on a remote repository.
 
-Không nên dùng offline mode như giải pháp mặc định để che lỗi repository. Nếu build thất bại vì thiếu artifact, cần chuẩn bị cache hoặc cấu hình repository phù hợp.
+Do not use offline mode as a default workaround to hide repository errors. If a build fails due to missing artifacts, prepare the cache or fix the repository configuration.
 
-## 12. Làm mới dependency cache
+## 12. Refreshing the Dependency Cache
 
 ### 12.1. Gradle `--refresh-dependencies`
 
-Khi nghi ngờ metadata hoặc artifact đã cache không còn phù hợp, có thể chạy:
+When suspecting cached metadata or artifacts are stale, you can run:
 
 ```bash
 ./gradlew build --refresh-dependencies
 ```
 
-Tùy chọn này yêu cầu Gradle làm mới trạng thái phân giải dependency. Nó không có nghĩa mọi JAR sẽ luôn bị tải lại từ đầu; Gradle có thể kiểm tra metadata/checksum và tái sử dụng artifact nếu nội dung không thay đổi.
+This option instructs Gradle to refresh dependency resolution state. It does not mean every JAR will always be re-downloaded from scratch; Gradle can check metadata/checksums and reuse artifacts if contents have not changed.
 
-Đây là lựa chọn đầu tiên khi cần kiểm tra cập nhật dependency mà không muốn xóa toàn bộ Gradle User Home.
+This is the first option when you need to check for dependency updates without deleting the entire Gradle User Home.
 
 ### 12.2. Maven `-U`
 
-Với Maven:
+With Maven:
 
 ```bash
 mvn -U verify
 ```
 
-`-U` yêu cầu kiểm tra cập nhật snapshot và các release bị thiếu theo quy tắc của Maven. Nó không phải lệnh xóa toàn bộ local repository.
+`-U` forces checking for snapshot updates and missing releases according to Maven's rules. It is not a command to delete the entire local repository.
 
-### 12.3. Xóa cache khi nào?
+### 12.3. When Should You Delete the Cache?
 
-Chỉ cân nhắc xóa cache khi có bằng chứng cache bị hỏng, dữ liệu không nhất quán hoặc cách làm mới thông thường không giải quyết được. Xóa cache có thể khiến lần build sau tải lại rất nhiều artifact, làm mất dữ liệu dùng chung của các project khác và tăng thời gian build.
+Consider deleting a cache only when there is evidence of cache corruption, inconsistent data, or when normal refresh methods fail to resolve the issue. Clearing a cache can force the next build to re-download many artifacts, wipe shared data used by other projects, and increase build times.
 
-Với Maven, local repository thường chứa cả artifact do người dùng `install` và dependency đã tải. Xóa toàn bộ `~/.m2/repository` có thể làm mất các module nội bộ chưa publish lên remote.
+With Maven, the local repository often contains both artifacts installed via `install` and downloaded dependencies. Deleting all of `~/.m2/repository` can wipe internal modules not yet published to a remote.
 
-Với Gradle, xóa toàn bộ `~/.gradle/caches` có thể làm mất dependency cache và build cache. Nên đóng Gradle daemon/build trước khi thực hiện thao tác quản trị cache và chỉ xóa vùng thực sự cần thiết.
+With Gradle, deleting all of `~/.gradle/caches` can remove both the dependency cache and the build cache. Stop the Gradle daemon/builds before performing cache maintenance and delete only the specific area necessary.
 
-## 13. Repository order và nguồn dependency
+## 13. Repository Order and Dependency Sources
 
-Khi một build khai báo nhiều repository, thứ tự và phạm vi repository có thể ảnh hưởng kết quả phân giải.
+When a build declares multiple repositories, repository order and scope can affect resolution outcomes.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 repositories {
@@ -562,13 +562,13 @@ repositories {
 }
 ```
 
-Nếu một module được tìm thấy trong repository đầu tiên, Gradle gắn việc phân giải module đó với repository này. Không nên trông đợi Gradle lấy metadata từ repository công ty nhưng lấy artifact từ Maven Central khi repository đầu tiên thiếu file. Repository manager nội bộ nên proxy hoặc lưu đầy đủ artifact mà nó công bố.
+If a module is found in the first repository, Gradle binds resolution of that module to that repository. Do not expect Gradle to fetch metadata from the company repository and then take the artifact from Maven Central if the first repository is missing a file. An internal repository manager should proxy or store the complete artifacts it exposes.
 
-Với Maven, thứ tự repository và mirror cũng ảnh hưởng nơi tìm artifact. Trong tổ chức, thường nên cấu hình một mirror/group repository tập trung để kiểm soát nguồn tải thay vì để từng project tự thêm nhiều nguồn không đồng nhất.
+In Maven, repository order and mirrors also affect where artifacts are searched. In organizations, it is usually better to configure a centralized mirror/group repository to control download sources rather than letting individual projects add heterogeneous sources.
 
-### 13.1. Giới hạn nội dung repository trong Gradle
+### 13.1. Restricting Repository Content in Gradle
 
-Gradle cho phép giới hạn group hoặc module được tìm trong repository cụ thể:
+Gradle allows restricting which groups or modules are searched in a specific repository:
 
 ```groovy
 repositories {
@@ -584,13 +584,13 @@ repositories {
 }
 ```
 
-Ví dụ này giới hạn repository nội bộ cho group `com.example` và các group con theo regex. Điều này giúp tránh việc một repository không đáng tin cậy cung cấp một module trùng tọa độ với module nội bộ.
+This example limits the internal repository to the `com.example` group and its subgroups via regex. This prevents an untrusted repository from serving a module with coordinates colliding with an internal module.
 
-Với module quan trọng, có thể dùng exclusive content để chỉ định repository duy nhất được phép cung cấp group/module đó. Cấu hình cụ thể cần được thiết kế nhất quán ở cấp settings/project theo chính sách repository của build.
+For critical modules, exclusive content can be used to designate the sole repository allowed to serve that group/module. Specific configuration should be designed consistently at the settings/project level according to build repository policy.
 
-### 13.2. Repository nội bộ như proxy/cache tập trung
+### 13.2. Internal Repositories as a Centralized Proxy/Cache
 
-Repository manager như Nexus hoặc Artifactory có thể hoạt động như một nhóm repository:
+A repository manager like Nexus or Artifactory can act as a repository group:
 
 ```text
 Gradle/Maven build
@@ -607,39 +607,39 @@ Company repository manager
        +---- Proxy external repositories
 ```
 
-Lợi ích:
+Benefits:
 
-- Kiểm soát nguồn dependency mà build được phép sử dụng.
-- Cache artifact bên ngoài để giảm tải mạng và tăng tốc build.
-- Lưu trữ release nội bộ ở một địa chỉ dùng chung.
-- Quản lý quyền publish và quyền download.
-- Áp dụng chính sách quét lỗ hổng, giấy phép và retention.
-- Giảm phụ thuộc vào trạng thái local repository của từng máy.
+- Controls which dependency sources builds are allowed to use.
+- Caches external artifacts to reduce network load and speed up builds.
+- Hosts internal releases at a shared location.
+- Manages publish and download permissions.
+- Enforces vulnerability scanning, licensing, and retention policies.
+- Reduces reliance on per-machine local repository state.
 
-## 14. Release và Snapshot repository
+## 14. Release and Snapshot Repositories
 
-Một tổ chức thường tách artifact phát hành ổn định và artifact đang phát triển.
+Organizations typically separate stable release artifacts from in-development artifacts.
 
-| Loại | Đặc điểm | Ví dụ version |
+| Type | Characteristics | Version Examples |
 |---|---|---|
-| Release | Artifact được xem là bất biến sau khi phát hành | `1.4.2`, `2.0.0` |
-| Snapshot | Artifact có thể được cập nhật trong cùng dòng version phát triển | `1.5.0-SNAPSHOT` |
+| Release | Artifacts treated as immutable after release | `1.4.2`, `2.0.0` |
+| Snapshot | Artifacts that can be updated within the same development version line | `1.5.0-SNAPSHOT` |
 
-Maven thường phân biệt snapshot và release trong repository policy. Snapshot metadata có thể ánh xạ version base như `1.5.0-SNAPSHOT` sang một artifact timestamped cụ thể. Điều này cho phép nhiều lần publish snapshot mà không phải tạo version release mới cho mỗi lần thử nghiệm.
+Maven typically distinguishes snapshots and releases in repository policies. Snapshot metadata can map a base version like `1.5.0-SNAPSHOT` to a specific timestamped artifact. This permits multiple snapshot publishes without creating a new release version for each test iteration.
 
-Release repository nên từ chối ghi đè artifact cùng tọa độ/version. Nếu nội dung thay đổi nhưng version không đổi, cache và consumer có thể giữ nội dung cũ, dẫn tới build không tái lập.
+Release repositories should reject overwriting artifacts with the same coordinates/version. If contents change without changing the version, caches and consumers may hold stale contents, leading to non-reproducible builds.
 
-Gradle cũng hỗ trợ changing module và có cache policy tương ứng. Tuy nhiên, không nên dùng version thay đổi nội dung liên tục cho dependency production. Version cố định cùng quy trình release bất biến giúp xác định chính xác đầu vào build.
+Gradle also supports changing modules and has corresponding cache policies. However, continuously changing versions should not be used for production dependencies. Fixed versions together with an immutable release process help pinpoint exact build inputs.
 
-## 15. Dependency locking và verification
+## 15. Dependency Locking and Verification
 
-Repository và cache giúp tải, lưu và tái sử dụng dependency. Nhưng để build đáng tin cậy, cần kiểm soát version và nội dung artifact.
+Repositories and caches help download, store, and reuse dependencies. Yet for reliable builds, you must also control artifact versions and contents.
 
-### 15.1. Dependency locking
+### 15.1. Dependency Locking
 
-Dependency locking ghi lại version đã được chọn cho một số configuration. Khi version selector có thể thay đổi, lock state giúp những lần build sau dùng cùng kết quả resolution cho đến khi lock được cập nhật có chủ đích.
+Dependency locking records the selected versions for certain configurations. When version selectors can change, lock state ensures subsequent builds use the same resolution results until the lock is intentionally updated.
 
-Trong Gradle, có thể bật locking cho các configuration:
+In Gradle, locking can be enabled for configurations:
 
 ```groovy
 dependencyLocking {
@@ -647,37 +647,37 @@ dependencyLocking {
 }
 ```
 
-Sau đó chạy task phù hợp với phiên bản Gradle để ghi lock state, ví dụ:
+Then run the task appropriate for your Gradle version to write lock state, for example:
 
 ```bash
 ./gradlew dependencies --write-locks
 ```
 
-Locking quản lý version được chọn; nó không tự bảo đảm nội dung file trên repository không bị thay thế. Vì vậy, có thể kết hợp dependency locking với dependency verification.
+Locking manages the selected versions; it does not by itself guarantee that file contents in the repository have not been replaced. Therefore, dependency locking can be combined with dependency verification.
 
-### 15.2. Dependency verification
+### 15.2. Dependency Verification
 
-Gradle dependency verification cho phép kiểm tra checksum hoặc chữ ký của artifact đã phân giải. File cấu hình thường là:
+Gradle dependency verification allows checking checksums or signatures of resolved artifacts. The configuration file is usually:
 
 ```text
 gradle/verification-metadata.xml
 ```
 
-Có thể khởi tạo metadata verification bằng task:
+Verification metadata can be initialized via:
 
 ```bash
 ./gradlew --write-verification-metadata sha256 help
 ```
 
-Lệnh trên có thể ghi checksum cho các dependency được quan sát trong lần chạy. Cần review metadata trước khi commit và bảo đảm nguồn tin cậy được xác minh. Không nên tự động chấp nhận checksum mới khi đang điều tra một thay đổi không rõ nguồn gốc.
+This command can record checksums for dependencies observed during the run. Review the metadata before committing and ensure trusted sources are verified. Do not blindly accept new checksums while investigating an unexplained change.
 
-Maven cũng hỗ trợ checksum ở repository và có các plugin/cơ chế kiểm soát dependency, nhưng mức độ xác minh phụ thuộc cấu hình và công cụ được sử dụng. Không nên giả định checksum tải cùng từ một server luôn đủ để xác minh nguồn gốc độc lập; với yêu cầu bảo mật cao, cần quy trình trust/signature phù hợp.
+Maven also supports repository checksums and has plugins/mechanisms for dependency control, though the level of verification depends on configuration and tooling used. Do not assume checksums downloaded from the same server are always sufficient to independently verify provenance; high-security requirements need appropriate trust/signature workflows.
 
-## 16. Credential và bảo mật repository
+## 16. Credentials and Repository Security
 
-Khi truy cập repository riêng, build có thể cần username/password hoặc token. Credential nên được cung cấp từ môi trường hoặc secret manager, không đặt trực tiếp trong build script được commit.
+When accessing private repositories, builds may require a username/password or token. Credentials should be supplied from the environment or a secret manager, never placed directly in committed build scripts.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 repositories {
@@ -693,39 +693,39 @@ repositories {
 }
 ```
 
-Trong project thực tế, cần cấu hình credential theo API/provider phù hợp với phiên bản Gradle và tránh truy cập secret trong configuration phase nếu không cần. Gradle có thể yêu cầu credential khi repository cần xác thực; không in giá trị ra console.
+In real projects, configure credentials using the API/provider appropriate for your Gradle version and avoid accessing secrets during the configuration phase if unnecessary. Gradle can supply credentials when a repository requires authentication; do not print values to the console.
 
-Một số nguyên tắc bảo mật:
+Security principles:
 
-- Chỉ dùng HTTPS cho repository từ xa khi có thể.
-- Cấp quyền read và publish riêng biệt.
-- Dùng token có phạm vi tối thiểu và thời hạn phù hợp.
-- Không commit token, mật khẩu hoặc private key.
-- Không cho phép repository không đáng tin cậy cung cấp module nội bộ cùng tọa độ.
-- Bật dependency verification khi dự án cần kiểm soát tính toàn vẹn artifact.
-- Review thay đổi repository declaration như một thay đổi bảo mật của build.
+- Use HTTPS only for remote repositories whenever possible.
+- Grant read and publish permissions separately.
+- Use minimally scoped tokens with appropriate lifetimes.
+- Do not commit tokens, passwords, or private keys.
+- Do not allow untrusted repositories to serve internal modules with matching coordinates.
+- Enable dependency verification when the project needs artifact integrity guarantees.
+- Review changes to repository declarations as security-sensitive build changes.
 
-## 17. Kiểm tra dependency được lấy từ đâu
+## 17. Checking Where Dependencies Come From
 
-### 17.1. Maven dependency tree
+### 17.1. Maven Dependency Tree
 
 ```bash
 mvn dependency:tree
 ```
 
-Lệnh này hiển thị dependency graph và giúp xác định dependency nào kéo một thư viện vào. Có thể lọc theo dependency cụ thể bằng tùy chọn plugin tương ứng.
+This command displays the dependency graph and helps identify which dependency pulls in a library. You can filter for specific dependencies using appropriate plugin options.
 
-Để kiểm tra effective settings hoặc cấu hình Maven, có thể dùng các goal help phù hợp; cần cẩn thận vì output có thể chứa thông tin môi trường nhạy cảm.
+To inspect effective settings or Maven configuration, use the appropriate help goals; be careful because outputs may contain sensitive environment information.
 
-### 17.2. Gradle dependencies
+### 17.2. Gradle Dependencies
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Lệnh này hiển thị dependency graph của configuration `runtimeClasspath`.
+This command displays the dependency graph of the `runtimeClasspath` configuration.
 
-Để tìm lý do một module/version được chọn:
+To find out why a module/version was selected:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -733,63 +733,63 @@ Lệnh này hiển thị dependency graph của configuration `runtimeClasspath`
   --configuration runtimeClasspath
 ```
 
-`dependencyInsight` giúp xem đường dependency và lý do resolution chọn version. Khi điều tra nguồn repository, có thể bật log phù hợp để quan sát việc tải artifact và kiểm tra cấu hình repository.
+`dependencyInsight` shows the dependency path and why resolution chose a version. When investigating repository sources, enable appropriate logging to observe artifact downloads and inspect repository configuration.
 
-### 17.3. Kiểm tra local cache và artifact
+### 17.3. Checking Local Caches and Artifacts
 
-Với Maven, có thể tìm artifact trong `~/.m2/repository` hoặc vị trí local repository đã cấu hình.
+For Maven, you can look for artifacts in `~/.m2/repository` or the configured local repository location.
 
-Với Gradle, dependency cache có cấu trúc nội bộ phức tạp hơn. Không nên chỉnh sửa hoặc di chuyển file trong cache bằng tay. Dùng lệnh Gradle để refresh hoặc cấu hình cache thay vì thao tác trực tiếp vào các file nội bộ.
+For Gradle, the dependency cache has a more complex internal structure. Do not edit or move files inside the cache manually. Use Gradle commands to refresh or configure caches rather than manipulating internal files directly.
 
-## 18. Những lỗi thường gặp
+## 18. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution Approach |
 |---|---|---|
-| `Could not resolve` hoặc không tìm thấy dependency | Repository sai URL, thiếu credential, version không tồn tại hoặc mạng/proxy lỗi | Kiểm tra repository declaration, settings, credential và kết nối |
-| Máy cá nhân build được, CI thất bại | Dependency chỉ có trong local cache/local Maven repository của máy cá nhân | Publish artifact lên repository chung hoặc chuẩn bị cache CI |
-| Maven dùng JAR cũ trong local repository | Artifact release bị ghi đè hoặc local artifact cũ được cài trước đó | Dùng version mới, kiểm tra nguồn artifact và tránh ghi đè release |
-| Gradle không nhận snapshot mới | Changing module metadata còn trong cache | Kiểm tra `changing`, cache TTL và thử `--refresh-dependencies` |
-| Offline build thất bại | Cache chưa có một dependency/plugin/metadata cần thiết | Chạy online để chuẩn bị cache hoặc cấu hình repository phù hợp |
-| Xóa `build/` nhưng dependency vẫn còn | `clean` không xóa dependency cache | Phân biệt project output với Gradle/Maven dependency cache |
-| Dùng `mavenLocal()` tạo kết quả khác CI | Local repository có artifact khác với repository chung | Chỉ dùng khi cần, kiểm tra tọa độ/version và ưu tiên repository chung |
-| Maven không tải được plugin | Plugin repository hoặc mirror chưa được cấu hình đúng | Kiểm tra `pluginRepositories` và `settings.xml` mirror |
-| Gradle lấy module từ repository không mong muốn | Thứ tự repository hoặc content filter chưa phù hợp | Kiểm tra repository order, content filtering và metadata |
-| Lỗi 401/403 | Credential sai hoặc thiếu quyền | Kiểm tra token, server id/repository name và quyền truy cập |
-| Checksum verification thất bại | Artifact khác checksum đã tin cậy hoặc metadata verification sai | Xác minh nguồn và nội dung trước khi cập nhật checksum |
-| Build cache không tái sử dụng output | Task không cacheable, input/output không đầy đủ hoặc cache key khác | Kiểm tra task annotations, inputs, outputs và cấu hình build cache |
+| `Could not resolve` or dependency not found | Wrong repository URL, missing credentials, non-existent version, or network/proxy error | Check repository declarations, settings, credentials, and connectivity |
+| Personal machine builds, CI fails | Dependency exists only in the personal machine's local cache/local Maven repository | Publish artifact to shared repository or prepare CI cache |
+| Maven uses an old JAR from local repository | Release artifact overwritten or older local artifact installed earlier | Use a new version, verify artifact source, and avoid overwriting releases |
+| Gradle does not pick up a new snapshot | Changing module metadata still in cache | Check `changing`, cache TTL, and try `--refresh-dependencies` |
+| Offline build fails | Cache lacks a required dependency/plugin/metadata | Run online to populate cache or configure appropriate repositories |
+| Deleted `build/` yet dependencies remain | `clean` does not delete the dependency cache | Distinguish project outputs from Gradle/Maven dependency caches |
+| Using `mavenLocal()` causes results different from CI | Local repository has artifacts differing from the shared repository | Use only when needed, verify coordinates/versions, and prefer shared repositories |
+| Maven fails to download plugins | Plugin repositories or mirrors misconfigured | Check `pluginRepositories` and `settings.xml` mirrors |
+| Gradle pulls module from an unexpected repository | Repository order or content filters misconfigured | Check repository order, content filtering, and metadata |
+| 401/403 errors | Incorrect credentials or insufficient permissions | Check token, server id/repository name, and access permissions |
+| Checksum verification fails | Artifact differs from trusted checksum or verification metadata is wrong | Verify source and content before updating checksums |
+| Build cache does not reuse outputs | Task not cacheable, incomplete inputs/outputs, or different cache key | Check task annotations, inputs, outputs, and build cache configuration |
 
-## 19. Quy trình xử lý sự cố repository/cache
+## 19. Repository/Cache Troubleshooting Workflow
 
-Khi build không tải được hoặc dùng nhầm dependency, có thể lần theo thứ tự:
+When a build fails to download or uses the wrong dependency, trace in order:
 
-1. **Xác định dependency request:** group/module, artifact, version, classifier và configuration cần dùng.
-2. **Xác định repository đã cấu hình:** Maven POM/settings/mirror hoặc Gradle settings/build repositories.
-3. **Kiểm tra credential và mạng:** HTTPS, proxy, token, quyền đọc và certificate.
-4. **Kiểm tra local state:** Maven local repository hoặc Gradle dependency cache có artifact/metadata hay không.
-5. **Kiểm tra version policy:** release, snapshot, dynamic version, changing module và cache TTL.
-6. **Thử refresh có mục tiêu:** Maven `-U` hoặc Gradle `--refresh-dependencies` khi cần kiểm tra cập nhật.
-7. **Thử offline để xác định phụ thuộc mạng:** nếu cache thiếu, build sẽ chỉ ra artifact chưa có sẵn.
-8. **Kiểm tra dependency graph:** xác định module nào kéo dependency và version nào được chọn.
-9. **Kiểm tra integrity:** checksum, signature hoặc dependency verification khi có cấu hình.
-10. **Chỉ xóa cache khi có bằng chứng cần thiết:** ưu tiên làm mới có mục tiêu thay vì xóa toàn bộ vùng lưu trữ.
+1. **Identify the dependency request:** group/module, artifact, version, classifier, and configuration used.
+2. **Identify configured repositories:** Maven POM/settings/mirrors or Gradle settings/build repositories.
+3. **Check credentials and network:** HTTPS, proxy, tokens, read permissions, and certificates.
+4. **Check local state:** whether the Maven local repository or Gradle dependency cache has the artifact/metadata.
+5. **Check version policy:** releases, snapshots, dynamic versions, changing modules, and cache TTL.
+6. **Try targeted refresh:** Maven `-U` or Gradle `--refresh-dependencies` when checking for updates.
+7. **Try offline to isolate network reliance:** if the cache is incomplete, the build will identify unavailable artifacts.
+8. **Inspect the dependency graph:** determine which module pulls in the dependency and which version was selected.
+9. **Check integrity:** checksums, signatures, or dependency verification if configured.
+10. **Delete cache only with clear evidence:** prefer targeted refreshes over wiping entire storage areas.
 
-## 20. Nguyên tắc tổ chức repository cho nhóm phát triển
+## 20. Team Repository Organization Principles
 
-Một quy trình build ổn định thường có những đặc điểm:
+A stable build workflow typically exhibits these traits:
 
-- Dependency release được publish lên repository dùng chung, không phụ thuộc vào `mvn install` trên máy một cá nhân.
-- Repository công khai và nội bộ được quản lý rõ ràng; module nội bộ không bị lấy nhầm từ nguồn không tin cậy.
-- Snapshot và release được tách theo chính sách của tổ chức.
-- Credential được cấp qua secret store hoặc cấu hình cá nhân an toàn.
-- CI có thể dùng cache để tăng tốc nhưng vẫn có khả năng tạo build từ cache sạch.
-- Version dependency được kiểm soát bằng version cố định, constraints hoặc dependency locking.
-- Artifact được xác minh bằng checksum/signature khi yêu cầu bảo mật cần thiết.
-- Cache có thể xóa và tái tạo mà không làm mất nguồn phát hành chính thức.
+- Release dependencies are published to a shared repository, without relying on `mvn install` on an individual's machine.
+- Public and internal repositories are clearly managed; internal modules are not mistakenly pulled from untrusted sources.
+- Snapshots and releases are separated per organizational policy.
+- Credentials are supplied via secret stores or secure personal configs.
+- CI can use caches for speed while remaining capable of building from a clean cache.
+- Dependency versions are controlled via fixed versions, constraints, or dependency locking.
+- Artifacts are verified by checksums/signatures when security requirements dictate.
+- Caches can be deleted and regenerated without losing the official release source.
 
-## 21. Tổng kết
+## 21. Summary
 
-Repository là nguồn lưu trữ và phân phối module/artifact; cache là nơi lưu dữ liệu đã phân giải hoặc output build để tái sử dụng. Maven local repository thường vừa chứa dependency tải về vừa chứa artifact do `mvn install` cài vào. Maven remote repository phân phối artifact qua mạng và có thể được điều khiển bằng POM, `settings.xml`, mirror, proxy và credential.
+A repository is the source for storing and distributing modules/artifacts; a cache is where resolved data or build outputs are stored for reuse. The Maven local repository typically holds both downloaded dependencies and artifacts installed via `mvn install`. Maven remote repositories distribute artifacts over the network and can be controlled via POMs, `settings.xml`, mirrors, proxies, and credentials.
 
-Gradle khai báo repository trong build/settings, còn dependency cache nằm trong Gradle User Home. `mavenLocal()` cho phép Gradle đọc local Maven repository nhưng có thể làm build phụ thuộc trạng thái riêng của máy. Gradle dependency cache khác Gradle build cache: một bên lưu metadata/artifact dependency, bên kia lưu output của task.
+Gradle declares repositories in build/settings files, while its dependency cache resides in Gradle User Home. `mavenLocal()` lets Gradle read the local Maven repository, though it can make builds depend on machine-specific state. The Gradle dependency cache differs from the Gradle build cache: one stores dependency metadata/artifacts, while the other stores task outputs.
 
-Offline mode chỉ hoạt động khi dữ liệu cần thiết đã có trong cache. `--refresh-dependencies` và Maven `-U` giúp kiểm tra cập nhật mà không cần xóa toàn bộ cache. Với build tái lập và an toàn, hãy dùng version rõ ràng, repository được kiểm soát, credential bảo mật, dependency locking và verification phù hợp.
+Offline mode only works when required data is already cached. `--refresh-dependencies` and Maven `-U` help check for updates without wiping the entire cache. For reproducible and secure builds, use explicit versions, controlled repositories, protected credentials, and appropriate dependency locking and verification.

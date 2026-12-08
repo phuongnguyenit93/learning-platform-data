@@ -1,33 +1,33 @@
-# Load balancer báo backend unhealthy
+# Load Balancer Reports Backend Unhealthy
 
-Một hệ thống đặt hàng **Spring Boot** triển khai trên Alibaba Cloud có ba ECS backend, đặt sau **Application Load Balancer (ALB)**. Ứng dụng vẫn chạy và lệnh `curl localhost:8080` trả HTTP 200, nhưng console ALB hiển thị **Unhealthy** ở server group. Có nhóm vội đổi healthy status codes thành `2xx,3xx,4xx,5xx` hoặc tắt health check để đưa máy vào phục vụ. Cách này có thể khiến backend thực sự lỗi vẫn nhận đơn hàng, làm sự cố nghiêm trọng hơn.
+An ordering **Spring Boot** system deployed on Alibaba Cloud has three ECS backends behind an **Application Load Balancer (ALB)**. The app is still running and `curl localhost:8080` returns HTTP 200, yet the ALB console displays **Unhealthy** on the server group. Some teams rush to change healthy status codes to `2xx,3xx,4xx,5xx` or disable health checks to force instances into service. That approach lets genuinely broken backends keep receiving orders, worsening the incident.
 
-Tình huống tương tự xuất hiện với **Network Load Balancer (NLB)**, **Classic Load Balancer (CLB)** hoặc **ACK ALB Ingress**: sai health check port/path/Host, JVM bind loopback, cấu hình Security Group/iptables, probe đi bằng HTTP vào cổng HTTPS, Pod chưa ready, RDS timeout gây chậm health response, hoặc áp lực CPU/kết nối vượt giới hạn. Muốn xử lý đúng phải tách bốn câu hỏi: **load balancer đang probe cái gì**, **probe có đến đúng backend không**, **backend phản hồi thế nào**, và **trạng thái đó có đại diện cho khả năng phục vụ khách hàng không**.
+Similar scenarios occur with **Network Load Balancer (NLB)**, **Classic Load Balancer (CLB)**, or **ACK ALB Ingress**: wrong health check port/path/Host, JVM binding loopback, Security Group/iptables rules, probing HTTP on an HTTPS port, Pods not ready, RDS timeouts slowing health responses, or CPU/connection exhaustion. Handling this properly requires separating four questions: **what is the load balancer probing**, **does the probe reach the exact backend**, **how does the backend respond**, and **does that state reflect the ability to serve customers**.
 
-Bài thuộc chương **Khắc phục sự cố** của module **CLOUD_PROVIDERS_ALIBABA**. Phạm vi module là xây dựng và vận hành ứng dụng trên Alibaba Cloud từ RAM, VPC, ECS, OSS, RDS đến container, serverless, event integration, bảo mật, giám sát và chi phí. Bài tập trung vào quy trình **chẩn đoán, sửa và xác nhận** backend Unhealthy của ALB/NLB/CLB, đặc biệt với Java 17+/Spring Boot 3.x trên ECS và ACK. Các địa chỉ IP, hostname, namespace và ngưỡng trong ví dụ đều **giả định**, chỉ dùng trong sandbox hoặc thay bằng cấu hình đã xác minh của môi trường được phép.
+This lesson belongs to the **Troubleshooting** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The module scope covers building and operating applications on Alibaba Cloud across RAM, VPC, ECS, OSS, RDS, containers, serverless, event integration, security, monitoring, and cost. This lesson focuses on **diagnosing, fixing, and verifying** Unhealthy backends on ALB/NLB/CLB, especially for Java 17+/Spring Boot 3.x on ECS and ACK. IP addresses, hostnames, namespaces, and thresholds in examples are **hypothetical**—use them only in a sandbox or replace them with verified configs from authorized environments.
 
-**Quy tắc vận hành:** Không mở cổng backend ra `0.0.0.0/0`, không tắt TLS verification, không coi HTTP 4xx/5xx là healthy chỉ để bảng điều khiển chuyển màu xanh, và không vô hiệu hóa health check trong production để che nguyên nhân.
+**Operational rule:** Never open backend ports to `0.0.0.0/0`, never disable TLS verification, never mark HTTP 4xx/5xx as healthy just to turn dashboards green, and never disable production health checks to hide root causes.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt ALB, NLB, CLB và cách mỗi sản phẩm thực hiện health check ở Layer 4/Layer 7.
-2. Đọc trạng thái **Healthy/Unhealthy/Initializing/Disabled**, xác định listener, server group, backend ID, port và failure reason.
-3. Giải thích `interval`, `timeout`, `healthy threshold`, `unhealthy threshold`, method, path, Host, protocol và allowed status codes.
-4. Hiểu sự khác biệt giữa **Unhealthy** và lỗi phía khách hàng **502/503/504**, đặc biệt hành vi **fail-open khi toàn bộ backend ALB/NLB đều unhealthy**.
-5. Kiểm tra đường đi của probe từ load balancer đến private backend IP, gồm VPC/vSwitch, SG, NACL, iptables, route và K8s network.
-6. Tái hiện probe thực bằng `curl`, `nc`, `ss`, logs và packet capture có quyền.
-7. Tìm lỗi Java/Spring Boot liên quan `server.port`, `server.address`, Actuator `/readyz`/`/livez`, Spring Security, reverse proxy, JDK, CPU/heap, connection pool và thread starvation.
-8. Chẩn đoán ACK ALB Ingress annotations, Service selector/targetPort, endpoints, Pod readiness và controller reconciliation.
-9. Xây runbook khôi phục an toàn, không biến một lỗi health check thành lỗi truy cập công khai hoặc outage diện rộng.
-10. Thiết lập observability, kiểm thử lỗi có kiểm soát, ngưỡng cảnh báo và xác nhận nghiệp vụ sau khi backend Healthy.
+1. Distinguish ALB, NLB, and CLB and how each performs Layer 4/Layer 7 health checks.
+2. Read **Healthy/Unhealthy/Initializing/Disabled** states and identify listeners, server groups, backend IDs, ports, and failure reasons.
+3. Explain `interval`, `timeout`, `healthy threshold`, `unhealthy threshold`, method, path, Host, protocol, and allowed status codes.
+4. Understand the difference between **Unhealthy** status and client-facing **502/503/504**, especially **fail-open behavior when all ALB/NLB backends are unhealthy**.
+5. Trace the probe path from load balancer to backend private IP, covering VPC/vSwitch, SG, NACL, iptables, routes, and K8s networking.
+6. Reproduce the exact probe via `curl`, `nc`, `ss`, logs, and authorized packet captures.
+7. Find Java/Spring Boot bugs involving `server.port`, `server.address`, Actuator `/readyz`/`/livez`, Spring Security, reverse proxies, JDK, CPU/heap, connection pools, and thread starvation.
+8. Diagnose ACK ALB Ingress annotations, Service selector/targetPort, endpoints, Pod readiness, and controller reconciliation.
+9. Build a safe recovery runbook without turning a health check failure into public exposure or a widespread outage.
+10. Set up observability, controlled fault testing, alert thresholds, and post-recovery business verification.
 
-## 2. Health check là một giao thức riêng với traffic người dùng
+## 2. Health Check Is a Separate Protocol from User Traffic
 
 ~~~mermaid
 flowchart LR
-    C["Client qua HTTPS 443"] --> L["ALB HTTPS Listener"]
+    C["Client via HTTPS 443"] --> L["ALB HTTPS Listener"]
     L --> R["Forwarding rule / Server group"]
     R --> B1["ECS/ACK Backend A: 8080"]
     R --> B2["ECS/ACK Backend B: 8080"]
@@ -37,146 +37,146 @@ flowchart LR
     B2 --> J
 ~~~
 
-**Client → listener** và **health checker → backend** không nhất thiết dùng cùng protocol/port/path:
+**Client → listener** and **health checker → backend** do not necessarily share the same protocol, port, or path:
 
-- Người dùng mở `https://api.example.invalid/orders` qua ALB listener 443.
-- ALB có thể **terminate TLS** ở listener rồi nói HTTP tới backend `10.0.1.20:8080`.
-- Health check có thể gửi **HTTP GET /readyz** vào port 8080; nó không truy cập URL công khai của client.
-- Nếu backend cung cấp HTTPS, phải cấu hình backend protocol/TLS và health-check protocol phù hợp với edition hỗ trợ.
-- Nếu check là TCP, nó chỉ chứng minh cổng chấp nhận kết nối, không chứng minh API có thể đặt hàng.
-- Nếu một nhóm backend gắn với nhiều rules, trạng thái listener **có thể là tổng hợp**, không chỉ trạng thái server phục vụ route người dùng đang xem.
+- Users open `https://api.example.invalid/orders` via ALB listener 443.
+- ALB may **terminate TLS** at the listener and speak HTTP to backend `10.0.1.20:8080`.
+- Health checks may send **HTTP GET /readyz** to port 8080; they do not hit the client's public URL.
+- If backends serve HTTPS, configure backend protocol/TLS and health-check protocol per edition support.
+- If the check is TCP, it proves only that the port accepts connections, not that the API can place orders.
+- If a backend group is attached to multiple rules, listener status **can be aggregated**, not just the state of the server serving the user route you inspect.
 
-Do đó việc `curl https://public-domain/` thành công **không bác bỏ** tình trạng một backend cụ thể unhealthy: request có thể được route tới backend khác, hoặc vào một rule khác.
+Therefore, `curl https://public-domain/` succeeding **does not disprove** that a specific backend is unhealthy: the request may route to another backend or a different rule.
 
-## 3. Phân biệt ALB, NLB, CLB và ACK Ingress
+## 3. Distinguishing ALB, NLB, CLB, and ACK Ingress
 
-| Thành phần | Lớp và cơ chế phổ biến | Nơi tìm health check | Điểm cần nhớ |
+| Component | Common Layer & Mechanism | Where to Check Health Config | Key Points |
 |---|---|---|---|
-| **ALB** | L7 HTTP/HTTPS/gRPC, hỗ trợ TCP check tùy edition | ALB → Server Groups → Health Check; Listener → status | Health check thường gắn server group; có status code, Host và path |
-| **NLB** | L4 TCP/UDP/TCPSSL theo cấu hình, có TCP/HTTP/UDP probes | NLB → Server Groups/Listeners | NLB dùng Local IP; TCP probe có thể tạo log connection reset |
-| **CLB** | Classic L4/L7 listener | CLB → Instances → Listener → Health Check | Listener Error có thể do chỉ **một** backend unhealthy |
-| **ACK ALB Ingress** | K8s Ingress controller tạo/đồng bộ ALB rules/server groups | K8s Ingress + Service + EndpointSlice + ALB console | Chỉnh thủ công console có thể bị controller reconcile; annotation quyết định health-check config |
-| **Spring Boot Actuator** | App-level health HTTP | `/actuator/health`, `/livez`, `/readyz` theo config | Có thể trả HTTP 200/503 tùy health group, không tự đồng nghĩa LB status |
+| **ALB** | L7 HTTP/HTTPS/gRPC, supports TCP checks per edition | ALB → Server Groups → Health Check; Listener → status | Health checks usually attach to server groups; configure status codes, Host, and path |
+| **NLB** | L4 TCP/UDP/TCPSSL per config, with TCP/HTTP/UDP probes | NLB → Server Groups/Listeners | NLB uses Local IPs; TCP probes can generate connection reset logs |
+| **CLB** | Classic L4/L7 listeners | CLB → Instances → Listener → Health Check | Listener Error can stem from just **one** unhealthy backend |
+| **ACK ALB Ingress** | K8s Ingress controller syncs ALB rules/server groups | K8s Ingress + Service + EndpointSlice + ALB console | Manual console edits get reconciled by controller; annotations control health-check config |
+| **Spring Boot Actuator** | App-level HTTP health | `/actuator/health`, `/livez`, `/readyz` per config | Returns HTTP 200/503 per health group; does not automatically equal LB status |
 
-**Không sử dụng annotation ALB cho NLB/CLB** hoặc lệnh Deployment rollback để chỉnh trực tiếp ALB server group nếu hạ tầng được GitOps/IaC quản lý. Xác định **product, resource owner/controller và Region** trước.
+**Never apply ALB annotations to NLB/CLB** or use Deployment rollbacks to directly tweak ALB server groups if infrastructure is managed by GitOps/IaC. Identify **product, resource owner/controller, and Region** first.
 
-## 4. Một backend được đánh giá Healthy như thế nào?
+## 4. How Is a Backend Evaluated as Healthy?
 
-Với ALB HTTP health check, hệ thống gửi probe theo khoảng thời gian; response phải đến trước timeout và thuộc allowed HTTP codes. Một backend thường chuyển trạng thái sau một **số phép đo liên tiếp**, nhằm tránh bị loại do một gói mạng lỗi tạm thời.
+For ALB HTTP health checks, the system sends probes at an interval; responses must arrive before timeout and match allowed HTTP codes. A backend normally transitions state after a **number of consecutive measurements** to avoid dropping nodes on a single transient packet loss.
 
-Các field cần ghi lại:
+Fields to record:
 
-| Field | Ví dụ giả định | Cách gây Unhealthy |
+| Field | Hypothetical Example | How It Causes Unhealthy |
 |---|---|---|
-| Protocol | `HTTP` | Probe HTTP vào HTTPS-only port → TLS mismatch |
-| Method | `HEAD` | App endpoint chỉ hỗ trợ GET → 405 |
-| HTTP version | `HTTP1.0`/`HTTP1.1` | Proxy/Host routing xử lý khác |
-| Host/domain | `orders.example.invalid` | Backend virtual host khác → 404/403/421 |
-| Path | `/readyz` | App expose `/actuator/health` hoặc `/api/health` → 404 |
-| Backend port | `8080` | Java bind 8081 hoặc 127.0.0.1 → refused |
-| Health-check port | Trống → dùng backend port | Override thành 80 trong khi app ở 8080 |
-| Allowed status codes | `http_2xx` | Endpoint trả 301/302/401/503 |
-| Response timeout | 5 giây | JVM stalled hoặc dependency làm probe chậm |
-| Interval | 2 giây | Giãn quá dài làm phát hiện chậm; quá ngắn tăng tải |
-| Healthy/Unhealthy threshold | 3/3 | Flapping nếu backend không ổn định |
+| Protocol | `HTTP` | HTTP probe hitting HTTPS-only port → TLS mismatch |
+| Method | `HEAD` | App endpoint supports only GET → 405 |
+| HTTP version | `HTTP1.0`/`HTTP1.1` | Proxy/Host routing handles versions differently |
+| Host/domain | `orders.example.invalid` | Backend virtual host differs → 404/403/421 |
+| Path | `/readyz` | App exposes `/actuator/health` or `/api/health` → 404 |
+| Backend port | `8080` | Java binds 8081 or 127.0.0.1 → refused |
+| Health-check port | Blank → uses backend port | Overridden to 80 while app runs on 8080 |
+| Allowed status codes | `http_2xx` | Endpoint returns 301/302/401/503 |
+| Response timeout | 5 seconds | JVM stalled or dependency slows probe |
+| Interval | 2 seconds | Too long slows detection; too short increases probe load |
+| Healthy/Unhealthy threshold | 3/3 | Flapping when backend is unstable |
 
-Các giá trị 5s, 2s, 3/3 là **default ALB được tài liệu hóa tại 2026** cho nhiều cấu hình, không phải giá trị bắt buộc cho mọi product/edition. Phải xem server group thực và Ingress annotations; không suy từ bảng defaults nếu có template/override.
+The values 5s, 2s, 3/3 are **documented ALB defaults as of 2026** for many configs, not mandatory values across all products/editions. Check the actual server group and Ingress annotations; do not assume defaults if templates/overrides apply.
 
-### 4.1. Healthy không bảo đảm nghiệp vụ đúng
+### 4.1. Healthy Does Not Guarantee Business Correctness
 
-Một endpoint `/health` luôn trả 200 ngay cả khi RDS đang mất kết nối sẽ làm máy Healthy mặc dù `POST /orders` lỗi. Ngược lại, nếu endpoint kiểm tra **mọi** dependency phụ và chỉ một hệ gửi email ngừng hoạt động, nó có thể trả 503 và rút toàn bộ app khỏi traffic dù đặt hàng vẫn hoạt động. Thiết kế check phải phản ánh **khả năng nhận request cho vai trò backend đó**, có timeout rẻ, không gây fan-out/cascading restart.
+A `/health` endpoint always returning 200 even when RDS is disconnected keeps the host Healthy while `POST /orders` fails. Conversely, if the endpoint checks **every** secondary dependency and an email service goes down, it might return 503 and pull the entire app out of rotation even though ordering still works. Design checks to reflect **readiness to serve requests for that backend role**, with cheap timeouts and no fan-out or cascading restarts.
 
-## 5. Bước đầu khi nhận cảnh báo Unhealthy
+## 5. First Steps When Receiving an Unhealthy Alert
 
-Làm các bước **read-only** trước khi đổi config:
+Perform **read-only** steps before changing configs:
 
-1. Xác định **sự cố có thật không**: khách hàng đang gặp 5xx, request timeout hay chỉ listener tổng hợp báo một server unhealthy?
-2. Ghi incident UTC/local time, scope dịch vụ, Region, ALB/NLB/CLB ID, listener port, server group ID, backend IDs/private IP/port.
-3. Đếm backend **Healthy / Unhealthy / Initializing**, AZ distribution, target weight và thời điểm trạng thái bắt đầu xấu.
-4. So sánh timeline với deploy Spring Boot, thay image/probe, security group/IaC change, RDS failover, node scale, certificate rotation.
-5. Đọc config check hiện tại: protocol, method, version, Host, path, timeout/interval/threshold, status code.
-6. Tái hiện probe tới **đúng backend** từ mạng có thể reach private IP; ghi status/latency và HTTP headers.
-7. Kiểm tra listener/server group forwarding rules và số backend **có weight > 0**.
-8. Xem logs/metrics: ALB access logs/SLS, Java/NGINX logs, CloudMonitor ECS/ALB, ARMS traces, ACK events.
-9. Xác định mức rủi ro khi sửa: một target lỗi hay toàn bộ targets? Có thể giữ traffic qua healthy targets không?
-10. Chọn thay đổi nhỏ nhất có căn cứ, canary/verify và lập hồ sơ trước–sau.
+1. Confirm **whether there is real impact**: are customers seeing 5xx/timeouts, or is an aggregated listener merely flagging one unhealthy server?
+2. Record incident UTC/local time, service scope, Region, ALB/NLB/CLB ID, listener port, server group ID, and backend IDs/private IPs/ports.
+3. Count **Healthy / Unhealthy / Initializing** backends, AZ distribution, target weights, and when status degraded.
+4. Correlate timeline against Spring Boot deploys, image/probe updates, security group/IaC changes, RDS failover, node scaling, and certificate rotations.
+5. Read active check config: protocol, method, version, Host, path, timeout/interval/thresholds, status codes.
+6. Reproduce the probe to the **exact backend** from a network able to reach its private IP; record status/latency and HTTP headers.
+7. Inspect listener/server group forwarding rules and how many backends have **weight > 0**.
+8. Check logs/metrics: ALB access logs/SLS, Java/NGINX logs, CloudMonitor ECS/ALB, ARMS traces, ACK events.
+9. Assess repair risk: one failing target or all targets? Can healthy targets carry traffic?
+10. Pick the smallest evidence-backed change, canary/verify, and document before–after state.
 
-Không chạy ngay `systemctl restart` toàn bộ servers hoặc xóa security group rules, vì có thể làm mất evidence hoặc đẩy sự cố rộng hơn.
+Never immediately run `systemctl restart` on all servers or delete security group rules, as that destroys evidence or widens the outage.
 
-## 6. Mẫu hình triệu chứng: bắt đầu từ đâu?
+## 6. Symptom Patterns: Where to Start?
 
-| Tình huống | Khả năng cao | Chẩn đoán đầu tiên |
+| Scenario | High Probability | First Diagnosis |
 |---|---|---|
-| Ngay sau tạo server group, **tất cả Unhealthy** | Sai path/method/port/protocol hoặc SG | So config health check với bind trên backend |
-| Chỉ một ECS Unhealthy | Process chết, host firewall, disk/CPU, route | Probe trực tiếp ECS và xem host metrics |
-| Sau rollout version mới | Health endpoint đổi, startup chậm, Spring Security | Compare old/new version config và readiness |
-| Tất cả ở một AZ Unhealthy | vSwitch/NACL/route/network/ALB node | Scope theo AZ và source Local IP |
-| Lúc peak traffic mới Unhealthy | CPU/heap/GC, connection/thread pool, RDS | p95/timeout/queues/FD/cgroup |
-| 401/403 | Health endpoint bị auth/WAF/Nginx policy chặn | Kiểm tra security chain và Host/source |
-| 404 | Wrong path/context-path/virtual host | HEAD/GET, host và route mapping |
-| 405 | HEAD không được handler/proxy chấp nhận | Đổi check sang GET khi endpoint hỗ trợ |
-| 301/302 | Chuyển HTTP→HTTPS hoặc redirect login | Xem Location; dùng probe đúng protocol/path |
-| 502/503/504 từ client | Có thể khác health-check failure | ALB `status` vs `upstream_status` và target logs |
-| K8s Pod Ready nhưng ALB Unhealthy | Hai cơ chế checks khác nhau, port/policy/annotation | Ingress–Service–Endpoints–ALB target |
-| Health flapping | Timeout sát ngưỡng, connection leak, probes bị chặn từng node | Nhiều lần đo, timeline và packet capture |
+| Right after creating server group, **all Unhealthy** | Wrong path/method/port/protocol or SG | Compare health check config against backend listener binding |
+| Only one ECS Unhealthy | Dead process, host firewall, disk/CPU, route | Probe that ECS directly and check host metrics |
+| After new version rollout | Health endpoint changed, slow startup, Spring Security | Compare old/new version configs and readiness |
+| All targets in one AZ Unhealthy | vSwitch/NACL/route/network/ALB node | Scope by AZ and Local IP sources |
+| Unhealthy only during peak traffic | CPU/heap/GC, connection/thread pools, RDS | p95/timeouts/queues/FDs/cgroup |
+| 401/403 | Health endpoint blocked by auth/WAF/Nginx policy | Inspect security chain, Host, and source |
+| 404 | Wrong path/context-path/virtual host | HEAD/GET, Host, and route mapping |
+| 405 | HEAD rejected by handler/proxy | Switch check to GET if endpoint supports it |
+| 301/302 | HTTP→HTTPS redirect or login redirect | Check `Location`; probe with right protocol/path |
+| Client-side 502/503/504 | May differ from health-check failure | ALB `status` vs `upstream_status` and target logs |
+| K8s Pod Ready yet ALB Unhealthy | Two separate check layers, port/policy/annotation mismatch | Ingress–Service–Endpoints–ALB target |
+| Health flapping | Timeout near threshold, connection leaks, probes blocked on some nodes | Multiple samples, timeline, and packet capture |
 
-### 6.1. Đừng nhầm listener status với từng backend
+### 6.1. Do Not Confuse Listener Status with Individual Backends
 
-ALB có thể tổng hợp listener health status từ **nhiều server groups**: nếu một backend ở một server group unhealthy, trạng thái listener có thể hiển thị Unhealthy dù các backend còn lại đang phục vụ ổn. Với CLB, trạng thái **Error** ở listener cũng có thể bắt nguồn từ một backend; **Initializing** khi hệ thống đang kiểm tra lần đầu, **Disabled** khi health check bị tắt.
+ALB can aggregate listener health across **multiple server groups**: if one backend in one server group is unhealthy, listener status may display Unhealthy even while remaining backends serve normally. On CLB, **Error** at the listener can also originate from a single backend; **Initializing** means initial checks are running, and **Disabled** means health checks are turned off.
 
-Vì vậy phải vào **backend-level health details**, không kết luận “toàn hệ thống down” chỉ từ một ô đỏ.
+Always drill into **backend-level health details** rather than declaring "system down" from one red badge.
 
-## 7. Điểm khác biệt rất quan trọng: fail-open khi toàn bộ backend lỗi
+## 7. Critical Distinction: Fail-Open When All Backends Fail
 
-ALB và NLB có cơ chế **fail-open / best-effort** được tài liệu hóa: khi **toàn bộ server trong một server group** fail health check, load balancer vẫn có thể **chuyển request tới các backend không khỏe** theo thuật toán chia tải thay vì bỏ toàn bộ traffic. Đây là hành vi bảo toàn cơ hội phục vụ khi health checker có thể sai; nó **không bảo đảm requests thành công**.
+ALB and NLB have documented **fail-open / best-effort** behavior: when **all servers in a server group** fail health checks, the load balancer may still **forward requests to those unhealthy backends** according to its load-balancing algorithm instead of dropping 100% of traffic. This preserves serving chance in case the health checker itself is misconfigured; it **does not guarantee requests succeed**.
 
-Điều này dẫn tới:
+Implications:
 
-- **“Tất cả Unhealthy” không đồng nghĩa chắc chắn ALB trả 503 cho mọi request.**
-- Khách hàng có thể thấy 200 ở một số request và 502/504 ở request khác.
-- Nếu nhóm chọn “tắt health check để tránh downtime”, có thể chỉ đang **che dấu tình trạng** chứ không giải quyết nguyên nhân.
-- Nếu backend không tồn tại, không gắn server group hoặc **weight = 0**, đây là vấn đề cấu hình khác; ALB có thể trả 503 do không có target phù hợp.
-- Hành vi của CLB cần đối chiếu product/listener docs, không bê nguyên giả định fail-open ALB sang CLB.
+- **"All Unhealthy" does not guarantee ALB returns 503 for every request.**
+- Customers may see 200 on some requests and 502/504 on others.
+- Disabling health checks "to prevent downtime" may merely **hide the status** without fixing the root cause.
+- If no backend exists, none is attached to the server group, or **weight = 0**, that is a separate config state; ALB may return 503 for having no eligible target.
+- CLB behavior must be checked against CLB product/listener docs—do not copy ALB fail-open assumptions onto CLB.
 
-**Lưu ý:** Với ALB, backend weight 0 **không tham gia health check**. Một backend weight 0 xuất hiện trong server group không phải bằng chứng được kiểm tra/đang phục vụ.
+**Note:** on ALB, backends with weight 0 **do not participate in health checks**. Seeing a weight-0 backend in a server group does not prove it is being checked or serving traffic.
 
-## 8. Lệnh xác minh service trên ECS Linux
+## 8. Commands to Verify the Service on Linux ECS
 
-Chỉ chạy trên ECS được phép, **không sửa cấu hình** khi chưa có change plan.
+Run only on authorized ECS instances, and **do not edit configs** without a change plan.
 
 ~~~bash
-# 1. Process nào đang lắng nghe cổng 8080?
+# 1. Which process is listening on port 8080?
 sudo ss -ltnp | grep ':8080'
 
-# 2. Health endpoint từ chính host:
+# 2. Health endpoint from the host itself:
 curl -i --max-time 5 http://127.0.0.1:8080/readyz
 
-# 3. Probe tới private IP của chính ECS (thay đúng địa chỉ):
+# 3. Probe the ECS's private IP (substitute actual address):
 curl -i --max-time 5 http://10.0.1.20:8080/readyz
 
-# 4. TCP reachability ở host; cần netcat nếu chưa cài:
+# 4. TCP reachability on host; requires netcat if not installed:
 nc -vz -w 3 10.0.1.20 8080
 
-# 5. Process/service status (nếu chạy qua systemd):
+# 5. Process/service status (if managed by systemd):
 systemctl status order-api --no-pager
 journalctl -u order-api -n 100 --no-pager
 
-# 6. Listener và sockets theo process:
+# 6. Listeners and sockets per process:
 sudo ss -s
 sudo ss -ant state close-wait | head -30
 ~~~
 
-Diễn giải:
+Interpretation:
 
-- `127.0.0.1:8080 OK` nhưng `10.0.1.20:8080 refused` thường do app bind loopback hoặc firewall/routing trên host.
-- Cả hai refused: Java chưa start, bind port khác, container port mapping sai hoặc process crash.
-- TCP OK nhưng HTTP 404/401/503: lớp application/proxy/route trả lời, không nhất thiết là SG.
-- TCP timeout: lọc gói (SG/NACL/iptables), route/return path, congestion hoặc target không trả kịp.
-- Nếu chỉ thử từ chính ECS, chưa chứng minh LB source IP được phép; cần test từ **một nguồn trong VPC được phép** và xem packet capture/backend logs theo đúng đường probe.
+- `127.0.0.1:8080 OK` yet `10.0.1.20:8080 refused`: usually app binds loopback or host firewall/routing blocks it.
+- Both refused: Java did not start, bound another port, container port mapping is wrong, or process crashed.
+- TCP OK yet HTTP 404/401/503: application/proxy/routing layer answered, not necessarily SG.
+- TCP timeout: packet filtering (SG/NACL/iptables), route/return path, congestion, or target unresponsive.
+- Testing solely from the ECS itself does not prove the LB source IP is allowed; test from an **authorized VPC source** and inspect packet captures/backend logs along the probe path.
 
-### 8.1. Phân biệt `server.address` sai
+### 8.1. Spotting Misconfigured `server.address`
 
-Ví dụ Spring Boot vô tình cấu hình:
+Suppose Spring Boot was accidentally configured with:
 
 ~~~yaml
 server:
@@ -184,33 +184,33 @@ server:
   port: 8080
 ~~~
 
-Lúc này service chỉ nhận request local loopback; ALB tới private ECS IP có thể bị refused. Trong kiến trúc private backend đúng, có thể bỏ `server.address` để Spring Boot bind theo mặc định tương thích hoặc cấu hình địa chỉ interface phù hợp.
+Now the service accepts only local loopback requests; ALB connecting to the private ECS IP gets refused. In a proper private-backend architecture, omit `server.address` so Spring Boot binds compatible interfaces by default, or bind the exact private interface.
 
-Không sửa bằng cách mở public Internet cho port 8080; chỉ cần ứng dụng lắng nghe trên backend private network và network policy cho phép **đúng LB source**.
+Never fix this by opening port 8080 to the public Internet; simply listen on the backend private network and restrict network policy to **exact LB sources**.
 
-## 9. Tái hiện đúng HTTP probe: method, Host, path và version
+## 9. Reproducing the Exact HTTP Probe: Method, Host, Path, and Version
 
-Một lệnh `curl http://localhost:8080/` đơn giản dễ gây kết luận sai. ALB có thể gửi `HEAD /readyz HTTP/1.0` với Host là **private IP** hoặc domain đã cấu hình.
+A simple `curl http://localhost:8080/` often misleads. ALB may send `HEAD /readyz HTTP/1.0` with Host set to the **private IP** or a configured domain.
 
 ~~~bash
-# Phỏng theo health check cụ thể:
+# Mimic the exact health check:
 curl -sS -v -I --http1.0 --max-time 5 \
   -H 'Host: orders.example.invalid' \
   http://10.0.1.20:8080/readyz
 
-# Nếu health check method thực là GET:
+# If the actual health check method is GET:
 curl -sS -v --http1.1 --max-time 5 \
   -H 'Host: orders.example.invalid' \
   http://10.0.1.20:8080/readyz
 
-# In status và thời gian đo cho nhiều lần chạy:
+# Print status and latency across repeated runs:
 curl -sS -o /dev/null -w 'code=%{http_code} time=%{time_total}\n' \
   --max-time 5 http://10.0.1.20:8080/readyz
 ~~~
 
-Đừng dựa vào method `GET` nếu server group check `HEAD` và proxy/app không hỗ trợ HEAD; ngược lại, nếu muốn chuyển sang GET, phải đảm bảo endpoint **an toàn, idempotent, không ghi dữ liệu**.
+Do not rely on `GET` when the server group checks `HEAD` and a proxy/app rejects HEAD; conversely, if switching to GET, ensure the endpoint is **safe, idempotent, and performs no writes**.
 
-### 9.1. Trường hợp virtual host
+### 9.1. Virtual Host Case
 
 ~~~text
 HEAD /readyz HTTP/1.1
@@ -219,7 +219,7 @@ Host: 10.0.1.20
 HTTP/1.1 404 Not Found
 ~~~
 
-Nhưng với Host chính xác:
+Yet with the exact Host:
 
 ~~~text
 HEAD /readyz HTTP/1.1
@@ -228,28 +228,28 @@ Host: orders.example.invalid
 HTTP/1.1 200 OK
 ~~~
 
-Đây là dấu hiệu upstream Nginx/Ingress virtual-host routing phụ thuộc `Host`. Cấu hình **Health Check Domain Name** đúng, hoặc tạo health route không phụ thuộc Host khi chính sách cho phép. Không đổi cả listener route production chỉ vì một health check chưa đặt Host.
+This signals upstream Nginx/Ingress virtual-host routing depends on `Host`. Set the right **Health Check Domain Name**, or expose a Host-independent health route if policy permits. Do not alter production listener routes solely because a health check lacked a Host header.
 
-### 9.2. Khi lỗi HTTP 301/302
+### 9.2. When Checks Return HTTP 301/302
 
-Nếu check HTTP 80/8080 bị redirect tới HTTPS, ALB có thể chấp nhận `http_3xx` trong một số cấu hình, nhưng **redirect chỉ chứng minh web server có thể redirect**, không chứng minh backend API đã sẵn sàng. Ưu tiên kiểm tra thẳng **backend path/protocol** trả 200 thay vì mở rộng allowed codes mù quáng.
+If HTTP 80/8080 redirects to HTTPS, ALB might accept `http_3xx` under some configs, yet **a redirect proves only that the web server can redirect**, not that the backend API is ready. Prefer probing the **direct backend path/protocol** returning 200 rather than blindly broadening allowed status codes.
 
-## 10. Nguồn IP health check: phân biệt ALB đời mới, ALB cũ, NLB, CLB
+## 10. Health Check Source IPs: Upgraded ALB, Legacy ALB, NLB, and CLB
 
-Đây là điểm dễ khiến sự cố kéo dài vì tài liệu cũ dùng một CIDR cho tất cả LB.
+This frequently prolongs outages because older guides cite one CIDR for every load balancer.
 
-| Product/trạng thái | Nguồn health probe theo docs 2026 | Điều cần kiểm tra |
+| Product/State | Health Probe Source per 2026 Docs | What to Check |
 |---|---|---|
-| **Upgraded ALB** | **Local IP** lấy từ **vSwitch CIDR** của ALB | Xem Local IP và vSwitch trên ALB console, cho phép đường private tới backend |
-| **Non-upgraded ALB** | Dải reserved `100.64.0.0/10` | Không chặn bằng OS firewall/SG/NACL/custom route |
-| **NLB** | **Local IP** của NLB trên VPC, có thể nhiều AZ/nhiều local IP | Xem và xét tất cả Local IP, OS firewall/route/ACL |
-| **CLB** | Dải reserved `100.64.0.0/10` cho health checks | Kiểm tra iptables/third-party security, không mặc định cần thêm SG rule theo hướng dẫn CLB |
+| **Upgraded ALB** | **Local IP** drawn from ALB's **vSwitch CIDR** | View Local IPs and vSwitch in ALB console; permit private path to backends |
+| **Non-upgraded ALB** | Reserved range `100.64.0.0/10` | Ensure OS firewall/SG/NACL/custom routes do not block it |
+| **NLB** | **Local IP** of NLB in VPC, potentially across multiple AZs/IPs | Inspect all Local IPs, OS firewall/routes/ACLs |
+| **CLB** | Reserved range `100.64.0.0/10` for health checks | Check iptables/third-party security; CLB docs note no extra SG rule needed by default |
 
-Các quy tắc trên phụ thuộc **đúng loại LB và phiên bản/upgrade state**. Với **ALB upgraded**, tài liệu xử lý lỗi yêu cầu backend ECS Security Group cho phép traffic từ vSwitch CIDR có Local IP đến port backend/check; với **NLB**, tài liệu thông thường nói không cần tạo ECS SG rule riêng cho health probe nhưng OS firewall/ACL phải cho phép Local IP. Với **CLB**, tài liệu CLB FAQ nói không cần thêm riêng ECS SG rule cho `100.64.0.0/10` nhưng vẫn phải xét host firewalls. **Không trộn quy tắc** giữa các sản phẩm.
+These rules depend on the **exact LB product and version/upgrade state**. For **upgraded ALB**, troubleshooting docs require backend ECS Security Groups to permit traffic from the vSwitch CIDR holding Local IPs to backend/check ports; for **NLB**, docs generally note no separate ECS SG rule is needed for health probes while OS firewalls/ACLs must permit Local IPs. For **CLB**, CLB FAQ notes no separate ECS SG rule is needed for `100.64.0.0/10`, yet host firewalls still matter. **Never mix rules** across products.
 
-Không copy một lệnh `iptables -D` trong runbook mà chưa xác minh rule đang ảnh hưởng và change approval: xóa nhầm firewall rule có thể mở đường truy cập ngoài ý muốn. Dùng **đối tượng/vùng IP tối thiểu theo product docs**, không mở toàn Internet vào backend.
+Never copy an `iptables -D` command from a runbook without verifying the targeted rule and change approval: deleting the wrong rule can unintentionally expose access. Allow **only the minimal IP/object scope per product docs**, never the whole Internet.
 
-## 11. Đường đi mạng và loại lỗi khi probe không tới server
+## 11. Network Path and Failure Types When Probes Never Reach the Server
 
 ~~~mermaid
 flowchart TD
@@ -260,115 +260,115 @@ flowchart TD
     IFACE --> PROXY["Nginx/Envoy/Container port"]
     PROXY --> APP["Spring Boot endpoint"]
     APP --> RESP["HTTP status / TCP response"]
-    RESP --> RETURN["Return path tới LB"]
+    RESP --> RETURN["Return path to LB"]
 ~~~
 
-Một quy trình xác định vị trí mất gói:
+A process to locate where packets drop:
 
-1. Lấy source IP thực từ ALB/NLB/CLB console và backend private IP; ghi vSwitch/Region/AZ.
-2. Xem listener và server group mapping, backend port vs health-check port.
-3. Kiểm tra Security Group inbound/outbound, NACL và custom route.
-4. Trên ECS xem `ss -ltnp`: port/listening address đúng chưa?
-5. Đo từ một probe client **được phép trong VPC**, không chỉ từ local host.
-6. Nếu cần, dùng `tcpdump` ngắn hạn theo IP/port, tránh thu payload nhạy cảm.
-7. Phân biệt **SYN không tới**, **SYN tới nhưng no SYN-ACK**, **HTTP tới nhưng server trả lỗi**, **response không quay lại**.
-8. Nếu có VPN/Express Connect/on-prem backend, kiểm tra return path và asymmetric routing.
+1. Retrieve actual source IPs from ALB/NLB/CLB console and backend private IPs; record vSwitch/Region/AZ.
+2. Verify listener and server group mappings, backend port vs health-check port.
+3. Check Security Group inbound/outbound rules, NACLs, and custom routes.
+4. On ECS, run `ss -ltnp`: is the listening IP/port right?
+5. Probe from an **authorized VPC client**, not solely localhost.
+6. If needed, run a short `tcpdump` scoped by IP/port, avoiding sensitive payloads.
+7. Separate **SYN never arrives**, **SYN arrives without SYN-ACK**, **HTTP arrives yet server errors**, and **response never returns**.
+8. If crossing VPN/Express Connect/on-prem backends, inspect return paths and asymmetric routing.
 
-### 11.1. Gói tin TCP cho thấy điều gì?
+### 11.1. What Do TCP Packets Reveal?
 
-| Quan sát | Nguyên nhân có thể | Hướng điều tra |
+| Observation | Possible Cause | Investigation Direction |
 |---|---|---|
-| Không thấy SYN đến backend | SG/NACL/VPC/route/LB target mapping | Network path và đúng IP |
-| SYN đến, server RST | Port không listen, host rejects | Process/container/service binding |
-| SYN đến, không SYN-ACK | Host firewall, backlog, kernel, return path | Packet capture/iptables/conntrack |
-| TCP bắt tay xong, HTTP 404/401 | Path/Host/security filter | App/proxy |
-| TCP bắt tay xong, response 503 | App readiness/dependency | JVM logs/RDS/metrics |
-| HTTP 200 tại host nhưng LB Unhealthy | Khác source IP/probe method/Host/port, thresholds | Reproduce exact probe và LB logs |
-| SYN/ACK bình thường nhưng request thật 504 | App chậm, upstream timeout hoặc MTU/large payload | Trace/per-request logs |
+| No SYN reaches backend | SG/NACL/VPC/route/LB target mapping | Network path and exact IP |
+| SYN arrives, server sends RST | Port not listening, host rejects | Process/container/service binding |
+| SYN arrives, no SYN-ACK | Host firewall, backlog, kernel, return path | Packet capture/iptables/conntrack |
+| TCP handshake finishes, HTTP 404/401 | Path/Host/security filter | App/proxy |
+| TCP handshake finishes, response 503 | App readiness/dependency | JVM logs/RDS/metrics |
+| Host returns HTTP 200 yet LB Unhealthy | Different source IP/method/Host/port, thresholds | Reproduce exact probe and check LB logs |
+| Normal SYN/ACK yet real requests 504 | Slow app, upstream timeout, or MTU/large payloads | Traces/per-request logs |
 
-**Một packet capture trên host cần có quyền** và có thể chứa dữ liệu nhạy cảm. Chỉ capture tối thiểu metadata, time-window ngắn; lưu artifact theo policy, không tự tải lên kênh công khai.
+**Host packet captures require authorization** and may capture sensitive data. Capture minimal metadata over short windows; store artifacts per policy and never upload to public channels.
 
-### 11.2. Packet capture tối thiểu
+### 11.2. Minimal Packet Capture
 
 ~~~bash
-# Chạy có quyền và được phê duyệt, thay source LB IP thật.
-# -nn tránh DNS lookup; -c giới hạn số gói; -s 96 hạn chế payload.
+# Run only with authorization and approval; substitute real LB source IP.
+# -nn skips DNS lookups; -c bounds packet count; -s 96 truncates payload.
 sudo tcpdump -nn -s 96 -c 50 \
   'tcp and host 10.0.0.25 and port 8080'
 
-# Không chụp mọi traffic trong thời gian dài;
-# nếu không thấy packet, xác minh source IP/port trước.
+# Do not capture all traffic indefinitely;
+# if no packets appear, verify source IP/port first.
 ~~~
 
-Địa chỉ `10.0.0.25` chỉ là ví dụ. Một ALB/NLB có thể nhiều Local IP; lọc một IP không đủ chứng minh **không có probe** từ các IP còn lại.
+`10.0.0.25` is an example only. An ALB/NLB may have multiple Local IPs; filtering on a single IP does not prove **no probes arrive** from the remaining IPs.
 
-## 12. Gỡ lỗi Security Group, NACL và firewall mà không giảm bảo mật
+## 12. Debugging Security Groups, NACLs, and Firewalls Without Reducing Security
 
-Kiểm tra theo thứ tự:
+Inspect in order:
 
-- **Security Group ECS:** inbound theo **source IP/CIDR của LB và port thực**; tránh any-port/any-source. Đảm bảo outbound/return traffic không bị chính sách đặc biệt chặn.
-- **VPC NACL:** ACL có thể stateless; cần xét cả chiều đi/về và ephemeral source/destination ports theo thiết kế.
-- **Linux firewall:** iptables/nftables/firewalld và security agent/host IDS có thể drop probe.
-- **WAF/HTTP firewall:** các rule deny theo IP, rate, User-Agent hoặc hostname có thể chặn HEAD/GET; phân biệt LB→backend với client→LB.
-- **Route tables:** custom routes của backend tới dải probe có thể gây asymmetric response; với non-upgraded ALB, kiểm tra route đặc biệt cho `100.64.0.0/10`.
-- **Container policies:** Kubernetes NetworkPolicy hoặc CNI security rules phải cho phép traffic từ ALB tới Pods/Nodes theo target mode; đừng assume host SG đã đủ.
-- **Nginx/Envoy:** allow/deny, `real_ip`/`X-Forwarded-For` trust, default server và health endpoints.
+- **ECS Security Group:** inbound for the **LB's source IP/CIDR and real port**; avoid any-port/any-source. Verify outbound/return traffic is not blocked by custom policies.
+- **VPC NACL:** ACLs can be stateless; verify both directions and ephemeral source/destination ports per design.
+- **Linux firewall:** iptables/nftables/firewalld and security agents/host IDS can drop probes.
+- **WAF/HTTP firewall:** deny rules by IP, rate, User-Agent, or hostname can block HEAD/GET; separate LB→backend from client→LB.
+- **Route tables:** custom routes on backends toward probe ranges can create asymmetric responses; for non-upgraded ALB, check custom routes for `100.64.0.0/10`.
+- **Container policies:** Kubernetes NetworkPolicy or CNI rules must allow traffic from ALB to Pods/Nodes per target mode; do not assume host SG alone suffices.
+- **Nginx/Envoy:** allow/deny rules, `real_ip`/`X-Forwarded-For` trust, default server, and health endpoints.
 
-Không đưa dải `100.64.0.0/10` vào allowlist cho upgraded ALB **chỉ vì một bài blog cũ**; xác minh kiểu instance và Local IP trước.
+Never allowlist `100.64.0.0/10` for an upgraded ALB **just because an old blog post said so**; verify instance type and Local IPs first.
 
-## 13. Sai protocol HTTP/HTTPS, TLS và gRPC
+## 13. HTTP/HTTPS, TLS, and gRPC Protocol Mismatches
 
-Một ALB listener có thể là HTTPS 443 nhưng backend chỉ HTTP 8080. **Listener protocol**, **backend protocol** và **health-check protocol** là các thông số khác nhau.
+An ALB listener may terminate HTTPS 443 while the backend speaks plain HTTP 8080. **Listener protocol**, **backend protocol**, and **health-check protocol** are distinct settings.
 
-| Listener → backend | Health check | Tình huống |
+| Listener → Backend | Health Check | Scenario |
 |---|---|---|
-| HTTPS 443 → HTTP 8080 | HTTP `/readyz` 8080 | Hợp lý khi TLS terminate ở ALB và hop backend HTTP được cho phép bởi security design |
-| HTTPS 443 → HTTPS 8443 | HTTPS `/readyz` 8443 | Cần edition ALB hỗ trợ HTTPS backend/health check và TLS hợp lệ |
-| HTTP 80 → HTTP 8080 | HTTPS 8080 | Sai protocol nếu Java chỉ serve cleartext HTTP |
-| HTTPS 443 → HTTP 8080 | TCP 8080 | Chỉ biết port mở, không biết app readiness |
-| gRPC backend | gRPC health check với service/status semantics | Cần gRPC health service/protocol/edition tương thích |
+| HTTPS 443 → HTTP 8080 | HTTP `/readyz` 8080 | Valid when ALB terminates TLS and security design permits HTTP backend hop |
+| HTTPS 443 → HTTPS 8443 | HTTPS `/readyz` 8443 | Requires an ALB edition supporting HTTPS backends/health checks and valid TLS |
+| HTTP 80 → HTTP 8080 | HTTPS 8080 | Mismatch if Java serves only cleartext HTTP |
+| HTTPS 443 → HTTP 8080 | TCP 8080 | Verifies port is open only, not app readiness |
+| gRPC backend | gRPC health check with service/status semantics | Requires compatible gRPC health service/protocol/edition |
 
-**ALB Basic** không hỗ trợ HTTPS backend/HTTPS health check theo product docs; **ALB Standard và WAF-enhanced** có các khả năng tương ứng. Một số chức năng của **ALB Extensible Edition** chỉ hỗ trợ HTTP/TCP health check. Xem matrix edition/Region hiện hành, không suy từ việc listener HTTPS mặc nhiên có backend HTTPS.
+Per product docs, **ALB Basic** does not support HTTPS backends/HTTPS health checks; **ALB Standard and WAF-enhanced** provide corresponding support. Some **ALB Extensible Edition** features support only HTTP/TCP health checks. Check the current edition/Region matrix rather than assuming an HTTPS listener automatically supports HTTPS backends.
 
-### 13.1. Những lỗi dễ lẫn nhau
+### 13.1. Easily Confused Errors
 
-- `curl http://backend:8443` trả `400 Bad Request` vì server mong TLS.
-- `curl https://backend:8080` có lỗi handshake vì port chỉ HTTP.
-- HTTPS client→ALB hợp lệ nhưng backend mTLS thiếu client certificate, upstream fail.
-- Backend certificate SAN/trust chain sai, nếu mode/proxy thực xác minh certificate thì handshake bị từ chối.
-- gRPC app không implement health method, HTTP check vào port gRPC trả 404/405/415.
+- `curl http://backend:8443` returns `400 Bad Request` because the server expects TLS.
+- `curl https://backend:8080` fails handshake because the port serves plain HTTP.
+- Client→ALB HTTPS succeeds, yet backend mTLS lacks a client cert and upstream fails.
+- Wrong backend cert SAN/trust chain causes handshake rejection if the proxy verifies backend certs.
+- gRPC app does not implement the health method; HTTP probes to a gRPC port return 404/405/415.
 
-**Không dùng `curl -k` để kết luận TLS đã ổn**; lệnh đó bỏ qua một phần certificate verification. Với môi trường mTLS/CA riêng, phải dùng đúng CA bundle, SNI/Host và client certificate được cấp quyền.
+**Never use `curl -k` to conclude TLS is healthy**; it bypasses certificate verification. For mTLS/private CAs, supply the proper CA bundle, SNI/Host, and authorized client certificate.
 
-## 14. Mã HTTP: mỗi mã gợi ý một lớp lỗi
+## 14. HTTP Status Codes: Each Code Points to a Different Layer
 
-| Response | Giải thích thường gặp | Hành động |
+| Response | Common Explanation | Action |
 |---|---|---|
-| **200** | Endpoint thành công | Vẫn xác nhận source IP/Host và business SLI |
-| **204** | Endpoint OK không body | Có thể hợp lệ nếu allowed 2xx |
-| **301/302** | Redirect HTTP→HTTPS/login | Kiểm tra Location; ưu tiên health route không redirect |
-| **400** | Malformed HTTP/Host/protocol | Kiểm tra HTTP version/headers/port |
-| **401** | Authentication required | Health route chưa được permit hoặc LB không có auth |
-| **403** | Source IP/WAF/security policy deny | Kiểm tra allowlist theo LB source |
+| **200** | Endpoint succeeded | Still verify source IP/Host and business SLIs |
+| **204** | Endpoint OK with empty body | Valid if 2xx allowed |
+| **301/302** | HTTP→HTTPS or login redirect | Inspect `Location`; prefer a non-redirecting health route |
+| **400** | Malformed HTTP/Host/protocol | Check HTTP version/headers/port |
+| **401** | Authentication required | Health route unpermitted or LB lacks auth |
+| **403** | Source IP/WAF/security policy denied | Check allowlists for LB sources |
 | **404** | Wrong health path/context path/vhost | Reproduce Host/method/path |
-| **405** | HEAD/GET method mismatch | Sửa method hoặc handler |
-| **429** | App/proxy rate limit | Exempt internal health probe có kiểm soát, tránh bypass security toàn cục |
-| **500** | Bug/exception trong endpoint | Java stack traces, dependencies |
-| **502** | Proxy/upstream không có response hợp lệ | Nginx/gateway/ALB logs và backend protocol |
-| **503** | App Not Ready/maintenance/overload | Đọc readiness dependency/CPU/connection pool |
-| **504** | Gateway timeout | Đo latency/network/JVM/RDS; tăng timeout chỉ khi có căn cứ |
+| **405** | HEAD/GET method mismatch | Align method or handler |
+| **429** | App/proxy rate limit | Exempt internal health probes safely without bypassing global security |
+| **500** | Bug/exception in endpoint | Check Java stack traces and dependencies |
+| **502** | Proxy/upstream returned invalid response | Check Nginx/gateway/ALB logs and backend protocol |
+| **503** | App Not Ready/maintenance/overload | Inspect readiness dependencies/CPU/connection pools |
+| **504** | Gateway timeout | Measure latency/network/JVM/RDS; increase timeout only with evidence |
 
-**Không cấu hình allowed `http_4xx` hoặc `http_5xx` chỉ để lấy trạng thái Healthy.** ALB docs cảnh báo các mã này có thể làm load balancer tiếp tục gửi traffic tới backend thực sự không đủ điều kiện.
+**Never configure `http_4xx` or `http_5xx` as allowed healthy codes just to force Healthy status.** ALB docs warn this keeps sending traffic to genuinely failing backends.
 
-### 14.1. Khi HTTP check trả 405
+### 14.1. When HTTP Checks Return 405
 
-Nếu endpoint `/readyz` chỉ xử lý `GET`, đổi ALB **Health Check Method** từ `HEAD` sang `GET` (khi policy và product hỗ trợ), thay vì thêm `405` vào success codes. Với Spring MVC, HEAD có thể được framework hỗ trợ gián tiếp cho GET, nhưng proxy/filter hoặc custom handler vẫn có thể xử lý khác; **đo hành vi thực trên đúng port/path**.
+If `/readyz` handles only `GET`, switch ALB **Health Check Method** from `HEAD` to `GET` (where policy and product support it) instead of adding `405` to success codes. In Spring MVC, HEAD may be supported indirectly for GET handlers, yet proxies, filters, or custom handlers can behave differently; **measure actual behavior on the exact port and path**.
 
-## 15. Thiết kế health endpoint Spring Boot đúng vai trò
+## 15. Designing Spring Boot Health Endpoints by Role
 
-Spring Boot Actuator có các health groups dành cho **liveness** và **readiness**. Trong môi trường Kubernetes, `liveness` hỏi “process có đang sống đúng?”, `readiness` hỏi “instance có nhận request được không?”. Nếu management server dùng **port khác** app, health HTTP ở management port có thể trả 200 dù main request connector bị lỗi; Spring Boot hỗ trợ map liveness/readiness lên **main application port**.
+Spring Boot Actuator provides separate **liveness** and **readiness** health groups. In Kubernetes, `liveness` asks "is the process alive and unblocked?", while `readiness` asks "can this instance accept requests?". If the management server runs on a **separate port** from the app, HTTP health on the management port can return 200 even if the main request connector fails; Spring Boot supports mapping liveness/readiness onto the **main application port**.
 
-### 15.1. YAML cho Spring Boot 3.x minh họa
+### 15.1. Illustrative Spring Boot 3.x YAML
 
 ~~~yaml
 server:
@@ -392,23 +392,23 @@ spring:
     timeout-per-shutdown-phase: 30s
 ~~~
 
-Với Actuator dependency và Spring Boot version hỗ trợ, `add-additional-paths: true` đặt `/livez` và `/readyz` ở **main server port**. Trong một số cấu hình, `/actuator/health/liveness` và `/actuator/health/readiness` cũng được expose theo rules tương ứng. **Kiểm tra mapping thực tế** bằng `curl`; không assume một path mặc định nếu Actuator chưa được thêm vào build hoặc security/filter đã đổi.
+With the Actuator dependency and a supported Spring Boot version, `add-additional-paths: true` exposes `/livez` and `/readyz` on the **main server port**. In some configurations, `/actuator/health/liveness` and `/actuator/health/readiness` are also exposed per rules. **Verify actual mappings** with `curl`; do not assume default paths if Actuator is missing from the build or security/filters altered routing.
 
-### 15.2. Chọn `/readyz` hay `/livez` cho LB?
+### 15.2. Choosing `/readyz` vs `/livez` for LB
 
-- **ALB HTTP health check** nên kiểm tra endpoint **readiness đủ nhẹ và đúng khả năng phục vụ** của instance/backend role.
-- **Kubernetes livenessProbe** thường dùng `/livez`, không nên gọi trực tiếp RDS/OSS/third-party API trong liveness để tránh reboot tất cả Pods khi dependency chung down.
-- **Kubernetes readinessProbe** thường dùng `/readyz`, có thể thêm indicator cho dependency **thực sự bắt buộc** và được đo với timeout chặt.
-- Nếu RDS outage chung khiến mọi Pod trả 503 readiness, ALB/NLB có thể vào fail-open hoặc failover traffic bất thường; phải cân nhắc **circuit breaker, degrade modes, caching, maintenance response và global incident**.
-- **Synthetic business monitoring** nằm ngoài health endpoint: kiểm tra orders/DB/OSS/integration để đánh giá trải nghiệm người dùng.
+- **ALB HTTP health checks** should probe a **readiness endpoint that is lightweight and accurately reflects ability to serve** that backend's role.
+- **Kubernetes `livenessProbe`** typically targets `/livez` and should avoid calling RDS/OSS/third-party APIs directly, preventing mass Pod restarts during a shared dependency outage.
+- **Kubernetes `readinessProbe`** typically targets `/readyz` and may check **strictly required dependencies** under tight timeouts.
+- If a shared RDS outage makes every Pod return 503 readiness, ALB/NLB may trigger fail-open or abnormal traffic shifts; design **circuit breakers, degrade modes, caching, maintenance responses, and global incident handling**.
+- **Synthetic business monitoring** stays separate from health endpoints: validate orders/DB/OSS/integrations to measure real user experience.
 
-**Đừng ép mọi dependency vào một health endpoint** nếu làm tình trạng xấu lan sang toàn hệ thống; nhưng cũng không trả 200 vô điều kiện khi app chưa thể nhận request.
+**Do not cram every dependency into one health endpoint** if doing so cascades failures globally; equally, never return 200 unconditionally when the app cannot serve requests.
 
-## 16. Spring Security: health route bị 401 hoặc 403
+## 16. Spring Security: Health Routes Returning 401 or 403
 
-Trên Spring Boot dùng Spring Security, các filter chain có thể yêu cầu JWT/OIDC session cho mọi request, kể cả ALB probe không gửi Authorization header. Giải pháp là **cho phép đọc một endpoint health giới hạn**, chỉ mở thông tin tối thiểu, kết hợp **network-level restriction** theo LB source.
+In Spring Boot apps with Spring Security, filter chains may demand JWT/OIDC auth for every route, including ALB probes that send no Authorization header. The solution is **permitting read-only access to a minimal health endpoint** exposing minimal info, paired with **network-level restrictions** for LB sources.
 
-Ví dụ Spring Security 6, trích đoạn **chỉ minh họa**:
+Spring Security 6 example, **illustrative snippet only**:
 
 ~~~java
 @Configuration
@@ -429,32 +429,32 @@ class WebSecurityConfig {
 }
 ~~~
 
-Cần các imports/dependencies và authentication strategy tương ứng; đây là **đoạn code giảng giải**, không phải file Java hoàn chỉnh. Một ứng dụng không dùng OAuth2 Resource Server không nên copy toàn bộ chain. Với nhiều filter chains hoặc Actuator mappings, kiểm tra **đúng thứ tự chain** và thực tế đường dẫn. Không làm `permitAll()` với `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/shutdown` hoặc URL business vì mục đích mở health check.
+Proper imports, dependencies, and auth strategies are required; this is an **instructional snippet**, not a complete Java file. An app not using OAuth2 Resource Server should not copy the whole chain blindly. With multiple filter chains or Actuator mappings, verify **chain ordering** and actual routes. Never call `permitAll()` on `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/shutdown`, or business URLs just to unblock health checks.
 
-### 16.1. Đường xử lý trước Spring Security
+### 16.1. Processing Layers Ahead of Spring Security
 
-Nếu Nginx, API gateway hoặc Ingress có allow/deny/auth redirect, request có thể bị **401/403/404 trước khi tới JVM**. So sánh Nginx access logs và Spring logs; nếu JVM hoàn toàn không thấy probe, đừng chỉnh mỗi SecurityFilterChain rồi kỳ vọng giải quyết được.
+If Nginx, an API gateway, or Ingress enforces allow/deny rules or auth redirects, requests can get **401/403/404 before reaching the JVM**. Compare Nginx access logs against Spring logs; if the JVM never sees the probe, tweaking `SecurityFilterChain` alone will not fix it.
 
-## 17. Java overload: service còn chạy nhưng health timeout
+## 17. Java Overload: Service Running Yet Health Times Out
 
-ALB báo Unhealthy sau thời gian hoạt động lâu hoặc trong giờ peak thường có liên hệ với resource exhaustion:
+ALB marking backends Unhealthy after long uptime or during peak hours often traces back to resource exhaustion:
 
-| Tín hiệu | Nguyên nhân có thể | Bằng chứng |
+| Signal | Possible Cause | Evidence |
 |---|---|---|
-| CPU 95–100% liên tục | Hot loop, GC, mã hóa, quá tải | ECS/ACK CPU, JVM profiles |
+| Sustained 95–100% CPU | Hot loop, GC, crypto, overload | ECS/ACK CPU, JVM profiles |
 | Memory near limit/OOMKilled | Heap/off-heap/direct buffers, memory leak | Container events, GC, heap |
-| Thread pool hết worker | Slow controller, blocking I/O, thread leak | Thread dump, Tomcat metrics |
-| Hikari pending tăng | RDS pool saturation, slow queries/leaked connections | Hikari metrics, RDS max connections |
-| `CLOSE_WAIT` tăng đều | Ứng dụng chưa đóng sockets khi peer đã đóng | `ss`/socket owners, code review |
-| TCP SYN backlog drops | Listen backlog/cpu overloaded | `netstat -s`, `ss -s` |
-| Disk I/O 100% | Logs/swap/temp files, disk full | `iostat`, disk usage |
-| Probe timeout khi deploy | Cold start, class initialization, schema migration | Startup logs, readiness timeline |
-| Nginx trả 502 | Java upstream crash hoặc Nginx config sai | Nginx error log + Java log |
+| Exhausted worker thread pool | Slow controllers, blocking I/O, thread leak | Thread dump, Tomcat metrics |
+| Rising Hikari pending | RDS pool saturation, slow queries/leaked connections | Hikari metrics, RDS max connections |
+| Steady growth in `CLOSE_WAIT` | App not closing sockets after peer closed | `ss`/socket owners, code review |
+| TCP SYN backlog drops | Listen backlog/CPU overloaded | `netstat -s`, `ss -s` |
+| 100% Disk I/O | Logs/swap/temp files, full disk | `iostat`, disk usage |
+| Probe timeout during deploy | Cold start, class initialization, schema migration | Startup logs, readiness timeline |
+| Nginx returns 502 | Java upstream crashed or wrong Nginx config | Nginx error log + Java log |
 
-### 17.1. Lệnh read-only cần biết
+### 17.1. Read-Only Commands to Know
 
 ~~~bash
-# Cần quyền shell, công cụ có thể chưa được cài trên image tối giản.
+# Requires shell access; tools may be absent in minimal images.
 uptime
 free -h
 df -h
@@ -463,49 +463,49 @@ ss -s
 ss -tan state close-wait | head -30
 netstat -s 2>/dev/null | grep -i -E 'listen|drop|overflow' | head
 
-# Chỉ với Java process hợp lệ, có JDK tools:
+# Only for valid Java processes when JDK tools exist:
 jcmd <JAVA_PID> Thread.print > /tmp/order-api-thread-dump.txt
 ~~~
 
-Lệnh dump threads có thể chứa tên request/URI nhạy cảm; lưu nội bộ và bảo vệ quyền đọc file. Không tạo dump hàng loạt ngay khi JVM thiếu disk/CPU. Nếu chạy container, `jcmd` có thể không nằm trong JRE image; dùng ARMS JVM instrumentation/diagnostic mechanism được phép.
+Thread dumps may include sensitive request names/URIs; store internally and restrict file permissions. Never take mass dumps while a JVM is short on disk or CPU. In containers, JRE images may omit `jcmd`; use approved ARMS JVM instrumentation/diagnostics instead.
 
-### 17.2. Không chữa timeout bằng tăng check timeout vô hạn
+### 17.2. Do Not Solve Timeouts by Raising Check Timeouts Indefinitely
 
-Tăng timeout từ 5 lên 60 giây có thể giảm false negatives khi khởi động, nhưng cũng **kéo dài thời gian nhận diện server thật sự hỏng**. Cần xem phân phối response time của **health endpoint**, JVM GC, RDS pool wait và network; chỉ đổi ngưỡng sau khi hiểu nguyên nhân.
+Increasing timeout from 5s to 60s can curb startup false negatives, yet it also **delays removing genuinely broken servers**. Inspect the latency distribution of the **health endpoint**, JVM GC, RDS pool wait, and network; adjust thresholds only after understanding the cause.
 
-## 18. NLB: TCP/UDP check và Connection reset by peer
+## 18. NLB: TCP/UDP Checks and `Connection reset by peer`
 
-NLB khác ALB HTTP:
+NLB differs from ALB HTTP checks:
 
-- **TCP check** xác nhận backend có port TCP đáp ứng; không thể kiểm tra controller/business readiness.
-- **HTTP check** dùng HEAD/GET trên port/path tương ứng cho TCP listeners theo cấu hình.
-- **UDP checks** có cách đánh giá dựa trên ICMP và UDP probe hoặc custom response; không kiểm tra như TCP.
-- NLB sử dụng **Local IP**; phải xét tất cả Local IP across AZ và firewall routes.
-- Khi **all backends unhealthy**, NLB có thể vào **best-effort mode** tiếp tục forward.
-- Một NLB TCP health check có thể handshake rồi gửi **RST**; backend logs xuất hiện `Connection reset by peer` **chưa chắc là lỗi ứng dụng** nếu tương quan với probe. Không được bỏ qua mọi reset vì người dùng thật vẫn có thể gặp reset.
+- **TCP check** confirms a backend TCP port responds; it cannot verify controller/business readiness.
+- **HTTP check** uses HEAD/GET on configured port/path for TCP listeners as supported.
+- **UDP checks** evaluate via ICMP and UDP probes or custom responses; they behave differently from TCP.
+- NLB uses **Local IPs**; account for all Local IPs across AZs and firewall routes.
+- When **all backends are unhealthy**, NLB can enter **best-effort mode** and continue forwarding.
+- An NLB TCP health check may complete the handshake and immediately send **RST**; seeing `Connection reset by peer` in backend logs is **not automatically an app bug** if correlated with probes. Still, do not ignore all resets, since real users can also experience resets.
 
-### 18.1. Khi TCP check Healthy nhưng Java API lỗi
+### 18.1. When TCP Check Is Healthy Yet Java API Fails
 
-Có thể Tomcat socket vẫn mở nhưng worker threads kẹt, DB pool cạn hoặc application chỉ trả 500. Với hệ HTTP trên NLB, cân nhắc health check HTTP thay cho TCP nếu service/protocol hỗ trợ; nếu cần kiểm tra đầy đủ phải kết hợp **synthetic tests/SLIs** độc lập.
+Tomcat's accept socket can remain open while worker threads are stuck, DB pools are exhausted, or the app returns 500. For HTTP services behind NLB, consider L7 HTTP health checks over TCP where supported; combine with independent **synthetic tests/SLIs** for full coverage.
 
-## 19. CLB: trạng thái listener và nguồn probe cũ
+## 19. CLB: Listener Status and Legacy Probe Sources
 
-Với CLB, trạng thái listener thường được thể hiện bằng **Healthy, Error, Initializing, Disabled**. `Error` không luôn có nghĩa tất cả backends down: vào listener chi tiết để xem backend/port/failure reason. CLB health checks dùng nguồn reserved `100.64.0.0/10`; một số security software/iptables trên ECS có thể chặn dù cấu hình SG nhìn có vẻ hợp lệ.
+For CLB, listener states typically appear as **Healthy, Error, Initializing, Disabled**. `Error` does not always mean all backends are down: inspect listener details to check backend/port/failure reason. CLB health checks originate from the reserved `100.64.0.0/10` range; host security software or iptables on ECS can block it even when SG looks right.
 
-Theo tài liệu CLB, tần suất health checks có thể cao hơn trực giác vì cluster có nhiều node kiểm tra. Không tắt health check chỉ vì access log có nhiều GET/HEAD; lọc/phân loại health probes trong SLS để giảm nhiễu, nhưng vẫn giữ metrics tổng đủ phát hiện lỗi.
+Per CLB docs, health check frequency can look higher than expected because multiple cluster nodes probe independently. Never disable health checks solely due to noisy GET/HEAD access logs; filter or categorize health probes in SLS while retaining aggregate metrics to catch failures.
 
-### 19.1. Diagnostics không thay thế capture ở thời điểm sự cố
+### 19.1. Diagnostics Do Not Replace Incident-Time Capture
 
-Công cụ **CLB instance diagnostics** kiểm tra một time window gần đây (theo docs có giới hạn khoảng 15 phút vừa qua); chạy sau khi sự cố đã phục hồi lâu có thể bỏ lỡ nguyên nhân. Phần **further diagnostics** còn có giới hạn OS hỗ trợ. Ghi timestamp và log ngay khi sự cố xảy ra, không chỉ chạy diagnostics nhiều giờ sau.
+**CLB instance diagnostics** inspects a recent time window (docs cite roughly the last 15 minutes); running it hours after recovery can miss the root cause. **Further diagnostics** also has OS support limits. Capture timestamps and logs during the incident rather than relying solely on post-hoc diagnostics.
 
-## 20. ACK ALB Ingress: có hai lớp đánh giá health độc lập
+## 20. ACK ALB Ingress: Two Independent Health Layers
 
-Với ACK:
+For ACK:
 
 ~~~mermaid
 flowchart LR
     LB["Alibaba Cloud ALB"] --> SG["ALB target group"]
-    SG --> ENDP["Pod IP hoặc Node target:port"]
+    SG --> ENDP["Pod IP or Node target:port"]
     INGRESS["K8s Ingress + annotations"] --> CTRL["ALB Ingress Controller"]
     CTRL --> LB
     SERVICE["K8s Service selector/port/targetPort"] --> ENDP
@@ -513,16 +513,16 @@ flowchart LR
     ENDP --> JAVA["Spring Boot /readyz"]
 ~~~
 
-Cần xác định **mục tiêu thực trong server group** theo controller/mode (Pod IP hoặc node/backend). Pod Ready không chứng minh **ALB health check** thông suốt; ALB có thể probe tới wrong target port, path, Host hoặc bị NetworkPolicy/SG chặn. Ngược lại, ALB thấy target TCP healthy chưa chắc Kubernetes Pod Ready.
+Identify the **actual target type in the server group** per controller/mode (Pod IP or node/backend). A Ready Pod does not prove the **ALB health check** passes; ALB might probe the wrong target port, path, or Host, or get blocked by NetworkPolicy/SG. Conversely, ALB seeing a TCP-healthy target does not guarantee the Kubernetes Pod is Ready.
 
-### 20.1. Một điểm khác biệt của defaults
+### 20.1. An Important Difference in Defaults
 
-- Với **ALB server groups tự tạo qua console/API**, health check thông thường **được bật theo mặc định**.
-- Trong **ACK ALB Ingress annotations**, tài liệu cấu hình liệt kê `alb.ingress.kubernetes.io/healthcheck-enabled` có **default "false"**. Khi cần chủ động dùng health checks cho Ingress-managed server group, hãy khai báo `"true"` và kiểm tra resource thực sau reconciliation.
+- For **ALB server groups created manually via console/API**, health checks are normally **enabled by default**.
+- In **ACK ALB Ingress annotations**, configuration docs list `alb.ingress.kubernetes.io/healthcheck-enabled` as **defaulting to `"false"`**. When actively enabling health checks for Ingress-managed server groups, explicitly set `"true"` and verify the reconciled resource.
 
-Không suy từ defaults của product console sang defaults của Ingress controller.
+Never infer Ingress controller defaults from console product defaults.
 
-### 20.2. Ví dụ Ingress có health check riêng
+### 20.2. Example Ingress with Explicit Health Check
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -556,9 +556,9 @@ spec:
                   number: 80
 ~~~
 
-**Điều kiện:** ALB Ingress controller/AlbConfig và Service `order-api` đã tồn tại, có Cluster/IngressClass và đích đăng ký đúng. Ví dụ chỉ là cấu hình chức năng health check; không gồm TLS listener/certificate, AlbConfig, Security Group, Namespace provisioning, HPA, NetworkPolicy. Annotation `healthcheck-code` được tài liệu hiện hành ưu tiên nếu đồng thời có `healthcheck-httpcode`; tránh khai cả hai gây khó debug.
+**Prerequisites:** ALB Ingress controller/AlbConfig and Service `order-api` already exist with a matching Cluster/IngressClass and valid target registration. This example illustrates health check settings only—omitting TLS listeners/certificates, AlbConfig, Security Groups, Namespace provisioning, HPA, and NetworkPolicy. Current docs prioritize `healthcheck-code` when `healthcheck-httpcode` is also present; avoid specifying both to prevent debugging confusion.
 
-### 20.3. Service port và targetPort
+### 20.3. Service `port` and `targetPort`
 
 ~~~yaml
 apiVersion: v1
@@ -576,17 +576,17 @@ spec:
       targetPort: 8080
 ~~~
 
-Giải thích:
-- Ingress trỏ tới **Service port 80**, không nhất thiết trực tiếp port Pod.
-- Service định tuyến đến **container target port 8080** khi EndpointSlice/pod selector phù hợp.
-- ALB server group hiển thị port/target dựa trên cách controller đăng ký backend; phải xem **server group target thật** thay vì tự giả định “health check phải là 80”.
-- Nếu Service `selector` sai, **Endpoints rỗng** dù Pods Running.
-- Nếu `targetPort` sai, K8s có EndpointSlice nhưng app không listen cổng đích.
+Explanation:
+- Ingress points to **Service port 80**, not necessarily the Pod port directly.
+- Service routes to **container target port 8080** via EndpointSlices/Pod selectors.
+- ALB server groups display ports/targets based on how the controller registers backends; inspect **actual server group targets** instead of assuming "health check must be 80."
+- If Service `selector` is wrong, **Endpoints are empty** even though Pods are Running.
+- If `targetPort` is wrong, K8s builds an EndpointSlice, yet the app is not listening on that port.
 
-### 20.4. Các lệnh kiểm tra ACK có kiểm soát
+### 20.4. Controlled ACK Inspection Commands
 
 ~~~bash
-# Chỉ chạy với kubeconfig có quyền đối với namespace của mình.
+# Run only with a kubeconfig scoped to your namespace.
 kubectl -n shop-prod get ingress order-api -o wide
 kubectl -n shop-prod describe ingress order-api
 kubectl -n shop-prod get svc order-api -o wide
@@ -596,79 +596,79 @@ kubectl -n shop-prod describe deployment order-api
 kubectl -n shop-prod get events --sort-by=.lastTimestamp | tail -30
 ~~~
 
-Nếu Pod Ready nhưng ALB Unhealthy, ưu tiên kiểm tra **Ingress annotations → Service port/targetPort → server group targets → health path/source IP/network**. Nếu cả Pods NotReady và ALB Unhealthy, bắt đầu từ **Spring Boot readiness, startup logs/CrashLoop, image pull, resource limits, DB connectivity**.
+If Pods are Ready yet ALB is Unhealthy, check **Ingress annotations → Service port/targetPort → server group targets → health path/source IP/network**. If both Pods are NotReady and ALB is Unhealthy, start with **Spring Boot readiness, startup logs/CrashLoop, image pulls, resource limits, and DB connectivity**.
 
-Không chỉnh trực tiếp ALB console rồi quên cập nhật Ingress YAML: controller có thể reconcile đổi ngược, khiến health flapping.
+Never edit the ALB console manually and forget to update Ingress YAML: the controller can reconcile it back, causing health flapping.
 
-## 21. Liveness, readiness, ALB health và synthetic tests phải bổ sung nhau
+## 21. Liveness, Readiness, ALB Health, and Synthetic Tests Complement Each Other
 
-| Cơ chế | Đối tượng kiểm tra | Mục đích | Nếu cấu hình sai |
+| Mechanism | Target Checked | Purpose | If Misconfigured |
 |---|---|---|---|
-| K8s `startupProbe` | Pod/container | Cho JVM đủ thời gian khởi tạo | Pod restart loop vì cold start |
-| K8s `livenessProbe` | Pod/container | Restart process kẹt/không phục hồi | Dependency down khiến toàn bộ Pod bị restart |
-| K8s `readinessProbe` | Pod/container | Không đưa NotReady Pod vào K8s Service | Health quá chặt → 0 endpoints |
-| **ALB health check** | LB backend target | Không gửi request mới tới backend lỗi khi còn healthy targets | Sai path/Host → rút nhầm backend |
-| **Synthetic business monitor** | End-to-end user journey | Phát hiện lỗi RDS/OSS/order dù probe 200 | Tạo giao dịch thật nếu test sai |
+| K8s `startupProbe` | Pod/container | Gives JVM enough initialization time | Pod restart loop on cold start |
+| K8s `livenessProbe` | Pod/container | Restarts wedged/unrecoverable processes | Dependency outage triggers mass Pod restarts |
+| K8s `readinessProbe` | Pod/container | Keeps NotReady Pods out of K8s Service | Overly strict check → 0 endpoints |
+| **ALB health check** | LB backend target | Stops routing new traffic to failed backends when healthy ones exist | Wrong path/Host → pulls healthy backends |
+| **Synthetic business monitor** | End-to-end user journey | Catches RDS/OSS/order failures despite 200 probes | Bad test design mutates real orders |
 
-Một design hợp lý với Spring Boot:
-1. `/livez`: chỉ health nội bộ, tránh dependency chung.
-2. `/readyz`: kiểm tra app chấp nhận requests, có thể đánh giá **critical dependencies** theo budget.
-3. ALB check `GET /readyz` trên main server port nếu phù hợp.
-4. Synthetic order/invoice test chạy ở tầng monitoring với tenant và idempotency key giả, không tạo payment thật.
-5. SLI/alerts theo ALB, ARMS và RDS để biết nguyên nhân khi một layer xấu.
+A sound design for Spring Boot:
+1. `/livez`: internal process health only, avoiding shared dependencies.
+2. `/readyz`: verifies app accepts requests, optionally checking **critical dependencies** within tight budgets.
+3. ALB probes `GET /readyz` on the main server port where appropriate.
+4. Synthetic order/invoice checks run from monitoring using fake tenants and idempotency keys without real payments.
+5. SLIs/alerts span ALB, ARMS, and RDS so root causes stay visible when any layer degrades.
 
-## 22. Lỗi 502/503/504 từ client: không đồng nghĩa backend health
+## 22. Client 502/503/504 Does Not Equal Backend Health Status
 
-### 22.1. ALB access logs giúp phân biệt
+### 22.1. ALB Access Logs Help Distinguish Causes
 
-Trong ALB access logs gửi tới **Simple Log Service (SLS)**, so:
+In ALB access logs delivered to **Simple Log Service (SLS)**, compare:
 
-- `status`: HTTP code ALB trả về client.
-- `upstream_status`: code backend trả về (nếu có).
-- Các fields về request/target/time/host/path giúp xác định route; schema cụ thể tùy product/log version.
+- `status`: HTTP code ALB returned to the client.
+- `upstream_status`: code returned by the backend (if any).
+- Request/target/timing/host/path fields to trace routing; exact schema varies by product/log version.
 
-| `status` | `upstream_status` | Hướng suy luận |
+| `status` | `upstream_status` | Likely Interpretation |
 |---|---|---|
-| 502 | 502 | Backend Nginx/gateway có thể trực tiếp trả 502; xem app upstream |
-| 502 | `-`/rỗng | ALB không nhận response hợp lệ, kiểm tra TCP/protocol/reset/timeout |
-| 503 | 503 | Backend có thể trực tiếp trả 503 |
-| 503 | `-` | ALB không forward: có thể QPS limit, empty/weight-0 target group hoặc unmatched route |
-| 504 | `-`/khác | Backend chậm/timeout/network, cần trace và request timing |
-| 200 | 200 | Request này thành công; backend khác vẫn có thể Unhealthy |
+| 502 | 502 | Backend Nginx/gateway directly returned 502; inspect upstream app |
+| 502 | `-`/empty | ALB received no valid response; check TCP/protocol/reset/timeout |
+| 503 | 503 | Backend directly returned 503 |
+| 503 | `-` | ALB did not forward: possibly QPS limit, empty/weight-0 target group, or unmatched route |
+| 504 | `-`/other | Backend slow/timeout/network; inspect traces and timings |
+| 200 | 200 | This request succeeded; another backend may still be Unhealthy |
 
-**Không kết luận từ status code duy nhất.** Một 503 client có thể đến từ ALB QPS throttling chứ không phải health status. Theo ALB docs, response header `ALB-QPS-Limited: Limited` gợi ý throttling; default forwarding rule của ALB Ingress có thể trỏ tới server group rỗng khi Host/path không match và trả 503.
+**Never conclude from a single status code.** A client 503 can come from ALB QPS throttling rather than health status. Per ALB docs, header `ALB-QPS-Limited: Limited` indicates throttling; an unmatched Host/path on ALB Ingress can fall through to a default forwarding rule pointing to an empty server group and return 503.
 
-### 22.2. Tại sao ALB ingress default rule gây 503?
+### 22.2. Why Can an ALB Ingress Default Rule Return 503?
 
-Khi request không khớp domain/path Ingress, controller có thể dùng **default forwarding rule** có server group rỗng. Request bị trả 503 dù group ứng dụng chính Healthy. Cần test **đúng Host header và path**, không xóa default rule hoặc mở port để “khắc phục”. Nếu ALB báo Unhealthy cho group riêng, đó lại là một vấn đề khác cần tra server group.
+When a request fails to match any Ingress domain/path, the controller may route to a **default forwarding rule** backed by an empty server group. Requests get 503 even while the main app server group is Healthy. Test with the **exact Host header and path** rather than deleting default rules or opening ports. If ALB flags a specific group Unhealthy, investigate that server group separately.
 
-### 22.3. Health 200 nhưng request 502
+### 22.3. Health 200 Yet Real Requests 502
 
-ALB health check ngắn, request thực có headers/body lớn, HTTP keep-alive, upload OSS hay DB call dài. Những lỗi có thể bỏ sót:
+ALB health probes are tiny; real requests carry large headers/bodies, HTTP keep-alive, OSS uploads, or long DB calls. Hidden issues include:
 
-- Backend accept health request nhưng **connection pool đã đầy** khi xử lý order.
-- Header/HTTP response malformed ở các routes khác.
-- MTU/fragmentation chỉ ảnh hưởng payload lớn.
-- Per-route auth/WAF/third-party connection timeout.
-- ALB backend protocol mismatch ở một server group khác.
-- Một target sai, còn target khác vẫn Healthy; request phân bố không đều.
+- Backend accepts health probes yet its **connection pool is exhausted** during order processing.
+- Malformed HTTP headers/responses on business routes.
+- MTU/fragmentation affecting only large payloads.
+- Per-route auth/WAF/third-party connection timeouts.
+- ALB backend protocol mismatch in a different server group.
+- One target broken while others remain Healthy, skewing traffic distribution.
 
-Vì thế **health check và client SLI** phải được giám sát song song.
+Therefore, **health checks and client SLIs** must be monitored side by side.
 
-## 23. Log và metrics nào giúp rút ngắn MTTR?
+## 23. Which Logs and Metrics Cut MTTR?
 
-| Nguồn | Tín hiệu cần lấy | Mục đích |
+| Source | Signals to Capture | Purpose |
 |---|---|---|
-| ALB server group/Listener | Healthy/Unhealthy counts, reason, target ID, weight, check config | Biết health status thật |
-| ALB access logs trong SLS | `status`, `upstream_status`, path, host, target, latency | Xác định 5xx do ALB hay backend |
-| ALB CloudMonitor | QPS, 4xx/5xx, backend response time, connections | Xác nhận ảnh hưởng khách hàng |
+| ALB server group/Listener | Healthy/Unhealthy counts, reason, target ID, weight, check config | Know actual health state |
+| ALB access logs in SLS | `status`, `upstream_status`, path, host, target, latency | Distinguish ALB vs backend 5xx |
+| ALB CloudMonitor | QPS, 4xx/5xx, backend response time, connections | Confirm customer impact |
 | ECS CloudMonitor | CPU, memory, disk IOPS, network, instance status | Detect overload/host failures |
-| ARMS Java application | Controller latency/error, JVM heap/GC, Hikari/dependencies, traces | Detect app cause |
-| SLS Java structured logs | `requestId`, `traceId`, `releaseVersion`, exception, health path | Correlate deployment và lỗi |
-| ACK events | Pod NotReady/CrashLoopBackOff, scheduling, image pull, OOMKilled | Detect K8s-specific failures |
-| NIS diagnostics | Instance/network/health-check diagnostic summary | Hỗ trợ định vị cấu hình |
+| ARMS Java application | Controller latency/errors, JVM heap/GC, Hikari/dependencies, traces | Pinpoint app causes |
+| SLS Java structured logs | `requestId`, `traceId`, `releaseVersion`, exceptions, health path | Correlate deploys and errors |
+| ACK events | Pod NotReady/CrashLoopBackOff, scheduling, image pulls, OOMKilled | Detect K8s-specific failures |
+| NIS diagnostics | Instance/network/health-check diagnostic summary | Assist locating config issues |
 
-### 23.1. Structured logs Java tối thiểu
+### 23.1. Minimal Java Structured Logs
 
 ~~~json
 {
@@ -688,331 +688,331 @@ Vì thế **health check và client SLI** phải được giám sát song song.
 }
 ~~~
 
-Đây là schema nội bộ minh họa, không phải ALB/SLS log format bắt buộc. Không log Authorization header, credentials, session token, database password hay thông tin người dùng. Với health probes số lượng lớn, có thể giảm log chi tiết thành metrics tổng hợp hoặc sampling, nhưng không làm mất tín hiệu về flapping.
+This is an illustrative internal schema, not a required ALB/SLS log format. Never log Authorization headers, credentials, session tokens, DB passwords, or user PII. For high-volume health probes, aggregate metrics or sample logs, yet preserve enough signal to catch flapping.
 
-### 23.2. Health check tần suất cao không mặc nhiên là DDoS
+### 23.2. High-Frequency Health Checks Are Not Automatically DDoS
 
-ALB/NLB/CLB dùng nhiều forwarding nodes thực hiện checks độc lập. Một cấu hình interval 5s không nhất thiết tương đương chính xác một request/5s **trên một backend**, vì nhiều nodes có thể gửi probes song song. Đừng chặn toàn bộ source LB chỉ vì access log nhiều HEAD/GET; điều đó có thể tự làm backend Unhealthy.
+ALB/NLB/CLB run multiple forwarding nodes performing independent checks. A 5s interval does not strictly equal one request/5s **per backend**, because multiple nodes probe concurrently. Never block LB source IPs just because access logs show many HEAD/GET requests; doing so will mark your own backends Unhealthy.
 
-## 24. Tối ưu timeout/interval/threshold theo SLO
+## 24. Tuning Timeout/Interval/Threshold for SLOs
 
-Mô hình gần đúng để hiểu độ trễ phát hiện:
+Approximate model for detection latency:
 
 \[
 T_{\mathrm{detect}} \approx N_{\mathrm{fail}} \times I
 \]
 
-Với unhealthy threshold `N_fail = 3` và interval `I = 2s`, thời gian từ sau một phép đo thành công tới ba phép thất bại có thể vào khoảng **4–6 giây cộng timeout/jitter và scheduling**, không phải SLA cứng 6 giây. Nếu probe timeout 5s, các request có thể trùng lặp hoặc timing thay đổi theo số nodes/implementation.
+With unhealthy threshold `N_fail = 3` and interval `I = 2s`, the time from the last passing check to three consecutive failures is roughly **4–6 seconds plus timeouts/jitter and scheduling**, not a rigid 6-second SLA. With a 5s probe timeout, probes can overlap or shift depending on node count and implementation.
 
-### 24.1. Trade-off
+### 24.1. Trade-Offs
 
-- **Interval nhỏ**: phát hiện nhanh hơn, tăng probe QPS và sensitivity.
-- **Timeout nhỏ**: dễ loại server chậm thoáng qua; phải dựa vào p99 health response và network.
-- **Unhealthy threshold thấp**: loại target nhanh nhưng flapping khi jitter.
-- **Healthy threshold cao**: phục hồi traffic chậm hơn nhưng tránh đưa server chưa ổn định vào.
-- **Health protocol TCP**: ít tốn app CPU nhưng bỏ sót HTTP/application failures.
-- **L7 /readyz**: sát khả năng phục vụ hơn nhưng chịu ảnh hưởng app/security/dependency.
+- **Small interval**: faster detection, higher probe QPS and sensitivity.
+- **Small timeout**: faster eviction of sluggish servers, yet sensitive to transient spikes; base on health p99 and network latency.
+- **Low unhealthy threshold**: quick target removal, yet prone to flapping on jitter.
+- **High healthy threshold**: slower traffic recovery, yet prevents premature rotation of unstable servers.
+- **TCP health protocol**: lower app CPU, yet misses HTTP/app failures.
+- **L7 `/readyz`**: closer to true readiness, yet affected by app/security/dependencies.
 
-Khuyến nghị chỉ chỉnh từng biến có evidence, tránh vừa tăng timeout vừa mở 5xx allowed codes và tắt checks: khi đó không thể xác định thay đổi nào thật sự hiệu quả.
+Change only one evidence-backed variable at a time rather than simultaneously raising timeouts, enabling 5xx allowed codes, and disabling checks—otherwise you cannot tell which change worked.
 
-## 25. Flowchart chẩn đoán theo lớp
+## 25. Layered Diagnostic Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["ALB/NLB/CLB báo backend Unhealthy"] --> B{"Có đúng backend ID/port/group?"}
-    B -->|"Không"| B1["Sửa registration/Ingress/Service mapping"]
-    B -->|"Có"| C{"Local service listen ở private IP:port?"}
-    C -->|"Không"| C1["Sửa process, port, bind, container mapping"]
-    C -->|"Có"| D{"Probe source có tới backend?"}
-    D -->|"Không"| D1["Kiểm tra LB Local IP, VPC, SG, ACL, route"]
-    D -->|"Có"| E{"HTTP/TCP response đúng kỳ vọng?"}
-    E -->|"Không"| E1["Kiểm tra protocol, method, Host, path, auth, TLS"]
-    E -->|"Có"| F{"Status code/time trong ngưỡng?"}
-    F -->|"Không"| F1["Kiểm tra JVM/RDS/pool/load/threshold"]
-    F -->|"Có"| G["Đọc LB per-target health + wait thresholds"]
-    G --> H{"Healthy và business SLI đạt?"}
-    H -->|"Không"| I["ALB access log vs upstream + incident"]
-    H -->|"Có"| J["Xác nhận + postmortem + guardrails"]
+    A["ALB/NLB/CLB reports backend Unhealthy"] --> B{"Right backend ID/port/group?"}
+    B -->|"No"| B1["Fix registration/Ingress/Service mapping"]
+    B -->|"Yes"| C{"Local service listening on private IP:port?"}
+    C -->|"No"| C1["Fix process, port, bind address, container mapping"]
+    C -->|"Yes"| D{"Does probe source reach backend?"}
+    D -->|"No"| D1["Check LB Local IP, VPC, SG, ACL, route"]
+    D -->|"Yes"| E{"HTTP/TCP response as expected?"}
+    E -->|"No"| E1["Check protocol, method, Host, path, auth, TLS"]
+    E -->|"Yes"| F{"Status code/time within threshold?"}
+    F -->|"No"| F1["Check JVM/RDS/pool/load/thresholds"]
+    F -->|"Yes"| G["Check LB per-target health + wait thresholds"]
+    G --> H{"Healthy and business SLIs pass?"}
+    H -->|"No"| I["ALB access log vs upstream + incident"]
+    H -->|"Yes"| J["Verify + postmortem + guardrails"]
 ~~~
 
-Quy trình nên **đi từ quan sát rẻ nhất đến hành động thay đổi**, tránh xóa/recreate ALB khi lỗi chỉ là `/readyz` bị 401.
+Proceed **from cheapest observation to state-changing actions**—do not delete/recreate an ALB when the issue is simply `/readyz` returning 401.
 
-## 26. Runbook ứng cứu theo mức nghiêm trọng
+## 26. Severity-Based Response Runbooks
 
-### Mức 1 — Một backend Unhealthy, còn backend Healthy
+### Level 1 — One Backend Unhealthy, Healthy Backends Remain
 
-1. Xác minh traffic đã được chuyển sang backends khỏe, client 5xx có tăng không.
-2. Ghi target, AZ, release, group, status và thời điểm.
-3. Test trực tiếp target: bind, port, check method/Host/path, JVM health.
-4. Nếu app lỗi riêng, đưa target ra khỏi vòng hoạt động theo runbook/controller; không sửa server group bằng tay nếu IaC/Ingress quản lý.
-5. Sửa nguyên nhân trên một target/canary; chờ đủ healthy threshold.
-6. Kiểm tra traffic, latency và logs khi target được đưa lại vào phục vụ.
-7. Không xóa disk/data hoặc reset RDS vì một health endpoint sai.
+1. Verify traffic shifted to healthy backends and whether client 5xx increased.
+2. Record target, AZ, release, group, status, and timestamp.
+3. Probe target directly: binding, port, method/Host/path, JVM health.
+4. If one app instance is broken, drain/remove it per runbook/controller; do not hand-edit server groups managed by IaC/Ingress.
+5. Fix root cause on one target/canary; wait for the healthy threshold.
+6. Monitor traffic, latency, and logs as the target re-enters service.
+7. Never wipe disks/data or reset RDS over a misconfigured health endpoint.
 
-### Mức 2 — Tất cả backend trong một group Unhealthy
+### Level 2 — All Backends in a Group Unhealthy
 
-1. Kích hoạt incident nếu có client impact; xem **fail-open** có khiến requests vẫn đi vào backend lỗi không.
-2. So sánh một thay đổi chung: health-check template, SG/NACL, vSwitch/local IP, RDS outage, global deploy.
-3. Test endpoint từ nhiều AZ/source, phân biệt path/method/Host và packet reachability.
-4. Nếu dependency chung down, quyết định degrade/maintenance/route sang DR theo SLO thay vì restart toàn bộ JVM.
-5. Nếu mất healthy targets vì sai check config, khôi phục **cấu hình chính xác đã được duyệt** qua IaC/Ingress/controller.
-6. Duy trì audit, giữ logs và tránh bật `http_5xx`.
-7. Chỉ tuyên bố hồi phục khi **per-target Healthy + business request success + SLI ổn định**.
+1. Declare incident if client impact exists; check whether **fail-open** is still sending requests to broken backends.
+2. Identify a shared change: health-check template, SG/NACL, vSwitch/Local IP, RDS outage, global deploy.
+3. Probe endpoints across AZs/sources to separate path/method/Host failures from packet reachability.
+4. If a shared dependency is down, decide on graceful degradation/maintenance/DR failover per SLO instead of mass-restarting JVMs.
+5. If targets failed due to wrong check config, restore the **exact approved config** via IaC/Ingress/controller.
+6. Preserve audit trails and logs; avoid enabling `http_5xx`.
+7. Declare recovery only when **per-target Healthy + business requests succeed + SLIs stabilize**.
 
-### Mức 3 — Client 502/503/504 nhưng health status Healthy
+### Level 3 — Client Sees 502/503/504 While Health Status Is Healthy
 
-1. Kiểm tra ALB access log `status`, `upstream_status` và target.
-2. Xác nhận đúng DNS/Host/Ingress routing, empty default server group/weight0/QPS limit.
-3. Kiểm tra traffic pattern, request bodies, keep-alive, MTU, backend timeout.
-4. Correlate ARMS trace Java controller → RDS/OSS/queues và JVM pools.
-5. Thử synthetic business request không có side effects thật.
-6. Nếu lỗi chỉ xuất hiện sau deploy, canary abort/rollback theo GitOps/Rollouts và xác minh data compatibility.
-7. Không kết luận đã sửa chỉ bằng đổi health check thành TCP.
+1. Inspect ALB access logs: `status`, `upstream_status`, and target.
+2. Check DNS/Host/Ingress routing, empty default server groups, weight 0, or QPS limits.
+3. Inspect traffic patterns, request bodies, keep-alive, MTU, and backend timeouts.
+4. Correlate ARMS traces from Java controller → RDS/OSS/queues and JVM pools.
+5. Run a synthetic business request with zero real side effects.
+6. If errors started post-deploy, abort/roll back canary per GitOps/Rollouts with a data-compatibility check.
+7. Never declare the issue fixed merely by switching health checks to TCP.
 
-## 27. Sửa lỗi có kiểm soát, tránh config drift
+## 27. Controlled Fixes Without Configuration Drift
 
-| Lỗi xác định | Sửa phù hợp | Việc không nên làm |
+| Identified Fault | Appropriate Fix | What Not to Do |
 |---|---|---|
-| Check path sai | Đổi thành endpoint thực, ví dụ `/readyz` | Chọn mọi 4xx làm healthy |
-| HEAD bị 405 | Dùng GET hoặc hỗ trợ HEAD | Bật 405 là healthy |
-| Backend bind loopback | Bind private interface hoặc `0.0.0.0` **trong private network**, SG giới hạn LB | Mở port 8080 ra Internet |
-| SG không cho ALB Local IP | Allow chính xác nguồn vSwitch/port theo docs | Allow toàn bộ `0.0.0.0/0` |
-| Host header không khớp | Đặt health-check domain đúng | Đổi tất cả virtual hosts production |
-| HTTP vào HTTPS | Đồng bộ protocol và port | `curl -k` hoặc disable certificate checks |
-| App startup chậm | Tối ưu startup, startupProbe/timeout hợp lý | Timeout vài phút vô hạn |
-| JVM overloaded | Scale/repair pools/code, rollback release nếu cần | Chỉ tăng threshold che lỗi |
-| ACK Service selector sai | Sửa label/selector và reconcile | Hand-edit target group mãi mãi |
-| ALB Ingress chưa enable health check | Khai báo annotation đúng và verify | Mặc định rằng Pod Ready = ALB check |
-| RDS outage gây readiness 503 | Xác định critical dependency/degrade behavior | Restart hàng loạt backend |
-| 503 do unmatched Ingress route | Sửa Host/path/rules | Xóa default rule ALB bừa |
-| Health flapping do security agent | Thay rule cho probe sources xác minh | Tắt toàn bộ security agent |
+| Wrong check path | Set to real endpoint, e.g., `/readyz` | Allow all 4xx as healthy |
+| HEAD gets 405 | Switch to GET or support HEAD | Mark 405 as healthy |
+| Backend binds loopback | Bind private interface or `0.0.0.0` **inside private network**, SG restricted to LB | Open port 8080 to the Internet |
+| SG blocks ALB Local IPs | Allow exact vSwitch/port sources per docs | Allow `0.0.0.0/0` |
+| Host header mismatch | Configure exact health-check domain | Alter all production virtual hosts |
+| HTTP hitting HTTPS | Align protocol and port | Use `curl -k` or disable certificate checks |
+| Slow app startup | Optimize startup, set appropriate startupProbe/timeout | Set multi-minute unbounded timeouts |
+| JVM overloaded | Scale/fix pools/code, roll back release if needed | Raise thresholds just to mask failures |
+| Wrong ACK Service selector | Fix labels/selectors and reconcile | Hand-edit target groups indefinitely |
+| ALB Ingress health check disabled | Set annotations properly and verify | Assume Pod Ready = ALB check |
+| RDS outage causes 503 readiness | Define critical dependencies/degrade behavior | Mass-restart backends |
+| 503 from unmatched Ingress route | Fix Host/path/rules | Delete ALB default rule carelessly |
+| Health flapping from security agent | Allow verified probe sources in rules | Disable the security agent globally |
 
-### 27.1. Cẩn trọng khi thay IaC/Ingress
+### 27.1. Caution with IaC/Ingress Edits
 
-Nếu ALB server group được Terraform/ACK Ingress tạo và quản lý, sửa bằng console có thể bị **reconciled** về cấu hình cũ. Chỉnh source of truth và lập plan/PR, test ở staging, áp vào một group, quan sát. Giữ khả năng rollback cấu hình theo commit/revision.
+If Terraform or ACK Ingress manages the ALB server group, manual console edits get **reconciled back** to the prior config. Edit the source of truth, open a plan/PR, test in staging, apply to one group, and observe. Retain commit/revision rollback capability.
 
-## 28. Tình huống thực tế: Spring Boot đổi từ `/health` sang `/readyz`
+## 28. Real-World Scenario: Spring Boot Switched from `/health` to `/readyz`
 
-**Triệu chứng:** sau release mới, ALB check `HEAD /health` trả 404, tất cả ECS targets unhealthy.
+**Symptom:** after a release, ALB `HEAD /health` returns 404 and all ECS targets turn Unhealthy.
 
-Phân tích:
-1. App version mới có Actuator và `/readyz` ở port 8080.
+Analysis:
+1. New app version exposes Actuator and `/readyz` on port 8080.
 2. `curl -I http://10.0.1.20:8080/health` → 404.
-3. `curl -I http://10.0.1.20:8080/readyz` → 200; nếu HEAD không được hỗ trợ thì thử GET.
-4. Vào ALB Server Group → Health Check sửa path thành `/readyz` và method tương thích **qua IaC đã được duyệt**.
-5. Sau số lần probe thành công, target trở Healthy.
-6. Test `POST /orders` với dữ liệu giả và quan sát error/latency.
+3. `curl -I http://10.0.1.20:8080/readyz` → 200; if HEAD is unsupported, test GET.
+4. Update ALB Server Group → Health Check path to `/readyz` and compatible method **via approved IaC**.
+5. After consecutive passing probes, targets become Healthy.
+6. Smoke test `POST /orders` with dummy data and monitor errors/latency.
 
-**RCA:** Application release thay đường health endpoint mà không cập nhật health check contract trong IaC/Ingress. Phòng ngừa bằng **contract test** kiểm tra endpoint/method/Host/port trong CI.
+**RCA:** application release changed the health path without updating the health check contract in IaC/Ingress. Prevent via **CI contract tests** checking endpoint/method/Host/port.
 
-## 29. Tình huống thực tế: ACK Pod Ready nhưng ALB Unhealthy
+## 29. Real-World Scenario: ACK Pod Ready Yet ALB Unhealthy
 
-**Triệu chứng:** Pod `order-api` Running/Ready, nhưng ALB backend `10.10.2.15:80` unhealthy.
+**Symptom:** Pod `order-api` is Running/Ready, yet ALB backend `10.10.2.15:80` is Unhealthy.
 
-Phân tích:
-1. K8s Service `order-api` khai `port:80`, `targetPort:8080`; Pod thực sự listen 8080.
-2. Kiểm tra controller target registration: ALB target có thể là Pod IP với port backend, không phải Service port 80; so theo mode thực.
-3. Nếu target ở 80 do cấu hình sai, sửa Ingress/Service/backend mapping.
-4. Nếu target đã là 8080, kiểm tra health path, method, Host, source IP trong network policy/SG.
-5. Kiểm tra annotations `healthcheck-enabled`, `healthcheck-path`, `healthcheck-code` và controller logs/events.
-6. Xác nhận endpoint count, Pod labels và routing sau reconcile.
+Analysis:
+1. K8s Service `order-api` specifies `port:80`, `targetPort:8080`; the Pod listens on 8080.
+2. Inspect controller target registration: ALB targets may register Pod IP with backend port rather than Service port 80, depending on mode.
+3. If the target was registered at 80 due to misconfiguration, fix Ingress/Service/backend mapping.
+4. If the target is already 8080, inspect health path, method, Host, and source IP in network policies/SGs.
+5. Verify annotations `healthcheck-enabled`, `healthcheck-path`, `healthcheck-code`, and controller logs/events.
+6. Confirm endpoint counts, Pod labels, and routing post-reconcile.
 
-**RCA:** Không thể dùng K8s Pod Ready để chứng minh ALB target hợp lệ; cần test cả **K8s service routing và external LB health**.
+**RCA:** K8s Pod Ready cannot prove ALB target health; check both **K8s service routing and external LB checks**.
 
-## 30. Tình huống thực tế: all unhealthy vì firewall sau ALB upgrade
+## 30. Real-World Scenario: All Unhealthy from Firewall After ALB Upgrade
 
-**Triệu chứng:** health checks ổn trước upgrade, sau upgrade toàn bộ ECS ở một vSwitch Unhealthy; local `curl` trên ECS vẫn 200.
+**Symptom:** health checks worked before upgrade; afterward, every ECS in one vSwitch turns Unhealthy while local `curl` on ECS still returns 200.
 
-Phân tích:
-1. Xác nhận ALB thuộc loại **upgraded** và dùng Local IP từ vSwitch CIDR, thay vì source `100.64.0.0/10` của non-upgraded.
-2. Kiểm tra ECS SG/iptables/NACL chỉ allow range cũ, bỏ qua Local IP mới.
-3. Dùng packet capture có giới hạn để xác nhận SYN tới/được drop.
-4. Cập nhật allow policy **theo ALB Local IP/vSwitch CIDR và đúng backend/check ports**, không mở Internet.
-5. Xem health status recovery sau threshold và test thực từ client.
-6. Tài liệu hóa change trong IaC/security policy; thêm alert khi Local IP/source behavior thay đổi.
+Analysis:
+1. Confirm ALB is **upgraded** and now originates probes from Local IPs in its vSwitch CIDR rather than non-upgraded `100.64.0.0/10`.
+2. Inspect ECS SG/iptables/NACL—still allowing only the legacy range and dropping new Local IPs.
+3. Use a bounded packet capture to confirm SYNs arrive/get dropped.
+4. Update allow rules **for the ALB Local IP/vSwitch CIDR and exact backend/check ports**, without opening to the Internet.
+5. Watch health recover after the threshold and test live client requests.
+6. Document the update in IaC/security policy; alert on Local IP/source changes.
 
-**RCA:** Mô hình cho phép health probes đã lỗi thời khi cấu hình/source IP ALB thay đổi, không phải Java app crash.
+**RCA:** health-probe allowlist grew stale when ALB's source IP model changed, not a Java app crash.
 
-## 31. Tình huống thực tế: NLB TCP Healthy nhưng nghiệp vụ lỗi
+## 31. Real-World Scenario: NLB TCP Healthy Yet Business Operations Fail
 
-**Triệu chứng:** NLB TCP probe `Healthy`, nhưng request tới Java API trả 504 khi RDS connection pool hết.
+**Symptom:** NLB TCP probes report `Healthy`, yet Java API requests return 504 because the RDS connection pool is exhausted.
 
-Phân tích:
-1. TCP SYN/SYN-ACK chứng minh port đang listen; không chứng minh controller thread sẵn sàng.
-2. Kiểm tra ARMS JVM threads, Hikari pool pending và RDS slow queries.
-3. Dừng rollout nếu lỗi chỉ ở version mới, giảm load/scale đúng năng lực DB, sửa leak.
-4. Nếu NLB mode hỗ trợ, cân nhắc L7 HTTP check tới một readiness endpoint phù hợp; vẫn cần synthetic/API SLI.
-5. Xác nhận request real p95 và order success, không chỉ TCP health.
+Analysis:
+1. TCP SYN/SYN-ACK proves only that the port listens; it does not prove controller threads are unblocked.
+2. Inspect ARMS JVM threads, Hikari pending queue, and RDS slow queries.
+3. Halt rollouts if tied to a new release, shed load or scale DB capacity appropriately, and fix leaks.
+4. If supported by NLB mode, evaluate L7 HTTP probes against a proper readiness endpoint while still keeping synthetic/API SLIs.
+5. Verify real request p95 and order success, not just TCP health.
 
-**RCA:** Health check quá nông so với SLA nghiệp vụ; cần đo đủ lớp mà không biến check thành truy vấn đắt tiền.
+**RCA:** health check was too shallow for business SLAs; measure across layers without turning health checks into expensive queries.
 
-## 32. Bài thực hành sandbox: tái hiện và sửa backend unhealthy
+## 32. Sandbox Lab: Reproducing and Fixing Unhealthy Backends
 
-**Phạm vi:** một Spring Boot service với `/readyz` và `/livez` chạy trên ECS Linux hoặc ACK sandbox, đặt sau ALB được phép sử dụng. Chỉ dùng **dữ liệu giả**, Security Group/NetworkPolicy tách biệt và một LB test; không gây lỗi production.
+**Scope:** one Spring Boot service with `/readyz` and `/livez` on Linux ECS or sandbox ACK behind an authorized test ALB. Use **dummy data only**, isolated Security Groups/NetworkPolicies, and a test LB; never induce faults in production.
 
-### Phần A — baseline
+### Part A — Baseline
 
-1. Tạo VPC/vSwitch, ECS hoặc ACK app sandbox, ALB listener/server group theo quyền và quota.
-2. Khai báo port app `8080`; health check HTTP GET `/readyz`, allowed `http_2xx`.
-3. Xác nhận probe tới đúng private IP/port, số backend healthy và business smoke.
-4. Lưu ảnh/chứng cứ cấu hình, ID target, source LB IP và interval/threshold thực.
-5. Bật access log/SLS tối thiểu và metric CPU/5xx/time.
+1. Provision sandbox VPC/vSwitch, ECS or ACK app, and ALB listener/server group within permissions and quotas.
+2. Expose app port `8080`; set health check to HTTP GET `/readyz`, allowed `http_2xx`.
+3. Verify probes reach the private IP/port, confirm healthy backends, and run a business smoke test.
+4. Capture config screenshots/evidence, target IDs, LB source IPs, and actual interval/thresholds.
+5. Enable minimal access logging/SLS and CPU/5xx/latency metrics.
 
-### Phần B — tiêm lỗi có kiểm soát
+### Part B — Controlled Fault Injection
 
-1. Đổi health path sandbox thành `/unknown`, chờ tới unhealthy threshold; ghi response 404.
-2. Khôi phục path đúng, chờ healthy threshold; đo thời gian phục hồi.
-3. Chuyển method HEAD→GET hoặc GET→HEAD theo behavior app, tái hiện 405 khi có custom route.
-4. Mô phỏng bind `127.0.0.1` trong ECS test, chứng minh local curl OK nhưng private IP refused.
-5. Mô phỏng deny nguồn Local IP bằng rule firewall **sandbox đã có rollback command**, không tác động production; ghi packet path.
-6. Nếu dùng ACK, đổi Service targetPort sandbox sai → sửa qua Git manifest, quan sát controller.
-7. Gây readiness 503 có chủ đích bằng feature flag/test profile, không làm RDS production outage.
-8. Kiểm tra trong tình huống all unhealthy ALB hành vi fail-open; **chỉ dùng sandbox** để tránh gửi traffic người dùng vào node lỗi.
+1. Change sandbox health path to `/unknown`, wait for unhealthy threshold, and observe 404 responses.
+2. Restore the right path, wait for healthy threshold, and measure recovery time.
+3. Switch method HEAD→GET or GET→HEAD per app behavior, reproducing 405 on custom handlers.
+4. Simulate binding `127.0.0.1` on the test ECS, proving local `curl` works while private-IP probes get refused.
+5. Simulate denying Local IP sources via a **sandbox firewall rule with a prepared rollback command**, never touching production; trace packet paths.
+6. On ACK, misconfigure sandbox Service `targetPort` → fix via Git manifest and watch controller reconciliation.
+7. Trigger intentional 503 readiness using a feature flag/test profile without touching production RDS.
+8. Observe ALB fail-open behavior when all sandbox backends are unhealthy; **sandbox only** so real user traffic never hits broken nodes.
 
-### Phần C — phân biệt 502/503/504
+### Part C — Separating 502/503/504
 
-1. Cấu hình một route sai Host trong Ingress sandbox, quan sát ALB default rule/503.
-2. Tạo upstream backend 502 trong test app/proxy, so `status` và `upstream_status` trong SLS.
-3. Mô phỏng slow endpoint read-only, đo ALB timeout và JVM thread utilization.
-4. Chứng minh “Pod Ready” và “ALB target Healthy” là **hai phép kiểm khác nhau**.
+1. Configure a mismatched Host route in sandbox Ingress; observe ALB default rule/503.
+2. Induce an upstream backend 502 in a test app/proxy; compare `status` and `upstream_status` in SLS.
+3. Simulate a slow read-only endpoint; measure ALB timeout and JVM thread utilization.
+4. Prove "Pod Ready" and "ALB target Healthy" are **two distinct checks**.
 
-### Phần D — post-fix và cleanup
+### Part D — Post-Fix and Cleanup
 
-1. Khôi phục tất cả security rules, health config và manifests sandbox về baseline.
-2. Chờ backend Healthy; kiểm tra HTTP 2xx và business test với requestId/traceId.
-3. Lưu RCA ngắn: triệu chứng, bằng chứng, nguyên nhân, bản sửa và guardrail phòng tái phát.
-4. Ghi ước tính phí ALB/ECS/ACK/SLS trong thời gian lab, không coi health checks miễn phí là toàn bộ stack miễn phí.
-5. Chỉ xóa **đúng sandbox resources** theo owner/cleanup approval; không xóa shared LB/VPC production.
+1. Restore all sandbox security rules, health configs, and manifests to baseline.
+2. Wait for backends to become Healthy; verify HTTP 2xx and business smoke tests with requestId/traceId.
+3. Write a brief RCA: symptom, evidence, root cause, patch, and recurrence guardrail.
+4. Estimate ALB/ECS/ACK/SLS costs accrued during the lab—health checks being free does not make the whole stack free.
+5. Delete **only sandbox resources** per owner/cleanup approval; never delete shared production LB/VPC resources.
 
-**Bài nộp:** bảng thời gian incident, ảnh/trích health settings, log `curl`/`ss`/K8s/SLS đã redact, sơ đồ network/probe, root cause, fix patch, test pass sau sửa và kế hoạch rollback.
+**Submission:** incident timeline, health settings excerpts/screenshots, redacted `curl`/`ss`/K8s/SLS logs, network/probe diagram, root cause, fix patch, post-fix passing tests, and rollback plan.
 
-## 33. Ma trận kiểm thử xác nhận
+## 33. Verification Test Matrix
 
-| ID | Điều kiện | Kết quả kỳ vọng |
+| ID | Condition | Expected Result |
 |---|---|---|
-| H01 | ALB check HTTP đúng path/port/status 2xx | Backend Healthy sau đủ healthy threshold |
-| H02 | App chỉ bind `127.0.0.1` | Local pass nhưng private-IP probe fail |
-| H03 | App listen 8081, server group dùng 8080 | Unhealthy vì port mismatch |
-| H04 | Check HEAD vào endpoint GET-only | 405; đổi GET hoặc handler, không allow 405 |
-| H05 | Check Host sai virtual host | 404/403; sửa health check domain |
-| H06 | Check HTTP vào HTTPS port | Protocol mismatch; sửa đúng TLS protocol/port |
-| H07 | Check HTTPS nhưng ALB edition không hỗ trợ | Configuration gate fail |
-| H08 | Health endpoint 401 do Spring Security | Narrow permit endpoint + network restriction |
-| H09 | WAF/host firewall chặn LB source | Xác minh source, sửa minimal allowlist |
-| H10 | Upgraded ALB Local IP bị chặn | Health fail; không dùng giả định `100.64.0.0/10` |
-| H11 | Non-upgraded ALB dải reserved bị route sai | Kiểm tra custom route và ACL |
-| H12 | NLB Local IP thứ hai bị chặn | Intermittent Unhealthy; allow đủ IP theo docs |
-| H13 | CLB one backend bad | Listener có thể Error dù còn healthy targets |
-| H14 | ALB server group all unhealthy | Kiểm tra fail-open, không mặc định 503 |
-| H15 | Backend weight 0 | Không tham gia health check/forwarding |
-| H16 | ALB default Ingress rule group rỗng | Unmatched Host/path trả 503 |
-| H17 | ALB access log status=502/upstream_status=502 | Ưu tiên backend/proxy cause |
-| H18 | ALB status=502/upstream_status=- | Network/handshake/backend no response |
-| H19 | TCP check Healthy nhưng order endpoint 500 | Business SLI FAIL |
-| H20 | K8s Pod Ready, ALB target Unhealthy | Kiểm tra Ingress/controller/target mapping |
-| H21 | Service selector không match Pods | EndpointSlice rỗng, sửa label/selector |
-| H22 | Service targetPort sai | Port mismatch phát hiện |
-| H23 | ALB Ingress annotation default false | Không giả định checks enabled từ console default |
-| H24 | Readiness phụ thuộc optional SMTP down | Không kéo toàn bộ app out nếu không cần thiết |
-| H25 | Liveness kiểm tra RDS chung | Phát hiện nguy cơ restart storm |
-| H26 | JVM Hikari pool chờ, health timeout | Điều tra pool/slow SQL/throttle, không chỉ tăng timeout |
-| H27 | CPU/GC cao gây flapping | Metrics/time correlation và root cause |
-| H28 | NLB TCP probe tạo RST | Phân biệt expected probe resets và user connection failures |
-| H29 | Tắt health checks để chuyển xanh | Policy fail |
-| H30 | Allow SG `0.0.0.0/0:8080` | Security gate FAIL |
-| H31 | Sửa ALB console bị ACK controller đổi ngược | Chỉnh source of truth Ingress/Git |
-| H32 | Revert release lỗi nhưng RDS schema không tương thích | Rollback dữ liệu cần plan riêng |
-| H33 | Backend Healthy nhưng request p95/5xx xấu | Chưa đóng incident |
-| H34 | SLS access logs không có telemetry | Phải kiểm tra ingestion freshness trước khi kết luận 0 lỗi |
-| H35 | Cleanup lab | Không động đến shared production resources |
+| H01 | ALB HTTP check with exact path/port/2xx status | Backend Healthy after healthy threshold |
+| H02 | App binds only `127.0.0.1` | Local passes yet private-IP probe fails |
+| H03 | App listens on 8081, server group targets 8080 | Unhealthy due to port mismatch |
+| H04 | HEAD probe against GET-only endpoint | 405; switch to GET or fix handler, do not allow 405 |
+| H05 | Probe Host mismatches virtual host | 404/403; fix health check domain |
+| H06 | HTTP check against HTTPS port | Protocol mismatch; align TLS protocol/port |
+| H07 | HTTPS check on unsupported ALB edition | Configuration gate fails |
+| H08 | Health endpoint returns 401 from Spring Security | Narrowly permit endpoint + enforce network restriction |
+| H09 | WAF/host firewall blocks LB source | Identify source, add minimal allowlist |
+| H10 | Upgraded ALB Local IP blocked | Health fails; avoid outdated `100.64.0.0/10` assumption |
+| H11 | Non-upgraded ALB reserved range misrouted | Check custom routes and ACLs |
+| H12 | Secondary NLB Local IP blocked | Intermittent Unhealthy; allow all documented IPs |
+| H13 | One CLB backend fails | Listener can report Error despite healthy peers |
+| H14 | All ALB server group targets unhealthy | Check fail-open rather than assuming 503 |
+| H15 | Backend weight 0 | Excluded from health checks and forwarding |
+| H16 | Empty ALB default Ingress rule server group | Unmatched Host/path returns 503 |
+| H17 | ALB access log `status=502`/`upstream_status=502` | Prioritize backend/proxy cause |
+| H18 | ALB `status=502`/`upstream_status=-` | Network/handshake/unresponsive backend |
+| H19 | TCP check Healthy while order endpoint returns 500 | Business SLI FAILS |
+| H20 | K8s Pod Ready, ALB target Unhealthy | Check Ingress/controller/target mapping |
+| H21 | Service selector mismatches Pods | Empty EndpointSlice; fix labels/selectors |
+| H22 | Wrong Service `targetPort` | Port mismatch caught |
+| H23 | ALB Ingress annotation defaults to false | Do not assume console default applies |
+| H24 | Readiness depends on optional SMTP outage | Must not take down whole app unnecessarily |
+| H25 | Liveness checks shared RDS | Flags restart-storm risk |
+| H26 | JVM Hikari pool waiting, health times out | Investigate pool/slow SQL/throttling, not just timeout |
+| H27 | High CPU/GC causes flapping | Time-correlated metrics and root cause |
+| H28 | NLB TCP probe sends RST | Distinguish expected probe resets from user drops |
+| H29 | Disabling health checks to turn green | Policy fails |
+| H30 | SG allows `0.0.0.0/0:8080` | Security gate FAILS |
+| H31 | Console ALB edits reverted by ACK controller | Edit Git/Ingress source of truth |
+| H32 | Rolling back buggy release incompatible with RDS schema | Data rollback requires separate plan |
+| H33 | Backend Healthy yet p95/5xx degraded | Do not close incident |
+| H34 | Missing SLS access log telemetry | Verify ingestion freshness before assuming 0 errors |
+| H35 | Lab cleanup | Untouched shared production resources |
 
-## 34. Checklist production khi ALB/NLB/CLB báo Unhealthy
+## 34. Production Checklist When ALB/NLB/CLB Reports Unhealthy
 
-- [ ] Xác nhận product, Region, LB/Listener/Server Group ID và backend owner.
-- [ ] Phân biệt listener aggregate status với per-target Healthy/Unhealthy.
-- [ ] Kiểm tra weight, target IDs, target ports và forwarding rules thực.
-- [ ] Ghi health-check protocol/method/path/Host/version/codes/timeout/interval/threshold.
-- [ ] Không coi toàn bộ Unhealthy đồng nghĩa chắc chắn mọi request trả 503; xét fail-open khi áp dụng.
-- [ ] Tái hiện đúng probe với curl/nc trên backend private IP, từ đường mạng được phép.
-- [ ] Kiểm tra bind address Java và port mapping Nginx/container.
-- [ ] Phân biệt ALB upgraded Local IP với non-upgraded `100.64.0.0/10`.
-- [ ] Xác minh NLB Local IP và CLB probe source theo tài liệu tương ứng.
-- [ ] SG/NACL/iptables/route/NetworkPolicy cho phép **đúng nguồn và cổng**, không mở Internet.
-- [ ] Không dùng `curl -k` để xác nhận TLS production; kiểm tra đúng CA/SNI/mTLS khi có.
-- [ ] Không thêm HTTP 4xx/5xx vào allowed healthy codes để che lỗi.
-- [ ] Spring Boot `/livez` và `/readyz` được expose trên main application port nếu phù hợp.
-- [ ] Spring Security/NGINX cho phép đúng health route, không lộ actuator details/secret.
-- [ ] Readiness không gây fan-out hoặc kiểm tra mọi optional dependency.
-- [ ] Liveness không restart hàng loạt Pods vì dependency chung lỗi.
-- [ ] Với ACK, kiểm tra Ingress annotations, Service selector/port/targetPort, EndpointSlices, Pod Ready.
-- [ ] Không sửa tay console khi GitOps/IaC controller đang giữ ownership mà không cập nhật source of truth.
-- [ ] Xem ALB SLS access logs `status` vs `upstream_status`, ARMS JVM/dependencies, CloudMonitor load.
-- [ ] Nếu traffic lỗi sau rollout, có rollback artifact/manifest và data compatibility plan.
-- [ ] Health check interval/timeout/threshold dựa trên p99 và detection budget, không chỉnh tùy tiện.
-- [ ] Khi đổi config, kiểm tra một target/canary trước, chờ đủ healthy threshold và ghi evidence.
-- [ ] Chỉ đóng incident khi backend status ổn **và** user/business SLI đạt trong observation window.
-- [ ] Có RCA, action items, alert và regression tests cho health contract trong CI.
+- [ ] Confirmed product, Region, LB/Listener/Server Group ID, and backend owner.
+- [ ] Separated aggregated listener status from per-target Healthy/Unhealthy.
+- [ ] Verified weights, target IDs, target ports, and active forwarding rules.
+- [ ] Recorded health-check protocol/method/path/Host/version/codes/timeout/interval/thresholds.
+- [ ] Avoided assuming all-Unhealthy drops every request; accounted for fail-open where applicable.
+- [ ] Reproduced exact probe via curl/nc against backend private IP from an authorized network.
+- [ ] Verified Java bind address and Nginx/container port mappings.
+- [ ] Distinguished upgraded ALB Local IPs from non-upgraded `100.64.0.0/10`.
+- [ ] Verified NLB Local IPs and CLB probe sources against respective docs.
+- [ ] SG/NACL/iptables/routes/NetworkPolicies allow **exact sources and ports**, never open Internet.
+- [ ] Avoided `curl -k` for production TLS verification; checked CA/SNI/mTLS properly.
+- [ ] Did not add HTTP 4xx/5xx to allowed healthy codes to hide failures.
+- [ ] Spring Boot `/livez` and `/readyz` exposed on main application port where appropriate.
+- [ ] Spring Security/NGINX permits exact health routes without exposing actuator details/secrets.
+- [ ] Readiness avoids fan-out and optional dependencies.
+- [ ] Liveness does not trigger mass Pod restarts during shared dependency outages.
+- [ ] For ACK, checked Ingress annotations, Service selector/port/targetPort, EndpointSlices, and Pod Ready.
+- [ ] Avoided manual console edits under GitOps/IaC ownership without updating source of truth.
+- [ ] Correlated ALB SLS access logs (`status` vs `upstream_status`), ARMS JVM/dependencies, and CloudMonitor load.
+- [ ] For post-rollout failures, prepared artifact/manifest rollback and data compatibility plans.
+- [ ] Tuned health check interval/timeout/thresholds from p99 and detection budgets, not guesswork.
+- [ ] Tested config edits on one target/canary first, waited for healthy threshold, recorded evidence.
+- [ ] Closed incident only after backend status stabilized **and** user/business SLIs passed observation.
+- [ ] Documented RCA, action items, alerts, and CI health-contract regression tests.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. Một listener ALB Unhealthy có đồng nghĩa tất cả server groups đều lỗi không?
-2. Vì sao check path `/` dễ trả 404/302 dù API đang hoạt động?
-3. Health-check port khác backend port trong trường hợp nào?
-4. `HEAD` và `GET` khác nhau thế nào khi backend custom handler?
-5. Khi nào `Host` header làm một path Healthy trên domain nhưng 404 trên IP?
-6. Vì sao ALB health checker có thể bắt source IP khác người dùng Internet?
-7. Upgraded ALB dùng nguồn IP nào; non-upgraded ALB dùng nguồn nào?
-8. Tại sao không nên mở SG `0.0.0.0/0` cho backend 8080?
-9. NLB TCP health check xác nhận gì và bỏ sót gì?
-10. Tại sao NLB có thể tạo `Connection reset by peer` trong log?
-11. CLB Error khác Initializing và Disabled thế nào?
-12. Khi ALB/NLB all unhealthy, có chắc mọi request bị drop không?
-13. Backend weight 0 có được ALB health-check không?
-14. `127.0.0.1` bind ảnh hưởng thế nào tới health probe đi qua private NIC?
-15. Spring Boot `/readyz` và `/livez` khác nhau ở mục đích nào?
-16. Vì sao expose Actuator health trên management port khác có thể gây false green?
-17. Nếu RDS outage chung, đưa RDS vào liveness gây hậu quả gì?
-18. Nếu health check bị Spring Security trả 401, nên sửa chính sách ra sao?
-19. Vì sao không thêm HTTP 4xx/5xx vào allowed codes cho nhanh?
-20. Trong ACK, Service `port:80` và `targetPort:8080` dùng cho những hop nào?
-21. Vì sao Pod Ready không chắc ALB target Healthy?
-22. Annotation ALB Ingress healthcheck-enabled có default gì theo docs?
-23. Nếu sửa server group trong console bị controller khôi phục cấu hình cũ, cần làm gì?
-24. Vì sao ALB Ingress default rule có thể trả 503 mà app group vẫn Healthy?
-25. Đọc `status` và `upstream_status` trong SLS giúp phân biệt lỗi gì?
-26. Khi CPU/GC hoặc CLOSE_WAIT tăng, health timeout có thể xảy ra thế nào?
-27. Vì sao tăng timeout vô hạn làm giảm khả năng phát hiện sự cố?
-28. Sau khi backend Healthy, còn phải kiểm tra những business SLIs nào?
-29. Trong incident toàn bộ backend Unhealthy, thứ tự xử lý an toàn là gì?
-30. Những bằng chứng nào phải giữ lại để viết RCA và kiểm thử phòng tái phát?
+1. Does an Unhealthy ALB listener mean every server group is failing?
+2. Why can probing `/` return 404/302 even when the API is working?
+3. When does health-check port differ from backend port?
+4. How do `HEAD` and `GET` behave differently on custom backend handlers?
+5. When does the `Host` header make a path return Healthy on a domain yet 404 on an IP?
+6. Why can an ALB health checker use a different source IP than Internet users?
+7. Which source IPs do upgraded ALB vs non-upgraded ALB use?
+8. Why shouldn't you open SG `0.0.0.0/0` for backend port 8080?
+9. What does an NLB TCP health check verify, and what does it miss?
+10. Why can NLB generate `Connection reset by peer` entries in backend logs?
+11. How does CLB `Error` differ from `Initializing` and `Disabled`?
+12. When all ALB/NLB backends are unhealthy, are all user requests guaranteed to be dropped?
+13. Does ALB health-check a backend with weight 0?
+14. How does binding `127.0.0.1` affect health probes arriving over the private NIC?
+15. How do Spring Boot `/readyz` and `/livez` differ in purpose?
+16. Why can exposing Actuator health on a separate management port cause a false green?
+17. During a shared RDS outage, what happens if RDS is checked inside liveness?
+18. If Spring Security returns 401 to health checks, how should you adjust policy?
+19. Why shouldn't you add HTTP 4xx/5xx to allowed codes as a quick fix?
+20. In ACK, which hops use Service `port:80` vs `targetPort:8080`?
+21. Why does Pod Ready not guarantee ALB target Healthy?
+22. What is the documented default for the ALB Ingress `healthcheck-enabled` annotation?
+23. If manual console edits to a server group get reverted by the controller, what should you do?
+24. Why can an ALB Ingress default rule return 503 even while the app group is Healthy?
+25. What does comparing `status` and `upstream_status` in SLS distinguish?
+26. How do high CPU/GC or rising `CLOSE_WAIT` cause health timeouts?
+27. Why does raising timeouts indefinitely degrade incident detection?
+28. After backends become Healthy, which business SLIs must still be verified?
+29. In an all-backends-Unhealthy incident, what is the safe response order?
+30. What evidence must be preserved for RCA and regression testing?
 
-## 36. Tài liệu tham khảo chính thức
+## 36. Official References
 
-Các nguồn sau là tài liệu Alibaba Cloud và Spring Boot hiện hành vào 2026; **phải đối chiếu đúng product, Region, instance edition, vSwitch/local IP, ACK controller version và Spring Boot runtime thực**. Các giá trị và IP trong ví dụ dùng để giảng giải, không phải cấu hình áp dụng tự động.
+Sources reflect current 2026 Alibaba Cloud and Spring Boot documentation; **verify exact product, Region, instance edition, vSwitch/Local IPs, ACK controller version, and Spring Boot runtime**. Values and IPs in examples are instructional only, not universal configurations.
 
-### ALB: health check, status, diagnostics
+### ALB: Health Checks, Status, Diagnostics
 
 - [Alibaba Cloud — ALB: Configure and manage health checks](https://www.alibabacloud.com/help/en/slb/application-load-balancer/alb-health-check) — protocol, method, Host, path, timeout/interval, thresholds, Local IP/100.64.0.0/10, fail-open.
-- [Alibaba Cloud — Troubleshoot ALB health check failures](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors) — health-check parameter, port, SG/iptables/route, server load, CLOSE_WAIT.
+- [Alibaba Cloud — Troubleshoot ALB health check failures](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/how-do-i-troubleshoot-health-check-errors) — health-check parameters, ports, SG/iptables/routes, server load, `CLOSE_WAIT`.
 - [Alibaba Cloud — ALB error status codes](https://www.alibabacloud.com/help/en/slb/application-load-balancer/support/alb-exception-status-code-description) — `status`, `upstream_status`, 502/503/504, QPS limits, empty default Ingress rule.
-- [Alibaba Cloud — Diagnose ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/diagnose-alb-instances) — kiểm tra health, listener, configuration qua NIS.
+- [Alibaba Cloud — Diagnose ALB instances](https://www.alibabacloud.com/help/en/slb/application-load-balancer/diagnose-alb-instances) — health, listener, and configuration checks via NIS.
 - [Alibaba Cloud — ALB server groups](https://www.alibabacloud.com/help/en/slb/application-load-balancer/create-and-manage-a-server-group) — backend protocol, server group health, listener compatibility.
 
-### NLB và CLB
+### NLB and CLB
 
-- [Alibaba Cloud — NLB health checks](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-health-check-overview/) — TCP/HTTP/UDP probes, Local IP, all-unhealthy best effort, TCP RST.
-- [Alibaba Cloud — Troubleshoot NLB health check failures](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-health-check-exception-troubleshooting-method) — port, security software, route, resource saturation.
-- [Alibaba Cloud — Diagnose NLB instances](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-instance-diagnostics) — NIS diagnostics và status.
+- [Alibaba Cloud — NLB health checks](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-health-check-overview/) — TCP/HTTP/UDP probes, Local IPs, all-unhealthy best effort, TCP RST.
+- [Alibaba Cloud — Troubleshoot NLB health check failures](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-health-check-exception-troubleshooting-method) — ports, security software, routes, resource saturation.
+- [Alibaba Cloud — Diagnose NLB instances](https://www.alibabacloud.com/help/en/slb/network-load-balancer/user-guide/nlb-instance-diagnostics) — NIS diagnostics and status.
 - [Alibaba Cloud — CLB health checks](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/health-check-overview/) — health-check fundamentals.
-- [Alibaba Cloud — CLB health-check FAQ](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/support/faq-about-health-checks) — source `100.64.0.0/10`, frequency và limitations.
+- [Alibaba Cloud — CLB health-check FAQ](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/support/faq-about-health-checks) — `100.64.0.0/10` source, frequency, and limitations.
 - [Alibaba Cloud — Configure/manage CLB checks](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/configure-and-manage-health-checks) — listener Healthy/Error/Initializing/Disabled.
-- [Alibaba Cloud — CLB instance diagnostics](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/diagnose-a-clb-instance) — time-window và OS limitations.
+- [Alibaba Cloud — CLB instance diagnostics](https://www.alibabacloud.com/help/en/slb/classic-load-balancer/user-guide/diagnose-a-clb-instance) — time-window and OS limitations.
 
-### ACK Ingress và Spring Boot Java
+### ACK Ingress and Spring Boot Java
 
-- [Alibaba Cloud — ALB Ingress configuration dictionary](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/alb-ingress-configuration-dictionary) — health-check annotations/defaults, Service backend protocol, path và thresholds.
-- [Alibaba Cloud — ALB Ingress user guide](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-alb-ingresses-to-expose-applications) — ALB/ACK integration và prerequisites.
-- [Spring Boot — Actuator endpoints and Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — `/livez`, `/readyz`, additional paths on main port và dependency checks.
-- [Kubernetes — Configure liveness/readiness/startup probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Pod readiness semantics, startup và liveness.
+- [Alibaba Cloud — ALB Ingress configuration dictionary](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/alb-ingress-configuration-dictionary) — health-check annotations/defaults, Service backend protocol, path, and thresholds.
+- [Alibaba Cloud — ALB Ingress user guide](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-alb-ingresses-to-expose-applications) — ALB/ACK integration and prerequisites.
+- [Spring Boot — Actuator endpoints and Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html) — `/livez`, `/readyz`, additional paths on main port, and dependency checks.
+- [Kubernetes — Configure liveness/readiness/startup probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Pod readiness semantics, startup, and liveness.
 
-**Ghi nhớ:** “Load balancer báo backend unhealthy” là **kết quả của một phép kiểm tra cụ thể**, không tự chứng minh ứng dụng đã chết hoặc toàn bộ khách hàng đều thất bại. Hãy xác định **LB product/instance type**, **target ID/port**, **probe protocol/method/Host/path**, **nguồn IP và đường mạng**, **JVM/ACK readiness**, rồi đối chiếu **ALB access logs với business SLI**. Sửa đúng nguyên nhân, giữ security policy, chờ đủ threshold và kiểm tra request thật trước khi đóng sự cố.
+**Takeaway:** "Load balancer reports backend unhealthy" is **the outcome of a specific probe**, not automatic proof that the app is dead or all customers are failing. Identify the **LB product/instance type**, **target ID/port**, **probe protocol/method/Host/path**, **source IP and network path**, and **JVM/ACK readiness**, then cross-check **ALB access logs against business SLIs**. Fix the exact cause, preserve security policies, wait for thresholds, and verify real requests before closing the incident.

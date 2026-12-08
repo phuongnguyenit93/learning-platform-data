@@ -1,81 +1,81 @@
-# Allowed value ranges — Miền giá trị được phép theo nghiệp vụ
+# Allowed Value Ranges — Permitted Value Ranges Under Business Rules
 
-## 1. Một giá trị đúng kiểu chưa chắc được phép sử dụng
+## 1. A Type-Valid Value Is Not Necessarily Permitted for Use
 
-**Allowed value ranges** là tập hoặc khoảng giá trị mà một trường được phép nhận trong một operation cụ thể, với đơn vị, độ chính xác, quan hệ dữ liệu và ngữ cảnh nghiệp vụ đã xác định.
+**Allowed value ranges** are the sets or intervals of values that a field is permitted to take in a specific operation, with defined units, precision, data relationships, and business context.
 
-Parse được chuỗi thành số nguyên chỉ chứng minh dữ liệu biểu diễn được bằng kiểu đó. Nó không chứng minh số lượng hợp lệ, chiết khấu nằm trong thẩm quyền hoặc quota còn đủ để chấp nhận một lần mua mới.
+Successfully parsing a string into an integer only proves the data can be represented by that type. It does not prove the quantity is valid, the discount falls within authority, or sufficient quota remains to accept a new purchase.
 
-Bài thuộc chương **Business Input Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Mục tiêu là ngăn lạm dụng quy tắc nghiệp vụ thông qua giá trị âm, quá lớn, quá chính xác, sai đơn vị, chia nhỏ yêu cầu hoặc gửi đồng thời để vượt giới hạn.
+This lesson belongs to the **Business Input Rules** chapter of module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`. Its goal is to prevent business rule abuse via negative, oversized, over-precise, wrong-unit, split-request, or concurrent limit-bypassing values.
 
-Ví dụ xuyên suốt là gửi một đơn mua hàng từ draft sang bước tiếp theo:
+The running example is submitting a purchase order from draft to the next step:
 
-- Mỗi dòng có số lượng nguyên từ 1 đến 1.000.
-- Một request có từ 1 đến 50 dòng.
-- Tổng số lượng của cùng sản phẩm trong đơn còn chịu giới hạn riêng của sản phẩm.
-- Client có thể đề nghị chiết khấu theo hợp đồng API, nhưng server quyết định mức được chấp nhận theo policy và thẩm quyền.
-- Giá, tiền tệ và các tổng tiền có thẩm quyền lấy từ dữ liệu server.
-- Quota đã dùng phải được tính trong điều kiện đồng thời, không chỉ kiểm tra một request đứng riêng.
+- Each line has an integer quantity from 1 to 1,000.
+- A request has from 1 to 50 lines.
+- The total quantity of the same product in an order is also subject to a product-specific limit.
+- The client may propose a discount per the API contract, but the server decides the accepted level based on policy and authority.
+- Authoritative prices, currency, and totals are obtained from server data.
+- Used quota must be accounted for under concurrency, not just checked on an isolated request.
 
-Các con số là policy minh họa, không phải giới hạn chung cho mọi hệ thống. Điều cần học là cách xác định và thực thi miền giá trị đúng.
+The numbers are illustrative policy, not universal limits for every system. What matters is learning how to define and enforce value ranges properly.
 
-OWASP phân biệt kiểm tra cú pháp với kiểm tra ngữ nghĩa: dữ liệu cần đúng kiểu/định dạng và có ý nghĩa hợp lệ cho operation. Validation cũng không thay thế kiểm tra authorization trên tài nguyên được tham chiếu. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
+OWASP distinguishes syntactic validation from semantic validation: data must match the right type/format and carry valid meaning for the operation. Validation also does not replace authorization checks on referenced resources. [OWASP Input Validation Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html).
 
-## 2. Mô tả miền giá trị bằng một hợp đồng đầy đủ
+## 2. Describing Value Ranges with a Complete Contract
 
-### 2.1. Không chỉ ghi min và max
+### 2.1. Do Not Just Write Min and Max
 
-Với mỗi trường cần xác định:
+For each field, specify:
 
-| Thuộc tính hợp đồng | Câu hỏi cần trả lời |
+| Contract attribute | Questions to answer |
 | --- | --- |
-| Kiểu và biểu diễn | Số nguyên, số thập phân cố định, chuỗi ngày hay timestamp? Có chấp nhận số dưới dạng chuỗi không? |
-| Đơn vị | Cái, gram, đồng, minor unit, phần trăm hay basis point? |
-| Cận dưới/cận trên | Bao gồm hay loại trừ điểm biên? |
-| Bước giá trị | Chỉ số nguyên, bội số của 5, hay tối đa hai chữ số thập phân? |
-| Missing/null | Bắt buộc, cho phép thiếu hay có default được định nghĩa? |
-| Ngữ cảnh | Theo sản phẩm, tenant, role/grant, trạng thái hoặc thời gian nào? |
-| Quan hệ liên trường | Tổng, thứ tự ngày, phần đã dùng, số còn lại được kiểm tra thế nào? |
-| Nguồn dữ liệu | Client được đề nghị gì, server tự tính hoặc tra cứu gì? |
-| Cách xử lý sai | Từ chối, yêu cầu xét ngoại lệ hay một quy trình riêng? |
+| Type and representation | Integer, fixed-point decimal, date string, or timestamp? Are numbers accepted as strings? |
+| Unit | Piece, gram, VND, minor unit, percent, or basis point? |
+| Lower / upper bounds | Are boundary endpoints inclusive or exclusive? |
+| Value step | Integers only, multiples of 5, or at most two decimal places? |
+| Missing / null | Required, optional, or has a defined default? |
+| Context | Per which product, tenant, role/grant, state, or time? |
+| Cross-field relationships | How are totals, date order, used portions, and remaining capacity checked? |
+| Data source | What may the client propose, and what does the server compute or look up? |
+| Error handling | Reject, require exception review, or follow a separate workflow? |
 
-Ví dụ “quantity tối đa 1.000” còn thiếu quy tắc quantity có được bằng 0, là `1.5`, bị thiếu, là chuỗi `"10"` hoặc xuất hiện nhiều lần cho cùng sản phẩm hay không.
+For instance, "quantity max 1,000" leaves unspecified whether quantity may be 0, `1.5`, omitted, sent as string `"10"`, or appear multiple times for the same product.
 
-### 2.2. Biểu diễn rõ các điểm biên
-
-```text
-Số lượng nguyên của một dòng:          1 <= quantity <= 1000
-Chiết khấu đề nghị trong policy cứng:  0 <= discount_bps <= 2000
-Thời gian hiệu lực:                   valid_from <= t < valid_until
-Số còn lại có thể sử dụng:            0 <= used <= limit
-```
-
-Khoảng đóng `[1, 1000]` khác khoảng mở `(1, 1000)`. Đối với số nguyên, còn phải nói rõ bước nhảy; không thể áp dụng cùng cách hiểu cho một giá trị đo liên tục.
-
-Giá trị âm không bị cấm trong mọi miền nghiệp vụ. Nhưng với action mua hàng trong ví dụ, quantity âm không được dùng làm cách ngầm tạo trả hàng hoặc tăng quota còn lại. Trả hàng là action riêng với số lượng và quyền được kiểm soát tương ứng.
-
-### 2.3. Cận trên thực tế phụ thuộc những ràng buộc nào?
-
-Với các giới hạn bắt buộc cùng áp dụng, miền hợp lệ là giao của chúng:
+### 2.2. Express Boundary Endpoints Explicitly
 
 ```text
-Giới hạn hợp đồng API
-    ∩ giới hạn sản phẩm
-    ∩ policy tenant/hợp đồng mua bán
-    ∩ điều kiện workflow
-    ∩ constraint của nguồn thẩm quyền phù hợp
-    ∩ nguồn lực/quota còn lại.
+Integer quantity of a line:              1 <= quantity <= 1000
+Proposed discount in hard policy:        0 <= discount_bps <= 2000
+Validity window:                         valid_from <= t < valid_until
+Usable remaining balance:                0 <= used <= limit
 ```
 
-Nếu cùng lúc có các cận trên bắt buộc là 1.000, 100 và 60 thì cận hiệu lực là 60, không phải cận lớn nhất. Tuy nhiên, nhiều grant authorization có thể là các nguồn cho phép thay thế nhau; không lấy mọi constraint của mọi grant trộn thành một tập tùy ý. Phải có một grant phù hợp đồng thời về action, tài nguyên, scope và điều kiện.
+The closed interval `[1, 1000]` differs from the open interval `(1, 1000)`. For integers, step granularity must also be stated; you cannot apply the same interpretation as for a continuous measurement.
 
-## 3. Tách giá trị client đề nghị với giá trị server có thẩm quyền
+Negative values are not forbidden in every business domain. However, for the purchase action in this example, a negative quantity must not be used as an implicit way to create a return or replenish remaining quota. Returns are a separate action with correspondingly controlled quantities and permissions.
 
-### 3.1. Một request không được tự quyết định giá và hạn mức
+### 2.3. What Constraints Determine the Effective Upper Bound?
 
-Ví dụ request hợp lệ có thể chứa product ID, quantity và mức chiết khấu đề nghị. Server phải lấy giá áp dụng, tiền tệ, hạn mức và quy tắc từ nguồn được kiểm soát.
+When multiple mandatory limits apply simultaneously, the valid range is their intersection:
 
-Không tin các trường như:
+```text
+API contract limit
+    ∩ product limit
+    ∩ tenant / sales contract policy
+    ∩ workflow conditions
+    ∩ constraint of an appropriate authority source
+    ∩ remaining resource / quota.
+```
+
+If mandatory upper bounds of 1,000, 100, and 60 apply simultaneously, the effective bound is 60, not the largest bound. However, multiple authorization grants may serve as alternative permitting sources; do not arbitrarily merge constraints across all grants into one mix. There must be a single matching grant that simultaneously covers the action, resource, scope, and conditions.
+
+## 3. Separating Client-Proposed Values from Server-Authoritative Values
+
+### 3.1. A Request Must Not Decide Prices and Limits on Its Own
+
+For example, a valid request may contain a product ID, quantity, and proposed discount level. The server must retrieve the applicable price, currency, limits, and rules from controlled sources.
+
+Do not trust fields such as:
 
 ```json
 {
@@ -87,51 +87,51 @@ Không tin các trường như:
 }
 ```
 
-Giá trị nằm trong một khoảng số hợp lệ không làm nó trở thành nguồn có thẩm quyền. `unit_price = 1` có thể là số nguyên dương nhưng vẫn là hành vi sửa giá trái phép.
+A value sitting inside a valid numeric range does not make it an authoritative source. `unit_price = 1` may be a positive integer yet still represent unauthorized price tampering.
 
-Nếu nghiệp vụ cho phép đề nghị giá thủ công hoặc vượt hạn mức để xin xét ngoại lệ, cần action/trạng thái riêng. Ghi nhận đề nghị ngoại lệ không đồng nghĩa áp dụng ngay giá hoặc chiết khấu đó vào một đơn đã được chấp nhận.
+If the business permits manual price proposals or limit overrides for exception review, a separate action/state is required. Recording an exception request does not mean immediately applying that price or discount to an already-accepted order.
 
-### 3.2. Ví dụ chính sách theo ngữ cảnh
+### 3.2. Example Contextual Policy
 
-| Giá trị | Giới hạn cứng minh họa | Điều kiện nghiệp vụ bổ sung |
+| Value | Illustrative hard limit | Additional business conditions |
 | --- | --- | --- |
-| Quantity mỗi dòng | Số nguyên `[1, 1000]` | Sản phẩm có thể cho ít hơn |
-| Số dòng | `[1, 50]` | Không dùng nhiều dòng để né giới hạn theo sản phẩm |
-| Quantity mỗi sản phẩm/đơn | Theo policy sản phẩm | Cộng tất cả dòng cùng sản phẩm trước khi so sánh |
-| Tổng quantity toàn đơn | Tối đa 5.000 trong ví dụ | Cộng bằng phép toán không tràn số |
-| Chiết khấu đề nghị | `[0, 2000]` bps | Còn chịu hợp đồng và constraint của grant phù hợp |
-| Tổng phải trả | Tối thiểu 1 đơn vị tiền trong ví dụ, có cận trên server | Server tính lại từ dữ liệu có thẩm quyền |
-| Quantity trong quota | Không vượt phần còn lại | Phải giữ đúng khi nhiều request chạy đồng thời |
+| Quantity per line | Integer `[1, 1000]` | Product may allow less |
+| Number of lines | `[1, 50]` | Do not allow multiple lines to evade per-product limit |
+| Quantity per product/order | Per product policy | Sum all lines for the same product before comparing |
+| Total order quantity | Max 5,000 in example | Sum using overflow-safe arithmetic |
+| Proposed discount | `[0, 2000]` bps | Also subject to contract and matching grant constraint |
+| Payable total | Min 1 currency unit in example, with server upper bound | Server recalculates from authoritative data |
+| Quantity within quota | Must not exceed remaining | Must hold true under concurrent requests |
 
-`1 bps = 0,01%`; vì vậy `2000 bps = 20%`, không phải 2.000%. Tên field và tài liệu phải làm rõ đơn vị để tránh một lớp hiểu `20` là 20%, lớp khác hiểu là 0,20%.
+`1 bps = 0.01%`; therefore `2000 bps = 20%`, not 2,000%. Field names and documentation must clarify units so one layer does not interpret `20` as 20% while another interprets it as 0.20%.
 
-Trong ví dụ số tiền VND được lưu theo đồng. Với tiền tệ hoặc đơn vị khác, phải xác định lại scale và đơn vị, không mặc định mọi currency đều có cùng số chữ số thập phân.
+In the example, VND amounts are stored in dong. For other currencies or units, scale and unit must be re-established—never assume every currency has the same number of decimal places.
 
-## 4. Parse và kiểm tra biểu diễn trước khi dùng giá trị
+## 4. Parsing and Checking Representations Before Using Values
 
-### 4.1. Hạn chế chi phí ngay trước và trong parse
+### 4.1. Limit Costs Before and During Parsing
 
-Một số có hàng triệu chữ số, array quá lớn hoặc object lồng rất sâu có thể tiêu tốn tài nguyên trước khi validator nhìn thấy nó. Cần giới hạn kích thước request, độ sâu, độ dài số/chuỗi và số phần tử phù hợp ở lớp nhận dữ liệu/parser.
+A number with millions of digits, an oversized array, or a deeply nested object can exhaust resources before the validator ever sees it. Request size, depth, number/string length, and element counts must be bounded at the ingestion/parser layer.
 
-Validation sau parse không bảo vệ được parser đã hết bộ nhớ. Ngoài JSON, CSV, import file, message và lời gọi nội bộ cũng cần hợp đồng tương đương cho dữ liệu không đáng tin.
+Post-parse validation does not protect a parser that has already run out of memory. Beyond JSON, CSVs, file imports, messages, and internal calls also need equivalent contracts for untrusted data.
 
-### 4.2. Quy định rõ coercion và trường trùng
+### 4.2. Specify Coercion and Duplicate Fields Explicitly
 
-Đối với quantity nguyên trong hợp đồng ví dụ:
+For integer quantities in the example contract:
 
-- Không tự cắt `3.9` thành `3`.
-- Không mặc nhiên chấp nhận `"3"` nếu API yêu cầu JSON integer.
-- Không để giá trị vượt kiểu đích bị ép kiểu thành số nhỏ hoặc âm.
-- Chọn xử lý duplicate field rõ ràng; ví dụ từ chối hai field `quantity` trong cùng object thay vì để gateway và backend chọn giá trị khác nhau.
-- Trường không được phép sửa không được bind vào entity chỉ vì client gửi thêm.
+- Do not silently truncate `3.9` to `3`.
+- Do not implicitly accept `"3"` if the API requires a JSON integer.
+- Do not let values exceeding the target type wrap into small or negative numbers.
+- Choose explicit duplicate-field handling; for example, reject two `quantity` fields in the same object instead of letting the gateway and backend pick different values.
+- Uneditable fields must not bind onto entities simply because the client included them.
 
-Một parser có thể hỗ trợ coercion để tiện sử dụng. Cần kiểm tra cấu hình thực tế, không coi annotation range là bằng chứng định dạng đầu vào đã đúng.
+A parser may enable coercion by default for convenience. Inspect actual configuration rather than assuming a range annotation proves input formatting is strict.
 
-### 4.3. JSON number không tự bảo đảm miền số của ứng dụng
+### 4.3. JSON Numbers Do Not Guarantee the Application's Numeric Domain
 
-JSON chuẩn không cho `NaN` hoặc `Infinity` dưới dạng number. Tuy nhiên, số có exponent lớn vẫn có thể đúng grammar và vượt khả năng biểu diễn của một kiểu đích. RFC 8259 cho phép implementation đặt giới hạn range/precision và nêu vấn đề tương tác với những số rất lớn. [RFC 8259, mục 6](https://www.rfc-editor.org/rfc/rfc8259.html#section-6).
+Standard JSON forbids `NaN` or `Infinity` as numbers. However, numbers with huge exponents can still conform to the grammar while exceeding a target type's representable range. RFC 8259 allows implementations to set range/precision limits and notes interoperability issues with very large numbers. [RFC 8259, Section 6](https://www.rfc-editor.org/rfc/rfc8259.html#section-6).
 
-Không nên suy ra mọi đường vào đều là JSON nghiêm ngặt. Native API, thư viện hoặc dữ liệu import có thể tạo giá trị floating point đặc biệt. Nếu miền bắt buộc dùng số thực máy, cần kiểm tra finite trước so sánh:
+Do not assume all entry points are strict JSON. Native APIs, libraries, or imported data can produce special floating-point values. If a domain must use machine floating-point numbers, check finiteness before comparing:
 
 ```java
 if (!Double.isFinite(value) || value < min || value > max) {
@@ -139,13 +139,13 @@ if (!Double.isFinite(value) || value < min || value > max) {
 }
 ```
 
-Chỉ viết `value < min || value > max` không chặn được `NaN`, vì các phép so sánh đó không trở thành true với `NaN`. Với tiền và tỷ lệ cần độ chính xác cố định, chọn kiểu số nguyên có đơn vị hoặc decimal phù hợp thay vì dựa vào binary floating point.
+Merely writing `value < min || value > max` fails to block `NaN`, because those comparisons never evaluate to true for `NaN`. For money and rates requiring fixed precision, choose scaled integers or suitable decimal types rather than relying on binary floating point.
 
-## 5. Validation cấu trúc trong Java
+## 5. Structural Validation in Java
 
-### 5.1. DTO biểu diễn đúng những gì client được phép đề nghị
+### 5.1. DTOs Represent Only What the Client Is Permitted to Propose
 
-Ví dụ dùng Jakarta Validation:
+Example using Jakarta Validation:
 
 ```java
 import jakarta.validation.Valid;
@@ -175,31 +175,31 @@ public record OrderLineInput(
 ) {}
 ```
 
-Đây là hai kiểu minh họa, có thể đặt ở các file phù hợp khi triển khai thật. Framework hoặc điểm vào phải thực sự gọi validation; đặt annotation không tự bảo vệ mọi lời gọi service/job.
+These are two illustrative types that can be placed in appropriate files in a real implementation. The framework or entry point must actually invoke validation; placing annotations does not automatically guard every service/job call.
 
-Các điểm cần chú ý:
+Points to note:
 
-- `@NotNull` tách yêu cầu bắt buộc khỏi điều kiện khoảng số.
-- `@Size` kiểm tra số phần tử, không tự kiểm tra nội dung từng dòng.
-- `@Valid` phục vụ cascade; phần tử `null` còn cần constraint riêng.
-- Wrapper như `Integer` giúp phân biệt dữ liệu bị thiếu với số 0 khi hợp đồng cần điều đó.
-- DTO không có đơn giá có thẩm quyền, tổng tiền, owner, tenant hay trạng thái phê duyệt để client tùy ý đặt.
+- `@NotNull` separates presence requirements from numeric range conditions.
+- `@Size` validates element count, not the contents of each line.
+- `@Valid` cascades validation; `null` elements still need their own constraint.
+- Wrappers like `Integer` help distinguish missing data from `0` when the contract requires it.
+- The DTO omits authoritative unit price, total amount, owner, tenant, and approval state so the client cannot arbitrarily set them.
 
-Jakarta Validation quy định `@Min` chấp nhận `null` như giá trị không vi phạm chính constraint đó, và không hỗ trợ trực tiếp `double`/`float` theo hợp đồng chuẩn của annotation. Vì vậy phải chọn constraint và kiểu dữ liệu đúng, không chỉ thêm `@Min` cho mọi field. [Jakarta Validation: Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html).
+Jakarta Validation specifies that `@Min` accepts `null` as not violating that constraint itself, and does not directly support `double`/`float` under the annotation's standard contract. Therefore, choose the right constraints and data types rather than slapping `@Min` on every field. [Jakarta Validation: Min](https://jakarta.ee/specifications/bean-validation/3.0/apidocs/jakarta/validation/constraints/Min.html).
 
-### 5.2. Annotation không biết dữ liệu hiện tại của nghiệp vụ
+### 5.2. Annotations Do Not Know Current Business Data
 
-Quantity 100 có thể vượt cap 75 của một sản phẩm. Chiết khấu 1.000 bps có thể vượt mức 500 bps của người gọi. Product ID đúng định dạng UUID có thể thuộc tenant khác hoặc không được phép mua.
+A quantity of 100 may exceed a product cap of 75. A discount of 1,000 bps may exceed the caller's 500 bps authority. A product ID with valid UUID format may belong to another tenant or not be purchasable.
 
-Các kiểm tra đó cần dữ liệu server và policy theo đối tượng. Giữ validation cấu trúc đủ sớm để chặn request hỏng; thực hiện kiểm tra ngữ cảnh trước khi tạo tác dụng nghiệp vụ hoặc lộ dữ liệu ngoài quyền.
+Those checks require server data and object-level policy. Keep structural validation early enough to reject malformed requests; perform contextual checks before creating business effects or leaking out-of-scope data.
 
-## 6. Độ chính xác, đơn vị và quy tắc làm tròn
+## 6. Precision, Units, and Rounding Rules
 
-### 6.1. Chọn biểu diễn có nghĩa xác định
+### 6.1. Choose a Representation with Deterministic Semantics
 
-Đối với chiết khấu, hợp đồng chính của bài dùng integer basis point. Nếu một adapter khác chọn nhận chuỗi phần trăm với tối đa hai chữ số thập phân, cần parse theo grammar được định nghĩa thay vì gọi `Double.parseDouble` rồi ép kiểu.
+For discounts, the lesson's primary contract uses integer basis points. If an alternative adapter accepts percentage strings with at most two decimal places, parse against a defined grammar rather than calling `Double.parseDouble` and casting.
 
-Ví dụ adapter đó chỉ nhận ASCII, không exponent, không dấu phân cách hàng nghìn:
+For example, an adapter accepting only ASCII, no exponents, and no thousands separators:
 
 ```java
 private static final Pattern PERCENT_TEXT = Pattern.compile(
@@ -221,37 +221,37 @@ public static int parsePercentAsBps(String text) {
 }
 ```
 
-Khung dùng `Pattern` và `BigDecimal` từ thư viện Java chuẩn; các exception là kiểu nghiệp vụ minh họa. Adapter này là một lựa chọn hợp đồng thay thế, không yêu cầu client đồng thời gửi cả phần trăm và bps để server đoán trường nào đúng.
+The skeleton uses `Pattern` and `BigDecimal` from the Java standard library; exceptions are illustrative domain types. This adapter is an alternative contract choice—never ask the client to send both percentage and bps simultaneously and leave the server guessing which field is right.
 
-`20`, `20.0`, `20.00` có thể tương đương theo hợp đồng này; `20.001`, `2e1`, `20,00`, chuỗi có khoảng trắng hoặc số nhiều chữ số hơn quy định bị từ chối. Định dạng hiển thị theo locale ở UI không được tự làm thay đổi định dạng truyền trên API.
+`20`, `20.0`, and `20.00` may be equivalent under this contract; `20.001`, `2e1`, `20,00`, strings with whitespace, or numbers with more digits than specified are rejected. Locale-based display formatting in the UI must never leak into API wire formats.
 
-### 6.2. So sánh số và so sánh representation khác nhau
+### 6.2. Numeric Value Comparison Differs from Representation Comparison
 
-Với `BigDecimal`, `compareTo` so sánh giá trị số còn `equals` còn xét scale. Hai giá trị `2.0` và `2.00` có thể bằng nhau về số nhưng không bằng nhau theo `equals`.
+With `BigDecimal`, `compareTo` compares numeric value whereas `equals` also considers scale. `2.0` and `2.00` are numerically equal yet unequal under `equals`.
 
-Để kiểm tra range, dùng so sánh số. Nếu hợp đồng giới hạn representation/scale, kiểm tra điều đó riêng. Những phép đổi scale hoặc chuyển kiểu exact có thể từ chối khi phải làm tròn hoặc mất thông tin. [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
+To check ranges, use numeric comparison. If the contract restricts representation/scale, validate that separately. Exact scale conversions or type casts can reject inputs if rounding or precision loss would occur. [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html).
 
-Không làm tròn dữ liệu ngoài miền vào trong miền rồi coi là hợp lệ. Ví dụ input `20.004%` không nên được làm tròn thành `20.00%` trước khi kiểm tra hợp đồng chỉ cho hai chữ số lẻ.
+Do not round out-of-range inputs back into range and treat them as valid. For example, an input of `20.004%` must not be rounded to `20.00%` before enforcing a contract that allows only two decimal places.
 
-### 6.3. Quy định điểm làm tròn cho kết quả suy ra
+### 6.3. Define the Rounding Point for Derived Results
 
-Giá trị input và kết quả tính toán là hai bài toán khác nhau. Input cần được chấp nhận đúng hợp đồng; kết quả suy ra có thể cần làm tròn theo policy nghiệp vụ.
+Input values and computed results are two separate problems. Inputs must be accepted strictly per contract; derived results may require rounding per business policy.
 
-Trong ví dụ, số tiền chỉ gồm tổng hàng trừ chiết khấu. Chọn làm tròn chiết khấu một lần trên tổng đơn về đơn vị tiền đã chọn bằng `HALF_UP`; đây là policy minh họa, không phải quy tắc chung cho mọi hệ thống tiền tệ.
+In the example, the amount consists solely of item total minus discount. Choosing to round the discount once at the order total level to the chosen currency unit using `HALF_UP` is an illustrative policy, not a universal rule for all financial systems.
 
-Nếu tính theo từng dòng, thuế/phí hoặc tier giá, phải định nghĩa nhất quán và kiểm tra tác động khi tách/gộp dòng. Không để client thay cách chia dòng để nhận lợi ích làm tròn ngoài ý định.
+If calculating per line, with taxes/fees, or tiered pricing, define it consistently and test the effect of splitting/merging lines. Do not let clients alter how lines are split to capture unintended rounding advantages.
 
-## 7. Chặn tràn số và kiểm tra cả kết quả server tính
+## 7. Preventing Overflow and Validating Server-Computed Results
 
-### 7.1. Mỗi operand hợp lệ chưa bảo đảm tích hoặc tổng hợp lệ
+### 7.1. Valid Individual Operands Do Not Guarantee Valid Products or Sums
 
-Đoạn code sau có thể tràn ở kiểu `int` trước khi gán sang `long`:
+The following code can overflow in `int` before assignment to `long`:
 
 ```java
 long lineTotal = unitPriceAsInt * quantityAsInt;
 ```
 
-Phải chọn kiểu và phép toán có kiểm soát từ đầu. Trong ví dụ có thể dùng:
+Choose controlled types and arithmetic from the start. In the example, you can use:
 
 ```java
 long lineGross = Math.multiplyExact(
@@ -260,11 +260,11 @@ long lineGross = Math.multiplyExact(
 long newGross = Math.addExact(currentGross, lineGross);
 ```
 
-`multiplyExact`, `addExact` và các phép exact tương ứng ném exception khi kết quả vượt kiểu đích thay vì im lặng tiếp tục với giá trị sai. [Java Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html).
+`multiplyExact`, `addExact`, and corresponding exact operations throw an exception when the result exceeds the target type instead of silently continuing with a wrapped value. [Java Math](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/lang/Math.html).
 
-Exception phải được ánh xạ thành không thực hiện operation và xử lý đúng loại lỗi. Nếu overflow đến từ dữ liệu giá server bị hỏng, cần điều tra dữ liệu/hạ tầng, không mặc nhiên coi đó chỉ là lỗi nhập của người dùng. Không bắt exception rồi thay bằng 0, số tối đa hoặc một tổng mặc định để tiếp tục.
+Exceptions must be mapped so the operation does not execute and the error is handled under the right failure category. If overflow stems from corrupted server price data, investigate the data/infrastructure rather than assuming it is merely a user input error. Never catch the exception and substitute `0`, max value, or a default total to continue.
 
-### 7.2. Ví dụ tính tiền với bps
+### 7.2. Example Money Calculation with Basis Points
 
 ```java
 public static long payableMinor(long grossMinor, int discountBps) {
@@ -281,30 +281,30 @@ public static long payableMinor(long grossMinor, int discountBps) {
 }
 ```
 
-Hàm minh họa chỉ xử lý số học theo policy cứng. Nó chưa kiểm tra actor có được yêu cầu mức chiết khấu đó, có đúng hợp đồng/currency hay tổng tiền có nằm dưới hạn mức của đơn không.
+This illustrative function handles only arithmetic under the hard policy. It does not check whether the actor is authorized to request that discount, whether the contract/currency matches, or whether the total stays under the order limit.
 
-Sau tính toán còn phải kiểm tra kết quả: gross/discount/payable đúng dấu và quan hệ, tổng nằm trong miền nghiệp vụ, đơn vị nhất quán và version dữ liệu giá phù hợp. Nếu có thuế/phí, chúng phải được đưa vào mô hình và kiểm tra trước khi lưu kết quả có thẩm quyền.
+After computation, you must still validate the results: gross/discount/payable have valid signs and relationships, totals fall within business bounds, units match, and the price data version is appropriate. If taxes/fees exist, they must be modeled and validated before persisting authoritative results.
 
-### 7.3. Không tin tổng do client gửi để “đối chiếu nhanh”
+### 7.3. Do Not Trust a Client-Sent Total for "Quick Verification"
 
-Client có thể gửi một tổng ước tính hoặc version báo giá để phát hiện dữ liệu đã cũ, nhưng server vẫn phải tính lại. Nếu giá/policy đã thay đổi, xử lý theo hợp đồng xác nhận lại thay vì âm thầm dùng một giá trị mà người dùng chưa đồng ý.
+A client may send an estimated total or quote version to detect stale data, yet the server must still recalculate. If prices/policy have changed, follow the re-confirmation contract rather than silently applying a value the user never agreed to.
 
-Tổng server tính cũng cần range check. Việc giá đến từ database không làm dữ liệu đó miễn mọi constraint, và một thay đổi policy có thể làm các giá trị kết hợp vượt giới hạn lưu trữ hoặc thẩm quyền cũ.
+Server-computed totals also need range checks. Coming from a database does not exempt prices from constraints, and a policy change can cause combined values to exceed storage limits or legacy authority thresholds.
 
-## 8. Kiểm tra theo nhóm và quan hệ liên trường
+## 8. Group Validation and Cross-Field Relationships
 
-### 8.1. Cộng theo khóa nghiệp vụ trước khi áp giới hạn
+### 8.1. Aggregate by Business Key Before Applying Limits
 
-Giả sử sản phẩm P có cap 100 đơn vị trên một đơn. Hai dòng P có quantity 60 và 60 đều qua kiểm tra `[1, 1000]` theo dòng nhưng tổng 120 phải bị từ chối.
+Suppose product P has a cap of 100 units per order. Two lines for P with quantities 60 and 60 both pass the per-line `[1, 1000]` check, yet their sum of 120 must be rejected.
 
-Hợp đồng có thể chọn:
+The contract may choose:
 
-- Cấm dòng trùng khóa nghiệp vụ.
-- Hoặc cho phép và tổng hợp trước khi kiểm tra cap.
+- Forbid lines with duplicate business keys.
+- Or allow them and aggregate before checking the cap.
 
-Khóa nghiệp vụ phải đủ rõ, ví dụ sản phẩm/biến thể hoặc đơn vị đóng gói theo policy. Không gộp tùy ý hai biến thể khác nhau chỉ vì cùng tên hiển thị.
+The business key must be sufficiently specific, such as product/variant or packaging unit per policy. Do not arbitrarily merge two distinct variants just because they share a display name.
 
-Nếu tổng hợp quantity:
+If aggregating quantities:
 
 ```java
 Map<UUID, Long> quantities = new HashMap<>();
@@ -322,37 +322,37 @@ for (long quantity : quantities.values()) {
 }
 ```
 
-Đoạn này giả định validation cấu trúc đã loại bỏ null, sai kiểu và quantity ngoài giới hạn cứng. Sau tổng hợp còn so sánh từng sản phẩm với cap server và `totalUnits` với giới hạn toàn đơn.
+This snippet assumes structural validation has eliminated nulls, wrong types, and quantities outside hard bounds. After aggregation, each product must still be compared against the server cap and `totalUnits` against the order-wide limit.
 
-### 8.2. Ràng buộc liên trường không phải nhiều range độc lập
+### 8.2. Cross-Field Constraints Are Not Multiple Independent Ranges
 
-Các ví dụ khác:
+Other examples:
 
 ```text
 discount_amount <= gross_amount
-return_quantity <= quantity_còn_đủ_điều_kiện_trả
-requested_refund <= số_tiền_còn_được_phép_hoàn
+return_quantity <= remaining_returnable_quantity
+requested_refund <= remaining_refundable_amount
 start_at < end_at
 requested_units <= limit_units - used_units
 ```
 
-Hai ngày đều nằm trong năm được phép vẫn có thể bị đảo thứ tự. Một amount dương vẫn có thể vượt phần còn được hoàn. Cần đánh giá quan hệ, không chỉ kiểm tra từng field riêng.
+Two dates both within an allowed year can still be inverted. A positive amount can still exceed the remaining refundable portion. Relationships must be evaluated rather than just checking individual fields.
 
-### 8.3. Ranh giới thời gian cần timezone và nguồn thời gian rõ
+### 8.3. Time Boundaries Require Explicit Timezones and Time Sources
 
-Nếu cho phép ngày giao trong 1 đến 90 ngày, phải biết ngày cơ sở tính theo timezone nào, ngày cuối có được bao gồm không và dùng ngày lịch hay khoảng thời gian tuyệt đối.
+If delivery dates are allowed within 1 to 90 days, you must know which timezone defines the baseline date, whether the end day is inclusive, and whether calendar days or absolute durations apply.
 
-Nếu giới hạn theo cửa sổ quota, window ID/thời gian phải được server xác định theo policy. Client không được tự chọn một cửa sổ rỗng để né mức đã dùng. Timestamp client tự khai cũng không thay thế thời gian có thẩm quyền cho quyết định hết hạn.
+If limiting by quota window, the window ID/period must be determined by the server per policy. Clients must not pick an empty window to evade existing usage. Client-declared timestamps also cannot substitute for authoritative time in expiration decisions.
 
-## 9. Quota và range động phải đúng khi có concurrency
+## 9. Quotas and Dynamic Ranges Must Hold Under Concurrency
 
-### 9.1. “Kiểm tra rồi ghi” có thể vượt giới hạn
+### 9.1. "Check Then Write" Can Exceed Limits
 
-Còn 50 đơn vị quota. Hai request cùng đọc được 50 và mỗi request đề nghị 30. Mỗi request đứng riêng đều hợp lệ, nhưng nếu cả hai cùng ghi không có điều kiện nguyên tử, hệ thống chấp nhận tổng 60.
+50 quota units remain. Two requests concurrently read 50 and each proposes 30. Each request in isolation is valid, yet if both write without an atomic condition, the system accepts a total of 60.
 
-Đây là lỗi business invariant dưới concurrency. Thêm `@Max(50)` hoặc một kiểm tra ở frontend không giải quyết được vì phần còn lại là dữ liệu thay đổi theo transaction.
+This is a business invariant failure under concurrency. Adding `@Max(50)` or a frontend check does not solve it because remaining capacity changes across transactions.
 
-### 9.2. Một bảng quota có constraint cục bộ
+### 9.2. A Quota Table with Local Constraints
 
 ```sql
 CREATE TABLE actor_product_quota (
@@ -368,7 +368,7 @@ CREATE TABLE actor_product_quota (
 );
 ```
 
-Tenant, principal và window được chọn từ ngữ cảnh/policy đã xác minh. Một update có điều kiện:
+Tenant, principal, and window are chosen from verified context/policy. A conditional update:
 
 ```sql
 UPDATE actor_product_quota
@@ -381,145 +381,145 @@ WHERE tenant_id = :verified_tenant_id
   AND :requested_units <= limit_units - used_units;
 ```
 
-Với một hàng quota đã tồn tại và các constraint được giữ, update chỉ thành công khi còn đủ phần chưa dùng; phải kiểm tra số hàng cập nhật bằng một. Nếu không có hàng, không được mặc định “không giới hạn”. Cơ chế khởi tạo quota cũng cần kiểm soát tính duy nhất và cạnh tranh.
+With an existing quota row and intact constraints, the update succeeds only when sufficient unused capacity remains; the affected row count must be verified to equal one. If no row exists, do not default to "unlimited". Quota initialization must also control uniqueness and race conditions.
 
-Nếu request gồm nhiều sản phẩm, quota, ngân sách hoặc tồn kho, các lần giữ tài nguyên và ghi trạng thái đơn phải trong cùng transaction hoặc một giao thức phân tán được thiết kế tương ứng. Một sản phẩm thất bại không được để lại phần giữ thành công của các sản phẩm khác khi API cam kết toàn bộ hoặc không gì cả.
+If a request spans multiple products, quotas, budgets, or inventory, resource reservations and order state writes must occur within the same transaction or an appropriately designed distributed protocol. One failing product must not leave prior products' reservations committed when the API promises all-or-nothing.
 
-### 9.3. Quy trình submit đề xuất
+### 9.3. Proposed Submit Flow
 
 ```mermaid
 flowchart TD
-    A[Giới hạn request và parse theo hợp đồng] --> B[Validation cấu trúc]
-    B --> C[Xác minh actor, tenant và resource]
-    C --> D[Khóa draft và tra idempotency]
-    D --> E[Kiểm tra state, version và dữ liệu giá server]
-    E --> F[Tổng hợp quantity và kiểm tra range theo policy]
-    F --> G[Giữ quota hoặc tài nguyên bằng điều kiện nguyên tử]
-    G --> H[Ghi tổng tiền, trạng thái, audit, outbox và kết quả]
-    H --> I[Commit rồi trả thành công]
+    A["Limit request and parse per contract"] --> B["Structural validation"]
+    B --> C["Verify actor, tenant, and resources"]
+    C --> D["Lock draft and check idempotency"]
+    D --> E["Validate state, version, and server pricing data"]
+    E --> F["Aggregate quantities and validate policy ranges"]
+    F --> G["Reserve quota or resources via atomic condition"]
+    G --> H["Write totals, state, audit, outbox, and receipt"]
+    H --> I["Commit and return success"]
 ```
 
-Các đường giữ/hoàn trả cùng tài nguyên cần thứ tự khóa thống nhất để giảm deadlock. Nếu transaction thất bại và retry, phải đọc lại dữ liệu động và kiểm tra lại; không tái sử dụng một snapshot quota cũ như bằng chứng còn đủ.
+Paths reserving or releasing the same resources require consistent lock ordering to minimize deadlocks. If a transaction fails and retries, dynamic data must be re-read and re-validated; never reuse an old quota snapshot as proof of sufficiency.
 
-### 9.4. Idempotency khác với giới hạn cộng dồn
+### 9.4. Idempotency Differs from Cumulative Limits
 
-Retry cùng một thao tác đã commit phải trả kết quả cũ, không dùng quota lần nữa. Nhưng hai key khác nhau vẫn có thể là hai thao tác mới; quota và state phải bảo vệ tổng tác dụng của chúng.
+Retrying an already-committed operation must return the stored result without consuming quota again. However, two different keys can still be two new operations; quota and state must protect their combined effect.
 
-Ngược lại, chỉ có quota không ngăn một retry vô tình tạo thêm đơn nếu vẫn còn quota. Cần cả idempotency lẫn ràng buộc dữ liệu/tài nguyên.
+Conversely, quota alone does not prevent a retry from accidentally creating a second order while quota remains. Both idempotency and data/resource constraints are required.
 
-Fingerprint của thao tác phải dùng representation nghiệp vụ đã được định nghĩa nhất quán. Nếu có bước chuẩn hóa hợp lệ, không để tầng hash và tầng thực thi hiểu hai nội dung khác nhau. Không clamp dữ liệu sai rồi vô tình coi nhiều lệnh khác nhau là cùng một lệnh hợp lệ.
+The operation's fingerprint must use a consistently defined business representation. If valid normalization steps exist, do not let the hashing layer and execution layer interpret two different meanings. Never clamp invalid input and inadvertently treat distinct commands as the same valid command.
 
-## 10. Trạng thái, quyền và thay đổi policy
+## 10. State, Permissions, and Policy Changes
 
-### 10.1. Một giá trị có thể hợp lệ ở bước này nhưng không được sửa ở bước khác
+### 10.1. A Value Valid at One Step May Not Be Editable at Another
 
-Quantity 10 nằm trong cap không có nghĩa client được sửa một đơn đã được duyệt. Chiết khấu trong hard cap cũng không cho phép bỏ qua người có thẩm quyền hoặc sử dụng một snapshot đã lỗi thời.
+A quantity of 10 within the cap does not mean a client can modify an already-approved order. A discount within the hard cap also does not permit bypassing the authority holder or using a stale snapshot.
 
-Đường ghi phải kiểm tra state machine và version. Nếu việc chỉnh sửa làm thay đổi nội dung được duyệt, phải vô hiệu hoặc mở lại quy trình theo policy, không giữ bằng chứng phê duyệt cũ cho số liệu mới.
+Write paths must check the state machine and version. If an edit alters approved content, it must invalidate or reopen the workflow per policy rather than preserving old approval evidence for new figures.
 
-### 10.2. Đừng trộn constraint của các nguồn quyền
+### 10.2. Do Not Mix Constraints Across Authorization Sources
 
-Một người có mức chiết khấu cao tại project A và mức thấp tại B không được lấy hạn mức A áp vào đơn B. Giới hạn động phải gắn với grant/role binding phủ đúng tài nguyên.
+A user with a high discount limit on project A and a low limit on project B cannot apply A's limit to an order in B. Dynamic limits must bind to a grant/role binding covering the specific resource.
 
-Nếu vượt quyền trực tiếp nhưng được phép xin ngoại lệ, server chỉ tạo đề nghị xét ngoại lệ theo action đó. Không tự áp dụng mức vượt rồi coi việc đã ghi audit là đủ an toàn.
+If exceeding direct authority while eligible to request an exception, the server only creates an exception request under that action. Never auto-apply the excess and treat audit logging as sufficient safety.
 
-### 10.3. Policy thay đổi cần xử lý dữ liệu đang tồn tại
+### 10.3. Policy Changes Must Handle Existing Data
 
-Giảm cap sản phẩm từ 100 xuống 75 có thể làm draft cũ chứa 90 không còn được submit. Phải chọn policy cho bước thực thi: kiểm tra theo policy hiện tại, giữ một báo giá/policy snapshot còn hiệu lực hoặc yêu cầu người dùng xác nhận lại.
+Lowering a product cap from 100 to 75 can make an old draft with 90 unsubmittable. Choose a policy for execution: validate against current policy, honor an active quote/policy snapshot, or require user re-confirmation.
 
-Không tự cắt quantity 90 thành 75 hoặc tự tăng chiết khấu để làm tổng tiền vừa hạn mức. Những thao tác đó thay đổi ý định và có thể phá nội dung đã được xem xét.
+Do not silently clamp quantity 90 to 75 or raise a discount to make the total fit a limit. Those actions alter intent and can break reviewed content.
 
-Lưu version policy/giá và số liệu có thẩm quyền đã dùng khi cần giải thích quyết định. Nhưng có một version trong audit không thay thế việc thực thi đúng rule tại thời điểm ghi.
+Record the policy/pricing versions and authoritative figures used when needed to explain decisions. However, having a version in an audit log does not replace enforcing the right rules at write time.
 
-## 11. Lỗi, audit và lớp bảo vệ tại database
+## 11. Errors, Auditing, and Database Protection
 
-### 11.1. Từ chối rõ ràng, không tiếp tục bằng giá trị mặc định
+### 11.1. Reject Explicitly, Never Continue with Defaults
 
-Phân biệt lỗi parse/định dạng, lỗi hard range, lỗi ngữ cảnh, thiếu quyền và conflict do dữ liệu động. HTTP status và cấu trúc lỗi theo hợp đồng API, nhưng không được lộ dữ liệu tài nguyên mà người gọi không có quyền biết.
+Distinguish parse/format errors, hard-range errors, context errors, lack of authority, and dynamic data conflicts. HTTP statuses and error structures follow the API contract, without leaking resource data the caller is not authorized to see.
 
-Ví dụ người ngoài tenant không nên nhận thông báo chứa tồn kho hoặc quota chính xác của sản phẩm tenant khác chỉ vì validation động chạy trước kiểm tra quyền.
+For instance, someone outside a tenant should not receive an error revealing exact stock or quota of another tenant's product just because dynamic validation ran before authorization.
 
-Không cắt array xuống 50 dòng, ép quantity âm thành 1 hoặc thay số parse lỗi bằng 0 rồi tiếp tục. Nếu sản phẩm có tính năng gợi ý chỉnh input, đó là phản hồi đề xuất để client xác nhận, không phải thay đổi âm thầm trước commit.
+Do not truncate an array to 50 lines, clamp negative quantities to 1, or replace unparseable numbers with 0 and continue. If a product supports input-adjustment suggestions, that is a proposed response for client confirmation, never a silent pre-commit mutation.
 
-### 11.2. Database bảo vệ được phần nào?
+### 11.2. What Can the Database Protect?
 
-`NOT NULL`, kiểu dữ liệu và `CHECK` giúp chặn trạng thái lưu trữ sai như quantity âm hoặc `used > limit` trong một hàng. Điều kiện liên hàng như tổng nhiều dòng, quota dùng bởi nhiều đơn hoặc sự tương ứng với quyền actor cần giao thức/operation phù hợp.
+`NOT NULL`, data types, and `CHECK` constraints block invalid stored states such as negative quantities or `used > limit` within a row. Cross-row conditions like multi-line sums, quota consumed across multiple orders, or alignment with actor permissions require appropriate protocols/operations.
 
-Không chỉ dựa vào một constraint có thể cho phép null trong biểu thức; trường bắt buộc cần được khai báo `NOT NULL`. Đồng thời, cập nhật trực tiếp bằng job/import phải giữ cùng invariant, không dùng tài khoản đặc quyền để retry bỏ constraint khi gặp lỗi.
+Do not rely solely on a constraint that can evaluate to true/unknown on nulls; required columns must be declared `NOT NULL`. Likewise, direct updates via jobs/imports must preserve the same invariants, never using privileged accounts to retry around failed constraints.
 
-### 11.3. Audit tối thiểu có ý nghĩa
+### 11.3. Meaningful Minimal Auditing
 
-Có thể ghi action, actor/tenant đã xác minh, object/version, reason code, policy version và những giá trị có giới hạn cần giải thích quyết định. Với lỗi cực lớn, không ghi nguyên chuỗi số hoặc toàn payload vào log gây tốn tài nguyên lần nữa.
+Record the action, verified actor/tenant, object/version, reason code, policy version, and bounded values needed to explain decisions. For huge-number errors, do not dump entire numeric strings or payloads into logs and trigger a second resource exhaustion.
 
-Sự kiện từ chối không được mô tả như thao tác đã commit. Với thành công, state/tổng tiền/quota và audit/outbox phải nhất quán. Nếu cần lưu attempt khi transaction rollback, dùng đường thu thập phù hợp với mục đích đó.
+Rejected events must never be described as committed operations. On success, state/totals/quota and audit/outbox must be consistent. If failed attempts must be persisted across transaction rollbacks, use a collection path suited for that purpose.
 
-## 12. Kiểm thử điểm biên và tình huống tấn công
+## 12. Boundary and Abuse-Case Testing
 
-### 12.1. Kiểm tra cận và bước giá trị
+### 12.1. Testing Bounds and Value Steps
 
-Với quantity nguyên `[1, 1000]`, kiểm tra ít nhất:
+For integer quantity `[1, 1000]`, test at least:
 
 ```text
 0, 1, 2, 999, 1000, 1001
-null, thiếu field, số âm, số vượt kiểu đích
-1.5, chuỗi "1", exponent nếu hợp đồng cấm, biểu diễn không chuẩn.
+null, missing field, negative number, target-type overflow
+1.5, string "1", exponent if contract forbids, non-canonical representation.
 ```
 
-Với range động, không chỉ kiểm tra hard max. Sản phẩm cap 75 cần kiểm tra 74/75/76 dù cả ba đều dưới 1.000.
+For dynamic ranges, do not test only the hard max. A product capped at 75 needs checks at 74/75/76 even though all three are below 1,000.
 
-### 12.2. Ma trận nghiệp vụ
+### 12.2. Business Test Matrix
 
-| Tình huống | Kết quả cần bảo đảm |
+| Scenario | Guarantee to verify |
 | --- | --- |
-| Missing/null/array rỗng hoặc phần tử null | Không lọt qua chỉ nhờ annotation số |
-| Hơn 50 dòng hoặc payload quá lớn | Bị chặn ở lớp phù hợp, không âm thầm cắt |
-| Số lượng âm để tăng tồn/quota | Không được thực hiện action mua hàng |
-| Số thập phân ở quantity nguyên | Không bị truncate thành số được chấp nhận |
-| NaN/Infinity ở một đường vào hỗ trợ floating point | Không lọt qua phép so sánh range |
-| Exponent lớn, số quá nhiều chữ số/scale | Bị giới hạn trước khi tạo chi phí không kiểm soát |
-| Chiết khấu 20.001% khi hợp đồng tối đa hai số lẻ | Không làm tròn vào miền rồi chấp nhận |
-| Nhầm phần trăm, bps, đồng và minor unit | Không tạo kết quả sai đơn vị |
-| Unit price/total/max limit tự khai | Không thay dữ liệu có thẩm quyền |
-| Hai dòng cùng sản phẩm, mỗi dòng dưới cap nhưng tổng vượt | Bị từ chối theo tổng hợp khóa nghiệp vụ |
-| Nhiều sản phẩm hợp lệ nhưng tổng units/amount vượt | Không chỉ kiểm tra từng dòng riêng |
-| Phép cộng hoặc nhân vượt kiểu | Không tiếp tục bằng kết quả wrap, 0 hoặc giá trị mặc định |
-| Cap sản phẩm/giá/policy đổi sau lúc mở UI | Đánh giá lại hoặc yêu cầu xác nhận theo policy version |
-| Quantity hợp lệ nhưng object đã được duyệt | Không bỏ qua state/version để sửa nội dung |
-| Grant hạn mức cao thuộc project khác | Không trộn scope với constraint có lợi |
-| Hai request cùng dùng phần quota còn lại | Tổng commit không vượt limit |
-| Retry cùng key sau commit | Không tăng used quota hoặc tạo đơn lần nữa |
-| Key khác nhau cho nhiều request | Quota cộng dồn vẫn được bảo vệ |
-| Lỗi ở sản phẩm cuối sau khi đã giữ quota sản phẩm trước | Rollback toàn operation nếu hợp đồng nguyên tử |
-| Hoàn trả/hủy được giao trùng | Không trả quota/tài nguyên nhiều lần |
-| Product/reference thuộc tenant khác | Không lộ cap/quota và không tạo liên kết ngoài quyền |
-| Lỗi validation có số hoặc payload rất dài | Log và response có giới hạn, không gây chi phí lần hai |
+| Missing/null/empty array or null element | Does not slip through solely via numeric annotations |
+| More than 50 lines or oversized payload | Blocked at the appropriate layer, not silently truncated |
+| Negative quantity to boost stock/quota | Purchase action does not execute |
+| Decimal number in integer quantity | Not truncated into an accepted integer |
+| `NaN`/`Infinity` on an entry path supporting floats | Does not slip past range comparisons |
+| Huge exponent, excessive digits/scale | Bounded before causing uncontrolled cost |
+| `20.001%` discount when contract allows max two decimals | Not rounded into range and accepted |
+| Mixing percent, bps, dong, and minor units | Does not produce unit-mismatched results |
+| Self-declared unit price / total / max limit | Does not replace authoritative data |
+| Two lines for same product, each below cap but sum exceeds | Rejected by business-key aggregation |
+| Multiple valid products whose total units/amount exceed limit | Not checked solely line-by-line |
+| Addition or multiplication overflowing type | Does not proceed with wrapped, `0`, or default values |
+| Product cap / price / policy changes after UI opens | Re-evaluated or requires confirmation per policy version |
+| Valid quantity on an already-approved object | Cannot bypass state/version to alter content |
+| High-limit grant belonging to another project | Scope is not mixed with a favorable constraint |
+| Two requests racing for remaining quota | Committed total does not exceed limit |
+| Retry with same key after commit | Does not increase used quota or recreate the order |
+| Different keys across multiple requests | Cumulative quota remains protected |
+| Last product fails after earlier product's quota was reserved | Whole operation rolls back if contract is atomic |
+| Duplicate delivery of release/cancellation | Does not refund quota/resources multiple times |
+| Product/reference belonging to another tenant | Does not leak cap/quota or create unauthorized links |
+| Validation error containing huge numbers or payloads | Logs and responses are bounded, no secondary cost |
 
-### 12.3. Kiểm thử tính chất và concurrency
+### 12.3. Property and Concurrency Testing
 
-Có thể kiểm tra các tính chất phù hợp với policy đã định nghĩa:
+Test properties suited to the defined policy:
 
-- Khi giá cố định, không có tier pricing và các điều kiện khác giữ nguyên, tăng quantity hợp lệ không làm gross giảm.
-- Trong mô hình tổng hợp cùng sản phẩm của bài, tách/gộp dòng không thay đổi kết quả cap theo sản phẩm.
-- Tổng `used_units` đã commit luôn nằm trong `[0, limit_units]`.
-- Request bị từ chối không làm thay đổi state, tổng tiền, quota, decision hoặc outbox trái phép.
-- Retry cùng thao tác chỉ tạo một hiệu ứng nghiệp vụ.
+- With fixed pricing, no tiered pricing, and all else equal, increasing a valid quantity does not decrease gross.
+- In this lesson's per-product aggregation model, splitting/merging lines does not change the product-cap outcome.
+- Committed `used_units` always remains within `[0, limit_units]`.
+- Rejected requests never illegally alter state, totals, quota, decisions, or outbox.
+- Retrying the same operation produces only one business effect.
 
-Với concurrency, dùng hai kết nối/transaction thật cùng tranh chấp quota, rồi đọc dữ liệu đã commit bằng kết nối khác. Kiểm thử tuần tự hai lần không chứng minh hệ thống chống được race condition.
+For concurrency, use two real connections/transactions racing for quota, then inspect committed data from another connection. Running sequentially twice does not prove the system prevents race conditions.
 
-Các đoạn Java, DDL và tình huống trong bài là minh họa thiết kế; chúng chưa được chạy như một ứng dụng hoàn chỉnh.
+The Java snippets, DDL, and scenarios in this lesson are design illustrations; they have not been executed as a complete application.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercise
 
-Một sản phẩm có hard cap 1.000 mỗi dòng, cap nghiệp vụ 100 mỗi đơn và quota còn 150 trong cửa sổ hiện tại. Actor có quyền đề nghị tối đa 500 bps chiết khấu trên project P1. Client gửi hai dòng cùng sản phẩm, mỗi dòng 60, đề nghị 1.000 bps, đồng thời mở hai request với key khác nhau.
+A product has a hard cap of 1,000 per line, a business cap of 100 per order, and 150 quota remaining in the current window. The actor is authorized to propose at most 500 bps discount on project P1. The client sends two lines of the same product, 60 each, proposes 1,000 bps, and concurrently opens two requests with different keys.
 
-Hãy xác định:
+Determine:
 
-1. Những giá trị nào đúng kiểu nhưng không đúng ngữ cảnh, và rule nào phát hiện từng vấn đề?
-2. Server phải tổng hợp dữ liệu theo khóa nào trước khi kiểm tra cap?
-3. Những trường nào lấy từ client và những dữ kiện nào phải lấy/tính ở server?
-4. Khi giảm mỗi đơn xuống mức hợp lệ, cơ chế nào ngăn hai request cùng vượt quota 150?
-5. Biểu diễn bps, số tiền và phép toán exact nào phù hợp với hợp đồng đã chọn?
-6. State/version, idempotency và transaction phối hợp ra sao để không có đơn hoặc phần giữ quota bị commit dở dang?
-7. Các điểm biên, biểu diễn sai và tình huống đồng thời nào cần được kiểm thử?
+1. Which values are type-valid yet context-invalid, and which rules detect each issue?
+2. Which key must the server aggregate data by before checking the cap?
+3. Which fields come from the client, and which facts must be retrieved/computed on the server?
+4. When each order is reduced to a valid level, what mechanism prevents two concurrent requests from exceeding the 150 quota?
+5. Which bps representation, monetary representation, and exact arithmetic fit the chosen contract?
+6. How do state/version, idempotency, and transactions coordinate so no order or quota reservation is left half-committed?
+7. Which boundary points, invalid representations, and concurrency scenarios need testing?
 
-Miền giá trị được phép phải diễn tả cả số, đơn vị, độ chính xác, quan hệ và ngữ cảnh. Hệ thống chỉ bảo vệ được nghiệp vụ khi kiểm tra đúng giá trị thực sự được sử dụng, tính toán không mất thông tin ngoài policy và giữ giới hạn động nhất quán tại thời điểm tạo tác dụng.
+Allowed value ranges must express numbers, units, precision, relationships, and context. A system protects the business only when it validates the exact values actually used, computes without losing information outside policy, and enforces dynamic limits consistently at the moment side effects occur.

@@ -1,48 +1,48 @@
-# then, thenReturn và xử lý Mono<Void>
+# then, thenReturn, and Handling Mono<Void>
 
-Trong một pipeline reactive, nhiều thao tác chỉ cần báo rằng công việc đã hoàn tất: lưu audit, gửi thông báo, ghi lịch sử hoặc xác nhận một lệnh. Những thao tác này không cần trả về payload cho bước tiếp theo, nhưng caller vẫn cần biết chúng hoàn tất thành công hay phát sinh lỗi. Trong Project Reactor, kiểu `Mono<Void>` biểu diễn một tác vụ có kết quả là tín hiệu hoàn tất mà không phát phần tử dữ liệu.
+In a reactive pipeline, many operations only need to signal that the work is done: saving an audit log, sending a notification, recording history, or acknowledging a command. These operations do not need to return a payload to the next step, yet the caller still needs to know whether they completed successfully or raised an error. In Project Reactor, the type `Mono<Void>` represents a task whose outcome is a completion signal without emitting any data element.
 
-Các toán tử `then`, `thenReturn` và `thenMany` giúp nối những công việc như vậy theo thứ tự. Chúng bỏ qua payload của publisher trước, chờ publisher đó hoàn tất thành công rồi mới chuyển sang publisher tiếp theo hoặc phát một giá trị cố định. Hiểu đúng ngữ nghĩa này giúp viết pipeline tuần tự, tránh `flatMap` trên một nguồn không phát phần tử và không nhầm hoàn tất rỗng với lỗi.
+The operators `then`, `thenReturn`, and `thenMany` help chain such work in order. They ignore the payload of the preceding publisher, wait for it to complete successfully, and only then transition to the next publisher or emit a fixed value. Understanding these semantics helps you write sequential pipelines, avoid calling `flatMap` on a source that emits no elements, and avoid mistaking empty completion for an error.
 
-## 1. Mono<Void> biểu diễn hoàn tất không có payload
+## 1. Mono<Void> Represents Completion Without Payload
 
-`Mono<T>` có thể phát tối đa một phần tử rồi hoàn tất, hoặc hoàn tất rỗng, hoặc kết thúc bằng lỗi. Với `Mono<Void>`, publisher không phát một giá trị `Void`; nó biểu diễn một thao tác chỉ có trạng thái kết thúc:
+`Mono<T>` can emit at most one element and complete, complete empty, or terminate with an error. With `Mono<Void>`, the publisher does not emit a `Void` value; it represents an operation that has only a terminal status:
 
 ```java
 Mono<Void> saveAudit = auditRepository.save(entry).then();
 Mono<Void> sendNotice = notificationClient.send(message);
 ```
 
-`saveAudit` bỏ qua đối tượng mà repository trả về và chỉ giữ tín hiệu hoàn tất hoặc lỗi. `sendNotice` cũng thường có kiểu `Mono<Void>` vì việc gửi thông báo chỉ cần báo thành công hay thất bại.
+`saveAudit` ignores the object returned by the repository and retains only the completion or error signal. `sendNotice` also typically has the type `Mono<Void>` because sending a notification only needs to report success or failure.
 
-Có thể hình dung tín hiệu của một thao tác hoàn tất thành công như sau:
+The signals of a successfully completed operation can be pictured as:
 
 ```text
 Publisher<Void>:  onSubscribe ---------------- onComplete
-                  (không có onNext)
+                  (no onNext)
 ```
 
-Nếu thao tác thất bại, publisher phát `onError` thay vì `onComplete`:
+If the operation fails, the publisher emits `onError` instead of `onComplete`:
 
 ```text
 Publisher<Void>:  onSubscribe ---------------- onError(error)
-                  (không có onNext)
+                  (no onNext)
 ```
 
-`Mono<Void>` vì vậy vẫn mang thông tin quan trọng. Nó cho biết khi nào công việc kết thúc, có lỗi hay không và subscription có thể bị hủy hay không, dù không có payload.
+`Mono<Void>` therefore still carries important information. It indicates when the work finishes, whether an error occurred, and whether the subscription can be canceled, even without a payload.
 
-## 2. then() bỏ payload và chỉ giữ tín hiệu hoàn tất
+## 2. then() Discards Payload and Keeps Only Completion
 
-`then()` nhận publisher hiện tại, bỏ qua mọi phần tử mà publisher phát ra và trả về `Mono<Void>` hoàn tất khi nguồn hoàn tất thành công:
+`then()` takes the current publisher, ignores all elements it emits, and returns a `Mono<Void>` that completes when the source completes successfully:
 
 ```java
 Mono<Void> auditSaved = auditRepository.save(entry)
     .then();
 ```
 
-Nếu `auditRepository.save(entry)` phát một `AuditEntry`, giá trị đó bị bỏ qua. Nếu nguồn hoàn tất rỗng, `then()` cũng hoàn tất bình thường. Nếu nguồn phát lỗi, lỗi được giữ nguyên và kết quả không hoàn tất thành công.
+If `auditRepository.save(entry)` emits an `AuditEntry`, that value is discarded. If the source completes empty, `then()` also completes normally. If the source emits an error, the error is preserved and the result does not complete successfully.
 
-`then()` hữu ích khi một thao tác có trả payload nhưng bước tiếp theo chỉ quan tâm nó đã hoàn tất hay chưa. Ví dụ, service lưu bản ghi rồi chỉ trả về trạng thái hoàn tất:
+`then()` is useful when an operation returns a payload, yet the next layer only cares whether it finished. For instance, a service saves a record and returns only completion status:
 
 ```java
 public Mono<Void> recordAccess(AccessEvent event) {
@@ -50,27 +50,27 @@ public Mono<Void> recordAccess(AccessEvent event) {
 }
 ```
 
-Caller có thể nối thao tác này với công việc khác mà không phải mang theo đối tượng đã lưu:
+The caller can chain this operation with other work without carrying the saved object along:
 
 ```java
 Mono<Void> workflow = accessService.recordAccess(event)
     .then(notificationClient.notifyAccess(event));
 ```
 
-Publisher thông báo chỉ được đăng ký sau khi thao tác ghi access hoàn tất thành công.
+The notification publisher is subscribed to only after the access-recording operation completes successfully.
 
-## 3. then(Mono<V>) nối công việc tiếp theo
+## 3. then(Mono<V>) Chains the Next Task
 
-Overload `then(other)` bỏ qua payload của nguồn hiện tại, chờ nguồn hoàn tất thành công rồi subscribe publisher `other`. Kiểu kết quả là kiểu của publisher tiếp theo:
+The `then(other)` overload discards the payload of the current source, waits for it to complete successfully, and then subscribes to the `other` publisher. The result type is the type of the next publisher:
 
 ```java
 Mono<Receipt> receipt = orderRepository.save(order)
     .then(receiptService.createFor(order));
 ```
 
-Ở đây, kết quả của `save` không được phát xuống downstream. Sau khi `save` hoàn tất, Reactor đăng ký `receiptService.createFor(order)` và chuyển kết quả `Receipt` của publisher đó xuống subscriber.
+Here, the result of `save` is not emitted downstream. Once `save` completes, Reactor subscribes to `receiptService.createFor(order)` and forwards that publisher's `Receipt` result to the subscriber.
 
-Với hai thao tác chỉ báo hoàn tất, có thể nối trực tiếp:
+With two completion-only operations, they can be chained directly:
 
 ```java
 Mono<Void> workflow = inventoryService.reserve(command)
@@ -78,7 +78,7 @@ Mono<Void> workflow = inventoryService.reserve(command)
     .then(notificationService.sendConfirmation(command));
 ```
 
-Thứ tự được biểu diễn trong pipeline: reserve hoàn tất trước, sau đó mới authorize; authorize hoàn tất trước, sau đó mới gửi confirmation. Nếu bất kỳ bước nào phát lỗi, các bước phía sau không được đăng ký theo đường thành công và lỗi đi xuống subscriber.
+The order is expressed in the pipeline: `reserve` completes first, then `authorize`; `authorize` completes first, then `sendConfirmation`. If any step emits an error, subsequent steps are not subscribed to along the success path and the error flows to the subscriber.
 
 ```mermaid
 flowchart LR
@@ -89,7 +89,7 @@ flowchart LR
     C -. error .-> E
 ```
 
-Để đảm bảo thứ tự này, mỗi phương thức cần trả publisher reactive đại diện cho toàn bộ công việc của nó. Nếu phương thức thực hiện tác dụng phụ ngay khi được gọi rồi mới trả về một publisher, việc tạo đối số `other` có thể đã khởi chạy công việc sớm. Khi cần trì hoãn cả việc tạo publisher tiếp theo, hãy dùng `Mono.defer`:
+To guarantee this ordering, each method must return a reactive publisher representing its entire unit of work. If a method performs side effects immediately upon being called and then returns a publisher, evaluating the `other` argument may start the work prematurely. When you need to defer creating the next publisher as well, use `Mono.defer`:
 
 ```java
 Mono<Void> workflow = inventoryService.reserve(command)
@@ -97,20 +97,20 @@ Mono<Void> workflow = inventoryService.reserve(command)
     .then(Mono.defer(() -> notificationService.sendConfirmation(command)));
 ```
 
-Với API reactive được thiết kế đúng, lời gọi phương thức thường chỉ lắp ráp publisher và công việc bắt đầu khi publisher được subscribe. `defer` hữu ích khi cần bảo đảm supplier chỉ được gọi sau khi bước trước hoàn tất hoặc khi mỗi subscription phải tạo một publisher mới.
+With well-designed reactive APIs, calling a method usually only assembles a publisher, and work starts when the publisher is subscribed to. `defer` is helpful when ensuring the supplier runs only after the prior step completes, or when each subscription must build a fresh publisher.
 
-## 4. thenReturn(value) phát giá trị cố định sau khi hoàn tất
+## 4. thenReturn(value) Emits a Fixed Value After Completion
 
-`thenReturn(value)` bỏ qua mọi phần tử của nguồn hiện tại, chờ nguồn hoàn tất thành công rồi phát đúng giá trị được cung cấp:
+`thenReturn(value)` ignores all elements from the current source, waits for the source to complete successfully, and then emits the exact value provided:
 
 ```java
 Mono<String> result = auditRepository.save(entry)
     .thenReturn("AUDIT_RECORDED");
 ```
 
-Nếu lưu audit thành công, subscriber nhận `"AUDIT_RECORDED"` rồi `onComplete`. Nếu lưu audit lỗi, subscriber nhận `onError` và không nhận giá trị thay thế. Vì vậy, `thenReturn` không phải toán tử fallback cho lỗi; nó chỉ tạo payload sau khi nguồn hoàn tất bình thường.
+If saving the audit succeeds, the subscriber receives `"AUDIT_RECORDED"` and then `onComplete`. If saving the audit errors, the subscriber receives `onError` and does not receive the fallback value. Thus, `thenReturn` is not an error-fallback operator; it only produces a payload after normal completion.
 
-Một trường hợp thường gặp là giữ lại đối tượng ban đầu sau khi một thao tác phụ hoàn tất:
+A common pattern is preserving the original object after a secondary operation finishes:
 
 ```java
 Mono<Order> savedOrder = orderRepository.save(order)
@@ -118,89 +118,89 @@ Mono<Order> savedOrder = orderRepository.save(order)
         .thenReturn(saved));
 ```
 
-`flatMap` nhận `saved` từ bước lưu đơn hàng. Publisher audit có thể phát một đối tượng audit, nhưng `thenReturn(saved)` bỏ qua payload đó và phát lại đơn hàng sau khi audit hoàn tất. Nếu audit lỗi, đơn hàng không được phát xuống caller theo đường thành công.
+`flatMap` receives `saved` from saving the order. The audit publisher may emit an audit object, but `thenReturn(saved)` ignores that payload and re-emits the order once the audit completes. If the audit fails, the order is not emitted to the caller on the success path.
 
-Khi giá trị cần phát phải được tính sau khi công việc trước hoàn tất, hãy dùng `then(Mono.fromSupplier(...))` hoặc `then(Mono.defer(...))` thay vì tính giá trị quá sớm:
+When the value to emit must be computed after the previous work completes, use `then(Mono.fromSupplier(...))` or `then(Mono.defer(...))` rather than computing the value too early:
 
 ```java
 Mono<Receipt> receipt = orderRepository.save(order)
     .then(Mono.fromSupplier(() -> receiptFactory.create(order)));
 ```
 
-`thenReturn` nhận một giá trị đã có tại thời điểm lắp ráp pipeline. Điều đó phù hợp với giá trị cố định hoặc đối tượng đã sẵn sàng; supplier phù hợp hơn khi việc tạo giá trị có chi phí hoặc phụ thuộc thời điểm thực thi.
+`thenReturn` takes a value already present at pipeline assembly time. That fits fixed values or already-ready objects; a supplier fits better when creating the value has a cost or depends on execution timing.
 
-## 5. thenMany nối một publisher nhiều phần tử
+## 5. thenMany Chains a Multi-Element Publisher
 
-Nếu công việc đầu tiên cần hoàn tất trước khi bắt đầu một `Flux`, dùng `thenMany(other)`:
+If the first task must complete before starting a `Flux`, use `thenMany(other)`:
 
 ```java
 Flux<LineItem> items = orderRepository.save(order)
     .thenMany(lineItemRepository.findByOrderId(order.getId()));
 ```
 
-Publisher lưu order có thể phát một đối tượng, nhưng payload đó bị bỏ qua. Khi lưu hoàn tất thành công, Reactor subscribe vào `findByOrderId` và chuyển các `LineItem` tới downstream. Kiểu kết quả là `Flux<LineItem>`.
+The order-saving publisher might emit an object, but that payload is ignored. Once saving completes successfully, Reactor subscribes to `findByOrderId` and forwards the `LineItem` elements downstream. The result type is `Flux<LineItem>`.
 
-Một ví dụ khác là ghi nhận việc bắt đầu một phiên rồi mới phát các sự kiện trong phiên:
+Another example is recording session start before streaming events for that session:
 
 ```java
 Flux<Event> events = sessionRepository.open(sessionId)
     .thenMany(eventRepository.streamForSession(sessionId));
 ```
 
-Nếu thao tác mở session lỗi, luồng sự kiện không được subscribe. Nếu mở thành công nhưng nguồn sự kiện rỗng, kết quả vẫn hoàn tất rỗng bình thường. Nếu nguồn sự kiện phát lỗi, lỗi được truyền xuống subscriber.
+If opening the session errors, the event stream is not subscribed to. If opening succeeds and the event source is empty, the result still completes empty normally. If the event source emits an error, the error propagates to the subscriber.
 
-## 6. Phân biệt then với map và flatMap
+## 6. Distinguishing then from map and flatMap
 
-`map` và `flatMap` cần một phần tử `onNext` để gọi mapper. `Mono<Void>` không phát phần tử, nên mapper không được gọi. Đây là lý do không thể dùng `map` để nối bước sau một tác vụ `Mono<Void>`:
+`map` and `flatMap` require an `onNext` element to invoke the mapper. `Mono<Void>` emits no elements, so the mapper is never called. This is why `map` cannot be used to chain a step after a `Mono<Void>` task:
 
 ```java
 Mono<Void> save = repository.save(entity).then();
 
-// Không chạy mapper vì save không phát onNext.
+// Does not run mapper because save emits no onNext.
 Mono<String> wrong = save.map(ignored -> "saved");
 ```
 
-Hãy dùng `thenReturn` nếu chỉ cần phát một giá trị sau khi hoàn tất, hoặc `then` nếu cần subscribe publisher tiếp theo:
+Use `thenReturn` if you only need to emit a value after completion, or `then` if you need to subscribe to the next publisher:
 
 ```java
 Mono<String> status = save.thenReturn("saved");
 Mono<Void> nextStep = save.then(nextService.execute());
 ```
 
-| Toán tử | Cần `onNext` từ nguồn? | Mục đích |
+| Operator | Needs `onNext` from Source? | Purpose |
 | --- | --- | --- |
-| `map` | Có | Biến đổi payload hiện tại |
-| `flatMap` | Có | Dùng payload hiện tại để tạo publisher tiếp theo |
-| `then()` | Không | Bỏ payload, chỉ giữ hoàn tất |
-| `then(other)` | Không | Chờ nguồn hoàn tất rồi chạy publisher khác |
-| `thenReturn(value)` | Không | Chờ nguồn hoàn tất rồi phát giá trị cố định |
-| `thenMany(other)` | Không | Chờ nguồn hoàn tất rồi chạy publisher nhiều phần tử |
+| `map` | Yes | Transform the current payload |
+| `flatMap` | Yes | Use the current payload to create the next publisher |
+| `then()` | No | Discard payload, keep only completion |
+| `then(other)` | No | Wait for source completion, then run another publisher |
+| `thenReturn(value)` | No | Wait for source completion, then emit a fixed value |
+| `thenMany(other)` | No | Wait for source completion, then run a multi-element publisher |
 
-Nếu bước tiếp theo cần dữ liệu của bước trước, hãy dùng `flatMap` hoặc `map` tùy publisher được trả về. Nếu bước tiếp theo chỉ cần chạy sau khi bước trước hoàn tất, `then` diễn đạt ý định rõ hơn.
+If the next step needs the previous step's data, use `flatMap` or `map` depending on the returned publisher. If the next step simply needs to run after the previous step completes, `then` expresses the intent more clearly.
 
-## 7. Mono<Void> hoàn tất rỗng không có nghĩa là thất bại
+## 7. An Empty-Completing Mono<Void> Does Not Mean Failure
 
-Một `Mono<Void>` hoàn tất thành công không phát `onNext`. Vì vậy, không thể phân biệt “thao tác thành công nhưng không có payload” với “publisher rỗng vì không tìm thấy dữ liệu” chỉ bằng việc kiểm tra empty ở downstream. Với kiểu `Void`, hoàn tất rỗng chính là hợp đồng thành công bình thường.
+A successfully completed `Mono<Void>` emits no `onNext`. Therefore, you cannot distinguish "operation succeeded with no payload" from "publisher empty because no data was found" simply by checking emptiness downstream. For `Void`, empty completion is the normal success contract.
 
-Điều này có ý nghĩa khi dùng `switchIfEmpty`:
+This matters when using `switchIfEmpty`:
 
 ```java
 Mono<Void> save = repository.save(entity).then();
 
 Mono<Void> result = save.switchIfEmpty(
-    Mono.error(new IllegalStateException("Không có kết quả lưu"))
+    Mono.error(new IllegalStateException("No save result"))
 );
 ```
 
-Nhánh thay thế sẽ được kích hoạt khi `save` hoàn tất bình thường vì `Mono<Void>` không phát phần tử. Đoạn mã trên vì vậy biến một thao tác thành công thành lỗi. Không dùng `switchIfEmpty` để kiểm tra thành công/thất bại của `Mono<Void>`; hãy để lỗi được truyền bằng `onError`, hoặc thay đổi hợp đồng để thao tác phát một kiểu kết quả tường minh như `Mono<SaveResult>`.
+The fallback branch will trigger when `save` completes normally because `Mono<Void>` emits no elements. The code above thus turns a successful operation into an error. Do not use `switchIfEmpty` to check success/failure of `Mono<Void>`; let failures propagate via `onError`, or change the contract so the operation emits an explicit result type like `Mono<SaveResult>`.
 
-Tương tự, `zip` cần mỗi nguồn phát một phần tử để tạo tuple. Một nguồn `Mono<Void>` không phát payload nên không phù hợp để ghép giá trị bằng `zip`:
+Similarly, `zip` requires each source to emit an element to build a tuple. A `Mono<Void>` source emits no payload and is therefore unsuitable for pairing values with `zip`:
 
 ```java
 Mono<Tuple2<Void, User>> wrong = saveAudit.zipWith(userRepository.findById(userId));
 ```
 
-Nếu cần chờ nhiều tác vụ completion-only hoàn tất, dùng `Mono.when(...)`. Nếu cần chạy tuần tự, dùng `then`:
+If you need to wait for multiple completion-only tasks to finish, use `Mono.when(...)`. If they need to run sequentially, use `then`:
 
 ```java
 Mono<Void> parallelTasks = Mono.when(
@@ -212,11 +212,11 @@ Mono<Void> sequentialTasks = auditRepository.save(entry)
     .then(metricsClient.record(event));
 ```
 
-`Mono.when` đăng ký các nguồn để chúng tiến triển đồng thời và hoàn tất khi các nguồn hoàn tất; `then` chỉ subscribe publisher sau khi publisher trước hoàn tất. Chọn theo quan hệ độc lập hay phụ thuộc giữa các công việc.
+`Mono.when` subscribes to the sources so they progress concurrently and completes when all sources complete; `then` subscribes to the next publisher only after the prior publisher completes. Choose based on whether the tasks are independent or dependent.
 
-## 8. Lỗi và cancellation trong chuỗi then
+## 8. Errors and Cancellation in a then Chain
 
-`then` chỉ chuyển sang publisher tiếp theo sau khi nguồn trước hoàn tất bình thường. Nếu nguồn phát `onError`, publisher tiếp theo không được subscribe và lỗi đi thẳng xuống downstream:
+`then` transitions to the next publisher only after the preceding source completes normally. If the source emits `onError`, the next publisher is not subscribed to and the error passes straight downstream:
 
 ```java
 Mono<Void> workflow = firstStep()
@@ -224,7 +224,7 @@ Mono<Void> workflow = firstStep()
     .then(thirdStep());
 ```
 
-Nếu `secondStep()` lỗi, `thirdStep()` không chạy. Muốn phục hồi lỗi trước khi tiếp tục, đặt toán tử xử lý lỗi ở đúng vị trí:
+If `secondStep()` errors, `thirdStep()` does not run. To recover from an error before continuing, place the error-handling operator in the right position:
 
 ```java
 Mono<Void> workflow = firstStep()
@@ -232,32 +232,32 @@ Mono<Void> workflow = firstStep()
     .then(secondStep());
 ```
 
-Ở đây, `secondStep` chỉ chạy nếu `firstStep` hoàn tất thành công hoặc lỗi của nó được phục hồi thành công. Nếu recovery cũng lỗi, lỗi tiếp tục xuống downstream.
+Here, `secondStep` runs only if `firstStep` completes successfully or its error is successfully recovered. If recovery also errors, the error continues downstream.
 
-Khi downstream hủy trong lúc một bước đang chạy, subscription hiện tại bị hủy theo khả năng của publisher. Các bước tiếp theo chưa được subscribe sẽ không chạy. Nếu publisher hiện tại bọc một API blocking không hỗ trợ cancellation, công việc bên dưới có thể vẫn tiếp tục dù pipeline đã bị hủy.
+When downstream cancels while a step is running, the active subscription is canceled according to the publisher's capabilities. Subsequent steps that have not yet been subscribed to will not run. If the active publisher wraps a blocking API that does not support cancellation, the underlying work may still continue even though the pipeline was canceled.
 
-## 9. Không gọi subscribe bên trong chuỗi then
+## 9. Do Not Call subscribe Inside a then Chain
 
-Các toán tử `then` được thiết kế để nối publisher trong cùng một subscription. Không gọi `subscribe()` bên trong callback chỉ để kích hoạt công việc tiếp theo:
+The `then` operators are designed to connect publishers within a single subscription. Do not call `subscribe()` inside a callback just to trigger the next task:
 
 ```java
-// Không nên: tạo subscription tách rời và trả về trước khi bước sau hoàn tất.
+// Avoid: creates a detached subscription and returns before the next step finishes.
 Mono<Void> wrong = firstStep()
     .doOnSuccess(ignored -> secondStep().subscribe());
 ```
 
-Caller không thể chờ `secondStep`, nhận lỗi của nó qua publisher `wrong` hoặc hủy nó theo cùng vòng đời. Hãy trả publisher từ `then`:
+The caller cannot wait for `secondStep`, receive its errors through the `wrong` publisher, or cancel it under the same lifecycle. Return the publisher from `then`:
 
 ```java
 Mono<Void> correct = firstStep()
     .then(Mono.defer(() -> secondStep()));
 ```
 
-Khi đó, lỗi và cancellation của bước thứ hai thuộc cùng chuỗi với bước thứ nhất. Tầng sở hữu subscription có thể quản lý toàn bộ workflow bằng một publisher duy nhất.
+That way, errors and cancellation of the second step belong to the same chain as the first step. The layer owning the subscription can manage the entire workflow through a single publisher.
 
-## 10. Kiểm thử then và Mono<Void> bằng StepVerifier
+## 10. Testing then and Mono<Void> with StepVerifier
 
-`StepVerifier` xác minh được một `Mono<Void>` hoàn tất mà không phát phần tử:
+`StepVerifier` verifies that a `Mono<Void>` completes without emitting any elements:
 
 ```java
 Mono<Void> completion = Mono.fromRunnable(() -> auditLog.write("created"));
@@ -266,7 +266,7 @@ StepVerifier.create(completion)
     .verifyComplete();
 ```
 
-Kiểm thử `thenReturn` xác nhận giá trị chỉ xuất hiện sau khi publisher trước hoàn tất:
+Testing `thenReturn` confirms the value only appears after the preceding publisher completes:
 
 ```java
 StepVerifier.create(Mono.just("ignored").thenReturn("done"))
@@ -274,7 +274,7 @@ StepVerifier.create(Mono.just("ignored").thenReturn("done"))
     .verifyComplete();
 ```
 
-Kiểm thử lỗi xác nhận publisher tiếp theo không thay thế lỗi nguồn:
+Error tests verify that the subsequent publisher does not replace the source error:
 
 ```java
 StepVerifier.create(
@@ -285,7 +285,7 @@ StepVerifier.create(
     .verify();
 ```
 
-Có thể xác minh thứ tự các bước bằng một danh sách ghi nhận:
+You can verify step ordering using a recording list:
 
 ```java
 List<String> steps = new ArrayList<>();
@@ -300,10 +300,10 @@ StepVerifier.create(workflow)
 assertEquals(List.of("first", "second", "third"), steps);
 ```
 
-Nên có thêm test khi từng bước lỗi, khi bước đầu hoàn tất rỗng và khi subscriber cancel. Với `Mono<Void>`, đừng dùng `expectNext` để chờ một giá trị thành công; dùng `verifyComplete()` để xác minh hợp đồng completion-only.
+Add tests for when each step errors, when the first step completes empty, and when the subscriber cancels. With `Mono<Void>`, do not use `expectNext` to wait for a success value; use `verifyComplete()` to verify the completion-only contract.
 
-## 11. Chọn toán tử theo ý nghĩa của bước tiếp theo
+## 11. Choosing the Operator by the Next Step's Semantics
 
-Hãy xác định bước sau cần dữ liệu hay chỉ cần chờ công việc trước kết thúc. Nếu cần biến đổi payload hiện tại, dùng `map`. Nếu cần dữ liệu đó để gọi một publisher khác, dùng `flatMap`. Nếu chỉ cần nối các thao tác completion-only, dùng `then`. Nếu muốn phát một giá trị cố định sau khi thao tác hoàn tất, dùng `thenReturn`. Nếu muốn bắt đầu một `Flux` sau một thao tác đơn, dùng `thenMany`.
+Determine whether the next step needs data or only needs to wait for the prior work to finish. If it needs to transform the current payload, use `map`. If it needs that data to invoke another publisher, use `flatMap`. If you only need to chain completion-only operations, use `then`. If you want to emit a fixed value after an operation completes, use `thenReturn`. If you want to start a `Flux` after a single operation, use `thenMany`.
 
-`Mono<Void>` là cách biểu diễn rõ ràng cho thao tác không có payload nhưng vẫn có trạng thái complete/error/cancel. Không xem empty completion là lỗi, không dùng `switchIfEmpty` để kiểm tra thành công của `Mono<Void>`, và không dùng `zip` để ghép một nguồn không phát phần tử. Khi nối công việc bằng `then`, các bước thuộc cùng subscription nên có thể truyền lỗi, cancellation và chính sách vòng đời xuyên suốt pipeline Project Reactor.
+`Mono<Void>` clearly represents an operation without payload that still carries complete/error/cancel status. Do not treat empty completion as an error, do not use `switchIfEmpty` to check success of a `Mono<Void>`, and do not use `zip` to combine a source that emits no elements. When chaining work with `then`, steps in the same subscription can propagate errors, cancellation, and lifecycle policies seamlessly across the Project Reactor pipeline.

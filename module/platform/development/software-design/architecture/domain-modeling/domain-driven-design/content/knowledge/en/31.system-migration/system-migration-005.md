@@ -1,77 +1,77 @@
-# Thiết lập ranh giới ngữ cảnh và lớp chống xâm lấn quanh hệ thống cũ
+# Establishing Context Boundaries and Anti-Corruption Layers Around Legacy Systems
 
-Chuyển đổi một hệ thống cũ (legacy system) theo Domain-Driven Design (DDD) không chỉ là thay framework, database hoặc viết lại màn hình. Mục tiêu là tách dần năng lực nghiệp vụ thành những Bounded Context có mô hình, ngôn ngữ và quyền sở hữu dữ liệu rõ ràng. Trong thời gian chuyển đổi, hệ thống mới vẫn phải giao tiếp với hệ thống cũ. Nếu để mô hình legacy lan trực tiếp vào domain model mới, nhóm sẽ mang theo tên gọi, trạng thái, cấu trúc dữ liệu và giới hạn cũ sang kiến trúc mới.
+Migrating a legacy system using Domain-Driven Design (DDD) is not just changing frameworks, databases, or rewriting screens. The goal is to gradually split business capabilities into Bounded Contexts with clear models, language, and data ownership. During transition, the new system still has to communicate with the old system. If the legacy model leaks directly into the new domain model, the team carries old names, states, data structures, and limitations into the new architecture.
 
-Anti-Corruption Layer (ACL) tạo một ranh giới dịch thuật giữa hai mô hình. Nó chuyển request, response, event, mã trạng thái và ý nghĩa dữ liệu của hệ thống cũ thành ngôn ngữ của Bounded Context mới; đồng thời chuyển lệnh của context mới thành hợp đồng mà legacy có thể hiểu. ACL giúp mô hình mới bảo vệ invariant và thuật ngữ của chính nó trong khi hai hệ thống cùng tồn tại.
+An Anti-Corruption Layer (ACL) creates a translation boundary between two models. It translates requests, responses, events, status codes, and data meanings from the legacy system into the language of the new Bounded Context; simultaneously, it translates commands from the new context into contracts that legacy can understand. An ACL helps the new model protect its own invariants and terminology while the two systems coexist.
 
-Bài học này trình bày cách xác định ranh giới cần tách, áp dụng chiến lược Strangler Fig, thiết kế ACL quanh legacy, quản lý quyền sở hữu dữ liệu trong giai đoạn song hành, chuyển dữ liệu và lưu lượng an toàn, kiểm thử tương thích, cutover và chuẩn bị rollback. Ví dụ xuyên suốt dùng một hệ thống bán hàng cũ đang quản lý đơn hàng, tồn kho và thanh toán trong một ứng dụng nguyên khối.
+This lesson presents how to identify boundaries to split, apply the Strangler Fig strategy, design an ACL around legacy, manage data ownership during coexistence, migrate data and traffic safely, run compatibility testing, perform cutover, and prepare rollback. The running example uses a legacy sales system currently managing orders, inventory, and payments in a monolithic application.
 
-## 1. Vì sao cần ranh giới khi chuyển đổi legacy?
+## 1. Why Are Boundaries Needed When Migrating Legacy?
 
-Hệ thống cũ thường tích lũy nhiều năm quyết định kỹ thuật và nghiệp vụ:
+Legacy systems often accumulate years of technical and business decisions:
 
-- Một bảng hoặc class được nhiều module dùng chung.
-- Một trường trạng thái có nhiều ý nghĩa tùy màn hình hoặc quy trình.
-- Mã sản phẩm, mã khách hàng hoặc mã lỗi được dùng như quy ước ngầm.
-- Quy tắc nghiệp vụ nằm rải rác trong stored procedure, batch job, trigger và ứng dụng.
-- Một thay đổi ở module này có thể làm hỏng module khác vì phụ thuộc schema.
-- Các hệ thống tích hợp hiểu cấu trúc dữ liệu nội bộ thay vì hợp đồng ổn định.
+- A single table or class is shared by multiple modules.
+- A status field carries multiple meanings depending on the screen or workflow.
+- Product codes, customer codes, or error codes are used as implicit conventions.
+- Business rules are scattered across stored procedures, batch jobs, triggers, and applications.
+- A change in one module can break another module due to schema coupling.
+- Integrated systems understand internal data structures instead of stable contracts.
 
-Viết một hệ thống mới mà không nhận diện những phụ thuộc này có thể tạo ra một phiên bản mới của chính các vấn đề cũ. Đặc biệt, nếu domain model mới dùng trực tiếp DTO, enum, bảng hoặc thuật ngữ legacy, mô hình mới sẽ khó thay đổi độc lập.
+Writing a new system without recognizing these dependencies can produce a new version of the same old problems. Specifically, if the new domain model directly uses legacy DTOs, enums, tables, or terminology, the new model becomes hard to evolve independently.
 
-### 1.1. Ví dụ: một trạng thái có nhiều nghĩa
+### 1.1. Example: One Status with Multiple Meanings
 
-Giả sử legacy có cột ORDER_STATUS với các giá trị:
+Suppose legacy has an `ORDER_STATUS` column with these values:
 
-| Giá trị cũ | Cách các màn hình legacy đang diễn giải |
+| Legacy value | How legacy screens interpret it |
 |---|---|
-| N | Đơn mới tạo, chưa gửi |
-| P | Đã gửi yêu cầu đặt hàng |
-| A | Đã được chấp nhận hoặc đã giữ hàng, tùy luồng |
-| C | Hoàn tất hoặc đã đóng |
-| X | Hủy hoặc từ chối |
+| N | Newly created order, not yet submitted |
+| P | Order placement request submitted |
+| A | Accepted or stock reserved, depending on the flow |
+| C | Completed or closed |
+| X | Cancelled or rejected |
 
-Context Ordering mới có thể cần các trạng thái rõ hơn như DRAFT, PLACED, AWAITING_CONFIRMATION, CONFIRMED, FULFILLED, CANCELLED và REJECTED.
+The new Ordering context may need clearer states such as `DRAFT`, `PLACED`, `AWAITING_CONFIRMATION`, `CONFIRMED`, `FULFILLED`, `CANCELLED`, and `REJECTED`.
 
-Không nên đổi tên enum cũ rồi dùng nó làm enum mới. Cần tìm hiểu sự kiện nào làm trạng thái thay đổi, ý nghĩa của từng mã trong từng quy trình, và cách xử lý trường hợp một mã cũ đại diện cho nhiều tình huống. ACL là nơi chuyển đổi những khác biệt đã được xác minh.
+Do not rename the old enum and reuse it as the new enum. Investigate which events cause state transitions, what each code means in each workflow, and how to handle cases where one old code represents multiple situations. The ACL is where those verified differences are translated.
 
-### 1.2. Legacy không nhất thiết là một ứng dụng duy nhất
+### 1.2. Legacy Is Not Necessarily a Single Application
 
-Một “hệ thống cũ” có thể gồm ứng dụng monolith, database, batch, file trao đổi, job scheduler, báo cáo và các consumer bên ngoài. Trước khi thay thế một capability, cần biết ai đang đọc và ghi dữ liệu, ai phụ thuộc vào hành vi hiện tại, và quy trình nào sẽ bị ảnh hưởng.
+A "legacy system" can consist of a monolithic application, database, batch jobs, exchange files, job schedulers, reports, and external consumers. Before replacing a capability, know who reads and writes data, who depends on current behavior, and which processes will be affected.
 
-## 2. Xác định Bounded Context trước khi chọn cách di trú
+## 2. Identify Bounded Contexts Before Choosing a Migration Approach
 
-Không nên bắt đầu bằng câu hỏi “Tách service nào trước?” mà nên hỏi “Năng lực nghiệp vụ nào cần có mô hình và quyền sở hữu riêng?”. Bounded Context xác định phạm vi mà một mô hình và Ubiquitous Language có ý nghĩa nhất quán.
+Do not start with the question "Which service should we split first?", but rather "Which business capability needs its own model and ownership?". A Bounded Context defines the scope within which a model and Ubiquitous Language have consistent meaning.
 
-Với hệ thống bán hàng minh họa, có thể khám phá các context:
+For the illustrative sales system, candidate contexts might be explored:
 
-| Context ứng viên | Trách nhiệm nghiệp vụ | Dữ liệu có thẩm quyền |
+| Candidate context | Business responsibility | Authoritative data |
 |---|---|---|
-| Ordering | Đặt hàng, xác nhận, hủy đơn | Đơn hàng và vòng đời đơn |
-| Inventory | Quản lý tồn kho và giữ hàng | Số lượng, reservation |
-| Payment | Ủy quyền, thu, hoàn tiền | Giao dịch thanh toán |
-| Catalog | Thông tin sản phẩm và giá niêm yết | Danh mục sản phẩm |
-| Shipping | Lập lệnh giao và theo dõi vận chuyển | Shipment và trạng thái giao |
+| Ordering | Placing, confirming, cancelling orders | Orders and order lifecycle |
+| Inventory | Managing stock and reservations | Quantities, reservations |
+| Payment | Authorization, capture, refund | Payment transactions |
+| Catalog | Product information and list prices | Product catalog |
+| Shipping | Creating shipments and tracking delivery | Shipments and delivery status |
 
-Đây là các ranh giới ứng viên, cần được kiểm chứng với chuyên gia và luồng thực tế. Một module trong legacy không tự động tương ứng với một Bounded Context. Ngược lại, một Bounded Context mới có thể thay thế dần một phần logic đang nằm trong nhiều module cũ.
+These are candidate boundaries that must be validated against domain experts and real flows. A module in legacy does not automatically correspond to a Bounded Context. Conversely, a new Bounded Context may gradually replace part of logic spread across multiple old modules.
 
-### 2.1. Tìm ranh giới từ quy tắc và quyền sở hữu
+### 2.1. Find Boundaries from Rules and Ownership
 
-Với mỗi capability, hãy xác định:
+For each capability, determine:
 
-1. Ai chịu trách nhiệm về kết quả nghiệp vụ?
-2. Những invariant nào phải được bảo vệ?
-3. Dữ liệu nào cần được thay đổi nguyên tử cùng nhau?
-4. Thuật ngữ nào có ý nghĩa riêng trong capability?
-5. Hệ thống nào hiện là nguồn có thẩm quyền?
-6. Những consumer nào phụ thuộc vào dữ liệu hoặc hành vi hiện tại?
-7. Có thể chuyển quyền sở hữu mà không cần di trú toàn bộ hệ thống không?
+1. Who is accountable for the business outcome?
+2. Which invariants must be protected?
+3. Which data must be changed atomically together?
+4. Which terms have distinct meaning within the capability?
+5. Which system is currently the authoritative source?
+6. Which consumers depend on current data or behavior?
+7. Can ownership be transferred without migrating the entire system?
 
-Ví dụ, Ordering có thể tham chiếu Sku và CustomerId nhưng không nên sở hữu số lượng tồn kho hoặc trạng thái thanh toán. Khi tách Inventory, context mới phải có quyền quyết định việc giữ hàng. Ordering chỉ gửi command và xử lý kết quả theo hợp đồng.
+For example, Ordering can reference `Sku` and `CustomerId`, but should not own inventory quantities or payment status. When splitting out Inventory, the new context must own the decision to reserve stock. Ordering only sends commands and handles results according to contract.
 
-### 2.2. Dùng Context Map để nhìn thấy quan hệ
+### 2.2. Use a Context Map to Visualize Relationships
 
-Context Map mô tả cách các Bounded Context kết nối. Trong giai đoạn di trú, một context mới thường là downstream của legacy cho tới khi nó tự sở hữu dữ liệu và quy tắc.
+A Context Map describes how Bounded Contexts connect. During migration, a new context is often downstream of legacy until it owns its own data and rules.
 
 ~~~mermaid
 flowchart LR
@@ -84,102 +84,102 @@ flowchart LR
     O -->|Published order event| R[Reporting / Other Consumers]
 ~~~
 
-Sơ đồ cần thể hiện rõ chiều dữ liệu và quyền sở hữu. Nếu legacy vẫn là upstream của một dữ liệu, context mới không nên tự ý cập nhật trực tiếp bảng nguồn. Nếu context mới đã trở thành owner, các consumer cũ cần được chuyển sang hợp đồng do context mới cung cấp hoặc qua một adapter tương thích.
+The diagram should clearly show data direction and ownership. If legacy is still upstream for a piece of data, the new context should not arbitrarily update the source table directly. Once the new context becomes the owner, old consumers must be migrated to contracts provided by the new context or via a compatibility adapter.
 
-## 3. Chiến lược Strangler Fig
+## 3. The Strangler Fig Strategy
 
-Strangler Fig là chiến lược thay thế hệ thống theo từng phần. Một lớp định tuyến hoặc façade nhận request và chuyển từng capability sang hệ thống mới khi phần đó đã sẵn sàng. Các chức năng chưa chuyển tiếp tục chạy trên legacy.
+Strangler Fig is a strategy for replacing a system piece by piece. A routing layer or façade receives requests and routes each capability to the new system once that part is ready. Unmigrated functions continue running on legacy.
 
-Thay vì triển khai một dự án rewrite lớn rồi đổi toàn bộ lưu lượng trong một lần, nhóm chọn một lát cắt nghiệp vụ có phạm vi rõ, xây context mới, kiểm chứng, chuyển lưu lượng và lặp lại.
+Instead of running a huge rewrite project and switching all traffic at once, the team picks a well-scoped business slice, builds the new context, verifies it, shifts traffic, and repeats.
 
 ~~~mermaid
 flowchart TD
     C[Clients / Channels] --> R[Routing Facade]
-    R -->|Capability chưa chuyển| L[Legacy System]
-    R -->|Capability đã chuyển| N[New Bounded Context]
+    R -->|Unmigrated capability| L[Legacy System]
+    R -->|Migrated capability| N[New Bounded Context]
     N --> A[ACL / Legacy Adapter]
     A --> L
     N --> D[(New Context Data)]
 ~~~
 
-Trong giai đoạn đầu, context mới có thể vẫn gọi legacy qua ACL để lấy dữ liệu hoặc thực hiện một số hành động. Theo thời gian, từng hành vi và quyền sở hữu được chuyển sang context mới. Khi không còn consumer phụ thuộc, phần legacy tương ứng có thể được ngừng hoạt động.
+In early stages, the new context may still call legacy through an ACL to fetch data or execute certain actions. Over time, behaviors and ownership shift to the new context. When no dependent consumers remain, the corresponding legacy part can be retired.
 
-### 3.1. Chọn lát cắt đầu tiên
+### 3.1. Choosing the First Slice
 
-Một lát cắt phù hợp thường:
+A suitable slice usually:
 
-- Có giá trị nghiệp vụ nhìn thấy được.
-- Có ranh giới và consumer tương đối rõ.
-- Có thể triển khai độc lập hoặc cô lập qua adapter.
-- Có dữ liệu và quy tắc đủ hiểu để kiểm thử.
-- Có phương án chuyển lưu lượng và phục hồi.
-- Không buộc phải thay đổi đồng thời quá nhiều capability khác.
+- Has visible business value.
+- Has relatively clear boundaries and consumers.
+- Can be deployed independently or isolated behind an adapter.
+- Has sufficiently understood data and rules to test.
+- Has a plan for traffic shifting and recovery.
+- Does not force simultaneous changes to too many other capabilities.
 
-Ví dụ, chuyển chức năng tra cứu lịch sử đơn hàng sang một read model mới có thể ít rủi ro hơn việc chuyển đồng thời đặt hàng, tồn kho, thanh toán và giao hàng. Tuy nhiên, nếu read model mới phụ thuộc dữ liệu chưa đáng tin cậy hoặc không có quyền truy cập ổn định, lát cắt đó chưa chắc là lựa chọn tốt.
+For example, moving order history lookup to a new read model may carry less risk than simultaneously migrating ordering, inventory, payment, and shipping. However, if the new read model relies on unreliable data or lacks stable access, that slice may not be a good choice.
 
-### 3.2. Không đồng nhất Strangler với proxy đơn giản
+### 3.2. Do Not Equate Strangler with a Simple Proxy
 
-Routing façade chỉ là một phần. Di trú thực sự còn cần:
+A routing façade is only one part. Real migration also requires:
 
-- Phân định capability nào thuộc legacy và capability nào thuộc context mới.
-- ACL để chuyển đổi mô hình và hợp đồng.
-- Quyền sở hữu dữ liệu rõ ràng.
-- Cơ chế đồng bộ và đối soát.
-- Kiểm thử hành vi cũ và mới.
-- Kế hoạch chuyển consumer, cutover và retire.
+- Defining which capability belongs to legacy and which belongs to the new context.
+- An ACL to translate models and contracts.
+- Clear data ownership.
+- Synchronization and reconciliation mechanisms.
+- Testing old and new behaviors.
+- Plans for consumer migration, cutover, and retirement.
 
-Nếu chỉ thêm proxy nhưng mọi service mới vẫn truy vấn bảng legacy trực tiếp, phụ thuộc cũ chưa được tháo gỡ.
+If you only add a proxy while all new services still query legacy tables directly, old dependencies have not been untangled.
 
-## 4. ACL bảo vệ mô hình mới như thế nào?
+## 4. How Does an ACL Protect the New Model?
 
-Anti-Corruption Layer là một lớp dịch thuật và cách ly giữa hai mô hình. Nó chuyển dữ liệu và hành động từ ngôn ngữ legacy sang ngôn ngữ của context mới, đồng thời che giấu chi tiết giao tiếp với hệ thống cũ.
+An Anti-Corruption Layer is a translation and isolation layer between two models. It translates data and actions from legacy language into the new context's language while hiding details of communicating with the old system.
 
-ACL có thể gồm:
+An ACL may consist of:
 
-- **Legacy Gateway/Port:** giao diện nội bộ mô tả khả năng cần dùng từ legacy.
-- **Adapter:** thực hiện giao tiếp HTTP, SOAP, file, message hoặc database view.
-- **Translator/Mapper:** chuyển cấu trúc, mã, đơn vị và trạng thái.
-- **Policy:** quyết định cách xử lý giá trị thiếu, mã không biết hoặc dữ liệu mâu thuẫn.
-- **Error Translator:** chuyển lỗi kỹ thuật hoặc lỗi legacy thành kết quả có ý nghĩa trong context mới.
-- **Anti-corruption façade:** cung cấp một điểm vào/ra ổn định cho domain/application layer.
+- **Legacy Gateway/Port:** internal interface describing capabilities needed from legacy.
+- **Adapter:** implements HTTP, SOAP, file, message, or database view communication.
+- **Translator/Mapper:** converts structures, codes, units, and states.
+- **Policy:** decides how to handle missing values, unknown codes, or conflicting data.
+- **Error Translator:** converts technical or legacy errors into meaningful outcomes in the new context.
+- **Anti-corruption façade:** provides a stable entry/exit point for the domain/application layer.
 
-ACL không chỉ đổi tên field. Nó phải giữ đúng ý nghĩa nghiệp vụ, phát hiện dữ liệu không thể dịch an toàn và ngăn model legacy xâm nhập domain model mới.
+An ACL does not merely rename fields. It must preserve business meaning, detect data that cannot be safely translated, and prevent legacy models from infiltrating the new domain model.
 
-### 4.1. ACL ở chiều gọi legacy
+### 4.1. ACL on the Outbound Call to Legacy
 
-Khi context mới cần lấy dữ liệu từ legacy:
+When the new context needs to fetch data from legacy:
 
-1. Application Layer gọi một port có tên theo ngôn ngữ mới.
-2. Adapter gọi API hoặc truy vấn được cho phép của legacy.
-3. Translator chuyển payload cũ thành Value Object hoặc DTO nội bộ.
-4. Domain/Application Layer nhận dữ liệu đã được diễn giải.
+1. The Application Layer calls a port named in the new language.
+2. The Adapter invokes an allowed legacy API or query.
+3. The Translator converts the legacy payload into internal Value Objects or DTOs.
+4. The Domain/Application Layer receives interpreted data.
 
-Ví dụ, Ordering cần một bản chụp sản phẩm tại thời điểm đặt. Nó gọi LegacyCatalogPort, không nhận trực tiếp LegacyProductRow.
+For example, Ordering needs a product snapshot at order placement time. It calls `LegacyCatalogPort`, not receiving `LegacyProductRow` directly.
 
-### 4.2. ACL ở chiều gửi lệnh
+### 4.2. ACL on the Command-Sending Side
 
-Khi context mới cần yêu cầu legacy thực hiện hành động:
+When the new context needs to ask legacy to perform an action:
 
-1. Application Layer tạo command theo ngôn ngữ nội bộ.
-2. ACL xác định operation tương ứng trong legacy.
-3. Adapter chuyển command thành request, mã trạng thái và định dạng legacy.
-4. ACL chuyển response/lỗi về kết quả nội bộ.
+1. The Application Layer creates a command in internal language.
+2. The ACL determines the corresponding operation in legacy.
+3. The Adapter translates the command into legacy request, status codes, and format.
+4. The ACL translates responses/errors back into internal outcomes.
 
-Ví dụ, CancelOrder trong Ordering có thể phải chuyển thành SOAP operation UpdateSalesDoc với mã X. Mapping này cần được xác nhận từ hành vi thật, không suy ra chỉ từ tên mã.
+For example, `CancelOrder` in Ordering might map to SOAP operation `UpdateSalesDoc` with code `X`. This mapping must be verified from actual behavior, not guessed solely from code names.
 
-### 4.3. ACL không nên biến thành một domain model thứ hai
+### 4.3. The ACL Should Not Become a Second Domain Model
 
-ACL cần đủ logic để dịch và bảo vệ ranh giới. Nó không nên sở hữu lại toàn bộ quy tắc đặt hàng, giá hoặc tồn kho. Quy tắc của Ordering thuộc Ordering; quy tắc giao tiếp và mapping legacy thuộc ACL/adapter.
+The ACL needs enough logic to translate and protect the boundary. It should not take over owning all ordering, pricing, or inventory rules. Ordering rules belong to Ordering; legacy communication and mapping rules belong to the ACL/adapter.
 
-Nếu ACL ngày càng có nhiều điều kiện nghiệp vụ, hãy xác định xem đó là:
+If the ACL accumulates more and more business conditions, determine whether each is:
 
-- Một quy tắc thực sự thuộc context mới nhưng đang bị đặt sai chỗ.
-- Một quy tắc chỉ có ý nghĩa để tương thích legacy.
-- Một quy tắc chưa được hiểu rõ và cần trao đổi thêm với chuyên gia.
+- A rule that truly belongs to the new context but was placed in the wrong layer.
+- A rule that only exists for legacy compatibility.
+- A rule that is not yet understood and requires further discussion with experts.
 
-## 5. Thiết kế port và translator theo ngôn ngữ context mới
+## 5. Design Ports and Translators in the New Context's Language
 
-Ví dụ, Ordering cần một bản chụp sản phẩm tại thời điểm đặt:
+For example, Ordering needs a product snapshot at order placement time:
 
 ~~~java
 public interface ProductCatalog {
@@ -193,9 +193,9 @@ public record ProductSnapshot(
 ) {}
 ~~~
 
-Interface không nhắc đến bảng PRD_MST, mã ACTIVE_FLG hoặc kiểu dữ liệu của SOAP. Đó là chi tiết của legacy adapter.
+The interface does not mention table `PRD_MST`, flag `ACTIVE_FLG`, or SOAP data types. Those are details of the legacy adapter.
 
-Adapter có thể nhận response cũ:
+The adapter may receive a legacy response:
 
 ~~~java
 public record LegacyProductResponse(
@@ -207,7 +207,7 @@ public record LegacyProductResponse(
 ) {}
 ~~~
 
-Translator chuyển response:
+The translator converts the response:
 
 ~~~java
 public final class LegacyProductTranslator {
@@ -229,298 +229,298 @@ public final class LegacyProductTranslator {
 }
 ~~~
 
-Đây là ví dụ rút gọn. Trong ứng dụng thật, translator cần xử lý field thiếu, định dạng số, mã tiền tệ chưa hỗ trợ, khoảng trắng, dữ liệu lỗi và version payload. Không nên tự thay giá trị không hợp lệ bằng 0 hoặc giá mặc định nếu điều đó làm sai quyết định đặt hàng.
+This is a simplified example. In a real application, the translator must handle missing fields, number formatting, unsupported currency codes, whitespace, malformed data, and payload versions. Do not replace invalid values with 0 or default prices if that could distort ordering decisions.
 
-### 5.1. Mapping trạng thái phải có ngữ nghĩa
+### 5.1. Status Mapping Must Be Semantic
 
-Ví dụ bảng mapping:
+Example mapping table:
 
-| Legacy code | Ý nghĩa đã xác nhận | Trạng thái Ordering |
+| Legacy code | Verified meaning | Ordering status |
 |---|---|---|
-| N | Bản nháp, chưa gửi | DRAFT |
-| P | Đã gửi yêu cầu đặt | PLACED |
-| A | Đã chấp nhận và đủ điều kiện tiếp tục | CONFIRMED |
-| C | Đã hoàn tất fulfillment | FULFILLED |
-| X | Hủy theo yêu cầu | CANCELLED |
+| N | Draft, not submitted | `DRAFT` |
+| P | Order request submitted | `PLACED` |
+| A | Accepted and eligible to proceed | `CONFIRMED` |
+| C | Fulfillment completed | `FULFILLED` |
+| X | Cancelled on request | `CANCELLED` |
 
-Nếu mã A trong một số luồng có nghĩa là chỉ giữ hàng, không thể map tất cả trường hợp thành CONFIRMED. Có thể cần gọi thêm API, đọc lịch sử sự kiện hoặc trả kết quả UNKNOWN_LEGACY_STATE để điều tra. Mapping phải dựa trên semantics, không dựa trên sự giống nhau của tên.
+If code `A` in some flows means only stock reservation, you cannot map all occurrences to `CONFIRMED`. You may need to call another API, read event history, or return `UNKNOWN_LEGACY_STATE` for investigation. Mapping must be based on semantics, not name similarity.
 
-### 5.2. Xử lý mã không biết
+### 5.2. Handling Unknown Codes
 
-Khi legacy thêm mã mới, translator có thể gặp một giá trị chưa hỗ trợ. Có ba cách thường cân nhắc:
+When legacy adds a new code, the translator may encounter an unsupported value. Three common approaches to consider:
 
-- Từ chối và đưa vào luồng xử lý lỗi có quan sát được.
-- Ánh xạ thành trạng thái nội bộ UNKNOWN nếu use case có thể tiếp tục an toàn.
-- Cách ly record và yêu cầu điều tra trước khi cho phép hành động.
+- Reject and route to an observable error-handling flow.
+- Map to an internal `UNKNOWN` state if the use case can proceed safely.
+- Quarantine the record and require investigation before allowing actions.
 
-Không nên mặc định mọi mã lạ là trạng thái thành công hoặc bỏ qua silently. Với quyết định tài chính, tồn kho hoặc quyền truy cập, unknown state thường cần fail closed.
+Do not default every unfamiliar code to a success state or silently ignore it. For financial, inventory, or access-control decisions, unknown states usually need to fail closed.
 
-### 5.3. Chuyển đổi lỗi
+### 5.3. Translating Errors
 
-Lỗi legacy cần được dịch theo ý nghĩa:
+Legacy errors must be translated according to meaning:
 
-| Legacy/transport error | Cách diễn giải trong context mới |
+| Legacy/transport error | Interpretation in new context |
 |---|---|
-| HTTP 404 hoặc mã “không tồn tại” | Không tìm thấy đối tượng nếu hợp đồng xác nhận đúng nghĩa |
-| HTTP 409 hoặc mã “đã xử lý” | Xung đột hoặc request đã được xử lý; cần truy vấn kết quả |
-| HTTP 429 / rate limit | Giới hạn tạm thời; có thể retry theo policy |
-| Timeout | Kết quả chưa xác định; không được kết luận thao tác thất bại |
-| Mã nghiệp vụ “không đủ tồn kho” | InsufficientStock nếu Inventory/legacy xác nhận ý nghĩa |
-| Payload sai schema | Lỗi hợp đồng tích hợp; cần log và cách ly |
+| HTTP 404 or "not exists" code | Object not found if the contract confirms that meaning |
+| HTTP 409 or "already processed" code | Conflict or request already processed; query the outcome |
+| HTTP 429 / rate limit | Temporary limit; eligible for retry per policy |
+| Timeout | Outcome undetermined; do not conclude the operation failed |
+| Business code "insufficient stock" | `InsufficientStock` if Inventory/legacy confirms meaning |
+| Payload schema mismatch | Integration contract error; log and quarantine |
 
-Không nên chuyển mọi lỗi thành NotFound hoặc BusinessRejected. Timeout có thể xảy ra sau khi legacy đã commit; cần idempotency key hoặc API truy vấn kết quả để xác định trạng thái.
+Do not turn every error into `NotFound` or `BusinessRejected`. A timeout may occur after legacy has already committed; an idempotency key or status-lookup API is needed to determine state.
 
-## 6. Xác định quyền sở hữu dữ liệu trong giai đoạn cùng tồn tại
+## 6. Define Data Ownership During Coexistence
 
-Đây thường là phần khó nhất của di trú. Khi hai hệ thống cùng chạy, cần biết hệ thống nào có quyền ghi chính thức cho từng loại dữ liệu và hành vi.
+This is often the hardest part of migration. When both systems run together, you must know which system holds official write authority for each type of data and behavior.
 
-Một bảng ownership tạm thời có thể như sau:
+A transitional ownership table might look like:
 
-| Capability / dữ liệu | Trước di trú | Giai đoạn chuyển tiếp | Sau di trú |
+| Capability / data | Pre-migration | Transition phase | Post-migration |
 |---|---|---|---|
-| Đơn hàng mới | Legacy | Ordering mới theo lát cắt đã bật | Ordering mới |
-| Đơn lịch sử | Legacy | Legacy là nguồn lịch sử, bản sao mới phục vụ query | Kho lịch sử hoặc Ordering theo chính sách |
-| Tồn kho | Legacy | Inventory mới hoặc legacy, chỉ một writer có thẩm quyền | Inventory mới |
-| Thanh toán | Nhà cung cấp/legacy | Payment owner hiện tại | Payment context/provider contract |
-| Báo cáo | Legacy database | Read model hợp nhất có checkpoint | Read model từ nguồn mới |
+| New orders | Legacy | New Ordering for enabled slices | New Ordering |
+| Historical orders | Legacy | Legacy as historical source, new copy for queries | Historical store or Ordering per policy |
+| Inventory | Legacy | New Inventory or legacy, only one authoritative writer | New Inventory |
+| Payment | Provider/legacy | Current payment owner | Payment context/provider contract |
+| Reporting | Legacy database | Consolidated read model with checkpoints | Read model from new source |
 
-Ownership có thể khác nhau theo capability, tenant, vùng, loại đơn hoặc khoảng thời gian. Cần ghi rõ phạm vi và thời điểm chuyển quyền, không chỉ ghi tên hệ thống.
+Ownership can vary by capability, tenant, region, order type, or time window. Record the exact scope and transfer point, not just system names.
 
-### 6.1. Một nguồn ghi có thẩm quyền cho mỗi dữ liệu
+### 6.1. One Authoritative Writer per Data Set
 
-Trong mỗi giai đoạn, hãy xác định một writer có thẩm quyền cho từng invariant/dữ liệu. Nếu cả legacy và context mới đều có thể cập nhật độc lập cùng một đơn hàng, hệ thống dễ gặp:
+In every phase, establish a single authoritative writer for each invariant/data set. If both legacy and the new context can independently update the same order, the system risks:
 
-- Lost update.
-- Hai trạng thái mâu thuẫn.
-- Event được phát hai lần.
-- Không biết dữ liệu nào là sự thật.
-- Không thể xác định rollback nên khôi phục từ đâu.
+- Lost updates.
+- Two conflicting states.
+- Events emitted twice.
+- Ambiguity over which data is true.
+- Inability to know where rollback should restore from.
 
-Có thể có bản sao đọc ở nhiều nơi, nhưng bản sao không đồng nghĩa với quyền ghi. Khi chuyển quyền sở hữu, cần một mốc cutover rõ và cơ chế ngăn writer cũ tiếp tục nhận thay đổi.
+Read replicas can exist in multiple places, but a read copy does not grant write authority. When transferring ownership, establish a clear cutover point and mechanisms preventing the old writer from continuing to accept changes.
 
-### 6.2. Tránh dual write trực tiếp
+### 6.2. Avoid Direct Dual Writes
 
-Dual write là việc một request ghi vào hai hệ thống độc lập. Ví dụ ứng dụng lưu đơn vào database mới rồi gọi API legacy để lưu bản sao. Nếu lần ghi đầu thành công nhưng lần thứ hai thất bại, hai hệ thống lệch nhau. Nếu retry thiếu idempotency, có thể tạo bản ghi trùng.
+Dual write means one request writes to two independent systems. For example, the application saves an order to the new database and then calls the legacy API to save a copy. If the first write succeeds and the second fails, the systems diverge. If retried without idempotency, duplicate records may be created.
 
-Thay vì dual write tùy tiện, hãy chọn một nguồn có thẩm quyền và đồng bộ bản sao qua outbox, CDC hoặc cơ chế phát sự kiện có thể phục hồi. Nếu bắt buộc phải có hai lần ghi trong một use case, cần thiết kế quy trình trạng thái, retry, đối soát và compensation rõ ràng.
+Instead of ad-hoc dual writes, pick one authoritative source and synchronize replicas via outbox, CDC, or a recoverable event-publishing mechanism. If two writes in a single use case are unavoidable, design explicit state workflows, retries, reconciliation, and compensation.
 
-## 7. Các giai đoạn di trú dữ liệu
+## 7. Data Migration Phases
 
-Di trú dữ liệu không chỉ là copy bảng. Cần chuyển đổi cấu trúc, ngữ nghĩa, identity, lịch sử và quan hệ sao cho context mới có thể bảo vệ invariant của nó.
+Data migration is not just copying tables. It requires transforming structure, semantics, identity, history, and relationships so the new context can protect its invariants.
 
-Một quy trình thường gồm:
+A process typically includes:
 
-1. **Inventory dữ liệu:** xác định bảng, view, file, batch, trigger, consumer và owner.
-2. **Profiling:** đo null, duplicate, mã không biết, dữ liệu sai định dạng và quan hệ mồ côi.
-3. **Mapping:** định nghĩa source-to-target theo ngôn ngữ context mới.
-4. **Bulk load:** chuyển dữ liệu lịch sử theo batch có checkpoint.
-5. **CDC hoặc incremental sync:** lấy thay đổi phát sinh trong lúc bulk load.
-6. **Validation/reconciliation:** so sánh số lượng, tổng tiền, trạng thái và quan hệ.
-7. **Cutover:** chuyển writer/reader theo một mốc đã xác định.
-8. **Retain/retire:** giữ legacy read-only theo thời hạn cần thiết rồi ngừng dần.
+1. **Data inventory:** identify tables, views, files, batches, triggers, consumers, and owners.
+2. **Profiling:** measure nulls, duplicates, unknown codes, malformed data, and orphaned relations.
+3. **Mapping:** define source-to-target in the language of the new context.
+4. **Bulk load:** migrate historical data in checkpointed batches.
+5. **CDC or incremental sync:** capture changes occurring during bulk load.
+6. **Validation/reconciliation:** compare counts, totals, states, and relationships.
+7. **Cutover:** switch writers/readers at an established watermark.
+8. **Retain/retire:** keep legacy read-only for the required retention period, then retire gradually.
 
-### 7.1. Data profiling trước khi viết migration
+### 7.1. Data Profiling Before Writing Migration Code
 
-Ví dụ các kiểm tra ban đầu:
+Example initial checks:
 
 ~~~sql
--- Số trạng thái legacy đang tồn tại
+-- Existing legacy statuses
 SELECT ORDER_STATUS, COUNT(*)
 FROM LEGACY_ORDER
 GROUP BY ORDER_STATUS;
 
--- Bản ghi thiếu mã khách hàng
+-- Records missing customer code
 SELECT COUNT(*)
 FROM LEGACY_ORDER
 WHERE CUSTOMER_CODE IS NULL;
 
--- Mã đơn bị trùng
+-- Duplicate order numbers
 SELECT ORDER_NO, COUNT(*)
 FROM LEGACY_ORDER
 GROUP BY ORDER_NO
 HAVING COUNT(*) > 1;
 ~~~
 
-Các truy vấn chỉ minh họa. Cần điều chỉnh theo schema và quyền truy cập thực tế. Mục tiêu là hiểu chất lượng dữ liệu và phát hiện các trường hợp mapping không thể làm tự động.
+These queries are illustrative only. Adjust them to your actual schema and permissions. The goal is understanding data quality and spotting cases that cannot be mapped automatically.
 
-### 7.2. Mapping phải lưu dấu nguồn gốc
+### 7.2. Mapping Must Preserve Provenance
 
-Khi chuyển identity, nên lưu mapping từ ID cũ sang ID mới:
+When migrating identities, store a mapping from old ID to new ID:
 
-| Legacy ID | New ID | Migration batch | Trạng thái |
+| Legacy ID | New ID | Migration batch | Status |
 |---|---|---|---|
 | SO-001 | ORD-1001 | batch-2026-01 | Verified |
 | SO-002 | ORD-1002 | batch-2026-01 | Verified |
 
-Mapping hỗ trợ truy vết, xử lý callback cũ, đối soát và điều tra lỗi. Không nên suy ra ID mới bằng cách cắt chuỗi ID cũ nếu quy tắc identity không đảm bảo điều đó.
+The mapping supports traceability, handling legacy callbacks, reconciliation, and error investigation. Do not derive new IDs by slicing old ID strings unless identity rules guarantee that works.
 
-### 7.3. Bulk load kết hợp CDC
+### 7.3. Combining Bulk Load with CDC
 
-Khi hệ thống cũ vẫn tiếp tục nhận ghi, bulk load đơn thuần có thể bị lạc hậu ngay khi hoàn tất. Một cách phổ biến:
+When the old system continues receiving writes, a plain bulk load becomes stale immediately upon completion. A common approach:
 
-1. Chọn watermark hoặc log position L0.
-2. Bắt đầu đọc thay đổi từ L0.
-3. Bulk load dữ liệu nền.
-4. Áp dụng các thay đổi sau L0 theo thứ tự/sequence mà CDC cung cấp.
-5. Theo dõi lag cho đến khi bắt kịp.
-6. Đối soát và chuyển quyền ghi tại một watermark được xác nhận.
+1. Select a watermark or log position `L0`.
+2. Start reading changes from `L0`.
+3. Bulk load baseline data.
+4. Apply changes after `L0` in the order/sequence provided by CDC.
+5. Monitor lag until caught up.
+6. Reconcile and switch write authority at a confirmed watermark.
 
-CDC phụ thuộc khả năng của database và cách capture transaction log. Cần hiểu semantics của delete, update, transaction ordering, schema changes và retention. Không phải mọi giải pháp CDC đều cung cấp cùng bảo đảm.
+CDC depends on database capabilities and transaction log capture. Understand semantics for deletes, updates, transaction ordering, schema changes, and retention. Not every CDC platform offers the same guarantees.
 
-### 7.4. Idempotency và checkpoint
+### 7.4. Idempotency and Checkpoints
 
-Migration job phải có thể chạy lại sau lỗi mà không tạo duplicate hoặc làm sai trạng thái. Hãy dùng:
+Migration jobs must be safe to re-run after failures without creating duplicates or corrupting state. Use:
 
-- Khóa nguồn ổn định hoặc mapping ID.
-- Unique constraint ở target.
-- Checkpoint/batch ID.
-- Upsert có điều kiện.
-- Version hoặc source sequence để bỏ qua bản cập nhật cũ.
-- Ghi nhận record lỗi để xử lý riêng.
+- Stable source keys or ID mappings.
+- Unique constraints on the target.
+- Checkpoints/batch IDs.
+- Conditional upserts.
+- Versions or source sequences to ignore stale updates.
+- Recording failed records for separate handling.
 
-Một thao tác migration lặp lại cần tạo cùng kết quả như thao tác đầu tiên, hoặc được phát hiện là đã xử lý. Không nên chỉ dựa vào số dòng đã đọc trong file nếu nguồn dữ liệu có thể thay đổi thứ tự.
+A repeated migration operation should produce the same result as the first run, or be detected as already processed. Do not rely solely on file line numbers read if the source can reorder data.
 
-### 7.5. Xử lý delete và dữ liệu lịch sử
+### 7.5. Handling Deletes and Historical Data
 
-CDC cần phân biệt delete thật với record bị ẩn hoặc đánh dấu ngừng hoạt động. Nếu context mới cần audit, có thể không xóa cứng mà lưu tombstone hoặc trạng thái đã xóa theo mô hình mới. Quyết định này cần tuân theo yêu cầu nghiệp vụ, retention và quy định dữ liệu.
+CDC must distinguish hard deletes from hidden or deactivated records. If the new context needs audit history, avoid hard-deleting by storing tombstones or deleted states in the new model. This decision must follow business requirements, retention rules, and data regulations.
 
-## 8. Chuyển quyền sở hữu bằng từng bước nhỏ
+## 8. Transfer Ownership in Small Steps
 
-Chuyển dữ liệu và chuyển quyền xử lý nghiệp vụ là hai việc liên quan nhưng không giống nhau. Một context mới có thể đã chứa bản sao dữ liệu mà chưa được quyền ghi. Ngược lại, một capability có thể bắt đầu nhận lệnh mới trong khi dữ liệu lịch sử vẫn được đọc từ legacy qua ACL.
+Migrating data and migrating business processing authority are related but distinct. A new context may already hold a data copy without having write authority yet. Conversely, a capability may begin accepting new commands while historical data is still read from legacy through an ACL.
 
-Một lộ trình ví dụ:
+An example progression:
 
-| Giai đoạn | Hệ thống xử lý lệnh mới | Nguồn dữ liệu có thẩm quyền | Mục tiêu |
+| Phase | System handling new commands | Authoritative data source | Goal |
 |---|---|---|---|
-| 0. Baseline | Legacy | Legacy | Đo hành vi và lỗi hiện tại |
-| 1. Shadow read | Legacy | Legacy | So sánh kết quả query mới với legacy |
-| 2. New read model | Legacy ghi; projection mới đọc | Legacy | Kiểm chứng mapping và dữ liệu |
-| 3. Canary write | Một nhóm traffic ở context mới | New context cho phạm vi canary | Kiểm chứng ghi và vận hành giới hạn |
-| 4. Expand ownership | Context mới theo từng nhóm | Ownership chuyển theo phạm vi | Tăng dần traffic và consumer |
-| 5. Retire legacy capability | Context mới | New context | Ngừng code/bảng legacy đã thay thế |
+| 0. Baseline | Legacy | Legacy | Measure current behavior and errors |
+| 1. Shadow read | Legacy | Legacy | Compare new query outputs against legacy |
+| 2. New read model | Legacy writes; new projection reads | Legacy | Validate mapping and data |
+| 3. Canary write | A traffic cohort in new context | New context for canary scope | Validate writes and bounded operations |
+| 4. Expand ownership | New context by cohort | Ownership shifts per scope | Gradually expand traffic and consumers |
+| 5. Retire legacy capability | New context | New context | Retire replaced legacy code/tables |
 
-Phạm vi canary cần được định nghĩa bằng khóa ổn định như tenant, region hoặc nhóm khách hàng để cùng một thực thể không bị route ngẫu nhiên qua hai writer.
+The canary scope should be defined by a stable key such as tenant, region, or customer group so the same entity is not routed randomly across two writers.
 
-### 8.1. Shadow traffic
+### 8.1. Shadow Traffic
 
-Shadow traffic gửi một bản sao request tới hệ thống mới để so sánh kết quả, trong khi chỉ legacy trả lời người dùng và có quyền tạo side effect. Shadow request phải tránh ghi thật, gửi email, thu tiền hoặc giữ tồn kho lần thứ hai.
+Shadow traffic sends a copy of requests to the new system to compare outcomes, while only legacy responds to users and is permitted to produce side effects. Shadow requests must avoid real writes, sending emails, charging payments, or reserving stock a second time.
 
-Với command, có thể chạy chế độ evaluate-only hoặc dùng dữ liệu cô lập. Không được gửi cùng một lệnh thanh toán/đặt hàng tới cả hai hệ thống rồi giả định có thể bỏ một kết quả.
+For commands, use an evaluate-only mode or isolated data. Never send the same payment/order command to both systems assuming you can just discard one result.
 
-### 8.2. Dual read
+### 8.2. Dual Reads
 
-Trong giai đoạn so sánh, ứng dụng có thể đọc cả legacy và read model mới, sau đó so sánh các field nghiệp vụ đã chuẩn hóa. Cần xác định cách xử lý chênh lệch và nguồn nào trả lời người dùng.
+During comparison, the application can read both legacy and the new read model, then compare normalized business fields. Define how discrepancies are handled and which source answers the user.
 
-So sánh nên bỏ qua các field kỹ thuật như timestamp khác định dạng nếu không ảnh hưởng ngữ nghĩa, nhưng không được bỏ qua chênh lệch trạng thái, tổng tiền hoặc identity. Mọi normalization phải được ghi rõ.
+Comparisons should ignore technical differences such as different timestamp formats if semantics are unaffected, but must never ignore differences in status, total amounts, or identity. All normalizations must be documented clearly.
 
-### 8.3. Canary release
+### 8.3. Canary Releases
 
-Canary chuyển một tỷ lệ hoặc nhóm traffic nhỏ sang context mới. Chọn chỉ số giám sát trước khi mở rộng:
+Canary shifts a small percentage or cohort of traffic to the new context. Select monitoring metrics before expanding:
 
-- Tỷ lệ thành công của command.
-- Tỷ lệ lỗi miền và lỗi kỹ thuật.
-- Độ trễ p95/p99.
-- Số lượng request retry hoặc timeout.
-- Chênh lệch dữ liệu khi đối soát.
-- Tỷ lệ quy trình bị treo hoặc compensation thất bại.
-- Tác động tới các hệ thống upstream/downstream.
+- Command success rate.
+- Domain and technical error rates.
+- p95/p99 latency.
+- Number of retried or timed-out requests.
+- Reconciliation mismatches.
+- Rate of stuck workflows or failed compensations.
+- Impact on upstream/downstream systems.
 
-Nếu chỉ số vượt ngưỡng đã thống nhất, dừng mở rộng và kích hoạt quy trình điều tra/rollback phù hợp.
+If metrics cross agreed thresholds, halt expansion and trigger the appropriate investigation/rollback procedure.
 
-## 9. ACL và tích hợp trong thời gian coexistence
+## 9. ACL and Integration During Coexistence
 
-Khi cả hai hệ thống cùng chạy, ACL thường cần hỗ trợ nhiều chiều:
+While both systems run together, the ACL often needs to support multiple directions:
 
-- New context gọi legacy API.
-- Legacy gọi API façade của context mới.
-- Legacy phát event/file và ACL dịch sang event nội bộ.
-- Context mới phát integration event theo contract mà consumer cũ hiểu.
-- Data migration đọc legacy schema và ghi target schema.
+- New context calls legacy APIs.
+- Legacy calls the new context's façade APIs.
+- Legacy emits events/files and the ACL translates them into internal events.
+- New context publishes integration events following contracts legacy consumers understand.
+- Data migration reads the legacy schema and writes to the target schema.
 
-Không phải mọi luồng đều nên dùng cùng một translator. Hãy tách theo hợp đồng và mục đích để mapping dễ kiểm thử, có version và có owner.
+Not every flow should share the same translator. Separate them by contract and purpose so mappings are easy to test, versioned, and owned.
 
-### 9.1. Dùng Published Language khi nhiều consumer cần hợp đồng ổn định
+### 9.1. Use a Published Language When Multiple Consumers Need a Stable Contract
 
-Nếu context mới công bố event cho nhiều consumer, có thể định nghĩa Published Language hoặc integration contract ổn định. Consumer cũ nhận event mới thông qua adapter nếu cần format cũ.
+If the new context publishes events for multiple consumers, define a Published Language or stable integration contract. Legacy consumers receive new events through an adapter if they still require the old format.
 
-Ví dụ, context mới phát OrderConfirmed với orderId, confirmedAt và total. Adapter tương thích có thể chuyển nó thành file fixed-width hoặc message có mã A cho hệ thống cũ. Không nên để domain event nội bộ phụ thuộc format file legacy.
+For example, the new context emits `OrderConfirmed` with `orderId`, `confirmedAt`, and `total`. A compatibility adapter can translate it into a fixed-width file or message with code `A` for the legacy system. Do not let internal domain events depend on legacy file formats.
 
-### 9.2. Chống phụ thuộc schema database
+### 9.2. Prevent Database Schema Coupling
 
-Tránh để ứng dụng mới truy vấn trực tiếp bảng legacy bằng cách dùng chung schema hoặc ORM entity. Nếu cần đọc tạm thời, hãy đặt một read adapter có hợp đồng, quyền truy cập read-only và kế hoạch loại bỏ rõ ràng.
+Avoid letting the new application query legacy tables directly by sharing schemas or ORM entities. If temporary reads are required, place a read adapter with an explicit contract, read-only permissions, and a clear removal plan.
 
-Việc chia sẻ database trong giai đoạn chuyển tiếp có thể là một ràng buộc thực tế, nhưng cần hạn chế phạm vi, không cho phép ghi tùy tiện và theo dõi consumer còn phụ thuộc. Mục tiêu là giảm dần sự phụ thuộc, không biến nó thành kiến trúc lâu dài.
+Sharing a database during transition may be a practical constraint, yet scope must be restricted, arbitrary writes disallowed, and remaining consumers tracked. The goal is reducing coupling over time, not turning it into a permanent architecture.
 
-## 10. Quản lý thay đổi schema theo Expand–Migrate–Contract
+## 10. Manage Schema Evolution with Expand–Migrate–Contract
 
-Khi cả legacy và context mới cùng sử dụng một contract hoặc database, thay đổi không tương thích có thể làm một phía ngừng hoạt động.
+When both legacy and the new context use a shared contract or database, breaking changes can bring down one side.
 
-Một cách an toàn là:
+A safe approach is:
 
-1. **Expand:** thêm field/API/event mới theo cách tương thích ngược; consumer cũ vẫn hoạt động.
-2. **Migrate:** cập nhật consumer, backfill dữ liệu và chuyển dần sang field/contract mới.
-3. **Contract:** chỉ xóa field hoặc operation cũ sau khi xác nhận không còn consumer phụ thuộc.
+1. **Expand:** add new fields/APIs/events in a backward-compatible way; old consumers keep working.
+2. **Migrate:** update consumers, backfill data, and transition gradually to new fields/contracts.
+3. **Contract:** remove old fields or operations only after confirming no dependent consumers remain.
 
-Ví dụ, nếu legacy dùng CUSTOMER_CODE còn context mới dùng customerId, có thể thêm trường mapping và hỗ trợ song song trong thời gian chuyển đổi. Sau khi mọi consumer đã chuyển, field cũ mới được retire theo quy trình riêng.
+For example, if legacy uses `CUSTOMER_CODE` while the new context uses `customerId`, you can add the mapping field and support both during transition. After all consumers migrate, the old field is retired in a separate step.
 
-Không nên đổi tên hoặc xóa field ngay trong một lần deploy khi chưa biết tất cả consumer. Hãy đo và kiểm tra mức sử dụng trước bước contract.
+Do not rename or drop fields in a single deployment before knowing every consumer. Measure and verify usage before contracting.
 
-## 11. Kiểm thử trước và trong khi chuyển đổi
+## 11. Testing Before and During Migration
 
-Di trú cần kiểm thử cả hành vi legacy, mapping ACL và hành vi domain model mới. Không thể chỉ viết unit test cho service mới rồi cho rằng cutover an toàn.
+Migration requires testing legacy behavior, ACL mapping, and new domain model behavior. You cannot write only unit tests for the new service and assume cutover is safe.
 
-| Loại test | Mục tiêu | Ví dụ |
+| Test type | Goal | Example |
 |---|---|---|
-| Characterization test | Ghi lại hành vi legacy đang thực sự xảy ra | Cùng input, legacy trả status/amount nào |
-| Golden master test | Lưu và so sánh kết quả đã biết của một tập input | Output báo cáo hoặc phép tính cũ |
-| ACL mapping test | Xác nhận chuyển đổi hai chiều | Legacy A thành CONFIRMED theo đúng điều kiện |
-| Contract test | Bảo đảm API/event/file không phá consumer | Field bắt buộc, schema version, mã lỗi |
-| Domain unit test | Kiểm tra quy tắc của context mới | Không xác nhận đơn rỗng |
-| Integration test | Kiểm tra database, transaction, outbox, CDC | Append event và checkpoint cùng nhau |
-| Migration validation | So sánh dữ liệu source-target | Số đơn, tổng tiền, trạng thái, quan hệ |
-| Shadow comparison | So sánh kết quả mới và cũ trên input giống nhau | Giá, trạng thái, phí giao hàng |
-| End-to-end test | Kiểm tra hành trình qua routing và hệ thống liên quan | Đặt đơn từ API tới trạng thái cuối |
+| Characterization test | Capture actual legacy behavior | For the same input, which status/amount does legacy return |
+| Golden master test | Store and compare known outputs for a fixed input set | Legacy report output or old calculations |
+| ACL mapping test | Verify bidirectional translation | Legacy `A` becomes `CONFIRMED` under the right conditions |
+| Contract test | Ensure APIs/events/files do not break consumers | Required fields, schema version, error codes |
+| Domain unit test | Verify rules of the new context | Empty order cannot be confirmed |
+| Integration test | Verify database, transactions, outbox, CDC | Append event and checkpoint atomically |
+| Migration validation | Compare source-target data | Order counts, totals, states, relationships |
+| Shadow comparison | Compare new and old results on identical inputs | Price, status, shipping fee |
+| End-to-end test | Verify journeys through routing and connected systems | Place order from API to final state |
 
-### 11.1. Characterization test cho legacy
+### 11.1. Characterization Tests for Legacy
 
-Khi tài liệu cũ thiếu hoặc hành vi không rõ, hãy tạo test ghi nhận hành vi quan sát được. Test này giúp phát hiện thay đổi ngoài ý muốn trong lúc thay adapter hoặc refactor legacy.
+When old docs are missing or behavior is unclear, write tests recording observed behavior. These tests detect unintended changes while swapping adapters or refactoring legacy.
 
-Characterization test không khẳng định hành vi hiện tại là đúng nghiệp vụ. Nó ghi nhận “hệ thống đang làm gì”. Sau đó chuyên gia quyết định hành vi nào cần giữ, hành vi nào là bug cần sửa trong context mới.
+Characterization tests do not assert that current behavior is business-correct. They record "what the system currently does". Experts then decide which behaviors to preserve and which are bugs to fix in the new context.
 
-### 11.2. Golden master và dữ liệu nhạy cảm
+### 11.2. Golden Master and Sensitive Data
 
-Golden master hữu ích với output phức tạp nhưng cần ẩn hoặc thay dữ liệu cá nhân, thông tin thanh toán và bí mật. Bộ dữ liệu so sánh phải được kiểm soát version và có nguồn gốc rõ.
+Golden master helps with complex outputs, but personal data, payment info, and secrets must be masked or replaced. Comparison datasets must be version-controlled with clear provenance.
 
-### 11.3. Test mapping các giá trị chưa biết
+### 11.3. Test Mapping Unknown Values
 
-Không chỉ test những mã legacy đã biết. Hãy test:
+Do not test only known legacy codes. Test:
 
-- Mã trạng thái mới chưa được hỗ trợ.
-- Field null hoặc chuỗi rỗng.
-- Số tiền sai định dạng hoặc currency không biết.
-- Ngày sai timezone/format.
-- ID trùng hoặc không tồn tại.
-- Response thiếu field bắt buộc.
-- Timeout sau khi gửi command.
+- Newly added unsupported status codes.
+- Null fields or empty strings.
+- Malformed monetary values or unknown currencies.
+- Dates with wrong timezone/format.
+- Duplicate or non-existent IDs.
+- Responses missing required fields.
+- Timeouts after sending commands.
 
-Test phải xác nhận hệ thống xử lý an toàn và có thể quan sát, không tự tạo dữ liệu nghiệp vụ mặc định.
+Tests must confirm the system handles these safely and observably, without inventing default business data.
 
-## 12. Cutover: chuyển lưu lượng và quyền ghi
+## 12. Cutover: Shifting Traffic and Write Authority
 
-Cutover là thời điểm một capability chuyển từ legacy sang context mới. Cần chuẩn bị trước, diễn tập và có điều kiện dừng rõ ràng.
+Cutover is the moment a capability moves from legacy to the new context. Prepare in advance, rehearse, and establish clear stop conditions.
 
-Một checklist cutover có thể gồm:
+A cutover checklist may include:
 
-1. Xác nhận phiên bản ứng dụng và ACL đã triển khai.
-2. Kiểm tra backup/restore và khả năng truy xuất dữ liệu nguồn.
-3. Xác nhận bulk load và CDC đã bắt kịp watermark.
-4. Chạy reconciliation cuối và xử lý chênh lệch chưa giải quyết.
-5. Xác nhận consumer, batch và integration đã được route đúng.
-6. Dừng hoặc khóa writer cũ cho phạm vi chuyển đổi.
-7. Drain message đang xử lý và ghi nhận watermark cuối.
-8. Chuyển routing sang context mới.
-9. Kiểm tra health, latency, error rate và dữ liệu ghi mới.
-10. Theo dõi sát trong thời gian hypercare.
+1. Confirm application versions and ACL are deployed.
+2. Verify backup/restore and source data traceability.
+3. Confirm bulk load and CDC have caught up to the watermark.
+4. Run final reconciliation and resolve outstanding discrepancies.
+5. Confirm consumers, batches, and integrations are routed properly.
+6. Stop or lock the old writer for the migrated scope.
+7. Drain in-flight messages and record the final watermark.
+8. Switch routing to the new context.
+9. Check health, latency, error rates, and newly written data.
+10. Monitor closely during the hypercare period.
 
 ~~~mermaid
 sequenceDiagram
@@ -539,230 +539,230 @@ sequenceDiagram
     Ops->>New: Verify health and business invariants
 ~~~
 
-### 12.1. Fencing writer cũ
+### 12.1. Fencing the Old Writer
 
-Chỉ đổi routing ở API gateway chưa đủ nếu batch job, admin tool hoặc integration khác vẫn ghi vào legacy. Cần fencing: thu hồi quyền ghi, tắt job, thay credential, hoặc dùng cơ chế version/lease để writer cũ không thể tiếp tục cập nhật dữ liệu đã chuyển.
+Changing routing at the API gateway is not enough if batch jobs, admin tools, or other integrations still write to legacy. Fencing is required: revoke write permissions, disable jobs, rotate credentials, or use version/lease mechanisms so the old writer cannot keep updating migrated data.
 
-Fencing cần được kiểm chứng. Nếu một batch cũ chạy sau cutover và ghi trạng thái cũ, context mới có thể bị ghi đè hoặc reconciliation trở nên phức tạp.
+Fencing must be verified. If a legacy batch runs after cutover and writes old states, the new context can be overwritten or reconciliation becomes complicated.
 
-### 12.2. Chuyển theo cohort
+### 12.2. Migrate by Cohort
 
-Có thể cutover theo tenant, region, loại đơn hoặc nhóm khách hàng. Cohort cần ổn định và có identity rõ. Một thực thể không nên bị định tuyến sang hai writer khác nhau giữa các request.
+Cutover can happen by tenant, region, order type, or customer segment. Cohorts must be stable with clear identity. An entity should never be routed to two different writers across requests.
 
 ### 12.3. Hypercare
 
-Sau cutover, theo dõi một giai đoạn tăng cường:
+After cutover, monitor an intensive stabilization period:
 
-- Lỗi mapping và mã trạng thái unknown.
-- Chênh lệch dữ liệu và số record chưa migrate.
-- Message backlog, retry và dead-letter.
-- Quy trình pending quá lâu.
-- Lỗi từ consumer cũ.
-- Hiệu năng và tải database.
-- Phản hồi từ vận hành và người dùng.
+- Mapping errors and unknown status codes.
+- Data discrepancies and unmigrated record counts.
+- Message backlogs, retries, and dead letters.
+- Workflows pending too long.
+- Errors from legacy consumers.
+- Performance and database load.
+- Feedback from operations and users.
 
-Chỉ kết thúc hypercare khi chỉ số ổn định và các chênh lệch quan trọng đã được xử lý.
+Only end hypercare once metrics stabilize and critical discrepancies are resolved.
 
-## 13. Rollback và Forward Recovery
+## 13. Rollback and Forward Recovery
 
-Rollback không phải lúc nào cũng là “đổi route về legacy”. Sau khi context mới đã nhận lệnh và ghi dữ liệu mới, legacy có thể không biết các thay đổi đó. Nếu quay lại mà không đồng bộ ngược, hệ thống có thể mất giao dịch hoặc tạo trạng thái sai.
+Rollback is not always "switch the route back to legacy". Once the new context has accepted commands and written new data, legacy may not know about those changes. Reverting without reverse synchronization can lose transactions or create invalid states.
 
-Trước cutover, hãy phân loại khả năng phục hồi:
+Before cutover, classify recovery capabilities:
 
-| Tình huống | Cách phục hồi có thể phù hợp |
+| Situation | Potentially appropriate recovery |
 |---|---|
-| Chưa có write nào vào context mới | Có thể chuyển route về legacy nếu dữ liệu chưa thay đổi |
-| Context mới chỉ phục vụ read | Chuyển read route về legacy hoặc read model cũ |
-| Context mới đã nhận write nhưng có reverse sync đáng tin cậy | Đồng bộ ngược theo watermark rồi mới route lại |
-| Context mới đã thực hiện side effect bên ngoài | Cần đối soát và compensation/forward recovery theo nghiệp vụ |
-| Hai hệ thống có dữ liệu không thể hợp nhất tự động | Dừng cohort, khóa ghi và xử lý thủ công có audit |
+| No writes in new context yet | Route can switch back to legacy if data is unchanged |
+| New context only serves reads | Switch read route back to legacy or old read model |
+| New context accepted writes with reliable reverse sync | Reverse-sync up to watermark before re-routing |
+| New context executed external side effects | Reconcile and execute business compensation/forward recovery |
+| Two systems hold data that cannot auto-merge | Pause cohort, lock writes, and resolve manually with audit |
 
-### 13.1. Định nghĩa rollback trigger trước
+### 13.1. Define Rollback Triggers Upfront
 
-Ví dụ trigger:
+Example triggers:
 
-- Tỷ lệ command thất bại vượt ngưỡng trong một khoảng thời gian.
-- Sai lệch tổng tiền hoặc trạng thái vượt ngưỡng cho phép.
-- Message backlog tăng liên tục.
-- Không bảo vệ được invariant quan trọng.
-- Lỗi dữ liệu không thể khắc phục bằng retry.
+- Command failure rate exceeds threshold over a time window.
+- Total amount or status discrepancy exceeds allowable tolerance.
+- Message backlog grows continuously.
+- Critical invariants fail protection.
+- Data errors unrecoverable via retry.
 
-Ngưỡng phải dựa trên SLA, rủi ro và khả năng vận hành của hệ thống. Đừng chờ sự cố lớn mới thống nhất ai có quyền dừng cutover.
+Thresholds must align with SLAs, risks, and operational capacity. Do not wait for a major incident to agree on who has authority to halt cutover.
 
-### 13.2. Reverse sync không đơn giản là copy bảng ngược
+### 13.2. Reverse Sync Is Not Simply Copying Tables Backward
 
-Schema và semantics của hai hệ thống có thể khác nhau. Khi đồng bộ ngược, cần translator theo chiều ngược, mapping ID, xử lý version và quy tắc xung đột. Một trạng thái mới có thể không có biểu diễn tương ứng trong legacy.
+Schemas and semantics of the two systems may differ. Reverse syncing requires reverse translators, ID mappings, version handling, and conflict rules. A new state may have no corresponding representation in legacy.
 
-Nếu không thể biểu diễn an toàn, cần forward recovery: sửa lỗi trong context mới, phát command bù trừ hoặc hoàn tất quy trình bằng một hành động nghiệp vụ khác. Không nên ép trạng thái mới vào một mã legacy gần giống.
+If it cannot be represented safely, use forward recovery: fix the bug in the new context, issue compensating commands, or complete the workflow via another business action. Do not force a new state into an approximate legacy code.
 
-### 13.3. Rollback khác compensation
+### 13.3. Rollback Differs from Compensation
 
-Rollback khôi phục một thay đổi chưa commit trong transaction hoặc quay lại một phiên bản triển khai. Compensation là hành động nghiệp vụ mới nhằm bù trừ một tác động đã commit, ví dụ giải phóng hàng đã giữ hoặc hoàn tiền. Một cutover plan có thể cần cả hai, nhưng chúng không thay thế nhau.
+Rollback restores an uncommitted change within a transaction or reverts a deployed version. Compensation is a new business action designed to offset an already committed effect, such as releasing reserved stock or issuing a refund. A cutover plan may need both, but they do not replace each other.
 
-## 14. Reconciliation và quan sát sai lệch
+## 14. Reconciliation and Observing Drift
 
-Trong giai đoạn song hành, hệ thống cần phát hiện sai lệch có thể xảy ra giữa nguồn và bản sao. Reconciliation không nên ghi đè tùy tiện dữ liệu của context khác; nó cần yêu cầu owner thực hiện hành động qua hợp đồng.
+During coexistence, the system must detect drift between source and copy. Reconciliation should not arbitrarily overwrite another context's data; it should request the owner to act via contract.
 
-Các phép đối soát có thể gồm:
+Reconciliation checks may include:
 
-- Số lượng record theo cohort và trạng thái.
-- Tổng tiền theo currency, ngày hoặc nhóm đơn.
-- Số lượng dòng hàng và tổng số lượng.
-- Mapping ID nguồn-target.
-- Số lượng event đã phát/đã xử lý.
-- Checkpoint CDC và độ trễ.
-- Các record không thể dịch hoặc có trạng thái unknown.
+- Record counts by cohort and status.
+- Monetary totals by currency, date, or order group.
+- Line-item counts and total quantities.
+- Source–target ID mappings.
+- Emitted/processed event counts.
+- CDC checkpoints and lag.
+- Untranslatable records or unknown states.
 
-Ví dụ, so sánh tổng tiền cần nhóm theo currency. Cộng VND và USD thành một tổng số không có ý nghĩa nếu chưa có quy tắc quy đổi và tỷ giá được chốt.
+For example, comparing monetary totals must group by currency. Summing VND and USD into a single total is meaningless without conversion rules and locked exchange rates.
 
-### 14.1. Dùng correlation ID và migration batch ID
+### 14.1. Use Correlation IDs and Migration Batch IDs
 
-Mỗi request hoặc record chuyển đổi nên có metadata để truy vết:
+Each migrated request or record should carry metadata for traceability:
 
-- correlationId: nhóm các thao tác của cùng use case.
-- legacyId và newId: liên kết identity cũ/mới.
-- migrationBatchId: xác định đợt di trú.
-- sourceVersion hoặc log position: xác định phiên bản dữ liệu nguồn.
-- eventId và causationId: truy vết event và nguyên nhân.
+- `correlationId`: groups operations of the same use case.
+- `legacyId` and `newId`: links old/new identities.
+- `migrationBatchId`: identifies the migration run.
+- `sourceVersion` or log position: identifies source data version.
+- `eventId` and `causationId`: traces events and causes.
 
-Không ghi payload nhạy cảm vào log chỉ để tiện đối soát. Có thể log định danh đã được kiểm soát và số liệu tổng hợp.
+Do not write sensitive payloads to logs merely for reconciliation convenience. Controlled identifiers and aggregate figures can be logged instead.
 
-### 14.2. Dashboard vận hành
+### 14.2. Operational Dashboards
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số request route qua legacy và context mới.
-- Tỷ lệ lỗi ACL theo operation và mã lỗi.
-- Số record chờ mapping hoặc bị cách ly.
-- CDC lag và tuổi event chưa xử lý.
-- Chênh lệch reconciliation theo cohort.
-- Tỷ lệ retry, dead-letter và unknown state.
-- Số writer cũ còn hoạt động sau fencing.
+- Request counts routed through legacy vs. new context.
+- ACL error rates by operation and error code.
+- Records awaiting mapping or quarantined.
+- CDC lag and age of unprocessed events.
+- Reconciliation discrepancies by cohort.
+- Retry, dead-letter, and unknown-state rates.
+- Legacy writers still active after fencing.
 
-Dashboard phải cho biết capability và cohort nào đang có vấn đề, để nhóm dừng đúng phạm vi thay vì tắt toàn hệ thống.
+Dashboards must pinpoint which capability and cohort have issues so the team stops only the affected scope rather than shutting down the whole system.
 
-## 15. Bảo vệ domain model mới trong suốt quá trình di trú
+## 15. Protecting the New Domain Model Throughout Migration
 
-Một context mới chỉ thực sự độc lập khi nó có thể diễn đạt và bảo vệ quy tắc của mình mà không phụ thuộc trực tiếp vào cách legacy lưu dữ liệu.
+A new context is only truly independent when it can express and protect its rules without directly depending on how legacy stores data.
 
-Các nguyên tắc:
+Principles:
 
-1. Domain model dùng thuật ngữ của Bounded Context mới.
-2. Không đưa legacy DTO, enum hoặc ORM entity vào Aggregate.
-3. Giao tiếp với legacy qua port và ACL.
-4. Mapping giữ ngữ nghĩa, không chỉ chuyển kiểu dữ liệu.
-5. Invariant được kiểm tra tại Aggregate/Policy sở hữu nó.
-6. Dữ liệu legacy được xem là input ngoài; cần validate và xử lý unknown.
-7. Không chia sẻ database write quyền tự do giữa hai context.
-8. Integration contract có version và được kiểm thử.
-9. Quy tắc tạm thời phục vụ migration cần có owner và ngày retire.
+1. The domain model uses terminology of the new Bounded Context.
+2. Do not bring legacy DTOs, enums, or ORM entities into Aggregates.
+3. Communicate with legacy via ports and ACLs.
+4. Mappings preserve semantics, not just data types.
+5. Invariants are checked at the owning Aggregate/Policy.
+6. Legacy data is treated as external input; validate and handle unknowns.
+7. Do not share unrestricted database write permissions across two contexts.
+8. Integration contracts are versioned and tested.
+9. Temporary migration rules have owners and retirement dates.
 
-### 15.1. ACL là ranh giới có thể loại bỏ hoặc giữ lại
+### 15.1. An ACL Is a Boundary That Can Be Removed or Kept
 
-Khi legacy capability được retire, adapter chỉ dùng để giao tiếp với legacy có thể được xóa. Nhưng nếu context mới vẫn tích hợp với một hệ thống bên ngoài có mô hình khác, một ACL tương tự vẫn có giá trị lâu dài.
+When a legacy capability is retired, adapters used solely to talk to legacy can be deleted. However, if the new context still integrates with an external system that has a different model, a similar ACL remains valuable long-term.
 
-Không nên xóa ACL chỉ vì đã hoàn tất migration khỏi monolith. Câu hỏi là còn hệ thống nào có mô hình cần được dịch và cách ly hay không.
+Do not delete an ACL simply because migration off the monolith finished. Ask whether any external system still has a model that must be translated and isolated.
 
-### 15.2. Tránh migration code trở thành domain code vĩnh viễn
+### 15.2. Avoid Letting Migration Code Become Permanent Domain Code
 
-Mapping tạm thời, fallback legacy, dual-read và feature flag có thể cần trong quá trình chuyển đổi. Hãy ghi rõ mục đích, điều kiện gỡ bỏ và người chịu trách nhiệm. Nếu không, các nhánh migration sẽ tồn tại mãi, làm domain model mới phụ thuộc vào lịch sử chuyển đổi.
+Temporary mappings, legacy fallbacks, dual reads, and feature flags may be necessary during transition. Document their purpose, removal conditions, and accountable owner. Otherwise, migration branches persist forever, coupling the new domain model to migration history.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-- **Big-bang rewrite:** thay toàn bộ hệ thống cùng lúc, tích lũy rủi ro và trì hoãn phản hồi thực tế.
-- **Tách service theo module cũ:** sao chép ranh giới kỹ thuật thay vì tìm ranh giới nghiệp vụ.
-- **Không có Context Map:** không rõ ai là upstream, downstream và owner dữ liệu.
-- **Đưa schema legacy vào domain model mới:** thuật ngữ và cấu trúc cũ tiếp tục chi phối mô hình mới.
-- **ACL chỉ đổi tên field:** bỏ qua khác biệt về semantics, trạng thái và lỗi.
-- **Không xử lý mã không biết:** dữ liệu mới từ legacy có thể bị map sai hoặc silently accepted.
-- **Hai hệ thống cùng ghi một dữ liệu:** tạo lost update, xung đột và không rõ nguồn sự thật.
-- **Dual write không có phục hồi:** một lần ghi thành công, lần kia thất bại.
-- **Copy dữ liệu một lần rồi cutover:** thay đổi phát sinh trong lúc copy bị bỏ sót.
-- **Không có checkpoint/idempotency:** job chạy lại tạo dữ liệu trùng hoặc bỏ qua record.
-- **Chỉ so sánh số lượng record:** không phát hiện tổng tiền, trạng thái hoặc quan hệ bị sai.
-- **Shadow traffic tạo side effect:** gửi lệnh thanh toán/đặt hàng hai lần.
-- **Chỉ đổi route khi rollback:** bỏ qua các write đã xảy ra ở hệ thống mới.
-- **Không fencing writer cũ:** batch hoặc admin tool tiếp tục ghi sau cutover.
-- **Giữ feature flag và fallback vĩnh viễn:** làm tăng nhánh code và khó biết nguồn nào có thẩm quyền.
-- **Retire legacy quá sớm:** vẫn còn consumer, báo cáo hoặc job phụ thuộc.
-- **Không diễn tập cutover:** kế hoạch chỉ tồn tại trên tài liệu và chưa được chứng minh.
+- **Big-bang rewrite:** replacing the whole system at once, accumulating risk and delaying real feedback.
+- **Splitting services by old modules:** copying technical boundaries instead of discovering business boundaries.
+- **No Context Map:** unclear who is upstream, downstream, and data owner.
+- **Pulling legacy schemas into the new domain model:** old terms and structures continue dominating the new model.
+- **ACL merely renaming fields:** ignoring semantic, state, and error differences.
+- **Not handling unknown codes:** new data from legacy gets mismapped or silently accepted.
+- **Two systems writing the same data:** causing lost updates, conflicts, and unclear source of truth.
+- **Dual writes without recovery:** one write succeeds while the other fails.
+- **One-off data copy then cutover:** changes occurring during copying are missed.
+- **No checkpoints/idempotency:** re-running jobs creates duplicates or skips records.
+- **Comparing only record counts:** failing to catch incorrect totals, states, or relationships.
+- **Shadow traffic causing side effects:** submitting payments/orders twice.
+- **Only flipping routes on rollback:** ignoring writes that already occurred in the new system.
+- **Not fencing old writers:** batches or admin tools keep writing after cutover.
+- **Keeping feature flags and fallbacks forever:** increasing code branches and obscuring authority.
+- **Retiring legacy too early:** consumers, reports, or jobs still depend on it.
+- **No cutover rehearsals:** the plan exists only on paper and remains unproven.
 
-## 17. Quy trình triển khai một lát cắt di trú
+## 17. Process for Implementing a Migration Slice
 
-Có thể áp dụng trình tự sau cho từng capability:
+The following sequence can be applied to each capability:
 
-1. **Khảo sát legacy:** xác định hành vi, schema, consumer, batch, side effect và rủi ro.
-2. **Làm rõ domain:** trao đổi với chuyên gia, thống nhất thuật ngữ và invariant.
-3. **Xác định Bounded Context:** chọn phạm vi và quyền sở hữu dữ liệu mới.
-4. **Lập Context Map:** xác định upstream/downstream và hợp đồng cần dịch.
-5. **Thiết kế ACL:** định nghĩa port, adapter, translator, error mapping và unknown handling.
-6. **Ghi characterization tests:** đóng băng hành vi legacy cần hiểu hoặc cần giữ.
-7. **Xây context mới:** domain model, repository, application use case và test.
-8. **Chuẩn bị dữ liệu:** profiling, mapping ID, bulk load, CDC và reconciliation.
-9. **Chạy shadow/dual read:** so sánh kết quả mà không nhân đôi side effect.
-10. **Canary và chuyển ownership:** route cohort nhỏ, fencing writer cũ và tăng dần phạm vi.
-11. **Cutover/hypercare:** kiểm tra watermark, health, invariant và chỉ số vận hành.
-12. **Retire:** gỡ route, adapter, batch, quyền truy cập và schema legacy khi không còn consumer.
-13. **Review:** cập nhật Context Map, tài liệu ownership và bài học cho lát cắt tiếp theo.
+1. **Survey legacy:** identify behaviors, schemas, consumers, batches, side effects, and risks.
+2. **Clarify domain:** meet with experts, align terminology and invariants.
+3. **Define Bounded Context:** choose scope and new data ownership.
+4. **Build Context Map:** identify upstream/downstream and contracts needing translation.
+5. **Design ACL:** define ports, adapters, translators, error mapping, and unknown handling.
+6. **Write characterization tests:** capture legacy behaviors to understand or preserve.
+7. **Build new context:** domain model, repositories, application use cases, and tests.
+8. **Prepare data:** profiling, ID mapping, bulk load, CDC, and reconciliation.
+9. **Run shadow/dual reads:** compare results without duplicating side effects.
+10. **Canary and transfer ownership:** route a small cohort, fence old writers, and gradually expand scope.
+11. **Cutover/hypercare:** check watermarks, health, invariants, and operational metrics.
+12. **Retire:** remove legacy routes, adapters, batches, permissions, and schemas once no consumers remain.
+13. **Review:** update Context Map, ownership docs, and lessons learned for the next slice.
 
 ~~~mermaid
 flowchart TD
-    A[Khảo sát legacy] --> B[Khám phá domain và invariant]
-    B --> C[Chọn Bounded Context]
-    C --> D[Thiết kế ACL và contract]
+    A[Survey legacy] --> B[Explore domain and invariants]
+    B --> C[Select Bounded Context]
+    C --> D[Design ACL and contracts]
     D --> E[Characterization + domain tests]
     E --> F[Bulk load + CDC]
-    F --> G[Shadow / dual read]
-    G --> H[Canary với ownership rõ]
-    H --> I{Chỉ số và reconciliation đạt?}
-    I -->|Không| J[Stop / recover / investigate]
+    F --> G[Shadow / dual reads]
+    G --> H[Canary with clear ownership]
+    H --> I{Metrics and reconciliation pass?}
+    I -->|No| J[Stop / recover / investigate]
     J --> G
-    I -->|Có| K[Expand cutover]
+    I -->|Yes| K[Expand cutover]
     K --> L[Hypercare]
     L --> M[Retire legacy capability]
 ~~~
 
-## 18. Checklist trước cutover
+## 18. Pre-Cutover Checklist
 
-- [ ] Capability và Bounded Context đã được xác định bằng quy tắc nghiệp vụ.
-- [ ] Ubiquitous Language và invariant đã được chuyên gia xác nhận.
-- [ ] Context Map thể hiện rõ các quan hệ tích hợp.
-- [ ] ACL có port, adapter và translator theo hợp đồng.
-- [ ] Mapping trạng thái, mã lỗi, đơn vị và tiền tệ đã được kiểm chứng.
-- [ ] Mã không biết và payload không hợp lệ có cách xử lý an toàn.
-- [ ] Có một writer có thẩm quyền cho từng dữ liệu trong từng cohort.
-- [ ] Không còn dual write tùy tiện.
-- [ ] Bulk load, CDC, checkpoint và idempotency đã được diễn tập.
-- [ ] Reconciliation kiểm tra số lượng, tổng tiền, trạng thái và quan hệ.
-- [ ] Shadow traffic không tạo side effect trùng.
-- [ ] Consumer, batch, admin tool và integration cũ đã được kiểm kê.
-- [ ] Có fencing để writer cũ không thể tiếp tục ghi sau cutover.
-- [ ] Routing và feature flag có thể chuyển theo cohort.
-- [ ] Rollback trigger và người có quyền quyết định đã rõ.
-- [ ] Có phương án reverse sync hoặc forward recovery cho write mới.
-- [ ] Backup/restore, monitoring, alert và hypercare đã sẵn sàng.
-- [ ] Điều kiện retire legacy được xác định và có người chịu trách nhiệm.
+- [ ] Capability and Bounded Context defined by business rules.
+- [ ] Ubiquitous Language and invariants confirmed by experts.
+- [ ] Context Map clearly shows integration relationships.
+- [ ] ACL has ports, adapters, and translators matching contracts.
+- [ ] Status, error code, unit, and currency mappings verified.
+- [ ] Unknown codes and invalid payloads handled safely.
+- [ ] Single authoritative writer exists per data set in each cohort.
+- [ ] No arbitrary dual writes remain.
+- [ ] Bulk load, CDC, checkpoints, and idempotency rehearsed.
+- [ ] Reconciliation checks counts, monetary totals, states, and relationships.
+- [ ] Shadow traffic causes no duplicate side effects.
+- [ ] Legacy consumers, batches, admin tools, and integrations inventoried.
+- [ ] Fencing prevents old writers from continuing to write after cutover.
+- [ ] Routing and feature flags switchable by cohort.
+- [ ] Rollback triggers and decision authority defined.
+- [ ] Reverse sync or forward recovery planned for new writes.
+- [ ] Backup/restore, monitoring, alerts, and hypercare ready.
+- [ ] Legacy retirement conditions defined with accountable owners.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao di trú DDD cần xác định Bounded Context thay vì tách service theo module legacy?
-2. Strangler Fig giúp giảm rủi ro thay thế hệ thống theo từng phần như thế nào?
-3. ACL bảo vệ domain model mới khỏi những loại phụ thuộc legacy nào?
-4. Translator khác mapper đơn giản ở điểm nào?
-5. Làm sao xử lý một mã trạng thái legacy có nhiều ý nghĩa tùy quy trình?
-6. Vì sao mỗi dữ liệu cần một writer có thẩm quyền trong giai đoạn chuyển tiếp?
-7. Dual write có thể gây ra những trạng thái lỗi nào?
-8. Bulk load kết hợp CDC giải quyết vấn đề thay đổi phát sinh trong lúc di trú ra sao?
-9. Vì sao migration job cần checkpoint, idempotency và mapping ID?
-10. Shadow traffic khác canary write như thế nào?
-11. Expand–Migrate–Contract giúp duy trì tương thích ra sao?
-12. Những gì cần được kiểm tra trước cutover?
-13. Vì sao rollback sau khi hệ thống mới đã nhận write không đơn giản là đổi route?
-14. Khi nào cần forward recovery hoặc compensation?
-15. Khi nào có thể retire ACL và capability legacy?
+1. Why must DDD migration define Bounded Contexts instead of splitting services along legacy modules?
+2. How does Strangler Fig reduce risk when replacing a system piece by piece?
+3. Which types of legacy coupling does an ACL protect the new domain model from?
+4. How does a Translator differ from a simple mapper?
+5. How do you handle a legacy status code that has multiple meanings depending on workflow?
+6. Why does each data set need a single authoritative writer during transition?
+7. What failure states can dual writes cause?
+8. How does combining bulk load with CDC solve the problem of changes occurring during migration?
+9. Why do migration jobs need checkpoints, idempotency, and ID mappings?
+10. How does shadow traffic differ from canary writes?
+11. How does Expand–Migrate–Contract preserve compatibility?
+12. What must be verified before cutover?
+13. Why is rollback after the new system accepts writes not simply switching the route?
+14. When are forward recovery or compensation needed?
+15. When can the ACL and legacy capability be retired?
 
-## Kết luận
+## Conclusion
 
-Di trú hệ thống cũ theo DDD là quá trình chuyển dần quyền sở hữu nghiệp vụ và dữ liệu sang những Bounded Context có mô hình rõ ràng. Strangler Fig cho phép thay thế theo từng capability; ACL dịch thuật ngữ, trạng thái, dữ liệu và lỗi để bảo vệ mô hình mới trong thời gian hai hệ thống cùng tồn tại. Ownership, migration data, CDC, idempotency, reconciliation và cutover phải được thiết kế như một phần của thay đổi, không phải công việc phụ sau khi code đã xong.
+Migrating a legacy system with DDD is a process of gradually transferring business and data ownership into Bounded Contexts with clear models. Strangler Fig enables capability-by-capability replacement; ACLs translate terms, states, data, and errors to protect the new model while both systems coexist. Ownership, data migration, CDC, idempotency, reconciliation, and cutover must be designed as integral parts of the change, not an afterthought once coding is done.
 
-Hãy bắt đầu từ ranh giới nghiệp vụ và một lát cắt có thể kiểm chứng. Giữ một nguồn ghi có thẩm quyền cho mỗi dữ liệu, chuyển đổi hợp đồng qua ACL, đo chênh lệch và chuẩn bị cách phục hồi trước khi mở rộng lưu lượng. Khi một capability mới đã tự sở hữu quy tắc, dữ liệu và consumer, phần legacy tương ứng mới thực sự có thể được retire an toàn.
+Start from business boundaries and a verifiable slice. Keep a single authoritative writer per data set, translate contracts via ACL, measure drift, and prepare recovery paths before expanding traffic. Only when a new capability owns its rules, data, and consumers can the corresponding legacy part truly be retired safely.

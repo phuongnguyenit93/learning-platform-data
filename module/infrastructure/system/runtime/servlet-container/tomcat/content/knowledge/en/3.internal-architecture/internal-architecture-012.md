@@ -1,18 +1,18 @@
-# Đồ thị thành phần và đường đi của một request
+# Component Graph and Request Path
 
-Apache Tomcat có thể được hiểu như một đồ thị gồm hai phần gắn chặt với nhau: **đồ thị cấu hình container** xác định máy chủ, dịch vụ, connector và ứng dụng web; **đường đi lúc chạy** mô tả cách một request đi từ kết nối mạng qua Coyote, được ánh xạ vào cây Catalina, chạy qua Valve, Filter và Servlet, rồi trở thành response gửi về máy khách.
+Apache Tomcat can be understood as a graph consisting of two tightly linked views: the **container configuration graph**, which defines the server, services, connectors, and web applications; and the **runtime path**, which describes how a request travels from a network connection through Coyote, gets mapped into the Catalina tree, passes through Valves, Filters, and Servlets, and returns as a response to the client.
 
-Phân biệt hai phần này giúp đọc cấu hình Tomcat và lần theo một request khi xử lý sự cố. Các thành phần không hoạt động độc lập: Coyote đảm nhiệm giao tiếp và giao thức, Catalina điều phối mô hình Servlet, còn Jasper tham gia khi request được định tuyến đến JSP.
+Distinguishing these two views helps when reading Tomcat configurations and tracing a request during troubleshooting. Components do not operate in isolation: Coyote handles communication and protocols, Catalina coordinates the Servlet model, and Jasper participates when requests are routed to JSPs.
 
-## 1. Hai góc nhìn về kiến trúc Tomcat
+## 1. Two Perspectives on Tomcat Architecture
 
-### 1.1. Đồ thị cấu hình
+### 1.1. Configuration graph
 
-Ở mức cấu hình, các thành phần chính có quan hệ phân cấp như sau:
+At the configuration level, core components have the following hierarchical relationships:
 
 ~~~mermaid
 flowchart TB
-    Server["Server<br/>Tiến trình Tomcat"]
+    Server["Server<br/>Tomcat Process"]
     ServiceA["Service"]
     ConnectorA["Connector HTTP"]
     ConnectorB["Connector HTTPS"]
@@ -36,21 +36,21 @@ flowchart TB
     ContextB --> WrapperB
 ~~~
 
-Các quan hệ quan trọng:
+Key relationships:
 
-- **Server** là đối tượng cấp cao nhất của một instance Tomcat. Nó chứa một hoặc nhiều Service và điều phối vòng đời máy chủ.
-- **Service** nhóm một Engine với một hoặc nhiều Connector. Một Service là đơn vị kết nối giữa đầu vào mạng và servlet engine.
-- **Connector** mở cổng, xử lý giao thức và tiếp nhận request. Một Service có thể có nhiều Connector, chẳng hạn HTTP và HTTPS.
-- **Engine** nhận request từ các Connector thuộc Service và định tuyến theo mô hình virtual host.
-- **Host** đại diện cho một máy chủ ảo, thường tương ứng với một hostname.
-- **Context** đại diện cho một ứng dụng web đã triển khai.
-- **Wrapper** đại diện cho một servlet cụ thể trong ứng dụng.
+- **Server** is the top-level object of a Tomcat instance. It contains one or more Services and coordinates server lifecycle.
+- **Service** groups one Engine with one or more Connectors. A Service is the unit linking network inputs to the servlet engine.
+- **Connector** opens ports, handles protocols, and accepts requests. A Service can have multiple Connectors, such as HTTP and HTTPS.
+- **Engine** receives requests from the Service's Connectors and routes according to the virtual host model.
+- **Host** represents a virtual host, typically corresponding to a hostname.
+- **Context** represents a deployed web application.
+- **Wrapper** represents a specific servlet inside the application.
 
-Đây là cây container mà Catalina quản lý. Connector thuộc phần giao tiếp Coyote và được gắn với Service; Connector không phải con của Engine trong cây container.
+This is the container tree managed by Catalina. Connectors belong to the Coyote communication side and are attached to Service; a Connector is not a child of Engine in the container tree.
 
-### 1.2. Đường đi lúc chạy
+### 1.2. Runtime path
 
-Khi máy khách gửi request, luồng xử lý khái quát là:
+When a client sends a request, the high-level processing flow is:
 
 ~~~mermaid
 flowchart LR
@@ -76,28 +76,28 @@ flowchart LR
     Socket --> Client
 ~~~
 
-Sơ đồ này đã lược bỏ các nhánh như request lỗi, tài nguyên tĩnh, JSP, dispatch nội bộ và xử lý bất đồng bộ. Nó cho thấy hai chiều của một lần trao đổi: request đi từ mạng vào ứng dụng; response quay lại qua các tầng đã tham gia.
+This diagram omits branches such as error requests, static assets, JSPs, internal dispatches, and asynchronous processing. It illustrates the two directions of an exchange: the request moves from the network into the application; the response returns back through the participating layers.
 
-## 2. Các thành phần trong đồ thị
+## 2. Components in the Graph
 
-| Thành phần | Vị trí | Trách nhiệm chính |
+| Component | Location | Primary Responsibility |
 |---|---|---|
-| Server | Cấp máy chủ | Quản lý vòng đời instance Tomcat và các Service |
-| Service | Bên trong Server | Ghép một Engine với các Connector |
-| Connector | Đầu vào mạng của Service | Cổng, giao thức, TLS, kết nối và request/response ở mức Coyote |
-| ProtocolHandler | Bên trong Connector | Điều phối xử lý một giao thức như HTTP/1.1 |
-| Endpoint | Bên trong ProtocolHandler | Chấp nhận kết nối và thực hiện I/O |
-| Processor | Tầng Coyote | Phân tích request và tạo response theo giao thức |
-| CoyoteAdapter | Ranh giới Coyote/Catalina | Chuyển request/response sang mô hình Servlet của Catalina |
-| Mapper | Cơ chế định tuyến Catalina | Chọn Host, Context và Wrapper dựa trên thông tin request |
-| Engine, Host, Context, Wrapper | Cây container Catalina | Tổ chức định tuyến, pipeline và vòng đời ứng dụng/servlet |
-| Valve | Pipeline của container | Xử lý request/response ở phạm vi Engine, Host, Context hoặc Wrapper |
-| Filter | Ứng dụng web | Xử lý request/response theo filter mapping |
-| Servlet | Điểm thực thi ứng dụng | Thực hiện nghiệp vụ hoặc phục vụ tài nguyên |
+| Server | Server level | Manages lifecycle of the Tomcat instance and Services |
+| Service | Inside Server | Pairs one Engine with Connectors |
+| Connector | Network entry of Service | Ports, protocols, TLS, connections, and Coyote-level requests/responses |
+| ProtocolHandler | Inside Connector | Coordinates handling of a protocol such as HTTP/1.1 |
+| Endpoint | Inside ProtocolHandler | Accepts connections and performs I/O |
+| Processor | Coyote layer | Parses requests and builds responses per protocol |
+| CoyoteAdapter | Coyote/Catalina boundary | Converts requests/responses to Catalina's Servlet model |
+| Mapper | Catalina routing mechanism | Selects Host, Context, and Wrapper based on request info |
+| Engine, Host, Context, Wrapper | Catalina container tree | Organizes routing, pipelines, and app/servlet lifecycle |
+| Valve | Container pipeline | Processes requests/responses at Engine, Host, Context, or Wrapper scope |
+| Filter | Web application | Processes requests/responses per filter mappings |
+| Servlet | Application execution point | Executes business logic or serves resources |
 
-### 2.1. Server và Service
+### 2.1. Server and Service
 
-Một cấu hình tối giản có thể có một Server, một Service, hai Connector và một Engine:
+A minimal configuration can have one Server, one Service, two Connectors, and one Engine:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -112,7 +112,7 @@ Một cấu hình tối giản có thể có một Server, một Service, hai Co
             port="8443"
             protocol="org.apache.coyote.http11.Http11NioProtocol"
             SSLEnabled="true">
-            <!-- Cấu hình SSL/TLS phù hợp với phiên bản Tomcat -->
+            <!-- SSL/TLS configuration appropriate for the Tomcat version -->
         </Connector>
 
         <Engine name="Catalina" defaultHost="localhost">
@@ -126,88 +126,88 @@ Một cấu hình tối giản có thể có một Server, một Service, hai Co
 </Server>
 ~~~
 
-Đoạn XML chỉ minh họa quan hệ cấu hình; connector HTTPS cần có cấu hình chứng thư và thuộc tính TLS phù hợp với phiên bản Tomcat đang dùng. Không nên sao chép phần TLS rút gọn này thành cấu hình production.
+The XML snippet only illustrates configuration relationships; an HTTPS connector requires certificate settings and TLS attributes appropriate for your Tomcat version. Do not copy this abbreviated TLS snippet into production configurations.
 
-**Server** quản lý Service. **Service** liên kết các Connector với một Engine. Khi một Connector tiếp nhận request, request được chuyển đến Engine thuộc Service đó. Nếu cần phục vụ nhiều hostname, một Engine có thể chứa nhiều Host.
+**Server** manages Services. **Service** links Connectors to an Engine. When a Connector accepts a request, the request is forwarded to the Engine belonging to that Service. To serve multiple hostnames, an Engine can contain multiple Hosts.
 
-### 2.2. Connector, Coyote và I/O
+### 2.2. Connector, Coyote, and I/O
 
-Connector là điểm cấu hình đầu vào mạng. Với HTTP/1.1, protocol handler thường là **Http11NioProtocol** hoặc một biến thể tương ứng. Protocol handler sử dụng Endpoint để quản lý socket và cơ chế I/O.
+Connector is the network entry configuration point. For HTTP/1.1, the protocol handler is typically **Http11NioProtocol** or a corresponding variant. The protocol handler uses an Endpoint to manage sockets and the I/O mechanism.
 
-Với NIO, có thể hình dung một số vai trò như sau:
+With NIO, several roles can be pictured as follows:
 
-- **Acceptor** chấp nhận kết nối TCP mới.
-- **Poller** theo dõi sự kiện I/O trên các socket đã đăng ký.
-- **SocketProcessor** đưa công việc xử lý socket vào cơ chế thực thi phù hợp.
-- **Processor** phân tích dữ liệu HTTP và quản lý trạng thái trao đổi giao thức.
-- **CoyoteAdapter** chuyển request/response Coyote sang các đối tượng Catalina.
+- **Acceptor** accepts new TCP connections.
+- **Poller** monitors I/O events on registered sockets.
+- **SocketProcessor** feeds socket-processing work into the appropriate execution mechanism.
+- **Processor** parses HTTP data and manages protocol exchange state.
+- **CoyoteAdapter** translates Coyote requests/responses to Catalina objects.
 
-Tên lớp và cách phối hợp chi tiết thay đổi theo protocol handler, cơ chế I/O và phiên bản Tomcat. Điểm cần nhớ là một kết nối TCP không đồng nghĩa với một servlet hay một thread duy nhất. Với keep-alive, một kết nối HTTP/1.1 có thể mang nhiều request theo thời gian; với HTTP/2, nhiều stream có thể được ghép kênh trên một kết nối.
+Class names and exact coordination details vary by protocol handler, I/O mechanism, and Tomcat version. Remember that a TCP connection does not equate to a single servlet or a single thread. With keep-alive, one HTTP/1.1 connection can carry multiple requests over time; with HTTP/2, multiple streams can be multiplexed on one connection.
 
-### 2.3. CoyoteAdapter là ranh giới giữa giao thức và Servlet
+### 2.3. CoyoteAdapter as the boundary between protocol and Servlet
 
-Coyote làm việc với cấu trúc request/response ở tầng giao thức. Ứng dụng Servlet lại làm việc với **HttpServletRequest** và **HttpServletResponse**. CoyoteAdapter nối hai mô hình đó.
+Coyote works with protocol-layer request/response structures. Servlet applications work with **HttpServletRequest** and **HttpServletResponse**. `CoyoteAdapter` bridges those two models.
 
-Ở mức khái niệm, adapter thực hiện các việc:
+Conceptually, the adapter performs these tasks:
 
-1. Nhận request/response đã được protocol processor phân tích.
-2. Tạo hoặc chuẩn bị đối tượng request/response mà Catalina sử dụng.
-3. Chuẩn hóa và kiểm tra các thông tin cần thiết để định tuyến.
-4. Gọi cơ chế Mapper để tìm container đích.
-5. Chuyển request vào pipeline của Engine.
-6. Nhận kết quả xử lý và phối hợp trả response về Coyote.
+1. Receives the request/response parsed by the protocol processor.
+2. Creates or prepares the request/response objects used by Catalina.
+3. Normalizes and validates information needed for routing.
+4. Invokes the Mapper mechanism to find target containers.
+5. Passes the request into the Engine's pipeline.
+6. Receives the processing result and coordinates returning the response to Coyote.
 
-Vì vậy, lỗi phân tích HTTP và lỗi ánh xạ URL thuộc những đoạn khác nhau của đường đi, dù chúng đều xuất hiện trong một request.
+Thus, HTTP parsing errors and URL mapping errors belong to different segments of the path, even though both occur within the same request.
 
-## 3. Mapper chọn Host, Context và Wrapper
+## 3. Mapper Selects Host, Context, and Wrapper
 
-Mapper là cơ chế định tuyến của Catalina. Nó dùng thông tin máy chủ và đường dẫn request để xác định các container cần xử lý. Trong luồng thông thường, việc ánh xạ được thực hiện trước khi request đi qua pipeline của Engine.
+Mapper is Catalina's routing mechanism. It uses server info and request path to determine which containers must process the request. In normal flow, mapping runs before the request traverses the Engine pipeline.
 
-### 3.1. Chọn Host
+### 3.1. Selecting Host
 
-Tomcat thường dùng hostname trong HTTP **Host** header để chọn virtual host. Với HTTP/2, thông tin authority tương ứng được truyền trong pseudo-header **:authority**.
+Tomcat usually uses the hostname in the HTTP **Host** header to select a virtual host. For HTTP/2, the corresponding authority info is carried in the **:authority** pseudo-header.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /shop/api/orders/42 HTTP/1.1
 Host: shop.example.com
 ~~~
 
-Nếu Engine có Host tên **shop.example.com**, request có thể được đưa đến Host đó. Nếu không tìm thấy Host phù hợp, Engine có thể dùng **defaultHost** đã cấu hình. Việc lựa chọn Host chịu ảnh hưởng bởi cấu hình Host/Alias và cách request đến Tomcat, đặc biệt khi có reverse proxy phía trước.
+If Engine has a Host named **shop.example.com**, the request can be routed to that Host. If no matching Host is found, Engine can use the configured **defaultHost**. Host selection is affected by Host/Alias settings and how requests arrive at Tomcat, especially when a reverse proxy sits in front.
 
-DNS và TLS SNI có vai trò ở những giai đoạn khác:
+DNS and TLS SNI play roles at other stages:
 
-- DNS giúp máy khách tìm địa chỉ IP để kết nối.
-- TLS SNI giúp máy chủ chọn cấu hình TLS/chứng thư phù hợp trong quá trình bắt tay TLS.
-- HTTP Host hoặc HTTP/2 **:authority** giúp ứng dụng máy chủ chọn virtual host ở tầng HTTP.
+- DNS helps the client find the IP address to connect to.
+- TLS SNI helps the server pick the matching TLS/certificate configuration during the TLS handshake.
+- HTTP Host or HTTP/2 **:authority** helps the application server select the virtual host at the HTTP layer.
 
-Ba thông tin này liên quan đến tên miền nhưng không thay thế nhau.
+These three pieces of info relate to domain names but do not replace each other.
 
-### 3.2. Chọn Context
+### 3.2. Selecting Context
 
-Sau khi chọn Host, Mapper xác định Context dựa trên context path. Ví dụ, Host **shop.example.com** có ứng dụng với context path **/shop**.
+After selecting Host, Mapper determines Context based on the context path. For instance, Host **shop.example.com** has an application with context path **/shop**.
 
-Với request **/shop/api/orders/42**, phần **/shop** xác định ứng dụng. Phần đường dẫn còn lại được dùng để ánh xạ servlet bên trong Context.
+For request **/shop/api/orders/42**, the **/shop** portion identifies the application. The remaining path segment is used to map a servlet inside the Context.
 
-Context path rỗng thường đại diện cho ứng dụng gốc của Host. Context path phải khớp với cách ứng dụng được triển khai; WAR hoặc Context descriptor có thể ảnh hưởng tên Context mà Tomcat tạo.
+An empty context path normally represents the root application of the Host. The context path must match how the application is deployed; WARs or Context descriptors can affect the Context name Tomcat creates.
 
-### 3.3. Chọn Wrapper
+### 3.3. Selecting Wrapper
 
-Wrapper đại diện cho servlet đích. Catalina áp dụng quy tắc servlet mapping theo Servlet specification. Các dạng mapping phổ biến gồm:
+Wrapper represents the target servlet. Catalina applies servlet mapping rules according to the Servlet specification. Common mapping forms include:
 
-| Dạng mapping | Ví dụ | Ý nghĩa |
+| Mapping Form | Example | Meaning |
 |---|---|---|
-| Exact match | **/health** | Khớp chính xác đường dẫn |
-| Path mapping | '/api/*' | Khớp một nhánh đường dẫn |
-| Extension mapping | '*.jsp' | Khớp phần mở rộng |
-| Default mapping | **/** | Servlet mặc định của ứng dụng |
+| Exact match | **/health** | Matches the path exactly |
+| Path mapping | '/api/*' | Matches a path branch |
+| Extension mapping | '*.jsp' | Matches an extension |
+| Default mapping | **/** | Default servlet of the application |
 
-Khi có nhiều mapping có thể khớp, quy tắc ưu tiên của Servlet specification quyết định mapping được chọn. Thông thường, exact match được ưu tiên trước, tiếp đến là path mapping cụ thể nhất, extension mapping và cuối cùng là default mapping.
+When multiple mappings could match, the Servlet specification's precedence rules decide which mapping wins. Normally, exact match takes priority first, followed by the most specific path mapping, extension mapping, and finally default mapping.
 
-### 3.4. Ví dụ ánh xạ đầy đủ
+### 3.4. Complete mapping example
 
-Giả sử Tomcat có:
+Suppose Tomcat has:
 
 - Host: **shop.example.com**
 - Context path: **/shop**
@@ -222,9 +222,9 @@ Host: shop.example.com
 Accept: application/json
 ~~~
 
-Mapper xác định:
+Mapper resolves:
 
-| Thông tin | Giá trị |
+| Field | Value |
 |---|---|
 | Host | **shop.example.com** |
 | Context | **/shop** |
@@ -234,13 +234,13 @@ Mapper xác định:
 | Servlet path | **/api** |
 | Path info | **/orders/42** |
 
-Khi servlet chạy, ứng dụng có thể đọc các giá trị bằng **getContextPath()**, **getServletPath()** và **getPathInfo()**. Những giá trị này giúp controller hoặc servlet xác định phần đường dẫn mà nó cần xử lý.
+When the servlet runs, the application can read values via **getContextPath()**, **getServletPath()**, and **getPathInfo()**. These values help controllers or servlets determine which path segment they must process.
 
-## 4. Pipeline và Valve trong cây Catalina
+## 4. Pipeline and Valve in the Catalina Tree
 
-Sau khi Mapper xác định container đích, request được đưa vào pipeline của Engine. Mỗi cấp container có thể có Pipeline riêng và các Valve được liên kết theo thứ tự.
+Once Mapper identifies the target containers, the request enters the Engine's pipeline. Each container tier can have its own Pipeline with Valves linked in sequence.
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart TB
@@ -266,24 +266,24 @@ flowchart TB
     Filters --> Servlet
 ~~~
 
-Một Pipeline có các Valve tùy chỉnh và một basic Valve ở cuối. Basic Valve thực hiện bước chuyển tiếp đến container con hoặc thành phần thực thi tiếp theo. Các Valve tùy chỉnh có thể kiểm tra, bổ sung hoặc ghi nhận thông tin trước và sau khi gọi Valve tiếp theo.
+A Pipeline contains custom Valves and a basic Valve at the end. The basic Valve handles forwarding to the child container or the next execution component. Custom Valves can inspect, augment, or record info before and after invoking the next Valve.
 
-Ví dụ về phạm vi thường gặp:
+Examples of common scopes:
 
-- Engine Valve áp dụng cho request đi qua toàn bộ Engine.
-- Host Valve áp dụng cho một virtual host.
-- Context Valve áp dụng cho một ứng dụng web.
-- Wrapper Valve áp dụng cho servlet tương ứng.
+- Engine Valve applies to requests passing through the entire Engine.
+- Host Valve applies to a single virtual host.
+- Context Valve applies to a single web application.
+- Wrapper Valve applies to the corresponding servlet.
 
-**AccessLogValve** là ví dụ về Valve thường dùng để ghi nhận request. Các Valve như **RemoteIpValve** có thể diễn giải header do reverse proxy gửi để điều chỉnh thông tin client IP, scheme hoặc secure state theo cấu hình tin cậy.
+**AccessLogValve** is an example of a Valve commonly used to log requests. Valves like **RemoteIpValve** can interpret headers sent by a reverse proxy to adjust client IP, scheme, or secure state according to trusted configuration.
 
-Valve chạy ở tầng container Tomcat. Nó khác với Filter, vốn thuộc mô hình Servlet và cấu hình ở cấp ứng dụng web.
+Valves run at Tomcat's container layer. They differ from Filters, which belong to the Servlet model and are configured at the web application level.
 
-## 5. Filter Chain và Servlet
+## 5. Filter Chain and Servlet
 
-Sau khi request đến Wrapper, Tomcat chuẩn bị servlet đích và chuỗi Filter phù hợp. Filter cho phép ứng dụng thực hiện các xử lý chung trước và sau servlet, chẳng hạn xác thực, phân quyền, CORS, logging hoặc bổ sung correlation ID.
+After the request reaches Wrapper, Tomcat prepares the target servlet and the matching Filter chain. Filters enable the application to perform shared processing before and after the servlet, such as authentication, authorization, CORS, logging, or adding correlation IDs.
 
-Luồng đơn giản:
+Simplified flow:
 
 ~~~mermaid
 flowchart LR
@@ -297,17 +297,17 @@ flowchart LR
     F1 --> Valve
 ~~~
 
-Mỗi Filter có thể:
+Each Filter can:
 
-- Đọc thông tin request.
-- Từ chối request và tự tạo response.
-- Đặt attribute để thành phần sau sử dụng.
-- Gọi Filter tiếp theo bằng **chain.doFilter**.
-- Xử lý hoặc bổ sung response sau khi thành phần tiếp theo trả về.
+- Read request information.
+- Reject the request and generate a response itself.
+- Set attributes for downstream components to use.
+- Invoke the next Filter via **chain.doFilter**.
+- Process or augment the response after the downstream component returns.
 
-Nếu một Filter không gọi **chain.doFilter**, các Filter tiếp theo và servlet đích sẽ không được gọi trong nhánh xử lý đó. Đây là nguyên nhân thường gặp khi request bị chặn ở lớp xác thực hoặc kiểm tra quyền.
+If a Filter does not call **chain.doFilter**, subsequent Filters and the target servlet will not run in that branch. This is a common cause when requests are blocked at authentication or permission-check layers.
 
-Ví dụ một Filter ghi nhận thời gian xử lý:
+Example of a Filter recording processing time:
 
 ~~~java
 public class TimingFilter implements Filter {
@@ -322,58 +322,58 @@ public class TimingFilter implements Filter {
             chain.doFilter(request, response);
         } finally {
             long elapsedNanos = System.nanoTime() - started;
-            // Ghi elapsedNanos cùng request ID vào hệ thống logging.
+            // Log elapsedNanos along with request ID to the logging system.
         }
     }
 }
 ~~~
 
-Ví dụ này minh họa vị trí của Filter trong luồng xử lý. Trong ứng dụng thực tế, nên dùng logging framework và cơ chế correlation thống nhất thay vì ghi log trực tiếp bằng **System.out**.
+This example illustrates a Filter's position in the processing flow. In real applications, use a logging framework and unified correlation mechanism instead of logging directly with **System.out**.
 
-Servlet đích thường xử lý request qua phương thức **service**; với **HttpServlet**, phương thức này điều phối đến **doGet**, **doPost**, **doPut**, **doDelete** hoặc phương thức tương ứng theo HTTP method. Servlet có thể gọi service, repository hoặc các thành phần nghiệp vụ khác để tạo kết quả.
+The target servlet normally handles requests through its **service** method; with **HttpServlet**, this dispatches to **doGet**, **doPost**, **doPut**, **doDelete**, or the corresponding method for the HTTP verb. The servlet can invoke services, repositories, or other business components to produce results.
 
-## 6. Các nhánh xử lý đặc biệt
+## 6. Special Processing Branches
 
-Không phải mọi request đều đi đến một servlet nghiệp vụ giống nhau. Mapper và Servlet container có thể dẫn đến các nhánh khác.
+Not every request goes to the same kind of business servlet. Mapper and the Servlet container can route to other branches.
 
-### 6.1. Tài nguyên tĩnh
+### 6.1. Static resources
 
-Nếu URL được ánh xạ đến DefaultServlet, Tomcat có thể phục vụ tệp tĩnh từ tài nguyên của ứng dụng, ví dụ CSS, JavaScript, ảnh hoặc trang HTML. Khi đó request vẫn đi qua Connector, CoyoteAdapter, Mapper và pipeline Catalina; điểm khác biệt là servlet cuối cùng là DefaultServlet.
+If a URL maps to `DefaultServlet`, Tomcat can serve static files from application resources, such as CSS, JavaScript, images, or HTML pages. The request still traverses the Connector, `CoyoteAdapter`, Mapper, and Catalina pipelines; the difference is that the final servlet is `DefaultServlet`.
 
-### 6.2. JSP và Jasper
+### 6.2. JSP and Jasper
 
-Nếu request được ánh xạ đến **JspServlet**, Jasper đảm nhiệm việc dịch và biên dịch JSP thành servlet Java khi cần. Servlet được sinh ra vẫn chạy trong Catalina. Vì vậy, Jasper là nhánh xử lý của request trong servlet container chứ không phải một server riêng nằm ngoài đường đi HTTP.
+If a request maps to **JspServlet**, Jasper takes care of translating and compiling the JSP into a Java servlet as needed. The generated servlet still runs inside Catalina. Thus, Jasper is a request-processing branch within the servlet container rather than a separate server outside the HTTP path.
 
-### 6.3. Forward, Include và Error Dispatch
+### 6.3. Forward, Include, and Error Dispatch
 
-Một ứng dụng có thể điều hướng nội bộ bằng **RequestDispatcher**:
+An application can route internally using **RequestDispatcher**:
 
-- **forward** chuyển quyền xử lý sang tài nguyên khác trong cùng ứng dụng.
-- **include** đưa nội dung từ tài nguyên khác vào response hiện tại.
-- **ERROR** dispatch được sử dụng khi container chuyển đến error page theo cấu hình.
+- **forward** transfers processing control to another resource in the same application.
+- **include** inserts output from another resource into the current response.
+- **ERROR** dispatch is used when the container transitions to a configured error page.
 
-Đây là các kiểu dispatch trong cùng mô hình Servlet. Chúng có thể kích hoạt Filter tùy theo dispatcher type được khai báo trong filter mapping. Request nội bộ không cần tạo một kết nối TCP mới từ trình duyệt.
+These are dispatch types within the same Servlet model. They can trigger Filters depending on the dispatcher types declared in filter mappings. Internal dispatches do not require opening a new TCP connection from the browser.
 
 ### 6.4. Async Servlet
 
-Với Servlet asynchronous processing, ứng dụng có thể gọi **request.startAsync()** để kéo dài vòng đời request vượt ra ngoài lần gọi servlet ban đầu. Servlet và các Filter tham gia chuỗi xử lý phải cho phép async; nếu không, lời gọi này có thể bị từ chối. Thread xử lý ban đầu có thể được trả về pool trong khi tác vụ nền tiếp tục chạy. Khi hoàn tất, ứng dụng có thể ghi response hoặc yêu cầu dispatch lại.
+With Servlet asynchronous processing, an application can call **request.startAsync()** to extend a request's lifetime beyond the initial servlet invocation. The servlet and participating Filters must enable async; otherwise, the call can be rejected. The initial processing thread can return to the pool while background work continues. When complete, the application can write the response or request another dispatch.
 
-Do đó, không nên giả định một request luôn chiếm một worker thread từ đầu đến cuối. Khi điều tra timeout hoặc thread pool, cần xem cả thời gian xử lý đồng bộ, thời gian chờ bất đồng bộ và các tác vụ nền.
+Therefore, do not assume a request always holds one worker thread from start to finish. When investigating timeouts or thread pools, inspect synchronous processing time, async wait time, and background tasks.
 
-## 7. Response đi ngược qua các tầng
+## 7. Response Returning Through the Layers
 
-Khi Servlet tạo kết quả, response quay lại qua các lớp đã tham gia:
+Once the Servlet produces a result, the response travels back through the participating layers:
 
-1. Servlet ghi status, header và body vào **HttpServletResponse**.
-2. Các Filter đã gọi **chain.doFilter** có thể tiếp tục xử lý response sau khi servlet trả về.
-3. Wrapper, Context, Host và Engine pipeline hoàn tất các Valve theo chiều quay lui của lời gọi.
-4. Catalina trả kết quả qua CoyoteAdapter.
-5. Coyote Processor mã hóa response theo giao thức đang dùng.
-6. Endpoint ghi dữ liệu lên socket; máy khách nhận status, header và body.
+1. Servlet writes status, headers, and body to **HttpServletResponse**.
+2. Filters that called **chain.doFilter** can continue processing the response after the servlet returns.
+3. Wrapper, Context, Host, and Engine pipelines finish Valves on the unwinding call stack.
+4. Catalina returns the result through `CoyoteAdapter`.
+5. Coyote Processor encodes the response according to the active protocol.
+6. Endpoint writes bytes onto the socket; the client receives status, headers, and body.
 
-Response có thể được buffer. Khi buffer đầy, ứng dụng flush hoặc response được commit, status và header thường không còn có thể thay đổi. Vì vậy, lỗi kiểu **response already committed** thường xuất hiện khi mã ứng dụng cố sửa header hoặc chuyển hướng sau khi body đã được gửi.
+Responses can be buffered. Once the buffer fills, the application flushes, or the response commits, status and headers can typically no longer be modified. Consequently, **response already committed** errors usually occur when application code tries to change headers or redirect after body bytes have already been sent.
 
-Sơ đồ hai chiều:
+Bidirectional diagram:
 
 ~~~mermaid
 sequenceDiagram
@@ -399,46 +399,46 @@ sequenceDiagram
     C-->>B: HTTP response bytes
 ~~~
 
-Thứ tự trong sơ đồ là luồng khái niệm cho một request thông thường. Async, error dispatch, include/forward và streaming có thể làm vòng đời hoặc thứ tự callback phức tạp hơn.
+The order in the diagram reflects the conceptual flow for a typical request. Async, error dispatches, include/forward, and streaming can make lifecycle or callback ordering more complex.
 
-## 8. Thread, connection và request không phải một khái niệm
+## 8. Thread, Connection, and Request Are Not the Same Concept
 
-Khi vận hành Tomcat, cần phân biệt ba đối tượng:
+When operating Tomcat, distinguish three entities:
 
-- **Connection** là kết nối mạng giữa client và connector. Một connection có thể tồn tại lâu hơn một request.
-- **Request** là một lần trao đổi HTTP logic. HTTP/1.1 keep-alive cho phép tái sử dụng connection; HTTP/2 có thể mang nhiều request stream trên cùng connection.
-- **Thread** là đơn vị thực thi công việc. Tomcat dùng cơ chế I/O và executor để xử lý kết nối/request; một request không nhất thiết sở hữu một thread trong toàn bộ vòng đời.
+- **Connection** is the network connection between client and connector. A connection can outlive a single request.
+- **Request** is a logical HTTP exchange. HTTP/1.1 keep-alive allows reusing a connection; HTTP/2 can carry multiple request streams on the same connection.
+- **Thread** is an execution unit. Tomcat uses I/O mechanisms and executors to process connections/requests; a request does not necessarily own a thread for its entire lifetime.
 
-Với connector NIO, Poller có thể theo dõi sự kiện socket mà không cần một thread chờ riêng cho mỗi kết nối. Khi dữ liệu sẵn sàng, công việc xử lý được đưa đến executor hoặc cơ chế thực thi tương ứng. Cấu hình **maxThreads**, **maxConnections**, **acceptCount** và giới hạn connector ảnh hưởng các điểm khác nhau của năng lực tiếp nhận và xử lý.
+With an NIO connector, Poller can monitor socket events without dedicating a waiting thread per connection. When data is ready, processing work is handed to the executor or matching execution mechanism. **maxThreads**, **maxConnections**, **acceptCount**, and connector limits affect different points of acceptance and processing capacity.
 
-| Tham số/khái niệm | Ảnh hưởng |
+| Parameter/Concept | Impact |
 |---|---|
-| **maxConnections** | Số kết nối đồng thời mà connector quản lý theo cấu hình |
-| **maxThreads** | Số thread xử lý tối đa trong executor/pool liên quan |
-| **acceptCount** | Độ dài hàng đợi kết nối chờ khi các request-processing thread đều bận; kết nối mới có thể bị từ chối khi hàng đợi đầy |
-| Keep-alive | Tái sử dụng connection cho nhiều request HTTP/1.1 |
-| HTTP/2 streams | Nhiều luồng request logic cùng chia sẻ một connection |
-| Servlet async | Cho phép tách thời gian chờ/tác vụ nền khỏi thread xử lý ban đầu |
+| **maxConnections** | Number of concurrent connections managed by the connector per configuration |
+| **maxThreads** | Maximum processing threads in the associated executor/pool |
+| **acceptCount** | Length of the waiting connection queue when request-processing threads are all busy; new connections can be refused when full |
+| Keep-alive | Reuses a connection for multiple HTTP/1.1 requests |
+| HTTP/2 streams | Multiple logical request streams share one connection |
+| Servlet async | Decouples wait time/background work from the initial processing thread |
 
-Các tham số trên có quan hệ với nhau nhưng không thể thay thế nhau. Tăng **maxThreads** không tự động giải quyết giới hạn database pool, CPU, lock hoặc độ trễ từ dịch vụ phụ thuộc. Cần đối chiếu thread usage, connection count, request latency và tài nguyên downstream.
+These parameters relate to one another but cannot substitute for each other. Increasing **maxThreads** does not automatically solve database pool limits, CPU limits, locks, or latency from dependent services. Correlate thread usage, connection count, request latency, and downstream resources.
 
-## 9. Session và thông tin request trong đường đi
+## 9. Session and Request Metadata Along the Path
 
-Session là trạng thái phía máy chủ gắn với một ứng dụng web. Trình duyệt thường gửi session ID qua cookie như **JSESSIONID**; cookie đi cùng request HTTP, còn việc tìm hoặc tạo session được thực hiện ở tầng Catalina thông qua session Manager của Context.
+A session is server-side state tied to a web application. Browsers usually send a session ID via a cookie like **JSESSIONID**; the cookie travels with the HTTP request, while looking up or creating the session happens at the Catalina layer via the Context's session Manager.
 
-Trong luồng xử lý:
+In the processing flow:
 
-1. Coyote tiếp nhận HTTP request và các header, trong đó có header Cookie.
-2. Catalina xây dựng request cho ứng dụng và truy cập session theo cơ chế của container.
-3. Ứng dụng đọc hoặc cập nhật dữ liệu trong **HttpSession**.
-4. Response có thể gửi lại cookie hoặc thuộc tính session cần thiết.
-5. Coyote gửi header và body qua giao thức HTTP.
+1. Coyote receives the HTTP request and headers, including the `Cookie` header.
+2. Catalina constructs the request for the application and accesses the session per container mechanisms.
+3. The application reads or updates data in **HttpSession**.
+4. The response may send back cookies or necessary session attributes.
+5. Coyote transmits headers and body via the HTTP protocol.
 
-Khi request đi qua reverse proxy, thông tin địa chỉ client, scheme và host có thể bị thay đổi hoặc được truyền trong các header như **Forwarded** hay 'X-Forwarded-*'. Tomcat chỉ nên tin các header này khi proxy và Valve xử lý forwarded header được cấu hình đúng, giới hạn rõ proxy đáng tin cậy. Cấu hình sai có thể làm log ghi IP sai, redirect sang HTTP thay vì HTTPS hoặc tạo URL tuyệt đối không đúng.
+When requests pass through a reverse proxy, client address, scheme, and host information can be altered or passed in headers such as **Forwarded** or 'X-Forwarded-*'. Tomcat should only trust these headers when proxies and forwarded-header Valves are properly configured, explicitly restricting trusted proxies. Misconfiguration can cause logs to record wrong IPs, redirects to HTTP instead of HTTPS, or malformed absolute URLs.
 
-## 10. Ví dụ lần theo request trong production
+## 10. Example Tracing a Request in Production
 
-Giả sử người dùng truy cập:
+Suppose a user accesses:
 
 ~~~http
 GET /shop/api/orders/42 HTTP/1.1
@@ -447,66 +447,65 @@ Cookie: JSESSIONID=abc123
 Accept: application/json
 ~~~
 
-Tomcat có Service tên **Catalina**, Connector HTTPS trên cổng 8443 và Engine tên **Catalina**. Engine có Host **shop.example.com**; Host này chứa ứng dụng **/shop**, trong đó servlet **OrderServlet** được ánh xạ với '/api/*'.
+Tomcat has a Service named **Catalina**, an HTTPS Connector on port 8443, and an Engine named **Catalina**. Engine has Host **shop.example.com**; this Host contains application **/shop**, in which servlet **OrderServlet** is mapped to '/api/*'.
 
-Đường đi:
+The path:
 
-1. **Kết nối:** máy khách thiết lập TCP và TLS đến Connector. TLS được thương lượng trước khi request HTTP được xử lý.
-2. **Giao thức:** Coyote nhận dữ liệu HTTP, phân tích method, URI và header; Catalina cung cấp cookie đã nhận cho ứng dụng qua request API.
-3. **Chuyển đổi:** CoyoteAdapter tạo request/response tương ứng cho Catalina.
-4. **Ánh xạ:** Mapper chọn Host **shop.example.com**, Context **/shop** và Wrapper **OrderServlet**.
-5. **Pipeline:** Engine, Host, Context và Wrapper pipeline lần lượt chạy các Valve đã cấu hình.
-6. **Filter:** Filter xác thực đọc session hoặc token; Filter phân quyền kiểm tra quyền truy cập order; Filter logging ghi request ID.
-7. **Servlet:** **OrderServlet** đọc path info **/orders/42**, gọi tầng nghiệp vụ và tạo JSON response.
-8. **Trả kết quả:** Filter hậu xử lý, Valve hoàn tất, adapter trả response cho Coyote, Connector gửi status/header/body về client.
+1. **Connection:** the client establishes TCP and TLS to the Connector. TLS is negotiated before the HTTP request is processed.
+2. **Protocol:** Coyote receives HTTP data and parses method, URI, and headers; Catalina exposes received cookies to the application via the request API.
+3. **Conversion:** `CoyoteAdapter` creates corresponding requests/responses for Catalina.
+4. **Mapping:** Mapper selects Host **shop.example.com**, Context **/shop**, and Wrapper **OrderServlet**.
+5. **Pipeline:** Engine, Host, Context, and Wrapper pipelines run configured Valves in turn.
+6. **Filter:** Authentication Filter reads the session or token; Authorization Filter checks order access permissions; Logging Filter records the request ID.
+7. **Servlet:** **OrderServlet** reads path info **/orders/42**, calls the business layer, and builds a JSON response.
+8. **Returning result:** Filters run post-processing, Valves finish, adapter passes response to Coyote, and Connector writes status/headers/body back to the client.
 
-Bảng dưới đây giúp khoanh vùng nếu cùng request gặp lỗi:
+The table below helps isolate faults if the same request fails:
 
-| Dấu hiệu | Thành phần cần kiểm tra trước |
+| Symptom | Component to Check First |
 |---|---|
-| Không mở được TCP connection | Listener, cổng, firewall, Endpoint và Connector |
-| TLS handshake thất bại | TLS cấu hình trên Connector, chứng thư và SNI |
-| HTTP 400 do request không hợp lệ | Coyote protocol parser và giới hạn header/request |
-| Host không được chọn như mong muốn | Host/Alias, defaultHost, Host header và reverse proxy |
-| 404 dù ứng dụng đã chạy | Context path, deployment name và servlet mapping |
-| Request dừng trước Servlet | Valve, Filter, authentication/authorization |
-| Servlet không được khởi tạo | Wrapper, class loading và lỗi khởi động ứng dụng |
-| Session không được tìm thấy | Cookie, Context Manager, session timeout và ứng dụng |
-| Response 500 | Exception trong Filter/Servlet, error page và log ứng dụng |
-| Response chậm dù CPU thấp | Thread pool, database pool, downstream call và tác vụ async |
+| Cannot open TCP connection | Listener, port, firewall, Endpoint, and Connector |
+| TLS handshake fails | TLS config on Connector, certificates, and SNI |
+| HTTP 400 from invalid request | Coyote protocol parser and header/request limits |
+| Unexpected Host selected | Host/Alias, `defaultHost`, Host header, and reverse proxy |
+| 404 despite running application | Context path, deployment name, and servlet mapping |
+| Request stops before Servlet | Valves, Filters, authentication/authorization |
+| Servlet fails to initialize | Wrapper, class loading, and application startup errors |
+| Session not found | Cookies, Context Manager, session timeout, and application |
+| 500 Response | Exception in Filter/Servlet, error page, and application logs |
+| Slow response despite low CPU | Thread pool, database pool, downstream calls, and async tasks |
 
-## 11. Cách quan sát đường đi của request
+## 11. How to Observe the Request Path
 
-Không có một log duy nhất thể hiện toàn bộ đồ thị. Nên kết hợp log ở các ranh giới:
+No single log captures the entire graph. Combine logs at the boundaries:
 
-- **Access log qua AccessLogValve:** ghi method, URI, status, thời gian xử lý và thông tin client theo cấu hình.
-- **Application log:** ghi request ID, user/context phù hợp, servlet/controller và lỗi nghiệp vụ.
-- **Metrics:** theo dõi active threads, current/max connections, request count, error rate, latency và pool usage.
-- **Thread dump:** hữu ích khi nghi ngờ thread bị block, deadlock hoặc cạn worker.
-- **Network/TLS diagnostics:** kiểm tra listener, handshake, proxy và giao thức khi request chưa đến ứng dụng.
+- **Access log via AccessLogValve:** logs method, URI, status, processing time, and client info as configured.
+- **Application log:** logs request ID, relevant user/context, servlet/controller, and business errors.
+- **Metrics:** track active threads, current/max connections, request count, error rate, latency, and pool usage.
+- **Thread dump:** helpful when suspecting blocked threads, deadlocks, or worker exhaustion.
+- **Network/TLS diagnostics:** check listeners, handshakes, proxies, and protocols when requests never reach the application.
 
-Một request ID nên được tạo hoặc tiếp nhận tại ranh giới tin cậy, truyền xuyên qua Filter và các lời gọi downstream, rồi xuất hiện trong log. Khi dùng reverse proxy, cần xác định rõ header request ID nào được tin cậy và tránh để client tùy ý giả mạo danh tính truy vết.
+A request ID should be generated or accepted at a trusted boundary, propagated through Filters and downstream calls, and appear in logs. When using a reverse proxy, define clearly which request ID header is trusted and prevent clients from arbitrarily spoofing trace identities.
 
-Khi điều tra, hãy lần theo thứ tự từ ngoài vào trong: kết nối và giao thức, adapter và mapping, pipeline, filter, servlet, dependency, rồi quay lại response. Cách này giúp xác định request đã dừng ở ranh giới nào.
+When investigating, trace from outside in: connection and protocol, adapter and mapping, pipeline, filters, servlet, dependencies, and then back out through the response. This pinpoints which boundary stopped the request.
 
-## 12. Ghi nhớ đồ thị và đường đi
+## 12. Remembering the Graph and the Path
 
-Có thể nhớ kiến trúc Tomcat qua hai chuỗi:
+Tomcat's architecture can be remembered via two chains:
 
-**Cây cấu hình:**
+**Configuration tree:**
 
 **Server → Service → Engine → Host → Context → Wrapper**
 
-Connector được Service nhóm cùng Engine; Connector là đầu vào mạng của Service.
+Connector is grouped with Engine by Service; Connector is the Service's network entry point.
 
-**Đường đi request:**
+**Request path:**
 
 **Connector/Coyote → CoyoteAdapter → Mapper → Engine/Host/Context/Wrapper Pipelines → Filter Chain → Servlet → Response**
 
-- Nếu lỗi xảy ra trước khi request vào Catalina, kiểm tra Connector, protocol handler, Endpoint và Coyote.
-- Nếu request vào Tomcat nhưng chọn sai ứng dụng hoặc servlet, kiểm tra Mapper, Host, Context và servlet mapping.
-- Nếu request đã đến container nhưng bị chặn hoặc xử lý sai, kiểm tra Valve, Filter, Servlet và các dependency.
-- Nếu ứng dụng đã tạo response nhưng client nhận sai hoặc không nhận được, kiểm tra commit/buffer, adapter, protocol handler, kết nối và reverse proxy.
+- If an error occurs before a request enters Catalina, inspect Connector, protocol handler, Endpoint, and Coyote.
+- If a request enters Tomcat yet picks the wrong application or servlet, inspect Mapper, Host, Context, and servlet mappings.
+- If a request reaches the container yet is blocked or mishandled, inspect Valves, Filters, Servlet, and dependencies.
+- If the application generated a response yet the client receives the wrong output or nothing, inspect commit/buffering, adapter, protocol handler, connections, and reverse proxy.
 
-Nắm được đồ thị cấu hình cùng đường đi hai chiều của request là nền tảng để đọc cấu hình Tomcat, thiết kế logging/monitoring và khoanh vùng sự cố production theo đúng thành phần chịu trách nhiệm.
-
+Mastering both the configuration graph and the bidirectional request path forms the foundation for reading Tomcat configurations, designing logging/monitoring, and isolating production incidents to the exact responsible component.

@@ -1,96 +1,96 @@
-# Đo hiệu quả cache và chi phí lưu dữ liệu không được truy cập trong Redis
+# Measuring Cache Effectiveness and the Cost of Unaccessed Data in Redis
 
-## 1. Vì sao cần đo cả lợi ích và dữ liệu nằm yên
+## 1. Why Measure Both Benefits and Idle Data?
 
-Redis giúp giảm độ trễ và tải lên cơ sở dữ liệu, nhưng việc một lệnh `GET` trả về nhanh không có nghĩa chiến lược cache đang hiệu quả. Một Redis có 90% cache hit vẫn có thể không đạt mục tiêu p99 nếu các request miss đặc biệt chậm; một cache chiếm vài GiB RAM có thể chủ yếu giữ các key chưa bao giờ được đọc lại; hoặc một cache có hit ratio rất cao chỉ đang lưu những dữ liệu mà nguồn vốn trả về rất nhanh.
+Redis lowers latency and database load, yet a fast `GET` reply does not prove a caching strategy works. A Redis cache with a 90% hit rate can still miss p99 latency SLOs if misses are unusually slow; a cache consuming several GiB of RAM may mostly hold keys that are never read again; or a high-hit-rate cache may merely store data the origin already computes cheaply.
 
-Trong chương **Thiết kế bộ nhớ đệm**, bài này giải quyết hai câu hỏi gắn với nhau:
+In the **Cache Design** chapter, this lesson tackles two linked questions:
 
-1. **Cache thực sự giúp được gì?** Đã giảm bao nhiêu lượt đọc nguồn, thời gian chờ của người dùng, CPU/IO của database và lỗi ở giờ cao điểm?
-2. **Cache đang tiêu tốn những gì?** Bao nhiêu bộ nhớ dành cho dữ liệu còn sống nhưng hiếm hoặc không được truy cập, bao nhiêu dữ liệu vô ích đẩy key nóng ra khỏi Redis, và chi phí hạ tầng phát sinh thế nào?
+1. **What does the cache actually achieve?** How many origin reads, user wait milliseconds, database CPU/I/O, and peak-hour errors did it eliminate?
+2. **What does the cache actually cost?** How much RAM holds live keys that are rarely or never accessed, how much useless data evicts hot keys, and what infrastructure cost results?
 
-Khác với dữ liệu nghiệp vụ bền vững, bản cache thường có thể tái tạo từ PostgreSQL, dịch vụ HTTP hoặc phép tính gốc. Vì vậy, **giữ một entry chưa có cơ hội được dùng lại không tự động tạo giá trị**. Tuy nhiên, cũng không nên xóa mọi key ít được truy cập: một key hiếm nhưng chi phí tạo lại rất cao hoặc cần cho kịch bản khẩn cấp có thể đáng giữ.
+Unlike durable business records, cached entries can usually be rebuilt from PostgreSQL, HTTP services, or upstream computations. Therefore, **keeping an entry that never gets reused creates zero value on its own**. Still, never blindly delete every infrequently read key: a rare key that is very expensive to rebuild or critical for emergency fallback may earn its keep.
 
-Sau bài học, người học có thể xây một bộ chỉ số cho Redis cache, ước lượng lợi ích thực, phát hiện *cold keys* bằng dữ liệu quan sát phù hợp, tính dung lượng và thời gian lưu lãng phí, rồi đưa ra quyết định về TTL, nạp trước, eviction và ngân sách bộ nhớ. Các ví dụ áp dụng cho Java service dùng Redis String/Hash/Set/Sorted Set làm cache; Redis Streams được phân biệt rõ vì thường có yêu cầu về luồng công việc và lưu bền khác với cache thông thường.
+After this lesson, you will be able to build a Redis cache metrics suite, estimate real value, detect *cold keys* using sound telemetry, quantify wasted memory and retention time, and make data-driven decisions on TTLs, prewarming, eviction, and memory budgets. Examples target Java services using Redis String/Hash/Set/Sorted Set as caches; Redis Streams is distinguished separately because workflows and durability needs differ from ordinary caches.
 
-## 2. Phân biệt bốn loại hiệu quả
+## 2. Distinguishing Four Dimensions of Effectiveness
 
-Một cách đánh giá đúng cần xem nhiều lớp, bởi mỗi chỉ số chỉ phản ánh một phần kết quả.
+Proper evaluation requires multiple lenses because each metric captures only one slice:
 
-| Góc nhìn | Câu hỏi | Chỉ số điển hình |
+| Dimension | Question | Typical Metrics |
 |---|---|---|
-| Hiệu quả tra cứu | Bao nhiêu lookup tìm thấy entry? | Lookup hit ratio, miss ratio, bypass/error |
-| Hiệu quả dịch vụ | Người dùng và ứng dụng nhanh hơn không? | p50/p95/p99 end-to-end, tỷ lệ timeout/lỗi |
-| Hiệu quả giảm tải | Nguồn dữ liệu được giảm việc bao nhiêu? | Origin QPS, CPU, IO, network, truy vấn bị tránh |
-| Hiệu quả bộ nhớ/chi phí | Bao nhiêu RAM tạo ra giá trị? | Hot bytes, cold bytes, byte-hours, eviction, cost per useful hit |
+| Lookup efficiency | How many lookups find an entry? | Lookup hit ratio, miss ratio, bypass/error |
+| Service efficiency | Are users and apps actually faster? | End-to-end p50/p95/p99, timeout/error rate |
+| Offload efficiency | How much origin work was saved? | Origin QPS, CPU, I/O, network, avoided queries |
+| Memory / cost efficiency | How much RAM produces real value? | Hot bytes, cold bytes, byte-hours, evictions, cost per useful hit |
 
-Ví dụ cache A đạt hit ratio 98%, nhưng mỗi hit chỉ tiết kiệm 1 ms và cần 20 GiB RAM. Cache B đạt hit ratio 80%, mỗi hit tránh truy vấn tốn 100 ms và chỉ cần 2 GiB RAM. Không thể nói A tốt hơn chỉ dựa trên hit ratio.
+For instance, Cache A hits 98% of the time, saving 1 ms per hit using 20 GiB RAM. Cache B hits 80% of the time, avoiding 100 ms queries using 2 GiB RAM. You cannot declare Cache A superior from hit ratio alone.
 
-Một entry còn trong Redis nhưng không được đọc lại trong cửa sổ quan sát gọi là **cold entry theo cửa sổ đó**. Cold theo 24 giờ chưa chắc cold theo 30 ngày; một khóa tháng dùng trong báo cáo cuối tháng có thể có lợi dù ít truy cập trong ngày thường. Vì vậy phải chọn cửa sổ đo phù hợp với chu kỳ nghiệp vụ.
+An entry resident in Redis that receives zero reads during an observation window is a **cold entry for that window**. Cold over 24 hours does not necessarily mean cold over 30 days; a monthly key used for month-end reporting can still deliver value despite quiet weekdays. Align observation windows with business cycles.
 
-### Cache hit không đồng nghĩa “hit hữu ích”
+### Technical Cache Hits vs. "Useful Hits"
 
-Một lookup được Redis trả giá trị có thể vẫn là kết quả sai hoặc kém giá trị:
+A Redis lookup returning a value can still be wrong or low-value:
 
-- Giá trị đã stale nhưng ứng dụng chấp nhận nhầm.
-- Key thiếu dimension tenant, quyền hoặc phiên bản schema, dẫn tới trả sai dữ liệu.
-- Deserialize lỗi khiến ứng dụng phải đọc lại nguồn.
-- Key có mặt nhưng ứng dụng vẫn phải đọc đầy đủ từ database để quyết định giao dịch.
+- Stale value accepted erroneously by the app.
+- Key missing tenant, permission, or schema-version dimensions, returning wrong data.
+- Deserialization failure forcing the app to re-query the origin anyway.
+- Key present, yet the app must still query the full database row to authorize or commit a transaction.
 
-Do đó nên phân biệt **hit kỹ thuật** với **hit hữu ích**: một hit hữu ích phải trả về kết quả hợp lệ, tuân thủ freshness và thực sự tránh được ít nhất một phần công việc nguồn theo thiết kế. Nên đo cả hai; tránh tự suy rằng mọi `keyspace_hits` là lượt đọc DB tiết kiệm được.
+Separate **technical hits** from **useful hits**: a useful hit returns valid, freshness-compliant data and genuinely avoids designed origin work. Measure both; never equate every `keyspace_hits` increment with a saved DB query.
 
-## 3. Thiết lập ranh giới và cửa sổ đo
+## 3. Setting Measurement Boundaries and Windows
 
-Trước khi thu thập số liệu, mô tả một **đơn vị đo** ổn định:
+Before collecting metrics, define a stable **unit of measurement**:
 
-- **Luồng nghiệp vụ:** ví dụ `GET /products/{id}` và `GET /rankings?region=...`.
-- **Cache family:** ví dụ `product_detail`, `homepage_summary`, `regional_ranking`; không dùng tên key chứa PII trong label metric.
-- **Lookup:** mỗi lần ứng dụng tra cứu Redis theo một key; một request có thể tạo nhiều lookup.
-- **Đường phục vụ:** `HIT`, `MISS`, `BYPASS`, `CACHE_ERROR`, và khi có tính năng riêng thì `STALE_SERVED`.
-- **Cửa sổ:** 5 phút để phát hiện đột biến, 1 giờ cho vận hành, 7 hoặc 28 ngày để quyết định retention/capacity.
-- **Mốc traffic:** tải thường, giờ cao điểm, chiến dịch, batch và cold start.
+- **Business flow:** e.g., `GET /products/{id}` and `GET /rankings?region=...`.
+- **Cache family:** e.g., `product_detail`, `homepage_summary`, `regional_ranking`; never put PII-bearing key names in metric labels.
+- **Lookup:** one Redis check for one key; one request may perform multiple lookups.
+- **Serving path:** `HIT`, `MISS`, `BYPASS`, `CACHE_ERROR`, and `STALE_SERVED` where applicable.
+- **Windows:** 5 minutes for spike alerts, 1 hour for operations, 7 or 28 days for retention/capacity reviews.
+- **Traffic regimes:** steady state, peak hours, campaigns, batch jobs, and cold starts.
 
-Cùng một endpoint có thể trả ở 20 ms trên hit, 180 ms trên miss và 800 ms khi nguồn quá tải. Báo cáo chỉ “Redis latency trung bình 2 ms” sẽ che mất những vấn đề đó.
+One endpoint might respond in 20 ms on a hit, 180 ms on a miss, and 800 ms during origin saturation. Reporting only "average Redis latency 2 ms" hides all of that.
 
-Một bảng SLI/SLO mẫu, **con số chỉ minh họa**:
+Illustrative SLI/SLO table (**numbers for illustration only**):
 
-| SLI | Mục tiêu giả định | Nơi đo |
+| SLI | Hypothetical Target | Measurement Point |
 |---|---|---|
-| Endpoint latency p99 | ≤ 150 ms trong cửa sổ 7 ngày | API gateway / tracing ứng dụng |
-| Tỷ lệ lỗi 5xx + timeout | ≤ 0,2% | Request metrics |
-| Lookup hit ratio của `product_detail` | ≥ 90% ở tải ổn định | Instrumentation tại Java |
-| Lượt đọc DB cho cùng luồng | Giảm ≥ 70% so với baseline đã chuẩn hóa tải | Database + ứng dụng |
-| Freshness violation | 0 với dữ liệu có yêu cầu nghiêm ngặt | Kiểm thử nghiệp vụ / telemetry |
-| Bộ nhớ cold theo 7 ngày | ≤ ngân sách do nhóm thống nhất | Phân tích access + memory |
-| Tải nguồn khi cache lỗi | Không vượt giới hạn hệ thống nguồn | Load test fallback |
+| Endpoint latency p99 | ≤ 150 ms over 7-day window | API gateway / app tracing |
+| 5xx + timeout error rate | ≤ 0.2% | Request metrics |
+| `product_detail` lookup hit ratio | ≥ 90% in steady state | Java instrumentation |
+| DB reads for same flow | ≥ 70% drop vs. load-normalized baseline | Database + application |
+| Freshness violations | 0 for strict-freshness datasets | Business checks / telemetry |
+| 7-day cold memory | ≤ team-agreed budget | Access + memory analysis |
+| Origin load during cache outage | Within origin capacity limits | Fallback load test |
 
-Một SLO dịch vụ có thể đạt dù cache lookup ratio thấp khi database vốn rất nhanh; một mục tiêu hit ratio cao không nên thay thế SLO về trải nghiệm người dùng.
+A service SLO can pass despite a low lookup hit ratio when the origin is already fast; a high hit-ratio target must never replace user-experience SLOs.
 
-## 4. Tính hit ratio đúng cách
+## 4. Computing Hit Ratio Correctly
 
-Với một nhóm cache được instrument ở tầng ứng dụng:
+For an application-instrumented cache family:
 
 ```text
 lookup_hit_ratio = hits / (hits + misses)
 lookup_miss_ratio = misses / (hits + misses)
 ```
 
-Trong định nghĩa này, `hits` và `misses` là kết quả tra cứu Redis hợp lệ; `BYPASS` và `CACHE_ERROR` được đếm riêng, không âm thầm coi là hit hoặc loại khỏi báo cáo độ tin cậy. Nếu muốn một tỷ lệ theo **mọi cơ hội tra cứu**, có thể dùng `hits / (hits + misses + bypasses + errors)`, nhưng phải gọi rõ tên chỉ số để không so sánh lẫn với lookup hit ratio.
+Here `hits` and `misses` count valid Redis lookup outcomes; track `BYPASS` and `CACHE_ERROR` separately rather than hiding them from reliability reports. If measuring hits across **all lookup opportunities**, define `hits / (hits + misses + bypasses + errors)` explicitly under a distinct name so it is never compared apples-to-oranges against `lookup_hit_ratio`.
 
-Ví dụ trong 10 phút:
+Example 10-minute totals:
 
-| Kết quả lookup | Số lượt |
+| Lookup Outcome | Count |
 |---|---:|
-| HIT | 850.000 |
-| MISS | 100.000 |
-| BYPASS có chủ đích | 30.000 |
-| CACHE_ERROR | 20.000 |
+| HIT | 850,000 |
+| MISS | 100,000 |
+| Intentional BYPASS | 30,000 |
+| CACHE_ERROR | 20,000 |
 
-Khi đó `lookup_hit_ratio = 850.000 / (850.000 + 100.000) ≈ 89,47%`. Nếu tính cả bypass và error, `effective_hit_share = 850.000 / 1.000.000 = 85%`. Sự khác biệt 4,47 điểm phần trăm cho thấy cần nhìn cả hoạt động lỗi và cơ chế bỏ qua cache.
+Then `lookup_hit_ratio = 850,000 / (850,000 + 100,000) ≈ 89.47%`. Including bypasses and errors yields `effective_hit_share = 850,000 / 1,000,000 = 85%`. That 4.47-point gap highlights why bypasses and errors matter.
 
-### Lookup hit ratio khác request-level hit ratio
+### Lookup Hit Ratio vs. Request-Level Hit Ratio
 
-Một API request tra cứu ba key có thể hai hit và một miss. Theo lookup, tỷ lệ hit là `2/3`; nhưng request vẫn phải đi đường nguồn cho key thứ ba. Nếu SLA dựa trên request thì cần thêm:
+An API request checking three keys might hit two and miss one. Lookup hit ratio is `2/3`, yet the request still hits the origin for the third key. When SLAs are per-request, also track:
 
 ```text
 full_hit_request_ratio =
@@ -98,11 +98,11 @@ full_hit_request_ratio =
   eligible_requests
 ```
 
-Trong hệ thống có multi-key `MGET`, pipeline hoặc nhiều tầng cache (local cache + Redis + database), phải mô tả một lần lookup và một lần cache miss thuộc **tầng nào**. Đừng cộng hit ratio giữa các tầng như cùng một mẫu số.
+With multi-key `MGET`, pipelines, or multi-tier caches (local cache + Redis + DB), state explicitly **which tier** each lookup and miss belongs to. Never merge hit ratios across tiers into one denominator.
 
-### Chỉ số từ Redis server
+### Redis Server-Side Counters
 
-Redis cung cấp các số đếm cộng dồn qua `INFO stats`:
+Redis exposes cumulative counters via `INFO stats`:
 
 ```bash
 redis-cli INFO stats
@@ -110,9 +110,9 @@ redis-cli INFO keyspace
 redis-cli INFO commandstats
 ```
 
-Trong `INFO stats`, quan sát `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys`. `INFO keyspace` báo theo `dbN` số key và thông tin về expire. `INFO commandstats` cho số lần thực hiện và thời gian xử lý các lệnh cụ thể.
+In `INFO stats`, watch `keyspace_hits`, `keyspace_misses`, `expired_keys`, and `evicted_keys`. `INFO keyspace` lists per-`dbN` key counts and expiry summaries. `INFO commandstats` reports call counts and execution times per command.
 
-Nếu chụp counter ở thời điểm A và B, tính **delta** trong khoảng:
+Sampling counters at timestamps A and B, compute interval **deltas**:
 
 ```text
 delta_hits = hits_B - hits_A
@@ -122,15 +122,15 @@ redis_server_hit_ratio =
   delta_hits / (delta_hits + delta_misses)
 ```
 
-Chỉ tính khi các counter cùng phạm vi và không reset. Counter có thể reset sau restart hoặc khi thống kê được đặt lại; nếu xuất hiện delta âm, loại khoảng đo đó hoặc xử lý reset đúng cách. Những counter ở Redis server được chia sẻ bởi nhiều ứng dụng, database logic và key family nên **không cho biết hiệu quả của một endpoint riêng**. Chúng cũng không chứng minh toàn bộ hits đã tránh được query DB.
+Compute only across matching scopes without counter resets; discard or adjust intervals showing negative deltas after restarts or `CONFIG RESETSTAT`. Because server-wide counters blend multiple apps, logical DBs, and key families, they **cannot reveal a single endpoint's effectiveness**, nor prove all hits prevented DB queries.
 
-Trong Redis Cluster, thu thập từng node và cộng **số đếm delta** cùng cửa sổ trước khi lấy tỷ lệ. Không lấy trung bình số học hit ratio giữa các node có lưu lượng rất khác nhau.
+In Redis Cluster, scrape each node and sum interval **delta counts** before dividing. Never average per-node hit ratios across unevenly loaded shards.
 
-## 5. Đo tác động lên độ trễ và tải nguồn
+## 5. Measuring Impact on Latency and Origin Load
 
-### 5.1. Cần đo end-to-end và phân phối
+### 5.1. Measure End-to-End Distributions
 
-Một request thường gồm xác thực, logic Java, kết nối Redis, deserialize, database khi miss, serialize response và network. Độ trễ endpoint có thể mô tả:
+A request spans auth, Java logic, Redis I/O, deserialization, DB on miss, serialization, and network. Endpoint latency breaks down as:
 
 ```text
 L_request =
@@ -139,30 +139,30 @@ L_request =
   + L_network + L_queueing
 ```
 
-Phép cộng này mô tả các thành phần trong **một request**, không cho phép cộng p99 của từng thành phần để suy ra p99 của tổng. Để đánh giá trải nghiệm, sử dụng histogram hoặc phân phối latency của toàn endpoint, đồng thời phân nhóm theo HIT/MISS/ERROR.
+This adds components inside **one request**; never sum individual stage p99s to predict overall p99. Use end-to-end latency histograms or distributions split by HIT/MISS/ERROR.
 
-Ví dụ giả định: hit path là 25 ms, miss path là 225 ms, hit ratio là 97%.
+Hypothetical example: hit path takes 25 ms, miss path takes 225 ms, hit ratio is 97%.
 
 ```text
-Mean latency (mô hình hai đường) =
-    0,97 × 25 + 0,03 × 225
+Mean latency (two-path model) =
+    0.97 × 25 + 0.03 × 225
   = 31 ms
 ```
 
-Dù trung bình chỉ 31 ms, 3% request ở 225 ms khiến SLO `p99 ≤ 150 ms` không đạt trong mô hình hai giá trị này. p99 phụ thuộc phân phối thực tế, nên không suy ra được từ mỗi latency trung bình của hai nhóm và tỷ lệ hit.
+Even with a 31 ms mean, 3% of requests taking 225 ms breaks a `p99 ≤ 150 ms` SLO in this two-point model. Real p99 depends on the empirical distribution and cannot be derived from two averages and a hit ratio.
 
-### 5.2. Tải nguồn còn lại
+### 5.2. Remaining Origin Load
 
-Với một request chỉ có một lookup và mỗi miss dẫn tới một lần đọc nguồn:
+When each request performs one lookup and each miss triggers one origin read:
 
 ```text
 expected_origin_reads_per_second
   ≈ request_rate × (1 - hit_ratio)
 ```
 
-Nếu 5.000 requests/s với 92% hit thì khoảng 400 lượt đọc nguồn/s. Đây chỉ là ước lượng khi không có refresh, retry, multiple reads, single-flight hay nhiều tầng cache.
+At 5,000 requests/s and 92% hit rate, roughly 400 origin reads/s remain—ignoring refreshes, retries, multi-reads, single-flight, or multi-tier caches.
 
-Để tính **lợi ích thực**, đo nguồn cùng một workload hoặc traffic cohort:
+To measure **net savings**, compare equivalent workloads or traffic cohorts:
 
 ```text
 origin_reads_avoided =
@@ -170,43 +170,43 @@ origin_reads_avoided =
   - origin_reads_with_cache_at_comparable_load
 ```
 
-Với tải không giống nhau, chuẩn hóa bằng `origin_reads / 1.000 eligible_requests`. Nếu có giảm traffic theo mùa hoặc thay đổi query, không gán toàn bộ mức giảm DB QPS cho Redis.
+When traffic varies, normalize as `origin_reads / 1,000 eligible_requests`. Never attribute seasonal traffic drops or unrelated query tuning to Redis alone.
 
-Không chỉ đo QPS. Một truy vấn phức tạp có thể tốn 100 lần CPU so với một truy vấn nhẹ. Do đó nên ghi thêm DB CPU, buffer cache misses, IO, connection pool saturation, latency và error.
+Look beyond QPS: one heavy SQL join can burn 100× the CPU of a primary-key lookup. Track DB CPU, buffer-pool misses, I/O, connection pool saturation, latency, and errors too.
 
-### 5.3. Đo hiệu quả có trọng số chi phí
+### 5.3. Cost-Weighted Effectiveness
 
-Hit ratio thường đối xử mọi key như nhau, nhưng giá trị của mỗi hit không giống nhau. Có thể xây metric nội bộ như sau:
+Hit ratios treat all keys equally, yet hits vary wildly in saved work. Build an internal weighted metric:
 
 ```text
 weighted_avoided_origin_work =
   sum over useful hits (estimated_origin_cost_for_that_key_family)
 ```
 
-Ví dụ: 100.000 hits trên nhóm A, mỗi lượt tránh một truy vấn 2 ms, tạo khoảng 200.000 ms **thời gian công việc nguồn giả định**; 10.000 hits trên nhóm B, mỗi lượt tránh truy vấn 80 ms, tạo khoảng 800.000 ms. Đây **không phải** thời gian response cộng dồn được người dùng trực tiếp tiết kiệm, vì các request có thể chạy song song và khác load; chỉ nên dùng để định hướng nhóm dữ liệu nào đáng giữ.
+For example, 100,000 hits on Group A saving 2 ms each total ~200,000 ms of **notional origin work**; 10,000 hits on Group B saving 80 ms each total ~800,000 ms. This is **not** cumulative end-user time saved (requests run concurrently under varying load); use it solely to rank which datasets justify RAM.
 
-Muốn chứng minh lợi ích thật, so sánh nhóm bật/tắt cache ở mức lưu lượng tương đương, cùng điều kiện nguồn, rồi đánh giá latency và tài nguyên.
+To prove actual user and system gains, run controlled cache-on vs. cache-off comparisons under matching traffic and origin conditions.
 
-## 6. “Dữ liệu không được truy cập” nghĩa là gì?
+## 6. What Does "Unaccessed Data" Mean?
 
-Định nghĩa một **cửa sổ quan sát W** và một tập key **đang hiện diện tại thời điểm chốt**. Các nhóm thường gặp:
+Define an **observation window W** and the set of keys **resident at snapshot time**. Common segments:
 
-| Nhóm | Định nghĩa theo W | Diễn giải |
+| Segment | Definition over W | Interpretation |
 |---|---|---|
-| Hot | Có nhiều lượt đọc hữu ích trong W | Thường mang lại giá trị cao, cần đo miss cost |
-| Warm | Có một số lượt đọc trong W | Giá trị tùy chi phí tái tạo và kích thước |
-| Cold | Không có lượt đọc được quan sát trong W | Cần điều tra lý do tồn tại |
-| Newly created | Vừa tạo, chưa đủ thời gian quan sát W | Không được kết luận vô ích vội |
-| Protected/rare | Ít đọc nhưng cần sẵn sàng hoặc dựng lại rất tốn kém | Có thể đáng giữ dù cold |
-| Expired/evicted | Không còn hiện diện | Không tính vào bộ nhớ resident hiện tại |
+| Hot | Many useful reads in W | Usually high value; check miss cost too |
+| Warm | Some reads in W | Value depends on rebuild cost and footprint |
+| Cold | Zero observed reads in W | Investigate why it exists |
+| Newly created | Created too recently to span W | Do not prematurely declare useless |
+| Protected / rare | Rarely read yet must stay ready or costs heavily to rebuild | May deserve retention despite being cold |
+| Expired / evicted | No longer resident | Excluded from current resident memory |
 
-**Cold không đồng nghĩa đã hết TTL.** Key có thể còn sống, dùng RAM và không hề có người đọc; ngược lại, key rất hot có thể bị eviction sớm khi memory pressure. Redis không tự cung cấp bộ đếm truy cập chính xác lịch sử cho từng key bằng một lệnh thông thường.
+**Cold does not mean TTL-expired.** Keys can stay alive consuming RAM with zero readers; conversely, hot keys can be evicted early under memory pressure. Redis provides no built-in exact per-key access history command.
 
-Để phân tích có căn cứ, cần phân loại theo **cache family và tuổi key**, không chỉ số lượng key. Một nhóm ít entry nhưng mỗi entry 4 MiB có thể gây nhiều lãng phí hơn 100.000 entry nhỏ.
+Break analysis down by **cache family and key age**, not raw key counts alone. A handful of 4 MiB entries wastes far more memory than 100,000 tiny entries.
 
-### 6.1. Tỷ lệ cold theo số key và byte
+### 6.1. Cold Ratio by Key Count and Bytes
 
-Gọi `K` là tập key resident tại thời điểm đánh giá, `C_W` là những key **không có đọc hữu ích được quan sát trong W**, và `m(k)` là kích thước bộ nhớ ước lượng của key k:
+Let `K` be resident keys at evaluation time, `C_W` be keys with **zero observed useful reads in W**, and `m(k)` be estimated memory bytes of key `k`:
 
 ```text
 cold_key_ratio(W) =
@@ -217,22 +217,22 @@ cold_byte_ratio(W) =
     sum(m(k) for k in K)
 ```
 
-Hai tỷ lệ có thể khác xa nhau. Cần ghi rõ cách đo access và ước lượng memory, bởi `MEMORY USAGE` cho mẫu cũng không nhất thiết khớp hoàn toàn `used_memory` của instance.
+These two ratios can diverge sharply. Document access tracking and memory estimation methods, as summed `MEMORY USAGE` samples will not match instance `used_memory` identically.
 
-Ví dụ tại thời điểm chốt:
+Snapshot example:
 
-| Phân khúc | Số key | Bộ nhớ đo theo key | Lượt đọc trong 7 ngày |
+| Segment | Key Count | Measured Key Memory | Reads in 7 Days |
 |---|---:|---:|---:|
-| Hot | 8.000 | 35 MiB | Nhiều |
-| Warm | 12.000 | 40 MiB | Ít nhưng có |
-| Cold | 80.000 | 165 MiB | Không được quan sát |
-| **Tổng** | **100.000** | **240 MiB** | |
+| Hot | 8,000 | 35 MiB | Many |
+| Warm | 12,000 | 40 MiB | Some |
+| Cold | 80,000 | 165 MiB | None observed |
+| **Total** | **100,000** | **240 MiB** | |
 
-Khi đó `cold_key_ratio = 80%` và `cold_byte_ratio = 165/240 = 68,75%`. Nếu phần cold chủ yếu được làm nóng trước nhưng không dùng trong 7 ngày, việc giảm nạp trước có thể giải phóng dung lượng. Tuy nhiên trước khi xóa, xác định xem có key phục vụ chiến dịch hay công việc chu kỳ dài hơn bảy ngày.
+Here `cold_key_ratio = 80%` and `cold_byte_ratio = 165/240 = 68.75%`. If cold entries came mostly from unused prewarming, curbing prewarming frees significant capacity—after confirming none support campaigns or monthly cycles longer than 7 days.
 
-### 6.2. Đo theo “byte × thời gian”
+### 6.2. Measuring in "Bytes × Time"
 
-Một snapshot bộ nhớ cho biết dung lượng tại **một thời điểm**. Chi phí giữ key trong nhiều giờ nên đo **byte-hours/GiB-hours**:
+A point-in-time snapshot captures instantaneous size. Retention cost over hours should be expressed in **byte-hours / GiB-hours**:
 
 ```text
 cold_byte_hours(W) =
@@ -242,21 +242,21 @@ cold_GiB_hours =
   cold_byte_hours / (1024^3)
 ```
 
-Ví dụ 165 MiB cold được duy trì ổn định 24 giờ:
+Holding 165 MiB cold steady for 24 hours:
 
 ```text
-165 MiB / 1024 × 24 h ≈ 3,87 GiB-hours
+165 MiB / 1024 × 24 h ≈ 3.87 GiB-hours
 ```
 
-Với giá đơn vị giả định 0,04 USD/GiB-hour, giá bộ nhớ quy đổi tuyến tính là khoảng 0,155 USD/ngày **trước replica, overhead và chi phí hạ tầng khác**. Đây chỉ là phép so sánh nội bộ: trong thực tế instance Redis thường được tính giá theo cỡ máy/plan; giảm 165 MiB chưa chắc giảm ngay hóa đơn nếu chưa đổi được loại instance. Vì vậy cần phân biệt **dung lượng có thể thu hồi** và **tiền có thể tiết kiệm**.
+At an illustrative unit rate of \$0.04/GiB-hour, linear memory cost is ~\$0.155/day **before replicas, overhead, and other infrastructure charges**. Use this for internal comparisons: real Redis instances are billed by node tier/plan, so trimming 165 MiB only cuts bills if it enables downsizing tiers or avoiding scale-out. Distinguish **reclaimable RAM** from **realized dollar savings**.
 
-Một số lợi ích gián tiếp quan trọng: bớt eviction của key hữu ích, bớt network khi nạp sẵn, bớt CPU serialization, nhỏ hơn thời gian tải dữ liệu khi startup và tăng headroom khi traffic tăng đột ngột.
+Secondary benefits are often larger: fewer hot-key evictions, less prewarm network bandwidth, lower serialization CPU, faster startup warm-ups, and greater spike headroom.
 
-## 7. Thu thập bằng chứng cold keys với Redis
+## 7. Gathering Cold-Key Evidence with Redis
 
-### 7.1. Những gì Redis đo được
+### 7.1. What Redis Exposes
 
-Các lệnh đọc trạng thái thường hữu ích:
+Helpful inspection commands:
 
 ```bash
 redis-cli INFO memory
@@ -264,66 +264,66 @@ redis-cli INFO stats
 redis-cli INFO keyspace
 redis-cli MEMORY STATS
 
-# Chỉ đọc metadata của một key đại diện (trên sandbox/cụm được phép):
+# Inspect metadata for a single representative key (on sandbox/authorized clusters):
 redis-cli TYPE 'cache:catalog:v2:item:123'
 redis-cli TTL 'cache:catalog:v2:item:123'
 redis-cli MEMORY USAGE 'cache:catalog:v2:item:123'
 ```
 
-Một số trường trong `INFO memory`:
+Key fields in `INFO memory`:
 
-- `used_memory`: bộ nhớ Redis cấp phát cho dữ liệu và chi phí liên quan mà Redis theo dõi.
-- `used_memory_dataset` và `used_memory_overhead` (nếu phiên bản cung cấp): phân rã ước lượng theo cách Redis tính.
-- `used_memory_rss`: lượng RAM resident của tiến trình ở góc nhìn hệ điều hành, có thể khác `used_memory`.
-- `maxmemory`: giới hạn cấu hình Redis dùng trong quyết định eviction, không nhất thiết là tổng RAM máy.
-- `mem_fragmentation_ratio`, các chỉ số allocator (nếu có): giúp xem áp lực bộ nhớ, nhưng **không được đồng nhất mọi khác biệt RSS với cold keys**.
+- `used_memory`: bytes allocated by Redis for data and tracked overhead.
+- `used_memory_dataset` and `used_memory_overhead` (when provided): Redis's estimated breakdown.
+- `used_memory_rss`: OS-reported resident RAM, which can diverge from `used_memory`.
+- `maxmemory`: configured Redis eviction cap, not necessarily host RAM.
+- `mem_fragmentation_ratio` and allocator stats (if available): reveal memory pressure; **never equate RSS gaps with cold keys**.
 
-`MEMORY USAGE key` trả ước lượng số byte dùng cho một key và giá trị của nó, gồm overhead liên quan. Với dữ liệu lồng nhau, Redis có thể dùng lấy mẫu; cú pháp `MEMORY USAGE key SAMPLES 0` yêu cầu kiểm tra toàn bộ phần tử và có thể tốn tài nguyên. Khi đo production cần giới hạn khối lượng và ưu tiên môi trường thử nghiệm hoặc key mẫu.
+`MEMORY USAGE key` estimates bytes used by a key, value, and overhead. For nested structures it samples elements; `MEMORY USAGE key SAMPLES 0` scans all elements and can be expensive. In production, limit volume and prefer staging or sampled keys.
 
-### 7.2. LRU idle và LFU frequency là tín hiệu xấp xỉ
+### 7.2. LRU Idle Time and LFU Frequency Are Approximations
 
-Trong cấu hình dùng chính sách LRU hoặc các policy không dùng metadata LFU, Redis có thể cung cấp:
+Under LRU or non-LFU policies, Redis exposes:
 
 ```bash
 redis-cli OBJECT IDLETIME 'cache:catalog:v2:item:123'
 ```
 
-`OBJECT IDLETIME` biểu thị số giây gần đúng kể từ lần đối tượng được truy cập gần nhất, **không phải** sổ lịch sử truy cập từng key. Giá trị phụ thuộc cách Redis duy trì metadata và chính sách eviction; không dùng để kết luận một key “chưa bao giờ được đọc” nếu chỉ có một mẫu chụp. Key có thể được tạo/ghi lại, vừa đổi tuổi và chưa đủ ngày theo dõi.
+`OBJECT IDLETIME` gives approximate seconds since last access, **not** an exact per-key access log. Behavior depends on Redis metadata encoding and eviction settings; never declare a key "never read" from one sample alone—it may have been recently rewritten or existed for less than window W.
 
-Khi eviction policy thuộc họ **LFU** (`allkeys-lfu` hoặc `volatile-lfu`), Redis có thể cung cấp:
+When using **LFU** policies (`allkeys-lfu` or `volatile-lfu`), Redis exposes:
 
 ```bash
 redis-cli OBJECT FREQ 'cache:catalog:v2:item:123'
 ```
 
-`OBJECT FREQ` là một **bộ đếm tần suất xấp xỉ và có cơ chế suy giảm**, không phải tổng lượt đọc chính xác trong 7 ngày. `OBJECT IDLETIME` không khả dụng theo cùng cách khi Redis dùng metadata LFU, và `OBJECT FREQ` không khả dụng nếu không bật chính sách LFU tương ứng.
+`OBJECT FREQ` is an **approximated, decaying logarithmic frequency counter**, not an exact 7-day read count. `OBJECT IDLETIME` behaves differently under LFU metadata, and `OBJECT FREQ` is unavailable without an LFU policy enabled.
 
-Có thể khảo sát hot keys qua `redis-cli --hotkeys` khi policy LFU phù hợp, hoặc `redis-cli --bigkeys` để kiểm tra các key có cấu trúc lớn. Các tiện ích này quét keyspace và có chi phí; cần giới hạn thời điểm và tác động trên production. Chúng không tự cung cấp kết luận đáng tin về “không được truy cập trong cả tháng”.
+You can scan hot keys with `redis-cli --hotkeys` under LFU policies, or large structures with `redis-cli --bigkeys`. Both scan the keyspace with real CPU cost; schedule carefully on production and never treat them as proof a key sat untouched all month.
 
-### 7.3. SCAN + MEMORY USAGE là phép lấy mẫu, không phải kiểm kê miễn phí
+### 7.3. SCAN + MEMORY USAGE Is Sampling, Not Free Inventory
 
-Nếu cần phân tích key family, một chương trình khảo sát có thể lặp `SCAN` và hỏi `MEMORY USAGE` trên key được chọn. Ví dụ chạy **chỉ trên môi trường kiểm thử hoặc trong cửa sổ được phê duyệt**, với nhóm key không chứa thông tin nhạy cảm:
+To profile a key family, a diagnostic script can step through `SCAN` and sample `MEMORY USAGE`. Run **only in test environments or approved maintenance windows** on non-sensitive keys:
 
 ```bash
 redis-cli --scan --pattern 'cache:catalog:v2:*' |
   head -n 20
 ```
 
-Lưu ý:
+Caveats:
 
-1. `SCAN` được chia thành nhiều bước và có thể trả trùng phần tử; key mới/xóa trong lúc quét làm kết quả thay đổi. `COUNT` là gợi ý lượng công việc, không phải giới hạn chính xác số key mỗi lần gọi.
-2. `KEYS cache:*` có thể gây chặn Redis khi tập dữ liệu lớn; không dùng để kiểm kê production.
-3. Mỗi `MEMORY USAGE` thêm lệnh và chi phí; dùng sampling, giới hạn rate và lọc theo nhóm trước khi lấy thống kê.
-4. Redis Cluster cần khảo sát các **primary shard** liên quan; quét một node không đại diện toàn cụm.
-5. Chỉ số kích thước key không phản ánh toàn bộ overhead chung của Redis, và chỉ số idle/frequency không thay thế lịch sử access có nguồn gốc đáng tin.
+1. `SCAN` runs incrementally and may return duplicates; concurrent writes alter results. `COUNT` is a work hint, not a strict per-call limit.
+2. `KEYS cache:*` blocks Redis on large keyspaces; never run it for production inventories.
+3. Each `MEMORY USAGE` adds round trips and CPU; sample, rate-limit, and filter by key family.
+4. In Redis Cluster, scan **all primary shards**; one node does not represent the cluster.
+5. Per-key sizes exclude global Redis overhead, and idle/frequency approximations never replace accurate access logs.
 
-**Nguồn bằng chứng tốt nhất về “không được đọc trong W” thường nằm ở instrumentation của ứng dụng hoặc tập log aggregate đã ẩn danh hóa**, nơi biết key được tạo lúc nào, lần đọc hữu ích cuối cùng, số lần dùng lại và nhóm nghiệp vụ. Không gửi raw user ID, token hoặc tên key nhạy cảm vào hệ thống metrics có label cardinality cao.
+**The best evidence for "unaccessed during W" lives in application telemetry or anonymized aggregate access logs**, recording creation time, last useful hit, reuse count, and business family. Never emit raw user IDs, tokens, or sensitive key names into high-cardinality metric labels.
 
-## 8. Thiết kế telemetry đủ để tính chi phí vô ích
+## 8. Designing Telemetry to Quantify Waste
 
-### 8.1. Mức 1: đo theo cache family
+### 8.1. Level 1: Per-Family Instrumentation
 
-Trong Java service, khi lookup cache, increment counter với các tag ít biến động:
+In the Java service, increment low-cardinality counters on every cache lookup:
 
 ```text
 cache_lookup_total{family="product_detail", outcome="HIT"}
@@ -336,12 +336,12 @@ cache_entry_bytes{family="product_detail"}                 # histogram
 api_request_duration_seconds{route="/products/{id}", cache="HIT"} # histogram
 ```
 
-Ví dụ tên metric là gợi ý thiết kế, không phải lệnh mặc định Redis sinh ra. Cần cấu hình Prometheus/Micrometer hoặc nền tảng quan sát tương ứng. Tag như `family`, `route`, `outcome` có cardinality giới hạn. **Không gắn `key`, `email`, `user_id` hoặc `product_id` vào nhãn metric.**
+These metric names are design examples, not Redis built-ins; configure Prometheus/Micrometer or your observability stack accordingly. Labels like `family`, `route`, and `outcome` stay bounded. **Never attach `key`, `email`, `user_id`, or `product_id` as metric labels.**
 
-Với Micrometer trong Java có thể ghi nhận một thao tác ở điểm tra cứu:
+With Micrometer in Java, record lookup telemetry cleanly:
 
 ```java
-// Ví dụ rút gọn về cách ghi nhận, giả sử registry là MeterRegistry.
+// Simplified recording example assuming MeterRegistry injection.
 void recordLookup(MeterRegistry registry,
                   String family,
                   String outcome,
@@ -359,30 +359,30 @@ void recordLookup(MeterRegistry registry,
 }
 ```
 
-Đo thời gian endpoint end-to-end riêng trong filter/interceptor để giữ mọi đường hit, miss, bypass và error. `cache.lookup.duration` chỉ đo thao tác lookup; nó không chứa đầy đủ thời gian fallback sang database. Khi lỗi Redis xảy ra, tăng counter `ERROR` và theo dõi đường nguồn mà ứng dụng chuyển sang.
+Measure end-to-end endpoint latency separately in a filter/interceptor covering hits, misses, bypasses, and errors. `cache.lookup.duration` captures only the cache lookup, excluding DB fallback time. On Redis failures, increment `ERROR` and trace the fallback origin call.
 
-### 8.2. Mức 2: đo lifecycle của entry theo mẫu
+### 8.2. Level 2: Sampled Entry Lifecycle Tracking
 
-Để định lượng cold keys, cần thêm thông tin **entry sống bao lâu và có lượt đọc hữu ích nào không**. Có thể dùng *sampling* hoặc log sự kiện bất đồng bộ:
+Quantifying cold keys requires knowing **how long entries live and whether they receive useful reads**. Use *sampling* or async event logs:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `family` | Phân nhóm, tránh tạo nhãn theo từng ID |
-| `entry_sample_id` | Định danh đã hash/pseudonymize cho phân tích offline nếu được phép |
-| `created_at` / `last_refresh_at` | Tính tuổi và refresh |
-| `last_useful_hit_at` | Phân loại cold theo W |
-| `useful_hit_count` | Xác định entry sinh lợi |
-| `size_bytes_estimate` | Tính cold bytes |
-| `ttl_at_write` | Xem TTL có quá dài không |
-| `invalidation_reason` | Phân biệt xóa theo dữ liệu mới, TTL, eviction |
+| `family` | Grouping without per-ID metric labels |
+| `entry_sample_id` | Hashed/pseudonymized identifier for offline analysis where allowed |
+| `created_at` / `last_refresh_at` | Tracks entry age and refreshes |
+| `last_useful_hit_at` | Classifies entry as cold relative to W |
+| `useful_hit_count` | Identifies value-generating entries |
+| `size_bytes_estimate` | Computes cold byte footprint |
+| `ttl_at_write` | Checks whether TTLs are overly long |
+| `invalidation_reason` | Separates source updates, TTL expiry, and eviction |
 
-Không nên thêm một Redis key riêng để ghi lịch sử access cho **mọi** key cache: cách làm đó có thể nhân đôi RAM và số lệnh, gây tác dụng ngược. Có thể lấy mẫu 1% hoặc tỉ lệ khác, tính trọng số khi tổng hợp và ghi rõ sai số. Nếu có tập key rất lớn nhưng phân phối size lệch, lấy mẫu theo kích thước/family, tránh suy tổng từ mẫu nhỏ không đại diện.
+Never create a companion Redis key tracking access history for **every** cached key: that can double RAM and command volume, defeating the cache. Sample 1% (or an appropriate rate), weight aggregates properly, and note sampling error. If entry sizes are heavily skewed, stratify sampling by size/family instead of extrapolating from tiny unrepresentative samples.
 
-**Cảnh báo suy luận:** một entry chưa ghi nhận hit có thể là do telemetry bị rơi sự kiện, một service khác truy cập Redis ngoài instrumentation hoặc mới được tạo vài phút trước. Điều kiện “không được truy cập” chỉ vững khi đã bao phủ các client có liên quan trong toàn bộ W.
+**Inference warning:** zero recorded hits could mean dropped telemetry, another uninstrumented service accessing Redis, or a key written minutes ago. "Unaccessed" holds only when telemetry covers all relevant clients over the full window W.
 
-## 9. Tính lợi ích ròng của cache bằng mô hình minh bạch
+## 9. Modeling Net Cache Benefit Transparently
 
-Có thể biểu diễn giá trị của một nhóm cache dưới dạng giả định định lượng:
+Express a cache family's net value as an explicit quantitative model:
 
 ```text
 Net benefit ≈
@@ -394,11 +394,11 @@ Net benefit ≈
   - incorrect_or_stale_data_risk_cost
 ```
 
-Không cần ép mọi thành phần thành tiền khi chưa có dữ liệu. Nên tách kết quả tài nguyên (ms/CPU, QPS, GiB-hours) khỏi lợi ích kinh doanh, trình bày assumptions rõ ràng.
+Avoid forcing everything into dollar figures without hard data. Keep resource results (ms/CPU, QPS, GiB-hours) separate from business valuations, and document assumptions clearly.
 
-### 9.1. Hiệu quả bộ nhớ theo hit hữu ích
+### 9.1. Memory Efficiency per Useful Hit
 
-Một phép so sánh giữa các key family:
+Compare key families via:
 
 ```text
 useful_hits_per_GiB_hour =
@@ -406,247 +406,247 @@ useful_hits_per_GiB_hour =
     occupied_GiB_hours_in_window
 ```
 
-Mẫu số nên dùng **occupied GiB-hours thực đo**, không lấy `maxmemory × số giờ` nếu bộ nhớ chưa dùng hết. Đây không phải metric tốt duy nhất: nhóm có lượt hit ít nhưng mỗi hit ngăn công việc nguồn đắt cần đo thêm **avoided origin CPU per GiB-hour** hoặc **avoided source cost per GiB-hour**.
+Use **measured occupied GiB-hours** in the denominator, not `maxmemory × hours` if memory is underutilized. This is not the sole yardstick: a low-hit family where each hit prevents an expensive query also needs **avoided origin CPU per GiB-hour** or **avoided source cost per GiB-hour**.
 
-Ví dụ:
+Example comparison:
 
-| Family | Useful hits/ngày | Occupied GiB-hours/ngày | Useful hits/GiB-hour |
+| Family | Useful Hits/Day | Occupied GiB-Hours/Day | Useful Hits/GiB-Hour |
 |---|---:|---:|---:|
-| A: danh mục công khai | 900.000 | 6 | 150.000 |
-| B: báo cáo phức tạp | 40.000 | 2 | 20.000 |
-| C: kết quả tìm kiếm ít lặp | 10.000 | 20 | 500 |
+| A: public catalog | 900,000 | 6 | 150,000 |
+| B: complex reports | 40,000 | 2 | 20,000 |
+| C: low-repeat search results | 10,000 | 20 | 500 |
 
-C có vẻ thấp nhất. Nhưng cần kiểm tra latency/cost của truy vấn nguồn C và mức độ cần giữ báo cáo B trước khi loại bỏ. Nếu mỗi miss của C rất đắt, phép đo theo số hit đơn thuần có thể đánh giá thấp hiệu quả.
+C looks worst at 500. Before dropping it, check C's origin query latency/CPU and how critical keeping B is. When misses on C are extremely expensive, raw hit counts alone undervalue it.
 
-### 9.2. Chi phí “giữ mà không ai dùng”
+### 9.2. The Cost of "Storing What Nobody Reads"
 
-Giả định một family có 100.000 key, tổng `MEMORY USAGE` đo/ước lượng là 240 MiB; trong 7 ngày, 80.000 key chưa có hit hữu ích và chiếm 165 MiB.
+Suppose a family holds 100,000 keys totaling 240 MiB via `MEMORY USAGE`; over 7 days, 80,000 keys had zero useful hits and occupy 165 MiB.
 
-Nếu giữ nguyên 165 MiB đó trong 30 ngày:
+Keeping those 165 MiB resident for 30 days consumes:
 
 ```text
 monthly_cold_GiB_hours
     = (165 MiB / 1024) × (30 × 24 h)
-    ≈ 116,0 GiB-hours
+    ≈ 116.0 GiB-hours
 ```
 
-Nếu có một replica giữ cùng dữ liệu với kích thước tương đương, phần cold được nhân lên ở **dung lượng lưu trữ dữ liệu giữa các bản sao**; bộ nhớ thực tế mỗi node còn có overhead riêng. Điều này cho thấy vì sao chọn đúng đối tượng cache ảnh hưởng cả chi phí replica, HA và khả năng scale.
+With one replica holding the same dataset, cold footprint multiplies across **replicated data capacity** alongside per-node overhead. Good candidate selection therefore lowers primary RAM, replica cost, HA overhead, and scaling pressure.
 
-Nhưng **không quy đổi thẳng 116 GiB-hours thành một hóa đơn chắc chắn** nếu nhà cung cấp tính tiền theo bậc instance. Để xác nhận tiết kiệm chi phí, phải chứng minh việc giảm memory cho phép giảm tier/node, giảm replica capacity hoặc tránh scale-out mà vẫn đạt SLO và vùng an toàn bộ nhớ.
+Still, **never convert 116 GiB-hours straight into guaranteed bill savings** when cloud providers charge by instance tier. Real savings require proving lower memory lets you drop an instance tier, cut replica size, or defer scale-out while keeping SLOs and safety headroom.
 
-### 9.3. Lưu ý chi phí cơ hội
+### 9.3. Opportunity Cost Note
 
-Cold keys có thể làm cache eviction key nóng, dẫn đến nhiều miss hơn. Ví dụ trong hai cấu hình cùng giới hạn 512 MiB:
+Cold keys can push hot keys out of cache, driving up misses. Comparing two configurations under a 512 MiB cap:
 
-- Phương án A nạp trước 400 MiB, phần lớn chưa được đọc; key nóng mới đến cạnh tranh không gian, `evicted_keys` tăng và p99 xấu.
-- Phương án B chỉ nạp trước 100 MiB thực sự có nhu cầu; còn chỗ cho key hot xuất hiện theo traffic, miss rate và áp lực evict giảm.
+- Option A prewarms 400 MiB, mostly unread; incoming hot keys compete for space, raising `evicted_keys` and hurting p99.
+- Option B prewarms only 100 MiB of proven hot items, leaving room for live hot traffic and lowering miss and eviction pressure.
 
-Tuy nhiên đây là **giả thuyết cần thử nghiệm**, vì eviction policy, TTL, phân bố key và loại workload quyết định kết quả. Không được nhìn `evicted_keys` tăng rồi kết luận ngay “mọi eviction đều xấu”: với cache chịu áp lực có chủ đích, eviction hợp lý là một phần của thiết kế.
+Treat this as a **hypothesis to test**, because eviction policy, TTL, key distribution, and workload shape determine outcomes. Never see rising `evicted_keys` and declare "all evictions are bad": in a deliberately bounded cache, healthy eviction is part of the design.
 
-## 10. Các tín hiệu memory, TTL và eviction phải xem cùng nhau
+## 10. Reading Memory, TTL, and Eviction Signals Together
 
-| Nhóm tín hiệu | Lệnh / nguồn | Cách hiểu phù hợp |
+| Signal Group | Command / Source | Proper Interpretation |
 |---|---|---|
-| Dung lượng cấp phát | `INFO memory`, `MEMORY STATS` | Xu hướng dùng RAM và overhead |
-| Giới hạn lưu trữ | `maxmemory`, `maxmemory-policy` | Khả năng chịu thêm entry và chiến lược eviction |
-| Số key và TTL | `INFO keyspace`, `TTL`, `PTTL` | Tỷ lệ key có expire, độ dài sống |
-| Eviction | `evicted_keys` delta | Mức áp lực bộ nhớ và hiệu quả policy |
-| Expiration | `expired_keys` delta | Số key bị xóa vì hết hạn, không phải số key “vô ích” |
-| Hit/miss | `keyspace_hits`, `keyspace_misses` delta | Hiệu quả cache toàn Redis |
-| Tài nguyên nguồn | DB QPS, CPU, pool, IO | Giá trị thực của giảm tải |
-| Tail latency | Histogram API p95/p99 | Hậu quả với người dùng |
+| Allocated memory | `INFO memory`, `MEMORY STATS` | RAM usage and overhead trends |
+| Capacity limits | `maxmemory`, `maxmemory-policy` | Headroom and eviction behavior |
+| Key count & TTL | `INFO keyspace`, `TTL`, `PTTL` | Fraction of expiring keys and lifetimes |
+| Evictions | `evicted_keys` delta | Memory pressure and policy efficiency |
+| Expirations | `expired_keys` delta | Keys expired via TTL, not "useless keys" |
+| Hits / misses | `keyspace_hits`, `keyspace_misses` delta | Overall Redis-level efficiency |
+| Origin resources | DB QPS, CPU, pool, I/O | Real offload achieved |
+| Tail latency | API p95/p99 histograms | User-facing impact |
 
-### Những điều dễ nhầm
+### Common Misreadings
 
-- `expired_keys` tăng có thể chỉ là TTL hoạt động đúng. Key hết hạn **sau khi đã phục vụ nhiều lượt hit** vẫn có giá trị.
-- `evicted_keys` tăng khi Redis cần giải phóng memory theo policy; chỉ coi là vấn đề khi đẩy miss cost, latency hoặc availability ra ngoài ngân sách.
-- `DBSIZE` đếm key trong database hiện tại; nó không phản ánh dung lượng thực hoặc số lượng key ở các node khác trong Cluster.
-- `used_memory_rss / used_memory` cao có thể liên quan fragmentation, overhead hoặc điều kiện hệ điều hành; không nên quy hết cho dữ liệu cold.
-- `maxmemory=0` thường mang nghĩa không đặt giới hạn eviction theo cấu hình, không có nghĩa bộ nhớ máy là vô hạn.
-- `TTL=-1` là key còn tồn tại nhưng không có thời hạn hết hạn; `TTL=-2` là key không tồn tại. Key không có TTL không tự động vô ích, nhưng cần chủ động kiểm soát khả năng tồn tại không giới hạn.
+- Rising `expired_keys` may simply show TTL working properly. A key expiring **after serving thousands of hits** delivered great value.
+- Rising `evicted_keys` means Redis is reclaiming memory per policy; treat it as an issue only when miss costs, latency, or availability breach budgets.
+- `DBSIZE` counts keys in the selected logical DB only; it excludes memory bytes and other Cluster shards.
+- High `used_memory_rss / used_memory` points to fragmentation, overhead, or OS allocator behavior, not necessarily cold data.
+- `maxmemory=0` disables Redis's configured eviction ceiling; it does not mean host RAM is infinite.
+- `TTL=-1` means persistent key without expiration; `TTL=-2` means missing key. Non-expiring keys are not automatically useless, though unbounded growth must be governed deliberately.
 
-### LRU và LFU giải quyết gì, không giải quyết gì?
+### What LRU and LFU Solve—and Don't Solve
 
-Các policy `allkeys-lru`, `allkeys-lfu` có thể giúp Redis ưu tiên giữ key được sử dụng gần đây hoặc thường xuyên khi cần eviction. Chúng dựa trên cơ chế **xấp xỉ** của Redis, không đảm bảo xác định chính xác mọi key không được đọc trong W.
+`allkeys-lru` and `allkeys-lfu` help Redis retain recently or frequently accessed keys during eviction. Because both use **approximated sampling**, neither guarantees retaining the exact working set over window W.
 
-Nếu dữ liệu không có TTL và `maxmemory` chưa bị chạm, các cold keys vẫn có thể sống rất lâu dù đã bật LRU/LFU. Policy eviction không thay thế việc chọn dữ liệu nên cache và TTL/freshness thích hợp.
+If keys lack TTLs and memory stays below `maxmemory`, cold keys remain resident indefinitely even with LRU/LFU enabled. Eviction policies cannot substitute for choosing cacheable datasets and setting sound TTL/freshness limits.
 
-Với dữ liệu cache có thể loại bỏ, `allkeys-lfu` có thể phù hợp workload có tập key hot ổn định, còn `allkeys-lru` có thể phù hợp locality theo thời gian; nên kiểm tra thử nghiệm thực tế. Không dùng policy eviction tự do cho key Redis đang giữ **trạng thái quan trọng không thể tái tạo**, ví dụ một số loại session hoặc sự kiện nghiệp vụ.
+For evictable caches, `allkeys-lfu` suits stable hot sets while `allkeys-lru` suits shifting temporal locality; validate experimentally. Never apply broad eviction policies to Redis instances holding **critical non-recreatable state** such as irreplaceable sessions or durable event streams.
 
-## 11. Quy trình đo trong sản xuất theo từng bước
+## 11. Step-by-Step Production Measurement Workflow
 
-### Bước 1 — Xác định baseline và nhóm nghiệp vụ
+### Step 1 — Establish Baseline and Target Families
 
-Chọn 1–3 cache family tiêu tốn nhiều RAM hoặc gắn với endpoint chậm. Ghi baseline trước khi thay đổi TTL hoặc policy: p50/p95/p99, request rate, DB QPS/CPU, cache hit/miss/error, memory, eviction và thời gian phục vụ dữ liệu stale.
+Pick 1–3 high-RAM cache families or families tied to slow endpoints. Record pre-change baselines: p50/p95/p99, request rate, DB QPS/CPU, cache hit/miss/error, memory, evictions, and stale-serving metrics.
 
-Nên dùng ít nhất một chu kỳ có tải cao điểm và các biến động nghiệp vụ quan trọng. Với dữ liệu có chu kỳ theo tuần/tháng, chọn W dài hơn tương ứng hoặc ghi kết luận chỉ áp dụng cho cửa sổ ngắn.
+Span at least one peak cycle and major business swings. For weekly/monthly cycles, extend window W accordingly or scope conclusions strictly to short windows.
 
-### Bước 2 — Phân loại cache theo giá trị và rủi ro
+### Step 2 — Classify Cache by Value and Risk
 
-Mỗi family trả lời: có thể tái tạo từ đâu, chi phí miss bao nhiêu, độ mới tối đa chấp nhận được, có phụ thuộc user/tenant/role không, key tồn tại bao lâu và khi nào bị invalidation? Loại bỏ phương án làm dữ liệu sai hoặc rò quyền trước khi tối ưu RAM.
+For each family, answer: what recreates it, miss cost, max allowed staleness, user/tenant/role dependency, lifetime, and invalidation triggers? Rule out designs risking wrong data or permission leaks before optimizing RAM.
 
-### Bước 3 — Thu thập access và dung lượng theo mẫu
+### Step 3 — Sample Access and Footprint
 
-Đo hit/miss ở Java, số lượng entry và kích thước `MEMORY USAGE` theo family. Với sample ổn định, lưu last useful access, tuổi entry, size; phân biệt key mới với key cold đủ W. Kiểm tra mẫu có đại diện cho các key lớn và traffic burst không.
+Collect Java hit/miss counts, entry counts, and `MEMORY USAGE` per family. On a representative sample, track last useful access, age, and size, separating newly written keys from keys cold across full W. Check that sampling covers oversized values and burst traffic.
 
-Không chạy lệnh quét toàn bộ hàng chục triệu key vô hạn trên production. Phân bổ khảo sát theo thời điểm, rate limit và ưu tiên đọc dữ liệu tổng hợp từ ứng dụng.
+Never run unbounded full-keyspace scans in production. Throttle surveys, schedule off-peak, and lean on application-side aggregate metrics.
 
-### Bước 4 — Đánh giá “bỏ” một phần cache sẽ mất gì
+### Step 4 — Estimate What Dropping Cold Cache Costs
 
-Nếu một family 70% cold bytes, không xóa ngay trên production. Chọn một thử nghiệm: bỏ prewarm cho một nhóm, giảm TTL ở key ít dùng hoặc đặt giới hạn nhập cache dựa trên tần suất/chi phí nguồn. Ước lượng các miss mới có thể xuất hiện, so với RAM dự kiến tiết kiệm.
+If a family shows 70% cold bytes, do not purge production blindly. Test one adjustment: stop prewarming a subset, shorten TTLs on rarely read keys, or add frequency/cost-based admission rules. Weigh projected extra misses against expected RAM savings.
 
-### Bước 5 — Thử nghiệm có đối chứng
+### Step 5 — Run Controlled Experiments
 
-Dùng feature flag/cohort hoặc replay workload trong điều kiện kiểm soát. So sánh cùng giờ và loại traffic. Đo cả:
+Use feature flags, cohorts, or controlled workload replay matching time of day and traffic mix. Measure:
 
-- Warm steady-state, cold start, giờ cao điểm.
-- Truy cập hot key khi nhiều request đồng thời (cache stampede).
-- Redis timeout/đứt kết nối: database có chịu được fallback không?
-- Tác động lên tỷ lệ lỗi và p99, không chỉ RAM và trung bình.
-- Freshness, kết quả nghiệp vụ và phân quyền có giữ nguyên không.
+- Warm steady state, cold starts, and peak traffic.
+- Concurrent hot-key misses (cache stampede).
+- Redis timeouts/disconnects: can the DB absorb bounded fallback?
+- p99 latency and error rate, not just RAM and averages.
+- Freshness, correctness, and authorization parity.
 
-Một lần traffic giảm tự nhiên có thể khiến RAM và DB QPS cùng giảm; không được quy ngay cho thay đổi cache.
+Natural traffic dips lower both RAM and DB QPS together; never credit cache changes for traffic drops.
 
-### Bước 6 — Quyết định và tiếp tục quan sát
+### Step 6 — Decide and Keep Monitoring
 
-Chỉ rollout khi đạt SLO, memory headroom an toàn và không tăng vi phạm dữ liệu. Đặt giới hạn thử nghiệm bằng chỉ số cụ thể; nếu không đạt, rollback feature flag hoặc điều chỉnh lại TTL/admission policy. Ghi cả thời điểm thay đổi, Redis version, eviction policy và kết quả theo cache family để review sau này.
+Roll out only when SLOs pass, memory headroom stays safe, and correctness violations stay zero. Define quantitative stop-gates upfront; roll back via feature flag or retune TTL/admission if missed. Log deployment timestamps, Redis versions, eviction policies, and per-family outcomes for future reviews.
 
 ```mermaid
 flowchart TD
-    A["Xác định cache family và SLO"] --> B["Đo hit/miss + latency + origin + RAM"]
-    B --> C["Xác định cold keys theo cửa sổ W"]
-    C --> D{"Cold bytes lớn nhưng miss cost thấp?"}
-    D -->|Không| E["Giữ hoặc tối ưu có kiểm chứng"]
-    D -->|Có| F["Thử TTL / admission / prewarm mới"]
-    F --> G["Đối chứng theo traffic tương đương"]
-    G --> H{"SLO, freshness và source capacity đạt?"}
-    H -->|Không| I["Rollback / điều chỉnh"]
+    A["Identify cache family and SLO"] --> B["Measure hit/miss + latency + origin + RAM"]
+    B --> C["Identify cold keys over window W"]
+    C --> D{"Large cold bytes with low miss cost?"}
+    D -->|No| E["Keep or tune with verification"]
+    D -->|Yes| F["Test new TTL / admission / prewarm"]
+    F --> G["Compare against matched traffic cohort"]
+    G --> H{"SLO, freshness, and origin capacity met?"}
+    H -->|No| I["Rollback / adjust"]
     I --> B
-    H -->|Có| J["Triển khai dần, tiếp tục giám sát"]
+    H -->|Yes| J["Roll out gradually, continue monitoring"]
 ```
 
-## 12. Ví dụ đánh giá A/B: RAM giảm nhưng p99 có đạt?
+## 12. A/B Evaluation Example: Lower RAM, Better p99?
 
-Một Java API dùng Redis để cache kết quả tra cứu danh mục. Hai nhóm có traffic tương đương, cùng phiên bản ứng dụng và giới hạn tài nguyên:
+A Java catalog API uses Redis. Two cohorts see identical traffic rates, app versions, and resource caps:
 
-| Chỉ số | Baseline A: prewarm toàn danh mục | Thử nghiệm B: prewarm top key và TTL ngắn hơn |
+| Metric | Baseline A: Prewarm Full Catalog | Experiment B: Prewarm Top Keys + Shorter TTL |
 |---|---:|---:|
-| Eligible requests/s | 2.000 | 2.000 |
+| Eligible requests/s | 2,000 | 2,000 |
 | Lookup hit ratio | 96% | 93% |
 | API latency p95 | 55 ms | 58 ms |
 | API latency p99 | 170 ms | 125 ms |
 | Origin reads/s | 210 | 245 |
 | DB CPU | 55% | 58% |
-| Redis used_memory | 900 MiB | 450 MiB |
-| Ước lượng cold bytes theo 7 ngày | 580 MiB | 140 MiB |
-| 5xx/timeout | 0,1% | 0,1% |
+| Redis `used_memory` | 900 MiB | 450 MiB |
+| Estimated 7-day cold bytes | 580 MiB | 140 MiB |
+| 5xx / timeouts | 0.1% | 0.1% |
 
-Giả sử mục tiêu là **p99 ≤ 150 ms**, tỷ lệ lỗi ≤ 0,2%, DB CPU dưới 70% và mức stale không quá 5 phút. B có hit ratio thấp hơn nhưng p99 tốt hơn và RAM nhỏ hơn; có thể do giảm áp lực memory/eviction hoặc thay đổi đặc tính request, cần đối chiếu tracing trước khi khẳng định nguyên nhân. B **đạt các mục tiêu nêu trong bảng** nếu freshness cũng PASS và kết quả được lặp lại đủ thời gian.
+Suppose targets are **p99 ≤ 150 ms**, error rate ≤ 0.2%, DB CPU < 70%, and staleness ≤ 5 minutes. B shows a lower hit ratio yet better p99 and half the RAM—perhaps from lower memory/eviction pressure or request-mix shifts; inspect distributed traces before claiming causality. B **meets the table targets** assuming freshness passes and results hold over a sufficient duration.
 
-Các số liệu trên minh họa một **tình huống giả định**, không phải benchmark Redis. Nhóm B tăng origin reads/s từ 210 lên 245; phải bảo đảm khi Redis lỗi hoặc tăng tải đột biến, DB còn khả năng phục vụ. Nếu DB CPU vượt 95% khi cache rỗng, chưa thể coi thử nghiệm an toàn dù p99 bình thường tốt.
+These numbers illustrate a **hypothetical scenario**, not a Redis benchmark. Notice B raises origin reads/s from 210 to 245; confirm the DB retains headroom during Redis outages or traffic surges. If empty-cache DB CPU spikes above 95%, the setup is unsafe despite healthy normal p99.
 
-Điểm cần đánh giá là **lợi ích ròng so với SLO và capacity**, không phải luôn tối đa hóa hit ratio hoặc luôn tối thiểu hóa RAM.
+Evaluate **net benefit against SLOs and capacity**, rather than blindly maximizing hit ratio or minimizing RAM.
 
-## 13. Khuyến nghị kỹ thuật khi cold bytes cao
+## 13. Technical Recommendations When Cold Bytes Are High
 
-### 13.1. TTL có bằng chứng
+### 13.1. Evidence-Based TTLs
 
-Giảm TTL khi dữ liệu đã không được đọc lại trong khoảng sống trước đó, nhất là nhóm có chi phí miss thấp. Nhưng nếu dữ liệu vừa được lưu để chờ truy cập chu kỳ sau, TTL ngắn có thể làm giảm hit hữu ích. Cần đo cả *time-to-first-hit* và *inter-arrival time* trong cửa sổ đúng nghiệp vụ.
+Shorten TTLs when keys consistently go unread across their lifetimes, especially for low-miss-cost entries. Conversely, if entries wait for periodic access cycles, cutting TTL too aggressively hurts useful hits. Measure *time-to-first-hit* and *inter-arrival time* across full business windows.
 
-### 13.2. Cache admission
+### 13.2. Cache Admission Policies
 
-Không phải mọi miss đều cần ghi ngược vào Redis. Với key chỉ được truy cập một lần (one-hit wonder), ghi cache có thể tốn memory và network mà không đem lại lần hit nào. Có thể thử quy tắc admission: chỉ cache nhóm dữ liệu đáng giá, key được truy cập lại, hoặc những key có cost-to-recompute cao.
+Not every miss belongs in Redis. Caching one-hit wonders wastes RAM and network without yielding hits. Test admission rules: cache only eligible datasets, keys seen at least twice recently, or keys with high recomputation cost.
 
-Lưu ý: cần theo dõi tần suất truy cập mà **không tạo cấu trúc theo dõi lớn hơn lợi ích cache**. Một số chiến lược dùng bộ lọc xác suất hoặc thống kê theo nhóm/tập mẫu, nhưng cần đo false positive và overhead.
+Track access frequency **without building tracking structures larger than the cache savings**. Probabilistic sketches or sampled counters can help, provided false positives and overhead are measured.
 
-### 13.3. Nạp trước (prewarming) có chọn lọc
+### 13.3. Selective Prewarming
 
-Nạp trước tất cả dữ liệu chỉ hợp lý khi xác suất dùng lại hoặc chi phí miss xứng đáng. Nên ưu tiên top-K key theo tần suất/miss cost, giới hạn tốc độ nạp, tránh prewarm dữ liệu thay đổi liên tục và đo lượng key không được đọc sau khi nạp.
+Prewarming everything makes sense only when reuse probability or miss cost justifies it. Prioritize top-K keys by access rate and miss cost, rate-limit warm-up writes, skip fast-mutating data, and measure how many prewarmed keys actually get read afterward.
 
-### 13.4. Gộp đối tượng và tối ưu encoding hợp lý
+### 13.4. Compact Object Packing and Encodings
 
-Với các entry rất nhỏ, overhead mỗi key có thể đáng kể. Redis Hash có thể lưu nhiều field của một thực thể dưới một key, hoặc có thể gộp các thực thể nhỏ theo bucket có giới hạn. Tuy nhiên gộp quá nhiều gây read amplification, khó TTL riêng, cập nhật lớn và hotspot. Chọn encoding qua `MEMORY USAGE`, latency và pattern truy cập thực, không tối ưu chỉ theo bytes/key.
+For tiny entries, per-key overhead dominates. Redis Hashes can pack fields of an entity under one key, or small entities can share bounded buckets. Over-packing causes read amplification, loses per-item TTL, bloats updates, and creates hotspots. Benchmark encodings using `MEMORY USAGE`, latency, and real access patterns rather than optimizing bytes/key blindly.
 
-### 13.5. Đặt giới hạn và theo dõi eviction
+### 13.5. Enforcing Caps and Watching Evictions
 
-Với cache có thể mất, dùng `maxmemory` và policy thích hợp sau khi kiểm thử. Cấu hình `allkeys-lfu` hoặc `allkeys-lru` có thể giúp hạn chế giữ cold keys khi memory pressure, nhưng không xử lý bài toán nạp dữ liệu vô ích khi còn nhiều RAM. Đồng thời cần cảnh báo khi `used_memory` tăng, evicted keys tăng bất thường và hit ratio/p99 xấu đi.
+For disposable caches, configure `maxmemory` and a suitable policy after testing. `allkeys-lfu` or `allkeys-lru` helps shed cold keys under pressure, though neither prevents pointless writes when RAM is plentiful. Alert on climbing `used_memory`, unusual eviction surges, and hit-ratio/p99 regressions.
 
-### 13.6. Cache stampede, negative caching và fallback
+### 13.6. Stampedes, Negative Caching, and Fallbacks
 
-Nếu xóa nhiều cold keys, một phần có thể được đọc đồng loạt sau đó, tạo miss burst. Single-flight/request coalescing, TTL jitter, giới hạn concurrent fallback, negative caching với TTL nhỏ và circuit breaker có thể giúp giữ source capacity. Kiểm tra điều kiện nghiệp vụ và quyền trước khi cache kết quả “không tìm thấy”.
+Evicting or expiring cold keys can still cause miss bursts if a subset surges together. Combine single-flight/coalescing, TTL jitter, bounded fallback concurrency, short negative caching, and circuit breakers to protect origin capacity. Verify business conditions and permissions before caching "not found."
 
-## 14. Một biểu mẫu review hiệu quả cache
+## 14. A Cache Effectiveness Review Template
 
-Có thể dùng một bản ghi duy nhất cho mỗi family:
+Maintain one record per cache family:
 
-| Trường | Nội dung phải báo cáo |
+| Field | Required Details |
 |---|---|
-| Cache family | Tên ngắn, không chứa PII |
-| Nguồn có thẩm quyền | Database/service/recompute |
-| Tính chất cache | Có thể tái tạo, yêu cầu độ mới |
-| Cửa sổ | Thời điểm UTC từ–đến, mức tải và cohort |
-| Hit/miss | Lookup hit, full-hit request, bypass và error |
-| Giá trị giảm tải | Origin QPS/CPU/IO trước–sau đã chuẩn hóa |
-| Latency | API p50/p95/p99 và lỗi/timeout |
-| Memory | `used_memory`, `maxmemory`, size theo family |
-| Cold set | Định nghĩa W, cold keys, cold bytes, tỷ lệ mẫu, sai số |
-| Chi phí | GiB-hours, replica count, chi phí có thể thực giảm |
-| Tính đúng đắn | Số vi phạm freshness/tenant/schema |
-| Thử nghiệm | Control/treatment, thời gian, thay đổi duy nhất |
-| Quyết định | Giữ, giảm TTL, đổi admission, bỏ prewarm, bỏ cache |
-| Rollback | Feature flag và ngưỡng tự động tắt thử nghiệm |
+| Cache family | Short name, free of PII |
+| Authoritative source | Database / service / recomputation |
+| Cache semantics | Recreatability and freshness requirements |
+| Window | UTC start–end, load regime, and cohort |
+| Hits / misses | Lookup hit, full-hit request, bypass, and error rates |
+| Offload impact | Normalized before/after origin QPS/CPU/I/O |
+| Latency | API p50/p95/p99 and error/timeout rates |
+| Memory | `used_memory`, `maxmemory`, per-family size |
+| Cold set | Window W definition, cold keys, cold bytes, sample rate, error margin |
+| Cost | GiB-hours, replica count, achievable infrastructure savings |
+| Correctness | Freshness / tenant / schema violation counts |
+| Experiment | Control vs. treatment, duration, single isolated change |
+| Decision | Keep, shorten TTL, change admission, drop prewarm, remove cache |
+| Rollback | Feature flag and automated abort thresholds |
 
-Quyết định nên gắn với tiêu chí định lượng, ví dụ: “Giảm ≥ 25% memory nhóm dữ liệu, p99 không xấu hơn ngưỡng SLO, DB CPU vẫn dưới 70%, không có freshness violation, và đủ headroom khi cache lỗi”. Đây là ví dụ ngưỡng đánh giá, không phải chuẩn áp cho mọi hệ thống.
+Tie decisions to quantitative gates, e.g., "Cut family RAM ≥ 25% without degrading p99 past SLO, keeping DB CPU < 70%, zero freshness violations, and sufficient cache-failure headroom." Adapt gates to your system rather than treating these numbers as universal standards.
 
-## 15. Bài tập thực hành
+## 15. Hands-On Exercises
 
-### Bài tập 1 — Tính hiệu quả lookup và tải nguồn
+### Exercise 1 — Computing Lookup Efficiency and Origin Load
 
-Trong một giờ, ứng dụng ghi 1.400.000 HIT, 400.000 MISS, 100.000 BYPASS và 100.000 CACHE_ERROR. Mỗi request có một lookup khi đủ điều kiện và một miss bình thường dẫn đến một đọc nguồn.
+In one hour, an app records 1,400,000 HITs, 400,000 MISSes, 100,000 BYPASSes, and 100,000 CACHE_ERRORs. Each eligible request executes one lookup, and each normal miss triggers one origin read.
 
-Hãy tính:
+Calculate:
 
-1. Lookup hit ratio trên HIT + MISS.
-2. Tỷ lệ HIT trên toàn bộ 2.000.000 lần ứng dụng thử đường cache/bypass.
-3. Lượt đọc nguồn **tối thiểu do MISS** trong giờ, nếu mỗi miss đều đọc một lần.
-4. Vì sao không thể kết luận ngay 1.400.000 DB reads đã được tiết kiệm?
+1. Lookup hit ratio over HIT + MISS.
+2. HIT share across all 2,000,000 cache/bypass attempts.
+3. **Minimum** origin reads driven by MISSes that hour, assuming one read per miss.
+4. Why you cannot immediately conclude 1,400,000 DB reads were saved.
 
-Kết quả đối chiếu: `1.400.000 / 1.800.000 ≈ 77,78%`; tỷ lệ HIT trên toàn bộ = `70%`; số nguồn đọc do MISS = `400.000`. Con số DB reads tiết kiệm phải xác minh bằng baseline/source telemetry vì HIT, bypass và error không ánh xạ 1:1 sang query nguồn.
+Check answers: `1,400,000 / 1,800,000 ≈ 77.78%`; overall HIT share = `70%`; MISS-driven origin reads = `400,000`. Actual DB reads saved must be verified against baseline/origin telemetry because HITs, bypasses, and errors do not map 1:1 to origin queries.
 
-### Bài tập 2 — Đo cold bytes
+### Exercise 2 — Measuring Cold Bytes
 
-Một tập cache có 120.000 keys với tổng `MEMORY USAGE` ước lượng 360 MiB. Các key có ít nhất một hit hữu ích trong 14 ngày chiếm 105 MiB; 255 MiB còn lại không được quan sát có hit.
+A cache holds 120,000 keys totaling ~360 MiB via `MEMORY USAGE`. Keys with at least one useful hit over 14 days total 105 MiB; the remaining 255 MiB recorded zero hits.
 
-Hãy tính cold_byte_ratio và số GiB-hours của 255 MiB nếu lượng này tồn tại đều trong 14 ngày. Nêu ba giới hạn của kết luận “70,83% bộ nhớ bị lãng phí”.
+Compute `cold_byte_ratio` and GiB-hours for that 255 MiB held steady over 14 days. List three reasons why concluding "70.83% of memory is wasted" could be wrong.
 
-Gợi ý: `255/360 ≈ 70,83%`, còn `255/1024 × 14 × 24 ≈ 83,67 GiB-hours`. Kết luận có thể sai nếu có client chưa instrument, có dữ liệu hiếm nhưng cần thiết hoặc cửa sổ 14 ngày chưa bao hết chu kỳ nghiệp vụ.
+Hints: `255/360 ≈ 70.83%`, and `255/1024 × 14 × 24 ≈ 83.67 GiB-hours`. The conclusion fails if uninstrumented clients exist, rare-but-critical data lives there, or 14 days misses longer business cycles.
 
-### Bài tập 3 — Tối ưu với ràng buộc SLO
+### Exercise 3 — Optimizing Under SLO Constraints
 
-Một Redis cache đang giữ 700 MiB, 60% dung lượng thuộc key không dùng trong 7 ngày. Khi giảm prewarm, RAM còn 300 MiB nhưng hit ratio giảm từ 98% xuống 90%. API p99 tăng từ 130 lên 210 ms, SLO yêu cầu p99 ≤ 160 ms; DB CPU tăng từ 45% lên 85%.
+A Redis cache holds 700 MiB, 60% unused over 7 days. Reducing prewarming drops RAM to 300 MiB, yet hit ratio falls from 98% to 90%, API p99 climbs from 130 ms to 210 ms against a `p99 ≤ 160 ms` SLO, and DB CPU jumps from 45% to 85%.
 
-Quyết định nên giữ cấu hình mới hay rollback? Đề xuất hai bước thử tiếp để giảm cold bytes **mà vẫn** đạt latency và source capacity. Chỉ ra những metric và cửa sổ đo cần theo dõi.
+Should you keep the new config or roll back? Propose two follow-up experiments to cut cold bytes **while** meeting latency and origin capacity. List metrics and windows to monitor.
 
-### Bài tập 4 — Lập dashboard Redis + Java
+### Exercise 4 — Building a Redis + Java Dashboard
 
-Thiết kế dashboard có ít nhất bốn nhóm biểu đồ: request latency, hit/miss theo family, nguồn dữ liệu và memory/eviction. Viết định nghĩa từng chỉ số, đơn vị, cửa sổ quan sát và cách xử lý restart counter. Cho biết trường hợp nào bắt buộc phải phân tích theo tenant *mà không sử dụng tenant ID làm nhãn metric có cardinality vô hạn*.
+Design a dashboard with at least four panel groups: request latency, per-family hits/misses, origin load, and memory/evictions. Specify each metric's definition, unit, observation window, and counter-reset handling. Explain when per-tenant analysis is mandatory *without using tenant ID as an unbounded metric label*.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao hit ratio 95% có thể không đạt SLO p99?
-2. Vì sao không thể dùng `INFO stats` để biết hit ratio riêng của một Java endpoint?
-3. Đâu là khác biệt giữa **cold_key_ratio** và **cold_byte_ratio**?
-4. Một key không được đọc trong 24 giờ có chắc vô ích không? Cần thêm bằng chứng nào?
-5. Vì sao `OBJECT FREQ` không thay thế số lần đọc chính xác trong một tuần?
-6. Vì sao `used_memory` không bằng tổng mọi `MEMORY USAGE key` một cách tuyệt đối?
-7. Làm thế nào để so sánh nguồn DB trước/sau khi lưu lượng người dùng thay đổi?
-8. Khi nào giảm TTL lại gây tăng chi phí thay vì tiết kiệm?
-9. Cold bytes giảm 200 MiB có chắc giảm tiền hóa đơn Redis không?
-10. Tại sao cần thử nghiệm fallback khi một lượng key lớn đồng loạt bị miss?
-11. Vì sao metrics không nên dùng raw Redis key hoặc user ID làm label?
-12. Khi Redis Streams giữ sự kiện bắt buộc xử lý, vì sao không áp tiêu chí xóa cold cache một cách máy móc?
+1. Why can a 95% hit ratio still violate a p99 latency SLO?
+2. Why cannot `INFO stats` measure the hit ratio of a single Java endpoint?
+3. What separates **cold_key_ratio** from **cold_byte_ratio**?
+4. Is a key unread for 24 hours definitely useless? What extra evidence do you need?
+5. Why does `OBJECT FREQ` not replace exact weekly read counts?
+6. Why does `used_memory` not equal the exact sum of every `MEMORY USAGE key`?
+7. How do you compare DB origin load before and after when user traffic shifts?
+8. When does shortening TTL increase total cost instead of saving resources?
+9. Does cutting 200 MiB of cold bytes automatically reduce your Redis bill?
+10. Why test fallback behavior when huge numbers of keys miss simultaneously?
+11. Why must metrics avoid raw Redis keys or user IDs as labels?
+12. When Redis Streams holds mandatory business events, why shouldn't you blindly apply cold-cache deletion rules?
 
-## Tài liệu tham khảo
+## References
 
 - Redis documentation, *INFO*: https://redis.io/docs/latest/commands/info/
 - Redis documentation, *MEMORY USAGE*: https://redis.io/docs/latest/commands/memory-usage/
@@ -657,4 +657,4 @@ Thiết kế dashboard có ít nhất bốn nhóm biểu đồ: request latency,
 - Redis documentation, *Key eviction*: https://redis.io/docs/latest/develop/reference/eviction/
 - Redis documentation, *Redis latency diagnostics*: https://redis.io/docs/latest/operate/oss_and_stack/management/optimization/latency/
 
-> **Kết quả cần nhớ:** Cache hiệu quả khi các hit hợp lệ giúp người dùng nhanh hơn hoặc giảm công việc nguồn với chi phí RAM, độ mới và vận hành chấp nhận được. Muốn đánh giá dữ liệu không được truy cập, cần đo theo **family, thời gian quan sát, kích thước byte và chi phí tái tạo**; không dùng một snapshot idle, một con số hit ratio hay phần trăm RAM để quyết định xóa dữ liệu.
+> **Key takeaway:** A cache succeeds when valid hits make users faster or offload origin work at acceptable RAM, freshness, and operational cost. To evaluate unaccessed data, measure by **family, observation window, byte size, and rebuild cost**—never drop data from a single idle snapshot, hit-ratio figure, or RAM percentage alone.

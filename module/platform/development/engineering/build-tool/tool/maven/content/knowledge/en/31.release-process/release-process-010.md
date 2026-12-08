@@ -1,24 +1,24 @@
-# Xác minh POM, checksum và các tệp đi kèm sau xuất bản Maven
+# Verifying POM, Checksums, and Accompanying Files After Maven Publication
 
-## 1. Mục tiêu: “deploy thành công” chưa đủ để kết luận phát hành đúng
+## 1. Goal: "Deploy Succeeded" Is Not Enough to Conclude a Release Is Valid
 
-Một lần chạy `mvn deploy` trả `BUILD SUCCESS` chỉ cho biết Maven đã hoàn thành các bước mà cấu hình và plugin yêu cầu trong lượt build ấy. Nó **không tự chứng minh** rằng một người dùng ở môi trường độc lập có thể tải đúng phiên bản, rằng POM chứa đúng dependency, rằng nguồn/Javadoc/chữ ký đầy đủ, hoặc rằng bytes trên repository giống những gì nhóm đã duyệt.
+A `mvn deploy` run returning `BUILD SUCCESS` only tells you that Maven finished the steps requested by configuration and plugins during that build. It **does not prove** that a user in an independent environment can download the right version, that the POM contains the right dependencies, that sources/Javadoc/signatures are complete, or that repository bytes match what the team approved.
 
-Sau khi xuất bản một thư viện, cần hậu kiểm ít nhất **năm hợp đồng**:
+After publishing a library, perform post-release verification on at least **five contracts**:
 
-1. **Đúng tọa độ và tệp:** `groupId:artifactId:version` ánh xạ đến đúng đường dẫn repository; có POM và binary/artifacts được kỳ vọng.
-2. **POM có thể dùng được:** metadata, dependencies, parent/BOM và versions đúng; consumer không cần source checkout của tác giả.
-3. **Bytes toàn vẹn:** checksum của từng file đã tải khớp giá trị kiểm tra đáng tin cậy; nhận biết checksum sidecars có/không.
-4. **Nguồn gốc xác thực:** nếu có chữ ký OpenPGP (`.asc`), chữ ký verify thành công bằng public key có fingerprint được xác minh độc lập.
-5. **Consumer kiểm chứng được:** một project mới tải artifact từ repository đích, compile, resolve transitive dependencies và chạy được trên Java/JDK mục tiêu.
+1. **Right coordinates and files:** `groupId:artifactId:version` maps to the right repository path; expected POM and binaries/artifacts are present.
+2. **Usable POM:** metadata, dependencies, parent/BOM, and versions are right; consumers do not need the author's source checkout.
+3. **Byte integrity:** checksums of every downloaded file match a trusted expected value; verify presence/absence of checksum sidecars.
+4. **Verified origin:** if OpenPGP signatures (`.asc`) exist, signatures verify successfully using a public key whose fingerprint was independently verified.
+5. **Consumer-verified:** a fresh project resolves the artifact from the target repository, compiles, resolves transitive dependencies, and runs on the target Java/JDK.
 
-Ví dụ artifact:
+Artifact example:
 
 ~~~text
 org.example.release:release-audit-lib:1.0.0
 ~~~
 
-Một release repository theo Maven layout thường lưu:
+A release repository following Maven layout typically stores:
 
 ~~~text
 org/example/release/release-audit-lib/1.0.0/
@@ -26,69 +26,69 @@ org/example/release/release-audit-lib/1.0.0/
     release-audit-lib-1.0.0.jar
     release-audit-lib-1.0.0-sources.jar
     release-audit-lib-1.0.0-javadoc.jar
-    ... checksum sidecars/signatures tùy repository và quy trình xuất bản ...
+    ... checksum sidecars/signatures depending on repository and publishing flow ...
 ~~~
 
-Tên `-sources.jar` và `-javadoc.jar` ở đây là **classifier artifacts**, không phải Java runtime dependencies. Chữ ký và checksum cũng là các file riêng; chúng không được Maven tạo đầy đủ chỉ vì người viết đã khai báo `<packaging>jar</packaging>`.
+`-sources.jar` and `-javadoc.jar` here are **classifier artifacts**, not Java runtime dependencies. Signatures and checksums are separate files too; Maven does not generate all of them merely because you declared `<packaging>jar</packaging>`.
 
-**Phạm vi ví dụ:** Maven 3.9.x, JDK 17+, một thư viện Java 17 và một repository demo kiểu `file://`. Đó là **phát hành thử trong kho cục bộ**, không phải upload lên Maven Central. Mọi yêu cầu Central được tách thành phần riêng để không đánh đồng demo với release public.
+**Example scope:** Maven 3.9.x, JDK 17+, a Java 17 library, and a `file://` demo repository. This is a **local repository test publish**, not a Maven Central upload. All Central requirements are separated into their own sections so the local demo is never equated with a public release.
 
-## 2. Trình tự hậu kiểm theo thời gian
+## 2. Chronological Post-Release Verification Sequence
 
-Một release workflow hợp lý:
+A sound release workflow:
 
 ~~~text
 Source commit + release plan
     |
     v
-Build, test, generate sources/Javadoc (+ sign nếu policy yêu cầu)
+Build, test, generate sources/Javadoc (+ sign if required by policy)
     |
     v
 Review artifact set: JAR, POM, classifiers, signature/checksum policy
     |
     v
-Upload/stage vào repository đích
+Upload/stage to target repository
     |
     v
-Repository xác nhận publication/validation và artifacts đã có thể tải
+Repository confirms publication/validation and artifacts are downloadable
     |
     v
-Download/check tất cả file cùng GAV
+Download/check all files for the same GAV
     |
-    +--> POM/metadata: đúng GAV, dependencies, parent và license
-    +--> SHA-256/SHA-512 hoặc checksum sidecars theo policy
-    +--> GPG: verify .asc, xác minh khóa ký
+    +--> POM/metadata: valid GAV, dependencies, parent, and license
+    +--> SHA-256/SHA-512 or checksum sidecars per policy
+    +--> GPG: verify .asc, verify signing key
     +--> JAR: main bytecode, sources, Javadoc
     |
     v
-Consumer build/test từ kho mới, tránh cache tình cờ
+Consumer build/test from fresh repo, avoiding accidental cache
     |
     v
-Ghi release evidence: Git SHA, GAV, repository, checksums, key ID,
-                      test results, publication URL và approval
+Record release evidence: Git SHA, GAV, repository, checksums, key ID,
+                         test results, publication URL, and approval
 ~~~
 
-**Không bắt đầu từ bước cuối bằng cách chỉ kiểm có file `.jar`**. Một Maven library còn cần POM descriptor để consumer resolve dependencies. Tương tự, không chỉ kiểm `.pom` mà bỏ qua khả năng JAR bị cắt/nguyên liệu bị sai.
+**Do not start at the end by checking only that a `.jar` file exists.** A Maven library also needs its POM descriptor for consumers to resolve dependencies. Likewise, never inspect only `.pom` while ignoring the risk of a truncated JAR or wrong contents.
 
-Hậu kiểm nên làm **trước khi thông báo đã phát hành tới người dùng**. Với staging repository hoặc Central Portal, upload và việc release bundle được xác nhận/được publish có thể là **hai trạng thái khác nhau**; phải chờ workflow của nhà cung cấp xác nhận trạng thái published, không suy từ stdout của công cụ upload.
+Post-release verification should run **before announcing the release to users**. With staging repositories or Central Portal, upload and bundle validation/publication can be **two distinct states**; wait for the provider workflow to confirm `published` status rather than inferring from the upload tool's stdout.
 
-## 3. Ba loại metadata: POM, Maven metadata và manifest
+## 3. Three Types of Metadata: POM, Maven Metadata, and Manifest
 
-| Thành phần | Vai trò | Điều cần kiểm |
+| Component | Role | What to Check |
 | --- | --- | --- |
-| `artifactId-version.pom` | Maven Project Object Model được publish. | GAV/packaging, metadata, dependencies, parent/BOM, exclusions/scopes. |
-| `maven-metadata.xml` | Repository-level/group/artifact/version metadata. | Version discovery, snapshot timestamps/build numbers; không thay POM. |
-| `META-INF/MANIFEST.MF` trong JAR | Manifest của Java archive. | Main-Class/Implementation-Version/module-related information nếu project cấu hình. |
-| `META-INF/maven/groupId/artifactId/pom.properties` trong JAR | Thông tin dự án có thể được Maven Archiver thêm. | Tọa độ để hỗ trợ nhận diện, không thay published POM. |
-| External release manifest/attestation | Bằng chứng release của tổ chức. | Git commit, hashes, signatures, CI run, approver, build environment. |
+| `artifactId-version.pom` | Published Maven Project Object Model. | GAV/packaging, metadata, dependencies, parent/BOM, exclusions/scopes. |
+| `maven-metadata.xml` | Repository-level/group/artifact/version metadata. | Version discovery, snapshot timestamps/build numbers; does not replace POM. |
+| `META-INF/MANIFEST.MF` inside JAR | Java archive manifest. | `Main-Class`/`Implementation-Version`/module-related information if configured. |
+| `META-INF/maven/groupId/artifactId/pom.properties` inside JAR | Project info optionally added by Maven Archiver. | Coordinates to aid identification; does not replace published POM. |
+| External release manifest/attestation | Organizational release evidence. | Git commit, hashes, signatures, CI run, approver, build environment. |
 
-**POM ≠ metadata.xml ≠ JAR manifest.** Các dependencies mà consumer Maven nhận được nằm trong POM/effective model (có thể kế thừa từ parent hoặc import BOM), không nằm trong `maven-metadata.xml` hay `MANIFEST.MF`.
+**POM ≠ metadata.xml ≠ JAR manifest.** Dependencies that Maven consumers receive come from the POM/effective model (possibly inherited from a parent or imported BOM), not from `maven-metadata.xml` or `MANIFEST.MF`.
 
-Khi debug dependency resolution, đừng cố “sửa” thiếu `<dependencies>` bằng cách thêm một dòng vào JAR manifest. Khi debug SNAPSHOT timestamp, đừng tìm mọi thông tin trong `artifactId-version.pom`; repository metadata mới giúp resolver ánh xạ base snapshot đến các file timestamped.
+When debugging dependency resolution, do not try to "fix" missing `<dependencies>` by adding a line to the JAR manifest. When debugging SNAPSHOT timestamps, do not look for everything in `artifactId-version.pom`; repository metadata maps base snapshots to timestamped files.
 
-## 4. Kiểm repository layout dựa trên GAV
+## 4. Verifying Repository Layout from GAV
 
-Với `groupId=org.example.release`, `artifactId=release-audit-lib`, `version=1.0.0`, Maven chuẩn hóa groupId thành thư mục bằng cách thay dấu chấm bằng dấu gạch chéo:
+With `groupId=org.example.release`, `artifactId=release-audit-lib`, `version=1.0.0`, Maven normalizes `groupId` into folders by replacing dots with slashes:
 
 ~~~text
 groupId:    org.example.release       -> org/example/release/
@@ -96,29 +96,29 @@ artifactId: release-audit-lib         -> release-audit-lib/
 version:    1.0.0                     -> 1.0.0/
 ~~~
 
-Vậy đường dẫn chính:
+So the primary paths are:
 
 ~~~text
 org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.pom
 org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.jar
 ~~~
 
-Các artifact cùng GAV nhưng khác classifier được lưu chung folder với hậu tố filename:
+Artifacts sharing the GAV with different classifiers live in the same folder with filename suffixes:
 
 ~~~text
 release-audit-lib-1.0.0-sources.jar
 release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-Không được diễn giải `-sources` hay `-javadoc` thành **version mới**. Chúng là classifier gắn với cùng version `1.0.0`.
+Never interpret `-sources` or `-javadoc` as **new versions**. They are classifiers attached to the same `1.0.0` version.
 
-Nếu `packaging=pom`, project có thể **không có main JAR**: parent POM/BOM dùng tệp POM làm artifact chính. Nếu `packaging=war`, main artifact là WAR; release checklist phải dựa trên packaging và attached artifacts thực tế, không bắt buộc `.jar` cho mọi project.
+If `packaging=pom`, the project may **have no main JAR**: parent POMs/BOMs use the POM file as the primary artifact. If `packaging=war`, the main artifact is a WAR; release checklists must match actual packaging and attached artifacts rather than assuming `.jar` for every project.
 
-Một file xuất hiện ở đúng path **chưa đủ**: cần đối chiếu bytes và POM content bên trong.
+A file sitting at the right path **is not enough**: inspect its bytes and internal POM contents.
 
-## 5. Ví dụ runnable: thư viện Java 17 có main JAR, sources JAR, Javadoc JAR
+## 5. Runnable Example: Java 17 Library with Main JAR, Sources JAR, Javadoc JAR
 
-Tạo project:
+Create the project:
 
 ~~~text
 release-audit-lib/
@@ -126,24 +126,24 @@ release-audit-lib/
 ├── src/
 │   ├── main/java/org/example/release/ReleaseGreeting.java
 │   └── test/java/org/example/release/ReleaseGreetingTest.java
-└── target/          # tạo khi build
+└── target/          # created on build
 ~~~
 
-Thư viện công khai một static method `ReleaseGreeting.greet(String)`. Plugin cấu hình trong POM sẽ:
+The library exposes a static method `ReleaseGreeting.greet(String)`. Plugins configured in the POM will:
 
-- Biên dịch Java 17.
-- Chạy JUnit Jupiter test.
-- Đóng gói main JAR.
-- Attach sources JAR bằng `maven-source-plugin:jar-no-fork`.
-- Attach Javadoc JAR bằng `maven-javadoc-plugin:jar`.
-- Dùng Maven Deploy Plugin khi chạy `deploy`.
-- **Không** tự ký PGP trong demo; phần GPG được trình bày riêng vì cần private key và release policy.
+- Compile Java 17.
+- Run a JUnit Jupiter test.
+- Package the main JAR.
+- Attach sources JAR via `maven-source-plugin:jar-no-fork`.
+- Attach Javadoc JAR via `maven-javadoc-plugin:jar`.
+- Use Maven Deploy Plugin when running `deploy`.
+- **Not** sign with PGP automatically in the demo; GPG is covered separately because it requires private keys and release policy.
 
-Điều này giúp kiểm tra thực tế sự khác biệt giữa **file bắt buộc cho ví dụ local** và **những file thêm theo yêu cầu public repository**.
+This allows hands-on inspection of the difference between **files required for the local example** and **additional files required by public repositories**.
 
-## 6. pom.xml hoàn chỉnh của release-audit-lib
+## 6. Complete `pom.xml` for `release-audit-lib`
 
-Tạo `release-audit-lib/pom.xml` với nội dung:
+Create `release-audit-lib/pom.xml` with:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -251,24 +251,24 @@ Tạo `release-audit-lib/pom.xml` với nội dung:
 </project>
 ~~~
 
-**Những điều phải hiểu trước khi chạy:**
+**Things to understand before running:**
 
-1. `1.0.0` là **release version** trong ví dụ. Không nên redeploy cùng version vào kho thật nếu release đó đã công bố.
-2. Các URL `example.org`, tên developer và namespace `org.example.release` **chỉ là thông tin đào tạo**. Không dùng để đăng ký/publish một package thực trên Maven Central. Một public release phải có SCM, license, developer và URL **đúng quyền sở hữu/thực tế**.
-3. JUnit dependency có `scope=test`, nên không đi bắc cầu vào application runtime như một production dependency.
-4. Source Plugin goal `jar-no-fork` tạo file classifier `sources`, còn Javadoc Plugin goal `jar` tạo classifier `javadoc`. Hai executions được gắn phase `verify` (trước `install` và `deploy`) để các files đã được attach khi publication.
-5. `maven-deploy-plugin` trong POM **không tự biết repository đích**. Lúc thử nghiệm ta truyền `-DaltDeploymentRepository` tới một **file repository cục bộ**.
-6. Không có Maven GPG Plugin trong POM runnable. Vì vậy **không kỳ vọng `.asc` xuất hiện** sau lệnh deploy demo; thiếu `.asc` trong demo local không phải nội dung QA fail, nhưng sẽ không đạt các yêu cầu Central.
+1. `1.0.0` is the **release version** in the example. Never redeploy the same version to a real repository if that release is already published.
+2. `example.org` URLs, developer name, and namespace `org.example.release` are **training values only**. Never use them to register/publish a real package on Maven Central. A public release must have **owned/real** SCM, license, developer, and URL metadata.
+3. The JUnit dependency has `scope=test`, so it does not propagate transitively into application runtimes as a production dependency.
+4. Source Plugin goal `jar-no-fork` builds the `sources` classifier file, and Javadoc Plugin goal `jar` builds the `javadoc` classifier file. Both executions bind to `verify` (before `install` and `deploy`) so the files are attached at publication time.
+5. `maven-deploy-plugin` in the POM **does not know the target repository by itself**. During testing, we pass `-DaltDeploymentRepository` pointing to a **local file repository**.
+6. There is no Maven GPG Plugin in the runnable POM. Therefore **do not expect `.asc` files** after the demo deploy command; lacking `.asc` in the local demo is not a QA failure, though it will fail Central requirements.
 
-## 7. Java source hoàn chỉnh và Javadoc metadata
+## 7. Complete Java Source and Javadoc Metadata
 
-Tạo `release-audit-lib/src/main/java/org/example/release/ReleaseGreeting.java`:
+Create `release-audit-lib/src/main/java/org/example/release/ReleaseGreeting.java`:
 
 ~~~java
 package org.example.release;
 
 /**
- * Một thư viện ví dụ để kiểm tra bộ artifact phát hành của Maven.
+ * An example library to inspect Maven release artifact sets.
  */
 public final class ReleaseGreeting {
 
@@ -276,10 +276,10 @@ public final class ReleaseGreeting {
     }
 
     /**
-     * Trả về lời chào, loại khoảng trắng ở hai đầu tên.
+     * Returns a greeting, trimming whitespace from both ends of the name.
      *
-     * @param name tên cần chào, không được null
-     * @return lời chào đã định dạng
+     * @param name name to greet, must not be null
+     * @return formatted greeting
      */
     public static String greet(String name) {
         return "Hello, " + name.strip() + "!";
@@ -287,19 +287,19 @@ public final class ReleaseGreeting {
 }
 ~~~
 
-Hàm sử dụng `String.strip()` từ Java 11 trở lên, nên tương thích Java 17. Với đầu vào `" Maven "`, kết quả chính xác là:
+The method uses `String.strip()` from Java 11+, making it Java 17 compatible. Given `" Maven "`, the exact return value is:
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Vì class/phương thức có Javadoc comment, Javadoc Plugin có thể tạo `org/example/release/ReleaseGreeting.html` trong Javadoc JAR. Sources JAR phải chứa `org/example/release/ReleaseGreeting.java`, còn main JAR phải chứa `org/example/release/ReleaseGreeting.class`.
+Because the class/method have Javadoc comments, Javadoc Plugin generates `org/example/release/ReleaseGreeting.html` inside the Javadoc JAR. The sources JAR must contain `org/example/release/ReleaseGreeting.java`, while the main JAR must contain `org/example/release/ReleaseGreeting.class`.
 
-Một lỗi dễ gặp sau publication là source JAR chứa file của **commit khác** với binary JAR dù cùng GAV. Cả ba artifacts cần được tạo từ **cùng pipeline/revision**, không chép bằng tay từ nhiều build khác nhau.
+A common post-publication mistake is a sources JAR built from a **different commit** than the binary JAR under the same GAV. All three artifacts must be produced from **the same pipeline/revision**, never copied manually from separate builds.
 
-## 8. JUnit test để xác minh hành vi trước khi xuất bản
+## 8. JUnit Test to Verify Behavior Before Publishing
 
-Tạo `release-audit-lib/src/test/java/org/example/release/ReleaseGreetingTest.java`:
+Create `release-audit-lib/src/test/java/org/example/release/ReleaseGreetingTest.java`:
 
 ~~~java
 package org.example.release;
@@ -315,17 +315,17 @@ class ReleaseGreetingTest {
 }
 ~~~
 
-Test này có một method, một assertion. Maven Surefire 3.5.2 nhận dạng file theo hậu tố `Test` và thực thi bằng JUnit Platform theo dependencies đã khai báo.
+This test has one method and one assertion. Maven Surefire 3.5.2 discovers the file by the `Test` suffix and executes it via JUnit Platform per declared dependencies.
 
-Tại thư mục `release-audit-lib/`:
+In `release-audit-lib/`:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Lệnh compile Java, chạy test và tạo attached source/Javadoc artifacts vì hai plugin executions được gắn vào `verify`.
+The command compiles Java, runs the test, and generates attached source/Javadoc artifacts because both plugin executions are bound to `verify`.
 
-Kết quả trọng tâm dự kiến:
+Key expected outputs:
 
 ~~~text
 target/release-audit-lib-1.0.0.jar
@@ -334,11 +334,11 @@ target/release-audit-lib-1.0.0-javadoc.jar
 target/surefire-reports/
 ~~~
 
-Có thể còn nhiều files/classes/generated docs khác. **Chưa có tệp PGP `.asc` chỉ từ `mvn verify` trong demo này.**
+Additional files/classes/generated docs may exist. **No PGP `.asc` files are produced by `mvn verify` alone in this demo.**
 
-## 9. Kiểm trước khi deploy: artifact inventory
+## 9. Pre-Deploy Check: Artifact Inventory
 
-Từ thư mục project root trên Linux/macOS:
+From the project root on Linux/macOS:
 
 ~~~bash
 ls -l target/release-audit-lib-1.0.0.jar
@@ -346,78 +346,78 @@ ls -l target/release-audit-lib-1.0.0-sources.jar
 ls -l target/release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-Những file này cần **tồn tại và không rỗng** theo cấu hình POM ở mục 6.
+These files must **exist and be non-empty** per the POM config in section 6.
 
-Kiểm main JAR:
+Inspect the main JAR:
 
 ~~~bash
 jar tf target/release-audit-lib-1.0.0.jar
 ~~~
 
-Trong danh sách cần thấy:
+The listing must show:
 
 ~~~text
 org/example/release/ReleaseGreeting.class
 ~~~
 
-Kiểm sources JAR:
+Inspect the sources JAR:
 
 ~~~bash
 jar tf target/release-audit-lib-1.0.0-sources.jar
 ~~~
 
-Trong danh sách cần thấy:
+The listing must show:
 
 ~~~text
 org/example/release/ReleaseGreeting.java
 ~~~
 
-Kiểm Javadoc JAR:
+Inspect the Javadoc JAR:
 
 ~~~bash
 jar tf target/release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-Trong đó cần có `index.html` và trang API của class, thường là:
+It must contain `index.html` and the class's API page, typically:
 
 ~~~text
 org/example/release/ReleaseGreeting.html
 ~~~
 
-Các câu lệnh `jar tf` có thể in thêm manifest, thư mục, module-level assets. Những khối trên chỉ liệt kê **entry quan trọng để QA**. `jar tf` dùng JDK launcher tool; không cần thêm một Maven plugin để đọc ZIP/JAR container.
+`jar tf` commands also print manifests, directories, and module-level assets. The blocks above list only **key entries for QA**. `jar tf` uses a JDK launcher tool; no extra Maven plugin is needed to inspect ZIP/JAR containers.
 
-Nếu sources/Javadoc không được attach, hãy kiểm plugin executions và lifecycle phase. Đừng giải quyết bằng cách rename main JAR thành `-sources.jar` hoặc `-javadoc.jar`: classifier artifacts phải chứa **nội dung tương ứng**.
+If sources/Javadoc are not attached, check plugin executions and lifecycle phases. Never work around it by renaming the main JAR to `-sources.jar` or `-javadoc.jar`: classifier artifacts must hold **the corresponding content**.
 
-## 10. Deploy thử vào repository file:// trên Linux/macOS
+## 10. Test Deploy to a `file://` Repository on Linux/macOS
 
-Để luyện hậu kiểm mà không công bố gì lên Internet, dùng một Maven repository demo trên filesystem. Từ thư mục `release-audit-lib/`:
+To practice post-release verification without publishing anything to the Internet, use a demo Maven repository on the filesystem. From `release-audit-lib/`:
 
 ~~~bash
 mkdir -p /tmp/maven-release-audit-repo
 mvn -B -ntp clean deploy "-DaltDeploymentRepository=audit::file:///tmp/maven-release-audit-repo"
 ~~~
 
-**Ý nghĩa chính xác:**
+**Exact meaning:**
 
-- `-DaltDeploymentRepository=id::url` dùng cú pháp của Maven Deploy Plugin 3.x; ở đây `id=audit` và URL là `file:///tmp/maven-release-audit-repo`.
-- Không có `distributionManagement` remote trong POM; tham số CLI chọn repository đích cho lần thử này.
-- `file://` ghi vào **một thư mục local repo-format** trên máy bạn; nó không phải Maven Central hay server của đồng đội.
-- `clean deploy` chạy các phases đến `deploy`, gồm compile/test, các executions attach sources/Javadoc và upload/copy artifacts + POM sang file repository.
-- Repository file có thể không thực thi immutable-release policy như một repository manager chuyên dụng. **Không chạy lặp mãi để chứng minh overwrite release là hợp lệ**; dùng một thư mục demo riêng hoặc tăng version khi làm thử nghiệm tiếp.
+- `-DaltDeploymentRepository=id::url` uses Maven Deploy Plugin 3.x syntax; here `id=audit` and the URL is `file:///tmp/maven-release-audit-repo`.
+- There is no remote `distributionManagement` in the POM; the CLI parameter chooses the target repository for this trial run.
+- `file://` writes to a **local repository-formatted directory** on your machine; it is not Maven Central or a teammate's server.
+- `clean deploy` runs lifecycle phases through `deploy`, including compile/test, executions attaching sources/Javadoc, and uploading/copying artifacts + POM to the file repository.
+- A file repository may not enforce an immutable-release policy like a dedicated repository manager. **Do not rerun repeatedly as proof that overwriting releases is valid**; use a separate demo folder or bump the version for further experiments.
 
-Với shell Windows, đường dẫn repository nên được biến thành **file URI tuyệt đối hợp lệ** (ví dụ `file:///C:/.../maven-release-audit-repo`), không đặt chuỗi `C:\...` trực tiếp sau `id::` rồi kỳ vọng Maven tự suy ra URI. Lệnh Unix ở trên dành cho Linux/macOS có `/tmp`.
+In Windows shells, convert the repository path into a **valid absolute file URI** (e.g., `file:///C:/.../maven-release-audit-repo`); do not place `C:\...` directly after `id::` expecting Maven to infer a URI. The Unix command above assumes Linux/macOS with `/tmp`.
 
-**Nếu một kho thật dùng credentials**, cẩn trọng với `altDeploymentRepository`: id có thể khớp entry trong `settings.xml`; các phiên bản Deploy Plugin mới có quy tắc chống gửi credentials sang URL khác. Trong ví dụ dùng id `audit` và file URI, không lưu server credentials cho id này. Không đổi id/URL sang production tùy tiện.
+**If a real repository uses credentials**, be careful with `altDeploymentRepository`: the ID can match an entry in `settings.xml`; newer Deploy Plugin versions enforce rules against sending credentials to a different URL. In the example, `id=audit` with a `file:` URI stores no server credentials. Never change IDs/URLs to production casually.
 
-## 11. Kiểm bộ tệp sau khi deploy vào repository demo
+## 11. Verifying the File Set After Deploying to the Demo Repository
 
-Sau lệnh thành công, kiểm folder:
+After the command succeeds, inspect the folder:
 
 ~~~bash
 ls -l /tmp/maven-release-audit-repo/org/example/release/release-audit-lib/1.0.0/
 ~~~
 
-Những tệp **chính** cần có:
+The **primary** files that must exist:
 
 ~~~text
 release-audit-lib-1.0.0.pom
@@ -426,29 +426,29 @@ release-audit-lib-1.0.0-sources.jar
 release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-Các file checksum sidecar như `.sha1`/`.md5` có thể được tạo theo Maven transport/repository policy. **Đừng khẳng định file:// demo luôn tạo đúng bộ checksum và chữ ký của Maven Central.** Không có `.asc` trong demo vì POM chưa ký.
+Checksum sidecars like `.sha1`/`.md5` may be generated depending on Maven transport/repository policy. **Never assume a local `file://` demo always produces the exact checksum and signature set required by Maven Central.** No `.asc` exists in the demo because the POM does not sign.
 
-Cần xác minh cả **tên file, byte length, khả năng đọc** và nội dung:
+Verify **filenames, byte lengths, readability**, and contents:
 
-- POM phải có GAV `org.example.release:release-audit-lib:1.0.0`.
-- POM không có `<parent>` private/missing của một source tree khác.
-- JAR chứa class `ReleaseGreeting.class`.
-- Sources JAR chứa source class `ReleaseGreeting.java`.
-- Javadoc JAR chứa tài liệu API.
-- Mọi file được lấy từ **cùng lần release** và đã qua test.
-- Không có file thử nghiệm ngoài plan (ví dụ một `tests.jar` do plugin attach tình cờ) bị publish mà không được review.
+- POM must have GAV `org.example.release:release-audit-lib:1.0.0`.
+- POM has no private/missing `<parent>` from another source tree.
+- JAR contains `ReleaseGreeting.class`.
+- Sources JAR contains source `ReleaseGreeting.java`.
+- Javadoc JAR contains API documentation.
+- All files come from **the same release** and passed tests.
+- No unintended test file (such as an accidentally attached `tests.jar`) was published unreviewed.
 
-Một tệp có đúng tên nhưng `0 bytes`, bị truncate hoặc chứa sai nội dung phải được coi là release defect chứ không phải warning có thể bỏ qua.
+A file with the right name yet `0 bytes`, truncated, or holding wrong content must be treated as a release defect, not an ignorable warning.
 
-## 12. POM được công bố: kiểm GAV và hợp đồng của consumer
+## 12. Published POM: Checking GAV and the Consumer Contract
 
-Đường dẫn POM trong demo:
+POM path in the demo:
 
 ~~~text
 /tmp/maven-release-audit-repo/org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.pom
 ~~~
 
-Kiểm các field:
+Check the fields:
 
 ~~~xml
 <groupId>org.example.release</groupId>
@@ -457,44 +457,44 @@ Kiểm các field:
 <packaging>jar</packaging>
 ~~~
 
-Đồng thời kiểm:
+Also check:
 
-- `<name>`, `<description>` và `<url>`.
-- `<licenses>` có đúng license mà source/binary được phép phân phối.
-- `<developers>` và `<scm>` trỏ người/địa chỉ thực tế khi chuẩn bị publication công khai.
-- `<dependencies>` và các scopes đúng. Ví dụ chỉ có `junit-jupiter:5.11.4` với scope test, không truyền như runtime dependency của consumer.
-- `<parent>` và `<dependencyManagement>`/BOM (nếu thư viện thực có dùng) đều resolve được từ nơi consumer truy cập.
-- Mọi placeholder dùng `revision/changelist` của Maven 3 CI-friendly đã được publish theo cơ chế POM consumable, không để model gây lỗi cho consumer.
+- `<name>`, `<description>`, and `<url>`.
+- `<licenses>` matches the license under which source/binaries may be distributed.
+- `<developers>` and `<scm>` point to real maintainers/addresses when preparing public publication.
+- `<dependencies>` and scopes are right. For example, only `junit-jupiter:5.11.4` with scope `test`, not propagated as a consumer runtime dependency.
+- `<parent>` and `<dependencyManagement>`/BOM (if used by a real library) resolve from wherever consumers access them.
+- Any Maven 3 CI-friendly `revision/changelist` placeholders are resolved in the published POM as consumable metadata, without breaking consumer builds.
 
-**Sự hiện diện của XML đúng GAV chỉ là bước đầu.** Nếu POM thiếu một dependency compile/runtime bắt buộc, consumer có thể build sai hoặc gặp `NoClassDefFoundError`, dù main JAR có checksum hợp lệ. Checksum chứng minh bytes nhất quán với checksum expected, **không chứng minh POM semantically đúng**.
+**Having XML with the right GAV is only the first step.** If the POM omits a required compile/runtime dependency, consumers can fail to compile or hit `NoClassDefFoundError` even when the main JAR's checksum is valid. Checksums prove bytes match the expected digest, **not that the POM is semantically valid**.
 
-Một lỗi khác: POM trong repo nói `version=1.0.1` nhưng folder/artifact name là `1.0.0`, hoặc POM chứa parent artifact không tồn tại. Đây là lỗi phát hành metadata, cần ngăn consumer tiếp tục dùng release chưa được xác minh.
+Another bug: the repo POM says `version=1.0.1` while the folder/artifact name is `1.0.0`, or the POM references a non-existent parent artifact. That is a release metadata defect requiring blocking consumers from using the unverified release.
 
-## 13. Checksum là gì, và nó chứng minh được điều gì?
+## 13. What Is a Checksum, and What Does It Prove?
 
-Checksum/digest là kết quả áp dụng hàm băm lên bytes của một file. Với SHA-256, kết quả thường biểu diễn dưới dạng **64 ký tự hex**. Nếu đổi dù chỉ một byte, giá trị hash thay đổi với xác suất cực cao.
+A checksum/digest is the output of applying a hash function to a file's bytes. With SHA-256, the output is typically displayed as **64 hex characters**. Changing even a single byte alters the hash with overwhelming probability.
 
-Các đuôi thường gặp trong Maven repository:
+Common suffixes in Maven repositories:
 
-| Đuôi | Thuật toán | Cách sử dụng hợp lý |
+| Suffix | Algorithm | Reasonable Usage |
 | --- | --- | --- |
-| `.md5` | MD5 | Tương thích các repository/protocol đời cũ; **không** là bảo đảm bảo mật chống kẻ chủ đích. |
-| `.sha1` | SHA-1 | Kiểm dữ liệu theo quy trình legacy; **không** đủ tin cậy để chống tấn công chủ động. |
-| `.sha256` | SHA-256 | Ưu tiên dùng để đối chiếu tính toàn vẹn hiện đại. |
-| `.sha512` | SHA-512 | Tương tự, với digest dài hơn. |
+| `.md5` | MD5 | Compatibility with legacy repositories/protocols; **not** a security guarantee against active attackers. |
+| `.sha1` | SHA-1 | Legacy integrity verification; **not** trustworthy enough against active attacks. |
+| `.sha256` | SHA-256 | Preferred for modern integrity comparison. |
+| `.sha512` | SHA-512 | Similar, with a longer digest. |
 
-Theo **Sonatype Central Publishing Requirements** đang được tài liệu hóa, bundle cần checksum files `.md5` và `.sha1`; `.sha256` và `.sha512` được hỗ trợ nhưng không bắt buộc. Điều này là **quy định tương thích của repository**, không có nghĩa MD5/SHA-1 mạnh hơn SHA-256. Central Publishing Maven Plugin có thể tạo checksums theo bundling workflow của nó; không suy rằng mọi Maven Deploy Plugin file repository sẽ sinh đúng cùng tập.
+Per currently documented **Sonatype Central Publishing Requirements**, bundles need `.md5` and `.sha1` checksum files; `.sha256` and `.sha512` are supported though optional. That is a **repository bundle compatibility rule**, not a claim that MD5/SHA-1 are stronger than SHA-256. Central Publishing Maven Plugin can generate checksums in its bundling workflow; do not assume every Maven Deploy Plugin `file:` repository generates the exact same set.
 
-**Phân biệt:**
-- **Digest tự tính trên file vừa tải** chỉ là fingerprint của bytes bạn có.
-- **Digest so sánh với expected từ nguồn tin cậy** cho biết bytes khớp với bản được tuyên bố.
-- **Hai file + checksum cùng bị thay bởi một attacker** vẫn có thể khớp; checksum đơn thuần không chứng minh danh tính publisher.
+**Distinguish:**
+- **Digest computed locally on a just-downloaded file** is only a fingerprint of the bytes you currently have.
+- **Digest compared against an expected value from a trusted source** confirms bytes match the declared build.
+- **Both the file and checksum altered by an attacker** can still match; checksums alone do not prove publisher identity.
 
-Vì vậy phải kết hợp checksum với signature/provenance và nguồn kênh đáng tin cậy khi yêu cầu security cao.
+Therefore combine checksums with signatures/provenance and trusted channels when high security is required.
 
-## 14. Tính SHA-256 trên Linux, macOS và Windows
+## 14. Computing SHA-256 on Linux, macOS, and Windows
 
-Sau khi lấy JAR và POM từ repository, đối chiếu hash đã được lưu trong release manifest/trusted checksum record.
+After fetching the JAR and POM from the repository, compare against the hashes recorded in the release manifest/trusted checksum record.
 
 Linux (GNU coreutils):
 
@@ -505,7 +505,7 @@ sha256sum release-audit-lib-1.0.0-sources.jar
 sha256sum release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-macOS (tool phổ biến):
+macOS (standard tool):
 
 ~~~bash
 shasum -a 256 release-audit-lib-1.0.0.jar
@@ -521,43 +521,43 @@ Get-FileHash -LiteralPath .\release-audit-lib-1.0.0-sources.jar -Algorithm SHA25
 Get-FileHash -LiteralPath .\release-audit-lib-1.0.0-javadoc.jar -Algorithm SHA256
 ~~~
 
-**Không bịa ra giá trị hash cụ thể**: SHA-256 phụ thuộc đúng bytes được tạo (và có thể khác khi build timestamp/archive order khác). Output phải được đọc **sau khi có file thật**.
+**Never fabricate a specific hash value**: SHA-256 depends on exact generated bytes (and can vary with build timestamps/archive ordering). Output must be read **after producing actual files**.
 
-Nếu repository cung cấp sidecar `release-audit-lib-1.0.0.jar.sha256` chứa một digest hex, so với SHA-256 vừa tính. Nếu sidecar không có, kiểm một **manifest có hash do release pipeline tạo và được bảo vệ/được ký**, hoặc dùng checksum từ một nguồn độc lập đã được xác minh.
+If the repository provides a sidecar `release-audit-lib-1.0.0.jar.sha256` containing a hex digest, compare it against the computed SHA-256. If no sidecar exists, check a **protected/signed release pipeline manifest containing hashes**, or use a checksum from an independently verified source.
 
-Lưu ý định dạng sidecar: một số hệ thống lưu chỉ hex, số khác có cả tên file hoặc whitespace; hãy parse đúng theo repository policy. Không dùng `sha256sum -c somefile.sha256` một cách máy móc nếu file chỉ chứa hex mà không có tên file theo định dạng của công cụ.
+Mind sidecar formats: some systems store only hex, others include filename or whitespace; parse per repository policy. Never blindly run `sha256sum -c somefile.sha256` if the file contains only hex without the filename format expected by the tool.
 
-## 15. So sánh bytes của local build và bản đã deploy
+## 15. Comparing Bytes Between Local Build and Deployed Copy
 
-Ví dụ `mvn deploy` qua `file://` đã tạo:
+The `file://` `mvn deploy` example created:
 
 ~~~text
 release-audit-lib/target/release-audit-lib-1.0.0.jar
 /tmp/maven-release-audit-repo/org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.jar
 ~~~
 
-Từ thư mục `release-audit-lib/` có thể kiểm:
+From `release-audit-lib/`, verify:
 
 ~~~bash
 sha256sum target/release-audit-lib-1.0.0.jar
 sha256sum /tmp/maven-release-audit-repo/org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.jar
 ~~~
 
-Nếu đây chính xác là **cùng artifact bytes** vừa deploy, hai giá trị SHA-256 phải giống nhau. Làm tương tự cho sources/Javadoc JARs.
+If these are **the exact artifact bytes** just deployed, both SHA-256 values must match. Repeat for sources/Javadoc JARs.
 
-Trên Linux/macOS, có thể kiểm equality trực tiếp:
+On Linux/macOS, you can also check byte equality directly:
 
 ~~~bash
 cmp -s target/release-audit-lib-1.0.0.jar /tmp/maven-release-audit-repo/org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.jar
 ~~~
 
-Lệnh `cmp -s` trả exit code 0 nếu giống nhau, khác 0 nếu khác/lỗi; nó **không nhất thiết in chữ “PASS”**. Một cách bền vững hơn là ghi digest/sizes vào release evidence. Với remote HTTPS repository, phải **download artifact từ URL đã public** rồi so với hash tin cậy; kiểm file còn trong workspace build chưa chứng minh remote publication.
+`cmp -s` exits 0 if identical, non-zero if different/error; it **does not necessarily print "PASS"**. A more durable approach is recording digests/sizes in release evidence. For remote HTTPS repositories, **download the artifact from the published URL** and compare against the trusted hash; checking a file still sitting in the build workspace does not prove remote publication.
 
-**Đừng mặc định POM được deploy phải byte-for-byte giống `pom.xml` trong source** nếu pipeline có bước flatten, resolve versions, transform descriptor hoặc inject metadata. Khi đó kiểm **published POM chính là bản consumer nhìn thấy**, đồng thời đối chiếu metadata semantically và release policy.
+**Do not assume the deployed POM must be byte-for-byte identical to source `pom.xml`** if the pipeline runs flatten, version resolution, descriptor transformation, or metadata injection. In that case, inspect the **published POM that consumers actually see**, verifying semantic metadata and release policy.
 
-## 16. Kiểm chữ ký detached .asc: khác checksum
+## 16. Checking Detached `.asc` Signatures vs. Checksums
 
-Chữ ký GPG/PGP detached thường có tên:
+Detached GPG/PGP signatures typically follow the naming:
 
 ~~~text
 release-audit-lib-1.0.0.pom.asc
@@ -566,9 +566,9 @@ release-audit-lib-1.0.0-sources.jar.asc
 release-audit-lib-1.0.0-javadoc.jar.asc
 ~~~
 
-Theo yêu cầu Maven Central được công bố, các tệp chính được tải lên cần chữ ký `.asc` tương ứng; **signature không tự sinh từ hash sidecar**, và không nên nhầm `.asc` với file checksum hex.
+Per published Maven Central requirements, primary uploaded files need matching `.asc` signatures; **signatures are not generated from hash sidecars**, and `.asc` files must not be confused with hex checksum files.
 
-Khi đã có public key của publisher **được xác minh fingerprint qua kênh đáng tin cậy**, chạy từ thư mục chứa artifact:
+Once you have the publisher's public key **whose fingerprint is verified via a trusted channel**, run from the directory containing the artifacts:
 
 ~~~bash
 gpg --verify release-audit-lib-1.0.0.jar.asc release-audit-lib-1.0.0.jar
@@ -577,21 +577,21 @@ gpg --verify release-audit-lib-1.0.0-sources.jar.asc release-audit-lib-1.0.0-sou
 gpg --verify release-audit-lib-1.0.0-javadoc.jar.asc release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-**Điều kiện đạt:** lệnh verify trả thành công cho file tương ứng, chữ ký gắn với **đúng nội dung**, và fingerprint của key signer khớp với identity đã được phê duyệt. Một dòng “Good signature” từ key chưa xác minh danh tính **không đủ** cho supply-chain trust.
+**Passing conditions:** verify exits successfully for each file, the signature binds to **the exact content**, and the signer key's fingerprint matches the approved identity. A `Good signature` line from an unverified key identity **is insufficient** for supply-chain trust.
 
-Để kiểm fingerprint key trong keyring:
+To inspect key fingerprints in the keyring:
 
 ~~~bash
 gpg --list-keys --fingerprint
 ~~~
 
-Đừng import khóa công khai **chỉ** từ cùng website không đáng tin đang cung cấp artifact rồi tự coi đã xác minh publisher. Public key và fingerprint cần được đối chiếu với thông báo/chuỗi tin cậy của nhà phát hành.
+Never import a public key **solely** from the same untrusted site serving the artifact and treat the publisher as verified. Public keys and fingerprints must be checked against the publisher's trusted announcements/chain of trust.
 
-**Demo `file://` ở mục 10 không tạo `.asc`**, nên không chạy những lệnh verify này đối với demo mà giả định file tồn tại. Để phát hành thật, phải tích hợp signing workflow có key management theo chính sách.
+**The `file://` demo in section 10 does not generate `.asc` files**, so do not run these verify commands against the demo expecting files to exist. For real releases, integrate a signing workflow with policy-compliant key management.
 
-## 17. Cấu hình Maven GPG Plugin: ví dụ chỉ dành cho release pipeline
+## 17. Maven GPG Plugin Configuration: Release Pipeline Example Only
 
-Apache Maven GPG Plugin có goal `gpg:sign` ký project POM, main artifact và attached artifacts để deploy. Một phần cấu hình ví dụ (không phải POM runnable local ở mục 6):
+Apache Maven GPG Plugin has goal `gpg:sign` to sign the project POM, main artifact, and attached artifacts for deploy. Sample configuration snippet (not in the local runnable POM of section 6):
 
 ~~~xml
 <plugin>
@@ -610,57 +610,57 @@ Apache Maven GPG Plugin có goal `gpg:sign` ký project POM, main artifact và a
 </plugin>
 ~~~
 
-Giải thích:
+Explanation:
 
-- `gpg:sign` cần GnuPG/key hoặc signer được cấu hình đúng và sẽ tạo attached signatures phục vụ deploy.
-- Trong release pipeline, nên chạy `gpg:sign` **sau khi** main JAR, sources và Javadoc đã attach; nếu cùng phase `verify`, kiểm thứ tự plugin executions và mọi artifact được ký.
-- Maven GPG Plugin 3.2.x có các lựa chọn best-practices để tránh ghi passphrase trực tiếp trong POM/settings/CLI. Ưu tiên GPG agent, CI secret environment và chính sách key handling của tổ chức.
-- Không lưu private key, passphrase, server password hay token trong Git/POM mẫu.
-- Nếu producer dùng các signing mechanisms khác, kiểm định dạng chữ ký/repository acceptance trước khi chọn công cụ.
+- `gpg:sign` requires GnuPG/keys or a properly configured signer and produces attached signatures for deploy.
+- In a release pipeline, run `gpg:sign` **after** main JAR, sources, and Javadoc are attached; if sharing phase `verify`, check plugin execution order and all signed artifacts.
+- Maven GPG Plugin 3.2.x offers best-practices options to avoid writing passphrases directly in POM/settings/CLI. Prefer GPG agent, CI secret environments, and organizational key-handling policies.
+- Never store private keys, passphrases, server passwords, or tokens in sample Git/POM files.
+- If the producer uses alternative signing mechanisms, verify signature format/repository acceptance before choosing the tool.
 
-**Ranh giới nhiệm vụ:** ví dụ local không cần GPG key để học hậu kiểm bộ file; phần GPG mô tả release pipeline có quyền, không cung cấp lệnh “đăng ký public key mới” hay tự publish lên Central.
+**Scope boundary:** the local example requires no GPG key to practice post-publish file audits; the GPG section describes authorized release pipelines rather than providing commands to "register new public keys" or auto-publish to Central.
 
-## 18. Vì sao Central yêu cầu MD5/SHA-1 dù SHA-256 mạnh hơn?
+## 18. Why Does Central Require MD5/SHA-1 Even Though SHA-256 Is Stronger?
 
-Các hệ thống Maven truyền thống sử dụng `.md5` và `.sha1` sidecars trong repository layout để hỗ trợ checksum validation. Sonatype Central Publishing Requirements hiện nêu:
+Traditional Maven systems use `.md5` and `.sha1` sidecars in the repository layout for checksum validation. Sonatype Central Publishing Requirements currently specify:
 
-- `.md5` và `.sha1` là những checksum filenames **bắt buộc trong bộ file upload** theo yêu cầu công bố của họ.
-- `.sha256` và `.sha512` được hỗ trợ nhưng không bắt buộc.
-- `.asc` signatures được yêu cầu cho các primary files; **không cần tạo thêm `.asc.asc` hoặc checksum sidecars của chính chữ ký**, theo tài liệu Central.
-- Central Publishing Maven Plugin có thể tạo checksums cho bundle, nhưng nó không tự tạo đầy đủ sources/Javadoc/signatures hoặc metadata đúng nếu project không cấu hình.
+- `.md5` and `.sha1` are **required checksum filenames in the upload bundle** per their publication requirements.
+- `.sha256` and `.sha512` are supported though not mandatory.
+- `.asc` signatures are required for primary files; **there is no need to create `.asc.asc` or checksum sidecars for signatures themselves**, per Central docs.
+- Central Publishing Maven Plugin can generate checksums for the bundle, yet does not automatically create complete sources/Javadoc/signatures or valid metadata if the project lacks configuration.
 
-Đây là **yêu cầu bundle format của một nhà cung cấp repository**, không phải khuyến nghị dùng MD5 làm căn cứ an ninh. Để kiểm tính toàn vẹn theo tiêu chuẩn bảo mật hiện đại, **ưu tiên SHA-256/SHA-512 và xác minh chữ ký/nguồn**. Không bỏ việc kiểm chữ ký chỉ vì `.sha1` khớp.
+This is a **repository provider bundle format requirement**, not a recommendation to rely on MD5 for security. For modern security integrity checks, **prefer SHA-256/SHA-512 and signature/origin verification**. Never skip signature checks simply because `.sha1` matched.
 
-Mỗi repository manager có policy riêng. Ví dụ file repo local không nhất thiết có mọi sidecar theo Central; một Nexus/Artifactory nội bộ có thể tạo/hiển thị checksums dưới hình thức khác. Vì vậy checklist cần có **mục tiêu repository cụ thể**, không áp một chuẩn duy nhất cho mọi kho.
+Each repository manager has its own policy. A local file repo does not necessarily generate every Central sidecar; an internal Nexus/Artifactory instance may generate/display checksums differently. Checklists must specify **the concrete target repository** instead of forcing one universal standard on every repository.
 
-## 19. POM metadata công khai: những trường cần rà soát
+## 19. Public POM Metadata: Fields to Review
 
-Với một public Java library, người dùng và repository policy thường cần:
+For a public Java library, users and repository policies typically require:
 
-| Trường POM | Điều cần xác minh |
+| POM Field | What to Verify |
 | --- | --- |
-| `modelVersion` | Mô hình hợp lệ, phổ biến là `4.0.0`. |
-| `groupId` | Namespace có quyền sử dụng, khớp repository path. |
-| `artifactId` | Đúng tên artifact, không vô tình trùng project khác. |
-| `version` | Release version đã phê duyệt; không có `-SNAPSHOT` nếu kho chỉ nhận releases. |
-| `packaging` | Đúng main artifact type (jar/pom/war...). |
-| `name` | Tên project người dùng nhận biết. |
-| `description` | Diễn giải chức năng cụ thể. |
-| `url` | Trang dự án/tài liệu thực có thể truy cập. |
-| `licenses` | License đúng với quyền phân phối thực tế. |
-| `developers` | Người/nhóm phát triển có thể liên hệ. |
-| `scm` | URL source repository và read-only connection đúng. |
-| `dependencies` | Direct dependencies thực sự cần cho compile/runtime/test. |
-| `parent` | Parent POM đúng GAV và có thể resolve khi consumer tải. |
-| `dependencyManagement`/BOM | Versions management không che dependency thiếu hoặc BOM không publish. |
+| `modelVersion` | Valid model, commonly `4.0.0`. |
+| `groupId` | Authorized namespace matching repository path. |
+| `artifactId` | Exact artifact name, avoiding accidental collisions. |
+| `version` | Approved release version; no `-SNAPSHOT` if repo accepts releases only. |
+| `packaging` | Exact main artifact type (`jar`/`pom`/`war`...). |
+| `name` | Human-recognizable project name. |
+| `description` | Concrete functional description. |
+| `url` | Accessible real project/documentation page. |
+| `licenses` | License matching actual distribution rights. |
+| `developers` | Contactable developers/maintainers. |
+| `scm` | Valid source repository URL and read-only connection. |
+| `dependencies` | Direct dependencies actually needed for compile/runtime/test. |
+| `parent` | Parent POM with valid GAV, resolvable when consumers download. |
+| `dependencyManagement`/BOM | Version management does not hide missing dependencies or unpublished BOMs. |
 
-**Không tuyên bố demo POM với `example.org` đạt yêu cầu Maven Central.** Nó chỉ biểu diễn cấu trúc hợp lệ để học. Những field về license, developer và SCM **phải được thay bằng dữ liệu chính xác của dự án** trước một lần xuất bản công khai.
+**Never claim the demo POM with `example.org` meets Maven Central requirements.** It only illustrates valid learning structure. License, developer, and SCM fields **must be replaced with accurate project data** before any public publication.
 
-Ngoài POM, Central thường yêu cầu main artifact, sources JAR, Javadoc JAR, chữ ký và checksums đúng. Những yêu cầu có thể thay đổi; khi triển khai pipeline production, đối chiếu chính tài liệu repository được dùng ở thời điểm release.
+Besides the POM, Central normally requires main artifact, sources JAR, Javadoc JAR, signatures, and valid checksums. Requirements can evolve; when building production pipelines, consult the target repository's documentation at release time.
 
-## 20. Kiểm dependencies: POM đúng GAV nhưng graph vẫn có thể sai
+## 20. Checking Dependencies: Right POM GAV Yet Broken Graph
 
-Giả sử library compile nhờ dependency:
+Suppose a library compiles thanks to a dependency:
 
 ~~~xml
 <dependencies>
@@ -673,24 +673,24 @@ Giả sử library compile nhờ dependency:
 </dependencies>
 ~~~
 
-Đây là **mảnh POM giả định**, không thuộc runnable demo; `org.example.utils:text-core` không tồn tại trong bài học.
+This is a **hypothetical POM snippet**, not part of the runnable demo; `org.example.utils:text-core` does not exist in this lesson.
 
-Nếu tác giả build có `text-core` trong local cache nhưng **published POM thiếu dependency này**, consumer ngoài source tree có thể compile hoặc run lỗi. POM descriptor mới là nguồn Maven dùng cho transitive graph, không phải bytecode JAR tự chứng minh.
+If the author's build had `text-core` in local cache yet **the published POM omits this dependency**, consumers outside the source tree can fail compilation or runtime. The POM descriptor is what Maven uses for transitive resolution, not JAR bytecode by itself.
 
-Khi hậu kiểm, cần xác nhận:
+During post-release verification, confirm:
 
-1. **Compile/runtime dependencies** có đúng GAV/version.
-2. **test dependencies** không vô tình bị biến thành transitive production dependencies.
-3. **provided/optional** được chọn có chủ đích; không làm thiếu classes tại runtime nếu không có container cung cấp.
-4. **exclusions** không loại bỏ module thực sự cần thiết.
-5. Parent/BOM/CI-friendly versions được resolve ở **consumer context**.
-6. Consumer dependency mediation không âm thầm chọn một version khác do graph conflict.
+1. **Compile/runtime dependencies** have accurate GAV/versions.
+2. **`test` dependencies** did not accidentally become transitive production dependencies.
+3. **`provided`/`optional`** are chosen intentionally without causing missing classes at runtime when no container supplies them.
+4. **`exclusions`** do not strip genuinely required modules.
+5. Parent/BOM/CI-friendly versions resolve in **the consumer's context**.
+6. Consumer dependency mediation does not silently pick a different version due to graph conflicts.
 
-Chạy `dependency:tree` trên **consumer tách biệt** là phép thử mạnh hơn chỉ nhìn POM tác giả vì nó mô phỏng những dependencies mà người dùng thực nhận.
+Running `dependency:tree` on an **isolated consumer** is a stronger check than reading the author's POM alone because it simulates the dependencies real users actually receive.
 
-## 21. Parent POM và BOM phải thực sự resolve được
+## 21. Parent POM and BOM Must Actually Resolve
 
-Một published library POM có thể ghi:
+A published library POM may declare:
 
 ~~~xml
 <parent>
@@ -700,7 +700,7 @@ Một published library POM có thể ghi:
 </parent>
 ~~~
 
-Hoặc import BOM:
+Or import a BOM:
 
 ~~~xml
 <dependencyManagement>
@@ -716,120 +716,120 @@ Hoặc import BOM:
 </dependencyManagement>
 ~~~
 
-Đây là **hai mảnh riêng minh họa**, không thuộc demo single-module. Consumer cần resolve `company-parent:3.0.0` hoặc `release-bom:2.0.0` nếu POM đã publish tham chiếu chúng. Một `relativePath` trỏ tới source tree máy tác giả không đủ cho consumer ở máy khác.
+These are **two separate illustrative snippets**, not part of the single-module demo. Consumers must be able to resolve `company-parent:3.0.0` or `release-bom:2.0.0` if the published POM references them. A `relativePath` pointing to the author's local source tree does nothing for consumers on another machine.
 
-Nếu parent chỉ có trong private repository mà public consumer không có quyền, artifact main JAR có thể tải được nhưng Maven vẫn báo `Non-resolvable parent POM`. Nếu imported BOM không tồn tại, consumer có thể gặp `Non-resolvable import POM`.
+If the parent lives only in a private repository inaccessible to public consumers, the main JAR may still download while Maven fails with `Non-resolvable parent POM`. If the imported BOM is missing, consumers hit `Non-resolvable import POM`.
 
-**Hậu kiểm đúng:** tạo consumer ngoài reactor và chỉ trỏ tới repository thực. Không cài tay parent/BOM vào local cache rồi kết luận remote publication đã đầy đủ.
+**Proper verification:** build a consumer outside the reactor pointing only to the real repository. Never manually install the parent/BOM into local cache and conclude remote publication is complete.
 
-## 22. Maven 3 CI-friendly và POM flatten sau xuất bản
+## 22. Maven 3 CI-Friendly Versions and Post-Publish POM Flattening
 
-Khi dùng Maven 3 CI-friendly versions, POM source có thể viết:
+When using Maven 3 CI-friendly versions, a source POM may contain:
 
 ~~~xml
 <version>${revision}${changelist}</version>
 ~~~
 
-Maven reactor source có thể build đúng nhờ `revision` và `changelist` được cung cấp trong properties/CI. Nhưng **published POM** phải consumable từ repository; nếu vẫn còn version placeholders trong những vị trí không được resolver downstream xử lý như dự kiến, consumer có thể không resolve được parent/dependency graph.
+The Maven reactor source builds properly when `revision` and `changelist` are supplied via properties/CI. However, the **published POM** must be consumable from the repository; if version placeholders remain where downstream resolvers do not handle them as expected, consumers can fail to resolve the parent/dependency graph.
 
-Theo Apache Maven CI Friendly Versions, thường dùng **Flatten Maven Plugin** với `flattenMode=resolveCiFriendliesOnly` và `updatePomFile=true` để tạo POM xuất bản chứa coordinates đã được resolve. Hãy kiểm **POM thực trên repository**, không chỉ source POM trong Git.
+Per Apache Maven CI-Friendly Versions, **Flatten Maven Plugin** with `flattenMode=resolveCiFriendliesOnly` and `updatePomFile=true` is commonly used to produce a published POM with resolved coordinates. Inspect **the actual POM in the repository**, not just the source POM in Git.
 
-Đừng chọn flatten mode quá mạnh khiến published POM **mất các dependencies** cần cho transitive resolution. Khi bước phát hành thay POM, phép kiểm **byte-for-byte source POM vs remote POM** không còn hợp lý; thay bằng so sánh effective metadata và chứng minh consumer có thể build/run.
+Do not pick an overly aggressive flatten mode that **strips dependencies** needed for transitive resolution from the published POM. When the publish step transforms the POM, checking **byte-for-byte equality between source POM and remote POM** no longer makes sense; instead compare effective metadata and prove a consumer can build/run.
 
-Một published POM không tương thích là lỗi phát hành ngay cả khi main JAR hash khớp expected.
+An incompatible published POM is a release defect even if the main JAR hash matches expectations.
 
-## 23. Check signature của POM quan trọng ngang signature JAR
+## 23. Verifying the POM Signature Matters as Much as the JAR Signature
 
-Một library phụ thuộc nhiều modules thông qua POM. Kẻ tấn công không nhất thiết thay bytecode JAR: chỉ sửa POM dependency để thêm một artifact độc hại cũng làm consumer tải code không mong muốn.
+A library pulls in many modules via its POM. An attacker does not have to alter JAR bytecode: merely modifying a POM dependency to inject a malicious artifact causes consumers to download unwanted code.
 
-Do đó trong supply-chain verification:
+Therefore, in supply-chain verification:
 
-- Kiểm checksum của **POM** chứ không chỉ main JAR.
-- Kiểm detached signature của **POM** khi repository/publisher cung cấp.
-- Kiểm parent/BOM POMs quan trọng nếu chúng nằm trong trust boundary.
-- Kiểm transitive dependencies và repository provenance.
-- Không coi “JAR signature good” là bằng chứng rằng POM cùng GAV không bị sửa.
+- Verify the checksum of the **POM**, not just the main JAR.
+- Verify the detached signature of the **POM** when provided by the repository/publisher.
+- Verify key parent/BOM POMs if they lie inside the trust boundary.
+- Verify transitive dependencies and repository provenance.
+- Never treat "JAR signature good" as proof that the POM at the same GAV was untouched.
 
-Một release evidence tốt gồm hash của main JAR, POM, sources, Javadoc và signer fingerprint cho từng file được yêu cầu ký. Nếu có SBOM/attestation/provenance files, cần kiểm chúng theo schema/chữ ký/chính sách riêng thay vì giả định Maven đọc chúng tự động.
+Good release evidence records hashes of the main JAR, POM, sources, Javadoc, and the signer fingerprint for every file required to be signed. If SBOM/attestation/provenance files exist, verify them per schema/signature/policy rather than assuming Maven validates them automatically.
 
-## 24. Sources JAR: kiểm có source thật và khớp version
+## 24. Sources JAR: Verify Real Source Matching the Version
 
-Sources JAR giúp IDE duyệt mã; khi cung cấp cho người dùng, nó phải tương ứng với binary đang chạy. File dự kiến:
+A sources JAR lets IDEs browse source code; when provided to users, it must correspond to the running binary. Expected file:
 
 ~~~text
 release-audit-lib-1.0.0-sources.jar
 ~~~
 
-Kiểm:
+Inspect:
 
 ~~~bash
 jar tf release-audit-lib-1.0.0-sources.jar
 ~~~
 
-Cần có:
+Must include:
 
 ~~~text
 org/example/release/ReleaseGreeting.java
 ~~~
 
-**Các lỗi thường gặp:**
+**Common defects:**
 
-- Sources JAR là archive rỗng hoặc chỉ có `README` mà release policy không cho phép.
-- Sources được build từ commit khác với main binary.
-- Sources chứa generated code chưa khớp class files được publish.
-- Source package path khác `.class` package path.
-- Không có `-sources.jar` dù repository yêu cầu.
+- Sources JAR is an empty archive or contains only a `README` disallowed by release policy.
+- Sources were built from a different commit than the main binary.
+- Sources contain generated code that does not match published class files.
+- Source package paths differ from `.class` package paths.
+- `-sources.jar` is missing even though required by the repository.
 
-Một số repository cho phép sources/Javadoc placeholder archives theo hướng dẫn đặc biệt, nhưng **không khuyến khích giả vờ đó là tài liệu đầy đủ**. Với thư viện Java thông thường, attach source thực tế là lựa chọn hữu ích cho consumer.
+Some repositories permit placeholder sources/Javadoc archives under special guidelines, yet **pretending they are complete documentation is discouraged**. For ordinary Java libraries, attaching actual sources is genuinely helpful to consumers.
 
-## 25. Javadoc JAR: tệp có mặt chưa bảo đảm tài liệu tốt
+## 25. Javadoc JAR: File Presence Does Not Guarantee Good Documentation
 
-File dự kiến:
+Expected file:
 
 ~~~text
 release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-Kiểm:
+Inspect:
 
 ~~~bash
 jar tf release-audit-lib-1.0.0-javadoc.jar
 ~~~
 
-Thông thường phải có những tệp như:
+Normally files like these should appear:
 
 ~~~text
 index.html
 org/example/release/ReleaseGreeting.html
 ~~~
 
-Những điều cần kiểm thêm:
+Additional checks:
 
-- Javadoc build từ **đúng source revision**.
-- API pages mô tả đúng public classes/methods.
-- Internal/private APIs không bị công bố ngoài ý muốn.
-- Không có links tới tài liệu nội bộ chưa được phép chia sẻ.
-- Java version đúng API/bytecode target; nếu Java 17 trở lên, consumer dùng JDK thấp hơn không chạy được binary.
-- HTML có thể mở trong trình duyệt và không lỗi encoding/resource paths.
+- Javadoc built from **the exact source revision**.
+- API pages accurately describe public classes/methods.
+- Internal/private APIs are not unintentionally exposed.
+- No links to internal unshareable documentation.
+- Java version matches API/bytecode target; if Java 17+, consumers on older JDKs cannot run the binary.
+- HTML opens cleanly in a browser without encoding/resource-path errors.
 
-Maven Central yêu cầu Javadoc JAR theo chính sách xuất bản; một file `-javadoc.jar` chứa sai nội dung vẫn là vấn đề chất lượng, dù validator có thể chỉ kiểm file tồn tại.
+Maven Central requires a Javadoc JAR per publication policy; a `-javadoc.jar` containing wrong content remains a quality defect even if a validator only checks file existence.
 
-## 26. GPG signing khác jarsigner và Java manifest
+## 26. GPG Signing vs. `jarsigner` and Java Manifests
 
-Có nhiều dạng “ký” dễ bị nhầm:
+Several forms of "signing" are easily confused:
 
-- **OpenPGP detached signature `.asc`**: thường dùng khi publish Maven artifacts lên Central; ký bytes của `.jar`/`.pom`/`-sources.jar`/`-javadoc.jar`.
-- **JAR signing (Jarsigner)**: các entries và metadata signature nằm **bên trong JAR** theo cơ chế Java; không tự tạo `.jar.asc` theo Maven Central convention.
-- **Git tag signature**: xác minh SCM tag/commit, **không thay thế** chữ ký bytes của từng file đã publish.
-- **Checksum sidecar**: không có private key; chỉ biểu diễn digest.
+- **OpenPGP detached signature `.asc`**: standard when publishing Maven artifacts to Central; signs bytes of `.jar`/`.pom`/`-sources.jar`/`-javadoc.jar`.
+- **JAR signing (Jarsigner)**: signature entries and metadata live **inside the JAR** per Java's mechanism; does not produce `.jar.asc` per Maven Central convention.
+- **Git tag signature**: verifies SCM tag/commit, **does not replace** byte signatures for each published file.
+- **Checksum sidecar**: involves no private key; represents only a digest.
 
-Công cụ `jarsigner -verify release-audit-lib-1.0.0.jar` không thay `gpg --verify release-audit-lib-1.0.0.jar.asc release-audit-lib-1.0.0.jar`. Nếu repository policy yêu cầu OpenPGP signatures, dùng đúng loại.
+`jarsigner -verify release-audit-lib-1.0.0.jar` does not substitute for `gpg --verify release-audit-lib-1.0.0.jar.asc release-audit-lib-1.0.0.jar`. If repository policy requires OpenPGP signatures, use the exact required type.
 
-Git tag ký có ích cho source provenance, nhưng artifact bytes có thể vẫn sai nếu pipeline build từ source khác. Hậu kiểm nên kết nối Git SHA → build job → artifact hashes → signatures → repository coordinates.
+Signed Git tags help source provenance, yet artifact bytes can still be wrong if a pipeline builds from different source. Post-release verification should link Git SHA → build job → artifact hashes → signatures → repository coordinates.
 
-## 27. SNAPSHOT publication khác release publication
+## 27. SNAPSHOT Publication vs. Release Publication
 
-Với `1.0.1-SNAPSHOT`, Maven remote snapshot repository có thể lưu:
+For `1.0.1-SNAPSHOT`, a Maven remote snapshot repository may store:
 
 ~~~text
 release-audit-lib/1.0.1-SNAPSHOT/
@@ -838,15 +838,15 @@ release-audit-lib/1.0.1-SNAPSHOT/
     maven-metadata.xml
 ~~~
 
-Timestamp là **minh họa**, không phải bản đã deploy. `maven-metadata.xml` ở version-level giúp Maven resolve base snapshot tới timestamped artifacts. Kiểm SNAPSHOT publication cần đối chiếu **metadata timestamp/buildNumber, extensions/classifiers và file mà consumer thực resolve**.
+Timestamps are **illustrative**, not an actual deployed build. Version-level `maven-metadata.xml` lets Maven resolve base snapshots to timestamped artifacts. Checking a SNAPSHOT publication requires comparing **metadata timestamps/buildNumbers, extensions/classifiers, and the exact file resolved by consumers**.
 
-Với release `1.0.0`, tên file thường cố định theo version và repository policy nên chặn overwrite. **Không dùng `-U` như cách xác nhận release file vừa thay**, vì release không nên bị thay bytes dưới cùng GAV.
+For release `1.0.0`, filenames are normally fixed to the version and repository policy should block overwrites. **Do not use `-U` to "verify" a release file just changed**, because a release's bytes must never change under the same GAV.
 
-Nếu phát hiện release có POM sai hoặc checksum/signature mismatch sau khi đã immutable, thường **phát hành version mới** (ví dụ `1.0.1`) theo policy thay vì sửa lại `1.0.0` trong repository. Điều này giữ tính tin cậy của cache và artifact coordinates.
+If a release is found to have a bad POM or checksum/signature mismatch once immutable, normally **release a new version** (e.g. `1.0.1`) per policy instead of patching `1.0.0` in the repository. This preserves cache reliability and artifact coordinate integrity.
 
-## 28. Một consumer độc lập để xác minh từ file repository
+## 28. An Independent Consumer to Verify from the File Repository
 
-Sau khi deploy demo vào `/tmp/maven-release-audit-repo`, tạo consumer project **ngoài thư mục source release-audit-lib**, ví dụ:
+After deploying the demo to `/tmp/maven-release-audit-repo`, create a consumer project **outside the `release-audit-lib` source directory**, e.g.:
 
 ~~~text
 release-audit-consumer/
@@ -854,9 +854,9 @@ release-audit-consumer/
 └── src/main/java/org/example/consumer/AuditMain.java
 ~~~
 
-Consumer cần trỏ đúng repository file URL và chỉ khai báo main library.
+The consumer points to the file repository URL and declares only the main library.
 
-Tạo `release-audit-consumer/pom.xml`:
+Create `release-audit-consumer/pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -904,13 +904,13 @@ Tạo `release-audit-consumer/pom.xml`:
 </project>
 ~~~
 
-POM này là **consumer demo đầy đủ**, dùng path Unix khớp lệnh deployment ở mục 10. Nó không cần parent từ source library. `<repositories>` trỏ file repository dùng để lấy **project dependencies**, không phải `<distributionManagement>` (đích deploy), và không phải Maven local cache.
+This POM is a **complete consumer demo**, using a Unix path matching the deployment command in section 10. It needs no parent from the library source. `<repositories>` points to the file repository to fetch **project dependencies**, not `<distributionManagement>` (deploy target), and not the Maven local cache.
 
-Trong ứng dụng thật, nên quản lý repositories qua corporate settings/mirror hoặc standard Central thay vì hard-code một path local vào POM được share.
+In real applications, manage repositories via corporate settings/mirrors or standard Central rather than hardcoding local paths into shared POMs.
 
-## 29. Mã Java consumer và chạy trên môi trường khác source tree
+## 29. Consumer Java Code and Running Outside the Source Tree
 
-Tạo `release-audit-consumer/src/main/java/org/example/consumer/AuditMain.java`:
+Create `release-audit-consumer/src/main/java/org/example/consumer/AuditMain.java`:
 
 ~~~java
 package org.example.consumer;
@@ -927,183 +927,183 @@ public final class AuditMain {
 }
 ~~~
 
-Từ `release-audit-consumer/` chạy trên Linux/macOS:
+From `release-audit-consumer/` on Linux/macOS, run:
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=/tmp/maven-audit-consumer-cache" clean verify
 ~~~
 
-`-Dmaven.repo.local` chỉ định local cache riêng; do đó consumer không dùng `release-audit-lib` tình cờ được install trong local repository mặc định của tác giả. Các Maven plugins/third-party dependencies cũng cần resolve từ repository được Maven/CI cho phép, nên môi trường cần có kết nối hoặc cache chuẩn.
+`-Dmaven.repo.local` sets an isolated local cache so the consumer does not pick up a `release-audit-lib` accidentally installed in the author's default local repository. Maven plugins/third-party dependencies also need to resolve from an allowed Maven/CI repository, so the environment needs connectivity or a standard cache.
 
-Sau build, JAR library từ file repository được cache ở:
+After building, the library JAR from the file repository is cached at:
 
 ~~~text
 /tmp/maven-audit-consumer-cache/org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.jar
 ~~~
 
-Chạy Java:
+Run Java:
 
 ~~~bash
 java -cp "target/classes:/tmp/maven-audit-consumer-cache/org/example/release/release-audit-lib/1.0.0/release-audit-lib-1.0.0.jar" org.example.consumer.AuditMain
 ~~~
 
-**Stdout chính xác của chương trình Java:**
+**Exact stdout of the Java program:**
 
 ~~~text
 Hello, Maven!
 ~~~
 
-Với Windows, phải dùng file URI đúng và `;` thay `:` làm classpath separator. Consumer này là thí nghiệm local, không kiểm upload Maven Central. Tuy nhiên nó minh họa nguyên tắc mạnh: **download/copy từ repository đích rồi chạy trong consumer ngoài reactor**, không dựa vào source tree của library.
+On Windows, use a valid file URI and `;` instead of `:` as the classpath separator. This consumer is a local experiment and does not test a Maven Central upload. Still, it demonstrates a powerful principle: **download/copy from the target repository and run in a consumer outside the reactor**, without relying on the library's source tree.
 
-## 30. Kiểm dependency graph của consumer sạch
+## 30. Checking the Clean Consumer's Dependency Graph
 
-Trong `release-audit-consumer/`:
+In `release-audit-consumer/`:
 
 ~~~bash
 mvn -B -ntp "-Dmaven.repo.local=/tmp/maven-audit-consumer-cache" org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Một phần graph dự kiến:
+Expected graph excerpt:
 
 ~~~text
 org.example.consumer:release-audit-consumer:jar:1.0.0
 \- org.example.release:release-audit-lib:jar:1.0.0:compile
 ~~~
 
-Library có JUnit Jupiter với `scope=test` trong POM của tác giả, nên consumer **không** nhận nó như production transitive dependency chỉ vì library có unit test.
+The library had JUnit Jupiter with `scope=test` in the author's POM, so the consumer **does not** inherit it as a production transitive dependency merely because the library has unit tests.
 
-Nếu library thực dùng dependencies compile/runtime, chúng phải xuất hiện theo Maven scope/optional/exclusion rules khi consumer resolve. Đó là lý do đọc **published POM thực tế**, không chỉ xem source `pom.xml` ở máy tác giả.
+If a real library uses `compile`/`runtime` dependencies, they must appear according to Maven scope/optional/exclusion rules when the consumer resolves. That is why inspecting **the actual published POM**, rather than just source `pom.xml` on the author's machine, matters.
 
-Kết quả consumer pass cho thấy Maven tìm và dùng artifact theo tọa độ; không thay việc verify signatures/checksums nếu threat model yêu cầu supply-chain authenticity.
+A passing consumer proves Maven locates and uses the artifact by coordinates; it does not replace verifying signatures/checksums if the threat model requires supply-chain authenticity.
 
-## 31. Phân loại bộ tệp phụ trong một release phức tạp
+## 31. Classifying Auxiliary Files in a Complex Release
 
-Các dự án có thể attach nhiều file hơn demo:
+Projects may attach more files than the demo:
 
-| File hoặc classifier | Vai trò | Lưu ý hậu kiểm |
+| File or Classifier | Role | Post-Release Verification Notes |
 | --- | --- | --- |
-| Main `.jar`/`.war` | Binary chính của artifact. | Nội dung/manifest/classpath tương thích. |
-| `-sources.jar` | Nguồn Java tương ứng. | Source paths và revision khớp main JAR. |
-| `-javadoc.jar` | API docs. | Chứa pages hợp lệ, không lộ tài liệu private. |
-| `-tests.jar` | Test classes (khi dùng Test JAR Plugin). | Không xuất hiện nếu project không attach; consumers thường cần type/classifier tương ứng. |
-| `-native-*.jar` | Binaries theo OS/architecture. | Classifier, runtime platform và checksum chính xác. |
+| Main `.jar`/`.war` | Primary artifact binary. | Compatible contents/manifest/classpath. |
+| `-sources.jar` | Corresponding Java source. | Source paths and revision match main JAR. |
+| `-javadoc.jar` | API docs. | Valid pages, no private doc leaks. |
+| `-tests.jar` | Test classes (when using Test JAR Plugin). | Absent if project does not attach; consumers normally specify matching type/classifier. |
+| `-native-*.jar` | OS/architecture-specific binaries. | Accurate classifier, runtime platform, and checksum. |
 | `-all.jar`/`-shaded.jar` | Bundled artifact. | Review dependency-reduced POM/class conflicts. |
-| `.asc` | Chữ ký OpenPGP detached. | Verify từng file được ký, kiểm signer fingerprint. |
-| `.md5`/`.sha1`/`.sha256`/`.sha512` | Checksum sidecars. | So bytes, không coi là authenticated identity. |
-| SBOM (CycloneDX/SPDX) | Danh sách thành phần và dependencies, nếu dự án tạo. | Kiểm version, schema, provenance và signing policy. |
-| Provenance/attestation | Bằng chứng build nguồn gốc. | Xác minh signer/trust policy, build identity và source commit. |
-| `maven-metadata.xml` | Repository metadata. | Release version discovery hoặc snapshot resolution. |
+| `.asc` | OpenPGP detached signature. | Verify each signed file; check signer fingerprint. |
+| `.md5`/`.sha1`/`.sha256`/`.sha512` | Checksum sidecars. | Compare bytes; never treat as authenticated identity. |
+| SBOM (CycloneDX/SPDX) | Component and dependency inventory, if generated. | Verify version, schema, provenance, and signing policy. |
+| Provenance/attestation | Build origin evidence. | Verify signer/trust policy, build identity, and source commit. |
+| `maven-metadata.xml` | Repository metadata. | Release version discovery or snapshot resolution. |
 
-**Không có quy tắc “mọi Maven library phải có tất cả những loại file trên”.** Tập required phụ thuộc packaging, classifiers đã attach và yêu cầu repository (Central hay kho nội bộ). Hậu kiểm nên bắt đầu từ **artifact inventory expected**, không bắt đầu từ một danh sách file cố định có nguy cơ tạo báo động giả.
+**There is no rule that "every Maven library must contain all of the file types above."** Required sets depend on packaging, attached classifiers, and repository requirements (Central vs. internal). Verification should start from an **expected artifact inventory**, not a fixed file list that risks false alarms.
 
-Ngoài ra, đừng nhầm `-sources.jar` với `-test-sources.jar`, `-tests.jar` với JUnit runtime dependency hoặc SBOM với POM dependency graph. Chúng phục vụ các mục tiêu khác nhau.
+Additionally, never confuse `-sources.jar` with `-test-sources.jar`, `-tests.jar` with a JUnit runtime dependency, or an SBOM with the POM dependency graph. They serve different purposes.
 
-## 32. Cách xử lý khi một file bị thiếu hoặc checksum mismatch
+## 32. Handling a Missing File or Checksum Mismatch
 
-**Trường hợp A: thiếu `-sources.jar`.** Kiểm `maven-source-plugin`, execution phase, `attach` và thông báo deploy. Nếu repository đích yêu cầu sources, coi release chưa sẵn sàng.
+**Case A: missing `-sources.jar`.** Check `maven-source-plugin`, execution phase, `attach`, and deploy logs. If the target repository requires sources, treat the release as not ready.
 
-**Trường hợp B: thiếu `-javadoc.jar`.** Kiểm plugin/goal, JDK toolchain, Javadoc warnings/errors; không đổi tên main JAR để giả lập.
+**Case B: missing `-javadoc.jar`.** Check plugin/goal, JDK toolchain, Javadoc warnings/errors; never rename the main JAR to fake it.
 
-**Trường hợp C: POM khác expectation.** Kiểm flatten/revision/parent/dependencyManagement/exclusions; xây consumer sạch. Nếu production release đã immutable, không cập nhật âm thầm POM của cùng GAV.
+**Case C: POM differs from expectations.** Check flatten/revision/parent/`dependencyManagement`/exclusions; build a clean consumer. If the production release is already immutable, never silently update the POM at the same GAV.
 
-**Trường hợp D: checksum mismatch.** Đừng chỉ retry vô hạn rồi công bố pass. Xác nhận expected hash đến từ nguồn tin cậy, kiểm file tải chưa hoàn tất/proxy/cache, so với release manifest, cách tải (binary mode) và ghi nhận incident. Không chấp nhận file sai digest để tiếp tục publish.
+**Case D: checksum mismatch.** Never just retry endlessly and declare pass. Confirm the expected hash comes from a trusted source, check incomplete downloads/proxies/caches, compare against the release manifest, download mode (binary mode), and log an incident. Never accept a file with a wrong digest to continue publishing.
 
-**Trường hợp E: chữ ký `.asc` không verify.** Kiểm bạn dùng đúng file, đúng public key/fingerprint, signature bị hỏng hay data bị sửa. Nếu vẫn không xác định được, dừng release và xử lý như vấn đề provenance; **không bỏ qua `gpg --verify` chỉ vì checksum tự tính khớp sidecar**.
+**Case E: `.asc` signature fails verification.** Check that you paired the exact file, right public key/fingerprint, and whether the signature is corrupted or data altered. If unresolved, halt the release and treat it as a provenance issue; **never skip `gpg --verify` just because a self-computed checksum matches a sidecar**.
 
-**Trường hợp F: consumer không resolve được.** Kiểm repository URL/visibility, namespace/GAV, published POM, parent/BOM, credentials/mirror, và các transitive dependencies. Maven local cache có thể che thiếu file ở remote nên thử một cache riêng.
+**Case F: consumer fails to resolve.** Check repository URL/visibility, namespace/GAV, published POM, parent/BOM, credentials/mirrors, and transitive dependencies. Maven's local cache can hide missing remote files, so test with an isolated cache.
 
-Một lỗi hậu kiểm nghiêm trọng cần được ghi cụ thể: artifact coordinate, file name, expected/actual checksum, repository endpoint, job ID, thời điểm và người chịu trách nhiệm xử lý.
+A serious post-release verification error must be logged concretely: artifact coordinates, filename, expected/actual checksum, repository endpoint, job ID, timestamp, and owner responsible for remediation.
 
-## 33. Checklist release gate sau xuất bản
+## 33. Post-Publication Release Gate Checklist
 
-- [ ] Có một bản release plan: GAV, packaging, target repository và expected attached classifiers.
-- [ ] Publication service đã xác nhận trạng thái **published/released**, không chỉ “uploaded/staged”.
-- [ ] POM và binary đã có thể tải từ URL mà consumer được phép dùng.
-- [ ] Tên và folder của các tệp đúng Maven repository layout theo GAV.
-- [ ] Published POM có GAV, license, developer, SCM, description/url chính xác.
-- [ ] Published POM có đúng direct compile/runtime/test dependencies, scopes/optional/exclusions.
-- [ ] Parent POM và imported BOM (nếu có) có thể resolve từ consumer environment.
-- [ ] Maven 3 CI-friendly placeholders được xử lý trong published POM theo release config.
-- [ ] Main JAR chứa đúng Java packages/classes, manifest hợp lý.
-- [ ] Sources JAR chứa source khớp binary và release revision.
-- [ ] Javadoc JAR chứa documentation cho public API.
-- [ ] Checksum sidecars có/không đúng theo **policy repository cụ thể**.
-- [ ] SHA-256/SHA-512 hoặc digest tin cậy của từng file được so với expected checksum.
-- [ ] Chữ ký `.asc` của những files phải ký verify và signer fingerprint đáng tin.
-- [ ] Không nhầm checksum match với xác minh danh tính tác giả.
-- [ ] Không có file đính kèm ngoài release plan gây tốn dung lượng hoặc rò rỉ dữ liệu.
-- [ ] Nếu có SBOM/attestation, schema/nội dung/chữ ký đúng release artifact set.
-- [ ] Consumer ngoài source reactor tải được từ repository đích, không dựa local install cache.
-- [ ] Consumer compile/test/runtime smoke pass trên JDK được hỗ trợ.
-- [ ] Ghi release evidence: Git SHA, CI run ID, GAV, file hashes, signatures, repository URL, approval.
-- [ ] Release repository bảo đảm immutability; lỗi post-publish được xử lý bằng version mới theo policy.
-- [ ] Không để credentials/private keys hoặc source secrets trong POM/Sources/Javadoc/release bundle.
+- [ ] Release plan exists: GAV, packaging, target repository, and expected attached classifiers.
+- [ ] Publication service confirmed **published/released** state, not merely "uploaded/staged."
+- [ ] POM and binaries are downloadable from the URL consumers are permitted to use.
+- [ ] Filenames and folders match Maven repository layout for the GAV.
+- [ ] Published POM has accurate GAV, license, developers, SCM, description/url.
+- [ ] Published POM has exact direct compile/runtime/test dependencies, scopes/optional/exclusions.
+- [ ] Parent POM and imported BOM (if any) resolve from the consumer environment.
+- [ ] Maven 3 CI-friendly placeholders are resolved in the published POM per release config.
+- [ ] Main JAR contains expected Java packages/classes and valid manifest.
+- [ ] Sources JAR contains source matching the binary and release revision.
+- [ ] Javadoc JAR contains documentation for the public API.
+- [ ] Checksum sidecars present/absent per **concrete repository policy**.
+- [ ] SHA-256/SHA-512 or trusted digest of every file compared against expected checksums.
+- [ ] `.asc` signatures on files requiring signing verify with a trusted signer fingerprint.
+- [ ] Checksum match is not confused with publisher identity verification.
+- [ ] No unplanned attachments inflating size or leaking data.
+- [ ] If SBOM/attestation exists, schema/content/signatures match the release artifact set.
+- [ ] Consumer outside the source reactor resolves from the target repository without relying on local install cache.
+- [ ] Consumer compile/test/runtime smoke test passes on a supported JDK.
+- [ ] Release evidence recorded: Git SHA, CI run ID, GAV, file hashes, signatures, repository URL, approval.
+- [ ] Release repository enforces immutability; post-publish bugs are handled with a new version per policy.
+- [ ] No credentials/private keys or source secrets inside POM/Sources/Javadoc/release bundle.
 
-## 34. Bảng chẩn đoán nhanh
+## 34. Quick Diagnostic Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hành động đúng |
+| Symptom | Possible Cause | Right Action |
 | --- | --- | --- |
-| Maven báo `BUILD SUCCESS` nhưng Central không có GAV. | Upload/staging chưa release hoặc sai repository endpoint. | Xác minh status từ Portal/repository; không suy từ build log. |
-| Có JAR, không có `.pom`. | Publish bằng thao tác copy JAR thay Maven artifact set. | Publish POM descriptor đúng GAV. |
-| POM có, consumer báo missing parent. | Parent POM private/missing/wrong version. | Publish/fix parent reference; thử consumer sạch. |
-| Consumer báo missing BOM. | Imported BOM chưa có trong accessible repository. | Kiểm BOM GAV và repository visibility. |
-| Có `-sources.jar` nhưng chỉ chứa main class bytecode. | Attach nhầm JAR hoặc rename file. | Dùng Source Plugin, kiểm `jar tf`. |
-| Javadoc JAR rỗng/sai API. | Javadoc plugin build sai source/inclusion. | Tạo lại docs và xác minh output. |
-| SHA-256 khác expected. | Tải nhầm file, corruption, proxy/cache hoặc artifact khác build. | Dừng release, so dữ liệu tin cậy và điều tra. |
-| SHA-1 khớp nhưng GPG signature fail. | File/key/signature không hợp lệ hoặc có sự cố trust. | Không lấy SHA-1 làm bằng chứng thay chữ ký. |
-| `gpg: Good signature` nhưng fingerprint không được biết. | Khóa chưa xác thực identity. | Đối chiếu fingerprint qua kênh độc lập. |
-| Không có `.asc` trong demo `file://`. | Chưa cấu hình signing. | Đúng với demo; production Central cần signing. |
-| Chữ ký của main JAR pass, POM bị sửa. | POM không cùng trust level được verify. | Kiểm hash/signature của POM riêng. |
-| Maven tree có JUnit như runtime transitive. | Test scope bị khai báo sai. | Kiểm published dependency scopes. |
-| Consumer chỉ pass trên laptop tác giả. | Local install cache che thiếu remote artifact. | Chạy fresh consumer local repo. |
-| `.pom` khác source POM byte-for-byte. | Có thể do flatten/transform publication. | So semantic metadata và graph, không ép byte equality mù quáng. |
-| `maven-metadata.xml` báo snapshot timestamp khác. | Snapshot được deploy lại hoặc cache policy. | Kiểm snapshotVersions, resolved files, checksums. |
-| Có file `-shaded.jar` và dependencies bị trùng class. | Shade/POM publication chưa đồng bộ. | Kiểm classifier và dependency-reduced POM. |
-| Release POM sai sau khi đã immutable. | Defect metadata của bản đã phát hành. | Phát hành version mới và thông báo; không lặng lẽ overwrite. |
-| SHA-256 không khớp sidecar nhưng file `.jar` vẫn mở được. | Tính toàn vẹn không được xác nhận. | Dừng, không dùng khả năng mở JAR làm tiêu chí pass. |
+| Maven says `BUILD SUCCESS` yet Central lacks the GAV. | Upload/staging not yet released or wrong repository endpoint. | Verify status from Portal/repository; never infer from build log. |
+| JAR exists, `.pom` missing. | Published by copying JAR instead of Maven artifact set. | Publish the POM descriptor for the exact GAV. |
+| POM exists, consumer reports missing parent. | Private/missing/wrong-version parent POM. | Publish/fix parent reference; test clean consumer. |
+| Consumer reports missing BOM. | Imported BOM absent from accessible repository. | Check BOM GAV and repository visibility. |
+| `-sources.jar` exists yet holds only main class bytecode. | Attached wrong JAR or renamed file. | Use Source Plugin, verify with `jar tf`. |
+| Javadoc JAR empty/wrong API. | Javadoc plugin built wrong source/inclusions. | Regenerate docs and verify output. |
+| SHA-256 differs from expected. | Downloaded wrong file, corruption, proxy/cache, or different build. | Halt release, compare trusted data, and investigate. |
+| SHA-1 matches yet GPG signature fails. | Invalid file/key/signature or trust issue. | Never treat SHA-1 as a substitute for signatures. |
+| `gpg: Good signature` yet unknown fingerprint. | Key identity unverified. | Compare fingerprint via an independent channel. |
+| No `.asc` in `file://` demo. | Signing not configured. | Expected for demo; production Central needs signing. |
+| Main JAR signature passes, POM modified. | POM not verified at the same trust level. | Verify POM hash/signature separately. |
+| Maven tree shows JUnit as runtime transitive. | Test scope misdeclared. | Inspect published dependency scopes. |
+| Consumer passes only on author's laptop. | Local install cache masks missing remote artifact. | Run fresh consumer with isolated local repo. |
+| `.pom` differs byte-for-byte from source POM. | Possibly due to flatten/transform publication. | Compare semantic metadata and graph rather than forcing blind byte equality. |
+| `maven-metadata.xml` shows different snapshot timestamp. | Snapshot redeployed or cache policy. | Check `snapshotVersions`, resolved files, checksums. |
+| `-shaded.jar` exists with duplicate class dependencies. | Shade/POM publication out of sync. | Check classifier and dependency-reduced POM. |
+| Release POM wrong once already immutable. | Metadata defect in published release. | Publish a new version and announce; never overwrite silently. |
+| SHA-256 mismatches sidecar yet `.jar` still opens. | Integrity unconfirmed. | Stop; never use "JAR opens" as a pass criterion. |
 
-**Trình tự debug:** tọa độ/URL → inventory → POM/parent/BOM → checksum → signature → source/Javadoc archive content → consumer test → release provenance và immutability.
+**Debugging sequence:** coordinates/URL → inventory → POM/parent/BOM → checksums → signatures → source/Javadoc archive contents → consumer test → release provenance and immutability.
 
-## 35. Câu hỏi tự kiểm tra
+## 35. Self-Check Questions
 
-1. **`mvn deploy` thành công có chứng minh release đã được Central Portal public chưa?** Không; cần xác nhận publication workflow/status.
-2. **Maven metadata và POM có giống nhau không?** Không; POM là artifact descriptor, metadata.xml hỗ trợ version/snapshot resolution.
-3. **Vì sao phải verify POM checksum/signature, không chỉ JAR?** POM quyết định transitive dependency graph và có thể bị thay để làm consumer tải mã khác.
-4. **Bản `-sources.jar` và `-javadoc.jar` có phải Java runtime dependencies?** Không; chúng là attached classifier artifacts.
-5. **Có bắt buộc mọi packaging `pom` đều có main JAR không?** Không; parent POM/BOM dùng POM làm artifact chính.
-6. **SHA-256 tự tính trên file có chứng minh file do tác giả chính thức tạo không?** Không; cần expected digest tin cậy hoặc signature/provenance.
-7. **“Good signature” đã đủ xác thực tác giả chưa?** Chưa; phải xác minh fingerprint và trust của public key.
-8. **MD5/SHA-1 sidecars có thay SHA-256/SHA-512 khi cần chống tấn công chủ động không?** Không; đó là compatibility/legacy requirements.
-9. **Maven Central hiện yêu cầu nguồn/Javadoc/PGP signatures cho Java library như thế nào?** Theo tài liệu Sonatype Central, phải cung cấp sources/Javadoc artifacts và detached `.asc` signatures cùng các tệp bắt buộc; cần kiểm policy ở thời điểm release.
-10. **Khi repo cung cấp `.sha256` chỉ chứa hash, có luôn dùng trực tiếp `sha256sum -c file.sha256` được không?** Không; định dạng của lệnh cần filename/hash đúng chuẩn.
-11. **Vì sao cần consumer tách khỏi reactor với local cache mới?** Để không dùng parent/JAR cache tình cờ từ máy tác giả và kiểm đúng published artifacts.
-12. **Nếu một child POM cần private parent mà consumer không truy cập được, JAR vẫn đúng hash có đủ?** Không; Maven có thể không resolve effective model.
-13. **Có nên lặng lẽ overwrite một release POM đã sai trên immutable repository?** Không; cần version mới và quy trình khắc phục.
-14. **`gpg:sign` trong demo local có được chạy không?** Không; demo thiếu key/signing plugin, phần signing là ví dụ release pipeline riêng.
-15. **Maven Release Plugin prepare/tag có thay việc xác minh file trên repo sau deploy không?** Không; source tag và repository artifacts có thể lệch nếu pipeline sai.
-16. **Một `javadoc.jar` chứa file bất kỳ có chứng minh API documentation đầy đủ không?** Không; phải xem entry và mở docs đối chiếu source/public API.
-17. **Vì sao checksum phải được ghi theo từng file?** Main, POM, sources và Javadoc là bytes khác nhau; mỗi artifact cần đối chiếu độc lập.
-18. **Vì sao `-DaltDeploymentRepository=audit::file:///tmp/...` an toàn hơn để học?** Vì chỉ ghi một repository-format folder cục bộ, không dùng server production, nhưng vẫn cho phép kiểm layout và consumer resolution.
-19. **Có nên giữ token/repository password trong POM để chạy deploy nhanh?** Không; dùng settings/CI secret store và chính sách quyền.
-20. **Sau publication nên lưu những bằng chứng gì?** GAV, file manifest/hashes, chữ ký/fingerprint, Git SHA, CI run, repository URL/status và consumer test results.
+1. **Does a successful `mvn deploy` prove the release is public on Central Portal?** No; confirm publication workflow/status.
+2. **Are Maven metadata and POM the same?** No; POM is the artifact descriptor, while `metadata.xml` supports version/snapshot resolution.
+3. **Why verify the POM's checksum/signature and not only the JAR?** The POM determines the transitive dependency graph and could be altered to make consumers pull different code.
+4. **Are `-sources.jar` and `-javadoc.jar` Java runtime dependencies?** No; they are attached classifier artifacts.
+5. **Must every `packaging=pom` project have a main JAR?** No; parent POMs/BOMs use the POM as the primary artifact.
+6. **Does a self-computed SHA-256 on a file prove the official author created it?** No; you need a trusted expected digest or signature/provenance.
+7. **Is "Good signature" enough to authenticate the author?** Not yet; verify the public key's fingerprint and trust.
+8. **Do MD5/SHA-1 sidecars replace SHA-256/SHA-512 against active attacks?** No; they are legacy/compatibility requirements.
+9. **What does Maven Central currently require regarding sources/Javadoc/PGP signatures for a Java library?** Per Sonatype Central docs, supply sources/Javadoc artifacts and detached `.asc` signatures alongside required files; check policy at release time.
+10. **When a repo provides a `.sha256` containing only a hash, can you always run `sha256sum -c file.sha256` directly?** No; the tool's format expects matching filename/hash syntax.
+11. **Why use a consumer outside the reactor with a fresh local cache?** To avoid accidentally reading parent/JAR caches from the author's machine and properly test published artifacts.
+12. **If a child POM requires a private parent unreachable by consumers, is a valid JAR hash enough?** No; Maven may fail to resolve the effective model.
+13. **Should you silently overwrite a bad release POM on an immutable repository?** No; use a new version and remediation procedure.
+14. **Did `gpg:sign` run in the local demo?** No; the demo lacks keys/signing plugin, and signing is covered as a separate release pipeline example.
+15. **Does Maven Release Plugin prepare/tag replace post-deploy repository file verification?** No; source tags and repository artifacts can diverge if the pipeline is misconfigured.
+16. **Does a `javadoc.jar` containing arbitrary files prove API docs are complete?** No; inspect entries and open docs against source/public API.
+17. **Why must checksums be recorded per file?** Main, POM, sources, and Javadoc have different bytes; each artifact requires independent verification.
+18. **Why is `-DaltDeploymentRepository=audit::file:///tmp/...` safer for learning?** It writes only to a local repository-formatted folder without touching production servers, while still allowing layout and consumer-resolution checks.
+19. **Should you keep tokens/repository passwords in the POM for quick deploys?** No; use settings/CI secret stores and permission policies.
+20. **What evidence should be preserved after publication?** GAV, file manifest/hashes, signatures/fingerprints, Git SHA, CI run, repository URL/status, and consumer test results.
 
-## 36. Tài liệu chính thức và đọc thêm
+## 36. Official Documentation and Further Reading
 
-- [Apache Maven — Guide to Uploading Artifacts to the Central Repository](https://maven.apache.org/repository/guide-central-repository-upload): artifact, POM, signatures, sources/Javadoc và publication.
-- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): GAV, packaging, metadata, dependencies, parent và distributionManagement.
-- [Apache Maven — Maven Repository Layout](https://maven.apache.org/repositories/layout.html): tọa độ artifact thành đường dẫn file.
-- [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): thông tin version/artifact/snapshot metadata.
-- [Apache Maven — Maven Deploy Plugin Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): deploy lifecycle, `altDeploymentRepository` và `deploy-file`.
-- [Apache Maven — Deploy Plugin 3.1.4](https://maven.apache.org/plugins-archives/maven-deploy-plugin-3.1.4/deploy-mojo.html): tham số/phase của phiên bản demo.
-- [Apache Maven — Source Plugin: jar-no-fork](https://maven.apache.org/plugins-archives/maven-source-plugin-3.3.1/jar-no-fork-mojo.html): tạo attached sources JAR.
-- [Apache Maven — Javadoc Plugin](https://maven.apache.org/plugins/maven-javadoc-plugin/): tạo Javadoc JAR và tài liệu API.
-- [Apache Maven — GPG Plugin](https://maven.apache.org/plugins/maven-gpg-plugin/): ký POM và attached artifacts.
-- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive graph và scope semantics.
-- [Apache Maven — CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html): `revision/changelist` và POM publish.
-- [Sonatype Central — Publishing Requirements](https://central.sonatype.org/publish/requirements/): POM metadata, sources/Javadoc, checksums và OpenPGP signatures.
-- [Sonatype Central — Publishing via Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/): Central Publisher Portal và việc tạo bundle/checksums.
-- [Sonatype Central — Working with PGP Signatures](https://central.sonatype.org/publish/requirements/gpg/): ký/kiểm `.asc` và quản lý public keys.
-- [Sonatype Central — Immutability](https://central.sonatype.org/publish/requirements/immutability/): không ghi đè/xóa artifacts đã public và cách xử lý lỗi bằng version mới.
-- [Sonatype Central — Reducing Publishing Usage](https://central.sonatype.org/publish/reducing-publishing-usage/): rà soát artifact set và các file đi kèm không cần thiết.
+- [Apache Maven — Guide to Uploading Artifacts to the Central Repository](https://maven.apache.org/repository/guide-central-repository-upload): artifacts, POM, signatures, sources/Javadoc, and publication.
+- [Apache Maven — POM Reference](https://maven.apache.org/pom.html): GAV, packaging, metadata, dependencies, parent, and `distributionManagement`.
+- [Apache Maven — Maven Repository Layout](https://maven.apache.org/repositories/layout.html): mapping artifact coordinates to file paths.
+- [Apache Maven — Maven Metadata](https://maven.apache.org/repositories/metadata.html): version/artifact/snapshot metadata details.
+- [Apache Maven — Maven Deploy Plugin Usage](https://maven.apache.org/plugins/maven-deploy-plugin/usage.html): deploy lifecycle, `altDeploymentRepository`, and `deploy-file`.
+- [Apache Maven — Deploy Plugin 3.1.4](https://maven.apache.org/plugins-archives/maven-deploy-plugin-3.1.4/deploy-mojo.html): parameters/phase of the demo version.
+- [Apache Maven — Source Plugin: jar-no-fork](https://maven.apache.org/plugins-archives/maven-source-plugin-3.3.1/jar-no-fork-mojo.html): generating attached sources JARs.
+- [Apache Maven — Javadoc Plugin](https://maven.apache.org/plugins/maven-javadoc-plugin/): generating Javadoc JARs and API docs.
+- [Apache Maven — GPG Plugin](https://maven.apache.org/plugins/maven-gpg-plugin/): signing POMs and attached artifacts.
+- [Apache Maven — Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): transitive graphs and scope semantics.
+- [Apache Maven — CI Friendly Versions](https://maven.apache.org/guides/mini/guide-maven-ci-friendly.html): `revision/changelist` and POM publishing.
+- [Sonatype Central — Publishing Requirements](https://central.sonatype.org/publish/requirements/): POM metadata, sources/Javadoc, checksums, and OpenPGP signatures.
+- [Sonatype Central — Publishing via Maven Plugin](https://central.sonatype.org/publish/publish-portal-maven/): Central Publisher Portal and bundle/checksum generation.
+- [Sonatype Central — Working with PGP Signatures](https://central.sonatype.org/publish/requirements/gpg/): signing/verifying `.asc` and managing public keys.
+- [Sonatype Central — Immutability](https://central.sonatype.org/publish/requirements/immutability/): not overwriting/deleting public artifacts and fixing bugs via new versions.
+- [Sonatype Central — Reducing Publishing Usage](https://central.sonatype.org/publish/reducing-publishing-usage/): reviewing artifact sets and unnecessary accompanying files.
 
-**Kết luận:** Một Maven release chỉ có thể được tin dùng khi **artifact files, published POM và các dependencies đều đúng; checksum đối chiếu được; chữ ký/identity được xác minh nếu policy yêu cầu; và consumer ngoài source tree tải/chạy thành công**. `BUILD SUCCESS` là tín hiệu build, không thay thế QA của repository. Hãy hậu kiểm cả `.pom`, main binary, `-sources.jar`, `-javadoc.jar`, checksum sidecars, `.asc` và release provenance theo từng loại file; đối với release đã immutable, sửa lỗi bằng version mới thay vì âm thầm thay cùng tọa độ.
+**Conclusion:** A Maven release can only be trusted when **artifact files, published POM, and dependencies are all right; checksums reconcile; signatures/identities are verified when required by policy; and a consumer outside the source tree resolves and runs successfully**. `BUILD SUCCESS` is a build signal, not a replacement for repository QA. Verify `.pom`, main binary, `-sources.jar`, `-javadoc.jar`, checksum sidecars, `.asc`, and release provenance file by file; for immutable releases, fix bugs with a new version rather than silently replacing the same coordinates.

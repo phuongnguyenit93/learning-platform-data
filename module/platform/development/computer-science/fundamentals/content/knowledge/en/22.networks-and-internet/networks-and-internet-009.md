@@ -1,117 +1,117 @@
-# HTTP, yêu cầu, phản hồi và tính không lưu phiên của giao thức
+# HTTP, Requests, Responses, and Protocol Statelessness
 
-Khi mở một trang web, người dùng có thể chỉ thấy nút **Đăng nhập**, danh sách khóa học hoặc kết quả tìm kiếm. Đằng sau giao diện, trình duyệt và máy chủ thường trao đổi nhiều **yêu cầu HTTP (HTTP requests)** và **phản hồi HTTP (HTTP responses)**. Mỗi yêu cầu mô tả phương thức, tài nguyên, những thông tin kèm theo và đôi khi có cả dữ liệu gửi lên; mỗi phản hồi cung cấp mã trạng thái, siêu dữ liệu và có thể có nội dung trả về.
+When opening a website, a user might see only a **Sign In** button, a course list, or search results. Underneath that interface, the browser and server exchange many **HTTP requests** and **HTTP responses**. Each request specifies a method, target resource, metadata headers, and optionally an uploaded payload; each response carries a status code, metadata, and an optional body.
 
-Một đặc điểm quan trọng là HTTP được thiết kế theo mô hình **không lưu phiên ở cấp giao thức (stateless)**: về mặt ngữ nghĩa, máy chủ không bắt buộc phải nhớ nội dung của các yêu cầu trước để hiểu từng yêu cầu mới. Tuy vậy, trang web vẫn có thể đăng nhập, lưu giỏ hàng, theo dõi phiên học hoặc cá nhân hóa nội dung bằng **cookie, token, session store, cơ sở dữ liệu và các cơ chế tầng ứng dụng**. Do đó, **stateless HTTP không có nghĩa ứng dụng web không thể lưu trạng thái**.
+A key property of HTTP is **protocol-level statelessness**: semantically, the server is not required to remember earlier requests just to interpret each new incoming request. Even so, web applications still support logins, shopping carts, learning progress, and personalized dashboards using **cookies, tokens, session stores, databases, and application-layer state**. Thus, **stateless HTTP never means web applications cannot maintain state**.
 
-Bài nằm trong chương **Mạng và Internet**, thuộc **COMPUTER_SCIENCE_FUNDAMENTALS**. Mục tiêu là xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; đồng thời nối các khái niệm với cách chương trình tương tác qua mạng, hệ điều hành, cơ sở dữ liệu và những hệ thống thực tế.
+This lesson sits in the **Networks and the Internet** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, building computer science foundations across computational thinking, data representation, logic, algorithms, data structures, and complexity while linking concepts to networks, operating systems, databases, and production services.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-1. Mô tả vai trò của **HTTP** trong kiến trúc web và phân biệt nó với **TCP, QUIC, TLS, DNS và IP**.
-2. Phân tích các thành phần chính của **HTTP request** và **HTTP response**.
-3. Đọc một thông điệp HTTP/1.1 dạng văn bản và nhận biết sự khác nhau ở HTTP/2, HTTP/3.
-4. Giải thích **URL, origin, host, path, query, fragment** và cách chúng liên quan tới request target.
-5. Chọn **GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS** theo đúng ý nghĩa.
-6. Phân biệt **safe**, **idempotent**, **cacheable** và tác động tới retry.
-7. Diễn giải những nhóm mã trạng thái **1xx–5xx** và mã phổ biến trong API.
-8. Nhận biết vai trò của những header như **Content-Type, Accept, Authorization, Host, Cache-Control, ETag, Cookie và Set-Cookie**.
-9. Phân biệt **message body**, representation, media type và mã hóa nội dung.
-10. Giải thích **statelessness** của HTTP mà không nhầm với kết nối TCP được tái sử dụng.
-11. Phân biệt **session cookie**, session server-side, bearer token và các giới hạn bảo mật.
-12. Phân tích cache, conditional request, ETag và phản hồi **304 Not Modified**.
-13. Hiểu những khác biệt thực hành giữa HTTP/1.1, HTTP/2 và HTTP/3.
-14. Giải thích HTTPS, TLS, proxy/CDN và những ranh giới tin cậy.
-15. Xây dựng và gọi một HTTP API mẫu bằng Python tiêu chuẩn.
-16. Xử lý JSON, độ dài dữ liệu, lỗi đầu vào và mã trạng thái phù hợp.
-17. Nhận diện các rủi ro **CSRF, CORS, token leak, log nhạy cảm, retry trùng lặp**.
-18. Lập luận về timeout, latency, idempotency key và backpressure.
-19. Chọn chiến lược thiết kế API giúp hệ thống dễ kiểm thử, mở rộng và giám sát.
-20. Hoàn thành các bài tập đọc thông điệp, thiết kế endpoint và phân tích tình huống thực tế.
+1. Describe the role of **HTTP** in web architecture and distinguish it from **TCP, QUIC, TLS, DNS, and IP**.
+2. Dissect the main parts of an **HTTP request** and **HTTP response**.
+3. Read a text-based HTTP/1.1 message and recognize how HTTP/2 and HTTP/3 differ on the wire.
+4. Explain **URL, origin, host, path, query, and fragment**, and how they relate to the HTTP request target.
+5. Choose **GET, HEAD, POST, PUT, PATCH, DELETE, and OPTIONS** accurately by semantics.
+6. Distinguish **safe**, **idempotent**, and **cacheable** methods, plus how they govern retries.
+7. Interpret status-code classes **1xx–5xx** and standard API status codes.
+8. Identify key headers such as **`Content-Type`, `Accept`, `Authorization`, `Host`, `Cache-Control`, `ETag`, `Cookie`, and `Set-Cookie`**.
+9. Distinguish **message body**, representation, media type, and content encoding.
+10. Explain HTTP **statelessness** without confusing it with reused TCP connections.
+11. Contrast **session cookies**, server-side sessions, bearer tokens, and their security boundaries.
+12. Analyze HTTP caching, conditional requests, `ETag`, and **`304 Not Modified`** responses.
+13. Understand practical differences between HTTP/1.1, HTTP/2, and HTTP/3.
+14. Explain HTTPS, TLS, proxies/CDNs, and trust boundaries.
+15. Build and call a sample HTTP API using standard-library Python.
+16. Handle JSON, byte-accurate lengths, input validation errors, and appropriate status codes.
+17. Spot risks such as **CSRF, CORS confusion, token leaks, sensitive logs, and duplicate retries**.
+18. Reason about timeouts, latency, idempotency keys, and backpressure.
+19. Choose API design strategies that aid testability, scalability, and observability.
+20. Solve exercises covering message parsing, endpoint design, and real-world incidents.
 
-## 2. HTTP là gì?
+## 2. What Is HTTP?
 
-**Hypertext Transfer Protocol (HTTP)** là giao thức ở tầng ứng dụng cho việc trao đổi những thông điệp có ngữ nghĩa **yêu cầu – phản hồi**. HTTP được sử dụng rộng rãi cho trang web, API, tải tệp và nhiều dịch vụ trên Internet.
+**Hypertext Transfer Protocol (HTTP)** is an application-layer protocol for exchanging messages with **request–response** semantics. It powers websites, APIs, file downloads, and web services across the Internet.
 
-Ở mô hình thông dụng:
+Typical flow:
 
-1. **Client** tạo yêu cầu.
-2. Yêu cầu được gửi tới hệ thống có khả năng xử lý tài nguyên đích.
-3. **Server** trả phản hồi, gồm trạng thái và các thông tin phù hợp.
-4. Client xử lý phản hồi, có thể hiển thị giao diện hoặc phát sinh yêu cầu tiếp theo.
+1. **Client** constructs a request.
+2. Request travels to a system capable of serving the target resource.
+3. **Server** returns a response containing a status code and relevant metadata/body.
+4. Client processes the response to render UI or trigger subsequent calls.
 
 ~~~mermaid
 sequenceDiagram
-    participant C as Trình duyệt / API client
+    participant C as Browser / API client
     participant S as HTTP server
     C->>S: GET /courses HTTP/1.1
-    S-->>C: 200 OK + dữ liệu khóa học
+    S-->>C: 200 OK + course list data
     C->>S: GET /courses/42 HTTP/1.1
-    S-->>C: 200 OK + dữ liệu chi tiết
+    S-->>C: 200 OK + course details
 ~~~
 
-Đây là **mô hình trao đổi ở cấp ứng dụng**, không phải cam kết mọi yêu cầu đi trực tiếp tới duy nhất một máy chủ. CDN, reverse proxy, load balancer và cache có thể tham gia trên đường đi.
+This depicts **application-level exchange**—not a guarantee every request hits one single origin box directly. CDNs, reverse proxies, load balancers, and caches often sit in between.
 
-### 2.1. HTTP trao đổi cái gì?
+### 2.1. What Does HTTP Carry?
 
-HTTP chủ yếu trao đổi **thông điệp có cấu trúc**, gồm metadata và phần nội dung tùy chọn. Nội dung có thể là HTML, JSON, ảnh, PDF, byte nhị phân hoặc dữ liệu được biểu diễn bằng các định dạng khác.
+HTTP moves **structured messages** carrying header metadata plus optional payload content—HTML, JSON, images, PDFs, raw binary bytes, or other media types.
 
-### 2.2. HTTP không phải ngôn ngữ lập trình
+### 2.2. HTTP Is Not a Programming Language
 
-HTTP chỉ xác định cách trao đổi thông điệp và ngữ nghĩa của phương thức/trạng thái. Server có thể được triển khai bằng Python, Java, Go, Rust, JavaScript hoặc ngôn ngữ khác.
+HTTP defines message structure and method/status semantics. Servers can be written in Python, Java, Go, Rust, JavaScript, or any language speaking HTTP.
 
-### 2.3. HTTP không phải định nghĩa của REST
+### 2.3. HTTP Is Not Synonymous with REST
 
-HTTP có thể được dùng cho RESTful API, RPC, GraphQL, truyền tệp và các mô hình khác. **REST là phong cách kiến trúc**, không phải tên khác của HTTP.
+HTTP transports RESTful APIs, RPC, GraphQL, file transfers, and more. **REST is an architectural style**, not another name for HTTP.
 
-## 3. HTTP nằm ở đâu trong hệ thống mạng?
+## 3. Where Does HTTP Sit in the Network Stack?
 
-Một cách nhìn đơn giản:
+Simplified stack view:
 
 ~~~text
-Ứng dụng:        HTTP / API / HTML / JSON
-Bảo vệ kết nối:  TLS (thường với HTTPS)
-Vận chuyển:      TCP (HTTP/1.1, HTTP/2 thường dùng)
-                  QUIC trên UDP (HTTP/3)
-Mạng:            IP và những cơ chế định tuyến
-Liên kết:        Ethernet, Wi-Fi và công nghệ khác
+Application:     HTTP / API / HTML / JSON
+Security layer:  TLS (typically with HTTPS)
+Transport:       TCP (common for HTTP/1.1, HTTP/2)
+                 QUIC over UDP (HTTP/3)
+Network:         IP and routing mechanisms
+Link:            Ethernet, Wi-Fi, etc.
 ~~~
 
-### 3.1. TCP không phải HTTP
+### 3.1. TCP Is Not HTTP
 
-TCP cung cấp một **luồng byte đáng tin cậy, có thứ tự** theo hợp đồng truyền tải. Nó không tự biết “GET /courses” là yêu cầu lấy danh sách khóa học; ý nghĩa ấy thuộc HTTP.
+TCP delivers a **reliable, ordered byte stream** at the transport layer. TCP has no idea that `GET /courses` asks for a course list—that meaning belongs purely to HTTP.
 
-### 3.2. HTTPS là gì?
+### 3.2. What Is HTTPS?
 
-**HTTPS** thường biểu thị HTTP được bảo vệ bằng **TLS** trên đường truyền phù hợp. TLS giúp xác thực đầu cuối theo mô hình chứng chỉ/niềm tin và bảo vệ bí mật, toàn vẹn của dữ liệu trên kết nối mà nó bao phủ.
+**HTTPS** runs HTTP protected by **TLS** over an appropriate transport. TLS authenticates endpoints via certificate chains/trust stores and protects confidentiality and integrity on the covered connection.
 
-HTTPS **không tự xác nhận rằng nội dung JSON là đúng về nghiệp vụ**, cũng không bảo đảm một proxy hoặc server hợp lệ không được phép đọc dữ liệu sau khi giải mã.
+HTTPS **never validates whether a JSON payload is business-valid**, nor does it stop an authorized reverse proxy or server from reading decrypted requests.
 
-### 3.3. HTTP/3 sử dụng QUIC
+### 3.3. HTTP/3 Uses QUIC
 
-HTTP/3 thường chạy trên **QUIC**, một giao thức truyền tải xây trên UDP với các cơ chế như bảo mật TLS 1.3 tích hợp, quản lý luồng và phục hồi mất gói. Không nên khẳng định **mọi phiên bản HTTP đều chạy trên TCP**.
+HTTP/3 runs atop **QUIC**, a transport built over UDP integrating TLS 1.3 security, multiplexed streams, and loss recovery. Never state that **every HTTP version runs over TCP**.
 
-### 3.4. DNS có vai trò gì?
+### 3.4. What Role Does DNS Play?
 
-DNS có thể giúp tìm địa chỉ mạng tương ứng với tên miền. Nhưng HTTP tự nó không phải DNS, và không phải mọi request HTTP đều cần một truy vấn DNS mới: có thể có DNS cache, địa chỉ IP trực tiếp, proxy hoặc những cơ chế phát hiện dịch vụ khác.
+DNS maps domain names to network addresses. HTTP itself is not DNS, and not every HTTP request triggers a fresh DNS lookup—browsers/OSes reuse DNS caches, direct IPs, proxies, and service records.
 
-## 4. Mô hình request–response
+## 4. The Request–Response Model
 
-Một yêu cầu điển hình gồm:
+A typical HTTP request contains:
 
-- **Phương thức** (method): client muốn làm gì theo ngữ nghĩa HTTP?
-- **Đích yêu cầu**: tài nguyên hoặc đường dẫn nào?
-- **Phiên bản/giao thức**: HTTP/1.1, HTTP/2, HTTP/3...
-- **Header fields**: siêu dữ liệu về yêu cầu, nội dung, xác thực, cache...
-- **Content/body**: nội dung tùy chọn, chẳng hạn JSON của yêu cầu tạo mới.
+- **Method:** what the client asks to do semantically.
+- **Request target:** which resource path and query.
+- **Protocol version:** HTTP/1.1, HTTP/2, HTTP/3, etc.
+- **Header fields:** metadata about request, media type, auth, caching, etc.
+- **Content/body:** optional payload (such as JSON for a creation call).
 
-Một phản hồi điển hình gồm:
+A typical HTTP response contains:
 
-- **Status code**: kết quả xử lý theo ngữ nghĩa HTTP.
-- **Header fields**: kiểu nội dung, cache, cookie, định dạng...
-- **Content/body**: dữ liệu phản hồi nếu phản hồi có nội dung theo quy tắc liên quan.
+- **Status code:** outcome per HTTP semantics.
+- **Header fields:** content type, cache rules, cookies, etc.
+- **Content/body:** optional payload allowed by method and status rules.
 
 ~~~mermaid
 flowchart LR
@@ -119,21 +119,21 @@ flowchart LR
     S -->|"Status + fields + content"| C
 ~~~
 
-### 4.1. Request có luôn chứa body không?
+### 4.1. Do Requests Always Carry a Body?
 
-Không. GET thường không có request content trong cách dùng phổ biến. POST/PUT/PATCH thường gửi dữ liệu, nhưng ý nghĩa của content phụ thuộc phương thức và tài nguyên.
+No. `GET` normally carries no request body in standard usage. `POST`, `PUT`, and `PATCH` commonly carry bodies whose meaning depends on the method and endpoint.
 
-### 4.2. Response có luôn chứa body không?
+### 4.2. Do Responses Always Carry a Body?
 
-Không. Ví dụ **204 No Content**, **304 Not Modified**, phản hồi cho phương thức HEAD và những trường hợp khác có quy tắc về việc không truyền nội dung. Không được giả định cứ có status 2xx là server luôn trả JSON.
+No. **`204 No Content`**, **`304 Not Modified`**, replies to `HEAD`, and similar responses omit message bodies per spec. Never assume every `2xx` status comes with a JSON body.
 
-### 4.3. Header không phải payload
+### 4.3. Headers Are Metadata, Not Arbitrary Payload
 
-Header truyền metadata theo giao thức; body/content có thể chứa dữ liệu ứng dụng. Việc nhét dữ liệu nhạy cảm vào một header tùy ý không tự làm nó an toàn hoặc tránh bị log.
+Headers carry protocol metadata while bodies carry application data. Stuffing secrets into custom headers never encrypts them or hides them from proxy logs.
 
-## 5. Một request HTTP/1.1 dạng văn bản
+## 5. A Text-Based HTTP/1.1 Request
 
-Ví dụ client yêu cầu danh sách khóa học:
+Example client request for a course list:
 
 ~~~http
 GET /api/courses?page=2&limit=10 HTTP/1.1
@@ -143,33 +143,33 @@ User-Agent: StudyClient/1.0
 
 ~~~
 
-Các dòng có ý nghĩa:
+Line breakdown:
 
-| Phần | Giá trị trong ví dụ | Ý nghĩa |
+| Part | Value in Example | Meaning |
 | --- | --- | --- |
-| Method | GET | Yêu cầu lấy representation của tài nguyên |
-| Request target | /api/courses?page=2&limit=10 | Đường dẫn và tham số truy vấn |
-| Version | HTTP/1.1 | Cú pháp thông điệp HTTP/1.1 |
-| Host | learning.example | Thông tin authority/host cho đích |
-| Accept | application/json | Client ưu tiên/cho phép JSON |
-| User-Agent | StudyClient/1.0 | Thông tin mô tả client |
-| Dòng trống | Ngăn header và nội dung | Phần request content ở đây rỗng |
+| Method | `GET` | Fetch current representation of resource |
+| Request target | `/api/courses?page=2&limit=10` | Path and query parameters |
+| Version | `HTTP/1.1` | HTTP/1.1 message syntax |
+| `Host` | `learning.example` | Target host/authority info |
+| `Accept` | `application/json` | Client prefers/accepts JSON |
+| `User-Agent` | `StudyClient/1.0` | Client identifier metadata |
+| Blank line | Separates headers from body | Request body here is empty |
 
-**Lưu ý:** Bản trình bày này dùng xuống dòng dễ đọc. Trên wire, HTTP/1.1 sử dụng quy tắc kết thúc dòng **CRLF**, không nên hiểu code fence là bản dump từng byte chính xác.
+**Note:** Displayed line breaks are for readability. On the wire, HTTP/1.1 specifies **`CRLF` (`\r\n`)** line endings—never treat code blocks as exact byte dumps.
 
-### 5.1. Host quan trọng ra sao?
+### 5.1. Why Is `Host` Crucial?
 
-Một IP có thể phục vụ nhiều tên miền. Trường Host của HTTP/1.1 cho biết host/authority được yêu cầu theo quy tắc của giao thức; nó cũng ảnh hưởng định tuyến virtual host.
+One IP address often hosts many domain names. HTTP/1.1's `Host` header tells the server/reverse proxy which requested hostname/authority to route to.
 
-Trong HTTP/2 và HTTP/3, thông tin authority thường được biểu diễn bằng pseudo-header **:authority**, không phải gửi nguyên xi dòng **Host:** như text trong ví dụ HTTP/1.1.
+In HTTP/2 and HTTP/3, authority travels in the **`:authority`** pseudo-header rather than a raw HTTP/1.1 `Host:` text line.
 
-### 5.2. Query string có phải form body?
+### 5.2. Is Query String a Form Body?
 
-Không. Query là một phần URI/request target. Server có thể diễn giải **page=2&limit=10** theo hợp đồng API. Dữ liệu POST cũng có thể nằm ở query, body hoặc cả hai, tùy thiết kế.
+No. The query string is part of the URI/request target. Servers parse `page=2&limit=10` per API spec. Even `POST` endpoints can read parameters from the query, body, or both.
 
-## 6. Một response HTTP/1.1 dạng văn bản
+## 6. A Text-Based HTTP/1.1 Response
 
-Phản hồi đơn giản:
+Simple response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -180,129 +180,129 @@ Cache-Control: no-store
 Hello
 ~~~
 
-Giải thích:
+Breakdown:
 
-- **HTTP/1.1 200 OK**: status line trong HTTP/1.1, mã 200.
-- **Content-Type**: cách diễn giải nội dung.
-- **Content-Length: 5**: nội dung ví dụ gồm 5 byte ASCII.
-- **Cache-Control: no-store**: chỉ thị cho cache không lưu thông điệp này theo ngữ nghĩa cache.
-- **Hello**: phần nội dung phản hồi.
+- **`HTTP/1.1 200 OK`:** HTTP/1.1 status line, code `200`.
+- **`Content-Type`:** media type and charset of the payload.
+- **`Content-Length: 5`:** payload is 5 ASCII bytes.
+- **`Cache-Control: no-store`:** instructs caches not to store this response.
+- **`Hello`:** response body.
 
-### 6.1. Reason phrase không quyết định ý nghĩa trạng thái
+### 6.1. Reason Phrases Do Not Govern Meaning
 
-Trong HTTP/1.1, text **OK** theo sau 200 là reason phrase. Máy khách nên dựa vào **mã 200**, không phải dò một câu tiếng Anh cố định. HTTP/2/3 không gửi status line kiểu HTTP/1.1 như ví dụ.
+In HTTP/1.1, `OK` after `200` is a human-readable reason phrase. Clients inspect **numeric code `200`**, not English wording. HTTP/2 and HTTP/3 omit reason phrases completely.
 
-### 6.2. Content-Length không luôn hiện diện
+### 6.2. `Content-Length` Is Not Always Present
 
-Cách xác định ranh giới thông điệp khác nhau theo phiên bản và kiểu truyền. HTTP/1.1 có quy tắc về **Content-Length**, **Transfer-Encoding** và những trường hợp không có content; HTTP/2/3 sử dụng framing riêng.
+Boundary framing varies by version and transfer mode: HTTP/1.1 uses `Content-Length`, `Transfer-Encoding: chunked`, or bodyless status rules; HTTP/2 and HTTP/3 use binary frames.
 
-### 6.3. Header có phân biệt chữ hoa/chữ thường không?
+### 6.3. Are Header Names Case-Sensitive?
 
-**Tên trường header không phân biệt hoa/thường** theo HTTP. Tuy vậy, **giá trị** có thể có quy tắc riêng, nên không tùy tiện so sánh mọi header value không phân biệt hoa/thường.
+**Header field names are case-insensitive** per HTTP specs. **Header values**, however, often carry case-sensitive parts (tokens, ETags, parameters)—never blindly lowercase arbitrary values.
 
-## 7. URL, URI, origin và authority
+## 7. URL, URI, Origin, and Authority
 
-Xem URL:
+Examine the URL:
 
 ~~~text
 https://learning.example:8443/api/courses/42?lang=vi&view=compact#reviews
 ~~~
 
-Ta có:
+Parts:
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 | --- | --- | --- |
-| Scheme | https | Giao thức/sơ đồ truy cập |
-| Host | learning.example | Tên miền đích |
-| Port | 8443 | Cổng dịch vụ được chỉ định |
-| Path | /api/courses/42 | Đường dẫn tài nguyên |
-| Query | lang=vi&view=compact | Tham số để server diễn giải |
-| Fragment | reviews | Định danh vị trí phía client/tài liệu |
+| Scheme | `https` | Protocol scheme |
+| Host | `learning.example` | Target hostname |
+| Port | `8443` | Explicit service port |
+| Path | `/api/courses/42` | Resource path |
+| Query | `lang=vi&view=compact` | Query parameters for server |
+| Fragment | `reviews` | Client-side document anchor/state |
 
-### 7.1. Fragment có được gửi trong HTTP request target không?
+### 7.1. Are Fragments Sent in HTTP Request Targets?
 
-**Fragment sau dấu # không được gửi như một phần request target HTTP thông thường.** Nó được client/browser xử lý theo ngữ nghĩa URI và ứng dụng.
+**Fragments after `#` are never transmitted in standard HTTP request targets.** Browsers and client apps interpret them locally.
 
-### 7.2. Origin là gì?
+### 7.2. What Is an Origin?
 
-Trong ngữ cảnh web, **origin** thường được xác định bởi bộ ba **scheme, host và port**. Ví dụ:
+On the web, an **origin** is the tuple **(scheme, host, port)**. For example:
 
-- https://learning.example
-- https://learning.example:8443
+- `https://learning.example`
+- `https://learning.example:8443`
 
-Là hai origin khác nhau vì cổng khác nhau.
+are **two distinct origins** because their ports differ.
 
-### 7.3. Path không tự xác định quyền
+### 7.3. Knowing a URL Path Does Not Grant Permission
 
-URL **/api/users/42** không làm client tự được phép xem thông tin người dùng 42. Server phải kiểm tra quyền dựa trên danh tính và chính sách nghiệp vụ; việc client biết URL không phải bằng chứng được ủy quyền.
+Knowing `/api/users/42` does not mean a client is authorized to read user 42's data. Servers must enforce identity and authorization checks on every protected request.
 
-### 7.4. URL là dữ liệu đầu vào
+### 7.4. URLs Are Untrusted Input
 
-Client có thể gửi path hoặc query không mong đợi: quá dài, sai mã hóa, trùng key, giá trị âm, ký tự đặc biệt. Server cần parse và validate thay vì tin rằng URL luôn đúng vì nó được tạo từ giao diện chính thức.
+Clients can tamper with paths and queries freely: huge strings, bad encodings, duplicate keys, negatives, or special characters. Servers must always parse and validate strictly.
 
-## 8. Phương thức HTTP: ý nghĩa hơn là tên
+## 8. HTTP Methods: Semantics Matter More Than Names
 
-Các method thường gặp:
+Common methods:
 
-| Method | Ngữ nghĩa chính | Ví dụ API |
+| Method | Core Semantics | API Example |
 | --- | --- | --- |
-| **GET** | Lấy representation hiện tại của tài nguyên | GET /courses/42 |
-| **HEAD** | Lấy metadata tương tự GET nhưng không truyền response content | HEAD /courses/42 |
-| **POST** | Yêu cầu tài nguyên đích xử lý nội dung theo ngữ nghĩa riêng | POST /enrollments |
-| **PUT** | Tạo/thay thế trạng thái tài nguyên đích theo representation được gửi, tùy điều kiện | PUT /preferences/42 |
-| **PATCH** | Yêu cầu sửa một phần tài nguyên theo định dạng patch | PATCH /profiles/42 |
-| **DELETE** | Yêu cầu xóa liên kết/trạng thái tài nguyên đích theo ngữ nghĩa server | DELETE /sessions/current |
-| **OPTIONS** | Tìm hiểu khả năng/giao tiếp của tài nguyên/đích | OPTIONS /api/courses |
+| **`GET`** | Retrieve current representation of resource | `GET /courses/42` |
+| **`HEAD`** | Retrieve metadata like `GET` without response body | `HEAD /courses/42` |
+| **`POST`** | Ask target resource to process payload per endpoint semantics | `POST /enrollments` |
+| **`PUT`** | Create or replace resource state with sent representation | `PUT /preferences/42` |
+| **`PATCH`** | Apply partial modification using a patch format | `PATCH /profiles/42` |
+| **`DELETE`** | Remove/unlink target resource state per server rules | `DELETE /sessions/current` |
+| **`OPTIONS`** | Query supported communication options/capabilities | `OPTIONS /api/courses` |
 
-### 8.1. GET không nên dùng cho tác dụng phụ nghiệp vụ có chủ đích
+### 8.1. Never Use `GET` for Intentional State Mutations
 
-GET được xác định là **safe**: client không yêu cầu và không phải chịu trách nhiệm cho việc thay đổi trạng thái có ý nghĩa. Server vẫn có thể ghi log, thống kê hoặc cache, nhưng không nên thiết kế GET /charge-card khiến truy cập link tự thu tiền.
+`GET` is **safe**: clients do not request or accept responsibility for meaningful state changes. Servers may log or cache `GET`, yet must never design `GET /charge-card` so visiting a link bills someone.
 
-### 8.2. POST không mặc nhiên là “tạo mới”
+### 8.2. `POST` Is Not Exclusively "Create"
 
-POST có thể tạo tài nguyên, kích hoạt xử lý, tìm kiếm phức tạp hoặc gửi dữ liệu tới một hành động. Ngữ nghĩa chi tiết do tài nguyên API định nghĩa.
+`POST` creates resources, triggers workflows, runs complex searches, or executes actions—defined per API resource contract.
 
-### 8.3. PUT không phải PATCH
+### 8.3. `PUT` Is Not `PATCH`
 
-PUT dùng representation của tài nguyên đích theo ngữ nghĩa thay thế/tạo trạng thái. PATCH biểu thị một **tập thay đổi** cần áp dụng. Định dạng patch như JSON Patch có quy tắc riêng; không phải mọi PATCH request đều gửi “JSON object chứa những field thay đổi”.
+`PUT` supplies a full replacement state for the target resource. `PATCH` supplies a **set of changes** (such as JSON Merge Patch or JSON Patch, each with exact rules).
 
-### 8.4. DELETE không bắt buộc xóa vật lý khỏi database
+### 8.4. `DELETE` Need Not Physically Wipe Database Rows
 
-Server có thể hủy liên kết tài nguyên, đánh dấu trạng thái hoặc áp dụng chính sách lưu giữ, miễn API mô tả rõ. Không thể suy từ DELETE rằng mọi bản sao dữ liệu lập tức biến mất khỏi mọi backup.
+Servers may soft-delete, unlink, or archive per retention policy as long as API contracts remain clear—never assume `DELETE` instantly scrubs backups.
 
-## 9. Safe, idempotent và cacheable là ba thuộc tính khác nhau
+## 9. Safe, Idempotent, and Cacheable Are Three Distinct Properties
 
-| Thuộc tính | Ý nghĩa | Câu hỏi |
+| Property | Meaning | Key Question |
 | --- | --- | --- |
-| **Safe** | Phương thức có ngữ nghĩa chỉ đọc/không yêu cầu thay đổi trạng thái có ý nghĩa? | Gọi để xem có gây thao tác nghiệp vụ không? |
-| **Idempotent** | Lặp nhiều yêu cầu giống nhau có cùng hiệu ứng dự kiến trên server như một lần, ở phạm vi ngữ nghĩa đó? | Retry có làm thay đổi trạng thái thêm không? |
-| **Cacheable** | Phản hồi có thể được cache trong điều kiện giao thức/chính sách? | Có được tái sử dụng mà không gọi lại server không? |
+| **Safe** | Semantically read-only; requests no meaningful state change | Will calling this trigger a business mutation? |
+| **Idempotent** | Repeating identical requests produces the same intended server state as one call | Does retrying cause extra unintended changes? |
+| **Cacheable** | Response may be stored and reused per protocol/policy | Can caches answer without hitting origin? |
 
-### 9.1. Các method thường gặp
+### 9.1. Standard Methods Matrix
 
-| Method | Safe | Idempotent theo ngữ nghĩa phương thức | Ghi chú |
+| Method | Safe | Idempotent by Method Semantics | Notes |
 | --- | --- | --- | --- |
-| GET | Có | Có | Response có thể cache khi điều kiện cho phép |
-| HEAD | Có | Có | Có tương tác với metadata/cache |
-| OPTIONS | Có | Có | Dùng thăm dò khả năng |
-| PUT | Không | Có | Gửi lại trạng thái mong muốn giống nhau |
-| DELETE | Không | Có | Kết quả status có thể khác giữa các lần |
-| POST | Không | Không được bảo đảm chung | Có thể xây idempotency theo API |
-| PATCH | Không | Không được bảo đảm chung | Một patch cụ thể có thể idempotent |
+| `GET` | Yes | Yes | Cacheable when permitted |
+| `HEAD` | Yes | Yes | Interacts with metadata/caches |
+| `OPTIONS` | Yes | Yes | Capability discovery |
+| `PUT` | No | Yes | Sends full desired target state |
+| `DELETE` | No | Yes | Status code may vary across repeats |
+| `POST` | No | Not guaranteed in general | Can be made idempotent per API design |
+| `PATCH` | No | Not guaranteed in general | Specific patches may be idempotent |
 
-**Idempotent không có nghĩa phản hồi của mỗi lần giống hệt nhau.** Ví dụ DELETE lần đầu có thể trả 204, lần sau 404, nhưng trạng thái tài nguyên sau các lần vẫn đáp ứng tính idempotent của hiệu ứng.
+**Idempotent does not mean identical responses every time.** A first `DELETE` may return `204`, a second `404`, yet the resource state stays deleted cleanly.
 
-### 9.2. Logging và metric có làm mất idempotency không?
+### 9.2. Do Logs and Metrics Break Idempotency?
 
-Những tác dụng phụ như log mỗi request vẫn có thể xảy ra khi GET/PUT được lặp lại. Phân loại safe/idempotent dựa vào **hiệu ứng được yêu cầu theo ngữ nghĩa của method**, không đòi mọi bit trong log toàn hệ thống bất biến.
+Routine logging or metrics bumps on repeated `GET`/`PUT` calls do not violate HTTP safety/idempotency—those properties describe the **intended semantic effect**, not every log byte on disk.
 
-### 9.3. Cacheability không chỉ nhìn method
+### 9.3. Cacheability Depends on More Than Method
 
-GET thường có thể cache nếu đáp ứng quy tắc; POST cũng có những điều kiện cache nhất định theo giao thức nhưng **không nên mặc định cache POST trong API chung**. Header, mã status, dữ liệu người dùng và chính sách cache đều quan trọng.
+`GET` is commonly cacheable per headers; even `POST` allows caching under narrow spec rules, though **general APIs should never cache `POST` by default**. Status codes, `Cache-Control`, auth headers, and `Vary` all govern caching.
 
-## 10. GET và HEAD trong tình huống thực tế
+## 10. `GET` and `HEAD` in Practice
 
-Giả sử người học xem tài liệu:
+Requesting a lesson page:
 
 ~~~http
 GET /lessons/42 HTTP/1.1
@@ -311,7 +311,7 @@ Accept: text/html
 
 ~~~
 
-Server có thể trả:
+Server response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -321,7 +321,7 @@ Cache-Control: public, max-age=60
 <html><body>Lesson 42</body></html>
 ~~~
 
-### 10.1. HEAD để hỏi metadata
+### 10.1. `HEAD` Queries Metadata Only
 
 ~~~http
 HEAD /lessons/42 HTTP/1.1
@@ -329,21 +329,21 @@ Host: learning.example
 
 ~~~
 
-Phản hồi HEAD **không truyền content**, nhưng header mô tả kết quả có thể giống những header của GET trong điều kiện tương ứng, tùy các quy tắc áp dụng.
+A `HEAD` response **omits the body**, returning headers matching an equivalent `GET` where applicable.
 
-### 10.2. HEAD có ích khi nào?
+### 10.2. When Is `HEAD` Useful?
 
-- Kiểm tra tình trạng và metadata của tài nguyên.
-- Xem Content-Type, ETag hoặc thời điểm sửa đổi.
-- Giảm việc chuyển nội dung khi chưa cần tải.
+- Checking resource existence or freshness.
+- Inspecting `Content-Type`, `ETag`, `Content-Length`, or modification time.
+- Skipping large downloads until needed.
 
-### 10.3. Không giả định server luôn có đủ metadata
+### 10.3. Do Not Assume `HEAD` Costs Zero Server Work
 
-Một server có thể mất chi phí xử lý đáng kể để tạo metadata hoặc có cách triển khai HEAD khác nhau. HEAD giúp giảm **response body** truyền đi, nhưng không bảo đảm chi phí server bằng 0.
+Computing headers like `ETag` or querying auth/DB can still consume server CPU—`HEAD` saves **network body bytes**, not necessarily server compute.
 
-## 11. POST, PUT và PATCH: chọn theo hợp đồng
+## 11. `POST`, `PUT`, and `PATCH`: Choosing by Contract
 
-### 11.1. POST tạo ghi danh
+### 11.1. `POST` Creating an Enrollment
 
 ~~~http
 POST /api/enrollments HTTP/1.1
@@ -354,9 +354,9 @@ Accept: application/json
 {"courseId":42}
 ~~~
 
-Đây chỉ là **ví dụ cấu trúc**. Trên HTTP/1.1 thật, phần nội dung phải được framing hợp lệ bằng Content-Length hoặc cơ chế tương ứng khi cần; ví dụ rút gọn bỏ trường này để tập trung vào method và dữ liệu.
+This is a **structural example** (real HTTP/1.1 includes `Content-Length` or chunked framing when sending a body).
 
-Server có thể trả:
+Server response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -366,7 +366,7 @@ Content-Type: application/json
 {"id":981,"courseId":42,"status":"active"}
 ~~~
 
-### 11.2. PUT đặt trạng thái mong muốn
+### 11.2. `PUT` Setting Full Desired State
 
 ~~~http
 PUT /api/users/42/preferences HTTP/1.1
@@ -376,9 +376,9 @@ Content-Type: application/json
 {"language":"vi","theme":"dark"}
 ~~~
 
-Nếu API định nghĩa đây là representation đầy đủ của preferences, lặp lại cùng yêu cầu không có ý nghĩa cộng dồn thêm bản preferences.
+If defined as the complete preferences state, repeating this request overwrites identically rather than creating duplicate preference objects.
 
-### 11.3. PATCH áp dụng sửa đổi
+### 11.3. `PATCH` Applying Partial Modifications
 
 ~~~http
 PATCH /api/users/42/preferences HTTP/1.1
@@ -388,47 +388,47 @@ Content-Type: application/merge-patch+json
 {"theme":"light"}
 ~~~
 
-Ví dụ dùng **JSON Merge Patch**, không phải “mọi PATCH đều xử lý JSON theo cách này”.
+This uses **JSON Merge Patch**—not every `PATCH` endpoint interprets JSON identically.
 
-### 11.4. Chú ý tính idempotent
+### 11.4. Check Patch Idempotency Carefully
 
-Một patch “đặt theme = light” có thể idempotent; một patch “tăng điểm thêm 10” có thể không. Phải đọc **ngữ nghĩa payload và API**, không chỉ tên PATCH.
+Setting `theme = "light"` is idempotent; applying `score += 10` is **not** idempotent. Inspect **payload semantics and API specs**, not just the method name `PATCH`.
 
-## 12. Các nhóm mã trạng thái HTTP
+## 12. HTTP Status Code Classes
 
-Status code có ba chữ số, được nhóm theo chữ số hàng trăm:
+Three-digit codes grouped by leading digit:
 
-| Nhóm | Ý nghĩa chung | Ví dụ |
+| Class | General Meaning | Examples |
 | --- | --- | --- |
-| **1xx** | Thông tin tạm thời | 100 Continue |
-| **2xx** | Xử lý thành công theo ngữ nghĩa request | 200 OK, 201 Created, 204 No Content |
-| **3xx** | Chuyển hướng hoặc cần dùng tài nguyên/cache theo quy tắc | 301, 302, 304, 307, 308 |
-| **4xx** | Yêu cầu có vấn đề ở phía client theo phân loại HTTP | 400, 401, 403, 404, 409, 429 |
-| **5xx** | Server hoặc đường xử lý phía server không đáp ứng được | 500, 502, 503, 504 |
+| **`1xx`** | Informational interim response | `100 Continue` |
+| **`2xx`** | Request succeeded per semantics | `200 OK`, `201 Created`, `204 No Content` |
+| **`3xx`** | Redirection or cache validation | `301`, `302`, `304`, `307`, `308` |
+| **`4xx`** | Client-side request error | `400`, `401`, `403`, `404`, `409`, `429` |
+| **`5xx`** | Server or upstream failure | `500`, `502`, `503`, `504` |
 
-### 12.1. Status không phải toàn bộ kết quả nghiệp vụ
+### 12.1. Status Codes Alone Are Not Full Domain Semantics
 
-Một endpoint trả HTTP 200 với nội dung **{"success":false}** có thể gây mơ hồ. Khi lỗi thể hiện qua HTTP semantics, nên chọn status phù hợp và body mô tả chi tiết ở mức không rò rỉ thông tin nhạy cảm.
+Returning HTTP `200` with `{"success":false}` confuses HTTP intermediaries and clients. Use accurate HTTP status codes paired with structured, non-leaking error bodies.
 
-### 12.2. Cùng một lỗi có thể có nhiều cách biểu diễn
+### 12.2. Same Error, Multiple Valid Status Choices
 
-API có thể khác nhau về dùng 400 hay 422 tùy hợp đồng, validation và framework. Điều quan trọng là **nhất quán, có tài liệu và giữ đúng ý nghĩa cơ bản của mã**.
+APIs differ on `400` vs. `422` for validation failures. What matters most is **consistency, documentation, and preserving HTTP class semantics**.
 
-## 13. Các mã 2xx và những trường hợp không có content
+## 13. `2xx` Codes and Bodyless Responses
 
-| Mã | Ý nghĩa thực hành |
+| Code | Practical Meaning |
 | --- | --- |
-| **200 OK** | Yêu cầu thành công, thông thường có representation hoặc kết quả |
-| **201 Created** | Một hoặc nhiều tài nguyên đã được tạo |
-| **202 Accepted** | Được chấp nhận để xử lý, **chưa có nghĩa đã hoàn tất** |
-| **204 No Content** | Thành công và không truyền response content |
-| **206 Partial Content** | Trả một phần representation theo yêu cầu range phù hợp |
+| **`200 OK`** | Succeeded, normally carrying a representation/result |
+| **`201 Created`** | One or more new resources created |
+| **`202 Accepted`** | Accepted for processing; **not yet finished** |
+| **`204 No Content`** | Succeeded with zero response body |
+| **`206 Partial Content`** | Returns requested byte range of representation |
 
-### 13.1. 201 và Location
+### 13.1. `201` and `Location`
 
-Khi tạo một enrollment, server có thể trả **201 Created** với **Location** trỏ đến tài nguyên mới. Đây là cách làm thông dụng giúp client tìm tài nguyên.
+When creating an enrollment, return **`201 Created`** with a `Location` header pointing to the newly created resource URI.
 
-### 13.2. 202 cho công việc bất đồng bộ
+### 13.2. `202` for Asynchronous Jobs
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -438,137 +438,135 @@ Location: /api/jobs/job-123
 {"jobId":"job-123","state":"queued"}
 ~~~
 
-202 nói **đã nhận để xử lý**, không bảo đảm chấm bài xong hoặc email đã gửi. Client cần đường theo dõi trạng thái công việc, webhook hoặc cơ chế khác theo API.
+`202` means **queued for work**, not graded or emailed yet—clients need a status URL or webhook per contract.
 
-### 13.3. 204 không nên đi với JSON body
+### 13.3. Never Return a JSON Body on `204`
 
-Nếu xóa thành công và không có dữ liệu trả, 204 phù hợp. Client không nên cố parse JSON response content của 204.
+`204 No Content` carries no body by spec; clients must not try parsing JSON from `204` responses.
 
-### 13.4. 206 thường dùng cho tải từng phần
+### 13.4. `206` for Partial Content
 
-Client có thể dùng Range request với tài nguyên hỗ trợ; server có thể trả **206** và metadata như **Content-Range**. Việc hỗ trợ range và xử lý nhiều range cần theo hợp đồng cụ thể.
+Range requests fetch slices of large resources, receiving `206` plus `Content-Range`. Multi-range and resume contracts require careful server support.
 
-## 14. Các mã 3xx, redirect và cache validation
+## 14. `3xx` Codes, Redirects, and Cache Validation
 
-| Mã | Điểm cần nhớ |
+| Code | Key Point |
 | --- | --- |
-| **301 Moved Permanently** | Chuyển hướng thường mang tính lâu dài |
-| **302 Found** | Chuyển hướng tạm theo ngữ nghĩa lịch sử |
-| **303 See Other** | Cho client truy cập URI khác, thường bằng GET |
-| **304 Not Modified** | Representation được xác nhận chưa thay đổi cho cache; **không phải body mới** |
-| **307 Temporary Redirect** | Chuyển hướng tạm và giữ nguyên method theo quy tắc |
-| **308 Permanent Redirect** | Chuyển hướng lâu dài và giữ nguyên method theo quy tắc |
+| **`301 Moved Permanently`** | Permanent redirect (legacy UAs may flip POST->GET) |
+| **`302 Found`** | Temporary redirect (legacy UAs may flip POST->GET) |
+| **`303 See Other`** | Redirects client to another URI, normally via `GET` |
+| **`304 Not Modified`** | Cached copy remains valid; **carries no body** |
+| **`307 Temporary Redirect`** | Temporary redirect **preserving original method** |
+| **`308 Permanent Redirect`** | Permanent redirect **preserving original method** |
 
-### 14.1. Vì sao 307/308 hữu ích?
+### 14.1. Why `307`/`308` Matter
 
-Khi client POST dữ liệu, đổi phương thức thành GET một cách ngoài dự định có thể làm hỏng giao dịch. 307/308 được định nghĩa để giữ method khi chuyển hướng.
+Flipping `POST` into `GET` unintentionally breaks API mutations. `307` and `308` explicitly preserve the HTTP method across redirects.
 
-### 14.2. Không coi redirect là không có rủi ro
+### 14.2. Redirects Carry Security Risks
 
-Nếu request chứa **Authorization**, cookie hoặc nội dung nhạy cảm, client phải xử lý redirect theo chính sách an toàn; không tùy tiện chuyển credentials sang origin khác.
+Clients carrying `Authorization` headers, cookies, or sensitive bodies must **strip/restrict credentials** when redirected across origins.
 
-### 14.3. 304 không phải “máy chủ lỗi”
+### 14.3. `304` Is Not an Error
 
-304 biểu thị client/cache có thể sử dụng representation đã lưu khi điều kiện cache phù hợp. Nó thường xuất hiện sau request có **If-None-Match** hoặc **If-Modified-Since**.
+`304` tells caches to reuse stored representations after **`If-None-Match`** or **`If-Modified-Since`** validation—not a server crash.
 
-## 15. Các mã 4xx cho API
+## 15. `4xx` Codes for APIs
 
-| Mã | Tình huống điển hình |
+| Code | Typical Scenario |
 | --- | --- |
-| **400 Bad Request** | Cú pháp hoặc đầu vào yêu cầu không hợp lệ |
-| **401 Unauthorized** | Cần xác thực hợp lệ; về mặt thực hành thường là chưa được xác thực |
-| **403 Forbidden** | Server từ chối cho phép thao tác |
-| **404 Not Found** | Không tìm thấy tài nguyên hoặc server không muốn công bố sự tồn tại |
-| **405 Method Not Allowed** | Tài nguyên có thể tồn tại nhưng method không được hỗ trợ ở đó |
-| **409 Conflict** | Yêu cầu xung đột với trạng thái hiện tại |
-| **412 Precondition Failed** | Điều kiện HTTP do client cung cấp không thỏa |
-| **413 Content Too Large** | Nội dung yêu cầu vượt giới hạn server chấp nhận |
-| **415 Unsupported Media Type** | Kiểu nội dung gửi không được hỗ trợ |
-| **422 Unprocessable Content** | Hiểu cú pháp/kiểu nội dung nhưng không xử lý được chỉ dẫn |
-| **429 Too Many Requests** | Client đã gửi quá nhiều yêu cầu theo chính sách giới hạn |
+| **`400 Bad Request`** | Malformed syntax or invalid request input |
+| **`401 Unauthorized`** | Missing or invalid authentication credentials |
+| **`403 Forbidden`** | Authenticated or not, caller lacks permission |
+| **`404 Not Found`** | Missing resource (or hidden intentionally for privacy) |
+| **`405 Method Not Allowed`** | Resource exists, HTTP method unsupported there |
+| **`409 Conflict`** | State conflict (e.g., already enrolled, duplicate state) |
+| **`412 Precondition Failed`** | Client precondition (like `If-Match`) failed |
+| **`413 Content Too Large`** | Request body exceeds server limit |
+| **`415 Unsupported Media Type`** | Request `Content-Type` unsupported |
+| **`422 Unprocessable Content`** | Valid JSON/syntax, failed semantic/domain validation |
+| **`429 Too Many Requests`** | Client exceeded rate limits |
 
-### 15.1. 401 và 403 không tương đương
+### 15.1. `401` and `403` Are Distinct
 
-Một yêu cầu chưa có hoặc có credentials không hợp lệ có thể nhận 401; yêu cầu đã xác định danh tính nhưng không đủ quyền thường nhận 403. Chọn mã theo chính sách bảo mật, tài nguyên và chuẩn API.
+Missing/invalid credentials trigger `401` (*unauthenticated*); valid identity lacking authorization triggers `403` (*forbidden*).
 
-### 15.2. 405 nên có Allow
+### 15.2. `405` Should Include `Allow`
 
-Với phản hồi 405, server cần thể hiện những method được phép theo quy tắc liên quan qua trường **Allow**.
+`405` responses list supported methods in the `Allow` header per spec.
 
-### 15.3. 409 khác 412
+### 15.3. `409` vs. `412`
 
-- **409:** xung đột với trạng thái tài nguyên theo cách server diễn giải, ví dụ tài khoản đã ghi danh.
-- **412:** một **HTTP precondition** như **If-Match** không thỏa khi server đánh giá điều kiện.
+- **`409`:** domain/state conflict detected server-side (e.g., seat full).
+- **`412`:** explicit HTTP conditional header (`If-Match`) evaluated false.
 
-### 15.4. 429 và backpressure
+### 15.4. `429` and Backpressure
 
-429 có thể là một phần của **rate limiting/admission control**, nhưng không tự làm client giảm tốc nếu client không tuân theo giao thức retry.
+`429` enforces rate limits/admission control, though clients must actually honor `Retry-After` and back off rather than hammering endlessly.
 
-## 16. Các mã 5xx và đường đi qua proxy
+## 16. `5xx` Codes and Proxy Paths
 
-| Mã | Ý nghĩa thường gặp |
+| Code | Typical Meaning |
 | --- | --- |
-| **500 Internal Server Error** | Server gặp điều kiện ngoài dự kiến không thể hoàn tất request |
-| **501 Not Implemented** | Server không hỗ trợ chức năng cần để xử lý request |
-| **502 Bad Gateway** | Gateway/proxy nhận phản hồi không hợp lệ từ upstream |
-| **503 Service Unavailable** | Tạm thời không sẵn sàng hoặc quá tải |
-| **504 Gateway Timeout** | Gateway/proxy chờ upstream quá thời hạn phù hợp |
+| **`500 Internal Server Error`** | Unexpected failure preventing completion |
+| **`501 Not Implemented`** | Server lacks functionality needed for request |
+| **`502 Bad Gateway`** | Proxy/gateway got an invalid response from upstream |
+| **`503 Service Unavailable`** | Temporarily overloaded or under maintenance |
+| **`504 Gateway Timeout`** | Proxy/gateway timed out waiting on upstream |
 
-### 16.1. 502 và 504 thường liên quan reverse proxy
+### 16.1. `502` and `504` Commonly Come From Reverse Proxies
 
-Một request có thể đi qua:
+Typical path:
 
 ~~~text
 Client -> CDN -> Load balancer -> API server -> Database
 ~~~
 
-Nếu API server không trả kịp, proxy có thể tạo 504. Không nên kết luận browser bị lỗi chỉ từ status 504.
+When the API server stalls, the load balancer emits `504`—never blame the browser merely upon seeing `504`.
 
-### 16.2. Phản hồi 500 không nên lộ stack trace nhạy cảm
+### 16.2. Never Leak Stack Traces in `500` Replies
 
-Trong môi trường production, mã lỗi có thể kèm **request ID** và thông báo phù hợp; stack trace chi tiết nên nằm ở log nội bộ có kiểm soát.
+Return a generic error plus a **`request_id`** correlation key to clients, keeping full stack traces in access-controlled server logs.
 
-### 16.3. Retry 5xx phải có điều kiện
+### 16.3. Retrying `5xx` Requires Care
 
-Một số lỗi 5xx có thể tạm thời; nhưng **gửi lại một POST ghi dữ liệu** mà không có idempotency có thể tạo tác dụng phụ trùng lặp nếu lần đầu đã được xử lý trước khi phản hồi lỗi.
+While `5xx` errors can be transient, **retrying non-idempotent `POST` writes** risks duplicating side effects if the upstream already committed before the timeout.
 
-## 17. Header fields: metadata và hợp đồng
+## 17. Header Fields: Metadata and Contracts
 
-Header giúp client/server trao đổi thông tin về representation, xác thực, cache, định tuyến và điều kiện.
-
-| Header | Dùng trong tình huống nào? |
+| Header | Purpose |
 | --- | --- |
-| **Host** | Authority của request HTTP/1.1 |
-| **Accept** | Client báo các media type phản hồi có thể tiếp nhận |
-| **Content-Type** | Media type của nội dung gửi kèm |
-| **Content-Length** | Độ dài nội dung/framing theo quy tắc phiên bản |
-| **Accept-Encoding** | Client báo cách mã hóa nội dung có thể giải mã |
-| **Content-Encoding** | Cho biết mã hóa đã áp dụng lên representation |
-| **Authorization** | Credentials theo scheme xác thực |
-| **WWW-Authenticate** | Server đưa challenge xác thực |
-| **Cookie** | Client gửi các cookie phù hợp |
-| **Set-Cookie** | Server chỉ thị lưu/cập nhật cookie |
-| **Cache-Control** | Chỉ thị cache |
-| **ETag** | Validator phiên bản của representation |
-| **If-None-Match** | Điều kiện lấy lại nội dung nếu validator khác |
-| **If-Match** | Điều kiện cập nhật khi validator phù hợp |
-| **Location** | URI liên quan redirect hoặc tài nguyên mới |
-| **Origin** | Nguồn gốc web request trong những tình huống browser |
-| **Access-Control-Allow-Origin** | Một phần chính sách CORS trong phản hồi |
+| **`Host`** | Request authority in HTTP/1.1 |
+| **`Accept`** | Response media types client accepts |
+| **`Content-Type`** | Media type of attached body |
+| **`Content-Length`** | Byte length for message framing |
+| **`Accept-Encoding`** | Content encodings client can decode (`gzip`, `br`) |
+| **`Content-Encoding`** | Encoding applied to payload |
+| **`Authorization`** | Authentication credentials per scheme |
+| **`WWW-Authenticate`** | Server auth challenge on `401` |
+| **`Cookie`** | Client sends stored matching cookies |
+| **`Set-Cookie`** | Server asks client to store/update cookies |
+| **`Cache-Control`** | Caching directives |
+| **`ETag`** | Representation version validator |
+| **`If-None-Match`** | Conditional fetch unless ETag matches |
+| **`If-Match`** | Conditional mutation only if ETag matches |
+| **`Location`** | Target URI for redirect or `201 Created` |
+| **`Origin`** | Requesting web origin in browser calls |
+| **`Access-Control-Allow-Origin`** | CORS policy response header |
 
-### 17.1. Header có thể lặp lại hoặc có nhiều giá trị
+### 17.1. Multi-Value and Non-Foldable Headers
 
-Không phải mọi header được phép gộp các dòng bằng dấu phẩy theo cùng cách. **Set-Cookie** là ví dụ quan trọng cần xử lý theo quy tắc riêng. Hãy dùng thư viện HTTP chuẩn thay vì tự viết parser header đơn giản.
+Not every repeated header safely merges with commas—notably **`Set-Cookie`**. Always use standard HTTP libraries rather than naive header splitting.
 
-### 17.2. Đừng nhầm tên header và giá trị
+### 17.2. Do Not Confuse Header Names with Values
 
-Tên header không phân biệt chữ hoa/thường, nhưng một giá trị như **Bearer abc...** hoặc parameter của media type phải được diễn giải theo quy tắc của chính trường ấy.
+Header names are case-insensitive; values like `Bearer abc...` or `ETag` tokens obey their own exact syntax rules.
 
-## 18. Content-Type, Accept và content negotiation
+## 18. `Content-Type`, `Accept`, and Content Negotiation
 
-**Content-Type** mô tả kiểu nội dung của thông điệp hiện tại. **Accept** mô tả kiểu representation mà bên gửi request muốn/cho phép nhận.
+`Content-Type` describes the body you *send*. `Accept` states what media types you *want back*.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /api/reviews HTTP/1.1
@@ -579,37 +577,33 @@ Accept: application/json
 {"lessonId":42,"rating":5}
 ~~~
 
-### 18.1. JSON là chuỗi byte, không tự là đối tượng Python
+### 18.1. JSON Is Bytes on the Wire, Not Python Objects
 
-Client serialize dữ liệu thành bytes JSON, server parse bytes thành cấu trúc dữ liệu theo thư viện/ngôn ngữ. Cần validate **kiểu, miền, kích thước, số lượng phần tử và quyền** sau khi parse.
+Clients serialize objects to UTF-8 JSON bytes; servers parse and strictly validate **types, ranges, array sizes, nesting depth, and authorization**.
 
-### 18.2. Những media type thường gặp
+### 18.2. Common Media Types
 
-- **text/html**: HTML.
-- **text/plain; charset=utf-8**: văn bản thuần.
-- **application/json**: JSON.
-- **application/octet-stream**: dữ liệu nhị phân chung.
-- **application/pdf**: tài liệu PDF.
-- **multipart/form-data**: body nhiều phần trong các tình huống như upload form.
+- **`text/html`**: HTML documents.
+- **`text/plain; charset=utf-8`**: plain UTF-8 text.
+- **`application/json`**: JSON data.
+- **`application/octet-stream`**: arbitrary binary bytes.
+- **`application/pdf`**: PDF documents.
+- **`multipart/form-data`**: multi-part form/file uploads.
 
-### 18.3. 415 và 406
+### 18.3. `415` and `406`
 
-- **415 Unsupported Media Type**: server không hỗ trợ kiểu nội dung request gửi.
-- **406 Not Acceptable**: không có representation phù hợp với tiêu chí chấp nhận của request trong ngữ nghĩa tương ứng.
+- **`415 Unsupported Media Type`:** server rejects the request's `Content-Type`.
+- **`406 Not Acceptable`:** server cannot produce any format matching `Accept`.
 
-API không bắt buộc áp dụng 406 trong mọi trường hợp có Accept, nhưng cần **hợp đồng rõ** về nội dung trả.
+### 18.4. Charsets
 
-### 18.4. Charset
+Always align UTF-8 encoding/decoding at the byte level for text/JSON formats.
 
-Một số media type có charset parameter hoặc quy tắc mã hóa riêng. Với JSON thông thường trên web, UTF-8 là lựa chọn phổ biến và cần xử lý chính xác ở tầng byte.
+## 19. Message Body, `Content-Length`, and Framing
 
-## 19. Body, Content-Length và framing
+Because HTTP rides over byte streams, peers must agree on message boundaries.
 
-Dữ liệu HTTP truyền trên mạng là **bytes**, nên server cần biết ranh giới thông điệp.
-
-### 19.1. HTTP/1.1 và Content-Length
-
-Ví dụ:
+### 19.1. HTTP/1.1 and `Content-Length`
 
 ~~~http
 POST /api/numbers HTTP/1.1
@@ -620,86 +614,81 @@ Content-Length: 13
 {"a":1,"b":2}
 ~~~
 
-Nội dung **{"a":1,"b":2}** có 13 byte ASCII theo ví dụ, vì thế Content-Length=13 là phù hợp. Nếu nội dung UTF-8 chứa ký tự nhiều byte, **không được lấy số ký tự Unicode làm số byte**.
+`{"a":1,"b":2}` is 13 ASCII bytes, so `Content-Length: 13`. For multi-byte UTF-8 payloads, **never pass character count (`len(text)`) as `Content-Length`**—always pass encoded **byte length**.
 
-### 19.2. Chunked transfer coding
+### 19.2. Chunked Transfer Coding
 
-HTTP/1.1 có cơ chế **Transfer-Encoding: chunked** để đóng khung content khi không dùng Content-Length tương ứng. Parser phải tuân thủ quy tắc framing và tránh các trường mâu thuẫn.
+HTTP/1.1 supports `Transfer-Encoding: chunked` when total byte length isn't known upfront. HTTP/2 and HTTP/3 replace chunked encoding with native **binary frame lengths**.
 
-HTTP/2 và HTTP/3 có **framing riêng**, không sử dụng chunked transfer coding của HTTP/1.1.
+### 19.3. Why Framing Is a Security Boundary
 
-### 19.3. Vì sao framing là vấn đề bảo mật?
+When a proxy and origin disagree on `Content-Length` vs. `Transfer-Encoding`, attackers exploit **HTTP request smuggling**. Always run vetted HTTP parsers rather than hand-rolled HTTP/1.1 parsers.
 
-Nếu proxy và server diễn giải ranh giới request không giống nhau, những lỗi như **HTTP request smuggling** có thể xuất hiện. Không nên tự viết parser HTTP/1.1 thiếu kiểm tra Content-Length/Transfer-Encoding và những trường hợp mơ hồ.
+### 19.4. Never Blindly Trust `Content-Length`
 
-### 19.4. Không tin Content-Length vô điều kiện
+`Content-Length` comes from untrusted peers—enforce max size limits, timeouts, and incomplete-body checks.
 
-Content-Length là metadata do peer gửi, cần được kiểm tra hợp lệ và giới hạn. Server phải đối phó với body thiếu byte, vượt kích thước, timeout và các hình thức gửi chậm nhằm chiếm tài nguyên.
+## 20. `Content-Encoding` vs. `Transfer-Encoding`
 
-## 20. Content-Encoding khác Transfer-Encoding
-
-Hai header này nói về các tầng khác nhau:
-
-| Header | Nội dung |
+| Header | Meaning |
 | --- | --- |
-| **Content-Encoding: gzip** | Representation đã được mã hóa bằng gzip |
-| **Accept-Encoding: gzip, br** | Client báo có thể hiểu một số mã hóa |
-| **Transfer-Encoding: chunked** | Cách đóng khung truyền HTTP/1.1 |
-| **Content-Type: application/json** | Kiểu nội dung sau khi giải mã mã hóa phù hợp |
+| **`Content-Encoding: gzip`** | Representation payload itself is gzip-compressed |
+| **`Accept-Encoding: gzip, br`** | Client advertises supported decoders |
+| **`Transfer-Encoding: chunked`** | HTTP/1.1 hop-by-hop wire framing |
+| **`Content-Type: application/json`** | Underlying media type after decoding `Content-Encoding` |
 
-### 20.1. Nén giúp gì?
+### 20.1. Benefits of Compression
 
-Nén JSON/HTML có thể giảm lượng byte truyền, đổi lại chi phí CPU và bộ nhớ để nén/giải nén.
+Compressing HTML/JSON saves bandwidth at the cost of CPU/RAM compression work.
 
-### 20.2. Rủi ro của payload nén
+### 20.2. Risks of Compressed Payloads
 
-Một compressed body nhỏ có thể giải nén thành dữ liệu rất lớn (**decompression bomb**). Server cần giới hạn cả kích thước bytes truyền và **kích thước nội dung sau giải nén**, tùy API.
+Tiny compressed bodies can expand enormously (**decompression bombs**). Bound both compressed wire bytes and **decompressed output bytes**.
 
-### 20.3. Nén không phải mã hóa bảo mật
+### 20.3. Compression Is Not Encryption
 
-Gzip/Brotli giảm kích thước; chúng không cung cấp bí mật hoặc xác thực. TLS phục vụ mục tiêu bảo mật đường truyền, còn compression là một biến đổi representation.
+Gzip/Brotli shrink bytes—they provide zero secrecy or authenticity. TLS secures transport.
 
-## 21. Tính không lưu phiên (stateless) của HTTP
+## 21. Protocol Statelessness of HTTP
 
-**Stateless** ở cấp giao thức có nghĩa mỗi request có thể được diễn giải dựa trên thông tin của chính request và ngữ cảnh chung của tài nguyên/dịch vụ, mà không đòi một chuỗi trạng thái phiên HTTP bắt buộc được lưu giữa các request.
+**Stateless** at protocol level means each HTTP request contains everything needed for the server to interpret it in resource context without requiring HTTP itself to preserve conversational session state between requests.
 
-Ví dụ:
+Example:
 
 ~~~text
 Request 1: GET /api/courses/42
-Response 1: 200 + dữ liệu
+Response 1: 200 + data
 
 Request 2: GET /api/courses/42
-Response 2: 200 + dữ liệu
+Response 2: 200 + data
 ~~~
 
-Việc hiểu Request 2 không yêu cầu server bắt buộc ghi nhớ rằng client đã gửi Request 1.
+Interpreting Request 2 does not require HTTP to recall Request 1.
 
-### 21.1. Stateless không phải “server không lưu gì”
+### 21.1. Stateless Does Not Mean "The Server Stores Nothing"
 
-Server có thể có:
-
-- Cơ sở dữ liệu khóa học.
-- Session store.
-- Cache.
+Servers still maintain:
+- Course databases.
+- Session stores.
+- Caches.
 - User accounts.
-- Log và metrics.
-- Rate-limit state.
-- Trạng thái công việc nền.
+- Logs and metrics.
+- Rate-limit counters.
+- Async job state.
 
-Điểm then chốt là **HTTP không tự bắt buộc lưu trạng thái hội thoại của từng client để xử lý request mới**.
+The key distinction is that **the HTTP protocol itself imposes no mandatory client conversation memory** between requests.
 
-### 21.2. Stateless không có nghĩa mọi request đều độc lập về nghiệp vụ
+### 21.2. Stateless Does Not Mean Requests Are Independent of Shared State
 
-Hai request có thể cùng thay đổi một tài nguyên database. Nếu nhiều client đồng thời ghi danh, vẫn cần transaction và quy tắc chống race. Không lưu trạng thái phiên HTTP **không làm biến mất state của tài nguyên**.
+Two concurrent requests mutate the same DB tables—always enforce **database transactions and concurrency controls**.
 
-### 21.3. Stateless không bằng connectionless
+### 21.3. Stateless Does Not Mean Connectionless
 
-HTTP/1.1 có thể giữ kết nối TCP để gửi nhiều request; HTTP/2 có thể multiplex nhiều stream trên một kết nối; HTTP/3 dùng QUIC. **Tái sử dụng kết nối truyền tải không phủ nhận tính stateless về ngữ nghĩa request**.
+Reusing one persistent HTTP/1.1 TCP socket, HTTP/2 stream multiplexer, or QUIC connection **does not contradict HTTP request statelessness**.
 
-## 22. Cookie: cách gắn trạng thái vào các request
+## 22. Cookies: Carrying State Across Requests
 
-Một server có thể trả header **Set-Cookie**:
+A server sets a cookie via `Set-Cookie`:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -709,7 +698,7 @@ Content-Type: application/json
 {"authenticated":true}
 ~~~
 
-Sau khi trình duyệt chấp nhận cookie theo chính sách, những request phù hợp có thể mang:
+On matching future requests, the browser sends:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -718,29 +707,29 @@ Cookie: session_id=opaque_value
 
 ~~~
 
-### 22.1. Cookie lưu ở đâu?
+### 22.1. Where Are Cookies Stored?
 
-Cookie được lưu và quản lý phía user agent/browser theo các quy tắc cookie. **Server không cần nhớ request trước chỉ để nhận Cookie header**, nhưng có thể dùng giá trị cookie để tra session server-side.
+Stored client-side in the browser's cookie jar and attached per policy—**HTTP stays stateless**, while the app looks up the cookie's session ID on the server.
 
-### 22.2. Cookie không nhất thiết là session ID
+### 22.2. Cookies Are Not Always Session IDs
 
-Cookie có thể giữ preference hoặc dữ liệu ứng dụng nhỏ khác; tuy nhiên dữ liệu nhạy cảm cần được xử lý theo chính sách bảo mật. **Cookie có thể bị client xem hoặc thay đổi** tùy thuộc thuộc tính và bối cảnh, nên không được coi một giá trị cookie do client gửi là đáng tin nếu thiếu xác thực/toàn vẹn.
+Cookies can store UI preferences too, though **clients can read or tamper with cookies** unless opaque/signed/encrypted—never trust raw unauthenticated cookie claims.
 
-### 22.3. Thuộc tính quan trọng
+### 22.3. Key Cookie Attributes
 
-- **Secure:** cookie chỉ được gửi qua kênh phù hợp theo quy tắc secure transport (thường HTTPS).
-- **HttpOnly:** không cho JavaScript truy cập cookie qua những API tài liệu thông thường, giảm rủi ro đánh cắp bằng một số kiểu XSS, nhưng không sửa được XSS nói chung.
-- **SameSite:** tác động khi cookie được gửi trong các ngữ cảnh cross-site; không thay thế hoàn toàn bảo vệ CSRF.
-- **Path/Domain:** phạm vi gửi cookie; **không phải cơ chế phân quyền nghiệp vụ**.
-- **Max-Age/Expires:** kiểm soát hạn lưu cookie theo quy tắc browser.
+- **`Secure`:** transmit only over encrypted transport (HTTPS).
+- **`HttpOnly`:** blocks ordinary JavaScript `document.cookie` reads (helps curb cookie theft via XSS, without curing XSS).
+- **`SameSite`:** controls cross-site cookie attachment (`Lax`/`Strict`/`None`); reduces but does not fully replace CSRF defenses.
+- **`Path`/`Domain`:** scopes attachment; **never an authorization control**.
+- **`Max-Age`/`Expires`:** sets lifetime.
 
-### 22.4. Cảnh báo
+### 22.4. Critical Warning
 
-**HttpOnly không ngăn trình duyệt tự gửi cookie** tới website tương ứng; vì thế nó không tự chống CSRF khi một request từ nguồn khác có thể khiến browser gửi cookie.
+**`HttpOnly` does not stop browsers from automatically sending cookies** in cross-site requests—so `HttpOnly` alone never prevents CSRF.
 
-## 23. Server-side session: HTTP vẫn có thể stateless
+## 23. Server-Side Sessions: Still Stateless at the HTTP Layer
 
-Một kiến trúc session phổ biến:
+Classic session flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -748,39 +737,37 @@ sequenceDiagram
     participant A as API server
     participant D as Session store / DB
     B->>A: POST /login + credentials
-    A->>D: Tạo bản ghi phiên
+    A->>D: Create session record
     D-->>A: session_id
     A-->>B: Set-Cookie: session_id=...
     B->>A: GET /me + Cookie
-    A->>D: Tra session và kiểm tra hạn/quyền
+    A->>D: Look up session & check expiry/permissions
     D-->>A: user_id, session state
-    A-->>B: 200 + hồ sơ được phép xem
+    A-->>B: 200 + authorized profile
 ~~~
 
-### 23.1. Tính stateless nằm ở đâu?
+### 23.1. Where Does Statelessness Sit?
 
-Mỗi request mang **session identifier** qua cookie; server dùng nó để tra trạng thái phiên nếu cần. HTTP không duy trì một “phiên HTTP” bắt buộc trong giao thức, dù **ứng dụng chủ động duy trì session**.
+Every request carries an explicit `session_id` inside `Cookie`; the server fetches app state by ID rather than relying on protocol memory inside HTTP.
 
-### 23.2. Lợi thế
+### 23.2. Advantages
 
-- Server có thể thu hồi/revoke session tập trung.
-- Có thể lưu trạng thái phiên có chính sách và TTL.
-- Cookie chỉ cần giữ opaque identifier, tránh chứa toàn bộ hồ sơ.
+- Central instant session revocation (logout everywhere).
+- Managed session policies and TTLs.
+- Cookie holds only an opaque random token, leaking no user profile.
 
-### 23.3. Đánh đổi
+### 23.3. Trade-Offs
 
-- Session store cần khả dụng và có thể trở thành nút thắt.
-- Cần quản lý vòng đời và expiry.
-- Có thể có vấn đề session fixation/hijacking nếu session ID và thiết lập cookie không đủ an toàn.
-- Nhiều server cần có đường truy cập session store phù hợp hoặc một kiến trúc session nhất quán.
+- Session store availability and latency matter on every request.
+- Requires cleanup, rotation (prevent session fixation), and multi-node sharing.
 
-### 23.4. Đừng lưu session ID trong URL
+### 23.4. Never Put Session IDs in URLs
 
-Session ID ở query string dễ bị rò qua log, lịch sử, liên kết và các cơ chế quan sát khác. Cookie an toàn hoặc các cơ chế phù hợp hơn thường được ưu tiên.
+URL query parameters leak into browser history, `Referer` headers, server access logs, and shared links.
 
-## 24. Bearer token và API authentication
+## 24. Bearer Tokens and API Authentication
 
-Một client có thể gửi:
+Clients send tokens in `Authorization`:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -789,54 +776,54 @@ Authorization: Bearer opaque_or_signed_token
 
 ~~~
 
-Server kiểm tra token theo hợp đồng: chữ ký hoặc tra cứu, hạn dùng, audience, issuer, scope, trạng thái thu hồi và những điều kiện khác tùy loại token.
+Servers verify signatures or DB lookups, expiry, audience (`aud`), issuer (`iss`), scopes, and revocation status.
 
-### 24.1. Token không tự biến mọi API thành an toàn
+### 24.1. Tokens Do Not Make APIs Automatically Safe
 
-Một **bearer token** có đặc điểm: bên nào sở hữu token hợp lệ có thể sử dụng nó trong phạm vi quyền của token. Vì vậy cần tránh rò qua URL, log, analytics, lỗi console hoặc lưu trữ không an toàn.
+A **bearer token** grants access to anyone holding it—protect against leaks in URLs, logs, analytics, or insecure browser storage.
 
-### 24.2. JWT không phải tất cả token
+### 24.2. Not All Tokens Are JWTs
 
-**JWT** là một định dạng token có cấu trúc; nhiều hệ thống dùng token opaque. JWT có thể chứa claims được ký nhưng **chữ ký không tự mã hóa bí mật nội dung**, và server vẫn phải xác minh đúng thuật toán, khóa và claims.
+Many systems use opaque database tokens. **Signed JWTs are readable plaintext Base64Url by default** (signing provides integrity, not encryption), and servers must strictly verify algorithms, keys, and claims.
 
-### 24.3. Token không nhất thiết stateless tuyệt đối
+### 24.3. Tokens Need Not Be Purely Stateless
 
-Nếu hệ thống kiểm tra revocation, quyền thay đổi hoặc session state trong DB, token vẫn có thể dẫn tới một truy vấn trạng thái ở server. “Stateless token” là **lựa chọn thiết kế xác thực**, không phải quy định bắt buộc của HTTP.
+Checking revocation lists or live user permissions still hits server state. "Stateless token" is an **auth architecture choice**, not an HTTP mandate.
 
-### 24.4. Authentication và authorization khác nhau
+### 24.4. Authentication vs. Authorization
 
-- **Authentication:** ai đang gửi yêu cầu?
-- **Authorization:** người ấy có được phép làm thao tác trên tài nguyên này không?
+- **Authentication:** who is making this call?
+- **Authorization:** is this caller allowed to perform this action on this resource?
 
-Một token xác thực hợp lệ **không có nghĩa người dùng được phép xem tài khoản của người khác**.
+A valid token **never grants permission to read another user's private records**.
 
-## 25. Cookie session so với bearer token
+## 25. Cookie Sessions vs. Bearer Tokens
 
-| Khía cạnh | Cookie session ID | Bearer token qua Authorization |
+| Aspect | Cookie Session ID | `Authorization: Bearer` Token |
 | --- | --- | --- |
-| Bên gửi | Browser tự gửi cookie khi khớp chính sách | Client gửi header theo logic ứng dụng |
-| Trạng thái server | Thường tra session store | Có thể kiểm tra cục bộ hoặc tra server |
-| Rủi ro chính | Session hijack, CSRF trong mô hình liên quan | Token theft, rò log, dùng sai phạm vi |
-| Hạn dùng | Cookie expiry + session TTL | Token expiry và chính sách issuer/server |
-| Thu hồi | Xóa session server-side tương đối trực tiếp | Phụ thuộc loại token và cơ chế revocation |
-| Lưu ở client | Browser cookie jar | Nơi lưu theo kiến trúc client |
-| Bảo vệ | Secure, HttpOnly, SameSite, CSRF controls | TLS, scope/audience, bảo vệ token, vòng đời |
+| Who attaches it | Browser sends automatically per rules | Client app sets header explicitly |
+| Server lookup | Usually queries session store | Signature check locally or store lookup |
+| Core risks | Session hijacking, CSRF | Token theft, log leaks, over-broad scopes |
+| Expiration | Cookie expiry + store TTL | Token `exp` + revocation policy |
+| Revocation | Straightforward server deletion | Depends on token type & revocation store |
+| Client storage | Browser cookie jar | App-managed memory/storage |
+| Hardening | `Secure`, `HttpOnly`, `SameSite`, CSRF tokens | TLS, tight scopes/audience, rotation |
 
-### 25.1. Không có lựa chọn luôn tối ưu
+### 25.1. No Universal Winner
 
-Browser web với session cookie có nhiều ưu điểm khi được cấu hình an toàn; API cho mobile/service-to-service có thể dùng bearer token hoặc cơ chế khác. Cần xét mô hình đe dọa, vòng đời và quyền hạn.
+Securely configured `HttpOnly` cookies work great for browser web apps; bearer tokens suit mobile clients and service-to-service APIs.
 
-### 25.2. API cần kiểm tra quyền trên từng request
+### 25.2. Enforce Authorization on Every Backend Request
 
-Dù dùng cookie hay token, **backend phải xác thực/ủy quyền từng request cần bảo vệ**. Không thể dựa vào việc một màn hình frontend đã ẩn nút.
+Hiding a UI button does zero security—backends must validate identity and object permissions on every protected request.
 
-### 25.3. Không tin giá trị user_id do client tự chọn
+### 25.3. Never Trust Client-Supplied `user_id` Without Verification
 
-Nếu client gửi **/users/123**, server phải kiểm tra token/session có quyền thao tác trên 123. Chỉ việc gắn token hợp lệ không tự chứng minh quan hệ quyền giữa requester và object.
+If a client requests `/users/123`, verify that the authenticated caller owns `123` or holds admin rights.
 
-## 26. HTTP cache: giảm độ trễ và tải server
+## 26. HTTP Caching: Cutting Latency and Origin Load
 
-Một HTTP response có thể được lưu tạm ở trình duyệt, proxy hoặc CDN để giảm số lần phải truy cập server gốc.
+Responses can be cached in browsers, proxies, or CDNs:
 
 ~~~mermaid
 flowchart LR
@@ -846,76 +833,67 @@ flowchart LR
     O --> DB["Database"]
 ~~~
 
-Khi representation phù hợp đã có và còn được phép sử dụng, một cache có thể đáp ứng request mà không cần origin tạo lại dữ liệu.
+### 26.1. Benefits of Caching
 
-### 26.1. Vì sao cache có ích?
+- Lower user-perceived network latency.
+- Lower origin bandwidth.
+- Lower database and API CPU load.
+- Higher peak request capacity.
 
-- Giảm latency trên đường mạng.
-- Giảm băng thông tới origin.
-- Giảm số query và CPU của server.
-- Giúp phục vụ nhiều request hơn trong giới hạn tài nguyên.
+### 26.2. A Cache Is Not Your Source of Truth
 
-### 26.2. Cache không phải database gốc
+Cached entries go stale and evict—never store unpersisted authoritative business records solely inside caches.
 
-Dữ liệu cache có thể cũ và có vòng đời riêng. Không nên dùng cache như nơi duy nhất giữ dữ liệu nghiệp vụ quan trọng nếu không có cơ chế bền vững thích hợp.
+### 26.3. Stateless Requests Still Support Caches
 
-### 26.3. Stateless request vẫn có cache state
+HTTP statelessness governs protocol request semantics; intermediate proxies and browsers still cache eligible representations cleanly.
 
-Mỗi HTTP request có thể độc lập về giao thức, trong khi proxy/cache chủ động lưu các representation trước đó. **Tính stateless không cấm cache lưu dữ liệu**.
+### 26.4. Not Every Response Should Be Cached
 
-### 26.4. Không phải response nào cũng được cache
+Rules depend on method, status, `Cache-Control`, authorization headers, and cache keys—private user data must never bleed across shared CDN caches.
 
-Quy tắc phụ thuộc method, status, header, credentials, shared/private cache và cách chọn cache key. Dữ liệu cá nhân cần chính sách đặc biệt để tránh lộ sang người dùng khác.
+## 27. `Cache-Control` and Storage Scope
 
-## 27. Cache-Control và phạm vi lưu trữ
-
-Một số chỉ thị HTTP cache thường gặp:
-
-| Chỉ thị | Ý nghĩa thực hành |
+| Directive | Practical Meaning |
 | --- | --- |
-| **no-store** | Cache không được lưu request/response theo quy tắc tương ứng |
-| **no-cache** | Có thể lưu nhưng **phải xác thực lại** trước khi tái sử dụng |
-| **private** | Response dành cho cache riêng của client, không phù hợp shared cache |
-| **public** | Có thể được lưu bởi shared cache khi những điều kiện liên quan cho phép |
-| **max-age=N** | Freshness lifetime tính bằng giây |
-| **s-maxage=N** | Quy tắc freshness cho shared cache trong những điều kiện tương ứng |
-| **must-revalidate** | Khi stale, phải xác thực lại theo quy tắc thay vì dùng tùy tiện |
-| **immutable** | Hướng dẫn client về representation được coi là không thay đổi trong thời hạn tươi |
+| **`no-store`** | Do not store request or response in any cache |
+| **`no-cache`** | May store, yet **must revalidate** with origin before reuse |
+| **`private`** | Private client cache only; never store in shared CDN/proxy |
+| **`public`** | Eligible for shared caches where applicable |
+| **`max-age=N`** | Freshness lifetime in seconds |
+| **`s-maxage=N`** | Shared-cache freshness override in seconds |
+| **`must-revalidate`** | Once stale, must revalidate rather than serving stale |
+| **`immutable`** | Advises clients content at this URL will not change while fresh |
 
-### 27.1. no-cache không phải no-store
+### 27.1. `no-cache` Is Not `no-store`
 
-- **no-cache** không có nghĩa “cấm lưu mọi bản sao”; nó yêu cầu xác thực lại khi tái sử dụng theo điều kiện áp dụng.
-- **no-store** hướng tới không lưu dữ liệu của giao dịch trong cache.
+`no-cache` allows storing copies while forcing origin revalidation; `no-store` prohibits caching altogether—crucial for sensitive payloads.
 
-Đây là sự khác biệt rất quan trọng khi làm API có dữ liệu nhạy cảm.
-
-### 27.2. Một tệp JS có hash trong tên
-
-Ví dụ:
+### 27.2. Content-Hashed Static Assets
 
 ~~~http
 HTTP/1.1 200 OK
 Cache-Control: public, max-age=31536000, immutable
 Content-Type: application/javascript
 
-/* Nội dung tài nguyên giả định */
+/* Hypothetical asset content */
 ~~~
 
-Nếu URL gồm hash nội dung và mỗi lần đổi nội dung dùng URL mới, có thể đặt chính sách cache dài cho tài nguyên tĩnh.
+When filenames embed a content hash (`app.a1b2c3.js`), long `max-age` + `immutable` works cleanly because updates publish under new URLs.
 
-### 27.3. Phản hồi người dùng
+### 27.3. Personalized Responses
 
-Với dữ liệu cá nhân, lựa chọn **Cache-Control: private** hoặc **no-store** tùy độ nhạy cảm và yêu cầu nghiệp vụ. **private** không tự ngăn browser lưu trên thiết bị dùng chung; **no-store** cũng không phải cơ chế bảo mật thay cho kiểm soát quyền và an toàn endpoint.
+Use `Cache-Control: private` or `no-store` for private user data. Remember `private` still caches in the browser on shared computers, and `no-store` never replaces proper server auth.
 
-### 27.4. Thời hạn của cache phải phù hợp nghiệp vụ
+### 27.4. Match Cache Lifetimes to Business Needs
 
-Giá khóa học công khai có thể cache vài phút; trạng thái thanh toán hoặc quyền tài khoản có thể yêu cầu kiểm tra mới. Không nên áp một header cache giống nhau cho mọi endpoint.
+Public course catalogs tolerate minutes of caching; payment statuses and permissions demand strict freshness or `no-store`.
 
-## 28. ETag và conditional GET
+## 28. `ETag` and Conditional `GET`
 
-**ETag** là một validator do server cung cấp để client/cache có thể kiểm tra representation đã lưu còn phù hợp không.
+An **`ETag`** validates whether a cached copy still matches the server's current state.
 
-Lần đầu:
+Initial fetch:
 
 ~~~http
 GET /api/courses/42 HTTP/1.1
@@ -923,7 +901,7 @@ Host: learning.example
 
 ~~~
 
-Server trả:
+Response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -934,7 +912,7 @@ Cache-Control: private, max-age=0
 {"id":42,"title":"Computer Science"}
 ~~~
 
-Lần sau client đã có bản copy gửi:
+Later revalidation:
 
 ~~~http
 GET /api/courses/42 HTTP/1.1
@@ -943,7 +921,7 @@ If-None-Match: "course42-v7"
 
 ~~~
 
-Nếu điều kiện tương ứng cho thấy representation chưa thay đổi, server có thể trả:
+If unchanged, server returns:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -952,39 +930,33 @@ Cache-Control: private, max-age=0
 
 ~~~
 
-### 28.1. Vì sao 304 không có body representation mới?
+### 28.1. Why Does `304` Omit the Body?
 
-Client/cache dùng representation đã lưu, kết hợp metadata cập nhật theo quy tắc HTTP. Điều này có thể tiết kiệm băng thông.
+The client already holds the matching representation locally and updates its metadata headers—saving payload bandwidth.
 
-### 28.2. ETag không nhất thiết là hash nội dung
+### 28.2. `ETag` Need Not Be a Content Hash
 
-ETag là một opaque validator do server định nghĩa. Nó có thể dựa trên version, hash hoặc cơ chế khác; client không nên suy giải cấu trúc của nó.
+It is an opaque server-chosen validator (version, hash, timestamp tag)—clients treat it strictly opaquely.
 
-### 28.3. Strong và weak ETag
+### 28.3. Strong vs. Weak `ETag`
 
-Một **strong ETag** có ngữ nghĩa phù hợp với so sánh biểu diễn ở mức byte theo quy tắc; **weak ETag** có tiền tố **W/** và dùng cho những mục đích xác thực có ngữ nghĩa yếu hơn. Không nên dùng weak validator như strong precondition nếu chuẩn yêu cầu strong comparison.
+Strong ETags guarantee byte-for-byte equivalence; weak ETags prefixed with `W/` indicate semantic equivalence and cannot satisfy strong byte-range/update preconditions.
 
-### 28.4. Cache freshness và validation khác nhau
+### 28.4. Freshness vs. Validation
 
-- **Freshness:** representation hiện có còn trong thời hạn được phép tái sử dụng không cần hỏi server.
-- **Validation:** hỏi server liệu representation cũ có còn phù hợp không.
+- **Freshness (`max-age`):** reuse cached response without contacting origin.
+- **Validation (`ETag` + `If-None-Match`):** ask origin whether stored copy is still current.
 
-ETag hỗ trợ validation; max-age thể hiện chính sách freshness.
+## 29. `If-Match` and Optimistic Concurrency Control
 
-## 29. If-Match và optimistic concurrency control
+`If-Match` prevents lost updates during concurrent edits:
 
-ETag không chỉ giúp tiết kiệm băng thông. **If-Match** có thể bảo vệ cập nhật khi nhiều client chỉnh sửa cùng tài nguyên.
+1. Client A reads profile `v7`.
+2. Client B reads profile `v7`.
+3. Client B writes update -> becomes `v8`.
+4. Client A sends `PUT` with `If-Match: "profile-v7"`.
 
-Tình huống:
-
-1. Client A đọc hồ sơ version v7.
-2. Client B đọc cùng version v7.
-3. B sửa và lưu thành v8.
-4. A định ghi lại dữ liệu đã chỉnh dựa trên v7.
-
-Nếu A ghi đè không kiểm tra version, thay đổi của B có thể bị mất.
-
-### 29.1. Cập nhật có điều kiện
+### 29.1. Conditional Update
 
 ~~~http
 PUT /api/profiles/42 HTTP/1.1
@@ -995,7 +967,7 @@ If-Match: "profile-v7"
 {"displayName":"Lan"}
 ~~~
 
-Nếu representation hiện hành không còn khớp ETag v7 theo điều kiện If-Match, server có thể trả:
+Server detects current version is `v8` and rejects with:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -1004,21 +976,21 @@ Content-Type: application/json
 {"error":"resource_changed"}
 ~~~
 
-### 29.2. Vì sao tốt hơn chỉ kiểm tra trên frontend?
+### 29.2. Why Enforce This Atomically on the Server?
 
-Frontend có thể dựa trên dữ liệu đã cũ. **Điều kiện phải được kiểm tra và áp dụng nguyên tử ở nguồn dữ liệu có thẩm quyền**, ví dụ transaction hoặc conditional update trong database.
+Frontend checks race easily—enforce the version check **atomically inside the database transaction**.
 
-### 29.3. Không đồng nhất ETag HTTP với mọi cột version DB
+### 29.3. Align Validators Carefully
 
-ETag có thể được tạo từ version DB, nhưng cần bảo đảm phản hồi và thao tác cập nhật có cùng quan hệ nhất quán. Nếu representation thay đổi ngoài DB hoặc từ nhiều nguồn, thiết kế validator cần rõ ràng.
+Keep `ETag` generation and `If-Match` validation synchronized cleanly across representations and DB columns.
 
-### 29.4. 412 khác 409
+### 29.4. `412` vs. `409`
 
-**412** phù hợp khi một HTTP precondition không đạt. **409** có thể dùng cho xung đột nghiệp vụ không gắn một precondition cụ thể, ví dụ ghi danh vượt số chỗ.
+Use `412` when an HTTP precondition header (`If-Match`) fails; use `409` for domain conflicts without precondition headers.
 
-## 30. Content negotiation và Vary
+## 30. Content Negotiation and `Vary`
 
-Một URL có thể trả representation khác nhau tùy header:
+One URL can return localized representations:
 
 ~~~http
 GET /api/courses/42 HTTP/1.1
@@ -1027,7 +999,7 @@ Accept-Language: vi
 
 ~~~
 
-Hoặc client khác:
+vs.
 
 ~~~http
 GET /api/courses/42 HTTP/1.1
@@ -1036,37 +1008,35 @@ Accept-Language: en
 
 ~~~
 
-### 30.1. Rủi ro khi cache chỉ dựa vào URL
+### 30.1. URL-Only Cache Poisoning Risk
 
-Nếu cache lưu bản tiếng Việt rồi trả cho request cần tiếng Anh mà không xét header liên quan, client nhận sai representation.
+If a shared cache ignores `Accept-Language`, English callers receive cached Vietnamese responses.
 
-### 30.2. Header Vary
-
-Server có thể trả:
+### 30.2. The `Vary` Header
 
 ~~~http
 Vary: Accept-Language
 ~~~
 
-Khi ấy cache biết việc chọn representation phụ thuộc vào giá trị request header ấy theo quy tắc cache.
+instructs caches to key entries by `Accept-Language` alongside the URL.
 
-### 30.3. Content negotiation không có nghĩa phải dùng nhiều biến thể
+### 30.3. Keep Variants Deliberate
 
-API có thể cố định chỉ trả JSON và ngôn ngữ theo tham số query. Điều quan trọng là **cache key và hợp đồng representation phải phản ánh những yếu tố thực sự làm đổi nội dung**.
+Either include variant headers in `Vary` or keep variants explicit in query parameters/paths—ensure cache keys capture everything affecting output.
 
-### 30.4. Cẩn thận với Vary: Origin
+### 30.4. Watch `Vary: Origin`
 
-Một server có chính sách CORS động theo Origin có thể cần **Vary: Origin** để shared cache không tái sử dụng sai bộ header CORS giữa các origin.
+APIs reflecting dynamic `Access-Control-Allow-Origin` values must return `Vary: Origin` so CDNs do not cache one origin's CORS headers for another.
 
-## 31. Same-Origin Policy và CORS
+## 31. Same-Origin Policy and CORS
 
-Trình duyệt áp dụng **Same-Origin Policy (SOP)** để hạn chế JavaScript từ một origin truy cập dữ liệu từ origin khác trong những tình huống bảo vệ web.
+Browsers enforce the **Same-Origin Policy (SOP)** restricting scripts on one origin from reading responses from another origin.
 
-**Cross-Origin Resource Sharing (CORS)** là cơ chế dùng HTTP headers để server cho phép browser chia sẻ một số phản hồi cross-origin trong điều kiện phù hợp.
+**Cross-Origin Resource Sharing (CORS)** uses HTTP headers so servers can explicitly grant cross-origin browser access.
 
-Ví dụ JavaScript ở **https://app.example** gọi API ở **https://api.example**: đây là hai origin khác nhau.
+For instance, script at `https://app.example` calling `https://api.example` crosses origins.
 
-### 31.1. Phản hồi CORS
+### 31.1. CORS Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1077,11 +1047,9 @@ Content-Type: application/json
 {"items":[]}
 ~~~
 
-Trình duyệt dùng header CORS để quyết định có cho script truy cập kết quả hay không theo quy tắc.
+### 31.2. Preflight Requests
 
-### 31.2. Preflight
-
-Với những cross-origin requests không thuộc nhóm có thể gửi trực tiếp theo quy tắc CORS, browser có thể gửi **OPTIONS preflight** để hỏi trước về method/header được phép.
+For non-simple cross-origin methods/headers, browsers send an `OPTIONS` preflight first:
 
 ~~~http
 OPTIONS /api/courses/42 HTTP/1.1
@@ -1092,25 +1060,23 @@ Access-Control-Request-Headers: authorization, content-type
 
 ~~~
 
-Một phản hồi có thể chứa **Access-Control-Allow-Methods**, **Access-Control-Allow-Headers** và những trường khác theo hợp đồng CORS.
+The server responds with `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`, etc.
 
-### 31.3. CORS không phải hệ thống authorization
+### 31.3. CORS Is Not Backend Authorization
 
-Một client ngoài browser (ví dụ curl/server khác) có thể gửi request không bị chính sách CORS của browser cản theo cùng cách. **Backend vẫn phải xác thực và kiểm tra quyền**.
+Non-browser clients (`curl`, scripts, servers) ignore browser CORS rules completely. **Always enforce authentication and authorization server-side.**
 
-### 31.4. Credentials và wildcard
+### 31.4. Credentials and Wildcard `*`
 
-Khi browser sử dụng credentials trong cross-origin request, không thể tùy ý dùng **Access-Control-Allow-Origin: *** kết hợp với chính sách credentials cho phép truy cập theo quy tắc CORS. Phải thiết lập origin cụ thể/phù hợp và header liên quan.
+When `Access-Control-Allow-Credentials: true` is used, browsers disallow `Access-Control-Allow-Origin: *`—specify exact validated origins.
 
-### 31.5. CORS không thay thế CSRF
+### 31.5. CORS Does Not Replace CSRF Defense
 
-CORS điều khiển **JavaScript được đọc response hay không** trong những bối cảnh web; nó không tự bảo đảm mọi cross-site request gây tác dụng phụ đều bị chặn.
+CORS controls whether JS can *read* responses—not whether a cross-site request *executes* side effects.
 
-## 32. CSRF: vì sao cookie có thể tạo rủi ro?
+## 32. CSRF: Why Automatic Cookies Carry Risk
 
-**Cross-Site Request Forgery (CSRF)** xảy ra khi kẻ tấn công lợi dụng việc browser tự gửi credentials phù hợp tới một website, khiến website thực hiện hành động không được người dùng chủ đích.
-
-Ví dụ ứng dụng dùng cookie session và endpoint:
+**Cross-Site Request Forgery (CSRF)** abuses browsers automatically attaching ambient cookies to cross-site requests:
 
 ~~~http
 POST /api/change-email HTTP/1.1
@@ -1120,128 +1086,122 @@ Cookie: session_id=...
 {"newEmail":"..."}
 ~~~
 
-### 32.1. Kịch bản rủi ro
+### 32.1. Risk Scenario
 
-Người dùng đang đăng nhập. Họ mở một trang độc hại có thể kích hoạt một request tới ứng dụng, và browser có thể gắn cookie theo những quy tắc áp dụng.
+A logged-in user visits a malicious page that triggers a cross-site form/request to `learning.example`; the browser attaches `session_id` automatically unless restricted, executing unintended mutations.
 
-Nếu server chỉ dựa vào sự có mặt của session cookie mà không có bảo vệ phù hợp, một thao tác thay đổi trạng thái có thể bị thực hiện ngoài ý muốn.
+### 32.2. Defenses
 
-### 32.2. Các lớp phòng vệ
+- Unpredictable per-session/request **CSRF tokens**.
+- **`SameSite=Lax`/`Strict`** cookie attributes.
+- Checking **`Origin`/`Referer`** headers appropriately.
+- Re-authentication for high-impact actions.
+- Never mutating state on safe `GET` requests.
 
-- **CSRF token** gắn với phiên/yêu cầu theo thiết kế.
-- Thuộc tính cookie **SameSite** phù hợp.
-- Kiểm tra **Origin/Referer** trong các tình huống phù hợp.
-- Yêu cầu xác thực lại cho hành động nhạy cảm.
-- Không dùng phương thức safe như GET để gây hành động thay đổi dữ liệu có chủ đích.
+### 32.3. CORS Does Not Stop CSRF Side Effects
 
-### 32.3. CORS không phải “bật lên là hết CSRF”
+Even if CORS blocks JavaScript from reading the reply, a state-changing `POST` may already have executed on the server.
 
-Một cross-origin request có thể được gửi trong nhiều ngữ cảnh mà browser không cho script đọc phản hồi. **Không đọc được response** không đồng nghĩa **không tạo được side effect**.
+### 32.4. Never Put CSRF Tokens in URLs
 
-### 32.4. Vì sao không đưa CSRF token vào URL?
+Query parameters leak into logs, history, and referrers—send CSRF tokens in custom headers or request bodies.
 
-URL có thể xuất hiện trong log, lịch sử và các hệ thống quan sát. Nếu dùng token chống CSRF, cần truyền và lưu theo hợp đồng bảo mật phù hợp thay vì tùy tiện gắn vào query string.
+## 33. XSS, Cookie Attributes, and Sensitive Data
 
-## 33. XSS, cookie attributes và dữ liệu nhạy cảm
+**Cross-Site Scripting (XSS)** lets attacker-controlled script execute inside your origin, acting directly as the user.
 
-**Cross-Site Scripting (XSS)** là lỗi ứng dụng cho phép mã không đáng tin được thực thi trong ngữ cảnh trang web. XSS có thể làm attacker thao tác thay mặt người dùng trong phạm vi của trang, đọc dữ liệu JavaScript truy cập được và khai thác những quyền đã cấp.
+### 33.1. `HttpOnly` Helps Yet Does Not Cure XSS
 
-### 33.1. HttpOnly có ích nhưng chưa đủ
+`HttpOnly` prevents `document.cookie` theft, yet injected JS inside the origin can still invoke authenticated `fetch()` calls with ambient cookies attached.
 
-HttpOnly hạn chế JavaScript đọc cookie qua những API thông thường. Nhưng JavaScript độc hại chạy trong origin có thể **gửi request đã được browser gắn cookie**, nên HttpOnly không tự sửa XSS hoặc bảo vệ mọi hành động.
+### 33.2. XSS Defenses
 
-### 33.2. Các lớp bảo vệ
+- Context-aware HTML/attribute/JS output escaping.
+- Strict HTML sanitization when user HTML is permitted.
+- Never concatenate untrusted strings into HTML/scripts.
+- Strict **Content Security Policy (CSP)** as defense-in-depth.
+- Keep sensitive bearer tokens away from XSS-exposed storage where possible.
+- Enforce server-side authorization everywhere.
 
-- Escape output theo đúng ngữ cảnh HTML/attribute/JavaScript.
-- Sanitization nghiêm ngặt khi chấp nhận HTML người dùng.
-- Không ghép input chưa tin cậy thành HTML/script trực tiếp.
-- Sử dụng **Content Security Policy (CSP)** phù hợp như một lớp bổ sung.
-- Không lưu bearer token nhạy cảm ở nơi có thể dễ bị mã script không tin cậy đọc.
-- Kiểm tra quyền ở server trên mọi thao tác quan trọng.
+### 33.3. Scrub Sensitive Headers from Logs
 
-### 33.3. Log cũng có thể là nơi rò rỉ
+Never log raw `Authorization` headers, cookies, passwords, OTPs, or reset tokens.
 
-Không ghi nguyên văn **Authorization**, session cookie, mật khẩu, mã OTP, reset token hoặc payload nhạy cảm vào log request thông thường.
+### 33.4. HTTPS Does Not Stop XSS
 
-### 33.4. Dùng HTTPS không sửa XSS
+TLS secures transit—malicious JS running inside the browser origin runs *after* TLS decryption.
 
-TLS bảo vệ đường truyền trong phạm vi kết nối, không ngăn một script độc hại đã chạy bên trong origin thao tác với ứng dụng.
+## 34. HTTPS, TLS, and Trust Boundaries
 
-## 34. HTTPS, TLS và ranh giới tin cậy
+When connecting to `https://learning.example`, TLS wraps transport before HTTP bytes flow.
 
-Khi truy cập **https://learning.example**, một kết nối bảo vệ TLS thường được thiết lập hoặc tái sử dụng theo cơ chế của client và transport trước khi thông điệp HTTP được trao đổi.
+### 34.1. What TLS Protects
 
-### 34.1. TLS bảo vệ những gì?
+- **Confidentiality** on the TLS-covered leg.
+- **Integrity** against tampering in transit.
+- **Server authentication** via valid certificates and hostname checks.
 
-- **Bí mật** dữ liệu trên đoạn kết nối được bảo vệ.
-- **Toàn vẹn** của những byte trao đổi trên đoạn đó.
-- **Xác thực máy chủ** theo chain chứng chỉ, hostname và chính sách trust khi được triển khai đúng.
-
-### 34.2. TLS termination ở reverse proxy
+### 34.2. TLS Termination at Reverse Proxies
 
 ~~~mermaid
 flowchart LR
     C["Client"] -->|"TLS"| LB["Reverse proxy / LB"]
-    LB -->|"HTTP hoặc TLS nội bộ"| S["Application server"]
+    LB -->|"HTTP or internal TLS"| S["Application server"]
     S --> DB["Database"]
 ~~~
 
-Nếu TLS kết thúc tại reverse proxy, dữ liệu HTTP có thể được giải mã ở proxy và chuyển tới server qua một kết nối nội bộ theo cấu hình. Vì vậy câu **“đã dùng HTTPS nên dữ liệu được mã hóa xuyên suốt mọi service”** không tự đúng.
+If TLS terminates at the load balancer, traffic between proxy and app server may run plaintext unless internal TLS/mTLS is enabled—never assume "HTTPS means encrypted everywhere internally."
 
-### 34.3. Trust proxy headers
+### 34.3. Trusting Proxy Headers Safely
 
-Header như **X-Forwarded-For** hoặc **Forwarded** có thể mang thông tin client/proxy; nhưng nếu server tin một header do client ngoài tùy ý gửi, kẻ tấn công có thể giả thông tin nguồn.
+Headers like `X-Forwarded-For` or `Forwarded` can be spoofed by external clients unless stripped/rewritten by **explicitly trusted proxies**.
 
-Cần cấu hình **trusted proxies** và quy tắc lấy IP/host/scheme rõ ràng.
+### 34.4. Certificates Are Not Object Authorization
 
-### 34.4. Chứng chỉ không thay authorization
+TLS identifies the server—user permissions still live in application authorization logic.
 
-TLS xác nhận một danh tính theo mô hình chứng chỉ, nhưng không tự bảo đảm người dùng A được phép đọc bản ghi của B. Phân quyền tài nguyên vẫn ở ứng dụng.
+## 35. HTTP/1.1 and Persistent Connections
 
-## 35. HTTP/1.1 và kết nối được tái sử dụng
-
-HTTP/1.1 thường hỗ trợ **persistent connections** để gửi nhiều request/response trên một kết nối TCP khi điều kiện cho phép.
+HTTP/1.1 defaults to **persistent connections** reusing one TCP socket across sequential requests:
 
 ~~~text
-TCP/TLS connection mở
+Open TCP/TLS connection
   -> GET /courses
   <- 200
   -> GET /courses/42
   <- 200
-Connection tiếp tục hoặc đóng theo quy tắc
+Connection kept alive or closed per policy
 ~~~
 
-### 35.1. Vì sao giữ kết nối có ích?
+### 35.1. Why Reuse Connections?
 
-Thiết lập một kết nối mới có chi phí DNS/transport/TLS tùy bối cảnh. Tái sử dụng kết nối có thể giảm round-trip và overhead.
+Saves TCP handshake and TLS negotiation round-trips per request.
 
-### 35.2. Connection persistence không làm HTTP có session bắt buộc
+### 35.2. Persistence Does Not Mean Sessionful HTTP
 
-Hai request trên cùng TCP connection vẫn là **hai HTTP requests riêng** theo ngữ nghĩa. Ứng dụng không nên giả định “cùng socket = cùng người dùng đã đăng nhập” nếu không có giao thức bảo đảm riêng.
+Two requests sharing one TCP socket remain **semantically independent HTTP messages**—never assume "same socket = same authenticated user."
 
-### 35.3. HTTP/1.1 pipelining và giới hạn thực tế
+### 35.3. Pipelining Limits
 
-HTTP/1.1 có cơ chế gửi nhiều request trên một connection theo thứ tự nhưng response phải tuân theo yêu cầu thứ tự liên quan; **head-of-line blocking** và vấn đề tương thích khiến pipelining ít được dùng trong browser hiện đại so với HTTP/2 multiplexing.
+HTTP/1.1 pipelining forced strict FIFO response ordering, causing app-layer HOL blocking and middlebox bugs—largely replaced by HTTP/2 multiplexing.
 
-### 35.4. Không nhầm Keep-Alive với session cookie
+### 35.4. Keep-Alive vs. Session Cookies
 
-Keep-Alive liên quan **vòng đời kết nối truyền tải**. Cookie session liên quan **danh tính/trạng thái ứng dụng**. Hai thứ độc lập về mục đích.
+TCP/HTTP `Keep-Alive` governs **socket connection lifetime**; cookies govern **user application sessions**.
 
-## 36. HTTP/2: binary framing và multiplexing
+## 36. HTTP/2: Binary Framing and Multiplexing
 
-HTTP/2 giữ phần lớn **ngữ nghĩa phương thức, status và header** của HTTP nhưng thay đổi cách biểu diễn thông điệp trên đường truyền.
+HTTP/2 preserves HTTP methods, statuses, and headers while redesigning wire framing:
 
-Một số đặc điểm:
+- **Binary frames** instead of HTTP/1.1 plaintext lines.
+- Independent logical **streams** over one connection.
+- **Multiplexing** interleaved request/response progress cleanly.
+- **HPACK** header compression.
+- Stream and connection flow control.
 
-- **Binary framing** thay vì chỉ gửi toàn bộ request/response như những dòng text HTTP/1.1.
-- **Streams** độc lập về mặt giao thức trên một kết nối.
-- **Multiplexing:** nhiều request/response có thể được tiến triển xen kẽ.
-- **Header compression (HPACK)** để giảm overhead header.
-- Cơ chế flow control ở stream/connection theo quy tắc.
+### 36.1. Pseudo-Headers
 
-### 36.1. Pseudo-headers
-
-Trong HTTP/2, các thông tin như method, scheme, authority, path và status được biểu diễn qua các trường như:
+HTTP/2 replaces the start line with pseudo-headers:
 
 ~~~text
 :method: GET
@@ -1250,47 +1210,47 @@ Trong HTTP/2, các thông tin như method, scheme, authority, path và status đ
 :path: /api/courses
 ~~~
 
-Phản hồi có thể có **:status: 200**. Đây là **ký pháp minh họa** của pseudo-header fields, không phải một bản dump text hợp lệ của wire format HTTP/2.
+and `:status: 200` on responses (illustrative notation, not raw HPACK wire bytes).
 
-### 36.2. Multiplexing không loại bỏ mọi chờ đợi
+### 36.2. Multiplexing Still Shares One TCP Stream
 
-HTTP/2 thường dùng TCP. Mất gói trên kết nối TCP có thể làm các byte thuộc nhiều HTTP/2 streams bị chờ khôi phục ở tầng transport, tạo một dạng **head-of-line blocking** ở TCP.
+Over TCP, a single lost packet stalls *every* multiplexed HTTP/2 stream waiting on TCP retransmission (**transport HOL blocking**).
 
-### 36.3. HTTP/2 không làm server có CPU vô hạn
+### 36.3. HTTP/2 Does Not Give Servers Infinite CPU
 
-Multiplexing giúp sử dụng kết nối hiệu quả, nhưng vẫn cần limit số stream, memory, request size và database concurrency.
+Still enforce max concurrent streams, memory caps, payload limits, and backend DB concurrency limits.
 
-### 36.4. Không dùng parser HTTP/1.1 để đọc raw HTTP/2
+### 36.4. Never Parse Raw HTTP/2 With HTTP/1.1 Text Parsers
 
-HTTP/2 có framing và header compression riêng; server/client phải dùng thư viện triển khai đúng phiên bản.
+Always use maintained protocol libraries supporting HTTP/2 framing and HPACK.
 
-## 37. HTTP/3: QUIC và nhiều luồng độc lập
+## 37. HTTP/3: QUIC and Independent Streams
 
-HTTP/3 mang ngữ nghĩa HTTP qua **QUIC**, thường trên UDP, với cơ chế transport và bảo mật riêng.
+HTTP/3 carries HTTP semantics over **QUIC**, typically atop UDP, with its own transport and security mechanisms.
 
-### 37.1. Một số đặc điểm chính
+### 37.1. Key Characteristics
 
-- QUIC tích hợp cơ chế bảo mật dựa trên TLS 1.3.
-- Có các stream trong kết nối QUIC.
-- Có cơ chế phục hồi mất gói và flow control.
-- HTTP/3 dùng **QPACK** cho nén header.
-- Có thể giảm ảnh hưởng **TCP-level head-of-line blocking giữa các stream** so với HTTP/2 trên TCP trong nhiều tình huống.
+- QUIC integrates security mechanisms based on TLS 1.3.
+- Multiple streams live within a QUIC connection.
+- Includes loss recovery and flow control mechanisms.
+- HTTP/3 uses **QPACK** for header compression.
+- Can reduce **TCP-level cross-stream head-of-line blocking** compared to HTTP/2 over TCP in many scenarios.
 
-### 37.2. HTTP/3 không miễn nhiễm với tắc nghẽn
+### 37.2. HTTP/3 Is Not Immune to Congestion
 
-Mất gói vẫn cần phục hồi, băng thông vẫn hữu hạn, CPU và server vẫn có giới hạn. Một stream bị thiếu dữ liệu vẫn có thể phải chờ chính dữ liệu của nó.
+Packet loss still requires recovery, bandwidth remains finite, and CPU and servers still have limits. A stream missing data may still wait for its own data.
 
-### 37.3. Không đồng nhất “UDP = không đáng tin cậy” với QUIC
+### 37.3. Do Not Equate QUIC With "Unreliable UDP"
 
-UDP nguyên thủy không cung cấp cơ chế tin cậy như TCP; QUIC xây những chức năng truyền tải đáng tin cậy và quản lý luồng ở tầng trên UDP.
+Raw UDP does not provide reliability mechanisms like TCP; QUIC builds reliable transport and stream management features on top of UDP.
 
-### 37.4. Không hứa HTTP/3 luôn nhanh hơn
+### 37.4. Never Promise HTTP/3 Is Always Faster
 
-Kết quả phụ thuộc đường mạng, RTT, packet loss, phần cứng, proxy, kết nối cũ được tái sử dụng và implementation. Phải đo theo môi trường thực.
+Results depend on network path, RTT, packet loss, hardware, proxies, reused connections, and implementation. Always measure in the real environment.
 
-## 38. Range requests và tải từng phần
+## 38. Range Requests and Partial Downloads
 
-Một client có thể muốn tải một vùng byte của tài nguyên:
+Clients request byte slices via `Range`:
 
 ~~~http
 GET /files/video.mp4 HTTP/1.1
@@ -1299,7 +1259,7 @@ Range: bytes=0-1023
 
 ~~~
 
-Nếu server hỗ trợ và range hợp lệ, phản hồi có thể là:
+Response:
 
 ~~~http
 HTTP/1.1 206 Partial Content
@@ -1307,35 +1267,32 @@ Content-Range: bytes 0-1023/5000000
 Content-Type: video/mp4
 Content-Length: 1024
 
-...1024 byte của tệp...
+...1024 bytes of the file...
 ~~~
 
-Dòng **...1024 byte của tệp...** chỉ là ký hiệu mô tả, không phải nội dung thực 1024 byte hay một thông điệp hoàn chỉnh khi sao chép nguyên văn.
+(`...1024 bytes of the file...` is a placeholder description, not literal payload bytes.)
 
-### 38.1. Có ích khi nào?
+### 38.1. Common Uses
 
-- Tải tiếp tệp bị gián đoạn.
-- Xem/seek video.
-- Đọc một phần dữ liệu lớn.
-- Truy xuất từng khối theo thiết kế ứng dụng.
+- Resuming interrupted downloads.
+- Video seeking/scrubbing.
+- Chunked large-file reads.
 
-### 38.2. 416 Range Not Satisfiable
+### 38.2. `416 Range Not Satisfiable`
 
-Nếu range không hợp lệ hoặc nằm ngoài representation theo quy tắc, server có thể trả **416** cùng metadata phù hợp.
+Invalid or out-of-bounds byte ranges trigger `416` with valid `Content-Range` metadata.
 
-### 38.3. Phiên bản tệp thay đổi
+### 38.3. Resource Updates During Resumes
 
-Resume download từ offset cũ khi tệp đã đổi có thể làm dữ liệu ghép sai. Header **If-Range**, ETag hoặc một validator phù hợp có thể giúp ứng dụng kiểm tra điều kiện tải tiếp.
+If a file changes mid-download, resuming by byte offset corrupts data—use **`If-Range`** with `ETag` to verify version consistency.
 
-### 38.4. Range không phải quyền đọc tệp
+### 38.4. Range Support Does Not Bypass Authorization
 
-Một client được phép tải 1024 byte đầu **không nhất thiết được phép tải toàn bộ tệp** nếu nghiệp vụ có chính sách giới hạn. Backend phải xác thực và xác định phạm vi tài nguyên cho từng request.
+Permitting a 1024-byte preview never implies permission to fetch the full file—enforce auth per request.
 
-## 39. Thiết kế phản hồi lỗi dễ sử dụng
+## 39. Designing Ergonomic Error Responses
 
-Một API nên có **mã trạng thái HTTP phù hợp** và nội dung lỗi có cấu trúc nhất quán.
-
-Ví dụ:
+Return accurate status codes alongside consistent structured JSON errors:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -1345,38 +1302,37 @@ Cache-Control: no-store
 {"type":"about:blank","title":"Invalid input","status":400,"detail":"limit must be between 1 and 100"}
 ~~~
 
-### 39.1. Problem Details
+### 39.1. Problem Details (`application/problem+json`)
 
-**application/problem+json** là media type dùng cho một dạng mô tả vấn đề có cấu trúc. Ứng dụng có thể thêm các thuộc tính phù hợp để client xử lý.
+Standardized RFC media type for machine-readable API error details.
 
-### 39.2. Vì sao cần error code ổn định?
+### 39.2. Use Stable Error Codes
 
-Client không nên phải phân tích một thông báo tiếng Việt/tiếng Anh tự do để biết loại lỗi. Có thể dùng **type URI**, error code hoặc những thuộc tính theo contract.
+Clients shouldn't string-match prose error sentences—expose stable machine codes or `type` URIs.
 
-### 39.3. Không trả dữ liệu quá nhạy cảm
+### 39.3. Hide Sensitive Internals
 
-Không đưa stack trace, chuỗi kết nối database, password, bearer token hoặc chi tiết nội bộ không cần thiết ra response.
+Keep stack traces, SQL strings, DB URIs, and credentials strictly out of HTTP error bodies.
 
-### 39.4. Request ID
+### 39.4. `request_id`
 
-Có thể gắn một request ID vào response/log để hỗ trợ điều tra. ID là **khóa tương quan**, không phải thông tin xác thực hay quyền truy cập.
+Include a correlation `request_id` in logs and responses for support/tracing (not an auth token).
 
-### 39.5. Cần định nghĩa cả lỗi ở gateway
+### 39.5. Expect Gateway Error Pages
 
-Một gateway có thể trả HTML hoặc lỗi riêng khi upstream không phản hồi, dù API nội bộ thường trả JSON. Client nên kiểm tra **status và Content-Type** trước khi parse JSON, kể cả khi kỳ vọng JSON.
+Reverse proxies may return HTML `502`/`504` pages when origin is down—clients must check `status` and `Content-Type` before parsing JSON.
 
-## 40. Python HTTP server mẫu: request, response và JSON
+## 40. Sample Python HTTP Server: Requests, Responses, and JSON
 
-Ví dụ dưới đây dùng thư viện chuẩn **http.server** để minh họa HTTP request handling. Nó cung cấp:
+This standard-library `http.server` demo illustrates:
+- `GET /health` returning JSON.
+- `POST /sum` adding two JSON integers.
+- 4096-byte max request body cap.
+- Accurate `Content-Type` and `Content-Length`.
+- Proper error status codes.
+- Zero session/business state stored between calls.
 
-- **GET /health** trả JSON.
-- **POST /sum** nhận hai số nguyên JSON và trả tổng.
-- Giới hạn request body tối đa 4096 byte.
-- Trả Content-Type/Content-Length nhất quán.
-- Trả lỗi có status phù hợp.
-- Không lưu session hoặc biến trạng thái nghiệp vụ giữa các request.
-
-Môi trường: **Python 3.10+** trên máy cá nhân. Server chỉ bind vào **127.0.0.1** và cố ý đóng kết nối sau phản hồi để giảm độ phức tạp ví dụ.
+Targets **Python 3.10+** locally, bound strictly to `127.0.0.1` with `Connection: close` to keep the example compact.
 
 ~~~python
 import json
@@ -1477,33 +1433,33 @@ if __name__ == "__main__":
         server.server_close()
 ~~~
 
-### 40.1. Vì sao tính stateless được minh họa?
+### 40.1. Why Does This Illustrate Statelessness?
 
-Hàm POST /sum chỉ dựa vào **a, b của request hiện tại** để tính kết quả. Không có login session, biến counter dùng chung hoặc trạng thái hội thoại bắt buộc.
+`POST /sum` depends solely on `a` and `b` inside the current request—zero shared counters, login sessions, or conversational state.
 
-### 40.2. Vì sao dùng len(raw) thay cho len(text)?
+### 40.2. Why Use `len(raw)` Instead of `len(text)`?
 
-**Content-Length** là số byte. JSON có thể có ký tự UTF-8 nhiều byte, vì vậy phải tính độ dài chuỗi bytes thực sẽ gửi.
+`Content-Length` counts UTF-8 **bytes**, not Python Unicode code points.
 
-### 40.3. Vì sao có giới hạn body?
+### 40.3. Why Enforce Body Size Limits?
 
-Nếu không giới hạn, client có thể gửi payload rất lớn, làm tốn RAM/CPU và thời gian đọc. Giới hạn 4096 byte chỉ là một bảo vệ cơ bản của demo.
+Caps prevent unbounded RAM/CPU exhaustion from huge payloads.
 
-### 40.4. Vì sao kiểm tra type(a) is int?
+### 40.4. Why Check `type(a) is int`?
 
-Trong Python, **bool là một subclass của int**; dùng isinstance(True, int) trả True. Đối với hợp đồng yêu cầu số nguyên thực sự, kiểm tra type giúp loại trường hợp JSON true/false.
+In Python, `bool` subclasses `int` (`isinstance(True, int)` is `True`). Checking `type(a) is not int` rejects JSON booleans cleanly.
 
-### 40.5. Đặc biệt lưu ý về ThreadingHTTPServer
+### 40.5. Note on `ThreadingHTTPServer`
 
-Mỗi request có thể được phục vụ bởi thread khác nhau; nếu bổ sung state mutable dùng chung, cần đồng bộ phù hợp. Demo tránh state dùng chung để giữ bài học tập trung vào HTTP.
+Each request runs on a worker thread; shared mutable state would require locks/synchronization. Keeping handlers stateless avoids shared-state bugs here.
 
-### 40.6. Giới hạn về an toàn và chuẩn giao thức
+### 40.6. Security and Protocol Limits of `http.server`
 
-**Không dùng server minh họa này như HTTP server production.** Nó chưa có TLS, authentication, quota, request timeout toàn diện, giới hạn số connection/thread, logging bảo mật, reverse proxy phù hợp, chống request smuggling và bảo vệ trước client cố ý gửi body quá chậm. Parser framing phức tạp nên được giao cho server/library được duy trì và cấu hình đúng.
+**Never use this demo HTTP server in production.** It lacks TLS, authentication, timeouts, connection/thread caps, reverse proxying, request smuggling hardening, and slowloris defenses. Use maintained ASGI/WSGI servers behind hardened reverse proxies in production.
 
-## 41. Gọi API mẫu bằng Python client
+## 41. Calling the Sample API with a Python Client
 
-Khi server ở Mục 40 đang chạy, tạo một chương trình client riêng:
+With Section 40's server running locally:
 
 ~~~python
 import json
@@ -1540,7 +1496,7 @@ call(Request(
 ))
 ~~~
 
-### 41.1. Kết quả kỳ vọng
+### 41.1. Expected Output
 
 ~~~text
 HTTP status: 200
@@ -1552,32 +1508,32 @@ Content-Type: application/json; charset=utf-8
 Body: {"sum":8}
 ~~~
 
-### 41.2. HTTPError khác URLError
+### 41.2. `HTTPError` vs. `URLError`
 
-- **HTTPError** trong urllib thường biểu diễn phản hồi HTTP status lỗi như 4xx/5xx và vẫn có thể cung cấp response body.
-- **URLError** liên quan các lỗi như không kết nối được server theo ngữ cảnh thư viện.
+- **`HTTPError`** means the server responded cleanly with a `4xx`/`5xx` HTTP status and body.
+- **`URLError`** signals transport/network failure (refused, DNS failure, timeout).
 
-Không được đồng nhất **HTTP 404** với **TCP connection refused**.
+Never equate **HTTP 404** with **TCP connection refused**.
 
-### 41.3. Kiểm tra Content-Type trong client thật
+### 41.3. Validate `Content-Type` in Real Clients
 
-Ví dụ trên in raw JSON để dễ xem. Client production nên kiểm tra status và media type rồi mới parse, đồng thời giới hạn response size và xử lý timeout, redirect, TLS phù hợp.
+Always check HTTP status, `Content-Type`, and max response size before parsing JSON, while handling timeouts, redirects, and TLS properly.
 
-### 41.4. Không tự retry POST bừa bãi
+### 41.4. Never Blindly Retry `POST`
 
-Với POST /sum stateless chỉ tính toán, retry có thể ít rủi ro nghiệp vụ; nhưng với POST /payments, cần idempotency và chính sách phục hồi rõ vì lần đầu có thể đã có side effect.
+Retrying stateless `POST /sum` is harmless; retrying `POST /payments` without an idempotency key risks double charges.
 
-## 42. Dùng curl để xem HTTP
+## 42. Inspecting HTTP with `curl`
 
-Ví dụ gọi server cục bộ:
+Calling the local server:
 
 ~~~bash
 curl -i http://127.0.0.1:8000/health
 ~~~
 
-Trong đó **-i** yêu cầu hiển thị header phản hồi cùng nội dung.
+(`-i` prints response headers ahead of the body.)
 
-Gửi JSON:
+Sending JSON:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:8000/sum \
@@ -1585,7 +1541,7 @@ curl -i -X POST http://127.0.0.1:8000/sum \
   -d '{"a":10,"b":20}'
 ~~~
 
-Ví dụ lỗi kiểu dữ liệu:
+Type-error example:
 
 ~~~bash
 curl -i -X POST http://127.0.0.1:8000/sum \
@@ -1593,29 +1549,23 @@ curl -i -X POST http://127.0.0.1:8000/sum \
   -d '{"a":true,"b":20}'
 ~~~
 
-Trường hợp cuối nên trả **422** theo quy tắc validation trong demo.
+Returns **`422`** per our validation logic.
 
-### 42.1. Quan sát response
+### 42.1. What to Inspect
 
-Kiểm tra:
+Verify status code, `Content-Type`, `Content-Length`, `Cache-Control`, and response body schema.
 
-- Status code.
-- Content-Type.
-- Content-Length.
-- Cache-Control.
-- Response body có đúng hợp đồng không?
+### 42.2. Local Unencrypted HTTP
 
-### 42.2. Đường truyền HTTP cục bộ
+Plain `http://127.0.0.1` is solely for local demos—always use HTTPS across untrusted networks.
 
-Server dùng **http://127.0.0.1**, không có TLS. Điều này chỉ phù hợp với demo cục bộ trong môi trường đáng tin. Khi triển khai qua mạng, cần HTTPS và kiểm soát quyền.
+### 42.3. Never Copy Demo Flags Directly to Production
 
-### 42.3. Không sao chép lệnh trực tiếp vào production
+Production commands must manage TLS, auth, logging hygiene, and avoid putting bearer tokens in shared shell histories.
 
-Địa chỉ cổng, dữ liệu, xác thực, TLS và chính sách log cần được thiết kế riêng. Token không nên được hardcode trong command lịch sử shell của máy dùng chung.
+## 43. Lifecycle of a Real-World HTTP Request
 
-## 43. Đường đi một HTTP request thực tế
-
-Một người dùng truy cập dashboard học tập:
+User loading an app dashboard:
 
 ~~~mermaid
 sequenceDiagram
@@ -1624,58 +1574,47 @@ sequenceDiagram
     participant P as CDN / reverse proxy
     participant A as API server
     participant DB as Database
-    B->>D: Tìm thông tin địa chỉ tên miền (nếu cần)
-    D-->>B: Kết quả phân giải
+    B->>D: Resolve domain name (if uncached)
+    D-->>B: IP address result
     B->>P: HTTPS GET /dashboard
-    P->>A: Chuyển yêu cầu nếu không phục vụ từ cache
-    A->>A: Xác thực / kiểm tra quyền
-    A->>DB: Đọc dữ liệu học tập
-    DB-->>A: Kết quả có thẩm quyền
+    P->>A: Forward request on cache miss
+    A->>A: Authenticate & authorize
+    A->>DB: Query user learning data
+    DB-->>A: Authoritative result
     A-->>P: 200 + JSON/HTML
-    P-->>B: Phản hồi HTTP
+    P-->>B: HTTP response
 ~~~
 
-### 43.1. Những điểm có thể phát sinh độ trễ
+### 43.1. Latency Contributors
 
-- DNS lookup nếu cache miss.
-- Thiết lập transport và TLS nếu chưa có connection phù hợp.
-- Hàng đợi tại proxy/server.
-- Xác thực token/session.
-- Truy vấn database.
-- Serialize nội dung JSON/HTML.
-- Truyền byte về client.
+DNS misses, TCP/TLS setup, proxy/worker queues, token validation, DB queries, JSON/HTML serialization, and wire transfer.
 
-### 43.2. Response status có thể được tạo ở nhiều tầng
+### 43.2. Status Codes Can Originate at Multiple Tiers
 
-Một 503 có thể do reverse proxy tạo khi upstream quá tải, không nhất thiết do handler API chủ động trả.
+A `503` may come from an overloaded reverse proxy rather than your API handler code.
 
-### 43.3. Stateless giúp mở rộng nhưng không miễn phí
+### 43.3. Statelessness Aids Horizontal Scaling—With Caveats
 
-Nếu mọi API worker đều có thể xác thực request và truy cập state dùng chung ở nơi phù hợp, load balancer có thể phân phối request qua nhiều worker mà không bắt buộc giữ nguyên một worker theo session.
+Stateless HTTP lets load balancers distribute requests across arbitrary API workers, while **shared session stores, databases, rate limiters, and cache invalidation** still require coordinated scaling.
 
-Tuy nhiên **session store, database, rate limiter, cache invalidation và concurrency** vẫn cần quản lý đúng.
+## 44. Timeouts, Retries, and Idempotency in APIs
 
-## 44. Timeout, retry và tính idempotent trong API
+A client sends a `POST` order request and disconnects before receiving a reply. Three possibilities exist:
+1. Server never received it.
+2. Server is still processing it.
+3. Server already committed to DB, yet the response dropped.
 
-Một client gửi POST tạo đơn hàng rồi mất kết nối trước khi nhận phản hồi. Có ít nhất ba khả năng:
+### 44.1. Timeouts Never Prove Failure
 
-1. Server chưa nhận request.
-2. Server nhận nhưng chưa xử lý xong.
-3. Server đã commit thành công nhưng phản hồi thất lạc.
+A **timeout only proves the client missed a timely reply**—never that the server rolled back or skipped execution.
 
-### 44.1. Timeout không xác nhận thao tác thất bại
+### 44.2. Retrying `GET`
 
-**Timeout là thông tin về việc client không nhận kết quả đúng hạn**, không phải bằng chứng server chưa làm gì.
+`GET` is safe/idempotent, making retries generally safe—though unbounded retry storms still overload recovering servers.
 
-### 44.2. Với GET
+### 44.3. Side-Effecting `POST` Requests
 
-GET có ngữ nghĩa safe/idempotent, nên trong nhiều tình huống client có thể retry phù hợp. Tuy nhiên retry hàng loạt vẫn tạo tải cho server và có thể gây quá tải.
-
-### 44.3. Với POST có side effect
-
-Cần idempotency key hoặc một cơ chế tương đương để server nhận biết các lần gửi lại đại diện cho **cùng một yêu cầu nghiệp vụ**.
-
-Ví dụ:
+Require an **`Idempotency-Key`** so servers recognize retries as the **exact same logical operation**:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -1686,26 +1625,25 @@ Content-Type: application/json
 {"courseId":42}
 ~~~
 
-**Idempotency-Key** ở đây là header theo hợp đồng API/hạ tầng được sử dụng; không phải cứ thêm chuỗi bất kỳ là server tự có idempotency. Cần server lưu và kiểm tra key, payload, phạm vi, thời hạn và kết quả.
+`Idempotency-Key` works only when the **server stores and enforces** key + payload scope + expiry + stored outcome atomically in the DB.
 
-### 44.4. Backoff và jitter
+### 44.4. Backoff and Jitter
 
-Nếu nhiều client retry ngay cùng một lúc, tải có thể tăng đột biến. Một chính sách retry hợp lý thường cần:
+Robust retry policies enforce:
+- Max retry count.
+- Overall request deadline.
+- Exponential backoff with random jitter.
+- Retrying only transient errors.
+- Honoring `Retry-After`.
+- Idempotency keys for state mutations.
 
-- Số lần retry tối đa.
-- Deadline tổng.
-- Exponential backoff với jitter.
-- Phân loại lỗi tạm thời/vĩnh viễn.
-- Tôn trọng Retry-After khi phù hợp.
-- Idempotency cho thao tác có tác dụng phụ.
+### 44.5. Retries Do Not Replace Database Transactions
 
-### 44.5. Retry không thay thế transaction
+DB transactions protect authoritative storage consistency; idempotency prevents **duplicate business execution** across client retries.
 
-Một transaction database bảo vệ tính nhất quán của dữ liệu ở nơi có thẩm quyền. Idempotency bảo vệ trước việc **thực hiện lặp lại yêu cầu nghiệp vụ**. Hai cơ chế giải quyết những vấn đề khác nhau.
+## 45. Pagination, Filtering, and Resource Caps
 
-## 45. Pagination, filtering và giới hạn tài nguyên
-
-Một API danh sách có thể hỗ trợ:
+Collection endpoints support bounded pages:
 
 ~~~http
 GET /api/courses?page=2&limit=20 HTTP/1.1
@@ -1714,179 +1652,166 @@ Accept: application/json
 
 ~~~
 
-### 45.1. Vì sao cần giới hạn?
+### 45.1. Why Cap Result Sizes?
 
-Nếu client được yêu cầu trả **toàn bộ 10 triệu khóa học**, server có thể cấp phát nhiều RAM, thực hiện query tốn kém và tạo response rất lớn.
+Returning 10 million rows at once exhausts DB I/O, server RAM, and network bandwidth.
 
-### 45.2. Server nên validate
+### 45.2. Always Validate Server-Side
 
-- **page** phải có miền giá trị phù hợp.
-- **limit** có giá trị mặc định và mức tối đa.
-- **sort** chỉ dùng những trường được phép.
-- **filter** được parse và dùng trong truy vấn có tham số.
-- Query cần có chỉ mục/phương án thực thi phù hợp nếu dữ liệu lớn.
+- Bound `page` ranges.
+- Enforce defaults and hard max caps on `limit`.
+- Allowlist valid `sort` columns.
+- Parameterize SQL filters strictly (never concatenate raw strings).
+- Back queries with appropriate database indexes.
 
-### 45.3. Cursor pagination
+### 45.3. Cursor Pagination
 
-Đối với tập dữ liệu thay đổi thường xuyên hoặc rất lớn, **cursor-based pagination** có thể tránh một số vấn đề về hiệu năng và trùng/bỏ item của offset pagination, nhưng cần thiết kế thứ tự ổn định và bảo vệ cursor khỏi sửa đổi tùy tiện.
+For large or rapidly changing feeds, **cursor-based pagination** avoids deep-`OFFSET` performance cliffs and skipped/duplicated items, requiring deterministic ordering and opaque/signed cursors.
 
-### 45.4. Query không thay server-side validation
+### 45.4. UI Dropdowns Are Not Security
 
-Client sửa URL hoàn toàn dễ dàng. Server không được tin giới hạn chỉ vì UI chọn limit tối đa 20.
+Clients edit `?limit=1000000` trivially—enforce limits strictly on the server.
 
-## 46. Quan sát và gỡ lỗi HTTP
+## 46. Observing and Debugging HTTP Services
 
-Một yêu cầu chậm có thể do mạng, proxy, ứng dụng hoặc database. Nên phân chia thời gian theo giai đoạn.
-
-| Chỉ số | Câu hỏi cần trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| **Request rate** | Có bao nhiêu yêu cầu mỗi giây? |
-| **Status distribution** | Tỷ lệ 2xx, 4xx, 5xx thế nào? |
-| **p50/p95/p99 latency** | Phần đuôi độ trễ có tăng không? |
-| **Ingress queue time** | Request chờ worker bao lâu? |
-| **DB query time** | Database có là nút thắt? |
-| **Connection pool wait** | Có phải chờ kết nối? |
-| **Response size** | Dữ liệu trả quá lớn? |
-| **Cache hit ratio** | Bao nhiêu yêu cầu được phục vụ từ cache? |
-| **Timeout/retry rate** | Có retry storm hay downstream lỗi? |
-| **In-flight requests** | Có vượt giới hạn concurrency? |
-| **TLS/transport errors** | Kết nối bị lỗi ở tầng nào? |
+| **Request rate** | Requests/sec hitting each tier? |
+| **Status distribution** | Breakdown of `2xx`, `4xx`, `5xx`? |
+| **P50/P95/P99 latency** | Are tail delays climbing? |
+| **Ingress queue time** | Waiting before workers start? |
+| **DB query time** | Is the database bottlenecking? |
+| **Connection pool wait** | Starving for DB/upstream connections? |
+| **Response size** | Oversized payloads? |
+| **Cache hit ratio** | Share answered by caches? |
+| **Timeout/retry rate** | Retry storms or downstream stalls? |
+| **In-flight requests** | Approaching concurrency caps? |
+| **TLS/transport errors** | Where do connections fail? |
 
-### 46.1. Request ID và trace
+### 46.1. `request_id` and Distributed Tracing
 
-Một request ID giúp liên kết log ở proxy và API. Trong hệ thống phân tán, tracing còn có thể dùng **trace context** để ghép các span qua nhiều service.
+Propagate a `request_id` / trace context across proxies, APIs, and logs to tie timelines together cleanly.
 
-### 46.2. Không ghi dữ liệu nhạy cảm để debug
+### 46.2. Keep Secrets Out of Logs
 
-Nên che hoặc loại bỏ token, cookie, thông tin cá nhân và mật khẩu trong log. Việc dễ gỡ lỗi không phải lý do cho phép rò credentials.
+Scrub bearer tokens, cookies, passwords, and PII from debug logs.
 
-### 46.3. Đừng lấy số liệu client làm toàn bộ sự thật
+### 46.3. Never Trust Client Metrics Alone
 
-Client thấy 504, nhưng server phía sau có thể vẫn xử lý xong sau deadline. Phải đối chiếu log/trace theo request ID, timestamp và trạng thái nghiệp vụ có thẩm quyền.
+A client seeing `504` doesn't reveal whether the backend finished committing 200 ms after the proxy timed out—correlate server logs and DB state by `request_id`.
 
-### 46.4. Không đo một lần rồi kết luận
+### 46.4. Compare Apples to Apples
 
-Cache nóng/lạnh, kết nối tái sử dụng, HTTP version, TLS và tải đồng thời ảnh hưởng latency. So sánh hiệu năng cần cùng workload và cùng điều kiện.
+Warm vs. cold caches, connection reuse, HTTP version, TLS, and concurrent load shift latencies—keep benchmark conditions consistent.
 
-## 47. Checklist bảo mật HTTP API
+## 47. HTTP API Security Checklist
 
-Các tầng bảo vệ quan trọng:
+1. **HTTPS/TLS** across untrusted networks.
+2. Clear **authentication** on protected endpoints.
+3. Object-level **authorization** on every resource/action.
+4. Strict **input validation** on paths, queries, headers, and bodies.
+5. Hard **body size and timeout limits**.
+6. **Rate limiting and backpressure**.
+7. Proper **cookie flags** (`Secure`, `HttpOnly`, `SameSite`).
+8. **CSRF defenses** wherever cookies carry ambient auth.
+9. Accurate **CORS** rules (never mistaking CORS for server auth).
+10. Contextual **output escaping and CSP** against XSS.
+11. **Zero secrets in logs/URLs**.
+12. **Safe redirects** stripping credentials cross-origin.
+13. Careful **`Cache-Control`** avoiding shared-cache leaks of private data.
+14. **Idempotency keys and ACID transactions** on mutations.
+15. **Patched HTTP parsers/proxies** guarding against request smuggling.
 
-1. **HTTPS/TLS** cho kết nối qua mạng phù hợp.
-2. **Authentication** rõ ràng cho endpoint cần danh tính.
-3. **Authorization** kiểm tra người dùng đối với từng tài nguyên/hành động.
-4. **Input validation** cho path, query, headers và JSON body.
-5. **Body size/time limits** để tránh cấp phát hoặc chờ vô hạn.
-6. **Rate limiting và backpressure** phù hợp với tài nguyên.
-7. **Cookie attributes** Secure, HttpOnly, SameSite theo mô hình đăng nhập.
-8. **CSRF protection** cho các hành động dùng ambient credentials khi cần.
-9. **CORS** đúng origin/method/header, không thay server-side authorization.
-10. **Output encoding và CSP** để giảm rủi ro XSS.
-11. **Không log credentials**, reset token hay dữ liệu nhạy cảm.
-12. **Safe redirect** tránh chuyển secrets sang đích không đáng tin.
-13. **Cache-Control** phù hợp, không để shared cache lộ dữ liệu cá nhân.
-14. **Idempotency và transaction** cho yêu cầu ghi có thể được retry.
-15. **Cập nhật HTTP parser/proxy/framework** nhằm tránh lỗi framing và request smuggling.
+### 47.1. HTTP `200` Does Not Prove Security
 
-### 47.1. Một mã 200 không chứng minh an toàn
+An API can return `200 OK` with unauthorized records if object checks are missing.
 
-Có thể trả 200 cho dữ liệu mà requester không được quyền xem. Phân quyền và tính đúng nghiệp vụ mới quyết định an toàn.
+### 47.2. AuthN Is Not Object AuthZ
 
-### 47.2. Authentication không thay kiểm tra object
+User A holding a valid login token must still get `403`/`404` when requesting `/api/users/B/results`.
 
-Trong ứng dụng khóa học, user A có token hợp lệ không được tự đọc **/api/users/B/results** nếu không có quan hệ quyền thích hợp.
+### 47.3. "Internal Only" APIs Still Need Controls
 
-### 47.3. “Chỉ nội bộ” vẫn cần giới hạn
+Compromised workers or misrouted calls traverse internal networks—enforce service auth, validation, and resource limits internally too.
 
-API nội bộ có thể bị gọi lỗi bởi worker hoặc service khác, và mạng nội bộ không mặc định an toàn tuyệt đối. Cần xác thực liên service, kiểm tra input và giới hạn tài nguyên.
+## 48. Case Study: Learning Platform HTTP Design
 
-## 48. Case study: nền tảng học tập dùng HTTP
+Requirements: login, public course catalog, enrolled lessons, enrollments, assignment grading, PDF certificates.
 
-Giả sử một nền tảng có những nhu cầu:
-
-- Người học đăng nhập.
-- Xem danh sách khóa học.
-- Xem nội dung bài học.
-- Ghi danh khóa học.
-- Nộp bài và chờ chấm.
-- Tải PDF chứng nhận.
-
-Một cách tổ chức API:
-
-| Tác vụ | Method và path ví dụ | Điểm cần chú ý |
+| Task | Example Method & Path | Key Design Notes |
 | --- | --- | --- |
-| Đăng nhập | POST /api/login | Xác thực, session/token, cookie an toàn |
-| Xem danh sách | GET /api/courses?page=1&limit=20 | Pagination, cache, giới hạn |
-| Xem bài học | GET /api/lessons/42 | Authorization theo quyền truy cập, ETag |
-| Ghi danh | POST /api/enrollments | Transaction, chống trùng, idempotency |
-| Xem ghi danh | GET /api/me/enrollments | Session/token và dữ liệu cá nhân |
-| Nộp bài | POST /api/submissions | Validate size/type, lưu bền vững |
-| Xem trạng thái chấm | GET /api/jobs/123 | 202/job state, polling có giới hạn |
-| Cập nhật cài đặt | PUT /api/me/preferences | If-Match/version khi cần chống ghi đè |
-| Xóa phiên | DELETE /api/sessions/current | Revoke session, response phù hợp |
-| Tải chứng nhận | GET /api/certificates/55.pdf | Authorization, Content-Type, Range nếu hỗ trợ |
+| Sign in | `POST /api/login` | Auth, `Secure`/`HttpOnly`/`SameSite` cookie or token |
+| Course catalog | `GET /api/courses?page=1&limit=20` | Pagination, bounded public caching |
+| View lesson | `GET /api/lessons/42` | Enrollment authZ check, `ETag`, `private` cache |
+| Enroll | `POST /api/enrollments` | DB transaction, unique constraint, `Idempotency-Key` |
+| My enrollments | `GET /api/me/enrollments` | Auth + `private`/`no-store` |
+| Submit code | `POST /api/submissions` | Size/type caps, durable storage |
+| Grading status | `GET /api/jobs/123` | Paired with `202 Accepted`, bounded polling |
+| Save settings | `PUT /api/me/preferences` | `If-Match`/version against lost updates |
+| Logout | `DELETE /api/sessions/current` | Revoke server session cleanly |
+| Certificate | `GET /api/certificates/55.pdf` | AuthZ check, `Content-Type`, optional `Range` |
 
-### 48.1. Người học đăng nhập: HTTP vẫn stateless
+### 48.1. Logged-In Flows Keep HTTP Stateless
 
-Browser nhận session cookie từ POST /api/login. Mỗi request tiếp theo tự gửi cookie theo chính sách; API xác thực và tra session khi cần. **State thuộc ứng dụng**, không phải một phiên giao thức HTTP bắt buộc.
+Browser sends `Cookie` automatically; server validates session per request—state lives in the application/DB, not inside HTTP itself.
 
-### 48.2. Cache nội dung công khai
+### 48.2. Public vs. Private Caching
 
-Danh sách khóa học công khai có thể được cache theo chính sách, giảm truy vấn DB. Nội dung bài học riêng cho người đăng ký phải xét **authorization và private/shared cache** để tránh lộ dữ liệu.
+Public catalogs scale nicely in CDN caches; private lessons and grades require `private`/`no-store` plus strict authorization checks.
 
-### 48.3. Ghi danh: POST và transaction
+### 48.3. Enrollments: `POST` + Transactions + Idempotency
 
-Client gửi POST /api/enrollments. Nếu mạng mất sau commit, client có thể retry. Backend cần unique constraint, transaction và cơ chế idempotency để không ghi danh/thu tiền trùng.
+Guard against lost replies using DB unique constraints, transactions, and idempotency keys.
 
-### 48.4. Chấm bài bất đồng bộ
+### 48.4. Async Grading
 
-POST /api/submissions có thể trả **202 Accepted** và đường GET /api/jobs/123. Server sử dụng queue/worker nền để chấm; API cần giới hạn payload, backlog và retry. **HTTP 202 không đồng nghĩa job đã xử lý xong**.
+Return `202 Accepted` with `Location: /api/jobs/123`, queuing work cleanly with bounded backlogs—never assume `202` means grading finished.
 
-### 48.5. Tải chứng nhận
+### 48.5. Private Certificates
 
-Nếu chứng nhận riêng tư, không được chỉ dựa vào URL khó đoán. Phải xác thực/ủy quyền, chọn Cache-Control phù hợp và cân nhắc Range nếu tải tệp lớn.
+Never rely on "unguessable URLs" alone—enforce authZ, proper `Cache-Control`, and optional `Range` support.
 
-### 48.6. Mở rộng nhiều server
+### 48.6. Horizontal Scaling
 
-Request stateless ở cấp HTTP giúp load balancer phân phối qua nhiều API instances; session store/database và cache nhất quán vẫn cần thiết kế phục vụ nhiều instance.
+Stateless HTTP workers scale behind load balancers easily while sharing consistent session stores, DBs, and caches.
 
-## 49. Những hiểu nhầm phổ biến
+## 49. Common Misconceptions
 
-| Hiểu nhầm | Vì sao không đúng? | Cách hiểu chính xác |
+| Misconception | Why It Is Wrong | Accurate Understanding |
 | --- | --- | --- |
-| “HTTP = TCP” | HTTP là ngữ nghĩa ứng dụng | HTTP có thể đi qua những transport khác nhau |
-| “HTTP luôn truyền text request line” | HTTP/2/3 có binary framing | Phân biệt phiên bản wire protocol |
-| “HTTPS làm server không biết dữ liệu” | TLS bảo vệ đoạn kết nối | Endpoint giải mã và xử lý nội dung |
-| “Stateless nghĩa server không có database” | Stateless mô tả giao thức, không cấm lưu tài nguyên | Ứng dụng có thể lưu state |
-| “Cookie khiến HTTP có trạng thái bắt buộc” | Cookie là metadata của request | Ứng dụng tự xây session |
-| “Cùng TCP connection = cùng người dùng” | Connection và session khác tầng | Xác thực từng request cần bảo vệ |
-| “Một GET có thể xóa tài khoản vì dễ làm” | GET có ngữ nghĩa safe | Dùng method phù hợp với tác dụng phụ |
-| “POST luôn tạo mới” | POST có ngữ nghĩa rộng | Hợp đồng tài nguyên xác định |
-| “PUT và PATCH giống nhau” | Thay thế và sửa một phần khác | Xem representation/patch format |
-| “Idempotent nghĩa status luôn như nhau” | Hiệu ứng và response khác | DELETE lần sau có thể trả 404 |
-| “401 nghĩa có quyền nhưng server từ chối” | 401 thường gắn yêu cầu xác thực | Phân biệt với 403 |
-| “204 có body JSON” | 204 không truyền content | Client không parse body |
-| “304 là lỗi” | Xác thực cache chưa đổi | Sử dụng representation đã cache |
-| “no-cache cấm lưu” | Chỉ yêu cầu validation khi dùng | Phân biệt no-store |
-| “ETag luôn là hash nội dung” | Validator opaque do server xác định | Không giải đoán cấu trúc ETag |
-| “CORS là authorization” | Browser enforcement và backend permission khác | Vẫn kiểm tra quyền ở server |
-| “HttpOnly chống CSRF” | Cookie vẫn có thể được browser gửi | Cần CSRF defense |
-| “Token hợp lệ = được đọc mọi bản ghi” | Xác thực khác phân quyền | Kiểm tra quyền trên từng object |
-| “HTTP/2 multiplexing nghĩa không bao giờ chờ” | TCP packet loss vẫn có tác động | Đo theo transport/network |
-| “HTTP/3 luôn nhanh hơn” | Tùy RTT, loss, implementation | Benchmark workload |
-| “Timeout nghĩa chưa ghi DB” | Server có thể đã commit | Dùng idempotency và truy vấn trạng thái |
-| “Thêm Content-Length làm request an toàn” | Cần giới hạn, parse, timeout | Dùng framework/parser chuẩn |
-| “Response 200 luôn là dữ liệu đúng” | Status không thay nghiệp vụ | Validate schema và phân quyền |
+| "HTTP = TCP" | HTTP is application semantics | Runs on TCP or QUIC/UDP |
+| "HTTP always sends plain text lines" | HTTP/2/3 use binary framing | Wire encoding depends on version |
+| "HTTPS hides payload from the server" | TLS secures transit leg | Server decrypts and processes requests |
+| "Stateless means no database" | Protocol statelessness allows app storage | Apps store DB/session state explicitly |
+| "Cookies make HTTP stateful" | Cookies are per-request headers | App builds sessions atop stateless HTTP |
+| "Same TCP socket = same user" | Connection ≠ app session | Authenticate per protected request |
+| "Use `GET` to delete accounts" | `GET` is safe/read-only | Use `POST`/`DELETE` for mutations |
+| "`POST` always creates resources" | `POST` runs arbitrary processing | Defined by resource contract |
+| "`PUT` and `PATCH` are identical" | Full replacement vs. partial delta | Check representation vs. patch semantics |
+| "Idempotent means identical HTTP status" | State matches; status may differ | Repeat `DELETE` can return `204` then `404` |
+| "`401` means forbidden despite auth" | `401` signals missing/bad auth | `403` means forbidden |
+| "`204` carries a JSON body" | `204` has zero body | Never parse JSON from `204` |
+| "`304` is an error" | Conditional cache hit | Reuse cached copy |
+| "`no-cache` forbids saving copies" | Forces revalidation first | Use `no-store` to prohibit storage |
+| "`ETag` is always a file hash" | Opaque server validator | Never assume internal ETag syntax |
+| "CORS replaces backend auth" | Browser read-access policy only | Non-browser clients ignore CORS |
+| "`HttpOnly` stops CSRF" | Browser still attaches cookies cross-site | Use CSRF tokens + `SameSite` |
+| "Valid token = access any record" | AuthN ≠ AuthZ | Check object ownership per request |
+| "HTTP/2 multiplexing never stalls" | Shares one TCP stream | Packet loss blocks streams on TCP |
+| "HTTP/3 is always faster" | Path, loss, CPU, stack dependent | Benchmark real workloads |
+| "Timeout means DB didn't commit" | Reply may drop post-commit | Enforce idempotency & status checks |
+| "Adding `Content-Length` secures framing" | Smuggling/timeouts require hardened parsers | Use vetted HTTP frameworks/proxies |
+| "`200` proves data is valid & safe" | Status alone checks nothing | Validate schemas and permissions |
 
-## 50. Bài tập vận dụng
+## 50. Practice Exercises
 
-### Bài 1 — Phân biệt tầng giao thức
+### Exercise 1 — Protocol Layers
 
-HTTP, TCP, TLS, DNS và IP thực hiện những vai trò gì? HTTP/3 khác HTTP/1.1 về transport ở điểm nào?
+What roles do HTTP, TCP, TLS, DNS, and IP each serve? How does HTTP/3 differ in transport from HTTP/1.1?
 
-### Bài 2 — Đọc request
+### Exercise 2 — Reading a Request
 
-Cho:
+Given:
 
 ~~~http
 GET /api/courses?page=3&limit=5 HTTP/1.1
@@ -1895,11 +1820,11 @@ Accept: application/json
 
 ~~~
 
-Hãy xác định method, target, Host, kiểu phản hồi client mong muốn và hai query parameters.
+Identify method, target, `Host`, desired response format, and two query parameters.
 
-### Bài 3 — Đọc response
+### Exercise 3 — Reading a Response
 
-Cho phản hồi:
+Given:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -1909,173 +1834,167 @@ Content-Length: 5
 Hello
 ~~~
 
-Mã trạng thái có ý nghĩa gì? Vì sao Content-Length bằng 5?
+What does the status code mean, and why is `Content-Length` 5?
 
-### Bài 4 — Fragment
+### Exercise 4 — Fragments
 
-Browser mở URL https://learning.example/lessons/42#quiz. Phần **#quiz** có được gửi trong HTTP request target thông thường không?
+A browser opens `https://learning.example/lessons/42#quiz`. Is **`#quiz`** sent in the HTTP request target?
 
-### Bài 5 — Safe và idempotent
+### Exercise 5 — Safe vs. Idempotent
 
-Giải thích vì sao GET được xem là safe và PUT là idempotent theo ngữ nghĩa; tại sao hai thuộc tính không giống nhau?
+Explain why `GET` is safe and `PUT` is idempotent semantically, and why the two properties differ.
 
-### Bài 6 — DELETE hai lần
+### Exercise 6 — Double `DELETE`
 
-Client gửi DELETE /api/sessions/7 hai lần. Lần đầu trả 204, lần hai 404. Điều đó có nhất thiết vi phạm idempotency không?
+Client sends `DELETE /api/sessions/7` twice: first returns `204`, second returns `404`. Does that violate idempotency?
 
-### Bài 7 — 201 so với 202
+### Exercise 7 — `201` vs. `202`
 
-Khi tạo enrollment đã thành công và có ID, nên cân nhắc mã nào? Khi một job chỉ được xếp hàng chấm chưa hoàn tất, nên cân nhắc mã nào?
+Which status fits a newly created enrollment with an ID? Which fits a grading job queued for background execution?
 
-### Bài 8 — 401, 403 và 404
+### Exercise 8 — `401`, `403`, and `404`
 
-Một request không có token; một request có token nhưng không đủ quyền; một request truy cập tài nguyên không tồn tại. Hãy chọn status phù hợp theo chính sách API điển hình.
+Pick standard API codes for: missing token; valid token lacking permission; non-existent resource.
 
-### Bài 9 — Content-Type và Accept
+### Exercise 9 — `Content-Type` and `Accept`
 
-Client gửi JSON nhưng chỉ chấp nhận phản hồi PDF. Content-Type và Accept diễn đạt những điều gì? Khi server không hỗ trợ media type của request, mã nào thường phù hợp?
+Client sends JSON and only accepts PDF back. What do `Content-Type` and `Accept` specify? What status fits if the server rejects JSON requests?
 
-### Bài 10 — UTF-8 và Content-Length
+### Exercise 10 — UTF-8 and `Content-Length`
 
-Một response có body gồm hai ký tự Unicode không phải ASCII, mỗi ký tự được mã UTF-8 thành ba byte. Content-Length theo mô hình bytes là bao nhiêu?
+A response body holds two non-ASCII Unicode characters encoding to 3 UTF-8 bytes each. What is `Content-Length`?
 
-### Bài 11 — Stateless nhưng đăng nhập
+### Exercise 11 — Stateless Yet Logged In
 
-Giải thích làm thế nào một website lưu phiên đăng nhập qua cookie mà vẫn sử dụng giao thức HTTP stateless.
+Explain how websites preserve user logins with cookies while HTTP remains stateless.
 
-### Bài 12 — Cookie security
+### Exercise 12 — Cookie Security
 
-Nêu công dụng của Secure, HttpOnly và SameSite. Vì sao HttpOnly không tự chống CSRF?
+State the purpose of `Secure`, `HttpOnly`, and `SameSite`. Why does `HttpOnly` not block CSRF on its own?
 
-### Bài 13 — Cache-Control
+### Exercise 13 — `Cache-Control`
 
-Phân biệt **no-cache**, **no-store** và **private**. Với dữ liệu điểm thi cá nhân, cần cân nhắc chính sách nào và vì sao?
+Distinguish `no-cache`, `no-store`, and `private`. Which policies suit personal exam scores and why?
 
-### Bài 14 — Conditional GET
+### Exercise 14 — Conditional `GET`
 
-Client có representation ETag "v5" và gửi If-None-Match: "v5". Nếu tài nguyên chưa đổi, server có thể trả mã nào và client lấy nội dung ở đâu?
+Client caches `ETag: "v5"` and sends `If-None-Match: "v5"`. If unchanged, which status returns and where does the client read the content?
 
-### Bài 15 — Lost update và If-Match
+### Exercise 15 — Lost Updates and `If-Match`
 
-Hai người cùng chỉnh hồ sơ version v1. B lưu thành v2 trước, A gửi PUT với If-Match: "v1". Server nên xử lý gì nếu muốn chống ghi đè?
+Two users edit profile `v1`. B saves `v2` first; A sends `PUT` with `If-Match: "v1"`. How should the server respond?
 
-### Bài 16 — CORS
+### Exercise 16 — CORS
 
-Một script chạy từ https://app.example gọi https://api.example. Tại sao đây là cross-origin? Có thể chỉ cấu hình Access-Control-Allow-Origin mà bỏ kiểm tra quyền ở API không?
+Script at `https://app.example` calls `https://api.example`. Why is this cross-origin? Can setting `Access-Control-Allow-Origin` replace backend authorization?
 
-### Bài 17 — HTTP/2 và HTTP/3
+### Exercise 17 — HTTP/2 and HTTP/3
 
-Nêu hai đặc điểm của HTTP/2 và một điểm khác biệt cốt lõi của HTTP/3 về transport.
+Name two features of HTTP/2 and the core transport difference in HTTP/3.
 
-### Bài 18 — Retry POST
+### Exercise 18 — Retrying `POST`
 
-Client POST tạo đơn hàng, server đã commit nhưng response mất. Client tự gửi lại. Rủi ro gì và cần cơ chế gì?
+Client `POST`s an order, server commits, reply drops, and client retries. What is the risk and required safeguard?
 
-### Bài 19 — Bảo vệ server mẫu
+### Exercise 19 — Hardening the Sample Server
 
-Trong Python server của bài, vì sao cần giới hạn body, đếm byte Content-Length và từ chối JSON có bool khi yêu cầu integer? Nêu ít nhất hai biện pháp còn thiếu để dùng production.
+In Section 40's Python server, why cap body size, count `Content-Length` in bytes, and reject booleans for integer inputs? Name two missing production controls.
 
-### Bài 20 — Thiết kế nền tảng học tập
+### Exercise 20 — Designing a Learning Platform API
 
-Một nền tảng có danh sách khóa học công khai, kết quả học tập cá nhân, ghi danh có thanh toán và job chấm bài chạy nền. Đề xuất method/status, cache, authentication và cơ chế chống trùng cho từng trường hợp.
+Design methods/statuses, caching, auth, and deduplication for: public course list, personal grades, paid enrollment, and background grading jobs.
 
-## 51. Gợi ý lời giải
+## 51. Suggested Solutions
 
-**Bài 1.** HTTP định nghĩa trao đổi request/response ở tầng ứng dụng; TCP cung cấp luồng byte tin cậy; TLS bảo vệ kết nối; DNS hỗ trợ ánh xạ tên miền; IP định địa chỉ/định tuyến gói. HTTP/1.1 thường chạy trên TCP, HTTP/3 qua QUIC trên UDP.
+**Exercise 1.** HTTP handles app semantics; TCP gives reliable ordered byte streams; TLS encrypts/authenticates links; DNS maps domain names to IPs; IP handles addressing/routing. HTTP/1.1 runs on TCP; HTTP/3 runs on QUIC over UDP.
 
-**Bài 2.** Method **GET**; target **/api/courses?page=3&limit=5**; Host **learning.example**; Accept **application/json**; page=3 và limit=5 là những tham số query theo API.
+**Exercise 2.** Method `GET`; target `/api/courses?page=3&limit=5`; `Host: learning.example`; `Accept: application/json`; query params `page=3` and `limit=5`.
 
-**Bài 3.** **200 OK** nghĩa request thành công. Body **Hello** gồm 5 ký tự ASCII, mỗi ký tự một byte, nên độ dài là 5 byte.
+**Exercise 3.** `200 OK` means request succeeded. `Hello` is 5 ASCII characters = 5 bytes.
 
-**Bài 4.** Không. Fragment **#quiz** được xử lý ở phía client/ngữ nghĩa URI, không được gửi trong HTTP request target thông thường.
+**Exercise 4.** No—fragments are handled locally on the client and omitted from HTTP request targets.
 
-**Bài 5.** GET không yêu cầu tác dụng phụ thay đổi trạng thái có ý nghĩa; PUT gửi trạng thái mong muốn để lặp cùng request có cùng hiệu ứng dự kiến, nhưng PUT có thể thay đổi tài nguyên nên không safe. Safe và idempotent có hai định nghĩa khác nhau.
+**Exercise 5.** `GET` requests no meaningful state mutation (`safe`); `PUT` writes full target state so repeats leave identical final state (`idempotent`), yet mutates state (`not safe`).
 
-**Bài 6.** Không nhất thiết. Trạng thái tài nguyên sau khi DELETE một hay nhiều lần có thể giống nhau; status trả về khác không tự làm hiệu ứng của DELETE mất idempotency.
+**Exercise 6.** No violation—the session stays deleted afterward regardless of differing status codes (`204` vs. `404`).
 
-**Bài 7.** Enrollment đã tạo có thể trả **201 Created** và Location. Job mới được chấp nhận, chưa hoàn tất, có thể trả **202 Accepted** cùng ID/URI theo dõi.
+**Exercise 7.** Created enrollment: `201 Created` + `Location`. Queued background job: `202 Accepted` + status URI.
 
-**Bài 8.** Không có token hợp lệ: thường **401**; có danh tính nhưng không đủ quyền: **403**; không tìm thấy: **404**. API có thể dùng 404 để không tiết lộ sự tồn tại tài nguyên theo chính sách bảo mật.
+**Exercise 8.** Missing/bad token: `401`; insufficient permission: `403`; missing resource: `404` (also used to hide existence).
 
-**Bài 9.** Content-Type mô tả request body là JSON; Accept nói client mong muốn nhận PDF. Khi server không hỗ trợ request media type, thường là **415 Unsupported Media Type**.
+**Exercise 9.** `Content-Type: application/json` describes sent body; `Accept: application/pdf` requests PDF response. Rejecting unsupported request media type returns `415 Unsupported Media Type`.
 
-**Bài 10.** Hai ký tự, mỗi ký tự ba byte UTF-8 → **6 byte**. Content-Length không phải số code points.
+**Exercise 10.** Two 3-byte UTF-8 chars -> **`6` bytes** (`Content-Length: 6`).
 
-**Bài 11.** Server trả Set-Cookie session ID; browser gửi Cookie trong request sau. Server tra session state theo ID và xử lý. HTTP không bắt buộc lưu chuỗi phiên, ứng dụng chủ động quản lý state.
+**Exercise 11.** Server issues opaque `Set-Cookie: session_id=...`; browser sends `Cookie` on subsequent requests; server resolves app session from store without HTTP protocol memory.
 
-**Bài 12.** Secure hạn chế gửi qua kênh không bảo vệ theo quy tắc; HttpOnly hạn chế JavaScript đọc cookie; SameSite ảnh hưởng việc gửi cookie cross-site. Browser vẫn có thể tự gửi HttpOnly cookie, nên vẫn cần chính sách CSRF cho hành động phù hợp.
+**Exercise 12.** `Secure` restricts to HTTPS; `HttpOnly` blocks JS reads; `SameSite` curbs cross-site attachment. Browsers still attach `HttpOnly` cookies on cross-site requests, so CSRF tokens/checks remain needed.
 
-**Bài 13.** no-cache có thể cho lưu nhưng yêu cầu validation trước khi tái sử dụng; no-store chỉ thị không lưu; private giới hạn việc dùng bởi shared cache. Dữ liệu điểm cá nhân cần xác thực/ủy quyền, thường dùng private hoặc no-store theo yêu cầu bảo mật, tránh shared cache rò dữ liệu.
+**Exercise 13.** `no-cache` caches only with mandatory revalidation; `no-store` forbids caching; `private` forbids shared CDN caches. Personal scores require authZ plus `private` or `no-store` to prevent shared-cache leaks.
 
-**Bài 14.** Có thể trả **304 Not Modified**. Client/cache sử dụng bản representation đã lưu và cập nhật metadata theo quy tắc.
+**Exercise 14.** `304 Not Modified` with empty body; client reuses its locally cached representation.
 
-**Bài 15.** Nếu strong precondition If-Match không khớp ETag mới, trả **412 Precondition Failed**; server không ghi đè. Cần đánh giá điều kiện và cập nhật nguyên tử ở nguồn dữ liệu có thẩm quyền.
+**Exercise 15.** Evaluate `If-Match` atomically in DB transaction, reject stale `"v1"` with **`412 Precondition Failed`**, preserving `v2`.
 
-**Bài 16.** Host khác, nên origin khác. CORS chỉ là cơ chế browser quyết định cho script truy cập cross-origin response; API vẫn phải xác thực và kiểm tra quyền trên từng tài nguyên.
+**Exercise 16.** Hosts differ -> distinct origins. CORS only gates browser script access; backends must always enforce authentication and authorization directly.
 
-**Bài 17.** HTTP/2 có binary framing, multiplexing và HPACK. HTTP/3 chạy trên QUIC thay vì TCP, có các QUIC streams và QPACK; nó có đặc điểm phục hồi mất gói khác.
+**Exercise 17.** HTTP/2 adds binary framing, stream multiplexing, and HPACK. HTTP/3 runs on QUIC (UDP) with independent streams and QPACK instead of a single TCP stream.
 
-**Bài 18.** Có thể tạo hai đơn hàng hoặc thu tiền trùng. Dùng **idempotency key** được server thực thi, transaction và đường truy vấn kết quả để xử lý retry an toàn.
+**Exercise 18.** Risk: double orders/charges. Add DB transactions, unique constraints, server-enforced **`Idempotency-Key`**, and status endpoints.
 
-**Bài 19.** Giới hạn body bảo vệ tài nguyên; Content-Length cần tính byte UTF-8; bool trong Python là subclass của int nên dùng type check để giữ schema integer. Production cần HTTPS/auth, timeout, connection/rate limits, framework/server được duy trì, chính sách log và kiểm soát lỗi.
+**Exercise 19.** Size caps prevent OOM; `Content-Length` counts UTF-8 bytes; rejecting `bool` prevents `True` passing `isinstance(..., int)`. Missing for production: HTTPS/auth, total timeouts, connection/rate limits, hardened ASGI/reverse proxy, audit logging.
 
-**Bài 20.** Danh sách công khai: GET + 200, cache có hạn, pagination. Kết quả cá nhân: GET + 200 hoặc 403/404 theo quyền, dùng cookie/token và cache private/no-store. Ghi danh/thanh toán: POST, trả 201 hoặc mã lỗi phù hợp, transaction + unique constraints + idempotency key. Chấm bài: POST nhận job trả 202 + Location, GET trạng thái job và quản lý queue/retry; xác thực và kiểm soát backlog.
+**Exercise 20.** Public list: `GET` `200`, bounded cache, pagination. Personal grades: `GET` `200`/`403`/`404`, auth + `private`/`no-store`. Paid enrollment: `POST`, transaction + unique constraints + `Idempotency-Key`, `201`. Grading jobs: `POST` -> `202` + `Location`, polled via `GET /api/jobs/{id}` with rate/queue limits.
 
-## 52. Checklist tự đánh giá
+## 52. Self-Assessment Checklist
 
-### Giao thức và thông điệp
+### Protocol & Messages
+- [ ] Distinguish HTTP, TCP, QUIC, TLS, IP, and DNS?
+- [ ] Read HTTP/1.1 method, target, headers, and body?
+- [ ] Know HTTP/2/3 use binary framing rather than HTTP/1.1 start lines?
+- [ ] Separate URL path/query from client-only `#fragment`?
+- [ ] Count `Content-Length` in bytes, not characters?
 
-- [ ] Phân biệt HTTP, TCP, QUIC, TLS, IP và DNS?
-- [ ] Đọc được method, target, header và body HTTP/1.1?
-- [ ] Hiểu HTTP/2/3 không truyền nguyên văn status line HTTP/1.1?
-- [ ] Phân biệt URL path/query với fragment?
-- [ ] Biết Content-Length đo bytes, không đo số ký tự?
+### API Semantics
+- [ ] Pick `GET`/`HEAD`/`POST`/`PUT`/`PATCH`/`DELETE`/`OPTIONS` cleanly?
+- [ ] Distinguish safe, idempotent, and cacheable?
+- [ ] Differentiate `200`/`201`/`202`/`204`/`206`/`304`?
+- [ ] Apply `400`/`401`/`403`/`404`/`405`/`409`/`412`/`415`/`422`/`429` cleanly?
+- [ ] Never equate timeout with "server didn't commit"?
+- [ ] Enforce idempotency on retryable writes?
 
-### Ngữ nghĩa API
+### Statelessness & Auth
+- [ ] Explain HTTP statelessness without claiming "no DB"?
+- [ ] Separate connection reuse from app sessions?
+- [ ] Understand `Set-Cookie`/`Cookie` and session stores?
+- [ ] Distinguish bearer tokens/JWTs from session cookies?
+- [ ] Enforce object-level authorization per request?
 
-- [ ] Chọn đúng GET/HEAD/POST/PUT/PATCH/DELETE/OPTIONS?
-- [ ] Phân biệt safe, idempotent, cacheable?
-- [ ] Biết 200/201/202/204/206/304 khác nhau?
-- [ ] Biết xử lý 400/401/403/404/405/409/412/415/422/429?
-- [ ] Không xem timeout là bằng chứng server chưa commit?
-- [ ] Có hợp đồng idempotency cho thao tác ghi cần retry?
+### Caching & Security
+- [ ] Differentiate `no-store`/`no-cache`/`private`/`public`/`max-age`?
+- [ ] Use `ETag`, `If-None-Match`, and `If-Match`?
+- [ ] Add `Vary` whenever headers alter representations?
+- [ ] Separate CORS from backend authorization and CSRF?
+- [ ] Apply `Secure`/`HttpOnly`/`SameSite`, output escaping, and CSP?
+- [ ] Keep `Authorization`, cookies, and tokens out of logs and URLs?
+- [ ] Guard framing, body caps, timeouts, and quotas?
 
-### Stateless và xác thực
+### Production Systems
+- [ ] Understand reverse proxies, CDNs, load balancers, and TLS termination?
+- [ ] Know HTTP/2 multiplexing doesn't multiply server CPU?
+- [ ] Know HTTP/3 runs on QUIC with real network bounds?
+- [ ] Enforce pagination caps, payload caps, and concurrency bounds?
+- [ ] Monitor status codes, latency percentiles, queues, cache hit ratio, and retries?
+- [ ] Test validation, network drops, and retry edges?
 
-- [ ] Diễn giải được HTTP stateless mà không nói “server không lưu gì”?
-- [ ] Phân biệt connection reuse với application session?
-- [ ] Hiểu Set-Cookie/Cookie và session store?
-- [ ] Phân biệt bearer token/JWT với session ID?
-- [ ] Kiểm tra authorization trên từng object/resource?
+## 53. Summary
 
-### Cache và bảo mật
+**HTTP** structures request–response application messaging: requests declare **method, target, headers, and optional content**, while responses declare **status, headers, and optional content**. Mastering this contract underpins API design, debugging, and understanding browsers, proxies, and backends.
 
-- [ ] Phân biệt no-store/no-cache/private/public/max-age?
-- [ ] Biết ETag, If-None-Match, If-Match?
-- [ ] Biết cách dùng Vary khi representation thay đổi theo header?
-- [ ] Phân biệt CORS với server-side authorization và CSRF?
-- [ ] Có Secure/HttpOnly/SameSite, output encoding và CSP phù hợp?
-- [ ] Tránh lộ Authorization, cookie và token qua log/URL?
-- [ ] Bảo vệ framing, body size, timeout và quota?
+**HTTP methods** carry strict guarantees: `GET` is safe; `PUT`/`DELETE` are idempotent; `POST`/`PATCH` require explicit API retry contracts. **Status codes** separate success, redirects, client mistakes, and server failures, while **`Content-Type`, `Accept`, `Content-Length`, `Cache-Control`, and `ETag`** govern interpretation, framing, and caching.
 
-### Hệ thống thực
+**Stateless HTTP does not mean stateless applications.** Cookies, session stores, bearer tokens, databases, and caches carry identity, progress, carts, and transactions cleanly—while persistent TCP/QUIC sockets never create mandatory HTTP sessions. Keep **protocol semantics** cleanly separated from **application state and auth**.
 
-- [ ] Hiểu các tầng proxy/CDN/load balancer và TLS termination?
-- [ ] Biết HTTP/2 multiplexing không tạo năng lực CPU vô hạn?
-- [ ] Biết HTTP/3 dùng QUIC và vẫn có giới hạn mạng?
-- [ ] Có giới hạn pagination, payload và in-flight requests?
-- [ ] Có observability cho status, latency, queue, cache và retry?
-- [ ] Có kiểm thử lỗi validation, lỗi mạng và tình huống retry?
+As systems scale across HTTP/1.1, HTTP/2, HTTP/3, HTTPS/TLS, reverse proxies, caching, CORS, CSRF, timeouts, retries, and transactions, remember: `200` does not prove authorization; `202` does not mean finished; and timeouts do not undo DB commits.
 
-## 53. Tổng kết
-
-**HTTP** là giao thức trao đổi thông điệp có ngữ nghĩa request–response. Một request mô tả **method, target, header và nội dung tùy chọn**; một response mô tả **status, header và nội dung tùy chọn**. Biết đọc cấu trúc này là nền tảng để thiết kế API, phân tích lỗi và hiểu hành vi của browser, proxy và backend.
-
-Các **HTTP methods** không chỉ là tên: GET có ngữ nghĩa safe; PUT/DELETE có ngữ nghĩa idempotent; POST/PATCH cần xem hợp đồng cụ thể khi retry. **Status codes** giúp phân biệt thành công, chuyển hướng, lỗi yêu cầu và lỗi server. **Content-Type, Accept, Content-Length, Cache-Control và ETag** quyết định cách dữ liệu được diễn giải, truyền và tái sử dụng.
-
-**Stateless HTTP không có nghĩa ứng dụng không có trạng thái.** Cookie, session store, bearer token, database và cache giúp web lưu danh tính, tiến trình học, giỏ hàng và giao dịch. Tái sử dụng connection TCP/QUIC cũng không biến mỗi request thành một phần của phiên HTTP bắt buộc. Điều quan trọng là tách **ngữ nghĩa giao thức** với **trạng thái nghiệp vụ và cơ chế xác thực của ứng dụng**.
-
-Khi hệ thống lớn lên, cần hiểu HTTP/1.1, HTTP/2, HTTP/3, HTTPS/TLS, reverse proxy, cache validation, CORS, CSRF, timeout, retry, transaction và giới hạn tài nguyên. Một ứng dụng trả 200 không tự đúng về phân quyền; một request 202 không tự hoàn tất công việc; một timeout không chứng minh việc ghi chưa xảy ra.
-
-Câu hỏi thực hành nên luôn đặt là: **“Client đang yêu cầu thao tác gì, tài nguyên đích là gì, dữ liệu được truyền và kiểm tra thế nào, server trả trạng thái gì, ứng dụng đang lưu trạng thái ở tầng nào, và điều gì xảy ra nếu yêu cầu bị gửi lại hoặc đi qua cache/proxy?”** Trả lời đúng những câu hỏi ấy giúp thiết kế HTTP API rõ ràng, đáng tin cậy và có khả năng mở rộng.
-
+Always ask: **"What action is requested, on which resource, how are bytes framed and validated, which status returns, where does state live, and what happens under retries or caches?"** Clear answers produce clear, reliable, scalable HTTP APIs.

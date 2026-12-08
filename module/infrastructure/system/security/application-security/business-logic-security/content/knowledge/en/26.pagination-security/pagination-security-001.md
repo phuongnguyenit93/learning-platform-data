@@ -1,49 +1,49 @@
-# Pagination ownership filter — Lọc quyền sở hữu khi phân trang
+# Pagination ownership filter — Filtering ownership during pagination
 
-## 1. Phân trang phải diễn ra trong tập dữ liệu được phép
+## 1. Pagination must occur within the permitted dataset
 
-Trong chương **Pagination Security** của Business Logic Security, pagination ownership filter là việc giới hạn tập đối tượng theo quyền sở hữu hoặc quan hệ được cấp quyền của người gọi, rồi mới xác định trang dữ liệu sẽ trả về.
+In the **Pagination Security** chapter of Business Logic Security, a pagination ownership filter restricts the set of objects according to the caller's ownership or granted relationship before determining the page of data to return.
 
-Một endpoint trả mười dòng mỗi lần không tự nhiên an toàn hơn endpoint trả toàn bộ danh sách. Nếu thiếu điều kiện quyền, người gọi có thể lần lượt duyệt các trang để thu thập đơn của người khác. Nếu nội dung được lọc nhưng `totalElements` vẫn đếm toàn bộ hệ thống, API vẫn có thể làm lộ thông tin ngoài phạm vi.
+An endpoint that returns ten rows at a time is not inherently safer than an endpoint that returns the entire list. Without permission conditions, the caller can iterate through pages one by one to collect other people's orders. If the content is filtered but `totalElements` still counts the entire system, the API can still leak out-of-scope information.
 
-Trong module này, mục tiêu là bảo vệ các quy tắc nghiệp vụ: ai được thấy đơn nào, ai có quyền thao tác trên đơn đó, điều kiện nào phải được kiểm tra khi gửi duyệt hoặc thay đổi giá. Danh sách phân trang là một đường truy cập đối tượng cần được bảo vệ như API chi tiết; nó không phải một lớp hiển thị nằm ngoài hệ thống phân quyền.
+In this module, the goal is to protect business rules: who can see which order, who has permission to act on that order, and which conditions must be checked when submitting for approval or changing prices. A paginated list is an object access path that needs protection just like a detail API; it is not a presentation layer sitting outside the authorization system.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Định nghĩa tập dữ liệu được phép trước khi áp dụng phân trang.
-- Phát hiện lỗi lọc quyền sau `LIMIT`/`OFFSET` và lỗi đếm sai phạm vi.
-- Viết truy vấn Spring Data JPA có cùng điều kiện quyền cho nội dung và count.
-- Bảo vệ đường tiếp tục bằng cursor, cache và truy vấn tải chi tiết.
-- Kiểm thử tính riêng tư lẫn khả năng duyệt đủ danh sách hợp lệ.
+- Define the permitted dataset before applying pagination.
+- Detect post-`LIMIT`/`OFFSET` permission filtering bugs and out-of-scope counting bugs.
+- Write Spring Data JPA queries with the same permission conditions for both content and count.
+- Protect continuation paths via cursors, caches, and detail-loading queries.
+- Test both privacy and the ability to traverse the complete valid list.
 
-## 2. Ownership là chính sách nghiệp vụ, không chỉ một field từ client
+## 2. Ownership is a business policy, not just a field from the client
 
-### 2.1. Xác định đúng quan hệ sở hữu
+### 2.1. Identify the ownership relationship accurately
 
-Một đơn hàng có thể có `createdBy`, `ownerId`, `accountId` và `tenantId`. Chúng không nhất thiết có cùng ý nghĩa:
+An order may have `createdBy`, `ownerId`, `accountId`, and `tenantId`. They do not necessarily have the same meaning:
 
-| Thuộc tính | Ý nghĩa có thể có | Điều không được suy ra tự động |
+| Attribute | Possible meaning | What must not be inferred automatically |
 | --- | --- | --- |
-| `createdBy` | Người tạo bản ghi | Luôn là người còn quyền xem sau khi bàn giao |
-| `ownerId` | Người chịu trách nhiệm hiện hành | Có quyền thực hiện mọi thao tác |
-| `accountId` | Tài khoản doanh nghiệp liên quan | Mọi thành viên tenant đều được xem |
-| `tenantId` | Ranh giới tổ chức | Đủ để thay thế kiểm tra quyền trong tenant |
+| `createdBy` | User who created the record | Always retains view permission after handoff |
+| `ownerId` | Current responsible user | Has permission to perform all actions |
+| `accountId` | Associated business account | Every tenant member is allowed to view |
+| `tenantId` | Organizational boundary | Sufficient to replace intra-tenant permission checks |
 
-Bài sử dụng một hợp đồng đơn giản cho `/me/orders`: người gọi đang hoạt động trong tenant T chỉ được liệt kê đơn chưa bị xóa mềm mà `ownerId` là chính mình trong T. Danh tính và tenant lấy từ ngữ cảnh đã xác thực phía server.
+This lesson uses a simple contract for `/me/orders`: an active caller in tenant T may only list non-soft-deleted orders whose `ownerId` is themselves within T. The identity and tenant are taken from the server-authenticated context.
 
-Đây là chính sách minh họa, không phải yêu cầu mọi hệ thống phải chỉ cho chủ sở hữu đọc. Nếu có chia sẻ, phân công duyệt hoặc quyền quản lý, hãy mô hình hóa chúng thành các nhánh quyền rõ ràng. Không thay bằng một field `showAll=true` mà client tự bật.
+This is an illustrative policy, not a requirement that every system must allow only owners to read. If sharing, approval assignment, or managerial permissions exist, model them as explicit permission branches. Do not replace them with a `showAll=true` field that the client toggles on its own.
 
-### 2.2. Phân biệt quyền đọc và quyền thực hiện lệnh
+### 2.2. Distinguish read permission from command execution permission
 
-Người được xem một đơn chưa chắc được sửa giá, gửi duyệt hoặc phê duyệt. Danh sách “đơn có thể xem” không được dùng trực tiếp làm tập “đơn có thể duyệt”. Khi người dùng chọn ID từ một trang rồi gửi lệnh, server vẫn kiểm tra lại action, đối tượng, tenant, trạng thái và phiên bản tại thời điểm ghi.
+Someone who can view an order is not necessarily allowed to edit prices, submit for approval, or approve. The list of "viewable orders" must not be used directly as the set of "approvable orders". When a user selects an ID from a page and submits a command, the server still re-verifies the action, object, tenant, state, and version at write time.
 
-[OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) nhấn mạnh việc kiểm tra quyền thực hiện hành động trên đối tượng khi ứng dụng sử dụng ID từ client. Với danh sách, cần áp dụng cùng tư duy cho những đối tượng mà truy vấn có thể trả ra, thay vì chỉ bảo vệ API lấy một ID.
+[OWASP API1:2023 — Broken Object Level Authorization](https://api-security.owasp.org/editions/2023/en/0xa1-broken-object-level-authorization/) emphasizes checking permission to perform an action on an object when the application uses an ID from the client. For lists, apply the same mindset to the objects that the query can return, rather than only protecting single-ID APIs.
 
-## 3. Ví dụ: vì sao lọc sau khi lấy trang là sai?
+## 3. Example: why is filtering after fetching a page wrong?
 
-Giả sử các đơn được sắp theo thời điểm tạo giảm dần. ID ngắn dưới đây chỉ dùng minh họa thứ tự:
+Suppose orders are sorted by creation time descending. The short IDs below are only used to illustrate order:
 
-| Thứ tự | ID | Tenant | Owner | Trạng thái |
+| Order | ID | Tenant | Owner | Status |
 | --- | --- | --- | --- | --- |
 | 1 | O-100 | A | Lan | PENDING |
 | 2 | O-099 | B | Đức | PENDING |
@@ -54,15 +54,15 @@ Giả sử các đơn được sắp theo thời điểm tạo giảm dần. ID 
 | 7 | O-094 | A | Minh | PENDING |
 | 8 | O-093 | A | Lan | DRAFT |
 
-Lan thuộc tenant A. Với kích thước trang bằng 2 và không lọc trạng thái, hợp đồng `/me/orders` phải cho Lan:
+Lan belongs to tenant A. With a page size of 2 and no status filter, the `/me/orders` contract must give Lan:
 
 ```text
-Trang 0: O-100, O-097
-Trang 1: O-095, O-093
-Tổng số phần tử được phép: 4
+Page 0: O-100, O-097
+Page 1: O-095, O-093
+Total permitted elements: 4
 ```
 
-Cách làm sai:
+The wrong approach:
 
 ```java
 Page<Order> rawPage = repository.findAll(pageable);
@@ -71,27 +71,27 @@ List<Order> visible = rawPage.getContent().stream()
     .toList();
 ```
 
-Trang toàn cục đầu tiên chỉ chứa O-100 và O-099, nên sau lọc chỉ còn O-100. Trang tiếp theo có thể thiếu hoặc rỗng dù Lan vẫn còn đơn ở phía sau. Nếu giữ metadata của `rawPage`, tổng có thể là 8, làm lộ số lượng của người khác. Đoạn mã còn không kiểm tra tenant.
+The first global page only contains O-100 and O-099, so after filtering only O-100 remains. Subsequent pages may be incomplete or empty even though Lan still has orders further down. If the metadata of `rawPage` is kept, the total could be 8, leaking the count of other users' orders. The code snippet also fails to check the tenant.
 
-Đổi thành lọc cả tenant và owner sau khi lấy một trang vẫn không khôi phục được ngữ nghĩa phân trang mong muốn. Vấn đề là `OFFSET` đang đếm trong một tập rộng hơn tập người gọi được phép duyệt.
+Changing it to filter both tenant and owner after fetching a page still does not restore the intended pagination semantics. The problem is that `OFFSET` is counting within a broader set than the set the caller is permitted to browse.
 
-Quy tắc cần giữ là:
+The rule to maintain is:
 
 ```text
-Tập hợp lệ = điều kiện tenant
-             AND điều kiện quyền đối tượng
-             AND bộ lọc nghiệp vụ được phép của client
+Valid set = tenant condition
+            AND object permission condition
+            AND client's permitted business filters
 
-Trang = một đoạn trong thứ tự ổn định của tập hợp lệ
+Page = a slice in a stable ordering of the valid set
 ```
 
-“Lọc trước phân trang” nói về ngữ nghĩa của kết quả, không ép database phải đánh giá từng biểu thức theo đúng một thứ tự vật lý. Query planner vẫn có thể chọn kế hoạch thực thi tương đương.
+"Filtering before pagination" refers to the semantics of the result; it does not force the database to evaluate every expression in one exact physical order. The query planner can still choose an equivalent execution plan.
 
-## 4. Đặt phạm vi quyền trong truy vấn
+## 4. Placing the permission scope inside the query
 
-### 4.1. Truy vấn cho hợp đồng chỉ xem đơn của mình
+### 4.1. Query for an own-orders-only contract
 
-Ví dụ SQL dùng tham số bind:
+SQL example using bound parameters:
 
 ```sql
 SELECT o.id, o.reference, o.status, o.created_at
@@ -105,13 +105,13 @@ LIMIT :page_size
 OFFSET :offset;
 ```
 
-`trusted_tenant_id` và `trusted_actor_id` do server xác định. `requested_status` là bộ lọc bổ sung, không được thay thế hoặc gỡ bỏ điều kiện quyền. Các tham số kích thước và offset cũng phải được xác thực trước khi gửi xuống database.
+`trusted_tenant_id` and `trusted_actor_id` are determined by the server. `requested_status` is an additional filter and must not replace or remove permission conditions. The size and offset parameters must also be validated before being sent to the database.
 
-Đơn không có owner không tự trở thành đơn công khai. Với hợp đồng này, nó không thuộc danh sách của người gọi. Nếu nghiệp vụ cần tài nguyên công khai hoặc hàng đợi chưa phân công, cần endpoint/chính sách tương ứng.
+An order without an owner does not automatically become a public order. Under this contract, it does not belong to the caller's list. If the business requires public resources or an unassigned queue, a corresponding endpoint/policy is needed.
 
-### 4.2. Bộ lọc của client chỉ được thu hẹp phạm vi được phép
+### 4.2. Client filters may only narrow the permitted scope
 
-Một query builder nên giữ hai phần riêng về trách nhiệm:
+A query builder should keep two parts separate in responsibility:
 
 ```text
 securityPredicate = tenant AND permissionForCurrentActor
@@ -119,9 +119,9 @@ businessPredicate = status AND timeRange AND allowedSearchTerms
 finalPredicate = securityPredicate AND businessPredicate
 ```
 
-Không xây `finalPredicate` bằng cách để client cung cấp biểu thức có thể ghi đè `ownerId` hoặc nối `OR` ra ngoài phạm vi bảo mật.
+Do not build `finalPredicate` by letting the client supply an expression that can override `ownerId` or append an `OR` outside the security scope.
 
-Ví dụ có lỗi:
+Buggy example:
 
 ```sql
 WHERE o.tenant_id = :tenant_id
@@ -129,11 +129,11 @@ WHERE o.tenant_id = :tenant_id
    OR o.status = :status;
 ```
 
-Điều kiện trạng thái có thể mở rộng kết quả ra ngoài cả owner lẫn tenant. Dấu ngoặc phải phản ánh đúng ý nghĩa chính sách, không chỉ làm câu SQL trông dễ đọc hơn.
+The status condition can expand the results outside both the owner and the tenant. Parentheses must accurately reflect the policy semantics, not merely make the SQL look easier to read.
 
-### 4.3. Khi cho phép chia sẻ hoặc phân công
+### 4.3. When sharing or assignment is allowed
 
-Nếu chính sách cho phép chủ sở hữu hoặc người được cấp quyền đọc, biểu thức có thể có dạng:
+If the policy allows the owner or a user granted read permission, the expression can take the form:
 
 ```sql
 WHERE o.tenant_id = :tenant_id
@@ -151,15 +151,15 @@ WHERE o.tenant_id = :tenant_id
   )
 ```
 
-Đây là chính sách khác với `/me/orders` chỉ xem đơn sở hữu trong ví dụ chính. Nếu grant có thời hạn, loại action hoặc điều kiện trạng thái, truy vấn phải biểu diễn đủ những điều kiện đó.
+This is a different policy from the own-orders-only `/me/orders` in the main example. If a grant has an expiration time, action type, or status condition, the query must express all of those conditions.
 
-`EXISTS` giúp một đơn không bị nhân thành nhiều dòng khi có nhiều grant phù hợp. Nếu dùng join, cần bảo đảm kết quả và count đều đếm đúng đơn, không đếm số quan hệ cấp quyền. Việc thêm `DISTINCT` một cách tùy tiện vào riêng truy vấn nội dung có thể vẫn để count sai.
+`EXISTS` prevents a single order from being multiplied into multiple rows when multiple grants match. If a join is used, ensure that both results and count accurately count orders, not the number of grant relationships. Arbitrarily adding `DISTINCT` only to the content query can still leave the count wrong.
 
-## 5. Count, hasNext và metadata cũng thuộc phạm vi quyền
+## 5. Count, hasNext, and metadata also belong to the permission scope
 
-### 5.1. Count phải đếm cùng tập hợp lệ
+### 5.1. Count must count the same valid set
 
-Với hợp đồng ví dụ, count tương ứng là:
+For the example contract, the corresponding count is:
 
 ```sql
 SELECT COUNT(*)
@@ -170,31 +170,31 @@ WHERE o.tenant_id = :trusted_tenant_id
   AND (:requested_status IS NULL OR o.status = :requested_status);
 ```
 
-Nếu Lan lọc PENDING, kết quả phải là 2 trong fixture trên. Không dùng count toàn tenant hoặc toàn bảng rồi gắn vào một trang đã lọc owner.
+If Lan filters by PENDING, the result must be 2 in the fixture above. Do not use a tenant-wide or table-wide count and attach it to an owner-filtered page.
 
-Các phần dễ bị quên gồm `totalPages`, tổng theo trạng thái, facet tìm kiếm, số mục bị ẩn, tổng tiền và liên kết trang cuối. Trong hợp đồng chỉ liệt kê đơn sở hữu, chúng cũng phải được tính trên phạm vi được phép. Một quyền riêng cho báo cáo tổng hợp, nếu có, cần được thiết kế và thể hiện rõ, không vô tình xuất hiện qua metadata của danh sách cá nhân.
+Parts that are easily forgotten include `totalPages`, totals by status, search facets, hidden item counts, total amounts, and last-page links. Under a contract listing only owned orders, they must also be computed over the permitted scope. A separate permission for aggregate reporting, if any, must be explicitly designed and exposed rather than accidentally appearing through personal list metadata.
 
-### 5.2. Có thể bỏ exact count, nhưng không bỏ kiểm soát quyền
+### 5.2. Exact count can be omitted, but permission control cannot
 
-Nếu giao diện chỉ cần biết có trang sau hay không, có thể lấy tối đa `size + 1` dòng từ **tập hợp lệ**. Trả tối đa `size` dòng và dùng dòng dư để xác định `hasNext`.
+If the UI only needs to know whether there is a next page, you can fetch up to `size + 1` rows from the **valid set**. Return at most `size` rows and use the extra row to determine `hasNext`.
 
-Không lấy thêm một dòng bất kỳ từ tập toàn cục rồi dùng sự tồn tại của nó để báo còn dữ liệu. Điều đó vừa có thể làm lộ đối tượng ngoài phạm vi, vừa khiến người gọi tiếp tục tới những trang không có dữ liệu được phép.
+Do not fetch an arbitrary extra row from the global set and use its existence to signal more data. Doing so can both leak out-of-scope objects and cause the caller to continue to pages that have no permitted data.
 
-Spring Data phân biệt `Page`, có metadata tổng, và `Slice`, chủ yếu phục vụ việc biết còn phần tiếp theo. Xem [Spring Data JPA — Paging, Iterating Large Results, Sorting & Limiting](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.special-parameters). Dù chọn kiểu nào, predicate quyền vẫn phải đúng.
+Spring Data distinguishes between `Page`, which has total metadata, and `Slice`, which primarily serves to indicate whether a next slice exists. See [Spring Data JPA — Paging, Iterating Large Results, Sorting & Limiting](https://docs.spring.io/spring-data/jpa/reference/repositories/query-methods-details.html#repositories.special-parameters). Whichever type is chosen, the permission predicate must still be correct.
 
-### 5.3. Tính nhất quán dữ liệu khác với tính nhất quán chính sách
+### 5.3. Data consistency differs from policy consistency
 
-Nội dung và count có thể được lấy bằng hai câu query. Khi dữ liệu thay đổi đồng thời, tổng có thể lệch nhẹ với nội dung dù cả hai đều áp dụng đúng cùng policy.
+Content and count may be fetched using two queries. When data changes concurrently, the total may drift slightly from the content even though both apply the exact same policy correctly.
 
-Ví dụ PostgreSQL ở Read Committed có thể dùng snapshot khác nhau cho các câu lệnh trong cùng transaction. Đây là đặc tính cần xét khi xác định hợp đồng phản hồi, theo [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
+For example, PostgreSQL in Read Committed may use different snapshots for statements within the same transaction. This is a characteristic to consider when defining the response contract, per [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/18/transaction-iso.html).
 
-Nếu yêu cầu count khớp chính xác với trang tại cùng snapshot, cần thiết kế transaction/isolation hoặc query phù hợp. `@Transactional(readOnly = true)` không tự biến mọi cấu hình thành một snapshot thống nhất. Ngược lại, việc count thiếu điều kiện owner là lỗi quyền và không thể giải thích bằng dữ liệu thay đổi đồng thời.
+If the count is required to match the page at the exact same snapshot, design the appropriate transaction/isolation or query. `@Transactional(readOnly = true)` does not automatically turn every configuration into a single unified snapshot. Conversely, a count missing the owner condition is a permission bug and cannot be explained away by concurrent data changes.
 
-## 6. Minh họa Java với Spring Data JPA
+## 6. Java illustration with Spring Data JPA
 
-Ví dụ dưới sử dụng Java có hỗ trợ record và text block. Entity `PurchaseOrder` có các thuộc tính `tenantId`, `ownerId`, `deleted`, `status`, `createdAt`, `id` và `reference`. Các kiểu domain, xác thực và exception cần được hiện thực theo ứng dụng.
+The example below uses Java with support for records and text blocks. The `PurchaseOrder` entity has the attributes `tenantId`, `ownerId`, `deleted`, `status`, `createdAt`, `id`, and `reference`. Domain types, authentication, and exceptions must be implemented according to the application.
 
-DTO chỉ chứa các field được phép hiển thị:
+The DTO contains only fields permitted to be displayed:
 
 ```java
 package com.example.orders;
@@ -210,7 +210,7 @@ public record OrderSummary(
 ) {}
 ```
 
-Repository truy vấn cả dữ liệu và count trong cùng phạm vi:
+The repository queries both data and count within the same scope:
 
 ```java
 public interface OwnedOrderQuery extends Repository<PurchaseOrder, UUID> {
@@ -242,9 +242,9 @@ public interface OwnedOrderQuery extends Repository<PurchaseOrder, UUID> {
 }
 ```
 
-Spring Data JPA hỗ trợ khai báo truy vấn bằng `@Query`, bao gồm việc cung cấp query đếm cho phân trang. Tài liệu chính thức nằm tại [Spring Data JPA — JPA Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
+Spring Data JPA supports declaring queries with `@Query`, including providing a count query for pagination. The official documentation is at [Spring Data JPA — JPA Query Methods](https://docs.spring.io/spring-data/jpa/reference/jpa/query-methods.html).
 
-Service tạo phạm vi và giới hạn phân trang phía server:
+The service establishes the scope and pagination bounds on the server side:
 
 ```java
 @Service
@@ -276,35 +276,35 @@ public class MyOrderService {
 }
 ```
 
-Những điểm cần giữ khi áp dụng ví dụ:
+Key points to maintain when applying the example:
 
-- Service không nhận `actorId` hoặc `tenantId` tự do từ query string để thay cho danh tính đã xác thực.
-- `requireActiveTenantActor` phải xác minh tài khoản và quyền hoạt động trong tenant đang chọn. Thiếu context phải bị từ chối, không chuyển sang truy vấn không có predicate quyền.
-- Giới hạn số trang và kích thước ở đây là lựa chọn minh họa. Ứng dụng cần chọn mức phù hợp với chi phí truy vấn và UX.
-- Sort được server cố định. Nếu cho client chọn sort, ánh xạ từ một tập field được phép; không nối biểu thức SQL hoặc cho truy cập field nhạy cảm tùy ý.
-- Repository là thành phần nội bộ của service; không tự xuất trực tiếp thành endpoint bỏ qua bước tạo context tin cậy.
-- Projection giúp tránh serialize entity với quan hệ lazy hoặc field nhạy cảm không cần thiết. Quyền đọc một hàng không tự cho phép đọc mọi field của hàng đó.
-- Không thay `Pageable` đã kiểm tra bằng `Pageable.unpaged()` khi parse lỗi. Lỗi input cần có kết quả rõ ràng, không mở rộng lượng dữ liệu trả về.
+- The service does not accept an arbitrary `actorId` or `tenantId` from the query string to replace the authenticated identity.
+- `requireActiveTenantActor` must verify the account and active permission in the selected tenant. Missing context must be rejected, not fall back to a query without a permission predicate.
+- The page number and size limits here are illustrative choices. The application needs to choose levels appropriate for query cost and UX.
+- The sort is fixed by the server. If the client is allowed to choose the sort, map from a set of permitted fields; do not concatenate SQL expressions or allow access to arbitrary sensitive fields.
+- The repository is an internal component of the service; do not expose it directly as an endpoint bypassing the step of building trusted context.
+- Projections help avoid serializing entities with lazy relationships or unnecessary sensitive fields. Permission to read a row does not automatically grant permission to read every field of that row.
+- Do not replace a validated `Pageable` with `Pageable.unpaged()` when parsing fails. Input errors need a clear outcome, not an expansion of the returned data volume.
 
-Nếu chính sách được mở rộng thành owner hoặc người được chia sẻ, phải sửa đồng bộ predicate nội dung, count và mọi đường tải chi tiết. Nên tập trung cách xây phạm vi trong một thành phần có thể kiểm thử để giảm nguy cơ chúng lệch nhau.
+If the policy is extended to owner or shared users, the content predicate, count, and all detail-loading paths must be updated synchronously. Scope construction should be centralized in a testable component to reduce the risk of them drifting apart.
 
-## 7. Thứ tự ổn định, offset và cursor
+## 7. Stable ordering, offset, and cursor
 
-### 7.1. Thêm khóa phân xử khi giá trị sort trùng
+### 7.1. Add a tie-breaker key when sort values collide
 
-`ORDER BY created_at DESC` chưa xác định duy nhất thứ tự nếu nhiều đơn có cùng thời điểm tạo. Thêm khóa duy nhất như `id` làm tie-breaker:
+`ORDER BY created_at DESC` does not uniquely determine order if multiple orders have the same creation time. Add a unique key such as `id` as a tie-breaker:
 
 ```sql
 ORDER BY o.created_at DESC, o.id DESC
 ```
 
-PostgreSQL lưu ý rằng `LIMIT`/`OFFSET` cần thứ tự có thể dự đoán và offset lớn có thể tốn công xử lý các dòng bị bỏ qua. Xem [PostgreSQL — LIMIT and OFFSET](https://www.postgresql.org/docs/18/queries-limit.html).
+PostgreSQL notes that `LIMIT`/`OFFSET` requires a predictable ordering and that large offsets can incur work processing the skipped rows. See [PostgreSQL — LIMIT and OFFSET](https://www.postgresql.org/docs/18/queries-limit.html).
 
-Thứ tự ổn định giúp kiểm thử tính đầy đủ và tránh trùng do tie, nhưng không tự bảo vệ ownership. Một truy vấn sắp xếp rất ổn định vẫn có thể trả dữ liệu của người khác nếu thiếu predicate quyền.
+Stable ordering helps test completeness and avoid duplicates due to ties, but it does not automatically protect ownership. A very stably sorted query can still return other people's data if the permission predicate is missing.
 
-### 7.2. Keyset vẫn phải áp dụng ownership trên mỗi request
+### 7.2. Keyset must still apply ownership on every request
 
-Với cặp khóa `created_at` và `id` đều không null, cùng chiều giảm dần, phần điều kiện tiếp tục có thể là:
+With a non-null pair of keys `created_at` and `id`, both descending, the continuation condition can be:
 
 ```sql
 AND (
@@ -315,86 +315,86 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :size_plus_one;
 ```
 
-Đoạn này được nối bằng `AND` vào truy vấn đã có tenant, owner và bộ lọc nghiệp vụ. Không dùng cursor để đi thẳng vào một truy vấn toàn bảng thiếu quyền.
+This clause is combined via `AND` into a query that already includes the tenant, owner, and business filters. Do not use a cursor to go straight to a table-wide query lacking permissions.
 
-Nếu có dòng dư, cursor tiếp theo trỏ từ dòng cuối **được trả cho client**, không lấy dòng dư làm mốc rồi vô tình bỏ qua nó. Với kiểu dữ liệu, null hoặc chiều sort khác, biểu thức so sánh cũng phải thay tương ứng.
+If there is an extra row, the next cursor points from the last row **returned to the client**, rather than using the extra row as the anchor and accidentally skipping it. For different data types, nulls, or sort directions, the comparison expression must also change accordingly.
 
-Trong hợp đồng bài này, `totalElements`, nếu có, là tổng của tập được phép sau bộ lọc nghiệp vụ, không phải số còn lại sau mốc cursor. Cần định nghĩa rõ sự khác biệt này để không gắn một count sai ý nghĩa vào response.
+In this lesson's contract, `totalElements`, if present, is the total of the permitted set after business filters, not the remaining count after the cursor anchor. Clearly define this difference so a semantically incorrect count is not attached to the response.
 
-### 7.3. Token tiếp tục không phải giấy cấp quyền
+### 7.3. A continuation token is not an authorization credential
 
-Google AIP-158 mô tả page token chỉ dùng chỉ vị trí tiếp tục, không cấp quyền truy cập tài nguyên; request có token vẫn phải được xét quyền. Xem [AIP-158 — Pagination](https://google.aip.dev/158).
+Google AIP-158 describes a page token as used only to indicate the continuation position, not to grant access to resources; requests carrying a token must still undergo permission checks. See [AIP-158 — Pagination](https://google.aip.dev/158).
 
-Trong thiết kế của ứng dụng, token hoặc bản ghi cursor phía server nên ràng buộc với những yếu tố cần giữ cố định, chẳng hạn:
+In the application's design, a server-side cursor record or token should bind to the elements that must stay fixed, for example:
 
 ```text
-endpoint / loại danh sách
-tenant và actor hoặc phạm vi truy cập tương ứng
-bộ lọc đã chuẩn hóa và cách sort
-mốc tiếp tục
-phiên bản định dạng token và thời hạn
-policy epoch nếu cơ chế thu hồi sử dụng nó
+endpoint / list type
+tenant and actor or corresponding access scope
+normalized filters and sort order
+continuation anchor
+token format version and expiration
+policy epoch if the revocation mechanism uses it
 ```
 
-Đây là lựa chọn thiết kế để ngăn dùng nhầm cursor giữa các ngữ cảnh, không phải tuyên bố mọi API phải có đúng các field này.
+This is a design choice to prevent misusing cursors across contexts, not a claim that every API must have these exact fields.
 
-Token có thể là một tham chiếu ngẫu nhiên tới trạng thái phía server hoặc một cấu trúc được bảo vệ bằng cơ chế mật mã đã được thư viện triển khai. Base64 đơn thuần không chống sửa và không che nội dung. Chữ ký/MAC bảo vệ tính toàn vẹn nhưng không làm payload bí mật; tránh đưa thông tin nhạy cảm vào phần client có thể đọc.
+A token can be a random reference to server-side state or a structure protected by a library-implemented cryptographic mechanism. Plain Base64 neither prevents tampering nor hides content. Signatures/MACs protect integrity but do not make the payload secret; avoid putting sensitive information in parts the client can read.
 
-Dù token hợp lệ, câu query tiếp theo vẫn áp dụng quyền hiện hành theo hợp đồng. Không nhận `ownerId` trong token rồi dùng nó thay actor hiện tại mà không đối chiếu. Token của Lan không được biến request của Minh thành request mang quyền của Lan.
+Even with a valid token, the next query still applies current permissions according to the contract. Do not accept `ownerId` inside the token and use it in place of the current actor without verification. Lan's token must not turn Minh's request into a request carrying Lan's permissions.
 
-## 8. Quyền sở hữu thay đổi giữa các trang
+## 8. Ownership changing between pages
 
-Giả sử Lan đọc trang đầu rồi một đơn chưa đọc được bàn giao sang Minh. Ở mô hình danh sách theo quyền hiện hành, request trang sau không được trả đơn đó cho Lan chỉ vì cursor được tạo trước khi bàn giao.
+Suppose Lan reads the first page and then an unread order is handed over to Minh. In a list model based on current permissions, the next-page request must not return that order to Lan just because the cursor was created before the handoff.
 
-Có ba vấn đề cần tách biệt:
+There are three issues to separate:
 
-| Vấn đề | Ví dụ | Cách định nghĩa hợp đồng |
+| Issue | Example | How to define the contract |
 | --- | --- | --- |
-| Quyền thay đổi | Đơn đổi owner hoặc grant bị thu hồi | Xét quyền hiện hành hoặc cơ chế snapshot quyền được thiết kế rõ |
-| Tập dữ liệu thay đổi | Có đơn mới, xóa đơn cũ | Cho phép dịch chuyển trang hoặc cung cấp snapshot dữ liệu |
-| Khóa sort thay đổi | Cập nhật một field đang dùng làm mốc | Chọn khóa ổn định hoặc chấp nhận/quản lý trùng, thiếu theo hợp đồng |
+| Permission change | Order changes owner or grant is revoked | Evaluate current permissions or an explicitly designed permission snapshot mechanism |
+| Dataset change | New order added, old order deleted | Allow page drift or provide a data snapshot |
+| Sort key change | Updating a field currently used as the anchor | Choose a stable key or accept/manage duplicates and omissions per the contract |
 
-Keyset giảm một số vấn đề dịch chuyển do offset, nhưng không tự tạo snapshot bất biến cho cả lần duyệt. Ngược lại, snapshot danh sách ID không mặc nhiên đóng băng quyền đọc các ID đó vĩnh viễn.
+Keyset reduces some offset-shift issues, but does not automatically create an immutable snapshot for the entire traversal. Conversely, an ID-list snapshot does not by default freeze read permissions for those IDs forever.
 
-Nếu sản phẩm cần xuất báo cáo tại một thời điểm, phải xác định riêng quyền tạo snapshot, quyền tải nội dung và cách xử lý thu hồi quyền. Không giữ một transaction database mở xuyên nhiều thao tác của người dùng chỉ để có danh sách đứng yên mà không xét chi phí và vòng đời.
+If the product needs to export a report at a point in time, separately define permission to create the snapshot, permission to download content, and how permission revocation is handled. Do not hold a database transaction open across multiple user interactions merely to keep a list static without considering cost and lifecycle.
 
-Dữ liệu đã được người dùng tải hợp lệ trước khi thu hồi không thể được “thu hồi khỏi bộ nhớ” chỉ bằng thay cursor. Điều cần bảo vệ là các phản hồi và lần truy cập mới theo chính sách của hệ thống.
+Data that a user already legitimately downloaded before revocation cannot be "revoked from memory" simply by changing a cursor. What needs protection are new responses and new accesses according to system policy.
 
-## 9. Đừng để cache, truy vấn phụ và quan hệ làm mất phạm vi
+## 9. Do not let caches, subqueries, and relationships lose scope
 
-### 9.1. Cache trang theo đúng ngữ cảnh
+### 9.1. Cache pages with the right context
 
-Cache chỉ dùng key như `orders:page:0` hoặc `tenant:A:page:0` có thể phục vụ trang của Lan cho Minh. Key phải phản ánh những yếu tố làm thay đổi tập được phép và bản chiếu trả về: tenant, actor/phạm vi quyền, bộ lọc, sort, vị trí trang và phiên bản policy cần thiết.
+A cache using only keys like `orders:page:0` or `tenant:A:page:0` can serve Lan's page to Minh. The key must reflect the factors that alter the permitted set and returned projection: tenant, actor/permission scope, filters, sort, page position, and necessary policy version.
 
-Chọn actor trong key vẫn chưa giải quyết việc quyền của chính actor đó vừa bị thu hồi. Cần cơ chế vô hiệu hóa, phiên bản hóa hoặc xét lại quyền theo yêu cầu của hệ thống. Một TTL còn hiệu lực không tự cho phép tiếp tục trả dữ liệu sau thời điểm thu hồi mà sản phẩm cam kết.
+Including the actor in the key still does not solve the case where that actor's own permissions were just revoked. An invalidation, versioning, or permission re-evaluation mechanism is needed per system requirements. An unexpired TTL does not by itself authorize continuing to serve data past the revocation point promised by the product.
 
-Kiểm tra cả cache nội bộ và cache ở gateway nếu có. Không chỉ thử đường cache miss, vì lỗi phổ biến xuất hiện ở lần đọc sau khi một actor khác đã làm nóng cache.
+Check both internal caches and gateway caches if present. Do not test only the cache-miss path, because common bugs appear on subsequent reads after another actor has warmed the cache.
 
-### 9.2. Phân trang ID rồi tải entity phải giữ quyền
+### 9.2. Paginating IDs then loading entities must preserve permissions
 
-Một số hệ thống lấy trang ID trước rồi query chi tiết bằng `WHERE id IN (...)`. Tập ID đã chọn cần là tập hợp lệ, và bước tải chi tiết phải giữ phạm vi cùng chính sách tương ứng.
+Some systems fetch a page of IDs first and then query details with `WHERE id IN (...)`. The selected ID set must be a valid set, and the detail-loading step must preserve the scope and corresponding policy.
 
-Điều này đặc biệt quan trọng khi quyền có thể đổi giữa hai bước hoặc nguồn ID là search index cập nhật chậm. Đừng coi ID đến từ index/cache là bằng chứng quyền. Nếu bước cuối loại bớt đối tượng do quyền vừa đổi, phải xử lý metadata và khả năng tiếp tục theo hợp đồng, không lộ số lượng hoặc thông tin bị ẩn.
+This is especially important when permissions can change between the two steps or the ID source is an eventually consistent search index. Do not treat an ID coming from an index/cache as proof of permission. If the final step filters out objects due to recently changed permissions, handle metadata and continuation according to the contract without leaking hidden counts or info.
 
-Với policy chỉ có thể xét ở dịch vụ ngoài, có thể phải quét ứng viên theo từng đợt rồi lấy đủ đối tượng hợp lệ. Thiết kế đó cần ngân sách quét, cursor tiến triển và ngữ nghĩa metadata riêng. Không lấy một trang ứng viên, lọc trong Java rồi giả vờ đó là một trang đầy đủ của tập được phép.
+For policies that can only be evaluated at an external service, it may be necessary to scan candidates in batches to collect enough valid objects. That design needs its own scan budget, progress cursor, and metadata semantics. Do not fetch one page of candidates, filter in Java, and pretend it is a full page of the permitted set.
 
-### 9.3. Quan hệ con và đường dẫn cha vẫn cần kiểm tra
+### 9.3. Child relationships and parent paths still require checks
 
-Với `/accounts/{accountId}/orders`, cần kiểm tra quyền đối với account ở đường dẫn và ràng buộc đơn thuộc đúng account đó, trong tenant được phép. Field `accountId` không được gỡ bỏ điều kiện tenant hoặc membership.
+For `/accounts/{accountId}/orders`, check permission for the account in the path and constrain the order to belong to that exact account, within the permitted tenant. The `accountId` field must not remove tenant or membership conditions.
 
-Khi serialize dòng đơn, các dữ liệu liên quan như ghi chú nội bộ, báo giá nhà cung cấp hoặc tài khoản thanh toán cũng cần chính sách đọc tương ứng. Lọc owner của bảng đơn không tự cấp quyền đọc mọi quan hệ được join hoặc fetch.
+When serializing order rows, related data such as internal notes, supplier quotes, or payment accounts also need corresponding read policies. Filtering the order table's owner does not automatically grant read permission to every joined or fetched relationship.
 
-### 9.4. Row-level security là lớp hỗ trợ
+### 9.4. Row-level security is a supporting layer
 
-Nếu dùng PostgreSQL RLS, kiểm tra role của kết nối thực tế và policy áp dụng. Owner của bảng, superuser hoặc role có quyền bỏ qua RLS có thể làm kết quả khác mong đợi; tài liệu mô tả các trường hợp này tại [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
+If using PostgreSQL RLS, check the actual connection role and applied policies. Table owners, superusers, or roles with RLS bypass privileges can produce unexpected results; the documentation describes these cases in [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/18/ddl-rowsecurity.html).
 
-Nếu truyền tenant/actor qua trạng thái kết nối, phải quản lý vòng đời đúng khi connection pool tái sử dụng kết nối. Không để ngữ cảnh của request trước còn ảnh hưởng request sau. RLS cũng không thay thế thiết kế cache hay quyết định quyền của API ghi.
+If passing tenant/actor via connection state, manage lifecycle properly when the connection pool reuses connections. Do not let the previous request's context affect the next request. RLS also does not replace cache design or write-API permission decisions.
 
-## 10. Hiệu năng không được đổi lấy việc bỏ lọc quyền
+## 10. Performance must not be traded for dropping permission filters
 
-Một truy vấn có index phù hợp thường giúp việc áp dụng ownership trước pagination rẻ hơn. Với hợp đồng owner-only và sort như trên, có thể cân nhắc index theo tenant, owner, thời điểm và ID; điều kiện xóa mềm cũng ảnh hưởng lựa chọn index.
+A properly indexed query usually makes applying ownership before pagination inexpensive. For the owner-only contract and sort above, consider indexing by tenant, owner, timestamp, and ID; soft-delete conditions also affect index selection.
 
-Ví dụ PostgreSQL để minh họa hướng thiết kế:
+PostgreSQL example to illustrate design direction:
 
 ```sql
 CREATE INDEX ix_order_owned_page
@@ -402,36 +402,36 @@ ON purchase_order (tenant_id, owner_id, created_at DESC, id DESC)
 WHERE deleted = false;
 ```
 
-Index cần được đánh giá theo dữ liệu, bộ lọc và kế hoạch truy vấn thật. Nó không phải một policy phân quyền: câu SQL thiếu owner vẫn thiếu bảo vệ dù index có owner.
+Indexes must be evaluated against real data, filters, and query plans. An index is not an authorization policy: a SQL statement missing owner remains unprotected even if the index includes owner.
 
-Những giới hạn vận hành cần đặt gồm kích thước trang, offset tối đa nếu dùng offset, các sort/filter được hỗ trợ, thời gian truy vấn và mức sử dụng theo actor/tenant. Exact count trên một tập lớn có thể tốn chi phí; có thể chọn `Slice` hoặc cursor mà vẫn giữ đúng phạm vi.
+Operational limits to set include page size, maximum offset if using offset, supported sorts/filters, query timeout, and usage per actor/tenant. Exact count over a large set can be expensive; `Slice` or cursor can be chosen while keeping the right scope.
 
-Đừng xử lý query chậm bằng cách bỏ predicate quyền, chuyển sang `findAll()` rồi lọc một phần trong bộ nhớ, hoặc cho `size=0` mang nghĩa “trả toàn bộ” mà không có hợp đồng và quyền riêng.
+Do not fix a slow query by dropping the permission predicate, switching to `findAll()` and filtering partially in memory, or letting `size=0` mean "return all" without a separate contract and permission.
 
-## 11. Kiểm thử ownership qua toàn bộ lần duyệt
+## 11. Testing ownership across the entire traversal
 
-### 11.1. Oracle phải độc lập với truy vấn đang kiểm tra
+### 11.1. The oracle must be independent of the query under test
 
-Dùng fixture có ít nhất hai tenant, hai owner trong cùng tenant, dữ liệu xen kẽ theo sort, nhiều bản ghi trùng thời điểm tạo và nhiều trạng thái. Tập ID đúng phải được biết từ dữ liệu fixture, không tính bằng chính hàm policy/query đang cần kiểm thử.
+Use a fixture with at least two tenants, two owners in the same tenant, interleaved data along the sort order, multiple records sharing the same creation timestamp, and multiple statuses. The correct ID set must be known from the fixture data, not computed using the very policy/query function under test.
 
-Với dữ liệu tĩnh của ví dụ, oracle của Lan là:
+With the static data from the example, Lan's oracle is:
 
 ```text
-Không lọc trạng thái:
-  tập ID = {O-100, O-097, O-095, O-093}
+No status filter:
+  ID set = {O-100, O-097, O-095, O-093}
   totalElements = 4
-  size = 2 → hai trang có dữ liệu, không có ID trùng
+  size = 2 → two non-empty pages, no duplicate IDs
 
-Lọc PENDING:
-  tập ID = {O-100, O-095}
+PENDING filter:
+  ID set = {O-100, O-095}
   totalElements = 2
 ```
 
-Chỉ kiểm tra “mọi dòng hiện có đều thuộc Lan” là chưa đủ. Một implementation trả mảng rỗng cho mọi request cũng thỏa assertion đó. Phải kiểm tra cả tính đầy đủ của tập được phép trong điều kiện dữ liệu tĩnh.
+Checking only "every present row belongs to Lan" is insufficient. An implementation returning an empty array for every request also satisfies that assertion. Completeness of the permitted set under static data conditions must also be verified.
 
-### 11.2. Khung test duyệt hết các trang
+### 11.2. Test harness for traversing all pages
 
-Ví dụ cấu trúc JUnit/AssertJ; `client` và `fixture` là test harness cần tự hiện thực với ứng dụng thật:
+JUnit/AssertJ structural example; `client` and `fixture` are test harnesses that must be implemented against the real application:
 
 ```java
 @Test
@@ -459,65 +459,65 @@ void traversesExactlyTheOwnedOrders() {
 }
 ```
 
-Giới hạn vòng lặp giúp test phát hiện `hasNext` sai hoặc cursor không tiến triển. Với fixture đã xác định, thêm assertion cho thứ tự và kích thước từng trang mong đợi để bắt lỗi trang thiếu do post-filter.
+The loop bound helps the test catch an incorrect `hasNext` or a non-advancing cursor. With a deterministic fixture, add assertions for the expected order and size of each page to catch incomplete pages caused by post-filtering.
 
-Harness phải đi qua xác thực, service và persistence thật phù hợp mục tiêu. Mock repository trả sẵn đúng dữ liệu không chứng minh query ownership đúng. Các record `Fixture` và `OrderPage` chỉ là kiểu minh họa; không phải API sẵn có của JUnit hoặc Spring.
+The harness must go through real authentication, service, and persistence layers as appropriate for the test goal. A mock repository pre-configured to return the right data does not prove the ownership query is correct. The `Fixture` and `OrderPage` records are illustrative types only; they are not built-in JUnit or Spring APIs.
 
-### 11.3. Ma trận tấn công và hồi quy
+### 11.3. Attack and regression matrix
 
-| Ca | Cách thay đổi yêu cầu hoặc dữ liệu | Oracle |
+| Case | Request or data modification | Oracle |
 | --- | --- | --- |
-| Đổi owner | Gửi `ownerId` của Minh vào API cá nhân | Không mở rộng sang đơn Minh; xử lý field ngoài hợp đồng rõ ràng |
-| Đổi tenant | Chọn tenant mà Lan không phải thành viên | Bị từ chối, không fallback sang truy vấn rộng |
-| Tenant và owner xen kẽ | Đặt dòng bị cấm ở đầu, giữa, cuối trang toàn cục | Các trang của tập hợp lệ vẫn đầy đủ |
-| Lọc trạng thái | PENDING, DRAFT, không truyền state | Nội dung, tổng và hasNext cùng phạm vi |
-| Metadata | Thêm nhiều đơn của tenant khác | Nội dung và metadata cá nhân không tiết lộ thay đổi đó |
-| Ties | Nhiều đơn có cùng createdAt | Thứ tự ổn định, không trùng hoặc mất dòng trên fixture tĩnh |
-| Đổi cursor | Dùng token của Lan cho Minh | Không nhận dữ liệu theo quyền Lan |
-| Sửa token | Đổi mốc, bộ lọc hoặc payload token | Xử lý token sai theo hợp đồng; không bỏ predicate quyền |
-| Thu hồi quyền | Đổi owner sau trang đầu rồi gọi tiếp | Không trả đối tượng ngoài quyền hiện hành của mô hình đã chọn |
-| Cache hit | Lan đọc rồi Minh gọi cùng URL | Không nhận trang hoặc metadata của Lan |
-| Tải chi tiết hai bước | Đổi quyền giữa lấy ID và hydrate | Không lộ field của đối tượng đã mất quyền theo hợp đồng |
-| Tham số biên | Page âm, size quá lớn, sort không hỗ trợ | Bị giới hạn/từ chối, không chuyển thành unpaged |
-| Quan hệ được chia sẻ | Hai grant hợp lệ cho cùng đơn | Một đơn không bị nhân thành hai item hoặc hai lượt count |
-| Trạng thái đọc | Duyệt mọi trang và thử lại GET | Không gửi duyệt, chốt giá, giữ kho hoặc phát lệnh nghiệp vụ |
+| Change owner | Send Minh's `ownerId` to personal API | Does not expand to Minh's orders; handles out-of-contract field clearly |
+| Change tenant | Select a tenant where Lan is not a member | Rejected, no fallback to broad query |
+| Interleaved tenants and owners | Place forbidden rows at start, middle, end of global page | Pages of the valid set remain complete |
+| Status filter | PENDING, DRAFT, omitted state | Content, total, and hasNext share the same scope |
+| Metadata | Add many orders to another tenant | Personal content and metadata do not disclose that change |
+| Ties | Multiple orders with the same createdAt | Stable ordering, no duplicates or missing rows on static fixture |
+| Swap cursor | Use Lan's token for Minh | Does not receive data under Lan's permissions |
+| Tamper token | Modify anchor, filter, or token payload | Invalid token handled per contract; permission predicate not bypassed |
+| Revoke permission | Change owner after first page then request next | Does not return out-of-permission objects under the chosen model |
+| Cache hit | Lan reads then Minh calls the same URL | Does not receive Lan's page or metadata |
+| Two-step detail load | Permission changes between ID fetch and hydration | Does not leak fields of lost-permission objects per contract |
+| Boundary parameters | Negative page, oversized size, unsupported sort | Bounded/rejected, never converted to unpaged |
+| Shared relationship | Two valid grants for the same order | Single order is not multiplied into two items or two count entries |
+| Read state | Traverse all pages and retry GET | Does not submit for approval, lock prices, reserve stock, or emit business commands |
 
-Với ca metadata, so sánh những thành phần có nghĩa trong hợp đồng: ID trả về, tổng và việc có trang sau. Không so bằng tuyệt đối hai chuỗi token nếu token có nonce hoặc thời gian phát hành khác nhau. Không kết luận đã loại bỏ mọi kênh suy luận về thời gian chỉ từ một ca thêm dữ liệu ngoài tenant.
+For the metadata case, compare meaningful components in the contract: returned IDs, totals, and whether there is a next page. Do not assert strict string equality on two tokens if tokens carry different nonces or issuance times. Do not conclude all timing inference channels are eliminated from a single case of adding out-of-tenant data.
 
-Với ca thu hồi quyền hoặc race, điều phối điểm thay đổi bằng test harness có kiểm soát. Các assertion về tổng chính xác và không thiếu dòng phải chạy trên fixture tĩnh hoặc snapshot đúng hợp đồng; đừng trộn chúng với test dữ liệu đang thay đổi mà không xác định điểm quan sát.
+For permission revocation or race cases, coordinate the point of change with a controlled test harness. Assertions about exact totals and no missing rows must run on static fixtures or contract-compliant snapshots; do not mix them with mutating-data tests without defining the observation point.
 
-## 12. Liên hệ với các lệnh nghiệp vụ phía sau danh sách
+## 12. Connection to downstream business commands behind the list
 
-Giả sử giao diện hiển thị nút “Duyệt tất cả kết quả” sau khi lọc danh sách. Những điều kiện sau vẫn cần được bảo vệ:
+Suppose the UI displays an "Approve all results" button after filtering the list. The following conditions still need protection:
 
-1. Danh sách để xem có thể rộng hơn phạm vi được duyệt.
-2. Quyền và trạng thái có thể đổi sau khi trang được tải.
-3. Cursor chỉ mô tả vị trí đọc, không phải một manifest cấp quyền ghi.
-4. Client có thể tự thêm ID chưa từng xuất hiện trong giao diện.
-5. Giá, người duyệt và phiên bản hiện hành phải được xác định hoặc kiểm tra lại tại lệnh ghi.
+1. The viewable list may be broader than the approvable scope.
+2. Permissions and statuses may change after the page is loaded.
+3. A cursor only describes a read position, not a write-authorization manifest.
+4. The client can inject IDs that never appeared in the UI.
+5. Current prices, approver, and version must be resolved or re-verified at the write command.
 
-Nếu server tạo selection manifest cho thao tác hàng loạt, manifest cần gắn actor, tenant, action và tập lựa chọn có ý nghĩa. Khi thực thi, áp dụng lại policy theo mô hình quyền đã chọn và bảo vệ invariant của từng đối tượng/toàn nhóm. Không dùng câu query phân trang cá nhân làm bằng chứng duy nhất rằng một lệnh phê duyệt đã được cấp quyền.
+If the server creates a selection manifest for a bulk operation, the manifest must bind the actor, tenant, action, and a meaningful selection set. Upon execution, re-apply policy per the chosen permission model and protect per-object/group-wide invariants. Do not use a personal pagination query as sole proof that an approval command is authorized.
 
-## 13. Bài tập thực hành
+## 13. Practice exercise
 
-Một hệ thống có đoạn xử lý:
+A system has the following processing logic:
 
 ```text
-1. Nhận ownerId, page và size từ query string.
-2. Gọi findAll(pageable).
-3. Lọc nội dung theo ownerId trong Java.
-4. Giữ totalElements của kết quả ban đầu.
-5. Cache bằng key tenantId + page + size.
-6. Khi có cursor, bỏ bước xét quyền vì token do server tạo.
+1. Receive ownerId, page, and size from the query string.
+2. Call findAll(pageable).
+3. Filter content by ownerId in Java.
+4. Keep totalElements from the initial result.
+5. Cache using key tenantId + page + size.
+6. When a cursor is present, skip the permission check because the token was server-generated.
 ```
 
-Hãy thiết kế lại cho hợp đồng “người dùng chỉ xem đơn đang thuộc mình trong tenant đang hoạt động”:
+Redesign this for the contract "users only view orders currently belonging to them in the active tenant":
 
-- Xác định nguồn tin cậy của actor và tenant, cùng cách xử lý ownerId do client gửi.
-- Viết predicate dùng chung về ý nghĩa cho nội dung và count, có bộ lọc trạng thái tùy chọn.
-- Chọn sort có thứ tự duy nhất và giới hạn page/size phù hợp.
-- Thiết kế key cache và cơ chế phản ứng khi đổi owner hoặc thu hồi quyền.
-- Thiết kế cursor không thay thế authorization và không lộ dữ liệu nhạy cảm.
-- Tạo fixture xen kẽ để chứng minh không có dữ liệu trái phép, không thiếu dữ liệu hợp lệ và không lộ tổng ngoài phạm vi.
+- Identify the trusted source of actor and tenant, and how client-sent `ownerId` should be handled.
+- Write predicates that are semantically shared for content and count, with an optional status filter.
+- Choose a uniquely ordered sort and appropriate page/size bounds.
+- Design the cache key and reaction mechanism when owner changes or permissions are revoked.
+- Design a cursor that does not replace authorization and does not leak sensitive data.
+- Create an interleaved fixture to prove no unauthorized data appears, no valid data is missing, and no out-of-scope total is leaked.
 
-Một ownership filter đúng giữ cho nội dung, metadata và mọi đường tiếp tục đều hoạt động trong tập đối tượng được cấp quyền, đồng thời không biến kết quả đọc thành quyền thực hiện lệnh nghiệp vụ.
+A proper ownership filter keeps content, metadata, and all continuation paths operating strictly within the authorized object set, while never turning read results into permission to execute business commands.

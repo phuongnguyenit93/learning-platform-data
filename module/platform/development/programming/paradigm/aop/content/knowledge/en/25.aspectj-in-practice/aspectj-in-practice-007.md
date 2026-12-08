@@ -1,41 +1,41 @@
-# Khai báo ưu tiên, Aspect trừu tượng và mô hình tạo Aspect trong AspectJ
+# Precedence Declarations, Abstract Aspects, and Aspect Instantiation Models in AspectJ
 
-## 1. Vì sao ba khái niệm này phải được học cùng nhau?
+## 1. Why Must These Three Concepts Be Learned Together?
 
-Trong lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), một chương trình có thể áp dụng nhiều **aspect** lên cùng một **join point**. Chẳng hạn, một operation đồng thời phải được kiểm tra quyền, ghi log, đo thời gian và quản lý giao dịch. Khi ấy, ba câu hỏi kiến trúc xuất hiện:
+In Aspect-Oriented Programming (**AOP**), a program can apply multiple **aspects** to the same **join point**. For example, a single operation might simultaneously need authorization checks, logging, timing measurement, and transaction management. Three architectural questions then arise:
 
-1. **Aspect nào chạy trước, aspect nào chạy sau?** Đây là vấn đề **advice precedence**, có thể điều khiển bằng khai báo ưu tiên.
-2. **Làm sao tái sử dụng phần cơ chế chung mà vẫn cho từng module xác định điểm cắt?** Đây là vai trò của **abstract aspect**, kế thừa aspect và abstract pointcut.
-3. **Có bao nhiêu đối tượng aspect tồn tại, chúng gắn với đâu và giữ trạng thái bao lâu?** Đây là vấn đề **aspect instantiation model**.
+1. **Which aspect runs first, and which runs after?** This is the issue of **advice precedence**, controllable via precedence declarations.
+2. **How do we reuse a shared mechanism while letting each module define its own pointcuts?** This is the role of **abstract aspects**, aspect inheritance, and abstract pointcuts.
+3. **How many aspect objects exist, what are they bound to, and how long do they hold state?** This is the issue of the **aspect instantiation model**.
 
-Ba vấn đề có liên quan chặt chẽ: thứ tự quyết định phạm vi quan sát/kiểm soát, kế thừa quyết định cách chia sẻ chính sách, còn mô hình tạo aspect quyết định ai sở hữu state của advice. Nếu thiết kế sai, cùng một chương trình có thể ghi log trùng, bỏ qua kiểm tra quyền, giữ dữ liệu người gọi trong singleton hoặc coi tác vụ bất đồng bộ đã kết thúc ngay sau khi phương thức trả về.
+These three questions are tightly coupled: ordering decides observation/control scope, inheritance decides how policies are shared, and the instantiation model decides who owns advice state. Designed poorly, the same program can emit duplicate logs, bypass authorization checks, store caller data in a singleton, or treat an asynchronous task as finished the moment the method returns.
 
-Bài này minh họa bằng **cú pháp AspectJ độc lập** cùng những nguyên tắc AOP áp dụng rộng hơn. AspectJ là ngôn ngữ và công cụ weaving có cú pháp riêng; các đoạn mã dùng từ khóa aspect, pointcut, before, around, declare và per-clause cần được biên dịch bằng **ajc**, không thể biên dịch trực tiếp bằng javac thuần.
+This lesson illustrates with **standalone AspectJ syntax** alongside broader AOP principles. AspectJ is a weaving language and tool with its own syntax; snippets using keywords like `aspect`, `pointcut`, `before`, `around`, `declare`, and per-clauses must be compiled with **`ajc`** and cannot be compiled directly with plain `javac`.
 
-## 2. Ôn nhanh: join point, pointcut, advice, aspect
+## 2. Quick Review: Join Point, Pointcut, Advice, Aspect
 
-- **Join point:** vị trí có thể can thiệp vào hoạt động chương trình, chẳng hạn method call, method execution hoặc constructor execution; loại join point tùy cơ chế AOP.
-- **Pointcut:** biểu thức chọn các join point, ví dụ chọn execution của một method nghiệp vụ.
-- **Advice:** hành vi được chạy trước, sau, khi có lỗi hoặc thay thế/bọc join point. Với around advice, proceed() là cách tiếp tục tới advice có ưu tiên thấp hơn hoặc phép tính gốc.
-- **Aspect:** đơn vị đóng gói pointcut, advice, field và method liên quan đến concern.
-- **Weaving:** quá trình liên kết logic aspect vào chương trình. Cấu hình biên dịch hoặc nạp lớp quyết định các join point thực tế được áp dụng.
-- **Concrete aspect:** aspect có thể được hệ thống AspectJ tạo instance và chạy advice.
-- **Abstract aspect:** aspect dùng làm nền tảng kế thừa; có thể chứa pointcut trừu tượng và advice dùng chung, nhưng không tự trực tiếp tạo một instance nghiệp vụ theo kiểu concrete aspect.
-- **Per-clause:** phần khai báo kiểu gắn các instance của aspect với singleton, object, dynamic control flow hoặc type.
+- **Join point:** a location where program execution can be intercepted, such as a method call, method execution, or constructor execution; join point kinds depend on the AOP mechanism.
+- **Pointcut:** an expression selecting join points, e.g., selecting execution of a business method.
+- **Advice:** behavior executed before, after, on error, or replacing/wrapping a join point. In around advice, `proceed()` continues to lower-precedence advice or the original computation.
+- **Aspect:** a unit encapsulating pointcuts, advice, fields, and methods related to a concern.
+- **Weaving:** the process of linking aspect logic into the program. Compilation or class-loading configuration determines which join points are actually affected.
+- **Concrete aspect:** an aspect that the AspectJ system can instantiate and execute advice for.
+- **Abstract aspect:** an aspect serving as an inheritance base; it can contain abstract pointcuts and shared advice, yet does not directly create a standalone business instance the way a concrete aspect does.
+- **Per-clause:** a declaration clause binding aspect instances to singleton, object, dynamic control flow, or type.
 
-Một lời gọi có nhiều advice không phải mặc nhiên một danh sách callback tuần tự. Advice có thể bao quanh nhau như các lớp lồng nhau; khi một tầng kết thúc, các lệnh sau proceed() hoặc after advice chạy trong quá trình quay ra ngoài.
+A call with multiple advice is not implicitly a sequential list of callbacks. Advice can wrap each other like nested layers; as an inner layer finishes, statements after `proceed()` or `after` advice execute while unwinding outward.
 
-## 3. Khai báo ưu tiên là gì?
+## 3. What Is a Precedence Declaration?
 
-**Precedence** xác định thứ bậc giữa các advice cùng áp dụng tại **một join point**. Trong AspectJ, cú pháp tổng quát là:
+**Precedence** defines the priority hierarchy among advice applying together at **a single join point**. In AspectJ, the general syntax is:
 
 ~~~aspectj
 declare precedence: FirstAspect, SecondAspect, ThirdAspect;
 ~~~
 
-Danh sách sắp xếp **từ ưu tiên cao sang ưu tiên thấp**. Nếu advice của FirstAspect và SecondAspect cùng khớp một join point, advice ở FirstAspect có ưu tiên cao hơn.
+The list is ordered **from highest precedence to lowest precedence**. If advice from `FirstAspect` and `SecondAspect` both match a join point, advice in `FirstAspect` has higher precedence.
 
-Có thể đặt khai báo trong một aspect chuyên điều phối thứ tự:
+Declarations can be placed in a dedicated aspect coordinating order:
 
 ~~~aspectj
 public aspect AdviceOrdering {
@@ -46,39 +46,39 @@ public aspect AdviceOrdering {
 }
 ~~~
 
-Đây là **đoạn cú pháp minh họa**, các aspect trong danh sách chưa được định nghĩa ở đây nên không phải chương trình độc lập. Trong thiết kế thực tế, thứ tự cần dựa trên contract của từng concern, không được suy luận rằng danh sách này đúng cho mọi hệ thống.
+This is an **illustrative syntax snippet**; the listed aspects are not defined here, so it is not a standalone program. In real designs, ordering must be based on each concern's contract—do not assume this list fits every system.
 
-Các điểm cần nhớ:
+Key points to remember:
 
-- Precedence chỉ có ý nghĩa khi nhiều advice **cùng khớp join point**. Nó không buộc những join point không liên quan phải chạy theo một thứ tự toàn cục.
-- Thứ tự khai báo có thể ảnh hưởng đến việc một advice quan sát được kết quả, exception hoặc side effect do advice khác tạo ra.
-- Nếu không có quan hệ precedence và không có quan hệ kế thừa xác định thứ tự giữa hai aspect khác nhau, **không nên dựa vào một thứ tự ngẫu nhiên**.
-- Một khai báo không thay thế việc chọn pointcut phù hợp; aspect không khớp vẫn không chạy.
-- Khi các yêu cầu thứ tự mâu thuẫn, trình biên dịch có thể báo lỗi về precedence/circularity. Không cố xử lý bằng cách đoán thứ tự của bản build hiện tại.
+- Precedence matters only when multiple advice **match the same join point**. It does not force unrelated join points to execute in a global sequence.
+- Declared order can affect whether one advice observes results, exceptions, or side effects produced by another advice.
+- Without a precedence relationship or inheritance relationship defining order between two distinct aspects, **do not rely on an arbitrary order**.
+- A declaration does not replace selecting the right pointcut; an unmatching aspect still will not run.
+- When ordering requirements conflict, the compiler may report precedence/circularity errors. Do not try to work around them by guessing the order of the current build.
 
-## 4. Before, after và around dưới tác động của precedence
+## 4. `before`, `after`, and `around` Under Precedence
 
-Giả sử có Aspect A ưu tiên cao hơn Aspect B, cùng bao quanh một method:
+Suppose Aspect A has higher precedence than Aspect B, both wrapping one method:
 
 ~~~text
-A quanh B quanh method:
-A: trước proceed
-    B: trước proceed
-        METHOD chạy
-    B: sau proceed
-A: sau proceed
+A around B around method:
+A: before proceed
+    B: before proceed
+        METHOD runs
+    B: after proceed
+A: after proceed
 ~~~
 
-Với hai around advice đều gọi proceed() đúng một lần, A là vòng **ngoài** và B là vòng **trong**. Vì vậy:
+With two around advice each calling `proceed()` once, A is the **outer** ring and B is the **inner** ring. Thus:
 
-- Phần trước proceed() của A chạy trước B.
-- Phần sau proceed() của B chạy trước phần sau proceed() của A.
-- Nếu A không gọi proceed(), B và method gốc có thể không chạy.
-- Nếu B ném exception, A có thể thấy exception nếu đường điều khiển đi qua A.
-- Với before advice, advice có ưu tiên cao hơn thường chạy trước các before advice thấp hơn cùng join point.
-- Với after advice, logic thường chạy khi luồng điều khiển quay ra, vì vậy **không được suy luận đơn giản “ưu tiên cao sẽ in trước trong mọi loại advice”**.
+- A's pre-`proceed()` part runs before B's.
+- B's post-`proceed()` part runs before A's post-`proceed()` part.
+- If A does not call `proceed()`, B and the original method may not run.
+- If B throws an exception, A can observe the exception if control flows back through A.
+- For `before` advice, higher-precedence advice generally runs before lower-precedence `before` advice at the same join point.
+- For `after` advice, logic typically runs as control unwinds, so **do not naively assume "higher precedence prints first for every advice kind."**
 
-Xét ví dụ:
+Consider an example:
 
 ~~~aspectj
 aspect Outer {
@@ -102,13 +102,13 @@ aspect Ordering {
 }
 ~~~
 
-Nếu lớp Work có method run() in WORK và chỉ một invocation được thực thi, thứ tự là OUTER enter, INNER enter, WORK, INNER leave, OUTER leave. Đoạn trên minh họa **các aspect**, chưa cung cấp lớp Work nên không phải project độc lập; project chạy đầy đủ nằm ở phần ví dụ sau.
+If class `Work` has method `run()` printing `WORK` and one invocation executes, the order is `OUTER enter`, `INNER enter`, `WORK`, `INNER leave`, `OUTER leave`. The snippet illustrates **aspects**, without providing class `Work`, so it is not a standalone project; a complete runnable project appears in the example section below.
 
-**Với advice bao quanh có thể ném lỗi**, hãy dùng try/finally nếu logic kết thúc/cleanup phải chạy cả khi proceed() ném exception. Chỉ đặt System.out.println sau proceed() sẽ không bảo đảm nó được gọi trong đường lỗi.
+**For wrapping advice that may throw**, use `try/finally` if exit/cleanup logic must run even when `proceed()` throws an exception. Placing `System.out.println` right after `proceed()` will not guarantee it runs on the error path.
 
-## 5. Cú pháp declare precedence và type pattern
+## 5. `declare precedence` Syntax and Type Patterns
 
-AspectJ cho phép danh sách **type pattern**, không chỉ tên aspect đơn lẻ:
+AspectJ permits a list of **type patterns**, not only individual aspect names:
 
 ~~~aspectj
 aspect PolicyOrder {
@@ -116,15 +116,15 @@ aspect PolicyOrder {
 }
 ~~~
 
-Trong ngữ cảnh cú pháp này:
+In this syntax context:
 
-- Pattern đầu chọn các aspect phù hợp mẫu tên có chứa Security theo quy tắc type pattern.
-- Pattern kế tiếp chọn nhóm Audit.
-- Dấu * cuối biểu diễn các kiểu không được khớp bởi pattern trước trong danh sách, giúp có quy tắc cho phần còn lại.
-- Trong danh sách declare precedence, wildcard đại diện phần còn lại này được dùng tối đa một lần.
-- Dấu + sau tên kiểu có thể diễn đạt một type pattern gồm kiểu và các kiểu con, hữu ích khi khai báo thứ tự cho **các concrete subaspect** kế thừa abstract aspect.
+- The first pattern selects aspects whose names contain `Security` per type pattern rules.
+- The next pattern selects the `Audit` group.
+- The trailing `*` represents types not matched by preceding patterns in the list, providing a rule for the rest.
+- Within a `declare precedence` list, this catch-all wildcard may appear at most once.
+- A `+` after a type name expresses a type pattern covering that type and its subtypes, useful when declaring order for **concrete subaspects** extending an abstract aspect.
 
-Ví dụ:
+Example:
 
 ~~~aspectj
 aspect FamilyOrdering {
@@ -132,53 +132,53 @@ aspect FamilyOrdering {
 }
 ~~~
 
-Đây là snippet minh họa về type pattern; để biên dịch cần các type tương ứng. Với abstract parent và concrete child, một khai báo chỉ trỏ vào **abstract aspect cha** mà không bao gồm các concrete child có thể không tạo hiệu lực như mong muốn. Đọc chính xác type patterns và kiểm tra concrete aspects được match.
+This is an illustrative snippet for type patterns; compiling requires the corresponding types. With an abstract parent and concrete children, a declaration pointing only to the **abstract parent aspect** without including concrete children may not produce the intended effect. Read type patterns carefully and verify which concrete aspects are matched.
 
-Đừng dùng pattern quá rộng chỉ vì dễ cấu hình. Một khai báo ảnh hưởng tới mọi aspect trong nhiều module có thể làm thay đổi phạm vi transaction, audit và retry ngoài dự kiến.
+Do not use overly broad patterns just for configuration convenience. A declaration affecting aspects across many modules can unexpectedly alter the scope of transactions, auditing, and retries.
 
-## 6. Thứ tự khi không khai báo rõ
+## 6. Ordering When Not Explicitly Declared
 
-Các quy tắc cơ bản của AspectJ:
+Basic AspectJ rules:
 
-1. **Giữa hai aspect khác nhau:** nếu có declare precedence, dùng thứ tự đã công bố.
-2. **Quan hệ kế thừa:** một concrete subaspect có precedence cao hơn superaspect theo quy tắc kế thừa, trừ khi thứ tự được thiết lập khác bằng khai báo phù hợp.
-3. **Hai aspect độc lập, không có precedence:** thứ tự giữa các advice của chúng không được xác định đáng tin để xây business logic.
-4. **Nhiều advice trong cùng một aspect:** quy tắc thứ tự nội bộ khác với thứ tự giữa các aspect; với trường hợp có after advice, định nghĩa thứ tự có điều kiện theo vị trí khai báo.
-5. **Chồng lấn nhiều quy tắc:** phải tránh quan hệ tạo chu trình hoặc mâu thuẫn dẫn đến lỗi biên dịch.
+1. **Between two distinct aspects:** if `declare precedence` exists, the declared order applies.
+2. **Inheritance relationship:** a concrete subaspect has higher precedence than its superaspect per inheritance rules, unless ordered differently by an appropriate declaration.
+3. **Two independent aspects without precedence:** the relative order of their advice is not reliably defined to build business logic upon.
+4. **Multiple advice within the same aspect:** internal ordering rules differ from cross-aspect ordering; for `after` advice, conditional ordering depends on declaration position.
+5. **Overlapping rules:** avoid circular or contradictory relationships that cause compilation errors.
 
-Một hệ thống phụ thuộc vào “lần chạy thử này LoggingAspect luôn thấy exception trước TransactionAspect” nhưng không có contract thứ tự tương ứng là hệ thống khó bảo trì.
+A system relying on "in this test run LoggingAspect always saw the exception before TransactionAspect" without a corresponding ordering contract is hard to maintain.
 
-## 7. Chọn precedence theo ý nghĩa nghiệp vụ
+## 7. Choosing Precedence by Business Meaning
 
-Xem ba concern:
+Consider three concerns:
 
-- **Authorization:** có thể từ chối trước side effect.
-- **Transaction:** quản lý điểm bắt đầu, commit/rollback.
-- **Observability:** cần đo một operation ngay cả khi bị từ chối.
+- **Authorization:** can deny before side effects occur.
+- **Transaction:** manages boundaries, commit/rollback.
+- **Observability:** needs to measure an operation even when denied.
 
-Hai lựa chọn có thể có:
+Two possible orderings:
 
 ~~~text
 Observation -> Authorization -> Transaction -> Business
 ~~~
 
-Nếu Observation nằm ngoài Authorization, nó có thể ghi kết quả DENY và duration của cả operation. Nếu chỉ muốn đo riêng phần nghiệp vụ đã được phép, điểm quan sát có thể nằm trong Authorization; khi đó denial có thể không được đo ở cùng timer.
+If `Observation` sits outside `Authorization`, it can record `DENY` outcomes and total operation duration. If you only want to measure authorized business work, the observation point can sit inside `Authorization`; then denials may not be recorded by that same timer.
 
-Không có một thứ tự tốt nhất cho mọi ứng dụng. Hãy viết rõ bảng kỳ vọng:
+There is no single best order for every application. Write an explicit expectation table:
 
-| Tình huống | Thứ tự cần quan tâm | Câu hỏi cần trả lời |
+| Scenario | Ordering to Consider | Question to Answer |
 | --- | --- | --- |
-| Caller thiếu quyền | Authorization so với transaction | Có phát sinh side effect/transaction không? |
-| Một attempt lỗi rồi retry | Retry so với timer | Timer đo toàn operation hay từng attempt? |
-| Method ném lỗi | Audit/log so với transaction | Log ghi lỗi trước hay sau rollback? |
-| Task trả CompletionStage | Advice so với completion | Method return hay task done là mốc kết thúc? |
-| Operation kết thúc bị deny | Observability so với authorization | Denial có thuộc số operation được thống kê? |
+| Caller lacks permission | Authorization vs. transaction | Are side effects/transactions initiated? |
+| Attempt fails then retries | Retry vs. timer | Does the timer measure the whole operation or each attempt? |
+| Method throws error | Audit/log vs. transaction | Does logging record errors before or after rollback? |
+| Task returns `CompletionStage` | Advice vs. completion | Is method return or task completion the end marker? |
+| Operation ends denied | Observability vs. authorization | Are denials included in counted operations? |
 
-Thứ tự advice là một phần của **hợp đồng quan sát và điều khiển**. Không nên thay một dòng precedence mà không kiểm thử lại behavior.
+Advice ordering is part of the **observation and control contract**. Never change a precedence line without re-testing behavior.
 
-## 8. Abstract Aspect: mẫu chung và điểm cắt tùy biến
+## 8. Abstract Aspects: Shared Templates and Customizable Pointcuts
 
-Khi nhiều module cần cùng cơ chế logging hoặc auditing nhưng có **tập join point khác nhau**, abstract aspect cho phép định nghĩa một template:
+When multiple modules need the same logging or auditing mechanism yet have **different join point sets**, an abstract aspect lets you define a template:
 
 ~~~aspectj
 public abstract aspect OperationTemplate {
@@ -190,15 +190,15 @@ public abstract aspect OperationTemplate {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **abstract aspect** cho phép chứa **abstract pointcut** chưa có biểu thức.
-- Advice trước join point dùng pointcut trừu tượng, nên chính sách log có thể được viết một lần.
-- Một concrete subaspect phải triển khai pointcut để quyết định những join point được áp dụng.
-- Abstract aspect không tự được dùng như một concrete aspect phát advice độc lập.
-- Nên đặt tên pointcut theo **ý nghĩa** như businessOperation, protectedOperation hoặc dependencyCall; tránh tên helper mơ hồ.
+- An **abstract aspect** can contain **abstract pointcuts** without an expression body.
+- Advice before the join point uses the abstract pointcut, so the logging policy can be written once.
+- A concrete subaspect must implement the pointcut to decide which join points apply.
+- An abstract aspect is not used directly as a standalone concrete aspect firing advice by itself.
+- Name pointcuts by **meaning** such as `businessOperation`, `protectedOperation`, or `dependencyCall`; avoid vague helper names.
 
-Một concrete aspect:
+A concrete aspect:
 
 ~~~aspectj
 public aspect OrderTemplate extends OperationTemplate {
@@ -207,34 +207,34 @@ public aspect OrderTemplate extends OperationTemplate {
 }
 ~~~
 
-Những đoạn trên là **phần của một project có lớp OrderService**, được hoàn thiện ở ví dụ runnable. Ý nghĩa là concrete aspect chọn một operation còn parent sở hữu hành vi chung.
+The snippets above are **parts of a project having class `OrderService`**, completed in the runnable example. The idea is that the concrete aspect chooses an operation while the parent owns the shared behavior.
 
-## 9. Hạn chế kế thừa của AspectJ cần nhớ
+## 9. AspectJ Inheritance Constraints to Remember
 
-Khả năng kế thừa aspect giống mô hình hướng đối tượng nhưng có quy tắc riêng:
+Aspect inheritance resembles the object-oriented model with specific rules:
 
-- Một **aspect có thể extends một class** phù hợp hoặc **implements interface**; điều đó không biến aspect thành đối tượng phải tạo bằng new.
-- Một **aspect chỉ được extends aspect trừu tượng**; không định nghĩa một concrete aspect extends một concrete aspect khác.
-- **Class thông thường không được extends một aspect.**
-- **Abstract pointcut chỉ có thể được khai báo trong abstract aspect**; concrete child có thể định nghĩa pointcut đó.
-- Pointcut có quy tắc thành viên và kế thừa; không thể overload hai pointcut chỉ bằng cách đổi danh sách tham số dưới cùng một tên theo cách method Java thông thường.
-- Concrete subaspect có thể kế thừa field, method, pointcut và advice của abstract parent.
-- Cơ chế tạo instance của concrete aspect **kế thừa từ parent aspect** khi có parent. Cần kiểm tra quan hệ giữa per-clause của parent và class con thay vì xem mỗi child là một cấu hình vòng đời độc lập.
-- Advice được áp dụng theo concrete aspect thực sự được tạo; vì vậy khai báo precedence phải suy xét **concrete aspects** chứ không chỉ dựa vào tên abstract template.
+- An **aspect can extend an appropriate class** or **implement interfaces**; doing so does not turn the aspect into an object instantiated via `new`.
+- An **aspect can extend only an abstract aspect**; do not define a concrete aspect extending another concrete aspect.
+- **Regular classes cannot extend an aspect.**
+- **Abstract pointcuts can be declared only in abstract aspects**; concrete children can define those pointcuts.
+- Pointcuts follow membership and inheritance rules; you cannot overload two pointcuts simply by changing parameter lists under the same name like regular Java methods.
+- Concrete subaspects inherit fields, methods, pointcuts, and advice from the abstract parent.
+- The instantiation mechanism of a concrete aspect **inherits from the parent aspect** when a parent exists. Check the relationship between the parent's per-clause and the child rather than treating each child as an independent lifecycle configuration.
+- Advice applies per the concrete aspect actually instantiated; therefore precedence declarations must account for **concrete aspects**, not merely abstract template names.
 
-Không tạo aspect instance bằng **new SomeAspect()**. Với những model hỗ trợ truy cập instance, AspectJ cung cấp những hình thức **aspectOf(...)** và **hasAspect(...)** tương ứng; cách dùng phụ thuộc loại per-clause.
+Do not instantiate aspects with **`new SomeAspect()`**. For models supporting instance access, AspectJ provides corresponding **`aspectOf(...)`** and **`hasAspect(...)`** forms; usage depends on the per-clause kind.
 
-## 10. Ví dụ hoàn chỉnh: ưu tiên + abstract aspect + advice lồng nhau
+## 10. Complete Example: Precedence + Abstract Aspect + Nested Advice
 
-Đây là project AspectJ nhỏ gồm một lớp Java và bốn tệp .aj. Mục tiêu là thấy rõ:
+This is a small AspectJ project with one Java class and four `.aj` files. The goal is to show clearly:
 
-1. Abstract aspect định nghĩa lời khuyên chung.
-2. Concrete aspect chọn một method thực sự.
-3. Trace aspect cùng chặn join point đó.
-4. declare precedence đặt Trace ở vòng ngoài.
-5. Mã nghiệp vụ không cần biết hai aspect đang tồn tại.
+1. An abstract aspect defines shared advice.
+2. A concrete aspect selects a real method.
+3. A trace aspect intercepts the same join point.
+4. `declare precedence` places Trace on the outer ring.
+5. Business code does not need to know the two aspects exist.
 
-**Tệp Demo.java**
+**File `Demo.java`**
 
 ~~~java
 public class Demo {
@@ -250,7 +250,7 @@ class OrderService {
 }
 ~~~
 
-**Tệp OperationTemplate.aj**
+**File `OperationTemplate.aj`**
 
 ~~~aspectj
 public abstract aspect OperationTemplate {
@@ -262,7 +262,7 @@ public abstract aspect OperationTemplate {
 }
 ~~~
 
-**Tệp OrderAudit.aj**
+**File `OrderAudit.aj`**
 
 ~~~aspectj
 public aspect OrderAudit extends OperationTemplate {
@@ -271,7 +271,7 @@ public aspect OrderAudit extends OperationTemplate {
 }
 ~~~
 
-**Tệp TraceAspect.aj**
+**File `TraceAspect.aj`**
 
 ~~~aspectj
 public aspect TraceAspect {
@@ -286,7 +286,7 @@ public aspect TraceAspect {
 }
 ~~~
 
-**Tệp Ordering.aj**
+**File `Ordering.aj`**
 
 ~~~aspectj
 public aspect Ordering {
@@ -294,32 +294,32 @@ public aspect Ordering {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
-Yêu cầu JDK 17, phiên bản AspectJ/ajc hỗ trợ Java 17, trình biên dịch ajc nằm trong PATH và thư viện runtime **aspectjrt.jar** tương thích. Đặt biến môi trường ASPECTJRT trỏ tới tệp aspectjrt.jar thực tế trên máy; đường dẫn đó không được đoán.
+Requires JDK 17, an AspectJ/`ajc` version supporting Java 17, `ajc` in `PATH`, and a compatible **`aspectjrt.jar`** runtime library. Set environment variable `ASPECTJRT` to the actual `aspectjrt.jar` file on your machine; do not guess that path.
 
-Lệnh biên dịch chung:
+General compile command:
 
 ~~~bash
 ajc -17 -classpath "$ASPECTJRT" -d out Demo.java OperationTemplate.aj OrderAudit.aj TraceAspect.aj Ordering.aj
 ~~~
 
-Dòng trên dùng cách nội suy biến của shell kiểu Unix. Với PowerShell, dùng lệnh tương đương:
+The line above uses Unix-style shell variable interpolation. For PowerShell, use the equivalent commands:
 
 ~~~powershell
 ajc -17 -classpath "$env:ASPECTJRT" -d out Demo.java OperationTemplate.aj OrderAudit.aj TraceAspect.aj Ordering.aj
 java -cp "out;$env:ASPECTJRT" Demo
 ~~~
 
-Với bash hoặc shell có dấu hai chấm phân tách classpath:
+With bash or a shell using a colon as classpath separator:
 
 ~~~bash
 java -cp "out:$ASPECTJRT" Demo
 ~~~
 
-Không chạy javac cho các tệp .aj vì chúng chứa cú pháp AspectJ. ajc phải nhận **cả mã Java lẫn các tệp aspect** để thực hiện biên dịch và weaving cho join point được chọn.
+Do not run `javac` on `.aj` files because they contain AspectJ syntax. `ajc` must receive **both the Java code and the aspect files** to compile and weave the selected join points.
 
-**Stdout của lần chạy này**:
+**Stdout of this run**:
 
 ~~~text
 TRACE enter
@@ -328,72 +328,72 @@ BUSINESS submit
 TRACE leave
 ~~~
 
-### Giải thích thứ tự chính xác
+### Exact Ordering Explanation
 
-- Method execution của OrderService.submit khớp cả pointcut operation của OrderAudit lẫn around advice của TraceAspect.
-- TraceAspect có precedence cao hơn OrderAudit nên around advice của TraceAspect bắt đầu trước.
-- Lời gọi proceed() của TraceAspect cho phép những advice có precedence thấp hơn tiếp tục; advice before kế thừa từ OperationTemplate qua OrderAudit chạy và in AUDIT before.
-- Method gốc chạy và in BUSINESS submit.
-- Luồng quay lại around advice; finally in TRACE leave dù method gốc ném exception.
-- OperationTemplate là abstract template; **không có một lượt AUDIT thứ hai** do parent tự tồn tại như một concrete aspect tách biệt.
-- Ordering không có advice nhưng vẫn có ý nghĩa: khai báo thứ tự tại join point.
+- Execution of `OrderService.submit` matches both `OrderAudit`'s `operation` pointcut and `TraceAspect`'s around advice.
+- `TraceAspect` has higher precedence than `OrderAudit`, so `TraceAspect`'s around advice starts first.
+- `TraceAspect`'s `proceed()` call lets lower-precedence advice continue; the `before` advice inherited from `OperationTemplate` through `OrderAudit` runs and prints `AUDIT before`.
+- The original method runs and prints `BUSINESS submit`.
+- Control returns to the around advice; `finally` prints `TRACE leave` even if the original method throws an exception.
+- `OperationTemplate` is an abstract template; **there is no second `AUDIT` execution** from the parent existing as a separate concrete aspect.
+- `Ordering` contains no advice yet still matters: it declares ordering at the join point.
 
-Khi đổi declare precedence thành OrderAudit, TraceAspect, điều có thể quan sát là **AUDIT before chạy trước TRACE enter**. Nếu chính sách yêu cầu audit mọi lần thử trước khi cho phép trace/body chạy, vị trí này có ý nghĩa. Với những advice after/around khác, cần xem cả đường unwind, không chỉ so dòng log đầu.
+Changing `declare precedence` to `OrderAudit, TraceAspect` results in **`AUDIT before` running before `TRACE enter`**. If policy requires auditing every attempt before allowing trace/body execution, that position is meaningful. With other `after`/`around` advice, examine the unwinding path as well, not just the first log line.
 
-**Giới hạn của demo:** không mô phỏng dependency ngoài, transaction hay nhiều thread. Số dòng là cố định vì chỉ một method và hai advice khớp, không có ngoại lệ. Khi mở rộng, cần tránh pointcut bắt chính phương thức trong aspect, gây đo trùng hoặc recursion.
+**Demo limitations:** does not simulate external dependencies, transactions, or multiple threads. Line count is fixed because only one method and two advice match, with no exceptions. When scaling up, prevent pointcuts from matching methods inside aspects themselves, which causes double measurement or recursion.
 
-## 11. Aspect instance: điểm khác biệt lớn so với object thông thường
+## 11. Aspect Instances: A Big Difference from Ordinary Objects
 
-Một **aspect instance** là đối tượng giữ field và thực thi advice. AspectJ có quy tắc tạo nó riêng; lập trình viên không tự gọi new như đối với service thông thường.
+An **aspect instance** is the object holding fields and executing advice. AspectJ has its own instantiation rules; programmers do not call `new` as with ordinary services.
 
-Vấn đề thiết kế quan trọng nhất là:
+The most important design point is:
 
-> State trong aspect có phạm vi **cùng với mô hình instantiation**, không tự động có phạm vi theo request, thread hoặc transaction mà ta mong muốn.
+> State in an aspect is scoped **with its instantiation model**, not automatically scoped to a request, thread, or transaction as we might wish.
 
-Ví dụ một counter trong singleton aspect sẽ được chia sẻ bởi nhiều lời gọi và nhiều thread trong phạm vi classloader tương ứng. Một counter trong pertarget aspect có thể gắn với từng target object. Một counter trong percflow aspect có thể gắn với một dynamic control flow.
+For example, a counter in a singleton aspect is shared across calls and threads within the corresponding classloader scope. A counter in a `pertarget` aspect can bind to each target object. A counter in a `percflow` aspect can bind to a single dynamic control flow.
 
-Chọn sai phạm vi gây hai nhóm lỗi trái ngược:
+Choosing the wrong scope causes two opposite bug classes:
 
-- **Quá rộng:** dữ liệu người dùng/request bị chia sẻ nhầm, race condition, rò state.
-- **Quá hẹp hoặc sai vòng đời:** mất dữ liệu cần chia sẻ, tạo quá nhiều đối tượng, metric bị phân mảnh hoặc context biến mất khi task chuyển thread.
+- **Too broad:** user/request data gets accidentally shared, causing race conditions and state leaks.
+- **Too narrow or wrong lifecycle:** needed shared data is lost, too many objects are allocated, metrics become fragmented, or context vanishes when a task switches threads.
 
-## 12. Bản đồ mô hình tạo Aspect và phạm vi trạng thái
+## 12. Map of Aspect Instantiation Models and State Scope
 
-**Precedence trả lời advice nào bọc advice nào; instantiation trả lời instance nào sở hữu state.** Đây là hai quyết định khác nhau. Sau khi xác định thứ tự và thiết kế một abstract template, cần chọn phạm vi instance dựa trên ai sở hữu dữ liệu:
+**Precedence answers which advice wraps which; instantiation answers which instance owns state.** These are two separate decisions. After deciding ordering and designing an abstract template, pick instance scope based on who owns the data:
 
-| Mô hình AspectJ | Instance thuộc về | Rủi ro cần nhớ |
+| AspectJ Model | Instance Belongs To | Risk to Remember |
 | --- | --- | --- |
-| `issingleton()` (mặc định) | Một instance aspect trong phạm vi bản aspect được nạp | Field mutable có thể bị nhiều thread cùng truy cập |
-| `perthis(P)` | Mỗi object là `this` tại join point kích hoạt `P` | `this` ở method call không nhất thiết là receiver |
-| `pertarget(P)` | Mỗi object là `target` tại join point kích hoạt `P` | Một target có thể phục vụ rất nhiều request |
-| `percflow(P)` | Mỗi lần đi vào dynamic control flow từ `P` | Không tự truyền ngữ cảnh sang executor/thread khác |
-| `percflowbelow(P)` | Phần flow nằm dưới join point kích hoạt `P` | Không áp dụng chính điểm mở flow theo ngữ nghĩa below |
-| `pertypewithin(TypePattern)` | Một instance cho mỗi type phù hợp | Không phải mỗi object hoặc mỗi request |
+| `issingleton()` (default) | One aspect instance per loaded aspect definition | Mutable fields can be accessed concurrently by multiple threads |
+| `perthis(P)` | Each object acting as `this` at join point triggering `P` | `this` at a method call is not necessarily the receiver |
+| `pertarget(P)` | Each object acting as `target` at join point triggering `P` | One target may serve very many requests |
+| `percflow(P)` | Each entry into dynamic control flow from `P` | Does not propagate context automatically to other executors/threads |
+| `percflowbelow(P)` | Portion of flow below the join point triggering `P` | Does not apply to the opening point itself per `below` semantics |
+| `pertypewithin(TypePattern)` | One instance per matching type | Not per object or per request |
 
-Các per-clause trên là **cú pháp và mô hình của AspectJ**, không phải năng lực mặc định của mọi hệ AOP. `pertypewithin` nhận type pattern, các mô hình `perthis`/`pertarget`/`percflow` nhận pointcut expression. Điều kiện tạo instance có thể khác với pointcut của advice chạy sau đó.
+These per-clauses are **AspectJ syntax and models**, not default capabilities of every AOP system. `pertypewithin` takes a type pattern, whereas `perthis`/`pertarget`/`percflow` take a pointcut expression. The instance-creation condition can differ from the pointcut of advice running later.
 
-## 13. Singleton: giữ state chung khi thực sự cần
+## 13. Singleton: Holding Shared State When Truly Needed
 
-Với singleton aspect không trạng thái, advice thường đơn giản và dễ dự đoán. Nhưng một field `currentUser`, `lastRequest` hoặc `startTime` trên singleton sẽ bị chia sẻ giữa nhiều invocation, có thể gây race và lộ ngữ cảnh. Singleton ở đây **không đồng nghĩa** một object duy nhất trên toàn bộ nhiều class loader hoặc tiến trình.
+For stateless singleton aspects, advice is usually simple and predictable. However, fields like `currentUser`, `lastRequest`, or `startTime` on a singleton will be shared across invocations, risking races and context leaks. Singleton here **does not mean** a single object across multiple class loaders or processes.
 
-Nếu cần trạng thái riêng cho mỗi lời gọi, sử dụng dữ liệu cục bộ của advice hoặc context có lifecycle xác định; không đổi sang `perthis` chỉ vì muốn có per-request isolation.
+If per-invocation state is needed, use advice-local data or a context with an explicit lifecycle; do not switch to `perthis` merely expecting per-request isolation.
 
-## 14. `perthis` và `pertarget`: phân biệt đối tượng sở hữu
+## 14. `perthis` and `pertarget`: Distinguishing the Owning Object
 
-Ở **call join point**, `this` thường thuộc bên phát lời gọi và `target` là receiver; ở **execution join point** của instance method, hai vai trò thường cùng chỉ đối tượng đang chạy phương thức. Do đó per-object scope phụ thuộc cả **P chọn loại join point nào**.
+At a **call join point**, `this` usually belongs to the caller side and `target` is the receiver; at an instance method's **execution join point**, both roles usually refer to the same object running the method. Therefore, per-object scope also depends on **which join point kind `P` selects**.
 
-Ví dụ rút gọn về target được gọi:
+Brief example of the called target:
 
 ~~~java
-// Chỉ định nghĩa type minh họa; chương trình chạy đầy đủ
-// cho per-object lifecycle được trình bày ở bài chuyên sâu.
+// Illustrative type definition only; a complete runnable program
+// for per-object lifecycles is presented in the dedicated lesson.
 class Account {
     void charge() {}
 }
 ~~~
 
 ~~~aspectj
-// Snippet ý niệm độc lập: chọn một target Account cho mỗi instance.
+// Standalone conceptual snippet: selects one Account target per instance.
 aspect PerAccountObserver
         pertarget(execution(void Account.charge())) {
     private int hits = 0;
@@ -401,37 +401,37 @@ aspect PerAccountObserver
 }
 ~~~
 
-Hai lần gọi trên **cùng Account** sẽ dùng cùng pertarget instance sau khi pointcut kích hoạt; object Account khác có instance khác. `hits++` không tự trở thành thread-safe nếu nhiều thread dùng cùng Account. Đoạn mã chỉ minh họa mối quan hệ giữa P, target và state, không phải chương trình Java thuần chạy bằng `javac`.
+Two calls on the **same Account** use the same `pertarget` instance once the pointcut activates; another `Account` object gets a different instance. `hits++` does not automatically become thread-safe if multiple threads use the same `Account`. The snippet illustrates the relationship between `P`, `target`, and state, not a plain Java program runnable via `javac`.
 
-## 15. `percflow` và `percflowbelow`: state theo call stack động
+## 15. `percflow` and `percflowbelow`: State Per Dynamic Call Stack
 
-`percflow(P)` gắn một aspect instance với **mỗi lần bắt đầu dynamic flow** từ điểm khớp P. Với `percflowbelow(P)`, tác dụng nhắm phần ở dưới điểm mở flow. Đệ quy hoặc các flow lồng nhau có thể tạo nhiều scope; cần kiểm thử trước khi sử dụng để đếm attempt hoặc giữ trạng thái tác vụ.
+`percflow(P)` binds an aspect instance to **each start of a dynamic flow** from a point matching `P`. With `percflowbelow(P)`, scope targets the part below the flow-opening point. Recursion or nested flows can create multiple scopes; test before using it to count attempts or hold task state.
 
-Một `submit()` trả về Future **không bảo đảm** worker chạy ở thread khác còn nằm trong flow của caller. Phải truyền context theo ranh giới task nếu chính sách yêu cầu, thay vì giả định `percflow` là một context propagation API.
+A `submit()` returning a `Future` **does not guarantee** that a worker running on another thread stays inside the caller's flow. Context must be propagated across task boundaries if policy requires it, rather than assuming `percflow` is a context propagation API.
 
-## 16. `pertypewithin`: scope theo type
+## 16. `pertypewithin`: Per-Type Scope
 
-Mẫu `pertypewithin(com.example.domain..*)` gắn aspect instance theo **mỗi type phù hợp**, không theo từng object. Nó hữu ích với thống kê/metadata per-class nhưng không thích hợp để lưu `currentUser` hoặc đếm riêng từng instance. Cần xét class loader và kiểu nào thực sự nằm trong vùng weaving trước khi diễn giải số lượng instance.
+A pattern `pertypewithin(com.example.domain..*)` binds an aspect instance **per matching type**, not per object. It is useful for per-class statistics/metadata, yet unsuitable for storing `currentUser` or counting per-instance hits. Consider class loaders and which types actually lie inside the weaving region before interpreting instance counts.
 
-## 17. Accessor và thời điểm instance được gắn
+## 17. Accessors and When Instances Are Bound
 
-Các dạng `aspectOf()`/`hasAspect()` phụ thuộc per-clause: singleton hoặc flow thường dùng accessor không tham số; per-object có dạng lấy object; per-type dùng `Class`. Không mặc định gọi `aspectOf` là hành động tạo aspect instance. Với per-object, instance có thể chưa được gắn nếu chưa có join point kích hoạt; với flow, accessor ngoài scope có thể không có instance phù hợp.
+Forms of `aspectOf()`/`hasAspect()` depend on the per-clause: singleton or flow models typically use zero-arg accessors; per-object models take an object; per-type takes a `Class`. Do not assume calling `aspectOf` creates an aspect instance. For per-object, an instance may not yet be bound if no triggering join point has executed; for flow, calling the accessor out of scope may have no active instance.
 
-Giữ API cụ thể và kiểm thử theo **version AspectJ** đang dùng; không dùng truy cập instance từ ngoài thay thế một hợp đồng lifecycle rõ ràng.
+Verify the exact API against the **AspectJ version** in use; do not use external instance access as a substitute for a clear lifecycle contract.
 
-## 18. Chọn mô hình từ quyền sở hữu state, không từ tên gọi
+## 18. Choosing a Model by State Ownership, Not by Name
 
-Trả lời tuần tự: **(1)** có thực sự cần state? **(2)** State gắn với caller, target, type hay một flow đồng bộ? **(3)** Có thread khác, recursion hoặc retry không? **(4)** Khi nào reset/cleanup và số instance tăng ra sao? **(5)** Advice chạy ở đâu so với điểm kích hoạt per-clause?
+Answer in order: **(1)** is state actually needed? **(2)** Does state belong to caller, target, type, or a synchronous flow? **(3)** Are there other threads, recursion, or retries? **(4)** When does reset/cleanup happen and how does instance count grow? **(5)** Where does advice run relative to the per-clause activation point?
 
-Ví dụ, một policy quan sát không state thường dùng singleton; counter theo target có thể dùng `pertarget`; một scope chẩn đoán chỉ tồn tại trên call stack đồng bộ có thể dùng `percflow`. Một logical request qua queue/thread pool nên dùng task context có propagation/lifetime minh bạch, không coi per-clause của AspectJ là per-request tự động.
+For example, a stateless observation policy usually uses singleton; a per-target counter can use `pertarget`; a diagnostic scope living only on a synchronous call stack can use `percflow`. A logical request spanning queues/thread pools should use task context with explicit propagation/lifetime, rather than treating an AspectJ per-clause as automatic per-request state.
 
-**Ranh giới chương:** bảng trên đủ để hiểu vì sao precedence và abstract aspect có thể kết hợp với nhiều kiểu instance; phần vòng đời chuyên sâu cần đo bằng phép thử hai object, nhiều flow lồng nhau, lỗi và concurrent calls, chứ không suy từ tên mô hình.
+**Chapter boundary:** the table above suffices to show why precedence and abstract aspects combine with multiple instance models; deep lifecycle verification requires tests with two objects, nested flows, errors, and concurrent calls, rather than guessing from model names.
 
-## 19. Abstract Aspect và per-clause inheritance
+## 19. Abstract Aspects and Per-Clause Inheritance
 
-Một abstract aspect có thể xác định cả policy mẫu lẫn mô hình instantiation; concrete child tiếp nhận quy tắc tạo instance theo kế thừa aspect.
+An abstract aspect can specify both a policy template and an instantiation model; concrete children inherit instantiation rules via aspect inheritance.
 
-Hình dung:
+Illustration:
 
 ~~~aspectj
 abstract aspect PerTargetTemplate
@@ -451,189 +451,189 @@ aspect AccountMonitor extends PerTargetTemplate {
 }
 ~~~
 
-Đây là snippet riêng minh họa inheritance và per-clause, không yêu cầu ghép cùng ví dụ có PerTargetCounter đã định nghĩa. Parent xác định mô hình pertarget và giữ cơ chế; child định nghĩa join point dùng advice.
+This is a separate snippet illustrating inheritance and per-clauses, without requiring integration with the earlier `PerTargetCounter` example. The parent establishes the `pertarget` model and mechanism; the child defines the join point using the advice.
 
-Một số điều phải kiểm tra:
+Things to verify:
 
-- Không mở rộng concrete aspect để “thừa kế” advice: parent aspect cần trừu tượng.
-- Kiểu instantiation được định nghĩa/kế thừa qua quan hệ aspect; không coi child có thể tự chọn mô hình mâu thuẫn với parent mà không kiểm tra quy tắc ngôn ngữ.
-- Nếu nhiều concrete children có cùng pointcut, chúng có thể tạo nhiều advice application độc lập dù dùng chung template. Tái sử dụng code **không tự deduplicate instrumentation**.
-- Khi khai báo precedence giữa các gia đình aspect, chú ý concrete children và type patterns.
-- Field visits thuộc instance của **concrete child**, với scope xác định bởi pertarget; không xem nó là bộ đếm toàn cục của abstract template.
+- Do not extend a concrete aspect to "inherit" advice: the parent aspect must be abstract.
+- Instantiation model is defined/inherited through the aspect relationship; do not assume a child can freely choose a conflicting model without checking language rules.
+- If multiple concrete children share the same pointcut, they can create multiple independent advice applications despite sharing a template. Code reuse **does not automatically deduplicate instrumentation**.
+- When declaring precedence across aspect families, account for concrete children and type patterns.
+- The `visits` field belongs to the **concrete child's** instance, scoped by `pertarget`; do not treat it as a global counter of the abstract template.
 
-## 20. Composition: ba trục độc lập nhưng tương tác
+## 20. Composition: Three Independent Yet Interacting Axes
 
-Hãy nhớ ba trục:
+Remember the three axes:
 
 ~~~text
-Trục 1: WHERE  = pointcut / selected join points
-Trục 2: ORDER  = advice precedence / nesting
-Trục 3: SCOPE  = aspect instantiation / state ownership
+Axis 1: WHERE  = pointcut / selected join points
+Axis 2: ORDER  = advice precedence / nesting
+Axis 3: SCOPE  = aspect instantiation / state ownership
 ~~~
 
-Một aspect có pointcut đúng nhưng precedence sai có thể ghi nhận sai outcome. Một aspect có precedence đúng nhưng scope sai có thể rò state. Một aspect có scope và order đúng nhưng pointcut quá rộng có thể gây overhead hoặc chặn helper ngoài ý muốn.
+An aspect with the right pointcut but wrong precedence can record the wrong outcome. An aspect with the right precedence but wrong scope can leak state. An aspect with the right scope and order but an overly broad pointcut can cause overhead or intercept unintended helpers.
 
-Ví dụ một metric aspect singleton có thể thread-safe và chạy đúng ở operation boundary. Nếu pointcut chồng lấn với một metric aspect khác, counter vẫn bị đếm đôi. Đổi sang pertarget không giải quyết duplicate semantics; cần xác định một chủ sở hữu signal.
+For example, a singleton metric aspect can be thread-safe and run right at an operation boundary. If its pointcut overlaps another metric aspect, counters still get double-counted. Switching to `pertarget` does not fix duplicate semantics; a single signal owner must be established.
 
-Ngược lại, pertarget giúp state tách theo object nhưng không tách theo request nếu một object được tái sử dụng cho hàng nghìn request. Đặt currentUser trong field pertarget của singleton service vẫn có thể làm rò identity.
+Conversely, `pertarget` isolates state per object yet does not isolate per request if one object is reused across thousands of requests. Putting `currentUser` in a `pertarget` field of a singleton service can still leak identity.
 
-## 21. Priority và error semantics
+## 21. Priority and Error Semantics
 
-Một before advice có thể ném exception để chặn những advice có precedence thấp hơn và target execution. Một around advice có thể không gọi proceed(). Điều này hợp lý với authorization deny hoặc circuit breaker được thiết kế, nhưng phải ghi rõ contract:
+A `before` advice can throw an exception to block lower-precedence advice and target execution. An `around` advice can skip calling `proceed()`. This makes sense for designed authorization denials or circuit breakers, provided the contract is documented clearly:
 
-- Aspect nào được phép chặn?
-- Audit/log nên ghi cả denied attempts hay chỉ operation thật sự thực thi?
-- Transaction có bắt đầu trước khi authorization có thể từ chối không?
-- Timeout/retry có xảy ra ở ngoài hay trong transaction?
-- Nếu advice cao hơn ném lỗi, advice thấp hơn có còn cơ hội quan sát không?
-- Có cleanup trong finally ở advice ngoài khi một advice trong lỗi không?
+- Which aspects are allowed to block?
+- Should audit/logging record denied attempts or only actually executed operations?
+- Does a transaction begin before authorization can reject?
+- Do timeouts/retries occur outside or inside transactions?
+- If higher-precedence advice throws, does lower-precedence advice still get a chance to observe?
+- Is there `finally` cleanup in outer advice when inner advice fails?
 
-Các quyết định này phải được kiểm thử với method success, failure, denied, timeout và retry. Không nên xử lý bằng cách đổi thứ tự type pattern cho đến khi stdout “trông đúng” mà thiếu hợp đồng rõ.
+These decisions must be tested across success, failure, denied, timeout, and retry paths. Never tune type pattern order until stdout "looks right" without a clear contract.
 
-## 22. Priority với retry, transaction và đo thời gian
+## 22. Priority with Retry, Transaction, and Timing
 
-Hai thứ tự điển hình:
+Two typical orderings:
 
 ~~~text
 OperationTimer -> RetryAspect -> AttemptTimer -> Business
 ~~~
 
-Khi OperationTimer bao ngoài retry, nó đo toàn bộ operation và mọi lần thử (cùng thời gian chờ nếu retry có backoff). AttemptTimer bên trong được kích hoạt mỗi attempt. Đây không phải trùng nếu metric đặt tên **operation.duration** và **attempt.duration** khác nhau.
+When `OperationTimer` wraps retry, it measures the whole operation across all attempts (including backoff wait time if retry uses backoff). The inner `AttemptTimer` triggers per attempt. This is not duplication if metrics are named distinctly as **`operation.duration`** and **`attempt.duration`**.
 
-Nếu thứ tự đổi, duration có thể mất thời gian queue/backoff hoặc tạo nhiều mẫu không còn biểu diễn cùng đơn vị. Precedence là một cấu phần của contract metric, không chỉ chi phối thứ tự dòng log.
+If order flips, duration can omit queue/backoff time or produce mixed samples no longer representing the same unit. Precedence is part of the metric contract, not merely governing log-line order.
 
-Tương tự, transaction quanh toàn bộ retry và transaction per-attempt có mức atomicity khác nhau. Việc “transaction ngoài retry” có thể giữ lock hoặc context lâu hơn; “transaction trong retry” có thể yêu cầu idempotency và rollback đúng mỗi attempt. Không mặc định đảo precedence vô hại.
+Similarly, a transaction wrapping all retries vs. a per-attempt transaction have different atomicity levels. "Transaction outside retry" may hold locks or context longer; "transaction inside retry" may require idempotency and proper rollback per attempt. Never assume flipping precedence is harmless.
 
-Một concrete abstract-template subclass có advice kế thừa vẫn tham gia composition như một aspect cụ thể. Nếu dùng annotation hoặc type pattern để chọn các lớp, phải xác minh nhóm concrete aspects thực tế.
+A concrete subclass of an abstract template still participates in composition with its inherited advice as a concrete aspect. When using annotations or type patterns to select classes, verify the actual set of concrete aspects.
 
-## 23. Lỗi thiết kế state hay gặp
+## 23. Common State Design Mistakes
 
-### Singleton nhưng chứa currentUser
+### Singleton Holding `currentUser`
 
-Sai vì service có thể được gọi đồng thời; principal của người A có thể bị dùng cho lời gọi người B. Hãy dùng context theo invocation/task đã xác thực hoặc truyền tham số.
+Wrong because services can be called concurrently; user A's principal can be read by user B's call. Use authenticated invocation/task-scoped context or pass parameters.
 
-### pertarget nhưng tưởng là per-request
+### `pertarget` Mistaken for Per-Request
 
-Một target service object thường sống dài và phục vụ nhiều request. pertarget gắn state với object, không tạo mới theo mỗi yêu cầu. Chọn lại model hoặc dùng request/workflow-scoped context thực sự.
+A target service object typically lives long and serves many requests. `pertarget` binds state to the object, not freshly per request. Re-select the model or use genuine request/workflow-scoped context.
 
-### percflow nhưng dùng qua async
+### `percflow` Used Across Async
 
-Một method tạo Future rồi trả về; flow ở thread caller kết thúc trước worker. percflow không tự truyền state giữa thread và không thay việc truyền correlation/security context tường minh.
+A method creates a `Future` and returns; the caller-thread flow ends before the worker runs. `percflow` does not propagate state across threads and does not replace explicit correlation/security context propagation.
 
-### pertypewithin nhưng tưởng mỗi object
+### `pertypewithin` Mistaken for Per-Object
 
-Một class có hàng nghìn instances vẫn có aspect state theo type chứ không theo từng instance. Nếu cần số lượt riêng từng object, xem pertarget hoặc một registry có hợp đồng phù hợp.
+A class with thousands of instances still shares aspect state per type rather than per instance. If per-object counts are required, consider `pertarget` or a registry with an appropriate contract.
 
-### State mutable không đồng bộ
+### Unsynchronized Mutable State
 
-Aspect instance per-object hoặc singleton có thể được gọi từ nhiều thread. Chỉ vì AspectJ tạo instance theo mô hình đã chọn không đồng nghĩa counter++ tự thread-safe.
+Per-object or singleton aspect instances can be accessed by multiple threads. Simply because AspectJ creates instances per a chosen model does not mean `counter++` is thread-safe.
 
-### Aspect không cleanup tài nguyên
+### Aspects Failing to Clean Up Resources
 
-Nếu advice giữ ThreadLocal, lock, permit hoặc transaction, phải khôi phục/đóng đúng mốc và đúng thread. Việc method return trước công việc dài hoàn tất không cho phép tự giữ tài nguyên của lời gọi ngắn qua một task ngoài scope.
+If advice acquires a `ThreadLocal`, lock, permit, or transaction, it must restore/close at the right milestone and on the right thread. Returning before long work finishes does not permit holding short-lived call resources across an out-of-scope task.
 
-## 24. Những sai lầm về abstract aspect
+## 24. Mistakes with Abstract Aspects
 
-1. **Đặt một abstract pointcut trong concrete aspect.** Điều này vi phạm quy tắc ngôn ngữ; khai báo abstract pointcut thuộc abstract aspect.
-2. **Cho concrete aspect extends concrete aspect.** AspectJ chỉ cho kế thừa từ abstract aspect.
-3. **Tưởng parent abstract tự tạo advice event độc lập.** Advice của parent có hiệu lực thông qua concrete subtype; không đếm thêm một lần do parent tự active.
-4. **Quên override abstract pointcut.** Concrete child phải cung cấp định nghĩa, nếu không không thể hoàn chỉnh theo contract.
-5. **Chỉ declare precedence giữa tên abstract parent.** Khi cần áp dụng tới concrete child, phải xác minh type patterns có bao phủ child (ví dụ dấu +).
-6. **Mỗi child trùng pointcut và cùng emit business outcome.** Có thể tạo semantic duplicates dù mỗi child kế thừa đúng một template.
-7. **Dùng abstract aspect để gom những quy tắc nghiệp vụ không liên quan.** Tái sử dụng AOP phù hợp hơn khi phần chung thực sự là một cross-cutting mechanism ổn định; business policy nên được đặt tên/kiểm thử riêng.
+1. **Placing an abstract pointcut inside a concrete aspect.** This violates language rules; abstract pointcuts belong in abstract aspects.
+2. **Having a concrete aspect extend a concrete aspect.** AspectJ allows extending only abstract aspects.
+3. **Thinking an abstract parent fires advice events independently.** Parent advice takes effect through concrete subtypes; do not expect an extra firing from the parent existing.
+4. **Forgetting to implement the abstract pointcut.** Concrete children must supply definitions; otherwise they cannot satisfy the contract.
+5. **Declaring precedence only between abstract parent names.** When applying to concrete children, ensure type patterns cover the children (e.g., `+`).
+6. **Multiple children sharing overlapping pointcuts and emitting identical business outcomes.** Can cause semantic duplicates even though each child inherits a valid template.
+7. **Using abstract aspects to bundle unrelated business rules.** AOP reuse fits best when the shared part is a stable cross-cutting mechanism; business policies should be named and tested separately.
 
-## 25. Kiểm thử ba nhóm hành vi
+## 25. Testing the Three Behavioral Groups
 
-### Thứ tự advice
+### Advice Ordering
 
-Kiểm thử một join point được match bởi nhiều aspect, xác nhận thứ tự before và unwind theo precedence. Cần có cả đường success và exception. Nếu một advice có quyền deny, kiểm tra method gốc có được gọi hay không.
+Test a join point matched by multiple aspects, verifying `before` and unwind order per precedence. Include both success and exception paths. If an advice can deny, verify whether the target method is called.
 
-### Abstract aspect
+### Abstract Aspects
 
-Kiểm tra concrete child áp dụng đúng pointcut, nhận advice kế thừa, và các method không thuộc target không bị áp dụng. Khi có hai concrete children, kiểm tra có trùng join point/metric ngoài ý muốn hay không.
+Verify concrete children apply the right pointcuts, receive inherited advice, and leave non-target methods untouched. With two concrete children, check for unintended duplicate join points/metrics.
 
-### Model instantiation
+### Instantiation Models
 
-| Trường hợp | Điều cần xác minh |
+| Case | What Must Be Verified |
 | --- | --- |
-| Singleton với 10 lời gọi | State chung theo instance được tạo và thread-safe khi cần |
-| Hai object target khác nhau | pertarget state tách biệt |
-| this khác target tại call join point | perthis/pertarget gắn đúng object |
-| Một flow lồng nhau | percflow tạo scope theo dynamic entry |
-| Chỉ các join point bên dưới entry | percflowbelow không bao chính entry |
-| Hai class cùng khớp type pattern | pertypewithin có instance riêng cho type |
-| Gọi aspectOf khi instance chưa bound | hasAspect/exception handling phù hợp |
-| Hai task executor cùng chạy | Không chia sẻ context do hiểu sai scope |
-| Method trả CompletionStage | Invocation return không bị coi là task completion |
-| Mở rộng concrete child mới | Precedence và pointcut coverage được kiểm tra |
+| Singleton across 10 calls | State shared per created instance and thread-safe where needed |
+| Two distinct target objects | `pertarget` states stay isolated |
+| `this` differs from `target` at call join point | `perthis`/`pertarget` bind to the right object |
+| Nested flow | `percflow` creates scopes per dynamic entry |
+| Join points strictly below entry | `percflowbelow` excludes the entry itself |
+| Two classes matching type pattern | `pertypewithin` maintains per-type instances |
+| Calling `aspectOf` before instance is bound | Proper `hasAspect`/exception handling |
+| Two executor tasks running concurrently | No accidental context sharing from misunderstood scope |
+| Method returning `CompletionStage` | Invocation return not treated as task completion |
+| Adding a new concrete child | Precedence and pointcut coverage verified |
 
-Có thể dùng event recorder trong bộ nhớ thay vì so stdout cho toàn hệ thống; stdout trong ví dụ giúp học thứ tự, nhưng test sản phẩm nên assert semantic events và state.
+An in-memory event recorder can replace stdout assertions for whole systems; stdout in demos helps learn order, while production tests should assert semantic events and state.
 
-## 26. Các câu hỏi tự đánh giá
+## 26. Self-Assessment Questions
 
-**Câu 1.** A có precedence cao hơn B, cả hai dùng around và đều gọi proceed đúng một lần. Thứ tự enter/leave?
+**Question 1.** A has higher precedence than B; both use `around` and call `proceed` once. What is the enter/leave order?
 
-**Đáp án:** A enter → B enter → target → B leave → A leave.
+**Answer:** A enter → B enter → target → B leave → A leave.
 
-**Câu 2.** Một method chỉ được match bởi B, không được match bởi A. Khai báo A trước B có ép A chạy không?
+**Question 2.** A method matches only B, not A. Does declaring A before B force A to run?
 
-**Đáp án:** Không. Precedence không làm pointcut tự khớp.
+**Answer:** No. Precedence does not make a pointcut match.
 
-**Câu 3.** Một abstract aspect chứa before advice và một abstract pointcut, concrete child triển khai pointcut. Có hai instance abstract và concrete độc lập cùng ghi log không?
+**Question 3.** An abstract aspect contains `before` advice and an abstract pointcut; a concrete child implements the pointcut. Do two independent abstract and concrete instances both log?
 
-**Đáp án:** Không. Parent abstract cung cấp phần cơ chế cho concrete child; không có một event riêng chỉ vì parent tồn tại.
+**Answer:** No. The abstract parent supplies the mechanism for the concrete child; no separate event fires merely because the parent exists.
 
-**Câu 4.** Hai concrete children cùng kế thừa một logging template và pointcut của chúng cùng chọn một operation. Có thể bị log hai lần không?
+**Question 4.** Two concrete children extend a logging template and their pointcuts select the same operation. Can it be logged twice?
 
-**Đáp án:** Có. Kế thừa chung code không tự loại trùng join point.
+**Answer:** Yes. Shared code inheritance does not automatically deduplicate join points.
 
-**Câu 5.** Vì sao pertarget không phải per-request?
+**Question 5.** Why is `pertarget` not per-request?
 
-**Đáp án:** Vì state gắn với target object; target thường được tái sử dụng bởi nhiều request.
+**Answer:** Because state binds to the target object; targets are typically reused across many requests.
 
-**Câu 6.** Khi method thực thi bên trong object A được gọi từ object B, perthis và pertarget có nhất thiết khác nhau không?
+**Question 6.** When a method executes inside object A called from object B, do `perthis` and `pertarget` necessarily differ?
 
-**Đáp án:** Không ở execution join point thông thường; this/target liên quan đến object đang thực thi. Tại call join point, this thường là phía caller còn target là callee, nên có thể khác.
+**Answer:** Not at a normal execution join point; `this`/`target` refer to the executing object. At a call join point, `this` is normally the caller and `target` is the callee, so they can differ.
 
-**Câu 7.** Có nên dùng percflow để tự chuyển security context sang thread pool?
+**Question 7.** Should `percflow` be used to automatically transfer security context to a thread pool?
 
-**Đáp án:** Không. Dynamic control flow không tự tạo propagation qua asynchronous execution.
+**Answer:** No. Dynamic control flow does not automatically propagate across asynchronous execution.
 
-**Câu 8.** pertypewithin dùng type pattern hay pointcut?
+**Question 8.** Does `pertypewithin` take a type pattern or a pointcut?
 
-**Đáp án:** Type pattern.
+**Answer:** A type pattern.
 
-## 27. Quy trình áp dụng vào kiến trúc
+## 27. Architectural Adoption Process
 
-1. **Liệt kê các concern** cần AOP và xác định operation boundary rõ.
-2. **Viết contract cho từng advice:** sẽ log/deny/retry/commit gì, khi nào và cho những join point nào.
-3. **Phân loại order dependencies:** cái gì phải bao ngoài để quan sát/kiểm soát kết quả; cái gì nằm bên trong.
-4. **Khai báo precedence tường minh** khi nhiều advice cùng join point và thứ tự có ảnh hưởng.
-5. **Tách template trừu tượng** nếu nhiều module cùng cơ chế nhưng khác điểm cắt; bắt buộc concrete child khai báo phạm vi.
-6. **Chọn per-clause theo chủ sở hữu state**, không chọn theo tên cho dễ nhớ.
-7. **Kiểm tra call vs execution semantics** cho perthis/pertarget và pointcut matching.
-8. **Kiểm tra lifecycle async, nested flow và thread safety.**
-9. **Viết tests cho ba trục WHERE/ORDER/SCOPE** và những exception paths.
-10. **Review khi thêm aspect mới:** tránh chồng pointcut, precedence conflict và double counting.
-11. **Giữ logic nghiệp vụ cốt lõi tường minh**, không giấu quyết định giá, hạn mức hoặc chuyển trạng thái trong một template AOP chung.
+1. **List concerns** needing AOP and establish explicit operation boundaries.
+2. **Write contracts for each advice:** what it logs/denies/retries/commits, when, and for which join points.
+3. **Classify order dependencies:** what must wrap on the outside to observe/control outcomes; what belongs inside.
+4. **Declare precedence explicitly** whenever multiple advice share join points and order matters.
+5. **Extract abstract templates** when modules share mechanisms yet differ in pointcuts; require concrete children to declare scope.
+6. **Choose per-clauses by state ownership**, not by memorable names.
+7. **Check `call` vs. `execution` semantics** for `perthis`/`pertarget` and pointcut matching.
+8. **Audit async lifecycles, nested flows, and thread safety.**
+9. **Write tests covering all three axes WHERE/ORDER/SCOPE** plus exception paths.
+10. **Review when adding new aspects:** avoid overlapping pointcuts, precedence conflicts, and double counting.
+11. **Keep core business logic explicit**, never hiding pricing, limits, or state transitions inside a generic AOP template.
 
-## 28. Tài liệu tham khảo và lưu ý phiên bản
+## 28. References and Version Notes
 
-Các quy tắc cú pháp trong bài đối chiếu theo tài liệu chính thức của AspectJ:
+Syntax rules in this lesson follow official AspectJ documentation:
 
-- [AspectJ Programming Guide – Language Semantics](https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html): advice precedence, abstract aspect, inheritance và aspect instantiation.
-- [AspectJ Quick Reference](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html): cú pháp declare, pointcut, advice và per-clause.
-- [AspectJ Developer's Notebook – pertypewithin](https://eclipse.dev/aspectj/doc/released/adk15notebook/pertypewithin.html): một instance mỗi type, accessor và điều kiện ngầm.
-- [AspectJ ajc compiler guide](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html): lệnh biên dịch, tùy chọn Java compliance và yêu cầu cung cấp đầy đủ nguồn khi compile/weave.
+- [AspectJ Programming Guide – Language Semantics](https://eclipse.dev/aspectj/doc/latest/progguide/semantics.html): advice precedence, abstract aspects, inheritance, and aspect instantiation.
+- [AspectJ Quick Reference](https://eclipse.dev/aspectj/doc/latest/progguide/quickreference.html): `declare`, pointcut, advice, and per-clause syntax.
+- [AspectJ Developer's Notebook – pertypewithin](https://eclipse.dev/aspectj/doc/released/adk15notebook/pertypewithin.html): one instance per type, accessors, and implicit conditions.
+- [AspectJ ajc compiler guide](https://eclipse.dev/aspectj/doc/latest/devguide/ajc.html): compile commands, Java compliance options, and supplying complete sources for compile/weave.
 
-Với môi trường thực tế, kiểm tra phiên bản ajc, runtime aspectjrt và phiên bản Java tương thích. Nếu dùng incremental build hoặc weaving ở thời điểm khác, cần xác minh rằng các class chứa join point đã được instrument thực sự; việc viết một tệp aspect hợp lệ chưa chứng minh nó sẽ chạy trên mọi bytecode.
+In real environments, verify compatible versions of `ajc`, the `aspectjrt` runtime, and Java. If using incremental builds or weaving at another stage, confirm that classes containing join points were genuinely instrumented; writing a valid aspect file does not prove it will run on every bytecode artifact.
 
-## 29. Tổng kết
+## 29. Summary
 
-- **Declare precedence** trả lời advice nào có thứ tự cao hơn ở join point chồng lấn; với around advice, thứ tự này thường tương ứng với các vòng bọc lồng nhau và thứ tự quay ra ngược lại.
-- **Abstract aspect** cho phép tái sử dụng cơ chế AOP và để concrete subaspect định nghĩa pointcut cụ thể. Chỉ concrete aspect mới thực thi advice theo instance thực của nó.
-- **Aspect instantiation model** xác định phạm vi state: singleton, per-object theo this/target, per-dynamic-control-flow hoặc per-type.
-- **WHERE / ORDER / SCOPE** là ba quyết định độc lập cần kiểm thử cùng nhau. Đúng pointcut nhưng sai order hoặc sai scope vẫn có thể làm chương trình quan sát nhầm, đếm trùng hoặc rò state.
-- **AOP giúp tách cơ chế chung**, nhưng cần giữ bất biến nghiệp vụ, identity context, async lifecycle và trách nhiệm tài nguyên trong những hợp đồng rõ ràng.
+- **`declare precedence`** specifies which advice has higher priority at overlapping join points; for around advice, this typically corresponds to nested wrappers and reversed unwinding order.
+- **Abstract aspects** allow reusing AOP mechanisms while letting concrete subaspects define specific pointcuts. Only concrete aspects execute advice via their real instances.
+- **Aspect instantiation models** define state scope: singleton, per-object via `this`/`target`, per-dynamic-control-flow, or per-type.
+- **WHERE / ORDER / SCOPE** are three independent decisions that must be tested together. Right pointcut with wrong order or wrong scope can still cause misobservation, double counting, or state leaks.
+- **AOP helps separate common mechanisms**, yet business invariants, identity context, async lifecycles, and resource responsibilities must be kept inside clear contracts.
 
-Khi nắm chắc cả thứ tự, kế thừa và vòng đời instance, ta có thể xây dựng những aspect dùng lại được, dự đoán được hành vi và an toàn hơn khi nhiều concern cùng áp dụng trên một chương trình.
+Mastering ordering, inheritance, and instance lifecycles enables building aspects that are reusable, predictable, and safe when multiple concerns apply to a single program.

@@ -1,65 +1,65 @@
-# Tổng hợp yêu cầu và thực hiện song song có giới hạn
+# Request Aggregation and Bounded Parallel Execution
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices  
-> **Nhóm kiến thức:** Giao tiếp đồng bộ
+> **Topic:** Software Design Architecture → System Architecture → Microservices  
+> **Knowledge Area:** Synchronous Communication
 
-## 1. Bài toán: một phản hồi cần dữ liệu từ nhiều dịch vụ
+## 1. The Problem: One Response Requires Data from Multiple Services
 
-Trong hệ thống microservices, mỗi dịch vụ thường sở hữu một phần dữ liệu và quy tắc nghiệp vụ. Giao diện sản phẩm, trang chi tiết đơn hàng hoặc dashboard quản trị lại cần **một góc nhìn tổng hợp** để hiển thị. Nếu client tự gọi hàng loạt dịch vụ, client phải biết nhiều endpoint, cách xác thực, xử lý lỗi và quan hệ giữa các miền nghiệp vụ.
+In a microservices system, each service typically owns a slice of data and business rules. Yet a product page, order detail screen, or admin dashboard needs **one consolidated view** to display. If the client calls a string of services itself, the client must understand multiple endpoints, authentication schemes, error handling, and relationships across business domains.
 
-Một cách thiết kế là có **API Composition / Aggregator** hoặc lớp **Backend for Frontend (BFF)** nhận một yêu cầu, gọi những dịch vụ cần thiết và ghép kết quả trả về:
+One design approach introduces an **API Composition / Aggregator** or **Backend for Frontend (BFF)** layer that receives one request, calls the required services, and merges their results:
 
     Client
       |
       | GET /orders/8042/summary
       v
     OrderSummaryAggregator
-      |----> OrderService       (thông tin đơn)
-      |----> PaymentService     (trạng thái thanh toán)
-      |----> ShippingService    (trạng thái vận chuyển)
-      '----> CustomerService    (thông tin khách)
+      |----> OrderService       (order details)
+      |----> PaymentService     (payment status)
+      |----> ShippingService    (shipping status)
+      '----> CustomerService    (customer details)
       |
       '---> SummaryResponse
 
-Các lời gọi tới service khác thường có chi phí mạng, thời gian xử lý và xác suất lỗi riêng. Nếu aggregator thực hiện mọi lời gọi **nối tiếp** dù chúng độc lập, tổng độ trễ có thể lớn. Nếu phát tất cả **song song không giới hạn**, một đợt tăng tải có thể tạo hàng nghìn request nội bộ, làm cạn connection pool và khiến nhiều dịch vụ quá tải.
+Calls to other services carry network overhead, processing latency, and individual failure probabilities. If the aggregator executes every call **sequentially** despite independence, total latency can be large. Conversely, launching everything **in unbounded parallel** lets a traffic spike unleash thousands of internal requests, exhausting connection pools and overloading multiple services.
 
-Vì vậy bài toán có hai phần cần giải cùng nhau:
+Thus the problem has two halves that must be solved together:
 
-1. **Chỉ thực hiện song song những tác vụ thật sự độc lập**, để giảm thời gian chờ trên đường phản hồi.
-2. **Giới hạn mức đồng thời và tài nguyên**, để một request hoặc một lượng request tăng đột biến không làm hỏng hệ thống.
+1. **Parallelize only genuinely independent tasks**, cutting wait time on the response path.
+2. **Bound concurrency and resources**, ensuring a single request or traffic surge cannot bring down the system.
 
-Mục tiêu không phải tạo càng nhiều thread hoặc future càng tốt. Mục tiêu là đạt độ trễ phù hợp với cam kết trải nghiệm người dùng, giữ tính đúng đắn của dữ liệu, đồng thời bảo vệ các dịch vụ phụ thuộc.
+The goal is not spawning as many threads or futures as possible. The goal is achieving latency aligned with user-experience commitments, preserving data correctness, and protecting dependent services.
 
-## 2. Ba kiểu quan hệ giữa các lời gọi
+## 2. Three Dependency Relationships Between Calls
 
-Trước khi chọn thực hiện song song, cần hiểu quan hệ dữ liệu và nghiệp vụ giữa các bước.
+Before choosing parallel execution, understand the data and business relationships across steps.
 
-### 2.1. Độc lập, có thể chạy song song
+### 2.1. Independent, Eligible for Parallel Execution
 
-Ví dụ OrderSummary đã nhận một mã đơn và có đủ quyền truy cập để hỏi OrderService, PaymentService và ShippingService về các thông tin chỉ đọc theo mã đó. Nếu các lời gọi không phụ thuộc kết quả của nhau, chúng có thể cùng khởi chạy và được ghép khi hoàn tất.
+For example, `OrderSummary` has received an order ID and holds sufficient permissions to query `OrderService`, `PaymentService`, and `ShippingService` for read-only views keyed by that ID. When calls do not depend on one another's outputs, they can launch concurrently and merge upon completion.
 
-    Bắt đầu
+    Start
        |--------- OrderService ---------|
        |------------ PaymentService ------------|
        |------ ShippingService ------|
-       '--------------------------------------> Ghép phản hồi
+       '--------------------------------------> Assemble response
 
-Tổng thời gian của nhóm gọi song song trong tình huống lý tưởng thường gần **nhánh hoàn tất muộn nhất**, cộng chi phí điều phối và ghép dữ liệu.
+In the ideal case, total duration of the parallel group approximates **the slowest finishing branch**, plus coordination and merging overhead.
 
-### 2.2. Có phụ thuộc đầu ra, phải đi theo thứ tự
+### 2.2. Output-Dependent, Must Execute Sequentially
 
-Giả sử phải gọi OrderService để lấy danh sách sản phẩm trước khi biết ID cần hỏi Pricing. Khi đó Pricing phải chờ dữ liệu từ OrderService. Không nên ép cả hai khởi chạy đồng thời bằng cách phỏng đoán đầu vào.
+Suppose you must call `OrderService` to obtain the item list before knowing which IDs to pass to `Pricing`. Then `Pricing` must wait for `OrderService`'s output. Do not force both to start concurrently by guessing inputs.
 
     OrderService.getOrder(orderId)
               |
               v
     PricingService.quote(order.items, context)
 
-Tuy nhiên, sau khi đã có danh sách sản phẩm, những lời gọi khác độc lập có thể chạy cùng nhau hoặc được gom batch.
+Once the item list is known, however, subsequent independent calls can run together or be batched.
 
-### 2.3. Một phần độc lập, một phần phụ thuộc
+### 2.3. Partially Independent, Partially Dependent
 
-Thực tế nhiều workflow là **đồ thị phụ thuộc (DAG)**:
+In practice, many workflows form a **dependency graph (DAG)**:
 
     [Order] ---------------------> [Summary]
        |
@@ -68,82 +68,82 @@ Thực tế nhiều workflow là **đồ thị phụ thuộc (DAG)**:
     [Shipping] ------------------> [Summary]
     [Payment] -------------------> [Summary]
 
-Order phải có trước PriceQuote, còn Shipping và Payment có thể chạy ngay. Một cách triển khai hợp lý là chia thành các giai đoạn và chỉ đợi những kết quả mà bước sau thực sự cần.
+`Order` must finish before `PriceQuote`, whereas `Shipping` and `Payment` can start immediately. A clean implementation splits execution into stages and awaits only the outputs each subsequent step genuinely needs.
 
-**Lưu ý:** Nếu hai bước cùng ghi hoặc thay đổi trạng thái nhạy cảm như giữ hàng, thu tiền và xác nhận đơn, khả năng song song không chỉ là chuyện thread. Phải xác định các bất biến nghiệp vụ, cơ chế nhất quán và kế hoạch xử lý khi một nhánh thành công còn nhánh khác thất bại.
+**Note:** When two steps mutate or touch sensitive states like reserving stock, charging payments, and confirming orders, parallelism is not merely a threading question. You must define business invariants, consistency mechanisms, and plans for when one branch succeeds while another fails.
 
-## 3. Nối tiếp và song song khác nhau thế nào?
+## 3. How Do Sequential and Parallel Execution Differ?
 
-Giả sử một lần tải màn hình cần ba lời gọi độc lập, với thời gian thực tế của riêng lần đó là:
+Suppose loading a screen requires three independent calls, whose observed durations on one run are:
 
-| Dịch vụ | Thời gian quan sát |
+| Service | Observed Duration |
 | --- | ---: |
 | OrderService | 80 ms |
 | PaymentService | 140 ms |
 | ShippingService | 110 ms |
 
-Nếu gọi nối tiếp, tổng thời gian chờ cho ba lời gọi xấp xỉ:
+If executed sequentially, total wait time across the three calls is roughly:
 
     80 + 140 + 110 = 330 ms
 
-Nếu bắt đầu đồng thời, không giới hạn tài nguyên và không có phụ thuộc:
+If started concurrently, without resource contention or dependencies:
 
     max(80, 140, 110) = 140 ms
 
-Thời gian end-to-end vẫn cần cộng overhead xác thực, xử lý, scheduling, serialization, network và ghép phản hồi. Hai phép tính chỉ minh họa quan hệ của các bước trong một request cụ thể, **không phải cam kết rằng p95 end-to-end bằng max hoặc tổng p95 của từng downstream**. Phân vị phải đo trên phân bố thực tế, có xét tương quan giữa các nhánh.
+End-to-end duration still includes auth, processing, scheduling, serialization, network, and merging overhead. These two calculations illustrate step relationships for one specific request—**they do not promise end-to-end p95 equals the max or sum of downstream p95s**. Percentiles must be measured over real distributions, accounting for correlation across branches.
 
-Song song hóa cũng không làm biến mất chi phí. Cùng một request vẫn tiêu thụ ba remote calls và có thể giữ ba kết nối đồng thời thay vì từng kết nối. Đây là đánh đổi giữa **latency** và **mức sử dụng tài nguyên đồng thời**.
+Parallelism also does not eliminate resource costs. The same request still consumes three remote calls and may hold three connections simultaneously rather than one at a time. It is a trade-off between **latency** and **concurrent resource consumption**.
 
-## 4. Tại sao song song không giới hạn rất nguy hiểm?
+## 4. Why Is Unbounded Parallelism Very Dangerous?
 
-Một mô hình fan-out thường có dạng:
+A fan-out pattern typically takes the form:
 
-    Số request từ người dùng × Số downstream calls/request
-      = Lượng gọi nội bộ được tạo ra
+    User requests × Downstream calls/request
+      = Generated internal call volume
 
-Ví dụ 300 request/giây tới aggregator, mỗi request gọi 8 downstream:
+For example, 300 requests/second arriving at an aggregator, each calling 8 downstreams:
 
-    300 × 8 = 2.400 remote calls/giây
+    300 × 8 = 2,400 remote calls/second
 
-Con số này là tổng số lần gọi được phát nếu mỗi request tạo đủ tám lời gọi; tải phân phối thực tế còn tùy các endpoint đích. Nếu retry diễn ra ở nhiều tầng, số lần gọi có thể tăng hơn mức này.
+This is the total calls emitted if every request triggers all eight calls; actual target load varies by endpoint. If retries occur across multiple layers, call volume climbs even higher.
 
-Nếu mỗi lời gọi giữ tài nguyên lâu hơn vì downstream chậm, số thao tác đang bay (in flight) cũng tăng. Theo trực giác từ Little's Law, khi tốc độ đến gần ổn định, lượng công việc đang tồn tại xấp xỉ **tốc độ đến × thời gian lưu lại hệ thống**. Ví dụ một downstream nhận 500 request/giây và mỗi request mất 0,2 giây, số request đồng thời trung bình có thể quanh 100 trong điều kiện ổn định phù hợp với giả định.
+When each call holds resources longer because a downstream slows down, in-flight work grows. By Little's Law intuition, under near-steady arrival rates, work in the system approximates **arrival rate × residence time**. For example, a downstream serving 500 requests/second at 0.2 seconds each averages around 100 concurrent requests under steady-state assumptions.
 
-Khi thời gian tăng lên 1 giây mà lưu lượng vẫn 500 request/giây, nhu cầu đồng thời có thể tăng khoảng năm lần. Nếu không có giới hạn, thread, connection, bộ nhớ và queue phình ra; từ đó timeout tăng và sinh retry tiếp, khiến quá tải lan rộng.
+If response time climbs to 1 second while traffic remains 500 requests/second, required concurrency jumps roughly fivefold. Without bounds, threads, connections, memory, and queues bloat; timeouts rise and provoke retries, spreading overload across the system.
 
-### 4.1. Các loại giới hạn cần phân biệt
+### 4.1. Limits to Distinguish
 
-- **Giới hạn song song trong một request:** một request người dùng tối đa được phát bao nhiêu tác vụ cùng lúc.
-- **Giới hạn toàn cục của aggregator:** tổng số tác vụ hoặc kết nối đang hoạt động trên một instance.
-- **Giới hạn theo downstream:** tổng số lời gọi đồng thời tới PaymentService, CatalogService hoặc đối tác thứ ba.
-- **Giới hạn hàng đợi:** có bao nhiêu công việc được phép chờ trước khi bị từ chối.
-- **Rate limit:** số yêu cầu được phép bắt đầu trong mỗi khoảng thời gian; khác với số request đồng thời.
-- **Connection pool:** số kết nối có thể dùng và số request chờ kết nối; cần phù hợp với cơ chế multiplexing và loại client.
+- **Per-request parallelism limit:** how many concurrent tasks a single user request may launch at once.
+- **Aggregator global limit:** total active tasks or connections across an entire instance.
+- **Per-downstream limit:** total concurrent calls targeting `PaymentService`, `CatalogService`, or a third-party partner.
+- **Queue limit:** how much work may wait in queues before being rejected.
+- **Rate limit:** how many requests may start per unit time; distinct from concurrent in-flight requests.
+- **Connection pool:** available connections and pending waiters; must match multiplexing and client type.
 
-Một semaphore 20 permits giới hạn số **tác vụ đang giữ permit**, không trực tiếp giới hạn 20 request/giây. Ngược lại, rate limit 200 request/giây không bảo đảm concurrency thấp nếu mỗi request kéo dài nhiều giây.
+A 20-permit semaphore caps **tasks currently holding a permit**, not 20 requests/second. Conversely, a 200 requests/second rate limit does not keep concurrency low if every request takes several seconds.
 
-### 4.2. Giới hạn theo dịch vụ giúp cô lập lỗi
+### 4.2. Per-Service Limits Isolate Failures
 
-Giả sử Dashboard gọi cả Catalog và Payment. Nếu Payment chậm, các task chờ Payment không nên chiếm toàn bộ tài nguyên khiến Catalog cũng ngừng phục vụ. Dùng **bulkhead** theo dependency (semaphore, thread pool hoặc connection pool có giới hạn) để tránh một phía chiếm hết năng lực xử lý.
+Suppose Dashboard calls both Catalog and Payment. If Payment slows down, tasks waiting on Payment must not consume all resources and halt Catalog too. Use per-dependency **bulkheads** (semaphores, thread pools, or bounded connection pools) so one failing dependency cannot monopolize capacity.
 
-Trong hệ thống nhiều replica, giới hạn 20 permits trên từng instance không có nghĩa toàn cụm chỉ được 20 lời gọi đồng thời. Với 6 replica, về lý thuyết có thể có tới 120 lời gọi. Cần tính quy mô cụm và quota thực tế của downstream khi chọn ngưỡng.
+In multi-replica systems, a 20-permit limit per instance does not mean 20 concurrent calls cluster-wide. With 6 replicas, theoretical concurrency reaches 120. Factor in cluster scale and real downstream quotas when selecting thresholds.
 
-## 5. Thiết kế aggregator theo trách nhiệm
+## 5. Designing an Aggregator Around Responsibilities
 
-Một aggregator phục vụ chủ yếu việc **truy vấn và tổng hợp**. Trước khi triển khai, cần quyết định:
+An aggregator primarily handles **querying and composition**. Before building one, decide:
 
-1. Endpoint này phục vụ use case nào: tổng quan đơn, giỏ hàng, danh sách người dùng, dashboard?
-2. Trường dữ liệu nào thuộc về service nào? Aggregator có tự tính lại quy tắc nghiệp vụ của service khác không?
-3. Thành phần nào bắt buộc để phản hồi hợp lệ, thành phần nào có thể vắng mặt?
-4. Khi dữ liệu giữa các service được chụp ở thời điểm hơi khác nhau, người dùng có chấp nhận không?
-5. Có dữ liệu nào chứa thông tin nhạy cảm cần xác thực và kiểm soát quyền truy cập riêng?
-6. Có thể giảm số remote calls bằng batch hoặc read projection trước khi tăng fan-out không?
+1. Which use case does this endpoint serve: order overview, cart, user list, or dashboard?
+2. Which fields belong to which service? Is the aggregator recomputing business rules owned by another service?
+3. Which components are required for a valid response, and which may be absent?
+4. When data from different services is sampled at slightly different instants, is that acceptable to users?
+5. Do any fields hold sensitive information needing dedicated authentication and access control?
+6. Can remote calls be reduced via batching or read projections before adding fan-out?
 
-**Không biến aggregator thành “siêu service” sở hữu mọi quy tắc nghiệp vụ.** Nếu PaymentService chịu trách nhiệm xác định một giao dịch có được hoàn tiền hay không, aggregator nên lấy kết quả quyết định từ PaymentService hoặc sử dụng contract được công bố, chứ không sao chép logic tính tiền và tự quyết định.
+**Never turn an aggregator into a "super-service" owning every domain's rules.** If `PaymentService` owns deciding whether a transaction is refundable, the aggregator should read that decision from `PaymentService` or follow its published contract, rather than duplicating financial logic and deciding itself.
 
-### 5.1. Cấu trúc phản hồi cần thể hiện ý nghĩa dữ liệu
+### 5.1. Response Structure Must Convey Data Meaning
 
-Ví dụ một phản hồi cho màn hình đơn hàng:
+Example response for an order screen:
 
     {
       "order": {"id": "8042", "status": "CONFIRMED"},
@@ -155,92 +155,92 @@ Ví dụ một phản hồi cho màn hình đơn hàng:
       "partial": true
     }
 
-Nếu ShippingService timeout và trạng thái vận chuyển là thành phần **tùy chọn** cho màn hình xem đơn, phản hồi có thể thể hiện không tải được thông tin vận chuyển, thay vì âm thầm bịa trạng thái “chưa giao”. Nếu Payment bắt buộc phải có để xác nhận một thao tác quan trọng, không được trả mặc định “PAID” hoặc “UNPAID” khi chưa biết.
+If `ShippingService` times out and shipping status is **optional** for viewing the order, the response can explicitly report shipping info unavailable rather than fabricating "not shipped". If `Payment` is required to confirm a critical action, never default to `"PAID"` or `"UNPAID"` when unknown.
 
-Trường "partial" chỉ có nghĩa khi API công bố rõ loại dữ liệu nào có thể thiếu. Một client có thể dùng nó để hiển thị “Chưa tải được thông tin vận chuyển, thử lại”, nhưng không thay đổi quyết định thanh toán từ một phản hồi chưa đủ.
+The `"partial"` flag is meaningful only when the API explicitly documents which sections may be missing. A client can use it to show "Could not load shipping details, please retry", while never altering payment decisions from an incomplete reply.
 
-## 6. Required và optional: cách chọn chính sách lỗi
+## 6. Required vs. Optional: Choosing Error Policies
 
-Đối với từng nhánh, phân loại theo nhu cầu nghiệp vụ.
+Classify every branch by business need.
 
-| Loại | Ví dụ | Chính sách có thể áp dụng |
+| Category | Example | Applicable Policy |
 | --- | --- | --- |
-| Required | Dữ liệu đơn khi hiển thị chi tiết đơn theo ID | Nếu thất bại, endpoint có thể trả lỗi hoặc trạng thái chưa xác định |
-| Required cho quyết định | Trạng thái Payment trước khi cho phép hoàn tiền | Không đưa ra quyết định dựa trên dữ liệu thiếu |
-| Optional | Ảnh đại diện, gợi ý sản phẩm, lịch sử xem | Có thể trả partial và báo phần chưa sẵn sàng |
-| Có thể dùng cache | Tên/ảnh sản phẩm trong màn hình đọc, khi business cho phép | Dùng cache với độ mới được công bố |
-| Có thể tải sau | Timeline vận chuyển chi tiết trong màn hình tổng quan | Trả phần cốt lõi, client yêu cầu bổ sung khi cần |
+| Required | Order details when viewing an order by ID | On failure, endpoint fails or returns undetermined status |
+| Required for decision | Payment status before allowing a refund | Never make decisions on missing data |
+| Optional | Avatar, product recommendations, browsing history | Can return partial response flagging unavailable section |
+| Cacheable | Product name/image on read screens, when business allows | Use cache with documented staleness bounds |
+| Deferred load | Detailed shipping timeline on an overview screen | Return core data; client requests details on demand |
 
-### 6.1. Fail-fast không luôn là lựa chọn tốt
+### 6.1. Fail-Fast Is Not Always Optimal
 
-Nếu không có OrderService thì response không còn nghĩa, việc dừng sớm có thể tiết kiệm tài nguyên. Nhưng nếu một nhánh Optional mất kết nối, hủy toàn bộ các nhánh đang có kết quả hữu ích sẽ làm trải nghiệm tệ không cần thiết.
+If `OrderService` fails, the response is meaningless, so stopping early saves resources. Yet if an optional branch disconnects, aborting all healthy branches needlessly degrades UX.
 
-### 6.2. Partial response phải có hợp đồng rõ
+### 6.2. Partial Responses Require Explicit Contracts
 
-Có thể trả HTTP 200 với body cho biết một số phần không sẵn sàng khi **bản thân endpoint có nghĩa là “lấy thông tin tổng quan có thể không đầy đủ”**. Với endpoint đòi hỏi đầy đủ như “xác nhận thanh toán đủ điều kiện”, trả 200 và một phần dữ liệu giả là sai.
+Returning HTTP 200 with a body indicating partial unavailability is valid when **the endpoint's own semantics mean "fetch an overview that may be partial"**. For endpoints demanding completeness like "confirm payment eligibility", returning 200 with partial fake data is wrong.
 
-Ngoài schema, cần định nghĩa mã lỗi ổn định cho từng thành phần, khả năng cache, retry từ client và xử lý quyền truy cập. Không dùng dữ liệu cũ hoặc null theo cách khiến client hiểu sai thành trạng thái nghiệp vụ thực sự.
+Beyond schema, define stable error codes per section, cacheability, client retries, and authorization. Never represent unavailable data with stale values or `null` in ways clients could misread as real business state.
 
-## 7. Deadline tổng và timeout từng nhánh
+## 7. Overall Deadlines and Per-Branch Timeouts
 
-Tách nhiều lời gọi song song có thể rút ngắn thời gian, nhưng **mỗi request vẫn phải có ngân sách thời gian hữu hạn**.
+Running calls in parallel cuts elapsed time, yet **every request still needs a finite time budget**.
 
-Ví dụ endpoint summary có mục tiêu hoàn tất trong 700 ms:
+Suppose the summary endpoint targets completion within 700 ms:
 
     Client request
        |
-       |  60 ms: xác thực, kiểm tra input
-       | 450 ms: chạy các nhánh cần thiết đồng thời
-       | 120 ms: ghép dữ liệu, serialization, trả về
-       |  70 ms: phần dự phòng
+       |  60 ms: authentication, input validation
+       | 450 ms: run required branches concurrently
+       | 120 ms: merge data, serialize, return
+       |  70 ms: safety margin
        v
-    Tổng ngân sách: 700 ms
+    Total budget: 700 ms
 
-Các con số chỉ để minh họa. Trong thiết kế thật phải dùng SLO, số đo thực tế, tải, độ lớn payload và thời gian p95/p99 của các dependency.
+These figures are illustrative. Production designs must rely on SLOs, real measurements, load profiles, payload sizes, and dependency p95/p99 latencies.
 
-Một sai lầm là cấp 700 ms **cho từng nhánh ở mỗi tầng**, khiến cuộc gọi con vẫn tiếp tục sau khi toàn bộ request đã hết deadline. Nên truyền deadline hoặc thời gian còn lại qua các service, và cắt ngắn ngân sách theo giới hạn riêng từng downstream.
+A classic mistake is granting 700 ms **to every branch at every layer**, allowing child calls to keep running after the overall request deadline expired. Propagate deadlines or remaining time across services and cap budgets per downstream limit.
 
-### 7.1. Timeout của future không đồng nghĩa đã dừng HTTP call
+### 7.1. A Future Timeout Does Not Stop the HTTP Call
 
-Ví dụ một CompletableFuture bị đánh dấu timeout sau 300 ms, nhưng lệnh HTTP chạy trong thread bên dưới có thể vẫn tiếp tục. Hoàn thành future với lỗi không bảo đảm socket hoặc thao tác ở service đích đã bị hủy.
+Suppose a `CompletableFuture` times out after 300 ms; the underlying HTTP call on its worker thread may keep running. Completing a future with a timeout exception does not guarantee the socket or remote operation was cancelled.
 
-Cần cấu hình timeout tại **HTTP client** hoặc cơ chế transport thực sự, giới hạn tổng deadline và kiểm soát tài nguyên đang giữ. Với thao tác có tác dụng phụ, ngay cả khi client đã hủy, service đích có thể đã thực hiện thành công; không được mặc định có thể gửi lại như một lệnh mới.
+Configure timeouts on the **HTTP client** or actual transport layer, bound overall deadlines, and track held resources. For side-effecting operations, even if the client cancels, the target service may have succeeded; never assume it is safe to resend as a brand-new command.
 
-### 7.2. Deadline và retry dùng chung một ngân sách
+### 7.2. Deadlines and Retries Share One Budget
 
-Nếu còn 100 ms trước deadline, một retry dự kiến mất 400 ms không còn hợp lý. Retry nên chỉ được thực hiện khi lỗi có khả năng tạm thời, thao tác an toàn với việc lặp, có backoff và vẫn còn đủ thời gian trong deadline. Tránh retry nhiều tầng cùng lúc làm phình fan-out.
+With 100 ms left before deadline, a retry expected to take 400 ms makes no sense. Retry only for likely transient faults, safe/idempotent operations, with backoff, and when sufficient budget remains. Avoid multi-layer retries multiplying fan-out simultaneously.
 
-## 8. Ba tầng kiểm soát song song quan trọng
+## 8. Three Essential Layers of Concurrency Control
 
-### 8.1. Tầng thứ nhất: giới hạn fan-out theo request
+### 8.1. Layer 1: Per-Request Fan-Out Limit
 
-Không cho một request mở vô hạn lời gọi. Ví dụ một search aggregator có 25 nguồn dữ liệu nhưng chỉ cho phép tối đa 4 nguồn xử lý đồng thời; các nguồn còn lại đợi theo thứ tự ưu tiên hoặc bị bỏ qua khi hết deadline.
+Prevent one request from launching unbounded calls. For example, a search aggregator querying 25 sources may allow at most 4 concurrent calls; remaining sources wait by priority or get skipped when the deadline expires.
 
-Cần xác định vì sao gọi tới 25 nguồn. Nếu thực tế đều là query tương tự, hãy cân nhắc batch, projection hoặc cache để giảm nhu cầu fan-out.
+First ask why 25 sources are called at all. If all are similar queries, consider batching, projections, or caching to reduce fan-out demand.
 
-### 8.2. Tầng thứ hai: giới hạn tài nguyên thực thi
+### 8.2. Layer 2: Execution Resource Limits
 
-Executor hoặc scheduler cần có giới hạn concurrency và queue. Một ThreadPoolExecutor dùng **hàng đợi không giới hạn** có thể tránh lỗi reject lúc đầu nhưng giữ công việc quá lâu khi downstream chậm, dẫn tới cạn bộ nhớ hoặc queue latency tăng đột biến.
+Executors and schedulers need bounded concurrency and queues. A `ThreadPoolExecutor` with an **unbounded queue** avoids initial rejections, yet holds queued tasks indefinitely during downstream slowdowns—causing out-of-memory crashes or skyrocketing queue latency.
 
-Một lựa chọn là thread pool có giới hạn, queue hữu hạn và chính sách từ chối rõ. Rejection có thể được ánh xạ sang lỗi quá tải có thể quan sát; không nên âm thầm giữ request không giới hạn.
+Prefer a bounded thread pool, finite queue, and explicit rejection policy. Rejections should map to observable overload errors rather than silently queuing unboundedly.
 
-### 8.3. Tầng thứ ba: giới hạn riêng từng dependency
+### 8.3. Layer 3: Per-Dependency Isolation
 
-Một thread pool chung chỉ giới hạn tổng số tác vụ của aggregator. Nếu một downstream chậm chiếm hết số worker, những dependency khỏe vẫn bị ảnh hưởng. Có thể dùng semaphore hoặc pool chuyên biệt cho một vài dependency quan trọng.
+A single shared thread pool only caps total aggregator tasks. If one slow downstream fills every worker slot, healthy dependencies suffer too. Use dedicated semaphores or pools for critical dependencies.
 
-Ví dụ:
+Example:
 
-    Aggregator: tối đa 64 nhiệm vụ outbound đồng thời / instance
+    Aggregator: max 64 concurrent outbound tasks / instance
        |
-       +--> Catalog: tối đa 32 in-flight
-       +--> Payment: tối đa 12 in-flight
-       '--> Shipping: tối đa 20 in-flight
+       +--> Catalog: max 32 in-flight
+       +--> Payment: max 12 in-flight
+       '--> Shipping: max 20 in-flight
 
-Đây chỉ là số ví dụ. Các con số cần được chọn theo năng lực downstream, giới hạn kết nối, số replica và số đo thực tế. Không nên đặt tổng giới hạn chỉ bằng phép cộng máy móc nếu mô hình dùng nhiều loại tác vụ và tài nguyên khác nhau.
+These are example figures. Tune thresholds from downstream capacity, connection limits, replica counts, and measurements. Never calculate the global cap by mechanically summing sub-caps if tasks share mixed execution models and resources.
 
-## 9. Pseudocode của một phép tổng hợp có giới hạn
+## 9. Pseudocode for Bounded Aggregation
 
-Ví dụ luồng đọc dữ liệu của một đơn hàng:
+Example read-aggregation flow for an order:
 
     function getSummary(orderId, deadline):
         validateAccess(orderId)
@@ -255,11 +255,11 @@ Ví dụ luồng đọc dữ liệu của một đơn hàng:
 
         return combine(order, payment, ship)
 
-Trong pseudocode này, "submitBounded" phải là cơ chế thực sự giới hạn số tác vụ và hàng đợi, không chỉ tạo mới một thread cho mỗi request. "awaitRequired" và "awaitOptional" dùng **cùng deadline**, đồng thời có quy tắc xử lý lỗi rõ ràng. Nếu một nhánh required thất bại sớm, hệ thống cần cân nhắc hủy/chặn phần công việc không còn ích lợi, nhưng phải hiểu khả năng hủy thực tế của transport.
+Here, `submitBounded` must enforce genuine task and queue limits, never spawning unconstrained threads per request. `awaitRequired` and `awaitOptional` share **the same deadline**, paired with clear error handling. If a required branch fails early, cancel/stop unneeded work where transport cancellation actually helps.
 
-### 9.1. Ví dụ Java với executor và semaphore
+### 9.1. Java Example with Executor and Semaphore
 
-Đoạn mã sau minh họa kỹ thuật giới hạn concurrency. Nó là **khối xây dựng**, không phải một aggregator hoàn chỉnh với Spring wiring, HTTP client, tracing và hợp đồng lỗi:
+The following snippet illustrates concurrency-limiting mechanics. It is a **building block**, not a full aggregator with Spring wiring, HTTP clients, tracing, and error contracts:
 
     import java.util.concurrent.*;
     import java.util.function.Supplier;
@@ -275,7 +275,7 @@ Trong pseudocode này, "submitBounded" phải là cơ chế thực sự giới h
         private final Semaphore paymentSlots = new Semaphore(12);
 
         public <T> CompletableFuture<T> paymentCall(Supplier<T> action) {
-            // RejectedExecutionException được ném nếu pool và queue đầy.
+            // Throws RejectedExecutionException when pool and queue are full.
             return CompletableFuture.supplyAsync(
                 () -> withPermit(paymentSlots, action), workers
             );
@@ -311,188 +311,188 @@ Trong pseudocode này, "submitBounded" phải là cơ chế thực sự giới h
         }
     }
 
-Phần đáng chú ý:
+Key points:
 
-- Pool có 16 worker và queue tối đa 64 tác vụ, nên khi bão hòa có thể từ chối thêm việc thay vì tích tụ vô hạn.
-- Semaphore cho Payment giới hạn tối đa 12 tác vụ đang giữ permit **trên instance**. Đây không phải giới hạn 12 request/giây.
-- "tryAcquire" chờ tối đa 80 ms là ví dụ; thời gian chờ permit phải nằm trong deadline tổng.
-- Nếu HTTP client vẫn đang chờ mà một future bên ngoài đã timeout, permit có thể vẫn bị giữ tới khi lời gọi thực sự kết thúc. Vì vậy cần timeout ở HTTP client.
-- ThreadPoolExecutor ở ví dụ dùng chung; trong hệ thống thật có thể cần tách pool, dùng bulkhead khác hoặc API bất đồng bộ phù hợp để tránh worker bị giữ lâu khi một downstream chậm.
-- Việc đóng executor phải gắn với lifecycle ứng dụng, chẳng hạn bean được hủy khi ứng dụng dừng. Mỗi request **không được tự tạo một thread pool mới**.
+- The pool has 16 workers and at most 64 queued tasks, rejecting excess work cleanly upon saturation rather than piling up unboundedly.
+- The Payment semaphore caps active permit holders at 12 **per instance**. This is not a 12 requests/second rate limit.
+- The 80 ms `tryAcquire` wait is illustrative; permit wait time must fit within the overall deadline.
+- If an HTTP client keeps blocking after an outer future times out, the permit stays held until the underlying call ends. Enforce HTTP client timeouts too.
+- This example shares one `ThreadPoolExecutor`; real systems may isolate pools, use different bulkheads, or use non-blocking async APIs so slow dependencies never pin shared workers.
+- Bind executor shutdown to the application lifecycle, such as bean destruction on shutdown. Never **create a new thread pool per request**.
 
-Nếu dùng Spring Boot, có thể đóng gói các giới hạn trong những bean sống theo ứng dụng, cấu hình theo môi trường và quan sát metrics của executor/queue/semaphore. Nếu sử dụng reactive non-blocking client, việc giới hạn in-flight request và backpressure vẫn cần thiết; reactive không mặc nhiên giải quyết quá tải.
+In Spring Boot, encapsulate limits inside application-scoped beans, configure per environment, and expose executor/queue/semaphore metrics. With reactive non-blocking clients, capping in-flight requests and backpressure remain vital; reactive alone does not solve overload.
 
-### 9.2. Điều code minh họa chưa thay thế
+### 9.2. What This Illustrative Code Does Not Replace
 
-Code trên không tự mang lại network timeout, rate limiting, deadline propagation, circuit breaker, retries, xác thực, idempotency hay xử lý partial response. Những cơ chế này thuộc hợp đồng API/client và thiết kế nghiệp vụ cụ thể.
+This snippet does not automatically provide network timeouts, rate limiting, deadline propagation, circuit breakers, retries, authentication, idempotency, or partial response handling. Those belong in concrete API/client contracts and business design.
 
-Không sao chép kích thước pool, queue hoặc semaphore từ ví dụ vào production mà không đo workload. Đặc biệt không gọi một phương thức có tác dụng phụ nhiều lần chỉ vì CompletableFuture báo lỗi hoặc timeout.
+Never copy pool, queue, or semaphore sizes into production without measuring workloads. Especially never re-invoke side-effecting methods just because a `CompletableFuture` threw or timed out.
 
-## 10. Bẫy thường gặp khi dùng CompletableFuture và fan-out
+## 10. Common Pitfalls with `CompletableFuture` and Fan-Out
 
-### 10.1. Khởi chạy xong lại chờ ngay từng task
+### 10.1. Launching and Immediately Joining Each Task
 
-Cách viết sau **trông có CompletableFuture nhưng vẫn tạo chờ nối tiếp** nếu mỗi task mới chỉ được tạo sau khi đợi task trước:
+The following code **looks like it uses `CompletableFuture`, yet still executes sequentially** because each task starts only after the previous one finishes:
 
     order = asyncGetOrder().join();
     payment = asyncGetPayment().join();
     shipment = asyncGetShipment().join();
 
-Muốn có song song, các tác vụ độc lập phải được **khởi chạy trước** rồi mới đợi kết quả:
+To run in parallel, **launch all independent tasks first**, then await their results:
 
     orderFuture = asyncGetOrder();
     paymentFuture = asyncGetPayment();
     shipmentFuture = asyncGetShipment();
 
-    // Sau khi cả ba đã bắt đầu:
+    // After all three have started:
     order = await(orderFuture);
     payment = await(paymentFuture);
     shipment = await(shipmentFuture);
 
-Nhưng cách viết đó vẫn cần deadline và chính sách lỗi để không đợi vô thời hạn.
+Even then, enforce deadlines and error policies so waits never hang indefinitely.
 
-### 10.2. Gọi allOf rồi coi mọi nhánh là bắt buộc
+### 10.2. Calling `allOf` and Treating Every Branch as Required
 
-"CompletableFuture.allOf" cho phép chờ nhiều future, nhưng nếu dùng một chính sách lỗi duy nhất cho mọi nhánh sẽ dễ khiến một widget phụ làm toàn bộ response thất bại. Hãy xác định required và optional trước, xử lý lỗi theo hợp đồng của từng nhánh.
+`CompletableFuture.allOf` waits on multiple futures, yet applying one uniform failure handler lets an auxiliary widget fail the entire response. Separate required and optional branches upfront and handle failures per branch contract.
 
-### 10.3. Dùng common pool cho các HTTP call blocking
+### 10.3. Using the Common Pool for Blocking HTTP Calls
 
-CompletableFuture.supplyAsync không truyền executor sẽ dùng cơ chế thực thi mặc định. Với nhiều lời gọi I/O đồng bộ có thời gian chờ dài, điều này có thể gây cạnh tranh tài nguyên với những tác vụ không liên quan. Nên kiểm soát executor, concurrency và queue; nếu phù hợp, dùng HTTP client hỗ trợ non-blocking I/O với giới hạn in-flight rõ.
+`CompletableFuture.supplyAsync` without an explicit executor uses the default common pool. Heavy blocking I/O there causes contention with unrelated tasks across the JVM. Control executors, concurrency, and queues explicitly—or use non-blocking HTTP clients with clear in-flight caps.
 
-### 10.4. Tạo thread mới cho mọi lời gọi
+### 10.4. Spawning a New Thread per Call
 
-Mỗi request mở 10 thread, 1.000 request đồng thời thành hàng nghìn thread. Tạo thread hoặc executor tùy tiện gây tăng overhead và làm khó kiểm soát tài nguyên. Thread ảo có thể giảm chi phí thread nền tảng trong một số trường hợp Java hiện đại, nhưng **không làm tăng khả năng chịu tải của downstream** và vẫn phải giới hạn số lời gọi mạng, pool kết nối và hàng đợi.
+10 threads per request times 1,000 concurrent requests equals thousands of threads. Ad-hoc thread/executor creation adds overhead and makes resource limits unenforceable. Virtual threads reduce OS platform thread overhead in modern Java, yet **do not increase downstream capacity** and still require capping network calls, connection pools, and queues.
 
-### 10.5. Giữ permit trong khi chờ một tác vụ không liên quan
+### 10.5. Holding a Permit While Waiting on Another Unrelated Task
 
-Nếu một task chiếm permit rồi chờ một future khác vốn cũng cần permit của cùng nhóm, hệ thống có thể tự khóa hoặc bỏ phí concurrency. Hãy thu hẹp phạm vi giữ permit đúng vào phần công việc sử dụng tài nguyên cần bảo vệ.
+If a task holds a permit while waiting on another future that needs a permit from the same pool, deadlock or wasted concurrency occurs. Narrow permit scopes strictly to the work using the protected resource.
 
-### 10.6. Tăng retry khi downstream đang quá tải
+### 10.6. Amplifying Retries When Downstream Is Overloaded
 
-Aggregator có thể gọi 5 dependency và retry cả 5 ở nhiều tầng. Nếu downstream đang nghẽn, retry đồng loạt khiến tình trạng tồi tệ hơn. Nên giới hạn retry, backoff với jitter, tôn trọng Retry-After khi phù hợp và ưu tiên giảm tải khi cần.
+An aggregator calling 5 dependencies with multi-layer retries magnifies traffic spikes during downstream congestion. Cap retries, add backoff with jitter, honor `Retry-After` where appropriate, and prefer shedding load when needed.
 
-## 11. Không phải mọi tổng hợp nên giải quyết bằng song song HTTP calls
+## 11. Not Every Aggregation Should Be Solved with Parallel HTTP Calls
 
-Trước khi tối ưu số worker, hãy hỏi có cần số lượng remote calls hiện tại không.
+Before tuning worker counts, ask whether all those remote calls are even needed.
 
-### 11.1. Bulk/batch API
+### 11.1. Bulk/Batch APIs
 
-Nếu aggregator lấy thông tin 50 sản phẩm, thay vì gọi Catalog 50 lần có thể dùng một bulk endpoint nhận danh sách ID. Phải định nghĩa giới hạn batch, xử lý item không tìm thấy, quyền truy cập và độ mới dữ liệu.
+If an aggregator fetches 50 products, replace 50 Catalog calls with one bulk endpoint accepting a list of IDs. Define batch limits, missing-item handling, authorization, and data freshness.
 
-### 11.2. Read model và CQRS projection
+### 11.2. Read Models and CQRS Projections
 
-Một màn hình dashboard chủ yếu đọc dữ liệu đã kết hợp từ nhiều domain có thể dùng read projection được cập nhật bất đồng bộ. Điều này giảm fan-out trên đường request nhưng tạo yêu cầu quản lý độ trễ đồng bộ, event schema, rebuild, reconciliation và mức chấp nhận dữ liệu cũ.
+A dashboard mostly reading combined data from multiple domains can query an asynchronously updated read projection. This cuts request-path fan-out while introducing sync lag management, event schemas, rebuilds, reconciliation, and staleness tolerance.
 
-### 11.3. Cache và snapshot
+### 11.3. Caching and Snapshots
 
-Tên sản phẩm hoặc thông tin hiển thị ít thay đổi có thể được cache theo chính sách phù hợp. Đơn hàng đã xác nhận có thể lưu snapshot đơn giá tại thời điểm mua, tránh dùng “giá hiện tại” trong Catalog cho lịch sử giao dịch.
+Infrequently changing product names or display metadata can be cached per policy. Confirmed orders can store price snapshots at purchase time instead of querying Catalog's "current price" for historical views.
 
-Cache không thay thế kiểm tra tính đúng đắn cho các thao tác tiền, giữ hàng hay chuyển trạng thái khi dữ liệu cũ không được phép dùng.
+Caching never replaces correctness checks for monetary, reservation, or state-transition operations where stale reads are forbidden.
 
-### 11.4. Chuyển việc không cần kết quả ngay ra khỏi đường đồng bộ
+### 11.4. Moving Non-Immediate Work Off the Synchronous Path
 
-Nếu sau khi tạo đơn cần gửi email, cập nhật analytics hoặc chỉ mục tìm kiếm, không nhất thiết giữ response chờ hoàn tất các bước đó. Có thể phát event hoặc tạo job nền khi hợp đồng nghiệp vụ cho phép. Tuy nhiên asynchronous messaging yêu cầu xử lý trùng, retry, ordering, backlog và cơ chế theo dõi riêng.
+If order creation triggers emails, analytics, or search indexing, do not block the response waiting on them. Emit events or schedule background jobs when contracts permit. Note that async messaging still requires deduplication, retries, ordering, backlog monitoring, and observability.
 
-### 11.5. Điều chỉnh ranh giới service
+### 11.5. Refining Service Boundaries
 
-Nếu hai service luôn gọi nhau để bảo vệ cùng một business invariant, luôn phải đổi và deploy cùng nhau, vấn đề có thể nằm ở ranh giới sở hữu. Gộp hoặc chuyển trách nhiệm đôi khi giảm coupling tốt hơn việc tăng concurrency. Không nên gộp chỉ vì một trace có nhiều lời gọi; cần xét domain và tần suất thay đổi.
+If two services constantly call each other to enforce one business invariant and always change and deploy together, ownership boundaries may be misplaced. Merging or shifting responsibilities sometimes reduces coupling better than tuning concurrency. Never merge services solely because one trace has many calls; weigh domain cohesion and change cadence.
 
-## 12. Quan sát, đo lường và kiểm thử
+## 12. Observability, Measurement, and Testing
 
-Một aggregator chạy được trên môi trường ít tải chưa chứng minh nó an toàn khi nhiều client gọi đồng thời. Cần quan sát cả trải nghiệm end-to-end và áp lực lên từng dependency.
+An aggregator working smoothly under light load is not proven safe under concurrent bursts. Observe both end-to-end UX and pressure on each dependency.
 
-### 12.1. Metrics nên có
+### 12.1. Recommended Metrics
 
-| Nhóm chỉ số | Ví dụ |
+| Metric Group | Examples |
 | --- | --- |
-| Trải nghiệm request | request rate, p50/p95/p99 latency, tỉ lệ lỗi, tỉ lệ partial response |
-| Fan-out | số downstream calls/request, số nhánh song song, độ sâu dependency |
-| Tài nguyên thực thi | active worker, queue length, queue wait time, rejected tasks |
-| Bulkhead | permits đang dùng, thời gian chờ permit, tỉ lệ từ chối |
-| HTTP client | active connections, connection wait, connect/read timeout |
-| Dependency | latency và error rate theo từng service, retry count |
-| Deadline | số request hết deadline, nhánh tiếp tục sau khi caller hết hạn |
-| Chất lượng dữ liệu | dữ liệu thiếu, dữ liệu stale, cảnh báo mismatch giữa nguồn |
+| Request experience | request rate, p50/p95/p99 latency, error rate, partial response rate |
+| Fan-out | downstream calls/request, parallel branch count, dependency depth |
+| Execution resources | active workers, queue length, queue wait time, rejected tasks |
+| Bulkhead | permits in use, permit wait time, rejection rate |
+| HTTP client | active connections, connection wait, connect/read timeouts |
+| Dependencies | per-service latency and error rates, retry counts |
+| Deadlines | deadline-exceeded count, branches still running after caller timeout |
+| Data quality | missing sections, stale data, cross-source mismatch alerts |
 
-Distributed tracing cần thể hiện quan hệ giữa các span song song, thời điểm bắt đầu/kết thúc và kết quả của từng dependency. Một trace có thể giúp xác định nhánh chậm nhất, nhưng để điều chỉnh giới hạn cần quan sát nhiều request ở tải thực tế và thời điểm lỗi.
+Distributed tracing should depict overlapping parallel spans, start/end timestamps, and per-dependency outcomes. One trace helps spot the slowest branch, while tuning limits requires analyzing many requests under live load and fault conditions.
 
-### 12.2. Kịch bản kiểm thử
+### 12.2. Test Scenarios
 
-1. **Tải bình thường:** so sánh latency và số lời gọi của chế độ nối tiếp với giới hạn song song đã chọn.
-2. **Tăng tải đột biến:** kiểm tra queue không lớn vô hạn, giới hạn permits hoạt động và có phản hồi từ chối rõ.
-3. **Một downstream chậm:** tăng delay Payment nhưng giữ các nhánh khác bình thường; kiểm tra bulkhead ngăn nghẽn lan rộng.
-4. **Một downstream không phản hồi:** kiểm tra deadline end-to-end, timeout thực ở client và giải phóng tài nguyên.
-5. **Optional branch lỗi:** xem response partial có đúng contract và không biến thiếu dữ liệu thành giá trị nghiệp vụ giả.
-6. **Required branch lỗi:** bảo đảm endpoint không trả thành công như thể tất cả dữ liệu quan trọng đã có.
-7. **Retry storm:** tiêm lỗi tạm thời để đo request amplification và đảm bảo retry có giới hạn.
-8. **Khôi phục:** sau khi downstream trở lại, quan sát queue, latency, tỉ lệ từ chối và trạng thái data có hồi phục không.
+1. **Normal load:** compare latency and call counts between sequential mode and bounded parallel mode.
+2. **Traffic burst:** verify queues stay bounded, permit caps trigger, and rejections return clear overload errors.
+3. **One slow downstream:** inject delay into Payment while keeping other branches fast; verify bulkheads isolate the slowdown.
+4. **One unresponsive downstream:** verify end-to-end deadlines, real client timeouts, and resource cleanup.
+5. **Optional branch failure:** confirm partial responses follow the contract without fabricating business values.
+6. **Required branch failure:** ensure the endpoint never returns success as if critical data were present.
+7. **Retry storm:** inject transient errors to measure request amplification and confirm retries remain bounded.
+8. **Recovery:** once downstream recovers, verify queues, latency, rejection rates, and data return to normal.
 
-Các bài thử nên ghi nhận cấu hình pool, queue, permits, số replica, tải đầu vào và SLO trước khi chạy. Nếu kết quả cải thiện ở một số load profile nhưng tệ hơn ở tải cao, cần thể hiện đánh đổi thay vì chỉ báo một con số trung bình.
+Record pool, queue, permit, replica, input load, and SLO configs before every test run. If an optimization improves light-load numbers while worsening heavy-load metrics, report that trade-off rather than hiding behind one average.
 
-## 13. Ví dụ lựa chọn mức đồng thời theo workload
+## 13. Example: Choosing Concurrency Limits from Workload
 
-Giả sử một instance aggregator nhận khoảng 100 request/giây. Mỗi request đọc ba nguồn độc lập, mỗi nguồn mất trung bình 100 ms ở tải hiện tại. Một phép ước lượng rất thô:
+Suppose one aggregator instance handles ~100 requests/second. Each request reads three independent sources, averaging 100 ms each at current load. A rough baseline estimate:
 
-    Tổng số downstream calls/giây = 100 × 3 = 300
-    In-flight trung bình ≈ 300 × 0,1 = 30
+    Total downstream calls/sec = 100 × 3 = 300
+    Mean in-flight calls ≈ 300 × 0.1 = 30
 
-Con số 30 chỉ là giá trị trung bình trong điều kiện ổn định và giả định các lời gọi phân phối như ví dụ. Nó không phải kích thước thread pool nên đặt. Ở p99, khi connection pool chờ, hay khi một service có sự cố, số in-flight có thể tăng mạnh.
+The number 30 is merely a steady-state mean assuming the example distribution—not the thread pool size you should configure. At p99, under connection pool waits, or during downstream slowdowns, in-flight concurrency jumps sharply.
 
-Khi chọn giới hạn cần cân nhắc:
+Factors when picking limits:
 
-- Tần suất request đỉnh thay vì chỉ trung bình.
-- Độ trễ của từng downstream, nhất là phần đuôi phân bố.
-- Tỷ lệ request thực sự cần từng nhánh.
-- Số replica của aggregator và downstream.
-- Tài nguyên CPU, memory, network, connection pool.
-- Mức độ ưu tiên giữa endpoint quan trọng và endpoint ít quan trọng.
-- Ngưỡng downstream bắt đầu bị saturation.
-- Thời gian chờ tối đa trước khi phản hồi từ chối hoặc partial.
+- Peak request rates rather than averages alone.
+- Per-downstream latency, especially tail distributions.
+- Fraction of requests actually invoking each branch.
+- Replica counts of both aggregator and downstreams.
+- CPU, memory, network, and connection pool resources.
+- Priority between critical and non-critical endpoints.
+- Downstream saturation thresholds.
+- Maximum wait before rejecting or returning partial data.
 
-Một quá trình điều chỉnh thực tế có thể bắt đầu bằng giới hạn bảo thủ, đo load test, tăng dần trong vùng an toàn, quan sát tail latency và lỗi rồi lựa chọn mức giới hạn có thể vận hành. **Không tối ưu riêng throughput nếu p99 và khả năng phục hồi xấu đi.**
+In practice, start with conservative limits, run load tests, step up cautiously within safe margins, monitor tail latency and errors, and settle on operable bounds. **Never optimize throughput alone if p99 latency and recovery degrade.**
 
-## 14. Bài tập thực hành
+## 14. Practical Exercise
 
-Một endpoint "GET /dashboard" cần kết quả từ năm nguồn:
+A `GET /dashboard` endpoint aggregates five sources:
 
-| Nguồn | Thời gian ở lần đo ví dụ | Có bắt buộc cho màn hình? |
+| Source | Latency in Sample Run | Required for Screen? |
 | --- | ---: | --- |
-| Account | 70 ms | Có |
-| Orders | 160 ms | Có |
-| Shipping | 210 ms | Không |
-| Recommendation | 350 ms | Không |
-| Alerts | 90 ms | Có |
+| Account | 70 ms | Yes |
+| Orders | 160 ms | Yes |
+| Shipping | 210 ms | No |
+| Recommendation | 350 ms | No |
+| Alerts | 90 ms | Yes |
 
-Giả sử các lời gọi độc lập, caller có deadline tổng 500 ms và được phép tối đa **hai remote calls cùng lúc**.
+Assume calls are independent, the caller has a 500 ms total deadline, and at most **two concurrent remote calls** are permitted.
 
-Hãy giải thích:
+Explain:
 
-1. Nếu gọi nối tiếp theo thứ tự bảng, tổng thời gian chờ lý tưởng là bao nhiêu, chưa tính overhead?
-2. Với giới hạn hai nhánh song song, bạn sẽ xếp lịch gọi thế nào để các phần bắt buộc nhận được kết quả trước?
-3. Nếu Recommendation bị chậm đến 2 giây, nên chờ, trả partial hay bỏ nhánh đó? Cần định nghĩa response thế nào để client nhận biết?
-4. Vì sao đặt timeout 500 ms riêng cho cả năm downstream có thể làm request vượt deadline?
-5. Nếu 500 request/giây cùng vào endpoint, mỗi request fan-out năm nhánh, cần quan sát giới hạn nào để bảo vệ các downstream?
-6. Nếu dashboard cần 50 sản phẩm từ Recommendation, batch API hoặc projection có thể giảm số lời gọi như thế nào?
-7. Khi một nhánh required lỗi, những nhánh nào nên tiếp tục chạy và có thể dừng ra sao? Hãy xét khả năng cancellation thực tế của HTTP client.
-8. Bạn sẽ ghi lại những metrics và trace nào để so sánh trước/sau?
+1. If called sequentially in table order, what is the ideal wait time excluding overhead?
+2. With a concurrency limit of two, how would you schedule the calls so required sections finish first?
+3. If Recommendation slows to 2 seconds, should you wait, return partial, or drop that branch? How must the response schema signal this to clients?
+4. Why could setting a 500 ms timeout on all five downstreams individually cause the request to exceed its deadline?
+5. If 500 requests/second hit the endpoint, each fanning out to five branches, which limits must be monitored to protect downstreams?
+6. If the dashboard needs 50 products from Recommendation, how can batch APIs or projections reduce call counts?
+7. When a required branch fails, which branches should continue and how can unneeded ones be stopped? Consider real HTTP client cancellation behavior.
+8. Which metrics and traces would you record to compare before and after?
 
-**Gợi ý:** Tổng thời gian nếu nối tiếp theo các số đo ví dụ là 880 ms. Nhưng khi chỉ có hai slot đồng thời, tổng thời gian không còn đơn giản bằng max của năm nhánh: phải xét lịch cấp slot, thời gian chờ, ưu tiên các nhánh required và deadline. Không nên để nhánh tùy chọn có thời gian dài chiếm hết slot làm chậm thông tin cốt lõi.
+**Hint:** Sequential sum from the sample timings is 880 ms. Yet with only two concurrent slots, total duration is no longer simply the max of five branches: you must analyze slot scheduling, queuing wait, prioritizing required branches, and deadlines. Never let slow optional branches occupy slots and delay core required data.
 
-## 15. Các lỗi tư duy cần tránh
+## 15. Mental Traps to Avoid
 
-- **“Cứ song song là nhanh hơn và tốt hơn.”** Có thể tăng concurrency và mức sử dụng tài nguyên tới mức làm downstream quá tải.
-- **“Một request không nhiều lời gọi nên an toàn.”** Hàng nghìn request đồng thời có thể khuếch đại lượng outbound rất lớn.
-- **“CompletableFuture hoặc async nghĩa là non-blocking.”** Một tác vụ blocking chạy trong thread pool vẫn giữ worker khi chờ I/O.
-- **“Đặt timeout cho future là đã hủy HTTP request.”** Underlying task có thể còn chạy; cần timeout/cancellation ở transport.
-- **“Semaphores giải quyết hết overload.”** Còn phải giới hạn queue, connection pool, rate, replica, retry và resource toàn hệ thống.
-- **“Mọi nhánh lỗi thì trả dữ liệu mặc định.”** Với những trạng thái như thanh toán hoặc tồn kho, dữ liệu giả có thể gây hành động sai.
-- **“Mọi dữ liệu luôn phải lấy đồng bộ.”** Batch, cache, projection và async có thể phù hợp hơn khi nghiệp vụ chấp nhận.
-- **“Gọi nhiều endpoint thì tăng thread pool.”** Đôi khi gốc rễ là N+1 hoặc service boundary sai.
-- **“Mỗi request có deadline riêng cho từng tầng.”** Cần quản lý một ngân sách end-to-end và truyền thời gian còn lại.
-- **“Giảm p50 là đủ.”** Tail latency, error rate, saturation và khả năng khôi phục mới cho thấy tác động dưới tải.
+- **"Parallel is always faster and better."** It can raise concurrency and resource pressure enough to overload downstreams.
+- **"One request doesn't make many calls, so it's safe."** Thousands of concurrent requests amplify outbound call rates massively.
+- **"`CompletableFuture` or async means non-blocking."** Blocking tasks inside a thread pool still pin worker threads during I/O waits.
+- **"Timing out a future cancelled the HTTP request."** The underlying task may still run; enforce transport-level timeouts and cancellation.
+- **"Semaphores solve all overload."** You still need queue bounds, connection pools, rate limits, replica math, retries, and system-wide resource caps.
+- **"Return default data whenever any branch fails."** For states like payments or inventory, fabricated values cause wrong actions.
+- **"All data must always be fetched synchronously."** Batching, caching, projections, and async fit better when business rules allow.
+- **"Calling many endpoints? Just grow the thread pool."** Often the real root cause is N+1 calls or misplaced service boundaries.
+- **"Every layer gets its own independent timeout."** Manage one end-to-end budget and propagate remaining time.
+- **"Reducing p50 is enough."** Tail latency, error rates, saturation, and recovery reveal true behavior under load.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Tổng hợp yêu cầu** giúp tạo một phản hồi phục vụ đúng use case mà client không phải tự điều phối nhiều dịch vụ. **Thực hiện song song** giảm thời gian chờ khi các bước độc lập; **thực hiện song song có giới hạn** giữ lưu lượng, tài nguyên và mức ảnh hưởng sự cố trong ngưỡng có thể vận hành.
+**Request aggregation** builds use-case-specific responses without forcing clients to orchestrate multiple services. **Parallel execution** reduces wait time when steps are independent; **bounded parallel execution** keeps traffic, resources, and failure blast radius within operable bounds.
 
-Một thiết kế tốt phải có: ranh giới dữ liệu và trách nhiệm rõ, đồ thị phụ thuộc đúng, deadline end-to-end, phân loại required/optional, giới hạn theo request và downstream, executor/queue/connection pool hữu hạn, chính sách xử lý lỗi minh bạch, quan sát bằng metrics/tracing và kiểm thử ở tải cao. Khi số lời gọi quá nhiều, cần xem lại batch, cache, projection hoặc ranh giới service trước khi tăng thêm concurrency.
+A sound design features clear data/responsibility boundaries, accurate dependency graphs, end-to-end deadlines, required/optional classification, per-request and per-downstream caps, finite executors/queues/connection pools, transparent error policies, metrics/tracing observability, and high-load testing. Whenever call volume grows too high, examine batching, caching, projections, or service boundaries before simply adding more concurrency.

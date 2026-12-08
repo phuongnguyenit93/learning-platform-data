@@ -1,49 +1,49 @@
-# Phân biệt build riêng của IDE với build thực sự bằng Maven
+# Distinguishing IDE-Specific Builds from Actual Maven Builds
 
-## 1. “Build thành công” là thành công theo tiêu chuẩn nào?
+## 1. "Build Succeeded" According to Which Standard?
 
-Trong dự án Java có `pom.xml`, người phát triển thường mở mã bằng IntelliJ IDEA, Eclipse hoặc VS Code, nhấn **Build Project**, **Run** hoặc **Debug** rồi kết luận: “Dự án build được”. Nhưng IDE có thể đang dùng compiler và project model riêng, **không phải** đang chạy Maven lifecycle theo đúng POM.
+In a Java project with a `pom.xml`, developers often open the code in IntelliJ IDEA, Eclipse, or VS Code, click **Build Project**, **Run**, or **Debug**, and conclude: "The project builds." However, the IDE may be using its own compiler and project model, **not** executing the Maven lifecycle per the POM.
 
-Một Maven project có thể xuất hiện dưới nhiều hình thức:
+A Maven project can be built and run in several ways:
 
-- **IDE native build:** compile sources theo classpath/caches của IDE, thường là incremental compilation.
-- **IDE Run/Debug:** chạy trực tiếp `main()` hoặc JUnit method bằng IDE run configuration.
-- **IDE Maven invocation:** Maven tool window/extension gọi phase hoặc plugin goal được chọn.
-- **Maven CLI:** `mvn` hoặc `mvnw` chạy các phases/goals cụ thể.
-- **CI Maven build:** Maven chạy từ Git checkout, với toolchain, profile, settings và quality gates được pipeline kiểm soát.
+- **IDE native build:** compiles sources using the IDE's own classpath/caches, usually with incremental compilation.
+- **IDE Run/Debug:** runs `main()` or a JUnit method directly via an IDE run configuration.
+- **IDE Maven invocation:** the Maven tool window/extension invokes a selected phase or plugin goal.
+- **Maven CLI:** `mvn` or `mvnw` executes specific phases/goals.
+- **CI Maven build:** Maven runs from a Git checkout with pipeline-controlled toolchain, profile, settings, and quality gates.
 
-**IDE native builder hữu ích và không mặc nhiên sai.** Nó có lợi thế phản hồi nhanh, code navigation, hot reload và debugger. Nhưng “compile hợp lệ” khác với “package đúng”, “unit tests pass”, “integration tests pass” hoặc “artifact có thể chạy ở runtime đích”.
+**An IDE native builder is useful and not inherently wrong.** It offers fast feedback, code navigation, hot reload, and a debugger. However, "compiles cleanly" is different from "packages properly," "unit tests pass," "integration tests pass," or "the artifact runs in the target runtime."
 
-Đây là bài học thuộc nhóm **IDE và CI**. Mục tiêu là biết **cách xác định Build nào đã thực thi**, chứ không phải chỉ tìm nút bấm để biến build đỏ thành xanh.
+This lesson belongs to the **IDE and CI** group. The goal is to know **how to determine which build actually executed**, rather than merely looking for a button to turn a red build green.
 
-### Các câu hỏi cần trả lời trước khi kết luận
+### Questions to Answer Before Drawing Conclusions
 
-1. Command thực tế là gì: `Build Project`, `Run main`, `mvn compile`, `mvn package` hay `mvn clean verify`?
-2. Runtime có dùng Maven thật không? Nếu có, Maven version, JDK Runner và goals nào?
-3. Dependencies đến từ POM/effective POM hay libraries được thêm riêng trong IDE?
-4. Resource filtering, generated sources, plugin executions và profiles có được áp dụng không?
-5. Tests nào đã chạy; có Surefire/Failsafe report và số tests thực tế không?
-6. Có packaged JAR/WAR đúng, manifest/resources đúng, đã smoke-test artifact cuối chưa?
-7. CI có dùng cùng Git SHA, Maven/JDK/profiles và settings với local không?
+1. What was the actual command: `Build Project`, `Run main`, `mvn compile`, `mvn package`, or `mvn clean verify`?
+2. Did the runtime actually invoke Maven? If so, which Maven version, Runner JDK, and goals?
+3. Did dependencies come from the POM/effective POM or from IDE-only libraries?
+4. Were resource filtering, generated sources, plugin executions, and profiles applied?
+5. Which tests actually ran; are there Surefire/Failsafe reports and actual test counts?
+6. Is the JAR/WAR properly packaged with the right manifest/resources, and has the final artifact been smoke-tested?
+7. Does CI use the same Git SHA, Maven/JDK/profiles, and settings as local?
 
-## 2. Bảng phân biệt sáu thao tác thường bị gọi chung là “build”
+## 2. Comparison of Six Actions Often Loosely Called a "Build"
 
-| Thao tác | Cơ chế thường gặp | Bằng chứng đạt được | Chưa chứng minh |
+| Action | Typical mechanism | What it proves | What it does NOT prove |
 | --- | --- | --- | --- |
-| **IDE Build Project** | IntelliJ native builder / Eclipse JDT / Java language server | Source compile theo IDE model | Đầy đủ Maven plugins/lifecycle |
-| **IDE Run Main** | IDE builds cần thiết rồi launch JVM | Một main class chạy trên IDE classpath | Packaged JAR chạy độc lập |
-| **IDE Run JUnit** | JUnit runner theo IDE classpath | Method/class/suite được chọn pass | Mọi Maven integration/quality gate |
-| **Maven goal trong IDE** | IDE gọi Maven runtime cho goal đã chọn | Goal/phase ấy đã chạy | Chưa chắc cùng JDK/settings/flags với CI |
-| **`mvn clean verify`** | Maven CLI chạy clean và default lifecycle đến verify | Các goals được bind theo POM chạy | Không tự deploy hoặc chạy check chưa bind |
-| **CI `./mvnw clean verify`** | Maven Wrapper trong pipeline | Build theo job định nghĩa | Không tương đương local nếu môi trường khác |
+| **IDE Build Project** | IntelliJ native builder / Eclipse JDT / Java language server | Sources compile under IDE model | Full Maven plugins/lifecycle |
+| **IDE Run Main** | IDE builds needed classes and launches JVM | A main class runs on the IDE classpath | Packaged JAR runs standalone |
+| **IDE Run JUnit** | JUnit runner on IDE classpath | Selected method/class/suite passes | All Maven integration/quality gates |
+| **Maven goal in IDE** | IDE invokes Maven runtime for chosen goal | That goal/phase ran | Not guaranteed same JDK/settings/flags as CI |
+| **`mvn clean verify`** | Maven CLI runs `clean` and default lifecycle to `verify` | Goals bound per POM executed | Does not automatically deploy or run unbound checks |
+| **CI `./mvnw clean verify`** | Maven Wrapper in pipeline | Build passes per job definition | Not equivalent to local if environments differ |
 
-**Chỉ tên thư mục `target/`, biểu tượng Maven hoặc màn hình báo “Build Successful” không cho biết công cụ nào thật sự tạo ra file.**
+**Merely seeing a `target/` directory, a Maven icon, or a "Build Successful" message does not tell you which tool actually created the files.**
 
-Có project dùng IDE để import Maven dependencies nhưng vẫn compile bằng Java compiler riêng. Một dự án Maven được import thành công **không buộc mọi hành động IDE tự chạy Maven**.
+A project can use the IDE to import Maven dependencies while still compiling with a separate Java compiler. Successfully importing a Maven project **does not force every IDE action to invoke Maven**.
 
-## 3. Maven lifecycle có nhiều phase, IDE compiler thường chỉ bao phủ một phần
+## 3. The Maven Lifecycle Has Many Phases; IDE Compilers Usually Cover Only Part
 
-Default lifecycle rút gọn:
+Simplified default lifecycle:
 
 ~~~text
 validate
@@ -52,13 +52,13 @@ generate-sources / process-resources
   |
 compile / test-compile
   |
-test                        Surefire nếu được bind
+test                        Surefire if bound
   |
 package                     JAR / WAR / ...
   |
 pre-integration-test
   |
-integration-test             Failsafe nếu được bind
+integration-test             Failsafe if configured
   |
 post-integration-test
   |
@@ -69,44 +69,44 @@ install                     local Maven repository
 deploy                      remote deployment repository
 ~~~
 
-Các phase khác còn tồn tại; sơ đồ nhằm thể hiện thứ tự chính. `clean` là **lifecycle riêng**, không tự chạy khi gọi `verify`; `site` cũng là lifecycle riêng.
+Other phases exist; this diagram shows the main sequence. `clean` is a **separate lifecycle** and does not run automatically when you invoke `verify`; `site` is also a separate lifecycle.
 
-| Maven command | Chạy tới đâu? | Điều chưa có |
+| Maven command | Runs up to | What is missing |
 | --- | --- | --- |
-| `mvn compile` | `compile` | Chưa thực hiện test/package |
-| `mvn test` | `test` | Chưa tạo JAR và thường chưa chạy Failsafe |
-| `mvn package` | `package` | Chưa kết luận integration tests ở `verify` |
-| `mvn verify` | `verify` | Không tự install/deploy |
-| `mvn clean verify` | Clean rồi default lifecycle tới verify | Không upload remote, không tạo site tự động |
-| `mvn install` | Tới install | Ghi local `.m2`; không đồng nghĩa publish remote |
-| `mvn deploy` | Tới deploy | Có thể ghi remote, chỉ dùng theo quyền release |
+| `mvn compile` | `compile` | Has not run tests or packaging |
+| `mvn test` | `test` | Has not built the JAR and usually has not run Failsafe |
+| `mvn package` | `package` | Has not evaluated integration tests at `verify` |
+| `mvn verify` | `verify` | Does not automatically install or deploy |
+| `mvn clean verify` | Clean, then default lifecycle to `verify` | Does not upload remotely or generate site automatically |
+| `mvn install` | Up to `install` | Writes to local `.m2`; does not mean remote publish |
+| `mvn deploy` | Up to `deploy` | May write remotely; use only with release authorization |
 
-**Maven `verify` chỉ thực hiện những checks đã được cấu hình/bind**. Ví dụ project có `*IT.java` nhưng không bind Maven Failsafe Plugin thì `mvn verify` vẫn có thể PASS dù integration test đó không chạy.
+**Maven `verify` only runs checks that are configured/bound.** For example, if a project contains `*IT.java` without binding the Maven Failsafe Plugin, `mvn verify` can still PASS even though those integration tests never ran.
 
-### Phase khác plugin goal
+### Phase vs. Plugin Goal
 
-`mvn verify` gọi toàn bộ phase chain tới `verify`. Ngược lại:
-- `mvn compiler:compile` gọi Compiler Plugin goal trực tiếp, không tự chạy full test/package lifecycle.
-- `mvn surefire:test` có thể dùng `target/test-classes` từ lượt build trước nếu bạn chưa compile lại.
-- `mvn clean` chỉ gọi clean lifecycle.
-- `mvn clean verify` yêu cầu cả clean và default lifecycle đến verify.
+`mvn verify` invokes the entire phase chain up to `verify`. Conversely:
+- `mvn compiler:compile` invokes the Compiler Plugin goal directly and does not run the full test/package lifecycle.
+- `mvn surefire:test` may use `target/test-classes` from a previous build if you haven't recompiled.
+- `mvn clean` only runs the clean lifecycle.
+- `mvn clean verify` runs both the clean lifecycle and the default lifecycle up to `verify`.
 
-**Một Maven goal thật chạy trong IDE vẫn chưa chứng minh full build**, nếu người dùng chỉ chọn `compiler:compile` thay vì `clean verify`.
+**A real Maven goal run in the IDE still does not prove a full build** if the user only invoked `compiler:compile` instead of `clean verify`.
 
-## 4. IntelliJ IDEA: import POM khác với delegate Build cho Maven
+## 4. IntelliJ IDEA: Importing the POM Differs from Delegating Builds to Maven
 
-IntelliJ IDEA cung cấp Maven Tool Window để import/reload POM, quản lý modules, xem dependencies và chạy Maven goals. Nhưng **Build → Build Project** mặc định có thể dùng **native IntelliJ builder**, giúp incremental Java compilation nhanh hơn.
+IntelliJ IDEA provides the Maven Tool Window to import/reload POMs, manage modules, inspect dependencies, and run Maven goals. However, **Build → Build Project** by default may use the **native IntelliJ builder**, which provides faster incremental Java compilation.
 
-Những thao tác không đồng nghĩa:
+Actions that are not equivalent:
 
-- **Build Project:** compile project bằng IDE builder khi chưa bật delegation.
-- **Run/Debug Main:** dùng IDE Run Configuration, có thể có Before Launch build.
-- **Maven Tool Window → Lifecycle → verify:** gọi Maven lifecycle đến phase `verify`.
-- **Maven Tool Window → Plugins → plugin goal:** gọi goal cụ thể, không phải toàn bộ lifecycle.
-- **Sync/Reload Maven Project:** đồng bộ classpath/source roots từ POM, không tự chạy full tests.
-- **Delegate IDE build/run actions to Maven:** dùng Maven cho các actions tương ứng; phải xem goals chính xác được IDE gọi.
+- **Build Project:** compiles the project with the IDE builder unless delegation is enabled.
+- **Run/Debug Main:** uses an IDE Run Configuration, possibly with a Before Launch build step.
+- **Maven Tool Window → Lifecycle → verify:** runs the Maven lifecycle up to phase `verify`.
+- **Maven Tool Window → Plugins → plugin goal:** runs a specific goal, not the full lifecycle.
+- **Sync/Reload Maven Project:** synchronizes classpath/source roots from the POM; does not run full tests.
+- **Delegate IDE build/run actions to Maven:** uses Maven for the corresponding actions; inspect the exact goals invoked by the IDE.
 
-Đường dẫn cấu hình thường là:
+Typical configuration path:
 
 ~~~text
 Settings / Preferences
@@ -116,28 +116,28 @@ Settings / Preferences
   -> Delegate IDE build/run actions to Maven
 ~~~
 
-Sau delegation, **đừng mặc định Build Project = `mvn clean verify`**. Mỗi IDE action có những goals tương ứng; khi cần cổng kiểm thử chính thức, tạo Maven Run Configuration rõ **`clean verify`**.
+Even with delegation enabled, **do not assume Build Project = `mvn clean verify`**. Each IDE action maps to specific goals; when you need an official verification gate, create an explicit Maven Run Configuration for **`clean verify`**.
 
-Theo tài liệu IntelliJ IDEA, **Rebuild Project trong cấu hình delegated không luôn tự thêm goal `clean`**. Nếu mục tiêu là xóa stale Maven outputs, chạy lệnh `clean verify` chủ đích.
+According to IntelliJ IDEA documentation, **Rebuild Project under delegated settings does not always add the `clean` goal automatically**. If the goal is to wipe stale Maven outputs, invoke `clean verify` explicitly.
 
-### Sync POM không phải Maven build
+### Syncing the POM Is Not a Maven Build
 
-Khi sửa dependency/plugin/parent trong `pom.xml`, Sync Maven Changes để IDE cập nhật project model. Dependency được thêm thủ công trong IntelliJ Project Structure **không tự xuất hiện trong POM** và có thể bị loại khi sync lại.
+When editing a dependency/plugin/parent in `pom.xml`, run Sync Maven Changes so the IDE updates its project model. Dependencies added manually in IntelliJ Project Structure **do not automatically appear in the POM** and may be removed on re-sync.
 
-Nếu IntelliJ editor thấy một package nhưng CLI Maven báo thiếu symbol, kiểm tra libraries chỉ có trong IDE model trước khi cho rằng Maven/compiler bị lỗi.
+If the IntelliJ editor sees a package while the Maven CLI reports missing symbols, check for IDE-only libraries before assuming Maven or the compiler is broken.
 
-## 5. IntelliJ Project SDK, Maven Runner JDK và terminal Java khác nhau
+## 5. IntelliJ Project SDK, Maven Runner JDK, and Terminal Java Can Differ
 
-Các cấu hình có thể chọn những JDK khác nhau:
+Different configurations can point to different JDKs:
 
-1. Project SDK và Module SDK của IDE.
-2. Maven Importer JDK khi sync POM.
-3. Maven Runner JRE/JDK khi IDE chạy Maven goals.
-4. Terminal `JAVA_HOME` và `PATH`.
-5. Maven Toolchains JDK khi project sử dụng.
-6. CI JDK trong build container/runner.
+1. IDE Project SDK and Module SDK.
+2. Maven Importer JDK when syncing the POM.
+3. Maven Runner JRE/JDK when the IDE runs Maven goals.
+4. Terminal `JAVA_HOME` and `PATH`.
+5. Maven Toolchains JDK when used by the project.
+6. CI JDK inside the build container/runner.
 
-Ví dụ **giả định**:
+**Hypothetical** example:
 
 ~~~text
 IntelliJ Project SDK        JDK 21
@@ -147,9 +147,9 @@ CI JVM                      JDK 17
 POM maven.compiler.release  17
 ~~~
 
-Nếu IDE compiler thực tế dùng Java 21 API, source có thể được IDE chấp nhận nhưng Maven compile với `--release 17` sẽ từ chối. **`maven.compiler.release=17` là target Java language/API, không tự xác nhận Maven đang chạy bằng chính JDK 17.**
+If the IDE compiler actually compiles against Java 21 APIs, the editor may accept code that Maven compiling with `--release 17` rejects. **`maven.compiler.release=17` is the target Java language/API level, not confirmation that Maven itself is running on JDK 17.**
 
-Kiểm tra:
+Check with:
 
 ~~~bash
 mvn --version
@@ -158,48 +158,48 @@ javac -version
 mvn -B -ntp help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-Đừng suy ra Maven Runner JDK chỉ bằng cách nhìn Project SDK trên giao diện.
+Do not infer the Maven Runner JDK merely by looking at Project SDK in the UI.
 
-## 6. Eclipse và m2e: workspace build không giống CLI reactor
+## 6. Eclipse and m2e: Workspace Builds Differ from CLI Reactor Builds
 
-Eclipse JDT có incremental builder. **M2Eclipse (m2e)** tích hợp Maven để import POM, resolve dependencies, chạy Maven goals và xử lý một số plugin lifecycle mappings.
+Eclipse JDT has an incremental builder. **M2Eclipse (m2e)** integrates Maven to import POMs, resolve dependencies, run Maven goals, and handle certain plugin lifecycle mappings.
 
-Các điểm quan trọng:
+Key points:
 
-- **Build Automatically** chủ yếu là IDE workspace build, không tự nghĩa là Maven `clean verify`.
-- m2e có Maven-aware resource builder và có thể thực hiện một số plugin executions. Vì vậy nói “Eclipse luôn bỏ qua Maven plugin” là **không đúng**.
-- m2e có thể resolve dependency từ **workspace projects** chưa được install vào local Maven repository.
-- Runtime Maven được embed khi import có thể khác external Maven được cấu hình cho **Run As → Maven build**.
-- **Update Maven Project** đồng bộ Eclipse project model, không thay `clean verify`.
+- **Build Automatically** is primarily an IDE workspace build, not automatically `mvn clean verify`.
+- m2e includes a Maven-aware resource builder and can run certain plugin executions. Saying "Eclipse always ignores Maven plugins" is **incorrect**.
+- m2e can resolve dependencies from **open workspace projects** that have not yet been installed into the local Maven repository.
+- The embedded Maven runtime used during import may differ from the external Maven configured under **Run As → Maven build**.
+- **Update Maven Project** synchronizes the Eclipse project model; it does not replace `clean verify`.
 
-Ví dụ `service` dùng `api` trong cùng Eclipse workspace nên IDE build PASS; nhưng khi chạy `mvn verify` **riêng** trong `service` mà `api` artifact chưa có trong local repo, Maven resolution có thể FAIL. Dùng root reactor hoặc `-pl/-am` thay vì mượn một JAR cũ.
+For example, `service` uses `api` inside the same Eclipse workspace so the IDE build PASSES; yet running `mvn verify` **alone** inside `service` before `api` has been installed to the local repo causes Maven resolution to FAIL. Use the root reactor or `-pl`/`-am` instead of borrowing an old JAR.
 
-M2Eclipse FAQ còn giải thích vì sao resource folder có thể bị JDT đánh dấu excluded: Maven Builder cần thực hiện resource filtering; JDT copy trực tiếp có thể **ghi đè filtered resources**.
+The M2Eclipse FAQ also explains why resource folders may be marked excluded by JDT: the Maven Builder needs to perform resource filtering, and JDT copying files directly could **overwrite filtered resources**.
 
-## 7. VS Code: Java Run/Debug khác Maven Explorer
+## 7. VS Code: Java Run/Debug vs. Maven Explorer
 
-Visual Studio Code với các Java extensions có Language Server và Debugger. Maven for Java extension bổ sung **Maven Explorer**, cho phép chạy Maven Lifecycle/Plugin goals.
+Visual Studio Code with Java extensions provides a Language Server and Debugger. The Maven for Java extension adds **Maven Explorer**, allowing you to run Maven Lifecycle/Plugin goals.
 
-- **Run Java/Debug Java:** có thể launch bằng Java debugger và classpath IDE đã resolve.
-- **Maven Explorer → verify:** yêu cầu Maven goal/phase phù hợp.
-- **Terminal → `./mvnw clean verify`:** Maven Wrapper shell command khi wrapper đã có.
-- **Java workspace compilation:** không mặc nhiên chạy Maven `verify`.
+- **Run Java/Debug Java:** launches using the Java debugger and the IDE-resolved classpath.
+- **Maven Explorer → verify:** invokes the corresponding Maven goal/phase.
+- **Terminal → `./mvnw clean verify`:** runs the Maven Wrapper shell command when the wrapper exists.
+- **Java workspace compilation:** does not automatically run Maven `verify`.
 
-Xem **terminal/output panel** của extension để biết goal, POM, module và Maven runtime thực sự. Không dựa vào tên nút Run/Build vì extensions và phiên bản IDE có thể khác nhau.
+Check the extension's **terminal/output panel** to see the actual goal, POM, module, and Maven runtime being used. Do not rely solely on Run/Build button labels, as extensions and IDE versions vary.
 
-Các Maven plugins trong project có thể thực thi code khi build; chỉ chạy Maven extension tasks với workspace đáng tin và quyền phù hợp.
+Maven plugins in a project can execute arbitrary code during a build; only run Maven extension tasks on trusted workspaces with appropriate permissions.
 
-## 8. Demo Java 17: vì sao compile PASS nhưng test/build FAIL?
+## 8. Java 17 Demo: Why Can Compile PASS While Test/Build FAILS?
 
-Project đơn module gồm:
-- `pom.xml` pin Maven Clean, Enforcer, Resources, Compiler, Surefire, Jar và Failsafe Plugins.
-- `app.properties` chứa `@project.version@` để Maven filter.
-- `GreetingApp` đọc metadata từ resource và in message.
-- **Hai JUnit 5 unit tests** xác minh behavior và version.
-- **Một Failsafe integration test** mở packaged JAR, kiểm tra Main-Class/resource và chạy `java -jar`.
-- Tình huống đổi một string Java hoàn toàn hợp lệ nhưng làm assertions FAIL.
+A single-module project containing:
+- `pom.xml` pinning Maven Clean, Enforcer, Resources, Compiler, Surefire, Jar, and Failsafe Plugins.
+- `app.properties` containing `@project.version@` for Maven filtering.
+- `GreetingApp` reading metadata from the resource and printing a message.
+- **Two JUnit 5 unit tests** verifying behavior and version.
+- **One Failsafe integration test** opening the packaged JAR, checking `Main-Class`/resource, and running `java -jar`.
+- A scenario modifying a completely valid Java string that causes assertions to FAIL.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 ide-vs-maven-demo/
@@ -214,9 +214,9 @@ ide-vs-maven-demo/
             └── GreetingJarIT.java
 ~~~
 
-**Yêu cầu thực hành:** Maven 3.9+, JDK 17+, Maven repositories truy cập được dependencies/plugins. Không cần database, Docker, Git remote hay deploy server.
+**Practice requirements:** Maven 3.9+, JDK 17+, and reachable Maven repositories for dependencies/plugins. No database, Docker, Git remote, or deploy server required.
 
-### 8.1. `pom.xml` đầy đủ
+### 8.1. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -350,36 +350,36 @@ ide-vs-maven-demo/
 </project>
 ~~~
 
-### Chú ý về POM
+### Notes on the POM
 
-1. Enforcer ở **`validate`** kiểm tra Maven/JDK, không chạy khi chỉ native IDE compile.
-2. Resources Plugin filter version khi Maven xử lý resources.
-3. Compiler Plugin dùng Java 17 target; Surefire chạy tests `*Test`.
-4. Jar Plugin cấu hình **Main-Class**, tạo JAR chạy bằng `java -jar`.
-5. Failsafe cần explicit `integration-test` và `verify` executions cho `*IT`.
-6. JUnit Jupiter scope `test`; main JAR không mang dependency này trong runtime.
-7. POM **không có `distributionManagement`**, vì demo không publish remote.
-8. Versions pin phục vụ bài tập, **không khẳng định là versions mới nhất**.
+1. Enforcer at **`validate`** checks Maven/JDK; it does not run during native IDE compilation alone.
+2. Resources Plugin filters the version when Maven processes resources.
+3. Compiler Plugin targets Java 17; Surefire runs `*Test` tests.
+4. Jar Plugin configures **`Main-Class`**, producing a JAR runnable via `java -jar`.
+5. Failsafe requires explicit `integration-test` and `verify` executions for `*IT`.
+6. JUnit Jupiter is in `test` scope; the main JAR does not bundle this dependency at runtime.
+7. The POM **has no `distributionManagement`**, because the demo does not publish remotely.
+8. Pinned versions are for the exercise, **not a claim that they are the latest versions**.
 
-Một dự án thực có thể kế thừa các plugin versions từ parent/`pluginManagement`; khi chẩn đoán phải đọc **effective POM**, không chỉ source POM.
+A real project may inherit plugin versions from a parent or `pluginManagement`; when diagnosing issues, inspect the **effective POM**, not just the source POM.
 
-## 9. `src/main/resources/app.properties` và resource filtering
+## 9. `src/main/resources/app.properties` and Resource Filtering
 
 ~~~properties
 app.name=@project.artifactId@
 app.version=@project.version@
 ~~~
 
-Maven Resources Plugin tạo bản filtered, dự kiến tại `target/classes/app.properties`:
+The Maven Resources Plugin produces the filtered file, expected at `target/classes/app.properties`:
 
 ~~~properties
 app.name=ide-vs-maven-demo
 app.version=1.0.0
 ~~~
 
-Đó là file resource thực được package vào JAR nếu Maven `process-resources` và `package` chạy đúng. **IDE builder có thể xử lý hoặc không xử lý filtering theo cách khác**, tùy IDE/extension/config; không nên khẳng định mọi IDE đều copy raw resource.
+This is the actual resource packaged into the JAR if Maven `process-resources` and `package` run properly. **An IDE builder may or may not handle filtering differently**, depending on the IDE/extension/config; do not assume every IDE copies raw resources.
 
-Nếu IDE Run gặp token `@project.version@`, hãy kiểm tra **classloader/resource output path** của IDE và cấu hình Maven delegation trước khi sửa code hoặc đặt version cứng trong source resource.
+If an IDE Run encounters the literal token `@project.version@`, check the IDE's **classloader/resource output path** and Maven delegation settings before modifying code or hardcoding the version in the source resource.
 
 ## 10. `src/main/java/vn/example/build/GreetingApp.java`
 
@@ -426,7 +426,7 @@ public final class GreetingApp {
 }
 ~~~
 
-Ứng dụng dùng **Java standard library** để đọc resource; runtime không cần JUnit JAR. `project.version` của Maven là build-time property, Java process không tự có nó làm system property — cần resource filtering hoặc metadata được đóng gói có chủ đích.
+The application uses the **Java standard library** to read the resource; no JUnit JAR is needed at runtime. Maven's `project.version` is a build-time property and is not automatically available to a Java process as a system property—explicit resource filtering or packaged metadata is needed.
 
 ## 11. `src/test/java/vn/example/build/GreetingAppTest.java`
 
@@ -457,9 +457,9 @@ class GreetingAppTest {
 }
 ~~~
 
-Test kiểm tra **hành vi** và **metadata resource thực tế**, không chỉ Java syntax. Test không hardcode project version `1.0.0` để cho phép đổi version theo policy.
+Tests verify **behavior** and **actual resource metadata**, not just Java syntax. The test does not hardcode project version `1.0.0` so the version can be bumped per policy.
 
-Tên `*Test` phù hợp Surefire. `mvn test` chạy tests này (nếu plugin/dependencies được resolve và không skip); `mvn verify` bao gồm test phase.
+The `*Test` naming matches Surefire. `mvn test` runs these tests (provided plugins/dependencies resolve and aren't skipped); `mvn verify` includes the `test` phase.
 
 ## 12. `src/test/java/vn/example/build/GreetingJarIT.java`
 
@@ -542,13 +542,13 @@ class GreetingJarIT {
 }
 ~~~
 
-**Tại sao integration test cần thiết?** IDE Run có thể chạy main từ `target/classes` hoặc IDE output cùng một classpath rất khác packaged JAR. `GreetingJarIT` mở JAR thật, kiểm tra manifest, resource và main class, rồi chạy chính `java -jar` trong một JVM mới.
+**Why is an integration test necessary?** IDE Run can launch `main` from `target/classes` or IDE output with a classpath very different from the packaged JAR. `GreetingJarIT` opens the real JAR, checks the manifest, resource, and main class, and then runs `java -jar` in a fresh JVM.
 
-Test chỉ in một dòng nhỏ nên đọc process output sau `waitFor` là phù hợp. Ứng dụng thực có nhiều logs cần tiêu thụ stdout/stderr song song hoặc redirect để tránh deadlock. Test trên chưa kiểm tra database/network vì demo không có các thành phần đó.
+Because the test prints a single short line, reading process output after `waitFor` is appropriate. Real applications producing lots of logs must consume stdout/stderr concurrently or redirect them to avoid deadlocks. This test does not verify databases or networks since the demo has none.
 
-## 13. Baseline: Maven build thực sự và stdout
+## 13. Baseline: Actual Maven Build and Stdout
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 mvn --version
@@ -556,26 +556,26 @@ mvn -B -ntp clean verify
 java -jar target/ide-vs-maven-demo-1.0.0.jar
 ~~~
 
-Trong trường hợp project được tạo đúng, Maven sẽ:
-1. Clean output cũ.
-2. Enforcer kiểm tra Maven 3.9+/JDK 17+.
-3. Filter resource `app.properties`.
-4. Compile Java và tests.
-5. Surefire chạy **hai unit test methods**.
+When the project is set up properly, Maven will:
+1. Clean old outputs.
+2. Have Enforcer check Maven 3.9+/JDK 17+.
+3. Filter the `app.properties` resource.
+4. Compile Java sources and tests.
+5. Have Surefire run **two unit test methods**.
 6. Package `ide-vs-maven-demo-1.0.0.jar`.
-7. Failsafe chạy **một integration test** trên JAR cuối.
-8. Failsafe `verify` xác nhận kết quả.
-9. Dừng ở `verify`, **không install/deploy**.
+7. Have Failsafe run **one integration test** against the final JAR.
+8. Have Failsafe `verify` validate the result.
+9. Stop at `verify`, **without installing or deploying**.
 
-**Stdout chính xác của riêng lệnh `java -jar` cuối**:
+**Exact stdout of the final `java -jar` command alone**:
 
 ~~~text
 HELLO FROM MAVEN | version=1.0.0
 ~~~
 
-Không dùng một transcript Maven console cố định: plugin logs/timestamps/cache khác nhau theo môi trường.
+Do not rely on a fixed verbatim Maven console transcript: plugin logs, timestamps, and cache messages vary by environment.
 
-Kiểm tra outputs:
+Inspect outputs:
 
 ~~~text
 target/classes/vn/example/build/GreetingApp.class
@@ -587,11 +587,11 @@ target/failsafe-reports/...
 target/ide-vs-maven-demo-1.0.0.jar
 ~~~
 
-Dấu `...` là nhóm báo cáo, không phải literal file name. **Có `target/` chưa đủ chứng minh Maven vừa chạy** — output có thể còn từ lần trước hoặc do IDE dùng chung directory.
+The `...` represents report groups, not literal filenames. **The mere existence of `target/` is not enough to prove Maven just ran**—outputs could remain from an earlier build or from the IDE sharing the directory.
 
-## 14. Thí nghiệm: compiler PASS nhưng Maven test FAIL
+## 14. Experiment: Compiler PASSES While Maven Test FAILS
 
-Chỉ trong **bản sao bài tập**, sửa method:
+Only in **your exercise copy**, edit the method:
 
 ~~~java
 public static String greeting() {
@@ -599,33 +599,33 @@ public static String greeting() {
 }
 ~~~
 
-Đây là **đoạn sửa có chủ đích làm vi phạm hợp đồng**, không phải code chuẩn để giữ lại.
+This is an **intentional contract-breaking edit**, not valid code to keep.
 
-- Java vẫn **hợp lệ cú pháp và kiểu**, nên IDE native **Build Project có thể PASS**.
-- IDE Run có thể in `HELLO FROM IDE | version=1.0.0` nếu resource đã được filter đúng; nếu IDE resource chưa filter, nó có thể báo lỗi khác.
-- Chạy **`mvn -B -ntp clean verify`**: Surefire unit test `greetingMeetsContract` FAIL, vì expected `"HELLO FROM MAVEN"` nhưng actual `"HELLO FROM IDE"`.
+- Java remains **syntactically and type-valid**, so the IDE native **Build Project can PASS**.
+- IDE Run may print `HELLO FROM IDE | version=1.0.0` if the resource was properly filtered; if the IDE left the resource unfiltered, it may throw a different error.
+- Running **`mvn -B -ntp clean verify`**: Surefire unit test `greetingMeetsContract` FAILS, expecting `"HELLO FROM MAVEN"` but getting `"HELLO FROM IDE"`.
 
-Điều này chứng minh **compile thành công không phải behavior pass**. Đọc `target/surefire-reports/` để xác nhận failure, thay vì kết luận chung chung Maven khác IDE vì plugin bị lỗi.
+This proves **compilation success is not behavior pass**. Read `target/surefire-reports/` to confirm the failure rather than vaguely blaming a plugin difference between Maven and the IDE.
 
-Sau thí nghiệm, **sửa lại đúng dòng đó** thành `return "HELLO FROM MAVEN";` trong bản sao, chạy lại `mvn clean verify` để xác nhận baseline PASS. Không dùng `git reset --hard`/`git clean -fdx` trên workspace dùng chung để xóa thay đổi khác.
+After the experiment, **restore that exact line** to `return "HELLO FROM MAVEN";` in your copy and re-run `mvn clean verify` to confirm the baseline PASSES. Do not run `git reset --hard`/`git clean -fdx` on a shared workspace to discard changes.
 
-## 15. IDE Run PASS nhưng JAR cuối fail: lỗi packaging
+## 15. IDE Run PASSES While Final JAR Fails: Packaging Errors
 
-IDE có thể chạy main với compiled classes và dependencies đã load sẵn. Nhưng packaged JAR có thể:
-- Thiếu `Main-Class` trong manifest.
-- Thiếu resource đã filter hoặc resource nằm sai đường dẫn.
-- Không kèm runtime dependencies cần thiết (thin JAR vs shaded/assembly).
-- Có class files biên dịch cho Java cao hơn runtime đích.
-- Thiếu generated files hoặc binary asset được Maven plugins đóng gói.
+The IDE can launch `main` using pre-compiled classes and already-loaded dependencies. However, a packaged JAR may:
+- Lack `Main-Class` in the manifest.
+- Lack filtered resources or place resources at the wrong path.
+- Omit required runtime dependencies (thin JAR vs. shaded/assembly).
+- Contain class files compiled for a newer Java than the target runtime.
+- Omit generated files or binary assets packaged by Maven plugins.
 
-Do đó chạy:
+Therefore, run:
 
 ~~~bash
 jar tf target/ide-vs-maven-demo-1.0.0.jar
 java -jar target/ide-vs-maven-demo-1.0.0.jar
 ~~~
 
-Các entries đáng tìm:
+Entries to look for:
 
 ~~~text
 META-INF/MANIFEST.MF
@@ -633,11 +633,11 @@ vn/example/build/GreetingApp.class
 app.properties
 ~~~
 
-Demo dùng JAR executable vì đây là ứng dụng không cần external runtime library. Với library JAR, không nhất thiết có Main-Class; test phù hợp là **consumer compile/runtime hoặc API/ABI test**, không phải luôn `java -jar`.
+The demo uses an executable JAR because this application needs no external runtime libraries. For a library JAR, a `Main-Class` is not required; the appropriate check is a **consumer compile/runtime or API/ABI test**, not always `java -jar`.
 
-## 16. Khi IDE classpath và Maven classpath khác nhau
+## 16. When the IDE Classpath and Maven Classpath Diverge
 
-Một IDE có thể có JAR được thêm thủ công qua Project Structure/Build Path nhưng POM không khai báo. Khi đó:
+An IDE may have a JAR added manually via Project Structure/Build Path that is undeclared in the POM. In that case:
 
 ~~~text
 IDE model:
@@ -646,82 +646,82 @@ IDE model:
 
 Maven effective POM:
   project dependencies
-  - không có manually-added-library
+  - missing manually-added-library
 ~~~
 
-IDE compile PASS, Maven compile từ checkout sạch có thể báo:
+IDE compilation PASSES, while Maven compilation from a clean checkout may report:
 
 ~~~text
 package example.external does not exist
 cannot find symbol
 ~~~
 
-Đây là **lỗi minh họa**, không thuộc demo runnable. Sửa bằng dependency GAV/version/scope hợp lệ trong POM, không dùng `systemPath` trỏ tới thư mục cá nhân.
+This is an **illustrative error**, not part of the runnable demo. Fix it by adding a valid dependency GAV/version/scope in the POM, not by using `systemPath` pointing to a personal directory.
 
-Chiều ngược lại: POM có dependency nhưng IDE chưa Sync, nên IDE đỏ trong khi `mvn verify` PASS. Xác minh:
+In the opposite direction: the POM declares a dependency, yet the IDE has not synced, so the IDE is red while `mvn verify` PASSES. Verify with:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=target/effective-pom.xml
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Goal đầy đủ ở trên chính là một invocation **Maven Dependency Plugin `dependency:tree`** với version pin. `dependencyManagement` chỉ quản lý version/metadata khi dependency được sử dụng, **không tự thêm dependency vào classpath**.
+The full goal above is a pinned **Maven Dependency Plugin `dependency:tree`** invocation. `dependencyManagement` only manages versions/metadata when a dependency is used; **it does not automatically add the dependency to the classpath**.
 
-## 17. Generated sources và annotation processing
+## 17. Generated Sources and Annotation Processing
 
-Một POM có thể gọi Protobuf/OpenAPI/ANTLR/JAXB/jOOQ/annotation processors tại `generate-sources` hoặc `compile`. Những khác biệt phổ biến:
+A POM may invoke Protobuf/OpenAPI/ANTLR/JAXB/jOOQ/annotation processors during `generate-sources` or `compile`. Common discrepancies:
 
-- IDE giữ generated code cũ trong project model, compile PASS; `mvn clean verify` từ checkout mới không sinh lại vì thiếu input/plugin config.
-- Maven có annotation processor được cấu hình, IDE chưa bật annotation processing → Maven PASS, IDE editor báo thiếu generated methods.
-- IDE extension/plugin dùng generator version khác POM → codegen behavior khác.
-- IDE đánh dấu nhầm source roots hoặc import cache stale.
-- CI thiếu schema file, license config hoặc environment variable chỉ có trên máy developer.
+- The IDE retains old generated code in its project model so compilation PASSES; `mvn clean verify` from a fresh checkout fails to regenerate it due to missing inputs or plugin config.
+- Maven configures an annotation processor, while the IDE has annotation processing disabled → Maven PASSES, IDE editor reports missing generated methods.
+- An IDE extension/plugin uses a different generator version than the POM → codegen behavior differs.
+- The IDE marks the wrong source roots or holds stale import caches.
+- CI lacks a schema file, license config, or environment variable that only existed on the developer's machine.
 
-Sửa **generator goals/source inputs/processor paths ở POM hoặc thiết lập IDE sync** theo chính sách. Không copy generated files tùy ý vào source tree chỉ để Build Project xanh.
+Fix **generator goals/source inputs/processor paths in the POM or configure IDE sync** per policy. Do not arbitrarily copy generated files into the source tree just to turn Build Project green.
 
-## 18. Profiles, settings và flags tạo ra hai Maven builds khác nhau
+## 18. Profiles, Settings, and Flags Create Two Different Maven Builds
 
-Ngay cả khi cả IDE và terminal cùng gọi Maven, kết quả có thể khác bởi:
+Even when both the IDE and terminal invoke Maven, results can differ due to:
 
-| Yếu tố | Ví dụ |
+| Factor | Example |
 | --- | --- |
-| Maven version | bundled vs external vs Maven Wrapper |
-| Maven JDK | IntelliJ Runner JRE vs CLI `JAVA_HOME` vs CI JDK |
-| Maven profiles | `-Pdev`, `-Pci`, profile auto activation |
+| Maven version | bundled vs. external vs. Maven Wrapper |
+| Maven JDK | IntelliJ Runner JRE vs. CLI `JAVA_HOME` vs. CI JDK |
+| Maven profiles | `-Pdev`, `-Pci`, automatic profile activation |
 | Settings | `~/.m2/settings.xml`, `-s`, proxies, mirrors |
-| Local repository | `.m2` cache khác hoặc `-Dmaven.repo.local` |
-| Dependency policy | SNAPSHOT update, offline `-o`, forced updates `-U` |
-| Test skip | `-DskipTests`, `-Dmaven.test.skip=true`, `-DskipITs` |
-| Modules | root reactor vs one child, `-pl`, `-am` |
+| Local repository | Different `.m2` cache or `-Dmaven.repo.local` |
+| Dependency policy | SNAPSHOT updates, offline `-o`, forced updates `-U` |
+| Test skipping | `-DskipTests`, `-Dmaven.test.skip=true`, `-DskipITs` |
+| Modules | root reactor vs. single child, `-pl`, `-am` |
 | OS/variables | timezone, locale, JDK vendor, resource paths |
 | Workspace | dirty files, untracked resources, stale `target` |
 
-Hai lệnh không tương đương:
+Two non-equivalent commands:
 
 ~~~bash
 mvn -Pdev -DskipTests package
 mvn -Pci clean verify
 ~~~
 
-Lệnh đầu đang **skip tests**, dừng ở package và bật dev profile. Lệnh sau dọn output, chạy tới verify với CI profile. **Không thể dùng kết quả xanh của lệnh đầu làm bằng chứng đầy đủ cho lệnh sau.**
+The first command **skips tests**, stops at `package`, and activates the `dev` profile. The second cleans outputs and runs through `verify` with the `ci` profile. **You cannot use a green result from the first command as full evidence for the second.**
 
-Để xem active profiles:
+To inspect active profiles:
 
 ~~~bash
 mvn -B -ntp help:active-profiles
 ~~~
 
-Để xem effective POM:
+To inspect the effective POM:
 
 ~~~bash
 mvn -B -ntp help:effective-pom -Doutput=target/effective-pom.xml
 ~~~
 
-File effective POM dùng để phân tích, **không sửa thay cho source POM**.
+The effective POM file is for analysis; **never edit it in place of the source POM**.
 
-## 19. Maven Wrapper: hữu ích, nhưng không tự cố định JDK
+## 19. Maven Wrapper: Helpful, but Does Not Pin the JDK
 
-Một project dùng Maven Wrapper thường có:
+A project using the Maven Wrapper typically has:
 
 ~~~text
 mvnw
@@ -729,7 +729,7 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
 ~~~
 
-Sau khi setup wrapper trong project và review/commit đầy đủ, dùng:
+After setting up the wrapper in the project and thoroughly reviewing/committing it, run:
 
 **Linux/macOS:**
 
@@ -745,13 +745,13 @@ Sau khi setup wrapper trong project và review/commit đầy đủ, dùng:
 .\mvnw.cmd -B -ntp clean verify
 ~~~
 
-Wrapper giúp mọi người dùng Maven distribution version theo project policy và có thể tự tải Maven khi cần. Tuy nhiên **không tự pin JDK, parent/BOM, plugins, dependencies, settings hoặc environment variables**. Maven Enforcer/JDK Toolchains và CI setup vẫn cần.
+The Wrapper ensures everyone uses the Maven distribution version per project policy and can download Maven when needed. However, it **does not automatically pin the JDK, parent/BOM, plugins, dependencies, settings, or environment variables**. Maven Enforcer/JDK Toolchains and CI setup are still required.
 
-Không tự tạo Maven Wrapper files trong repository người khác chỉ để thử. Việc thêm Wrapper scripts và properties là một thay đổi được version control và phải review.
+Do not add Maven Wrapper files to someone else's repository casually just to experiment. Adding Wrapper scripts and properties is a version-controlled change that requires review.
 
-## 20. Multi-module Reactor: IDE workspace có thể che lỗi resolution
+## 20. Multi-Module Reactor: IDE Workspace Can Mask Resolution Errors
 
-Project minh họa khác:
+Another illustrative project:
 
 ~~~text
 platform/
@@ -760,55 +760,55 @@ platform/
 └── service/pom.xml    jar, depends on api
 ~~~
 
-Trong IDE, module `service` có thể compile bằng classes của `api` đang mở trong workspace. Nhưng Maven build **riêng thư mục service** có thể không resolve được `api` nếu nó chưa được publish/install local.
+In an IDE, the `service` module may compile against `api` classes open in the workspace. Yet running Maven **inside the `service` directory alone** may fail to resolve `api` if it has not been published or installed locally.
 
-Từ root:
+From the root:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Hoặc để kiểm tra module service và reactor dependencies:
+Or to check `service` and its reactor dependencies:
 
 ~~~bash
 mvn -B -ntp -pl :service -am verify
 ~~~
 
-`-pl` chọn module, `-am` build modules liên quan từ reactor. Dẫu vậy đây **không thay full root build** nếu modules khác có checks bắt buộc.
+`-pl` selects the module, and `-am` builds related upstream modules from the reactor. Still, this **does not replace a full root build** if other modules have required checks.
 
-**`<modules>` chỉ khai báo aggregation, không tự làm `service` phụ thuộc `api`.** Cần actual `<dependency>` đúng để Maven hiểu reactor graph; `dependencyManagement` entry đơn thuần không tạo dependency.
+**`<modules>` only declares aggregation; it does not make `service` depend on `api`.** A real `<dependency>` is needed for Maven to understand the reactor graph; a `dependencyManagement` entry alone creates no dependency.
 
-## 21. Clean, cache và stale outputs
+## 21. Clean, Caches, and Stale Outputs
 
-IDE thường giữ:
-- Incremental compiler cache.
+IDEs commonly retain:
+- Incremental compiler caches.
 - Workspace-resolved module libraries.
-- Generated sources từ build trước.
-- Filtered resources còn trong `target/classes`.
-- IDE-specific output directories, có thể chia sẻ với Maven.
+- Generated sources from a previous build.
+- Filtered resources left over in `target/classes`.
+- IDE-specific output directories, possibly shared with Maven.
 
-Khi muốn biết một checkout có tự build được không, **Maven clean build trong workspace an toàn** tốt hơn nhấn IDE Rebuild rồi suy tương đương.
+When you want to know whether a checkout builds cleanly on its own, **a Maven clean build in a safe workspace** is better than clicking IDE Rebuild and assuming equivalence.
 
-Nhưng Maven Clean Plugin có thể được cấu hình dọn ngoài `target` bằng filesets. Đừng chạy destructive `clean` trên workspace chưa kiểm tra hoặc `git reset --hard`/`git clean -fdx` trên thư mục nhiều người cùng dùng. Tốt hơn tạo checkout/CI runner riêng.
+However, the Maven Clean Plugin can be configured with filesets to delete paths outside `target`. Do not run a destructive `clean` on an uninspected workspace or `git reset --hard`/`git clean -fdx` on a shared directory. It is better to use a fresh checkout or dedicated CI runner.
 
-**Một `target/` tồn tại không chứng minh output thuộc về Git commit hoặc lượt build hiện tại.** Kiểm tra command, run logs, test reports, file digest và nguồn.
+**An existing `target/` directory does not prove the output belongs to the current Git commit or build run.** Verify the command, run logs, test reports, file digests, and source.
 
-## 22. Checklist bằng chứng “đã chạy Maven thật”
+## 22. Checklist of Evidence That "Maven Actually Ran"
 
-Đừng chỉ dựa vào dòng `BUILD SUCCESS`. Thu thập:
+Do not rely solely on a `BUILD SUCCESS` line. Collect:
 
-1. **Command đầy đủ** `mvn -B -ntp clean verify` hoặc Wrapper tương ứng.
-2. **Maven/JDK version** từ Maven invocation ấy.
-3. **Working directory và Git SHA** của source được build.
-4. **Active profiles/flags/settings** và project GAV.
-5. **Plugin goals thực sự chạy**: Enforcer, Resources, Compiler, Surefire, Jar, Failsafe.
-6. **Số tests discovered và executed**, không có skip ngoài policy.
-7. **`target/surefire-reports` và `target/failsafe-reports`** của build hiện tại.
-8. **Packaged artifact** đúng GAV/classifier/type, có manifest/resource đúng.
-9. **Artifact smoke test** chạy độc lập khỏi IDE classpath.
-10. **Checksum/evidence** nếu CI hoặc phát hành yêu cầu.
+1. **Full command** `mvn -B -ntp clean verify` or its Wrapper equivalent.
+2. **Maven/JDK version** from that exact Maven invocation.
+3. **Working directory and Git SHA** of the built source.
+4. **Active profiles/flags/settings** and project GAV.
+5. **Plugin goals actually executed**: Enforcer, Resources, Compiler, Surefire, Jar, Failsafe.
+6. **Number of tests discovered and executed**, with no unauthorized skips.
+7. **`target/surefire-reports` and `target/failsafe-reports`** from the current build.
+8. **Packaged artifact** with the right GAV/classifier/type, manifest, and resources.
+9. **Artifact smoke test** executed independently of the IDE classpath.
+10. **Checksums/evidence** if required by CI or release policy.
 
-Log Maven thường có goal lines dạng:
+Maven logs typically show goal lines like:
 
 ~~~text
 --- maven-resources-plugin:...:resources ...
@@ -819,11 +819,11 @@ Log Maven thường có goal lines dạng:
 --- maven-failsafe-plugin:...:verify ...
 ~~~
 
-Đây là **mẫu loại goal**, không phải transcript thật hoặc kết quả chắc chắn của mọi project. `BUILD SUCCESS` chỉ nói **những goals đã chọn** thành công, không nói có bao nhiêu check chưa được cấu hình.
+These are **example goal patterns**, not an exact transcript or guaranteed output for every project. `BUILD SUCCESS` only says **the selected goals** succeeded; it does not tell you how many checks were never configured.
 
-## 23. Tạo parity giữa IDE, CLI và CI
+## 23. Creating Parity Across IDE, CLI, and CI
 
-Một pipeline trung tính:
+A provider-neutral pipeline:
 
 ~~~text
 Checkout approved source SHA
@@ -851,7 +851,7 @@ Record commit, Maven/JDK, profiles, artifact digest
 Store CI reports/artifacts, no remote deploy in PR job
 ~~~
 
-Khi đã có Maven Wrapper trong Git và Linux CI runner:
+When Maven Wrapper is committed in Git on a Linux CI runner:
 
 ~~~bash
 ./mvnw --version
@@ -860,95 +860,95 @@ java -jar target/ide-vs-maven-demo-1.0.0.jar
 sha256sum target/ide-vs-maven-demo-1.0.0.jar
 ~~~
 
-Nếu chưa có Wrapper, dùng Maven version được pipeline pin. **CI phải dừng khi `verify` trả exit code khác 0**, không tiếp tục tạo checksum rồi kết luận job xanh. Source từ PR chưa được trust không nên nhận deploy credentials vì Maven plugins có thể thực thi code trong build.
+If there is no Wrapper, use the pipeline-pinned Maven version. **CI must stop when `verify` returns a non-zero exit code**, rather than continuing to compute checksums and reporting a green job. Untrusted PR sources must not receive deploy credentials because Maven plugins can execute arbitrary code during a build.
 
-## 24. Khi IDE PASS nhưng Maven FAIL: chẩn đoán theo phase
+## 24. When IDE PASSES but Maven FAILS: Phase-by-Phase Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible cause | Investigation path |
 | --- | --- | --- |
-| IDE Build PASS, Maven compile FAIL | IDE-only library, source/API level hoặc dependency khác | IDE Build Path, effective POM, Maven dependency tree |
-| IDE Build PASS, Maven Surefire FAIL | Behavior không đáp ứng assertion | `target/surefire-reports` |
-| IDE Run PASS, `java -jar` FAIL | Thiếu Main-Class, resource, runtime dependency | Jar entries và Failsafe artifact test |
-| IDE PASS, Maven Enforcer FAIL | Maven/JDK Runner khác policy | `mvn --version`, Maven Runner JRE |
-| IDE PASS, Maven codegen FAIL | Stale generated sources/cache | Clean checkout và generator input/plugin |
-| Maven PASS, IDE editor đỏ | POM chưa sync hoặc IDE SDK/cache khác | Reload Maven Project, source roots |
-| Maven CLI PASS, Maven IDE FAIL | Maven version/JDK/settings/profiles khác | Runner config và effective POM |
-| CI PASS nhưng IT không chạy | Failsafe chưa bind hoặc `-DskipITs` | `target/failsafe-reports` |
-| `mvn package` PASS, `verify` FAIL | Check ở integration-test/verify | Plugin executions, reports |
-| IDE Rebuild PASS, Maven clean FAIL | Rebuild action không chạy Maven clean | Log và actual command |
+| IDE Build PASSES, Maven compile FAILS | IDE-only library, source/API level, or different dependency | IDE Build Path, effective POM, Maven dependency tree |
+| IDE Build PASSES, Maven Surefire FAILS | Behavior fails assertion | `target/surefire-reports` |
+| IDE Run PASSES, `java -jar` FAILS | Missing `Main-Class`, resource, or runtime dependency | Jar entries and Failsafe artifact test |
+| IDE PASSES, Maven Enforcer FAILS | Maven/JDK Runner violates policy | `mvn --version`, Maven Runner JRE |
+| IDE PASSES, Maven codegen FAILS | Stale generated sources/cache | Clean checkout and generator inputs/plugin |
+| Maven PASSES, IDE editor red | Unsynced POM or different IDE SDK/cache | Reload Maven Project, source roots |
+| Maven CLI PASSES, Maven IDE FAILS | Different Maven version/JDK/settings/profiles | Runner config and effective POM |
+| CI PASSES yet IT never ran | Failsafe unbound or `-DskipITs` | `target/failsafe-reports` |
+| `mvn package` PASSES, `verify` FAILS | Failure in `integration-test`/`verify` | Plugin executions, reports |
+| IDE Rebuild PASSES, Maven `clean` FAILS | Rebuild action didn't run Maven `clean` | Logs and actual command |
 
-**Quy trình debug hiệu quả:** (1) tái hiện bằng `mvn clean verify`; (2) đọc phase fail; (3) so Maven/JDK/settings/profiles; (4) xem effective POM/dependency tree; (5) đọc test reports/JAR; (6) sửa đúng nơi; (7) chạy lại clean verify và CI.
+**Effective debugging flow:** (1) reproduce with `mvn clean verify`; (2) read the failing phase; (3) compare Maven/JDK/settings/profiles; (4) inspect effective POM/dependency tree; (5) read test reports/JAR; (6) fix at the proper layer; (7) re-run `clean verify` and CI.
 
-Dùng `mvn -e -B -ntp clean verify` để thấy stack traces khi cần. `mvn -X` có thể lộ nhiều URL/settings và thông tin môi trường; phải redaction trước khi chia sẻ logs ra ngoài.
+Use `mvn -e -B -ntp clean verify` to see stack traces when needed. `mvn -X` can expose sensitive URLs/settings and environment details; redact before sharing logs externally.
 
-## 25. Những hiểu lầm cần tránh
+## 25. Misconceptions to Avoid
 
-1. **POM có Maven icon → mọi nút IDE Build đều chạy Maven.** Sai.
-2. **Maven Sync/Reload → đã chạy Surefire và Failsafe.** Sai.
-3. **`mvn compile` PASS → `mvn verify` cũng PASS.** Không chắc.
-4. **IDE Run PASS → packaged JAR có thể chạy.** Không chắc.
-5. **Thêm JAR vào IDE libraries → dependency đã có trong Maven.** Sai.
-6. **Build Project được delegate → chắc chắn chạy `mvn clean verify`.** Không mặc nhiên.
-7. **Project SDK → chắc chắn là Maven runner JDK.** Sai.
-8. **Maven Wrapper → tự khóa luôn JDK và transitive dependencies.** Sai.
-9. **Có `target/` → Maven vừa chạy.** Không có đủ bằng chứng.
-10. **Chỉ chạy một test trong IDE → full test suite đã pass.** Sai.
-11. **`-DskipTests` vẫn chứng minh test PASS.** Sai.
-12. **Xóa toàn bộ workspace chung để xử lý cache.** Có nguy cơ mất dữ liệu.
-13. **`mvn deploy` chỉ để thử build.** Deploy có thể ghi remote; không dùng khi chưa được phép.
+1. **POM has a Maven icon → every IDE Build button runs Maven.** False.
+2. **Maven Sync/Reload → Surefire and Failsafe ran.** False.
+3. **`mvn compile` PASSES → `mvn verify` also PASSES.** Not guaranteed.
+4. **IDE Run PASSES → the packaged JAR runs.** Not guaranteed.
+5. **Adding a JAR to IDE libraries → the dependency is in Maven.** False.
+6. **Build Project is delegated → definitely runs `mvn clean verify`.** Not automatically.
+7. **Project SDK → definitely the Maven runner JDK.** False.
+8. **Maven Wrapper → automatically locks the JDK and transitive dependencies.** False.
+9. **`target/` exists → Maven just ran.** Insufficient evidence.
+10. **Running one test in the IDE → full test suite passed.** False.
+11. **`-DskipTests` still proves tests PASS.** False.
+12. **Wiping an entire shared workspace to fix a cache issue.** Risks losing data.
+13. **`mvn deploy` just to test a build.** Deploy can write remotely; never run it without authorization.
 
-## 26. Bài tập thực hành
+## 26. Hands-On Exercises
 
-**Bài 1:** Dựng đủ POM và bốn file source/resource theo mục 8–12. Chạy `mvn -B -ntp clean verify`, kiểm tra số unit và integration tests.
+**Exercise 1:** Create the complete POM and the four source/resource files from sections 8–12. Run `mvn -B -ntp clean verify` and check the unit and integration test counts.
 
-**Bài 2:** Chạy `java -jar target/ide-vs-maven-demo-1.0.0.jar`; stdout phải là **HELLO FROM MAVEN | version=1.0.0**.
+**Exercise 2:** Run `java -jar target/ide-vs-maven-demo-1.0.0.jar`; stdout must be **`HELLO FROM MAVEN | version=1.0.0`**.
 
-**Bài 3:** So `app.properties` nguồn với bản filtered dưới `target/classes` và trong JAR.
+**Exercise 3:** Compare source `app.properties` against the filtered copy under `target/classes` and inside the JAR.
 
-**Bài 4:** Sửa `greeting()` thành `"HELLO FROM IDE"` trong bản sao. Giải thích vì sao IDE native compile PASS nhưng Maven Surefire FAIL. Khôi phục code và kiểm tra lại.
+**Exercise 4:** Change `greeting()` to `"HELLO FROM IDE"` in your copy. Explain why native IDE compile PASSES while Maven Surefire FAILS. Restore the code and verify again.
 
-**Bài 5:** So `mvn compile`, `mvn test`, `mvn package`, `mvn verify`, `mvn clean verify`; tìm thời điểm Surefire/Failsafe chạy.
+**Exercise 5:** Compare `mvn compile`, `mvn test`, `mvn package`, `mvn verify`, and `mvn clean verify`; pinpoint when Surefire and Failsafe execute.
 
-**Bài 6:** Đọc manifest bằng `jar tf`/archive tool; giải thích vì sao IDE Run không thay thế packaged artifact smoke test.
+**Exercise 6:** Inspect the manifest with `jar tf`/archive tools; explain why IDE Run cannot substitute for a packaged artifact smoke test.
 
-**Bài 7:** So Project SDK, Maven Runner JDK, terminal `mvn --version` và CI JVM; phân biệt Java SDK với `maven.compiler.release`.
+**Exercise 7:** Compare Project SDK, Maven Runner JDK, terminal `mvn --version`, and CI JVM; distinguish Java SDK from `maven.compiler.release`.
 
-**Bài 8:** Mô tả một IDE-only library và một POM dependency. Vì sao cách giải quyết lâu dài phải dựa vào Maven POM/effective model?
+**Exercise 8:** Describe an IDE-only library vs. a POM dependency. Why must the long-term fix reside in the Maven POM/effective model?
 
-**Bài 9:** Dùng `help:active-profiles`, `help:effective-pom`, `maven-dependency-plugin:tree` để xác định effective environment của một Maven run.
+**Exercise 9:** Use `help:active-profiles`, `help:effective-pom`, and `maven-dependency-plugin:tree` to determine the effective environment of a Maven run.
 
-**Bài 10:** Thiết kế CI chạy Wrapper `clean verify`, lưu test reports và artifact digest. Viết điều kiện fail khi Surefire/Failsafe bị skip hoặc JAR smoke test fail.
+**Exercise 10:** Design a CI workflow running Wrapper `clean verify`, archiving test reports and the artifact digest. Write a failure condition when Surefire/Failsafe is skipped or the JAR smoke test fails.
 
-## 27. Checklist xác nhận Maven build thực sự đã PASS
+## 27. Checklist to Confirm a Maven Build Actually PASSED
 
-1. Command goals/phases đã ghi chính xác.
-2. POM, module và working directory đúng.
-3. Source Git commit và trạng thái workspace có thể xác minh.
-4. Maven/JDK/toolchain versions đúng policy.
-5. Active profiles, settings và repositories được xác định.
-6. Không dùng IDE-only classpath/libraries để kết luận.
-7. Generated sources và resources được xử lý theo POM.
-8. Compiler Java release/API target đúng.
-9. Surefire chạy đủ unit tests.
-10. Failsafe chạy đủ integration tests nếu được yêu cầu.
-11. Enforcer/static/quality gates thật sự được bind.
-12. Không skip tests/quality checks ngoài policy.
-13. JAR/WAR artifact được package đúng.
-14. Manifest/resource/runtime dependencies được kiểm tra.
-15. Runtime smoke test dùng đúng artifact cuối.
-16. Test reports thuộc về build và source hiện tại.
-17. CI chạy cùng goals và environment được duyệt.
-18. Artifact digest/CI logs được giữ khi cần traceability.
-19. IDE Build/Run/Sync không bị nhầm với full Maven verification.
-20. **`verify` PASS không có nghĩa đã install hoặc deploy.**
+1. Exact command goals/phases are recorded.
+2. POM, module, and working directory are correct.
+3. Source Git commit and workspace state are verifiable.
+4. Maven/JDK/toolchain versions comply with policy.
+5. Active profiles, settings, and repositories are identified.
+6. No IDE-only classpaths/libraries are relied upon.
+7. Generated sources and resources are processed per the POM.
+8. Compiler Java release/API target is right.
+9. Surefire ran all expected unit tests.
+10. Failsafe ran all required integration tests.
+11. Enforcer/static/quality gates are actually bound.
+12. No tests or quality checks were skipped outside policy.
+13. JAR/WAR artifact is properly packaged.
+14. Manifest/resources/runtime dependencies are verified.
+15. Runtime smoke test runs against the actual final artifact.
+16. Test reports belong to the current build and source.
+17. CI executes the same goals in an approved environment.
+18. Artifact digest and CI logs are retained when traceability is needed.
+19. IDE Build/Run/Sync is not confused with full Maven verification.
+20. **`verify` PASSING does not mean `install` or `deploy` occurred.**
 
-### Tổng kết
+### Summary
 
-**IDE Build và Maven Build có thể cùng báo thành công nhưng đang kiểm tra những thứ khác nhau.** IDE ưu tiên incremental compile và trải nghiệm debug. Maven thực thi POM, lifecycle phases và plugin goals, bao gồm resource filtering, tests, package và verification **nếu chúng được cấu hình đúng**.
+**IDE Build and Maven Build can both report success while checking completely different things.** The IDE prioritizes fast incremental compilation and debugging ergonomics. Maven executes the POM, lifecycle phases, and plugin goals—including resource filtering, tests, packaging, and verification **when properly configured**.
 
-Để chứng minh dự án có thể build trong CI, hãy dùng **Maven CLI hoặc Maven Wrapper chạy `clean verify`** với JDK, profiles và settings đã chốt. Nếu IDE xanh mà Maven đỏ, hãy kiểm tra **phase fail, classpath, resource filtering, generated sources, test reports, packaging và Maven runner JDK**. Nếu Maven xanh mà IDE đỏ, hãy Sync Maven Project và kiểm tra IDE model. **Bằng chứng build chính thức là lệnh/goal và kết quả thực**, không phải chỉ một biểu tượng màu xanh.
+To prove a project can build in CI, run **`clean verify` via the Maven CLI or Maven Wrapper** with agreed-upon JDK, profiles, and settings. If the IDE is green while Maven is red, inspect **the failing phase, classpath, resource filtering, generated sources, test reports, packaging, and Maven runner JDK**. If Maven is green while the IDE is red, run Sync Maven Project and inspect the IDE model. **Official build proof consists of the command/goals and actual outputs**, not just a green icon.
 
-### Tài liệu chính thức
+### Official References
 
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — Maven Wrapper](https://maven.apache.org/tools/mavenwrapper.html)

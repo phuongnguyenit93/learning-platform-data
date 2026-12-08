@@ -1,63 +1,63 @@
-# Page size limits: giới hạn kích thước trang ở phía server
+# Page size limits: bounding page size on the server side
 
-## 1. Page size là một giới hạn tài nguyên, không phải gợi ý của UI
+## 1. Page size is a resource limit, not a UI hint
 
-Một giao diện chỉ cho chọn 10, 25 hoặc 50 dòng. Backend nhận `pageSize` rồi truyền thẳng vào repository. Người gọi gửi một giá trị rất lớn, hoặc một giá trị đặc biệt mà lớp truy vấn diễn giải thành không giới hạn, khiến ứng dụng đọc và serialize lượng dữ liệu ngoài dự kiến.
+A UI only lets users select 10, 25, or 50 rows. The backend receives `pageSize` and passes it straight to the repository. A caller sends a huge value, or a sentinel value that the query layer interprets as unbounded, causing the application to read and serialize an unexpected volume of data.
 
-Trong hệ thống nhiều tenant, một truy vấn như vậy có thể làm chậm những người dùng khác. Nếu điều kiện scope sai, nó còn khuếch đại tốc độ lấy dữ liệu ngoài quyền.
+In multi-tenant systems, such a query can slow down other users. If scope conditions are wrong, it also amplifies the rate of exfiltrating unauthorized data.
 
-**Page size limits** là các giới hạn mà server áp dụng cho số đối tượng gốc được trả trong một trang, cùng quy tắc diễn giải đầu vào và ngân sách xử lý liên quan.
+**Page size limits** are the bounds the server enforces on the number of root objects returned in a single page, along with input interpretation rules and associated processing budgets.
 
-Giới hạn cần được giữ khi gọi trực tiếp API, dùng cursor cũ, thay account, đi qua cache hoặc bỏ qua hoàn toàn giao diện.
+Limits must hold when calling the API directly, reusing old cursors, switching accounts, going through caches, or bypassing the UI completely.
 
-Trong bảo vệ logic nghiệp vụ, page size giúp giới hạn một phần tác động của mỗi request. Nó không thay authorization, tenant isolation, giới hạn tần suất hay quy tắc truy vấn dữ liệu nhạy cảm.
+In business logic protection, page size helps limit part of the impact of each request. It does not replace authorization, tenant isolation, rate limiting, or sensitive data query rules.
 
-## 2. Giới hạn số item bảo vệ được gì?
+## 2. What does limiting item count protect?
 
-| Vấn đề | Page size có giúp không? | Điều vẫn cần riêng |
-|---|---|---|
-| Đọc/serialize quá nhiều đối tượng trong một trang | Có, nếu giới hạn được đẩy xuống đường đọc thực tế | Giới hạn byte, quan hệ lồng nhau và bộ nhớ |
-| Truy vấn sai tenant hoặc owner | Chỉ giảm lượng mỗi lần, không sửa lỗi quyền | Scope và authorization đúng |
-| Gọi nhiều trang hoặc nhiều request đồng thời | Không tự ngăn | Quota, rate limit và kiểm soát đồng thời phù hợp |
-| Sort, tìm kiếm hoặc count đắt | Không bảo đảm chi phí thấp | Kế hoạch truy vấn, chỉ mục, ngân sách thời gian/chi phí |
-| Một item có dữ liệu rất lớn | Không đủ | Projection gọn, ngân sách response và tài nguyên phụ |
-| Client thử sửa limit/cursor | Có nếu mọi đường đều áp chính sách hiện hành | Parser, contract và kiểm tra ngữ cảnh |
+| Issue | Does page size help? | What is still needed separately |
+| --- | --- | --- |
+| Reading/serializing too many objects in one page | Yes, if the limit is pushed down to the actual read path | Byte limits, nested relations, and memory bounds |
+| Querying wrong tenant or owner | Only reduces volume per call, does not fix permission bugs | Proper scope and authorization |
+| Calling many pages or concurrent requests | Does not prevent on its own | Quotas, rate limits, and appropriate concurrency control |
+| Expensive sort, search, or count | Does not guarantee low cost | Query plans, indexes, time/cost budgets |
+| Single item with huge payload | Not enough | Lean projections, response and auxiliary resource budgets |
+| Client tries modifying limit/cursor | Yes if every path enforces current policy | Parser, contract, and context checks |
 
-### 2.1. Trang nhỏ không làm dữ liệu trở thành được phép xem
+### 2.1. A small page does not make data permitted to view
 
-Một API trả 1 hồ sơ của tenant khác vẫn vi phạm isolation. Không dùng `maxPageSize = 1` như cách bù cho predicate quyền bị thiếu.
+An API returning 1 record of another tenant still violates isolation. Do not use `maxPageSize = 1` as a substitute for a missing permission predicate.
 
-Ngược lại, một người được phép xem nhiều hồ sơ vẫn có thể gây quá tải bằng cách đọc chúng không kiểm soát. Quyền đọc và ngân sách sử dụng tài nguyên cần cùng tồn tại.
+Conversely, a user permitted to view many records can still cause overload by reading them unconstrained. Read permissions and resource usage budgets must coexist.
 
-### 2.2. LIMIT không đồng nghĩa chỉ xử lý đúng số dòng đó
+### 2.2. LIMIT does not mean processing only that exact number of rows
 
-Cơ sở dữ liệu có thể cần quét, join hoặc sắp xếp nhiều dữ liệu trước khi tạo ra một trang nhỏ. Một truy vấn count có thể đọc phạm vi lớn dù trang chỉ chứa 25 item.
+The database may need to scan, join, or sort large amounts of data before producing a small page. A count query may scan a broad range even though the page contains only 25 items.
 
-Không cam kết chi phí luôn tỉ lệ với page size nếu chưa xét query plan, dữ liệu và chính sách lọc thực tế.
+Do not promise cost is always proportional to page size without checking query plans, data, and actual filter policies.
 
-## 3. Viết hợp đồng min, default, max và đơn vị
+## 3. Writing the min, default, max, and unit contract
 
-### 3.1. Một hợp đồng minh họa
+### 3.1. An illustrative contract
 
-Giả sử một endpoint danh sách chọn:
+Suppose a list endpoint chooses:
 
 ```text
-Tên tham số: pageSize
-Vị trí: query string, tối đa một lần xuất hiện
-Kiểu biểu diễn: chữ số ASCII thập phân, không dấu và không số 0 đầu
-Giá trị nhỏ nhất: 1
-Mặc định khi vắng tham số: 25
-Giá trị lớn nhất: 100
-Vượt giới hạn hoặc sai biểu diễn: từ chối request
+Parameter name: pageSize
+Location: query string, at most one occurrence
+Representation: ASCII decimal digits, unsigned, no leading zeros
+Minimum value: 1
+Default when absent: 25
+Maximum value: 100
+Out of bounds or invalid representation: reject request
 ```
 
-Đây là các giá trị minh họa cho bài học. Giới hạn thật cần dựa trên kích thước dữ liệu, chi phí truy vấn, mức đồng thời và yêu cầu của endpoint, không chỉ sao chép một số phổ biến.
+These are illustrative values for the lesson. Real limits must be based on data size, query cost, concurrency, and endpoint requirements, rather than merely copying a common number.
 
-“100 item” ở đây nghĩa là 100 đối tượng gốc. Nếu có các collection con, phải có ngân sách riêng cho tổng dữ liệu mở rộng.
+"100 items" here means 100 root objects. If child collections exist, there must be a separate budget for total expanded data.
 
-### 3.2. Chỉ dùng mặc định khi thực sự vắng mặt
+### 3.2. Use default only when truly absent
 
-Phân biệt:
+Distinguish:
 
 ```http
 GET /expense-requests
@@ -66,65 +66,65 @@ GET /expense-requests?pageSize=0
 GET /expense-requests?pageSize=-1
 ```
 
-Trong hợp đồng trên, request đầu dùng mặc định. Các request còn lại không hợp lệ; không tự biến chúng thành một chế độ unlimited hoặc che lỗi parse bằng giá trị mặc định.
+In the contract above, the first request uses the default. The remaining requests are invalid; do not silently turn them into an unlimited mode or mask parse errors with the default value.
 
-Không dùng một số như `0`, `-1` hay chuỗi `all` làm cách bỏ giới hạn trên endpoint thường nếu đó không phải một khả năng riêng được cấp quyền và quản lý tài nguyên.
+Do not use numbers like `0`, `-1`, or the string `all` to bypass limits on a normal endpoint unless that is a distinct, authorized, and resource-managed capability.
 
-### 3.3. Reject và clamp là hai lựa chọn khác nhau
+### 3.3. Reject and clamp are two different choices
 
-Một API có thể từ chối `pageSize` vượt max, hoặc hạ xuống max theo hợp đồng. Cả hai cần nhất quán; mẫu của bài chọn từ chối.
+An API may reject a `pageSize` exceeding max, or clamp it down to max per contract. Both must be consistent; the lesson's sample chooses reject.
 
-Nếu clamp, response nên cho client biết kích thước hiệu lực, và cursor/next link phải tính từ dữ liệu thực trả. Không để client tăng offset theo 10.000 trong khi server chỉ trả 100 mà không biết đã bị hạ giới hạn.
+If clamping, the response should inform the client of the effective size, and cursors/next links must compute from the data actually returned. Do not let the client advance offset by 10,000 while the server only returned 100 without knowing it was capped.
 
-Clamp không phải lý do parse một chuỗi số vô hạn hoặc để tràn kiểu trước khi áp giới hạn. Kiểm tra kích thước và dạng biểu diễn vẫn cần đi trước phép chuyển đổi.
+Clamping is not an excuse to parse an infinite digit string or allow type overflow before applying the bound. Size and representation checks still need to precede conversion.
 
-### 3.4. Max theo actor hoặc loại truy vấn phải lấy từ server
+### 3.4. Max per actor or query type must come from the server
 
-Nếu mỗi gói dịch vụ hay loại projection có cap khác nhau, server xác định cap từ policy/ngữ cảnh đáng tin. Không nhận `isAdmin`, `plan = enterprise` hoặc một max tùy ý trong body/query để mở rộng limit.
+If different service tiers or projection types have different caps, the server resolves the cap from trusted policy/context. Do not accept `isAdmin`, `plan = enterprise`, or an arbitrary max in body/query to raise the limit.
 
-Một quyền quản trị đọc dữ liệu cũng không mặc định đồng nghĩa được dùng tài nguyên không giới hạn.
+Administrative permission to read data also does not by default mean unlimited resource consumption.
 
-## 4. Parser phải chặn các biểu diễn gây hiểu khác nhau
+## 4. Parsers must block representations that invite divergent interpretation
 
-### 4.1. Không ép kiểu quá dễ dãi
+### 4.1. Do not coerce permissively
 
-Theo hợp đồng minh họa, các giá trị sau không được chấp nhận:
+Per the illustrative contract, the following values are unacceptable:
 
 ```text
 0, -1, +10, 10.5, 1e3, NaN, Infinity
-chuỗi rỗng, khoảng trắng, số có 0 đầu, chữ số ngoài tập được công bố
-chuỗi số quá dài hoặc vượt miền số nguyên
+empty string, whitespace, numbers with leading zeros, digits outside the published set
+overly long numeric strings or integer overflow
 ```
 
-Một parser tổng quát có thể hiểu được một số biểu diễn trong danh sách, nhưng endpoint không cần hỗ trợ chúng chỉ vì thư viện có khả năng đọc.
+A general-purpose parser might understand several items in that list, but the endpoint does not need to support them just because a library can parse them.
 
-Không chuyển qua số thực rồi làm tròn/cắt phần lẻ thành page size. Không để tràn số biến một giá trị lớn thành số âm hoặc một giá trị mặc định đặc biệt.
+Do not convert via floating-point and round/truncate fractional parts into page size. Do not let integer overflow turn a large value into a negative number or a special default.
 
-### 4.2. Tham số lặp phải có một nghĩa rõ
+### 4.2. Duplicate parameters must have one clear meaning
 
 ```http
 GET /expense-requests?pageSize=10&pageSize=1000000
 ```
 
-Nếu middleware đọc giá trị đầu còn repository dùng giá trị cuối, kiểm tra ở lớp ngoài không bảo vệ được truy vấn.
+If middleware reads the first value while the repository uses the last, outer-layer validation does not protect the query.
 
-Mẫu chọn từ chối tham số lặp, kể cả khi hai giá trị giống nhau. Nếu framework hỗ trợ alias như `limit`, cần một nguồn canonical rõ và cách xử lý mâu thuẫn. Không để một tham số phụ đi vòng qua validator chính.
+The sample chooses rejecting duplicate parameters, even when both values are identical. If the framework supports aliases like `limit`, establish one clear canonical source and conflict handling. Do not let a secondary parameter bypass the main validator.
 
-### 4.3. Decode và chuẩn hóa thống nhất
+### 4.3. Decode and normalize uniformly
 
-Adapter HTTP cần giữ được khác biệt vắng mặt/rỗng và mọi lần xuất hiện của tham số. Không chỉ lấy một giá trị từ multi-map rồi quên rằng còn giá trị khác.
+The HTTP adapter must preserve the distinction between absent and empty, as well as all occurrences of the parameter. Do not just take one value from a multi-map and forget other values exist.
 
-Dữ liệu đã được HTTP stack decode theo hợp đồng không nên được một lớp phía sau diễn giải lại theo quy tắc khác. Kiểm tra và giá trị thực thi phải áp lên cùng một biểu diễn.
+Data decoded by the HTTP stack per contract should not be re-interpreted by a downstream layer using different rules. Validation and enforcement must apply to the exact same representation.
 
-### 4.4. Kiểm tra trước khi phát sinh công việc đắt
+### 4.4. Validate before incurring expensive work
 
-Giới hạn độ dài, số tham số và dạng số có thể được kiểm tra sớm. Với cap theo actor, cần xác thực/ngữ cảnh phù hợp trước khi chọn cap đó.
+Length limits, parameter counts, and numeric formats can be checked early. For actor-specific caps, perform appropriate authentication/context resolution before selecting that cap.
 
-Không thực hiện truy vấn lớn rồi mới kiểm tra rằng client yêu cầu quá nhiều. Một response lỗi sau khi đã tiêu tốn tài nguyên không đạt mục tiêu giới hạn xử lý.
+Do not execute a large query and only afterward check that the client requested too much. An error response after already consuming resources fails the goal of bounding processing.
 
-## 5. Minh họa Java cho giá trị page size đã kiểm tra
+## 5. Java illustration for a validated page size value
 
-Ví dụ dành cho hợp đồng cố định min 1, default 25, max 100. Các exception là kiểu của ứng dụng.
+Example for a fixed contract of min 1, default 25, max 100. Exceptions are application types.
 
 ```java
 record PageSize(int value) {
@@ -167,44 +167,44 @@ record PageSize(int value) {
 }
 ```
 
-Các điểm cần hiểu:
+Key points to understand:
 
-- Adapter phải truyền được toàn bộ danh sách giá trị và không chuyển `pageSize=` thành “tham số vắng”.
-- Giới hạn 3 ký tự phù hợp riêng với max 100 và grammar mẫu. Nếu thay cap/grammar, phải cập nhật nhất quán, không sao chép hằng số một cách độc lập.
-- Sau kiểm tra độ dài và chữ số, parse không đi qua một chuỗi số có thể tràn `int`.
-- Canonical constructor vẫn kiểm tra miền giá trị, nên code nội bộ không tạo `new PageSize(-1)` để vượt đường HTTP.
-- `fetchLimitWithLookahead` hỗ trợ đọc thêm một dòng để biết có trang sau; số trả cho client vẫn tối đa `value`.
+- The adapter must pass the complete list of values and not turn `pageSize=` into an "absent parameter".
+- The 3-character limit specifically fits max 100 and the sample grammar. If changing cap/grammar, update consistently rather than copying constants independently.
+- After length and digit checks, parsing never runs on a numeric string that can overflow `int`.
+- The canonical constructor still checks the value domain, so internal code cannot do `new PageSize(-1)` to bypass the HTTP path.
+- `fetchLimitWithLookahead` supports reading one extra row to determine whether there is a next page; the count returned to the client remains at most `value`.
 
-Value object không tự kiểm tra quyền đọc hay chi phí truy vấn. Nó làm cho giới hạn số lượng trở thành một hợp đồng rõ ở lớp ứng dụng/repository.
+A value object does not check read permissions or query cost by itself. It makes the quantity limit an explicit contract at the application/repository boundary.
 
-## 6. Đẩy giới hạn xuống đường đọc thực tế
+## 6. Push limits down to the actual read path
 
-### 6.1. Không đọc toàn bộ rồi cắt trong bộ nhớ
+### 6.1. Do not read everything and slice in memory
 
-Mẫu sau không bảo vệ tài nguyên ở tầng dữ liệu:
+The following pattern does not protect resources at the data layer:
 
 ```text
 repository.findAll(...)
-→ tải toàn bộ entity và quan hệ
+→ load all entities and relationships
 → stream.limit(pageSize)
-→ trả response nhỏ
+→ return small response
 ```
 
-Client chỉ thấy một trang nhỏ nhưng server có thể đã dùng lượng lớn DB I/O, bộ nhớ và thời gian serialize trung gian.
+The client only sees a small page, yet the server may have spent massive DB I/O, memory, and intermediate serialization time.
 
-Repository cần nhận giá trị đã được giới hạn và áp dụng giới hạn trong truy vấn/cơ chế đọc tương ứng, trước khi materialize dữ liệu ngoài ngân sách.
+The repository must receive the bounded value and apply the limit inside the corresponding query/read mechanism before materializing out-of-budget data.
 
-### 6.2. Scope phải đứng trước phép chọn trang
+### 6.2. Scope must precede page selection
 
-Nếu lọc owner/tenant sau khi đọc trang toàn cục, kết quả có thể thiếu, metadata có thể lộ và server có thể phải quét nhiều trang để tìm đủ item được phép xem.
+If filtering owner/tenant after reading a global page, results may be incomplete, metadata may leak, and the server may have to scan many pages to find enough viewable items.
 
-Ưu tiên đưa phạm vi đọc vào tập dữ liệu đầu vào của pagination. Nếu một policy không thể đẩy hoàn toàn xuống nguồn, cần ngân sách cho số candidate được xét và cơ chế continuation đúng, không lặp vô hạn đến khi đủ page size.
+Prefer placing the read scope into the input dataset of pagination. If a policy cannot be pushed completely to the source, budget the number of candidates inspected and use proper continuation, never looping indefinitely to fill the page size.
 
-Không được bỏ authorization để lấp đầy một trang.
+Authorization must never be dropped to fill out a page.
 
-### 6.3. Ví dụ truy vấn owner-only có keyset
+### 6.3. Example owner-only query with keyset
 
-Ví dụ này giả định policy chỉ cho đọc hồ sơ thuộc membership đã xác minh:
+This example assumes a policy allowing reads only for records belonging to the verified membership:
 
 ```sql
 SELECT id, state, created_at, amount, currency
@@ -220,182 +220,182 @@ ORDER BY created_at DESC, id DESC
 LIMIT :bounded_fetch_limit;
 ```
 
-Cú pháp và kế hoạch thực thi cụ thể cần phù hợp cơ sở dữ liệu. Tenant/membership lấy từ nguồn đã xác minh, cursor được kiểm tra, và `bounded_fetch_limit` không phải số thô client gửi.
+Specific syntax and execution plans must fit the database. Tenant/membership come from verified sources, the cursor is validated, and `bounded_fetch_limit` is not a raw client-sent number.
 
-Nếu có chia sẻ/phạm vi phòng ban, predicate phải biểu diễn policy đó đầy đủ. Tên biến `authorized` không tự tạo kiểm tra quyền.
+If sharing or department scope exists, the predicate must express that policy in full. Variable names containing `authorized` do not automatically create a permission check.
 
-### 6.4. Lookahead có giới hạn
+### 6.4. Bounded lookahead
 
-Có thể lấy `pageSize + 1` dòng trong tập đã được phép để tính `hasNext`, rồi chỉ trả tối đa page size. Với mẫu max 100, số dòng gốc cho lookahead tối đa là 101.
+You can fetch `pageSize + 1` rows within the permitted set to compute `hasNext`, then return at most page size. With the sample max of 100, the maximum root rows for lookahead is 101.
 
-Không kết luận có trang sau chỉ vì tồn tại một dòng ngoài phạm vi quyền. Không tính `hasNext`, count hoặc tổng từ tập toàn cục rồi chỉ lọc item trong response.
+Do not conclude there is a next page merely because a row outside the permission scope exists. Do not compute `hasNext`, count, or totals from the global set and only filter items in the response.
 
-## 7. Giới hạn byte, quan hệ lồng nhau và query count
+## 7. Byte limits, nested relationships, and query counts
 
-### 7.1. Một item có thể rất lớn
+### 7.1. One item can be very large
 
-100 hồ sơ chỉ có ID/trạng thái khác với 100 hồ sơ chứa chứng từ nhúng, lịch sử và văn bản dài. Page size không giới hạn được byte nếu mỗi item không có giới hạn phù hợp.
+100 records containing only ID/status differ from 100 records embedding attachments, history, and long text. Page size cannot bound bytes if individual items lack appropriate limits.
 
-Có thể dùng summary projection, tham chiếu tải tài liệu riêng theo quyền, giới hạn field dài và ngân sách response. Không trả BLOB lớn trong mọi item chỉ vì số item đã nhỏ.
+Use summary projections, references to download documents separately under permission checks, long-field limits, and response budgets. Do not return large BLOBs in every item just because the item count is already small.
 
-### 7.2. Collection con làm tăng dữ liệu theo nhiều chiều
+### 7.2. Child collections expand data across multiple dimensions
 
-Nếu 100 parent mỗi parent mở rộng 100 child, tổng dữ liệu lớn hơn nhiều 100 item gốc. Cần giới hạn child size, độ sâu và tổng số node/byte theo hợp đồng.
+If 100 parents each expand 100 children, total data far exceeds 100 root items. Bound child size, depth, and total node/byte count per contract.
 
-Một tham số `include` hoặc `expand` cũng cần allowlist và quyền field. Không cho client chọn đồ thị bất kỳ mà vẫn áp cùng cap như view gọn.
+An `include` or `expand` parameter also needs an allowlist and field permissions. Do not let clients select an arbitrary graph while keeping the same cap as a compact view.
 
-### 7.3. Tránh N+1 không đồng nghĩa bỏ giới hạn
+### 7.3. Avoiding N+1 does not mean dropping bounds
 
-Batch-fetch hoặc join có thể giảm số query nhưng cũng có thể làm tăng số hàng trung gian. Cần đo hành vi thực tế và giữ giới hạn theo đối tượng gốc cùng ngân sách quan hệ.
+Batch-fetching or joins can reduce query counts but can also increase intermediate row counts. Measure real behavior and maintain limits per root object along with relationship budgets.
 
-Không tự khẳng định `LIMIT 100` trên một join luôn cho đúng 100 parent hoặc giới hạn mọi dữ liệu con. Ý nghĩa phụ thuộc truy vấn và cách dựng kết quả.
+Do not blindly assert that `LIMIT 100` on a join always yields exactly 100 parents or bounds all child data. Its meaning depends on the query and how results are assembled.
 
-### 7.4. Nếu response chạm ngân sách byte
+### 7.4. If a response hits the byte budget
 
-Chọn hành vi rõ: dùng view gọn hơn, trả lỗi phù hợp hoặc trả trang ngắn hơn với continuation chính xác nếu contract cho phép.
+Choose clear behavior: use a leaner view, return an appropriate error, or return a shorter page with an accurate continuation if the contract permits.
 
-Không cắt JSON giữa chừng. Nếu dừng sớm, cursor phải tiến theo item thực đã trả, không theo toàn bộ candidate đã nạp mà client chưa thấy.
+Never truncate JSON mid-stream. If stopping early, the cursor must advance according to items actually returned, not across all loaded candidates the client never saw.
 
-Nếu một item không thể vừa ngân sách, không được tạo vòng lặp trang rỗng với cursor không tiến triển. Cần một outcome xử lý được theo hợp đồng.
+If a single item cannot fit the budget, do not create an infinite empty-page loop with a non-advancing cursor. A contract-defined handling outcome is required.
 
-## 8. Offset, count và sort có ngân sách riêng
+## 8. Offset, count, and sort have separate budgets
 
-### 8.1. Page nhỏ vẫn có thể có offset rất lớn
+### 8.1. Small pages can still have huge offsets
 
-Một request size 10 nhưng page number cực lớn có thể gây scan/skip đắt hoặc làm tràn phép tính offset nếu dùng kiểu không đủ lớn.
+A request of size 10 with a gigantic page number can cause expensive scans/skips or overflow offset arithmetic if an insufficiently wide type is used.
 
-Kiểm tra miền page/offset, dùng phép tính có phát hiện tràn và giới hạn cửa sổ phân trang phù hợp. Không để một số âm sau tràn trở thành hành vi unlimited hoặc bỏ qua điều kiện.
+Check page/offset ranges, use overflow-detecting arithmetic, and bound the pagination window appropriately. Do not let a negative number after overflow turn into unlimited behavior or skip conditions.
 
-Keyset/cursor có thể phù hợp cho đọc sâu, nhưng hiệu quả vẫn phụ thuộc chỉ mục, sort và predicate quyền. Nó không tự bảo đảm truy vấn rẻ trong mọi trường hợp.
+Keyset/cursor can suit deep reads, though efficiency still depends on indexes, sorts, and permission predicates. It does not guarantee a cheap query in all cases.
 
-### 8.2. Total count không bị giới hạn bởi page size
+### 8.2. Total count is not bounded by page size
 
-`includeTotal=true` có thể yêu cầu một phép đếm toàn phạm vi. Cần quyết định có hỗ trợ không, tần suất/chi phí nào cho phép và count là chính xác hay ước lượng.
+`includeTotal=true` may trigger a full-scope count. Decide whether to support it, what frequency/cost is allowed, and whether count is exact or estimated.
 
-Nếu ước lượng, ghi rõ semantics. Nếu tính count, áp cùng scope quyền trước khi đếm. Không trả tổng của cả tenant khi người gọi chỉ được xem phần của mình.
+If estimated, state the semantics clearly. If computing count, apply the exact same permission scope before counting. Do not return the whole tenant's total when the caller is only allowed to view their own portion.
 
-### 8.3. Sort và filter ảnh hưởng chi phí
+### 8.3. Sorts and filters affect cost
 
-Allowlist field sort và bộ lọc được hỗ trợ. Một sort trên field không phù hợp dữ liệu/chỉ mục có thể đắt dù chỉ trả vài dòng.
+Allowlist supported sort fields and filters. A sort on a field poorly suited to data/indexes can be expensive even when returning only a few rows.
 
-Không chèn trực tiếp tên field hoặc biểu thức query client gửi vào truy vấn. Cần ánh xạ sang lựa chọn được server hỗ trợ và kiểm tra giới hạn của range, search và điều kiện lồng nhau.
+Do not inject client-sent field names or query expressions directly into queries. Map to server-supported options and validate bounds on ranges, searches, and nested conditions.
 
-### 8.4. Ngân sách thời gian và kết nối
+### 8.4. Time and connection budgets
 
-Cần kiểm soát thời gian truy vấn, số request đồng thời và vòng đời tài nguyên đọc theo kiến trúc. Client chậm hoặc đã ngắt không nên làm giữ tài nguyên không giới hạn.
+Control query duration, concurrent requests, and read resource lifecycles per architecture. Slow or disconnected clients must not hold resources indefinitely.
 
-Không coi streaming là cách bỏ mọi cap. Một stream lớn vẫn tiêu thụ kết nối, băng thông, CPU và có thể kéo dài thời gian truy cập dữ liệu nhạy cảm.
+Do not treat streaming as a way to bypass all caps. A large stream still consumes connections, bandwidth, CPU, and can prolong access to sensitive data.
 
-## 9. Cursor, cache và giới hạn thay đổi theo ngữ cảnh
+## 9. Cursors, caches, and context-dependent limits
 
-### 9.1. Cursor không được quyền ghi đè cap hiện hành
+### 9.1. A cursor must not override the current cap
 
-Một cursor có thể chứa page size hoặc tham số đọc từ trước. Dù cursor có chữ ký, nó không tự cho phép giữ cap cũ sau khi policy hiện hành đã giảm.
+A cursor may contain a prior page size or read parameters. Even if signed, a cursor does not by itself grant permission to keep an old cap after current policy has lowered it.
 
-Mỗi request cần áp giới hạn được phép dùng hiện tại theo hợp đồng. Nếu cursor ràng buộc size, thay đổi size phải được xử lý như mismatch. Nếu cursor chỉ ràng buộc vị trí, có thể cho đổi size nhưng vẫn áp min/max mới.
+Each request must apply the currently permitted bounds per contract. If the cursor binds size, a size change must be handled as a mismatch. If the cursor only binds position, changing size may be permitted while still enforcing the new min/max.
 
-Chọn rõ một cách; không để query param bị chặn ở controller nhưng `cursor.limit` đi thẳng xuống repository.
+Choose one approach clearly; do not block the query param in the controller while letting `cursor.limit` pass straight to the repository.
 
-### 9.2. Cursor cũng không phải credential
+### 9.2. A cursor is also not a credential
 
-Xác minh tenant, chủ thể/scope, filter, sort và các ràng buộc cần thiết của cursor theo thiết kế. Vẫn kiểm tra quyền đọc cho trang tiếp theo.
+Verify tenant, subject/scope, filters, sort, and necessary cursor bindings per design. Still check read permissions for the next page.
 
-Người dùng mất membership hoặc quyền đối tượng không được dùng cursor cũ để khôi phục phạm vi đã mất. Page size hợp lệ không làm cursor sai ngữ cảnh trở nên hợp lệ.
+Users who lose membership or object permissions must not use an old cursor to restore lost scope. A valid page size does not make an out-of-context cursor valid.
 
-### 9.3. Next link dùng giá trị server đã chấp nhận
+### 9.3. Next links use the server-accepted value
 
-Nếu dùng clamp hoặc trả trang ngắn do ngân sách, response cần thể hiện size hiệu lực và continuation phù hợp. Không lắp next link từ một limit thô chưa kiểm tra.
+If clamping or returning a shorter page due to budget, the response must reflect the effective size and proper continuation. Do not assemble the next link from an unvalidated raw limit.
 
-Vị trí trang sau phải dựa vào item đã trả theo thứ tự xác định. Dùng tiebreaker ổn định khi cần để tránh vòng lặp hoặc bỏ sót do sort không rõ thứ tự.
+Next-page position must rely on returned items in deterministic order. Use a stable tie-breaker when needed to prevent loops or skips from ambiguous ordering.
 
-### 9.4. Cache không được trả trang vượt quyền/cap của ngữ cảnh mới
+### 9.4. Caches must not serve pages exceeding new context permissions or caps
 
-Cache cần scope phù hợp tenant, actor/quyền đọc, filter, sort, cursor và size hiệu lực theo contract. Một entry được tạo dưới cap lớn không được dùng để trả quá cap hiện hành cho người khác.
+Caches need scoping appropriate to tenant, actor/read permissions, filters, sort, cursor, and effective size per contract. An entry created under a larger cap must not be used to return more than the current cap to another user.
 
-Kiểm tra điều kiện cache và quyền trước khi trả dữ liệu. Xóa một key hoặc giữ TTL ngắn không tự bảo đảm thu hồi tức thời; cần độ mới phù hợp nguồn quyền và policy.
+Verify cache conditions and permissions before returning data. Deleting one key or keeping a short TTL does not automatically guarantee instant revocation; freshness must match permission sources and policy.
 
-## 10. Giới hạn tần suất, export và hành vi lỗi
+## 10. Rate limits, exports, and error behavior
 
-### 10.1. Một trăm trang nhỏ vẫn có thể là tải lớn
+### 10.1. A hundred small pages can still be heavy load
 
-Page size chỉ giới hạn từng request. Cần quota/rate limit, kiểm soát mức đồng thời hoặc ngân sách chi phí theo actor/tenant khi hệ thống yêu cầu.
+Page size only limits individual requests. Apply quotas/rate limits, concurrency controls, or cost budgets per actor/tenant when the system requires them.
 
-Không chỉ dựa vào IP trong mọi môi trường vì nhiều người có thể dùng chung mạng và một chủ thể có thể dùng nhiều địa chỉ. Chọn chiều kiểm soát phù hợp, giữ tính công bằng giữa tenant.
+Do not rely solely on IP across all environments since many users can share a network and a single principal can use multiple addresses. Choose appropriate control dimensions and maintain fairness across tenants.
 
-### 10.2. Export không phải `pageSize=all`
+### 10.2. Exports are not `pageSize=all`
 
-Nếu cần xuất dữ liệu lớn, có thể thiết kế một job riêng với quyền, phạm vi, quota, chunk và thời hạn artifact rõ ràng. Job vẫn phải bảo vệ dữ liệu và tài nguyên.
+If bulk data export is needed, design a dedicated job with clear permissions, scope, quotas, chunks, and artifact expiration. Jobs must still protect data and resources.
 
-Không mở một cờ query bí mật để bypass cap cho mọi request có nhãn admin. Công cụ vận hành hoặc service nội bộ cũng cần thẩm quyền và ngân sách cụ thể.
+Do not open a secret query flag to bypass caps for every request labeled admin. Operational tools or internal services also need specific authority and budgets.
 
-### 10.3. Lỗi limit không được kích hoạt fallback không giới hạn
+### 10.3. Limit failures must not trigger unbounded fallbacks
 
-Nếu cấu hình cap động hoặc một nguồn bắt buộc lỗi, không dùng `Integer.MAX_VALUE`, bỏ `LIMIT` hoặc chuyển sang `findAll` để giữ request thành công.
+If dynamic cap config or a required source fails, do not use `Integer.MAX_VALUE`, drop `LIMIT`, or switch to `findAll` to keep the request succeeding.
 
-Có thể dùng một mức hạn chế đã được policy cho phép và còn đủ căn cứ, hoặc trả lỗi dịch vụ phù hợp. Thiếu authorization không được bù bằng việc chỉ chọn một page size nhỏ.
+Use a policy-permitted fallback cap that remains well-founded, or return an appropriate service error. Missing authorization must never be compensated by simply picking a small page size.
 
-### 10.4. Response lỗi và quan sát
+### 10.4. Error responses and observability
 
-Sai biểu diễn/vượt giới hạn trong mẫu có thể trả `400` với mã ổn định. Không cần trả stack trace hoặc thông tin query plan nội bộ.
+Invalid representations or out-of-bounds values in the sample can return `400` with a stable code. Never return stack traces or internal query plan details.
 
-Theo dõi requested/effective size trong phạm vi hợp lệ, lý do từ chối, chi phí truy vấn, byte response và tenant/actor đã xác minh khi cần. Giới hạn độ dài giá trị được log, không lưu nguyên chuỗi số khổng lồ hay payload nhạy cảm.
+Track requested/effective size within valid bounds, rejection reasons, query cost, response bytes, and verified tenant/actor as needed. Bound logged value lengths; never store giant numeric strings or sensitive payloads verbatim.
 
-Hit rate hoặc số request bị chặn không tự chứng minh hệ thống được bảo vệ. Cần biết truy vấn hợp lệ ở cap tối đa có chi phí và tác động thế nào.
+Hit rates or blocked request counts do not by themselves prove the system is protected. Understand the cost and impact of valid queries running at the maximum cap.
 
-## 11. Kiểm thử page size limits
+## 11. Testing page size limits
 
-| Tình huống | Kỳ vọng theo hợp đồng mẫu |
-|---|---|
-| Không có tham số | Dùng 25, không unlimited |
-| Giá trị 1 và 100 | Được chấp nhận; tối đa số item gốc tương ứng |
-| Giá trị 101 hoặc lớn hơn max | Bị từ chối trước truy vấn nghiệp vụ đắt không cần thiết |
-| Rỗng, 0, âm, có dấu hoặc khoảng trắng | Không biến thành mặc định/unlimited |
-| Phần lẻ, số mũ, không hữu hạn hoặc chữ số ngoài grammar | Không ép kiểu dễ dãi |
-| Chuỗi số quá dài hoặc vượt kiểu | Không tràn số, không parse tốn tài nguyên ngoài giới hạn |
-| Tham số pageSize lặp, kể cả cùng giá trị | Bị xử lý đúng contract lặp, không first/last-wins ngoài ý muốn |
-| Alias hoặc nguồn limit phụ | Không đi vòng qua cap canonical |
-| Khởi tạo PageSize trực tiếp ngoài HTTP | Constructor vẫn chặn giá trị không hợp lệ |
-| Repository được gọi ở max | Áp limit thực tế; lookahead chỉ trong ngân sách đã định |
-| Lọc quyền và count/hasNext | Không lộ phạm vi ngoài quyền hoặc bỏ lọc để đủ trang |
-| Một item hoặc collection con rất lớn | Ngân sách byte/depth/child được giữ |
-| Size nhỏ nhưng offset/sort/count đắt | Có giới hạn bổ sung theo thiết kế |
-| Cursor chứa limit cũ lớn hơn cap hiện hành | Không ghi đè cap mới hoặc policy được phép dùng |
-| Cache được tạo ở actor/cap khác | Không trả sai scope hoặc quá size hiệu lực |
-| Nhiều request song song ở max | Tuân thủ quota/đồng thời và mức tài nguyên đã kiểm chứng |
-| Lỗi cấu hình/nguồn dữ liệu | Không fallback truy vấn toàn bộ |
-| Trang hợp lệ dưới cap | Trả dữ liệu và continuation đúng, không chặn quá mức |
+| Scenario | Expectation per sample contract |
+| --- | --- |
+| Missing parameter | Uses 25, not unlimited |
+| Values 1 and 100 | Accepted; up to corresponding number of root items |
+| Value 101 or above max | Rejected before unnecessary expensive business queries |
+| Empty, 0, negative, signed, or whitespace | Does not turn into default/unlimited |
+| Fractional, scientific notation, non-finite, or non-grammar digits | Not permissively coerced |
+| Overly long numeric string or out of type range | No overflow, no unbounded parsing cost |
+| Duplicate pageSize parameter, even identical values | Handled per duplicate contract, no unintended first/last-wins |
+| Aliases or secondary limit sources | Does not bypass canonical cap |
+| Direct PageSize instantiation outside HTTP | Constructor still rejects invalid values |
+| Repository called at max | Enforces actual limit; lookahead strictly within defined budget |
+| Permission filtering and count/hasNext | Does not leak out-of-scope range or drop filters to fill page |
+| Huge single item or child collection | Byte/depth/child budgets preserved |
+| Small size but expensive offset/sort/count | Additional limits enforced per design |
+| Cursor containing old limit higher than current cap | Does not override new cap or permitted policy |
+| Cache populated under different actor/cap | Does not return wrong scope or exceed effective size |
+| Many parallel requests at max | Enforces quotas/concurrency and verified resource levels |
+| Configuration/data source error | Does not fall back to full query |
+| Valid page under cap | Returns data and continuation properly, without over-blocking |
 
-### 11.1. Kiểm tra lượng đọc và lượng trả
+### 11.1. Check read volume as well as returned volume
 
-Không chỉ assert `items.size() <= 100`. Kiểm tra query/repository không tải toàn bộ rồi cắt, và không phát sinh graph dữ liệu ngoài ngân sách.
+Do not assert only `items.size() <= 100`. Verify the query/repository does not load everything and slice, and does not materialize an out-of-budget data graph.
 
-Lookahead hợp lệ có thể đọc thêm một dòng. Test phải theo thiết kế thật, không gắn số max trả cho client thành giới hạn tuyệt đối của mọi hàng trung gian mà không xét ý nghĩa.
+Valid lookahead may read one extra row. Tests must match the actual design rather than treating max returned items to the client as an absolute ceiling on every intermediate row without considering meaning.
 
-### 11.2. Kiểm thử ranh giới HTTP thật
+### 11.2. Test real HTTP boundaries
 
-Gửi tham số lặp, rỗng và các dạng biểu diễn qua HTTP stack thực tế. Unit test một hàm nhận `int` không chứng minh parser không chọn nhầm giá trị hoặc đã giữ phân biệt vắng/rỗng.
+Send duplicate, empty, and varied representations through the actual HTTP stack. Unit testing a method taking `int` does not prove the parser didn't pick the wrong value or preserved the absent/empty distinction.
 
-Với scope, fixture cần có nhiều owner/tenant để phát hiện pagination hoặc count chạy trước lọc. Với cursor/cache, thử đổi account hoặc policy giữa các trang.
+For scope, fixtures need multiple owners/tenants to detect pagination or counts running before filtering. For cursor/cache, try switching accounts or policies between pages.
 
-### 11.3. Đánh giá chi phí bằng dữ liệu đại diện
+### 11.3. Evaluate cost with representative data
 
-Kiểm tra truy vấn ở cap tối đa với dữ liệu, quan hệ và mức đồng thời phù hợp. Xem plan/chỉ mục và các nguồn chi phí như count, sort, expand, serialization.
+Test queries at the maximum cap with realistic data, relationships, and concurrency. Inspect plans/indexes and cost sources like count, sort, expand, and serialization.
 
-Không coi một lần chạy nhanh trên bảng nhỏ là bằng chứng cap luôn an toàn. Chọn giới hạn từ ngân sách đo được và tiếp tục quan sát khi dữ liệu hoặc view thay đổi.
+Do not treat a fast run on a small table as proof a cap is always safe. Choose bounds from measured budgets and keep monitoring as data or views evolve.
 
-## 12. Tự rà soát thiết kế
+## 12. Design self-review
 
-Trước khi công bố một endpoint phân trang, hãy trả lời:
+Before publishing a paginated endpoint, answer:
 
-1. Min, default, max, đơn vị và hành vi reject/clamp có rõ không?
-2. Vắng mặt, rỗng, âm, quá lớn, tràn số và tham số lặp được xử lý thế nào?
-3. Có nguồn phụ như cursor, alias hoặc cờ admin vượt qua validator không?
-4. Giới hạn được áp trước materialization hay chỉ cắt response trong bộ nhớ?
-5. Scope quyền có đi trước pagination, count và hasNext không?
-6. Byte, child collection, độ sâu và query count có ngân sách phù hợp không?
-7. Offset, sort, search và total count có thể làm request nhỏ trở nên đắt không?
-8. Cursor/cache có tái áp cap và quyền phù hợp ở mỗi ngữ cảnh không?
-9. Request lặp, song song hoặc export có hàng rào tài nguyên riêng không?
-10. Test có chứng minh cả lượng đọc thực tế và dữ liệu người gọi được phép nhận không?
+1. Are min, default, max, unit, and reject/clamp behavior explicit?
+2. How are absent, empty, negative, oversized, overflow, and duplicate parameters handled?
+3. Can secondary sources like cursors, aliases, or admin flags bypass the validator?
+4. Is the limit applied before materialization rather than just slicing the response in memory?
+5. Does permission scope precede pagination, count, and hasNext?
+6. Do bytes, child collections, depth, and query count have appropriate budgets?
+7. Can offset, sort, search, or total count make small requests expensive?
+8. Do cursors/caches re-apply appropriate caps and permissions in every context?
+9. Do repeated requests, parallel requests, or exports have dedicated resource guardrails?
+10. Do tests prove both actual read volume and what data the caller is permitted to receive?
 
-Page size limit chỉ có giá trị khi server giữ nó xuyên suốt từ parser tới truy vấn và response. Nó cần đi cùng phạm vi quyền, ngân sách dữ liệu và kiểm soát chi phí để một trang hợp lệ không trở thành đường đọc vượt quyền hoặc sử dụng tài nguyên ngoài dự kiến.
+A page size limit is only valuable when the server enforces it consistently from parser to query and response. It must work alongside permission scopes, data budgets, and cost controls so a valid page never becomes an unauthorized read path or an unexpected resource drain.

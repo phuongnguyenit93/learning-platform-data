@@ -1,14 +1,14 @@
-# ES|QL, pipeline xử lý và các lệnh nguồn-lọc-tổng hợp
+# ES|QL, Processing Pipelines, and Source-Filter-Aggregate Commands
 
-Elasticsearch Query Language (ES|QL) là ngôn ngữ truy vấn dạng pipeline của Elasticsearch. Truy vấn bắt đầu bằng lệnh nguồn để lấy dữ liệu, sau đó nối các lệnh xử lý bằng ký tự pipe (|). Mỗi lệnh nhận bảng kết quả từ bước trước rồi lọc hàng, tạo cột, đổi tên, làm giàu hoặc tổng hợp dữ liệu. Kết quả cuối cùng là một bảng phù hợp cho điều tra, báo cáo và trực quan hóa.
+Elasticsearch Query Language (ES|QL) is Elasticsearch's pipeline-based query language. A query starts with a source command to retrieve data, then chains processing commands using the pipe character (`|`). Each command receives the result table from the previous step and filters rows, computes columns, renames fields, enriches, or aggregates data. The final output is a table suited for investigation, reporting, and visualization.
 
-ES|QL hữu ích khi cần phân tích log, metric, event hoặc dữ liệu nghiệp vụ mà không phải tải toàn bộ document về ứng dụng để xử lý. Bài học này tập trung vào ba nhóm lệnh nền tảng: **nguồn dữ liệu** với FROM và ROW, **lọc và biến đổi** với WHERE, EVAL, KEEP, DROP, RENAME, và **tổng hợp** với STATS cùng các hàm COUNT, SUM, AVG, PERCENTILE. Các lệnh xử lý chuỗi, làm giàu, join và giới hạn kết quả được giới thiệu để hoàn thiện pipeline thực tế.
+ES|QL is useful when you need to analyze logs, metrics, events, or business data without downloading all documents to an application for processing. This lesson focuses on three foundational command groups: **data sources** with `FROM` and `ROW`, **filtering and transformation** with `WHERE`, `EVAL`, `KEEP`, `DROP`, `RENAME`, and **aggregation** with `STATS` alongside `COUNT`, `SUM`, `AVG`, and `PERCENTILE`. String parsing, enrichment, join, and result-limiting commands are introduced to complete practical pipelines.
 
-ES|QL xuất hiện ở Elasticsearch 8.11 dưới dạng Technical Preview và đạt Generally Available (GA) từ 8.14. Ngôn ngữ, command và function tiếp tục được bổ sung qua các phiên bản. Khi triển khai trên cluster cụ thể, hãy dùng tài liệu đúng phiên bản thay vì mặc định mọi lệnh trong tài liệu current đều có sẵn trên cluster cũ.
+ES|QL debuted in Elasticsearch 8.11 as a Technical Preview and reached Generally Available (GA) status in 8.14. The language, commands, and functions continue to expand across releases. When deploying to a specific cluster, consult the documentation for that exact version rather than assuming every command in current docs is available on older clusters.
 
-## 1. ES|QL hoạt động theo mô hình pipeline
+## 1. How ES|QL Works as a Pipeline
 
-Một truy vấn có cấu trúc:
+A query has the structure:
 
 ~~~text
 query-directive
@@ -17,12 +17,12 @@ source-command
 | processing-command-2
 ~~~
 
-- **Query directive** là phần tùy chọn, dùng để đặt thiết lập cho truy vấn, ví dụ múi giờ.
-- **Source command** bắt buộc phải có và tạo bảng đầu vào.
-- **Processing command** nhận bảng hiện tại, rồi thay đổi hàng, cột hoặc giá trị.
-- **Pipe** chuyển kết quả của lệnh trước sang lệnh sau.
+- **Query directive** is optional, used to configure query settings such as time zone.
+- **Source command** is required and produces the input table.
+- **Processing command** takes the current table and modifies rows, columns, or values.
+- **Pipe** passes the output of the preceding command to the next command.
 
-Ví dụ:
+Example:
 
 ~~~esql
 FROM sample_data
@@ -32,40 +32,40 @@ FROM sample_data
 | LIMIT 20
 ~~~
 
-Truy vấn lấy document từ index, giữ những hàng có response từ 500 trở lên, chọn bốn cột cần thiết, sắp xếp mới nhất trước rồi trả tối đa 20 hàng.
+The query fetches documents from the index, keeps rows with `response` 500 or higher, selects four needed columns, sorts newest first, and returns at most 20 rows.
 
-Thứ tự lệnh thể hiện ý nghĩa logic. LIMIT trước STATS làm phép tổng hợp chỉ nhìn thấy những hàng đã bị giới hạn; LIMIT sau STATS chỉ giới hạn số nhóm được trả về. Elasticsearch có optimizer để đẩy một số phép lọc hoặc phép chiếu xuống gần nguồn dữ liệu hơn, nhưng không nên dựa vào optimizer để thay đổi ý nghĩa pipeline.
+Command order expresses logical meaning. `LIMIT` before `STATS` causes the aggregation to see only the limited rows; `LIMIT` after `STATS` only limits the number of returned groups. Elasticsearch has an optimizer that pushes certain filters or projections closer to the data source, but you should not rely on the optimizer to change pipeline semantics.
 
-## 2. Chuẩn bị dữ liệu thực hành
+## 2. Preparing Practice Data
 
-Các ví dụ dùng tập log có cấu trúc gần với Elastic Common Schema (ECS). Giả sử index pattern là logs-* và có các trường:
+The examples use a log dataset structured close to Elastic Common Schema (ECS). Assume the index pattern is `logs-*` with the following fields:
 
-| Trường | Kiểu mapping minh họa | Ý nghĩa |
+| Field | Illustrative Mapping Type | Meaning |
 |---|---|---|
-| @timestamp | date | Thời điểm phát sinh event |
-| service.name | keyword | Tên service |
-| event.dataset | keyword | Nhóm dữ liệu |
-| event.duration | long | Thời lượng xử lý, nanosecond theo ECS |
+| @timestamp | date | Timestamp when the event occurred |
+| service.name | keyword | Service name |
+| event.dataset | keyword | Data group |
+| event.duration | long | Processing duration, nanoseconds per ECS |
 | http.response.status_code | integer | HTTP status code |
-| client.ip | ip | Địa chỉ IP phía client |
-| user.name | keyword | Tài khoản người dùng |
-| message | text | Nội dung log đã được phân tích |
+| client.ip | ip | Client IP address |
+| user.name | keyword | User account |
+| message | text | Analyzed log content |
 
-Khi truy vấn nhiều index, cùng một field nên có cùng kiểu mapping ở tất cả index. Nếu một field có kiểu khác nhau giữa các index, cần chuyển kiểu tường minh trước khi sử dụng. ES|QL cũng cần cấu hình _source phù hợp; index tắt hoàn toàn _source không thuộc cấu hình được ES|QL hỗ trợ.
+When querying multiple indices, the same field should share the same mapping type across all indices. If a field has different types across indices, cast it explicitly before use. ES|QL also requires an appropriate `_source` configuration; indices with `_source` completely disabled are not supported by ES|QL.
 
-## 3. Source command: chọn dữ liệu đầu vào
+## 3. Source Commands: Selecting Input Data
 
-### 3.1. FROM: đọc index, data stream, alias hoặc view
+### 3.1. FROM: Reading Indices, Data Streams, Aliases, or Views
 
-FROM là lệnh nguồn thường dùng nhất. Nó nhận tên index, data stream, alias hoặc view; có thể dùng wildcard và date math. Mỗi hàng trong bảng kết quả tương ứng với một document, mỗi cột tương ứng với một field.
+`FROM` is the most common source command. It accepts index names, data streams, aliases, or views; wildcards and date math are supported. Each row in the resulting table corresponds to a document, and each column corresponds to a field.
 
 ~~~esql
 FROM logs-*
 ~~~
 
-Truy vấn đọc các index khớp với pattern logs-*. Nếu hệ thống chia log theo ngày, pattern có thể khớp nhiều index như logs-2026.11.28 và logs-2026.11.29.
+The query reads indices matching the `logs-*` pattern. If the system partitions logs daily, the pattern can match multiple indices such as `logs-2026.11.28` and `logs-2026.11.29`.
 
-Có thể lấy metadata field được hỗ trợ:
+Supported metadata fields can also be retrieved:
 
 ~~~esql
 FROM logs-* METADATA _id, _index
@@ -73,36 +73,36 @@ FROM logs-* METADATA _id, _index
 | LIMIT 10
 ~~~
 
-METADATA cho phép lấy thông tin như _id hoặc _index. Chỉ yêu cầu metadata thực sự cần dùng vì mỗi cột bổ sung làm tăng lượng dữ liệu cần truyền và hiển thị.
+`METADATA` lets you retrieve fields such as `_id` or `_index`. Request only metadata you genuinely need because each extra column increases the amount of data transferred and displayed.
 
-FROM cũng có thể đọc nhiều nguồn hoặc dùng subquery để xử lý riêng từng nguồn trước khi hợp nhất kết quả. Đây là chủ đề nâng cao; với pipeline cơ bản, nên bắt đầu bằng một index pattern rõ ràng.
+`FROM` can also read multiple sources or use subqueries to process each source separately before combining results. That is an advanced topic; for basic pipelines, start with a clear index pattern.
 
-### 3.2. ROW: tạo bảng nhỏ từ giá trị
+### 3.2. ROW: Creating a Small Table from Values
 
-ROW tạo một hàng với các cột được khai báo trực tiếp. Lệnh này hữu ích khi thử biểu thức, kiểm tra hàm hoặc tái tạo tình huống mà chưa cần index.
+`ROW` creates a single row with inline-declared columns. This command is useful for testing expressions, checking functions, or reproducing scenarios without needing an index.
 
 ~~~esql
 ROW service = "checkout", status = 503, duration_ms = 812.5
 ~~~
 
-Có thể tạo nhiều giá trị trong một cột:
+You can create multiple values in a column:
 
 ~~~esql
 ROW service = "checkout", tags = ["prod", "payments", "critical"]
 | MV_EXPAND tags
 ~~~
 
-ROW không đọc document từ Elasticsearch; nó tạo dữ liệu đầu vào ngay trong truy vấn.
+`ROW` does not read documents from Elasticsearch; it generates input data directly within the query.
 
-### 3.3. Những source command khác
+### 3.3. Other Source Commands
 
-Ngoài FROM và ROW, ES|QL còn có các source command chuyên biệt như SHOW, TS và PROMQL. SHOW dùng để xem một số thông tin hệ thống; TS và PROMQL phục vụ truy vấn dữ liệu time-series theo semantics riêng. Khi làm việc với index log hoặc document thông thường, FROM là điểm bắt đầu phù hợp nhất.
+Besides `FROM` and `ROW`, ES|QL offers specialized source commands such as `SHOW`, `TS`, and `PROMQL`. `SHOW` inspects certain system information; `TS` and `PROMQL` query time-series data with specialized semantics. When working with standard log or document indices, `FROM` is the most suitable starting point.
 
-## 4. WHERE: lọc hàng theo điều kiện
+## 4. WHERE: Filtering Rows by Condition
 
-WHERE chỉ giữ những hàng mà biểu thức điều kiện trả về TRUE. Hàng có kết quả FALSE hoặc NULL đều bị loại.
+`WHERE` keeps only rows for which the condition expression evaluates to `TRUE`. Rows evaluating to `FALSE` or `NULL` are discarded.
 
-### 4.1. Lọc theo giá trị
+### 4.1. Filtering by Value
 
 ~~~esql
 FROM logs-*
@@ -110,7 +110,7 @@ FROM logs-*
   AND http.response.status_code >= 500
 ~~~
 
-Có thể kết hợp AND, OR, NOT, so sánh số, so sánh chuỗi, toán tử IN và các biểu thức hàm.
+You can combine `AND`, `OR`, `NOT`, numeric comparisons, string comparisons, the `IN` operator, and function expressions.
 
 ~~~esql
 FROM logs-*
@@ -120,7 +120,7 @@ FROM logs-*
 | LIMIT 100
 ~~~
 
-### 4.2. Lọc theo thời gian
+### 4.2. Filtering by Time
 
 ~~~esql
 FROM logs-*
@@ -131,11 +131,11 @@ FROM logs-*
 | LIMIT 100
 ~~~
 
-NOW() trả về thời điểm hiện tại. Có thể kết hợp với các time span như seconds, minutes, hours hoặc days để tạo khoảng thời gian tương đối. Nếu báo cáo dùng múi giờ nghiệp vụ, hãy xác định timezone thay vì giả định mọi giá trị hiển thị đều là giờ địa phương.
+`NOW()` returns the current timestamp. It can be combined with time spans such as `seconds`, `minutes`, `hours`, or `days` to build relative time windows. If reports use a business time zone, specify the time zone explicitly rather than assuming displayed values are in local time.
 
-### 4.3. Tìm kiếm toàn văn bằng MATCH
+### 4.3. Full-Text Search with MATCH
 
-WHERE có thể dùng MATCH để tìm nội dung trên field text:
+`WHERE` can use `MATCH` to search content in `text` fields:
 
 ~~~esql
 FROM logs-*
@@ -146,13 +146,13 @@ FROM logs-*
 | LIMIT 50
 ~~~
 
-MATCH thực hiện full-text match tương tự match query trong Query DSL. Với tìm kiếm cụm từ, có thể dùng MATCH_PHRASE. LIKE phù hợp với pattern matching đơn giản, nhưng không thay thế full-text search: LIKE so khớp pattern trên giá trị và có semantics khác analyzer.
+`MATCH` performs full-text matching similar to a `match` query in Query DSL. For phrase search, you can use `MATCH_PHRASE`. `LIKE` is suited for simple pattern matching, but does not replace full-text search: `LIKE` matches patterns on raw values and has different semantics from an analyzer.
 
-Đối với tìm kiếm trên field đã được index, MATCH và một số full-text function cần nằm trong WHERE ngay sau FROM hoặc đủ gần để optimizer đẩy xuống phần truy vấn index. Nếu đặt STATS hoặc một lệnh làm thay đổi bảng trước đó, full-text search trên field indexed có thể không còn hợp lệ. Hãy lọc full-text sớm trong pipeline.
+For searches on indexed fields, `MATCH` and certain full-text functions must be placed in a `WHERE` immediately after `FROM` or close enough that the optimizer can push them down to the index query phase. Placing `STATS` or a table-altering command before it may render full-text search on indexed fields invalid. Place full-text filters early in the pipeline.
 
-### 4.4. NULL và điều kiện loại trừ
+### 4.4. NULL and Exclusion Conditions
 
-ES|QL dùng logic ba giá trị: TRUE, FALSE và NULL. NULL có thể xuất hiện khi document thiếu field, field có giá trị null hoặc field không được map trong một số index.
+ES|QL uses three-valued logic: `TRUE`, `FALSE`, and `NULL`. `NULL` can appear when a document lacks a field, a field has a `null` value, or a field is unmapped in some indices.
 
 ~~~esql
 FROM logs-*
@@ -161,14 +161,14 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Điều kiện WHERE user.name != "anonymous" cũng loại hàng có user.name là NULL. Nếu muốn giữ cả hàng thiếu user.name, cần viết rõ:
+The condition `WHERE user.name != "anonymous"` also excludes rows where `user.name` is `NULL`. If you want to keep rows missing `user.name`, write it explicitly:
 
 ~~~esql
 FROM logs-*
 | WHERE user.name != "anonymous" OR user.name IS NULL
 ~~~
 
-Dùng IS NULL và IS NOT NULL để kiểm tra giá trị thiếu. Có thể dùng COALESCE để thay NULL bằng giá trị mặc định:
+Use `IS NULL` and `IS NOT NULL` to check for missing values. You can use `COALESCE` to replace `NULL` with a default value:
 
 ~~~esql
 FROM logs-*
@@ -177,9 +177,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-## 5. EVAL: tạo và biến đổi cột
+## 5. EVAL: Creating and Transforming Columns
 
-EVAL thêm một hoặc nhiều cột được tính từ literal, field, toán tử hoặc function. Đây là lệnh chính để chuẩn hóa dữ liệu ngay trong truy vấn.
+`EVAL` adds one or more columns computed from literals, fields, operators, or functions. This is the primary command for normalizing data directly inside a query.
 
 ~~~esql
 FROM logs-*
@@ -188,9 +188,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-event.duration theo ECS được tính bằng nanosecond; chia cho một triệu để chuyển sang millisecond. Dùng số thực 1000000.0 để phép chia cho kết quả có phần thập phân.
+Per ECS, `event.duration` is recorded in nanoseconds; dividing by one million converts it to milliseconds. Using the floating-point literal `1000000.0` ensures the division preserves fractional precision.
 
-Có thể tạo nhiều cột trong một lệnh:
+Multiple columns can be created in a single command:
 
 ~~~esql
 FROM logs-*
@@ -201,11 +201,11 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Các biểu thức trong cùng lệnh EVAL có thể tham chiếu cột được định nghĩa ở phía trước trong lệnh đó. Nếu tên cột mới trùng với cột đang có, cột cũ bị thay thế. Hãy chọn tên rõ nghĩa để tránh vô tình ghi đè field gốc.
+Expressions within the same `EVAL` command can reference columns defined earlier in that command. If a new column name matches an existing column, the old column is replaced. Choose clear names to avoid accidentally overwriting source fields.
 
-### 5.1. Chuyển kiểu dữ liệu
+### 5.1. Type Casting
 
-Dùng cast hoặc các hàm chuyển kiểu để chuẩn hóa dữ liệu:
+Use casts or type-conversion functions to normalize data:
 
 ~~~esql
 ROW raw_status = "503", raw_duration = "812.5"
@@ -214,27 +214,27 @@ ROW raw_status = "503", raw_duration = "812.5"
 | KEEP status_code, duration_ms
 ~~~
 
-Có thể dùng toán tử cast ::TYPE khi kiểu đích đã rõ:
+You can use the `::TYPE` cast operator when the target type is known:
 
 ~~~esql
 ROW raw_status = "503"
 | EVAL status_code = raw_status::INTEGER
 ~~~
 
-Chuyển kiểu có thể thất bại nếu dữ liệu không đúng định dạng. Khi đọc dữ liệu không đồng nhất, cần kiểm tra NULL hoặc warning và xử lý bằng hàm chuyển đổi phù hợp.
+Type conversion can fail if the data is malformed. When reading heterogeneous data, check for `NULL` or warnings and handle them with appropriate conversion functions.
 
-## 6. KEEP, DROP và RENAME: định hình bảng kết quả
+## 6. KEEP, DROP, and RENAME: Shaping the Result Table
 
-### 6.1. KEEP: chỉ giữ các cột cần thiết
+### 6.1. KEEP: Retaining Only Needed Columns
 
 ~~~esql
 FROM logs-*
 | KEEP @timestamp, service.name, http.response.status_code, message
 ~~~
 
-KEEP kiểm soát cột đầu ra và thứ tự cột. Có thể dùng wildcard để chọn nhóm field, nhưng trong báo cáo hoặc API công khai nên ưu tiên danh sách field rõ ràng.
+`KEEP` controls output columns and their order. Wildcards can select groups of fields, but in reports or public APIs, prefer an explicit field list.
 
-### 6.2. DROP: loại bỏ cột
+### 6.2. DROP: Removing Columns
 
 ~~~esql
 FROM logs-*
@@ -242,9 +242,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-DROP hữu ích khi nguồn có nhiều field nhưng một số field không cần cho các bước sau. Nếu wildcard không khớp field nào, truy vấn có thể báo lỗi tùy cấu hình unmapped_fields.
+`DROP` is useful when a source has many fields but some are unnecessary for subsequent steps. If a wildcard matches no fields, the query may error depending on the `unmapped_fields` configuration.
 
-### 6.3. RENAME: đổi tên cột
+### 6.3. RENAME: Renaming Columns
 
 ~~~esql
 FROM logs-*
@@ -254,11 +254,11 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Đổi tên giúp bảng dễ đọc hơn, nhất là khi dữ liệu nguồn dùng tên field lồng theo ECS. Nếu tên mới đã tồn tại, cột đích có thể bị thay thế; hãy tránh đặt tên trùng ngoài ý muốn.
+Renaming makes tables easier to read, especially when source data uses nested ECS field names. If the new name already exists, the target column may be overwritten; avoid unintentional name collisions.
 
-## 7. SORT và LIMIT: sắp xếp và giới hạn kết quả
+## 7. SORT and LIMIT: Ordering and Limiting Results
 
-SORT sắp xếp hàng theo một hoặc nhiều biểu thức:
+`SORT` orders rows by one or more expressions:
 
 ~~~esql
 FROM logs-*
@@ -266,9 +266,9 @@ FROM logs-*
 | LIMIT 100
 ~~~
 
-Mặc định, NULL được xem là lớn hơn các giá trị khác: khi sort tăng dần, NULL ở cuối; khi sort giảm dần, NULL ở đầu. Có thể chỉ định NULLS FIRST hoặc NULLS LAST.
+By default, `NULL` is considered greater than other values: in ascending sort, `NULL` appears last; in descending sort, `NULL` appears first. You can specify `NULLS FIRST` or `NULLS LAST`.
 
-LIMIT giới hạn số hàng đầu ra:
+`LIMIT` bounds the number of output rows:
 
 ~~~esql
 FROM logs-*
@@ -277,15 +277,15 @@ FROM logs-*
 | LIMIT 10
 ~~~
 
-Đây là mẫu tìm 10 request lỗi có duration lớn nhất. SORT phải đứng trước LIMIT nếu mục tiêu là lấy top 10 theo tiêu chí đó. Đặt LIMIT trước SORT sẽ chỉ sắp xếp một tập con đã bị giới hạn và có thể cho kết quả khác.
+This pattern finds the 10 error requests with the highest duration. `SORT` must precede `LIMIT` if the goal is to get the top 10 by that criterion. Placing `LIMIT` before `SORT` will sort only an already-truncated subset and may produce different results.
 
-Trong cấu hình mặc định hiện hành, ES|QL trả tối đa 1.000 hàng nếu không có LIMIT rõ ràng. LIMIT có thể nâng số hàng lên đến 10.000 theo giới hạn mặc định; cluster setting có thể thay đổi các ngưỡng này. Đây là giới hạn số hàng trả về, không phải giới hạn số document được xử lý. Một truy vấn STATS vẫn có thể đọc và tổng hợp toàn bộ tập dữ liệu rồi mới trả các nhóm kết quả.
+Under current default settings, ES|QL returns up to 1,000 rows without an explicit `LIMIT`. `LIMIT` can raise the returned row count up to 10,000 by default; cluster settings can adjust these thresholds. This is a limit on returned rows, not on processed documents. A `STATS` query can still read and aggregate the entire dataset before returning the grouped results.
 
-## 8. STATS: tổng hợp dữ liệu
+## 8. STATS: Aggregating Data
 
-STATS là lệnh cốt lõi để biến bảng document thành bảng thống kê. Nó có thể tính nhiều aggregate trong một lần chạy và tùy chọn nhóm theo một hoặc nhiều biểu thức BY.
+`STATS` is the core command for turning a document table into a summary table. It can compute multiple aggregates in a single pass and optionally group by one or more `BY` expressions.
 
-### 8.1. Tổng hợp toàn bộ tập dữ liệu
+### 8.1. Aggregating the Entire Dataset
 
 ~~~esql
 FROM logs-*
@@ -295,9 +295,9 @@ FROM logs-*
         max_duration = MAX(event.duration)
 ~~~
 
-Không có BY, STATS trả một hàng chứa các giá trị tổng hợp trên toàn bộ dữ liệu đầu vào. COUNT(*) đếm số hàng; COUNT(field) đếm số giá trị có mặt của field. SUM cộng giá trị số; AVG tính trung bình; MIN và MAX lấy giá trị nhỏ nhất/lớn nhất.
+Without `BY`, `STATS` returns a single row containing aggregates over all input data. `COUNT(*)` counts rows; `COUNT(field)` counts present values of the field. `SUM` totals numeric values; `AVG` computes the mean; `MIN` and `MAX` return the minimum/maximum values.
 
-### 8.2. Nhóm bằng BY
+### 8.2. Grouping with BY
 
 ~~~esql
 FROM logs-*
@@ -309,9 +309,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Mỗi service.name tạo một nhóm. Kết quả có một hàng cho mỗi service và các aggregate tương ứng. Các field không nằm trong biểu thức nhóm hoặc aggregate sẽ không còn trong bảng sau STATS.
+Each `service.name` forms a group. The result has one row per service with its corresponding aggregates. Fields not included in the grouping expressions or aggregates are no longer in the table after `STATS`.
 
-Có thể nhóm theo nhiều field:
+You can group by multiple fields:
 
 ~~~esql
 FROM logs-*
@@ -320,11 +320,11 @@ FROM logs-*
 | SORT service.name, http.response.status_code
 ~~~
 
-Nhóm theo nhiều field làm số nhóm tăng theo số tổ hợp giá trị. Với field cardinality cao, số nhóm lớn có thể tiêu thụ nhiều bộ nhớ và thời gian xử lý.
+Grouping by multiple fields increases group count according to the number of value combinations. With high-cardinality fields, large numbers of groups can consume significant memory and processing time.
 
-### 8.3. Aggregate có điều kiện
+### 8.3. Conditional Aggregates
 
-STATS cho phép đặt WHERE riêng cho từng aggregate. Điều này hữu ích khi cần nhiều chỉ số từ cùng một tập dữ liệu:
+`STATS` lets you attach a separate `WHERE` to each aggregate. This is useful when multiple metrics are needed from the same dataset:
 
 ~~~esql
 FROM logs-*
@@ -337,32 +337,32 @@ FROM logs-*
 | SORT server_error_rate DESC
 ~~~
 
-WHERE nằm trước STATS lọc hàng đầu vào cho tất cả aggregate và quyết định những nhóm nào còn xuất hiện. WHERE gắn với một aggregate chỉ lọc các hàng dùng cho aggregate đó; nó không lọc các aggregate khác và không loại nhóm khỏi kết quả. Hai cách này có semantics khác nhau.
+A `WHERE` before `STATS` filters input rows for all aggregates and determines which groups appear. A `WHERE` attached to a single aggregate filters only the rows used for that aggregate; it does not filter other aggregates and does not exclude groups from the output. These two forms have different semantics.
 
-### 8.4. Các hàm aggregate thường dùng
+### 8.4. Commonly Used Aggregate Functions
 
-| Hàm | Ý nghĩa | Ghi chú |
+| Function | Meaning | Notes |
 |---|---|---|
-| COUNT(*) | Đếm số hàng | Phù hợp đếm document |
-| COUNT(field) | Đếm số giá trị có mặt | Bỏ qua NULL |
-| SUM(field) | Tổng giá trị số | Cần field kiểu số |
-| AVG(field) | Trung bình | Bỏ qua NULL |
-| MIN / MAX | Giá trị nhỏ nhất/lớn nhất | Hỗ trợ các kiểu phù hợp |
-| MEDIAN(field) | Trung vị | Ít nhạy với outlier hơn average |
-| PERCENTILE(field, n) | Phân vị n | Ví dụ n=95 để tính p95 |
-| COUNT_DISTINCT(field) | Số giá trị phân biệt ước lượng | Dùng thuật toán xấp xỉ, không phải count chính xác |
-| VALUES(field) | Tập giá trị duy nhất | Trả về multivalue; thứ tự không được đảm bảo |
-| TOP(field, n) | Các giá trị đứng đầu | Hữu ích cho phân tích top value |
-| STD_DEV / VARIANCE | Độ lệch chuẩn / phương sai | Đo mức phân tán |
-| WEIGHTED_AVG | Trung bình có trọng số | Cần chỉ định value và weight phù hợp |
+| COUNT(*) | Count rows | Suitable for counting documents |
+| COUNT(field) | Count present values | Ignores NULL |
+| SUM(field) | Sum of numeric values | Requires numeric field |
+| AVG(field) | Average | Ignores NULL |
+| MIN / MAX | Minimum / maximum value | Supports compatible types |
+| MEDIAN(field) | Median | Less sensitive to outliers than average |
+| PERCENTILE(field, n) | nth percentile | E.g., n=95 to compute p95 |
+| COUNT_DISTINCT(field) | Estimated distinct value count | Uses an approximate algorithm, not an exact count |
+| VALUES(field) | Set of unique values | Returns multivalue; order is not guaranteed |
+| TOP(field, n) | Top values | Useful for top-value analysis |
+| STD_DEV / VARIANCE | Standard deviation / variance | Measures dispersion |
+| WEIGHTED_AVG | Weighted average | Requires specifying appropriate value and weight |
 
-COUNT_DISTINCT là phép đếm xấp xỉ dựa trên HyperLogLog++. Nếu báo cáo yêu cầu con số chính xác theo hợp đồng nghiệp vụ, không được mặc định dùng COUNT_DISTINCT như một phép đếm tuyệt đối.
+`COUNT_DISTINCT` is an approximate count based on HyperLogLog++. If a report requires exact counts under a business SLA, do not blindly treat `COUNT_DISTINCT` as an exact count.
 
-VALUES trả về các giá trị đã khử trùng lặp nhưng không bảo đảm thứ tự. Nếu cần sắp xếp multivalue, dùng hàm multivalue thích hợp như MV_SORT.
+`VALUES` returns deduplicated values without guaranteeing order. If you need sorted multivalues, use an appropriate multivalue function such as `MV_SORT`.
 
-### 8.5. Nhóm theo khoảng thời gian hoặc bucket
+### 8.5. Grouping by Time Intervals or Buckets
 
-Có thể nhóm theo bucket thời gian để xây dựng báo cáo theo giờ hoặc ngày:
+You can group by time buckets to build hourly or daily reports:
 
 ~~~esql
 FROM logs-*
@@ -372,13 +372,13 @@ FROM logs-*
 | SORT hour
 ~~~
 
-BUCKET tạo khoảng theo kích thước đã chọn và căn theo mốc epoch. Nếu cần bucket thời gian căn theo ranh giới lịch, dùng TBUCKET. Kiểm tra thêm directive time_zone của phiên bản đang dùng khi báo cáo cần timezone nghiệp vụ. Không tự suy diễn timezone từ chuỗi timestamp; dữ liệu date thường được lưu và xử lý theo UTC.
+`BUCKET` creates intervals of the chosen size aligned to the epoch. When you need time buckets aligned to calendar boundaries, use `TBUCKET`. Also check the `time_zone` directive of your version when reports require business time zones. Do not infer time zones implicitly from timestamp strings; date data is typically stored and processed in UTC.
 
-## 9. Phân biệt WHERE trước STATS và WHERE trong STATS
+## 9. Distinguishing WHERE Before STATS vs. WHERE Inside STATS
 
-Đây là điểm dễ gây sai số báo cáo.
+This is a common source of reporting discrepancies.
 
-**Lọc trước tổng hợp:**
+**Filtering before aggregation:**
 
 ~~~esql
 FROM logs-*
@@ -386,9 +386,9 @@ FROM logs-*
 | STATS errors = COUNT(*) BY service.name
 ~~~
 
-Kết quả chỉ có những service có ít nhất một hàng lỗi 500 trở lên.
+The result includes only services that have at least one 500+ error row.
 
-**Lọc riêng aggregate:**
+**Filtering a specific aggregate:**
 
 ~~~esql
 FROM logs-*
@@ -397,15 +397,15 @@ FROM logs-*
   BY service.name
 ~~~
 
-Kết quả vẫn có các service có request thành công nhưng không có lỗi; aggregate errors của nhóm đó bằng 0. Dùng cách thứ hai khi cần tỷ lệ lỗi trên tổng request.
+The result still includes services with successful requests and zero errors; the `errors` aggregate for that group is 0. Use the second approach when you need error rates over total requests.
 
-## 10. DISSECT và GROK: tách dữ liệu từ chuỗi
+## 10. DISSECT and GROK: Extracting Data from Strings
 
-Log cũ đôi khi lưu nhiều thuộc tính trong một field message. DISSECT và GROK giúp tách chuỗi thành cột để lọc hoặc tổng hợp.
+Legacy logs sometimes pack multiple attributes into a single `message` field. `DISSECT` and `GROK` extract strings into columns for filtering or aggregation.
 
-### 10.1. DISSECT với delimiter
+### 10.1. DISSECT with Delimiters
 
-DISSECT dùng mẫu delimiter để tách chuỗi có cấu trúc ổn định:
+`DISSECT` uses delimiter patterns to split consistently structured strings:
 
 ~~~esql
 ROW message = "ERROR payment-api connection-timeout"
@@ -413,11 +413,11 @@ ROW message = "ERROR payment-api connection-timeout"
 | KEEP level, service, detail
 ~~~
 
-DISSECT phù hợp khi định dạng log có dấu phân cách rõ ràng và ổn định. Các cột được tạo thường có kiểu keyword; có thể dùng hàm chuyển kiểu nếu cần ngày, số hoặc kiểu dữ liệu khác.
+`DISSECT` fits well when log formats have clear, stable delimiters. Created columns are typically `keyword`; use type-conversion functions if dates, numbers, or other types are needed.
 
-### 10.2. GROK với pattern
+### 10.2. GROK with Patterns
 
-GROK dùng pattern dựa trên regular expression và bộ pattern có sẵn:
+`GROK` uses regular-expression-based patterns and built-in pattern libraries:
 
 ~~~esql
 ROW message = "ERROR payment-api connection-timeout"
@@ -425,17 +425,17 @@ ROW message = "ERROR payment-api connection-timeout"
 | KEEP level, service, detail
 ~~~
 
-GROK phù hợp khi chuỗi có định dạng phức tạp hơn hoặc có các thành phần tùy biến. Cần thử pattern trên mẫu dữ liệu đại diện và theo dõi warning khi chuỗi không khớp. GROK trong ES|QL có giới hạn riêng so với Grok processor trong ingest pipeline; ví dụ không hỗ trợ khai báo custom patterns tùy ý hoặc nhiều pattern dự phòng trong cùng lệnh.
+`GROK` fits when strings have more complex formats or variable components. Test patterns on representative data samples and monitor warnings when strings fail to match. `GROK` in ES|QL has specific limitations compared to the Grok processor in ingest pipelines; for instance, it does not support arbitrary custom pattern definitions or multiple fallback patterns in the same command.
 
-Nếu dữ liệu có cấu trúc ổn định và được dùng thường xuyên, nên cân nhắc parse tại ingest time để tránh lặp lại công việc phân tích chuỗi trong mọi truy vấn.
+If data has a stable structure and is queried frequently, consider parsing at ingest time to avoid repeating string parsing in every query.
 
-## 11. ENRICH và LOOKUP JOIN: bổ sung dữ liệu tham chiếu
+## 11. ENRICH and LOOKUP JOIN: Adding Reference Data
 
-Phân tích thường cần ghép log với dữ liệu chủ như service owner, tên sản phẩm, khu vực hoặc phân loại IP. ES|QL hỗ trợ hai cách phổ biến: ENRICH và LOOKUP JOIN.
+Analysis often requires joining logs with master data such as service owner, product name, region, or IP classification. ES|QL supports two common approaches: `ENRICH` and `LOOKUP JOIN`.
 
-### 11.1. ENRICH với policy
+### 11.1. ENRICH with Policies
 
-ENRICH dùng enrich policy đã được tạo và thực thi trước. Ví dụ, index service-catalog có service_id, team và tier. Tạo policy:
+`ENRICH` uses a pre-created and executed enrich policy. For example, index `service-catalog` has `service_id`, `team`, and `tier`. Create the policy:
 
 ~~~http
 PUT _enrich/policy/service-owner-policy
@@ -448,13 +448,13 @@ PUT _enrich/policy/service-owner-policy
 }
 ~~~
 
-Thực thi policy để tạo enrich index:
+Execute the policy to build the enrich index:
 
 ~~~http
 POST _enrich/policy/service-owner-policy/_execute
 ~~~
 
-Sau đó dùng trong pipeline:
+Then use it in a pipeline:
 
 ~~~esql
 FROM app_logs
@@ -463,11 +463,11 @@ FROM app_logs
 | LIMIT 100
 ~~~
 
-ENRICH phù hợp khi dữ liệu tham chiếu thay đổi không thường xuyên và có thể chấp nhận bước chuẩn bị policy. Với nhiều bản ghi khớp, dữ liệu enrich có thể được đưa vào các cột multivalue thay vì nhân số hàng theo kiểu SQL join.
+`ENRICH` is suitable when reference data changes infrequently and the policy-preparation step is acceptable. When multiple records match, enriched data can be placed into multivalue columns rather than multiplying rows like an SQL join.
 
-### 11.2. LOOKUP JOIN với lookup index
+### 11.2. LOOKUP JOIN with a Lookup Index
 
-LOOKUP JOIN dùng index được cấu hình ở chế độ lookup. Ví dụ tạo index host_inventory:
+`LOOKUP JOIN` uses an index configured in `lookup` mode. Example creating `host_inventory`:
 
 ~~~http
 PUT host_inventory
@@ -487,7 +487,7 @@ PUT host_inventory
 }
 ~~~
 
-Join dữ liệu metric với bảng tra cứu:
+Join metric data with the lookup table:
 
 ~~~esql
 FROM system_metrics
@@ -496,25 +496,25 @@ FROM system_metrics
 | LIMIT 100
 ~~~
 
-LOOKUP JOIN có hành vi gần với LEFT JOIN: hàng đầu vào vẫn được giữ nếu không tìm thấy bản ghi tương ứng, các cột bổ sung sẽ là NULL. Nếu nhiều document lookup cùng khớp một hàng, kết quả tạo một hàng cho mỗi match. Vì vậy, hãy bảo đảm khóa lookup có tính duy nhất nếu nghiệp vụ kỳ vọng mỗi event chỉ nhận một bản ghi tham chiếu.
+`LOOKUP JOIN` behaves closely to a `LEFT JOIN`: input rows are preserved if no matching record is found, with added columns set to `NULL`. If multiple lookup documents match a single row, the result produces one row per match. Therefore, ensure lookup keys are unique if business logic expects at most one reference record per event.
 
-### 11.3. Chọn ENRICH hay LOOKUP JOIN?
+### 11.3. Choosing ENRICH or LOOKUP JOIN
 
-| Tiêu chí | ENRICH | LOOKUP JOIN |
+| Criterion | ENRICH | LOOKUP JOIN |
 |---|---|---|
-| Dữ liệu tham chiếu | Thường ít thay đổi | Có thể thay đổi thường xuyên |
-| Chuẩn bị | Cần tạo và execute enrich policy | Cần index ở mode lookup |
-| Kết quả nhiều match | Có thể gộp thành multivalue | Tạo nhiều hàng |
-| Join key | Theo policy đã định nghĩa | Có thể dùng một hoặc nhiều điều kiện được hỗ trợ |
-| Phù hợp | Enrichment lặp lại với tập tham chiếu ổn định | Tra cứu linh hoạt gần với SQL join |
+| Reference data | Typically changes infrequently | Can change frequently |
+| Preparation | Must create and execute an enrich policy | Requires an index in `lookup` mode |
+| Multiple-match result | Can combine into multivalues | Produces multiple rows |
+| Join key | Follows the defined policy | Can use one or more supported conditions |
+| Best fit | Repeated enrichment against stable reference sets | Flexible lookup close to an SQL join |
 
-LOOKUP JOIN có các giới hạn theo phiên bản. Ví dụ, hỗ trợ cross-cluster lookup và một số cú pháp join được bổ sung ở các bản phát hành mới; index lookup cũng có yêu cầu về mode và cấu trúc. Hãy kiểm tra tài liệu đúng phiên bản trước khi thiết kế pipeline phụ thuộc tính năng mới.
+`LOOKUP JOIN` has version-specific limitations. For instance, cross-cluster lookup support and certain join syntaxes were added in newer releases; lookup indices also have mode and structural requirements. Check documentation for your exact version before designing pipelines that depend on new features.
 
-Trong Elastic Stack 9.0–9.1, LOOKUP JOIN giới hạn ở một match field và một index cụ thể; wildcard chưa được hỗ trợ. Hỗ trợ lookup qua Cross-Cluster Search chỉ có từ 9.2.0. Index ở mode lookup cũng có giới hạn một primary shard. Những giới hạn này có thể thay đổi ở phiên bản mới hơn.
+In Elastic Stack 9.0–9.1, `LOOKUP JOIN` is limited to a single match field and a single concrete index; wildcards are not yet supported. Lookup via Cross-Cluster Search is only available starting in 9.2.0. An index in `lookup` mode is also limited to one primary shard. These limitations may change in newer versions.
 
-## 12. MV_EXPAND: mở rộng giá trị nhiều phần tử
+## 12. MV_EXPAND: Expanding Multi-Valued Fields
 
-Một field có thể chứa nhiều giá trị. MV_EXPAND tạo một hàng cho mỗi giá trị trong cột được chỉ định, đồng thời lặp lại các cột khác.
+A field can contain multiple values. `MV_EXPAND` creates one row per value in the specified column while repeating the other columns.
 
 ~~~esql
 ROW service = "checkout", tags = ["prod", "payments", "critical"]
@@ -523,13 +523,13 @@ ROW service = "checkout", tags = ["prod", "payments", "critical"]
 | SORT tags
 ~~~
 
-Kết quả có ba hàng, tương ứng với ba tag. Lệnh này hữu ích khi muốn lọc hoặc thống kê theo từng phần tử của một field multivalue.
+The result has three rows, corresponding to the three tags. This command is useful when you want to filter or aggregate by individual elements of a multivalue field.
 
-MV_EXPAND làm thay đổi số hàng và không bảo đảm giữ thứ tự từ SORT trước đó. Nếu cần thứ tự xác định, hãy SORT lại sau MV_EXPAND. Một số function chỉ hỗ trợ single value; khi áp dụng lên field multivalue, kết quả có thể là NULL. Dùng các hàm MV_MIN, MV_MAX, MV_SUM, MV_FIRST, MV_LAST hoặc MV_SORT khi cần xử lý cả tập giá trị mà không mở rộng thành nhiều hàng.
+`MV_EXPAND` changes the row count and does not guarantee preserving the order from an earlier `SORT`. If deterministic ordering is needed, re-apply `SORT` after `MV_EXPAND`. Some functions support only single values; when applied to a multivalue field, the result can be `NULL`. Use `MV_MIN`, `MV_MAX`, `MV_SUM`, `MV_FIRST`, `MV_LAST`, or `MV_SORT` when you need to process the entire value set without expanding into multiple rows.
 
-## 13. Một pipeline hoàn chỉnh: thống kê lỗi theo service
+## 13. A Complete Pipeline: Error Statistics by Service
 
-Giả sử nhóm vận hành cần báo cáo trong 24 giờ gần nhất, gồm tổng request, số lỗi 5xx, tỷ lệ lỗi và p95 latency theo service.
+Suppose the operations team needs a report for the last 24 hours showing total requests, 5xx errors, error rate, and p95 latency by service.
 
 ~~~esql
 FROM logs-*
@@ -548,21 +548,21 @@ FROM logs-*
 | LIMIT 50
 ~~~
 
-Đọc pipeline theo từng bước:
+Reading the pipeline step by step:
 
-1. FROM chọn tất cả index log theo pattern.
-2. WHERE giới hạn document trong 24 giờ.
-3. EVAL đổi duration từ nanosecond sang millisecond.
-4. STATS tính tổng request, lỗi 5xx, p95 và average theo service.
-5. EVAL tính tỷ lệ lỗi và làm tròn các số liệu.
-6. SORT xếp service có tỷ lệ lỗi cao trước; nếu bằng nhau, service có nhiều request hơn đứng trước.
-7. LIMIT chỉ trả tối đa 50 service.
+1. `FROM` selects all log indices matching the pattern.
+2. `WHERE` restricts documents to the past 24 hours.
+3. `EVAL` converts duration from nanoseconds to milliseconds.
+4. `STATS` computes total requests, 5xx errors, p95, and average per service.
+5. `EVAL` calculates error rate and rounds the metrics.
+6. `SORT` ranks services with higher error rates first; on ties, services with more requests come first.
+7. `LIMIT` returns at most 50 services.
 
-Pipeline này minh họa một báo cáo tổng hợp. Nó không thay thế dashboard hoặc alert rule nếu cần theo dõi liên tục; trong production, cần xác định khoảng thời gian, dữ liệu trễ, timezone, xử lý NULL và ngưỡng cảnh báo theo SLA.
+This pipeline illustrates a summary report. It does not replace dashboards or alert rules when continuous monitoring is needed; in production, define time windows, late data handling, time zones, `NULL` handling, and alert thresholds per SLAs.
 
-## 14. Gọi ES|QL qua REST API
+## 14. Calling ES|QL via the REST API
 
-ES|QL có thể chạy qua endpoint POST /_query. Ví dụ truy vấn một số service lỗi:
+ES|QL can be executed through the `POST /_query` endpoint. Example querying error logs:
 
 ~~~http
 POST /_query?format=json
@@ -571,13 +571,13 @@ POST /_query?format=json
 }
 ~~~
 
-Có thể chọn format json, csv, tsv hoặc txt tùy cách ứng dụng tiêu thụ kết quả. JSON trả về metadata cột và các hàng dữ liệu; format dạng bảng thuận tiện cho xuất báo cáo hoặc kiểm tra nhanh.
+You can choose `json`, `csv`, `tsv`, or `txt` formats depending on how the application consumes results. JSON returns column metadata and data rows; tabular formats are convenient for report exports or quick inspection.
 
-Tài khoản gọi API cần index privilege read trên index, data stream, alias hoặc view được truy vấn. Cluster privilege monitor_esql chỉ phục vụ kiểm tra các truy vấn đang chạy; nó không cấp quyền thực thi query hoặc lấy kết quả async.
+The account calling the API requires the `read` index privilege on the queried index, data stream, alias, or view. The `monitor_esql` cluster privilege only allows inspecting running queries; it does not grant permission to execute queries or retrieve async results.
 
-### 14.1. Truy vấn bất đồng bộ
+### 14.1. Asynchronous Queries
 
-Với truy vấn dài hoặc dữ liệu lớn, có thể dùng async query API (được bổ sung từ Elasticsearch 8.13):
+For long queries or large datasets, you can use the async query API (added in Elasticsearch 8.13):
 
 ~~~http
 POST /_query/async
@@ -587,17 +587,17 @@ POST /_query/async
 }
 ~~~
 
-Nếu truy vấn chưa hoàn tất trong thời gian chờ, response trả query ID để client kiểm tra kết quả sau:
+If the query does not finish within the timeout, the response returns a query ID so the client can check results later:
 
 ~~~http
 GET /_query/async/<query_id>
 ~~~
 
-Khi không cần kết quả nữa, xóa async query theo API tương ứng để giải phóng tài nguyên được giữ cho truy vấn. Async API phù hợp với công việc phân tích dài, nhưng vẫn cần timeout, quyền truy cập và chính sách giới hạn tài nguyên.
+When results are no longer needed, delete the async query via the corresponding API to free resources held for it. The async API suits long analytical workloads, but still requires timeouts, access controls, and resource-limiting policies.
 
-## 15. SET directive và unmapped fields
+## 15. SET Directive and unmapped_fields
 
-SET là directive tùy chọn để điều chỉnh hành vi của một truy vấn. Ví dụ đặt timezone:
+`SET` is an optional directive to adjust the behavior of a query. Example setting time zone:
 
 ~~~esql
 SET time_zone = "Asia/Ho_Chi_Minh";
@@ -606,54 +606,54 @@ FROM logs-*
 | STATS requests = COUNT(*) BY service.name
 ~~~
 
-Thiết lập trong SET có độ ưu tiên cao hơn thiết lập trong request body và cluster default. Chỉ dùng những setting được tài liệu của phiên bản hiện tại hỗ trợ.
+Settings in `SET` take higher precedence than request-body settings and cluster defaults. Only use settings supported by your current version's documentation.
 
-Khi truy vấn nhiều index có mapping không đồng nhất, một field có thể không tồn tại trong mapping của một số index. SET unmapped_fields cho phép chọn cách xử lý:
+When querying multiple indices with inconsistent mappings, a field may not exist in the mapping of some indices. `SET unmapped_fields` lets you choose how to handle this:
 
-- DEFAULT: hành vi mặc định; field hoàn toàn không được map có thể khiến truy vấn báo lỗi.
-- NULLIFY: xem field unmapped như NULL.
-- LOAD: đọc giá trị từ _source cho field unmapped, với chi phí cao hơn so với field được map.
+- `DEFAULT`: default behavior; a completely unmapped field can cause the query to fail.
+- `NULLIFY`: treat unmapped fields as `NULL`.
+- `LOAD`: read values from `_source` for unmapped fields, at higher cost than mapped fields.
 
-Không nên dùng LOAD để che giấu mapping drift kéo dài. Hãy chuẩn hóa mapping giữa các index hoặc data stream; dùng NULLIFY/LOAD chỉ khi hiểu rõ hệ quả về kiểu dữ liệu và hiệu năng.
+Do not use `LOAD` to mask prolonged mapping drift. Standardize mappings across indices or data streams; use `NULLIFY`/`LOAD` only when you understand the type and performance consequences.
 
-## 16. Giới hạn và lỗi thường gặp
+## 16. Common Limitations and Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Unknown column hoặc unmapped field | Field không có trong mapping của index được truy vấn | Kiểm tra mapping; cân nhắc SET unmapped_fields nếu đúng nghiệp vụ |
-| Type conflict | Cùng field có kiểu khác nhau giữa các index | Cast sang một kiểu chung hoặc chuẩn hóa mapping |
-| WHERE không tìm được text như mong muốn | Dùng so sánh/LIKE thay cho full-text search | Dùng MATCH hoặc MATCH_PHRASE trên field text |
-| Full-text query báo validation error | MATCH trên field indexed đặt sau STATS hoặc pipeline-breaking command | Đưa full-text WHERE gần FROM hơn |
-| Aggregate trả NULL | Field thiếu, NULL hoặc function không hỗ trợ multivalue | Kiểm tra IS NULL, COALESCE và hàm MV_* |
-| Kết quả bị thiếu sau LIMIT | LIMIT đặt trước SORT/STATS hoặc giới hạn kết quả mặc định | Xác định đúng vị trí LIMIT và kiểm tra result truncation |
-| Query trả ít hàng hơn mong đợi | Mặc định ES|QL trả tối đa 1.000 hàng | Dùng LIMIT rõ ràng; kiểm tra max result truncation setting |
-| LOOKUP JOIN không chạy | Lookup index chưa đặt mode lookup hoặc field key không tương thích | Kiểm tra index mode, mapping và version |
-| Kết quả sau MV_EXPAND sai thứ tự | MV_EXPAND không giữ thứ tự trước đó | SORT lại sau MV_EXPAND |
-| GROK/DISSECT không tạo đủ cột | Chuỗi đầu vào khác pattern | Kiểm tra dữ liệu thực, thử pattern trên mẫu đại diện và xử lý warning |
-| Query bị từ chối quyền | User/API key thiếu read index privilege | Cấp đúng quyền tối thiểu cho index được truy vấn |
+| Unknown column or unmapped field | Field missing from the queried index's mapping | Check mapping; consider `SET unmapped_fields` if appropriate for business logic |
+| Type conflict | Same field has different types across indices | Cast to a common type or standardize mappings |
+| WHERE does not find text as expected | Used comparison/`LIKE` instead of full-text search | Use `MATCH` or `MATCH_PHRASE` on `text` fields |
+| Full-text query throws validation error | `MATCH` on indexed field placed after `STATS` or a pipeline-breaking command | Move full-text `WHERE` closer to `FROM` |
+| Aggregate returns NULL | Missing field, `NULL`, or function does not support multivalues | Check `IS NULL`, `COALESCE`, and `MV_*` functions |
+| Missing results after LIMIT | `LIMIT` placed before `SORT`/`STATS` or default result truncation | Fix `LIMIT` placement and check result truncation |
+| Query returns fewer rows than expected | Default ES|QL returns at most 1,000 rows | Use explicit `LIMIT`; check max result truncation setting |
+| LOOKUP JOIN fails to run | Lookup index not set to `lookup` mode or incompatible key field | Check index mode, mapping, and version |
+| Results after MV_EXPAND out of order | `MV_EXPAND` does not preserve earlier sort order | Re-apply `SORT` after `MV_EXPAND` |
+| GROK/DISSECT fails to extract all columns | Input string differs from pattern | Inspect real data, test pattern on representative samples, and check warnings |
+| Query rejected with permission error | User/API key lacks `read` index privilege | Grant least-privilege read access for queried indices |
 
-## 17. Tối ưu pipeline ES|QL
+## 17. Optimizing ES|QL Pipelines
 
-Một số nguyên tắc giúp truy vấn dễ đọc và giảm chi phí:
+Several principles keep queries readable and reduce cost:
 
-1. **Chọn nguồn hẹp:** dùng index pattern, alias hoặc data stream phù hợp; tránh wildcard bao phủ toàn bộ lịch sử nếu chỉ cần một khoảng thời gian.
-2. **Lọc sớm:** đưa điều kiện WHERE có thể áp dụng trên field indexed về gần FROM. Điều này giảm số hàng cần đi qua các bước tiếp theo.
-3. **Full-text search sớm:** MATCH và MATCH_PHRASE trên indexed field nên được đặt gần FROM để tận dụng inverted index.
-4. **Chỉ giữ field cần thiết:** dùng KEEP để làm rõ dữ liệu cần hiển thị và tránh chuyển các cột lớn không cần thiết.
-5. **Tính toán có mục đích:** EVAL chỉ tạo cột phục vụ lọc, nhóm hoặc báo cáo; tránh lặp lại các biểu thức nặng.
-6. **Tổng hợp trước khi xuất:** nếu chỉ cần KPI, dùng STATS thay vì trả hàng trăm nghìn document về ứng dụng.
-7. **Kiểm soát cardinality:** nhóm theo field có quá nhiều giá trị duy nhất sẽ tạo nhiều nhóm và tăng bộ nhớ.
-8. **Cẩn trọng với enrichment:** lọc dữ liệu trước ENRICH/LOOKUP JOIN khi có thể; giới hạn field được bổ sung.
-9. **Dùng LIMIT đúng vị trí:** SORT rồi LIMIT khi cần top-N; không giới hạn đầu vào trước STATS nếu mục tiêu là tổng hợp toàn bộ dữ liệu.
-10. **Đo trên workload thật:** so sánh thời gian, số hàng, memory pressure và cảnh báo query trên dữ liệu có kích thước gần production.
+1. **Choose a narrow source:** use an appropriate index pattern, alias, or data stream; avoid wildcards covering all history if only a specific time range is needed.
+2. **Filter early:** place `WHERE` conditions applicable to indexed fields close to `FROM`. This reduces the number of rows passing through subsequent steps.
+3. **Full-text search early:** place `MATCH` and `MATCH_PHRASE` on indexed fields close to `FROM` to leverage the inverted index.
+4. **Keep only needed fields:** use `KEEP` to make displayed data clear and avoid transferring large unnecessary columns.
+5. **Compute purposefully:** use `EVAL` only to create columns needed for filtering, grouping, or reporting; avoid repeating heavy expressions.
+6. **Aggregate before exporting:** if only KPIs are needed, use `STATS` instead of returning hundreds of thousands of documents to the application.
+7. **Control cardinality:** grouping by fields with too many unique values creates many groups and increases memory consumption.
+8. **Be cautious with enrichment:** filter data before `ENRICH`/`LOOKUP JOIN` whenever possible; limit enriched fields.
+9. **Place LIMIT properly:** put `SORT` then `LIMIT` for top-N; do not limit input before `STATS` if the goal is aggregating the entire dataset.
+10. **Measure on realistic workloads:** compare latency, row counts, memory pressure, and query warnings on data sized close to production.
 
-Giới hạn số hàng trả về không đồng nghĩa giới hạn số document được quét. Ví dụ FROM logs-* | STATS COUNT(*) vẫn có thể xử lý toàn bộ document phù hợp rồi trả một hàng. Tối ưu cần tập trung vào nguồn, filter, cardinality, kiểu dữ liệu và các phép biến đổi, không chỉ giảm LIMIT.
+Limiting returned rows does not mean limiting scanned documents. For example, `FROM logs-* | STATS COUNT(*)` can still process every matching document before returning one row. Optimization must focus on source, filters, cardinality, data types, and transformations—not just lowering `LIMIT`.
 
-## 18. Lộ trình thực hành
+## 18. Practice Roadmap
 
-Thực hiện các bài tập sau trên môi trường thử nghiệm có dữ liệu log:
+Complete the following exercises in a test environment containing log data:
 
-**Bài 1 — Đọc nguồn và chọn cột**
+**Exercise 1 — Reading a source and selecting columns**
 
 ~~~esql
 FROM logs-*
@@ -662,9 +662,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Yêu cầu: xác định index nào được truy vấn và giải thích mỗi hàng trong kết quả đại diện cho điều gì.
+Task: identify which indices are queried and explain what each row in the result represents.
 
-**Bài 2 — Lọc event lỗi**
+**Exercise 2 — Filtering error events**
 
 ~~~esql
 FROM logs-*
@@ -675,9 +675,9 @@ FROM logs-*
 | LIMIT 100
 ~~~
 
-Yêu cầu: thay đổi khoảng thời gian và so sánh số hàng.
+Task: change the time window and compare the number of rows.
 
-**Bài 3 — Tính thời lượng**
+**Exercise 3 — Computing duration**
 
 ~~~esql
 FROM logs-*
@@ -686,9 +686,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Yêu cầu: giải thích đơn vị của event.duration và kiểm tra giá trị sau chuyển đổi.
+Task: explain the unit of `event.duration` and verify the converted values.
 
-**Bài 4 — Tổng hợp theo service**
+**Exercise 4 — Aggregating by service**
 
 ~~~esql
 FROM logs-*
@@ -699,9 +699,9 @@ FROM logs-*
 | LIMIT 20
 ~~~
 
-Yêu cầu: thêm p95 duration và giải thích khác biệt giữa average và percentile.
+Task: add p95 duration and explain the difference between average and percentile.
 
-**Bài 5 — Tính tỷ lệ lỗi**
+**Exercise 5 — Calculating error rate**
 
 ~~~esql
 FROM logs-*
@@ -712,9 +712,9 @@ FROM logs-*
 | SORT error_rate DESC
 ~~~
 
-Yêu cầu: giải thích vì sao WHERE nằm trong COUNT khác với WHERE trước STATS.
+Task: explain why `WHERE` inside `COUNT` differs from `WHERE` before `STATS`.
 
-**Bài 6 — Phân tích message**
+**Exercise 6 — Parsing messages**
 
 ~~~esql
 ROW message = "ERROR payment-api connection-timeout"
@@ -722,13 +722,13 @@ ROW message = "ERROR payment-api connection-timeout"
 | KEEP level, service, detail
 ~~~
 
-Yêu cầu: thay chuỗi đầu vào và quan sát trường hợp pattern không khớp.
+Task: change the input string and observe what happens when the pattern does not match.
 
-**Bài 7 — Enrichment**
+**Exercise 7 — Enrichment**
 
-Tạo một enrich policy service-owner-policy, execute policy rồi dùng ENRICH để bổ sung team và tier vào log. Xác nhận kết quả có thể sử dụng các field mới trong WHERE hoặc STATS.
+Create an enrich policy `service-owner-policy`, execute the policy, and use `ENRICH` to add `team` and `tier` to logs. Verify that the resulting columns can be used in `WHERE` or `STATS`.
 
-**Bài 8 — Xử lý multivalue**
+**Exercise 8 — Handling multivalues**
 
 ~~~esql
 ROW service = "checkout", tags = ["prod", "payments", "critical"]
@@ -737,30 +737,30 @@ ROW service = "checkout", tags = ["prod", "payments", "critical"]
 | SORT tag_count DESC
 ~~~
 
-Yêu cầu: giải thích vì sao một hàng đầu vào tạo ra nhiều hàng sau MV_EXPAND.
+Task: explain why a single input row produces multiple rows after `MV_EXPAND`.
 
-## 19. Checklist khi viết truy vấn
+## 19. Query Writing Checklist
 
-- [ ] Đã chọn đúng index, data stream, alias hoặc view.
-- [ ] Đã xác nhận mapping và kiểu dữ liệu của field.
-- [ ] Đã đặt điều kiện thời gian và filter nghiệp vụ đúng.
-- [ ] Đã dùng MATCH cho full-text search trên field text.
-- [ ] Đã xác định rõ hành vi với NULL và field multivalue.
-- [ ] Đã phân biệt filter đầu vào với filter riêng từng aggregate.
-- [ ] Đã kiểm tra cardinality của các grouping key.
-- [ ] Đã đặt SORT trước LIMIT khi cần top-N.
-- [ ] Đã kiểm tra giới hạn result truncation.
-- [ ] Đã xác minh quyền read trên index và quyền async nếu sử dụng.
-- [ ] Đã kiểm tra phiên bản trước khi dùng command hoặc function mới.
-- [ ] Đã đo query trên workload gần với môi trường thực tế.
+- [ ] Selected the right index, data stream, alias, or view.
+- [ ] Confirmed field mappings and data types.
+- [ ] Applied accurate time bounds and business filters.
+- [ ] Used `MATCH` for full-text search on `text` fields.
+- [ ] Defined clear behavior for `NULL` and multivalue fields.
+- [ ] Distinguished input filters from per-aggregate filters.
+- [ ] Checked cardinality of grouping keys.
+- [ ] Placed `SORT` before `LIMIT` when retrieving top-N.
+- [ ] Checked result truncation limits.
+- [ ] Verified `read` index privileges and async privileges if used.
+- [ ] Checked version support before using new commands or functions.
+- [ ] Benchmarked queries on workloads close to production.
 
-## 20. Kết luận
+## 20. Conclusion
 
-ES|QL biến truy vấn Elasticsearch thành một pipeline có thể đọc và kiểm tra theo từng bước. FROM chọn dữ liệu; WHERE lọc hàng; EVAL tạo giá trị; KEEP, DROP và RENAME định hình cột; STATS nhóm và tổng hợp; SORT và LIMIT quyết định thứ tự cùng kích thước kết quả. Các lệnh DISSECT, GROK, ENRICH, LOOKUP JOIN và MV_EXPAND mở rộng khả năng xử lý dữ liệu trong cùng một truy vấn.
+ES|QL turns an Elasticsearch query into a pipeline that can be read and verified step by step. `FROM` selects data; `WHERE` filters rows; `EVAL` computes values; `KEEP`, `DROP`, and `RENAME` shape columns; `STATS` groups and aggregates; `SORT` and `LIMIT` determine order and output size. Commands like `DISSECT`, `GROK`, `ENRICH`, `LOOKUP JOIN`, and `MV_EXPAND` extend in-query data processing capabilities.
 
-Khi xây dựng pipeline, hãy bắt đầu từ nguồn dữ liệu và điều kiện lọc, xác định rõ ý nghĩa của từng bước, rồi mới tổng hợp và giới hạn kết quả. Hiểu đúng NULL, mapping, multivalue, cardinality và giới hạn phiên bản sẽ giúp báo cáo chính xác và tránh những truy vấn tốn tài nguyên ngoài dự kiến.
+When building a pipeline, start with the data source and filter conditions, verify the meaning of each step, and only then aggregate and limit results. Properly understanding `NULL`, mappings, multivalues, cardinality, and version limits helps produce accurate reports and avoid unexpectedly expensive queries.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [ES|QL reference](https://www.elastic.co/docs/reference/query-languages/esql)
 - [Basic ES|QL syntax](https://www.elastic.co/docs/reference/query-languages/esql/esql-syntax)

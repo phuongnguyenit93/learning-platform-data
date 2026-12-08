@@ -1,12 +1,12 @@
-# Tổ chức cấu hình mặc định, cấu hình cá nhân và cấu hình môi trường
+# Organizing Default, Personal, and Environment Configurations
 
-Một build file Ant thường cần những giá trị có thể thay đổi theo máy phát triển hoặc môi trường chạy build: thư mục đầu ra, đường dẫn JDK, cờ biên dịch, địa chỉ máy chủ kiểm thử hay tên môi trường triển khai. Nếu ghi cứng tất cả giá trị vào task, mỗi lần chuyển máy hoặc chạy CI người dùng lại phải sửa XML.
+An Ant buildfile often needs values that can vary by developer machine or build environment: output directories, JDK paths, compiler flags, test server addresses, or deployment environment names. If all values are hardcoded into tasks, users have to edit the XML every time they switch machines or run on CI.
 
-Ant cung cấp **property** để tách dữ liệu cấu hình khỏi các task. Có thể tổ chức cấu hình thành nhiều lớp: giá trị mặc định của dự án, giá trị riêng của người dùng, biến môi trường của hệ điều hành và giá trị truyền từ dòng lệnh. Khi thiết kế đúng thứ tự nạp, một build file có thể dùng chung cho nhiều máy mà vẫn cho phép mỗi người hoặc pipeline điều chỉnh các giá trị cần thiết.
+Ant provides **properties** to separate configuration data from tasks. Configuration can be organized into layers: project defaults, personal user settings, operating system environment variables, and command-line values. When the loading order is designed properly, one buildfile can be shared across many machines while still allowing each person or pipeline to adjust the needed values.
 
-## 1. Property là nền tảng của cấu hình Ant
+## 1. Properties are the foundation of Ant configuration
 
-Property là một cặp tên và giá trị. Tên property được dùng trong build file bằng cú pháp `${property.name}`.
+A property is a name-and-value pair. Property names are used in a buildfile via the `${property.name}` syntax.
 
 ~~~xml
 <project name="inventory" default="compile" basedir=".">
@@ -24,30 +24,30 @@ Property là một cặp tên và giá trị. Tên property được dùng trong
 </project>
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `src.dir` lưu đường dẫn mã nguồn.
-- `build.dir` lưu thư mục đầu ra.
-- `debug` lưu tùy chọn biên dịch.
-- Các task tham chiếu giá trị thông qua `${...}`, vì vậy không phải lặp lại cùng một giá trị ở nhiều nơi.
+- `src.dir` stores the source code path.
+- `build.dir` stores the output directory.
+- `debug` stores a compiler option.
+- Tasks reference values via `${...}`, so the same value does not need to be repeated in multiple places.
 
-Hai thuộc tính thường dùng khi khai báo property:
+Commonly used attributes when declaring properties:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Tên property |
-| `value` | Giá trị văn bản |
-| `location` | Đường dẫn; Ant chuẩn hóa thành đường dẫn tuyệt đối theo ngữ cảnh base directory |
-| `file` | Nạp các property từ tệp properties |
-| `environment` | Nhập biến môi trường của hệ điều hành với tiền tố được chỉ định |
+| `name` | Property name |
+| `value` | Text value |
+| `location` | Path; Ant normalizes it into an absolute path in the base directory context |
+| `file` | Loads properties from a properties file |
+| `environment` | Imports operating system environment variables with a specified prefix |
 
-Property có phạm vi dùng chung trong project. Trong cách sử dụng thông thường, một khi property đã được thiết lập thì khai báo `property` tiếp theo cùng tên không ghi đè giá trị trước đó. Đây là quy tắc **first one wins** (giá trị được thiết lập trước sẽ được giữ lại). Quy tắc này là cơ sở để tổ chức thứ tự ưu tiên cấu hình.
+Properties have project-wide scope. Under normal usage, once a property is set, a subsequent `property` declaration with the same name does not overwrite the previous value. This is the **first one wins** rule (the value set first is kept). This rule is the basis for organizing configuration precedence.
 
-## 2. Cấu hình mặc định của dự án
+## 2. Project default configuration
 
-Cấu hình mặc định là những giá trị giúp build có thể chạy với ít tham số nhất. Chúng thường được đặt trong một tệp properties thuộc dự án hoặc khai báo ngay trong build file.
+Default configuration consists of values that allow the build to run with minimal arguments. They are usually placed in a properties file belonging to the project or declared directly in the buildfile.
 
-Ví dụ, tệp `config/build.properties`:
+For example, the `config/build.properties` file:
 
 ~~~properties
 # Default project build configuration
@@ -58,35 +58,35 @@ dist.dir=build/dist
 compiler.debug=true
 ~~~
 
-Build file nạp tệp này:
+The buildfile loads this file:
 
 ~~~xml
 <property file="config/build.properties"/>
 ~~~
 
-Tệp properties dùng cú pháp Java Properties:
+Properties files use Java Properties syntax:
 
-- Mỗi dòng thường có dạng `name=value` hoặc `name: value`.
-- Dòng bắt đầu bằng `#` hoặc `!` là chú thích.
-- Không dùng cấu trúc XML hay YAML.
-- Các giá trị được đọc dưới dạng chuỗi; task sử dụng chúng theo thuộc tính tương ứng.
-- Ký tự đặc biệt và dấu gạch chéo ngược trong giá trị cần tuân theo quy tắc escape của Java Properties.
+- Each line typically has the form `name=value` or `name: value`.
+- Lines beginning with `#` or `!` are comments.
+- Do not use XML or YAML structure.
+- Values are read as strings; tasks consume them according to their corresponding attributes.
+- Special characters and backslashes in values must follow Java Properties escaping rules.
 
-Nếu cần biểu diễn đường dẫn Windows trong tệp properties, có thể dùng dấu gạch chéo xuôi, ví dụ `build.dir=C:/work/inventory/build`, để tránh nhầm dấu gạch chéo ngược với ký tự escape.
+If you need to represent Windows paths in a properties file, you can use forward slashes, such as `build.dir=C:/work/inventory/build`, to avoid confusing backslashes with escape characters.
 
-Cấu hình mặc định nên chứa giá trị chung, không nhạy cảm và có thể dùng trên nhiều máy. Ví dụ phù hợp là thư mục nguồn, thư mục đầu ra tương đối, chế độ debug mặc định hoặc tên artifact. Không nên đưa mật khẩu, token hay khóa riêng vào tệp mặc định được commit vào repository.
+Default configuration should contain general, non-sensitive values that work across multiple machines. Good examples are source directories, relative output directories, default debug mode, or artifact names. Do not put passwords, tokens, or private keys into default files committed to the repository.
 
-## 3. Cấu hình cá nhân theo từng người dùng
+## 3. Personal configuration per user
 
-Mỗi lập trình viên có thể cần một số giá trị riêng: thư mục build ngoài workspace, đường dẫn công cụ cục bộ hoặc tùy chọn debug cá nhân. Những giá trị này không nên buộc cả nhóm thay đổi cấu hình dự án.
+Each developer may need certain custom values: a build directory outside the workspace, local tool paths, or personal debug options. These values should not force the whole team to modify project configuration.
 
-Ant cung cấp property hệ thống `user.home`, đại diện cho thư mục home của tài khoản đang chạy Java. Có thể nạp một tệp cấu hình cá nhân từ vị trí đó:
+Ant provides the `user.home` system property, representing the home directory of the account running Java. A personal configuration file can be loaded from that location:
 
 ~~~xml
 <property file="${user.home}/.inventory-ant.properties"/>
 ~~~
 
-Ví dụ tệp `~/.inventory-ant.properties` trên máy của một developer:
+Example `~/.inventory-ant.properties` file on a developer's machine:
 
 ~~~properties
 build.dir=D:/work-output/inventory
@@ -94,52 +94,52 @@ compiler.debug=true
 local.report.dir=D:/reports/inventory
 ~~~
 
-Trên Linux hoặc macOS, tệp có thể nằm ở:
+On Linux or macOS, the file might reside at:
 
 ~~~text
 /home/alex/.inventory-ant.properties
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 /Users/alex/.inventory-ant.properties
 ~~~
 
-Tên và vị trí tệp là quy ước do dự án lựa chọn; Ant không tự động đọc mọi tệp có tên tùy ý trong home. Build file phải khai báo rõ `<property file="..."/>` để nạp tệp đó.
+The filename and location are conventions chosen by the project; Ant does not automatically read arbitrary files in the home directory. The buildfile must explicitly declare `<property file="..."/>` to load that file.
 
-Để cấu hình cá nhân có thể ghi đè mặc định của dự án, hãy nạp tệp cá nhân trước tệp mặc định:
+To let personal configuration override project defaults, load the personal file before the default file:
 
 ~~~xml
 <property file="${user.home}/.inventory-ant.properties"/>
 <property file="config/build.properties"/>
 ~~~
 
-Vì property thông thường không ghi đè giá trị đã có, nếu cả hai tệp cùng định nghĩa `build.dir`, giá trị từ tệp cá nhân được giữ lại. Nếu người dùng không có tệp cá nhân hoặc tệp đó không khai báo một property cụ thể, Ant tiếp tục lấy giá trị từ cấu hình dự án.
+Because standard properties do not overwrite existing values, if both files define `build.dir`, the value from the personal file is kept. If the user does not have a personal file or that file does not declare a particular property, Ant continues by taking the value from the project configuration.
 
-Tệp cá nhân thường không được commit vào repository. Có thể cung cấp một tệp mẫu như `config/build.properties.example` để thành viên biết các tên property được hỗ trợ mà không phải chia sẻ cấu hình riêng của máy.
+Personal files are typically not committed to the repository. You can provide a sample file such as `config/build.properties.example` so team members know the supported property names without sharing machine-specific settings.
 
-## 4. Lấy cấu hình từ biến môi trường của hệ điều hành
+## 4. Retrieving configuration from operating system environment variables
 
-Một số giá trị do hệ điều hành hoặc môi trường chạy cung cấp, chẳng hạn `JAVA_HOME`, đường dẫn công cụ hoặc tên môi trường triển khai. Ant có thể nhập các biến môi trường bằng thuộc tính `environment`:
+Some values are supplied by the operating system or runtime environment, such as `JAVA_HOME`, tool paths, or deployment environment names. Ant can import environment variables using the `environment` attribute:
 
 ~~~xml
 <property environment="env"/>
 ~~~
 
-Khi đó, biến môi trường được đưa vào project dưới tiền tố `env.`. Ví dụ, nếu hệ điều hành có `JAVA_HOME`, build file có thể tham chiếu:
+Then environment variables are brought into the project under the `env.` prefix. For example, if the operating system has `JAVA_HOME`, the buildfile can reference:
 
 ~~~xml
 <echo message="JAVA_HOME = ${env.JAVA_HOME}"/>
 ~~~
 
-Tên property môi trường phụ thuộc tên biến mà hệ điều hành cung cấp. Trên Windows, tên biến môi trường thường không phân biệt hoa thường; trên hệ thống Unix-like, tên biến có phân biệt hoa thường. Hãy dùng đúng cách viết được môi trường cung cấp và tránh giả định rằng mọi máy đều có cùng biến.
+Environment property names depend on the variable names provided by the operating system. On Windows, environment variable names are typically case-insensitive; on Unix-like systems, variable names are case-sensitive. Use the exact casing provided by the environment and avoid assuming every machine has the same variables.
 
-Việc nhập môi trường chỉ đọc các giá trị đã có trong tiến trình Ant. Nó không tạo hoặc sửa biến môi trường hệ điều hành, không thay đổi cấu hình người dùng và không tự động làm cho biến tồn tại ở những lần chạy sau.
+Importing the environment only reads values already present in the Ant process. It does not create or modify OS environment variables, does not change user configuration, and does not automatically make variables persist in subsequent runs.
 
-### Chuyển một biến môi trường thành property cấu hình
+### Converting an environment variable into a configuration property
 
-Giả sử pipeline hoặc developer có biến `INVENTORY_BUILD_DIR`, nhưng task muốn sử dụng một property thống nhất là `build.dir`. Có thể ánh xạ biến đó bằng task `condition`:
+Suppose a pipeline or developer has the `INVENTORY_BUILD_DIR` variable, while tasks want to use a unified property named `build.dir`. You can map that variable using the `condition` task:
 
 ~~~xml
 <property environment="env"/>
@@ -151,49 +151,49 @@ Giả sử pipeline hoặc developer có biến `INVENTORY_BUILD_DIR`, nhưng ta
 <property name="build.dir" location="build"/>
 ~~~
 
-Thứ tự này có ý nghĩa:
+This order is intentional:
 
-1. Nhập các biến môi trường với tiền tố `env.`.
-2. Nếu `env.INVENTORY_BUILD_DIR` tồn tại và `build.dir` chưa được thiết lập, dùng giá trị môi trường làm `build.dir`.
-3. Nếu chưa có giá trị nào cho `build.dir`, dùng thư mục mặc định `build`.
+1. Import environment variables with the `env.` prefix.
+2. If `env.INVENTORY_BUILD_DIR` exists and `build.dir` has not yet been set, use the environment value as `build.dir`.
+3. If no value exists yet for `build.dir`, use the default directory `build`.
 
-Điều kiện `isset` kiểm tra property có tồn tại hay không. Nó không diễn giải chuỗi `false` thành boolean false. Vì vậy, nếu biến môi trường được định nghĩa với giá trị rỗng hoặc chuỗi không mong muốn, cần quy định và kiểm tra giá trị đầu vào phù hợp với chính sách cấu hình của dự án.
+The `isset` condition checks whether a property exists. It does not interpret the string `false` as boolean false. Therefore, if an environment variable is defined with an empty string or an unexpected value, validate and enforce input values according to the project's configuration policy.
 
-## 5. Cấu hình từ dòng lệnh
+## 5. Configuration from the command line
 
-Khi chạy Ant, người dùng có thể truyền property bằng tùy chọn `-D`:
+When running Ant, users can pass properties with the `-D` option:
 
 ~~~bash
 ant -Dbuild.dir=build-local compile
 ~~~
 
-Trong ví dụ này, `build.dir` nhận giá trị `build-local` cho lượt chạy đó. Build file có thể dùng property như mọi property khác.
+In this example, `build.dir` receives the value `build-local` for that run. The buildfile can use the property like any other property.
 
-Property truyền bằng `-D` là **user property**. Nó được thiết lập trước khi Ant xử lý build file và có ưu tiên cao hơn các giá trị thông thường khai báo trong build file hoặc tệp properties được nạp bằng task `property`. Đây là cách tiện lợi để thay đổi cấu hình trong một lần chạy mà không phải sửa tệp.
+A property passed with `-D` is a **user property**. It is set before Ant processes the buildfile and has higher precedence than standard values declared in the buildfile or properties files loaded via the `property` task. This is a convenient way to change configuration for a single run without editing files.
 
-Có thể truyền nhiều property:
+Multiple properties can be passed:
 
 ~~~bash
 ant -Denv=ci -Dcompiler.debug=false -Dbuild.dir=build-ci package
 ~~~
 
-Trên PowerShell, cách viết lệnh cũng tương tự:
+In PowerShell, the command syntax is similar:
 
 ~~~powershell
 ant -Denv=ci -Dcompiler.debug=false -Dbuild.dir=build-ci package
 ~~~
 
-Property từ dòng lệnh không được ghi ngược trở lại tệp properties. Khi kết thúc tiến trình Ant, các giá trị này không tự lưu thành cấu hình lâu dài.
+Properties from the command line are not written back to properties files. When the Ant process finishes, these values are not saved as persistent configuration.
 
-### Nạp một tệp properties từ dòng lệnh
+### Loading a properties file from the command line
 
-Ant hỗ trợ tùy chọn `-propertyfile`:
+Ant supports the `-propertyfile` option:
 
 ~~~bash
 ant -propertyfile config/ci.properties package
 ~~~
 
-Ví dụ `config/ci.properties`:
+Example `config/ci.properties`:
 
 ~~~properties
 env=ci
@@ -201,86 +201,86 @@ build.dir=build-ci
 compiler.debug=false
 ~~~
 
-Có thể kết hợp với `-D`:
+It can be combined with `-D`:
 
 ~~~bash
 ant -propertyfile config/ci.properties -Dbuild.dir=build-debug package
 ~~~
 
-Giá trị truyền trực tiếp bằng `-D` có ưu tiên cao hơn property cùng tên được nạp từ `-propertyfile`. Tùy chọn `-propertyfile` phù hợp khi cần chọn một bộ cấu hình cho lượt build; `-D` phù hợp cho giá trị cần ghi đè riêng trong lần chạy đó.
+Values passed directly with `-D` have higher precedence than same-named properties loaded from `-propertyfile`. The `-propertyfile` option is suitable when selecting a configuration set for a build run; `-D` is suitable for individual values that need to be overridden specifically for that run.
 
-## 6. Thứ tự ưu tiên giữa các lớp cấu hình
+## 6. Precedence order among configuration layers
 
-Do property thông thường không ghi đè giá trị đã thiết lập, **thứ tự nạp** quyết định lớp cấu hình nào được ưu tiên.
+Because standard properties do not overwrite already-set values, **loading order** determines which configuration layer takes precedence.
 
-Một quy ước hữu ích cho dự án Ant là:
+A useful convention for an Ant project is:
 
-1. User properties từ dòng lệnh (`-D`) và tệp được chỉ định bằng `-propertyfile`.
-2. Tệp cấu hình cá nhân trong home của người dùng.
-3. Tệp cấu hình chung của dự án.
-4. Giá trị lấy từ biến môi trường khi chưa có giá trị khác.
-5. Giá trị mặc định khai báo trực tiếp trong build file.
+1. User properties from the command line (`-D`) and the file specified with `-propertyfile`.
+2. Personal configuration file in the user's home directory.
+3. Shared project configuration file.
+4. Values taken from environment variables when no other value exists.
+5. Default values declared directly in the buildfile.
 
-Với property nạp bằng task trong build file, hãy nạp lớp có ưu tiên cao trước:
+For properties loaded by tasks inside the buildfile, load higher-priority layers first:
 
 ~~~xml
 <property environment="env"/>
 
-<!-- Cá nhân được ưu tiên hơn cấu hình mặc định của dự án -->
+<!-- Personal takes precedence over project default configuration -->
 <property file="${user.home}/.inventory-ant.properties"/>
 
-<!-- Cấu hình chung của repository -->
+<!-- Shared repository configuration -->
 <property file="config/build.properties"/>
 
-<!-- Môi trường là fallback nếu chưa có build.dir -->
+<!-- Environment is fallback if build.dir is not set yet -->
 <condition property="build.dir" value="${env.INVENTORY_BUILD_DIR}">
     <isset property="env.INVENTORY_BUILD_DIR"/>
 </condition>
 
-<!-- Mặc định cuối cùng -->
+<!-- Final default -->
 <property name="build.dir" location="build"/>
 ~~~
 
-Ở đây, property từ `-D` hoặc `-propertyfile` đã được cung cấp trước khi build file xử lý, nên các khai báo bên trong không thay thế chúng. Tệp cá nhân được nạp trước tệp dự án để có thể ghi đè giá trị chung. Biến môi trường chỉ được dùng nếu hai lớp tệp chưa thiết lập `build.dir`. Giá trị `build` là phương án cuối cùng.
+Here, properties from `-D` or `-propertyfile` were already supplied before the buildfile is processed, so declarations inside do not replace them. The personal file is loaded before the project file so it can override shared values. The environment variable is only used if neither file layer set `build.dir`. The value `build` is the last resort.
 
-Bảng ví dụ:
+Example table:
 
-| Nguồn | Giá trị `build.dir` | Kết quả khi các lớp đều định nghĩa |
+| Source | `build.dir` value | Result when all layers define it |
 |---|---|---|
-| Mặc định trong XML | `build` | Ưu tiên thấp nhất |
-| Biến môi trường | `build-from-env` | Dùng nếu các lớp trước chưa thiết lập |
-| Tệp dự án | `build-project` | Thay thế fallback môi trường và mặc định |
-| Tệp cá nhân | `build-user` | Thay thế cấu hình dự án và fallback |
-| `-Dbuild.dir=build-cli` | `build-cli` | Ưu tiên cao nhất |
+| Default in XML | `build` | Lowest precedence |
+| Environment variable | `build-from-env` | Used if earlier layers did not set it |
+| Project file | `build-project` | Replaces environment fallback and default |
+| Personal file | `build-user` | Replaces project configuration and fallback |
+| `-Dbuild.dir=build-cli` | `build-cli` | Highest precedence |
 
-Điều quan trọng là không chỉ liệt kê các nguồn cấu hình mà phải xác định rõ thứ tự nạp và cách ghi đè. Nếu nạp tệp dự án trước tệp cá nhân, tệp cá nhân sẽ không ghi đè được property đã có. Nếu đặt giá trị mặc định trước các tệp, các tệp sau cũng không thay đổi được giá trị mặc định theo quy tắc thông thường.
+It is important not just to list configuration sources, but to clearly define the loading order and override behavior. If the project file is loaded before the personal file, the personal file will not override existing properties. If default values are placed before the files, the subsequent files also cannot change the defaults under standard rules.
 
-## 7. Ví dụ build.xml hoàn chỉnh
+## 7. Complete `build.xml` example
 
-Ví dụ sau kết hợp cấu hình dự án, cấu hình cá nhân, biến môi trường và giá trị mặc định. Nó tạo một property `build.dir` thống nhất để các target dùng chung.
+The following example combines project configuration, personal configuration, environment variables, and default values. It produces a unified `build.dir` property for targets to share.
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="inventory" default="package" basedir=".">
 
-    <!-- Nhập biến môi trường của hệ điều hành -->
+    <!-- Import operating system environment variables -->
     <property environment="env"/>
 
-    <!-- Cấu hình riêng của developer -->
+    <!-- Developer-specific configuration -->
     <property file="${user.home}/.inventory-ant.properties"/>
 
-    <!-- Cấu hình mặc định của repository -->
+    <!-- Shared repository defaults -->
     <property file="config/build.properties"/>
 
-    <!-- Dùng biến môi trường nếu build.dir chưa được thiết lập -->
+    <!-- Use environment variable if build.dir is not set yet -->
     <condition property="build.dir" value="${env.INVENTORY_BUILD_DIR}">
         <isset property="env.INVENTORY_BUILD_DIR"/>
     </condition>
 
-    <!-- Fallback cuối cùng -->
+    <!-- Final fallback -->
     <property name="build.dir" location="build"/>
 
-    <!-- Các property phụ thuộc build.dir phải được tạo sau khi đã chọn giá trị -->
+    <!-- Properties depending on build.dir must be created after the value is chosen -->
     <property name="src.dir" location="src/main/java"/>
     <property name="classes.dir" location="${build.dir}/classes"/>
     <property name="dist.dir" location="${build.dir}/dist"/>
@@ -292,7 +292,7 @@ Ví dụ sau kết hợp cấu hình dự án, cấu hình cá nhân, biến mô
     </target>
 
     <target name="compile" depends="init"
-            description="Biên dịch mã nguồn Java">
+            description="Compile Java source code">
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
                debug="${compiler.debug}"
@@ -300,7 +300,7 @@ Ví dụ sau kết hợp cấu hình dự án, cấu hình cá nhân, biến mô
     </target>
 
     <target name="package" depends="compile"
-            description="Đóng gói ứng dụng thành JAR">
+            description="Package application into JAR">
         <jar destfile="${dist.dir}/inventory.jar"
              basedir="${classes.dir}"/>
     </target>
@@ -308,42 +308,42 @@ Ví dụ sau kết hợp cấu hình dự án, cấu hình cá nhân, biến mô
 </project>
 ~~~
 
-Tệp cấu hình chung `config/build.properties`:
+Shared configuration file `config/build.properties`:
 
 ~~~properties
 build.dir=build
 compiler.debug=true
 ~~~
 
-Một developer có thể tạo `~/.inventory-ant.properties`:
+A developer can create `~/.inventory-ant.properties`:
 
 ~~~properties
 build.dir=D:/work-output/inventory
 compiler.debug=true
 ~~~
 
-Pipeline có thể cung cấp biến môi trường:
+A pipeline can supply an environment variable:
 
 ~~~text
 INVENTORY_BUILD_DIR=build-ci
 ~~~
 
-Khi chạy trên pipeline:
+When running on the pipeline:
 
 ~~~bash
 ant -Dcompiler.debug=false package
 ~~~
 
-Ant sử dụng `build.dir` từ tệp cá nhân nếu có; nếu không có thì lấy từ tệp dự án; nếu hai tệp không định nghĩa thì mới xét biến môi trường; cuối cùng dùng `build`. Riêng `compiler.debug` được ghi đè bằng `-Dcompiler.debug=false` cho lượt chạy này.
+Ant uses `build.dir` from the personal file if present; if absent, it takes it from the project file; if neither file defines it, it checks the environment variable; finally, it uses `build`. Meanwhile, `compiler.debug` is overridden with `-Dcompiler.debug=false` for this run.
 
-## 8. Tổ chức cấu hình theo môi trường
+## 8. Organizing configuration by environment
 
-Dự án có thể cần các bộ giá trị khác nhau cho local, test, staging hoặc production. Có hai cách phổ biến:
+A project may need different sets of values for local, test, staging, or production. There are two common approaches:
 
-- Dùng cùng tên property nhưng cung cấp giá trị khác nhau qua `-propertyfile` hoặc `-D`.
-- Ánh xạ biến môi trường vào property trong build file rồi để task sử dụng property thống nhất.
+- Use the same property names while providing different values via `-propertyfile` or `-D`.
+- Map environment variables into properties inside the buildfile and have tasks use unified properties.
 
-Ví dụ các tệp cấu hình riêng:
+Example of separate configuration files:
 
 ~~~text
 config/
@@ -353,66 +353,66 @@ config/
 └── ci.properties
 ~~~
 
-Nạp bộ cấu hình CI từ dòng lệnh:
+Loading the CI configuration set from the command line:
 
 ~~~bash
 ant -propertyfile config/ci.properties package
 ~~~
 
-Hoặc truyền riêng một số giá trị:
+Or passing individual values explicitly:
 
 ~~~bash
 ant -Dbuild.dir=build-staging -Denv=staging package
 ~~~
 
-Cách thứ nhất giúp gom các giá trị liên quan thành một bộ cấu hình. Cách thứ hai phù hợp khi chỉ cần thay đổi một vài property. Dù chọn cách nào, nên thống nhất tên property giữa các môi trường để target không cần biết nó đang chạy trên máy cá nhân hay pipeline.
+The first approach groups related values into one configuration set. The second is suitable when only a few properties need to change. Whichever approach you choose, keep property names consistent across environments so targets do not need to know whether they are running on a personal machine or a pipeline.
 
-Nếu muốn chọn tệp cấu hình bên trong build file theo property `env`, có thể đặt giá trị mặc định cho tên môi trường trước rồi nạp tệp tương ứng:
+If you want to choose a configuration file inside the buildfile based on an `env` property, you can set a default value for the environment name first and then load the corresponding file:
 
 ~~~xml
 <property name="env" value="local"/>
 <property file="config/${env}.properties"/>
 ~~~
 
-Khi đó, có thể gọi:
+Then you can invoke:
 
 ~~~bash
 ant -Denv=ci package
 ~~~
 
-Do `env` từ `-D` đã được thiết lập trước, Ant nạp `config/ci.properties`. Nếu không truyền `-Denv`, build file dùng `local`. Cần đảm bảo tệp tương ứng tồn tại và chỉ cho phép những profile được dự án hỗ trợ.
+Because `env` from `-D` was already set earlier, Ant loads `config/ci.properties`. If `-Denv` is not passed, the buildfile uses `local`. Ensure the corresponding file exists and only allow profiles supported by the project.
 
-## 9. Quản lý thông tin nhạy cảm
+## 9. Managing sensitive information
 
-Property giúp truyền cấu hình, nhưng bản thân property không phải kho bí mật và không mã hóa giá trị. Không nên commit mật khẩu, access token, private key hoặc credential vào `build.properties`, tệp cấu hình cá nhân mẫu hay build file.
+Properties help pass configuration, yet properties themselves are not a secret store and do not encrypt values. Do not commit passwords, access tokens, private keys, or credentials into `build.properties`, sample personal config files, or the buildfile.
 
-Đối với CI, hãy dùng secret store của nền tảng để cung cấp giá trị cho tiến trình build dưới dạng biến môi trường hoặc cơ chế cấp credential phù hợp. Có thể đọc biến môi trường qua `<property environment="env"/>`, sau đó chuyển giá trị cần thiết vào task. Tránh in giá trị nhạy cảm bằng `echo`, tránh bật log quá chi tiết khi không cần và hạn chế quyền đọc các tệp cấu hình chứa credential.
+For CI, use the platform's secret store to supply values to the build process as environment variables or through an appropriate credential provisioning mechanism. You can read environment variables via `<property environment="env"/>`, then pass the needed values into tasks. Avoid printing sensitive values with `echo`, avoid enabling overly verbose logging unnecessarily, and restrict read permissions on configuration files containing credentials.
 
-Tệp cá nhân nên nằm ngoài repository hoặc được thêm vào danh sách ignore. Tệp mẫu trong repository chỉ nên chứa tên property và giá trị ví dụ không nhạy cảm.
+Personal files should stay outside the repository or be added to the ignore list. Template files in the repository should only contain property names and non-sensitive example values.
 
-## 10. Các lỗi thường gặp khi tổ chức property
+## 10. Common errors when organizing properties
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Giá trị trong tệp cá nhân không được dùng | Tệp dự án hoặc giá trị mặc định đã nạp cùng property trước đó | Nạp nguồn ưu tiên cao trước nguồn mặc định |
-| `-D` không làm thay đổi task | Task đang dùng tên property khác hoặc giá trị đã được biến đổi ở nơi khác | Kiểm tra tên property trong task và lệnh gọi |
-| Property môi trường không tồn tại | Biến môi trường chưa được thiết lập hoặc dùng sai tiền tố/tên | Kiểm tra biến trên hệ điều hành và khai báo `environment` |
-| Đường dẫn bị ghép sai | Dùng giá trị tương đối không đúng base directory hoặc khai báo property phụ thuộc quá sớm | Kiểm tra `basedir`, `location` và thứ tự khai báo |
-| Cấu hình CI phụ thuộc máy developer | Build file đọc một tệp cá nhân bắt buộc hoặc không có fallback | Cho tệp cá nhân là tùy chọn và cung cấp mặc định dự án |
-| Tệp properties không được đọc | Đường dẫn sai hoặc nội dung không đúng cú pháp Java Properties | Kiểm tra vị trí, quyền đọc và cú pháp `name=value` |
-| Giá trị cũ vẫn xuất hiện sau khi khai báo lại | Property thông thường không ghi đè giá trị đã thiết lập | Xem lại thứ tự nạp hoặc truyền user property từ dòng lệnh |
+| Values in the personal file are not used | The project file or default values already loaded the same property earlier | Load higher-priority sources before default sources |
+| `-D` does not change task behavior | The task uses a different property name, or the value was derived/transformed elsewhere | Check the property name in the task and the command invocation |
+| Environment property does not exist | The environment variable is not set, or wrong prefix/name is used | Check the variable in the OS and the `environment` declaration |
+| Paths are concatenated incorrectly | Used a relative value mismatched with the base directory, or declared a dependent property too early | Check `basedir`, `location`, and declaration order |
+| CI configuration depends on a developer machine | Buildfile requires a personal file or lacks a fallback | Make the personal file optional and provide project defaults |
+| Properties file is not read | Wrong path or content does not match Java Properties syntax | Check location, read permissions, and `name=value` syntax |
+| Old value still appears after redeclaring | Standard properties do not overwrite already-set values | Review loading order or pass a user property from the command line |
 
-Một lỗi đặc biệt phổ biến là đặt property dẫn xuất trước property gốc:
+An especially common error is placing derived properties before base properties:
 
 ~~~xml
-<!-- Không nên: build.dir chưa được chọn -->
+<!-- Avoid: build.dir has not been chosen yet -->
 <property name="classes.dir" location="${build.dir}/classes"/>
 
 <property file="config/build.properties"/>
 <property name="build.dir" location="build"/>
 ~~~
 
-Hãy chọn `build.dir` trước, sau đó mới xây dựng các đường dẫn phụ thuộc:
+Choose `build.dir` first, then build the dependent paths:
 
 ~~~xml
 <property file="config/build.properties"/>
@@ -420,18 +420,17 @@ Hãy chọn `build.dir` trước, sau đó mới xây dựng các đường dẫ
 <property name="classes.dir" location="${build.dir}/classes"/>
 ~~~
 
-Cách này làm cho mối quan hệ giữa cấu hình gốc và cấu hình dẫn xuất rõ ràng, đồng thời tránh giữ lại biểu thức chưa được thay thế như mong muốn.
+This makes the relationship between base and derived configuration clear and avoids leaving unexpanded expressions unintentionally.
 
-## 11. Nguyên tắc thiết kế cấu hình dễ bảo trì
+## 11. Principles for designing maintainable configuration
 
-- Đặt giá trị mặc định không nhạy cảm ở cấp dự án để build có thể chạy ngay trong trường hợp đơn giản.
-- Cho phép cấu hình cá nhân ghi đè giá trị chung mà không phải sửa file được chia sẻ.
-- Dùng biến môi trường cho dữ liệu do hệ điều hành hoặc CI cung cấp.
-- Dùng `-D` cho những điều chỉnh ngắn hạn, có chủ đích trong một lượt chạy.
-- Xác định rõ thứ tự nạp vì property thông thường tuân theo quy tắc giá trị được thiết lập trước sẽ thắng.
-- Nạp property gốc trước property dẫn xuất như `classes.dir`, `dist.dir` hoặc đường dẫn artifact.
-- Giữ bí mật ngoài repository và không in credential trong log.
-- Dùng tên property thống nhất giữa local, test, staging và CI để task không phụ thuộc vào tên môi trường cụ thể.
+- Place non-sensitive default values at the project level so the build can run immediately in simple cases.
+- Allow personal configuration to override shared values without modifying shared files.
+- Use environment variables for data supplied by the operating system or CI.
+- Use `-D` for short-lived, intentional adjustments in a single run.
+- Define the loading order clearly because standard properties follow the first-set-wins rule.
+- Load base properties before derived properties such as `classes.dir`, `dist.dir`, or artifact paths.
+- Keep secrets outside the repository and do not print credentials in logs.
+- Use consistent property names across local, test, staging, and CI so tasks do not depend on a specific environment name.
 
-Khi cấu hình được chia thành các lớp rõ ràng, build file Ant có thể giữ nguyên logic task trong khi từng máy hoặc pipeline cung cấp giá trị thích hợp. Giá trị mặc định giúp dự án dễ chạy, cấu hình cá nhân hỗ trợ nhu cầu của developer, biến môi trường kết nối build với hệ điều hành và CI, còn `-D` cho phép ghi đè có chủ đích trong một lần thực thi.
-
+When configuration is divided into clear layers, an Ant buildfile can keep its task logic intact while each machine or pipeline supplies the appropriate values. Default values make the project easy to run, personal configuration supports developer needs, environment variables connect the build to the OS and CI, and `-D` enables intentional overrides for a single execution.

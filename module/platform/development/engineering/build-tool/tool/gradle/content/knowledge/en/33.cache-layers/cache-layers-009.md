@@ -1,30 +1,30 @@
-# Chính sách dọn cache và phân biệt với xóa thư mục build trong Gradle
+# Cache Cleanup Policies and Distinguishing Them from Deleting the Build Directory in Gradle
 
-Lệnh `./gradlew clean` thường được dùng khi build gặp vấn đề hoặc khi cần kiểm tra khả năng tái tạo artifact. Nhưng `clean` **không có nghĩa là “xóa hết cache Gradle”**. Nó xử lý **build outputs** của những project có task `clean` được gọi; trong khi dependency artifacts, task output build cache, configuration cache, Gradle distributions, transformed artifacts và daemon logs có **vị trí, mục đích, chính sách lưu giữ và cách xử lý riêng**.
+The `./gradlew clean` command is often run when a build fails or when verifying artifact reproducibility. However, `clean` **does not mean "delete all Gradle caches."** It acts on **build outputs** of the projects whose `clean` task is invoked, whereas dependency artifacts, the task output build cache, the configuration cache, Gradle distributions, transformed artifacts, and daemon logs each have **their own locations, purposes, retention policies, and handling procedures**.
 
-Một câu hỏi điển hình: “Tôi đã chạy `./gradlew clean` mà Gradle vẫn báo `FROM-CACHE` — Gradle có làm sai không?” **Không.** `clean` xóa output hiện tại trong `build/`; khi build cache được bật, Gradle vẫn có thể khôi phục output tương ứng với cùng task inputs từ cache đã được lưu ở chỗ khác. Đây chính là lý do phải tách **xóa output** khỏi **dọn cache**.
+A classic question: "I ran `./gradlew clean`, yet Gradle still reported `FROM-CACHE` — is Gradle broken?" **No.** `clean` deletes current outputs in `build/`; when the build cache is enabled, Gradle can still restore outputs matching the same task inputs from a cache stored elsewhere. That is precisely why we must separate **deleting outputs** from **cleaning caches**.
 
-Bài Knowledge **“Chính sách dọn cache và phân biệt với xóa thư mục build”**, thuộc nhóm **Các lớp cache** trong **Build Tool Gradle**, giải thích:
+This Knowledge lesson, **"Cache cleanup policies and distinguishing them from deleting the build directory,"** in the **Cache layers** group under **Build Tool Gradle**, explains:
 
-1. Các vị trí `build/`, `.gradle/` của project, `GRADLE_USER_HOME` và remote cache khác nhau thế nào.
-2. `clean` thực sự xóa gì; vì sao nó không phải lệnh global reset Gradle.
-3. Phân biệt **UP-TO-DATE**, **FROM-CACHE**, **configuration cache**, **dependency cache**, **compiled script cache**, **wrapper distribution cache**, **transform cache** và daemon state.
-4. Gradle tự dọn cache theo thời gian sử dụng như thế nào; retention mặc định, init scripts và các chế độ `DEFAULT`, `ALWAYS`, `DISABLED`.
-5. Khi nào cần `--refresh-dependencies`, `--rerun-tasks`, `--no-build-cache`, `--no-configuration-cache`, `--offline` hoặc `--stop` thay vì xóa thư mục.
-6. Quy trình dọn cache an toàn trên laptop, mono-repo, CI runners và remote build cache.
-7. Lab Java 17 chạy được bằng Gradle 8.10.2, Groovy/Kotlin DSL và `javac`/`java`, với stdout chính xác và cách đọc task outcomes.
+1. How `<project>/build/`, project `.gradle/`, `GRADLE_USER_HOME`, and the remote cache differ.
+2. What `clean` actually deletes, and why it is not a global Gradle reset command.
+3. How to distinguish **UP-TO-DATE**, **FROM-CACHE**, the **configuration cache**, the **dependency cache**, the **compiled script cache**, the **wrapper distribution cache**, the **transform cache**, and daemon state.
+4. How Gradle automatically cleans up caches over time; default retention, init scripts, and `DEFAULT`, `ALWAYS`, `DISABLED` modes.
+5. When to use `--refresh-dependencies`, `--rerun-tasks`, `--no-build-cache`, `--no-configuration-cache`, `--offline`, or `--stop` instead of deleting directories.
+6. Safe cache cleanup workflows on laptops, monorepos, CI runners, and remote build caches.
+7. A runnable Java 17 lab using Gradle 8.10.2, Groovy/Kotlin DSL, and `javac`/`java`, with exact stdout and guidance on reading task outcomes.
 
-**Nguyên tắc:** sửa đúng **lớp có vấn đề**, dùng **can thiệp ít phá hủy nhất**, và bảo đảm có thể giải thích **cái gì bị xóa, cái gì còn nguyên, cái gì sẽ được tạo lại**.
+**Principle:** fix the **actual layer having the issue**, use the **least destructive intervention**, and be able to explain **what was deleted, what remains intact, and what will be regenerated**.
 
-## 1. Mô hình tổng thể: output khác cache
+## 1. Overall model: outputs vs. caches
 
-Có ba nhóm dữ liệu dễ bị lẫn lộn:
+Three groups of data are easily confused:
 
-- **Outputs được tạo từ build:** compiled classes, JARs, test reports, generated sources, distributions… thường dưới `<project>/build/`.
-- **State/cache phục vụ Gradle:** dữ liệu giúp resolve dependency, bỏ qua task, tránh cấu hình lại build, phục hồi task outputs, lưu toolchain/distribution… nằm tại project `.gradle/` hoặc Gradle User Home.
-- **Dữ liệu bên ngoài build:** source code, Gradle Wrapper files được commit, repositories bên ngoài, remote build cache, IDE caches, CI service caches. Những thứ này không bị xóa bởi `clean` thông thường.
+- **Build-generated outputs:** compiled classes, JARs, test reports, generated sources, distributions... usually under `<project>/build/`.
+- **Gradle state/caches:** data helping resolve dependencies, skip tasks, avoid reconfiguring the build, restore task outputs, and store toolchains/distributions... located in project `.gradle/` or Gradle User Home.
+- **External build data:** source code, committed Gradle Wrapper files, external repositories, remote build caches, IDE caches, and CI service caches. Normal `clean` never deletes these.
 
-Sơ đồ giản lược:
+Simplified diagram:
 
 ```mermaid
 flowchart TD
@@ -40,23 +40,23 @@ flowchart TD
     X --> H
 ```
 
-Mũi tên `clean → build/` **không** kéo theo `clean → ~/.gradle/caches/` hay `clean → remote cache`.
+The arrow `clean -> build/` does **not** imply `clean -> ~/.gradle/caches/` or `clean -> remote cache`.
 
-### Cùng một tên “cache” nhưng mục đích khác nhau
+### Same word "cache," different purposes
 
-Ví dụ:
+For example:
 
-- Dependency cache giúp **không tải lại thư viện**.
-- Task output build cache giúp **không thực thi lại một task cacheable** khi inputs/implementation match.
-- Configuration cache giúp **không chạy lại toàn bộ cấu hình** khi configuration inputs hợp lệ.
-- Project-local incremental history giúp Gradle so sánh **UP-TO-DATE** cho workspace hiện tại.
-- JVM daemon làm giảm startup overhead; nó không phải một folder để `clean` xóa.
+- Dependency cache avoids **re-downloading libraries**.
+- Task output build cache avoids **re-executing a cacheable task** when inputs/implementation match.
+- Configuration cache avoids **re-running full configuration** when configuration inputs are valid.
+- Project-local incremental history lets Gradle evaluate **`UP-TO-DATE`** for the current workspace.
+- The JVM daemon cuts startup overhead; it is not a folder for `clean` to delete.
 
-Không có một “thùng cache” duy nhất mà lệnh `clean` có thể reset an toàn mọi loại.
+There is no single "cache bucket" that `clean` can safely reset across all types.
 
-## 2. Bản đồ thư mục: nhớ đúng cấp sở hữu
+## 2. Directory map: remember ownership levels
 
-Giả sử project của bạn là `cache-cleanup-lab`:
+Suppose your project is `cache-cleanup-lab`:
 
 ```text
 cache-cleanup-lab/
@@ -69,7 +69,7 @@ cache-cleanup-lab/
 │   ├── gradle-wrapper.jar
 │   └── gradle-wrapper.properties
 ├── src/main/java/...
-├── build/                       # (A) outputs của project
+├── build/                       # (A) project outputs
 │   ├── classes/
 │   ├── libs/
 │   ├── reports/
@@ -79,7 +79,7 @@ cache-cleanup-lab/
     └── configuration-cache/
 ```
 
-Trong user home, mặc định Linux/macOS `~/.gradle/`; Windows thường `%USERPROFILE%\.gradle\`:
+In the user home, by default `~/.gradle/` on Linux/macOS and typically `%USERPROFILE%\.gradle\` on Windows:
 
 ```text
 ~/.gradle/                       # (C) Gradle User Home
@@ -91,171 +91,171 @@ Trong user home, mặc định Linux/macOS `~/.gradle/`; Windows thường `%USE
 │   └── jars-*/                  # instrumented JAR caches
 ├── wrapper/dists/               # Gradle Wrapper distributions
 ├── daemon/<gradle-version>/     # registry + daemon log files
-├── jdks/                        # JDKs được provision nếu có
-├── init.d/                      # init scripts, gồm cleanup settings nếu có
-└── gradle.properties            # user-level settings, có thể chứa secrets
+├── jdks/                        # provisioned JDKs if any
+├── init.d/                      # init scripts, including cleanup settings if any
+└── gradle.properties            # user-level settings, may contain secrets
 ```
 
-Các tên hậu tố như `modules-2`, `build-cache-1`, `jars-9`, `transforms-3` là **ví dụ format versions**, không phải hợp đồng ổn định để automation hard-code mãi mãi. Gradle có thể đổi layout ở bản mới. Gradle User Home có thể không nằm tại `~/.gradle` nếu môi trường đã đặt `GRADLE_USER_HOME` hoặc lựa chọn user home bằng CLI; kiểm tra trước khi chẩn đoán.
+Suffix names such as `modules-2`, `build-cache-1`, `jars-9`, and `transforms-3` are **illustrative format versions**, not a permanent stable contract for automation to hardcode forever. Gradle can change layouts in newer releases. Gradle User Home may also reside elsewhere than `~/.gradle` if `GRADLE_USER_HOME` or CLI home options are set; verify before diagnosing.
 
-### Bảng quyết định theo directory
+### Decision table by directory
 
-| Vị trí | Chứa gì? | `clean` thường xóa? | Khi mất có thể tạo lại? |
+| Location | Contents | Usually deleted by `clean`? | Regenerable if lost? |
 | --- | --- | --- | --- |
-| `<project>/build/` | JAR, class, generated files, reports | **Có**, nếu task clean của project ấy được chạy | Có, khi chạy tasks tương ứng và input/tool có sẵn |
-| `<root>/.gradle/<version>/` | Project-local task snapshots/state | **Không** | Có, nhưng phải cấu hình/tính lại |
-| `<root>/.gradle/configuration-cache/` | Serialized configuration model | **Không** | Có, Gradle cấu hình lại nếu bật cache |
-| `GRADLE_USER_HOME/caches/modules-2/` | Downloaded dependencies + metadata | **Không** | Có nếu repository/mạng/sources còn truy cập được |
-| `GRADLE_USER_HOME/caches/build-cache-1/` | Local build cache task outputs | **Không** | Có, nhưng task có thể phải chạy lại |
-| `GRADLE_USER_HOME/caches/<version>/` | Script/JAR caches theo Gradle version | **Không** | Có, có thể làm build sau chậm |
-| `GRADLE_USER_HOME/wrapper/dists/` | Wrapper distributions đã tải | **Không** | Tải lại nếu URL distribution khả dụng |
-| `GRADLE_USER_HOME/daemon/` | Daemon state/logs | **Không** | Daemon/log mới khi cần |
-| Remote build cache | Task outputs ở server khác | **Không** | Theo retention/chính sách server; không nên xóa tùy tiện |
-| `src/`, `settings.gradle`, `gradlew` | Source và build definition | **Không** | Không thể coi là cache để tự xóa |
+| `<project>/build/` | JARs, classes, generated files, reports | **Yes**, if that project's `clean` task runs | Yes, by running corresponding tasks with inputs/tools available |
+| `<root>/.gradle/<version>/` | Project-local task snapshots/state | **No** | Yes, though Gradle must reconfigure/recompute |
+| `<root>/.gradle/configuration-cache/` | Serialized configuration model | **No** | Yes, Gradle reconfigures if cache is enabled |
+| `GRADLE_USER_HOME/caches/modules-2/` | Downloaded dependencies + metadata | **No** | Yes, if repositories/network/sources remain reachable |
+| `GRADLE_USER_HOME/caches/build-cache-1/` | Local build cache task outputs | **No** | Yes, though tasks may have to re-execute |
+| `GRADLE_USER_HOME/caches/<version>/` | Script/JAR caches per Gradle version | **No** | Yes, though subsequent builds may be slower |
+| `GRADLE_USER_HOME/wrapper/dists/` | Downloaded Wrapper distributions | **No** | Re-downloads if distribution URL is reachable |
+| `GRADLE_USER_HOME/daemon/` | Daemon state/logs | **No** | New daemon/logs created when needed |
+| Remote build cache | Task outputs on another server | **No** | Per server retention/policy; never delete casually |
+| `src/`, `settings.gradle`, `gradlew` | Sources and build definitions | **No** | Cannot be treated as caches to delete |
 
-**Cảnh báo quan trọng:** xóa trọn `~/.gradle` không chỉ xóa caches. Bạn có thể xóa luôn `gradle.properties`, init scripts, credentials, downloaded JDKs, Wrapper distributions và logs phục vụ debug. Không dùng toàn bộ Gradle User Home như một folder rác.
+**Critical warning:** deleting all of `~/.gradle` deletes more than caches. You can wipe out `gradle.properties`, init scripts, credentials, downloaded JDKs, Wrapper distributions, and debug logs. Never treat the entire Gradle User Home as a trash folder.
 
-## 3. `clean` là task của build, không phải “clear all cache”
+## 3. `clean` is a build task, not "clear all caches"
 
-Khi áp dụng các plugins như `java`, `java-library` hoặc `application` (thông qua base/lifecycle plugins), project thường có task `clean` kiểu Delete gắn với **build directory** hiện hành.
+When applying plugins such as `java`, `java-library`, or `application` (via the `base`/lifecycle plugins), a project normally gets a `Delete`-type `clean` task bound to its current **build directory**.
 
-Ví dụ:
+For example:
 
 ```bash
 ./gradlew clean
 ```
 
-được hiểu là yêu cầu Gradle thực thi các task `clean` mà task selector khớp trong build/project context, không phải yêu cầu Gradle xóa mọi directory có chữ “cache”. Với multi-project, dùng **task path rõ ràng** để tránh nhầm:
+means asking Gradle to execute the `clean` task(s) matching the task selector in the build/project context—not asking Gradle to delete every directory containing the word "cache." In multi-project builds, use **explicit task paths** to avoid mistakes:
 
 ```bash
 ./gradlew :app:clean
 ./gradlew :core:clean
 ```
 
-Lệnh `:app:clean` chỉ chạy task clean của project `:app`; nếu task được cấu hình theo convention, nó xóa `layout.buildDirectory` của app. Với một root Java project, `:clean` xóa build directory của root. Với CLI unqualified `clean`, Gradle có thể chọn các tasks khớp ở subprojects tùy project context; muốn scope chắc chắn thì gọi qualified paths.
+`:app:clean` runs only the `clean` task of `:app`; when configured by convention, it deletes the app's `layout.buildDirectory`. In a single-root Java project, `:clean` deletes the root's build directory. With an unqualified `clean` on the CLI, Gradle can select matching tasks across subprojects depending on project context; use qualified paths for exact scoping.
 
-**Không phải mọi project đều có task `clean` mặc định.** Một project không áp dụng Base/Java/Application plugin hoặc plugin tương đương có thể không có task đó. Dùng:
+**Not every project has a `clean` task by default.** A project without the Base/Java/Application plugin or an equivalent plugin may lack that task. Run:
 
 ```bash
 ./gradlew tasks --all
 ./gradlew :app:tasks --all
 ```
 
-để biết task nào thực sự tồn tại, đừng khẳng định mọi Gradle project đều có `clean` như built-in command độc lập khỏi plugin.
+to see which tasks actually exist rather than claiming every Gradle project has `clean` as a plugin-independent built-in command.
 
-### Build directory có thể tùy chỉnh
+### Build directories can be customized
 
-Trong Gradle hiện đại, output directory do `layout.buildDirectory` đại diện. Nếu module tùy chỉnh:
+In modern Gradle, output directories are represented by `layout.buildDirectory`. If a module customizes it:
 
 ```groovy
 layout.buildDirectory = layout.projectDirectory.dir('out')
 ```
 
-thì clean task được plugin cấu hình phù hợp có thể nhắm **`out/`**, không nhất thiết là folder tên `build/`. Ví dụ trên là snippet; không dùng nó như một bước bắt buộc trong lab.
+then a properly configured `clean` task can target **`out/`** rather than a folder named `build/`. This is an illustrative snippet, not a mandatory lab step.
 
-**Quan trọng:** custom task ghi file ngoài `layout.buildDirectory` hoặc ngoài declared outputs có thể **không được clean** bởi task `clean` thông thường. Nếu task ghi ra `generated/` ở root hoặc `../shared-output/`, phải thiết kế ownership và cleanup task riêng, không mở rộng `clean` thành lệnh xóa mọi thư mục tùy ý.
+**Important:** custom tasks writing files outside `layout.buildDirectory` or declared outputs may **not be cleaned** by the standard `clean` task. If a task writes to `generated/` at root or `../shared-output/`, design dedicated ownership and cleanup tasks instead of stretching `clean` to wipe arbitrary folders.
 
-### Điều `clean` không làm
+### What `clean` does NOT do
 
-`clean` không tự:
+`clean` does not automatically:
 
-- Xóa dependency artifacts đã tải trong User Home.
-- Xóa task output local/remote build cache.
-- Xóa `.gradle/configuration-cache`.
-- Xóa Wrapper distributions.
-- Xóa JDK toolchains đã provision.
-- Xóa daemon logs.
-- Buộc Gradle làm mới dependency resolution của mọi module.
-- Xóa Gradle installation, Maven cache hoặc IDE indexes.
-- Tải lại dependency hay xoá caches của tất cả projects trên máy.
+- Delete downloaded dependency artifacts in User Home.
+- Delete the local/remote task output build cache.
+- Delete `.gradle/configuration-cache`.
+- Delete Wrapper distributions.
+- Delete provisioned JDK toolchains.
+- Delete daemon logs.
+- Force Gradle to refresh dependency resolution for all modules.
+- Delete the Gradle installation, Maven cache, or IDE indexes.
+- Re-download dependencies or wipe caches for all projects on the machine.
 
-Đây là lý do `clean` thường là bước **ít phá hủy hơn** xóa cache.
+That is why `clean` is generally far **less destructive** than clearing caches.
 
-## 4. Ba trạng thái task dễ bị hiểu nhầm
+## 4. Three commonly misunderstood task states
 
-Sau khi chạy một task Gradle, bạn có thể gặp:
+After running a Gradle task, you may see:
 
-| Trạng thái | Ý nghĩa giản lược | Phụ thuộc dữ liệu nào? |
+| Status | Simplified meaning | What data does it depend on? |
 | --- | --- | --- |
-| `UP-TO-DATE` | Task output hiện có phù hợp với snapshots của inputs/outputs; action không cần chạy | Task history và output tại workspace |
-| `FROM-CACHE` | Task outputs phù hợp được lấy từ build cache; action không cần chạy | Local/remote build cache và task cache key |
-| Task chạy thật | Gradle thực thi action vì chưa có output phù hợp/không thể reuse | Source/tool/plugin/configuration |
-| `NO-SOURCE` | Source task trống; Gradle không có work để làm | Input source set |
-| `SKIPPED` | Task bị bỏ qua vì điều kiện/logic task | Task semantics |
+| `UP-TO-DATE` | Existing task outputs match input/output snapshots; action needs no run | Workspace task history and outputs |
+| `FROM-CACHE` | Matching task outputs fetched from build cache; action needs no run | Local/remote build cache and task cache key |
+| Task actually executes | Gradle runs the action because no valid/reusable output exists | Sources/tools/plugins/configuration |
+| `NO-SOURCE` | Source task is empty; Gradle has no work to do | Input source set |
+| `SKIPPED` | Task skipped due to a condition or task logic | Task semantics |
 
-**`FROM-CACHE` không chứng minh `clean` thất bại**. Nó chứng minh build cache vẫn có artifact phù hợp sau khi outputs hiện tại bị xóa, đây là hành vi dự kiến.
+**`FROM-CACHE` does not prove `clean` failed**. It proves the build cache still held matching artifacts after current outputs were deleted, which is the intended behavior.
 
-### Quan hệ giữa clean và build cache
+### Relationship between clean and build cache
 
 ```text
-Lần 1: build --build-cache
-  compileJava thực thi
-  -> build/classes/java/main/... được tạo
-  -> entry có thể được lưu trong local build cache
+Run 1: build --build-cache
+  compileJava executes
+  -> build/classes/java/main/... is created
+  -> entry can be stored in local build cache
 
-Lần 2: build --build-cache
-  inputs và outputs không đổi
-  -> compileJava có thể UP-TO-DATE
+Run 2: build --build-cache
+  inputs and outputs unchanged
+  -> compileJava can be UP-TO-DATE
 
-Chạy clean
-  -> build/ bị xóa
-  -> build cache ở user home vẫn còn
+Run clean
+  -> build/ is deleted
+  -> build cache in user home remains
 
-Lần 3: build --build-cache
-  outputs thiếu
-  -> compileJava có thể FROM-CACHE
-  -> classes được phục hồi mà không cần compile lại
+Run 3: build --build-cache
+  outputs missing
+  -> compileJava can be FROM-CACHE
+  -> classes are restored without recompiling
 ```
 
-Có thể không nhìn thấy `FROM-CACHE` nếu task không cacheable, cache tắt, inputs/plugin/toolchain thay đổi, cache entry đã bị dọn hoặc bị lỗi, hoặc tác vụ buộc phải thực thi. **Không hard-code một task outcome làm kết luận chắc chắn trên mọi máy.**
+`FROM-CACHE` might not appear if the task is not cacheable, caching is disabled, inputs/plugins/toolchain changed, the cache entry was evicted or corrupted, or the task was forced to execute. **Never hardcode a task outcome as a guaranteed rule across every machine.**
 
-## 5. Dependency cache không phải build cache
+## 5. Dependency cache is not build cache
 
-Đây là hai lớp thường bị nhập chung.
+These two layers are frequently conflated.
 
 **Dependency cache**:
 
-- Lưu artifacts, metadata của external modules/Gradle plugins đã resolve.
-- Ví dụ location: `GRADLE_USER_HOME/caches/modules-2/`.
-- Giúp tránh tải lại POM/JAR và xử lý metadata từ repositories.
-- Có TTL logic cho dynamic versions và changing modules.
-- Có thể được dùng ngay cả khi bạn **không bật task output build cache**.
-- `--refresh-dependencies` tác động tới việc kiểm tra lại dependency resolution, không phải cách chuẩn để xóa mọi cached bytes.
+- Stores artifacts and metadata of resolved external modules/Gradle plugins.
+- Example location: `GRADLE_USER_HOME/caches/modules-2/`.
+- Avoids re-downloading POMs/JARs and reprocessing repository metadata.
+- Has TTL logic for dynamic versions and changing modules.
+- Works even when you **do not enable the task output build cache**.
+- `--refresh-dependencies` triggers rechecking dependency resolution, not a standard way to wipe all cached bytes.
 
 **Task output build cache**:
 
-- Lưu outputs của task có thể cache theo input/implementation fingerprints.
-- Ví dụ local cache: `GRADLE_USER_HOME/caches/build-cache-1/`.
-- Khi khớp, Gradle có thể khôi phục outputs thay vì chạy task action.
-- Được bật bằng `--build-cache` hoặc `org.gradle.caching=true`, nếu môi trường/config không thay.
-- Có thể có **local cache** và **remote cache**.
-- Không phải kho “chứa mọi Maven dependency” thay cho dependency cache.
+- Stores outputs of cacheable tasks keyed by input/implementation fingerprints.
+- Example local cache: `GRADLE_USER_HOME/caches/build-cache-1/`.
+- On a match, Gradle can restore outputs instead of running the task action.
+- Enabled via `--build-cache` or `org.gradle.caching=true`, provided environment/config do not disable it.
+- Can have both a **local cache** and a **remote cache**.
+- Not a store "holding all Maven dependencies" in place of the dependency cache.
 
-### Sửa lỗi dependency stale đúng cách
+### Fixing stale dependencies properly
 
-Nếu dependency được publish lại hoặc dynamic version chưa cập nhật, bắt đầu bằng:
+If a dependency was republished or a dynamic version has not updated, start with:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew build --refresh-dependencies
 ```
 
-`--refresh-dependencies` yêu cầu Gradle **kiểm tra lại** repositories/metadata và xác thực artifacts; nó **không nhất thiết tải lại toàn bộ JAR** nếu checksum xác nhận file hiện tại không đổi. Đây không phải tương đương:
+`--refresh-dependencies` tells Gradle to **recheck** repositories/metadata and verify artifacts; it **does not necessarily re-download entire JARs** if checksums confirm existing files are unchanged. It is not equivalent to:
 
 ```text
-xóa ~/.gradle/caches/modules-2
+deleting ~/.gradle/caches/modules-2
 ```
 
-Xóa cache thủ công có thể làm mất khả năng build offline và buộc tải lại rất nhiều files, trong khi nguyên nhân thực là sai repository order, metadata, changing flag hoặc dependency lockfile.
+Manually deleting the cache can break offline builds and force massive re-downloads, when the true cause is repository ordering, metadata, a missing `changing` flag, or a dependency lockfile.
 
-### Dynamic/changing TTL và retention là hai chính sách khác
+### Dynamic/changing TTL and retention are two separate policies
 
-- **TTL resolution**: bao lâu Gradle có thể dùng lại metadata/resolved dynamic/changing version trước khi kiểm tra server. Docs mặc định nêu khoảng **24 giờ** cho dynamic/changing dependencies (có API tùy chỉnh).
-- **Retention của cached artifact files**: bao lâu artifacts **không dùng tới** được giữ trước khi Gradle dọn khỏi disk. Docs hiện hành nêu **30 ngày** cho downloaded resources mặc định.
+- **Resolution TTL**: how long Gradle can reuse resolved dynamic/changing version metadata before checking the server again. Current docs state about **24 hours** by default for dynamic/changing dependencies (customizable via API).
+- **Retention of cached artifact files**: how long **unused** artifacts are kept before Gradle deletes them from disk. Current docs state **30 days** by default for downloaded resources.
 
-Một artifact không tải mới trong 24 giờ **không đồng nghĩa bị xóa khỏi disk sau 24 giờ**. Cũng không phải “downloaded resources retention = 30 ngày” có nghĩa Gradle chỉ cập nhật version mỗi 30 ngày.
+An artifact not re-downloaded for 24 hours **is not deleted from disk after 24 hours**. Nor does "downloaded resources retention = 30 days" mean Gradle checks for new versions only every 30 days.
 
-Có thể điều chỉnh TTL trong build script khi thực sự cần, ví dụ:
+You can adjust TTL in a build script when truly needed, e.g.:
 
 ```groovy
 configurations.configureEach {
@@ -264,72 +264,72 @@ configurations.configureEach {
 }
 ```
 
-Đây là **cấu hình resolution TTL**, **không phải** Gradle User Home cache cleanup retention. Không hạ TTL xuống 0 cho toàn công ty chỉ để sửa một artifact stale, vì sẽ tăng truy cập repository và giảm tính ổn định.
+This is **resolution TTL configuration**, **not** Gradle User Home cache cleanup retention. Do not drop TTL to 0 company-wide just to fix one stale artifact, as it increases repository traffic and hurts stability.
 
-## 6. Configuration cache không nằm trong build/
+## 6. Configuration cache does not live in build/
 
-`Configuration cache` giúp Gradle reuse cấu hình build giữa các lần chạy hợp lệ. Dữ liệu project-local thường nằm dưới:
+The `Configuration cache` lets Gradle reuse build configuration across compatible runs. Project-local data typically lives under:
 
 ```text
 <root>/.gradle/configuration-cache/
 ```
 
-Nó **khác** với:
+It **differs** from:
 
 - `build/`: compiled classes/JARs.
 - `~/.gradle/caches/build-cache-1/`: task output build cache.
 - `.gradle/<gradle-version>/`: project-local incremental/task state.
 - Dependency cache: downloaded module artifacts.
 
-Bật một lần:
+Enable once:
 
 ```bash
 ./gradlew build --configuration-cache
 ```
 
-hoặc khai báo có chủ đích trong `gradle.properties`:
+or declare intentionally in `gradle.properties`:
 
 ```properties
 org.gradle.configuration-cache=true
 ```
 
-**Không cần xóa configuration cache chỉ vì thay build script.** Gradle theo dõi các configuration inputs và có thể tự invalidate/khởi tạo cache entry mới nếu thay đổi ảnh hưởng model. Nếu phát hiện lỗi cache corrupted thực sự, thao tác chỉ với `.gradle/configuration-cache` là hẹp hơn xóa `~/.gradle`.
+**No need to delete the configuration cache just because you edited a build script.** Gradle tracks configuration inputs and automatically invalidates/rebuilds the cache entry if changes affect the model. If genuine cache state corruption is found, targeting `.gradle/configuration-cache` alone is far narrower than deleting `~/.gradle`.
 
-`--no-configuration-cache` tắt việc sử dụng cơ chế cho invocation đó; **không tự xóa** các stored entries. Tương tự `--no-build-cache` không xóa local build cache.
+`--no-configuration-cache` disables using the mechanism for that invocation; it **does not delete** stored entries. Likewise, `--no-build-cache` does not delete the local build cache.
 
-### Cách thử lỗi configuration cache tối thiểu
+### Minimal way to test configuration cache errors
 
 ```bash
 ./gradlew help --configuration-cache
 ./gradlew help --no-configuration-cache
 ```
 
-So sánh hành vi khi dùng/tắt configuration cache. Nếu build fail chỉ khi bật cache, xem báo cáo configuration cache và plugin incompatibility trước khi xóa cache bằng tay. Cấu hình sai như task action truy cập `Project` model phải sửa bằng API đúng, không được chữa lâu dài bằng xóa cache mỗi build.
+Compare behavior with configuration cache enabled vs. disabled. If the build fails only when the cache is on, check the configuration cache report and plugin incompatibilities before manually deleting caches. Misconfigurations such as a task action accessing the `Project` model must be fixed with proper APIs, not worked around permanently by wiping caches every build.
 
-## 7. Wrapper distributions và compiled scripts cũng được quản lý riêng
+## 7. Wrapper distributions and compiled scripts are also managed separately
 
-`Gradle Wrapper` nằm trong repository ở `gradle/wrapper/`, nhưng distribution tải về để thực thi Gradle thường nằm tại:
+The `Gradle Wrapper` lives in the repository under `gradle/wrapper/`, whereas the downloaded distribution used to execute Gradle normally sits at:
 
 ```text
 GRADLE_USER_HOME/wrapper/dists/
 ```
 
-Đây là hai phần **khác nhau**:
+These are two **different** things:
 
-- Repo `gradle-wrapper.jar` và `gradle-wrapper.properties` được commit (build bootstrap).
-- User Home `wrapper/dists` chứa Gradle zip/distribution đã download/unpack.
+- Repo `gradle-wrapper.jar` and `gradle-wrapper.properties` are committed (build bootstrap).
+- User Home `wrapper/dists` contains downloaded/unpacked Gradle zips/distributions.
 
-`clean` không xóa cả hai. Xóa distribution cache có thể buộc Wrapper tải distribution lại, dễ gặp lỗi khi offline hoặc repository server chưa sẵn sàng.
+`clean` deletes neither. Deleting the distribution cache can force the Wrapper to re-download the distribution, easily failing offline or when distribution servers are unavailable.
 
-Bên cạnh đó, cache biên dịch Groovy/Kotlin DSL scripts và Gradle-generated jars ở `GRADLE_USER_HOME/caches/<version>/` có thể cần được tạo lại khi chuyển Gradle version. Xóa chúng có thể tốn thời gian build, nhưng không sửa logic build script bị viết sai.
+In addition, compiled Groovy/Kotlin DSL script caches and Gradle-generated JARs in `GRADLE_USER_HOME/caches/<version>/` may need to be rebuilt when switching Gradle versions. Deleting them costs build time without fixing broken build script logic.
 
-**Không dùng câu “xóa Gradle cache” mà không nêu loại cache và path.** Một directory tên `wrapper` trong repository là nguồn bootstrap; một directory tên `wrapper/dists` trong User Home là downloaded distribution.
+**Never say "clear the Gradle cache" without naming the cache type and path.** A directory named `wrapper` in the repo is bootstrap code; `wrapper/dists` in User Home is the downloaded distribution.
 
-## 8. Lab Java 17: chứng minh clean khác build cache
+## 8. Java 17 lab: proving clean differs from build cache
 
-Đây là một **lab chạy được** với Gradle 8.10.2, Java 17 và core `application` plugin. Không cần external libraries để tránh việc dependency download làm nhiễu bài thực hành.
+This is a **runnable lab** using Gradle 8.10.2, Java 17, and the core `application` plugin. It needs no external libraries so dependency downloads do not distract from the exercise.
 
-### 8.1. Cây file
+### 8.1. File tree
 
 ```text
 cache-cleanup-lab/
@@ -350,7 +350,7 @@ cache-cleanup-lab/
                     └── Main.java
 ```
 
-Các Wrapper files phải được **sinh thật bằng Gradle wrapper task** và commit; `gradle-wrapper.jar` không phải file text hoặc placeholder có thể tự tạo rỗng.
+The Wrapper files must be **genuinely generated via the Gradle `wrapper` task** and committed; `gradle-wrapper.jar` is not a text file or empty placeholder you can create manually.
 
 ### 8.2. settings.gradle
 
@@ -381,19 +381,19 @@ application {
 }
 ```
 
-`application` plugin đưa vào lifecycle liên quan Java và task `run`; nó cũng có `clean` qua Base plugin integration. Java toolchain 17 cấu hình compiler/launcher theo Gradle Java plugin. Khi chạy thủ công bằng `javac`/`java`, máy phải có JDK 17 (hoặc bản tương thích với target).
+The `application` plugin brings in Java lifecycle tasks and `run`; it also includes `clean` via Base plugin integration. Java toolchain 17 configures the compiler/launcher per the Gradle Java plugin. When running `javac`/`java` manually, the machine must have JDK 17 (or a target-compatible JDK).
 
 ### 8.4. gradle.properties
 
 ```properties
-# Task output build cache bật mặc định cho build này.
+# Task output build cache enabled by default for this build.
 org.gradle.caching=true
 
-# Không bắt buộc bật configuration cache để làm lab clean.
+# Configuration cache is not required for the clean lab.
 # org.gradle.configuration-cache=true
 ```
 
-`org.gradle.caching=true` bật build cache cho invocation không có override. Bạn vẫn có thể chạy `--no-build-cache` để chẩn đoán một lượt. Dòng comment về configuration cache **không kích hoạt nó**.
+`org.gradle.caching=true` enables the build cache for invocations without an override. You can still pass `--no-build-cache` to diagnose a run. The commented configuration cache line **does not enable it**.
 
 ### 8.5. src/main/java/demo/cache/Main.java
 
@@ -417,17 +417,17 @@ public final class Main {
 }
 ```
 
-Nested `record Greeting` cần Java 16+; lab target Java 17. Không có random, clock, network, OS-specific output nên stdout của chính chương trình cố định.
+Nested `record Greeting` requires Java 16+; the lab targets Java 17. There is no randomness, clock, network, or OS-specific output, so stdout from the program itself is deterministic.
 
-### 8.6. Tạo Wrapper một lần
+### 8.6. Generating the Wrapper once
 
-Nếu mới tạo project và máy đã cài Gradle tương thích:
+If creating a new project with a compatible Gradle installed:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2 --distribution-type bin
 ```
 
-Sau đó dùng chính Wrapper đã commit trong repo. Linux/macOS:
+Afterward, use the committed Wrapper in the repo. Linux/macOS:
 
 ```bash
 ./gradlew --version
@@ -435,16 +435,16 @@ Sau đó dùng chính Wrapper đã commit trong repo. Linux/macOS:
 ./gradlew -q run
 ```
 
-Stdout **do `demo.cache.Main` in**, không tính log Gradle:
+Stdout **printed by `demo.cache.Main`**, excluding Gradle logs:
 
 ```text
 Hello, Gradle!
 Cache lab: Java 17
 ```
 
-Các lệnh `--version` và `build` còn có log/task statuses tùy Gradle, JDK và cache. Không đồng nhất stdout của `run` với tất cả Gradle console output.
+`--version` and `build` also output logs/task statuses depending on Gradle, JDK, and cache state. Do not confuse `run`'s stdout with all Gradle console output.
 
-### 8.7. PowerShell tương đương
+### 8.7. PowerShell equivalent
 
 ```powershell
 .\gradlew.bat --version
@@ -452,64 +452,64 @@ Các lệnh `--version` và `build` còn có log/task statuses tùy Gradle, JDK 
 .\gradlew.bat -q run
 ```
 
-Stdout của Java app:
+Stdout of the Java app:
 
 ```text
 Hello, Gradle!
 Cache lab: Java 17
 ```
 
-### 8.8. Chuỗi thử nghiệm clean + cache
+### 8.8. Clean + cache test sequence
 
-Từ project root:
+From the project root:
 
 ```bash
-# Lần đầu: có thể phải compile và lưu task outputs vào cache.
+# First run: may compile and store task outputs in cache.
 ./gradlew build --build-cache --console=plain
 
-# Lần sau, nếu inputs/outputs không đổi, compileJava có thể UP-TO-DATE.
+# Next run: if inputs/outputs unchanged, compileJava can be UP-TO-DATE.
 ./gradlew build --build-cache --console=plain
 
-# Xóa project build outputs.
+# Delete project build outputs.
 ./gradlew clean --console=plain
 
-# build/ đã bị xóa; cache entry có thể vẫn còn ở User Home.
+# build/ was deleted; cache entry can still remain in User Home.
 ./gradlew build --build-cache --console=plain
 
-# Chương trình Java chạy được sau khi outputs được tạo hoặc restore.
+# Java program runs once outputs are built or restored.
 ./gradlew -q run
 ```
 
-Không kết luận mọi task đều `FROM-CACHE`. Một số lifecycle tasks không có action, một số không cacheable, một số có changed inputs. Với `compileJava`, lần sau `clean` nó **có thể** `FROM-CACHE` nếu entry cache hợp lệ vẫn tồn tại; đây là bằng chứng `clean` không xóa build cache.
+Do not assume every task reports `FROM-CACHE`. Some lifecycle tasks have no actions, some are non-cacheable, and some have changed inputs. For `compileJava`, after `clean` it **can** report `FROM-CACHE` if a valid cache entry exists; this proves `clean` did not delete the build cache.
 
-### 8.9. Đối chứng: build cache bị tắt cho invocation
+### 8.9. Control: build cache disabled for one invocation
 
 ```bash
 ./gradlew clean
 ./gradlew build --no-build-cache --console=plain
 ```
 
-Dù `gradle.properties` bật caching, `--no-build-cache` cho lượt này làm Gradle không dùng build cache. Tasks có thể chạy lại; lệnh **không xóa** cache entries đã có trước đó. Lần build sau có thể bật lại cache.
+Even though `gradle.properties` enables caching, `--no-build-cache` for this run prevents Gradle from using the build cache. Tasks can re-run; the command **does not delete** previously stored cache entries. Subsequent builds can use caching again.
 
-### 8.10. Đối chứng: rerun không phải clean
+### 8.10. Control: rerun is not clean
 
 ```bash
 ./gradlew compileJava --rerun-tasks --console=plain
 ```
 
-`--rerun-tasks` buộc task(s) được yêu cầu và dependencies thực thi, bỏ qua up-to-date checks; **nó không xóa toàn bộ `build/`**. Đây là lựa chọn khi bạn cần tái thực thi để chẩn đoán nhưng không muốn xóa reports/artifacts khác.
+`--rerun-tasks` forces requested task(s) and dependencies to execute, bypassing up-to-date checks; **it does not delete all of `build/`**. Use this when you need re-execution for diagnosis without wiping other reports/artifacts.
 
-Nếu muốn khảo sát behavior không bị cache xen vào, có thể thêm `--no-build-cache`:
+To inspect behavior free of cache interference, add `--no-build-cache`:
 
 ```bash
 ./gradlew compileJava --rerun-tasks --no-build-cache --console=plain
 ```
 
-Chạy xong không có nghĩa Gradle User Home đã được dọn. Task output build cache và dependency cache là hai lớp độc lập.
+Running this does not clean Gradle User Home. Task output build cache and dependency cache are two independent layers.
 
-### 8.11. Kiểm tra Java độc lập bằng javac/java
+### 8.11. Verifying Java independently with javac/java
 
-Để khẳng định chương trình Java không lệ thuộc Gradle caching:
+To confirm the Java program does not depend on Gradle caching:
 
 Linux/macOS:
 
@@ -528,18 +528,18 @@ javac --release 17 -encoding UTF-8 -d manual-classes src/main/java/demo/cache/Ma
 java -cp manual-classes demo.cache.Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Hello, Gradle!
 Cache lab: Java 17
 ```
 
-**Khác biệt cần hiểu:** `javac`/`java` trực tiếp không đọc `build.gradle`, không sử dụng Gradle local/remote build cache và tạo class files ở `manual-classes/`, ngoài build directory mặc định. Vì thế `./gradlew clean` **không có nghĩa xóa `manual-classes/`**. Nếu cần dọn output thủ công, tự quản lý directory đó theo quy trình của bài tập, không mặc nhiên giao cho Gradle.
+**Important distinction:** running `javac`/`java` directly does not read `build.gradle`, does not use Gradle's local/remote build cache, and puts class files into `manual-classes/`, outside the default build directory. Therefore, `./gradlew clean` **does not delete `manual-classes/`**. If you need to clean manual outputs, manage that directory yourself per your workflow rather than expecting Gradle to handle it.
 
-### 8.12. Kotlin DSL thay thế hoàn chỉnh
+### 8.12. Complete Kotlin DSL alternative
 
-Nếu dùng Kotlin DSL, thay `settings.gradle`/`build.gradle` bằng hai file sau (Java source và `gradle.properties` giữ nguyên).
+If using Kotlin DSL, replace `settings.gradle`/`build.gradle` with the two files below (Java source and `gradle.properties` remain unchanged).
 
 `settings.gradle.kts`:
 
@@ -570,11 +570,11 @@ application {
 }
 ```
 
-Dùng cùng các lệnh Wrapper, `javac`/`java` và stdout. Không giữ đồng thời cả hai build scripts với kỳ vọng Gradle trộn nội dung; chọn một DSL nhất quán cho project.
+Use the same Wrapper commands, `javac`/`java`, and stdout. Do not keep both DSL build scripts side by side expecting Gradle to merge their contents; stick to one DSL consistently per project.
 
-### 8.13. Kiểm tra file outputs của Java plugin
+### 8.13. Checking Java plugin output files
 
-Sau khi build thành công, bạn thường thấy:
+After a successful build, you typically see:
 
 ```text
 build/classes/java/main/demo/cache/Main.class
@@ -582,61 +582,61 @@ build/classes/java/main/demo/cache/Main$Greeting.class
 build/libs/cache-cleanup-lab.jar
 ```
 
-Tùy version và các task được chạy, những files khác như reports/tmp/distributions có thể có hoặc không. Với Gradle Java plugin, `build` chứa `jar`/`assemble`; tên artifact có thể thay đổi nếu project tùy chỉnh `archiveBaseName`/version.
+Depending on version and tasks run, other files such as reports/tmp/distributions may or may not exist. With the Gradle Java plugin, `build` contains `jar`/`assemble`; artifact names may vary if the project customizes `archiveBaseName`/version.
 
-`./gradlew clean` xóa build directory của root. Nó **không** xóa `src/main/java`, `gradlew`, `gradle/wrapper/`, `gradle.properties` hoặc downloaded Gradle distribution trong User Home.
+`./gradlew clean` deletes the root's build directory. It **does not** delete `src/main/java`, `gradlew`, `gradle/wrapper/`, `gradle.properties`, or downloaded Gradle distributions in User Home.
 
-## 9. Chính sách Gradle tự dọn caches theo thời gian
+## 9. Gradle's automatic cache cleanup policies over time
 
-Theo hướng dẫn **Gradle-managed Directories and Caches** của tài liệu Gradle hiện hành, Gradle có quy trình **automatic cleanup** cho Gradle User Home và project-local caches. Thường không cần xóa toàn bộ bằng tay.
+Per the **Gradle-managed Directories and Caches** guide in current Gradle docs, Gradle includes **automatic cleanup** for Gradle User Home and project-local caches. Manual full deletion is rarely needed.
 
-Dữ liệu được dọn theo **mức độ không sử dụng** và category, không phải “mỗi lần chạy clean sẽ dọn cache”.
+Data is purged by **inactivity** and category, not "every `clean` clears caches."
 
-### 9.1. Retention mặc định
+### 9.1. Default retention
 
-| Category | Retention mặc định đối với entries không còn được dùng | Ví dụ |
+| Category | Default retention for unused entries | Example |
 | --- | ---: | --- |
-| Released wrapper versions/caches | **30 ngày** | Gradle release distributions và version-specific caches |
-| Snapshot wrapper versions/caches | **7 ngày** | Gradle snapshot distributions |
-| Downloaded resources | **30 ngày** | Dependency artifacts/metadata tải từ repository |
-| Created resources | **7 ngày** | Artifact transforms/generated caches |
-| Local build cache entries | **7 ngày** | Task output build cache |
-| Daemon logs | **14 ngày** | Logs trong `daemon/<version>/` |
-| Project-local version-specific caches | Thường **7 ngày** không sử dụng | `.gradle/<version>/` |
+| Released wrapper versions/caches | **30 days** | Gradle release distributions and version-specific caches |
+| Snapshot wrapper versions/caches | **7 days** | Gradle snapshot distributions |
+| Downloaded resources | **30 days** | Dependency artifacts/metadata downloaded from repositories |
+| Created resources | **7 days** | Artifact transforms/generated caches |
+| Local build cache entries | **7 days** | Task output build cache |
+| Daemon logs | **14 days** | Logs in `daemon/<version>/` |
+| Project-local version-specific caches | Usually **7 days** unused | `.gradle/<version>/` |
 
-Các thời hạn trên là **defaults được mô tả trong tài liệu hiện hành**; kiểm tra bản Gradle thực tế vì phiên bản cũ có rules/API khác. Thời hạn không đồng nghĩa “file mới hơn 7 ngày sẽ bị xóa”: Gradle dựa trên **dấu sử dụng/access** và các điều kiện loại bỏ, không phải ngày tạo file đơn giản.
+These periods are **defaults described in current documentation**; check your exact Gradle release because older versions have different rules/APIs. Retention does not mean "files older than 7 days get deleted": Gradle checks **last access/usage marks** and eviction rules rather than raw creation dates.
 
-### 9.2. Cleanup diễn ra khi nào?
+### 9.2. When does cleanup run?
 
-Theo docs:
+Per docs:
 
-- Gradle kiểm tra/dọn định kỳ, mặc định **không quá một lần mỗi 24 giờ** cho các hạng mục tương ứng.
-- Với daemon, cleanup thường chạy nền khi daemon dừng/shutdown, không nhất thiết là thao tác đồng bộ ngay trong lệnh `clean`.
-- Với `--no-daemon`, cleanup có thể chạy foreground sau build session.
-- Cache entries đang dùng hoặc vẫn cần cho Gradle versions hiện hành có thể được giữ.
-- Gradle tự xử lý shared caches được dùng bởi nhiều versions theo quy tắc tương thích.
+- Gradle checks/cleans periodically, by default **no more than once every 24 hours** for the respective categories.
+- With the daemon, cleanup usually runs in the background when the daemon stops/shuts down, not necessarily synchronously inside a `clean` command.
+- With `--no-daemon`, cleanup can run in the foreground after the build session.
+- Cache entries still in use or needed by active Gradle versions can be retained.
+- Gradle handles shared caches used by multiple versions according to compatibility rules.
 
-Vì vậy nếu vừa build xong và thấy một file cache cũ vẫn tồn tại, **chưa đủ bằng chứng rằng auto cleanup hỏng**. Hãy xem retention category, last access, lịch cleanup, daemon state và Gradle version.
+So if you finish a build and still see an old cache file, that is **not enough proof that auto cleanup is broken**. Check retention category, last access, cleanup schedule, daemon state, and Gradle version.
 
-### 9.3. Không phải tất cả folders User Home đều cùng retention
+### 9.3. Not all User Home folders share the same retention
 
-Các thư mục như `gradle.properties`, `init.d/` và downloaded JDKs không nên bị xử lý như arbitrary dependency cache entries. Gradle User Home chứa cả **cấu hình của người dùng** lẫn caches, do đó không nên viết cron job xóa mọi thứ theo “file older than 7 days”.
+Directories like `gradle.properties`, `init.d/`, and downloaded JDKs should never be treated like arbitrary dependency cache entries. Gradle User Home holds both **user configuration** and caches, so never write a cron job deleting everything matching "file older than 7 days."
 
-## 10. Cấu hình retention qua init script của Gradle User Home
+## 10. Configuring retention via Gradle User Home init scripts
 
-**Từ Gradle 8.0+,** retention của các nhóm cache có thể được cấu hình theo API mới. Đây là **chính sách của Gradle User Home**, vì nó có thể phục vụ nhiều builds/repositories; **không** đặt đoạn dưới vào `project/build.gradle` rồi hy vọng nó tự điều chỉnh global caches.
+**Since Gradle 8.0+,** cache category retention can be configured via a dedicated API. This is a **Gradle User Home policy**, because it can serve multiple builds/repositories; **do not** drop the snippet below into `project/build.gradle` expecting it to govern global caches.
 
-Chọn **một** DSL tương thích với hệ thống, đặt file trong `GRADLE_USER_HOME/init.d/`.
+Pick **one** DSL compatible with your setup and place the file in `GRADLE_USER_HOME/init.d/`.
 
 ### 10.1. Groovy init script
 
-Đường dẫn:
+Path:
 
 ```text
 GRADLE_USER_HOME/init.d/cache-settings.init.gradle
 ```
 
-Nội dung ví dụ (chính sách minh họa, tùy nhu cầu):
+Example content (illustrative policy, adjust to needs):
 
 ```groovy
 beforeSettings { settings ->
@@ -651,26 +651,26 @@ beforeSettings { settings ->
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- Giữ released Gradle distributions/caches không dùng tới trong **45 ngày**.
-- Giữ snapshot versions **10 ngày**.
-- Giữ downloaded dependencies/resources không sử dụng **45 ngày**.
-- Dọn created/transformed resources sau **10 ngày** không dùng.
-- Dọn unused local build cache entries sau **5 ngày**.
-- Giữ daemon logs **14 ngày**.
+- Keep unused released Gradle distributions/caches for **45 days**.
+- Keep snapshot versions for **10 days**.
+- Keep unused downloaded dependencies/resources for **45 days**.
+- Clean created/transformed resources after **10 days** unused.
+- Clean unused local build cache entries after **5 days**.
+- Keep daemon logs for **14 days**.
 
-Đây là **ví dụ chọn retention**, không phải defaults. Nó cố tình khác mặc định để dễ nhận ra thao tác cấu hình. Đừng copy chính sách 45/5 ngày cho mọi CI runner mà không cân nhắc tốc độ download, disk quota và tần suất build.
+These are **sample retention values**, not defaults. They intentionally differ from defaults so configuration changes are easy to spot. Do not blindly copy 45/5-day policies onto every CI runner without weighing download speeds, disk quotas, and build frequency.
 
 ### 10.2. Kotlin DSL init script
 
-Đường dẫn tương đương (dùng **thay thế**, không cần đặt cả hai):
+Equivalent path (use **instead of**, never alongside, the Groovy one):
 
 ```text
 GRADLE_USER_HOME/init.d/cache-settings.init.gradle.kts
 ```
 
-Nội dung:
+Content:
 
 ```kotlin
 beforeSettings {
@@ -685,36 +685,36 @@ beforeSettings {
 }
 ```
 
-Cả hai snippets được thiết kế cho Gradle versions hỗ trợ cache retention DSL từ Gradle 8.0. Tên phương thức/property khác nhau theo DSL, nhưng cùng categories và chính sách. Chúng **không** tạo task `cleanCache`.
+Both snippets target Gradle versions supporting the cache retention DSL since Gradle 8.0. Method/property names differ by DSL, yet the categories and policies match. They **do not** create a `cleanCache` task.
 
-### 10.3. Tại sao đặt ở User Home, không ở root settings?
+### 10.3. Why configure in User Home instead of root settings?
 
-Một User Home có thể được nhiều builds cùng sử dụng. Nếu mỗi repository tự thay retention toàn cục trong `settings.gradle`, repo A muốn 3 ngày và repo B muốn 90 ngày sẽ tranh chính sách trên cùng caches. Gradle quy định cache cleanup settings qua **init scripts trong Gradle User Home**, tránh việc project khác nhau áp retention mâu thuẫn.
+One User Home can serve multiple builds. If each repository changed global retention in its own `settings.gradle`, repo A wanting 3 days and repo B wanting 90 days would fight over the same shared caches. Gradle places cache cleanup settings in **Gradle User Home init scripts** to avoid conflicting retention policies across projects.
 
-Trong CI, nếu mỗi job có riêng `GRADLE_USER_HOME`, có thể provision file init script bằng image/runner bootstrap. Nhưng đừng nhầm việc commit một script ở root repo tự động làm nó được Gradle chạy trong User Home: cần một bước cài đặt rõ ràng.
+In CI, if each job has its own `GRADLE_USER_HOME`, the init script can be provisioned by the image/runner bootstrap. However, do not mistakenly assume committing a script inside a repo root automatically executes it in User Home: an explicit installation step is required.
 
-### 10.4. Tương thích khi dùng nhiều Gradle versions
+### 10.4. Compatibility when running multiple Gradle versions
 
-Docs cảnh báo:
+Docs warn:
 
-- Gradle **trước 8.0** không có cùng cache retention DSL.
-- Các shared caches có thể được Gradle 7.x/8.x/9.x truy cập nếu cùng User Home.
-- Nếu bản mới muốn retention **dài hơn** mặc định của Gradle cũ, bản cũ vẫn có thể dọn shared entries **sớm hơn** policy của bản mới.
-- Khi policy dài/ngắn khác nhau có ý nghĩa, cân nhắc **User Home tách theo tập Gradle versions** và tránh share không có kiểm soát.
+- Gradle **prior to 8.0** lacks the same cache retention DSL.
+- Shared caches can be accessed by Gradle 7.x/8.x/9.x when sharing a User Home.
+- If a newer version wants **longer** retention than an older Gradle's default, the older Gradle can still evict shared entries **sooner** than the newer policy intends.
+- When divergent retention policies matter, consider **separating User Homes by Gradle version family** and avoiding uncontrolled sharing.
 
-Có thể áp logic guard theo version trước khi apply init script cho Gradle 8+, như Gradle docs minh họa. Với repo chỉ dùng Wrapper 8.10.2, đoạn config ở trên phù hợp; với máy chạy cả Gradle 7 và 9, phải kiểm tra chính xác compatibility của init scripts.
+You can add version guards before applying Gradle 8+ init script APIs, as illustrated in Gradle docs. For a repo pinned to Wrapper 8.10.2, the config above works cleanly; on machines running both Gradle 7 and 9, verify exact init script compatibility.
 
-## 11. Cleanup mode: DEFAULT, ALWAYS, DISABLED
+## 11. Cleanup modes: DEFAULT, ALWAYS, DISABLED
 
-Gradle cung cấp các chế độ điều hành cleanup:
+Gradle provides cleanup execution modes:
 
-| Mode | Ý nghĩa | Dùng khi nào |
+| Mode | Meaning | When to use |
 | --- | --- | --- |
-| `Cleanup.DEFAULT` | Dọn định kỳ, thường nền theo lịch | Lựa chọn mặc định cho máy phát triển/CI ổn định |
-| `Cleanup.ALWAYS` | Thực hiện cleanup ở cuối mỗi build session | Khi cần đảm bảo cleanup vừa chạy trước giai đoạn kiểm toán/disk checkpoint |
-| `Cleanup.DISABLED` | Không tự dọn Gradle User Home theo cơ chế đó | Ephemeral User Home hoặc chính sách dọn riêng đã được kiểm soát |
+| `Cleanup.DEFAULT` | Periodic cleanup, usually scheduled in background | Default choice for dev machines and stable CI |
+| `Cleanup.ALWAYS` | Runs cleanup at the end of every build session | When cleanup must run before auditing/disk checkpoints |
+| `Cleanup.DISABLED` | Disables automatic Gradle User Home cleanup | Ephemeral User Home or externally controlled cleanup policies |
 
-Một ví dụ Kotlin DSL **riêng** để minh họa mode:
+A **separate** Kotlin DSL example illustrating mode selection:
 
 ```kotlin
 beforeSettings {
@@ -724,24 +724,24 @@ beforeSettings {
 }
 ```
 
-Đặt trong init script User Home, **không** đưa vào `build.gradle.kts` của module.
+Place inside a User Home init script, **never** inside a module's `build.gradle.kts`.
 
-**Không suy rằng ALWAYS nghĩa “xóa mọi cache sau mỗi build”.** Nó có nghĩa **chạy cleanup theo retention rules** sau mỗi build session, chứ không phải bất kể recently used entries. Mode này có overhead, có thể làm mỗi build chậm hơn.
+**Do not assume `ALWAYS` means "delete all caches after every build."** It means **run cleanup per retention rules** after every build session, leaving recently used entries intact. This mode adds overhead and can slow down every build.
 
-`DISABLED` không xóa gì; nó **vô hiệu hóa automatic cache cleanup**, do đó caches có thể tăng nếu không có lifecycle khác quản lý. Dùng cho CI ephemeral chỉ khi user home thực sự bị hủy sau job hoặc có external cleanup policy.
+`DISABLED` deletes nothing; it **turns off automatic cache cleanup**, so caches can grow unbounded without another lifecycle mechanism. Use it on ephemeral CI only when the User Home is genuinely destroyed after the job or managed by external cleanup.
 
-## 12. Local build cache và remote build cache có retention độc lập
+## 12. Local build cache and remote build cache have independent retention
 
-Gradle build cache có thể gồm:
+Gradle build caches can include:
 
-- **Local cache:** directory trên máy chạy Gradle, mặc định dưới User Home nếu không cấu hình lại.
-- **Remote cache:** HTTP hoặc server khác chứa task outputs dùng chung giữa builders.
+- **Local cache:** directory on the machine running Gradle, defaulting under User Home unless reconfigured.
+- **Remote cache:** HTTP or other server storing task outputs shared across builders.
 
-`clean` không xóa cái nào. Gradle User Home init retention chỉ quản lý phạm vi Gradle cache cleanup tại home/local phù hợp; **không tự gửi yêu cầu purge toàn remote cache server**.
+`clean` deletes neither. Gradle User Home init retention manages only local/home cache cleanup scopes; it **never sends purge requests to remote cache servers**.
 
-### Đặt build cache ở directory riêng
+### Placing the build cache in a custom directory
 
-Có thể cấu hình local build cache trong `settings.gradle`:
+You can configure the local build cache in `settings.gradle`:
 
 ```groovy
 buildCache {
@@ -752,14 +752,14 @@ buildCache {
 }
 ```
 
-Đây là **snippet thay thế để giải thích vị trí cache**, không phải phần bắt buộc của lab. Nó đặt local build cache ở `local-build-cache/` tương đối theo settings của ví dụ. Khi làm vậy:
+This is an **alternative snippet explaining cache locations**, not a mandatory lab step. It places the local build cache at `local-build-cache/` relative to the settings file. When doing so:
 
-- `clean` vẫn nhắm project `build/`.
-- Local cache nằm ngoài `build/`, nên `clean` không tự xóa nó.
-- Directory local cache cần được `.gitignore` và quản lý disk usage theo policy.
-- Không nên chọn directory dùng chung với generated outputs của tasks.
+- `clean` still targets project `build/`.
+- The local cache sits outside `build/`, so `clean` leaves it intact.
+- The local cache directory must be in `.gitignore` and have its disk usage managed per policy.
+- Never share that directory with task-generated outputs.
 
-Kotlin DSL tương ứng:
+Equivalent Kotlin DSL:
 
 ```kotlin
 buildCache {
@@ -770,123 +770,123 @@ buildCache {
 }
 ```
 
-**Lưu ý:** nếu policy đã được áp trong settings hoặc init scripts khác, phải kiểm tra cấu hình hiệu lực. Đừng viết thêm nhiều `buildCache {}` blocks không kiểm soát và suy rằng policy mới chắc chắn thắng.
+**Note:** if policies already come from other settings or init scripts, verify the effective configuration. Never scatter multiple uncontrolled `buildCache {}` blocks assuming the newest one wins.
 
-### Remote cache không nên cho mọi PR quyền push
+### Remote caches should not grant push rights to every PR
 
-Trong CI dùng remote build cache, một pattern thường hợp lý là:
+In CI using a remote build cache, a sensible pattern is:
 
-- Trusted main-branch CI **được phép push** outputs đã kiểm chứng.
-- PR không tin cậy hoặc forked source **chỉ read** hoặc tắt cache, không được push vào shared trusted namespace.
-- Cache server có authentication, retention/quota, auditing và cơ chế xóa theo server policy.
-- Không cache output có secrets, absolute machine-specific paths hoặc data không reproducible.
-- Không coi một cache hit là bằng chứng source/build đã được kiểm thử đúng version.
+- Trusted main-branch CI **is allowed to push** verified outputs.
+- Untrusted PRs or forked sources **only read** or disable caching, never pushing into shared trusted namespaces.
+- The cache server enforces authentication, retention/quotas, auditing, and server-side deletion policies.
+- Never cache outputs containing secrets, machine-specific absolute paths, or non-reproducible data.
+- Never treat a cache hit as proof that the exact source/build was freshly tested.
 
-Xóa local User Home không xóa remote entries. Để điều tra một cached output bị nghi vấn, **tạm tắt remote/local cache cho build xác nhận**, so kết quả rồi mới xem xét purge một key/namespace cụ thể theo công cụ quản trị của server.
+Deleting local User Home does not delete remote entries. To investigate a suspect cached output, **temporarily disable remote/local caching on a verification build**, compare results, and only then purge specific keys/namespaces using server admin tools.
 
-## 13. “Muốn chạy lại task” không nhất thiết phải clean
+## 13. "Wanting to re-run a task" does not require `clean`
 
-Bạn thường có ba mục tiêu khác nhau:
+You usually have three distinct goals:
 
-1. **Xóa outputs của build**: `./gradlew clean`.
-2. **Buộc thực thi task**: `./gradlew test --rerun-tasks`.
-3. **Không lấy outputs từ build cache**: `./gradlew test --no-build-cache`.
+1. **Delete build outputs**: `./gradlew clean`.
+2. **Force task execution**: `./gradlew test --rerun-tasks`.
+3. **Skip loading outputs from build cache**: `./gradlew test --no-build-cache`.
 
-Có thể phối hợp:
+These can be combined:
 
 ```bash
 ./gradlew test --rerun-tasks --no-build-cache --console=plain
 ```
 
-Lệnh này giúp điều tra bug ở task execution mà không cần xóa global caches. Nếu app cần JAR sạch, có thể dùng `./gradlew clean build --no-build-cache` nhưng nó tạo lại nhiều outputs, tốn thời gian.
+This helps debug task execution bugs without touching global caches. If an app needs a clean JAR, you can run `./gradlew clean build --no-build-cache`, though it regenerates many outputs and takes longer.
 
-**Đừng dùng `--rerun-tasks` như cron job để “dọn cache”.** Nó làm tasks chạy lại, không giải phóng disk và không xóa dependency cache.
+**Never use `--rerun-tasks` as a cron job to "clean cache."** It forces tasks to re-run without freeing disk space or clearing the dependency cache.
 
-### Tạm tắt configuration cache để so sánh
+### Temporarily disabling configuration cache for comparison
 
 ```bash
 ./gradlew help --no-configuration-cache
 ./gradlew help --configuration-cache
 ```
 
-Đây là cách phân biệt lỗi của configuration cache với lỗi logic build thông thường; không cần xóa `.gradle` ở bước đầu.
+This separates configuration cache errors from normal build logic errors without deleting `.gradle` up front.
 
-## 14. “Dependency không cập nhật” cũng không nhất thiết phải xóa cache
+## 14. "Dependencies not updating" does not necessarily require deleting caches either
 
-Hãy thử theo thứ tự tăng dần:
+Try in escalating order:
 
-1. Xem module được resolve: `./gradlew dependencies --configuration runtimeClasspath`.
-2. Với conflict, dùng `dependencyInsight` đúng configuration/dependency.
-3. Kiểm tra version pin, dependency constraints, lockfile và repository priority.
-4. Dùng `--refresh-dependencies` một lượt nếu nghi metadata stale.
-5. Kiểm tra changing module/SNAPSHOT có được khai báo đúng không.
-6. Nếu cần làm việc offline, bảo đảm artifact còn trong cache; không xóa cache rồi bật offline.
-7. Chỉ khi có chứng cứ cache corruption rõ mới cân nhắc targeted cleanup sau khi các processes đã ngừng.
+1. Check resolved modules: `./gradlew dependencies --configuration runtimeClasspath`.
+2. For conflicts, run `dependencyInsight` on the relevant configuration/dependency.
+3. Check pinned versions, dependency constraints, lockfiles, and repository priority.
+4. Run `--refresh-dependencies` once if stale metadata is suspected.
+5. Verify changing modules/`SNAPSHOT`s are declared properly.
+6. If offline work is needed, ensure artifacts remain cached; never wipe caches and then go offline.
+7. Only with clear evidence of cache corruption should you perform targeted cleanup after stopping active processes.
 
-`--offline` yêu cầu Gradle **không truy cập mạng để resolve dependencies**; nếu artifact cần thiết chưa có trong local cache, build thất bại. Dùng nó để kiểm tra offline readiness, không phải để “dọn cache”.
+`--offline` instructs Gradle **not to hit the network to resolve dependencies**; if required artifacts are missing from the local cache, the build fails. Use it to verify offline readiness, not to "clean caches."
 
-### Bảng lệnh CLI: tác động thật
+### CLI command table: actual effects
 
-| Lệnh/flag | Làm gì? | Có xóa cache trên disk không? |
+| Command / flag | What does it do? | Does it delete disk caches? |
 | --- | --- | --- |
-| `./gradlew clean` | Xóa configured build outputs của task clean | Không xóa User Home caches |
-| `--build-cache` | Cho phép task output caching | Không |
-| `--no-build-cache` | Không dùng build cache trong invocation | Không |
-| `--configuration-cache` | Cho phép reuse configuration cache | Không |
-| `--no-configuration-cache` | Tắt reuse configuration cache cho invocation | Không |
-| `--refresh-dependencies` | Recheck dependency resolution/metadata | Không phải lệnh xóa toàn cache |
-| `--offline` | Không truy cập network để resolve dependencies | Không |
-| `--rerun-tasks` | Buộc task actions thực thi, bỏ up-to-date checks | Không |
-| `./gradlew --stop` | Yêu cầu daemon(s) của Gradle version tương ứng dừng | Không |
-| Xóa targeted project `.gradle/configuration-cache` | Bỏ cache cấu hình project cụ thể | Có, nhưng không đụng global deps/build cache |
+| `./gradlew clean` | Deletes configured build outputs of `clean` tasks | Does not delete User Home caches |
+| `--build-cache` | Enables task output caching | No |
+| `--no-build-cache` | Disables build cache for the invocation | No |
+| `--configuration-cache` | Enables configuration cache reuse | No |
+| `--no-configuration-cache` | Disables configuration cache reuse for the invocation | No |
+| `--refresh-dependencies` | Rechecks dependency resolution/metadata | Not a cache-wiping command |
+| `--offline` | Forbids network access for dependency resolution | No |
+| `--rerun-tasks` | Forces task actions to execute, skipping up-to-date checks | No |
+| `./gradlew --stop` | Stops daemon(s) for that Gradle version | No |
+| Deleting targeted project `.gradle/configuration-cache` | Discards that project's configuration cache | Yes, without touching global deps/build cache |
 
-Không có lệnh built-in phổ quát `./gradlew cleanCache` tương đương “xóa mọi loại Gradle cache”. Một plugin có thể tự tạo task tên đó, nhưng behavior phụ thuộc plugin chứ không phải Gradle mặc định.
+There is no universal built-in `./gradlew cleanCache` command meaning "delete all Gradle caches." A plugin might define a task with that name, yet its behavior depends on the plugin rather than Gradle defaults.
 
-## 15. Runbook chẩn đoán: từ ít phá hủy đến nhiều hơn
+## 15. Diagnostic runbook: from least destructive to more invasive
 
-### Case A — Compile output cũ hoặc báo lỗi do generated classes
+### Case A — Stale compile outputs or errors from generated classes
 
-1. Kiểm tra project task và build directory thực tế.
-2. Chạy task cụ thể với `--rerun-tasks --no-build-cache`.
-3. Nếu cần, `./gradlew :module:clean :module:build`.
-4. Đừng xóa `~/.gradle/caches/modules-2` khi lỗi nằm ở generated class trong `module/build/`.
+1. Inspect the project's actual tasks and build directory.
+2. Run the specific task with `--rerun-tasks --no-build-cache`.
+3. If needed, run `./gradlew :module:clean :module:build`.
+4. Do not delete `~/.gradle/caches/modules-2` when the bug is a generated class inside `module/build/`.
 
-### Case B — Nhầm artifact của external dependency
+### Case B — Wrong external dependency artifact
 
-1. Xem `dependencies` và `dependencyInsight`.
-2. Xác minh repository order/version constraints/lockfile.
-3. Dùng `--refresh-dependencies`.
-4. Kiểm tra artifact còn tồn tại trong repository nguồn.
-5. Tránh xóa dependency cache trên máy CI offline nếu chưa có kế hoạch tải lại.
+1. Run `dependencies` and `dependencyInsight`.
+2. Verify repository order, version constraints, and lockfiles.
+3. Run `--refresh-dependencies`.
+4. Verify the artifact still exists in the source repository.
+5. Avoid deleting the dependency cache on offline CI machines without a re-download plan.
 
-### Case C — Configuration cache lỗi khi build script đổi
+### Case C — Configuration cache fails after build script changes
 
-1. Chạy với `--no-configuration-cache` để so sánh.
-2. Đọc configuration cache report.
-3. Sửa plugin/task action dùng unsupported Project access.
-4. Chỉ khi có bằng chứng state corrupted thì xử lý **project-local `.gradle/configuration-cache`**, sau khi ngừng Gradle process/IDE import.
+1. Run with `--no-configuration-cache` to compare.
+2. Read the configuration cache report.
+3. Fix plugins/task actions using unsupported `Project` accesses.
+4. Only with evidence of corrupted state should you touch **project-local `.gradle/configuration-cache`**, after stopping Gradle processes/IDE imports.
 
-### Case D — Disk đầy vì Gradle User Home
+### Case D — Disk full due to Gradle User Home
 
-1. Xác định **đúng Gradle User Home** đang dùng.
-2. Kiểm kê dung lượng theo categories, không đoán.
-3. Kiểm tra default retention và chính sách của Gradle version.
-4. Nếu cleanup chưa chạy, cân nhắc init script/mode phù hợp.
-5. Đánh giá cost của tải lại dependencies/Wrapper distributions.
-6. Chỉ xóa targeted stale cache directory khi không còn active builds.
-7. Ưu tiên giữ source/config/credentials và cache artifacts cần cho offline/CI.
+1. Identify the **exact Gradle User Home** in use.
+2. Audit disk usage by category instead of guessing.
+3. Check default retention and your Gradle version's policies.
+4. If cleanup has not run, consider appropriate init script/mode settings.
+5. Weigh the cost of re-downloading dependencies/Wrapper distributions.
+6. Delete only targeted stale cache directories when no builds are active.
+7. Preserve sources/configs/credentials and artifacts required for offline/CI builds.
 
-### Case E — CI chậm vì cache miss
+### Case E — Slow CI due to cache misses
 
-1. Phân biệt **task output cache miss** với **dependency download miss**.
-2. Kiểm tra toolchain/Gradle versions, task inputs, path normalization.
-3. Kiểm tra cache server connectivity và quyền read/push.
-4. Kiểm tra cache key retention; cache bị dọn quá sớm có thể làm CI chậm.
-5. Đừng tăng retention vô hạn khi disk quota giới hạn; đo hit rate/size thật.
+1. Distinguish **task output cache misses** from **dependency download misses**.
+2. Check toolchain/Gradle versions, task inputs, and path normalization.
+3. Check cache server connectivity and read/push permissions.
+4. Check cache key retention; premature eviction can slow CI down.
+5. Never raise retention indefinitely under tight disk quotas; measure actual hit rates and sizes.
 
-## 16. Kiểm tra dung lượng không phá hủy
+## 16. Non-destructive disk usage checks
 
-Các lệnh sau chỉ **đọc thông tin**, không xóa. Từ project root trên Linux/macOS:
+These commands are **read-only** and delete nothing. From the project root on Linux/macOS:
 
 ```bash
 pwd
@@ -896,9 +896,9 @@ du -sh "$HOME/.gradle/caches" "$HOME/.gradle/wrapper/dists" 2>/dev/null
 df -h .
 ```
 
-Nếu `GRADLE_USER_HOME` đã được set, các lệnh đo `"$HOME/.gradle"` **có thể không phản ánh Gradle thực sự dùng chỗ nào**. Xác minh biến môi trường hoặc Gradle invocation arguments trước khi đo path. `du` có thể mất thời gian với hàng trăm nghìn files; tránh chạy lặp trong CI job ngắn.
+If `GRADLE_USER_HOME` is set, checking `"$HOME/.gradle"` **may not reflect where Gradle actually stores data**. Verify environment variables or Gradle invocation flags before inspecting paths. `du` can take a while across hundreds of thousands of files; avoid running it repeatedly inside short CI jobs.
 
-PowerShell, có thể kiểm tra directory hiện tại và biến user home:
+In PowerShell, inspect the current directory and user home variables:
 
 ```powershell
 Get-Location
@@ -907,44 +907,44 @@ $env:USERPROFILE
 .\gradlew.bat --version
 ```
 
-Đo từng thư mục đã xác minh bằng:
+Measure each verified directory with:
 
 ```powershell
 Get-ChildItem -LiteralPath '.gradle' -Recurse -File |
     Measure-Object -Property Length -Sum
 ```
 
-Lệnh này **chỉ đo** số bytes của files được enumerate, có thể tốn thời gian và không tự chuyển thành GB. Nếu directory không tồn tại, PowerShell sẽ báo lỗi; không dùng output lỗi ấy làm bằng chứng cache có vấn đề.
+This **only measures** byte counts of enumerated files, can take time, and does not automatically convert to GB. If a directory does not exist, PowerShell reports an error; do not treat that missing-path error as proof of cache trouble.
 
-### Phân biệt cache lớn với cache hỏng
+### Distinguishing a large cache from a corrupted cache
 
-Một folder `modules-2` vài GB có thể bình thường nếu nhiều Java/Android projects chia sẻ hàng nghìn artifacts. **Dung lượng lớn không chứng minh corruption**. Ngược lại, một file output nhỏ nhưng có hidden input sai vẫn có thể gây build không đúng.
+A multi-GB `modules-2` folder is normal when multiple Java/Android projects share thousands of artifacts. **Large size does not prove corruption**. Conversely, a tiny output file with a missing hidden input can still break builds.
 
-Quyết định cleanup nên dựa trên **disk pressure, last access, cache hit rate, offline requirement và correctness issue** chứ không chỉ ngưỡng file size ngẫu nhiên.
+Cleanup decisions should be driven by **disk pressure, last access, cache hit rates, offline needs, and correctness issues** rather than arbitrary size thresholds.
 
-## 17. Nếu bắt buộc xóa tay: chỉ thao tác có mục tiêu
+## 17. If manual deletion is unavoidable: target precisely
 
-Thứ tự an toàn:
+Safe sequence:
 
-1. **Xác định chính xác mục tiêu**: output build, configuration cache, task cache, dependency artifact hay Wrapper distribution.
-2. **Xác định đúng scope**: một project, một version, một Gradle User Home riêng, hay server remote.
-3. **Ngừng active Gradle builds/IDE sync** trước khi xóa cache dùng chung.
-4. Dùng `./gradlew --stop` với Gradle version tương ứng khi cần; nhớ lệnh này không mặc nhiên dừng daemons của các versions khác.
-5. **Xem đường dẫn tuyệt đối** và bảo đảm nó nằm trong workspace/User Home dự kiến.
-6. **Không xóa scripts/credentials/Wrapper source files**; sao lưu config nếu recovery có thể ảnh hưởng chúng.
-7. Nếu CI/offline cần artifact, kiểm tra repository/network/cache restore plan.
-8. Ưu tiên xóa **một cache subtree có lý do** và chỉ chạy lại build sau đó, thay vì xóa toàn Gradle User Home.
-9. Ghi nhận action/log để phân biệt hậu quả do cleanup với bug gốc.
+1. **Identify the exact target**: build outputs, configuration cache, task cache, dependency artifacts, or Wrapper distributions.
+2. **Identify the exact scope**: one project, one version, a specific Gradle User Home, or a remote server.
+3. **Stop active Gradle builds/IDE syncs** before touching shared caches.
+4. Run `./gradlew --stop` for the corresponding Gradle version when needed; remember this does not automatically stop daemons of other versions.
+5. **Inspect the absolute path** and verify it sits inside the expected workspace/User Home.
+6. **Never delete scripts/credentials/Wrapper source files**; back up configs if recovery might touch them.
+7. If CI/offline builds need artifacts, verify repository/network/cache restoration plans.
+8. Prefer deleting **a single justified cache subtree** and re-running the build rather than wiping the entire Gradle User Home.
+9. Log actions so cleanup consequences remain distinguishable from the original bug.
 
-### Targeted configuration-cache reset (chỉ khi thật sự cần)
+### Targeted configuration-cache reset (only when truly needed)
 
-**Lệnh phá hủy dữ liệu cache**, chỉ chạy từ **đúng root project đã xác nhận**, khi không có Gradle process đang dùng nó:
+**Destructive cache command**—run only from a **verified project root** when no Gradle process is using it:
 
 Linux/macOS:
 
 ```bash
 pwd
-# Sau khi xác nhận đúng project root và không có active build:
+# After verifying the project root and no active builds:
 rm -rf -- .gradle/configuration-cache
 ```
 
@@ -952,364 +952,364 @@ Windows PowerShell:
 
 ```powershell
 Get-Location
-# Sau khi xác nhận đúng project root và không có active build:
+# After verifying the project root and no active builds:
 Remove-Item -LiteralPath '.gradle\configuration-cache' -Recurse -Force
 ```
 
-Đây là ví dụ **cố tình giới hạn vào project-local configuration cache**, không phải lời khuyên xóa tùy tiện. Nó sẽ làm lần sau Gradle phải cấu hình lại; không sửa plugin incompatibility hoặc lỗi logic trong build.
+This example is **deliberately scoped to the project-local configuration cache**, not advice for indiscriminate deletion. It forces Gradle to reconfigure on the next run; it will not fix plugin incompatibilities or logic bugs in the build.
 
-**Tuyệt đối không sao chép thành** `rm -rf ~/.gradle` hoặc xóa mọi `.gradle` khi chưa biết các contents/scope. Trên máy dùng nhiều repos, Gradle User Home còn giữ cache cho các projects không liên quan.
+**Never turn this into** `rm -rf ~/.gradle` or wipe every `.gradle` without knowing contents and scope. On machines with multiple repositories, Gradle User Home also holds caches for unrelated projects.
 
-### Vì sao không cung cấp “một lệnh xóa hết”?
+### Why is there no "one-command wipe everything"?
 
-Không có một tập folders phù hợp cho mọi Gradle version, mọi CI runner và mọi user. Lệnh như `rm -rf "$GRADLE_USER_HOME"` có thể xóa gradle.properties/credentials/init scripts, mất download cache/offline data, gây tranh chấp với active daemon và làm build sau tốn mạng/thời gian. Một runbook tốt phải chọn **đúng lớp và đúng sự cố**.
+No single set of folders fits every Gradle version, every CI runner, and every user. Commands like `rm -rf "$GRADLE_USER_HOME"` can delete `gradle.properties`/credentials/init scripts, wipe download caches/offline data, race with active daemons, and inflict heavy network/time costs on subsequent builds. A solid runbook targets **the right layer and the right incident**.
 
-## 18. File locking, multi-process và concurrent CI
+## 18. File locking, multi-process access, and concurrent CI
 
-Gradle dependency cache có cơ chế **file-based locking** để phối hợp nhiều processes tương thích. Tuy nhiên tài liệu Gradle lưu ý concurrent access yêu cầu processes có thể giao tiếp theo cơ chế được hỗ trợ; khi chia một cache volume giữa nhiều containers bị cô lập, điều này có thể không được bảo đảm.
+The Gradle dependency cache uses **file-based locking** to coordinate compatible processes. However, Gradle documentation notes that concurrent access requires processes to communicate via supported mechanisms; sharing a single cache volume across isolated containers may not guarantee this.
 
-**Đừng xóa cache khi Gradle đang dùng nó**, kể cả script “chỉ xóa các file cũ”:
+**Never delete caches while Gradle is using them**, even with scripts that "only delete old files":
 
-- Có thể chạm file Gradle đang tải/ghi hoặc đang snapshot.
-- Cache metadata/locks có thể bị hỏng.
-- Task bị fail không ổn định, rất khó tái hiện.
-- Nhiều CI workers chia volume có thể làm nhau chậm/thất bại.
-- Một process vừa xóa trong khi process khác đang tạo cache mới có thể làm retention policy vô nghĩa.
+- Can hit files Gradle is currently downloading, writing, or snapshotting.
+- Can corrupt cache metadata/locks.
+- Causes flaky task failures that are very hard to reproduce.
+- Multiple CI workers sharing a volume can slow each other down or fail.
+- One process deleting while another creates new entries can render retention policies meaningless.
 
-CI tốt hơn:
+Better CI practices:
 
-- Dùng CI cache action/volume với ownership và concurrency policy rõ.
-- Tránh dùng chung writable Gradle User Home giữa containers không có synchronization được Gradle hỗ trợ.
-- Nếu cần shared cache, cân nhắc read-only dependency cache seeding theo hướng dẫn Gradle hoặc remote build cache có server protocol phù hợp.
-- Với remote build cache, áp dụng kiểm soát push/read và retention tại server.
-- Không dọn thủ công trong khi jobs cùng dùng volume hoạt động.
+- Use CI cache actions/volumes with clear ownership and concurrency policies.
+- Avoid sharing a writable Gradle User Home across containers lacking Gradle-supported synchronization.
+- When shared caching is needed, consider read-only dependency cache seeding per Gradle guidance or a remote build cache with proper server protocols.
+- For remote build caches, enforce push/read controls and retention on the server.
+- Never run manual cleanup while jobs sharing a volume are active.
 
-## 19. Chính sách trên CI: ephemeral và persistent khác nhau
+## 19. CI policies: ephemeral vs. persistent runners differ
 
-### Ephemeral runner
+### Ephemeral runners
 
-Runner bị hủy sau job:
+Runners destroyed after each job:
 
-- Local caches có thể bị mất ngay khi runner bị hủy.
-- Tối ưu hóa thường là **lấy lại cache qua CI cache service** hoặc remote build cache.
-- Việc chạy `clean` ở đầu mọi job có thể không đem lợi ích, vì checkout mới vốn không có build outputs.
-- `Cleanup.DISABLED` có thể hợp lý **chỉ khi toàn bộ User Home thực sự ephemeral** và không chia sẻ/persist qua jobs.
-- Nếu CI action restore `~/.gradle` từ tarball, phải biết cache lifecycle được kiểm soát bởi CI hay Gradle; một “ephemeral folder” trong container có thể được cache service duy trì qua nhiều runs.
+- Local caches disappear as soon as the runner terminates.
+- Optimization usually relies on **restoring caches via a CI cache service** or a remote build cache.
+- Running `clean` at the start of every job often brings zero benefit because a fresh checkout already has no build outputs.
+- `Cleanup.DISABLED` makes sense **only when the entire User Home is truly ephemeral** and never persisted/shared across jobs.
+- If a CI action restores `~/.gradle` from a tarball, clarify whether cache lifecycle is managed by CI or Gradle; an "ephemeral folder" inside a container may actually be persisted across runs by the CI cache service.
 
-### Persistent runner
+### Persistent runners
 
-Máy build agent dùng lâu dài:
+Long-lived build agent machines:
 
-- Shared `GRADLE_USER_HOME` giúp giảm dependency downloads.
-- Cache retention tự động thường có giá trị; không tắt vô thời hạn nếu disk quota hữu hạn.
-- Dùng init script có retention hợp với disk/throughput.
-- Không xóa User Home mỗi tối nếu mỗi sáng lại tải hàng GB artifact.
-- Giữ log/quota/cleanup metrics và quản lý available disk.
-- Với runner chạy nhiều Gradle versions, đọc lưu ý cleanup compatibility.
+- A shared `GRADLE_USER_HOME` reduces dependency downloads.
+- Automatic cache retention is usually valuable; never leave it disabled indefinitely with finite disk quotas.
+- Use an init script with retention tuned to disk size and build throughput.
+- Do not wipe User Home every night if every morning re-downloads gigabytes of artifacts.
+- Monitor logs, quotas, cleanup metrics, and available disk space.
+- On runners executing multiple Gradle versions, review cleanup compatibility caveats.
 
-### CI có remote cache
+### CI with a remote cache
 
-- Local cache trên mỗi runner có thể nhỏ/ephemeral.
-- Remote cache lưu outputs để nhiều jobs reuse.
-- Retention/quota/eviction ở server **độc lập** với local User Home cleanup.
-- Một `clean` trong job không buộc remote cache miss.
-- Untrusted PR nên có chính sách push an toàn để không làm ô nhiễm shared cache.
-- Secrets không thuộc task output cache, dù remote server có authentication.
+- Each runner's local cache can be small or ephemeral.
+- The remote cache stores outputs for reuse across many jobs.
+- Server retention/quotas/eviction are **independent** of local User Home cleanup.
+- Running `clean` in a job does not force remote cache misses.
+- Untrusted PRs need strict push policies to avoid polluting shared caches.
+- Secrets do not belong in task output caches, even with an authenticated remote server.
 
-## 20. Đừng nhầm clean với “reproducible build”
+## 20. Do not confuse `clean` with a "reproducible build"
 
-Build “sạch” và build “reproducible” không hoàn toàn giống nhau.
+A "clean" build and a "reproducible" build are not the same thing.
 
-- **Clean build**: build outputs của workspace được xóa và tasks chạy/tái tạo hoặc restore.
-- **Reproducible build**: cùng inputs/toolchain cho outputs nhất quán về nội dung, metadata và bytes khi áp dụng đúng.
-- **Build cache reuse**: Gradle cho phép lấy output cũ có cache key matching; nó dựa vào correctness của task input/output modeling.
-- **Hermetic/offline build**: không lệ thuộc trạng thái network/các công cụ ngoài phạm vi đã kiểm soát.
-- **Dependency verification/locking**: kiểm soát artifacts và versions, không chỉ dọn caches.
+- **Clean build**: workspace build outputs are deleted and tasks run/regenerate or restore outputs.
+- **Reproducible build**: identical inputs/toolchains produce consistent outputs in content, metadata, and bytes when properly configured.
+- **Build cache reuse**: Gradle retrieves prior outputs matching a cache key; it relies on accurate task input/output modeling.
+- **Hermetic/offline build**: independent of network state or uncontrolled external tools.
+- **Dependency verification/locking**: controls artifacts and versions, not just cleaning caches.
 
-Có thể chạy:
+You can run:
 
 ```bash
 ./gradlew clean build --no-build-cache
 ```
 
-để giảm ảnh hưởng của task output build cache, nhưng nếu project có external dependencies, Gradle vẫn có thể **dùng dependency artifacts đã tải** và Gradle User Home script caches. Vì thế lệnh đó không tương đương với một hermetic build trong sandbox hoàn toàn mới.
+to remove task output build cache effects, yet if the project has external dependencies, Gradle can still **use previously downloaded dependency artifacts** and Gradle User Home script caches. Therefore, that command is not equivalent to a hermetic build in a brand-new sandbox.
 
-Muốn so binary artifact bytes giữa builds, cần kiểm soát Java toolchain, archived entry order/timestamps, environment, generated source nondeterminism, dependency versions và task configuration. Không có một lệnh `clean` nào tự bảo đảm mọi thứ đó.
+To compare binary artifact bytes across builds, control Java toolchains, archive entry ordering/timestamps, environment, generated-source non-determinism, dependency versions, and task configuration. No single `clean` command guarantees all of that.
 
-## 21. Khi nào nên dùng Gradle User Home riêng?
+## 21. When should you use a separate Gradle User Home?
 
-Một User Home riêng có thể hữu ích khi:
+A dedicated User Home can be helpful when:
 
-- Điều tra cache corruption chỉ xảy ra trên một máy.
-- Tránh đụng cache của các dự án khác.
-- Kiểm thử policy retention/cleanup mới.
-- Chạy CI với isolated permissions/quota.
-- Muốn so kết quả build ở môi trường cache “lạnh”.
+- Investigating cache corruption occurring on a single machine.
+- Isolating from other projects' caches.
+- Testing new retention/cleanup policies.
+- Running CI with isolated permissions/quotas.
+- Comparing build behavior in a "cold" cache environment.
 
-Bạn có thể cấu hình `GRADLE_USER_HOME` tới một directory chuyên dụng được kiểm soát (và có thể đặt ngoài source tree), rồi chạy Wrapper. **Hãy chắc chắn đây là home tạm dành cho thí nghiệm**, không phải User Home thật có credentials.
+You can point `GRADLE_USER_HOME` to a dedicated, controlled directory (potentially outside the source tree) and run the Wrapper. **Ensure this is a temporary experimental home**, not your real User Home holding credentials.
 
-Điểm cần nhớ:
+Keep in mind:
 
-- Wrapper có thể phải tải lại distribution.
-- External dependencies/plugins có thể phải resolve lại.
-- Auto-provisioned JDKs có thể cần chuẩn bị lại.
-- Build có thể chậm hơn lần đầu mà không có bất kỳ lỗi source nào.
-- Trong CI, làm cold-home experiment tách biệt để không gây ảnh hưởng các jobs đang dùng shared cache.
+- The Wrapper may need to re-download the distribution.
+- External dependencies/plugins may need to re-resolve.
+- Auto-provisioned JDKs may need to be re-fetched.
+- First builds can be slower without any source code bug.
+- In CI, isolate cold-home experiments so they do not disrupt jobs using shared caches.
 
-Một Gradle User Home sạch dùng đúng chức năng khi cần **điều tra** cache behavior. Đừng biến cold build thành mặc định hàng ngày nếu không có correctness/security requirement rõ ràng.
+A clean Gradle User Home serves its purpose when **investigating** cache behavior. Never make cold builds your daily default without a clear correctness or security requirement.
 
-## 22. Sự khác biệt giữa Gradle và IDE cache
+## 22. Differences between Gradle caches and IDE caches
 
-IntelliJ IDEA, Eclipse Buildship và Android Studio có thể duy trì **IDE indexes, compiler daemon/caches, workspace model** riêng. Một lỗi IDE import không nhất thiết là Gradle cache corruption.
+IntelliJ IDEA, Eclipse Buildship, and Android Studio maintain their own **IDE indexes, compiler daemons/caches, and workspace models**. An IDE import error is not necessarily Gradle cache corruption.
 
-Triệu chứng thường gặp:
+Common symptoms:
 
-- CLI `./gradlew build` thành công nhưng IDE editor báo dependency unresolved.
-- IDE sync stale sau khi đổi build scripts.
-- Java language level trong IDE không khớp toolchain.
-- IDE caches riêng dùng disk nhiều dù Gradle `clean` đã chạy.
+- Terminal `./gradlew build` succeeds while the IDE editor flags unresolved dependencies.
+- Stale IDE sync after editing build scripts.
+- IDE Java language level mismatches the toolchain.
+- Separate IDE caches consume heavy disk space even after Gradle `clean` runs.
 
-Quy trình:
+Workflow:
 
-1. Chạy Gradle Wrapper tại terminal để xác minh build thật.
-2. Reload/Sync Gradle project trong IDE.
-3. So Gradle JVM, Java toolchain, plugin versions và dependencies.
-4. Nếu IDE model/index thật sự hỏng, dùng phương án invalidate/reimport **của IDE** theo tài liệu IDE.
-5. Không xóa Gradle global dependency cache như bước đầu tiên cho vấn đề chỉ hiển thị trong IDE.
+1. Run the Gradle Wrapper in a terminal to verify the real build.
+2. Reload/Sync the Gradle project inside the IDE.
+3. Compare Gradle JVM, Java toolchain, plugin versions, and dependencies.
+4. If the IDE model/index is genuinely corrupted, use **the IDE's** invalidate/reimport action per IDE docs.
+5. Never delete the global Gradle dependency cache as step one for an IDE-only display problem.
 
-`clean` không xóa IntelliJ/Eclipse indexes; Gradle cache cleanup cũng không quản lý mọi IDE data.
+`clean` does not delete IntelliJ/Eclipse indexes; Gradle cache cleanup does not manage arbitrary IDE data either.
 
-## 23. Anti-pattern trong chính sách dọn cache
+## 23. Anti-patterns in cache cleanup policies
 
-| Anti-pattern | Tác hại | Thay thế |
+| Anti-pattern | Harm | Alternative |
 | --- | --- | --- |
-| `rm -rf ~/.gradle` mỗi khi build fail | Mất cache, init scripts, user settings, downloads, credentials | Chẩn đoán đúng layer; targeted remediation. |
-| `clean` trước mọi `test` | Tốn compile time, mất UP-TO-DATE benefit | Chỉ clean khi cần baseline/outputs stale. |
-| Xóa `modules-2` khi `compileJava` có stale outputs | Sửa sai lớp, gây tải lại deps | `:module:clean` hoặc rerun task phù hợp. |
-| Xóa toàn User Home khi configuration cache lỗi | Phá shared caches không liên quan | Thử `--no-configuration-cache`, targeted project cache nếu cần. |
-| `--refresh-dependencies` cho mọi build | Tăng requests và độ phụ thuộc mạng | Chỉ dùng khi metadata/deps stale. |
-| `--rerun-tasks` để giải phóng disk | Task chạy lại, không dọn disk | Dùng retention/disk policy đúng scope. |
-| `Cleanup.ALWAYS` và retention = cực ngắn cho mọi job | Overhead lớn, cache hit giảm | Dựa vào workloads/metrics. |
-| Tắt cleanup mãi trên persistent runner | User Home tăng không giới hạn | Bật DEFAULT, đặt retention phù hợp. |
-| Xóa wrapper/dists ở CI offline | Không còn Gradle distribution để chạy | Giữ distribution hoặc preload artifact tin cậy. |
-| Dùng shared writable cache giữa containers độc lập | Locks/concurrency không được hỗ trợ | Isolation, cache service hoặc remote cache. |
-| Cache task outputs chứa token/credentials | Secrets lọt vào local/remote cache | Không cache secrets, thiết kế outputs phù hợp. |
-| Remote cache cho mọi fork PR quyền push | Cache poisoning/corruption risk | Chỉ trusted CI push vào trusted namespace. |
-| Dựa trên tên thư mục format cache cố định | Gradle version đổi layout | Dùng docs/API và inspect actual directory. |
-| Xóa cache trong khi IDE/daemon đang build | Race/locking errors | Dừng processes, phối hợp CI maintenance. |
-| Nhầm `GRADLE_HOME` với `GRADLE_USER_HOME` | Xóa cài đặt hoặc kiểm tra sai path | Xác định đúng env/scope. |
-| Dùng `clean` để bảo đảm hermeticity | Dependencies/cache/env vẫn ảnh hưởng | Pin deps/toolchain, verification, isolated tests. |
-| Chọn thời gian retention chỉ theo tuổi file | Dọn nhầm active entries | Dựa trên Gradle automatic cleanup theo usage. |
+| `rm -rf ~/.gradle` whenever a build fails | Loses caches, init scripts, user settings, downloads, credentials | Diagnose the right layer; targeted remediation. |
+| `clean` before every `test` | Wastes compile time, loses `UP-TO-DATE` benefits | Clean only when baseline or stale outputs require it. |
+| Deleting `modules-2` when `compileJava` has stale outputs | Targets wrong layer, forces dependency re-downloads | `:module:clean` or rerun the relevant task. |
+| Deleting all of User Home on configuration cache errors | Destroys unrelated shared caches | Try `--no-configuration-cache` and targeted project cache if needed. |
+| `--refresh-dependencies` on every build | Increases requests and network reliance | Use only when metadata/deps are stale. |
+| `--rerun-tasks` to free disk space | Re-runs tasks without freeing disk space | Use properly scoped retention/disk policies. |
+| `Cleanup.ALWAYS` with ultra-short retention on every job | Heavy overhead, lower cache hit rate | Tune based on workloads and metrics. |
+| Disabling cleanup forever on persistent runners | Unbounded User Home growth | Enable `DEFAULT` with suitable retention. |
+| Deleting `wrapper/dists` in offline CI | Leaves no Gradle distribution to run | Retain distribution or preload trusted artifacts. |
+| Sharing writable cache across isolated containers | Unsupported locking/concurrency | Isolation, CI cache service, or remote cache. |
+| Caching task outputs containing tokens/credentials | Secrets leak into local/remote caches | Never cache secrets; redesign outputs properly. |
+| Granting remote cache push to all fork PRs | Cache poisoning/corruption risk | Only trusted CI pushes to trusted namespaces. |
+| Relying on fixed cache format directory names | Gradle versions change layouts | Rely on docs/APIs and inspect actual directories. |
+| Deleting caches while IDE/daemon is building | Race conditions/locking errors | Stop processes and coordinate CI maintenance. |
+| Confusing `GRADLE_HOME` with `GRADLE_USER_HOME` | Deletes installation or inspects wrong path | Verify exact env vars and scopes. |
+| Using `clean` to guarantee hermeticity | Dependencies/caches/env still influence builds | Pin deps/toolchains, use verification, isolated tests. |
+| Setting retention purely by file age | Evicts active entries prematurely | Rely on Gradle's usage-based automatic cleanup. |
 
-## 24. Quy trình ra quyết định nhanh theo triệu chứng
+## 24. Quick decision workflow by symptom
 
-### Triệu chứng 1: “Chạy clean rồi vẫn FROM-CACHE”
+### Symptom 1: "Ran clean yet still seeing FROM-CACHE"
 
-Đây **thường là đúng**. Kiểm tra `--build-cache`/`org.gradle.caching` và task cacheability. Nếu cần buộc compile thật, chạy task với `--rerun-tasks --no-build-cache`.
+This is **usually expected**. Check `--build-cache`/`org.gradle.caching` and task cacheability. If you need to force genuine recompilation, run the task with `--rerun-tasks --no-build-cache`.
 
-### Triệu chứng 2: “Tôi xóa build/ rồi Gradle vẫn tải dependency từ cache”
+### Symptom 2: "Deleted build/ yet Gradle still loads dependencies from cache"
 
-Đúng. Dependency artifacts ở User Home, không dưới build directory. Nếu muốn kiểm tra version mới, dùng `--refresh-dependencies` thay vì xóa tất cả.
+Correct. Dependency artifacts reside in User Home, not under the build directory. To check for newer versions, use `--refresh-dependencies` rather than deleting everything.
 
-### Triệu chứng 3: “Chạy offline bị thiếu dependency”
+### Symptom 3: "Running offline fails with missing dependency"
 
-Nếu artifacts cần chưa có trong dependency cache, `--offline` fail. Không xóa cache; cần chuẩn bị các dependencies khi có mạng hoặc cung cấp repo mirror/offline artifact source được kiểm soát.
+If required artifacts are not yet in the dependency cache, `--offline` fails. Do not delete caches; warm dependencies while online or provide a controlled repository mirror/offline artifact source.
 
-### Triệu chứng 4: “Gradle dùng sai configuration cũ”
+### Symptom 4: "Gradle is using stale configuration"
 
-Dùng `--no-configuration-cache` để so sánh và đọc report. Xóa project-local configuration cache chỉ là biện pháp mục tiêu khi state corrupted, không chữa plugin API misuse.
+Use `--no-configuration-cache` to compare and read the report. Deleting the project-local configuration cache is a targeted measure only when state is corrupted, not a fix for plugin API misuse.
 
-### Triệu chứng 5: “Disk runner đầy, xóa build vẫn không giảm nhiều”
+### Symptom 5: "Runner disk is full; deleting build/ barely freed space"
 
-Có thể dung lượng lớn nằm trong User Home dependencies/transforms/Wrapper distributions hoặc remote/cache volume khác. Đo size từng category; áp retention qua User Home init script, không xóa mù.
+Large usage may lie in User Home dependencies/transforms/Wrapper distributions or another remote/cache volume. Measure each category; enforce retention via a User Home init script instead of deleting blindly.
 
-### Triệu chứng 6: “CI mới restore cache rồi build lỗi chỉ trên runner đó”
+### Symptom 6: "Fresh CI restored cache and now fails only on that runner"
 
-Kiểm tra cache snapshot provenance, Gradle/Java/OS version, concurrency và phạm vi restore. So với runner isolated User Home, không mặc định coi code lỗi hoặc mọi cache đều corrupt.
+Inspect cache snapshot provenance, Gradle/Java/OS versions, concurrency, and restore scope. Compare against a runner with an isolated User Home before assuming source code or all caches are broken.
 
-### Triệu chứng 7: “Sau khi nâng Gradle, có hai folders transforms-X”
+### Symptom 7: "After upgrading Gradle, there are two transforms-X folders"
 
-Cache format versions có thể khác; Gradle để lại format cũ và dọn theo inactivity policy. Không lấy sự tồn tại hai folders làm bằng chứng Gradle đã tải/compile sai.
+Cache format versions can differ; Gradle keeps older formats and cleans them per inactivity policy. Two folders existing do not prove Gradle downloaded or compiled wrongly.
 
-## 25. Một policy đề xuất cho nhóm dự án Java
+## 25. A sample policy for a Java project team
 
-Đây là **mẫu quyết định vận hành**, không phải mặc định áp dụng cho mọi nơi.
+This is an **operational decision template**, not a one-size-fits-all default.
 
-**Môi trường developer:**
+**Developer machines:**
 
-- Giữ Gradle User Home mặc định, dùng automatic cleanup DEFAULT.
-- Không chạy `clean` trước mọi build.
-- Chỉ `--refresh-dependencies` khi có bằng chứng stale dependency metadata.
-- Chỉ `--rerun-tasks --no-build-cache` khi cần điều tra task execution.
-- Nếu dùng remote cache, quản lý quyền và không cache secrets.
-- Không dọn khi IDE/Gradle đang hoạt động.
+- Keep default Gradle User Home with automatic `DEFAULT` cleanup.
+- Avoid running `clean` before every build.
+- Use `--refresh-dependencies` only with evidence of stale dependency metadata.
+- Use `--rerun-tasks --no-build-cache` only when investigating task execution.
+- If using a remote cache, restrict permissions and never cache secrets.
+- Never clean caches while IDE/Gradle is running.
 
-**Persistent CI agent:**
+**Persistent CI agents:**
 
-- Theo dõi size, disk utilization, cache hit/miss rate.
-- Có retention configured qua User Home init script.
-- Không chia writable cache giữa isolated containers thiếu cơ chế lock.
-- Giữ downloaded artifacts đủ lâu nếu build phụ thuộc mạng chậm.
-- Đảm bảo cleanup không chạy đồng thời active jobs.
-- Dùng remote cache có quota/expiry riêng nếu phù hợp.
+- Monitor size, disk utilization, and cache hit/miss rates.
+- Configure retention via a User Home init script.
+- Never share writable caches across isolated containers lacking lock support.
+- Retain downloaded artifacts long enough when builds rely on slow networks.
+- Ensure cleanup does not race with active jobs.
+- Use a remote cache with separate quotas/expiry if appropriate.
 
-**Ephemeral CI agent:**
+**Ephemeral CI agents:**
 
-- Có thể dùng clean workspace mỗi job mà **không** xóa shared cache service.
-- Đặt User Home/cache scope phù hợp với runner lifecycle.
-- Không bật DISABLED cho cache thực ra được persist/shared nếu không có external retention.
-- Restore cache theo Gradle/version/platform policy.
-- Không cho untrusted CI jobs push lên trusted remote cache.
+- Use a clean workspace per job **without** wiping shared cache services.
+- Scope User Home/caches to match the runner lifecycle.
+- Never set `DISABLED` on caches that are actually persisted/shared without external retention.
+- Restore caches keyed by Gradle/version/platform policy.
+- Never let untrusted CI jobs push to trusted remote caches.
 
-**Release/verification build:**
+**Release/verification builds:**
 
-- Pin Wrapper, toolchain và dependency versions.
-- Dùng locking/verification nếu yêu cầu supply-chain.
-- So artifact output chứ không dựa một mình trên “clean thành công”.
-- Khi cần test cold cache, dùng isolated Gradle User Home được tạo riêng và có thể hủy sau experiment.
-- Ghi rõ khi nào tắt task output cache và lý do.
+- Pin Wrapper, toolchain, and dependency versions.
+- Enable locking/verification when supply-chain security requires it.
+- Compare artifact outputs rather than relying solely on "clean succeeded."
+- When cold-cache testing is needed, use an isolated temporary Gradle User Home disposable after the experiment.
+- Document whenever task output caching is disabled and why.
 
-## 26. Bài tập tự kiểm tra và đáp án
+## 26. Self-check exercises and answers
 
-**Câu 1.** `./gradlew clean` có xóa `~/.gradle/caches/modules-2` không?
+**Question 1.** Does `./gradlew clean` delete `~/.gradle/caches/modules-2`?
 
-**Đáp án:** Không. Nó dọn build outputs của các project tasks tương ứng; downloaded dependencies được giữ ở User Home và có cleanup riêng.
+**Answer:** No. It deletes build outputs for the corresponding project tasks; downloaded dependencies stay in User Home with their own cleanup.
 
-**Câu 2.** Vì sao sau `clean` task `compileJava` vẫn có thể `FROM-CACHE`?
+**Question 2.** Why can `compileJava` still report `FROM-CACHE` after `clean`?
 
-**Đáp án:** Outputs trong `build/` mất nhưng task output build cache vẫn có entry cùng inputs/implementation; Gradle có thể restore class files.
+**Answer:** Outputs in `build/` are gone, yet the task output build cache still holds an entry for identical inputs/implementation, so Gradle restores class files.
 
-**Câu 3.** Thư mục `.gradle/configuration-cache` thường nằm ở đâu?
+**Question 3.** Where does `.gradle/configuration-cache` usually live?
 
-**Đáp án:** Trong root project, không phải cùng `build/` và không phải local task output build cache trong User Home.
+**Answer:** Inside the root project, neither inside `build/` nor inside the local task output build cache in User Home.
 
-**Câu 4.** `org.gradle.caching=true` làm Gradle tự xóa dependency cũ không?
+**Question 4.** Does `org.gradle.caching=true` make Gradle automatically delete old dependencies?
 
-**Đáp án:** Không. Nó bật task output build cache, khác dependency cache cleanup.
+**Answer:** No. It enables the task output build cache, separate from dependency cache cleanup.
 
-**Câu 5.** `--no-build-cache` có xóa các entries cũ không?
+**Question 5.** Does `--no-build-cache` delete old entries?
 
-**Đáp án:** Không. Nó chỉ không sử dụng build cache cho invocation đó.
+**Answer:** No. It only disables using the build cache for that invocation.
 
-**Câu 6.** Lệnh nào nên thử khi dependency metadata có thể stale?
+**Question 6.** Which command should you try when dependency metadata may be stale?
 
-**Đáp án:** `./gradlew build --refresh-dependencies`, sau khi kiểm tra repositories/versions/resolution.
+**Answer:** `./gradlew build --refresh-dependencies`, after checking repositories/versions/resolution.
 
-**Câu 7.** `--refresh-dependencies` có tải lại mọi JAR bất kể checksum không?
+**Question 7.** Does `--refresh-dependencies` re-download every JAR regardless of checksums?
 
-**Đáp án:** Không nhất thiết. Gradle kiểm tra metadata/artifacts và có thể tái sử dụng files có checksum không đổi.
+**Answer:** Not necessarily. Gradle rechecks metadata/artifacts and can reuse files whose checksums did not change.
 
-**Câu 8.** `--offline` có thể dùng khi dependency cần chưa từng được cache không?
+**Question 8.** Can `--offline` work when a required dependency has never been cached?
 
-**Đáp án:** Thường không. Nếu thiếu cached module/artifact cần thiết, dependency resolution có thể fail.
+**Answer:** Usually no. If required cached modules/artifacts are missing, dependency resolution will fail.
 
-**Câu 9.** `--rerun-tasks` có tương đương xóa `build/` không?
+**Question 9.** Is `--rerun-tasks` equivalent to deleting `build/`?
 
-**Đáp án:** Không. Nó buộc task execution mà không xóa toàn bộ generated outputs trước đó.
+**Answer:** No. It forces task execution without deleting all previously generated outputs.
 
-**Câu 10.** Bật configuration cache qua flag nào?
+**Question 10.** Which flag enables the configuration cache?
 
-**Đáp án:** `--configuration-cache`; hoặc `org.gradle.configuration-cache=true` theo policy. Tắt invocation bằng `--no-configuration-cache` không xóa saved cache entries.
+**Answer:** `--configuration-cache`, or `org.gradle.configuration-cache=true` per policy. Disabling an invocation with `--no-configuration-cache` does not delete saved entries.
 
-**Câu 11.** Retention mặc định của downloaded resources theo docs hiện hành?
+**Question 11.** What is the default retention for downloaded resources per current docs?
 
-**Đáp án:** Khoảng **30 ngày không sử dụng**.
+**Answer:** About **30 days unused**.
 
-**Câu 12.** Retention mặc định của created resources và local build cache entries?
+**Question 12.** What is the default retention for created resources and local build cache entries?
 
-**Đáp án:** Thường **7 ngày không sử dụng**.
+**Answer:** Usually **7 days unused**.
 
-**Câu 13.** Retention mặc định của released wrapper caches và snapshot wrappers?
+**Question 13.** What is the default retention for released wrapper caches and snapshot wrappers?
 
-**Đáp án:** Released **30 ngày**, snapshot **7 ngày**.
+**Answer:** Released **30 days**, snapshot **7 days**.
 
-**Câu 14.** Retention daemon logs mặc định?
+**Question 14.** What is the default daemon logs retention?
 
-**Đáp án:** **14 ngày** theo docs hiện hành.
+**Answer:** **14 days** per current docs.
 
-**Câu 15.** Cache cleanup chạy mặc định sau mỗi `clean` hay theo lịch?
+**Question 15.** Does cache cleanup run by default after every `clean`, or on a schedule?
 
-**Đáp án:** Theo cơ chế định kỳ, thường không quá một lần mỗi 24 giờ và phụ thuộc daemon/build session, không gắn 1:1 với task `clean`.
+**Answer:** Periodically, typically at most once every 24 hours depending on daemon/build sessions, not tied 1:1 to `clean`.
 
-**Câu 16.** File điều chỉnh Gradle User Home cache retention nên đặt ở đâu?
+**Question 16.** Where should a file tuning Gradle User Home cache retention be placed?
 
-**Đáp án:** `GRADLE_USER_HOME/init.d/cache-settings.init.gradle` hoặc bản `.gradle.kts`, dùng API tương thích Gradle version.
+**Answer:** `GRADLE_USER_HOME/init.d/cache-settings.init.gradle` or its `.gradle.kts` equivalent, using an API compatible with your Gradle version.
 
-**Câu 17.** `Cleanup.ALWAYS` có nghĩa xóa mọi cache entries cuối mỗi build?
+**Question 17.** Does `Cleanup.ALWAYS` mean deleting all cache entries at the end of every build?
 
-**Đáp án:** Không. Nó chạy quá trình cleanup theo retention rules mỗi build session, không xóa recently used entries vô điều kiện.
+**Answer:** No. It runs the cleanup pass according to retention rules every build session, rather than wiping recently used entries unconditionally.
 
-**Câu 18.** Vì sao `Cleanup.DISABLED` có thể phù hợp ephemeral CI nhưng nguy hiểm trên persistent runner?
+**Question 18.** Why can `Cleanup.DISABLED` suit ephemeral CI yet be dangerous on persistent runners?
 
-**Đáp án:** Ephemeral User Home bị hủy theo runner lifecycle; persistent home sẽ tăng dung lượng nếu không có cleanup thay thế.
+**Answer:** Ephemeral User Homes are destroyed with the runner lifecycle; persistent homes grow unbounded without alternative cleanup.
 
-**Câu 19.** `clean` có xóa remote build cache server không?
+**Question 19.** Does `clean` wipe a remote build cache server?
 
-**Đáp án:** Không. Server cache có retention/eviction/admin API riêng.
+**Answer:** No. Cache servers manage their own retention/eviction/admin APIs.
 
-**Câu 20.** Có nên cấp quyền remote cache push cho mọi forked PR không?
+**Question 20.** Should remote cache push access be granted to every forked PR?
 
-**Đáp án:** Không mặc định; untrusted input có nguy cơ cache poisoning, nên dùng read-only/isolated policy.
+**Answer:** Not by default; untrusted inputs risk cache poisoning, so use read-only/isolated policies.
 
-**Câu 21.** Nếu `.gradle/configuration-cache` corrupted, có cần xóa cả `~/.gradle`?
+**Question 21.** If `.gradle/configuration-cache` is corrupted, must you delete all of `~/.gradle`?
 
-**Đáp án:** Không. Nên xác minh lỗi, tắt cache để đối chiếu và chỉ xử lý targeted project-local cache khi thực sự cần.
+**Answer:** No. Verify the error, disable the cache to compare, and touch only the targeted project-local cache when truly necessary.
 
-**Câu 22.** `clean` có xóa `manual-classes` từ lệnh javac riêng của lab không?
+**Question 22.** Does `clean` delete `manual-classes` from the lab's standalone `javac` command?
 
-**Đáp án:** Không. `manual-classes` được tạo ngoài Gradle build directory; nó do người chạy lệnh tự quản lý.
+**Answer:** No. `manual-classes` was created outside the Gradle build directory and is managed by whoever ran the command.
 
-**Câu 23.** Stdout của chương trình Java 17 trong lab là gì?
+**Question 23.** What is the stdout of the Java 17 program in the lab?
 
-**Đáp án:**
+**Answer:**
 
 ```text
 Hello, Gradle!
 Cache lab: Java 17
 ```
 
-**Câu 24.** Điều kiện nào khiến cacheable compile task không được `FROM-CACHE` dù đã bật cache?
+**Question 24.** What conditions prevent a cacheable compile task from reporting `FROM-CACHE` even when caching is enabled?
 
-**Đáp án:** Cache entry không có/hết hạn, inputs/toolchain/implementation khác, task không cacheable hoặc cache configuration/permissions không cho phép reuse.
+**Answer:** Missing/expired cache entry, different inputs/toolchain/implementation, task not cacheable, or cache configuration/permissions disallowing reuse.
 
-**Câu 25.** Khi build fail ngẫu nhiên, hành động đầu tiên có nên là xóa toàn bộ `~/.gradle` không?
+**Question 25.** When a build fails unexpectedly, should deleting all of `~/.gradle` be the first move?
 
-**Đáp án:** Không. Chẩn đoán đúng lớp qua task logs, dependency resolution, caches/paths/version rồi dùng biện pháp ít phá hủy nhất.
+**Answer:** No. Diagnose the right layer via task logs, dependency resolution, and caches/paths/versions, then apply the least destructive fix.
 
-**Câu 26.** Tại sao không nên xóa cache khi Gradle daemon hoặc CI job còn chạy?
+**Question 26.** Why should caches never be deleted while a Gradle daemon or CI job is running?
 
-**Đáp án:** Có thể gây race/locking/corruption, làm cache đang được đọc/ghi bị mất và khiến lỗi không ổn định.
+**Answer:** It can cause race conditions, locking errors, and corruption, deleting entries mid-read/write and triggering flaky failures.
 
-**Câu 27.** `GRADLE_USER_HOME` và `GRADLE_HOME` khác gì?
+**Question 27.** How do `GRADLE_USER_HOME` and `GRADLE_HOME` differ?
 
-**Đáp án:** User Home chứa user-level Gradle settings/caches/logs; Gradle Home thường là directory cài đặt Gradle. Đừng xóa nhầm.
+**Answer:** User Home holds user-level Gradle settings/caches/logs; Gradle Home is typically the Gradle installation directory. Never delete the wrong one.
 
-**Câu 28.** Muốn biết task `clean` có tồn tại tại một subproject, dùng gì?
+**Question 28.** How do you check whether a `clean` task exists in a subproject?
 
-**Đáp án:** `./gradlew :subproject:tasks --all` hoặc task discovery của Gradle; không giả định mọi project đều có clean task.
+**Answer:** `./gradlew :subproject:tasks --all` or Gradle task discovery; never assume every project has a `clean` task.
 
-**Câu 29.** Nếu muốn chắc chắn compiler thực thi lại mà không dọn disk, lệnh nào thích hợp?
+**Question 29.** To force the compiler to re-run without wiping disk caches, which command fits?
 
-**Đáp án:** `./gradlew compileJava --rerun-tasks --no-build-cache` cho project có JavaCompile task.
+**Answer:** `./gradlew compileJava --rerun-tasks --no-build-cache` for projects with a `JavaCompile` task.
 
-**Câu 30.** Nguyên tắc một câu về dọn Gradle cache?
+**Question 30.** One-sentence rule on cleaning Gradle caches?
 
-**Đáp án:** **Dọn đúng loại dữ liệu và đúng phạm vi theo policy sử dụng, không coi clean build outputs là xóa cache.**
+**Answer:** **Clean only the right data category and scope according to usage policies, never equating cleaning build outputs with wiping caches.**
 
-## 27. Tài liệu Gradle chính thức
+## 27. Official Gradle documentation
 
-- [Gradle — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): bản đồ User Home/project folders, project-local/shared caches, auto cleanup defaults, retention init scripts và cleanup modes.
-- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): local/remote build cache, `org.gradle.caching`, cacheability, output reuse và configuration.
-- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): modules-2, `--offline`, `--refresh-dependencies`, dynamic/changing versions và cache locks.
+- [Gradle — Gradle-managed Directories and Caches](https://docs.gradle.org/current/userguide/directory_layout.html): User Home/project folder map, project-local/shared caches, auto cleanup defaults, retention init scripts, and cleanup modes.
+- [Gradle — Build Cache](https://docs.gradle.org/current/userguide/build_cache.html): local/remote build cache, `org.gradle.caching`, cacheability, output reuse, and configuration.
+- [Gradle — Dependency Caching](https://docs.gradle.org/current/userguide/dependency_caching.html): `modules-2`, `--offline`, `--refresh-dependencies`, dynamic/changing versions, and cache locks.
 - [Gradle — Command-Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--build-cache`, `--no-build-cache`, `--configuration-cache`, `--rerun-tasks`, `--offline`.
-- [Gradle — Gradle Command Line](https://docs.gradle.org/current/userguide/gradle_command_line.html): `clean` và các lifecycle tasks.
-- [Gradle — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): bật build cache, tránh cấu hình/encoding làm cache miss.
-- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): mục đích, lưu trữ, invalidation và troubleshooting.
-- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date snapshots và work avoidance.
-- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): `--stop`, daemon lifecycle/log cleanup và JVM.
-- [Gradle — The Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): Wrapper distribution vs tracked wrapper source.
+- [Gradle — Gradle Command Line](https://docs.gradle.org/current/userguide/gradle_command_line.html): `clean` and lifecycle tasks.
+- [Gradle — Best Practices for Performance](https://docs.gradle.org/current/userguide/best_practices_performance.html): enabling build cache and avoiding configuration/encoding pitfalls causing misses.
+- [Gradle — Configuration Cache](https://docs.gradle.org/current/userguide/configuration_cache.html): purpose, storage, invalidation, and troubleshooting.
+- [Gradle — Incremental Builds](https://docs.gradle.org/current/userguide/incremental_build.html): task inputs/outputs, up-to-date snapshots, and work avoidance.
+- [Gradle — Gradle Daemon](https://docs.gradle.org/current/userguide/gradle_daemon.html): `--stop`, daemon lifecycle/log cleanup, and JVM.
+- [Gradle — The Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): Wrapper distribution vs. tracked wrapper sources.
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java 17 compiler/launcher.
-- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): multi-build scope và cache/build boundaries.
-- [Gradle — Build Cache Performance](https://docs.gradle.org/current/userguide/build_cache_performance.html): cách đánh giá cache hit/miss, clean/rebuild có kiểm soát.
+- [Gradle — Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html): multi-build scope and cache/build boundaries.
+- [Gradle — Build Cache Performance](https://docs.gradle.org/current/userguide/build_cache_performance.html): evaluating cache hits/misses and controlled clean/rebuild testing.
 
-**Ghi nhớ:** `./gradlew clean` xóa **build outputs** của project tasks tương ứng, không “reset” dependency cache, configuration cache, local/remote task output cache hay Gradle Wrapper distributions. Gradle có **cơ chế tự dọn caches theo category và thời gian không sử dụng**, tùy chỉnh bằng **init scripts trong Gradle User Home** từ Gradle 8.0+. Nếu gặp lỗi, chọn `--rerun-tasks`, `--refresh-dependencies`, `--no-build-cache`, `--no-configuration-cache` hoặc targeted cleanup theo **đúng lớp** thay vì xóa toàn `~/.gradle`. Với CI, cân bằng disk usage, cold-build cost, security và cache correctness; với Java 17, kiểm chứng qua Wrapper, outputs và task outcomes thay vì chỉ nhìn một thông báo “clean successful”.
+**Key takeaways:** `./gradlew clean` deletes **build outputs** of the corresponding project tasks; it does not "reset" the dependency cache, configuration cache, local/remote task output caches, or Gradle Wrapper distributions. Gradle features **automatic cache cleanup by category and inactivity duration**, customizable via **Gradle User Home init scripts** since Gradle 8.0+. When errors occur, choose `--rerun-tasks`, `--refresh-dependencies`, `--no-build-cache`, `--no-configuration-cache`, or targeted cleanup on the **right layer** instead of deleting all of `~/.gradle`. In CI, balance disk usage, cold-build cost, security, and cache correctness; with Java 17, verify via the Wrapper, outputs, and task outcomes rather than trusting a "clean successful" message alone.

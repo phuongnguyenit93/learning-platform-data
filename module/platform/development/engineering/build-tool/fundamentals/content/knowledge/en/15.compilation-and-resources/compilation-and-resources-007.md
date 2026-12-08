@@ -1,24 +1,24 @@
-﻿# Tách đường dẫn annotation processor khỏi thư viện ứng dụng
+﻿# Separating the Annotation Processor Path from Application Libraries
 
-Trong một dự án Java, có những thư viện được ứng dụng gọi khi chạy và có những thư viện chỉ tham gia trong lúc biên dịch để sinh mã hoặc kiểm tra mã nguồn. Hai nhóm này có vai trò khác nhau, vì vậy không nên đặt chúng chung một classpath nếu không có lý do.
+In a Java project, there are libraries called by the application at runtime and libraries that participate only during compilation to generate or validate source code. These two groups serve different roles, so they should not share a single classpath without good reason.
 
-Các công cụ như Lombok, MapStruct, Dagger hoặc một annotation processor do nhóm tự viết được thực thi trong quá trình biên dịch. Chúng đọc annotation và thông tin kiểu dữ liệu, sau đó có thể sinh thêm mã Java hoặc báo lỗi biên dịch. Ứng dụng thường không cần mang chính bộ xử lý đó vào runtime. Gradle cung cấp configuration riêng `annotationProcessor` để đưa các processor lên **processor path**, tách khỏi **compile classpath** và **runtime classpath** của ứng dụng.
+Tools such as Lombok, MapStruct, Dagger, or a team's custom annotation processor execute during compilation. They read annotations and type information, and can generate additional Java code or report compile errors. The application generally does not need to carry those processors into runtime. Gradle provides a dedicated `annotationProcessor` configuration to place processors onto the **processor path**, separated from the application's **compile classpath** and **runtime classpath**.
 
-Tách đúng đường dẫn giúp dependency graph rõ ràng, tránh đóng gói nhầm công cụ build vào sản phẩm, giảm xung đột phiên bản và làm cho việc chẩn đoán quá trình sinh mã dễ hơn.
+Separating paths properly keeps the dependency graph clean, avoids accidentally packaging build tools into the product, reduces version conflicts, and makes troubleshooting code generation easier.
 
-## 1. Annotation processing diễn ra ở giai đoạn nào?
+## 1. At Which Stage Does Annotation Processing Occur?
 
-Annotation processing là một phần của quá trình biên dịch Java. Compiler có thể phát hiện annotation trên class, method, field, parameter hoặc các phần tử khác trong mã nguồn rồi gọi những annotation processor đã được cấu hình.
+Annotation processing is part of Java compilation. The compiler can detect annotations on classes, methods, fields, parameters, or other source elements and invoke configured annotation processors.
 
-Một processor có thể:
+A processor can:
 
-- Đọc annotation và thông tin kiểu dữ liệu trong chương trình.
-- Kiểm tra quy tắc sử dụng annotation và báo lỗi nếu mã nguồn không hợp lệ.
-- Sinh thêm tệp `.java` để compiler biên dịch cùng mã nguồn ban đầu.
-- Sinh resource hoặc metadata phục vụ các bước build tiếp theo.
-- Tạo mã hỗ trợ cho dependency injection, mapping, serialization hoặc các framework khác.
+- Read annotations and type information in the program.
+- Validate annotation usage rules and report errors if source code is invalid.
+- Generate additional `.java` files for the compiler to compile alongside the initial source code.
+- Generate resources or metadata for subsequent build steps.
+- Generate supporting code for dependency injection, mapping, serialization, or other frameworks.
 
-Ví dụ, một class có annotation:
+For example, a class with an annotation:
 
 ```java
 import lombok.Getter;
@@ -33,9 +33,9 @@ public class Customer {
 }
 ```
 
-Lombok tham gia quá trình biên dịch để làm cho compiler nhìn thấy accessor được tạo từ annotation. Processor không phải là một thư viện mà ứng dụng cần gọi như một service thông thường khi chạy.
+Lombok participates in compilation so the compiler sees the accessors generated from the annotation. The processor is not a library that the application needs to call like an ordinary service at runtime.
 
-Một ví dụ khác là MapStruct. Processor đọc các interface mapper và sinh implementation Java tương ứng:
+Another example is MapStruct. The processor reads mapper interfaces and generates corresponding Java implementations:
 
 ```java
 @Mapper
@@ -44,19 +44,19 @@ public interface CustomerMapper {
 }
 ```
 
-Trong build, processor tạo class triển khai mapper để compiler biên dịch. Ứng dụng có thể sử dụng implementation được sinh ra khi chạy, nhưng thường không cần đưa chính artifact `mapstruct-processor` vào runtime.
+During the build, the processor creates the mapper implementation class for the compiler to compile. The application uses the generated implementation at runtime, but generally does not need to include the `mapstruct-processor` artifact itself at runtime.
 
-## 2. Phân biệt ba đường dẫn: compile, processor và runtime
+## 2. Distinguishing Three Paths: Compile, Processor, and Runtime
 
-Một build Java thường cần phân biệt ít nhất ba nhóm classpath:
+A Java build typically needs to distinguish at least three classpath groups:
 
-| Đường dẫn | Ai sử dụng? | Chứa loại dependency nào? | Có được đóng gói vào ứng dụng? |
+| Path | Who uses it? | What dependencies does it contain? | Is it packaged into the application? |
 |---|---|---|---|
-| Compile classpath | Java compiler khi biên dịch mã nguồn | API và thư viện mà source code tham chiếu | Tùy configuration; `implementation` thường có cả runtime, `compileOnly` thì không |
-| Annotation processor path | Compiler khi nạp và chạy annotation processor | Processor và dependency của chính processor | Không tự động trở thành runtime dependency của ứng dụng |
-| Runtime classpath | JVM khi chạy ứng dụng hoặc test | Thư viện cần thiết khi thực thi | Thường được đưa vào gói phân phối theo cách đóng gói của project |
+| Compile classpath | Java compiler when compiling sources | APIs and libraries referenced by source code | Depends on configuration; `implementation` usually includes runtime, `compileOnly` does not |
+| Annotation processor path | Compiler when loading and running annotation processors | Processors and the processors' own dependencies | Does not automatically become a runtime dependency of the application |
+| Runtime classpath | JVM when running the application or tests | Libraries required during execution | Typically included in the distribution package per the project's packaging method |
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ```mermaid
 flowchart TD
@@ -72,24 +72,24 @@ flowchart TD
     H --> J[JVM runtime]
 ```
 
-Compile classpath cung cấp những class mà mã nguồn cần tham chiếu. Processor path cung cấp code của công cụ xử lý annotation. Runtime classpath cung cấp thư viện cần thiết khi chạy ứng dụng. Một artifact có thể xuất hiện ở nhiều nhóm nếu nó thực sự đảm nhiệm nhiều vai trò, nhưng không nên thêm một dependency vào mọi configuration chỉ để “cho chắc”.
+The compile classpath provides classes that source code references. The processor path provides code for annotation processing tools. The runtime classpath provides libraries required when running the application. An artifact can appear in multiple groups if it genuinely serves multiple roles, though you should not add a dependency to every configuration just "to be safe."
 
-### Ví dụ về sự khác nhau
+### Example of the Difference
 
-Giả sử project sử dụng một thư viện `api-model` và một processor `model-generator`:
+Suppose a project uses a library `api-model` and a processor `model-generator`:
 
-- Source code import annotation hoặc API từ `api-model`, nên artifact này cần trên compile classpath.
-- Compiler cần chạy `model-generator`, nên processor cần trên annotation processor path.
-- Nếu bytecode hoặc ứng dụng gọi class của `api-model` lúc chạy, API đó cần trên runtime classpath.
-- Ứng dụng không gọi `model-generator`, nên processor thường không cần trên runtime classpath.
+- Source code imports annotations or APIs from `api-model`, so that artifact is needed on the compile classpath.
+- The compiler needs to run `model-generator`, so the processor is needed on the annotation processor path.
+- If bytecode or the application calls `api-model` classes at runtime, that API is needed on the runtime classpath.
+- The application does not call `model-generator`, so the processor generally does not need to be on the runtime classpath.
 
-Đây là lý do configuration riêng có ý nghĩa: mỗi dependency được khai báo theo đúng mục đích sử dụng.
+This is why separate configurations make sense: each dependency is declared according to its exact intended purpose.
 
-## 3. Gradle cung cấp configuration `annotationProcessor`
+## 3. Gradle Provides the `annotationProcessor` Configuration
 
-Khi áp dụng Java Plugin, Gradle tạo configuration `annotationProcessor` cho annotation processor của source set chính. Dependency khai báo ở đây được dùng để cấu hình processor path cho các task biên dịch Java tương ứng.
+When applying the Java Plugin, Gradle creates the `annotationProcessor` configuration for the main source set's annotation processors. Dependencies declared here are used to configure the processor path for the corresponding Java compilation tasks.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 plugins {
@@ -101,7 +101,7 @@ dependencies {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 plugins {
@@ -113,25 +113,25 @@ dependencies {
 }
 ```
 
-Gradle dùng dependency của configuration này để thiết lập `annotationProcessorPath` cho `JavaCompile`. Các dependency bắc cầu cần thiết của processor cũng được resolve theo dependency graph của configuration đó.
+Gradle uses dependencies from this configuration to set `annotationProcessorPath` for `JavaCompile`. Required transitive dependencies of the processor are also resolved via that configuration's dependency graph.
 
-Với Java Plugin, configuration tương ứng với source set kiểm thử là `testAnnotationProcessor`. Các source set bổ sung cũng có configuration annotation processor riêng theo tên source set, ví dụ `integrationTestAnnotationProcessor` nếu project khai báo source set `integrationTest`.
+With the Java Plugin, the corresponding configuration for the test source set is `testAnnotationProcessor`. Additional source sets also receive their own annotation processor configurations named after the source set, such as `integrationTestAnnotationProcessor` if the project declares an `integrationTest` source set.
 
-Không cần tự tạo task `javac` riêng chỉ để chạy processor. Hãy dùng task `compileJava`, `compileTestJava` và các configuration do Java Plugin cung cấp, trừ khi dự án có một quy trình biên dịch đặc biệt.
+Do not create a custom `javac` task just to run processors. Use `compileJava`, `compileTestJava`, and the configurations provided by the Java Plugin, unless the project has a special compilation workflow.
 
-## 4. Vì sao không khai báo processor trong `implementation`?
+## 4. Why Not Declare Processors in `implementation`?
 
-`implementation` dành cho dependency mà project cần để biên dịch và chạy phần triển khai của nó. Dependency này có thể trở thành một phần của runtime dependency graph và metadata được publish tùy loại component.
+`implementation` is for dependencies a project needs to compile and run its implementation. These dependencies can become part of the runtime dependency graph and published metadata depending on the component type.
 
-Annotation processor lại là công cụ build-time. Nếu chỉ khai báo processor trong `implementation`, một số hệ quả có thể xảy ra:
+An annotation processor, however, is a build-time tool. If a processor is declared only in `implementation`, several consequences can occur:
 
-- Processor bị đưa vào runtime dependency graph dù ứng dụng không cần chạy nó.
-- Artifact phát hành có thể kéo theo các dependency phục vụ build không cần thiết.
-- Classpath runtime lớn hơn và khó kiểm soát hơn.
-- Có thể xảy ra xung đột version giữa dependency của processor và thư viện ứng dụng.
-- Người đọc build script khó phân biệt API ứng dụng với công cụ sinh mã.
+- The processor enters the runtime dependency graph even though the application does not need to run it.
+- Released artifacts may pull in unnecessary build-time dependencies.
+- The runtime classpath becomes larger and harder to control.
+- Version conflicts may occur between processor dependencies and application libraries.
+- Readers of the build script struggle to distinguish application APIs from code generation tools.
 
-Cấu hình đúng thông thường là:
+The standard correct configuration is:
 
 ```groovy
 dependencies {
@@ -140,31 +140,31 @@ dependencies {
 }
 ```
 
-Nếu processor cần một thư viện hỗ trợ riêng, khai báo thư viện đó trong dependency graph của processor (thường processor artifact đã khai báo transitive dependency của nó). Không đưa mọi dependency của processor vào `implementation` chỉ để compiler có thể nạp processor.
+If the processor needs a dedicated supporting library, declare that library in the processor's dependency graph (usually the processor artifact already declares its transitive dependencies). Do not place all processor dependencies into `implementation` merely so the compiler can load the processor.
 
-## 5. Annotation type và annotation processor là hai thứ khác nhau
+## 5. Annotation Types and Annotation Processors Are Two Different Things
 
-Một nhầm lẫn thường gặp là cho rằng chỉ cần khai báo `annotationProcessor` là đủ cho tất cả annotation. Thực tế cần phân biệt:
+A common mistake is thinking that declaring `annotationProcessor` alone is enough for all annotations. In reality, you must distinguish:
 
-1. **Annotation API:** các kiểu annotation mà mã nguồn import và sử dụng, ví dụ `lombok.Getter`, `org.mapstruct.Mapper`.
-2. **Annotation processor:** code được compiler nạp để xử lý annotation, ví dụ Lombok processor hoặc `mapstruct-processor`.
+1. **Annotation API:** the annotation types that source code imports and uses, such as `lombok.Getter` or `org.mapstruct.Mapper`.
+2. **Annotation processor:** the code loaded by the compiler to process annotations, such as the Lombok processor or `mapstruct-processor`.
 
-Annotation type cần có trên compile classpath để compiler phân giải annotation trong source code. Processor cần có trên processor path để compiler nạp và thực thi nó.
+The annotation type must be on the compile classpath so the compiler resolves the annotation in source code. The processor must be on the processor path so the compiler loads and executes it.
 
-Có thư viện cung cấp cả annotation API và processor trong cùng một artifact; có thư viện tách chúng thành hai artifact riêng.
+Some libraries ship both the annotation API and processor in a single artifact; others split them into two separate artifacts.
 
-| Thư viện/công cụ | Annotation/API | Processor |
+| Library/tool | Annotation/API | Processor |
 |---|---|---|
-| Lombok | `org.projectlombok:lombok` | Cùng artifact Lombok được đặt thêm trong `annotationProcessor` |
+| Lombok | `org.projectlombok:lombok` | Same Lombok artifact additionally placed in `annotationProcessor` |
 | MapStruct | `org.mapstruct:mapstruct` | `org.mapstruct:mapstruct-processor` |
 | Dagger | `com.google.dagger:dagger` | `com.google.dagger:dagger-compiler` |
-| Processor nội bộ | API annotation do nhóm định nghĩa | Artifact triển khai processor riêng hoặc artifact kết hợp tùy thiết kế |
+| Internal processor | Team-defined annotation API | Separate processor implementation artifact or combined artifact depending on design |
 
-Cấu hình hai vai trò theo đúng cách thư viện thiết kế. Không phải annotation API nào cũng cần runtime; lựa chọn `compileOnly` hay `implementation` phụ thuộc việc class của ứng dụng hoặc generated code có tham chiếu API đó lúc chạy hay không.
+Configure both roles according to the library's design. Not every annotation API is needed at runtime; choosing `compileOnly` versus `implementation` depends on whether application classes or generated code reference that API at runtime.
 
-## 6. Ví dụ Lombok: `compileOnly` kết hợp `annotationProcessor`
+## 6. Lombok Example: `compileOnly` Combined with `annotationProcessor`
 
-Lombok là ví dụ phổ biến vì cùng một artifact đảm nhiệm vai trò annotation API và processor.
+Lombok is a common example because the same artifact serves as both the annotation API and the processor.
 
 Groovy DSL:
 
@@ -206,16 +206,16 @@ dependencies {
 }
 ```
 
-Phiên bản trong ví dụ chỉ để minh họa; hãy chọn version tương thích với JDK và Gradle của dự án.
+The version in the example is illustrative; choose a version compatible with your project's JDK and Gradle.
 
-- `compileOnly` giúp compiler tìm thấy annotation type Lombok trong mã nguồn chính mà không tự đưa Lombok vào runtime.
-- `annotationProcessor` cung cấp Lombok cho compiler để xử lý annotation trong source set chính.
-- `testCompileOnly` cung cấp annotation type nếu mã kiểm thử sử dụng annotation Lombok.
-- `testAnnotationProcessor` chạy processor khi biên dịch mã kiểm thử.
+- `compileOnly` lets the compiler find Lombok annotation types in main source code without automatically putting Lombok on the runtime classpath.
+- `annotationProcessor` supplies Lombok to the compiler to process annotations in the main source set.
+- `testCompileOnly` supplies annotation types if test code uses Lombok annotations.
+- `testAnnotationProcessor` runs the processor when compiling test code.
 
-Nếu test không dùng annotation Lombok, hai cấu hình test tương ứng có thể không cần thiết. Hãy khai báo theo source set thực sự sử dụng annotation.
+If tests do not use Lombok annotations, the corresponding two test configurations may be unnecessary. Declare them per source set that actually uses the annotations.
 
-Không nên chỉ khai báo:
+Do not declare only:
 
 ```groovy
 dependencies {
@@ -223,13 +223,13 @@ dependencies {
 }
 ```
 
-Cấu hình đó đặt Lombok vào dependency của ứng dụng nhưng không diễn tả rõ processor path. Với Gradle hiện đại, hãy khai báo processor trong configuration chuyên dụng.
+That configuration puts Lombok in application dependencies without explicitly expressing the processor path. With modern Gradle, declare processors in their dedicated configuration.
 
-## 7. Ví dụ MapStruct: API và processor được tách thành hai artifact
+## 7. MapStruct Example: API and Processor Split into Two Artifacts
 
-MapStruct cung cấp annotation API trong artifact `mapstruct` và processor trong artifact `mapstruct-processor`.
+MapStruct provides annotation APIs in the `mapstruct` artifact and the processor in `mapstruct-processor`.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 dependencies {
@@ -238,7 +238,7 @@ dependencies {
 }
 ```
 
-Ví dụ Kotlin DSL:
+Kotlin DSL example:
 
 ```kotlin
 dependencies {
@@ -247,7 +247,7 @@ dependencies {
 }
 ```
 
-Mã nguồn có thể khai báo mapper:
+Source code can declare a mapper:
 
 ```java
 import org.mapstruct.Mapper;
@@ -258,15 +258,15 @@ public interface CustomerMapper {
 }
 ```
 
-Khi `compileJava` chạy, processor đọc `@Mapper` và sinh implementation. Thư viện API `mapstruct` và processor `mapstruct-processor` nên dùng version tương thích, thường cùng version release.
+When `compileJava` runs, the processor reads `@Mapper` and generates an implementation. The `mapstruct` API library and `mapstruct-processor` should use compatible versions, usually the exact same release version.
 
-Trong ví dụ, `implementation` được chọn cho MapStruct API vì generated code hoặc ứng dụng có thể sử dụng runtime helper như `Mappers.getMapper(...)`. Nếu dự án chỉ dùng annotation trong quá trình biên dịch và generated code không tham chiếu MapStruct runtime API, có thể đánh giá `compileOnly` theo contract của thư viện và cách ứng dụng lấy mapper. Đừng đổi scope một cách máy móc nếu runtime thực sự cần class từ API artifact.
+In the example, `implementation` is chosen for the MapStruct API because generated code or the application may use runtime helpers such as `Mappers.getMapper(...)`. If the project only uses annotations during compilation and generated code does not reference the MapStruct runtime API, you can evaluate `compileOnly` based on the library's contract and how the application retrieves mappers. Do not change scopes mechanically if runtime truly needs classes from the API artifact.
 
-Nếu mapper nằm trong source set kiểm thử, processor cần khai báo trong `testAnnotationProcessor`; API annotation cần có trên `testCompileClasspath` thông qua configuration phù hợp.
+If mappers reside in the test source set, the processor must be declared in `testAnnotationProcessor`; the annotation API must be on `testCompileClasspath` through an appropriate configuration.
 
-## 8. Ví dụ Dagger: compiler tool riêng cho dependency injection
+## 8. Dagger Example: Separate Compiler Tool for Dependency Injection
 
-Dagger cũng tách API và compiler. API annotation/utility được cung cấp bởi artifact `dagger`, còn processor nằm trong `dagger-compiler`.
+Dagger also separates API and compiler. Annotation/utility APIs are provided by the `dagger` artifact, while the processor lives in `dagger-compiler`.
 
 ```kotlin
 dependencies {
@@ -275,7 +275,7 @@ dependencies {
 }
 ```
 
-Mã nguồn có thể dùng annotation:
+Source code can use annotations:
 
 ```java
 @Module
@@ -285,15 +285,15 @@ public interface NetworkModule {
 }
 ```
 
-Processor phân tích module và sinh mã factory/component cần thiết. Generated code có thể tham chiếu API Dagger, vì vậy API artifact thường vẫn cần ở compile/runtime theo cách ứng dụng sử dụng component. Compiler artifact không cần được đóng gói chỉ vì nó đã tham gia sinh mã.
+The processor analyzes the module and generates the required factory/component code. Generated code may reference Dagger APIs, so the API artifact is usually still needed at compile/runtime depending on how the application uses components. The compiler artifact does not need to be packaged just because it participated in code generation.
 
-Các ví dụ Lombok, MapStruct và Dagger cho thấy một quy tắc chung: **đặt annotation API ở configuration mà source/generated code cần; đặt processor implementation trong `annotationProcessor`.**
+The Lombok, MapStruct, and Dagger examples illustrate a general rule: **place the annotation API in the configuration required by source/generated code; place the processor implementation in `annotationProcessor`.**
 
-## 9. Annotation processor cho mã kiểm thử và source set tùy chỉnh
+## 9. Annotation Processors for Test Code and Custom Source Sets
 
-Processor được cấu hình theo source set. `annotationProcessor` mặc định phục vụ source set `main`; không nên giả định nó tự động áp dụng cho mọi source set khác.
+Processors are configured per source set. `annotationProcessor` serves the `main` source set by default; do not assume it automatically applies to other source sets.
 
-Nếu test source sử dụng annotation cần processor, khai báo:
+If test sources use annotations requiring a processor, declare:
 
 ```groovy
 dependencies {
@@ -302,7 +302,7 @@ dependencies {
 }
 ```
 
-Nếu project có source set `integrationTest`:
+If a project has an `integrationTest` source set:
 
 ```groovy
 sourceSets {
@@ -315,7 +315,7 @@ sourceSets {
 }
 ```
 
-Configuration processor tương ứng có tên theo source set, ví dụ `integrationTestAnnotationProcessor`. Có thể khai báo dependency:
+The corresponding processor configuration is named after the source set, e.g., `integrationTestAnnotationProcessor`. Dependencies can be declared as:
 
 ```groovy
 dependencies {
@@ -323,13 +323,13 @@ dependencies {
 }
 ```
 
-Đồng thời, annotation API phải có trên compile classpath của source set đó nếu test/integration source import annotation. Cấu hình dependency cho source set cần khớp với task biên dịch mà nó sử dụng.
+At the same time, the annotation API must be on that source set's compile classpath if test/integration sources import the annotation. Dependency configurations for a source set must match the compile task it uses.
 
-## 10. Processor options và cấu hình compiler
+## 10. Processor Options and Compiler Configuration
 
-Một processor có thể nhận tùy chọn cấu hình từ compiler. Các tùy chọn thường được truyền dưới dạng `-Akey=value`.
+A processor can accept configuration options from the compiler. Options are usually passed as `-Akey=value`.
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -353,13 +353,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Tên option hợp lệ phụ thuộc processor. Ví dụ trên là các option MapStruct; processor khác có thể định nghĩa option riêng. Hãy tham khảo tài liệu của processor thay vì tự đặt tên tùy ý.
+Valid option names depend on the processor. The examples above are MapStruct options; other processors may define their own. Consult the processor's documentation rather than inventing option names arbitrarily.
 
-Với một processor nội bộ, có thể khai báo option trong code processor bằng `@SupportedOptions` hoặc override phương thức tương ứng của `AbstractProcessor`. Compiler có thể cảnh báo nếu nhận option không được processor nào hỗ trợ.
+For an internal processor, supported options can be declared in processor code via `@SupportedOptions` or by overriding the corresponding `AbstractProcessor` method. The compiler may warn if given an option not supported by any processor.
 
-### Cấu hình riêng theo task
+### Per-Task Configuration
 
-Nếu main và test cần option khác nhau, có thể cấu hình task cụ thể:
+If main and test require different options, configure specific tasks:
 
 ```groovy
 tasks.named('compileJava', JavaCompile) {
@@ -371,11 +371,11 @@ tasks.named('compileTestJava', JavaCompile) {
 }
 ```
 
-Giữ cấu hình tập trung khi mọi source set dùng cùng quy tắc; cấu hình task cụ thể khi có khác biệt thực sự.
+Keep configuration centralized when all source sets share rules; configure specific tasks when genuine differences exist.
 
-## 11. Nơi lưu mã nguồn được sinh ra
+## 11. Where Generated Source Code Is Stored
 
-Annotation processor có thể tạo thêm source file trong lúc biên dịch. Gradle quản lý output này cùng task `JavaCompile`; với Java Plugin, generated source thường nằm dưới thư mục build như:
+Annotation processors can generate additional source files during compilation. Gradle manages this output alongside the `JavaCompile` task; with the Java Plugin, generated sources typically live under a build directory such as:
 
 ```text
 build/
@@ -387,30 +387,30 @@ build/
                 └── test/
 ```
 
-Đường dẫn cụ thể có thể thay đổi theo Gradle version, source set và cấu hình task. Hãy xem output của task thay vì hard-code đường dẫn nếu không cần.
+Exact paths may vary by Gradle version, source set, and task configuration. Inspect task outputs rather than hardcoding paths unless needed.
 
-Generated source là build output, không phải source file do developer viết trực tiếp. Thông thường:
+Generated source is build output, not source files edited directly by developers. Typically:
 
-- Không chỉnh sửa generated source bằng tay; thay đổi sẽ bị ghi đè ở lần build sau.
-- Không commit generated output trừ khi quy trình dự án có yêu cầu rõ ràng.
-- Không đặt generated output vào thư mục `src/main/java`.
-- Khi cần chẩn đoán, kiểm tra source được sinh ra để hiểu processor đã tạo gì.
+- Do not hand-edit generated sources; changes will be overwritten on the next build.
+- Do not commit generated outputs unless the project workflow explicitly requires it.
+- Do not place generated outputs in `src/main/java`.
+- When diagnosing issues, inspect generated sources to see what the processor produced.
 
-Nếu processor sinh source nhưng compiler không biên dịch source đó, hãy kiểm tra task `JavaCompile`, processor execution, generated source directory và log compiler. Với Gradle Java Plugin thông thường, output được quản lý bởi task biên dịch tương ứng.
+If a processor generates sources yet the compiler does not compile them, check the `JavaCompile` task, processor execution, generated source directory, and compiler logs. With the standard Gradle Java Plugin, outputs are managed by the corresponding compile task.
 
-## 12. Tự động phát hiện processor và chỉ định processor cụ thể
+## 12. Automatic Processor Discovery and Explicit Processor Selection
 
-Nhiều annotation processor được phát hiện tự động thông qua service registration trong JAR, thường ở:
+Many annotation processors are automatically discovered via service registration in the JAR, typically at:
 
 ```text
 META-INF/services/javax.annotation.processing.Processor
 ```
 
-File này liệt kê tên lớp processor để Java compiler có thể phát hiện khi JAR nằm trên processor path.
+This file lists processor class names so the Java compiler can discover them when the JAR is on the processor path.
 
-Thông thường không cần chỉ định tên processor bằng tay. Nếu có yêu cầu giới hạn processor được chạy, `javac` hỗ trợ tùy chọn `-processor` để chỉ định lớp processor. Tuy nhiên, hãy dùng cách đó chỉ khi cần và bảo đảm danh sách không vô tình loại bỏ processor khác mà build đang cần.
+Usually you do not need to specify processor names manually. If there is a requirement to restrict which processors run, `javac` supports the `-processor` option to specify processor classes. However, use that only when needed and ensure the list does not accidentally exclude another processor required by the build.
 
-Có thể dùng tùy chọn compiler như `-XprintRounds` và `-XprintProcessorInfo` để quan sát các vòng annotation processing và processor nào được gọi (tùy JDK/compiler hỗ trợ):
+Compiler options such as `-XprintRounds` and `-XprintProcessorInfo` can be used to observe annotation processing rounds and which processors are invoked (depending on JDK/compiler support):
 
 ```groovy
 tasks.named('compileJava', JavaCompile) {
@@ -418,20 +418,20 @@ tasks.named('compileJava', JavaCompile) {
 }
 ```
 
-Nếu processor không được phát hiện, hãy kiểm tra:
+If a processor is not discovered, check:
 
-- Dependency processor có nằm trong `annotationProcessor` không?
-- Artifact có chứa service registration đúng không?
-- Processor có tương thích với JDK/compiler đang dùng không?
-- Processor có bị vô hiệu hóa bằng `-proc:none` không?
-- Source set/task đang chạy có configuration processor tương ứng không?
-- Processor có điều kiện để chạy dựa trên annotation hoặc loại source không?
+- Is the processor dependency inside `annotationProcessor`?
+- Does the artifact contain proper service registration?
+- Is the processor compatible with the JDK/compiler in use?
+- Is the processor disabled by `-proc:none`?
+- Does the running source set/task have the corresponding processor configuration?
+- Does the processor have conditions to run based on annotations or source kinds?
 
-## 13. Tắt annotation processing khi cần
+## 13. Disabling Annotation Processing When Needed
 
-Java compiler có tùy chọn `-proc:none` để không chạy annotation processing. Nếu tùy chọn này được truyền vào `JavaCompile`, processor sẽ không thực hiện công việc như mong đợi dù dependency đã nằm trong processor configuration.
+The Java compiler has the `-proc:none` option to skip running annotation processing. If this option is passed to `JavaCompile`, processors will not perform their work even when dependencies are present in the processor configuration.
 
-Ví dụ:
+For example:
 
 ```groovy
 tasks.named('compileJava', JavaCompile) {
@@ -439,30 +439,30 @@ tasks.named('compileJava', JavaCompile) {
 }
 ```
 
-Chỉ dùng khi project chủ đích không chạy annotation processor. Nếu project dựa vào Lombok, MapStruct, Dagger hoặc processor sinh mã khác, `-proc:none` có thể làm compile thất bại vì generated code không được tạo hoặc annotation không được xử lý.
+Use this only when the project intentionally skips running annotation processors. If the project depends on Lombok, MapStruct, Dagger, or another code-generating processor, `-proc:none` can cause compilation to fail because generated code is not created or annotations are left unprocessed.
 
-Không nên thêm `-proc:none` như một cách khắc phục cảnh báo processor nếu chưa hiểu tác động. Hãy xác định processor nào không mong muốn và cấu hình processor path phù hợp.
+Do not add `-proc:none` as a workaround for processor warnings without understanding its impact. Identify whichever processor is unwanted and configure the processor path appropriately.
 
-## 14. Annotation processing và build tăng dần
+## 14. Annotation Processing and Incremental Builds
 
-Annotation processor có thể ảnh hưởng đến incremental compilation. Gradle cần biết processor tạo ra loại output nào và phạm vi source nào có thể tác động.
+Annotation processors can affect incremental compilation. Gradle needs to know what kind of outputs a processor generates and which source scope it may affect.
 
-Gradle hỗ trợ incremental annotation processing với processor khai báo loại xử lý phù hợp, chẳng hạn:
+Gradle supports incremental annotation processing for processors that declare an appropriate processing category, such as:
 
-- **Isolating:** output của một source có thể được liên hệ với source đó, không phụ thuộc tùy tiện vào mọi source khác.
-- **Aggregating:** output có thể phụ thuộc vào nhiều source hoặc tập source của một compilation.
+- **Isolating:** outputs for a source can be tied directly to that source without arbitrarily depending on all other sources.
+- **Aggregating:** outputs may depend on multiple sources or the entire source set of a compilation.
 
-Processor cần cung cấp metadata incremental theo cơ chế Gradle hỗ trợ, thường qua file metadata trong JAR. Nếu processor không khai báo hoặc không đáp ứng điều kiện incremental, Gradle có thể phải biên dịch lại rộng hơn hoặc không thể dùng incremental annotation processing cho compilation đó.
+Processors must supply incremental metadata via a Gradle-supported mechanism, typically through a metadata file in the JAR. If a processor does not declare or satisfy incremental conditions, Gradle may have to recompile more broadly or cannot use incremental annotation processing for that compilation.
 
-Tác giả processor nên khai báo chính xác loại incremental processing. Khai báo sai có thể làm Gradle bỏ sót output cần sinh lại hoặc tạo kết quả không nhất quán. Người dùng build nên dùng phiên bản processor hỗ trợ incremental processing khi có thể và xem log nếu compilation thường xuyên chạy lại toàn bộ.
+Processor authors should declare the exact incremental processing category. Misdeclaration can cause Gradle to miss regenerating outputs or yield inconsistent results. Build users should use processor versions supporting incremental processing when possible and check logs if compilation repeatedly re-runs everything.
 
-Một processor tốt cũng cần khai báo output và hành vi phù hợp để Gradle có thể quản lý build cache và incremental work. Không nên tự ý ghi file ra ngoài output directory do compiler/task quản lý.
+A well-behaved processor must also declare outputs and behavior properly so Gradle can manage the build cache and incremental work. Do not arbitrarily write files outside output directories managed by the compiler/task.
 
-## 15. Tác động tới dependency graph và artifact được publish
+## 15. Impact on the Dependency Graph and Published Artifacts
 
-Tách processor path giúp công cụ build không bị hiểu nhầm là thư viện ứng dụng.
+Separating the processor path prevents build tools from being mistaken for application libraries.
 
-Ví dụ, một Java library sử dụng Lombok có thể khai báo:
+For example, a Java library using Lombok can declare:
 
 ```groovy
 dependencies {
@@ -471,33 +471,33 @@ dependencies {
 }
 ```
 
-Khi publish thư viện:
+When publishing the library:
 
-- Lombok không nên xuất hiện như runtime dependency chỉ vì nó dùng để sinh accessor.
-- Consumer nhận class đã biên dịch và API public của thư viện.
-- Nếu public API của thư viện thực sự dùng kiểu từ một thư viện khác, dependency đó cần được công bố theo scope phù hợp.
-- Processor chỉ cần có trong build của chính thư viện, trừ khi consumer cũng phải chạy processor cho source của họ.
+- Lombok should not appear as a runtime dependency merely because it was used to generate accessors.
+- Consumers receive compiled classes and the library's public API.
+- If the library's public API actually uses types from another library, that dependency must be exposed in the appropriate scope.
+- The processor is only needed in the library's own build, unless consumers also have to run the processor on their own sources.
 
-Với MapStruct hoặc Dagger, API artifact có thể cần ở runtime nếu generated code hoặc ứng dụng gọi helper/runtime type. Hãy kiểm tra generated code và contract thư viện để chọn `implementation`, `api` hoặc `compileOnly` phù hợp. Processor implementation vẫn ở `annotationProcessor`.
+With MapStruct or Dagger, the API artifact may be needed at runtime if generated code or the application calls helper/runtime types. Inspect generated code and the library's contract to choose `implementation`, `api`, or `compileOnly` properly. The processor implementation stays in `annotationProcessor`.
 
-Không nên publish processor như dependency của consumer nếu consumer không cần chạy nó. Với processor được phát triển để người dùng khác áp dụng, cần tài liệu hóa rõ cách khai báo `annotationProcessor` và annotation API tương ứng.
+Do not publish a processor as a consumer dependency if consumers do not need to run it. For processors developed for others to apply, clearly document how to declare `annotationProcessor` and the corresponding annotation API.
 
-## 16. Chẩn đoán khi processor không chạy hoặc generated code bị thiếu
+## 16. Diagnosing When Processors Do Not Run or Generated Code Is Missing
 
-Một số triệu chứng phổ biến:
+Common symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Compiler báo không tìm thấy annotation type | Thiếu annotation API trên compile classpath | Kiểm tra `compileClasspath` hoặc `testCompileClasspath` |
-| Annotation có mặt nhưng processor không chạy | Thiếu `annotationProcessor`, service registration sai hoặc processor không tương thích | Kiểm tra processor configuration và compiler log |
-| Main compile chạy được nhưng test compile thiếu generated type | Chưa khai báo `testAnnotationProcessor` | Kiểm tra test processor path |
-| Processor class được tìm thấy nhưng thiếu class phụ thuộc | Processor dependency graph thiếu dependency cần thiết | Xem `annotationProcessor` dependency graph |
-| Runtime thiếu class sau khi generated code được dùng | API/runtime dependency bị khai báo sai scope | Kiểm tra runtimeClasspath và generated code |
-| Processor không thấy option cấu hình | Sai `-Akey=value` hoặc option được đặt ở task khác | Kiểm tra compilerArgs và tài liệu processor |
-| Build luôn chạy lại nhiều source | Processor không hỗ trợ incremental hoặc khai báo metadata không phù hợp | Xem log compile và hỗ trợ incremental của processor |
-| Generated source cũ vẫn xuất hiện | Output build cũ hoặc task/configuration sai | Kiểm tra generated output, task inputs và khi cần chạy clean để tái tạo |
+| Compiler reports missing annotation type | Missing annotation API on compile classpath | Check `compileClasspath` or `testCompileClasspath` |
+| Annotation is present but processor does not run | Missing `annotationProcessor`, wrong service registration, or incompatible processor | Check processor configuration and compiler logs |
+| Main compile succeeds but test compile lacks generated types | `testAnnotationProcessor` not declared | Check test processor path |
+| Processor class found but missing helper classes | Processor dependency graph missing required dependencies | View `annotationProcessor` dependency graph |
+| Runtime missing classes after generated code is used | API/runtime dependency declared with wrong scope | Check `runtimeClasspath` and generated code |
+| Processor does not see configuration options | Wrong `-Akey=value` or option placed on another task | Check `compilerArgs` and processor docs |
+| Build repeatedly recompiles many sources | Processor lacks incremental support or has unsuitable metadata | Check compile logs and processor incremental support |
+| Stale generated sources still appear | Stale build output or wrong task/configuration | Check generated output, task inputs, and run clean to regenerate if needed |
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 ./gradlew dependencies --configuration annotationProcessor
@@ -508,43 +508,43 @@ Các lệnh hữu ích:
 ./gradlew compileTestJava --info
 ```
 
-Nếu cần kiểm tra processor của test, thay configuration thành `testAnnotationProcessor`. Nếu dùng source set tùy chỉnh, kiểm tra configuration tương ứng với source set đó.
+To inspect test processors, replace the configuration with `testAnnotationProcessor`. If using a custom source set, inspect the configuration corresponding to that source set.
 
-Khi chẩn đoán, hãy phân biệt lỗi resolve dependency với lỗi processor execution. `Could not resolve` thường là vấn đề repository/version/credentials; exception trong compiler có thể là processor không tương thích, lỗi logic processor hoặc source annotation không hợp lệ.
+When diagnosing, distinguish dependency resolution errors from processor execution errors. `Could not resolve` is usually a repository/version/credentials issue; compiler exceptions may indicate an incompatible processor, processor logic bug, or invalid source annotations.
 
-## 17. Bảo mật và độ tin cậy của annotation processor
+## 17. Security and Reliability of Annotation Processors
 
-Annotation processor là code được thực thi trên máy build. Nó có thể đọc source, truy cập filesystem trong phạm vi tiến trình và tạo output. Vì vậy, processor cần được xem như một build tool có ảnh hưởng tới chuỗi cung ứng phần mềm.
+An annotation processor is code executed on the build machine. It can read sources, access the filesystem within the process's scope, and produce outputs. Consequently, processors must be treated as build tools affecting the software supply chain.
 
-Một số thực hành nên áp dụng:
+Recommended practices:
 
-- Dùng processor từ nguồn tin cậy và repository được kiểm soát.
-- Khóa hoặc cố định version phù hợp, tránh version động không kiểm soát.
-- Dùng dependency verification nếu dự án có chính sách checksum/signature.
-- Review thay đổi version processor giống như review plugin hoặc compiler tool.
-- Không cấp credentials không cần thiết cho build chỉ chạy compile/test.
-- Không để processor ghi dữ liệu nhạy cảm vào generated source hoặc log.
-- Kiểm tra tương thích với JDK và Gradle trước khi nâng cấp.
-- Với processor nội bộ, kiểm thử output, xử lý lỗi và incremental metadata.
+- Use processors from trusted sources and controlled repositories.
+- Lock or pin versions appropriately; avoid uncontrolled dynamic versions.
+- Use dependency verification if the project has a checksum/signature policy.
+- Review processor version changes just like plugin or compiler tool updates.
+- Do not grant unnecessary credentials to builds running only compile/test.
+- Do not let processors write sensitive data into generated sources or logs.
+- Check JDK and Gradle compatibility before upgrading.
+- For internal processors, test outputs, error handling, and incremental metadata.
 
-Tách processor khỏi runtime dependency không chỉ làm classpath gọn hơn; nó còn làm rõ công cụ nào được thực thi trong build và thư viện nào được đưa vào ứng dụng.
+Separating processors from runtime dependencies does more than trim the classpath; it clarifies which tools execute during the build and which libraries ship inside the application.
 
-## 18. Quy trình cấu hình annotation processor cho dự án Java
+## 18. Annotation Processor Configuration Workflow for a Java Project
 
-Khi thêm một processor mới, có thể làm theo trình tự:
+When adding a new processor, follow this sequence:
 
-1. **Xác định thư viện:** tìm artifact cung cấp annotation/API và artifact triển khai processor.
-2. **Xác định source set:** processor phục vụ `main`, `test` hay một source set riêng.
-3. **Khai báo API:** đặt annotation API trên compile classpath bằng `compileOnly`, `implementation` hoặc `api` tùy nhu cầu runtime/public API.
-4. **Khai báo processor:** đặt processor implementation trong `annotationProcessor`, `testAnnotationProcessor` hoặc configuration tương ứng.
-5. **Đồng bộ version:** dùng version tương thích giữa API và processor; với thư viện phát hành theo cặp, thường chọn cùng version.
-6. **Cấu hình processor options:** chỉ thêm `-A...` nếu processor yêu cầu.
-7. **Chạy đúng compile task:** ví dụ `compileJava` hoặc `compileTestJava`.
-8. **Xác nhận output:** kiểm tra generated source/class và log processor.
-9. **Kiểm tra runtime:** bảo đảm generated code có đủ dependency API cần thiết khi chạy.
-10. **Kiểm tra publication:** xác nhận processor không bị công bố như runtime dependency ngoài ý muốn.
+1. **Identify the library:** find the artifact providing annotations/API and the artifact implementing the processor.
+2. **Identify source sets:** determine whether the processor serves `main`, `test`, or a separate source set.
+3. **Declare the API:** place the annotation API on the compile classpath using `compileOnly`, `implementation`, or `api` depending on runtime/public API needs.
+4. **Declare the processor:** place the processor implementation in `annotationProcessor`, `testAnnotationProcessor`, or the corresponding configuration.
+5. **Align versions:** use compatible versions between API and processor; for paired library releases, usually pick the exact same version.
+6. **Configure processor options:** add `-A...` only if required by the processor.
+7. **Run the right compile task:** e.g., `compileJava` or `compileTestJava`.
+8. **Verify output:** inspect generated sources/classes and processor logs.
+9. **Verify runtime:** ensure generated code has all required API dependencies at runtime.
+10. **Verify publication:** confirm the processor is not unintentionally published as a runtime dependency.
 
-Một cấu hình tổng hợp cho Lombok và MapStruct có thể như sau:
+A combined configuration for Lombok and MapStruct can look like this:
 
 ```kotlin
 plugins {
@@ -556,39 +556,39 @@ repositories {
 }
 
 dependencies {
-    // Lombok: annotation API và processor cùng artifact.
+    // Lombok: annotation API and processor in the same artifact.
     compileOnly("org.projectlombok:lombok:1.18.32")
     annotationProcessor("org.projectlombok:lombok:1.18.32")
 
-    // MapStruct: API và processor là hai artifact riêng.
+    // MapStruct: API and processor are two separate artifacts.
     implementation("org.mapstruct:mapstruct:1.6.3")
     annotationProcessor("org.mapstruct:mapstruct-processor:1.6.3")
 
-    // Nếu test source cũng sử dụng Lombok.
+    // If test sources also use Lombok.
     testCompileOnly("org.projectlombok:lombok:1.18.32")
     testAnnotationProcessor("org.projectlombok:lombok:1.18.32")
 }
 ```
 
-Cấu hình này cho thấy API và processor được đặt ở đúng vai trò. Dự án thực tế cần chọn version đã được kiểm tra với JDK/Gradle đang dùng và chỉ khai báo các processor thực sự cần cho từng source set.
+This configuration shows API and processor placed in their proper roles. Real projects should select versions tested against their active JDK/Gradle and declare only the processors actually required for each source set.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| Annotation processor là thư viện runtime | Processor là công cụ build-time; thường đặt trong `annotationProcessor`. |
-| Khai báo processor trong `implementation` là đủ | `implementation` không diễn tả processor path; dùng configuration processor riêng. |
-| `annotationProcessor` thay thế annotation API | Source code vẫn cần annotation type trên compile classpath. |
-| `compileOnly` tự chạy processor | `compileOnly` chỉ cung cấp class cho compiler; processor phải được cấu hình riêng. |
-| Main processor tự áp dụng cho test | Test có `testAnnotationProcessor` riêng. |
-| Mọi thư viện annotation đều phải dùng `compileOnly` | Chọn scope theo việc source/generated code có cần API đó lúc runtime hoặc công khai qua API hay không. |
-| Có generated source nghĩa là processor phải được commit | Generated source thường là build output được tái tạo, không phải source chính. |
-| Processor path có thể chứa mọi thư viện ứng dụng | Processor path chỉ nên chứa processor và dependency cần cho chính processor. |
-| Compiler không tìm thấy annotation thì tăng version processor là đủ | Có thể thiếu annotation API trên compile classpath hoặc dùng sai source set. |
-| Tách processor path chỉ để giảm kích thước JAR | Nó còn giúp cô lập dependency, quản lý resolution, bảo mật và làm rõ vai trò build-time. |
+| Annotation processors are runtime libraries | Processors are build-time tools; usually placed in `annotationProcessor`. |
+| Declaring the processor in `implementation` is enough | `implementation` does not express the processor path; use a dedicated processor configuration. |
+| `annotationProcessor` replaces the annotation API | Source code still requires annotation types on the compile classpath. |
+| `compileOnly` runs the processor automatically | `compileOnly` only supplies classes to the compiler; processors must be configured separately. |
+| Main processors automatically apply to tests | Tests have a separate `testAnnotationProcessor`. |
+| Every annotation library must use `compileOnly` | Choose scope based on whether source/generated code needs that API at runtime or exposes it publicly. |
+| Having generated sources means the processor output must be committed | Generated sources are typically reproducible build outputs, not primary sources. |
+| Processor path can contain all application libraries | Processor path should only contain processors and dependencies required by the processors themselves. |
+| If the compiler cannot find an annotation, bumping the processor version suffices | The annotation API may be missing from the compile classpath or the wrong source set is used. |
+| Separating the processor path only reduces JAR size | It also isolates dependencies, manages resolution, improves security, and clarifies build-time roles. |
 
-## 20. Nguyên tắc cần ghi nhớ
+## 20. Principles to Remember
 
-Annotation API là kiểu mà source code import; annotation processor là công cụ compiler nạp để xử lý kiểu annotation đó. Gradle Java Plugin cung cấp `annotationProcessor` cho source set chính và `testAnnotationProcessor` cho test. Compile classpath cung cấp API cho source, processor path cung cấp code thực thi trong quá trình biên dịch, còn runtime classpath chứa thư viện cần khi ứng dụng chạy.
+The annotation API consists of types imported by source code; the annotation processor is the tool loaded by the compiler to process those annotation types. The Gradle Java Plugin provides `annotationProcessor` for the main source set and `testAnnotationProcessor` for tests. The compile classpath supplies APIs for sources, the processor path supplies code executed during compilation, and the runtime classpath holds libraries needed when the application runs.
 
-Với Lombok, thường khai báo `compileOnly` cùng `annotationProcessor`; với MapStruct và Dagger, API và processor là các artifact riêng nên khai báo theo đúng vai trò. Nếu generated code hoặc ứng dụng cần API ở runtime, giữ dependency API trong runtime scope phù hợp. Khi processor không chạy, hãy kiểm tra source set, processor configuration, annotation API, service registration, compiler options và JDK compatibility. Tách đúng đường dẫn giúp build minh bạch, artifact gọn và dependency graph dễ kiểm soát.
+With Lombok, typically declare `compileOnly` alongside `annotationProcessor`; with MapStruct and Dagger, API and processor are separate artifacts, so declare them according to their respective roles. If generated code or the application requires the API at runtime, keep the API dependency in the appropriate runtime scope. When a processor fails to run, inspect source sets, processor configuration, annotation API, service registration, compiler options, and JDK compatibility. Separating paths cleanly keeps builds transparent, artifacts lean, and dependency graphs manageable.

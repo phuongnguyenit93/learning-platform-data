@@ -1,32 +1,32 @@
-# Redis Repository, chỉ mục và các giới hạn cần kiểm tra
+# Redis Repositories, Secondary Indexes, and Limits to Verify
 
-Spring Data Redis Repository cho phép khai báo các phương thức như `save`, `findById` hoặc `findByCategory` trên một kiểu Java. Framework ánh xạ entity vào Redis và duy trì những dữ liệu phụ trợ cần thiết cho truy vấn. Cách dùng này thuận tiện khi mô hình truy cập là CRUD theo ID cùng một số điều kiện bằng nhau đã được lập chỉ mục.
+Spring Data Redis Repositories let you declare methods such as `save`, `findById`, or `findByCategory` on a Java domain type. The framework maps entities into Redis and maintains auxiliary structures needed for queries. This fits CRUD access patterns keyed by ID plus a small set of equality predicates on indexed fields.
 
-Repository không biến Redis thành cơ sở dữ liệu quan hệ hoặc một hệ tìm kiếm tổng quát. Phải hiểu các khóa được tạo, chi phí của chỉ mục, vòng đời TTL và giới hạn khi nhiều thao tác cần nhất quán. Bài học sử dụng một bản ghi sản phẩm tạm thời để giải thích những điểm cần kiểm tra trước khi chọn abstraction này.
+Repositories do not turn Redis into a relational database or a general-purpose search engine. You must understand the keys created, index maintenance overhead, TTL lifecycles, and consistency limits across multiple mutations. This lesson uses a temporary product record to walk through the trade-offs to verify before choosing this abstraction.
 
-Các ví dụ lấy Spring Data Redis 3.2 làm mốc API. Khi dùng dòng thư viện khác, cần đối chiếu khả năng query derivation, mapping và xử lý sự kiện hết hạn của dòng đó.
+Examples use Spring Data Redis 3.2 as the API baseline. For other library versions, check query derivation capabilities, mapping rules, and expiration-event handling for that version.
 
-## 1. Khi nào Repository phù hợp?
+## 1. When Are Redis Repositories a Good Fit?
 
-Một trường hợp phù hợp là ứng dụng cần lưu bản ghi theo ID và tìm chúng theo một số thuộc tính có điều kiện bằng nhau, ví dụ category và availability. Dữ liệu có thể được tạo lại từ một nguồn sự thật khác, còn TTL giúp loại bản ghi đã cũ.
+A good fit is when an application stores records by ID and queries them by equality on a few indexed attributes, such as category and availability, where data can be rebuilt from an authoritative source and TTLs purge stale records.
 
-Một trường hợp khác là dữ liệu thuộc Redis và có vòng đời rõ ràng, nhưng ứng dụng đã chấp nhận mô hình nhất quán và khả năng phục hồi tương ứng. Việc dùng Repository không tự nâng mức lưu bền hoặc tạo một transaction bao trùm mọi khóa phụ trợ.
+Another fit is Redis-owned data with a clear lifecycle where the application explicitly accepts the consistency and recovery model. Using Repositories does not raise durability guarantees or wrap auxiliary keys in an atomic transaction.
 
-| Nhu cầu | Mức phù hợp ban đầu |
+| Requirement | Initial Suitability |
 |---|---|
-| Đọc, ghi, xóa theo ID | Phù hợp để cân nhắc Repository |
-| Tìm theo giá trị bằng nhau của vài field đã lập chỉ mục | Có thể phù hợp, cần tính kích thước tập kết quả |
-| Tăng một bộ đếm nguyên tử | Template hoặc một lệnh Redis chuyên biệt thường trực tiếp hơn |
-| Lấy top-N theo điểm | Sorted Set thường biểu diễn đúng nhu cầu hơn |
-| Tìm từ khóa, substring, nhiều bộ lọc động | Không phải khả năng tự có của Redis Repository |
-| Join và constraint xuyên nhiều entity | Cần một thiết kế khác hoặc kiểm soát bổ sung |
-| Đọc–kiểm tra–ghi nguyên tử theo nhiều điều kiện | Cần lệnh phù hợp, Lua hoặc một workflow được thiết kế riêng |
+| Read, write, delete by ID | Suitable candidate for Repository |
+| Exact-match queries on a few indexed fields | Potentially suitable; evaluate result-set size |
+| Atomic counter increments | Direct template or specialized Redis command is usually cleaner |
+| Top-N queries by score | Sorted Set usually models this directly |
+| Keyword search, substrings, dynamic multi-filter queries | Not built into Redis Repositories |
+| Cross-entity joins and relational constraints | Requires another design or extra coordination |
+| Atomic read–check–write across conditions | Requires specialized commands, Lua, or dedicated workflow |
 
-Không chọn Repository chỉ vì tên interface giống Spring Data JPA. Hai module có thể cùng dùng `CrudRepository` nhưng có cơ chế lưu, truy vấn và transaction khác nhau.
+Do not pick Repositories merely because the interface name matches Spring Data JPA. Two modules can share `CrudRepository` while having fundamentally different storage, querying, and transaction mechanics.
 
-## 2. Entity được lưu ở đâu?
+## 2. Where Are Entities Stored?
 
-Giả sử entity được đánh dấu:
+Suppose an entity is annotated:
 
 ```java
 @RedisHash("catalog:product")
@@ -36,30 +36,30 @@ class ProductRecord {
 }
 ```
 
-Một ID `815` thường dẫn tới khóa chính dạng:
+An ID of `815` typically produces a primary key like:
 
 ```text
 catalog:product:815
 ```
 
-Dữ liệu entity được mapping thành Redis Hash. Framework còn có thể tạo dữ liệu cho keyspace, các chỉ mục phụ và metadata phục vụ cập nhật hoặc hết hạn. Một lần `save` không nhất thiết tương đương đúng một lệnh `HSET` và một entity không nhất thiết chỉ tiêu thụ một khóa vật lý.
+Entity fields map into a Redis Hash. The framework can also maintain keyspace sets, secondary index structures, and metadata for updates or expirations. A single `save` does not necessarily issue just one `HSET`, and one entity does not necessarily consume only one physical key.
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```mermaid
 flowchart LR
-    R[ProductRecordRepository] --> M[Mapping và adapter]
-    M --> H[Hash của từng sản phẩm]
-    M --> K[Tập ID trong keyspace]
-    M --> I[Các Set chỉ mục phụ]
-    M --> E[Thông tin hỗ trợ cập nhật và hết hạn khi cần]
+    R[ProductRecordRepository] --> M[Mapping and adapter]
+    M --> H[Per-product Hash]
+    M --> K[Keyspace ID set]
+    M --> I[Secondary index Sets]
+    M --> E[Metadata supporting updates and expiration as needed]
 ```
 
-Tên chi tiết của những khóa nội bộ phụ thuộc mapping và implementation. Chúng hữu ích khi chẩn đoán, nhưng không nên trở thành API để một ứng dụng khác tự ghi mà bỏ qua Repository.
+Exact internal key names depend on mapping and implementation details. They are useful when diagnosing issues, but external applications should never write directly to internal keys bypassing the Repository.
 
-## 3. Khai báo entity và Repository tối thiểu
+## 3. Minimal Entity and Repository Declaration
 
-Ví dụ entity dưới đây có TTL tĩnh mười phút và hai chỉ mục:
+The entity below defines a static ten-minute TTL and two indexes:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -109,7 +109,7 @@ public class ProductRecord {
 }
 ```
 
-TTL trong `@RedisHash` tính bằng giây. Thời hạn 600 giây chỉ minh họa dữ liệu tạm thời; không áp dụng vào dữ liệu cần giữ lâu dài mà chưa có chính sách phục hồi.
+TTL in `@RedisHash` is expressed in seconds. The 600-second lifetime here illustrates temporary data; never apply it to long-lived data lacking a recovery strategy.
 
 Repository:
 
@@ -127,7 +127,7 @@ public interface ProductRecordRepository
 }
 ```
 
-Cách sử dụng:
+Usage:
 
 ```java
 ProductRecord saved = repository.save(new ProductRecord(
@@ -138,9 +138,9 @@ List<ProductRecord> available = repository
         .findByCategoryAndAvailability("keyboard", "IN_STOCK");
 ```
 
-Caller phải xử lý `Optional.empty()` và không giả định bản ghi sẽ còn tồn tại sau khi vừa truy vấn. TTL hoặc một writer khác có thể xóa nó trước thao tác kế tiếp.
+Callers must handle `Optional.empty()` and never assume a record still exists immediately after querying. TTL expiration or another writer may remove it before the next operation.
 
-Trong một ứng dụng Boot có các điều kiện phù hợp, repository có thể được auto-configuration phát hiện. Nếu cần cấu hình phạm vi rõ ràng bằng `@EnableRedisRepositories`, hãy cấu hình tập trung và tránh hai cấu hình quét trùng cùng repository.
+In a properly configured Boot app, repositories can be discovered via auto-configuration. When configuring scope explicitly with `@EnableRedisRepositories`, centralize configuration and avoid two configurations scanning the same repositories twice.
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -149,26 +149,26 @@ public class ProductRepositoryConfiguration {
 }
 ```
 
-Các annotation cấu hình cần import từ Spring tương ứng. Nếu có nhiều module repository hoặc nhiều connection factory, phải làm rõ package, store và template/factory được sử dụng; không dựa vào việc interface cùng tên CRUD để framework tự đoán đúng mọi trường hợp.
+Import configuration annotations from the matching Spring packages. When multiple repository modules or connection factories exist, explicitly specify packages, stores, and templates/factories rather than expecting the framework to guess from CRUD interface names.
 
-## 4. Mapping entity khác serializer của RedisTemplate
+## 4. Entity Mapping Differs from RedisTemplate Serializers
 
-Redis Repository dùng cơ chế mapping object sang Hash, thường qua `MappingRedisConverter`. Nó không chỉ lấy cả entity rồi chuyển qua value serializer của một `RedisTemplate` tùy ý.
+Redis Repositories map objects into Hashes, typically via `MappingRedisConverter`. They do not simply pass the whole entity through an arbitrary `RedisTemplate`'s value serializer.
 
-Vì vậy:
+Consequently:
 
-- Đổi value serializer của template sang JSON không tự làm entity Repository trở thành một JSON document trong Redis String.
-- `@Indexed` được mapping và adapter dùng để duy trì dữ liệu truy vấn; một `SET` JSON từ service khác không tạo chỉ mục tương đương.
-- Metadata kiểu có thể được ghi để hỗ trợ đọc entity. Thay tên class, package hoặc cách biểu diễn kiểu có thể ảnh hưởng dữ liệu đang tồn tại.
-- Field lồng nhau, collection, map và converter tùy chỉnh cần được kiểm tra trên byte và field Hash thực tế.
+- Setting a template's value serializer to JSON does not turn Repository entities into JSON documents inside Redis Strings.
+- `@Indexed` is maintained by mapping and the adapter; writing JSON via `SET` from another service will not populate equivalent indexes.
+- Type metadata may be written to aid entity deserialization. Renaming classes, packages, or type representations can break reads of existing entries.
+- Nested fields, collections, maps, and custom converters must be verified against actual Hash fields and bytes.
 
-`@TypeAlias` có thể giúp tránh phụ thuộc trực tiếp vào tên class đầy đủ trong metadata theo cấu hình mapping, nhưng không thay thế schema versioning. Field đổi nghĩa hoặc đổi kiểu vẫn cần kế hoạch chuyển dữ liệu.
+`@TypeAlias` helps decouple persisted metadata from fully qualified Java class names per mapping config, yet does not replace schema versioning. Semantic or type changes to fields still require migration planning.
 
-Một lần save thường ghi lại biểu diễn mapped của entity. Không coi nó là một partial patch chỉ vì chỉ sửa một field trong object Java. Các field Hash do writer ngoài thêm nhưng không thuộc mapping có thể không được giữ qua lần lưu lại. Nếu cần cập nhật một phần, dùng cơ chế partial update được framework hỗ trợ và kiểm tra cách nó cập nhật chỉ mục, TTL và field bị xóa.
+Calling `save` generally rewrites the mapped representation of the entity. Never treat it as a partial patch simply because only one field changed in Java. Extra Hash fields written outside the mapping may not survive a save. When partial updates are needed, use framework-supported partial update mechanisms and verify how they handle indexes, TTLs, and deleted fields.
 
-## 5. Chỉ mục phụ giải quyết truy vấn bằng nhau
+## 5. Secondary Indexes Solve Equality Queries
 
-Với `@Indexed category`, framework giữ liên hệ giữa một giá trị category và các ID tương ứng. Mô hình khái niệm:
+With `@Indexed category`, the framework tracks mappings from category values to matching IDs. Conceptually:
 
 ```text
 category = keyboard -> {815, 816, 902}
@@ -176,11 +176,11 @@ category = monitor  -> {701, 702}
 availability = IN_STOCK -> {815, 902, 701}
 ```
 
-Tìm `category = keyboard AND availability = IN_STOCK` có thể được giải quyết bằng các phép tập hợp trên chỉ mục, rồi tải Hash của các ID phù hợp.
+Querying `category = keyboard AND availability = IN_STOCK` can be resolved via set operations across index sets, followed by loading Hashes for the matching IDs.
 
-Đó là lý do field cần chỉ mục theo mô hình query được hỗ trợ. Derived query không tự quét toàn bộ entity để giả lập một truy vấn SQL thiếu index. Truy vấn theo field chưa được lập chỉ mục không phải một fallback full scan đáng tin cậy và có thể không trả kết quả mong muốn.
+That is why queried fields require indexes under the supported query model. Derived queries do not scan every entity to emulate an unindexed SQL query. Querying unindexed fields is not a reliable full-scan fallback and may fail to return expected matches.
 
-`AND` và `OR` theo điều kiện bằng nhau là những dạng nên kiểm tra trước. Những tên phương thức như sau không tự được hỗ trợ chỉ vì một module Spring Data khác hiểu chúng:
+Equality predicates combined with `AND` and `OR` are the primary patterns to verify first. Method names like the following do not automatically work just because another Spring Data module supports them:
 
 ```text
 findByPriceMinorGreaterThan(...)
@@ -188,107 +188,107 @@ findByDisplayNameContaining(...)
 findByDisplayNameLike(...)
 ```
 
-Nếu cần khoảng giá, có thể thiết kế Sorted Set hoặc một hệ chỉ mục phù hợp. Nếu cần tìm kiếm văn bản và bộ lọc phức tạp, cần đánh giá một tính năng search hoặc công nghệ truy vấn riêng; Redis Repository không tự bật khả năng đó.
+For numeric range queries, design a Sorted Set or a dedicated index. For full-text search and complex filtering, evaluate a dedicated search feature or query engine; Redis Repositories do not provide those capabilities automatically.
 
-Các keyword, kiểu trả về và toán tử được hỗ trợ là hợp đồng của module và phiên bản. Đừng đợi tới lưu lượng sản xuất mới phát hiện tên phương thức có hình dạng quen thuộc nhưng không được Redis Repository hiện thực theo ý định.
+Supported query keywords, return types, and operators are defined by the module and version contract. Never wait until production traffic to discover that a familiar-looking method name is unsupported by Redis Repositories.
 
-## 6. Chi phí chỉ mục không nằm ở annotation
+## 6. Index Cost Lives Outside the Annotation
 
-Một field thêm `@Indexed` làm tăng cả dung lượng lẫn số thao tác ghi. Khi giá trị thay đổi, adapter phải điều chỉnh liên hệ với chỉ mục cũ và chỉ mục mới.
+Adding `@Indexed` increases both storage footprint and write amplification. When an indexed value changes, the adapter must update memberships in both old and new index sets.
 
-Các yếu tố cần tính:
+Cost factors to evaluate:
 
-| Yếu tố | Hệ quả |
+| Factor | Impact |
 |---|---|
-| Số entity | Tổng member ID trong các chỉ mục và tập keyspace |
-| Số field được index | Thêm membership và metadata cần duy trì |
-| Số giá trị khác nhau | Có thể tạo nhiều Set nhỏ và nhiều khóa |
-| Một giá trị quá phổ biến | Tập kết quả và giao/hiệp tập hợp lớn |
-| Field thay đổi thường xuyên | Tăng chi phí xóa/thêm membership |
-| Kích thước ID | Lặp lại trong nhiều cấu trúc phụ trợ |
-| TTL và tốc độ hết hạn | Tải sự kiện và công việc cleanup |
+| Entity count | Total ID members across index sets and keyspace set |
+| Number of indexed fields | Additional memberships and metadata to maintain |
+| Distinct cardinality | Can generate many small Sets and extra keys |
+| Skewed high-frequency values | Large result sets and expensive set intersections/unions |
+| Frequently mutated fields | Higher add/remove membership churn |
+| ID size | Repeated across multiple auxiliary structures |
+| TTL and expiration rate | Event volume and cleanup workload |
 
-Index boolean hoặc trạng thái có vài giá trị có thể tạo tập rất lớn. Truy vấn một trạng thái được phần lớn entity chia sẻ có thể gần với tải toàn bộ dữ liệu, dù trên danh nghĩa đã có index.
+Indexing booleans or low-cardinality statuses creates massive index sets. Querying a value shared by most entities approaches loading the whole dataset despite nominally having an index.
 
-Ngược lại, index một giá trị gần như duy nhất trên mỗi entity tạo nhiều khóa nhỏ. Cần so sánh lợi ích truy vấn với overhead, không index mọi field theo thói quen.
+Conversely, indexing near-unique values creates many tiny keys. Weigh query benefit against overhead rather than indexing every field habitually.
 
-Việc thêm `@Indexed` vào mã không tự bảo đảm toàn bộ dữ liệu cũ đã có membership. Các bản ghi chưa được xử lý lại qua cơ chế ghi hoặc reindex phù hợp có thể thiếu trong kết quả. Triển khai index mới cần kế hoạch dựng lại và kiểm tra đầy đủ.
+Adding `@Indexed` in code does not automatically backfill index memberships for existing records. Records not rewritten or reindexed will be missing from query results. Deploying a new index requires a backfill and verification plan.
 
-## 7. Truy vấn trả ít dữ liệu chưa chắc xử lý ít dữ liệu
+## 7. Queries Returning Few Items May Still Process Many
 
-Một phương thức trả `Page`, `Slice`, danh sách giới hạn hoặc có `Sort` không tự tạo một execution plan giống cơ sở dữ liệu quan hệ. Redis Repository có thể phải tập hợp ID phù hợp, tải dữ liệu rồi thực hiện một phần phân trang hoặc sắp xếp ở phía ứng dụng theo khả năng của implementation.
+A method returning `Page`, `Slice`, a limited list, or `Sort` does not produce a relational query execution plan. Redis Repositories may gather all matching IDs, load entities, and perform sorting or slicing partially in application memory depending on implementation.
 
-Vì thế cần kiểm tra:
+Verify:
 
-- Có bao nhiêu ID được đọc từ chỉ mục trước khi trả một trang?
-- Có bao nhiêu Hash được tải?
-- Sắp xếp theo field nào, thực hiện ở đâu và giữ bao nhiêu object trong bộ nhớ?
-- Lấy trang xa có làm chi phí tăng theo toàn bộ tập phù hợp không?
-- Count hoặc total trong Page có tạo thêm thao tác không?
+- How many IDs are fetched from indexes before returning one page?
+- How many Hashes are loaded?
+- Which fields are sorted, where does sorting run, and how many objects are buffered in memory?
+- Does fetching deep pages scale with the entire matching set?
+- Does `Page` total-count computation trigger extra work?
 
-Nếu yêu cầu là lấy 20 sản phẩm theo điểm xếp hạng trong hàng triệu sản phẩm, Sorted Set có thể diễn đạt đúng đường truy cập hơn một derived query rồi sort kết quả.
+If you need the top 20 products by score out of millions, a Sorted Set models that access path far better than a derived query followed by in-memory sorting.
 
-`findAll()` cũng không nên được coi là thao tác nhẹ cho đường request chỉ vì framework che phần đọc phía dưới. Cần giới hạn phạm vi và dùng công cụ vận hành thích hợp khi kiểm kê dữ liệu lớn.
+`findAll()` is also not a lightweight request-path operation simply because the framework hides the underlying reads. Bound scopes and use operational tooling for large-scale inventories.
 
-## 8. Save, chỉ mục và tính nguyên tử
+## 8. Saves, Indexes, and Atomicity
 
-Lưu entity có thể cần cập nhật Hash, tập keyspace, chỉ mục cũ, chỉ mục mới và dữ liệu phụ trợ. Không suy luận rằng cả quá trình là một thao tác nguyên tử xuyên mọi khóa.
+Saving an entity can touch the primary Hash, keyspace set, old index sets, new index sets, and auxiliary metadata. Never assume the entire sequence executes as one atomic multi-key operation.
 
-Một reader hoặc một lỗi ở giữa có thể quan sát trạng thái chuyển tiếp: index đã có ID nhưng Hash chưa đọc được, Hash đã đổi nhưng một membership chưa kịp cập nhật, hoặc client không biết lần save đã hoàn tất tới đâu.
+Concurrent readers or mid-operation failures can observe transitional states: an ID appears in an index before its Hash is readable, the Hash updated before index memberships finished adjusting, or the client does not know how far `save` progressed.
 
-Spring Data Redis Repository ở mốc nêu trên không hỗ trợ transaction theo cách có thể bật một annotation để bao toàn bộ repository operation thành transaction Redis được hỗ trợ. Tài liệu và cấu hình repository yêu cầu tránh dùng RedisTemplate transaction-enabled cho đường này.
+Spring Data Redis Repositories at this baseline do not support wrapping full repository operations in an annotation-driven Redis transaction. Documentation and repository setup specifically advise against transaction-enabled `RedisTemplate`s on this path.
 
-`@Transactional` với transaction manager của cơ sở dữ liệu quan hệ không làm Redis Repository tham gia cùng commit. Nếu transaction database rollback sau một repository save, thay đổi Redis không tự quay lại trạng thái cũ.
+`@Transactional` backed by a relational transaction manager does not make Redis Repositories share the database commit. If the database rolls back after a repository `save`, Redis writes are not undone.
 
-Khi cần một bất biến chặt, chẳng hạn số tồn kho không được âm, không nên thực hiện bằng `findById`, sửa field rồi `save` và coi đó là đủ. Dùng lệnh nguyên tử, script có kiểm tra hoặc nguồn dữ liệu có transaction phù hợp cho bất biến đó. Nếu đi ngoài Repository để thay đổi Hash, phải đồng thời giải quyết các chỉ mục phụ và không làm chúng lệch khỏi dữ liệu.
+When strict invariants are required—such as non-negative inventory—never implement them as `findById`, mutate field, and `save`. Use atomic commands, Lua scripts with validation, or an authoritative transactional store. If modifying Hashes outside the Repository, maintain secondary indexes as well so they never drift from the entity data.
 
-## 9. Hai writer có thể ghi đè nhau
+## 9. Concurrent Writers Can Overwrite Each Other
 
-Ví dụ:
+Example:
 
 ```text
-A đọc Product 815: name = N1, category = C1
-B đọc Product 815: name = N1, category = C1
-A đổi name thành N2, save
-B đổi category thành C2, save bản object cũ
+A reads Product 815: name = N1, category = C1
+B reads Product 815: name = N1, category = C1
+A changes name to N2, saves
+B changes category to C2, saves stale object
 ```
 
-Tùy biểu diễn và cách save, lần ghi của B có thể đưa name về N1. Thread safety của repository proxy không giải quyết lost update trên object đã đọc trước đó.
+Depending on representation and save path, B's write can revert `name` back to `N1`. Thread safety of the repository proxy does not prevent lost updates across detached reads and saves.
 
-Không giả định annotation versioning hoặc optimistic locking của JPA tự có cùng hiệu lực trên Redis Repository. Nếu cần kiểm tra phiên bản, phải chọn một cơ chế được implementation thật sự hỗ trợ hoặc tự thiết kế compare-and-set với dữ liệu và chỉ mục liên quan.
+Do not assume JPA versioning or optimistic locking annotations carry the same behavior onto Redis Repositories. If version checks are required, select an actually supported mechanism or build explicit compare-and-set over the data and related indexes.
 
-Một partial update có thể giảm ghi đè field không liên quan nhưng không tự giải quyết mọi điều kiện nghiệp vụ. Cần kiểm tra cả cạnh tranh trên cùng field, tính nhất quán index và khả năng nhận lại thao tác sau timeout.
+Partial updates reduce overwriting unrelated fields, yet still do not enforce arbitrary multi-field business conditions. Check same-field races, index consistency, and retry behavior after timeouts.
 
-## 10. TTL của entity và TTL của chỉ mục là hai việc
+## 10. Entity TTL vs. Index Cleanup
 
-`@RedisHash(timeToLive = 600)` đặt thời hạn theo entity. Nếu cần thời hạn động, có thể dùng một property:
+`@RedisHash(timeToLive = 600)` sets an entity-level expiration. For dynamic lifetimes, use a dedicated property:
 
 ```java
 @TimeToLive
 private Long ttlSeconds;
 ```
 
-Ví dụ này dùng số giây và cần import `org.springframework.data.redis.core.TimeToLive`. Giá trị từ property được cấu hình có thể thay thế thời hạn tĩnh theo hợp đồng framework. Không đặt đồng thời annotation trên nhiều vị trí rồi dựa vào một ưu tiên không được định nghĩa.
+This uses seconds and requires importing `org.springframework.data.redis.core.TimeToLive`. A configured property value overrides the static annotation TTL per framework contract. Avoid placing `@TimeToLive` in multiple places and relying on undocumented precedence.
 
-Khi đọc lại, giá trị TTL có thể phản ánh thời gian còn lại theo cơ chế mapping, không nhất thiết bằng thời hạn ban đầu. Giá trị không có thời hạn phải được xử lý theo ý nghĩa riêng; không chuyển mọi số âm thành một Duration hết hạn.
+When read back, the TTL field may reflect remaining seconds per mapping rules rather than the original configured duration. Values representing no expiration must be handled by their special semantics; never turn negative numbers blindly into expired `Duration`s.
 
-Một lần save hoặc partial update có thể đặt lại thời hạn tùy đường thao tác và cấu hình. Nếu ứng dụng muốn thời hạn cố định từ lúc tạo, phải kiểm chứng việc save không vô tình biến nó thành “mười phút kể từ lần ghi gần nhất”.
+A `save` or partial update may reset the expiration depending on operation path and configuration. If business rules require a fixed lifetime from creation, verify `save` does not accidentally turn it into a sliding "ten minutes from last write."
 
-Quan trọng hơn, Redis tự hết hạn khóa Hash không tự hiểu tất cả Set chỉ mục đang chứa ID của Hash đó. Cleanup dữ liệu phụ trợ cần cơ chế Repository tương ứng, thường liên quan tới sự kiện keyspace.
+More importantly, Redis expiring a Hash key does not automatically remove its ID from secondary index Sets. Cleaning up auxiliary structures relies on Repository mechanisms, typically tied to keyspace events.
 
-## 11. Keyspace notification và cleanup sau hết hạn
+## 11. Keyspace Notifications and Post-Expiration Cleanup
 
-Redis có thể phát thông báo khi khóa hết hạn. Spring Data Redis có cơ chế lắng nghe để phát sự kiện ứng dụng và dọn các liên hệ chỉ mục liên quan.
+Redis can publish notifications when keys expire. Spring Data Redis can listen to those events to emit application events and purge related index references.
 
-Những điều cần kiểm tra:
+Checklist to verify:
 
-1. Listener của repository đã được bật vào thời điểm nào?
-2. Redis có cấu hình thông báo hết hạn phù hợp không?
-3. Ứng dụng có quyền hoặc có được phép thay cấu hình server không?
-4. Nếu listener chưa chạy hoặc mất kết nối, điều gì xảy ra với index?
-5. Trong Cluster, ứng dụng có nhận được sự kiện từ mọi node cần thiết không?
+1. When is the repository's listener activated?
+2. Is Redis configured to emit expiration notifications?
+3. Does the application have permission or approval to modify server configuration?
+4. If the listener is down or disconnected, what happens to orphaned indexes?
+5. In Redis Cluster, does the listener receive expiration events from every required node?
 
-Một cấu hình explicit có thể bật listener lúc startup:
+An explicit configuration enabling the listener at startup:
 
 ```java
 @EnableRedisRepositories(
@@ -297,126 +297,126 @@ Một cấu hình explicit có thể bật listener lúc startup:
         keyspaceNotificationsConfigParameter = "")
 ```
 
-Đây là phần tùy chọn của cấu hình repository đã có, không phải yêu cầu thêm một cấu hình quét trùng. `RedisKeyValueAdapter` thuộc package core của Spring Data Redis.
+This extends your existing repository configuration rather than adding a duplicate scan. `RedisKeyValueAdapter` lives in Spring Data Redis's core package.
 
-Trong ví dụ, giá trị rỗng cho `keyspaceNotificationsConfigParameter` nhằm không để adapter tự thay cấu hình notification của server. Điều này chỉ phù hợp khi phía vận hành đã cấu hình notification cần thiết; chuỗi rỗng không tự bật sự kiện hết hạn.
+Setting `keyspaceNotificationsConfigParameter` to an empty string prevents the adapter from issuing server `CONFIG` commands to alter notification settings. This works only when operations have already configured the required server notifications; an empty string does not enable expiration events on its own.
 
-Một số dịch vụ Redis được quản lý hạn chế lệnh cấu hình. Khi đó cần cấu hình tại nơi dịch vụ cho phép, thay vì cấp quyền rộng hoặc bỏ qua lỗi startup mà không xác minh listener còn nhận được sự kiện.
+Managed Redis services often restrict `CONFIG` commands. Enable notifications through the provider's supported controls rather than granting broad admin privileges or ignoring startup errors while assuming the listener still receives events.
 
-### 11.1. Sự kiện hết hạn không phải nhật ký bền vững
+### 11.1. Expiration Events Are Not a Durable Log
 
-Keyspace notification dựa trên cơ chế thông báo, không phải một log có offset để listener đọc lại mọi sự kiện đã bỏ lỡ. Nếu ứng dụng ngừng hoạt động lúc nhiều khóa hết hạn, nó có thể không nhận được sự kiện cần cho cleanup.
+Keyspace notifications are fire-and-forget Pub/Sub events, not an offset-based log where a reconnecting listener can replay missed expirations. If the application is down when keys expire, cleanup events are missed.
 
-Sau đó, chỉ mục có thể còn ID trỏ tới Hash không tồn tại. Cần hiểu cách implementation xử lý kết quả thiếu, kiểm tra dữ liệu phụ trợ và có chính sách đối soát hoặc dựng lại index theo nhu cầu.
+Indexes can then retain IDs pointing to missing Hashes. Understand how the implementation handles missing Hashes, inspect auxiliary data, and plan index reconciliation or rebuilds as needed.
 
-Không dùng thời điểm nhận sự kiện hết hạn như một timer chính xác tuyệt đối cho nghiệp vụ. Thời điểm Redis phát hiện hết hạn và thời điểm ứng dụng nhận thông báo có thể khác mốc TTL lý thuyết.
+Never treat expiration-event arrival as a precision business timer. The moment Redis detects expiration and the moment the application receives the notification can lag well behind the nominal TTL.
 
-### 11.2. Shadow copy làm tăng dung lượng
+### 11.2. Shadow Copies Increase Memory Footprint
 
-Với cơ chế shadow/phantom copy được bật, Spring Data Redis có thể giữ thêm một bản sao tồn tại lâu hơn entity gốc để cung cấp nội dung cho sự kiện hết hạn. Ở mốc thư viện nêu trên, bản sao này có thời hạn muộn hơn bản gốc khoảng năm phút.
+When shadow/phantom copies are enabled, Spring Data Redis stores an extra copy that outlives the primary entity so expired-event handlers still have entity content. At the baseline library version, this shadow copy expires roughly five minutes after the primary key.
 
-Cần tính overhead đó khi entity lớn hoặc tốc độ hết hạn cao. Tắt shadow copy thay đổi dữ liệu có sẵn trong sự kiện và không biến notification thành bền vững. Cần kiểm tra handler sự kiện có còn đủ thông tin khi chỉ có key hoặc ID.
+Account for that memory overhead when entities are large or expiration churn is high. Disabling shadow copies changes what data is available in expiration events and does not make notifications durable. Verify whether event handlers still have enough context when only the key or ID is available.
 
-## 12. Xóa qua Repository khác với xóa Hash trực tiếp
+## 12. Deleting via Repository vs. Direct Hash Deletion
 
-`repository.deleteById(id)` cho adapter cơ hội cập nhật dữ liệu phụ trợ theo mapping. Một `DEL` trực tiếp trên Hash không mặc nhiên dọn hết membership trong các Set chỉ mục hoặc keyspace.
+`repository.deleteById(id)` gives the adapter a chance to remove auxiliary index and keyspace entries per mapping. Running `DEL` directly on the Hash does not clear memberships in secondary index Sets or keyspace sets.
 
-Tương tự:
+Similarly:
 
 ```text
 HSET catalog:product:815 category monitor
 ```
 
-có thể đổi field trong Hash nhưng không cập nhật index từ `keyboard` sang `monitor`. Kết quả truy vấn lúc này có thể không khớp dữ liệu được đọc theo ID.
+changes the Hash field without moving the index entry from `keyboard` to `monitor`. Subsequent queries will disagree with direct ID reads.
 
-Không trộn nhiều writer vào cùng keyspace nếu chúng không cùng tôn trọng một hợp đồng mapping và chỉ mục. Nếu muốn quản lý Hash trực tiếp bằng template, cân nhắc sở hữu luôn mô hình chỉ mục thay vì giữ nửa Repository, nửa lệnh thủ công.
+Never mix multiple writers in the same keyspace unless every writer obeys the exact mapping and index contract. If you prefer managing Hashes directly with templates, consider owning the index design explicitly rather than mixing Repository saves with ad-hoc raw commands.
 
-Công cụ xóa cache theo pattern cũng cần hiểu phạm vi. Xóa một nhóm key chính nhưng để lại index có thể gây dữ liệu phụ trợ mồ côi; xóa mọi key nội bộ mà reader vẫn hoạt động có thể tạo một giai đoạn truy vấn không đầy đủ.
+Pattern-based deletion tools also require care. Deleting primary keys while leaving indexes creates orphaned index entries; deleting internal keys while readers remain live causes incomplete query results.
 
-## 13. Reference không tạo join và cascade
+## 13. References Do Not Provide Joins or Cascades
 
-`@Reference` cho phép biểu diễn liên hệ tới entity Redis khác theo mapping được hỗ trợ. Nó không có nghĩa Spring tự lưu cả đồ thị object hoặc cung cấp cascade như một cấu hình quan hệ đã được kiểm soát.
+`@Reference` models links to other Redis entities per supported mapping. It does not automatically save whole object graphs or provide cascading deletes like a configured relational ORM.
 
-Các giới hạn cần xét:
+Limitations to plan for:
 
-- Entity được tham chiếu cần được quản lý và lưu theo vòng đời riêng.
-- Đọc nhiều bản ghi có reference có thể tạo nhiều lượt lấy dữ liệu bổ sung.
-- Entity đích có thể hết hạn hoặc bị xóa trong khi entity nguồn vẫn còn.
-- Không có foreign key ở Redis tự ngăn liên kết bị gãy.
-- Truy vấn theo field sâu bên trong một reference không tự trở thành một join có chỉ mục.
+- Referenced entities have independent lifecycles and must be saved separately.
+- Loading many entities with references can trigger multiple extra fetches.
+- Target entities can expire or be deleted while source entities remain.
+- Redis enforces no foreign-key constraints to prevent dangling references.
+- Querying deep fields inside a referenced entity does not become an indexed join.
 
-Nếu chỉ cần ID của liên kết để xử lý sau, lưu ID rõ ràng có thể giúp kiểm soát tải và hành vi khi dữ liệu đích vắng mặt. Nếu cần snapshot tại một thời điểm, nhúng snapshot có thể phù hợp hơn reference, đổi lại phải chấp nhận dữ liệu trùng và kế hoạch cập nhật.
+When only the target ID is needed for later processing, storing the plain ID keeps load and missing-target behavior explicit. When point-in-time data is needed, embedding a snapshot may fit better than `@Reference`, trading off duplication and update strategy.
 
-## 14. Kiểm tra riêng khi chạy Redis Cluster
+## 14. Special Checks for Redis Cluster
 
-Các key của entity và chỉ mục có thể nằm ở những hash slot khác nhau. Những phép tập hợp hoặc thao tác nhiều khóa có thể gặp giới hạn cùng slot. Không suy luận rằng kết nối bằng client Cluster là đủ để mọi derived query và mọi cập nhật index chạy như trên standalone.
+Entity keys and secondary index keys can hash to different slots. Set intersections or multi-key operations can hit cross-slot constraints. Never assume using a Cluster client makes all derived queries and index updates behave identically to standalone mode.
 
-Hash tag là một lựa chọn để giữ keyspace và dữ liệu liên quan cùng slot, ví dụ một thiết kế dùng tag cố định cho một phạm vi dữ liệu. Tuy nhiên, đưa toàn bộ entity của một keyspace về cùng tag cũng gom chúng vào một slot, giới hạn khả năng phân tán của phạm vi đó.
+Hash tags can co-locate a keyspace and related data on one slot—for instance, using a fixed tag for a bounded scope. However, forcing every entity in a keyspace onto one hash tag pins all of them to a single slot, limiting horizontal distribution for that scope.
 
-Nếu chọn tag theo từng ID, mỗi entity có thể phân tán tốt hơn nhưng truy vấn qua nhiều entity và các chỉ mục chung lại không tự cùng slot. Đây là đánh đổi của mô hình dữ liệu, không phải một thuộc tính cấu hình có thể bật để giải quyết cả hai mục tiêu cùng lúc.
+Tagging per entity ID distributes entities well, yet cross-entity queries and shared indexes still span slots. This is an inherent data-modeling trade-off, not a config flag that satisfies both goals simultaneously.
 
-Cần kiểm chứng trên topology thực:
+Verify against the real topology:
 
-- Các khóa chính, index, tập keyspace và dữ liệu phụ trợ được đặt ở slot nào?
-- Query nhiều điều kiện dùng những lệnh nhiều khóa nào?
-- Driver xử lý redirect và topology refresh ra sao?
-- Notification hết hạn từ các node có tới được listener cần thiết không?
-- Khi failover hoặc chuyển slot giữa một lần save, trạng thái dữ liệu được đối soát thế nào?
+- Which slots hold primary Hashes, indexes, keyspace sets, and auxiliary metadata?
+- Which multi-key commands do multi-condition queries issue?
+- How does the driver handle redirects and topology refreshes?
+- Do expiration notifications from all nodes reach the required listeners?
+- If failover or slot migration interrupts a `save`, how is data reconciled?
 
-Không hứa khả năng scale tuyến tính cho Repository chỉ vì Redis phía dưới có nhiều shard. Một keyspace bị gom vào một slot hoặc một chỉ mục quá nóng vẫn có thể là nút thắt.
+Never promise linear scalability for Repositories simply because Redis has multiple shards. A single-slot keyspace or hot index set can still bottleneck the system.
 
-## 15. Triển khai index hoặc schema mới
+## 15. Rolling Out New Indexes or Schemas
 
-Thêm `@Indexed`, đổi keyspace, đổi tên field hoặc converter là thay đổi hợp đồng dữ liệu.
+Adding `@Indexed`, renaming keyspaces, changing field names, or altering converters changes the data contract.
 
-Một quy trình có thể là:
+A structured rollout process:
 
-1. Định nghĩa schema và tập query cần phục vụ ở phiên bản mới.
-2. Xác định dữ liệu cũ còn tồn tại bao lâu và nguồn có thể dựng lại.
-3. Chọn migration tại chỗ hoặc keyspace mới; đánh giá giai đoạn writer cũ/mới cùng chạy.
-4. Dựng dữ liệu và index tương ứng theo đường được kiểm soát.
-5. Đối soát một tập ID và kết quả query so với nguồn sự thật.
-6. Theo dõi khóa mồ côi, kết quả thiếu, lỗi mapping và TTL.
-7. Chỉ thu hồi keyspace cũ sau cửa sổ chuyển tiếp và phục hồi đã định.
+1. Define the new schema and target queries for the new version.
+2. Determine how long legacy data remains valid and whether the source can rebuild it.
+3. Choose in-place migration vs. a new keyspace, accounting for mixed old/new writers.
+4. Backfill data and indexes through a rate-controlled path.
+5. Reconcile a sample of IDs and query outputs against the source of truth.
+6. Monitor orphaned keys, missing results, mapping errors, and TTLs.
+7. Retire the old keyspace only after the transition and recovery window closes.
 
-Nếu dữ liệu chỉ là cache, keyspace mới và nạp lại từ nguồn thường đơn giản hơn cố sửa mọi byte tại chỗ. Nhưng việc nạp lại hàng loạt có thể gây tải, nên vẫn cần tốc độ giới hạn.
+When data is purely cached, standing up a new keyspace and repopulating from the source is usually simpler than mutating bytes in place—though bulk repopulation must be rate-limited to protect backing stores.
 
-Nếu Redis đang giữ dữ liệu quan trọng không có bản sao khác, migration cần kế hoạch khôi phục và đối soát đầy đủ. Một annotation mới trong source không phải kế hoạch chuyển đổi dữ liệu đã lưu.
+When Redis holds primary data with no external copy, plan full migration, backup, and reconciliation. Adding an annotation in Java source is not a data migration plan.
 
-## 16. Quan sát chi phí của abstraction
+## 16. Observing Abstraction Overhead
 
-Các metric nên bao gồm độ trễ repository method, số lệnh Redis thực tế, số key phụ trợ, dung lượng index, kích thước tập phù hợp và số entity thật sự tải được.
+Track repository method latency, actual Redis command counts, auxiliary key counts, index memory usage, matching-set sizes, and entities actually loaded.
 
-Những dấu hiệu đáng điều tra:
+Warning signs worth investigating:
 
-| Dấu hiệu | Khả năng cần kiểm tra |
+| Symptom | Likely Cause to Inspect |
 |---|---|
-| Query trả thiếu sau khi thêm Indexed | Dữ liệu cũ chưa được dựng lại index |
-| Query có ID nhưng thiếu entity | Hết hạn, xóa ngoài Repository hoặc lỗi giữa thao tác |
-| Save chậm dù Hash nhỏ | Chi phí index, cleanup và nhiều lượt trao đổi |
-| Bộ nhớ không giảm tương ứng entity hết hạn | Index mồ côi, shadow copy hoặc metadata còn giữ |
-| Một trạng thái query rất chậm | Tập chỉ mục quá lớn và kết quả tải quá nhiều |
-| Chỉ lỗi khi lên Cluster | Slot, topology hoặc notification theo node |
-| Mất field do writer ngoài thêm | Save lại biểu diễn mapped của entity |
-| Bản ghi bị ghi đè khi nhiều writer | Read–modify–save không có kiểm tra cạnh tranh |
+| Queries miss records after adding `@Indexed` | Existing records were never reindexed |
+| Query finds IDs, yet entities are missing | Expiration, external deletion, or partial-save failure |
+| Saves are slow despite small Hashes | Index updates, cleanup, and multiple round trips |
+| Memory fails to drop as entities expire | Orphaned indexes, shadow copies, or retained metadata |
+| Queries on one status are very slow | Oversized index set loading too many entities |
+| Fails only on Cluster | Slot boundaries, topology, or per-node notifications |
+| Externally written fields disappear | Repository `save` overwrote the mapped entity |
+| Updates lost under concurrent writers | Read–modify–save without concurrency control |
 
-Khi chẩn đoán, dùng truy vấn có giới hạn trong keyspace được phép. Không quét toàn Redis thường xuyên chỉ để đếm index trên dashboard và không log toàn payload nhạy cảm.
+When diagnosing, run bounded queries inside authorized keyspaces. Never scan all of Redis repeatedly for dashboard index counts, and never log sensitive payloads.
 
-## 17. Các tình huống cần kiểm chứng trước khi chọn Repository
+## 17. Scenarios to Verify Before Adopting Repositories
 
-Một bộ kiểm chứng có ý nghĩa nên bao gồm:
+A thorough verification suite should test:
 
-1. Save rồi findById khôi phục đủ các field và metadata cần thiết.
-2. Query bằng nhau theo field đã index cho kết quả đúng.
-3. Đổi category loại ID khỏi index cũ và thêm vào index mới theo hành vi mong muốn.
-4. Xóa bằng Repository không để query tiếp tục trả dữ liệu không hợp lệ.
-5. Dữ liệu cũ được backfill khi index mới được triển khai.
-6. Kết quả lớn, phân trang và sort có chi phí nằm trong giới hạn bộ nhớ và độ trễ.
-7. Entity hết hạn trong lúc listener hoạt động và trong lúc listener dừng có hành vi đã được hiểu.
-8. Shadow copy và TTL được tính vào dung lượng thực tế.
-9. Hai writer đồng thời không phá bất biến nghiệp vụ đã cam kết.
-10. Lỗi kết nối giữa save không bị giả định là rollback toàn bộ.
-11. Reference trỏ tới entity đã xóa hoặc hết hạn được xử lý theo hợp đồng.
-12. Cluster thực tế hỗ trợ các query, slot và đường notification mà thiết kế dựa vào.
+1. `save` followed by `findById` restores all required fields and metadata.
+2. Equality queries on indexed fields return expected records.
+3. Changing an indexed field like `category` removes the ID from the old index and adds it to the new index.
+4. Deleting via the Repository prevents stale entries from appearing in subsequent queries.
+5. Existing records are backfilled when a new index is introduced.
+6. Large result sets, pagination, and sorting stay within memory and latency budgets.
+7. Entity expiration behavior is understood both while the listener is running and while it is down.
+8. Shadow copies and TTL overhead are factored into capacity estimates.
+9. Concurrent writers cannot violate committed business invariants.
+10. Connection failures mid-save are not misread as atomic rollbacks.
+11. References pointing to expired or deleted targets behave per contract.
+12. The real Cluster topology supports all relied-upon queries, slots, and notifications.
 
-Redis Repository giúp giảm mã mapping và CRUD khi đường truy cập phù hợp. Để dùng nó đúng, cần xem cả Hash chính, chỉ mục Set, metadata, TTL và các thao tác phụ trợ như một mô hình dữ liệu hoàn chỉnh. Khi giới hạn truy vấn và nhất quán vượt mô hình đó, lựa chọn template, cấu trúc Redis chuyên biệt hoặc một nguồn truy vấn khác thường giúp nêu rõ trách nhiệm và chi phí hơn.
+Redis Repositories reduce CRUD and mapping boilerplate when access patterns align. To use them safely, treat primary Hashes, secondary index Sets, metadata, TTLs, and auxiliary cleanup as one complete data model. Once query complexity or consistency demands exceed that model, direct templates, specialized Redis structures, or another query engine will express responsibilities and costs more clearly.

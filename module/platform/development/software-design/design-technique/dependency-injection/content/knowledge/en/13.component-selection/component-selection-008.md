@@ -1,14 +1,14 @@
-# Kiểu generic và khó khăn phân biệt các phụ thuộc tương tự
+# Generic Types and Challenges in Distinguishing Similar Dependencies
 
-Khi một ứng dụng Java áp dụng **Dependency Injection (DI)**, việc truyền cộng tác viên qua constructor giúp lớp nghiệp vụ thể hiện rõ nó cần gì. Nhưng khi có nhiều phụ thuộc cùng một interface, nhất là interface **generic** như `Store<T>`, ta phải giải quyết thêm câu hỏi: **làm sao chọn đúng instance cho đúng vai trò?**
+When a Java application uses **Dependency Injection (DI)**, passing collaborators via constructor makes clear what a business class requires. However, when multiple dependencies share the same interface—especially a **generic** interface such as `Store<T>`—another question arises: **how do we pick the right instance for the right role?**
 
-Ví dụ, `BookingService` cần một `Store<Booking>` để lưu booking đang hoạt động; `CustomerService` cần `Store<Customer>` để lưu khách hàng. Hai phụ thuộc cùng tên interface `Store`, nhưng tham số kiểu khác nhau. Phức tạp hơn, nếu ứng dụng còn cần **hai `Store<Booking>`** cho dữ liệu chính và kho lưu lịch sử, cả hai có *cùng một kiểu generic* nhưng **mục đích khác nhau**. Kết nối nhầm có thể vẫn biên dịch và chỉ được phát hiện khi dữ liệu nằm sai nơi.
+For example, `BookingService` needs a `Store<Booking>` to store active bookings; `CustomerService` needs a `Store<Customer>` to store customers. Both dependencies share the interface name `Store`, but differ in type arguments. Even trickier, if the app also needs **two `Store<Booking>` instances**—one for primary data and one for historical archives—both share the *exact same generic type* yet serve **different purposes**. Mixing them up still compiles and may only be caught when data ends up in the wrong place.
 
-Bài thuộc chương **Lựa chọn thành phần** của nội dung **Dependency Injection và Inversion of Control (IoC)**. Ta sẽ phân biệt khả năng bảo vệ kiểu của Java generics với khả năng chọn phụ thuộc của composition root hoặc DI container; thực hành constructor injection, đặt tên theo vai trò, quản lý scope và kiểm thử bằng Java thuần trước khi mở rộng sang container.
+This lesson belongs to the **Component Selection** chapter of **Dependency Injection and Inversion of Control (IoC)**. We will distinguish Java generics' compile-time type safety from a composition root's or DI container's dependency selection capabilities; practice constructor injection, role-based naming, scope management, and plain Java testing before scaling to a container.
 
-## 1. Hai kiểu “giống nhau” cần phân biệt
+## 1. Two kinds of "similar" types to distinguish
 
-Đặt hợp đồng lưu dữ liệu tổng quát:
+Consider a general data storage contract:
 
 ```java
 interface Store<T> {
@@ -17,7 +17,7 @@ interface Store<T> {
 }
 ```
 
-Ta có thể sử dụng:
+We might use:
 
 ```java
 Store<Booking> bookingStore;
@@ -27,72 +27,72 @@ Store<Booking> activeBookingStore;
 Store<Booking> archivedBookingStore;
 ```
 
-Hai nhóm khác nhau về bản chất:
+These two pairs differ fundamentally:
 
-| Trường hợp | Kiểu khai báo | Thông tin đủ để phân biệt? | Vấn đề chính |
+| Case | Declared types | Enough info to distinguish? | Main issue |
 | --- | --- | --- | --- |
-| Lưu booking và lưu khách hàng | `Store<Booking>`, `Store<Customer>` | **Có** ở mức kiểm tra kiểu của mã nguồn Java | Container phải hiểu generic signature nếu muốn tự chọn binding |
-| Lưu booking hiện hành và booking lưu trữ | `Store<Booking>`, `Store<Booking>` | **Không**: cùng kiểu và cùng tham số generic | Cần thể hiện **vai trò**, bằng hợp đồng riêng, qualifier hoặc cấu hình lắp ghép rõ ràng |
-| Hai `PaymentGateway` cho sandbox và production | `PaymentGateway`, `PaymentGateway` | **Không**: cùng interface không có generic | Chọn theo môi trường tại điểm cấu hình, tránh mơ hồ |
+| Storing bookings vs. storing customers | `Store<Booking>`, `Store<Customer>` | **Yes** at Java source type-checking level | Container must understand generic signatures to select bindings automatically |
+| Storing active bookings vs. archived bookings | `Store<Booking>`, `Store<Booking>` | **No**: identical type and generic argument | Must express **role** via separate contracts, qualifiers, or explicit wiring config |
+| Two `PaymentGateway` instances for sandbox and production | `PaymentGateway`, `PaymentGateway` | **No**: identical non-generic interface | Select by environment at configuration time to avoid ambiguity |
 
-Java generics giúp ngăn truyền nhầm một `Store<Customer>` cho chỗ cần `Store<Booking>`:
+Java generics prevent accidentally passing a `Store<Customer>` where `Store<Booking>` is expected:
 
 ```java
-// Các dòng minh họa lỗi biên dịch, không chạy độc lập.
+// Illustrates compile-time error, not standalone runnable code.
 Store<Booking> bookings = new InMemoryStore<>(Booking::id);
 Store<Customer> customers = new InMemoryStore<>(Customer::id);
 
-bookings = customers; // Lỗi biên dịch: không tương thích kiểu.
+bookings = customers; // Compile error: incompatible types.
 ```
 
-Tuy nhiên, Java **không thể** phân biệt ý nghĩa nghiệp vụ của hai biến cùng kiểu `Store<Booking>`. Nếu constructor là `BookingService(Store<Booking> active, Store<Booking> archive)`, đổi chỗ hai đối số có thể vẫn biên dịch. Việc chọn phụ thuộc vì thế vừa là vấn đề **kiểu**, vừa là vấn đề **vai trò**.
+However, Java **cannot** distinguish the business meaning of two variables both typed `Store<Booking>`. Given a constructor `BookingService(Store<Booking> active, Store<Booking> archive)`, swapping the two arguments still compiles. Selecting dependencies is therefore both a **type** problem and a **role** problem.
 
-## 2. Type erasure: Java giữ và xóa những gì?
+## 2. Type erasure: what does Java keep and what does it erase?
 
-Java generics phần lớn dùng **type erasure** (*xóa kiểu*): tham số kiểu giúp trình biên dịch kiểm tra hợp lệ, còn object bình thường lúc chạy không mang một `Class` riêng cho mỗi cách tham số hóa generic.
+Java generics rely largely on **type erasure**: type parameters let the compiler check validity, while normal objects at runtime do not carry a distinct `Class` for each generic parameterization.
 
 ```java
 Store<Booking> bookings = new InMemoryStore<>(Booking::id);
 Store<Customer> customers = new InMemoryStore<>(Customer::id);
 
 boolean sameRuntimeClass = bookings.getClass() == customers.getClass();
-// true: cả hai đều là instance của InMemoryStore ở runtime.
+// true: both are instances of InMemoryStore at runtime.
 ```
 
-Các cú pháp sau không hợp lệ:
+The following syntax is invalid:
 
 ```java
-// Ví dụ KHÔNG biên dịch được:
-Store<Booking>.class;                  // Không có class literal này.
+// Example that DOES NOT compile:
+Store<Booking>.class;                  // No such class literal.
 Object item = bookings;
-boolean ok = item instanceof Store<Booking>; // Không thể kiểm tra T như vậy.
+boolean ok = item instanceof Store<Booking>; // Cannot test T like this.
 ```
 
-Thay vào đó, có thể kiểm tra raw type hoặc một kiểu có wildcard phù hợp:
+Instead, you can check raw types or unbounded wildcards:
 
 ```java
 boolean someStore = bookings instanceof Store<?>;
-// true, nhưng KHÔNG chứng minh đây là Store<Booking> hay Store<Customer>.
+// true, yet DOES NOT prove whether it is Store<Booking> or Store<Customer>.
 ```
 
-Một nhận định cần chính xác: **type erasure không có nghĩa mọi thông tin generic đều biến mất khỏi bytecode**. Chẳng hạn, nếu khai báo trường `Store<Booking>` hoặc tham số constructor `Store<Customer>`, Java Reflection thường có thể đọc **generic signature của chỗ khai báo** qua `Field.getGenericType()` hoặc `Method.getGenericParameterTypes()`. Điều này khác với việc phân biệt hai instance `new InMemoryStore<Booking>(...)` và `new InMemoryStore<Customer>(...)` chỉ bằng `getClass()`.
+One nuance must be stated accurately: **type erasure does not mean every piece of generic information disappears from bytecode**. For instance, when declaring a field `Store<Booking>` or constructor parameter `Store<Customer>`, Java Reflection can often inspect the **declared generic signature** via `Field.getGenericType()` or `Method.getGenericParameterTypes()`. That differs from distinguishing two instances `new InMemoryStore<Booking>(...)` and `new InMemoryStore<Customer>(...)` solely via `getClass()`.
 
 ```java
-// Ví dụ minh họa với BookingService được định nghĩa ở phần 5:
+// Illustrative example using BookingService defined in Section 5:
 java.lang.reflect.Field field =
     BookingService.class.getDeclaredField("activeStore");
 java.lang.reflect.Type declaredType = field.getGenericType();
 System.out.println(declaredType.getTypeName());
-// Thông thường: Store<Booking>
+// Typically: Store<Booking>
 ```
 
-Một số DI container có thể sử dụng generic signature ở điểm inject và metadata của thành phần để lọc ứng viên. **Khả năng và quy tắc chọn khác nhau theo container và cách đăng ký binding**. Nếu tham số kiểu chỉ là type variable chưa được giải quyết, có raw type, proxy hoặc factory phức tạp, không nên mặc định rằng container sẽ suy ra đúng.
+Some DI containers use generic signatures at injection points and component metadata to filter candidates. **Capabilities and selection rules vary across containers and binding styles**. With unresolved type variables, raw types, proxies, or complex factories, never assume a container will always infer the right one.
 
-Đặc biệt, **hai phụ thuộc đều là `Store<Booking>` thì generic metadata cũng không thể nói cái nào là “active”, cái nào là “archive”**. Cần thêm dấu hiệu về vai trò.
+In particular, when **two dependencies are both `Store<Booking>`**, even generic metadata cannot tell which is "active" and which is "archive." Extra role information is required.
 
-## 3. Constructor injection thể hiện phụ thuộc, nhưng chưa thể hiện hết vai trò
+## 3. Constructor injection shows dependencies, but not always roles
 
-Xét constructor này:
+Consider this constructor:
 
 ```java
 final class AmbiguousBookingService {
@@ -108,17 +108,17 @@ final class AmbiguousBookingService {
 }
 ```
 
-Đối với lập trình viên viết composition root, hai tham số có tên khác nhau. Nhưng compiler chỉ thấy **cùng một kiểu**; hai lệnh sau đều hợp lệ:
+To a developer writing the composition root, the two parameters have distinct names. Yet the compiler sees **the exact same type**; both calls below are valid:
 
 ```java
-// Đã giả sử active và archive đều có kiểu Store<Booking>.
-new AmbiguousBookingService(active, archive); // Đúng theo ý định.
-new AmbiguousBookingService(archive, active); // Vẫn biên dịch, nhưng đảo vai trò!
+// Assuming active and archive are both typed Store<Booking>.
+new AmbiguousBookingService(active, archive); // Intended.
+new AmbiguousBookingService(archive, active); // Still compiles, but swaps roles!
 ```
 
-Nếu cả hai cùng sử dụng implementation `InMemoryStore<Booking>`, kiểm tra `getClass()` cũng không phát hiện được việc đảo. Một DI container khi chỉ dựa vào kiểu sẽ thấy hai ứng viên cùng phù hợp với `Store<Booking>`; quy tắc xử lý mơ hồ là đặc thù framework. Dựa vào vị trí tham số hoặc tên biến như cơ chế duy nhất để ngăn lỗi không đủ mạnh.
+If both use `InMemoryStore<Booking>`, checking `getClass()` will not catch the swap either. A DI container relying solely on type sees two candidates matching `Store<Booking>`; how ambiguity is handled is framework-specific. Relying purely on parameter position or variable names to prevent bugs is fragile.
 
-Một cách thiết kế rõ hơn là **đưa vai trò nghiệp vụ vào hợp đồng**:
+A clearer design **encodes business roles into contracts**:
 
 ```java
 interface BookingArchive {
@@ -138,15 +138,15 @@ final class BookingService {
 }
 ```
 
-Lúc này, không thể đảo `activeStore` và `archive` mà vẫn biên dịch: `BookingArchive` là một kiểu khác `Store<Booking>`. Composition root vẫn có thể dùng một `Store<Booking>` làm lớp lưu trữ bên dưới adapter `BookingArchive`. Cách này vừa tăng an toàn kiểu ở API service, vừa thể hiện ngôn ngữ nghiệp vụ rõ ràng.
+Now swapping `activeStore` and `archive` will not compile: `BookingArchive` is a distinct type from `Store<Booking>`. The composition root can still use a `Store<Booking>` as the storage layer beneath a `BookingArchive` adapter. This improves type safety on the service API while expressing domain language clearly.
 
-Không cần tạo interface chuyên biệt cho mọi object. Nếu hai instance cùng kiểu thực sự chỉ là hai cấu hình cùng một hợp đồng và không cần thể hiện hai vai trò trong domain, **qualifier hoặc cấu hình binding có tên** có thể phù hợp hơn.
+You do not need a dedicated interface for every object. If two instances of the same type are genuinely just two configurations of one contract without distinct domain roles, **qualifiers or named bindings** may fit better.
 
-## 4. Ba cách chọn đúng phụ thuộc
+## 4. Three ways to pick the right dependency
 
-### 4.1. Dùng tham số generic khi kiểu đã đủ phân biệt
+### 4.1. Use generic parameters when the type itself distinguishes enough
 
-Ví dụ, `Store<Booking>` và `Store<Customer>` có hợp đồng khác nhau về kiểu dữ liệu. Trong **manual DI**, composition root truyền đúng biến đã được compiler kiểm tra:
+For instance, `Store<Booking>` and `Store<Customer>` have distinct data-type contracts. In **manual DI**, the composition root passes compiler-checked variables:
 
 ```java
 Store<Booking> bookingStore = new InMemoryStore<>(Booking::id);
@@ -156,11 +156,11 @@ BookingService bookings = new BookingService(bookingStore, archive);
 CustomerService customers = new CustomerService(customerStore);
 ```
 
-Nếu dùng container, cần xem container có phân biệt generic binding theo `T` không và phải đăng ký từng binding ra sao. Không nên tự suy đoán rằng vì Java cho phép khai báo `Store<Booking>`, container nào cũng tự chọn đúng.
+When using a container, verify whether the container distinguishes generic bindings by `T` and how each binding must be registered. Never assume that because Java lets you declare `Store<Booking>`, every container automatically picks the right match.
 
-### 4.2. Dùng hợp đồng riêng khi vai trò là khái niệm nghiệp vụ
+### 4.2. Use distinct contracts when roles are domain concepts
 
-Nếu lưu trữ booking chính và lưu lịch sử có hành vi, quy tắc hoặc quyền sở hữu khác nhau, thiết kế `BookingArchive`, `BookingRepository`, `BookingSnapshotWriter` hoặc các hợp đồng đúng trách nhiệm có thể làm ranh giới thiết kế rõ hơn.
+If primary booking storage and historical archiving differ in behavior, rules, or ownership, designing `BookingArchive`, `BookingRepository`, `BookingSnapshotWriter`, or responsibility-focused contracts clarifies architectural boundaries.
 
 ```mermaid
 flowchart TD
@@ -170,37 +170,37 @@ flowchart TD
     ArchiveStore --> Adapter["StoreBackedBookingArchive"]
     Active --> Service["BookingService"]
     Adapter --> Service
-    Service --> Endpoint["Điểm vào xử lý booking"]
+    Service --> Endpoint["Booking entry point"]
 ```
 
-Đồ thị cho thấy **cùng một implementation generic** có thể nằm dưới hai vai trò khác nhau. Chữ ký `BookingService(Store<Booking>, BookingArchive)` công khai sự khác biệt đó, còn composition root xác định chính xác mỗi object được tạo và nối ở đâu.
+The graph shows how **the same generic implementation** can sit behind two different roles. The signature `BookingService(Store<Booking>, BookingArchive)` exposes that distinction, while the composition root specifies exactly where each object is created and wired.
 
-### 4.3. Dùng qualifier khi cùng hợp đồng nhưng có nhiều implementation
+### 4.3. Use qualifiers when sharing a contract across multiple implementations
 
-Một container có thể hỗ trợ **qualifier**, tên binding hoặc annotation tùy framework để phân biệt hai dependency cùng kiểu. Ví dụ ý tưởng:
+A container may support **qualifiers**, binding names, or framework annotations to distinguish two same-typed dependencies. Conceptual example:
 
 ```java
-// Pseudocode minh họa ý tưởng DI container, không phải mã Java độc lập:
+// Pseudocode illustrating DI container concepts, not standalone Java:
 // @Qualifier("active")  Store<Booking> activeStore;
 // @Qualifier("archive") Store<Booking> archiveStore;
 ```
 
-Qualifier mang thông tin **vai trò hoặc chính sách chọn**, không làm thay đổi bản chất type erasure. Không nên tự tạo annotation rồi giả định container sẽ hiểu: phải dùng cơ chế được framework hỗ trợ và kiểm tra quy tắc đăng ký/resolve của nó.
+Qualifiers carry **role or selection policy** metadata without changing type erasure. Do not invent custom annotations assuming any container will understand them: use mechanisms supported by your framework and verify its registration/resolution rules.
 
-Nếu cùng contract nhưng implementation phải được chọn **một lần theo môi trường** (ví dụ sandbox/production), composition root nên đọc cấu hình và chọn một implementation hợp lệ. Nếu lựa chọn **thay đổi theo từng request**, có thể cần một router hoặc factory có kiểu rõ ràng được inject; tránh để service tùy tiện đọc cấu hình và dùng service locator toàn cục ở mỗi lời gọi.
+If multiple implementations share a contract and one must be chosen **once per environment** (such as sandbox vs. production), the composition root should read config and pick a valid implementation. If the choice **varies per request**, inject a strongly typed router or factory; avoid having services read config ad-hoc or query a global service locator on every call.
 
-| Tình huống | Cách thường phù hợp | Kiểm tra |
+| Situation | Usually suitable approach | What to check |
 | --- | --- | --- |
-| `Store<Booking>` và `Store<Customer>` | Generic type + binding rõ | Container có hiểu generic signature không? |
-| Hai `Store<Booking>` khác vai trò nghiệp vụ | Hợp đồng riêng hoặc qualifier | Có nguy cơ đảo instance hay ghi sai nơi không? |
-| Một `Gateway` với hai lựa chọn môi trường | Chọn implementation tại composition root | Cấu hình sai có thất bại sớm không? |
-| Nhiều `Handler<Booking>` cùng tham gia một pipeline | Tập hợp/multibinding theo container hoặc wiring thủ công | Thứ tự và tập handler có được quy định rõ không? |
+| `Store<Booking>` and `Store<Customer>` | Generic types + explicit bindings | Does the container understand generic signatures? |
+| Two `Store<Booking>` instances with different domain roles | Distinct contract or explicit qualifier | Is there a risk of swapping instances or writing to the wrong place? |
+| One `Gateway` with two environment options | Select implementation at composition root | Does invalid config fail fast? |
+| Multiple `Handler<Booking>` instances in a pipeline | Collection/multibinding in container or manual wiring | Are ordering and the active handler set specified clearly? |
 
-## 5. Ví dụ Java thuần: cùng generic type, nhiều vai trò
+## 5. Plain Java example: same generic type, multiple roles
 
-Ví dụ sau chạy không cần framework. Ta dùng `Store<T>` cho `Booking` và `Customer`, nhưng phân biệt **kho booking hiện hành** và **kho lịch sử booking** bằng hợp đồng `BookingArchive`. Hai kho booking đều có class runtime `InMemoryStore`; chính **vị trí và hợp đồng lắp ghép** quyết định vai trò.
+The example below runs without any framework. We use `Store<T>` for `Booking` and `Customer`, while distinguishing **active bookings** from **archived bookings** via the `BookingArchive` contract. Both booking stores have runtime class `InMemoryStore`; **wiring position and contracts** define their roles.
 
-Tạo file `GenericSelectionDemo.java`:
+Create `GenericSelectionDemo.java`:
 
 ```java
 import java.util.HashMap;
@@ -214,10 +214,10 @@ final class Booking {
 
     Booking(String id, int nights) {
         if (id == null || !id.matches("[A-Za-z0-9-]+")) {
-            throw new IllegalArgumentException("bookingId khong hop le");
+            throw new IllegalArgumentException("Invalid bookingId");
         }
         if (nights <= 0) {
-            throw new IllegalArgumentException("nights phai > 0");
+            throw new IllegalArgumentException("nights must be > 0");
         }
         this.id = id;
         this.nights = nights;
@@ -238,10 +238,10 @@ final class Customer {
 
     Customer(String id, String name) {
         if (id == null || !id.matches("[A-Za-z0-9-]+")) {
-            throw new IllegalArgumentException("customerId khong hop le");
+            throw new IllegalArgumentException("Invalid customerId");
         }
         if (name == null || name.trim().isEmpty()) {
-            throw new IllegalArgumentException("name khong duoc rong");
+            throw new IllegalArgumentException("name must not be blank");
         }
         this.id = id;
         this.name = name.trim();
@@ -376,7 +376,7 @@ final class CompositionRoot {
     }
 
     static ApplicationGraph build() {
-        // Ba instance cua cung generic class, mang ba vai tro ro rang.
+        // Three instances of the same generic class, serving three clear roles.
         Store<Booking> activeBookings = new InMemoryStore<>(Booking::id);
         Store<Booking> historicalBookings = new InMemoryStore<>(Booking::id);
         Store<Customer> customers = new InMemoryStore<>(Customer::id);
@@ -412,14 +412,14 @@ public class GenericSelectionDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 8 trở lên:
+Compile and run with JDK 8 or later:
 
 ```bash
 javac GenericSelectionDemo.java
 java GenericSelectionDemo
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 ACTIVE BK-001 nights=3
@@ -427,17 +427,17 @@ ARCHIVED BK-001
 CUSTOMER CU-001 An
 ```
 
-Trong `CompositionRoot.build()` có ba lệnh tạo `new InMemoryStore<>(...)`, nhưng mỗi lệnh có **vai trò được đặt tên**. Hai `Store<Booking>` độc lập được nối tới nơi lưu hiện hành và `StoreBackedBookingArchive`; `Store<Customer>` được nối vào `CustomerService`. `BookingService` và `CustomerService` không cần biết implementation cụ thể.
+Inside `CompositionRoot.build()`, there are three `new InMemoryStore<>(...)` calls, each with a **named role**. Two independent `Store<Booking>` instances are wired to active storage and `StoreBackedBookingArchive`; `Store<Customer>` is wired into `CustomerService`. `BookingService` and `CustomerService` remain unaware of concrete implementations.
 
-Ở mức kiểu Java, `Store<Customer>` không thể được truyền vào constructor `BookingService` nơi đòi `Store<Booking>`. Còn với hai `Store<Booking>`, chính hợp đồng `BookingArchive` giúp service thể hiện một vai trò chuyên biệt và tránh sự mơ hồ trong chữ ký constructor.
+At the Java type level, `Store<Customer>` cannot be passed to `BookingService`'s constructor where `Store<Booking>` is required. And for the two `Store<Booking>` roles, the `BookingArchive` contract lets the service express a specialized role and prevents signature ambiguity.
 
-**Giới hạn của ví dụ:** `InMemoryStore` dùng `HashMap` nên chỉ phù hợp trình diễn tuần tự. Khi chia sẻ instance qua nhiều request/luồng, phải chọn cấu trúc dữ liệu, giao thức đồng bộ và quy tắc nhất quán phù hợp. Hai kho booking giữ tham chiếu đến cùng đối tượng `Booking` ở ví dụ; `Booking` là bất biến nên điều đó không gây lỗi dữ liệu do sửa field. Nếu muốn snapshot độc lập hoặc lịch sử không được phép thay đổi, adapter archive phải tự thực hiện chính sách sao chép/lưu trữ phù hợp.
+**Example limitations:** `InMemoryStore` uses `HashMap` and suits only sequential demonstration. When sharing instances across concurrent requests/threads, pick suitable data structures, synchronization protocols, and consistency rules. Both booking stores reference the same `Booking` object in the example; because `Booking` is immutable, field mutation bugs cannot occur. If independent snapshots or immutable history are needed, the archive adapter must implement an appropriate copy/storage policy.
 
-## 6. Kiểm thử cả an toàn kiểu lẫn vai trò lắp ghép
+## 6. Testing both type safety and wiring roles
 
-Một unit test tốt cần kiểm tra **service gọi đúng cộng tác viên**; một test composition root cần kiểm tra **các vai trò được cấp đúng instance và không vô tình dùng chung trạng thái**.
+A good unit test verifies **the service calls the right collaborators**; a composition root test verifies **each role receives the right instance and does not accidentally share state**.
 
-Tạo file `GenericSelectionDemoTest.java` trong cùng thư mục:
+Create `GenericSelectionDemoTest.java` in the same directory:
 
 ```java
 import java.lang.reflect.ParameterizedType;
@@ -462,44 +462,44 @@ public class GenericSelectionDemoTest {
     }
 
     public static void main(String[] args) throws Exception {
-        // Unit test: constructor cho phep inject dung cong tac vien.
+        // Unit test: constructor lets us inject exact collaborators.
         Store<Booking> active = new InMemoryStore<>(Booking::id);
         RecordingArchive archive = new RecordingArchive();
         BookingService service = new BookingService(active, archive);
         Booking booking = service.create(new Booking("BK-TEST", 2));
 
         check(active.findById("BK-TEST") == booking,
-            "Sai instance trong kho active");
+            "Wrong instance in active store");
         check(archive.find("BK-TEST") == booking,
-            "Sai instance trong kho archive");
-        check(archive.calls == 1, "Archive phai duoc goi mot lan");
+            "Wrong instance in archive store");
+        check(archive.calls == 1, "Archive must be called once");
 
-        // Test wiring: hai kho booking co trang thai doc lap.
+        // Wiring test: two booking stores have independent state.
         ApplicationGraph app = CompositionRoot.build();
         Booking archivedOnly = new Booking("BK-HISTORY", 4);
         app.bookingArchive().record(archivedOnly);
         check(app.bookingArchive().find("BK-HISTORY") == archivedOnly,
-            "Archive phai giu booking");
+            "Archive must retain booking");
         check(app.bookings().findActive("BK-HISTORY") == null,
-            "Kho active khong duoc dung chung Map voi archive");
+            "Active store must not share Map with archive");
 
-        // Generic parameter khac nhau, nhung class object giong nhau.
+        // Different generic parameters, same runtime class object.
         Store<Booking> bookingStore = new InMemoryStore<>(Booking::id);
         Store<Customer> customerStore = new InMemoryStore<>(Customer::id);
         check(bookingStore.getClass() == customerStore.getClass(),
-            "Type erasure: phai co cung runtime class");
+            "Type erasure: must share the same runtime class");
 
-        // Chu ky generic cua field khai bao van co the doc bang Reflection.
+        // Declared field's generic signature is still readable via Reflection.
         Type genericType =
             BookingService.class.getDeclaredField("activeStore")
                 .getGenericType();
         check(genericType instanceof ParameterizedType,
-            "Can nhin thay generic signature cua field");
+            "Must observe field's generic signature");
         ParameterizedType parameterized = (ParameterizedType) genericType;
         check(parameterized.getRawType() == Store.class,
-            "Raw type phai la Store");
+            "Raw type must be Store");
         check(parameterized.getActualTypeArguments()[0] == Booking.class,
-            "Tham so generic khai bao phai la Booking");
+            "Declared generic argument must be Booking");
 
         System.out.println("GenericSelectionDemoTest PASSED");
     }
@@ -512,46 +512,46 @@ public class GenericSelectionDemoTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac GenericSelectionDemo.java GenericSelectionDemoTest.java
 java GenericSelectionDemoTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 GenericSelectionDemoTest PASSED
 ```
 
-Test Reflection chỉ minh họa việc đọc **generic signature của field khai báo**. Nó không chứng minh rằng `bookingStore.getClass()` có thể truy lại tham số `Booking` của instance; trường hợp đó thông tin đã bị xóa trong lớp runtime thông thường. Test wiring cũng chỉ xác nhận hai `InMemoryStore` có bản đồ dữ liệu độc lập trong cùng tiến trình; chưa đánh giá repository khi chạy đồng thời, bền vững dữ liệu hoặc nhiều tiến trình.
+The Reflection check only illustrates reading a **declared field's generic signature**. It does not mean `bookingStore.getClass()` can recover the `Booking` type argument from the instance; that information is erased in ordinary runtime classes. The wiring test also confirms only that the two `InMemoryStore` instances maintain separate maps in the same process; it does not evaluate concurrent repositories, persistence, or multi-process behavior.
 
-## 7. Đăng ký generic component trong DI container
+## 7. Registering generic components in a DI container
 
-Khi chuyển từ DI thủ công sang container, hãy tách ba việc:
+When moving from manual DI to a container, separate three concerns:
 
-1. **Mô tả điểm cần inject:** constructor yêu cầu `Store<Booking>` hay `Store<Customer>`, hoặc một vai trò riêng như `BookingArchive`.
-2. **Đăng ký candidate/binding:** container được cấu hình tạo implementation nào cho mỗi yêu cầu; xem nó có giữ generic metadata của binding hay không.
-3. **Giải quyết nhiều candidate:** nếu có hơn một ứng viên phù hợp, dùng qualifier, binding name, điều kiện cấu hình hoặc hợp đồng vai trò riêng theo quy tắc của container.
+1. **Describe the injection point:** does the constructor ask for `Store<Booking>`, `Store<Customer>`, or a dedicated role such as `BookingArchive`?
+2. **Register candidates/bindings:** how is the container configured to instantiate each implementation, and does it preserve binding generic metadata?
+3. **Resolve multiple candidates:** if more than one candidate matches, use qualifiers, binding names, configuration conditions, or distinct role contracts per container rules.
 
-Một bảng kiểm giúp tránh suy đoán:
+A checklist avoids guesswork:
 
-| Câu hỏi | Cách xác minh |
+| Question | How to verify |
 | --- | --- |
-| Container có coi `Store<Booking>` khác `Store<Customer>` khi inject không? | Đọc tài liệu matching generic của chính container; viết test khởi động |
-| Hai bean đều thỏa `Store<Booking>` thì chọn cái nào? | Khai báo qualifier/role rõ; test rằng cấu hình sai bị từ chối |
-| Container có dùng tên tham số constructor để chọn không? | Kiểm tra quy ước và yêu cầu metadata; đừng phụ thuộc ngầm vào tên |
-| Constructor có nhiều overload được chọn như thế nào? | Chỉ định đường injection theo quy tắc framework |
-| Phạm vi của hai instance cùng implementation có giống nhau không? | Kiểm tra scope, lifecycle và identity khi inject |
+| Does the container treat `Store<Booking>` differently from `Store<Customer>` on injection? | Read your container's generic matching docs; write a startup test |
+| If two beans satisfy `Store<Booking>`, which is chosen? | Declare explicit qualifiers/roles; test that misconfiguration is rejected |
+| Does the container use constructor parameter names for selection? | Check conventions and metadata requirements; do not rely silently on parameter names |
+| If a constructor is overloaded, how is one chosen? | Specify the injection path per framework rules |
+| Do two instances of the same implementation share the same scope? | Verify scope, lifecycle, and identity upon injection |
 
-Một số container có thể báo **ambiguous dependency** khi có nhiều ứng viên; một số có mặc định hoặc cơ chế ưu tiên. Không có một quy tắc áp dụng chung cho tất cả thư viện DI Java. Thiết kế constructor và binding rõ sẽ giúp lỗi xuất hiện ở khởi động thay vì tạo ra hành vi ngầm khó truy vết.
+Some containers throw **ambiguous dependency** when multiple candidates exist; others have defaults or priority mechanisms. No single rule applies across all Java DI libraries. Designing clear constructors and bindings ensures errors surface at startup rather than producing silent, hard-to-trace behavior.
 
-Đối với collection injection như `List<Handler<Booking>>`, câu hỏi không chỉ là kiểu phần tử: **những handler nào được đưa vào, thứ tự có ý nghĩa không và có được phép trùng không?** Nếu quy trình yêu cầu thứ tự, nên xác lập thứ tự bằng cấu hình hoặc hợp đồng rõ, thay vì giả định thứ tự đăng ký luôn cố định.
+For collection injection such as `List<Handler<Booking>>`, the question goes beyond element types: **which handlers are included, does order matter, and are duplicates permitted?** If a workflow requires order, enforce it via configuration or explicit contracts rather than assuming registration order is always fixed.
 
-## 8. Dùng type token có giải quyết được mọi vấn đề?
+## 8. Do type tokens solve everything?
 
-Đôi khi một generic factory hoặc store cần kiểm tra kiểu tại runtime. Có thể truyền một `Class<T>` làm **type token**:
+Sometimes a generic factory or store needs runtime type checking. You can pass a `Class<T>` as a **type token**:
 
 ```java
 final class TypedValueReader<T> {
@@ -562,7 +562,7 @@ final class TypedValueReader<T> {
     }
 
     T read(Object value) {
-        return type.cast(value); // Co the nem ClassCastException neu sai kieu.
+        return type.cast(value); // May throw ClassCastException if wrong type.
     }
 }
 
@@ -570,71 +570,71 @@ TypedValueReader<Booking> reader =
     new TypedValueReader<>(Booking.class);
 ```
 
-`Class<Booking>` giúp kiểm tra object là `Booking` ở runtime và làm dữ liệu kiểu tường minh hơn. Nhưng có hai giới hạn:
+`Class<Booking>` lets you check at runtime whether an object is a `Booking` and makes type information explicit. Yet it has two limits:
 
-- Type token `Class<T>` thông thường không biểu diễn đầy đủ mọi nested generic như `List<Booking>`; muốn lưu toàn bộ kiểu tham số hóa cần cơ chế biểu diễn kiểu phong phú hơn, tùy thư viện và thiết kế.
-- **Hai `Store<Booking>` có vai trò active và archive vẫn có cùng token `Booking.class`.** Type token không thay thế qualifier hoặc hợp đồng vai trò.
+- Plain `Class<T>` type tokens cannot fully represent nested generics like `List<Booking>`; capturing complete parameterized types requires richer type representations, depending on libraries and design.
+- **Two `Store<Booking>` instances for active and archive roles still share the same token `Booking.class`.** A type token cannot replace qualifiers or role contracts.
 
-Không nên tạo một generic registry nhận `Class<?>` và trả `Object` rồi ép kiểu khắp mã nghiệp vụ để “giải quyết” selection. Khi service tự tìm dependency trong registry, các phụ thuộc lại bị che khỏi constructor, đi ngược mục tiêu **DI/IoC dễ đọc và dễ kiểm thử**.
+Do not build a generic registry taking `Class<?>` and returning `Object` with casts scattered across business logic to "solve" selection. When services query a registry themselves, dependencies are hidden from constructors again, working against **readable, testable DI/IoC**.
 
-## 9. Scope và quyền sở hữu: cùng kiểu không có nghĩa cùng instance
+## 9. Scope and ownership: same type does not mean same instance
 
-Ví dụ có ba `InMemoryStore` cùng class, nhưng chúng có **ba state map độc lập**. Ngược lại, nếu composition root truyền **cùng** instance `Store<Booking>` cho kho active và archive, hai vai trò sẽ chia sẻ dữ liệu:
+In the example, three `InMemoryStore` objects share the same class yet hold **three independent state maps**. Conversely, if the composition root passes the **same** `Store<Booking>` instance to both active and archive, those two roles share data:
 
 ```java
 Store<Booking> shared = new InMemoryStore<>(Booking::id);
 BookingArchive archive = new StoreBackedBookingArchive(shared);
 BookingService service = new BookingService(shared, archive);
-// Active và archive cùng thao tác lên một map: nguy cơ sai ý nghĩa nghiệp vụ.
+// Active and archive both operate on one map: risk of corrupting domain semantics.
 ```
 
-Đoạn trên hoàn toàn hợp lệ về kiểu; lỗi là **quyết định chia sẻ trạng thái**. Tại composition root, cần kiểm tra:
+That snippet is completely type-safe; the bug is **a state-sharing decision**. At the composition root, verify:
 
-- **Identity:** hai vai trò đang nhận cùng object hay hai object riêng?
-- **State:** dữ liệu nào được chia sẻ, dữ liệu nào phải cách ly?
-- **Concurrency:** implementation có an toàn khi nhiều luồng dùng chung không?
-- **Scope:** một instance dùng cho cả ứng dụng, một tenant, một request hay một lần thao tác?
-- **Ownership:** nếu adapter sử dụng kết nối/file/stream, ai đóng tài nguyên và lúc nào?
+- **Identity:** are two roles receiving the same object or two separate objects?
+- **State:** which data is shared, and which must remain isolated?
+- **Concurrency:** is the implementation safe when shared across threads?
+- **Scope:** one instance per application, per tenant, per request, or per operation?
+- **Ownership:** if an adapter uses connections/files/streams, who closes the resource and when?
 
-Một singleton `Store<Booking>` có thể phù hợp khi nó đại diện một kho dữ liệu chung và được thiết kế thread-safe. Một instance request-scoped có thể phù hợp với state của request. **Generic type không quyết định scope**, và khác generic type cũng không bắt buộc phải có vòng đời khác nhau.
+A singleton `Store<Booking>` can fit when it represents a shared data store designed to be thread-safe. A request-scoped instance fits per-request state. **Generic types do not dictate scope**, and having different generic types does not require different lifetimes.
 
-Nếu repository dùng chung một connection pool, composition root hoặc thành phần quản lý vòng đời thường sở hữu việc đóng pool khi ứng dụng dừng; service không nên đóng pool sau mỗi lần gọi. Nếu một request mượn connection/transaction riêng, tài nguyên đó cần được trả hoặc đóng khi request kết thúc. Phân biệt vai trò, instance và ownership giúp tránh tình trạng một nhánh đóng tài nguyên mà nhánh khác còn sử dụng.
+If repositories share a connection pool, the composition root or a lifecycle manager usually owns closing that pool on shutdown; services should not close the pool after each call. If a request borrows its own connection/transaction, that resource should be returned or closed when the request finishes. Separating role, instance identity, and ownership avoids one branch closing a resource while another still uses it.
 
-## 10. Những lỗi thường gặp khi chọn generic dependency
+## 10. Common mistakes when selecting generic dependencies
 
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
+| Mistake | Why it is dangerous | How to handle |
 | --- | --- | --- |
-| Cho rằng `Store<Booking>` và `Store<Customer>` là hai runtime class | Type erasure làm cả hai có thể là `InMemoryStore.class` | Dựa vào khai báo typed binding và kiểm chứng container |
-| Hai `Store<Booking>` khác mục đích nhưng không ghi rõ vai trò | Có thể đảo active/archive mà compiler không bắt | Hợp đồng nghiệp vụ riêng hoặc qualifier tường minh |
-| Dùng raw type `Store` | Mất kiểm tra tham số kiểu khi biên dịch, dễ xuất hiện unchecked operation | Giữ `Store<T>` xuyên các API |
-| Dùng `Map<String, Object>`/service locator để lấy tất cả dependency | Phụ thuộc bị giấu, xuất hiện ép kiểu và key chuỗi | Constructor injection và factory chuyên biệt khi cần |
-| Cho rằng qualifier tự tạo được hiểu bởi mọi container | Mỗi container có cơ chế nhận diện annotation/binding riêng | Cấu hình theo tài liệu và test wiring thực tế |
-| Tạo hai object riêng trong khi cần một kho chung | Hai vùng state độc lập, dữ liệu nhìn thấy không nhất quán | Chọn identity/scope chủ ý tại composition root |
-| Tái sử dụng một object cho hai vai trò cần tách biệt | Dữ liệu active/archived lẫn nhau | Tách instance hoặc mô hình hóa đúng kho dữ liệu |
-| Không kiểm tra nhiều candidate khi khởi động | Chọn ngầm sai implementation hoặc lỗi muộn | Kiểm tra ambiguity, qualifier, binding và trạng thái khởi tạo |
+| Assuming `Store<Booking>` and `Store<Customer>` are distinct runtime classes | Type erasure means both can be `InMemoryStore.class` | Rely on typed binding declarations and verify container behavior |
+| Two `Store<Booking>` instances for different purposes without explicit roles | Active and archive can be swapped without compiler errors | Dedicated domain contracts or explicit qualifiers |
+| Using raw type `Store` | Loses compile-time type-parameter checking and invites unchecked operations | Keep `Store<T>` parameterized across APIs |
+| Using `Map<String, Object>` or service locator to fetch all dependencies | Hides dependencies, introduces casts and string keys | Constructor injection and specialized factories when needed |
+| Assuming custom qualifiers are understood by every container | Each container recognizes its own annotations/bindings | Configure per docs and test real wiring |
+| Creating two separate objects when one shared store is required | Two isolated state maps cause inconsistent reads/writes | Pick identity/scope intentionally at the composition root |
+| Reusing one object for two roles that must stay isolated | Active and archived data bleed into each other | Separate instances or model distinct storage contracts |
+| Skipping startup checks for multiple candidates | Silently picks the wrong implementation or fails late | Check ambiguity, qualifiers, bindings, and startup state |
 
-## 11. Quy trình lựa chọn thành phần khi có generic
+## 11. Process for component selection with generics
 
-1. **Liệt kê các injection point** và kiểu đầy đủ, ví dụ `Store<Booking>`, `Store<Customer>`, `Store<Booking>` cho lịch sử.
-2. **Phân biệt kiểu và vai trò:** tham số `T` có phân biệt đủ không? Nếu cùng `T` mà ý nghĩa khác, hãy đặt tên vai trò và cân nhắc interface riêng/qualifier.
-3. **Quyết định implementation tại composition root:** tạo instance nào, đặt tên biến theo vai trò, truyền vào constructor đúng chỗ.
-4. **Kiểm tra generic metadata nếu dùng container:** đăng ký binding đầy đủ, xác nhận cơ chế resolve hỗ trợ `T` và phát hiện candidate mơ hồ.
-5. **Xác định scope, state và ownership:** hai thành phần có dùng chung instance không, có giữ state request không, ai đóng tài nguyên?
-6. **Test theo ranh giới:** unit test service với fake/recording; test wiring xác nhận đúng role và identity; integration test cho adapter thật khi cần.
-7. **Giữ cấu hình dễ truy vết:** khi thêm implementation mới, người đọc phải chỉ được từ injection point tới binding và instance được chọn.
+1. **List injection points** and full types, e.g., `Store<Booking>`, `Store<Customer>`, and historical `Store<Booking>`.
+2. **Separate type from role:** does type parameter `T` distinguish enough? If the same `T` serves distinct meanings, name the roles and consider separate interfaces or qualifiers.
+3. **Decide implementations at the composition root:** choose which instances to create, name variables by role, and pass them to the right constructor slots.
+4. **Verify generic metadata when using a container:** register complete bindings, confirm resolution respects `T`, and catch ambiguous candidates.
+5. **Define scope, state, and ownership:** do two components share an instance, hold request state, and who closes resources?
+6. **Test along boundaries:** unit-test services with fakes/recorders; test wiring to confirm roles and identity; integration-test real adapters as needed.
+7. **Keep configuration traceable:** when adding a new implementation, readers should be able to trace from injection point to binding and selected instance.
 
-## 12. Bài tập tự luyện
+## 12. Self-study exercises
 
-**Bài 1 — Phân biệt generic type.** Có `Cache<Booking>` và `Cache<Customer>` cùng implement bằng `InMemoryCache<T>`. Hãy viết constructor cho hai service, tạo cache tương ứng trong composition root và giải thích vì sao `cache.getClass()` không nói được cache đang chứa kiểu dữ liệu nào.
+**Exercise 1 — Distinguishing generic types.** You have `Cache<Booking>` and `Cache<Customer>`, both implemented by `InMemoryCache<T>`. Write constructors for two services, instantiate the corresponding caches at the composition root, and explain why `cache.getClass()` cannot tell which data type a cache holds.
 
-**Bài 2 — Hai dependency cùng kiểu.** `PaymentService` nhận `Gateway<Transaction> primaryGateway` và `Gateway<Transaction> fallbackGateway`. Đổi chỗ hai tham số vẫn biên dịch. Hãy đề xuất interface theo vai trò hoặc qualifier; nêu trường hợp nào nên dùng từng cách và kiểm thử lựa chọn.
+**Exercise 2 — Two dependencies of the same type.** `PaymentService` takes `Gateway<Transaction> primaryGateway` and `Gateway<Transaction> fallbackGateway`. Swapping the two arguments still compiles. Propose role-specific interfaces or qualifiers; explain when to prefer each approach and how to test selection.
 
-**Bài 3 — Generic metadata.** Dùng Reflection đọc `BookingService.activeStore` và `CustomerService.customerStore` qua `getDeclaredField(...).getGenericType()`. So sánh generic parameter khai báo với `getClass()` của hai `InMemoryStore`.
+**Exercise 3 — Generic metadata.** Use Reflection to inspect `BookingService.activeStore` and `CustomerService.customerStore` via `getDeclaredField(...).getGenericType()`. Compare the declared generic parameters with `getClass()` of the two `InMemoryStore` instances.
 
-**Bài 4 — Kiểm thử identity.** Sửa `CompositionRoot.build()` để vô tình dùng một `Store<Booking>` chung cho active và archive. Dùng test “booking chỉ có trong archive thì không được xuất hiện ở active” để chứng minh lỗi wiring, rồi trả lại hai instance riêng.
+**Exercise 4 — Identity test.** Modify `CompositionRoot.build()` to accidentally share one `Store<Booking>` for both active and archive. Use a test asserting "a booking recorded only in archive must not appear in active" to prove the wiring bug, then restore separate instances.
 
-**Bài 5 — Khi nào không cần generic?** Nếu repository chỉ phục vụ `Booking` và không có nhu cầu tái sử dụng generic contract, hãy đánh giá việc dùng `BookingRepository` có rõ nghĩa hơn `Store<Booking>` không. Đừng dùng generic chỉ vì nó làm code ngắn hơn.
+**Exercise 5 — When are generics unnecessary?** If a repository serves only `Booking` and needs no reusable generic contract, evaluate whether `BookingRepository` is clearer than `Store<Booking>`. Do not introduce generics just to shorten code.
 
-**Bài 6 — Chọn container binding.** Giả sử một container tìm thấy hai bean kiểu `Store<Booking>`. Hãy mô tả cấu hình qualifier hoặc binding cần khai báo và cách viết một test khởi động để chắc chắn `BookingService` nhận đúng instance. Không giả định container tự chọn theo tên biến nếu chưa kiểm chứng.
+**Exercise 6 — Choosing container bindings.** Suppose a container finds two beans of type `Store<Booking>`. Describe the qualifier or binding configuration needed and how to write a startup test ensuring `BookingService` receives the right instance. Do not assume the container matches by variable name unless verified.
 
-**Điểm cốt lõi:** generic giúp Java phân biệt `Store<Booking>` và `Store<Customer>` trong mã nguồn, nhưng **type erasure giới hạn những gì có thể phân biệt chỉ từ class runtime**. Khi hai phụ thuộc có cùng kiểu generic mà vai trò khác nhau, cần một **hợp đồng vai trò hoặc quy tắc chọn tường minh**. Composition root và DI container chỉ lắp ghép đúng khi chúng ta mô tả được cả **kiểu**, **vai trò**, **scope** và **instance được sử dụng**; đó là nền tảng để hệ thống DI dễ kiểm thử và mở rộng.
+**Core takeaway:** generics let Java distinguish `Store<Booking>` from `Store<Customer>` in source code, yet **type erasure limits what can be distinguished from runtime classes alone**. When two dependencies share the same generic type yet serve different roles, you need an **explicit role contract or selection rule**. A composition root and DI container wire accurately only when **type**, **role**, **scope**, and **instance identity** are all explicitly specified—the foundation for a testable, extensible DI design.

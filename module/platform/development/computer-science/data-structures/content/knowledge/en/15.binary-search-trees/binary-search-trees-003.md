@@ -1,41 +1,41 @@
-# Chèn nút mới và chính sách xử lý khóa trùng
+# Inserting a New Node and Duplicate-Key Policies
 
-## 1. Vì sao chèn trong cây tìm kiếm nhị phân cần một chính sách rõ ràng?
+## 1. Why Does Insertion in a Binary Search Tree Need a Clear Policy?
 
-Một **cây tìm kiếm nhị phân** (*Binary Search Tree — BST*) lưu các khóa theo quan hệ thứ tự. Nhờ bất biến giữa khóa ở nút cha và các cây con, thao tác tìm kiếm không cần quét mọi nút: tại mỗi bước, ta quyết định đi sang trái hoặc phải.
+A **Binary Search Tree (BST)** stores keys according to an ordering relation. Thanks to the invariant between a parent node's key and its subtrees, search does not need to scan every node: at each step, we decide whether to go left or right.
 
-Khi chèn một khóa mới, mục tiêu là **đặt khóa vào đúng vị trí lá** sao cho bất biến BST vẫn được giữ. Nhưng trước khi tạo nút, thuật toán phải trả lời một câu hỏi quan trọng: **nếu khóa đã có trong cây thì làm gì?**
+When inserting a new key, the goal is to **place the key at the right leaf position** so that the BST invariant is preserved. However, before creating a node, the algorithm must answer an important question: **what should happen if the key is already in the tree?**
 
-Tùy ngữ nghĩa dữ liệu, khóa trùng có thể:
+Depending on data semantics, a duplicate key can:
 
-- Bị từ chối hoặc bỏ qua, nếu BST đang biểu diễn một **tập hợp** (*set*).
-- Làm tăng bộ đếm tại nút hiện có, nếu BST biểu diễn **đa tập** (*multiset*).
-- Cập nhật giá trị, nếu BST biểu diễn **ánh xạ** (*map/dictionary*).
-- Được lưu trong một danh sách giá trị tại nút khóa, nếu một khóa có nhiều bản ghi.
-- Được phân biệt bằng khóa phụ duy nhất, nếu từng bản ghi trùng khóa chính vẫn cần một vị trí riêng.
+- Be rejected or ignored, if the BST represents a **set**.
+- Increment a counter at the existing node, if the BST represents a **multiset**.
+- Update a value, if the BST represents a **map/dictionary**.
+- Be stored in a list of values at the key node, if one key has multiple records.
+- Be distinguished by a unique secondary key, if individual records sharing a primary key still need their own positions.
 
-Không có một chính sách “đúng cho mọi BST”. Chính sách phải phù hợp với **bất biến thứ tự, phép tìm kiếm, xóa, duyệt và các phép cân bằng cây**.
+There is no single "one-size-fits-all" policy for every BST. The policy must align with **the ordering invariant, search, deletion, traversal, and tree-balancing operations**.
 
-Trong chương **Cây tìm kiếm nhị phân** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này tập trung vào thao tác chèn và cách xử lý khóa trùng. Kiến thức liên hệ trực tiếp với cây cơ bản, duyệt cây, độ sâu, chiều cao, stack đệ quy và độ phức tạp thời gian–bộ nhớ để chọn cấu trúc phù hợp bên cạnh mảng, danh sách liên kết, stack, queue, bảng băm, heap và đồ thị.
+In the **Binary Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson focuses on the insertion operation and how to handle duplicate keys. The material connects directly with basic trees, tree traversal, depth, height, the recursion stack, and time–space complexity for choosing an appropriate structure alongside arrays, linked lists, stacks, queues, hash tables, heaps, and graphs.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you can:**
 
-1. Phát biểu bất biến BST bằng quan hệ thứ tự nghiêm ngặt.
-2. Theo dõi đường tìm vị trí chèn và giải thích vì sao nút mới được thêm ở lá.
-3. Cài đặt chèn đệ quy và lặp, phân tích chi phí theo chiều cao cây.
-4. So sánh các chính sách khóa trùng và chọn chính sách theo set, multiset hoặc map.
-5. Nhận biết vì sao quy tắc “đẩy khóa bằng nhau về một phía” cần được xem xét cẩn thận khi xoay cây cân bằng.
-6. Kiểm thử bất biến thứ tự, số lượng khóa và hành vi cập nhật.
+1. State the BST invariant using a strict ordering relation.
+2. Trace the path to find an insertion position and explain why new nodes are added at leaves.
+3. Implement recursive and iterative insertion and analyze cost in terms of tree height.
+4. Compare duplicate-key policies and choose one for a set, multiset, or map.
+5. Recognize why the "push equal keys to one side" rule must be examined carefully under balancing rotations.
+6. Test the ordering invariant, key counts, and update behavior.
 
-## 2. Bất biến của cây tìm kiếm nhị phân
+## 2. Invariant of a Binary Search Tree
 
-Với mỗi nút `u` có khóa `u.key`, BST phải bảo đảm:
+For every node `u` with key `u.key`, a BST must guarantee:
 
-- Mọi khóa trong cây con trái của `u` **nhỏ hơn** `u.key`.
-- Mọi khóa trong cây con phải của `u` **lớn hơn** `u.key`.
-- Quy tắc này áp dụng cho **toàn bộ cây con**, không chỉ hai nút con trực tiếp.
+- Every key in the left subtree of `u` is **smaller than** `u.key`.
+- Every key in the right subtree of `u` is **greater than** `u.key`.
+- This rule applies to the **entire subtree**, not only the two direct children.
 
-Viết theo khoảng giá trị:
+Written in terms of value intervals:
 
 \[
 \forall x\in left(u),\quad x.key<u.key
@@ -44,9 +44,9 @@ Viết theo khoảng giá trị:
 \forall y\in right(u),\quad y.key>u.key.
 \]
 
-Đây là BST **không lưu khóa trùng dưới dạng nút riêng**. Nếu cần khóa trùng, ta phải định nghĩa rõ phần mở rộng của bất biến.
+This is a BST that **does not store duplicate keys as separate nodes**. If duplicates are needed, we must clearly define the extension of the invariant.
 
-### 2.1. Ví dụ một BST hợp lệ
+### 2.1. Example of a Valid BST
 
 ```text
                  8
@@ -58,32 +58,32 @@ Viết theo khoảng giá trị:
               4   7   13
 ```
 
-Tại nút `8`, mọi khóa ở cây trái nhỏ hơn 8 và mọi khóa ở cây phải lớn hơn 8. Tại nút `3`, các khóa `1, 4, 6, 7` thuộc cây con trái của `8` nhưng vẫn phải thỏa quy tắc cục bộ của nút `3`: `1` nằm trái, `4, 6, 7` nằm phải.
+At node `8`, all keys in the left tree are smaller than 8 and all keys in the right tree are greater than 8. At node `3`, keys `1, 4, 6, 7` belong to the left subtree of `8` yet must still satisfy the local rule at node `3`: `1` is on the left, while `4, 6, 7` are on the right.
 
-**Lỗi thường gặp:** chỉ kiểm tra `left.key < node.key < right.key` ở từng nút mà quên ràng buộc từ tổ tiên. Một nút có thể nhỏ hơn cha trực tiếp nhưng vẫn vi phạm giới hạn do một tổ tiên đặt ra.
+**Common mistake:** checking only `left.key < node.key < right.key` at each node while forgetting constraints from ancestors. A node can be smaller than its direct parent and still violate a bound imposed by an ancestor.
 
-### 2.2. Khóa cần có quan hệ thứ tự nhất quán
+### 2.2. Keys Need a Consistent Ordering Relation
 
-Thuật toán BST dựa trên khả năng so sánh khóa. Với khóa tổng quát, cần một quan hệ thứ tự:
+BST algorithms rely on the ability to compare keys. For general keys, an ordering relation is needed:
 
-- Có thể xác định khóa nào nhỏ hơn khóa nào.
-- Có tính bắc cầu.
-- So sánh nhất quán qua mọi lần chèn và tìm.
-- Nếu hai khóa được coi là tương đương theo comparator, thuật toán phải áp dụng chính sách khóa trùng đã chọn.
+- It must determine which key is smaller than another.
+- It must be transitive.
+- Comparisons must be consistent across all insertions and lookups.
+- If two keys are considered equivalent by the comparator, the algorithm must apply the chosen duplicate-key policy.
 
-Trong ví dụ Python, ta dùng `key < node.key` và `key > node.key`; nếu cả hai đều sai, coi hai khóa là tương đương theo thứ tự đang dùng. Điều này giả định đầu vào có **thứ tự toàn phần phù hợp**. Ví dụ số thực `NaN` có quan hệ so sánh đặc biệt: cả `<`, `>` và `==` với chính nó đều sai, nên không nên đưa `NaN` vào BST số học nếu chưa định nghĩa quy tắc riêng.
+In the Python examples, we use `key < node.key` and `key > node.key`; if both are false, the two keys are treated as equivalent under the current ordering. This assumes the input has an appropriate **total order**. For example, floating-point `NaN` has special comparison behavior: `<`, `>`, and `==` with itself are all false, so `NaN` should not be placed into an arithmetic BST without defining a custom rule.
 
-## 3. Ý tưởng chèn: đi theo bất biến tới vị trí rỗng
+## 3. Insertion Idea: Follow the Invariant to an Empty Slot
 
-Giả sử cây hiện tại có gốc `8`, ta muốn chèn khóa `5`:
+Suppose the current tree has root `8`, and we want to insert key `5`:
 
-1. So sánh `5` với `8`: nhỏ hơn, đi trái.
-2. Tới nút `3`: `5` lớn hơn, đi phải.
-3. Tới nút `6`: `5` nhỏ hơn, đi trái tới nút `4`.
-4. Tại nút `4`, `5` lớn hơn và con phải đang rỗng; tạo nút `5` tại đó.
+1. Compare `5` with `8`: smaller, go left.
+2. Arrive at node `3`: `5` is greater, go right.
+3. Arrive at node `6`: `5` is smaller, go left to node `4`.
+4. At node `4`, `5` is greater and the right child is empty; create node `5` there.
 
 ```text
-Trước:
+Before:
 
                  8
                /   \
@@ -93,9 +93,9 @@ Trước:
                / \     /
               4   7   13
 
-Đường tìm vị trí: 8 → 3 → 6 → 4 → right (rỗng)
+Path to position: 8 → 3 → 6 → 4 → right (empty)
 
-Sau khi chèn 5:
+After inserting 5:
 
                  8
                /   \
@@ -108,45 +108,45 @@ Sau khi chèn 5:
                 5
 ```
 
-Nút mới luôn được đặt tại một liên kết con đang rỗng. Do đường tìm kiếm đã chọn trái/phải theo mọi tổ tiên, vị trí rỗng đó nằm trong khoảng hợp lệ của khóa mới.
+A new node is always placed at an empty child link. Because the search path chose left/right according to all ancestors, that empty slot lies within the valid interval for the new key.
 
-### 3.1. Vì sao chèn ở lá bảo toàn BST?
+### 3.1. Why Does Inserting at a Leaf Preserve the BST?
 
-Giả sử ta đi từ gốc xuống theo các phép so sánh:
+Suppose we descend from the root according to the comparisons:
 
-- Mỗi lần đi trái tại nút có khóa `p`, khóa mới `k` thỏa `k < p`.
-- Mỗi lần đi phải tại nút có khóa `q`, khóa mới `k` thỏa `k > q`.
+- Each time we go left at a node with key `p`, the new key `k` satisfies `k < p`.
+- Each time we go right at a node with key `q`, the new key `k` satisfies `k > q`.
 
-Vì vậy, khi tới vị trí rỗng, `k` đã thỏa mọi giới hạn do các tổ tiên trên đường đi đặt ra. Gắn nút mới vào liên kết trái hoặc phải cuối cùng giữ bất biến toàn cục.
+Therefore, upon reaching an empty slot, `k` already satisfies every bound imposed by ancestors along the path. Attaching the new node to the final left or right link preserves the global invariant.
 
-### 3.2. Không chèn bằng cách nối vào vị trí bất kỳ
+### 3.2. Do Not Insert by Attaching at an Arbitrary Position
 
-Nếu thêm một nút mới làm con trái của một nút bất kỳ mà không xét tất cả tổ tiên, BST có thể bị hỏng. **Chèn phải đi qua đúng quy trình so sánh từ gốc**, hoặc dùng một vị trí được chứng minh tương đương bởi cấu trúc hiện tại.
+Adding a new node as the left child of an arbitrary node without considering all ancestors can corrupt the BST. **Insertion must follow the proper comparison process from the root**, or use a position proven equivalent by the current structure.
 
-## 4. Chèn đệ quy
+## 4. Recursive Insertion
 
-Đệ quy mô tả trực tiếp định nghĩa BST:
+Recursion expresses the BST definition directly:
 
 ```text
 INSERT(node, key):
-    nếu node là rỗng:
-        trả về nút mới chứa key
+    if node is empty:
+        return a new node containing key
 
-    nếu key < node.key:
+    if key < node.key:
         node.left = INSERT(node.left, key)
-    ngược lại nếu key > node.key:
+    else if key > node.key:
         node.right = INSERT(node.right, key)
-    ngược lại:
-        xử lý khóa trùng theo chính sách đã chọn
+    else:
+        handle duplicate key according to the chosen policy
 
-    trả về node
+    return node
 ```
 
-**Trường hợp cơ sở** là liên kết rỗng. Khi đó vị trí đã được xác định và có thể tạo nút. Mỗi lời gọi không rỗng đi xuống đúng một cây con, nên độ sâu lời gọi tỷ lệ với đường tìm kiếm.
+The **base case** is an empty link. At that point the position has been determined and the node can be created. Each non-empty call descends into exactly one subtree, so call depth is proportional to the search path.
 
-### 4.1. Cài đặt BST tập hợp: bỏ qua khóa trùng
+### 4.1. Implementing a Set BST: Ignore Duplicates
 
-Với ngữ nghĩa **set**, mỗi khóa chỉ xuất hiện một lần. Nếu khóa đã tồn tại, `insert` không thay đổi cây:
+With **set** semantics, each key appears only once. If the key already exists, `insert` leaves the tree unchanged:
 
 ```python
 class Node:
@@ -168,7 +168,7 @@ def insert_set(node, key):
         node.right, inserted = insert_set(node.right, key)
         return node, inserted
 
-    # Khóa tương đương đã có: giữ nguyên cây.
+    # Equivalent key already exists: keep tree unchanged.
     return node, False
 
 
@@ -180,49 +180,49 @@ root, inserted_again = insert_set(root, 6)
 print(inserted_again)  # False
 ```
 
-Hàm trả `(root, inserted)` để người gọi biết khóa có được thêm mới hay không. Nếu khóa trùng, `inserted=False`, không tạo nút và không tăng số lượng phần tử phân biệt.
+The function returns `(root, inserted)` so the caller knows whether a new key was added. If the key is a duplicate, `inserted=False`, no node is created, and the number of distinct elements does not increase.
 
-### 4.2. Cập nhật gốc sau lời gọi
+### 4.2. Reassigning the Root After the Call
 
-Một lời gọi đệ quy có thể tạo gốc mới nếu cây đang rỗng. Vì vậy cần gán lại:
+A recursive call can create a new root if the tree was empty. Therefore, it must be reassigned:
 
 ```python
 root, inserted = insert_set(root, 12)
 ```
 
-Nếu bỏ phép gán `root = ...` ở trường hợp cây ban đầu rỗng, nút mới không được giữ làm gốc. Với cây không rỗng, các lời gọi thường trả lại nút gốc cũ của cây con sau khi cập nhật liên kết.
+If you omit the `root = ...` assignment when the tree is initially empty, the new node is not retained as the root. For a non-empty tree, calls typically return the existing subtree root after updating links.
 
-## 5. Chèn lặp bằng vòng lặp
+## 5. Iterative Insertion with a Loop
 
-Có thể thực hiện cùng đường tìm kiếm bằng vòng lặp, không dùng call stack:
+The same search path can be executed iteratively, without using the call stack:
 
 ```text
 INSERT_ITERATIVE(root, key):
-    nếu root rỗng:
-        root = nút mới(key)
-        trả root, true
+    if root is empty:
+        root = new node(key)
+        return root, true
 
     current = root
 
-    lặp:
-        nếu key < current.key:
-            nếu current.left rỗng:
-                current.left = nút mới(key)
-                trả root, true
+    loop:
+        if key < current.key:
+            if current.left is empty:
+                current.left = new node(key)
+                return root, true
             current = current.left
 
-        ngược lại nếu key > current.key:
-            nếu current.right rỗng:
-                current.right = nút mới(key)
-                trả root, true
+        else if key > current.key:
+            if current.right is empty:
+                current.right = new node(key)
+                return root, true
             current = current.right
 
-        ngược lại:
-            xử lý khóa trùng
-            trả root, false
+        else:
+            handle duplicate key
+            return root, false
 ```
 
-### 5.1. Cài đặt Python
+### 5.1. Python Implementation
 
 ```python
 def insert_set_iterative(root, key):
@@ -247,41 +247,41 @@ def insert_set_iterative(root, key):
             return root, False
 ```
 
-Phiên bản lặp không tạo frame đệ quy theo chiều cao. Nó dùng một số biến như `current`, và có thể thêm `parent` nếu cần thao tác với nút cha. Vì vậy bộ nhớ phụ cho đường tìm kiếm là `O(1)`, chưa tính nút mới được cấp phát.
+The iterative version creates no recursion frames proportional to height. It uses a few variables such as `current`, and optionally `parent` if the parent node needs to be manipulated. Thus, auxiliary space for the search path is `O(1)`, excluding the newly allocated node.
 
-### 5.2. Khi nào cần lưu nút cha?
+### 5.2. When Do You Need to Track the Parent Node?
 
-Nếu nút không có con trỏ `parent`, khi chèn có thể lưu:
+If nodes do not store a `parent` pointer, during insertion you can track:
 
-- `parent`: nút ngay trước `current`.
-- `side`: vị trí con trái hay con phải cần gắn.
+- `parent`: the node immediately preceding `current`.
+- `side`: whether to attach as the left or right child.
 
-Trong ví dụ trên, ta gắn nút mới trực tiếp khi thấy liên kết con rỗng, nên không cần lưu cha riêng. Nhưng khi triển khai phép xoay cây, cập nhật cha hoặc xóa nút, con trỏ cha hay một ngăn xếp đường đi có thể hữu ích.
+In the example above, we attach the new node directly as soon as an empty child link is seen, so a separate `parent` variable is unnecessary. However, when implementing tree rotations, updating parent pointers, or deleting nodes, a parent pointer or a path stack can be useful.
 
-## 6. Chính sách khóa trùng: chọn theo ngữ nghĩa dữ liệu
+## 6. Duplicate-Key Policies: Choose by Data Semantics
 
-Trước khi chọn cách lưu, hãy xác định **“trùng” có nghĩa là gì**. Với BST, hai khóa được coi là trùng nếu comparator xem chúng tương đương, hoặc theo quy tắc equality mà cấu trúc quy định.
+Before choosing a storage approach, define **what "duplicate" means**. In a BST, two keys are considered duplicates if the comparator treats them as equivalent, or according to the equality rule specified by the structure.
 
-| Ngữ nghĩa | Khi gặp khóa đã tồn tại | Số nút cho một khóa tương đương |
+| Semantics | When an existing key is encountered | Nodes per equivalent key |
 | --- | --- | ---: |
-| Set | Bỏ qua hoặc báo lỗi | 1 |
-| Multiset | Tăng bộ đếm | 1 |
-| Map | Cập nhật giá trị | 1 |
-| Một khóa, nhiều bản ghi | Thêm bản ghi vào bucket/list tại nút | 1 |
-| Mỗi bản ghi là một mục riêng | Dùng khóa phụ để tạo thứ tự toàn phần | Có thể nhiều |
+| Set | Ignore or raise error | 1 |
+| Multiset | Increment counter | 1 |
+| Map | Update value | 1 |
+| One key, multiple records | Append record to a bucket/list at the node | 1 |
+| Each record is a distinct entry | Use a secondary key to form a total order | Potentially many |
 
-Chính sách phải được áp dụng thống nhất trong **insert, search, delete, traversal, size, rank/select và các phép cân bằng** nếu có.
+The policy must be applied consistently across **insert, search, delete, traversal, size, rank/select, and balancing operations** if any.
 
-## 7. Chính sách A: từ chối hoặc bỏ qua khóa trùng
+## 7. Policy A: Reject or Ignore Duplicate Keys
 
-Đây là lựa chọn tự nhiên khi BST biểu diễn một **set**:
+This is the natural choice when a BST represents a **set**:
 
-- **Bỏ qua:** nếu khóa đã có, giữ cây nguyên trạng và báo `False`.
-- **Từ chối:** ném ngoại lệ hoặc trả mã lỗi để người gọi biết thao tác không hợp lệ.
+- **Ignore:** if the key already exists, leave the tree intact and return `False`.
+- **Reject:** throw an exception or return an error code so the caller knows the operation is invalid.
 
-Hai cách đều giữ bất biến “mỗi khóa tương đương xuất hiện tối đa một lần”. Khác nhau ở hợp đồng API.
+Both approaches preserve the invariant "each equivalent key appears at most once." They differ in the API contract.
 
-Ví dụ:
+Example:
 
 ```python
 root = None
@@ -295,45 +295,45 @@ for key in (8, 3, 10, 3):
 # 3 False
 ```
 
-**Không tăng `size` khi bỏ qua khóa trùng.** Nếu `size` đếm số nút, nó phải luôn bằng số khóa phân biệt được lưu.
+**Do not increment `size` when ignoring a duplicate key.** If `size` counts nodes, it must always equal the number of distinct keys stored.
 
-### 7.1. Khi nào bỏ qua, khi nào báo lỗi?
+### 7.1. When to Ignore vs. When to Error?
 
-- Dữ liệu đến từ nguồn có thể gửi lại cùng một sự kiện (retry), bỏ qua trùng có thể làm thao tác **idempotent**.
-- Nếu trùng cho thấy vi phạm khóa duy nhất của nghiệp vụ, báo lỗi giúp phát hiện vấn đề sớm.
-- Nếu ứng dụng cần phân biệt “đã tồn tại” và “được thêm”, trả boolean hoặc enum rõ ràng.
+- When data arrives from sources that may resend the same event (retries), ignoring duplicates makes the operation **idempotent**.
+- If a duplicate indicates a business uniqueness violation, raising an error helps surface the problem early.
+- If the application needs to distinguish "already existed" from "was added," return a clear boolean or enum.
 
-## 8. Chính sách B: lưu số lần xuất hiện (multiset)
+## 8. Policy B: Store Occurrence Counts (Multiset)
 
-Một **multiset** cho phép một giá trị xuất hiện nhiều lần nhưng không cần tạo một nút riêng cho mỗi lần. Mỗi nút lưu:
+A **multiset** allows a value to appear multiple times without creating a separate node for each occurrence. Each node stores:
 
-- `key`: giá trị.
-- `count`: số lần xuất hiện của khóa đó.
-- `left`, `right`: các cây con chứa khóa nhỏ hơn/lớn hơn.
+- `key`: the value.
+- `count`: the number of occurrences of that key.
+- `left`, `right`: subtrees containing smaller/larger keys.
 
-Bất biến thứ tự vẫn nghiêm ngặt giữa các **khóa phân biệt**; `count` luôn là số nguyên dương.
+The ordering invariant remains strict among **distinct keys**; `count` is always a positive integer.
 
-### 8.1. Chèn vào multiset
+### 8.1. Inserting into a Multiset
 
 ```text
 INSERT_MULTISET(node, key):
-    nếu node rỗng:
-        trả về Node(key, count=1), true
+    if node is empty:
+        return Node(key, count=1), true
 
-    nếu key < node.key:
-        chèn vào cây trái
-    nếu key > node.key:
-        chèn vào cây phải
-    nếu tương đương:
+    if key < node.key:
+        insert into left tree
+    if key > node.key:
+        insert into right tree
+    if equivalent:
         node.count = node.count + 1
-        trả node, false
+        return node, false
 
-    trả node và thông tin có tạo khóa phân biệt mới hay không
+    return node and whether a new distinct key was created
 ```
 
-Khi gặp khóa trùng, **không đi trái hoặc phải để tạo một nút khác**. Ta tăng `count` ngay tại nút đang có.
+When encountering a duplicate key, **do not go left or right to create another node**. Increment `count` directly at the existing node.
 
-### 8.2. Cài đặt Python
+### 8.2. Python Implementation
 
 ```python
 class MultiNode:
@@ -370,18 +370,18 @@ for key in (5, 2, 8, 5, 5, 7):
     if created:
         distinct_size += 1
 
-print(total_size)     # 6 lần xuất hiện
-print(distinct_size)  # 4 khóa phân biệt
+print(total_size)     # 6 occurrences
+print(distinct_size)  # 4 distinct keys
 ```
 
-### 8.3. Hai cách đếm kích thước
+### 8.3. Two Ways to Count Size
 
-Với multiset cần phân biệt:
+For a multiset, distinguish:
 
-- `total_size`: tổng số lần xuất hiện, bằng tổng `count` trên mọi nút.
-- `distinct_size`: số khóa phân biệt, bằng số nút.
+- `total_size`: total number of occurrences, equal to the sum of `count` over all nodes.
+- `distinct_size`: number of distinct keys, equal to the number of nodes.
 
-Ví dụ các giá trị `5, 2, 8, 5, 5, 7`:
+Example with values `5, 2, 8, 5, 5, 7`:
 
 ```text
         5 (count=3)
@@ -391,50 +391,50 @@ Ví dụ các giá trị `5, 2, 8, 5, 5, 7`:
         7 (1)
 
 total_size    = 3 + 1 + 1 + 1 = 6
-distinct_size = 4 nút
+distinct_size = 4 nodes
 ```
 
-Nếu API chỉ có một hàm `len`, phải quyết định nó trả số **lần xuất hiện** hay số **khóa phân biệt**. Không để tên `size` mơ hồ trong code.
+If an API has only a single `len` function, decide whether it returns **occurrences** or **distinct keys**. Do not leave a `size` name ambiguous in code.
 
-### 8.4. Xóa trong multiset cần tôn trọng count
+### 8.4. Deletion in a Multiset Must Respect `count`
 
-Dù bài tập trung vào chèn, chính sách trùng phải dự đoán được thao tác xóa:
+Even though this lesson focuses on insertion, the duplicate policy must anticipate deletion:
 
-- Nếu `count > 1`, xóa một lần xuất hiện chỉ giảm `count` đi 1; nút vẫn còn.
-- Nếu `count == 1`, xóa nút theo thuật toán BST thông thường và giảm số khóa phân biệt.
-- Nếu muốn xóa **tất cả** lần xuất hiện, cần một thao tác riêng, giảm `total_size` theo `count` và xóa nút.
+- If `count > 1`, deleting one occurrence only decrements `count` by 1; the node stays.
+- If `count == 1`, delete the node using standard BST deletion and decrement the distinct key count.
+- To delete **all** occurrences, provide a separate operation that subtracts `count` from `total_size` and deletes the node.
 
-Nhờ lưu count tại một nút, các lần lặp không làm tăng chiều cao cây. Chiều cao phụ thuộc số khóa phân biệt và thứ tự chèn các khóa phân biệt, không phụ thuộc trực tiếp số lần xuất hiện.
+By storing `count` in a single node, repetitions do not increase tree height. Height depends on the number of distinct keys and their insertion order, not directly on the total occurrence count.
 
-## 9. Chính sách C: cập nhật giá trị trong map
+## 9. Policy C: Update Value in a Map
 
-BST có thể lưu cặp `key → value`. Khóa quyết định đường đi; giá trị được lấy hoặc cập nhật khi tìm thấy khóa.
+A BST can store `key → value` pairs. The key determines the path; the value is retrieved or updated when the key is found.
 
-Khi chèn cặp `(key, value)`:
+When inserting `(key, value)`:
 
-- Nếu khóa chưa tồn tại: tạo nút mới.
-- Nếu khóa đã tồn tại: cập nhật `value` theo chính sách, thường là **giá trị mới thay thế giá trị cũ**.
-- Không tạo hai nút cùng khóa và không tăng số khóa phân biệt khi cập nhật.
+- If the key does not exist: create a new node.
+- If the key already exists: update `value` according to policy, usually **the new value replaces the old value**.
+- Do not create two nodes with the same key and do not increase the distinct key count on update.
 
-Ví dụ:
+Example:
 
 ```text
 put("user-7", "active")
 put("user-3", "pending")
 put("user-7", "suspended")
 
-Kết quả:
+Result:
 user-3 → pending
 user-7 → suspended
 
-Số khóa phân biệt = 2, không phải 3.
+Number of distinct keys = 2, not 3.
 ```
 
-Đây là ngữ nghĩa quen thuộc của map/dictionary. Nếu muốn giữ lịch sử các giá trị cũ, nên lưu một danh sách phiên bản hoặc sự kiện tại nút, hoặc dùng một cấu trúc dữ liệu khác cho lịch sử.
+This is the familiar map/dictionary semantics. If you want to retain a history of old values, store a list of versions or events at the node, or use a different data structure for history.
 
-## 10. Chính sách D: gom các bản ghi cùng khóa vào một bucket
+## 10. Policy D: Group Same-Key Records into a Bucket
 
-Trong một số ứng dụng, khóa chính không duy nhất nhưng ta muốn truy vấn tất cả bản ghi theo khóa đó. Có thể dùng một nút cho mỗi khóa phân biệt và lưu danh sách bản ghi:
+In some applications, the primary key is not unique, yet we want to query all records by that key. We can use one node per distinct key and store a list of records:
 
 ```text
                  "team-A"
@@ -445,34 +445,34 @@ Trong một số ứng dụng, khóa chính không duy nhất nhưng ta muốn t
              |
           record 3
 
-Nút BST chỉ định vị "team-A";
-bucket chứa các bản ghi cùng khóa.
+The BST node locates "team-A";
+the bucket holds records sharing the key.
 ```
 
-Ví dụ:
+Examples:
 
-- Khóa là mã phòng ban; bucket là danh sách nhân viên thuộc phòng ban đó.
-- Khóa là ngày; bucket là các sự kiện xảy ra trong ngày.
-- Khóa là tên nhóm; bucket là nhiều bản ghi cùng nhóm.
+- Key is a department ID; the bucket is the list of employees in that department.
+- Key is a date; the bucket is the events occurring on that day.
+- Key is a group name; the bucket is multiple records in that group.
 
-Tìm kiếm khóa vẫn theo chiều cao cây `O(h)`. Lấy **tất cả bản ghi** còn cần duyệt bucket, tốn `O(k)` với `k` là số bản ghi trong bucket. Thêm một bản ghi có thể `O(1)` nếu thêm đầu danh sách, hoặc chi phí khác nếu cần giữ thứ tự.
+Looking up the key still follows tree height `O(h)`. Retrieving **all records** additionally requires iterating the bucket, taking `O(k)` where `k` is the number of records in the bucket. Appending a record can be `O(1)` if added to the head/end of a list, or have another cost if ordering within the bucket must be maintained.
 
-## 11. Chính sách E: lưu các nút trùng ở một phía
+## 11. Policy E: Store Duplicate Nodes on One Side
 
-Một số bài học nhập môn quy định:
+Some introductory tutorials specify:
 
-- Nếu `key < node.key`, đi trái.
-- Nếu `key >= node.key`, đi phải.
+- If `key < node.key`, go left.
+- If `key >= node.key`, go right.
 
-Hoặc quy tắc ngược lại: khóa bằng nhau luôn đi trái. Cách này giữ được một quy tắc chèn nhất quán trong **BST không xoay** nếu bất biến được phát biểu tương ứng:
+Or the opposite rule: equal keys always go left. This maintains a consistent insertion rule in a **non-rotating BST** if the invariant is stated accordingly:
 
-- Chính sách trùng phải: mọi khóa ở trái nhỏ hơn khóa nút; mọi khóa ở phải lớn hơn hoặc bằng khóa nút.
-- Chính sách trùng trái: mọi khóa ở trái nhỏ hơn hoặc bằng khóa nút; mọi khóa ở phải lớn hơn khóa nút.
+- Right-duplicates policy: all keys on the left are smaller than the node's key; all keys on the right are greater than or equal to the node's key.
+- Left-duplicates policy: all keys on the left are smaller than or equal to the node's key; all keys on the right are greater than the node's key.
 
-### 11.1. Ví dụ trùng luôn đi phải
+### 11.1. Example: Equal Keys Always Go Right
 
 ```text
-Chèn lần lượt 5, 3, 5, 7:
+Insert 5, 3, 5, 7 sequentially:
 
         5
        / \
@@ -481,118 +481,118 @@ Chèn lần lượt 5, 3, 5, 7:
             7
 ```
 
-Các nút `5` thứ hai được đặt ở cây con phải. Tìm khóa `5` có thể dừng ở nút đầu tiên; nếu cần tìm **tất cả** khóa `5`, phải tiếp tục xét vùng có thể chứa khóa tương đương.
+The second `5` is placed in the right subtree. Searching for `5` may stop at the first node; if you need to find **all** `5`s, you must continue examining regions that may hold equivalent keys.
 
-### 11.2. Hạn chế khi cây có phép xoay
+### 11.2. Limitation When the Tree Uses Rotations
 
-Quy tắc “khóa bằng nhau luôn nằm bên phải” **không tự động được bảo toàn qua phép xoay cây**.
+The rule "equal keys are always on the right" is **not automatically preserved across tree rotations**.
 
-Ví dụ:
+Example:
 
 ```text
-Trước phép xoay trái:
+Before left rotation:
 
     5
      \
       5
 
-Sau khi xoay trái:
+After left rotation:
 
       5
      /
     5
 ```
 
-Khóa bằng nhau đã chuyển sang **bên trái** nút mới. Vì vậy, bất biến nghiêm ngặt “trùng chỉ được nằm bên phải” bị phá vỡ, dù thứ tự inorder không giảm.
+The equal key has moved to the **left** of the new node. Therefore, the strict invariant "duplicates may only lie on the right" is broken, even though the inorder sequence remains non-decreasing.
 
-Nếu dùng AVL, Red–Black Tree hoặc BST tự cân bằng khác, các lựa chọn bền vững hơn là:
+When using AVL, Red–Black Trees, or other self-balancing BSTs, more robust choices are:
 
-1. **Gộp count** cho khóa trùng tại một nút.
-2. **Gom bucket** các bản ghi có cùng khóa.
-3. Dùng **khóa tổng hợp** có thành phần phụ duy nhất để mỗi nút có thứ tự nghiêm ngặt.
+1. **Aggregate `count`** for duplicate keys in a single node.
+2. **Group into a bucket** of records with the same key.
+3. Use a **composite key** with a unique secondary component so every node has a strict order.
 
-Nếu vẫn lưu các nút bằng nhau riêng lẻ và cho phép xoay, phải chọn bất biến tương thích với xoay (ví dụ cho phép bằng nhau ở cả hai phía và bảo đảm inorder không giảm), đồng thời thiết kế `search`, `delete`, `rank` và `select` theo bất biến đó. Không dùng quy tắc trùng một phía rồi giả định nó sẽ luôn đúng sau cân bằng.
+If you still store equal keys as separate nodes and allow rotations, you must choose an invariant compatible with rotations (such as allowing equality on both sides while ensuring non-decreasing inorder), and design `search`, `delete`, `rank`, and `select` around that invariant. Never adopt a one-sided duplicate rule and assume it stays true after rebalancing.
 
-## 12. Khóa tổng hợp để giữ từng bản ghi riêng biệt
+## 12. Composite Keys to Keep Every Record Distinct
 
-Khi mỗi bản ghi cần một nút riêng, ta có thể tạo khóa sắp xếp:
+When each record needs its own node, you can construct a sort key:
 
 \[
 composite(record)=(record.primary\_key,\ record.unique\_id).
 \]
 
-So sánh từ điển theo cặp:
+Compare lexicographically as a pair:
 
-1. So sánh khóa chính.
-2. Nếu khóa chính tương đương, so sánh ID duy nhất.
+1. Compare the primary key.
+2. If primary keys are equivalent, compare the unique ID.
 
-Ví dụ:
+Example:
 
 ```text
 (5, 101) < (5, 205) < (5, 310) < (8, 120)
 ```
 
-BST lúc này lưu các **khóa tổng hợp khác nhau**, nên bất biến nghiêm ngặt vẫn được giữ:
+The BST now stores **distinct composite keys**, so the strict invariant holds:
 
-- Trái nhỏ hơn cặp khóa hiện tại.
-- Phải lớn hơn cặp khóa hiện tại.
+- Left is smaller than the current key pair.
+- Right is greater than the current key pair.
 
-Để tìm tất cả bản ghi có khóa chính bằng `5`, có thể tìm khoảng:
+To find all records with primary key `5`, you can query the range:
 
 ```text
 (5, -∞) ... (5, +∞)
 ```
 
-hoặc dùng hai phép tìm cận (`lower_bound`/`upper_bound`) nếu BST hỗ trợ truy vấn theo khoảng. Cách này phù hợp với cây cân bằng cần giữ mỗi bản ghi riêng, nhưng cần ID duy nhất và chi phí truy vấn theo khóa chính có thể phải duyệt một khoảng `k` bản ghi.
+or use two bound searches (`lower_bound`/`upper_bound`) if the BST supports range queries. This suits balanced trees that need to keep every record separate, though it requires a unique ID and querying by primary key may need to traverse a range of `k` records.
 
-**Không nên dùng vị trí chèn hoặc địa chỉ bộ nhớ làm tie-breaker nếu chúng không ổn định qua vòng đời dữ liệu.** Một ID duy nhất, bất biến và có thứ tự rõ ràng dễ kiểm soát hơn.
+**Do not use insertion order or memory addresses as tie-breakers if they are unstable across the data lifecycle.** A unique, immutable, clearly ordered ID is much easier to control.
 
-## 13. So sánh chính sách khóa trùng
+## 13. Comparing Duplicate-Key Policies
 
-| Chính sách | Nút cho mỗi khóa tương đương | `size` nên đếm | Tìm tất cả lần xuất hiện | Phù hợp |
+| Policy | Nodes per equivalent key | `size` should count | Finding all occurrences | Best suited for |
 | --- | ---: | --- | --- | --- |
-| Từ chối/bỏ qua | 1 | Khóa phân biệt | Không áp dụng | Set, khóa duy nhất |
-| Count | 1 | Cần phân biệt tổng count và số nút | Đọc `count` | Multiset |
-| Cập nhật value | 1 | Khóa phân biệt | Chỉ có giá trị hiện tại | Map |
-| Bucket/list | 1 | Khóa hoặc bản ghi, tùy API | Duyệt bucket | Một khóa nhiều bản ghi |
-| Khóa tổng hợp | Nhiều | Số bản ghi | Truy vấn khoảng theo khóa chính | Cần giữ từng bản ghi và cân bằng cây |
-| Nút trùng một phía | Nhiều | Số nút | Có thể cần duyệt nhiều nhánh | BST đơn giản không xoay, nếu quy tắc được ghi rõ |
+| Reject/ignore | 1 | Distinct keys | Not applicable | Sets, unique keys |
+| Count | 1 | Distinguish total count vs. node count | Read `count` | Multisets |
+| Update value | 1 | Distinct keys | Only current value exists | Maps |
+| Bucket/list | 1 | Keys or records, per API | Iterate bucket | One key, many records |
+| Composite key | Many | Number of records | Range query by primary key | Keeping individual records with tree balancing |
+| One-sided duplicate nodes | Many | Number of nodes | May need to visit multiple branches | Simple non-rotating BSTs, if rule is documented |
 
-**Lựa chọn mặc định thường hợp lý:**
+**Reasonable defaults:**
 
-- Set: từ chối hoặc bỏ qua.
-- Multiset: dùng count.
-- Map: cập nhật value.
-- Cây cân bằng lưu nhiều bản ghi trùng khóa chính: bucket hoặc khóa tổng hợp.
+- Set: reject or ignore.
+- Multiset: use `count`.
+- Map: update value.
+- Balanced tree storing multiple records with the same primary key: bucket or composite key.
 
-Việc lưu các khóa trùng thành nhiều nút riêng lẻ mà không có quy tắc rõ thường khiến tìm kiếm và xóa phức tạp hơn, đồng thời có thể làm cây lệch nhanh.
+Storing duplicate keys as multiple separate nodes without a clear rule often complicates lookup and deletion, and can skew the tree quickly.
 
-## 14. Chi phí thời gian và bộ nhớ của thao tác chèn
+## 14. Time and Space Cost of Insertion
 
-Gọi:
+Let:
 
-- `n`: số khóa phân biệt (hoặc số nút, tùy chính sách).
-- `h`: chiều cao cây tính bằng cạnh.
+- `n`: number of distinct keys (or number of nodes, depending on policy).
+- `h`: tree height measured in edges.
 
-Một lần chèn đi theo **một đường từ gốc xuống vị trí rỗng hoặc khóa tương đương**. Vì vậy:
+A single insertion follows **one path from the root down to an empty slot or equivalent key**. Therefore:
 
 \[
 T_{insert}=O(h+1).
 \]
 
-Viết gọn `O(h)` khi cây không rỗng và `h` đủ lớn.
+Written simply as `O(h)` when the tree is non-empty and `h` is sufficiently large.
 
-| Hình dạng cây | Chiều cao | Chèn/tìm kiếm |
+| Tree shape | Height | Insertion/lookup |
 | --- | --- | --- |
-| Cây cân bằng | `O(log n)` | `O(log n)` |
-| Cây lệch thành chuỗi | `O(n)` | `O(n)` |
-| Cây rỗng | 0 cạnh, không có gốc | Chèn gốc mới `O(1)` |
+| Balanced tree | `O(log n)` | `O(log n)` |
+| Skewed chain | `O(n)` | `O(n)` |
+| Empty tree | 0 edges, no root | Inserting new root `O(1)` |
 
-### 14.1. Thời gian kỳ vọng và trường hợp xấu
+### 14.1. Expected Time vs. Worst Case
 
-Nếu các khóa được chèn theo thứ tự ngẫu nhiên phù hợp và không có đối kháng, BST thường có chiều cao kỳ vọng `O(log n)`. Nhưng **BST thường không tự cân bằng**.
+If keys are inserted in a suitably random order without an adversary, a BST typically has expected height `O(log n)`. However, **a plain BST is not self-balancing**.
 
-Chèn dãy đã tăng:
+Inserting an ascending sequence:
 
 ```text
 1, 2, 3, 4, 5
@@ -608,48 +608,48 @@ Chèn dãy đã tăng:
         5
 ```
 
-Tạo cây dạng chuỗi có `h=n-1`; tổng thời gian chèn cả dãy là:
+creates a chain tree with `h=n-1`; total time to insert the whole sequence is:
 
 \[
 1+2+\cdots+(n-1)=\frac{n(n-1)}{2}=O(n^2).
 \]
 
-Nếu dùng AVL hoặc Red–Black Tree, phép chèn có thêm chi phí cập nhật chiều cao/metadata và xoay, nhưng cây được giữ cân bằng để thao tác theo khóa có bảo đảm `O(log n)` trong trường hợp xấu nhất.
+With an AVL or Red–Black Tree, insertion incurs extra cost to update height/metadata and perform rotations, but the tree stays balanced so key operations guarantee `O(log n)` in the worst case.
 
-### 14.2. Bộ nhớ
+### 14.2. Memory
 
-- **Nút mới:** `O(1)` bộ nhớ cho một khóa phân biệt.
-- **Chèn đệ quy:** call stack phụ `O(h+1)`.
-- **Chèn lặp:** `O(1)` biến phụ nếu không lưu đường đi; có thể cần `O(h)` nếu dùng stack đường đi để cân bằng hoặc cập nhật tổ tiên.
-- **Count:** mỗi nút có thêm một trường `count`, tức `O(1)` metadata cho mỗi khóa phân biệt.
-- **Bucket:** bộ nhớ bổ sung tỷ lệ số bản ghi trùng trong bucket.
+- **New node:** `O(1)` memory per distinct key.
+- **Recursive insertion:** `O(h+1)` auxiliary call stack.
+- **Iterative insertion:** `O(1)` auxiliary variables if not storing the path; may need `O(h)` if using a path stack for balancing or updating ancestors.
+- **Count:** each node adds one `count` field, i.e., `O(1)` metadata per distinct key.
+- **Bucket:** additional memory proportional to the number of duplicate records in the bucket.
 
-Nếu multiset có `N` lần xuất hiện nhưng chỉ `d` khóa phân biệt, cách lưu count dùng `O(d)` nút thay vì `O(N)` nút, ngoài bộ nhớ của bản thân khóa và các metadata.
+If a multiset has `N` occurrences across only `d` distinct keys, storing `count` uses `O(d)` nodes rather than `O(N)` nodes, aside from the memory of the keys themselves and metadata.
 
-## 15. Tìm kiếm phải tuân theo cùng chính sách trùng
+## 15. Search Must Follow the Same Duplicate Policy
 
-Với BST chỉ có khóa duy nhất, tìm kiếm:
+For a unique-key BST, search is:
 
 ```text
 SEARCH(node, key):
-    nếu node rỗng:
+    if node is empty:
         return NOT_FOUND
-    nếu key < node.key:
+    if key < node.key:
         return SEARCH(node.left, key)
-    nếu key > node.key:
+    if key > node.key:
         return SEARCH(node.right, key)
     return node
 ```
 
-Với **count**, tìm kiếm dừng ở nút tương đương và trả `count`.
+With **count**, search stops at the equivalent node and returns `count`.
 
-Với **map**, tìm kiếm dừng ở nút tương đương và trả `value`.
+With **map**, search stops at the equivalent node and returns `value`.
 
-Với **bucket**, tìm kiếm trả bucket hoặc iterator trên các bản ghi.
+With **bucket**, search returns the bucket or an iterator over the records.
 
-Với **nút trùng nhiều phía**, tìm kiếm một khóa có thể dừng ở nút tương đương đầu tiên; tìm tất cả cần tiếp tục xét những nhánh có thể chứa khóa bằng nhau theo bất biến không nghiêm ngặt. Điều này có thể tốn hơn một đường `O(h)`.
+With **multi-sided duplicate nodes**, searching for one key can stop at the first equivalent node; finding all occurrences requires continuing through branches that may contain equal keys under a non-strict invariant. This can cost more than a single `O(h)` path.
 
-### 15.1. Ví dụ tìm count
+### 15.1. Example: Looking Up `count`
 
 ```python
 def find_node(root, key):
@@ -669,27 +669,27 @@ if node is not None:
     print(node.count)
 ```
 
-Đoạn tìm kiếm trên dùng `MultiNode` ở phần multiset. Không dùng nó trực tiếp với nút của BST set nếu lớp `Node` không có trường `count`.
+The lookup snippet above uses `MultiNode` from the multiset section. Do not use it directly on set BST nodes if the `Node` class has no `count` field.
 
-## 16. Kiểm tra bất biến BST sau khi chèn
+## 16. Checking the BST Invariant After Insertion
 
-Một phép kiểm tra tốt không chỉ so sánh nút với con trực tiếp. Nó cần truyền **giới hạn dưới và giới hạn trên** từ tổ tiên xuống:
+A good check does not merely compare a node with its direct children. It passes **lower and upper bounds** down from ancestors:
 
 ```text
 VALIDATE(node, lower, upper):
-    nếu node rỗng:
+    if node is empty:
         return true
-    nếu lower tồn tại và node.key <= lower:
+    if lower exists and node.key <= lower:
         return false
-    nếu upper tồn tại và node.key >= upper:
+    if upper exists and node.key >= upper:
         return false
     return VALIDATE(node.left, lower, node.key)
-       và VALIDATE(node.right, node.key, upper)
+       and VALIDATE(node.right, node.key, upper)
 ```
 
-Đây là validator cho **BST khóa duy nhất, thứ tự nghiêm ngặt**. Với multiset count, khóa vẫn nghiêm ngặt giữa các nút; `count` cần dương. Với khóa tổng hợp, so sánh cặp khóa. Với chính sách trùng một phía, điều kiện biên phải thay đổi tương ứng.
+This is a validator for a **unique-key, strictly ordered BST**. For a count-based multiset, keys remain strict across nodes; `count` must be positive. For composite keys, compare key pairs. For a one-sided duplicate policy, boundary conditions must be adjusted accordingly.
 
-### 16.1. Cài đặt validator Python
+### 16.1. Python Validator Implementation
 
 ```python
 def is_valid_bst(root):
@@ -710,11 +710,11 @@ def is_valid_bst(root):
     return check(root, None, None)
 ```
 
-Ví dụ này dùng `None` để biểu thị không có giới hạn, nên **không hỗ trợ `None` làm khóa**. Một triển khai tổng quát có thể dùng sentinel riêng. Nó cũng giả định kiểu khóa hỗ trợ so sánh nhất quán.
+This example uses `None` to indicate unbounded, so **it does not support `None` as a key**. A general implementation can use a dedicated sentinel. It also assumes the key type supports consistent comparison.
 
-### 16.2. Kiểm tra thứ tự inorder
+### 16.2. Checking Inorder Sequence
 
-Với BST khóa duy nhất, inorder phải tạo ra dãy tăng nghiêm ngặt:
+For a unique-key BST, inorder must yield a strictly increasing sequence:
 
 ```python
 def inorder_values(node, output):
@@ -730,141 +730,141 @@ inorder_values(root, values)
 assert all(values[i - 1] < values[i] for i in range(1, len(values)))
 ```
 
-Với multiset lưu count, inorder theo khóa phân biệt cũng tăng nghiêm ngặt; nếu muốn xuất mọi lần xuất hiện, lặp `key` theo `count`. Với cây cho phép khóa trùng ở nhiều nút, inorder thường chỉ **không giảm**, không nhất thiết tăng nghiêm ngặt.
+For a multiset storing `count`, inorder over distinct keys is also strictly increasing; to emit all occurrences, repeat `key` `count` times. For trees allowing duplicate keys in multiple nodes, inorder is generally only **non-decreasing**, not necessarily strictly increasing.
 
-## 17. Ứng dụng và ví dụ lựa chọn chính sách
+## 17. Applications and Policy Selection Examples
 
-### 17.1. Lưu danh sách mã sản phẩm duy nhất
+### 17.1. Storing a List of Unique Product Codes
 
-Nếu mã sản phẩm là khóa duy nhất, BST có ngữ nghĩa set hoặc map:
+If product codes are unique keys, the BST has set or map semantics:
 
-- Chèn mã chưa có: thêm nút.
-- Chèn mã đã có: từ chối hoặc cập nhật thuộc tính theo hợp đồng API.
-- Không tạo nút thứ hai chỉ vì cùng một mã được gửi lại.
+- Insert an absent code: add a node.
+- Insert an existing code: reject or update attributes per the API contract.
+- Never create a second node just because the same code was submitted again.
 
-### 17.2. Đếm tần suất từ
+### 17.2. Counting Word Frequencies
 
-Một từ xuất hiện nhiều lần trong văn bản:
+A word appears multiple times in a text:
 
-- Dùng `key = word`.
-- Mỗi nút lưu `count`.
-- Gặp lại từ cũ thì tăng `count`.
-- Inorder có thể xuất các từ theo thứ tự từ điển, nếu comparator phù hợp.
+- Use `key = word`.
+- Each node stores `count`.
+- When an existing word is seen again, increment `count`.
+- Inorder traversal can output words in lexicographical order, given an appropriate comparator.
 
-Nếu chỉ cần đếm tần suất mà không cần truy vấn theo thứ tự, hash map thường đơn giản và nhanh hơn về kỳ vọng; BST hữu ích khi cần các truy vấn theo khoảng hoặc duyệt có thứ tự.
+If you only need frequency counts without ordered queries, a hash map is usually simpler and faster in expectation; a BST is useful when range queries or ordered traversal are needed.
 
-### 17.3. Lưu nhiều sự kiện cùng timestamp
+### 17.3. Storing Multiple Events with the Same Timestamp
 
-Nếu timestamp có thể trùng:
+If timestamps can collide:
 
-- Dùng timestamp làm khóa và bucket chứa các sự kiện; hoặc
-- Dùng khóa `(timestamp, event_id)` nếu mỗi sự kiện cần vị trí riêng và truy vấn theo khoảng thời gian.
+- Use timestamp as key with a bucket holding the events; or
+- Use `(timestamp, event_id)` as key if each event needs its own position and time-range queries.
 
-Không nên đặt mọi timestamp trùng về bên phải trong cây tự cân bằng rồi mặc định quy tắc đó vẫn được bảo toàn sau xoay.
+Do not put all duplicate timestamps to the right in a self-balancing tree and assume that rule remains preserved after rotations.
 
-### 17.4. Chọn BST hay cấu trúc khác?
+### 17.4. Choosing a BST vs. Another Structure
 
-| Nhu cầu | Cấu trúc đáng cân nhắc | Lý do |
+| Requirement | Structure to consider | Reason |
 | --- | --- | --- |
-| Thành viên duy nhất, không cần thứ tự | Hash set | Tra cứu kỳ vọng `O(1)` |
-| Khóa–giá trị, không cần thứ tự | Hash map | Cập nhật theo khóa thuận tiện |
-| Duyệt tăng dần, tìm cận và khoảng | BST cân bằng | Duy trì thứ tự |
-| Lấy phần tử ưu tiên nhất | Heap | Truy xuất min/max hiệu quả |
-| Truy cập theo chỉ số | Mảng hoặc cấu trúc hỗ trợ indexing | BST thường không có truy cập chỉ số `O(1)` |
-| FIFO/LIFO | Queue/stack | Ngữ nghĩa thao tác rõ ràng hơn |
+| Unique membership, no order needed | Hash set | Expected `O(1)` lookup |
+| Key–value, no order needed | Hash map | Convenient key-based updates |
+| Ascending traversal, bounds, and ranges | Balanced BST | Maintains ordering |
+| Retrieving highest-priority item | Heap | Efficient min/max extraction |
+| Index-based access | Array or indexed structure | Standard BSTs do not have `O(1)` index access |
+| FIFO/LIFO | Queue/stack | Clearer operation semantics |
 
-BST thường phù hợp khi **thứ tự khóa là một phần của yêu cầu**. Nếu chỉ cần kiểm tra tồn tại, không nên mặc định dùng BST thường chưa cân bằng.
+A BST is generally suitable when **key ordering is part of the requirement**. If you only need membership checks, do not default to an unbalanced plain BST.
 
-## 18. Lỗi thường gặp
+## 18. Common Mistakes
 
-### Lỗi 1 — Chỉ kiểm tra khóa với cha trực tiếp
+### Mistake 1 — Comparing Keys Only with the Direct Parent
 
-Một khóa có thể thỏa cha nhưng vi phạm giới hạn từ tổ tiên. Dùng khoảng lower/upper để kiểm tra toàn cây.
+A key can satisfy its parent yet violate a bound from an ancestor. Use lower/upper intervals to validate the entire tree.
 
-### Lỗi 2 — Quên gán lại gốc
+### Mistake 2 — Forgetting to Reassign the Root
 
-Khi cây rỗng, hàm insert trả nút mới làm gốc. Nếu bỏ kết quả trả về, cây vẫn rỗng.
+When the tree is empty, `insert` returns the new node as the root. Ignoring the return value leaves the tree empty.
 
-### Lỗi 3 — Coi cập nhật khóa cũ là thêm nút mới
+### Mistake 3 — Treating an Existing-Key Update as Adding a New Node
 
-Trong map, cập nhật value không làm số khóa phân biệt tăng. Trong set, chèn khóa cũ phải báo trùng hoặc bỏ qua. Trong multiset, tăng count nhưng không tăng số nút.
+In a map, updating a value must not increment the distinct key count. In a set, inserting an existing key must report a duplicate or ignore it. In a multiset, increment `count` without increasing node count.
 
-### Lỗi 4 — Không định nghĩa `size`
+### Mistake 4 — Leaving `size` Undefined
 
-Với multiset, `size` có thể là tổng số lần xuất hiện hoặc số khóa phân biệt. Đặt tên rõ `total_size` và `distinct_size`.
+For a multiset, `size` could mean total occurrences or distinct keys. Name them explicitly as `total_size` and `distinct_size`.
 
-### Lỗi 5 — Trộn `count` với nhiều nút trùng
+### Mistake 5 — Mixing `count` with Multiple Duplicate Nodes
 
-Nếu đã dùng count tại một nút, không tạo thêm nút bằng khóa tương đương ở cây con. Hai cách biểu diễn có bất biến và thuật toán tìm/xóa khác nhau.
+If you already store `count` at one node, do not create another node with an equivalent key in a subtree. The two representations have different invariants and search/delete algorithms.
 
-### Lỗi 6 — Quy tắc trùng một phía không tương thích phép xoay
+### Mistake 6 — One-Sided Duplicate Rule Incompatible with Rotations
 
-Xoay trái có thể đưa một khóa bằng nhau từ phải sang trái. Dùng count, bucket hoặc khóa tổng hợp khi cần BST tự cân bằng.
+A left rotation can move an equal key from the right to the left. Use `count`, buckets, or composite keys when a self-balancing BST is needed.
 
-### Lỗi 7 — Cho rằng BST tự cân bằng
+### Mistake 7 — Assuming a BST Self-Balances
 
-BST thông thường có thể thành chuỗi khi chèn dữ liệu đã sắp xếp. Muốn bảo đảm `O(log n)` trường hợp xấu nhất, cần AVL, Red–Black Tree hoặc cơ chế cân bằng tương đương.
+A plain BST can turn into a chain when sorted data is inserted. To guarantee worst-case `O(log n)`, you need AVL, Red–Black Trees, or an equivalent balancing mechanism.
 
-### Lỗi 8 — So sánh khóa không nhất quán
+### Mistake 8 — Inconsistent Key Comparisons
 
-Nếu comparator thay đổi hoặc không có thứ tự toàn phần phù hợp, cùng một khóa có thể đi các nhánh khác nhau ở các thao tác. Xác định quy tắc equality/order rõ ràng.
+If the comparator changes or lacks a proper total order, the same key can take different branches across operations. Define clear equality/ordering rules.
 
-### Lỗi 9 — Dùng `==` thay cho quan hệ tương đương của comparator
+### Mistake 9 — Using `==` Instead of the Comparator's Equivalence Relation
 
-Với kiểu khóa tùy chỉnh, comparator có thể coi hai đối tượng tương đương dù identity khác nhau. Chính sách trùng cần dựa trên quan hệ mà BST thực sự dùng.
+For custom key types, a comparator may treat two objects as equivalent even if their identities differ. The duplicate policy must be based on the relation the BST actually uses.
 
-### Lỗi 10 — Không kiểm tra khóa đặc biệt
+### Mistake 10 — Not Checking Special Keys
 
-NaN, kiểu dữ liệu không so sánh được hoặc đối tượng thay đổi khóa có thể phá bất biến. Từ chối hoặc chuẩn hóa chúng trước khi chèn.
+`NaN`, incomparable types, or keys that mutate can break the invariant. Reject or normalize them before insertion.
 
-### Lỗi 11 — Nghĩ tìm mọi bản ghi trùng chỉ cần một lần tìm
+### Mistake 11 — Thinking Finding All Duplicate Records Takes Only One Lookup
 
-Một lần tìm khóa có thể trả một nút, nhưng nếu khóa trùng nằm ở nhiều nút, phải duyệt vùng tương đương hoặc dùng bucket/khóa tổng hợp.
+A single key lookup may return one node, but if duplicate keys live across multiple nodes, you must traverse the equivalent region or use a bucket/composite key.
 
-### Lỗi 12 — Dùng inorder tăng nghiêm ngặt cho cây có khóa trùng
+### Mistake 12 — Requiring Strictly Increasing Inorder on a Tree with Duplicate Keys
 
-Nếu cây cho phép nhiều nút cùng khóa, inorder có thể không giảm. Kiểm thử phải khớp chính sách trùng.
+If the tree allows multiple nodes with the same key, inorder may only be non-decreasing. Tests must match the duplicate policy.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-**Bài 1 — Theo dấu chèn.** Bắt đầu từ BST rỗng, chèn lần lượt `8, 3, 10, 1, 6, 14, 4, 7, 13`. Vẽ cây sau cùng. Chèn tiếp `5`; ghi đường so sánh và vị trí nút mới.
+**Exercise 1 — Trace Insertion.** Starting from an empty BST, insert `8, 3, 10, 1, 6, 14, 4, 7, 13` sequentially. Draw the final tree. Then insert `5`; record the comparison path and the new node's position.
 
-**Bài 2 — Đếm so sánh.** Với cây ở Bài 1 trước khi chèn `5`, cần so sánh với những nút nào? Nếu chèn `12`, đường tìm vị trí sẽ đi qua những nút nào?
+**Exercise 2 — Count Comparisons.** On the tree in Exercise 1 before inserting `5`, which nodes must be compared against? If `12` is inserted, which nodes does the search path visit?
 
-**Bài 3 — Chính sách set.** Chèn dãy `4, 2, 4, 6, 2, 4` vào BST set. Có bao nhiêu nút cuối cùng? Những lần nào trả về `inserted=False`?
+**Exercise 3 — Set Policy.** Insert the sequence `4, 2, 4, 6, 2, 4` into a set BST. How many nodes are there at the end? Which insertions return `inserted=False`?
 
-**Bài 4 — Chính sách multiset.** Với dãy ở Bài 3, hãy vẽ cây lưu count. Tính `total_size` và `distinct_size`.
+**Exercise 4 — Multiset Policy.** For the sequence in Exercise 3, draw the tree storing `count`. Compute `total_size` and `distinct_size`.
 
-**Bài 5 — Map update.** Gọi `put("A", 10)`, `put("B", 20)`, `put("A", 30)`. Có bao nhiêu khóa phân biệt? Giá trị của `"A"` là gì? Vì sao thao tác cuối không tạo nút mới?
+**Exercise 5 — Map Update.** Call `put("A", 10)`, `put("B", 20)`, `put("A", 30)`. How many distinct keys are there? What is the value of `"A"`? Why does the last call not create a new node?
 
-**Bài 6 — Nút trùng một phía.** Nếu mọi khóa bằng nhau luôn đi phải, chèn `5, 5, 5, 5` tạo chiều cao theo cạnh bao nhiêu? Vì sao chính sách này có thể làm cây lệch?
+**Exercise 6 — One-Sided Duplicate Nodes.** If equal keys always go right, what height in edges does inserting `5, 5, 5, 5` produce? Why can this policy skew the tree?
 
-**Bài 7 — Phép xoay.** Vẽ phép xoay trái cho hai nút có khóa `5` và `5`. Bất biến “khóa trùng chỉ nằm bên phải” có còn đúng không? Đề xuất một chính sách thay thế phù hợp với AVL.
+**Exercise 7 — Rotations.** Draw a left rotation for two nodes with keys `5` and `5`. Does the invariant "duplicates only lie on the right" still hold? Propose an alternative policy suitable for AVL.
 
-**Bài 8 — Khóa tổng hợp.** Tạo khóa tổng hợp cho ba bản ghi có `timestamp=100` và ID lần lượt `12, 7, 19`. Sắp thứ tự các cặp và nêu cách lấy tất cả sự kiện timestamp 100.
+**Exercise 8 — Composite Keys.** Construct composite keys for three records with `timestamp=100` and IDs `12, 7, 19`. Order the pairs and describe how to retrieve all events with timestamp 100.
 
-**Bài 9 — Phân tích độ phức tạp.** Một BST có `n` nút và chiều cao `h`. Phân tích chèn đệ quy về thời gian, bộ nhớ phụ; so sánh với chèn lặp.
+**Exercise 9 — Complexity Analysis.** A BST has `n` nodes and height `h`. Analyze recursive insertion for time and auxiliary space; compare with iterative insertion.
 
-**Bài 10 — Dãy đã sắp xếp.** Chèn `1, 2, 3, 4, 5, 6` vào BST thường. Vẽ hình dạng và tính tổng số lần so sánh khóa nếu mỗi lần chèn mới đi từ gốc.
+**Exercise 10 — Sorted Sequence.** Insert `1, 2, 3, 4, 5, 6` into a plain BST. Draw the shape and compute the total number of key comparisons if each insertion starts from the root.
 
-**Bài 11 — Kiểm tra bất biến.** Cho cây có gốc `10`, con trái `5`, con phải `15`, nhưng nút `12` nằm trong cây con trái của `5`. Vì sao kiểm tra cha trực tiếp có thể không phát hiện lỗi? Giới hạn nào bị vi phạm?
+**Exercise 11 — Invariant Check.** A tree has root `10`, left child `5`, right child `15`, yet node `12` sits in the left subtree of `5`. Why might checking only direct parents miss the error? Which bound is violated?
 
-**Bài 12 — Chọn cấu trúc.** Ba yêu cầu: (a) tập mã duy nhất, không cần thứ tự; (b) đếm tần suất giá trị; (c) lưu nhiều sự kiện cùng timestamp và truy vấn khoảng thời gian. Chọn chính sách BST hoặc cấu trúc thay thế cho từng trường hợp.
+**Exercise 12 — Choosing a Structure.** Three requirements: (a) a set of unique codes, no order needed; (b) counting value frequencies; (c) storing multiple events with the same timestamp and running time-range queries. Choose a BST policy or alternative structure for each case.
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** trước khi chèn 5, đường là `8 → 3 → 6 → 4 → right`; nút 5 được gắn làm con phải của 4.
-- **Bài 3:** có 3 nút phân biệt là `4, 2, 6`; các lần chèn `4` thứ hai, `2` thứ hai và `4` thứ ba là trùng.
-- **Bài 4:** `4(count=3)` là gốc, `2(count=2)` ở trái, `6(count=1)` ở phải; `total_size=6`, `distinct_size=3`.
-- **Bài 5:** 2 khóa phân biệt; `"A"` có giá trị 30.
-- **Bài 6:** 3 cạnh; mọi khóa mới đi tiếp về phải nên tạo chuỗi.
-- **Bài 7:** sau xoay trái, nút 5 cũ nằm bên trái nút 5 mới; bất biến trùng chỉ bên phải bị phá. Dùng count hoặc khóa tổng hợp.
-- **Bài 8:** các cặp theo thứ tự `(100,7) < (100,12) < (100,19)`; dùng hai cận trên khoảng khóa chính hoặc duyệt vùng có timestamp 100.
-- **Bài 9:** cả hai `O(h+1)` thời gian; đệ quy dùng `O(h+1)` call stack, lặp dùng `O(1)` biến phụ nếu không lưu đường đi.
-- **Bài 10:** cây dây cao 5; tổng so sánh khi chèn sáu khóa theo thứ tự tăng là `0+1+2+3+4+5=15`.
-- **Bài 11:** 12 không nhỏ hơn 10; nó vi phạm giới hạn trên 10 của toàn cây trái, dù nó có thể lớn hơn cha trực tiếp 5.
-- **Bài 12:** set dùng bỏ qua/từ chối trùng; tần suất dùng multiset count hoặc hash map; sự kiện dùng bucket hoặc khóa `(timestamp, id)` trong BST cân bằng.
+- **Exercise 1:** before inserting 5, the path is `8 → 3 → 6 → 4 → right`; node 5 is attached as the right child of 4.
+- **Exercise 3:** there are 3 distinct nodes `4, 2, 6`; the second `4`, second `2`, and third `4` are duplicates.
+- **Exercise 4:** `4(count=3)` is root, `2(count=2)` on the left, `6(count=1)` on the right; `total_size=6`, `distinct_size=3`.
+- **Exercise 5:** 2 distinct keys; `"A"` has value 30.
+- **Exercise 6:** 3 edges; every new key continues right, forming a chain.
+- **Exercise 7:** after left rotation, the old node 5 sits to the left of the new node 5; the right-only duplicate invariant is broken. Use `count` or composite keys.
+- **Exercise 8:** ordered pairs `(100,7) < (100,12) < (100,19)`; use two bounds on the primary key range or traverse the region with timestamp 100.
+- **Exercise 9:** both take `O(h+1)` time; recursion uses `O(h+1)` call stack, iteration uses `O(1)` auxiliary variables if not storing the path.
+- **Exercise 10:** chain tree of height 5; total comparisons when inserting six keys in ascending order is `0+1+2+3+4+5=15`.
+- **Exercise 11:** 12 is not smaller than 10; it violates the upper bound 10 of the entire left tree, even though it may be greater than its direct parent 5.
+- **Exercise 12:** set uses ignore/reject duplicates; frequency uses multiset count or hash map; events use buckets or `(timestamp, id)` keys in a balanced BST.
 
-## 20. Ghi nhớ
+## 20. Summary
 
-Chèn BST bắt đầu từ gốc, so sánh khóa và đi trái hoặc phải cho tới khi gặp vị trí rỗng; nút mới được gắn ở lá để giữ **bất biến thứ tự của toàn bộ tổ tiên**. Chi phí một lần chèn là `O(h+1)` theo chiều cao: cây cân bằng có thể `O(log n)`, còn BST thường có thể suy biến thành chuỗi và tốn `O(n)`. Khóa trùng phải được xử lý theo ngữ nghĩa dữ liệu: **set** bỏ qua/từ chối, **multiset** tăng count, **map** cập nhật value, **bucket** gom nhiều bản ghi, hoặc **khóa tổng hợp** phân biệt từng bản ghi. Quy tắc đẩy khóa bằng nhau về một phía có thể bị phá vỡ bởi phép xoay của cây tự cân bằng; hãy chọn biểu diễn trùng tương thích với bất biến và mọi thao tác về sau.
+BST insertion starts at the root, compares keys, and goes left or right until reaching an empty slot; the new node is attached at a leaf to preserve the **ordering invariant of all ancestors**. One insertion costs `O(h+1)` in height: balanced trees can achieve `O(log n)`, while plain BSTs can degenerate into chains and cost `O(n)`. Duplicate keys must be handled according to data semantics: **set** ignores/rejects, **multiset** increments count, **map** updates value, **bucket** groups multiple records, or **composite keys** distinguish each record. Pushing equal keys to one side can be broken by self-balancing rotations; choose a duplicate representation compatible with the invariant and all future operations.

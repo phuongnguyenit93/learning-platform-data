@@ -1,90 +1,90 @@
-# Đường đi dài nhất trên đồ thị có hướng không chu trình
+# Longest Path on Directed Acyclic Graphs
 
-**Đường đi dài nhất trên đồ thị có hướng không chu trình** (*Longest Path in a Directed Acyclic Graph — DAG*) là bài toán tìm một đường có **tổng trọng số cạnh lớn nhất** trong đồ thị có hướng, không chứa chu trình. Nhờ cấu trúc DAG, ta có thể dùng **thứ tự topo + quy hoạch động + thư giãn cạnh theo phép lấy lớn nhất** để giải trong **O(V+E)** thời gian.
+**Longest Path in a Directed Acyclic Graph (DAG)** is the problem of finding a path with the **maximum total edge weight** in a directed graph containing no cycles. Thanks to the DAG structure, **topological order + dynamic programming + max-relaxation** solves it in **O(V+E)** time.
 
-Bài này thuộc nhóm **Đường đi ngắn nhất** vì sử dụng cùng khung biểu diễn đồ thị, thư giãn cạnh và khôi phục đường đi, nhưng chuyển mục tiêu từ **min** sang **max**. Điều kiện DAG quan trọng hơn dấu trọng số: cạnh có thể âm, bằng 0 hoặc dương. Nếu đề chỉ hỏi **đường có nhiều cạnh nhất** trên DAG không trọng số, gán mỗi cạnh trọng số 1 sẽ đưa về đúng mô hình này.
+This lesson belongs to **Shortest Paths** because it uses the same graph representation, edge relaxation, and path reconstruction framework, while switching the objective from **min** to **max**. The DAG condition matters more than weight signs: edges can be negative, zero, or positive. If a problem simply asks for the **path with the most edges** in an unweighted DAG, setting every edge weight to 1 reduces directly to this model.
 
-Cần phân biệt ba yêu cầu:
-- **Từ nguồn s đến mọi đỉnh v:** giá trị dài nhất `best[v]` chỉ có nghĩa khi v có thể tới từ s. Đỉnh không tới được là `−INF`/“không có đường”, không phải 0.
-- **Toàn bộ DAG, bắt buộc có ít nhất một cạnh:** tìm đường dài nhất bắt đầu và kết thúc ở bất cứ đâu, kể cả khi đáp án âm.
-- **Toàn bộ DAG, cho phép đường không cạnh:** một đường gồm một đỉnh có trọng số 0; với đồ thị có ít nhất một đỉnh, kết quả toàn cục không thể nhỏ hơn 0.
+Three requirements must be distinguished:
+- **From source `s` to every vertex `v`:** `best[v]` is meaningful only when `v` is reachable from `s`. Unreachable vertices are `−INF`/“no path,” not 0.
+- **Entire DAG, requiring at least one edge:** find the longest path starting and ending anywhere, even when the answer is negative.
+- **Entire DAG, allowing zero-edge paths:** a single-vertex path has weight 0; for graphs with at least one vertex, the global result cannot be less than 0.
 
-Bài học giải thích bất biến topo, xây thuật toán nguồn và toàn cục, chứng minh tính đúng, xử lý cạnh âm/đỉnh không tới được/đường hòa, khôi phục đường chứng cứ và mã Java 17 hoàn chỉnh có oracle kiểm thử.
+This lesson explains the topological invariant, builds both single-source and global algorithms, proves correctness, handles negative weights/unreachable vertices/ties, reconstructs witness paths, and gives a complete Java 17 program with a test oracle.
 
-## 1. Định nghĩa và điều kiện áp dụng
+## 1. Definition and Applicability Conditions
 
-Cho đồ thị có hướng `G=(V,E)`, mỗi cạnh `u→v` có trọng số `w(u,v)`. Một đường đi có hướng:
+Given a directed graph `G=(V,E)`, each edge `u→v` has weight `w(u,v)`. A directed path:
 
 \[
 P=v_0\to v_1\to\cdots\to v_k
 \]
 
-có **k cạnh**, **k+1 đỉnh**, tổng trọng số:
+has **`k` edges**, **`k+1` vertices**, and total weight:
 
 \[
 W(P)=\sum_{i=0}^{k-1}w(v_i,v_{i+1}).
 \]
 
-Với nguồn s, tìm:
+Given source `s`, find:
 
 \[
 L_s(v)=\max_{P:s\leadsto v}W(P).
 \]
 
-Nếu không có đường từ s đến v, không có một đáp án hữu hạn; dùng ký hiệu `−∞` trong phân tích. Đường `s` gồm **0 cạnh** có trọng số 0, vì vậy `L_s(s)=0`.
+If there is no path from `s` to `v`, no finite answer exists; denote `−∞` in analysis. The path `s` with **0 edges** has weight 0, so `L_s(s)=0`.
 
-**DAG** (*Directed Acyclic Graph*) không có bất kỳ chu trình có hướng nào:
-- Cạnh tự khép `u→u` là một chu trình, không được phép.
-- Cặp cạnh `u→v, v→u` tạo chu trình hai cạnh, không được phép.
-- Hai cạnh song song **cùng chiều** u→v không tự tạo chu trình; mỗi cạnh có thể có trọng số khác nhau.
-- Có thể có nhiều thành phần không liên thông, đỉnh cô lập, cạnh âm hoặc bằng 0.
-- Đồ thị n=0 không có chu trình nhưng **không có nguồn hợp lệ** cho bài từ nguồn.
+A **DAG** (*Directed Acyclic Graph*) contains no directed cycles whatsoever:
+- A self-loop `u→u` is a cycle and is disallowed.
+- A pair `u→v, v→u` forms a two-edge cycle and is disallowed.
+- Two parallel edges **in the same direction** `u→v` do not by themselves create a cycle; each edge can have a different weight.
+- Multiple disconnected components, isolated vertices, negative edges, and zero edges may exist.
+- A graph with `n=0` is acyclic yet **has no valid source** for the single-source problem.
 
-### Tại sao trọng số âm vẫn hợp lệ?
+### Why Are Negative Weights Still Valid?
 
-Trong DAG, không thể đi quanh một chu trình để tăng tổng trọng số không giới hạn. Mọi đường có hướng đều đi qua các đỉnh phân biệt, dài tối đa `V−1` cạnh. Một cạnh âm có thể nằm trên đường tối ưu vì sau nó còn những cạnh dương lớn.
+In a DAG, you cannot loop around a cycle to increase total weight without bound. Every directed path visits distinct vertices and has at most `V−1` edges. A negative edge can lie on an optimal path when large positive edges follow it.
 
-Trái lại, đồ thị tổng quát có **chu trình dương** và cho phép lặp đỉnh có thể có trọng số đường đi không bị chặn trên. Nếu chỉ cho đường đơn trong đồ thị tổng quát, bài dài nhất khó hơn nhiều (NP-hard trong trường hợp tổng quát). Vì thế **không dùng DAG-DP trên đồ thị có chu trình**, bất kể chu trình nặng dương hay âm.
+Conversely, a general graph with a **positive cycle** allowing repeated vertices can have path weights unbounded above. Restricting to simple paths in general graphs makes the longest-path problem much harder (NP-hard in general). Therefore **never run DAG-DP on cyclic graphs**, regardless of whether cycle weights are positive or negative.
 
-### Nhiều cách hiểu của “dài nhất”
+### Different Interpretations of “Longest”
 
-Nếu đề yêu cầu **nhiều cạnh nhất**, đặt `w=1` cho mọi cạnh. Nếu yêu cầu **nhiều đỉnh nhất**, một đường gồm k cạnh có k+1 đỉnh. Nếu yêu cầu **tổng trọng số lớn nhất**, phải cộng chính các trọng số đã cho; không thể đồng nhất số cạnh với trọng số khi các cạnh có trọng số khác nhau.
+If a problem asks for **most edges**, set `w=1` for all edges. If it asks for **most vertices**, a `k`-edge path has `k+1` vertices. If it asks for **maximum total weight**, sum the given edge weights; never conflate edge count with weight when weights differ.
 
-Nếu đề nói tìm đường toàn cục nhưng không rõ **có bắt buộc đi qua một cạnh** không, hai lời giải có thể khác nhau trên đồ thị toàn cạnh âm. Bài này sẽ trình bày và cài đặt biến thể **bắt buộc ít nhất một cạnh**.
+If a problem asks for a global path without clarifying **whether at least one edge is mandatory**, the two answers can differ on graphs where all edges are negative. This lesson presents and implements the **at-least-one-edge mandatory** variant.
 
-## 2. Thứ tự topo — cấu trúc quyết định
+## 2. Topological Order — The Decisive Structure
 
-**Thứ tự topo** là một hoán vị của toàn bộ đỉnh sao cho với mọi cạnh `u→v`, u đứng **trước** v. Một đồ thị có hướng hữu hạn **có thứ tự topo khi và chỉ khi nó là DAG**.
+A **topological order** is a permutation of all vertices such that for every edge `u→v`, `u` appears **before** `v`. A finite directed graph **has a topological order if and only if it is a DAG**.
 
-Ví dụ có cạnh `0→1, 0→2, 2→1` thì thứ tự `[0,1,2]` **không hợp lệ** do 2→1; thứ tự `[0,2,1]` hợp lệ.
+For example, with edges `0→1, 0→2, 2→1`, `[0,1,2]` is **invalid** because of `2→1`; `[0,2,1]` is valid.
 
-Đặc điểm quan trọng: khi xử lý đỉnh v trong topo, **mọi đỉnh có cạnh đi vào v đều đã xử lý**. Bởi vậy mọi đường ứng viên tới v đã có cơ hội cập nhật. Không còn cạnh nào từ đỉnh đứng sau quay ngược về v.
+Key property: when processing vertex `v` in topological order, **every vertex with an incoming edge into `v` has already been processed**. Thus every candidate path to `v` has already had a chance to update. No edge from a later vertex points back to `v`.
 
-Nếu duyệt đỉnh theo thứ tự nhãn 0,1,2... mà thứ tự đó không phải topo, có thể xử lý cạnh đi ra từ v **trước khi best[v] được cải thiện bởi một đỉnh khác**; nếu không quay lại v, kết quả sai.
+If vertices are traversed by label `0,1,2...` when that is not a topological order, outgoing edges from `v` can be processed **before `best[v]` is improved by another vertex**; without revisiting `v`, the result is wrong.
 
-### Tạo topo bằng thuật toán Kahn
+### Building Topological Order with Kahn's Algorithm
 
-1. Đếm `indegree[v]` là số **cạnh đi vào v**, kể cả cạnh song song.
-2. Đưa tất cả đỉnh có bậc vào 0 vào hàng đợi.
-3. Lấy một đỉnh u ra, ghi vào `order`.
-4. Với từng cạnh u→v, giảm `indegree[v]`; khi về 0, đưa v vào queue.
-5. Nếu `order.size()<V`, đồ thị **có chu trình**, phải từ chối. Nếu bằng V, `order` là topo hợp lệ.
+1. Count `indegree[v]` as the number of **edges entering `v`**, including parallel edges.
+2. Enqueue all vertices with indegree 0.
+3. Pop a vertex `u` and append it to `order`.
+4. For each edge `u→v`, decrement `indegree[v]`; when it reaches 0, push `v` into the queue.
+5. If `order.size()<V`, the graph **contains a cycle** and must be rejected. If equal to `V`, `order` is a valid topological order.
 
-Mỗi đỉnh vào queue một lần, mỗi cạnh giảm indegree một lần: **O(V+E)** thời gian và O(V) bộ nhớ phụ.
+Each vertex enters the queue once and each edge decrements an indegree once: **`O(V+E)`** time and `O(V)` auxiliary memory.
 
-**Không chỉ kiểm tra thành phần reachable từ nguồn.** Nếu thành phần của s không có vòng nhưng một phần khác có chu trình, đồ thị toàn cục không phải DAG. Theo hợp đồng chương trình dưới đây, Kahn **từ chối toàn bộ** trước khi tìm đường.
+**Do not check only the component reachable from the source.** If `s`'s component is acyclic yet another part has a cycle, the whole graph is not a DAG. Under the contract of the program below, Kahn **rejects the entire graph** before computing paths.
 
-Ví dụ `0→1` và `2→3→2`: mặc dù không thể tới 2 từ nguồn 0, thứ tự topo toàn cục vẫn **không tồn tại**.
+For example, `0→1` and `2→3→2`: even though 2 is unreachable from source 0, a global topological order still **does not exist**.
 
-## 3. Max-relax: thư giãn cạnh theo phép lấy lớn nhất
+## 3. Max-Relax: Edge Relaxation via Maximum
 
-Cho cạnh `u→v` có trọng số w. Nếu đã có một đường từ nguồn s tới u với tổng lớn nhất đã biết `best[u]`, việc thêm cạnh tạo ứng viên:
+Given edge `u→v` of weight `w`. If a path from source `s` to `u` with maximum known sum `best[u]` already exists, appending the edge produces candidate:
 
 \[
 candidate=best[u]+w(u,v).
 \]
 
-Nếu v chưa có đường nào hoặc candidate lớn hơn best[v], cập nhật:
+If `v` has no path yet or `candidate` is larger than `best[v]`, update:
 
 ~~~text
 reachable[v] = true
@@ -92,36 +92,36 @@ best[v] = candidate
 parent[v] = u
 ~~~
 
-Với bài đường **ngắn** nhất, ta so bằng `candidate<dist[v]`. Với bài đường **dài** nhất, ta so bằng `candidate>best[v]`.
+For **shortest** paths, compare `candidate<dist[v]`. For **longest** paths, compare `candidate>best[v]`.
 
-### Trạng thái chuẩn cho một nguồn
+### Standard State for a Single Source
 
-- `reachable[v]`: đã có đường có hướng từ s tới v hay chưa.
-- `best[v]`: trọng số lớn nhất của các đường đã biết, chỉ có nghĩa nếu reachable[v] là true.
-- `parent[v]`: đỉnh đứng trước v trên đường đang được chọn.
-- `order`: thứ tự topo đã được kiểm chứng.
+- `reachable[v]`: whether a directed path from `s` to `v` exists.
+- `best[v]`: maximum weight of known paths, meaningful only when `reachable[v]` is true.
+- `parent[v]`: vertex preceding `v` on the chosen path.
+- `order`: validated topological order.
 
-Khởi tạo:
+Initialization:
 
 ~~~text
 reachable[*] = false
-best[*] = 0       // chỉ là vùng chứa; không đọc best nếu unreachable
+best[*] = 0       // placeholder only; do not read best if unreachable
 parent[*] = -1
 reachable[s] = true
 best[s] = 0
 ~~~
 
-Ký hiệu toán học `−INF` không nhất thiết phải được lưu bằng một giá trị số sentinel. **Không dùng `Long.MIN_VALUE` rồi cộng vô điều kiện**, vì một phép cộng có thể tạo giá trị giả cho đỉnh unreachable, làm tràn long, hoặc nhầm với một tổng hợp lệ đúng bằng Long.MIN_VALUE.
+The mathematical notation `−INF` need not be stored as a numeric sentinel. **Do not use `Long.MIN_VALUE` and add unconditionally**, as addition can fabricate fake values for unreachable vertices, overflow `long`, or collide with a valid sum equal to `Long.MIN_VALUE`.
 
-### Giữ parent khi hòa
+### Keeping `parent` on Ties
 
-Nếu candidate **bằng** best[v], nhiều đường có thể cùng dài nhất. Ví dụ chương trình chỉ cập nhật khi **lớn hơn nghiêm ngặt** nên giữ parent của phương án tìm thấy trước. Nếu đề yêu cầu đường đồng tối ưu ít cạnh nhất hoặc thứ tự từ điển nhỏ nhất, cần thêm tiêu chí phá hòa.
+If `candidate` **equals** `best[v]`, multiple paths tie for longest. The sample program updates only when **strictly greater**, preserving the `parent` of the earlier-found option. If a problem asks for the fewest-edge or lexicographically smallest co-optimal path, add tie-breaking criteria.
 
-## 4. Thuật toán đường dài nhất từ một nguồn
+## 4. Single-Source Longest Path Algorithm
 
 ~~~text
 longestFrom(graph, source):
-    order = topoOrThrow(graph)  // từ chối nếu không phải DAG
+    order = topoOrThrow(graph)  // reject if not a DAG
     reachable[*] = false
     best[*] = 0
     parent[*] = -1
@@ -132,7 +132,7 @@ longestFrom(graph, source):
         if not reachable[u]:
             continue
 
-        for (u,v,w) trong adjacency[u]:
+        for (u,v,w) in adjacency[u]:
             candidate = best[u] + w
             if not reachable[v] or candidate > best[v]:
                 reachable[v] = true
@@ -142,30 +142,30 @@ longestFrom(graph, source):
     return order, reachable, best, parent
 ~~~
 
-Ở đây **mỗi cạnh chỉ cần relax một lần**, vì topo bảo đảm tất cả tiền nhiệm của u đã hoàn thành khi ta xử lý u.
+Here **each edge relaxes only once**, because topological order guarantees all predecessors of `u` have completed by the time `u` is processed.
 
-### Tại sao phải bỏ qua đỉnh không tới được?
+### Why Skip Unreachable Vertices?
 
-Nếu u unreachable thì không có đường từ s tới u. Dù cạnh u→v có trọng số +1000, nó **không tạo được đường từ s tới v**, nên không được xem `best[u]+1000` là một ứng viên.
+If `u` is unreachable, there is no path from `s` to `u`. Even if edge `u→v` has weight `+1000`, it **cannot form a path from `s` to `v`**, so `best[u]+1000` must not be treated as a candidate.
 
-Nếu đánh dấu tất cả đỉnh reachable ban đầu với best=0, ta đã thay bài **từ nguồn** bằng bài cho phép bắt đầu ở **mọi đỉnh** — đó là bài toán khác.
+Marking all vertices initially reachable with `best=0` turns the **single-source** problem into one allowing starts at **any vertex**—a different problem.
 
-### Khôi phục đường đi
+### Reconstructing the Path
 
-Khi best[v] cải thiện bởi cạnh u→v, đặt parent[v]=u. Với đích t reachable:
-1. Bắt đầu từ t, lần theo parent tới −1.
-2. Đảo dãy đỉnh để được đường từ s tới t.
-3. Xác minh đỉnh đầu là s và mỗi cặp liên tiếp có cạnh đúng chiều.
+When `best[v]` improves via edge `u→v`, set `parent[v]=u`. For a reachable target `t`:
+1. Start at `t`, follow `parent` down to `−1`.
+2. Reverse the vertex sequence to get the path from `s` to `t`.
+3. Verify the first vertex is `s` and every consecutive pair has a properly oriented edge.
 
-Đường tới chính s là `[s]` và có tổng 0. Nếu t unreachable, trả `none`, không cố truy parent.
+The path to `s` itself is `[s]` totaling 0. If `t` is unreachable, return `none` without chasing `parent`.
 
-Trong DAG, parent luôn chỉ tới một đỉnh đứng trước theo topo, nên chuỗi parent **không thể tạo vòng**. Mã vẫn có kiểm tra độ dài tối đa n để phát hiện trạng thái hỏng ngoài ý muốn.
+In a DAG, `parent` always points to an earlier vertex in topological order, so the `parent` chain **cannot cycle**. The code still enforces a max length of `n` to catch accidental corruption.
 
-## 5. Mô phỏng có trọng số âm
+## 5. Trace with Negative Weights
 
-Cho DAG 7 đỉnh, nguồn s=0, các cạnh:
+Given a 7-vertex DAG, source `s=0`, edges:
 
-| Cạnh | Trọng số |
+| Edge | Weight |
 | --- | ---: |
 | 0→1 | 3 |
 | 0→2 | 2 |
@@ -178,30 +178,30 @@ Cho DAG 7 đỉnh, nguồn s=0, các cạnh:
 | 2→6 | −3 |
 | 5→6 | 1 |
 
-Kahn với thứ tự cạnh như bảng cho:
+Kahn's algorithm with edge order as tabled gives:
 
 ~~~text
-indegree ban đầu = [0,1,1,2,2,2,2]
+initial indegree = [0,1,1,2,2,2,2]
 topo = [0,1,2,3,4,5,6]
 ~~~
 
-Mô phỏng max-relax:
+Max-relaxation trace:
 
-**Xử lý đỉnh 0:** best[1]=3, best[2]=2.
+**Process vertex 0:** `best[1]=3`, `best[2]=2`.
 
-**Xử lý đỉnh 1:** qua cạnh 1→3 (4), best[3]=7; qua 1→4 (−5), best[4]=−2. Giá trị −2 vẫn là một đường **hợp lệ**.
+**Process vertex 1:** via `1→3` (4), `best[3]=7`; via `1→4` (−5), `best[4]=−2`. Value `−2` is still a **valid** path.
 
-**Xử lý đỉnh 2:** qua 2→3 (6), cải thiện best[3] từ 7 thành **8**; qua 2→6 (−3), best[6]=−1.
+**Process vertex 2:** via `2→3` (6), improves `best[3]` from 7 to **8**; via `2→6` (−3), `best[6]=−1`.
 
-**Xử lý đỉnh 3:** qua 3→4 (−2), cải thiện best[4] thành 8−2=**6**; qua 3→5 (2), best[5]=10.
+**Process vertex 3:** via `3→4` (−2), improves `best[4]` to `8−2=6`; via `3→5` (2), `best[5]=10`.
 
-**Xử lý đỉnh 4:** qua 4→5 (7), cải thiện best[5] thành 6+7=**13**.
+**Process vertex 4:** via `4→5` (7), improves `best[5]` to `6+7=13`.
 
-**Xử lý đỉnh 5:** qua 5→6 (1), cải thiện best[6] thành 13+1=**14**.
+**Process vertex 5:** via `5→6` (1), improves `best[6]` to `13+1=14`.
 
-**Đỉnh 6:** không có cạnh đi ra.
+**Vertex 6:** no outgoing edges.
 
-| Đỉnh v | best[v] | parent[v] | Đường chọn từ nguồn 0 |
+| Vertex `v` | `best[v]` | `parent[v]` | Chosen path from source 0 |
 | ---: | ---: | ---: | --- |
 | 0 | 0 | −1 | 0 |
 | 1 | 3 | 0 | 0→1 |
@@ -211,69 +211,69 @@ Mô phỏng max-relax:
 | 5 | 13 | 4 | 0→2→3→4→5 |
 | 6 | **14** | 5 | **0→2→3→4→5→6** |
 
-Tổng trọng số:
+Total weight:
 
 \[
 2+6+(-2)+7+1=\boxed{14}.
 \]
 
-Cạnh **3→4 = −2** vẫn nằm trên đường dài nhất tới 6; bỏ tất cả cạnh âm theo trực giác tham lam có thể bỏ mất nghiệm.
+Negative edge **`3→4 = −2`** still lies on the longest path to 6; greedily discarding all negative edges can lose the true solution.
 
-### Đường dài nhất không đồng nghĩa chọn cạnh tốt nhất trước mắt
+### Longest Path Does Not Mean Picking the Best Immediate Edge
 
-Ở đỉnh 3, cạnh 3→5 trọng số +2 trông có vẻ tốt hơn 3→4 trọng số −2. Nhưng chọn 3→4 rồi 4→5 (+7) có tổng tăng thêm **5**, lớn hơn đi thẳng 3→5 (+2). Vì vậy cần nhìn **toàn bộ phần đường đi**, không chỉ từng cạnh riêng.
+At vertex 3, edge `3→5` of weight `+2` looks better than `3→4` of weight `−2`. Yet taking `3→4` and then `4→5` (`+7`) yields a net gain of **+5**, beating `3→5` (`+2`). Thus you must consider the **entire route**, not individual edges in isolation.
 
-## 6. Đỉnh unreachable và nhiều thành phần
+## 6. Unreachable Vertices and Multiple Components
 
-Xét:
+Consider:
 
 ~~~text
 0 --(-3)--> 1         2 --(8)--> 3
 s=0
 ~~~
 
-Từ nguồn s=0:
-- best[0]=0.
-- best[1]=−3.
-- 2 và 3 **không có đường từ s**, phải in `−INF` hoặc `none`.
-- Cạnh 2→3 dù rất tốt **không được** dùng để cập nhật best[3] của bài từ nguồn 0.
+From source `s=0`:
+- `best[0]=0`.
+- `best[1]=−3`.
+- 2 and 3 have **no path from `s`**, so print `−INF` or `none`.
+- Edge `2→3`, though very rewarding, **must not** update `best[3]` for source 0.
 
-Kết quả:
+Result:
 
 ~~~text
 source=[0, -3, -INF, -INF]
 pathTo3=none
 ~~~
 
-Nếu hỏi **đường dài nhất trên toàn bộ đồ thị có ít nhất một cạnh**, đáp án lại là **2→3** trọng số 8. Điều đó hợp lệ vì bài toàn cục cho phép bắt đầu tại 2, không bị ràng buộc bởi nguồn 0.
+If asking for the **longest path anywhere in the graph with at least one edge**, the answer is **`2→3`** of weight 8. That is valid because the global problem allows starting at 2 without being tied to source 0.
 
-### Giá trị 0 và giá trị âm đều hợp lệ
+### Zero and Negative Values Are Both Valid
 
-Một đường từ s tới v có thể có tổng **0** hoặc **âm**. Không dùng điều kiện `best[v]==0` để suy ra unreachable. Mảng `reachable[]` riêng giải quyết hoàn toàn sự nhầm lẫn giữa **không có đường** và **đường có trọng số 0/âm**.
+A path from `s` to `v` can sum to **0** or **negative**. Never use `best[v]==0` to infer unreachable. A separate `reachable[]` array completely prevents confusing **no path** with **zero/negative-weight paths**.
 
-## 7. Biến thể toàn cục bắt buộc ít nhất một cạnh
+## 7. Global Variant Requiring At Least One Edge
 
-Một cách thường thấy là khởi tạo `best[v]=0` cho **mọi v** rồi max-relax topo. Điều đó tìm đường tốt nhất khi **cho phép đường rỗng cạnh**: mỗi đỉnh tự nó là một đường trọng số 0.
+A common pattern initializes `best[v]=0` for **every `v`** and max-relaxes in topological order. That finds the best path when **zero-edge paths are allowed**: each vertex alone is a path of weight 0.
 
-Nếu **bắt buộc có ít nhất một cạnh**, khởi tạo như vậy sẽ trả sai khi mọi cạnh âm: kết quả 0 không phải trọng số của bất cứ đường hợp lệ nào có cạnh.
+If **at least one edge is mandatory**, such initialization returns the wrong answer when all edges are negative: 0 is not the weight of any valid path containing an edge.
 
-### Quy hoạch động tại đích
+### Dynamic Programming by Endpoint
 
-Định nghĩa:
-- `hasEdge[v]`: có tồn tại đường có ít nhất một cạnh kết thúc ở v.
-- `globalBest[v]`: trọng số lớn nhất trong những đường ấy.
-- `globalParent[v]`: đỉnh trước v trên đường đang chọn.
-- `globalStart[v]`: điểm bắt đầu của đường đang chọn.
+Define:
+- `hasEdge[v]`: whether a path with at least one edge ending at `v` exists.
+- `globalBest[v]`: maximum weight among such paths.
+- `globalParent[v]`: vertex before `v` on the chosen path.
+- `globalStart[v]`: starting vertex of the chosen path.
 
-Với **mỗi cạnh u→v trọng số w**, có đúng hai dạng ứng viên:
+For **each edge `u→v` of weight `w`**, there are exactly two candidate forms:
 
-**1. Bắt đầu mới ngay tại u** — đường chỉ gồm một cạnh:
+**1. Start fresh at `u`** — single-edge path:
 
 \[
 candidate_1=w(u,v).
 \]
 
-Nếu tốt hơn giá trị ở v, đặt:
+If better than the value at `v`, set:
 
 ~~~text
 hasEdge[v] = true
@@ -282,13 +282,13 @@ globalParent[v] = u
 globalStart[v] = u
 ~~~
 
-**2. Nối tiếp đường tốt nhất có ít nhất một cạnh đến u**, chỉ khi hasEdge[u] là true:
+**2. Extend the best at-least-one-edge path ending at `u`**, only when `hasEdge[u]` is true:
 
 \[
 candidate_2=globalBest[u]+w(u,v).
 \]
 
-Nếu tốt hơn ở v, đặt:
+If better at `v`, set:
 
 ~~~text
 globalBest[v] = candidate_2
@@ -296,17 +296,17 @@ globalParent[v] = u
 globalStart[v] = globalStart[u]
 ~~~
 
-Duyệt các đỉnh u theo topo. Kết thúc, chọn đỉnh end với globalBest[end] lớn nhất trong những đỉnh hasEdge. Nếu **không có đỉnh hasEdge**, đồ thị không có cạnh và kết quả là **none**.
+Iterate vertices `u` in topological order. Finally, pick `end` maximizing `globalBest[end]` among vertices with `hasEdge`. If **no vertex has `hasEdge`**, the graph has no edges and the result is **`none`**.
 
-### Vì sao phải lưu globalStart?
+### Why Store `globalStart`?
 
-Giả sử phương án tốt nhất kết thúc tại v là **bắt đầu mới** bằng cạnh u→v. Bản thân u có thể có một đường dài nhất khác kết thúc tại u, nhưng **đường ấy không thuộc phương án bắt đầu mới**.
+Suppose the best option ending at `v` **starts fresh** with edge `u→v`. Vertex `u` itself might have another longest path ending at `u`, yet **that path does not belong to the fresh-start option**.
 
-Nếu truy parent từ v mãi tới −1, ta có thể vô tình nối tiền tố của u làm chứng cứ **không đúng trọng số globalBest[v]**.
+If you trace `parent` from `v` all the way to `−1`, you could accidentally attach `u`'s prefix, producing a witness whose **weight fails to match `globalBest[v]`**.
 
-Cần lưu `globalStart[end]` và truy parent **từ end tới đúng start ấy**, rồi dừng và đảo danh sách. Các parent trước start, nếu có, không thuộc đường đang tìm.
+Store `globalStart[end]` and trace `parent` **from `end` back to that exact `start`**, then stop and reverse. Any `parent`s before `start`, if any, do not belong to the chosen path.
 
-### Phân biệt khi mọi cạnh âm
+### Distinguishing Cases When All Edges Are Negative
 
 ~~~text
 0→1 (-5)
@@ -314,84 +314,84 @@ Cần lưu `globalStart[end]` và truy parent **từ end tới đúng start ấy
 1→2 (-4)
 ~~~
 
-- Từ nguồn 0: `best=[0,-5,-2]`.
-- Toàn cục **phải có ít nhất một cạnh**: đường **0→2**, tổng **−2**.
-- Toàn cục **cho phép đường không cạnh**, với ít nhất một đỉnh: chọn một đỉnh và không đi qua cạnh, tổng **0**.
-- Đồ thị **không cạnh**: biến thể bắt buộc một cạnh trả **none**, không được tự in 0.
+- From source 0: `best=[0,-5,-2]`.
+- Global **requiring at least one edge**: path **`0→2`**, sum **−2**.
+- Global **allowing zero-edge paths**, with at least one vertex: pick a single vertex and traverse no edges, sum **0**.
+- **Edgeless** graph: the mandatory-edge variant returns **`none`**, never printing 0 on its own.
 
-Nếu cho phép đường không cạnh, khi đồ thị có ít nhất một đỉnh, đáp án toàn cục là max của 0 và đáp án có cạnh (nếu có). Với đồ thị rỗng n=0, không tồn tại cả một đỉnh để làm đường không cạnh; cần định nghĩa xử lý riêng.
+When zero-edge paths are allowed on graphs with at least one vertex, the global answer is `max(0, global-with-edge if any)`. For an empty graph `n=0`, not even a single vertex exists for a zero-edge path; handle separately per specification.
 
-## 8. Chứng minh tính đúng bằng topo
+## 8. Correctness Proofs via Topological Order
 
-### Định lý cho một nguồn s
+### Theorem for Single Source `s`
 
-**Bất biến:** khi sắp xử lý đỉnh v trong topo, mọi đỉnh đứng trước v đã có giá trị dài nhất đúng từ nguồn s (hoặc được xác nhận unreachable); các cạnh đi ra từ chúng đã được thư giãn.
+**Invariant:** just before processing vertex `v` in topological order, every vertex before `v` already holds its exact longest distance from `s` (or is confirmed unreachable); all outgoing edges from them have been relaxed.
 
-**Cơ sở:** đường gồm riêng s có trọng số 0. Một đường có hướng từ s quay lại s bằng cạnh sẽ tạo chu trình, nên không thể có phương án khác đến s. Những đỉnh đứng trước s trong topo không thể reachable từ s vì một đường có hướng luôn tiến về phía sau topo.
+**Base case:** the path consisting solely of `s` has weight 0. A directed path from `s` back to `s` using edges would form a cycle, so no other option to `s` exists. Vertices before `s` in topological order cannot be reachable from `s` because directed paths always advance forward in topological order.
 
-**Bước quy nạp:** mọi đường từ s tới v có ít nhất một cạnh đều có cạnh cuối `u→v`, với u đứng trước v. Giá trị tốt nhất của các đường kết thúc bằng cạnh này là `best[u]+w(u,v)`, nếu u reachable. Theo quy nạp, best[u] đã tối ưu khi u được xử lý. Thuật toán đã xét **tất cả cạnh đi vào v** từ những u trước v, nên đã lấy max của mọi ứng viên. Không còn tiền nhiệm sau v để cải thiện giá trị. Nếu không có u reachable vào v, v unreachable.
+**Inductive step:** any path from `s` to `v` with at least one edge has a final edge `u→v`, with `u` preceding `v`. The best weight of paths ending with this edge is `best[u]+w(u,v)` when `u` is reachable. By induction, `best[u]` was already optimal when `u` was processed. The algorithm examined **all incoming edges to `v`** from `u` before `v`, thus taking the max over all candidates. No predecessor exists after `v` to improve the value. If no reachable `u` enters `v`, `v` is unreachable.
 
-Do đó khi đến lượt v, best[v] đã đúng. Quy nạp qua toàn bộ topo cho **kết quả đúng với mọi đỉnh**. Trọng số âm không làm hỏng lập luận vì điều cần là **mọi cạnh đều hướng tới đỉnh đứng sau**.
+Thus when `v`'s turn arrives, `best[v]` is already exact. Induction across the whole topological order proves **exact results for all vertices**. Negative weights do not break the argument because what is needed is **every edge pointing to a later vertex**.
 
-### Định lý cho đường toàn cục có ít nhất một cạnh
+### Theorem for Global Path with At Least One Edge
 
-Mọi đường có ít nhất một cạnh kết thúc tại v đều có cạnh cuối u→v. Phần trước cạnh cuối hoặc:
-- không có cạnh nào: đường chỉ có cạnh u→v, trọng số w;
-- có ít nhất một cạnh tới u: trọng số lớn nhất là globalBest[u], nối cạnh cuối cho globalBest[u]+w.
+Any path with at least one edge ending at `v` has final edge `u→v`. The part before the final edge either:
+- has no edges: the path is just `u→v`, weight `w`;
+- has at least one edge to `u`: maximum weight is `globalBest[u]`, extending gives `globalBest[u]+w`.
 
-Đó chính xác là hai ứng viên được xét khi duyệt cạnh u→v. Mọi u đứng trước v theo topo, nên globalBest[u] đã tối ưu. Lấy max cho từng v rồi lấy max trên các v trả đúng đường toàn cục.
+Those are precisely the two candidates evaluated when scanning edge `u→v`. Every `u` precedes `v` in topological order, so `globalBest[u]` is already optimal. Maximizing per `v` and then across all `v` yields the exact global path.
 
-Việc ghi parent và start không đổi giá trị tối ưu; nó chỉ bảo đảm chứng cứ được dựng đúng từ điểm bắt đầu đã chọn.
+Recording `parent` and `start` does not affect optimal values; it merely ensures the witness is built accurately from the chosen start vertex.
 
-### Định lý cho Kahn
+### Theorem for Kahn's Algorithm
 
-Mọi DAG hữu hạn không rỗng có ít nhất một đỉnh indegree=0. Nếu mọi đỉnh có cạnh đi vào, lần ngược theo một cạnh vào trong tập hữu hạn sẽ lặp đỉnh và tạo chu trình, mâu thuẫn DAG. Xóa đỉnh indegree=0 giữ phần còn lại là DAG, nên Kahn loại hết được.
+Every nonempty finite DAG has at least one vertex with `indegree=0`. If every vertex had an incoming edge, walking backward along incoming edges in a finite set would repeat a vertex and form a cycle, contradicting DAG. Removing an `indegree=0` vertex leaves the remainder a DAG, so Kahn eliminates all vertices.
 
-Nếu có chu trình, không thể có **đỉnh đầu tiên trên chu trình** bị loại: nó vẫn nhận cạnh từ đỉnh trước trên vòng, nên indegree chưa bằng 0. Do đó Kahn không thể xóa đủ V đỉnh. Thuật toán từ chối đúng những đồ thị không phải DAG.
+If a cycle exists, the **first vertex on the cycle** to be removed could never be removed: it still receives an edge from its predecessor on the cycle, so its indegree cannot hit 0. Thus Kahn cannot pop all `V` vertices, accurately rejecting non-DAGs.
 
-## 9. Chi phí và tính thực dụng
+## 9. Cost and Practicality
 
-Đặt n=|V|, m=|E|. Với danh sách kề:
+Let `n=|V|`, `m=|E|`. With adjacency lists:
 
-| Giai đoạn | Thời gian | Bộ nhớ phụ |
+| Stage | Time | Auxiliary Memory |
 | --- | --- | --- |
-| Tạo danh sách kề từ m cạnh | O(n+m) | O(n+m) để lưu đồ thị |
-| Kahn kiểm tra DAG + topo | O(n+m) | O(n) |
-| DP từ nguồn bằng max-relax | O(n+m) | O(n) |
-| DP toàn cục có cạnh | O(n+m) | O(n) |
-| Truy một đường parent | O(n) trường hợp xấu | O(n) |
+| Build adjacency lists from `m` edges | `O(n+m)` | `O(n+m)` to store graph |
+| Kahn DAG check + topological sort | `O(n+m)` | `O(n)` |
+| Single-source DP via max-relax | `O(n+m)` | `O(n)` |
+| Global at-least-one-edge DP | `O(n+m)` | `O(n)` |
+| Trace one `parent` path | `O(n)` worst case | `O(n)` |
 
-**Tổng mỗi bài: O(V+E)** thời gian và O(V) bộ nhớ **phụ ngoài danh sách kề**. Chi phí in nhiều đường còn phụ thuộc tổng số đỉnh của các đường được in; không cần lưu mọi đường để có bảng giá trị DP.
+**Total per task: `O(V+E)`** time and `O(V)` **auxiliary memory beyond adjacency lists**. Printing many paths also depends on total vertices printed; storing all paths is unnecessary to obtain the DP table.
 
-### Tràn số và kiểu long
+### Overflow and `long` Type
 
-Java `long` có miền \([-2^{63},2^{63}-1]\). Dùng `Math.addExact(a,b)` để ném lỗi khi **một ứng viên đang được xét** vượt miền. Mã có thể báo lỗi ngay cả nếu đường tối ưu cuối cùng còn nằm trong miền long, bởi nó vẫn phải xét những ứng viên khác. Để hỗ trợ mọi tổng có thể lớn hơn 64 bit, dùng `BigInteger` (khi ấy mỗi phép tính số học không còn mặc định O(1) theo độ dài bit).
+Java `long` ranges over \([-2^{63},2^{63}-1]\). Use `Math.addExact(a,b)` to throw when **an evaluated candidate** overflows. The code can error even if the final optimal path fits in `long`, because it still evaluates other candidates. To support sums larger than 64 bits, use `BigInteger` (where each arithmetic operation is no longer `O(1)` regardless of bit length).
 
-`Long.MIN_VALUE` có thể là một tổng thật sự, nên giữ cờ reachable/hasEdge riêng thay vì dùng nó làm sentinel duy nhất.
+`Long.MIN_VALUE` can be a real sum, so keep separate `reachable`/`hasEdge` flags rather than using it as the sole sentinel.
 
-### Nhiều nguồn
+### Multiple Sources
 
-Topo của một DAG không đổi có thể **tính một lần và tái sử dụng**. Với mỗi nguồn mới phải khởi tạo lại reachable, best và parent, rồi max-relax theo topo. Dùng nhầm trạng thái của nguồn trước sẽ đổi ý nghĩa bài toán.
+The topological order of a fixed DAG can be **computed once and reused**. For each new source, reinitialize `reachable`, `best`, and `parent`, then max-relax in topological order. Reusing stale state from a previous source changes problem semantics.
 
-### Có được dùng BFS hoặc Dijkstra không?
+### Can BFS or Dijkstra Be Used?
 
-- BFS không trọng số tìm **ít cạnh nhất**, không giải bài **nhiều cạnh nhất** hoặc **tổng trọng số lớn nhất**.
-- Dijkstra dùng cho đường **ngắn** nhất với trọng số cạnh không âm; đổi dấu trọng số và áp Dijkstra **không đúng tổng quát** vì trọng số đổi dấu có thể âm.
-- Bellman–Ford giải đường **ngắn** nhất trên đồ thị có cạnh âm (với điều kiện về chu trình âm), nhưng không cần dùng thuật toán O(VE) khi topo-DP giải bài dài nhất DAG trong O(V+E).
-- Thuật toán DFS vét cạn mọi đường có thể kiểm chứng đầu vào nhỏ nhưng số đường trên DAG vẫn có thể **tăng theo hàm mũ**, nên không dùng vét cạn cho dữ liệu lớn.
+- Unweighted BFS finds **fewest edges**, not **most edges** or **maximum total weight**.
+- Dijkstra finds **shortest** paths with nonnegative weights; negating weights and running Dijkstra is **not generally valid** because negated weights can be negative.
+- Bellman–Ford solves **shortest** paths with negative edges (subject to negative-cycle rules), yet there is no need for an `O(VE)` algorithm when topo-DP solves DAG longest path in `O(V+E)`.
+- Brute-force DFS over all paths can validate small inputs, yet path counts on a DAG can **grow exponentially**, making brute force unusable for large inputs.
 
-## 10. Chương trình Java 17 hoàn chỉnh
+## 10. Complete Java 17 Program
 
-Chương trình cài cả **đường dài nhất từ nguồn** và **đường dài nhất toàn cục bắt buộc ít nhất một cạnh**. Bên cạnh đó có oracle độc lập dành cho đồ thị rất nhỏ để kiểm tra kết quả trên mọi đồ thị có hướng đơn từ 0 đến 4 đỉnh.
+The program implements both **single-source longest path** and **global longest path requiring at least one edge**. It also includes an independent oracle for tiny graphs verifying results over every simple directed graph from 0 to 4 vertices.
 
-Giao diện:
-- `graph` dựng danh sách kề, kiểm tra đầu mút cạnh; giữ cạnh song song.
-- `topoOrThrow` kiểm tra DAG **toàn cục** bằng Kahn.
-- `longestFrom` trả `reachable[]`, `best[]`, `parent[]`.
-- `longestNonEmpty` trả kết quả toàn cục với `hasEdge[]`, `starts[]` và end.
-- `pathFrom` và `pathGlobal` truy đường, không dùng parent của đỉnh start trong đường toàn cục.
-- `oracleCycle` kiểm tra vòng bằng bao đóng khả đạt, `oracleFrom`/`oracleGlobal` vét cạn đường trên DAG nhỏ.
-- `verifySmallGraphs` đối chiếu 66.067 cấu hình đồ thị (573 DAG, 2.254 lần chọn nguồn).
+Interface:
+- `graph` builds adjacency lists and checks endpoints; preserves parallel edges.
+- `topoOrThrow` verifies **global** DAG via Kahn's algorithm.
+- `longestFrom` returns `reachable[]`, `best[]`, `parent[]`.
+- `longestNonEmpty` returns the global result with `hasEdge[]`, `starts[]`, and `end`.
+- `pathFrom` and `pathGlobal` trace paths, stopping before `parent` of `start` in global paths.
+- `oracleCycle` checks cycles via reachability closure, `oracleFrom`/`oracleGlobal` brute-force all paths on small DAGs.
+- `verifySmallGraphs` checks 66,067 graph configurations (573 DAGs, 2,254 source selections).
 
 ~~~java
 import java.util.ArrayDeque;
@@ -429,7 +429,7 @@ public class DagLongestPathsDemo {
         return g;
     }
 
-    // Kahn: xac nhan TOAN BO do thi khong co chu trinh.
+    // Kahn: confirm ENTIRE graph has no cycles.
     static List<Integer> topoOrThrow(List<List<Edge>> g) {
         int n = g.size();
         int[] indegree = new int[n];
@@ -487,7 +487,7 @@ public class DagLongestPathsDemo {
                 source, order, reached, best, parent);
     }
 
-    // Duong dai nhat o BAT KY DAU, PHAI co >=1 canh.
+    // Longest path ANYWHERE, MUST have >=1 edge.
     static GlobalResult longestNonEmpty(List<List<Edge>> g) {
         List<Integer> order = topoOrThrow(g);
         int n = g.size();
@@ -503,7 +503,7 @@ public class DagLongestPathsDemo {
                 int v = e.to();
                 long w = e.weight();
 
-                // Ung vien bat dau moi bang canh u->v.
+                // Candidate starting fresh with edge u->v.
                 if (!hasEdge[v] || w > best[v]) {
                     hasEdge[v] = true;
                     best[v] = w;
@@ -511,7 +511,7 @@ public class DagLongestPathsDemo {
                     starts[v] = u;
                 }
 
-                // Ung vien noi duong da co >=1 canh toi u.
+                // Candidate extending existing >=1-edge path to u.
                 if (hasEdge[u]) {
                     long candidate = Math.addExact(best[u], w);
                     if (candidate > best[v]) {
@@ -596,14 +596,14 @@ public class DagLongestPathsDemo {
                 : Long.toString(result.best()[result.end()]);
     }
 
-    // Oracle cycle doc lap: bao dong kha dat Warshall.
+    // Independent cycle oracle: Warshall reachability closure.
     static boolean oracleCycle(List<List<Edge>> g) {
         int n = g.size();
         boolean[][] reach = new boolean[n][n];
         for (int u = 0; u < n; u++) {
             for (Edge e : g.get(u)) reach[u][e.to()] = true;
         }
-        // Khong mac dinh reach[u][u] = true.
+        // Do not default reach[u][u] = true.
         for (int k = 0; k < n; k++) {
             for (int i = 0; i < n; i++) {
                 for (int j = 0; j < n; j++) {
@@ -619,7 +619,7 @@ public class DagLongestPathsDemo {
         return false;
     }
 
-    // Oracle duyet moi duong tren DAG nho, khong dung topo.
+    // Oracle enumerating all paths on small DAGs, without topo.
     static void walkFrom(List<List<Edge>> g, int u, long sum,
             boolean[] reached, long[] best) {
         if (!reached[u] || sum > best[u]) {
@@ -717,7 +717,7 @@ public class DagLongestPathsDemo {
         return sum == a.best()[target];
     }
 
-    // Khong truy parent qua starts[end].
+    // Do not trace parent past starts[end].
     static boolean validGlobalPath(
             List<List<Edge>> g, GlobalResult a) {
         List<Integer> path = pathGlobal(a);
@@ -911,14 +911,14 @@ public class DagLongestPathsDemo {
 }
 ~~~
 
-Lưu thành tệp **DagLongestPathsDemo.java**, chạy bằng **JDK 17 trở lên**:
+Save as **DagLongestPathsDemo.java**, run with **JDK 17 or later**:
 
 ~~~bash
 javac DagLongestPathsDemo.java
 java DagLongestPathsDemo
 ~~~
 
-**Đầu ra dự kiến:**
+**Expected output:**
 
 ~~~text
 sourceTopo=[0, 1, 2, 3, 4, 5, 6]
@@ -945,157 +945,157 @@ dagsChecked=573
 sourcesChecked=2254
 ~~~
 
-### Giải thích kết quả
+### Result Explanation
 
-**Nguồn 0 trong main:** khoảng cách dài nhất tới 6 là 14, theo đường `0→2→3→4→5→6`. Cạnh âm 3→4 không làm đường sai; tổng cả tuyến mới quyết định.
+**Source 0 in main:** longest distance to 6 is 14, along `0→2→3→4→5→6`. Negative edge `3→4` does not spoil the path; total across the route decides.
 
-**Toàn cục trong main:** dài nhất bắt buộc có cạnh cũng bằng 14, tình cờ bắt đầu tại 0. Trong đồ thị rời, biến thể từ nguồn 0 không tới được 3, nhưng đường toàn cục 2→3 có tổng 8.
+**Global in main:** longest with a mandatory edge also equals 14, happening to start at 0. In the disconnected graph, source 0 cannot reach 3, yet global path `2→3` sums to 8.
 
-**Chỉ có cạnh âm:** toàn cục với ít nhất một cạnh cho trọng số −2 theo 0→2; nếu đề cho đường 0 cạnh, một đường chỉ có một đỉnh sẽ cho giá trị 0 tốt hơn.
+**All edges negative:** global with at least one edge yields weight `−2` along `0→2`; if 0-edge paths are allowed, a single-vertex path gives a better value of 0.
 
-**Hòa trọng số:** đường 0→1→3 và 0→2→3 đều có tổng 2. Code chỉ cập nhật khi lớn hơn nên giữ đường phát hiện trước là 0→1→3.
+**Tied weights:** paths `0→1→3` and `0→2→3` both total 2. The code updates only when strictly greater, so it keeps the earlier discovered path `0→1→3`.
 
-**Cạnh song song:** hai cạnh 0→1 có giá 3 và 8; chọn cạnh 8, nối 1→2 giá 2, cho best[2]=10. Muốn in chính danh sách cạnh khi có song song, nên lưu thêm id của cạnh được chọn, không chỉ mảng parent đỉnh.
+**Parallel edges:** two `0→1` edges cost 3 and 8; picks 8, extends `1→2` costing 2, giving `best[2]=10`. To print exact edge lists with parallel edges, also store the chosen edge ID, not just the vertex `parent` array.
 
-**Chu trình:** Kahn từ chối cả chu trình 3 đỉnh và self-loop; dấu tổng trọng số chu trình không thay đổi sự thật rằng đồ thị không phải DAG.
+**Cycles:** Kahn rejects both 3-vertex cycles and self-loops; the sign of a cycle's weight sum does not change the fact that the graph is not a DAG.
 
-**Đồ thị rỗng:** n=0 có topo rỗng, nhưng không có nguồn hợp lệ; biến thể toàn cục bắt buộc có cạnh trả none.
+**Empty graph:** `n=0` has an empty topological order, yet no valid source; the global mandatory-edge variant returns `none`.
 
-## 11. Oracle kiểm thử 66.067 đồ thị nhỏ
+## 11. 66,067-Small-Graph Test Oracle
 
-Chương trình vét cạn mọi đồ thị **đơn có hướng** n=0..4. Với n đỉnh, mỗi cặp có thứ tự u→v (kể cả u=v) có hai khả năng: có hoặc không có cạnh. Vì vậy tổng số là `2^(n²)`.
+The program brute-forces all **simple directed** graphs `n=0..4`. With `n` vertices, each ordered pair `u→v` (including `u=v`) has two choices: edge present or absent. Thus total graphs equal `2^(n²)`.
 
-| n | Đồ thị | DAG |
+| `n` | Graphs | DAGs |
 | ---: | ---: | ---: |
 | 0 | 1 | 1 |
 | 1 | 2 | 1 |
 | 2 | 16 | 3 |
 | 3 | 512 | 25 |
-| 4 | 65.536 | 543 |
-| **Tổng** | **66.067** | **573** |
+| 4 | 65,536 | 543 |
+| **Total** | **66,067** | **573** |
 
-Với mỗi cạnh có mặt, gán trọng số xác định `w(u,v)=((5u+3v+2) mod 9)−4`, gồm giá trị âm, 0 và dương. Bộ vét cạn không chứa hai cạnh song song cho cùng cặp u,v; ví dụ `parallel` trong `main` kiểm tra cạnh trùng riêng.
+For each present edge, assign deterministic weight `w(u,v)=((5u+3v+2) mod 9)−4`, covering negative, zero, and positive values. The exhaustive suite omits two parallel edges for the same `(u,v)`; the `parallel` case in `main` tests duplicate edges separately.
 
-### Độc lập kiểm tra DAG
+### Independent DAG Check
 
-Dùng oracle bao đóng đường đi kiểu Warshall. Ban đầu `reach[u][v]` chỉ true khi có cạnh u→v, **không tự đặt reach[u][u]=true**. Khi cho phép các đỉnh trung gian, nếu tồn tại đường quay về u có độ dài dương thì reach[u][u] sẽ true, nghĩa là có chu trình. Kahn phải **từ chối đúng** những đồ thị oracle báo có vòng.
+Uses a Warshall-style path-closure oracle. Initially `reach[u][v]` is true only when edge `u→v` exists, **without defaulting `reach[u][u]=true`**. Once intermediate vertices are allowed, if a positive-length path returns from `u` back to `u`, `reach[u][u]` becomes true, meaning a cycle exists. Kahn must **reject exactly** the graphs where the oracle reports a cycle.
 
-Với DAG, còn xác nhận order chứa đủ mỗi đỉnh đúng một lần và mọi cạnh u→v có vị trí u trước v.
+For DAGs, it also confirms `order` contains each vertex once and every edge `u→v` has `u` positioned before `v`.
 
-### Độc lập kiểm tra giá trị dài nhất
+### Independent Longest-Value Check
 
-Thay vì dùng DP, oracle **vét cạn mọi đường**:
-- Với mỗi nguồn s của một DAG, đi qua tất cả chuỗi cạnh có hướng bắt đầu từ s và ghi trọng số lớn nhất tới từng v.
-- Với biến thể toàn cục, thử tất cả đỉnh bắt đầu; chỉ ghi nhận đường nếu đã dùng **ít nhất một cạnh**.
-- Đối chiếu cờ reachable, giá trị best, và kiểm tra từng parent của đường trả về tương ứng với cạnh thật và tổng đúng.
-- Với global, kiểm tra đường đi thực sự dừng truy parent tại `starts[end]` và không vô tình ghép một tiền tố khác.
+Instead of DP, the oracle **enumerates all paths**:
+- For each source `s` of a DAG, traverses all directed edge chains starting from `s` and records the maximum weight to each `v`.
+- For the global variant, tries all starting vertices; records a path only if **at least one edge** was used.
+- Compares `reachable` flags, `best` values, and checks every `parent` along returned paths matches a real edge and the right sum.
+- For global, checks path reconstruction actually stops at `starts[end]` without accidentally attaching another prefix.
 
-Trong 573 DAG, tổng số lựa chọn nguồn hợp lệ là **2.254**. Chương trình sẽ in `graphsChecked=66067`, `dagsChecked=573`, `sourcesChecked=2254` sau khi kiểm thử xong.
+Across 573 DAGs, the total number of valid source choices is **2,254**. The program prints `graphsChecked=66067`, `dagsChecked=573`, `sourcesChecked=2254` once checks pass.
 
-Các oracle dùng bao đóng O(n³) và vét cạn đường chỉ nên dùng cho **đồ thị nhỏ**. Kết quả kiểm thử không thay chứng minh; tính đúng tổng quát đến từ bất biến topo và hai dạng đường kết thúc bằng cạnh u→v.
+Oracles using `O(n³)` closure and path enumeration should be used only for **small graphs**. Passing tests does not replace proofs; general correctness rests on the topological invariant and the two cases for paths ending with edge `u→v`.
 
-## 12. Trường hợp biên và lỗi phổ biến
+## 12. Boundary Cases and Common Mistakes
 
-| Trường hợp | Kết quả đúng |
+| Case | Exact Result |
 | --- | --- |
-| n=0 | DAG rỗng; topo=[], không có nguồn s hợp lệ, global nonempty=none |
-| Một đỉnh, không cạnh | Từ nguồn best[s]=0; global nonempty=none |
-| Một đỉnh có self-loop | Từ chối vì có chu trình |
-| Mọi cạnh âm | Đường từ s tới s vẫn là 0; global nonempty có thể âm |
-| Nhiều thành phần | Từ nguồn chỉ xét reachable; global xét toàn đồ thị |
-| Chu trình ở thành phần khác | Từ chối vì hợp đồng cần DAG toàn cục |
-| Có đường trọng số đúng 0 | reachable=true, không phải unreachable |
-| Cạnh song song khác trọng số | Relax cả hai, chọn kết quả lớn hơn |
-| Hai đường đồng tối ưu | Giá trị như nhau, parent theo quy tắc hòa |
-| Long.MIN_VALUE là giá trị thật | Dùng reachable riêng để tránh nhầm với sentinel |
-| Tổng tràn long | Math.addExact báo lỗi, cần số học rộng hơn |
-| Không cạnh, n>0 | Từ nguồn chỉ s reachable, global nonempty=none |
-| Đề hỏi nhiều cạnh nhất | Đặt trọng số mỗi cạnh =1 |
-| Đề cho phép đường 0 cạnh | Global tối đa không nhỏ hơn 0 nếu n>0 |
+| `n=0` | Empty DAG; `topo=[]`, no valid source `s`, global nonempty=`none` |
+| Single vertex, no edges | From source `best[s]=0`; global nonempty=`none` |
+| Single vertex with self-loop | Rejected due to cycle |
+| All edges negative | Path from `s` to `s` stays 0; global nonempty can be negative |
+| Multiple components | Single-source considers only reachable; global checks whole graph |
+| Cycle in another component | Rejected because contract requires global DAG |
+| Path weighing exact 0 | `reachable=true`, not unreachable |
+| Parallel edges with differing weights | Relax both, pick larger result |
+| Two co-optimal paths | Identical value, `parent` follows tie-breaking rule |
+| `Long.MIN_VALUE` is an actual value | Use separate `reachable` to avoid sentinel collision |
+| Sum overflows `long` | `Math.addExact` throws, wider arithmetic needed |
+| No edges, `n>0` | From source only `s` reachable, global nonempty=`none` |
+| Problem asks for most edges | Set every edge weight `=1` |
+| Problem allows 0-edge paths | Global max is at least 0 when `n>0` |
 
-Các lỗi cần tránh:
+Mistakes to avoid:
 
-1. Chạy max-relax một lượt khi đồ thị **có chu trình**.
-2. Duyệt nhãn đỉnh tăng dần mà không kiểm tra **thứ tự topo**.
-3. Dùng `best[v]=0` cho mọi đỉnh trong bài **từ một nguồn**, làm phát sinh đường từ nguồn khác.
-4. Dùng `Long.MIN_VALUE` làm −INF rồi cộng trực tiếp, tạo đường giả hoặc tràn.
-5. Bỏ qua cạnh âm vì tưởng đường dài nhất không dùng cạnh âm.
-6. Áp thuật toán **tham lam chọn cạnh lớn nhất tiếp theo**.
-7. Nhầm “nhiều cạnh nhất” với “tổng trọng số lớn nhất”.
-8. Không phân biệt bài **toàn cục có ít nhất một cạnh** với bài cho phép 0 cạnh.
-9. Truy parent toàn cục tới −1, vượt qua `globalStart[end]`.
-10. Không cập nhật parent/start khi best cải thiện.
-11. Quên giữ chính sách hòa xác định khi giá trị bằng nhau.
-12. Bỏ qua cạnh song song khi tính indegree hoặc relax.
-13. Không xét self-loop hoặc thành phần chứa chu trình tách biệt.
-14. Dùng DFS vét cạn cho DAG lớn dù đã có DP O(V+E).
-15. Không kiểm tra overflow trong phép cộng trọng số.
-16. Quên rằng parent chỉ xác định **đỉnh**, không xác định **cạnh** trong đồ thị đa cạnh.
-17. Dùng thuật toán Dijkstra sau khi đổi dấu trọng số mà không xem giả thiết cạnh âm.
-18. Báo best=0 thay cho unreachable dù không có đường từ nguồn.
-19. Coi “có đường tới s” là bằng một đường có cạnh quay lại s, điều bị cấm trong DAG.
-20. Nói độ phức tạp chỉ O(V) mà bỏ qua số cạnh E.
+1. Running single-pass max-relaxation when the graph **has cycles**.
+2. Iterating vertex labels ascending without checking **topological order**.
+3. Setting `best[v]=0` for all vertices in a **single-source** problem, fabricating paths from other sources.
+4. Using `Long.MIN_VALUE` as `−INF` and adding directly, causing fake paths or overflow.
+5. Skipping negative edges out of thinking longest paths never use negative edges.
+6. Applying a **greedy “pick largest next edge”** algorithm.
+7. Confusing “most edges” with “maximum total weight.”
+8. Not distinguishing **global with at least one edge** from allowing 0 edges.
+9. Tracing global `parent` down to `−1`, past `globalStart[end]`.
+10. Not updating `parent`/`start` when `best` improves.
+11. Forgetting a deterministic tie-breaking policy when values match.
+12. Ignoring parallel edges when computing indegrees or relaxing.
+13. Omitting self-loops or cycles in disconnected components.
+14. Using brute-force DFS on large DAGs instead of `O(V+E)` DP.
+15. Not checking overflow in weight additions.
+16. Forgetting that `parent` identifies **vertices**, not **edges**, in multigraphs.
+17. Running Dijkstra after negating weights without checking the negative-edge assumption.
+18. Reporting `best=0` instead of unreachable when no path exists from source.
+19. Thinking “a path to `s` exists” means a path with edges returning to `s`, which is forbidden in a DAG.
+20. Stating complexity as only `O(V)` while ignoring edge count `E`.
 
-## 13. Bài tập kèm đáp án
+## 13. Exercises with Answers
 
-**Bài 1 — max-relax.** `0→1 (3),0→2 (2),1→3 (4),2→3 (6)`. Nguồn 0, best[3] là bao nhiêu?
+**Exercise 1 — max-relax.** `0→1 (3),0→2 (2),1→3 (4),2→3 (6)`. Source 0, what is `best[3]`?
 
-*Đáp án:* `max(3+4,2+6)=8`, đường 0→2→3.
+*Answer:* `max(3+4,2+6)=8`, path `0→2→3`.
 
-**Bài 2 — cạnh âm.** `0→1 (−7),1→2 (15),0→2 (4)`. Đường dài nhất từ 0 tới 2?
+**Exercise 2 — negative edges.** `0→1 (−7),1→2 (15),0→2 (4)`. Longest path from 0 to 2?
 
-*Đáp án:* 0→1→2 có tổng 8, tốt hơn đường trực tiếp trọng số 4.
+*Answer:* `0→1→2` totals 8, better than the direct edge of weight 4.
 
-**Bài 3 — tách thành phần.** `0→1 (−3),2→3 (8)`, s=0. Đáp án tới 3 và đáp án toàn cục có cạnh?
+**Exercise 3 — disconnected components.** `0→1 (−3),2→3 (8)`, `s=0`. Answer to 3 and global answer with edges?
 
-*Đáp án:* Từ nguồn 0: 3 không tới được. Toàn cục có cạnh: 2→3 trọng số 8.
+*Answer:* From source 0: 3 is unreachable. Global with edges: `2→3` of weight 8.
 
-**Bài 4 — hai định nghĩa toàn cục.** DAG `0→1 (−5),0→2 (−2)`. Nếu bắt buộc có cạnh thì dài nhất bao nhiêu? Nếu cho phép 0 cạnh?
+**Exercise 4 — two global definitions.** DAG `0→1 (−5),0→2 (−2)`. If at least one edge is required, what is the longest? If 0 edges are allowed?
 
-*Đáp án:* Bắt buộc có cạnh: −2. Cho phép 0 cạnh: 0.
+*Answer:* Mandatory edge: `−2`. Allowing 0 edges: `0`.
 
-**Bài 5 — topo.** Có cạnh `2→1`; thứ tự `[0,1,2]` có đúng không?
+**Exercise 5 — topological order.** Edge `2→1` exists; is order `[0,1,2]` valid?
 
-*Đáp án:* Không, vì 2 phải đứng trước 1. `[0,2,1]` hợp lệ nếu không có ràng buộc khác.
+*Answer:* No, because 2 must appear before 1. `[0,2,1]` is valid if no other constraints exist.
 
-**Bài 6 — self-loop.** Một đỉnh 0 có cạnh `0→0 (−100)`. Có là DAG?
+**Exercise 6 — self-loop.** Vertex 0 has edge `0→0 (−100)`. Is it a DAG?
 
-*Đáp án:* Không. Dù trọng số âm, vẫn là chu trình một cạnh.
+*Answer:* No. Even with negative weight, it is a single-edge cycle.
 
-**Bài 7 — nguồn đơn độc.** Nếu s không có cạnh đi ra, best[s] bằng bao nhiêu?
+**Exercise 7 — isolated source.** If `s` has no outgoing edges, what is `best[s]`?
 
-*Đáp án:* 0, tương ứng đường chỉ gồm s, 0 cạnh.
+*Answer:* `0`, corresponding to the 0-edge path consisting solely of `s`.
 
-**Bài 8 — song song.** `0→1 (3),0→1 (8),1→2 (2)`. Từ 0, best[2]?
+**Exercise 8 — parallel.** `0→1 (3),0→1 (8),1→2 (2)`. From 0, `best[2]`?
 
-*Đáp án:* 10, chọn cạnh 0→1 trọng số 8 và 1→2 trọng số 2.
+*Answer:* `10`, picking edge `0→1` weight 8 and `1→2` weight 2.
 
-**Bài 9 — hòa.** `0→1 (2),0→2 (1),1→3 (0),2→3 (1)`. Nếu 1 xử lý trước 2 và chỉ cập nhật khi candidate>best, parent[3]?
+**Exercise 9 — ties.** `0→1 (2),0→2 (1),1→3 (0),2→3 (1)`. If 1 is processed before 2 and updates occur only when `candidate>best`, what is `parent[3]`?
 
-*Đáp án:* 1, đường 0→1→3 trọng số 2. Đường 0→2→3 cũng có trọng số 2.
+*Answer:* `1`, path `0→1→3` of weight 2. Path `0→2→3` also weighs 2.
 
-**Bài 10 — lý do đúng.** Vì sao mọi best[v] đã đúng khi v đến lượt theo topo?
+**Exercise 10 — reason for correctness.** Why is every `best[v]` already exact when `v`'s turn arrives in topological order?
 
-*Đáp án:* Mọi cạnh đi vào v xuất phát từ u đứng trước v, nên mọi ứng viên qua tiền nhiệm u đã được relax khi best[u] tối ưu.
+*Answer:* Every incoming edge into `v` comes from a `u` preceding `v`, so every candidate through predecessor `u` was already relaxed when `best[u]` was optimal.
 
-**Bài 11 — chứng cứ toàn cục.** Vì sao phải dừng truy parent tại start của đường đã chọn?
+**Exercise 11 — global witness.** Why must `parent` tracing stop at `start` of the chosen path?
 
-*Đáp án:* Một đường tối ưu có thể bắt đầu bằng cạnh mới từ u, dù u còn parent của đường khác. Đi quá u làm chứng cứ chứa tiền tố không thuộc tổng tối ưu.
+*Answer:* An optimal path may start fresh with an edge from `u`, even if `u` has a `parent` from another path. Tracing past `u` includes a prefix not belonging to the optimal sum.
 
-**Bài 12 — nhiều nguồn.** Một DAG không thay đổi, có thể tái sử dụng topo cho 100 nguồn không?
+**Exercise 12 — multiple sources.** Given a fixed DAG, can topological order be reused across 100 sources?
 
-*Đáp án:* Có. Tính topo một lần, khởi tạo lại reachable/best/parent rồi max-relax cho từng nguồn.
+*Answer:* Yes. Compute topological order once, then reinitialize `reachable`/`best`/`parent` and max-relax for each source.
 
-**Bài 13 — có chu trình dương.** Nếu cho phép lặp đỉnh và từ s có thể đi tới một vòng dương rồi tới t, đường dài nhất có giá trị hữu hạn không?
+**Exercise 13 — positive cycle.** If repeating vertices is allowed and from `s` one can reach a positive loop and then `t`, does the longest path have a finite value?
 
-*Đáp án:* Không, có thể lặp vòng dương tùy ý để tăng tổng không giới hạn. Đó không phải bài DAG.
+*Answer:* No; one can repeat the positive loop arbitrarily to increase the sum without bound. That is not a DAG problem.
 
-**Bài 14 — số cạnh.** Đường 0→2→3→4 có bao nhiêu cạnh và bao nhiêu đỉnh?
+**Exercise 14 — edge count.** How many edges and how many vertices does path `0→2→3→4` have?
 
-*Đáp án:* 3 cạnh và 4 đỉnh. Nếu mỗi cạnh gán trọng số 1 thì tổng trọng số là 3.
+*Answer:* 3 edges and 4 vertices. If every edge has weight 1, total weight is 3.
 
-## Kết luận
+## Conclusion
 
-**Đường đi dài nhất trên DAG giải được trong O(V+E)** vì thứ tự topo khiến mọi tiền nhiệm của một đỉnh được xử lý trước nó. Chỉ cần thay phép thư giãn **min** bằng **max**, dùng cờ reachable để phân biệt đường âm/0 với không có đường, và ghi parent khi có cải thiện.
+**Longest paths in a DAG are solvable in `O(V+E)`** because topological order guarantees every predecessor of a vertex is processed before it. Simply replace **min** relaxation with **max**, use a `reachable` flag to distinguish negative/0 paths from no path, and record `parent` upon improvements.
 
-Khi bài hỏi **đường dài nhất ở bất kỳ đâu**, phải làm rõ có cho phép **đường 0 cạnh** hay không; nếu bắt buộc có cạnh, DP cần xét cả “bắt đầu mới tại một cạnh” và “nối tiếp một đường đã có cạnh”, đồng thời lưu điểm bắt đầu để khôi phục chứng cứ chính xác. Trọng số âm không cản trở thuật toán; **chu trình có hướng mới là rào cản phải kiểm tra trước**.
+When a problem asks for **longest path anywhere**, clarify whether **0-edge paths** are allowed; if an edge is mandatory, DP must evaluate both “starting fresh at an edge” and “extending a path that already has edges,” while storing the starting point to reconstruct witnesses accurately. Negative weights do not hinder the algorithm; **directed cycles are the barrier that must be checked first**.

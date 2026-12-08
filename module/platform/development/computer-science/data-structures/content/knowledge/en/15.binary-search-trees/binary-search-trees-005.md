@@ -1,38 +1,38 @@
-# Tìm khóa gần nhất theo cận dưới và cận trên
+# Finding the Nearest Key Using Floor and Ceiling Bounds
 
-Trong một hệ thống lưu điểm số, nhiệt độ hoặc mốc thời gian đã sắp xếp, đôi khi ta cần tìm **giá trị có sẵn gần nhất với một mục tiêu**. Nếu mục tiêu không tồn tại trong cây, ta không cần duyệt toàn bộ dữ liệu: trong **cây tìm kiếm nhị phân (Binary Search Tree — BST)**, chỉ cần tìm hai ứng viên bao quanh mục tiêu — khóa lớn nhất không vượt quá mục tiêu và khóa nhỏ nhất không nhỏ hơn mục tiêu. Hai ứng viên ấy được gọi là **floor/predecessor** và **ceil/successor** theo quy ước bao gồm hoặc loại trừ cần xác định.
+In a system storing sorted scores, temperatures, or timestamps, we sometimes need the **existing value closest to a target**. If the target does not exist in the tree, we do not need to scan all data: in a **Binary Search Tree (BST)**, we only need to find two candidates bracketing the target — the largest key not exceeding the target and the smallest key not less than the target. These two candidates are called **floor/predecessor** and **ceil/successor** depending on the inclusive or exclusive convention specified.
 
-Kỹ thuật tìm hai cận tận dụng bất biến BST: mọi khóa ở cây con trái nhỏ hơn khóa nút, còn mọi khóa ở cây con phải lớn hơn khóa nút (trong phiên bản không cho khóa trùng). Ta có thể đi từ gốc xuống một đường duy nhất, cập nhật ứng viên tốt nhất khi rẽ trái hoặc phải. Thời gian là **O(h)** với h là chiều cao cây — O(log n) khi cây cân bằng, nhưng O(n) trong trường hợp cây lệch.
+Finding both bounds exploits the BST invariant: every key in the left subtree is smaller than the node's key, and every key in the right subtree is greater than the node's key (in the version without duplicate keys). We can descend from the root along a single path, updating the best candidate whenever turning left or right. Time complexity is **O(h)** where h is tree height — O(log n) when balanced, but O(n) when skewed.
 
-Bài thuộc chương **Cây tìm kiếm nhị phân** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để chọn cấu trúc phù hợp. Bài này làm rõ các phép tìm **cận dưới, cận trên, floor, ceil, predecessor, successor**, cách tìm khóa gần nhất, điều kiện về thứ tự và khoảng cách, cùng những trường hợp biên.
+This lesson belongs to the **Binary Search Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to choose the right structure. This lesson clarifies **lower bound, upper bound, floor, ceil, predecessor, successor**, finding the nearest key, ordering and distance requirements, and edge cases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phát biểu bất biến BST và giải thích vì sao việc tìm một cận chỉ cần đi theo một đường từ gốc.
-2. Phân biệt **lower bound**, **upper bound**, **floor**, **ceil**, **predecessor** và **successor** theo quy ước so sánh.
-3. Cài đặt các phép tìm cận dưới/cận trên bằng thuật toán lặp trong O(h) thời gian và O(1) bộ nhớ phụ.
-4. Tìm đồng thời hai ứng viên bao quanh mục tiêu trong một lượt duyệt.
-5. Chọn khóa gần nhất bằng khoảng cách khi miền khóa có một metric phù hợp, chẳng hạn số thực hoặc thời điểm.
-6. Xử lý khóa bằng mục tiêu, mục tiêu nhỏ hơn mọi khóa, mục tiêu lớn hơn mọi khóa, cây rỗng và các ứng viên bị thiếu.
-7. Xác định chính sách khi nhiều bản ghi có cùng khóa hoặc khi khoảng cách hai ứng viên bằng nhau.
-8. Phân biệt tìm cận trong BST với tìm kiếm tuyến tính, tìm nhị phân trên mảng đã sắp xếp và truy vấn khoảng.
-9. Phân tích O(h), phân biệt cây cân bằng với cây lệch, và nhận diện khi nào cần AVL/Red-Black tree hoặc một cấu trúc có thứ tự khác.
+1. State the BST invariant and explain why finding a bound only needs a single path from the root.
+2. Distinguish **lower bound**, **upper bound**, **floor**, **ceil**, **predecessor**, and **successor** by comparison convention.
+3. Implement floor/ceil lookups iteratively in O(h) time and O(1) auxiliary space.
+4. Find both bracketing candidates simultaneously in a single pass.
+5. Pick the nearest key by distance when the key domain has an appropriate metric, such as real numbers or timestamps.
+6. Handle keys equal to target, targets smaller than all keys, targets larger than all keys, empty trees, and missing candidates.
+7. Define policies when multiple records share a key or when two candidates are equidistant.
+8. Distinguish bound search in a BST from linear search, binary search on a sorted array, and range queries.
+9. Analyze O(h), distinguish balanced trees from skewed trees, and recognize when AVL/Red-Black trees or another ordered structure is needed.
 
-## 2. Bất biến của cây tìm kiếm nhị phân
+## 2. Invariant of a Binary Search Tree
 
-### 2.1. Quy tắc thứ tự
+### 2.1. Ordering Rule
 
-Một BST có thứ tự thỏa mãn:
+An ordered BST satisfies:
 
-- Mọi khóa trong **cây con trái** của nút u nhỏ hơn khóa u.
-- Mọi khóa trong **cây con phải** của nút u lớn hơn khóa u.
-- Hai cây con cũng phải là BST theo cùng quy tắc.
+- Every key in the **left subtree** of node u is smaller than u's key.
+- Every key in the **right subtree** of node u is greater than u's key.
+- Both subtrees are also BSTs under the same rule.
 
-Trong bài này, mã mẫu dùng BST **không chứa khóa trùng**: mỗi khóa xuất hiện tối đa một lần. Nếu ứng dụng có nhiều bản ghi cùng khóa, ta sẽ xét chính sách riêng ở mục 12.
+In this lesson, sample code uses a BST **without duplicate keys**: each key appears at most once. If an application has multiple records with the same key, we examine dedicated policies in Section 12.
 
-Ví dụ:
+Example:
 
 ~~~text
                  50
@@ -42,20 +42,20 @@ Ví dụ:
           20   40  60   80
 ~~~
 
-Với cây trên:
+In the tree above:
 
-- Cây con trái của 50 có các khóa nhỏ hơn 50.
-- Cây con phải của 50 có các khóa lớn hơn 50.
-- Trong cây con gốc 30, các khóa 20 và 40 tiếp tục thỏa bất biến.
-- Trong cây con gốc 70, các khóa 60 và 80 tiếp tục thỏa bất biến.
+- The left subtree of 50 contains keys smaller than 50.
+- The right subtree of 50 contains keys greater than 50.
+- In the subtree rooted at 30, keys 20 and 40 continue to satisfy the invariant.
+- In the subtree rooted at 70, keys 60 and 80 continue to satisfy the invariant.
 
-### 2.2. Tìm kiếm thông thường
+### 2.2. Standard Lookup
 
-Khi tìm khóa x:
+When searching for key x:
 
-1. Nếu x bằng khóa nút hiện tại, đã tìm thấy.
-2. Nếu x nhỏ hơn khóa hiện tại, mọi khóa phù hợp (nếu có) chỉ nằm ở cây con trái.
-3. Nếu x lớn hơn khóa hiện tại, mọi khóa phù hợp chỉ nằm ở cây con phải.
+1. If x equals the current node's key, found.
+2. If x is smaller than the current key, any matching key (if present) can only lie in the left subtree.
+3. If x is greater than the current key, any matching key can only lie in the right subtree.
 
 ~~~python
 def search(root, target):
@@ -73,76 +73,76 @@ def search(root, target):
     return None
 ~~~
 
-Tìm cận dưới/cận trên có cùng cấu trúc, nhưng khi nút hiện tại chưa phải đáp án, ta có thể lưu nó làm **ứng viên tạm thời** rồi tiếp tục đi về phía có khả năng tìm được khóa tốt hơn.
+Finding floor/ceil has the same structure, except that when the current node is not an exact match, we may save it as a **provisional candidate** and continue in the direction that might hold a better key.
 
-### 2.3. Vì sao chỉ cần đi một nhánh?
+### 2.3. Why Follow Only One Branch?
 
-Nếu target nhỏ hơn key hiện tại, mọi nút ở cây con phải đều lớn hơn key hiện tại, do đó chắc chắn lớn hơn target. Chúng không thể là **khóa lớn nhất ≤ target** và cũng không thể là **khóa nhỏ nhất ≥ target** tốt hơn những ứng viên đã có theo hướng cần tìm. Ta chỉ cần sang trái.
+If `target` is smaller than the current key, every node in the right subtree is greater than the current key, and therefore strictly greater than `target`. None of them can be the **largest key ≤ target**, nor can they be a better **smallest key ≥ target** than candidates already seen in the desired direction. We only need to go left.
 
-Tương tự, nếu target lớn hơn key hiện tại, mọi khóa ở cây con trái đều nhỏ hơn key hiện tại, nên không thể cải thiện cận đang tìm ở phía lớn hơn. Ta chỉ cần sang phải.
+Similarly, if `target` is greater than the current key, every key in the left subtree is smaller than the current key, so it cannot improve a larger-side bound. We only need to go right.
 
-Đây là lý do tìm cận trong BST đi theo một đường, thay vì duyệt mọi nút.
+This is why bound lookup in a BST follows a single path instead of visiting every node.
 
-## 3. Chuẩn hóa thuật ngữ cận dưới và cận trên
+## 3. Standardizing Floor and Ceiling Terminology
 
-Tên gọi giữa sách, thư viện và ngôn ngữ có thể khác nhau. Để tránh nhập nhằng, bài này dùng các định nghĩa sau với một tập khóa đã sắp tăng:
+Names vary across books, libraries, and languages. To avoid ambiguity, this lesson uses the following definitions for a sorted ascending set of keys:
 
-| Tên | Định nghĩa | So với target | Tên thường gặp |
+| Name | Definition | Relative to target | Common aliases |
 | --- | --- | --- | --- |
-| **Floor** | Khóa lớn nhất không vượt quá target | `key <= target` | predecessor bao gồm |
-| **Strict predecessor** | Khóa lớn nhất nhỏ hơn target | `key < target` | predecessor nghiêm ngặt |
-| **Ceil** | Khóa nhỏ nhất không nhỏ hơn target | `key >= target` | successor bao gồm |
-| **Strict successor** | Khóa nhỏ nhất lớn hơn target | `key > target` | successor nghiêm ngặt |
-| **Lower bound** | Phần tử đầu tiên không nhỏ hơn target | `key >= target` | tương đương ceil |
-| **Upper bound** | Phần tử đầu tiên lớn hơn target | `key > target` | strict successor |
+| **Floor** | Largest key not exceeding target | `key <= target` | inclusive predecessor |
+| **Strict predecessor** | Largest key smaller than target | `key < target` | strict predecessor |
+| **Ceil** | Smallest key not smaller than target | `key >= target` | inclusive successor |
+| **Strict successor** | Smallest key greater than target | `key > target` | strict successor |
+| **Lower bound** | First element not smaller than target | `key >= target` | equivalent to ceil |
+| **Upper bound** | First element greater than target | `key > target` | strict successor |
 
-Trong một số tài liệu, “cận dưới” có thể được dùng theo ngữ cảnh khác. Vì vậy khi thiết kế API, hãy ghi rõ **điều kiện `<`, `<=`, `>`, hay `>=`** thay vì chỉ đặt tên `lower` hoặc `upper`.
+In some texts, "lower bound" may be used in a different sense. Therefore, when designing an API, document the exact **`<`, `<=`, `>`, or `>=` condition** instead of only naming it `lower` or `upper`.
 
-Ví dụ với các khóa:
+Example with keys:
 
 ~~~text
 [10, 20, 30, 40, 50]
 ~~~
 
-và target = 30:
+and `target = 30`:
 
-- Floor(30) = 30.
-- Strict predecessor(30) = 20.
-- Ceil(30) = 30.
-- Strict successor(30) = 40.
-- Lower bound(30) = 30.
-- Upper bound(30) = 40.
+- `Floor(30) = 30`.
+- `Strict predecessor(30) = 20`.
+- `Ceil(30) = 30`.
+- `Strict successor(30) = 40`.
+- `Lower bound(30) = 30`.
+- `Upper bound(30) = 40`.
 
-Nếu target = 35:
+If `target = 35`:
 
-- Floor(35) = 30.
-- Strict predecessor(35) = 30.
-- Ceil(35) = 40.
-- Strict successor(35) = 40.
+- `Floor(35) = 30`.
+- `Strict predecessor(35) = 30`.
+- `Ceil(35) = 40`.
+- `Strict successor(35) = 40`.
 
-Nếu target = 10, strict predecessor không tồn tại; nếu target = 50, strict successor không tồn tại.
+If `target = 10`, strict predecessor does not exist; if `target = 50`, strict successor does not exist.
 
-## 4. Tìm floor: khóa lớn nhất ≤ target
+## 4. Finding Floor: Largest Key ≤ Target
 
-### 4.1. Ý tưởng
+### 4.1. Idea
 
-Ta cần khóa lớn nhất thỏa:
+We need the largest key satisfying:
 
 \[
 key \le target.
 \]
 
-Tại nút có khóa k:
+At a node with key k:
 
-- Nếu `k == target`, k chính là floor; có thể trả ngay.
-- Nếu `k < target`, k là một **ứng viên floor**. Tuy nhiên có thể có khóa lớn hơn target ở cây con phải nhưng vẫn ≤ target, nên tiếp tục sang phải.
-- Nếu `k > target`, k và toàn bộ cây con phải đều quá lớn; đi sang trái để tìm khóa nhỏ hơn.
+- If `k == target`, k is the floor; return immediately.
+- If `k < target`, k is a **floor candidate**. However, there may be a larger key in the right subtree that is still ≤ target, so continue right.
+- If `k > target`, k and its entire right subtree are too large; go left to look for smaller keys.
 
-### 4.2. Mã Python lặp
+### 4.2. Iterative Python Code
 
 ~~~python
 def floor_node(root, target):
-    """Trả nút có key lớn nhất <= target; None nếu không tồn tại."""
+    """Return node with largest key <= target; None if none exists."""
     current = root
     candidate = None
 
@@ -159,15 +159,15 @@ def floor_node(root, target):
     return candidate
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~python
-# Dùng lớp Node(key, left, right) sẽ định nghĩa ở mục 7.
+# Uses the Node(key, left, right) class defined in Section 7.
 ~~~
 
-### 4.3. Mô phỏng
+### 4.3. Trace
 
-Với BST:
+With the BST:
 
 ~~~text
                  50
@@ -177,46 +177,46 @@ Với BST:
           20   40  60   80
 ~~~
 
-Tìm floor(45):
+Find `floor(45)`:
 
-1. 45 < 50 → sang trái, chưa có ứng viên.
-2. 45 > 30 → lưu 30 làm ứng viên, sang phải.
-3. 45 > 40 → cập nhật ứng viên thành 40, sang phải.
-4. Không còn nút → trả 40.
+1. 45 < 50 → go left, no candidate yet.
+2. 45 > 30 → save 30 as candidate, go right.
+3. 45 > 40 → update candidate to 40, go right.
+4. No more nodes → return 40.
 
-Kết quả **floor(45) = 40**. Nút 40 là khóa lớn nhất trong cây mà không vượt quá 45.
+Result: **floor(45) = 40**. Node 40 is the largest key in the tree not exceeding 45.
 
-### 4.4. Bất biến khi tìm floor
+### 4.4. Invariant While Finding Floor
 
-Trong suốt vòng lặp:
+Throughout the loop:
 
-- `candidate` là khóa lớn nhất đã gặp và thỏa `candidate.key <= target`.
-- Nếu `current.key < target`, các khóa ở cây con trái đều nhỏ hơn current, nên không thể tốt hơn current làm floor; current trở thành ứng viên rồi ta tìm ở phải.
-- Nếu `current.key > target`, current và cây con phải đều lớn hơn target, nên không thể là đáp án; chỉ cây con trái còn khả năng.
+- `candidate` is the largest key seen so far satisfying `candidate.key <= target`.
+- If `current.key < target`, all keys in the left subtree are smaller than `current`, so none can beat `current` as floor; `current` becomes the candidate and we search the right.
+- If `current.key > target`, `current` and its right subtree are all greater than `target`, so they cannot be the answer; only the left subtree remains possible.
 
-Khi đường tìm kiếm kết thúc, mọi vùng có thể chứa khóa lớn hơn ứng viên nhưng vẫn ≤ target đã được loại trừ. Vì vậy candidate là floor nếu tồn tại.
+When the search path ends, every region that could contain a key larger than `candidate` while still ≤ target has been eliminated. Thus `candidate` is the floor if one exists.
 
-## 5. Tìm ceil: khóa nhỏ nhất ≥ target
+## 5. Finding Ceil: Smallest Key ≥ Target
 
-### 5.1. Ý tưởng
+### 5.1. Idea
 
-Ta cần khóa nhỏ nhất thỏa:
+We need the smallest key satisfying:
 
 \[
 key \ge target.
 \]
 
-Tại nút có khóa k:
+At a node with key k:
 
-- Nếu `k == target`, trả ngay.
-- Nếu `k > target`, k là ứng viên ceil; tiếp tục sang trái để tìm một khóa nhỏ hơn nhưng vẫn ≥ target.
-- Nếu `k < target`, k và toàn bộ cây con trái đều quá nhỏ; sang phải.
+- If `k == target`, return immediately.
+- If `k > target`, k is a ceil candidate; continue left to look for a smaller key that is still ≥ target.
+- If `k < target`, k and its entire left subtree are too small; go right.
 
-### 5.2. Mã Python lặp
+### 5.2. Iterative Python Code
 
 ~~~python
 def ceil_node(root, target):
-    """Trả nút có key nhỏ nhất >= target; None nếu không tồn tại."""
+    """Return node with smallest key >= target; None if none exists."""
     current = root
     candidate = None
 
@@ -233,35 +233,35 @@ def ceil_node(root, target):
     return candidate
 ~~~
 
-Với cây mẫu, tìm ceil(45):
+On the sample tree, find `ceil(45)`:
 
-1. 45 < 50 → lưu 50 làm ứng viên, sang trái.
-2. 45 > 30 → sang phải.
-3. 45 > 40 → sang phải.
-4. Không còn nút → trả 50.
+1. 45 < 50 → save 50 as candidate, go left.
+2. 45 > 30 → go right.
+3. 45 > 40 → go right.
+4. No more nodes → return 50.
 
-Kết quả **ceil(45) = 50**.
+Result: **ceil(45) = 50**.
 
-### 5.3. Bất biến khi tìm ceil
+### 5.3. Invariant While Finding Ceil
 
-- `candidate` là khóa nhỏ nhất đã gặp và thỏa `candidate.key >= target`.
-- Nếu `current.key > target`, cây con phải chỉ có khóa lớn hơn current nên không thể cải thiện ceil; lưu current và đi trái.
-- Nếu `current.key < target`, current và cây con trái đều nhỏ hơn target; đi phải.
+- `candidate` is the smallest key seen so far satisfying `candidate.key >= target`.
+- If `current.key > target`, the right subtree only has keys greater than `current` and cannot improve ceil; save `current` and go left.
+- If `current.key < target`, `current` and its left subtree are all smaller than `target`; go right.
 
-Khi kết thúc, candidate là khóa nhỏ nhất không nhỏ hơn target nếu có.
+When done, `candidate` is the smallest key not smaller than `target`, if one exists.
 
-## 6. Tìm cận dưới và cận trên trong cùng một lượt
+## 6. Finding Floor and Ceil in a Single Pass
 
-Nếu mục tiêu cuối cùng là tìm **khóa gần nhất**, ta thường cần cả hai ứng viên:
+If the ultimate goal is to find the **nearest key**, we usually need both candidates:
 
-- floor = khóa lớn nhất ≤ target.
-- ceil = khóa nhỏ nhất ≥ target.
+- floor = largest key ≤ target.
+- ceil = smallest key ≥ target.
 
-Có thể tìm đồng thời bằng một đường đi:
+Both can be found simultaneously along one path:
 
 ~~~python
 def floor_ceil_nodes(root, target):
-    """Trả (floor_node, ceil_node), mỗi bên có thể là None."""
+    """Return (floor_node, ceil_node), either side may be None."""
     current = root
     floor_candidate = None
     ceil_candidate = None
@@ -280,9 +280,9 @@ def floor_ceil_nodes(root, target):
     return floor_candidate, ceil_candidate
 ~~~
 
-### 6.1. Mô phỏng tìm hai ứng viên
+### 6.1. Tracing Both Candidates
 
-Tìm quanh target = 45 trong cây mẫu:
+Search around `target = 45` in the sample tree:
 
 ~~~text
                  50
@@ -292,24 +292,24 @@ Tìm quanh target = 45 trong cây mẫu:
           20   40  60   80
 ~~~
 
-| Nút đang xét | So sánh | Ứng viên floor | Ứng viên ceil | Hướng tiếp theo |
+| Current node | Comparison | Floor candidate | Ceil candidate | Next direction |
 | ---: | --- | ---: | ---: | --- |
-| 50 | 45 < 50 | — | 50 | Trái |
-| 30 | 45 > 30 | 30 | 50 | Phải |
-| 40 | 45 > 40 | 40 | 50 | Phải |
-| None | Kết thúc | 40 | 50 | — |
+| 50 | 45 < 50 | — | 50 | Left |
+| 30 | 45 > 30 | 30 | 50 | Right |
+| 40 | 45 > 40 | 40 | 50 | Right |
+| None | End | 40 | 50 | — |
 
-Kết quả:
+Result:
 
 \[
 floor(45)=40,\qquad ceil(45)=50.
 \]
 
-Đây là hai khóa kề mục tiêu trong thứ tự đã sắp. Không cần tìm tất cả khóa rồi sắp xếp lại.
+These are the two keys adjacent to the target in sorted order. There is no need to fetch all keys and sort them again.
 
-### 6.2. Khi target bằng một khóa có sẵn
+### 6.2. When Target Equals an Existing Key
 
-Nếu gặp `current.key == target`, cả floor và ceil bao gồm đều bằng khóa đó. Hàm trả cùng một nút ở hai vị trí:
+If `current.key == target` is encountered, both inclusive floor and inclusive ceil equal that key. The function returns the same node in both positions:
 
 ~~~python
 floor_node, ceil_node = floor_ceil_nodes(root, 40)
@@ -319,11 +319,11 @@ assert ceil_node.key == 40
 assert floor_node is ceil_node
 ~~~
 
-Nếu API yêu cầu **strict predecessor** và **strict successor**, khóa bằng target phải bị bỏ qua; xem mục 8.
+If the API requires **strict predecessor** and **strict successor**, keys equal to `target` must be skipped; see Section 8.
 
-## 7. Cài đặt hoàn chỉnh và ví dụ chạy
+## 7. Complete Implementation and Runnable Example
 
-### 7.1. Định nghĩa nút và dựng BST mẫu
+### 7.1. Node Definition and Building a Sample BST
 
 ~~~python
 from dataclasses import dataclass
@@ -344,7 +344,7 @@ def insert(root, key):
 
     while True:
         if key == current.key:
-            # Chính sách của ví dụ: không chèn khóa trùng.
+            # Sample policy: do not insert duplicate keys.
             return root
 
         if key < current.key:
@@ -364,7 +364,7 @@ for key in [50, 30, 70, 20, 40, 60, 80]:
     root = insert(root, key)
 ~~~
 
-### 7.2. Kết hợp các hàm tìm cận
+### 7.2. Combining the Bound Functions
 
 ~~~python
 def floor_value(root, target):
@@ -395,30 +395,30 @@ assert floor_ceil_values(root, 90) == (80, None)
 assert floor_ceil_values(None, 45) == (None, None)
 ~~~
 
-Các hàm trả `None` khi không có cận tương ứng. Trong ứng dụng thật, nếu `None` cũng là một khóa hợp lệ, nên trả kết quả có cờ tồn tại hoặc dùng sentinel riêng thay vì dùng `None` cho cả “không có nút”.
+These functions return `None` when the corresponding bound does not exist. In a real application, if `None` can also be a valid key, return a result with an existence flag or use a dedicated sentinel instead of using `None` for "no node."
 
-### 7.3. Độ phức tạp của cài đặt
+### 7.3. Complexity of the Implementation
 
-Mỗi vòng lặp đi đúng một nhánh trái hoặc phải. Với chiều cao h:
+Each iteration follows exactly one left or right branch. For tree height h:
 
-- Thời gian: **O(h)**.
-- Bộ nhớ phụ: **O(1)** với phiên bản lặp.
-- Không tạo danh sách tất cả khóa và không sắp xếp lại dữ liệu.
+- Time: **O(h)**.
+- Auxiliary space: **O(1)** for the iterative version.
+- Does not build a list of all keys and does not re-sort data.
 
-Cây cân bằng có h = O(log n), nên tìm cận O(log n). Cây lệch có h = O(n), nên tìm cận có thể O(n).
+A balanced tree has h = O(log n), so bound lookup takes O(log n). A skewed tree has h = O(n), so bound lookup can take O(n).
 
-## 8. Cận nghiêm ngặt: predecessor và successor
+## 8. Strict Bounds: Predecessor and Successor
 
-Floor/ceil bao gồm trường hợp bằng target. Nhiều API cần cận **nghiêm ngặt**:
+Floor/ceil include equality with `target`. Many APIs need **strict** bounds:
 
-- **Predecessor(x):** khóa lớn nhất `< x`.
-- **Successor(x):** khóa nhỏ nhất `> x`.
+- **Predecessor(x):** largest key `< x`.
+- **Successor(x):** smallest key `> x`.
 
-### 8.1. Cài đặt predecessor
+### 8.1. Implementing Predecessor
 
 ~~~python
 def predecessor_node(root, target):
-    """Khóa lớn nhất < target."""
+    """Largest key < target."""
     current = root
     candidate = None
 
@@ -427,17 +427,17 @@ def predecessor_node(root, target):
             candidate = current
             current = current.right
         else:
-            # current >= target, chỉ nhánh trái còn cơ hội.
+            # current >= target, only left branch still has a chance.
             current = current.left
 
     return candidate
 ~~~
 
-### 8.2. Cài đặt successor
+### 8.2. Implementing Successor
 
 ~~~python
 def successor_node(root, target):
-    """Khóa nhỏ nhất > target."""
+    """Smallest key > target."""
     current = root
     candidate = None
 
@@ -446,13 +446,13 @@ def successor_node(root, target):
             candidate = current
             current = current.left
         else:
-            # current <= target, chỉ nhánh phải còn cơ hội.
+            # current <= target, only right branch still has a chance.
             current = current.right
 
     return candidate
 ~~~
 
-Với target = 40:
+With `target = 40`:
 
 ~~~python
 pred = predecessor_node(root, 40)
@@ -462,32 +462,32 @@ assert pred.key == 30
 assert succ.key == 50
 ~~~
 
-Với target = 45, hai cận nghiêm ngặt trùng giá trị với floor/ceil vì không có khóa nào bằng 45:
+With `target = 45`, the two strict bounds match floor/ceil because no key equals 45:
 
 ~~~python
 assert predecessor_node(root, 45).key == 40
 assert successor_node(root, 45).key == 50
 ~~~
 
-### 8.3. Lower bound và upper bound trong thư viện
+### 8.3. Lower Bound and Upper Bound in Libraries
 
-Trong nhiều thư viện, tên gọi:
+In many libraries, the naming is:
 
-- `lower_bound(x)` trả iterator tới phần tử đầu tiên **không nhỏ hơn x**, tức `>= x`.
-- `upper_bound(x)` trả iterator tới phần tử đầu tiên **lớn hơn x**, tức `> x`.
+- `lower_bound(x)` returns an iterator to the first element **not smaller than x**, i.e., `>= x`.
+- `upper_bound(x)` returns an iterator to the first element **greater than x**, i.e., `> x`.
 
-Với BST không có khóa trùng, hai hàm này tương đương **ceil** và **strict successor**. Trong cấu trúc có khóa trùng, khác biệt trở nên quan trọng vì lower bound có thể trỏ tới bản ghi đầu tiên bằng x, còn upper bound trỏ sau tất cả bản ghi bằng x theo thứ tự sắp xếp.
+For a BST without duplicate keys, these correspond to **ceil** and **strict successor**. In structures with duplicate keys, the distinction becomes important because `lower_bound` can point to the first record equal to x, whereas `upper_bound` points past all records equal to x in sorted order.
 
-## 9. Chọn khóa gần nhất theo khoảng cách
+## 9. Choosing the Nearest Key by Distance
 
-### 9.1. Chỉ cần so sánh hai ứng viên
+### 9.1. Only Two Candidates Need to Be Compared
 
-Nếu khóa nằm trong miền có khoảng cách xác định — ví dụ số nguyên, số thực, timestamp — khóa gần nhất với target phải là một trong hai ứng viên:
+If keys lie in a domain with a well-defined distance — such as integers, floats, or timestamps — the key closest to `target` must be one of two candidates:
 
-- Khóa lớn nhất ≤ target.
-- Khóa nhỏ nhất ≥ target.
+- Largest key ≤ target.
+- Smallest key ≥ target.
 
-Lý do: mọi khóa nhỏ hơn floor đều xa target hơn floor; mọi khóa lớn hơn ceil đều xa target hơn ceil. Vì vậy, chỉ cần so sánh:
+Reason: every key smaller than `floor` is farther from `target` than `floor`; every key larger than `ceil` is farther from `target` than `ceil`. Therefore, we only need to compare:
 
 \[
 d_{\text{floor}}=target-floor,
@@ -495,19 +495,19 @@ d_{\text{floor}}=target-floor,
 d_{\text{ceil}}=ceil-target.
 \]
 
-Với target=45, floor=40, ceil=50:
+With `target=45`, `floor=40`, `ceil=50`:
 
 \[
 d_{\text{floor}}=5,\qquad d_{\text{ceil}}=5.
 \]
 
-Hai khóa cách đều target; cần chính sách xử lý hòa.
+Both keys are equidistant from `target`; a tie-breaking policy is required.
 
-### 9.2. Hàm trả khóa gần nhất cho số
+### 9.2. Function Returning the Nearest Numeric Key
 
 ~~~python
 def nearest_key(root, target):
-    """Trả khóa gần target nhất; hòa thì ưu tiên khóa nhỏ hơn."""
+    """Return key closest to target; on ties, prefer the smaller key."""
     floor, ceil = floor_ceil_nodes(root, target)
 
     if floor is None and ceil is None:
@@ -528,7 +528,7 @@ def nearest_key(root, target):
     return ceil.key
 
 
-assert nearest_key(root, 45) == 40  # Hòa: chọn khóa nhỏ hơn.
+assert nearest_key(root, 45) == 40  # Tie: pick the smaller key.
 assert nearest_key(root, 46) == 50
 assert nearest_key(root, 44) == 40
 assert nearest_key(root, 10) == 20
@@ -536,43 +536,43 @@ assert nearest_key(root, 90) == 80
 assert nearest_key(None, 45) is None
 ~~~
 
-Hàm giả định khóa là số có thể trừ và so sánh theo khoảng cách thông thường. Nếu mục tiêu là timestamp, có thể chuyển về số giây hoặc dùng `timedelta` phù hợp. Nếu khóa chỉ là chuỗi hoặc đối tượng không có metric, **không thể tự kết luận khóa nào “gần nhất”** chỉ từ thứ tự.
+The function assumes keys are numbers that can be subtracted and compared by standard distance. If targets are timestamps, convert them to seconds or use an appropriate `timedelta`. If keys are merely strings or objects without a metric, **you cannot automatically deduce which key is "closest"** from ordering alone.
 
-### 9.3. Quy tắc khi hai ứng viên cách đều
+### 9.3. Policy When Both Candidates Are Equidistant
 
-Với target=45, hai khóa 40 và 50 có khoảng cách 5. Các chính sách hợp lệ có thể là:
+For `target=45`, both 40 and 50 have distance 5. Valid policies include:
 
-- Ưu tiên khóa nhỏ hơn (floor).
-- Ưu tiên khóa lớn hơn (ceil).
-- Trả cả hai ứng viên để caller quyết định.
-- Dùng một tiêu chí phụ, ví dụ bản ghi mới hơn, mức độ ưu tiên hoặc thời gian cập nhật.
+- Prefer the smaller key (floor).
+- Prefer the larger key (ceil).
+- Return both candidates so the caller decides.
+- Use a secondary criterion, such as newer record, priority level, or update time.
 
-Không có quy tắc “đúng duy nhất” cho hòa nếu đề bài chưa quy định. Mã mẫu chọn **khóa nhỏ hơn khi bằng khoảng cách**, vì điều kiện `<=` ở phép so sánh khoảng cách.
+There is no "single right" tie-breaking rule unless specified by the problem. The sample code chooses **the smaller key on equal distances** because of `<=` in the distance comparison.
 
-### 9.4. Tránh dùng khoảng cách sai miền
+### 9.4. Avoid Applying Distance to the Wrong Domain
 
-Với chuỗi:
+For strings:
 
 ~~~python
 keys = ["apple", "banana", "pear"]
 ~~~
 
-Ta có thể xác định phần tử đứng trước/sau theo thứ tự từ điển, nhưng `abs("banana" - "apple")` không có ý nghĩa. Nếu cần “gần nhất” theo chuỗi, phải định nghĩa metric riêng, ví dụ Levenshtein distance; khi ấy hai cận từ BST **không nhất thiết** chứa ứng viên có khoảng cách chỉnh sửa nhỏ nhất. Có thể cần duyệt nhiều nút hoặc một chỉ mục chuyên dụng.
+We can determine which element comes before/after in lexicographical order, yet `abs("banana" - "apple")` is meaningless. If "closest" is needed for strings, a dedicated metric such as Levenshtein distance must be defined; in that case, the two bounds from a BST **do not necessarily** include the candidate with minimum edit distance. Traversing more nodes or using a specialized index may be necessary.
 
-Tương tự, với các khóa chỉ có quan hệ thứ tự bộ phận hoặc comparator không tạo thứ tự toàn phần, khái niệm floor/ceil có thể không tồn tại hoặc không duy nhất. BST cần một quan hệ so sánh nhất quán.
+Similarly, for keys with only a partial order or a comparator that does not define a total order, floor/ceil may not exist or may not be unique. A BST needs a consistent comparison relation.
 
-## 10. Tìm khoảng khóa và liệt kê các khóa trong đoạn
+## 10. Key Ranges and Listing Keys in an Interval
 
-Khi đã hiểu floor/ceil, ta có thể giải các truy vấn lân cận:
+Once floor/ceil are understood, neighbor queries can be solved:
 
-- Tìm khóa đầu tiên `>= low`.
-- Duyệt tiếp theo thứ tự inorder cho tới khi khóa vượt `high`.
+- Find the first key `>= low`.
+- Continue in inorder until keys exceed `high`.
 
-Với cây BST, một phép duyệt có cắt nhánh:
+On a BST, a pruned traversal:
 
 ~~~python
 def keys_in_range(root, low, high):
-    """Trả các khóa thuộc đoạn đóng [low, high] theo thứ tự tăng."""
+    """Return keys in the closed interval [low, high] in ascending order."""
     result = []
     stack = []
     current = root
@@ -583,7 +583,7 @@ def keys_in_range(root, low, high):
                 stack.append(current)
                 current = current.left
             else:
-                # current < low, toàn bộ cây con trái cũng < low.
+                # current < low, so the entire left subtree is also < low.
                 current = current.right
 
         if not stack:
@@ -592,7 +592,7 @@ def keys_in_range(root, low, high):
         node = stack.pop()
 
         if node.key > high:
-            # Nút và toàn bộ cây con phải đều > high.
+            # Node and its entire right subtree are > high.
             break
 
         result.append(node.key)
@@ -607,13 +607,13 @@ assert keys_in_range(root, 90, 100) == []
 assert keys_in_range(root, 70, 60) == []
 ~~~
 
-Nếu kết quả có k khóa, chi phí lý tưởng của một BST cân bằng là khoảng **O(log n + k)**: đi tới vùng bắt đầu, rồi thăm các nút trong đoạn. Với BST lệch, cận theo chiều cao tổng quát là O(h+k), có thể O(n).
+If the result has k keys, the ideal cost on a balanced BST is roughly **O(log n + k)**: travel to the starting region, then visit the nodes in the interval. On a skewed BST, the general bound in terms of height is O(h+k), which can be O(n).
 
-Đây là ưu thế của cấu trúc có thứ tự so với hash map: hash map tìm khóa chính xác nhanh theo kỳ vọng nhưng **không trực tiếp hỗ trợ thứ tự lân cận hoặc truy vấn khoảng**.
+This is an advantage of ordered structures over hash maps: hash maps support fast exact lookups in expectation, yet **do not directly support neighbor ordering or range queries**.
 
-## 11. Cận trong BST cân bằng và BST không cân bằng
+## 11. Bounds in Balanced vs. Unbalanced BSTs
 
-### 11.1. Cây cân bằng
+### 11.1. Balanced Trees
 
 ~~~text
                  50
@@ -623,13 +623,13 @@ Nếu kết quả có k khóa, chi phí lý tưởng của một BST cân bằng
           20   40  60   80
 ~~~
 
-Chiều cao h có bậc O(log n). Các phép tìm floor, ceil, predecessor, successor đều O(log n).
+Height h is O(log n). Floor, ceil, predecessor, and successor lookups are all O(log n).
 
-Các cấu trúc như **AVL tree** và **Red-Black tree** duy trì chiều cao logarithmic thông qua phép quay và quy tắc cân bằng. Vì vậy chúng cung cấp cận O(log n) cho thao tác tìm kiếm/cận trong trường hợp xấu nhất theo các bảo đảm của cấu trúc.
+Structures such as **AVL trees** and **Red-Black trees** maintain logarithmic height via rotations and balance rules. Thus they provide O(log n) worst-case bounds for search/bound operations according to their structural guarantees.
 
-### 11.2. Cây lệch
+### 11.2. Skewed Trees
 
-Nếu chèn các khóa tăng dần vào BST không tự cân bằng:
+If keys are inserted in ascending order into a non-self-balancing BST:
 
 ~~~text
 10
@@ -643,31 +643,31 @@ Nếu chèn các khóa tăng dần vào BST không tự cân bằng:
             50
 ~~~
 
-chiều cao h = n. Tìm ceil/floor có thể đi qua gần mọi nút, thành O(n). Việc thuật toán “chỉ đi một nhánh” không bảo đảm O(log n) nếu cây không được cân bằng.
+height is h = n. Finding ceil/floor can walk nearly every node, becoming O(n). That an algorithm "only follows one branch" does not guarantee O(log n) if the tree is unbalanced.
 
-### 11.3. Khi nào cần cấu trúc tự cân bằng?
+### 11.3. When Is a Self-Balancing Structure Needed?
 
-Nếu dữ liệu được chèn theo thứ tự khó dự đoán hoặc có thể tăng dần liên tục, BST thường không cân bằng có thể suy giảm hiệu năng. Cân nhắc:
+If data is inserted in an unpredictable order or can arrive continuously sorted, an unbalanced plain BST can degrade in performance. Consider:
 
-- **AVL:** cân bằng chiều cao chặt, phù hợp workload tra cứu nhiều.
-- **Red-Black tree:** cân bằng mềm hơn, thường dùng trong ordered map/set.
-- **Treap:** kết hợp BST theo khóa và heap theo priority ngẫu nhiên; kỳ vọng chiều cao logarithmic khi priority phù hợp.
-- **Sorted array:** tìm cận O(log n), nhưng chèn/xóa ở giữa O(n) do dịch phần tử.
-- **B-tree/B+ tree:** hữu ích cho dữ liệu lưu trên đĩa hoặc hệ quản trị cơ sở dữ liệu.
+- **AVL:** tight height balance, well suited for read-heavy workloads.
+- **Red-Black tree:** looser balance, commonly used in ordered maps/sets.
+- **Treap:** combines a BST by key with a heap by random priority; expected logarithmic height when priorities are suitable.
+- **Sorted array:** O(log n) bound lookup, but O(n) middle insert/delete due to shifting elements.
+- **B-tree/B+ tree:** useful for disk-backed data or database management systems.
 
-Không phải mọi lớp BST trong ví dụ đều tự cân bằng. Mã `insert` ở mục 7 chỉ để dựng cây nhỏ minh họa; nó không phải AVL hay Red-Black tree.
+Not every BST class in examples is self-balancing. The `insert` code in Section 7 is only for building small illustrative trees; it is not an AVL or Red-Black tree.
 
-## 12. Khóa trùng và nhiều bản ghi cùng khóa
+## 12. Duplicate Keys and Multiple Records Sharing a Key
 
-Trong ví dụ chính, `insert` bỏ qua khóa đã tồn tại. Nhưng hệ thống thực tế có thể có nhiều bản ghi cùng điểm, cùng thời điểm hoặc cùng giá trị phân loại.
+In the main example, `insert` skips keys that already exist. Real systems, however, may have multiple records sharing a score, timestamp, or category value.
 
-Có ba chính sách phổ biến:
+There are three common policies:
 
-1. **Unique key:** chỉ cho một nút mỗi khóa; chèn trùng là cập nhật giá trị hoặc từ chối.
-2. **Bucket/list tại một khóa:** mỗi nút cây lưu khóa và danh sách các bản ghi có cùng khóa.
-3. **Composite key:** thêm trường phụ để phân biệt, ví dụ `(score, record_id)`.
+1. **Unique key:** allow only one node per key; duplicate insertion updates the value or rejects.
+2. **Bucket/list at a key:** each tree node stores a key and a list of records sharing that key.
+3. **Composite key:** add a secondary field to disambiguate, e.g., `(score, record_id)`.
 
-### 12.1. Bucket tại mỗi khóa
+### 12.1. Bucket at Each Key
 
 ~~~python
 class BucketNode:
@@ -678,11 +678,11 @@ class BucketNode:
         self.right = None
 ~~~
 
-BST vẫn sắp theo `key`, còn các bản ghi bằng khóa được giữ trong `values`. Floor/ceil trả **khóa** và caller có thể đọc toàn bộ bucket. Nếu yêu cầu tìm một bản ghi cụ thể trong bucket, cần phân tích thêm chi phí tìm trong danh sách đó.
+The BST still sorts by `key`, while records with equal keys stay in `values`. Floor/ceil returns the **key** and the caller can read the entire bucket. If a specific record must be found inside the bucket, the cost of searching that list must also be analyzed.
 
-### 12.2. Composite key
+### 12.2. Composite Key
 
-Nếu cần thứ tự theo điểm rồi theo ID:
+If ordering by score and then by ID is needed:
 
 ~~~python
 records = [
@@ -692,39 +692,39 @@ records = [
 ]
 ~~~
 
-Ta có thể so sánh tuple theo thứ tự từ điển:
+We can compare tuples lexicographically:
 
-- So sánh điểm trước.
-- Nếu điểm bằng nhau, so sánh record ID.
+- Compare score first.
+- If scores are equal, compare record ID.
 
-Khi đó mọi khóa composite là duy nhất nếu record ID duy nhất, nhưng “gần nhất theo điểm” không đồng nghĩa “gần nhất theo tuple” nếu ID cũng tham gia thứ tự. Nếu muốn lấy tất cả bản ghi có điểm gần target, nên tìm floor/ceil **theo trường điểm** và xử lý bucket hoặc index phụ tương ứng.
+Then all composite keys are unique if record IDs are unique, but "closest by score" is not synonymous with "closest by tuple" if ID participates in ordering. To retrieve all records whose score is closest to `target`, find floor/ceil **by the score field** and handle the bucket or secondary index accordingly.
 
-### 12.3. Chọn semantics trước khi viết API
+### 12.3. Choose Semantics Before Writing the API
 
-Hãy xác định:
+Determine:
 
-- Floor/ceil trả **một khóa**, **một nút**, hay **tất cả bản ghi** tại khóa ấy?
-- Khi có nhiều bản ghi cùng khóa, có cần ổn định thứ tự không?
-- Cận strict bỏ toàn bộ bucket bằng target hay chỉ bỏ một bản ghi?
-- Tie-breaking giữa các khóa khác nhau cách đều được giải quyết ra sao?
+- Does floor/ceil return **one key**, **one node**, or **all records** at that key?
+- When multiple records share a key, is stable ordering required?
+- Do strict bounds skip the entire bucket equal to `target`, or only one record?
+- How are ties broken between equidistant distinct keys?
 
-Nếu không định nghĩa những điều này, API có thể đúng về thứ tự cây nhưng sai với nhu cầu nghiệp vụ.
+Without defining these, an API may be tree-order-correct yet wrong for business requirements.
 
-## 13. Các trường hợp biên cần kiểm thử
+## 13. Edge Cases That Must Be Tested
 
-| Trường hợp | Floor (≤) | Ceil (≥) | Ghi chú |
+| Case | Floor (≤) | Ceil (≥) | Notes |
 | --- | --- | --- | --- |
-| Cây rỗng | Không có | Không có | Trả sentinel/None |
-| Target bằng khóa nhỏ nhất | Khóa đó | Khóa đó | Strict predecessor không có |
-| Target bằng khóa lớn nhất | Khóa đó | Khóa đó | Strict successor không có |
-| Target nhỏ hơn mọi khóa | Không có | Khóa nhỏ nhất | Chỉ có cận trên |
-| Target lớn hơn mọi khóa | Khóa lớn nhất | Không có | Chỉ có cận dưới |
-| Target nằm giữa hai khóa | Khóa trước | Khóa sau | So khoảng cách nếu cần nearest |
-| Target tồn tại chính xác | Chính nó | Chính nó | Nearest trả target |
-| Hai cận cách đều | Có hai ứng viên | Có hai ứng viên | Phải quy định tie-breaking |
-| Khóa trùng | Phụ thuộc chính sách | Phụ thuộc chính sách | Bucket hoặc composite key |
+| Empty tree | None | None | Return sentinel/None |
+| Target equals minimum key | That key | That key | No strict predecessor |
+| Target equals maximum key | That key | That key | No strict successor |
+| Target smaller than all keys | None | Minimum key | Only upper bound exists |
+| Target larger than all keys | Maximum key | None | Only lower bound exists |
+| Target between two keys | Previous key | Next key | Compare distances if nearest is needed |
+| Exact match exists | Itself | Itself | Nearest returns target |
+| Two equidistant bounds | Two candidates | Two candidates | Must specify tie-breaking |
+| Duplicate keys | Policy-dependent | Policy-dependent | Bucket or composite key |
 
-Một bộ kiểm thử nhỏ:
+A small test suite:
 
 ~~~python
 assert floor_ceil_values(None, 5) == (None, None)
@@ -739,13 +739,13 @@ assert predecessor_node(root, 20) is None
 assert successor_node(root, 80) is None
 ~~~
 
-Ngoài ra, cần kiểm tra dữ liệu có thực sự là BST. Một thuật toán cận dựa trên bất biến cây; nếu một khóa nằm sai nhánh, hàm có thể bỏ qua ứng viên đúng và trả kết quả sai mà không nhất thiết phát hiện lỗi.
+Additionally, verify that the data is genuinely a BST. A bound algorithm relies on the tree invariant; if a key sits in the wrong branch, the function can skip the right candidate and return the wrong result without necessarily raising an error.
 
-## 14. Kiểm tra BST và quan hệ so sánh
+## 14. Validating a BST and Comparison Relations
 
-### 14.1. Không chỉ kiểm tra với cha trực tiếp
+### 14.1. Do Not Check Only Against the Direct Parent
 
-Cây sau vi phạm BST:
+The following tree violates BST:
 
 ~~~text
        50
@@ -755,9 +755,9 @@ Cây sau vi phạm BST:
         60
 ~~~
 
-60 nằm trong cây con trái của 50, dù 60 lớn hơn cha trực tiếp 30. Chỉ kiểm tra `left.key < node.key` và `right.key > node.key` ở từng nút **không đủ**. Mọi nút phải thỏa **giới hạn trên/dưới từ tất cả tổ tiên**.
+60 lies in the left subtree of 50, even though 60 is greater than its direct parent 30. Checking only `left.key < node.key` and `right.key > node.key` at each node **is not enough**. Every node must satisfy **upper/lower bounds from all ancestors**.
 
-### 14.2. Kiểm tra bằng khoảng giới hạn
+### 14.2. Validating with Bound Intervals
 
 ~~~python
 def is_bst(root):
@@ -780,89 +780,89 @@ def is_bst(root):
     return True
 ~~~
 
-Hàm dùng giả định **khóa phân biệt** và có thể so sánh bằng `<` theo một thứ tự toàn phần. Nếu `None` có thể là khóa hợp lệ, cần sentinel riêng để phân biệt “không có giới hạn” với giá trị khóa None.
+The function assumes **distinct keys** comparable with `<` under a total order. If `None` can be a valid key, a dedicated sentinel is needed to distinguish "unbounded" from the key value `None`.
 
-### 14.3. Comparator phải nhất quán
+### 14.3. The Comparator Must Be Consistent
 
-Các phép tìm cận dựa vào một quan hệ thứ tự nhất quán. Nếu comparator không bắc cầu, hoặc hai đối tượng có thể thay đổi thứ tự so sánh trong lúc nằm trong cây, bất biến BST không còn đáng tin.
+Bound lookups rely on a consistent ordering relation. If the comparator is not transitive, or two objects can change comparison order while in the tree, the BST invariant is no longer reliable.
 
-Với số thực có `NaN`, các phép so sánh thông thường không tạo thứ tự toàn phần vì `NaN < x`, `NaN > x` và `NaN == x` đều sai theo IEEE floating-point. Cần loại NaN, chuẩn hóa hoặc định nghĩa quy tắc so sánh riêng trước khi lưu vào BST.
+For floating-point numbers containing `NaN`, standard comparisons do not form a total order because `NaN < x`, `NaN > x`, and `NaN == x` are all false under IEEE floating-point. Exclude `NaN`, normalize, or define a custom comparison rule before storing into a BST.
 
-## 15. Tìm cận với comparator và khóa không phải số
+## 15. Bound Search with Comparators and Non-Numeric Keys
 
-Tìm **cận** chỉ cần quan hệ thứ tự, không cần phép trừ. Ví dụ có thể dùng BST lưu chuỗi mã khóa:
+Finding **bounds** only requires an ordering relation, not subtraction. For instance, a BST can store course code strings:
 
 ~~~text
 ["DS-001", "DS-010", "DS-020", "DS-100"]
 ~~~
 
-Ta vẫn có thể tìm lower bound theo thứ tự từ điển nếu đó là comparator đã thống nhất. Nhưng để tìm “gần nhất”, phải có một **hàm khoảng cách**:
+We can still find the lower bound in lexicographical order if that is the agreed comparator. However, finding the "nearest" requires a **distance function**:
 
 \[
 distance(key,target).
 \]
 
-Một metric hợp lệ thường cần không âm và có ý nghĩa theo miền dữ liệu; không phải mọi thứ tự đều cung cấp metric. Ví dụ:
+A valid metric typically needs to be non-negative and meaningful for the data domain; not every ordering provides a metric. For example:
 
-- Số nguyên: `abs(key - target)`.
-- Thời gian: chênh lệch giây hoặc mili giây.
-- Phiên bản phần mềm: có thể dùng thứ tự phiên bản, nhưng “khoảng cách” cần định nghĩa rõ; không nhất thiết lấy hiệu các thành phần.
-- Chuỗi: Levenshtein distance hoặc một metric miền riêng; ứng viên gần nhất có thể không phải floor/ceil từ điển.
+- Integers: `abs(key - target)`.
+- Timestamps: difference in seconds or milliseconds.
+- Software versions: version ordering can be used, but "distance" needs explicit definition; it is not necessarily component-wise subtraction.
+- Strings: Levenshtein distance or a domain-specific metric; the nearest candidate might not be the lexicographical floor/ceil.
 
-Nếu chỉ cần **các khóa ngay trước và ngay sau theo thứ tự**, BST là đủ. Nếu cần “gần nhất” theo một metric khác thứ tự BST, phải chọn thuật toán tìm kiếm phù hợp với metric đó.
+If you only need the **keys immediately before and after in order**, a BST suffices. If you need "nearest" under a metric unrelated to BST order, choose a search algorithm suited to that metric.
 
-## 16. So sánh BST với mảng đã sắp xếp và hash map
+## 16. Comparing BSTs with Sorted Arrays and Hash Maps
 
-| Cấu trúc | Tìm khóa chính xác | Tìm floor/ceil | Chèn/xóa | Ghi chú |
+| Structure | Exact key lookup | Floor/ceil lookup | Insert/delete | Notes |
 | --- | --- | --- | --- | --- |
-| BST không cân bằng | O(h) | O(h) | O(h) | h có thể O(n) |
-| AVL/Red-Black tree | O(log n) | O(log n) | O(log n) | Duy trì cân bằng |
-| Mảng đã sắp xếp | O(log n) | O(log n) bằng binary search | O(n) | Tốt khi đọc nhiều, ít cập nhật |
-| Hash map | O(1) kỳ vọng | Không có thứ tự cận trực tiếp | O(1) kỳ vọng/khấu hao | Tra chính xác, không hỗ trợ lân cận tự nhiên |
-| Heap | O(1) xem min/max tùy loại | Không phù hợp tìm cận tùy target | O(log n) thêm/lấy cực trị | Không giữ thứ tự toàn phần để tìm floor/ceil |
+| Unbalanced BST | O(h) | O(h) | O(h) | h can be O(n) |
+| AVL/Red-Black tree | O(log n) | O(log n) | O(log n) | Maintains balance |
+| Sorted array | O(log n) | O(log n) via binary search | O(n) | Good for read-heavy, rare updates |
+| Hash map | Expected O(1) | No direct bound ordering | Expected/amortized O(1) | Exact lookup, no natural neighbor support |
+| Heap | O(1) peek min/max per type | Unsuitable for arbitrary-target bounds | O(log n) insert/pop | Does not keep total order for floor/ceil |
 
-**Ví dụ chọn cấu trúc:**
+**Structure selection examples:**
 
-- Một cache tra theo ID chính xác: hash map thường phù hợp.
-- Một bảng giá cần tìm mức giá gần nhất hoặc mọi mức trong khoảng: ordered tree hoặc mảng đã sắp xếp phù hợp hơn.
-- Một luồng liên tục cần lấy giá trị nhỏ nhất/lớn nhất hiện tại: heap có thể phù hợp.
-- Dữ liệu tĩnh, cập nhật ít và truy vấn cận nhiều: mảng đã sắp xếp với binary search có thể đơn giản và cache-friendly.
+- A cache looking up by exact ID: a hash map is usually appropriate.
+- A price table needing the nearest price or all prices in a range: an ordered tree or sorted array fits better.
+- A continuous stream needing the current minimum/maximum: a heap may fit.
+- Static data with rare updates and frequent bound queries: a sorted array with binary search can be simple and cache-friendly.
 
-Không nên dùng BST chỉ vì nó “có thể tìm nhanh”; cần xét **mẫu truy vấn, cập nhật và yêu cầu thứ tự**.
+Do not use a BST simply because it "can search fast"; consider **query patterns, updates, and ordering requirements**.
 
-## 17. Những lỗi tư duy phổ biến
+## 17. Common Conceptual Mistakes
 
-**Lỗi 1 — Nhầm lower bound với floor.** Trong quy ước bài này, lower bound là khóa nhỏ nhất ≥ target (ceil); floor là khóa lớn nhất ≤ target.
+**Mistake 1 — Confusing `lower_bound` with `floor`.** Under this lesson's convention, `lower_bound` is the smallest key ≥ target (`ceil`); `floor` is the largest key ≤ target.
 
-**Lỗi 2 — Quên phân biệt inclusive và strict.** Floor/ceil cho phép bằng target; predecessor/successor nghiêm ngặt loại trường hợp bằng.
+**Mistake 2 — Forgetting to distinguish inclusive and strict.** Floor/ceil allow equality with target; strict predecessor/successor exclude equality.
 
-**Lỗi 3 — Tìm cận bằng cách duyệt toàn bộ cây.** Có thể đúng nhưng tốn O(n); bất biến BST cho phép đi một nhánh O(h).
+**Mistake 3 — Finding bounds by traversing the entire tree.** Correct in output, yet costs O(n); the BST invariant enables a single-branch O(h) path.
 
-**Lỗi 4 — Nghĩ O(h) luôn là O(log n).** Chỉ cây cân bằng mới bảo đảm h=O(log n); BST lệch có h=O(n).
+**Mistake 4 — Thinking O(h) is always O(log n).** Only balanced trees guarantee h=O(log n); skewed BSTs have h=O(n).
 
-**Lỗi 5 — Cập nhật candidate sai hướng.** Tìm floor: gặp key < target thì lưu rồi đi phải. Tìm ceil: gặp key > target thì lưu rồi đi trái.
+**Mistake 5 — Updating the candidate in the wrong direction.** Finding floor: on `key < target`, save it then go right. Finding ceil: on `key > target`, save it then go left.
 
-**Lỗi 6 — Trả ứng viên đầu tiên tìm được.** Ứng viên cần tiếp tục được cải thiện bằng cách đi vào cây con có thể chứa khóa gần target hơn.
+**Mistake 6 — Returning the first candidate found.** Candidates must continue to be refined by descending into the subtree that may hold a key closer to target.
 
-**Lỗi 7 — Không xử lý target nằm ngoài miền khóa.** Có thể thiếu floor hoặc ceil; API phải biểu diễn trường hợp không có ứng viên.
+**Mistake 7 — Failing to handle targets outside the key range.** Floor or ceil may be missing; the API must represent the absence of a candidate.
 
-**Lỗi 8 — Chọn nearest mà không định nghĩa metric.** Thứ tự từ điển không tự tạo khoảng cách; phải có metric phù hợp.
+**Mistake 8 — Picking nearest without defining a metric.** Lexicographical order does not automatically create distance; an appropriate metric is required.
 
-**Lỗi 9 — Không quy định khi hai cận cách đều.** Cần tie-breaking hoặc trả cả hai.
+**Mistake 9 — Not specifying behavior when both bounds are equidistant.** Tie-breaking or returning both is needed.
 
-**Lỗi 10 — Xử lý khóa trùng mà không có chính sách.** Chọn unique key, bucket hoặc composite key trước khi cài cận.
+**Mistake 10 — Handling duplicate keys without a policy.** Choose unique key, bucket, or composite key before implementing bounds.
 
-**Lỗi 11 — Dùng BST sai bất biến.** Kiểm tra từng cha-con không đủ; cần đảm bảo giới hạn từ toàn bộ tổ tiên.
+**Mistake 11 — Using a BST with a broken invariant.** Checking individual parent–child edges is insufficient; bounds from all ancestors must be enforced.
 
-**Lỗi 12 — Comparator có NaN hoặc không bắc cầu.** Thuật toán cận không thể hoạt động đúng nếu thứ tự không nhất quán.
+**Mistake 12 — Comparator with NaN or lacking transitivity.** Bound algorithms cannot work properly if ordering is inconsistent.
 
-**Lỗi 13 — Dùng hash map rồi mong tìm predecessor/successor.** Hash map không giữ thứ tự; cần ordered tree, sorted array hoặc một chỉ mục có thứ tự.
+**Mistake 13 — Using a hash map and expecting to find predecessor/successor.** Hash maps do not preserve order; use an ordered tree, sorted array, or ordered index.
 
-**Lỗi 14 — Dùng phép trừ trên mọi loại khóa.** Chỉ tính nearest bằng khoảng cách khi kiểu khóa hỗ trợ metric đã định nghĩa.
+**Mistake 14 — Using subtraction on arbitrary key types.** Only compute nearest by distance when the key type supports a defined metric.
 
-## 18. Bài tập vận dụng có đáp án
+## 18. Practice Exercises with Answers
 
-Dùng BST:
+Use the BST:
 
 ~~~text
                  50
@@ -872,102 +872,102 @@ Dùng BST:
           20   40  60   80
 ~~~
 
-### Bài 1 — Tìm floor và ceil
+### Exercise 1 — Finding Floor and Ceil
 
-Với target=65, hãy tìm floor và ceil.
+For `target=65`, find floor and ceil.
 
-**Đáp án:** floor=60, ceil=70. Đây là hai khóa kề target theo thứ tự.
+**Answer:** `floor=60`, `ceil=70`. These are the two keys adjacent to target in order.
 
-### Bài 2 — Cận nghiêm ngặt
+### Exercise 2 — Strict Bounds
 
-Với target=70, hãy tìm predecessor và successor.
+For `target=70`, find predecessor and successor.
 
-**Đáp án:** predecessor=60, successor=80. Khóa bằng 70 không được nhận vì cả hai phép đều strict.
+**Answer:** `predecessor=60`, `successor=80`. Key 70 is excluded because both operations are strict.
 
-### Bài 3 — Mô phỏng floor
+### Exercise 3 — Tracing Floor
 
-Với target=45, liệt kê đường đi khi tìm floor.
+For `target=45`, list the traversal path when finding floor.
 
-**Đáp án:** 50 → 30 → 40 → None. Ứng viên lần lượt là None, 30, 40; kết quả 40.
+**Answer:** 50 → 30 → 40 → None. Candidates are successively None, 30, 40; result 40.
 
-### Bài 4 — Mô phỏng ceil
+### Exercise 4 — Tracing Ceil
 
-Với target=45, liệt kê đường đi khi tìm ceil.
+For `target=45`, list the traversal path when finding ceil.
 
-**Đáp án:** 50 → 30 → 40 → None. Ứng viên ceil được lưu tại 50; các nút 30 và 40 nhỏ hơn target nên đi phải; kết quả 50.
+**Answer:** 50 → 30 → 40 → None. The ceil candidate is saved at 50; nodes 30 and 40 are smaller than target so we go right; result 50.
 
-### Bài 5 — Target nhỏ hơn mọi khóa
+### Exercise 5 — Target Smaller Than All Keys
 
-Với target=5, floor và ceil là gì?
+For `target=5`, what are floor and ceil?
 
-**Đáp án:** floor không tồn tại; ceil=20. API trả `(None, 20)` theo quy ước mẫu.
+**Answer:** floor does not exist; `ceil=20`. The API returns `(None, 20)` per the sample convention.
 
-### Bài 6 — Target lớn hơn mọi khóa
+### Exercise 6 — Target Larger Than All Keys
 
-Với target=100, floor và ceil là gì?
+For `target=100`, what are floor and ceil?
 
-**Đáp án:** floor=80; ceil không tồn tại. API trả `(80, None)`.
+**Answer:** `floor=80`; ceil does not exist. The API returns `(80, None)`.
 
-### Bài 7 — Chọn khóa gần nhất
+### Exercise 7 — Choosing the Nearest Key
 
-Với target=44, floor=40 và ceil=50. Khóa nào gần hơn?
+For `target=44`, `floor=40` and `ceil=50`. Which key is closer?
 
-**Đáp án:** khoảng cách lần lượt là 4 và 6, nên nearest=40.
+**Answer:** distances are 4 and 6 respectively, so `nearest=40`.
 
-### Bài 8 — Tie-breaking
+### Exercise 8 — Tie-Breaking
 
-Với target=45, floor=40 và ceil=50 cách đều. Hàm `nearest_key` trong bài trả gì? Vì sao?
+For `target=45`, `floor=40` and `ceil=50` are equidistant. What does `nearest_key` in this lesson return? Why?
 
-**Đáp án:** trả 40 vì mã dùng `floor_distance <= ceil_distance`, nên khi hòa ưu tiên khóa nhỏ hơn. Đây là chính sách được chọn, không phải quy tắc bắt buộc của BST.
+**Answer:** returns 40 because the code uses `floor_distance <= ceil_distance`, preferring the smaller key on ties. This is a chosen policy, not a mandatory rule of BSTs.
 
-### Bài 9 — Cây lệch
+### Exercise 9 — Skewed Tree
 
-Một BST có n nút được tạo bằng cách chèn khóa tăng dần. Cận xấu nhất cho tìm floor là bao nhiêu?
+A BST with n nodes is built by inserting keys in ascending order. What is the worst-case bound for finding floor?
 
-**Đáp án:** O(n), vì chiều cao h=n và thuật toán đi theo đường dài gần n nút.
+**Answer:** O(n), because height h=n (in nodes) and the algorithm walks a path of nearly n nodes.
 
-### Bài 10 — Phân biệt lower_bound và floor
+### Exercise 10 — Distinguishing `lower_bound` and `floor`
 
-Với tập khóa `[10,20,30]`, target=20, lower_bound và floor trả gì? Nếu target=25 thì sao?
+For key set `[10,20,30]`, `target=20`, what do `lower_bound` and `floor` return? What if `target=25`?
 
-**Đáp án:** target=20: cả hai đều 20. target=25: lower_bound=30, floor=20. Lower bound là khóa nhỏ nhất ≥ target; floor là khóa lớn nhất ≤ target.
+**Answer:** `target=20`: both return 20. `target=25`: `lower_bound=30`, `floor=20`. Lower bound is the smallest key ≥ target; floor is the largest key ≤ target.
 
-### Bài 11 — Khóa trùng
+### Exercise 11 — Duplicate Keys
 
-Một cửa hàng có nhiều sản phẩm cùng giá 100. Nên lưu các sản phẩm thế nào để tìm floor/ceil theo giá?
+A store has multiple products with the same price 100. How should products be stored to support floor/ceil queries by price?
 
-**Đáp án:** Có thể dùng một nút cho khóa giá 100 và lưu danh sách sản phẩm trong bucket; hoặc dùng composite key có ID nhưng phải truy vấn cận theo trường giá. Chọn theo nhu cầu trả một sản phẩm hay tất cả sản phẩm cùng giá.
+**Answer:** Either use one node for price key 100 and store the list of products in a bucket; or use a composite key with an ID while querying bounds by the price field. Choose based on whether you want one product or all products at that price.
 
-### Bài 12 — Comparator không có metric
+### Exercise 12 — Comparator Without a Metric
 
-BST lưu tên khóa học theo thứ tự từ điển. Có thể lấy floor và ceil để tìm tên “gần nhất về chính tả” không?
+A BST stores course names in lexicographical order. Can floor and ceil be used to find the name "closest in spelling"?
 
-**Đáp án:** Không thể suy ra như vậy. Floor/ceil chỉ cho hai ứng viên theo thứ tự từ điển; khoảng cách chỉnh sửa có thể nhỏ nhất ở một tên nằm xa hơn trong thứ tự. Cần định nghĩa metric và phương pháp tìm kiếm theo metric ấy.
+**Answer:** That cannot be deduced directly. Floor/ceil only provide the two candidates in lexicographical order; minimum edit distance may occur at a name lying elsewhere in the ordering. A metric and a search method suited to that metric are needed.
 
-## 19. Quy trình áp dụng trong hệ thống
+## 19. Workflow for Applying in Systems
 
-Khi thiết kế API tìm cận hoặc khóa gần nhất, hãy đi theo các bước:
+When designing a bound-lookup or nearest-key API, follow these steps:
 
-1. **Chốt quan hệ thứ tự:** khóa so sánh bằng kiểu dữ liệu nào, có thứ tự toàn phần không, có giá trị đặc biệt như NaN không?
-2. **Chốt nghĩa cận:** inclusive `<=, >=` hay strict `<, >`; đặt tên API rõ ràng.
-3. **Chốt chính sách khóa trùng:** unique, bucket hay composite key.
-4. **Tìm hai ứng viên:** đi từ gốc và cập nhật floor/ceil khi gặp nút phù hợp.
-5. **Chỉ chọn nearest khi có metric:** tính khoảng cách và xử lý hòa theo quy tắc nghiệp vụ.
-6. **Kiểm thử biên:** cây rỗng, khóa nhỏ nhất/lớn nhất, target tồn tại, target nằm ngoài miền và target nằm giữa hai khóa.
-7. **Đánh giá chiều cao:** nếu dữ liệu có thể chèn theo thứ tự, chọn AVL/Red-Black tree hoặc cấu trúc có bảo đảm cân bằng.
-8. **Đo theo workload:** số truy vấn, tỷ lệ chèn/xóa, kích thước dữ liệu, phân bố khóa và yêu cầu truy vấn khoảng.
+1. **Lock down the ordering relation:** which data type compares keys, is there a total order, and are there special values like NaN?
+2. **Lock down bound semantics:** inclusive `<=, >=` or strict `<, >`; name APIs clearly.
+3. **Lock down the duplicate-key policy:** unique, bucket, or composite key.
+4. **Find both candidates:** start at the root and update floor/ceil when encountering suitable nodes.
+5. **Only pick nearest when a metric exists:** compute distance and break ties per business rules.
+6. **Test edge cases:** empty tree, minimum/maximum keys, exact target match, target out of range, and target between two keys.
+7. **Evaluate height:** if data may be inserted in sorted order, choose an AVL/Red-Black tree or a structure with balance guarantees.
+8. **Measure against workload:** query volume, insert/delete ratio, data size, key distribution, and range query needs.
 
-Nếu hệ thống chỉ cần tra khóa chính xác, hash map có thể đơn giản hơn. Nếu cần **cận, predecessor/successor, nearest theo thứ tự hoặc truy vấn khoảng**, một ordered map/set như AVL hoặc Red-Black tree thường là lựa chọn phù hợp. Nếu dữ liệu tĩnh, mảng đã sắp xếp và binary search cũng là phương án hiệu quả.
+If the system only needs exact key lookups, a hash map may be simpler. If it needs **bounds, predecessor/successor, ordered nearest, or range queries**, an ordered map/set such as an AVL or Red-Black tree is typically appropriate. For static data, a sorted array with binary search is also effective.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Tìm cận trong BST** tận dụng bất biến thứ tự để xác định ứng viên bằng một đường đi từ gốc:
+**Bound lookup in a BST** leverages the ordering invariant to identify candidates along a single path from the root:
 
-- **Floor** là khóa lớn nhất `<= target`; nếu nút hiện tại nhỏ hơn target, lưu nó rồi đi phải để tìm khóa lớn hơn.
-- **Ceil/lower bound** là khóa nhỏ nhất `>= target`; nếu nút hiện tại lớn hơn target, lưu nó rồi đi trái để tìm khóa nhỏ hơn.
-- **Predecessor** và **successor** là hai phiên bản nghiêm ngặt `< target` và `> target`.
-- **Nearest key** theo khoảng cách có thể chọn từ floor và ceil, nhưng chỉ khi miền khóa có metric phù hợp; phải quy định cách xử lý hòa.
-- Mỗi phép tìm cận tốn **O(h) thời gian, O(1) bộ nhớ phụ** với cách lặp; cây cân bằng cho O(log n), cây lệch có thể O(n).
-- Khóa trùng, comparator không nhất quán và dữ liệu không đúng BST cần chính sách rõ ràng trước khi triển khai.
+- **Floor** is the largest key `<= target`; if the current node is smaller than target, save it and go right to search for a larger key.
+- **Ceil/lower bound** is the smallest key `>= target`; if the current node is larger than target, save it and go left to search for a smaller key.
+- **Predecessor** and **successor** are the strict `< target` and `> target` variants.
+- **Nearest key** by distance can be chosen from floor and ceil, but only when the key domain has an appropriate metric; tie-breaking must be specified.
+- Each bound lookup takes **O(h) time and O(1) auxiliary space** iteratively; balanced trees give O(log n), skewed trees can take O(n).
+- Duplicate keys, inconsistent comparators, and invalid BSTs require clear policies before implementation.
 
-Điểm cần nhớ nhất là **thứ tự và khoảng cách là hai khái niệm khác nhau**. BST giúp tìm hai khóa bao quanh mục tiêu theo thứ tự; ứng dụng mới quyết định hai khóa ấy được so khoảng cách thế nào và trường hợp hòa được giải quyết ra sao. Chọn đúng bất biến, cận và cấu trúc cân bằng giúp thao tác tìm lân cận vừa đúng vừa có hiệu năng dự đoán được.
+The most important takeaway is that **ordering and distance are two distinct concepts**. A BST helps locate the two keys bracketing the target in order; the application decides how those two keys are compared by distance and how ties are resolved. Choosing the right invariant, bounds, and balanced structure makes neighbor queries both accurate and predictable in performance.

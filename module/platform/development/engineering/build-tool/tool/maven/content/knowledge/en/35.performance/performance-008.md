@@ -1,32 +1,32 @@
-# Tránh gọi `clean` không cần thiết và kiểm tra đầu ra cũ trong Maven
+# Avoiding Unnecessary `clean` Calls and Checking for Stale Outputs in Maven
 
-> **Build Tool Maven · Hiệu năng**  
-> Hướng dẫn thực hành với **Maven 3.9.x, JDK 17**, Maven Clean Plugin 3.5.0, Compiler Plugin 3.14.1, Resources Plugin 3.3.1, JAR Plugin 3.5.1, Surefire Plugin 3.6.1 và JUnit Jupiter 5.11.4. Mục tiêu: biết khi nào **giữ lại `target/` để build nhanh hơn**, khi nào **phải dọn sạch đầu ra cũ**, và cách **kiểm chứng JAR, class, resources, báo cáo tests** thay vì tin rằng `BUILD SUCCESS` tự chứng minh mọi file là mới.
+> **Build Tool Maven · Performance**  
+> Practical guide using **Maven 3.9.x, JDK 17**, Maven Clean Plugin 3.5.0, Compiler Plugin 3.14.1, Resources Plugin 3.3.1, JAR Plugin 3.5.1, Surefire Plugin 3.6.1, and JUnit Jupiter 5.11.4. Objective: know when to **keep `target/` for faster builds**, when you **must wipe stale outputs**, and how to **verify JARs, classes, resources, and test reports** instead of assuming `BUILD SUCCESS` guarantees every file is fresh.
 
-## 1. Vấn đề: `mvn clean` luôn an toàn nhưng không luôn cần thiết
+## 1. The Problem: `mvn clean` Is Always Safe, Yet Not Always Necessary
 
-Trong quá trình phát triển, nhiều người dùng một lệnh cho mọi lần thay code:
+During development, many engineers use one command for every code change:
 
 ```bash
 mvn clean install
 ```
 
-Cách này dễ hiểu nhưng có thể tốn thời gian: `clean` xóa output build, Maven phải biên dịch và đóng gói lại nhiều thứ; `install` còn đưa artifact vào local Maven repository khi phần việc chỉ cần test. Với project nhiều modules, sự lặp lại có thể làm chu kỳ phản hồi của IDE và CI dài hơn.
+That habit is understandable, yet it can waste time: `clean` deletes build outputs, forcing Maven to recompile and repackage heavily; `install` also pushes artifacts into the local Maven repository when only testing was needed. In multi-module projects, repeating this lengthens both IDE and CI feedback loops.
 
-Ngược lại, bỏ `clean` trong mọi trường hợp cũng nguy hiểm. Một file còn sót trong `target/classes`, một JAR cũ trong `target/` hoặc XML kết quả kiểm thử của lần chạy trước có thể khiến người dùng **bàn giao sai binary** hoặc đọc sai tình trạng tests.
+Conversely, omitting `clean` indiscriminately is also risky. A leftover file in `target/classes`, a stale JAR in `target/`, or an XML test report from an earlier run can cause you to **deliver the wrong binary** or misread test results.
 
-**Nguyên tắc của bài:**
+**Guiding principles of this lesson:**
 
-- **Development inner loop:** ưu tiên lifecycle phase tối thiểu (`compile`, `test`, `package`) và tận dụng khả năng incremental của plugin khi mọi điều kiện rõ ràng.
-- **Khi thay đổi cấu trúc/source/resources/plugins hoặc nghi đầu ra cũ:** xác minh và dùng `clean` khi cần để loại bỏ trạng thái cũ.
-- **Release/CI quality gate:** dùng build sạch ở workspace được kiểm soát, kiểm tra tests/outputs và bàn giao đúng artifact đã QA.
-- **Luôn phân biệt:** `clean` xóa output của project; nó không mặc nhiên xóa Maven dependency cache hay CI artifact đã lưu bên ngoài workspace.
+- **Development inner loop:** favor the minimal lifecycle phase (`compile`, `test`, `package`) and leverage plugin incrementality when conditions are well understood.
+- **When structure, sources, resources, or plugins change, or stale outputs are suspected:** verify and run `clean` as needed to eliminate stale state.
+- **Release/CI quality gates:** run clean builds in a controlled workspace, verify tests and outputs, and ship the exact QA-approved artifact.
+- **Always distinguish:** `clean` removes project outputs; it does not normally remove the Maven dependency cache or CI artifacts stored outside the workspace.
 
-Câu hỏi cần trả lời không phải “`clean` tốt hay xấu?” mà là **“đầu ra lần trước có còn hợp lệ làm input cho lần build này không?”**
+The real question is not "is `clean` good or bad?" but **"are the outputs from the previous run still valid inputs for this build?"**
 
-## 2. Phân biệt các thư mục và loại trạng thái
+## 2. Distinguishing Directories and Types of State
 
-Một project Java dùng packaging `jar` có thể sinh:
+A Java project using `jar` packaging can produce:
 
 ```text
 project/
@@ -45,127 +45,127 @@ project/
     └── my-app-1.0.0.jar
 ```
 
-Thư mục `target/` là output mặc định của Maven project (có thể được đổi qua POM). Nó không giống:
+`target/` is the default output directory of a Maven project (configurable in the POM). It is distinct from:
 
 ```text
 ~/.m2/repository/
 ```
 
-là Maven local repository chứa downloaded dependencies/plugins/POMs, metadata và các artifacts được `mvn install` vào máy.
+which is the Maven local repository holding downloaded dependencies, plugins, POMs, metadata, and locally `mvn install`ed artifacts.
 
-| Vị trí | Vai trò | `mvn clean` có thường dọn? | Có nên coi là bản phát hành? |
+| Location | Role | Does `mvn clean` Usually Remove It? | Should It Be Treated as a Release Artifact? |
 | --- | --- | --- | --- |
-| `target/classes` | Compiled main classes + copied resources | Có | Không trực tiếp |
-| `target/test-classes` | Compiled tests/resources | Có | Không |
-| `target/generated-sources` | Files do generators tạo | Thường có, nếu nằm dưới build directory | Không mặc định |
-| `target/surefire-reports` | Test XML/text hiện có | Có | Bằng chứng, nếu đúng run |
-| `target/my-app-1.0.0.jar` | Binary từ package phase | Có | Chỉ sau khi QA đúng file |
-| `~/.m2/repository` | Local Maven repository | **Không mặc định** | Không tự động |
-| CI dependency cache | Data tối ưu tái tải | Không do Maven Clean quản lý | Không |
-| CI workflow artifact/registry | Build output được upload/publish | Không do Maven Clean quản lý | Có thể, theo policy |
+| `target/classes` | Compiled main classes + copied resources | Yes | Not directly |
+| `target/test-classes` | Compiled tests/resources | Yes | No |
+| `target/generated-sources` | Files generated by generators | Usually, if inside build directory | Not by default |
+| `target/surefire-reports` | Existing test XML/text reports | Yes | Evidence, if from the right run |
+| `target/my-app-1.0.0.jar` | Binary from the `package` phase | Yes | Only after QA verifies that exact file |
+| `~/.m2/repository` | Local Maven repository | **Not by default** | Not automatically |
+| CI dependency cache | Data optimizing re-downloads | Not managed by Maven Clean | No |
+| CI workflow artifact/registry | Uploaded/published build output | Not managed by Maven Clean | Potentially, per policy |
 
-**Lưu ý:** bảng mô tả default directories. Maven Clean Plugin còn hỗ trợ custom `<filesets>`, do đó cấu hình do dự án tự đặt **có thể xóa nhiều hơn**. Phải xem effective POM trước khi chạy `clean` trong dự án lạ.
+**Note:** the table describes default directories. Maven Clean Plugin also supports custom `<filesets>`, so project-specific configurations **may delete more**. Inspect the effective POM before running `clean` in an unfamiliar project.
 
-### 2.1. `clean` là lifecycle riêng
+### 2.1. `clean` Is a Separate Lifecycle
 
-Maven có các lifecycle tách biệt:
+Maven has separate lifecycles:
 
 ```text
 clean lifecycle:
   pre-clean -> clean -> post-clean
 
-default lifecycle (rút gọn):
+default lifecycle (abbreviated):
   validate -> compile -> test -> package -> verify -> install -> deploy
 ```
 
-`mvn clean test` yêu cầu chạy clean lifecycle rồi default lifecycle tới `test`. `mvn test` chỉ chạy default lifecycle tới `test`; nó **không âm thầm chạy** clean lifecycle.
+`mvn clean test` runs the clean lifecycle followed by the default lifecycle up to `test`. `mvn test` runs only the default lifecycle up to `test`; it **never silently triggers** the clean lifecycle.
 
-`mvn clean` đứng một mình **không biên dịch hay đóng gói lại**. Nếu có JAR trong `target` trước lệnh, sau `mvn clean` JAR có thể bị xóa và chưa được tạo mới cho tới khi chạy phase thích hợp.
+`mvn clean` on its own **neither compiles nor repackages**. If a JAR sat in `target` beforehand, `mvn clean` deletes it and leaves no new JAR until a packaging phase runs.
 
-### 2.2. Maven Clean Plugin thực sự xóa cái gì?
+### 2.2. What Does Maven Clean Plugin Actually Delete?
 
-Theo tài liệu `clean:clean`, các thư mục mặc định được xét để xóa bao gồm:
+Per `clean:clean` documentation, the default directories targeted for deletion include:
 
-- `${project.build.directory}` (thường là `target`).
+- `${project.build.directory}` (typically `target`).
 - `${project.build.outputDirectory}`.
 - `${project.build.testOutputDirectory}`.
 - `${project.reporting.outputDirectory}`.
 
-Trong project thông thường, xóa `target` đã bao trùm nhiều mục. Tuy nhiên nếu các paths được cấu hình **ra ngoài** build directory, plugin vẫn có thể tác động tới chúng.
+In a typical project, removing `target` covers most of these. However, if any of these paths are configured **outside** the build directory, the plugin can act on them as well.
 
-**Không xem `clean` là lệnh xóa bộ nhớ cache dependency**. Nó không mặc định xóa `~/.m2/repository`, và bạn cũng không nên xóa cả repository local chỉ vì muốn tạo JAR mới.
+**Never treat `clean` as a command to clear the dependency cache.** It does not wipe `~/.m2/repository` by default, and you should not delete your entire local repository merely to produce a fresh JAR.
 
-## 3. Vì sao gọi `clean` quá thường xuyên có thể chậm?
+## 3. Why Calling `clean` Too Often Can Slow You Down
 
-Một vòng làm việc cơ bản:
+A typical edit-test loop:
 
 ```text
-Sửa một method Java
+Edit a Java method
   -> Maven compile
   -> unit tests
-  -> xem kết quả
-  -> sửa tiếp
+  -> inspect result
+  -> edit again
 ```
 
-Nếu build không cần xóa toàn bộ output, plugin có thể tận dụng các `.class` và metadata đã tồn tại. Trong nhiều project, chi phí phát sinh của `clean` gồm:
+Without deleting all outputs, plugins can reuse existing `.class` files and metadata. Across many projects, the extra costs of `clean` include:
 
-1. Xóa `.class` files nên phải biên dịch lại phần đáng kể source code.
-2. Copy/filter lại resources.
-3. Tạo lại generated files khi plugin được bind.
-4. Chạy lại transformations hoặc packaging cần thiết.
-5. Tăng disk I/O trên workspace lớn/antivirus chậm.
-6. Với multi-module, làm mất output của nhiều modules bị clean.
-7. Khi CI bị cấu hình cache nhầm `target`, xóa toàn bộ incremental state trong khi cache đã restore không còn ích.
-8. Dù Maven local dependency cache vẫn còn, việc compile/package vẫn phải thực hiện lại sau clean.
+1. Deleting `.class` files forces recompiling substantial source code.
+2. Re-copying and re-filtering resources.
+3. Re-running bound code generators.
+4. Re-running required transformations or packaging steps.
+5. Increasing disk I/O on large workspaces or slow antivirus scanners.
+6. In multi-module builds, wiping outputs across every cleaned module.
+7. In CI mistakenly caching `target`, wiping all incremental state and rendering the restored cache useless.
+8. Even when the Maven local dependency cache stays intact, compilation and packaging still have to run again after `clean`.
 
-**Không khẳng định mọi lệnh `mvn clean test` chậm hơn `mvn test` theo một tỷ lệ cố định.** Có những project nhỏ chỉ khác vài giây, có những plugins vốn luôn tạo lại output, hoặc việc clean giúp sửa trạng thái lỗi nên tổng thời gian điều tra ngắn hơn.
+**Never claim `mvn clean test` is slower than `mvn test` by some fixed ratio.** Small projects may differ by just a couple of seconds, some plugins always regenerate outputs anyway, or cleaning may resolve a broken state faster than debugging it.
 
-### 3.1. Vì sao không phải lúc nào bỏ `clean` cũng nhanh hơn?
+### 3.1. Why Skipping `clean` Is Not Always Faster
 
-Đôi khi incremental checks phải đi qua nhiều files, plugin có thể quyết định rebuild mọi source, hoặc downstream steps vốn luôn chạy. Nếu incremental state bị hỏng, việc thử build nhiều lần rồi debug sẽ **tốn hơn** một lần `clean verify`.
+Sometimes incremental checks walk many files, a plugin decides to rebuild all sources anyway, or downstream steps always execute. When incremental state is corrupted, repeatedly building and debugging can **cost far more time** than a single `clean verify`.
 
-Mục tiêu tối ưu là **thời gian nhận phản hồi đúng**, không phải chỉ giảm số lệnh shell.
+The optimization goal is **time to trustworthy feedback**, not simply fewer shell words.
 
-### 3.2. Phân biệt tốc độ Maven với tốc độ dependency download
+### 3.2. Distinguish Maven Build Speed from Dependency Download Speed
 
-Nếu lần đầu build chậm vì phải tải dependencies, chạy `clean` hay không không giải quyết nguyên nhân chính. Maven local repository vẫn được dùng để cache dependency/plugin đã tải.
+If the first build is slow due to downloading dependencies, passing or omitting `clean` does not touch the root cause. The Maven local repository still caches downloaded dependencies and plugins.
 
-Câu hỏi khác nhau:
+Different questions demand different checks:
 
 ```text
-Bị chậm vì Maven phải DOWNLOAD JAR/POM?
-  -> Xem repository, mirror, network, local repo
+Slow because Maven must DOWNLOAD JARs/POMs?
+  -> Inspect repositories, mirrors, network, local repo
 
-Bị chậm vì phải COMPILE hàng nghìn classes?
-  -> Xem clean frequency, incremental behavior, JDK, modules
+Slow because Maven must COMPILE thousands of classes?
+  -> Inspect clean frequency, incremental behavior, JDK, modules
 
-Bị chậm vì TESTS hoặc integration tests?
-  -> Xem test scope, parallelism, test environment và test policy
+Slow because of TESTS or integration tests?
+  -> Inspect test scope, parallelism, test environment, and test policy
 
-Bị chậm vì PACKAGE hoặc code generation?
-  -> Xem plugins, output invalidation và lifecycle goals
+Slow because of PACKAGING or code generation?
+  -> Inspect plugins, output invalidation, and lifecycle goals
 ```
 
-**Đừng dùng `-DskipTests` để che thời gian test rồi gọi đó là build tương đương** khi release yêu cầu tests. Điều đó thay đổi công việc được thực hiện, không phải chỉ là tối ưu cache.
+**Never use `-DskipTests` to hide test duration and call it an equivalent build** when releases require tests. That alters the work performed rather than optimizing caching.
 
-## 4. Maven Compiler Plugin: incremental compilation có điều kiện
+## 4. Maven Compiler Plugin: Conditional Incremental Compilation
 
-Maven Compiler Plugin có tham số:
+Maven Compiler Plugin provides the parameter:
 
 ```text
 maven.compiler.useIncrementalCompilation
 ```
 
-Với Compiler Plugin 3.x và javac mặc định, tài liệu mô tả:
+For Compiler Plugin 3.x with default `javac`, the documentation states:
 
-- **`true` (mặc định):** theo dõi các thay đổi liên quan nguồn/dependencies và có thể biên dịch lại nhiều hoặc toàn bộ sources khi phát hiện source thêm/xóa/sửa hoặc JAR dependency đổi trong build run.
-- **`false` (không khuyến nghị trong nhiều tình huống):** chủ yếu compile những source files mới hơn corresponding class files, có thể **không compile các classes phụ thuộc** vào một API đã đổi, dẫn đến lỗi như `NoSuchMethodError` tại runtime.
+- **`true` (default):** tracks source and dependency changes and can recompile many or all sources whenever added/modified/deleted sources or changed dependency JARs are detected in the build run.
+- **`false` (discouraged in many cases):** mainly compiles source files newer than their corresponding class files, which can **fail to recompile classes depending** on a modified API and lead to runtime errors such as `NoSuchMethodError`.
 
-**Vì vậy không bật `false` mù quáng chỉ để nhanh hơn.** Tên `useIncrementalCompilation=false` không có nghĩa build đáng tin cậy hơn hoặc buộc mọi thứ được compile lại.
+**Therefore, never set `false` blindly just for speed.** `useIncrementalCompilation=false` does not make builds more reliable or guarantee everything gets recompiled.
 
-### 4.1. Ví dụ nguy cơ khi đổi public API
+### 4.1. Example Risk When Changing a Public API
 
-Lần đầu có:
+Initially:
 
 ```java
 public final class Api {
@@ -175,7 +175,7 @@ public final class Api {
 }
 ```
 
-và class khác:
+and another class:
 
 ```java
 public final class Client {
@@ -185,43 +185,43 @@ public final class Client {
 }
 ```
 
-Sau đó sửa `Api.getName()` thành `Api.name()` nhưng `Client.class` cũ không được recompile phù hợp. Nếu một incremental path không phát hiện được quan hệ phụ thuộc, ứng dụng có thể compile thiếu nhất quán hoặc lỗi runtime.
+Later `Api.getName()` is renamed to `Api.name()`, while stale `Client.class` is not recompiled. If an incremental path misses the dependency edge, the application can become inconsistently compiled or fail at runtime.
 
-Hai class này chỉ là **fragments minh họa rủi ro**, không phải phần project runnable bên dưới. Maven Compiler Plugin mặc định cố xử lý các thay đổi liên quan; **không khẳng định mọi compiler/plugin version đều lỗi**, và cũng không cam kết mọi loại source generator/resource đã được dọn hoàn toàn khi xóa file nguồn.
+These two classes are **illustrative risk fragments**, not part of the runnable lab project below. Maven Compiler Plugin tries to handle related changes by default; **never claim every compiler/plugin version breaks**, nor promise every generator/resource directory cleans up completely when a source file is deleted.
 
-### 4.2. File `.class` bị bỏ rơi
+### 4.2. Orphaned `.class` Files
 
-Khi đổi package, đổi tên class, xóa class cũ hoặc thay generated sources, file `.class` cũ có thể còn trong output tùy plugin/compiler/source layout. Điều đó dễ gây:
+When moving packages, renaming classes, deleting old classes, or changing generated sources, stale `.class` files can remain in output directories depending on plugin, compiler, and source layout. This can cause:
 
-- JAR giữ `com/old/Legacy.class` dù source đã xóa.
-- Reflection/ClassLoader phát hiện class cũ.
-- App sử dụng resource hoặc service descriptor không còn trong source.
-- Hai builds từ cùng source nhưng một bên chứa leftovers.
-- Dependency scanner/SBOM nhìn thấy thành phần không mong đợi.
+- The JAR retains `com/old/Legacy.class` even though its source was deleted.
+- Reflection or `ClassLoader` discovers obsolete classes.
+- The app loads obsolete resources or service descriptors.
+- Two builds from identical source produce differing contents because one carries leftovers.
+- Dependency scanners / SBOMs report unexpected components.
 
-**Điểm cần kiểm tra là output thực**, không chỉ log “Nothing to compile” hoặc “BUILD SUCCESS”.
+**Inspect the actual outputs**, not merely "Nothing to compile" or `BUILD SUCCESS` logs.
 
-### 4.3. Incremental compilation không phải incremental packaging toàn diện
+### 4.3. Incremental Compilation Is Not Comprehensive Incremental Packaging
 
-Maven Compiler Plugin quản lý việc biên dịch Java; Resources Plugin quản lý resources; JAR Plugin quản lý đóng gói. Chúng có cơ chế thay đổi/skip riêng.
+Maven Compiler Plugin manages Java compilation; Resources Plugin manages resources; JAR Plugin manages packaging. Each has its own change-detection and skip logic.
 
-Một build không `clean` có thể compile đúng nhưng JAR còn resource cũ do output directory bẩn. Hoặc build tests thành công nhưng final JAR chưa được cập nhật vì developer chỉ chạy tới phase `test`, chưa chạy `package`.
+An uncleaned build can compile Java cleanly while leaving obsolete resources inside the JAR from a dirty output folder. Or tests can pass while the final JAR remains stale because the developer ran only up to `test`, not `package`.
 
-Không có một cơ chế incremental mặc định duy nhất **bảo đảm mọi file trong `target` luôn chỉ phản ánh source hiện tại** cho mọi plugin tuỳ chỉnh.
+No single built-in incremental mechanism **guarantees every file in `target` always reflects only current sources** across every custom plugin.
 
-## 5. Maven JAR Plugin: `forceCreation` khác `clean`
+## 5. Maven JAR Plugin: `forceCreation` vs. `clean`
 
-Apache Maven JAR Plugin có tham số:
+Apache Maven JAR Plugin provides the parameter:
 
 ```xml
 <forceCreation>true</forceCreation>
 ```
 
-Theo tài liệu `jar:jar`, khi `forceCreation=false` (mặc định), plugin có thể **bỏ qua tạo JAR lại** nếu output JAR tồn tại và plugin xác định inputs chưa thay đổi.
+Per `jar:jar` docs, when `forceCreation=false` (the default), the plugin can **skip recreating the JAR** if the output JAR exists and the plugin determines inputs have not changed.
 
-Điều này giúp tránh I/O không cần thiết. Nhưng khi những plugins khác (ví dụ Shade Plugin) **post-process JAR**, plugin có thể không nhận ra file JAR đã bị post-process, khiến lần chạy sau dùng lại archive không phù hợp.
+This saves unnecessary disk I/O. However, when downstream plugins (such as Shade Plugin) **post-process the JAR in place**, JAR Plugin may fail to notice the archive was modified and reuse the post-processed archive on the next run.
 
-Trong trường hợp đó có thể cấu hình:
+In such cases you can configure:
 
 ```xml
 <plugin>
@@ -234,95 +234,95 @@ Trong trường hợp đó có thể cấu hình:
 </plugin>
 ```
 
-**Đây là fragment nâng cao**, **không** được đưa vào POM lab mặc định. Nó buộc Jar Plugin tạo archive mới ở goal tương ứng; **không xóa các `.class` hoặc resources cũ có sẵn trong `target/classes`**.
+**This is an advanced snippet**, **not** included in the default lab POM. It forces JAR Plugin to rebuild the archive during that goal; **it does not delete stale `.class` files or old resources sitting in `target/classes`**.
 
-Nếu đầu vào JAR đã chứa stale files, `forceCreation=true` vẫn có thể đóng gói stale files. Đó là lý do phải phân biệt **repackage** với **clean**.
+If JAR inputs already contain stale files, `forceCreation=true` still packages those stale files. That is why you must distinguish **repackaging** from **cleaning**.
 
-### 5.1. Khi nào nên cân nhắc `forceCreation`?
+### 5.1. When Should You Consider `forceCreation`?
 
-- Plugin post-process main JAR rồi lần build sau Jar Plugin dùng lại archive đã qua transform.
-- Có bằng chứng cụ thể JAR Plugin bỏ qua recreation không phù hợp với pipeline.
-- Cấu hình Shade/Assembly custom yêu cầu một JAR sạch trước khi transform.
+- A plugin post-processes the main JAR, causing subsequent JAR Plugin runs to reuse the transformed archive.
+- Concrete evidence shows JAR Plugin improperly skips recreating an archive needed by the pipeline.
+- Custom Shade/Assembly workflows require a fresh base JAR before transforming it.
 
-Không nên biến `forceCreation` thành cài đặt chung chỉ vì không muốn chạy clean. Hãy đối chiếu docs và output thực; nó có thể tăng I/O ở mọi build.
+Do not turn `forceCreation` into a universal setting just to avoid `clean`. Verify against docs and actual outputs, as it increases I/O on every build.
 
-### 5.2. `outputTimestamp` không xóa stale input
+### 5.2. `outputTimestamp` Does Not Remove Stale Inputs
 
-Một property hỗ trợ reproducible archives:
+A property supporting reproducible archives:
 
 ```xml
 <project.build.outputTimestamp>2026-01-01T00:00:00Z</project.build.outputTimestamp>
 ```
 
-có thể giúp ổn định timestamps trong JAR với plugin phù hợp. Nhưng nếu `target/classes` chứa một file thừa, việc cố định timestamp **không tự làm file đó biến mất**. Reproducibility cần đúng source/input set, not just timestamps.
+can stabilize entry timestamps inside JARs with compatible plugins. Yet if `target/classes` contains a leftover file, fixing timestamps **does not make that file vanish**. Reproducibility requires valid inputs, not timestamps alone.
 
-## 6. Surefire XML: báo cáo có thể tồn tại sau một lần chạy cũ
+## 6. Surefire XML: Reports Can Linger After an Earlier Run
 
-Maven Surefire Plugin thường tạo:
+Maven Surefire Plugin typically writes:
 
 ```text
 target/surefire-reports/TEST-*.xml
 target/surefire-reports/*.txt
 ```
 
-Các files này mô tả test results. Nếu một test class bị xóa hoặc tên suite đổi, cần kiểm tra việc report cũ có còn trong folder hay không; **không suy rằng mọi plugin version tự dọn mọi XML của suite đã biến mất**.
+These files record test outcomes. If a test class is deleted or renamed, verify whether old reports persist in that folder; **do not assume every plugin version automatically deletes XML files for vanished suites**.
 
-Một tình huống nguy hiểm:
+A dangerous scenario:
 
-1. Lần chạy trước tạo `TEST-org.example.OldTest.xml` và PASS.
-2. Người dùng xóa hoặc đổi tên `OldTest`.
-3. Một job hiện tại không clean, chạy tập tests khác, folder vẫn có XML cũ.
-4. Tool ngoài Maven đọc **tất cả XML hiện có trong directory** rồi tính sai số tests hoặc báo cáo nhầm suite đã chạy.
+1. A previous run generates `TEST-org.example.OldTest.xml` and PASSES.
+2. Someone deletes or renames `OldTest`.
+3. A subsequent uncleaned job runs a different set of tests while the old XML stays in the directory.
+4. External CI reporting reads **every XML present in the directory**, inflating test counts or falsely reporting the old suite ran.
 
-**Đừng lấy tổng số XML files trong `target/surefire-reports` làm bằng chứng tests hôm nay đã chạy.**
+**Never treat the count of XML files in `target/surefire-reports` as proof that all of those tests ran today.**
 
-### 6.1. Khi nào nên xóa reports cũ?
+### 6.1. When Should Old Reports Be Deleted?
 
-Với CI quality gate cần evidence **thuộc đúng run**, an toàn nhất là workspace sạch rồi:
+For CI quality gates requiring evidence **belonging strictly to the current run**, the safest practice is a clean workspace and:
 
 ```bash
 mvn -B clean verify
 ```
 
-Nếu muốn giữ incremental compile nhưng cần fresh reports, có thể **chỉ dọn khu vực reports** bằng phương thức đã xét an toàn cho project và chạy test lại. Tuy nhiên không được xóa `target/classes` hoặc files của job song song nếu workspace đang được dùng chung.
+If you want to keep incremental compilation yet require fresh reports, you can **clean only the reports folder** via a vetted project mechanism before re-running tests. Never wipe `target/classes` or files belonging to a concurrent job if a workspace is shared.
 
-Trong môi trường CI, thường đơn giản và kiểm toán tốt hơn khi mỗi run có workspace mới, không restore `target/` từ cache.
+In CI, giving each run a clean workspace rather than restoring `target/` from cache is usually simpler and cleaner to audit.
 
-### 6.2. `mvn test` và `mvn package` có khác nhau về tính mới của JAR?
+### 6.2. Do `mvn test` and `mvn package` Differ Regarding JAR Freshness?
 
-Có. `mvn test` chạy default lifecycle tới `test`; nó **không bắt buộc** chạy goal `jar:jar` ở phase `package`.
+Yes. `mvn test` runs the default lifecycle up to `test`; it **does not** run `jar:jar` in the `package` phase.
 
-Nếu JAR cũ tồn tại sau `mvn test`, đừng upload nó rồi nói đó là binary vừa được build/test. Muốn tạo JAR mới cho trạng thái source hiện tại, chạy:
+If an older JAR sits in `target/` after `mvn test`, never upload it claiming it was just built and tested. To create a fresh JAR matching current source, run:
 
 ```bash
 mvn -B package
 ```
 
-hoặc với release policy:
+or per release policy:
 
 ```bash
 mvn -B clean verify
 ```
 
-Sau đó kiểm tra artifact output/contents/checksum, không chỉ code exit status.
+Then verify artifact outputs, contents, and checksums rather than checking only the exit code.
 
-### 6.3. `-DskipTests` có thể tạo báo cáo gây hiểu nhầm
+### 6.3. `-DskipTests` Can Leave Misleading Reports Behind
 
-Khi dùng:
+When running:
 
 ```bash
 mvn -B package -DskipTests
 ```
 
-Maven có thể đóng gói JAR mà không thực thi Surefire tests. Nếu reports cũ vẫn nằm trong `target`, một dashboard chỉ quét thư mục ấy có thể đưa ra trạng thái PASS không thuộc build vừa chạy.
+Maven can package the JAR without running Surefire tests. If old reports remain in `target`, a dashboard scanning that directory may display a green PASS that did not come from the latest build.
 
-Một CI gate đúng cần ghi **command + flags + run ID + số tests thực chạy + failures/errors/skipped**, và fail nếu policy đòi tests nhưng không có evidence hiện tại.
+A proper CI gate logs **command + flags + run ID + executed test count + failures/errors/skipped**, and fails whenever policy requires tests without fresh evidence.
 
-## 7. Lab Java 17: thấy artifact cũ còn được đóng gói dù Maven build thành công
+## 7. Java 17 Lab: Seeing Stale Artifacts Packaged Despite `BUILD SUCCESS`
 
-Đây là bài thực hành **có thể chạy độc lập**; nó không phụ thuộc việc một compiler version có tự dọn `OldClass.class` khi bạn xóa Java source. Ta chủ động chèn một **file chỉ tồn tại trong output directory**, sau đó so JAR trước và sau `clean`.
+This exercise is **self-contained and runnable**; it does not depend on whether a given compiler version cleans up `OldClass.class` after a Java source deletion. We intentionally place a **file that exists only inside the output directory**, then compare the JAR before and after `clean`.
 
-### 7.1. Cây project
+### 7.1. Project Tree
 
 ```text
 clean-output-lab/
@@ -334,9 +334,9 @@ clean-output-lab/
     └── test/java/org/example/perf/HealthAppTest.java
 ```
 
-Thư mục `audit/` chứa một **utility kiểm chứng độc lập** được chạy bằng Java 17 single-file source launcher. Nó không thuộc `src/main/java`, nên không nằm trong application JAR.
+The `audit/` folder holds a **standalone verification utility** executed via Java 17's single-file source launcher. Because it lives outside `src/main/java`, it is never bundled into the application JAR.
 
-### 7.2. POM hoàn chỉnh — `pom.xml`
+### 7.2. Complete POM — `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -406,13 +406,13 @@ Thư mục `audit/` chứa một **utility kiểm chứng độc lập** đượ
 </project>
 ```
 
-Lưu ý:
+Notes:
 
-- Ghim plugin versions để lệnh `clean`/`verify` nhất quán với mục tiêu bài.
-- Không cấu hình thêm `forceCreation`; JAR Plugin mặc định được phép tận dụng archive cũ khi inputs không đổi.
-- JUnit chỉ có test scope; ứng dụng không cần thêm library runtime.
-- Đặt `project.build.outputTimestamp` để ví dụ so checksum ít bị ảnh hưởng timestamp, nhưng không tuyên bố một property đủ bảo đảm mọi máy có hash giống nhau.
-- Không khai báo Maven repositories hay deployment credentials; Maven Central hoặc approved mirror theo môi trường là đủ nếu có network.
+- Plugin versions are pinned so `clean`/`verify` behave consistently with the lesson goals.
+- `forceCreation` is left unconfigured; JAR Plugin defaults to reusing an unchanged archive when inputs appear unchanged.
+- JUnit is test-scoped; the application requires no runtime library.
+- `project.build.outputTimestamp` helps reduce timestamp variance in checksum comparisons, though one property alone does not guarantee identical hashes across every machine.
+- No Maven repositories or deployment credentials are declared; Maven Central or an approved mirror suffices when network access exists.
 
 ### 7.3. `src/main/java/org/example/perf/HealthApp.java`
 
@@ -466,11 +466,11 @@ class HealthAppTest {
 }
 ```
 
-Ba tests độc lập, không làm thay đổi files đầu ra tùy ý. Surefire 3.6.1 khám phá class tên `HealthAppTest` theo convention, JUnit Jupiter xử lý annotations.
+Three independent tests that make no arbitrary edits to output files. Surefire 3.6.1 discovers `HealthAppTest` by convention and JUnit Jupiter runs the annotations.
 
 ### 7.5. `audit/ArchiveProbe.java`
 
-Đây là **chương trình Java 17 runnable** đọc trực tiếp file JAR, không dựa vào Maven logs hoặc timestamp. Nó cho biết archive có entry `stale-marker.txt` hay không và kiểm tra `HealthApp.class` vẫn tồn tại.
+This is a **runnable Java 17 program** that inspects the JAR directly instead of trusting Maven logs or timestamps. It checks whether the archive contains `stale-marker.txt` and confirms `HealthApp.class` is present.
 
 ```java
 import java.nio.file.Path;
@@ -498,17 +498,17 @@ public final class ArchiveProbe {
 }
 ```
 
-**Cách chạy trên JDK 17**:
+**How to run on JDK 17:**
 
 ```bash
 java audit/ArchiveProbe.java target/clean-output-lab-1.0.0.jar
 ```
 
-Java 17 hỗ trợ chạy một source file trực tiếp (`java path/File.java args`), nên không cần tạo `.class` ngoài Maven project hoặc chỉnh `pom.xml` để chứa utility này.
+Java 17 supports running a single source file directly (`java path/File.java args`), avoiding extra `.class` files outside the Maven project or POM edits for this utility.
 
-### 7.6. Bước A — build sạch làm mốc
+### 7.6. Step A — Clean Baseline Build
 
-Ở root project:
+From the project root:
 
 ```bash
 java -version
@@ -518,128 +518,128 @@ java -jar target/clean-output-lab-1.0.0.jar
 java audit/ArchiveProbe.java target/clean-output-lab-1.0.0.jar
 ```
 
-Stdout của chính ứng dụng:
+Application stdout:
 
 ```text
 clean-output-lab: 2 + 3 = 5
 ```
 
-Output chính xác của utility sau build sạch:
+Exact utility output after a clean build:
 
 ```text
 app-class=true
 stale-marker=false
 ```
 
-Dòng summary tests dự kiến:
+Expected test summary line:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Đây là **kết quả kỳ vọng nếu Maven đã chạy ba tests**; console Maven còn nhiều dòng khác theo phiên bản OS/plugins. Nếu tests skip/fail, xử lý trước khi tiếp tục.
+This is the **expected outcome when Maven executes all three tests**; Maven prints additional lines depending on OS and plugin versions. If tests skip or fail, resolve that before continuing.
 
-### 7.7. Bước B — chủ động tạo file đầu ra không còn tương ứng source
+### 7.7. Step B — Deliberately Create an Output File with No Corresponding Source
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 printf 'old file left by a previous build\n' > target/classes/stale-marker.txt
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Set-Content -Path .\target\classes\stale-marker.txt -Value "old file left by a previous build"
 ```
 
-Lúc này `stale-marker.txt` **chỉ có trong `target/classes`**, không có trong `src/main/resources`, không có Java source tạo ra nó. Đây là tình huống mô phỏng output còn sót sau lần build trước hoặc do plugin tùy chỉnh để lại.
+Now `stale-marker.txt` exists **only inside `target/classes`**, with no matching file in `src/main/resources` and no Java generator producing it. This simulates leftover output from an earlier build or custom plugin.
 
-**Không xóa/chèn file trong thư mục project thật đang phát hành.** Thao tác chỉ dành cho lab riêng, sau khi hiểu đúng path và có khả năng làm sạch lại.
+**Never insert or delete files inside a real production release directory.** Limit this manipulation strictly to the isolated lab after verifying the path and cleanup procedure.
 
-### 7.8. Bước C — chạy `package` không `clean`
+### 7.8. Step C — Run `package` Without `clean`
 
 ```bash
 mvn -B package
 java audit/ArchiveProbe.java target/clean-output-lab-1.0.0.jar
 ```
 
-Vì `stale-marker.txt` là một resource thường có mặt trong input directory của JAR Plugin, việc đóng gói project sẽ có thể đưa file ấy vào archive. Với cấu hình và plugin version đã nêu, kết quả kỳ vọng:
+Because `stale-marker.txt` sits inside JAR Plugin's input directory, packaging the project sweeps it into the archive. With the configured POM and plugin versions, expected output is:
 
 ```text
 app-class=true
 stale-marker=true
 ```
 
-**Điểm quan trọng:** cả ba JUnit tests vẫn có thể PASS và chương trình vẫn in chuỗi đúng, nhưng file JAR **đã chứa đầu ra dư**. `BUILD SUCCESS` không khẳng định mọi entry trong JAR đều xuất phát từ source hiện tại.
+**Key takeaway:** all three JUnit tests can still PASS and the program still prints the expected string, yet the JAR **now contains extraneous stale output**. `BUILD SUCCESS` does not prove every entry in the JAR originated from current source.
 
-Nếu một phiên bản/plugin tùy chỉnh tự dọn `target/classes` hoặc loại file bằng includes/excludes, kết quả có thể khác. Khi đó hãy kiểm tra `jar tf`, plugin logs và build configuration trước khi kết luận. POM lab **không có** bước tự dọn marker trước packaging.
+If a custom plugin or version wipes `target/classes` or filters it out via includes/excludes, behavior can vary. Always check `jar tf`, plugin logs, and build configs before concluding. The lab POM **contains no** pre-packaging cleanup step for the marker.
 
-### 7.9. Bước D — chạy `clean verify` rồi kiểm tra lại
+### 7.9. Step D — Run `clean verify` and Re-Verify
 
 ```bash
 mvn -B clean verify
 java audit/ArchiveProbe.java target/clean-output-lab-1.0.0.jar
 ```
 
-Output utility kỳ vọng trở về:
+Expected utility output returns to:
 
 ```text
 app-class=true
 stale-marker=false
 ```
 
-Vì `clean` xóa build output directory; compile/resources/package tạo lại artifact từ inputs hợp lệ và không có nguồn nào sinh `stale-marker.txt`.
+Because `clean` wiped the build output directory, compile/resources/package rebuilt the artifact strictly from valid inputs, none of which emit `stale-marker.txt`.
 
-**Kết luận được kiểm chứng:** `clean` hữu ích khi cần bảo đảm output không chứa dữ liệu cũ còn trong `target` mà các incremental stages chưa dọn. Nhưng không cần gọi `clean` trước **mọi lần sửa một dòng Java** nếu output còn nhất quán và chưa cần package/release.
+**Verified conclusion:** `clean` is essential whenever you need to guarantee outputs contain no leftover `target` artifacts unremoved by incremental steps. However, you do not need `clean` before **every single-line Java edit** when outputs remain consistent and you are not yet packaging a release.
 
-### 7.10. Kiểm tra bằng công cụ JDK thay cho utility
+### 7.10. Inspecting with JDK Tools Instead of the Utility
 
-Ngoài `ArchiveProbe`, có thể:
+Besides `ArchiveProbe`, you can run:
 
 ```bash
 jar tf target/clean-output-lab-1.0.0.jar
 ```
 
-để xem entries. Trên Linux/macOS:
+to list archive entries. On Linux/macOS:
 
 ```bash
 jar tf target/clean-output-lab-1.0.0.jar | grep "stale-marker.txt"
 ```
 
-Khi archive chứa marker, `grep` in tên entry. Khi không có, `grep` thường exit 1; đó **là kết quả kiểm tra âm tính**, không phải Maven build thất bại. Trên PowerShell:
+When the archive contains the marker, `grep` prints the entry name. When absent, `grep` typically exits with code 1—that is a **negative check result**, not a Maven build failure. In PowerShell:
 
 ```powershell
 jar tf .\target\clean-output-lab-1.0.0.jar | Select-String "stale-marker.txt"
 ```
 
-Nếu không có match, `Select-String` không in dòng. Để có boolean rõ ràng trên mọi OS, dùng `ArchiveProbe` chạy bằng JDK 17 như mục trên.
+With no match, `Select-String` prints nothing. For a clear boolean across every OS, run `ArchiveProbe` on JDK 17 as shown above.
 
-## 8. Một trường hợp khác: chỉ chạy `test` nhưng deploy lại JAR cũ
+## 8. Another Pitfall: Running Only `test` and Deploying a Stale JAR
 
-Giả sử bạn đã chạy:
+Suppose you ran:
 
 ```bash
 mvn -B package
 ```
 
-và có:
+producing:
 
 ```text
 target/clean-output-lab-1.0.0.jar
 ```
 
-Sau đó sửa `HealthApp.message()` và chỉ chạy:
+Next you edit `HealthApp.message()` and run only:
 
 ```bash
 mvn -B test
 ```
 
-Tests có thể xác nhận code mới, nhưng default lifecycle **chưa tới phase `package`**. JAR cũ ở `target/` có thể vẫn mang bytes từ trước lần sửa. Nếu một script deploy/CI upload JAR dựa vào `test` exit code mà không gọi `package`, có thể triển khai **binary khác code vừa kiểm thử**.
+Tests verify the updated code, yet the default lifecycle **stopped before `package`**. The older JAR in `target/` still holds bytes from before the edit. If a deploy script or CI job uploads the JAR after checking only `test`'s exit code without running `package`, it can ship a **binary that does not match the tested code**.
 
-### 8.1. Kiểm chứng an toàn
+### 8.1. Safe Verification
 
-Đối với một binary chuẩn bị bàn giao:
+For any binary intended for handoff:
 
 ```bash
 mvn -B package
@@ -647,74 +647,74 @@ java -jar target/clean-output-lab-1.0.0.jar
 java audit/ArchiveProbe.java target/clean-output-lab-1.0.0.jar
 ```
 
-Ngoài ra tính SHA-256 trên **file JAR sau package** và gắn với build run. Không lấy file tồn tại ở `target` như bằng chứng nó vừa được tạo.
+Also compute SHA-256 on the **post-package JAR file** and bind it to the build run. Never assume an existing file in `target` was just produced by the latest command.
 
-### 8.2. Khi nào dùng `compile`, `test`, `package`, `verify`?
+### 8.2. When to Use `compile`, `test`, `package`, `verify`
 
-| Nhu cầu | Lệnh thường đủ trong development | Điều chưa thể suy ra |
+| Need | Typically Sufficient in Development | What Cannot Be Inferred |
 | --- | --- | --- |
-| Kiểm tra lỗi compile main code | `mvn compile` | Unit tests hoặc final JAR đã chạy/tạo mới |
-| Chạy unit tests | `mvn test` | JAR đã package và sẵn sàng bàn giao |
-| Tạo JAR mới sau chỉnh source | `mvn package` | Mọi integration checks ở verify đã chạy |
-| Chạy cả quality gates bind tới verify | `mvn verify` | Build sạch nếu không có `clean` |
-| Xóa trạng thái cũ và QA đầy đủ | `mvn clean verify` | Tự bảo đảm security/correctness tuyệt đối |
-| Cài artifact vào máy local | `mvn install` | Đã publish remote |
-| Publish tới remote Maven repo | `mvn deploy` | Đúng permission/approval/provenance nếu pipeline chưa kiểm |
+| Check main compilation errors | `mvn compile` | That unit tests passed or the final JAR was updated |
+| Run unit tests | `mvn test` | That the JAR was packaged and ready to ship |
+| Create a fresh JAR after source edits | `mvn package` | That integration checks bound to `verify` ran |
+| Run quality gates bound to `verify` | `mvn verify` | That the build was clean without `clean` |
+| Wipe stale state and run full QA | `mvn clean verify` | Absolute security/correctness automatically |
+| Install artifact locally | `mvn install` | That it was published remotely |
+| Publish to remote Maven repo | `mvn deploy` | Proper permissions/approvals/provenance if unchecked by pipeline |
 
-Lệnh nào “đủ” phụ thuộc goals được bind trong POM. Nếu có codegen, integration test hay custom checks, hãy đọc effective POM và lifecycle logs.
+Which command is "sufficient" depends on the goals bound in the POM. When codegen, integration tests, or custom checks exist, check the effective POM and lifecycle logs.
 
-## 9. Files dễ trở thành stale output ngoài `.class`
+## 9. Files That Commonly Become Stale Outputs Beyond `.class`
 
-### 9.1. Resources đã bị xóa/đổi tên
+### 9.1. Deleted or Renamed Resources
 
-Ví dụ có:
+Suppose you had:
 
 ```text
 src/main/resources/config-old.properties
 ```
 
-được copy đến:
+copied to:
 
 ```text
 target/classes/config-old.properties
 ```
 
-Sau khi xóa resource nguồn, một build không `clean` có thể giữ bản đã copy tùy Resources Plugin và output state. Khi Jar Plugin đóng gói `target/classes`, file cũ có thể lọt vào release JAR.
+After deleting the source resource, an uncleaned build can leave the copied file behind depending on Resources Plugin and output state. When JAR Plugin packages `target/classes`, the stale file leaks into the release JAR.
 
-**Cách kiểm tra:**
+**How to check:**
 
 ```bash
 jar tf target/clean-output-lab-1.0.0.jar
 ```
 
-và đối chiếu với resources hiện hành. Khi thấy dư, dùng clean build, sau đó xử lý plugin configuration nếu thường xuyên phát sinh.
+and compare against current resources. If extras appear, run a clean build and review plugin config if it happens often.
 
-### 9.2. Service provider configuration
+### 9.2. Service Provider Configurations
 
-File:
+A file:
 
 ```text
 META-INF/services/org.example.MyService
 ```
 
-trong JAR có thể khiến `ServiceLoader` tìm implementation. Nếu descriptor cũ còn trong output dù source đã xóa, runtime có thể báo class không tồn tại hoặc load implementation không mong muốn.
+inside a JAR lets `ServiceLoader` discover implementations. If an old descriptor stays in output after removing its source, runtime can fail with `ClassNotFoundException` or load an unintended implementation.
 
-Đây là lý do stale files không chỉ làm JAR lớn; chúng có thể thay behavior.
+Stale files do not merely bloat JARs—they can alter runtime behavior.
 
-### 9.3. Generated sources/resources
+### 9.3. Generated Sources and Resources
 
-Các plugins tạo mã như OpenAPI, protobuf, annotation processors, JAXB hoặc custom generator có thể:
+Code-generation plugins such as OpenAPI, protobuf, annotation processors, JAXB, or custom generators may:
 
-- Sinh file mới khi schema đổi.
-- Không xóa một file generated đã biến mất khỏi schema.
-- Ghi output vào `target/generated-sources` hoặc một directory tùy chỉnh.
-- Để file cũ bị compile/đóng gói tiếp nếu không được dọn.
+- Generate new files when schemas change.
+- Fail to delete a generated file removed from the schema.
+- Write outputs into `target/generated-sources` or a custom folder.
+- Leave old generated files compiled and packaged if uncleaned.
 
-Nếu generator có chức năng cleanup riêng, sử dụng theo docs. Nếu không, clean build vào output directory chuẩn hóa là cách phổ biến để loại dữ liệu thừa.
+If the generator offers built-in cleanup, enable it per docs. Otherwise, a clean build targeting standardized output directories reliably eliminates leftovers.
 
-### 9.4. Shade/Assembly/Spring Boot repackage
+### 9.4. Shade / Assembly / Spring Boot Repackage
 
-Một pipeline có thể có:
+A pipeline might contain:
 
 ```text
 target/clean-output-lab-1.0.0.jar
@@ -722,117 +722,117 @@ target/original-application.jar
 target/clean-output-lab-1.0.0-exec.jar
 ```
 
-Tên files trên là **minh họa**: plugin cụ thể quyết định output names. Không được kết luận mọi file có `.jar` trong `target` là final deployable.
+These filenames are **illustrative**: specific plugins govern output names. Never assume every `.jar` in `target` is the final deployable artifact.
 
-Khi làm việc với Shade Plugin, cân nhắc JAR Plugin `forceCreation` theo docs, kiểm tra JAR đã transform thật, rồi tính digest/QA trên **final artifact sẽ publish**.
+When using Shade Plugin, evaluate JAR Plugin `forceCreation` per docs, inspect the transformed JAR, and compute digests/QA against the **exact final artifact to be published**.
 
-### 9.5. Surefire/Failsafe reports, Jacoco và static analysis
+### 9.5. Surefire/Failsafe Reports, JaCoCo, and Static Analysis
 
-Các reports có thể nằm trong `target/surefire-reports`, `target/failsafe-reports`, coverage reports, static-analysis outputs. Nếu CI cache/restore `target` hoặc chạy job một phần, reports cũ có thể gây số liệu không thuộc run hiện tại.
+Reports can live in `target/surefire-reports`, `target/failsafe-reports`, coverage folders, and static-analysis outputs. If CI caches/restores `target` or runs partial jobs, stale reports can skew metrics from the current run.
 
-**Không so “PASS” chỉ bằng việc file XML hoặc HTML đang tồn tại**. Liên kết reports với CI run, test count, exit status, execution config và artifact digest.
+**Never declare "PASS" simply because an XML or HTML file exists.** Tie reports to the CI run, test count, exit status, execution flags, and artifact digest.
 
-## 10. Quy tắc ra quyết định: lúc nào bỏ `clean`, lúc nào phải chạy?
+## 10. Decision Rules: When to Skip `clean` vs. When to Require It
 
-| Tình huống | Quyết định gợi ý | Vì sao |
+| Situation | Recommended Decision | Rationale |
 | --- | --- | --- |
-| Sửa một method implementation và chạy unit tests local | Thử `mvn test` | Phản hồi nhanh, không cần JAR |
-| Chạy lại tests khi source không đổi | `mvn test` hoặc scope test phù hợp | Giữ compiled classes có thể tiết kiệm thời gian |
-| Chỉ muốn kiểm tra main compilation | `mvn compile` | Không cần đi tới package |
-| Muốn đóng gói sau sửa source | `mvn package`, kiểm JAR | `test` không package |
-| Xóa/rename Java class hoặc package | Cân nhắc `mvn clean verify` | Phát hiện output/class cũ |
-| Xóa/rename resource hoặc codegen output | Ưu tiên clean + inspect | Có thể còn file được copy/sinh |
-| Đổi compiler/JDK/plugin version/annotation processor | Dùng clean build | Tránh output do toolchain cũ tạo |
-| Đổi Maven packaging/manifest/Shade | Clean + verify final archive | Có thể còn original/processed JAR cũ |
-| Thử performance lặp với cùng code | Không clean mỗi lần nếu đo incremental, rồi đo clean riêng | Hai kịch bản là hai thí nghiệm khác nhau |
-| CI PR kiểm thử với workspace hoàn toàn mới | `mvn verify` có thể đủ | Workspace mới không có outputs cũ |
-| CI trên runner tái sử dụng workspace hoặc restore `target` | Clean/reject stale workspace | Cần evidence từ run hiện tại |
-| Release reproducibility/provenance gate | `mvn clean verify` trong workspace tin cậy | Đảm bảo không tận dụng build outputs cũ |
-| Đang debug “class lạ vẫn chạy” | Clean + `jar tf`/`javap` | Cô lập stale output |
-| Test XML còn từ suite đã xóa | Clean hoặc targeted reports cleanup + rerun | Tránh báo cáo giả |
-| Cần publish đúng JAR đã QA | Package/verify, hash, promote exact file | Ngăn deploy binary khác test |
-| Chỉ đổi dependency cache | Không bắt buộc clean output; tùy dependency graph | Download cache khác compile output |
-| Một module bị lỗi trong multi-module | Scope module phù hợp, clean có chọn lọc khi cần | Tránh xóa cả reactor vô cớ |
+| Editing a method body and running local unit tests | Try `mvn test` | Fast feedback, no JAR needed |
+| Re-running tests with unchanged sources | `mvn test` or narrow test scope | Keeping compiled classes saves time |
+| Checking only main compilation | `mvn compile` | No need to reach `package` |
+| Packaging after source edits | `mvn package`, verify JAR | `test` does not package |
+| Deleting/renaming a Java class or package | Consider `mvn clean verify` | Avoids stale `.class` leftovers |
+| Deleting/renaming a resource or codegen output | Prefer clean + inspect | Copied/generated files may linger |
+| Changing compiler/JDK/plugin version/annotation processor | Run a clean build | Avoids outputs built by old toolchains |
+| Changing packaging/manifest/Shade config | Clean + inspect final archive | Old original/processed JARs may linger |
+| Benchmarking repeated runs on fixed code | Do not clean on every run if measuring incremental; measure clean separately | They are two separate experiments |
+| PR CI starting from a completely fresh workspace | `mvn verify` may suffice | Fresh workspace has no stale outputs |
+| CI on a reused workspace or restoring `target` | Clean or reject stale workspace | Needs evidence strictly from current run |
+| Release reproducibility / provenance gate | `mvn clean verify` in a trusted workspace | Guarantees no prior build outputs leak in |
+| Debugging "ghost class still running" | Clean + `jar tf`/`javap` | Isolates stale output |
+| Test XML remains from a deleted suite | Clean or targeted report cleanup + rerun | Prevents false test counts |
+| Publishing the exact QA-verified JAR | Package/verify, hash, promote exact file | Prevents deploying an untested binary |
+| Only dependency cache changed | Output clean not strictly needed; check dependency graph | Download cache differs from compile output |
+| One module failed in a multi-module build | Scope affected modules, selective clean as needed | Avoids wiping the whole reactor unnecessarily |
 
-Đây là **quy tắc thực hành**, không phải một thuật toán Maven đảm bảo tự động. Khi project có custom plugins hoặc non-standard outputs, phải xem pipeline thực.
+These are **practical guidelines**, not an automatic Maven guarantee. For custom plugins or non-standard outputs, inspect the actual pipeline.
 
-## 11. CI sạch nhưng không lạm dụng `clean` ở mọi bước
+## 11. Clean CI Without Overusing `clean` Everywhere
 
-Một workflow phổ biến có thể tách:
+A common workflow separates stages:
 
 ```text
 Developer IDE:
   mvn test
-    - compile/test nhanh, dùng incremental outputs khi an toàn
+    - fast compile/test using incremental outputs when safe
 
 Pull request CI (fresh checkout):
   mvn verify
-    - QA toàn source/run hiện tại
-    - không cần clean nếu runner/workspace thật sự mới
+    - full QA on current source/run
+    - clean unnecessary if runner/workspace is genuinely fresh
 
 Release CI:
   mvn clean verify
-    - không phụ thuộc target từ run cũ
-    - chọn final binary và lưu evidence
-    - package/verify đầy đủ theo policy
+    - never depends on target from prior runs
+    - selects final binary and archives evidence
+    - full package/verify per policy
 
 Deploy:
-  tải đúng binary từ CI artifact/repository
+  download exact binary from CI artifact/repository
   verify SHA-256/signature/provenance
-  không chạy lại package một cách tùy ý
+  never re-run package arbitrarily
 ```
 
-Một runner “có container mới” chưa chắc workspace sạch nếu workflow restore cache `target`, mount shared volume hoặc dùng self-hosted workspace. Phải kiểm tra những cache paths **thực tế**.
+Even a "fresh container" runner is not truly clean if the workflow restores a cached `target`, mounts a shared volume, or reuses a self-hosted workspace. Always audit the **actual cached paths**.
 
-### 11.1. Chỉ cache `.m2` khi phù hợp
+### 11.1. Cache `.m2` Only When Appropriate
 
-Cache dependency/plugin downloads thường là:
+Dependency/plugin download caching usually targets:
 
 ```text
 ~/.m2/repository
 ```
 
-hoặc một repository local đặt bên trong workspace cho CI. Đây là **input cache**, không phải bản build output được phê duyệt.
+or a local repository inside the CI workspace. This is an **input cache**, not approved build outputs.
 
-Không dùng cache `target/` làm nguồn deploy; dễ restore JAR cũ. Dùng CI upload/download artifacts hoặc immutable Maven repository cho đúng file đã QA.
+Never cache `target/` as a deployment source; stale JARs easily creep in. Use CI artifact upload/download or an immutable Maven repository for exact QA-verified binaries.
 
-### 11.2. Cache miss khác stale output
+### 11.2. Cache Miss vs. Stale Output
 
-Cache miss gây tải lại thư viện/plugin; nó không phải lỗi quality nếu build chạy đúng.
+A cache miss triggers re-downloading libraries/plugins; it is not a quality bug as long as the build runs properly.
 
-Stale output là một **file đang tồn tại không còn tương ứng inputs source/plugin hiện tại** nhưng vẫn được dùng/đóng gói/đọc. `clean` giải quyết nhiều loại stale output vì xóa build directory, nhưng không nhất thiết sửa dependency cache bị poison hoặc publisher artifact đã bị upload sai.
+A stale output is an **existing file that no longer matches current source or plugin inputs** yet is still read, packaged, or executed. `clean` resolves many stale-output bugs by deleting the build directory, though it will not fix a poisoned dependency cache or a wrongly published artifact.
 
-### 11.3. Publish binary theo digest
+### 11.3. Publishing Binaries by Digest
 
-Với JAR cuối:
+On the final JAR:
 
 ```bash
 sha256sum target/clean-output-lab-1.0.0.jar
 ```
 
-Trên macOS không có GNU coreutils, dùng:
+On macOS without GNU coreutils:
 
 ```bash
 shasum -a 256 target/clean-output-lab-1.0.0.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\target\clean-output-lab-1.0.0.jar
 ```
 
-Lưu digest trong CI run/release record, download file ở job sau và so digest. **Không cần dự đoán hash cụ thể** trong README vì nó phụ thuộc bytes output.
+Record the digest in the CI run/release record, download the file in the downstream job, and verify the digest matches. **Do not put a hardcoded predicted hash** in the README since exact bytes depend on build outputs.
 
-### 11.4. Dùng checksum đúng nguồn
+### 11.4. Sourcing Checksums Properly
 
-Một file checksum nằm cùng ZIP/JAR trong một bundle có thể giúp phát hiện lỗi truyền hoặc nhầm file; tuy nhiên nếu attacker sửa được **cả JAR và checksum**, việc so hai thứ vẫn có thể PASS. Với production quan trọng, expected digest nên gắn trusted CI attestation/signature/release approval.
+A checksum file sitting next to a ZIP/JAR in a bundle catches transmission errors or mixed-up files, yet if an attacker modifies **both the JAR and the checksum**, comparing them still passes. For high-assurance production releases, anchor expected digests to trusted CI attestation, signatures, or release approvals.
 
-`clean verify` không tự tạo cryptographic authenticity. Clean build là bước quản lý state, còn provenance/signature là bước supply-chain security khác.
+`clean verify` does not provide cryptographic authenticity by itself. A clean build manages workspace state, while provenance and signatures belong to supply-chain security.
 
-## 12. Multi-module Maven: tránh clean toàn bộ reactor khi chỉ cần một module
+## 12. Multi-Module Maven: Avoid Cleaning the Whole Reactor for One Module
 
-Một reactor có thể là:
+Consider a reactor:
 
 ```text
 root-parent/           packaging=pom
@@ -841,107 +841,107 @@ root-parent/           packaging=pom
 └── service/           packaging=jar, depends on core
 ```
 
-Từ root:
+From root:
 
 ```bash
 mvn -B -pl :service -am test
 ```
 
-`-pl :service` chọn module service; `-am` cũng build những project dependencies cần thiết trong reactor. Đây có thể là cách lấy phản hồi đúng cho thay đổi ở service/core mà không phải xử lý mọi module không liên quan.
+`-pl :service` selects `service`; `-am` also builds its required upstream dependencies in the reactor. This gives fast feedback for `service`/`core` changes without processing unrelated modules.
 
-**Nhưng:** `-am` có thể thêm cả modules upstream, và tests của những modules ấy có thể chạy theo lifecycle. Scope cần căn cứ vào dependency graph.
+**However:** `-am` includes upstream modules whose tests will also execute per the lifecycle. Always base your selection on the dependency graph.
 
-### 12.1. `-pl`, `-am` không thay thế consistency check
+### 12.1. `-pl`, `-am` Do Not Replace Consistency Checks
 
-Nếu shared library API đổi và consumer còn `.class` cũ, giới hạn `-pl` sai có thể khiến bạn không kiểm thử tác động lên các modules phụ thuộc. Khi cần test downstream, có thể cân nhắc `-amd` hoặc một full reactor verification theo policy.
+If a shared library's API changes while consumers retain old `.class` files, an overly narrow `-pl` selection may miss breaking dependent modules. When downstream verification is needed, consider `-amd` or full reactor verification per policy.
 
-Dù scope chọn modules, quality gate cuối cùng của release nên QA mọi artifacts ảnh hưởng, không suy một module PASS ⇒ cả reactor PASS.
+Regardless of module scope, final release QA must cover every affected artifact rather than inferring that one module passing implies the whole reactor passes.
 
-### 12.2. Clean có chọn lọc
+### 12.2. Selective Clean
 
-Có thể thực hiện:
+You can run:
 
 ```bash
 mvn -B -pl :service clean verify
 ```
 
-để chỉ xử lý service nếu project thực sự độc lập và dependencies đã có/correct. Tuy nhiên nếu service phụ thuộc module khác chưa được install/resolve, lệnh có thể fail hoặc dùng local artifact cũ.
+to process only `service` if it is genuinely independent and its dependencies are already resolved correctly. However, if `service` depends on sibling modules not yet installed/resolved, it may fail or pick up stale local artifacts.
 
-Một phương án:
+An alternative:
 
 ```bash
 mvn -B -pl :service -am clean verify
 ```
 
-bao gồm các upstream reactor dependencies và sẽ clean **những modules được chọn**. Điều này tiết kiệm hơn clean tất cả khi không cần, nhưng trong release phải kiểm tra toàn bộ affected modules và đúng GAV/artifact set.
+includes upstream reactor dependencies and cleans **the selected modules**. That saves work compared to cleaning everything unnecessarily, though releases still require verifying all affected modules and exact GAV/artifact sets.
 
-### 12.3. Parent module, aggregator và goal aggregate
+### 12.3. Parent Modules, Aggregators, and Aggregate Goals
 
-Parent/aggregator có thể có reports hoặc goals aggregate, đôi khi cần chạy tại root hoặc toàn reactor để sinh đúng report. Nếu chỉ chọn một module, output aggregate có thể thiếu modules. Không xem `-pl` là tối ưu vô hại cho mọi Maven goal.
+Parent/aggregator POMs may configure aggregate reports or goals that must run at the root or across the full reactor to produce complete reports. Narrowing to one module can drop modules from aggregate outputs. Do not treat `-pl` as harmless for every Maven goal.
 
-## 13. IDE và incremental build có thể khác Maven CLI
+## 13. IDE Incremental Builds Can Differ from Maven CLI
 
-IDE như IntelliJ IDEA, Eclipse/m2e, VS Code Java có thể có compiler caches/incremental state riêng. Tùy cấu hình, IDE:
+IDEs such as IntelliJ IDEA, Eclipse/m2e, and VS Code Java maintain their own compiler caches and incremental states. Depending on configuration, an IDE may:
 
-- Biên dịch vào `out/`, `bin/`, `target/classes` hoặc path khác.
-- Delegate build/run/test tới Maven hoặc dùng IDE compiler/test runner.
-- Có indexing caches độc lập.
-- Dùng Maven local repository để resolve dependencies.
-- Chạy Java từ IDE classpath mà chưa tạo executable JAR.
+- Compile into `out/`, `bin/`, `target/classes`, or another directory.
+- Delegate build/run/test to Maven or use its own compiler/test runner.
+- Maintain separate indexing caches.
+- Resolve dependencies via the Maven local repository.
+- Launch Java using the IDE classpath without creating an executable JAR.
 
-Vì vậy:
+Therefore:
 
 ```text
-Run trong IDE: PASS
+Run in IDE: PASS
 ```
 
-không đồng nghĩa:
+does not equate to:
 
 ```text
 mvn clean verify: PASS
 ```
 
-hay:
+nor:
 
 ```text
-target/clean-output-lab-1.0.0.jar đã được cập nhật
+target/clean-output-lab-1.0.0.jar is up to date
 ```
 
-### 13.1. Khi bị “ma class” trong IDE
+### 13.1. When a "Ghost Class" Appears in the IDE
 
-Một lớp đã xóa khỏi source nhưng IDE vẫn autocomplete, test runner vẫn load hoặc runtime tìm thấy:
+A deleted class still shows up in IDE autocomplete, test runners, or runtime:
 
-1. Xem IDE đang dùng output directory nào.
-2. Xem Maven build dùng `target/classes` hay custom path.
-3. Reimport Maven model/sync POM.
-4. So Java/JDK/Maven distribution trong IDE với CLI.
-5. Chạy `mvn clean verify` để cô lập Maven build state.
-6. Kiểm tra `jar tf` trên **final JAR**.
-7. Nếu IDE vẫn lỗi trong khi Maven CLI sạch, xử lý IDE-specific output/index.
+1. Check which output directory the IDE uses.
+2. Check whether Maven writes to `target/classes` or a custom path.
+3. Reimport the Maven model / sync the POM.
+4. Compare the JDK and Maven distribution configured in the IDE vs. the CLI.
+5. Run `mvn clean verify` to isolate Maven build state.
+6. Inspect the **final JAR** with `jar tf`.
+7. If the IDE still misbehaves while Maven CLI is clean, reset IDE-specific outputs/indexes.
 
-**Invalidate IDE caches** không có nghĩa Maven `target/` hoặc `.m2` tự được dọn. Ba loại state này cần xử lý đúng nguyên nhân.
+**Invalidating IDE caches** does not clean Maven `target/` or `.m2`. Each of these three state layers requires its own remedy.
 
-### 13.2. Không dùng Maven `clean` để xóa IDE index bừa
+### 13.2. Never Use Maven `clean` to Blindly Wipe IDE Indexes
 
-Các IDE caches có thể nằm ngoài project/Maven build directory. Đừng thêm `filesets` xóa toàn bộ IDE folders/HOME theo phỏng đoán; có thể làm mất user settings hoặc dữ liệu không liên quan.
+IDE caches may sit outside the project or Maven build directory. Never add `<filesets>` to delete IDE directories or `HOME` paths by guesswork; you risk wiping user settings or unrelated data.
 
-## 14. Tối ưu performance đúng cách: đo trước khi thay đổi
+## 14. Optimizing Performance Properly: Measure Before Changing
 
-Đừng đo bằng cảm giác. Chọn những chỉ số:
+Never judge by intuition. Track metrics such as:
 
-- Wall-clock duration tổng cho `compile`, `test`, `package`, `verify`.
-- Compile duration/main vs test compile duration.
-- Số sources thực sự được compile.
-- Số tests chạy và thời gian.
-- Cache hit/miss cho dependency downloads.
-- Số modules của reactor tham gia.
-- Tần suất output/metadata regeneration.
-- CPU/memory/disk I/O, đặc biệt trên runner có antivirus hoặc network disk.
-- SHA-256/contents của JAR nếu đang so binary outputs.
+- Total wall-clock duration for `compile`, `test`, `package`, and `verify`.
+- Main compilation vs. test compilation durations.
+- Count of source files actually compiled.
+- Count and duration of executed tests.
+- Cache hit/miss rates for dependency downloads.
+- Number of reactor modules participating.
+- Frequency of output/metadata regeneration.
+- CPU, memory, and disk I/O, especially on runners with antivirus or network storage.
+- SHA-256 and entries of the JAR when comparing binary outputs.
 
-### 14.1. Linux/macOS measurement
+### 14.1. Linux/macOS Measurement
 
-Khi có shell hỗ trợ `time`:
+When shell `time` is available:
 
 ```bash
 time mvn -B test
@@ -949,9 +949,9 @@ time mvn -B test
 time mvn -B clean test
 ```
 
-Đây là **ba lần chạy khác điều kiện**: lần đầu có thể còn tải dependencies, lần hai warm caches và output, lần ba xóa build output. Không được kết luận chỉ từ một dãy này.
+These are **three runs under different conditions**: the first may download dependencies, the second has warm caches and outputs, and the third deletes build outputs. Never draw firm conclusions from one quick sequence.
 
-Thử nhiều lần với **cùng source/JDK/settings, cùng mức cache warm, không chạy parallel jobs**. Dùng median hoặc distribution thay vì một giá trị tốt nhất.
+Run multiple repetitions with **identical source/JDK/settings, consistent cache warmth, and no parallel competing jobs**. Report medians or distributions rather than a single best run.
 
 ### 14.2. Windows PowerShell
 
@@ -960,304 +960,304 @@ Measure-Command { mvn -B test }
 Measure-Command { mvn -B clean test }
 ```
 
-`Measure-Command` đo thời gian, nhưng vẫn phải kiểm tra Maven exit code/logs. Dù một lần đo thấy `test` nhanh hơn, điều đó không chứng minh tính đúng đắn của artifact khi source/resources/plugins đã thay đổi.
+`Measure-Command` reports elapsed time, yet you still must inspect Maven's exit code and logs. Even when incremental `test` runs faster, that does not prove artifact freshness if sources, resources, or plugins changed.
 
-### 14.3. So sánh công bằng
+### 14.3. Fair Comparison
 
-| Điều kiện | Build incremental | Build clean |
+| Condition | Incremental Build | Clean Build |
 | --- | --- | --- |
-| Git commit/source | Cố định | Cùng commit |
-| Maven/JDK/OS | Cố định | Cùng versions |
-| Maven local dependency cache | Warm hoặc cold theo thiết kế | Cùng mức |
-| Plugin versions/profiles | Giống | Giống |
-| Tests | Cùng set, không skip tùy tiện | Cùng set |
-| Workspace `target` | Có output hợp lệ từ run trước | Bị dọn trước build |
-| Mục tiêu | Thời gian vòng development | Thời gian QA độc lập/sạch |
+| Git commit / source | Fixed | Same commit |
+| Maven / JDK / OS | Fixed | Same versions |
+| Maven local dependency cache | Warm or cold per design | Matching level |
+| Plugin versions / profiles | Identical | Identical |
+| Tests | Same set, no arbitrary skips | Same set |
+| Workspace `target` | Holds valid outputs from previous run | Cleaned before build |
+| Purpose | Developer inner-loop turnaround | Independent/clean QA duration |
 
-**Không so build không chạy tests với build có tests rồi gắn kết luận “clean gây chậm”.** Đó là hai tác vụ khác nhau.
+**Never compare a test-skipped build against a test-running build and claim "`clean` makes builds slow."** Those are different workloads.
 
-## 15. Diagnostic tools: điều tra output trước khi xóa
+## 15. Diagnostic Tools: Inspect Outputs Before Deleting
 
-### 15.1. Kiểm tra JAR entries
+### 15.1. Inspecting JAR Entries
 
 ```bash
 jar tf target/clean-output-lab-1.0.0.jar
 ```
 
-Tìm:
+Look for:
 
-- `.class` không còn source.
-- Resources đã bỏ.
-- `META-INF/services` cũ.
-- `Main-Class`/manifest configuration bất ngờ.
-- Entries từ plugin/transform cũ.
+- `.class` files whose sources no longer exist.
+- Deleted resources.
+- Obsolete `META-INF/services` entries.
+- Unexpected `Main-Class` or manifest settings.
+- Entries left by earlier plugins or transforms.
 
-Nếu file tồn tại nhưng không có expected entry, có thể build chưa chạy tới phase package, jar plugin skipped, hoặc bạn đang chọn sai artifact.
+If the file exists yet lacks an expected entry, the build may not have reached `package`, JAR Plugin may have skipped recreation, or you are inspecting the wrong artifact.
 
-### 15.2. Kiểm tra class được compiler tạo
+### 15.2. Inspecting Compiler-Generated Classes
 
-Trên JDK17:
+On JDK 17:
 
 ```bash
 javap -classpath target/classes org.example.perf.HealthApp
 ```
 
-`javap` cho biết class đang nằm trong output classpath. Nó không đọc Git source để khẳng định class vừa được compile ở lần gần nhất. Để so với source, dùng clean build hoặc kiểm tra bytecode/cấu trúc và build logs.
+`javap` shows what class sits on the output classpath. It does not check Git source to prove the class was compiled on the most recent run. To match against source, run a clean build or inspect bytecode/structure and build logs.
 
-### 15.3. Xem plugin quyết định biên dịch/đóng gói
+### 15.3. Seeing Plugin Compile/Package Decisions
 
 ```bash
 mvn -B compile
 mvn -B package
 ```
 
-Xem log Compiler Plugin và JAR Plugin: “Nothing to compile”, “Changes detected”, “Building jar” hoặc skipped creation (thông điệp cụ thể thay đổi theo versions).
+Check Compiler Plugin and JAR Plugin logs: "Nothing to compile," "Changes detected," "Building jar," or skipped creation (exact wording varies by plugin version).
 
-Khi cần:
+When needed:
 
 ```bash
 mvn -X package
 ```
 
-`-X` in debug details, có thể lộ internal paths, repository URLs, proxy settings và metadata môi trường. Rà soát trước khi đăng log công khai.
+`-X` prints debug details that may expose internal paths, repository URLs, proxy configs, and environment metadata. Review and redact before sharing logs publicly.
 
-### 15.4. Xem effective POM và lifecycle bindings
+### 15.4. Inspecting Effective POM and Lifecycle Bindings
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Kiểm tra:
+Check:
 
 - `project.build.directory`.
-- Compiler/Resources/JAR/Surefire versions/config.
-- `pluginManagement` và `build.plugins`.
+- Compiler, Resources, JAR, and Surefire versions/configs.
+- `pluginManagement` and `build.plugins`.
 - Active profiles.
-- Custom executions bind vào phases.
-- Clean Plugin `<filesets>`; có dọn ngoài `target` không.
-- Shade/Assembly/Spring Boot plugin có post-process JAR không.
+- Custom executions bound to phases.
+- Clean Plugin `<filesets>` to see if anything outside `target` is deleted.
+- Whether Shade, Assembly, or Spring Boot plugins post-process the JAR.
 
-Không kết luận `clean` đang xóa đúng một thư mục nếu POM/parent có custom paths hoặc filesets.
+Do not assume `clean` touches only one directory if the POM or parent defines custom paths or `<filesets>`.
 
-## 16. Quy trình xử lý khi nghi ngờ đầu ra cũ
+## 16. Runbook When Suspecting Stale Outputs
 
-Một runbook thực tế:
+A practical runbook:
 
-**Bước 1 — Xác định symptom.**
+**Step 1 — Identify the symptom.**
 
 ```text
-Class cũ vẫn tồn tại? Resource đã xóa vẫn trong JAR?
-Unit test XML của suite cũ còn? JAR không cập nhật sau test?
-Chỉ có lỗi trong IDE hay cả Maven CLI?
+Old class still exists? Deleted resource still inside the JAR?
+Deleted test suite XML lingers? JAR not updated after running test?
+Error occurs only in the IDE or also in Maven CLI?
 ```
 
-**Bước 2 — Ghi thông tin để tái hiện.** Lưu Git commit, Maven/JDK versions, POM/profiles, command và log; ghi file artifact đang kiểm tra.
+**Step 2 — Record reproduction details.** Save Git commit, Maven/JDK versions, POM/profiles, exact command, logs, and the artifact path under inspection.
 
-**Bước 3 — Inspect trước khi xóa.** Dùng `jar tf`, `javap`, danh sách `target`, timestamps/checksum. Nếu sự cố quan trọng, lưu bản copy có kiểm soát của artifact lỗi để điều tra.
+**Step 3 — Inspect before deleting.** Use `jar tf`, `javap`, `target` listings, timestamps, and checksums. For critical incidents, keep a controlled copy of the broken artifact for root-cause analysis.
 
-**Bước 4 — Làm clean verification.**
+**Step 4 — Run clean verification.**
 
 ```bash
 mvn -B clean verify
 ```
 
-**Bước 5 — So sánh.** Kiểm tra JAR entries, test count, expected resources, SHA-256. Nếu lỗi biến mất sau clean, xác định plugin/output nào không được invalidated.
+**Step 5 — Compare.** Verify JAR entries, test count, expected resources, and SHA-256. If the issue vanishes after `clean`, identify which plugin or output was not properly invalidated.
 
-**Bước 6 — Sửa nguyên nhân.** Ví dụ đặt output generator dưới `target`, cấu hình cleanup, sửa glob/packaging, tránh restore `target` từ CI cache, nâng plugin/version theo policy hoặc buộc JAR recreation nếu Shade post-processing cần.
+**Step 6 — Fix the root cause.** For example, move generator outputs under `target`, configure proper cleanup, fix globs/packaging, stop restoring `target` from CI caches, upgrade plugins per policy, or enable JAR `forceCreation` when Shade post-processing requires it.
 
-**Bước 7 — Đặt regression check.** Một CI job từ workspace sạch + assertion không có stale files và digest/version/provenance phù hợp sẽ ngăn lỗi tái diễn.
+**Step 7 — Add a regression check.** A CI job starting from a clean workspace with assertions verifying no stale files plus matching digest/version/provenance prevents recurrence.
 
-Đừng coi `mvn clean` là câu trả lời vĩnh viễn cho mọi lỗi; nó có thể che một custom plugin không xử lý xóa source/output đúng. Nên có regression test cho nguyên nhân thật.
+Never treat `mvn clean` as a permanent crutch for every bug; it can hide a custom plugin failing to handle deleted sources or stale outputs properly. Add regression coverage for the real cause.
 
-## 17. Khi nào dùng targeted cleanup?
+## 17. When Is Targeted Cleanup Appropriate?
 
-Đôi khi chỉ một output nhỏ bị stale và một full clean quá đắt. Khi **đã biết chính xác owner của file**, có thể xóa **đúng generated file/directory** rồi chạy phase tạo lại:
+Sometimes only a small output is stale and a full clean is costly. When **you know the exact owner of a file**, you can delete **only that generated file or directory** and re-run the phase that produces it:
 
 ```bash
-# Chỉ minh họa cho lab, không chạy trên project khác
+# Illustrative for the lab only; do not run on other projects
 rm -f target/classes/stale-marker.txt
 mvn -B package
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 Remove-Item -LiteralPath .\target\classes\stale-marker.txt
 mvn -B package
 ```
 
-**Không dùng command xóa rộng với path nhận từ biến không kiểm tra**, không xóa `src/`, HOME hoặc shared caches. Nếu output có liên hệ phức tạp với compiler, annotation processors hay checksum QA, **full `clean verify` dễ chứng minh tính đúng đắn hơn**.
+**Never run broad deletion commands against unvalidated variables**, and never delete `src/`, `HOME`, or shared caches. When outputs interact subtly with compilers, annotation processors, or checksum QA, **full `clean verify` is much easier to prove correct**.
 
-### 17.1. Xóa `target/surefire-reports` có phải luôn đủ?
+### 17.1. Is Deleting `target/surefire-reports` Always Enough?
 
-Không. Dọn reports cũ giúp tránh đọc XML cũ, nhưng không sửa class/resource stale. Với release build cần độc lập, clean toàn bộ build outputs vẫn là lựa chọn rõ ràng.
+No. Clearing old reports prevents reading stale XMLs, yet does nothing for stale classes or resources. For independent release builds, cleaning all build outputs remains the cleanest option.
 
-### 17.2. Đặt `clean` vào POM tự động mọi lần build có tốt không?
+### 17.2. Is Binding `clean` Automatically in the POM a Good Idea?
 
-Không nên bind goal `clean` bừa vào default lifecycle. Điều đó làm mọi phase đều xóa incremental outputs, gây nhầm mô hình Maven clean/default lifecycle và có thể tạo vòng lặp khó đoán với plugins khác.
+Do not blindly bind the `clean` goal into the default lifecycle. Doing so wipes incremental outputs on every phase, confuses Maven's clean vs. default lifecycle model, and can cause unpredictable plugin loops.
 
-Hãy để CI/workflow chọn `mvn clean verify` khi cần; development chọn `mvn test` hoặc `mvn package`. Nếu project có output invalidation đặc biệt, giải quyết bằng chính plugin owner hoặc build policy được review.
+Let CI/workflows explicitly invoke `mvn clean verify` when needed, while development runs `mvn test` or `mvn package`. If a project has special output-invalidation needs, address them through the responsible plugin or a reviewed build policy.
 
-## 18. Common mistakes và cách sửa
+## 18. Common Mistakes and Fixes
 
-| Ngộ nhận / triệu chứng | Vì sao sai | Cách kiểm tra / giải pháp |
+| Misconception / Symptom | Why It Is Wrong | Check / Fix |
 | --- | --- | --- |
-| “Mọi lần sửa Java phải clean” | Compiler có incremental logic | Thử `mvn test`, inspect khi input thay cấu trúc |
-| “Không clean luôn nhanh và đúng” | Stale outputs có thể tồn tại | Clean QA tại điểm cần, inspect final archive |
-| `mvn test` có JAR mới | `test` không chạy phase `package` | Dùng `mvn package` |
-| `BUILD SUCCESS` chứng minh JAR không có file cũ | Tests không enumerate mọi archive entry | `jar tf`/ArchiveProbe/QA |
-| Xóa source Java, `.class` vẫn load | Output cũ còn hoặc IDE riêng | Clean, `javap`, kiểm classpath |
-| Xóa resource nhưng vẫn trong JAR | Copied resource còn trong classes | Clean, kiểm content |
-| Test suite đã xóa vẫn có XML | Report cũ trong folder | Fresh workspace/clean, count tests hiện tại |
-| `-DskipTests` nhưng dashboard xanh | Đọc XML cũ hoặc skip không được báo | Fail khi tests thực tế không chạy |
-| Jar Plugin không rebuild archive | Plugin cho inputs unchanged, Shade postprocess | Điều tra `forceCreation`/pipeline |
-| `forceCreation=true` xóa stale class | Nó chỉ buộc tạo JAR mới | Dọn đúng source output |
-| `outputTimestamp` loại stale files | Chỉ quản lý timestamp entries | So archive contents |
-| `mvn clean` sẽ xóa `.m2` | Clean project outputs | Cache dependency còn |
-| IDE cache và `target` là một | IDE có indexes/outputs riêng | Kiểm IDE Maven delegation |
-| Clean mọi module cho thay đổi nhỏ | Có thể thừa I/O | `-pl`/`-am`, release gate đầy đủ |
-| Chỉ chạy `compile` rồi upload JAR cũ | Chưa tới package | `package` + QA binary |
-| CI cache `target` rồi lấy đó deploy | File có thể từ run cũ | Use artifact upload/download theo run |
-| JAR cùng tên ⇒ bytes cùng | Timestamp/inputs/old output có thể khác | So SHA-256 |
-| Xóa toàn bộ HOME để sửa Maven | Phá dependency cache/settings | Chỉ dọn path đã xác minh |
-| Debug dùng `mvn -X` rồi share nguyên log | Có thể lộ thông tin nội bộ | Redact trước khi chia sẻ |
-| Clean chạy trên root có custom filesets | Có thể xóa ngoài `target` | Xem effective POM trước |
-| Một module PASS ⇒ reactor PASS | Modules downstream chưa được test | Reactor/affected modules QA |
-| SHA-256 đủ chứng minh code an toàn | Hash chỉ so bytes | Tests, scanning, signature/provenance |
-| Clean sau khi upload artifact | Không sửa file đã upload sai | Build lại, QA và publish đúng bytes |
-| Release job đóng gói lại JAR | Có thể khác binary QA | Promote exact tested artifact |
+| "Every Java edit requires `clean`" | Compiler has incremental logic | Try `mvn test`; clean on structural changes |
+| "Never cleaning is always fast and right" | Stale outputs can persist | Clean at QA gates, inspect final archive |
+| "`mvn test` builds a new JAR" | `test` stops before `package` | Run `mvn package` |
+| "`BUILD SUCCESS` proves the JAR has no leftovers" | Tests do not enumerate all archive entries | `jar tf` / `ArchiveProbe` / QA |
+| Deleted Java source yet `.class` still loads | Stale output or separate IDE output | Clean, `javap`, inspect classpath |
+| Deleted resource still inside JAR | Copied resource remains in `classes` | Clean, inspect archive contents |
+| Deleted test suite still shows XML report | Old report lingers in directory | Fresh workspace/clean, check active test count |
+| `-DskipTests` yet dashboard shows green | Reading old XML or skips went unflagged | Fail gate if tests did not actually run |
+| JAR Plugin skips rebuilding archive | Inputs look unchanged, Shade post-processed it | Investigate `forceCreation` / pipeline |
+| "`forceCreation=true` deletes stale classes" | It only forces rebuilding the JAR | Clean the underlying stale outputs |
+| "`outputTimestamp` removes stale files" | Only sets archive entry timestamps | Compare archive contents |
+| "`mvn clean` wipes `.m2`" | It cleans project build outputs | Dependency cache stays intact |
+| "IDE cache and `target` are the same" | IDEs keep separate indexes and outputs | Check IDE Maven delegation |
+| Cleaning every module for one tiny edit | Unnecessary I/O across reactor | Use `-pl`/`-am`, keep full release gates |
+| Running only `compile` and uploading old JAR | Never ran `package` | Run `package` + QA on the binary |
+| CI caches `target` and deploys from it | Files may come from an old run | Upload/download run-scoped artifacts |
+| Same JAR name implies same bytes | Timestamps, inputs, or leftovers may differ | Compare SHA-256 |
+| Deleting all of `HOME` to fix Maven | Destroys dependency caches and settings | Clean only verified paths |
+| Sharing raw `mvn -X` debug logs | Can leak internal URLs/credentials | Redact before sharing |
+| Running `clean` at root with custom `<filesets>` | Can delete files outside `target` | Inspect effective POM first |
+| One module passes implies reactor passes | Downstream modules went untested | QA the reactor / affected modules |
+| SHA-256 alone proves code is safe | Hash only compares bytes | Combine with tests, scans, signatures/provenance |
+| Cleaning after uploading an artifact | Does not fix already-uploaded bytes | Rebuild, QA, and publish exact verified bytes |
+| Release job repackages the JAR again | May differ from the QA-tested binary | Promote the exact tested artifact |
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** `mvn test` có chạy `clean` không?  
-**Đáp án:** Không mặc định. Clean lifecycle là riêng.
+**1.** Does `mvn test` run `clean`?  
+**Answer:** Not by default. The clean lifecycle is separate.
 
-**2.** `mvn clean` có build lại JAR không?  
-**Đáp án:** Không khi gọi một mình; nó chỉ thực hiện clean lifecycle.
+**2.** Does `mvn clean` rebuild the JAR?  
+**Answer:** Not when invoked alone; it only runs the clean lifecycle.
 
-**3.** `mvn clean verify` khác `mvn verify` thế nào?  
-**Đáp án:** Lệnh đầu dọn build outputs trước default lifecycle tới verify.
+**3.** How does `mvn clean verify` differ from `mvn verify`?  
+**Answer:** The first cleans build outputs before running the default lifecycle through `verify`.
 
-**4.** `mvn clean` xóa dependency cache trong `~/.m2/repository` không?  
-**Đáp án:** Không mặc định.
+**4.** Does `mvn clean` delete the dependency cache in `~/.m2/repository`?  
+**Answer:** Not by default.
 
-**5.** Vì sao development không nên always clean?  
-**Đáp án:** Có thể mất lợi ích incremental compile/resources, tăng I/O và thời gian feedback.
+**5.** Why shouldn't development always run `clean`?  
+**Answer:** It forfeits incremental compilation/resource copying and increases I/O and feedback latency.
 
-**6.** Vì sao release thường cần fresh/clean build?  
-**Đáp án:** Để không mang outputs từ run cũ sang published artifacts và dễ audit.
+**6.** Why do releases typically require a fresh/clean build?  
+**Answer:** To avoid carrying outputs from prior runs into published artifacts and to simplify auditing.
 
-**7.** Compiler Plugin có `useIncrementalCompilation` mặc định là gì với 3.x/javac?  
-**Đáp án:** `true` theo tài liệu của plugin 3.x.
+**7.** What is the default of Compiler Plugin's `useIncrementalCompilation` in 3.x with `javac`?  
+**Answer:** `true` per the 3.x plugin documentation.
 
-**8.** Tại sao `useIncrementalCompilation=false` có rủi ro?  
-**Đáp án:** Có thể không recompile classes phụ thuộc API vừa đổi, gây runtime linkage error.
+**8.** Why is `useIncrementalCompilation=false` risky?  
+**Answer:** It can fail to recompile classes depending on a changed API, causing runtime linkage errors.
 
-**9.** `mvn test` có chắc tạo JAR mới sau sửa source không?  
-**Đáp án:** Không; phase `package` chưa chạy.
+**9.** Does `mvn test` guarantee a fresh JAR after source edits?  
+**Answer:** No; the `package` phase has not executed.
 
-**10.** `forceCreation` của JAR Plugin giải quyết việc gì?  
-**Đáp án:** Buộc tái tạo archive dù input change detection cho rằng không cần.
+**10.** What does JAR Plugin's `forceCreation` solve?  
+**Answer:** Forces recreating the archive even when input change detection thinks nothing changed.
 
-**11.** `forceCreation=true` có xóa file cũ trong `target/classes` không?  
-**Đáp án:** Không.
+**11.** Does `forceCreation=true` delete stale files in `target/classes`?  
+**Answer:** No.
 
-**12.** Vì sao JAR vẫn chạy đúng nhưng chưa chắc sạch?  
-**Đáp án:** Có thể chứa entries thừa không được tests chạm tới.
+**12.** Why can a JAR run properly yet still not be clean?  
+**Answer:** It can carry extraneous entries never touched by tests.
 
-**13.** Utility `ArchiveProbe` kiểm tra điều gì?  
-**Đáp án:** Có class chính và có file `stale-marker.txt` trong JAR hay không.
+**13.** What does the `ArchiveProbe` utility check?  
+**Answer:** Whether the main class is present and whether `stale-marker.txt` is inside the JAR.
 
-**14.** Nếu sau khi chèn marker rồi chạy `mvn package`, kết quả kỳ vọng?  
-**Đáp án:** `stale-marker=true` với POM/plugin lab đã nêu.
+**14.** After inserting the marker and running `mvn package`, what is the expected output?  
+**Answer:** `stale-marker=true` with the lab POM and plugins shown.
 
-**15.** Nếu chạy `mvn clean verify` sau đó, kết quả kỳ vọng?  
-**Đáp án:** `stale-marker=false`.
+**15.** After running `mvn clean verify` next, what is the expected output?  
+**Answer:** `stale-marker=false`.
 
-**16.** Vì sao không xác nhận tests chỉ bằng file `TEST-*.xml` đang có?  
-**Đáp án:** Nó có thể thuộc suite/lần chạy cũ, nhất là khi không clean.
+**16.** Why can't you confirm tests ran solely from existing `TEST-*.xml` files?  
+**Answer:** They could belong to an older suite or earlier uncleaned run.
 
-**17.** `project.build.outputTimestamp` có làm sạch resource cũ không?  
-**Đáp án:** Không; nó hỗ trợ reproducible archive timestamps.
+**17.** Does `project.build.outputTimestamp` clean up stale resources?  
+**Answer:** No; it only supports reproducible archive timestamps.
 
-**18.** Multi-module dùng `-pl`/`-am` giúp gì?  
-**Đáp án:** Giới hạn/bao gồm modules liên quan để tránh build toàn reactor không cần thiết.
+**18.** How do `-pl`/`-am` help in multi-module builds?  
+**Answer:** They scope builds to relevant modules without rebuilding the entire reactor unnecessarily.
 
-**19.** `-pl :service -am clean verify` có luôn clean mọi module không?  
-**Đáp án:** Không; nó áp vào reactor project selection được Maven đưa vào run.
+**19.** Does `-pl :service -am clean verify` always clean every module?  
+**Answer:** No; it cleans only the modules selected in that reactor invocation.
 
-**20.** Kiểm tra content JAR bằng lệnh nào?  
-**Đáp án:** `jar tf path/to/file.jar`.
+**20.** Which command lists a JAR's contents?  
+**Answer:** `jar tf path/to/file.jar`.
 
-**21.** `javap` trả lời điều gì?  
-**Đáp án:** Class files nào có mặt trên classpath được đọc, không chứng minh chúng mới compile.
+**21.** What does `javap` answer?  
+**Answer:** Which class files exist on the inspected classpath—not whether they were freshly compiled.
 
-**22.** Vì sao phải so digest của final JAR trước deploy?  
-**Đáp án:** Để không triển khai một binary khác với bản được QA và phê duyệt.
+**22.** Why compare the final JAR's digest before deployment?  
+**Answer:** To ensure you do not deploy a different binary from the one QA tested and approved.
 
-**23.** Một CI workspace mới có cần clean không?  
-**Đáp án:** Có thể không, nếu thật sự không chứa output cũ và policy cho phép; phải xét cache/mount.
+**23.** Does a brand-new CI workspace need `clean`?  
+**Answer:** Possibly not, if it genuinely holds no prior outputs and policy allows; always check mounts and caches.
 
-**24.** Cache `.m2` và cache `target` khác nhau ra sao?  
-**Đáp án:** `.m2` thường là dependencies/plugins inputs; `target` là output dễ stale nếu dùng chung.
+**24.** How does caching `.m2` differ from caching `target`?  
+**Answer:** `.m2` caches dependency/plugin inputs; `target` holds outputs that go stale easily if shared.
 
-**25.** Chỉ xóa `surefire-reports` có sửa stale `.class` không?  
-**Đáp án:** Không.
+**25.** Does deleting only `surefire-reports` fix stale `.class` files?  
+**Answer:** No.
 
-**26.** Nếu clean mới làm lỗi biến mất, bước kế tiếp là gì?  
-**Đáp án:** Điều tra plugin/output invalidation nguyên nhân, không dừng ở workaround.
+**26.** If `clean` makes an error disappear, what is the next step?  
+**Answer:** Investigate the underlying plugin/output invalidation bug instead of stopping at the workaround.
 
-**27.** `mvn clean install` có phải lựa chọn bắt buộc cho mỗi vòng sửa code không?  
-**Đáp án:** Không; `install` ghi local artifacts và `clean` có thể thừa cho inner loop.
+**27.** Is `mvn clean install` mandatory for every code-edit iteration?  
+**Answer:** No; `install` writes local repository artifacts and `clean` can be redundant in the inner loop.
 
-**28.** Lựa chọn chuẩn cho QA release kiểm tra đầu ra cũ?  
-**Đáp án:** Build từ workspace sạch, `mvn clean verify`, inspect final JAR, tests và digest.
+**28.** What is the standard practice for release QA to guard against stale outputs?  
+**Answer:** Build in a clean workspace, run `mvn clean verify`, and inspect the final JAR, test reports, and digest.
 
-## 20. Checklist thực hành
+## 20. Practical Checklist
 
-- [ ] Nắm đúng clean lifecycle và default lifecycle.
-- [ ] Phân biệt Maven local dependency cache với project `target`.
-- [ ] Biết phase tối thiểu cần chạy cho mục tiêu hiện tại.
-- [ ] Không gọi `clean install` ở mọi vòng sửa code nếu không cần.
-- [ ] Không bỏ clean khi xóa/rename class/resource/generated output mà chưa xác minh.
-- [ ] Không đặt `useIncrementalCompilation=false` một cách tùy tiện.
-- [ ] Có kiểm soát plugin/JDK/compiler versions và đổi toolchain.
-- [ ] Đã xác định đúng final JAR/WAR/other artifact.
-- [ ] Khi chỉ chạy `test`, không giả định JAR đã package lại.
-- [ ] Đã dùng `jar tf` hoặc utility để xem archive entries.
-- [ ] Đã rà `target/classes` và resources không còn trong source.
-- [ ] Reports Surefire/Failsafe được gắn với đúng CI run.
-- [ ] Khi tests bị skip, không dùng XML cũ báo PASS.
-- [ ] JAR Plugin `forceCreation` chỉ áp khi có lý do cụ thể.
-- [ ] Reproducible timestamp không được coi là cleanup mechanism.
-- [ ] CI release dùng workspace sạch hoặc explicit `clean`.
-- [ ] CI cache không restore final output bừa vào `target/`.
-- [ ] Nếu dùng multi-module, scope `-pl/-am` đúng và test modules ảnh hưởng.
-- [ ] Có đo thời gian với cache/source/toolchain tương đương.
-- [ ] Có guardrails cho `clean` custom filesets ngoài `target`.
-- [ ] Không xóa `.m2`, IDE settings, shared workspaces vô cớ.
-- [ ] Tính SHA-256 trên file **đã QA và sẽ publish**.
-- [ ] Nếu artifact được promote sang job khác, so digest sau download.
-- [ ] Giữ build logs/test count/provenance để audit.
-- [ ] Có regression test khi đã tìm nguyên nhân stale output.
-- [ ] Khi không chắc đầu ra có stale, ưu tiên build sạch để chốt đúng đắn trước tối ưu.
+- [ ] Understand the clean lifecycle vs. the default lifecycle.
+- [ ] Distinguish the Maven local dependency cache from project `target`.
+- [ ] Know the minimal lifecycle phase needed for the current task.
+- [ ] Avoid reflexively running `clean install` on every edit loop.
+- [ ] Never skip `clean` without verification after deleting or renaming classes, resources, or generated outputs.
+- [ ] Never set `useIncrementalCompilation=false` arbitrarily.
+- [ ] Track plugin, JDK, and compiler versions as well as toolchain changes.
+- [ ] Identify the exact final JAR/WAR/artifact accurately.
+- [ ] When running only `test`, never assume the JAR was repackaged.
+- [ ] Use `jar tf` or an inspection tool to verify archive entries.
+- [ ] Audit `target/classes` and packaged resources for deleted source leftovers.
+- [ ] Tie Surefire/Failsafe reports strictly to the exact CI run.
+- [ ] Never let old XMLs report PASS when tests were skipped.
+- [ ] Enable JAR Plugin `forceCreation` only for concrete pipeline reasons.
+- [ ] Never confuse reproducible timestamps with cleanup mechanisms.
+- [ ] Use a clean workspace or explicit `clean` for CI releases.
+- [ ] Never let CI caches restore old outputs indiscriminately into `target/`.
+- [ ] In multi-module builds, scope `-pl/-am` accurately and test impacted modules.
+- [ ] Benchmark timings under equivalent caches, sources, and toolchains.
+- [ ] Guard against custom `<filesets>` in `clean` deleting paths outside `target`.
+- [ ] Never delete `.m2`, IDE settings, or shared workspaces recklessly.
+- [ ] Compute SHA-256 on the **exact QA-verified file to be published**.
+- [ ] When promoting an artifact across jobs, re-verify its digest after download.
+- [ ] Retain build logs, test counts, and provenance for auditing.
+- [ ] Add regression tests once a stale-output root cause is found.
+- [ ] Whenever output freshness is uncertain, choose a clean build to ensure correctness before speed.
 
-## 21. Nguồn tham khảo chính thức
+## 21. Official References
 
-1. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — clean/default/site lifecycle, các phases.
-2. [Maven Clean Plugin 3.5.0 — clean:clean](https://maven.apache.org/plugins/maven-clean-plugin/clean-mojo.html) — default output dirs, filesets, clean behavior.
-3. [Maven Clean Plugin — Usage](https://maven.apache.org/plugins/maven-clean-plugin/usage.html) — chạy goal/lifecycle.
+1. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — clean, default, and site lifecycles and phases.
+2. [Maven Clean Plugin 3.5.0 — clean:clean](https://maven.apache.org/plugins/maven-clean-plugin/clean-mojo.html) — default output directories, filesets, clean behavior.
+3. [Maven Clean Plugin — Usage](https://maven.apache.org/plugins/maven-clean-plugin/usage.html) — running the goal and lifecycle.
 4. [Maven Compiler Plugin 3.x — compiler:compile](https://maven.apache.org/plugins/maven-compiler-plugin/compile-mojo.html) — `useIncrementalCompilation`.
-5. [Maven Compiler Plugin — Using different JDKs](https://maven.apache.org/plugins/maven-compiler-plugin/examples/compile-using-different-jdk.html) — toolchains/compiler environment.
+5. [Maven Compiler Plugin — Using different JDKs](https://maven.apache.org/plugins/maven-compiler-plugin/examples/compile-using-different-jdk.html) — toolchains and compiler environment.
 6. [Maven JAR Plugin — jar:jar](https://maven.apache.org/plugins/maven-jar-plugin/jar-mojo.html) — `forceCreation`, output JAR, `outputTimestamp`.
-7. [Maven Surefire Plugin — Overview](https://maven.apache.org/surefire/maven-surefire-plugin/) — unit tests, XML reports.
-8. [Maven Surefire Plugin — surefire:test](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html) — report directory, test execution parameters.
-9. [Maven Resources Plugin — Resources Goal](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html) — resource copying/filtering.
-10. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — reproducibility/output timestamps.
+7. [Maven Surefire Plugin — Overview](https://maven.apache.org/surefire/maven-surefire-plugin/) — unit tests and XML reports.
+8. [Maven Surefire Plugin — surefire:test](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html) — report directory and test execution parameters.
+9. [Maven Resources Plugin — Resources Goal](https://maven.apache.org/plugins/maven-resources-plugin/resources-mojo.html) — resource copying and filtering.
+10. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — reproducibility and output timestamps.
 11. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — build directory, plugin configuration, resources.
 12. [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html) — reactor, `-pl`, `-am`, `-amd`.
 13. [Apache Maven — Guide to Using Toolchains](https://maven.apache.org/guides/mini/guide-using-toolchains.html) — JDK selection.
 14. [Java SE 17 — Single-File Source-Code Programs](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html) — `java File.java args`.
 15. [Java SE 17 — JarFile](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/jar/JarFile.html) — inspecting JAR entries.
 
-**Kết luận:** **Không chạy `clean` như phản xạ trước mọi thay đổi nhỏ**, vì điều đó làm mất lợi thế incremental build và kéo dài vòng feedback. Nhưng **không dùng kết quả `BUILD SUCCESS` để phủ nhận khả năng đầu ra cũ**: hãy kiểm `target/classes`, packaged JAR, resources và test reports; dùng `mvn clean verify` khi source/output không còn nhất quán hoặc trước release. Chỉ bàn giao **final artifact đã được QA và đối chiếu digest**, không phải một JAR may mắn còn trong `target/` từ lần trước.
+**Conclusion:** **Do not run `clean` reflexively before every small edit**, as doing so forfeits incremental speedups and slows feedback. Equally, **never rely on `BUILD SUCCESS` to rule out stale outputs**: inspect `target/classes`, the packaged JAR, resources, and test reports, and run `mvn clean verify` whenever sources/outputs may be out of sync or before releases. Ship only the **exact QA-verified, digest-checked final artifact**, never a leftover JAR sitting in `target/` from an earlier run.

@@ -1,23 +1,23 @@
-# Quản lý trạng thái khi thực thi DSL
+# State Management During DSL Execution
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích trạng thái (state) trong quá trình thực thi một DSL và phân biệt nó với cú pháp, mô hình tĩnh và dữ liệu đầu vào.
-- Xác định các loại trạng thái: biến cục bộ, ngữ cảnh thực thi, trạng thái phiên, trạng thái quy trình và trạng thái bền vững.
-- Thiết kế phạm vi, vòng đời và quyền sở hữu của trạng thái.
-- Phân biệt trạng thái mutable và immutable, cũng như cách tổ chức các phép chuyển trạng thái.
-- Quản lý trạng thái qua nhiều lần thực thi, giao dịch, lưu trữ và khôi phục.
-- Xử lý trạng thái khi có thực thi đồng thời, lỗi, retry hoặc tạm dừng.
-- Thiết kế cách truy vết, kiểm soát quyền truy cập và bảo vệ dữ liệu trạng thái.
-- Xây dựng runtime DSL có hành vi xác định, dễ kiểm thử và vận hành.
+- Explain state during the execution of a DSL and distinguish it from syntax, static models, and input data.
+- Identify kinds of state: local variables, execution context, session state, workflow state, and persistent state.
+- Design the scope, lifetime, and ownership of state.
+- Distinguish mutable and immutable state, as well as how state transitions are organized.
+- Manage state across multiple executions, transactions, persistence, and recovery.
+- Handle state under concurrency, errors, retries, or suspension.
+- Design tracing, access control, and protection of state data.
+- Build a DSL runtime with deterministic, testable, and operable behavior.
 
-## 1. Trạng thái trong thực thi DSL là gì?
+## 1. What is State in DSL Execution?
 
-Một chương trình DSL mô tả các quy tắc, phép tính, truy vấn hoặc quy trình. Khi runtime thực thi chương trình đó, nó cần ghi nhớ những thông tin đang có hiệu lực tại thời điểm hiện tại. Tập thông tin này được gọi là **trạng thái (state)**.
+A DSL program describes rules, computations, queries, or processes. When the runtime executes that program, it must remember the information currently in effect at the present moment. That collection of information is called **state**.
 
-Ví dụ, một DSL mô tả quy trình phê duyệt:
+For example, a DSL describing an approval workflow:
 
 ~~~text
 workflow "purchase_approval" {
@@ -31,60 +31,60 @@ workflow "purchase_approval" {
 }
 ~~~
 
-Trong lúc chạy, runtime cần biết giá trị amount, trạng thái hiện tại của workflow, người gửi yêu cầu và các biến được tạo trong từng nhánh. Khi một điều kiện đúng, trạng thái có thể được cập nhật để phản ánh bước tiếp theo.
+At runtime, the runtime needs to know the value of `amount`, the workflow's current state, the requester, and variables created in each branch. When a condition is true, the state can be updated to reflect the next step.
 
-Quản lý trạng thái (state management) là tập hợp cơ chế mà runtime dùng để:
+State management is the set of mechanisms the runtime uses to:
 
-- Tạo trạng thái ban đầu.
-- Xác định nơi và thời gian một giá trị có hiệu lực.
-- Đọc và cập nhật giá trị trong khi thực thi.
-- Kiểm soát những thành phần được phép thay đổi trạng thái.
-- Lưu trạng thái để dùng lại ở lần thực thi sau.
-- Đồng bộ trạng thái khi nhiều tác vụ cùng hoạt động.
-- Khôi phục trạng thái khi có lỗi hoặc hệ thống khởi động lại.
-- Ghi lại lịch sử thay đổi để kiểm tra và truy vết.
+- Initialize state.
+- Determine where and how long a value is valid.
+- Read and update values during execution.
+- Control which components are permitted to change state.
+- Persist state for reuse in later executions.
+- Synchronize state when multiple tasks operate concurrently.
+- Recover state on errors or system restarts.
+- Record change history for auditing and tracing.
 
-Trạng thái không chỉ là biến. Nó có thể gồm dữ liệu đầu vào, biến cục bộ, kết quả trung gian, trạng thái phiên, trạng thái workflow, thông tin giao dịch, bộ đếm retry và metadata phục vụ runtime.
+State is not just variables. It can include input data, local variables, intermediate results, session state, workflow state, transaction info, retry counters, and runtime metadata.
 
-## 2. Vì sao DSL runtime cần quản lý trạng thái?
+## 2. Why Does a DSL Runtime Need State Management?
 
-Một DSL chỉ tính biểu thức thuần túy có thể không cần trạng thái mutable. Ví dụ, biểu thức:
+A DSL that only evaluates pure expressions may not need mutable state. For example, the expression:
 
 ~~~text
 subtotal = quantity * unitPrice
 ~~~
 
-có thể được tính từ đầu vào mà không cần ghi nhớ lần chạy trước. Nhưng nhiều DSL được dùng để mô tả quy trình kéo dài, quy tắc có tác dụng phụ, tương tác với người dùng hoặc tích hợp hệ thống bên ngoài. Những chương trình đó cần trạng thái.
+can be computed from inputs without remembering previous runs. However, many DSLs describe long-running processes, rules with side effects, user interactions, or external system integrations. Those programs require state.
 
-Các tình huống điển hình:
+Typical scenarios:
 
-- **Quy tắc nghiệp vụ:** ghi nhận kết quả kiểm tra, số lần áp dụng hoặc trạng thái xử lý.
-- **Workflow:** lưu bước hiện tại, người chịu trách nhiệm và các dữ liệu đã thu thập.
-- **Truy vấn tương tác:** giữ bộ lọc, phân trang hoặc cursor qua nhiều yêu cầu.
-- **Mô phỏng:** lưu vị trí, năng lượng, thời gian và trạng thái của các đối tượng.
-- **Điều khiển thiết bị:** lưu trạng thái cảm biến, chế độ hoạt động và lịch sử sự kiện.
-- **Template:** giữ biến ngữ cảnh và kết quả tính toán trong khi dựng nội dung.
-- **Phiên người dùng:** lưu lựa chọn hoặc dữ liệu tạm trong một phiên làm việc.
+- **Business rules:** recording validation outcomes, application counts, or processing status.
+- **Workflows:** storing the current step, assignee, and collected data.
+- **Interactive queries:** holding filters, pagination, or cursors across multiple requests.
+- **Simulations:** storing positions, energy, time, and object states.
+- **Device control:** storing sensor state, operating mode, and event history.
+- **Templates:** holding context variables and computed values while rendering content.
+- **User sessions:** storing selections or temporary data during a session.
 
-Nếu trạng thái không được quản lý rõ ràng, runtime có thể gặp các lỗi như biến của lần chạy trước rò sang lần chạy sau, hai phiên ghi đè dữ liệu của nhau, cập nhật bị mất, retry thực hiện tác dụng phụ hai lần hoặc khôi phục một quy trình về trạng thái không nhất quán.
+If state is not managed explicitly, the runtime may suffer bugs such as variables from a prior run leaking into the next run, two sessions overwriting each other's data, lost updates, retries executing side effects twice, or recovering a process into an inconsistent state.
 
-## 3. Phân biệt mô hình, đầu vào và trạng thái runtime
+## 3. Distinguishing Model, Input, and Runtime State
 
-Ba loại thông tin thường cùng xuất hiện nhưng có vai trò khác nhau.
+Three kinds of information often appear together yet play different roles.
 
-| Loại thông tin | Ý nghĩa | Ví dụ |
+| Information Kind | Meaning | Example |
 |---|---|---|
-| DSL model | Cấu trúc chương trình được mô tả | Rule, workflow, expression, action |
-| Input data | Dữ liệu được cung cấp cho một lần chạy | order, customer, amount |
-| Runtime state | Thông tin được tạo hoặc thay đổi trong lúc chạy | currentStep, retryCount, approvalStatus |
+| DSL model | Described program structure | Rule, workflow, expression, action |
+| Input data | Data supplied for a single run | `order`, `customer`, `amount` |
+| Runtime state | Information created or changed during the run | `currentStep`, `retryCount`, `approvalStatus` |
 
-Ví dụ, mô hình workflow quy định một quy trình có bước SUBMITTED và APPROVED. Input data chứa đơn hàng có amount bằng 500000. Runtime state cho biết quy trình cụ thể này đã được phê duyệt hay vẫn đang chờ.
+For instance, the workflow model specifies that a process has steps `SUBMITTED` and `APPROVED`. Input data contains an order with `amount` equal to 500000. Runtime state indicates whether this specific workflow instance has been approved or is still waiting.
 
-Không nên ghi trạng thái của một lần chạy vào chính DSL model dùng chung cho mọi lần chạy. Nếu làm vậy, hai yêu cầu chạy cùng một workflow có thể ảnh hưởng lẫn nhau.
+State from a single run should not be written into the shared DSL model used across all runs. Doing so would cause two requests running the same workflow to interfere with each other.
 
-### 3.1. Model thường bất biến trong lúc chạy
+### 3.1. Models Are Typically Immutable at Runtime
 
-Một thiết kế phổ biến là biên dịch hoặc chuẩn hóa DSL model thành một artifact dùng chung, sau đó tạo execution context riêng cho mỗi lần chạy. Model mô tả logic; context giữ dữ liệu và trạng thái của lần thực thi.
+A common design compiles or normalizes the DSL model into a shared artifact, then creates a separate execution context for each run. The model describes logic; the context holds the data and state of the execution.
 
 ~~~text
              DSL source
@@ -100,31 +100,31 @@ Một thiết kế phổ biến là biên dịch hoặc chuẩn hóa DSL model t
     State A         State B
 ~~~
 
-Việc tách này giúp runtime tái sử dụng model đã biên dịch mà vẫn cô lập dữ liệu của từng lần chạy.
+This separation lets the runtime reuse the compiled model while isolating data for each run.
 
-### 3.2. Input có thể trở thành state
+### 3.2. Inputs Can Become State
 
-Input ban đầu có thể được sao chép hoặc tham chiếu vào execution context. Nếu DSL cho phép thay đổi dữ liệu đầu vào, cần xác định thay đổi đó chỉ tồn tại trong lần chạy hay phải được ghi ngược về hệ thống sở hữu dữ liệu.
+Initial inputs can be copied or referenced into the execution context. If the DSL allows mutating input data, it must be defined whether those changes exist only for that run or must be written back to the owning system.
 
-Không nên mặc định rằng gán lại một biến trong DSL sẽ cập nhật cơ sở dữ liệu hoặc object bên ngoài. Hành vi ghi ra ngoài cần được thể hiện bằng action hoặc API có hợp đồng rõ ràng.
+One should not assume by default that reassigning a variable in the DSL updates a database or external object. External write behavior should be expressed through actions or APIs with explicit contracts.
 
-## 4. Các phạm vi trạng thái thường gặp
+## 4. Common State Scopes
 
-Trạng thái nên được chia theo phạm vi (scope) và vòng đời (lifetime). Mỗi loại có thời điểm tạo, chủ sở hữu và thời điểm giải phóng khác nhau.
+State should be partitioned by scope and lifetime. Each category has different creation timing, ownership, and release timing.
 
-### 4.1. Trạng thái biểu thức
+### 4.1. Expression State
 
-Đây là giá trị trung gian trong khi đánh giá một biểu thức:
+These are intermediate values while evaluating an expression:
 
 ~~~text
 total = quantity * unitPrice + shippingFee
 ~~~
 
-Runtime có thể lưu kết quả của quantity * unitPrice trong stack frame hoặc vùng nhớ tạm. Giá trị thường chỉ cần tồn tại trong thời gian đánh giá biểu thức.
+The runtime can store the result of `quantity * unitPrice` in a stack frame or temporary memory. Values typically need to exist only during expression evaluation.
 
-### 4.2. Trạng thái cục bộ
+### 4.2. Local State
 
-Biến cục bộ được tạo trong một block hoặc hàm:
+Local variables are created inside a block or function:
 
 ~~~text
 function calculateDiscount(order):
@@ -133,17 +133,17 @@ function calculateDiscount(order):
     return discount
 ~~~
 
-Biến rate và discount có phạm vi trong lời gọi hàm. Khi hàm kết thúc, runtime có thể giải phóng vùng lưu trữ nếu không có closure hoặc cơ chế khác giữ chúng lại.
+`rate` and `discount` are scoped to the function invocation. When the function finishes, the runtime can reclaim their storage if no closures or other mechanisms retain them.
 
-### 4.3. Trạng thái của một lần thực thi
+### 4.3. Execution State
 
-Execution state tồn tại trong toàn bộ một lần chạy DSL. Nó có thể chứa input đã được kiểm tra, biến toàn cục của lần chạy, kết quả các bước trước, danh sách action đã thực hiện, lỗi và thông tin chẩn đoán, trạng thái hủy hoặc timeout.
+Execution state exists throughout a single DSL run. It may contain validated inputs, run-global variables, results of prior steps, executed actions, errors and diagnostic info, and cancellation or timeout state.
 
-Khi lần chạy kết thúc, state có thể được giải phóng hoặc lưu thành kết quả.
+When the run ends, the state can be released or stored as an outcome.
 
-### 4.4. Trạng thái phiên
+### 4.4. Session State
 
-Session state tồn tại qua nhiều tương tác trong cùng một phiên:
+Session state persists across multiple interactions within the same session:
 
 ~~~text
 session.cart.items
@@ -151,11 +151,11 @@ session.currentPage
 session.lastSearch
 ~~~
 
-Runtime cần xác định phiên được tạo và hết hạn như thế nào, dữ liệu nào được lưu, ai có quyền truy cập và cách xử lý khi người dùng mở nhiều phiên.
+The runtime needs to define how sessions are created and expire, what data is kept, who can access it, and how to handle users opening multiple sessions.
 
-### 4.5. Trạng thái quy trình
+### 4.5. Workflow State
 
-Workflow state có thể tồn tại hàng giờ, hàng ngày hoặc lâu hơn. Nó thường cần được lưu bền vững để có thể tiếp tục sau khi runtime dừng.
+Workflow state can live for hours, days, or longer. It usually needs durable persistence so it can resume after the runtime stops.
 
 ~~~text
 workflowInstance {
@@ -166,28 +166,28 @@ workflowInstance {
 }
 ~~~
 
-### 4.6. Trạng thái toàn cục của runtime
+### 4.6. Global Runtime State
 
-Một số dữ liệu được chia sẻ bởi nhiều lần chạy, chẳng hạn registry hàm, cache schema hoặc cấu hình hệ thống. Đây là trạng thái ở phạm vi runtime hoặc process.
+Some data is shared across many runs, such as function registries, schema caches, or system configuration. This is runtime-scoped or process-scoped state.
 
-Không nên đặt dữ liệu riêng của người dùng hoặc workflow vào global mutable state. Global state có thể được nhiều luồng cùng truy cập và khó cô lập.
+User-specific or workflow-specific data should not be placed in global mutable state. Global state can be accessed simultaneously by many threads and is hard to isolate.
 
-### 4.7. Bảng tổng hợp vòng đời
+### 4.7. Lifecycle Summary Table
 
-| Phạm vi | Bắt đầu | Kết thúc | Ví dụ |
+| Scope | Begins | Ends | Example |
 |---|---|---|---|
-| Biểu thức | Khi đánh giá biểu thức | Khi tính xong | Giá trị trung gian |
-| Block/hàm | Khi vào block hoặc gọi hàm | Khi rời block hoặc trả về | Biến cục bộ |
-| Execution | Khi bắt đầu một lần chạy | Khi hoàn tất hoặc hủy | Context của rule |
-| Session | Khi mở phiên | Khi đóng hoặc hết hạn | Giỏ hàng tạm |
-| Workflow | Khi tạo instance | Khi kết thúc hoặc lưu trữ | Trạng thái phê duyệt |
-| Runtime/process | Khi runtime khởi động | Khi runtime dừng | Cache schema |
+| Expression | When evaluating expression | When evaluation finishes | Intermediate value |
+| Block/function | On block entry or call | On block exit or return | Local variables |
+| Execution | When starting a run | When completed or cancelled | Rule context |
+| Session | When session opens | When closed or expired | Temporary cart |
+| Workflow | When instance created | When finished or archived | Approval status |
+| Runtime/process | When runtime starts | When runtime stops | Schema cache |
 
-## 5. Execution context
+## 5. Execution Context
 
-Execution context là đối tượng hoặc cấu trúc chứa thông tin cần thiết để thực thi một chương trình DSL trong một lần chạy.
+The execution context is the object or structure holding the information needed to execute a DSL program in a single run.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 ExecutionContext {
@@ -204,19 +204,19 @@ ExecutionContext {
 }
 ~~~
 
-Không phải runtime nào cũng cần mọi trường trên. Điều quan trọng là xác định rõ context chứa dữ liệu nào và dữ liệu nào thuộc dịch vụ khác.
+Not every runtime needs all of the fields above. What matters is clearly defining which data belongs in the context and which belongs to external services.
 
 ### 5.1. Execution ID
 
-Mỗi lần chạy nên có định danh duy nhất để liên kết log, metric, trạng thái và tác dụng phụ. Khi một workflow được retry hoặc resume, cần xác định đó là cùng một execution hay một attempt mới thuộc cùng workflow instance.
+Each run should have a unique identifier to correlate logs, metrics, state, and side effects. When a workflow is retried or resumed, it must be defined whether that is the same execution or a new attempt belonging to the same workflow instance.
 
-### 5.2. Model và input
+### 5.2. Model and Input
 
-Model thường được chia sẻ bất biến. Input có thể là snapshot hoặc tham chiếu đến dữ liệu bên ngoài. Nếu input thay đổi trong khi thực thi, runtime cần có chính sách nhất quán: dùng snapshot ban đầu, đọc dữ liệu mới mỗi lần hay kiểm tra phiên bản.
+Models are usually shared immutably. Inputs can be snapshots or references to external data. If inputs change during execution, the runtime needs a consistency policy: use the initial snapshot, re-read fresh data every time, or check versions.
 
-### 5.3. Variable environment
+### 5.3. Variable Environment
 
-Variable environment ánh xạ tên biến hoặc symbol đến giá trị hiện tại. Ví dụ:
+The variable environment maps variable names or symbols to current values. Example:
 
 ~~~text
 variables = {
@@ -226,11 +226,11 @@ variables = {
 }
 ~~~
 
-Trong implementation thực tế, có thể dùng symbol ID thay cho tên chuỗi để tránh xung đột tên và tăng tốc tra cứu.
+In a real implementation, symbol IDs can be used instead of string names to avoid name collisions and speed up lookups.
 
-### 5.4. Scope stack
+### 5.4. Scope Stack
 
-Khi đi vào block hoặc hàm, runtime có thể đẩy một scope frame mới lên stack. Khi rời block, frame được lấy ra.
+When entering a block or function, the runtime can push a new scope frame onto the stack. Upon exiting the block, the frame is popped.
 
 ~~~text
 Global scope
@@ -242,19 +242,19 @@ Global scope
                     +-- Block scope
 ~~~
 
-Tra cứu biến thường bắt đầu ở scope gần nhất rồi đi ra scope bên ngoài theo quy tắc lexical scope. Khi block kết thúc, biến cục bộ không còn truy cập được trừ khi được capture bởi closure hoặc được lưu vào state có vòng đời dài hơn.
+Variable lookup usually starts in the innermost scope and walks outward following lexical scope rules. When the block ends, local variables are no longer accessible unless captured by a closure or stored in state with a longer lifetime.
 
-### 5.5. Context không nên là túi dữ liệu tùy tiện
+### 5.5. Context Should Not Be an Arbitrary Data Bag
 
-Một context chứa mọi thứ dưới dạng map không kiểu có thể dễ mở rộng nhưng làm khó kiểm tra quyền truy cập, kiểu và vòng đời. Nên phân nhóm rõ input, variables, workflow state, service capabilities và diagnostics. Với dữ liệu quan trọng, dùng schema hoặc kiểu xác định.
+A context storing everything as an untyped map is easy to extend but makes checking access rights, types, and lifetimes difficult. Inputs, variables, workflow state, service capabilities, and diagnostics should be clearly grouped. For important data, use schemas or typed structures.
 
-## 6. Variable scope và vòng đời biến
+## 6. Variable Scope and Variable Lifetime
 
-Scope xác định nơi tên biến có thể được truy cập. Lifetime xác định giá trị tồn tại bao lâu. Hai khái niệm liên quan nhưng không đồng nhất.
+Scope determines where a variable name can be accessed. Lifetime determines how long the value lives. The two concepts are related but not identical.
 
-### 6.1. Lexical scope
+### 6.1. Lexical Scope
 
-Trong lexical scope, phạm vi biến được xác định bởi cấu trúc mã nguồn:
+In lexical scope, variable visibility is determined by source code structure:
 
 ~~~text
 let status = "NEW"
@@ -266,11 +266,11 @@ if order.total > 100000:
 log(status)
 ~~~
 
-message chỉ tồn tại trong block if, còn status có thể được dùng ở phần sau của phạm vi chứa nó.
+`message` exists only inside the `if` block, while `status` can be used in the remainder of its enclosing scope.
 
 ### 6.2. Shadowing
 
-Một DSL có thể cho phép khai báo biến cục bộ trùng tên biến bên ngoài:
+A DSL may allow declaring a local variable with the same name as an outer variable:
 
 ~~~text
 let status = "NEW"
@@ -282,34 +282,34 @@ if urgent:
 log(status)
 ~~~
 
-Nếu shadowing được hỗ trợ, status trong block là biến khác với status bên ngoài. Runtime phải dùng symbol hoặc scope frame để phân biệt.
+If shadowing is supported, `status` inside the block is a different variable from `status` outside. The runtime must use symbols or scope frames to distinguish them.
 
-Một DSL cũng có thể cấm shadowing để giảm nhầm lẫn. Dù chọn cách nào, quy tắc phải nhất quán giữa parser, semantic analysis và runtime.
+A DSL can also forbid shadowing to reduce confusion. Whichever approach is chosen, the rules must be consistent across parser, semantic analysis, and runtime.
 
-### 6.3. Biến capture trong closure
+### 6.3. Captured Variables in Closures
 
-Một hàm hoặc lambda có thể sử dụng biến của scope bên ngoài:
+A function or lambda can use variables from an outer scope:
 
 ~~~text
 let threshold = 100
 let predicate = item => item.total > threshold
 ~~~
 
-Nếu predicate được lưu để gọi sau khi block ban đầu kết thúc, runtime cần giữ giá trị threshold theo cơ chế capture. Có thể capture theo giá trị hoặc theo tham chiếu tùy semantics DSL.
+If `predicate` is stored to be called after the original block ends, the runtime needs to retain `threshold` via a capture mechanism. Capture can be by value or by reference depending on DSL semantics.
 
-### 6.4. Stack frame
+### 6.4. Stack Frames
 
-Mỗi lời gọi hàm thường tạo một stack frame chứa tham số, biến cục bộ và thông tin trả về. Khi hàm kết thúc, frame được thu hồi. Đệ quy tạo nhiều frame độc lập.
+Each function call typically creates a stack frame holding parameters, local variables, and return info. When the function ends, the frame is reclaimed. Recursion creates multiple independent frames.
 
-Nếu DSL hỗ trợ workflow tạm dừng và resume, không thể chỉ dựa vào stack frame thông thường vì stack có thể đã bị giải phóng. Runtime cần serialize continuation hoặc lưu trạng thái đủ để tái tạo điểm tiếp tục.
+If the DSL supports pausing and resuming workflows, ordinary stack frames alone cannot be relied on because the stack may have been freed. The runtime needs to serialize a continuation or save sufficient state to reconstruct the resumption point.
 
-## 7. Mutable và immutable state
+## 7. Mutable and Immutable State
 
-Trạng thái mutable có thể thay đổi sau khi được tạo. Trạng thái immutable không thay đổi; một cập nhật tạo ra giá trị mới.
+Mutable state can change after creation. Immutable state does not change; an update creates a new value.
 
-### 7.1. Mutable state
+### 7.1. Mutable State
 
-Ví dụ:
+Example:
 
 ~~~text
 counter = 0
@@ -317,11 +317,11 @@ counter = counter + 1
 counter = counter + 1
 ~~~
 
-Runtime cập nhật cùng một vị trí lưu trữ. Mutable state tiện cho các thuật toán tuần tự nhưng cần kiểm soát khi có nhiều tác vụ cùng truy cập.
+The runtime updates the same storage location. Mutable state is convenient for sequential algorithms but needs control when multiple tasks access it concurrently.
 
-### 7.2. Immutable state
+### 7.2. Immutable State
 
-Ví dụ:
+Example:
 
 ~~~text
 state1 = { count: 0 }
@@ -329,30 +329,30 @@ state2 = state1 with { count: 1 }
 state3 = state2 with { count: 2 }
 ~~~
 
-Mỗi phiên bản là một giá trị mới. Các phiên bản trước có thể được giữ lại để audit, undo hoặc so sánh.
+Each version is a new value. Previous versions can be retained for auditing, undo, or comparison.
 
-### 7.3. So sánh
+### 7.3. Comparison
 
-| Tiêu chí | Mutable | Immutable |
+| Criterion | Mutable | Immutable |
 |---|---|---|
-| Cập nhật | Thay đổi đối tượng hiện tại | Tạo phiên bản mới |
-| Bộ nhớ | Có thể tiết kiệm nếu sửa tại chỗ | Có thể cần allocation, nhưng có thể dùng structural sharing |
-| Đồng thời | Cần đồng bộ hoặc cô lập | Dễ chia sẻ an toàn hơn |
-| Lịch sử | Cần tự ghi lại thay đổi | Có thể giữ nhiều phiên bản |
-| Debug | Khó biết thời điểm giá trị đổi nếu thiếu log | Dễ so sánh snapshot |
-| Tích hợp runtime | Phù hợp với API imperative | Phù hợp với reducer và event-based model |
+| Update | Mutates current object | Creates new version |
+| Memory | Can save memory via in-place edits | May require allocations, though structural sharing can help |
+| Concurrency | Requires synchronization or isolation | Easier to share safely |
+| History | Must record changes manually | Can retain multiple versions |
+| Debugging | Hard to know when values changed without logs | Easy to compare snapshots |
+| Runtime integration | Fits imperative APIs | Fits reducers and event-based models |
 
-### 7.4. Chọn mô hình phù hợp
+### 7.4. Choosing the Right Model
 
-Không cần biến toàn bộ DSL thành immutable nếu runtime hoặc hệ thống tích hợp dựa trên mutable object. Tuy nhiên, state dài hạn hoặc state chia sẻ giữa nhiều tác vụ thường có lợi khi dùng snapshot bất biến hoặc cập nhật thông qua một API có kiểm soát.
+There is no need to make the entire DSL immutable if the runtime or integrated systems rely on mutable objects. However, long-lived state or state shared across tasks often benefits from immutable snapshots or updates routed through a controlled API.
 
-Một cách kết hợp là dùng biến cục bộ mutable trong một execution frame, nhưng mọi thay đổi workflow state phải đi qua một state transition API.
+A hybrid approach uses mutable local variables within an execution frame, while all workflow state changes go through a state transition API.
 
-## 8. State transition và state machine
+## 8. State Transitions and State Machines
 
-State transition là phép chuyển một trạng thái từ giá trị hiện tại sang giá trị tiếp theo. State machine định nghĩa các trạng thái và chuyển đổi được phép.
+A state transition changes a state from its current value to the next value. A state machine defines the states and permitted transitions.
 
-Ví dụ, một đơn hàng có các trạng thái:
+For example, an order has the states:
 
 ~~~text
 NEW -> SUBMITTED -> APPROVED -> SHIPPED -> COMPLETED
@@ -360,11 +360,11 @@ NEW -> SUBMITTED -> APPROVED -> SHIPPED -> COMPLETED
                   +-> REJECTED
 ~~~
 
-Không phải mọi chuyển đổi đều hợp lệ. Một đơn hàng đã SHIPPED có thể không được quay lại NEW.
+Not every transition is valid. An order that is already `SHIPPED` might not be allowed to revert to `NEW`.
 
-### 8.1. Khai báo trạng thái
+### 8.1. Declaring States
 
-DSL có thể khai báo:
+A DSL can declare:
 
 ~~~text
 state OrderStatus {
@@ -377,7 +377,7 @@ state OrderStatus {
 }
 ~~~
 
-### 8.2. Khai báo chuyển đổi
+### 8.2. Declaring Transitions
 
 ~~~text
 transition SUBMITTED -> APPROVED
@@ -390,22 +390,22 @@ transition APPROVED -> SHIPPED
     when payment.isConfirmed
 ~~~
 
-Runtime kiểm tra trạng thái hiện tại và điều kiện trước khi áp dụng chuyển đổi.
+The runtime checks the current state and conditions before applying a transition.
 
-### 8.3. Guard
+### 8.3. Guards
 
-Guard là điều kiện phải đúng trước khi chuyển trạng thái:
+A guard is a condition that must hold before transitioning state:
 
 ~~~text
 transition APPROVED -> SHIPPED
     guard payment.status == "PAID"
 ~~~
 
-Guard nên được đánh giá trong ngữ cảnh nhất quán với thao tác cập nhật. Nếu trạng thái payment có thể thay đổi giữa lúc kiểm tra và lúc ghi, cần transaction hoặc cơ chế kiểm tra phiên bản.
+Guards should be evaluated in a context consistent with the update operation. If payment status can change between check time and write time, a transaction or version check mechanism is needed.
 
-### 8.4. Entry và exit action
+### 8.4. Entry and Exit Actions
 
-Một state machine có thể hỗ trợ hành động khi vào hoặc rời trạng thái:
+A state machine can support actions upon entering or leaving a state:
 
 ~~~text
 state APPROVED {
@@ -414,17 +414,17 @@ state APPROVED {
 }
 ~~~
 
-Các action này có tác dụng phụ. Runtime cần xác định khi transition thất bại hoặc retry, onEnter có thể được thực hiện lại hay không.
+These actions have side effects. The runtime needs to define whether `onEnter` can re-execute when a transition fails or retries.
 
-### 8.5. Transition nguyên tử
+### 8.5. Atomic Transitions
 
-Việc kiểm tra guard, thay trạng thái và ghi sự kiện liên quan nên được xử lý như một thao tác nguyên tử nếu hệ thống yêu cầu. Nếu chỉ cập nhật một phần, workflow có thể rơi vào trạng thái không nhất quán.
+Checking guards, changing state, and recording related events should be handled as an atomic operation if the system requires it. If only part updates, the workflow can fall into an inconsistent state.
 
-## 9. State store và API truy cập trạng thái
+## 9. State Store and State Access API
 
-Runtime có thể cung cấp một State Store để đọc và cập nhật state. Việc truy cập nên đi qua API có hợp đồng rõ ràng.
+The runtime can provide a State Store for reading and updating state. Access should go through an API with a clear contract.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 stateStore.read(executionId, key)
@@ -433,19 +433,19 @@ stateStore.compareAndSet(executionId, key, expectedVersion, value)
 stateStore.appendEvent(executionId, event)
 ~~~
 
-### 9.1. Đọc trạng thái
+### 9.1. Reading State
 
-Đọc state cần xác định phạm vi dữ liệu, quyền truy cập, phiên bản hoặc snapshot được đọc, hành vi khi key chưa tồn tại và kiểu dữ liệu được trả về.
+Reading state requires defining data scope, access rights, the version or snapshot read, behavior when a key does not exist, and the returned data type.
 
-Nếu key chưa tồn tại, runtime có thể trả về Optional, giá trị default hoặc lỗi. Không nên để mỗi backend xử lý khác nhau.
+If a key does not exist, the runtime can return `Optional`, a default value, or an error. Backends should not handle this inconsistently.
 
-### 9.2. Ghi trạng thái
+### 9.2. Writing State
 
-Ghi state cần xác định có cho phép ghi key đó không, giá trị có đúng kiểu và schema không, có cần kiểm tra transition không, ghi có được thực hiện ngay hay chỉ khi commit, và có cần ghi lịch sử thay đổi không.
+Writing state requires defining whether writing that key is permitted, whether the value matches type and schema, whether transitions need validation, whether writes apply immediately or only on commit, and whether change history must be recorded.
 
-### 9.3. Compare-and-set
+### 9.3. Compare-and-Set
 
-Compare-and-set (CAS) chỉ cập nhật nếu phiên bản hiện tại vẫn bằng phiên bản mà caller đã đọc. Cơ chế này giúp tránh ghi đè cập nhật mới hơn.
+Compare-and-set (CAS) updates only if the current version still equals the version the caller read. This prevents overwriting newer updates.
 
 ~~~text
 read state version 7
@@ -453,29 +453,29 @@ compute next state
 compareAndSet(expectedVersion = 7, newState)
 ~~~
 
-Nếu một tác vụ khác đã cập nhật lên version 8, thao tác CAS thất bại và caller cần đọc lại, tính lại hoặc báo conflict.
+If another task updated to version 8, the CAS operation fails and the caller must re-read, recompute, or report a conflict.
 
-### 9.4. Tách state logic khỏi storage
+### 9.4. Separating State Logic from Storage
 
-DSL nên mô tả ý nghĩa của trạng thái. Runtime hoặc adapter quyết định lưu trong memory, database, distributed store hay event log. Tách hai lớp giúp cùng một DSL chạy trên nhiều môi trường.
+The DSL should describe the meaning of state. The runtime or adapter decides whether to store it in memory, a database, a distributed store, or an event log. Separating these two layers lets the same DSL run across multiple environments.
 
-## 10. Trạng thái tạm thời và trạng thái bền vững
+## 10. Ephemeral State and Persistent State
 
-Trạng thái tạm thời (ephemeral state) chỉ tồn tại trong bộ nhớ hoặc trong một lần chạy. Trạng thái bền vững (persistent state) được lưu để tồn tại qua lần chạy hoặc lần khởi động lại.
+Ephemeral state exists only in memory or during a single run. Persistent state is saved to survive across runs or restarts.
 
-### 10.1. Ephemeral state
+### 10.1. Ephemeral State
 
-Ví dụ là giá trị trung gian của biểu thức, biến cục bộ, bộ đếm trong một lần tính toán và cache ngắn hạn của một execution. Khi execution kết thúc, runtime có thể giải phóng dữ liệu này.
+Examples include intermediate expression values, local variables, counters within a computation, and short-lived caches for a single execution. When the execution ends, the runtime can release this data.
 
-### 10.2. Persistent state
+### 10.2. Persistent State
 
-Ví dụ là trạng thái workflow instance, lịch sử phê duyệt, kết quả checkpoint, cursor của tiến trình xử lý dài hạn và dữ liệu session cần khôi phục sau reconnect.
+Examples include workflow instance state, approval history, checkpoint results, cursors for long-running processes, and session data needing recovery after reconnection.
 
-Persistent state cần schema, version, chính sách lưu trữ và cơ chế kiểm soát truy cập.
+Persistent state requires schemas, versions, retention policies, and access control mechanisms.
 
-### 10.3. Snapshot
+### 10.3. Snapshots
 
-Snapshot lưu toàn bộ hoặc một phần trạng thái tại một thời điểm:
+A snapshot stores all or part of the state at a point in time:
 
 ~~~text
 WorkflowSnapshot {
@@ -489,11 +489,11 @@ WorkflowSnapshot {
 }
 ~~~
 
-Snapshot giúp khôi phục nhanh mà không phải phát lại toàn bộ lịch sử. Tuy nhiên, snapshot cần được ghi nhất quán với version và event tương ứng.
+Snapshots allow fast recovery without replaying the entire history. However, snapshots must be recorded consistently with the corresponding version and events.
 
-### 10.4. Event log
+### 10.4. Event Logs
 
-Thay vì chỉ lưu trạng thái hiện tại, hệ thống có thể ghi các sự kiện:
+Instead of storing only current state, a system can record events:
 
 ~~~text
 OrderSubmitted
@@ -503,11 +503,11 @@ PaymentConfirmed
 OrderShipped
 ~~~
 
-State hiện tại được suy ra bằng cách áp dụng các event theo thứ tự. Đây là ý tưởng nền tảng của event sourcing.
+Current state is derived by applying events in order. This is the foundational idea of event sourcing.
 
-### 10.5. Snapshot kết hợp event log
+### 10.5. Snapshots Combined with Event Logs
 
-Để tránh phát lại quá nhiều event, hệ thống có thể lưu snapshot định kỳ và chỉ phát lại các event sau snapshot.
+To avoid replaying too many events, a system can persist periodic snapshots and replay only events after the snapshot.
 
 ~~~text
 Event 1 -> Event 2 -> Event 3 -> Event 4 -> Event 5
@@ -518,23 +518,23 @@ Event 1 -> Event 2 -> Event 3 -> Event 4 -> Event 5
                          +-> Replay Event 4, Event 5
 ~~~
 
-### 10.6. Chọn cách lưu
+### 10.6. Choosing a Storage Approach
 
-| Nhu cầu | Cách lưu có thể phù hợp |
+| Need | Suitable Storage Approach |
 |---|---|
-| Giá trị tạm trong một lần chạy | Memory |
-| Workflow cần resume | Database hoặc durable state store |
-| Audit đầy đủ từng thay đổi | Event log |
-| Khôi phục nhanh trạng thái lớn | Snapshot kết hợp event log |
-| Cache kết quả tính toán | Cache có TTL và invalidation |
+| Temporary values within one run | Memory |
+| Resumable workflows | Database or durable state store |
+| Complete audit of every change | Event log |
+| Fast recovery of large state | Snapshot combined with event log |
+| Caching computed results | Cache with TTL and invalidation |
 
-## 11. Transaction và tính nhất quán
+## 11. Transactions and Consistency
 
-Một thao tác DSL có thể đọc nhiều giá trị, kiểm tra điều kiện và cập nhật nhiều phần state. Nếu lỗi xảy ra giữa chừng, hệ thống cần quyết định có giữ các cập nhật một phần hay rollback.
+A DSL operation can read multiple values, check conditions, and update multiple pieces of state. If an error occurs midway, the system needs to decide whether to retain partial updates or roll back.
 
-### 11.1. Transaction
+### 11.1. Transactions
 
-Transaction gom một nhóm thao tác thành một đơn vị:
+A transaction groups a set of operations into one unit:
 
 ~~~text
 transaction:
@@ -543,33 +543,33 @@ transaction:
     transfer.status = "COMPLETED"
 ~~~
 
-Nếu một cập nhật thất bại, transaction có thể rollback toàn bộ thay đổi để không làm mất cân bằng.
+If an update fails, the transaction can roll back all changes so balance is not broken.
 
 ### 11.2. Atomicity
 
-Atomicity nghĩa là giao dịch được xem như hoàn tất toàn bộ hoặc không hoàn tất. Với state store hỗ trợ transaction, runtime có thể ghi nhiều thay đổi trong một commit.
+Atomicity means the transaction is treated as completing entirely or not completing at all. With a transaction-capable state store, the runtime can persist multiple changes in a single commit.
 
 ### 11.3. Consistency
 
-Consistency yêu cầu các invariant của hệ thống vẫn đúng sau transaction. Ví dụ, tổng số dư trong một chuyển khoản nội bộ phải được bảo toàn theo quy tắc nghiệp vụ.
+Consistency requires system invariants to remain true after a transaction. For instance, the total balance in an internal transfer must be conserved according to business rules.
 
 ### 11.4. Isolation
 
-Isolation xác định các transaction đồng thời nhìn thấy thay đổi của nhau như thế nào. Nếu hai execution cùng đọc số dư 100 rồi mỗi execution trừ 80, cả hai có thể cùng nghĩ thao tác hợp lệ nếu không có isolation hoặc kiểm tra version.
+Isolation determines how concurrent transactions observe each other's changes. If two executions both read a balance of 100 and each subtracts 80, both might think the operation is valid without isolation or version checking.
 
 ### 11.5. Durability
 
-Durability bảo đảm dữ liệu đã commit vẫn tồn tại sau sự cố theo cam kết của storage.
+Durability ensures committed data survives crashes per the storage guarantees.
 
-### 11.6. Transaction boundary trong DSL
+### 11.6. Transaction Boundaries in a DSL
 
-Không phải mọi DSL đều cần cú pháp transaction. Runtime có thể cung cấp transaction boundary ở mức action hoặc workflow step. Điều quan trọng là người thiết kế phải biết chính xác phần nào được commit cùng nhau.
+Not every DSL needs transaction syntax. The runtime can provide transaction boundaries at the action or workflow-step level. What matters is that designers know precisely which parts commit together.
 
-## 12. Tác dụng phụ và giao dịch với hệ thống bên ngoài
+## 12. Side Effects and Interactions with External Systems
 
-Một transaction database không thể tự động rollback email đã gửi hoặc yêu cầu HTTP đã tới hệ thống khác.
+A database transaction cannot automatically roll back an already sent email or an HTTP request that has reached another system.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction:
@@ -577,11 +577,11 @@ transaction:
     sendEmail(customer.email, "Order approved")
 ~~~
 
-Nếu database commit thất bại sau khi email đã gửi, người nhận vẫn có thể nhận email dù đơn hàng chưa được cập nhật.
+If the database commit fails after the email was sent, the recipient may still receive the email even though the order was not updated.
 
-### 12.1. Outbox pattern
+### 12.1. Outbox Pattern
 
-Một cách phổ biến là ghi trạng thái và thông điệp cần gửi vào cùng transaction:
+A common approach is writing state and the message to send inside the same transaction:
 
 ~~~text
 transaction:
@@ -589,82 +589,82 @@ transaction:
     outbox.append(OrderApproved(order.id))
 ~~~
 
-Một worker riêng đọc outbox và gửi thông báo. Nếu gửi thất bại, nó có thể retry theo chính sách. Điều này giúp tránh trạng thái đã commit nhưng thông điệp bị mất.
+A separate worker reads the outbox and sends the notification. If sending fails, it can retry per policy. This avoids having committed state with a lost message.
 
-### 12.2. Idempotency key
+### 12.2. Idempotency Keys
 
-Khi retry một action, runtime có thể gửi cùng idempotency key để hệ thống đích nhận biết đó là cùng một yêu cầu logic. Hệ thống đích cần hỗ trợ và lưu kết quả tương ứng.
+When retrying an action, the runtime can send the same idempotency key so the target system recognizes it as the same logical request. The target system needs to support this and store the corresponding result.
 
-### 12.3. Saga và compensating action
+### 12.3. Sagas and Compensating Actions
 
-Với workflow nhiều dịch vụ, không thể giữ một transaction phân tán mở trong thời gian dài. Saga chia quy trình thành các bước có commit riêng và có hành động bù (compensating action) khi bước sau thất bại.
+For workflows spanning multiple services, a single distributed transaction cannot be kept open for long periods. A saga splits the process into steps with individual commits and **compensating actions** when a later step fails.
 
-Ví dụ:
-1. Giữ chỗ hàng.
-2. Thu tiền.
-3. Tạo vận đơn.
+Example:
+1. Reserve inventory.
+2. Capture payment.
+3. Create shipment.
 
-Nếu tạo vận đơn thất bại, hệ thống có thể hoàn tiền và giải phóng chỗ hàng. Đây là hành động bù nghiệp vụ, không phải rollback vật lý của mọi hệ thống.
+If creating the shipment fails, the system can refund payment and release the inventory reservation. This is business compensation, not a physical rollback of every system.
 
-### 12.4. Phân biệt retry và compensation
+### 12.4. Distinguishing Retry and Compensation
 
-Retry thử lại cùng một hành động khi lỗi có khả năng tạm thời. Compensation thực hiện một hành động khác để đưa hệ thống về trạng thái nghiệp vụ chấp nhận được. Dùng nhầm hai cơ chế có thể tạo tác dụng phụ lặp hoặc làm mất dữ liệu.
+Retry re-attempts the same action when an error is likely transient. Compensation executes a different action to bring the system back to an acceptable business state. Confusing the two mechanisms can cause duplicate side effects or data loss.
 
-## 13. Thực thi đồng thời và cô lập trạng thái
+## 13. Concurrent Execution and State Isolation
 
-Một runtime có thể xử lý nhiều execution cùng lúc. Nếu chúng chia sẻ state mutable, cần kiểm soát truy cập.
+A runtime can process multiple executions simultaneously. If they share mutable state, access must be controlled.
 
-### 13.1. Race condition
+### 13.1. Race Conditions
 
-Race condition xảy ra khi kết quả phụ thuộc thứ tự xen kẽ của các thao tác đồng thời.
+A race condition occurs when the result depends on the interleaving order of concurrent operations.
 
-Ví dụ:
+Example:
 
 ~~~text
 current = state.counter
 state.counter = current + 1
 ~~~
 
-Hai tác vụ có thể cùng đọc counter = 4, cùng tính 5 và cùng ghi 5. Kết quả cuối là 5 thay vì 6. Đây là lost update.
+Two tasks can both read `counter = 4`, compute `5`, and write `5`. The final result is `5` instead of `6`. This is a lost update.
 
-### 13.2. Lock
+### 13.2. Locks
 
-Mutex hoặc lock có thể bảo vệ vùng đọc-cập nhật:
+A mutex or lock can protect a read-update region:
 
 ~~~text
 lock(state.counter):
     state.counter = state.counter + 1
 ~~~
 
-Lock giúp tuần tự hóa truy cập nhưng có thể làm giảm thông lượng hoặc gây deadlock nếu thứ tự lấy lock không nhất quán.
+Locks serialize access but can reduce throughput or cause deadlocks if lock acquisition order is inconsistent.
 
-### 13.3. Atomic operation
+### 13.3. Atomic Operations
 
-Nếu chỉ cần tăng bộ đếm, một phép atomic increment có thể phù hợp hơn đọc rồi ghi riêng lẻ. API nên cung cấp thao tác nguyên tử cho các cập nhật phổ biến.
+If only incrementing a counter is needed, an atomic increment may be more suitable than a separate read and write. APIs should supply atomic operations for common updates.
 
-### 13.4. Optimistic concurrency
+### 13.4. Optimistic Concurrency
 
-Optimistic concurrency cho phép nhiều execution tính toán đồng thời, nhưng khi commit sẽ kiểm tra version. Nếu state đã thay đổi, một execution phải retry hoặc báo conflict.
+Optimistic concurrency lets multiple executions compute concurrently, but checks versions on commit. If state has changed, an execution must retry or report a conflict.
 
-### 13.5. Isolation theo execution
+### 13.5. Per-Execution Isolation
 
-Một cách an toàn là mỗi execution có context riêng. Dữ liệu chia sẻ chỉ được truy cập qua state store hoặc service API. Không dùng biến global mutable để giữ dữ liệu riêng của một request.
+A safe approach is giving each execution its own context. Shared data is accessed only through a state store or service API. Global mutable variables should not hold request-specific data.
 
-### 13.6. Actor hoặc mailbox
+### 13.6. Actors or Mailboxes
 
-Với workflow hoặc entity có state riêng, mô hình actor có thể đảm bảo mỗi instance xử lý message tuần tự. Các message được xếp hàng, và chỉ một handler thay đổi state của instance tại một thời điểm.
+For stateful workflows or entities, an actor model can ensure each instance processes messages sequentially. Messages are queued, and only one handler mutates an instance's state at a time.
 
-### 13.7. State immutable và concurrency
+### 13.7. Immutable State and Concurrency
 
-Snapshot bất biến có thể được nhiều tác vụ đọc đồng thời. Khi cập nhật, runtime tạo phiên bản mới và dùng CAS hoặc transaction để công bố phiên bản mới. Cách này giảm nguy cơ một tác vụ nhìn thấy object đang bị sửa dở.
+Immutable snapshots can be read concurrently by many tasks. On update, the runtime creates a new version and uses CAS or a transaction to publish the new version. This reduces the risk of a task seeing a partially mutated object.
 
-## 14. Tạm dừng, tiếp tục và khôi phục thực thi
+## 14. Pausing, Resuming, and Recovering Execution
 
-Workflow DSL thường cần tạm dừng để chờ phê duyệt, sự kiện hoặc thời điểm tương lai. Runtime phải lưu đủ thông tin để tiếp tục đúng vị trí.
+Workflow DSLs often need to pause to wait for approvals, events, or future timestamps. The runtime must persist enough information to resume at the exact position.
 
-### 14.1. Checkpoint
+### 14.1. Checkpoints
 
-Checkpoint là điểm lưu trạng thái thực thi:
+A checkpoint is a point where execution state is saved:
 
 ~~~text
 Checkpoint {
@@ -677,59 +677,59 @@ Checkpoint {
 }
 ~~~
 
-Khi resume, runtime nạp checkpoint, kiểm tra phiên bản model và tiếp tục từ currentStep.
+On resume, the runtime loads the checkpoint, checks the model version, and continues from `currentStep`.
 
-### 14.2. Continuation
+### 14.2. Continuations
 
-Continuation mô tả phần công việc còn lại sau điểm tạm dừng. Interpreter có thể lưu program counter và các frame cần thiết, hoặc chuyển workflow thành các step tường minh để dễ serialize.
+A continuation describes the remaining work after a suspension point. An interpreter can store a program counter and required frames, or compile the workflow into explicit steps for easier serialization.
 
-Không phải stack frame của mọi ngôn ngữ chủ đều có thể serialize. Vì vậy, runtime workflow thường thiết kế trạng thái tiếp tục riêng thay vì cố lưu nguyên call stack.
+Not every host language's stack frames can be serialized. Therefore, workflow runtimes usually design dedicated continuation state rather than trying to persist raw call stacks.
 
-### 14.3. Model version
+### 14.3. Model Versions
 
-Nếu DSL source thay đổi trong khi workflow instance đang tạm dừng, runtime cần biết instance tiếp tục theo model version cũ hay được migrate sang version mới.
+If DSL source changes while a workflow instance is paused, the runtime needs to know whether the instance continues on the old model version or migrates to the new version.
 
-Các lựa chọn:
-- Giữ artifact đã biên dịch của phiên bản cũ cho đến khi instance kết thúc.
-- Chuyển state bằng migration được kiểm soát.
-- Hủy hoặc yêu cầu xử lý thủ công nếu migration không an toàn.
+Options:
+- Retain the compiled artifact of the old version until the instance finishes.
+- Migrate state using a controlled migration.
+- Cancel or require manual handling if migration is unsafe.
 
-Không nên âm thầm chạy state cũ trên model mới nếu cấu trúc biến hoặc ý nghĩa bước đã thay đổi.
+Old state should not be silently executed against a new model if variable structures or step meanings have changed.
 
-### 14.4. Recovery sau crash
+### 14.4. Crash Recovery
 
-Sau khi runtime khởi động lại, nó có thể:
-1. Tìm workflow instance chưa kết thúc.
-2. Đọc snapshot gần nhất.
-3. Phát lại event sau snapshot nếu dùng event log.
-4. Kiểm tra action đang chờ hoặc trạng thái outbox.
-5. Khôi phục execution context.
-6. Tiếp tục từ checkpoint hoặc chuyển sang trạng thái lỗi cần can thiệp.
+After the runtime restarts, it can:
+1. Find unfinished workflow instances.
+2. Read the latest snapshot.
+3. Replay events after the snapshot if using an event log.
+4. Check pending actions or outbox status.
+5. Restore the execution context.
+6. Resume from the checkpoint or transition to an error state requiring intervention.
 
-### 14.5. Exactly-once và thực tế phân tán
+### 14.5. Exactly-Once and Distributed Reality
 
-Trong hệ thống phân tán, bảo đảm một action chỉ thực hiện đúng một lần trên mọi tình huống là khó. Thông thường runtime dùng at-least-once delivery kết hợp idempotency, deduplication và transaction để đạt kết quả nghiệp vụ an toàn.
+In distributed systems, guaranteeing an action runs exactly once in all scenarios is difficult. Typically, runtimes use at-least-once delivery combined with idempotency, deduplication, and transactions to achieve safe business outcomes.
 
-Không nên tuyên bố action là exactly-once nếu hệ thống đích không cung cấp cơ chế tương ứng.
+An action should not be claimed as exactly-once if the target system provides no corresponding mechanism.
 
-## 15. Xử lý lỗi và trạng thái không nhất quán
+## 15. Handling Errors and Inconsistent State
 
-Khi thực thi thất bại, runtime cần quyết định trạng thái được giữ, rollback hay chuyển sang trạng thái lỗi.
+When execution fails, the runtime needs to decide whether state is retained, rolled back, or transitioned to an error state.
 
-### 15.1. Phân loại lỗi
+### 15.1. Error Classification
 
-- Lỗi đầu vào: dữ liệu không hợp lệ.
-- Lỗi DSL: tham chiếu, kiểu hoặc cấu trúc không hợp lệ.
-- Lỗi thực thi: phép toán hoặc action thất bại.
-- Lỗi hạ tầng: database, network hoặc service không khả dụng.
-- Lỗi cạnh tranh: version conflict hoặc lock timeout.
-- Lỗi hệ thống: process crash hoặc hết tài nguyên.
+- Input error: invalid data.
+- DSL error: invalid reference, type, or structure.
+- Execution error: failed operation or action.
+- Infrastructure error: database, network, or service unavailable.
+- Contention error: version conflict or lock timeout.
+- System error: process crash or resource exhaustion.
 
-Mỗi loại lỗi có thể cần chính sách retry và phục hồi khác nhau.
+Each error kind may require a different retry and recovery policy.
 
-### 15.2. Error state
+### 15.2. Error State
 
-Một workflow có thể có trạng thái FAILED, CANCELLED hoặc COMPENSATING. Không nên chỉ lưu một cờ boolean nếu hệ thống cần phân biệt nguyên nhân và bước xử lý.
+A workflow can have statuses `FAILED`, `CANCELLED`, or `COMPENSATING`. A single boolean flag should not be used if the system needs to distinguish causes and recovery steps.
 
 ~~~text
 WorkflowState {
@@ -741,11 +741,11 @@ WorkflowState {
 }
 ~~~
 
-### 15.3. Retry policy
+### 15.3. Retry Policy
 
-Retry policy có thể xác định loại lỗi nào được retry, số lần tối đa, khoảng chờ giữa các lần, backoff tuyến tính hoặc exponential, jitter để tránh nhiều tác vụ retry cùng lúc và điều kiện dừng hoặc chuyển sang manual review.
+A retry policy can specify which error types are retryable, maximum attempts, wait intervals between attempts, linear or exponential backoff, jitter to prevent many tasks from retrying simultaneously, and stopping conditions or escalation to manual review.
 
-Ví dụ:
+Example:
 
 ~~~text
 retry {
@@ -756,56 +756,56 @@ retry {
 }
 ~~~
 
-Retry chỉ an toàn khi action idempotent hoặc có cơ chế deduplication.
+Retrying is only safe when the action is idempotent or has deduplication.
 
-### 15.4. Dead-letter hoặc manual intervention
+### 15.4. Dead-Letter or Manual Intervention
 
-Sau khi hết số lần retry, workflow có thể chuyển vào dead-letter queue hoặc trạng thái cần người vận hành xử lý. Cần giữ lỗi cuối, lịch sử attempt và dữ liệu cần thiết để điều tra.
+After exhausting retries, a workflow can move to a dead-letter queue or a state requiring operator handling. The last error, attempt history, and data needed for investigation should be retained.
 
-### 15.5. Không giữ lock khi chờ lâu
+### 15.5. Do Not Hold Locks During Long Waits
 
-Nếu workflow chờ người phê duyệt nhiều giờ, không nên giữ database transaction hoặc lock trong suốt thời gian chờ. Hãy commit trạng thái chờ, giải phóng tài nguyên và mở transaction mới khi có sự kiện tiếp theo.
+If a workflow waits hours for a human approver, database transactions or locks should not be held open during the wait. Commit the waiting state, release resources, and open a new transaction when the next event arrives.
 
-## 16. Tính xác định và khả năng tái hiện
+## 16. Determinism and Reproducibility
 
-Một chương trình DSL có tính xác định nếu cùng model, input và trạng thái ban đầu tạo ra cùng hành vi theo hợp đồng ngôn ngữ.
+A DSL program is deterministic if the same model, inputs, and initial state produce the same behavior per the language contract.
 
-### 16.1. Nguồn gây không xác định
+### 16.1. Sources of Nondeterminism
 
-- Thời gian hệ thống.
-- Số ngẫu nhiên.
-- Dữ liệu bên ngoài thay đổi.
-- Thứ tự xử lý message đồng thời.
-- Thứ tự duyệt collection không được định nghĩa.
-- Locale hoặc timezone mặc định.
-- Trạng thái global thay đổi.
+- System clock.
+- Random numbers.
+- Changing external data.
+- Concurrent message processing order.
+- Undefined collection iteration order.
+- Default locale or timezone.
+- Mutable global state.
 
-### 16.2. Inject clock và random source
+### 16.2. Injecting Clock and Random Source
 
-Thay vì để DSL tự gọi clock toàn cục, runtime có thể cung cấp Clock interface. Khi kiểm thử, dùng clock giả với thời điểm cố định. Random source cũng có thể nhận seed để tái hiện.
+Instead of letting the DSL call a global clock directly, the runtime can provide a `Clock` interface. During testing, use a mock clock with a fixed timestamp. A random source can also accept a seed for reproducibility.
 
 ~~~text
 context.clock.now()
 context.random.nextInt()
 ~~~
 
-### 16.3. Snapshot input
+### 16.3. Snapshotting Inputs
 
-Nếu input đọc từ hệ thống ngoài trong nhiều thời điểm, cùng một lần chạy có thể thấy dữ liệu khác nhau. Có thể chụp snapshot hoặc ghi lại phiên bản dữ liệu đã đọc để tái hiện kết quả.
+If inputs are read from external systems at multiple points in time, the same run could observe different data. Snapshots can be captured or read versions recorded to reproduce results.
 
-### 16.4. Execution trace
+### 16.4. Execution Trace
 
-Trace có thể ghi execution ID và model version, input reference hoặc input hash, state transition, event nhận được, action bắt đầu và kết thúc, thời gian và kết quả, lỗi và retry.
+A trace can record execution ID and model version, input reference or input hash, state transitions, received events, action start and end, duration and outcomes, errors and retries.
 
-Trace cần cân bằng giữa khả năng điều tra và chi phí lưu trữ, đồng thời tránh ghi dữ liệu nhạy cảm không cần thiết.
+Traces must balance diagnosability and storage cost, while avoiding recording unnecessary sensitive data.
 
-## 17. Quyền truy cập và bảo vệ trạng thái
+## 17. Access Permissions and State Protection
 
-State có thể chứa dữ liệu cá nhân, thông tin tài chính, token hoặc kết quả nghiệp vụ. Runtime phải kiểm soát ai có thể đọc và thay đổi từng phần.
+State can contain personal data, financial info, tokens, or business outcomes. The runtime must control who can read and modify each part.
 
-### 17.1. Phân quyền theo capability
+### 17.1. Capability-Based Authorization
 
-Thay vì cung cấp toàn bộ context cho mọi hàm DSL, runtime có thể truyền các capability cụ thể:
+Instead of providing the entire context to every DSL function, the runtime can pass specific capabilities:
 
 ~~~text
 capabilities = [
@@ -815,35 +815,35 @@ capabilities = [
 ]
 ~~~
 
-Một rule chỉ có capability ReadOrder không thể tự ý ghi trạng thái đơn hàng.
+A rule with only the `ReadOrder` capability cannot arbitrarily write order status.
 
-### 17.2. Least privilege
+### 17.2. Least Privilege
 
-Mỗi execution chỉ nên có quyền tối thiểu cần thiết. Không nên để một DSL script có thể truy cập mọi biến môi trường hoặc state store chỉ vì runtime đang giữ chúng.
+Each execution should have only the minimum permissions required. A DSL script should not be able to access all environment variables or the state store simply because the runtime holds them.
 
-### 17.3. Tenant isolation
+### 17.3. Tenant Isolation
 
-Trong hệ thống nhiều khách hàng, mọi key hoặc truy vấn state phải được ràng buộc với tenant. Không dựa vào việc DSL tự truyền tenant ID đúng; runtime cần xác thực quyền ở tầng truy cập dữ liệu.
+In multi-tenant systems, every state key or query must be bound to a tenant. Do not rely on the DSL passing the right tenant ID; the runtime must enforce authorization at the data access layer.
 
-### 17.4. Secret state
+### 17.4. Secret State
 
-Thông tin bí mật như access token không nên được đưa vào biến DSL thông thường nếu script không cần. Nếu cần, nên dùng secret reference hoặc capability để truy cập trong phạm vi được phép.
+Secrets such as access tokens should not be placed in ordinary DSL variables if the script does not need them. If needed, use secret references or capabilities for scoped access.
 
-### 17.5. Log và dữ liệu nhạy cảm
+### 17.5. Logs and Sensitive Data
 
-Không ghi toàn bộ state vào log một cách mặc định. Có thể che, băm hoặc bỏ qua các trường nhạy cảm. Audit cần lưu đủ thông tin để giải thích hành động nhưng phải tuân theo chính sách dữ liệu.
+Do not log the entire state by default. Sensitive fields can be masked, hashed, or omitted. Audits must store enough info to explain actions while complying with data policies.
 
-### 17.6. Giới hạn tài nguyên
+### 17.6. Resource Limits
 
-State có thể tăng không giới hạn qua vòng lặp hoặc session. Runtime cần giới hạn kích thước state, số biến và số phần tử collection, số event lưu, thời gian tồn tại session, số lần retry và dung lượng checkpoint.
+State can grow unboundedly across loops or sessions. The runtime needs to cap state size, variable count and collection element count, stored event count, session lifetime, retry counts, and checkpoint size.
 
-## 18. State management trong interpreter
+## 18. State Management in an Interpreter
 
-Interpreter thường đánh giá AST hoặc bytecode bằng một execution context. Mỗi lần thực thi biểu thức, nó đọc và cập nhật môi trường biến.
+Interpreters typically evaluate an AST or bytecode using an execution context. Each time an expression runs, it reads and updates the variable environment.
 
 ### 18.1. Environment
 
-Một environment đơn giản có thể là map:
+A simple environment can be a map:
 
 ~~~text
 Environment {
@@ -852,7 +852,7 @@ Environment {
 }
 ~~~
 
-Tra cứu biến:
+Variable lookup:
 
 ~~~text
 function lookup(environment, symbol):
@@ -863,7 +863,7 @@ function lookup(environment, symbol):
     raise UnknownVariable(symbol)
 ~~~
 
-### 18.2. Gán biến
+### 18.2. Variable Assignment
 
 ~~~text
 function assign(environment, symbol, value):
@@ -872,11 +872,11 @@ function assign(environment, symbol, value):
     binding.value = value
 ~~~
 
-Hàm gán cần biết binding thuộc scope nào và có cho phép ghi hay không. Nếu biến là immutable hoặc read-only input, runtime phải từ chối cập nhật.
+The assignment function must know which scope the binding belongs to and whether writing is allowed. If the variable is immutable or a read-only input, the runtime must reject the update.
 
-### 18.3. Evaluation stack
+### 18.3. Evaluation Stack
 
-Interpreter có thể dùng stack để lưu giá trị trung gian:
+An interpreter can use a stack to hold intermediate values:
 
 ~~~text
 PUSH order.quantity
@@ -885,196 +885,196 @@ MULTIPLY
 STORE subtotal
 ~~~
 
-Stack này khác với workflow state. Nó chỉ phục vụ quá trình đánh giá bytecode và thường không cần lưu bền vững.
+This stack differs from workflow state. It only serves bytecode evaluation and generally does not need durable persistence.
 
-### 18.4. State store bên ngoài
+### 18.4. External State Store
 
-Nếu DSL hỗ trợ lưu workflow state, interpreter gọi API của state store thay vì giữ mọi thứ trong environment. Điều này cho phép lưu bền vững, transaction và concurrency control.
+If the DSL supports persisting workflow state, the interpreter invokes the state store API rather than keeping everything in the environment. This enables durable persistence, transactions, and concurrency control.
 
-### 18.5. Giữ interpreter reentrant
+### 18.5. Keeping the Interpreter Reentrant
 
-Interpreter có thể được dùng đồng thời cho nhiều execution nếu model và các bảng tra cứu dùng chung là immutable. Mọi dữ liệu mutable của lần chạy phải nằm trong execution context riêng hoặc state store có đồng bộ.
+An interpreter can be used concurrently for multiple executions if the model and shared lookup tables are immutable. All per-run mutable data must reside in a separate execution context or synchronized state store.
 
-## 19. Thiết kế API trạng thái cho DSL
+## 19. Designing a State API for a DSL
 
-Một DSL nên cung cấp cú pháp và API phản ánh rõ phạm vi cũng như tác dụng của thao tác state.
+A DSL should provide syntax and APIs that clearly reflect the scope and effect of state operations.
 
-### 19.1. Biến cục bộ
+### 19.1. Local Variables
 
 ~~~text
 let subtotal = order.quantity * order.unitPrice
 ~~~
 
-Biến chỉ tồn tại trong scope hiện tại.
+The variable exists only within the current scope.
 
-### 19.2. State của workflow
+### 19.2. Workflow State
 
 ~~~text
 workflow.state.status = "WAITING_MANAGER"
 workflow.state.retryCount = workflow.state.retryCount + 1
 ~~~
 
-API này thể hiện dữ liệu có vòng đời dài hơn biến cục bộ. Runtime có thể yêu cầu transaction hoặc transition hợp lệ.
+This API expresses data whose lifetime extends beyond local variables. The runtime can require transactions or valid transitions.
 
-### 19.3. Đọc state có kiểu
+### 19.3. Typed State Reads
 
 ~~~text
 let retryCount: Integer = state.get("retryCount", default = 0)
 ~~~
 
-Một API tốt nên cung cấp kiểu mong đợi hoặc schema để tránh đọc giá trị không kiểu.
+A good API should supply an expected type or schema to avoid untyped reads.
 
-### 19.4. Cập nhật qua transition
+### 19.4. Updating via Transitions
 
 ~~~text
 workflow.transition(to = "APPROVED", reason = "Manager accepted")
 ~~~
 
-Thay vì cho phép ghi tùy ý currentState, transition API có thể kiểm tra trạng thái nguồn, guard, quyền và ghi lịch sử.
+Instead of allowing arbitrary writes to `currentState`, a transition API can verify source state, guards, permissions, and record history.
 
-### 19.5. Phân biệt lệnh và biểu thức
+### 19.5. Distinguishing Statements and Expressions
 
-Đọc state thường là biểu thức tạo giá trị. Ghi state là câu lệnh hoặc action có tác dụng phụ. Phân biệt này giúp type checker và optimizer hiểu điều gì có thể được tính lại hoặc loại bỏ.
+Reading state is typically a value-producing expression. Writing state is a side-effecting statement or action. This distinction helps the type checker and optimizer understand what can be recomputed or eliminated.
 
-## 20. Quan sát và vận hành trạng thái
+## 20. Observing and Operating State
 
-Quản lý state không kết thúc ở lúc code chạy. Người vận hành cần biết instance đang ở đâu, vì sao nó bị dừng và cách can thiệp an toàn.
+State management does not stop when code runs. Operators need to know where an instance is, why it stopped, and how to intervene safely.
 
-### 20.1. State dashboard
+### 20.1. State Dashboard
 
-Một giao diện vận hành có thể hiển thị workflow instance ID, trạng thái hiện tại, bước đang chờ, thời điểm cập nhật cuối, người hoặc dịch vụ chịu trách nhiệm, số lần retry và lỗi gần nhất.
+An operations UI can display workflow instance ID, current state, pending step, last updated timestamp, responsible user or service, retry count, and latest error.
 
-### 20.2. Audit trail
+### 20.2. Audit Trail
 
-Audit trail ghi ai hoặc thành phần nào đã thay đổi trạng thái, thay đổi gì, khi nào và theo lý do nào. Với quy trình phê duyệt, audit có thể là yêu cầu nghiệp vụ hoặc pháp lý.
+The audit trail records who or which component changed state, what changed, when, and for what reason. For approval workflows, auditing may be a business or regulatory requirement.
 
 ### 20.3. Metrics
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số workflow ở mỗi trạng thái.
-- Thời gian trung bình ở một trạng thái.
-- Số lần retry.
-- Tỷ lệ transition thất bại.
-- Số conflict khi cập nhật state.
-- Kích thước state store.
-- Số execution bị treo hoặc quá hạn.
+- Number of workflows in each state.
+- Average time spent in a state.
+- Retry counts.
+- Failed transition rate.
+- State update conflict count.
+- State store size.
+- Number of stuck or overdue executions.
 
 ### 20.4. Correlation ID
 
-Một workflow có thể gọi nhiều dịch vụ và tạo nhiều log. Correlation ID giúp liên kết các sự kiện thuộc cùng một quy trình. Execution ID, workflow instance ID và request ID có thể là các định danh khác nhau, cần phân biệt rõ.
+A workflow can invoke multiple services and emit many logs. A Correlation ID links events belonging to the same business process. Execution ID, workflow instance ID, and request ID can be distinct identifiers and should be clearly differentiated.
 
-### 20.5. Manual intervention
+### 20.5. Manual Intervention
 
-Nếu người vận hành có thể sửa state trực tiếp, thao tác đó cần quyền rõ ràng, lý do và người thực hiện, kiểm tra invariant, audit event và cơ chế rollback hoặc compensation nếu cần.
+If operators can modify state directly, that operation needs clear permissions, reason and actor, invariant checks, an audit event, and rollback or compensation mechanisms if needed.
 
-Không nên cho phép sửa tùy ý một field trạng thái quan trọng mà bỏ qua state machine.
+Arbitrary edits to critical state fields bypassing the state machine should not be permitted.
 
-## 21. Những lỗi thiết kế thường gặp
+## 21. Common Design Pitfalls
 
-### 21.1. Dùng global mutable state cho mọi execution
+### 21.1. Using Global Mutable State Across Executions
 
-Các lần chạy có thể ghi đè dữ liệu của nhau. Hãy tạo execution context riêng và chỉ chia sẻ những thành phần được thiết kế an toàn.
+Runs can overwrite each other's data. Create per-execution contexts and share only components designed to be safe.
 
-### 21.2. Không phân biệt biến cục bộ và workflow state
+### 21.2. Failing to Distinguish Local Variables and Workflow State
 
-Biến tạm có thể bị mất khi runtime dừng, trong khi workflow state cần được lưu. Hãy quy định vòng đời và storage riêng.
+Temporary variables can be lost when the runtime stops, whereas workflow state must be persisted. Specify separate lifetimes and storage.
 
-### 21.3. Cập nhật trạng thái mà không kiểm tra transition
+### 21.3. Updating State Without Checking Transitions
 
-Một workflow có thể nhảy từ NEW thẳng sang COMPLETED dù các bước bắt buộc chưa chạy. Dùng state machine và guard để kiểm soát chuyển đổi.
+A workflow could jump straight from `NEW` to `COMPLETED` even if mandatory steps never ran. Use state machines and guards to control transitions.
 
-### 21.4. Ghi nhiều phần state không nguyên tử
+### 21.4. Non-Atomic Multi-Part State Writes
 
-Nếu một phần cập nhật thành công và phần khác thất bại, state có thể không nhất quán. Xác định transaction boundary và invariant.
+If one part of an update succeeds and another fails, state can become inconsistent. Define transaction boundaries and invariants.
 
-### 21.5. Retry action không idempotent
+### 21.5. Retrying Non-Idempotent Actions
 
-Gửi tiền hoặc gửi email lặp lại có thể gây hậu quả. Cần idempotency key, deduplication hoặc compensation.
+Repeatedly transferring funds or sending emails can have severe consequences. Idempotency keys, deduplication, or compensation are needed.
 
-### 21.6. Giữ lock trong lúc chờ sự kiện dài hạn
+### 21.6. Holding Locks While Waiting for Long-Running Events
 
-Lock và transaction bị giữ quá lâu gây nghẽn hệ thống. Hãy lưu trạng thái chờ rồi giải phóng tài nguyên.
+Locks and transactions held too long cause system bottlenecks. Persist waiting state and release resources.
 
-### 21.7. Không version hóa state
+### 21.7. Not Versioning State
 
-Model thay đổi nhưng state cũ không được migrate hoặc xác định version, khiến resume diễn giải dữ liệu sai.
+The model changes while old state is neither migrated nor version-identified, causing resume to misinterpret data.
 
-### 21.8. Lưu toàn bộ context mà không lọc
+### 21.8. Persisting the Entire Context Unfiltered
 
-Context có thể chứa secret hoặc dữ liệu lớn. Chỉ serialize những trường cần cho resume và áp dụng chính sách bảo vệ.
+The context may contain secrets or large payloads. Serialize only fields needed for resumption and apply protection policies.
 
-### 21.9. Thiếu audit và trace
+### 21.9. Missing Audits and Traces
 
-Khi state thay đổi bất ngờ, không có lịch sử thì khó xác định nguyên nhân. Ghi transition và correlation ID phù hợp.
+When state changes unexpectedly, lacking history makes root-cause analysis difficult. Record transitions and appropriate correlation IDs.
 
-### 21.10. Cho phép ghi state qua mọi API
+### 21.10. Allowing State Writes Through Any API
 
-Nếu hàm bất kỳ có thể thay đổi state, optimizer và người viết DSL khó dự đoán tác dụng phụ. Tách capability và phân loại API đọc/ghi.
+If any arbitrary function can mutate state, the optimizer and DSL authors cannot easily predict side effects. Separate capabilities and classify read/write APIs.
 
-## 22. Kiểm thử quản lý trạng thái
+## 22. Testing State Management
 
-Kiểm thử state cần bao phủ vòng đời, tính nhất quán, lỗi và thực thi đồng thời.
+State tests must cover lifecycles, consistency, failures, and concurrency.
 
-### 22.1. Kiểm thử scope
+### 22.1. Scope Tests
 
-- Biến cục bộ không truy cập được ngoài block.
-- Shadowing tuân thủ quy tắc.
-- Biến capture có giá trị đúng khi closure chạy sau.
-- Biến của execution A không rò sang execution B.
+- Local variables are inaccessible outside their block.
+- Shadowing adheres to rules.
+- Captured variables hold accurate values when closures execute later.
+- Variables from execution A do not leak into execution B.
 
-### 22.2. Kiểm thử transition
+### 22.2. Transition Tests
 
-- Transition hợp lệ được áp dụng.
-- Transition không hợp lệ bị từ chối.
-- Guard false không thay đổi state.
-- Entry/exit action được thực hiện đúng số lần.
-- Lỗi giữa transition không để state ở trạng thái nửa cập nhật.
+- Valid transitions are applied.
+- Invalid transitions are rejected.
+- False guards do not alter state.
+- Entry/exit actions run the exact expected number of times.
+- Mid-transition errors do not leave state half-updated.
 
-### 22.3. Kiểm thử persistence
+### 22.3. Persistence Tests
 
-- State đã commit vẫn tồn tại sau restart.
-- Snapshot có version phù hợp.
-- Replay event tạo lại cùng state.
-- Migration chuyển state cũ đúng quy tắc.
+- Committed state survives restarts.
+- Snapshots carry proper versions.
+- Event replay reconstructs identical state.
+- Migrations transform old state per rules.
 
-### 22.4. Kiểm thử transaction
+### 22.4. Transaction Tests
 
-- Commit ghi đủ mọi thay đổi.
-- Rollback không để lại cập nhật một phần.
-- Conflict được phát hiện.
-- Outbox event được ghi cùng transaction với state liên quan.
+- Commit persists all changes.
+- Rollback leaves no partial updates.
+- Conflicts are detected.
+- Outbox events are written in the same transaction as related state.
 
-### 22.5. Kiểm thử đồng thời
+### 22.5. Concurrency Tests
 
-- Hai execution cùng cập nhật counter.
-- Nhiều message đến cùng workflow instance.
-- CAS thất bại khi version thay đổi.
-- Lock timeout và deadlock được xử lý.
-- State của tenant này không đọc được từ tenant khác.
+- Two executions updating a counter concurrently.
+- Multiple messages arriving at the same workflow instance.
+- CAS fails when version changes.
+- Lock timeouts and deadlocks are handled.
+- One tenant's state cannot be read by another tenant.
 
-### 22.6. Kiểm thử retry và recovery
+### 22.6. Retry and Recovery Tests
 
-- Retry không lặp tác dụng phụ.
-- Hết retry chuyển sang trạng thái lỗi phù hợp.
-- Resume từ checkpoint tiếp tục đúng bước.
-- Crash sau commit nhưng trước acknowledgment không tạo xử lý trùng.
+- Retries do not duplicate side effects.
+- Exhausting retries transitions to the appropriate error state.
+- Resuming from a checkpoint continues at the exact step.
+- Crashes after commit but before acknowledgment do not cause duplicate processing.
 
-### 22.7. Kiểm thử tính xác định
+### 22.7. Determinism Tests
 
-Với cùng model, input, snapshot và clock giả, kết quả phải có thể tái hiện. Nếu runtime phụ thuộc dữ liệu ngoài, kiểm thử cần mock hoặc ghi lại dữ liệu đó.
+With the same model, inputs, snapshot, and mock clock, results must be reproducible. If the runtime depends on external data, tests must mock or record that data.
 
-### 22.8. Property-based testing
+### 22.8. Property-Based Testing
 
-Có thể sinh chuỗi transition ngẫu nhiên và kiểm tra invariant, ví dụ state luôn thuộc tập trạng thái đã khai báo, không có transition ngoài danh sách, retry count không vượt giới hạn và một execution không có hai phiên bản current state cùng được commit.
+Random transition sequences can be generated to verify invariants, such as state always belonging to the declared state set, no unlisted transitions occurring, retry counts staying within limits, and an execution never committing two versions of current state simultaneously.
 
-### 22.9. Kiểm thử tải
+### 22.9. Load Testing
 
-Đo thông lượng, độ trễ, kích thước state, số conflict và thời gian khôi phục khi có nhiều execution. Một thiết kế đúng ở tải thấp có thể gặp race hoặc nghẽn ở tải cao.
+Measure throughput, latency, state size, conflict counts, and recovery time under many concurrent executions. A design correct at low load may encounter races or bottlenecks at high load.
 
-## 23. Ví dụ tổng hợp: workflow phê duyệt đơn hàng
+## 23. Comprehensive Example: Order Approval Workflow
 
-Xét DSL:
+Consider the DSL:
 
 ~~~text
 workflow "purchase_approval" {
@@ -1115,9 +1115,9 @@ workflow "purchase_approval" {
 }
 ~~~
 
-### 23.1. Model và instance state
+### 23.1. Model and Instance State
 
-Workflow model mô tả các trạng thái và transition. Mỗi yêu cầu mua hàng tạo một workflow instance có:
+The workflow model describes states and transitions. Each purchase request creates a workflow instance having:
 
 ~~~text
 instanceId = "WF-2048"
@@ -1130,62 +1130,62 @@ variables = {
 version = 1
 ~~~
 
-Hai yêu cầu khác nhau dùng cùng workflow model nhưng có state riêng.
+Two different requests share the same workflow model yet maintain separate state.
 
-### 23.2. Tạo và cập nhật state
+### 23.2. Creating and Updating State
 
-Khi Submit, runtime tạo instance và ghi event. Nếu amount không vượt 1000000, workflow chuyển sang APPROVED. Nếu lớn hơn, nó chuyển sang WAITING_MANAGER.
+Upon `Submit`, the runtime creates the instance and records the event. If `amount` does not exceed 1000000, the workflow transitions to `APPROVED`. If greater, it transitions to `WAITING_MANAGER`.
 
-### 23.3. Chờ sự kiện
+### 23.3. Waiting for Events
 
-Ở WAITING_MANAGER, workflow có thể tạm dừng. Runtime lưu checkpoint, giải phóng worker và chờ event ManagerDecision. Khi event đến, execution được khôi phục với state mới nhất.
+In `WAITING_MANAGER`, the workflow can suspend. The runtime saves a checkpoint, frees the worker, and waits for the `ManagerDecision` event. When the event arrives, the execution resumes with the latest state.
 
-### 23.4. Transaction
+### 23.4. Transactions
 
-Trong APPROVED, reserveBudget và createPurchaseOrder cần có transaction boundary hoặc quy trình bù phù hợp. Nếu một dịch vụ ngoài không tham gia transaction, cần dùng outbox hoặc saga.
+In `APPROVED`, `reserveBudget` and `createPurchaseOrder` need a transaction boundary or an appropriate compensation process. If an external service cannot participate in the transaction, outbox or saga must be used.
 
-### 23.5. Retry
+### 23.5. Retries
 
-Nếu createPurchaseOrder timeout, runtime cần biết request đã được tạo ở hệ thống đích hay chưa. Idempotency key dựa trên workflow instance và action ID có thể ngăn tạo đơn trùng.
+If `createPurchaseOrder` times out, the runtime needs to know whether the request was already created in the target system. An idempotency key derived from the workflow instance and action ID prevents duplicate order creation.
 
-### 23.6. Audit
+### 23.6. Auditing
 
-Mỗi transition ghi lại trạng thái trước và sau, event kích hoạt, actor hoặc service, thời điểm, version và lý do hoặc correlation ID.
+Each transition records previous and next states, triggering event, actor or service, timestamp, version, and reason or correlation ID.
 
-Nhờ đó, người vận hành có thể giải thích vì sao yêu cầu chuyển từ WAITING_MANAGER sang APPROVED.
+Thus, operators can explain why a request moved from `WAITING_MANAGER` to `APPROVED`.
 
-## 24. Quy trình thiết kế state management cho DSL
+## 24. Process for Designing State Management for a DSL
 
-Khi xây runtime, có thể thực hiện theo các bước:
+When building a runtime, you can follow these steps:
 
-1. Liệt kê mọi loại state mà DSL cần: local, execution, session, workflow và runtime.
-2. Xác định scope, lifetime và owner cho từng loại.
-3. Phân biệt dữ liệu chỉ đọc, mutable state và immutable snapshot.
-4. Thiết kế execution context và scope stack.
-5. Định nghĩa state machine, transition và guard nếu có quy trình.
-6. Chọn state store và API đọc/ghi có kiểu.
-7. Xác định transaction boundary và invariant cần bảo vệ.
-8. Thiết kế concurrency control: isolation, lock, CAS hoặc actor.
-9. Quy định persistence, snapshot, event log, checkpoint và migration.
-10. Xác định retry, idempotency, compensation và recovery.
-11. Thiết kế quyền truy cập, tenant isolation và chính sách log.
-12. Bổ sung trace, audit và metric.
-13. Viết kiểm thử scope, transition, concurrency, crash và resume.
-14. Đo hiệu năng, dung lượng state và thời gian khôi phục trên workload đại diện.
+1. List every state category the DSL needs: local, execution, session, workflow, and runtime.
+2. Define scope, lifetime, and owner for each category.
+3. Distinguish read-only data, mutable state, and immutable snapshots.
+4. Design the execution context and scope stack.
+5. Define state machines, transitions, and guards if processes exist.
+6. Choose the state store and typed read/write APIs.
+7. Identify transaction boundaries and invariants to protect.
+8. Design concurrency control: isolation, locks, CAS, or actors.
+9. Specify persistence, snapshots, event logs, checkpoints, and migrations.
+10. Define retries, idempotency, compensation, and recovery.
+11. Design access permissions, tenant isolation, and logging policies.
+12. Add tracing, auditing, and metrics.
+13. Write tests for scope, transitions, concurrency, crashes, and resumption.
+14. Measure performance, state size, and recovery time on representative workloads.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-Check Exercises
 
-### Bài 1: Phân loại trạng thái
+### Exercise 1: State Classification
 
-Một DSL workflow có biến total, currentStep, retryCount và schemaCache. Hãy phân loại phạm vi và vòng đời phù hợp cho từng giá trị. Giải thích vì sao schemaCache không nên chứa dữ liệu riêng của workflow.
+A workflow DSL has variables `total`, `currentStep`, `retryCount`, and `schemaCache`. Classify the appropriate scope and lifetime for each value. Explain why `schemaCache` should not contain workflow-specific data.
 
-### Bài 2: Execution context
+### Exercise 2: Execution Context
 
-Hãy đề xuất cấu trúc ExecutionContext cho một lần chạy rule. Phân biệt model, input, local variables, diagnostics và quyền truy cập.
+Propose an `ExecutionContext` structure for a single rule run. Distinguish model, inputs, local variables, diagnostics, and access permissions.
 
-### Bài 3: Scope và shadowing
+### Exercise 3: Scope and Shadowing
 
-Cho đoạn DSL:
+Given the DSL snippet:
 
 ~~~text
 let status = "NEW"
@@ -1195,36 +1195,36 @@ if urgent:
 log(status)
 ~~~
 
-Nếu DSL hỗ trợ lexical scope và shadowing, mỗi lời gọi đọc giá trị nào? Runtime cần lưu binding ra sao?
+If the DSL supports lexical scope and shadowing, which value does each call read? How must the runtime store the bindings?
 
-### Bài 4: State transition
+### Exercise 4: State Transitions
 
-Một đơn hàng có các trạng thái NEW, PAID, SHIPPED và CANCELLED. Hãy đề xuất transition hợp lệ và guard cho thao tác chuyển sang SHIPPED.
+An order has states `NEW`, `PAID`, `SHIPPED`, and `CANCELLED`. Propose valid transitions and a guard for transitioning to `SHIPPED`.
 
-### Bài 5: Mutable và immutable
+### Exercise 5: Mutable and Immutable
 
-Một workflow state được nhiều worker đọc đồng thời. Hãy so sánh cập nhật mutable tại chỗ với snapshot immutable và CAS. Nêu ưu và nhược điểm.
+A workflow state is read concurrently by multiple workers. Compare in-place mutable updates with immutable snapshots plus CAS. List pros and cons.
 
-### Bài 6: Transaction
+### Exercise 6: Transactions
 
-Một action cập nhật số dư hai tài khoản. Hãy giải thích vì sao hai phép ghi cần cùng transaction và điều gì có thể xảy ra nếu chỉ một phép ghi thành công.
+An action updates the balances of two accounts. Explain why the two writes must share a transaction and what could happen if only one write succeeds.
 
-### Bài 7: Retry và idempotency
+### Exercise 7: Retries and Idempotency
 
-Một action gửi yêu cầu thanh toán bị timeout. Runtime không biết hệ thống thanh toán đã xử lý hay chưa. Hãy thiết kế cách retry an toàn.
+An action sending a payment request times out. The runtime does not know whether the payment system processed it. Design a safe retry strategy.
 
-### Bài 8: Checkpoint và resume
+### Exercise 8: Checkpoint and Resume
 
-Một workflow chờ người quản lý phê duyệt trong nhiều giờ. Hãy xác định state nào cần lưu, resource nào cần giải phóng và cách tiếp tục khi event đến.
+A workflow waits hours for manager approval. Identify which state must be persisted, which resources must be released, and how to resume when the event arrives.
 
-### Bài 9: Concurrency
+### Exercise 9: Concurrency
 
-Hai execution cùng tăng một bộ đếm. Hãy minh họa lost update và đề xuất ít nhất hai cách ngăn lỗi.
+Two executions simultaneously increment a counter. Illustrate a lost update and propose at least two ways to prevent the bug.
 
-### Bài 10: Kiểm thử và audit
+### Exercise 10: Testing and Auditing
 
-Hãy lập kế hoạch kiểm thử cho workflow phê duyệt gồm transition, persistence, retry, crash recovery và audit trail. Nêu invariant quan trọng cần kiểm tra.
+Create a test plan for an approval workflow covering transitions, persistence, retries, crash recovery, and audit trail. State key invariants to verify.
 
-## Kết luận
+## Conclusion
 
-Quản lý trạng thái là trách nhiệm cốt lõi của runtime DSL khi chương trình cần giữ dữ liệu qua nhiều bước hoặc nhiều lần tương tác. Thiết kế tốt phân biệt model, input và runtime state; xác định rõ scope, lifetime và owner; dùng execution context riêng cho mỗi lần chạy; và kiểm soát thay đổi thông qua state transition hoặc API có kiểu. Với quy trình kéo dài, runtime cần persistence, transaction, checkpoint, retry và recovery. Khi nhiều execution hoạt động đồng thời, phải có isolation và cơ chế chống lost update. State cũng cần được bảo vệ bằng quyền tối thiểu, tenant isolation, audit và giới hạn tài nguyên. Những quy tắc này giúp DSL thực thi ổn định, có thể khôi phục và dễ giải thích ngay cả khi quy trình phức tạp hoặc hệ thống gặp sự cố.
+State management is a core responsibility of a DSL runtime whenever programs must preserve data across multiple steps or interactions. Good design separates model, inputs, and runtime state; clearly defines scope, lifetime, and ownership; uses a dedicated execution context per run; and controls mutations through state transitions or typed APIs. For long-running processes, the runtime needs persistence, transactions, checkpoints, retries, and recovery. When multiple executions run concurrently, isolation and anti-lost-update mechanisms are required. State must also be protected via least privilege, tenant isolation, auditing, and resource limits. These rules keep DSL execution reliable, recoverable, and explainable even when workflows are complex or systems encounter failures.

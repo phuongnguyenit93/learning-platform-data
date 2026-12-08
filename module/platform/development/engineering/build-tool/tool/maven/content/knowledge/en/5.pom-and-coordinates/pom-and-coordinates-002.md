@@ -1,6 +1,6 @@
-# project, namespace, schema và modelVersion trong Maven POM
+# project, namespace, schema, and modelVersion in Maven POM
 
-`pom.xml` là tệp XML mô tả một dự án Maven: danh tính artifact, kiểu đóng gói, quan hệ cha–con, dependency, plugin và các cấu hình build. Ở đầu phần lớn POM, ta thấy một cụm khai báo khá dài:
+`pom.xml` is an XML file describing a Maven project: artifact identity, packaging type, parent–child relationships, dependencies, plugins, and build configurations. At the top of most POMs, we see a rather long declaration block:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -16,20 +16,20 @@
 </project>
 ```
 
-Bốn khái niệm trọng tâm cần phân biệt:
+Four core concepts to distinguish:
 
-| Khái niệm | Trong ví dụ | Vai trò |
+| Concept | In the Example | Role |
 | --- | --- | --- |
-| **`project`** | Thẻ `<project>...</project>` | Phần tử gốc bao toàn bộ cấu hình của một Maven project |
-| **XML namespace** | `xmlns="http://maven.apache.org/POM/4.0.0"` | Không gian tên để xác định chính xác các phần tử XML thuộc mô hình POM nào |
-| **XML Schema (XSD)** | `xsi:schemaLocation="... https://maven.apache.org/xsd/maven-4.0.0.xsd"` | Gợi ý cho công cụ XML biết tệp schema kiểm tra cấu trúc phần tử/thuộc tính |
-| **`modelVersion`** | `<modelVersion>4.0.0</modelVersion>` | Phiên bản **mô hình POM** mà Maven cần đọc và diễn giải |
+| **`project`** | `<project>...</project>` tag | Root element enclosing all configuration of a Maven project |
+| **XML namespace** | `xmlns="http://maven.apache.org/POM/4.0.0"` | Namespace to accurately identify which POM model the XML elements belong to |
+| **XML Schema (XSD)** | `xsi:schemaLocation="... https://maven.apache.org/xsd/maven-4.0.0.xsd"` | Hint telling XML tools which schema file validates element/attribute structure |
+| **`modelVersion`** | `<modelVersion>4.0.0</modelVersion>` | The **POM model** version that Maven needs to read and interpret |
 
-Bốn thành phần có quan hệ nhưng **không đồng nghĩa**. Đặc biệt, `modelVersion` không phải phiên bản của Maven đang cài, không phải phiên bản sản phẩm được build và không phải phiên bản của plugin.
+These four components are related but **not synonymous**. In particular, `modelVersion` is not the version of Maven installed, not the version of the product being built, and not the version of a plugin.
 
-## 1. `<project>`: phần tử gốc của một POM
+## 1. `<project>`: The Root Element of a POM
 
-Một tài liệu XML hợp lệ có **một phần tử gốc duy nhất**. Với POM Maven, phần tử đó là `<project>`; các cấu hình Maven được đặt bên trong nó.
+A valid XML document has **a single root element**. For a Maven POM, that element is `<project>`; Maven configurations are placed inside it.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -40,59 +40,59 @@ Một tài liệu XML hợp lệ có **một phần tử gốc duy nhất**. V�
 </project>
 ```
 
-Đây là một **POM độc lập tối thiểu** cho dự án Maven 3 theo model 4.0.0. Trong ví dụ:
+This is a **minimal standalone POM** for a Maven 3 project following model 4.0.0. In the example:
 
-- `groupId` định danh nhóm/tổ chức, chẳng hạn `vn.example`.
-- `artifactId` định danh artifact trong nhóm, chẳng hạn `hello-maven`.
-- `version` là phiên bản artifact được phát hành hoặc build.
-- `modelVersion` nói Maven cần dùng mô hình dữ liệu POM nào.
+- `groupId` identifies the group/organization, such as `vn.example`.
+- `artifactId` identifies the artifact within the group, such as `hello-maven`.
+- `version` is the version of the artifact being released or built.
+- `modelVersion` tells Maven which POM data model to use.
 
-Tọa độ artifact là `vn.example:hello-maven:1.0.0`. Dù `groupId` trông giống tên miền Java và mặc dù namespace cũng chứa URL, **`groupId` không phải XML namespace**. Khi POM có `<parent>`, `groupId` hoặc `version` của project con có thể được kế thừa thay vì khai báo trực tiếp; `artifactId` vẫn phải định nghĩa cho project.
+The artifact coordinates are `vn.example:hello-maven:1.0.0`. Even though `groupId` looks like a Java domain and the namespace also contains a URL, **`groupId` is not an XML namespace**. When a POM has a `<parent>`, the child project's `groupId` or `version` can be inherited instead of declared directly; `artifactId` must still be defined for the project.
 
-`<project>` khác phần tử `<projects>` hay `<dependency>`: không thể thay thẻ gốc bằng tên khác và mong Maven tự hiểu. Nội dung như `<dependencies>`, `<build>` hoặc `<profiles>` đều phải nằm ở vị trí hợp lệ bên trong `<project>`.
+`<project>` differs from `<projects>` or `<dependency>`: you cannot replace the root tag with another name and expect Maven to understand it automatically. Contents like `<dependencies>`, `<build>`, or `<profiles>` must all be placed at valid positions inside `<project>`.
 
-Cụm `<?xml version="1.0" encoding="UTF-8"?>` đầu file là **XML declaration**, hoàn toàn khác `<project><version>` và `modelVersion`. Nó chỉ cho biết phiên bản cú pháp XML và encoding của tài liệu; với XML UTF-8, khai báo này thường được giữ lại vì rõ ràng, dù không phải lúc nào cũng bắt buộc.
+The `<?xml version="1.0" encoding="UTF-8"?>` snippet at the top of the file is the **XML declaration**, completely distinct from `<project><version>` and `modelVersion`. It only specifies the XML syntax version and document encoding; for UTF-8 XML, this declaration is usually kept for clarity, though not always mandatory.
 
-## 2. XML namespace: `xmlns` dùng để làm gì?
+## 2. XML Namespace: What Is `xmlns` For?
 
-### 2.1. Không gian tên định danh các phần tử, không phải địa chỉ tải dependency
+### 2.1. A Namespace Identifies Elements, Not a Dependency Download Address
 
-Dòng:
+The line:
 
 ```xml
 xmlns="http://maven.apache.org/POM/4.0.0"
 ```
 
-khai báo **default XML namespace** trên phần tử `project` và các phần tử con không có tiền tố. Vì vậy, `<project>`, `<modelVersion>`, `<groupId>` và `<dependencies>` đều được hiểu là các tên phần tử thuộc namespace:
+declares the **default XML namespace** on the `project` element and its unprefixed child elements. Thus, `<project>`, `<modelVersion>`, `<groupId>`, and `<dependencies>` are all interpreted as element names belonging to the namespace:
 
 ```text
 http://maven.apache.org/POM/4.0.0
 ```
 
-XML phân biệt phần tử bằng cặp **(namespace URI, local name)**. Ví dụ `<modelVersion>` được nhận diện theo local name `modelVersion` trong namespace POM, không chỉ theo chuỗi chữ `modelVersion`.
+XML distinguishes elements by the pair **(namespace URI, local name)**. For example, `<modelVersion>` is recognized by the local name `modelVersion` within the POM namespace, not merely by the literal string `modelVersion`.
 
-Namespace URI là **định danh**, không mặc nhiên là URL mà Maven phải tải qua mạng khi build. Nó cũng **không phải** Maven Central, repository URL, website ứng dụng hay `groupId` của artifact. Dùng `http://maven.apache.org/POM/4.0.0` đúng như namespace được Maven công bố; không tự thay thành `https://maven.apache.org/POM/4.0.0` chỉ vì XSD bên dưới có URL HTTPS: hai chuỗi URI khác nhau.
+A Namespace URI is an **identifier**, not by default a URL that Maven must download over the network during a build. It is also **not** Maven Central, a repository URL, an application website, or the artifact's `groupId`. Use `http://maven.apache.org/POM/4.0.0` exactly as published by Maven; do not change it to `https://maven.apache.org/POM/4.0.0` simply because the XSD below has an HTTPS URL: the two URI strings are different.
 
-### 2.2. `xmlns:xsi` giới thiệu tiền tố `xsi`
+### 2.2. `xmlns:xsi` Introduces the `xsi` Prefix
 
-Dòng:
+The line:
 
 ```xml
 xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
 ```
 
-khai báo tiền tố `xsi` dùng cho các thuộc tính thuộc **XML Schema Instance**. Nhờ vậy cú pháp `xsi:schemaLocation` có ý nghĩa. Nó không tạo một project khác, không khai báo plugin và không yêu cầu mã Java dùng package `xsi`.
+declares the `xsi` prefix used for attributes belonging to **XML Schema Instance**. This gives meaning to the `xsi:schemaLocation` syntax. It does not create another project, does not declare a plugin, and does not require Java code to use an `xsi` package.
 
-Hai namespace có vai trò riêng:
+The two namespaces have distinct roles:
 
-- Namespace mặc định `xmlns="http://maven.apache.org/POM/4.0.0"` áp dụng cho tên phần tử POM không tiền tố.
-- Namespace `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"` gắn với tiền tố của thuộc tính `xsi:schemaLocation`.
+- The default namespace `xmlns="http://maven.apache.org/POM/4.0.0"` applies to unprefixed POM element names.
+- The namespace `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"` binds to the prefix of the `xsi:schemaLocation` attribute.
 
-Nếu viết `xsi:schemaLocation` mà không khai báo `xmlns:xsi`, XML parser theo namespace sẽ gặp **tiền tố chưa được ràng buộc** (unbound prefix). Nếu thừa/thiếu dấu ngoặc kép khi khai báo `xmlns` thì XML có thể không còn well-formed.
+If you write `xsi:schemaLocation` without declaring `xmlns:xsi`, a namespace-aware XML parser will encounter an **unbound prefix**. Missing or extra quotation marks when declaring `xmlns` can make the XML not well-formed.
 
-### 2.3. Có cần dùng tiền tố `pom:` không?
+### 2.3. Is the `pom:` Prefix Needed?
 
-Về nguyên tắc XML namespace, có thể dùng tiền tố rõ ràng như:
+By XML namespace principles, an explicit prefix can be used like this:
 
 ```xml
 <pom:project xmlns:pom="http://maven.apache.org/POM/4.0.0">
@@ -103,60 +103,60 @@ Về nguyên tắc XML namespace, có thể dùng tiền tố rõ ràng như:
 </pom:project>
 ```
 
-Ví dụ này **minh họa cơ chế XML namespace**, không phải mẫu POM khuyến nghị cho Maven. Khi dùng Maven trong thực tế, ưu tiên cú pháp chuẩn **default namespace** không tiền tố theo tài liệu chính thức; khả năng đọc các kiểu prefix tùy thuộc parser/tooling và không nên giả định mọi tiện ích Maven đều xử lý như một XML validator thuần.
+This example **illustrates the XML namespace mechanism**, not a recommended POM template for Maven. In practical Maven usage, prefer the standard **default namespace** syntax without prefixes per official documentation; support for prefixed forms depends on parsers/tooling and one should not assume every Maven utility handles them identically to a pure XML validator.
 
-## 3. Schema (XSD): `xsi:schemaLocation` liên hệ namespace với quy tắc cấu trúc
+## 3. Schema (XSD): `xsi:schemaLocation` Links Namespace to Structural Rules
 
-Đối với POM model 4.0.0, khai báo phổ biến là:
+For POM model 4.0.0, the common declaration is:
 
 ```xml
 xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
                     https://maven.apache.org/xsd/maven-4.0.0.xsd"
 ```
 
-Đây là **một giá trị thuộc tính** gồm các phần ngăn cách bằng khoảng trắng (xuống dòng chỉ giúp đọc dễ hơn). Một cặp trong `schemaLocation` có cấu trúc:
+This is **a single attribute value** consisting of whitespace-separated parts (line breaks are only for readability). A pair in `schemaLocation` has the structure:
 
 ```text
-<namespace-URI> <URL-hoặc-vị-trí-XSD>
+<namespace-URI> <XSD-URL-or-location>
 ```
 
-Cụ thể:
+Specifically:
 
-1. `http://maven.apache.org/POM/4.0.0` là namespace **mà schema mô tả**.
-2. `https://maven.apache.org/xsd/maven-4.0.0.xsd` là vị trí tài liệu **XSD** tương ứng.
+1. `http://maven.apache.org/POM/4.0.0` is the namespace **described by the schema**.
+2. `https://maven.apache.org/xsd/maven-4.0.0.xsd` is the location of the corresponding **XSD** document.
 
-**Thứ tự có ý nghĩa.** Trường đầu không phải link tới file; trường thứ hai mới là địa chỉ tài nguyên schema. Khi khai báo nhiều namespace có thể có nhiều cặp, nhưng POM thông thường chỉ cần một cặp cho namespace Maven.
+**Order matters.** The first field is not a link to the file; the second field is the schema resource address. When declaring multiple namespaces there can be multiple pairs, though a typical POM only needs one pair for the Maven namespace.
 
-XSD có thể mô tả những phần tử và thuộc tính nào hợp lệ, kiểu dữ liệu, quan hệ lồng nhau và một số ràng buộc cấu trúc. IDE/XML editor có thể dùng XSD cho autocomplete, gợi ý thuộc tính hoặc phát hiện cấu trúc sai. `schemaLocation` là **gợi ý cho công cụ có chức năng schema validation**, không phải cam kết rằng Maven sẽ truy cập URL XSD mỗi lần build.
+An XSD can describe which elements and attributes are valid, data types, nesting relationships, and certain structural constraints. IDEs/XML editors can use the XSD for autocomplete, attribute suggestions, or detecting structural errors. `schemaLocation` is a **hint for tools that perform schema validation**, not a guarantee that Maven will access the XSD URL on every build.
 
-**Phân biệt ba mức kiểm tra:**
+**Distinguish three validation levels:**
 
-- **XML well-formed:** mở/đóng tag khớp, chỉ có một root, dấu quote hợp lệ, escape ký tự đặc biệt; XML parser cơ bản kiểm tra được.
-- **XSD-valid:** document phù hợp cấu trúc và kiểu mà XSD mô tả; chỉ được bảo đảm nếu một XML validator thực sự thực hiện schema validation.
-- **Maven-valid/buildable:** Maven diễn giải được POM, giải quyết parent, dependency/plugin và các quy tắc model/build; còn có điều kiện vượt phạm vi XSD, như tọa độ, repository, version và lifecycle.
+- **Well-formed XML:** matching opening/closing tags, single root, valid quotes, escaped special characters; a basic XML parser can check this.
+- **XSD-valid:** the document conforms to the structure and types described by the XSD; only guaranteed if an XML validator actually performs schema validation.
+- **Maven-valid/buildable:** Maven can interpret the POM, resolve parent, dependencies/plugins, and model/build rules; there are also conditions beyond XSD scope, such as coordinates, repositories, versions, and lifecycle.
 
-Vì vậy, **có khai báo XSD không đồng nghĩa build sẽ thành công**, và thiếu khai báo `xsi:schemaLocation` không nhất thiết làm Maven từ chối một POM hợp lệ về mô hình. Maven đọc mô hình POM bằng công cụ riêng; đừng suy luận rằng URL XSD là dependency được tải từ Maven Central. Nếu IDE hiện “Cannot resolve schema”, có thể là sự cố mạng/cấu hình XML editor trong khi Maven vẫn xây dựng mô hình được.
+Therefore, **having an XSD declaration does not guarantee a successful build**, and omitting `xsi:schemaLocation` does not necessarily cause Maven to reject a model-valid POM. Maven reads the POM model with its own tooling; do not infer that the XSD URL is a dependency downloaded from Maven Central. If an IDE shows "Cannot resolve schema", it may be a network/XML editor configuration issue while Maven can still build the model.
 
-## 4. `<modelVersion>`: phiên bản mô hình POM, không phải Maven executable
+## 4. `<modelVersion>`: POM Model Version, Not the Maven Executable
 
-Phần tử:
+The element:
 
 ```xml
 <modelVersion>4.0.0</modelVersion>
 ```
 
-xác định phiên bản **POM model**. Với POM Maven 3 thông dụng, giá trị là `4.0.0`. Giá trị này không đồng nghĩa:
+specifies the **POM model** version. For typical Maven 3 POMs, the value is `4.0.0`. This value is not synonymous with:
 
-- `mvn --version`: phiên bản chương trình Maven được cài hoặc Wrapper đang chạy (ví dụ Maven 3.9.x).
-- `<project><version>1.0.0</version>`: phiên bản artifact ứng dụng.
-- `<plugin><version>...`: phiên bản một Maven plugin.
-- `<?xml version="1.0"?>`: phiên bản chuẩn XML.
+- `mvn --version`: the version of the installed Maven program or running Wrapper (e.g., Maven 3.9.x).
+- `<project><version>1.0.0</version>`: the application artifact version.
+- `<plugin><version>...`: the version of a Maven plugin.
+- `<?xml version="1.0"?>`: the XML standard version.
 
-**Ví dụ:** terminal chạy Maven 3.9.x, POM ghi `<modelVersion>4.0.0</modelVersion>` và `<version>2.3.0-SNAPSHOT</version>`. Đó là ba con số khác nhau: phiên bản Maven runtime, mô hình POM, phiên bản artifact. Không cần đặt chúng bằng nhau.
+**Example:** the terminal runs Maven 3.9.x, and the POM specifies `<modelVersion>4.0.0</modelVersion>` and `<version>2.3.0-SNAPSHOT</version>`. Those are three different numbers: Maven runtime version, POM model, and artifact version. There is no need to make them equal.
 
-### 4.1. Maven 4 và POM model 4.1.0
+### 4.1. Maven 4 and POM Model 4.1.0
 
-Tài liệu Maven 4 giới thiệu POM model **`4.1.0`** cùng namespace và XSD tương ứng:
+Maven 4 documentation introduces POM model **`4.1.0`** along with its corresponding namespace and XSD:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,22 +172,22 @@ Tài liệu Maven 4 giới thiệu POM model **`4.1.0`** cùng namespace và XSD
 </project>
 ```
 
-Đây là ví dụ **build POM dành cho công cụ Maven 4 hỗ trợ model 4.1.0**. Không sử dụng nó với Maven 3. Maven 4 vẫn hỗ trợ build các POM `4.0.0`; **không cần nâng modelVersion chỉ vì đổi Maven runtime sang Maven 4**.
+This is an example of a **build POM for Maven 4 tooling supporting model 4.1.0**. Do not use it with Maven 3. Maven 4 still supports building `4.0.0` POMs; **there is no need to upgrade modelVersion just because you switched the Maven runtime to Maven 4**.
 
-Model 4.1.0 hỗ trợ một số cấu trúc và tính năng mới của Maven 4. Để không phá tương thích khi publish, Maven 4 có cơ chế tạo **consumer POM** theo mô hình `4.0.0` từ build POM `4.1.0` khi phát hành artifact, theo khả năng chuyển đổi. Vì vậy có thể gặp build POM `4.1.0` trong source nhưng POM được người dùng tải từ repository vẫn là `4.0.0`.
+Model 4.1.0 supports new structures and features of Maven 4. To avoid breaking compatibility when publishing, Maven 4 has a mechanism to generate a `4.0.0` **consumer POM** from a `4.1.0` build POM when releasing artifacts, subject to conversion capabilities. Hence, you may see a `4.1.0` build POM in source code while the POM downloaded by users from a repository remains `4.0.0`.
 
-Các giá trị liên quan cần được xem là **một bộ nhất quán**:
+Related values must be treated as **a consistent set**:
 
-| Ngữ cảnh | `xmlns` | `xsi:schemaLocation` (namespace, file XSD) | `modelVersion` |
+| Context | `xmlns` | `xsi:schemaLocation` (namespace, XSD file) | `modelVersion` |
 | --- | --- | --- | --- |
-| POM 4.0.0 cho Maven 3 và Maven 4 | `http://maven.apache.org/POM/4.0.0` | `http://maven.apache.org/POM/4.0.0`, `https://maven.apache.org/xsd/maven-4.0.0.xsd` | `4.0.0` |
-| Build POM Maven 4 dùng mô hình mới | `http://maven.apache.org/POM/4.1.0` | `http://maven.apache.org/POM/4.1.0`, `https://maven.apache.org/xsd/maven-4.1.0.xsd` | `4.1.0` |
+| POM 4.0.0 for Maven 3 and Maven 4 | `http://maven.apache.org/POM/4.0.0` | `http://maven.apache.org/POM/4.0.0`, `https://maven.apache.org/xsd/maven-4.0.0.xsd` | `4.0.0` |
+| Maven 4 Build POM using the new model | `http://maven.apache.org/POM/4.1.0` | `http://maven.apache.org/POM/4.1.0`, `https://maven.apache.org/xsd/maven-4.1.0.xsd` | `4.1.0` |
 
-**Không sửa riêng một trong ba giá trị rồi cho rằng đã migrate thành công.** Sự tương thích thực tế do Maven runtime và mô hình POM mà runtime hỗ trợ quyết định.
+**Do not edit just one of the three values and assume migration succeeded.** Actual compatibility is determined by the Maven runtime and the POM models that runtime supports.
 
-## 5. Ví dụ hoàn chỉnh: phân tích từng dòng đầu POM 4.0.0
+## 5. Complete Example: Line-by-Line Analysis of a POM 4.0.0 Header
 
-Một POM thực hành (tên file là `pom.xml`):
+A practice POM (filename `pom.xml`):
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -202,26 +202,26 @@ Một POM thực hành (tên file là `pom.xml`):
     <version>1.2.0-SNAPSHOT</version>
     <packaging>jar</packaging>
     <name>POM Basics</name>
-    <description>Ví dụ cấu trúc gốc của Maven POM</description>
+    <description>Root structure example of Maven POM</description>
 </project>
 ```
 
-Đây là POM độc lập hợp lệ về cấu trúc, dùng packaging `jar` mặc định nhưng khai báo tường minh để dễ học. Nó không yêu cầu có mã Java chỉ để kiểm tra POM; còn việc `package` tạo file JAR có nội dung thực tế phụ thuộc source và plugin chạy trong build.
+This is a structurally valid standalone POM, using the default `jar` packaging declared explicitly for learning clarity. It does not require Java source code just to validate the POM; whether `package` produces a JAR with actual content depends on sources and plugins executed during the build.
 
-**Giải thích theo thứ tự:**
+**Step-by-step explanation:**
 
-1. `<?xml ... ?>`: khai báo XML 1.0, UTF-8.
-2. `<project ...>`: mở root descriptor.
-3. `xmlns=.../POM/4.0.0`: đặt default namespace của các phần tử POM.
-4. `xmlns:xsi=...`: khai báo tiền tố `xsi` cho thuộc tính schema-related.
-5. `xsi:schemaLocation=...`: nối namespace POM với đường dẫn XSD; giúp editor/validator.
-6. `<modelVersion>4.0.0</modelVersion>`: chỉ định phiên bản mô hình POM.
-7. `<groupId>`, `<artifactId>`, `<version>`: tọa độ artifact độc lập với phiên bản model.
-8. `<packaging>jar</packaging>`: kiểu artifact; `jar` là mặc định trong nhiều POM dự án.
-9. `<name>` và `<description>`: metadata hiển thị, không ảnh hưởng danh tính artifact.
-10. `</project>`: đóng root; sau đó không thể thêm một root XML thứ hai.
+1. `<?xml ... ?>`: XML 1.0, UTF-8 declaration.
+2. `<project ...>`: opens the root descriptor.
+3. `xmlns=.../POM/4.0.0`: sets the default namespace for POM elements.
+4. `xmlns:xsi=...`: declares the `xsi` prefix for schema-related attributes.
+5. `xsi:schemaLocation=...`: links the POM namespace to the XSD path; assists editors/validators.
+6. `<modelVersion>4.0.0</modelVersion>`: specifies the POM model version.
+7. `<groupId>`, `<artifactId>`, `<version>`: artifact coordinates independent of the model version.
+8. `<packaging>jar</packaging>`: artifact type; `jar` is the default in many project POMs.
+9. `<name>` and `<description>`: display metadata, does not affect artifact identity.
+10. `</project>`: closes the root; a second XML root cannot be added afterward.
 
-**Lệnh tự kiểm tra** tại thư mục chứa `pom.xml` và có Maven/Wrapper:
+**Self-check commands** in the directory containing `pom.xml` with Maven/Wrapper available:
 
 ```bash
 mvn --version
@@ -229,21 +229,21 @@ mvn -f pom.xml validate
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-- Lệnh đầu hiện **Maven runtime và Java**, không cho biết `modelVersion`.
-- `validate` yêu cầu Maven đọc POM; thành công chứng minh cấu trúc và ràng buộc mà Maven kiểm tra ở bước này hợp lệ. Với POM trên, có thể chạy `validate` ngay cả khi chưa có thư mục `src`. Nếu dùng Wrapper, thay `mvn` bằng `./mvnw` (Unix) hoặc `.\mvnw.cmd` (PowerShell).
-- `help:effective-pom` (cần Help Plugin và khả năng tải plugin nếu cache chưa có) tạo `effective-pom.xml` để thấy POM sau inheritance và mặc định; không sửa bản gốc. Đây là dữ liệu Maven tính được, không phải bản sao nguyên văn XML đầu vào.
+- The first command shows **Maven runtime and Java**, not `modelVersion`.
+- `validate` instructs Maven to read the POM; success proves the structure and constraints checked by Maven at this step are valid. With the POM above, `validate` can run even without a `src` directory. If using Wrapper, replace `mvn` with `./mvnw` (Unix) or `.\mvnw.cmd` (PowerShell).
+- `help:effective-pom` (requires Help Plugin and ability to download the plugin if not cached) creates `effective-pom.xml` to show the POM after inheritance and defaults; it does not modify the original. This is Maven-computed data, not a verbatim copy of the input XML.
 
-Trên môi trường có lệnh `xmllint`, kiểm tra cú pháp XML riêng:
+On environments with the `xmllint` command, check XML syntax separately:
 
 ```bash
 xmllint --noout pom.xml
 ```
 
-Nếu lệnh trả về exit code `0`, XML **well-formed**; chưa chứng minh POM hợp lệ với Maven. Khi muốn chạy XSD validation, phải sử dụng trình kiểm tra XSD phù hợp và schema đáng tin cậy, đồng thời hiểu rằng một POM đi qua XSD chưa chắc build thành công.
+If the command returns exit code `0`, the XML is **well-formed**; it does not prove the POM is valid for Maven. When running XSD validation, you must use an appropriate XSD validator and a trusted schema, while understanding that a POM passing XSD is not guaranteed to build successfully.
 
-## 6. Một POM rút gọn có cần khai báo namespace và schema đầy đủ không?
+## 6. Does a Shortened POM Need Full Namespace and Schema Declarations?
 
-Trong thực tế bạn có thể gặp POM ngắn hơn:
+In practice you may encounter shorter POMs:
 
 ```xml
 <project>
@@ -254,34 +254,34 @@ Trong thực tế bạn có thể gặp POM ngắn hơn:
 </project>
 ```
 
-Maven có khả năng đọc dạng POM tối giản như trên trong môi trường phù hợp; ví dụ này **không có XML namespace mặc định và không gắn schemaLocation**, nên IDE/XML validator có thể không cung cấp cùng mức kiểm tra hoặc gợi ý XSD.
+Maven can read this minimal POM form in an appropriate environment; this example **lacks a default XML namespace and has no schemaLocation attached**, so IDEs/XML validators may not provide the same level of checking or XSD suggestions.
 
-Khi xây dựng POM để chia sẻ, nên dùng cấu trúc root theo tài liệu Maven với `xmlns`, `xmlns:xsi` và `xsi:schemaLocation` để người đọc cùng công cụ nhận diện rõ model. Tuy nhiên, đừng khẳng định thiếu `schemaLocation` chính là nguyên nhân của mọi lỗi Maven: phải kiểm tra thông báo lỗi thực tế.
+When authoring POMs for sharing, use the standard root structure from Maven documentation with `xmlns`, `xmlns:xsi`, and `xsi:schemaLocation` so readers and tools clearly recognize the model. However, do not claim a missing `schemaLocation` is the cause of every Maven error: check the actual error message.
 
-### Namespace trong POM khác namespace trong những file XML khác
+### Namespaces in POM Differ from Namespaces in Other XML Files
 
-`pom.xml` của Maven có namespace `.../POM/4.0.0`; còn `settings.xml` là loại tài liệu khác, có namespace `.../SETTINGS/...` và XSD riêng. **Không copy namespace/settings schema vào POM** hoặc dùng XSD của plugin configuration cho root POM.
+Maven's `pom.xml` has namespace `.../POM/4.0.0`; whereas `settings.xml` is a different document type, with namespace `.../SETTINGS/...` and its own XSD. **Do not copy the settings namespace/schema into a POM** or use a plugin configuration's XSD for the POM root.
 
-Tương tự, namespace khai báo trong tệp Java XML (ví dụ Spring XML) thuộc format khác, không thay thế POM model. Các tên như `groupId`, package Java hoặc `artifactId` không tự tạo/đổi namespace XML.
+Similarly, namespaces declared in Java XML files (such as Spring XML) belong to different formats and do not replace the POM model. Names like `groupId`, Java packages, or `artifactId` do not automatically create or change XML namespaces.
 
-## 7. Lỗi phổ biến và cách tìm nguyên nhân
+## 7. Common Mistakes and How to Find the Cause
 
-| Sai sót | Dấu hiệu/hậu quả | Cách khắc phục |
+| Mistake | Symptom/Consequence | How to Fix |
 | --- | --- | --- |
-| Root bị đổi thành `<pom>` hoặc `<dependencies>` | Maven không nhận ra descriptor root | Dùng `<project>` với cấu trúc POM hợp lệ |
-| Gõ `<modelversion>` thay vì `<modelVersion>` | Maven báo thiếu/không nhận modelVersion | XML phân biệt chữ hoa/thường; dùng đúng `modelVersion` |
-| Đổi `modelVersion` thành phiên bản sản phẩm như `1.2.0` | Maven không hỗ trợ model đó | Dùng `4.0.0` cho POM thông thường hoặc `4.1.0` với Maven 4 phù hợp |
-| Chỉ đổi `xmlns` sang `.../4.1.0`, giữ `modelVersion=4.0.0` | Namespace/schema/model không nhất quán; tool có thể báo lỗi | Chỉ migrate model có chủ đích và đồng bộ bộ khai báo |
-| Đổi `http` thành `https` trong **namespace identifier** | Thay đổi URI định danh XML, dù chữ còn lại giống nhau | Giữ nguyên URI namespace Maven công bố |
-| Thiếu `xmlns:xsi` nhưng có `xsi:schemaLocation` | XML parser báo prefix `xsi` chưa được khai báo | Thêm khai báo namespace cho `xsi` hoặc bỏ thuộc tính đó |
-| Viết `xsi:schemaLocation` chỉ có một URL | Không đủ cặp namespace–XSD cho XML validator | Khai báo hai trường theo đúng thứ tự |
-| Viết nhầm XSD của Maven 4 cho namespace Maven 3 | Schema validator/IDE có thể báo sai định dạng | Gắn đúng XSD với namespace/model |
-| Thừa hoặc thiếu tag đóng, sai dấu ngoặc kép, ký tự `&` chưa escape | XML chưa well-formed, Maven không parse được | Sửa XML và kiểm tra bằng editor hoặc `xmllint` |
-| Sửa `<project><version>` để “nâng modelVersion” | Chỉ làm đổi version artifact | Xác định thẻ `<version>` thuộc phạm vi nào |
+| Root changed to `<pom>` or `<dependencies>` | Maven does not recognize the descriptor root | Use `<project>` with valid POM structure |
+| Typing `<modelversion>` instead of `<modelVersion>` | Maven reports missing/unrecognized modelVersion | XML is case-sensitive; use exact `modelVersion` |
+| Changing `modelVersion` to a product version like `1.2.0` | Maven does not support that model | Use `4.0.0` for regular POMs or `4.1.0` with compatible Maven 4 |
+| Changing only `xmlns` to `.../4.1.0` while keeping `modelVersion=4.0.0` | Namespace/schema/model mismatch; tools may report errors | Only migrate models intentionally and synchronize the full set of declarations |
+| Changing `http` to `https` in the **namespace identifier** | Changes the XML identifying URI, even though the rest looks the same | Keep the exact namespace URI published by Maven |
+| Missing `xmlns:xsi` but having `xsi:schemaLocation` | XML parser reports undeclared prefix `xsi` | Add the namespace declaration for `xsi` or remove that attribute |
+| Writing `xsi:schemaLocation` with only one URL | Missing namespace–XSD pair for XML validators | Declare both fields in the proper order |
+| Accidentally using Maven 4 XSD for a Maven 3 namespace | Schema validator/IDE may report invalid format | Match the correct XSD to the namespace/model |
+| Extra or missing closing tag, wrong quotes, unescaped `&` | XML is not well-formed; Maven cannot parse it | Fix XML and check with editor or `xmllint` |
+| Editing `<project><version>` to "upgrade modelVersion" | Only changes the artifact version | Identify which scope the `<version>` tag belongs to |
 
-### Ví dụ lỗi có thể quan sát
+### Observable Error Examples
 
-**Sai 1 — tên thẻ viết sai:**
+**Mistake 1 — misspelled tag name:**
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -292,9 +292,9 @@ Tương tự, namespace khai báo trong tệp Java XML (ví dụ Spring XML) thu
 </project>
 ```
 
-Đây là XML well-formed nhưng không khai báo đúng `modelVersion`; Maven có thể báo lỗi mô hình hoặc thiếu trường bắt buộc. XML có phân biệt chữ hoa/thường nên `modelversion` không đồng nghĩa với `modelVersion`.
+This is well-formed XML, but `modelVersion` is not properly declared; Maven may report a model error or missing required field. XML is case-sensitive, so `modelversion` is not equivalent to `modelVersion`.
 
-**Sai 2 — prefix chưa khai báo:**
+**Mistake 2 — undeclared prefix:**
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -304,9 +304,9 @@ Tương tự, namespace khai báo trong tệp Java XML (ví dụ Spring XML) thu
 </project>
 ```
 
-Thiếu `xmlns:xsi`: parser xử lý XML namespace có thể báo “unbound prefix”. Thêm `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"` đúng vào root.
+Missing `xmlns:xsi`: a namespace-aware XML parser can report "unbound prefix". Add `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"` directly on the root.
 
-**Sai 3 — nhầm schema với repository:**
+**Mistake 3 — confusing schema with repository:**
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -320,23 +320,23 @@ Thiếu `xmlns:xsi`: parser xử lý XML namespace có thể báo “unbound pre
 </project>
 ```
 
-Về cú pháp XML, giá trị `schemaLocation` là một cặp URI; nhưng địa chỉ thứ hai ở đây **không phải file XSD**, vì vậy công cụ schema validation có thể thất bại. Khắc phục bằng `https://maven.apache.org/xsd/maven-4.0.0.xsd`. Repository Maven Central là nơi tải artifacts/plugin, không phải nơi XSD mặc định của POM.
+In XML syntax, the `schemaLocation` value is a URI pair; however, the second address here **is not an XSD file**, so schema validation tools may fail. Fix by using `https://maven.apache.org/xsd/maven-4.0.0.xsd`. The Maven Central repository is where artifacts/plugins are downloaded, not the default location for POM XSDs.
 
-### Chẩn đoán theo lớp
+### Layered Diagnosis
 
-Khi gặp lỗi đầu file POM, đọc thông báo Maven và làm theo thứ tự:
+When encountering errors at the top of a POM file, read Maven's message and proceed in order:
 
-1. Kiểm tra XML well-formed: tag, quote, escape, một root.
-2. Kiểm tra `project`, `xmlns`, `xmlns:xsi`, `xsi:schemaLocation` có đúng mẫu version mong muốn.
-3. Kiểm tra `modelVersion` và các tọa độ tối thiểu (kể cả kế thừa parent khi có).
-4. Chạy `mvn -f pom.xml validate` để xem lỗi mô hình cụ thể. Khi thiếu parent hoặc repository không truy cập được, lỗi đó **không nhất thiết do namespace/XSD**.
-5. Nếu IDE báo XSD nhưng Maven chạy được, kiểm tra chức năng XML validation, cache schema và mạng của IDE. Không sửa version Maven hoặc xóa repository chỉ vì thông báo của editor.
+1. Check well-formed XML: tags, quotes, escapes, single root.
+2. Check that `project`, `xmlns`, `xmlns:xsi`, `xsi:schemaLocation` match the expected model version pattern.
+3. Check `modelVersion` and minimal coordinates (including parent inheritance when present).
+4. Run `mvn -f pom.xml validate` to see specific model errors. When a parent is missing or a repository is unreachable, that error is **not necessarily caused by namespace/XSD**.
+5. If the IDE reports an XSD error while Maven runs fine, check the IDE's XML validation feature, schema cache, and network. Do not change Maven version or delete your repository just because of an editor message.
 
-Các lỗi cụ thể có thể khác theo Maven phiên bản và plugin. Ví dụ `Non-parseable POM` thường liên quan cú pháp XML, `Unrecognised tag` có thể do phần tử sai vị trí/tên, còn `Non-resolvable parent POM` liên quan việc tìm parent. Cần đọc vị trí dòng/cột và nguyên văn log trước khi kết luận.
+Specific errors can differ depending on Maven version and plugins. For example, `Non-parseable POM` usually relates to XML syntax, `Unrecognised tag` can be due to an element in the wrong position/name, and `Non-resolvable parent POM` relates to finding the parent. Read the line/column position and exact log before drawing conclusions.
 
-## 8. Bài tập tự kiểm tra
+## 8. Self-Check Exercise
 
-Cho một POM có khai báo:
+Given a POM with the declaration:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -350,17 +350,17 @@ Cho một POM có khai báo:
 </project>
 ```
 
-Hãy trả lời: (a) root là gì; (b) URI nào là default namespace; (c) thành phần thứ hai trong `schemaLocation` dùng làm gì; (d) `4.0.0` có chứng minh máy chạy Maven 4 không; (e) phiên bản của artifact là số nào?
+Answer: (a) what is the root; (b) which URI is the default namespace; (c) what is the second component in `schemaLocation` used for; (d) does `4.0.0` prove the machine is running Maven 4; (e) what is the artifact's version number?
 
-**Đáp án:**
+**Answers:**
 
 - (a) `project`.
 - (b) `http://maven.apache.org/POM/4.0.0`.
-- (c) Đường dẫn XSD mà XML validator/editor có thể dùng.
-- (d) Không. `4.0.0` là POM model, muốn biết Maven runtime phải chạy `mvn --version` (hoặc Maven Wrapper).
-- (e) `2.4.0`, tọa độ `vn.acme:catalog:2.4.0`.
+- (c) The XSD path that XML validators/editors can use.
+- (d) No. `4.0.0` is the POM model; to find the Maven runtime, run `mvn --version` (or Maven Wrapper).
+- (e) `2.4.0`, coordinates `vn.acme:catalog:2.4.0`.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — POM Reference 4.0.0](https://maven.apache.org/pom.html)

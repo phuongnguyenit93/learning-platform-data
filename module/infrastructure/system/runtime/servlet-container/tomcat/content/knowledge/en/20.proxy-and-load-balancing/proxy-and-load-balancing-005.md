@@ -1,25 +1,25 @@
-# proxyName, proxyPort, scheme và secure trong cấu hình phù hợp
+# `proxyName`, `proxyPort`, `scheme`, and `secure` in the Right Configuration
 
-Khi đặt Apache Tomcat phía sau Nginx, Apache HTTP Server, ingress controller hoặc một load balancer, kết nối mà Tomcat nhận được **không nhất thiết giống kết nối mà người dùng thực hiện**. Trình duyệt có thể truy cập `https://shop.example.com:443`, trong khi proxy giải mã TLS rồi gửi HTTP tới `127.0.0.1:8080`. Nếu Tomcat chỉ nhìn kết nối backend, ứng dụng có thể tạo liên kết sai hostname, chuyển hướng về cổng 8080, đánh dấu request không an toàn hoặc phát sinh vòng lặp redirect.
+When placing Apache Tomcat behind Nginx, Apache HTTP Server, an ingress controller, or a load balancer, the connection Tomcat receives **is not necessarily the same as the connection the user made**. Browsers may connect to `https://shop.example.com:443`, while the proxy terminates TLS and sends plain HTTP to `127.0.0.1:8080`. If Tomcat looks only at the backend connection, the application may generate links with the wrong hostname, redirect to port 8080, mark requests as insecure, or trigger redirect loops.
 
-Tomcat có bốn thuộc tính trên HTTP Connector thường được sử dụng để mô tả **địa chỉ công khai của kết nối đi qua proxy**: `proxyName`, `proxyPort`, `scheme` và `secure`. Bốn thuộc tính này liên quan nhưng **không tương đương nhau**, và không thuộc tính nào tự thiết lập TLS, kiểm chứng header chuyển tiếp hoặc thay cho cấu hình bảo mật của proxy. Với nhiều hostname hoặc nhiều giao thức công khai, cách đúng thường là sử dụng **RemoteIpValve** cùng một trust boundary được kiểm soát thay vì hard-code một cặp host/port cho mọi request.
+Tomcat provides four attributes on the HTTP Connector commonly used to describe **the public address of a proxied connection**: `proxyName`, `proxyPort`, `scheme`, and `secure`. These four attributes are related but **not interchangeable**, and none of them establishes TLS, validates forwarding headers, or replaces proxy security configuration. With multiple hostnames or public protocols, the right approach is usually **`RemoteIpValve`** paired with a controlled trust boundary instead of hardcoding one host/port pair for every request.
 
-Bài học phân tích chính xác giá trị Servlet API sẽ thấy, các mô hình triển khai thường gặp, ví dụ cấu hình có giới hạn an toàn, phương pháp kiểm thử và những lỗi production dễ nhầm lẫn.
+This lesson examines the exact Servlet API values observed, common deployment topologies, safe scoped configuration examples, testing methods, and confusing production pitfalls.
 
-## 1. Mô hình đặt Tomcat sau reverse proxy
+## 1. Topology with Tomcat behind a reverse proxy
 
-Ví dụ phổ biến:
+Common pattern:
 
 ~~~text
 Client
   |
   | HTTPS: https://shop.example.com/cart
-  | TLS tới port 443
+  | TLS to port 443
   v
 Load balancer / Reverse proxy
   |
-  | HTTP nội bộ: http://127.0.0.1:8080/cart
-  | TCP tới port 8080
+  | Internal HTTP: http://127.0.0.1:8080/cart
+  | TCP to port 8080
   v
 Tomcat HTTP Connector
   |
@@ -27,96 +27,96 @@ Tomcat HTTP Connector
 Engine -> Host -> Context -> Servlet
 ~~~
 
-Ở đây có hai hướng nhìn:
+Two perspectives exist here:
 
-| Thuộc tính | Phía người dùng | Phía Tomcat nhận trực tiếp |
+| Property | Client side | Direct Tomcat view |
 |---|---|---|
-| Hostname | `shop.example.com` | Thường IP/hostname backend; có thể nhận header Host gốc nếu proxy chuyển tiếp |
+| Hostname | `shop.example.com` | Usually backend IP/hostname; may receive original `Host` header if forwarded by proxy |
 | Port | `443` | `8080` |
 | Protocol | `HTTPS` | `HTTP` |
-| TLS | Proxy đã thực hiện TLS handshake | Kết nối proxy → Tomcat không nhất thiết được mã hóa |
-| Client IP | IP người dùng | Thường là IP của proxy |
-| Request path | `/cart` | Có thể giữ nguyên hoặc bị rewrite tùy cấu hình proxy |
+| TLS | Proxy completed the TLS handshake | Proxy → Tomcat connection is not necessarily encrypted |
+| Client IP | User's IP | Typically the proxy's IP |
+| Request path | `/cart` | Preserved or rewritten depending on proxy configuration |
 
-Tomcat không tự suy ra mọi thông tin ở cột người dùng chỉ từ socket TCP backend. Proxy và Connector phải thống nhất **ai chịu trách nhiệm** cung cấp địa chỉ, scheme và port công khai.
+Tomcat cannot infer everything in the client column from the backend TCP socket alone. The proxy and Connector must agree on **who is responsible** for providing public host, scheme, and port.
 
-**Nguyên tắc:** cấu hình phải khớp với topology thực, không đặt `secure=true` chỉ để che một lỗi redirect trong khi cổng backend vẫn truy cập trực tiếp từ mạng không tin cậy.
+**Principle:** configuration must match actual topology—never set `secure=true` merely to mask a redirect bug while the backend port remains directly reachable from untrusted networks.
 
-## 2. Bốn thuộc tính Connector dùng để làm gì?
+## 2. What are the four Connector attributes for?
 
-| Thuộc tính | Mục đích | Ảnh hưởng chính lên Servlet API |
+| Attribute | Purpose | Main impact on Servlet API |
 |---|---|---|
-| `proxyName` | Khai báo tên server bên ngoài mà Tomcat nên báo cáo | `request.getServerName()` |
-| `proxyPort` | Khai báo cổng công khai mà Tomcat nên báo cáo | `request.getServerPort()` |
-| `scheme` | Khai báo scheme của request do Connector báo cáo | `request.getScheme()`; ảnh hưởng URL/redirect được tạo theo scheme |
-| `secure` | Khai báo cờ kết nối an toàn do Connector báo cáo | `request.isSecure()`; liên quan chính sách transport và logic bảo mật |
+| `proxyName` | Declares the external server name Tomcat should report | `request.getServerName()` |
+| `proxyPort` | Declares the public port Tomcat should report | `request.getServerPort()` |
+| `scheme` | Declares the request scheme reported by the Connector | `request.getScheme()`; affects scheme-based URLs/redirects |
+| `secure` | Declares the secure-connection flag reported by the Connector | `request.isSecure()`; relates to transport policy and security logic |
 
-Các thuộc tính này phục vụ **metadata request**, không trực tiếp thay đổi socket kết nối:
+These attributes govern **request metadata** and do not directly alter network sockets:
 
-- `port="8080"` là cổng lắng nghe thật của Connector.
-- `proxyPort="443"` là cổng công khai để ứng dụng nhìn thấy; nó **không** làm Tomcat mở cổng 443.
-- `proxyName="shop.example.com"` là tên báo cáo cho ứng dụng; nó **không** cấu hình DNS hoặc certificate.
-- `scheme="https"` không bật HTTPS trên cổng 8080.
-- `secure="true"` không mã hóa kết nối proxy → Tomcat.
-- `SSLEnabled="true"` cùng cấu hình TLS hợp lệ mới liên quan việc Connector trực tiếp thực hiện HTTPS.
+- `port="8080"` is the real listening port of the Connector.
+- `proxyPort="443"` is the public port exposed to the application; it **does not** make Tomcat listen on port 443.
+- `proxyName="shop.example.com"` is the name reported to the app; it **does not** configure DNS or certificates.
+- `scheme="https"` does not enable HTTPS on port 8080.
+- `secure="true"` does not encrypt the proxy → Tomcat connection.
+- `SSLEnabled="true"` with valid TLS settings is what makes a Connector serve HTTPS directly.
 
-Không nhầm những thuộc tính Connector này với `proxyName` của một công cụ proxy khác hoặc với tên `Host` của Catalina.
+Do not confuse these Connector attributes with a proxy tool's own `proxyName` setting or Catalina's `Host` name.
 
-## 3. Cách request.getServerName và getServerPort hoạt động
+## 3. How `request.getServerName()` and `getServerPort()` behave
 
-Servlet API cung cấp:
+The Servlet API provides:
 
 ~~~java
 String host = request.getServerName();
 int port = request.getServerPort();
 ~~~
 
-Thông thường, server name/port được suy ra từ request và kết nối phù hợp với HTTP, trong đó header `Host` hoặc HTTP/2 `:authority` có vai trò quan trọng. Khi Connector được cấu hình `proxyName`/`proxyPort`, Tomcat có thể sử dụng các giá trị override đó trong request-facing API.
+Normally, server name/port are derived from the request and connection per HTTP rules, where `Host` or HTTP/2 `:authority` plays a key role. When a Connector configures `proxyName`/`proxyPort`, Tomcat can apply those overrides in request-facing APIs.
 
-Ví dụ truy cập công khai:
+Public access example:
 
 ~~~text
 https://shop.example.com/cart
 ~~~
 
-Nếu Connector backend được gắn:
+If the backend Connector has:
 
 ~~~xml
 proxyName="shop.example.com"
 proxyPort="443"
 ~~~
 
-thì ứng dụng thường nhìn thấy `getServerName() = shop.example.com` và `getServerPort() = 443`, kể cả socket thực tế kết nối tới `8080`.
+the application typically sees `getServerName() = shop.example.com` and `getServerPort() = 443`, even though the underlying socket connects to `8080`.
 
-**Giới hạn:** nếu cùng một Connector phục vụ `shop.example.com` và `api.example.com` nhưng `proxyName` hard-code là `shop.example.com`, các request của API có thể nhận sai tên server trong những API/URL được tạo dựa trên giá trị này.
+**Limitation:** if the same Connector serves both `shop.example.com` and `api.example.com` while `proxyName` is hardcoded to `shop.example.com`, API requests may receive the wrong server name in APIs or URLs built from that value.
 
-## 4. scheme và secure không phải là một thuộc tính
+## 4. `scheme` and `secure` are not the same attribute
 
-Hai biểu thức sau phải được kiểm tra độc lập:
+These two expressions must be checked independently:
 
 ~~~java
-String scheme = request.getScheme();  // "http" hoặc "https"
-boolean secure = request.isSecure();  // true hoặc false
+String scheme = request.getScheme();  // "http" or "https"
+boolean secure = request.isSecure();  // true or false
 ~~~
 
-`scheme` là giá trị chữ mô tả protocol trong request metadata; `secure` là cờ bảo mật mà container cung cấp. Chúng thường cùng hướng tới HTTPS, nhưng **cấu hình sai có thể tạo trạng thái mâu thuẫn**.
+`scheme` is a string describing the protocol in request metadata; `secure` is a boolean security flag exposed by the container. They usually point together toward HTTPS, yet **misconfiguration can create inconsistent states**.
 
-Ví dụ:
+Examples:
 
-| Scheme | isSecure | Ý nghĩa thực tế |
+| `scheme` | `isSecure` | Practical meaning |
 |---|---|---|
-| `http` | `false` | Thường phù hợp với HTTP trực tiếp |
-| `https` | `true` | Thường phù hợp với HTTPS trực tiếp hoặc TLS termination đã được tin cậy |
-| `https` | `false` | Metadata không nhất quán; URL có thể đúng nhưng security logic sai |
-| `http` | `true` | Metadata không nhất quán; cần sửa cấu hình, không dựa vào trạng thái này |
+| `http` | `false` | Normal for direct HTTP |
+| `https` | `true` | Normal for direct HTTPS or trusted TLS termination |
+| `https` | `false` | Inconsistent metadata; URLs may look right while security logic breaks |
+| `http` | `true` | Inconsistent metadata; fix configuration rather than relying on this state |
 
-Trong kiến trúc reverse proxy, các giá trị có thể mô tả **kết nối công khai của client** nếu chỉ proxy đáng tin cậy được truy cập Connector. Chúng không chứng minh hop nội bộ là TLS. Nếu backend có thể bị gọi trực tiếp qua HTTP, việc khai báo toàn bộ request là `secure` gây hiểu nhầm nguy hiểm cho policy và kiểm toán.
+Behind a reverse proxy, these values can describe **the client's public connection** if only trusted proxies can reach the Connector. They do not prove the internal hop uses TLS. If the backend can be called directly over HTTP, labeling all requests as `secure` misleads security policies and audits.
 
-## 5. Ví dụ tĩnh: một tên miền HTTPS, một backend Tomcat
+## 5. Static example: one HTTPS domain, one Tomcat backend
 
-**Tình huống:** mọi request tới Connector 8080 chỉ đến từ một reverse proxy đã xác thực HTTPS cho `shop.example.com:443`; không có đường HTTP công khai nào dùng chung Connector.
+**Scenario:** every request hitting Connector 8080 comes exclusively from a reverse proxy that verified HTTPS for `shop.example.com:443`; no public HTTP path shares the Connector.
 
-Trích đoạn `server.xml`:
+`server.xml` excerpt:
 
 ~~~xml
 <Connector
@@ -130,14 +130,14 @@ Trích đoạn `server.xml`:
     secure="true" />
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Tomcat lắng nghe HTTP **thật** tại `127.0.0.1:8080`.
-- `proxyName`/`proxyPort` thể hiện tên/cổng mà client sử dụng.
-- `scheme`/`secure` phản ánh kết nối HTTPS đã được proxy kiểm chứng.
-- Connector backend **không thực hiện TLS**; chỉ proxy cùng máy được dự kiến truy cập.
+- Tomcat listens on **real HTTP** at `127.0.0.1:8080`.
+- `proxyName`/`proxyPort` reflect the hostname/port used by clients.
+- `scheme`/`secure` reflect the HTTPS connection verified by the proxy.
+- The backend Connector **performs no TLS**; only the co-located proxy is expected to connect.
 
-Tại lớp proxy Nginx cùng máy, một cấu hình minh họa:
+At the Nginx proxy on the same host, an illustrative configuration:
 
 ~~~nginx
 server {
@@ -158,36 +158,36 @@ server {
 }
 ~~~
 
-Đây là **mẫu học thuật**, chưa bao gồm đầy đủ chính sách TLS, giới hạn hostname không khớp, timeout, upstream failover và cấu hình bảo mật production. Các header trên được **proxy tạo mới/ghi đè**, không tin nguyên trạng giá trị người dùng tự gửi.
+This is an **instructional snippet** lacking full TLS policies, unknown-hostname rejection, timeouts, upstream failover, and production hardening. These headers are **created/overwritten by the proxy**, not trusting raw user-submitted values.
 
-Không đặt thêm `RemoteIpValve` chỉ vì thấy proxy có `X-Forwarded-*` nếu đã chọn override tĩnh và không có yêu cầu client-IP hoặc multi-host: trước tiên xác định đúng nguồn chân lý để tránh metadata mâu thuẫn.
+Do not add `RemoteIpValve` just because the proxy emits `X-Forwarded-*` if you intentionally chose static overrides and have no client-IP or multi-host needs: establish a single source of truth first to avoid conflicting metadata.
 
-## 6. Kết quả Servlet API trong ví dụ tĩnh
+## 6. Servlet API results in the static example
 
-Giả sử client truy cập:
+Suppose a client accesses:
 
 ~~~text
 https://shop.example.com/orders/42
 ~~~
 
-Proxy dùng backend HTTP port 8080. Ứng dụng có thể quan sát:
+The proxy calls backend HTTP port 8080. The application will observe:
 
-| API | Giá trị mong đợi | Lý do |
+| API | Expected value | Reason |
 |---|---|---|
 | `getScheme()` | `https` | Connector `scheme` |
 | `isSecure()` | `true` | Connector `secure` |
 | `getServerName()` | `shop.example.com` | Connector `proxyName` |
 | `getServerPort()` | `443` | Connector `proxyPort` |
-| `getLocalPort()` | Cổng backend như `8080` | Thuộc tính của socket mà Tomcat nhận |
-| `getRemoteAddr()` | Thường IP reverse proxy | Chưa có xử lý tin cậy địa chỉ client |
-| `getContextPath()` | Tùy Context, ví dụ `/orders` | Không bị quyết định bởi bốn thuộc tính |
-| `getRequestURI()` | Đường dẫn HTTP theo mapping/rewrite | Không tự thêm hoặc bỏ prefix qua bốn thuộc tính |
+| `getLocalPort()` | Backend port such as `8080` | Socket property received by Tomcat |
+| `getRemoteAddr()` | Usually reverse proxy IP | No trusted client-IP processing configured |
+| `getContextPath()` | Depends on Context, e.g., `/orders` | Not determined by these four attributes |
+| `getRequestURI()` | HTTP path per mapping/rewrite | Prefix is not added or stripped by these four attributes |
 
-`proxyName` và `proxyPort` không tự biến đổi URL path, không sửa `Host` raw header và không giải quyết việc reverse proxy rewrite `/app` thành `/`. Tách vấn đề **public authority/scheme** khỏi **path/mapping**.
+`proxyName` and `proxyPort` do not transform URL paths, do not rewrite raw `Host` headers, and do not solve reverse-proxy path rewrites from `/app` to `/`. Separate **public authority/scheme** from **path/mapping**.
 
-## 7. Tại sao sai cấu hình tạo redirect loop hoặc URL lỗi?
+## 7. Why does misconfiguration cause redirect loops or broken URLs?
 
-Giả sử framework tạo URL tuyệt đối từ Servlet request:
+Suppose a framework builds an absolute URL from the Servlet request:
 
 ~~~java
 String externalUrl = request.getScheme()
@@ -198,84 +198,84 @@ String externalUrl = request.getScheme()
     + "/login";
 ~~~
 
-Đây là ví dụ minh họa, chưa xử lý quy tắc bỏ port mặc định/encoding.
+This is an illustrative snippet omitting default-port elision and encoding rules.
 
-Nếu Tomcat nhìn `http`, `backend:8080` thay vì thông tin public, nó có thể trả redirect:
+If Tomcat sees `http` and `backend:8080` instead of public details, it may return a redirect:
 
 ~~~http
 HTTP/1.1 302 Found
 Location: http://backend.internal:8080/shop/login
 ~~~
 
-Các hệ quả:
+Consequences:
 
-- Trình duyệt đi tới hostname nội bộ không truy cập được.
-- Redirect quay về HTTP mặc dù client bắt đầu bằng HTTPS.
-- Proxy và ứng dụng mỗi bên cố ép HTTPS dẫn tới vòng lặp.
-- OAuth/OIDC callback, SAML ACS URL hoặc link trong email sinh sai host/port.
-- Cookie hoặc CSRF/session policy không nhất quán nếu ứng dụng hiểu request sai scheme.
+- The browser attempts to reach an internal hostname unreachable from the Internet.
+- The redirect downgrades to HTTP despite the client starting on HTTPS.
+- The proxy and application keep forcing HTTPS, causing a redirect loop.
+- OAuth/OIDC callbacks, SAML ACS URLs, or email links generate wrong hosts/ports.
+- Cookies or CSRF/session policies behave inconsistently when the app sees the wrong scheme.
 
-Cần sửa **đúng lớp tạo URL/redirect**. Một số framework có cấu hình public base URL độc lập với Servlet API; cũng cần kiểm tra cấu hình đó. Không cố sửa bằng cách tăng timeout hay tắt HTTPS validation.
+Fix **the layer responsible for generating URLs/redirects**. Some frameworks have a public base URL config independent of the Servlet API; check that setting as well. Do not try to patch around it by increasing timeouts or disabling HTTPS validation.
 
-## 8. Khi không nên hard-code proxyName/proxyPort
+## 8. When should you NOT hardcode `proxyName`/`proxyPort`?
 
-Cấu hình tĩnh dễ kiểm soát khi Connector tương ứng **một địa chỉ public cố định**. Nó không phù hợp nếu:
+Static settings are easy to reason about when a Connector serves **one fixed public address**. They are unsuitable when:
 
-- Nhiều hostname cùng dùng một Connector (multi-tenant, virtual host).
-- Client truy cập qua cả HTTP và HTTPS qua cùng pipeline backend.
-- Cổng public thay đổi tùy domain hoặc listener (443, 8443, ...).
-- Một số request đi qua LB công khai, số khác vào trực tiếp từ mạng quản trị.
-- Cần giữ đúng `Host` và port của mỗi request mà proxy đã kiểm tra.
-- Có nhiều lớp proxy, ingress hoặc CDN với trust boundary khác nhau.
+- Multiple hostnames share one Connector (multi-tenant, virtual hosts).
+- Clients access both HTTP and HTTPS through the same backend pipeline.
+- The public port varies by domain or listener (`443`, `8443`, ...).
+- Some requests traverse a public LB while others enter directly from an admin network.
+- Each request must preserve the exact `Host` and port validated by the proxy.
+- Multiple proxy, ingress, or CDN layers have differing trust boundaries.
 
-Ví dụ `shop.example.com` và `api.example.com` cùng backend nhưng hard-code `proxyName="shop.example.com"` sẽ làm `api.example.com` dễ sinh redirect/link về tên shop. Khi đó cần xem xét `RemoteIpValve` hoặc định tuyến hai domain vào **Connector/instance khác nhau**, tùy kiến trúc.
+For instance, if `shop.example.com` and `api.example.com` share a backend while `proxyName="shop.example.com"` is hardcoded, `api.example.com` will easily emit redirects/links pointing to the shop domain. In that situation, consider `RemoteIpValve` or routing the two domains to **separate Connectors/instances**, depending on architecture.
 
-Đừng nhầm giải pháp “đặt cả hai hostname thành Catalina Host” với sửa `proxyName`: Catalina Host quyết định mapping ứng dụng; proxyName quyết định server name mà API báo cáo.
+Do not confuse "adding both hostnames as Catalina Host aliases" with fixing `proxyName`: Catalina `Host` controls application mapping; `proxyName` controls the server name reported by request APIs.
 
-## 9. Forwarded headers là gì?
+## 9. What are forwarded headers?
 
-Reverse proxy thường truyền metadata về kết nối client bằng các header:
+Reverse proxies typically communicate client connection metadata via headers:
 
-| Header phổ biến | Dữ liệu muốn biểu diễn | Cảnh báo |
+| Common header | Metadata represented | Warning |
 |---|---|---|
-| `X-Forwarded-For` | Chuỗi địa chỉ client/proxy | Có thể bị giả mạo nếu edge không ghi đè hoặc không thiết lập chain tin cậy |
-| `X-Forwarded-Proto` | Scheme client dùng tại proxy đáng tin cậy: `http` hoặc `https` | Không mặc nhiên đáng tin khi đi từ Internet |
-| `X-Forwarded-Host` | Hostname public do proxy quan sát/kiểm tra | Có thể gây Host-header injection nếu không validate |
-| `X-Forwarded-Port` | Public port của client | Phải là cổng hợp lệ, đến từ proxy tin cậy |
-| `Forwarded` (RFC 7239) | Cú pháp chuẩn hóa cho `for`, `proto`, `host`, `by` | Không giả định Tomcat RemoteIpValve mặc định parse tất cả dạng header này |
+| `X-Forwarded-For` | Client/proxy IP chain | Can be spoofed unless edge overwrites or establishes a trusted chain |
+| `X-Forwarded-Proto` | Scheme client used at trusted proxy: `http` or `https` | Not inherently trustworthy from the Internet |
+| `X-Forwarded-Host` | Public hostname observed/validated by proxy | Can enable Host-header injection if unvalidated |
+| `X-Forwarded-Port` | Client's public port | Must be a valid port from a trusted proxy |
+| `Forwarded` (RFC 7239) | Standardized syntax for `for`, `proto`, `host`, `by` | Do not assume Tomcat `RemoteIpValve` parses all variants by default |
 
-Giá trị header **là dữ liệu do HTTP peer gửi**, không phải bằng chứng TLS. Nếu client có thể tự gọi Tomcat hoặc proxy chuyển nguyên một `X-Forwarded-Proto: https` từ Internet, ứng dụng có thể nhận metadata sai.
+Header values **are data sent by an HTTP peer**, not TLS proof. If clients can reach Tomcat directly or a proxy passes `X-Forwarded-Proto: https` untouched from the Internet, the application receives false metadata.
 
-Cần **trust boundary** rõ ràng:
+A clear **trust boundary** is essential:
 
-1. Edge proxy nhận kết nối của client.
-2. Edge xác minh scheme/hostname và loại bỏ hoặc ghi đè forwarded headers do client khai báo.
-3. Các proxy trung gian truyền chuỗi thông tin đã chuẩn hóa theo quy tắc được thỏa thuận.
-4. Tomcat chỉ diễn giải header khi request đến từ proxy có IP đáng tin cậy.
-5. Backend Connector không được phép truy cập trực tiếp từ mạng không được tin cậy.
+1. The edge proxy accepts the client connection.
+2. The edge verifies scheme/hostname and strips or overwrites client-declared forwarded headers.
+3. Intermediate proxies propagate normalized metadata chains under agreed rules.
+4. Tomcat interprets headers only when requests arrive from trusted proxy IPs.
+5. Backend Connectors cannot be reached directly from untrusted networks.
 
-## 10. RemoteIpValve khác proxyName tĩnh thế nào?
+## 10. How does `RemoteIpValve` differ from static `proxyName`?
 
-`org.apache.catalina.valves.RemoteIpValve` là Valve của Tomcat dùng thông tin chuyển tiếp **từ proxy được cấu hình tin cậy** để điều chỉnh metadata của request trong quá trình xử lý. Nó thường được dùng để phục hồi client IP, scheme, cổng, và tùy cấu hình cả hostname.
+`org.apache.catalina.valves.RemoteIpValve` is a Tomcat Valve that uses forwarding metadata **from proxies configured as trusted** to adjust request metadata during processing. It is commonly used to recover client IP, scheme, port, and optionally hostname.
 
-So sánh:
+Comparison:
 
-| Tiêu chí | Connector `proxyName/proxyPort/scheme/secure` | `RemoteIpValve` |
+| Criterion | Connector `proxyName/proxyPort/scheme/secure` | `RemoteIpValve` |
 |---|---|---|
-| Phạm vi | Giá trị gắn với Connector | Điều chỉnh theo mỗi request được Valve xử lý |
-| Nhiều public host | Không tốt khi host thay đổi | Có thể xử lý khi proxy chuyển host hợp lệ và cấu hình `hostHeader` |
-| Nhiều scheme/port | Không tốt nếu phải hard-code | Có thể nhận metadata theo request đã chuẩn hóa |
-| Client IP | Không xử lý | Có thể xử lý `X-Forwarded-For` theo chuỗi proxy tin cậy |
-| Nguồn sự thật | Cấu hình server cố định | Header từ proxy và điều kiện trust network |
-| Rủi ro chính | Ép sai thông tin cho tất cả request | Tin header giả mạo/định nghĩa trusted proxies quá rộng |
+| Scope | Fixed values bound to the Connector | Adjusted per request handled by the Valve |
+| Multiple public hosts | Poor fit when hosts vary | Handles when proxy forwards valid hosts and `hostHeader` is set |
+| Multiple schemes/ports | Poor fit if hardcoded | Consumes per-request normalized metadata |
+| Client IP | Not handled | Parses `X-Forwarded-For` along trusted proxy chain |
+| Source of truth | Static server config | Proxy headers plus network trust condition |
+| Main risk | Forces wrong info across all requests | Trusting spoofed headers / overly broad trusted proxies |
 
-RemoteIpValve là một lựa chọn của Tomcat. `RemoteIpFilter` có vai trò tương tự ở lớp ứng dụng; không nên cấu hình cả hai để xử lý lại cùng header mà không kiểm tra thứ tự và tác động. Framework cũng có thể tự xử lý forwarded headers, nên cần xác định **một chiến lược thống nhất**.
+`RemoteIpValve` is one Tomcat option. `RemoteIpFilter` serves a similar role at the application layer; avoid configuring both to reprocess the same headers without checking order and effects. Frameworks can also handle forwarded headers themselves, so define **one unified strategy**.
 
-## 11. Ví dụ RemoteIpValve với proxy cùng máy
+## 11. `RemoteIpValve` example with a co-located proxy
 
-Giả sử một Nginx cùng máy là upstream duy nhất tới Tomcat. Nginx nhận HTTPS, xác minh virtual host và ghi đè các header chuyển tiếp.
+Suppose a co-located Nginx is the sole upstream proxy in front of Tomcat. Nginx terminates HTTPS, validates the virtual host, and overwrites forwarding headers.
 
-Connector backend:
+Backend Connector:
 
 ~~~xml
 <Connector
@@ -285,7 +285,7 @@ Connector backend:
     connectionTimeout="20000" />
 ~~~
 
-Đặt Valve theo cấu trúc Host/Engine thích hợp trong `server.xml`:
+Place the Valve under the appropriate `Host`/`Engine` structure in `server.xml`:
 
 ~~~xml
 <Valve
@@ -298,21 +298,21 @@ Connector backend:
     internalProxies="127\.0\.0\.1|::1" />
 ~~~
 
-Trong mô hình này:
+In this topology:
 
-- Valve chỉ xử lý chuỗi proxy theo chính sách được cấu hình; `internalProxies` được giới hạn đúng loopback.
-- `X-Forwarded-Proto` do Nginx ghi là `https` cho public HTTPS, giúp Tomcat diễn giải scheme/secure tương ứng.
-- `X-Forwarded-Port` mang cổng public.
-- `X-Forwarded-Host` cung cấp host public, cần được Nginx kiểm tra/ghi đè.
-- `X-Forwarded-For` được xây dựng bởi proxy; Valve diễn giải theo IP của hop trực tiếp và các proxy tin cậy.
+- The Valve evaluates the proxy chain under the configured policy; `internalProxies` is restricted strictly to loopback.
+- `X-Forwarded-Proto` set to `https` by Nginx for public HTTPS causes Tomcat to resolve scheme/secure accordingly.
+- `X-Forwarded-Port` carries the public port.
+- `X-Forwarded-Host` supplies the public host, which Nginx must verify/overwrite.
+- `X-Forwarded-For` is built by the proxy; the Valve walks it relative to the direct hop IP and trusted proxies.
 
-**Chú ý:** ví dụ này chỉ dành cho proxy trực tiếp qua loopback. Nếu Nginx chạy trên host khác, hãy cấu hình regex tin cậy cho IP/subnet **thực tế của proxy** và áp dụng firewall. Không thay bằng `.*` cho tiện: khi đó request giả mạo có thể làm sai địa chỉ client hoặc scheme.
+**Note:** this example applies only to a direct proxy over loopback. If Nginx runs on another host, configure the trust regex/CIDR for **the proxy's real IP/subnet** and enforce a firewall. Do not substitute `.*` for convenience: spoofed requests could then corrupt client IP or scheme.
 
-Các tên tham số Valve cần đối chiếu với phiên bản Tomcat đang dùng; không dựa vào ví dụ như một cấu hình chung cho mọi nhánh.
+Verify Valve parameter names against your exact Tomcat version; do not treat one example as universal across all branches.
 
-## 12. Ví dụ proxy phía trước Valve: làm sạch header
+## 12. Example proxy in front of the Valve: sanitizing headers
 
-Trong cùng mô hình Nginx/Tomcat trên một host, endpoint công khai HTTPS có thể khai báo:
+In the same single-host Nginx/Tomcat setup, the public HTTPS endpoint can declare:
 
 ~~~nginx
 server {
@@ -333,15 +333,15 @@ server {
 }
 ~~~
 
-Vì chỉ minh họa **một HTTPS virtual host**, các forwarded host/scheme/port được đặt cố định, không sử dụng header do client khai báo. `$remote_addr` phản ánh IP peer mà Nginx thấy; nếu Nginx cũng nằm sau một load balancer, giá trị này có thể là IP của load balancer và cần thiết kế chuỗi real-IP tin cậy riêng.
+Because this illustrates **one HTTPS virtual host**, forwarded host/scheme/port are pinned rather than taken from client headers. `$remote_addr` reflects the peer IP seen by Nginx; if Nginx itself sits behind a load balancer, that value may be the load balancer's IP and requires a separate trusted real-IP chain.
 
-Cần có cấu hình Nginx từ chối host ngoài danh sách được cấp phép, certificate hợp lệ và chính sách không cho request đi vòng qua proxy đến backend. Không đặt mọi cấu hình proxy về giá trị cố định nếu thực tế đang phục vụ nhiều public host/protocol.
+Nginx also needs configuration rejecting unapproved hosts, valid certificates, and rules preventing proxy bypass directly to the backend. Never pin all proxy configs to fixed values if multiple public hosts/protocols are actually served.
 
-Nếu host/domain có thể thay đổi, proxy phải **validate host** rồi mới chuyển vào `X-Forwarded-Host`. Giá trị `$host` hoặc `$http_host` không tự chứng minh hostname thuộc danh sách cho phép.
+When host/domain varies, the proxy must **validate the host** before copying it into `X-Forwarded-Host`. `$host` or `$http_host` alone does not prove a hostname is allowlisted.
 
-## 13. Nhiều proxy trong chuỗi và X-Forwarded-For
+## 13. Multiple proxies in a chain and `X-Forwarded-For`
 
-Trong thực tế có thể có CDN → external load balancer → ingress → Tomcat.
+In practice, you may have CDN → external load balancer → ingress → Tomcat.
 
 ~~~text
 Client
@@ -359,53 +359,53 @@ Ingress / Nginx
 Tomcat
 ~~~
 
-`X-Forwarded-For` có thể chứa một chuỗi IP. Không được mặc định rằng **IP đầu tiên bên trái** là client thật, vì các hop không tin cậy có thể đã thêm giá trị trước khi proxy ghi nhận request.
+`X-Forwarded-For` can contain a list of IPs. Never assume **the leftmost IP** is the real client, because untrusted hops could have injected values before the proxy saw the request.
 
-Quy trình thiết kế:
+Design procedure:
 
-- Xác định **immediate peer** mà Tomcat trực tiếp kết nối.
-- Xác định danh sách proxy nội bộ và trusted proxies theo chính sách.
-- Tại trust boundary đầu tiên, ghi đè hoặc lọc các forwarded headers do client gửi.
-- Tại các proxy tiếp theo, chỉ bổ sung IP và metadata theo quy tắc nhất quán đã được phê duyệt.
-- Cấu hình `internalProxies`/`trustedProxies` của RemoteIpValve đúng IP thực tế, không dùng wildcard tin mọi nguồn.
-- Kiểm thử cả request bình thường, chain có proxy hợp lệ và header giả mạo từ client.
+- Identify the **immediate peer** connecting directly to Tomcat.
+- Define internal proxies and trusted proxies per policy.
+- At the first trust boundary, overwrite or strip client-sent forwarded headers.
+- At subsequent proxies, append IP and metadata strictly under an approved consistent rule.
+- Configure `RemoteIpValve`'s `internalProxies`/`trustedProxies` with real IPs, avoiding wildcards that trust everyone.
+- Test normal requests, valid multi-proxy chains, and forged client headers.
 
-Một thay đổi về topology (thêm CDN, đổi subnet ingress, NAT) có thể đòi hỏi cập nhật danh sách proxy tin cậy. Nếu không, địa chỉ trong access log và logic IP-based ACL/rate limiting có thể trở nên sai.
+Topology changes (adding a CDN, changing ingress subnets, NAT) may require updating the trusted proxy list. Otherwise, access log addresses and IP-based ACL/rate-limiting logic can break.
 
-## 14. hostHeader, portHeader và nhiều domain
+## 14. `hostHeader`, `portHeader`, and multiple domains
 
-Khi một Connector phục vụ cả:
+When one Connector serves both:
 
 ~~~text
 https://shop.example.com
 https://api.example.com
 ~~~
 
-có thể cấu hình proxy ghi đè `X-Forwarded-Host` và `X-Forwarded-Port` theo hostname/port đã được xác minh trong từng virtual host. RemoteIpValve dùng `hostHeader` và `portHeader` để cập nhật metadata request tương ứng nếu phiên bản Tomcat hỗ trợ các tham số đó.
+the proxy can overwrite `X-Forwarded-Host` and `X-Forwarded-Port` with the verified hostname/port per virtual host. `RemoteIpValve` reads `hostHeader` and `portHeader` to update request metadata accordingly on Tomcat versions supporting those parameters.
 
-Đừng đồng thời hard-code:
+Do not simultaneously hardcode:
 
 ~~~xml
 proxyName="shop.example.com"
 proxyPort="443"
 ~~~
 
-trên **mọi** request khi cần bảo toàn tên `api.example.com`. Nếu kiến trúc thực sự chỉ có một public endpoint, override tĩnh có thể đơn giản và đáng tin cậy hơn việc đọc header động.
+across **all** requests when `api.example.com` must be preserved. If the architecture truly has a single public endpoint, static overrides can be simpler and safer than dynamic headers.
 
-Cần phân biệt:
+Distinguish:
 
-- `X-Forwarded-Host` là metadata về tên được proxy chuyển tiếp.
-- HTTP `Host`/`:authority` vẫn liên quan tới định tuyến Catalina Host/virtual host.
-- TLS SNI chọn chứng thư ở proxy hoặc ở Tomcat HTTPS Connector, không cùng khái niệm với `proxyName`.
-- Không nên xây redirect nhạy cảm từ hostname chưa được allowlist.
+- `X-Forwarded-Host` is metadata about the host forwarded by the proxy.
+- HTTP `Host`/`:authority` still governs Catalina `Host`/virtual-host routing.
+- TLS SNI selects certificates at the proxy or Tomcat HTTPS Connector—not the same concept as `proxyName`.
+- Never build sensitive redirects from un-allowlisted hostnames.
 
-Một ứng dụng multi-tenant nên có danh sách canonical host được phép tại proxy và ứng dụng, đặc biệt với link reset password hoặc OAuth redirect URI.
+A multi-tenant application should maintain an allowed canonical host list at both proxy and application, especially for password-reset links or OAuth redirect URIs.
 
-## 15. redirectPort và transport-guarantee: một cơ chế khác
+## 15. `redirectPort` and `transport-guarantee`: a different mechanism
 
-Tomcat Connector còn có `redirectPort`. Thuộc tính này thường dùng khi security constraint yêu cầu transport bảo mật và container cần tạo redirect tới một cổng HTTPS.
+Tomcat Connectors also have `redirectPort`. This attribute is used when a security constraint requires a confidential transport and the container must redirect to an HTTPS port.
 
-Ví dụ HTTP Connector có:
+Example HTTP Connector:
 
 ~~~xml
 <Connector
@@ -414,30 +414,30 @@ Ví dụ HTTP Connector có:
     redirectPort="8443" />
 ~~~
 
-**`redirectPort` không biến cổng 8080 thành HTTPS Connector.** Nó chỉ là một tham số cho redirect trong các tình huống liên quan security constraint. Trong mô hình TLS termination tại proxy, redirect về backend `8443` có thể sai hoàn toàn nếu public endpoint là `443`.
+**`redirectPort` does not turn port 8080 into an HTTPS Connector.** It is merely a redirect target parameter for security-constraint scenarios. With TLS termination at the proxy, redirecting to backend `8443` can be completely wrong when the public endpoint is `443`.
 
-Nếu app được truy cập công khai qua HTTPS nhưng Servlet API lại báo `isSecure() = false`, một security constraint hoặc framework có thể liên tục yêu cầu chuyển sang HTTPS, tạo vòng lặp: client đã vào HTTPS, proxy chuyển HTTP, backend lại yêu cầu HTTPS.
+If an app is accessed publicly over HTTPS while the Servlet API reports `isSecure() = false`, a security constraint or framework may repeatedly force an upgrade to HTTPS, causing a loop: client enters via HTTPS, proxy sends HTTP, backend demands HTTPS again.
 
-Giải pháp phải phản ánh topology:
+The solution must reflect topology:
 
-- Proxy bảo đảm public request thực sự qua HTTPS.
-- Backend chỉ nhận từ proxy tin cậy.
-- Connector metadata tĩnh hoặc RemoteIpValve phản ánh scheme/secure công khai một cách hợp lệ.
-- Chính sách redirect HTTP → HTTPS thường được thực hiện tại edge, kiểm tra Host và port.
-- Thử lại `getScheme()/isSecure()` và URL `Location` trên chính luồng request đi qua LB.
+- The proxy ensures public requests arrive over HTTPS.
+- The backend accepts traffic only from trusted proxies.
+- Static Connector metadata or `RemoteIpValve` accurately reflects public scheme/secure status.
+- HTTP → HTTPS redirect policy typically lives at the edge, checking `Host` and port.
+- Retest `getScheme()/isSecure()` and `Location` URLs across the actual LB path.
 
-**Đừng sửa vòng lặp bằng cách đặt `secure=true` cho một Connector HTTP đang mở public.** Khi đó container có thể coi request HTTP không mã hóa là request bảo mật.
+**Never fix a loop by setting `secure=true` on a publicly exposed HTTP Connector.** Doing so tricks the container into treating plaintext HTTP requests as secure.
 
-## 16. request.isSecure, cookie Secure và chính sách xác thực
+## 16. `request.isSecure`, `Secure` cookies, and authentication policy
 
-Một session có thể dùng cookie `JSESSIONID` và ứng dụng/framework dựa vào trạng thái transport khi quyết định cookie attributes hoặc redirect authentication. Nếu request không được nhận diện đúng là HTTPS, có thể gặp:
+A session may use a `JSESSIONID` cookie, and apps/frameworks check transport security when setting cookie attributes or issuing auth redirects. If requests are not recognized as HTTPS, you may encounter:
 
-- Cookie session không được cấu hình Secure như chính sách mong muốn.
-- Login framework hoặc CSRF protection đưa ra quyết định không nhất quán.
-- Redirect URL trỏ sang `http`.
-- Callback/absolute link bị hỏng.
+- Session cookies lacking the `Secure` flag required by policy.
+- Login frameworks or CSRF protection making inconsistent decisions.
+- Redirect URLs pointing to `http`.
+- Broken callbacks or absolute links.
 
-Ứng dụng nên cấu hình cookie rõ ràng theo chính sách:
+Applications should configure cookies explicitly per policy:
 
 ~~~xml
 <session-config>
@@ -448,13 +448,13 @@ Một session có thể dùng cookie `JSESSIONID` và ứng dụng/framework d�
 </session-config>
 ~~~
 
-Cấu hình trên yêu cầu cookie session có cờ Secure cho ứng dụng phù hợp mô hình HTTPS. Có thể cần `SameSite` qua CookieProcessor/framework theo phiên bản và luồng đăng nhập. Cờ Secure **không mã hóa session ID** trong backend; nó là chỉ dẫn để browser gửi cookie qua HTTPS.
+This requires session cookies to carry the `Secure` flag for HTTPS deployments. `SameSite` may also be needed via `CookieProcessor` or framework settings depending on version and login flow. The `Secure` flag **does not encrypt the session ID** inside the backend; it instructs browsers to send the cookie only over HTTPS.
 
-Nếu proxy terminate TLS rồi gửi HTTP nội bộ, phải bảo vệ hop proxy → Tomcat bằng mạng/ACL thích hợp hoặc HTTPS re-encryption/mTLS theo yêu cầu. Không coi `request.isSecure() = true` là bằng chứng hop nội bộ cũng được mã hóa.
+If the proxy terminates TLS and forwards internal HTTP, secure the proxy → Tomcat hop with appropriate network/ACL isolation or HTTPS re-encryption/mTLS. Never cite `request.isSecure() = true` as evidence that the internal hop is encrypted.
 
-## 17. Servlet API kiểm chứng trạng thái public và backend
+## 17. Servlet API verification of public vs. backend state
 
-Có thể tạo Servlet chẩn đoán **chỉ trong staging hoặc sau lớp xác thực nội bộ**, để thấy metadata đang được Tomcat đưa cho ứng dụng.
+You can create a diagnostic Servlet **for staging or behind internal authentication only**, to observe the metadata Tomcat exposes to the application.
 
 ~~~java
 package com.example.web;
@@ -491,9 +491,9 @@ public class RequestMetaServlet extends HttpServlet {
 }
 ~~~
 
-Đoạn code dùng Jakarta Servlet, phù hợp với Tomcat 10.1 trở lên; Tomcat 9 dùng `javax.servlet`. Một endpoint như vậy **không được mở công khai trên production**, vì có thể lộ thông tin routing, mạng nội bộ và topology. Không in Cookie, Authorization hoặc session ID để debug.
+This snippet uses Jakarta Servlet, compatible with Tomcat 10.1+; Tomcat 9 uses `javax.servlet`. Such an endpoint **must not be exposed publicly in production**, as it leaks routing, internal network, and topology details. Never print `Cookie`, `Authorization`, or session IDs for debugging.
 
-Ví dụ kiểm tra khi truy cập qua public HTTPS:
+Example verification output over public HTTPS:
 
 ~~~text
 scheme=https
@@ -505,106 +505,106 @@ localPort=8080
 contextPath=/shop
 ~~~
 
-Đây là **output minh họa** khi RemoteIpValve đã nhận client IP hợp lệ. Nếu chỉ dùng override tĩnh mà chưa xử lý địa chỉ nguồn, `remoteAddr` thường là IP proxy. `203.0.113.25` thuộc dải tài liệu ví dụ, không phải địa chỉ client thật.
+This is **illustrative output** when `RemoteIpValve` receives a valid client IP. With static overrides alone and no source-address handling, `remoteAddr` will remain the proxy IP. `203.0.113.25` is a documentation-range example, not a real client address.
 
-## 18. Bảng lựa chọn: Connector tĩnh, RemoteIpValve hay TLS trực tiếp?
+## 18. Decision table: static Connector, `RemoteIpValve`, or direct TLS?
 
-| Kiến trúc | Cách cấu hình thường hợp lý | Điểm cần lưu ý |
+| Architecture | Usually reasonable configuration | Key caveat |
 |---|---|---|
-| Một public HTTPS hostname → một backend HTTP Connector dành riêng | `proxyName`, `proxyPort`, `scheme`, `secure` cố định | Backend phải chỉ reachable từ proxy được tin cậy |
-| Nhiều hostname/scheme/port tới cùng backend | RemoteIpValve và forwarded headers đã kiểm tra | Không hard-code một hostname/port cho mọi request |
-| Proxy chỉ chuyển TCP/TLS passthrough | HTTPS Connector trực tiếp xử lý TLS | Tomcat dùng TLS thực, SNI/certificate thuộc Tomcat |
-| Proxy terminate TLS rồi HTTPS tới Tomcat | HTTPS Connector backend và trust policy | Phân biệt metadata của public hop với backend hop |
-| Ứng dụng/framework tự hỗ trợ forwarded headers | Một chiến lược ở container **hoặc** framework | Tránh xử lý trùng và bất đồng metadata |
-| Mô hình chỉ một HTTP backend nội bộ, không HTTPS public | Metadata mặc định HTTP phù hợp | Không giả mạo HTTPS nếu không có TLS |
+| Single public HTTPS hostname → dedicated backend HTTP Connector | Fixed `proxyName`, `proxyPort`, `scheme`, `secure` | Backend must be reachable only from trusted proxy |
+| Multiple hostnames/schemes/ports sharing one backend | `RemoteIpValve` and validated forwarded headers | Do not hardcode one hostname/port for all requests |
+| Proxy performs TCP/TLS passthrough only | HTTPS Connector handles TLS directly | Tomcat runs real TLS; SNI/certificates live on Tomcat |
+| Proxy terminates TLS then uses HTTPS to Tomcat | Backend HTTPS Connector plus trust policy | Separate public-hop metadata from backend-hop TLS |
+| App/framework natively handles forwarded headers | One strategy at container **or** framework | Avoid duplicate processing and metadata drift |
+| Internal-only HTTP backend, no public HTTPS | Appropriate default HTTP metadata | Never fake HTTPS when no TLS exists |
 
-Nếu cần cả client IP thực, thường RemoteIpValve phù hợp hơn override tĩnh vì nó có cơ chế giải chuỗi proxy tin cậy. Nếu chỉ cần địa chỉ canonical và một upstream cố định, cấu hình tĩnh dễ hiểu hơn. Quyết định phải dựa trên topology và yêu cầu thay đổi hostname.
+If you also need real client IPs, `RemoteIpValve` usually fits better than static overrides because it resolves trusted proxy chains. If you only need a canonical address behind one fixed upstream, static config is simpler. Base the choice on topology and hostname variability.
 
-## 19. Các lỗi khi kết hợp nhiều lớp xử lý forwarded headers
+## 19. Errors when combining multiple forwarded-header layers
 
-Một số hệ thống có cả reverse proxy, RemoteIpValve, framework Java và Filter tự đọc `X-Forwarded-*`. Nếu mỗi lớp biến đổi một lần, có thể dẫn đến:
+Some systems combine reverse proxy, `RemoteIpValve`, a Java framework, and a custom Filter reading `X-Forwarded-*`. If each layer transforms metadata once, you may see:
 
-- Hostname được override khác nhau giữa Servlet API và framework.
-- Port bị bỏ/đổi khiến redirect tới địa chỉ không tồn tại.
-- Scheme bị set `https` dù ingress nhận HTTP.
-- Remote IP bị chọn từ một header giả mạo.
-- Cookie Secure được quyết định khác với logic login.
-- Log ghi địa chỉ đã chuẩn hóa nhưng ứng dụng lại tin trực tiếp header gốc.
+- Hostname overridden differently between Servlet APIs and the framework.
+- Port dropped/altered, causing redirects to unreachable endpoints.
+- Scheme set to `https` even when ingress received plain HTTP.
+- Remote IP picked from a spoofed header.
+- `Secure` cookie decisions contradicting login logic.
+- Logs recording normalized addresses while app code trusts raw original headers.
 
-Nguyên tắc quản trị:
+Governance principles:
 
-1. Mô tả rõ proxy nào đặt/ghi đè từng header.
-2. Chỉ định một tầng trong Tomcat/framework chịu trách nhiệm khôi phục request metadata.
-3. Tránh cùng lúc dùng Connector static overrides và RemoteIpValve dynamic cho cùng metadata nếu không có thiết kế/kiểm thử rõ ràng.
-4. Dùng IP trust boundary chính xác, không cấp trust cho mọi nguồn.
-5. Kiểm tra cả HTTP redirect, cookie, login callback và access logs sau thay đổi.
+1. Clearly specify which proxy sets/overwrites each header.
+2. Designate a single layer in Tomcat/framework to restore request metadata.
+3. Avoid using static Connector overrides and dynamic `RemoteIpValve` simultaneously for the same metadata without explicit design and testing.
+4. Enforce exact IP trust boundaries—never trust all sources.
+5. Retest HTTP redirects, cookies, login callbacks, and access logs after changes.
 
-Không nên tự viết Servlet Filter dùng trực tiếp `request.getHeader("X-Forwarded-Proto")` rồi xem giá trị là đã xác thực. Một header có thể được client gắn tùy ý nếu proxy không loại bỏ.
+Never write a custom Servlet Filter that calls `request.getHeader("X-Forwarded-Proto")` and treats the raw header as verified. Clients can attach arbitrary headers unless stripped by the proxy.
 
-## 20. Reverse proxy rewrite path không được giải bằng bốn thuộc tính
+## 20. Reverse proxy path rewrites are not solved by the four attributes
 
-Ví dụ public URL:
+Example public URL:
 
 ~~~text
 https://shop.example.com/store/products
 ~~~
 
-Nhưng Nginx rewrite trước khi chuyển request tới backend:
+But Nginx rewrites before forwarding to the backend:
 
 ~~~text
 http://127.0.0.1:8080/products
 ~~~
 
-Khi đó `proxyName`, `proxyPort`, `scheme` và `secure` chỉ xử lý **tên, cổng, scheme và cờ secure**. Chúng không khiến `request.getContextPath()` tự trở thành `/store`.
+Here `proxyName`, `proxyPort`, `scheme`, and `secure` govern only **name, port, scheme, and secure flag**. They do not make `request.getContextPath()` turn into `/store`.
 
-Nếu ứng dụng tạo absolute URLs dựa trên context path backend, có thể mất prefix `/store` ở redirect hoặc liên kết tài nguyên.
+If the app builds absolute URLs from its backend context path, the `/store` prefix can vanish from redirects or asset links.
 
-Giải pháp phải thuộc thiết kế routing:
+The fix belongs in routing design:
 
-- Tốt nhất dùng context path nhất quán ở proxy và Tomcat nếu phù hợp.
-- Nếu cần strip/add prefix, cấu hình framework public base path hoặc hỗ trợ forwarded prefix theo cơ chế đã kiểm chứng.
-- Chỉ dùng các header như `X-Forwarded-Prefix` khi proxy kiểm soát chúng và framework có hỗ trợ rõ ràng.
-- Kiểm tra cả response `Location`, asset URLs, WebSocket upgrade và authentication callback.
+- Prefer matching Context paths across proxy and Tomcat when feasible.
+- If stripping/adding prefixes is required, configure the framework's public base path or forwarded-prefix support using a vetted mechanism.
+- Use headers like `X-Forwarded-Prefix` only when controlled by the proxy and explicitly supported by the framework.
+- Verify response `Location`, asset URLs, WebSocket upgrades, and auth callbacks.
 
-Không giả định RemoteIpValve tự hiểu `X-Forwarded-Prefix` như một Context path mới.
+Never assume `RemoteIpValve` automatically turns `X-Forwarded-Prefix` into a new Context path.
 
-## 21. Kiểm thử sau khi thay đổi Connector/proxy
+## 21. Testing after Connector/proxy changes
 
-Một quy trình kiểm tra cơ bản trên staging:
+Basic staging verification workflow:
 
-1. Xác nhận proxy, LB và Tomcat instance thực tế sẽ tiếp nhận request.
-2. Rà soát `server.xml` và proxy config, bảo đảm backend không mở public ngoài chủ đích.
-3. Chạy kiểm tra cấu hình Tomcat trước khi khởi động lại:
+1. Confirm which proxy, LB, and Tomcat instances actually handle requests.
+2. Review `server.xml` and proxy config, verifying the backend is not publicly exposed unintentionally.
+3. Run Tomcat configuration check before restarting:
 
 ~~~bash
 "$CATALINA_HOME/bin/catalina.sh" configtest
 ~~~
 
-4. Kiểm tra Nginx config nếu dùng Nginx:
+4. Check Nginx config if using Nginx:
 
 ~~~bash
 nginx -t
 ~~~
 
-5. Gọi qua hostname và đường public thực sự:
+5. Send requests to the real public hostname and path:
 
 ~~~bash
 curl -sS -D - -o /dev/null \
   https://shop.example.com/shop/health
 ~~~
 
-6. Gọi endpoint metadata **nội bộ** được bảo vệ, xác minh `scheme`, `secure`, `serverName`, `serverPort`.
-7. Thử redirect login hoặc một URL tuyệt đối sinh bởi ứng dụng; xem header `Location`.
-8. Kiểm tra cookie session có `Secure`, `HttpOnly` và phạm vi `Path` theo chính sách.
-9. Kiểm tra `remoteAddr`/access log nếu phải xử lý client IP; so với log proxy.
-10. Thử từ các hostname/scheme/port công khai hợp lệ khác nếu có.
-11. Kiểm tra trên mọi node, không chỉ một backend; áp dụng rolling change và theo dõi 4xx/5xx.
+6. Call the protected **internal** metadata endpoint to verify `scheme`, `secure`, `serverName`, and `serverPort`.
+7. Trigger a login redirect or app-generated absolute URL and inspect the `Location` header.
+8. Verify session cookies carry `Secure`, `HttpOnly`, and `Path` per policy.
+9. Verify `remoteAddr`/access logs if client IP is needed; compare with proxy logs.
+10. Test from other valid public hostnames/schemes/ports if applicable.
+11. Test across every node, not just one backend; roll out progressively and watch 4xx/5xx.
 
-**Configtest chỉ kiểm tra một phần cú pháp/cấu hình**. Nó không chứng minh forwarded headers được xử lý an toàn, certificate public đúng, DNS chính xác hoặc redirect không lặp. Cần HTTP test qua chuỗi proxy thật.
+**`configtest` checks only syntax/partial structure.** It does not prove forwarded headers are handled safely, public certificates are valid, DNS is accurate, or redirects do not loop. Run HTTP tests across the real proxy chain.
 
-## 22. Kiểm thử chống giả mạo forwarded headers
+## 22. Testing resilience against forwarded-header spoofing
 
-Trong staging đã được phép kiểm tra, thử gửi header do client tự đặt:
+In authorized staging, try sending client-injected headers:
 
 ~~~bash
 curl -i \
@@ -614,84 +614,83 @@ curl -i \
   https://shop.example.com/shop/health
 ~~~
 
-Mục tiêu kiểm thử: public edge phải **bỏ qua hoặc ghi đè** các header không đáng tin. URL redirect, metadata ứng dụng hoặc email/callback không được dùng hostname `attacker.invalid` từ client.
+Test objective: the public edge must **ignore or overwrite** untrusted headers. Redirect URLs, app metadata, or emails/callbacks must never adopt `attacker.invalid` from the client.
 
-Đây là bài test **phòng thủ trên hệ thống do bạn quản lý**, không phải bằng chứng mọi header trong request đều không độc hại. Nên kiểm tra thêm:
+This tests **defenses on a system you operate**, not proof that all incoming headers are benign. Also verify:
 
-- Host lạ trong HTTP request có bị từ chối theo policy không?
-- Có thể đi thẳng tới backend port 8080 từ mạng ngoài không?
-- Có proxy nào append dữ liệu client vào `X-Forwarded-For` mà không chuẩn hóa không?
-- RemoteIpValve có trust rộng hơn tập proxy được phép không?
-- Framework có đọc header raw thay vì metadata đã được container chuẩn hóa không?
+- Are unknown `Host` headers in HTTP requests rejected per policy?
+- Can external networks reach backend port 8080 directly?
+- Does any proxy append client data into `X-Forwarded-For` without prior sanitization?
+- Does `RemoteIpValve` trust ranges broader than permitted proxies?
+- Does the framework read raw headers instead of container-normalized metadata?
 
-Nếu phát hiện host injection trong link reset password hoặc redirect, phải sửa cả edge validation lẫn cách ứng dụng tạo canonical URL.
+If host injection appears in password-reset links or redirects, fix both edge validation and canonical URL generation in the application.
 
-## 23. Chẩn đoán lỗi thường gặp
+## 23. Troubleshooting common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common cause | What to check |
 |---|---|---|
-| Redirect tới `http://backend:8080` | Servlet API thấy backend host/scheme/port | Connector static override hoặc RemoteIpValve, proxy headers |
-| Redirect HTTPS lặp vô hạn | Backend báo `isSecure=false` dù public HTTPS | `scheme`, `secure`, `X-Forwarded-Proto`, trust boundary |
-| Link trong email về sai hostname | `proxyName` hard-code cho multi-domain hoặc host header sai | `getServerName`, allowlist host, public base URL |
-| Link chứa `:8080` | `proxyPort`/forwarded port chưa đúng | `getServerPort`, `X-Forwarded-Port` |
-| Cookie không có Secure | App/container hiểu request chưa secure hoặc chưa có cookie policy | `isSecure`, cookie-config, framework settings |
-| Client IP luôn là proxy | Chỉ cấu hình 4 thuộc tính; chưa có xử lý forwarded IP | RemoteIpValve, proxy chain, access log |
-| Client IP có thể bị giả mạo | Edge không làm sạch `X-Forwarded-For`, trustedProxies quá rộng | Firewall, proxy rewrite, RemoteIpValve regex |
-| Sai hostname chỉ trên một node | Cấu hình Connector/proxy giữa các node lệch nhau | Inventory, deployment diff, smoke test từng node |
-| Chạy HTTP public nhưng `isSecure=true` | Static metadata áp dụng sai cho request không qua HTTPS | Tách Connector, đóng backend public, kiểm tra policy |
-| SSL certificate đúng nhưng HTTP route vào ứng dụng khác | SNI và HTTP Host/Catalina Host không nhất quán | SSLHostConfig/SNI, Host/Alias, proxy host policy |
-| URL mất prefix `/store` | Proxy rewrite path, không liên quan 4 thuộc tính | Context path, rewrite, public base path |
-| Tomcat không khởi động sau sửa XML | Thuộc tính XML sai vị trí/cú pháp hoặc port conflict | catalina configtest, startup log |
-| Thay đổi `X-Forwarded-*` không có tác dụng | RemoteIpValve chưa bật, đặt sai phạm vi hoặc peer không trusted | Valve config, immediate peer IP, proxy chain |
-| X-Forwarded-Proto bị đặt thành `http` sau TLS | Có nhiều proxy, upstream không bảo toàn public scheme | Header normalization tại edge, cấu hình LB/ingress |
+| Redirects to `http://backend:8080` | Servlet API sees backend host/scheme/port | Static Connector overrides or `RemoteIpValve`, proxy headers |
+| Infinite HTTPS redirect loop | Backend reports `isSecure=false` despite public HTTPS | `scheme`, `secure`, `X-Forwarded-Proto`, trust boundary |
+| Email links have wrong hostname | Hardcoded `proxyName` in multi-domain setup or wrong host header | `getServerName`, host allowlist, public base URL |
+| Links contain `:8080` | `proxyPort`/forwarded port wrong | `getServerPort`, `X-Forwarded-Port` |
+| Cookie lacks `Secure` | App/container sees insecure request or missing cookie policy | `isSecure`, `cookie-config`, framework settings |
+| Client IP is always the proxy | Only the 4 attributes configured; no forwarded IP handling | `RemoteIpValve`, proxy chain, access logs |
+| Client IP can be spoofed | Edge fails to sanitize `X-Forwarded-For`, `trustedProxies` too wide | Firewall, proxy rewrite, `RemoteIpValve` regex/CIDR |
+| Wrong hostname on just one node | Connector/proxy configs out of sync across nodes | Inventory, deployment diff, per-node smoke test |
+| Public HTTP yet `isSecure=true` | Static metadata misapplied to non-HTTPS traffic | Separate Connectors, close public backend, check policy |
+| SSL cert matches yet HTTP hits wrong app | SNI inconsistent with HTTP `Host`/Catalina `Host` | `SSLHostConfig`/SNI, `Host`/`Alias`, proxy host policy |
+| URL loses `/store` prefix | Proxy path rewrite, unrelated to the 4 attributes | Context path, rewrite rules, public base path |
+| Tomcat fails to start after XML edit | Invalid XML attribute placement/syntax or port conflict | `catalina configtest`, startup logs |
+| Changing `X-Forwarded-*` has no effect | `RemoteIpValve` disabled, wrong scope, or untrusted peer | Valve config, immediate peer IP, proxy chain |
+| `X-Forwarded-Proto` set to `http` after TLS | Multi-proxy setup where upstream fails to preserve public scheme | Edge header normalization, LB/ingress config |
 
-Một sai lầm phổ biến là tăng `maxThreads`, đổi `redirectPort` hoặc bật HTTPS trực tiếp trên backend khi nguyên nhân chỉ là metadata công khai bị sai. Cần phân tích từ **TLS termination → proxy headers → trust boundary → Connector/Valve → Servlet API → URL/redirect do framework tạo**.
+A common mistake is raising `maxThreads`, changing `redirectPort`, or turning on direct backend HTTPS when only the public metadata is wrong. Diagnose sequentially from **TLS termination → proxy headers → trust boundary → Connector/Valve → Servlet API → framework-generated URLs/redirects**.
 
-## 24. Thực hành tổng hợp: từ cấu hình sai tới cấu hình đúng
+## 24. Comprehensive walkthrough: from broken config to right config
 
-**Bối cảnh:** hai Tomcat instance chạy ứng dụng `/shop` sau một load balancer. Public endpoint là `https://shop.example.com`, LB giải mã TLS và chuyển HTTP đến mỗi Tomcat trên cổng 8080. Ứng dụng có `/login`, session cookie và redirect sau đăng nhập.
+**Context:** two Tomcat instances running `/shop` behind a load balancer. Public endpoint is `https://shop.example.com`; the LB terminates TLS and forwards HTTP to each Tomcat on port 8080. The app has `/login`, session cookies, and post-login redirects.
 
-**Hiện tượng ban đầu:** redirect sang `http://tomcat-a.internal:8080/shop/login`, một số cookie không theo chính sách Secure, và người dùng đôi khi bị chuyển tới node khác.
+**Initial symptoms:** redirects go to `http://tomcat-a.internal:8080/shop/login`, some cookies lack the `Secure` policy, and users occasionally bounce to another node.
 
-Tiến hành:
+Steps:
 
-1. Xác định IP/port backend và xem cổng Tomcat có bị mở trực tiếp không.
-2. Ghi nhận vị trí TLS termination, tên miền public, port public và proxy chain.
-3. Chọn một trong hai chiến lược metadata: **static Connector overrides** nếu tất cả traffic qua đúng một public endpoint, hoặc **RemoteIpValve** nếu cần xử lý theo request.
-4. Nếu chọn static, cấu hình trên **cả hai** instance cùng `proxyName=shop.example.com`, `proxyPort=443`, `scheme=https`, `secure=true`.
-5. Nếu chọn dynamic, xác minh LB ghi đè header và Valve chỉ tin IP của LB/ingress.
-6. Triển khai thử trên một node staging, xem `getServerName`, `getServerPort`, `getScheme`, `isSecure`.
-7. Kiểm tra login redirect, cookie `Secure`, callback URL, Host validation và access logs.
-8. Thử header giả mạo ở edge, xác minh ứng dụng không chấp nhận giá trị tùy ý.
-9. Kiểm tra sticky session/session store **riêng**: bốn thuộc tính Connector không tạo session replication.
-10. Rollout có kiểm soát trên node còn lại, theo dõi 5xx, redirect loops, failed login, session loss và latency.
-11. Nếu bản mới gây lỗi, rollback cấu hình proxy/Connector đã duyệt theo runbook.
-12. Ghi lại sơ đồ trust boundary để lần nâng cấp ingress sau không tái tạo lỗi.
+1. Identify backend IPs/ports and check whether Tomcat ports are directly exposed.
+2. Document TLS termination point, public domain, public port, and proxy chain.
+3. Choose one metadata strategy: **static Connector overrides** if all traffic passes through one fixed public endpoint, or **`RemoteIpValve`** if per-request processing is required.
+4. If choosing static, configure **both** instances identically with `proxyName=shop.example.com`, `proxyPort=443`, `scheme=https`, `secure=true`.
+5. If choosing dynamic, verify the LB overwrites headers and the Valve trusts only the LB/ingress IPs.
+6. Deploy to one staging node first; inspect `getServerName`, `getServerPort`, `getScheme`, and `isSecure`.
+7. Verify login redirects, `Secure` cookies, callback URLs, `Host` validation, and access logs.
+8. Test forged headers at the edge to verify the app rejects arbitrary values.
+9. Address sticky sessions/session store **separately**: the four Connector attributes do not create session replication.
+10. Roll out in a controlled manner to remaining nodes, monitoring 5xx, redirect loops, failed logins, session drops, and latency.
+11. If the change breaks flows, roll back to the approved proxy/Connector config per runbook.
+12. Document the trust-boundary diagram so future ingress upgrades do not reintroduce the bug.
 
-**Bài học quan trọng:** sửa đúng public request metadata là cần thiết, nhưng nó không thay thế cấu hình load balancing, health check, sticky sessions, failover hay session persistence. Đây là các lớp khác nhau trong kiến trúc Tomcat production.
+**Key lesson:** fixing public request metadata is necessary, but it does not replace load balancing, health checks, sticky sessions, failover, or session persistence. Those are distinct layers in production Tomcat architecture.
 
-## 25. Checklist production
+## 25. Production checklist
 
-- [ ] Biết rõ điểm TLS termination và từng hop proxy → Tomcat.
-- [ ] Biết chính xác public hostname, scheme và port cho mỗi route.
-- [ ] Không nhầm `port` thật của Connector với `proxyPort` được báo cáo.
-- [ ] Không hiểu `scheme=https`/`secure=true` là mã hóa TCP backend.
-- [ ] Chỉ dùng override tĩnh nếu Connector phục vụ một public identity cố định.
-- [ ] Với nhiều host/port/scheme, có chiến lược forwarded headers động được kiểm chứng.
-- [ ] Header `X-Forwarded-*` từ client không tin cậy được edge bỏ hoặc ghi đè.
-- [ ] `internalProxies`/`trustedProxies` phản ánh đúng các hop đã tin cậy, không wildcard mở rộng.
-- [ ] Backend Connector được bind/firewall, không có đường đi vòng từ Internet.
-- [ ] RemoteIpValve/RemoteIpFilter/framework không xử lý trùng metadata ngoài ý muốn.
-- [ ] `getScheme`, `isSecure`, `getServerName` và `getServerPort` chính xác qua public URL.
-- [ ] Redirect `Location` và absolute URLs không lộ hostname/port backend.
-- [ ] Cookie Secure/HttpOnly/SameSite và login callback được thử thực tế.
-- [ ] Hành vi HTTP security constraint/redirectPort không tạo redirect loop.
-- [ ] Các Host/Alias, DNS, SNI và public domain allowlist tương thích.
-- [ ] Reverse proxy path rewrite được giải quyết riêng, không kỳ vọng `proxyName` đổi Context path.
-- [ ] Session affinity/failover được kiểm thử độc lập với request metadata.
-- [ ] Có test chống header spoofing và Host header injection trên staging.
-- [ ] Cấu hình áp dụng nhất quán cho mọi Tomcat instance, có change log/rollback.
-- [ ] Có giám sát 3xx/4xx/5xx, lỗi cookie/login, forwarding metadata và drift của proxy.
+- [ ] TLS termination point and every proxy → Tomcat hop are clearly known.
+- [ ] Exact public hostname, scheme, and port are known for every route.
+- [ ] Real Connector `port` is never confused with reported `proxyPort`.
+- [ ] `scheme=https`/`secure=true` is never mistaken for backend TCP encryption.
+- [ ] Static overrides used only if the Connector serves one fixed public identity.
+- [ ] Multiple hosts/ports/schemes use a verified dynamic forwarded-headers strategy.
+- [ ] Untrusted client `X-Forwarded-*` headers are stripped or overwritten at the edge.
+- [ ] `internalProxies`/`trustedProxies` match exact trusted hops, with no wide wildcards.
+- [ ] Backend Connector is bound/firewalled with no direct bypass path from the Internet.
+- [ ] `RemoteIpValve`/`RemoteIpFilter`/framework do not double-process metadata unintentionally.
+- [ ] `getScheme`, `isSecure`, `getServerName`, and `getServerPort` are accurate via public URLs.
+- [ ] Redirect `Location` headers and absolute URLs never leak backend hostnames/ports.
+- [ ] Cookie `Secure`/`HttpOnly`/`SameSite` and login callbacks tested end-to-end.
+- [ ] HTTP security constraints/`redirectPort` behavior does not create redirect loops.
+- [ ] `Host`/`Alias`, DNS, SNI, and public domain allowlists are aligned.
+- [ ] Reverse proxy path rewrites handled separately without expecting `proxyName` to change Context path.
+- [ ] Session affinity/failover tested independently from request metadata.
+- [ ] Staging tests cover header spoofing and Host header injection.
+- [ ] Config applied uniformly across all Tomcat instances with change logs and rollback.
+- [ ] Monitoring tracks 3xx/4xx/5xx, cookie/login errors, forwarding metadata, and proxy drift.
 
-**Kết luận:** `proxyName` và `proxyPort` giúp ứng dụng thấy **tên/cổng công khai**; `scheme` và `secure` giúp ứng dụng thấy **scheme/cờ bảo mật** theo cấu hình. Chúng rất hữu ích khi một Connector backend chỉ được proxy tin cậy sử dụng cho một public endpoint cố định, nhưng không bật TLS và không khôi phục IP client. Khi có nhiều tên miền hoặc chuỗi load balancer phức tạp, hãy dùng chiến lược forwarded headers/RemoteIpValve có trust boundary rõ ràng, kiểm tra Servlet API và URL/redirect thực tế, đồng thời bảo vệ backend khỏi truy cập trực tiếp.
-
+**Conclusion:** `proxyName` and `proxyPort` let applications see the **public hostname/port**; `scheme` and `secure` let applications see the configured **scheme/security flag**. They are very helpful when a backend Connector is used exclusively by trusted proxies for one fixed public endpoint, though they do not enable TLS or recover client IPs. When multiple domains or complex load-balancer chains exist, use a forwarded-headers/`RemoteIpValve` strategy with clear trust boundaries, verify Servlet APIs and real URLs/redirects, and protect backends from direct access.

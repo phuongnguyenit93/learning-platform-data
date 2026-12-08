@@ -1,129 +1,129 @@
-# Máy vật lý, máy ảo và container khác nhau ở ranh giới nào
+# Physical Machines, Virtual Machines, and Containers: Where Do Their Boundaries Differ?
 
-Một chương trình chạy trên laptop, một máy chủ ảo của nhà cung cấp đám mây và một container trong cụm Kubernetes đều có thể in ra cùng dòng `Hello, world!`. Tuy vậy, ba môi trường không có cùng **ranh giới chịu trách nhiệm**: ai thực thi lệnh máy, nhân hệ điều hành (*kernel*) nào xử lý system call, tài nguyên nào được chia sẻ, ai cấp phát CPU và RAM, lỗi hoặc cuộc tấn công có thể lan tới đâu, và dữ liệu còn ở đâu khi một tiến trình hay máy dừng.
+A program running on a laptop, a cloud virtual server, and a container in a Kubernetes cluster can all print the exact same `Hello, world!`. Yet the three environments do not share the same **responsibility boundaries**: who executes machine instructions, which operating system *kernel* handles system calls, which resources are shared, who allocates CPU and RAM, how far a bug or attack can spread, and where data persists when a process or machine stops.
 
-Hãy hình dung ba cách triển khai một dịch vụ đọc yêu cầu HTTP:
+Imagine three ways of deploying a service that reads HTTP requests:
 
 ~~~text
-(1) Máy vật lý / bare metal
+(1) Physical machine / bare metal
 ┌───────────────────────────────────────────────┐
 │ Application A        Application B            │
 ├───────────────────────────────────────────────┤
-│          Một hệ điều hành / kernel             │
+│         One operating system / kernel         │
 ├───────────────────────────────────────────────┤
-│ CPU · RAM · Disk · NIC · thiết bị vật lý       │
+│ CPU · RAM · Disk · NIC · physical devices     │
 └───────────────────────────────────────────────┘
 
-(2) Các máy ảo (VM) trên cùng phần cứng
+(2) Virtual machines (VMs) on the same hardware
 ┌────────────────────────┬──────────────────────┐
 │ Application A          │ Application B        │
 │ Guest OS + guest kernel│ Guest OS + guest kernel│
 ├────────────────────────┴──────────────────────┤
-│ Hypervisor / lớp ảo hóa (cấu trúc tùy nền tảng)│
+│ Hypervisor / virtualization layer (platform-dependent)│
 ├───────────────────────────────────────────────┤
-│ CPU · RAM · Disk · NIC · thiết bị vật lý       │
+│ CPU · RAM · Disk · NIC · physical devices     │
 └───────────────────────────────────────────────┘
 
-(3) Container kiểu Linux trên một host
+(3) Linux-style containers on one host
 ┌───────────────────────┬───────────────────────┐
 │ Container A           │ Container B           │
 │ Process + user space  │ Process + user space  │
 ├───────────────────────┴───────────────────────┤
-│       Kernel Linux của host được chia sẻ       │
+│          Shared Linux kernel of host          │
 ├───────────────────────────────────────────────┤
-│ CPU · RAM · Disk · NIC (trực tiếp hoặc qua VM) │
+│ CPU · RAM · Disk · NIC (direct or via a VM)   │
 └───────────────────────────────────────────────┘
 ~~~
 
-Sơ đồ mô tả **mô hình điển hình**, không phải mọi kiến trúc có thể có. Chẳng hạn host chạy container có thể chính là một VM; lớp hypervisor có thể có thành phần kernel và user space của hệ điều hành host; một số hệ thống “container” dùng thêm VM hoặc sandbox đặc biệt để tăng cô lập. Điểm quan trọng là **xác định ranh giới thực tế của hệ thống đang xét**, không suy chỉ từ tên sản phẩm.
+The diagram illustrates **typical models**, not every possible architecture. For example, the host running containers may itself be a VM; the hypervisor layer may include both kernel and user-space components of a host OS; and some "container" platforms add a VM or special sandbox for stronger isolation. What matters is **identifying the actual boundaries of the system under examination**, rather than inferring them merely from product names.
 
-Bài học **“Máy vật lý, máy ảo và container khác nhau ở ranh giới nào”** thuộc chương **Máy tính và thực thi** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Học phần xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; bài này nối các kiến thức đó với cách chương trình được thực thi trên phần cứng, nhân hệ điều hành, bộ nhớ, mạng, hệ thống tệp, cơ sở dữ liệu và hạ tầng thực tế.
+The lesson **"Physical Machines, Virtual Machines, and Containers: Where Do Their Boundaries Differ?"** belongs to the **Computers and Execution** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. This course builds computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; this lesson connects those foundations to how programs execute on hardware, OS kernels, memory, networks, filesystems, databases, and real infrastructure.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **máy vật lý**, **hệ điều hành**, **tiến trình**, **máy ảo**, **hypervisor** và **container**.
-2. Chỉ rõ ranh giới giữa **phần cứng – hệ điều hành – kernel – user space – tiến trình**.
-3. Giải thích vì sao VM thông thường có **guest kernel riêng**, còn Linux container điển hình **chia sẻ host kernel**.
-4. Mô tả vai trò của CPU virtualization, MMU, bộ nhớ ảo, virtual disk, virtual NIC và I/O virtualization ở mức nền tảng.
-5. Hiểu container isolation qua **namespace**, **cgroup**, filesystem layers, quyền và cơ chế bảo mật kernel.
-6. Phân biệt **container image, running container, image VM, volume và dữ liệu bền vững**.
-7. Theo dõi một system call hoặc request mạng khi chương trình chạy trực tiếp, trong VM hay container.
-8. Phân tích hiệu năng dựa trên **công việc, scheduler, CPU, bộ nhớ, I/O, mạng và mức tranh chấp**, thay vì khẳng định một mô hình luôn nhanh.
-9. So sánh **ranh giới an toàn, mức tin cậy, cấu hình quyền và failure domain**.
-10. Giải thích mô hình **container trong VM, container trên desktop không phải Linux, microVM, sandbox runtime**.
-11. Chọn môi trường dựa trên yêu cầu **hệ điều hành, cô lập, mở rộng, cập nhật, chi phí, vận hành và khôi phục**.
-12. Nhận biết những sai lầm khi thiết kế dịch vụ: ghi dữ liệu vào lớp tạm của container, coi giới hạn tài nguyên là tài nguyên bảo đảm, dùng `localhost` sai phạm vi, hoặc coi root trong container là root vật lý.
-13. Thực hành truy vết tiến trình, ranh giới mạng/tệp và lập luận những thao tác có thể tác động lên host hoặc workload khác.
+1. Distinguish **physical machines**, **operating systems**, **processes**, **virtual machines**, **hypervisors**, and **containers**.
+2. Pinpoint the boundaries across **hardware – operating system – kernel – user space – process**.
+3. Explain why a typical VM has its **own guest kernel**, whereas a typical Linux container **shares the host kernel**.
+4. Describe at a foundational level the roles of CPU virtualization, the MMU, virtual memory, virtual disks, virtual NICs, and I/O virtualization.
+5. Understand container isolation via **namespaces**, **cgroups**, filesystem layers, privileges, and kernel security mechanisms.
+6. Distinguish **container images**, **running containers**, **VM images**, **volumes**, and **persistent data**.
+7. Trace a system call or network request when a program runs directly, inside a VM, or inside a container.
+8. Analyze performance based on **workload, scheduler, CPU, memory, I/O, networking, and contention**, instead of claiming one model is always faster.
+9. Compare **security boundaries, trust levels, privilege configurations, and failure domains**.
+10. Explain **containers inside VMs, containers on non-Linux desktops, microVMs, and sandbox runtimes**.
+11. Choose an environment based on requirements for **OS compatibility, isolation, scaling, updates, cost, operations, and recovery**.
+12. Recognize common service-design mistakes: writing data to a container's ephemeral layer, treating resource limits as guaranteed dedicated resources, misusing `localhost` scope, or mistaking container root for physical root.
+13. Practice tracing processes, network/file boundaries, and reasoning about what operations can affect the host or other workloads.
 
-## 2. Đặt lại từ gốc: máy tính thực thi chương trình như thế nào?
+## 2. Back to Basics: How Does a Computer Execute a Program?
 
-Để so sánh, trước hết cần định nghĩa những lớp mà VM hoặc container sẽ thay đổi.
+To compare them, we must first define the layers that a VM or container alters.
 
-### 2.1. Phần cứng, CPU, RAM và thiết bị
+### 2.1. Hardware, CPU, RAM, and Devices
 
-Một máy tính vật lý có CPU, RAM, lưu trữ và các thiết bị như card mạng (*network interface card*, NIC). CPU thực hiện lệnh máy theo kiến trúc chỉ thị (*instruction set architecture*, ISA), ví dụ x86-64 hoặc ARM64. Các thiết bị được điều khiển thông qua driver và giao diện phần cứng.
+A physical computer has CPU, RAM, storage, and devices such as a network interface card (*NIC*). The CPU executes machine instructions according to an instruction set architecture (*ISA*), such as x86-64 or ARM64. Devices are controlled via drivers and hardware interfaces.
 
-- **CPU** thực thi chỉ thị và chuyển giữa những mức đặc quyền theo kiến trúc.
-- **RAM** lưu dữ liệu và mã đang cần; quá trình truy cập chịu ảnh hưởng bộ nhớ ảo và hệ thống cache.
-- **Ổ lưu trữ** giữ dữ liệu qua việc tắt tiến trình/máy trong phạm vi bảo đảm thiết bị và hệ thống tệp.
-- **NIC** trao đổi khung mạng; OS và ứng dụng xử lý giao thức.
-- **Firmware/bootloader** tham gia chuỗi khởi động trước khi hệ điều hành hoạt động.
+- **CPU** executes instructions and switches between architectural privilege levels.
+- **RAM** holds data and code currently needed; accesses are governed by virtual memory and cache hierarchies.
+- **Storage drives** preserve data across process/machine shutdowns within device and filesystem guarantees.
+- **NIC** exchanges network frames; the OS and applications process protocols.
+- **Firmware/bootloader** participates in the boot chain before the operating system takes over.
 
-Một chương trình thường **không** được truy cập tùy ý mọi địa chỉ RAM hoặc điều khiển trực tiếp tất cả thiết bị. Hệ điều hành cung cấp lớp điều phối và bảo vệ.
+A normal program is **not** allowed to arbitrarily access every RAM address or directly control every device. The operating system provides the coordination and protection layer.
 
-### 2.2. Kernel và user space
+### 2.2. Kernel and User Space
 
-**Kernel** là phần có quyền điều khiển đặc biệt của hệ điều hành: quản lý tiến trình, lịch CPU, bộ nhớ ảo, hệ thống tệp, network stack, bảo vệ quyền và các driver liên quan. **User space** là nơi những ứng dụng thông thường chạy với quyền bị giới hạn.
+The **kernel** is the specially privileged part of the operating system: it manages processes, CPU scheduling, virtual memory, filesystems, the network stack, permission enforcement, and related drivers. **User space** is where ordinary applications run with restricted privileges.
 
 ~~~text
                    USER SPACE
     ┌──────────────────────────────────────┐
-    │ Ứng dụng / thư viện / runtime         │
+    │ Applications / libraries / runtime   │
     └───────────────────┬──────────────────┘
                         │ system call
                         v
     ┌──────────────────────────────────────┐
-    │ KERNEL: process, MM, VFS, network ... │
+    │ KERNEL: process, MM, VFS, network ...│
     └───────────────────┬──────────────────┘
                         │ driver / I/O
                         v
     ┌──────────────────────────────────────┐
-    │ Thiết bị / CPU / RAM / storage / NIC  │
+    │ Devices / CPU / RAM / storage / NIC  │
     └──────────────────────────────────────┘
 ~~~
 
-Khi ứng dụng gọi `read()`, `open()`, `send()` hoặc tạo tiến trình, cuối cùng nó sử dụng những giao diện kernel thích hợp. Chính vì vậy, khác biệt **kernel nào nhận system call** là một trong những đường ranh giới quan trọng nhất giữa VM và container.
+When an application calls `read()`, `open()`, `send()`, or creates a process, it ultimately uses the appropriate kernel interfaces. For that reason, the difference in **which kernel handles the system call** is one of the most important dividing lines between VMs and containers.
 
-### 2.3. Tiến trình và luồng
+### 2.3. Processes and Threads
 
-**Tiến trình** là một ngữ cảnh thực thi được OS quản lý, thường có không gian địa chỉ ảo, tài nguyên và thông tin bảo mật riêng. **Luồng** là một luồng thực thi trong tiến trình; nhiều luồng của cùng tiến trình thường chia sẻ phần lớn không gian địa chỉ.
+A **process** is an execution context managed by the OS, typically with its own virtual address space, resources, and security metadata. A **thread** is an execution stream within a process; multiple threads of the same process usually share most of its address space.
 
-Hai tiến trình bình thường có ranh giới bộ nhớ do kernel thực thi, nhưng vẫn **chia sẻ cùng kernel**, và có thể giao tiếp qua file, socket, shared memory hoặc IPC có quyền truy cập phù hợp.
+Two normal processes have memory boundaries enforced by the kernel, yet still **share the same kernel**, and can communicate via files, sockets, shared memory, or IPC where permissions allow.
 
-**Container không thay thế khái niệm tiến trình**. Một container Linux thông thường chứa **một hoặc nhiều tiến trình Linux**, được kernel tổ chức trong những nhóm ngữ cảnh cô lập. Container bản thân không phải CPU, và không cần một nhân Linux mới cho mỗi container.
+**Containers do not replace the concept of a process.** A typical Linux container holds **one or more Linux processes**, organized by the kernel into isolated context groups. A container is not itself a CPU, and it does not require a new Linux kernel per container.
 
-### 2.4. Các loại ranh giới cần phân biệt
+### 2.4. Types of Boundaries to Distinguish
 
-| Ranh giới | Câu hỏi kiểm tra |
+| Boundary | Diagnostic question |
 |---|---|
-| **Phần cứng** | CPU và thiết bị thực thuộc ai, có trừu tượng thành phần cứng ảo không? |
-| **Kernel** | System call của chương trình được xử lý bởi kernel nào? |
-| **Đặc quyền** | Có được chạy lệnh đặc quyền, nạp module kernel, truy cập thiết bị không? |
-| **Không gian tên** | PID, hostname, interface mạng, mount, user ID được nhìn thấy thế nào? |
-| **Tài nguyên** | Ai giới hạn hoặc điều phối CPU, RAM, I/O, số tiến trình? |
-| **Filesystem và dữ liệu** | Một thay đổi được lưu ở host, virtual disk, writable layer hay volume? |
-| **Mạng** | `localhost`, địa chỉ IP, port và firewall thuộc network namespace nào? |
-| **Lỗi và bảo mật** | Một lỗi tiến trình, lỗi kernel hoặc sai cấu hình ảnh hưởng phạm vi nào? |
-| **Vòng đời** | Restart tiến trình, container, VM, host làm mất/giữ những gì? |
-| **Vận hành** | Ai tạo image, cập nhật kernel, backup dữ liệu, giám sát và cấp quyền? |
+| **Hardware** | Who owns the real CPU and devices, and is there virtualized hardware abstraction? |
+| **Kernel** | Which kernel handles the program's system calls? |
+| **Privilege** | Can it run privileged instructions, load kernel modules, or access devices? |
+| **Namespaces** | How are PIDs, hostnames, network interfaces, mounts, and user IDs viewed? |
+| **Resources** | Who limits or arbitrates CPU, RAM, I/O, and process counts? |
+| **Filesystem and data** | Are changes stored on the host, a virtual disk, a writable layer, or a volume? |
+| **Networking** | Which network namespace owns `localhost`, IP addresses, ports, and firewall rules? |
+| **Failures and security** | What blast radius does a process bug, kernel bug, or misconfiguration affect? |
+| **Lifecycle** | What is lost or kept when restarting a process, container, VM, or host? |
+| **Operations** | Who builds images, patches kernels, backs up data, monitors, and grants access? |
 
-Cùng một workload có thể nằm trong **nhiều ranh giới lồng nhau**: tiến trình → container → guest OS → VM → hypervisor → host vật lý.
+The same workload can sit inside **nested boundaries**: process → container → guest OS → VM → hypervisor → physical host.
 
-## 3. Máy vật lý (*bare metal*) có ranh giới nào?
+## 3. Physical Machine (*Bare Metal*): What Are Its Boundaries?
 
-**Máy vật lý** là máy tính hiện hữu với phần cứng thật. Khi triển khai **bare metal** theo nghĩa vận hành, hệ điều hành được cài để chạy trên phần cứng ấy mà không cần một VM riêng cho ứng dụng đang xét. Những tiến trình user space được kernel quản lý trực tiếp.
+A **physical machine** is tangible computer hardware. When deploying **bare metal** in an operational sense, the operating system is installed to run on that hardware without a dedicated VM for the application under consideration. User-space processes are managed directly by the kernel.
 
 ~~~text
 Application / process
@@ -135,32 +135,32 @@ Host operating system kernel
 CPU · RAM · Disk · NIC
 ~~~
 
-Điều này **không** có nghĩa ứng dụng user space sở hữu tất cả phần cứng, không có bộ nhớ ảo hay không có cô lập. Hệ điều hành vẫn cấp phát địa chỉ ảo, bảo vệ tiến trình và lên lịch CPU.
+This does **not** mean user-space applications own all the hardware, lack virtual memory, or have no isolation. The OS still allocates virtual addresses, protects processes, and schedules the CPU.
 
-### 3.1. Đơn vị bị cô lập là gì?
+### 3.1. What Is the Unit of Isolation?
 
-Nếu chạy hai dịch vụ thông thường trên cùng một OS:
+If two ordinary services run on the same OS:
 
-- Mỗi dịch vụ có thể có các tiến trình, tài khoản và quyền tệp riêng.
-- Chúng vẫn chia sẻ **cùng nhân hệ điều hành**.
-- Lỗi của một dịch vụ không nhất thiết làm hỏng dịch vụ kia.
-- Nhưng lỗi nghiêm trọng trong kernel hoặc toàn bộ host, thiếu RAM/disk, hoặc thay đổi cấu hình hệ thống có thể ảnh hưởng tất cả dịch vụ cùng host.
+- Each service can have separate processes, accounts, and file permissions.
+- They still share the **same OS kernel**.
+- A crash in one service does not necessarily break the other.
+- However, a severe bug in the kernel or the whole host, running out of RAM/disk, or system-wide configuration changes can affect all services on the same host.
 
-Vì vậy “chạy bare metal” **không có nghĩa không có isolation**, mà nghĩa là không có lớp **guest OS tách riêng** cho workload đó trong mô hình này.
+Thus "running bare metal" **does not mean zero isolation**; rather, it means there is no **separate guest OS** layer for that workload in this model.
 
-### 3.2. Quyền vận hành và cập nhật
+### 3.2. Operational Control and Updates
 
-Trên bare metal do mình quản trị, nhóm vận hành thường chịu trách nhiệm firmware, kernel, driver, phân vùng lưu trữ, networking, giám sát và phần mềm ứng dụng. Một số nhà cung cấp dịch vụ bare-metal hỗ trợ quản lý phần cứng hoặc khởi tạo OS, nên mức trách nhiệm thực tế tùy hợp đồng dịch vụ.
+On self-managed bare metal, the operations team typically owns firmware, kernel, drivers, storage partitioning, networking, monitoring, and application software. Some bare-metal cloud providers assist with hardware management or OS provisioning, so actual responsibilities depend on the service contract.
 
-### 3.3. Bare metal có phải lúc nào nhanh nhất?
+### 3.3. Is Bare Metal Always the Fastest?
 
-Không thể kết luận đơn giản. Thiếu một lớp guest VM có thể giảm một số chi phí virtualization, nhưng hiệu năng còn phụ thuộc scheduler, phân vùng NUMA, cache, RAM, I/O, network, drivers, ứng dụng, contention, độ ưu tiên và cơ chế tăng tốc. Một VM được cấu hình tốt với paravirtualized drivers có thể có hiệu năng gần với môi trường host cho nhiều workload; một bare-metal host cấu hình kém vẫn có thể chậm.
+You cannot jump to a simplistic conclusion. Lacking a guest VM layer can eliminate certain virtualization overheads, but performance also depends on schedulers, NUMA partitioning, caches, RAM, I/O, networking, drivers, applications, contention, priorities, and hardware acceleration mechanisms. A well-configured VM with paravirtualized drivers can perform close to the host environment for many workloads; a poorly configured bare-metal host can still be slow.
 
-**Hãy so sánh đúng workload, giới hạn tài nguyên và điều kiện tải** thay vì dựa trên nhãn bare metal.
+**Compare matching workloads, resource limits, and load conditions** rather than relying on the "bare metal" label.
 
-## 4. Máy ảo (*virtual machine*): ranh giới ở phần cứng trừu tượng và guest kernel
+## 4. Virtual Machines (*VMs*): Boundaries at Abstracted Hardware and Guest Kernel
 
-Một **máy ảo hệ thống** (*system virtual machine*) tạo ra một môi trường giống một máy tính độc lập: có CPU ảo, bộ nhớ ảo theo lớp guest, disk/NIC ảo và khả năng **khởi động một hệ điều hành khách** (*guest OS*).
+A **system virtual machine** creates an environment resembling an independent computer: it has virtual CPUs, guest-level virtual memory, virtual disks/NICs, and the ability to **boot a guest operating system** (*guest OS*).
 
 ~~~text
 ┌──────────────────────┐   ┌──────────────────────┐
@@ -179,28 +179,28 @@ Một **máy ảo hệ thống** (*system virtual machine*) tạo ra một môi 
                Physical CPU/RAM/I/O
 ~~~
 
-Điểm nổi bật: **VM A và VM B có thể chạy hai kernel khách khác nhau**. Nếu guest Linux A thực hiện system call, lệnh được xử lý theo giao diện kernel Linux A, không trực tiếp theo API syscall của guest B. Hypervisor giúp guest thực thi trên phần cứng chia sẻ và giới hạn quyền đối với host và VM khác.
+Notable point: **VM A and VM B can run two different guest kernels**. When guest Linux A makes a system call, it is handled by Linux kernel A's interface, not directly by guest B's syscall API. The hypervisor enables guests to run on shared hardware while restricting privileges toward the host and other VMs.
 
-### 4.1. Hypervisor hay Virtual Machine Monitor (VMM)
+### 4.1. Hypervisor or Virtual Machine Monitor (VMM)
 
-**Hypervisor/VMM** là lớp cơ chế cho phép tạo và quản lý các VM, phân phối tài nguyên vật lý và kiểm soát những thao tác đặc quyền/thiết bị ảo. Tùy nền tảng, chức năng này có thể nằm ở phần mềm bare-metal, kernel host, user-space VMM hoặc kết hợp nhiều thành phần.
+The **hypervisor/VMM** is the mechanism layer that creates and manages VMs, allocates physical resources, and intercepts or controls privileged operations and virtual devices. Depending on the platform, this functionality may reside in bare-metal software, a host kernel, a user-space VMM, or a combination of components.
 
-Những cách phân loại phổ biến:
+Common textbook classifications:
 
-- **Type 1**: hypervisor chạy trực tiếp trên phần cứng theo mô hình truyền thống.
-- **Type 2**: hypervisor chạy dựa trên một OS chủ trong mô hình desktop truyền thống.
+- **Type 1**: hypervisor running directly on hardware in the traditional model.
+- **Type 2**: hypervisor running atop a host OS in the traditional desktop model.
 
-Phân loại này là **mô hình học tập**, không đủ mô tả chi tiết những hệ thống như KVM trên Linux, nơi một phần cơ chế nằm trong kernel host và một phần emulation/VMM nằm ở user space. Do đó không nên chỉ nhìn nhãn Type 1/Type 2 để khẳng định tính an toàn hay hiệu năng.
+This classification is a **pedagogical model** and does not adequately describe systems such as KVM on Linux, where part of the mechanism lives in the host kernel and part of emulation/VMM lives in user space. Therefore, do not judge security or performance merely by Type 1 / Type 2 labels.
 
-### 4.2. Virtual CPU, guest OS và CPU thật
+### 4.2. Virtual CPUs, Guest OS, and Physical CPUs
 
-VM thường nhận một hoặc nhiều **vCPU**, được hypervisor/host lên lịch lên CPU vật lý. Nếu guest có 4 vCPU, điều này không nhất thiết có nghĩa nó sở hữu 4 core vật lý riêng.
+A VM typically receives one or more **vCPUs**, scheduled onto physical CPUs by the hypervisor/host. If a guest has 4 vCPUs, that does not necessarily mean it exclusively owns 4 physical cores.
 
-Trong những CPU hỗ trợ ảo hóa phần cứng, cơ chế như Intel VT-x, AMD-V và các công nghệ quản lý bộ nhớ phân trang hai tầng giúp guest chạy phần lớn chỉ thị thông thường, trong khi những thao tác cần kiểm soát sẽ được phần cứng/hypervisor xử lý. Cách thực hiện chính xác phụ thuộc CPU và hệ thống ảo hóa.
+On CPUs with hardware virtualization support, mechanisms such as Intel VT-x, AMD-V, and two-stage page-table management allow guests to execute most normal instructions directly, while operations needing control are handled by hardware/hypervisor. Exact implementation depends on the CPU and virtualization stack.
 
-### 4.3. Bộ nhớ của VM và bộ nhớ ảo hai tầng
+### 4.3. VM Memory and Two-Level Virtual Memory
 
-Một tiến trình trong guest có thể thấy **địa chỉ ảo của tiến trình guest**. Kernel guest quản lý ánh xạ tới **bộ nhớ vật lý theo góc nhìn guest**; lớp virtualization tiếp tục ánh xạ những địa chỉ đó tới bộ nhớ vật lý host.
+A process inside a guest sees **guest process virtual addresses**. The guest kernel manages mappings to **physical memory from the guest's perspective**; the virtualization layer further maps those addresses to host physical memory.
 
 ~~~text
 Guest process virtual address
@@ -218,34 +218,34 @@ Hypervisor/CPU second-stage translation
 Host physical memory
 ~~~
 
-Trong triển khai thực, CPU có thể dùng các cơ chế TLB, phân trang hai tầng hoặc tối ưu khác. Không phải mỗi lần truy cập bộ nhớ đều cần một lời gọi phần mềm riêng vào hypervisor.
+In real implementations, the CPU can use TLB mechanisms, nested/two-stage paging, and other optimizations. Not every memory access requires a separate software trap into the hypervisor.
 
-### 4.4. Virtual disk và virtual NIC
+### 4.4. Virtual Disks and Virtual NICs
 
-Disk của guest có thể là **một file ảnh đĩa** hoặc volume/block device được cấp cho VM. Từ bên trong guest, nó có thể xuất hiện là một thiết bị đĩa; kernel guest tạo filesystem và quản lý các tệp bên trong. Từ phía host/hypervisor, dữ liệu nằm trong file hoặc thiết bị lưu trữ được gán.
+A guest's disk can be a **disk image file** or a volume/block device assigned to the VM. From inside the guest, it appears as a disk device; the guest kernel creates a filesystem and manages files inside it. From the host/hypervisor perspective, the data resides in the assigned file or storage device.
 
-NIC của guest được trình bày như **card mạng ảo**; luồng gói tin được chuyển qua switch ảo, bridge, NAT hoặc cấu hình mạng khác. Các driver **paravirtualized** như virtio trong môi trường phù hợp giúp guest phối hợp hiệu quả với host, thay vì luôn giả lập chi tiết một thiết bị phần cứng cũ.
+The guest's NIC is presented as a **virtual network adapter**; packet flows traverse virtual switches, bridges, NAT, or other network setups. **Paravirtualized** drivers such as virtio in supporting environments let the guest coordinate efficiently with the host instead of always emulating every detail of a legacy hardware device.
 
-### 4.5. VM không nhất thiết có GUI
+### 4.5. A VM Does Not Necessarily Have a GUI
 
-Một VM có thể chạy Linux server không có màn hình đồ họa, chỉ cung cấp SSH và dịch vụ nền. “Máy ảo” ở đây là **ranh giới phần cứng và kernel khách**, không phải một cửa sổ desktop hiển thị trên màn hình.
+A VM can run headless Linux server software with no graphical display, providing only SSH and background services. "Virtual machine" here refers to the **virtual hardware and guest kernel boundary**, not a desktop window on your screen.
 
-### 4.6. Boot và vòng đời VM
+### 4.6. VM Boot and Lifecycle
 
-Một VM thường cần:
+A VM typically requires:
 
-1. Tạo cấu hình VM và gán vCPU/RAM/disk/NIC.
-2. Khởi động firmware/bootloader ảo hoặc cơ chế boot tương ứng.
-3. Nạp guest kernel.
-4. Khởi chạy các dịch vụ và tiến trình trong guest.
-5. Thực hiện workload.
-6. Shutdown/reboot/snapshot theo policy.
+1. Creating VM configuration and assigning vCPU/RAM/disk/NIC.
+2. Starting virtual firmware/bootloader or corresponding boot mechanism.
+3. Loading the guest kernel.
+4. Starting guest services and processes.
+5. Running the workload.
+6. Shutting down, rebooting, or snapshotting per policy.
 
-So với việc chỉ khởi chạy một process trên cùng kernel, boot guest OS thường thêm công việc và thời gian; mức chênh lệch thực tế phụ thuộc cách cấu hình và loại VM.
+Compared to simply starting a process on the same kernel, booting a guest OS usually adds work and time; actual differences depend on configuration and VM type.
 
-## 5. Container: ranh giới ở không gian tiến trình, namespace và tài nguyên kernel
+## 5. Containers: Boundaries in Process Space, Namespaces, and Kernel Resources
 
-Một **Linux container điển hình** không khởi động guest kernel riêng. Nó nhóm một số tiến trình Linux trong những môi trường được cô lập bằng các cơ chế kernel và cấp một *user-space filesystem/runtime* chứa thư viện và chương trình cần thiết.
+A **typical Linux container** does not boot its own guest kernel. It groups Linux processes inside environments isolated by kernel mechanisms and supplies a *user-space filesystem/runtime* containing needed libraries and programs.
 
 ~~~text
 ┌─────────────────────┐  ┌─────────────────────┐
@@ -265,29 +265,29 @@ Một **Linux container điển hình** không khởi động guest kernel riên
             Physical or virtual host
 ~~~
 
-Container có **process isolation và môi trường user space riêng theo cấu hình**, nhưng các process vẫn sử dụng **kernel chung**. Một chương trình trong container gọi Linux syscall thông thường vào host kernel, chứ không qua một kernel khách riêng như trong VM.
+Containers have **process isolation and per-configuration user-space environments**, yet the processes still use a **shared kernel**. A program inside a container makes normal Linux syscalls into the host kernel, rather than going through a separate guest kernel as in a VM.
 
-### 5.1. Container có phải một “máy thu nhỏ” không?
+### 5.1. Is a Container a "Mini Machine"?
 
-Không. Container có thể có tên máy, PID bắt đầu từ 1 trong PID namespace và cây thư mục gốc riêng, tạo **cảm giác giống một hệ điều hành độc lập**. Nhưng đó là **góc nhìn được kernel cô lập**, không phải một kernel Linux mới hay firmware riêng cho từng container.
+No. A container can have a hostname, a PID starting at 1 in its PID namespace, and its own root directory tree, creating the **feel of an independent OS**. But that is a **kernel-isolated view**, not a new Linux kernel or separate firmware per container.
 
-Một container có thể chỉ chạy một tiến trình, hoặc nhiều tiến trình; chính sách “một service chính mỗi container” là **thói quen vận hành** hữu ích cho lifecycle/logging, không phải ràng buộc tuyệt đối của công nghệ.
+A container may run a single process or multiple processes; the "one main service per container" guideline is a useful **operational convention** for lifecycle/logging, not an absolute technological constraint.
 
-### 5.2. Image là gì?
+### 5.2. What Is an Image?
 
-**Container image** thường là một cấu trúc gồm metadata và các lớp filesystem (*layers*) để tạo môi trường user space cần chạy chương trình. Một image có thể chứa runtime, thư viện, file cấu hình và ứng dụng, nhưng **không chứa một kernel Linux độc lập cần boot cho mỗi container** theo mô hình thông dụng.
+A **container image** is typically a bundle of metadata and filesystem layers (*layers*) used to construct the user-space environment needed to run a program. An image can hold a runtime, libraries, config files, and the application, but in the standard model it **does not contain an independent Linux kernel booted per container**.
 
-Một image không phải một process đang chạy. Nhiều container có thể được tạo từ cùng image mà có **trạng thái ghi và vòng đời khác nhau**.
+An image is not a running process. Multiple containers can be created from the same image with **separate writable states and lifecycles**.
 
-### 5.3. Runtime có vai trò gì?
+### 5.3. What Role Does the Runtime Play?
 
-Công cụ như Docker hoặc Podman cung cấp trải nghiệm build/run/quản lý container. Các thành phần như containerd, OCI runtime hoặc cơ chế khác có thể tham gia cấu hình filesystem, namespace, cgroup, quyền và khởi chạy tiến trình.
+Tools like Docker or Podman provide workflows to build, run, and manage containers. Components such as containerd, OCI runtimes, or other mechanisms handle setting up filesystems, namespaces, cgroups, privileges, and launching processes.
 
-**Container không đồng nghĩa Docker.** Docker là hệ công cụ phổ biến; công nghệ Linux container dựa trên những cơ chế của kernel và hệ sinh thái runtime rộng hơn.
+**Containers are not synonymous with Docker.** Docker is a popular toolset; Linux container technology rests on kernel primitives and a broader runtime ecosystem.
 
-### 5.4. Container trong VM vẫn là container
+### 5.4. A Container Inside a VM Is Still a Container
 
-Trong nhiều nền tảng đám mây:
+On many cloud platforms:
 
 ~~~text
 Application process
@@ -303,38 +303,38 @@ Hypervisor
 Physical host
 ~~~
 
-Ở đây **container chia sẻ kernel của VM đang làm host của container**, trong khi VM có kernel khách riêng so với host vật lý bên dưới. Một workload có thể đồng thời là “tiến trình trong container” và “chạy trên VM”; hai mô tả không mâu thuẫn.
+Here the **container shares the kernel of the VM acting as its container host**, while the VM has its own guest kernel relative to the physical host underneath. A workload can simultaneously be "processes in a container" and "running on a VM"; the two descriptions do not conflict.
 
-### 5.5. Kết luận tạm về ranh giới
+### 5.5. Interim Summary on Boundaries
 
-- **Bare metal**: hệ điều hành quản lý trực tiếp phần cứng ở tầng đang xét.
-- **VM**: ranh giới cô lập chứa một **guest OS/kernel** chạy trên phần cứng ảo do hypervisor trình bày.
-- **Container Linux điển hình**: ranh giới cô lập **nhóm tiến trình/user space trên một kernel dùng chung**.
+- **Bare metal**: the OS directly manages hardware at the layer being examined.
+- **VM**: an isolation boundary containing a **guest OS/kernel** running on virtual hardware presented by a hypervisor.
+- **Typical Linux container**: an isolation boundary around **a group of processes / user space on a shared kernel**.
 
-Những ranh giới này có thể **lồng ghép**, và mọi kết luận về hiệu năng hoặc bảo mật cần xét lớp thực tế và chính sách cấu hình chứ không chỉ định dạng triển khai.
+These boundaries can **nest**, and any conclusion about performance or security must examine the real layers and configuration policies rather than just deployment buzzwords.
 
-## 6. Container isolation: namespace cô lập điều gì?
+## 6. Container Isolation: What Do Namespaces Isolate?
 
-Trong Linux, **namespace** cho một nhóm tiến trình nhìn thấy một phiên bản có giới hạn hoặc riêng biệt của một số tài nguyên hệ thống. Nó không tạo một kernel mới mà thay đổi **góc nhìn và phạm vi định danh** khi tiến trình tương tác với kernel chung.
+In Linux, a **namespace** lets a group of processes see a restricted or separate instance of certain system resources. It does not create a new kernel; rather, it changes **the view and identifier scope** when processes interact with the shared kernel.
 
-### 6.1. Các namespace quan trọng
+### 6.1. Key Namespaces
 
-| Namespace | Cô lập hoặc điều chỉnh góc nhìn nào? | Ví dụ khi quan sát từ container |
+| Namespace | What view does it isolate or scope? | Example observed from inside a container |
 |---|---|---|
-| **PID** | Không gian định danh tiến trình và quan hệ process nhìn thấy | Một tiến trình có thể thấy mình là PID 1 trong namespace |
-| **Mount** | Tập điểm gắn kết filesystem | Container có cây mount riêng theo cấu hình |
-| **Network** | Interface, IP, routing table, socket, firewall/network stack view | Container có giao diện `eth0` và `lo` riêng |
-| **UTS** | Hostname và domain name kiểu UTS | Thay hostname container không nhất thiết thay hostname host |
-| **IPC** | Một số không gian tài nguyên IPC như System V IPC/POSIX message queue | Giảm chia sẻ ngầm tài nguyên IPC |
-| **User** | Ánh xạ user/group ID và quyền theo namespace | UID 0 bên trong có thể ánh xạ tới UID không đặc quyền bên ngoài |
-| **Cgroup** | Góc nhìn của cây cgroup | Có thể không thấy toàn bộ cây nhóm tài nguyên của host |
-| **Time** | Một số đồng hồ liên quan namespace theo khả năng của kernel | Góc nhìn về một số đồng hồ có thể được dịch offset |
+| **PID** | Process ID space and visible process hierarchy | A process can see itself as PID 1 inside the namespace |
+| **Mount** | Set of filesystem mount points | Container has its own mount tree per configuration |
+| **Network** | Interfaces, IPs, routing tables, sockets, firewall/network stack view | Container has its own `eth0` and `lo` interfaces |
+| **UTS** | UTS hostname and domain name | Changing container hostname does not necessarily change host hostname |
+| **IPC** | Certain IPC resource spaces like System V IPC / POSIX message queues | Reduces accidental sharing of IPC objects |
+| **User** | User/group ID mappings and namespace-scoped privileges | Inner UID 0 can map to an unprivileged UID outside |
+| **Cgroup** | View of the cgroup hierarchy | May hide the rest of the host's cgroup tree |
+| **Time** | Certain namespace-aware clocks depending on kernel support | Views of certain clocks can be offset |
 
-Các cơ chế có điều kiện hỗ trợ và cấu hình cụ thể; không phải mọi container hoặc phiên bản kernel đều dùng **đầy đủ** mọi namespace. Cũng không có namespace “cho tất cả thứ trên máy” đủ để tự mình tạo hàng rào bảo mật.
+These mechanisms require support and explicit configuration; not every container or kernel version uses **all** namespaces. Nor is there a "namespace for everything on the machine" sufficient on its own as a security wall.
 
-### 6.2. PID 1 trong container không phải PID 1 của host
+### 6.2. PID 1 in a Container Is Not PID 1 on the Host
 
-Giả sử ứng dụng `server` được chạy làm tiến trình đầu tiên của một PID namespace container:
+Suppose an application `server` is started as the first process in a container's PID namespace:
 
 ~~~text
 Host PID namespace              Container PID namespace
@@ -344,69 +344,69 @@ PID 4782: server  ───────────>  PID 1: server
 PID 4800: helper  ───────────>  PID 7: helper
 ~~~
 
-Các PID ở sơ đồ chỉ để minh họa. **Cùng một tiến trình kernel quản lý** có thể mang các PID khác nhau ở những PID namespace. Container không nhờ vậy có một kernel riêng.
+The PIDs shown are purely illustrative. **The exact same kernel-managed process** can carry different PIDs across PID namespaces. That does not give the container its own kernel.
 
-PID 1 trong Linux còn có những trách nhiệm hành vi tín hiệu và thu gom tiến trình con liên quan đến cách vận hành. Nếu ứng dụng không xử lý signal hoặc không reaping zombie process đúng, shutdown/health check có thể không như mong đợi. Có thể dùng một init nhỏ hoặc supervisor khi workload cần, thay vì mặc định mọi image phải có một init đầy đủ như VM.
+PID 1 in Linux also carries operational responsibilities for signal handling and reaping child processes. If an app fails to handle signals or reap zombies properly, shutdowns or health checks may misbehave. A lightweight init or supervisor can be used when a workload needs it, rather than assuming every image must run a full VM-style init.
 
-### 6.3. Mount namespace và “thư mục gốc” nhìn thấy
+### 6.3. Mount Namespace and the Visible "Root Directory"
 
-Một container có thể thấy `/app`, `/usr`, `/etc` dưới cây filesystem được tạo từ image và các mount được cấp. Điều đó **không có nghĩa ổ đĩa vật lý bị sao chép toàn bộ**. Runtime và kernel dùng mount namespace, cơ chế filesystem nhiều lớp và mapping để cung cấp cây file riêng.
+A container may see `/app`, `/usr`, `/etc` beneath a filesystem tree constructed from its image and configured mounts. That **does not mean the physical disk was duplicated in full**. The runtime and kernel use mount namespaces, layered filesystems, and mappings to present an isolated file tree.
 
-Nếu cho container **bind mount** một thư mục host vào `/data`, những thay đổi ở `/data` có thể tác động tới thư mục host thật theo quyền và mode mount. Vì thế namespace filesystem không tự cho phép ghi bất kỳ file host nào; **những mount được cấp là phần quan trọng của ranh giới**.
+If you give a container a **bind mount** to a host directory at `/data`, changes in `/data` can affect the real host directory according to permissions and mount mode. Thus filesystem namespaces do not automatically block modifying host files; **granted mounts are a crucial part of the boundary**.
 
-### 6.4. Network namespace và `localhost`
+### 6.4. Network Namespace and `localhost`
 
-Mỗi network namespace có thể có interface loopback riêng. Với một container có network namespace riêng, `127.0.0.1` thường chỉ chính namespace của container đó, **không phải máy vật lý hoặc container khác**.
+Each network namespace can have its own loopback interface. For a container with its own network namespace, `127.0.0.1` typically refers to that container's own namespace, **not the physical host or another container**.
 
-Nếu container A gọi `http://127.0.0.1:5432`, nó tìm dịch vụ nghe trên loopback trong **network namespace của A**, trừ những cấu hình chia sẻ network namespace hoặc forwarding đặc biệt. Đây là nguồn lỗi cấu hình ứng dụng rất phổ biến.
+If container A calls `http://127.0.0.1:5432`, it looks for a service listening on loopback inside **A's network namespace**, unless special shared-network or forwarding configurations are used. This is a very common source of application misconfiguration.
 
-### 6.5. User namespace: root nhìn thấy khác root thực
+### 6.5. User Namespace: Apparent Root vs. Real Root
 
-Trong một user namespace, tiến trình có thể thấy UID 0 bên trong nhưng được ánh xạ sang UID không đặc quyền trên host. Đây là một biện pháp giảm phạm vi quyền trong các cấu hình phù hợp.
+Inside a user namespace, a process may appear as UID 0 internally while being mapped to an unprivileged UID on the host. This reduces privilege scope in suitable configurations.
 
-Tuy nhiên, **không phải container nào cũng bật user namespace**, và không thể suy rằng root trong mọi container là vô hại. Một container có khả năng đặc quyền cao, device mount rộng hoặc quyền truy cập Docker socket của host có thể tác động nghiêm trọng lên host dù chạy trong tên gọi “container”.
+However, **not every container enables user namespaces**, and you cannot assume root inside every container is harmless. A container with broad capabilities, wide device mounts, or access to the host's Docker socket can severely impact the host despite carrying the label "container."
 
-### 6.6. Namespace là góc nhìn, không phải quota
+### 6.6. Namespaces Are Visibility Views, Not Quotas
 
-Namespace giúp tách phạm vi tên và một số tài nguyên, nhưng không tự ngăn một process sử dụng quá nhiều CPU hoặc RAM. Muốn kiểm soát lượng tài nguyên, cần cơ chế như **cgroup**, scheduler và các giới hạn khác. Cần phân biệt **isolation về cách nhìn** và **resource accounting/limiting**.
+Namespaces separate naming scopes and certain resources, but do not on their own stop a process from consuming too much CPU or RAM. Controlling resource amounts requires mechanisms such as **cgroups**, schedulers, and other limits. **Visibility isolation** must be distinguished from **resource accounting/limiting**.
 
-## 7. Cgroup: giới hạn và hạch toán tài nguyên
+## 7. Cgroups: Resource Limiting and Accounting
 
-Linux **control groups (cgroups)** nhóm tiến trình để thống kê, điều phối hoặc hạn chế mức sử dụng tài nguyên theo controller và cấu hình.
+Linux **control groups (cgroups)** group processes to measure, arbitrate, or limit resource consumption per controller and configuration.
 
-### 7.1. Những nhóm tài nguyên thường gặp
+### 7.1. Common Resource Controllers
 
-- **CPU**: điều phối trọng số và quota thời gian CPU theo quy tắc scheduler.
-- **Memory**: giới hạn bộ nhớ được tính cho cgroup và chính sách khi áp lực bộ nhớ.
-- **PIDs**: hạn chế số tác vụ/tiến trình theo controller và cách đếm kernel.
-- **I/O**: điều phối hoặc hạn chế các dòng I/O với thiết bị hỗ trợ.
-- Các controller khác có thể khả dụng theo phiên bản kernel và chính sách của host.
+- **CPU**: allocates weights and CPU time quotas per scheduler rules.
+- **Memory**: caps memory charged to the cgroup and sets memory-pressure policies.
+- **PIDs**: restricts the number of tasks/processes per controller and kernel accounting.
+- **I/O**: arbitrates or throttles I/O streams on supported devices.
+- Other controllers may be available depending on kernel version and host policy.
 
-Một container có thể vừa được đặt vào namespace riêng vừa được liên kết tới một cgroup, nhưng đây là **hai trục khác nhau**: namespace không thay quota, cgroup không tự tạo filesystem/network namespace riêng.
+A container can be placed inside both its own namespaces and an associated cgroup, but these are **two separate axes**: namespaces do not enforce quotas, and cgroups do not create isolated filesystem/network namespaces.
 
-### 7.2. CPU limit không nhất thiết là số core vật lý riêng
+### 7.2. A CPU Limit Is Not Necessarily Dedicated Physical Cores
 
-Giả sử container được cấu hình một CPU quota tương đương trung bình 1 CPU trong một chu kỳ được chọn. Nó không nhất thiết có một physical core riêng hoặc luôn được chạy ngay khi cần; scheduler vẫn phải phân phối thời gian CPU với các workload khác.
+Suppose a container is configured with a CPU quota equivalent on average to 1 CPU over a chosen period. It does not necessarily own a dedicated physical core or run the instant it wants; the scheduler still shares CPU time with other workloads.
 
-Các yếu tố có thể ảnh hưởng thời gian phản hồi:
+Factors affecting response times include:
 
-- Mức tranh chấp vCPU/core thật.
-- CPU throttling khi vượt quota.
-- Trọng số CPU tương đối khi có cạnh tranh.
-- NUMA và cache contention.
-- Tác vụ I/O chờ dữ liệu, không chỉ chờ CPU.
+- Contention for physical cores/vCPUs.
+- CPU throttling when exceeding quota.
+- Relative CPU weights under contention.
+- NUMA topology and cache contention.
+- I/O-bound tasks waiting on data rather than CPU.
 
-Vì thế không nên nhìn số `--cpus=2` rồi kết luận ứng dụng được dành riêng hai lõi vật lý không chia sẻ.
+So you should not see `--cpus=2` and conclude the application owns two exclusive, unshared physical cores.
 
-### 7.3. Memory limit và OOM
+### 7.3. Memory Limits and OOM
 
-Một giới hạn RAM cho container thường làm thay đổi cách kernel quản lý và tính bộ nhớ trong cgroup. Khi vượt giới hạn, kernel có thể cố thu hồi một số bộ nhớ hoặc kích hoạt cơ chế **out-of-memory** theo cấu hình, có thể kết thúc một hay nhiều tiến trình.
+A RAM limit on a container changes how the kernel manages and accounts memory inside that cgroup. When exceeding the limit, the kernel may try to reclaim memory or trigger **out-of-memory** handling per configuration, potentially terminating one or more processes.
 
-Memory limit không tạo ra **một thanh RAM vật lý riêng biệt** cho container. Các tiến trình vẫn chia sẻ bộ nhớ vật lý host với kernel và workload khác, chịu tác động của cache, memory pressure và chính sách OS.
+A memory limit does not carve out **a separate physical RAM stick** for the container. Processes still share host physical memory with the kernel and other workloads, subject to page cache behavior, memory pressure, and OS policies.
 
-### 7.4. Ví dụ minh họa giới hạn tài nguyên
+### 7.4. Illustrative Resource-Limit Example
 
-Một lệnh Docker ví dụ:
+An example Docker command:
 
 ~~~bash
 docker run --rm \
@@ -417,61 +417,61 @@ docker run --rm \
   example-web:1.0
 ~~~
 
-Ý nghĩa **theo một môi trường Docker hỗ trợ các option này**:
+Meaning **in a Docker environment supporting these options**:
 
-- `--cpus="1.5"` đặt quota CPU theo semantics của runtime.
-- `--memory="512m"` cấu hình giới hạn memory container.
-- `--pids-limit=128` giới hạn số tác vụ theo controller.
-- `--rm` xóa metadata/container sau khi kết thúc theo chính sách của công cụ.
+- `--cpus="1.5"` sets the CPU quota per runtime semantics.
+- `--memory="512m"` configures the container's memory limit.
+- `--pids-limit=128` limits the task count via the controller.
+- `--rm` removes container metadata/state after exit per tool policy.
 
-Đây là **lệnh minh họa, không cần chạy để hiểu bài**. Image `example-web:1.0` chỉ là tên giả định, không được xem là image có sẵn. Giá trị hiệu lực còn tùy OS, quyền, cgroup version, driver và các tính năng runtime.
+This is an **illustrative command and does not need to be executed to understand the lesson**. The image `example-web:1.0` is purely a hypothetical name, not a pre-built image. Effective limits also depend on OS, privileges, cgroup version, drivers, and runtime features.
 
-### 7.5. Reservation, limit và thực tế cấp phát
+### 7.5. Reservations, Limits, and Actual Allocation
 
-Một bộ điều phối có thể phân biệt:
+An orchestrator may distinguish:
 
-- **Request/reservation**: thông tin dùng để xếp workload và phân bổ kỳ vọng.
-- **Limit/quota**: mức sử dụng bị giới hạn theo controller.
-- **Actual usage**: tài nguyên thực đang dùng.
-- **Node capacity**: dung lượng host/VM có thể cung cấp.
+- **Request/reservation**: metadata used to place workloads and reserve expected capacity.
+- **Limit/quota**: maximum usage enforced by controllers.
+- **Actual usage**: resources actively consumed.
+- **Node capacity**: total capacity the host/VM can supply.
 
-Trong Kubernetes, CPU/memory **requests** hỗ trợ scheduler quyết định đặt Pod; **limits** kiểm soát tiêu thụ theo cơ chế được hỗ trợ. Request không tự tạo một CPU vật lý “thuộc riêng” Pod, còn limit không thay việc phân tích OOM và throttling.
+In Kubernetes, CPU/memory **requests** guide scheduler placement of a Pod; **limits** constrain consumption via supported mechanisms. Requests do not manufacture an exclusive physical CPU for a Pod, and limits do not replace analyzing OOMs and throttling.
 
-### 7.6. Cgroup không tự giải quyết lỗi nghiệp vụ
+### 7.6. Cgroups Do Not Automatically Fix Business-Logic Bugs
 
-Một chương trình bị giới hạn RAM vẫn có thể rò rỉ logic, đọc sai dữ liệu, gây deadlock hoặc xử lý giao dịch sai. Hạn mức giúp giảm tác động tài nguyên lên host/workload khác nhưng **không kiểm chứng thuật toán**.
+A RAM-limited program can still leak logic, read bad data, deadlock, or corrupt transactions. Quotas reduce resource blast radius onto the host/other workloads, but **do not verify algorithms**.
 
-## 8. Filesystem và lưu trữ: ranh giới dữ liệu dễ gây nhầm nhất
+## 8. Filesystems and Storage: The Most Misunderstood Data Boundary
 
-Có ba thứ cần phân biệt: **image chỉ-đọc/nguồn tạo môi trường**, **lớp ghi trong thời gian chạy**, và **dữ liệu bền vững được gắn từ bên ngoài**.
+Three things must be distinguished: **read-only images/environment templates**, **runtime writable layers**, and **externally attached persistent storage**.
 
-### 8.1. Bản chất của container image layers
+### 8.1. Nature of Container Image Layers
 
-Một image OCI điển hình có các lớp filesystem và metadata. Khi tạo container, runtime có thể tổ chức một view filesystem dựa trên các lớp có sẵn và một lớp ghi riêng của container, thường qua cơ chế overlay/copy-on-write phù hợp nền tảng.
+A typical OCI image consists of filesystem layers and metadata. When creating a container, the runtime constructs a unified filesystem view from existing image layers plus a private writable layer for that container, usually via an overlay/copy-on-write mechanism supported by the platform.
 
 ~~~text
        Image layer N      ┐
-       Image layer N-1    │ thường dùng chung / chỉ đọc
+       Image layer N-1    │ typically shared / read-only
        Base image layer   ┘
                 │
                 v
      Container writable layer
                 │
                 v
-   Filesystem view cho process container
+   Filesystem view for container processes
 ~~~
 
-Việc “dùng chung layer” là cách tối ưu lưu trữ và phân phối, không có nghĩa mọi container có cùng lớp ghi. Thay đổi trong writable layer của container A không tự thay đổi image ban đầu hoặc writable layer của container B.
+"Sharing layers" is a storage and distribution optimization, not shared mutable state. Writes inside container A's writable layer do not modify the base image or container B's writable layer.
 
-### 8.2. Xóa container và dữ liệu tạm
+### 8.2. Deleting Containers and Ephemeral Data
 
-Nếu ứng dụng ghi dữ liệu quan trọng vào `/app/uploads` trong writable layer của container, việc **xóa và tạo lại container** thường làm mất những thay đổi đó khỏi phiên container mới. Container restart trên cùng instance và container recreation là hai tình huống khác; không nên gộp lại trong một câu “restart là mất mọi dữ liệu”.
+If an application writes important data to `/app/uploads` inside the container's writable layer, **deleting and recreating the container** typically loses those changes in the new container instance. Restarting the same container instance and recreating a container are two different operations; you should not collapse them into "restarting loses all data."
 
-Muốn giữ dữ liệu qua việc tạo/xóa container, thường dùng **volume** hoặc **bind mount** có vòng đời độc lập với writable layer, hay lưu trữ bên ngoài như object storage/DB.
+To keep data across container deletion/recreation, use a **volume** or **bind mount** whose lifecycle is independent of the writable layer, or external storage such as object storage or a database.
 
-### 8.3. Volume và bind mount
+### 8.3. Volumes and Bind Mounts
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 docker run --rm \
@@ -480,73 +480,73 @@ docker run --rm \
   exampledb:1.0
 ~~~
 
-Một **named volume** có thể được giữ lại sau khi container kết thúc theo lifecycle riêng của volume. Image `exampledb:1.0` chỉ là minh họa, không phải lời khuyên cài một hệ quản trị DB cụ thể. Một **bind mount** gắn đường dẫn host vào container, đem theo quyền và rủi ro truy cập host tương ứng.
+A **named volume** can persist after the container exits under its own volume lifecycle. The image `exampledb:1.0` is purely illustrative, not a recommendation for a specific DBMS. A **bind mount** maps a host path into the container, carrying along corresponding host access permissions and risks.
 
-Volume không tự bảo đảm backup, replication hoặc độ bền khi thiết bị vật lý hỏng. Nó chỉ làm rõ **vòng đời storage độc lập với container** trong phạm vi nền tảng.
+Volumes do not automatically provide backups, replication, or durability if physical hardware fails. They only establish a **storage lifecycle independent of the container** within platform scope.
 
-### 8.4. VM disk khác writable layer của container
+### 8.4. VM Disks Differ from Container Writable Layers
 
-VM thông thường có virtual disk, thường chứa **filesystem và cài đặt hệ điều hành khách**. Có thể boot VM nhiều lần và giữ thay đổi trên disk ấy, nếu không dùng chế độ disk tạm/ephemeral hoặc chính sách reset khác.
+A typical VM has a virtual disk holding **a guest filesystem and OS installation**. You can reboot a VM repeatedly and keep changes on that disk, unless an ephemeral disk mode or reset policy is used.
 
-Snapshot disk VM, snapshot memory và snapshot volume bên ngoài là những thứ khác nhau. Một snapshot disk đang được ứng dụng ghi mạnh có thể không đại diện cho một trạng thái **ứng dụng nhất quán**, trừ khi có cơ chế freeze/quiesce/transaction backup phù hợp.
+VM disk snapshots, memory snapshots, and external volume snapshots are distinct things. A disk snapshot taken while an application is actively writing may not capture an **application-consistent** state unless freeze/quiesce/transactional backup mechanisms are used.
 
-### 8.5. Tính bền vững không gắn trực tiếp với VM hay container
+### 8.5. Durability Is Not Inherently Tied to "VM" vs. "Container"
 
-Cả VM và container đều có thể:
+Both VMs and containers can:
 
-- Ghi vào ổ đĩa tạm có thể bị xóa;
-- Ghi vào volume bền vững độc lập;
-- Lưu dữ liệu ở DB/object storage bên ngoài;
-- Bị mất dữ liệu nếu không có backup/replication hoặc hạ tầng lỗi.
+- Write to ephemeral storage that can be wiped;
+- Write to independent persistent volumes;
+- Store data in external DBs/object storage;
+- Lose data without backups/replication or if infrastructure fails.
 
-Do đó “VM lưu dữ liệu, container không lưu dữ liệu” là một **khẩu quyết sai**. Cần hỏi **dữ liệu được gắn ở đâu và vòng đời được định nghĩa thế nào**.
+Therefore, "VMs persist data, containers do not" is a **false slogan**. You must ask **where the data is mounted and how its lifecycle is defined**.
 
-### 8.6. File permissions và quyền mount
+### 8.6. File Permissions and Mount Rights
 
-Việc một file xuất hiện trong container không chứng minh container được quyền đọc/ghi nó. Còn có:
+Just because a file appears inside a container does not prove the container has permission to read/write it. Also involved are:
 
-- UID/GID và user-namespace mapping.
-- Quyền filesystem và ACL.
-- Mount mode chỉ đọc hay đọc–ghi.
-- SELinux/AppArmor hoặc cơ chế kiểm soát truy cập khác.
-- Trường hợp file được chia sẻ bởi nhiều workload đồng thời.
+- UID/GID and user-namespace mapping.
+- Filesystem permissions and ACLs.
+- Read-only vs. read-write mount modes.
+- SELinux/AppArmor or other access control frameworks.
+- Concurrent access when files are shared across workloads.
 
-Ngược lại, nếu một container có một bind mount đọc–ghi tới thư mục nhạy cảm, nó có thể sửa dữ liệu thật trên host theo những quyền có hiệu lực. **Ranh giới filesystem cần được thiết kế, không thể suy từ lớp vỏ container.**
+Conversely, if a container is given a read-write bind mount to a sensitive directory, it can modify real host data within its effective permissions. **Filesystem boundaries must be designed intentionally, not assumed from container packaging.**
 
-## 9. Ranh giới mạng: host, guest, container và `localhost`
+## 9. Network Boundaries: Host, Guest, Container, and `localhost`
 
-Mạng là nơi nhận định sai “chạy trên cùng máy” gây nhiều lỗi nhất.
+Networking is where assuming "running on the same machine" causes the most bugs.
 
-### 9.1. Network của bare-metal process
+### 9.1. Networking of Bare-Metal Processes
 
-Hai tiến trình trên cùng network namespace host thường cùng dùng một tập interface và bảng định tuyến. Một dịch vụ nghe `127.0.0.1:8080` có thể được tiến trình khác cùng namespace gọi qua địa chỉ đó, tùy firewall và kiểm soát quyền.
+Two processes in the same host network namespace typically share one set of interfaces and routing tables. A service listening on `127.0.0.1:8080` can be called at that address by another process in the same namespace, subject to firewall and access controls.
 
-Nhưng **một cổng TCP cụ thể** không thể tùy ý được nhiều socket cùng chiếm theo cách giống nhau; cần xét địa chỉ bind, protocol, option socket và kiến trúc load balancing.
+However, **a specific TCP port** cannot arbitrarily be bound by multiple sockets in the same way; bind addresses, protocols, socket options, and load-balancing architectures must be considered.
 
-### 9.2. Network của VM
+### 9.2. Networking of VMs
 
-VM có NIC ảo và network stack của guest. VM có thể nhận địa chỉ IP riêng trên một mạng ảo, bridge hoặc VLAN. Hypervisor/host và hạ tầng mạng có thể dùng NAT, routing, firewall và switch ảo để kết nối VM ra bên ngoài.
+A VM has a virtual NIC and a guest network stack. The VM can receive its own IP address on a virtual network, bridge, or VLAN. The hypervisor/host and network infrastructure may use NAT, routing, firewalls, and virtual switches to connect the VM externally.
 
-`127.0.0.1` bên trong VM là loopback của **guest**, không tự trỏ đến host hay VM khác. Muốn ứng dụng từ host truy cập dịch vụ guest, cần một đường mạng: địa chỉ guest được định tuyến, port forwarding hoặc cấu hình riêng.
+`127.0.0.1` inside a VM is the **guest's** loopback, not automatically pointing to the host or another VM. For a host app to reach a guest service, a network path is required: a routable guest address, port forwarding, or dedicated configuration.
 
-### 9.3. Network của container
+### 9.3. Networking of Containers
 
-Một container Linux có network namespace riêng thường có loopback và interface ảo, có thể nối vào bridge của host qua một cặp virtual Ethernet (*veth*). Các gói tin đi qua network namespace, bridge/routing/NAT theo cấu hình.
+A Linux container with its own network namespace typically has a loopback and a virtual interface, often linked to a host bridge via a virtual Ethernet (*veth*) pair. Packets traverse network namespaces, bridges/routing/NAT according to configuration.
 
 ~~~text
-Container A           Host (có thể là một VM)         Bên ngoài
+Container A           Host (may be a VM)              Outside
 ┌───────────┐
 │ app:8080  │
-│ eth0      ├─ veth ─> bridge/routing/NAT ── NIC ──> mạng
+│ eth0      ├─ veth ─> bridge/routing/NAT ── NIC ──> network
 │ lo        │
 └───────────┘
 ~~~
 
-Không phải mọi container đều dùng bridge: có cấu hình dùng host network, none network, plugin overlay, macvlan hoặc các chế độ khác. Vì vậy phải kiểm tra runtime/network mode cụ thể.
+Not every container uses bridge networking: configurations may use host network, none network, overlay plugins, macvlan, or other modes. Always check the specific runtime/network mode.
 
-### 9.4. Publish port không phải chuyển ứng dụng sang host
+### 9.4. Publishing a Port Does Not Move the App Onto the Host
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~bash
 docker run --rm \
@@ -555,105 +555,105 @@ docker run --rm \
   sample-web:1.0
 ~~~
 
-Với chế độ mạng Docker hỗ trợ kiểu publish này, cổng 8080 trên loopback của host được chuyển tới cổng 80 của container. Container vẫn có tiến trình và network namespace của nó. Nếu ứng dụng bên trong container chỉ bind `127.0.0.1:80` của container trong một cấu hình bridge, việc truy cập qua forwarded port có thể không hoạt động như mong đợi; dịch vụ thường cần bind trên interface phù hợp (ví dụ `0.0.0.0` bên trong container) và có chính sách firewall đúng.
+With Docker's port-publishing model, port 8080 on the host's loopback is forwarded to port 80 of the container. The container still keeps its own process and network namespace. If the application inside the container only binds `127.0.0.1:80` inside the container under bridge networking, traffic arriving over the forwarded port may not work as expected; services typically need to bind an appropriate interface (such as `0.0.0.0` inside the container) alongside proper firewall policies.
 
-**Cẩn trọng bảo mật:** Publish trên `0.0.0.0:8080` của host có thể làm dịch vụ truy cập được từ mạng ngoài tùy cấu hình firewall, NAT và nền tảng. Không coi `-p` là “chỉ mở cho localhost” nếu không chỉ định và xác minh bind address.
+**Security caution:** Publishing on `0.0.0.0:8080` on the host can expose the service to external networks depending on firewall, NAT, and platform settings. Never treat `-p` as "localhost-only" without explicitly specifying and verifying the bind address.
 
-### 9.5. Container A muốn gọi container B
+### 9.5. Container A Calling Container B
 
-Giả sử service web và database chạy trong hai container có mạng riêng. Trong web container, `localhost` là chính web container; nó **không phải database container**. Trong một mạng container cung cấp service discovery, web có thể gọi DB bằng tên dịch vụ/địa chỉ của DB được cấp.
+Suppose a web service and a database run in two containers on separate network namespaces. Inside the web container, `localhost` is the web container itself; it is **not the database container**. Within a container network providing service discovery, the web container can reach the DB via its assigned service name/network address.
 
 ~~~text
 Web container ──> service name / network address ──> DB container
       |
-      └──> localhost ──> chỉ web container theo mặc định
+      └──> localhost ──> only the web container by default
 ~~~
 
-Nếu hai container cùng dùng **một network namespace** (ví dụ trong một số cấu trúc Pod), `localhost` có thể là giao diện loopback chung. Đây là ngoại lệ có chủ đích cần nhớ; không suy rằng mọi container đều có namespace riêng.
+If two containers share **one network namespace** (for instance within certain Pod structures), `localhost` can refer to the shared loopback interface. This is an intentional exception to remember; never assume every container has an isolated network namespace.
 
-### 9.6. DNS, firewall và network policy
+### 9.6. DNS, Firewalls, and Network Policies
 
-Một container được tách network namespace **không tự có chính sách chặn mọi luồng mạng khác**. Khả năng liên hệ còn phụ thuộc bridge, route, NAT, ACL/firewall, network policy và cấu hình DNS.
+Giving a container a separate network namespace **does not automatically block all other network traffic**. Reachability still depends on bridges, routes, NAT, ACLs/firewalls, network policies, and DNS configuration.
 
-Trong một hệ có nhiều tenant, cần thiết kế:
+In a multi-tenant system, you must design:
 
-- Workload nào được phép kết nối đến DB nào.
-- Port nào được công bố ra ngoài.
-- Dịch vụ định danh lẫn nhau bằng gì.
-- Traffic có cần mã hóa/mTLS hay không.
-- Cách giám sát lưu lượng và phát hiện truy cập không được phép.
+- Which workloads are permitted to connect to which DBs.
+- Which ports are exposed externally.
+- How services identify one another.
+- Whether traffic requires encryption/mTLS.
+- How traffic is monitored and unauthorized access detected.
 
-Isolation ở mức namespace và **ủy quyền truyền thông** là hai bài toán khác nhau.
+Namespace-level isolation and **communication authorization** are two distinct problems.
 
-## 10. Bảo mật: ranh giới tin cậy mạnh ở đâu?
+## 10. Security: Where Are the Strong Trust Boundaries?
 
-### 10.1. VM tách guest kernel, container chia sẻ kernel
+### 10.1. VMs Isolate Guest Kernels; Containers Share a Kernel
 
-Một VM thông thường có guest kernel; lỗi trong tiến trình của VM không tự chạy trong kernel host. Nhưng nếu có lỗ hổng hypervisor, device emulation, cấu hình passthrough hay kênh quản lý, vẫn tồn tại đường ảnh hưởng sang host và VM khác.
+A typical VM has a guest kernel; a bug inside a VM process does not automatically execute inside the host kernel. Still, if vulnerabilities exist in the hypervisor, device emulation, passthrough configurations, or management channels, paths to impact the host or other VMs remain.
 
-Một container Linux thông thường dùng trực tiếp kernel host thông qua system calls. Vì vậy bề mặt tấn công tới **kernel chia sẻ** là một mối quan tâm quan trọng: một lỗi kernel có thể vượt ranh giới của container nếu khai thác được.
+A typical Linux container invokes the host kernel directly through system calls. Therefore, the attack surface exposed to the **shared kernel** is a key concern: an exploitable kernel bug can escape container boundaries.
 
-**Không có mô hình nào là bảo mật tuyệt đối.** Mức rủi ro phụ thuộc cấu hình, vá lỗi, độ rộng quyền, workload, threat model và các biện pháp bảo vệ bổ sung.
+**No model offers absolute security.** Actual risk depends on configuration, patching, privilege breadth, workload nature, threat model, and layered defenses.
 
-### 10.2. Các lớp phòng vệ của container
+### 10.2. Container Defense Layers
 
-Một cấu hình container có thể dùng nhiều cơ chế:
+A container setup may combine several mechanisms:
 
-| Cơ chế | Vai trò chính | Điều không được kết luận |
+| Mechanism | Primary role | What must not be assumed |
 |---|---|---|
-| Namespace | Giới hạn góc nhìn PID/mount/network/user… | Không tự giới hạn CPU/RAM và mọi quyền kernel |
-| Cgroup | Hạch toán/giới hạn tài nguyên | Không phải firewall hoặc ranh giới identity |
-| Linux capabilities | Phân nhỏ một số đặc quyền root | Không thay toàn bộ cơ chế kiểm soát truy cập |
-| Seccomp | Lọc một tập system call/đường gọi | Không tự chặn mọi hành vi độc hại qua syscall còn được phép |
-| LSM như AppArmor/SELinux | Bổ sung chính sách truy cập tài nguyên | Cần profile/policy đúng và chế độ enforce phù hợp |
-| Read-only filesystem | Giảm khả năng ghi vào vùng được cấu hình | Không chặn ghi vào writable mount vẫn được cấp |
-| Rootless/user namespace | Hạn chế tác động quyền host trong mô hình tương ứng | Không tự loại bỏ mọi đường leo thang |
-| Network policy/firewall | Giới hạn luồng kết nối | Không chứng minh image hoặc ứng dụng không có lỗ hổng |
+| Namespaces | Scope visibility of PID/mount/network/user... | Do not automatically cap CPU/RAM or all kernel privileges |
+| Cgroups | Account/limit resources | Not a firewall or identity boundary |
+| Linux capabilities | Subdivide root privileges | Does not replace overall access control |
+| Seccomp | Filter a subset of syscalls/call paths | Does not block all malicious behavior over permitted syscalls |
+| LSMs like AppArmor/SELinux | Enforce additional resource-access policies | Requires accurate profiles/policies in enforcing mode |
+| Read-only filesystem | Reduce writes to configured paths | Does not block writes to granted writable mounts |
+| Rootless / user namespaces | Limit host privilege impact in matching setups | Does not eliminate every escalation path |
+| Network policies / firewalls | Restrict traffic flows | Does not prove an image or app is vulnerability-free |
 
-Các biện pháp này có thể phối hợp theo **defense in depth**. Một chỉ số “container chạy thành công” không chứng minh tất cả chính sách đã được áp dụng.
+These measures work together as **defense in depth**. Seeing "container started successfully" does not prove all policies are enforced.
 
-### 10.3. Privileged container và host mounts
+### 10.3. Privileged Containers and Host Mounts
 
-Một container được chạy với quyền kiểu `--privileged` hoặc được gắn nhiều thiết bị và đường dẫn host nhạy cảm có thể nhận khả năng tác động tới host mạnh hơn nhiều so với container hạn chế thông thường.
+A container launched with flags like `--privileged` or given sensitive devices and host paths may gain far stronger control over the host than a normal restricted container.
 
-Đặc biệt, cấp quyền truy cập tới **socket điều khiển container runtime của host** cho một workload có thể cho phép workload yêu cầu runtime thực hiện những hành động rất mạnh trên host tùy quyền API. Vì vậy không nên gọi container có các quyền ấy là “sandbox không đáng tin có thể chạy tùy ý”.
+In particular, giving a workload access to the **host's container runtime control socket** can allow it to instruct the runtime to perform powerful actions on the host per API privileges. Thus a container with such access should never be called a "safe sandbox for arbitrary untrusted code."
 
-### 10.4. Root trong container không đồng nghĩa vô hại
+### 10.4. Root Inside a Container Does Not Mean Harmless
 
-UID 0 trong container là thông tin theo user namespace và khả năng ánh xạ quyền. Nếu không có user namespace hoặc nếu cấu hình capabilities/mount không hạn chế đúng, root trong container có thể có phạm vi nguy hiểm khi truy cập kernel và tài nguyên được cấp.
+UID 0 inside a container reflects user-namespace and privilege-mapping settings. Without user namespaces or strict capability/mount limits, root inside a container can hold dangerous reach over the kernel and mounted resources.
 
-Một cách phòng vệ phổ biến là chạy ứng dụng không cần đặc quyền với **UID không phải root**, giảm capabilities và chỉ cấp mount/network cần thiết, nhưng vẫn cần xét loại workload và threat model.
+A common defense is running unprivileged apps under a **non-root UID**, dropping capabilities, and granting only necessary mounts/networks—while still evaluating the workload and threat model.
 
-### 10.5. VM cũng cần hardening
+### 10.5. VMs Also Need Hardening
 
-VM có guest kernel riêng nên cung cấp một ranh giới bổ sung trong nhiều mô hình, nhưng người vận hành vẫn phải:
+Because VMs run their own guest kernels, they provide an extra boundary in many models, yet operators must still:
 
-- Cập nhật guest OS và phần mềm.
-- Cấu hình firewall và secret.
-- Hạn chế quyền quản lý hypervisor/cloud account.
-- Giảm quyền truy cập host/guest integration.
-- Bảo vệ image và đường cấp phát disk.
-- Giám sát lỗ hổng, patching và các kênh kết nối.
+- Patch the guest OS and installed software.
+- Configure firewalls and secrets properly.
+- Restrict hypervisor/cloud control-plane permissions.
+- Minimize host/guest integration privileges.
+- Protect VM images and disk provisioning paths.
+- Monitor vulnerabilities, patching, and network channels.
 
-**Tách kernel là một đặc tính kiến trúc, không phải giấy chứng nhận đã an toàn.**
+**Kernel separation is an architectural property, not an automatic safety certificate.**
 
-### 10.6. Chuỗi cung ứng phần mềm
+### 10.6. Software Supply Chain
 
-Một container image có thể chứa thư viện dễ tổn thương hoặc mã độc. Một VM image cũng có thể bị cấu hình yếu, cài phần mềm cũ hoặc chứa secret. Việc kiểm soát **nguồn image, phiên bản, chữ ký/xác minh, quét lỗ hổng, cập nhật và quản lý secret** là cần thiết ở cả hai mô hình.
+A container image can contain vulnerable libraries or malware. A VM image can likewise be weakly configured, run outdated software, or embed secrets. Verifying **image provenance, versions, signatures/attestations, vulnerability scanning, updates, and secret management** is essential in both models.
 
-Tránh lưu secret thật vào image layers vì có thể tồn tại trong các lớp lịch sử và bản sao registry. Secret nên được cấp qua cơ chế phù hợp với vòng đời ứng dụng và chính sách quyền.
+Avoid baking real secrets into image layers, because they can linger in layer history and registry copies. Secrets should be injected via mechanisms aligned with application lifecycle and access policies.
 
-### 10.7. Ranh giới cô lập có tính chất tương đối
+### 10.7. Isolation Boundaries Are Relative
 
-Nếu hai workload của cùng đội và cùng mức tin cậy chạy trên một host, container có thể đáp ứng nhu cầu vận hành. Nếu chạy mã tùy ý từ tenant không tin cậy, việc thêm VM/microVM hoặc sandbox hệ thống chuyên biệt thường đáng cân nhắc tùy threat model.
+If two workloads from the same team with the same trust level share a host, containers may meet operational needs. If executing arbitrary code from untrusted tenants, adding VMs/microVMs or dedicated system sandboxes is worth considering depending on the threat model.
 
-**“Cùng máy chủ” không đủ để kết luận các workload có thể tin nhau; “đã container hóa” cũng không đủ để tuyên bố cô lập an toàn cho mã đối kháng.**
+**"Same server" does not imply workloads can trust each other; "containerized" does not guarantee safe isolation for adversarial code.**
 
-## 11. Truy vết chương trình: system call đi tới đâu?
+## 11. Tracing a Program: Where Do System Calls Go?
 
-Hãy tưởng tượng cùng một chương trình Linux gọi `open()` để đọc tệp và `send()` để trả dữ liệu qua socket. Khác biệt chính là **kernel nào xử lý syscall** và **filesystem/network view** nào được cấp.
+Imagine the same Linux program calling `open()` to read a file and `send()` to reply over a socket. The main differences are **which kernel handles the syscall** and **which filesystem/network view** is presented.
 
-### 11.1. Trên bare metal
+### 11.1. On Bare Metal
 
 ~~~text
 Application/process
@@ -665,12 +665,12 @@ Host Linux kernel
 Host filesystem / physical storage
 ~~~
 
-Đường dẫn được diễn giải theo root directory, mount namespace và quyền của process. Một process trên bare-metal Linux vẫn có thể chịu sandbox, namespace hoặc cgroup; chạy trực tiếp trên host **không có nghĩa được quyền xem mọi tệp**.
+The path is resolved using the process's root directory, mount namespace, and permissions. A process on bare-metal Linux can still be subject to sandboxes, namespaces, or cgroups; running directly on a host **does not mean permission to read every file**.
 
-### 11.2. Bên trong VM
+### 11.2. Inside a VM
 
 ~~~text
-Application trong guest Linux
+Application in guest Linux
     │ open("/data/report.txt")
     v
 GUEST Linux kernel
@@ -682,43 +682,43 @@ Virtual disk / virtio / emulation
 Hypervisor / host storage stack
     │
     v
-Physical disk hoặc remote storage
+Physical disk or remote storage
 ~~~
 
-Ứng dụng dùng **guest kernel** cho Linux syscall. Khi guest cần I/O thiết bị ảo, cơ chế virtualization/paravirtualization nối tới host. Điều này **không có nghĩa mỗi syscall Linux đều bắt CPU thoát vào hypervisor**: nhiều bước được guest kernel thực hiện bình thường.
+The application uses the **guest kernel** for Linux syscalls. When the guest needs virtual device I/O, virtualization/paravirtualization connects to the host. This **does not mean every Linux syscall traps the CPU out to the hypervisor**: many steps are handled normally inside the guest kernel.
 
-### 11.3. Trong Linux container trên host Linux
+### 11.3. Inside a Linux Container on a Linux Host
 
 ~~~text
-Application trong container
+Application in container
     │ open("/data/report.txt")
     v
-HOST Linux kernel (kernel dùng chung)
-    │ kiểm tra namespace / permission / LSM
+HOST Linux kernel (shared kernel)
+    │ check namespaces / permissions / LSM
     v
-Filesystem được mount cho container
+Filesystem mounted for container
     │ overlay / bind / volume
     v
 Host storage
 ~~~
 
-Không có guest kernel độc lập của container trong đường gọi này. Kernel dùng mount namespace và quyền hiện hành để quyết định `/data` đại diện cho tài nguyên nào.
+There is no independent container guest kernel in this call path. The kernel uses mount namespaces and current privileges to decide which resource `/data` refers to.
 
-### 11.4. Container nằm trong VM
+### 11.4. A Container Inside a VM
 
 ~~~text
-Application trong container
+Application in container
     │ system call
     v
-Guest kernel của VM (= container host kernel)
+VM's guest kernel (= container host kernel)
     │ virtual I/O
     v
 Hypervisor + physical host
 ~~~
 
-Từ “host” phải được gắn với tầng: đối với Docker chạy trong VM Linux, **host kernel của container chính là kernel Linux guest**, không phải kernel Windows/macOS hoặc hypervisor bên dưới.
+The word "host" must be anchored to the layer: for Docker running inside a Linux VM, **the container's host kernel is the guest Linux kernel**, not the underlying Windows/macOS kernel or hypervisor.
 
-### 11.5. Một HTTP request đi qua những lớp nào?
+### 11.5. Which Layers Does an HTTP Request Traverse?
 
 ~~~text
 External client
@@ -733,56 +733,56 @@ Host firewall, routing, port publishing
 veth / bridge / container network namespace
     │
     v
-Container process nghe cổng HTTP
+Container process listening on HTTP port
     │
     v
 Application logic → response
 ~~~
 
-Nếu host ở đây còn là VM, có thêm **virtual NIC và hạ tầng mạng VM**. Nếu dùng host networking, proxy hoặc overlay network, một số bước khác. Muốn phân tích độ trễ hoặc firewall cần **sơ đồ đúng với deployment thật**, không suy chỉ từ nhãn “Docker”.
+If the host here is itself a VM, there are also a **virtual NIC and VM network stack**. If using host networking, proxies, or overlay networks, some steps differ. Analyzing latency or firewall rules requires a **diagram matching the real deployment**, not guessing from the word "Docker."
 
-## 12. Kernel, kiến trúc CPU và tính tương thích
+## 12. Kernels, CPU Architectures, and Compatibility
 
-**Portability** giúp đóng gói một phần môi trường, nhưng phải phân biệt **đóng gói dependency** và **một binary chạy được trên mọi OS/CPU**.
+**Portability** helps package part of an environment, yet we must separate **bundling dependencies** from **one binary running natively on every OS/CPU**.
 
-### 12.1. Container mang user space, không mang kernel riêng
+### 12.1. Containers Carry User Space, Not Their Own Kernel
 
-Image Linux có thể chứa binary ELF, thư viện C, Python, runtime Java hoặc cấu hình. Các process vẫn cần syscall Linux từ **kernel đang host container**.
+A Linux image can pack ELF binaries, C libraries, Python, a Java runtime, or configs. Processes still need Linux syscalls from the **kernel hosting the container**.
 
-Hệ quả:
+Consequences:
 
-- Linux container thông thường cần **Linux kernel tương thích** hoặc một cơ chế cung cấp giao diện Linux đủ phù hợp.
-- Image Linux không tự chạy native trên Windows kernel khi các syscall không tương thích.
-- Các syscall/tính năng kernel mới có thể không tồn tại trên kernel Linux rất cũ hoặc bị giới hạn.
-- Device, filesystem, security profile và CPU architecture vẫn tạo ràng buộc.
+- Typical Linux containers require a **compatible Linux kernel** or a mechanism supplying an adequate Linux interface.
+- A Linux image does not run natively directly on the Windows kernel when syscalls are incompatible.
+- Newer kernel syscalls/features may not exist on very old Linux kernels or may be restricted.
+- Devices, filesystems, security profiles, and CPU architectures still impose constraints.
 
-**Đóng gói user space không đồng nghĩa đóng gói kernel**.
+**Packaging user space does not equal packaging a kernel.**
 
-### 12.2. VM cho phép chọn guest OS/kernel
+### 12.2. VMs Allow Choosing a Guest OS/Kernel
 
-VM hệ thống có thể chạy guest OS khác host khi hypervisor, kiến trúc CPU, thiết bị và điều kiện cấp quyền hỗ trợ. Ví dụ một số nền tảng chạy được các VM Linux/Windows với kernel riêng.
+System VMs can run a guest OS different from the host when the hypervisor, CPU architecture, devices, and licensing/privileges support it. For example, some platforms can run Linux or Windows VMs with their own kernels.
 
-Nhưng VM **không tự động là bộ giả lập mọi ISA**. Trên host ARM64, chạy guest ARM64 có thể dùng virtualization phần cứng; chạy binary/guest x86-64 có thể cần **CPU emulation hoặc translation**, thêm chi phí và giới hạn tương thích. Phải phân biệt **hardware virtualization** với **full emulation**.
+However, a VM is **not automatically an emulator for every ISA**. On an ARM64 host, running an ARM64 guest can use hardware virtualization; running an x86-64 binary/guest may require **CPU emulation or translation**, adding overhead and compatibility limits. **Hardware virtualization** must be distinguished from **full emulation**.
 
-### 12.3. Kiến trúc của container image
+### 12.3. CPU Architecture of Container Images
 
-Một binary Linux x86-64 không tự chạy native trên CPU ARM64. Một số cách xử lý:
+A Linux x86-64 binary does not automatically run natively on an ARM64 CPU. Common approaches:
 
-- Build binary cho kiến trúc đích.
-- Dùng multi-platform image với manifest chỉ đến các biến thể kiến trúc.
-- Sử dụng emulation/binary translation khi nền tảng hỗ trợ.
+- Build binaries for the target architecture.
+- Use multi-platform images with manifests pointing to architecture variants.
+- Use emulation/binary translation where supported by the platform.
 
-Vì vậy “build một image, chạy ở mọi nơi” chỉ đúng trong **phạm vi ABI, ISA, kernel, thư viện và cấu hình đã kiểm chứng**.
+Thus "build an image once, run anywhere" holds only within **validated ABI, ISA, kernel, library, and configuration boundaries**.
 
-### 12.4. Docker trên Windows/macOS
+### 12.4. Docker on Windows/macOS
 
-Một sản phẩm chạy **Linux container** trên desktop không dùng Linux kernel trực tiếp thường sử dụng **VM Linux hoặc backend có virtualization** để cung cấp kernel Linux.
+A product running **Linux containers** on a desktop without a direct Linux kernel typically uses a **Linux VM or virtualization-backed backend** to supply a Linux kernel.
 
 ~~~text
 Linux container process
     │ Linux syscalls
     v
-Linux kernel trong VM/backend
+Linux kernel in VM/backend
     │
     v
 Hypervisor
@@ -791,138 +791,138 @@ Hypervisor
 Windows/macOS host
 ~~~
 
-Cấu hình cụ thể có thể sử dụng backend WSL 2 hay các cơ chế virtualization của OS. Trên Windows cũng có **Windows containers** với những chế độ cô lập khác nhau, trong đó một số dùng host Windows kernel, một số dùng virtualization riêng. Không nên nói tất cả container trên Windows là cùng mô hình.
+Specific setups may use a WSL 2 backend or OS virtualization frameworks. Windows also has **Windows containers** with distinct isolation modes, some sharing the host Windows kernel and others using dedicated virtualization. You should not say all containers on Windows follow one single model.
 
-### 12.5. Phụ thuộc còn lại sau khi đóng gói
+### 12.5. Dependencies That Remain After Packaging
 
-Ứng dụng bên trong container vẫn phụ thuộc:
+An app inside a container still depends on:
 
-- CPU/ISA và kernel cung cấp syscall.
-- Cấu hình DNS, firewall, routing.
-- Quyền filesystem, device, secret.
-- API/DB ngoài, schema và latency.
-- Runtime/orchestrator chịu trách nhiệm lifecycle.
+- CPU/ISA and the kernel providing syscalls.
+- DNS, firewall, and routing configs.
+- Filesystem, device, and secret permissions.
+- External APIs/DBs, schemas, and network latency.
+- The runtime/orchestrator managing its lifecycle.
 
-Container cải thiện khả năng tái tạo user-space dependency, nhưng **không xóa mọi phụ thuộc vào môi trường thực thi**.
+Containers improve user-space dependency reproducibility, but **do not eliminate all runtime-environment dependencies**.
 
-## 13. Vòng đời và miền lỗi (*failure domain*)
+## 13. Lifecycles and Failure Domains
 
-### 13.1. Khởi động gì?
+### 13.1. What Gets Started?
 
-| Đơn vị bắt đầu | Công việc thường diễn ra | Boot guest kernel riêng? |
+| Startup unit | Typical work performed | Boots a separate guest kernel? |
 |---|---|---|
-| Process bare metal | Tạo process, nạp binary/thư viện | Không |
-| Container Linux thường | Chuẩn bị namespace/cgroup/rootfs rồi chạy process | Không |
-| VM | Cấp virtual hardware, khởi động guest OS/kernel | Có theo mô hình VM thông thường |
-| Container trong VM đang chạy | Tạo process trên guest kernel có sẵn | Không boot kernel mới mỗi container |
-| MicroVM | Boot kernel khách trong VM tối giản | Có, theo mô hình microVM thông dụng |
+| Bare-metal process | Create process, load binary/libraries | No |
+| Typical Linux container | Set up namespaces/cgroups/rootfs then start process | No |
+| VM | Provision virtual hardware, boot guest OS/kernel | Yes, per typical VM model |
+| Container inside a running VM | Start process on existing guest kernel | No new kernel boot per container |
+| MicroVM | Boot guest kernel in a minimal VM | Yes, per common microVM model |
 
-**Cold start** còn phụ thuộc cache image, khởi tạo runtime, load model, kết nối DB, provision networking và số bước health check. Container started không đồng nghĩa **ứng dụng đã ready**.
+**Cold start** also depends on image caching, runtime startup, model loading, DB connections, network provisioning, and health-check steps. Container "started" does not mean the **application is ready**.
 
-### 13.2. Khi process crash
+### 13.2. When a Process Crashes
 
-Một process ứng dụng crash không nhất thiết làm host kernel hay guest kernel crash. Cơ chế service manager/container runtime có thể khởi động lại theo policy. Với container có process chính kết thúc, runtime thường coi container dừng; nếu có nhiều process, cần quản lý tín hiệu và zombie process.
+An application process crash does not necessarily crash the host kernel or guest kernel. A service manager or container runtime may restart it according to policy. When a container's main process exits, the runtime usually treats the container as stopped; if running multiple processes, signal forwarding and zombie reaping must be handled.
 
-### 13.3. Khi kernel crash
+### 13.3. When a Kernel Crashes
 
-- **Kernel bare metal panic** ảnh hưởng những process và container dùng kernel ấy.
-- **Guest kernel trong VM panic** thường ảnh hưởng guest VM và các container bên trong, nhưng host/VM khác có thể tiếp tục nếu lớp hypervisor/host ổn định.
-- **Host kernel của Linux containers panic** có thể làm mọi container dùng kernel ấy dừng.
+- **Bare-metal kernel panic** takes down processes and containers sharing that kernel.
+- **Guest kernel panic inside a VM** typically affects that guest VM and containers inside it, while the host and other VMs can keep running if the hypervisor/host remains stable.
+- **Host kernel panic for Linux containers** can bring down every container using that kernel.
 
-Không tuyên bố tuyệt đối lỗi guest không thể ảnh hưởng host: hypervisor bug, passthrough hoặc resource contention có thể tạo đường lan truyền.
+Never assert absolutely that a guest bug cannot affect the host: hypervisor bugs, passthrough, or resource contention can create propagation paths.
 
-### 13.4. Khi host vật lý hỏng
+### 13.4. When a Physical Host Fails
 
-Tất cả VM/container đang phụ thuộc host đó có thể ngừng. **VM isolation không thay cho dự phòng host**, container orchestration cũng không tự bảo đảm dữ liệu còn nếu không có replication/backup thích hợp.
+All VMs/containers depending on that host may stop. **VM isolation does not replace host redundancy**, nor does container orchestration preserve data without proper replication/backups.
 
-### 13.5. Restart, recreate và delete là những thao tác khác
+### 13.5. Restart, Recreate, and Delete Are Distinct Operations
 
-- **Restart process**: RAM/process cũ mất, storage bên ngoài thường còn theo policy.
-- **Restart cùng container instance**: writable layer của instance có thể tiếp tục còn.
-- **Delete và tạo container mới**: writable layer cũ thường không được giữ; volume có vòng đời riêng.
-- **Reboot VM**: bộ nhớ process guest mất; virtual disk vẫn còn nếu được lưu theo policy.
-- **Delete và tạo VM mới**: disk ephemeral có thể mất, persistent disk có thể được giữ tách biệt.
-- **Live migration VM**: tùy hạ tầng, có thể chuyển workload tới host khác; vẫn cần xét storage/network/độ gián đoạn.
+- **Process restart**: old process RAM is gone; external storage usually remains per policy.
+- **Restart same container instance**: that instance's writable layer can persist.
+- **Delete and create a new container**: the old writable layer is usually discarded; volumes follow their own lifecycle.
+- **Reboot VM**: guest process memory is lost; virtual disks persist if retained per policy.
+- **Delete and create a new VM**: ephemeral disks may be lost; persistent disks can be kept separately.
+- **VM live migration**: depending on infrastructure, workloads may move across hosts, still requiring storage/network and pause-time considerations.
 
-### 13.6. Failure domain và trust boundary không trùng nhau
+### 13.6. Failure Domains and Trust Boundaries Do Not Coincide
 
-Một VM có guest kernel riêng có thể tăng mức cô lập với lỗi kernel guest, nhưng nếu nhiều VM phụ thuộc cùng storage array hoặc network switch lỗi, tất cả có thể hỏng. Nhiều container trong một VM có thể restart độc lập khi app crash nhưng chịu chung rủi ro guest kernel.
+A VM with its own guest kernel improves isolation from guest-kernel faults, yet if multiple VMs depend on the same failing storage array or network switch, all can fail together. Multiple containers in one VM can restart independently on app crashes, while sharing guest-kernel risk.
 
-**Hãy vẽ đồ thị phụ thuộc phần cứng, kernel, storage và mạng** khi thiết kế độ sẵn sàng, không chỉ đếm số VM/container.
+**Draw dependency graphs across hardware, kernels, storage, and networks** when designing availability—do not merely count VMs or containers.
 
-## 14. Hiệu năng và chi phí: mô hình nào “nhẹ” hơn?
+## 14. Performance and Cost: Which Model Is "Lighter"?
 
-Câu “container nhẹ hơn VM” thường chỉ việc container **không phải chạy một guest kernel riêng cho mỗi instance**. Điều ấy hữu ích, nhưng không đủ để so sánh toàn bộ workload.
+Saying "containers are lighter than VMs" usually refers to containers **not running a separate guest kernel per instance**. That is useful context, but insufficient to compare whole workloads.
 
-### 14.1. Khởi động
+### 14.1. Startup
 
-- **Process/container:** chuẩn bị process, filesystem, namespace, cgroup, network và app.
-- **VM:** thêm boot guest kernel/services và virtual hardware theo cấu hình.
-- **MicroVM:** tối giản boot và thiết bị để giảm một phần overhead VM, nhưng vẫn có guest kernel.
-- **Ứng dụng:** có thể dành nhiều thời gian khởi tạo runtime, tải dữ liệu/model, mở DB và warm cache.
+- **Process/container:** set up process, filesystem, namespaces, cgroups, networking, and app.
+- **VM:** additionally boots guest kernel/services and virtual hardware per configuration.
+- **MicroVM:** minimizes boot and devices to cut part of VM overhead, while still booting a guest kernel.
+- **Application:** may spend far more time initializing its runtime, loading data/models, opening DB pools, and warming caches.
 
-Đừng chỉ đo thời gian container runtime báo `started`; cần đo đến lúc API thực sự **sẵn sàng phục vụ**.
+Do not measure only when the container runtime reports `started`; measure until the API is actually **ready to serve**.
 
-### 14.2. Bộ nhớ
+### 14.2. Memory
 
-VM thường cần RAM cho guest kernel/services ngoài ứng dụng; container chia sẻ kernel nên không có một kernel Linux mới tương ứng với mỗi instance. Tuy nhiên thực tế còn page cache, memory mappings, số tiến trình, image layers và mô hình phân chia memory.
+VMs typically consume RAM for guest kernel/services beyond the app itself; containers share a kernel so there is no extra Linux kernel per instance. Still, real memory behavior involves page caches, memory mappings, process counts, image layers, and memory-partitioning models.
 
-**Overcommit VM** cho phép tổng RAM cấu hình lớn hơn RAM vật lý trong những hệ hỗ trợ; khi mọi workload dùng đồng thời có thể gây pressure nghiêm trọng. Container có memory limit thấp có thể bị OOM theo cgroup dù host vẫn còn phần RAM khác theo chính sách.
+**VM overcommit** allows total configured guest RAM to exceed physical RAM on supporting platforms; if all workloads use memory simultaneously, severe pressure can follow. A container with a low cgroup memory limit can be OOM-killed even when the host still has free RAM elsewhere per policy.
 
 ### 14.3. CPU
 
-Hardware-assisted virtualization cho phép nhiều chỉ thị guest chạy hiệu quả. Chi phí có thể thay đổi theo privileged operations, context switches, emulation/paravirtual drivers, NUMA, cache/TLB, contention, CPU throttling và cấu hình vCPU.
+Hardware-assisted virtualization lets most guest instructions run efficiently. Costs can vary with privileged operations, context switches, emulation/paravirtual drivers, NUMA, cache/TLB effects, contention, CPU throttling, and vCPU sizing.
 
-Không áp một con số “VM chậm X%” từ benchmark không cùng workload, phần cứng và cấu hình.
+Do not cite "VMs are X% slower" from benchmarks with different workloads, hardware, and configs.
 
-### 14.4. I/O và mạng
+### 14.4. I/O and Networking
 
-I/O có thể bị chi phối bởi độ trễ DB, network RTT, số truy vấn, disk, driver và cơ chế filesystem. VM có virtio phù hợp có thể đạt hiệu năng rất tốt cho nhiều workload; container có overlay/network hoặc giới hạn cgroup không phù hợp vẫn có thể chậm. Ngược lại, device passthrough cho VM có thể tăng hiệu năng nhưng thay đổi khả năng di chuyển VM và ranh giới truy cập thiết bị.
+I/O can be dominated by DB latency, network RTT, query counts, disks, drivers, and filesystem mechanics. VMs with proper virtio can perform very well for many workloads; containers with overlay/network overhead or tight cgroup limits can still be slow. Conversely, device passthrough to a VM can boost performance while changing VM live-migration capability and device access boundaries.
 
-### 14.5. Mật độ và chi phí tổng thể
+### 14.5. Density and Total Cost
 
-Nhiều service nhỏ trên một host có thể tránh chi phí guest OS riêng khi dùng container. Nhưng:
+Running many small services on one host avoids separate guest-OS overhead when using containers. However:
 
-- Một VM có thể chạy nhiều service/container.
-- Container vẫn tiêu thụ CPU và RAM thực.
-- Quá nhiều container cạnh tranh tài nguyên làm tăng tail latency.
-- Isolation giữa tenant có thể cần VM/microVM dù tăng overhead.
-- Vận hành, patching, logging, monitoring và sự cố cũng có chi phí.
+- One VM can also host many services/containers.
+- Containers still consume real CPU and RAM.
+- Packing too many containers competing for resources increases tail latency.
+- Multi-tenant isolation may still require VMs/microVMs despite higher overhead.
+- Operations, patching, logging, monitoring, and incident handling all carry costs.
 
-Cần tính **hiệu năng, rủi ro và tổng chi phí vận hành**, không chỉ kích thước image hoặc số instance.
+Evaluate **performance, risk, and total operational cost**, not just image size or instance counts.
 
-### 14.6. Benchmark công bằng
+### 14.6. Fair Benchmarking
 
-Một thực nghiệm nên giữ/ghi nhận:
+An experiment should control/record:
 
-1. Cùng phiên bản ứng dụng và input.
-2. Cùng CPU architecture và mức vCPU/core hiệu dụng.
-3. Cùng RAM limit, storage và network/DB placement.
-4. Cache warm/cold rõ ràng.
-5. Mức song song và phân phối request.
-6. Throughput, CPU/memory, p50/p95/p99 latency.
-7. Số lần lặp, noisy neighbor, sai số thống kê.
-8. Thời gian provision/startup/rollback khi có liên quan.
+1. Identical application versions and inputs.
+2. Identical CPU architecture and effective vCPU/core capacity.
+3. Identical RAM limits, storage, and network/DB placement.
+4. Explicit warm/cold cache states.
+5. Concurrency levels and request distributions.
+6. Throughput, CPU/memory usage, and p50/p95/p99 latencies.
+7. Iteration counts, noisy neighbors, and statistical variance.
+8. Provisioning/startup/rollback times where relevant.
 
-Nếu VM truy vấn DB trong cùng datacenter còn container truy vấn qua Internet, chênh lệch có thể do **network**, không do kiểu virtualization.
+If the VM queries a DB in the same datacenter while the container queries across the Internet, the difference may be **network**, not virtualization type.
 
-### 14.7. Phân tích Big-O không thay đo độ trễ
+### 14.7. Big-O Analysis Does Not Replace Latency Measurement
 
-Phần overhead tạo process hoặc setup namespace không chỉ phụ thuộc số dòng code của ứng dụng mà còn số layer, file, hook, network setup. Big-O cần **biến kích thước và mô hình chi phí** cụ thể. Nói tất cả startup “O(1)” chỉ vì một lời gọi lệnh là cách phân tích thiếu ý nghĩa.
+Process creation or namespace setup overhead depends not only on application lines of code, but also on layers, files, hooks, and network setup. Big-O requires explicit **input size variables and cost models**. Calling all startups "O(1)" just because there is one launch command is meaningless analysis.
 
-## 15. Quan sát các lớp thực thi mà không nhầm lẫn
+## 15. Observing Execution Layers Without Confusion
 
-Các lệnh dưới đây là **ví dụ đọc/quan sát**, không cần chạy khi học lý thuyết. Quyền truy cập và output phụ thuộc OS, image và runtime.
+The commands below are **read/observation examples** and do not need to be run when studying theory. Permissions and output depend on OS, image, and runtime.
 
-### 15.1. Kiểm tra kernel
+### 15.1. Checking the Kernel
 
 ~~~bash
 uname -r
 ~~~
 
-Cho biết kernel release mà process quan sát. Hai Linux container thường trên cùng kernel có thể báo cùng release dù user-space distribution khác nhau. Hai VM độc lập vẫn có thể có **cùng version kernel**, nên chỉ từ output giống nhau không chứng minh chúng chia sẻ kernel.
+Reports the kernel release observed by the process. Two Linux containers on the same kernel typically report the same release even with different user-space distributions. Two independent VMs can also run the **exact same kernel version**, so matching output alone does not prove they share a kernel.
 
-### 15.2. Process và namespace
+### 15.2. Processes and Namespaces
 
 ~~~bash
 ps -ef
@@ -931,28 +931,28 @@ readlink /proc/self/ns/pid
 readlink /proc/self/ns/net
 ~~~
 
-Các lệnh cho góc nhìn hiện hành, tùy việc mount procfs, quyền truy cập và những công cụ có sẵn. PID 1 bên trong container **không chứng minh PID trên host cũng là 1**.
+These show the current view, subject to procfs mounts, permissions, and installed tools. Seeing PID 1 inside a container **does not prove the host PID is also 1**.
 
-### 15.3. Cgroup
+### 15.3. Cgroups
 
 ~~~bash
 cat /proc/self/cgroup
 ~~~
 
-Giúp quan sát membership trong cgroup tree, nhưng format và đường dẫn thay đổi theo cgroup version, namespace và runtime. Một chuỗi tên nhóm không tự cho biết tất cả quota đang hiệu lực.
+Shows membership in the cgroup tree, though format and paths vary by cgroup version, namespaces, and runtime. A single group path string does not automatically reveal all active quotas.
 
-### 15.4. Filesystem và mount
+### 15.4. Filesystems and Mounts
 
 ~~~bash
 mount
 df -h
 ~~~
 
-Container có thể thấy overlay rootfs, tmpfs, volume hoặc bind mounts. VM có thể thấy virtual block device. Tên thiết bị trong guest/container không nhất thiết trùng tên phần cứng host.
+A container may show an overlay rootfs, tmpfs, volumes, or bind mounts. A VM may show virtual block devices. Device names inside a guest/container do not necessarily match host hardware names.
 
-### 15.5. Docker metadata
+### 15.5. Docker Metadata
 
-Nếu có Docker và được phép sử dụng:
+If Docker is present and authorized:
 
 ~~~bash
 docker ps
@@ -960,29 +960,29 @@ docker inspect sample-web
 docker stats sample-web
 ~~~
 
-Có thể xem runtime state, mounts, network mode và thống kê. Quyền truy cập Docker daemon/socket là quyền nhạy cảm; **không cấp cho workload không tin cậy chỉ để quan sát**.
+These display runtime state, mounts, network modes, and statistics. Access to the Docker daemon/socket is sensitive; **never grant it to untrusted workloads solely for inspection**.
 
-### 15.6. Điều không thể suy ra chỉ từ bên trong
+### 15.6. Things You Cannot Infer From Inside Alone
 
-Đừng kết luận:
+Do not conclude:
 
-- VM có core vật lý riêng chỉ vì thấy 4 vCPU.
-- Container có storage bền vững chỉ vì thấy `/data`.
-- Không có lỗ hổng host chỉ vì không nhìn thấy host PID.
-- Server là bare metal chỉ vì `uname` trả Linux.
-- Một image an toàn chỉ vì có tên chính thức.
+- That a VM has dedicated physical cores just because it sees 4 vCPUs.
+- That a container has persistent storage just because `/data` exists.
+- That there are no host vulnerabilities just because host PIDs are hidden.
+- That a server is bare metal just because `uname` returns Linux.
+- That an image is safe just because it has an "official" name.
 
-Cần kết hợp **quan sát trong guest/container với cấu hình hạ tầng đáng tin cậy**.
+Combine **in-guest/container observation with trusted infrastructure metadata**.
 
-## 16. Orchestration: container, Pod, node và VM không đồng nghĩa nhau
+## 16. Orchestration: Containers, Pods, Nodes, and VMs Are Not Synonyms
 
-**Container runtime** khởi tạo và quản lý process theo mô hình container. **Orchestrator** quyết định workload được đặt ở đâu, cần bao nhiêu bản sao, khi nào khởi động lại, cách khám phá dịch vụ, triển khai phiên bản và quan sát tình trạng.
+A **container runtime** creates and manages processes according to the container model. An **orchestrator** decides where workloads are placed, how many replicas run, when they restart, how services are discovered, how versions roll out, and how health is tracked.
 
-### 16.1. Docker Compose không phải hypervisor
+### 16.1. Docker Compose Is Not a Hypervisor
 
-Một tệp Compose mô tả nhiều dịch vụ và cách chúng được chạy bằng container, mạng, volume và cấu hình liên quan trên môi trường hỗ trợ. Nó **không tự biến mỗi service thành một VM**.
+A Compose file describes multiple services and how they run via containers, networks, volumes, and related config on a supporting host. It **does not turn each service into a VM**.
 
-Ví dụ mô tả dịch vụ web và database ở mức minh họa:
+Illustrative multi-service web and database definition:
 
 ~~~yaml
 services:
@@ -1001,26 +1001,26 @@ volumes:
   db-data:
 ~~~
 
-Các tên image chỉ là giả định. Dòng `depends_on` giúp xác định một số thứ tự phụ thuộc theo ngữ nghĩa công cụ, **không tự bảo đảm database đã sẵn sàng nhận truy vấn**. Cần health check, retry và chính sách readiness phù hợp.
+Image names are purely hypothetical. `depends_on` establishes startup ordering per tool semantics, **without automatically guaranteeing the database is ready for queries**. Health checks, retries, and proper readiness policies are still needed.
 
-Container web trong mạng riêng thường kết nối database bằng **tên service `db` và port dịch vụ**, không phải `localhost` của web.
+On its private network, the `web` container typically connects to the database using the **service name `db` and service port**, not `web`'s `localhost`.
 
-### 16.2. Kubernetes Pod chứa gì?
+### 16.2. What Does a Kubernetes Pod Contain?
 
-Trong Kubernetes, **Pod** là một đơn vị triển khai/lập lịch cho một hay nhiều container cùng chạy gần nhau. Những container trong cùng Pod thường:
+In Kubernetes, a **Pod** is a scheduling/deployment unit for one or more co-located containers. Containers in the same Pod typically:
 
-- Được đặt trên **cùng node**.
-- **Chia sẻ network namespace** theo mô hình Pod thông thường, có thể trao đổi qua `localhost` trên các port khác nhau.
-- Có thể dùng chung các **volume** được khai báo.
-- Vẫn có process, filesystem và resource constraints theo cách cấu hình runtime.
+- Are scheduled onto the **same node**.
+- **Share a network namespace** in the standard Pod model, allowing communication over `localhost` on distinct ports.
+- Can share declared **volumes**.
+- Still maintain per-container processes, filesystems, and resource constraints per runtime configuration.
 
-Pod **không phải một VM**; nó không bắt buộc có guest kernel riêng. Một Pod chạy trên node Linux thường dùng kernel của node ấy, trừ runtime đặc biệt tăng cô lập bằng VM hoặc sandbox.
+A Pod is **not a VM**; it does not necessarily have its own guest kernel. A Pod running on a Linux node normally uses that node's kernel, unless a special runtime adds VM/sandbox isolation.
 
-### 16.3. Node có thể là bare metal hoặc VM
+### 16.3. Nodes Can Be Bare Metal or VMs
 
 ~~~text
 Kubernetes cluster
-   ├── Node 1: VM Linux
+   ├── Node 1: Linux VM
    │      ├── Pod A [web container]
    │      └── Pod B [worker container]
    │
@@ -1029,43 +1029,43 @@ Kubernetes cluster
           └── Pod D [cache container]
 ~~~
 
-Sơ đồ cho thấy Kubernetes hoạt động **trên các node**, chứ không phải thay thế phần cứng, guest OS hoặc kernel. Một số runtime cho từng Pod/container có thể dùng sandbox/microVM bổ sung; khi đó cần vẽ thêm lớp thực thi thực tế.
+The diagram shows Kubernetes operating **on top of nodes**, rather than replacing hardware, guest OSes, or kernels. Certain runtimes for specific Pods/containers may insert an extra sandbox/microVM layer; when they do, draw the real execution layers.
 
-### 16.4. Deployment, Pod và Service khác nhau
+### 16.4. Deployments, Pods, and Services Differ
 
-- **Deployment** mô tả số replica và chiến lược cập nhật cho nhóm Pod trong các workload phù hợp.
-- **Pod** chứa một hoặc nhiều container cụ thể đang được lên lịch.
-- **Service** tạo abstraction khám phá/định tuyến tới những endpoint phù hợp; không có nghĩa process ở sau Service cùng một network namespace.
-- **Ingress/Gateway** là các cơ chế cung cấp entry point và chính sách routing tầng cao tùy triển khai.
-- **PersistentVolume/PersistentVolumeClaim** tách vòng đời storage phù hợp ra khỏi vòng đời Pod trong các mô hình được hỗ trợ.
+- **Deployment** declares replica counts and update strategies for a group of Pods in matching workloads.
+- **Pod** holds one or more specific scheduled containers.
+- **Service** provides discovery/routing abstractions to matching endpoints; it does not put processes behind the Service into the same network namespace.
+- **Ingress/Gateway** provide higher-layer entry points and routing policies depending on implementation.
+- **PersistentVolume / PersistentVolumeClaim** decouple storage lifecycles from Pod lifecycles in supported models.
 
-Những thành phần này giải quyết **bài toán điều phối**, không xóa ranh giới kernel, filesystem hay quyền của process.
+These primitives solve **orchestration problems**; they do not erase kernel, filesystem, or process-privilege boundaries.
 
-### 16.5. Pod bị thay thế và trạng thái của process
+### 16.5. When a Pod Is Replaced and Process State Changes
 
-Nếu Pod bị xóa rồi một replica mới được tạo trên node khác:
+If a Pod is deleted and a replacement replica is scheduled onto another node:
 
-- **Bộ nhớ RAM của process cũ không đi theo**.
-- Writable filesystem tạm của container cũ không tự chuyển sang Pod mới.
-- Dữ liệu trên persistent storage có thể được gắn lại theo policy, access mode và khả năng hạ tầng.
-- IP của Pod có thể thay đổi; client nên sử dụng service discovery phù hợp.
-- Các kết nối TCP cũ không tự “di chuyển” vào process mới.
+- **Old process RAM does not follow.**
+- Old container ephemeral writable filesystems do not automatically move to the new Pod.
+- Persistent storage data may reattach depending on policy, access modes, and infrastructure support.
+- Pod IPs may change; clients should use proper service discovery.
+- Existing TCP connections do not automatically "migrate" to the new process.
 
-Một ứng dụng phục vụ nhiều replica thường cần tách trạng thái bền như đơn hàng vào DB/storage được thiết kế cho nhiều instance.
+Multi-replica services typically externalize durable state such as orders into a DB/storage engine built for shared multi-instance access.
 
-### 16.6. Scheduler không tự tạo tính nhất quán dữ liệu
+### 16.6. Schedulers Do Not Create Data Consistency Automatically
 
-Kubernetes có thể chạy nhiều replica để tăng khả năng chịu lỗi của tầng ứng dụng, nhưng nếu hai replica cùng cập nhật một số dư trong DB, chúng vẫn cần **transaction hoặc thao tác nguyên tử** tại nguồn dữ liệu chung. Restart policy cũng không tự ngăn retry request tạo hiệu ứng kép.
+Kubernetes can run multiple replicas to improve application-tier availability, yet if two replicas simultaneously update an account balance in a DB, they still need **transactions or atomic operations** at the shared data store. Restart policies also do not stop retried requests from causing duplicate effects.
 
-**Orchestration điều phối vòng đời workload; tính đúng dữ liệu là một hợp đồng khác.**
+**Orchestration manages workload lifecycles; data correctness is a separate contract.**
 
-## 17. Các trường hợp trung gian: microVM, sandbox runtime và máy ảo ngôn ngữ
+## 17. Intermediate Cases: MicroVMs, Sandbox Runtimes, and Language VMs
 
-Thế giới thực không chỉ có ba lựa chọn tách biệt.
+The real world does not consist only of three isolated choices.
 
-### 17.1. MicroVM
+### 17.1. MicroVMs
 
-**MicroVM** là một môi trường VM được thiết kế tối giản một số thành phần phần cứng ảo và quy trình boot để chạy workload nhỏ với chi phí khởi tạo/bộ nhớ thấp hơn nhiều VM truyền thống trong những điều kiện phù hợp. Nó vẫn có **guest kernel riêng** theo mô hình điển hình.
+A **microVM** is a VM environment stripped of many legacy virtual hardware components and boot steps so small workloads start with lower initialization and memory overhead than traditional VMs under matching conditions. In the typical model, it still has its **own guest kernel**.
 
 ~~~text
 Workload
@@ -1077,492 +1077,492 @@ Minimal VMM / hypervisor mechanisms
 Host kernel/hardware
 ~~~
 
-Vì có guest kernel và ranh giới virtualization, microVM thường được cân nhắc khi chạy workload có mức tin cậy khác nhau. Nhưng mức an toàn và hiệu năng vẫn phụ thuộc VMM, kernel, device model, cấu hình và threat model, không chỉ nhãn “micro”.
+Because of the guest kernel and virtualization boundary, microVMs are often considered when running workloads of differing trust levels. Yet security and performance still depend on the VMM, kernel, device model, configuration, and threat model—not just the "micro" label.
 
-### 17.2. Runtime sandbox có thể chặn hoặc tái thực thi syscall
+### 17.2. Sandbox Runtimes May Intercept or Re-Implement Syscalls
 
-Một số môi trường sandbox chạy process trong container-like environment nhưng **không cho mọi syscall đi thẳng vào host kernel theo cách container Linux thông thường**. Chúng có thể đưa thêm lớp trung gian xử lý/lọc syscall, dùng user-space kernel, hoặc chạy bên trong VM.
+Some sandbox environments run processes in a container-like interface while **not letting every syscall pass straight into the host kernel like a standard Linux container**. They may insert an intermediary layer to filter/handle syscalls, run a user-space kernel, or execute inside a VM.
 
-Khi gặp những hệ như vậy, cần hỏi:
+When encountering such systems, ask:
 
-- Syscall thực sự được xử lý bởi ai?
-- Có guest kernel hay không?
-- Mức tương thích Linux syscall ra sao?
-- Có giới hạn system call, device, filesystem hay network nào?
-- Chi phí I/O và syscall thay đổi thế nào?
-- Một lỗ hổng ở lớp sandbox có thể ảnh hưởng những tài nguyên nào?
+- Who actually handles the syscalls?
+- Is there a guest kernel?
+- What is the Linux syscall compatibility level?
+- What syscall, device, filesystem, or network restrictions exist?
+- How do I/O and syscall overheads change?
+- Which resources could a sandbox vulnerability affect?
 
-**Không nên xếp mọi thứ được gọi là “secure container” vào một cơ chế duy nhất.**
+**Do not lump everything marketed as a "secure container" into one mechanism.**
 
-### 17.3. Runtime `kata`/VM-based container
+### 17.3. `kata` / VM-Based Container Runtimes
 
-Một số hệ sinh thái cung cấp trải nghiệm **khởi chạy workload theo giao diện container** nhưng thực thi trong **VM nhỏ hoặc sandbox có guest kernel**. Giao diện cho người vận hành có thể vẫn là image/Pod/container, trong khi ranh giới kernel ở tầng thực thi thay đổi.
+Some ecosystems provide a **container-style interface to launch workloads** while executing them inside **small VMs or sandboxes with guest kernels**. Operator workflows may still use images/Pods/containers, while the kernel boundary at execution changes underneath.
 
-Vì vậy câu “container luôn chia sẻ kernel host vật lý” **chỉ đúng cho container Linux điển hình trên host trực tiếp**. Với VM-based containers, nhiều container có thể dùng một guest kernel trong sandbox riêng theo kiến trúc cụ thể.
+Therefore, "containers always share the physical host kernel" is **only true for typical Linux containers directly on a host**. With VM-based containers, one or more containers may share a guest kernel inside an isolated sandbox depending on the architecture.
 
-### 17.4. WebAssembly runtime hoặc JVM có phải system VM?
+### 17.4. Are WebAssembly Runtimes or the JVM System VMs?
 
-Từ “virtual machine” còn dùng trong các ngữ cảnh khác:
+The phrase "virtual machine" is also used in other contexts:
 
-- **JVM** cung cấp môi trường thực thi bytecode Java và dịch vụ runtime trong một process; không phải máy ảo hệ thống có guest OS/kernel riêng.
-- **WebAssembly runtime** cung cấp một mô hình thực thi modules với giới hạn và host interfaces; không đồng nghĩa có virtual CPU/disk để boot Linux.
-- **Process VM/language VM** khác **system VM** trong chủ đề hardware virtualization.
+- **The JVM** provides a Java bytecode execution environment and runtime services inside a process; it is not a system VM with a separate guest OS/kernel.
+- **WebAssembly runtimes** provide module execution models with sandboxing limits and host interfaces; they do not imply a virtual CPU/disk booting Linux.
+- **Process/language VMs** differ from **system VMs** in hardware virtualization.
 
-Đừng suy “Java đang chạy trong VM” nghĩa là nó đã có isolation ngang một hypervisor. JVM có thể chạy trực tiếp trong process trên bare metal, trong một guest VM, hoặc trong container.
+Never assume "Java is running in a VM" gives it hypervisor-grade isolation. A JVM can run inside a bare-metal process, inside a guest VM, or inside a container.
 
-### 17.5. Containerization, virtualization và emulation là ba ý niệm khác
+### 17.5. Containerization, Virtualization, and Emulation Are Three Distinct Ideas
 
-| Cơ chế | Điểm nhấn | Ví dụ khái niệm |
+| Mechanism | Primary focus | Conceptual example |
 |---|---|---|
-| **OS-level containerization** | Cô lập process trên kernel dùng chung | Namespace/cgroup trong Linux |
-| **System virtualization** | Trình bày máy tính ảo có thể boot guest OS | VM với virtual CPU/disk/NIC |
-| **CPU emulation/translation** | Chạy chỉ thị/ABI khác bằng mô phỏng hoặc chuyển đổi | Chạy binary kiến trúc khác |
-| **Language runtime VM** | Thực thi bytecode/ngôn ngữ trừu tượng | JVM |
-| **Orchestration** | Đặt, mở rộng, thay thế workload | Kubernetes, scheduler |
+| **OS-level containerization** | Process isolation on a shared kernel | Linux namespaces/cgroups |
+| **System virtualization** | Presenting a virtual computer able to boot a guest OS | VM with virtual CPU/disk/NIC |
+| **CPU emulation/translation** | Running foreign instructions/ABIs via simulation or translation | Running another architecture's binary |
+| **Language runtime VM** | Executing bytecode/abstract language instructions | JVM |
+| **Orchestration** | Placing, scaling, and replacing workloads | Kubernetes, schedulers |
 
-Một hệ thống có thể kết hợp nhiều cơ chế: JVM chạy trong Linux container, container nằm trong một VM x86-64, VM nằm trên host vật lý.
+One system can stack several mechanisms: a JVM running inside a Linux container, that container inside an x86-64 VM, and that VM on a physical host.
 
-## 18. Chọn bare metal, VM hay container theo yêu cầu thực tế
+## 18. Choosing Bare Metal, VMs, or Containers by Real Requirements
 
-Không nên chọn dựa trên cảm giác “mới hơn” hoặc “nhanh hơn”. Hãy phát biểu **ranh giới phải giữ** và **điều kiện chấp nhận được**.
+Never choose based on "newer" or "faster" impressions. State **the boundaries that must hold** and **acceptable trade-offs**.
 
-### 18.1. Bảng quyết định theo yêu cầu
+### 18.1. Requirements Decision Table
 
-| Nhu cầu | Bare metal | VM | Container Linux thông dụng |
+| Requirement | Bare metal | VM | Standard Linux container |
 |---|---|---|---|
-| Kiểm soát firmware/thiết bị vật lý | Phù hợp khi có quyền vận hành | Qua thiết bị ảo/passthrough theo policy | Qua host và các device được cấp |
-| Guest kernel khác host | Không trong cùng OS trực tiếp | Có | Không, trừ lớp VM/sandbox bổ sung |
-| Cô lập nhiều tenant không tin cậy | Cần thiết kế sandbox/VM riêng | Thường là lựa chọn để xem xét mạnh hơn | Cần hardening và threat model; có thể thêm VM |
-| Startup nhiều instance nhỏ | Process trực tiếp có thể nhanh | VM có boot overhead theo cấu hình | Thường nhanh để tạo process trên kernel sẵn có |
-| Đóng gói user space nhất quán | Phải tự quản lý package/deployment | VM image đầy đủ | Container image phù hợp |
-| Chạy ứng dụng với OS khác | Cần dual boot/ảo hóa/emulation | VM phù hợp OS/ISA hỗ trợ | Chỉ khi host kernel/API phù hợp |
-| Cập nhật kernel workload độc lập | Một kernel host | Có thể quản lý riêng guest kernel | Phụ thuộc kernel host |
-| Cập nhật ứng dụng theo immutable image | Có thể làm bằng tool | VM image | Container image là cách phổ biến |
-| Dữ liệu bền | Disk/storage theo thiết kế | Virtual/persistent disk, DB | Volume/DB/storage ngoài theo thiết kế |
-| Điều phối nhiều replica | Cần tooling | VM scheduler/orchestration | Container orchestration phù hợp |
-| GPU hoặc thiết bị chuyên dụng | Trực tiếp khi được phép | Passthrough/vGPU theo nền tảng | Device plugin/pass-through qua host policy |
+| Control physical firmware/devices | Well-suited with operational ownership | Via virtual devices or passthrough per policy | Via host and granted devices |
+| Guest kernel different from host | Not directly within the same OS | Yes | No, unless wrapped in VM/sandbox |
+| Isolate untrusted multi-tenants | Requires dedicated sandbox/VM design | Often a stronger candidate to consider | Needs hardening & threat model; may add VM |
+| Fast startup of many small instances | Direct processes can be fast | VM has boot overhead per config | Typically fast to spawn processes on existing kernel |
+| Consistent user-space packaging | Must manage packages/deployments yourself | Full VM image | Container image fits well |
+| Run apps for a different OS | Needs dual boot/virtualization/emulation | VM if OS/ISA supported | Only if host kernel/API matches |
+| Independent per-workload kernel updates | One host kernel | Guest kernel managed independently | Depends on host kernel |
+| Immutable-image app updates | Possible with tooling | VM image | Container image is widespread |
+| Durable data | Disks/storage by design | Virtual/persistent disks, DBs | Volumes/DBs/external storage by design |
+| Orchestrating many replicas | Requires tooling | VM schedulers/orchestration | Container orchestration fits well |
+| GPUs or specialized hardware | Direct when permitted | Passthrough/vGPU per platform | Device plugins/passthrough via host policy |
 
-Không hàng nào trong bảng là bảo đảm tuyệt đối về hiệu năng, chi phí hoặc an toàn. Cấu hình hạ tầng thực tế có thể thay đổi kết quả.
+No row in the table is an absolute guarantee of performance, cost, or security. Real infrastructure settings can shift outcomes.
 
-### 18.2. Tình huống A — Dịch vụ web nhỏ triển khai liên tục
+### 18.2. Scenario A — Small Continuously Deployed Web Service
 
-Một nhóm có API cần triển khai hàng ngày, có hai môi trường test/prod, các dependency ngôn ngữ cần đồng bộ, và dữ liệu lưu ở một database được quản trị riêng.
+A team has an API deployed daily, two test/prod environments, language dependencies to keep consistent, and data stored in a separately managed database.
 
-**Lựa chọn thường hợp lý:** đóng gói API vào image container; chạy trên host Linux hoặc VM phù hợp, dùng health check và logging, đặt secret ngoài image, cấu hình CPU/memory limit và policy mạng. DB giữ trạng thái bền độc lập với vòng đời container.
+**Typically sensible choice:** package the API into a container image; run on a suitable Linux host or VM, use health checks and logging, keep secrets out of images, configure CPU/memory limits and network policies. Keep durable state in the DB independent of container lifecycles.
 
-Cần tránh ghi dữ liệu người dùng quan trọng vào writable layer của container và tránh cố xem `localhost` trong web container là địa chỉ DB container.
+Avoid writing crucial user data to the container's writable layer and avoid assuming `localhost` inside the web container addresses the DB container.
 
-### 18.3. Tình huống B — Nhiều khách hàng thực thi mã có thể không tin cậy
+### 18.3. Scenario B — Multiple Customers Executing Untrusted Code
 
-Một dịch vụ cho phép khách gửi chương trình để chạy trong môi trường riêng. Yêu cầu chính không chỉ triển khai nhanh mà là hạn chế mã đối kháng truy cập dữ liệu/host.
+A service lets customers submit programs to run in isolated environments. The primary requirement is not just fast deploys, but preventing adversarial code from reaching host data or other tenants.
 
-**Lựa chọn cần cân nhắc:** VM/microVM hoặc sandbox runtime được thiết kế cho mức tin cậy này, cộng thêm giới hạn CPU/RAM/I/O, filesystem không chứa secret, quyền network và timeout. Dù có VM cũng cần vá kernel/VMM, phân tách identity, theo dõi tài nguyên và ranh giới dữ liệu.
+**Choices to consider:** VMs/microVMs or sandbox runtimes designed for this trust level, paired with CPU/RAM/I/O limits, secret-free filesystems, network restrictions, and timeouts. Even with VMs, patch the kernel/VMM, isolate identities, monitor resources, and enforce data boundaries.
 
-Container mặc định không nên được mặc nhiên coi là đủ cho mọi mã tùy ý chưa tin cậy.
+Default containers should not simply be assumed sufficient for arbitrary untrusted code.
 
-### 18.4. Tình huống C — Phần mềm phụ thuộc kernel hoặc OS riêng
+### 18.4. Scenario C — Software Requiring a Custom Kernel or OS
 
-Một ứng dụng cần kernel module, driver hệ thống, hoặc version Windows/Linux cụ thể. Image container user space không thể mang theo kernel Linux độc lập để giải quyết mọi yêu cầu đó.
+An application needs custom kernel modules, system drivers, or a specific Windows/Linux version. User-space container images cannot ship an independent Linux kernel to satisfy all such requirements.
 
-**Lựa chọn hợp lý hơn:** VM có guest OS phù hợp, hoặc bare metal nếu thiết bị/driver cần quyền truy cập trực tiếp và môi trường cho phép. Nếu dùng device passthrough, còn phải xét tính an toàn, live migration và chia sẻ thiết bị.
+**Better choice:** a VM with the needed guest OS, or bare metal if devices/drivers demand direct access and the environment allows it. With device passthrough, also weigh security, live migration, and device sharing.
 
-### 18.5. Tình huống D — Phân tích dữ liệu lớn và I/O nặng
+### 18.5. Scenario D — Big Data Analytics and Heavy I/O
 
-Một job xử lý dữ liệu lớn có thể bị chi phối bởi đọc/ghi và locality dữ liệu, không phải số bước khởi động. Bare metal, VM hay container đều có thể khả dụng, tùy lưu trữ, CPU, NUMA, quota, driver và scheduler.
+A large data-processing job may be dominated by reads/writes and data locality rather than startup steps. Bare metal, VMs, or containers can all work depending on storage, CPU, NUMA, quotas, drivers, and schedulers.
 
-Nên benchmark **cùng dữ liệu và cấu hình**, xem throughput, memory, I/O queue, thời gian CPU, tail latency và mức tranh chấp. Việc dùng container để đóng gói job không cấm job truy cập GPU hay storage chuyên dụng nếu hạ tầng được cấu hình đúng.
+Benchmark **matching data and configurations**, looking at throughput, memory, I/O queues, CPU time, tail latency, and contention. Packaging a job in a container does not block GPU or specialized storage access if infrastructure is configured properly.
 
-### 18.6. Tình huống E — Hạ tầng hỗn hợp
+### 18.6. Scenario E — Hybrid Infrastructure
 
-Một kiến trúc phổ biến:
+A common architecture:
 
 ~~~text
-Bare-metal server của nhà cung cấp
+Provider's bare-metal server
        │
        v
 Hypervisor / virtualization platform
        │
-       ├── VM Linux: container runtime
+       ├── Linux VM: container runtime
        │       ├── web container
        │       ├── worker container
        │       └── sidecar/logging container
        │
-       └── VM khác: database hoặc dịch vụ riêng
+       └── Another VM: database or dedicated service
 ~~~
 
-Ở đây kết hợp VM và container không phải “sử dụng hai công nghệ trùng lặp vô ích”. VM có thể phục vụ ranh giới guest kernel/tenant/node; container giúp đóng gói và quản lý nhiều workload trong guest. Mọi quyết định còn phải xét network, storage và chính sách vận hành.
+Combining VMs and containers here is not "running two redundant layers uselessly." VMs establish guest-kernel/tenant/node boundaries; containers package and manage multiple workloads inside the guest. Decisions still must cover networking, storage, and operational policy.
 
-### 18.7. Các câu hỏi nên ghi trước khi quyết định
+### 18.7. Questions to Write Down Before Deciding
 
-1. Mức tin cậy giữa workload và tenant là gì?
-2. Có cần guest kernel/OS khác nhau hoặc driver riêng không?
-3. Khối lượng workload và số instance lớn đến đâu?
-4. Giới hạn startup, CPU, RAM, I/O, p99 latency là gì?
-5. Dữ liệu quan trọng nằm ở đâu và backup/restore thế nào?
-6. Restart hay delete sẽ làm mất những trạng thái nào?
-7. Ai chịu trách nhiệm cập nhật host/guest kernel và image?
-8. Có bao nhiêu lớp mạng/firewall và ai quản trị?
-9. Cần mở rộng theo process, container, VM hay node?
-10. Có cần phối hợp transaction, idempotency và yêu cầu phục hồi không?
+1. What is the trust level between workloads and tenants?
+2. Is a different guest kernel/OS or custom driver needed?
+3. How large are the workload footprint and instance count?
+4. What are startup, CPU, RAM, I/O, and p99 latency bounds?
+5. Where does critical data live, and how are backup/restore handled?
+6. Which state does restart vs. delete lose?
+7. Who is responsible for updating host/guest kernels and images?
+8. How many network/firewall layers exist, and who administers them?
+9. Do we scale by process, container, VM, or node?
+10. Are transactions, idempotency, and recovery requirements coordinated?
 
-## 19. Những ngộ nhận thường gặp về ranh giới thực thi
+## 19. Common Misconceptions About Execution Boundaries
 
-| Ngộ nhận | Điều đúng cần ghi nhớ |
+| Misconception | Accurate fact to remember |
 |---|---|
-| “Container là VM thu nhỏ” | Container Linux điển hình là nhóm process dùng host kernel; VM có guest kernel |
-| “Docker là công nghệ ảo hóa phần cứng” | Docker là bộ công cụ/container platform, có thể dùng VM làm host bên dưới |
-| “Một container luôn có đúng một process” | Có thể có nhiều process; một service chính chỉ là mẫu vận hành phổ biến |
-| “PID 1 trong container là PID 1 host” | PID namespace có thể ánh xạ cùng process sang PID khác nhau |
-| “Namespace tự giới hạn CPU/RAM” | Cgroup/controller là cơ chế khác dùng để hạch toán/giới hạn tài nguyên |
-| “CPU limit 2 nghĩa là có hai core vật lý độc quyền” | CPU quota không tự gắn hai core riêng; scheduler vẫn chia tài nguyên |
-| “Container root không thể ảnh hưởng host” | User namespace, capabilities, mounts và privileged mode quyết định khả năng thực |
-| “VM an toàn tuyệt đối” | Hypervisor, guest, device và cấu hình vẫn có lỗ hổng/đường tấn công |
-| “Image container chứa kernel Linux riêng” | Image Linux thông thường chứa user-space files, dùng kernel host |
-| “Docker image có thể chạy ở mọi kiến trúc CPU” | ABI, kernel và ISA phải phù hợp hoặc dùng biến thể/emulation |
-| “Chạy Linux container native trên macOS không cần VM” | Thường cần Linux VM/backend để cung cấp kernel Linux |
-| “Mọi container trên Windows đều là Linux container” | Windows containers và các chế độ isolation có ngữ nghĩa riêng |
-| “Container không lưu được dữ liệu bền” | Volume/DB có lifecycle độc lập với container |
-| “Restart container luôn xóa tất cả thay đổi” | Phải phân biệt restart cùng instance với delete/recreate |
-| “VM luôn giữ tất cả dữ liệu khi bị xóa” | Disk ephemeral có thể mất; persistent disk có chính sách riêng |
-| “Localhost từ web container trỏ tới DB container” | `localhost` là loopback trong network namespace hiện tại, trừ khi có chia sẻ/forward |
-| “Publish port nghĩa là chỉ host mới truy cập” | Bind address, firewall và cấu hình runtime quyết định mức lộ |
-| “Container image giống container đang chạy” | Image là artifact; running container có process và writable state riêng |
-| “Hai container từ cùng image có cùng trạng thái ghi” | Các instance thường có writable layer riêng; volume mới có thể chia sẻ có chủ đích |
-| “Một Pod là một VM” | Pod là đơn vị lập lịch/triển khai, thường chia sẻ network namespace, không phải guest OS |
-| “Hai container trong cùng Pod không dùng localhost chung” | Pod thường có network namespace chung nên có thể dùng localhost trên port khác nhau |
-| “Kubernetes tự giải quyết concurrency ở DB” | Scheduler không thay transaction/atomic update/idempotency |
-| “Một VM crash thì host chắc chắn cũng crash” | Guest failure domain thường tách, nhưng còn phụ thuộc hypervisor và thiết bị |
-| “Host physical crash thì VM tự miễn nhiễm” | VM vẫn phụ thuộc phần cứng và hạ tầng bên dưới |
-| “Container luôn nhanh hơn VM” | Phụ thuộc startup, driver, I/O, contention, workload và cấu hình |
-| “Mọi lệnh trong guest đều bị hypervisor diễn giải” | CPU virtualization hỗ trợ thực thi trực tiếp nhiều chỉ thị |
-| “System call trong VM đi trực tiếp vào host kernel” | Thường đi tới guest kernel, rồi guest dùng cơ chế I/O ảo hóa |
-| “Tên image chính thức chứng minh image không có lỗ hổng” | Cần kiểm soát nguồn, phiên bản, provenance và cập nhật |
-| “Orchestrator là lớp bảo mật đủ dùng” | Cần riêng quyền, namespace, policy, secret và patching |
-| “Một lệnh uname là đủ phát hiện mọi lớp thực thi” | Cần kết hợp quan sát runtime với metadata hạ tầng đáng tin |
+| "A container is a miniature VM." | Typical Linux containers are process groups sharing the host kernel; VMs have guest kernels. |
+| "Docker is hardware virtualization technology." | Docker is a container toolset/platform that may use a VM underneath as its host. |
+| "A container always has exactly one process." | It can run multiple processes; one main service is just a common operational pattern. |
+| "PID 1 in a container is PID 1 on the host." | PID namespaces map the same process to different PIDs across scopes. |
+| "Namespaces automatically limit CPU/RAM." | Cgroups/controllers are a separate mechanism for resource accounting and limits. |
+| "CPU limit 2 means two exclusive physical cores." | CPU quotas do not pin exclusive physical cores; schedulers still allocate time. |
+| "Container root cannot affect the host." | User namespaces, capabilities, mounts, and privileged mode determine actual reach. |
+| "VMs are 100% secure." | Hypervisors, guests, devices, and configs can still have vulnerabilities and attack paths. |
+| "Container images hold their own Linux kernel." | Typical Linux images hold user-space files and use the host kernel. |
+| "A Docker image runs on any CPU architecture." | ABI, kernel, and ISA must match or use multi-arch variants/emulation. |
+| "Running Linux containers natively on macOS needs no VM." | Usually needs a Linux VM/backend to supply the Linux kernel. |
+| "All containers on Windows are Linux containers." | Windows containers and their isolation modes have distinct semantics. |
+| "Containers cannot persist durable data." | Volumes/DBs have lifecycles independent of containers. |
+| "Restarting a container wipes all changes." | Must distinguish restarting the same instance from deleting/recreating it. |
+| "VMs always preserve all data when deleted." | Ephemeral disks can be wiped; persistent disks follow separate policies. |
+| "`localhost` from a web container reaches the DB container." | `localhost` is loopback in the current network namespace unless shared/forwarded. |
+| "Publishing a port means only the host can access it." | Bind address, firewalls, and runtime config decide actual exposure. |
+| "A container image equals a running container." | An image is an artifact; a running container has live processes and writable state. |
+| "Two containers from the same image share writable state." | Instances typically get separate writable layers; volumes must be explicitly shared. |
+| "A Pod is a VM." | A Pod is a scheduling/deployment unit, typically sharing a network namespace, not a guest OS. |
+| "Two containers in the same Pod cannot share `localhost`." | Pods usually share a network namespace, so they can use `localhost` on distinct ports. |
+| "Kubernetes solves DB concurrency automatically." | Schedulers do not replace transactions, atomic updates, or idempotency. |
+| "If a VM crashes, the host definitely crashes too." | Guest failure domains are usually isolated, though hypervisors/devices still matter. |
+| "If the physical host crashes, VMs are immune." | VMs still depend on underlying hardware and infrastructure. |
+| "Containers are always faster than VMs." | Depends on startup, drivers, I/O, contention, workload, and config. |
+| "Every guest instruction is interpreted by the hypervisor." | CPU virtualization enables direct execution of many instructions. |
+| "System calls in a VM go straight to the host kernel." | They go to the guest kernel, which then uses virtualized I/O mechanisms. |
+| "An official image name proves it has no vulnerabilities." | Source provenance, versions, verification, and updates are still required. |
+| "An orchestrator is sufficient security on its own." | Separate privileges, namespaces, policies, secrets, and patching are needed. |
+| "`uname` alone detects every execution layer." | Combine runtime inspection with trusted infrastructure metadata. |
 
-## 20. Bài luyện tập có lời giải định hướng
+## 20. Guided Practice Exercises
 
-Mỗi câu hỏi yêu cầu phân biệt **ranh giới đang được nói tới**. Hãy trả lời trước rồi kiểm tra lời giải. Trong các câu liên quan Docker/Kubernetes, mặc định xét **Linux container thông thường với namespace và cgroup riêng theo cấu hình phổ biến**; nếu có ngoại lệ, đề sẽ nói rõ.
+Each question asks you to identify **which boundary is being discussed**. Answer first, then check the solution guide. For Docker/Kubernetes questions, assume **typical Linux containers with separate namespaces and cgroups in standard configurations** unless exceptions are stated.
 
-### Bài 1 — Chọn đúng lớp xử lý system call
+### Exercise 1 — Choosing the Right Syscall Handler Layer
 
-Ba chương trình Linux chạy:
+Three Linux programs run:
 
-1. Trực tiếp trên host bare-metal Linux.
-2. Bên trong VM Linux có guest kernel.
-3. Trong Linux container chạy trực tiếp trên host Linux.
+1. Directly on a bare-metal Linux host.
+2. Inside a Linux VM with a guest kernel.
+3. Inside a Linux container running directly on a Linux host.
 
-**Yêu cầu:** Khi mỗi chương trình gọi Linux `open()`, kernel nào giải quyết syscall ở tầng của chương trình?
+**Prompt:** When each program calls Linux `open()`, which kernel handles the syscall at the program's layer?
 
-**Hướng giải:** (1) kernel Linux host; (2) kernel Linux guest của VM, sau đó virtual I/O có thể tương tác với hypervisor/host; (3) kernel Linux host dùng chung với các container. Container **không có guest kernel riêng**, còn VM thông thường có.
+**Solution guide:** (1) Host Linux kernel; (2) VM's guest Linux kernel, after which virtual I/O may interact with the hypervisor/host; (3) the shared host Linux kernel used by containers. Containers **do not have a separate guest kernel**, whereas typical VMs do.
 
-### Bài 2 — Lồng ba ranh giới
+### Exercise 2 — Nesting Three Boundaries
 
-Một máy chủ vật lý chạy hypervisor; hypervisor tạo VM Linux A; VM A chạy ba Linux container, mỗi container chạy một ứng dụng.
+A physical server runs a hypervisor; the hypervisor runs Linux VM A; VM A runs three Linux containers, each running an application.
 
-**Yêu cầu:** Có bao nhiêu kernel guest Linux được tạo chỉ vì ba container ấy chạy trong VM A? Chúng dùng syscall qua đâu?
+**Prompt:** How many Linux guest kernels are created solely because those three containers run inside VM A? Where do their syscalls go?
 
-**Hướng giải:** Ba container **không đòi ba kernel mới**. Chúng dùng cùng kernel Linux của VM A (ngoài các kernel/hệ thống khác của hạ tầng). Các syscall đi từ process trong container vào **guest Linux kernel A**. Guest A tương tác phần cứng ảo qua lớp hypervisor phù hợp.
+**Solution guide:** Three containers **do not require three new kernels**. They share VM A's Linux kernel (aside from other infrastructure kernels/systems). Syscalls go from processes in the containers into **guest Linux kernel A**. Guest A interacts with virtual hardware through the hypervisor layer.
 
-### Bài 3 — PID 1 có phải PID 1 vật lý?
+### Exercise 3 — Is PID 1 Physical PID 1?
 
-Bên trong container, ứng dụng thấy PID của mình là 1. Trên host, process tương ứng có PID 6452.
+Inside a container, an application sees its PID as 1. On the host, the corresponding process has PID 6452.
 
-**Yêu cầu:** Hai giá trị có mâu thuẫn không?
+**Prompt:** Do these two numbers contradict each other?
 
-**Hướng giải:** Không. PID namespace có thể cho cùng một process các PID khác nhau trong các không gian tên. PID 1 trong namespace container không nhất thiết trùng PID 1 của host; kernel host vẫn quản lý process thật.
+**Solution guide:** No. PID namespaces can give the same process different PIDs across namespaces. PID 1 in a container namespace need not match PID 1 on the host; the host kernel still manages the real process.
 
-### Bài 4 — Hai container có cùng hostname không?
+### Exercise 4 — Do Two Containers Share a Hostname?
 
-Container A và B được cấu hình UTS namespace riêng, đặt hostname khác nhau.
+Containers A and B are configured with separate UTS namespaces and given different hostnames.
 
-**Yêu cầu:** Việc đổi hostname của A có bắt buộc đổi hostname host hay B không?
+**Prompt:** Does changing A's hostname force the host or B's hostname to change?
 
-**Hướng giải:** Không theo cấu hình UTS namespace riêng. Hostname là một phần góc nhìn được namespace cô lập. Nếu container dùng chung UTS namespace hoặc quyền cấu hình đặc biệt, hành vi phải xem theo chính sách thực tế.
+**Solution guide:** Not under separate UTS namespaces. Hostname is part of the view isolated by the namespace. If containers shared a UTS namespace or held special configuration privileges, behavior would follow actual policy.
 
-### Bài 5 — Namespace không thay quota
+### Exercise 5 — Namespaces Do Not Replace Quotas
 
-Một process chạy trong network và PID namespace riêng nhưng không có memory limit theo cgroup.
+A process runs in isolated network and PID namespaces, without a cgroup memory limit.
 
-**Yêu cầu:** Có thể kết luận process không dùng quá 256 MiB RAM chỉ vì được container hóa không?
+**Prompt:** Can you conclude the process uses at most 256 MiB of RAM just because it is containerized?
 
-**Hướng giải:** Không. PID/network namespace cô lập góc nhìn, không tự đặt giới hạn memory. Resource limit phụ thuộc cgroup/controller và cấu hình khác, ngoài áp lực bộ nhớ của toàn hệ thống.
+**Solution guide:** No. PID/network namespaces isolate visibility, not memory caps. Resource limits depend on cgroup controllers and other configurations, alongside system-wide memory pressure.
 
-### Bài 6 — CPU quota và core vật lý
+### Exercise 6 — CPU Quotas vs. Physical Cores
 
-Một container có CPU limit tương đương 2 CPU.
+A container has a CPU limit equivalent to 2 CPUs.
 
-**Yêu cầu:** Có phải container luôn được dành riêng hai core vật lý, không có tranh chấp?
+**Prompt:** Is the container guaranteed two dedicated physical cores with zero contention?
 
-**Hướng giải:** Không. Quota liên quan **thời gian CPU được phép dùng**; physical core affinity/pinning là chuyện khác. Host scheduler, workload khác, NUMA và throttling còn quyết định thời gian chạy thực. Nếu cần core độc quyền phải xét chính sách CPU allocation/isolation được hỗ trợ.
+**Solution guide:** No. A quota constrains **permitted CPU time**; physical core affinity/pinning is separate. Host schedulers, other workloads, NUMA, and throttling determine actual runtime. Exclusive cores require supported CPU allocation/isolation policies.
 
-### Bài 7 — Memory limit và OOM
+### Exercise 7 — Memory Limits and OOM
 
-Ứng dụng có memory limit theo cgroup và liên tục tăng bộ nhớ cho tới khi không thể duy trì trong giới hạn.
+An application has a cgroup memory limit and keeps allocating memory until it can no longer fit within the limit.
 
-**Yêu cầu:** Điều gì có thể xảy ra? Có nghĩa toàn host nhất thiết hết RAM không?
+**Prompt:** What can happen? Does it necessarily mean the entire host is out of RAM?
 
-**Hướng giải:** Kernel có thể reclaim và/hoặc kích hoạt OOM theo cgroup, kết thúc process liên quan, tùy policy. Điều đó **không chứng minh host đã hết tất cả RAM**: workload có thể bị giới hạn thấp hơn dung lượng host.
+**Solution guide:** The kernel may reclaim memory and/or trigger a cgroup OOM kill, terminating affected processes per policy. That **does not prove the host exhausted all RAM**: the workload may be capped well below host capacity.
 
-### Bài 8 — `localhost` trong container
+### Exercise 8 — `localhost` Inside a Container
 
-Web container A và DB container B ở hai network namespace khác nhau trên một bridge network. Ứng dụng web gọi `127.0.0.1:5432`.
+Web container A and DB container B reside in separate network namespaces on a bridge network. The web app calls `127.0.0.1:5432`.
 
-**Yêu cầu:** Nó có đang gọi DB B không?
+**Prompt:** Is it calling DB container B?
 
-**Hướng giải:** Không theo cấu hình nêu. `127.0.0.1` là loopback của A. Web cần kết nối tới địa chỉ/tên dịch vụ B trên mạng phù hợp, với DB đang listen và quyền mạng cho phép.
+**Solution guide:** Not under the stated configuration. `127.0.0.1` is A's loopback. Web must connect to B's network address/service name on an appropriate network with DB listening and network rules permitting access.
 
-### Bài 9 — Hai container trong một Pod
+### Exercise 9 — Two Containers in One Pod
 
-Container sidecar proxy và container app ở **cùng Pod Kubernetes thông thường**, có chung network namespace. Proxy nghe cổng 9000, app nghe cổng 8080.
+A sidecar proxy container and an app container sit in the **same standard Kubernetes Pod**, sharing a network namespace. Proxy listens on port 9000; app listens on port 8080.
 
-**Yêu cầu:** App có thể gọi `localhost:9000` không? Chúng có nhất thiết chung filesystem root không?
+**Prompt:** Can the app call `localhost:9000`? Do they necessarily share the same root filesystem?
 
-**Hướng giải:** Chúng thường có thể gọi qua `localhost:9000` vì chia sẻ network namespace, miễn port đang listen và được phép. Nhưng mỗi container có thể có root filesystem riêng; chúng chỉ chia sẻ filesystem cụ thể qua volume/mount được cấu hình, không tự có cùng toàn bộ filesystem.
+**Solution guide:** They can usually call `localhost:9000` because they share a network namespace, provided the port is listening and permitted. However, each container can have its own root filesystem; they only share specific directories through configured volumes/mounts, not the entire filesystem automatically.
 
-### Bài 10 — Publish port của host
+### Exercise 10 — Host Port Publishing
 
-Docker chạy container web với ánh xạ `127.0.0.1:8080:80`.
+Docker runs a web container with port mapping `127.0.0.1:8080:80`.
 
-**Yêu cầu:** Tại sao không đồng nghĩa ứng dụng web đã chuyển ra chạy trong host process namespace?
+**Prompt:** Why does this not mean the web app has moved into the host process namespace?
 
-**Hướng giải:** Port forwarding/publishing tạo đường truy cập từ host tới cổng của container. Process vẫn nằm trong container với những namespace và cgroup được cấu hình. Địa chỉ bind ở host và firewall quyết định nguồn nào truy cập được.
+**Solution guide:** Port forwarding/publishing creates a network entry path from the host to the container's port. The process remains inside the container with its configured namespaces and cgroups. The host bind address and firewall determine which clients can reach it.
 
-### Bài 11 — Image và hai container
+### Exercise 11 — Images and Two Containers
 
-Từ cùng image `app:1.0`, tạo hai container A và B. A ghi file `/tmp/state.txt` vào writable layer của nó.
+From the same `app:1.0` image, containers A and B are launched. A writes `/tmp/state.txt` into its writable layer.
 
-**Yêu cầu:** Có bắt buộc B nhìn thấy file mới ngay không?
+**Prompt:** Will B automatically see the new file right away?
 
-**Hướng giải:** Không. Mỗi container thường có writable layer riêng; cùng image chỉ là cùng nền dữ liệu/layers. B chỉ có thể nhìn thấy dữ liệu nếu có cơ chế chia sẻ cụ thể như volume/bind mount/network API, không phải vì dùng cùng image.
+**Solution guide:** No. Each container typically has its own writable layer; sharing an image only shares base read-only layers. B sees the file only via an explicit sharing mechanism such as a volume, bind mount, or network API—not just from sharing an image.
 
-### Bài 12 — Restart và recreate
+### Exercise 12 — Restart vs. Recreate
 
-Một container ghi file mới vào writable layer. Sau đó lần lượt xét (a) restart **cùng container instance**; (b) xóa container rồi tạo instance mới từ cùng image.
+A container writes a new file into its writable layer. Then compare (a) restarting **the same container instance**; (b) deleting the container and creating a new instance from the same image.
 
-**Yêu cầu:** Trạng thái file có gì khác?
+**Prompt:** How does the file's status differ?
 
-**Hướng giải:** Với (a), writable layer của instance thường còn nên file có thể tồn tại; với (b), writable layer cũ thường bị bỏ và file không đi theo container mới. Kết quả còn phụ thuộc runtime/storage; volume hoặc bind mount có vòng đời riêng.
+**Solution guide:** In (a), the instance's writable layer usually remains, so the file can survive; in (b), the old writable layer is typically discarded and the file does not follow to the new container. Exact outcomes depend on runtime/storage; volumes or bind mounts have separate lifecycles.
 
-### Bài 13 — Database đặt trong container
+### Exercise 13 — Running a Database in a Container
 
-DB ghi dữ liệu quan trọng vào đường dẫn chỉ thuộc writable layer của container. Một lần nâng cấp thay container cũ bằng container mới.
+A DB writes vital data to a path inside the container's writable layer only. An upgrade replaces the old container with a new container.
 
-**Yêu cầu:** Rủi ro gì? Đưa ra thiết kế tốt hơn.
+**Prompt:** What is the risk? Propose a better design.
 
-**Hướng giải:** Dữ liệu có thể mất khi xóa/recreate container. Nên thiết kế storage bền độc lập như persistent volume hoặc DB/service có storage riêng, đồng thời có backup/restore, quyền truy cập và chính sách nhất quán dữ liệu. Volume **không tự là backup**.
+**Solution guide:** Data can be lost when deleting/recreating the container. Use independent durable storage such as persistent volumes or an external DB/storage service, paired with backups/restores, proper permissions, and data-consistency policies. A volume is **not automatically a backup**.
 
-### Bài 14 — Bind mount nhạy cảm
+### Exercise 14 — Sensitive Bind Mounts
 
-Container có quyền ghi qua bind mount trỏ tới thư mục cấu hình quan trọng trên host.
+A container has write access via a bind mount pointing to an important configuration directory on the host.
 
-**Yêu cầu:** Namespace filesystem có ngăn container sửa những file được cấp mount không?
+**Prompt:** Do filesystem namespaces block the container from editing those mounted files?
 
-**Hướng giải:** Không tự động. Nếu mount đọc–ghi và quyền OS/LSM cho phép, process trong container có thể sửa dữ liệu thật ở host. Cần cấp mount tối thiểu, dùng read-only nếu chỉ đọc và xem xét UID mapping, capabilities/LSM.
+**Solution guide:** Not automatically. If the mount is read-write and OS/LSM permissions allow, container processes can modify real host data. Follow least privilege on mounts, use read-only mounts when write is unnecessary, and review UID mapping and capabilities/LSMs.
 
-### Bài 15 — Guest kernel khác host
+### Exercise 15 — Guest Kernel Different from Host
 
-Host dùng một hệ điều hành hỗ trợ hypervisor, VM chạy Linux guest.
+A host runs an OS with hypervisor support, and a VM runs a Linux guest.
 
-**Yêu cầu:** Khi cập nhật guest kernel Linux, có nhất thiết đang cập nhật kernel host không?
+**Prompt:** When updating the guest Linux kernel, are you necessarily updating the host kernel?
 
-**Hướng giải:** Không. Guest có vòng đời kernel riêng và có thể được patch/reboot độc lập theo ranh giới VM; điều này khác container Linux thông thường chia sẻ kernel của host container. Tuy vậy hypervisor/host vẫn cần cập nhật và guest vẫn phụ thuộc nền tảng bên dưới.
+**Solution guide:** No. The guest has its own kernel lifecycle and can be patched/rebooted independently within the VM boundary—unlike typical Linux containers sharing the container host kernel. Still, the hypervisor/host also needs updates and the guest still relies on the platform below.
 
-### Bài 16 — Linux container trên laptop macOS
+### Exercise 16 — Linux Containers on a macOS Laptop
 
-Một người chạy Linux image bằng nền tảng container desktop trên macOS.
+Someone runs a Linux image using a desktop container platform on macOS.
 
-**Yêu cầu:** Linux syscall của process trong image được xử lý trực tiếp bởi kernel macOS hay không?
+**Prompt:** Are Linux syscalls from the image's processes handled directly by the macOS kernel?
 
-**Hướng giải:** Theo triển khai phổ biến, nền tảng chạy **Linux VM/backend** để cung cấp Linux kernel, vì macOS kernel không cung cấp trực tiếp cùng Linux syscall ABI. Phải xét kiến trúc thực của sản phẩm cụ thể; không mặc định tất cả runtime đều có cùng cấu hình.
+**Solution guide:** In standard implementations, the platform runs a **Linux VM/backend** to supply a Linux kernel, because the macOS kernel does not directly provide the Linux syscall ABI. Always verify the concrete product architecture rather than assuming all runtimes share one setup.
 
-### Bài 17 — Khác kiến trúc CPU
+### Exercise 17 — Different CPU Architectures
 
-Máy host CPU ARM64, image chỉ chứa binary Linux x86-64.
+A host machine has an ARM64 CPU, and an image contains only Linux x86-64 binaries.
 
-**Yêu cầu:** Image có luôn chạy native không? Những hướng giải quyết nào?
+**Prompt:** Will the image always run natively? What solutions exist?
 
-**Hướng giải:** Không. Có thể chọn image/binary build cho ARM64, image đa nền tảng hoặc chạy qua emulation/translation được hỗ trợ. Emulation có thể thêm overhead và chưa chắc tương thích mọi trường hợp; virtualization thông thường không tự dịch mọi instruction set.
+**Solution guide:** No. Options include picking an ARM64 build/image, using multi-platform images, or running under supported emulation/translation. Emulation adds overhead and may have compatibility gaps; ordinary virtualization does not automatically translate instruction sets.
 
-### Bài 18 — VM có ranh giới an toàn hoàn hảo?
+### Exercise 18 — Do VMs Have Perfect Security Boundaries?
 
-Hai VM thuộc hai tenant không tin cậy cùng dùng một hypervisor đã được cấu hình phù hợp.
+Two VMs belonging to two untrusted tenants share a properly configured hypervisor.
 
-**Yêu cầu:** Có thể tuyên bố chúng hoàn toàn không ảnh hưởng lẫn nhau không?
+**Prompt:** Can you claim they can never affect each other at all?
 
-**Hướng giải:** Không. VM cung cấp guest kernel và ranh giới isolation quan trọng, nhưng còn phụ thuộc hypervisor, thiết bị, shared resource, tài khoản quản trị và cấu hình mạng. Side effects do resource contention hoặc lỗ hổng vẫn có thể tồn tại. Cần threat model, patching, quota và chính sách truy cập.
+**Solution guide:** No. VMs provide guest kernels and an important isolation boundary, yet still depend on the hypervisor, virtual devices, shared resources, administrative accounts, and network configs. Side effects from resource contention or vulnerabilities can still exist. Threat modeling, patching, quotas, and access policies remain necessary.
 
-### Bài 19 — Privileged container
+### Exercise 19 — Privileged Containers
 
-Một container Linux được cấp nhiều capabilities và mount nhạy cảm, có thể điều khiển runtime host qua socket.
+A Linux container is granted wide capabilities and sensitive mounts, including access to control the host runtime via its socket.
 
-**Yêu cầu:** Có được xem là môi trường thực thi mã không tin cậy được cách ly chắc chắn khỏi host không?
+**Prompt:** Can this be treated as a strongly isolated execution environment for untrusted code?
 
-**Hướng giải:** Không. Quyền điều khiển runtime host và tài nguyên nhạy cảm có thể tạo đường tác động mạnh lên host. Cần giảm đặc quyền, device/mount, bảo vệ socket và cân nhắc VM/sandbox cho mã không tin cậy.
+**Solution guide:** No. Access to control the host runtime and sensitive resources creates powerful avenues to impact the host. Minimize privileges, drop devices/mounts, protect sockets, and consider VMs/sandboxes for untrusted code.
 
-### Bài 20 — VM hay container khi cần kernel riêng?
+### Exercise 20 — VM or Container When Needing a Custom Kernel?
 
-Ứng dụng cần chạy một kernel phiên bản tùy chỉnh và thử nghiệm kernel module trong môi trường được cấp quyền.
+An application needs to run a custom kernel build and test kernel modules in an authorized environment.
 
-**Yêu cầu:** Container Linux thường có thỏa điều kiện mỗi instance mang kernel riêng không?
+**Prompt:** Do standard Linux containers satisfy giving each instance its own kernel?
 
-**Hướng giải:** Không. Container dùng kernel host; image không mang guest kernel để boot từng container. VM/host thích hợp hơn nếu cần kernel riêng, với điều kiện hypervisor, kiến trúc CPU và quyền quản lý hỗ trợ.
+**Solution guide:** No. Containers share the host kernel; images do not carry guest kernels to boot per container. VMs or dedicated hosts are appropriate when custom kernels are needed, given supporting hypervisors, CPU architectures, and management rights.
 
-### Bài 21 — Guest kernel crash
+### Exercise 21 — Guest Kernel Crash
 
-Một guest Linux VM bị kernel panic. VM B khác trên cùng host không có lỗi, hypervisor vẫn hoạt động.
+A Linux VM guest experiences a kernel panic. Another VM B on the same host is healthy and the hypervisor remains operational.
 
-**Yêu cầu:** Lớp nào thường bị ảnh hưởng trực tiếp? Điều này khác gì khi kernel host chạy 10 container bị panic?
+**Prompt:** Which layer is directly affected? How does this differ from when a host kernel running 10 containers panics?
 
-**Hướng giải:** Guest VM lỗi và các process/container của guest bị ảnh hưởng; VM B có thể tiếp tục nếu lớp dùng chung ổn định. Với 10 container dùng cùng một host kernel, kernel panic có thể ảnh hưởng cả 10. Đây là khác biệt failure domain **thường gặp**, không phải bảo đảm chống mọi lỗi hypervisor/phần cứng.
+**Solution guide:** The failing guest VM and its processes/containers are affected; VM B can keep running if shared layers remain healthy. With 10 containers sharing one host kernel, a host kernel panic can impact all 10. This is the **typical** failure-domain difference, not a guarantee against all hypervisor/hardware faults.
 
-### Bài 22 — MicroVM và sandbox runtime
+### Exercise 22 — MicroVMs and Sandbox Runtimes
 
-Một hệ thống cho chạy mã người dùng trong các microVM nhỏ; API vận hành vẫn nhận một container image.
+A platform runs user code in small microVMs while its operations API still accepts a container image.
 
-**Yêu cầu:** Có thể nói vì API nhận image nên mã luôn chia sẻ kernel host vật lý không?
+**Prompt:** Can you say that because the API takes an image, the code always shares the physical host kernel?
 
-**Hướng giải:** Không. Container image có thể chỉ là **định dạng đóng gói**; runtime có thể boot guest kernel trong microVM để chạy process. Muốn biết ranh giới, phải kiểm tra syscall xử lý ở guest kernel hay host kernel và cơ chế sandbox thực sự.
+**Solution guide:** No. A container image can act purely as a **packaging format**; the runtime may boot a guest kernel inside a microVM to run the process. To know the boundary, check whether syscalls hit a guest kernel or host kernel and inspect the actual sandbox mechanism.
 
-### Bài 23 — Kubernetes có giải quyết tính đúng transaction?
+### Exercise 23 — Does Kubernetes Solve Transaction Correctness?
 
-Hai Pod API cùng truy vấn một bảng tồn kho. Mỗi Pod đọc `stock=1` rồi đều xác nhận mua một đơn vị.
+Two API Pods query an inventory table simultaneously. Both read `stock=1` and both confirm purchasing one unit.
 
-**Yêu cầu:** Tăng replica hoặc cấu hình Service có ngăn bán vượt kho không?
+**Prompt:** Will adding replicas or configuring a Service prevent overselling stock?
 
-**Hướng giải:** Không. Scheduler và Service không bảo đảm thao tác đọc–kiểm tra–ghi là nguyên tử. Cần constraint, transaction hoặc cập nhật có điều kiện ở nguồn dữ liệu chung; thêm retry/idempotency khi có request lặp.
+**Solution guide:** No. Schedulers and Services do not make read-check-write atomic. Constraints, transactions, or conditional updates are required on the shared data source, plus retries/idempotency for duplicate requests.
 
-### Bài 24 — Benchmark không công bằng
+### Exercise 24 — Unfair Benchmarks
 
-Bản container đặt cùng vùng với DB, bản VM đặt xa DB, cả hai xử lý nhiều truy vấn. Container có p99 thấp hơn.
+A container version runs in the same region as the DB, while a VM version runs far from the DB; both run many queries. The container achieves lower p99 latency.
 
-**Yêu cầu:** Có thể suy VM có virtualization overhead lớn hơn từ kết quả này không?
+**Prompt:** Can you conclude from this result that the VM has higher virtualization overhead?
 
-**Hướng giải:** Không. Network RTT và DB placement khác nhau đã làm nhiễu kết quả. Cần giữ nguyên môi trường, tải, CPU/RAM, giới hạn và storage/network trước khi so sánh. Theo dõi p50/p95/p99, throughput và resource usage thay vì chỉ một số.
+**Solution guide:** No. Different network RTT and DB placement confounded the measurement. Keep environment, load, CPU/RAM, limits, and storage/network placement identical before comparing. Track p50/p95/p99, throughput, and resource usage instead of one number.
 
-### Bài 25 — Học cách vẽ sơ đồ ranh giới
+### Exercise 25 — Learning to Diagram Boundaries
 
-Một hệ thống gồm host vật lý, hypervisor, hai VM Linux. VM A chạy web container và log sidecar trong cùng một Pod; VM B chạy database trực tiếp trên guest OS. Web kết nối DB qua mạng riêng; DB ghi virtual disk có lưu trữ bền.
+A system consists of a physical host, a hypervisor, and two Linux VMs. VM A runs a web container and a log sidecar inside one Pod; VM B runs a database directly on the guest OS. Web connects to DB over a private network; DB writes to a virtual disk backed by persistent storage.
 
-**Yêu cầu:** Đánh dấu (1) số guest kernel, (2) phạm vi `localhost` của hai container trong Pod, (3) đường truy cập DB, (4) phạm vi dữ liệu bền.
+**Prompt:** Identify (1) the number of guest kernels, (2) `localhost` scope of the two containers in the Pod, (3) the DB access path, and (4) the durable data scope.
 
-**Hướng giải:** (1) Có hai guest kernel Linux ở VM A/B, không tạo kernel thêm chỉ vì Pod. (2) Hai container trong cùng Pod thông thường chia sẻ network namespace, nên có loopback chung. (3) Web gọi DB bằng địa chỉ/hostname của VM B có route và quyền phù hợp, không phải `localhost` của Pod. (4) DB ghi vào virtual disk/persistent storage do VM B dùng; độ bền cuối cùng phụ thuộc storage policy, không phải chỉ chữ “VM”. Nếu VM B bị hủy, kết quả giữ/mất disk phụ thuộc loại disk và quy trình teardown.
+**Solution guide:** (1) Two Linux guest kernels in VM A and VM B; Pods do not create extra kernels. (2) Two containers in a standard Pod share a network namespace, so they share loopback. (3) Web calls DB via VM B's routed address/hostname with matching permissions, not the Pod's `localhost`. (4) DB writes to virtual disk / persistent storage used by VM B; ultimate durability depends on storage policy, not just the word "VM." If VM B is destroyed, whether the disk survives depends on disk type and teardown policy.
 
-### Bài 26 — Thiết kế lựa chọn hạ tầng
+### Exercise 26 — Designing Infrastructure Choices
 
-Một công ty có ba nhóm workload: (A) web API triển khai nhiều lần mỗi ngày và phụ thuộc cùng một Linux kernel; (B) thử nghiệm driver/kernel riêng; (C) chạy mã người dùng không tin cậy trong các phiên ngắn.
+A company has three workload groups: (A) web APIs deployed multiple times per day sharing the same Linux kernel requirements; (B) testing custom drivers/kernels; (C) running untrusted user code in short sessions.
 
-**Yêu cầu:** Đề xuất môi trường cho mỗi nhóm và nêu giới hạn.
+**Prompt:** Propose an environment for each group and state its limits.
 
-**Hướng giải:** (A) Container trên node Linux hoặc VM Linux với CI/CD và storage ngoài phù hợp, kiểm soát secret/quota/health check. (B) VM có guest OS/kernel riêng hoặc host chuyên biệt nếu cần thiết bị, với quyền điều khiển và rollback. (C) microVM/VM hoặc sandbox được thiết kế cho mã đối kháng, phối hợp quota, timeout, filesystem/mạng giới hạn, patching và giám sát. Không có đáp án duy nhất; phải đối chiếu threat model, chi phí và mức tương thích.
+**Solution guide:** (A) Containers on Linux nodes or Linux VMs with CI/CD and external storage, enforcing secrets/quotas/health checks. (B) VMs with separate guest OS/kernels or dedicated hosts if hardware devices require it, with full control and rollback. (C) MicroVMs/VMs or sandboxes built for adversarial code, combined with quotas, timeouts, restricted filesystems/networks, patching, and monitoring. No single answer fits all; match against threat model, cost, and compatibility.
 
-## 21. Tổng kết và checklist: đọc ranh giới từ trong ra ngoài
+## 21. Summary and Checklists: Reading Boundaries Inside Out
 
-Câu hỏi “máy vật lý, máy ảo và container khác nhau ở đâu?” không nên trả lời bằng kích thước file hay tốc độ khởi động đơn lẻ. Hãy đi từ **chương trình đang chạy** xuống **kernel**, tiếp tục tới **phần cứng**, rồi quay ra những ranh giới của filesystem, network, bảo mật và vận hành.
+The question "how do physical machines, virtual machines, and containers differ?" should never be answered solely by file size or startup speed. Trace from the **running program** down to the **kernel**, onward to **hardware**, and back out across filesystem, network, security, and operational boundaries.
 
-### 21.1. Bảng so sánh cô đọng
+### 21.1. Concise Comparison Table
 
-| Câu hỏi | Bare metal chạy OS trực tiếp | System VM thông thường | Linux container thông thường |
+| Question | Bare metal running OS directly | Typical system VM | Typical Linux container |
 |---|---|---|---|
-| CPU thực thi ứng dụng? | CPU vật lý qua OS scheduler | vCPU được hypervisor/host lên lịch lên CPU vật lý | CPU được host OS scheduler cấp thời gian |
-| Kernel nhận Linux syscall? | Host Linux kernel nếu OS là Linux | **Guest Linux kernel** của VM | **Host Linux kernel** nơi container chạy |
-| Có guest kernel cho mỗi đơn vị? | Không, dùng kernel OS hiện có | **Có** theo mô hình VM hệ thống | **Không** theo mô hình container thông thường |
-| Đơn vị cô lập chính? | Process/user/OS policy | Guest OS + virtual hardware | Process group + namespace/cgroup/security policy |
-| Filesystem? | Host filesystem/mount | Guest filesystem trên virtual disk | Image/rootfs + writable layer + mount/volume |
-| Network `localhost`? | Network namespace hiện tại trên host | Loopback của guest VM | Loopback của network namespace container/Pod |
-| CPU/RAM riêng tuyệt đối? | Không mặc nhiên | Không mặc nhiên; vCPU/RAM do host phân phối | Không mặc nhiên; quota và scheduler |
-| Kernel cập nhật ở đâu? | Host OS | Guest OS, cộng cả host/hypervisor bên dưới | Host kernel của container, có thể nằm trong VM |
-| Dữ liệu bền nhờ đâu? | Thiết kế disk/storage | Thiết kế virtual/persistent disk | Volume/DB/storage có lifecycle độc lập |
-| Bảo mật được bảo đảm tuyệt đối? | Không | Không | Không |
+| What CPU executes the app? | Physical CPU via OS scheduler | vCPU scheduled onto physical CPU by hypervisor/host | CPU time allocated by host OS scheduler |
+| Which kernel receives Linux syscalls? | Host Linux kernel (if OS is Linux) | VM's **guest Linux kernel** | **Host Linux kernel** hosting the container |
+| Separate guest kernel per unit? | No; uses existing OS kernel | **Yes**, in system VM model | **No**, in standard container model |
+| Primary unit of isolation? | Process/user/OS policies | Guest OS + virtual hardware | Process group + namespaces/cgroups/security policies |
+| Filesystem? | Host filesystem/mounts | Guest filesystem on virtual disk | Image/rootfs + writable layer + mounts/volumes |
+| Network `localhost`? | Current host network namespace | Guest VM loopback | Container/Pod network namespace loopback |
+| Strictly dedicated CPU/RAM? | Not by default | Not by default; vCPU/RAM scheduled by host | Not by default; quotas and scheduler |
+| Where is the kernel patched? | Host OS | Guest OS, plus host/hypervisor below | Container host kernel (which may sit inside a VM) |
+| What gives durable data? | Disk/storage design | Virtual/persistent disk design | Volumes/DBs/storage with independent lifecycles |
+| Is security guaranteed absolutely? | No | No | No |
 
-Đây là **bảng của mô hình thông dụng**. Các trường hợp như VM-based containers, Windows containers, rootless runtime, host networking hoặc device passthrough cần ghi lại ranh giới theo cấu hình thật.
+This is a **table for typical models**. Cases such as VM-based containers, Windows containers, rootless runtimes, host networking, or device passthrough must record boundaries matching their actual configuration.
 
-### 21.2. Cây câu hỏi khi nhìn một workload
+### 21.2. Decision Tree When Inspecting a Workload
 
 ~~~text
-Bắt đầu: Đây là một process đang chạy ở đâu?
+Start: Where is this process running?
                  |
                  v
-     Có kernel riêng cho môi trường chạy không?
+   Does the runtime have its own kernel?
           /                    \
-        Có                    Không
+        Yes                    No
         |                       |
         v                       v
-   Guest OS/VM?          Dùng kernel của OS nào?
+   Guest OS/VM?          Which OS kernel does it use?
         |                       |
         v                       v
-   Hypervisor gì?        Namespace/cgroup nào?
-   Virtual devices?      Mount/network/capabilities?
+   Which hypervisor?     Which namespaces/cgroups?
+   Virtual devices?      Mounts/network/capabilities?
         \                       /
          \                     /
           v                   v
-       Tài nguyên vật lý và nguồn dữ liệu chung?
+     Shared physical resources and data stores?
                         |
                         v
-        Lỗi/đặc quyền/dữ liệu có thể lan tới đâu?
+      How far can bugs, privileges, or data leak?
                         |
                         v
-          Chọn mô hình theo yêu cầu thực tế
+        Choose model by real requirements
 ~~~
 
-Không thể chỉ hỏi “có Docker không?” rồi kết luận tất cả các tầng khác. **Một ứng dụng có thể chạy trong container của VM Linux được cấp bởi hypervisor trên bare-metal host.**
+You cannot just ask "does it use Docker?" and deduce every other layer. **An application can run inside a container inside a Linux VM hosted by a hypervisor on a bare-metal host.**
 
-### 21.3. Checklist về kernel và phần cứng
+### 21.3. Kernel and Hardware Checklist
 
-- [ ] Đã xác định **OS/kernel nào nhận system call** của ứng dụng?
-- [ ] Có guest OS/kernel riêng hay chỉ là namespace trên kernel dùng chung?
-- [ ] Hypervisor/VMM nằm ở đâu trong sơ đồ, có thành phần host OS không?
-- [ ] CPU architecture và user-space binary ABI có tương thích không?
-- [ ] Có đang dùng emulation/translation thay cho virtualization native?
-- [ ] Device, GPU, NIC hoặc filesystem cần driver/quyền đặc thù nào?
-- [ ] vCPU có bảo đảm dedicated core hay chỉ là đối tượng scheduling?
-- [ ] Hiểu rằng một kernel Linux container có thể chính là **kernel guest VM**, không phải kernel máy vật lý?
+- [ ] Have you identified **which OS/kernel receives the application's system calls**?
+- [ ] Is there an isolated guest OS/kernel, or only namespaces over a shared kernel?
+- [ ] Where do hypervisor/VMM components sit in the diagram, and is there a host OS component?
+- [ ] Are CPU architecture and user-space binary ABI compatible?
+- [ ] Is emulation/translation used instead of native virtualization?
+- [ ] Which drivers or special permissions do devices, GPUs, NICs, or filesystems need?
+- [ ] Are vCPUs guaranteed dedicated cores, or are they scheduled objects?
+- [ ] Do you recognize that a Linux container's host kernel may itself be a **VM guest kernel**, not the physical machine kernel?
 
-### 21.4. Checklist về container isolation
+### 21.4. Container Isolation Checklist
 
-- [ ] PID, mount, UTS, IPC, network, user và các namespace liên quan đã được kiểm tra?
-- [ ] Biết `localhost` thuộc network namespace nào?
-- [ ] Có phân biệt network namespace chia sẻ trong Pod với container riêng lẻ?
-- [ ] Cgroup có CPU/memory/PIDs/I/O limits phù hợp không?
-- [ ] Có biết request/quota khác nhau thế nào?
-- [ ] Image có đúng architecture, kernel compatibility và dependency?
-- [ ] Quyền root/capabilities/seccomp/LSM/mount có được hạn chế theo threat model?
-- [ ] Không cấp runtime host socket hoặc privileged mode cho mã không tin cậy ngoài ý muốn?
-- [ ] Có kiểm tra rootless/user namespace mapping nếu dùng làm một lớp phòng vệ?
+- [ ] Have PID, mount, UTS, IPC, network, user, and relevant namespaces been checked?
+- [ ] Do you know which network namespace `localhost` belongs to?
+- [ ] Did you distinguish shared Pod network namespaces from standalone containers?
+- [ ] Do cgroups enforce appropriate CPU/memory/PIDs/I/O limits?
+- [ ] Do you distinguish requests/reservations from quotas/limits?
+- [ ] Does the image match architecture, kernel compatibility, and dependencies?
+- [ ] Are root privileges/capabilities/seccomp/LSMs/mounts restricted to the threat model?
+- [ ] Have you avoided exposing host runtime sockets or privileged mode to untrusted code unintentionally?
+- [ ] Have rootless / user-namespace mappings been verified if used as a defense layer?
 
-### 21.5. Checklist về dữ liệu và mạng
+### 21.5. Data and Networking Checklist
 
-- [ ] Phân biệt **container image**, **writable layer**, **volume** và dữ liệu ở DB/object storage.
-- [ ] Có biết restart, delete, recreate hay migrate sẽ giữ/mất dữ liệu nào?
-- [ ] Dữ liệu quan trọng có backup/restore và kiểm thử khôi phục?
-- [ ] Snapshot có nhất quán với ứng dụng/transaction khi cần?
-- [ ] Phân biệt virtual disk của VM với physical/remote storage bên dưới?
-- [ ] Có biết port nào được publish, bind trên địa chỉ host nào?
-- [ ] DNS, firewall, routing và network policy có đúng quyền giữa service?
-- [ ] Ứng dụng có vô tình dùng `localhost` để chỉ DB khác container/VM không?
-- [ ] Secret không bị đóng cứng trong image hoặc ghi lộ qua log?
-- [ ] Nhiều replica có bảo vệ transaction và idempotency tại nguồn dữ liệu chung?
+- [ ] Distinguish **container images**, **writable layers**, **volumes**, and data in DBs/object storage.
+- [ ] Know which data survives or disappears across restarts, deletes, recreations, and migrations.
+- [ ] Does critical data have backups/restores and tested recovery procedures?
+- [ ] Are snapshots application/transaction-consistent when required?
+- [ ] Distinguish a VM's virtual disk from underlying physical/remote storage.
+- [ ] Know which ports are published and on which host IP addresses they bind.
+- [ ] Do DNS, firewalls, routing, and network policies enforce proper inter-service rules?
+- [ ] Might the app accidentally use `localhost` to refer to a DB in another container/VM?
+- [ ] Are secrets kept out of image layers and unexposed in logs?
+- [ ] Do multiple replicas protect transactions and idempotency at shared data stores?
 
-### 21.6. Checklist về hiệu năng và vận hành
+### 21.6. Performance and Operations Checklist
 
-- [ ] Có so sánh thời gian **ready**, không chỉ startup của runtime?
-- [ ] CPU quota, memory limit, noisy neighbor và contention đã được xét?
-- [ ] Kiểm thử I/O và network có cùng điều kiện khi so sánh không?
-- [ ] Dùng các số đo p50/p95/p99, throughput, RAM, CPU và chi phí vận hành?
-- [ ] Có biết lỗi process, container, guest kernel, host kernel và phần cứng ảnh hưởng tới đâu?
-- [ ] Ai chịu trách nhiệm patch host kernel, guest kernel, image và hypervisor?
-- [ ] Workload có được shutdown/restart và xử lý signal đúng?
-- [ ] Orchestrator có health check, readiness, replicas và rollback thích hợp?
-- [ ] Runtime sandbox/microVM thực tế có ranh giới đúng như mong muốn?
-- [ ] Đã chọn công nghệ theo yêu cầu **trust, compatibility, persistence và operations**, không theo khẩu hiệu?
+- [ ] Did you compare **ready** time, not just container-runtime startup?
+- [ ] Were CPU quotas, memory limits, noisy neighbors, and contention accounted for?
+- [ ] Did I/O and network benchmarks keep conditions identical across comparisons?
+- [ ] Are p50/p95/p99, throughput, RAM, CPU, and operational costs tracked?
+- [ ] Do you know the blast radius of process, container, guest-kernel, host-kernel, and hardware failures?
+- [ ] Who is responsible for patching host kernels, guest kernels, images, and hypervisors?
+- [ ] Do workloads shut down, restart, and handle signals properly?
+- [ ] Does the orchestrator configure appropriate health checks, readiness probes, replicas, and rollbacks?
+- [ ] Do sandbox/microVM runtimes deliver the intended execution boundaries?
+- [ ] Were technologies selected for **trust, compatibility, persistence, and operations**, not slogans?
 
-### 21.7. Sáu kết luận phải thuộc
+### 21.7. Six Conclusions to Remember
 
-1. **Máy vật lý** là phần cứng thật; “bare metal” thường nói tới triển khai OS/workload trực tiếp trên phần cứng ở tầng đang xét.
-2. **Máy ảo hệ thống** đưa ra phần cứng ảo và cho phép boot **guest kernel/OS riêng**; hypervisor/host quản lý những tài nguyên phần cứng chia sẻ.
-3. **Linux container điển hình** cô lập nhóm **tiến trình/user space trên một kernel dùng chung** nhờ namespace, cgroup, filesystem và các cơ chế quyền khác.
-4. **Image và container, guest disk và volume, namespace và quota là những khái niệm khác nhau**; phải hiểu rõ mới bảo vệ được dữ liệu và tài nguyên.
-5. **Ranh giới có thể lồng nhau**: container nằm trong VM, VM nằm trên host vật lý; API kiểu container có thể được thực thi bằng microVM/sandbox.
-6. **Không có lựa chọn nào đúng cho mọi workload**: hiệu năng, bảo mật, khả năng phục hồi và chi phí phụ thuộc nhu cầu, cấu hình và những bảo đảm được kiểm chứng.
+1. **Physical machines** are real hardware; "bare metal" typically refers to deploying the OS/workload directly on hardware at the examined layer.
+2. **System virtual machines** present virtual hardware and boot a **separate guest kernel/OS**; the hypervisor/host manages shared hardware resources.
+3. **Typical Linux containers** isolate groups of **processes/user space on a shared kernel** via namespaces, cgroups, filesystems, and privilege controls.
+4. **Images vs. containers, guest disks vs. volumes, namespaces vs. quotas are distinct concepts** that must be separated to protect data and resources.
+5. **Boundaries can nest**: containers run in VMs, VMs run on physical hosts; container-style APIs can execute inside microVMs/sandboxes.
+6. **No single choice fits all workloads**: performance, security, resilience, and cost depend on requirements, configurations, and verified guarantees.
 
-**Kết luận:** Ranh giới cốt lõi nằm ở **điểm kernel được tách hay chia sẻ** và **lớp nào kiểm soát CPU, bộ nhớ, thiết bị, filesystem và network**. VM thường tách một môi trường guest OS/kernel khỏi hypervisor; container Linux thông thường tổ chức process trong những góc nhìn riêng nhưng vẫn dùng kernel host; bare metal là phần cứng cùng hệ điều hành trực tiếp trong mô hình xét. Nhìn đúng các ranh giới ấy giúp ta thiết kế quyền truy cập, giới hạn tài nguyên, lưu trữ bền, mạng, kiểm thử độ trễ và phục hồi lỗi một cách có cơ sở — thay vì coi mọi môi trường thực thi đều là “một chiếc máy giống nhau” chỉ khác cách khởi động.
+**Conclusion:** The core boundary lies in **where the kernel is separated or shared** and **which layer controls CPU, memory, devices, filesystems, and networking**. VMs typically separate a guest OS/kernel environment via a hypervisor; standard Linux containers organize processes into isolated views while sharing the host kernel; bare metal runs hardware and an OS directly in the model considered. Seeing those boundaries accurately enables sound design of permissions, resource limits, durable storage, networking, latency testing, and fault recovery—instead of treating every execution environment as "the same kind of machine" differing only in how it starts.

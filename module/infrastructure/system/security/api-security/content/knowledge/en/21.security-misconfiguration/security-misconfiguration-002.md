@@ -1,97 +1,97 @@
-# HTTP method hoặc endpoint không cần thiết
+# Unnecessary HTTP methods or endpoints
 
-Mỗi HTTP method và endpoint được công khai đều mở thêm một đường để client tương tác với hệ thống. Nếu API vô tình cho phép những method không cần dùng, giữ lại endpoint thử nghiệm hoặc để lộ route quản trị, kẻ tấn công có thêm cơ hội dò tìm và khai thác chức năng ngoài dự kiến. Rủi ro này thường đến từ cấu hình mặc định quá rộng, route cũ chưa được gỡ, controller dùng mapping tổng quát hoặc gateway và ứng dụng áp dụng chính sách khác nhau.
+Every publicly exposed HTTP method and endpoint opens another path for clients to interact with the system. If an API inadvertently allows unused methods, retains test endpoints, or exposes administrative routes, attackers gain additional opportunities to probe and exploit unintended functionality. This risk commonly arises from overly broad default configurations, unremoved legacy routes, controllers using generic mappings, or mismatched policies between gateways and applications.
 
-**Attack surface** của API là tập hợp các điểm mà người dùng hoặc hệ thống bên ngoài có thể tương tác. Thu hẹp attack surface nghĩa là chỉ công bố endpoint và HTTP method thực sự phục vụ nghiệp vụ, áp dụng quyền phù hợp cho từng thao tác và loại bỏ đường truy cập không còn cần thiết. Việc này không thay thế authentication, authorization hay validation; nó giảm số đường mà các kiểm soát đó phải bảo vệ.
+An API's **attack surface** is the set of points through which external users or systems can interact with it. Reducing the attack surface means exposing only the endpoints and HTTP methods that genuinely serve business needs, enforcing appropriate permissions for each operation, and removing access paths that are no longer needed. This does not replace authentication, authorization, or validation; it reduces the number of paths those controls must protect.
 
-Trong API Security, cần quản lý endpoint theo inventory có owner, mục đích, consumer và trạng thái vòng đời. Mỗi route chỉ nên ánh xạ các HTTP method được thiết kế rõ ràng. Những method như `TRACE`, `CONNECT` hoặc WebDAV methods thường không cần thiết trên API ứng dụng và nên bị vô hiệu hóa ở web server/proxy nếu không có nhu cầu cụ thể. `OPTIONS` và `HEAD` cần được đánh giá riêng vì có thể phục vụ CORS preflight hoặc kiểm tra metadata.
+In API Security, endpoints should be managed through an inventory with owners, purposes, consumers, and lifecycle statuses. Each route should map only explicitly designed HTTP methods. Methods such as `TRACE`, `CONNECT`, or WebDAV methods are generally unnecessary on application APIs and should be disabled at the web server or proxy if there is no specific need. `OPTIONS` and `HEAD` should be evaluated individually because they may serve CORS preflight requests or metadata checks.
 
-## 1. Vì sao method và endpoint thừa tạo rủi ro?
+## 1. Why do extra methods and endpoints create risk?
 
-Một API có thể hoạt động đúng với `GET /api/orders/{id}` và `POST /api/orders`, nhưng cấu hình server hoặc controller lại vô tình chấp nhận thêm `PUT`, `DELETE`, `TRACE` hoặc method khác. Tương tự, hệ thống có thể chỉ công bố `/api/v1/orders` cho client nhưng vẫn giữ `/internal/debug`, `/test`, `/admin`, `/old-api` hoặc endpoint actuator trên cùng host.
+An API may work properly with `GET /api/orders/{id}` and `POST /api/orders`, yet the server or controller configuration might inadvertently accept `PUT`, `DELETE`, `TRACE`, or other methods. Similarly, a system might publish only `/api/v1/orders` to clients while still leaving `/internal/debug`, `/test`, `/admin`, `/old-api`, or actuator endpoints on the same host.
 
-Những đường truy cập thừa có thể gây ra các rủi ro sau:
+These extra access paths can introduce the following risks:
 
-- **Vượt qua giả định của ứng dụng:** một method không được giao diện sử dụng vẫn có thể gọi trực tiếp bằng HTTP client hoặc script.
-- **Thực hiện hành động không được dự kiến:** nếu route cho phép `PUT` hoặc `DELETE` ngoài ý muốn, dữ liệu có thể bị thay đổi hoặc xóa.
-- **Lộ thông tin triển khai:** endpoint debug, metrics, schema, health detail hoặc tài liệu API có thể tiết lộ version, topology, tên service và cấu hình.
-- **Bỏ qua kiểm soát ở một tầng:** gateway chỉ giới hạn `GET` và `POST`, nhưng backend vẫn có route `DELETE`; hoặc proxy chặn một method nhưng đường nội bộ gọi thẳng ứng dụng lại không chặn.
-- **Tăng khả năng dò tìm:** method discovery, route alias và endpoint cũ giúp attacker lập bản đồ chức năng và phiên bản chưa được vá.
-- **Tạo đường vòng authorization:** endpoint legacy có thể thiếu kiểm tra object-level, tenant hoặc property-level mà endpoint mới đã có.
-- **Khó giám sát và bảo trì:** route trùng, method override hoặc nhiều alias khiến log, rate limit và policy không thống nhất.
+- **Bypassing application assumptions:** a method unused by the UI can still be called directly with an HTTP client or script.
+- **Executing unintended actions:** if a route unintentionally allows `PUT` or `DELETE`, data may be modified or deleted.
+- **Exposing implementation details:** debug, metrics, schema, health detail, or API documentation endpoints can reveal versions, topology, service names, and configurations.
+- **Bypassing controls at one layer:** the gateway restricts to `GET` and `POST`, while the backend still has a `DELETE` route; or a proxy blocks a method, while an internal path calling the application directly does not.
+- **Increasing discoverability:** method discovery, route aliases, and old endpoints help attackers map functionality and unpatched versions.
+- **Creating authorization bypasses:** legacy endpoints may lack object-level, tenant, or property-level checks present on newer endpoints.
+- **Complicating monitoring and maintenance:** duplicate routes, method overrides, or multiple aliases lead to inconsistent logs, rate limits, and policies.
 
-Không phải mọi method ít dùng đều là lỗ hổng. Rủi ro nằm ở việc method hoặc endpoint được bật mà không có mục đích, owner, kiểm soát truy cập và quy trình vận hành rõ ràng.
+Not every rarely used method is a vulnerability. The risk lies in methods or endpoints being enabled without a clear purpose, owner, access control, and operational lifecycle.
 
-## 2. Inventory endpoint và method
+## 2. Endpoint and method inventory
 
-Trước khi tắt một route, cần biết hệ thống thực sự đang công bố những gì. Không nên chỉ dựa vào tài liệu OpenAPI vì tài liệu có thể cũ hoặc không bao gồm route được tạo động, endpoint nội bộ và cấu hình web server.
+Before disabling a route, you need to know what the system is actually exposing. Do not rely solely on OpenAPI documentation, as it may be outdated or omit dynamically generated routes, internal endpoints, and web server configurations.
 
-Inventory nên kết hợp:
+An inventory should combine:
 
-- Route mapping trong framework/controller và router của từng service.
-- OpenAPI hoặc API catalog đang được publish.
-- Cấu hình ingress, reverse proxy, API gateway, load balancer và web server.
-- Endpoint quản trị, health, metrics, debug, schema, documentation và test fixture.
-- Access log và telemetry theo route template/method trong một khoảng thời gian đủ đại diện.
-- Consumer, service owner, mục đích nghiệp vụ, loại dữ liệu và mức độ nhạy cảm.
+- Route mappings in framework controllers and each service's router.
+- Published OpenAPI specifications or API catalogs.
+- Configurations of ingress, reverse proxies, API gateways, load balancers, and web servers.
+- Administrative, health, metrics, debug, schema, documentation, and test fixture endpoints.
+- Access logs and telemetry by route template/method over a representative period.
+- Consumers, service owners, business purposes, data types, and sensitivity levels.
 
-Một bảng inventory tối thiểu có thể như sau:
+A minimal inventory table might look like this:
 
-| Route | Method cần thiết | Consumer | Owner | Trạng thái |
+| Route | Required methods | Consumer | Owner | Status |
 | --- | --- | --- | --- | --- |
-| `/api/orders` | `GET`, `POST` | Web app, mobile app | Orders team | Public API đã duyệt |
-| `/api/orders/{id}` | `GET`, `PATCH` | Web app, mobile app | Orders team | Public API đã duyệt |
-| `/api/orders/{id}/cancel` | `POST` | Web app | Orders team | Hành động nghiệp vụ có quyền riêng |
-| `/actuator/health` | `GET` | Orchestrator | Platform team | Chỉ mạng quản trị/health probe |
-| `/actuator/env` | Không công khai | Không có consumer công khai | Platform team | Tắt hoặc giới hạn chặt |
-| `/api/v1/legacy-export` | Không còn cần | Consumer cũ đã chuyển đổi | Data team | Đang sunset rồi gỡ |
+| `/api/orders` | `GET`, `POST` | Web app, mobile app | Orders team | Approved public API |
+| `/api/orders/{id}` | `GET`, `PATCH` | Web app, mobile app | Orders team | Approved public API |
+| `/api/orders/{id}/cancel` | `POST` | Web app | Orders team | Business action with dedicated permission |
+| `/actuator/health` | `GET` | Orchestrator | Platform team | Management network / health probe only |
+| `/actuator/env` | Not public | No public consumer | Platform team | Disabled or strictly restricted |
+| `/api/v1/legacy-export` | No longer needed | Legacy consumers migrated | Data team | Sunsetting then removing |
 
-Ví dụ trên chỉ minh họa cách phân loại. Method và route thực tế phải được xác nhận với owner và consumer trước khi thay đổi.
+The example above only illustrates classification. Actual methods and routes must be confirmed with owners and consumers before making changes.
 
-### 2.1. Phân loại endpoint theo phạm vi
+### 2.1. Classifying endpoints by scope
 
-Có thể phân loại route thành:
+Routes can be classified into:
 
-- **Public/business API:** phục vụ consumer bên ngoài hoặc ứng dụng người dùng; cần contract và authorization rõ ràng.
-- **Internal service API:** chỉ dành cho workload/service đã xác thực; cần network policy, workload identity và quyền tối thiểu.
-- **Management/operations API:** health, metrics, diagnostics, configuration và administration; cần tách host/network hoặc authentication mạnh.
-- **Development/test API:** mock, seed, debug, fixture, profiling; không được triển khai công khai ở production.
-- **Deprecated API:** phiên bản hoặc route cũ đang được sunset; phải có owner, thời hạn và kế hoạch loại bỏ.
+- **Public/business API:** serves external consumers or user applications; requires clear contracts and authorization.
+- **Internal service API:** intended only for authenticated workloads/services; requires network policies, workload identity, and least privilege.
+- **Management/operations API:** health, metrics, diagnostics, configuration, and administration; requires a separate host/network or strong authentication.
+- **Development/test API:** mocks, seeds, debug, fixtures, profiling; must not be publicly deployed in production.
+- **Deprecated API:** legacy versions or routes being sunset; must have an owner, deadline, and removal plan.
 
-Không coi từ `internal` trong URL là biện pháp bảo vệ. Route nội bộ vẫn có thể bị truy cập nếu mạng, gateway hoặc workload identity cấu hình sai.
+Do not treat the word `internal` in a URL as a security control. Internal routes can still be reached if networks, gateways, or workload identities are misconfigured.
 
-### 2.2. Phát hiện route không được khai báo
+### 2.2. Detecting undeclared routes
 
-So sánh route thực tế với API catalog để tìm endpoint không có owner hoặc không có trong contract. Kiểm tra cả route được tạo từ annotation, servlet, filter, actuator, static file server và reverse proxy. Một route không xuất hiện trong OpenAPI chưa chắc là route không tồn tại.
+Compare actual routes against the API catalog to find ownerless endpoints or routes missing from the contract. Inspect routes generated by annotations, servlets, filters, actuators, static file servers, and reverse proxies. A route absent from OpenAPI does not mean it does not exist.
 
-Log lưu lượng giúp biết endpoint nào đang được sử dụng, nhưng không chứng minh endpoint không có traffic là an toàn để xóa. Có thể có batch job theo tháng, đối tác ít gọi hoặc quy trình khẩn cấp hiếm khi dùng. Trước khi gỡ, cần thông báo consumer, quan sát đủ chu kỳ nghiệp vụ và xác nhận với owner.
+Traffic logs show which endpoints are in use, but zero recent traffic does not prove an endpoint is safe to delete. Monthly batch jobs, infrequent partner integrations, or rare emergency workflows may depend on it. Before removing a route, notify consumers, observe a full business cycle, and confirm with the owner.
 
-## 3. Chỉ cho phép HTTP method cần thiết trên từng route
+## 3. Allow only necessary HTTP methods on each route
 
-HTTP method thể hiện loại thao tác mà client yêu cầu. Không nên bật tất cả method trên mọi route rồi trông chờ controller hoặc frontend tự hạn chế.
+HTTP methods express the type of operation a client requests. Do not enable all methods on every route and expect controllers or the frontend to self-restrict.
 
-| Method | Ý nghĩa phổ biến | Cách xem xét trên API |
+| Method | Common meaning | API considerations |
 | --- | --- | --- |
-| `GET` | Đọc representation; được định nghĩa là safe | Chỉ cho phép đọc dữ liệu trong phạm vi authorization; không tạo side effect nghiệp vụ. |
-| `HEAD` | Tương tự `GET` nhưng không trả response body | Giữ nếu consumer cần metadata; bảo đảm authorization và không làm lộ metadata nhạy cảm. |
-| `POST` | Gửi dữ liệu để xử lý hoặc tạo hành động | Dùng cho command/operation; cần validation, authorization, idempotency khi phù hợp. |
-| `PUT` | Tạo/thay thế representation tại URI; idempotent theo semantics HTTP | Chỉ bật khi API hỗ trợ thay thế toàn bộ tài nguyên theo contract. |
-| `PATCH` | Áp dụng thay đổi một phần | Giới hạn field, kiểm tra property authorization và semantics null/omitted. |
-| `DELETE` | Xóa hoặc yêu cầu xóa tài nguyên; idempotent theo semantics HTTP | Chỉ bật cho route có nghiệp vụ xóa; kiểm tra object, trạng thái và quyền riêng. |
-| `OPTIONS` | Hỏi các tùy chọn giao tiếp của resource | Có thể cần cho CORS preflight hoặc discovery; giới hạn thông tin và method được công bố. |
-| `TRACE` | Echo request để chẩn đoán | Thường nên tắt trên API production vì có thể phản chiếu header/dữ liệu nhạy cảm. |
-| `CONNECT` | Thiết lập tunnel đến đích | Chỉ dành cho proxy/tunnel được thiết kế riêng; không cần trên API ứng dụng thông thường. |
-| WebDAV (`PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`) | Thao tác quản lý tài nguyên WebDAV | Tắt nếu ứng dụng không cung cấp WebDAV; nếu có thì cần authorization và giới hạn rõ. |
+| `GET` | Read representation; defined as safe | Allow reading data only within authorization scope; produce no business side effects. |
+| `HEAD` | Same as `GET` without response body | Keep if consumers need metadata; enforce authorization and avoid leaking sensitive metadata. |
+| `POST` | Submit data for processing or action | Used for commands/operations; requires validation, authorization, and idempotency where appropriate. |
+| `PUT` | Create/replace representation at URI; idempotent by HTTP semantics | Enable only when the API supports full-resource replacement per contract. |
+| `PATCH` | Apply partial modification | Restrict fields, check property authorization, and define null/omitted semantics. |
+| `DELETE` | Delete or request deletion of a resource; idempotent by HTTP semantics | Enable only for routes with deletion business logic; check object, state, and dedicated permission. |
+| `OPTIONS` | Query communication options for a resource | May be needed for CORS preflight or discovery; limit exposed information and methods. |
+| `TRACE` | Echo request for diagnostics | Usually disabled on production APIs because it can reflect sensitive headers/data. |
+| `CONNECT` | Establish a tunnel to a target | Only for dedicated proxies/tunnels; unnecessary on typical application APIs. |
+| WebDAV (`PROPFIND`, `PROPPATCH`, `MKCOL`, `COPY`, `MOVE`, `LOCK`, `UNLOCK`) | WebDAV resource management operations | Disable if the application does not provide WebDAV; if enabled, enforce clear authorization and limits. |
 
-Tính chất safe hoặc idempotent của HTTP method không tự động làm request an toàn. `DELETE` có semantics idempotent nhưng vẫn là thao tác phá hủy; `PUT` idempotent nhưng vẫn có thể ghi đè dữ liệu. Authorization và validation luôn phải dựa trên hành động thực tế.
+Safe or idempotent HTTP semantics do not automatically make a request safe. `DELETE` is idempotent in semantics yet still destructive; `PUT` is idempotent yet can overwrite data. Authorization and validation must always be based on the actual action.
 
-Một số framework tự hỗ trợ `HEAD` cho route `GET` và tự tạo phản hồi `OPTIONS` liệt kê method của route. Vì vậy, inventory cần kiểm tra hành vi runtime thực tế, không chỉ tìm annotation `@HeadMapping` hoặc `@OptionsMapping` trong source.
+Some frameworks automatically support `HEAD` for `GET` routes and automatically generate `OPTIONS` responses listing a route's methods. Therefore, inventories must verify actual runtime behavior rather than just searching source code for `@HeadMapping` or `@OptionsMapping` annotations.
 
-### 3.1. Không dùng mapping tổng quát khi chỉ cần một method
+### 3.1. Do not use generic mappings when only one method is needed
 
-Trong Spring MVC, `@RequestMapping` không khai báo `method` có thể khớp nhiều HTTP method. Nếu endpoint chỉ đọc dữ liệu, hãy dùng `@GetMapping`; nếu tạo resource, dùng `@PostMapping`; nếu cập nhật, chọn `@PutMapping` hoặc `@PatchMapping` theo contract.
+In Spring MVC, `@RequestMapping` without a `method` attribute can match multiple HTTP methods. If an endpoint only reads data, use `@GetMapping`; if it creates resources, use `@PostMapping`; if it updates, choose `@PutMapping` or `@PatchMapping` per the contract.
 
-Ví dụ mapping quá rộng:
+Overly broad mapping example:
 
 ```java
 @RestController
@@ -105,7 +105,7 @@ class ReportController {
 }
 ```
 
-Mapping rõ method:
+Explicit method mapping:
 
 ```java
 @RestController
@@ -119,13 +119,13 @@ class ReportController {
 }
 ```
 
-Mapping rõ ràng giúp framework trả `405 Method Not Allowed` khi route tồn tại nhưng method không được khai báo, thay vì vô tình đưa request đến handler không được thiết kế cho method đó. Controller vẫn cần authorization ở service và không được dựa vào annotation mapping để cấp quyền truy cập object.
+Explicit mappings allow the framework to return `405 Method Not Allowed` when a route exists but the method is not declared, instead of inadvertently routing the request to a handler not designed for that method. Controllers still require service-layer authorization and must not rely on mapping annotations to grant object access.
 
-### 3.2. Quyền phải gắn với method và action
+### 3.2. Permissions must align with methods and actions
 
-`GET /api/orders/{id}` và `DELETE /api/orders/{id}` có thể dùng chung resource nhưng yêu cầu quyền khác nhau. Cấu hình authorization cần phân biệt `orders:read` với `orders:delete`; không cấp quyền xóa chỉ vì caller được đọc đơn hàng.
+`GET /api/orders/{id}` and `DELETE /api/orders/{id}` may share a resource path yet require different permissions. Authorization configuration must distinguish `orders:read` from `orders:delete`; never grant deletion rights just because a caller can read an order.
 
-Ví dụ Spring Security:
+Spring Security example:
 
 ```java
 @Bean
@@ -149,22 +149,22 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là ví dụ minh họa; ứng dụng cần cấu hình authentication, CORS allowlist và CSRF phù hợp với kiểu client. Quy tắc `anyRequest().denyAll()` đóng mặc định các request không có rule cụ thể, nhưng không thay thế method mapping ở MVC hoặc object-level authorization trong service. CORS filter xử lý preflight trước bước authorization khi được cấu hình đúng; không mở rộng `Access-Control-Allow-Methods` chỉ để làm request đi qua. Cần kiểm tra thứ tự matcher và route cụ thể để tránh rule rộng che mất rule hẹp.
+This is an illustrative example; applications must configure authentication, CORS allowlists, and CSRF appropriate to the client type. The `anyRequest().denyAll()` rule closes unconfigured requests by default, but it does not replace MVC method mappings or object-level authorization in services. When configured properly, the CORS filter handles preflight requests before authorization; do not broaden `Access-Control-Allow-Methods` just to let requests pass. Verify matcher ordering and specific routes so broad rules do not shadow narrow ones.
 
-## 4. Xử lý method không được hỗ trợ đúng cách
+## 4. Handling unsupported methods properly
 
-Khi route tồn tại nhưng method không được phép, server thường trả `405 Method Not Allowed` và có thể kèm header `Allow` liệt kê method được hỗ trợ. Nếu route không tồn tại, trả `404 Not Found`. Nếu server không nhận diện method extension, có thể trả `501 Not Implemented` theo semantics HTTP.
+When a route exists but the method is not permitted, the server typically returns `405 Method Not Allowed` and may include an `Allow` header listing supported methods. If the route does not exist, return `404 Not Found`. If the server does not recognize an extension method, it may return `501 Not Implemented` per HTTP semantics.
 
-Không nên chuyển mọi method lạ thành `200 OK`, fallback sang `GET` hoặc âm thầm thực hiện một hành động khác. Cũng không nên trả thông tin nội bộ trong error body.
+Do not turn every unknown method into `200 OK`, fall back to `GET`, or silently perform a different action. Also avoid returning internal details in the error body.
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /api/reports/123 HTTP/1.1
 Host: api.example.com
 ```
 
-Nếu report chỉ hỗ trợ đọc:
+If the report only supports reading:
 
 ```http
 HTTP/1.1 405 Method Not Allowed
@@ -172,58 +172,58 @@ Allow: GET, HEAD, OPTIONS
 Content-Type: application/problem+json
 ```
 
-Danh sách `Allow` phải phản ánh đúng contract và không quảng bá method nội bộ không cần thiết. Nếu endpoint không nên được phát hiện bởi caller chưa có quyền, tổ chức có thể dùng response policy phù hợp để giảm khả năng enumeration, nhưng phải nhất quán và không làm sai semantics ở các consumer được hỗ trợ.
+The `Allow` list must accurately reflect the contract and not advertise unnecessary internal methods. If an endpoint should not be discoverable by unauthorized callers, an organization can use an appropriate response policy to reduce enumeration, provided it is consistent and does not break semantics for supported consumers.
 
-### 4.1. Tắt TRACE và method nguy hiểm ở tầng server
+### 4.1. Disabling TRACE and dangerous methods at the server layer
 
-Các method không dùng nên bị tắt ở web server/container hoặc reverse proxy, nơi request được tiếp nhận đầu tiên. Ví dụ, cấu hình connector để không hỗ trợ TRACE; vô hiệu hóa WebDAV module nếu không sử dụng; không cấu hình proxy tunnel CONNECT cho virtual host API.
+Unused methods should be disabled at the web server, container, or reverse proxy where requests are first received. For example, configure connectors to reject `TRACE`, disable WebDAV modules if unused, and do not enable `CONNECT` proxy tunneling on API virtual hosts.
 
-Không chỉ dựa vào controller vì một số method có thể được xử lý ở web server, servlet container, static resource handler hoặc proxy trước khi vào ứng dụng. Sau khi thay đổi, cần kiểm tra từ bên ngoài qua đúng ingress production-like và kiểm tra cả đường nội bộ.
+Do not rely solely on controllers, because some methods may be handled by the web server, servlet container, static resource handler, or proxy before reaching the application. After making changes, test externally through the production-like ingress as well as internal paths.
 
-### 4.2. CORS và OPTIONS
+### 4.2. CORS and OPTIONS
 
-Browser có thể gửi `OPTIONS` preflight để hỏi server có cho phép origin, method và header dự kiến hay không. Không nên chặn toàn bộ `OPTIONS` một cách máy móc nếu API cần CORS. Cấu hình CORS cần giới hạn origin, method và header cụ thể; chỉ trả `Access-Control-Allow-Methods` cho các method thật sự được hỗ trợ.
+Browsers may send `OPTIONS` preflight requests to ask whether the server permits the intended origin, method, and headers. Do not mechanically block all `OPTIONS` requests if the API requires CORS. CORS configuration must restrict specific origins, methods, and headers; only return `Access-Control-Allow-Methods` for genuinely supported methods.
 
-CORS là chính sách trình duyệt, không phải authorization phía server. Một script, mobile app hoặc HTTP client ngoài browser vẫn có thể gọi trực tiếp endpoint. Vì vậy, mỗi method vẫn phải được kiểm tra authentication và authorization theo nghiệp vụ. Không dùng `Access-Control-Allow-Methods` làm biện pháp duy nhất để cấm `DELETE` hoặc `PUT`.
+CORS is a browser policy, not server-side authorization. Scripts, mobile apps, or non-browser HTTP clients can still call endpoints directly. Therefore, every method must still enforce business-level authentication and authorization. Never use `Access-Control-Allow-Methods` as the sole control to forbid `DELETE` or `PUT`.
 
-`OPTIONS` cũng có thể được dùng để khám phá các method được hỗ trợ. Chỉ cung cấp thông tin phù hợp với contract công khai; tránh để endpoint quản trị hoặc nội bộ bị lộ qua discovery trên public host.
+`OPTIONS` can also be used to discover supported methods. Provide only information aligned with the public contract; avoid exposing administrative or internal endpoints through discovery on public hosts.
 
-## 5. Kiểm soát method override và chuẩn hóa request
+## 5. Controlling method override and request normalization
 
-Một số ứng dụng hoặc proxy hỗ trợ method override qua header như `X-HTTP-Method-Override` hoặc form parameter `_method`, thường để client cũ gửi method không hỗ trợ trực tiếp. Nếu override được xử lý không nhất quán giữa gateway, WAF và backend, attacker có thể lợi dụng để vượt qua rule dựa trên HTTP method gốc.
+Some applications or proxies support method overrides via headers like `X-HTTP-Method-Override` or form parameters like `_method`, typically so older clients can send methods not directly supported. If overrides are handled inconsistently between the gateway, WAF, and backend, attackers can exploit this to bypass rules based on the original HTTP method.
 
-Ví dụ gateway chỉ cho `POST` nhưng backend đọc `X-HTTP-Method-Override: DELETE` và thực hiện xóa. Khi đó gateway ghi nhận POST trong khi ứng dụng thực hiện DELETE.
+For example, the gateway allows only `POST`, but the backend reads `X-HTTP-Method-Override: DELETE` and performs a deletion. The gateway logs a `POST` while the application executes a `DELETE`.
 
-Biện pháp:
+Mitigations:
 
-- Tắt method override nếu không có consumer thực sự cần.
-- Nếu cần, chỉ hỗ trợ trên route cụ thể và với client đã xác thực.
-- Chuẩn hóa method một lần tại biên tin cậy trước khi áp dụng authorization, rate limit, audit và routing.
-- Gateway, WAF, application và logging phải dùng cùng method hiệu lực.
-- Từ chối request có method override mâu thuẫn hoặc nhiều nguồn override khác nhau.
-- Không cho phép client thay đổi method sau khi authorization đã được quyết định.
+- Disable method override if no consumer genuinely needs it.
+- If needed, support it only on specific routes and for authenticated clients.
+- Normalize the method once at a trusted boundary before applying authorization, rate limiting, auditing, and routing.
+- Ensure the gateway, WAF, application, and logging use the same effective method.
+- Reject requests with conflicting method overrides or multiple override sources.
+- Do not allow clients to alter the method after authorization decisions have been made.
 
-Không nên chỉ xóa header ở một tầng rồi giả định các tầng sau cũng bỏ qua. Cần kiểm thử đường đi thực tế và xác minh framework/container có filter method override nào được bật.
+Do not just strip the header at one layer and assume downstream layers ignore it. Test the actual path and verify which method override filters are enabled in the framework or container.
 
-## 6. Gỡ endpoint thử nghiệm, debug và quản trị khỏi public surface
+## 6. Removing test, debug, and administrative endpoints from the public surface
 
-Endpoint không cần thiết không chỉ là HTTP method. Các route được thêm cho phát triển, kiểm thử hoặc vận hành cũng có thể mở rộng attack surface nếu được publish trên host công khai.
+Unnecessary endpoints are not just extra HTTP methods. Routes added for development, testing, or operations can also expand the attack surface if published on a public host.
 
-Các nhóm cần rà soát:
+Categories to review:
 
 - `/debug`, `/test`, `/mock`, `/seed`, `/fixtures`, `/internal`.
-- Endpoint bật profiling, heap dump, thread dump hoặc diagnostic.
-- Spring Boot Actuator như `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/threaddump`.
-- Swagger UI, OpenAPI JSON/YAML, GraphiQL, GraphQL introspection hoặc API explorer nếu không cần public.
-- Endpoint quản trị user, role, feature flag, job scheduler và cấu hình hệ thống.
-- Route legacy, alias cũ, API version đã sunset hoặc endpoint backup/export tạm thời.
-- Static file, backup archive, log file hoặc file cấu hình bị đặt nhầm dưới web root.
+- Endpoints enabling profiling, heap dumps, thread dumps, or diagnostics.
+- Spring Boot Actuator endpoints such as `/actuator/env`, `/actuator/configprops`, `/actuator/heapdump`, `/actuator/threaddump`.
+- Swagger UI, OpenAPI JSON/YAML, GraphiQL, GraphQL introspection, or API explorers if not needed publicly.
+- Endpoints managing users, roles, feature flags, job schedulers, and system configuration.
+- Legacy routes, old aliases, sunset API versions, or temporary backup/export endpoints.
+- Static files, backup archives, log files, or configuration files misplaced under the web root.
 
-Không phải tất cả endpoint health, metrics hoặc documentation đều phải xóa. Chúng cần được phân loại và expose theo mục đích: health probe tối thiểu có thể chỉ dành cho orchestrator; metrics chỉ dành cho monitoring network; tài liệu API có thể được publish có kiểm soát. Endpoint quản trị nên đặt trên management port/host hoặc mạng riêng và yêu cầu authentication, authorization cùng audit.
+Not all health, metrics, or documentation endpoints must be deleted. They should be classified and exposed by purpose: minimal health probes may serve only orchestrators; metrics only the monitoring network; API documentation can be published under controlled access. Administrative endpoints should sit on a separate management port/host or private network and require authentication, authorization, and auditing.
 
-### 6.1. Ví dụ giới hạn Spring Boot Actuator
+### 6.1. Example of restricting Spring Boot Actuator
 
-Chỉ expose endpoint vận hành thực sự cần dùng:
+Expose only operational endpoints that are genuinely needed:
 
 ```yaml
 management:
@@ -236,30 +236,30 @@ management:
       show-details: never
 ```
 
-Ví dụ này giới hạn danh sách endpoint được expose qua web và không hiển thị health details cho caller thông thường. Cần cấu hình security/network riêng cho `prometheus` và các endpoint quản trị, vì `exposure.include` không tự xác thực người gọi. Không expose `env`, `configprops`, `heapdump` hoặc `threaddump` ra public nếu không có use case và biện pháp bảo vệ rõ ràng.
+This example limits the list of web-exposed endpoints and hides health details from regular callers. Configure dedicated security and network controls for `prometheus` and administrative endpoints, because `exposure.include` does not authenticate callers on its own. Do not expose `env`, `configprops`, `heapdump`, or `threaddump` publicly without a clear use case and protective controls.
 
-### 6.2. Debug route và cấu hình theo môi trường
+### 6.2. Debug routes and environment-based configuration
 
-Không dùng một profile production có debug endpoint rồi dựa vào frontend không gọi đến. Hãy loại endpoint development/test khỏi artifact hoặc cấu hình production; kiểm tra cấu hình build và deployment để không bật nhầm profile. Nếu endpoint diagnostic cần thiết khi vận hành, hãy giới hạn bằng management network, workload identity hoặc quyền quản trị và audit mọi lần truy cập.
+Do not run a production profile with debug endpoints and rely on the frontend not calling them. Exclude development/test endpoints from production artifacts or configuration; verify build and deployment settings so the wrong profile is not activated. If diagnostic endpoints are operationally required, restrict them via management network, workload identity, or administrative permissions and audit every access.
 
-## 7. Gỡ route cũ theo vòng đời API
+## 7. Removing old routes across the API lifecycle
 
-Endpoint legacy thường tồn tại lâu hơn dự kiến vì consumer chưa chuyển đổi hoặc không ai chịu trách nhiệm. Cần quy trình sunset có kiểm soát:
+Legacy endpoints often linger longer than expected because consumers have not migrated or no one takes ownership. Establish a controlled sunset process:
 
-1. Xác định route, method, consumer, owner và dữ liệu/side effect liên quan.
-2. Kiểm tra traffic và dependency trong đủ chu kỳ nghiệp vụ, bao gồm batch và consumer ít hoạt động.
-3. Thông báo deprecation, cung cấp route thay thế và thời hạn chuyển đổi.
-4. Có thể trả header `Deprecation`/`Sunset` hoặc thông tin migration theo contract khi phù hợp.
-5. Theo dõi consumer còn gọi, làm việc với owner và đặt mốc ngừng nhận request.
-6. Tắt route tại gateway và ứng dụng, xóa mapping cùng test/cấu hình không còn dùng.
-7. Kiểm thử route cũ không còn thực hiện side effect và không có alias khác vẫn dẫn đến handler cũ.
-8. Cập nhật API catalog và inventory.
+1. Identify the route, method, consumers, owner, and related data/side effects.
+2. Check traffic and dependencies across a full business cycle, including batch jobs and low-frequency consumers.
+3. Announce deprecation, provide replacement routes, and set a migration deadline.
+4. Return `Deprecation`/`Sunset` headers or migration details per contract where appropriate.
+5. Track remaining callers, work with owners, and set a cutoff date to stop accepting requests.
+6. Disable the route at the gateway and application, and remove unused mappings, tests, and configurations.
+7. Verify the old route no longer triggers side effects and no other alias still reaches the old handler.
+8. Update the API catalog and inventory.
 
-Không xóa route chỉ vì log gần đây không có traffic. Một integration có thể gọi theo lịch tháng/quý hoặc chỉ chạy khi có sự cố. Cần xác nhận với owner và consumer trước khi loại bỏ.
+Do not delete a route solely because recent logs show no traffic. An integration might run monthly/quarterly or only during incidents. Confirm with owners and consumers before removal.
 
-## 8. Đồng bộ chính sách giữa gateway, proxy và ứng dụng
+## 8. Synchronizing policies across gateway, proxy, and application
 
-Một request thường đi qua nhiều tầng:
+A request typically traverses multiple layers:
 
 ```mermaid
 flowchart LR
@@ -267,46 +267,46 @@ flowchart LR
     B --> C[API Gateway / Ingress]
     C --> D[Reverse Proxy / Web Server]
     D --> E[Framework Router]
-    E --> F[Authorization và Service]
+    E --> F[Authorization and Service]
 ```
 
-Mỗi tầng có thể diễn giải method, path, header và route khác nhau. Chính sách method cần được đồng bộ:
+Each layer can interpret methods, paths, headers, and routes differently. Method policies must be aligned:
 
-- WAF/gateway chỉ forward method cần thiết cho từng route.
-- Reverse proxy và web server tắt method extension không sử dụng.
-- Framework router chỉ khai báo method cần thiết.
-- Authorization phân biệt quyền theo method/action.
-- Logging và rate limit dùng method đã chuẩn hóa.
-- Service nội bộ vẫn kiểm tra quyền nếu có thể được gọi ngoài gateway.
+- WAF/gateway forwards only required methods per route.
+- Reverse proxies and web servers disable unused extension methods.
+- Framework routers declare only required methods.
+- Authorization differentiates permissions by method/action.
+- Logging and rate limiting use the normalized method.
+- Internal services still verify permissions if reachable outside the gateway.
 
-Nếu chỉ chặn ở gateway, một route có thể bị gọi qua internal load balancer hoặc service-to-service path. Nếu chỉ chặn ở application, web server có thể xử lý `TRACE`, WebDAV hoặc static resource trước khi request tới controller. Cần kiểm thử cả ingress công khai và đường nội bộ được hỗ trợ.
+If blocked only at the gateway, a route may still be callable via an internal load balancer or service-to-service path. If blocked only at the application, the web server may process `TRACE`, WebDAV, or static resources before the request reaches the controller. Test both public ingress and supported internal paths.
 
-### 8.1. Path normalization và route alias
+### 8.1. Path normalization and route aliases
 
-Method allowlist không đủ nếu cùng một handler có thể được truy cập qua nhiều path alias hoặc qua cách chuẩn hóa khác nhau. Rà soát trailing slash, chữ hoa/thường, encoded path separator, duplicate slash, path parameter, rewrite rule và route alias giữa gateway với framework. Không để gateway kiểm tra `/admin` nhưng backend chuẩn hóa một path khác thành route quản trị.
+A method allowlist is insufficient if the same handler can be reached via multiple path aliases or different normalization behaviors. Review trailing slashes, case sensitivity, encoded path separators, duplicate slashes, path parameters, rewrite rules, and route aliases between the gateway and the framework. Never let the gateway inspect `/admin` while the backend normalizes a different path into the administrative route.
 
-Định nghĩa canonical route và chuẩn hóa một lần ở biên tin cậy. Các tầng sau phải dùng cùng biểu diễn path; authorization phải chạy trên route thực sự được dispatch. Kiểm thử các biến thể encoding và rewrite theo framework đang sử dụng.
+Define canonical routes and normalize once at a trusted boundary. Downstream layers must use the same path representation; authorization must execute against the route actually dispatched. Test encoding variants and rewrites according to the framework in use.
 
-## 9. Ví dụ kiểm thử method và endpoint
+## 9. Examples of testing methods and endpoints
 
-Kiểm thử cần xác minh method được hỗ trợ, method bị từ chối, quyền theo method và các endpoint không được publish.
+Testing must verify supported methods, rejected methods, method-level permissions, and unpublished endpoints.
 
-| Kịch bản | Request | Kết quả mong đợi |
+| Scenario | Request | Expected result |
 | --- | --- | --- |
-| Method được hỗ trợ | `GET /api/orders/123` với quyền đọc | Trả dữ liệu trong phạm vi được phép. |
-| Method không được mapping | `DELETE /api/reports/123` khi route chỉ hỗ trợ GET | `405` nếu request tới MVC mapping; có thể là `403` nếu security filter deny trước; không có side effect. |
-| Không có route | Gọi endpoint test đã gỡ | `404` hoặc response policy đã định nghĩa; không gọi handler cũ. |
-| Method nguy hiểm | `TRACE /api/orders` | Bị từ chối tại server/proxy theo cấu hình. |
-| WebDAV không dùng | `PROPFIND /api/orders` | Bị từ chối; không expose WebDAV handler. |
-| CONNECT | `CONNECT api.example.com:443` đến API virtual host | Không tạo tunnel qua API host. |
-| CORS preflight hợp lệ | `OPTIONS` với origin/method được cấu hình | Trả CORS headers phù hợp, không mở thêm method ngoài allowlist. |
-| CORS preflight không hợp lệ | Origin hoặc method không được phép | Không cấp `Access-Control-Allow-Origin/Methods` tương ứng. |
-| Method override | `POST` kèm `X-HTTP-Method-Override: DELETE` | Bị bỏ qua hoặc từ chối theo chính sách; không thực hiện DELETE ngoài ý muốn. |
-| Thiếu quyền theo method | User có `orders:read` gọi DELETE | `403`; dữ liệu không bị xóa. |
-| Endpoint quản trị | Anonymous gọi `/actuator/env` | Không truy cập được; endpoint không public. |
-| Route legacy | Consumer gọi route đã sunset sau thời hạn | Route bị tắt theo kế hoạch; không chạy side effect cũ. |
+| Supported method | `GET /api/orders/123` with read permission | Returns data within permitted scope. |
+| Unmapped method | `DELETE /api/reports/123` when route only supports GET | `405` if reaching MVC mapping; may be `403` if security filter denies earlier; no side effects. |
+| Non-existent route | Call a removed test endpoint | `404` or defined response policy; does not invoke old handler. |
+| Dangerous method | `TRACE /api/orders` | Rejected at server/proxy as configured. |
+| Unused WebDAV | `PROPFIND /api/orders` | Rejected; no WebDAV handler exposed. |
+| CONNECT | `CONNECT api.example.com:443` to API virtual host | Does not establish a tunnel through the API host. |
+| Valid CORS preflight | `OPTIONS` with configured origin/method | Returns appropriate CORS headers without opening methods beyond allowlist. |
+| Invalid CORS preflight | Disallowed origin or method | Does not grant corresponding `Access-Control-Allow-Origin/Methods`. |
+| Method override | `POST` with `X-HTTP-Method-Override: DELETE` | Ignored or rejected per policy; does not execute unintended DELETE. |
+| Missing method permission | User with `orders:read` calls DELETE | `403`; data is not deleted. |
+| Management endpoint | Anonymous caller requests `/actuator/env` | Inaccessible; endpoint is not public. |
+| Legacy route | Consumer calls sunset route after deadline | Route disabled per plan; no legacy side effects executed. |
 
-### 9.1. Ví dụ test Spring MockMvc
+### 9.1. Spring MockMvc test example
 
 ```java
 @Test
@@ -320,44 +320,44 @@ void reportEndpointRejectsDelete() throws Exception {
 }
 ```
 
-Test minh họa chạy cùng SecurityFilterChain có `anyRequest().denyAll()`, nên DELETE bị từ chối với `403` trước khi tới MVC handler mapping. Nếu muốn kiểm tra riêng hành vi router, tạo một MVC-only test không gắn security filter và xác minh `405 Method Not Allowed`. Contract nên xác định hành vi mong đợi theo tầng xử lý; trong mọi trường hợp, method không được phép không được tạo side effect.
+This illustrative test runs with a `SecurityFilterChain` that includes `anyRequest().denyAll()`, so `DELETE` is rejected with `403` before reaching MVC handler mapping. To test router behavior independently, write an MVC-only test without security filters and verify `405 Method Not Allowed`. The contract should specify expected behavior per processing layer; in all cases, disallowed methods must produce no side effects.
 
-### 9.2. Kiểm thử deployment thực tế
+### 9.2. Testing the actual deployment
 
-MockMvc không kiểm tra được cấu hình WAF, ingress, reverse proxy hoặc connector. Cần có smoke test trên môi trường tích hợp/production-like để gửi các method không dùng đến đúng hostname và xác minh chúng bị chặn ở tầng dự kiến. Kiểm tra `Allow`, CORS headers, redirect và path rewrite; xác nhận không có endpoint debug/actuator ngoài dự kiến.
+MockMvc cannot test WAF, ingress, reverse proxy, or connector configurations. Run smoke tests in an integration/production-like environment by sending unused methods to the actual hostname and verifying they are blocked at the expected layer. Inspect `Allow`, CORS headers, redirects, and path rewrites; confirm no unexpected debug or actuator endpoints exist.
 
-## 10. Monitoring và quản trị thay đổi
+## 10. Monitoring and change governance
 
-Theo dõi request theo route template và method để phát hiện method bất thường, route cũ còn traffic hoặc endpoint chưa có owner. Các tín hiệu hữu ích:
+Monitor requests by route template and method to detect unusual methods, legacy routes still receiving traffic, or ownerless endpoints. Useful signals include:
 
-- Request dùng `TRACE`, `CONNECT` hoặc WebDAV method trên API host.
-- Method không có trong OpenAPI/API catalog.
-- Tỷ lệ `405`, `404` hoặc `403` tăng đột biến trên một route.
-- Request vào debug, admin, actuator hoặc legacy endpoint từ public network.
-- Method override header xuất hiện ngoài client/route đã đăng ký.
-- Một route nhận method khác với baseline hoặc contract.
-- Consumer tiếp tục gọi endpoint đã deprecate sau thời hạn sunset.
+- Requests using `TRACE`, `CONNECT`, or WebDAV methods on API hosts.
+- Methods absent from OpenAPI/API catalogs.
+- Sudden spikes in `405`, `404`, or `403` rates on a route.
+- Requests to debug, admin, actuator, or legacy endpoints from public networks.
+- Method override headers appearing outside registered clients/routes.
+- A route receiving methods outside its baseline or contract.
+- Consumers continuing to call deprecated endpoints past the sunset deadline.
 
-Log nên ghi route template, method đã chuẩn hóa, principal/client, decision, status, source network ở mức phù hợp và correlation ID. Không ghi access token hoặc payload nhạy cảm. Alert nên có owner và hướng xử lý; một số request lạ có thể là scanner Internet thông thường, cần đánh giá tần suất và tác động trước khi khóa client hợp lệ.
+Logs should record the route template, normalized method, principal/client, decision, status, source network at an appropriate level, and correlation ID. Do not log access tokens or sensitive payloads. Alerts should have an owner and response guide; some unusual requests may be routine Internet scanners, so evaluate frequency and impact before blocking legitimate clients.
 
-Mọi thay đổi endpoint/method cần qua review: ai yêu cầu, mục đích, consumer, dữ liệu và side effect, quyền cần thiết, môi trường expose, test và thời hạn nếu là endpoint tạm thời. Endpoint thử nghiệm nên có cơ chế tự hết hạn hoặc được đưa vào inventory để tránh tồn tại vô thời hạn.
+Every endpoint/method change should undergo review: requester, purpose, consumers, data and side effects, required permissions, exposure environment, tests, and expiration if temporary. Experimental endpoints should have automatic expiration or be tracked in the inventory so they do not persist indefinitely.
 
-## 11. Checklist thu hẹp HTTP method và endpoint
+## 11. Checklist for narrowing HTTP methods and endpoints
 
-- [ ] Có inventory route/method từ application, OpenAPI, gateway, proxy và web server.
-- [ ] Mỗi endpoint có owner, mục đích, consumer và phân loại public/internal/management/test.
-- [ ] Controller/router khai báo method cụ thể; tránh mapping tổng quát không cần thiết.
-- [ ] Mỗi method có quyền chức năng riêng và vẫn kiểm tra object/property authorization.
-- [ ] Tắt `TRACE`, `CONNECT` và WebDAV methods nếu ứng dụng không cần.
-- [ ] Giữ `HEAD`/`OPTIONS` chỉ khi có use case; CORS origin/method/header được giới hạn.
-- [ ] CORS không bị dùng thay cho authorization phía server.
-- [ ] Method override bị tắt hoặc được giới hạn và chuẩn hóa nhất quán qua mọi tầng.
-- [ ] Debug, test, admin, actuator, schema và legacy endpoint không bị expose ngoài dự kiến.
-- [ ] Endpoint quản trị/metrics/health được tách mạng hoặc bảo vệ bằng identity và quyền phù hợp.
-- [ ] Route legacy có owner, thông báo deprecation/sunset và kế hoạch gỡ.
-- [ ] Gateway, proxy, web server và application áp dụng cùng allowlist method/path.
-- [ ] Test bao gồm method không hỗ trợ, CORS preflight, override, route alias và side effect.
-- [ ] Có smoke test trên ingress thực tế và theo dõi route/method lạ.
-- [ ] Thay đổi endpoint có review, audit và cập nhật API catalog.
+- [ ] Maintain a route/method inventory from applications, OpenAPI, gateways, proxies, and web servers.
+- [ ] Assign an owner, purpose, consumers, and public/internal/management/test classification to each endpoint.
+- [ ] Declare explicit methods in controllers/routers; avoid unnecessary generic mappings.
+- [ ] Assign separate functional permissions per method while still enforcing object/property authorization.
+- [ ] Disable `TRACE`, `CONNECT`, and WebDAV methods if unused by the application.
+- [ ] Keep `HEAD`/`OPTIONS` only when a use case exists; restrict CORS origins, methods, and headers.
+- [ ] Never use CORS in place of server-side authorization.
+- [ ] Disable method override or restrict and normalize it consistently across all layers.
+- [ ] Ensure debug, test, admin, actuator, schema, and legacy endpoints are not exposed unexpectedly.
+- [ ] Network-isolate or protect management/metrics/health endpoints with appropriate identity and permissions.
+- [ ] Assign owners, deprecation/sunset notices, and removal plans for legacy routes.
+- [ ] Enforce the same method/path allowlist across gateway, proxy, web server, and application.
+- [ ] Test unsupported methods, CORS preflight, overrides, route aliases, and absence of side effects.
+- [ ] Run smoke tests against actual ingress and monitor unknown routes/methods.
+- [ ] Require review, auditing, and API catalog updates for endpoint changes.
 
-Chỉ công bố method và endpoint phục vụ use case đã được xác định. Khi route có mapping cụ thể, quyền được gắn với từng hành động, endpoint quản trị/test/legacy được quản lý riêng và chính sách thống nhất từ gateway đến ứng dụng, API giảm được bề mặt tấn công và hạn chế các đường truy cập ngoài dự kiến.
+Expose only methods and endpoints that serve defined use cases. When routes have explicit mappings, permissions are bound to each action, management/test/legacy endpoints are managed separately, and policies align from gateway to application, the API reduces its attack surface and limits unintended access paths.

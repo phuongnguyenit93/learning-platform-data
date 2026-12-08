@@ -1,194 +1,194 @@
-# Tổ chức kiểm thử theo nhiều mức cùng vòng phản hồi phù hợp
+# Organizing Multi-Level Testing With Fitting Feedback Loops
 
-> **Ý chính:** Chất lượng liên tục trong Agile không đạt được bằng cách đợi đến cuối Sprint rồi chạy một bộ kiểm thử thật lớn. Một chiến lược hiệu quả kết hợp **nhiều mức kiểm thử**, chọn **mức gần nhất vẫn đủ bằng chứng** cho từng rủi ro, và đặt phản hồi ở **thời điểm người nhận còn có thể sửa sai với chi phí hợp lý**. Unit tests, component tests, contract tests, integration tests, end-to-end tests, kiểm thử khám phá và quan sát production cần **bổ trợ nhau**, không sao chép cùng một kịch bản trên mọi tầng.
+> **Key idea:** Continuous quality in Agile is never achieved by waiting until Sprint end to run one massive test suite. An effective strategy combines **multiple test levels**, chooses **the closest level providing sufficient evidence** for each risk, and places feedback at **a moment when recipients can fix mistakes at reasonable cost**. Unit tests, component tests, contract tests, integration tests, end-to-end tests, exploratory testing, and production observation must **complement one another**, not duplicate the exact same scenario across every layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích tại sao **kiểm thử nhiều mức** và **vòng phản hồi ngắn** cùng góp phần tạo Increment đáng tin, thay vì chỉ gia tăng số test.
-2. Phân biệt **static checks, unit, component, contract, integration, end-to-end, exploratory testing** và các kiểm tra thuộc tính chất lượng như bảo mật, hiệu năng, khả năng tiếp cận.
-3. Chọn cấp kiểm thử dựa trên **rủi ro, ranh giới cần quan sát, độ nhanh, độ ổn định, khả năng chẩn đoán và chi phí bảo trì**.
-4. Thiết kế vòng phản hồi từ **trước khi code → máy Developer → pull request/CI → tích hợp → phát hành → sử dụng thực**, với chính sách chất lượng rõ ở mỗi điểm.
-5. Dùng **TDD, BDD, ATDD, Definition of Done và acceptance criteria** đúng vai trò, tránh nhầm phương pháp phát triển với cấp kiểm thử.
-6. Nhận diện và xử lý **flaky tests, bộ test quá chậm, môi trường thiếu đại diện, dữ liệu thử không ổn định, sự trùng lặp và test bám chi tiết triển khai**.
-7. Lập chiến lược kiểm thử cho một luồng phần mềm có API, cơ sở dữ liệu, UI và phụ thuộc dịch vụ bên ngoài.
-8. Đánh giá hiệu quả bằng **tín hiệu chất lượng, tốc độ phản hồi, dòng công việc và outcome người dùng**, không biến coverage hoặc số lượng test thành mục tiêu tự thân.
+1. Explain why **multi-level testing** and **short feedback loops** together produce reliable Increments, rather than merely increasing test counts.
+2. Distinguish **static checks, unit, component, contract, integration, end-to-end, exploratory testing**, and quality-attribute checks like security, performance, and accessibility.
+3. Choose test levels based on **risk, boundaries observed, speed, stability, diagnosability, and maintenance cost**.
+4. Design feedback loops from **pre-coding → Developer workstation → pull request/CI → integration → release → real usage**, with clear quality policies at every point.
+5. Use **TDD, BDD, ATDD, Definition of Done, and acceptance criteria** in their proper roles, avoiding confusion between development practices and test levels.
+6. Identify and fix **flaky tests, overly slow suites, unrepresentative environments, unstable test data, duplication, and tests coupled to implementation details**.
+7. Craft a test strategy for a software flow spanning API, database, UI, and external service dependencies.
+8. Evaluate effectiveness via **quality signals, feedback speed, workflow, and user outcomes**, without turning coverage or test counts into ends in themselves.
 
-## 2. Mở đầu: vì sao “mọi test đều để cuối Sprint” nguy hiểm?
+## 2. Introduction: Why "Leave All Testing to Sprint End" Is Dangerous
 
-Một Scrum Team phát triển nền tảng học trực tuyến. Product Owner ưu tiên chức năng giúp người học lưu tiến độ để tiếp tục bài sau khi chuyển thiết bị hoặc gặp gián đoạn mạng.
+A Scrum Team builds an online learning platform. The Product Owner prioritizes a feature helping learners save progress so they can resume lessons after switching devices or experiencing network drops.
 
-Nhóm triển khai:
+The team implements:
 
-- Frontend hiển thị thông báo đã lưu.
-- API nhận yêu cầu cập nhật tiến độ.
-- Database ghi vị trí bài học.
-- Một dịch vụ định danh kiểm tra quyền truy cập.
+- Frontend showing a saved confirmation message.
+- API receiving progress-update requests.
+- Database storing lesson position.
+- Identity service checking access permissions.
 
-Từng Developer kiểm tra phần của mình bằng tay. Đến cuối Sprint mới chạy thử từ UI tới database. Khi đó phát hiện:
+Each Developer tests their piece manually. Only at Sprint end do they test from UI down to the database. Then they discover:
 
-- API chấp nhận dữ liệu nhưng UI báo thành công **trước khi** có xác nhận lưu.
-- Trường hợp mất phản hồi khiến người học không biết đã lưu hay chưa.
-- Người không có quyền có thể yêu cầu đọc dữ liệu tiến độ của người khác trong một tình huống biên.
-- Thay đổi schema làm một luồng cũ không còn hoạt động.
+- The API accepts payload yet the UI reports success **before** storage confirmation.
+- Dropped responses leave learners unsure whether progress saved.
+- Unauthorized users can read another person's progress in an edge case.
+- A schema change broke an existing flow.
 
-Lỗi xuất hiện ở nhiều lớp. Để sửa, nhóm phải quay lại quyết định nghiệp vụ, code giao diện, hợp đồng API, cách lưu và cấu hình môi trường. Thời gian tìm nguyên nhân tăng lên vì các thay đổi đã tích lũy trong nhiều ngày.
+Bugs span multiple layers. Fixing them forces revisiting business decisions, UI code, API contracts, storage logic, and environment config. Root-cause diagnosis drags on because changes accumulated over many days.
 
-**Không phải mọi lỗi đều có thể ngăn ngay ở unit test.** Nhưng nếu nhóm đặt kiểm tra phù hợp ở những ranh giới quan trọng và chạy đủ sớm, nhiều vấn đề sẽ không phải chờ tới cuối Sprint mới được biết.
+**Not every defect can be stopped right at the unit test level.** Yet when a team places fitting checks at critical boundaries and runs them early enough, many problems never wait until Sprint end to surface.
 
-> Câu hỏi thiết kế chiến lược không phải “Làm sao thêm nhiều test nhất?”, mà là **“Rủi ro nào cần biết sớm ở cấp nào, ai cần nhận kết quả và hành động gì khi kiểm tra thất bại?”**
+> The strategy design question is not "How do we add the most tests?", but **"Which risks must we learn about early at which layer, who needs the results, and what action follows when a check fails?"**
 
-## 3. Một mô hình tư duy: rủi ro – mức kiểm tra – thời điểm phản hồi
+## 3. A Mental Model: Risk – Test Level – Feedback Timing
 
-### 3.1. Ba trục cần xem đồng thời
+### 3.1. Three Axes to Consider Together
 
-| Trục | Câu hỏi chính | Ví dụ |
+| Axis | Main Question | Example |
 |---|---|---|
-| **Rủi ro / hành vi** | Sai điều gì sẽ làm người dùng mất giá trị hoặc tổ chức bị ảnh hưởng? | Báo lưu thành công giả, truy cập sai dữ liệu |
-| **Mức kiểm thử** | Phải kiểm tra qua những ranh giới nào mới có bằng chứng đáng tin? | Hàm, dịch vụ, API–database, toàn hành trình |
-| **Vòng phản hồi** | Khi nào cần nhận kết quả để sửa trước khi lỗi lan rộng? | Lúc code, trong CI, trước phát hành, sau rollout |
+| **Risk / behavior** | What failure hurts user value or harms the organization? | False save confirmation, unauthorized data read |
+| **Test level** | Which boundaries must be crossed for trustworthy evidence? | Function, service, API–database, whole journey |
+| **Feedback loop** | When are results needed to fix before defects spread? | While coding, in CI, pre-release, post-rollout |
 
-Ba trục **không trùng nhau**. Một contract test có thể chạy ở máy Developer và trong CI. Một E2E test có thể chạy trong pipeline trước phát hành và sau triển khai ở môi trường thích hợp. Một unit test có thể được tạo bằng TDD hoặc viết sau khi sửa lỗi hồi quy.
+These three axes **do not collapse into one**. A contract test can run locally and in CI. An E2E test can run pre-release in the pipeline and post-deploy in a suitable environment. A unit test can be written via TDD or added after fixing a regression bug.
 
-### 3.2. Mô hình phản hồi nhiều lớp
+### 3.2. Multi-Layer Feedback Model
 
 ~~~mermaid
 flowchart TD
-    P["Product Goal và vấn đề người dùng"] --> D["Ví dụ nghiệp vụ / acceptance criteria"]
-    D --> U["Phản hồi nhanh: static checks, unit/component"]
-    U --> C["Phản hồi ranh giới: contract, integration"]
-    C --> E["Phản hồi hành trình: E2E chọn lọc, exploratory"]
-    E --> Q{"Đạt Definition of Done và điều kiện phát hành?"}
-    Q -->|"Chưa"| F["Làm rõ lỗi, sửa tại nguồn, chạy lại kiểm tra"]
+    P["Product Goal and user problem"] --> D["Business examples / acceptance criteria"]
+    D --> U["Fast feedback: static checks, unit/component"]
+    U --> C["Boundary feedback: contract, integration"]
+    C --> E["Journey feedback: selective E2E, exploratory"]
+    E --> Q{"Meets Definition of Done and release criteria?"}
+    Q -->|"No"| F["Clarify bug, fix at source, re-run checks"]
     F --> U
-    Q -->|"Có"| I["Increment tích hợp, phát hành có kiểm soát"]
-    I --> O["Quan sát production và phản hồi người dùng"]
+    Q -->|"Yes"| I["Integrated Increment, controlled release"]
+    I --> O["Production observation and user feedback"]
     O --> P
 ~~~
 
-Sơ đồ không ngụ ý mọi thay đổi phải đi qua đúng một đường thẳng. Trong thực tế, khi có lỗi E2E, nhóm nên **đưa kiểm tra về mức nhỏ hơn nếu có thể** để phát hiện lỗi tương tự nhanh và ổn định hơn lần sau.
+The diagram does not imply every change travels one rigid straight line. In practice, when an E2E test catches a bug, the team should **push a check down to a smaller level if possible** for faster, steadier detection next time.
 
-### 3.3. Mục đích của nhiều tầng không phải “kiểm tra đi kiểm tra lại”
+### 3.3. The Goal of Multiple Layers Is Not "Testing the Same Thing Over and Over"
 
-Xem cùng một quy tắc **không báo “Đã lưu” nếu backend chưa xác nhận**:
+Consider one rule: **never report "Saved" unless the backend confirmed storage**:
 
-- **Unit:** quyết định trạng thái của một service có đúng khi nhận kết quả thất bại?
-- **Contract:** ý nghĩa của mã/trường phản hồi API có thống nhất giữa UI và backend không?
-- **Integration:** thao tác với database lỗi thật có được chuyển tới API chính xác không?
-- **E2E:** người học thực sự nhìn thấy trạng thái phù hợp qua giao diện không?
-- **Production observation:** dưới mạng và thiết bị thực tế có xuất hiện thông báo sai hoặc mất tiến độ không?
+- **Unit:** does a service's status-mapping decision behave right on failure?
+- **Contract:** do UI and backend agree on the meaning of API response codes/fields?
+- **Integration:** do real database write failures propagate accurately to the API?
+- **E2E:** does the learner actually see the appropriate status in the UI?
+- **Production observation:** under real networks and devices, do false messages or lost progress occur?
 
-Những câu hỏi này **có liên quan nhưng không giống nhau**. Trùng lặp có chủ đích ở hành trình rủi ro cao có thể hữu ích; nhân bản hàng trăm kịch bản UI để kiểm tra từng nhánh logic đơn giản thường làm hệ thống test chậm và giòn.
+These questions **relate yet differ**. Intentional overlap on high-risk journeys can help; cloning hundreds of UI scenarios just to check simple logic branches makes suites slow and brittle.
 
-## 4. Bản đồ các mức kiểm thử
+## 4. Map of Testing Levels
 
-### 4.1. Bảng phân biệt trọng tâm
+### 4.1. Key Distinctions Table
 
-| Mức / loại | Ranh giới được kiểm tra | Rủi ro chính có thể phát hiện | Tốc độ thường gặp | Điều không tự chứng minh |
+| Level / Type | Boundary Tested | Primary Risks Caught | Typical Speed | What It Cannot Prove Alone |
 |---|---|---|---|---|
-| **Static checks** | Mã/kiểu/cấu hình, chưa cần chạy ứng dụng đầy đủ | Sai kiểu, quy ước, một số mẫu lỗi và cấu hình nguy hiểm | Thường nhanh | Hành vi chạy thật và giá trị nghiệp vụ |
-| **Unit test** | Quy tắc nhỏ trong một đơn vị code, phụ thuộc có thể thay bằng test double | Điều kiện, tính toán, chuyển trạng thái | Thường rất nhanh | Hợp đồng giữa dịch vụ và môi trường thật |
-| **Component/service test** | Một thành phần hoặc dịch vụ với giao diện công khai | Hành vi cấp dịch vụ, phối hợp một số phần bên trong | Nhanh đến vừa | Toàn hệ thống hoặc bên ngoài thật |
-| **Contract test** | Kỳ vọng giữa bên cung cấp và bên sử dụng interface/API | Thay đổi schema, kiểu, trường, quy tắc giao tiếp | Nhanh đến vừa tùy thiết lập | Toàn luồng nghiệp vụ chạy thành công |
-| **Integration test** | Hai hay nhiều phần thực tương tác: API–DB, service–queue, adapter–dependency | Lỗi kết nối, ánh xạ, giao dịch, cấu hình, dữ liệu | Vừa tới chậm hơn | Hành trình người dùng cuối hoàn chỉnh |
-| **End-to-end (E2E)** | Một hành trình quan trọng qua nhiều thành phần, thường từ UI | Lỗi liên kết ở góc nhìn sử dụng, điều hướng, xử lý lỗi thực tế | Thường chậm và nhạy môi trường hơn | Mọi nhánh logic, mọi thiết bị và outcome |
-| **Exploratory test** | Người kiểm thử chủ động khám phá và điều chỉnh thử nghiệm | Trường hợp lạ, hiểu sai, bất tiện, hành vi ngoài kịch bản | Phụ thuộc phạm vi | Bộ hồi quy tự động chạy đều về sau |
-| **Kiểm tra thuộc tính chất lượng** | Bảo mật, hiệu năng, độ bền, khả năng tiếp cận... ở tầng phù hợp | Rủi ro phi chức năng hoặc xuyên suốt | Rất khác nhau | Không có một công cụ đơn lẻ bao phủ toàn bộ |
-| **Quan sát sản phẩm thực** | Telemetry, logs, metrics, traces, phản hồi người dùng | Sai lệch khi sử dụng, tải và dữ liệu thực | Liên tục hoặc theo đợt | Không thay thế bảo vệ trước khi phát hành |
+| **Static checks** | Code/types/config without full app execution | Type errors, style violations, certain bug patterns and risky configs | Usually fast | Real runtime behavior and business value |
+| **Unit test** | Small rule inside one code unit; dependencies may use test doubles | Conditionals, math, state transitions | Usually very fast | Contracts across services and real environments |
+| **Component/service test** | One component or service via its public interface | Service-level behavior, internal collaboration | Fast to moderate | Whole system or real external systems |
+| **Contract test** | Expectations between interface/API provider and consumer | Schema, type, field, or communication rule drift | Fast to moderate depending on setup | Full end-to-end business success |
+| **Integration test** | Two or more real parts interacting: API–DB, service–queue, adapter–dependency | Connection, mapping, transaction, config, data bugs | Moderate to slower | Complete end-user journey |
+| **End-to-end (E2E)** | Critical journey across multiple components, often from UI | Wiring gaps from user view, navigation, real error handling | Typically slower and more environment-sensitive | Every logic branch, device, and outcome |
+| **Exploratory test** | Tester actively explores and adapts experiments | Strange edge cases, misunderstandings, friction, off-script behavior | Depends on scope | Repeatable automated regression later |
+| **Quality attribute checks** | Security, performance, resilience, accessibility at fitting layers | Non-functional or cross-cutting risks | Varies widely | No single tool covers everything |
+| **Production observation** | Telemetry, logs, metrics, traces, user feedback | Deviations under real usage, load, and data | Continuous or periodic | Never replaces pre-release protection |
 
-Tốc độ là xu hướng, **không phải luật cố định**: một integration test nhỏ trên database tạm có thể nhanh hơn một unit test nặng mock; một E2E test có thể chạy ổn nếu môi trường được quản lý kỹ.
+Speed is a tendency, **not a fixed law**: a small integration test on a temporary DB can outrun a heavily mocked unit test; an E2E test can run steadily when environments are tightly managed.
 
-### 4.2. Static checks: tìm lỗi trước khi chạy
+### 4.2. Static Checks: Catching Bugs Before Running
 
-Ví dụ:
+Examples:
 
-- **Biên dịch/type checking** phát hiện gọi sai interface hoặc truyền sai kiểu.
-- **Formatter/linter** giúp giữ cách viết nhất quán và cảnh báo những mẫu code đáng ngờ.
-- **Static analysis** tìm một số rủi ro bảo mật hoặc chất lượng.
-- **Dependency/secret scanning** hỗ trợ phát hiện thư viện có vấn đề hoặc bí mật vô tình đưa vào repository.
+- **Compilation / type checking** catches bad interface calls or mismatched types.
+- **Formatters / linters** keep style consistent and flag suspicious patterns.
+- **Static analysis** spots certain security or quality flaws.
+- **Dependency / secret scanning** catches vulnerable libraries or secrets accidentally committed to the repository.
 
-**Giới hạn:** type check xanh không bảo đảm người học được lưu tiến độ đúng; secret scanning không thay thế chiến lược bảo mật hoặc kiểm thử quyền truy cập. Cần phản ứng theo mức nghiêm trọng của kết quả, tránh làm ngơ cảnh báo quan trọng lặp lại.
+**Limits:** green type checks do not ensure learners' progress saves accurately; secret scanning does not replace security strategy or authorization testing. Respond proportionally to finding severity instead of ignoring recurring alerts.
 
-### 4.3. Unit tests: phản hồi về quy tắc nhỏ
+### 4.3. Unit Tests: Fast Feedback on Small Rules
 
-Một unit test tốt nên:
+A good unit test should:
 
-- Có đầu vào và kết quả được diễn đạt rõ.
-- Chạy đủ nhanh để Developer dùng thường xuyên.
-- Không phụ thuộc thời gian thực, thứ tự test, mạng hoặc database thật nếu không cần.
-- Tập trung vào **hành vi cần giữ**, không khóa mọi bước triển khai.
-- Khi thất bại, giúp xác định nguyên nhân tương đối nhanh.
+- Express inputs and expected outcomes clearly.
+- Run fast enough for Developers to run continuously.
+- Avoid real wall-clock time, test ordering, network, or real databases unless needed.
+- Focus on **preserved behavior**, without locking down internal implementation steps.
+- Point relatively quickly to the root cause when failing.
 
-Ví dụ: khi repository báo lưu thất bại, hàm chuyển kết quả phải trả trạng thái **FAILED**, không được trả **CONFIRMED**.
+Example: when the repository reports storage failure, the status mapper must return **FAILED**, never **CONFIRMED**.
 
-Không phải mọi class phải có một file test riêng. Độ bao phủ cần bám **rủi ro và hành vi**, không chỉ cấu trúc thư mục của mã nguồn.
+Not every class needs a 1:1 test file. Coverage should track **risk and behavior**, not source folder structure.
 
-### 4.4. Component tests: kiểm tra hành vi một thành phần
+### 4.4. Component Tests: Checking One Component's Behavior
 
-Một component test có thể khởi tạo service cùng các collaborator nội bộ, thay adapter ngoài bằng giả lập có kiểm soát và gọi **public interface** để xác minh hành vi.
+A component test can instantiate a service with its internal collaborators, swap external adapters for controlled test doubles, and invoke its **public interface** to verify behavior.
 
-Ví dụ: gọi endpoint ở một component backend với kho dữ liệu giả, xác nhận phản hồi và validation. Nó bao phủ nhiều phần hơn unit test, nhưng vẫn nhanh nếu không cần toàn bộ hệ thống.
+Example: calling an endpoint on a backend component backed by a controlled fake store, verifying response and validation. It covers more interactions than a unit test while staying fast without booting the entire platform.
 
-**Lưu ý:** các đội không phải lúc nào cũng đặt tên unit/component/service test giống nhau. Hãy ghi rõ **phần nào là thật, phần nào là test double và ranh giới nào được xác nhận** thay vì tranh luận nhãn.
+**Note:** teams do not always name unit/component/service tests identically. Explicitly document **what is real, what is a test double, and which boundary is verified** rather than arguing labels.
 
-### 4.5. Contract tests: giữ thỏa thuận giữa các bên
+### 4.5. Contract Tests: Preserving Agreements Between Parties
 
-Khi UI và API hoặc hai dịch vụ phát triển độc lập, lỗi có thể không nằm trong nội bộ từng bên. Ví dụ UI hiểu **status = SAVED** là đã ghi bền vững, còn API dùng nó để nói **request đã được nhận**.
+When UI and API or two services evolve independently, defects can hide between them. For instance, UI treats **status = SAVED** as durably persisted, whereas API uses it to mean **request received**.
 
-Contract test có thể xác minh:
+Contract tests can verify:
 
-- Cấu trúc và kiểu dữ liệu request/response.
-- Những trường bắt buộc, giá trị có thể trả và cách version.
-- Ý nghĩa các trạng thái lỗi quan trọng.
-- Tính tương thích giữa bên cung cấp và bên sử dụng trong phạm vi đã thỏa thuận.
+- Request/response structure and data types.
+- Required fields, allowable values, and versioning rules.
+- Semantics of critical error states.
+- Compatibility between provider and consumer within agreed scope.
 
-Có thể dùng **schema-based contract testing** hoặc **consumer-driven contract testing** khi phù hợp. Một hợp đồng đã xác minh **không tự bảo đảm toàn bộ nghiệp vụ**: hai bên có thể tuân thủ đúng schema nhưng lưu tiến độ sai vì quy tắc nội bộ.
+Teams can use **schema-based** or **consumer-driven contract testing** where appropriate. A verified contract **does not guarantee full business correctness**: both sides can honor the schema yet save wrong progress due to internal rule flaws.
 
-### 4.6. Integration tests: kiểm chứng các phần hoạt động cùng nhau
+### 4.6. Integration Tests: Verifying Real Parts Working Together
 
-Ví dụ:
+Examples:
 
-- Backend thật gọi database thử để ghi/đọc tiến độ.
-- Service phát event vào message broker và consumer xử lý đúng.
-- API tương tác với hệ thống định danh trong môi trường kiểm thử.
-- Migration database tương thích với các truy vấn thiết yếu.
+- Real backend hits a test database to write/read progress.
+- Service publishes an event to a message broker and consumer handles it properly.
+- API interacts with identity service in a test environment.
+- Database migrations remain compatible with essential queries.
 
-Integration tests rất quan trọng với **giao dịch, serialization, cấu hình, permission và xử lý lỗi dependency**. Tuy nhiên, nếu chúng yêu cầu tài khoản dùng chung và dữ liệu không thể làm sạch, bộ test có thể trở nên khó chạy và không ổn định.
+Integration tests are vital for **transactions, serialization, configuration, permissions, and dependency error handling**. However, sharing test accounts without cleanup quickly makes suites hard to run and unstable.
 
-Để tăng độ tin cậy, ưu tiên dữ liệu riêng, môi trường cô lập, cleanup có kiểm soát, phiên bản dependency rõ và kết quả có thể tái hiện.
+For higher reliability, prefer isolated data, isolated environments, controlled cleanup, pinned dependency versions, and reproducible outcomes.
 
-### 4.7. End-to-end: kiểm tra ít hành trình, nhưng thật sự quan trọng
+### 4.7. End-to-End: Testing Few Journeys That Truly Matter
 
-E2E thường giúp trả lời các câu hỏi như:
+E2E tests typically answer questions like:
 
-- Người học có thể đăng nhập, mở bài, lưu rồi mở lại không?
-- Thông điệp thất bại có được thể hiện đúng khi API trả lỗi không?
-- Một tính năng hoạt động ở backend nhưng chưa nối đúng giao diện có bị phát hiện không?
+- Can a learner log in, open a lesson, save progress, and reopen it?
+- Do failure messages display accurately when the API returns errors?
+- Are backend features left unwired from the UI caught?
 
-**Không nên tạo một E2E test cho từng phép tính nhỏ**. Dùng unit/component tests cho nhiều quy tắc; dành E2E cho những hành trình có giá trị cao hoặc rủi ro liên kết mà tầng thấp khó chứng minh.
+**Never create an E2E test for every small calculation.** Use unit/component tests for rich rule permutations; reserve E2E for high-value journeys or wiring risks lower layers struggle to prove.
 
-E2E không bắt buộc phải đi qua **mọi** hệ thống ngoài; có thể thay một dịch vụ không ổn định bằng stub có hợp đồng đáng tin trong một phần kiểm tra, rồi bổ sung integration/contract test riêng với dịch vụ thực.
+E2E tests need not hit **every** external system; unstable third parties can be stubbed under a faithful contract in some runs, paired with dedicated integration/contract tests against real dependencies.
 
-## 5. Ví dụ cụ thể: cùng một quy tắc, nhiều mức phản hồi
+## 5. Concrete Example: One Rule, Multiple Feedback Levels
 
-### 5.1. Quy tắc nghiệp vụ cần bảo vệ
+### 5.1. Business Rule to Protect
 
-> “Ứng dụng chỉ báo tiến độ đã được lưu khi có xác nhận lưu hợp lệ; khi thất bại hoặc chưa xác định kết quả thì không được thông báo thành công giả.”
+> "The application reports progress as saved only upon valid save confirmation; when failed or outcome is undetermined, never display a false success confirmation."
 
-Trước khi viết test, nhóm làm rõ:
+Before writing tests, the team clarifies:
 
-1. Thế nào là **xác nhận hợp lệ**?
-2. Những trạng thái nào có thể xảy ra: **CONFIRMED, FAILED, UNKNOWN**?
-3. Khi timeout, có được thử lại? Nếu có, xử lý idempotency và đối soát ra sao?
-4. Người học nhìn thấy gì, có thể tiếp tục thao tác nào?
-5. Những chính sách nào thuộc phạm vi của lát cắt đang thực hiện?
+1. What counts as **valid confirmation**?
+2. Which states can occur: **CONFIRMED, FAILED, UNKNOWN**?
+3. On timeout, may it retry? If so, how are idempotency and reconciliation handled?
+4. What does the learner see, and which actions remain available?
+5. Which policies fall within the current slice's scope?
 
-Không tự viết cơ chế thử lại có thể làm mất dữ liệu hoặc tạo ghi trùng nếu các điều kiện này chưa được xác nhận.
+Implementing ad-hoc retries before confirming these rules risks data loss or duplicate writes.
 
-### 5.2. Unit test Java/JUnit 5 minh họa
+### 5.2. Illustrative Java/JUnit 5 Unit Tests
 
-Thiết kế một lớp chuyển kết quả kỹ thuật thành trạng thái nghiệp vụ. Đoạn code sau là **ví dụ độc lập cho một quy tắc**, chưa phải API lưu dữ liệu thật.
+Design a class translating technical outcomes into business statuses. The snippet below is a **standalone rule example**, not a real persistence API.
 
 ~~~java
 enum RepositoryOutcome {
@@ -210,7 +210,7 @@ final class SaveStatusMapper {
 }
 ~~~
 
-Một số unit tests:
+Some unit tests:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -245,11 +245,11 @@ class SaveStatusMapperTest {
 }
 ~~~
 
-Đoạn mã dùng **switch expression của Java hiện đại**. Nếu dự án dùng phiên bản Java khác, cú pháp cần điều chỉnh. Không có triển khai kho dữ liệu ở đây; vì vậy test chỉ chứng minh **ánh xạ ba trạng thái**, không chứng minh database đã lưu hoặc UI đã phản hồi chính xác.
+This snippet uses **modern Java switch expressions**. For older Java versions, adjust syntax accordingly. No real storage implementation is present here; thus these tests prove **only the three-state mapping**, not database durability or accurate UI display.
 
-### 5.3. Contract test tại ranh giới UI–API
+### 5.3. Contract Test at the UI–API Boundary
 
-Một ví dụ hợp đồng **minh họa, không phải chuẩn HTTP bắt buộc**:
+An **illustrative contract example, not a mandatory HTTP standard**:
 
 ~~~json
 {
@@ -259,125 +259,125 @@ Một ví dụ hợp đồng **minh họa, không phải chuẩn HTTP bắt bu�
 }
 ~~~
 
-Các câu hỏi contract test:
+Contract test questions:
 
-- Khi API chưa đủ bằng chứng xác nhận, trường **saveStatus** có được phép là **CONFIRMED** không? **Không** theo quy tắc này.
-- UI có biết xử lý **UNKNOWN** mà không hiển thị thông báo thành công sai không?
-- Các trường bắt buộc có nhất quán với version API và consumer hiện tại không?
-- Nếu thêm trạng thái mới, consumer có phản ứng an toàn thay vì mặc định coi là thành công không?
+- When the API lacks confirmation proof, is **saveStatus** allowed to be **CONFIRMED**? **No**, per this rule.
+- Does the UI handle **UNKNOWN** without showing a false success toast?
+- Are required fields consistent with the API version and active consumers?
+- If a new status is added, does the consumer fail safely rather than assuming success?
 
-Contract test phải bảo đảm **ý nghĩa được các bên thống nhất**, không chỉ schema có chứa chuỗi hợp lệ.
+Contract tests must protect **shared semantic meaning**, not merely valid string schemas.
 
-### 5.4. Integration test với nơi lưu thật trong môi trường thử
+### 5.4. Integration Test With Real Storage in Test Environment
 
-Một trường hợp tích hợp:
+An integration case:
 
 ~~~text
 Given:
-  Tạo người học thử có quyền và tiến độ ban đầu ở phút 3.
+  Create an authorized test learner with initial progress at minute 3.
 
 When:
-  Gửi yêu cầu lưu phút 5 qua API thật với database thử.
+  Send a save request for minute 5 through the real API backed by a test database.
 
 Then:
-  API chỉ báo CONFIRMED sau khi dữ liệu đáp ứng điều kiện xác nhận.
-  Đọc lại tiến độ trả phút 5 theo quy tắc sản phẩm.
+  API reports CONFIRMED only after data meets confirmation criteria.
+  Reading progress back returns minute 5 per product rules.
 
 And:
-  Với lỗi ghi được chủ động tạo trong môi trường thử,
-  API không báo CONFIRMED.
+  Under a deliberately induced write error in the test environment,
+  API never reports CONFIRMED.
 
 Cleanup:
-  Xóa dữ liệu thử hoặc hủy giao dịch theo cơ chế môi trường.
+  Delete test data or roll back transaction per environment mechanism.
 ~~~
 
-Test này kiểm tra **sự phối hợp API–database**, nhưng chưa xác nhận người học thấy thông điệp đúng trên giao diện.
+This verifies **API–database coordination**, though not yet whether learners see the right message in the UI.
 
-### 5.5. Acceptance/E2E test cho một hành trình quan trọng
+### 5.5. Acceptance/E2E Test for a Critical Journey
 
 ~~~gherkin
-Feature: Lưu và mở lại tiến độ học
+Feature: Save and resume learning progress
 
-  Scenario: Người học lưu thành công và tiếp tục bài
-    Given người học có quyền truy cập bài "Java cơ bản"
-    And bài học đang có tiến độ ở phút thứ 3
-    When người học tiếp tục đến phút thứ 5
-    And hệ thống xác nhận đã lưu tiến độ
-    Then người học nhìn thấy trạng thái "Đã lưu"
-    And khi mở lại bài thì tiến độ được khôi phục theo quy tắc sản phẩm
+  Scenario: Learner saves successfully and resumes lesson
+    Given learner has access to lesson "Basic Java"
+    And the lesson currently has progress at minute 3
+    When learner continues to minute 5
+    And the system confirms progress saved
+    Then learner sees status "Saved"
+    And reopening the lesson restores progress per product rules
 
-  Scenario: Lưu thất bại không bị thông báo thành công
-    Given người học đang có tiến độ chưa được xác nhận
-    When người học yêu cầu lưu
-    And dịch vụ lưu trả lỗi
-    Then giao diện không thông báo "Đã lưu"
-    And người học thấy trạng thái và hướng xử lý phù hợp
+  Scenario: Save failure never shows success notification
+    Given learner has unconfirmed progress
+    When learner triggers save
+    And the storage service returns an error
+    Then UI does not announce "Saved"
+    And learner sees appropriate status and recovery guidance
 ~~~
 
-Các bước Gherkin dùng từ khóa tiếng Anh với nội dung tiếng Việt. Để chạy tự động cần **step definitions**, thiết lập dữ liệu và môi trường thử; file scenario tự nó **không phải bài kiểm thử đã thực thi**.
+Gherkin steps use English keywords; automating them requires **step definitions**, test data setup, and an environment—the feature file itself **is not an executed test**.
 
-### 5.6. Lỗi nào thuộc mức nào?
+### 5.6. Which Bug Belongs at Which Level?
 
-| Lỗi giả định | Mức giúp phát hiện sớm | Vì sao? |
+| Hypothetical Bug | Level Enabling Earliest Detection | Why? |
 |---|---|---|
-| Chuyển **REJECTED** thành **CONFIRMED** | Unit | Sai logic ánh xạ nhỏ |
-| Backend đổi tên trường **saveStatus** | Contract | Consumer phụ thuộc cấu trúc API |
-| Ghi database thất bại vì migration không phù hợp | Integration | Cần tương tác thật với schema và truy vấn |
-| UI luôn hiện toast xanh dù API báo FAILED | Component UI hoặc E2E chọn lọc | Cần kiểm tra liên kết trạng thái tới hiển thị |
-| Người học không hiểu trạng thái UNKNOWN | Exploratory/UX test | Vấn đề hiểu và trải nghiệm |
-| Lỗi chỉ xuất hiện trên thiết bị/mạng đặc thù | Kiểm tra thiết bị phù hợp và quan sát thực | Cần điều kiện tương ứng |
+| Mapping **REJECTED** to **CONFIRMED** | Unit | Small mapping logic defect |
+| Backend renames field **saveStatus** | Contract | Consumer relies on API structure |
+| DB write fails due to bad migration | Integration | Requires real schema and query interaction |
+| UI always pops green toast despite API FAILED | UI component or selective E2E | Needs state-to-display wiring check |
+| Learners misunderstand UNKNOWN state | Exploratory/UX test | Comprehension and experience issue |
+| Bug only triggers on specific device/network | Targeted device checks and real observation | Needs matching conditions |
 
-**Tư duy tối ưu:** khi một E2E test phát hiện lỗi logic ánh xạ, thêm unit test cho nguyên nhân ở mức nhỏ để lần sau phản hồi sớm; vẫn giữ đủ E2E test để bảo vệ luồng người dùng.
+**Optimization mindset:** when an E2E test uncovers a mapping logic bug, add a unit test at the small layer for fast, steady feedback next time; keep enough E2E tests to protect the user journey.
 
-## 6. Tổ chức vòng phản hồi theo thời điểm
+## 6. Organizing Feedback Loops by Timing
 
-### 6.1. Từ lúc hiểu yêu cầu tới khi người dùng sử dụng
+### 6.1. From Understanding Requirements to User Operation
 
-| Thời điểm | Loại phản hồi ưu tiên | Người cần phản ứng | Quyết định có thể đưa ra |
+| Timing | Priority Feedback Type | Who Reacts | Possible Decisions |
 |---|---|---|---|
-| **Discovery / refinement** | Ví dụ nghiệp vụ, phản ví dụ, acceptance criteria, rủi ro | Product Owner, Developers, Tester, chuyên gia | Xác nhận phạm vi, chia nhỏ PBI, làm rõ điều chưa biết |
-| **Khi viết code trên máy Developer** | Type/lint, unit tests, component tests nhanh, TDD | Developer và người pairing | Sửa logic/thiết kế ngay |
-| **Pull request / CI** | Build, static checks, unit/component, contract/integration trọng yếu, review | Developers và người liên quan | Chặn hoặc sửa thay đổi chưa đủ điều kiện |
-| **Tích hợp trên nhánh chung** | Hợp đồng giữa services, tích hợp dữ liệu, smoke, kiểm tra hồi quy | Scrum Team/kỹ sư liên quan | Khôi phục trạng thái tích hợp đáng tin |
-| **Trước phát hành** | E2E quan trọng, security/performance/operational readiness theo rủi ro | Developers, vận hành, người có thẩm quyền khi cần | Phát hành, thu hẹp phạm vi hoặc hoãn |
-| **Sau phát hành** | Logs/metrics/traces, synthetic checks, phản hồi người dùng, outcome | Scrum Team, vận hành, Product Owner | Ứng cứu, rollback, cập nhật Product Backlog |
+| **Discovery / refinement** | Business examples, counter-examples, acceptance criteria, risks | Product Owner, Developers, Tester, specialists | Confirm scope, split PBIs, clarify unknowns |
+| **Coding on Developer machine** | Types/lint, fast unit/component tests, TDD | Developer and pair partner | Fix logic/design immediately |
+| **Pull request / CI** | Build, static checks, unit/component, key contract/integration, review | Developers and stakeholders | Block or revise subpar changes |
+| **Integration on shared branch** | Cross-service contracts, data integration, smoke, regression checks | Scrum Team / relevant engineers | Restore trustworthy integration state |
+| **Pre-release** | Critical E2E, risk-based security/performance/operational readiness | Developers, operations, authorities as needed | Release, narrow scope, or delay |
+| **Post-release** | Logs/metrics/traces, synthetic checks, user feedback, outcomes | Scrum Team, operations, Product Owner | Respond, roll back, update Product Backlog |
 
-Không có quy định **mọi bộ test chỉ được chạy ở đúng một thời điểm**. Một số bài kiểm tra quan trọng nên chạy lặp ở nhiều điểm; chính sách cụ thể tùy chi phí và mức nguy hại nếu lỗi lọt tới người dùng.
+No rule dictates **each test suite runs at only one point**. Key checks often run repeatedly across points; exact policy depends on cost and harm if bugs reach users.
 
-### 6.2. Vòng phản hồi càng gần nguồn càng dễ sửa
+### 6.2. Closer Feedback to Source Means Easier Fixes
 
-Một sai điều kiện phát hiện khi viết unit test thường dễ chẩn đoán hơn cùng lỗi phát hiện từ browser E2E sau ba tuần tích hợp. Nhưng rút ngắn phản hồi **không có nghĩa dời toàn bộ kiểm thử sang unit level**.
+A bad conditional caught during unit testing is usually far simpler to diagnose than the same flaw surfacing in a browser E2E test three weeks later. Yet shortening feedback **does not mean stuffing all testing into unit level**.
 
-Mục tiêu là tìm **điểm sớm nhất có đủ bằng chứng**:
+The aim is finding **the earliest point with enough evidence**:
 
-- Sai kiểu, sai format → biên dịch/static checks.
-- Sai phép tính/quy tắc cục bộ → unit test.
-- Sai hợp đồng API → contract test.
-- Sai phối hợp với DB/queue → integration test.
-- Sai trải nghiệm đầu–cuối → E2E/khám phá.
-- Sai dưới điều kiện tải và dữ liệu thực → performance/resilience tests và quan sát.
+- Type or format error → compiler/static checks.
+- Local rule/calculation error → unit test.
+- API contract drift → contract test.
+- DB/queue coordination error → integration test.
+- End-to-end journey flaw → E2E/exploratory.
+- Real load and data anomalies → performance/resilience tests and observation.
 
-### 6.3. Phản hồi nhanh phải đáng tin
+### 6.3. Fast Feedback Must Stay Trustworthy
 
-Một pipeline trả kết quả trong hai phút nhưng thường **xanh giả** không hữu ích. Một bộ test đầy đủ nhưng chạy ba giờ ở mỗi commit cũng có thể làm nhóm ngừng dùng nó.
+A pipeline finishing in two minutes that frequently gives **false greens** is unhelpful. A thorough suite taking three hours per commit risks being bypassed.
 
-Khi tổ chức vòng phản hồi cần cân bằng:
+When structuring feedback loops, balance:
 
-1. **Độ phát hiện:** lỗi quan trọng nào có thể được nhìn thấy?
-2. **Độ trễ:** phải chờ bao lâu?
-3. **Độ ổn định:** test có thường thất bại vì điều kiện không liên quan code không?
-4. **Khả năng chẩn đoán:** lỗi chỉ vào quy tắc cụ thể hay báo đỏ chung chung?
-5. **Chi phí duy trì:** test có bị vỡ chỉ vì thay đổi chi tiết nội bộ không?
-6. **Rủi ro khi chưa chạy:** có điều kiện bắt buộc nào không được trì hoãn?
+1. **Detection power:** which critical errors become visible?
+2. **Latency:** how long is the wait?
+3. **Stability:** do tests fail due to factors unrelated to code?
+4. **Diagnosability:** do failures pinpoint rules or flash vague reds?
+5. **Maintenance cost:** do tests break from harmless internal refactoring?
+6. **Unrun risk:** are mandatory criteria being delayed dangerously?
 
-Vì thế, test nhanh và test sâu **bổ sung nhau**, không đơn thuần xếp hạng “nhanh là tốt hơn”.
+Thus fast tests and deep tests **complement each other**, rather than simply ranking "faster is always better."
 
-## 7. Xây một pipeline kiểm thử nhiều tầng
+## 7. Building a Multi-Tier Test Pipeline
 
-### 7.1. Ví dụ pipeline có phản hồi theo rủi ro
+### 7.1. Example Risk-Aligned Pipeline
 
 ~~~yaml
-# Pseudocode YAML minh họa, không gắn với một CI provider.
+# Illustrative YAML pseudocode, not tied to a specific CI provider.
 on_local_change:
   - compile
   - static_checks
@@ -408,633 +408,633 @@ after_release:
   - rollback_or_mitigation_when_thresholds_require
 ~~~
 
-Đây là **gợi ý tổ chức**, không phải danh sách công cụ hay thời lượng chuẩn. Một kiểm soát bảo mật quan trọng không nên chỉ chạy “khi nào tiện”; nếu nó là điều kiện bắt buộc trước merge hoặc release, pipeline phải phản ánh đúng.
+This is an **organizational illustration**, not a mandatory tool list or duration schedule. Critical security controls should never run "only when convenient"; if mandatory before merge or release, the pipeline must reflect that.
 
-### 7.2. Chiến lược chạy nhanh và chuyên sâu
+### 7.2. Fast-Path and Deep-Path Strategies
 
-**Luồng nhanh** có thể gồm compile, lint, unit tests và component/contract tests thiết yếu. Chúng trả kết quả thường xuyên khi Developers viết code.
+The **fast path** can cover compilation, linting, unit tests, and essential component/contract tests, giving frequent feedback while Developers write code.
 
-**Luồng sâu** có thể gồm integration tests tốn thời gian, E2E hồi quy chọn lọc, kiểm tra hiệu năng và khả năng phục hồi. Nên chạy tại những thời điểm phù hợp với chi phí và mức rủi ro, nhưng **trước khi hành động nguy hiểm được cho phép** nếu chúng là điều kiện bắt buộc.
+The **deep path** can cover heavier integration tests, selective E2E regression, performance, and resilience checks—running at points matching cost and risk, yet **before risky actions are allowed** when mandatory.
 
-Những lần chạy theo lịch có thể mở rộng độ bao phủ nhưng **không thay thế gate bắt buộc**. Nếu chỉ phát hiện một lỗi thanh toán nghiêm trọng vào sáng hôm sau khi chức năng đã phát hành, nhịp kiểm tra đó không đáp ứng yêu cầu an toàn của sản phẩm.
+Scheduled runs expand coverage but **never replace mandatory gates**. Discovering a severe payment flaw the next morning after release fails product safety needs.
 
-### 7.3. Ví dụ “chọn test theo thay đổi” cần thận trọng
+### 7.3. Caution With "Change-Based Test Selection"
 
-Một thay đổi chỉ liên quan phần giao diện màu sắc có thể không cần chạy đầy đủ bộ thử tải mỗi lần. Nhưng hệ thống xác định vùng ảnh hưởng có thể bỏ sót ràng buộc gián tiếp. Vì vậy:
+A CSS color tweak may not need a full load test each time. Yet impact-analysis heuristics can miss indirect coupling. Therefore:
 
-- Có một **bộ test cốt lõi** chạy cho mọi thay đổi quan trọng.
-- Khi dùng **test impact analysis**, quy tắc chọn test phải minh bạch và được xác nhận định kỳ.
-- Những thay đổi ảnh hưởng quyền truy cập, thanh toán, dữ liệu hoặc schema thường cần kiểm tra sâu hơn.
-- Vẫn chạy bộ kiểm tra hồi quy diện rộng ở nhịp phù hợp để phát hiện thiếu sót của cơ chế chọn.
+- Maintain a **core test suite** running on every significant change.
+- When using **test impact analysis**, keep selection rules transparent and periodically validated.
+- Changes touching permissions, payments, data, or schemas usually need deeper verification.
+- Still run broad regression suites on a sensible cadence to catch selection blind spots.
 
-Không tối ưu vài phút CI bằng cách âm thầm bỏ qua tín hiệu chất lượng cần thiết.
+Never shave a few CI minutes by silently dropping needed quality signals.
 
-### 7.4. Phân biệt build, merge, release và rollout
+### 7.4. Distinguishing Build, Merge, Release, and Rollout
 
-- **Build thành công:** mã biên dịch/đóng gói theo điều kiện đã đặt.
-- **Test đạt:** những kiểm tra đã chạy thành công trong điều kiện xác định.
-- **Merge/integrate:** thay đổi tham gia codebase/hệ thống chung.
-- **Increment đạt DoD:** phần sản phẩm tích hợp đáp ứng chuẩn chất lượng của Scrum Team/sản phẩm.
-- **Release/deploy:** phần thay đổi được đưa tới môi trường hay người dùng theo quy trình.
-- **Rollout:** mức độ người dùng được kích hoạt phần thay đổi có thể được điều chỉnh.
-- **Outcome đạt:** bằng chứng người dùng/sản phẩm thực sự tiến gần mục tiêu.
+- **Build succeeded:** code compiled/packaged under configured conditions.
+- **Tests passed:** executed checks succeeded under specified conditions.
+- **Merge/integrate:** change joined shared codebase/system.
+- **Increment meets DoD:** integrated product slice meets Scrum Team/product quality standards.
+- **Release/deploy:** change pushed to an environment or users per process.
+- **Rollout:** proportion of users with the change activated, adjustable dynamically.
+- **Outcome achieved:** evidence users/product actually moved closer to goals.
 
-Không được đồng nhất các khái niệm trên. **CI xanh không tự bảo đảm Increment đạt DoD** nếu còn điều kiện quan trọng ngoài pipeline.
+Never conflate these terms. **Green CI does not automatically prove DoD** if critical checks live outside the pipeline.
 
-## 8. Các thuộc tính chất lượng cần kiểm tra xuyên nhiều mức
+## 8. Quality Attributes Require Multi-Level Verification
 
-Một sản phẩm có thể **đúng chức năng** nhưng vẫn không an toàn, chậm, khó tiếp cận hoặc không thể phục hồi khi gặp sự cố. Vì vậy, chiến lược nhiều mức không chỉ gồm unit–integration–E2E cho happy path.
+A product can be **functionally correct** yet insecure, slow, inaccessible, or fragile under failure. Multi-level strategy therefore extends beyond happy-path unit–integration–E2E.
 
-### 8.1. Bảo mật và quyền truy cập
+### 8.1. Security and Access Control
 
-Với nền tảng học, kiểm tra bảo mật có thể bao gồm:
+For a learning platform, security checks may span:
 
-- **Static/dependency/secret checks:** phát hiện cấu hình hoặc phụ thuộc đáng ngờ sớm.
-- **Unit/component:** xác minh quy tắc kiểm soát quyền trong những thành phần quan trọng.
-- **API/integration:** xác minh người học A không đọc hoặc sửa tiến độ thuộc người học B khi thiếu quyền.
-- **Security testing theo rủi ro:** xác minh phiên, giới hạn truy cập, cấu hình và luồng xử lý dữ liệu trong môi trường phù hợp.
-- **Production:** quan sát truy cập bất thường với dữ liệu tối thiểu, kiểm soát quyền xem log theo chính sách.
+- **Static/dependency/secret checks:** catch suspicious configs or dependencies early.
+- **Unit/component:** verify authorization rules inside key components.
+- **API/integration:** verify learner A cannot read or alter learner B's progress without permission.
+- **Risk-based security testing:** verify sessions, access limits, configs, and data flows in appropriate environments.
+- **Production:** monitor unusual access with minimal data; restrict log access per policy.
 
-Không có một test tự động nào bảo đảm sản phẩm “an toàn tuyệt đối”. Các kiểm tra cần bám **mô hình đe dọa, dữ liệu được bảo vệ và yêu cầu tuân thủ**; thay đổi quan trọng có thể cần chuyên gia hoặc thẩm quyền phê duyệt.
+No automated test guarantees "absolute security." Checks must align with **threat models, protected data, and compliance mandates**; high-risk changes may require specialist or authority sign-off.
 
-### 8.2. Hiệu năng và khả năng chịu tải
+### 8.2. Performance and Load Capacity
 
-Một unit test có thể xác nhận phép tính trong vài mili giây nhưng không biết điều gì xảy ra khi hàng nghìn người học cùng lưu tiến độ.
+A unit test verifies logic in milliseconds yet says nothing about thousands of learners saving progress concurrently.
 
-Các mức kiểm tra:
+Check levels:
 
-- **Microbenchmark** khi tối ưu logic cụ thể, có kiểm soát nhiễu đo.
-- **Component/integration performance tests** cho truy vấn, kết nối và đường đi dữ liệu.
-- **Load tests** ở môi trường đủ đại diện để xem độ trễ, thông lượng, mức lỗi theo tải.
-- **Stress/resilience tests** theo rủi ro để xem hành vi khi dependency chậm, không khả dụng hoặc tài nguyên cạn.
-- **Production monitoring** đo độ trễ và lỗi theo phân khúc, tránh chỉ nhìn trung bình.
+- **Microbenchmarks** when tuning specific logic, controlling measurement noise.
+- **Component/integration performance tests** for queries, connections, and data paths.
+- **Load tests** in sufficiently representative environments to inspect latency, throughput, and error rates under load.
+- **Stress/resilience tests** by risk to inspect slow/unavailable dependencies or resource exhaustion.
+- **Production monitoring** measuring latency and errors across segments, avoiding averages alone.
 
-Hiệu năng phải gắn **người dùng và mục tiêu dịch vụ**. Đừng lấy một benchmark trong máy Developer làm bảo đảm về production.
+Performance must connect to **users and service targets**. Never treat a developer-machine benchmark as a production guarantee.
 
-### 8.3. Khả năng tiếp cận và trải nghiệm người dùng
+### 8.3. Accessibility and User Experience
 
-Kiểm tra tự động có thể bắt một phần lỗi HTML, nhãn điều khiển hoặc tương phản; nhưng không đủ để khẳng định người dùng công nghệ hỗ trợ có thể hoàn thành tác vụ.
+Automated checks catch some HTML, label, or contrast bugs, yet cannot certify assistive-technology users can finish the task.
 
-Một chiến lược thực dụng:
+A pragmatic strategy:
 
-- Dùng static/a11y checks cho vấn đề cơ bản.
-- Kiểm tra tương tác bàn phím và trạng thái focus ở cấp component/UI.
-- Thử hành trình quan trọng với công nghệ hỗ trợ trong phạm vi phù hợp.
-- Quan sát người dùng, phỏng vấn hoặc exploratory testing để kiểm tra ngôn ngữ, thông điệp lỗi và khả năng hoàn thành.
+- Static/a11y checks for baseline issues.
+- Keyboard interaction and focus-state checks at component/UI level.
+- Testing key journeys with assistive technologies within appropriate scope.
+- User observation, interviews, or exploratory testing for wording, error messages, and task completion.
 
-Một thông báo “Lưu thất bại” có thể đúng theo backend nhưng khó hiểu hoặc không được đọc bởi screen reader. **Kiểm thử đúng giao thức không đồng nghĩa đúng trải nghiệm.**
+A "Save failed" toast may be backend-accurate yet confusing or silent to a screen reader. **Protocol correctness does not equal experience correctness.**
 
-### 8.4. Khả năng phục hồi và tính nhất quán dữ liệu
+### 8.4. Resilience and Data Consistency
 
-Các kiểm tra liên quan:
+Relevant checks:
 
-| Rủi ro | Mức kiểm tra nên cân nhắc | Ví dụ |
+| Risk | Test Levels to Consider | Example |
 |---|---|---|
-| Timeout giữa yêu cầu và phản hồi | Component/contract/integration | Không tự kết luận lưu thất bại hay thành công nếu chưa có bằng chứng |
-| Gửi lặp do người dùng thử lại | Unit/integration | Hành vi idempotency hoặc đối soát theo chính sách nghiệp vụ |
-| Database restart giữa giao dịch | Integration/resilience | Hành vi giao dịch và phục hồi phù hợp |
-| Event đến lặp hoặc sai thứ tự | Component/integration | Consumer xử lý lặp và thứ tự theo hợp đồng |
-| Migration dữ liệu không tương thích | Migration/integration test | Phiên bản mới đọc/ghi đúng dữ liệu đủ điều kiện |
-| Rollback sau lỗi phát hành | Kiểm tra triển khai/khôi phục | Có thể trở về trạng thái an toàn theo chính sách |
+| Request–response timeout | Component/contract/integration | Never assume save failed or succeeded without evidence |
+| Duplicate sends from user retries | Unit/integration | Idempotency or reconciliation per business policy |
+| Database restarts mid-transaction | Integration/resilience | Clean transaction behavior and recovery |
+| Duplicate or out-of-order events | Component/integration | Consumer handles duplicates and ordering per contract |
+| Incompatible data migrations | Migration/integration test | New version reads/writes eligible records properly |
+| Post-release error rollback | Deployment/recovery checks | Safe return to known state per policy |
 
-**Không tự thêm retry vào mọi lỗi.** Với thanh toán, ghi dữ liệu hoặc xử lý tác vụ có tác dụng phụ, thử lại thiếu quy tắc có thể khiến sai lệch trầm trọng hơn.
+**Never blindly add retries to every error.** For payments, writes, or side-effect operations, unguided retries can worsen corruption.
 
-### 8.5. Kiểm thử khám phá tìm điều chưa được viết thành kịch bản
+### 8.5. Exploratory Testing Finds What Scripts Never Wrote
 
-**Exploratory testing** kết hợp việc học về hệ thống, thiết kế thử và thực hiện kiểm tra trong cùng một hoạt động. Nó đặc biệt có ích khi:
+**Exploratory testing** merges system learning, test design, and test execution in one activity. It excels when:
 
-- Hành vi nghiệp vụ còn nhiều ngoại lệ chưa biết.
-- Giao diện có nhiều cách người dùng tương tác.
-- Điều kiện mạng, thiết bị hoặc trình duyệt đa dạng.
-- Các thay đổi liên quan trải nghiệm và thông báo lỗi.
+- Business behavior has many uncharted exceptions.
+- UI offers diverse user interaction paths.
+- Networks, devices, or browsers vary widely.
+- Changes touch UX and error messaging.
 
-Ví dụ một phiên khám phá **30 phút minh họa**:
+Example **illustrative 30-minute exploratory session**:
 
-1. Mục tiêu: tìm tình huống “UI báo đã lưu nhưng dữ liệu không đúng”.
-2. Phạm vi: một bài học, người dùng thử, mạng gián đoạn, thao tác mở lại.
-3. Hành động: ngắt mạng trước và sau khi gửi, làm mới trang, bấm lặp, chuyển tab.
-4. Ghi nhận: bước tái hiện, trạng thái quan sát, dữ liệu được ẩn danh.
-5. Quyết định: lỗi cần sửa, ví dụ nghiệp vụ cần làm rõ, bài test hồi quy nào nên được tự động hóa.
+1. Goal: hunt scenarios where "UI says saved yet data is wrong."
+2. Scope: one lesson, test user, interrupted network, reopen flow.
+3. Actions: drop network before/after submit, refresh, double-click, switch tabs.
+4. Notes: reproduction steps, observed states, anonymized data.
+5. Decisions: bugs to fix, rules to clarify, regression tests worth automating.
 
-**Không biến exploratory testing thành click ngẫu nhiên không có mục tiêu**, cũng không dùng tự động hóa để loại bỏ hoàn toàn kiểm thử khám phá.
+**Never turn exploratory testing into aimless clicking**, nor let automation crowd out exploratory testing completely.
 
-## 9. Độ tin cậy của test: tránh phản hồi giả và hàng chờ kiểm thử
+## 9. Test Reliability: Avoiding False Signals and Test Queues
 
-### 9.1. Flaky test là gì?
+### 9.1. What Is a Flaky Test?
 
-**Flaky test** là bài test đôi khi qua, đôi khi thất bại **không tương ứng đáng tin cậy với thay đổi hành vi của code** trong những điều kiện được xem là tương đương.
+A **flaky test** passes sometimes and fails sometimes **without reliably corresponding to code behavior changes** under equivalent conditions.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Race condition và xử lý bất đồng bộ chưa chờ đúng tín hiệu.
-- Dựa vào thời gian cố định hoặc đồng hồ hệ thống.
-- Dữ liệu thử bị dùng chung, không được cô lập.
-- Phụ thuộc môi trường/network bên ngoài không ổn định.
-- Thứ tự chạy test hoặc trạng thái còn lại từ lần chạy trước.
-- Assertion quá nhạy với hiệu năng, animation hoặc khác biệt môi trường.
+- Race conditions and async operations not waiting on proper signals.
+- Hardcoded delays or system clock dependencies.
+- Shared, unisolated test data.
+- Unstable external networks/environments.
+- Order dependency or leftover state from prior runs.
+- Assertions overly sensitive to timing, animations, or environment differences.
 
-Không nên gọi mọi thất bại không tái hiện được ngay là “flaky”; có thể đó là lỗi đồng thời thực sự, cần điều tra.
+Do not label every unreproduced failure "flaky" immediately; it may be a real concurrency bug needing investigation.
 
-### 9.2. Cách xử lý thay vì chỉ chạy lại đến khi xanh
+### 9.2. How to Fix Instead of Rerunning Until Green
 
-1. Lưu **bằng chứng lỗi**: tình huống, seed, phiên bản, log an toàn và thời điểm.
-2. Tái hiện với môi trường/dữ liệu được kiểm soát.
-3. Phân loại: lỗi sản phẩm, lỗi test, vấn đề hạ tầng hay thiếu hợp đồng?
-4. Sửa nguyên nhân: dùng điều kiện chờ theo trạng thái thay cho sleep cố định, cô lập dữ liệu, ổn định dependency.
-5. Chạy lặp có mục đích để xác minh độ ổn định.
-6. Nếu phải **quarantine**, ghi rõ người theo dõi, mức rủi ro, phạm vi và điều kiện khôi phục; không mặc định coi kiểm tra quan trọng đã qua.
+1. Preserve **failure evidence**: scenario, seed, build version, safe logs, timestamp.
+2. Reproduce under controlled environment and data.
+3. Classify: product bug, test bug, infrastructure issue, or missing contract?
+4. Fix root cause: replace fixed sleeps with state waits, isolate data, stabilize dependencies.
+5. Run targeted repeats to confirm stability.
+6. If **quarantined**, record owner, risk level, scope, and restoration criteria; never treat skipped critical checks as passed.
 
-**“Rerun đến khi xanh” không phải chính sách chất lượng.** Nó có thể che một race condition nghiêm trọng và làm báo cáo CI không đáng tin.
+**"Rerun until green" is not a quality policy.** It can mask severe race conditions and destroy CI trustworthiness.
 
-### 9.3. Dữ liệu và môi trường là một phần của chiến lược test
+### 9.3. Data and Environments Are Part of the Test Strategy
 
-Test tốt cần có môi trường đáng tin:
+Good tests need trustworthy environments:
 
-| Vấn đề | Hậu quả | Cách cải thiện |
+| Issue | Consequence | Improvement |
 |---|---|---|
-| Test dùng chung tài khoản và dữ liệu | Test ảnh hưởng nhau, kết quả phụ thuộc thứ tự | Tạo dữ liệu riêng và dọn đúng phạm vi |
-| Phụ thuộc môi trường demo bị thay đổi thủ công | Lỗi không thể tái hiện | Quản lý cấu hình, version và môi trường |
-| Sử dụng dữ liệu nhạy cảm thật | Rủi ro riêng tư và tuân thủ | Dùng dữ liệu tổng hợp/được xử lý đúng chính sách |
-| Test đọc đồng hồ hoặc thời gian thực | Kết quả lệch theo múi giờ, ngày nghỉ | Inject clock/điều khiển thời gian ở cấp phù hợp |
-| Hợp đồng API đối tác không ổn định | CI thường đỏ ngoài khả năng nhóm kiểm soát | Stub theo contract, kiểm tra tương thích thực ở nhịp phù hợp |
-| E2E phụ thuộc selector CSS dễ đổi | Test vỡ dù hành vi đúng | Dùng locator ổn định, kiểm tra hành vi và tín hiệu người dùng |
+| Tests share accounts and records | Cross-test interference, order dependency | Provision isolated data and clean within scope |
+| Reliance on manually tweaked demo environments | Bugs unreproducible | Manage config, versions, and environments in code |
+| Using real sensitive data | Privacy and compliance risk | Use synthetic/policy-compliant sanitized data |
+| Tests read wall clock or real time | Failures across timezones or holidays | Inject/control clocks at fitting layer |
+| Unstable partner API contracts | CI goes red outside team control | Stub to contract; verify real compatibility on cadence |
+| E2E coupled to fragile CSS selectors | Tests break despite right behavior | Use stable locators; check user-facing signals |
 
-Đừng cố làm mọi môi trường **giống hệt production** bằng cách sao chép dữ liệu thật; hãy lựa chọn mức đại diện theo rủi ro, chi phí và bảo mật.
+Do not try to make every test environment **identical to production** by copying real data; choose fidelity proportional to risk, cost, and security.
 
-### 9.4. Test doubles: dùng đúng chỗ
+### 9.4. Test Doubles: Used in the Right Place
 
-Một **fake repository** giúp unit test nhanh và tách biệt, nhưng fake có thể hành xử khác database thật. Một **mock** giúp kiểm tra tương tác quan trọng, nhưng nếu assert mọi lần gọi nội bộ thì refactor dễ làm vỡ test vô ích.
+A **fake repository** keeps unit tests fast and isolated, yet fakes can diverge from real databases. A **mock** verifies key interactions, yet asserting every internal call breaks refactoring needlessly.
 
-Hướng thực hành:
+Practical guidance:
 
-- Dùng test double để **cô lập logic** và tạo tình huống khó tái hiện.
-- Dùng contract/integration test để bảo đảm **ranh giới với dependency thật** không bị giả định sai.
-- Ưu tiên assert **kết quả có nghĩa**, chỉ kiểm tra chi tiết tương tác khi chúng là một phần hợp đồng cần bảo vệ.
-- Không xem một bộ mock test xanh là bằng chứng toàn bộ hệ thống hoạt động.
+- Use test doubles to **isolate logic** and simulate hard-to-reach failure states.
+- Use contract/integration tests to verify **real dependency boundaries** against false assumptions.
+- Prefer asserting **meaningful outcomes**, checking interaction details only when part of a protected contract.
+- Never treat an all-mock green suite as proof the whole system works.
 
-### 9.5. Tốc độ phản hồi và WIP của bước kiểm thử
+### 9.5. Feedback Speed and Testing WIP
 
-Nếu Developers mở nhiều PBI, tới cuối Sprint mới chuyển đồng loạt sang Test, hàng chờ tăng dù mỗi test riêng chạy nhanh.
+If Developers open many PBIs and dump them into Testing at Sprint end, queues grow even when individual tests run fast.
 
-Một số cải tiến có thể kết hợp:
+Combined improvements:
 
-- Chia PBI thành **lát dọc nhỏ** gồm code, tích hợp và kiểm tra đủ chất lượng.
-- Đưa trao đổi acceptance criteria tới trước khi thực hiện.
-- Dùng **WIP limit** để ngăn nhóm bắt đầu thêm quá nhiều việc.
-- Ưu tiên xử lý PBI bị chặn ở review/test trước khi kéo việc mới.
-- Tự động hóa kiểm tra lặp ổn định và giữ exploratory testing cho vấn đề cần tư duy.
-- Làm rõ Definition of Done để không chuyển sớm một PBI chưa đạt chuẩn thành Done.
+- Split PBIs into **small vertical slices** spanning coding, integration, and fitting verification.
+- Hold acceptance-criteria discussions before implementation.
+- Apply **WIP limits** to stop starting too much concurrent work.
+- Prioritize unblocking PBIs waiting in review/testing before pulling new work.
+- Automate stable repetitive checks and reserve exploratory testing for thinking work.
+- Clarify Definition of Done so unverified PBIs are not prematurely called Done.
 
-Kanban giúp **phơi bày điểm chờ**, còn chiến lược kiểm thử nhiều mức giúp **rút ngắn phản hồi ở từng khâu**.
+Kanban **exposes wait points**, while multi-level testing **shortens feedback at every step**.
 
-## 10. Các phương pháp TDD, BDD, ATDD giúp đặt test vào đúng mục đích
+## 10. TDD, BDD, and ATDD Put Tests to Their Proper Purpose
 
-### 10.1. TDD: dẫn dắt code bằng test nhỏ
+### 10.1. TDD: Guiding Code With Small Tests
 
-**Test-Driven Development** thường đi theo **Red–Green–Refactor**:
+**Test-Driven Development** typically follows **Red–Green–Refactor**:
 
-1. Viết một test thất bại cho hành vi nhỏ.
-2. Viết code tối thiểu làm test đạt.
-3. Refactor và chạy lại test.
+1. Write a failing test for one small behavior.
+2. Write minimal code to pass.
+3. Refactor and re-run tests.
 
-TDD thường dùng unit/component tests nhanh, nhưng không đồng nghĩa mọi test TDD đều phải là unit. Nó giúp thiết kế code và sửa đổi an toàn hơn, **không tự khám phá nhu cầu người dùng**.
+TDD typically relies on fast unit/component tests, though not all TDD tests must be unit tests. It improves code design and safe modifiability, **without discovering user needs on its own**.
 
-### 10.2. ATDD: dẫn dắt bằng ví dụ chấp nhận
+### 10.2. ATDD: Guiding With Acceptance Examples
 
-**Acceptance Test-Driven Development** đặt những ví dụ cho thấy PBI/feature được chấp nhận **trước khi hiện thực**. Product Owner hoặc đại diện nghiệp vụ, Developers và Tester cùng làm rõ:
+**Acceptance Test-Driven Development** defines examples proving a PBI/feature is acceptable **before implementation**. Product Owner or business proxy, Developers, and Tester clarify:
 
-- Trường hợp thành công.
-- Trường hợp thất bại hoặc ngoại lệ quan trọng.
-- Điều kiện biên, bảo mật và trạng thái chưa xác định.
-- Ranh giới phạm vi hiện tại.
+- Success scenarios.
+- Key failures or exceptions.
+- Boundaries, security, and unknown states.
+- Current scope limits.
 
-Acceptance test có thể ở API/component/integration hoặc UI tùy hành vi; **không đồng nghĩa luôn là browser test**.
+Acceptance tests may live at API/component/integration or UI layers depending on behavior; **ATDD does not always mean browser tests**.
 
-### 10.3. BDD: làm rõ ý nghĩa trước khi viết scenario
+### 10.3. BDD: Clarifying Meaning Before Writing Scenarios
 
-**Behavior-Driven Development** hỗ trợ khám phá quy tắc qua hội thoại, diễn đạt ví dụ bằng ngôn ngữ chung và tự động hóa khi phù hợp. Một cách nhìn là **Discovery → Formulation → Automation**.
+**Behavior-Driven Development** fosters rule discovery via conversation, expressing examples in shared language, and automating where fitting. One framing is **Discovery → Formulation → Automation**.
 
-**Given–When–Then là cú pháp hữu ích, không phải toàn bộ BDD.** Một file Gherkin có thể chạy xanh nhưng vẫn mô tả sai hành vi nếu nhóm chưa thống nhất “đã lưu” nghĩa gì.
+**Given–When–Then is helpful syntax, not the entirety of BDD.** A Gherkin file can pass yet specify wrong behavior if the team never agreed on what "saved" means.
 
-### 10.4. Kết hợp mà không nhân đôi test
+### 10.4. Combining Without Duplicating Tests
 
-Với một PBI:
+For one PBI:
 
-1. BDD giúp phát hiện khi nghiệp vụ và kỹ thuật đang hiểu khác nhau.
-2. ATDD biến ví dụ đã thống nhất thành điều kiện chấp nhận.
-3. TDD giúp Developers hiện thực những quy tắc nhỏ.
-4. Contract/integration/E2E kiểm chứng các ranh giới liên quan.
-5. DoD bảo vệ chất lượng Increment, phản hồi người dùng xác nhận outcome.
+1. BDD reveals where business and technical assumptions diverge.
+2. ATDD turns agreed examples into acceptance criteria.
+3. TDD helps Developers build small rules cleanly.
+4. Contract/integration/E2E verify relevant boundaries.
+5. DoD guards Increment quality; user feedback confirms outcomes.
 
-Cùng một ví dụ nghiệp vụ có thể phục vụ **BDD và ATDD**. Không cần có hai bộ test giống nhau chỉ để thỏa các nhãn phương pháp.
+One business example can serve **both BDD and ATDD**. Never build two identical test suites just to satisfy methodology labels.
 
-## 11. Scrum, Kanban và XP góp gì cho chất lượng liên tục?
+## 11. How Scrum, Kanban, and XP Support Continuous Quality
 
-### 11.1. Scrum: chất lượng của Increment không được che giấu
+### 11.1. Scrum: Increment Quality Cannot Be Hidden
 
-Theo Scrum Guide:
+Per the Scrum Guide:
 
-- **Product Backlog** có commitment **Product Goal**.
-- **Sprint Backlog** có commitment **Sprint Goal**.
-- **Increment** có commitment **Definition of Done**.
+- **Product Backlog** has commitment **Product Goal**.
+- **Sprint Backlog** has commitment **Sprint Goal**.
+- **Increment** has commitment **Definition of Done**.
 
-**Developers** chịu trách nhiệm tuân thủ DoD khi tạo Increment. Nếu một PBI chưa đáp ứng DoD, nó không phải một Increment hoàn thành, không được phát hành hay trình bày tại Sprint Review như đã Done; công việc chưa xong quay lại Product Backlog để xem xét.
+**Developers** are accountable for adhering to DoD when creating an Increment. If a PBI fails DoD, it is not a completed Increment, must not be released or presented as Done at Sprint Review, and unfinished work returns to the Product Backlog.
 
-Các vòng phản hồi kiểm thử có thể nối với:
+Test feedback loops connect to:
 
-| Hoạt động Scrum | Cơ hội phát hiện và cải thiện chất lượng |
+| Scrum Event / Activity | Opportunity to Spot and Improve Quality |
 |---|---|
-| Product Backlog refinement | Làm rõ rủi ro, ví dụ chấp nhận và chia nhỏ PBI |
-| Sprint Planning | Đặt Sprint Goal, xem cách thực hiện và kiểm chứng phần có giá trị |
-| Daily Scrum | Kiểm tra nguy cơ Sprint Goal, blocker và điều chỉnh Sprint Backlog |
-| Sprint Review | Kiểm tra Increment thực sự đã Done, kết quả và nhu cầu stakeholder |
-| Sprint Retrospective | Sửa nguyên nhân làm test chậm, lỗi phát hiện muộn và chất lượng không ổn định |
+| Product Backlog refinement | Clarify risks, acceptance examples, and slice PBIs smaller |
+| Sprint Planning | Craft Sprint Goal, plan execution and verification for valuable slices |
+| Daily Scrum | Check Sprint Goal risks, blockers, and adapt Sprint Backlog |
+| Sprint Review | Inspect genuinely Done Increment, outcomes, and stakeholder needs |
+| Sprint Retrospective | Fix root causes of slow tests, late bug discovery, and flaky quality |
 
-**Scrum không quy định một bộ công cụ kiểm thử bắt buộc.** TDD, BDD, ATDD, CI, test pyramid và WIP limit là những thực hành bổ trợ có thể chọn theo bối cảnh.
+**Scrum prescribes no specific testing toolset.** TDD, BDD, ATDD, CI, test pyramids, and WIP limits are complementary choices selected by context.
 
-### 11.2. Kanban: phản hồi cần đi cùng dòng công việc
+### 11.2. Kanban: Feedback Must Travel With Workflow
 
-Kanban giúp nhóm định nghĩa **workflow**, kiểm soát WIP và sử dụng các phép đo:
+Kanban helps teams define **workflow**, control WIP, and track metrics:
 
-- **WIP:** bao nhiêu hạng mục đã bắt đầu nhưng chưa Done?
-- **Work item age:** công việc đang mở đã chờ bao lâu?
-- **Cycle time:** hạng mục đã Done mất bao lâu từ bắt đầu đến hoàn thành?
-- **Throughput:** hoàn thành bao nhiêu hạng mục trong một giai đoạn?
+- **WIP:** how many items started but not yet Done?
+- **Work item age:** how long has an open item been waiting?
+- **Cycle time:** how long did Done items take from start to finish?
+- **Throughput:** how many items finished in a period?
 
-Nếu nhiều PBI già đi tại bước integration test, nguyên nhân có thể là môi trường chậm, dữ liệu thử không ổn định, dependency khó truy cập hoặc phạm vi PBI quá lớn. Đổi tên cột không giải quyết được vấn đề; cần nhìn nguyên nhân thực.
+If PBIs age in the integration test column, causes may be slow environments, unstable test data, inaccessible dependencies, or oversized PBIs. Renaming columns fixes nothing; examine actual causes.
 
-**Giảm WIP không bảo đảm throughput tăng**, nhưng có thể giúp tập trung hoàn tất việc đang mở và giảm hàng đợi khi có chính sách phù hợp.
+**Lowering WIP does not guarantee higher throughput**, yet helps focus on finishing open work and cutting queues alongside fitting policies.
 
-### 11.3. XP: kỹ thuật làm vòng phản hồi ngắn và đáng tin
+### 11.3. XP: Engineering Discipline for Short, Reliable Loops
 
-**Extreme Programming** đóng góp những thực hành như:
+**Extreme Programming** contributes practices like:
 
-- **TDD và refactoring:** phản hồi nhỏ, giữ thiết kế dễ sửa.
-- **Pair programming và collective ownership:** phát hiện hiểu nhầm, chia sẻ kiến thức, tránh phụ thuộc một người.
-- **Continuous Integration:** nhận phản hồi tích hợp thường xuyên.
-- **Small releases:** đưa lát cắt đủ chất lượng tới kiểm chứng sớm.
-- **Customer collaboration:** giữ test hướng tới hành vi có giá trị.
+- **TDD and refactoring:** small feedback loops, keeping design adaptable.
+- **Pair programming and collective ownership:** catches misunderstandings, shares knowledge, prevents single-person bottlenecks.
+- **Continuous Integration:** frequent integration feedback.
+- **Small releases:** delivering quality slices for early validation.
+- **Customer collaboration:** keeping tests anchored to valuable behavior.
 
-Những thực hành **hỗ trợ nhau**: CI đáng tin giúp nhiều người cùng sửa code an toàn; thay đổi nhỏ giúp CI dễ chẩn đoán; test bảo vệ refactoring; phát hành nhỏ giúp kiểm chứng giả thuyết sản phẩm.
+These practices **reinforce each other**: trustworthy CI lets many people safely edit code; small changes ease CI diagnosis; tests protect refactoring; small releases validate product hypotheses.
 
-### 11.4. Lean: giảm chi phí lỗi lan qua nhiều khâu
+### 11.4. Lean: Reducing the Cost of Bugs Spreading Downstream
 
-Lean gợi ý **xây chất lượng tại nguồn**:
+Lean promotes **building quality in at the source**:
 
-- Phát hiện sai khác càng gần nơi phát sinh càng hợp lý.
-- Không đẩy việc lỗi sang bước sau chỉ để báo cột trước đã xong.
-- Giảm lô công việc và công việc dở dang không cần thiết.
-- Làm lỗi và blocker minh bạch để cải tiến nguyên nhân.
+- Catch deviations as close to creation as practical.
+- Never push defective work downstream just to mark an upstream column complete.
+- Reduce batch sizes and unneeded work in progress.
+- Make defects and blockers visible to fix systemic causes.
 
-Phản hồi sớm không có nghĩa dừng mọi công việc bất cứ khi nào một test bất kỳ đỏ. Mức phản ứng phải tương xứng **rủi ro, hậu quả và chính sách chất lượng**.
+Early feedback does not mean halting all work whenever any minor check fails. Response must match **risk, consequence, and quality policy**.
 
-## 12. Case study: thiết kế danh mục kiểm thử cho luồng lưu tiến độ
+## 12. Case Study: Designing a Test Portfolio for the Progress-Save Flow
 
-### 12.1. Bối cảnh sản phẩm
+### 12.1. Product Context
 
-Một Scrum Team quản lý ứng dụng học trực tuyến. Người dùng mới có thể đăng ký, mở bài và lưu tiến độ để tiếp tục sau.
+A Scrum Team maintains an online learning app. New learners can register, open lessons, and save progress to resume later.
 
-**Product Goal:** giúp người học bắt đầu và hoàn thành bài đầu thuận lợi mà không bị mất tiến độ trong điều kiện hỗ trợ.
+**Product Goal:** enable learners to smoothly start and complete their first lesson without losing progress under supported conditions.
 
-**Sprint Goal minh họa:** “Người học mở bài đầu, lưu được tiến độ và nhận thông báo đúng khi lưu thành công hoặc thất bại.”
+**Illustrative Sprint Goal:** "Learners open the first lesson, save progress, and receive accurate feedback on save success or failure."
 
-Hệ thống có:
+The system spans:
 
-- Giao diện web/mobile.
-- API tiến độ.
-- Database lưu trạng thái.
-- Dịch vụ định danh/quyền truy cập.
-- Hệ thống giám sát và phản hồi hỗ trợ.
+- Web/mobile UI.
+- Progress API.
+- State database.
+- Identity/access-control service.
+- Monitoring and support feedback systems.
 
-Nhóm không thể chạy mọi kiểm tra đắt đỏ cho từng thay đổi, nhưng cũng không thể tin một vài unit tests là đủ.
+The team cannot run every expensive check on every tiny edit, yet cannot rely on a handful of unit tests alone.
 
-### 12.2. Lập bảng rủi ro trước khi chọn tool
+### 12.2. Building a Risk Table Before Picking Tools
 
-| Rủi ro | Mức tác động | Mức kiểm tra ưu tiên | Phản hồi cần có trước |
+| Risk | Impact Level | Priority Test Levels | Feedback Needed Before |
 |---|---|---|---|
-| Logic báo thành công khi lưu thất bại | Cao vì tạo kỳ vọng sai | Unit + component | Code merge |
-| UI hiểu sai trạng thái API | Cao | Contract + component UI | Merge/integrate |
-| Ghi database sai phiên bản tiến độ | Cao vì mất dữ liệu | Integration với database phù hợp | Release |
-| Tài khoản khác đọc được tiến độ | Rất cao vì quyền riêng tư | Unit cho quy tắc + API/integration security | Merge/release theo chính sách |
-| Luồng mở bài–lưu–mở lại bị đứt | Cao | E2E hành trình chính | Release |
-| Trang lưu quá chậm ở lượng dùng lớn | Theo mục tiêu dịch vụ | Performance + production monitoring | Release/rollout theo mức rủi ro |
-| Thông báo lỗi khó hiểu với người học | Vừa, ảnh hưởng trải nghiệm | Exploratory/UX/accessibility | Trước và sau phát hành |
-| Người học vẫn bỏ dở vì bài quá khó | Ảnh hưởng outcome sản phẩm | Quan sát, phân tích hành vi, nghiên cứu | Sau khi có dữ liệu sử dụng |
+| Logic reports success when save failed | High (false user expectation) | Unit + component | Code merge |
+| UI misreads API status | High | Contract + UI component | Merge/integrate |
+| DB writes wrong progress version | High (data loss) | Integration with fitting DB | Release |
+| Another account reads private progress | Very high (privacy) | Rule unit tests + API/integration security | Merge/release per policy |
+| Open-lesson → save → reopen flow breaks | High | Core journey E2E | Release |
+| Save page lags at high usage | Per service target | Performance + production monitoring | Release/rollout per risk |
+| Error message confuses learners | Medium (hurts UX) | Exploratory/UX/accessibility | Pre- and post-release |
+| Learners drop out because lesson is too hard | Affects product outcome | Observation, behavior analytics, research | Once usage data exists |
 
-Các mức tác động là **giả định minh họa**. Trên sản phẩm thật cần xem luật, hợp đồng, mức nhạy cảm dữ liệu và hậu quả thực tế.
+Impact ratings are **illustrative assumptions**. Real products must weigh laws, contracts, data sensitivity, and real consequences.
 
-### 12.3. Chia lát cắt và chọn kiểm tra vừa đủ
+### 12.3. Slicing and Choosing Sufficient Checks
 
-Lát cắt đầu:
+First slice:
 
-> “Trong một thiết bị có kết nối, người học được xác nhận đã lưu khi backend phản hồi kết quả lưu hợp lệ; khi thất bại hoặc chưa xác định, UI không báo thành công giả.”
+> "On a connected device, learners receive save confirmation once the backend returns valid save persistence; when failed or undetermined, UI never displays false success."
 
-Điều ngoài phạm vi ban đầu: đồng bộ offline đầy đủ và xử lý mọi xung đột từ nhiều thiết bị. Không được xem các vấn đề này đã giải quyết nếu chưa có yêu cầu và bằng chứng.
+Out of initial scope: full offline sync and multi-device conflict resolution. Never treat unsolved out-of-scope items as handled without requirements and evidence.
 
-Nhóm chọn:
+The team selects:
 
-1. **Unit/component:** trạng thái kết quả lưu và thông điệp UI.
-2. **Contract:** ba trạng thái CONFIRMED, FAILED, UNKNOWN được hiểu nhất quán giữa UI/API.
-3. **Integration:** API–database lưu và đọc lại trong môi trường thử, có tình huống thất bại.
-4. **E2E:** một hành trình từ mở bài tới lưu/mở lại, thêm một kịch bản lỗi quan trọng.
-5. **Bảo mật:** quyền truy cập dữ liệu theo chính sách.
-6. **Exploratory:** thử ngắt mạng, chuyển tab và bấm lặp để tìm tình huống chưa dự đoán.
-7. **Production:** theo dõi lỗi và phản hồi người dùng khi có rollout phù hợp.
+1. **Unit/component:** save-status mapping and UI messaging.
+2. **Contract:** CONFIRMED, FAILED, UNKNOWN interpreted identically across UI/API.
+3. **Integration:** API–database save and readback in test environment, including failure injection.
+4. **E2E:** one core journey from open lesson to save/reopen, plus one key failure scenario.
+5. **Security:** data access permissions per policy.
+6. **Exploratory:** network drop, tab switch, and rapid double-clicks hunting unanticipated issues.
+7. **Production:** error rates and user reports during fitting rollout.
 
-### 12.4. Một vòng làm việc trong Sprint
+### 12.4. One Cycle Inside the Sprint
 
-**Trước khi code:** Product Owner, Developers và Tester làm rõ nghĩa “đã lưu”. Họ viết acceptance examples cho thành công, thất bại và trạng thái chưa biết. Chuyên gia bảo mật góp ý rủi ro đọc sai tiến độ.
+**Before coding:** Product Owner, Developers, and Tester clarify "saved." They write acceptance examples for success, failure, and unknown states. Security advisor notes cross-account read risks.
 
-**Khi code:** Developers dùng TDD cho ánh xạ trạng thái, code nhỏ và refactor. Component UI test xác nhận trạng thái FAILED không tạo thông báo thành công.
+**During coding:** Developers apply TDD for status mapping, keep changes small, and refactor. UI component tests verify FAILED never triggers a success banner.
 
-**Trong CI:** static checks, unit/component và contract tests chạy; integration test quan trọng bảo đảm API không lệch hợp đồng.
+**In CI:** static checks, unit/component, and contract tests run; key integration tests guard API–DB alignment.
 
-**Khi tích hợp:** nhóm tạo dữ liệu thử riêng, kiểm tra lưu/đọc lại và migration. Một lỗi transaction được phát hiện; nhóm sửa trước khi kéo nhiều PBI mới.
+**At integration:** team provisions isolated test data, checks save/readback and migrations. A transaction bug surfaces; the team fixes it before pulling more PBIs.
 
-**Trước phát hành:** E2E hành trình chính, quyền truy cập và các kiểm tra vận hành theo DoD đạt. Phần offline chưa đáp ứng chính sách không được giới thiệu như đã hoàn thành.
+**Pre-release:** core E2E, access permissions, and DoD operational checks pass. Unsupported offline behavior is not presented as complete.
 
-**Sau phát hành có kiểm soát:** nhóm quan sát tỷ lệ lưu thất bại và báo cáo mất tiến độ; nếu có dấu hiệu tăng lỗi, họ ứng cứu theo chính sách và kiểm tra khả năng khôi phục.
+**Controlled post-release:** team watches save-failure rates and lost-progress reports; if error spikes appear, they respond per policy and verify recovery.
 
-### 12.5. Sự cố: kiểm thử tích hợp thất bại ngẫu nhiên
+### 12.5. Incident: Integration Test Fails Intermittently
 
-Giả sử integration test lưu tiến độ **đôi lúc đỏ** khi chạy song song. Nhóm không xóa test hoặc đánh dấu luôn xanh. Họ điều tra thấy hai test dùng chung tài khoản và cùng sửa một bản ghi.
+Suppose the progress-save integration test **randomly fails** under parallel CI runs. The team refuses to delete the test or force it green. Investigating reveals two tests share an account and mutate one record concurrently.
 
-Giải pháp:
+Resolution:
 
-- Tạo mỗi test một tài khoản/bản ghi riêng.
-- Bảo đảm test cleanup đúng dữ liệu của chính nó.
-- Chỉ phụ thuộc vào trạng thái đã xác nhận, không chờ ngủ cố định.
-- Chạy lặp theo cách kiểm soát để xác nhận test ổn định.
-- Bổ sung chính sách dữ liệu thử để tránh lỗi tương tự.
+- Give each test its own isolated account/record.
+- Ensure proper test-scoped cleanup.
+- Synchronize strictly on confirmed state, removing fixed sleeps.
+- Run repeated controlled iterations to verify stability.
+- Add test-data isolation policy to prevent recurrence.
 
-Nhờ vậy CI trở lại là **tín hiệu đáng tin**, thay vì chuỗi cảnh báo khiến mọi người bỏ qua.
+CI returns to being a **trustworthy signal**, instead of noisy alarms everyone ignores.
 
-### 12.6. Giả định dữ liệu sau cải tiến
+### 12.6. Hypothetical Post-Improvement Data
 
-Giả sử hai giai đoạn quan sát có số liệu **hoàn toàn minh họa**:
+Suppose two observation periods show **purely illustrative numbers**:
 
-| Tín hiệu | Trước | Sau | Điều cần kiểm chứng thêm |
+| Signal | Before | After | What Still Needs Checking |
 |---|---:|---:|---|
-| CI phản hồi trung vị | 22 phút | 9 phút | Có bỏ kiểm tra quan trọng không? |
-| PBI bị mở lại vì lỗi tích hợp muộn | 7 | 3 | Cách ghi lỗi và số lượng PBI có giống nhau? |
-| Lỗi lưu tiến độ được báo sau phát hành | 16 | 5 | Lượng người dùng/thời gian quan sát tương đương? |
-| Work item age của PBI đang chờ test | Có một số quá 10 ngày | Giảm còn một số ít | Có công việc bị chuyển sang cột ẩn không? |
-| Người học hoàn thành bài đầu trong 7 ngày | 27% | 30% | Có thay đổi nội dung/chiến dịch/thiết bị cùng lúc? |
+| Median CI feedback | 22 min | 9 min | Were any key checks skipped? |
+| PBIs reopened for late integration bugs | 7 | 3 | Were logging rules and PBI count comparable? |
+| Post-release progress-save bugs reported | 16 | 5 | Were user volume and window equivalent? |
+| Work item age waiting in testing | Several > 10 days | Down to few | Was work hidden in an untracked column? |
+| Learners completing lesson 1 within 7 days | 27% | 30% | Did content, campaigns, or devices also change? |
 
-Những số liệu trên **không chứng minh** chính việc phân tầng test gây ra thay đổi outcome. Cần xem chất lượng dữ liệu, số mẫu, hệ thống đo, các yếu tố gây nhiễu và thời gian đủ dài.
+These figures **do not prove** test layering alone caused the outcome shift. Examine data quality, sample sizes, instrumentation, confounders, and sufficient duration.
 
-### 12.7. Kết luận từ case study
+### 12.7. Lessons From the Case Study
 
-- Unit tests giúp sửa logic nhanh nhưng **không thay thế** kiểm tra quyền truy cập hay database.
-- Contract tests bảo vệ ý nghĩa giao tiếp, không tự bảo đảm giao diện thân thiện.
-- Integration tests tìm vấn đề phụ thuộc thật; muốn đáng tin phải quản lý dữ liệu/môi trường.
-- E2E chọn lọc bảo vệ một hành trình cốt lõi, không cần nhân bản mọi nhánh.
-- Exploratory và production feedback tìm những điều **chưa có trong đặc tả**.
-- DoD giữ nghĩa **Increment đã hoàn thành**, còn Product Goal cần bằng chứng người dùng.
+- Unit tests speed up logic fixes yet **never replace** access-control or database checks.
+- Contract tests protect communication semantics, not UI friendliness.
+- Integration tests catch real dependency flaws; staying trustworthy demands data/environment hygiene.
+- Selective E2E tests protect a core journey without duplicating every branch.
+- Exploratory and production feedback uncover what **was never in the spec**.
+- DoD guards **completed Increment** meaning, while Product Goal requires user evidence.
 
-## 13. Đo hiệu quả danh mục kiểm thử và vòng phản hồi
+## 13. Measuring Test Portfolio and Feedback Effectiveness
 
-### 13.1. Không chọn một KPI duy nhất
+### 13.1. Never Pick One Single KPI
 
-| Nhóm chỉ số | Ví dụ | Câu hỏi giúp trả lời | Điều có thể gây hiểu sai |
+| Metric Group | Examples | Question Answered | Potential Misinterpretation |
 |---|---|---|---|
-| **Phản hồi CI** | Trung vị và phân bố thời gian đến kết quả | Developer biết sai sớm không? | Có thể “nhanh” vì bỏ test quan trọng |
-| **Độ tin cậy test** | Tỷ lệ flaky, số lần retry, thời gian sửa build đỏ | Test có đáng tin để ra quyết định không? | Lỗi code thực có thể bị gắn nhầm flaky |
-| **Phát hiện theo giai đoạn** | Lỗi phát hiện ở unit/integration/E2E/production | Rủi ro có đang bị phát hiện muộn? | Cách phân loại lỗi cần nhất quán |
-| **Chất lượng sau phát hành** | Lỗi nghiêm trọng, sự cố, thời gian khôi phục | Người dùng đang chịu tác động gì? | Phụ thuộc lượng dùng và mức đo |
-| **Chi phí bảo trì** | Test sửa khi UI đổi không liên quan behavior | Có test trùng hoặc bám chi tiết cài đặt không? | Mọi thay đổi test không phải lãng phí |
-| **Dòng công việc** | WIP, work item age, cycle time, throughput | Kiểm thử có là điểm tắc của việc đạt Done không? | Không đo giá trị người dùng trực tiếp |
-| **Outcome sản phẩm** | Người học tiếp tục và hoàn thành bài | Increment có giải quyết vấn đề không? | Cần xem phân khúc và thay đổi đồng thời |
-| **Sức khỏe nhóm** | Áp lực review, làm lại, thời gian ngoài giờ | Quy trình phản hồi có bền vững không? | Số trung bình có thể che quá tải cục bộ |
+| **CI feedback** | Median and distribution of time to result | Do Developers learn of mistakes early? | Can look "fast" by dropping vital tests |
+| **Test reliability** | Flaky rate, rerun count, time to fix red builds | Are test results trustworthy for decisions? | Real code bugs mislabeled as flaky |
+| **Detection by stage** | Bugs caught at unit/integration/E2E/production | Are risks caught too late? | Classification rules must stay consistent |
+| **Post-release quality** | Severe bugs, incidents, time to restore | What impact do users experience? | Depends on traffic volume and observability |
+| **Maintenance cost** | Tests breaking on behavior-neutral UI tweaks | Are tests duplicated or implementation-coupled? | Not all test updates are waste |
+| **Workflow** | WIP, work item age, cycle time, throughput | Is testing blocking Done? | Does not directly measure user value |
+| **Product outcome** | Learners resume and complete lessons | Is the Increment solving the problem? | Must examine segments and concurrent changes |
+| **Team health** | Review load, rework, overtime | Is the feedback process sustainable? | Averages hide localized overload |
 
-### 13.2. Những con số cần định nghĩa rõ
+### 13.2. Numbers Need Clear Definitions
 
-**Thời gian phản hồi CI** có thể tính từ lúc push commit/pull request đến khi có **kết quả đủ tin cậy để Developer hành động**. Không trộn thời gian xếp hàng, thời gian chạy và thời gian chờ người review nếu mục tiêu đo khác nhau.
+**CI feedback time** can measure from push/pull-request to **actionable, trustworthy feedback for Developers**. Do not mix queue time, runtime, and human review wait if measuring different things.
 
-**Tỷ lệ test flaky** cần định nghĩa cách phát hiện: ví dụ số test có kết quả không ổn định trên tổng test được đánh giá trong một khoảng, có phân loại nguyên nhân. Không dùng mọi lần retry là bằng chứng chắc chắn test flaky.
+**Flaky test rate** needs a clear detection rule: e.g., tests showing inconsistent outcomes over total evaluated tests in a period, classified by cause. Never treat every rerun as proof of test flakiness.
 
-**Defect escape** có thể theo dõi lỗi được xác minh sau phát hành, nhưng phải cân nhắc mức nghiêm trọng, số người dùng, khả năng phát hiện và thời gian quan sát. Không đếm mọi bug giống nhau.
+**Defect escape** tracks verified post-release defects, yet must weigh severity, affected user count, detectability, and observation window. Never count every bug equally.
 
-**Coverage** giúp biết phần code đã được thực thi theo cách đo nhất định, **không cho biết test đã kiểm tra đúng quy tắc hoặc có ngăn lỗi quan trọng hay không**.
+**Coverage** shows executed code per chosen instrumentation, **not whether tests checked the right rules or prevented major bugs**.
 
-### 13.3. Chọn cải tiến bằng giả thuyết
+### 13.3. Selecting Improvements via Hypotheses
 
 ~~~text
-Quan sát:
-  E2E suite mất nhiều thời gian, thường thất bại do dữ liệu dùng chung.
-  Nhiều lỗi API đơn giản chỉ bị phát hiện khi chạy E2E cuối Sprint.
+Observation:
+  E2E suite runs slowly and fails often due to shared data.
+  Simple API errors surface only during end-of-Sprint E2E runs.
 
-Giả thuyết:
-  Nếu đưa kiểm tra hợp đồng API và logic nhỏ xuống unit/component,
-  đồng thời cô lập dữ liệu E2E,
-  nhóm sẽ nhận phản hồi nhanh và đáng tin hơn.
+Hypothesis:
+  Moving API contract and small logic checks down to unit/component,
+  while isolating E2E data,
+  will yield faster and more reliable feedback.
 
-Thử nghiệm:
-  Chọn các PBI lưu tiến độ và một số scenario lỗi thường gặp.
-  Giữ E2E hành trình chính; thêm contract/unit tests gần nguồn.
-  Cô lập dữ liệu, cải thiện điểm chờ khi kiểm thử.
+Experiment:
+  Select progress-save PBIs and common error scenarios.
+  Keep core-journey E2E; add contract/unit tests near source.
+  Isolate test data and clear testing queues.
 
-Tín hiệu:
-  Thời gian CI, tỷ lệ flaky, lỗi hợp đồng phát hiện trước merge,
-  work item age và PBI đạt DoD.
+Signals:
+  CI duration, flaky rate, contract errors caught pre-merge,
+  work item age, and DoD-compliant PBIs.
 
-Tín hiệu bảo vệ:
-  Lỗi production, độ phủ rủi ro cao, tải vận hành, chi phí bảo trì.
+Guardrail signals:
+  Production bugs, high-risk coverage, ops load, maintenance cost.
 
-Xem lại:
-  Sau một số Sprint đủ dữ liệu và phản hồi người dùng.
+Review point:
+  After several Sprints with sufficient data and user feedback.
 
-Quyết định:
-  Giữ, điều chỉnh hoặc dừng giải pháp theo bằng chứng.
+Decision:
+  Keep, adjust, or stop based on evidence.
 ~~~
 
-Đây là **mẫu thử nghiệm cải tiến**, không phải quy định mọi đội phải tổ chức số Sprint giống nhau.
+This is an **improvement experiment template**, not a rule forcing identical Sprint counts across all teams.
 
-## 14. Các ngộ nhận phổ biến
+## 14. Common Misconceptions
 
-| Ngộ nhận | Vì sao nguy hiểm? | Cách tiếp cận phù hợp |
+| Misconception | Why It Is Dangerous | Better Approach |
 |---|---|---|
-| “Càng nhiều test càng tốt.” | Test trùng, chậm, không bảo vệ rủi ro thật | Chọn test dựa trên hành vi/rủi ro và giá trị phản hồi |
-| “Chỉ unit test là đủ vì chạy nhanh.” | Bỏ sót tích hợp, cấu hình, giao diện và dữ liệu | Thêm contract/integration/E2E chọn lọc |
-| “Chỉ E2E test là đủ vì giống người dùng.” | Phản hồi chậm, test giòn, chẩn đoán khó | Đưa kiểm tra quy tắc xuống tầng nhỏ khi có thể |
-| “Contract test bảo đảm nghiệp vụ đúng.” | Hai service có thể tuân schema nhưng cùng hiểu sai quy tắc | Kết hợp ví dụ nghiệp vụ và test tích hợp/chấp nhận |
-| “Mọi acceptance test phải chạy trong browser.” | Chi phí cao và dễ bị ảnh hưởng UI | Kiểm chứng ở tầng thấp nhất đủ bằng chứng |
-| “TDD = unit testing.” | Nhầm cách phát triển với cấp kiểm thử | Phân biệt vòng test-first với ranh giới test |
-| “BDD = Given–When–Then.” | Scenario có cú pháp nhưng không có hiểu biết chung | Ưu tiên Discovery và ví dụ nghiệp vụ |
-| “Coverage cao chứng minh phần mềm an toàn.” | Có thể không test các trường hợp quan trọng | Dùng threat/risk-based testing và nhiều lớp kiểm soát |
-| “CI đỏ cứ rerun tới xanh.” | Giấu flaky hoặc race condition thực | Điều tra nguyên nhân, ổn định test và môi trường |
-| “Chuyển test chậm sang nightly là xong.” | Lỗi có thể lọt vào bản phát hành trước khi có kết quả | Xác định gate thiết yếu theo mức rủi ro |
-| “Test cùng dữ liệu production giúp giống thật nhất.” | Rủi ro dữ liệu riêng tư và thay đổi không kiểm soát | Dùng dữ liệu thử, tổng hợp hoặc xử lý theo chính sách |
-| “Build xanh thì PBI Done.” | Chưa chắc đạt acceptance criteria, DoD hoặc tích hợp | Kiểm tra chuẩn hoàn thành đầy đủ |
-| “Kiểm thử là việc của QA cuối Sprint.” | Lỗi và hiểu nhầm dồn sang giai đoạn muộn | Chất lượng là trách nhiệm chung từ refinement tới vận hành |
-| “Bật feature flag nghĩa là không cần test.” | Có thể làm cả trạng thái bật/tắt gây lỗi | Kiểm tra những trạng thái và chuyển đổi có rủi ro |
-| “Giảm thời gian CI bằng mọi giá.” | Phản hồi có thể nhanh nhưng sai hoặc thiếu | Cân bằng nhanh, đúng, ổn định và khả năng chẩn đoán |
-| “Test xanh nghĩa là Product Goal đạt.” | Output chất lượng chưa chắc tạo outcome | Quan sát hành vi người dùng và phản hồi sản phẩm |
+| "More tests is always better." | Duplicate, slow tests missing real risks | Pick tests by behavior/risk and feedback value |
+| "Unit tests alone suffice since they're fast." | Misses integration, config, UI, and data | Add selective contract/integration/E2E |
+| "E2E alone suffices since it mirrors users." | Slow feedback, brittle tests, hard diagnosis | Push rule checks down to smaller layers where feasible |
+| "Contract tests prove business logic right." | Two services match schema yet misinterpret business rule | Combine business examples and integration/acceptance tests |
+| "All acceptance tests must run in a browser." | High cost and UI fragility | Verify at lowest layer yielding sufficient evidence |
+| "TDD = unit testing." | Confuses development technique with test scope | Separate test-first loop from test boundaries |
+| "BDD = Given–When–Then." | Valid syntax lacking shared understanding | Prioritize Discovery and concrete business examples |
+| "High coverage proves software safety." | Critical cases may remain untested | Apply threat/risk-based testing and layered controls |
+| "Red CI? Just rerun until green." | Masks flakiness or real race conditions | Investigate root cause; stabilize tests and environment |
+| "Just move slow tests to nightly runs." | Bugs ship to releases before nightly results arrive | Enforce essential gates per risk level |
+| "Testing on production data is most realistic." | Privacy breaches and uncontrolled mutations | Use test, synthetic, or policy-sanitized data |
+| "Green build = PBI Done." | May lack acceptance criteria, DoD, or integration | Verify complete completion standards |
+| "Testing is QA's job at Sprint end." | Bugs and misunderstandings pile up late | Quality is shared responsibility from refinement to ops |
+| "Behind a feature flag means no testing needed." | Toggled states or transitions may fail badly | Verify risky states and state transitions |
+| "Cut CI duration at all costs." | Feedback turns fast yet blind or wrong | Balance speed, accuracy, stability, and diagnosability |
+| "Green tests mean Product Goal achieved." | Quality output does not guarantee outcome | Observe user behavior and product feedback |
 
-## 15. Checklist tổ chức kiểm thử nhiều mức
+## 15. Multi-Level Testing Checklist
 
-### Trước khi triển khai một PBI
+### Before Implementing a PBI
 
-1. **Product Goal:** PBI góp giá trị hoặc giảm rủi ro quan trọng nào?
-2. **Nghiệp vụ:** tình huống thành công, thất bại, trạng thái chưa xác định nào cần làm rõ?
-3. **Ranh giới:** code, API, database, UI và dependency nào tham gia?
-4. **Rủi ro:** có ảnh hưởng dữ liệu, bảo mật, thanh toán, hiệu năng, truy cập hoặc khả năng tiếp cận không?
-5. **Acceptance:** điều kiện chấp nhận có thể kiểm chứng và được hiểu chung chưa?
-6. **Phạm vi:** có thể giao lát cắt dọc nhỏ, tích hợp và học sớm không?
+1. **Product Goal:** Which value or key risk reduction does this PBI serve?
+2. **Business rules:** Which success, failure, and unknown states need clarity?
+3. **Boundaries:** Which code, APIs, databases, UI, and dependencies participate?
+4. **Risks:** Does it touch data, security, payments, performance, access, or accessibility?
+5. **Acceptance:** Are acceptance criteria verifiable and mutually understood?
+6. **Scope:** Can we deliver a small vertical slice, integrate, and learn early?
 
-### Trong khi phát triển
+### During Development
 
-7. **Unit/component:** quy tắc nhỏ có thể được bảo vệ bằng test nhanh không?
-8. **Contract:** các bên có cùng hiểu định dạng và ý nghĩa trạng thái không?
-9. **Integration:** dependency thật nào nhất thiết phải được kiểm chứng?
-10. **E2E:** hành trình nào cần bảo vệ từ góc nhìn người dùng?
-11. **Exploratory:** có tình huống nào tự động hóa chưa đủ để phát hiện?
-12. **CI:** kết quả có đến đủ sớm, rõ nguyên nhân và đáng tin không?
-13. **Dữ liệu thử:** có cô lập và bảo vệ dữ liệu nhạy cảm không?
-14. **Flaky:** test thất bại bất thường có được điều tra thay vì bỏ qua không?
-15. **WIP:** công việc chờ review/test có được làm hiển thị để hỗ trợ hoàn tất không?
+7. **Unit/component:** Are small rules guarded by fast tests?
+8. **Contract:** Do parties agree on formats and status meanings?
+9. **Integration:** Which real dependencies must be verified?
+10. **E2E:** Which user journey needs protection?
+11. **Exploratory:** Which scenarios might automation miss?
+12. **CI:** Do results arrive fast enough, clearly pinpoint cause, and remain reliable?
+13. **Test data:** Is data isolated and sensitive info protected?
+14. **Flakiness:** Are erratic failures investigated instead of ignored?
+15. **WIP:** Is work awaiting review/testing visible so the team finishes it?
 
-### Trước và sau phát hành
+### Before and After Release
 
-16. **DoD:** Increment có thực sự tích hợp và đạt tiêu chuẩn bắt buộc không?
-17. **Gate:** kiểm tra thiết yếu theo rủi ro có được hoàn tất trước quyết định phát hành không?
-18. **Rollout:** có cách phát hiện và xử lý lỗi sau triển khai phù hợp không?
-19. **Production:** telemetry đủ để theo dõi lỗi nhưng không lộ dữ liệu trái phép không?
-20. **Outcome:** kết quả người dùng cần quan sát là gì, mẫu số và thời gian thế nào?
-21. **Thích ứng:** test, Product Backlog hoặc workflow có được điều chỉnh theo thông tin mới không?
+16. **DoD:** Is the Increment genuinely integrated and meeting mandatory standards?
+17. **Gates:** Did essential risk-based checks finish before release decisions?
+18. **Rollout:** Are post-deploy detection and mitigation paths ready?
+19. **Production:** Is telemetry enough to spot errors without leaking unauthorized data?
+20. **Outcome:** Which user outcome, denominator, and window are observed?
+21. **Adaptation:** Are tests, Product Backlog, or workflows adjusted upon new info?
 
-Checklist là **công cụ hỗ trợ quyết định**, không phải yêu cầu ký duyệt hàng chục biểu mẫu cho mọi sửa đổi nhỏ.
+This checklist is a **decision support tool**, not a demand to sign dozens of forms for tiny edits.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1 — Chọn mức kiểm thử phù hợp
+### Exercise 1 — Choosing Appropriate Test Levels
 
-Hãy đề xuất **mức kiểm tra sớm nhất đủ hữu ích** và một kiểm tra bổ trợ cho từng rủi ro:
+Propose the **earliest useful check level** and one complementary check for each risk:
 
-1. Hàm tính giảm giá có thể trả kết quả âm trái với nghiệp vụ.
-2. API đổi tên trường nhưng UI vẫn đọc tên cũ.
-3. Migration database làm mất dữ liệu lịch sử khi nâng cấp.
-4. Luồng thanh toán chạy đúng trong service nhưng UI báo hoàn tất sớm.
-5. Người dùng khác đọc được tiến độ học không thuộc quyền.
-6. Trang bài học rất chậm khi có nhiều người truy cập.
+1. A discount calculation function can return negative values against business rules.
+2. API renames a field while UI still reads the old name.
+3. Database migration drops historical records on upgrade.
+4. Payment flow works in service yet UI reports completion prematurely.
+5. Unauthorized user reads another learner's progress.
+6. Lesson page slows drastically under heavy concurrent access.
 
-**Gợi ý:** không cần E2E cho mọi phép tính; cũng không được dùng unit tests để tuyên bố dữ liệu migration thật đã an toàn.
+**Hint:** skip E2E for simple math; never cite unit tests to claim real DB migrations are safe.
 
-### Bài tập 2 — Thiết kế danh mục kiểm thử cho user story
+### Exercise 2 — Designing a Test Portfolio for a User Story
 
-User story: “Là người học đang học dở, tôi muốn lưu và mở lại tiến độ để không phải học lại.”
+User story: "As an in-progress learner, I want to save and reopen progress so I don't have to redo lessons."
 
-Lập bảng:
+Fill out the table:
 
-| Rủi ro | Acceptance example | Unit/component | Contract/integration | E2E/khám phá | Phản hồi sau phát hành |
+| Risk | Acceptance Example | Unit/Component | Contract/Integration | E2E/Exploratory | Post-Release Feedback |
 |---|---|---|---|---|---|
-| Thành công | ? | ? | ? | ? | ? |
-| Dịch vụ lưu thất bại | ? | ? | ? | ? | ? |
-| Timeout chưa biết kết quả | ? | ? | ? | ? | ? |
-| Không được đọc dữ liệu người khác | ? | ? | ? | ? | ? |
+| Success | ? | ? | ? | ? | ? |
+| Save service fails | ? | ? | ? | ? | ? |
+| Timeout with unknown result | ? | ? | ? | ? | ? |
+| Must not read others' data | ? | ? | ? | ? | ? |
 
-**Gợi ý:** một ô có thể để “không cần” nếu đã nêu lý do rõ, nhưng những rủi ro cao phải có bằng chứng phù hợp và DoD được bảo vệ.
+**Hint:** cells may say "unnecessary" with clear rationale, yet high risks require solid evidence and protected DoD.
 
-### Bài tập 3 — Đánh giá một pipeline chậm
+### Exercise 3 — Evaluating a Slow Pipeline
 
-Một đội có 600 unit tests chạy nhanh, 80 integration tests dùng chung database và 250 browser E2E tests. Pull request thường chờ rất lâu, trong khi một phần lớn browser tests lỗi ngẫu nhiên.
+A team has 600 fast unit tests, 80 integration tests sharing one database, and 250 browser E2E tests. Pull requests wait endlessly while many browser tests fail randomly.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nêu ba nguyên nhân có thể khiến vòng phản hồi kém.
-2. Chọn hai hành vi đang được kiểm tra bằng E2E có thể chuyển xuống unit/component/contract.
-3. Chỉ ra những E2E nào vẫn nên giữ vì rủi ro hành trình.
-4. Đề xuất cách cô lập dữ liệu và xử lý flaky tests.
-5. Nêu ba tín hiệu cần đo trước–sau để biết cải tiến có ích.
+1. Name three likely causes of slow/poor feedback.
+2. Pick two behaviors currently tested via E2E that belong in unit/component/contract.
+3. Identify which E2E tests should stay due to journey risk.
+4. Propose how to isolate data and address flaky tests.
+5. Name three before/after signals to verify improvement works.
 
-**Gợi ý:** đừng xóa hàng loạt E2E chỉ để CI nhanh nếu chưa biết chúng bảo vệ rủi ro nào.
+**Hint:** do not mass-delete E2E tests just for CI speed before knowing what risks they guard.
 
-### Bài tập 4 — Phân biệt ba trạng thái lưu
+### Exercise 4 — Distinguishing Three Save States
 
-Product Owner yêu cầu: “Phải báo thành công ngay khi bấm lưu.” Developers biết backend có thể timeout.
+Product Owner asks: "Show saved immediately on click." Developers know the backend can time out.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Viết ba câu hỏi BDD Discovery để làm rõ ý nghĩa.
-2. Viết acceptance examples ATDD cho **CONFIRMED, FAILED và UNKNOWN**.
-3. Chọn hai hoặc ba TDD unit tests cho logic ánh xạ.
-4. Nêu một contract test và một integration test cần có.
-5. Giải thích vì sao timeout **không được tùy tiện coi** là chắc chắn thất bại hoặc thành công.
+1. Write three BDD Discovery questions clarifying meaning.
+2. Write ATDD acceptance examples for **CONFIRMED, FAILED, and UNKNOWN**.
+3. Pick two or three TDD unit tests for mapping logic.
+4. Name one contract test and one integration test needed.
+5. Explain why timeouts **must not arbitrarily be treated** as guaranteed failure or success.
 
-**Gợi ý:** hành vi phải dựa trên bằng chứng kết quả và chính sách đối soát, không chỉ trên sự kiện đã gửi request.
+**Hint:** behavior must reflect outcome evidence and reconciliation policy, not merely request dispatch.
 
-### Bài tập 5 — Khi nào test xanh chưa đủ để Done?
+### Exercise 5 — When Green Tests Still Do Not Equal Done
 
-Trong Sprint, một PBI đã qua unit, component và acceptance tests; nhưng test quyền truy cập bắt buộc thất bại, môi trường tích hợp chưa nhận thay đổi và chưa có cơ chế theo dõi lỗi thiết yếu.
+Mid-Sprint, a PBI passed unit, component, and acceptance tests; yet mandatory access-control tests failed, staging lacks the change, and essential error tracking is missing.
 
-**Yêu cầu:** giải thích phần nào chưa đạt Definition of Done, nhóm cần minh bạch gì trong Sprint Backlog, thương lượng với Product Owner ra sao và điều gì có thể trình bày tại Sprint Review như Increment đã hoàn thành.
+**Task:** explain which parts fail Definition of Done, what the team must make transparent in the Sprint Backlog, how to negotiate with the Product Owner, and what may be shown at Sprint Review as a completed Increment.
 
-**Gợi ý:** không được hợp thức hóa công việc chưa đạt DoD chỉ vì số test nghiệp vụ xanh hoặc đã xong code.
+**Hint:** never legitimize non-DoD work merely because business tests pass or code is written.
 
-### Bài tập 6 — Xử lý flaky integration test
+### Exercise 6 — Fixing a Flaky Integration Test
 
-Một bài integration test kiểm tra lưu tiến độ lúc chạy riêng thì qua, chạy song song thì đỏ. Hai test cùng sửa tài khoản dùng chung.
+A progress-save integration test passes in isolation yet fails under parallel runs. Two tests mutate a shared account.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Phân loại nguyên nhân nghi vấn và bằng chứng cần thu.
-2. Đề xuất phương án tạo dữ liệu riêng, cleanup và kiểm soát đồng thời.
-3. Nêu khi nào nên quarantine test và điều kiện khôi phục.
-4. Giải thích vì sao rerun liên tục không phải giải pháp lâu dài.
-5. Xác định cách đo độ ổn định sau thay đổi.
+1. Classify suspected causes and evidence to capture.
+2. Propose isolated data creation, cleanup, and concurrency control.
+3. State when to quarantine and exact restoration criteria.
+4. Explain why repeated reruns are not a sustainable fix.
+5. Define how to verify stability after fixing.
 
-### Bài tập 7 — Tổ chức kiểm thử theo rủi ro phát hành
+### Exercise 7 — Organizing Risk-Aligned Release Testing
 
-Một đội triển khai hai thay đổi trong cùng tuần: sửa màu sắc của nút mở bài và thay quy tắc quyền truy cập của API tiến độ.
+A team ships two changes the same week: changing a lesson-button color and updating access-control rules on the progress API.
 
-**Yêu cầu:** đề xuất khác biệt về unit, contract/integration, E2E, security checks và quan sát sau phát hành. Chỉ ra chính sách nào cần chạy trước merge hoặc release, loại nào có thể chạy định kỳ khi rủi ro cho phép.
+**Task:** contrast needed unit, contract/integration, E2E, security checks, and post-release observation. Specify which gates must run pre-merge or pre-release versus periodic cadence where risk permits.
 
-**Gợi ý:** không nên dùng cùng bộ kiểm tra cho mọi mức rủi ro, nhưng luôn phải tuân thủ chuẩn DoD và các kiểm soát bắt buộc.
+**Hint:** never apply identical test weights to unequal risks, yet always uphold DoD and mandatory controls.
 
-### Bài tập 8 — Thiết kế thử nghiệm cải tiến vòng phản hồi
+### Exercise 8 — Designing a Feedback-Loop Improvement Experiment
 
-Trong ba Sprint, nhóm phát hiện lỗi tích hợp quá muộn và có nhiều PBI bị chặn ở bước kiểm thử. Hãy viết một thử nghiệm cải tiến:
+Across three Sprints, the team caught integration bugs too late and PBIs piled up in Testing. Write an improvement experiment:
 
 ~~~text
-Product Goal / Sprint Goal liên quan:
-Vấn đề và bằng chứng nền:
-Những rủi ro cần nhận phản hồi sớm:
-Các test cần đưa xuống unit/component/contract:
-Những integration/E2E tests vẫn giữ:
-Chính sách CI/pull request:
-Chính sách dữ liệu thử và xử lý flaky:
-Kiểm soát WIP và blocker ở bước Test:
-Các tín hiệu cycle time, work item age, lỗi, CI:
-Tín hiệu bảo vệ chất lượng và nhịp bền vững:
-Điểm xem lại và cách quyết định giữ/sửa/dừng:
+Related Product Goal / Sprint Goal:
+Problem and baseline evidence:
+Risks needing earlier feedback:
+Checks to move down to unit/component/contract:
+Integration/E2E tests to keep:
+CI / pull request policies:
+Test data and flaky-handling policies:
+WIP and blocker controls in Testing step:
+Cycle time, work item age, defect, and CI signals:
+Quality and sustainable-pace guardrails:
+Review point and keep/adjust/stop criteria:
 ~~~
 
-**Tự đánh giá:** nhóm có biết **mỗi loại test bảo vệ rủi ro gì, chạy khi nào, ai phản ứng khi đỏ và liệu phản hồi ấy có đến đủ sớm** hay không?
+**Self-assessment:** does the team know **which risk each test type guards, when it runs, who reacts on red, and whether feedback arrives early enough**?
 
-## 17. Tổng kết
+## 17. Summary
 
-Chất lượng liên tục không phải một cuộc đua xem ai có nhiều test nhất. Đó là cách tổ chức **những phản hồi bổ sung nhau** để giảm thời gian từ lúc sai lệch xuất hiện đến lúc nhóm nhận biết, sửa và kiểm chứng lại.
+Continuous quality is not a race to maximize test counts. It is organizing **complementary feedback loops** to shrink the time between a deviation appearing and the team noticing, fixing, and re-verifying it.
 
-Những điều quan trọng:
+Key takeaways:
 
-1. **Chọn cấp kiểm thử theo ranh giới rủi ro:** unit/component cho quy tắc nhỏ; contract cho thỏa thuận API; integration cho các phần thật; E2E chọn lọc cho hành trình người dùng.
-2. **Không bỏ qua những lớp khác:** static checks, bảo mật, hiệu năng, resilience, accessibility, exploratory testing và quan sát thực phục vụ những rủi ro mà happy-path functional tests không chứng minh được.
-3. **Thiết kế vòng phản hồi phù hợp:** test nhanh ở gần lúc code, kiểm tra ranh giới trước khi thay đổi nguy hiểm lan rộng, kiểm tra sâu theo rủi ro trước phát hành và tiếp tục học từ production.
-4. **Phản hồi phải đáng tin:** cô lập dữ liệu, giảm flaky, xử lý build đỏ, dùng test doubles đúng chỗ và kiểm chứng dependency thật khi cần.
-5. **TDD, BDD, ATDD là cách học và phát triển**, không phải tên khác của unit/E2E tests; có thể kết hợp mà không nhân đôi các ví dụ chấp nhận.
-6. **Giữ Definition of Done:** CI xanh chưa đủ nếu Increment chưa tích hợp và chưa đáp ứng chất lượng bắt buộc.
-7. **Scrum, Kanban, XP bổ trợ:** Scrum giữ mục tiêu và chuẩn hoàn thành, Kanban phơi bày dòng công việc và điểm tắc, XP tăng cường phản hồi kỹ thuật thường xuyên.
-8. **Đo kết quả thật:** thời gian phản hồi, test flaky, lỗi sau phát hành, dòng công việc và outcome người dùng cần được nhìn cùng nhau.
+1. **Match test level to risk boundaries:** unit/component for small rules; contract for API agreements; integration for real cooperating parts; selective E2E for user journeys.
+2. **Include non-functional and human layers:** static checks, security, performance, resilience, accessibility, exploratory testing, and real observation catch risks happy-path functional tests miss.
+3. **Design fitting feedback loops:** fast tests near coding, boundary checks before bad changes spread, risk-aligned deep checks pre-release, and ongoing learning from production.
+4. **Keep feedback trustworthy:** isolate data, eliminate flakiness, address red builds, use test doubles judiciously, and test real dependencies when needed.
+5. **TDD, BDD, ATDD are learning and development methods**, not synonyms for unit/E2E tests; combine them without duplicating acceptance examples.
+6. **Uphold Definition of Done:** green CI is insufficient if the Increment is unintegrated or skips mandatory quality.
+7. **Scrum, Kanban, and XP reinforce one another:** Scrum protects goals and completion standards, Kanban exposes workflow and bottlenecks, and XP strengthens frequent technical feedback.
+8. **Measure real outcomes:** watch feedback time, flakiness, post-release bugs, workflow, and user outcomes together.
 
-> **Câu hỏi ghi nhớ:** “Với lỗi quan trọng tiếp theo, **mức kiểm thử nào có thể báo sớm nhất mà vẫn đủ tin cậy**, và nhóm sẽ hành động thế nào ngay khi nhận tín hiệu đó?”
+> **Guiding question:** "For our next major bug, **which test level can warn us earliest while staying trustworthy**, and how will the team act immediately upon that signal?"
 
-### Tài liệu tham khảo
+### References
 
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Increment, Definition of Done, trách nhiệm Developers và các vòng kiểm tra–thích ứng.
-- [Agile Alliance — Test-Driven Development](https://agilealliance.org/glossary/tdd/) — vai trò của TDD và phản hồi phát triển dựa trên test.
-- [Cucumber — Behavior-Driven Development](https://cucumber.io/docs/bdd/) — khám phá hành vi, đặc tả ví dụ và cộng tác.
-- [Martin Fowler — Test Pyramid](https://martinfowler.com/bliki/TestPyramid.html) — cách suy nghĩ về mức kiểm tra, phản hồi và chi phí test.
-- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — tích hợp thường xuyên, phản hồi nhanh và xử lý lỗi tích hợp.
-- [Google Testing Blog](https://testing.googleblog.com/) — các thảo luận kỹ thuật về chiến lược kiểm thử, độ tin cậy và tự động hóa.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, work item age và cycle time.
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — giao phần mềm có giá trị thường xuyên, sự xuất sắc kỹ thuật và cải tiến liên tục.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Increment, Definition of Done, Developer accountability, and inspect–adapt cycles.
+- [Agile Alliance — Test-Driven Development](https://agilealliance.org/glossary/tdd/) — role of TDD and test-driven development feedback.
+- [Cucumber — Behavior-Driven Development](https://cucumber.io/docs/bdd/) — discovering behavior, specification by example, and collaboration.
+- [Martin Fowler — Test Pyramid](https://martinfowler.com/bliki/TestPyramid.html) — reasoning about test layers, feedback, and test costs.
+- [Martin Fowler — Continuous Integration](https://martinfowler.com/articles/continuousIntegration.html) — frequent integration, fast feedback, and fixing integration failures.
+- [Google Testing Blog](https://testing.googleblog.com/) — technical discussions on test strategy, reliability, and automation.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, work item age, and cycle time.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — delivering valuable software frequently, technical excellence, and continuous improvement.

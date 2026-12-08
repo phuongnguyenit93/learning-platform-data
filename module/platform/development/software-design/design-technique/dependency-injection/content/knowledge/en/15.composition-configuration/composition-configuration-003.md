@@ -1,46 +1,46 @@
-# Tách cấu hình theo môi trường mà giữ nguyên hợp đồng nghiệp vụ
+# Separating Environment Configuration While Keeping Business Contracts Consistent
 
-Một ứng dụng Java thường chạy trong nhiều môi trường: lập trình tại máy cá nhân, kiểm thử tích hợp (*staging*) và sản xuất (*production*). Mỗi môi trường có thể cần cách lưu trữ, địa chỉ dịch vụ, thông tin xác thực, timeout và chính sách quản lý tài nguyên khác nhau. Tuy vậy, nghiệp vụ “tạo một booking hợp lệ rồi lưu lại” phải giữ cùng ý nghĩa ở mọi nơi.
+A Java application typically runs in multiple environments: local development on a personal machine, integration testing (*staging*), and *production*. Each environment may require different storage backends, service addresses, credentials, timeouts, and resource management policies. Nevertheless, the business operation "create a valid booking and save it" must retain the same meaning everywhere.
 
-Với **Dependency Injection (DI)**, ta có thể đặt lựa chọn implementation và cấu hình hạ tầng tại **composition root** — nơi tạo, kết nối và quản lý vòng đời các đối tượng. `BookingService` chỉ cần một hợp đồng `BookingRepository` qua constructor, còn composition root chọn `InMemoryBookingRepository` cho bài chạy cục bộ hoặc `JdbcBookingRepository` cho môi trường có cơ sở dữ liệu. Đó là một cách áp dụng **Inversion of Control (IoC)**: service nhận cộng tác viên đã được lắp ghép, thay vì tự đọc cấu hình rồi khởi tạo hạ tầng.
+With **Dependency Injection (DI)**, we can place implementation selection and infrastructure configuration at the **composition root**—where objects are created, wired, and have their lifecycles managed. `BookingService` needs only a `BookingRepository` contract via its constructor, while the composition root selects `InMemoryBookingRepository` for local runs or `JdbcBookingRepository` for database-backed environments. This is an application of **Inversion of Control (IoC)**: the service receives already-assembled collaborators rather than reading configuration and instantiating infrastructure itself.
 
-Bài này thuộc chương **Cấu hình lắp ghép**. Trọng tâm là **tách cấu hình theo môi trường mà giữ nguyên hợp đồng nghiệp vụ**, kiểm tra cấu hình khi khởi động, kiểm thử cách lắp ghép bằng Java thuần và nhận diện các vấn đề scope, vòng đời trước khi sử dụng DI container.
+This lesson belongs to the **Composition Configuration** chapter. The focus is on **separating configuration by environment while preserving business contracts**, validating configuration at startup, testing assembly in plain Java, and recognizing scope and lifecycle issues before adopting a DI container.
 
-## 1. Phân biệt cấu hình môi trường và quy tắc nghiệp vụ
+## 1. Distinguishing Environment Configuration from Business Rules
 
-Xét chức năng tạo booking. Ở mọi môi trường, `BookingService` cần thực hiện ba bước:
+Consider the booking creation feature. Across all environments, `BookingService` must perform three steps:
 
-1. Kiểm tra dữ liệu đầu vào.
-2. Tạo một `Booking` với thời điểm xác định qua `Clock`.
-3. Gọi `BookingRepository.save(booking)`.
+1. Validate input data.
+2. Create a `Booking` with a timestamp obtained via `Clock`.
+3. Call `BookingRepository.save(booking)`.
 
-Điều khác nhau giữa các môi trường là **cách repository thực hiện thao tác lưu**:
+What differs between environments is **how the repository performs the save operation**:
 
-| Môi trường | Repository minh họa | Cấu hình cần thiết | Điều không được thay đổi |
+| Environment | Illustrative Repository | Required Configuration | What Must Not Change |
 | --- | --- | --- | --- |
-| `LOCAL` | `InMemoryBookingRepository` | Chọn môi trường `LOCAL` | Dữ liệu booking, kiểm tra hợp lệ, hợp đồng `save` |
-| `STAGING` | `JdbcBookingRepository` | URL DB staging, tài khoản và thông tin xác thực staging | API và hành vi nghiệp vụ của `BookingService` |
-| `PRODUCTION` | `JdbcBookingRepository` | URL DB production, thông tin xác thực production, cấu hình vận hành riêng | API và hành vi nghiệp vụ của `BookingService` |
+| `LOCAL` | `InMemoryBookingRepository` | Select `LOCAL` environment | Booking data, validation rules, `save` contract |
+| `STAGING` | `JdbcBookingRepository` | Staging DB URL, account, and staging credentials | API and business behavior of `BookingService` |
+| `PRODUCTION` | `JdbcBookingRepository` | Production DB URL, production credentials, specific operational config | API and business behavior of `BookingService` |
 
-`LOCAL` trong ví dụ là chế độ dành cho học tập; dữ liệu trong bộ nhớ mất khi tiến trình dừng. `STAGING` và `PRODUCTION` dùng JDBC để minh họa cấu hình bên ngoài. Để chạy hai chế độ này thực sự cần một JDBC driver, cơ sở dữ liệu và bảng phù hợp. Mã JDBC phía dưới là ví dụ về ranh giới DI, chưa có pool, migration và quy trình vận hành của hệ thống sản xuất.
+`LOCAL` in this example is a learning mode; in-memory data is lost when the process stops. `STAGING` and `PRODUCTION` use JDBC to illustrate external configuration. Actually running those two modes requires a JDBC driver, a database, and an appropriate table. The JDBC code below illustrates the DI boundary and does not include connection pooling, migrations, or production operational procedures.
 
-Sự phân biệt quan trọng:
+An important distinction:
 
-- **Cấu hình lắp ghép** trả lời “dùng adapter nào, adapter đó cần URL/credential gì, ai quản lý instance?”.
-- **Quy tắc nghiệp vụ** trả lời “booking hợp lệ khi nào, lưu booking trong quy trình nào, trả kết quả gì?”.
-- **Dữ liệu từng yêu cầu** là `bookingId` và số tiền của một lần gọi; những giá trị này không phải cấu hình ứng dụng.
+- **Composition configuration** answers "which adapter is used, what URL/credentials does it need, and who manages its instance?".
+- **Business rules** answer "when is a booking valid, in what workflow is it saved, and what result is returned?".
+- **Per-request data** includes `bookingId` and the amount for a single call; these values are not application configuration.
 
-Nếu một môi trường thay đổi quy tắc nghiệp vụ có chủ ý, đó cần là quyết định về sản phẩm hoặc chính sách nghiệp vụ rõ ràng. Không nên biến tên môi trường thành điều kiện ngầm để service tự bỏ qua các bước bắt buộc.
+If an environment intentionally alters a business rule, that should be an explicit product or business policy decision. Do not turn the environment name into an implicit condition causing a service to skip required steps.
 
-## 2. Vị trí đúng của quyết định chọn implementation
+## 2. The Right Place for Implementation Selection Decisions
 
-Sơ đồ lắp ghép:
+Composition diagram:
 
 ```mermaid
 flowchart TD
-    ENV["Biến môi trường BOOKING_ENV, BOOKING_JDBC_*"] --> CONFIG["AppConfig.from(...) — đọc và xác thực"]
+    ENV["Env vars BOOKING_ENV, BOOKING_JDBC_*"] --> CONFIG["AppConfig.from(...) — read and validate"]
     CONFIG --> ROOT["CompositionRoot.build(config, clock)"]
-    ROOT --> CHOICE{"Môi trường?"}
+    ROOT --> CHOICE{"Environment?"}
     CHOICE -->|"LOCAL"| MEM["InMemoryBookingRepository"]
     CHOICE -->|"STAGING / PRODUCTION"| JDBC["JdbcBookingRepository"]
     ROOT --> CLOCK["Clock"]
@@ -50,33 +50,33 @@ flowchart TD
     SERVICE --> CALL["create(bookingId, amount)"]
 ```
 
-Composition root biết **tên môi trường, implementation và cấu hình hạ tầng**; `BookingService` chỉ thấy hợp đồng. Đường phụ thuộc trong nghiệp vụ luôn là:
+The composition root knows **the environment name, concrete implementations, and infrastructure configuration**; `BookingService` sees only the contract. The dependency path in business logic is always:
 
 ```mermaid
 flowchart LR
-    APP["Điểm vào"] --> S["BookingService"]
+    APP["Entry point"] --> S["BookingService"]
     S --> R["BookingRepository"]
     S --> C["Clock"]
     MEM["InMemoryBookingRepository"] -. "implements" .-> R
     JDBC["JdbcBookingRepository"] -. "implements" .-> R
 ```
 
-Khi chuyển môi trường, cạnh `BookingService → BookingRepository` không thay đổi. **Instance ở đầu bên kia của cạnh** mới thay đổi tại composition root. Đây là mục tiêu của việc tách cấu hình: thay lựa chọn hạ tầng mà không phải sửa mã nghiệp vụ.
+When switching environments, the `BookingService → BookingRepository` edge does not change. Only **the instance at the other end of that edge** changes at the composition root. This is the goal of separating configuration: changing infrastructure choices without modifying business code.
 
-Một composition root có thể gồm nhiều hàm nhỏ để đọc cấu hình, tạo client, tạo repository rồi lắp service. Điều cần giữ là **một luồng lắp ghép có thể truy vết** từ điểm vào đến mỗi phụ thuộc; không để các service rải rác đọc biến môi trường và tự `new` adapter.
+A composition root may consist of several small functions to read config, build clients, build repositories, and assemble services. What must be preserved is **a traceable assembly flow** from the entry point to every dependency; do not let scattered services read environment variables and call `new` on adapters themselves.
 
-## 3. Thiết kế hợp đồng thống nhất trước khi viết cấu hình
+## 3. Design a Unified Contract Before Writing Configuration
 
-Hợp đồng repository có thể rất nhỏ:
+The repository contract can be very small:
 
 ```java
 interface BookingRepository {
-    // Luu booking moi; neu khong the luu, bao loi cho caller.
+    // Save a new booking; if unable to save, report an error to the caller.
     void save(Booking booking);
 }
 ```
 
-`BookingService` khai báo phụ thuộc trực tiếp và không nhận tên môi trường:
+`BookingService` declares its dependencies directly and does not accept an environment name:
 
 ```java
 final class BookingService {
@@ -97,37 +97,37 @@ final class BookingService {
 }
 ```
 
-Trong ví dụ này, `Booking` chịu trách nhiệm kiểm tra định dạng ID và số tiền, còn service điều phối việc tạo/lưu. Service không cần biết dữ liệu nằm trong `Map` hay bảng SQL. Để hai adapter thực sự thay thế được cho nhau, cần thống nhất không chỉ chữ ký phương thức mà cả **ngữ nghĩa**: ví dụ lưu một booking mới, xử lý ID trùng và báo lỗi khi không lưu thành công. Một adapter âm thầm bỏ qua lỗi hoặc tự thay đổi dữ liệu sẽ phá vỡ khả năng thay thế dù vẫn implement đúng interface.
+In this example, `Booking` is responsible for validating the ID format and amount, while the service coordinates creation/saving. The service does not need to know whether data lives in a `Map` or an SQL table. For two adapters to be genuinely interchangeable, you must agree not only on method signatures but also on **semantics**: for example, saving a new booking, handling duplicate IDs, and throwing an error when saving fails. An adapter that silently drops errors or mutates data breaks substitutability even if it implements the interface properly.
 
-Không cần tạo một interface cho từng lớp chỉ để có thể thay đổi cấu hình. Interface có giá trị rõ nhất ở nơi có vai trò ổn định và nhiều implementation, hoặc cần fake cho kiểm thử.
+There is no need to create an interface for every single class just to vary configuration. Interfaces have the clearest value where a role is stable and has multiple implementations, or where fakes are needed for testing.
 
-## 4. Mô hình hóa cấu hình trước khi tạo đối tượng
+## 4. Model Configuration Before Creating Objects
 
-Để tách trách nhiệm, mã khởi động đọc `System.getenv()` **một lần**, truyền vào một hàm parse và chỉ chuyển tiếp **cấu hình đã kiểm tra hợp lệ** cho composition root. Nhờ đó:
+To separate responsibilities, startup code reads `System.getenv()` **once**, passes it to a parse function, and forwards only **validated configuration** to the composition root. As a result:
 
-- Có thể kiểm thử parser bằng `Map<String, String>` mà không sửa biến môi trường thật của máy chạy test.
-- Tên môi trường sai như `PRODUTION` sẽ bị từ chối rõ ràng.
-- Nếu `STAGING` hoặc `PRODUCTION` thiếu JDBC URL hoặc thông tin xác thực, ứng dụng không tự chuyển sang lưu trong bộ nhớ.
-- Service không phải giữ toàn bộ cấu hình, đặc biệt là thông tin xác thực mà nó không cần biết.
+- The parser can be tested with `Map<String, String>` without altering real environment variables on the test machine.
+- Mistyped environment names like `PRODUTION` are rejected clearly.
+- If `STAGING` or `PRODUCTION` lacks a JDBC URL or credentials, the application does not silently fall back to in-memory storage.
+- The service does not hold the full configuration, especially credentials it does not need to know.
 
-Lưu ý rằng **hợp lệ về mặt cấu hình** chưa đồng nghĩa database đang kết nối được. Parser chỉ xác nhận các giá trị bắt buộc có mặt; việc kiểm tra kết nối, schema và quyền ghi cần được thực hiện ở kiểm thử tích hợp hoặc bước readiness phù hợp.
+Note that **configuration validity** does not mean the database is reachable. The parser only verifies that required values are present; connectivity, schema, and write permissions must be checked in integration tests or an appropriate readiness step.
 
-Một bảng quyết định ngắn:
+A short decision table:
 
-| Giá trị `BOOKING_ENV` | Việc cần làm | Kết quả |
+| `BOOKING_ENV` Value | Action Needed | Result |
 | --- | --- | --- |
-| `LOCAL` | Tạo repository trong bộ nhớ | Không yêu cầu JDBC config |
-| `STAGING` | Kiểm tra ba biến `BOOKING_JDBC_*` | Tạo JDBC repository dùng cấu hình staging |
-| `PRODUCTION` | Kiểm tra ba biến `BOOKING_JDBC_*` | Tạo JDBC repository dùng cấu hình production |
-| Rỗng hoặc giá trị khác | Báo lỗi cấu hình | Không dựng đồ thị |
+| `LOCAL` | Create in-memory repository | No JDBC config required |
+| `STAGING` | Check the three `BOOKING_JDBC_*` variables | Create JDBC repository using staging config |
+| `PRODUCTION` | Check the three `BOOKING_JDBC_*` variables | Create JDBC repository using production config |
+| Empty or other value | Report configuration error | Do not build object graph |
 
-Chính sách này **cố ý không có mặc định `LOCAL`**. Khi một môi trường kỳ vọng lưu bền vững nhưng cấu hình bị thiếu, tự động chuyển sang bộ nhớ có thể dẫn tới mất dữ liệu mà người vận hành không nhận ra.
+This policy **intentionally has no `LOCAL` default**. When an environment expects durable persistence but configuration is missing, automatically falling back to memory can cause data loss without operators noticing.
 
-## 5. Ví dụ Java thuần hoàn chỉnh
+## 5. Complete Plain Java Example
 
-Ta xây dựng ứng dụng console có thể biên dịch với **JDK 8 trở lên**. Chế độ `LOCAL` chạy ngay, còn `STAGING` và `PRODUCTION` cần JDBC driver, URL kết nối hợp lệ và bảng `bookings`. Hai chế độ dùng chung một `BookingService` và cùng cách gọi từ chương trình.
+We build a console application compilable with **JDK 8 or higher**. `LOCAL` mode runs immediately, while `STAGING` and `PRODUCTION` require a JDBC driver, valid connection URL, and a `bookings` table. Both modes share the same `BookingService` and the same invocation from the program.
 
-Tạo file `EnvironmentCompositionDemo.java`:
+Create `EnvironmentCompositionDemo.java`:
 
 ```java
 import java.sql.Connection;
@@ -149,10 +149,10 @@ final class Booking {
 
     Booking(String id, int amount, Instant createdAt) {
         if (id == null || !id.matches("[A-Za-z0-9-]+")) {
-            throw new IllegalArgumentException("id khong hop le");
+            throw new IllegalArgumentException("invalid id");
         }
         if (amount < 0) {
-            throw new IllegalArgumentException("amount phai >= 0");
+            throw new IllegalArgumentException("amount must be >= 0");
         }
         this.id = id;
         this.amount = amount;
@@ -185,7 +185,7 @@ final class InMemoryBookingRepository implements BookingRepository {
         Objects.requireNonNull(booking, "booking");
         Booking previous = bookings.putIfAbsent(booking.id(), booking);
         if (previous != null) {
-            throw new IllegalStateException("Booking ID da ton tai");
+            throw new IllegalStateException("Booking ID already exists");
         }
     }
 
@@ -223,7 +223,7 @@ final class JdbcBookingRepository implements BookingRepository {
             statement.executeUpdate();
 
         } catch (SQLException exception) {
-            throw new IllegalStateException("Khong luu duoc booking",
+            throw new IllegalStateException("Failed to save booking",
                 exception);
         }
     }
@@ -273,11 +273,11 @@ final class AppConfig {
                 raw.trim().toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException exception) {
             throw new IllegalArgumentException(
-                "BOOKING_ENV chi nhan LOCAL, STAGING, PRODUCTION", exception);
+                "BOOKING_ENV accepts only LOCAL, STAGING, PRODUCTION", exception);
         }
 
         if (environment == RuntimeEnvironment.LOCAL) {
-            // JDBC khong can thiet khi dung repository bo nho.
+            // JDBC is not needed when using the in-memory repository.
             return new AppConfig(environment, null, null, null);
         }
 
@@ -293,7 +293,7 @@ final class AppConfig {
         String value = values.get(key);
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalArgumentException(
-                "Thieu gia tri cau hinh: " + key);
+                "Missing configuration value: " + key);
         }
         return value;
     }
@@ -333,7 +333,7 @@ final class CompositionRoot {
                     config.jdbcPassword()
                 );
             default:
-                throw new IllegalStateException("Moi truong chua ho tro");
+                throw new IllegalStateException("Unsupported environment");
         }
     }
 
@@ -347,10 +347,10 @@ public class EnvironmentCompositionDemo {
     public static void main(String[] args) {
         if (args.length != 2) {
             throw new IllegalArgumentException(
-                "Su dung: java EnvironmentCompositionDemo <id> <amount>");
+                "Usage: java EnvironmentCompositionDemo <id> <amount>");
         }
 
-        // Chi doc bien moi truong tai diem khoi dong.
+        // Read environment variables only at startup.
         AppConfig config = AppConfig.from(System.getenv());
         BookingService service =
             CompositionRoot.build(config, Clock.systemUTC());
@@ -364,7 +364,7 @@ public class EnvironmentCompositionDemo {
 }
 ```
 
-Với PowerShell:
+With PowerShell:
 
 ```powershell
 $env:BOOKING_ENV = "LOCAL"
@@ -372,33 +372,33 @@ javac EnvironmentCompositionDemo.java
 java EnvironmentCompositionDemo BK-001 250
 ```
 
-Với shell Unix:
+With a Unix shell:
 
 ```bash
 javac EnvironmentCompositionDemo.java
 BOOKING_ENV=LOCAL java EnvironmentCompositionDemo BK-001 250
 ```
 
-Đầu ra có dạng (thời gian thay đổi khi chạy):
+Output looks like (timestamp varies at runtime):
 
 ```text
 CREATED BK-001 amount=250 at=2026-11-18T02:00:00Z
 ```
 
-Trong chế độ `LOCAL`, `CompositionRoot.repositoryFor(...)` trả về `InMemoryBookingRepository`. Dữ liệu chỉ nằm trong tiến trình và mỗi lần chạy chương trình sẽ tạo kho mới. Không có kết nối database hay JDBC driver nào được yêu cầu cho chế độ này.
+In `LOCAL` mode, `CompositionRoot.repositoryFor(...)` returns `InMemoryBookingRepository`. Data stays only in the process, and each program run starts with a fresh store. No database connection or JDBC driver is required for this mode.
 
-Để chạy `STAGING` hoặc `PRODUCTION`, người triển khai phải cung cấp `BOOKING_ENV` và các giá trị `BOOKING_JDBC_URL`, `BOOKING_JDBC_USER`, `BOOKING_JDBC_PASSWORD` từ hệ thống cấu hình/secret manager phù hợp. JDBC driver phải có trong classpath và database cần bảng tương thích, ví dụ một bảng có các cột `id`, `amount`, `created_at` với khóa chính trên `id`. Cú pháp migration và ánh xạ timestamp phụ thuộc hệ quản trị cơ sở dữ liệu thực tế.
+To run `STAGING` or `PRODUCTION`, the deployer must provide `BOOKING_ENV` and the values `BOOKING_JDBC_URL`, `BOOKING_JDBC_USER`, and `BOOKING_JDBC_PASSWORD` from an appropriate configuration/secret management system. The JDBC driver must be on the classpath, and the database needs a compatible table—for example, a table with columns `id`, `amount`, and `created_at` with a primary key on `id`. Migration syntax and timestamp mapping depend on the actual database management system.
 
-**Chú ý về ví dụ JDBC:** `DriverManager.getConnection(...)` mở kết nối cho từng lần `save` và `try-with-resources` đóng kết nối/statement sau thao tác. Đây là cách minh họa việc tách adapter; ứng dụng sản xuất thường dùng `DataSource`/connection pool, cấu hình transaction, timeout và quản lý lỗi nhất quán. Không nên coi việc dựng được `JdbcBookingRepository` là bằng chứng rằng DB đã sẵn sàng.
+**Note on the JDBC example:** `DriverManager.getConnection(...)` opens a connection for each `save` call and `try-with-resources` closes the connection/statement afterward. This illustrates separating the adapter; production applications typically use a `DataSource`/connection pool, transaction configuration, timeouts, and consistent error management. Do not treat being able to instantiate `JdbcBookingRepository` as proof that the DB is ready.
 
-## 6. Bài kiểm thử Java thuần: nghiệp vụ và lựa chọn môi trường
+## 6. Plain Java Test: Business Logic and Environment Selection
 
-Ta kiểm tra **hai nhóm hành vi riêng**:
+We test **two separate groups of behavior**:
 
-1. `BookingService` thực hiện đúng nghiệp vụ với fake repository, không phụ thuộc tên môi trường.
-2. `AppConfig` và `CompositionRoot` chọn đúng implementation, phát hiện môi trường không hợp lệ hoặc thiếu biến bắt buộc.
+1. `BookingService` executes business logic properly with a fake repository, independent of environment names.
+2. `AppConfig` and `CompositionRoot` select the right implementation and catch invalid environments or missing required variables.
 
-Tạo file `EnvironmentCompositionDemoTest.java` cùng thư mục với file chính:
+Create `EnvironmentCompositionDemoTest.java` in the same directory as the main file:
 
 ```java
 import java.time.Clock;
@@ -420,38 +420,38 @@ public class EnvironmentCompositionDemoTest {
     }
 
     public static void main(String[] args) {
-        // Unit test nghiep vu: service khong biet moi truong.
+        // Business unit test: service knows nothing about environment.
         RecordingRepository fake = new RecordingRepository();
         Instant instant = Instant.parse("2026-01-01T00:00:00Z");
         Clock fixedClock = Clock.fixed(instant, ZoneOffset.UTC);
         BookingService service = new BookingService(fake, fixedClock);
         Booking booking = service.create("BK-TEST", 180);
 
-        check(fake.saved == booking, "Phai truyen booking cho repository");
-        check(fake.saveCount == 1, "Phai luu dung mot lan");
-        check(booking.createdAt().equals(instant), "Sai thoi diem");
-        check(booking.amount() == 180, "Sai so tien");
+        check(fake.saved == booking, "Must pass booking to repository");
+        check(fake.saveCount == 1, "Must save exactly once");
+        check(booking.createdAt().equals(instant), "Wrong timestamp");
+        check(booking.amount() == 180, "Wrong amount");
 
-        // Wiring LOCAL: khong can JDBC credentials.
+        // LOCAL wiring: no JDBC credentials needed.
         AppConfig local = AppConfig.from(env("LOCAL"));
         check(CompositionRoot.repositoryFor(local)
                 instanceof InMemoryBookingRepository,
-            "LOCAL phai dung repository bo nho");
+            "LOCAL must use in-memory repository");
 
-        // Wiring STAGING/PRODUCTION: tao adapter, chua ket noi DB.
+        // STAGING/PRODUCTION wiring: creates adapter, does not connect to DB.
         AppConfig staging = AppConfig.from(jdbcEnv("STAGING"));
         AppConfig production = AppConfig.from(jdbcEnv("PRODUCTION"));
         check(CompositionRoot.repositoryFor(staging)
                 instanceof JdbcBookingRepository,
-            "STAGING phai dung JDBC repository");
+            "STAGING must use JDBC repository");
         check(CompositionRoot.repositoryFor(production)
                 instanceof JdbcBookingRepository,
-            "PRODUCTION phai dung JDBC repository");
+            "PRODUCTION must use JDBC repository");
 
-        // Cau hinh sai/bi thieu phai that bai som.
+        // Invalid/missing config must fail early.
         expectInvalid(new HashMap<String, String>());
         expectInvalid(env("PRODUTION"));
-        expectInvalid(env("PRODUCTION")); // Thieu JDBC credentials.
+        expectInvalid(env("PRODUCTION")); // Missing JDBC credentials.
 
         Map<String, String> missingUser = jdbcEnv("STAGING");
         missingUser.remove("BOOKING_JDBC_USER");
@@ -468,7 +468,7 @@ public class EnvironmentCompositionDemoTest {
 
     static Map<String, String> jdbcEnv(String name) {
         Map<String, String> result = env(name);
-        // Gia tri gia lap: test chi tao repository, khong mo ket noi.
+        // Dummy values: test only constructs repository, does not open connection.
         result.put("BOOKING_JDBC_URL", "jdbc:example:test");
         result.put("BOOKING_JDBC_USER", "test-user");
         result.put("BOOKING_JDBC_PASSWORD", "test-password");
@@ -482,7 +482,7 @@ public class EnvironmentCompositionDemoTest {
         } catch (IllegalArgumentException expected) {
             rejected = true;
         }
-        check(rejected, "Phai tu choi cau hinh khong hop le");
+        check(rejected, "Must reject invalid configuration");
     }
 
     static void check(boolean condition, String message) {
@@ -493,73 +493,73 @@ public class EnvironmentCompositionDemoTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac EnvironmentCompositionDemo.java EnvironmentCompositionDemoTest.java
 java EnvironmentCompositionDemoTest
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 EnvironmentCompositionDemoTest PASSED
 ```
 
-`jdbcEnv(...)` dùng dữ liệu **giả lập** và test chỉ gọi constructor của repository. Điều này kiểm chứng **selection/wiring**, không kiểm chứng database. Muốn xác nhận `JdbcBookingRepository.save(...)` hoạt động, cần một **integration test** dùng JDBC driver, cơ sở dữ liệu thử nghiệm, migration tương ứng, dữ liệu cô lập và cơ chế dọn dẹp.
+`jdbcEnv(...)` uses **dummy** data and the test only calls the repository constructor. This verifies **selection/wiring**, not the database. To verify that `JdbcBookingRepository.save(...)` works, you need an **integration test** using a JDBC driver, a test database, corresponding migrations, isolated data, and a cleanup mechanism.
 
-Test nghiệp vụ dùng fake đã được truyền trực tiếp qua constructor nên không cần bật môi trường `TEST` trong mã production. `TEST` ở đây là **ngữ cảnh chạy bài kiểm thử**, không nhất thiết là một lựa chọn hạ tầng mới trong `RuntimeEnvironment`.
+Business tests use a fake passed directly through the constructor, so there is no need to add a `TEST` environment inside production code. `TEST` here is the **context in which tests run**, not necessarily a new infrastructure option in `RuntimeEnvironment`.
 
-## 7. Cấu hình riêng cho môi trường nhưng hợp đồng vẫn nhất quán
+## 7. Environment-Specific Configuration with a Consistent Contract
 
-Tách cấu hình không dừng ở việc phân nhánh `if` hay `switch`. Mỗi implementation phải giữ cùng **ngữ nghĩa** mà service dựa vào:
+Separating configuration does not stop at `if` or `switch` branches. Every implementation must uphold the same **semantics** that the service relies upon:
 
-| Khía cạnh hợp đồng | Điều cần nhất quán | Rủi ro khi khác nhau |
+| Contract Aspect | What Must Be Consistent | Risk When Divergent |
 | --- | --- | --- |
-| Dữ liệu đầu vào | `Booking` hợp lệ được tiếp nhận như nhau | Môi trường này chấp nhận ID mà môi trường kia từ chối |
-| Lưu booking mới | `save` lưu booking hoặc báo lỗi | Adapter silently bỏ dữ liệu nhưng service vẫn báo thành công |
-| ID trùng | Quy tắc lỗi được thống nhất | Local từ chối trùng, production âm thầm ghi đè |
-| Thất bại hạ tầng | Service nhận lỗi để xử lý theo hợp đồng | Một adapter nuốt exception gây mất dữ liệu âm thầm |
-| Giao dịch và tính nhất quán | Được xác định đúng theo yêu cầu nghiệp vụ | Test trong bộ nhớ qua, nhưng production lưu một nửa quy trình |
+| Input data | Valid `Booking` is accepted identically | One environment accepts an ID that another rejects |
+| Saving a new booking | `save` persists the booking or reports an error | An adapter silently drops data while the service reports success |
+| Duplicate ID | Error rule is uniform | Local rejects duplicates while production silently overwrites |
+| Infrastructure failure | Service receives error to handle per contract | One adapter swallows exceptions, causing silent data loss |
+| Transactions and consistency | Defined per business requirements | In-memory tests pass, while production saves half a workflow |
 
-Ví dụ `InMemoryBookingRepository` dùng `putIfAbsent` để từ chối ID trùng. Với JDBC, nên áp dụng **khóa chính/unique constraint** trên cột ID và chuyển lỗi ghi tương ứng thành lỗi có ngữ nghĩa nhất quán cho caller. Trong mã mẫu, mọi `SQLException` được bọc trong `IllegalStateException` để dễ hiểu về ranh giới lỗi; hệ thống thật cần phân biệt vi phạm dữ liệu, lỗi tạm thời và lỗi không thể phục hồi một cách phù hợp.
+For instance, `InMemoryBookingRepository` uses `putIfAbsent` to reject duplicate IDs. With JDBC, apply a **primary key/unique constraint** on the ID column and translate the corresponding write failure into an error with consistent semantics for the caller. In the sample code, every `SQLException` is wrapped in `IllegalStateException` to keep the error boundary easy to understand; real systems need to distinguish data violations, transient errors, and non-recoverable failures appropriately.
 
-Một repository trong bộ nhớ không có giao dịch nhiều bước, còn DB có thể cần transaction. Vì vậy, unit test với fake hoặc in-memory chỉ kiểm tra logic nghiệp vụ trong phạm vi đó; **integration test cho adapter** là cần thiết để xác minh SQL, transaction, mapping, schema và khả năng cạnh tranh truy cập.
+An in-memory repository lacks multi-step transactions, whereas a DB may require transactions. Therefore, unit tests with fakes or in-memory implementations test business logic only within that scope; **adapter integration tests** are essential to verify SQL, transactions, mapping, schema, and concurrent access.
 
-## 8. Scope, vòng đời và quyền sở hữu phụ thuộc cấu hình
+## 8. Scope, Lifecycle, and Configuration-Dependent Ownership
 
-Composition root không chỉ chọn class. Nó phải quyết định **instance nào được tạo, có dùng chung hay không và ai đóng tài nguyên**.
+The composition root does not just choose classes. It must decide **which instances are created, whether they are shared, and who closes resources**.
 
-Trong ví dụ:
+In the example:
 
-- `BookingService` có hai trường `final` và không giữ trạng thái mutable của request, nên có thể được tái sử dụng trong ứng dụng nếu repository và clock phù hợp.
-- `InMemoryBookingRepository` giữ dữ liệu cấp tiến trình. Khi tạo một instance mới, dữ liệu bắt đầu rỗng; hai instance tách biệt không tự chia sẻ booking. `ConcurrentHashMap` hỗ trợ thao tác đơn lẻ an toàn hơn trong môi trường nhiều luồng, nhưng không tự bảo đảm mọi quy tắc nghiệp vụ nhiều bước là nguyên tử.
-- `JdbcBookingRepository` giữ cấu hình kết nối, nhưng trong ví dụ mở và đóng một connection trong mỗi lần `save`. Một hệ thống thật thường inject `DataSource` có pool; **composition root hoặc hạ tầng vòng đời sở hữu pool**, còn repository chỉ sử dụng connection theo từng thao tác.
-- Dữ liệu request như `bookingId` và `amount` được truyền qua `create(...)`, không lưu ở service singleton.
+- `BookingService` has two `final` fields and holds no mutable per-request state, so it can be reused across the application if the repository and clock allow.
+- `InMemoryBookingRepository` holds process-level data. When a new instance is created, the data starts empty; two separate instances do not automatically share bookings. `ConcurrentHashMap` makes single operations safer in multithreaded environments, but does not automatically make multi-step business rules atomic.
+- `JdbcBookingRepository` holds connection settings, though in the example it opens and closes a connection per `save`. A real system typically injects a pooled `DataSource`; the **composition root or lifecycle infrastructure owns the pool**, while the repository borrows a connection per operation.
+- Request data such as `bookingId` and `amount` are passed via `create(...)`, not stored on a singleton service.
 
-Một thiết kế production thường có đường như sau:
+A production design often follows this path:
 
 ```mermaid
 flowchart TD
     Root["Composition root"] --> DS["DataSource/connection pool"]
     DS --> Repo["JdbcBookingRepository"]
     Repo --> Service["BookingService"]
-    Service --> Run["Xử lý request"]
-    DS --> Shutdown["Đóng pool khi ứng dụng dừng"]
-    Run --> Borrow["Repository mượn connection"]
-    Borrow --> Return["Đóng/trả connection khi thao tác kết thúc"]
+    Service --> Run["Handle request"]
+    DS --> Shutdown["Close pool when application stops"]
+    Run --> Borrow["Repository borrows connection"]
+    Borrow --> Return["Close/return connection when operation finishes"]
 ```
 
-Sơ đồ diễn tả phân chia ownership thường gặp. Các API đóng/hoàn trả thực tế phụ thuộc thư viện pool và container. Không nên để một `BookingService` tự gọi `dataSource.close()` sau mỗi request vì nhiều service khác có thể còn dùng pool đó.
+The diagram depicts a typical division of ownership. Actual close/return APIs depend on the pooling library and container. A `BookingService` should not call `dataSource.close()` after every request because other services may still be using that pool.
 
-**Đổi cấu hình môi trường không tự giải quyết bài toán scope.** Chẳng hạn, thay repository bộ nhớ bằng DB không làm một `RequestContext` được giữ trong service dùng chung trở nên an toàn. Tách cấu hình và quản lý vòng đời là hai việc liên quan nhưng phải kiểm tra riêng.
+**Changing environment configuration does not solve scope problems on its own.** For example, swapping an in-memory repository for a DB does not make a `RequestContext` stored inside a shared service safe. Separating configuration and managing lifecycles are related concerns that must be checked independently.
 
-## 9. Tránh để cấu hình môi trường làm rò rỉ vào nghiệp vụ
+## 9. Avoid Letting Environment Configuration Leak into Business Logic
 
-Một thiết kế có vấn đề:
+A problematic design:
 
 ```java
-// Phac thao anti-pattern: service tu biet moi truong va tu chon adapter.
+// Anti-pattern sketch: service knows the environment and picks adapter itself.
 final class BadBookingService {
     private final BookingRepository repository;
 
@@ -577,94 +577,94 @@ final class BadBookingService {
 }
 ```
 
-Class `BadBookingService` phụ thuộc mã nguồn vào `System.getenv` và hai implementation, tự quyết định sử dụng adapter nào. Khi kiểm thử, việc cấp fake repository khó hơn; khi thêm môi trường mới, service phải sửa; khi cấu hình sai, nhánh `else` có thể tự chọn JDBC ngoài ý định.
+`BadBookingService` depends at the source-code level on `System.getenv` and both implementations, deciding for itself which adapter to use. When testing, providing a fake repository becomes harder; when adding a new environment, the service must be modified; when configuration is wrong, the `else` branch may unintentionally pick JDBC.
 
-Thay bằng constructor `BookingService(BookingRepository, Clock)` khiến class chỉ thể hiện cộng tác viên cần dùng. Mọi điều kiện về môi trường thuộc `AppConfig` và `CompositionRoot`. Nếu có nhiều module, có thể tách composition root thành các hàm dựng client, repository, service, nhưng tất cả cần được điều phối từ điểm khởi động rõ ràng.
+Replacing it with `BookingService(BookingRepository, Clock)` makes the class express only the collaborators it needs. All environment conditionals belong in `AppConfig` and `CompositionRoot`. With many modules, the composition root can be split into functions building clients, repositories, and services, all coordinated from a clear startup point.
 
-Đừng nhầm **cấu hình lựa chọn implementation** với **feature flag nghiệp vụ**. Một feature flag có thể điều khiển hành vi đã được định nghĩa của sản phẩm; nếu service phải dùng flag, hãy làm rõ hợp đồng và phạm vi của nó. Không nên lấy `environment == PRODUCTION` làm điều kiện thay cho một quy tắc nghiệp vụ được mô tả tường minh.
+Do not confuse **implementation selection configuration** with **business feature flags**. A feature flag may control a defined product behavior; if a service must use a flag, clarify its contract and scope. Do not use `environment == PRODUCTION` as a condition standing in for an explicitly specified business rule.
 
-## 10. Quy tắc cấu hình để triển khai an toàn
+## 10. Configuration Rules for Safe Deployment
 
-### 10.1. Kiểm tra giá trị bắt buộc và thất bại sớm
+### 10.1. Validate Required Values and Fail Early
 
-Thiếu `BOOKING_ENV` hoặc một biến JDBC cần thiết khiến parser từ chối khởi động. Điều này tốt hơn việc tự chuyển sang `LOCAL`. Tuy vậy, việc parser thành công chưa đảm bảo DB sẵn sàng; nếu yêu cầu của ứng dụng là kiểm tra kết nối ngay khi khởi động, thêm bước kiểm tra health/readiness riêng với timeout phù hợp.
+A missing `BOOKING_ENV` or required JDBC variable causes the parser to reject startup. This is better than falling back to `LOCAL`. Still, parser success does not guarantee DB readiness; if the application requires verifying connectivity at startup, add a separate health/readiness check with an appropriate timeout.
 
-### 10.2. Tách bí mật khỏi mã nguồn
+### 10.2. Separate Secrets from Source Code
 
-Username và password không nên hard-code trong repository hoặc ghi trong log. Cấu hình có thể lấy từ biến môi trường, secret manager hoặc hạ tầng triển khai. Khi báo lỗi khởi động, chỉ nên nêu **tên biến thiếu** hoặc **loại cấu hình sai**; tránh đưa toàn bộ connection string chứa credential và các token vào thông báo lỗi.
+Usernames and passwords should never be hard-coded in a repository or written to logs. Configuration can come from environment variables, a secret manager, or deployment infrastructure. When reporting startup errors, state only the **missing variable name** or **invalid configuration category**; avoid putting full connection strings containing credentials or tokens into error messages.
 
-Ở ví dụ, `AppConfig` giữ mật khẩu dưới dạng `String` cho ngắn gọn; ứng dụng thực tế cần cân nhắc cách quản lý secret theo cơ chế của hạ tầng và thư viện kết nối. Không ghi giá trị secret vào `toString()`, trace hoặc log.
+In the example, `AppConfig` stores the password as a `String` for brevity; real applications must consider secret management tailored to their infrastructure and connection libraries. Never write secret values to `toString()`, traces, or logs.
 
-### 10.3. Không xây một binary riêng cho mỗi môi trường chỉ để thay URL
+### 10.3. Do Not Build a Separate Binary Per Environment Just to Change URLs
 
-Với mục tiêu tách cấu hình, cùng một bản build ứng dụng có thể dùng `BOOKING_ENV` và cấu hình ngoài để chọn đúng adapter. Nếu có khác biệt về plugin, schema hay tính năng thật sự lớn, có thể cần thiết kế thêm, nhưng lựa chọn JDBC URL đơn thuần không yêu cầu sao chép code service thành `StagingBookingService` và `ProductionBookingService`.
+With separated configuration, the same application build can use `BOOKING_ENV` and external config to choose the right adapter. Truly major differences in plugins, schemas, or features may need additional design, but merely choosing a JDBC URL does not warrant duplicating service code into `StagingBookingService` and `ProductionBookingService`.
 
-### 10.4. Đặt chính sách precedence rõ ràng nếu có nhiều nguồn
+### 10.4. Establish an Explicit Precedence Policy for Multiple Sources
 
-Ví dụ bài chỉ đọc `System.getenv()`. Hệ thống thật có thể kết hợp file cấu hình, biến môi trường, tham số dòng lệnh và secret manager. Khi đó nên ghi rõ **nguồn nào ưu tiên**, cách phát hiện xung đột và cách kiểm tra cấu hình cuối cùng trước khi dựng đồ thị. Không nên để mỗi adapter tự áp dụng một thứ tự ưu tiên khác nhau mà không có quy ước.
+The lesson's example reads only `System.getenv()`. Real systems may combine config files, environment variables, command-line flags, and secret managers. Document clearly **which source takes precedence**, how conflicts are detected, and how the final configuration is validated before building the graph. Do not let each adapter apply a different precedence order without a convention.
 
-### 10.5. Ghi log cấu hình không nhạy cảm
+### 10.5. Log Non-Sensitive Configuration
 
-Log như `environment=STAGING repository=JdbcBookingRepository` giúp điều tra cách ứng dụng được lắp ghép. Không log mật khẩu, token, nội dung kết nối có thông tin xác thực hoặc dữ liệu của người dùng. Tên môi trường là dấu hiệu phục vụ quan sát, không phải bằng chứng duy nhất về DB đang được kết nối.
+A log entry like `environment=STAGING repository=JdbcBookingRepository` helps investigate how the application was wired. Never log passwords, tokens, connection strings with credentials, or user data. The environment name is an observability clue, not sole proof of which DB is actually connected.
 
-## 11. DI container có thay đổi nguyên tắc này không?
+## 11. Does a DI Container Change These Principles?
 
-DI container có thể tự chọn bean/binding theo profile, qualifier, tên binding hoặc điều kiện cấu hình của framework. Nhưng mục tiêu vẫn là:
+A DI container can automatically select beans/bindings by profile, qualifier, binding name, or framework configuration conditions. Yet the goal remains the same:
 
 ```text
-Cấu hình môi trường
-  -> chọn implementation BookingRepository
-  -> inject vào BookingService qua constructor
-  -> chạy cùng logic nghiệp vụ
+Environment configuration
+  -> select BookingRepository implementation
+  -> inject into BookingService via constructor
+  -> run the same business logic
 ```
 
-Khi dùng container, cần xác minh rõ:
+When using a container, verify explicitly:
 
-- Một `BookingRepository` cụ thể được chọn cho từng môi trường; cấu hình mơ hồ hoặc thiếu binding phải được báo lỗi.
-- Bean được chọn nhận **đúng cấu hình của môi trường**, không vô tình dùng database production từ staging.
-- Scope và lifecycle của repository, `DataSource`, client và service được quản lý đúng; tài nguyên dùng chung không bị đóng trước khi các consumer hoàn tất.
-- Test khởi động kiểm tra binding/profile, test đơn vị kiểm tra service qua fake, và integration test kiểm tra adapter với tài nguyên thật.
+- One concrete `BookingRepository` is chosen per environment; ambiguous or missing bindings must fail.
+- The selected bean receives **the right environment's configuration**, not accidentally pointing staging at a production database.
+- Scope and lifecycle of repositories, `DataSource`, clients, and services are managed properly; shared resources are not closed before consumers finish.
+- Startup tests verify bindings/profiles, unit tests verify services via fakes, and integration tests verify adapters against real resources.
 
-Tên profile, cơ chế chọn nhiều implementation và quy tắc cleanup khác nhau giữa các container. Hãy kiểm tra tài liệu của container đang dùng; không có một quy tắc annotation áp dụng cho mọi thư viện DI Java.
+Profile names, multi-implementation selection mechanisms, and cleanup rules differ across containers. Check the documentation of the container you use; no single annotation rule applies to every Java DI library.
 
-Điểm học được từ **DI thủ công** là mọi quyết định container tự động hóa đều có tương đương trực quan: đọc cấu hình, chọn implementation, tạo instance, gọi constructor và quản lý vòng đời.
+What we learn from **manual DI** is that every decision a container automates has a direct counterpart: reading configuration, selecting an implementation, creating instances, invoking constructors, and managing lifecycles.
 
-## 12. Lỗi thường gặp và cách phát hiện
+## 12. Common Errors and How to Detect Them
 
-| Lỗi | Hệ quả | Cách phát hiện hoặc sửa |
+| Error | Consequence | How to Detect or Fix |
 | --- | --- | --- |
-| Service tự `System.getenv` và `new` adapter | Nghiệp vụ bị dính cấu hình triển khai | Inject interface, chuyển lựa chọn vào composition root |
-| Môi trường không khai báo thì mặc định memory | Có thể mất dữ liệu khi triển khai thiếu cấu hình | Yêu cầu chọn môi trường rõ và fail-fast |
-| Staging dùng nhầm DB production | Ghi dữ liệu vào hệ thống sai | Kiểm tra biến cấu hình, quyền DB và danh tính endpoint |
-| Unit test chỉ dùng in-memory | Không phát hiện SQL/migration/transaction sai | Integration test với DB thử nghiệm |
-| Hai adapter khác nhau về ngữ nghĩa `save` | Môi trường khác cho hành vi nghiệp vụ khác | Xác định hợp đồng đầy đủ và contract test cho từng adapter |
-| Log đầy đủ JDBC URL và password | Lộ thông tin xác thực | Ẩn secret, chỉ log thông tin cấu hình an toàn |
-| Tạo pool mới trên từng request | Tốn tài nguyên, rò rỉ kết nối | Pool thường thuộc scope ứng dụng, close đúng owner |
-| Dùng service singleton giữ request context | Lẫn dữ liệu giữa yêu cầu | Truyền dữ liệu request theo phương thức hoặc dùng scope phù hợp |
-| Bắt mọi lỗi DB rồi trả thành công | Mất dữ liệu âm thầm | Giữ thông tin lỗi phù hợp và xử lý tại tầng có trách nhiệm |
+| Service calls `System.getenv` and `new` on adapter | Business logic coupled to deployment config | Inject interface, move selection to composition root |
+| Undeclared environment defaults to memory | Risk of data loss when deployed with missing config | Require explicit environment selection and fail-fast |
+| Staging accidentally uses production DB | Writes data to the wrong system | Verify config vars, DB permissions, and endpoint identity |
+| Unit tests use only in-memory | Fails to catch SQL/migration/transaction bugs | Integration test against a test DB |
+| Two adapters differ in `save` semantics | Different environments yield different business behavior | Specify full contract and run contract tests on each adapter |
+| Full JDBC URL and password logged | Credential exposure | Redact secrets, log only safe config metadata |
+| New pool created per request | Resource exhaustion, connection leaks | Pools normally belong to application scope, closed by owner |
+| Singleton service stores request context | Data leaks between requests | Pass request data via methods or use an appropriate scope |
+| Catching all DB errors and returning success | Silent data loss | Preserve error details and handle at the responsible layer |
 
-## 13. Quy trình thực hành khi có môi trường mới
+## 13. Practical Workflow When Adding a New Environment
 
-1. **Xác nhận hợp đồng nghiệp vụ** cần giữ, ví dụ `BookingRepository.save` phải lưu booking mới hoặc báo lỗi.
-2. **Xác định khác biệt hạ tầng thật sự**: nơi lưu dữ liệu, URL, credential, timeout, pool, chính sách retry.
-3. **Bổ sung cấu hình có kiểu và validation** tại điểm khởi động; định nghĩa giá trị bắt buộc và xử lý môi trường không được hỗ trợ.
-4. **Tạo hoặc cấu hình adapter tại composition root**; truyền nó vào service qua constructor, giữ các class nghiệp vụ độc lập với tên môi trường.
-5. **Chọn scope và quyền sở hữu** của repository, client và tài nguyên; làm rõ khởi động, kết nối, dừng và cleanup.
-6. **Kiểm thử ba ranh giới**: unit test nghiệp vụ với fake, test chọn cấu hình/wiring, integration test adapter thật với tài nguyên môi trường kiểm thử.
-7. **Quan sát và đối chiếu khi triển khai**: ghi log an toàn về môi trường và implementation, xác nhận kết nối đúng đích và quyền truy cập phù hợp.
+1. **Confirm the business contract** to preserve, e.g., `BookingRepository.save` must persist a new booking or report an error.
+2. **Identify real infrastructure differences**: storage backend, URL, credentials, timeouts, pools, retry policies.
+3. **Add typed config and validation** at startup; define required values and handle unsupported environments.
+4. **Create or configure the adapter at the composition root**; pass it into the service via constructor, keeping business classes independent of environment names.
+5. **Choose scope and ownership** of repositories, clients, and resources; clarify startup, connection, shutdown, and cleanup.
+6. **Test three boundaries**: business unit tests with fakes, config/wiring selection tests, and real adapter integration tests with test environment resources.
+7. **Observe and verify on deployment**: safely log environment and implementation, confirming connection to the right target and proper access permissions.
 
-## 14. Bài tập tự luyện
+## 14. Practice Exercises
 
-**Bài 1 — Tách điều kiện khỏi service.** Một `NotificationService` kiểm tra `APP_ENV` để tự tạo `ConsoleSender` ở local và `SmtpSender` ở production. Hãy đổi constructor thành `NotificationService(MessageSender sender)` và đưa toàn bộ lựa chọn vào composition root. Giải thích cách kiểm thử service với fake sender.
+**Exercise 1 — Separate conditionals from a service.** A `NotificationService` inspects `APP_ENV` to instantiate `ConsoleSender` locally and `SmtpSender` in production. Change its constructor to `NotificationService(MessageSender sender)` and move all selection into the composition root. Explain how to test the service with a fake sender.
 
-**Bài 2 — Fail-fast.** Điều gì xảy ra nếu `BOOKING_ENV=PRODUCTION` nhưng `BOOKING_JDBC_URL` không tồn tại? Hãy chỉ ra nơi phát sinh lỗi trong `AppConfig.from(...)` và lý do không nên tự chuyển sang repository trong bộ nhớ.
+**Exercise 2 — Fail-fast.** What happens if `BOOKING_ENV=PRODUCTION` but `BOOKING_JDBC_URL` does not exist? Point out where the error occurs in `AppConfig.from(...)` and why it should not fall back to an in-memory repository.
 
-**Bài 3 — Hợp đồng không chỉ là interface.** Local repository từ chối trùng ID, còn JDBC repository ghi đè bản ghi cũ. Hai implementation đều viết `void save(Booking)`. Điều gì sai? Hãy đề xuất unique constraint, mapping lỗi và một contract test dùng chung cho hai adapter.
+**Exercise 3 — Contract is more than an interface.** The local repository rejects duplicate IDs, whereas the JDBC repository overwrites the old record. Both implement `void save(Booking)`. What is wrong? Propose a unique constraint, error mapping, and a shared contract test for both adapters.
 
-**Bài 4 — Phân biệt unit và integration test.** `EnvironmentCompositionDemoTest` xác nhận production chọn `JdbcBookingRepository`. Có đủ kết luận bảng `bookings` tồn tại và lệnh `INSERT` thành công không? *Đáp án:* không; cần integration test có DB/schema thử nghiệm.
+**Exercise 4 — Distinguish unit and integration tests.** `EnvironmentCompositionDemoTest` verifies that production selects `JdbcBookingRepository`. Is that enough to conclude the `bookings` table exists and `INSERT` succeeds? *Answer:* no; an integration test with a test DB/schema is required.
 
-**Bài 5 — Scope và ownership.** Giả sử thay `DriverManager` bằng một `DataSource` chứa connection pool. Bạn sẽ tạo pool ở đâu, inject vào lớp nào, mượn/trả connection lúc nào và ai đóng pool khi ứng dụng dừng?
+**Exercise 5 — Scope and ownership.** Suppose `DriverManager` is replaced by a `DataSource` containing a connection pool. Where will you create the pool, which class will it be injected into, when are connections borrowed/returned, and who closes the pool when the application stops?
 
-**Bài 6 — Môi trường thứ tư.** Hệ thống cần môi trường `PERFORMANCE` dùng database riêng nhưng giữ nguyên nghiệp vụ. Hãy bổ sung giá trị cấu hình, điều kiện chọn JDBC adapter và bài kiểm thử wiring tương ứng. Không tạo `PerformanceBookingService` nếu logic nghiệp vụ vẫn như cũ.
+**Exercise 6 — A fourth environment.** The system needs a `PERFORMANCE` environment using its own database while keeping the same business logic. Add the configuration value, JDBC adapter selection condition, and corresponding wiring test. Do not create a `PerformanceBookingService` if the business logic remains unchanged.
 
-Tách cấu hình theo môi trường thành công khi **cùng một hợp đồng nghiệp vụ** nhận những implementation phù hợp từ **composition root**, còn khác biệt về URL, credential, scope và tài nguyên được kiểm soát ở rìa ứng dụng. Constructor injection giúp phụ thuộc hiện rõ; kiểm thử Java thuần giúp xác nhận wiring và logic độc lập; integration test kiểm chứng adapter thật. Những nguyên tắc đó tiếp tục có giá trị khi chuyển sang DI container.
+Separating environment configuration succeeds when **the same business contract** receives appropriate implementations from the **composition root**, while differences in URLs, credentials, scope, and resources are controlled at the edge of the application. Constructor injection keeps dependencies explicit; plain Java tests verify wiring and logic independently; integration tests verify real adapters. Those principles continue to hold when moving to a DI container.

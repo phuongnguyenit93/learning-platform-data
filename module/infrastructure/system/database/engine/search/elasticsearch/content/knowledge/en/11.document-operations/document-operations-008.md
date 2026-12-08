@@ -1,27 +1,27 @@
-# Refresh mặc định, `refresh=true` và `refresh=wait_for` trong Elasticsearch
+# Default Refresh, `refresh=true`, and `refresh=wait_for` in Elasticsearch
 
-Một yêu cầu `PUT /orders/_doc/order-1` có thể trả HTTP 201, nhưng ngay sau đó truy vấn `_search` chưa tìm thấy đơn hàng vừa tạo. Trái lại, `GET /orders/_doc/order-1` thường đã thấy dữ liệu mới. Đây không nhất thiết là lỗi mất dữ liệu hoặc replica không đồng bộ: **ghi document** và **đưa document vào tập dữ liệu mà searcher có thể nhìn thấy** là hai bước khác nhau trong Elasticsearch.
+A `PUT /orders/_doc/order-1` request may return HTTP 201, yet immediately afterward a `_search` query does not find the newly created order. By contrast, `GET /orders/_doc/order-1` typically sees the new data right away. This is not necessarily data loss or replica desynchronization: **writing a document** and **making that document visible to a searcher** are two distinct steps in Elasticsearch.
 
-Bài học nằm trong chương **Thao tác document** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Phạm vi module bao gồm lập chỉ mục và tìm kiếm toàn văn, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, vận hành shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Chủ đề ở đây tập trung vào **refresh mặc định, `refresh=true` và `refresh=wait_for`**, đặc biệt là ý nghĩa của chúng đối với read-after-write, latency và indexing throughput.
+This lesson sits in the **Document Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. Module scope covers indexing and full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard operations, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This topic focuses on **default refresh, `refresh=true`, and `refresh=wait_for`**, particularly their impact on read-after-write, latency, and indexing throughput.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **write acknowledgment** không đồng nghĩa **search visibility**, dù realtime GET đã trả document.
-2. Phân biệt `refresh=false` (mặc định của nhiều API ghi), `refresh=true` và `refresh=wait_for`.
-3. Nêu vai trò và giới hạn của setting `index.refresh_interval`, bao gồm trường hợp `-1` tắt refresh định kỳ.
-4. Chạy một lab có thể kiểm chứng để quan sát sự khác nhau giữa realtime GET, `_search`, refresh thủ công và refresh theo request.
-5. Chọn refresh policy cho thao tác đơn lẻ, bulk indexing, cập nhật trạng thái và kiểm thử tích hợp.
-6. Hiểu vì sao refresh không thay thế **translog durability**, replication, flush, commit hay snapshot.
-7. Nhận biết nguyên nhân khiến `refresh=wait_for` chờ lâu, khi nào `wait_for` có thể trở thành forced refresh và cách tránh làm giảm throughput.
-8. Áp dụng chính sách phù hợp khi gọi Elasticsearch REST API, Java API Client hoặc Spring Data Elasticsearch.
+1. Explain why **write acknowledgment** does not equal **search visibility**, even when real-time GET already returns the document.
+2. Distinguish `refresh=false` (the default on many write APIs), `refresh=true`, and `refresh=wait_for`.
+3. Describe the role and limits of `index.refresh_interval`, including `-1` to disable periodic refreshes.
+4. Run a verifiable lab observing differences among real-time GET, `_search`, manual refreshes, and per-request refresh parameters.
+5. Choose refresh policies for single writes, bulk indexing, status updates, and integration tests.
+6. Understand why refresh does not replace **translog durability**, replication, flushes, commits, or snapshots.
+7. Identify why `refresh=wait_for` can wait longer, when `wait_for` can trigger a forced refresh, and how to avoid hurting throughput.
+8. Apply appropriate policies when calling the Elasticsearch REST API, Java API Client, or Spring Data Elasticsearch.
 
-## 2. Mô hình nền tảng: ghi và tìm kiếm không dùng chung một mốc thời gian
+## 2. Foundational Model: Writes and Search Do Not Share One Timeline
 
-Một shard Elasticsearch được xây dựng trên một Lucene index gồm các **segment**. Khi ghi document, Elasticsearch xử lý thao tác ở primary và các replica liên quan, cập nhật dữ liệu của engine và translog theo chính sách durability. Nhưng search thường hoạt động thông qua các **searcher/reader** đang nhìn thấy một tập segment và thay đổi đã được refresh.
+An Elasticsearch shard is built on a Lucene index made of **segments**. When a document is written, Elasticsearch processes the operation on the primary and relevant replicas, updating engine structures and the translog per durability settings. However, searches operate through **searchers/readers** viewing the set of already-refreshed segments and changes.
 
-**Refresh** làm các thay đổi đã được lập chỉ mục gần đây có thể được nhìn thấy bởi hoạt động tìm kiếm gần thời gian thực (*near real-time search*). Nó không đòi hỏi phải thực hiện một Lucene commit bền vững mới như flush; đây là các cơ chế khác nhau.
+**Refresh** makes recently indexed changes visible to near real-time search (*near real-time search*). It does not require performing a durable Lucene commit like a flush; these are separate mechanisms.
 
 ```text
 Client
@@ -31,34 +31,34 @@ Client
 Coordinating node
   |
   v
-Primary shard -- ghi cục bộ, translog, replication --> replica liên quan
+Primary shard -- local write, translog, replication --> relevant replicas
   |
-  +----> Phản hồi ghi thành công
+  +----> Write acknowledgment returned
   |
-  +----> Thay đổi mới chưa chắc hiện trong searcher
+  +----> New change may not appear in searcher yet
                   |
-                  | refresh định kỳ / thủ công / theo request
+                  | periodic / manual / per-request refresh
                   v
-              Searcher mới
+              New searcher
                   |
                   v
-            _search nhìn thấy dữ liệu
+            _search sees the data
 ```
 
-Những mốc cần tách biệt:
+Milestones to keep separate:
 
-- **Ghi đã được xác nhận:** Elasticsearch hoàn tất những điều kiện xử lý request ghi thích hợp và phản hồi cho client.
-- **Realtime GET nhìn thấy:** API GET theo `_id` có cơ chế realtime mặc định nên có thể lấy thay đổi mới trước khi refresh.
-- **Search nhìn thấy:** searcher trên shard đã refresh để đưa thay đổi mới vào tập dữ liệu có thể tìm.
-- **Dữ liệu bền vững:** phụ thuộc cơ chế translog, replication, fsync, recovery và chính sách vận hành, không thể suy ra chỉ từ việc refresh.
+- **Write acknowledged:** Elasticsearch completes the required write processing and responds to the client.
+- **Visible to real-time GET:** GET by `_id` is real-time by default and can retrieve recent changes prior to refresh.
+- **Visible to Search:** the shard's searcher has refreshed to expose the new changes as searchable data.
+- **Durable data:** depends on translog, replication, fsync, recovery, and operational policies—not inferred solely from refresh.
 
-> **Nguyên tắc:** “HTTP 201/200” không đồng nghĩa “mọi `_search` đã nhìn thấy document”, và “refresh thành công” không đồng nghĩa “đã sao lưu dữ liệu”.
+> **Principle:** "HTTP 201/200" does not mean "every `_search` sees the document yet", and "refresh succeeded" does not mean "data is backed up".
 
-### 2.1. Vì sao GET theo ID và `_search` có thể khác nhau?
+### 2.1. Why Can GET by ID and `_search` Differ?
 
-API `GET /{index}/_doc/{id}` là **realtime** theo mặc định. Elasticsearch có thể lấy trạng thái document mới mà không chờ searcher mở lại. Trong khi đó, `_search` đọc một ảnh chụp logic của dữ liệu đã được refresh.
+The `GET /{index}/_doc/{id}` API is **real-time** by default. Elasticsearch can retrieve the latest document state without waiting for the searcher to reopen. By contrast, `_search` reads a logical snapshot of refreshed data.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /orders_demo/_doc/order-1?refresh=false
@@ -79,25 +79,25 @@ GET /orders_demo/_search
 }
 ```
 
-Trong một khoảng ngắn sau thao tác ghi, GET theo ID có thể trả document, nhưng search theo ID chưa có hit. Chênh lệch này phụ thuộc lịch refresh và trạng thái thật của shard, nên không phải mọi lần chạy đều quan sát được nếu index vừa refresh.
+For a brief interval after the write, GET by ID can return the document while search by ID finds no hits yet. This gap depends on the refresh schedule and actual shard state, so it will not reproduce on every run if the index happened to refresh in between.
 
-Lưu ý: `GET /_doc/id` với `realtime=false` có hành vi khác realtime GET mặc định. Đồng thời, **search theo trường `_id` vẫn là một search**, không tự chuyển thành realtime GET chỉ vì query nhắm tới ID.
+Note: `GET /_doc/id` with `realtime=false` behaves differently from default real-time GET. Likewise, **searching on the `_id` field is still a search**, not automatically turned into a real-time GET just because the query targets IDs.
 
-## 3. Ba giá trị `refresh` trên một yêu cầu ghi
+## 3. Three `refresh` Values on a Write Request
 
-Tham số `refresh` trên những API ghi được hỗ trợ điều khiển **khi nào thay đổi của request được đưa vào tập dữ liệu search nhìn thấy**, chứ không thay đổi nội dung JSON được ghi.
+The `refresh` parameter on supported write APIs controls **when a request's changes are made visible to search**, without changing the JSON content written.
 
-| Giá trị | Hành vi chính | Khi nào request trả về? | Đánh đổi |
+| Value | Main Behavior | When Does the Request Return? | Trade-off |
 |---|---|---|---|
-| `refresh=false` | **Không yêu cầu refresh ngay**, cũng không chờ một refresh cụ thể | Sau khi xử lý ghi theo điều kiện thông thường | Throughput tốt; search có thể chưa thấy document ngay |
-| `refresh=true` | **Yêu cầu refresh ngay** trên những shard liên quan tới thao tác | Sau khi refresh liên quan hoàn tất | Search thấy nhanh nhưng có chi phí mở searcher/segment; lặp lại trên từng ghi dễ tốn tài nguyên |
-| `refresh=wait_for` | **Chờ một refresh** làm thay đổi có thể tìm thấy, thay vì chủ động refresh ngay trong trường hợp bình thường | Khi refresh phù hợp đã xảy ra; có thể chờ đến chu kỳ kế tiếp | Thường hiệu quả hơn `true` cho read-after-write, nhưng tăng thời gian chờ và có các tình huống ngoại lệ |
+| `refresh=false` | **Neither triggers an immediate refresh nor waits** for one | After normal write processing completes | High throughput; search may not see the document immediately |
+| `refresh=true` | **Forces an immediate refresh** on shards touched by the operation | After the affected refresh completes | Search sees it fast, yet incurs searcher/segment overhead; repeating per write strains resources |
+| `refresh=wait_for` | **Waits for a refresh** to make changes searchable rather than forcing one normally | Once an appropriate refresh occurs; may wait until the next cycle | Often more efficient than `true` for read-after-write, though adds request wait time and has edge cases |
 
-**Không nên đồng nhất `refresh=false` với “tắt refresh của index”.** Nó chỉ không yêu cầu điều khiển refresh cho request hiện tại. Index vẫn có thể được refresh bởi lịch định kỳ, yêu cầu khác hoặc thao tác quản trị.
+**Do not equate `refresh=false` with "disabling index refresh".** It merely declines to request a refresh for the current call. The index can still be refreshed by its periodic schedule, other requests, or administrative actions.
 
-### 3.1. `refresh=false`: mặc định thông dụng cho index/update/delete
+### 3.1. `refresh=false`: Common Default for Index/Update/Delete
 
-Ví dụ:
+Example:
 
 ```http
 PUT /orders_demo/_doc/order-2?refresh=false
@@ -107,11 +107,11 @@ PUT /orders_demo/_doc/order-2?refresh=false
 }
 ```
 
-Nhiều API ghi document mặc định tương đương `refresh=false` nếu không cung cấp tham số. Điều đó cho phép Elasticsearch gom thay đổi trong các chu kỳ refresh và tránh tạo thêm công việc refresh cho mỗi request.
+Many document write APIs default to `refresh=false` behavior when omitted. This lets Elasticsearch batch changes across refresh cycles and avoid extra refresh work per request.
 
-**Hệ quả:** write response có thể thành công trước khi search thấy `order-2`. Nếu nghiệp vụ chấp nhận tìm thấy sau một độ trễ ngắn, đây thường là lựa chọn phù hợp nhất cho ingest liên tục.
+**Consequence:** the write response can succeed before search sees `order-2`. If the business accepts a brief visibility delay, this is usually the best choice for continuous ingestion.
 
-### 3.2. `refresh=true`: bắt thay đổi xuất hiện trước khi trả response
+### 3.2. `refresh=true`: Force Visibility Before Returning Response
 
 ```http
 PUT /orders_demo/_doc/order-3?refresh=true
@@ -121,17 +121,17 @@ PUT /orders_demo/_doc/order-3?refresh=true
 }
 ```
 
-Sau khi request hoàn thành thành công, một `_search` mới nhắm vào shard/index phù hợp thường có thể thấy thay đổi vừa ghi. Elasticsearch thực hiện refresh **các primary/replica shard liên quan đến thao tác**, không có nghĩa toàn bộ mọi shard của mọi index trong cluster đều được refresh.
+Once the request completes successfully, a subsequent `_search` targeting the appropriate shard/index will generally see the newly written change. Elasticsearch refreshes **the primary/replica shards involved in the operation**, not necessarily every shard of every index in the cluster.
 
-Chi phí đáng chú ý:
+Notable costs:
 
-- Tạo khả năng tìm kiếm ngay thường đòi mở searcher mới và làm việc với segment nhỏ.
-- Ghi rất nhiều document với `refresh=true` ở từng request có thể tạo nhiều small segments, tăng chi phí search và merge.
-- Tăng CPU, I/O, độ trễ ghi và áp lực lên hệ thống khi tải cao.
+- Immediate searchability requires opening new searchers and working with small segments.
+- Writing many documents with `refresh=true` on each request creates many small segments, increasing search and merge overhead.
+- Increases CPU, I/O, write latency, and cluster pressure under load.
 
-Vì vậy `refresh=true` nên được chọn theo nhu cầu cụ thể, **không phải cách tăng độ an toàn của dữ liệu**.
+Therefore, choose `refresh=true` only for specific needs—**not as a way to improve data durability**.
 
-### 3.3. `refresh=wait_for`: chờ refresh thích hợp
+### 3.3. `refresh=wait_for`: Wait for an Appropriate Refresh
 
 ```http
 PUT /orders_demo/_doc/order-4?refresh=wait_for
@@ -141,15 +141,15 @@ PUT /orders_demo/_doc/order-4?refresh=wait_for
 }
 ```
 
-Thay vì yêu cầu Elasticsearch refresh ngay trong tình huống thông thường, request sẽ **đợi** một lần refresh tiếp theo làm thay đổi có thể tìm kiếm. Nhiều request ghi khác có thể cùng được hưởng một lần refresh, do đó giảm nhu cầu tạo refresh nhỏ lẻ.
+Instead of forcing an immediate refresh in normal circumstances, the request **waits** for the next refresh that makes the change searchable. Multiple concurrent write requests can share a single refresh, reducing tiny ad-hoc refreshes.
 
-Đánh đổi là client phải giữ request chờ lâu hơn, phụ thuộc `index.refresh_interval`, khả năng hoạt động của cluster và những refresh được thực hiện. `wait_for` không phải “đợi đúng 1 giây”; nó chờ một **sự kiện refresh thực tế**.
+The trade-off is that the client keeps the request open longer, depending on `index.refresh_interval`, cluster health, and triggered refreshes. `wait_for` does not mean "wait exactly 1 second"; it waits for an **actual refresh event**.
 
-**Ngoại lệ quan trọng:** nếu số lượng refresh listeners đang chờ trên shard đạt giới hạn, Elasticsearch có thể **buộc refresh** thay vì tiếp tục thêm listener cho một yêu cầu `wait_for`. Response ghi có thể phản ánh điều này qua `forced_refresh: true`. Vì thế, `wait_for` là chính sách “chờ nếu có thể”, **không bảo đảm không bao giờ kích hoạt refresh**.
+**Important exception:** if the number of waiting refresh listeners on a shard hits its limit, Elasticsearch can **force a refresh** instead of queuing another listener for a `wait_for` request. The write response can report this via `forced_refresh: true`. Thus, `wait_for` is a "wait if possible" policy, **not a guarantee that no refresh is ever triggered**.
 
-## 4. Dòng thời gian của ba chính sách
+## 4. Timeline of the Three Policies
 
-Giả sử index có refresh định kỳ và không có lỗi mạng:
+Assuming the index has periodic refresh enabled and no network errors:
 
 ```mermaid
 sequenceDiagram
@@ -159,52 +159,52 @@ sequenceDiagram
     C->>E: PUT doc-A?refresh=false
     E-->>C: Write response
     C->>S: _search doc-A
-    S-->>C: Có thể chưa thấy doc-A
-    Note over E,S: Chu kỳ refresh tiếp theo
+    S-->>C: May not see doc-A yet
+    Note over E,S: Next refresh cycle
     E->>S: Refresh
     C->>S: _search doc-A
-    S-->>C: Thấy doc-A
+    S-->>C: Sees doc-A
     C->>E: PUT doc-B?refresh=true
-    E->>S: Refresh các shard liên quan
-    E-->>C: Response sau refresh
+    E->>S: Refresh affected shards
+    E-->>C: Response after refresh
     C->>S: _search doc-B
-    S-->>C: Thấy doc-B
+    S-->>C: Sees doc-B
     C->>E: PUT doc-C?refresh=wait_for
-    Note over E,S: Chờ refresh định kỳ hoặc refresh khác
-    E->>S: Refresh phù hợp
-    E-->>C: Response sau khi thấy được doc-C
+    Note over E,S: Wait for periodic or other refresh
+    E->>S: Appropriate refresh
+    E-->>C: Response once doc-C is visible
 ```
 
-Sơ đồ là mô hình khái niệm. Thời điểm refresh thực, thứ tự giữa nhiều request và bản sao shard có thể phức tạp hơn; một số thao tác refresh có thể xảy ra trong lúc request đang chạy. Vì vậy không có một số milliseconds cố định bảo đảm cho mọi cluster.
+This diagram is a conceptual model. Actual refresh timing, interleaving across concurrent requests, and shard replicas can be more complex; background refreshes may occur while a request is in flight. Therefore, no fixed millisecond figure is guaranteed across all clusters.
 
-### 4.1. So sánh bằng câu hỏi nghiệp vụ
+### 4.1. Comparing via Business Questions
 
-| Câu hỏi | Lựa chọn thường hợp lý |
+| Question | Usually Reasonable Choice |
 |---|---|
-| Dữ liệu được ingest liên tục, tìm thấy trễ ngắn là chấp nhận được? | `refresh=false` |
-| Một test nhỏ cần tìm thấy document ngay trước bước assertion tiếp theo? | `refresh=wait_for`, hoặc `refresh=true` khi thật sự cần refresh tức thì |
-| Người dùng tạo nhãn và lập tức mở danh sách lọc theo nhãn vừa tạo? | `refresh=wait_for` nếu latency chờ phù hợp với UX |
-| Có bulk hàng nghìn document? | Batch bulk với `refresh=false`, hoặc một bulk `refresh=wait_for` khi cần tìm thấy sau batch |
-| Dữ liệu có đòi hỏi transaction/độ bền cao hơn? | Thiết kế replication/durability/snapshot riêng; **không dùng refresh làm câu trả lời** |
-| Muốn kiểm tra một bản ghi chính xác theo ID ngay sau khi ghi? | Realtime GET thường đủ, không cần bắt refresh chỉ để GET |
+| Data ingested continuously; brief search delay is acceptable? | `refresh=false` |
+| Small test needs to find the document before the next assertion? | `refresh=wait_for`, or `refresh=true` if immediate refresh is genuinely required |
+| User creates a tag and immediately opens a list filtered by that tag? | `refresh=wait_for` if wait latency fits UX |
+| Bulk loading thousands of documents? | Bulk batches with `refresh=false`, or one `refresh=wait_for` bulk when needed immediately after |
+| Data requires transactions or higher durability? | Design replication/durability/snapshots separately; **never use refresh as the answer** |
+| Need to read a specific record by ID right after writing? | Real-time GET usually suffices; no need to force refresh just for GET |
 
-## 5. `index.refresh_interval`: lịch nền, không phải tham số của mỗi write
+## 5. `index.refresh_interval`: Background Schedule, Not a Per-Write Parameter
 
-Elasticsearch có setting `index.refresh_interval` điều khiển **khoảng thời gian refresh định kỳ** của index khi điều kiện chạy refresh phù hợp. Trong nhiều triển khai self-managed, giá trị mặc định thường là **khoảng 1 giây**, nhưng cách áp dụng mặc định còn phụ thuộc trạng thái hoạt động của index và sản phẩm triển khai. Chẳng hạn có môi trường serverless dùng mặc định khác (ví dụ 5 giây).
+Elasticsearch provides `index.refresh_interval` to control the **periodic refresh interval** of an index when refresh conditions apply. In many self-managed deployments, the default is **about 1 second**, though default behavior depends on index activity and product deployment—for example, serverless environments may use another default (such as 5 seconds).
 
-Một điểm dễ bỏ sót: với một số cấu hình mặc định, Elasticsearch tối ưu bằng cách chỉ chạy periodic refresh cho index **đã nhận yêu cầu search gần đây** (thường là trong khoảng 30 giây gần nhất). Nếu cần hành vi xác định, đừng suy từ con số mặc định; hãy kiểm tra setting và phiên bản/kiểu triển khai đang chạy.
+An easily missed detail: under some default setups, Elasticsearch optimizes by running periodic refreshes only on indices that **received search requests recently** (typically within the last ~30 seconds). When deterministic behavior is required, check settings and your running version/deployment rather than extrapolating from a textbook number.
 
-### 5.1. Đọc refresh interval
+### 5.1. Reading the Refresh Interval
 
 ```http
 GET /orders_demo/_settings?include_defaults=true
 ```
 
-Nếu `index.refresh_interval` không được thiết lập tường minh, có thể cần xem default settings và chính sách của môi trường. Không nên hard-code “luôn 1 giây” vào SLA chỉ vì đã thấy giá trị mặc định trong một ví dụ.
+If `index.refresh_interval` is not explicitly set, inspect default settings and environment policies. Never hardcode "always 1 second" into an SLA simply because an example showed that default.
 
-### 5.2. Thiết lập khoảng thời gian tường minh
+### 5.2. Setting an Explicit Interval
 
-Ví dụ với index thử nghiệm:
+Example on a test index:
 
 ```http
 PUT /orders_demo/_settings
@@ -215,9 +215,9 @@ PUT /orders_demo/_settings
 }
 ```
 
-Giá trị `5s` biểu thị mong muốn refresh theo chu kỳ khoảng 5 giây, **không phải cam kết mọi request luôn đợi đúng 5 giây**, cũng không quyết định translog durability hay số replica. Một write có thể đến ngay trước khi refresh, hoặc phải chờ phần lớn chu kỳ.
+A value of `5s` expresses a desired ~5-second periodic refresh cycle—**not a promise that every request waits exactly 5 seconds**, nor does it control translog durability or replica counts. A write may arrive right before a refresh or wait for most of the interval.
 
-### 5.3. `refresh_interval=-1` có ý nghĩa gì?
+### 5.3. What Does `refresh_interval=-1` Mean?
 
 ```http
 PUT /orders_demo/_settings
@@ -228,11 +228,11 @@ PUT /orders_demo/_settings
 }
 ```
 
-Giá trị `-1` dùng để **tắt refresh tự động theo chu kỳ**. Nó hữu ích trong một số đợt nạp dữ liệu có kiểm soát, nhưng có rủi ro quan trọng:
+`-1` **disables automatic periodic refreshes**. It is useful during controlled bulk loads, yet introduces an important risk:
 
-> Nếu periodic refresh bị tắt, một request `refresh=wait_for` có thể **chờ không xác định** cho đến khi có một refresh do tác nhân khác kích hoạt. Không đặt `wait_for` ở bước tuần tự tiếp theo rồi mong nó tự kết thúc khi đã tắt interval.
+> When periodic refresh is disabled, a `refresh=wait_for` request can **wait indefinitely** until a refresh is triggered by something else. Do not issue `wait_for` in a sequential step expecting it to finish on its own while the interval is disabled.
 
-Để đưa index test về refresh theo chu kỳ:
+To restore periodic refresh on a test index:
 
 ```http
 PUT /orders_demo/_settings
@@ -243,15 +243,15 @@ PUT /orders_demo/_settings
 }
 ```
 
-Khi nạp dữ liệu lớn, nếu tạm tắt periodic refresh, hãy ghi rõ bước **bật lại** và **refresh cần thiết** trong runbook. Không thay đổi cấu hình production chỉ để làm ví dụ.
+During large loads, if you temporarily disable periodic refresh, document the steps to **re-enable it** and **trigger the needed refresh** in your runbook. Never change production settings merely to try out examples.
 
-## 6. Lab có kiểm chứng: `false` → `true` → `wait_for`
+## 6. Verifiable Lab: `false` → `true` → `wait_for`
 
-Thực hiện trên **cluster dev/test**. Mỗi bước chỉ nhắm tới index `refresh_modes_lab` do bạn tự tạo. Các lệnh dùng cú pháp Kibana Dev Tools; với curl/HTTP client cần chỉ định header, JSON và quyền truy cập thích hợp.
+Run on a **dev/test cluster**. Every step targets only the `refresh_modes_lab` index you create. Commands use Kibana Dev Tools syntax; with curl/HTTP clients, supply headers, JSON, and appropriate credentials.
 
-### 6.1. Tạo index với periodic refresh tắt có chủ đích
+### 6.1. Create an Index with Periodic Refresh Intentionally Disabled
 
-Đầu tiên dùng `refresh_interval=-1` để quan sát `refresh=false` một cách ít phụ thuộc vào thời điểm periodic refresh:
+First use `refresh_interval=-1` to observe `refresh=false` with minimal interference from periodic refresh timing:
 
 ```http
 PUT /refresh_modes_lab
@@ -271,9 +271,9 @@ PUT /refresh_modes_lab
 }
 ```
 
-Chọn một primary và không có replica để lab chạy được trên cluster test một data node; đây **không phải** khuyến nghị dự phòng dữ liệu cho production. Nếu index đã có, phải chọn tên khác thay vì tự ý xóa/ghi đè.
+One primary and zero replicas allow the lab to run on a single-data-node test cluster; this is **not** a production data redundancy recommendation. If the index already exists, choose another name instead of deleting or overwriting arbitrarily.
 
-### 6.2. Ghi với `refresh=false`
+### 6.2. Write with `refresh=false`
 
 ```http
 PUT /refresh_modes_lab/_doc/order-false?refresh=false
@@ -284,13 +284,13 @@ PUT /refresh_modes_lab/_doc/order-false?refresh=false
 }
 ```
 
-Đọc theo ID:
+Read by ID:
 
 ```http
 GET /refresh_modes_lab/_doc/order-false
 ```
 
-Kết quả dự kiến: GET có thể thấy `order-false` dù chưa có periodic refresh. Sau đó search:
+Expected result: GET sees `order-false` even without periodic refresh. Next, search:
 
 ```http
 GET /refresh_modes_lab/_search
@@ -303,9 +303,9 @@ GET /refresh_modes_lab/_search
 }
 ```
 
-Với lab vừa tạo, không có refresh định kỳ và chưa có tác nhân refresh khác, search dự kiến **chưa** có hit. Đây là một quan sát về visibility; không chứng minh thao tác ghi bị mất.
+In this newly created lab index with periodic refresh off and no other refresh triggers, search is expected to return **no hits yet**. This is a visibility observation; it does not mean the write was lost.
 
-### 6.3. Refresh thủ công và tìm lại
+### 6.3. Manual Refresh and Search Again
 
 ```http
 POST /refresh_modes_lab/_refresh
@@ -320,9 +320,9 @@ GET /refresh_modes_lab/_search
 }
 ```
 
-Sau `_refresh` thành công, search mới dự kiến tìm được `order-false`. API refresh thủ công có phạm vi index và có thể làm việc với **mọi shard của index được nhắm tới**, nên không nên gọi sau mỗi document trong hệ thống tải lớn.
+After `_refresh` succeeds, the new search is expected to find `order-false`. Manual refresh is index-scoped and can operate across **all shards of the targeted index**, so do not call it after every document in high-load systems.
 
-### 6.4. Ghi với `refresh=true` ngay cả khi periodic refresh tắt
+### 6.4. Write with `refresh=true` Even While Periodic Refresh Is Disabled
 
 ```http
 PUT /refresh_modes_lab/_doc/order-true?refresh=true
@@ -342,11 +342,11 @@ GET /refresh_modes_lab/_search
 }
 ```
 
-Vì request ghi đã yêu cầu refresh ngay, search mới sau response thành công dự kiến thấy `order-true`, **mặc dù periodic refresh vẫn là `-1`**. Tác động của tham số request và setting interval là hai cơ chế riêng.
+Because the write requested an immediate refresh, a search right after the successful response is expected to see `order-true`, **even though periodic refresh is still `-1`**. The request parameter and the interval setting are independent mechanisms.
 
-### 6.5. Bật lại periodic refresh **trước khi** thử `wait_for`
+### 6.5. Re-Enable Periodic Refresh **Before** Testing `wait_for`
 
-Đây là thứ tự bắt buộc trong lab để không tự gây chờ vô hạn:
+This order is mandatory in the lab to avoid blocking indefinitely:
 
 ```http
 PUT /refresh_modes_lab/_settings
@@ -357,7 +357,7 @@ PUT /refresh_modes_lab/_settings
 }
 ```
 
-Sau khi cập nhật setting thành công, gửi request:
+After the setting update succeeds, send:
 
 ```http
 PUT /refresh_modes_lab/_doc/order-wait?refresh=wait_for
@@ -377,26 +377,26 @@ GET /refresh_modes_lab/_search
 }
 ```
 
-Request PUT có thể mất thời gian lâu hơn một write với `refresh=false` vì chờ một refresh; khi response thành công và refresh cần thiết xảy ra, search dự kiến có hit. Không nên cố suy chính xác latency bằng cách trừ một mốc 1 giây cố định, vì chu kỳ refresh và tải hệ thống không đồng bộ với thời điểm bạn gửi request.
+The PUT request may take longer than a `refresh=false` write because it waits for a refresh; once the response succeeds and the refresh has occurred, search is expected to have a hit. Do not try to predict exact latency by subtracting a fixed 1-second mark, as refresh cycles and system load are not synchronized with when you send the request.
 
-### 6.6. Ghi lại kết quả quan sát
+### 6.6. Record Observations
 
-| Thí nghiệm | Periodic refresh | Policy của write | Realtime GET sau write | Search ngay sau write/response |
+| Experiment | Periodic Refresh | Write Policy | Real-Time GET After Write | Search Immediately After Write/Response |
 |---|---|---|---|---|
-| A | `-1` | `false` | Thường thấy document | Thường chưa thấy nếu chưa có refresh khác |
-| B | `-1` | `true` | Thấy document | Thấy document sau refresh do write yêu cầu |
-| C | `1s` | `wait_for` | Thấy document | Thấy document sau khi PUT kết thúc thành công |
-| D | `1s` | `false` | Thường thấy document | Có thể chưa thấy đến periodic refresh tiếp theo |
+| A | `-1` | `false` | Usually sees document | Usually not yet visible without another refresh |
+| B | `-1` | `true` | Sees document | Sees document via write-triggered refresh |
+| C | `1s` | `wait_for` | Sees document | Sees document once PUT finishes successfully |
+| D | `1s` | `false` | Usually sees document | May not see until next periodic refresh |
 
-Kết quả thực tế còn phụ thuộc refresh được kích hoạt bởi tác nhân khác, cluster state và thời điểm đọc. Đối với kiểm thử tự động, có thể định nghĩa expected behavior từ **response và policy**, thay vì viết test giả định search không thể thấy trước một mốc thời gian cố định.
+Actual results also depend on refreshes triggered by other actors, cluster state, and read timing. In automated tests, define expected behavior from **responses and policies**, rather than asserting that search cannot see a document before a fixed wall-clock duration.
 
-## 7. Update và delete cũng chịu tác động của refresh
+## 7. Updates and Deletes Are Also Affected by Refresh
 
-Refresh không chỉ liên quan tạo document. Update và delete ảnh hưởng những gì searcher nhìn thấy, nên một kết quả tìm kiếm ngay sau ghi có thể phản ánh **trạng thái cũ** hoặc document đã bị xóa nhưng chưa refresh.
+Refresh applies to more than document creation. Updates and deletes affect what the searcher sees, so a search immediately after a write can reflect a **stale state** or a deleted document until refreshed.
 
-### 7.1. Cập nhật một trạng thái
+### 7.1. Updating a Status
 
-Giả sử `order-wait` đang ở trạng thái `new`. Cập nhật nó bằng một request có `refresh=wait_for`:
+Suppose `order-wait` currently has status `new`. Update it with `refresh=wait_for`:
 
 ```http
 POST /refresh_modes_lab/_update/order-wait?refresh=wait_for
@@ -416,11 +416,11 @@ GET /refresh_modes_lab/_search
 }
 ```
 
-Sau response thành công, search mới dự kiến thấy `order-wait` với `confirmed`. Không phải vì update “sửa trực tiếp một cột” trong segment cũ: ở tầng Lucene, Elasticsearch thường tạo phiên bản document đã lập chỉ mục mới và xử lý bản cũ theo cơ chế update/segment lifecycle.
+After the success response, a new search is expected to find `order-wait` with `confirmed`. This is not because update "edited one column in place" inside an old segment: at the Lucene layer, Elasticsearch creates a newly indexed version of the document and handles the old version per update/segment lifecycle rules.
 
-Nếu request update dùng `refresh=false`, realtime GET có thể đã thấy `confirmed` trong khi search vẫn đang đọc phiên bản `new` cho tới lần refresh tiếp theo.
+If the update used `refresh=false`, real-time GET can already see `confirmed` while search still reads the `new` version until the next refresh.
 
-### 7.2. Xóa document
+### 7.2. Deleting a Document
 
 ```http
 DELETE /refresh_modes_lab/_doc/order-wait?refresh=wait_for
@@ -437,13 +437,13 @@ GET /refresh_modes_lab/_search
 }
 ```
 
-Sau delete thành công và refresh phù hợp, GET theo ID trả không tìm thấy và search mới không còn hit đó. Với delete `refresh=false`, search có thể vẫn trả phiên bản cũ trong cửa sổ trước refresh; đó là một lý do quan trọng khi thiết kế nghiệp vụ “xóa xong không xuất hiện trong danh sách”.
+After a successful delete and refresh, GET by ID returns not found and subsequent searches no longer return the hit. With `refresh=false`, search can still return the old version during the pre-refresh window; keep this in mind when designing "delete then disappear from list" UX.
 
-**Cẩn thận về ngữ nghĩa:** refresh không phải cơ chế bảo đảm xóa vật lý ngay mọi byte ở storage hoặc xóa dữ liệu khỏi snapshot cũ. Các mục tiêu lưu giữ/xóa dữ liệu cần chính sách riêng.
+**Semantic caution:** refresh does not guarantee immediate physical erasure of every byte on storage or deletion from old snapshots. Retention and data erasure goals require separate policies.
 
-## 8. Bulk indexing: chọn refresh theo **batch**, không theo từng item
+## 8. Bulk Indexing: Choose Refresh per **Batch**, Not per Item
 
-Với ingest nhiều document, thay vì gửi 1.000 request riêng có `refresh=true`, nên cân nhắc gom thành một hoặc nhiều batch `_bulk`. Bulk API có thể nhận tham số `refresh` cho toàn request:
+When ingesting many documents, instead of sending 1,000 separate requests with `refresh=true`, consider grouping them into one or more `_bulk` batches. The Bulk API accepts a `refresh` parameter for the whole request:
 
 ```http
 POST /refresh_modes_lab/_bulk?refresh=wait_for
@@ -453,95 +453,95 @@ POST /refresh_modes_lab/_bulk?refresh=wait_for
 {"status":"new","message":"Second bulk order","created_at":"2026-11-29T09:04:00Z"}
 ```
 
-Body của bulk dùng **NDJSON**: mỗi action/metadata ở một dòng và mỗi document source nằm trên dòng tiếp theo đối với index action. HTTP client cần dùng `Content-Type: application/x-ndjson` và một newline kết thúc payload phù hợp; trong Kibana Dev Tools, cú pháp nhiều dòng được hỗ trợ trực tiếp.
+The bulk body uses **NDJSON**: each action/metadata sits on one line and each document source sits on the following line for index actions. HTTP clients must use `Content-Type: application/x-ndjson` and a proper trailing newline; Kibana Dev Tools supports multiline syntax directly.
 
-Khi dùng `refresh=wait_for` với bulk, Elasticsearch đợi refresh cho **những shard thực sự nhận các item trong request**, không nhất thiết mọi shard của index. Nếu bulk chạm ba shard trong index có năm shard, policy không có nghĩa năm shard đều được chủ động refresh.
+When using `refresh=wait_for` with bulk, Elasticsearch waits for refreshes on **the shards that actually received items in the request**, not necessarily every shard of the index. If a bulk touches three shards of a five-shard index, the policy does not imply all five shards are actively refreshed.
 
-### 8.1. Vì sao bulk có lợi?
+### 8.1. Why Is Bulk Beneficial?
 
-- Giảm overhead của nhiều request riêng.
-- Một batch với `refresh=wait_for` có thể dùng một hoặc ít listener cho mỗi shard bị tác động, thay vì rất nhiều listener từ nhiều request độc lập.
-- Cho phép ứng dụng xác định “batch nào phải trở nên searchable trước bước tiếp theo” một cách rõ ràng.
+- Reduces overhead of many individual requests.
+- A batch with `refresh=wait_for` can register one or a few listeners per affected shard instead of massive numbers of listeners from independent requests.
+- Lets applications explicitly define "which batch must become searchable before the next step".
 
-Tuy nhiên, **HTTP 200 của bulk không bảo đảm mọi item đều thành công**. Hãy kiểm tra `errors` ở response và lỗi/status của từng item. Một item bị mapping error, version conflict hoặc rejection không tự được “cứu” bằng refresh.
+However, **Bulk HTTP 200 does not guarantee all items succeeded**. Inspect `errors` in the response and each item's status/error. An item hitting a mapping error, version conflict, or rejection is not "rescued" by refresh.
 
-### 8.2. Quy trình ingest hàng loạt thường dùng
+### 8.2. Common High-Volume Ingestion Workflow
 
-Nếu nhập hàng triệu document mà chưa cần phục vụ search trong lúc nạp:
+When loading millions of documents that do not need to serve search mid-load:
 
-1. Tạo index và mapping phù hợp; xác định SLA về visibility.
-2. Chọn bulk size và concurrency qua benchmark, không cố dùng một batch khổng lồ.
-3. Dùng `refresh=false` trên các batch trong giai đoạn nạp.
-4. Nếu chủ động tạm đổi `index.refresh_interval`, phải có bước trả về setting phù hợp sau ingest.
-5. Sau khi kiểm tra kết quả ghi từng item, dùng **một refresh có chủ đích** hoặc một thao tác chờ refresh phù hợp trước khi đưa index vào phục vụ search.
-6. Kiểm tra `_count`, truy vấn mẫu, shard health và chất lượng dữ liệu trước cutover.
+1. Create the index and appropriate mapping; define visibility SLAs.
+2. Benchmark bulk size and concurrency rather than using one giant batch.
+3. Use `refresh=false` across ingestion batches.
+4. If you intentionally pause/adjust `index.refresh_interval`, include a step to restore the proper setting afterward.
+5. After checking per-item write outcomes, issue **one deliberate refresh** or appropriate refresh wait before putting the index into search service.
+6. Verify `_count`, sample queries, shard health, and data quality before cutover.
 
-Không tự động đặt `index.refresh_interval=-1` trên production có search đang hoạt động, vì nó có thể khiến dữ liệu không xuất hiện theo thời gian mong muốn và khiến một số request `wait_for` bị treo chờ.
+Do not blindly set `index.refresh_interval=-1` in production while active search runs, as data may fail to appear on time and `wait_for` requests may hang waiting.
 
-## 9. `refresh=wait_for`: refresh listeners, thời gian chờ và forced refresh
+## 9. `refresh=wait_for`: Refresh Listeners, Wait Times, and Forced Refresh
 
-Khi một write có `refresh=wait_for` hoàn tất phần ghi, Elasticsearch có thể đăng ký một **listener** trên shard để nhận biết một refresh đã đưa thao tác vào tập dữ liệu có thể tìm kiếm. Trong những điều kiện hoạt động bình thường, các request cùng chờ một refresh sẽ không bắt mỗi request tự refresh.
+When a `refresh=wait_for` write finishes writing, Elasticsearch can register a **listener** on the shard to detect when a refresh makes the change searchable. Under normal operation, requests waiting together for a refresh do not each force their own refresh.
 
-Nhưng listener và tài nguyên không vô hạn:
+Yet listeners and resources are finite:
 
-- Elasticsearch giới hạn số listeners đang chờ trên mỗi shard thông qua setting như `index.max_refresh_listeners`.
-- Khi đạt giới hạn, một write `refresh=wait_for` có thể **chủ động buộc refresh**, tương tự mục đích bảo đảm visibility của `refresh=true`.
-- Một số write response có trường `forced_refresh`; nếu nó là `true`, hãy hiểu rằng thao tác đã khiến một refresh được buộc thực hiện theo cơ chế của API/phiên bản, không mặc định rằng wait policy luôn tránh refresh.
-- Nhiều HTTP requests đồng thời chờ refresh làm tăng số request đang mở, tiêu thụ tài nguyên và có thể gặp timeout từ HTTP client, proxy hoặc load balancer.
+- Elasticsearch caps waiting listeners per shard via settings such as `index.max_refresh_listeners`.
+- Once that cap is reached, a `refresh=wait_for` write can **force a refresh**, similar to `refresh=true`'s visibility guarantee.
+- Some write responses include `forced_refresh`; if `true`, understand the operation caused a forced refresh per API/version mechanics rather than assuming wait policy always avoids refreshes.
+- Many concurrent HTTP requests waiting for refresh hold open connections, consume resources, and risk client, proxy, or load-balancer timeouts.
 
-### 9.1. Vấn đề với `index.refresh_interval=-1`
+### 9.1. The Problem with `index.refresh_interval=-1`
 
-Nếu đã tắt periodic refresh:
+If periodic refresh is disabled:
 
 ```text
 PUT doc?refresh=wait_for
        |
        v
-Ghi thành công nội bộ
+Internal write succeeds
        |
        v
-Chờ refresh .................. ?
+Wait for refresh ............. ?
        |
-       +-- Không có periodic refresh -> có thể chờ rất lâu
+       +-- No periodic refresh -> may wait very long
        |
-       +-- POST /index/_refresh từ request khác -> có thể kết thúc
+       +-- POST /index/_refresh from another request -> can unblock
        |
-       +-- Refresh được buộc bởi cơ chế khác -> có thể kết thúc
+       +-- Refresh forced by another mechanism -> can unblock
 ```
 
-**Không gửi tuần tự** một request `wait_for` rồi mới dự định chạy `POST /_refresh` trong cùng một luồng đồng bộ: bước sau không thể chạy cho đến khi bước trước kết thúc. Hãy bật periodic refresh trước, hoặc tổ chức thao tác refresh từ luồng độc lập nếu có chủ đích và đã kiểm soát rủi ro.
+**Do not issue sequentially** a `wait_for` request followed by `POST /_refresh` in the same synchronous thread: the second step cannot execute until the first returns. Enable periodic refresh beforehand, or coordinate a refresh from an independent thread only deliberately with risks understood.
 
-### 9.2. Timeout không cho biết write có diễn ra hay không
+### 9.2. A Timeout Does Not Tell You Whether the Write Occurred
 
-Nếu client timeout khi đợi `refresh=wait_for`, thao tác ghi **có thể đã được áp dụng thành công** ở server. Một timeout không chứng minh document chưa được ghi, và retry mù quáng có thể tạo tác dụng phụ hoặc ghi đè thay đổi mới.
+If a client times out waiting on `refresh=wait_for`, the write **may have already applied successfully** on the server. A timeout does not prove the document was not written, and blind retries can cause duplicate side effects or overwrite newer edits.
 
-Các biện pháp:
+Safeguards:
 
-- Dùng `_id` ổn định hoặc idempotency key phù hợp để nhận diện lệnh nghiệp vụ.
-- Với tạo duy nhất, cân nhắc `op_type=create` và xử lý 409 theo chính sách.
-- Với cập nhật cạnh tranh, dùng `if_seq_no`/`if_primary_term` hoặc version từ nguồn khi phù hợp.
-- Đọc lại trạng thái thực tế trước khi quyết định retry; phân biệt lỗi mạng/timeout với lỗi mapping, quyền hoặc xung đột.
-- Cấu hình client request timeout theo mức chờ hợp lý, nhưng **không coi tăng timeout là cách sửa mọi vấn đề refresh**.
+- Use a stable `_id` or appropriate idempotency key to identify business commands.
+- For unique creations, consider `op_type=create` and handle 409 per policy.
+- For concurrent updates, use `if_seq_no`/`if_primary_term` or source versions where appropriate.
+- Read actual state before deciding to retry; distinguish network/timeout errors from mapping, permission, or conflict errors.
+- Set reasonable client request timeouts, yet **do not treat increasing timeouts as a fix for all refresh issues**.
 
-## 10. Refresh **không phải** flush, commit, fsync, replication hay snapshot
+## 10. Refresh Is **Not** Flush, Commit, Fsync, Replication, or Snapshot
 
-Một nguồn nhầm lẫn phổ biến là xem `refresh=true` như lời hứa dữ liệu đã được “ghi chắc xuống đĩa” và có thể khôi phục sau mọi thảm họa. Điều đó không đúng.
+A common misconception treats `refresh=true` as a promise that data is "safely written to disk" and recoverable from any disaster. That is false.
 
-| Cơ chế | Câu hỏi nó giải quyết | Liên quan |
+| Mechanism | Question It Addresses | Related Concepts |
 |---|---|---|
-| **Refresh** | Searcher có thể nhìn thấy các thay đổi mới chưa? | Search visibility, Lucene reader/segment |
-| **Translog + durability policy** | Thao tác gần đây được bảo vệ trước sự cố theo chính sách nào? | Translog, fsync, `index.translog.durability` |
-| **Flush / Lucene commit** | Vòng đời commit và translog được quản lý thế nào? | Segment commit, translog generation |
-| **Replication** | Có bao nhiêu bản sao shard có thể duy trì/phục hồi dữ liệu? | Primary, in-sync replicas, shard availability |
-| **Snapshot** | Có bản sao dữ liệu độc lập để khôi phục khi mất index/cluster không? | Repository, snapshot/restore |
+| **Refresh** | Can searchers see the recent changes yet? | Search visibility, Lucene readers/segments |
+| **Translog + durability policy** | Under what policy are recent operations protected against crashes? | Translog, fsync, `index.translog.durability` |
+| **Flush / Lucene commit** | How are segment commits and translog lifecycle managed? | Segment commit, translog generation |
+| **Replication** | How many shard copies retain/recover data? | Primary, in-sync replicas, shard availability |
+| **Snapshot** | Is there an independent data copy for restoring lost indices/clusters? | Repository, snapshot/restore |
 
-Elasticsearch thường có chính sách translog durability phù hợp để bảo vệ write response, nhưng đây là vấn đề **khác** refresh. Chuyển từ `false` sang `true` không tự tăng số replica, không thay đổi bảo đảm commit của nguồn dữ liệu giao dịch, không tạo backup và không làm một batch nhiều document thành giao dịch nguyên tử.
+Elasticsearch maintains appropriate translog durability settings to protect acknowledged writes, which is **separate** from refresh. Switching from `false` to `true` does not increase replica counts, alter transactional database commit guarantees, create backups, or turn multi-document batches into atomic transactions.
 
-### 10.1. `wait_for_active_shards` cũng không phải refresh
+### 10.1. `wait_for_active_shards` Is Not Refresh Either
 
-Tham số `wait_for_active_shards` thuộc điều kiện **bản sao shard đang hoạt động trước khi bắt đầu ghi**, còn `refresh=wait_for` thuộc điều kiện **search visibility sau khi ghi**. Tên cùng chứa `wait_for` nhưng đối tượng chờ hoàn toàn khác.
+`wait_for_active_shards` controls **active shard copies required before starting a write**, whereas `refresh=wait_for` controls **search visibility after a write**. Both names contain `wait_for`, yet they wait on completely different conditions.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /refresh_modes_lab/_doc/order-policy?wait_for_active_shards=1&refresh=wait_for
@@ -552,33 +552,33 @@ PUT /refresh_modes_lab/_doc/order-policy?wait_for_active_shards=1&refresh=wait_f
 }
 ```
 
-Trong lab một primary không replica, `wait_for_active_shards=1` yêu cầu primary active trước khi thực hiện; `refresh=wait_for` chờ thay đổi có thể được tìm sau write. Hai điều kiện độc lập, và cả hai **không thay thế snapshot**.
+In a single-primary, zero-replica lab, `wait_for_active_shards=1` requires the primary to be active before proceeding; `refresh=wait_for` waits for changes to become searchable afterward. The two conditions are independent, and neither **replaces snapshots**.
 
-## 11. Khi cần read-after-write, hãy xác định đang **đọc bằng API nào**
+## 11. When Read-After-Write Is Needed, Identify **Which API Is Reading**
 
-Không phải mọi chức năng “ghi rồi đọc ngay” đều cần refresh:
+Not every "write then read immediately" feature requires refresh:
 
-| Hành vi của ứng dụng | Đọc bằng | Gợi ý |
+| Application Behavior | Read Via | Suggestion |
 |---|---|---|
-| Tạo đơn hàng rồi mở trang chi tiết theo ID | `GET /_doc/id`, realtime mặc định | Có thể dùng `refresh=false` nếu chỉ cần lấy theo ID |
-| Tạo đơn hàng rồi mở danh sách lọc theo trạng thái | `_search` | Cân nhắc `refresh=wait_for` nếu cần thấy ngay |
-| Lưu một thay đổi trên form rồi kiểm tra bằng GET | Realtime GET | Không ép refresh chỉ vì kiểm tra theo ID |
-| Lưu và chạy aggregation mới | `_search` + aggregations | Nếu phải tính cả thay đổi mới, chờ refresh phù hợp |
-| Ghi batch và đưa dữ liệu mới vào dashboard | Bulk + search | Chờ refresh ở ranh giới batch hoặc cutover, không ép từng item |
-| Truy vấn bằng scroll/PIT đã mở trước ghi | Snapshot ngữ cảnh tìm kiếm cũ | Có thể **không** thấy write mới dù index vừa refresh; phải tạo search context mới |
-| Chốt đơn hoặc trừ tồn kho chính thức | Nguồn dữ liệu giao dịch | Không dựa vào search visibility làm bảo đảm tính giao dịch |
+| Create order then open detail page by ID | `GET /_doc/id`, real-time by default | `refresh=false` can suffice if only ID lookup is needed |
+| Create order then open filtered status list | `_search` | Consider `refresh=wait_for` if immediate visibility is needed |
+| Save form edit then verify via GET | Real-time GET | Do not force refresh just for ID verification |
+| Save then run a fresh aggregation | `_search` + aggregations | If new changes must be included, wait for appropriate refresh |
+| Batch write then surface new data on dashboard | Bulk + search | Wait for refresh at batch boundaries or cutover, not per item |
+| Query using scroll/PIT opened before write | Old search context snapshot | **May not** see new writes even after refresh; must open a new search context |
+| Finalize order or deduct official inventory | Transactional source of truth | Never rely on search visibility for transactional guarantees |
 
-**Pitfall:** Point-in-time (PIT) hoặc scroll bảo toàn góc nhìn dữ liệu tại thời điểm mở ngữ cảnh tìm kiếm. Một refresh xảy ra sau đó không làm ngữ cảnh cũ tự nhìn thấy document mới. Vì vậy, trước khi nghi ngờ refresh lỗi, hãy chắc chắn request search đang tạo một ngữ cảnh mới phù hợp.
+**Pitfall:** Point-in-time (PIT) or scroll contexts preserve a view of data from when the search context was opened. Subsequent refreshes do not retroactively expose new documents inside an already-open context. So before suspecting a refresh failure, confirm the search request uses a fresh context.
 
-### 11.1. Với tìm kiếm toàn văn và relevance
+### 11.1. Full-Text Search and Relevance
 
-Analyzer, BM25, Query DSL, filter và sorting chỉ có tác dụng đối với document đã được đưa vào searcher hiện tại. Nếu một document chưa searchable do chưa refresh, tăng boost hoặc đổi query từ `match` sang `term` **không khắc phục** nguyên nhân visibility.
+Analyzers, BM25, Query DSL, filters, and sorting only operate on documents visible to the current searcher. If a document is not yet searchable because it has not refreshed, raising boosts or changing `match` to `term` **will not fix** visibility.
 
-Ngược lại, nếu đã refresh nhưng query vẫn không thấy document, cần kiểm tra mapping, analyzer, giá trị đã index, index/alias đích, routing, quyền và điều kiện filter. Refresh không bảo đảm một document sẽ khớp **mọi truy vấn**.
+Conversely, if a refresh already happened and the query still misses the document, check mappings, analyzers, indexed values, target index/alias, routing, permissions, and filters. Refresh does not guarantee a document matches **every query**.
 
-## 12. Ứng dụng Java API Client và Spring Data Elasticsearch
+## 12. Java API Client and Spring Data Elasticsearch Applications
 
-Java API Client cho phép truyền refresh policy khi gọi các API hỗ trợ. Ví dụ dưới đây giả định đã có `ElasticsearchClient client` kết nối tới cluster và index `refresh_modes_lab` ở trạng thái sẵn sàng.
+The Java API Client lets you pass refresh policies on supported calls. The example below assumes an `ElasticsearchClient client` connected to a cluster with `refresh_modes_lab` ready.
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -611,32 +611,32 @@ public class OrderSearchWriter {
 }
 ```
 
-Ví dụ dùng enum `Refresh.WaitFor` trong dòng Elasticsearch Java API Client tương thích; tên package/phương thức cần được đối chiếu với phiên bản client của dự án. Đoạn mã **không khởi tạo client** và chỉ tập trung vào refresh policy của thao tác ghi.
+The example uses the `Refresh.WaitFor` enum in compatible Elasticsearch Java API Client versions; check package/method names against your project's client version. The snippet **does not initialize the client** and focuses purely on the write's refresh policy.
 
-### 12.1. Nên chọn policy ở tầng nào?
+### 12.1. At Which Layer Should You Choose the Policy?
 
-- **Repository/service ghi dữ liệu:** mặc định ưu tiên write nhanh, ví dụ không buộc refresh cho mọi thao tác.
-- **Use case cần kết quả search ngay:** đặt policy cụ thể `wait_for` cho đúng request/batch.
-- **Tầng kiểm thử tích hợp:** dùng `wait_for` hoặc refresh có kiểm soát để assertion không phụ thuộc polling/sleep cứng.
-- **Pipeline ingest số lượng lớn:** quản lý batch, throughput và thời điểm search visibility như một phần của quy trình vận hành.
+- **Data-writing repository/service:** default to fast writes, avoiding forced refreshes on every operation.
+- **Use cases needing immediate search results:** apply `wait_for` specifically to that request/batch.
+- **Integration test layer:** use `wait_for` or controlled refreshes so assertions do not depend on polling or hardcoded sleeps.
+- **High-volume ingestion pipelines:** manage batches, throughput, and search visibility timing as part of operational procedures.
 
-Với Spring Data Elasticsearch, cách cấu hình refresh policy có thể nằm ở operations/template hoặc request tùy phiên bản thư viện. Hãy đối chiếu API được hỗ trợ ở phiên bản đang dùng; không giả định mọi lời gọi `repository.save(...)` đều có tham số `refresh=wait_for` trực tiếp.
+With Spring Data Elasticsearch, refresh policy configuration may live on operations/templates or requests depending on library version. Check your version's supported APIs rather than assuming every `repository.save(...)` directly sets `refresh=wait_for`.
 
-### 12.2. Không dùng `Thread.sleep(1000)` làm bảo đảm
+### 12.2. Never Rely on `Thread.sleep(1000)` as a Guarantee
 
-Ví dụ chống mẫu:
+Anti-pattern:
 
 ```java
 repository.save(order);
-Thread.sleep(1000); // Không bảo đảm đã có refresh trên mọi môi trường
-// search rồi kỳ vọng chắc chắn thấy order
+Thread.sleep(1000); // Does not guarantee refresh in every environment
+// search and assume order is definitely visible
 ```
 
-Giả định “ngủ đúng một giây” có thể thất bại khi interval khác, index ít được search, cluster chậm, refresh interval bị vô hiệu hoặc request gửi ngay sau một chu kỳ. Đồng thời còn làm test chậm không cần thiết. Dùng refresh policy/explicit refresh hoặc thiết kế polling với timeout và thông báo lỗi rõ ràng khi thật sự cần kiểm tra tính hội tụ của hệ thống.
+Assuming "sleeping one second" suffices can fail if the interval differs, the index is idle from searches, the cluster is slow, periodic refresh is disabled, or the request landed right after a cycle. It also slows tests unnecessarily. Use a refresh policy/explicit refresh, or poll with clear timeouts and error diagnostics when genuinely testing system convergence.
 
-## 13. Quan sát và chẩn đoán độ trễ refresh
+## 13. Observing and Diagnosing Refresh Latency
 
-Một số API hữu ích trên index thử nghiệm:
+Useful APIs on a test index:
 
 ```http
 GET /refresh_modes_lab/_settings?include_defaults=true
@@ -648,171 +648,171 @@ GET /_cluster/health/refresh_modes_lab?pretty
 GET /_cat/shards/refresh_modes_lab?v=true&h=index,shard,prirep,state,node
 ```
 
-`_stats` giúp xem các bộ đếm/thời gian liên quan đến refresh và các hoạt động khác; `_settings` cho biết interval; health/shard API giúp kiểm tra tình trạng shard. Cần quan sát **theo thời gian** thay vì suy ra quá nhiều từ một snapshot số liệu.
+`_stats` reveals counters and timings for refreshes and other operations; `_settings` shows intervals; health/shard APIs check shard status. Observe **trends over time** rather than over-interpreting a single metric snapshot.
 
-| Triệu chứng | Giả thuyết kiểm tra | Hướng xử lý |
+| Symptom | Hypothesis to Check | Resolution |
 |---|---|---|
-Write 201 nhưng `_search` chưa có hit | Chưa refresh, hoặc query/filter chưa phù hợp | Kiểm tra realtime GET, mapping và chính sách refresh |
-Realtime GET thấy status mới, search còn status cũ | Searcher chưa thấy phiên bản update mới | Chờ refresh/áp dụng policy ở nơi thực sự cần |
-Delete thành công nhưng search vẫn có hit | Chưa refresh hoặc search context cũ | Dùng search mới sau refresh; kiểm tra PIT/scroll |
-`wait_for` chờ lâu | Interval dài, `-1`, shard/load chậm | Xem settings, shard health và latency; cân nhắc policy |
-Nhiều `forced_refresh: true` | Tải chờ cao, listener giới hạn hoặc refresh được buộc bởi request | Gom bulk, giảm concurrent waits, xem lại tần suất policy |
-Indexing throughput giảm khi mỗi write dùng `true` | Quá nhiều refresh và small segments | Dùng `false`/`wait_for` theo nhu cầu; gom batch |
-Test thất bại ngẫu nhiên sau `refresh=false` | Test phụ thuộc lịch refresh | Dùng `wait_for`/explicit refresh thay vì sleep |
-Bulk trả HTTP 200 nhưng thiếu document | Một số item bị lỗi, hoặc chưa refresh | Kiểm tra `errors` và item status trước khi xử lý visibility |
-Search vẫn không thấy sau `wait_for` | Sai index/alias, filter, analyzer, permission, PIT cũ hoặc write lỗi | Kiểm tra response và đích truy vấn; không chỉ tăng interval |
+| Write 201 yet `_search` has no hit | Not refreshed yet, or query/filter mismatch | Check real-time GET, mappings, and refresh policy |
+| Real-time GET sees new status, search shows old | Searcher has not seen updated version yet | Wait for refresh / apply policy where truly needed |
+| Delete succeeded yet search still has hit | Not refreshed or stale search context | Run fresh search after refresh; check PIT/scroll |
+| `wait_for` waits too long | Long interval, `-1`, or slow shard/load | Inspect settings, shard health, and latency; adjust policy |
+| Many `forced_refresh: true` | High waiting load, listener cap hit, or request-forced refresh | Batch via bulk, reduce concurrent waits, review policy frequency |
+| Indexing throughput drops when each write uses `true` | Too many refreshes and small segments | Use `false`/`wait_for` as needed; batch writes |
+| Flaky tests after `refresh=false` | Tests depend on background refresh timing | Use `wait_for`/explicit refresh instead of sleeps |
+| Bulk returns HTTP 200 yet documents missing | Some items failed, or not refreshed yet | Check `errors` and item statuses before addressing visibility |
+| Search still misses after `wait_for` | Wrong index/alias, filter, analyzer, permissions, stale PIT, or failed write | Inspect write response and query target; don't just tweak intervals |
 
-### 13.1. Phân biệt vấn đề refresh với vấn đề routing/replica
+### 13.1. Distinguishing Refresh Issues from Routing/Replica Issues
 
-Nếu index có nhiều primary/replica, request ghi được route tới shard group của document. Nếu search dùng alias khác, routing bị giới hạn hoặc có shard failure, kết quả có thể khác kỳ vọng. **Refresh chỉ giải quyết visibility của thay đổi đã ghi trong phạm vi những shard thích hợp**, không sửa lỗi chọn sai index hoặc bảo đảm rằng mọi shard đều khỏe.
+If an index has multiple primaries/replicas, writes route to the document's shard group. If search hits a different alias, uses constrained routing, or experiences shard failures, results may diverge from expectations. **Refresh only makes written changes visible within the relevant shards**; it does not fix picking the wrong index or guarantee all shards are healthy.
 
-Nếu `_search` báo shard failures hoặc timeout, cần xem phần `_shards`, cluster health và response lỗi trước khi kết luận là refresh chưa chạy.
+If `_search` reports shard failures or timeouts, inspect `_shards`, cluster health, and error responses before blaming refresh.
 
-## 14. Thiết kế hiệu năng: tổng thời gian không chỉ là latency của write
+## 14. Performance Design: Total Time Is Not Just Write Latency
 
-Một luồng người dùng thường gồm:
+A typical user flow looks like:
 
 ```text
-Client click Save
+Client clicks Save
        |
        v
 Elasticsearch write ----> (indexing/replication)
        |
-       +-- refresh=false    -> response sớm hơn, search có thể chờ
+       +-- refresh=false    -> earlier response, search may wait
        |
-       +-- refresh=true     -> refresh ngay, response sau refresh
+       +-- refresh=true     -> refresh immediately, response after refresh
        |
-       +-- refresh=wait_for -> chờ refresh tiếp theo, response khi visible
-       |
-       v
-Search/aggregation tiếp theo
+       +-- refresh=wait_for -> wait for next refresh, response when visible
        |
        v
-Giao diện hiển thị kết quả
+Subsequent search/aggregation
+       |
+       v
+UI displays results
 ```
 
-Nếu use case bắt buộc **search thấy thay đổi trước khi UI kết thúc bước lưu**, nên tối ưu **toàn bộ thời gian từ save đến query thấy dữ liệu**, không chỉ đo P50 latency của lệnh index. Ví dụ `refresh=false` có thể trả write nhanh hơn nhưng ứng dụng lại phải polling search; tổng trải nghiệm đôi khi tệ hơn `wait_for`.
+If a use case requires **search to see the change before the UI finishes saving**, optimize **end-to-end time from Save until the query sees the data**, rather than looking only at P50 index-command latency. For example, `refresh=false` returns faster on the write, yet forcing the app to poll search can yield a worse overall experience than `wait_for`.
 
-Ngược lại, với hệ thống ingest log/telemetry hàng chục nghìn event/giây, bắt mọi event chờ refresh là lãng phí nếu dashboard chấp nhận dữ liệu trễ vài giây. Hãy đặt SLA visibility theo từng luồng thay vì ép một policy cho toàn bộ service.
+Conversely, for log/telemetry pipelines ingesting tens of thousands of events per second, making every event wait for refresh is wasteful if dashboards tolerate a few seconds of lag. Set visibility SLAs per flow instead of forcing one policy across the entire service.
 
-### 14.1. Dấu hiệu cần benchmark
+### 14.1. Signals Worth Benchmarking
 
-- Tỉ lệ write/s, số request `wait_for` đang mở, số lần forced refresh.
-- P50/P95/P99 write latency theo từng policy.
-- Refresh total/time, segment count, merge cost, CPU/I/O và search latency.
-- Index size, số shard, số replica, sức tải concurrent ingest/search.
-- Thời gian từ một event được xác nhận ghi tới khi query nghiệp vụ tìm được nó.
+- Writes/sec rate, open `wait_for` requests, and forced refresh count.
+- P50/P95/P99 write latency per refresh policy.
+- Refresh total/time, segment count, merge cost, CPU/I/O, and search latency.
+- Index size, shard count, replica count, and concurrent ingest/search load.
+- Time from write acknowledgment until business queries locate the record.
 
-Với benchmark công bằng, dùng dữ liệu đại diện, warm-up hợp lý, cùng cluster conditions, cùng batch size và số shard. Không so sánh chỉ bằng một document trong lab rồi kết luận `true` hoặc `wait_for` luôn nhanh hơn.
+For fair benchmarks, use representative data, proper warm-up, identical cluster conditions, batch sizes, and shard counts. Never benchmark a single document in a lab and conclude `true` or `wait_for` is universally faster.
 
-## 15. Quy tắc quyết định nhanh
+## 15. Quick Decision Rules
 
-| Yêu cầu | Policy khởi điểm | Kiểm tra trước khi chọn |
+| Requirement | Starting Policy | Check Before Choosing |
 |---|---|---|
-| Ingest log và metrics liên tục | `refresh=false` | Dashboard chịu trễ bao lâu? |
-| Bulk import rồi công bố một dataset | `false` trong ingest, refresh/chờ ở cuối | Đã xử lý mọi lỗi item và bật lại interval chưa? |
-| Tạo document và ngay lập tức **search** theo filter | `refresh=wait_for` | Interval, latency, số request đồng thời |
-| Tạo document và ngay lập tức **GET theo ID** | `refresh=false` thường đủ | Có cần search/aggregation nào xen vào không? |
-| Một thao tác test cần thấy kết quả ngay, index không có periodic refresh | `refresh=true` hoặc explicit `_refresh` | Chỉ dùng trong phạm vi test cụ thể |
-| Cập nhật trạng thái rồi reload search dashboard | `refresh=wait_for` cho thao tác quan trọng | Có nhiều writer hoặc policy UX khác không? |
-| Công cụ admin yêu cầu refresh mọi shard index | `POST /index/_refresh` với cân nhắc | Phạm vi tác động và tài nguyên |
-| Nhu cầu dữ liệu bền vững qua sự cố | Không giải quyết bằng refresh | Replication, translog, snapshot, restore |
+| Continuous log and metrics ingestion | `refresh=false` | How much dashboard lag is acceptable? |
+| Bulk import then publish a dataset | `false` during ingest, refresh/wait at end | Were all item errors handled and interval restored? |
+| Create document then immediately **search** with filters | `refresh=wait_for` | Interval, latency, and concurrent request count |
+| Create document then immediately **GET by ID** | `refresh=false` usually suffices | Are any searches/aggregations running in between? |
+| Single test needing immediate results without periodic refresh | `refresh=true` or explicit `_refresh` | Scope strictly to the test |
+| Update status then reload search dashboard | `refresh=wait_for` on critical actions | Multiple writers or different UX policies? |
+| Admin tool requiring all shards of index refreshed | `POST /index/_refresh` with caution | Impact scope and resource load |
+| Need durable data surviving crashes | Not solved by refresh | Replication, translog, snapshots, restore |
 
-## 16. Sai lầm phổ biến
+## 16. Common Pitfalls
 
-**Sai lầm 1 — “HTTP 201 là search đã thấy ngay.”** Ghi thành công và search visibility là hai mốc khác nhau.
+**Pitfall 1 — "HTTP 201 means search already sees it."** Write success and search visibility are separate milestones.
 
-**Sai lầm 2 — “GET theo ID thấy nhưng search không thấy nghĩa là mất replica.”** Trước hết hãy kiểm tra refresh và loại API đọc; realtime GET có cơ chế khác search.
+**Pitfall 2 — "GET by ID sees it while search doesn't, so a replica was lost."** Check refresh and read API type first; real-time GET uses a different path than search.
 
-**Sai lầm 3 — “`refresh=false` nghĩa là index không bao giờ refresh.”** Periodic refresh hoặc refresh khác vẫn có thể xảy ra.
+**Pitfall 3 — "`refresh=false` means the index never refreshes."** Periodic refreshes or other refreshes can still run.
 
-**Sai lầm 4 — “`refresh=true` làm dữ liệu bền vững hơn.”** Refresh liên quan tới searcher; không thay thế durability, replication hoặc snapshot.
+**Pitfall 4 — "`refresh=true` makes data more durable."** Refresh relates to searchers; it does not replace durability, replication, or snapshots.
 
-**Sai lầm 5 — “`refresh=wait_for` luôn chờ chính xác 1 giây.”** Nó chờ refresh thực tế; interval/môi trường/tải làm thời gian biến động.
+**Pitfall 5 — "`refresh=wait_for` always waits exactly 1 second."** It waits for an actual refresh; intervals, environment, and load make wait times vary.
 
-**Sai lầm 6 — “`wait_for` không bao giờ buộc refresh.”** Listener limit có thể khiến request phải force refresh.
+**Pitfall 6 — "`wait_for` never triggers a refresh."** Listener limits can force a refresh.
 
-**Sai lầm 7 — “Tắt periodic refresh rồi dùng `wait_for` cho mọi request.”** Có thể gây request chờ vô hạn nếu không có refresh khác.
+**Pitfall 7 — "Disable periodic refresh and use `wait_for` everywhere."** Requests can block indefinitely if nothing else triggers a refresh.
 
-**Sai lầm 8 — “Dùng `refresh=true` cho mọi item trong bulk là tốt nhất.”** Mở searcher quá thường xuyên có thể làm indexing/search tốn tài nguyên; nên thiết kế theo batch.
+**Pitfall 8 — "Using `refresh=true` on every bulk item is best."** Opening searchers constantly wastes indexing/search resources; design per batch.
 
-**Sai lầm 9 — “`Thread.sleep(1000)` đảm bảo search nhìn thấy dữ liệu.”** Không có SLA như vậy khi interval, search activity và cluster load thay đổi.
+**Pitfall 9 — "`Thread.sleep(1000)` guarantees search visibility."** No such SLA exists when intervals, search activity, and cluster load vary.
 
-**Sai lầm 10 — “Một refresh làm mọi search context cũ thấy dữ liệu mới.”** PIT/scroll đã mở có thể giữ góc nhìn trước refresh.
+**Pitfall 10 — "One refresh updates all older search contexts."** Already-open PIT/scroll contexts retain their pre-refresh view.
 
-**Sai lầm 11 — “Bulk HTTP 200 nghĩa là toàn bộ document đã ghi và searchable.”** Cần kiểm tra từng item trước khi bàn tới visibility.
+**Pitfall 11 — "Bulk HTTP 200 means every document is written and searchable."** Check every item before even considering visibility.
 
-**Sai lầm 12 — “Search không thấy document thì chỉ cần refresh mạnh hơn.”** Cần xét query, mapping, analyzer, alias, routing, quyền và lỗi shard.
+**Pitfall 12 — "If search doesn't see a document, just refresh harder."** Check query, mapping, analyzer, alias, routing, permissions, and shard errors.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-### Bài 1 — Chứng minh GET khác `_search`
+### Exercise 1 — Prove GET Differs from `_search`
 
-Tạo `refresh_modes_lab` với periodic refresh tắt; ghi `order-false` bằng `refresh=false`, gọi realtime GET và search theo `_id` trước khi refresh. Sau đó gọi `POST /_refresh` rồi tìm lại.
+Create `refresh_modes_lab` with periodic refresh disabled; write `order-false` with `refresh=false`, then call real-time GET and search by `_id` before refreshing. Next call `POST /_refresh` and search again.
 
-**Kết quả mong đợi:** hiểu tại sao GET có thể thấy sớm hơn search; refresh thay đổi khả năng tìm kiếm chứ không tạo lại document.
+**Expected result:** understand why GET sees it earlier than search; refresh updates searchability without recreating the document.
 
-### Bài 2 — `refresh=true` không phụ thuộc periodic refresh
+### Exercise 2 — `refresh=true` Independent of Periodic Refresh
 
-Giữ `index.refresh_interval=-1`, ghi `order-true` với `refresh=true`. Search ngay sau response; ghi lại thời gian và trạng thái.
+Keep `index.refresh_interval=-1` and write `order-true` with `refresh=true`. Search right after the response; note latency and state.
 
-**Kết quả mong đợi:** phân biệt policy của request và setting định kỳ. Đồng thời giải thích vì sao không nên dùng `true` cho từng item của ingest rất lớn.
+**Expected result:** separate request policy from periodic interval settings, and explain why `true` should not be used per item in massive ingestion.
 
-### Bài 3 — `wait_for` phải có refresh để chờ
+### Exercise 3 — `wait_for` Needs a Refresh to Wait On
 
-Bật `index.refresh_interval=1s` trước; ghi `order-wait` với `refresh=wait_for`, ngay sau đó search. Giải thích vì sao không thực hiện thử nghiệm tuần tự này khi periodic refresh vẫn là `-1`.
+Set `index.refresh_interval=1s` first; write `order-wait` with `refresh=wait_for`, then search right after. Explain why you should not run this sequential experiment while periodic refresh is `-1`.
 
-**Kết quả mong đợi:** hiểu sự kiện mà `wait_for` đang chờ và rủi ro request treo.
+**Expected result:** understand what event `wait_for` waits on and the risk of hanging requests.
 
-### Bài 4 — Quan sát cập nhật và xóa
+### Exercise 4 — Observing Updates and Deletes
 
-Cập nhật `status` của `order-wait` sang `confirmed` với `refresh=wait_for` rồi tìm theo status. Xóa document với `refresh=wait_for` và kiểm tra cả GET theo ID lẫn `_search`.
+Update `order-wait`'s `status` to `confirmed` with `refresh=wait_for`, then search by status. Delete the document with `refresh=wait_for` and test both GET by ID and `_search`.
 
-**Kết quả mong đợi:** phân biệt trạng thái tìm kiếm của phiên bản mới và bản cũ trước/sau refresh.
+**Expected result:** distinguish search visibility of old vs. new states before and after refresh.
 
-### Bài 5 — Kiểm tra Bulk API
+### Exercise 5 — Checking the Bulk API
 
-Gửi hai item hợp lệ qua `_bulk?refresh=wait_for` và một item cố ý sai mapping trong môi trường test. Kiểm tra `errors`, trạng thái từng item, số hit tìm thấy sau khi bulk trả response.
+Send two valid items via `_bulk?refresh=wait_for` and one intentionally invalid mapping item in a test environment. Inspect `errors`, per-item statuses, and hit counts after bulk returns.
 
-**Kết quả mong đợi:** biết chính sách refresh không làm một item lỗi trở nên hợp lệ; hiểu bulk có thể thành công một phần.
+**Expected result:** learn that refresh policies do not validate failed items and bulk can partially succeed.
 
-### Bài 6 — Chọn chính sách theo workload
+### Exercise 6 — Choosing Policies by Workload
 
-Với ba luồng: ingest log 20.000 event/giây, lưu đơn hàng rồi mở trang chi tiết theo ID, tạo nhãn rồi lập tức lọc trong bảng danh sách, hãy chọn policy và mô tả SLA visibility.
+For three flows—ingesting 20,000 log events/sec, saving an order then opening its ID detail page, and creating a tag then immediately filtering a list view—select policies and define visibility SLAs.
 
-**Kết quả mong đợi:** tránh dùng một refresh policy cho tất cả; nêu rõ khi nào realtime GET đủ, khi nào search phải chờ.
+**Expected result:** avoid one-size-fits-all refresh policies; clarify when real-time GET suffices vs. when search must wait.
 
-### Bài 7 — Đo hiệu năng có kiểm soát
+### Exercise 7 — Controlled Performance Measurement
 
-Trong cluster test, tạo nhiều batch với cùng kích thước và so sánh `false`, `true` và `wait_for`. Thu thập refresh statistics, segment count, throughput, p95 latency và search visibility latency.
+On a test cluster, run equal-sized batches comparing `false`, `true`, and `wait_for`. Collect refresh statistics, segment counts, throughput, p95 latency, and search visibility latency.
 
-**Kết quả mong đợi:** giải thích đánh đổi bằng dữ liệu đo, không dựa vào một run đơn lẻ hoặc thời gian sleep cố định.
+**Expected result:** explain trade-offs with measured data rather than a single run or fixed sleep times.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao index response thành công chưa đủ để khẳng định `_search` đã thấy document?
-2. Realtime GET khác search như thế nào?
-3. `refresh=false` ảnh hưởng một request hay tắt periodic refresh của index?
-4. `refresh=true` chủ động làm gì trước khi trả response?
-5. `refresh=wait_for` đợi điều kiện nào? Nó có luôn tránh forced refresh không?
-6. Setting `index.refresh_interval` khác tham số `refresh` trên write như thế nào?
-7. Vì sao giá trị mặc định về interval không nên được coi là SLA một giây?
-8. Điều gì có thể xảy ra khi `refresh_interval=-1` và request dùng `refresh=wait_for`?
-9. Khi nào nên dùng `POST /index/_refresh` thủ công?
-10. Vì sao `refresh=true` trên mỗi document có thể ảnh hưởng tới segment và merge?
-11. Update và delete `refresh=false` có thể tạo tình huống gì với search?
-12. Tại sao bulk HTTP 200 không đồng nghĩa tất cả item thành công?
-13. Vì sao `wait_for_active_shards` và `refresh=wait_for` không phải cùng một điều kiện?
-14. Nếu client timeout khi đợi `wait_for`, có thể kết luận document chưa được ghi không?
-15. Vì sao PIT/scroll đã mở từ trước có thể không thấy dữ liệu dù refresh xong?
-16. Refresh có thay thế translog, fsync, replication, flush hay snapshot không?
-17. Với luồng lưu rồi GET theo ID, tại sao không nhất thiết cần `wait_for`?
-18. Khi search vẫn không có hit sau refresh, bạn sẽ kiểm tra những yếu tố nào khác?
-19. Vì sao gom một bulk request thường hợp lý hơn hàng nghìn request `wait_for` riêng lẻ?
-20. Các chỉ số nào cần đo để đánh giá refresh policy trên production-like workload?
+1. Why is a successful index response insufficient to confirm `_search` sees the document?
+2. How does real-time GET differ from search?
+3. Does `refresh=false` affect one request or disable the index's periodic refresh?
+4. What does `refresh=true` actively do before returning a response?
+5. What condition does `refresh=wait_for` wait for? Does it always avoid forced refreshes?
+6. How does `index.refresh_interval` differ from the `refresh` parameter on writes?
+7. Why shouldn't default interval values be treated as a one-second SLA?
+8. What can happen when `refresh_interval=-1` and a request uses `refresh=wait_for`?
+9. When should you use manual `POST /index/_refresh`?
+10. Why can `refresh=true` on every document impact segments and merges?
+11. What situation can `refresh=false` on updates and deletes create for search?
+12. Why does Bulk HTTP 200 not mean all items succeeded?
+13. Why are `wait_for_active_shards` and `refresh=wait_for` not the same condition?
+14. If a client times out waiting on `wait_for`, can you conclude the document was not written?
+15. Why can an already-open PIT/scroll miss data even after a refresh completes?
+16. Does refresh replace translog, fsync, replication, flush, or snapshots?
+17. In a save-then-GET-by-ID flow, why isn't `wait_for` strictly necessary?
+18. When search still returns no hits after a refresh, what other factors should you check?
+19. Why is sending a single bulk request usually better than thousands of individual `wait_for` requests?
+20. Which metrics should you measure to evaluate refresh policies under a production-like workload?
 
-## 19. Tổng kết và hướng học tiếp
+## 19. Summary and Next Steps
 
-**`refresh=false`** là lựa chọn phù hợp cho nhiều luồng ghi vì không yêu cầu refresh riêng và không bắt write chờ searcher. **`refresh=true`** chủ động refresh các shard liên quan trước khi hoàn tất request, hữu ích ở tình huống ít ghi nhưng cần nhìn thấy ngay. **`refresh=wait_for`** chờ refresh thực tế làm thay đổi có thể tìm kiếm, thường là điểm cân bằng tốt cho những use case read-after-write qua `_search`; tuy vậy, phải xét interval, listener limit và số request đang chờ.
+**`refresh=false`** fits most write pipelines because it requests no extra refresh and does not block writes on searchers. **`refresh=true`** actively refreshes affected shards before completing the request, useful in low-write cases needing immediate visibility. **`refresh=wait_for`** waits for an actual refresh to make changes searchable, often striking a solid balance for read-after-write via `_search`, though interval, listener limits, and open waiting requests must be considered.
 
-Khi kết hợp document operations với Query DSL, aggregation, BM25, vector search hay dashboard, hãy nhớ **search chỉ có thể xét dữ liệu đã hiển thị trong searcher đang dùng**. Nhưng refresh không kiểm soát tính đúng của query, mapping, shard routing hoặc tính bền vững của dữ liệu. Từ đây nên học sâu thêm về translog/flush, Lucene segments, primary–replica replication, bulk indexing, refresh interval tuning và kiểm thử search latency bằng Java hoặc Spring Data Elasticsearch. Mục tiêu là chọn chính sách **đủ đúng cho trải nghiệm người dùng, đủ tiết kiệm cho hệ thống và có thể kiểm chứng bằng thí nghiệm**.
+When combining document operations with Query DSL, aggregations, BM25, vector search, or dashboards, remember **search only evaluates data visible in the active searcher**. Yet refresh does not govern query correctness, mappings, shard routing, or data durability. From here, explore translog/flushes, Lucene segments, primary–replica replication, bulk indexing, refresh interval tuning, and testing search latency with Java or Spring Data Elasticsearch. The goal is choosing a policy **accurate enough for user experience, economical enough for the cluster, and verifiable by experiment**.

@@ -1,81 +1,81 @@
-# Phân loại lỗi SDK, HTTP status và lỗi nghiệp vụ dịch vụ
+# Classifying SDK Exceptions, HTTP Statuses, and Service Business Errors
 
-Khi ứng dụng Java gọi Alibaba Cloud OpenAPI, một yêu cầu thất bại có thể do cấu hình và mã Java, đường truyền HTTP, cơ chế xác thực hoặc quy tắc nghiệp vụ của dịch vụ ECS, VPC, RDS hay dịch vụ khác. Nếu gom tất cả thành một lỗi chung rồi thử lại, ứng dụng dễ tạo yêu cầu trùng, làm tăng tải, che khuất nguyên nhân và khiến việc xử lý sự cố kéo dài.
+When a Java application calls Alibaba Cloud OpenAPI, a failed request may be caused by configuration and Java code, the HTTP transport path, authentication mechanisms, or business rules of ECS, VPC, RDS, or another service. If you lump all of these into a single generic error and retry, the application can easily create duplicate requests, increase load, obscure the root cause, and prolong incident resolution.
 
-Bài học này thuộc chương **SDK và OpenAPI cho Java** của module **CLOUD_PROVIDERS_ALIBABA**. Nội dung tập trung vào cách phân loại và xử lý lỗi khi tích hợp Alibaba Cloud vào ứng dụng Java, đặc biệt là **Alibaba Cloud SDK V2.0 (Darabonba/Tea, các client OpenAPI được sinh theo sản phẩm)**. Kiến thức có thể ứng dụng khi xây dựng các chức năng quản lý ECS, OSS, VPC, cơ sở dữ liệu, container hay serverless, nhưng từng SDK chuyên dụng có thể sử dụng mô hình ngoại lệ riêng. Khi làm việc với OSS SDK for Java 2.0 hoặc SDK bất đồng bộ, cần đối chiếu tài liệu của chính SDK đó trước khi áp dụng nguyên xi tên lớp trong ví dụ.
+This lesson belongs to the **SDK and OpenAPI for Java** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. It focuses on how to classify and handle errors when integrating Alibaba Cloud into Java applications, especially **Alibaba Cloud SDK V2.0 (Darabonba/Tea, product-generated OpenAPI clients)**. The concepts apply when building management features for ECS, OSS, VPC, databases, containers, or serverless, though specialized SDKs may use their own exception models. When working with OSS SDK for Java 2.0 or the asynchronous SDK, always check that specific SDK's documentation before applying class names from examples verbatim.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi xảy ra trước khi có HTTP response**, **HTTP status**, **mã lỗi dịch vụ (service error code)** và **trạng thái nghiệp vụ của tài nguyên**.
-2. Xác định cách SDK V2.0 Java biểu diễn lỗi qua `TeaException`, `TeaUnretryableException` và các lỗi kiểm tra đầu vào/cấu hình.
-3. Đọc đúng thông tin chẩn đoán: HTTP status, `Code`, `Message`, `RequestId`, tên API, vùng (`RegionId`), endpoint và thời gian gọi.
-4. Chọn biện pháp xử lý tương ứng: sửa cấu hình, điều chỉnh RAM policy, sửa dữ liệu, giới hạn tốc độ, retry có điều kiện hoặc đối soát trạng thái tài nguyên.
-5. Thiết kế logging, phân loại lỗi tại tầng ứng dụng và kiểm thử các nhánh lỗi quan trọng mà không làm lộ thông tin nhạy cảm.
+1. Distinguish **errors occurring before an HTTP response**, **HTTP statuses**, **service error codes**, and **resource business states**.
+2. Identify how SDK V2.0 Java represents errors via `TeaException`, `TeaUnretryableException`, and input/configuration validation errors.
+3. Read diagnostic information accurately: HTTP status, `Code`, `Message`, `RequestId`, API name, region (`RegionId`), endpoint, and call timestamp/duration.
+4. Choose the appropriate remediation: fixing configuration, adjusting RAM policies, correcting input data, rate limiting, conditional retry, or reconciling resource state.
+5. Design logging, application-layer error classification, and tests for key failure branches without leaking sensitive information.
 
-## 2. Một yêu cầu OpenAPI đi qua những lớp nào?
+## 2. Which Layers Does an OpenAPI Request Pass Through?
 
-Ví dụ: dịch vụ Java gọi API `DescribeInstances` để liệt kê ECS trong vùng `cn-hangzhou`.
+For example, a Java service calls the `DescribeInstances` API to list ECS instances in the `cn-hangzhou` region.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng Java"] --> B["SDK: tạo request, xác thực, ký và kiểm tra đầu vào"]
-    B --> C["Mạng / DNS / TLS / HTTP"]
+    A["Java Application"] --> B["SDK: build request, authenticate, sign, and validate input"]
+    B --> C["Network / DNS / TLS / HTTP"]
     C --> D["Alibaba Cloud OpenAPI endpoint"]
-    D --> E["Dịch vụ ECS / VPC / RDS ..."]
-    B -. "Sai cấu hình, thiếu credential, validation" .-> F["Lỗi phía ứng dụng / SDK"]
-    C -. "Timeout, DNS, TLS, mất kết nối" .-> G["Lỗi truyền tải; có thể không có HTTP response"]
-    D -. "HTTP 4xx / 5xx + Code, Message, RequestId" .-> H["Lỗi API được server trả về"]
-    E -. "Không đủ quota, trạng thái không hợp lệ, xung đột tài nguyên" .-> H
-    E --> I["HTTP 2xx: request được chấp nhận hoặc xử lý thành công"]
-    I --> J["Có thể cần kiểm tra trạng thái tác vụ / tài nguyên tiếp"]
+    D --> E["ECS / VPC / RDS Service ..."]
+    B -. "Bad config, missing credentials, validation" .-> F["Application / SDK-side error"]
+    C -. "Timeout, DNS, TLS, connection dropped" .-> G["Transport error; may have no HTTP response"]
+    D -. "HTTP 4xx / 5xx + Code, Message, RequestId" .-> H["Server-returned API error"]
+    E -. "Insufficient quota, invalid state, resource conflict" .-> H
+    E --> I["HTTP 2xx: request accepted or processed successfully"]
+    I --> J["May require continued tracking of task / resource state"]
 ~~~
 
-Cần nhìn một lỗi qua **nhiều trục**, bởi không phải lúc nào chúng cũng có quan hệ một-một:
+An error must be viewed across **multiple axes**, because they do not always map one-to-one:
 
-- **Lớp phát sinh** cho biết lỗi ở phía chương trình, truyền tải hay dịch vụ.
-- **HTTP status** mô tả kết quả ở tầng giao thức HTTP, nếu thực sự đã nhận được phản hồi.
-- **Service error code** mô tả nguyên nhân chi tiết theo hợp đồng của một API hoặc sản phẩm; ví dụ lỗi phân quyền, sai tham số, giới hạn tần suất hay trạng thái tài nguyên.
-- **Kết quả nghiệp vụ** cho biết yêu cầu quản lý hạ tầng đã thực sự đạt trạng thái mong muốn hay chưa. Một HTTP 200/202 không bảo đảm tác vụ bất đồng bộ đã hoàn thành.
+- **Origin layer** indicates whether the failure occurred in the application, transport, or service.
+- **HTTP status** describes the outcome at the HTTP protocol layer, if a response was actually received.
+- **Service error code** describes the detailed reason according to the contract of an API or product; for example, authorization failure, invalid parameter, rate limit, or resource state.
+- **Business outcome** indicates whether the infrastructure management request actually reached the desired state. An HTTP 200/202 does not guarantee that an asynchronous operation has completed.
 
-| Nhóm lỗi | Dấu hiệu điển hình | Có HTTP response? | Hướng xử lý chính |
+| Error group | Typical symptoms | HTTP response present? | Primary remediation |
 |---|---|---|---|
-| Kiểm tra đầu vào hoặc cấu hình trong Java/SDK | Thiếu credential, sai RegionId, không tìm được endpoint, validation, lỗi phiên bản thư viện | Thường không | Sửa cấu hình/mã và kiểm tra môi trường chạy |
-| Truyền tải mạng | DNS thất bại, timeout kết nối/đọc, lỗi TLS, proxy, kết nối bị ngắt | Có thể không | Kiểm tra mạng/endpoint/timeout; đánh giá tính an toàn khi retry |
-| API từ chối yêu cầu | HTTP 400/401/403/404/409/429 và `Code` cụ thể | Thường có | Đọc mã lỗi, sửa tham số, quyền, quota hoặc nhịp gọi |
-| Dịch vụ gặp sự cố tạm thời | HTTP 500/502/503/504 | Thường có | Backoff và retry có giới hạn nếu thao tác an toàn |
-| Tác vụ chưa đạt trạng thái đích | API tạo tác vụ trả về thành công nhưng ECS/RDS còn đang `Creating`, `Starting` hoặc xử lý bất đồng bộ | Có, thường 2xx | Theo dõi trạng thái qua API phù hợp, timeout ở cấp workflow |
+| Input validation or Java/SDK configuration | Missing credentials, wrong RegionId, endpoint cannot be resolved, validation, library version mismatch | Usually no | Fix configuration/code and inspect runtime environment |
+| Network transport | DNS failure, connect/read timeout, TLS error, proxy, connection dropped | Possibly no | Check network/endpoint/timeouts; assess safety before retrying |
+| API rejected request | HTTP 400/401/403/404/409/429 and a specific `Code` | Usually yes | Read error code, fix parameters, permissions, quota, or call rate |
+| Temporary service outage | HTTP 500/502/503/504 | Usually yes | Bounded backoff and retry if the operation is safe |
+| Task has not reached target state | Creation API returns success, but ECS/RDS is still `Creating`, `Starting`, or processing asynchronously | Yes, usually 2xx | Poll state via the appropriate API with a workflow-level timeout |
 
-**Lưu ý về thuật ngữ:** nhiều tài liệu Alibaba Cloud gọi các lỗi 4xx là *client-side error* hoặc *business error*. Điều đó nghĩa là yêu cầu bị từ chối vì các ràng buộc phía gọi/ứng dụng; **không có nghĩa** một ngoại lệ Java trên máy khách lúc nào cũng tương ứng với HTTP 4xx.
+**Terminology note:** many Alibaba Cloud documents refer to 4xx errors as *client-side errors* or *business errors*. That means the request was rejected due to caller/application-side constraints; it **does not mean** that a Java exception on the client always corresponds to an HTTP 4xx.
 
-## 3. Đọc HTTP status đúng ngữ cảnh
+## 3. Reading HTTP Statuses in Context
 
-HTTP status là mã số ba chữ số do server/gateway trả về. Trong các Alibaba Cloud OpenAPI, quy ước chung là 2xx thành công ở tầng HTTP, 4xx liên quan yêu cầu/quyền/quota, 5xx là phía dịch vụ. Ý nghĩa chi tiết vẫn phụ thuộc từng API.
+An HTTP status is a three-digit code returned by the server/gateway. In Alibaba Cloud OpenAPIs, the general convention is 2xx for HTTP-layer success, 4xx for request/permission/quota issues, and 5xx for service-side errors. Exact semantics still depend on each individual API.
 
-| HTTP status | Diễn giải thường gặp | Việc cần làm trước khi retry |
+| HTTP status | Common interpretation | What to do before retrying |
 |---|---|---|
-| **200, 201, 204** | Yêu cầu HTTP thành công; 204 không có body | Kiểm tra dữ liệu và trạng thái nghiệp vụ, nếu có |
-| **202** | Yêu cầu được chấp nhận xử lý; có thể chưa hoàn tất | Theo dõi operation/job/resource theo tài liệu API |
-| **400 Bad Request** | Thiếu hoặc sai tham số, dữ liệu không đúng định dạng, một số ràng buộc nghiệp vụ | Đọc `Code`/`Message`, sửa input |
-| **401 Unauthorized** | Thông tin xác thực không hợp lệ/không được chấp nhận, tùy API | Kiểm tra nguồn credential, thời hạn token và cơ chế ký |
-| **403 Forbidden** | RAM thiếu quyền, bị chính sách chặn hoặc dịch vụ chưa được kích hoạt | Xác định Action, Resource, policy/condition; cấp quyền tối thiểu |
-| **404 Not Found** | API/endpoint không đúng hoặc tài nguyên không tồn tại; ý nghĩa tùy dịch vụ | Kiểm tra RegionId, endpoint, mã tài nguyên và tên API |
-| **408 Request Timeout** | Server hết thời hạn chờ request | Kiểm tra khả năng request đã được xử lý trước khi gửi lại |
-| **409 Conflict** | Xung đột thao tác/trạng thái, nếu API sử dụng mã này | Đọc `Code`; chờ trạng thái chuyển hoặc sửa luồng nghiệp vụ |
-| **429 Too Many Requests** | Bị giới hạn tốc độ/throttling | Giảm concurrency/QPS, áp dụng backoff và `Retry-After` nếu có |
-| **500 Internal Server Error** | Dịch vụ lỗi nội bộ | Retry có giới hạn khi an toàn; ghi nhận `RequestId` |
-| **502/503/504** | Gateway upstream lỗi, dịch vụ tạm không sẵn sàng hoặc gateway timeout | Giới hạn retry, theo dõi sức khỏe và đối soát tác vụ có tác dụng phụ |
+| **200, 201, 204** | HTTP request succeeded; 204 has no body | Inspect payload and business state, if applicable |
+| **202** | Request accepted for processing; may not be finished yet | Track operation/job/resource per API documentation |
+| **400 Bad Request** | Missing or invalid parameter, malformed data, certain business constraints | Read `Code`/`Message`, fix input |
+| **401 Unauthorized** | Credentials invalid or rejected, depending on the API | Verify credential source, token expiration, and signing mechanism |
+| **403 Forbidden** | Insufficient RAM permissions, blocked by policy, or service not activated | Identify Action, Resource, policy/conditions; grant least-privilege permissions |
+| **404 Not Found** | Wrong API/endpoint or resource does not exist; meaning depends on the service | Check RegionId, endpoint, resource ID, and API name |
+| **408 Request Timeout** | Server timed out waiting for the request | Check whether the request might already have been processed before resending |
+| **409 Conflict** | Operation/state conflict, if the API uses this status code | Read `Code`; wait for state transition or fix business flow |
+| **429 Too Many Requests** | Rate limited / throttled | Reduce concurrency/QPS, apply backoff and `Retry-After` if present |
+| **500 Internal Server Error** | Internal service error | Bounded retry when safe; record `RequestId` |
+| **502/503/504** | Upstream gateway error, service temporarily unavailable, or gateway timeout | Limit retries, monitor health, and reconcile operations with side effects |
 
-Ba quy tắc quan trọng:
+Three important rules:
 
-1. **Không suy lỗi nghiệp vụ chỉ từ HTTP status.** Hai lỗi cùng HTTP 400 có thể cần hành động hoàn toàn khác nhau, chẳng hạn `InvalidParameter` và `QuotaExceeded` (tên mã chỉ mang tính minh họa, tùy API thực tế).
-2. **Không suy HTTP status từ tên ngoại lệ.** `TeaException` trong SDK V2.0 thường mang lỗi phản hồi từ API; lấy trạng thái HTTP từ thông tin SDK cung cấp khi có, rồi kết hợp với mã nghiệp vụ.
-3. **Không coi HTTP 2xx là kết quả cuối cùng của mọi thao tác quản lý tài nguyên.** Ví dụ tạo ECS được chấp nhận nhưng máy ảo vẫn có thể đang khởi tạo; chương trình cần quan sát trạng thái trước khi kết luận sẵn sàng.
+1. **Do not infer the business error from the HTTP status alone.** Two errors with HTTP 400 may require completely different actions, such as `InvalidParameter` versus `QuotaExceeded` (code names are illustrative and depend on the actual API).
+2. **Do not infer the HTTP status from the exception class name.** `TeaException` in SDK V2.0 typically carries API response errors; extract the HTTP status from the SDK-provided metadata when available, and combine it with the business error code.
+3. **Do not treat HTTP 2xx as the final outcome for all resource management operations.** For example, creating an ECS instance may be accepted while the VM is still initializing; the application must observe resource state before concluding it is ready.
 
-## 4. Cấu trúc lỗi do dịch vụ trả về
+## 4. Structure of Service-Returned Errors
 
-Một phản hồi lỗi OpenAPI có thể có dạng sau; đây là **ví dụ giả lập để giải thích các trường**, không phải cam kết rằng mọi sản phẩm đều trả về đúng một JSON schema:
+An OpenAPI error response may look like the following; this is a **simulated example to explain the fields**, not a guarantee that every product returns the exact same JSON schema:
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -88,57 +88,57 @@ Content-Type: application/json
 }
 ~~~
 
-Trong thực tế, tên trường, chữ hoa/chữ thường và cấu trúc body có thể khác giữa RPC/ROA, phiên bản API hoặc gateway. Một số service còn cung cấp `HostId`, `Recommend` hoặc chi tiết bổ sung.
+In practice, field names, casing, and body structure may vary across RPC/ROA styles, API versions, or gateways. Some services also provide `HostId`, `Recommend`, or additional details.
 
-| Thành phần | Câu hỏi nó trả lời | Cách dùng |
+| Component | Question it answers | How to use |
 |---|---|---|
-| HTTP status | Server đánh giá yêu cầu HTTP ra sao? | Phân nhóm 2xx/4xx/5xx và chọn nhánh xử lý ban đầu |
-| `Code` / `code` | Vì sao dịch vụ từ chối? | Đối chiếu bảng lỗi của **API/product cụ thể**, quyết định có retry hay không |
-| `Message` / `message` | Dịch vụ giải thích lỗi như thế nào? | Hiển thị nội bộ có kiểm soát, hỗ trợ điều tra; tránh dùng chuỗi message làm điều kiện logic |
-| `RequestId` | Server đánh dấu yêu cầu nào? | Tra cứu OpenAPI Diagnostics hoặc cung cấp cho Alibaba Cloud Support |
-| `HostId` / endpoint | Đường truy cập nào xử lý yêu cầu? | Đối chiếu region và endpoint khi chẩn đoán |
-| `Recommend` / chi tiết bổ sung | Có gợi ý sửa lỗi nào từ server? | Tham khảo chẩn đoán khi trường này tồn tại |
+| HTTP status | How did the server evaluate the HTTP request? | Group into 2xx/4xx/5xx and choose initial handling branch |
+| `Code` / `code` | Why did the service reject it? | Cross-reference the error table of the **specific API/product**, decide whether to retry |
+| `Message` / `message` | How does the service explain the error? | Controlled internal display to aid investigation; avoid branching business logic on message strings |
+| `RequestId` | Which request did the server tag? | Look up in OpenAPI Diagnostics or provide to Alibaba Cloud Support |
+| `HostId` / endpoint | Which access path handled the request? | Cross-check region and endpoint during diagnosis |
+| `Recommend` / extra details | Does the server offer a remediation hint? | Consult for diagnosis when this field is present |
 
-**RequestId chỉ có khi có đầu mối phía server tạo ra nó.** Với lỗi DNS, cấu hình trước gửi hoặc timeout ở giai đoạn chưa nhận phản hồi, có thể không có `RequestId`. Không tạo ID giả để thay thế. Ứng dụng nên tự gắn thêm một `correlationId`/`traceId` riêng để đối soát log khi chưa có server RequestId.
+**`RequestId` only exists when a server-side endpoint generated it.** For DNS errors, pre-send configuration failures, or timeouts before any response is received, there may be no `RequestId`. Do not fabricate a placeholder ID to substitute for it. The application should attach its own `correlationId`/`traceId` to correlate logs when no server `RequestId` is available.
 
-Nếu gặp HTTP 403 khi gọi `DescribeInstances`, ví dụ trình tự chẩn đoán hợp lý là: xác định đúng identity RAM mà ứng dụng đang dùng, ghi lại tên API/RegionId, kiểm tra policy cho action `ecs:DescribeInstances` và các điều kiện ràng buộc. Với HTTP 404 cần phân biệt “endpoint/API sai” và “tài nguyên không tìm thấy”, dựa trên `Code` từ dịch vụ.
+If HTTP 403 occurs when calling `DescribeInstances`, a sensible diagnostic sequence is: confirm the exact RAM identity the application is using, record the API name/RegionId, and check policies for the `ecs:DescribeInstances` action and any condition constraints. For HTTP 404, distinguish between "wrong endpoint/API" and "resource not found" based on the service `Code`.
 
-## 5. Ngoại lệ trong Alibaba Cloud SDK V2.0 cho Java
+## 5. Exceptions in Alibaba Cloud SDK V2.0 for Java
 
-SDK V2.0 dựa trên Tea thường phân loại thành hai nhóm chính trong tài liệu Java chính thức:
+SDK V2.0 based on Tea typically classifies errors into two main groups in the official Java documentation:
 
-### 5.1. `TeaException`: phản hồi lỗi từ OpenAPI
+### 5.1. `TeaException`: Error Responses from OpenAPI
 
-`com.aliyun.tea.TeaException` thường xuất hiện khi dịch vụ đã phản hồi lỗi nghiệp vụ, ví dụ thiếu quyền hoặc tham số không hợp lệ. Các thuộc tính cần dùng:
+`com.aliyun.tea.TeaException` typically appears when the service returned a business error, such as missing permissions or invalid parameters. Key properties to use:
 
-- `getCode()`: mã lỗi chi tiết do OpenAPI trả về;
-- `getMessage()`: mô tả lỗi; tài liệu SDK nói message có thể chứa RequestId;
-- `getData()`: `Map<String, Object>` chứa dữ liệu chi tiết của phản hồi lỗi;
-- `getStatusCode()`: trạng thái HTTP khi SDK/library đã gán giá trị này; **có thể null** trong một số tình huống/phiên bản.
+- `getCode()`: detailed error code returned by OpenAPI;
+- `getMessage()`: error description; SDK documentation notes the message may include the RequestId;
+- `getData()`: `Map<String, Object>` containing detailed data from the error response;
+- `getStatusCode()`: HTTP status when the SDK/library populated this value; **may be null** in certain situations or library versions.
 
-Không coi `getCode()` là HTTP status. Ví dụ, code có thể là `InvalidParameter` còn HTTP status là `400`. Không khẳng định `getData().get("RequestId")` luôn có; hãy kiểm tra và hỗ trợ khác biệt cấu trúc khi thiết kế tầng logging.
+Do not treat `getCode()` as an HTTP status. For instance, the code can be `InvalidParameter` while the HTTP status is `400`. Do not assume `getData().get("RequestId")` is always present; guard against nulls and structural differences when designing the logging layer.
 
-### 5.2. `TeaUnretryableException`: lỗi truyền tải không thể hoàn tất sau các lần thử
+### 5.2. `TeaUnretryableException`: Transport Errors That Cannot Complete After Attempts
 
-`com.aliyun.tea.TeaUnretryableException` liên quan lỗi mạng, chẳng hạn không kết nối được endpoint hoặc timeout sau khi cơ chế thử lại đã hết cơ hội theo cấu hình. SDK cung cấp `getMessage()` và `getLastRequest()` để hỗ trợ điều tra.
+`com.aliyun.tea.TeaUnretryableException` relates to network failures, such as inability to reach the endpoint or timeouts after configured retry attempts are exhausted. The SDK provides `getMessage()` and `getLastRequest()` to aid investigation.
 
-Lỗi truyền tải **không chứng minh server chưa thực hiện yêu cầu**: mất kết nối trong lúc chờ response có thể xảy ra sau khi server đã ghi nhận lệnh tạo/xóa tài nguyên. Đặc biệt với API có tác dụng phụ, cần đối soát trạng thái hoặc sử dụng idempotency token nếu API hỗ trợ trước khi quyết định gọi lại.
+A transport error **does not prove the server never executed the request**: connection loss while waiting for the response can happen after the server already recorded a resource create/delete command. Especially for APIs with side effects, reconcile state or use an idempotency token if supported by the API before deciding to resend.
 
-### 5.3. Lỗi kiểm tra đầu vào, phụ thuộc và cấu hình
+### 5.3. Input Validation, Dependency, and Configuration Errors
 
-Ngoài hai nhóm trên, ứng dụng có thể thấy lỗi validation (ví dụ `ValidateException` trong các SDK sinh mã có hỗ trợ), cấu hình credential, DNS/TLS ở thư viện nền, hoặc `NoSuchMethodError` do xung đột phiên bản dependency. Đây là tín hiệu phải kiểm tra **ngữ cảnh và nguyên nhân gốc**; không tự động gom tất cả vào `TeaException` hay coi tất cả là lỗi HTTP.
+Beyond the two groups above, applications may encounter validation errors (e.g., `ValidateException` in generated SDKs that support it), credential configuration failures, DNS/TLS errors in underlying libraries, or `NoSuchMethodError` caused by dependency version conflicts. These are signals to inspect **context and root cause**; do not blindly collapse everything into `TeaException` or treat every error as an HTTP error.
 
-Cách tránh nhầm lẫn giữa các thế hệ SDK:
+How to avoid confusion across SDK generations:
 
-| Hệ SDK | Tên exception quen thuộc | Điều cần nhớ |
+| SDK family | Familiar exception names | What to remember |
 |---|---|---|
-| **SDK V2.0 Java (Tea/OpenAPI)** | `TeaException`, `TeaUnretryableException` | Ví dụ chính của bài; dùng `RuntimeOptions` cho timeout/retry trên request |
-| **SDK Java V1.0/Classic** | `com.aliyuncs.exceptions.ClientException`, `ServerException` | Cách phân loại, API cấu hình và truy xuất metadata khác SDK V2.0 |
-| **SDK chuyên dụng, SDK async** | Tùy thư viện/sản phẩm | Kiểm tra hợp đồng lỗi từng SDK, ví dụ OSS Java 2.0 có cơ chế retry và đối tượng lỗi riêng |
+| **SDK V2.0 Java (Tea/OpenAPI)** | `TeaException`, `TeaUnretryableException` | Primary focus of this lesson; uses `RuntimeOptions` for per-request timeout/retry |
+| **SDK Java V1.0/Classic** | `com.aliyuncs.exceptions.ClientException`, `ServerException` | Classification, configuration APIs, and metadata access differ from SDK V2.0 |
+| **Specialized SDKs, async SDK** | Library/product dependent | Check each SDK's error contract; e.g., OSS Java 2.0 has its own retry mechanism and error types |
 
-## 6. Ví dụ Java: gọi ECS và ghi nhận đủ thông tin lỗi
+## 6. Java Example: Calling ECS and Recording Complete Error Context
 
-Ví dụ sử dụng SDK **V2.0** cho ECS và default credentials provider chain. Mã giả định dự án đã khai báo các dependency thích hợp cho `com.aliyun:ecs20140526`, Tea/OpenAPI và Credentials; hãy lấy phiên bản và mã sinh phù hợp từ OpenAPI Explorer của API đang dùng.
+This example uses SDK **V2.0** for ECS and the default credentials provider chain. The code assumes the project declares appropriate dependencies for `com.aliyun:ecs20140526`, Tea/OpenAPI, and Credentials; obtain compatible versions and generated snippets from OpenAPI Explorer for the API in use.
 
 ~~~java
 import com.aliyun.credentials.Client; // Provider chain
@@ -163,7 +163,7 @@ public class ListEcsInstances {
         RuntimeOptions options = new RuntimeOptions();
         options.connectTimeout = 5_000; // ms
         options.readTimeout = 10_000;   // ms
-        options.autoretry = true;       // Cân nhắc bật cho API đọc
+        options.autoretry = true;       // Consider enabling for read APIs
         options.maxAttempts = 3;
 
         DescribeInstancesRequest request = new DescribeInstancesRequest()
@@ -172,18 +172,18 @@ public class ListEcsInstances {
         try {
             DescribeInstancesResponse response =
                     ecs.describeInstancesWithOptions(request, options);
-            System.out.println("Đã nhận kết quả DescribeInstances.");
-            // Xử lý response.body theo schema API đã sinh.
+            System.out.println("Received DescribeInstances result.");
+            // Process response.body according to the generated API schema.
 
         } catch (TeaUnretryableException e) {
-            // Thường là lỗi mạng/timeout sau các lần thử theo cấu hình.
+            // Usually a network/timeout failure after configured attempts.
             System.err.println("ECS transport failure: " + e.getClass().getSimpleName());
-            // getLastRequest() dùng để chẩn đoán sau khi đã che credential,
-            // authorization header, token và dữ liệu nhạy cảm.
+            // Use getLastRequest() for diagnostics only after redacting credentials,
+            // authorization headers, tokens, and sensitive data.
             throw e;
 
         } catch (TeaException e) {
-            Integer httpStatus = e.getStatusCode(); // Có thể null
+            Integer httpStatus = e.getStatusCode(); // May be null
             String serviceCode = e.getCode();
             Map<String, Object> details = e.getData();
 
@@ -196,45 +196,45 @@ public class ListEcsInstances {
                     "ECS API error: status=%s, code=%s, requestId=%s%n",
                     httpStatus, serviceCode, requestId);
 
-            // Tại tầng ứng dụng: ánh xạ serviceCode và HTTP status
-            // sang loại lỗi nội bộ, sau đó quyết định trả về/đối soát/retry.
+            // At the application layer: map serviceCode and HTTP status
+            // to an internal failure category, then decide return/reconcile/retry.
             throw e;
         }
     }
 }
 ~~~
 
-**Giới hạn của ví dụ:** cấu trúc `data` và việc điền `statusCode` có thể khác theo bản thư viện và kiểu lỗi. Không in thẳng `getLastRequest()` hay toàn bộ `getData()` vào log production nếu chưa loại bỏ thông tin xác thực, token, số định danh nhạy cảm và dữ liệu người dùng. Nếu ứng dụng dùng RAM role/STS, hãy kiểm tra provider chain hoạt động đúng trên ECS, ACK hoặc môi trường triển khai; không hardcode AccessKey vào mã nguồn.
+**Limitations of the example:** `data` structure and whether `statusCode` is populated may vary across library versions and error types. Do not print `getLastRequest()` or all of `getData()` directly to production logs without stripping credentials, tokens, sensitive identifiers, and user data. If the application uses RAM roles/STS, verify that the provider chain works properly on ECS, ACK, or your deployment environment; never hardcode an AccessKey in source code.
 
-Ở tầng HTTP REST của chính ứng dụng, nên ánh xạ lỗi sang thông báo an toàn, ví dụ:
+At your application's own HTTP REST layer, map errors to a safe response, for example:
 
 ~~~json
 {
   "error": "CLOUD_PERMISSION_DENIED",
-  "message": "Ứng dụng chưa được cấp quyền đọc danh sách ECS.",
+  "message": "The application has not been granted permission to read the ECS instance list.",
   "correlationId": "local-trace-02",
   "retryable": false
 }
 ~~~
 
-Đây là **hợp đồng lỗi của ứng dụng Java**, không phải schema mặc định của Alibaba Cloud. Nên giữ `serviceCode` và `RequestId` trong log có kiểm soát để chẩn đoán, đồng thời trả thông báo ngắn gọn cho người dùng cuối.
+This is the **Java application's own error contract**, not Alibaba Cloud's default schema. Keep `serviceCode` and `RequestId` in controlled logs for diagnostics while returning concise messages to end users.
 
-## 7. Ma trận xử lý và chính sách retry
+## 7. Handling Matrix and Retry Policy
 
-Phân loại xong chưa đủ; phải chọn cách phục hồi phù hợp. Chính sách tốt cần xét **loại lỗi, tác vụ có tác dụng phụ không, và mức độ chắc chắn về trạng thái server**.
+Classifying the error is not enough; you must choose the right recovery action. A sound policy must evaluate **error type, whether the operation has side effects, and certainty about server state**.
 
-| Tình huống | Tự retry? | Phản ứng phù hợp |
+| Scenario | Auto retry? | Appropriate response |
 |---|---|---|
-| Validation, thiếu tham số, endpoint cấu hình sai | **Không** | Sửa request/cấu hình; cảnh báo sớm |
-| Credential thiếu/hết hạn hoặc RAM bị từ chối | **Không lặp mù quáng** | Làm mới credential qua provider khi phù hợp, sửa quyền/chính sách |
-| Tài nguyên không tồn tại hoặc quota cứng đã hết | **Không** nếu không có tín hiệu tạm thời | Kiểm tra resource ID/region, xin quota hoặc đổi thiết kế |
-| Throttling/HTTP 429 | **Có điều kiện** | Giảm tốc, exponential backoff có jitter, tôn trọng `Retry-After` nếu service có trả |
-| HTTP 5xx có tính tạm thời | **Có điều kiện** | Retry giới hạn số lần, dùng circuit breaker khi lỗi kéo dài |
-| Timeout khi gọi API chỉ đọc | **Thường có thể**, nếu request an toàn | Giới hạn attempts và deadline chung |
-| Timeout khi tạo/xóa/sửa tài nguyên | **Chỉ sau khi bảo đảm idempotency hoặc đối soát** | Kiểm tra tài nguyên/job trước khi gửi lại |
-| HTTP 2xx nhưng tác vụ đang chạy | **Không retry lệnh tạo một cách máy móc** | Poll API mô tả trạng thái có giới hạn thời gian |
+| Validation, missing parameter, misconfigured endpoint | **No** | Fix request/configuration; alert early |
+| Missing/expired credentials or RAM denied | **Do not loop blindly** | Refresh credentials via provider when appropriate, fix permissions/policies |
+| Resource does not exist or hard quota exhausted | **No** unless a temporary signal exists | Verify resource ID/region, request quota increase, or adjust design |
+| Throttling / HTTP 429 | **Conditional** | Slow down, exponential backoff with jitter, honor `Retry-After` if returned by service |
+| Temporary HTTP 5xx | **Conditional** | Bounded retry count, use circuit breaker during sustained outages |
+| Timeout on a read-only API | **Usually yes**, if request is safe | Bound attempts and overall deadline |
+| Timeout when creating/deleting/modifying resources | **Only after ensuring idempotency or reconciling** | Inspect resource/job state before resending |
+| HTTP 2xx but task is still running | **Do not mechanically retry creation command** | Poll status-describing API with a time limit |
 
-Tài liệu Alibaba Cloud SDK V2.0 Java nêu rõ cơ chế retry SDK dành cho **lỗi mạng**, **không tự retry lỗi nghiệp vụ** như tham số sai hay tài nguyên không tồn tại. Retry mặc định **tắt**; khi bật có thể cấu hình trên `RuntimeOptions`. Vì vậy, ứng dụng vẫn cần lớp xử lý riêng cho throttling/5xx theo hợp đồng API, đồng thời tránh các vòng retry chồng lên nhau.
+Alibaba Cloud SDK V2.0 Java documentation states that the SDK retry mechanism targets **network errors** and **does not automatically retry business errors** such as invalid parameters or nonexistent resources. Retries are **disabled by default**; when enabled, they can be configured on `RuntimeOptions`. Therefore, applications still need a separate handler for throttling/5xx according to the API contract, while avoiding stacked retry loops.
 
 ~~~java
 RuntimeOptions options = new RuntimeOptions();
@@ -243,95 +243,95 @@ options.maxAttempts = 3;
 options.connectTimeout = 5_000;
 options.readTimeout = 10_000;
 
-// Chỉ gán chính sách này vào request đã đánh giá về tính an toàn khi retry.
-// Ví dụ: các API truy vấn read-only.
+// Apply this policy only to requests evaluated as safe to retry.
+// Example: read-only query APIs.
 ~~~
 
-`RuntimeOptions` có hiệu lực theo lời gọi sử dụng instance đó và thường ưu tiên cao hơn cấu hình mặc định của client. Thời gian chờ kết nối mặc định của SDK V2.0 Java được tài liệu nêu là 5.000 ms và thời gian đọc là 10.000 ms; hãy điều chỉnh theo độ trễ thực tế của hệ thống, giới hạn tổng thời gian workflow và mục tiêu SLO.
+`RuntimeOptions` applies to calls using that instance and typically takes precedence over client-level defaults. SDK V2.0 Java default timeouts are documented as 5,000 ms for connect timeout and 10,000 ms for read timeout; tune them to actual system latency, overall workflow time limits, and SLO targets.
 
-Nếu triển khai **retry ở tầng ứng dụng** cho mã lỗi tạm thời, thuật toán nên có:
+If implementing **application-layer retries** for transient error codes, the algorithm should include:
 
-1. **Số lần tối đa** và **deadline toàn cục**, tránh retry vô hạn.
-2. **Exponential backoff + jitter**, ví dụ ngẫu nhiên quanh 200 ms, 400 ms, 800 ms với trần thời gian phù hợp, để nhiều instance không đồng loạt gọi lại.
-3. **Điều kiện rõ ràng theo `Code` và hợp đồng API**, không retry toàn bộ 4xx.
-4. **Idempotency token** nếu API tạo tài nguyên hỗ trợ, hoặc **read-after-failure** để kiểm tra trạng thái trước khi lặp thao tác ghi.
-5. **Rate limit/circuit breaker** ở tầng ứng dụng và metrics về số lần retry, độ trễ, lỗi cuối cùng.
+1. **Maximum attempt count** and a **global deadline** to prevent infinite retries.
+2. **Exponential backoff + jitter**, such as randomizing around 200 ms, 400 ms, and 800 ms with an appropriate ceiling, so multiple instances do not retry in lockstep.
+3. **Explicit conditions by `Code` and API contract**—do not retry all 4xx responses.
+4. **Idempotency token** if supported by the resource creation API, or **read-after-failure** to check state before repeating write operations.
+5. **Rate limiting / circuit breaker** at the application layer, plus metrics for retry count, latency, and terminal error.
 
-Không giả định rằng SDK tự động retry 429 hoặc mọi 5xx theo cùng quy tắc; chính sách được tài liệu hóa cho Java V2.0 nhắm tới lỗi mạng, còn hành vi của API và thư viện khác phải được xác minh riêng.
+Do not assume that the SDK automatically retries 429 or every 5xx under the same rules; the documented policy for Java V2.0 targets network errors, and the behavior of APIs and other libraries must be verified separately.
 
-## 8. Quy trình chẩn đoán lỗi trong ứng dụng thực tế
+## 8. Diagnostic Workflow in Real Applications
 
-Giả sử một service Spring Boot nhận yêu cầu “tạo ECS” nhưng phía Java báo thất bại. Có thể thực hiện quy trình sau.
+Suppose a Spring Boot service receives a request to "create ECS", but the Java tier reports a failure. You can follow this workflow.
 
-### Bước 1: Xác định yêu cầu đã đến đâu
+### Step 1: Determine How Far the Request Traveled
 
-- Có lỗi ngay tại khởi tạo `Config` hoặc khi lấy credential? Kiểm tra default credential chain, biến môi trường, RAM role/STS và version dependency.
-- Có lỗi DNS, TLS, proxy hoặc timeout? Kiểm tra DNS/endpoint, VPC/NAT, security group, firewall, TLS trust store, timeout và tình trạng đường truyền.
-- Có phản hồi HTTP 4xx/5xx? Ghi status, code, RequestId và chuyển sang bước tiếp.
+- Did it fail immediately during `Config` initialization or credential retrieval? Check the default credential chain, environment variables, RAM role/STS, and dependency versions.
+- Was there a DNS, TLS, proxy, or timeout failure? Inspect DNS/endpoint, VPC/NAT, security groups, firewall, TLS trust store, timeouts, and network link health.
+- Was there an HTTP 4xx/5xx response? Record status, code, `RequestId`, and move to the next step.
 
-**Không hiển thị AccessKey secret hoặc toàn bộ request đã ký trong log.** Không chạy retry liên tục chỉ để “xem có hết lỗi hay không”.
+**Never log the AccessKey secret or the entire signed request.** Do not run continuous retries just to "see if the error goes away."
 
-### Bước 2: Đọc service error code trước khi chỉnh cấu hình
+### Step 2: Read the Service Error Code Before Tweaking Configuration
 
-Ví dụ HTTP 403 đi kèm thông báo không được quyền thực hiện `ecs:DescribeInstances`. Hành động đúng là xác định RAM identity đang sử dụng và policy liên quan. Ví dụ HTTP 400 báo thiếu tham số bắt buộc thì sửa model request; tăng timeout không thể giải quyết vấn đề này.
+For example, HTTP 403 accompanied by a message denying permission to execute `ecs:DescribeInstances`. The right action is to identify the active RAM identity and associated policies. If HTTP 400 reports a missing required parameter, fix the request model; increasing timeouts will never solve that problem.
 
-Một HTTP 404 có thể là sai RegionId/endpoint, API không tồn tại hoặc một resource ID không đúng. Đọc tài liệu lỗi riêng của API rồi so khớp ngữ cảnh trước khi quyết định sửa điều gì.
+An HTTP 404 could mean a wrong RegionId/endpoint, a nonexistent API, or an invalid resource ID. Read the specific API's error documentation and match the context before deciding what to change.
 
-### Bước 3: Kiểm tra tác dụng phụ của lần gọi đã thất bại
+### Step 3: Check Side Effects of the Failed Call
 
-Với `RunInstances`, thao tác tạo RDS hay tạo tài nguyên lưu trữ, timeout ở phía client không đủ để kết luận thao tác chưa diễn ra. Cần tra cứu bằng token chống lặp hoặc định danh tài nguyên/operation theo khả năng của API, sau đó mới cân nhắc gửi lại lệnh.
+With `RunInstances`, RDS creation, or storage resource provisioning, a client-side timeout is insufficient to conclude the action did not take place. Query using the deduplication token or resource/operation identifier as supported by the API before considering a resend.
 
-Trong các workflow nhiều bước (ví dụ tạo VPC → vSwitch → ECS), một phần đã thành công phải được ghi nhận để có thể **resume** hoặc **compensate**; không nên lặp cả chuỗi mù quáng.
+In multi-step workflows (such as creating VPC → vSwitch → ECS), parts that already succeeded must be recorded so the workflow can **resume** or **compensate**; do not blindly replay the entire sequence.
 
-### Bước 4: Thu thập thông tin đủ để hỗ trợ
+### Step 4: Collect Enough Context for Support
 
-Một bản ghi sự cố nên chứa: `operation`, `product`, `regionId`, **endpoint** (không kèm secret), loại exception, HTTP status nếu có, service code, RequestId nếu có, correlationId nội bộ, số attempts, elapsed time, trạng thái idempotency/đối soát. Dùng metrics để đếm lỗi theo `product/operation/errorCode`; tránh đưa giá trị RequestId vào nhãn metrics vì sẽ tạo cardinality rất lớn.
+An incident record should include: `operation`, `product`, `regionId`, **endpoint** (without secrets), exception type, HTTP status if present, service code, `RequestId` if present, internal correlationId, attempt count, elapsed time, and idempotency/reconciliation state. Use metrics to count errors by `product/operation/errorCode`; avoid placing `RequestId` values into metric labels as that creates huge cardinality.
 
-### Bước 5: Tra cứu bằng RequestId
+### Step 5: Look Up Using `RequestId`
 
-Nếu phản hồi có `RequestId`, sử dụng **Alibaba Cloud OpenAPI Diagnostics** và tài liệu error codes của sản phẩm; khi cần chuyển cho bộ phận hỗ trợ, cung cấp requestId, region, API, thời điểm và mô tả đã loại bỏ thông tin nhạy cảm. Nếu không có RequestId, tập trung vào log kết nối/credential, trace nội bộ và thời điểm gặp lỗi.
+If the response includes a `RequestId`, use **Alibaba Cloud OpenAPI Diagnostics** and the product's error code documentation; when escalating to support, provide `requestId`, region, API, timestamp, and a description stripped of sensitive information. If there is no `RequestId`, focus on connection/credential logs, internal traces, and failure timestamps.
 
-## 9. Phân tích một số ca điển hình
+## 9. Analysis of Typical Cases
 
-### Ca A: Không lấy được credential trong ứng dụng chạy trên ECS/ACK
+### Case A: Unable to Obtain Credentials in an Application Running on ECS/ACK
 
-**Dấu hiệu:** thông báo tương tự `unable to get credentials from any of the providers in the chain`, hoặc provider trả lỗi trước khi gửi request.
+**Symptom:** message similar to `unable to get credentials from any of the providers in the chain`, or the provider fails before sending the request.
 
-**Nhận định:** đây thường là lỗi cấu hình xác thực phía ứng dụng hoặc môi trường. Hướng xử lý: xác nhận role gắn với ECS/ACK, thông tin STS, chuỗi provider và quyền truy cập metadata cần thiết. Không coi đó là HTTP 403 của API đích khi chưa có bằng chứng server nhận yêu cầu.
+**Assessment:** this is usually an authentication configuration issue in the application or environment. Action: verify the role attached to ECS/ACK, STS configuration, provider chain, and required metadata access. Do not treat it as an HTTP 403 from the target API without evidence the server received the request.
 
-### Ca B: HTTP 400 do request thiếu tham số
+### Case B: HTTP 400 Due to Missing Request Parameter
 
-**Dấu hiệu:** `TeaException`, HTTP status có thể là 400; code/message nêu tham số không hợp lệ hoặc bắt buộc.
+**Symptom:** `TeaException`, HTTP status may be 400; code/message states a parameter is invalid or required.
 
-**Hành động:** kiểm tra request object theo tài liệu đúng phiên bản API. Thêm validation ở tầng service trước khi gọi SDK. **Không retry** cùng payload.
+**Action:** verify the request object against documentation for the exact API version. Add validation at the service layer before invoking the SDK. **Do not retry** the same payload.
 
-### Ca C: HTTP 403 do thiếu quyền RAM
+### Case C: HTTP 403 Due to Missing RAM Permissions
 
-**Dấu hiệu:** server phản hồi 403 và mô tả Action bị từ chối.
+**Symptom:** server returns 403 and describes the denied Action.
 
-**Hành động:** kiểm tra role thực sự được sử dụng, policy của role, resource scope và conditions. Chỉ cấp đủ quyền cho API cần thiết; tránh giải quyết bằng tài khoản có quyền quản trị rộng.
+**Action:** inspect the role actually in use, its attached policies, resource scope, and conditions. Grant only the permissions needed for the required APIs; avoid solving this with broad administrative credentials.
 
-### Ca D: Bị throttling khi đồng thời liệt kê hàng nghìn tài nguyên
+### Case D: Throttled When Concurrently Listing Thousands of Resources
 
-**Dấu hiệu:** API trả mã lỗi throttling hoặc HTTP 429 theo tài liệu sản phẩm.
+**Symptom:** API returns a throttling error code or HTTP 429 per product documentation.
 
-**Hành động:** giới hạn số luồng gọi, dùng queue/semaphore, cache kết quả đọc khi phù hợp, backoff có jitter. Nếu dịch vụ công bố quota QPS, điều chỉnh tốc độ phù hợp. Không dùng retry tức thì trên tất cả worker vì dễ làm nặng thêm tình trạng.
+**Action:** cap concurrent calling threads, use a queue/semaphore, cache read results where appropriate, and apply backoff with jitter. If the service publishes a QPS quota, pace calls accordingly. Do not trigger immediate retries across all workers, which worsens contention.
 
-### Ca E: Timeout khi tạo ECS
+### Case E: Timeout When Creating an ECS Instance
 
-**Dấu hiệu:** `TeaUnretryableException`/timeout, không biết server đã tạo instance chưa.
+**Symptom:** `TeaUnretryableException`/timeout; unknown whether the server created the instance.
 
-**Hành động:** kiểm tra có thể dùng idempotency token trên operation/phiên bản API tương ứng; tra cứu kết quả bằng API mô tả instance hoặc job; chỉ gửi lại khi đã xác minh không gây tạo trùng. Trạng thái cuối cùng của tài nguyên quan trọng hơn việc client có nhận đủ response hay không.
+**Action:** check whether an idempotency token can be used on that operation/API version; query the outcome via instance-describing or job-describing APIs; resend only after verifying it will not create duplicates. The actual resource state matters more than whether the client received the full response.
 
-### Ca F: HTTP 200 nhưng tài nguyên vẫn chưa sẵn sàng
+### Case F: HTTP 200 Yet Resource Is Not Ready
 
-**Dấu hiệu:** gọi API quản lý thành công, nhưng tài nguyên đang trong quá trình tạo hoặc chuyển trạng thái.
+**Symptom:** management API call succeeded, but the resource is still being provisioned or transitioning states.
 
-**Hành động:** dùng mô hình polling trạng thái có timeout và backoff, đánh giá điều kiện sẵn sàng theo tài liệu dịch vụ. Đây là **trạng thái workflow** chứ không phải lỗi truyền tải SDK.
+**Action:** use a status polling pattern with timeout and backoff, evaluating readiness criteria per service documentation. This is a **workflow state**, not an SDK transport failure.
 
-## 10. Gợi ý thiết kế tầng phân loại lỗi trong ứng dụng Java
+## 10. Suggested Error Classification Layer Design in Java
 
-Có thể chuẩn hóa thành các loại ứng dụng sau để service/controller xử lý nhất quán:
+You can standardize into the following application categories so services/controllers handle failures consistently:
 
 ~~~java
 enum CloudFailureKind {
@@ -347,63 +347,63 @@ enum CloudFailureKind {
 }
 ~~~
 
-Các loại trên là **mô hình nội bộ gợi ý**, không phải enum do Alibaba Cloud phát hành. Một bộ phân loại thực tế có thể ưu tiên:
+These categories are a **suggested internal model**, not an enum published by Alibaba Cloud. A practical classifier can prioritize:
 
-1. **Chưa có HTTP response:** xác định nguyên nhân local/credential/transport; với timeout ghi `NETWORK_UNCERTAIN`, đặc biệt cho thao tác ghi.
-2. **Có service error code:** đối chiếu danh mục code đã xác nhận từ sản phẩm, ví dụ một số code biểu diễn thiếu quyền, quota, tài nguyên đang bận hoặc throttling.
-3. **Có HTTP status nhưng code chưa nhận diện:** dùng 401/403/429/5xx làm tín hiệu dự phòng, ghi `UNKNOWN_REMOTE` khi không đủ thông tin; không suy đoán quá mức từ message.
-4. **Có HTTP 2xx:** phân loại tiếp kết quả nghiệp vụ của operation và trạng thái tài nguyên nếu có.
+1. **No HTTP response:** identify local/credential/transport causes; for timeouts, assign `NETWORK_UNCERTAIN`, especially for write operations.
+2. **Service error code present:** match against a verified list of codes from the product—for example, specific codes indicating missing permissions, quota, busy resource, or throttling.
+3. **HTTP status present but code unrecognized:** use 401/403/429/5xx as fallback signals, assigning `UNKNOWN_REMOTE` when information is insufficient; do not over-infer from message strings.
+4. **HTTP 2xx present:** further classify the operation's business result and resource state if applicable.
 
-Ví dụ ánh xạ quy tắc ở mức khái niệm:
+Conceptual rule-mapping example:
 
-| Tín hiệu | Loại nội bộ gợi ý | Hành động ứng dụng |
+| Signal | Suggested internal category | Application action |
 |---|---|---|
-| Không lấy được credential từ provider | `LOCAL_CONFIGURATION` | Fail fast, báo cấu hình deployment |
-| Timeout khi tạo resource, chưa đối soát | `NETWORK_UNCERTAIN` | Truy vấn trạng thái, chặn tạo trùng |
-| HTTP 401 | `AUTHENTICATION` | Làm mới xác thực đúng quy trình, kiểm tra cơ chế ký |
-| HTTP 403 hoặc mã từ chối quyền đã xác nhận | `AUTHORIZATION` | Kiểm tra RAM policy |
-| HTTP 400 + mã tham số không hợp lệ | `INVALID_REQUEST` | Trả lỗi nhập liệu/contract cho client |
-| Mã tài nguyên đang bận hoặc xung đột | `RESOURCE_STATE` | Chờ trạng thái phù hợp hoặc báo thao tác bị chặn |
-| HTTP 429 hoặc mã throttling đã xác nhận | `THROTTLED` | Backoff, giảm QPS |
-| HTTP 503 hoặc mã tạm thời được tài liệu hóa | `SERVICE_TEMPORARY` | Retry có giới hạn, theo dõi lỗi |
+| Cannot retrieve credentials from provider | `LOCAL_CONFIGURATION` | Fail fast, alert on deployment configuration |
+| Timeout during resource creation, not yet reconciled | `NETWORK_UNCERTAIN` | Query state, block duplicate creation |
+| HTTP 401 | `AUTHENTICATION` | Refresh auth via proper flow, verify signing setup |
+| HTTP 403 or confirmed permission-denied code | `AUTHORIZATION` | Inspect RAM policies |
+| HTTP 400 + invalid parameter code | `INVALID_REQUEST` | Return input/contract error to client |
+| Resource busy or conflict code | `RESOURCE_STATE` | Wait for eligible state or report blocked operation |
+| HTTP 429 or confirmed throttling code | `THROTTLED` | Backoff, reduce QPS |
+| HTTP 503 or documented transient code | `SERVICE_TEMPORARY` | Bounded retry, monitor error rate |
 
-**Lưu ý:** bộ phân loại không nên tự động “đoán” bằng biểu thức khớp mọi chuỗi chứa `Invalid`, `Denied` hay `Quota`. Mỗi sản phẩm có error code riêng; nên khai báo ánh xạ theo tài liệu rồi kiểm thử với response giả lập tương ứng.
+**Note:** the classifier should not automatically "guess" using regexes matching any string containing `Invalid`, `Denied`, or `Quota`. Each product defines its own error codes; declare explicit mappings based on documentation and test them against corresponding mock responses.
 
-## 11. Những lỗi thiết kế cần tránh
+## 11. Design Mistakes to Avoid
 
-1. **Bắt `Exception` rồi trả HTTP 500 chung cho mọi lỗi.** Hậu quả là lỗi dữ liệu/quyền bị giấu và khó vận hành. Cần ghi đủ ngữ cảnh đã kiểm soát và ánh xạ hợp lý ở tầng ứng dụng.
-2. **Retry mọi 4xx.** Sai tham số/thiếu quyền sẽ không tự được sửa bằng lặp request, gây tốn quota và log nhiễu.
-3. **Retry thao tác ghi khi timeout mà không đối soát.** Có thể tạo tài nguyên trùng hoặc gây thay đổi trạng thái không mong muốn.
-4. **Đồng nhất `Code` với HTTP status.** Mã dịch vụ là string chuyên biệt, thường không phải `400`/`403`.
-5. **Tin rằng HTTP 200 là tài nguyên đã sẵn sàng.** Các thao tác cloud thường bất đồng bộ.
-6. **Log toàn bộ request/response và credentials.** Có nguy cơ lộ AccessKey, token, dữ liệu cá nhân, nội dung tài nguyên.
-7. **Dùng chỉ `Message` để viết if/else.** Message có thể thay đổi; nên dựa vào mã lỗi đã công bố.
-8. **Gộp lỗi OSS SDK, Classic SDK, SDK V2.0 và async SDK vào cùng tên exception.** Cần adapter theo thư viện cụ thể.
+1. **Catching `Exception` and returning a generic HTTP 500 for every failure.** This hides data/permission errors and complicates operations. Log controlled context and map errors appropriately at the application layer.
+2. **Retrying all 4xx errors.** Invalid parameters or missing permissions will not fix themselves on replay, wasting quota and creating noisy logs.
+3. **Retrying write operations on timeout without reconciliation.** This can create duplicate resources or cause unintended state changes.
+4. **Equating `Code` with HTTP status.** Service codes are specialized strings, typically not `400`/`403`.
+5. **Assuming HTTP 200 means the resource is ready.** Cloud operations are often asynchronous.
+6. **Logging entire requests/responses and credentials.** This risks leaking AccessKeys, tokens, personal data, and resource payloads.
+7. **Branching with if/else solely on `Message`.** Messages can change; rely on documented error codes.
+8. **Lumping OSS SDK, Classic SDK, SDK V2.0, and async SDK exceptions under the same exception assumptions.** Build adapters per specific library.
 
-## 12. Thực hành: xây một bộ kiểm tra lỗi nhỏ
+## 12. Hands-On Practice: Build a Small Error-Testing Suite
 
-Thiết lập một Java service gọi API `DescribeInstances` bằng credential có phạm vi tối thiểu và tạo các test với response giả lập hoặc stub của adapter. Không cần cố tình tạo sự cố thật trên tài khoản production.
+Set up a Java service calling `DescribeInstances` using least-privilege credentials and write tests with mock responses or adapter stubs. You do not need to intentionally trigger real failures on a production account.
 
-| Thử nghiệm | Dữ liệu/tình huống mô phỏng | Kết quả mong đợi |
+| Test | Simulated data/scenario | Expected outcome |
 |---|---|---|
-| 1 | Credential provider không tìm thấy thông tin xác thực | Phân loại local configuration, không gọi lại liên tục |
-| 2 | HTTP 400 + service code báo sai tham số | Phân loại invalid request, số retry = 0 |
-| 3 | HTTP 403 + thông báo thiếu quyền API | Phân loại authorization, log API và RegionId |
-| 4 | HTTP 429/throttling | Backoff, giới hạn attempts và QPS |
-| 5 | Timeout đọc `DescribeInstances` | Chỉ retry trong giới hạn an toàn |
-| 6 | Timeout khi gọi API tạo resource | Đối soát và kiểm soát idempotency trước khi gửi lại |
-| 7 | HTTP 200 nhưng resource còn `Creating` | Tiếp tục quan sát trạng thái, chưa báo hoàn tất |
+| 1 | Credential provider finds no credentials | Classified as local configuration, no repeated calls |
+| 2 | HTTP 400 + service code indicating invalid parameter | Classified as invalid request, retries = 0 |
+| 3 | HTTP 403 + message indicating missing API permission | Classified as authorization, logs API and RegionId |
+| 4 | HTTP 429 / throttling | Backoff, bounded attempts and QPS |
+| 5 | Read timeout on `DescribeInstances` | Retries only within safe limits |
+| 6 | Timeout when calling a resource-creation API | Reconciles and enforces idempotency before resending |
+| 7 | HTTP 200 but resource is still `Creating` | Continues observing state, does not report completion yet |
 
-**Tiêu chí đạt:** với mỗi ca, log có `correlationId`, không lộ secret, loại lỗi có ý nghĩa, quyết định retry chính xác và không tạo tài nguyên trùng khi có mất kết nối. Có thể bổ sung metrics theo `product`, `operation`, `errorCode`, `httpStatus` và số lần retry; giữ RequestId trong trace/log để truy vết sự cố cụ thể.
+**Acceptance criteria:** for each case, logs include `correlationId`, leak no secrets, assign a meaningful failure category, make the right retry decision, and prevent duplicate resource creation on connection loss. You can add metrics grouped by `product`, `operation`, `errorCode`, `httpStatus`, and retry count; keep `RequestId` in traces/logs for incident correlation.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
-- [Alibaba Cloud SDK — Exception handling for Java V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling): `TeaException`, `TeaUnretryableException` và chẩn đoán với RequestId.
-- [Alibaba Cloud OpenAPI Explorer — HTTP status codes](https://www.alibabacloud.com/help/en/openapi/developer-reference/http-status-codes): quy ước HTTP 2xx, 4xx, 5xx và sự phụ thuộc vào từng API.
-- [Alibaba Cloud SDK — Retry mechanism for Java V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries): retry lỗi mạng, `RuntimeOptions`, mặc định và số attempts.
-- [Alibaba Cloud SDK — Timeout mechanism for Java V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration): `connectTimeout`, `readTimeout` và độ ưu tiên cấu hình.
-- [Alibaba Cloud SDK — Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq): lỗi credential, quyền, endpoint, timeout và dependency thường gặp.
-- [Alibaba Cloud ECS — Use SDK for Java](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java): cách gọi API với request, `RuntimeOptions` và xử lý ngoại lệ.
-- [Alibaba Cloud API Gateway — Error codes](https://www.alibabacloud.com/help/en/api-gateway/error-codes): minh họa mối liên hệ giữa HTTP status và error code; không coi bảng của API Gateway là danh mục chung cho mọi sản phẩm.
+- [Alibaba Cloud SDK — Exception handling for Java V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/exception-handling): `TeaException`, `TeaUnretryableException`, and diagnostics with `RequestId`.
+- [Alibaba Cloud OpenAPI Explorer — HTTP status codes](https://www.alibabacloud.com/help/en/openapi/developer-reference/http-status-codes): HTTP 2xx, 4xx, 5xx conventions and per-API dependencies.
+- [Alibaba Cloud SDK — Retry mechanism for Java V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/configuration-for-retries): network error retries, `RuntimeOptions`, defaults, and attempt counts.
+- [Alibaba Cloud SDK — Timeout mechanism for Java V2.0](https://www.alibabacloud.com/help/en/sdk/developer-reference/timeout-configuration): `connectTimeout`, `readTimeout`, and configuration precedence.
+- [Alibaba Cloud SDK — Java SDK FAQ](https://www.alibabacloud.com/help/en/sdk/developer-reference/java-faq): common credential, permission, endpoint, timeout, and dependency issues.
+- [Alibaba Cloud ECS — Use SDK for Java](https://www.alibabacloud.com/help/en/ecs/developer-reference/use-sdk-for-java): calling APIs with requests, `RuntimeOptions`, and exception handling.
+- [Alibaba Cloud API Gateway — Error codes](https://www.alibabacloud.com/help/en/api-gateway/error-codes): illustrates the relationship between HTTP status and error codes; do not treat API Gateway's table as a universal catalog for all products.
 
-**Ghi nhớ khi vận hành:** phân loại đúng **nguồn lỗi → HTTP status (nếu có) → service code → kết quả nghiệp vụ**, rồi mới quyết định sửa đầu vào, sửa quyền, giới hạn tốc độ, thử lại hay đối soát trạng thái tài nguyên.
+**Operational takeaway:** classify accurately along **error origin → HTTP status (if present) → service code → business outcome**, then decide whether to fix input, adjust permissions, rate limit, retry, or reconcile resource state.

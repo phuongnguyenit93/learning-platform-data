@@ -1,279 +1,279 @@
-# Cache chứa dữ liệu: bảo vệ thông tin người dùng trong browser cache
+# Cached data: protecting user information in browser caches
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt HTTP cache, Cache API/CacheStorage, cache trong ứng dụng và Back/Forward Cache (BFCache).
-2. Giải thích dữ liệu nào có thể được lưu trong cache và ranh giới tin cậy của từng loại.
-3. Chọn đúng Cache-Control directive cho response công khai, response cá nhân hóa và dữ liệu nhạy cảm.
-4. Hiểu vì sao no-store không tự xóa dữ liệu đã lưu trước đó và không tự ngăn service worker gọi Cache API để ghi response.
-5. Thiết kế service worker chỉ cache tài nguyên tĩnh đã xác định, tránh lưu API response có thông tin cá nhân.
-6. Xử lý logout, đổi tài khoản, cache versioning, invalidation và dữ liệu còn sót trên thiết bị dùng chung.
-7. Nhận diện rủi ro XSS, cache poisoning, cache key sai và rò rỉ dữ liệu giữa người dùng/tenant.
-8. Kiểm tra browser cache bằng Chrome DevTools, Network panel, Application panel và các bài thực hành an toàn.
+1. Distinguish the HTTP cache, Cache API/CacheStorage, application memory caches, and the Back/Forward Cache (BFCache).
+2. Explain what data can be stored in caches and the trust boundaries of each type.
+3. Choose the right `Cache-Control` directive for public responses, personalized responses, and sensitive data.
+4. Understand why `no-store` does not retroactively delete previously cached data and does not automatically prevent a service worker from calling the Cache API to write responses.
+5. Design a service worker that caches only identified static resources, avoiding caching API responses containing personal data.
+6. Handle logout, account switching, cache versioning, invalidation, and leftover data on shared devices.
+7. Identify risks of XSS, cache poisoning, incorrect cache keys, and data leakage across users/tenants.
+8. Inspect browser caches using Chrome DevTools, the Network panel, the Application panel, and safe hands-on exercises.
 
-> **Bối cảnh:** Module Browser Security phân tích ranh giới giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; đồng thời thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types và security headers. Bài này tập trung vào cache có thể chứa dữ liệu ứng dụng hoặc dữ liệu người dùng, cách phân loại dữ liệu, giới hạn cache và xử lý vòng đời an toàn.
+> **Context:** The Browser Security module analyzes boundaries between the browser, origin, cookies, and web applications to understand Same-Origin Policy, CORS, and isolation mechanisms, while practicing defenses against XSS, CSRF, and clickjacking using CSP, Trusted Types, and security headers. This lesson focuses on caches that may hold application or user data, how to classify data, limit caching, and manage lifecycles safely.
 
-## 1. Cache có thể chứa những dữ liệu gì?
+## 1. What data can caches contain?
 
-Cache giúp giảm thời gian tải và giảm số request phải gửi tới server. Trong ứng dụng web, cache có thể chứa:
+Caching reduces load times and reduces the number of requests sent to the server. In a web application, caches may contain:
 
-- HTML của trang.
-- JavaScript, CSS, font, hình ảnh và tệp tĩnh.
-- JSON trả về từ API.
-- Hồ sơ người dùng, danh sách đơn hàng hoặc dữ liệu dashboard.
-- Nội dung offline do service worker lưu.
-- Kết quả tìm kiếm, bộ lọc hoặc dữ liệu đã tải trước.
-- Snapshot trạng thái trang mà browser giữ để quay lại nhanh.
+- Page HTML.
+- JavaScript, CSS, fonts, images, and static files.
+- JSON returned by APIs.
+- User profiles, order lists, or dashboard data.
+- Offline content stored by a service worker.
+- Search results, filters, or preloaded data.
+- Page state snapshots kept by the browser for fast back/forward navigation.
 
-Cache không chỉ là nơi lưu file tĩnh. Nếu ứng dụng cache response có thông tin cá nhân, browser hoặc service worker có thể giữ lại dữ liệu đó sau khi người dùng rời trang, logout hoặc chuyển sang tài khoản khác.
+Caches are not merely places for static files. If an application caches responses containing personal information, the browser or service worker may retain that data after the user leaves the page, logs out, or switches to another account.
 
-### Vì sao cần phân loại cache?
+### Why classify caches?
 
-Tài nguyên công khai và dữ liệu cá nhân có yêu cầu khác nhau:
+Public resources and personal data have different requirements:
 
-| Loại dữ liệu | Ví dụ | Chính sách thường phù hợp |
+| Data type | Example | Typically suitable policy |
 | --- | --- | --- |
-| Tài nguyên công khai, versioned | JS/CSS có tên chứa hash build | Có thể cache dài hạn, immutable |
-| Nội dung công khai nhưng thay đổi thường xuyên | Tin tức, danh mục sản phẩm | Cache có thời hạn hoặc revalidation |
-| Nội dung cá nhân hóa | Hồ sơ, lịch sử đơn hàng, dashboard | Hạn chế cache; thường dùng private hoặc no-store tùy độ nhạy |
-| Dữ liệu nhạy cảm | Thông tin tài chính, hồ sơ riêng tư, credential, response xác thực | Ưu tiên no-store và tránh ghi vào Cache API |
-| Dữ liệu offline do ứng dụng quản lý | Bản đồ offline, tài liệu người dùng tải xuống có chủ đích | Chỉ cache khi có yêu cầu, kiểm soát quyền, vòng đời và xóa dữ liệu |
+| Public, versioned resources | JS/CSS with build-hashed filenames | Can be cached long-term, `immutable` |
+| Public content that changes frequently | News, product catalogs | Time-limited cache or revalidation |
+| Personalized content | Profiles, order history, dashboards | Restrict caching; typically `private` or `no-store` depending on sensitivity |
+| Sensitive data | Financial information, private records, credentials, auth responses | Prefer `no-store` and avoid writing to the Cache API |
+| Application-managed offline data | Offline maps, documents intentionally downloaded by the user | Cache only on explicit requirement; control permissions, lifecycle, and deletion |
 
-Không chọn cache policy chỉ dựa trên loại file. Một response JSON có thể công khai, còn một file PDF có thể chứa hợp đồng riêng tư. Hãy phân loại theo nội dung, người được phép đọc và hậu quả nếu dữ liệu còn lại trên thiết bị.
+Do not choose cache policies based solely on file type. A JSON response might be public, while a PDF file might contain a private contract. Classify by content, who is authorized to read it, and the impact if the data remains on the device.
 
-## 2. Bốn loại cache thường gặp trong browser
+## 2. Four common cache types in the browser
 
-Từ “cache” thường được dùng cho nhiều cơ chế khác nhau. Cần phân biệt chúng trước khi thiết kế bảo mật.
+The word “cache” is often used for several distinct mechanisms. Distinguish them before designing security controls.
 
-| Loại | Ai quản lý? | Dữ liệu | Cơ chế kiểm soát chính |
+| Type | Managed by | Data | Primary control mechanism |
 | --- | --- | --- | --- |
-| HTTP cache | Browser và các HTTP cache trung gian | Request/response HTTP | Cache-Control, Expires, validators, Vary |
-| Cache API / CacheStorage | JavaScript và service worker | Request/Response do ứng dụng chủ động ghi | Cache API, cache name, key, logic xóa và versioning |
-| Application memory cache | Code của ứng dụng | Object, state, response đã parse | Vòng đời component/app, logout và xóa state |
-| Back/Forward Cache (BFCache) | Browser | Snapshot trang để điều hướng back/forward nhanh | Vòng đời pagehide/pageshow và hành vi browser |
+| HTTP cache | Browser and intermediary HTTP caches | HTTP requests/responses | `Cache-Control`, `Expires`, validators, `Vary` |
+| Cache API / CacheStorage | JavaScript and service workers | Requests/Responses explicitly written by the app | Cache API, cache names, keys, deletion logic, and versioning |
+| Application memory cache | Application code | Objects, state, parsed responses | Component/app lifecycle, logout, and state clearing |
+| Back/Forward Cache (BFCache) | Browser | Page snapshots for fast back/forward navigation | `pagehide`/`pageshow` lifecycle and browser behavior |
 
 ### HTTP cache
 
-Browser có thể lưu response HTTP trong memory hoặc trên đĩa để dùng lại. Các HTTP cache tuân theo quy tắc caching của HTTP, gồm Cache-Control, Expires, ETag, Last-Modified và Vary.
+Browsers can store HTTP responses in memory or on disk for reuse. HTTP caches follow HTTP caching rules, including `Cache-Control`, `Expires`, `ETag`, `Last-Modified`, and `Vary`.
 
-Một số proxy/CDN cũng là shared cache. Nếu cấu hình sai, response cá nhân hóa có thể bị dùng chung giữa nhiều người dùng.
+Some proxies/CDNs are also shared caches. If misconfigured, personalized responses can be shared across multiple users.
 
-### Cache API và CacheStorage
+### Cache API and CacheStorage
 
-Cache API cho phép ứng dụng chủ động lưu cặp Request/Response. Service worker thường dùng API này để hỗ trợ offline hoặc cache-first cho tài nguyên tĩnh.
+The Cache API allows applications to explicitly store Request/Response pairs. Service workers commonly use this API for offline support or cache-first handling of static assets.
 
-CacheStorage có thể tồn tại qua nhiều lần reload và đóng/mở browser, tùy browser, quota và chính sách lưu trữ. JavaScript cùng origin và service worker có quyền phù hợp có thể đọc hoặc xóa các cache này.
+CacheStorage can persist across reloads and browser restarts depending on the browser, quota, and storage policies. Same-origin JavaScript and service workers with appropriate permissions can read or delete these caches.
 
 ### Application memory cache
 
-Ứng dụng có thể giữ dữ liệu trong biến, state manager hoặc thư viện query cache. Dữ liệu này thường tồn tại trong vòng đời trang/tab, nhưng có thể vẫn nằm trong heap khi trang được giữ ở BFCache.
+Applications can hold data in variables, state managers, or query caching libraries. This data generally lives for the page/tab lifecycle, though it may remain in the heap when a page is preserved in BFCache.
 
 ### Back/Forward Cache
 
-BFCache giữ snapshot của document để browser khôi phục nhanh khi người dùng bấm Back hoặc Forward. Đây không phải HTTP cache và cũng không phải Cache API. Snapshot có thể giữ DOM và trạng thái JavaScript của trang.
+BFCache keeps a snapshot of the document so the browser can restore it quickly when the user clicks Back or Forward. It is neither the HTTP cache nor the Cache API. The snapshot can preserve the page's DOM and JavaScript state.
 
-Không thể xóa BFCache bằng CacheStorage.delete(). Hãy xử lý việc trang được khôi phục bằng sự kiện pageshow và kiểm tra lại session/quyền truy cập trước khi hiển thị dữ liệu nhạy cảm.
+You cannot clear BFCache with `CacheStorage.delete()`. Handle page restoration via the `pageshow` event and re-verify session/access permissions before displaying sensitive data.
 
-## 3. HTTP cache và Cache-Control
+## 3. HTTP cache and Cache-Control
 
-Server dùng Cache-Control để hướng dẫn HTTP caches cách lưu và tái sử dụng response.
+Servers use `Cache-Control` to instruct HTTP caches on how to store and reuse responses.
 
 ### no-store
 
-Với response nhạy cảm:
+For sensitive responses:
 
     Cache-Control: no-store
 
-Directive này yêu cầu private cache và shared cache không lưu response. Đây là lựa chọn quan trọng cho response chứa credential, thông tin tài chính hoặc dữ liệu cá nhân nhạy cảm.
+This directive instructs private caches and shared caches not to store the response. It is a critical choice for responses containing credentials, financial details, or sensitive personal data.
 
-no-store không phải lệnh xóa ngược dữ liệu đã được cache trước đó. Nếu response cũ đã được lưu, cần xử lý invalidation phù hợp; browser không tự tìm mọi bản cũ và xóa chỉ vì response mới có no-store.
+`no-store` is not a retroactive command to delete previously cached data. If an old response was already stored, appropriate invalidation must be handled; the browser does not automatically locate and purge all old copies simply because a new response carries `no-store`.
 
-no-store cũng không tự ngăn code ứng dụng gọi Cache API và chủ động ghi response vào CacheStorage. Cache API là cơ chế do script quản lý; service worker phải tự quyết định response nào được cache.
+`no-store` also does not automatically prevent application code from calling the Cache API and explicitly writing the response into CacheStorage. The Cache API is script-managed; the service worker must decide on its own which responses are cached.
 
 ### private
 
     Cache-Control: private
 
-private yêu cầu shared cache không lưu response, nhưng private cache riêng của người dùng, chẳng hạn HTTP cache của browser, vẫn có thể lưu.
+`private` instructs shared caches not to store the response, yet the user's own private cache—such as the browser's HTTP cache—may still store it.
 
-Do đó private không đồng nghĩa với “không lưu trên thiết bị”. Nếu response chứa dữ liệu nhạy cảm và không nên tồn tại trong browser cache, dùng no-store.
+Therefore, `private` does not mean “do not store on the device.” If a response contains sensitive data and should not reside in the browser cache, use `no-store`.
 
 ### no-cache
 
     Cache-Control: no-cache
 
-no-cache không có nghĩa là “đừng lưu”. Cache có thể lưu response nhưng phải kiểm tra lại với origin trước khi sử dụng bản đã lưu cho request tiếp theo.
+`no-cache` does not mean “do not store.” A cache may store the response, but must revalidate with the origin before using the stored copy for a subsequent request.
 
-Đây là lựa chọn hữu ích khi muốn giữ bản response để revalidate bằng ETag hoặc Last-Modified, nhưng không muốn cache tự dùng bản cũ mà chưa hỏi server.
+This is a useful option when you want to retain a response for revalidation via `ETag` or `Last-Modified`, without letting the cache serve a stale copy without asking the server first.
 
 ### max-age
 
     Cache-Control: private, max-age=60
 
-max-age xác định thời gian response được coi là fresh. Trong ví dụ này, private cache của browser có thể tái sử dụng response trong 60 giây mà không cần revalidation.
+`max-age` specifies how long a response is considered fresh. In this example, the browser's private cache can reuse the response for 60 seconds without revalidation.
 
-Không dùng max-age dài cho dữ liệu thay đổi theo quyền hoặc session nếu không có chiến lược invalidation rõ ràng.
+Do not use a long `max-age` for data that varies by permission or session without an explicit invalidation strategy.
 
 ### must-revalidate
 
     Cache-Control: private, max-age=0, must-revalidate
 
-Khi response đã stale, cache phải revalidate trước khi dùng lại. Nếu origin không thể xác nhận, cache không được tự dùng response stale theo quy tắc thông thường.
+Once the response becomes stale, the cache must revalidate before reusing it. If the origin cannot be reached to confirm, the cache must not serve the stale response under standard rules.
 
-### Bảng so sánh directive
+### Directive comparison table
 
-| Directive | Có thể lưu? | Điều kiện dùng lại |
+| Directive | Can store? | Reuse condition |
 | --- | --- | --- |
-| no-store | Không | Không được lưu response trong HTTP cache |
-| private | Private cache có thể lưu; shared cache không được lưu | Theo freshness và validator |
-| no-cache | Có thể lưu | Phải revalidate trước khi reuse |
-| max-age=N | Có thể lưu | Có thể reuse khi còn fresh |
-| must-revalidate | Có thể lưu | Khi stale phải revalidate |
-| public | Cho phép shared cache lưu nếu các điều kiện khác phù hợp | Theo freshness và quy tắc HTTP cache |
+| `no-store` | No | Response must not be stored in HTTP caches |
+| `private` | Private caches may store; shared caches must not store | Per freshness and validators |
+| `no-cache` | May store | Must revalidate before reuse |
+| `max-age=N` | May store | Can reuse while still fresh |
+| `must-revalidate` | May store | Once stale, must revalidate |
+| `public` | Allows shared caches to store if other conditions match | Per freshness and HTTP cache rules |
 
-Các directive có thể kết hợp. Hãy đọc toàn bộ policy thay vì suy luận từ một token.
+Directives can be combined. Read the entire policy rather than inferring from a single token.
 
-### Set-Cookie không tự động cấm cache
+### Set-Cookie does not automatically forbid caching
 
-Không dựa vào việc response có Set-Cookie để kết luận response sẽ không được cache. Header Set-Cookie tự nó không phải chỉ thị cấm cache. Server phải phát Cache-Control phù hợp với dữ liệu và audience của response.
+Do not rely on the presence of `Set-Cookie` to assume a response will not be cached. The `Set-Cookie` header by itself is not a no-cache directive. The server must emit `Cache-Control` appropriate to the response's data and audience.
 
-### Vary không phải cơ chế phân quyền
+### Vary is not an authorization mechanism
 
-Vary cho cache biết header request nào ảnh hưởng đến representation:
+`Vary` tells caches which request headers affect the representation:
 
     Vary: Accept-Encoding
 
-Vary có thể giúp cache phân biệt response theo header, nhưng không thay thế authorization. Không dùng Vary như biện pháp duy nhất để ngăn dữ liệu user A được phục vụ cho user B.
+`Vary` can help caches distinguish responses by header, but it does not replace authorization. Never use `Vary` as the sole measure to prevent User A's data from being served to User B.
 
-## 4. Chọn policy theo độ nhạy của dữ liệu
+## 4. Choosing policy by data sensitivity
 
-### Tài nguyên tĩnh công khai, versioned
+### Public, versioned static resources
 
-Với asset có URL mới ở mỗi lần build và nội dung không thay đổi tại URL cũ:
+For assets that receive a new URL on every build and whose content never changes at an old URL:
 
     Cache-Control: public, max-age=31536000, immutable
 
-Ví dụ:
+Example:
 
     /assets/app.8c7f1a2d.js
     /assets/site.4a5d9e10.css
 
-Khi phát hành bản mới, đổi URL hoặc fingerprint. Không ghi đè nội dung tại URL immutable.
+When releasing a new version, change the URL or fingerprint. Never overwrite content at an `immutable` URL.
 
-### Nội dung công khai cần revalidate
+### Public content needing revalidation
 
-Với danh mục sản phẩm công khai cần cập nhật thường xuyên:
+For a public product catalog requiring frequent updates:
 
     Cache-Control: public, max-age=60, stale-while-revalidate=30
 
-Đây là ví dụ chính sách cho nội dung công khai; chỉ dùng stale-while-revalidate khi chấp nhận hiển thị bản cũ trong khoảng cho phép.
+This is a policy example for public content; only use `stale-while-revalidate` when serving a slightly stale version during the allowed window is acceptable.
 
-### Response cá nhân hóa
+### Personalized responses
 
-Với response gắn với tài khoản:
+For account-bound responses:
 
     Cache-Control: private, no-cache
 
-Browser private cache có thể giữ bản response, nhưng phải revalidate trước khi dùng lại. Chỉ chọn cách này nếu dữ liệu được phép tồn tại trong cache riêng và server kiểm tra quyền mỗi lần revalidation.
+The browser's private cache may retain a copy of the response, but must revalidate before reusing it. Choose this approach only if the data is permitted in a private cache and the server checks authorization on every revalidation.
 
-Nếu nội dung nhạy cảm hoặc không được lưu trên thiết bị:
-
-    Cache-Control: no-store
-
-### Response chứa credential hoặc dữ liệu rất nhạy cảm
-
-Ví dụ response xác thực, thông tin thanh toán hoặc hồ sơ nhạy cảm:
+If the content is sensitive or must not be stored on the device:
 
     Cache-Control: no-store
 
-Đồng thời:
+### Responses containing credentials or highly sensitive data
 
-- Không ghi response vào Cache API.
-- Không lưu bản copy trong localStorage/sessionStorage.
-- Không ghi nội dung nhạy cảm vào log hoặc analytics.
-- Kiểm tra server authorization mỗi lần request.
-- Xóa application memory state khi logout hoặc đổi tài khoản.
+For example, authentication responses, payment information, or sensitive records:
 
-Không có một directive duy nhất thay thế phân loại dữ liệu và kiểm soát quyền truy cập.
+    Cache-Control: no-store
 
-## 5. Cache API: ứng dụng chủ động lưu response
+At the same time:
 
-Cache API khác HTTP cache. Ứng dụng mở cache theo tên và ghi Request/Response:
+- Do not write the response to the Cache API.
+- Do not store copies in `localStorage`/`sessionStorage`.
+- Do not write sensitive content to logs or analytics.
+- Check server authorization on every request.
+- Clear application memory state on logout or account switch.
+
+No single directive replaces data classification and access control.
+
+## 5. Cache API: application-managed response storage
+
+The Cache API differs from the HTTP cache. The application opens a cache by name and writes Request/Response pairs:
 
     const cache = await caches.open("static-shell-v1");
     await cache.put("/offline.html", response.clone());
 
-Đọc lại:
+Reading back:
 
     const cache = await caches.open("static-shell-v1");
     const response = await cache.match("/offline.html");
 
-Liệt kê cache:
+Listing caches:
 
     const names = await caches.keys();
     console.log(names);
 
-Xóa cache:
+Deleting a cache:
 
     await caches.delete("static-shell-v1");
 
-### Cache API không tự quản lý freshness như HTTP cache
+### Cache API does not automatically manage freshness like HTTP cache
 
-Cache API không tự áp dụng các HTTP caching directives như HTTP cache của browser. Ứng dụng phải tự quản lý:
+The Cache API does not automatically enforce HTTP caching directives like the browser's HTTP cache. The application must manage on its own:
 
-- Cache entry nào được ghi.
-- Khi nào entry hết hạn.
-- Khi nào cần cập nhật.
-- Khi nào cần xóa cache cũ.
-- Dữ liệu nào không được phép lưu.
+- Which cache entries are written.
+- When entries expire.
+- When updates are required.
+- When old caches must be deleted.
+- Which data is forbidden from being stored.
 
-Đặc biệt, không dựa vào Cache-Control: no-store để ngăn một service worker tự gọi cache.put(). Hãy thiết kế code service worker chỉ cache allowlist tài nguyên tĩnh và bỏ qua API response nhạy cảm.
+In particular, never rely on `Cache-Control: no-store` to stop a service worker from calling `cache.put()`. Design service worker code to cache only an allowlist of static resources and skip sensitive API responses.
 
-### Cache API cũng nằm trong ranh giới origin
+### Cache API also sits within the origin boundary
 
-CacheStorage thuộc storage của origin. JavaScript chạy cùng origin có thể gọi caches.keys(), mở cache và đọc response mà ứng dụng đã lưu.
+CacheStorage belongs to the origin's storage. Same-origin JavaScript can call `caches.keys()`, open caches, and read responses the application has stored.
 
-Vì vậy, nếu XSS xảy ra, attacker có thể tìm và đọc dữ liệu trong CacheStorage. Việc đặt tên cache khó đoán không phải cơ chế bảo vệ; script cùng origin có thể liệt kê tên cache.
+Therefore, if XSS occurs, an attacker can discover and read data in CacheStorage. Using hard-to-guess cache names is not a security control; same-origin scripts can enumerate cache names.
 
-### Cache partitioning và third-party context
+### Cache partitioning and third-party contexts
 
-Browser hiện đại có thể phân vùng một số loại cache theo top-level site hoặc network partition key để giảm tracking và ngăn website nhúng dùng lại một số cache từ website khác. Chi tiết partitioning khác nhau theo browser, phiên bản và loại cache.
+Modern browsers may partition certain caches by top-level site or network partition key to reduce tracking and prevent embedded sites from reusing caches across other websites. Partitioning details vary by browser, version, and cache type.
 
-Partitioning không phải cơ chế phân quyền dữ liệu trong ứng dụng:
+Partitioning is not an in-application data authorization mechanism:
 
-- Không ngăn JavaScript cùng origin đọc CacheStorage mà origin đó được phép truy cập.
-- Không thay authorization ở backend.
-- Không bảo đảm dữ liệu cá nhân đã cache sẽ tự biến mất khi người dùng logout.
-- Không cho phép ứng dụng giả định third-party iframe luôn có cùng cache state giữa mọi top-level site.
+- It does not stop same-origin JavaScript from reading CacheStorage that the origin is permitted to access.
+- It does not replace backend authorization.
+- It does not guarantee cached personal data disappears automatically on logout.
+- It does not let applications assume a third-party iframe always has the same cache state across all top-level sites.
 
-Nếu một iframe bên thứ ba cần dữ liệu, hãy thiết kế API và permission flow rõ ràng; không dựa vào việc cache được chia sẻ giữa các website.
+If a third-party iframe needs data, design explicit API and permission flows; do not rely on caches being shared across websites.
 
-### HTTP cache và Cache API là hai kho khác nhau
+### HTTP cache and Cache API are two distinct stores
 
-- Xóa CacheStorage không tự xóa HTTP cache của browser.
-- Header no-store áp dụng cho HTTP caching, không tự ngăn script ghi Cache API.
-- Xóa HTTP cache trong DevTools không nhất thiết xóa CacheStorage.
-- Xóa CacheStorage không xóa state trong JavaScript memory hoặc BFCache.
+- Clearing CacheStorage does not automatically clear the browser's HTTP cache.
+- A `no-store` header applies to HTTP caching and does not automatically block scripts from writing to the Cache API.
+- Clearing the HTTP cache in DevTools does not necessarily clear CacheStorage.
+- Clearing CacheStorage does not clear state in JavaScript memory or BFCache.
 
-Khi xử lý dữ liệu nhạy cảm, cần biết ứng dụng đã ghi dữ liệu vào những lớp nào.
+When handling sensitive data, know which layers the application has written data into.
 
-## 6. Service worker: chỉ cache những gì đã được cho phép
+## 6. Service workers: cache only what is allowed
 
-Service worker có thể xử lý request và phục vụ response từ CacheStorage. Đây là nền tảng phổ biến cho offline support.
+Service workers can intercept requests and serve responses from CacheStorage. This is a common foundation for offline support.
 
-Nguyên tắc an toàn:
+Safety principles:
 
-1. Chỉ cache GET request.
-2. Chỉ cache URL nằm trong allowlist tài nguyên tĩnh.
-3. Không cache endpoint API chứa dữ liệu người dùng.
-4. Không cache response có thông tin xác thực, thanh toán hoặc dữ liệu riêng tư.
-5. Không cache request chỉ vì response status là 200.
-6. Đặt tên cache có version và xóa cache cũ có kiểm soát.
-7. Không dùng URL hoặc query do người dùng tùy ý cung cấp làm cache key cho dữ liệu nhạy cảm.
+1. Cache only GET requests.
+2. Cache only URLs in an allowlist of static resources.
+3. Do not cache API endpoints containing user data.
+4. Do not cache responses containing authentication, payment, or private data.
+5. Do not cache a request merely because its response status is 200.
+6. Version cache names and delete old caches in a controlled manner.
+7. Never use arbitrary user-supplied URLs or queries as cache keys for sensitive data.
 
-### Ví dụ service worker chỉ cache asset tĩnh
+### Example service worker caching only static assets
 
     const STATIC_CACHE = "static-shell-v3";
 
@@ -327,115 +327,115 @@ Nguyên tắc an toàn:
       })());
     });
 
-Ví dụ này chỉ cache asset trong đường dẫn đã chọn và trang offline. Trong ứng dụng thực, cần bảo đảm không đặt API JSON hoặc file riêng tư trong thư mục allowlist đó.
+This example caches only assets under the selected path and the offline page. In a real application, ensure no private files or JSON APIs are placed inside that allowlisted directory.
 
-### Không dùng quy tắc cache-first cho mọi GET
+### Do not apply a blanket cache-first rule to all GETs
 
-GET không đồng nghĩa với dữ liệu công khai. Một endpoint như /api/account hoặc /api/orders có thể trả dữ liệu cá nhân. Không áp dụng cache-first cho mọi request GET chỉ vì method là GET.
+GET does not mean public data. An endpoint like `/api/account` or `/api/orders` can return personal data. Do not apply cache-first to every GET request simply because the method is GET.
 
-Đối với API:
+For APIs:
 
-- Mặc định đi qua network và để server trả Cache-Control phù hợp.
-- Dùng no-store cho response nhạy cảm.
-- Không ghi response API vào CacheStorage nếu không có yêu cầu offline đã được đánh giá.
-- Nếu bắt buộc offline, định nghĩa dữ liệu, user scope, mã hóa, vòng đời và logout cleanup riêng.
+- Default to going over the network and let the server return appropriate `Cache-Control`.
+- Use `no-store` for sensitive responses.
+- Do not write API responses to CacheStorage without a thoroughly evaluated offline requirement.
+- If offline support is mandatory, define separate data, user scoping, encryption, lifecycle, and logout cleanup.
 
-## 7. Cache key và nguy cơ lẫn dữ liệu giữa người dùng
+## 7. Cache keys and the risk of cross-user data leakage
 
-Cache key xác định request nào có thể nhận lại response đã lưu. Nếu key không phản ánh các yếu tố làm thay đổi dữ liệu, cache có thể trả sai representation.
+The cache key determines which requests can receive a stored response. If the key fails to reflect factors that change the data, the cache can serve the wrong representation.
 
-Ví dụ hai người dùng cùng gọi:
+For example, two users both call:
 
     GET /api/profile
 
-Nếu response phụ thuộc session cookie nhưng shared cache chỉ phân biệt theo URL, response của user A có nguy cơ được trả cho user B khi cấu hình cache sai.
+If the response depends on a session cookie yet a shared cache keys solely by URL, User A's response risks being served to User B if the cache is misconfigured.
 
-### Không cache response cá nhân trong shared cache
+### Do not cache personal responses in shared caches
 
-Với API trả dữ liệu cá nhân, không cấu hình CDN/shared cache để lưu response dùng chung. Dùng policy phù hợp như:
+For APIs returning personal data, never configure a CDN/shared cache to store shared responses. Use an appropriate policy such as:
 
     Cache-Control: private, no-store
 
-Nếu dữ liệu được phép lưu trong browser private cache và cần revalidation, có thể cân nhắc private, no-cache sau khi đánh giá.
+If data is permitted in the browser's private cache and requires revalidation, `private, no-cache` may be considered after evaluation.
 
-### Cache API và key theo user
+### Cache API and per-user keys
 
-CacheStorage do ứng dụng quản lý, nên ứng dụng có thể đặt tên cache theo tài khoản:
+Because CacheStorage is managed by the application, the application can name caches by account:
 
     account-cache-user-123
 
-Điều này có thể hỗ trợ cleanup và phân tách logic, nhưng tên cache không phải ranh giới bảo mật. Script cùng origin vẫn có thể liệt kê và đọc cache. Không dựa vào user ID trong cache name để authorization.
+This helps with cleanup and logical separation, but cache names are not a security boundary. Same-origin scripts can still enumerate and read caches. Do not rely on a user ID in a cache name for authorization.
 
-Nếu buộc phải cache dữ liệu offline theo user:
+If caching per-user offline data is unavoidable:
 
-- Không lưu credential hoặc token trong cache.
-- Chỉ lưu trường dữ liệu tối thiểu.
-- Xác minh user/session trước khi hiển thị dữ liệu sau khi mở app.
-- Xóa cache user-scoped khi logout hoặc đổi tài khoản.
-- Không cho response của user trước xuất hiện trước khi xác minh session mới.
-- Cân nhắc mã hóa dữ liệu offline với khóa không thể lấy chỉ từ JavaScript của cùng origin; lưu ý XSS đang hoạt động vẫn có thể đọc dữ liệu sau giải mã.
+- Do not store credentials or tokens in the cache.
+- Store only minimal fields.
+- Verify the user/session before displaying data upon opening the app.
+- Delete user-scoped caches on logout or account switch.
+- Never allow the previous user's response to appear before verifying the new session.
+- Consider encrypting offline data with a key not obtainable solely from same-origin JavaScript; note that active XSS can still read data after decryption.
 
-### Vary và cache key không thay thế authorization
+### Vary and cache keys do not replace authorization
 
-Vary có thể yêu cầu HTTP cache phân biệt response theo một số request header. Tuy nhiên, shared cache và CDN có nhiều quy tắc riêng; sai cấu hình cache key vẫn có thể làm rò rỉ dữ liệu.
+`Vary` can instruct HTTP caches to differentiate responses by certain request headers. However, shared caches and CDNs have many specific rules; misconfigured cache keys can still leak data.
 
-Không dùng Vary: Cookie như biện pháp duy nhất để bảo vệ dữ liệu tài khoản. Tốt hơn là không cache response nhạy cảm trong shared cache.
+Do not use `Vary: Cookie` as the sole protection for account data. Better yet, do not cache sensitive responses in shared caches at all.
 
 ### Cache poisoning
 
-Cache poisoning xảy ra khi attacker khiến cache lưu một response sai hoặc độc hại rồi response đó được phục vụ cho request khác. Nguyên nhân có thể là cache key bỏ sót header/query ảnh hưởng nội dung, proxy xử lý Host hoặc forwarded header không nhất quán, hay ứng dụng phản chiếu input không an toàn vào response có thể cache.
+Cache poisoning occurs when an attacker causes a cache to store an incorrect or malicious response that is then served to other requests. Causes include cache keys omitting headers/queries that affect content, proxies inconsistently handling `Host` or forwarded headers, or applications unsafely reflecting input into cacheable responses.
 
-Biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-- Xác định chính xác yếu tố nào làm thay đổi response và cấu hình cache key tương ứng.
-- Không cache response có nội dung phụ thuộc cookie, Authorization hoặc dữ liệu tenant trong shared cache nếu chưa có thiết kế phân tách đã kiểm chứng.
-- Không phản chiếu Host, X-Forwarded-Host hoặc input tùy ý vào nội dung cacheable.
-- Giới hạn query parameter được phép ảnh hưởng representation.
-- Kiểm tra cache behavior qua CDN/proxy với nhiều user, tenant và header khác nhau.
-- Purge cache khi phát hiện response độc hại, sau khi đã sửa nguyên nhân gốc.
+- Identify precisely which factors alter a response and configure cache keys accordingly.
+- Do not cache responses whose content depends on cookies, `Authorization`, or tenant data in shared caches without a verified isolation design.
+- Never reflect `Host`, `X-Forwarded-Host`, or arbitrary input into cacheable content.
+- Restrict which query parameters are allowed to affect representations.
+- Test caching behavior through CDNs/proxies across multiple users, tenants, and headers.
+- Purge caches upon detecting malicious responses, after fixing the root cause.
 
-## 8. XSS và cache chứa dữ liệu
+## 8. XSS and cached data
 
-XSS cho phép attacker thực thi JavaScript trong origin của ứng dụng. Khi đó, attacker có thể truy cập các API storage mà trang có quyền:
+XSS allows an attacker to execute JavaScript in the application's origin. Once running, the attacker can access storage APIs that the page is permitted to use:
 
-- Đọc localStorage/sessionStorage.
-- Đọc CacheStorage qua caches.open() và cache.match().
-- Gọi API mà trang có thể gọi.
-- Đọc dữ liệu đang hiển thị trong DOM.
-- Sửa hoặc xóa cache để gây sai lệch trạng thái/offline.
+- Read `localStorage`/`sessionStorage`.
+- Read CacheStorage via `caches.open()` and `cache.match()`.
+- Call APIs the page can call.
+- Read data currently displayed in the DOM.
+- Modify or delete caches to corrupt state/offline behavior.
 
-HTTP cache của browser không có API JavaScript tổng quát để liệt kê mọi response đã lưu, nhưng XSS vẫn có thể gọi lại URL cùng origin và khai thác dữ liệu mà ứng dụng trả về hoặc đang hiển thị. Với Cache API, quyền đọc trực tiếp của script cùng origin rõ ràng hơn.
+The browser's HTTP cache has no general JavaScript API to enumerate all stored entries, yet XSS can still re-request same-origin URLs and exploit data returned or rendered by the application. With the Cache API, direct reading access by same-origin scripts is even more explicit.
 
-### Không coi cache là nơi bí mật
+### Do not treat caches as a secret store
 
-Cache chủ yếu tối ưu hiệu năng và offline. Không dùng nó làm kho lưu credential hoặc dữ liệu cần bảo mật khỏi JavaScript cùng origin.
+Caches exist primarily for performance and offline availability. Do not use them as vaults for credentials or data that must be kept secret from same-origin JavaScript.
 
-Mã hóa response trước khi ghi cache có thể hữu ích trong một số thiết kế offline, nhưng nếu JavaScript cùng origin có thể lấy khóa và giải mã, XSS đang hoạt động vẫn có thể lấy plaintext. Mã hóa không thay thế phòng XSS và quản lý khóa.
+Encrypting responses before writing to cache can help in some offline designs, but if same-origin JavaScript can obtain the key and decrypt, active XSS can still read the plaintext. Encryption does not replace XSS prevention and key management.
 
-### Phòng XSS để bảo vệ cache
+### Prevent XSS to protect caches
 
-- Dùng output encoding theo đúng HTML/attribute/URL/JavaScript context.
-- Tránh innerHTML với dữ liệu không tin cậy; ưu tiên textContent.
-- Dùng CSP nonce/hash và loại bỏ unsafe-inline khi có thể.
-- Dùng Trusted Types để kiểm soát các DOM sink phù hợp.
-- Giảm script bên thứ ba và pin dependency.
-- Validate dữ liệu trước khi render.
-- Không đặt token hoặc bí mật vào CacheStorage, localStorage hay sessionStorage.
+- Use context-appropriate output encoding for HTML/attribute/URL/JavaScript contexts.
+- Avoid `innerHTML` with untrusted data; prefer `textContent`.
+- Use CSP nonces/hashes and eliminate `unsafe-inline` where possible.
+- Use Trusted Types to control relevant DOM sinks.
+- Reduce third-party scripts and pin dependencies.
+- Validate data before rendering.
+- Never place tokens or secrets into CacheStorage, `localStorage`, or `sessionStorage`.
 
-## 9. Logout, đổi tài khoản và invalidation
+## 9. Logout, account switching, and invalidation
 
-Logout là thời điểm quan trọng vì dữ liệu có thể còn trong nhiều lớp cache.
+Logout is a critical moment because data may remain across multiple cache layers.
 
-### Các bước khi logout
+### Steps on logout
 
-1. Kết thúc/revoke session ở backend.
-2. Xóa state người dùng trong memory và query cache của ứng dụng.
-3. Gửi yêu cầu cho service worker xóa cache chứa dữ liệu user nếu ứng dụng có lưu loại dữ liệu đó.
-4. Xóa các key user-scoped trong localStorage/sessionStorage nếu có.
-5. Thông báo các tab khác để chúng cập nhật giao diện và session state.
-6. Chuyển về trang public/login và không hiển thị dữ liệu cũ trước khi xác minh session mới.
+1. Terminate/revoke the session on the backend.
+2. Clear user state in memory and the application's query cache.
+3. Instruct the service worker to delete caches holding user data if the application stores such data.
+4. Clear user-scoped keys in `localStorage`/`sessionStorage` if present.
+5. Notify other tabs so they update their UI and session state.
+6. Navigate to a public/login page and do not show old data before verifying the new session.
 
-Xóa CacheStorage:
+Deleting CacheStorage:
 
     async function deleteUserCaches() {
       const names = await caches.keys();
@@ -448,52 +448,52 @@ Xóa CacheStorage:
       );
     }
 
-Chỉ xóa cache do ứng dụng sở hữu. Không xóa toàn bộ CacheStorage nếu ứng dụng có cache static shell cần giữ lại.
+Delete only caches owned by the application. Do not wipe all of CacheStorage if the application maintains a static shell cache that should be kept.
 
-### CacheStorage và service worker đang điều khiển nhiều tab
+### CacheStorage and service workers controlling multiple tabs
 
-Nếu page cần yêu cầu service worker cleanup, có thể dùng postMessage:
+If a page needs to ask the service worker to run cleanup, `postMessage` can be used:
 
     navigator.serviceWorker.controller?.postMessage({
       type: "CLEAR_USER_CACHE"
     });
 
-Service worker cần kiểm tra message type và chỉ xóa namespace cache đã định nghĩa. Không để message tùy ý chọn cache name hoặc đường dẫn để xóa/đọc.
+The service worker must validate the message type and delete only defined cache namespaces. Never let a message arbitrarily specify a cache name or path to delete/read.
 
-### Logout ở một tab, các tab khác thì sao?
+### Logout in one tab—what about other tabs?
 
-Có thể dùng BroadcastChannel hoặc storage event để thông báo:
+`BroadcastChannel` or the `storage` event can be used to notify other tabs:
 
     const channel = new BroadcastChannel("auth-state");
 
     channel.postMessage({ type: "logout" });
 
-Tab nhận cần:
+Receiving tabs should:
 
-1. Xóa user state trong memory.
-2. Xóa cache user-scoped theo quy ước.
-3. Điều hướng về login hoặc trạng thái public.
-4. Kiểm tra session với backend trước khi hiển thị dữ liệu.
+1. Clear user state in memory.
+2. Delete user-scoped caches per convention.
+3. Navigate to login or a public state.
+4. Verify the session with the backend before displaying data.
 
-Thông báo giữa các tab không thay thế revoke session ở backend. Một tab có thể đang offline hoặc không nhận được event.
+Cross-tab notifications do not replace backend session revocation. Another tab might be offline or miss the event.
 
-### Invalidation HTTP cache
+### HTTP cache invalidation
 
-JavaScript không có API chuẩn để xóa tùy ý mọi entry trong HTTP cache của browser. Vì vậy, cách phòng ngừa chính là đặt Cache-Control đúng ngay khi server phát response.
+JavaScript has no standard API to arbitrarily delete individual entries from the browser's HTTP cache. Therefore, the primary defense is setting the right `Cache-Control` immediately when the server emits the response.
 
-Khi nội dung cần thay đổi, dùng URL versioned, validator hoặc revalidation. Không dựa vào việc logout sẽ xóa hết HTTP cache.
+When content needs updating, use versioned URLs, validators, or revalidation. Never rely on logout to wipe the HTTP cache.
 
-## 10. BFCache: trang nhạy cảm có thể được khôi phục
+## 10. BFCache: sensitive pages can be restored
 
-BFCache giữ snapshot của trang để thao tác Back/Forward nhanh. Người dùng có thể quay lại một trang account và thấy DOM/trạng thái trước đó được khôi phục.
+BFCache keeps a snapshot of the page so Back/Forward navigation is fast. A user can navigate back to an account page and see the previous DOM/state restored.
 
-Đây là cơ chế khác với HTTP cache:
+This is a different mechanism from the HTTP cache:
 
-- HTTP cache lưu response.
-- CacheStorage lưu Request/Response do ứng dụng ghi.
-- BFCache giữ snapshot document và trạng thái trang.
+- HTTP cache stores responses.
+- CacheStorage stores Request/Response pairs written by the app.
+- BFCache keeps a snapshot of the document and page state.
 
-Lắng nghe pageshow:
+Listening to `pageshow`:
 
     const sensitiveArea = document.querySelector("#sensitive-content");
 
@@ -524,168 +524,168 @@ Lắng nghe pageshow:
       }
     });
 
-Ví dụ này minh họa việc revalidate session khi trang được khôi phục từ BFCache. Endpoint session cần trả response no-store và kiểm tra session ở server. Trong ứng dụng thực, có thể tạm ẩn vùng nhạy cảm cho tới khi xác minh xong.
+This example illustrates revalidating the session when a page is restored from BFCache. The session endpoint should return a `no-store` response and check the session on the server. In real applications, sensitive regions can be temporarily hidden until verification completes.
 
-Không dùng unload event để cố xóa BFCache; unload có thể ảnh hưởng đến khả năng BFCache và không phải cơ chế bảo đảm xóa dữ liệu.
+Do not use the `unload` event to try to defeat BFCache; `unload` can degrade BFCache eligibility and is not a guaranteed mechanism to erase data.
 
-Hành vi BFCache khác nhau theo browser và có thể thay đổi. Không giả định Cache-Control no-store luôn vô hiệu hóa BFCache trên mọi phiên bản. Hãy kiểm thử browser mục tiêu và revalidate trạng thái khi trang được khôi phục.
+BFCache behavior varies across browsers and can change. Never assume `Cache-Control: no-store` always disables BFCache across all versions. Test target browsers and revalidate state when a page is restored.
 
-## 11. Kiểm thử cache bằng Chrome DevTools
+## 11. Inspecting caches with Chrome DevTools
 
-Thực hiện trên local/staging với tài khoản và dữ liệu giả. Không dùng hồ sơ hoặc response thật của người dùng.
+Perform testing on local/staging using dummy accounts and data. Never use real user profiles or responses.
 
-### Bước 1 — Kiểm tra HTTP cache
+### Step 1 — Inspect HTTP cache
 
-1. Mở DevTools → Network.
-2. Tải một asset public versioned.
-3. Chọn request và xem Response Headers.
-4. Kiểm tra Cache-Control, ETag, Last-Modified, Age và Vary nếu có.
-5. Reload để quan sát memory/disk cache hoặc revalidation.
+1. Open DevTools → Network.
+2. Load a versioned public asset.
+3. Select the request and inspect Response Headers.
+4. Check `Cache-Control`, `ETag`, `Last-Modified`, `Age`, and `Vary` if present.
+5. Reload to observe memory/disk cache or revalidation.
 
-Khi bật Disable cache trong DevTools, browser có thể bỏ qua HTTP cache trong lúc DevTools đang mở. Tắt tùy chọn này để kiểm tra hành vi bình thường.
+When **Disable cache** is enabled in DevTools, the browser may bypass the HTTP cache while DevTools is open. Turn this option off to test normal behavior.
 
-### Bước 2 — Kiểm tra response nhạy cảm
+### Step 2 — Inspect sensitive responses
 
-1. Gọi endpoint profile test.
-2. Kiểm tra response header có Cache-Control: no-store.
-3. Reload và xem request có đi tới server hay không.
-4. Kiểm tra CDN/proxy có ghi cache hay không nếu kiến trúc có shared cache.
+1. Call a test profile endpoint.
+2. Verify the response header includes `Cache-Control: no-store`.
+3. Reload and see whether the request goes to the server.
+4. Check whether any CDN/proxy caches it if the architecture uses a shared cache.
 
-Không chỉ dựa vào việc Network panel hiển thị một request; xác minh cả response headers và cấu hình proxy/CDN.
+Do not rely merely on the Network panel showing a request; verify both response headers and proxy/CDN configuration.
 
-### Bước 3 — Kiểm tra CacheStorage
+### Step 3 — Inspect CacheStorage
 
 1. DevTools → Application → Cache Storage.
-2. Mở từng cache name.
-3. Xem request URL và response đã lưu.
-4. Xác định có API path hoặc dữ liệu cá nhân nào bị ghi nhầm không.
-5. Xóa cache test và tải lại để kiểm tra service worker có tạo lại đúng asset allowlist hay không.
+2. Open each cache name.
+3. Inspect stored request URLs and responses.
+4. Determine whether any API paths or personal data were stored by mistake.
+5. Delete test caches and reload to check whether the service worker recreates only the allowlisted assets.
 
-### Bước 4 — Kiểm tra service worker
+### Step 4 — Inspect service worker
 
 1. Application → Service Workers.
-2. Xác định worker đang điều khiển trang.
-3. Kiểm tra version worker và cache names.
-4. Update worker trong staging.
-5. Xác nhận activate cleanup chỉ xóa cache version cũ thuộc namespace ứng dụng.
+2. Identify the worker controlling the page.
+3. Check worker version and cache names.
+4. Update the worker in staging.
+5. Confirm `activate` cleanup deletes only old cache versions within the application's namespace.
 
-### Bước 5 — Kiểm tra logout
+### Step 5 — Test logout
 
-1. Đăng nhập bằng user test A.
-2. Mở trang account và quan sát cache.
-3. Logout.
-4. Kiểm tra CacheStorage và memory state đã được dọn theo thiết kế.
-5. Đăng nhập user test B trong cùng browser profile.
-6. Xác nhận dữ liệu của A không xuất hiện trước khi server trả dữ liệu của B.
+1. Log in as test user A.
+2. Open the account page and inspect caches.
+3. Log out.
+4. Verify CacheStorage and memory state are cleaned up per design.
+5. Log in as test user B in the same browser profile.
+6. Confirm A's data does not appear before the server returns B's data.
 
-### Bước 6 — Kiểm tra BFCache
+### Step 6 — Test BFCache
 
-1. Mở trang account trong staging.
-2. Điều hướng sang trang khác.
-3. Bấm Back.
-4. Quan sát pageshow và event.persisted.
-5. Xác nhận session được kiểm tra lại trước khi hiển thị nội dung nhạy cảm.
+1. Open the account page in staging.
+2. Navigate to another page.
+3. Click Back.
+4. Observe `pageshow` and `event.persisted`.
+5. Confirm the session is re-checked before sensitive content is displayed.
 
-### Ma trận kiểm thử
+### Test matrix
 
-| Ca kiểm thử | Thiết lập | Kết quả mong đợi |
+| Test case | Setup | Expected result |
 | --- | --- | --- |
-| Asset public versioned | public, max-age dài, immutable | Browser cache asset |
-| Response nhạy cảm | no-store | HTTP cache không lưu response theo policy |
-| Response private | private | Shared cache không lưu; browser private cache có thể lưu |
-| Response no-cache | no-cache + validator | Cache revalidate trước khi reuse |
-| Cache API ghi asset | Service worker allowlist static | Chỉ asset được phép xuất hiện trong CacheStorage |
-| Cache API nhận API path | API không nằm trong allowlist | Không được ghi vào CacheStorage |
-| no-store với cache.put | Code thử ghi chủ động | Cache API vẫn có thể lưu nếu ứng dụng gọi; phải chặn bằng logic |
-| Logout | User-scoped cache tồn tại | Cache user bị xóa và server session kết thúc |
-| Đổi user | User A logout, B login | Không hiển thị dữ liệu A cho B |
-| XSS lab | Script cùng origin | Có thể đọc CacheStorage; chứng minh không coi cache là bí mật |
-| BFCache restore | Trang được khôi phục bằng Back | Session/quyền được revalidate |
-| Cache version update | Worker v3 thay v2 | Chỉ cache cũ trong namespace được quản lý bị xóa |
+| Versioned public asset | `public`, long `max-age`, `immutable` | Browser caches asset |
+| Sensitive response | `no-store` | HTTP cache does not store response per policy |
+| Private response | `private` | Shared cache does not store; browser private cache may store |
+| `no-cache` response | `no-cache` + validator | Cache revalidates before reuse |
+| Cache API writes asset | Service worker static allowlist | Only permitted assets appear in CacheStorage |
+| Cache API receives API path | API not in allowlist | Not written to CacheStorage |
+| `no-store` with `cache.put` | Code attempts explicit write | Cache API can still store if called; must be blocked by app logic |
+| Logout | User-scoped cache exists | User cache deleted and server session terminated |
+| User switch | User A logs out, B logs in | A's data never shown to B |
+| XSS lab | Same-origin script | Can read CacheStorage; proves caches are not secrets |
+| BFCache restore | Page restored via Back | Session/permissions revalidated |
+| Cache version update | Worker v3 replaces v2 | Only old caches in managed namespace are deleted |
 
-## 12. Xử lý sự cố cache chứa dữ liệu sai hoặc nhạy cảm
+## 12. Responding to incidents of wrong or sensitive cached data
 
-Khi phát hiện cache chứa dữ liệu không nên lưu:
+When a cache is found to contain data that should not be stored:
 
-1. Xác định loại cache: HTTP cache, shared CDN/proxy, CacheStorage, memory cache hay BFCache.
-2. Xác định URL, response, user/tenant, thời gian và browser bị ảnh hưởng.
-3. Dừng logic ghi cache mới cho endpoint/dữ liệu đó.
-4. Phát Cache-Control phù hợp ở server; với dữ liệu nhạy cảm thường dùng no-store.
-5. Nếu dữ liệu nằm trong CacheStorage, phát service worker update để xóa đúng cache namespace và entry liên quan.
-6. Purge shared CDN/proxy cache theo quy trình nhà cung cấp nếu response đã bị lưu ở đó.
-7. Kết thúc/revoke session hoặc credential nếu dữ liệu bị lộ có thể dùng để xác thực.
-8. Kiểm tra logout, account switching, cache key và service worker fetch handler.
-9. Kiểm tra log, telemetry và phạm vi người dùng/tenant có thể đã nhận response sai.
-10. Thêm regression test để endpoint nhạy cảm không bị cache trong tương lai.
+1. Identify the cache type: HTTP cache, shared CDN/proxy, CacheStorage, memory cache, or BFCache.
+2. Identify affected URLs, responses, users/tenants, timeframe, and browsers.
+3. Halt the logic writing new entries to the cache for that endpoint/data.
+4. Emit appropriate `Cache-Control` from the server; for sensitive data, typically `no-store`.
+5. If data resides in CacheStorage, deploy a service worker update to delete the targeted cache namespace and affected entries.
+6. Purge shared CDN/proxy caches per provider procedures if responses were stored there.
+7. Terminate/revoke sessions or credentials if exposed data could be used for authentication.
+8. Audit logout, account switching, cache keys, and service worker fetch handlers.
+9. Check logs, telemetry, and the scope of users/tenants who might have received wrong responses.
+10. Add regression tests so sensitive endpoints are not cached in the future.
 
-Không tuyên bố dữ liệu đã bị xóa an toàn khỏi thiết bị chỉ vì CacheStorage.delete() trả true. Browser, hệ điều hành, backup, disk snapshot và shared cache có vòng đời riêng; ứng dụng web không có bảo đảm secure erasure tổng quát.
+Never claim data has been securely erased from a device simply because `CacheStorage.delete()` returned `true`. Browsers, operating systems, backups, disk snapshots, and shared caches have separate lifecycles; web applications have no general secure erasure guarantee.
 
-## 13. Sai lầm thường gặp
+## 13. Common mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ mọi cache chỉ chứa file tĩnh | API response và dữ liệu cá nhân có thể bị lưu | Inventory từng lớp cache và endpoint |
-| Dùng private thay no-store cho dữ liệu nhạy cảm | Browser private cache vẫn có thể lưu | Dùng no-store khi không được lưu |
-| Nghĩ no-cache có nghĩa không lưu | Response vẫn có thể nằm trong cache | Hiểu no-cache là phải revalidate |
-| Nghĩ Set-Cookie tự cấm cache | Response có thể vẫn được cache theo policy khác | Phát Cache-Control rõ ràng |
-| Nghĩ no-store ngăn Cache API | Service worker vẫn có thể gọi cache.put | Chặn bằng logic allowlist trong worker |
-| Cache mọi GET response | API cá nhân có thể bị lưu offline | Chỉ cache path asset tĩnh đã xác định |
-| Dùng URL làm cache key cho dữ liệu user | Hai user có thể nhận nhầm response | Không cache dữ liệu cá nhân hoặc thiết kế user scope và cleanup |
-| Dùng Vary: Cookie như authorization | Shared cache vẫn có thể cấu hình sai | Không cache response nhạy cảm trong shared cache |
-| Chỉ xóa CacheStorage khi logout | HTTP cache, memory hoặc BFCache vẫn còn state | Thiết kế cleanup theo từng loại cache và revalidate |
-| Nghĩ max-age=0 xóa mọi cache cũ | Không xóa CacheStorage hoặc mọi bản đã lưu | Dùng invalidation đúng cơ chế |
-| Nghĩ BFCache là HTTP cache | Không xử lý trang được restore | Dùng pageshow và kiểm tra session |
-| Ghi đè URL immutable | Browser có thể tiếp tục dùng bytes cũ | Phát URL mới có fingerprint |
-| Nghĩ xóa cache là secure erase | Không bảo đảm xóa vật lý mọi bản sao | Giảm lưu dữ liệu ngay từ đầu và revoke quyền |
+| Thinking all caches hold only static files | API responses and personal data can be stored | Inventory every cache layer and endpoint |
+| Using `private` instead of `no-store` for sensitive data | Browser private cache can still store | Use `no-store` when data must not be stored |
+| Thinking `no-cache` means do not store | Responses can still reside in cache | Understand `no-cache` means must revalidate |
+| Thinking `Set-Cookie` forbids caching automatically | Responses can still be cached under other policies | Emit explicit `Cache-Control` |
+| Thinking `no-store` stops the Cache API | Service worker can still call `cache.put` | Block via allowlist logic inside the worker |
+| Caching every GET response | Personal APIs can be stored offline | Cache only explicitly defined static asset paths |
+| Using URL alone as cache key for user data | Two users can receive the wrong response | Do not cache personal data, or design user scoping and cleanup |
+| Using `Vary: Cookie` as authorization | Shared caches can still be misconfigured | Do not cache sensitive responses in shared caches |
+| Only clearing CacheStorage on logout | HTTP cache, memory, or BFCache still retain state | Design cleanup per cache type and revalidate |
+| Thinking `max-age=0` clears all old caches | Does not clear CacheStorage or all stored copies | Use invalidation suited to each mechanism |
+| Thinking BFCache is the HTTP cache | Restored pages go unhandled | Use `pageshow` and verify session |
+| Overwriting `immutable` URLs | Browsers may keep using old bytes | Emit new fingerprinted URLs |
+| Thinking cache deletion is secure erase | Does not guarantee physical removal of all copies | Minimize data stored upfront and revoke privileges |
 
-## 14. Câu hỏi củng cố
+## 14. Review questions
 
-**Câu 1.** HTTP cache và Cache API khác nhau thế nào?
+**Question 1.** How do the HTTP cache and the Cache API differ?
 
-**Giải đáp:** HTTP cache do browser/cache trung gian quản lý theo HTTP caching directives. Cache API do JavaScript/service worker chủ động ghi, đọc và xóa Request/Response.
+**Answer:** The HTTP cache is managed by the browser/intermediary caches according to HTTP caching directives. The Cache API is explicitly written, read, and deleted by JavaScript/service workers for Request/Response pairs.
 
-**Câu 2.** Cache-Control: private có nghĩa browser không lưu dữ liệu không?
+**Question 2.** Does `Cache-Control: private` mean the browser does not store the data?
 
-**Giải đáp:** Không. private ngăn shared cache lưu response, nhưng private cache của browser vẫn có thể lưu.
+**Answer:** No. `private` prevents shared caches from storing the response, but the browser's private cache may still store it.
 
-**Câu 3.** no-cache có giống no-store không?
+**Question 3.** Is `no-cache` the same as `no-store`?
 
-**Giải đáp:** Không. no-cache cho phép lưu nhưng yêu cầu revalidate trước khi reuse; no-store yêu cầu HTTP cache không lưu response.
+**Answer:** No. `no-cache` permits storing but requires revalidation before reuse; `no-store` instructs HTTP caches not to store the response.
 
-**Câu 4.** Response có no-store có thể được service worker ghi vào CacheStorage không?
+**Question 4.** Can a response with `no-store` still be written to CacheStorage by a service worker?
 
-**Giải đáp:** Có, nếu code chủ động gọi Cache API. Cache API không tự thực thi HTTP caching directives; service worker phải tự loại response nhạy cảm khỏi cache.
+**Answer:** Yes, if application code explicitly calls the Cache API. The Cache API does not enforce HTTP caching directives automatically; the service worker must exclude sensitive responses itself.
 
-**Câu 5.** Vì sao không cache mọi GET request?
+**Question 5.** Why shouldn't every GET request be cached?
 
-**Giải đáp:** GET có thể trả dữ liệu cá nhân như profile hoặc đơn hàng. Method GET không chứng minh response là công khai.
+**Answer:** GET requests can return personal data such as profiles or orders. The GET method does not prove a response is public.
 
-**Câu 6.** Logout có xóa được mọi browser cache bằng JavaScript không?
+**Question 6.** Can logout delete all browser caches using JavaScript?
 
-**Giải đáp:** Không. Ứng dụng có thể xóa CacheStorage và state do mình quản lý, nhưng không có API chuẩn để xóa tùy ý toàn bộ HTTP cache hoặc BFCache. Cần đặt policy đúng từ đầu và kết thúc session ở server.
+**Answer:** No. Applications can clear CacheStorage and state they manage, but there is no standard API to arbitrarily delete the entire HTTP cache or BFCache. Set proper policies upfront and terminate sessions on the server.
 
-**Câu 7.** BFCache có giống CacheStorage không?
+**Question 7.** Is BFCache the same as CacheStorage?
 
-**Giải đáp:** Không. BFCache giữ snapshot document để back/forward; CacheStorage giữ Request/Response do ứng dụng ghi.
+**Answer:** No. BFCache holds a document snapshot for back/forward navigation; CacheStorage holds Request/Response pairs written by the application.
 
-**Câu 8.** Vì sao XSS có thể đọc CacheStorage?
+**Question 8.** Why can XSS read CacheStorage?
 
-**Giải đáp:** CacheStorage thuộc storage của origin. Script chạy cùng origin có thể dùng Cache API để liệt kê và đọc cache mà ứng dụng có quyền truy cập.
+**Answer:** CacheStorage belongs to the origin's storage. Same-origin scripts can use the Cache API to enumerate and read caches the application is permitted to access.
 
-## 15. Tổng kết
+## 15. Summary
 
-Cache có thể chứa HTML, asset công khai, API response, dữ liệu cá nhân hoặc snapshot trạng thái trang. Cần phân biệt HTTP cache, Cache API/CacheStorage, application memory cache và BFCache vì mỗi loại có chủ thể quản lý, vòng đời và cơ chế xóa khác nhau.
+Caches can hold HTML, public assets, API responses, personal data, or page state snapshots. Distinguish the HTTP cache, Cache API/CacheStorage, application memory cache, and BFCache because each has a different manager, lifecycle, and deletion mechanism.
 
-Với HTTP response nhạy cảm, dùng Cache-Control: no-store và kiểm tra cả shared cache. private vẫn cho phép browser private cache lưu; no-cache cho phép lưu nhưng buộc revalidate. Cache API không tự tuân theo HTTP caching directives, nên service worker phải dùng allowlist tài nguyên tĩnh và tuyệt đối không cache API response nhạy cảm theo quy tắc chung.
+For sensitive HTTP responses, use `Cache-Control: no-store` and check shared caches as well. `private` still allows browser private caches to store; `no-cache` allows storing while forcing revalidation. The Cache API does not automatically follow HTTP caching directives, so service workers must use a static resource allowlist and never cache sensitive API responses under a blanket rule.
 
-Khi logout hoặc đổi tài khoản, kết thúc session ở server, xóa application state và CacheStorage do ứng dụng sở hữu, đồng bộ các tab và xác minh session trước khi hiển thị dữ liệu. XSS cùng origin có thể đọc CacheStorage; vì vậy cache không phải kho bí mật. Hãy giảm dữ liệu lưu, giới hạn cache key, bảo vệ service worker và kiểm thử từng lớp cache bằng DevTools.
+When logging out or switching accounts, terminate the session on the server, clear application state and app-owned CacheStorage, synchronize across tabs, and verify the session before displaying data. Same-origin XSS can read CacheStorage, so caches are not secret vaults. Minimize stored data, constrain cache keys, protect service workers, and test each cache layer with DevTools.
 
-## Tài liệu tham khảo
+## References
 
-1. [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): quy tắc HTTP cache, freshness, validation và Cache-Control.
-2. [MDN — HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching): browser cache, Cache-Control, revalidation và best practices.
-3. [MDN — Cache API](https://developer.mozilla.org/en-US/docs/Web/API/Cache): Cache API và thao tác Request/Response.
-4. [MDN — CacheStorage](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage): quản lý các named cache.
-5. [MDN — Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): service worker lifecycle và offline caching.
-6. [MDN — Back/forward cache](https://developer.mozilla.org/en-US/docs/Glossary/bfcache): snapshot trang và hành vi điều hướng.
-7. [OWASP — HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): lưu trữ phía client và rủi ro dữ liệu nhạy cảm.
+1. [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): HTTP cache rules, freshness, validation, and `Cache-Control`.
+2. [MDN — HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching): browser caches, `Cache-Control`, revalidation, and best practices.
+3. [MDN — Cache API](https://developer.mozilla.org/en-US/docs/Web/API/Cache): Cache API and Request/Response operations.
+4. [MDN — CacheStorage](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage): managing named caches.
+5. [MDN — Service Worker API](https://developer.mozilla.org/en-US/docs/Web/API/Service_Worker_API): service worker lifecycle and offline caching.
+6. [MDN — Back/forward cache](https://developer.mozilla.org/en-US/docs/Glossary/bfcache): page snapshots and navigation behavior.
+7. [OWASP — HTML5 Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html): client-side storage and sensitive data risks.

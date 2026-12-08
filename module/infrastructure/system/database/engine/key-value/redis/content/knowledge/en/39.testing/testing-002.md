@@ -1,58 +1,58 @@
-# Kiểm thử tích hợp với Redis thật và Testcontainers
+# Integration Testing with Real Redis and Testcontainers
 
-## 1. Cần kiểm tra hợp đồng với Redis, không chỉ cách gọi mock
+## 1. Test the Redis Contract, Not Just Mock Calls
 
-Một unit test có thể xác nhận service đã gọi `cache.put(id, value)`. Nó không chứng minh serializer ghi được byte tương thích, lệnh có gắn TTL, script chạy được trên phiên bản Redis đang dùng hoặc connection factory thật sự trỏ tới đúng endpoint.
+A unit test can confirm that a service called `cache.put(id, value)`. It does not prove that the serializer produces compatible bytes, that the command attaches a TTL, that a script runs on the Redis version in use, or that the connection factory actually points to the right endpoint.
 
-**Kiểm thử tích hợp với Redis thật** chạy phần mã cần kiểm tra cùng một Redis server để xác nhận các ranh giới đó. Testcontainers giúp tạo dependency ngắn hạn bằng container, lấy địa chỉ/cổng lúc chạy và quản lý vòng đời theo test.
+**Integration testing with real Redis** runs the code under test against a Redis server to verify those boundaries. Testcontainers creates ephemeral container dependencies, retrieves the runtime host/port, and manages lifecycle per test.
 
-“Redis thật” ở đây nghĩa là server Redis thực thi giao thức và lệnh thực, không phải một Map Java giả lập. Một Redis standalone trong container vẫn chưa đại diện cho mọi đặc tính của Cluster, Sentinel, mạng nhiều vùng hoặc lưu bền production; phạm vi test phải được nói rõ.
+"Real Redis" here means a Redis server executing the real protocol and commands, not a Java Map fake. A standalone Redis in a container still does not represent all characteristics of Cluster, Sentinel, multi-zone networking, or production persistence; test scope must be stated clearly.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Tạo Redis container có image/version xác định và cổng host được cấp động.
-- Kết nối Lettuce hoặc Spring tới container thay vì Redis cài sẵn trên máy.
-- Kiểm tra round-trip, TTL, ghi có điều kiện và cạnh tranh bằng điều kiện có ý nghĩa.
-- Cô lập dữ liệu giữa test và giữ đúng vòng đời client/container.
-- Chạy trên CI và phân loại lỗi môi trường khác với lỗi hợp đồng ứng dụng.
+- Spin up a Redis container with a pinned image/version and dynamically allocated host port.
+- Connect Lettuce or Spring to the container instead of a locally pre-installed Redis.
+- Verify round-trips, TTLs, conditional writes, and concurrency using meaningful assertions.
+- Isolate data between tests and manage client/container lifecycles properly.
+- Run on CI and distinguish environment failures from application contract bugs.
 
-## 2. Chọn nội dung cần kiểm thử ở đúng tầng
+## 2. Test Each Concern at the Right Layer
 
-| Loại test | Mục tiêu phù hợp | Điều chưa chứng minh được |
+| Test Type | Appropriate Target | What It Still Does Not Prove |
 | --- | --- | --- |
-| Unit test với fake/mock | Quyết định nghiệp vụ, nhánh fallback, policy retry | Lệnh và byte thật trên Redis |
-| Adapter integration test | Key, serializer, TTL, command/script và kết quả | Toàn bộ cấu hình Spring hoặc đường HTTP |
-| Spring integration test | Bean, properties, cache manager, proxy và driver | Hành vi mọi topology production |
-| Test topology/lỗi | Discovery, redirect, timeout, reconnect, failover | SLA ở mọi hạ tầng thực tế |
-| Test tải chuyên biệt | Năng lực, latency và bão hòa | Tính đúng nghiệp vụ nếu assertion quá yếu |
+| Unit test with fake/mock | Business decisions, fallback branches, retry policy | Real commands and bytes on Redis |
+| Adapter integration test | Keys, serializers, TTL, commands/scripts, and results | Full Spring configuration or HTTP path |
+| Spring integration test | Beans, properties, cache manager, proxies, and drivers | Behavior across all production topologies |
+| Topology/fault test | Discovery, redirects, timeouts, reconnect, failover | SLAs on every real-world infrastructure |
+| Dedicated load test | Capacity, latency, and saturation | Business correctness if assertions are too weak |
 
-Không cần viết test riêng chỉ để chứng minh Redis có `SET` và `GET`. Dùng các lệnh thật để kiểm tra hợp đồng do **ứng dụng** quyết định: tên key, byte, cách ghi TTL, kết quả khi thiếu dữ liệu và điều kiện cạnh tranh.
+There is no need to write tests just to prove Redis has `SET` and `GET`. Use real commands to verify the contract defined by **the application**: key names, bytes, TTL attachment, missing-data behavior, and race conditions.
 
-Mock vẫn hữu ích cho lỗi khó tạo lặp lại hoặc cho logic thuần. Tránh tự viết một Redis giả gần đầy đủ trong unit test rồi coi kết quả của nó là bằng chứng semantics Redis.
+Mocks remain useful for hard-to-reproduce errors or pure logic. Avoid building a near-complete fake Redis in unit tests and treating its output as proof of Redis semantics.
 
-## 3. Chuẩn bị môi trường và phiên bản
+## 3. Preparing the Environment and Versions
 
-Cần JVM/test framework phù hợp, container runtime mà Testcontainers hỗ trợ và quyền tạo/chạy dependency thử nghiệm. Trên nhiều máy Windows, Redis Linux image chạy qua môi trường Linux containers của Docker Desktop hoặc một runtime tương ứng.
+You need an appropriate JVM/test framework, a container runtime supported by Testcontainers, and permission to create/run test dependencies. On many Windows machines, Linux Redis images run via Docker Desktop's Linux containers environment or an equivalent runtime.
 
-Kiểm tra môi trường thực thi test, không chỉ terminal cá nhân: IDE, daemon build và CI runner phải truy cập được runtime và registry cần thiết. Các yêu cầu được mô tả tại [Testcontainers: container runtime requirements](https://java.testcontainers.org/supported_docker_environment/).
+Check the actual test execution environment, not just a personal terminal: the IDE, build daemon, and CI runner must all reach the runtime and required registries. Requirements are documented at [Testcontainers: container runtime requirements](https://java.testcontainers.org/supported_docker_environment/).
 
-Một fixture nên ghi rõ:
+A fixture should specify:
 
 ```text
-JDK và test framework
-Phiên bản Testcontainers
-Phiên bản Redis image, ưu tiên tag cụ thể hoặc digest
-Phiên bản Java client giống ứng dụng cần kiểm tra
-Cấu hình Redis có liên quan tới kịch bản
+JDK and test framework
+Testcontainers version
+Redis image version, preferring a specific tag or digest
+Java client version matching the application under test
+Redis configuration relevant to the scenario
 ```
 
-Không dùng `redis:latest` cho một bài kiểm tra cần tái lập. Nếu production dùng Redis 7.4, test chỉ trên một nhánh mới hơn có thể bỏ sót việc ứng dụng vô tình dùng lệnh chưa được hỗ trợ ở production.
+Do not use `redis:latest` for a reproducible test. If production runs Redis 7.4, testing only on a newer branch can miss the application accidentally using a command not yet supported in production.
 
-Các ví dụ dưới dùng `redis:7.4.12-alpine` làm fixture cụ thể; đây là một tag có trong danh sách image chính thức được đối chiếu khi biên soạn. Chọn lại image/digest theo phiên bản triển khai và chính sách dependency của dự án, không hiểu fixture của bài là khuyến nghị nâng/hạ Redis production. Tham khảo [danh sách Docker Official Images cho Redis](https://raw.githubusercontent.com/docker-library/official-images/master/library/redis).
+The examples below use `redis:7.4.12-alpine` as a concrete fixture; this is a tag verified in the official image list at the time of writing. Re-select the image/digest based on your deployment version and project dependency policy, rather than taking the lesson's fixture as a recommendation to upgrade/downgrade production Redis. See the [Docker Official Images list for Redis](https://raw.githubusercontent.com/docker-library/official-images/master/library/redis).
 
-## 4. Dependency cho ví dụ Java độc lập
+## 4. Dependencies for Standalone Java Examples
 
-Ví dụ Gradle dưới đây minh họa một bộ dependency cho Java 17, JUnit Jupiter và Testcontainers 2.x. Nếu dự án đã dùng BOM của Spring Boot hoặc có bộ version quản lý tập trung, giữ chúng tương thích; không ép nâng riêng Testcontainers/client mà chưa kiểm tra cả bộ.
+The Gradle example below illustrates a dependency set for Java 17, JUnit Jupiter, and Testcontainers 2.x. If a project already uses a Spring Boot BOM or centrally managed versions, keep them compatible; do not force-upgrade Testcontainers or the client alone without checking the full set.
 
 ```groovy
 plugins {
@@ -88,17 +88,17 @@ test {
 }
 ```
 
-Các version là mốc của ví dụ, không phải tuyên bố chúng luôn mới nhất. Testcontainers 2.x dùng artifact `testcontainers-junit-jupiter`; nhiều bài viết 1.x dùng tên artifact khác. Không trộn tên artifact theo một thế hệ với BOM của thế hệ kia. Xem [JUnit quickstart của Testcontainers](https://java.testcontainers.org/quickstart/junit_5_quickstart/).
+These versions are example baselines, not claims that they are always the latest. Testcontainers 2.x uses the `testcontainers-junit-jupiter` artifact; many 1.x guides use a different artifact name. Do not mix artifact names from one generation with the BOM of another. See [Testcontainers JUnit quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/).
 
-JUnit 5.13.4 là một release xác định có thể dùng làm mốc ví dụ; thông tin release tại [JUnit 5.13.4](https://github.com/junit-team/junit-framework/releases/tag/r5.13.4). Khi tích hợp vào dự án đang có JUnit, tránh kéo nhiều engine/platform version mâu thuẫn.
+JUnit 5.13.4 is a specific release used as an example baseline; release details are at [JUnit 5.13.4](https://github.com/junit-team/junit-framework/releases/tag/r5.13.4). When integrating into an existing project with JUnit, avoid pulling conflicting engine/platform versions.
 
-`GenericContainer` đủ để chạy Redis image cho bài này. Các module Redis khác có thể cung cấp tiện ích, nhưng không bắt buộc cài thêm một module chỉ để khởi động một standalone Redis và expose port.
+`GenericContainer` is sufficient to run the Redis image for this lesson. Dedicated Redis modules may offer conveniences, but installing an extra module is not required just to start a standalone Redis and expose a port.
 
-## 5. Adapter nhỏ nhưng có hợp đồng thật
+## 5. A Small Adapter with a Real Contract
 
-Giả sử ứng dụng cache tên sản phẩm theo ID. Hợp đồng là key có namespace, value UTF-8, mọi ghi có TTL và phép ghi-if-absent không ghi đè entry đã có.
+Suppose the application caches product names by ID. The contract is a namespaced key, UTF-8 value, TTL on every write, and write-if-absent without overwriting an existing entry.
 
-File `ProductNameCache.java` trong package phù hợp của ứng dụng:
+File `ProductNameCache.java` in the appropriate application package:
 
 ```java
 import io.lettuce.core.SetArgs;
@@ -149,13 +149,13 @@ public final class ProductNameCache {
 }
 ```
 
-Mã ví dụ không tạo/đóng client vì adapter mượn một command interface do thành phần khác quản lý. Lỗi kết nối được truyền ra, khác kết quả thiếu key được biểu diễn bằng `Optional.empty()`.
+The example code does not create or close the client because the adapter borrows a command interface managed by another component. Connection errors propagate, distinct from a missing key represented as `Optional.empty()`.
 
-`SET` kèm TTL và tùy chọn NX là một yêu cầu đơn. Không thay bằng “kiểm tra tồn tại rồi ghi” hoặc “ghi rồi đặt TTL” nếu hợp đồng cần tránh cửa sổ xen kẽ/crash giữa các lệnh.
+`SET` with TTL and the `NX` option is a single request. Do not replace it with "check existence then write" or "write then set TTL" if the contract needs to avoid interleaving/crash windows between commands.
 
-## 6. Fixture JUnit với Redis container và cổng động
+## 6. JUnit Fixture with a Redis Container and Dynamic Port
 
-File test đặt cùng package với adapter:
+Test file placed in the same package as the adapter:
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -264,64 +264,64 @@ class RedisCacheIntegrationTest {
 }
 ```
 
-Đây là một bộ test adapter standalone, không cần khởi động toàn bộ Spring context. Không chỉ test kết quả trả về: test còn xác nhận key thực tế, kiểu dữ liệu và TTL của đường ghi có điều kiện.
+This is a standalone adapter test suite that does not need to boot the full Spring context. Beyond checking return values, the tests verify the actual key, data type, and TTL of the conditional write path.
 
-`getMappedPort(6379)` chỉ dùng khi container đã được khởi động; trong ví dụ extension thực hiện việc đó trước `@BeforeEach`. Dùng `getHost()` thay vì giả định host luôn là localhost. Cơ chế mapping được mô tả tại [Testcontainers networking](https://java.testcontainers.org/features/networking/).
+`getMappedPort(6379)` is only valid once the container has started; in the example, the extension handles that before `@BeforeEach`. Use `getHost()` rather than assuming the host is always localhost. Port mapping is described at [Testcontainers networking](https://java.testcontainers.org/features/networking/).
 
-Cổng 6379 là cổng **bên trong** Redis container. Host port do Testcontainers cấp có thể khác mỗi lần chạy, nên không ghim host port 6379 khiến hai build tranh chấp hoặc kết nối nhầm Redis cài sẵn.
+Port 6379 is the port **inside** the Redis container. The host port assigned by Testcontainers can differ on each run, so avoid pinning host port 6379, which causes concurrent builds to contend or accidentally connect to a pre-installed Redis.
 
-## 7. Startup, readiness và kiểm tra giao thức
+## 7. Startup, Readiness, and Protocol Checks
 
-Một process chạy không đồng nghĩa nó đã sẵn sàng phục vụ hợp đồng ứng dụng. Wait strategy xác định điều kiện readiness mà Testcontainers đợi, còn startup timeout giới hạn thời gian fixture được phép chờ.
+A running process does not mean it is ready to serve the application contract. A wait strategy defines the readiness condition Testcontainers waits for, while startup timeout bounds how long the fixture is allowed to wait.
 
-Ví dụ đợi cổng lắng nghe rồi dùng `PING` qua client sau khi kết nối. Với cấu hình phức tạp hơn, có thể cần healthcheck hoặc điều kiện log/giao thức phù hợp. Không chỉ `Thread.sleep(5000)` sau start rồi hy vọng mọi máy đều đủ nhanh. Các loại wait/startup có tại [Waiting for containers](https://java.testcontainers.org/features/startup_and_waits/).
+The example waits for a listening port and then runs `PING` through the client after connecting. For more complex setups, a healthcheck or log/protocol readiness condition may be needed. Never just call `Thread.sleep(5000)` after start and hope every machine is fast enough. Wait/startup mechanisms are documented at [Waiting for containers](https://java.testcontainers.org/features/startup_and_waits/).
 
-`PING` thành công mới xác nhận đường giao tiếp cơ bản; nó chưa chứng minh ACL cho script/Streams, TLS, serializer hoặc cache manager đã đúng. Những phần đó cần assertion riêng theo kịch bản.
+A successful `PING` only confirms basic communication; it does not prove ACLs for scripts/Streams, TLS, serializers, or the cache manager are configured properly. Those require separate scenario-specific assertions.
 
-Nếu ứng dụng dùng password/ACL/TLS, một test hoàn toàn không có chúng vẫn có ích cho adapter, nhưng không được coi là đã kiểm tra cấu hình bảo mật kết nối. Tạo fixture phù hợp hoặc nhóm test riêng cho yêu cầu đó.
+If the application uses passwords/ACLs/TLS, a test without them is still useful for the adapter, but it must not be considered a verification of connection security configuration. Create an appropriate fixture or a separate test group for that requirement.
 
-## 8. TTL: kiểm tra điều kiện cuối với ngân sách chờ
+## 8. TTL: Verify Eventual State with a Wait Budget
 
-Ba câu hỏi khác nhau nên có bằng chứng khác nhau:
+Three distinct questions require distinct evidence:
 
-1. Entry được ghi thành công và đọc được ngay trong cửa sổ hợp lý.
-2. Key có một hạn sống dương, thay vì persistent.
-3. Sau khi thời gian trôi, đọc không còn thấy entry.
+1. The entry was written successfully and is readable within a reasonable window.
+2. The key has a positive expiration rather than being persistent.
+3. After time passes, reading no longer finds the entry.
 
-Test hết hạn chỉ chờ tới khi `GET` thiếu có thể PASS ngay nếu adapter không hề ghi. Vì vậy ví dụ xác nhận có dữ liệu trước khi đợi thiếu. Test TTL chính xác bằng 2.000 ms dễ lỗi vì thời gian đã trôi giữa ghi và đọc; dùng khoảng/bound có ý nghĩa thay vì bằng tuyệt đối.
+An expiration test that only waits until `GET` misses can pass immediately if the adapter never wrote anything. Therefore, the example confirms data presence before waiting for absence. Asserting an exact 2,000 ms TTL is brittle because time elapses between write and read; use meaningful ranges/bounds instead of exact equality.
 
-Awaitility poll điều kiện cho tới khi đúng hoặc hết deadline. Nó không thay đổi thời gian Redis hay bảo đảm hệ thống chạy đúng ở một mili giây cụ thể. Cách dùng `atMost`, polling và assertion có tại [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
+Awaitility polls the condition until it holds or the deadline expires. It does not change Redis time or guarantee the system acts at an exact millisecond. Usage of `atMost`, polling, and assertions is covered in [Awaitility Usage](https://github.com/awaitility/awaitility/wiki/Usage).
 
-Khi CI bị dừng lịch quá lâu, cả assertion “đọc ngay còn tồn tại” cũng có thể thất bại với TTL rất ngắn. Chọn thời lượng đủ cho môi trường và tách test gắn TTL khỏi test hết hạn nếu cần; đừng tăng mọi TTL lên hàng phút làm cả suite chậm.
+When CI is stalled by scheduling delays for too long, even an "immediately readable" assertion can fail with a very short TTL. Choose a duration suited to the environment and separate TTL-attachment tests from expiration tests when needed; do not inflate all TTLs to minutes and slow down the entire suite.
 
-Không chờ notification `expired` đúng lúc TTL chạm 0 để chứng minh semantics đọc. Event hết hạn có thời điểm phát phụ thuộc việc dọn và subscriber có thể mất message. Kiểm tra đọc/key deadline và kiểm tra notification là hai bài toán khác nhau.
+Do not wait for an `expired` notification right when TTL hits 0 to prove read semantics. Expiration events are emitted depending on cleanup timing, and subscribers can drop messages. Testing read/key deadlines and testing notifications are two different problems.
 
-Không dùng `ignoreExceptions()` rộng trong vòng await: lỗi mạng kéo dài không nên được coi như một lần điều kiện chưa đạt hoặc một cache miss hợp lệ.
+Do not apply broad `ignoreExceptions()` inside an await loop: prolonged network failures must not be treated as an unmet condition or a valid cache miss.
 
-## 9. Cô lập dữ liệu giữa test
+## 9. Isolating Data Between Tests
 
-Static container trong ví dụ dùng chung cho các phương thức của một class. Mỗi test có namespace UUID riêng nên không phụ thuộc test trước đã ghi gì.
+The static container in the example is shared across the methods of one class. Each test gets its own UUID namespace so it does not depend on what previous tests wrote.
 
-Các chiến lược có thể chọn:
+Available strategies:
 
-| Chiến lược | Lợi ích | Đánh đổi |
+| Strategy | Benefits | Trade-offs |
 | --- | --- | --- |
-| Container mới mỗi test method | Cô lập process/dữ liệu mạnh | Startup lặp nhiều, suite chậm |
-| Một container mỗi class, key riêng mỗi method | Tốc độ tốt cho nhiều hợp đồng adapter | Phải quản lý namespace và tài nguyên dùng chung |
-| Container dùng chung nhiều class | Giảm startup thêm | Lifecycle/context/isolation phức tạp hơn |
-| Logical database riêng | Có thể thuận tiện trong standalone | Không đại diện Cluster, không tách RAM/CPU |
+| New container per test method | Strong process/data isolation | Repeated startups, slow suite |
+| One container per class, separate keys per method | Good speed for many adapter contracts | Must manage namespaces and shared resources |
+| Container shared across multiple classes | Reduces startup overhead further | More complex lifecycle/context/isolation |
+| Separate logical database | Can be convenient in standalone mode | Does not represent Cluster, does not isolate RAM/CPU |
 
-Với `@Container`, static field dùng chung trong phạm vi class; instance field có lifecycle theo từng test method. Extension JUnit của Testcontainers cần được sử dụng theo khả năng hỗ trợ của phiên bản; tài liệu lưu ý giới hạn với test execution song song. Ví dụ đặt chế độ tuần tự rõ ràng. Xem [Testcontainers JUnit integration](https://github.com/testcontainers/testcontainers-java/blob/main/docs/test_framework_integration/junit_5.md).
+With `@Container`, a `static` field is shared across the class scope; an instance field has a per-test-method lifecycle. Testcontainers' JUnit extension must be used according to your version's support; the documentation notes limitations with parallel test execution. The example explicitly sets sequential mode. See [Testcontainers JUnit integration](https://github.com/testcontainers/testcontainers-java/blob/main/docs/test_framework_integration/junit_5.md).
 
-Tránh `FLUSHALL`/`FLUSHDB` để dọn dữ liệu khi test khác đang dùng cùng Redis. Namespace riêng không cứu được test khác nếu một test xóa cả database.
+Avoid `FLUSHALL`/`FLUSHDB` to clean data when other tests use the same Redis. Separate namespaces cannot save another test if one test wipes the whole database.
 
-Với fixture riêng hoàn toàn và đã xác nhận endpoint, dọn cả database có thể là một lựa chọn kiểm soát được, nhưng phải là hợp đồng của fixture, không là lệnh cleanup mặc định được mang tới mọi môi trường.
+With a completely dedicated fixture and a verified endpoint, wiping the entire database can be a controlled option, but it must be part of the fixture's contract rather than a default cleanup command carried into every environment.
 
-Bộ test nhỏ có thể để container cuối class giải phóng toàn bộ dữ liệu. Suite lớn dùng chung lâu cần dọn các key đã tạo hoặc theo namespace bằng cơ chế giới hạn; không dựa vào TTL để ngay lập tức thu hồi mọi RAM.
+Small test suites can let the end-of-class container release all data. Long-lived shared suites should clean up created keys or namespaces using bounded mechanisms; do not rely on TTL to immediately reclaim all RAM.
 
-## 10. Kiểm tra cạnh tranh bằng điểm xuất phát được điều phối
+## 10. Testing Concurrency with a Coordinated Starting Gate
 
-Một test tuần tự không đủ chứng minh mẫu ghi-if-absent chống được hai caller cùng lúc. Có thể thêm test sau vào class, dùng một nhóm tác vụ với latch thay vì sleep để tạo cơ hội cạnh tranh:
+A sequential test is insufficient to prove a write-if-absent pattern guards against two simultaneous callers. You can add the following test to the class, using a task group with latches instead of sleeps to create contention:
 
 ```java
 @Test
@@ -363,15 +363,15 @@ void onlyOneCallerCreatesAnAbsentEntry() throws Exception {
 }
 ```
 
-Các lệnh thường có thể chia sẻ connection Lettuce theo mô hình của ví dụ. Không mang cùng giả định đó sang connection Jedis thô hoặc `MULTI`/lệnh blocking dùng chung.
+Regular commands can share a Lettuce connection as shown in this model. Do not carry that assumption over to raw Jedis connections or shared `MULTI`/blocking commands.
 
-Assertion kiểm tra tổng số caller được chấp nhận, không áp đặt luồng nào phải thắng. Đây là một kịch bản cạnh tranh có kiểm soát, không phải bằng chứng bao phủ mọi lịch thực thi hoặc một benchmark năng lực.
+The assertion checks the total count of accepted callers rather than forcing a specific thread to win. This is a controlled contention scenario, not proof covering every execution schedule or a capacity benchmark.
 
-Test cần hoàn tất mọi future trước khi teardown connection/container. Một tác vụ còn chạy sau test có thể viết vào Redis ở lúc test khác đã bắt đầu hoặc tạo lỗi khó tái lập.
+The test must complete all futures before tearing down the connection/container. A task still running after the test can write to Redis once the next test has started or cause hard-to-reproduce errors.
 
-## 11. Spring integration: cấp endpoint động cho bean thật
+## 11. Spring Integration: Supplying Dynamic Endpoints to Real Beans
 
-Khi muốn kiểm tra `StringRedisTemplate`, serializer của template hoặc cache manager/proxy, khởi động Spring context với endpoint của container. Với Spring Boot dùng nhóm property `spring.data.redis.*`, một fragment test có thể là:
+When you want to test `StringRedisTemplate`, template serializers, or cache managers/proxies, start the Spring context with the container's endpoint. For Spring Boot using `spring.data.redis.*` properties, a test fragment might look like:
 
 ```java
 @SpringBootTest
@@ -409,15 +409,15 @@ class ProductCacheSpringIntegrationTest {
 }
 ```
 
-Đây là fragment cho dự án có Spring Boot application và các import/dependency Spring test tương ứng. `@DynamicPropertySource` là static method nhận registry; các supplier cấp giá trị khi property được giải quyết. Cơ chế được mô tả tại [Spring Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
+This is a fragment for a project with a Spring Boot application and corresponding Spring test imports/dependencies. `@DynamicPropertySource` is a static method taking a registry; suppliers provide values when properties are resolved. The mechanism is described at [Spring Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/dynamic-property-sources.html).
 
-Profile test phải loại bỏ cấu hình mâu thuẫn như Redis URL, Sentinel, Cluster, TLS hoặc credentials production nếu fixture không cung cấp chúng. Chỉ thay host/port chưa đủ nếu một thuộc tính URL/topology khác mới là đường cấu hình được ứng dụng ưu tiên. Không để test fallback âm thầm tới Redis local khi Docker lỗi.
+The test profile must eliminate conflicting configurations such as Redis URLs, Sentinel, Cluster, TLS, or production credentials if the fixture does not supply them. Changing host/port alone is not enough if another URL/topology property takes precedence in the application. Never let tests silently fall back to local Redis when Docker fails.
 
-Với ứng dụng tự tạo client từ property riêng, phải cấp đúng property mà bean đó thật sự đọc. Đổi `spring.data.redis.port` không tác động một client tự tạo từ `REDIS_URI` nếu mã ứng dụng bỏ qua cấu hình Spring.
+If the application manually builds a client from custom properties, provide the exact properties that the bean actually reads. Changing `spring.data.redis.port` has no effect on a client constructed manually from `REDIS_URI` if application code ignores Spring properties.
 
-## 12. Service connection và vòng đời Spring context
+## 12. Service Connections and Spring Context Lifecycle
 
-Một lựa chọn khác trong các phiên bản Boot hỗ trợ là để container là bean test và dùng service connection:
+Another option in supported Boot versions is to expose the container as a test bean and use a service connection:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -432,131 +432,131 @@ class RedisTestInfrastructure {
 }
 ```
 
-Import cấu hình này vào test Spring phù hợp và dùng dependency `spring-boot-testcontainers` theo BOM của dự án. Trong mẫu này Spring Boot quản lý container bean; không đồng thời gắn một lifecycle JUnit khác lên cùng tài nguyên rồi dừng nó theo hai chủ sở hữu.
+Import this configuration into appropriate Spring tests and use the `spring-boot-testcontainers` dependency per your project's BOM. In this pattern, Spring Boot manages the container bean; do not simultaneously attach another JUnit lifecycle to the same resource and stop it under two owners.
 
-`name = "redis"` là gợi ý để Boot nhận diện dịch vụ khi kiểu bean là GenericContainer; tên repository mirror nội bộ có thể không tự nhận diện được. Cơ chế và điều kiện được trình bày trong [Spring Boot Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html).
+`name = "redis"` hints to Boot how to identify the service when the bean type is `GenericContainer`; internal mirror repository names might not be auto-detected. The mechanism and conditions are covered in [Spring Boot Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html).
 
-Điểm quan trọng với context caching:
+A critical point with context caching:
 
 ```text
-Spring context còn sống → connection factory/client còn dùng endpoint cũ
-Container do một class test quản lý đã dừng → endpoint không còn phục vụ
-Class test sau tái sử dụng context → lỗi kết nối dù cấu hình nguồn nhìn giống nhau
+Spring context stays alive -> connection factory/client still uses old endpoint
+Container managed by one test class has stopped -> endpoint no longer serves
+Subsequent test class reuses the context -> connection errors even though source configs look identical
 ```
 
-Không ghép container static dừng cuối class với một context dùng chung lâu hơn mà không đánh giá vòng đời. Có thể chọn container bean sống theo context, một lifecycle chung được thiết kế rõ, hoặc chủ động làm mới context ở ranh giới phù hợp. Không thêm `@DirtiesContext` ở mọi nơi để che lỗi sở hữu tài nguyên mà chưa hiểu chi phí.
+Do not pair a static container that stops at the end of a class with a context cached longer without evaluating lifecycles. You can choose a container bean scoped to the context, an explicitly designed shared lifecycle, or proactively refresh the context at appropriate boundaries. Do not scatter `@DirtiesContext` everywhere to mask resource ownership issues without understanding the cost.
 
-## 13. Kiểm tra serializer và cấu trúc dữ liệu có chủ đích
+## 13. Testing Serializers and Data Structures Deliberately
 
-Sau test String đơn giản, mở rộng theo hợp đồng ứng dụng:
+Beyond simple String tests, expand according to the application contract:
 
-| Hợp đồng | Assertion có ý nghĩa |
+| Contract | Meaningful Assertions |
 | --- | --- |
-| JSON cache | Round-trip DTO; field/version đúng; raw bytes phù hợp reader khác |
-| Hash | Đúng key, field/value; `putAll` có semantics merge được mong đợi |
-| Counter | Phép tăng không mất cập nhật; value thật là dạng số Redis xử lý được |
-| Set | Member trùng không tăng số lượng theo biểu diễn đã serialize |
-| Sorted Set | Cập nhật score cùng member; truy vấn đúng thứ hạng/ngưỡng |
-| Streams | ID, đọc group, ACK/PEL và phục hồi theo hợp đồng |
-| Lua | Nhánh chấp nhận/từ chối; trạng thái cuối khi đầu vào không hợp lệ |
+| JSON cache | DTO round-trip; fields/versions accurate; raw bytes compatible with other readers |
+| Hash | Correct key, fields/values; `putAll` has expected merge semantics |
+| Counter | Increments lose no updates; actual value is numeric in a format Redis handles |
+| Set | Duplicate members do not increase count under serialized representation |
+| Sorted Set | Score update on same member; rank/range queries match expected thresholds |
+| Streams | IDs, group reads, ACK/PEL, and recovery per contract |
+| Lua | Accept/reject branches; final state on invalid inputs |
 
-Round-trip cùng serializer hiện tại chưa chứng minh đọc được dữ liệu từ phiên bản trước. Dùng fixture byte lịch sử hoặc ma trận writer–reader nếu dữ liệu sống qua nhiều lần deploy.
+Round-tripping with the current serializer alone does not prove backward compatibility with data from prior versions. Use historical byte fixtures or a writer–reader matrix if data survives across deployments.
 
-Với schema số tiền, timestamp, ID lớn hoặc enum, kiểm tra ý nghĩa chứ không chỉ parser chạy không lỗi. Key có Unicode/định dạng khác nhau cũng có thể làm client đọc một key khác dù log hiển thị gần giống.
+For monetary amounts, timestamps, large IDs, or enums, verify semantic values rather than just that the parser ran without error. Keys with differing Unicode forms/formatting can also cause a client to read a different key even when logs look nearly identical.
 
-Cần kiểm tra `TYPE` hoặc byte thật ở một vài ranh giới quan trọng, nhưng không buộc mọi test phải biết mọi chi tiết nội bộ của adapter. Assertion nên gắn với hợp đồng cần giữ, không sao chép từng dòng triển khai thành một test tương ứng.
+Checking `TYPE` or raw bytes at a few critical boundaries is valuable, but do not force every test to know every internal detail of the adapter. Assertions should bind to the contract being upheld, not mirror each implementation line one-for-one.
 
-## 14. Test lỗi phải có trạng thái và deadline rõ ràng
+## 14. Fault Tests Need Clear States and Deadlines
 
-Tắt container giữa một bộ test có thể kiểm tra một đường mất kết nối, nhưng nó cũng phá fixture cho các test còn lại nếu container dùng chung. Tách test gây gián đoạn thành class/fixture riêng hoặc có quy trình khôi phục được xác minh.
+Stopping a container mid-suite can test a disconnection path, but it also breaks the fixture for remaining tests if the container is shared. Isolate disruptive tests into a separate class/fixture or provide a verified recovery procedure.
 
-Các lỗi cần phân biệt:
+Failures to distinguish:
 
-- **Kết nối bị từ chối:** endpoint không phục vụ ở thời điểm mở kết nối.
-- **Đường mạng bị giữ hoặc response bị chậm:** khác lỗi kết nối tức thời.
-- **Server trả lỗi Redis:** sai kiểu, quyền, script hoặc bộ nhớ.
-- **Mất response sau lệnh ghi:** kết quả có thể chưa biết, không được suy lệnh chưa thực hiện.
-- **Client/pool đầy:** tài nguyên ứng dụng bão hòa dù Redis còn chạy.
+- **Connection refused:** endpoint is not serving when opening the connection.
+- **Hung network or slow response:** differs from immediate connection failure.
+- **Server returns Redis error:** wrong type, permissions, script, or out-of-memory error.
+- **Lost response after write:** outcome may be unknown; do not assume the command did not execute.
+- **Client/pool exhausted:** application resources saturated even while Redis is healthy.
 
-Chọn công cụ tạo lỗi theo mục tiêu. Một network proxy phù hợp có thể tạo latency/disconnect; một cấu hình ACL thật kiểm tra `NOPERM`; một giới hạn memory thật kiểm tra lỗi ghi. Không thay tất cả bằng một câu `throw new RuntimeException()` rồi gọi là test tích hợp mạng.
+Choose fault injection tools to match the goal. A suitable network proxy can inject latency/disconnects; a real ACL configuration tests `NOPERM`; an actual memory limit tests write failures. Do not replace everything with `throw new RuntimeException()` and call it a network integration test.
 
-Mỗi kịch bản cần xác định mốc kích hoạt, kết quả mong đợi, deadline và trách nhiệm dữ liệu còn lại. Với retry, kiểm tra tác dụng phụ và số lần thực thi, không chỉ cuối cùng lời gọi có trả thành công hay không.
+Each scenario must define the trigger point, expected outcome, deadline, and responsibility for leftover data. For retries, verify side effects and execution counts, not merely whether the final call returned successfully.
 
-## 15. Cấu hình server phải khớp giả thuyết đang thử
+## 15. Server Configuration Must Match the Hypothesis Under Test
 
-Container mặc định có thể đủ cho key/TTL cơ bản, nhưng không tự kiểm tra lưu bền, eviction hoặc replication. Một số ví dụ khác cần fixture riêng:
+A default container may suffice for basic keys/TTLs, but it does not automatically test persistence, eviction, or replication. Other hypotheses require dedicated fixtures:
 
-| Giả thuyết | Fixture cần thiết |
+| Hypothesis | Required Fixture |
 | --- | --- |
-| AOF bảo vệ dữ liệu qua restart theo chính sách | Cấu hình persistence và vòng đời storage/process cụ thể |
-| Hành vi khi `maxmemory` đầy | Ngân sách memory/policy được đặt có kiểm soát |
-| ACL và TLS | User, quyền, certificate và endpoint tương ứng |
-| Sentinel failover | Nhiều Redis/Sentinel với địa chỉ announce truy cập được |
-| Cluster redirect/cross-slot | Redis Cluster thật và đường mạng tới node được công bố |
-| Đọc replica có độ trễ | Topology replication và điểm đọc đúng vai trò |
+| AOF protects data across restarts per policy | Explicit persistence config and storage/process lifecycle |
+| Behavior when `maxmemory` is full | Controlled memory budget and eviction policy |
+| ACL and TLS | Corresponding users, permissions, certificates, and endpoints |
+| Sentinel failover | Multiple Redis/Sentinel nodes with reachable announced addresses |
+| Cluster redirects/cross-slot | Real Redis Cluster and network paths to announced nodes |
+| Stale replica reads | Replication topology and role-appropriate read points |
 
-Không coi restart một container không gắn storage cần thiết là test khôi phục dữ liệu bền. Cũng không gắn volume dùng lại tình cờ rồi cho dữ liệu test rò sang lần chạy sau.
+Do not treat restarting a container without the required persistent storage as a durable data recovery test. Likewise, do not attach an accidentally reused volume that leaks test data into the next run.
 
-Với Cluster, cổng động và địa chỉ mà node công bố phải được xử lý cho cả giao tiếp client–node và node–node. Một standalone Redis không phát ra các ràng buộc `MOVED`/`ASK`/slot tương ứng, nên test đó không thể xác nhận client Cluster đã cấu hình đúng.
+For Cluster, dynamic ports and node-announced addresses must be handled for both client–node and node–node communication. A standalone Redis does not emit `MOVED`/`ASK`/slot constraints, so such a test cannot confirm a Cluster client is configured properly.
 
-## 16. CI: tái lập môi trường và giữ lỗi có thể chẩn đoán
+## 16. CI: Reproduce the Environment and Keep Failures Diagnosable
 
-Một pipeline cần đủ tài nguyên cho runtime, pull image, khởi động fixture và JVM. Startup timeout nên xét thời gian máy CI có thể cần, nhưng không dùng timeout rất lớn để che một image không chạy hoặc endpoint sai.
+A pipeline needs sufficient resources for the runtime, image pulls, fixture startup, and JVM. Startup timeouts should account for CI machine variance, but do not use massive timeouts to hide a broken image or wrong endpoint.
 
-Các thông tin hữu ích khi lỗi gồm:
+Useful diagnostics on failure include:
 
-- Test case và bước đang thực hiện.
-- Redis image/tag hoặc digest.
-- Phiên bản client/Testcontainers/JDK.
-- Container logs và exit code nếu có.
-- Endpoint được mapping, đã che thông tin bí mật.
-- Exception đầy đủ và các mốc startup/connect/command.
+- Test case and step in progress.
+- Redis image/tag or digest.
+- Client/Testcontainers/JDK versions.
+- Container logs and exit code if available.
+- Mapped endpoint, with secrets masked.
+- Full exception and startup/connect/command timestamps.
 
-Phân loại lỗi pull image, registry rate limit, runtime không truy cập được và assertion nghiệp vụ. Thử chạy lại mãi một assertion sai làm CI xanh không tạo được bằng chứng đúng.
+Categorize image pull failures, registry rate limits, unreachable runtimes, and business assertion failures. Re-running a broken assertion until CI turns green does not produce valid evidence.
 
-Nếu test bắt buộc cần Redis, không mặc định bỏ qua toàn bộ khi không có Docker rồi báo build đã xác minh tích hợp. Có thể có nhóm test opt-in cho một workflow cụ thể, nhưng kết quả phải thể hiện rõ nhóm nào đã chạy và nhóm nào chưa.
+If tests strictly require Redis, do not silently skip all of them when Docker is absent and report the build as integration-verified. You may have opt-in test groups for specific workflows, but reporting must clearly indicate which groups ran and which did not.
 
-Container reuse qua nhiều lần chạy là một cơ chế khác với static container dùng chung trong một class. Testcontainers ghi rõ reuse còn mang tính experimental và không phù hợp làm mặc định CI; nó giữ container qua lần chạy nên cần đánh giá dữ liệu và cleanup. Xem [Reusable Containers](https://java.testcontainers.org/features/reuse/).
+Container reuse across runs differs from a static container shared within one class. Testcontainers explicitly notes reuse is experimental and unsuitable as a CI default; it preserves containers across runs, requiring careful evaluation of data and cleanup. See [Reusable Containers](https://java.testcontainers.org/features/reuse/).
 
-## 17. Tốc độ suite và độ tin cậy
+## 17. Suite Speed and Reliability
 
-Có thể giảm thời gian bằng cách dùng một container cho nhóm test tương thích, giữ setup nhỏ và chỉ khởi động Spring context khi cần kiểm tra wiring thật. Không phải mọi adapter test đều cần `@SpringBootTest`.
+You can reduce runtime by sharing one container across compatible tests, keeping setup minimal, and starting a Spring context only when real bean wiring needs verification. Not every adapter test needs `@SpringBootTest`.
 
-Giữ các nguyên tắc:
+Keep these principles:
 
-- Mỗi test tạo dữ liệu mình cần và không dựa vào thứ tự chạy.
-- Không để clock, UUID, random hoặc thread schedule quyết định một kết quả phải cố định ngoài ý muốn.
-- Với kết quả có thể nhiều thứ tự hợp lệ, kiểm tra bất biến đúng thay vì ép thứ tự ngẫu nhiên.
-- Mọi future/task được chờ có deadline và kết thúc trước teardown.
-- Client/connection/executor do test tạo được đóng theo quyền sở hữu.
-- Retry của chính bài test không được che lỗi không ổn định mà chưa có nguyên nhân.
+- Each test creates the data it needs and does not rely on execution order.
+- Do not let clocks, UUIDs, randomness, or thread scheduling unintentionally dictate an expected fixed outcome.
+- When multiple orderings are valid, assert the true invariant rather than enforcing an arbitrary order.
+- Every future/task is awaited with a deadline and finishes before teardown.
+- Clients/connections/executors created by a test are closed according to ownership.
+- Test-level retries must not mask flaky failures without identifying root causes.
 
-Một test tích hợp chức năng không phải benchmark. Nếu nó hoàn tất 1.000 command trong một thời gian trên laptop, chưa thể suy năng lực production. Test hiệu năng cần mô hình tải, môi trường, thống kê và tiêu chí riêng.
+A functional integration test is not a benchmark. Completing 1,000 commands in some duration on a laptop does not extrapolate to production capacity. Performance testing requires dedicated load models, environments, statistics, and criteria.
 
-## 18. Bài thực hành mở rộng
+## 18. Extended Practice Exercises
 
-Từ ví dụ adapter, thực hiện lần lượt trong dự án thử nghiệm:
+Starting from the adapter example, perform these steps in order in a sandbox project:
 
-1. Chạy test từ IDE và build tool mà không có Redis cài sẵn trên cổng 6379.
-2. Cố tình đổi adapter thành `SET` không TTL, xác nhận test bắt được lỗi hợp đồng.
-3. Cố tình tách ghi-if-absent thành “GET rồi SET”, quan sát vì sao test cạnh tranh cần thiết và không đảm bảo lịch nào cũng lộ race ngay.
-4. Thêm fixture byte có tiếng Việt và một payload lịch sử để kiểm tra serializer.
-5. Thêm test Hash field numeric hoặc Sorted Set theo nhu cầu ứng dụng.
-6. Tạo một lớp Spring test xác nhận cache manager/prefix thực tế, không chỉ template đọc được.
-7. Tách một fixture riêng để kiểm tra lỗi kết nối và kết quả unknown của một lệnh ghi.
-8. Ghi rõ những gì standalone test đã xác minh và những gì cần bộ test topology riêng.
+1. Run the tests from your IDE and build tool without a local Redis installed on port 6379.
+2. Intentionally change the adapter to `SET` without TTL and confirm the test catches the contract violation.
+3. Intentionally split write-if-absent into "GET then SET"; observe why a concurrency test is needed and why not every thread schedule exposes the race immediately.
+4. Add a Vietnamese-text byte fixture and a historical payload to test the serializer.
+5. Add a Hash numeric field or Sorted Set test matching your application's needs.
+6. Create a Spring test class that verifies the actual cache manager/prefix, not only template reads.
+7. Separate a dedicated fixture to test connection errors and unknown outcomes of a write command.
+8. Document what the standalone tests proved and what requires a dedicated topology test suite.
 
-Những bước cố ý làm sai chỉ dành cho bài tập/nhánh thử nghiệm để đánh giá chất lượng assertion; không giữ triển khai sai trong mã ứng dụng sau khi hoàn tất.
+The intentional breakage steps are solely for exercises/experimental branches to evaluate assertion quality; do not keep broken implementations in application code afterward.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Mock `RedisTemplate` chưa kiểm chứng được những hợp đồng byte/TTL nào?
-2. Vì sao phải dùng `getHost()` và `getMappedPort()` thay vì cố định localhost:6379?
-3. Static `@Container` khác instance `@Container` ở vòng đời nào?
-4. Một test chỉ chờ tới khi key thiếu có thể PASS sai trong trường hợp nào?
-5. Vì sao namespace riêng vẫn không ngăn được test khác gọi FLUSHDB làm hỏng dữ liệu?
-6. Một Spring context được cache lâu hơn container của class test có thể gây lỗi gì?
-7. Tắt Redis container và tạo response timeout sau lệnh ghi có phải cùng một kịch bản lỗi không?
-8. Một Redis standalone trong Testcontainers có chứng minh logic failover Sentinel/Cluster đúng không?
+1. Which byte/TTL contracts does mocking `RedisTemplate` fail to verify?
+2. Why must you use `getHost()` and `getMappedPort()` instead of hardcoding `localhost:6379`?
+3. How does a static `@Container` differ in lifecycle from an instance `@Container`?
+4. Under what circumstances can a test that only waits until a key is missing produce a false PASS?
+5. Why does a dedicated namespace still fail to prevent another test's `FLUSHDB` from corrupting data?
+6. What error can occur if a Spring context is cached longer than a test class's container?
+7. Are stopping the Redis container and causing a response timeout after a write command the same failure scenario?
+8. Does a standalone Redis in Testcontainers prove Sentinel/Cluster failover logic is correct?
 
-Một bộ test tích hợp hữu ích kiểm chứng hợp đồng ứng dụng trên server thật trong một fixture có phiên bản, lifecycle và dữ liệu rõ ràng. Testcontainers cung cấp dependency có thể tái lập; độ tin cậy của bằng chứng vẫn đến từ assertion đúng, giới hạn chờ hợp lý và phạm vi kiểm thử được xác định cụ thể.
+A useful integration test suite verifies application contracts against a real server inside a fixture with explicit versions, lifecycles, and data. Testcontainers provides reproducible dependencies; the trustworthiness of the evidence still comes from accurate assertions, reasonable wait bounds, and well-defined test scope.

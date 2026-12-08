@@ -1,14 +1,14 @@
-# Đồng bộ timeout và giới hạn request giữa các tầng
+# Synchronizing Timeouts and Request Limits Across Layers
 
-Một ứng dụng Java triển khai trên Apache Tomcat thường không nhận request trực tiếp từ trình duyệt. Request có thể đi qua CDN, Web Application Firewall (WAF), load balancer, reverse proxy, Tomcat Connector, servlet/filter, thư viện HTTP client rồi tới database hoặc một service khác. **Mỗi tầng có đồng hồ timeout, hàng đợi, bộ đệm và giới hạn kích thước riêng**. Nếu các giới hạn này được đặt độc lập, người dùng có thể thấy 413, 400, 408, 499, 502 hoặc 504 dù ứng dụng cuối cùng vẫn xử lý thành công, hoặc ngược lại, request đã bị proxy đóng trong khi thread Tomcat tiếp tục bận.
+A Java application deployed on Apache Tomcat rarely receives requests directly from a browser. A request may pass through a CDN, Web Application Firewall (WAF), load balancer, reverse proxy, Tomcat Connector, servlet/filter, HTTP client library, and then reach a database or downstream service. **Each layer has its own timeout clocks, queues, buffers, and size limits.** If these limits are configured independently, users may see 413, 400, 408, 499, 502, or 504 even when the application ultimately succeeds—or conversely, the proxy has already closed the request while a Tomcat thread stays busy.
 
-Đồng bộ timeout và request limit không có nghĩa đặt cùng một con số ở tất cả các tầng. Connection timeout, read-idle timeout, keep-alive timeout, deadline toàn request, giới hạn header và kích thước payload **đo những thứ khác nhau**. Một thiết kế đúng phải phân biệt rõ ý nghĩa của từng tham số, chọn ngân sách thời gian theo nghiệp vụ và giữ quyền kiểm soát khi quá tải. Sau đó phải kiểm chứng bằng request thật, log ở nhiều tầng và phép đo dưới tải.
+Synchronizing timeouts and request limits does not mean setting the exact same number at every layer. Connect timeouts, read-idle timeouts, keep-alive timeouts, overall request deadlines, header limits, and payload limits **measure different things**. A sound design clearly distinguishes what each parameter means, allocates time budgets per business operation, and preserves control under overload. Afterward, it must be verified using real requests, multi-layer logs, and measurements under load.
 
-Bài học thuộc chương **Proxy và cân bằng tải** của module RUNTIME_SERVLET_CONTAINER_TOMCAT. Module học kiến trúc và vận hành Tomcat như servlet container cho ứng dụng Java, từ connector, vòng đời servlet, classloader, WAR, session và JNDI đến TLS, logging, giám sát, hiệu năng và xử lý sự cố production. Bài này tập trung vào việc làm cho những tầng mạng và ứng dụng cùng hiểu một yêu cầu dịch vụ, tránh timeouts/limits mâu thuẫn và hỗ trợ rollout, rollback có kiểm chứng.
+This lesson belongs to the **Proxy and Load Balancing** chapter of the `RUNTIME_SERVLET_CONTAINER_TOMCAT` module. The module covers Tomcat architecture and operations as a servlet container for Java applications—from connectors, servlet lifecycle, classloaders, WARs, sessions, and JNDI to TLS, logging, monitoring, performance, and production troubleshooting. This lesson focuses on aligning network and application layers around a unified service contract, avoiding conflicting timeouts/limits, and supporting verified rollouts and rollbacks.
 
-## 1. Bức tranh end-to-end
+## 1. The end-to-end picture
 
-Một topology thường gặp:
+A common topology:
 
 ~~~mermaid
 flowchart LR
@@ -18,171 +18,171 @@ flowchart LR
     T --> S[Servlet / framework]
     S --> H[Outbound HTTP client]
     S --> D[(Database)]
-    H --> X[Service phụ thuộc]
+    H --> X[Dependent service]
 ~~~
 
-Không phải hệ thống nào cũng có đủ các tầng trong sơ đồ. Có cụm dùng cloud load balancer chuyển trực tiếp tới Tomcat, có cụm Nginx terminate TLS và forward HTTP, có hệ thống dùng AJP thay vì HTTP, hoặc proxy sidecar nằm cạnh ứng dụng.
+Not every system includes all layers in the diagram. Some clusters use a cloud load balancer forwarding directly to Tomcat, some have Nginx terminating TLS and forwarding HTTP, some use AJP instead of HTTP, or a sidecar proxy sits alongside the application.
 
-Mỗi tầng có thể chặn request trước khi đến Tomcat:
+Every layer can reject a request before it reaches Tomcat:
 
-| Tầng | Timeout thường gặp | Giới hạn thường gặp |
+| Layer | Typical timeouts | Typical limits |
 |---|---|---|
 | API client | Connect, request deadline, socket read | Upload size, retry budget |
-| Edge LB/CDN/WAF | Idle connection, backend response, request timeout tùy sản phẩm | Body/header limit, connection/rate limits |
-| Reverse proxy | Client header/body read, upstream connect/send/read, keep-alive | client_max_body_size, header buffers, buffer capacity |
-| Tomcat Connector | connectionTimeout, keepAliveTimeout, upload timeout tùy cấu hình | maxConnections, maxThreads, maxHttpRequestHeaderSize, maxParameterCount |
+| Edge LB/CDN/WAF | Idle connection, backend response, product-specific request timeout | Body/header limits, connection/rate limits |
+| Reverse proxy | Client header/body read, upstream connect/send/read, keep-alive | `client_max_body_size`, header buffers, buffer capacity |
+| Tomcat Connector | `connectionTimeout`, `keepAliveTimeout`, configurable upload timeout | `maxConnections`, `maxThreads`, `maxHttpRequestHeaderSize`, `maxParameterCount` |
 | Servlet/framework | Async timeout, request/deadline/interceptor timeout | Multipart config, validation, per-endpoint quotas |
-| HTTP client/DB | Pool wait, connect, response/read, query timeout | Pool size, payload limit, số kết nối |
+| HTTP client/DB | Pool wait, connect, response/read, query timeout | Pool size, payload limit, connection count |
 
-**Nguyên tắc:** xác định tầng nào phát sinh lỗi trước. Không sửa Tomcat connectionTimeout khi request bị proxy từ chối do client_max_body_size; cũng không chỉ nâng proxy_read_timeout nếu database query mắc kẹt không có timeout.
+**Principle:** identify which layer raised the error first. Do not tweak Tomcat `connectionTimeout` when the proxy rejected the request due to `client_max_body_size`; nor simply raise `proxy_read_timeout` if an unbounded database query is stuck.
 
-## 2. Ba loại thời gian phải tách rời
+## 2. Three types of time to keep separate
 
 ### 2.1. Connect timeout
 
-Connect timeout giới hạn thời gian thiết lập kết nối TCP tới endpoint tiếp theo, có thể bao gồm hoặc không bao gồm các pha khác tùy thư viện. Ví dụ Nginx proxy_connect_timeout giới hạn thời gian chờ kết nối tới upstream Tomcat, **không phải thời gian Servlet được phép chạy**.
+A connect timeout bounds the time to establish a TCP connection to the next endpoint, possibly including or excluding adjacent phases depending on the library. For example, Nginx `proxy_connect_timeout` bounds waiting to connect to the Tomcat upstream—**not how long a Servlet is allowed to run**.
 
-Một kết nối đã thiết lập thành công trong 10 ms vẫn có thể đợi 50 giây để đọc response. Tăng connect timeout lên 60 giây không khắc phục một Servlet xử lý chậm sau khi TCP đã kết nối.
+A connection established in 10 ms can still wait 50 seconds to read a response. Raising the connect timeout to 60 seconds will not cure a slow Servlet after TCP has already connected.
 
 ### 2.2. Idle/read/write timeout
 
-Read timeout thường giới hạn **khoảng thời gian không nhận thêm dữ liệu** ở một pha đọc. Với Nginx proxy_read_timeout, timeout áp dụng giữa hai lần đọc liên tiếp từ upstream, không phải deadline tổng để nhận toàn bộ response.
+A read timeout typically bounds **an interval with no incoming data** during a read phase. In Nginx, `proxy_read_timeout` applies between two successive reads from the upstream, not as a total deadline to receive the entire response.
 
-Ví dụ Tomcat gửi một byte mỗi 20 giây và proxy_read_timeout là 30 giây: một response kéo dài vài phút có thể không kích hoạt timeout này vì từng khoảng nghỉ đều dưới 30 giây.
+For instance, if Tomcat emits one byte every 20 seconds and `proxy_read_timeout` is 30 seconds, a multi-minute response may never trip this timeout because each quiet gap is under 30 seconds.
 
-Tương tự, timeout ghi dữ liệu xuống upstream hoặc client có thể đo khoảng chờ giữa các thao tác gửi, không phải thời lượng toàn bộ request/response.
+Similarly, upstream or client write timeouts often measure wait gaps between successive write operations rather than total request/response duration.
 
-### 2.3. Deadline toàn request
+### 2.3. Overall request deadline
 
-**Deadline** là thời điểm cuối cùng một yêu cầu nghiệp vụ phải có kết quả. Ví dụ API đồng bộ cần hoàn tất trong tối đa 50 giây từ lúc được ứng dụng tiếp nhận, bao gồm gọi database, service phụ thuộc và xử lý dữ liệu.
+A **deadline** is the final time by which a business operation must produce a result. For example, a synchronous API must complete within 50 seconds from application receipt, including database calls, dependent services, and processing.
 
-Một deadline có thể được ứng dụng thực thi thông qua cancellation token, context deadline, interceptor hoặc framework-specific timeout. Không thể chỉ dùng Tomcat connectionTimeout để tạo deadline nghiệp vụ, vì thuộc tính này chủ yếu liên quan đến đọc kết nối/request line, không phải giới hạn tổng thời gian xử lý đồng bộ trong Servlet.
+An application can enforce deadlines via cancellation tokens, context deadlines, interceptors, or framework-specific timeouts. Tomcat's `connectionTimeout` alone cannot create a business deadline, because that attribute primarily governs connection/request-line reads rather than total synchronous Servlet execution time.
 
 ### 2.4. Keep-alive timeout
 
-HTTP keep-alive timeout là thời gian socket có thể ở trạng thái chờ **request tiếp theo** trên một kết nối tái sử dụng, không phải thời gian cho request đang xử lý.
+An HTTP keep-alive timeout is how long an idle socket may wait for **the next request** on a reused connection—not time allotted for an in-flight request.
 
-Tomcat keepAliveTimeout và Nginx keepalive_timeout nói đến vòng đời kết nối nhàn rỗi ở những phía khác nhau. Hai con số không cần bằng nhau, nhưng phải phù hợp chiến lược connection pooling và tránh socket bị đóng sớm dẫn tới reconnect/reset quá thường xuyên.
+Tomcat's `keepAliveTimeout` and Nginx's `keepalive_timeout` govern idle connection lifecycles on different sides. The two numbers need not match, but they should align with connection pooling to avoid premature closes causing excessive reconnects/resets.
 
-### 2.5. Bảng phân biệt nhanh
+### 2.5. Quick comparison table
 
-| Khái niệm | Đồng hồ bắt đầu ở đâu? | Không nên hiểu nhầm thành |
+| Concept | Where the clock starts | Do not mistake it for |
 |---|---|---|
-| TCP connect | Khi thiết lập kết nối tới peer | Thời gian xử lý nghiệp vụ |
-| Header read | Khi chờ request headers | Thời gian đọc toàn bộ upload và response |
-| Request body read | Khi chờ body từ client hoặc gửi upstream | Deadline của API |
-| Upstream read-idle | Khi chờ dữ liệu response từ upstream | Tổng thời gian response |
-| Application deadline | Khi logic đặt hạn hoàn tất nghiệp vụ | Timeout của connection idle |
-| Keep-alive idle | Sau request trên kết nối tái sử dụng | Timeout của request đang chạy |
-| Queue wait | Khi chưa có tài nguyên để xử lý request | Connect timeout của backend |
+| TCP connect | When establishing connection to peer | Business processing duration |
+| Header read | While waiting for request headers | Time to read entire upload and response |
+| Request body read | While reading client body or sending upstream | API deadline |
+| Upstream read-idle | While waiting for response bytes from upstream | Total response duration |
+| Application deadline | When logic sets the completion limit | Connection idle timeout |
+| Keep-alive idle | After a request finishes on a reused connection | Active request timeout |
+| Queue wait | While waiting for a free resource to process a request | Backend connect timeout |
 
-## 3. Vẽ timeline trước khi chọn con số
+## 3. Draw the timeline before picking numbers
 
-Giả sử request đồng bộ từ client qua Nginx tới Tomcat rồi database:
+Suppose a synchronous request travels from client through Nginx to Tomcat and then the database:
 
 ~~~text
 0 ms           8 ms          20 ms          300 ms       1 500 ms
 |---------------|--------------|---------------|-------------|
 Client -> LB   LB -> Nginx    Nginx -> Tomcat  App -> DB   Response
 
-Các khoảng còn có thể gồm:
-- TLS handshake và xác minh chứng chỉ.
-- Chờ kết nối hoặc thread rảnh tại proxy/Tomcat.
-- Đọc header/body của client.
-- Buffering request ở reverse proxy.
-- Thực hiện auth, filter, JDBC query, outbound HTTP call.
-- Streaming hoặc buffering response về client.
+Additional intervals may include:
+- TLS handshake and certificate verification.
+- Waiting for an available connection or thread at proxy/Tomcat.
+- Reading client headers/body.
+- Buffering the request in the reverse proxy.
+- Executing auth, filters, JDBC queries, and outbound HTTP calls.
+- Streaming or buffering the response back to the client.
 ~~~
 
-Thời gian đo tại mỗi tầng có điểm bắt đầu/kết thúc khác nhau. Chẳng hạn ứng dụng báo xử lý 1.2 giây nhưng client thấy 2.5 giây vì còn thời gian upload, queueing, network và tải response.
+Measurements at each layer start and end at different points. An app may report 1.2 seconds of processing while the client observes 2.5 seconds due to upload transfer, queueing, network latency, and response download.
 
-### 3.1. Công thức ngân sách sơ bộ
+### 3.1. Rough budget formula
 
-Với một API không streaming, có thể dự trù:
+For a non-streaming API, you can estimate:
 
 ~~~text
-Tổng latency quan sát tại client
+Total client-observed latency
   ≈ TLS/network + ingress queue
     + request transfer/buffering
     + app queue + business processing
     + response transfer + proxy overhead
 ~~~
 
-Đây là công thức mô tả, **không** dùng để cộng thời gian timeout thành một deadline. Timeout có thể chồng lấn nhau; một số phase diễn ra song song. Tổng client latency nên được đo bằng tracing hoặc benchmark thay vì lấy phép cộng máy móc của các thuộc tính.
+This is a descriptive breakdown, **not** a formula for adding timeouts together into a deadline. Timeouts can overlap and some phases run concurrently. Total client latency should be measured via tracing or benchmarks rather than mechanically summing attributes.
 
-### 3.2. Phải chọn mục tiêu nghiệp vụ trước
+### 3.2. Define business targets first
 
-Ví dụ yêu cầu vận hành của endpoint /api/orders:
+Example operational targets for `/api/orders`:
 
-- p95 latency dưới 800 ms ở tải bình thường.
-- p99 dưới 2 giây khi hệ thống khỏe.
-- Sự cố phụ thuộc không làm request treo quá 50 giây.
-- Response 5xx có kiểm soát khi vượt deadline.
-- Các request quá lớn phải bị chặn trước khi làm cạn heap/disk.
+- p95 latency under 800 ms at normal load.
+- p99 under 2 seconds when healthy.
+- Dependency failures must not hang requests past 50 seconds.
+- Controlled 5xx responses when deadlines expire.
+- Oversized requests rejected before exhausting heap or disk.
 
-Những mục tiêu này là **ví dụ giả định**, không phải SLO mặc định cho mọi ứng dụng. Với upload 2 GiB, long polling hay báo cáo chạy vài phút, cần thiết kế đường xử lý riêng, không dùng nguyên timeout của API truy vấn nhỏ.
+These numbers are **hypothetical examples**, not universal SLOs. For 2 GiB uploads, long polling, or multi-minute reports, design dedicated endpoints instead of reusing short-query API timeouts.
 
-## 4. Đồng bộ ngân sách thời gian theo cùng một operation
+## 4. Aligning time budgets around the same operation
 
-Thay vì đặt mọi timeout bằng 60 giây, hãy mô tả các operation:
+Instead of setting every timeout to 60 seconds, break down operations:
 
-| Operation | Tầng điều khiển | Mục tiêu ví dụ |
+| Operation | Controlling layer | Example target |
 |---|---|---|
-| Mở TCP từ proxy tới Tomcat | Nginx proxy_connect_timeout | 3 giây |
-| Chờ database connection | JDBC pool acquisition timeout | 2 giây |
-| Chạy query thường | Driver/query timeout phù hợp | 15 giây |
-| Gọi HTTP dependency | HTTP client connect/read/deadline | 20–25 giây |
-| Hoàn tất nghiệp vụ đồng bộ | Application deadline | 50 giây |
-| Chờ bytes response từ Tomcat | Nginx proxy_read_timeout | 65 giây idle |
-| Chờ kết nối nhàn rỗi ở edge | LB idle timeout | Ví dụ 75 giây nếu backend response không phát dữ liệu trong khoảng ngắn hơn |
+| Open TCP from proxy to Tomcat | Nginx `proxy_connect_timeout` | 3 seconds |
+| Acquire database connection | JDBC pool acquisition timeout | 2 seconds |
+| Run standard query | Appropriate driver/query timeout | 15 seconds |
+| Call HTTP dependency | HTTP client connect/read/deadline | 20–25 seconds |
+| Complete synchronous business logic | Application deadline | 50 seconds |
+| Wait for response bytes from Tomcat | Nginx `proxy_read_timeout` | 65 seconds idle |
+| Wait on idle connection at edge | LB idle timeout | e.g. 75 seconds if backend emits nothing sooner |
 
-Số liệu trong bảng chỉ minh họa cách chọn **operation-specific budgets**. Cần đo và điều chỉnh theo workload thực tế. Không có quy tắc tuyệt đối rằng outer timeout phải lớn hơn inner timeout ở tất cả loại timeout, vì chúng đo những pha và điểm bắt đầu khác nhau.
+Numbers in this table only illustrate **operation-specific budgets**. Measure and tune for real workloads. There is no universal law requiring outer timeouts to exceed inner timeouts across every timeout category, because they measure different phases and start points.
 
-### 4.1. Vì sao inner deadline thường phải được xử lý trước outer idle timeout?
+### 4.1. Why should inner deadlines usually fire before outer idle timeouts?
 
-Với API trả một response cuối cùng, không streaming, nếu ứng dụng có deadline 50 giây và proxy đóng kết nối khi không nhận byte nào từ upstream sau 30 giây, client sẽ thấy 504 dù ứng dụng còn đang xử lý đến giây 50.
+For an API returning one final non-streaming response, if the app has a 50-second deadline while the proxy closes connections after 30 seconds of silence, the client sees `504` even though the app keeps working up to second 50.
 
-Khi muốn ứng dụng tự trả lỗi có cấu trúc (ví dụ 503 kèm mã nghiệp vụ), proxy phải **không bỏ cuộc trước khi ứng dụng có cơ hội hoàn tất** trong cùng pha chờ response. Một proxy_read_timeout 65 giây có thể hợp lý hơn application deadline 50 giây cho tình huống này, cùng khoảng dự phòng nhỏ để ghi response và truyền qua mạng.
+If you want the app to return a structured error (such as `503` with a business error code), the proxy must **not give up before the app has a chance to finish** that response phase. A `proxy_read_timeout` of 65 seconds can fit a 50-second application deadline here, leaving a small buffer to serialize and transmit the response.
 
-Nhưng proxy_read_timeout không tạo deadline toàn request: ứng dụng streaming gửi từng chunk có thể tồn tại lâu hơn 65 giây. Nếu cần tổng thời gian tối đa cho streaming, phải có deadline/limit khác thích hợp.
+However, `proxy_read_timeout` does not create a total request deadline: a streaming app emitting chunks periodically can stay open longer than 65 seconds. If you need a hard cap on streaming duration, enforce a dedicated limit/deadline.
 
-### 4.2. Tránh quá nhiều timeout chồng lấn không có chủ sở hữu
+### 4.2. Avoid overlapping unowned timeouts
 
-Nếu client có deadline 30 giây, edge có timeout 45 giây, proxy có read-idle 65 giây và app có deadline 50 giây, client có thể rời đi trước khi app dừng. Cần có cơ chế phát hiện client disconnect, hủy công việc downstream khi phù hợp và giới hạn lượng request đang xử lý.
+If the client has a 30-second deadline, edge has 45 seconds, proxy read-idle is 65 seconds, and app deadline is 50 seconds, the client can walk away before the app stops. Detect client disconnects, cancel downstream work when appropriate, and cap concurrent in-flight work.
 
-Điều phối deadline cần bảo đảm:
+Deadline coordination should ensure:
 
-- Không gửi request mới tới service phụ thuộc nếu ngân sách còn lại quá ít.
-- Không retry vô hạn vì mỗi retry có timeout riêng.
-- Hủy query/outbound request nếu công việc không còn giá trị và driver hỗ trợ cancellation.
-- Ghi log request timeout ở **tầng thực sự phát hiện** và liên kết trace ID giữa các tầng.
+- Never start new downstream service calls if remaining budget is too small.
+- Never retry indefinitely, since every retry spends its own timeout.
+- Cancel queries/outbound requests when work is no longer useful and drivers support cancellation.
+- Log timeouts at **the layer that actually triggered them** and propagate trace IDs across layers.
 
-### 4.3. Đồng hồ khác nhau giữa các hop
+### 4.3. Clocks start at different times across hops
 
-Một HTTP client timeout 5 giây có thể bắt đầu ngay khi người dùng bấm nút, trong khi proxy_read_timeout chỉ bắt đầu khi Nginx chờ dữ liệu từ Tomcat. So sánh hai giá trị số mà không hiểu thời điểm bắt đầu sẽ đưa ra kết luận sai.
+A 5-second HTTP client timeout may start the instant a user clicks, whereas `proxy_read_timeout` starts only when Nginx waits for data from Tomcat. Comparing two numbers without knowing when their clocks start leads to wrong conclusions.
 
-Nếu sử dụng deadline tuyệt đối truyền giữa các service, cần giải quyết clock skew và trust boundary. Trường hợp chỉ dùng relative budget, mỗi hop nên trừ thời gian đã tiêu và chặn thời lượng tối đa do hệ thống sở hữu, tránh để client tự đặt deadline dài vô hạn.
+If passing absolute deadlines between services, account for clock skew and trust boundaries. If propagating relative budgets, each hop should subtract elapsed time and enforce a system-owned maximum rather than letting clients request infinite deadlines.
 
-## 5. Nginx: các timeout cần phân biệt
+## 5. Nginx: timeouts to distinguish
 
-Nginx được dùng làm reverse proxy trong ví dụ, nhưng nội dung áp dụng được về mặt nguyên lý cho HAProxy, Envoy hoặc cloud load balancer khi ánh xạ sang thuộc tính **cùng ý nghĩa**.
+Nginx serves as the reverse-proxy example here, though the same principles map to HAProxy, Envoy, or cloud load balancers using **semantically equivalent** settings.
 
-| Nginx directive | Mục đích chính | Nhầm lẫn thường gặp |
+| Nginx directive | Primary purpose | Common misconception |
 |---|---|---|
-| proxy_connect_timeout | Thiết lập kết nối tới upstream | Không giới hạn thời gian Servlet chạy |
-| proxy_send_timeout | Timeout giữa các thao tác ghi request tới upstream | Không là tổng deadline upload |
-| proxy_read_timeout | Timeout giữa các lần đọc response từ upstream | Không là tổng thời gian response |
-| client_header_timeout | Chờ client gửi request header | Không giới hạn thời gian xử lý nghiệp vụ |
-| client_body_timeout | Chờ dữ liệu body từ client giữa các lần đọc | Không là tổng thời gian upload |
-| send_timeout | Chờ ghi response về client giữa các lần gửi | Không là SLA latency |
-| keepalive_timeout | Đợi request khác từ client trên kết nối nhàn rỗi | Không áp cho request đang chạy |
-| proxy_next_upstream_timeout | Giới hạn thời gian retry/chuyển upstream nếu cấu hình | Không thay thế deadline ứng dụng |
+| `proxy_connect_timeout` | Establish connection to upstream | Does not bound Servlet execution time |
+| `proxy_send_timeout` | Timeout between write operations sending request to upstream | Not a total upload deadline |
+| `proxy_read_timeout` | Timeout between read operations receiving response from upstream | Not a total response duration |
+| `client_header_timeout` | Wait for client to send request headers | Does not bound business processing |
+| `client_body_timeout` | Wait for client body bytes between reads | Not a total upload duration |
+| `send_timeout` | Wait between writes sending response to client | Not an SLA latency cap |
+| `keepalive_timeout` | Wait for next request from client on idle connection | Does not apply to an active request |
+| `proxy_next_upstream_timeout` | Bounds total time across upstream retries/failover | Does not replace application deadlines |
 
-Các timeout được tính theo cách riêng của Nginx, không phải một con số điều khiển mọi giai đoạn end-to-end.
+Each Nginx timeout is scoped to a specific stage rather than controlling every phase end-to-end.
 
-### 5.1. Ví dụ Nginx trước Tomcat
+### 5.1. Nginx example in front of Tomcat
 
-Ví dụ cấu hình mô phỏng cho một API thông thường:
+Illustrative configuration for a typical API:
 
 ~~~nginx
 upstream inventory_tomcat {
@@ -218,17 +218,17 @@ server {
 }
 ~~~
 
-Đây là **mẫu minh họa**, không phải cấu hình production hoàn chỉnh. File TLS, firewall, DNS, trusted proxies, location rules, buffering, retry policy, health checks và giới hạn body theo từng endpoint phải được bổ sung theo hệ thống thực tế. Không dùng ngay các giá trị vì chúng “trông cân bằng”; phải so sánh với ứng dụng và client.
+This is an **illustrative snippet**, not a complete production config. TLS files, firewalls, DNS, trusted proxies, location rules, buffering, retry policies, health checks, and per-endpoint body limits must be added for your real system. Never adopt numbers just because they "look balanced"; validate them against your app and clients.
 
-### 5.2. proxy_read_timeout không phải total request timeout
+### 5.2. `proxy_read_timeout` is not a total request timeout
 
-Nếu backend gửi một chunk mỗi 30 giây và proxy_read_timeout là 65 giây, response có thể tồn tại lâu hơn 65 giây. Ngược lại, nếu backend không gửi byte nào trong 66 giây, Nginx có thể đóng upstream và trả 504 nếu chưa gửi response header; nếu response đã bắt đầu, client có thể thấy stream bị ngắt thay vì một response 504 sạch.
+If the backend emits a chunk every 30 seconds while `proxy_read_timeout` is 65 seconds, the response can last much longer than 65 seconds. Conversely, if the backend sends zero bytes for 66 seconds, Nginx closes the upstream and returns `504` if response headers have not yet been sent; if headers were already flushed, the client sees a truncated stream instead of a clean `504`.
 
-Muốn chặn request tổng quá dài, cần áp deadline ở tầng application, edge hoặc framework; chỉ tăng read timeout để né 504 dễ che một dependency bị treo.
+To cap total request duration, enforce deadlines in the application, edge, or framework; raising read timeouts just to hide `504` often masks a hung dependency.
 
-### 5.3. proxy_request_buffering thay đổi thời điểm Tomcat thấy upload
+### 5.3. `proxy_request_buffering` changes when Tomcat sees uploads
 
-Nginx có thể đệm request body trước khi gửi upstream:
+Nginx can buffer request bodies before sending them upstream:
 
 ~~~nginx
 location /upload/ {
@@ -238,29 +238,29 @@ location /upload/ {
 }
 ~~~
 
-Khi buffering bật, upload từ client chậm có thể bị chặn bởi client_body_timeout hoặc Nginx temporary storage **trước khi Tomcat nhận phần lớn body**. Với buffering off, body có thể được streaming đến Tomcat; khi đó timeout đọc upload của Connector, giới hạn network và ứng dụng có ảnh hưởng trực tiếp hơn.
+With buffering enabled, slow client uploads are caught by `client_body_timeout` or Nginx temporary storage **before Tomcat receives most of the body**. With buffering disabled, the body streams directly to Tomcat, putting Connector upload timeouts, network stability, and application parsing directly in the path.
 
-Đổi buffering cũng ảnh hưởng retry: khi proxy đã gửi một phần request body tới upstream, khả năng gửi lại request tới backend khác bị hạn chế và có thể không an toàn về nghiệp vụ. Không tắt buffering chỉ để giảm disk usage mà không thử slow clients, upload lớn và backend failover.
+Changing buffering also affects retries: once the proxy has already transmitted part of a request body to an upstream, retrying on another backend is constrained and may be business-unsafe. Never turn buffering off just to save disk without testing slow clients, large uploads, and backend failover.
 
-## 6. Tomcat HTTP Connector: timeout và concurrency
+## 6. Tomcat HTTP Connector: timeouts and concurrency
 
-Tomcat nhận các HTTP connection từ proxy hoặc client qua Connector. Đối với HTTP/1.1 NIO, những thuộc tính sau cần được hiểu theo ý nghĩa của Tomcat chứ không ánh xạ một-một với Nginx.
+Tomcat receives HTTP connections from proxies or clients through a Connector. For HTTP/1.1 NIO, understand these attributes according to Tomcat's semantics rather than assuming a 1:1 mapping with Nginx.
 
-| Thuộc tính Tomcat | Ý nghĩa vận hành | Điều cần tránh |
+| Tomcat attribute | Operational meaning | Pitfall to avoid |
 |---|---|---|
-| connectionTimeout | Thời gian chờ dữ liệu ban đầu của request theo quy tắc Connector | Không dùng như deadline Servlet |
-| keepAliveTimeout | Thời gian chờ request tiếp theo trên keep-alive connection | Không xem là thời lượng request hiện tại |
-| maxKeepAliveRequests | Số request tối đa trên một connection HTTP keep-alive | Không phải max request concurrency của instance |
-| connectionUploadTimeout | Thời gian chờ upload khi cơ chế upload timeout riêng được bật | Không có nghĩa mọi request body bị giới hạn tổng thời gian |
-| disableUploadTimeout | Điều khiển có dùng timeout riêng lúc upload hay không | Bật/tắt khi chưa hiểu buffering tại proxy |
-| maxConnections | Số connection có thể được xử lý/được chấp nhận theo giới hạn của protocol | Không đồng nghĩa số thread ứng dụng |
-| maxThreads | Số thread Connector xử lý request nếu dùng internal executor | Không phải giới hạn DB pool |
-| acceptCount | Backlog của socket khi không thể nhận thêm kết nối theo cấu hình | Không là queue vô hạn, không thay backpressure |
-| asyncTimeout | Timeout mặc định của quá trình xử lý Servlet asynchronous | Không tự giới hạn Servlet đồng bộ |
+| `connectionTimeout` | Time waiting for initial request data per Connector rules | Never treat as a Servlet deadline |
+| `keepAliveTimeout` | Time waiting for next request on a keep-alive connection | Never confuse with active request duration |
+| `maxKeepAliveRequests` | Max requests over one HTTP keep-alive connection | Not the instance's max concurrency |
+| `connectionUploadTimeout` | Upload wait timeout when separate upload timeout is enabled | Does not cap total request duration globally |
+| `disableUploadTimeout` | Controls whether a distinct timeout applies during uploads | Never toggle without considering proxy buffering |
+| `maxConnections` | Max accepted/processed connections per protocol limit | Not equal to application worker thread count |
+| `maxThreads` | Connector worker threads if using internal executor | Not equivalent to DB pool size |
+| `acceptCount` | OS socket backlog when max connections reached | Not an infinite queue; not a substitute for backpressure |
+| `asyncTimeout` | Default timeout for Servlet asynchronous processing | Does not automatically bound synchronous Servlets |
 
-Giá trị mặc định của từng thuộc tính có thể khác theo phiên bản/protocol/executor. Đọc cấu hình Tomcat 10.1 HTTP Connector và xác định chính xác Connector đang nhận traffic trước khi điều chỉnh.
+Defaults vary by Tomcat version, protocol, and executor. Read the Tomcat 10.1 HTTP Connector documentation and verify which Connector actually serves traffic before tuning.
 
-### 6.1. Ví dụ Connector nội bộ
+### 6.1. Internal Connector example
 
 ~~~xml
 <Connector
@@ -278,19 +278,19 @@ Giá trị mặc định của từng thuộc tính có thể khác theo phiên 
     maxPostSize="2097152" />
 ~~~
 
-Các con số là **ví dụ để minh họa đơn vị và phạm vi**, không phải baseline production được khuyến nghị cho mọi ứng dụng. Timeout tại Connector dùng millisecond (ms), còn Nginx thường dùng 3s, 30s. Nếu nhầm 20000 thành giây, cấu hình sẽ lệch nghiêm trọng.
+These numbers are **examples to illustrate units and ranges**, not recommended production baselines for every app. Connector timeouts are in milliseconds (ms), whereas Nginx commonly uses `3s`, `30s`. Confusing `20000` with seconds produces severe misconfigurations.
 
-Trong thực tế, Connector chỉ cần bind địa chỉ private nếu Nginx nằm ở máy khác trong cùng mạng được bảo vệ. Thay bằng 127.0.0.1 nếu proxy cùng máy; đừng bind 0.0.0.0 rồi tin rằng service chắc chắn không có đường public.
+In practice, bind the Connector to a private address if Nginx runs on another host inside a protected network. Use `127.0.0.1` when co-located; never bind `0.0.0.0` assuming nobody can reach it publicly.
 
-### 6.2. Vì sao connectionTimeout=20000 không chặn Servlet xử lý 20 giây?
+### 6.2. Why does `connectionTimeout=20000` not stop a 20-second Servlet?
 
-Giả sử Tomcat đã nhận đủ request header và Servlet bắt đầu gọi database kéo dài 90 giây. connectionTimeout không phải watchdog đặt trên invocation của Servlet, nên ứng dụng có thể tiếp tục chạy dù giá trị là 20000 ms.
+Suppose Tomcat finished reading the request headers and the Servlet runs a 90-second database call. `connectionTimeout` is not a watchdog over Servlet invocation, so execution continues regardless of the `20000` ms setting.
 
-Đối với xử lý đồng bộ, cần timeout/deadline do application/framework và dependency clients thực thi. Với Servlet async, có thể dùng AsyncContext.setTimeout và listener cho timeout, nhưng cần hiểu rằng container callback timeout không tự động hủy mọi công việc trong executor hoặc câu SQL đang chạy.
+For synchronous execution, enforce timeouts/deadlines in the application/framework and dependency clients. For async Servlets, `AsyncContext.setTimeout` and timeout listeners help, though container timeout callbacks do not automatically abort work running in external executors or active SQL statements.
 
-### 6.3. AsyncContext timeout và công việc nền
+### 6.3. `AsyncContext` timeout and background tasks
 
-Ví dụ minh họa khi servlet đã hỗ trợ asynchronous mode:
+Illustrative example using Servlet asynchronous mode:
 
 ~~~java
 import jakarta.servlet.AsyncContext;
@@ -309,15 +309,15 @@ public class ReportServlet extends HttpServlet {
         AsyncContext async = request.startAsync();
         async.setTimeout(50_000);  // 50 seconds
 
-        // Chỉ minh họa cách đặt timeout; ở hệ thống thực:
-        // chạy nghiệp vụ qua executor được quản lý, có giới hạn,
-        // đăng ký AsyncListener và bảo đảm complete/cleanup.
+        // Only illustrates setting timeout; in real systems:
+        // run business logic on a bounded managed executor,
+        // register an AsyncListener, and ensure complete/cleanup.
         async.start(() -> {
             try {
                 async.getResponse().setContentType("text/plain;charset=UTF-8");
                 async.getResponse().getWriter().write("done");
             } catch (IOException error) {
-                // Ghi log có kiểm soát, không in dữ liệu nhạy cảm.
+                // Controlled logging; never print sensitive data.
             } finally {
                 async.complete();
             }
@@ -326,11 +326,11 @@ public class ReportServlet extends HttpServlet {
 }
 ~~~
 
-Ví dụ trên chỉ đặt một ngưỡng async và mô phỏng công việc tức thời, **không phải mẫu xử lý report dài hạn dùng trực tiếp trong production**. Một ứng dụng thực cần xử lý trường hợp timeout xảy ra trước khi callback trả kết quả, không viết response sau khi nó đã bị đóng, dừng công việc nếu phù hợp và quản lý thread pool có giới hạn. Nếu async task thực sự chạy lâu, AsyncListener.onTimeout cần phối hợp cancellation/cleanup.
+This snippet only sets an async threshold and simulates instant work—it is **not a production-ready long-running report pattern**. Real applications must handle timeouts firing before background tasks finish, avoid writing to closed responses, cancel work where appropriate, and bound thread pools. For genuinely long async tasks, `AsyncListener.onTimeout` should coordinate cancellation and cleanup.
 
-### 6.4. Thread pool, queueing và MaxConnections
+### 6.4. Thread pools, queueing, and `maxConnections`
 
-Trong Servlet đồng bộ, thread có thể bị giữ trong khi chờ HTTP dependency hoặc JDBC. maxThreads lớn không bảo đảm throughput cao nếu database pool nhỏ hoặc downstream đã bão hòa.
+In synchronous Servlets, worker threads block while waiting on HTTP dependencies or JDBC. A huge `maxThreads` will not raise throughput if the database pool is tiny or downstream services are saturated.
 
 ~~~text
 Client connections
@@ -341,27 +341,27 @@ Client connections
     -> Database
 ~~~
 
-Khi tài nguyên phía trong bão hòa, tăng maxThreads quá cao có thể khiến nhiều request xếp hàng hơn, p99 latency tăng và sử dụng memory cao. Hãy thiết kế concurrency budgets cùng thread pool, DB pool, bulkhead, queue timeout và rate limiting, không chỉ nâng acceptCount.
+When inner resources saturate, raising `maxThreads` too high only increases queueing, p99 latency, and memory usage. Design concurrency budgets holistically across thread pools, DB pools, bulkheads, queue timeouts, and rate limiting instead of blindly bumping `acceptCount`.
 
-Tomcat cũng có thể dùng một Executor dùng chung. Khi Connector tham chiếu Executor, cấu hình maxThreads trên Connector có thể không còn là nguồn quyết định số worker thread; phải xem Executor thực sự. Đây là một ví dụ vì sao chỉ đọc một attribute trong server.xml chưa đủ để giải thích runtime.
+Tomcat can also use a shared `Executor`. When a Connector references an `Executor`, `maxThreads` on the Connector may no longer govern worker threads; check the actual `Executor`. That is another reason reading a single attribute in `server.xml` is insufficient to explain runtime behavior.
 
 ### 6.5. Connection upload timeout
 
-Nếu một ứng dụng phải nhận upload streaming trực tiếp, có thể đánh giá connectionUploadTimeout cùng disableUploadTimeout, nhưng cần đọc hành vi đúng phiên bản. Khi Nginx buffering toàn bộ body trước khi forward, Tomcat thường không trực tiếp nhìn thấy sự chậm chạp của đường truyền client từ Internet.
+If an application must accept streamed uploads directly, evaluate `connectionUploadTimeout` together with `disableUploadTimeout`, checking docs for your exact version. When Nginx buffers the entire body before forwarding, Tomcat usually stays shielded from slow client network links.
 
-Với upload dài, cần phân biệt:
+For long uploads, separate the phases:
 
-- Client gửi chậm làm Nginx client_body_timeout.
-- Nginx gửi body tới Tomcat chậm làm proxy_send_timeout.
-- Tomcat đợi dữ liệu body trên Connector.
-- Ứng dụng parse multipart, ghi temp file hoặc tải lên object storage.
-- Client nhận response chậm sau khi upload hoàn tất.
+- Slow client sending causes Nginx `client_body_timeout`.
+- Slow Nginx transmission to Tomcat causes `proxy_send_timeout`.
+- Tomcat awaits body bytes on its Connector.
+- Application parses multipart, writes temp files, or uploads to object storage.
+- Slow client reads response after upload finishes.
 
-Không giải quyết tất cả bằng một timeout lớn như 10 phút; tách endpoint upload và chọn hành vi bảo vệ tài nguyên phù hợp.
+Do not paper over all phases with a giant 10-minute timeout; isolate upload endpoints and pick targeted resource protections.
 
-## 7. Giới hạn request phải được phân lớp đúng
+## 7. Request limits must be layered properly
 
-Request có nhiều kích thước khác nhau:
+Requests vary across distinct size dimensions:
 
 ~~~text
 HTTP request line:
@@ -375,28 +375,28 @@ Body:
   binary stream
 ~~~
 
-Một giới hạn header không chặn JSON body quá lớn; một giới hạn form parameter không mặc nhiên chặn raw binary upload. Vì vậy, cần phân biệt:
+A header limit does not stop an oversized JSON body; a form-parameter limit does not automatically stop a raw binary upload. Distinguish:
 
-| Loại | Ví dụ giới hạn | Mục đích |
+| Type | Example limit | Purpose |
 |---|---|---|
-| URI/request line | Proxy request-line buffers, Tomcat request-header parsing limits | Ngăn URI cực dài tiêu tốn bộ nhớ hoặc gây parser error |
-| Một header field | Nginx header buffer limit | Chặn một Cookie/Authorization field quá lớn |
-| Tổng header | Tomcat maxHttpRequestHeaderSize và proxy-specific limit | Chặn nhiều header cộng dồn quá lớn |
-| Toàn request body | Nginx client_max_body_size, API gateway body limit | Chặn upload/request ngoài chính sách trước backend |
-| Form decoding | Tomcat maxPostSize, maxParameterCount | Giới hạn chi phí parse form parameters |
-| Multipart | @MultipartConfig hoặc cấu hình multipart framework | Giới hạn tổng multipart, từng file và vùng temp |
-| JSON/query semantic | Framework validation, max collection depth/items | Chặn payload hợp lệ về bytes nhưng quá lớn về nghiệp vụ |
-| Response | Proxy buffers, app serialization, client body limits | Bảo vệ memory, disk và network khi trả dữ liệu |
+| URI/request line | Proxy request-line buffers, Tomcat request-header parsing limits | Prevent huge URIs from exhausting memory or failing parsers |
+| Single header field | Nginx header buffer limit | Block an oversized `Cookie`/`Authorization` field |
+| Total headers | Tomcat `maxHttpRequestHeaderSize` and proxy limits | Block excessive cumulative headers |
+| Whole request body | Nginx `client_max_body_size`, API gateway body limit | Reject out-of-policy uploads/requests before backend |
+| Form decoding | Tomcat `maxPostSize`, `maxParameterCount` | Bound form-parameter parsing cost |
+| Multipart | `@MultipartConfig` or framework multipart settings | Limit total multipart, per-file size, and temp space |
+| JSON/query semantics | Framework validation, max collection depth/items | Reject byte-valid payloads that are business-oversized |
+| Response | Proxy buffers, app serialization, client body limits | Protect memory, disk, and network during egress |
 
-### 7.1. Quy tắc “giới hạn ngoài không nhỏ hơn giới hạn trong” có ngoại lệ
+### 7.1. Exceptions to "outer limits must not be smaller than inner limits"
 
-Nếu ứng dụng cho phép upload file tối đa 20 MiB và multipart tổng tối đa 24 MiB, proxy có thể đặt body limit 25 MiB để có overhead phù hợp, sau đó application xác minh file type, auth và từng phần.
+If an app allows 20 MiB per file and 24 MiB total multipart, the proxy might set 25 MiB to leave room for boundary overhead, letting the app enforce file-type, auth, and per-part rules.
 
-Tuy nhiên, nếu proxy cố ý đặt body limit 10 MiB để bảo vệ toàn hệ thống, còn một ứng dụng nội bộ hỗ trợ 24 MiB, đó có thể là chính sách không tương thích cần được giải quyết bằng route riêng hoặc luồng upload qua object storage. Không có một công thức “càng lớn phía ngoài càng tốt”; điều quan trọng là **giới hạn hiệu lực phù hợp với hợp đồng API và thông báo lỗi dự kiến**.
+However, if the proxy intentionally caps global bodies at 10 MiB for platform protection while one internal app expects 24 MiB, that policy mismatch should be solved via a dedicated route or direct object-storage upload. There is no universal "bigger outside is always better" rule; what matters is **effective limits aligned with the API contract and expected error responses**.
 
-### 7.2. Nginx client_max_body_size
+### 7.2. Nginx `client_max_body_size`
 
-Ví dụ một location API upload có giới hạn riêng:
+Example upload API location with a dedicated limit:
 
 ~~~nginx
 location /api/upload/ {
@@ -406,15 +406,15 @@ location /api/upload/ {
 }
 ~~~
 
-Nginx có thể trả HTTP 413 khi request body vượt giới hạn đã cấu hình. Tùy request và Content-Length/streaming, lỗi có thể xuất hiện trước hoặc trong quá trình nhận body. Nếu 413 do Nginx trả, tăng limit của Tomcat không sửa được.
+Nginx returns HTTP `413` when a request body exceeds the configured cap. Depending on `Content-Length` vs. streaming, rejection can happen before or while reading the body. If Nginx returns `413`, raising Tomcat limits will not fix it.
 
-Body limit của Nginx thường có thể đặt tại các context http/server/location. Với nhiều location, hãy xác định **rule thực sự được chọn** cho URI; một location upload riêng có thể override giới hạn chung.
+Nginx body limits can sit in `http`, `server`, or `location` blocks. With multiple locations, confirm **which rule actually matches** the URI; a specialized upload location can override the server default.
 
-### 7.3. Header limit giữa Nginx và Tomcat
+### 7.3. Header limits between Nginx and Tomcat
 
-Nginx có thể dùng client_header_buffer_size và large_client_header_buffers cho HTTP/1.x request line/header; các quy tắc này không hoàn toàn tương đương với tổng giới hạn maxHttpRequestHeaderSize của Tomcat.
+Nginx uses `client_header_buffer_size` and `large_client_header_buffers` for HTTP/1.x request lines/headers; these do not map 1:1 onto Tomcat's cumulative `maxHttpRequestHeaderSize`.
 
-Ví dụ:
+Example:
 
 ~~~nginx
 server {
@@ -426,32 +426,32 @@ server {
 }
 ~~~
 
-Với cấu hình đó, Nginx có thể chấp nhận tập header mà khi cộng dồn vẫn vượt tổng giới hạn header của Tomcat. Vì thế, **chỉ đặt cùng 16 KiB tại cả hai tầng không đảm bảo khả năng chấp nhận tương đương**. Ngoài ra, Tomcat có giới hạn request header theo tổng bytes, còn proxy có giới hạn từng dòng và số buffer riêng.
+With that config, Nginx can accept a set of headers whose combined byte length still exceeds Tomcat's total header cap. Thus **setting 16 KiB at both layers does not guarantee identical acceptance**. Tomcat enforces total request-header bytes, whereas the proxy enforces per-buffer and buffer-count caps.
 
-Khi request bị từ chối:
+When requests are rejected:
 
-- 400 có thể do Tomcat không parse được request/header.
-- 414 thường liên quan request URI quá dài do proxy xử lý.
-- 431 có thể liên quan header quá lớn tùy server/proxy.
-- 502 có thể xuất hiện tại proxy nếu backend đóng connection khi parse không thành công, nhưng phải đối chiếu log.
+- `400` may indicate Tomcat failed to parse request/headers.
+- `414` typically relates to an oversized request URI at the proxy.
+- `431` relates to oversized headers depending on server/proxy.
+- `502` can appear at the proxy if the backend abruptly drops the connection on a parse failure; verify in logs.
 
-Đừng tự động tăng giới hạn header lên vài trăm KiB chỉ để “sửa” cookie quá lớn. Hãy kiểm tra ứng dụng có gửi token/cookie quá dài hoặc tạo quá nhiều tracing headers không.
+Never blindly raise header limits to hundreds of KiB just to "fix" bloated cookies. Investigate whether the app is issuing oversized tokens/cookies or accumulating excessive tracing headers.
 
-### 7.4. maxPostSize không phải tổng upload limit
+### 7.4. `maxPostSize` is not a global upload limit
 
-Tomcat maxPostSize liên quan lượng dữ liệu POST được container xử lý khi **phân tích form parameters**; nó không phải công tắc chung để giới hạn mọi body JSON, binary stream hoặc mọi cách ứng dụng tự đọc ServletInputStream.
+Tomcat's `maxPostSize` governs POST bytes processed by the container when **parsing form parameters**; it is not a universal switch capping JSON bodies, binary streams, or streams read directly via `ServletInputStream`.
 
-Với application/json, nên có body size limit ở proxy/API gateway và/hoặc tầng ứng dụng phù hợp. Với multipart, dùng giới hạn file/request của MultipartConfig hoặc framework. Không đổi maxPostSize thành 100 MiB rồi tưởng rằng mọi endpoint đều đã được phép nhận file 100 MiB an toàn.
+For `application/json`, enforce body size limits at the proxy/API gateway and/or application layer. For multipart uploads, rely on `MultipartConfig` or framework file/request caps. Never raise `maxPostSize` to 100 MiB thinking every endpoint is now safely capped at 100 MiB.
 
-### 7.5. maxParameterCount
+### 7.5. `maxParameterCount`
 
-Tomcat có maxParameterCount để giới hạn số parameter được parse từ query string và form body theo cơ chế container. Đây là biện pháp giảm rủi ro parameter explosion, nhưng không thay thế validation cho cấu trúc JSON hoặc query nghiệp vụ.
+Tomcat uses `maxParameterCount` to cap how many parameters the container parses from query strings and form bodies. This mitigates parameter-explosion risks, but does not replace validation on JSON payloads or business queries.
 
-Khi đạt giới hạn, hành vi ứng dụng có thể phụ thuộc cấu hình/filter và cách container xử lý; không giả định luôn nhận một mã HTTP duy nhất. Nếu ứng dụng cần **từ chối request** thay vì tiếp tục với parameters bị bỏ qua hoặc parse thất bại, cần sử dụng cơ chế rejection phù hợp và kiểm thử.
+When the limit is hit, behavior can depend on container configuration and filters; do not assume a single uniform HTTP status code across all versions. If your app must **reject oversized requests** cleanly rather than continuing with dropped parameters or parse errors, use explicit rejection checks and test them.
 
-## 8. Multipart: tách kích thước file và tổng request
+## 8. Multipart: separating file size from total request size
 
-Ví dụ một Servlet nhận file, với giới hạn:
+Example file-upload Servlet with limits:
 
 ~~~java
 import jakarta.servlet.annotation.MultipartConfig;
@@ -465,54 +465,54 @@ import jakarta.servlet.http.HttpServlet;
     maxRequestSize = 24L * 1024 * 1024
 )
 public class UploadServlet extends HttpServlet {
-    // Tại doPost cần xác thực, kiểm tra loại file,
-    // tên file, storage quota và xử lý lỗi upload.
+    // In doPost, enforce authentication, file-type validation,
+    // filename sanitization, storage quotas, and upload error handling.
 }
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- maxFileSize là kích thước tối đa của **một file**.
-- maxRequestSize là kích thước tối đa của **toàn multipart request**, gồm các part và overhead.
-- fileSizeThreshold xác định ngưỡng dữ liệu part có thể lưu trên disk theo cơ chế multipart, không phải giới hạn an toàn cho toàn request.
+- `maxFileSize` is the maximum size of **a single file**.
+- `maxRequestSize` is the maximum size of **the entire multipart request**, including all parts and overhead.
+- `fileSizeThreshold` sets the size threshold beyond which parts spill to disk; it is not a security cap for total request size.
 
-Nếu chỉ đặt maxFileSize 20 MiB nhưng không có maxRequestSize phù hợp, nhiều file trong một request có thể vượt ngân sách memory/disk dự kiến. Nếu Nginx giới hạn 15 MiB toàn body, client không bao giờ gửi được file 20 MiB qua route đó.
+If you cap `maxFileSize` at 20 MiB without capping `maxRequestSize`, multiple files in one request can blow past memory/disk budgets. Conversely, if Nginx caps total body size at 15 MiB, clients can never upload a 20 MiB file through that route.
 
-Đối với upload thật, phải chọn maxRequestSize có dự phòng metadata và boundary. Giới hạn ở proxy có thể lớn hơn chút so với application limit, cho phép application trả lỗi miền nghiệp vụ phù hợp. Nhưng nếu mục tiêu là chặn sớm abuse, proxy có thể trả 413 trước khi backend xử lý.
+For real uploads, leave headroom in `maxRequestSize` for multipart boundaries and metadata. The proxy cap may sit slightly above the app cap so the app can emit domain-specific error payloads—or lower if the priority is shedding abuse early at the edge with `413`.
 
-### 8.1. Lưu ý sử dụng temporary files
+### 8.1. Temporary file precautions
 
-Với multipart parser, file có thể được ghi vào temp directory. Cần kiểm soát:
+With multipart parsing, uploaded parts may be written to a temp directory. Control:
 
-- Dung lượng và quota của temp volume.
-- Permissions của thư mục tạm.
-- Cleanup cả khi client disconnect hoặc upload lỗi.
-- Số upload đồng thời và bandwidth.
-- Không cho upload path ghi vào CATALINA_BASE/webapps hoặc WEB-INF/lib.
+- Temp volume capacity and quotas.
+- Directory permissions.
+- Cleanup even on client disconnect or upload failures.
+- Concurrent uploads and bandwidth limits.
+- Ensuring upload paths can never write into `CATALINA_BASE/webapps` or `WEB-INF/lib`.
 
-Một request dưới giới hạn bytes có thể vẫn gây áp lực nếu hàng ngàn client upload đồng thời. Vì vậy, body limit phải đi cùng concurrency/rate limit và capacity plan.
+Individual requests under the byte limit can still exhaust resources if thousands of clients upload simultaneously. Pair body limits with concurrency/rate limits and capacity planning.
 
-### 8.2. Upload rất lớn: cân nhắc thay đổi kiến trúc
+### 8.2. Very large uploads: consider changing architecture
 
-Nếu file có kích thước hàng GB, đẩy toàn bộ qua LB/proxy/Tomcat sẽ giữ connection dài, tốn băng thông nội bộ và storage tạm. Một thiết kế phổ biến là client upload trực tiếp lên object storage qua URL/token có thời hạn, backend chỉ cấp quyền, ghi metadata và nhận thông báo hoàn tất.
+For multi-gigabyte files, streaming everything through LB/proxy/Tomcat ties up long-lived connections, internal bandwidth, and temp disk. A common pattern lets clients upload directly to object storage via short-lived signed URLs/tokens while the backend handles authorization, metadata, and completion callbacks.
 
-Mô hình này vẫn cần auth, validation, checksum, antivirus policy và xử lý lỗi, nhưng tách luồng dữ liệu lớn ra khỏi thread/connection budget của API thông thường.
+This architecture still needs auth, validation, checksums, antivirus scanning, and error handling, while keeping heavy bulk transfers off regular API thread/connection budgets.
 
-## 9. HAProxy và cloud load balancer: ánh xạ theo ngữ nghĩa, không theo tên
+## 9. HAProxy and cloud load balancers: map by semantics, not by name
 
-Không phải mọi reverse proxy đều dùng các chỉ thị giống Nginx. Ví dụ HAProxy có những nhóm timeout:
+Not all reverse proxies use Nginx-like directives. HAProxy, for example, defines these timeout groups:
 
-| HAProxy setting | Thường kiểm soát | Gần với vấn đề nào ở Nginx? |
+| HAProxy setting | Typically controls | Closest Nginx problem area |
 |---|---|---|
-| timeout connect | Thời gian chờ kết nối server/backend | proxy_connect_timeout |
-| timeout client | Không hoạt động phía client theo trạng thái/protocol | client-side read/write inactivity, không đồng nhất một directive |
-| timeout server | Không hoạt động phía backend khi chờ/gửi dữ liệu | proxy_read_timeout/proxy_send_timeout tùy chiều |
-| timeout http-request | Thời gian chờ nhận một HTTP request hợp lệ hoàn chỉnh theo cơ chế HAProxy | client_header_timeout ở mức mục đích, không tương đương hoàn toàn |
-| timeout http-keep-alive | Thời gian chờ HTTP request tiếp theo | keepalive_timeout |
-| timeout queue | Thời gian tối đa chờ slot backend | Queue budget |
-| timeout tunnel | Connection sau khi chuyển sang tunnel/upgrade | WebSocket/tunnel idle budget |
+| `timeout connect` | Waiting to connect to backend server | `proxy_connect_timeout` |
+| `timeout client` | Client-side inactivity depending on state/protocol | Client-side read/write inactivity, not identical to one directive |
+| `timeout server` | Backend-side inactivity waiting/sending data | `proxy_read_timeout`/`proxy_send_timeout` depending on direction |
+| `timeout http-request` | Waiting for a complete valid HTTP request per HAProxy rules | `client_header_timeout` in intent, not exact equivalence |
+| `timeout http-keep-alive` | Waiting for the next HTTP request | `keepalive_timeout` |
+| `timeout queue` | Max wait for a free backend slot | Queue budget |
+| `timeout tunnel` | Connection after upgrading to a tunnel | WebSocket/tunnel idle budget |
 
-Ví dụ:
+Example:
 
 ~~~haproxy
 defaults
@@ -535,83 +535,83 @@ backend tomcat_nodes
     server node2 10.0.10.22:8080 check
 ~~~
 
-Đây là ví dụ cấu trúc để đối chiếu timeout; file certificate phải được bảo vệ, health endpoint phải phù hợp ứng dụng/Host, và mối quan hệ trust giữa proxy–Tomcat cần được cấu hình riêng. Các version HAProxy có syntax và chức năng bổ sung, nên kiểm tra manual đúng bản đang chạy.
+This structural snippet compares timeouts; certificates must be secured, health endpoints must fit the app/`Host`, and proxy–Tomcat trust must be configured separately. HAProxy versions differ in syntax and features, so check the manual for your running version.
 
-Đừng chuyển máy móc “proxy_read_timeout 65s” thành “timeout server 65s” rồi kết luận hai hệ thống có hành vi hoàn toàn giống nhau. HAProxy còn có trạng thái khác nhau cho HTTP request, tunnel, client/server activity và queue.
+Never mechanically translate `proxy_read_timeout 65s` into `timeout server 65s` assuming identical behavior. HAProxy models HTTP requests, tunnels, client/server activity, and queues distinctly.
 
-### 9.1. Cloud load balancer: idle và request timeout có thể khác
+### 9.1. Cloud load balancers: idle and request timeouts may differ
 
-Một cloud load balancer có thể có:
+A cloud load balancer can enforce:
 
-- Idle timeout cho connection không gửi dữ liệu.
-- Backend connection timeout.
-- Response timeout theo request hoặc theo stream.
-- Giới hạn kích thước header, body hoặc tổng thời gian upload.
-- Health-check threshold và thời gian loại một node khỏi pool.
-- Connection draining/deregistration delay khi deploy.
+- Idle timeouts for connections sending no bytes.
+- Backend connection timeouts.
+- Per-request or per-stream response timeouts.
+- Header size, body size, or total upload time limits.
+- Health-check thresholds and ejection timings.
+- Connection draining / deregistration delays during deploys.
 
-Không thể đặt một giá trị chuẩn cho mọi nhà cung cấp. Phải đọc cấu hình **đúng sản phẩm, đúng loại LB (L4/L7), đúng giao thức HTTP/1.1/HTTP/2, đúng tuyến frontend–backend**.
+No universal numbers fit all cloud providers. Read documentation for **the exact product, LB tier (L4/L7), protocol (HTTP/1.1 vs. HTTP/2), and frontend–backend path**.
 
-Ví dụ LB idle timeout 60 giây không nhất thiết đồng nghĩa tổng request chỉ được 60 giây. Streaming gửi dữ liệu liên tục có thể tồn tại lâu hơn; ngược lại, một request không gửi được response chunk trước ngưỡng có thể bị đóng dù app đang hoạt động.
+For example, a 60-second LB idle timeout does not necessarily mean total request duration is capped at 60 seconds. Active streaming may last longer; conversely, a request that emits no chunk before the idle cutoff gets closed even though the app is still working.
 
-### 9.2. Health check và timeout
+### 9.2. Health checks and timeouts
 
-Health-check timeout cần nhỏ, ổn định và đo một năng lực có ý nghĩa. Nếu một endpoint /health/ready phải chạy query phức tạp hoặc chờ service phụ thuộc lâu, LB có thể liên tục đưa node ra/vào pool do timeout, tạo tải dồn lên các node còn lại.
+Health-check timeouts must be short, stable, and measure meaningful capacity. If `/health/ready` runs heavy queries or waits on slow dependencies, the LB may repeatedly pull and re-add nodes, piling load onto surviving instances.
 
-Phân biệt:
+Distinguish:
 
-- Liveness: process có khả năng tự tiến triển, có nên restart không?
-- Readiness: node có sẵn sàng nhận traffic mới không?
-- Dependency health: database/service có đang hoạt động phù hợp không?
+- Liveness: can the process make progress, or does it need restarting?
+- Readiness: is the node ready for new traffic?
+- Dependency health: are databases/services functioning adequately?
 
-Không dùng một health check tổng hợp quá nặng và deadline dài làm điều kiện cho mọi node. Cần kiểm tra khả năng quá tải từng node, lịch draining và kết nối đang chạy khi triển khai.
+Do not use a heavy aggregate check with a long deadline as the probe for every node. Test per-node overload behavior, draining schedules, and in-flight connection handling during deployments.
 
-## 10. Client timeout, retry và nguy cơ nhân đôi tác vụ
+## 10. Client timeouts, retries, and duplicate side-effect risks
 
-Một phản hồi timeout từ proxy **không chứng minh Tomcat đã dừng thực thi**. Ví dụ:
+A proxy timeout response **does not prove Tomcat stopped executing**. Example:
 
 ~~~text
 T=0s   Client POST /payments
-T=1s   Tomcat nhận request
-T=25s  Client timeout, đóng kết nối
-T=30s  Database commit thành công
-T=35s  Tomcat ghi response nhưng client không còn
-T=36s  Client retry POST /payments
+T=1s   Tomcat receives request
+T=25s  Client times out, closes connection
+T=30s  Database commit succeeds
+T=35s  Tomcat writes response, but client is gone
+T=36s  Client retries POST /payments
 ~~~
 
-Nếu /payments không có idempotency, retry có thể tạo giao dịch trùng. Đây là lỗi về hợp đồng nghiệp vụ và cơ chế timeout, không giải quyết bằng cách tăng maxThreads.
+Without idempotency on `/payments`, retrying creates a duplicate charge. This is a business-contract and timeout-coordination issue, never fixed by raising `maxThreads`.
 
-### 10.1. Phân loại request có thể retry
+### 10.1. Classifying retryable requests
 
-| Kiểu request | Retry tự động an toàn? | Điều kiện |
+| Request type | Safe to retry automatically? | Conditions |
 |---|---|---|
-| GET chỉ đọc | Thường có thể cân nhắc | Không có side effect, giới hạn số lần/total budget |
-| HEAD | Tương tự GET khi dùng đúng chuẩn | Không làm thay đổi trạng thái |
-| PUT idempotent đúng thiết kế | Có thể với điều kiện | Đối chiếu version/ETag và thứ tự xử lý |
-| POST tạo đơn hàng/thanh toán | Không tự ý retry | Cần idempotency key và deduplication |
-| Upload file multipart | Phụ thuộc khả năng phát lại body | Kiểm tra checksum, resumability và temp cleanup |
-| Streaming/SSE/WebSocket | Không retry như request thông thường | Reconnect protocol, sequence/cursor riêng |
+| Read-only `GET` | Often worth considering | No side effects; bounded attempts and total budget |
+| `HEAD` | Similar to `GET` when standard-compliant | Does not mutate state |
+| Properly idempotent `PUT` | Conditional | Check version/ETag and ordering |
+| `POST` creating orders/payments | Never retry blindly | Requires idempotency key and server deduplication |
+| Multipart file upload | Depends on body replayability | Verify checksums, resumability, and temp cleanup |
+| Streaming/SSE/WebSocket | Do not retry like plain requests | Dedicated reconnect protocol and sequence/cursor |
 
-HTTP method không đảm bảo 100% tính an toàn thực tế nếu ứng dụng vi phạm semantics. Cần kiểm tra endpoint cùng trạng thái database/downstream.
+HTTP methods do not guarantee 100% real-world safety if an application violates HTTP semantics. Inspect actual endpoint behavior and downstream state.
 
-### 10.2. Giới hạn retry theo ngân sách chung
+### 10.2. Bounding retries within a shared budget
 
-Giả sử mỗi lần gọi downstream có timeout 25 giây và proxy/client có 3 retries, tổng thời gian có thể vượt budget nghiệp vụ rất nhiều, đặc biệt khi có exponential backoff.
+If every downstream call has a 25-second timeout and the proxy/client allows 3 retries, total duration can blow far past business budgets—especially with exponential backoff.
 
-Thay vào đó:
+Instead:
 
-1. Đặt deadline hoặc total retry budget cho toàn operation.
-2. Mỗi attempt chỉ dùng phần thời gian còn lại.
-3. Giới hạn số attempts và khoảng backoff có jitter.
-4. Không retry đồng thời ở cả client, proxy, SDK và service mà không có phối hợp.
-5. Chỉ retry lỗi transient phù hợp và endpoint idempotent/deduplicated.
-6. Ghi attempt count vào tracing để phân biệt lỗi thật và retry amplification.
+1. Set a deadline or total retry budget for the entire operation.
+2. Give each attempt only the remaining time.
+3. Cap attempt counts and add jittered backoff.
+4. Never stack uncoordinated retries simultaneously at client, proxy, SDK, and service layers.
+5. Retry only appropriate transient failures on idempotent/deduplicated endpoints.
+6. Record attempt counts in traces to separate primary faults from retry amplification.
 
-Khi nhiều tầng cùng tự retry, một request người dùng có thể biến thành hàng chục request backend. Tác động xấu nhất thường xuất hiện chính lúc database hoặc service phụ thuộc đang quá tải.
+When multiple layers retry independently, one user request can fan out into dozens of backend requests—hitting hardest right when databases or dependencies are already overloaded.
 
-### 10.3. Nginx proxy_next_upstream
+### 10.3. Nginx `proxy_next_upstream`
 
-Nginx có cơ chế chuyển sang upstream khác khi gặp các loại lỗi theo policy, với những giới hạn và điều kiện riêng. Ví dụ một cấu hình có chủ đích:
+Nginx can fail over to another upstream on configured error types under specific rules and constraints. Intentional example:
 
 ~~~nginx
 location /api/ {
@@ -622,36 +622,36 @@ location /api/ {
 }
 ~~~
 
-Ví dụ chỉ minh họa nhóm tùy chọn cần được xem xét, **không** có nghĩa mọi request POST có side effect đều có thể gửi lại sau một upstream timeout. Khả năng retry còn phụ thuộc việc request đã được gửi tới upstream hay chưa, body có phát lại được không và quy tắc của Nginx. Không bật retry non-idempotent nếu không có hợp đồng nghiệp vụ rõ.
+This snippet illustrates the relevant directives, **not** that every `POST` with side effects can be resent after an upstream timeout. Retry eligibility also depends on whether the request was already transmitted to the upstream, body replayability, and Nginx's rules. Never enable non-idempotent retries without an explicit business idempotency contract.
 
-### 10.4. Client disconnect phải được quan sát
+### 10.4. Client disconnects must be observed
 
-Khi client timeout hoặc hủy request, proxy có thể ghi 499 (log code riêng của Nginx), nhưng application thread chưa chắc bị interrupt. Cần đo số công việc tiếp tục sau client disconnect và thiết kế cancellation khi thư viện/downstream hỗ trợ.
+When clients time out or cancel requests, the proxy may log `499` (an Nginx internal log code), while the application thread is not automatically interrupted. Measure how much work continues after client disconnects and implement cancellation where libraries/drivers support it.
 
-Không catch InterruptedException rồi bỏ qua tín hiệu dừng ở code xử lý nền. Với công việc phải hoàn thành bất kể client disconnect, nên chuyển thành job async có ID/trạng thái và endpoint tra cứu kết quả thay vì để HTTP connection mở vô hạn.
+Never catch `InterruptedException` and swallow the stop signal in background work. For work that must complete regardless of client disconnect, turn it into an async job returning a job ID/status endpoint instead of holding an HTTP connection open indefinitely.
 
-## 11. Long polling, Server-Sent Events và WebSocket
+## 11. Long polling, Server-Sent Events, and WebSocket
 
-API thông thường trả một response hoàn chỉnh; streaming và kết nối nâng cấp giao thức có mô hình timeout khác.
+Standard APIs return one complete response; streaming and upgraded connections follow different timeout models.
 
 ### 11.1. Long polling
 
-Long polling giữ request mở tới khi có sự kiện hoặc hết một timeout có chủ đích. Nếu application long-poll 55 giây mà proxy_read_timeout là 30 giây và không gửi dữ liệu, proxy có thể timeout trước khi app trả kết quả.
+Long polling holds a request open until an event arrives or an intentional timeout expires. If the app long-polls for 55 seconds while `proxy_read_timeout` is 30 seconds with no bytes sent, the proxy will time out before the app responds.
 
-Một thiết kế thường dùng:
+Common design:
 
-- Application long-poll timeout ngắn hơn giới hạn upstream read-idle.
-- Client tự tạo request tiếp theo nếu nhận response hết hạn hợp lệ.
-- Giới hạn số connection/request đồng thời và resource trên Tomcat.
-- Tránh dùng Servlet synchronous thread cho hàng ngàn long-poll chờ vô ích; cân nhắc async I/O phù hợp.
+- Set the app long-poll timeout shorter than the upstream read-idle limit.
+- Have clients issue a fresh poll upon receiving a valid empty/expired response.
+- Cap concurrent connections/requests and Tomcat resources.
+- Avoid tying up synchronous Servlet threads for thousands of idle long-polls; use async I/O appropriately.
 
 ### 11.2. Server-Sent Events (SSE)
 
-SSE giữ một HTTP response stream mở và gửi các event hoặc heartbeat. proxy_read_timeout là khoảng chờ giữa các lần nhận dữ liệu upstream; heartbeat có thể ngăn idle timeout nhưng **không thay thế** tổng giới hạn số connection hay backpressure.
+SSE keeps an HTTP response stream open and emits events or heartbeats. `proxy_read_timeout` tracks gaps between upstream reads; heartbeats prevent idle timeouts, yet **do not replace** total connection caps or backpressure.
 
-Khi dùng Nginx, có thể cần cân nhắc proxy_buffering off tại SSE route để client nhận event ngay thay vì chờ buffer. Tuy nhiên, tắt buffering thay đổi memory/network behavior và cần được thử với client chậm.
+In Nginx, consider `proxy_buffering off` on SSE routes so clients receive events immediately rather than waiting for buffers to fill. Disabling buffering changes memory/network dynamics and must be tested with slow clients.
 
-Ví dụ riêng cho SSE (phải kết hợp các header và routing phù hợp):
+Dedicated SSE example (combine with appropriate headers and routing):
 
 ~~~nginx
 location /events/ {
@@ -662,11 +662,11 @@ location /events/ {
 }
 ~~~
 
-Nếu ứng dụng gửi heartbeat 20–30 giây một lần, read-idle 90 giây có khoảng dự phòng cho jitter/nghẽn mạng. Con số heartbeat/read-idle phải được đo theo client và LB thực tế; không dùng heartbeat như cách lách một deadline bắt buộc bởi nghiệp vụ.
+If the app sends heartbeats every 20–30 seconds, a 90-second read-idle leaves headroom for jitter/congestion. Tune heartbeat/read-idle intervals against real clients and LBs; never use heartbeats to circumvent a real business deadline.
 
 ### 11.3. WebSocket
 
-WebSocket nâng cấp HTTP rồi sử dụng kết nối lâu dài, thường có ping/pong và idle timeout riêng. Nginx phải chuyển đúng Upgrade và Connection headers cho WebSocket HTTP/1.1:
+WebSocket upgrades HTTP into a long-lived connection, usually with its own ping/pong and idle timeouts. Nginx must forward `Upgrade` and `Connection` headers properly for HTTP/1.1 WebSocket:
 
 ~~~nginx
 map $http_upgrade $connection_upgrade {
@@ -677,7 +677,7 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 443 ssl;
     server_name realtime.example.test;
-    # ssl_certificate và ssl_certificate_key ...
+    # ssl_certificate and ssl_certificate_key ...
 
     location /ws/ {
         proxy_http_version 1.1;
@@ -689,94 +689,94 @@ server {
 }
 ~~~
 
-Đoạn map phải nằm trong HTTP context phù hợp, không đặt bên trong location. Ví dụ giả định nginx đã có các thiết lập TLS khác, DNS, auth và routing. Trong production, phải thử WebSocket handshake, ping/pong, idle disconnect, network failover và draining khi node bị đưa khỏi pool.
+The `map` block must sit inside the `http` context, not inside `location`. This snippet assumes Nginx already configures TLS, DNS, auth, and routing. In production, test WebSocket handshakes, ping/pong, idle disconnects, network failover, and draining when nodes leave the pool.
 
-Nếu LB dùng idle timeout ngắn hơn heartbeat interval, kết nối có thể vẫn bị đóng dù Tomcat và Nginx cho phép dài hơn. WebSocket cần chính sách timeout riêng, **không nên kế thừa mù quáng timeout của API request ngắn**.
+If an LB has an idle timeout shorter than the heartbeat interval, connections will still drop even when Tomcat and Nginx allow longer periods. Give WebSockets their own timeout policy; **never blindly inherit short REST API timeouts**.
 
-### 11.4. Large response và client chậm
+### 11.4. Large responses and slow clients
 
-Với endpoint trả file/report lớn, một client đọc chậm có thể giữ proxy connection và buffer lâu. Nginx proxy_buffering, proxy_buffers, proxy_max_temp_file_size và send_timeout ảnh hưởng việc đọc upstream, ghi tạm trên disk và gửi xuống client. Những giá trị này không tương đương response size limit.
+For endpoints returning large files or reports, a slow reader can tie up proxy connections and buffers for a long time. Nginx `proxy_buffering`, `proxy_buffers`, `proxy_max_temp_file_size`, and `send_timeout` govern upstream reads, temporary disk writes, and client writes—these are not equivalent to a response size cap.
 
-Để bảo vệ hệ thống:
+To protect the system:
 
-- Phân trang kết quả thay vì trả JSON khổng lồ khi có thể.
-- Dùng streaming/download từ object storage cho file lớn.
-- Giới hạn tốc độ/connection theo nhu cầu.
-- Theo dõi temp disk và số client chậm.
-- Không tăng response buffering vô hạn để “sửa” một download chậm.
+- Paginate results instead of returning giant JSON payloads where possible.
+- Serve large downloads directly from object storage.
+- Apply bandwidth/connection limits as needed.
+- Monitor temp disk usage and slow-client counts.
+- Never expand response buffering indefinitely just to "fix" slow downloads.
 
-## 12. Phân loại lỗi 400, 408, 413, 431, 499, 502, 503 và 504
+## 12. Distinguishing 400, 408, 413, 431, 499, 502, 503, and 504 errors
 
-Mỗi mã trạng thái phản ánh một tình huống ở **tầng trả response**, không nhất thiết ở Tomcat:
+Each status code points to a condition at **the layer that emitted the response**, not necessarily Tomcat:
 
-| Mã hoặc triệu chứng | Ý nghĩa thường gặp | Vị trí cần kiểm tra trước |
+| Code or symptom | Common meaning | Where to check first |
 |---|---|---|
-| 400 Bad Request | Request line/header hoặc cú pháp không hợp lệ | Access/error log của tầng đầu tiên nhận request và Tomcat parser |
-| 408 Request Timeout | Tầng HTTP không nhận đủ request đúng hạn | Client header/body timeout, slow uploads |
-| 413 Content Too Large | Body vượt giới hạn cho phép | WAF/LB, Nginx client_max_body_size, framework upload limit |
-| 414 URI Too Long | URI/request target quá dài | Proxy URI buffers, ứng dụng tạo query |
-| 431 Request Header Fields Too Large | Header quá lớn theo server | Cookie/token/header limits và parser của proxy |
-| 499 (Nginx log) | Client đóng connection trước khi Nginx hoàn tất response | Client deadline/disconnect, upstream slow response |
-| 502 Bad Gateway | Proxy nhận lỗi khi giao tiếp upstream, response không hợp lệ hoặc connection reset | Nginx/HAProxy error log, Tomcat socket/startup |
-| 503 Service Unavailable | Không đủ năng lực/không có upstream khỏe hoặc ứng dụng chủ động từ chối | Health checks, pool exhaustion, readiness, app throttling |
-| 504 Gateway Timeout | Proxy/gateway chờ upstream vượt ngưỡng | Upstream read/response/connect phase, app/dependency latency |
-| Connection reset/truncated body | Peer đóng connection giữa chừng | Proxy read/write, Tomcat keep-alive, streaming, client disconnect |
+| `400 Bad Request` | Malformed request line, headers, or syntax | Access/error logs of first receiving layer and Tomcat parser |
+| `408 Request Timeout` | HTTP server did not receive the full request in time | Client header/body timeouts, slow uploads |
+| `413 Content Too Large` | Body exceeded allowed limit | WAF/LB, Nginx `client_max_body_size`, framework upload limits |
+| `414 URI Too Long` | URI/request target too long | Proxy URI buffers, app query generation |
+| `431 Request Header Fields Too Large` | Headers exceeded server limits | Cookie/token/header limits and proxy parser |
+| `499` (Nginx log) | Client closed connection before Nginx finished sending response | Client deadlines/disconnects, slow upstream |
+| `502 Bad Gateway` | Proxy hit upstream communication error, invalid response, or connection reset | Nginx/HAProxy error logs, Tomcat socket/startup |
+| `503 Service Unavailable` | No healthy/ready upstream capacity, or app actively shedding load | Health checks, pool exhaustion, readiness, app throttling |
+| `504 Gateway Timeout` | Proxy/gateway waited on upstream past limit | Upstream read/response/connect phase, app/dependency latency |
+| Connection reset / truncated body | Peer closed connection mid-stream | Proxy read/write, Tomcat keep-alive, streaming, client disconnect |
 
-499 là mã **log nội bộ của Nginx**, không phải mã chuẩn mà browser nhất thiết nhìn thấy. Tùy thời điểm response đã được gửi hay chưa, một proxy timeout không luôn hiện ra như trang HTML 504. Nếu proxy đã gửi header và một phần body, nó không thể quay lại đổi thành status 504 hợp lệ.
+`499` is an **Nginx internal log code**, not a standard HTTP status browsers always see. Depending on whether headers were already sent, a proxy timeout may not appear as a clean `504` page; once headers and partial body are flushed, the proxy cannot retroactively change the status to `504`.
 
-### 12.1. Vì sao không thấy request trong access log Tomcat?
+### 12.1. Why is the request missing from Tomcat's access log?
 
-Một request 413 có thể bị Nginx chặn ngay sau khi đọc Content-Length hoặc trong khi nhận body, **chưa từng được gửi tới Tomcat**. Nếu chỉ tìm trong access log ứng dụng sẽ tưởng client chưa gửi request.
+A `413` request may be rejected by Nginx right after inspecting `Content-Length` or mid-body, **never reaching Tomcat**. Checking only application access logs can make it look like the client never sent the request.
 
-Do đó:
+Therefore:
 
-1. Bắt đầu từ request ID, timestamp và status ở edge/proxy.
-2. Kiểm tra upstream address, upstream status và timing có xuất hiện không.
-3. Nếu chưa có upstream request, xử lý ở tầng chặn trước đó.
-4. Nếu đã gửi upstream, tiếp tục đối chiếu access/application log Tomcat.
+1. Start with request ID, timestamp, and status at the edge/proxy.
+2. Check whether an upstream address, upstream status, and upstream timing appear.
+3. If no upstream request occurred, investigate the blocking outer layer.
+4. If forwarded upstream, correlate with Tomcat access/application logs.
 
-Một HTTP 400 từ Tomcat có thể liên quan parsing header trước khi Servlet bắt đầu; log trong Servlet filter có thể không ghi nhận request này.
+A Tomcat `400` can also happen during header parsing before any Servlet runs; Servlet-filter logs may miss those requests too.
 
-### 12.2. Đọc log Nginx khi gặp 504
+### 12.2. Reading Nginx logs on `504`
 
-Ví dụ error log có thể chứa thông báo ý nghĩa tương đương:
+An error log entry may state something equivalent to:
 
 ~~~text
 upstream timed out (110: Connection timed out)
 while reading response header from upstream
 ~~~
 
-Điều này cho biết proxy đang đợi response header từ upstream và hết ngưỡng tương ứng. Cần hỏi:
+This tells you the proxy was waiting for upstream response headers when the threshold expired. Ask:
 
-- Có request nào được dispatch đến Tomcat không?
-- Thread Tomcat đang chờ DB, lock, outbound service hay bị thiếu worker?
-- Application đã phát response header trước timeout chưa?
-- Có retry sang backend khác không?
-- Cùng request ở app có kết thúc sau khi proxy đã trả 504 không?
+- Was the request dispatched to Tomcat?
+- Is the Tomcat thread blocked on DB, a lock, an outbound service, or starved of workers?
+- Did the app emit response headers before the timeout?
+- Was a retry sent to another backend?
+- Did the same request finish inside the app after the proxy already returned `504`?
 
-Tăng proxy_read_timeout chỉ hợp lý nếu request dài là **hành vi hợp đồng được chấp nhận** và các tầng khác cho phép. Nếu latency đến từ deadlock hoặc query không giới hạn, tăng timeout chỉ kéo dài thời gian treo và dùng thêm connection.
+Raising `proxy_read_timeout` makes sense only if long requests are **part of the accepted contract** and every layer supports them. When latency stems from deadlocks or unbounded queries, raising timeouts only prolongs hangs and wastes connections.
 
-### 12.3. 502 do keep-alive connection không còn hợp lệ
+### 12.3. `502` from stale keep-alive connections
 
-Trong hệ thống proxy tái sử dụng upstream connections, peer có thể chủ động đóng socket nhàn rỗi đúng lúc proxy định dùng lại. Proxy thông thường có cơ chế thử kết nối khác, nhưng vẫn có thể thấy 502 hoặc reset tùy timing, retry policy và request type.
+When proxies pool and reuse upstream connections, a peer can close an idle socket right as the proxy attempts to reuse it. Proxies normally retry on a fresh socket under certain rules, yet `502` or resets can still occur depending on timing, retry policy, and request type.
 
-Kiểm tra:
+Check:
 
-- Keep-alive idle timeout hai đầu và connection pooling.
-- Số lần request tối đa trên mỗi HTTP/1.1 connection.
-- Connection draining khi rollout.
-- Log connection reset/closed từ Tomcat và proxy.
-- Kết nối thực sự bị đóng ở đâu: proxy, LB, Tomcat hay firewall.
+- Keep-alive idle timeouts on both sides and connection pooling settings.
+- Max requests per HTTP/1.1 connection.
+- Connection draining during rollouts.
+- Connection reset/closed logs from both Tomcat and proxy.
+- Where the socket actually closed: proxy, LB, Tomcat, or firewall.
 
-Không đặt tất cả keep-alive timeout bằng nhau với độ chính xác mili-giây rồi kỳ vọng không còn race. Thay vào đó, quản lý stale connection/retry an toàn, đo reset rate và chọn các giá trị có khoảng dự phòng phù hợp.
+Do not try to set all keep-alive timeouts equal down to the millisecond expecting zero race conditions. Instead, handle stale connections/retries safely, track reset rates, and leave sensible margins.
 
-## 13. Observability: liên kết log và đo thời gian giữa các tầng
+## 13. Observability: correlating logs and timings across layers
 
-Một request có thể có ba status khác nhau: client thấy 504, Nginx log 504, trong khi Servlet kết thúc với 200 nhưng quá muộn. Không có correlation ID và thời gian từng hop thì khó tìm nguyên nhân.
+One request can leave three different outcomes: client sees `504`, Nginx logs `504`, while the Servlet finishes with `200` too late. Without correlation IDs and per-hop timings, diagnosing root cause is guesswork.
 
-### 13.1. Gắn request ID từ biên tin cậy
+### 13.1. Attaching a request ID at the trusted boundary
 
-Ví dụ Nginx gán ID do proxy kiểm soát:
+Nginx example setting a proxy-controlled ID:
 
 ~~~nginx
 location / {
@@ -787,24 +787,24 @@ location / {
 }
 ~~~
 
-Ứng dụng ghi X-Request-ID vào structured logging qua MDC hoặc cơ chế tương ứng. Không coi bất kỳ ID client tự gửi là duy nhất hoặc đáng tin cậy nếu chưa chuẩn hóa/giới hạn. Với hệ thống đã dùng W3C Trace Context, hãy duy trì traceparent theo chính sách trust của tracing pipeline; không để user-controlled tracing metadata chứa secret hoặc vô tình trở thành authorization signal.
+The application logs `X-Request-ID` into structured logs via MDC or equivalent. Never treat arbitrary client-supplied IDs as unique or trusted without normalization/bounding. When using W3C Trace Context, preserve `traceparent` under your tracing pipeline's trust policy; never store secrets in user-controlled trace metadata or treat it as an auth signal.
 
-### 13.2. Các timing variables của Nginx
+### 13.2. Nginx timing variables
 
-Nginx có những biến hữu ích:
+Useful Nginx variables:
 
-| Biến | Ý nghĩa thường dùng |
+| Variable | Common meaning |
 |---|---|
-| $request_time | Thời gian xử lý request quan sát bởi Nginx |
-| $upstream_connect_time | Thời gian thiết lập kết nối tới upstream |
-| $upstream_header_time | Thời gian tới response header upstream |
-| $upstream_response_time | Thời gian nhận response từ upstream |
-| $upstream_status | Status trả từ upstream hoặc chuỗi status nếu có nhiều attempt |
-| $status | Status cuối mà Nginx ghi cho request |
-| $request_length | Kích thước request nhận được, gồm request line/header/body theo định nghĩa Nginx |
-| $body_bytes_sent | Bytes body gửi về client, không gồm response header |
+| `$request_time` | Total request processing time observed by Nginx |
+| `$upstream_connect_time` | Time to establish connection to upstream |
+| `$upstream_header_time` | Time until upstream response headers arrive |
+| `$upstream_response_time` | Time to receive full response from upstream |
+| `$upstream_status` | Status from upstream, or comma-separated list across multiple attempts |
+| `$status` | Final status Nginx wrote for the request |
+| `$request_length` | Received request bytes (request line, headers, body per Nginx definition) |
+| `$body_bytes_sent` | Body bytes sent to client, excluding response headers |
 
-Ví dụ log format chỉ để minh họa timing:
+Illustrative timing log format:
 
 ~~~nginx
 log_format timing
@@ -820,13 +820,13 @@ log_format timing
 access_log /var/log/nginx/inventory_timing.log timing;
 ~~~
 
-Log format nên được đặt trong context hợp lệ của Nginx; vị trí access_log phải theo cấu hình server/location. Đây chưa phải log schema production hoàn chỉnh. Nếu có nhiều upstream attempt do retry, các biến upstream timing/status có thể gồm nhiều giá trị phân tách; không parse chúng như một số thập phân duy nhất.
+Place `log_format` in the valid Nginx context (`http`) and `access_log` in server/location per structure. This is not a complete production log schema. When retries hit multiple upstreams, upstream timing/status variables hold multiple separated values—never parse them assuming a single decimal number.
 
-Không log raw request body, Authorization header, Cookie hoặc query chứa secret để đạt “quan sát đầy đủ”. Hãy ẩn/mask những trường nhạy cảm và gắn trace ID qua cấu hình có kiểm soát.
+Never log raw request bodies, `Authorization` headers, `Cookie` headers, or queries holding secrets in the name of "full observability." Mask sensitive fields and link logs via controlled trace IDs.
 
-### 13.3. Access log của Tomcat
+### 13.3. Tomcat access logs
 
-Tomcat AccessLogValve có thể ghi thời gian xử lý request ở phía container. Ví dụ cấu trúc:
+Tomcat's `AccessLogValve` records container-side processing times. Structural example:
 
 ~~~xml
 <Valve
@@ -837,50 +837,50 @@ Tomcat AccessLogValve có thể ghi thời gian xử lý request ở phía conta
     pattern="%h %t &quot;%m %U&quot; %s %D" />
 ~~~
 
-Trong AccessLogValve, %D biểu diễn thời gian xử lý theo millisecond trên phiên bản Tomcat được tham khảo. Nếu dùng Servlet async, proxy buffering hoặc log ở một vị trí khác lifecycle, thời gian được đo không nhất thiết trùng với thời gian client quan sát.
+In `AccessLogValve`, `%D` logs processing duration in milliseconds on the referenced Tomcat version. With Servlet async, proxy buffering, or logging at a different lifecycle stage, measured duration may differ from client-observed latency.
 
-Để kết nối log proxy và app đáng tin cậy, cần một request ID chung ở log application. Có thể mở rộng AccessLogValve pattern hoặc filter log theo thiết kế; nếu muốn ghi header do proxy gán, xác minh cách Tomcat lấy header và đảm bảo nó đến từ proxy được tin cậy.
+To correlate proxy and app logs reliably, put the shared request ID in application logs. You can extend the `AccessLogValve` pattern or filter logs by design; if logging proxy-assigned headers, verify Tomcat reads them only from trusted proxies.
 
-### 13.4. Metrics và tracing nên theo dõi
+### 13.4. Metrics and traces to watch
 
-Một dashboard có ý nghĩa nên phân tách:
+A meaningful dashboard separates:
 
-- Client latency p50/p95/p99 theo route và method.
-- Proxy upstream connect/header/response time.
-- Status 4xx/5xx ở proxy và upstream; riêng 413, 499, 502, 504.
-- Request body bytes, upload rate và rejected bytes.
-- Tomcat active connections, busy threads, Executor queue nếu có.
-- JVM heap/GC, socket errors, open file descriptors.
-- JDBC pool active/waiting/timeout và query latency.
-- Outbound HTTP client timeout/retry attempt count.
-- Số request bị hủy, tiếp tục chạy sau client disconnect và request vượt deadline.
+- Client p50/p95/p99 latency by route and method.
+- Proxy upstream connect/header/response times.
+- Proxy and upstream 4xx/5xx counts—especially `413`, `499`, `502`, `504`.
+- Request body bytes, upload rates, and rejected bytes.
+- Tomcat active connections, busy threads, and `Executor` queues if used.
+- JVM heap/GC, socket errors, and open file descriptors.
+- JDBC pool active/waiting/timed-out counts and query latency.
+- Outbound HTTP client timeouts and retry attempt counts.
+- Canceled requests, orphaned work continuing after disconnect, and deadline breaches.
 
-Khi chỉ số p99 tăng nhưng throughput giảm, cần xem queue/DB contention thay vì chỉ chỉnh network timeout. Khi 413 tăng sau release, cần đối chiếu body size distribution và router/location được chọn.
+When p99 rises while throughput falls, inspect queues and DB contention instead of merely tweaking network timeouts. When `413` spikes after a release, inspect body size distributions and matched router/location rules.
 
-## 14. Bộ kiểm thử lỗi có chủ đích
+## 14. Intentional fault-injection test suite
 
-Hãy tạo các kịch bản trong **staging được cấp phép**, với account test và dữ liệu giả. Tránh cố tình gửi request cực lớn hoặc tạo hàng nghìn slow connections tới production để kiểm chứng giới hạn.
+Design scenarios in **authorized staging**, using test accounts and synthetic data. Avoid sending giant payloads or thousands of slow connections to production to probe limits.
 
-### 14.1. Ma trận test
+### 14.1. Test matrix
 
-| Kịch bản | Điều cần xác minh | Dấu hiệu dự kiến |
+| Scenario | What to verify | Expected signals |
 |---|---|---|
-| Request API bình thường | Đi hết các hop, đúng trace ID | HTTP thành công và timing phù hợp |
-| Backend chậm dưới deadline | Proxy đủ thời gian chờ | App trả response, không bị 504 |
-| Backend vượt app deadline | App tự giới hạn công việc | Lỗi có cấu trúc, cleanup đúng |
-| Backend treo quá proxy read-idle | Proxy đóng upstream theo policy | 504 hoặc connection close tùy thời điểm |
-| Body vượt Nginx limit | Không cần tới Tomcat | 413 ở proxy; không có Servlet log |
-| Body dưới Nginx nhưng vượt multipart app limit | Tomcat/app từ chối có kiểm soát | Exception/status ứng dụng phù hợp |
-| Cookie/header lớn | Xác định tầng từ chối | 400/431 tùy parser/proxy |
-| Query có quá nhiều tham số | Giới hạn parameter parsing | Từ chối hoặc hành vi được quy định/test |
-| Client upload chậm | Timeout client body và resource budget | Không giữ vô hạn socket/temp |
-| Client ngắt khi app xử lý | App phát hiện/cancel khi thích hợp | Không tạo công việc tồn đọng |
-| Backend node bị loại khỏi pool | Failover/connection draining | Không lặp tác vụ có side effect |
-| SSE/WebSocket idle | Heartbeat/idle theo thiết kế | Không ngắt ngoài ý muốn |
+| Normal API request | Traverses all hops with matching trace ID | Success status and normal timings |
+| Slow backend under deadline | Proxy waits long enough | App returns response without `504` |
+| Backend exceeds app deadline | App aborts its own work | Structured error and clean resource release |
+| Backend hangs past proxy read-idle | Proxy closes upstream per policy | `504` or connection close depending on timing |
+| Body exceeds Nginx cap | Never hits Tomcat | `413` at proxy; no Servlet log |
+| Body under Nginx cap, over app multipart cap | Tomcat/app rejects cleanly | Expected app exception/status |
+| Oversized cookie/headers | Identify rejecting layer | `400`/`431` depending on parser/proxy |
+| Query with excessive parameters | Parameter parsing cap | Rejected or handled per tested policy |
+| Slow client upload | Client body timeout and resource budget | No unbounded sockets or temp disk |
+| Client aborts mid-request | App detects/cancels where appropriate | No runaway background work |
+| Backend node ejected from pool | Failover/connection draining | No duplicate side-effect actions |
+| Idle SSE/WebSocket | Heartbeat/idle per design | No unintended disconnects |
 
-### 14.2. Đo từng pha với curl
+### 14.2. Measuring phases with `curl`
 
-Trong môi trường test:
+In a test environment:
 
 ~~~bash
 curl -sS \
@@ -891,11 +891,11 @@ curl -sS \
   https://inventory.example.test/api/orders
 ~~~
 
-Các biến timing của curl có ý nghĩa theo điểm đo của **client**, không tách chính xác thời gian queueing trong Tomcat hay DB; chúng giúp biết có vấn đề trước connect, TLS, trước byte đầu tiên hoặc khi download body. Nếu dùng HTTP proxy, DNS cache hoặc connection reuse, cần đọc kết quả trong đúng bối cảnh.
+`curl`'s timing metrics reflect the **client's vantage point** and do not isolate queuing inside Tomcat or the DB; they tell you whether delay happens before connect, during TLS, before first byte, or during body transfer. Account for HTTP proxies, DNS caches, or connection reuse when interpreting results.
 
-### 14.3. Thử giới hạn upload
+### 14.3. Testing upload limits
 
-Để thử 413, chuẩn bị file giả đã được phê duyệt trong staging và dùng:
+To test `413`, prepare an approved synthetic file in staging and run:
 
 ~~~bash
 curl --fail-with-body \
@@ -904,56 +904,56 @@ curl --fail-with-body \
   https://inventory-staging.example.test/api/upload
 ~~~
 
-Tạo các file dưới/ngay trên ngưỡng đã cấu hình để xác nhận boundary và overhead multipart. Không dùng file dữ liệu thật chứa PII. Test cả Content-Length đã biết và body streaming/chunked nếu client thực tế sử dụng.
+Create files just below and just above configured thresholds to verify boundaries and multipart overhead. Never use real files containing PII. Test both known `Content-Length` and chunked/streaming bodies if real clients use them.
 
-### 14.4. Thử backend delay có kiểm soát
+### 14.4. Testing controlled backend delays
 
-Nếu ứng dụng có endpoint test **chỉ ở staging**, có thể cho nó trả response sau các độ trễ 5, 45, 55, 70 giây. Cần ghi trace ID và thời điểm start/end của handler để xác định tầng nào cắt request trước.
+If your app has a **staging-only** test endpoint, make it sleep for 5, 45, 55, and 70 seconds. Log the trace ID and handler start/end timestamps to see which layer cuts the request first.
 
-Không tạo public endpoint nhận tham số delay tùy ý: nó có thể trở thành công cụ DoS. Hãy giới hạn độ trễ, xác thực và không đưa endpoint thử tải lên production.
+Never deploy a public endpoint accepting arbitrary sleep parameters—it becomes a DoS vector. Bound allowed delays, enforce auth, and keep test-delay endpoints out of production.
 
-### 14.5. Load test có giới hạn
+### 14.5. Bounded load testing
 
-Chạy thử với ramp-up và mức tải đã được thống nhất:
+Test with controlled ramp-up and agreed concurrency:
 
-1. Baseline tại tải bình thường.
-2. Tăng dần concurrent requests.
-3. Quan sát latency p95/p99, busy threads, DB pool wait, queue và error rate.
-4. Ghi lại ngưỡng bắt đầu có timeout/drop.
-5. Giảm tải, kiểm tra hệ thống phục hồi và không còn request tồn đọng.
+1. Measure baseline at normal traffic.
+2. Gradually raise concurrent requests.
+3. Watch p95/p99 latency, busy threads, DB pool waits, queues, and error rates.
+4. Record the threshold where timeouts or drops begin.
+5. Lower load and verify full recovery with no stuck backlog.
 
-Kết quả load test phải được lưu cùng artifact checksum, phiên bản Tomcat/Nginx, JVM flags, tài nguyên CPU/memory, topology và cấu hình timeouts. Không so sánh hai lần test khác điều kiện rồi quy kết một tham số là nguyên nhân.
+Archive load-test results alongside artifact checksums, Tomcat/Nginx versions, JVM flags, CPU/memory specs, topology, and timeout configs. Never compare two runs under differing conditions and attribute changes to a single parameter.
 
-## 15. Case study: đồng bộ timeout và upload limit cho Inventory API
+## 15. Case study: aligning timeouts and upload limits for Inventory API
 
-Giả sử Inventory là WAR triển khai tại Context root của Tomcat 10.1; có hai node sau Nginx và một edge load balancer. Ứng dụng cung cấp:
+Suppose `Inventory` is a WAR at the root Context of Tomcat 10.1, with two nodes behind Nginx and an edge load balancer. Endpoints:
 
-- GET /api/orders: API đồng bộ, muốn hoàn tất nhanh và có deadline tối đa 50 giây khi dependency gặp sự cố.
-- POST /api/upload: cho phép file tối đa 20 MiB và multipart request tổng tối đa 24 MiB.
-- GET /events: SSE với heartbeat khoảng 25 giây.
-- /health/ready: readiness ngắn, không gọi các truy vấn nặng.
+- `GET /api/orders`: synchronous API targeting fast completion and a 50-second max deadline when dependencies fail.
+- `POST /api/upload`: allows single files up to 20 MiB and total multipart requests up to 24 MiB.
+- `GET /events`: SSE with ~25-second heartbeats.
+- `/health/ready`: fast readiness probe, no heavy queries.
 
-Yêu cầu giả định của edge LB: có thể chỉnh idle timeout 75 giây cho tuyến API thông thường. Nếu sản phẩm LB không hỗ trợ thay đổi timeout theo route hoặc chặng khác đã có giới hạn nhỏ hơn, cần thiết kế lại thay vì giả định giá trị 75 giây sẽ có hiệu lực.
+Assumed edge LB constraint: idle timeout can be set to 75 seconds on standard API routes. If your LB product cannot configure timeouts per route or an outer hop has a lower cap, redesign around that cap instead of assuming 75 seconds takes effect.
 
-### 15.1. Ngân sách đề xuất để thử nghiệm
+### 15.1. Proposed test budget
 
-| Thành phần | Giá trị thử nghiệm | Câu hỏi cần test |
+| Component | Test value | Question to verify |
 |---|---|---|
-| Application business deadline | 50 giây | App có thực sự hủy/giới hạn công việc không? |
-| JDBC query timeout | 15 giây cho loại query phù hợp | Query quá lâu có được hủy hay chỉ trả lỗi sau thời gian dài? |
-| Outbound HTTP call budget | Tối đa 25 giây trong deadline chung | Retry có vượt 50 giây không? |
-| Nginx proxy_connect_timeout | 3 giây | Backend chết có fail nhanh không? |
-| Nginx proxy_read_timeout | 65 giây idle | App có thể trả lỗi của mình trước proxy timeout không? |
-| Edge LB idle timeout | 75 giây (nếu sản phẩm cho phép) | Có connection nào bị đóng trước app không? |
-| Tomcat connectionTimeout | 20.000 ms | Header/request connection chậm có bị xử lý theo policy? |
-| Tomcat keepAliveTimeout | 15.000 ms | Upstream pool có reset thường xuyên không? |
-| Nginx client_max_body_size | 25 MiB gần đúng, bằng 25m | Multipart tổng 24 MiB có đi qua không? |
-| Multipart maxFileSize | 20 MiB | Mỗi file có bị kiểm soát đúng không? |
-| Multipart maxRequestSize | 24 MiB | Nhiều parts/overhead có bị giới hạn không? |
+| Application business deadline | 50 seconds | Does the app truly cancel/bound work? |
+| JDBC query timeout | 15 seconds for standard queries | Are slow queries aborted, or do they return late? |
+| Outbound HTTP call budget | Max 25 seconds inside shared deadline | Can retries exceed 50 seconds? |
+| Nginx `proxy_connect_timeout` | 3 seconds | Do dead backends fail fast? |
+| Nginx `proxy_read_timeout` | 65 seconds idle | Can the app return its own error before proxy timeout? |
+| Edge LB idle timeout | 75 seconds (if product supports) | Are connections dropped before the app finishes? |
+| Tomcat `connectionTimeout` | 20,000 ms | Are slow request headers/connections handled per policy? |
+| Tomcat `keepAliveTimeout` | 15,000 ms | Does the upstream pool experience frequent resets? |
+| Nginx `client_max_body_size` | ~25 MiB (`25m`) | Does a 24 MiB total multipart upload pass through? |
+| Multipart `maxFileSize` | 20 MiB | Is each individual file constrained properly? |
+| Multipart `maxRequestSize` | 24 MiB | Are multi-part totals and overhead constrained? |
 
-Một lưu ý quan trọng: **deadline 50 giây phải thực sự được triển khai ở ứng dụng**, không chỉ được ghi trong tài liệu thiết kế. Nếu Servlet đồng bộ gọi JDBC không có query timeout, dòng application deadline trong bảng không có tác dụng thực tế.
+Important note: **the 50-second deadline must actually be implemented in code**, not merely written in a design doc. If a synchronous Servlet calls JDBC with no query timeout, that line in the budget table does nothing at runtime.
 
-### 15.2. Cấu hình ví dụ ở Nginx
+### 15.2. Example Nginx config
 
 ~~~nginx
 upstream inventory_tomcat {
@@ -1011,13 +1011,13 @@ server {
 }
 ~~~
 
-Ví dụ đặt body limit mặc định 2m cho nhánh API, sau đó có location upload riêng 25m. Lưu ý **quy tắc chọn location của Nginx**: khi các prefix và regex location cùng tồn tại, phải xác minh route nào thực sự được chọn. Mẫu rút gọn ở đây không có regex location, rewrite hoặc ingress annotations; không dùng nó để thay toàn bộ cấu hình production.
+This sets a `2m` default body limit on API routes with a dedicated `25m` upload location. Watch **Nginx location matching rules**: when prefix and regex locations coexist, verify which block is chosen. This compact snippet lacks regex locations, rewrites, and ingress annotations; do not drop it in unchanged as a complete production config.
 
-Đồng thời cần xem giới hạn body của **edge LB/WAF**. Nếu edge LB đã chặn request 10 MiB, location Nginx 25m không giúp client upload 20 MiB.
+Also verify **edge LB/WAF** body limits. If the edge LB caps bodies at 10 MiB, a `25m` Nginx location will not let clients upload 20 MiB.
 
-Nếu hệ thống cần đường upload /api/upload/abc, phải bổ sung location/mapping phù hợp hoặc dùng prefix rõ ràng; không mặc định location /api/upload khớp đúng duy nhất một endpoint. Test định tuyến các URL gần giống nhau để tránh nới limit cho endpoint ngoài ý muốn.
+If the system serves subpaths like `/api/upload/abc`, configure matching locations/routes explicitly instead of assuming `/api/upload` matches only one exact endpoint. Test neighboring URLs to ensure limits are not accidentally loosened elsewhere.
 
-### 15.3. Cấu hình Tomcat tương ứng
+### 15.3. Matching Tomcat configuration
 
 ~~~xml
 <Connector
@@ -1033,172 +1033,172 @@ Nếu hệ thống cần đường upload /api/upload/abc, phải bổ sung loca
     maxPostSize="2097152" />
 ~~~
 
-Node thứ hai phải dùng địa chỉ của node đó hoặc cơ chế bind phù hợp. Giới hạn maxPostSize 2 MiB ở đây phục vụ cơ chế parameter parsing, **không** đồng nghĩa upload multipart được phép tối đa 2 MiB hay 25 MiB. Multipart controller/servlet phải có MultipartConfig với maxFileSize và maxRequestSize như phần trước.
+The second node must bind its own address or use an appropriate bind strategy. Here `maxPostSize` at 2 MiB limits parameter parsing—it **does not** cap multipart uploads at 2 MiB or 25 MiB. Multipart controllers/servlets still need `@MultipartConfig` with `maxFileSize` and `maxRequestSize` as shown earlier.
 
-Nginx có thể gửi forwarded headers, nhưng Tomcat chỉ nên tin chúng nếu request đến từ proxy hợp lệ và đã cấu hình RemoteIpValve hoặc cơ chế tương đương an toàn. Không để backend Connector này public.
+Nginx may send forwarded headers, yet Tomcat should trust them only from valid proxies with `RemoteIpValve` or an equivalent secure setup. Never expose this backend Connector publicly.
 
-### 15.4. Điều kiện chấp nhận
+### 15.4. Acceptance criteria
 
-Thay đổi chỉ đạt khi:
+The change passes only when:
 
-1. GET /api/orders nhanh vẫn đạt latency mục tiêu.
-2. Khi phụ thuộc bị treo, ứng dụng thoát theo deadline/cancellation chứ không để thread tồn tại vô hạn.
-3. Không xuất hiện 504 trước deadline cho request API không streaming trong điều kiện network bình thường.
-4. Upload file nhỏ hơn 20 MiB và tổng multipart dưới 24 MiB thành công.
-5. File trên 20 MiB hoặc tổng multipart trên 24 MiB bị từ chối có kiểm soát.
-6. Request body vượt 25 MiB bị chặn ở Nginx (trừ khi edge chặn trước).
-7. SSE heartbeat và LB idle timeout tương thích.
-8. Client disconnect không sinh quá nhiều công việc mồ côi.
-9. Node bị drain không gây duplicate POST hay mất quá nhiều request.
-10. Log Nginx–Tomcat–application có cùng correlation ID và thời gian đo đáng tin cậy.
+1. Fast `GET /api/orders` calls meet latency targets.
+2. When dependencies hang, the app exits cleanly at its deadline/cancellation without leaking threads.
+3. No `504` occurs before the deadline for non-streaming API requests under normal network conditions.
+4. Files under 20 MiB within a 24 MiB total multipart upload succeed.
+5. Files over 20 MiB or total multipart over 24 MiB are rejected cleanly.
+6. Bodies exceeding 25 MiB are blocked at Nginx (unless blocked earlier by the edge).
+7. SSE heartbeats and LB idle timeouts work harmoniously.
+8. Client disconnects do not leave excessive orphaned work running.
+9. Draining a node produces neither duplicate `POST`s nor widespread failed requests.
+10. Nginx, Tomcat, and application logs share correlation IDs and accurate timings.
 
-Không kết luận từ một request thành công. Cần chạy nhiều lần, tăng tải có kiểm soát, kiểm tra p95/p99 và thử cả failure scenario.
+Do not declare victory from a single passing request. Run multiple iterations, apply controlled load, inspect p95/p99, and exercise failure cases.
 
-## 16. Rollout thay đổi timeout và limit an toàn
+## 16. Safely rolling out timeout and limit changes
 
-Thay đổi timeout dễ gây lỗi âm thầm: kết nối cũ vẫn dùng policy trước đó, hệ thống ít traffic có vẻ khỏe nhưng khi tải tăng mới lộ queueing, hoặc chỉ endpoint upload bắt đầu thất bại.
+Timeout changes fail silently: stale connections retain old policies, low traffic hides queueing until load rises, or only upload paths break.
 
-Một quy trình:
+A safe rollout sequence:
 
-1. **Kiểm kê:** lưu toàn bộ cấu hình LB, Nginx/HAProxy, Tomcat, framework, DB/HTTP clients và version artifact.
-2. **Baseline:** ghi hiện trạng p50/p95/p99, số lượng 408/413/499/502/504, thread busy, DB pool wait, upload size distribution.
-3. **Hợp đồng API:** xác định deadline, kích thước tối đa và hành vi từ chối cho từng nhóm endpoint.
-4. **Thiết kế:** mapping từng constraint tới đúng operation và tầng sở hữu, chỉ rõ điểm khác nhau giữa idle timeout và total deadline.
-5. **Review:** kiểm tra security, data integrity, retry/idempotency và trải nghiệm client.
-6. **Staging:** áp cùng artifact/topology gần production, chạy ma trận tình huống tốt và lỗi.
-7. **Canary:** thay một node/route, quan sát load balancer, proxy và application logs theo request ID.
-8. **Progressive rollout:** tăng tỷ lệ traffic khi error rate và latency đạt ngưỡng đã chấp nhận.
-9. **Draining:** bảo đảm request dài/WebSocket được xử lý theo policy khi thay node.
-10. **Rollback:** phục hồi cấu hình/phiên bản trước nếu tăng lỗi, mất chức năng hoặc request sai dữ liệu.
+1. **Inventory:** snapshot all LB, Nginx/HAProxy, Tomcat, framework, DB/HTTP client configs and artifact versions.
+2. **Baseline:** capture p50/p95/p99, `408`/`413`/`499`/`502`/`504` counts, busy threads, DB pool waits, and upload size distributions.
+3. **API contract:** define deadlines, max sizes, and rejection behavior per endpoint group.
+4. **Design:** map each constraint to the exact operation and owning layer, clarifying idle timeout vs. total deadline.
+5. **Review:** check security, data integrity, retry/idempotency, and client behavior.
+6. **Staging:** mirror production artifacts/topology and run both happy-path and fault matrices.
+7. **Canary:** update one node/route and trace LB, proxy, and app logs by request ID.
+8. **Progressive rollout:** expand traffic share as error rates and latencies stay within thresholds.
+9. **Draining:** handle long requests/WebSockets per policy when rotating nodes.
+10. **Rollback:** restore prior config/version immediately if errors spike, features break, or data corrupts.
 
-### 16.1. Cấu hình hiệu lực có thể nằm ở nhiều nơi
+### 16.1. Effective config can live in multiple places
 
-Một tham số có thể đến từ:
+A single parameter might come from:
 
-- File Nginx/HAProxy trên host.
-- Ingress Controller annotations hoặc ConfigMap của Kubernetes.
-- Cloud load balancer listener/target group/route settings.
-- Tomcat server.xml, Executor, Context XML và JVM system properties.
-- Application framework configuration và environment variables.
-- HTTP client SDK, JDBC connection pool hoặc database settings.
+- Host Nginx/HAProxy files.
+- Kubernetes Ingress Controller annotations or ConfigMaps.
+- Cloud LB listener/target group/route settings.
+- Tomcat `server.xml`, `Executor`, Context XML, and JVM system properties.
+- Application framework config and environment variables.
+- HTTP client SDKs, JDBC pools, or database settings.
 
-Không chỉ sửa một file rồi tuyên bố đã “đồng bộ”. Với Ingress Controller, cấu hình thực tế có thể được template/generate từ nhiều lớp; khi thay bản deployment, một giá trị đặt tay có thể bị ghi đè.
+Never edit one file and assume everything is "in sync." With an Ingress Controller, rendered config can come from multiple layers; manual edits may get overwritten on the next deploy.
 
-### 16.2. Cần restart hay có thể reload?
+### 16.2. Restart required or reload possible?
 
-Tomcat Connector/Executor trong server.xml thường cần restart instance để cấu hình mới có hiệu lực. Nginx có cơ chế reload cấu hình, nhưng vẫn cần kiểm tra syntax và cơ chế graceful worker shutdown, bảo đảm không làm ngắt các kết nối dài ngoài chủ đích.
+Tomcat Connector/`Executor` edits in `server.xml` generally require an instance restart to take effect. Nginx supports config reloads, though you must still validate syntax and monitor graceful worker shutdown so long-lived connections are not abruptly severed unintentionally.
 
-Với cloud load balancer, cập nhật có thể có độ trễ propagation hoặc điều kiện rolling theo sản phẩm. Không mặc định mọi connection hiện hữu nhận cùng timeout mới ngay lập tức.
+With cloud load balancers, updates can have propagation delays or rolling rollout rules depending on the provider. Do not assume existing connections pick up new timeouts instantly.
 
-Sau rollout, xác nhận:
+After rollout, verify:
 
-- Process thực tế dùng cấu hình mới.
-- Những connection/request **mới** chịu giá trị mới theo mong đợi.
-- Không có node cũ với policy khác kéo dài thời gian drift.
-- Các default/route overrides không đang ghi đè thay đổi.
+- Running processes loaded the new config.
+- **New** connections/requests observe the new thresholds as expected.
+- No stale node remains running mismatched policies.
+- Default/route overrides are not shadowing the change.
 
-### 16.3. Điều kiện rollback
+### 16.3. Rollback triggers
 
-Rollback nếu phát hiện:
+Roll back if you observe:
 
-- 504 tăng đáng kể trên request hợp lệ.
-- 413/400 tăng cho payload vốn được hỗ trợ.
-- 499 tăng vì latency hoặc retry bất thường.
-- WebSocket/SSE bị cắt liên tục.
-- Active threads/connections hoặc temp disk tăng bất thường.
-- Các POST non-idempotent bị xử lý hai lần.
-- Application đạt deadline nhưng không hủy tài nguyên downstream.
+- Significant rise in `504` on valid requests.
+- Rise in `413`/`400` for supported payloads.
+- Rise in `499` caused by latency or abnormal retries.
+- WebSockets/SSE dropping repeatedly.
+- Abnormal growth in active threads/connections or temp disk usage.
+- Non-idempotent `POST`s executing twice.
+- App hitting deadlines without canceling downstream work.
 
-Không rollback bằng cách nâng mọi giới hạn lên vô hạn. Trước tiên phục hồi cấu hình đã biết an toàn và giữ bằng chứng để phân tích nguyên nhân.
+Never "fix" issues by setting every limit to infinity. Restore the last known safe configuration first and preserve diagnostic evidence for root-cause analysis.
 
-## 17. Những sai lầm thường gặp
+## 17. Common mistakes
 
-**Đặt 60 giây ở mọi tầng.** Các con số này có ý nghĩa khác nhau; connect timeout 60 giây có thể che backend down, trong khi read-idle 60 giây không chặn streaming kéo dài nhiều phút.
+**Setting 60 seconds at every layer.** Those numbers mean different things: a 60s connect timeout masks a dead backend, whereas a 60s read-idle fails to bound multi-minute streams.
 
-**Coi Tomcat connectionTimeout là thời gian Servlet được xử lý.** Nó không giới hạn tổng thời gian gọi database hoặc HTTP dependency trong handler đồng bộ.
+**Treating Tomcat `connectionTimeout` as Servlet execution time.** It does not bound total time spent on DB or HTTP calls inside synchronous handlers.
 
-**Tăng proxy_read_timeout để sửa mọi 504.** Nếu backend đang mắc deadlock hoặc DB pool cạn, chỉ kéo dài thời gian giữ connection và làm hệ thống dễ bão hòa hơn.
+**Raising `proxy_read_timeout` to cure every `504`.** When the backend has a deadlock or exhausted DB pool, longer waits only hold connections open longer and accelerate saturation.
 
-**Coi maxPostSize là giới hạn toàn bộ JSON/multipart.** Phải tách form parameter parsing, raw body và multipart config.
+**Treating `maxPostSize` as a universal JSON/multipart limit.** Separate form-parameter parsing, raw body caps, and multipart limits.
 
-**Đặt proxy body limit thấp hơn API contract mà không có endpoint riêng.** File hợp lệ không thể đi qua proxy, dù ứng dụng cho phép.
+**Setting proxy body limits lower than the API contract without a dedicated route.** Valid uploads get blocked at the proxy even though the application allows them.
 
-**Chỉ test một header đơn lẻ.** Proxy và Tomcat có giới hạn per-field, request-line và tổng header khác nhau; nhiều cookie nhỏ cộng lại vẫn có thể vượt tổng.
+**Testing only one header in isolation.** Proxy and Tomcat enforce distinct per-field, request-line, and total-header limits; many small cookies combined can still breach the total.
 
-**Bỏ qua slow client và proxy buffering.** Khi buffering off, Tomcat trực tiếp chịu network upload; khi on, Nginx/temp storage chịu tải trước.
+**Ignoring slow clients and proxy buffering.** With buffering off, Tomcat absorbs slow network uploads directly; with buffering on, Nginx/temp disk absorbs them first.
 
-**Tăng maxThreads trước khi xem DB pool.** Nhiều thread có thể chỉ tạo thêm hàng đợi, tăng latency và memory.
+**Increasing `maxThreads` before inspecting the DB pool.** Extra threads may simply pile onto internal queues, increasing latency and memory pressure.
 
-**Retry mọi lỗi timeout, kể cả POST có side effect.** Backend có thể đã commit dù proxy/client không nhận response. Cần idempotency và deduplication.
+**Retrying all timeout errors, including side-effecting `POST`s.** The backend may have committed even though the proxy/client lost the response. Require idempotency and deduplication.
 
-**Dựa vào mã 499 để kết luận server không có lỗi.** 499 có thể là hệ quả client bỏ cuộc vì backend quá chậm; phải điều tra end-to-end.
+**Blaming the client whenever `499` appears.** `499` often happens because the client gave up on a slow backend; investigate end-to-end.
 
-**Tối ưu SSE/WebSocket bằng timeout của REST API.** Kết nối dài cần heartbeat, idle và draining policy riêng.
+**Applying REST API timeouts to SSE/WebSocket.** Long-lived connections need dedicated heartbeat, idle, and draining policies.
 
-**Chỉ nhìn application log.** Request bị WAF/edge/Nginx chặn có thể không xuất hiện ở Tomcat.
+**Reading only application logs.** Requests rejected by WAF/edge/Nginx never appear in Tomcat.
 
-**Không phân biệt request deadline với LB idle timeout.** Không có dữ liệu truyền trong một khoảng thời gian không đồng nghĩa đã vượt tổng deadline nghiệp vụ.
+**Confusing request deadlines with LB idle timeouts.** Silence over a short window does not equal exceeding a total business deadline.
 
-**Không giới hạn retry ở các lớp.** Một request có thể nhân lên rất nhiều attempts qua SDK, service mesh, proxy và application.
+**Stacking uncoordinated retries across layers.** One request can multiply into numerous attempts across SDKs, service mesh, proxy, and app.
 
-## 18. Checklist trước khi đưa production
+## 18. Pre-production checklist
 
-### 18.1. Kiến trúc và time budgets
+### 18.1. Architecture and time budgets
 
-- [ ] Biết đúng chuỗi Client → Edge/LB → Reverse proxy → Tomcat → framework → dependency.
-- [ ] Xác định tầng terminate TLS và cách chuyển scheme/Host an toàn.
-- [ ] Phân loại endpoint: API đồng bộ, upload, streaming/SSE, WebSocket, batch/report.
-- [ ] Ghi rõ SLO latency và deadline nghiệp vụ cho từng nhóm.
-- [ ] Mỗi timeout có đơn vị, owner, phase bắt đầu và hành vi khi hết hạn.
-- [ ] Connect, idle/read, keep-alive và toàn request deadline không bị nhầm.
-- [ ] Application deadline có cơ chế hủy/cleanup thực tế, không chỉ là cấu hình giấy.
-- [ ] Retry policy có tổng budget, giới hạn attempts và idempotency rule.
+- [ ] Mapped the full Client → Edge/LB → Reverse proxy → Tomcat → framework → dependency chain.
+- [ ] Identified where TLS terminates and how scheme/`Host` propagate safely.
+- [ ] Categorized endpoints: synchronous APIs, uploads, streaming/SSE, WebSockets, batch/reports.
+- [ ] Documented latency SLOs and business deadlines per group.
+- [ ] Every timeout specifies units, owner, start phase, and expiration behavior.
+- [ ] Connect, idle/read, keep-alive, and total request deadlines are clearly separated.
+- [ ] Application deadlines implement real cancellation/cleanup, not just paper docs.
+- [ ] Retry policy defines total budget, attempt caps, and idempotency rules.
 
-### 18.2. Proxy, LB và Tomcat
+### 18.2. Proxy, LB, and Tomcat
 
-- [ ] Edge/LB timeout được xác minh theo đúng loại sản phẩm, listener và route.
-- [ ] Nginx/HAProxy timeout đã được đối chiếu theo ngữ nghĩa, không copy số máy móc.
-- [ ] Proxy buffering được chọn có chủ đích theo loại request.
-- [ ] Tomcat connectionTimeout/keepAliveTimeout/asyncTimeout được hiểu đúng phạm vi.
-- [ ] maxConnections, maxThreads, Executor, acceptCount và DB pool được capacity test.
-- [ ] Cấu hình timeout cho SSE/WebSocket/long polling được kiểm thử riêng.
-- [ ] Connection draining và rollout không tạo duplicate side effects.
+- [ ] Edge/LB timeouts verified for exact product tier, listener, and route.
+- [ ] Nginx/HAProxy timeouts matched by semantics, not copied blindly.
+- [ ] Proxy buffering chosen intentionally per request type.
+- [ ] Tomcat `connectionTimeout`/`keepAliveTimeout`/`asyncTimeout` scopes clearly understood.
+- [ ] `maxConnections`, `maxThreads`, `Executor`, `acceptCount`, and DB pools capacity-tested together.
+- [ ] SSE/WebSocket/long-polling timeouts tested separately.
+- [ ] Connection draining and rollouts do not trigger duplicate side effects.
 
-### 18.3. Request limits và bảo mật
+### 18.3. Request limits and security
 
-- [ ] Edge và proxy không chặn payload nằm trong hợp đồng API ngoài chủ đích.
-- [ ] Body limit, header limit, request line và query/form count được phân biệt.
-- [ ] maxPostSize không bị dùng nhầm làm giới hạn mọi body.
-- [ ] Multipart maxFileSize, maxRequestSize và temp disk quota được đặt có cơ sở.
-- [ ] JSON depth/item counts và resource ownership được validate ở ứng dụng.
-- [ ] Không mở limit vô hạn để chữa lỗi mà chưa có load test.
-- [ ] Forwarded headers và request ID chỉ được tin theo trust boundary.
-- [ ] Log không chứa credential, token, PII hoặc raw body.
+- [ ] Edge and proxy do not block payloads allowed by the API contract unintentionally.
+- [ ] Body limits, header limits, request-line limits, and query/form counts kept distinct.
+- [ ] `maxPostSize` is not misused as a global body limit.
+- [ ] Multipart `maxFileSize`, `maxRequestSize`, and temp disk quotas sized realistically.
+- [ ] JSON depth/item counts and resource ownership validated inside the application.
+- [ ] Limits never opened to infinity without load testing.
+- [ ] Forwarded headers and request IDs trusted only within the trust boundary.
+- [ ] Logs contain no credentials, tokens, PII, or raw bodies.
 
-### 18.4. Kiểm thử và vận hành
+### 18.4. Testing and operations
 
-- [ ] Có test request bình thường và request chậm ở các khoảng trước/sau deadline.
-- [ ] Có test 413, 400/431, client disconnect, 502/504 và upload streaming.
-- [ ] Có test HTTP method có side effect và failover/retry.
-- [ ] Có correlation ID giữa edge/proxy/Tomcat/application.
-- [ ] Có dashboard proxy timings, status, Tomcat thread/connection, DB pool và retries.
-- [ ] Đã thử canary/rollout trên nhiều node, không chỉ một request local.
-- [ ] Có rollback về cấu hình đã biết tốt và quy trình kiểm tra hiệu lực sau restart/reload.
+- [ ] Tested normal requests and slow requests straddling deadline boundaries.
+- [ ] Tested `413`, `400`/`431`, client disconnects, `502`/`504`, and streamed uploads.
+- [ ] Tested side-effecting HTTP methods under failover and retries.
+- [ ] Correlation IDs tie edge, proxy, Tomcat, and application logs together.
+- [ ] Dashboards track proxy timings, status codes, Tomcat threads/connections, DB pools, and retries.
+- [ ] Tested canary/rollout across multiple nodes rather than one local request.
+- [ ] Rollback config and post-restart/reload verification steps documented and tested.
 
-## 19. Tài liệu tham khảo chính thức
+## 19. Official references
 
-- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): connectionTimeout, keepAliveTimeout, maxConnections, maxThreads, maxHttpRequestHeaderSize, maxPostSize, maxParameterCount và upload timeout.
-- [Apache Tomcat 10.1 - Executor](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): thread pools dùng chung và concurrency.
-- [Apache Tomcat 10.1 - Access Log Valve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): thời gian xử lý và log theo request.
-- [Nginx - ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): proxy_connect_timeout, proxy_read_timeout, buffering và upstream retries.
-- [Nginx - ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html): client_max_body_size, client_header_timeout, client_body_timeout, keepalive_timeout và header buffers.
-- [Nginx - ngx_http_upstream_module](https://nginx.org/en/docs/http/ngx_http_upstream_module.html): upstream peers và keepalive.
-- [Nginx - ngx_http_log_module](https://nginx.org/en/docs/http/ngx_http_log_module.html): log_format và access_log.
-- [HAProxy Official Documentation](https://docs.haproxy.org/): timeout connect/client/server/http-request, queue, tunnel và health checking (chọn manual đúng phiên bản đang chạy).
-- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): AsyncContext, MultipartConfig, request processing.
-- [RFC 9110 - HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status, request methods và các nguyên tắc HTTP.
-- [RFC 6585 - Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): 431 Request Header Fields Too Large.
+- [Apache Tomcat 10.1 - HTTP Connector](https://tomcat.apache.org/tomcat-10.1-doc/config/http.html): `connectionTimeout`, `keepAliveTimeout`, `maxConnections`, `maxThreads`, `maxHttpRequestHeaderSize`, `maxPostSize`, `maxParameterCount`, and upload timeouts.
+- [Apache Tomcat 10.1 - Executor](https://tomcat.apache.org/tomcat-10.1-doc/config/executor.html): shared thread pools and concurrency.
+- [Apache Tomcat 10.1 - Access Log Valve](https://tomcat.apache.org/tomcat-10.1-doc/config/valve.html): processing durations and per-request logging.
+- [Nginx - ngx_http_proxy_module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html): `proxy_connect_timeout`, `proxy_read_timeout`, buffering, and upstream retries.
+- [Nginx - ngx_http_core_module](https://nginx.org/en/docs/http/ngx_http_core_module.html): `client_max_body_size`, `client_header_timeout`, `client_body_timeout`, `keepalive_timeout`, and header buffers.
+- [Nginx - ngx_http_upstream_module](https://nginx.org/en/docs/http/ngx_http_upstream_module.html): upstream peers and keepalive.
+- [Nginx - ngx_http_log_module](https://nginx.org/en/docs/http/ngx_http_log_module.html): `log_format` and `access_log`.
+- [HAProxy Official Documentation](https://docs.haproxy.org/): `timeout connect/client/server/http-request`, queue, tunnel, and health checks (pick the manual matching your version).
+- [Jakarta Servlet 6.0 Specification](https://jakarta.ee/specifications/servlet/6.0/): `AsyncContext`, `MultipartConfig`, request processing.
+- [RFC 9110 - HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): status codes, request methods, and HTTP principles.
+- [RFC 6585 - Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `431 Request Header Fields Too Large`.
 
-Ví dụ lấy Tomcat 10.1, Nginx và HAProxy làm mốc, không phải một cấu hình chuẩn duy nhất. Các default, option semantics và hành vi lỗi có thể thay đổi theo version/protocol, vendor load balancer và topology. Trước khi sửa production, đối chiếu tài liệu của **đúng phiên bản đang vận hành** và đo thời gian thực tại mỗi hop.
+Examples reference Tomcat 10.1, Nginx, and HAProxy, not one universal template. Defaults, option semantics, and error behavior can vary by version/protocol, load-balancer vendor, and topology. Before modifying production, check documentation for **the exact versions in operation** and measure real timings at each hop.
 
-**Kết luận:** Đồng bộ timeout và request limits giữa client, LB, proxy, Tomcat và dependency không phải thao tác đặt mọi giá trị bằng nhau. Cần thiết kế **deadline nghiệp vụ riêng**, phân biệt connect/idle/keep-alive/queue timeout, kiểm soát header/body/form/multipart ở đúng tầng, giới hạn retry theo tính idempotent và theo dõi request ID end-to-end. Một thay đổi chỉ thành công khi giữ đúng hợp đồng API, giảm timeout bất thường dưới tải và có thể kiểm chứng qua log/metrics, smoke tests, canary và rollback.
+**Conclusion:** Synchronizing timeouts and request limits across client, LB, proxy, Tomcat, and dependencies is not setting equal numbers everywhere. You must design **explicit business deadlines**, distinguish connect/idle/keep-alive/queue timeouts, enforce header/body/form/multipart caps at the right layers, constrain retries around idempotency, and trace request IDs end-to-end. A change succeeds only when it honors the API contract, reduces unexpected timeouts under load, and is proven via logs/metrics, smoke tests, canary rollouts, and rollback readiness.

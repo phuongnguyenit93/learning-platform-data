@@ -1,374 +1,374 @@
-# Miền nghiệp vụ (Domain) và miền con (Subdomain)
+# Domain and Subdomain
 
-Trong Domain-Driven Design (DDD), **domain** là lĩnh vực nghiệp vụ mà phần mềm cần phục vụ; **subdomain** là một phần nghiệp vụ có phạm vi và trách nhiệm riêng nằm bên trong domain đó. Việc phân rã domain thành các subdomain giúp đội phát triển hiểu doanh nghiệp đang làm những việc gì, phần nào tạo ra lợi thế cạnh tranh và phần nào có thể sử dụng giải pháp phổ biến.
+In Domain-Driven Design (DDD), a **domain** is the business area that software is built to serve; a **subdomain** is a part of the business with its own scope and responsibilities inside that domain. Decomposing a domain into subdomains helps the development team understand what the enterprise does, which parts create competitive advantage, and which parts can use commodity solutions.
 
-Đây là hoạt động của **strategic design (thiết kế chiến lược)**. Nhóm khám phá và tổ chức hiểu biết về không gian vấn đề trước khi quyết định cách tổ chức mô hình và phần mềm trong không gian giải pháp. Subdomain vì thế mô tả cách doanh nghiệp chia nhỏ nghiệp vụ; nó không tự động tương ứng với một service, module, database hay bounded context.
+This is a **strategic design** activity. The team explores and organizes its understanding of the problem space before deciding how to structure models and software in the solution space. A subdomain therefore describes how the enterprise divides its business capabilities; it does not automatically correspond to a service, module, database, or bounded context.
 
-## 1. Domain là gì?
+## 1. What Is a Domain?
 
-**Domain (miền nghiệp vụ)** là lĩnh vực hoạt động, kiến thức, quy tắc và vấn đề mà tổ chức đang quan tâm và phần mềm được xây dựng để hỗ trợ. Domain có thể rộng như thương mại điện tử, ngân hàng, logistics, bảo hiểm hoặc giáo dục trực tuyến. Trong phạm vi một sản phẩm, domain cũng có thể được giới hạn theo mục tiêu cụ thể, chẳng hạn quản lý việc học và đánh giá kết quả của học viên.
+A **domain** is the sphere of activity, knowledge, rules, and problems that an organization focuses on and builds software to support. A domain can be broad, such as e-commerce, banking, logistics, insurance, or online education. Within the scope of a single product, a domain can also be scoped to a specific goal, such as managing student learning and assessment results.
 
-Domain bao gồm nhiều khía cạnh liên kết với nhau:
+A domain encompasses several interconnected aspects:
 
-- **Mục tiêu và giá trị:** tổ chức muốn tạo ra giá trị gì cho khách hàng, người dùng hoặc đối tác?
-- **Hoạt động nghiệp vụ:** tổ chức thực hiện những năng lực và quy trình nào để tạo ra giá trị đó?
-- **Quy tắc và chính sách:** điều kiện nào chi phối quyết định, hành động và ngoại lệ?
-- **Vai trò và trách nhiệm:** những cá nhân, nhóm hoặc tổ chức nào tham gia?
-- **Thuật ngữ và kiến thức chuyên môn:** các khái niệm nào có ý nghĩa trong lĩnh vực này?
-- **Ràng buộc:** quy định pháp lý, hợp đồng, công nghệ hiện có và điều kiện vận hành nào ảnh hưởng đến hoạt động?
+- **Goals and value:** What value does the organization want to create for customers, users, or partners?
+- **Business activities:** Which capabilities and processes does the organization perform to create that value?
+- **Rules and policies:** Which conditions govern decisions, actions, and exceptions?
+- **Roles and responsibilities:** Which individuals, teams, or organizations participate?
+- **Terminology and specialized knowledge:** Which concepts carry specific meaning in this field?
+- **Constraints:** Which legal regulations, contracts, existing technologies, and operational conditions affect activities?
 
-Ví dụ, domain của một nền tảng giáo dục trực tuyến có thể bao gồm tuyển sinh, tổ chức khóa học, quản lý nội dung, ghi danh, học tập, đánh giá, cấp chứng nhận và thu phí. Đây là bức tranh tổng thể về hoạt động nghiệp vụ, chưa phải cấu trúc các thành phần phần mềm.
+For example, the domain of an online education platform might include admissions, course organization, content management, enrollment, learning, assessment, certification, and fee collection. This is the overall picture of business operations, not yet the structure of software components.
 
-### 1.1. Domain không đồng nghĩa với ứng dụng hoặc tổ chức
+### 1.1. A Domain Is Not Synonymous with an Application or an Organization
 
-Một domain có thể được hỗ trợ bởi nhiều ứng dụng và hệ thống. Ngược lại, một ứng dụng có thể hỗ trợ nhiều domain hoặc nhiều phần nghiệp vụ khác nhau. Cơ cấu phòng ban cũng không phải cách phân rã domain đáng tin cậy: một phòng ban có thể tham gia nhiều subdomain, và một subdomain có thể cần phối hợp giữa nhiều phòng ban.
+A domain can be supported by multiple applications and systems. Conversely, a single application can support multiple domains or different parts of the business. Department structure is also not a reliable way to decompose a domain: one department may participate in multiple subdomains, and one subdomain may require coordination across multiple departments.
 
-Ví dụ, quy trình ghi danh khóa học có thể cần sự tham gia của bộ phận tư vấn, bộ phận tài chính và nhóm vận hành học vụ. Dù trách nhiệm đang nằm ở ba bộ phận, doanh nghiệp vẫn có một năng lực nghiệp vụ liên quan đến việc quản lý việc ghi danh. Ngược lại, bộ phận tài chính có thể phụ trách thu phí, hoàn tiền và đối soát; đây là những năng lực có quy tắc khác nhau dù cùng một phòng ban thực hiện.
+For instance, the course enrollment process might involve the advisory team, the finance department, and the academic operations team. Even though responsibilities are spread across three departments, the enterprise still has a single business capability related to managing enrollment. Conversely, the finance department might handle fee collection, refunds, and reconciliation; these are capabilities with different rules even though the same department executes them.
 
-Khi khám phá domain, hãy bắt đầu từ mục tiêu, hoạt động, quy tắc và giá trị nghiệp vụ. Sơ đồ tổ chức, hệ thống hiện có và cấu trúc dữ liệu là nguồn thông tin tham khảo, không phải ranh giới mặc định.
+When exploring a domain, start from business goals, activities, rules, and value. Organization charts, existing systems, and data structures are reference inputs, not default boundaries.
 
-## 2. Subdomain là gì?
+## 2. What Is a Subdomain?
 
-**Subdomain (miền con)** là một phần của domain, tập trung vào một nhóm vấn đề hoặc năng lực nghiệp vụ có ý nghĩa riêng. Việc chia domain thành các subdomain giúp giảm độ phức tạp: thay vì cố gắng hiểu toàn bộ doanh nghiệp như một khối, nhóm có thể nghiên cứu từng phần, xác định kiến thức chuyên môn cần thiết và nhận biết quan hệ giữa chúng.
+A **subdomain** is a part of a domain that focuses on a distinct group of business problems or capabilities. Dividing a domain into subdomains helps reduce complexity: instead of trying to understand the entire enterprise as a single monolith, the team can study each part, identify the required domain expertise, and recognize the relationships among them.
 
-Một subdomain thường có:
+A subdomain typically has:
 
-- Mục đích nghiệp vụ có thể giải thích được.
-- Nhóm hoạt động và quy tắc liên quan tương đối nhất quán.
-- Thuật ngữ và kiến thức chuyên môn mà các bên có thể nhận diện.
-- Đầu vào, đầu ra, quyết định hoặc kết quả có ý nghĩa với phần nghiệp vụ khác.
-- Những người am hiểu nghiệp vụ có thể giải thích cách nó vận hành.
+- An explainable business purpose.
+- A relatively cohesive group of related activities and rules.
+- Terminology and specialized knowledge recognizable by stakeholders.
+- Inputs, outputs, decisions, or outcomes meaningful to other parts of the business.
+- People knowledgeable about the business who can explain how it operates.
 
-Subdomain là một khái niệm thuộc **problem space (không gian vấn đề)**. Nó cho biết doanh nghiệp cần giải quyết những loại vấn đề nào. Nhóm có thể nhận diện subdomain ngay cả khi chưa có phần mềm, chưa chọn công nghệ và chưa quyết định cách triển khai.
+A subdomain is a concept in the **problem space**. It tells us what kinds of problems the enterprise needs to solve. The team can identify subdomains even before any software exists, before choosing technology, and before deciding on an implementation approach.
 
-### 2.1. Ví dụ phân rã domain giáo dục trực tuyến
+### 2.1. Example: Decomposing an Online Education Domain
 
-Giả sử một doanh nghiệp cung cấp nền tảng học trực tuyến cho cá nhân và tổ chức. Domain có thể được phân rã ban đầu như sau:
+Suppose an enterprise provides an online learning platform for individuals and organizations. The domain might initially be decomposed as follows:
 
-| Subdomain | Vấn đề hoặc năng lực nghiệp vụ chính |
+| Subdomain | Key Business Problem or Capability |
 |---|---|
-| Quản lý chương trình và khóa học | Xây dựng cấu trúc khóa học, phiên bản chương trình và thông tin cung cấp cho người học |
-| Quản lý nội dung học tập | Tạo, biên tập, tổ chức và phát hành bài học, video, tài liệu |
-| Ghi danh | Xác định điều kiện tham gia, đăng ký học viên vào khóa học và xử lý thay đổi ghi danh |
-| Học tập | Theo dõi hoạt động học, tiến độ, thời hạn và trạng thái hoàn thành |
-| Đánh giá | Tổ chức bài kiểm tra, chấm điểm, xử lý lần làm bài và xác định kết quả |
-| Thanh toán và hoàn tiền | Thu phí, xác nhận giao dịch, hoàn tiền và xử lý các trường hợp tài chính |
-| Cấp chứng nhận | Kiểm tra điều kiện, phát hành và xác minh chứng nhận hoàn thành |
-| Quản lý danh tính và truy cập | Xác thực người dùng và kiểm soát quyền truy cập |
+| Program and Course Management | Structuring courses, program versions, and information provided to learners |
+| Learning Content Management | Creating, editing, organizing, and publishing lessons, videos, and materials |
+| Enrollment | Determining eligibility, registering learners into courses, and handling enrollment changes |
+| Learning | Tracking learning activities, progress, deadlines, and completion status |
+| Assessment | Administering tests, grading, handling attempts, and determining results |
+| Payment and Refunds | Collecting fees, confirming transactions, issuing refunds, and handling financial cases |
+| Certification | Checking eligibility, issuing, and verifying completion certificates |
+| Identity and Access Management | Authenticating users and controlling access permissions |
 
-Danh sách này là một giả thuyết phân rã để bắt đầu thảo luận. Một doanh nghiệp khác có thể gộp hoặc tách một số phần tùy mô hình kinh doanh, quy tắc và mức độ phức tạp. Chẳng hạn, một tổ chức đào tạo trực tiếp có thể xem xếp lịch lớp và phân công giảng viên là các subdomain quan trọng; một nền tảng tự học có thể không cần chúng.
+This list is an initial decomposition hypothesis to start discussion. Another enterprise might merge or split some parts depending on its business model, rules, and level of complexity. For example, a live training organization might consider class scheduling and instructor assignment important subdomains; a self-paced learning platform might not need them.
 
-## 3. Vì sao cần phân rã domain?
+## 3. Why Decompose a Domain?
 
-Một domain thực tế chứa nhiều quy tắc, vai trò, dữ liệu và mục tiêu. Nếu xem tất cả như một khối thống nhất, nhóm dễ tạo ra mô hình quá lớn, thuật ngữ mơ hồ và các thành phần phụ thuộc chặt chẽ. Phân rã thành subdomain đem lại một số lợi ích.
+A real-world domain contains many rules, roles, data, and goals. If everything is treated as a unified whole, the team easily ends up with an oversized model, ambiguous terminology, and tightly coupled components. Decomposing into subdomains brings several benefits.
 
-**Làm rõ phạm vi hiểu biết.** Mỗi subdomain giúp nhóm xác định một chủ đề nghiệp vụ cụ thể cần tìm hiểu, chuyên gia cần trao đổi và câu hỏi cần trả lời.
+**Clarifying the scope of understanding.** Each subdomain helps the team pinpoint a specific business topic to study, experts to consult, and questions to answer.
 
-**Nhận biết giá trị chiến lược.** Nhóm có thể phân biệt năng lực tạo lợi thế cạnh tranh với năng lực hỗ trợ hoặc năng lực phổ biến trên thị trường. Điều này giúp doanh nghiệp quyết định nơi cần đầu tư chuyên môn và nơi có thể mua hoặc sử dụng giải pháp sẵn có.
+**Recognizing strategic value.** The team can distinguish capabilities that create competitive advantage from supporting capabilities or common capabilities available on the market. This helps the enterprise decide where to invest expertise and where to buy or adopt off-the-shelf solutions.
 
-**Quản lý độ phức tạp.** Thay vì tạo một mô hình lớn với nhiều khái niệm không liên quan, nhóm có thể hiểu từng phần và cách chúng trao đổi thông tin.
+**Managing complexity.** Instead of building one massive model with many unrelated concepts, the team can understand each part and how they exchange information.
 
-**Tạo cơ sở cho bounded context.** Khi hiểu các subdomain và quy tắc của chúng, nhóm có thêm căn cứ để xác định ranh giới mô hình trong giải pháp, ngôn ngữ thống nhất và trách nhiệm của từng bounded context.
+**Establishing a foundation for bounded contexts.** Once the team understands the subdomains and their rules, it has a stronger basis for defining model boundaries in the solution, ubiquitous language, and the responsibilities of each bounded context.
 
-**Hỗ trợ ưu tiên và tổ chức đội ngũ.** Phân rã domain làm rõ những phần cần domain expert, những năng lực có thể dùng dịch vụ bên ngoài và các phụ thuộc cần phối hợp. Đây là thông tin hữu ích cho lộ trình sản phẩm và tổ chức phát triển.
+**Supporting prioritization and team organization.** Domain decomposition clarifies which parts need domain experts, which capabilities can use external services, and which dependencies require coordination. This informs the product roadmap and development organization.
 
-Phân rã không nhằm tạo ra càng nhiều subdomain càng tốt. Một cách chia có ích phải làm cho nghiệp vụ dễ hiểu và giúp ra quyết định tốt hơn. Nếu các phần được chia không có mục đích rõ, không có quy tắc hoặc trách nhiệm riêng, nhóm có thể đã chia quá nhỏ.
+Decomposition is not about creating as many subdomains as possible. A useful split must make the business easier to understand and support better decision-making. If the divided parts have no clear purpose and no distinct rules or responsibilities, the team may have split them too finely.
 
-## 4. Ba loại subdomain trong DDD
+## 4. Three Types of Subdomains in DDD
 
-DDD thường phân loại subdomain thành ba nhóm: **Core Domain**, **Supporting Subdomain** và **Generic Subdomain**. Việc phân loại phản ánh tầm quan trọng chiến lược và mức độ khác biệt của năng lực đối với doanh nghiệp.
+DDD typically classifies subdomains into three groups: **Core Domain**, **Supporting Subdomain**, and **Generic Subdomain**. This classification reflects the strategic importance and degree of differentiation of a capability for the enterprise.
 
-**Core Domain:** Phần nghiệp vụ tạo ra lợi thế cạnh tranh hoặc giá trị khác biệt quan trọng. Doanh nghiệp cần hiểu sâu, kiểm soát và đầu tư năng lực tốt vào phần này.
+**Core Domain:** The part of the business that creates competitive advantage or significant differentiating value. The enterprise needs deep understanding, control, and strong capability investment in this area.
 
-**Supporting Subdomain:** Phần nghiệp vụ cần thiết để doanh nghiệp hoạt động và hỗ trợ core domain, nhưng bản thân nó không tạo ra lợi thế khác biệt đáng kể.
+**Supporting Subdomain:** A part of the business needed for the enterprise to operate and support the core domain, though it does not create significant differentiating advantage on its own.
 
-**Generic Subdomain:** Phần nghiệp vụ phổ biến, không phải năng lực khác biệt của doanh nghiệp và thường có thể giải quyết bằng sản phẩm, dịch vụ hoặc giải pháp tiêu chuẩn.
+**Generic Subdomain:** A common part of the business that is not a differentiating capability for the enterprise and can typically be solved with standard products, services, or solutions.
 
-### 4.1. Core Domain – miền cốt lõi
+### 4.1. Core Domain
 
-**Core Domain (miền cốt lõi)** là phần nghiệp vụ có vai trò quyết định trong việc tạo ra lợi thế cạnh tranh hoặc giá trị khác biệt của doanh nghiệp. Đây là nơi tổ chức cần phát triển kiến thức chuyên môn sâu và mô hình phù hợp với chiến lược của mình.
+A **Core Domain** is the part of the business that plays a decisive role in creating the enterprise's competitive advantage or differentiating value. This is where the organization must develop deep domain expertise and a model aligned with its strategy.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Gắn trực tiếp với lý do khách hàng chọn doanh nghiệp thay vì đối thủ.
-- Chứa các quy tắc, quyết định hoặc năng lực khó sao chép.
-- Có tác động đáng kể đến doanh thu, chất lượng dịch vụ, hiệu quả hoặc vị thế cạnh tranh.
-- Cần domain expert tham gia thường xuyên và đội phát triển hiểu sâu nghiệp vụ.
-- Thường đáng để đầu tư vào thiết kế, thử nghiệm và cải tiến liên tục.
+- Directly tied to why customers choose the enterprise over competitors.
+- Contains rules, decisions, or capabilities that are difficult to replicate.
+- Has significant impact on revenue, service quality, efficiency, or competitive positioning.
+- Requires regular involvement from domain experts and deep business understanding from the development team.
+- Is usually worth investing in design, experimentation, and continuous improvement.
 
-Ví dụ, trong một nền tảng học trực tuyến chuyên cá nhân hóa lộ trình học cho từng học viên, năng lực đánh giá trình độ và đề xuất lộ trình có thể là core domain. Một nhà cung cấp khác có thể tạo lợi thế bằng phương pháp tổ chức lớp học tương tác trực tiếp, khi đó năng lực vận hành lớp và phối hợp giảng viên mới có thể là core domain.
+For example, on an online learning platform specializing in personalized learning paths for each learner, the capability to assess proficiency and recommend learning paths may be the core domain. Another provider might differentiate through interactive live classroom delivery, in which case class operations and instructor coordination may be the core domain.
 
-Không có danh sách core domain đúng cho mọi doanh nghiệp trong cùng một ngành. Core domain được xác định từ chiến lược và cách doanh nghiệp tạo khác biệt. Nếu một năng lực từng là lợi thế nay đã trở thành tiêu chuẩn phổ biến, vai trò chiến lược của nó có thể thay đổi.
+There is no single list of core domains that holds true for every enterprise in the same industry. A core domain is determined by strategy and how the enterprise differentiates itself. If a capability that once provided an advantage becomes a common industry standard, its strategic role may change.
 
-**Hàm ý thiết kế:** ưu tiên thời gian của domain expert, đầu tư vào mô hình nghiệp vụ chất lượng, giữ quyền kiểm soát các quyết định tạo khác biệt và tránh để phần cốt lõi bị chi phối bởi một mô hình tổng quát không phản ánh chiến lược riêng.
+**Design implications:** Prioritize domain experts' time, invest in a high-quality domain model, retain control over differentiating decisions, and avoid letting the core be dictated by a generic model that does not reflect your unique strategy.
 
-### 4.2. Supporting Subdomain – miền hỗ trợ
+### 4.2. Supporting Subdomain
 
-**Supporting Subdomain (miền hỗ trợ)** là phần nghiệp vụ cần thiết để core domain và doanh nghiệp hoạt động, nhưng không tạo ra lợi thế cạnh tranh nổi bật. Nó có thể chứa quy tắc riêng và vẫn cần phần mềm phù hợp, song thường không cần mức đầu tư nghiên cứu và tối ưu như core domain.
+A **Supporting Subdomain** is a part of the business necessary for the core domain and the enterprise to operate, but it does not create standout competitive advantage. It may contain organization-specific rules and still require appropriate software, yet it typically does not warrant the same level of research and optimization investment as the core domain.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Hỗ trợ một hoặc nhiều năng lực cốt lõi.
-- Có yêu cầu riêng theo cách tổ chức vận hành.
-- Không phải yếu tố chính khiến khách hàng lựa chọn sản phẩm.
-- Có thể triển khai bằng phần mềm nội bộ đơn giản, giải pháp có sẵn được cấu hình hoặc dịch vụ thuê ngoài nếu phù hợp.
+- Supports one or more core capabilities.
+- Has custom requirements tailored to how the organization operates.
+- Is not the primary reason customers choose the product.
+- Can be implemented with straightforward in-house software, configured off-the-shelf solutions, or outsourced services where appropriate.
 
-Ví dụ, với nền tảng học trực tuyến nói trên, quản lý lịch nghỉ phép nội bộ hoặc quy trình phê duyệt mua sắm có thể là miền hỗ trợ. Một số doanh nghiệp giáo dục có thể xem quản lý lớp học hoặc quản lý giảng viên là miền hỗ trợ nếu các quy tắc này không phải yếu tố tạo khác biệt chính.
+For example, on the online learning platform above, managing internal leave schedules or procurement approval workflows might be supporting subdomains. Some educational organizations might view classroom management or instructor management as supporting subdomains if those rules are not a primary differentiator.
 
-**Hàm ý thiết kế:** đáp ứng đúng quy tắc và mức độ tin cậy cần thiết, giữ phạm vi vừa đủ và cân nhắc tái sử dụng hoặc mua giải pháp. Không nên hiểu “hỗ trợ” là “không quan trọng”; một miền hỗ trợ hoạt động kém vẫn có thể làm gián đoạn toàn bộ dịch vụ.
+**Design implications:** Satisfy the required rules and reliability level, keep scope right-sized, and consider reusing or buying a solution. "Supporting" should not be read as "unimportant"; a poorly functioning supporting subdomain can still disrupt the entire service.
 
-### 4.3. Generic Subdomain – miền tổng quát
+### 4.3. Generic Subdomain
 
-**Generic Subdomain (miền tổng quát)** là phần nghiệp vụ phổ biến mà nhiều tổ chức gặp phải và thường không tạo ra sự khác biệt chiến lược. Vì vấn đề đã được giải quyết rộng rãi, doanh nghiệp có thể cân nhắc sử dụng sản phẩm thương mại, nền tảng, thư viện hoặc dịch vụ chuyên dụng.
+A **Generic Subdomain** is a common part of the business encountered by many organizations that typically does not create strategic differentiation. Because the problem is already widely solved, the enterprise can consider adopting commercial products, platforms, libraries, or specialized services.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Nhu cầu tương tự xuất hiện ở nhiều doanh nghiệp hoặc ngành.
-- Có giải pháp tiêu chuẩn tương đối trưởng thành trên thị trường.
-- Doanh nghiệp ít cần tự phát minh thuật toán hoặc quy tắc khác biệt cho phần này.
-- Giá trị chính thường nằm ở độ tin cậy, chi phí, khả năng tích hợp và tuân thủ.
+- Similar needs appear across many enterprises or industries.
+- Relatively mature standard solutions exist on the market.
+- The enterprise has little need to invent differentiating algorithms or rules for this area.
+- Primary value usually lies in reliability, cost, integrability, and compliance.
 
-Ví dụ có thể là xác thực danh tính, gửi email giao dịch hoặc xử lý thanh toán thông qua nhà cung cấp chuyên dụng. Tuy nhiên, đây chỉ là ví dụ phụ thuộc bối cảnh. Một công ty thanh toán hoặc một tổ chức có quy trình xác minh đặc thù có thể coi năng lực thanh toán hoặc xác minh là core domain của chính họ.
+Examples include identity authentication, sending transactional emails, or processing payments through a specialized provider. However, these examples depend on context. A payments company or an organization with a specialized verification process might treat payment processing or verification as its own core domain.
 
-**Hàm ý thiết kế:** ưu tiên giải pháp đã được kiểm chứng nếu đáp ứng yêu cầu; tập trung vào tích hợp, bảo mật, vận hành, chi phí và rủi ro phụ thuộc nhà cung cấp. Nếu tự xây dựng, hãy xác định rõ lý do nghiệp vụ và lợi ích so với giải pháp có sẵn.
+**Design implications:** Favor proven solutions when they meet requirements; focus on integration, security, operations, cost, and vendor lock-in risk. If building in-house, clearly justify the business rationale and benefits over existing solutions.
 
-### 4.4. So sánh ba loại subdomain
+### 4.4. Comparing the Three Subdomain Types
 
-| Tiêu chí | Core Domain | Supporting Subdomain | Generic Subdomain |
+| Criterion | Core Domain | Supporting Subdomain | Generic Subdomain |
 |---|---|---|---|
-| Vai trò chiến lược | Tạo khác biệt và lợi thế cạnh tranh | Hỗ trợ năng lực chính | Nhu cầu phổ biến, ít khác biệt |
-| Mức đầu tư kiến thức | Rất cao | Đủ sâu để đáp ứng nghiệp vụ | Tập trung hiểu yêu cầu và rủi ro sử dụng |
-| Mô hình nghiệp vụ | Cần phản ánh sát chiến lược riêng | Có thể đơn giản hóa theo nhu cầu | Có thể dùng mô hình chuẩn của giải pháp |
-| Cách triển khai thường cân nhắc | Phát triển và kiểm soát nội bộ | Tự xây dựng gọn, cấu hình hoặc thuê ngoài | Mua, thuê dịch vụ hoặc dùng sản phẩm phổ biến |
-| Rủi ro cần chú ý | Mất lợi thế nếu mô hình không phù hợp | Chi phí vượt quá giá trị nhận được | Phụ thuộc nhà cung cấp, thiếu khả năng tùy biến hoặc không đáp ứng tuân thủ |
+| Strategic role | Creates differentiation and competitive advantage | Supports core capabilities | Common need, little differentiation |
+| Knowledge investment | Very high | Deep enough to meet business needs | Focused on understanding requirements and usage risks |
+| Business model | Must closely reflect unique strategy | Can be simplified to fit needs | Can use the solution's standard model |
+| Commonly considered implementation | In-house development and control | Lean custom build, configuration, or outsourcing | Buy, subscribe to a service, or use a commodity product |
+| Risks to watch | Losing advantage if the model is inadequate | Cost exceeding value delivered | Vendor lock-in, lack of customization, or failure to meet compliance |
 
-Đây là định hướng ra quyết định, không phải quy tắc cứng về công nghệ. Core domain không nhất thiết phải tự xây mọi thành phần kỹ thuật; generic subdomain cũng không nhất thiết luôn mua ngoài. Cần đánh giá yêu cầu, chi phí vòng đời, rủi ro và năng lực thực tế.
+These are decision guidelines, not rigid technology rules. A core domain does not necessarily have to build every technical component from scratch; a generic subdomain does not always have to be bought externally. Evaluate actual requirements, lifecycle costs, risks, and team capabilities.
 
-## 5. Phân loại subdomain dựa trên chiến lược, không dựa trên tên chức năng
+## 5. Classify Subdomains Based on Strategy, Not Feature Names
 
-Một chức năng nghe có vẻ quan trọng chưa chắc là core domain. Tương tự, một hoạt động phổ biến không tự động là generic trong mọi tổ chức. Phân loại cần trả lời câu hỏi: **Năng lực này đóng góp thế nào vào cách doanh nghiệp tạo giá trị và cạnh tranh?**
+A feature that sounds important is not necessarily a core domain. Likewise, a common activity is not automatically generic in every organization. Classification must answer the question: **How does this capability contribute to how the enterprise creates value and competes?**
 
-Hãy xem xét các khía cạnh sau:
+Consider the following aspects:
 
-1. **Khác biệt với đối thủ:** khách hàng có chọn doanh nghiệp nhờ năng lực này không? Đối thủ có dễ dàng cung cấp điều tương tự không?
-2. **Tác động đến chiến lược:** năng lực này có liên quan trực tiếp đến định vị sản phẩm, mô hình kinh doanh hoặc lợi thế dài hạn không?
-3. **Mức độ đặc thù:** quy tắc có phản ánh kiến thức riêng, dữ liệu riêng hoặc cách vận hành khó sao chép không?
-4. **Khả năng mua hoặc thuê:** thị trường có sản phẩm tiêu chuẩn đáp ứng tốt yêu cầu không? Phần nào cần tùy chỉnh?
-5. **Chi phí và rủi ro:** tự phát triển, mua hoặc thuê ngoài tạo ra chi phí, phụ thuộc và rủi ro nào?
-6. **Xu hướng theo thời gian:** năng lực này có thể trở thành tiêu chuẩn phổ biến hoặc trở nên khác biệt trong tương lai không?
+1. **Differentiation from competitors:** Do customers choose the enterprise because of this capability? Can competitors easily offer the same thing?
+2. **Impact on strategy:** Is this capability directly tied to product positioning, business model, or long-term advantage?
+3. **Degree of specificity:** Do the rules reflect proprietary knowledge, unique data, or operational practices that are hard to imitate?
+4. **Buy or rent feasibility:** Are there standard market products that satisfy the requirements well? Which parts need customization?
+5. **Cost and risk:** What costs, dependencies, and risks arise from building in-house, buying, or outsourcing?
+6. **Trend over time:** Could this capability become a commodity standard or become a differentiator in the future?
 
-Một cách đánh giá hữu ích là yêu cầu lãnh đạo nghiệp vụ và domain expert nêu bằng chứng cho vai trò chiến lược của từng subdomain. Ví dụ, nếu họ nói “quản lý nội dung là cốt lõi”, hãy hỏi nội dung được tuyển chọn hoặc tổ chức theo cách nào tạo khác biệt, khách hàng nhận được giá trị gì và đối thủ khó sao chép ở điểm nào.
+A useful assessment technique is asking business leaders and domain experts to provide evidence for the strategic role of each subdomain. For example, if they say "content management is core," ask how content is curated or structured in a differentiating way, what value customers receive, and what makes it difficult for competitors to copy.
 
-### 5.1. Phân loại có thể thay đổi
+### 5.1. Classifications Can Change
 
-Phân loại subdomain không phải nhãn bất biến. Một năng lực có thể chuyển từ core sang generic khi thị trường tiêu chuẩn hóa; một năng lực hỗ trợ có thể trở thành cốt lõi khi chiến lược doanh nghiệp thay đổi.
+Subdomain classification is not a permanent label. A capability can shift from core to generic as the market standardizes; a supporting capability can become core when enterprise strategy shifts.
 
-Ví dụ, ban đầu một nền tảng học trực tuyến có thể tạo khác biệt bằng thư viện nội dung độc quyền. Khi nhiều đối thủ có nội dung tương tự, lợi thế có thể chuyển sang khả năng phân tích tiến độ và cá nhân hóa lộ trình. Khi đó, doanh nghiệp cần đánh giá lại nơi đầu tư và nơi có thể sử dụng dịch vụ tiêu chuẩn.
+For instance, an online learning platform might initially differentiate through an exclusive content library. Once many competitors have similar content, the advantage may shift to progress analytics and learning path personalization. At that point, the enterprise needs to reassess where to invest and where standard services can be used.
 
-Vì vậy, nên ghi lại lý do phân loại, người xác nhận và thời điểm đánh giá. Khi chiến lược hoặc thị trường thay đổi, hãy xem xét lại các giả định đó.
+Therefore, record the rationale for classification, who confirmed it, and when it was reviewed. When strategy or the market changes, revisit those assumptions.
 
-## 6. Cách nhận diện domain và subdomain
+## 6. How to Identify Domains and Subdomains
 
-Không có một kỹ thuật duy nhất tìm ra ranh giới hoàn hảo. Hãy kết hợp hiểu biết chiến lược, năng lực nghiệp vụ, luồng giá trị, quy tắc và trao đổi với domain expert.
+There is no single technique that uncovers perfect boundaries. Combine strategic understanding, business capabilities, value streams, rules, and conversations with domain experts.
 
-### 6.1. Bắt đầu từ mục tiêu và giá trị của doanh nghiệp
+### 6.1. Start from Enterprise Goals and Value
 
-Trước tiên, xác định doanh nghiệp phục vụ ai, cung cấp giá trị gì và dựa vào năng lực nào để tạo ra giá trị. Một số câu hỏi gợi ý:
+First, clarify whom the enterprise serves, what value it delivers, and which capabilities it relies on to create that value. Guiding questions include:
 
-- Khách hàng hoặc người thụ hưởng chính là ai?
-- Họ nhận được kết quả gì từ sản phẩm hoặc dịch vụ?
-- Những hoạt động nào trực tiếp tạo ra kết quả đó?
-- Năng lực nào làm doanh nghiệp khác biệt?
-- Điều gì xảy ra nếu một năng lực bị gián đoạn hoặc thực hiện kém?
+- Who are the primary customers or beneficiaries?
+- What outcomes do they get from the product or service?
+- Which activities directly produce those outcomes?
+- Which capabilities set the enterprise apart?
+- What happens if a capability is disrupted or performed poorly?
 
-Thông tin này giúp nhóm không phân rã theo danh sách màn hình hoặc cấu trúc hệ thống hiện có.
+This information keeps the team from decomposing by screen lists or existing system structures.
 
-### 6.2. Liệt kê business capability
+### 6.2. List Business Capabilities
 
-**Business capability (năng lực nghiệp vụ)** mô tả điều tổ chức có khả năng thực hiện, chẳng hạn quản lý ghi danh, đánh giá học viên, xử lý thanh toán hoặc phân phối nội dung. Năng lực thường ổn định hơn cơ cấu tổ chức và các bước quy trình cụ thể.
+A **business capability** describes what an organization is able to do, such as managing enrollment, assessing learners, processing payments, or distributing content. Capabilities are typically more stable than organizational charts and specific process steps.
 
-Nhóm có thể lập danh sách các năng lực ở mức cao, sau đó phân rã những năng lực phức tạp thành phần nhỏ hơn. Hãy tránh tạo danh sách quá chi tiết như “nhấn nút lưu bài học” hoặc quá chung như “quản lý doanh nghiệp”. Một năng lực tốt thường diễn đạt được bằng một động từ và đối tượng nghiệp vụ, ví dụ “quản lý kết quả đánh giá”.
+The team can list high-level capabilities, then break down complex ones into smaller parts. Avoid lists that are overly granular like "click the save lesson button" or overly broad like "manage the business." A well-formed capability is usually expressed with a verb and a business object, such as "manage assessment results."
 
-Danh sách capability là một góc nhìn để tìm subdomain, không phải ánh xạ tự động. Một subdomain có thể bao gồm nhiều capability liên quan; một capability cũng có thể cần phân tích sâu hơn nếu chứa các quy tắc khác biệt.
+A capability list is one lens for finding subdomains, not an automatic mapping. One subdomain may encompass several related capabilities; one capability may also require deeper analysis if it contains distinct sets of rules.
 
-### 6.3. Theo dõi value stream và luồng nghiệp vụ
+### 6.3. Trace Value Streams and Business Flows
 
-**Value stream (luồng giá trị)** mô tả các bước hoặc hoạt động phối hợp để tạo ra kết quả mà khách hàng hoặc người thụ hưởng cần. Ví dụ, luồng giá trị của nền tảng giáo dục có thể là: khách hàng chọn chương trình, học viên ghi danh, học viên tham gia học, hoàn thành đánh giá và nhận chứng nhận.
+A **value stream** describes the coordinated steps or activities that produce an outcome needed by a customer or beneficiary. For example, the value stream of an education platform might be: the customer selects a program, the learner enrolls, the learner studies, completes assessments, and receives a certificate.
 
-Hãy tìm những năng lực được sử dụng ở nhiều bước, các điểm ra quyết định, nơi bàn giao trách nhiệm và nơi phát sinh ngoại lệ. Điều này giúp thấy được subdomain nào tham gia vào luồng giá trị và phụ thuộc vào phần nào.
+Look for capabilities used across multiple steps, decision points, handoffs of responsibility, and places where exceptions arise. This reveals which subdomains participate in the value stream and what they depend on.
 
-Không nên nhầm một bước trong quy trình với một subdomain. Một subdomain có thể hỗ trợ nhiều luồng giá trị; một luồng giá trị thường đi qua nhiều subdomain.
+Do not confuse a process step with a subdomain. One subdomain can support multiple value streams; a single value stream typically spans multiple subdomains.
 
-### 6.4. Trao đổi với domain expert
+### 6.4. Talk with Domain Experts
 
-Domain expert có thể chỉ ra các quy tắc, ngoại lệ, thuật ngữ và khác biệt mà sơ đồ quy trình không thể hiện. Hãy hỏi về trường hợp cụ thể:
+Domain experts can point out rules, exceptions, terminology, and nuances that process diagrams do not capture. Ask about concrete cases:
 
-- Quyết định nghiệp vụ nào cần được đưa ra?
-- Ai chịu trách nhiệm và dựa trên quy tắc nào?
-- Những trường hợp ngoại lệ nào thường gặp?
-- Thuật ngữ nào có ý nghĩa riêng trong phần nghiệp vụ này?
-- Phần nào có thể thay đổi độc lập mà không làm thay đổi quy tắc của phần khác?
-- Khi có sự cố, bộ phận nào chịu trách nhiệm xử lý?
+- What business decisions need to be made?
+- Who is responsible, and based on what rules?
+- What exceptions commonly occur?
+- Which terms carry specialized meaning in this part of the business?
+- Which parts can change independently without altering the rules of other parts?
+- When an incident occurs, which team is responsible for handling it?
 
-Nếu các chuyên gia dùng cùng một từ nhưng mô tả các quy tắc khác nhau, hãy ghi nhận sự khác biệt. Đó có thể là dấu hiệu của những mô hình hoặc subdomain riêng biệt.
+If experts use the same word but describe different rules, note the discrepancy. That may be a sign of separate models or separate subdomains.
 
-### 6.5. Xem xét dữ liệu, chính sách và hệ thống hiện có
+### 6.5. Review Existing Data, Policies, and Systems
 
-Tài liệu nghiệp vụ, báo cáo, dữ liệu vận hành, hợp đồng và ứng dụng hiện tại cung cấp bằng chứng về cách doanh nghiệp đang hoạt động. Hãy dùng chúng để kiểm tra giả thuyết, tìm quy tắc và xác định phụ thuộc.
+Business documents, reports, operational data, contracts, and current applications provide evidence of how the business actually operates. Use them to test hypotheses, uncover rules, and identify dependencies.
 
-Tuy nhiên, không nên lấy bảng dữ liệu, service hiện có hoặc tên phòng ban làm ranh giới subdomain. Những cấu trúc này thường phản ánh quyết định lịch sử hoặc giới hạn kỹ thuật, trong khi DDD cần hiểu các vấn đề và quy tắc nghiệp vụ trước.
+However, do not treat database tables, existing services, or department names as subdomain boundaries. Those structures often reflect historical decisions or technical constraints, whereas DDD requires understanding business problems and rules first.
 
-## 7. Quy trình phân rã domain từng bước
+## 7. Step-by-Step Domain Decomposition Process
 
-Có thể thực hiện hoạt động phân rã theo trình tự sau và lặp lại khi xuất hiện thông tin mới.
+Domain decomposition can be carried out in the following sequence and iterated as new information emerges.
 
-1. **Xác định domain:** mô tả lĩnh vực, khách hàng, giá trị và mục tiêu mà sản phẩm hoặc tổ chức phục vụ.
-2. **Liệt kê năng lực cấp cao:** ghi lại các khả năng nghiệp vụ cần có để tạo ra và duy trì giá trị.
-3. **Nhóm các năng lực liên quan:** tìm những hoạt động có chung mục đích, quy tắc, kiến thức và kết quả.
-4. **Kiểm tra với chuyên gia:** xác minh phạm vi, thuật ngữ, ngoại lệ và trách nhiệm thực tế.
-5. **Đặt tên subdomain:** dùng tên thể hiện rõ năng lực hoặc vấn đề nghiệp vụ, tránh tên công nghệ hay tên đội ngũ.
-6. **Xác định quan hệ:** ghi nhận đầu vào, đầu ra, sự kiện, phụ thuộc và điểm bàn giao giữa các subdomain.
-7. **Phân loại chiến lược:** đánh giá từng subdomain là core, supporting hay generic dựa trên chiến lược và bằng chứng.
-8. **Xác nhận và ghi giả định:** thống nhất kết quả với stakeholder, ghi các điểm chưa rõ và lên kế hoạch kiểm chứng.
+1. **Define the domain:** Describe the field, customers, value, and goals served by the product or organization.
+2. **List high-level capabilities:** Record the business capabilities needed to create and sustain value.
+3. **Group related capabilities:** Find activities that share a common purpose, rules, knowledge, and outcomes.
+4. **Validate with experts:** Verify scope, terminology, exceptions, and actual responsibilities.
+5. **Name the subdomains:** Use names that clearly express the business capability or problem, avoiding technology or team names.
+6. **Identify relationships:** Record inputs, outputs, events, dependencies, and handoff points between subdomains.
+7. **Classify strategically:** Evaluate each subdomain as core, supporting, or generic based on strategy and evidence.
+8. **Confirm and record assumptions:** Align the results with stakeholders, note open questions, and plan verification.
 
-Không nhất thiết phải phân rã toàn bộ doanh nghiệp đến mức chi tiết ngay từ đầu. Hãy tập trung vào phần domain liên quan đến mục tiêu sản phẩm hoặc vấn đề đang giải quyết. Khi hiểu biết sâu hơn, nhóm có thể tách, gộp hoặc đổi tên subdomain.
+You do not need to decompose the entire enterprise down to fine detail from the start. Focus on the part of the domain relevant to the product goal or problem being addressed. As understanding deepens, the team can split, merge, or rename subdomains.
 
-## 8. Ví dụ tổng hợp: phân rã domain của nền tảng học trực tuyến
+## 8. Comprehensive Example: Decomposing an Online Learning Platform Domain
 
-Giả sử một doanh nghiệp cung cấp nền tảng học trực tuyến cho nhân viên của các công ty. Điểm khác biệt mà doanh nghiệp muốn xây dựng là khả năng xác định khoảng trống kỹ năng và đề xuất lộ trình học phù hợp với vai trò công việc.
+Suppose an enterprise provides an online learning platform for corporate employees. The differentiator the enterprise wants to build is the ability to identify skill gaps and recommend learning paths tailored to job roles.
 
-### 8.1. Domain và các subdomain
+### 8.1. Domain and Subdomains
 
-Domain là cung cấp dịch vụ học tập và phát triển năng lực cho tổ chức và người học. Một bản phân rã ban đầu có thể gồm:
+The domain is providing learning and capability development services for organizations and learners. An initial decomposition might include:
 
-| Subdomain | Trách nhiệm nghiệp vụ | Phân loại giả định |
+| Subdomain | Business Responsibility | Assumed Classification |
 |---|---|---|
-| Phân tích năng lực và đề xuất lộ trình | Xác định khoảng trống kỹ năng, đánh giá năng lực và đề xuất lộ trình học | Core Domain |
-| Quản lý quá trình học | Theo dõi tiến độ, hoạt động và trạng thái hoàn thành của học viên | Core hoặc Supporting, tùy chiến lược |
-| Quản lý đánh giá | Tạo đánh giá, chấm điểm và xác định kết quả học tập | Core hoặc Supporting, tùy mức độ khác biệt |
-| Quản lý nội dung | Tổ chức, phát hành và duy trì nội dung khóa học | Supporting; có thể là Core nếu nội dung độc quyền tạo lợi thế |
-| Ghi danh và phân bổ khóa học | Xác định điều kiện, đăng ký học viên và phân bổ chương trình | Supporting |
-| Quản lý thanh toán | Thu phí, hoàn tiền và đối soát | Generic nếu dùng quy trình tiêu chuẩn |
-| Xác thực và quản lý truy cập | Xác minh danh tính và kiểm soát quyền truy cập | Generic nếu không có yêu cầu đặc thù |
-| Gửi thông báo | Gửi email hoặc thông báo về hoạt động học tập | Generic hoặc Supporting tùy yêu cầu |
+| Competency Analysis and Path Recommendation | Identifying skill gaps, assessing competencies, and recommending learning paths | Core Domain |
+| Learning Progress Management | Tracking learner progress, activities, and completion status | Core or Supporting, depending on strategy |
+| Assessment Management | Creating assessments, grading, and determining learning outcomes | Core or Supporting, depending on differentiation |
+| Content Management | Organizing, publishing, and maintaining course content | Supporting; could be Core if proprietary content creates advantage |
+| Enrollment and Course Assignment | Determining eligibility, registering learners, and assigning programs | Supporting |
+| Payment Management | Collecting fees, issuing refunds, and reconciling | Generic if using standard workflows |
+| Authentication and Access Management | Verifying identity and controlling access permissions | Generic if no specialized requirements exist |
+| Notifications | Sending emails or notifications about learning activities | Generic or Supporting depending on requirements |
 
-Phân loại trong bảng chỉ là giả thuyết dựa trên chiến lược đã nêu. Nhóm cần hỏi lãnh đạo và domain expert để xác định năng lực nào thực sự tạo ra lợi thế. Ví dụ, nếu doanh nghiệp sở hữu phương pháp đánh giá độc quyền, quản lý đánh giá có thể là một phần cốt lõi. Nếu họ chỉ sử dụng bài kiểm tra tiêu chuẩn, phần này có thể là supporting.
+The classifications in the table are merely hypotheses based on the stated strategy. The team must ask leadership and domain experts which capabilities genuinely create advantage. For example, if the enterprise owns a proprietary assessment methodology, assessment management could be a core area. If it only uses standard quizzes, this area might be supporting.
 
-### 8.2. Quan hệ giữa các subdomain
+### 8.2. Relationships Between Subdomains
 
-Các subdomain thường phối hợp để tạo ra một kết quả hoàn chỉnh. Một luồng minh họa:
+Subdomains typically collaborate to deliver a complete outcome. An illustrative flow:
 
 ```mermaid
 flowchart LR
-    A[Quản lý tổ chức và học viên] --> B[Phân tích năng lực]
-    B --> C[Đề xuất lộ trình học]
-    C --> D[Ghi danh khóa học]
-    D --> E[Quản lý quá trình học]
-    E --> F[Quản lý đánh giá]
-    F --> G[Cấp chứng nhận]
-    H[Quản lý nội dung] --> E
-    I[Thanh toán] --> D
-    J[Thông báo] --> D
+    A[Organization and Learner Management] --> B[Competency Analysis]
+    B --> C[Learning Path Recommendation]
+    C --> D[Course Enrollment]
+    D --> E[Learning Progress Management]
+    E --> F[Assessment Management]
+    F --> G[Certification]
+    H[Content Management] --> E
+    I[Payment] --> D
+    J[Notifications] --> D
     J --> E
 ```
 
-Sơ đồ chỉ diễn tả một số quan hệ nghiệp vụ ở mức khái quát. Nó không quy định chiều gọi API, giao thức tích hợp hay cấu trúc triển khai. Khi phân tích sâu hơn, nhóm cần xác định chính xác thông tin nào được trao đổi, sự kiện nào được phát sinh và quy tắc nào thuộc về từng phần.
+The diagram only depicts selected business relationships at a high level. It does not prescribe API call directions, integration protocols, or deployment structures. Upon deeper analysis, the team must determine precisely what information is exchanged, which events are raised, and which rules belong to each part.
 
-### 8.3. Dùng phân loại để đưa ra quyết định đầu tư
+### 8.3. Using Classification to Make Investment Decisions
 
-Với giả định phân loại trên, doanh nghiệp có thể:
+With the assumed classifications above, the enterprise can:
 
-- Dành domain expert và thời gian thiết kế nhiều hơn cho phân tích năng lực và đề xuất lộ trình.
-- Đánh giá liệu quản lý quá trình học và đánh giá có chứa quy tắc tạo khác biệt cần kiểm soát nội bộ hay không.
-- Dùng giải pháp quản lý danh tính hoặc cổng thanh toán phù hợp để giảm công sức phát triển phần phổ biến.
-- Xây dựng phần quản lý nội dung vừa đủ theo quy trình biên tập và phát hành riêng của tổ chức.
-- Theo dõi rủi ro phụ thuộc ở các dịch vụ generic, như khả năng thay nhà cung cấp, dữ liệu, bảo mật và tính sẵn sàng.
+- Allocate more domain expert time and design effort to competency analysis and learning path recommendation.
+- Evaluate whether learning progress management and assessment contain differentiating rules that require in-house control.
+- Use an appropriate identity management solution or payment gateway to reduce development effort on commodity parts.
+- Build content management just enough to fit the organization's editorial and publishing workflow.
+- Monitor dependency risks on generic services, such as vendor portability, data, security, and availability.
 
-Quyết định cuối cùng cần tính đến chi phí vòng đời, năng lực đội ngũ, yêu cầu tuân thủ, trải nghiệm người dùng và khả năng tích hợp. Phân loại subdomain giúp đặt đúng câu hỏi đầu tư; nó không tự đưa ra quyết định mua hay tự xây dựng.
+The final decision must account for lifecycle cost, team capability, compliance requirements, user experience, and integrability. Subdomain classification helps ask the right investment questions; it does not automatically make build-or-buy decisions.
 
-## 9. Phân biệt Subdomain và Bounded Context
+## 9. Distinguishing Subdomain and Bounded Context
 
-Đây là một trong những điểm dễ nhầm lẫn nhất khi học DDD. **Subdomain** và **Bounded Context** có liên hệ nhưng thuộc hai góc nhìn khác nhau.
+This is one of the easiest points to confuse when learning DDD. **Subdomain** and **Bounded Context** are related, but they belong to two different perspectives.
 
-| Khía cạnh | Subdomain | Bounded Context |
+| Aspect | Subdomain | Bounded Context |
 |---|---|---|
-| Thuộc về | Problem space – không gian vấn đề | Solution space – không gian giải pháp |
-| Trả lời câu hỏi | Doanh nghiệp có những phần nghiệp vụ nào? | Mô hình và ngôn ngữ nào có hiệu lực trong ranh giới nào? |
-| Mục đích | Phân rã và hiểu domain | Xác định ranh giới mô hình, ngôn ngữ và trách nhiệm trong giải pháp |
-| Cơ sở nhận diện | Năng lực, mục tiêu, quy tắc và kiến thức nghiệp vụ | Mô hình nhất quán, ubiquitous language, quyền sở hữu và cách triển khai |
-| Quan hệ với code | Không bắt buộc có một thành phần phần mềm tương ứng | Thường được phản ánh trong tổ chức mã và ranh giới giải pháp; cách triển khai cụ thể có thể khác nhau |
+| Belongs to | Problem space | Solution space |
+| Answers the question | What business parts does the enterprise have? | Which model and language are valid within which boundary? |
+| Purpose | Decomposing and understanding the domain | Defining model, language, and responsibility boundaries in the solution |
+| Basis for identification | Capabilities, goals, rules, and business knowledge | Consistent model, ubiquitous language, ownership, and implementation approach |
+| Relationship to code | Does not require a one-to-one software component | Often reflected in code organization and solution boundaries; concrete implementations may vary |
 
-**Subdomain không đồng nghĩa với bounded context.** Một subdomain có thể cần nhiều bounded context khi có các mô hình, ngôn ngữ hoặc trách nhiệm khác nhau. Ngược lại, trong một giải pháp đơn giản, một bounded context có thể hỗ trợ phần lớn hoặc toàn bộ một subdomain.
+**A subdomain is not synonymous with a bounded context.** One subdomain may require multiple bounded contexts when there are distinct models, languages, or responsibilities. Conversely, in a simple solution, one bounded context may support most or all of a subdomain.
 
-Ví dụ, subdomain “Quản lý học tập” có thể chứa mô hình theo dõi tiến độ cá nhân và mô hình báo cáo kết quả cho doanh nghiệp. Hai bên có thể dùng khái niệm “hoàn thành” với tiêu chí khác nhau: người học hoàn thành hoạt động học, trong khi khách hàng doanh nghiệp chỉ ghi nhận hoàn thành khi đáp ứng một tập điều kiện bắt buộc. Nếu các quy tắc và ngôn ngữ khác biệt đủ lớn, nhóm có thể cần các bounded context riêng hoặc một ranh giới mô hình rõ ràng giữa hai cách nhìn.
+For example, the "Learning Management" subdomain might contain an individual progress-tracking model and an enterprise outcome-reporting model. The two sides might use the concept of "completed" with different criteria: the learner finishes a learning activity, whereas the corporate client only records completion when a set of mandatory conditions is met. If the rules and language differ enough, the team may need separate bounded contexts or an explicit model boundary between the two views.
 
-Một ví dụ khác: subdomain thanh toán có thể được hỗ trợ bởi một bounded context nội bộ để quản lý trạng thái thanh toán và một dịch vụ nhà cung cấp bên ngoài để xử lý giao dịch. Cách chia cụ thể phụ thuộc vào quyền kiểm soát nghiệp vụ, tích hợp và mức độ phức tạp.
+Another example: the payment subdomain might be supported by an internal bounded context managing payment state and an external provider service handling transaction processing. The exact split depends on business control, integration, and complexity.
 
-### 9.1. Vì sao không nên ánh xạ máy móc một-một?
+### 9.1. Why Not Map One-to-One Mechanically?
 
-Ranh giới subdomain được khám phá từ nghiệp vụ. Ranh giới bounded context được thiết kế để bảo vệ tính nhất quán của mô hình và ngôn ngữ. Hai ranh giới có thể gần nhau, nhưng không có lý do để luôn trùng khớp.
+Subdomain boundaries are discovered from the business. Bounded context boundaries are designed to protect the consistency of a model and language. The two boundaries may align closely, but there is no reason they must always match.
 
-Nếu ép mỗi subdomain thành một bounded context, nhóm có thể tạo quá nhiều ranh giới kỹ thuật hoặc tách mô hình dù các quy tắc vẫn thống nhất. Nếu gộp nhiều subdomain vào một bounded context lớn, mô hình có thể chứa nhiều thuật ngữ và chính sách xung đột. Hãy dùng hiểu biết về subdomain làm đầu vào, sau đó xác định ranh giới context dựa trên ngôn ngữ, mô hình và trách nhiệm.
+If you force every subdomain into one bounded context, the team may create too many technical boundaries or split a model even though its rules remain unified. If you lump multiple subdomains into one large bounded context, the model may accumulate conflicting terms and policies. Use your understanding of subdomains as input, then define context boundaries based on language, models, and responsibilities.
 
-## 10. Mối liên hệ với các khái niệm chiến lược khác
+## 10. Relationship to Other Strategic Concepts
 
-Phân rã domain và phân loại subdomain là bước nền cho các hoạt động strategic design tiếp theo.
+Domain decomposition and subdomain classification form the groundwork for subsequent strategic design activities.
 
-**Ubiquitous Language (ngôn ngữ chung):** trong mỗi bounded context, nhóm cần thống nhất cách dùng thuật ngữ để chuyên gia và đội phát triển cùng hiểu mô hình. Khi phân tích subdomain, hãy ghi nhận thuật ngữ đặc thù và những từ có nghĩa khác nhau giữa các phần nghiệp vụ.
+**Ubiquitous Language:** Within each bounded context, the team needs a shared vocabulary so domain experts and developers understand the model alike. When analyzing subdomains, note specialized terms and words whose meanings differ across business areas.
 
-**Bounded Context:** sau khi hiểu các phần nghiệp vụ, nhóm xác định ranh giới mà một mô hình và ngôn ngữ nhất quán có hiệu lực. Đây là bước chuyển từ hiểu vấn đề sang tổ chức giải pháp.
+**Bounded Context:** After understanding the business parts, the team defines the boundaries within which a consistent model and language hold. This is the transition from understanding the problem to organizing the solution.
 
-**Context Map:** khi có nhiều bounded context, context map mô tả quan hệ và cách phối hợp giữa chúng, chẳng hạn upstream/downstream, Shared Kernel, Customer-Supplier, Conformist hoặc Anti-Corruption Layer. Subdomain giúp hiểu lý do nghiệp vụ đằng sau các context, còn context map tập trung vào quan hệ giữa các mô hình trong giải pháp.
+**Context Map:** When multiple bounded contexts exist, a context map describes the relationships and coordination patterns between them, such as upstream/downstream, Shared Kernel, Customer-Supplier, Conformist, or Anti-Corruption Layer. Subdomains explain the business rationale behind the contexts, while the context map focuses on relationships between models in the solution.
 
-**Core Domain và đội ngũ:** xác định phần cốt lõi giúp tổ chức tập trung người có kiến thức phù hợp, ưu tiên đầu tư và tránh dành nguồn lực ngang nhau cho mọi phần của hệ thống.
+**Core Domain and Teams:** Identifying the core helps the organization concentrate people with the right knowledge, prioritize investment, and avoid spreading resources evenly across every part of the system.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Đồng nhất domain với một hệ thống.** Một hệ thống cũ có thể chứa nhiều phần nghiệp vụ, còn một domain có thể trải qua nhiều ứng dụng. Hãy phân rã theo vấn đề và quy tắc.
+**Equating a domain with a single system.** A legacy system may span multiple business areas, while one domain may cross multiple applications. Decompose by problems and rules.
 
-**Chia subdomain theo phòng ban.** Cơ cấu tổ chức có thể thay đổi và không luôn phản ánh ranh giới kiến thức. Hãy tìm năng lực, mục tiêu và trách nhiệm nghiệp vụ.
+**Splitting subdomains by department.** Organizational structure can change and does not always reflect knowledge boundaries. Look for capabilities, goals, and business responsibilities.
 
-**Chia theo bảng dữ liệu hoặc service hiện có.** Đây là cấu trúc kỹ thuật có thể phản ánh lịch sử triển khai. Hãy dùng chúng làm bằng chứng tham khảo, không làm tiêu chí quyết định.
+**Splitting by database tables or existing services.** These are technical structures that may reflect implementation history. Use them as supporting evidence, not as the deciding criterion.
 
-**Coi mọi phần quan trọng là core domain.** Nhiều năng lực đều cần thiết để vận hành, nhưng chỉ một số tạo ra khác biệt chiến lược. Hãy yêu cầu bằng chứng về giá trị và lợi thế cạnh tranh.
+**Treating every important part as a core domain.** Many capabilities are essential to operate, but only a few create strategic differentiation. Require evidence of value and competitive advantage.
 
-**Coi generic là không quan trọng.** Một dịch vụ xác thực hoặc thanh toán có thể không tạo lợi thế nhưng vẫn ảnh hưởng lớn đến an toàn, tuân thủ và hoạt động. Cần quản lý rủi ro và chất lượng phù hợp.
+**Treating generic as unimportant.** An authentication or payment service may not create competitive advantage, yet it still heavily impacts security, compliance, and operations. Manage risk and quality appropriately.
 
-**Coi supporting là phần có thể làm qua loa.** Miền hỗ trợ vẫn có quy tắc và trách nhiệm. Thiết kế đơn giản có nghĩa là vừa đủ, không có nghĩa là bỏ qua nghiệp vụ.
+**Treating supporting as something that can be done carelessly.** Supporting subdomains still have rules and responsibilities. Simple design means fit for purpose, not neglecting business logic.
 
-**Giả định loại subdomain là cố định.** Chiến lược và thị trường thay đổi có thể làm vai trò của năng lực thay đổi. Hãy xem xét lại phân loại theo thời gian.
+**Assuming subdomain types are static.** Changes in strategy and the market can alter a capability's role. Revisit classifications over time.
 
-**Đồng nhất subdomain với bounded context hoặc microservice.** Subdomain thuộc problem space; bounded context là ranh giới mô hình trong solution space; microservice là một lựa chọn triển khai. Không có ánh xạ tự động giữa ba khái niệm.
+**Equating a subdomain with a bounded context or a microservice.** A subdomain belongs to the problem space; a bounded context is a model boundary in the solution space; a microservice is a deployment choice. There is no automatic mapping among the three concepts.
 
-**Phân rã quá chi tiết quá sớm.** Một danh sách dài các hoạt động nhỏ không giúp hiểu domain hơn nếu chúng không có trách nhiệm hoặc quy tắc riêng. Bắt đầu ở mức năng lực có ý nghĩa và chỉ tách khi có bằng chứng.
+**Decomposing too finely too early.** A long list of small activities does not improve domain understanding if they lack distinct rules or responsibilities. Start at the level of meaningful capabilities and split only when evidence warrants it.
 
-## 12. Checklist đánh giá kết quả phân rã
+## 12. Checklist for Reviewing Decomposition Results
 
-Trước khi dùng kết quả phân rã làm đầu vào cho bounded context, hãy kiểm tra:
+Before using decomposition results as input for bounded contexts, verify:
 
-- Domain đã mô tả rõ lĩnh vực, mục tiêu và giá trị mà doanh nghiệp cung cấp chưa?
-- Danh sách subdomain có xuất phát từ năng lực và vấn đề nghiệp vụ không?
-- Mỗi subdomain có mục đích, phạm vi và trách nhiệm đủ rõ để giải thích không?
-- Các domain expert và stakeholder liên quan đã xác nhận thuật ngữ và quy tắc chính chưa?
-- Những quan hệ, đầu vào, đầu ra và phụ thuộc giữa các subdomain đã được ghi nhận chưa?
-- Việc phân loại core, supporting và generic có căn cứ chiến lược và bằng chứng không?
-- Nhóm có ghi lại giả định, điểm chưa rõ và những phân loại cần đánh giá lại không?
-- Các ranh giới nghiệp vụ có đang bị nhầm với phòng ban, ứng dụng, database hoặc service hiện có không?
-- Nhóm có hiểu rằng subdomain và bounded context không bắt buộc ánh xạ một-một không?
+- Does the domain clearly describe the field, goals, and value the enterprise delivers?
+- Does the subdomain list originate from business capabilities and problems?
+- Does each subdomain have a purpose, scope, and responsibilities clear enough to explain?
+- Have relevant domain experts and stakeholders confirmed the key terms and rules?
+- Have relationships, inputs, outputs, and dependencies among subdomains been recorded?
+- Is the core, supporting, and generic classification backed by strategic rationale and evidence?
+- Has the team documented assumptions, open points, and classifications needing review?
+- Are business boundaries being confused with departments, applications, databases, or existing services?
+- Does the team understand that subdomains and bounded contexts do not have to map one-to-one?
 
-Nếu chưa trả lời được một số câu hỏi, hãy quay lại trao đổi với chuyên gia hoặc thu thập thêm bằng chứng. Phân rã domain là mô hình hiểu biết đang được hoàn thiện, không phải sơ đồ phải đúng ngay từ lần đầu.
+If some questions cannot be answered yet, go back to discussions with experts or gather more evidence. Domain decomposition is an evolving model of understanding, not a diagram that must be right on the first try.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Domain mô tả điều gì và vì sao domain không đồng nghĩa với một ứng dụng?
-2. Subdomain giúp đội phát triển quản lý độ phức tạp nghiệp vụ như thế nào?
-3. Điểm khác nhau cốt lõi giữa Core Domain, Supporting Subdomain và Generic Subdomain là gì?
-4. Vì sao một năng lực như thanh toán có thể là generic ở doanh nghiệp này nhưng là core ở doanh nghiệp khác?
-5. Có thể dùng sơ đồ phòng ban hoặc database hiện tại để xác định subdomain không? Vì sao?
-6. Business capability và value stream hỗ trợ việc nhận diện subdomain như thế nào?
-7. Subdomain và bounded context thuộc hai không gian nào? Vì sao chúng không nhất thiết ánh xạ một-một?
-8. Khi chiến lược kinh doanh thay đổi, điều gì có thể xảy ra với cách phân loại subdomain?
+1. What does a domain describe, and why is a domain not synonymous with an application?
+2. How do subdomains help a development team manage business complexity?
+3. What is the fundamental difference between Core Domain, Supporting Subdomain, and Generic Subdomain?
+4. Why can a capability such as payment be generic at one enterprise yet core at another?
+5. Can an organization chart or current database schema be used to determine subdomains? Why or why not?
+6. How do business capabilities and value streams support subdomain discovery?
+7. Which two spaces do subdomains and bounded contexts belong to? Why do they not necessarily map one-to-one?
+8. When business strategy changes, what can happen to subdomain classifications?
 
-## Kết luận
+## Conclusion
 
-Domain mô tả lĩnh vực nghiệp vụ mà doanh nghiệp hoạt động; subdomain chia lĩnh vực đó thành các phần vấn đề và năng lực có ý nghĩa riêng. Phân loại subdomain thành core, supporting và generic giúp tổ chức hiểu nơi cần đầu tư kiến thức khác biệt, nơi cần hỗ trợ vận hành và nơi có thể dùng giải pháp phổ biến. Khi được xác nhận bằng mục tiêu, quy tắc, năng lực và hiểu biết từ domain expert, bản phân rã này tạo nền tảng cho việc xác định bounded context và context map trong các bước strategic design tiếp theo.
+A domain describes the business field in which an enterprise operates; subdomains divide that field into distinct problem areas and capabilities. Classifying subdomains into core, supporting, and generic helps an organization understand where to invest differentiating expertise, where to support operations, and where to adopt commodity solutions. When validated by goals, rules, capabilities, and domain expert insight, this decomposition provides the foundation for defining bounded contexts and context maps in subsequent strategic design steps.

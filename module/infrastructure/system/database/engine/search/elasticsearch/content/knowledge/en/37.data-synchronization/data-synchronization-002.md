@@ -1,18 +1,18 @@
-# Rủi ro dual write giữa cơ sở dữ liệu nghiệp vụ và Elasticsearch
+# Dual-Write Risks Between a Business Database and Elasticsearch
 
-Nhiều hệ thống dùng cơ sở dữ liệu quan hệ làm nơi lưu dữ liệu nghiệp vụ và Elasticsearch làm nơi tìm kiếm, lọc, sắp xếp hoặc phân tích. Khi một thao tác nghiệp vụ phải ghi vào cả hai nơi, ứng dụng thường gặp bài toán **dual write**: hai hệ thống phải nhận được thay đổi tương ứng, nhưng không có một transaction thông thường nào bảo đảm cả hai cùng commit hoặc cùng rollback.
+Many systems use a relational database to store business data and Elasticsearch for searching, filtering, sorting, or analytics. When a business operation must write to both places, applications commonly face the **dual-write** problem: two systems must receive corresponding changes, yet no ordinary transaction guarantees that both commit or both roll back together.
 
-Nếu ứng dụng ghi database thành công rồi Elasticsearch lỗi, dữ liệu tìm kiếm bị cũ. Nếu Elasticsearch ghi thành công nhưng transaction database rollback, kết quả tìm kiếm có thể xuất hiện một bản ghi chưa từng được nghiệp vụ chấp nhận. Timeout còn khó hơn: client không biết server đã xử lý request hay chưa. Retry thiếu kiểm soát có thể tạo bản ghi trùng, ghi đè dữ liệu mới bằng sự kiện cũ hoặc làm một document bị xóa xuất hiện trở lại.
+If the application writes to the database successfully and Elasticsearch fails, search data becomes stale. If Elasticsearch succeeds but the database transaction rolls back, search results may expose a record that was never accepted by business logic. Timeouts are even trickier: the client does not know whether the server processed the request. Uncontrolled retries can create duplicate records, overwrite newer data with old events, or cause a deleted document to reappear.
 
-Cách thiết kế an toàn bắt đầu bằng việc xác định **database nghiệp vụ là nguồn dữ liệu chuẩn**, còn Elasticsearch là một bản chiếu phục vụ truy vấn. Transactional outbox hoặc Change Data Capture (CDC) giúp ghi nhận thay đổi bền vững cùng transaction nghiệp vụ, sau đó đồng bộ bất đồng bộ sang Elasticsearch. Consumer phải xử lý lặp an toàn, kiểm soát thứ tự sự kiện, lưu lỗi để phát lại và có quy trình đối soát để phát hiện sai lệch.
+A safe design starts by designating the **business database as the source of truth** and Elasticsearch as a query-serving projection. A transactional outbox or Change Data Capture (CDC) records changes durably alongside the business transaction, then synchronizes asynchronously to Elasticsearch. Consumers must handle duplicates safely, control event ordering, persist failures for replay, and run reconciliation processes to detect drift.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Đồng bộ dữ liệu**, bài này tập trung vào rủi ro dual write giữa cơ sở dữ liệu nghiệp vụ và Elasticsearch, cùng các mẫu kiến trúc giúp duy trì tính nhất quán của dữ liệu tìm kiếm.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module guides document indexing, full-text search, and data analysis, from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search, along with hands-on shard administration, query optimization, security, backups, and Java or Spring Data Elasticsearch integration. Within the **Data Synchronization** chapter, this lesson focuses on dual-write risks between a business database and Elasticsearch, along with architectural patterns for maintaining search data consistency.
 
-## 1. Vì sao dual write dễ tạo dữ liệu không nhất quán?
+## 1. Why Does Dual Write Easily Create Inconsistent Data?
 
-Giả sử một dịch vụ quản lý sản phẩm lưu dữ liệu chính trong PostgreSQL và tạo document tương ứng trong Elasticsearch để phục vụ tìm kiếm. Một request cập nhật giá phải thay đổi cả hai hệ thống.
+Suppose a product management service stores primary data in PostgreSQL and creates a corresponding document in Elasticsearch to serve search. A price update request must modify both systems.
 
-Luồng ghi trực tiếp thường trông như sau:
+A direct write flow typically looks like this:
 
 ~~~mermaid
 sequenceDiagram
@@ -25,103 +25,103 @@ sequenceDiagram
     ES-->>API: Success or failure
 ~~~
 
-Database và Elasticsearch là hai resource độc lập. Transaction do database quản lý không tự động bao gồm request HTTP gửi tới Elasticsearch. Vì vậy, annotation transaction của Spring hoặc transaction SQL không biến hai thao tác này thành một distributed atomic transaction.
+The database and Elasticsearch are two independent resources. A database-managed transaction does not automatically encompass HTTP requests sent to Elasticsearch. Thus, a Spring transaction annotation or SQL transaction does not turn these two operations into a distributed atomic transaction.
 
-### Cửa sổ lỗi thứ nhất: database commit, Elasticsearch thất bại
+### First Failure Window: Database Commits, Elasticsearch Fails
 
-1. Ứng dụng cập nhật sản phẩm trong database.
-2. Database commit thành công.
-3. Ứng dụng gửi document tới Elasticsearch.
-4. Request lỗi do timeout, node không khả dụng, mapping sai hoặc mất kết nối.
+1. The application updates the product in the database.
+2. The database commits successfully.
+3. The application sends the document to Elasticsearch.
+4. The request fails due to a timeout, unavailable node, mapping error, or dropped connection.
 
-Database đã có giá trị mới nhưng index vẫn giữ giá trị cũ. Nếu ứng dụng trả lỗi cho người dùng và người dùng gửi lại, thao tác nghiệp vụ có thể bị thực hiện lặp dù database đã commit lần đầu.
+The database now has the new value while the index still holds the old value. If the application returns an error to the user and the user resubmits, the business operation may execute twice even though the database committed on the first attempt.
 
-### Cửa sổ lỗi thứ hai: Elasticsearch thành công, database rollback
+### Second Failure Window: Elasticsearch Succeeds, Database Rolls Back
 
-Nếu ứng dụng ghi Elasticsearch trước:
+If the application writes to Elasticsearch first:
 
-1. Elasticsearch index document mới.
-2. Database transaction gặp lỗi và rollback.
-3. Document tìm kiếm chứa dữ liệu không tồn tại trong nguồn nghiệp vụ.
+1. Elasticsearch indexes the new document.
+2. The database transaction encounters an error and rolls back.
+3. The search document contains data that does not exist in the business source.
 
-Kết quả này đặc biệt nguy hiểm khi document có thể dẫn người dùng tới một đối tượng chưa được tạo thành công hoặc đã bị từ chối bởi quy tắc nghiệp vụ.
+This outcome is especially dangerous when the document can lead users to an entity that was never successfully created or was rejected by business rules.
 
-### Cửa sổ lỗi thứ ba: timeout không xác định kết quả
+### Third Failure Window: Ambiguous Timeout
 
-Một request index có thể đã được Elasticsearch xử lý, nhưng response bị mất trên đường truyền. Ứng dụng nhận timeout và không biết thao tác đã thành công hay chưa.
+An index request may have already been processed by Elasticsearch, yet the response was lost in transit. The application receives a timeout and cannot tell whether the operation succeeded.
 
-Retry có thể an toàn nếu dùng document ID ổn định và nội dung ghi là thay thế toàn bộ document. Nhưng retry không tự động an toàn với update script tăng counter, thao tác append, ID ngẫu nhiên hoặc sự kiện cũ đến sau sự kiện mới.
+Retries can be safe if a stable document ID is used and the write replaces the entire document. However, retries are not automatically safe for counter-increment update scripts, append operations, random IDs, or old events arriving after newer ones.
 
-Đây còn là vấn đề idempotency ở API nghiệp vụ: nếu database đã commit nhưng response về client bị mất, client có thể gửi lại cùng command. Hãy dùng idempotency key do client tạo hoặc request ID ổn định, lưu kết quả xử lý trong database với unique constraint và kiểm tra trong cùng transaction. Cơ chế này ngăn một command nghiệp vụ bị áp dụng hai lần; nó khác với event_id dùng để nhận diện delivery lặp ở consumer.
+This is also an idempotency issue at the business API layer: if the database committed but the response to the client was lost, the client may resend the same command. Use a client-generated idempotency key or stable request ID, store the processing result in the database with a unique constraint, and check it within the same transaction. This mechanism prevents a business command from being applied twice; it differs from `event_id`, which identifies duplicate deliveries at the consumer.
 
-### Cửa sổ lỗi thứ tư: sự kiện đến sai thứ tự
+### Fourth Failure Window: Out-of-Order Events
 
-Giả sử sản phẩm được cập nhật hai lần:
+Suppose a product is updated twice:
 
-- Event version 10 đổi giá thành 100.
-- Event version 11 đổi giá thành 120.
+- Event version 10 changes the price to 100.
+- Event version 11 changes the price to 120.
 
-Nếu event 11 được xử lý trước, sau đó event 10 mới được retry, Elasticsearch có thể bị ghi lùi về giá 100 nếu consumer không kiểm tra version.
+If event 11 is processed first and then event 10 is retried later, Elasticsearch can be overwritten back to price 100 if the consumer does not check versions.
 
-### Các rủi ro thường gặp
+### Common Risks
 
-| Rủi ro | Hậu quả |
+| Risk | Consequence |
 |---|---|
-| Partial failure | Database và Elasticsearch chứa hai trạng thái khác nhau |
-| Ambiguous timeout | Không biết request đã được xử lý hay chưa |
-| Duplicate delivery | Cùng một sự kiện được xử lý nhiều lần |
-| Out-of-order delivery | Trạng thái cũ ghi đè trạng thái mới |
-| Lost event | Database commit nhưng không có thông tin để đồng bộ lại |
-| Delete race | Document bị xóa nhưng event cũ tạo lại document |
-| Mapping drift | Dữ liệu nguồn không phù hợp mapping index |
-| Bulk partial failure | Một phần item thành công, phần còn lại thất bại |
-| Replay sai | Phát lại event cũ làm sai thứ tự hoặc tái tạo dữ liệu lỗi thời |
+| Partial failure | Database and Elasticsearch hold two different states |
+| Ambiguous timeout | Unknown whether the request was processed |
+| Duplicate delivery | The same event is processed multiple times |
+| Out-of-order delivery | Stale state overwrites newer state |
+| Lost event | Database commits without leaving information to re-sync |
+| Delete race | A deleted document is recreated by an old event |
+| Mapping drift | Source data does not match index mappings |
+| Bulk partial failure | Part of the items succeed while the rest fail |
+| Faulty replay | Replaying old events corrupts ordering or restores outdated data |
 
-Dual write không chỉ là vấn đề xử lý exception. Đây là bài toán về ranh giới transaction, độ bền của sự kiện, thứ tự xử lý và khả năng khôi phục.
+Dual write is not merely an exception-handling problem. It is a problem of transaction boundaries, event durability, processing order, and recoverability.
 
-## 2. Xác định nguồn dữ liệu chuẩn và mức nhất quán
+## 2. Defining the System of Record and Consistency Level
 
-Trong kiến trúc phổ biến, database nghiệp vụ là **system of record**. Elasticsearch giữ bản chiếu được tối ưu cho tìm kiếm và có thể xây dựng lại từ database hoặc event log.
+In common architectures, the business database is the **system of record**. Elasticsearch holds a projection optimized for search and can be rebuilt from the database or event log.
 
-Điều này có nghĩa:
+This means:
 
-- Quy tắc nghiệp vụ và transaction quan trọng được thực thi trong database.
-- Elasticsearch không được coi là nơi duy nhất lưu dữ liệu nghiệp vụ nếu hệ thống còn phụ thuộc database.
-- Nếu Elasticsearch mất dữ liệu, có thể xây dựng lại index từ nguồn chuẩn hoặc event log còn đủ lịch sử.
-- Các endpoint đọc search chấp nhận một khoảng trễ đồng bộ đã được định nghĩa.
-- Các thao tác cần xác nhận trạng thái mới nhất có thể đọc từ database hoặc dùng một chiến lược read-your-writes riêng.
+- Critical business rules and transactions are enforced in the database.
+- Elasticsearch is not treated as the sole store of business data if the system still depends on the database.
+- If Elasticsearch loses data, the index can be rebuilt from the authoritative source or an event log with sufficient history.
+- Search read endpoints tolerate a defined synchronization lag.
+- Operations requiring confirmation of the latest state can read from the database or use a dedicated read-your-writes strategy.
 
-### Strong consistency và eventual consistency
+### Strong Consistency vs. Eventual Consistency
 
-**Strong consistency** đòi hỏi các lần đọc nhìn thấy kết quả ghi theo một thứ tự nhất quán đã xác định. Dual write giữa database và Elasticsearch không tự có bảo đảm này.
+**Strong consistency** requires reads to observe write results in a defined consistent order. Dual writes between a database and Elasticsearch do not inherently provide this guarantee.
 
-**Eventual consistency** cho phép Elasticsearch chậm hơn database trong một khoảng thời gian, nhưng nếu hệ thống ngừng phát sinh lỗi và các sự kiện được xử lý hết, index sẽ hội tụ về trạng thái nguồn.
+**Eventual consistency** allows Elasticsearch to lag behind the database temporarily, but once the system stops producing errors and all events are processed, the index converges to the source state.
 
-Cần đặt mục tiêu vận hành rõ ràng:
+Clear operational targets must be established:
 
-- Độ trễ đồng bộ p95/p99 tối đa.
-- Thời gian tối đa một event được phép nằm trong backlog.
-- Số event lỗi được phép tồn tại trước khi cảnh báo.
-- Thời gian khôi phục sau khi Elasticsearch hoặc pipeline ngừng hoạt động.
-- Cách xử lý request đọc ngay sau khi ghi.
+- Maximum p95/p99 synchronization lag.
+- Maximum duration an event is allowed to remain in backlog.
+- Number of failed events permitted before alerting.
+- Recovery time after Elasticsearch or pipeline downtime.
+- How read requests immediately following a write are handled.
 
-Không nên nói hệ thống "real-time" nếu không có SLA đo được cho độ trễ từ commit database tới khi document tìm thấy được trong Elasticsearch.
+Never describe a system as "real-time" without measurable SLAs for latency from database commit to when a document becomes searchable in Elasticsearch.
 
-### Read-your-writes
+### Read-Your-Writes
 
-Nếu người dùng vừa cập nhật sản phẩm và cần thấy giá mới ngay, có một số lựa chọn:
+If a user just updated a product and needs to see the new price immediately, several options exist:
 
-1. Trả kết quả từ database trong response của thao tác ghi.
-2. Endpoint chi tiết đọc database, trong khi trang tìm kiếm đọc Elasticsearch.
-3. Trả về trạng thái indexing pending và cho client kiểm tra trạng thái đồng bộ.
-4. Chờ một event được xử lý trong một khoảng timeout ngắn có giới hạn, nếu yêu cầu sản phẩm thực sự cần.
-5. Thiết kế luồng đọc có thể fallback sang database cho một số trường hợp đặc biệt.
+1. Return the result from the database in the write operation's response.
+2. Have the detail endpoint read from the database while the search page reads from Elasticsearch.
+3. Return an indexing-pending status and let the client check synchronization status.
+4. Wait for a specific event to be processed within a short bounded timeout, if the product requirement truly demands it.
+5. Design the read flow to fall back to the database for specific cases.
 
-Không nên giữ transaction database mở trong lúc đợi Elasticsearch index. Việc đó kéo dài lock và làm tăng contention nhưng vẫn không tạo atomic commit xuyên hai hệ thống.
+Do not hold a database transaction open while waiting for Elasticsearch indexing. Doing so prolongs locks and increases contention without creating an atomic commit across both systems.
 
-## 3. Vì sao transaction thông thường không giải quyết dual write?
+## 3. Why Don't Ordinary Transactions Solve Dual Write?
 
-Ví dụ Java/Spring thường gặp:
+A common Java/Spring example:
 
 ~~~java
 @Transactional
@@ -140,28 +140,28 @@ public Product updateProduct(ProductCommand command) {
 }
 ~~~
 
-Annotation @Transactional thường điều khiển transaction của resource được transaction manager quản lý, ví dụ datasource quan hệ. Elasticsearch request được gửi qua HTTP client và không tự tham gia transaction database đó.
+The `@Transactional` annotation typically governs transactions on resources managed by a transaction manager, such as a relational datasource. An Elasticsearch request is sent via an HTTP client and does not automatically participate in that database transaction.
 
-Một số tình huống có thể xảy ra:
+Several scenarios can occur:
 
-- Elasticsearch save thành công, sau đó database transaction rollback.
-- Database commit thành công nhưng request Elasticsearch timeout.
-- Request Elasticsearch thành công nhưng ứng dụng mất response và rollback database.
-- Elasticsearch có lỗi mapping nhưng database đã thay đổi nếu transaction boundary không bao gồm thao tác đó.
+- Elasticsearch save succeeds, then the database transaction rolls back.
+- The database commits successfully, but the Elasticsearch request times out.
+- The Elasticsearch request succeeds, but the application loses the response and rolls back the database.
+- Elasticsearch throws a mapping error, yet the database changes if the transaction boundary does not cover that operation.
 
-Đưa lời gọi Elasticsearch vào bên trong method @Transactional không tự tạo distributed transaction. Nó còn kéo dài thời gian giữ transaction database và lock trong lúc chờ network.
+Placing an Elasticsearch call inside a `@Transactional` method does not create a distributed transaction. It also extends the duration of database transactions and locks while waiting on the network.
 
-### Có thể dùng distributed transaction không?
+### Can Distributed Transactions Be Used?
 
-Two-phase commit hoặc distributed transaction có thể phối hợp một số resource nếu cả hai hỗ trợ cùng protocol và transaction coordinator. Tuy nhiên, Elasticsearch không phải transactional resource XA thông thường để ghép trực tiếp vào transaction database theo cách phổ biến. Cố xây một cơ chế commit phân tán tự phát triển cho hai hệ thống này làm tăng độ phức tạp, failure mode và chi phí vận hành.
+Two-phase commit or distributed transactions can coordinate multiple resources if both support the same protocol and transaction coordinator. However, Elasticsearch is not a conventional XA transactional resource designed to plug directly into database transactions in common setups. Trying to build a custom distributed commit mechanism across these two systems increases complexity, failure modes, and operational cost.
 
-Với search index có thể xây dựng lại, kiến trúc outbox/CDC và eventual consistency thường phù hợp hơn. Nếu nghiệp vụ yêu cầu một quyết định đồng bộ, giữ quyết định đó trong database và thiết kế API đọc theo nguồn chuẩn.
+For a rebuildable search index, an outbox/CDC architecture and eventual consistency are generally a better fit. If the business requires a synchronous decision, keep that decision in the database and design APIs to read from the authoritative source.
 
-## 4. Transactional Outbox giải quyết lost event như thế nào?
+## 4. How Does Transactional Outbox Solve Lost Events?
 
-Transactional Outbox ghi thay đổi nghiệp vụ và một bản ghi sự kiện vào **cùng transaction database**. Sau khi transaction commit, một relay đọc outbox và chuyển sự kiện tới message broker hoặc trực tiếp tới consumer đồng bộ Elasticsearch.
+Transactional Outbox writes the business change and an event record into the **same database transaction**. After the transaction commits, a relay reads the outbox and forwards the event to a message broker or directly to an Elasticsearch sync consumer.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 flowchart LR
@@ -174,13 +174,13 @@ flowchart LR
     CONSUMER --> ES[(Elasticsearch)]
 ~~~
 
-Điểm cốt lõi: database không thể commit thay đổi nghiệp vụ mà bỏ quên bản ghi outbox, vì cả hai nằm trong cùng transaction.
+The core insight: the database cannot commit a business change while forgetting the outbox record, because both reside in the same transaction.
 
-Nếu transaction rollback, cả thay đổi nghiệp vụ và event outbox đều rollback. Nếu transaction commit, event vẫn nằm bền vững trong database ngay cả khi broker hoặc Elasticsearch đang ngừng hoạt động.
+If the transaction rolls back, both the business change and the outbox event roll back. If the transaction commits, the event remains durably stored in the database even if the broker or Elasticsearch is currently down.
 
-### Thiết kế bảng outbox
+### Designing the Outbox Table
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -210,28 +210,28 @@ CREATE UNIQUE INDEX uq_outbox_aggregate_version
     );
 ~~~
 
-Các cột quan trọng:
+Key columns:
 
-- **event_id:** ID duy nhất cho event, dùng để truy vết và chống xử lý lặp.
-- **aggregate_type:** loại đối tượng nghiệp vụ như Product hoặc Order.
-- **aggregate_id:** khóa ổn định của đối tượng.
-- **aggregate_version:** phiên bản tăng theo mỗi thay đổi của đối tượng.
-- **event_type:** loại sự kiện như ProductCreated, ProductUpdated hoặc ProductDeleted.
-- **payload:** dữ liệu cần thiết để cập nhật search projection.
-- **occurred_at:** thời điểm nghiệp vụ tạo sự kiện.
-- **published_at:** thời điểm relay xác nhận broker đã nhận event; không có nghĩa Elasticsearch đã index hoặc document đã searchable.
-- **attempts/last_error:** hỗ trợ quan sát và điều tra retry.
-- **claim_token/locked_until:** lease để worker claim event trong thời gian hữu hạn mà không giữ row lock trong lúc publish.
+- **event_id:** Unique ID for the event, used for tracing and deduplication.
+- **aggregate_type:** Business entity type such as Product or Order.
+- **aggregate_id:** Stable key of the entity.
+- **aggregate_version:** Version incremented on each change to the entity.
+- **event_type:** Event type such as ProductCreated, ProductUpdated, or ProductDeleted.
+- **payload:** Data needed to update the search projection.
+- **occurred_at:** Business timestamp when the event was created.
+- **published_at:** Timestamp when the relay confirmed the broker received the event; does not mean Elasticsearch has indexed it or the document is searchable.
+- **attempts/last_error:** Aids observability and retry investigation.
+- **claim_token/locked_until:** Lease allowing a worker to claim events for a bounded duration without holding row locks during publishing.
 
-Outbox tăng liên tục nên cần chính sách archive hoặc xóa các event đã publish sau thời gian lưu giữ và sau khi đã đáp ứng yêu cầu audit/replay. Không xóa event còn cần cho CDC, consumer recovery hoặc rebuild index.
+The outbox grows continuously, so an archiving or deletion policy is required for published events after their retention period and once audit/replay requirements are satisfied. Do not delete events still needed for CDC, consumer recovery, or index rebuilds.
 
-Unique key theo aggregate và version giúp phát hiện hai event cùng version cho một đối tượng. Cần chọn kiểu ID, retention và partition strategy theo database và quy mô event.
+A unique key on aggregate and version helps detect two events sharing the same version for an entity. Choose ID types, retention, and partitioning strategies according to the database and event scale.
 
-Unique constraint trên giả định mỗi aggregate chỉ phát một event projection cho mỗi version. Nếu một transaction tạo nhiều event ở cùng version, thêm event_sequence hoặc một khóa phân biệt phù hợp vào schema và quy tắc sắp xếp; không bỏ constraint mà không có cách phát hiện event trùng.
+The unique constraint above assumes each aggregate emits only one projection event per version. If one transaction produces multiple events at the same version, add `event_sequence` or an appropriate discriminating key to the schema and ordering rules; do not drop the constraint without a way to detect duplicate events.
 
-### Ghi business data và outbox trong cùng transaction
+### Writing Business Data and Outbox in the Same Transaction
 
-Ví dụ Spring:
+Spring example:
 
 ~~~java
 @Service
@@ -283,17 +283,17 @@ public class ProductService {
 }
 ~~~
 
-Ví dụ này minh họa ranh giới transaction: Product và OutboxEvent được lưu qua cùng datasource và transaction manager. Nếu serialize hoặc lưu outbox thất bại, transaction không commit thay đổi sản phẩm.
+This example illustrates the transaction boundary: `Product` and `OutboxEvent` are saved through the same datasource and transaction manager. If serializing or saving the outbox event fails, the transaction does not commit the product change.
 
-Trong ứng dụng thực tế, cần thiết kế optimistic locking hoặc cơ chế cập nhật version để hai request đồng thời không tạo cùng aggregate_version. Có thể dùng cột version của JPA, câu UPDATE có điều kiện version, hoặc khóa phù hợp theo mô hình dữ liệu.
+In a real application, design optimistic locking or version-update mechanisms so concurrent requests do not produce the same `aggregate_version`. You can use a JPA version column, a conditional `UPDATE` checking the version, or appropriate locking according to your data model.
 
-Không tạo event sau khi transaction commit bằng một callback trong bộ nhớ nếu yêu cầu không mất event. Process có thể chết giữa thời điểm commit database và lúc callback chạy; outbox phải được ghi bền vững ngay trong transaction.
+Do not generate events after transaction commit using an in-memory callback if zero event loss is required. The process can crash between database commit and callback execution; the outbox record must be durably written inside the transaction itself.
 
-## 5. Relay outbox bằng polling
+## 5. Relaying the Outbox via Polling
 
-Cách đơn giản là một worker định kỳ truy vấn các event chưa publish, gửi tới broker rồi đánh dấu đã publish.
+A simple approach uses a worker that periodically queries unpublished events, sends them to the broker, and marks them as published.
 
-Ví dụ claim một batch bằng lease để nhiều worker không gửi cùng một event đồng thời:
+Example claiming a batch with a lease so multiple workers do not send the same event simultaneously:
 
 ~~~sql
 WITH picked AS (
@@ -320,7 +320,7 @@ RETURNING o.event_id,
           o.occurred_at;
 ~~~
 
-Trong ví dụ, claim_token là tham số duy nhất do worker tạo cho batch. Commit transaction claim ngay sau câu UPDATE, rồi mới publish message để không giữ row lock trong lúc gọi mạng. Khi broker xác nhận, đánh dấu event đã publish bằng điều kiện claim_token:
+In the example, `claim_token` is a unique parameter generated by the worker for the batch. Commit the claim transaction immediately after the `UPDATE` statement, then publish messages so row locks are not held during network calls. Once the broker acknowledges, mark the event published conditioned on `claim_token`:
 
 ~~~sql
 UPDATE outbox_event
@@ -332,41 +332,41 @@ WHERE event_id = :event_id
   AND published_at IS NULL;
 ~~~
 
-Nếu publish thất bại, worker có thể ghi last_error và đặt locked_until về thời điểm retry hoặc để lease hết hạn. Cần có lease timeout đủ dài cho batch bình thường và cơ chế gia hạn nếu publish kéo dài. Nếu process chết sau khi broker nhận message nhưng trước khi cập nhật published_at, lease hết hạn và event được phát lại; consumer vẫn phải idempotent.
+If publishing fails, the worker can record `last_error` and reset `locked_until` to a retry time or let the lease expire. The lease timeout should be long enough for a normal batch, paired with a renewal mechanism if publishing runs long. If the process crashes after the broker receives the message but before updating `published_at`, the lease expires and the event is re-published; the consumer must remain idempotent.
 
-### Failure window khi relay publish
+### Failure Window During Relay Publishing
 
-Có một cửa sổ lỗi quan trọng:
+An important failure window exists:
 
-1. Relay publish event thành công.
-2. Broker xác nhận đã nhận message.
-3. Relay chết trước khi cập nhật published_at.
-4. Sau khi khởi động lại, relay publish event đó lần nữa.
+1. The relay publishes the event successfully.
+2. The broker acknowledges receiving the message.
+3. The relay crashes before updating `published_at`.
+4. After restarting, the relay publishes the event again.
 
-Vì vậy, polling outbox thường cung cấp **at-least-once delivery**, không bảo đảm exactly-once xuyên database và broker. Consumer phải xử lý duplicate an toàn.
+Therefore, outbox polling typically provides **at-least-once delivery**, not exactly-once guarantees across database and broker. Consumers must handle duplicates safely.
 
-Nếu đánh dấu published trước khi publish, một lỗi mạng có thể làm event mất vĩnh viễn. Thứ tự an toàn thường là publish rồi mới ghi nhận thành công, chấp nhận khả năng phát trùng và giải quyết bằng idempotency.
+If events are marked published before actually publishing, a network error can lose the event permanently. The safe order is generally publishing first and recording success afterward, accepting possible duplicate emissions and resolving them with idempotency.
 
-### CDC thay cho polling
+### CDC Instead of Polling
 
-Change Data Capture đọc transaction log của database để phát hiện bản ghi outbox mới. Ví dụ, Debezium có thể đọc WAL/binlog và phát event sang Kafka hoặc một broker được hỗ trợ.
+Change Data Capture reads the database transaction log to detect new outbox records. For example, Debezium can read the WAL/binlog and emit events to Kafka or another supported broker.
 
-Ưu điểm:
+Advantages:
 
-- Không phải liên tục quét bảng outbox bằng query polling.
-- Có thể giảm tải truy vấn định kỳ trên bảng nghiệp vụ.
-- Giữ thứ tự log trong phạm vi partition/log mà connector bảo đảm.
-- Có thể tích hợp với Kafka Connect và hệ thống streaming.
+- Avoids continuously scanning the outbox table with polling queries.
+- Can reduce periodic query load on business tables.
+- Preserves log order within the partition/log scope guaranteed by the connector.
+- Integrates cleanly with Kafka Connect and streaming systems.
 
-Cần vận hành connector, replication slot hoặc log retention, schema registry nếu dùng, topic retention và consumer offset. Nếu connector ngừng lâu, transaction log có thể tăng dung lượng hoặc bị mất khỏi retention trước khi connector bắt kịp. Theo dõi lag và dung lượng log là bắt buộc.
+Requires operating connectors, replication slots or log retention, a schema registry if used, topic retention, and consumer offsets. If a connector stops for too long, the transaction log may grow significantly or expire from retention before the connector catches up. Monitoring lag and log disk usage is mandatory.
 
-CDC từ outbox table khác với CDC toàn bộ bảng nghiệp vụ. Outbox CDC phát event đã được ứng dụng thiết kế theo ý nghĩa nghiệp vụ; CDC trực tiếp từ bảng yêu cầu consumer hiểu thay đổi row, delete, schema và cách ghép nhiều row thành một document.
+CDC on an outbox table differs from CDC on all business tables. Outbox CDC emits events explicitly modeled by the application around business meaning; direct table CDC requires consumers to interpret row changes, deletes, schemas, and how to join multiple rows into a single document.
 
-## 6. Consumer phải idempotent
+## 6. Consumers Must Be Idempotent
 
-At-least-once delivery nghĩa là cùng event có thể tới consumer nhiều lần. Consumer cần bảo đảm xử lý một event lặp không làm thay đổi kết quả cuối theo cách sai.
+At-least-once delivery means the same event can reach a consumer multiple times. The consumer must ensure processing a repeated event does not alter the final outcome incorrectly.
 
-Một cách phổ biến là dùng document ID ổn định bằng aggregate_id. Khi nhận ProductChanged, consumer index lại toàn bộ search document cho sản phẩm đó:
+A common approach is using a stable document ID equal to `aggregate_id`. Upon receiving `ProductChanged`, the consumer re-indexes the entire search document for that product:
 
 ~~~java
 public void handle(ProductChanged event) {
@@ -388,19 +388,19 @@ public void handle(ProductChanged event) {
 }
 ~~~
 
-Nếu cùng event được gửi hai lần với cùng payload và cùng ID, thao tác index thay thế document có cùng ID. Trạng thái cuối giống nhau. Đây là tính idempotent ở mức kết quả document.
+If the same event is delivered twice with the same payload and ID, the index operation replaces the document with the same ID. The final state is identical. This provides idempotency at the document result level.
 
-Nhưng chỉ dùng ID ổn định chưa đủ nếu:
+However, using a stable ID alone is insufficient if:
 
-- Payload event không phải trạng thái đầy đủ mà chỉ chứa delta.
-- Consumer áp dụng increment hoặc append.
-- Event cũ đến sau event mới.
-- ID được tạo ngẫu nhiên cho mỗi lần xử lý.
-- Event delete và update bị đảo thứ tự.
+- The event payload is not full state, only a delta.
+- The consumer applies increments or appends.
+- An older event arrives after a newer event.
+- A random ID is generated on each processing attempt.
+- Delete and update events are reordered.
 
-### Lưu dấu event đã xử lý
+### Recording Processed Events
 
-Có thể lưu event_id đã xử lý vào bảng inbox hoặc bảng deduplication:
+Processed `event_id` values can be recorded in an inbox or deduplication table:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -411,30 +411,30 @@ CREATE TABLE processed_event (
 );
 ~~~
 
-Consumer ghi dấu event và thực hiện side effect trong một transaction phù hợp với nơi lưu dấu. Tuy nhiên, nếu Elasticsearch và bảng inbox nằm ở hai hệ thống khác nhau, không có transaction chung giữa chúng. Một failure window vẫn tồn tại:
+The consumer marks the event and executes side effects within a transaction matching the deduplication store. However, if Elasticsearch and the inbox table live in two separate systems, there is no shared transaction between them. A failure window still exists:
 
-- Ghi Elasticsearch thành công nhưng ghi inbox thất bại: event có thể được xử lý lại.
-- Ghi inbox thành công trước rồi Elasticsearch thất bại: event có thể bị đánh dấu xong dù index chưa được cập nhật.
+- Writing to Elasticsearch succeeds, but writing to the inbox fails: the event may be processed again.
+- Writing to the inbox succeeds first, then Elasticsearch fails: the event could be marked done even though the index was not updated.
 
-Vì vậy, dedup table hữu ích cho theo dõi và giảm xử lý trùng, nhưng không thay thế idempotent write ở Elasticsearch. Kết hợp document ID ổn định và version guard thường quan trọng hơn.
+Hence, a dedup table is useful for tracking and reducing duplicate work, but does not replace idempotent writes in Elasticsearch. Combining stable document IDs with version guards is usually more critical.
 
-## 7. Kiểm soát thứ tự bằng aggregate version
+## 7. Controlling Order with Aggregate Versions
 
-Mỗi aggregate nên có version tăng đơn điệu khi trạng thái nghiệp vụ thay đổi. Event mang version đó để consumer có thể từ chối event cũ.
+Each aggregate should have a version that increases monotonically whenever business state changes. Events carry that version so consumers can reject stale events.
 
-Ví dụ:
+Example:
 
-| Event | Aggregate ID | Version | Trạng thái |
+| Event | Aggregate ID | Version | State |
 |---|---|---:|---|
 | ProductChanged | p-100 | 8 | price = 90 |
 | ProductChanged | p-100 | 9 | price = 95 |
 | ProductChanged | p-100 | 10 | price = 110 |
 
-Nếu version 10 đã được index, event version 9 không được phép ghi đè.
+If version 10 has already been indexed, event version 9 must not overwrite it.
 
-### Dùng external version trong Elasticsearch
+### Using External Versioning in Elasticsearch
 
-Elasticsearch hỗ trợ versioning cho index operation. Với external version, client gửi version do nguồn dữ liệu quản lý:
+Elasticsearch supports versioning on index operations. With external versioning, the client sends a version managed by the data source:
 
 ~~~http
 PUT products-write/_doc/p-100?version=10&version_type=external
@@ -445,18 +445,18 @@ PUT products-write/_doc/p-100?version=10&version_type=external
 }
 ~~~
 
-Elasticsearch chỉ chấp nhận thao tác nếu version bên ngoài lớn hơn version hiện tại của document. Nếu event cũ version 9 đến sau version 10, request bị từ chối do version conflict.
+Elasticsearch accepts the operation only if the external version is strictly greater than the document's current version. If stale event version 9 arrives after version 10, the request is rejected with a version conflict.
 
-Một số lựa chọn:
+Options:
 
-- **external:** version mới phải lớn hơn version đang lưu.
-- **external_gte:** version mới phải lớn hơn hoặc bằng version đang lưu.
+- **external:** The new version must be strictly greater than the stored version.
+- **external_gte:** The new version must be greater than or equal to the stored version.
 
-external_gte có thể hữu ích khi cùng event/version được retry và payload giống nhau. Nhưng nếu hai payload khác nhau cùng mang một version, request đến sau có thể ghi đè request trước. Vì vậy, hệ thống phải bảo đảm một aggregate version chỉ đại diện cho một trạng thái xác định.
+`external_gte` can be useful when the same event/version is retried with an identical payload. However, if two different payloads share the same version, the later request overwrites the earlier one. Therefore, the system must guarantee that one aggregate version represents exactly one deterministic state.
 
-Với external version, cùng một version được gửi lại sẽ nhận conflict vì version phải lớn hơn bản hiện tại. Consumer có thể xác minh version đang lưu để phân loại duplicate/stale event rồi đánh dấu hoàn tất theo chính sách. Nếu dùng external_gte, cùng version được chấp nhận; chỉ dùng khi một aggregate version luôn ánh xạ tới đúng một payload xác định.
+With `external` versioning, resending the same version returns a conflict because the version must be greater than the stored one. The consumer can verify the stored version to classify it as a duplicate/stale event and mark it complete per policy. With `external_gte`, the same version is accepted; use it only when one aggregate version always maps to a single deterministic payload.
 
-Ví dụ Java API Client có thể truyền version và version type trong IndexRequest theo API của phiên bản client:
+The Java API Client can pass version and version type in an `IndexRequest` according to the client version's API:
 
 ~~~java
 elasticsearchClient.index(request -> request
@@ -468,40 +468,40 @@ elasticsearchClient.index(request -> request
 );
 ~~~
 
-Tên enum và builder API có thể khác giữa các phiên bản Java API Client. Kiểm tra generated client API đang dùng trước khi tích hợp.
+Enum names and builder APIs may vary across Java API Client versions. Check the generated client API in use before integrating.
 
-### Phân biệt version conflict do event cũ và lỗi thật
+### Distinguishing Stale-Event Version Conflicts from Real Errors
 
-HTTP 409/version conflict có thể có nghĩa event đang xử lý đã lỗi thời vì một event mới hơn được index trước. Trong trường hợp đó, không retry event cũ mãi.
+An HTTP 409 / version conflict may mean the event being processed is outdated because a newer event was indexed first. In that case, do not infinitely retry the old event.
 
-Consumer cần:
+The consumer must:
 
-1. Xác định conflict là do version thấp hơn hiện tại hay do nguyên nhân khác.
-2. Ghi nhận event đã được superseded.
-3. Đưa metric vào nhóm stale-event.
-4. Commit offset hoặc đánh dấu xử lý theo chính sách sau khi chắc chắn trạng thái mới hơn đã tồn tại.
+1. Determine whether the conflict is due to a lower version than currently stored or another cause.
+2. Record that the event has been superseded.
+3. Increment a stale-event metric.
+4. Commit the offset or mark processed per policy once the newer state is confirmed to exist.
 
-Nếu conflict đến từ hai event cùng version nhưng khác payload, đó là lỗi thiết kế event hoặc version generation và cần cảnh báo.
+If a conflict stems from two events having the same version but different payloads, that is an event or version-generation design bug and requires alerting.
 
-### Giữ thứ tự ở message broker
+### Preserving Order in the Message Broker
 
-Với Kafka, chọn message key bằng aggregate_id để các event của cùng một đối tượng được đưa vào cùng partition. Điều này giúp giữ thứ tự trong partition theo thứ tự broker nhận message.
+With Kafka, choose `aggregate_id` as the message key so events for the same entity route to the same partition. This preserves ordering within a partition in the order the broker received the messages.
 
-Tuy nhiên, key theo aggregate không tự sửa mọi sai lệch nếu publisher gửi event ngược thứ tự, nhiều producer phát song song hoặc consumer xử lý bất đồng bộ ngoài partition. Polling relay có nhiều worker cũng có thể claim hai version của cùng aggregate và publish ngược thứ tự. Có thể serialize publish theo aggregate hoặc partition relay theo aggregate_id; version guard ở Elasticsearch vẫn là lớp bảo vệ cuối cùng.
+However, keying by aggregate does not fix all ordering anomalies if publishers send events out of order, multiple producers emit concurrently, or consumers process asynchronously outside the partition. A polling relay with multiple workers can also claim two versions of the same aggregate and publish them out of order. You can serialize publishing per aggregate or partition the relay by `aggregate_id`; a version guard in Elasticsearch remains the final line of defense.
 
-## 8. Xử lý create, update và delete
+## 8. Handling Creates, Updates, and Deletes
 
-Đồng bộ delete cần được thiết kế rõ vì một event cũ có thể tái tạo document đã xóa.
+Delete synchronization must be explicitly designed because an old event can resurrect a deleted document.
 
-### Create và update
+### Create and Update
 
-Một event có thể mang toàn bộ trạng thái mới nhất của aggregate. Consumer dùng Index API với ID ổn định để thay thế document.
+An event can carry the full latest state of the aggregate. The consumer uses the Index API with a stable ID to replace the document.
 
-Nếu event chỉ mang thay đổi một phần, consumer phải bảo đảm delta được áp dụng theo thứ tự. Với search projection, phát event chứa trạng thái đầy đủ thường giúp retry và replay đơn giản hơn, dù payload có thể lớn hơn.
+If an event carries only partial changes, the consumer must ensure deltas are applied in order. For search projections, emitting full-state events generally simplifies retries and replays, even though payloads may be larger.
 
 ### Delete
 
-Khi xóa sản phẩm trong database, ghi event ProductDeleted vào outbox trong cùng transaction. Consumer xóa document tương ứng:
+When deleting a product in the database, write a `ProductDeleted` event to the outbox in the same transaction. The consumer deletes the corresponding document:
 
 ~~~java
 public void handle(ProductDeleted event) {
@@ -514,153 +514,153 @@ public void handle(ProductDeleted event) {
 }
 ~~~
 
-Nếu delete được xử lý trước một event update cũ, update cũ có thể tạo lại document. Có thể dùng một trong các chiến lược:
+If a delete is processed before an old update event, the old update could recreate the document. Use one of the following strategies:
 
-- Giữ tombstone document chứa ID và version xóa.
-- Lưu version đã xóa ở nơi consumer có thể kiểm tra.
-- Dùng external version cho delete và các index operation để event cũ bị từ chối.
-- Giữ thứ tự theo aggregate trong partition và không cho consumer xử lý song song cùng aggregate.
+- Retain a tombstone document containing the ID and deletion version.
+- Persist deleted versions where the consumer can check them.
+- Use external versioning for both deletes and index operations so old events are rejected.
+- Preserve per-aggregate ordering within partitions and disallow parallel processing of the same aggregate in the consumer.
 
-External version trên Delete API giúp từ chối delete cũ hơn document hiện tại. Tuy nhiên, Elasticsearch chỉ giữ delete tombstone nội bộ trong khoảng thời gian giới hạn bởi cơ chế garbage collection; sau khi tombstone bị dọn, version cũ có thể không còn được bảo vệ. Nếu cần bảo vệ lâu dài trước replay rất cũ, dùng tombstone document có version hoặc lưu version đã xóa trong một kho trạng thái bền vững mà consumer kiểm tra trước khi index.
+External versioning on the Delete API rejects deletes older than the current document. However, Elasticsearch keeps internal delete tombstones only for a bounded period controlled by garbage collection; once the tombstone is collected, older versions may no longer be blocked. If long-term protection against very old replays is needed, use a versioned tombstone document or store deleted versions in a durable state store that the consumer checks before indexing.
 
-Elasticsearch lưu delete tombstone nội bộ trong một thời gian để phục vụ replication/merge, nhưng không nên xem cơ chế này là một kho lưu version xóa vĩnh viễn cho ứng dụng. Sau khi tombstone được dọn, một event cũ không có version guard có thể tạo lại document.
+Elasticsearch retains internal delete tombstones for a while to support replication/merges, but this mechanism should not be treated as a permanent deletion-version store for the application. After the tombstone is collected, an old event without a version guard can recreate the document.
 
-### Soft delete
+### Soft Delete
 
-Một số hệ thống dùng soft delete: database giữ row với deleted=true. Search projection có thể xóa document hoặc giữ field deleted để lọc. Chọn một cách thống nhất:
+Some systems use soft deletes: the database keeps the row with `deleted=true`. The search projection can either delete the document or keep a `deleted` field for filtering. Choose one consistent approach:
 
-- Xóa document giúp index gọn hơn.
-- Giữ tombstone trong index có thể hữu ích cho audit hoặc đồng bộ nhưng cần filter và retention.
-- Không để document đã xóa xuất hiện trong truy vấn tìm kiếm thông thường.
+- Deleting the document keeps the index leaner.
+- Keeping a tombstone in the index can help with auditing or synchronization, though it requires filtering and retention management.
+- Never allow deleted documents to appear in normal search queries.
 
-## 9. Retry, backoff và Dead Letter Queue
+## 9. Retries, Backoff, and Dead Letter Queues
 
-Không phải lỗi đồng bộ nào cũng có cùng cách xử lý.
+Not all synchronization errors share the same handling strategy.
 
-| Loại lỗi | Ví dụ | Xử lý |
+| Error Type | Examples | Handling |
 |---|---|---|
-| Tạm thời | Network reset, node restart, 429, 503 | Retry có giới hạn với exponential backoff và jitter |
-| Xác thực/quyền | 401, 403 | Dừng retry nhanh, sửa credential hoặc privilege |
-| Dữ liệu/schema | mapper_parsing_exception, field sai kiểu | Đưa vào DLQ, sửa mapping/payload hoặc transform |
-| Stale event | External version conflict do event cũ | Đánh dấu superseded, không retry vô hạn |
-| Không xác định | Timeout sau khi gửi request | Retry idempotently và kiểm tra version/result |
-| Resource pressure | Queue đầy, bulk reject | Giảm concurrency/batch size, backoff và cảnh báo |
+| Transient | Network reset, node restart, 429, 503 | Bounded retries with exponential backoff and jitter |
+| Auth/permission | 401, 403 | Stop retrying quickly, fix credentials or privileges |
+| Data/schema | mapper_parsing_exception, wrong field type | Route to DLQ, fix mapping/payload or transform |
+| Stale event | External version conflict from old event | Mark superseded, do not retry endlessly |
+| Ambiguous | Timeout after sending request | Retry idempotently and check version/result |
+| Resource pressure | Full queue, bulk rejection | Reduce concurrency/batch size, back off, and alert |
 
-Exponential backoff làm thời gian giữa các lần retry tăng dần. Jitter thêm ngẫu nhiên để nhiều consumer không cùng retry tại một thời điểm sau sự cố.
+Exponential backoff progressively increases the wait time between retries. Jitter adds randomness so multiple consumers do not retry at the exact same instant after an outage.
 
-Ví dụ lịch retry minh họa: 1 giây, 2 giây, 4 giây, 8 giây, 16 giây, có giới hạn tối đa và jitter. Giá trị thực tế cần dựa trên SLA, retry budget và khả năng cluster.
+Illustrative retry schedule: 1 second, 2 seconds, 4 seconds, 8 seconds, 16 seconds, with a maximum cap and jitter. Actual values should be based on SLAs, retry budgets, and cluster capacity.
 
-### Bulk API có lỗi từng item
+### Bulk API with Per-Item Errors
 
-Một Bulk API request có thể chứa nhiều thao tác. Response có trường errors và trạng thái riêng cho từng item. Consumer phải kiểm tra từng item:
+A Bulk API request can contain multiple operations. The response includes an `errors` field and individual status per item. The consumer must inspect every item:
 
-- Item thành công được đánh dấu hoàn tất.
-- Item tạm thời lỗi được retry riêng hoặc đưa lại queue.
-- Item dữ liệu lỗi được chuyển DLQ.
-- Item stale version được ghi nhận theo chính sách version guard.
+- Successful items are marked complete.
+- Transiently failed items are retried individually or re-queued.
+- Data-error items are routed to the DLQ.
+- Stale-version items are recorded per version-guard policy.
 
-Không retry toàn bộ batch chỉ vì một item thất bại nếu các item khác đã thành công và thao tác không được thiết kế idempotent.
+Do not retry the entire batch just because one item failed if other items already succeeded and operations are not designed to be idempotent.
 
-### DLQ lưu gì?
+### What Should a DLQ Store?
 
-Dead Letter Queue nên giữ đủ thông tin để điều tra và phát lại:
+A Dead Letter Queue should preserve enough context for investigation and replay:
 
-- event_id, aggregate_id, aggregate_version.
-- event_type và schema version.
-- Payload gốc hoặc payload đã chuẩn hóa.
-- Thời điểm phát sinh, thời điểm xử lý và số lần retry.
-- Index đích, consumer name và partition/offset nếu có.
-- Error type, status, reason và caused_by.
-- Correlation ID hoặc trace ID.
+- `event_id`, `aggregate_id`, `aggregate_version`.
+- `event_type` and schema version.
+- Original payload or normalized payload.
+- Creation timestamp, processing timestamp, and retry count.
+- Target index, consumer name, and partition/offset if applicable.
+- Error type, status, reason, and `caused_by`.
+- Correlation ID or trace ID.
 
-DLQ có thể là Kafka topic riêng, bảng database hoặc hệ thống queue chuyên biệt. Cần đặt retention, quyền truy cập và cảnh báo cho DLQ. Payload có dữ liệu nhạy cảm phải được bảo vệ và che theo chính sách.
+The DLQ can be a dedicated Kafka topic, a database table, or a specialized queuing system. Set retention, access controls, and alerts for the DLQ. Payloads containing sensitive data must be protected and masked per policy.
 
-Không xóa event khỏi DLQ chỉ vì đã gửi lại. Chỉ đánh dấu đã xử lý sau khi xác nhận document đã được index hoặc sự kiện được phân loại rõ là stale/invalid theo quy tắc.
+Do not delete an event from the DLQ simply because it was re-sent. Only mark it processed after confirming the document was indexed or clearly classifying the event as stale/invalid according to rules.
 
-## 10. Độ trễ đồng bộ và quan sát pipeline
+## 10. Synchronization Lag and Pipeline Observability
 
-Một pipeline đồng bộ cần đo được thời gian từ commit nghiệp vụ tới khi document tìm kiếm được.
+A synchronization pipeline must measure the time from business commit until the document becomes searchable.
 
-Các metric hữu ích:
+Useful metrics:
 
-- **Outbox pending count:** số event chưa publish.
-- **Oldest pending age:** tuổi của event chưa publish lâu nhất.
-- **CDC lag:** độ trễ đọc transaction log hoặc connector offset.
-- **Consumer lag:** số message hoặc thời gian consumer chậm hơn broker.
-- **Indexing latency:** thời gian từ nhận event tới khi Elasticsearch chấp nhận thao tác.
-- **Search visibility latency:** thời gian từ database commit tới khi document có thể được search sau refresh.
-- **Retry count:** số lần retry theo error class.
-- **DLQ count/age:** số event lỗi và tuổi event lâu nhất.
-- **Version conflict count:** số event bị từ chối vì đã cũ.
-- **Reconciliation mismatch:** số đối tượng khác nhau giữa nguồn và index.
+- **Outbox pending count:** Number of unpublished events.
+- **Oldest pending age:** Age of the oldest unpublished event.
+- **CDC lag:** Latency reading the transaction log or connector offset.
+- **Consumer lag:** Number of messages or time the consumer trails behind the broker.
+- **Indexing latency:** Time from receiving an event until Elasticsearch acknowledges the operation.
+- **Search visibility latency:** Time from database commit until the document can be found in search after refresh.
+- **Retry count:** Number of retries grouped by error class.
+- **DLQ count/age:** Number of failed events and age of the oldest one.
+- **Version conflict count:** Number of events rejected because they were stale.
+- **Reconciliation mismatch:** Number of entities differing between source and index.
 
-### Phân biệt indexed và searchable
+### Distinguishing Indexed vs. Searchable
 
-Elasticsearch có thể chấp nhận index operation nhưng document chưa xuất hiện ngay trong search vì refresh chưa chạy. Do đó, hai thời điểm khác nhau:
+Elasticsearch may acknowledge an index operation before the document appears in search because a refresh has not yet run. Therefore, two distinct milestones exist:
 
-1. **Index acknowledgement:** Elasticsearch xác nhận thao tác index đã được xử lý.
-2. **Search visibility:** document đã xuất hiện trong search sau refresh.
+1. **Index acknowledgement:** Elasticsearch confirms the index operation was processed.
+2. **Search visibility:** The document appears in search results after refresh.
 
-Không nên gọi refresh ngay sau từng document trong production vì có thể làm tăng chi phí indexing. Dùng refresh policy phù hợp với workload; chỉ dùng wait_for hoặc refresh chủ động ở những luồng cần read-after-write và đã đánh giá tác động.
+Do not call refresh immediately after every document in production, as doing so degrades indexing throughput. Use a refresh policy suited to the workload; only use `wait_for` or proactive refresh on flows that genuinely require read-after-write and have been impact-assessed.
 
-### Ví dụ tính đồng bộ end-to-end
+### End-to-End Sync Latency Calculation Example
 
-Giả sử:
-- Database commit lúc 10:00:00.000.
-- Outbox relay publish lúc 10:00:00.120.
-- Consumer nhận lúc 10:00:00.180.
-- Elasticsearch xác nhận index lúc 10:00:00.240.
-- Document searchable sau refresh lúc 10:00:01.000.
+Suppose:
+- Database commit at 10:00:00.000.
+- Outbox relay publishes at 10:00:00.120.
+- Consumer receives at 10:00:00.180.
+- Elasticsearch acknowledges index at 10:00:00.240.
+- Document becomes searchable after refresh at 10:00:01.000.
 
-Khi đó:
-- Publish lag khoảng 120 ms.
-- Consumer/indexing lag khoảng 120 ms.
-- Search visibility lag khoảng 1 giây tính từ database commit.
+Then:
+- Publish lag is roughly 120 ms.
+- Consumer/indexing lag is roughly 120 ms.
+- Search visibility lag is roughly 1 second from database commit.
 
-Đo cả ba giai đoạn giúp xác định pipeline chậm ở database relay, broker, consumer, Elasticsearch indexing hay refresh.
+Measuring all three stages helps pinpoint whether pipeline slowness lies in the database relay, broker, consumer, Elasticsearch indexing, or refresh.
 
-## 11. Reconciliation: phát hiện và sửa sai lệch
+## 11. Reconciliation: Detecting and Repairing Drift
 
-Outbox/CDC giảm nguy cơ mất event nhưng không loại bỏ mọi lỗi vận hành. Event có thể vào DLQ, connector có thể bị reset, mapping có thể thay đổi hoặc index bị xóa nhầm. Cần có reconciliation để so sánh database và Elasticsearch.
+Outbox/CDC reduces the risk of lost events, but does not eliminate all operational errors. Events can land in the DLQ, connectors can reset, mappings can change, or indexes can be deleted accidentally. Reconciliation is needed to compare the database and Elasticsearch.
 
-Một số cách:
+Approaches:
 
-**Đối chiếu theo ID và version.** Lấy một tập ID từ database, đọc document tương ứng trong Elasticsearch và so sánh version hoặc checksum.
+**ID and version comparison.** Fetch a set of IDs from the database, read the corresponding documents in Elasticsearch, and compare versions or checksums.
 
-**Đếm theo phân vùng.** So sánh số lượng bản ghi theo tenant, ngày hoặc nhóm nghiệp vụ. Chênh lệch count là tín hiệu điều tra, nhưng count bằng nhau không chứng minh nội dung giống nhau.
+**Partitioned counting.** Compare record counts by tenant, date, or business group. Count discrepancies signal an investigation, though matching counts do not prove identical content.
 
-**Checksum theo batch.** Chuẩn hóa các field quan trọng, tạo hash theo từng nhóm ID rồi so sánh hai phía. Nếu hash khác, chia nhỏ nhóm để tìm bản ghi sai lệch.
+**Batch checksums.** Normalize key fields, compute hashes per ID group, and compare both sides. If hashes differ, bisect the group to locate mismatched records.
 
-**Kiểm tra event backlog.** Đối chiếu outbox pending, consumer lag và DLQ. Một index mismatch có thể xuất phát từ pipeline chưa xử lý hết chứ không phải dữ liệu đã mất.
+**Event backlog inspection.** Check outbox pending counts, consumer lag, and the DLQ. An index mismatch may stem from an in-flight pipeline backlog rather than lost data.
 
-### Sửa sai lệch
+### Repairing Drift
 
-Khi phát hiện document thiếu hoặc cũ:
+When missing or stale documents are detected:
 
-1. Xác nhận database là nguồn chuẩn.
-2. Đọc trạng thái mới nhất và version hiện tại của aggregate.
-3. Tạo projection từ trạng thái chuẩn hoặc phát một event repair có version hợp lệ.
-4. Ghi document bằng ID ổn định và version guard.
-5. Đọc lại Elasticsearch và so sánh field/checksum.
-6. Lưu audit record của đợt repair.
+1. Confirm the database is the authoritative source.
+2. Read the latest state and current version of the aggregate.
+3. Build a projection from the authoritative state or emit a repair event with a valid version.
+4. Write the document using a stable ID and version guard.
+5. Re-read from Elasticsearch and compare fields/checksums.
+6. Record an audit entry for the repair run.
 
-Không sửa database chỉ để khớp với Elasticsearch nếu Elasticsearch là bản chiếu. Nếu nguồn chuẩn có dữ liệu sai, sửa bằng quy trình nghiệp vụ và để event mới cập nhật projection.
+Never modify the database merely to match Elasticsearch if Elasticsearch is a projection. If the authoritative source holds erroneous data, fix it via business workflows and let new events update the projection.
 
-## 12. Backfill và rebuild index
+## 12. Backfill and Index Rebuilds
 
-Khi tạo index mới, đổi mapping hoặc cần khôi phục sau khi mất dữ liệu, phải backfill từ nguồn chuẩn. Cần xử lý race giữa snapshot database và các thay đổi phát sinh trong lúc backfill.
+When creating a new index, changing mappings, or recovering from data loss, you must backfill from the authoritative source. You must handle races between the database snapshot and changes occurring during the backfill.
 
-Một chiến lược phổ biến:
+A common strategy:
 
-1. Ghi nhận một watermark hoặc database snapshot boundary.
-2. Đọc dữ liệu database theo batch và tạo document cho index mới.
-3. Đồng thời tiếp tục thu nhận event sau watermark vào queue hoặc outbox.
-4. Khi backfill xong, replay event phát sinh sau watermark.
-5. Dùng aggregate version để tránh event cũ ghi đè trạng thái mới.
-6. Chạy reconciliation.
-7. Chuyển alias đọc sang index mới sau khi xác minh.
+1. Record a watermark or database snapshot boundary.
+2. Read database records in batches and create documents for the new index.
+3. Simultaneously capture events occurring after the watermark into a queue or outbox.
+4. Once backfill finishes, replay events occurring after the watermark.
+5. Use aggregate versions to prevent old events from overwriting newer state.
+6. Run reconciliation.
+7. Switch the read alias to the new index after verification.
 
-Luồng:
+Flow:
 
 ~~~mermaid
 flowchart TD
@@ -672,13 +672,13 @@ flowchart TD
     VERIFY --> SWITCH[Switch read alias]
 ~~~
 
-Nếu chỉ chạy scan database rồi index từng document trong khi ứng dụng tiếp tục ghi, một bản ghi có thể thay đổi giữa thời điểm scan và thời điểm index. Event version và replay sau watermark giúp hội tụ về trạng thái mới nhất.
+If you simply run a database scan and index each document while the application keeps writing, a record can change between scan time and index time. Event versions and replaying after the watermark ensure convergence to the latest state.
 
-Không dùng timestamp ứng dụng đơn lẻ làm watermark nếu đồng hồ không đồng bộ hoặc transaction commit order khác với event timestamp. Ưu tiên database log position, transaction snapshot boundary hoặc một cơ chế watermark được xác định rõ.
+Do not rely solely on application timestamps as a watermark if clocks are unsynchronized or transaction commit order differs from event timestamps. Prefer database log positions, transaction snapshot boundaries, or a well-defined watermark mechanism.
 
-### Chuyển alias
+### Switching Aliases
 
-Sau khi index mới hoàn tất và được xác minh, chuyển alias đọc trong một request:
+Once the new index is complete and verified, switch the read alias in a single request:
 
 ~~~json
 POST _aliases
@@ -700,45 +700,45 @@ POST _aliases
 }
 ~~~
 
-Giữ index cũ trong thời gian rollback theo chính sách. Chỉ xóa sau khi đã xác nhận truy vấn, dữ liệu và luồng ghi hoạt động ổn định.
+Keep the old index for the policy-defined rollback period. Delete it only after confirming queries, data, and write flows operate stably.
 
-## 13. Chọn giữa Outbox, CDC và dual write trực tiếp
+## 13. Choosing Between Outbox, CDC, and Direct Dual Write
 
-| Tiêu chí | Dual write trực tiếp | Transactional Outbox + relay | CDC từ outbox |
+| Criterion | Direct Dual Write | Transactional Outbox + Relay | CDC from Outbox |
 |---|---|---|---|
-| Atomic DB change + event | Không | Có, trong cùng DB transaction | Có, nếu outbox được ghi cùng transaction |
-| Mất event sau DB commit | Có thể xảy ra | Outbox giữ event bền vững | Outbox/WAL cung cấp event |
-| Độ phức tạp ban đầu | Thấp | Trung bình | Trung bình đến cao |
-| Hệ thống phụ trợ | DB và Elasticsearch | DB, relay, có thể broker | DB log, CDC connector, broker |
-| Delivery | Phụ thuộc code retry | Thường at-least-once | Thường at-least-once tùy connector/broker |
-| Quan sát backlog | Tự xây | Outbox pending và relay metrics | Connector lag và consumer lag |
-| Phù hợp | Prototype hoặc dữ liệu có thể tái tạo, ít rủi ro | Hệ thống cần event bền vững và kiểm soát | Hệ thống streaming hoặc nhiều consumer |
+| Atomic DB change + event | No | Yes, within the same DB transaction | Yes, if outbox is written in the same transaction |
+| Lost event after DB commit | Can occur | Outbox persists event durably | Outbox/WAL supplies event |
+| Initial complexity | Low | Medium | Medium to high |
+| Supporting systems | DB and Elasticsearch | DB, relay, optionally broker | DB log, CDC connector, broker |
+| Delivery | Depends on retry code | Usually at-least-once | Usually at-least-once depending on connector/broker |
+| Backlog observability | Custom-built | Outbox pending and relay metrics | Connector lag and consumer lag |
+| Best suited for | Prototypes or easily rebuildable, low-risk data | Systems needing durable events and control | Streaming platforms or multiple consumers |
 
-### Khi nào dual write trực tiếp có thể chấp nhận?
+### When Is Direct Dual Write Acceptable?
 
-Có thể dùng cho prototype, dữ liệu cache không quan trọng hoặc index có thể tái tạo dễ dàng, nếu ứng dụng có cơ chế repair và chấp nhận sai lệch ngắn hạn. Ngay cả khi chọn cách đơn giản, vẫn nên:
+It may be used for prototypes, non-critical cache data, or easily rebuildable indexes if the application has repair mechanisms and tolerates short-term drift. Even when choosing the simple path, you should still:
 
-- Dùng ID ổn định.
-- Không giả định timeout nghĩa là thao tác chưa chạy.
-- Ghi log và metric lỗi đồng bộ.
-- Có job reconciliation.
-- Không để Elasticsearch trở thành nguồn dữ liệu chuẩn ngoài ý muốn.
+- Use stable IDs.
+- Never assume a timeout means the operation did not run.
+- Log and track sync error metrics.
+- Run reconciliation jobs.
+- Never let Elasticsearch accidentally become the system of record.
 
-### Khi nào nên dùng outbox?
+### When to Use an Outbox?
 
-Outbox phù hợp khi mỗi thay đổi database cần được phát đi bền vững, nhưng hệ thống không cần transaction đồng bộ xuyên database và Elasticsearch. Đây là lựa chọn tốt cho ứng dụng nghiệp vụ có yêu cầu không mất event.
+An outbox fits when every database change must be emitted durably, yet the system does not need a synchronous transaction spanning the database and Elasticsearch. This is a solid choice for business applications requiring zero event loss.
 
-### Khi nào nên dùng CDC?
+### When to Use CDC?
 
-CDC phù hợp khi đã có nền tảng streaming, cần throughput cao, nhiều consumer hoặc muốn đọc thay đổi từ transaction log. Cần đội ngũ vận hành connector, broker, schema và retention log.
+CDC fits when a streaming platform is already in place, high throughput or multiple consumers are required, or changes need to be read from the transaction log. It requires a team capable of operating connectors, brokers, schemas, and log retention.
 
-Outbox và CDC có thể kết hợp: ứng dụng ghi outbox; Debezium đọc outbox qua transaction log và phát event sang Kafka; consumer index Elasticsearch.
+Outbox and CDC can be combined: the application writes to the outbox; Debezium reads the outbox via the transaction log and emits events to Kafka; the consumer indexes into Elasticsearch.
 
-## 14. Xử lý bulk và throughput
+## 14. Bulk Processing and Throughput
 
-Khi lượng event lớn, index từng document bằng một request có thể tạo overhead mạng và làm giảm throughput. Bulk API cho phép gom nhiều thao tác.
+At high event volumes, indexing one document per request introduces network overhead and lowers throughput. The Bulk API allows batching multiple operations.
 
-Ví dụ consumer gửi bulk:
+Example consumer sending bulk requests:
 
 ~~~java
 BulkResponse response = elasticsearchClient.bulk(request -> request
@@ -752,25 +752,25 @@ for (BulkResponseItem item : response.items()) {
 }
 ~~~
 
-Bulk size cần được điều chỉnh theo kích thước payload, số shard, latency và tài nguyên cluster. Batch quá lớn có thể gây heap pressure, request timeout hoặc indexing pressure. Batch quá nhỏ làm tăng overhead request.
+Bulk size should be tuned according to payload size, shard count, latency, and cluster resources. Batches that are too large can cause heap pressure, request timeouts, or indexing pressure. Batches that are too small increase per-request overhead.
 
-Nguyên tắc vận hành:
+Operational guidelines:
 
-- Giới hạn cả số operation và tổng byte trong một batch.
-- Kiểm tra từng item trong response.
-- Tách lỗi retryable khỏi lỗi mapping/validation.
-- Giới hạn số batch chạy song song.
-- Dùng backoff khi nhận 429 hoặc rejection.
-- Theo dõi bulk latency, indexing pressure và queue.
-- Không commit message offset trước khi các thao tác cần thiết đã được xác nhận theo semantics của consumer.
+- Bound both operation count and total bytes per batch.
+- Inspect every item in the response.
+- Separate retryable errors from mapping/validation errors.
+- Bound the number of concurrent batches.
+- Apply backoff upon receiving 429 or rejections.
+- Monitor bulk latency, indexing pressure, and queues.
+- Do not commit message offsets before required operations are acknowledged per consumer semantics.
 
-Với Kafka consumer, nếu một bulk chứa message từ nhiều partition, cần quản lý offset theo partition và chỉ commit đến offset liên tục đã hoàn tất. Không commit vượt qua một message thất bại chưa được xử lý nếu muốn bảo đảm không mất event.
+With Kafka consumers, if a bulk batch contains messages from multiple partitions, track offsets per partition and commit only up to the highest contiguous completed offset. Do not commit past an unhandled failed message if zero event loss is required.
 
-## 15. Schema evolution và version hóa event
+## 15. Schema Evolution and Event Versioning
 
-Event có thể sống lâu hơn phiên bản ứng dụng đã tạo ra nó. Consumer mới phải đọc được event cũ trong thời gian replay hoặc khi backlog kéo dài.
+Events may outlive the application version that produced them. New consumers must be able to read old events during replays or prolonged backlogs.
 
-Nên thêm metadata:
+Include metadata:
 
 ~~~json
 {
@@ -790,70 +790,69 @@ Nên thêm metadata:
 }
 ~~~
 
-Một số quy tắc:
+Rules:
 
-- Ưu tiên thay đổi tương thích ngược như thêm field optional.
-- Không đổi ý nghĩa field đang dùng mà không tăng schema version.
-- Consumer bỏ qua field không cần thiết nhưng phải xử lý field bắt buộc bị thiếu.
-- Có adapter chuyển event version cũ sang projection model hiện tại.
-- Giữ event cũ đủ lâu để đáp ứng replay và rebuild.
-- Mapping Elasticsearch mới phải được triển khai trước khi consumer phát dữ liệu theo schema mới.
+- Prefer backward-compatible changes such as adding optional fields.
+- Do not change the meaning of an existing field without incrementing the schema version.
+- Consumers should ignore unrecognized fields while handling missing required fields gracefully.
+- Provide adapters to transform older event versions to the current projection model.
+- Retain old events long enough to support replays and rebuilds.
+- Deploy updated Elasticsearch mappings before consumers emit data matching the new schema.
 
-Nếu đổi kiểu field Elasticsearch không tương thích, tạo index version mới và backfill. Không mong muốn mapping cũ tự chuyển đổi theo event mới.
+If changing an Elasticsearch field type incompatibly, create a new index version and backfill. Do not expect old mappings to automatically convert to match new events.
 
-## 16. Bảo mật và quyền trong pipeline đồng bộ
+## 16. Security and Permissions in the Sync Pipeline
 
-Pipeline đồng bộ có thể mang dữ liệu khách hàng, đơn hàng hoặc thông tin nội bộ. Cần bảo vệ cả outbox, broker, consumer và Elasticsearch.
+Sync pipelines may carry customer data, orders, or internal records. Secure the outbox, broker, consumer, and Elasticsearch alike.
 
-- Chỉ lưu các field cần cho search projection trong event.
-- Mã hóa kết nối giữa application, database, broker và Elasticsearch.
-- Giới hạn quyền đọc outbox và topic cho đúng relay/consumer.
-- Dùng credential riêng cho từng service.
-- Không ghi toàn bộ payload hoặc secret vào log.
-- Áp dụng retention và xóa dữ liệu nhạy cảm theo chính sách.
-- Bảo vệ DLQ vì payload lỗi vẫn có thể chứa dữ liệu gốc.
-- Theo dõi audit cho replay, repair và thao tác xóa.
+- Store only fields needed for the search projection in events.
+- Encrypt connections between applications, databases, brokers, and Elasticsearch.
+- Restrict read access on the outbox and topics to the designated relay/consumers.
+- Use dedicated credentials per service.
+- Do not write full payloads or secrets into logs.
+- Enforce retention and sensitive data deletion per policy.
+- Protect the DLQ because failed payloads still contain original data.
+- Audit replay, repair, and deletion operations.
 
-Elasticsearch index thường được tối ưu cho truy vấn, không nhất thiết cần chứa mọi cột của database. Giảm dữ liệu sao chép giúp hạn chế bề mặt lộ dữ liệu và giảm chi phí lưu trữ.
+Elasticsearch indexes are optimized for querying and do not necessarily need every database column. Minimizing copied data reduces exposure surface and storage costs.
 
-## 17. Quy trình điều tra khi database và Elasticsearch lệch nhau
+## 17. Investigation Runbook When Database and Elasticsearch Diverge
 
-Khi phát hiện search result khác database:
+When search results differ from the database:
 
-1. **Chọn aggregate cụ thể:** xác định ID nghiệp vụ và thời điểm sai lệch.
-2. **Đọc database:** lấy trạng thái chuẩn và aggregate version hiện tại.
-3. **Đọc Elasticsearch:** lấy document, version và metadata liên quan.
-4. **Kiểm tra event:** tìm event tương ứng trong outbox, broker, consumer log hoặc DLQ.
-5. **Kiểm tra thứ tự:** xác định có event cũ đến sau event mới không.
-6. **Kiểm tra consumer:** tìm lỗi mapping, 401/403, 429, timeout hoặc version conflict.
-7. **Xác định search visibility:** phân biệt thao tác index chưa thành công với document chưa refresh.
-8. **Repair:** tạo lại projection từ database hoặc phát event repair có version hợp lệ.
-9. **Xác minh:** đọc lại document, so sánh version/checksum và kiểm tra truy vấn người dùng.
-10. **Ngăn tái diễn:** bổ sung metric, cảnh báo, validation hoặc kiểm soát concurrency.
+1. **Pick a specific aggregate:** Identify the business ID and timestamp of the discrepancy.
+2. **Read the database:** Retrieve the authoritative state and current aggregate version.
+3. **Read Elasticsearch:** Retrieve the document, version, and relevant metadata.
+4. **Check events:** Locate the corresponding event in the outbox, broker, consumer logs, or DLQ.
+5. **Check ordering:** Determine whether an older event arrived after a newer event.
+6. **Check the consumer:** Look for mapping errors, 401/403, 429, timeouts, or version conflicts.
+7. **Check search visibility:** Distinguish an unconfirmed index write from an unrefreshed document.
+8. **Repair:** Rebuild the projection from the database or emit a repair event with a valid version.
+9. **Verify:** Re-read the document, compare versions/checksums, and test user queries.
+10. **Prevent recurrence:** Add metrics, alerts, validation, or concurrency controls.
 
-Không chỉ sửa một document bằng tay rồi kết thúc điều tra. Cần tìm xem sự cố có ảnh hưởng tới một nhóm event, một partition, một index hay toàn bộ consumer.
+Do not simply fix one document manually and close the investigation. Determine whether the incident affected a group of events, a partition, an index, or the entire consumer.
 
-## 18. Checklist thiết kế dual write an toàn
+## 18. Safe Dual-Write Design Checklist
 
-- [ ] Database nghiệp vụ được xác định là nguồn dữ liệu chuẩn.
-- [ ] Độ trễ đồng bộ và mức nhất quán được công bố rõ.
-- [ ] Thay đổi nghiệp vụ và outbox event được commit trong cùng transaction.
-- [ ] Event có ID duy nhất, aggregate ID và aggregate version.
-- [ ] Relay/CDC có cơ chế phục hồi khi process hoặc connector dừng.
-- [ ] Delivery được xem là at-least-once và consumer xử lý duplicate an toàn.
-- [ ] Document ID Elasticsearch ổn định theo aggregate.
-- [ ] Version guard ngăn event cũ ghi đè trạng thái mới.
-- [ ] Delete có tombstone/version strategy để tránh resurrection.
-- [ ] Retry có giới hạn, backoff và jitter.
-- [ ] Lỗi dữ liệu được đưa vào DLQ và có quy trình replay.
-- [ ] Bulk response được kiểm tra theo từng item.
-- [ ] Consumer chỉ commit offset sau khi xử lý theo semantics đã chọn.
-- [ ] Có metric outbox age, consumer lag, indexing latency và DLQ.
-- [ ] Có reconciliation theo ID/version/checksum.
-- [ ] Có kế hoạch backfill, replay và alias cutover khi rebuild index.
-- [ ] Event schema được version hóa và tương thích trong thời gian replay.
-- [ ] Credential, topic, outbox và DLQ được bảo vệ.
-- [ ] Có diễn tập database outage, broker outage và Elasticsearch outage.
+- [ ] The business database is designated as the source of truth.
+- [ ] Synchronization lag and consistency levels are explicitly documented.
+- [ ] Business changes and outbox events commit in the same transaction.
+- [ ] Events carry a unique ID, aggregate ID, and aggregate version.
+- [ ] Relay/CDC has recovery mechanisms when processes or connectors stop.
+- [ ] Delivery is treated as at-least-once and consumers handle duplicates safely.
+- [ ] Elasticsearch document IDs are stable per aggregate.
+- [ ] Version guards prevent stale events from overwriting newer state.
+- [ ] Deletes have a tombstone/version strategy to prevent resurrection.
+- [ ] Retries are bounded with backoff and jitter.
+- [ ] Data errors route to a DLQ with a replay process.
+- [ ] Bulk responses are checked item by item.
+- [ ] Consumers commit offsets only after processing per chosen semantics.
+- [ ] Metrics exist for outbox age, consumer lag, indexing latency, and DLQ.
+- [ ] Reconciliation checks IDs/versions/checksums.
+- [ ] Backfill, replay, and alias cutover plans exist for index rebuilds.
+- [ ] Event schemas are versioned and replay-compatible.
+- [ ] Credentials, topics, outbox tables, and DLQs are secured.
+- [ ] Outage drills are practiced for database, broker, and Elasticsearch failures.
 
-Dual write trực tiếp dễ tạo ra khoảng thời gian mà database và Elasticsearch không đồng nhất vì hai hệ thống không cùng tham gia một transaction thông thường. Transactional outbox hoặc CDC bảo đảm thay đổi nghiệp vụ đi kèm một event bền vững; consumer idempotent, aggregate version và reconciliation giúp hệ thống hội tụ về trạng thái chuẩn. Khi thiết kế rõ mức nhất quán, thứ tự sự kiện, retry và quy trình rebuild, Elasticsearch có thể phục vụ tìm kiếm tin cậy mà không phải trở thành nguồn dữ liệu nghiệp vụ thứ hai.
-
+Direct dual writes easily create periods where the database and Elasticsearch diverge because two systems do not share an ordinary transaction. Transactional outbox or CDC ensures business changes are paired with durable events; idempotent consumers, aggregate versions, and reconciliation converge the system toward the authoritative state. When consistency levels, event ordering, retries, and rebuild processes are clearly designed, Elasticsearch can reliably serve search without becoming a second source of business truth.

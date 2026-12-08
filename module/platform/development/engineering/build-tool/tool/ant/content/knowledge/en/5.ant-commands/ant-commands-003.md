@@ -1,76 +1,76 @@
-# Khám phá target bằng -projecthelp
+# Discovering targets with -projecthelp
 
-Apache Ant cho phép một build file khai báo nhiều target, mỗi target đại diện cho một bước công việc như chuẩn bị thư mục, biên dịch, kiểm thử hoặc đóng gói. Khi mở một dự án Ant chưa quen thuộc, việc đầu tiên thường là tìm xem dự án cung cấp những target nào và target mặc định là gì.
+Apache Ant allows a build file to declare many targets, each representing a unit of work such as preparing directories, compiling, testing, or packaging. When opening an unfamiliar Ant project, the first task is usually finding out which targets the project provides and what the default target is.
 
-Tùy chọn dòng lệnh `-projecthelp` giúp thực hiện việc đó. Ant đọc build file của dự án rồi hiển thị danh sách target cùng mô tả của chúng. Đây là cách nhanh để khám phá giao diện sử dụng của một build file trước khi quyết định chạy bước nào.
+The `-projecthelp` command-line option helps accomplish that. Ant reads the project's build file and displays the list of targets along with their descriptions. This is a quick way to explore the user-facing interface of a build file before deciding which step to run.
 
-## 1. Cú pháp cơ bản
+## 1. Basic syntax
 
-Chạy lệnh sau trong thư mục chứa `build.xml`:
+Run the following command in the directory containing `build.xml`:
 
 ~~~bash
 ant -projecthelp
 ~~~
 
-Ant cũng cung cấp dạng viết tắt `-p`:
+Ant also provides the short form `-p`:
 
 ~~~bash
 ant -p
 ~~~
 
-Hai lệnh trên có cùng mục đích: yêu cầu Ant hiển thị thông tin trợ giúp của project đang được nạp. Chúng không yêu cầu chạy một target cụ thể.
+Both commands share the same purpose: asking Ant to display help information for the currently loaded project. They do not request running a specific target.
 
-Nếu build file có tên khác `build.xml`, dùng tùy chọn `-f` để chỉ rõ file:
+If the build file is named something other than `build.xml`, use the `-f` option to specify the file:
 
 ~~~bash
 ant -f build-ci.xml -projecthelp
 ~~~
 
-Có thể dùng dạng viết tắt cùng với `-f`:
+You can use the short form together with `-f`:
 
 ~~~bash
 ant -f build-ci.xml -p
 ~~~
 
-Đường dẫn sau `-f` được phân giải từ thư mục làm việc hiện tại của lệnh. Nếu đang đứng ngoài thư mục dự án, hãy cung cấp đường dẫn tương đối hoặc tuyệt đối phù hợp:
+The path after `-f` is resolved from the command's current working directory. If you are outside the project directory, provide an appropriate relative or absolute path:
 
 ~~~bash
 ant -f path/to/project/build.xml -p
 ~~~
 
-Trên Windows, có thể dùng dấu gạch chéo ngược trong đường dẫn PowerShell, ví dụ:
+On Windows, you can use backslashes in PowerShell paths, for example:
 
 ~~~powershell
 ant -f .\build-ci.xml -projecthelp
 ~~~
 
-## 2. Ant hiển thị những thông tin nào?
+## 2. What information does Ant display?
 
-Kết quả trợ giúp thường chia target thành hai nhóm:
+The help output typically divides targets into two groups:
 
-- **Main targets**: những target có thuộc tính `description` để mô tả mục đích.
-- **Other targets**: những target không có mô tả.
+- **Main targets**: targets that have a `description` attribute explaining their purpose.
+- **Other targets**: targets without a description.
 
-Ví dụ, một build file có thể khai báo:
+For example, a build file might declare:
 
 ~~~xml
 <project name="inventory" default="package" basedir=".">
 
     <description>
-        Build ứng dụng Inventory.
+        Build the Inventory application.
     </description>
 
     <target name="init">
         <mkdir dir="build/classes"/>
     </target>
 
-    <target name="clean" description="Xóa kết quả build cũ">
+    <target name="clean" description="Remove previous build output">
         <delete dir="build"/>
     </target>
 
     <target name="compile"
             depends="init"
-            description="Biên dịch mã nguồn Java">
+            description="Compile Java source code">
         <javac srcdir="src/main/java"
                destdir="build/classes"
                includeantruntime="false"/>
@@ -78,7 +78,7 @@ Ví dụ, một build file có thể khai báo:
 
     <target name="package"
             depends="compile"
-            description="Đóng gói ứng dụng thành JAR">
+            description="Package the application as a JAR">
         <jar destfile="build/inventory.jar"
              basedir="build/classes"/>
     </target>
@@ -86,23 +86,23 @@ Ví dụ, một build file có thể khai báo:
 </project>
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `clean`, `compile` và `package` có `description`, nên được xếp vào nhóm Main targets.
-- `init` không có `description`, nên được xếp vào nhóm Other targets.
-- `package` là target mặc định vì project khai báo `default="package"`.
-- Phần tử `description` trực tiếp bên trong `project` mô tả toàn bộ build file. Nó khác với thuộc tính `description` đặt trên từng target.
+- `clean`, `compile`, and `package` have a `description`, so they are placed in the Main targets group.
+- `init` has no `description`, so it is placed in the Other targets group.
+- `package` is the default target because the project declares `default="package"`.
+- The `<description>` element directly inside `project` describes the entire build file. It is distinct from the `description` attribute placed on each target.
 
-Đầu ra thực tế phụ thuộc phiên bản Ant và đường dẫn build file. Ví dụ minh họa về cách phân nhóm:
+Actual output depends on the Ant version and build file path. Illustrative example of the grouping:
 
 ~~~text
 Buildfile: /workspace/inventory/build.xml
 
 Main targets:
 
- clean     Xóa kết quả build cũ
- compile   Biên dịch mã nguồn Java
- package   Đóng gói ứng dụng thành JAR
+ clean     Remove previous build output
+ compile   Compile Java source code
+ package   Package the application as a JAR
 
 Other targets:
 
@@ -111,46 +111,46 @@ Other targets:
 Default target: package
 ~~~
 
-Tên target là thông tin để gọi bước build; phần mô tả giúp người đọc hiểu mục đích của bước đó mà không cần mở ngay phần thân target.
+The target name is what you pass to invoke a build step; the description helps readers understand the purpose of that step without immediately opening the target body.
 
-## 3. Vai trò của thuộc tính description
+## 3. Role of the description attribute
 
-Thuộc tính `description` của target là thông tin dành cho người đọc và công cụ trợ giúp:
+A target's `description` attribute provides information for human readers and help tools:
 
 ~~~xml
 <target name="compile"
         depends="init"
-        description="Biên dịch mã nguồn Java">
+        description="Compile Java source code">
     <javac srcdir="src/main/java"
            destdir="build/classes"
            includeantruntime="false"/>
 </target>
 ~~~
 
-Ở đây:
+Here:
 
-- `name="compile"` đặt tên target.
-- `depends="init"` khai báo target cần được xử lý trước.
-- `description="Biên dịch mã nguồn Java"` giải thích công việc của target trong danh sách trợ giúp.
-- `javac` là task thực hiện biên dịch khi target được chạy.
+- `name="compile"` names the target.
+- `depends="init"` declares the target that must be processed first.
+- `description="Compile Java source code"` explains the target's job in the help listing.
+- `javac` is the task that performs compilation when the target runs.
 
-Việc thêm mô tả không làm thay đổi cách thực thi target. Nó không tự thêm dependency, không thay đổi task và cũng không khiến target được chạy tự động.
+Adding a description does not alter how the target executes. It does not automatically add dependencies, change tasks, or cause the target to run automatically.
 
-Nếu target không có mô tả, target vẫn hợp lệ và vẫn có thể được gọi bằng tên. Ant đưa target đó vào nhóm Other targets để người dùng biết rằng nó tồn tại.
+If a target has no description, it is still valid and can still be invoked by name. Ant puts that target in the Other targets group so users know it exists.
 
-### Mô tả target và mô tả project khác nhau
+### Target description and project description are different
 
-Có hai vị trí dễ nhầm:
+There are two easily confused locations:
 
 ~~~xml
 <project name="inventory" default="package">
 
     <description>
-        Build ứng dụng Inventory cho các môi trường triển khai.
+        Build the Inventory application for deployment environments.
     </description>
 
     <target name="package"
-            description="Đóng gói ứng dụng thành JAR">
+            description="Package the application as a JAR">
         <jar destfile="build/inventory.jar"
              basedir="build/classes"/>
     </target>
@@ -158,23 +158,23 @@ Có hai vị trí dễ nhầm:
 </project>
 ~~~
 
-Phần tử `<description>` nằm trong `project` mô tả tổng thể build file. Thuộc tính `description` nằm trên `target` mô tả một bước cụ thể và là cơ sở để Ant phân loại target trong phần trợ giúp.
+The `<description>` element inside `project` describes the build file as a whole. The `description` attribute on `target` describes a specific step and is the basis Ant uses to categorize targets in the help output.
 
-Khi tạo build file cho nhóm phát triển, nên ghi cả mô tả project và mô tả cho những target mà người dùng cần gọi trực tiếp.
+When creating a build file for a development team, include both a project description and descriptions for the targets that users need to invoke directly.
 
-## 4. Dùng -projecthelp để khám phá một dự án lạ
+## 4. Using -projecthelp to explore an unfamiliar project
 
-Có thể dùng trợ giúp theo một quy trình ngắn:
+You can use help following a short workflow:
 
-1. Xác định build file cần khám phá.
-2. Chạy `ant -projecthelp` hoặc `ant -f <build-file> -projecthelp`.
-3. Đọc tên và mô tả trong nhóm Main targets để tìm các thao tác dành cho người dùng.
-4. Xem nhóm Other targets để nhận biết các bước hỗ trợ hoặc target chưa được mô tả.
-5. Kiểm tra thuộc tính `default` của phần tử `project` để biết target được chọn khi chạy lệnh `ant` mà không ghi tên.
-6. Mở phần khai báo của target cần tìm hiểu để xem task, dependency và điều kiện thực thi.
-7. Chỉ chạy target sau khi đã hiểu tác động của nó, đặc biệt với các bước xóa, publish hoặc deploy.
+1. Identify the build file to explore.
+2. Run `ant -projecthelp` or `ant -f <build-file> -projecthelp`.
+3. Read names and descriptions in Main targets to find user-facing operations.
+4. Check Other targets to spot helper steps or undocumented targets.
+5. Check the `default` attribute of the `project` element to know which target is chosen when running `ant` without a target name.
+6. Open the declaration of any target you want to inspect to see its tasks, dependencies, and execution conditions.
+7. Only run a target after understanding its impact, especially for delete, publish, or deploy steps.
 
-Ví dụ, khi nhìn thấy danh sách:
+For example, when you see this listing:
 
 ~~~text
 Main targets:
@@ -191,11 +191,11 @@ Other targets:
  prepare
 ~~~
 
-Có thể nhận ra những bước chính của dự án gồm dọn dẹp, biên dịch, kiểm thử, đóng gói và triển khai. Tuy nhiên, chỉ từ danh sách này chưa thể kết luận `deploy` triển khai tới môi trường nào hoặc có ghi đè tài nguyên hay không. Cần đọc target tương ứng trong build file trước khi thực thi.
+You can recognize that the project's main steps include cleaning, compiling, testing, packaging, and deploying. However, from this list alone you cannot conclude which environment `deploy` targets or whether it overwrites resources. You must read the corresponding target in the build file before executing it.
 
-### Chọn đúng build file
+### Selecting the right build file
 
-Một repository có thể chứa nhiều build file cho các mục đích khác nhau, ví dụ:
+A repository may contain multiple build files for different purposes, for example:
 
 ~~~text
 project/
@@ -206,52 +206,52 @@ project/
     └── build-docs.xml
 ~~~
 
-Mỗi build file có thể khai báo tập target và target mặc định riêng. Vì vậy, khi cần xem target của quy trình CI, phải chỉ đúng file:
+Each build file can declare its own set of targets and its own default target. Therefore, when you need to inspect targets of the CI workflow, specify the exact file:
 
 ~~~bash
 ant -f build-ci.xml -projecthelp
 ~~~
 
-Nếu vô tình chạy `ant -p` ở thư mục khác, Ant có thể đọc nhầm build file hoặc báo không tìm thấy build file. Hãy xác nhận thư mục hiện tại và đường dẫn truyền cho `-f`.
+If you accidentally run `ant -p` in another directory, Ant may read the wrong build file or report that no build file was found. Verify the current directory and the path passed to `-f`.
 
-## 5. -projecthelp không thực thi quy trình build
+## 5. -projecthelp does not execute the build workflow
 
-Mục đích của `-projecthelp` là hiển thị thông tin về các target. Lệnh này không chạy phần thân các target như `clean`, `compile`, `test` hay `package`.
+The purpose of `-projecthelp` is to display information about targets. This command does not run the bodies of targets such as `clean`, `compile`, `test`, or `package`.
 
-Có thể phân biệt ba thao tác:
+You can distinguish three operations:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 |---|---|
-| `ant -help` | Hiển thị hướng dẫn sử dụng Ant và các tùy chọn dòng lệnh |
-| `ant -projecthelp` | Hiển thị các target được khai báo trong project và mô tả của chúng |
-| `ant package` | Thực thi target `package` cùng các target phụ thuộc |
+| `ant -help` | Displays Ant usage instructions and command-line options |
+| `ant -projecthelp` | Displays targets declared in the project and their descriptions |
+| `ant package` | Executes the `package` target along with its dependent targets |
 
-Ví dụ, nếu target `clean` chứa task xóa thư mục build, gọi `ant -projecthelp` chỉ liệt kê target `clean`; nó không thực hiện thao tác xóa. Muốn xóa thực sự, người dùng phải gọi:
+For example, if the `clean` target contains a task that deletes the build directory, calling `ant -projecthelp` only lists the `clean` target; it does not perform the deletion. To actually delete, the user must invoke:
 
 ~~~bash
 ant clean
 ~~~
 
-Dù không chạy các target, Ant vẫn phải nạp và phân tích build file để tạo thông tin trợ giúp. Vì thế, lỗi cú pháp XML, file được import không tồn tại hoặc cấu hình build không thể nạp vẫn có thể làm lệnh trợ giúp thất bại.
+Even though it does not run targets, Ant still has to load and parse the build file to generate help output. Therefore, XML syntax errors, missing imported files, or unloadable build configurations can still cause the help command to fail.
 
-## 6. Những điều danh sách trợ giúp không cho biết
+## 6. What the help listing does not tell you
 
-Danh sách từ `-projecthelp` hữu ích để tìm tên target, nhưng không thay thế việc đọc build file.
+The output from `-projecthelp` is useful for finding target names, but it does not replace reading the build file.
 
-| Thông tin cần biết | Có thể suy ra trực tiếp từ danh sách trợ giúp? | Nơi cần kiểm tra |
+| Information needed | Can it be inferred directly from the help listing? | Where to check |
 |---|---|---|
-| Tên target | Có | Phần trợ giúp |
-| Mục đích được khai báo của target | Có, nếu target có mô tả | Thuộc tính `description` |
-| Target mặc định | Ant có thể hiển thị; nguồn khai báo là thuộc tính `default` | Phần tử `project` |
-| Các target phụ thuộc | Không đầy đủ | Thuộc tính `depends` của target |
-| Các task sẽ chạy | Không | Phần thân target |
-| Điều kiện `if` và `unless` | Không thể hiện đầy đủ trạng thái điều kiện | Khai báo target và property liên quan |
-| Tệp đầu ra và thư mục bị thay đổi | Không | Các task và cấu hình của target |
-| Target có chạy thành công hay không | Không | Kết quả khi thực thi target |
+| Target name | Yes | Help output |
+| Declared purpose of the target | Yes, if the target has a description | `description` attribute |
+| Default target | Ant may display it; the declaration source is the `default` attribute | `project` element |
+| Dependent targets | Not completely | The target's `depends` attribute |
+| Tasks that will run | No | Target body |
+| `if` and `unless` conditions | Does not show full conditional state | Target declaration and related properties |
+| Output files and modified directories | No | Target tasks and configuration |
+| Whether the target will succeed | No | Result when executing the target |
 
-Đặc biệt, nhóm Main targets không có nghĩa target đó là target mặc định hoặc target quan trọng nhất về mặt kỹ thuật. Nhóm này chỉ phản ánh việc target có mô tả hay không. Một target trong Other targets vẫn có thể là dependency cần thiết của nhiều bước chính.
+In particular, the Main targets group does not mean a target is the default target or technically the most important one. This group only reflects whether a target has a description. A target in Other targets can still be a required dependency of many main steps.
 
-Tương tự, `-projecthelp` không phải công cụ dựng đồ thị dependency. Nếu muốn hiểu vì sao target `package` kéo theo `compile`, cần đọc khai báo `depends`:
+Similarly, `-projecthelp` is not a dependency-graph builder. If you want to understand why the `package` target pulls in `compile`, you need to read the `depends` declarations:
 
 ~~~xml
 <target name="init">
@@ -270,71 +270,70 @@ Tương tự, `-projecthelp` không phải công cụ dựng đồ thị depende
 </target>
 ~~~
 
-Từ các khai báo này mới xác định được chuỗi công việc:
+Only from these declarations can you determine the sequence of work:
 
 ~~~text
 init → compile → package
 ~~~
 
-## 7. Viết mô tả tốt để -projecthelp hữu ích
+## 7. Writing good descriptions so -projecthelp is useful
 
-Chất lượng danh sách trợ giúp phụ thuộc vào cách người viết build file đặt tên và mô tả target.
+The quality of the help listing depends on how the build file author names and describes targets.
 
-### Đặt tên target theo hành động
+### Name targets after actions
 
-Tên nên thể hiện công việc:
+Names should express the work performed:
 
 ~~~xml
-<target name="clean" description="Xóa kết quả build cũ"/>
-<target name="compile" description="Biên dịch mã nguồn Java"/>
-<target name="test" description="Chạy kiểm thử tự động"/>
-<target name="package" description="Tạo tệp JAR của ứng dụng"/>
+<target name="clean" description="Remove previous build output"/>
+<target name="compile" description="Compile Java source code"/>
+<target name="test" description="Run automated tests"/>
+<target name="package" description="Create application JAR file"/>
 ~~~
 
-Tên như `do1`, `step2` hoặc `taskA` không giúp người dùng hiểu mục đích nếu không đọc phần thân target.
+Names like `do1`, `step2`, or `taskA` do not help users understand the purpose without reading the target body.
 
-### Mô tả ngắn gọn và cụ thể
+### Keep descriptions concise and specific
 
-Mô tả tốt nên trả lời câu hỏi target làm gì. Ví dụ:
+A good description answers what the target does. For example:
 
 ~~~xml
 <target name="publish"
-        description="Đưa gói phát hành lên kho artifact nội bộ">
-    <!-- Các task publish -->
+        description="Upload release package to the internal artifact repository">
+    <!-- Publish tasks -->
 </target>
 ~~~
 
-Mô tả này hữu ích hơn một câu chung chung như `Run publish`, vì nó cho biết đích đến của thao tác. Với target có tác động lớn như `deploy`, `publish` hoặc `clean`, mô tả nên làm rõ môi trường hoặc loại dữ liệu bị tác động khi có thể.
+This description is more helpful than a generic phrase like `Run publish`, because it tells the destination of the operation. For high-impact targets like `deploy`, `publish`, or `clean`, the description should clarify the target environment or affected data when possible.
 
-### Mô tả các target dành cho người dùng
+### Describe user-facing targets
 
-Những target thường được gọi trực tiếp nên có mô tả. Các target hỗ trợ nội bộ vẫn có thể được giữ không mô tả nếu nhóm muốn danh sách Main targets tập trung vào giao diện sử dụng chính.
+Targets meant to be invoked directly should have descriptions. Internal helper targets can remain without descriptions if the team wants the Main targets list to stay focused on the primary interface.
 
-Dù target thuộc nhóm nào, tên vẫn phải dễ hiểu và dependency phải được khai báo rõ. Không nên bỏ mô tả chỉ để che giấu một bước có tác động quan trọng; trợ giúp tốt cần giúp người dùng nhận biết các thao tác họ có thể gọi.
+Regardless of which group a target belongs to, its name should remain clear and its dependencies must be declared explicitly. Do not omit a description just to hide an impactful step; good help output should let users see the operations they can invoke.
 
-## 8. Các lỗi thường gặp khi dùng -projecthelp
+## 8. Common errors when using -projecthelp
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Ant báo không tìm thấy build file | Đang chạy ở sai thư mục hoặc tên file không đúng | Chuyển tới thư mục dự án hoặc dùng `-f` |
-| Danh sách không có target mong muốn | Đang đọc nhầm build file hoặc target chưa được khai báo/import vào project đó | Kiểm tra file với `-f` và các khai báo target |
-| Target nằm trong Other targets | Target không có thuộc tính `description` | Đọc phần thân target; thêm mô tả nếu muốn đưa vào nhóm Main targets |
-| Target có mô tả nhưng không chạy được | Mô tả chỉ là tài liệu; dependency hoặc task bên trong có thể bị lỗi | Đọc `depends`, điều kiện và task rồi mới chạy |
-| Lệnh trợ giúp thất bại do XML | Thẻ không đóng đúng, thuộc tính sai cú pháp hoặc ký tự XML chưa escape | Sửa cú pháp build file |
-| Lệnh trợ giúp thất bại do import | Build file tham chiếu một file khác không tồn tại hoặc không đọc được | Kiểm tra đường dẫn và quyền truy cập file được import |
+| Ant reports build file not found | Running in the wrong directory or incorrect filename | Move to the project directory or use `-f` |
+| Listing lacks the expected target | Reading the wrong build file or target is not declared/imported in that project | Check the file with `-f` and target declarations |
+| Target appears under Other targets | Target has no `description` attribute | Read the target body; add a description if you want it in Main targets |
+| Target has a description but fails to run | A description is only documentation; dependencies or inner tasks may fail | Read `depends`, conditions, and tasks before running |
+| Help command fails due to XML | Unclosed tag, invalid attribute syntax, or unescaped XML characters | Fix build file syntax |
+| Help command fails due to import | Build file references another file that does not exist or cannot be read | Check the path and permissions of the imported file |
 
-Nếu Ant không thể nạp build file, hãy xử lý lỗi nạp cấu hình trước. Danh sách target chỉ được tạo sau khi Ant đọc được cấu trúc project.
+If Ant cannot load the build file, fix the configuration loading error first. The target list is generated only after Ant parses the project structure.
 
-## 9. Ghi nhớ khi làm việc với Ant
+## 9. Key takeaways when working with Ant
 
-`ant -projecthelp` là điểm bắt đầu thuận tiện để khám phá giao diện của một build file:
+`ant -projecthelp` is a convenient starting point for exploring a build file's interface:
 
-- Dùng `ant -projecthelp` hoặc dạng viết tắt `ant -p` để liệt kê target.
-- Dùng `-f` khi project có nhiều build file hoặc build file không nằm trong thư mục hiện tại.
-- Đọc nhóm Main targets để tìm các bước có mô tả; xem cả Other targets vì chúng vẫn có thể là bước hỗ trợ quan trọng.
-- Kiểm tra `default` trong phần tử `project` để biết target mặc định.
-- Thêm `description` rõ ràng vào các target mà người dùng cần khám phá.
-- Đọc `depends`, `if`, `unless` và các task trong target trước khi chạy một quy trình chưa quen thuộc.
+- Use `ant -projecthelp` or the short form `ant -p` to list targets.
+- Use `-f` when the project has multiple build files or the build file is not in the current directory.
+- Read Main targets to find documented steps; also check Other targets because they can still be important helper steps.
+- Check `default` in the `project` element to know the default target.
+- Add clear `description` attributes to targets that users need to discover.
+- Read `depends`, `if`, `unless`, and tasks inside a target before running an unfamiliar workflow.
 
-Khi build file có tên target rõ ràng và mô tả đầy đủ, `-projecthelp` trở thành một trang trợ giúp ngay trong terminal. Người phát triển có thể nhanh chóng biết project hỗ trợ những thao tác nào, tìm đúng target để đọc tiếp và lựa chọn lệnh thực thi phù hợp.
-
+When a build file has clear target names and complete descriptions, `-projecthelp` acts as an inline help page right in the terminal. Developers can quickly see which operations the project supports, locate the right target to read further, and choose the appropriate execution command.

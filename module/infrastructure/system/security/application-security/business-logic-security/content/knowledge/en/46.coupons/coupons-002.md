@@ -1,100 +1,100 @@
-# Điều kiện được sử dụng coupon (Coupon redemption eligibility)
+# Coupon redemption eligibility
 
-Một mã coupon tồn tại và chưa hết hạn chưa đủ để kết luận người đang gửi yêu cầu được hưởng ưu đãi. Quyền sử dụng còn phụ thuộc vào chủ thể, đơn hàng, sản phẩm, lịch sử tham gia, cách cộng dồn và trạng thái giao dịch tại thời điểm xác nhận.
+A coupon code that exists and has not expired is not enough to conclude that the requester is entitled to the promotion. Eligibility also depends on the subject, order, products, participation history, stacking rules, and transaction state at confirmation time.
 
-Trong bảo mật logic nghiệp vụ, **coupon redemption eligibility** là tập điều kiện phía máy chủ quyết định một quyền giảm giá có được áp dụng cho một giao dịch cụ thể hay không. Mục tiêu là ngăn việc dùng mã của người khác, sửa giá trị giỏ hàng, dùng lại quyền đã tiêu dùng hoặc vượt qua một bước kiểm tra bằng cách gọi thẳng API cuối.
+In business logic security, **coupon redemption eligibility** is the server-side set of conditions that determines whether a discount entitlement may be applied to a specific transaction. The goal is to prevent using someone else's code, tampering with cart values, reusing an already-consumed entitlement, or bypassing a check by calling the final API directly.
 
-## 1. Phân biệt mã coupon, quyền được cấp và lần sử dụng
+## 1. Distinguishing coupon code, issued entitlement, and usage
 
-Một hệ thống có thể có các đối tượng sau:
+A system may contain the following objects:
 
-| Đối tượng | Ý nghĩa |
+| Object | Meaning |
 | --- | --- |
-| Campaign | Chiến dịch chứa chính sách, phạm vi và hạn mức |
-| Coupon code | Chuỗi người dùng nhập để tìm hoặc yêu cầu áp dụng ưu đãi |
-| Coupon grant | Quyền được cấp cho một chủ thể, nếu chương trình có phát hành cá nhân |
-| Eligibility decision | Kết quả đánh giá điều kiện cho một chủ thể và phiên bản đơn |
-| Reservation | Lần giữ một quyền hoặc hạn mức trước khi hoàn tất |
-| Redemption | Bản ghi quyền lợi đã được sử dụng |
-| Order | Đơn hàng có chủ sở hữu, phiên bản, dòng hàng và trạng thái riêng |
+| Campaign | The campaign containing policy, scope, and limits |
+| Coupon code | The string entered by the user to look up or request a promotion |
+| Coupon grant | An entitlement issued to a subject, if the program issues personal entitlements |
+| Eligibility decision | The evaluation outcome for a subject and order version |
+| Reservation | A temporary hold on an entitlement or quota before completion |
+| Redemption | A record of an entitlement that has been used |
+| Order | An order with its own owner, version, line items, and state |
 
-Một mã công khai có thể được nhiều người nhập, nhưng mỗi người chỉ được hưởng một lần. Ngược lại, một coupon cá nhân có thể chỉ được tài khoản được cấp sử dụng, kể cả người khác biết chính xác chuỗi mã.
+A public code may be entered by many users, yet each user may only benefit once. Conversely, a personal coupon may only be used by the granted account, even if someone else knows the exact code string.
 
-Đừng mặc định mọi coupon đều có chủ sở hữu cá nhân. Coupon dùng chung, coupon cá nhân và coupon có thể chuyển nhượng cần chính sách khác nhau. Với coupon có thể chuyển nhượng, cần quy trình chuyển quyền rõ ràng; việc gửi một subject ID mới trong request không tạo ra chuyển quyền hợp lệ.
+Do not assume all coupons have an individual owner. Shared coupons, personal coupons, and transferable coupons require different policies. For transferable coupons, an explicit transfer workflow is needed; submitting a new subject ID in a request does not constitute a valid transfer.
 
-**Biết mã không đồng nghĩa có quyền.** Tương tự, mã có chữ ký hợp lệ chỉ chứng minh một số dữ liệu đã được ký, không chứng minh quyền chưa bị thu hồi, chưa dùng hoặc còn phù hợp với đơn hiện tại.
+**Knowing a code does not mean having entitlement.** Similarly, a code with a valid signature only proves that some data was signed, not that the entitlement has not been revoked, already used, or remains valid for the current order.
 
-## 2. Chính sách ví dụ: coupon cá nhân LEARN20
+## 2. Example policy: personal coupon LEARN20
 
-Giả sử hệ thống có chương trình giả lập:
+Suppose the system has a simulated program:
 
-| Điều kiện | Quy định của ví dụ |
+| Condition | Example rule |
 | --- | --- |
-| Phạm vi | Chỉ áp dụng trong một tenant và chiến dịch đã được phê duyệt, đang hoạt động |
-| Chủ thể | Coupon được cấp cho tài khoản 193 |
-| Đối tượng hưởng | Tài khoản phải còn thuộc nhóm đủ điều kiện tại thời điểm xác nhận |
-| Số lần | Một lần cho mỗi grant, đồng thời tối đa một lần mỗi tài khoản trong chiến dịch |
-| Sản phẩm | Chỉ các dòng thuộc nhóm hàng được phép; loại trừ thẻ quà tặng |
-| Giá trị tối thiểu | 500.000 VND trên các dòng đủ điều kiện |
-| Cơ sở tính | Giá bán sau giảm giá sản phẩm, trước coupon; không gồm thuế và phí giao hàng |
-| Mức giảm | 20%, tối đa 100.000 VND |
-| Cộng dồn | Không cùng coupon khác; giảm giá sản phẩm được phép theo chính sách |
-| Thời gian | Trong khoảng bắt đầu có hiệu lực đến trước thời điểm kết thúc |
-| Đơn hàng | Thuộc phạm vi được phép thao tác và còn ở trạng thái cho áp dụng coupon |
-| Hoàn tiền | Không tự khôi phục quyền đã dùng trong chính sách ví dụ |
+| Scope | Applies only within an approved, active tenant and campaign |
+| Subject | Coupon issued to account 193 |
+| Target audience | Account must still belong to the eligible segment at confirmation time |
+| Usage count | Once per grant, and at most once per account within the campaign |
+| Products | Only line items in eligible categories; gift cards excluded |
+| Minimum spend | 500,000 VND across eligible line items |
+| Calculation base | Selling price after product-level discounts, before coupon; excludes tax and shipping |
+| Discount amount | 20%, capped at 100,000 VND |
+| Stacking | Not combinable with other coupons; product discounts allowed per policy |
+| Time window | Within the valid-from timestamp up to before the valid-until timestamp |
+| Order | Within authorized scope and in a state that permits coupon application |
+| Refunds | Does not automatically restore the used entitlement in this example policy |
 
-Các điều kiện trên là giả định học tập, không phải quy tắc mặc định của mọi sản phẩm.
+These conditions are illustrative learning assumptions, not universal defaults for every product.
 
-### Ví dụ giỏ hàng
+### Cart example
 
-| Thành phần | Giá trị máy chủ xác định | Được tính vào ngưỡng? |
+| Component | Server-determined value | Counted toward threshold? |
 | --- | --- | --- |
-| Khóa học A | 400.000 VND | Có |
-| Khóa học B | 200.000 VND | Có |
-| Thẻ quà tặng | 150.000 VND | Không |
-| Phí giao hàng | 30.000 VND | Không |
+| Course A | 400,000 VND | Yes |
+| Course B | 200,000 VND | Yes |
+| Gift card | 150,000 VND | No |
+| Shipping fee | 30,000 VND | No |
 
-Cơ sở đủ điều kiện là 600.000 VND. Mức giảm theo tỷ lệ là 120.000 VND, sau trần còn 100.000 VND.
+The eligible base is 600,000 VND. The proportional discount is 120,000 VND, capped at 100,000 VND.
 
-Nếu bỏ khóa học B, cơ sở còn 400.000 VND nên không đạt ngưỡng, dù tổng gồm thẻ quà tặng và phí vẫn lớn hơn 500.000 VND. Tin vào tổng giỏ do client gửi sẽ làm sai điều kiện này.
+If Course B is removed, the base drops to 400,000 VND and fails the threshold, even though the total including the gift card and shipping remains over 500,000 VND. Trusting a cart total sent by the client breaks this condition.
 
-## 3. Mỗi nhóm điều kiện cần dữ liệu có thẩm quyền
+## 3. Each condition group requires authoritative data
 
-| Nhóm kiểm tra | Dữ liệu nên lấy từ đâu | Đầu vào không được tự tin cậy |
+| Check group | Where data should come from | Untrusted inputs |
 | --- | --- | --- |
-| Danh tính | Phiên hoặc token đã được xác thực | accountId trong body |
-| Quyền trên đơn | Chủ sở hữu và quan hệ được phép trong dữ liệu máy chủ | orderId hợp lệ về định dạng |
-| Phạm vi tenant | Ngữ cảnh xác thực và quan hệ tài nguyên | tenantId do client tùy chọn |
-| Chủ sở hữu grant | Bản ghi phát hành hoặc chuyển quyền hợp lệ | Người đang nắm chuỗi mã |
-| Nhóm khách hàng | Nguồn thuộc tính được quản lý và chính sách về độ mới | isStudent, isVip trong request |
-| Sản phẩm và giá | Danh mục, giá bán và phiên bản đơn phía máy chủ | eligibleSubtotal hoặc unitPrice từ client |
-| Lịch sử tham gia | Sổ redemption và quyền hưởng | Cờ usedCoupon trong local storage |
-| Thời gian | Đồng hồ máy chủ có thẩm quyền | Thời gian trên thiết bị người dùng |
-| Cộng dồn | Tập ưu đãi của đơn và quy tắc kết hợp | Một cờ allowStacking do client gửi |
+| Identity | Authenticated session or token | `accountId` in body |
+| Order authorization | Owner and authorized relationships in server data | A syntactically valid `orderId` |
+| Tenant scope | Authentication context and resource relationships | Client-selected `tenantId` |
+| Grant owner | Issuance or valid transfer record | Whoever holds the code string |
+| Customer segment | Managed attribute source and freshness policy | `isStudent`, `isVip` in request |
+| Products and prices | Server-side catalog, prices, and order version | `eligibleSubtotal` or `unitPrice` from client |
+| Participation history | Redemption ledger and entitlement records | `usedCoupon` flag in local storage |
+| Time | Authoritative server clock | Time on the user's device |
+| Stacking | Order's active promotions and combination rules | An `allowStacking` flag sent by client |
 
-Có thể để client gửi mã coupon, order ID hoặc phiên bản đơn dự kiến. Đây là thông tin để máy chủ tra cứu và kiểm tra, không phải bằng chứng về quyền.
+The client may submit the coupon code, order ID, or expected order version. These are inputs for the server to look up and verify, not proof of entitlement.
 
-Nếu một loại quy tắc không được bộ đánh giá hiểu hoặc dữ liệu bắt buộc không có, không được mặc định điều kiện đó đã đạt.
+If a rule type is unrecognized by the evaluator or required data is unavailable, never default to treating the condition as satisfied.
 
-### Quyền trên đối tượng là một điều kiện độc lập
+### Object-level authorization is an independent condition
 
-Một người có quyền gọi API checkout chưa chắc được checkout mọi đơn. Cần kiểm tra quyền đối với **chính đơn và grant đang được yêu cầu**.
+Having permission to call the checkout API does not mean permission to check out any order. Authorization must be checked for **the specific order and grant being requested**.
 
-Ví dụ, tài khoản 193 có coupon riêng nhưng gửi order ID của tài khoản 204. Việc người gửi sở hữu coupon không làm họ có quyền sửa đơn 204. Ngược lại, quyền được hỗ trợ xử lý một đơn không nhất thiết cho phép dùng coupon cá nhân của khách hàng khác.
+For example, account 193 has a personal coupon but submits account 204's order ID. Owning the coupon does not grant permission to modify order 204. Conversely, permission to assist with an order does not necessarily allow applying another customer's personal coupon.
 
-Với luồng hỗ trợ khách hàng, cần chốt quyền đại diện, phạm vi tác động và dấu vết người thực hiện; không bỏ qua kiểm tra bằng một tham số như `admin=true`.
+For customer support workflows, lock down delegation permissions, impact scope, and actor audit trails; do not bypass checks with a parameter like `admin=true`.
 
-## 4. Xây dựng quyết định eligibility có thể giải thích
+## 4. Building an explainable eligibility decision
 
-Không nên gom mọi kết quả thành một boolean không có ngữ cảnh. Có thể phân biệt:
+Do not collapse every outcome into a contextless boolean. You can distinguish:
 
-- **ELIGIBLE:** Các điều kiện được yêu cầu đều đạt trong phạm vi và tại thời điểm đã đánh giá.
-- **INELIGIBLE:** Có một điều kiện nghiệp vụ xác định không đạt.
-- **UNDETERMINED:** Chưa thể kết luận, chẳng hạn nguồn xác minh nhóm khách hàng không sẵn sàng.
+- **ELIGIBLE:** All required conditions pass within the scope and at the evaluation timestamp.
+- **INELIGIBLE:** A specific business condition fails.
+- **UNDETERMINED:** Cannot conclude yet, for example when a customer segment verification source is unavailable.
 
-`UNDETERMINED` không được tự chuyển thành cho phép. Có thể yêu cầu thử lại hoặc dùng cơ chế đã được phê duyệt cho chính sách đó. Đồng thời, không gắn nhãn người dùng lạm dụng chỉ vì dịch vụ phụ thuộc bị lỗi.
+`UNDETERMINED` must not default to allow. You can ask for a retry or follow an approved fallback mechanism for that policy. At the same time, do not flag a user as abusive merely because a dependency service failed.
 
-Một quyết định nội bộ có thể ghi:
+An internal decision record might log:
 
 ```json
 {
@@ -113,171 +113,171 @@ Một quyết định nội bộ có thể ghi:
 }
 ```
 
-Đây là ví dụ dữ liệu nội bộ. Quyết định cần gắn thêm ngữ cảnh chủ thể, tenant và grant ở nơi lưu có thẩm quyền, nhưng không nhất thiết trả mọi trường đó cho client.
+This is an internal data example. The decision must bind subject, tenant, and grant context in authoritative storage, though not all fields need to be returned to the client.
 
-### Mã lý do ổn định
+### Stable reason codes
 
-Các mã như `NOT_ASSIGNED_TO_SUBJECT`, `AUDIENCE_NOT_ELIGIBLE`, `MINIMUM_NOT_MET`, `ALREADY_REDEEMED`, `STACKING_NOT_ALLOWED`, `ORDER_VERSION_CHANGED` giúp điều tra và kiểm thử.
+Codes such as `NOT_ASSIGNED_TO_SUBJECT`, `AUDIENCE_NOT_ELIGIBLE`, `MINIMUM_NOT_MET`, `ALREADY_REDEEMED`, `STACKING_NOT_ALLOWED`, and `ORDER_VERSION_CHANGED` aid investigation and testing.
 
-Phản hồi công khai có thể ít chi tiết hơn dữ liệu nội bộ. Không nên tiết lộ mã tồn tại và đang thuộc tài khoản nào cho người chưa có quyền xem. Cân bằng tính hữu ích cho khách hàng hợp lệ với việc hạn chế dò mã và suy đoán thông tin tài khoản.
+Public responses can be less detailed than internal records. Never disclose that a code exists or which account owns it to an unauthorized caller. Balance helpfulness for legitimate customers with limiting code guessing and account information inference.
 
-Thứ tự kiểm tra cũng cần có chủ đích: kiểm tra xác thực và quyền trước khi đọc hoặc tiết lộ thông tin nhạy cảm, rồi thực hiện các kiểm tra nghiệp vụ cần thiết.
+Check ordering should also be intentional: verify authentication and permissions before reading or disclosing sensitive details, then perform the necessary business checks.
 
-## 5. Đánh giá ở báo giá, giữ chỗ và xác nhận
+## 5. Evaluating at quote, reservation, and confirmation
 
-Một luồng thường gặp có ba thời điểm, với mức bảo đảm khác nhau:
+A common flow has three moments with different guarantees:
 
-| Thời điểm | Mục đích | Điều chưa được bảo đảm |
+| Moment | Purpose | What is not yet guaranteed |
 | --- | --- | --- |
-| Preview hoặc quote | Hiển thị khả năng áp dụng và số tiền dự kiến | Quyền hoặc hạn mức chưa chắc đã được giữ |
-| Reservation | Giữ quyền và tài nguyên theo chính sách | Đơn vẫn có thể thay đổi hoặc có điều kiện phải đánh giá lại |
-| Commit redemption | Ghi nhận tiêu dùng và quyền lợi chính thức | Không được dựa vào một kết quả cũ đã mất hiệu lực |
+| Preview or quote | Display applicability and estimated discount | Entitlement or quota may not yet be held |
+| Reservation | Hold entitlement and resources per policy | Order may still change or conditions may require re-evaluation |
+| Commit redemption | Officially record consumption and benefit | Must not rely on a stale, invalidated result |
 
 ```mermaid
 flowchart LR
-    A[Yeu cau da xac thuc] --> B[Kiem tra quyen tren don]
-    B --> C[Danh gia va tinh gia phia may chu]
-    C --> D[Bao gia gan phien ban]
-    D --> E[Giu quyen neu chinh sach yeu cau]
-    E --> F[Kiem tra dieu kien tai moc xac nhan]
-    F --> G[Transaction ghi redemption va quyen loi]
+    A[Authenticated request] --> B[Verify order authorization]
+    B --> C[Server-side evaluation and pricing]
+    C --> D[Version-bound quote]
+    D --> E[Hold entitlement if policy requires]
+    E --> F[Verify conditions at confirmation checkpoint]
+    F --> G[Transaction records redemption and benefit]
 ```
 
-API xác nhận phải bảo vệ đầy đủ các điều kiện bắt buộc dù client có bỏ qua API preview. Không dùng trình tự giao diện làm ràng buộc bảo mật.
+The confirmation API must enforce all mandatory conditions even if the client skips the preview API. Never rely on UI step sequence as a security boundary.
 
-### Quote không phải quyền sử dụng vĩnh viễn
+### A quote is not a permanent entitlement
 
-Một quote nên liên kết với chủ thể, tenant, đơn, phiên bản đơn, chính sách và thời hạn. Nếu được ký, chữ ký ngăn sửa dữ liệu đã ký nhưng không tự xử lý việc thu hồi hay tiêu dùng đồng thời.
+A quote should be bound to the subject, tenant, order, order version, policy, and expiration time. If signed, the signature prevents tampering with the signed payload but does not handle revocation or concurrent consumption.
 
-Khi khách sửa giỏ từ phiên bản 7 sang 8, quote cho phiên bản 7 phải được xử lý theo chính sách: từ chối phiên bản cũ hoặc tính lại và yêu cầu chấp nhận kết quả mới. Không được áp dụng nguyên số tiền giảm cũ lên nội dung đơn mới.
+When a customer modifies a cart from version 7 to 8, a quote for version 7 must be handled per policy: reject the stale version or recalculate and require acceptance of the new result. Never blindly apply the old discount amount to the new order contents.
 
-Với quyền được giữ, cần chốt rõ điều kiện nào được bảo đảm đến hạn giữ và điều kiện nào phải kiểm tra lại. Ví dụ có thể giữ ngân sách nhưng vẫn yêu cầu đơn đủ giá trị tại bước xác nhận.
+For held entitlements, clearly specify which conditions are guaranteed until the hold expires and which must be re-checked. For example, budget may be held while still requiring the order to meet the minimum spend at confirmation.
 
-### Chính sách thay đổi trong lúc checkout
+### Policy changes during checkout
 
-Có hai cách hợp lệ nếu được thiết kế rõ:
+Two approaches are valid if clearly designed:
 
-1. Tôn trọng phiên bản và một số quyền đã cam kết trong reservation đến khi hết hạn.
-2. Áp dụng kiểm tra lại với phiên bản hiện hành đối với những điều kiện đã được quy định là có thể thay đổi.
+1. Honor the version and certain committed rights in the reservation until expiration.
+2. Re-evaluate against the active version for conditions designated as mutable.
 
-Không trộn hai cách một cách ngẫu nhiên. Một lệnh thu hồi khẩn cấp cũng cần quy tắc riêng cho quyền đang giữ, quyền đã dùng và giao dịch đang thanh toán.
+Do not mix the two arbitrarily. An emergency revocation also needs explicit rules for held entitlements, redeemed entitlements, and in-flight payments.
 
-Nếu phát hành coupon cần phê duyệt, chỉ trạng thái đã phê duyệt và được phép hoạt động mới được dùng. Cờ `active` trên một bản nháp không được trở thành đường bỏ qua quy trình.
+If coupon issuance requires approval, only approved and active states may be used. An `active` flag on a draft must not serve as a bypass around the approval workflow.
 
-## 6. Tính điều kiện tiền và sản phẩm bằng dữ liệu máy chủ
+## 6. Computing monetary and product conditions with server data
 
-Đánh giá điều kiện nên tách thành hai việc:
+Eligibility evaluation should be split into two steps:
 
-1. Xác định những dòng và chủ thể đủ điều kiện.
-2. Tính ngưỡng, mức giảm và phân bổ theo chính sách đó.
+1. Identify eligible line items and the eligible subject.
+2. Compute the threshold, discount amount, and allocation according to that policy.
 
-Không cộng tất cả dòng hàng rồi kiểm tra ngưỡng nếu chỉ một phần giỏ thuộc phạm vi coupon.
+Do not sum all line items when checking the threshold if only part of the cart falls within the coupon's scope.
 
-Những chi tiết cần chốt gồm:
+Details that must be finalized include:
 
-- Giá trị dùng trước hay sau giảm giá sản phẩm.
-- Thuế, phí giao hàng và tiền tip có thuộc ngưỡng hay không.
-- Sản phẩm bị loại trừ, hàng trả trước hoặc thẻ quà tặng.
-- Số lượng tối đa được hưởng trên từng dòng.
-- Cách làm tròn và áp dụng trần giảm.
-- Cách phân bổ giảm giá xuống dòng để hoàn một phần.
-- Điều kiện theo đồng tiền và phạm vi cửa hàng.
+- Whether values are evaluated before or after product discounts.
+- Whether tax, shipping, and tips count toward the threshold.
+- Excluded items, prepaid goods, or gift cards.
+- Maximum eligible quantity per line item.
+- Rounding rules and cap application.
+- How discounts are allocated down to line items for partial refunds.
+- Currency and store-scope conditions.
 
-Với ví dụ LEARN20:
+For the LEARN20 example:
 
 ```text
 eligible_subtotal =
-    tổng giá trị các dòng đủ điều kiện
-    sau giảm giá sản phẩm, trước coupon
+    sum of eligible line items
+    after product discounts, before coupon
 
-đủ ngưỡng khi eligible_subtotal >= 500000 VND
+meets threshold when eligible_subtotal >= 500000 VND
 
 discount =
-    min(làm tròn xuống 20% của eligible_subtotal, 100000 VND)
+    min(floor(20% of eligible_subtotal), 100000 VND)
 ```
 
-Quy tắc làm tròn xuống ở đây chỉ thuộc ví dụ. Hệ thống thực tế phải dùng quy tắc đã chốt, với số nguyên hoặc kiểu thập phân chính xác thích hợp, không dùng số thực nhị phân để quyết định tiền.
+Floor rounding here belongs only to the example. Production systems must use the agreed rule with integers or appropriate exact decimal types, never binary floating-point numbers for money decisions.
 
-Nếu có coupon khác, không chỉ kiểm tra từng coupon độc lập. Hai ưu đãi có thể đều hợp lệ khi đứng một mình nhưng tổ hợp của chúng bị cấm hoặc thay đổi cơ sở tính. Chính sách kết hợp cần xác định thứ tự và nhóm loại trừ rõ ràng.
+If other coupons exist, do not evaluate each coupon solely in isolation. Two promotions may each be valid on their own yet have their combination prohibited or alter each other's calculation base. Stacking policies must clearly specify ordering and exclusion groups.
 
-## 7. Điều kiện thời gian, nhóm khách hàng và lịch sử mua
+## 7. Time windows, customer segments, and purchase history
 
-### 7.1. Khoảng thời gian có biên rõ ràng
+### 7.1. Time intervals with clear boundaries
 
-Một quy ước dễ kiểm thử là:
+An easily testable convention is:
 
 ```text
 valid_from <= checked_at < valid_until
 ```
 
-Thời điểm bắt đầu được tính, thời điểm kết thúc không được tính. Nếu giao diện hiển thị “hết ngày 22”, cần chuyển yêu cầu ngày lịch và múi giờ của chiến dịch thành mốc thời gian chính xác, không tùy tiện lấy 23:59:59.
+The start time is inclusive; the end time is exclusive. If the UI displays “valid through the 22nd,” translate the calendar date and campaign timezone requirement into an exact timestamp rather than arbitrarily picking 23:59:59.
 
-Thời gian trên máy client không phải nguồn quyết định. Đồng hồ của nguồn có thẩm quyền cũng cần được vận hành nhất quán.
+Client device time is not the source of truth. The authoritative clock must also be operated consistently.
 
-Hạn của coupon và hạn giữ chỗ là hai điều kiện khác nhau. Một reservation còn hạn không mặc nhiên cho phép vượt thời hạn chiến dịch, trừ khi chính sách đã cam kết điều đó cho quyền đang giữ.
+Coupon expiration and reservation expiration are distinct conditions. An unexpired reservation does not implicitly override campaign expiration unless the policy explicitly guarantees that for held entitlements.
 
-Khi transaction chờ khóa lâu, kiểm tra thời gian phải dùng mốc phù hợp sau khi giành quyền xử lý bản ghi. Cần chốt rõ quyết định có hiệu lực tại điểm kiểm tra được bảo vệ, thay vì ngầm yêu cầu thời gian phản hồi qua mạng cũng phải trước hạn.
+When a transaction waits long on a lock, the time check must use an appropriate timestamp taken after acquiring record ownership. Specify that the decision holds at the protected checkpoint, rather than implicitly requiring network response latency to also beat the deadline.
 
-### 7.2. Nhóm khách hàng: tại lúc phát hành hay lúc sử dụng?
+### 7.2. Customer segment: at issuance or at redemption?
 
-Có hai chính sách khác nhau:
+There are two different policies:
 
-- **Theo ảnh chụp lúc cấp:** Đủ điều kiện khi nhận grant thì được giữ quyền trong thời hạn đã cam kết.
-- **Theo trạng thái hiện tại:** Khi xác nhận phải vẫn thuộc nhóm đủ điều kiện.
+- **Issuance snapshot:** Eligible when receiving the grant, retaining the right for the committed validity period.
+- **Current status:** Must still belong to the eligible segment at confirmation time.
 
-Ví dụ LEARN20 chọn cách thứ hai. Vì vậy một coupon đã được cấp không đủ chứng minh tài khoản vẫn còn tư cách sử dụng.
+The LEARN20 example chooses the second approach. Therefore, an already-issued coupon does not prove the account still qualifies at redemption.
 
-Nếu kiểm tra nhóm qua một dịch vụ khác, cần xác định độ mới, phiên bản, thời hạn chứng cứ và cách xử lý thu hồi. Một thuộc tính cũ trong token có chữ ký hợp lệ không tự trở thành thông tin hiện tại.
+If checking segment membership via another service, define freshness, version, evidence expiration, and revocation handling. A stale attribute inside a validly signed token does not become current truth.
 
-Không thể bảo đảm “luôn theo trạng thái mới nhất” giữa hai dịch vụ chỉ bằng hai lần gọi API rời rạc. Nếu điều kiện cần sự nhất quán chặt, phải có giao thức hoặc điểm quyết định có thẩm quyền tương ứng. Nếu chấp nhận ảnh chụp có thời hạn, chính sách phải nói rõ mức bảo đảm đó.
+You cannot guarantee “always up-to-date state” across two services using two disconnected API calls. If strict consistency is required, use an appropriate protocol or authoritative decision point. If a time-bounded snapshot is acceptable, the policy must state that guarantee clearly.
 
-### 7.3. “Khách mới” và “đơn đầu tiên” dễ có race condition
+### 7.3. “New customer” and “first order” are prone to race conditions
 
-Đây là điều kiện mở rộng thường gặp, dù không nằm trong chính sách LEARN20 ở trên.
+This is a common extended condition, though not part of the LEARN20 policy above.
 
-Giả sử điều kiện là chưa có lần mua thành công. Nếu hai checkout cùng đọc số đơn thành công bằng 0, cả hai có thể tự kết luận mình đủ điều kiện.
+Suppose the condition is having zero prior successful purchases. If two checkouts concurrently read a successful order count of 0, both may conclude they are eligible.
 
-Cần định nghĩa trước:
+Define upfront:
 
-1. Mua thành công là chốt đơn, thanh toán được ghi nhận, giao hàng hay một mốc khác?
-2. Hủy và hoàn có khôi phục tư cách khách mới không?
-3. Phạm vi là toàn nền tảng, tenant, cửa hàng hay chiến dịch?
-4. Thứ tự nghiệp vụ dựa trên nguồn ghi nhận nào khi thông báo bên ngoài đến trễ?
+1. Does a successful purchase mean order placement, payment captured, delivery, or another milestone?
+2. Do cancellations and refunds restore new-customer eligibility?
+3. Is the scope platform-wide, tenant, store, or campaign?
+4. Which authoritative record determines business ordering when external notifications arrive late?
 
-Chỉ khóa bản ghi coupon có thể ngăn dùng lại một grant, nhưng không ngăn một đường mua hàng khác thay đổi lịch sử của tài khoản. Những luồng ảnh hưởng cùng điều kiện phải đi qua cơ chế phối hợp chung.
+Locking only the coupon record can prevent reusing a grant, but does not prevent another purchase path from changing the account's history. Flows affecting the same condition must pass through a shared coordination mechanism.
 
-Một cách thiết kế là dùng bản ghi trạng thái khách hàng hoặc quyền “lần mua đầu” được kiểm soát trong cùng điểm xác nhận có thẩm quyền. Nếu cần giữ quyền trước thanh toán, phải có giao thức giữ và xác nhận tương ứng.
+One design uses a customer state record or “first-purchase” entitlement controlled at the same authoritative confirmation point. If holding the right before payment is required, provide a corresponding hold-and-confirm protocol.
 
-Không dùng một truy vấn `COUNT(*) = 0` tách rời rồi coi điều kiện được bảo vệ trước mọi giao dịch đồng thời.
+Never rely on a detached `COUNT(*) = 0` query and consider the condition protected against concurrent transactions.
 
-Khi request xác nhận bị gửi lại, cần trả kết quả gốc trước khi coi đây là một lần mua mới. Nếu lần đầu đã cập nhật lịch sử thành công, lần retry không được bị từ chối chỉ vì chính lần mua đó làm tài khoản không còn là khách mới.
+When a confirmation request is retried, return the original result before treating it as a new purchase. If the first attempt already updated history successfully, the retry must not be rejected simply because that purchase made the customer no longer new.
 
-## 8. Bảo vệ điều kiện một lần bằng trạng thái và transaction
+## 8. Protecting single-use conditions with state and transactions
 
-Với coupon cá nhân, có thể tách hai vòng đời:
+For personal coupons, two lifecycles can be separated:
 
-| Đối tượng | Các trạng thái minh họa |
+| Object | Illustrative states |
 | --- | --- |
 | Grant | ISSUED, REDEEMED, REVOKED |
 | Reservation | HELD, COMMITTED, RELEASED, EXPIRED |
 
-Grant hết hiệu lực theo thời gian vẫn phải bị từ chối dù chưa có worker đổi một trạng thái lưu sẵn. Không phụ thuộc hoàn toàn vào tác vụ nền để quyết định hạn dùng.
+A grant that has expired by time must still be rejected even if no background worker has updated a persisted status yet. Never rely solely on background jobs to enforce expiration.
 
-Reservation hết hạn cũng không đồng nghĩa grant đã dùng. Nếu chính sách cho thử lại, grant có thể vẫn chưa tiêu dùng, nhưng mọi lần giữ cũ phải được giải quyết đúng và không được hồi sinh trái phép.
+An expired reservation also does not automatically mean the grant was consumed. If policy permits retries, the grant may remain unconsumed, but all prior holds must be properly resolved and never unlawfully resurrected.
 
-### Các ràng buộc cần phối hợp
+### Constraints to coordinate
 
-- Một grant chỉ có một lần tiêu dùng hợp lệ.
-- Một tài khoản chỉ được hưởng số lần chính sách cho phép trong chiến dịch.
-- Một đơn không được nhận thêm coupon trái quy tắc cộng dồn.
-- Reservation, nếu bắt buộc, phải còn thuộc quyền sử dụng của thao tác đang xác nhận.
-- Mọi cập nhật quyền hưởng, đơn và hạn mức liên quan phải nhất quán.
+- A grant has at most one valid consumption.
+- An account may benefit only as many times as allowed by campaign policy.
+- An order must not receive additional coupons violating stacking rules.
+- A reservation, if required, must still be usable by the operation being confirmed.
+- All updates to entitlements, orders, and related limits must be consistent.
 
-Khác idempotency key không tạo quyền hưởng mới. Hai request có khóa khác nhau vẫn có thể tranh cùng một grant hoặc cùng quyền một lần của tài khoản.
+Different idempotency keys do not create new entitlements. Two requests with different keys can still compete for the same grant or the same per-account single-use entitlement.
 
-### Ví dụ UPDATE có điều kiện
+### Conditional UPDATE example
 
-Đoạn SQL sau dùng cú pháp PostgreSQL và chỉ minh họa việc tiêu dùng một grant cá nhân. Giả sử bảng có khóa duy nhất theo `(tenant_id, grant_id)`.
+The SQL snippet below uses PostgreSQL syntax and illustrates only consuming a personal grant. Assume the table has a unique key on `(tenant_id, grant_id)`.
 
 ```sql
 UPDATE coupon_grant
@@ -294,23 +294,23 @@ WHERE tenant_id = :tenant_id
 RETURNING grant_id;
 ```
 
-`checked_at` phải do nguồn thời gian có thẩm quyền cung cấp theo quy ước của transaction. Subject và tenant lấy từ ngữ cảnh xác thực; order đã được kiểm tra quyền và trạng thái.
+`checked_at` must come from an authoritative time source per transaction convention. Subject and tenant come from the authentication context; the order has already passed permission and state checks.
 
-Một dòng được trả về chỉ chứng minh thao tác này đã thắng điều kiện trên grant trong transaction hiện tại. Nó **chưa chứng minh** đủ điều kiện sản phẩm, audience, cộng dồn hoặc hạn mức. Các kiểm tra và cập nhật đó vẫn phải nằm trong đơn vị xử lý phù hợp.
+A returned row only proves this operation won the grant condition within the current transaction. It **does not prove** product, audience, stacking, or limit eligibility. Those checks and updates must still reside in the appropriate processing unit.
 
-Nếu không trả về dòng, không được bỏ điều kiện trạng thái rồi thử UPDATE lại vô điều kiện. Cần kiểm tra kết quả thao tác gốc hoặc trả xung đột nghiệp vụ thích hợp.
+If no row is returned, never drop the status predicate and retry an unconditional UPDATE. Inspect the original operation's result or return the appropriate business conflict.
 
-### Ràng buộc một lần mỗi tài khoản trong chiến dịch
+### Enforcing once-per-account within a campaign
 
-Nếu chính sách cho phép nhiều grant được phát nhưng chỉ một lần hưởng trong chiến dịch, khóa duy nhất trên từng grant là chưa đủ.
+If policy allows multiple grants to be issued yet only one redemption within the campaign, a unique lock per grant is insufficient.
 
-Có thể có bảng `coupon_campaign_consumption` với ràng buộc duy nhất:
+You can maintain a `coupon_campaign_consumption` table with a unique constraint:
 
 ```text
 UNIQUE (tenant_id, campaign_id, subject_id)
 ```
 
-Trong cùng transaction:
+Within the same transaction:
 
 ```sql
 INSERT INTO coupon_campaign_consumption (
@@ -330,26 +330,26 @@ DO NOTHING
 RETURNING redemption_id;
 ```
 
-Nếu không tạo được quyền tiêu dùng mới, transaction phải xử lý xung đột và rollback các cập nhật mới khác, trừ trường hợp đang trả lại đúng kết quả đã có của thao tác gốc.
+If a new consumption record cannot be created, the transaction must handle the conflict and roll back other new updates, unless it is returning the exact existing result of the original operation.
 
-Phạm vi ràng buộc phải phản ánh chính sách. Không thêm `policy_version` vào khóa chỉ để tránh xung đột nếu đổi phiên bản không cấp lại quyền hưởng.
+Constraint scope must mirror policy. Never add `policy_version` to the key merely to avoid conflicts if changing the version does not reissue the entitlement.
 
-Với hạn mức lớn hơn một, cần mô hình số lượng hoặc quyền cấp phát phù hợp. Không sửa ràng buộc một lần bằng cách bỏ hết bảo vệ đồng thời rồi đếm trong ứng dụng.
+For limits greater than one, use an appropriate counter or entitlement allocation model. Never alter a single-use constraint by removing concurrency protection and counting in application memory.
 
-### Idempotency là lớp bảo vệ riêng
+### Idempotency is a separate protection layer
 
-Bản ghi idempotency nên gắn tenant, chủ thể đã xác thực, loại thao tác và khóa, đồng thời lưu dấu vân tay yêu cầu.
+Idempotency records should bind tenant, authenticated subject, operation type, and key, while storing a request fingerprint.
 
-- Cùng khóa, cùng nội dung: trả kết quả gốc.
-- Cùng khóa, khác nội dung: từ chối xung đột.
-- Khác khóa, cùng grant hoặc quyền một lần: vẫn chịu ràng buộc nghiệp vụ.
-- Mất phản hồi sau commit: retry không tạo redemption mới.
+- Same key, same content: return original result.
+- Same key, different content: reject conflict.
+- Different key, same grant or single-use right: still governed by business constraints.
+- Response lost after commit: retry creates no new redemption.
 
-Trước khi trả dữ liệu đã lưu, vẫn phải kiểm tra người gọi có quyền truy cập kết quả tương ứng. Cache idempotency không được trở thành đường đọc kết quả của người khác.
+Before returning persisted data, still verify the caller has permission to access that result. The idempotency cache must never become a read path for another user's results.
 
-## 9. Luồng xác nhận phía máy chủ
+## 9. Server-side confirmation flow
 
-Client có thể gửi một yêu cầu gọn như:
+The client can send a concise request such as:
 
 ```http
 POST /orders/ord_816/coupon-redemptions
@@ -363,148 +363,148 @@ Content-Type: application/json
 }
 ```
 
-Không cần nhận các giá trị có tính quyết định như `isEligible`, `discountAmount` hoặc `grantOwnerId` từ client để làm căn cứ cấp quyền lợi.
+Do not accept decision-making fields such as `isEligible`, `discountAmount`, or `grantOwnerId` from the client as the basis for granting benefits.
 
-Một quy trình xác nhận có thể gồm:
+A confirmation workflow may consist of:
 
-1. Xác thực người gọi, kiểm tra cấu trúc request và chuẩn hóa mã theo quy tắc đã chốt.
-2. Chuẩn bị chứng cứ từ nguồn bên ngoài nếu cần, với hợp đồng về phiên bản và độ mới được chính sách chấp nhận.
-3. Bắt đầu transaction; lấy quyền xử lý bản ghi idempotency bằng cơ chế có ràng buộc duy nhất.
-4. Kiểm tra quyền truy cập kết quả cũ; nếu đã hoàn tất đúng thao tác, trả kết quả gốc.
-5. Khóa và tải dữ liệu cần thiết theo thứ tự nhất quán: đơn, grant, quyền hưởng và các tài nguyên liên quan.
-6. Kiểm tra tenant, chủ sở hữu, trạng thái đơn, phiên bản, trạng thái chính sách và chứng cứ nhóm khách hàng.
-7. Lấy thời điểm đánh giá có thẩm quyền; kiểm tra thời gian và reservation nếu có.
-8. Tính lại hoặc xác minh cơ sở tính tiền từ bản chụp máy chủ, kiểm tra điều kiện sản phẩm và cộng dồn.
-9. Chiếm quyền tiêu dùng và hạn mức bằng thao tác nguyên tử, cập nhật grant và quyền lợi trên đơn.
-10. Ghi redemption, kết quả idempotent và outbox nếu cần phát sự kiện; commit.
-11. Chỉ sau commit mới trả kết quả thành công.
+1. Authenticate caller, validate request schema, and canonicalize the code per agreed rules.
+2. Prepare external evidence if needed, under policy-accepted version and freshness contracts.
+3. Begin transaction; claim the idempotency record via a unique-constraint-backed mechanism.
+4. Check permission to access prior results; if the exact operation already completed, return the original result.
+5. Lock and load required data in a consistent order: order, grant, entitlement, and related resources.
+6. Verify tenant, owner, order status, version, policy status, and customer segment evidence.
+7. Capture authoritative evaluation timestamp; verify time window and reservation if applicable.
+8. Recalculate or verify pricing base from server snapshot; verify product conditions and stacking.
+9. Atomically claim consumption entitlement and limits; update grant and order benefit.
+10. Persist redemption, idempotent result, and outbox event if publishing; commit.
+11. Return success only after commit.
 
-Các lệnh “khóa” hoặc “lấy quyền xử lý” trong mô tả phải có triển khai thực sự, không phải một cờ trong bộ nhớ của một instance. Cần xử lý deadlock hoặc lỗi serialization bằng retry toàn bộ đơn vị transaction với định danh thao tác phù hợp.
+“Lock” or “claim” operations in this description must have real implementations, not an in-memory flag on one instance. Handle deadlocks or serialization errors by retrying the full transaction unit with the appropriate operation identity.
 
-Không nên giữ khóa cơ sở dữ liệu lâu trong khi chờ gọi mạng. Nếu điều kiện bên ngoài không thể được bảo vệ bằng chứng cứ có phiên bản hoặc một giao thức thích hợp, cần thừa nhận giới hạn nhất quán và thiết kế lại điểm quyết định.
+Avoid holding database locks long while waiting on network calls. If an external condition cannot be protected via versioned evidence or an appropriate protocol, acknowledge the consistency limitation and redesign the decision point.
 
-### Transaction thất bại không được để lại quyền lợi một phần
+### Failed transactions must not leave partial benefits
 
-Nếu cập nhật grant thành công nhưng chiếm hạn mức chiến dịch thất bại, phải rollback cả phần đã cập nhật grant. Tương tự, không commit redemption rồi mới sửa số tiền trên đơn trong một thao tác độc lập không có cơ chế khôi phục phù hợp.
+If updating the grant succeeds but claiming the campaign quota fails, roll back the grant update as well. Similarly, never commit a redemption and then adjust the order total in an independent operation without an appropriate recovery mechanism.
 
-Outbox giúp việc phát sự kiện đi cùng dữ liệu đã commit. Consumer vẫn cần xử lý thông điệp lặp an toàn; nhận lại sự kiện không được coi là một lần sử dụng coupon mới.
+An outbox keeps event publication aligned with committed data. Consumers must still process duplicate messages safely; receiving an event twice must not count as a new coupon usage.
 
-## 10. Các tình huống biên cần có chính sách rõ ràng
+## 10. Edge cases requiring explicit policies
 
-### Mã công khai và mã cá nhân
+### Public codes and personal codes
 
-Mã công khai không cần bí mật để an toàn; quyền sử dụng vẫn phải được kiểm soát theo chính sách. Mã cá nhân không được bảo vệ chỉ bằng việc khó đoán.
+Public codes do not rely on secrecy for safety; usage rights must still be enforced by policy. Personal codes must not be protected solely by unpredictability.
 
-Nếu mã có giá trị như một quyền có thể chuyển nhượng, cần coi việc nắm giữ mã theo đúng mô hình đó và bổ sung kiểm soát tiêu dùng, thu hồi, chuyển quyền. Không áp dụng lẫn lộn quy tắc coupon cá nhân không chuyển nhượng.
+If a code acts as a transferable bearer right, model holding the code accordingly and add consumption, revocation, and transfer controls. Do not mix rules for non-transferable personal coupons.
 
-### Chuẩn hóa chuỗi mã
+### Code string canonicalization
 
-Chốt trước mã có phân biệt chữ hoa, chữ thường hay không; có bỏ khoảng trắng đầu cuối hay không; bảng ký tự nào được chấp nhận. Dùng cùng quy tắc khi phát hành, tra cứu và kiểm tra tính duy nhất.
+Decide upfront whether codes are case-sensitive, whether leading/trailing whitespace is trimmed, and which character set is accepted. Use the same rule across issuance, lookup, and uniqueness checks.
 
-Không tự chuẩn hóa theo nhiều cách khác nhau ở các API, khiến cùng một quyền có các biến thể bị đếm hoặc kiểm soát khác nhau. Giới hạn độ dài đầu vào và dùng truy vấn có tham số, nhưng nhớ rằng chống lỗi cú pháp không thay thế kiểm tra quyền hưởng.
+Do not canonicalize differently across APIs, causing variants of the same entitlement to be counted or controlled inconsistently. Limit input lengths and use parameterized queries, remembering that syntax protection does not replace eligibility checks.
 
-### Thanh toán đến sau thời hạn giữ
+### Payments arriving after the hold expires
 
-Nếu hệ thống chờ thanh toán sau khi giữ coupon, cần quy định rõ cách xử lý khi thông báo thanh toán đến muộn.
+If the system awaits payment after holding a coupon, specify how late payment notifications are handled.
 
-Không hồi sinh reservation đã hết hạn nếu quota hoặc quyền giữ đã được cấp cho giao dịch khác. Có thể cần giữ lại quyền bằng một thiết kế khác, thử cấp mới có kiểm tra hoặc thực hiện bù theo chính sách.
+Never resurrect an expired reservation if quota or hold capacity has already been allocated to another transaction. You may need to retain capacity via a different design, attempt a newly validated allocation, or compensate per policy.
 
-Không âm thầm thu thêm tiền, xóa ưu đãi đã cam kết hoặc tự cho phép vượt hạn mức để giải quyết sự không khớp. Chính sách về thời điểm chốt giá, tiêu dùng coupon và xác nhận thanh toán phải được thiết kế cùng nhau.
+Never silently charge extra money, strip a committed promotion, or implicitly allow exceeding limits to resolve mismatches. Policies on price locking, coupon consumption, and payment confirmation must be designed together.
 
-Thông báo thanh toán phải được xác minh và liên kết đúng giao dịch. Một callback trên trình duyệt không phải bằng chứng đủ về việc thanh toán thành công.
+Payment notifications must be verified and bound to the right transaction. A browser callback is not sufficient proof of successful payment.
 
-### Hoàn tiền, hủy và phát hành lại
+### Refunds, cancellations, and reissuance
 
-Trong LEARN20, hoàn tiền không khôi phục quyền dùng coupon. Redemption vẫn tồn tại; điều chỉnh tài chính được ghi riêng.
+In LEARN20, refunds do not restore coupon usage rights. The redemption remains; financial adjustments are recorded separately.
 
-Nếu chính sách khác cho khôi phục quyền, cần một thao tác có định danh, lý do và tham chiếu lần sử dụng gốc, bảo đảm cùng sự kiện hoàn không khôi phục hai lần.
+If a different policy restores usage rights, require an operation with an identifier, reason, and reference to the original usage, ensuring duplicate refund events do not restore twice.
 
-Phát hành một grant mới cũng không tự xóa giới hạn “một lần mỗi tài khoản trong chiến dịch”. Nếu doanh nghiệp muốn cấp ngoại lệ, đó là quyền nghiệp vụ riêng cần được quản lý và ghi nhận.
+Issuing a new grant also does not automatically erase a “once per account per campaign” limit. If the business wants to grant an exception, that is a separate governed and audited business permission.
 
-### Thay đổi đơn sau khi đã áp dụng
+### Order modifications after coupon application
 
-Không cho một endpoint sửa đơn độc lập làm mất điều kiện coupon mà vẫn giữ nguyên quyền lợi. Các thay đổi như xóa dòng, đổi số lượng hoặc đổi kênh phải đi qua quy trình đánh giá lại, định giá lại hoặc điều chỉnh đã được chốt.
+Do not allow an independent order-edit endpoint to invalidate coupon conditions while keeping the discount. Changes such as removing line items, changing quantities, or switching channels must pass through re-evaluation, repricing, or agreed adjustments.
 
-Với đơn đã hoàn tất, không sửa lặng lẽ bản chụp giá lịch sử. Cần giữ khả năng giải thích mức giảm ban đầu và các điều chỉnh sau đó.
+For completed orders, never silently alter historical price snapshots. Preserve the ability to explain the original discount and subsequent adjustments.
 
-## 11. Kiểm thử bằng tình huống logic nghiệp vụ
+## 11. Testing with business logic scenarios
 
-Kiểm thử cần kết hợp đầu vào có vẻ hợp lệ với trạng thái hoặc trình tự không hợp lệ. Không chỉ thử mã đúng và mã sai.
+Tests should combine seemingly valid inputs with invalid states or sequences. Do not test only valid codes and invalid codes.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 | --- | --- |
-| Tài khoản khác biết mã cá nhân chính xác | Không tiêu dùng được grant không thuộc quyền |
-| Người sở hữu grant gửi đơn của tài khoản khác | Bị từ chối theo quyền trên đơn |
-| Grant và đơn ở hai tenant khác nhau | Không được áp dụng chéo phạm vi |
-| Client gửi isEligible=true và số tiền giảm lớn hơn | Máy chủ bỏ qua làm căn cứ quyết định, tự đánh giá |
-| Tổng giỏ đạt ngưỡng nhưng dòng đủ điều kiện không đạt | Từ chối điều kiện giá trị tối thiểu |
-| Cơ sở đủ điều kiện bằng đúng 500.000 VND | Đạt điều kiện ngưỡng của ví dụ |
-| Cơ sở đủ điều kiện là 499.999 VND | Không đạt điều kiện ngưỡng |
-| Xác nhận đúng tại valid_until | Không còn hiệu lực theo khoảng nửa mở |
-| Client sửa giờ thiết bị hoặc múi giờ | Không thay đổi quyền sử dụng |
-| Quote phiên bản 7 được gửi cho đơn phiên bản 8 | Không áp dụng mù quáng kết quả cũ |
-| Gọi API xác nhận mà chưa preview | Vẫn chịu đầy đủ kiểm tra bắt buộc |
-| Chiến dịch còn bản nháp hoặc thiếu phê duyệt | Không được áp dụng chỉ vì có code |
-| Audience đã bị thu hồi, chính sách yêu cầu trạng thái hiện tại | Không dựa vào tư cách cũ để xác nhận |
-| Nguồn audience bị lỗi và không có chứng cứ được chấp nhận | Kết quả chưa xác định; không cấp quyền lợi |
-| Hai request cùng grant với khóa khác nhau | Tối đa một lần tiêu dùng grant |
-| Hai grant khác nhau cùng tài khoản, chính sách một lần | Tối đa một lần tiêu dùng trong chiến dịch |
-| Cùng idempotency key nhưng nội dung khác | Báo xung đột, không tạo hiệu ứng mới |
-| Retry sau commit nhưng mất phản hồi | Trả kết quả đã có, không thêm redemption |
-| Hai coupon riêng lẻ hợp lệ nhưng cấm cộng dồn | Không xác nhận tổ hợp bị cấm |
-| Coupon được thu hồi cạnh tranh với xác nhận | Kết quả theo thứ tự được bảo vệ, không tạo trạng thái nửa chừng |
-| Hoàn tiền được thông báo nhiều lần | Không khôi phục quyền trái chính sách hoặc khôi phục lặp |
-| Quote hoặc reservation của người khác được gửi lại | Không trở thành quyền của người gửi |
-| Lịch sử mua thay đổi ở luồng khác trong lúc áp dụng coupon khách mới | Điều kiện được bảo vệ theo cơ chế phối hợp đã chọn |
+| Another account knows the exact personal code | Cannot consume a grant it does not own |
+| Grant owner submits another account's order | Rejected based on order authorization |
+| Grant and order belong to different tenants | Cannot be applied across scopes |
+| Client sends `isEligible=true` and larger discount amount | Server ignores them as decision basis and evaluates independently |
+| Cart total meets threshold but eligible items do not | Minimum spend condition rejected |
+| Eligible base equals exactly 500,000 VND | Meets the example threshold |
+| Eligible base is 499,999 VND | Fails the threshold |
+| Confirmation at exact `valid_until` | Expired under the half-open interval |
+| Client alters device clock or timezone | Does not alter eligibility |
+| Quote version 7 submitted for order version 8 | Does not blindly apply stale result |
+| Calling confirmation API without preview | Still undergoes all mandatory checks |
+| Campaign still in draft or lacking approval | Cannot be applied merely because a code exists |
+| Audience revoked while policy requires current status | Does not rely on stale status to confirm |
+| Audience source fails with no acceptable evidence | Outcome undetermined; no benefit granted |
+| Two requests for same grant with different keys | At most one grant consumption |
+| Two different grants for same account, once-per-campaign policy | At most one campaign consumption |
+| Same idempotency key with different payload | Conflict reported; no new side effect created |
+| Retry after commit due to lost response | Returns existing result; no extra redemption |
+| Two individually valid coupons prohibited from stacking | Prohibited combination not confirmed |
+| Coupon revoked concurrently with confirmation | Protected ordering outcome; no half-applied state |
+| Refund notified multiple times | Does not restore unlawfully or restore repeatedly |
+| Another user's quote or reservation replayed | Does not become the sender's entitlement |
+| Purchase history changes in another flow during new-customer coupon application | Condition protected per chosen coordination mechanism |
 
-Với các phép thử cạnh tranh, cần tạo điểm bắt đầu đủ đồng thời hoặc điều khiển vị trí chờ giữa các bước. Gửi tuần tự nhiều lần không tái hiện cùng một race condition.
+For concurrency tests, establish simultaneous start points or control wait points between steps. Sending sequential calls does not reproduce the same race condition.
 
-Sau kiểm thử, xác minh dữ liệu:
+After tests, verify data state:
 
 ```text
-không có redemption thành công cho chủ thể không có quyền
-không có grant được tiêu dùng quá số lần cho phép
-không có tài khoản vượt quyền hưởng của chiến dịch
-không có đơn nhận tổ hợp coupon bị cấm
-số tiền giảm khớp chính sách và phiên bản đơn đã xác nhận
-thao tác thất bại không để lại cập nhật quyền lợi một phần
-thao tác lặp không làm tăng số lần sử dụng hoặc giảm tiền thêm
+no successful redemption for an unauthorized subject
+no grant consumed beyond allowed count
+no account exceeding campaign entitlement limits
+no order receiving a prohibited coupon combination
+discount amount matches policy and confirmed order version
+failed operations leave no partial benefit updates
+repeated operations do not increase usage count or discount further
 ```
 
-Đặc biệt, hãy thử mất kết nối trước và sau commit. Client nhìn thấy lỗi mạng không chứng minh transaction đã rollback; lớp idempotency phải giải quyết được trạng thái không chắc chắn này.
+In particular, test connection drops before and after commit. A client observing a network error does not prove the transaction rolled back; the idempotency layer must resolve this uncertain state.
 
-## 12. Ghi nhận bằng chứng đủ để điều tra
+## 12. Recording sufficient evidence for investigation
 
-Mỗi lần quyết định hoặc sử dụng nên truy nguyên được:
+Each decision or usage should be traceable:
 
-- Chủ thể đã xác thực, tenant và quyền thao tác liên quan.
-- Grant, chiến dịch, phiên bản chính sách và chứng cứ audience đã dùng.
-- Đơn, phiên bản đơn và bản chụp cơ sở tính giá.
-- Thời điểm kiểm tra, outcome và mã lý do.
-- Reservation, redemption và tham chiếu thao tác idempotent.
-- Sự thay đổi trạng thái và số tiền được ghi nhận.
+- Authenticated subject, tenant, and relevant action permissions.
+- Grant, campaign, policy version, and audience evidence used.
+- Order, order version, and pricing base snapshot.
+- Evaluation timestamp, outcome, and reason codes.
+- Reservation, redemption, and idempotent operation reference.
+- State transitions and recorded monetary amounts.
 
-Phân biệt sự kiện “đánh giá đủ điều kiện”, “giữ quyền” và “đã tiêu dùng”. Nếu tất cả đều được ghi thành `coupon_success`, bộ phận vận hành có thể nhầm một preview với lợi ích đã cấp.
+Distinguish events for “eligibility evaluated,” “entitlement held,” and “redeemed.” If all are logged as `coupon_success`, operations may mistake a preview for a granted benefit.
 
-Không đưa mã cá nhân bí mật, token phiên hoặc thông tin thanh toán đầy đủ vào log. Có thể dùng grant ID và định danh tra cứu được phân quyền; nếu cần dấu vân tay của một giá trị dễ đoán, cân nhắc cơ chế có khóa phù hợp thay vì coi hash đơn giản là bảo vệ đầy đủ.
+Do not log secret personal codes, session tokens, or full payment details. Use grant IDs and authorized lookup identifiers; if a fingerprint of a guessable value is needed, consider an appropriately keyed mechanism instead of treating a plain hash as full protection.
 
-Cảnh báo nên ưu tiên những sai lệch có bằng chứng: grant bị tiêu dùng hai lần, chủ thể không khớp hoặc số tiền vượt chính sách. Nhiều lần không đủ ngưỡng có thể chỉ là người dùng thử giỏ hàng, chưa chứng minh có hành vi xấu.
+Alerts should prioritize evidence-backed anomalies: double-consumed grants, subject mismatches, or discounts exceeding policy. Repeated minimum-threshold failures may simply be a user experimenting with their cart, not proof of malicious activity.
 
-## 13. Một tình huống xuyên suốt
+## 13. An end-to-end walkthrough
 
-Tài khoản 193 dùng LEARN20 trên đơn phiên bản 7 có 600.000 VND hàng đủ điều kiện. Preview cho kết quả giảm 100.000 VND.
+Account 193 uses LEARN20 on order version 7 with 600,000 VND of eligible items. Preview returns a 100,000 VND discount.
 
-Sau đó khách xóa một dòng hàng, làm đơn lên phiên bản 8 và cơ sở đủ điều kiện còn 400.000 VND. Client vẫn gửi quote của phiên bản 7.
+The customer then removes a line item, bumping the order to version 8 and dropping the eligible base to 400,000 VND. The client still submits the quote from version 7.
 
-Một luồng an toàn sẽ:
+A safe flow will:
 
-1. Xác minh người gọi có quyền trên đơn và grant.
-2. Nhận ra quote không còn khớp phiên bản đơn.
-3. Tính lại hoặc yêu cầu báo giá mới theo chính sách.
-4. Kết luận đơn mới không đạt ngưỡng và không ghi redemption.
-5. Nếu đang có quyền giữ, giải quyết quyền giữ theo state machine, không tiêu dùng hoặc giải phóng lặp.
-6. Trả lý do phù hợp để khách biết cần điều chỉnh giỏ, đồng thời lưu bằng chứng nội bộ.
+1. Verify the caller has permissions on the order and grant.
+2. Detect that the quote no longer matches the order version.
+3. Recalculate or require a new quote per policy.
+4. Conclude the new order fails the threshold and record no redemption.
+5. If a hold exists, resolve the hold via the state machine without double consumption or duplicate release.
+6. Return an appropriate reason so the customer knows to adjust the cart, while persisting internal evidence.
 
-Nếu khách gửi lại request nhiều lần hoặc thay idempotency key, kết luận về quyền của đơn phiên bản 8 vẫn phải giữ nguyên. Nếu khách thêm hàng hợp lệ và tạo một thao tác mới, hệ thống có thể đánh giá lại; đây là thay đổi nghiệp vụ hợp lệ, không phải bỏ qua kiểm soát.
+If the customer resends the request or changes the idempotency key, the eligibility conclusion for order version 8 must remain unchanged. If the customer adds valid items and initiates a new operation, the system can re-evaluate; that is a legitimate business change, not a control bypass.
 
-Điều kiện được dùng coupon vì vậy phải gắn với **đúng người, đúng tài nguyên, đúng nội dung đơn, đúng chính sách và đúng thời điểm**. Quyết định cuối cùng chỉ có giá trị khi việc kiểm tra và ghi nhận quyền lợi được phối hợp để không thể bị vượt qua bằng sửa request, đổi thứ tự hoặc chạy đồng thời.
+Coupon redemption eligibility must therefore be bound to **the right person, right resource, right order contents, right policy, and right time**. The final decision holds value only when checking and recording the benefit are coordinated so they cannot be bypassed by tampering with requests, reordering steps, or running concurrently.

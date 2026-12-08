@@ -1,44 +1,44 @@
-# Thêm họ HighContrast vào ma trận sản phẩm của ví dụ Java
+# Adding the HighContrast Family to the Java Example Product Matrix
 
-**Chương:** Thêm họ sản phẩm  
-**Chuyên đề:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Học về abstract factory trong design pattern.
+**Chapter:** Adding Product Families  
+**Topic:** `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — Learning about the abstract factory in design patterns.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **loại sản phẩm** (ví dụ `Button`, `Checkbox`) với **họ sản phẩm** (ví dụ `Light`, `Dark`, `HighContrast`).
-- Thêm họ `HighContrast` vào một hệ thống Java đang sử dụng **Abstract Factory** mà không thêm nhánh chọn giao diện vào từng màn hình.
-- Xác định chính xác phần mã phải mở rộng, kiểm tra tính đồng bộ của các sản phẩm và nhận ra chi phí khi số loại sản phẩm tăng.
-- Hiểu vì sao kiểu dáng tương phản cao là một yêu cầu thiết kế giao diện cần kiểm chứng, chứ không chỉ là đổi tên lớp.
+- Distinguish **product types** (such as `Button`, `Checkbox`) from **product families** (such as `Light`, `Dark`, `HighContrast`).
+- Add the `HighContrast` family to a Java system using **Abstract Factory** without adding theme-selection branches inside each screen.
+- Identify the exact code that must be extended, verify product consistency, and recognize the cost as the number of product types grows.
+- Understand why high-contrast styling is a UI design requirement that needs verification, rather than merely renaming classes.
 
-## 1. Đặt vấn đề: mở rộng theo chiều họ sản phẩm
+## 1. Problem Statement: Extending Along the Product Family Dimension
 
-Giả sử ứng dụng Java có màn hình cài đặt với hai loại thành phần giao diện: nút bấm (`Button`) và ô chọn (`Checkbox`). Ban đầu, ứng dụng hỗ trợ hai họ kiểu dáng `Light` và `Dark`. Mỗi họ cung cấp **đủ cả hai loại thành phần** và chúng phải nhất quán về màu chữ, màu nền, đường viền, trạng thái được chọn và trạng thái nhận tiêu điểm.
+Suppose a Java application has a preferences screen with two types of UI components: a button (`Button`) and a checkbox (`Checkbox`). Initially, the application supports two style families: `Light` and `Dark`. Each family provides **both component types**, and they must be consistent in text color, background color, border, checked state, and focus state.
 
-Một yêu cầu mới xuất hiện: người dùng cần chế độ **HighContrast** để dễ phân biệt văn bản, đường viền và dấu chọn. Ta muốn thêm họ này mà không sửa logic của màn hình cài đặt.
+A new requirement arrives: users need a **HighContrast** mode to easily distinguish text, borders, and checkmarks. We want to add this family without modifying the logic of the preferences screen.
 
-Ma trận sản phẩm sau khi mở rộng là:
+The product matrix after extension is:
 
-| Họ sản phẩm (factory cụ thể) | `Button` | `Checkbox` |
+| Product family (concrete factory) | `Button` | `Checkbox` |
 | --- | --- | --- |
 | `Light` (`LightFactory`) | `LightButton` | `LightCheckbox` |
 | `Dark` (`DarkFactory`) | `DarkButton` | `DarkCheckbox` |
 | **`HighContrast` (`HighContrastFactory`)** | **`HighContrastButton`** | **`HighContrastCheckbox`** |
 
-Đọc ma trận **theo cột** để thấy các loại sản phẩm có cùng giao diện lập trình; đọc **theo hàng** để thấy một họ gồm những sản phẩm phối hợp được với nhau. Thêm `HighContrast` là **thêm một hàng**, không phải thêm một cột.
+Read the matrix **by column** to see product types that share the same programming interface; read **by row** to see a family consisting of products designed to work together. Adding `HighContrast` means **adding a row**, not adding a column.
 
-Trong Abstract Factory:
+In Abstract Factory:
 
-- **Abstract products** là các giao diện `Button` và `Checkbox`.
-- **Abstract factory** là giao diện `UiFactory` khai báo `createButton()` và `createCheckbox()`.
-- **Concrete products** là các lớp như `HighContrastButton` và `HighContrastCheckbox`.
-- **Concrete factory** là `HighContrastFactory`, chịu trách nhiệm tạo đúng các sản phẩm thuộc họ mới.
-- **Client** là `PreferencesScreen`, chỉ biết các giao diện trừu tượng.
+- **Abstract products** are the `Button` and `Checkbox` interfaces.
+- **Abstract factory** is the `UiFactory` interface declaring `createButton()` and `createCheckbox()`.
+- **Concrete products** are classes such as `HighContrastButton` and `HighContrastCheckbox`.
+- **Concrete factory** is `HighContrastFactory`, responsible for creating the exact products belonging to the new family.
+- **Client** is `PreferencesScreen`, which knows only the abstract interfaces.
 
-## 2. Quy tắc mở rộng và sơ đồ quan hệ
+## 2. Extension Rules and Relationship Diagram
 
-Một lần chọn factory phải quyết định kiểu dáng cho **toàn bộ màn hình**. Nếu nút bấm được tạo từ `HighContrastFactory` còn ô chọn lấy từ `DarkFactory`, giao diện có thể trở nên thiếu nhất quán. Client vì thế nhận **một** `UiFactory` và yêu cầu mọi sản phẩm thông qua factory đó.
+A single factory choice must determine the styling for the **entire screen**. If the button is created from `HighContrastFactory` while the checkbox comes from `DarkFactory`, the UI can become inconsistent. Therefore, the client receives **one** `UiFactory` and requests every product through that factory.
 
 ```mermaid
 classDiagram
@@ -65,25 +65,25 @@ classDiagram
     UiFactory <|.. HighContrastFactory
     Button <|.. HighContrastButton
     Checkbox <|.. HighContrastCheckbox
-    HighContrastFactory ..> HighContrastButton : tao
-    HighContrastFactory ..> HighContrastCheckbox : tao
-    PreferencesScreen --> UiFactory : nhan qua constructor
-    PreferencesScreen --> Button : su dung
-    PreferencesScreen --> Checkbox : su dung
+    HighContrastFactory ..> HighContrastButton : creates
+    HighContrastFactory ..> HighContrastCheckbox : creates
+    PreferencesScreen --> UiFactory : receives via constructor
+    PreferencesScreen --> Button : uses
+    PreferencesScreen --> Checkbox : uses
 ```
 
-Các lớp `Light*` và `Dark*` cũng triển khai đúng những giao diện tương ứng; sơ đồ chỉ tập trung vào họ mới để dễ theo dõi. Đường phụ thuộc quan trọng là `PreferencesScreen → UiFactory`, thay vì `PreferencesScreen → HighContrastButton`.
+The `Light*` and `Dark*` classes also implement the corresponding interfaces; the diagram focuses on the new family for clarity. The key dependency is `PreferencesScreen → UiFactory`, rather than `PreferencesScreen → HighContrastButton`.
 
-## 3. Ví dụ Java hoàn chỉnh
+## 3. Complete Java Example
 
-Ví dụ dùng `render()` để **in mô tả thuộc tính hiển thị ra console**, giúp quan sát sự khác biệt giữa các họ mà không phụ thuộc thư viện giao diện. Đây là mô hình minh họa cấu trúc Abstract Factory, không phải bộ điều khiển giao diện hay chứng nhận khả năng truy cập thực tế.
+The example uses `render()` to **print a description of display properties to the console**, making it easy to observe differences between families without depending on a UI library. This is a model illustrating the structure of Abstract Factory, not an actual UI toolkit or proof of real-world accessibility compliance.
 
-Lưu toàn bộ mã dưới đây vào tệp **`AbstractFactoryHighContrastDemo.java`**. Mã dùng cú pháp Java 8 trở lên.
+Save all the code below into a file named **`AbstractFactoryHighContrastDemo.java`**. The code uses Java 8 syntax or higher.
 
 ```java
 import java.util.Locale;
 
-// 1. Hai loại sản phẩm: client chỉ phụ thuộc vào các interface này.
+// 1. Two product types: the client depends only on these interfaces.
 interface Button {
     String render();
 }
@@ -92,13 +92,13 @@ interface Checkbox {
     String render();
 }
 
-// 2. Hợp đồng cho MỌI họ sản phẩm.
+// 2. Contract for EVERY product family.
 interface UiFactory {
     Button createButton();
     Checkbox createCheckbox();
 }
 
-// 3. Họ Light hiện có.
+// 3. Existing Light family.
 final class LightButton implements Button {
     @Override
     public String render() {
@@ -125,7 +125,7 @@ final class LightFactory implements UiFactory {
     }
 }
 
-// 4. Họ Dark hiện có.
+// 4. Existing Dark family.
 final class DarkButton implements Button {
     @Override
     public String render() {
@@ -152,7 +152,7 @@ final class DarkFactory implements UiFactory {
     }
 }
 
-// 5. Hai sản phẩm MỚI thuộc cùng họ HighContrast.
+// 5. Two NEW products belonging to the same HighContrast family.
 final class HighContrastButton implements Button {
     @Override
     public String render() {
@@ -169,7 +169,7 @@ final class HighContrastCheckbox implements Checkbox {
     }
 }
 
-// 6. Factory MỚI trả về đúng cặp sản phẩm HighContrast.
+// 6. NEW factory returning the matching pair of HighContrast products.
 final class HighContrastFactory implements UiFactory {
     @Override
     public Button createButton() {
@@ -182,7 +182,7 @@ final class HighContrastFactory implements UiFactory {
     }
 }
 
-// 7. Client không cần biết lớp cụ thể của các thành phần.
+// 7. Client does not need to know the concrete component classes.
 final class PreferencesScreen {
     private final Button saveButton;
     private final Checkbox notificationsCheckbox;
@@ -198,7 +198,7 @@ final class PreferencesScreen {
     }
 }
 
-// 8. Composition root: chọn factory một lần, tại ranh giới ứng dụng.
+// 8. Composition root: choose the factory once, at the application boundary.
 public final class AbstractFactoryHighContrastDemo {
     private static UiFactory factoryFor(String theme) {
         switch (theme.trim().toLowerCase(Locale.ROOT)) {
@@ -222,92 +222,92 @@ public final class AbstractFactoryHighContrastDemo {
 }
 ```
 
-### Chạy và quan sát
+### Run and Observe
 
-Trong thư mục chứa tệp Java:
+In the directory containing the Java file:
 
 ```bash
 javac -encoding UTF-8 AbstractFactoryHighContrastDemo.java
 java AbstractFactoryHighContrastDemo high-contrast
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Button[HighContrast]: bg=#000000, fg=#FFFFFF, border=3px #FFFF00, focus=3px #00FFFF
 Checkbox[HighContrast]: bg=#000000, fg=#FFFFFF, mark=#FFFF00, border=3px #FFFF00, focus=3px #00FFFF
 ```
 
-Thay đối số bằng `light` hoặc `dark` để thấy cùng `PreferencesScreen` sử dụng các họ khác nhau. Đối số không được hỗ trợ, chẳng hạn `blue`, tạo `IllegalArgumentException` thay vì âm thầm phối trộn giao diện. Nếu không truyền đối số, ví dụ chọn `high-contrast` để tiện quan sát tính năng mới.
+Replace the argument with `light` or `dark` to see the same `PreferencesScreen` use different families. An unsupported argument, such as `blue`, throws `IllegalArgumentException` instead of silently mixing UI styles. If no argument is passed, the example defaults to `high-contrast` so the new feature can be observed conveniently.
 
-## 4. Thực tế đã thay đổi những đâu?
+## 4. What Actually Changed?
 
-Nếu dự án trước đó đã có `Button`, `Checkbox`, `UiFactory`, `LightFactory`, `DarkFactory` và `PreferencesScreen`, quy trình bổ sung họ `HighContrast` gồm:
+If the project previously had `Button`, `Checkbox`, `UiFactory`, `LightFactory`, `DarkFactory`, and `PreferencesScreen`, the process of adding the `HighContrast` family consists of:
 
-1. **Xác định toàn bộ abstract products:** ở đây là `Button` và `Checkbox`. Một họ mới phải có hiện thực cho từng loại trong hợp đồng của factory.
-2. **Tạo sản phẩm cụ thể:** viết `HighContrastButton implements Button` và `HighContrastCheckbox implements Checkbox`, bảo đảm chúng cùng dùng quy tắc tương phản cao.
-3. **Tạo factory cụ thể:** viết `HighContrastFactory implements UiFactory` và triển khai **đủ** `createButton()` lẫn `createCheckbox()`.
-4. **Đăng ký lựa chọn tại điểm khởi tạo:** thêm nhánh `high-contrast` trong `factoryFor()` (hoặc đăng ký trong cấu hình/DI container của ứng dụng thực tế).
-5. **Kiểm tra cặp sản phẩm và khả năng hiển thị:** chạy với ba chủ đề, xác nhận không trộn họ và không làm hỏng hai họ cũ.
+1. **Identify all abstract products:** here, `Button` and `Checkbox`. A new family must provide an implementation for every product type in the factory contract.
+2. **Create concrete products:** write `HighContrastButton implements Button` and `HighContrastCheckbox implements Checkbox`, ensuring they share the same high-contrast rules.
+3. **Create a concrete factory:** write `HighContrastFactory implements UiFactory` and implement **both** `createButton()` and `createCheckbox()`.
+4. **Register the selection at the startup point:** add the `high-contrast` branch in `factoryFor()` (or register it in the configuration/DI container of a real application).
+5. **Verify the product pair and rendering:** run with all three themes, confirming that families are not mixed and the two existing families are not broken.
 
-Điểm quan trọng: `PreferencesScreen` **không có** `if (theme.equals("high-contrast"))` hay lời gọi `new HighContrastButton()`. Lớp này chỉ nhận `UiFactory`. Nhờ vậy, thêm một **họ mới** thường không đòi hỏi sửa các client hiện có. Điểm chọn factory của ứng dụng vẫn cần biết cách ánh xạ cấu hình `high-contrast` sang `HighContrastFactory`.
+Key point: `PreferencesScreen` **does not contain** `if (theme.equals("high-contrast"))` or calls to `new HighContrastButton()`. This class only receives a `UiFactory`. As a result, adding a **new family** typically does not require modifying existing clients. The application's factory-selection point still needs to know how to map the `high-contrast` configuration to `HighContrastFactory`.
 
-Trong mã thực tế, mỗi lớp có thể nằm trong tệp riêng và được tổ chức theo package. Việc đặt cùng một tệp ở đây chỉ nhằm giúp chạy thử trọn vẹn mà không phải tạo nhiều tệp phụ.
+In production code, each class can reside in its own file and be organized into packages. Placing them all in one file here is solely to make the example easy to run in full without creating multiple helper files.
 
-## 5. Vì sao phải thêm đủ cả họ?
+## 5. Why Must the Entire Family Be Added?
 
-Giả sử chỉ tạo `HighContrastButton` rồi tái sử dụng `DarkCheckbox` trong `HighContrastFactory`:
+Suppose you only create `HighContrastButton` and reuse `DarkCheckbox` inside `HighContrastFactory`:
 
 ```java
-// Phản ví dụ: factory khai báo HighContrast nhưng trộn sản phẩm Dark.
+// Counter-example: factory claims to be HighContrast but mixes in a Dark product.
 final class MixedHighContrastFactory implements UiFactory {
     public Button createButton() { return new HighContrastButton(); }
-    public Checkbox createCheckbox() { return new DarkCheckbox(); } // Sai ý đồ của họ
+    public Checkbox createCheckbox() { return new DarkCheckbox(); } // Violates family intent
 }
 ```
 
-Đoạn này **vẫn biên dịch** vì `DarkCheckbox` thỏa interface `Checkbox`, nhưng vi phạm tính nhất quán về trải nghiệm: ô chọn không còn dùng quy ước viền và dấu chọn tương phản cao. Abstract Factory giúp tập trung trách nhiệm lựa chọn họ vào một nơi; bản thân hệ kiểu Java **không tự chứng minh** các sản phẩm trả về thuộc cùng một họ về mặt ngữ nghĩa.
+This code **still compiles** because `DarkCheckbox` satisfies the `Checkbox` interface, yet it violates experience consistency: the checkbox no longer follows high-contrast border and checkmark conventions. Abstract Factory centralizes family selection in one place; Java's type system itself **does not automatically prove** that the returned products belong to the same family semantically.
 
-Do đó cần kiểm tra hợp đồng ở hai mức:
+Therefore, the contract must be verified at two levels:
 
-| Mức kiểm tra | Câu hỏi | Cách kiểm chứng |
+| Verification level | Question | How to verify |
 | --- | --- | --- |
-| Kiểu dữ liệu | Các factory trả về đủ `Button` và `Checkbox`? | Trình biên dịch kiểm tra `implements UiFactory`. |
-| Quy ước họ sản phẩm | Factory `HighContrast` có thực sự tạo cả hai sản phẩm HighContrast? | Unit test, kiểm tra lớp cụ thể hoặc các thuộc tính đầu ra. |
-| Trải nghiệm người dùng | Chữ, dấu chọn, viền và focus có phân biệt rõ? | Xem trên giao diện thật; kiểm tra bàn phím, trạng thái và độ tương phản. |
-| Tương thích ngược | Hai họ `Light` và `Dark` còn hoạt động như cũ? | Chạy lại các tình huống của cả hai họ. |
+| Data types | Does the factory return valid `Button` and `Checkbox` instances? | The compiler checks `implements UiFactory`. |
+| Family convention | Does the `HighContrast` factory actually create both HighContrast products? | Unit tests, concrete class checks, or output properties. |
+| User experience | Are text, checkmarks, borders, and focus clearly distinguishable? | Inspect on a real UI; test keyboard navigation, states, and contrast. |
+| Backward compatibility | Do the `Light` and `Dark` families still work as before? | Re-run scenarios for both existing families. |
 
-Ví dụ dùng chữ trắng `#FFFFFF` trên nền đen `#000000` (tỷ lệ tương phản lý thuyết 21:1 cho hai màu đó), viền vàng dày và tín hiệu focus màu cyan để diễn đạt mục đích của `HighContrast`. Một giao diện thực tế còn cần kiểm tra trạng thái hover/disabled/checked, khả năng điều hướng bằng bàn phím, tên truy cập của thành phần, độ phân biệt dưới các thiết lập hệ điều hành và cách công nghệ hỗ trợ đọc nội dung. **Không thể kết luận toàn bộ giao diện đạt tiêu chuẩn accessibility chỉ từ các chuỗi mô tả trong ví dụ.**
+The example uses white text `#FFFFFF` on a black background `#000000` (a theoretical 21:1 contrast ratio for those two colors), thick yellow borders, and a cyan focus indicator to express the intent of `HighContrast`. A real UI must also verify hover/disabled/checked states, keyboard navigation, accessible component names, legibility under OS settings, and how assistive technologies read content. **You cannot conclude that an entire UI meets accessibility standards solely from the descriptive strings in this example.**
 
-## 6. Chiều mở rộng dễ và chiều mở rộng tốn công
+## 6. Easy vs. Costly Extension Dimensions
 
-Abstract Factory phù hợp khi có **nhiều loại sản phẩm phải đi cùng nhau**, đồng thời ứng dụng thường bổ sung các họ hoàn chỉnh.
+Abstract Factory fits well when **multiple product types must go together** and the application frequently adds complete families.
 
-- **Thêm một họ** (`HighContrast`): thêm một lớp factory cụ thể và một lớp sản phẩm cho mỗi abstract product đang có; thường giữ nguyên `UiFactory`, `Button`, `Checkbox` và các client.
-- **Thêm một loại sản phẩm** (ví dụ `Dialog`): phải bổ sung `createDialog()` vào `UiFactory`, tạo interface `Dialog` và triển khai `LightDialog`, `DarkDialog`, `HighContrastDialog`; sau đó cập nhật **mọi** factory cụ thể. Đây là thay đổi theo cột của ma trận, có ảnh hưởng rộng hơn.
+- **Adding a family** (`HighContrast`): add one concrete factory class and one product class for each existing abstract product; `UiFactory`, `Button`, `Checkbox`, and clients usually remain unchanged.
+- **Adding a product type** (for example `Dialog`): you must add `createDialog()` to `UiFactory`, create the `Dialog` interface, and implement `LightDialog`, `DarkDialog`, and `HighContrastDialog`; then update **every** concrete factory. This is a column-wise change in the matrix and has a broader impact.
 
-Với **m** họ và **n** loại sản phẩm, cách cài đặt tách lớp như ví dụ thường có khoảng **m × n lớp sản phẩm cụ thể**, cộng thêm các factory. Số lượng lớp tăng là chi phí đánh đổi cho khả năng thay cả họ một cách nhất quán.
+With **m** families and **n** product types, a class-per-cell implementation like this example typically has about **m × n concrete product classes**, plus the factories. The growing number of classes is the trade-off for being able to swap an entire family consistently.
 
-Nếu ứng dụng chỉ đổi vài giá trị màu sắc mà không có các nhóm đối tượng cần tạo đồng bộ, một `Theme`/`ColorPalette` hoặc bộ design tokens có thể đơn giản hơn. Abstract Factory phát huy giá trị rõ nhất khi các sản phẩm có hiện thực, hành vi hoặc quy tắc khởi tạo khác nhau theo họ.
+If an application only swaps a few color values without needing synchronized groups of objects, a `Theme`/`ColorPalette` or a set of design tokens can be simpler. Abstract Factory shows its clearest value when products differ by family in implementation, behavior, or instantiation rules.
 
-## 7. Các lỗi thường gặp khi tích hợp HighContrast
+## 7. Common Mistakes When Integrating HighContrast
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo sản phẩm mới nhưng quên `HighContrastFactory` | Ứng dụng không có điểm tạo cả họ | Thêm factory triển khai đầy đủ `UiFactory`. |
-| Tạo `HighContrastButton` trực tiếp trong `PreferencesScreen` | Client phụ thuộc lớp cụ thể, khó đổi họ | Chỉ tạo sản phẩm qua factory được inject. |
-| Factory trả về `HighContrastButton` và `DarkCheckbox` | Các thành phần hiển thị lệch quy ước | Kiểm thử tính nhất quán ở mức factory. |
-| Chọn theme riêng ở từng widget | Cùng màn hình có thể dùng nhiều họ | Chọn một factory tại composition root. |
-| Thêm họ mới nhưng không cập nhật cấu hình chọn factory | Người dùng không thể kích hoạt chế độ mới | Đăng ký `high-contrast` tại nơi ánh xạ theme. |
-| Chỉ đổi màu chữ mà bỏ qua focus/selected/disabled | Khó thao tác dù độ tương phản văn bản cao | Kiểm tra đủ trạng thái trên giao diện chạy thật. |
+| Creating new products but forgetting `HighContrastFactory` | The application has no way to instantiate the whole family | Add a factory implementing all of `UiFactory`. |
+| Instantiating `HighContrastButton` directly in `PreferencesScreen` | Client depends on concrete classes, hard to switch families | Create products only through the injected factory. |
+| Factory returns `HighContrastButton` and `DarkCheckbox` | Components render with mismatched conventions | Test consistency at the factory level. |
+| Choosing the theme individually per widget | The same screen can end up mixing multiple families | Select one factory at the composition root. |
+| Adding a new family without updating factory selection config | Users cannot activate the new mode | Register `high-contrast` where themes are mapped. |
+| Changing only text color while ignoring focus/selected/disabled states | Hard to operate despite high text contrast | Verify all states on a real running UI. |
 
-## 8. Bài tự kiểm tra
+## 8. Self-Check Exercises
 
-1. Nếu `UiFactory` có thêm `createSlider()`, bạn phải thay đổi những lớp nào để bảo toàn hợp đồng? **Gợi ý:** đây là thêm *loại sản phẩm*, nên mọi factory cụ thể đều phải được cập nhật.
-2. Vì sao `HighContrastFactory` có thể trả về `DarkCheckbox` mà trình biên dịch vẫn chấp nhận? **Gợi ý:** kiểu trả về đúng `Checkbox`, nhưng quy ước cùng họ là ràng buộc ngữ nghĩa.
-3. Khi người dùng chọn `high-contrast`, nên đặt logic phân nhánh ở `PreferencesScreen`, trong từng widget hay ở điểm khởi tạo ứng dụng? **Đáp án:** tại điểm khởi tạo (ví dụ `factoryFor()`), rồi truyền một `UiFactory` vào client.
-4. Hãy thử tạo `HighContrastDialog` khi bổ sung loại sản phẩm `Dialog`. Bạn cần cập nhật những factory nào? **Đáp án:** `LightFactory`, `DarkFactory`, `HighContrastFactory` và interface `UiFactory`.
+1. If `UiFactory` adds `createSlider()`, which classes must you modify to preserve the contract? **Hint:** this adds a *product type*, so every concrete factory must be updated.
+2. Why can `HighContrastFactory` return `DarkCheckbox` and still be accepted by the compiler? **Hint:** the return type satisfies `Checkbox`, whereas belonging to the same family is a semantic constraint.
+3. When a user selects `high-contrast`, should the branching logic live in `PreferencesScreen`, inside each widget, or at the application startup point? **Answer:** at the startup point (for example `factoryFor()`), which then passes a single `UiFactory` to the client.
+4. Try creating `HighContrastDialog` when adding the `Dialog` product type. Which factories do you need to update? **Answer:** `LightFactory`, `DarkFactory`, `HighContrastFactory`, and the `UiFactory` interface.
 
-## Kết luận
+## Conclusion
 
-Trong bài toán **Thêm họ sản phẩm**, yêu cầu “thêm HighContrast” được chuyển thành một thao tác rõ ràng: **bổ sung một hàng vào ma trận sản phẩm**. Ta tạo `HighContrastButton`, `HighContrastCheckbox` và `HighContrastFactory`, sau đó cho ứng dụng lựa chọn factory mới tại điểm khởi tạo. `PreferencesScreen` vẫn làm việc với `Button`, `Checkbox` và `UiFactory` như trước. Đây là lợi ích cốt lõi của Abstract Factory khi cần tạo các sản phẩm thuộc **cùng một họ tương thích** và đổi cả họ mà không sửa logic client.
+In the problem of **Adding Product Families**, the requirement to "add HighContrast" translates into a clear operation: **adding a row to the product matrix**. You create `HighContrastButton`, `HighContrastCheckbox`, and `HighContrastFactory`, then let the application select the new factory at startup. `PreferencesScreen` continues working with `Button`, `Checkbox`, and `UiFactory` just as before. This is the core benefit of Abstract Factory when you need to create products belonging to the **same compatible family** and swap the entire family without modifying client logic.

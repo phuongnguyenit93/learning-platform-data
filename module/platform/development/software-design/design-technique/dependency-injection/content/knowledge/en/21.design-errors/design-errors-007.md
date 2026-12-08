@@ -1,17 +1,17 @@
-# Truyền một túi phụ thuộc tổng quát để che giấu nhu cầu thực sự
+# Passing a generic dependency bag to hide real needs
 
-Một lớp có thể trông như đã áp dụng **Dependency Injection (DI)** vì nó nhận một đối tượng qua constructor, nhưng vẫn che giấu phần lớn nhu cầu thực sự. Ví dụ, thay vì nhận `OrderStore`, `NoticeSender` và `Clock`, lớp chỉ nhận một `Dependencies` hoặc `ApplicationContext` có phương thức `get(Class<T>)`. Sau đó, nó tự tìm mọi cộng tác viên bên trong chiếc “túi” này.
+A class can look as though it uses **Dependency Injection (DI)** because it accepts an object through its constructor, while still hiding most of its true needs. For instance, instead of accepting `OrderStore`, `NoticeSender`, and `Clock`, the class accepts only a `Dependencies` or `ApplicationContext` offering `get(Class<T>)`. It then looks up every collaborator itself inside this "bag."
 
-Cách làm ấy thường được gọi là **dependency bag** (*túi phụ thuộc tổng quát*) hoặc một biến thể của **Service Locator**. Nó di chuyển thao tác tra cứu từ biến toàn cục sang một object được truyền vào, nhưng **chưa thực hiện đầy đủ mục tiêu thiết kế của constructor injection**: người đọc constructor vẫn không biết lớp cần những gì để hoạt động.
+This practice is commonly called a **dependency bag** or a variant of **Service Locator**. It moves lookup out of a global variable into an object passed in, yet **fails to achieve the design purpose of constructor injection**: a reader of the constructor still has no idea what the class needs in order to function.
 
-Bài thuộc chương **Lỗi thiết kế** của module **Dependency Injection**. Mục tiêu là nhận diện dependency bag, hiểu vì sao nó làm suy yếu Inversion of Control (IoC), phân biệt một “túi mọi dịch vụ” với đối tượng cấu hình có ý nghĩa, rồi refactor sang constructor injection bằng Java 17 thuần. Ta cũng xem xét cách giữ composition root, scope, vòng đời và kiểm thử ở ranh giới phù hợp trước khi cân nhắc DI container.
+This lesson belongs to the **Design Errors** chapter of the **Dependency Injection** module. The goal is to recognize a dependency bag, understand why it undermines Inversion of Control (IoC), distinguish an "omnibus service bag" from a meaningful configuration object, and refactor to constructor injection in plain Java 17. We also examine how to keep the composition root, scope, lifecycle, and testing at the right boundaries before considering a DI container.
 
-## 1. Dấu hiệu của dependency bag
+## 1. Signs of a dependency bag
 
-Một API đáng nghi thường có hình dạng:
+A suspicious API often looks like this:
 
 ~~~java
-// Minh họa chống mẫu: lớp nghiệp vụ nhận một túi không giới hạn.
+// Illustrates an anti-pattern: business class receives an unbounded bag.
 final class CheckoutService {
     private final Dependencies dependencies;
 
@@ -24,30 +24,30 @@ final class CheckoutService {
         PaymentGateway payment = dependencies.get(PaymentGateway.class);
         AuditSink audit = dependencies.get(AuditSink.class);
 
-        // Xử lý đơn hàng...
-        return null; // Chỉ là mã minh họa ý tưởng.
+        // Process order...
+        return null; // Conceptual code only.
     }
 }
 ~~~
 
-Constructor chỉ tiết lộ rằng `CheckoutService` cần một `Dependencies`; nó không nói rõ service phụ thuộc vào repository, cổng thanh toán và audit. Muốn biết, người đọc phải đi sâu vào thân phương thức, các nhánh điều kiện, helper và đôi khi cả code kế thừa.
+The constructor reveals only that `CheckoutService` needs a `Dependencies`; it does not state that the service depends on a repository, payment gateway, and audit sink. To find out, readers must dig into method bodies, conditional branches, helpers, and sometimes inherited code.
 
-Một số dấu hiệu tương tự:
+Related warning signs:
 
-- Constructor nhận `Map<String, Object>`, `Map<Class<?>, Object>`, `ServiceRegistry`, `BeanProvider` hoặc một `ApplicationContext` đa năng rồi tra cứu dependency tùy ý.
-- Một object tên `Services` có hàng chục getter cho repository, HTTP client, clock, message broker, feature flag và mọi component khác; mọi service đều được tiêm nguyên object.
-- Trong method nghiệp vụ xuất hiện `context.getBean(...)`, `registry.resolve(...)` hoặc `dependencies.require(...)`.
-- Dependency được bổ sung trong code mà **không cần thay chữ ký constructor** hoặc cập nhật composition root một cách rõ ràng.
-- Test chỉ tạo một bag với nhiều mục và đến khi chạy một nhánh ít gặp mới báo thiếu dependency.
+- Constructor takes `Map<String, Object>`, `Map<Class<?>, Object>`, `ServiceRegistry`, `BeanProvider`, or a general-purpose `ApplicationContext` and looks up dependencies arbitrarily.
+- An object named `Services` has dozens of getters for repositories, HTTP clients, clocks, message brokers, feature flags, and every other component; every service gets injected with the whole object.
+- Business methods contain `context.getBean(...)`, `registry.resolve(...)`, or `dependencies.require(...)`.
+- Dependencies are added in code **without changing constructor signatures** or visibly updating the composition root.
+- Tests construct one big bag with many entries, and only hitting an uncommon branch reveals a missing dependency.
 
-Không phải mọi object có nhiều trường đều là dependency bag. Điểm cần xác định là **object đó biểu diễn một khái niệm có ý nghĩa và hợp đồng giới hạn**, hay chỉ là cách cho consumer tự tra cứu những thành phần bất kỳ của cả ứng dụng.
+Not every object with multiple fields is a dependency bag. What must be determined is whether **that object represents a meaningful concept with a bounded contract**, or is merely a way for consumers to look up arbitrary components across the entire application.
 
-## 2. Vì sao truyền bag qua constructor vẫn che giấu phụ thuộc?
+## 2. Why passing a bag via constructor still hides dependencies
 
-So sánh hai constructor:
+Compare two constructors:
 
 ~~~java
-// Các interface ở đây là hợp đồng minh họa.
+// Interfaces here are illustrative contracts.
 CheckoutService(Dependencies dependencies);
 
 CheckoutService(
@@ -56,9 +56,9 @@ CheckoutService(
         AuditSink audit);
 ~~~
 
-Ở thiết kế thứ hai, chữ ký constructor cho thấy **ba cộng tác viên bắt buộc**. Compiler và IDE hỗ trợ caller biết mình phải cung cấp gì. Khi thêm nhu cầu về `Clock`, tác động thể hiện rõ ở constructor và nơi lắp ghép.
+In the second design, the constructor signature reveals **three required collaborators**. The compiler and IDE tell callers exactly what they must supply. When a need for `Clock` is added, the impact is visible at the constructor and wiring site.
 
-Ở thiết kế thứ nhất, bag chỉ là **một cửa tra cứu rộng**. `CheckoutService` vẫn **chủ động yêu cầu** implementation theo khóa tại thời điểm chạy; một dependency thiếu có thể chỉ gây lỗi khi code đi vào nhánh sử dụng nó.
+In the first design, the bag is merely **a wide lookup window**. `CheckoutService` still **actively requests** implementations by key at runtime; a missing dependency may only cause an error when execution enters the branch that uses it.
 
 ~~~mermaid
 flowchart TD
@@ -69,7 +69,7 @@ flowchart TD
         ServiceA -->|"get(PaymentGateway.class)"| ContainerA
         ServiceA -->|"get(AuditSink.class)"| ContainerA
     end
-    subgraph Explicit["Constructor injection tường minh"]
+    subgraph Explicit["Explicit constructor injection"]
         RootB["Composition root"] --> Store["OrderStore"]
         RootB --> Pay["PaymentGateway"]
         RootB --> Audit["AuditSink"]
@@ -79,61 +79,61 @@ flowchart TD
     end
 ~~~
 
-Sơ đồ nhấn mạnh sự khác biệt về **quyền quyết định**:
+The diagram highlights the difference in **decision authority**:
 
-- Với **bag**, business service tự tra cứu các dependency từ một kho chung. Cách làm này rất gần Service Locator, dù registry đã được truyền vào constructor thay vì đặt trong static field.
-- Với **constructor injection tường minh**, composition root quyết định các implementation và đưa đúng cộng tác viên vào service; service chỉ biết sử dụng hợp đồng đã nhận.
+- With a **bag**, the business service looks up dependencies itself from a shared store. This behaves very much like a Service Locator, even though the registry is passed via constructor rather than held in a static field.
+- With **explicit constructor injection**, the composition root selects implementations and hands the exact collaborators into the service; the service only uses the contracts it received.
 
-Điều đó không có nghĩa mọi thao tác tìm dependency đều xấu. **Composition root và DI container** đương nhiên phải có cơ chế tra cứu/giải quyết binding. Vấn đề xuất hiện khi **logic nghiệp vụ** giữ API tra cứu tổng quát rồi tự điều phối sự phụ thuộc của mình.
+This does not mean every dependency lookup is bad. **The composition root and DI container** naturally need mechanisms to look up/resolve bindings. The problem arises when **business logic** holds a generic lookup API and orchestrates its own dependency fetching.
 
-## 3. Những hệ quả thiết kế thường bị bỏ qua
+## 3. Often-overlooked design consequences
 
-### 3.1. Dependency bắt buộc chỉ lộ ra khi chạy
+### 3.1. Required dependencies surface only at runtime
 
-Một service chỉ cần `Dependencies` là có thể được tạo thành công dù trong bag chưa có `PaymentGateway`. Lỗi xuất hiện khi chạy `checkout()`, thậm chí chỉ xảy ra với một loại đơn hiếm gặp.
+A service needing only `Dependencies` can be constructed successfully even when the bag lacks `PaymentGateway`. Failure appears when running `checkout()`, or even only for a rare order type.
 
-Ngược lại, constructor nhận `PaymentGateway` bắt buộc có thể dùng `Objects.requireNonNull(payment, "payment")` để **fail fast ngay lúc lắp ghép**. DI container cũng có thể kiểm tra binding khi tạo object graph.
+Conversely, a constructor requiring `PaymentGateway` can use `Objects.requireNonNull(payment, "payment")` to **fail fast at wiring time**. A DI container can also validate bindings when building the object graph.
 
-### 3.2. Bag cho phép nhu cầu của class tăng âm thầm
+### 3.2. A bag lets a class's needs grow silently
 
-Ban đầu service lấy `OrderStore`; sau đó lập trình viên thêm một lệnh `get(EmailSender.class)`. Constructor không đổi và các caller có thể tiếp tục biên dịch, nhưng **hợp đồng runtime đã thay đổi**.
+Initially the service fetches `OrderStore`; later a developer adds `get(EmailSender.class)`. The constructor does not change and callers keep compiling, yet **the runtime contract has changed**.
 
-Khi dependency tường minh, thay đổi này buộc người sửa đánh giá: thông báo có thuộc trách nhiệm của service không, nên dùng abstraction nào, ai tạo instance và scope của nó là gì?
+When dependencies are explicit, this change forces the author to assess: does notification belong to this service's responsibility, which abstraction fits, who creates the instance, and what is its scope?
 
-### 3.3. Test có thể chỉ mô phỏng một môi trường lắp ghép mơ hồ
+### 3.3. Tests may simulate only a vague wiring environment
 
-Test tạo một bag chứa đủ loại service không liên quan, rồi để class tự lấy bất cứ thứ gì. Một nhánh dùng tới `AuditSink` ít được kiểm thử sẽ vỡ muộn. Việc fake được đưa vào container **không bảo đảm** những dependency bắt buộc đã được khai báo đúng.
+A test populates a bag with all sorts of unrelated services and lets the class fetch whatever it wants. A rarely tested branch using `AuditSink` will break late. Putting fakes into a container **does not guarantee** required dependencies were properly declared.
 
-Với constructor injection, unit test chỉ cần truyền những cộng tác viên mà class thực sự sử dụng; việc tạo object graph cho test trở nên đơn giản và đáng tin hơn.
+With constructor injection, unit tests only pass the collaborators the class actually uses; constructing the test object graph becomes simpler and more reliable.
 
-### 3.4. Tính khả biến gây thay đổi wiring bất ngờ
+### 3.4. Mutability causes unexpected wiring changes
 
-Nếu bag có phương thức `register`/`put`, một component khác có thể thay adapter sau khi service đã được tạo. Nếu service tra cứu trong **mỗi lần gọi**, cùng một service có thể sử dụng hai repository hoặc hai sender khác nhau ở hai thời điểm mà không có bước reconfiguration công khai.
+If the bag has a `register`/`put` method, another component can swap an adapter after the service has already been constructed. If the service performs lookups on **every call**, the same service can end up using two different repositories or senders at different times without any explicit reconfiguration step.
 
-Một số registry/container cũng có thể được đóng băng sau khi cấu hình; điều đó giảm rủi ro bị sửa lúc chạy nhưng **không sửa được vấn đề dependency ẩn**.
+Some registries/containers can be frozen after configuration; that reduces the risk of runtime mutation, yet **does not fix the hidden-dependency problem**.
 
-### 3.5. Scope và vòng đời bị che đi
+### 3.5. Scope and lifecycle are obscured
 
-Một bag chung có thể chứa instance mang trạng thái request, session/transaction hoặc client cần đóng. Consumer không biết nó đang **mượn** hay **sở hữu** object đó; bag có thể trả một instance đã hết scope. Đặc biệt nguy hiểm khi singleton-scoped service giữ bag chung rồi tự lấy dữ liệu của “request hiện tại” không có ranh giới rõ ràng.
+A shared bag may hold instances carrying request state, sessions/transactions, or clients needing closure. Consumers do not know whether they are **borrowing** or **owning** the object; the bag might return an out-of-scope instance. This is especially risky when a singleton-scoped service holds a shared bag and grabs "current request" data without clear boundaries.
 
-### 3.6. Lớp trở thành điểm tích lũy trách nhiệm
+### 3.6. The class becomes a magnet for responsibilities
 
-Khi mọi dịch vụ đều sẵn trong bag, thêm một tính năng chỉ cần thêm lệnh tra cứu. Không còn áp lực tự nhiên từ constructor dài để thảo luận việc **tách trách nhiệm**. Một “túi thuận tiện” có thể che giấu một **God Object** đang dần hình thành.
+When every service is available inside the bag, adding a feature only requires adding another lookup call. There is no longer the natural pressure from a growing constructor to discuss **splitting responsibilities**. A "convenience bag" can conceal a **God Object** gradually forming.
 
-## 4. So sánh dependency bag với đối tượng cấu hình và facade thực sự
+## 4. Comparing a dependency bag with configuration objects and true facades
 
-Không phải cứ gom nhiều giá trị trong một object là sai. Cần phân biệt **tập hợp dữ liệu có ý nghĩa**, **abstraction nghiệp vụ** và **registry đa năng**.
+Grouping multiple values into one object is not inherently wrong. Distinguish **meaningful value groups**, **business abstractions**, and **general-purpose registries**.
 
-| Kiểu object | Ví dụ | Có nên truyền cho business service? | Lý do |
+| Object type | Example | Should it be passed to a business service? | Reason |
 | --- | --- | --- | --- |
-| **Dependency bag tổng quát** | `Dependencies.get(Class<T>)` có thể lấy bất cứ service nào | Thường không | Che giấu nhu cầu và cho phép tự tra cứu rộng |
-| **Typed configuration object** | `HttpClientSettings(URI baseUrl, Duration timeout)` | Có thể, nếu service cần những giá trị đó | Nhóm các **giá trị liên quan** thành một khái niệm |
-| **Facade có trách nhiệm rõ** | `PaymentProcessor.authorize(...)` | Có, nếu đó là một cộng tác viên đúng miền nghiệp vụ | Cung cấp hành vi gắn kết, không phơi mọi dịch vụ |
-| **Typed factory/provider** | `SessionFactory.open()` | Có, khi cần instance mới hoặc theo scope | Hợp đồng tạo một loại object và ownership cụ thể |
-| **DI container/registry ở composition root** | `container.resolve(OrderService.class)` tại bootstrap | Có thể dùng **ở root**, tránh đưa tiếp vào business layer | Nơi lắp ghép chịu trách nhiệm resolve |
-| **Request data/context có ý nghĩa** | `RequestIdentity(userId, traceId)` | Có thể truyền theo **lời gọi/request** | Biểu diễn dữ liệu của một request, không phải kho service toàn hệ thống |
+| **Generic dependency bag** | `Dependencies.get(Class<T>)` able to fetch any service | Usually no | Hides needs and permits broad self-lookup |
+| **Typed configuration object** | `HttpClientSettings(URI baseUrl, Duration timeout)` | Yes, if the service needs those values | Groups **related values** into one concept |
+| **Facade with clear responsibility** | `PaymentProcessor.authorize(...)` | Yes, if it is a proper domain collaborator | Provides cohesive behavior without exposing every service |
+| **Typed factory/provider** | `SessionFactory.open()` | Yes, when new or scoped instances are needed | Contract for creating one object type with clear ownership |
+| **DI container/registry at composition root** | `container.resolve(OrderService.class)` at bootstrap | Appropriate **at root**; avoid passing into business layer | Wiring site owns resolution |
+| **Meaningful request data/context** | `RequestIdentity(userId, traceId)` | Can pass per **call/request** | Represents a single request's data, not a system-wide service store |
 
-Ví dụ một đối tượng giá trị có ý nghĩa:
+Example of a meaningful value object:
 
 ~~~java
 record HttpClientSettings(
@@ -150,38 +150,38 @@ record HttpClientSettings(
 }
 ~~~
 
-Đây là **cấu hình bất biến có ý nghĩa riêng**; không phải API để lấy tùy ý database, clock, logger và queue từ toàn ứng dụng. Ngược lại, một class `CheckoutDependencies` có 25 trường chỉ được tạo để tránh constructor dài vẫn có thể là **bag đóng gói kiểu**, nếu nó không biểu diễn một khái niệm gắn kết.
+This is an **immutable configuration with its own meaning**—not an API for grabbing arbitrary databases, clocks, loggers, and queues from across the whole app. By contrast, a `CheckoutDependencies` class with 25 fields created solely to dodge a long constructor can still be a **typed bag**, if it fails to express a cohesive concept.
 
-Một facade tốt cũng không đơn thuần trả lại các dependency qua nhiều getter:
+Nor does a good facade simply re-expose dependencies through dozens of getters:
 
 ~~~java
-// Không hữu ích nếu chỉ là một túi với tên khác.
+// Not helpful if it is just a bag by another name.
 interface AllBusinessServices {
     OrderStore orderStore();
     PaymentGateway paymentGateway();
     AuditSink auditSink();
     EmailSender emailSender();
-    // Hàng chục getter khác...
+    // Dozens of other getters...
 }
 ~~~
 
-Một facade đúng nghĩa thường **cung cấp hành vi** rõ ràng, ví dụ `PaymentProcessor.authorizePayment(...)`, và có thể tự phối hợp một số dependency **nội bộ**. Consumer phụ thuộc vào hành vi ấy thay vì thấy mọi thành phần nhỏ bên dưới.
+A genuine facade typically **provides clear behavior**, such as `PaymentProcessor.authorizePayment(...)`, and may coordinate several **internal** dependencies itself. Consumers depend on that behavior rather than seeing all the subcomponents underneath.
 
-## 5. Ví dụ Java 17 hoàn chỉnh: từ túi phụ thuộc sang constructor tường minh
+## 5. Complete Java 17 example: from dependency bag to explicit constructor
 
-Ta xây dựng một use case đơn giản: đặt đơn hàng, lưu đơn và phát thông báo xác nhận. Để kết quả có thể kiểm thử ổn định, thời điểm được lấy từ `Clock` do caller cung cấp.
+Let us build a simple use case: placing an order, persisting it, and sending a confirmation notice. For deterministic test results, the timestamp comes from a caller-supplied `Clock`.
 
-Phiên bản cũ `HiddenOrderService` nhận một `DependencyBag` và tra cứu `OrderStore`, `NoticeSender`, `Clock` trong mỗi lời gọi. Phiên bản mới `ExplicitOrderService` nhận đúng ba dependency bắt buộc trong constructor và lưu vào các trường `final`.
+The legacy `HiddenOrderService` accepts a `DependencyBag` and looks up `OrderStore`, `NoticeSender`, and `Clock` on every call. The improved `ExplicitOrderService` takes those exact three required dependencies in its constructor and stores them in `final` fields.
 
-Cả hai dùng cùng hợp đồng nghiệp vụ để so sánh hành vi:
+Both use the same business contracts to compare behavior:
 
-- Đơn hợp lệ được lưu.
-- Trả về `Receipt` có đúng mã đơn và thời điểm.
-- Gửi một thông báo xác nhận.
-- Không chấp nhận lưu trùng mã đơn.
-- Cấu hình thiếu dependency phải được phát hiện càng sớm càng tốt; ví dụ cho thấy bag phát hiện muộn hơn.
+- Valid orders are saved.
+- Returns a `Receipt` with the right order ID and timestamp.
+- Sends a confirmation notice.
+- Rejects saving duplicate order IDs.
+- Missing dependency configuration should be detected as early as possible; the example shows the bag detects it later.
 
-Lưu toàn bộ mã sau vào tệp `Main.java`:
+Save all of the following code into `Main.java`:
 
 ~~~java
 import java.time.Clock;
@@ -249,8 +249,8 @@ final class RecordingNoticeSender implements NoticeSender {
     }
 }
 
-// CHỐNG MẪU: registry có khả năng chứa mọi loại dịch vụ.
-// register có kiểm tra kiểu, nhưng consumer vẫn phải tự require.
+// ANTI-PATTERN: registry capable of holding any kind of service.
+// register performs type checking, yet consumers still must call require themselves.
 final class DependencyBag {
     private final Map<Class<?>, Object> values = new HashMap<>();
 
@@ -271,7 +271,7 @@ final class DependencyBag {
     }
 }
 
-// Thiết kế cũ: chữ ký constructor không lộ ba nhu cầu thực sự.
+// Old design: constructor signature hides the three real requirements.
 final class HiddenOrderService {
     private final DependencyBag bag;
 
@@ -282,7 +282,7 @@ final class HiddenOrderService {
     Receipt place(Order order) {
         Objects.requireNonNull(order, "order");
 
-        // Tra cứu dependency trong logic nghiệp vụ.
+        // Look up dependencies inside business logic.
         OrderStore store = bag.require(OrderStore.class);
         NoticeSender sender = bag.require(NoticeSender.class);
         Clock clock = bag.require(Clock.class);
@@ -296,7 +296,7 @@ final class HiddenOrderService {
     }
 }
 
-// Thiết kế đích: nhu cầu được công khai, kiểm tra ở constructor.
+// Target design: requirements are declared publicly and validated in constructor.
 final class ExplicitOrderService {
     private final OrderStore store;
     private final NoticeSender sender;
@@ -326,7 +326,7 @@ public class Main {
         Clock clock = Clock.fixed(
                 Instant.parse("2026-06-01T10:00:00Z"), ZoneOffset.UTC);
 
-        // 1. Bag đủ dependency vẫn có thể chạy đúng nghiệp vụ.
+        // 1. A fully populated bag can still run business logic properly.
         InMemoryOrderStore oldStore = new InMemoryOrderStore();
         RecordingNoticeSender oldSender = new RecordingNoticeSender();
         DependencyBag bag = new DependencyBag()
@@ -346,7 +346,7 @@ public class Main {
                 new Notice("O-1", "Accepted BOOK-7 x2"))),
                 "Thiết kế cũ phải phát thông báo");
 
-        // 2. Bag mutable có thể đổi implementation sau khi service tạo.
+        // 2. A mutable bag can swap implementations after service creation.
         RecordingNoticeSender replacement = new RecordingNoticeSender();
         bag.register(NoticeSender.class, replacement);
         oldService.place(new Order("O-2", "PEN-1", 1));
@@ -356,7 +356,7 @@ public class Main {
                 new Notice("O-2", "Accepted PEN-1 x1"))),
                 "Service cũ đã âm thầm dùng sender mới");
 
-        // 3. Constructor tường minh: caller quyết định cùng ba collaborator.
+        // 3. Explicit constructor: caller chooses the exact three collaborators.
         InMemoryOrderStore newStore = new InMemoryOrderStore();
         RecordingNoticeSender newSender = new RecordingNoticeSender();
         ExplicitOrderService service =
@@ -370,7 +370,7 @@ public class Main {
                 new Notice("O-1", "Accepted BOOK-7 x2"))),
                 "Thiết kế mới phát đúng thông báo");
 
-        // 4. Thiếu dependency: bag tạo service xong mới lỗi khi gọi.
+        // 4. Missing dependency: bag lets service be built, failing only on call.
         DependencyBag incomplete = new DependencyBag()
                 .register(OrderStore.class, new InMemoryOrderStore());
         HiddenOrderService hidden = new HiddenOrderService(incomplete);
@@ -383,7 +383,7 @@ public class Main {
         check(runtimeFailure,
                 "Thiết kế bag chỉ phát hiện thiếu dependency khi gọi");
 
-        // 5. Constructor DI từ chối thiếu dependency ngay khi lắp ghép.
+        // 5. Constructor DI rejects missing dependencies right at wiring time.
         boolean constructorFailure = false;
         try {
             new ExplicitOrderService(newStore, null, clock);
@@ -393,7 +393,7 @@ public class Main {
         check(constructorFailure,
                 "Constructor phải fail fast với dependency bắt buộc");
 
-        // 6. Repository riêng -> trạng thái riêng, do root quyết định.
+        // 6. Separate repository -> separate state, decided by root.
         ExplicitOrderService isolated = new ExplicitOrderService(
                 new InMemoryOrderStore(),
                 notice -> { },
@@ -416,66 +416,66 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
-~~~bash
+```bash
 javac -encoding UTF-8 Main.java
 java Main
-~~~
+```
 
-Kết quả mong đợi:
+Expected output:
 
-~~~text
+```text
 PASS
-~~~
+```
 
-### Các kết luận từ bài thực hành
+### Conclusions from the exercise
 
-1. **Bag không nhất thiết làm logic nghiệp vụ sai ngay.** Khi đủ dependency, `HiddenOrderService` vẫn có thể trả kết quả đúng. Lỗi thiết kế là **hợp đồng bị che giấu và wiring khó kiểm soát**, không phải mọi lần chạy đều sai.
-2. **Mutable bag có thể thay hành vi mà không tạo lại service.** Sau `bag.register(NoticeSender.class, replacement)`, service cũ bắt đầu phát thông báo qua sender mới vì nó tự tra cứu trong mỗi lời gọi. Điều này có thể khiến kiểm thử khó tái lập và khó nhận biết thay đổi cấu hình.
-3. **Constructor tường minh thể hiện điều kiện khởi tạo hợp lệ.** Thiếu `NoticeSender` bị phát hiện ngay khi gọi `new ExplicitOrderService(...)`, không cần đợi request đầu tiên.
-4. **Kết quả nghiệp vụ được giữ lại sau refactor.** Test xác minh receipt, dữ liệu lưu và thông báo — không cần buộc service phải dùng một trình tự helper nội bộ cụ thể.
-5. **Scope vẫn là quyết định của root.** Root có thể chia sẻ một repository cho nhiều service hoặc tạo các repository khác nhau khi cần cô lập. Constructor injection **không tự áp đặt singleton**.
+1. **A bag does not necessarily break business logic immediately.** When all dependencies are present, `HiddenOrderService` can still return correct results. The design error is **a hidden contract and hard-to-control wiring**, not that every execution fails.
+2. **A mutable bag can change behavior without recreating the service.** After `bag.register(NoticeSender.class, replacement)`, the old service starts sending notices through the new sender because it looks it up on every call. This can make tests hard to reproduce and configuration changes hard to spot.
+3. **An explicit constructor expresses valid initialization preconditions.** Missing `NoticeSender` is caught immediately when calling `new ExplicitOrderService(...)`, without waiting for the first request.
+4. **Business outcomes are preserved after refactoring.** Tests verify the receipt, persisted data, and notice—without forcing the service to call a particular internal helper sequence.
+5. **Scope remains the root's decision.** The root can share one repository across services or create distinct repositories when isolation is needed. Constructor injection **does not automatically force a singleton**.
 
-**Giới hạn:** ví dụ chạy tuần tự và dùng `HashMap`/`ArrayList`, không phù hợp chia sẻ đa luồng nếu không có thiết kế concurrency. Bước lưu đơn rồi phát thông báo cũng không tự tạo giao dịch nguyên tử: nếu gửi thông báo thất bại sau khi lưu thành công, dữ liệu đã lưu vẫn còn. Hệ thống thực cần xem xét transaction, outbox, retry hoặc idempotency theo yêu cầu nghiệp vụ. DI không tự giải quyết các vấn đề đó.
+**Limitations:** the example runs sequentially and uses `HashMap`/`ArrayList`, unsuitable for multi-threaded sharing without concurrency design. Saving the order and then sending a notice also does not form an atomic transaction: if sending fails after saving succeeds, persisted data remains. Real systems must consider transactions, outbox, retries, or idempotency according to business needs. DI does not solve those automatically.
 
-## 6. Vì sao một “túi có type” vẫn có thể là vấn đề?
+## 6. Why can a "typed bag" still be a problem?
 
-Một số người thay `Map<String, Object>` bằng một class typed:
+Some developers replace `Map<String, Object>` with a typed class:
 
 ~~~java
 final class ApplicationServices {
     OrderStore orderStore() { /* ... */ return null; }
     NoticeSender noticeSender() { /* ... */ return null; }
     Clock clock() { /* ... */ return null; }
-    // Sau này thêm mọi service mới vào đây.
+    // Every future service gets added here.
 }
 
 final class Orders {
     Orders(ApplicationServices services) {
-        // Vẫn nhận một object có quá nhiều khả năng.
+        // Still accepts an object with far too many capabilities.
     }
 }
 ~~~
 
-Đây là **mã minh họa chống mẫu**, không phải implementation biên dịch độc lập. Typed getter giúp giảm lỗi ép kiểu, nhưng business service vẫn có thể truy cập mọi dependency trong hệ thống. Nhu cầu thực sự bị che đi ở constructor; mỗi khi mở rộng `ApplicationServices`, không có tín hiệu nào buộc một class phải xem lại trách nhiệm.
+This is **code illustrating an anti-pattern**, not a standalone compiling implementation. Typed getters cut down on casting mistakes, yet the business service can still access every dependency in the system. True requirements remain hidden from the constructor; whenever `ApplicationServices` grows, there is no signal prompting a class to re-examine its responsibilities.
 
-Đánh giá đúng không phải chỉ hỏi “có `Map` không?”, mà hỏi:
+Proper evaluation is not just asking "is there a `Map`?", but asking:
 
-- **Một consumer có thể lấy nhiều dịch vụ không liên quan qua object này không?**
-- **Consumer có tự tìm dependency mới mà constructor không thay đổi không?**
-- **Một test phải dựng cả environment chỉ để dùng một chức năng nhỏ không?**
-- **Đây là dữ liệu/abstraction có ý nghĩa, hay một container thu nhỏ được truyền sâu vào domain?**
+- **Can a consumer obtain many unrelated services through this object?**
+- **Can the consumer grab a new dependency without its constructor changing?**
+- **Must a test set up an entire environment just to exercise one small feature?**
+- **Is this meaningful data/abstraction, or a miniature container passed deep into the domain?**
 
-Một object gói **ba dependency thật sự liên quan** chưa chắc sai nếu nó biểu diễn **một hợp đồng gắn kết** và được cấu hình hợp lý. Nhưng chỉ đổi tên `DependencyBag` thành `OrderContext` mà không thu hẹp chức năng thì không làm thiết kế tốt hơn.
+An object grouping **three genuinely related dependencies** is not necessarily wrong if it represents **a cohesive contract** and is configured sensibly. Simply renaming `DependencyBag` to `OrderContext` without narrowing its capabilities does not improve the design.
 
-## 7. Refactor dependency bag bằng các bước nhỏ
+## 7. Refactoring a dependency bag in small steps
 
-Với codebase hiện hữu, không cần xóa mọi bag trong một commit. Có thể thay từng consumer và kiểm tra tính tương thích.
+In an existing codebase, you do not need to eliminate every bag in one commit. You can replace consumers one by one and verify compatibility.
 
-### Bước 1 — Ghi lại behavior và dependency thực đang được tra cứu
+### Step 1 — Document behavior and actual looked-up dependencies
 
-Đọc implementation của service và các nhánh thực thi, liệt kê những lời gọi như:
+Read the service implementation and execution branches, listing calls such as:
 
 ~~~text
 OrderService.place(...)
@@ -484,11 +484,11 @@ OrderService.place(...)
   -> bag.require(Clock.class)
 ~~~
 
-Đồng thời ghi lại **hợp đồng nghiệp vụ**: kết quả trả về, dữ liệu được lưu, thông báo và hành vi khi lỗi. Test nên ưu tiên kết quả quan sát được, không ép số lần gọi `bag.require(...)`.
+At the same time, capture the **business contract**: return values, saved data, notifications, and error behavior. Prefer testing observable outcomes rather than asserting how many times `bag.require(...)` was called.
 
-### Bước 2 — Tạo constructor đầy đủ và kiểm tra dependency
+### Step 2 — Introduce a complete constructor and validate dependencies
 
-Giới thiệu constructor nhận trực tiếp những thứ bắt buộc:
+Introduce a constructor accepting the required dependencies directly:
 
 ~~~java
 ExplicitOrderService(
@@ -501,14 +501,14 @@ ExplicitOrderService(
 }
 ~~~
 
-Đây là đoạn rút gọn từ ví dụ hoàn chỉnh. Những trường `final` được gán ở constructor tạo ra **object graph có quan hệ cố định** sau khi service khởi tạo, trừ khi bản thân dependency là mutable. Không tự thay `null` bằng giá trị mặc định trong constructor: làm vậy dễ che lỗi wiring.
+This snippet is excerpted from the full example. `final` fields assigned in the constructor create an **object graph with fixed relationships** after service initialization, unless a dependency itself is mutable. Do not silently substitute `null` with defaults in the constructor: that easily masks wiring errors.
 
-### Bước 3 — Để composition root giải quyết bag tạm thời
+### Step 3 — Let the composition root unwrap the bag temporarily
 
-Khi chưa thể sửa tất cả nơi gọi một lúc, có thể dùng một **adapter lắp ghép tạm** ở composition root:
+When you cannot update every call site at once, a **temporary wiring adapter** can live at the composition root:
 
 ~~~java
-// Minh họa migration; object service ở đây là kiểu ví dụ trên.
+// Migration illustration; the service type refers to the example above.
 OrderStore store = bag.require(OrderStore.class);
 NoticeSender sender = bag.require(NoticeSender.class);
 Clock clock = bag.require(Clock.class);
@@ -517,187 +517,187 @@ ExplicitOrderService service =
         new ExplicitOrderService(store, sender, clock);
 ~~~
 
-Điểm quan trọng: việc `require(...)` chỉ còn nằm tại **composition root** hoặc migration adapter, **không nằm trong business service**. Root có thể được sửa và kiểm tra riêng, rồi dần thay bag bằng việc tạo adapter tường minh.
+The crucial point: `require(...)` now lives solely at **the composition root** or migration adapter, **never inside the business service**. The root can be updated and verified separately, gradually replacing the bag with explicit adapter creation.
 
-### Bước 4 — Chuyển caller, bỏ đường bag khỏi domain
+### Step 4 — Migrate callers and remove bag access from the domain
 
-Sửa các điểm khởi tạo service để dùng constructor mới. Khi không còn caller nào cần constructor nhận bag, xóa hoặc deprecate API cũ theo chính sách tương thích. Nếu thư viện đã phát hành public constructor `Orders(Dependencies)`, việc bỏ constructor có thể là breaking change và cần kế hoạch phiên bản.
+Update service creation sites to use the new constructor. Once no callers need the bag-taking constructor, remove or deprecate the old API according to compatibility policies. If a library has already published a public `Orders(Dependencies)` constructor, removing it can be a breaking change requiring a versioning plan.
 
-Không nên giữ cả hai đường vô hạn vì một đường vẫn cho phép dependency ẩn quay lại.
+Do not keep both paths indefinitely, as the legacy path still allows hidden dependencies to creep back in.
 
-### Bước 5 — Xem lại scope và ownership
+### Step 5 — Revisit scope and ownership
 
-Trước khi hoàn tất, trả lời: phiên bản cũ tra cứu dependency mỗi lần gọi hay giữ một instance từ lúc constructor? Nếu chuyển sang giữ `final` field, đó có thể là **thay đổi identity/lifecycle** nếu bag trước đây trả object theo request hoặc được thay nóng.
+Before finishing, answer: did the old version look up dependencies on every call or retain one instance from construction? Switching to `final` fields can be an **identity/lifecycle change** if the bag previously returned per-request objects or hot-swapped instances.
 
-Không tự động cache một `RequestContext` ngắn hạn trong singleton service. Nếu cần dependency được tạo theo mỗi tác vụ, có thể inject một **factory/provider có kiểu cụ thể và hợp đồng rõ** thay vì đưa cả service registry vào class:
+Do not automatically cache a short-lived `RequestContext` inside a singleton service. If a dependency must be created per operation, inject a **specifically typed factory/provider with a clear contract** instead of handing the whole service registry to the class:
 
 ~~~java
-// Hợp đồng rõ: chỉ tạo Session, không lấy tùy ý mọi dịch vụ.
+// Clear contract: creates only Session, cannot grab arbitrary services.
 interface SessionFactory {
     Session open();
 }
 ~~~
 
-Nếu `Session` giữ tài nguyên, còn phải định nghĩa **ai gọi close()** và lúc nào. Đây là lý do migration cần kiểm tra scope/vòng đời, không chỉ sửa chữ ký constructor.
+If `Session` holds resources, you must also define **who calls `close()`** and when. That is why migration requires checking scope and lifecycle, not just editing constructor signatures.
 
-## 8. Constructor có nhiều tham số: dấu hiệu cần xem lại thiết kế, không phải lý do dùng bag
+## 8. Long constructors: a signal to review the design, not an excuse for a bag
 
-Một phản biện thường gặp: “Nếu khai báo dependency tường minh, constructor dài quá”. Đó có thể là tín hiệu quan trọng.
+A common objection: "If we declare dependencies explicitly, the constructor gets too long." That can be an important signal.
 
-Giả sử một `CheckoutService` nhận 12 collaborator: repository, payment gateway, fraud checker, inventory, mail, audit, clock, pricing, shipping, tax, feature flags và metrics. Có ít nhất ba khả năng:
+Suppose a `CheckoutService` takes 12 collaborators: repository, payment gateway, fraud checker, inventory, mail, audit, clock, pricing, shipping, tax, feature flags, and metrics. There are at least three possibilities:
 
-1. **Class gánh quá nhiều trách nhiệm.** Tách use case hoặc component theo vai trò để mỗi class có tập dependency gắn kết.
-2. **Một nhóm cộng tác viên thực sự tạo thành abstraction nghiệp vụ có ý nghĩa.** Ví dụ `PaymentAuthorization` có thể là port rõ ràng, phía sau port này phối hợp gateway, fraud và audit. Service bên ngoài cần hành vi “authorize” chứ không cần biết mọi chi tiết.
-3. **Một số giá trị thuộc lời gọi, không thuộc trạng thái lâu dài của service.** Ví dụ user ID, locale hoặc request token có thể truyền như **tham số phương thức** thay vì inject vào singleton.
+1. **The class carries too many responsibilities.** Split use cases or components by role so each class has a cohesive set of dependencies.
+2. **A group of collaborators actually forms a meaningful business abstraction.** For example, `PaymentAuthorization` can be a clear port that internally coordinates gateway, fraud, and audit. External services need the "authorize" behavior without knowing every detail.
+3. **Some values belong to the call rather than long-lived service state.** User ID, locale, or request tokens can be passed as **method parameters** instead of being injected into a singleton.
 
-### Không đánh đồng nhóm giá trị với nhóm dịch vụ
+### Do not confuse value groups with service groups
 
-Một `OrderSubmissionOptions(boolean dryRun, String locale)` có thể là **value object** hợp lý cho một lời gọi. Nhưng một `OrderDependencies` chỉ chứa mười getter về hạ tầng chưa chắc là abstraction tốt, dù nó có kiểu cụ thể và constructor ngắn.
+An `OrderSubmissionOptions(boolean dryRun, String locale)` can be a sensible **value object** for a call. Yet an `OrderDependencies` object containing ten infrastructure getters is unlikely to be a good abstraction, even with static types and a short constructor.
 
-Một quy tắc thực hành:
+A practical rule of thumb:
 
-> Nếu consumer cần một **hành vi có tên rõ ràng**, cung cấp một interface thực hiện hành vi đó. Nếu consumer cần ba **cộng tác viên bắt buộc độc lập**, hãy thể hiện cả ba. Nếu chỉ cần một tập **giá trị liên quan**, có thể dùng một configuration/value object.
+> If a consumer needs a **clearly named behavior**, provide an interface performing that behavior. If a consumer needs three **independent required collaborators**, declare all three. If it only needs a set of **related values**, a configuration/value object may fit.
 
-Đừng tạo `ServicesFacade` chỉ để ủy quyền `getStore()`, `getEmail()`, `getAudit()` và `getClock()` mà không có trách nhiệm nghiệp vụ riêng.
+Do not invent a `ServicesFacade` merely to delegate `getStore()`, `getEmail()`, `getAudit()`, and `getClock()` without a distinct business responsibility.
 
-## 9. Phân biệt Service Locator với DI container dùng đúng chỗ
+## 9. Distinguishing Service Locator from a properly used DI container
 
-DI container thường có chức năng **resolve dependency**. Vì vậy nhìn bên ngoài, một câu lệnh như `container.resolve(OrderService.class)` không nhất thiết là chống mẫu nếu đặt **ở composition root**.
+A DI container typically includes **dependency resolution**. On the surface, a statement like `container.resolve(OrderService.class)` is not necessarily an anti-pattern if placed **at the composition root**.
 
-Điều cần phân biệt là **ranh giới sử dụng**:
+What must be distinguished is the **usage boundary**:
 
 ~~~java
-// Có thể phù hợp: root khởi tạo điểm vào ứng dụng.
+// Can be appropriate: root initializes the application entry point.
 OrderService service = container.resolve(OrderService.class);
 
-// Cần cảnh giác: bên trong business method tự resolve tùy ý.
+// Caution: inside a business method resolving arbitrarily.
 PaymentGateway gateway = container.resolve(PaymentGateway.class);
 ~~~
 
-Đoạn này chỉ minh họa API container giả định. Trong ví dụ thứ nhất, application root chịu trách nhiệm lắp ghép và caller dùng service đã nhận. Trong ví dụ thứ hai, business service phụ thuộc vào chính container, làm dependency có thể thay đổi ngầm và khó unit test bằng Java thuần.
+This snippet illustrates a hypothetical container API. In the first example, the application root owns wiring and callers use the resulting service. In the second, the business service depends on the container itself, letting dependencies change silently and making plain Java unit testing difficult.
 
-Một số framework có **typed provider**, **scoped proxy** hoặc factory do container cung cấp để tạo object theo yêu cầu. Việc inject `Provider<Session>` **không tự động là lỗi thiết kế** nếu consumer thực sự cần tạo session theo mỗi tác vụ, provider có **một loại sản phẩm cụ thể** và lifecycle/ownership rõ ràng.
+Some frameworks offer **typed providers**, **scoped proxies**, or container-provided factories to instantiate objects on demand. Injecting `Provider<Session>` **is not automatically a design error** if the consumer truly needs per-task session creation, the provider produces **one specific type**, and lifecycle/ownership are explicit.
 
-Không nên biến mọi nhu cầu mở resource thành `Provider<Object>` hoặc truyền trực tiếp root container cho toàn bộ domain. Như thế là chuyển từ constructor injection sang Service Locator với tên khác.
+Do not turn every resource need into `Provider<Object>` or pass the root container directly throughout the domain. That merely switches from constructor injection to a Service Locator under another name.
 
-## 10. Scope, thread safety và quyền sở hữu khi bỏ bag
+## 10. Scope, thread safety, and ownership when eliminating a bag
 
-Dependency bag có thể khiến nhiều lỗi vòng đời bị giấu bên dưới API `get()`:
+A dependency bag can hide many lifecycle bugs behind a `get()` API:
 
-| Nguy cơ | Với bag | Cách làm rõ khi dùng DI tường minh |
+| Risk | With a bag | Clarified with explicit DI |
 | --- | --- | --- |
-| **Instance bị thay nóng** | Registry mutable trả implementation khác giữa các lời gọi | Inject dependency cố định hoặc một cơ chế reconfiguration có hợp đồng riêng |
-| **Dependency hết scope** | Singleton giữ bag rồi lấy request context bất chấp vòng đời | Truyền request data qua method hoặc typed scoped provider |
-| **Dùng chung resource không an toàn** | Mọi service lấy cùng session/connection từ registry | Root chia sẻ pool/factory phù hợp; cấp session theo tác vụ |
-| **Không rõ ai đóng** | Consumer gọi `get()` không biết borrowed/owned | Mô tả ownership và cleanup của constructor/factory |
-| **Không an toàn đa luồng** | Bag và các object bên trong đều có thể mutable | Đánh giá thread safety theo từng instance/scope |
-| **Test nhiễm trạng thái** | Một bag singleton giữ fake hoặc cache qua nhiều test | Mỗi test lắp object graph riêng; context được đóng đúng cách |
+| **Hot-swapped instances** | Mutable registry returns different implementations across calls | Inject a fixed dependency or a reconfiguration mechanism with its own contract |
+| **Out-of-scope dependencies** | Singleton holds bag and fetches request context regardless of lifetime | Pass request data via methods or typed scoped providers |
+| **Unsafe resource sharing** | Every service pulls the same session/connection from the registry | Root shares appropriate pool/factory; supplies sessions per task |
+| **Unclear closing responsibility** | Consumer calling `get()` does not know borrowed vs. owned | Document ownership and cleanup on constructor/factory |
+| **Not thread-safe** | Bag and objects inside may both be mutable | Assess thread safety per instance/scope |
+| **Test contamination** | Singleton bag retains fakes or caches across multiple tests | Each test wires its own object graph; contexts are closed properly |
 
-**Constructor injection không biến một dependency mutable thành bất biến hay thread-safe.** Nó làm rõ *đối tượng nào* được cấp lúc tạo service; chất lượng implementation và scope vẫn phải được kiểm soát riêng.
+**Constructor injection does not make a mutable dependency immutable or thread-safe.** It clarifies *which object* is supplied at service construction; implementation quality and scope must still be managed separately.
 
-Với những tài nguyên do composition root tạo như HTTP client, connection pool hoặc executor, root/lifecycle manager thường sở hữu vòng đời. Consumer nhận và sử dụng chúng nhưng không tự đóng sau mỗi request, trừ khi có hợp đồng chuyển quyền sở hữu. Với resource được tạo **mỗi lời gọi** qua factory, caller có thể cần `try-with-resources` để bảo đảm cleanup ngay cả khi lỗi.
+For resources created by the composition root such as HTTP clients, connection pools, or executors, the root/lifecycle manager usually owns their lifecycle. Consumers receive and use them without closing them after each request unless a contract transfers ownership. For resources created **per call** through a factory, callers may need `try-with-resources` to ensure cleanup even on error.
 
-## 11. Kiểm thử: đừng chỉ xác minh lệnh tra cứu
+## 11. Testing: do not assert only lookup calls
 
-Một bài test tập trung sai chỗ thường cố chứng minh `HiddenOrderService` đã gọi `bag.require(OrderStore.class)` đúng một lần hoặc hỏi `Clock.class` ở vị trí thứ ba. Các assertion đó ràng buộc **cơ chế nội bộ** chứ không bảo vệ kết quả.
+Misguided tests often try to prove `HiddenOrderService` called `bag.require(OrderStore.class)` once or requested `Clock.class` third. Those assertions couple tests to **internal mechanics** instead of protecting outcomes.
 
-Nên tách hai nhóm:
+Separate two groups:
 
-**Unit test hành vi:** tạo `ExplicitOrderService` với fake `OrderStore`, recorder `NoticeSender` và `Clock.fixed(...)`; kiểm tra receipt, dữ liệu lưu, thông báo và lỗi nghiệp vụ. Ví dụ `Main.java` đã minh họa các outcome này mà không cần mock framework.
+**Behavioral unit tests:** construct `ExplicitOrderService` with a fake `OrderStore`, a recording `NoticeSender`, and `Clock.fixed(...)`; assert the receipt, saved data, notices, and business errors. `Main.java` already demonstrates these outcomes without a mock framework.
 
-**Wiring/integration test:** tạo object graph thực theo composition root hoặc DI container, kiểm tra adapter được chọn đúng, dependency bắt buộc không thiếu, scope/lifecycle và quyền sở hữu resource hợp lệ.
+**Wiring/integration tests:** construct the real object graph via the composition root or DI container, verifying the right adapters are chosen, required dependencies are present, and scopes/lifecycles/resource ownership are valid.
 
-Riêng trong giai đoạn migration, có thể viết **một test so sánh behavior** của đường cũ và đường mới, như ví dụ cùng trả một `Receipt`. Điều đó không có nghĩa nên giữ kiểm thử dành riêng cho dependency bag mãi mãi; sau khi bỏ đường cũ, test nên tập trung vào hợp đồng của thiết kế mới.
+During migration specifically, you can write **a behavior-comparison test** between the old and new paths, such as verifying both return the same `Receipt`. That does not mean keeping dependency-bag tests forever; once the old path is removed, tests should focus on the new design's contracts.
 
-### Bổ sung test cho trường hợp lỗi
+### Adding tests for error cases
 
-Ví dụ hiện tại chỉ minh họa fail-fast của **thiếu dependency**. Khi triển khai thật, nên bổ sung:
+The current example only illustrates fail-fast for **missing dependencies**. In real implementations, also cover:
 
-- `OrderStore.save(...)` ném lỗi: không phát xác nhận thành công.
-- Đơn trùng: không ghi đè dữ liệu và không phát xác nhận mới.
-- Clock cố định để kết quả timestamp dễ kiểm tra.
-- Một fake sender ném lỗi sau khi lưu: xác định trạng thái đã lưu và chính sách retry/outbox nếu cần.
-- Hai service được inject chung một repository có thật sự chia sẻ trạng thái theo yêu cầu không.
+- `OrderStore.save(...)` throws: no success confirmation is sent.
+- Duplicate orders: existing data is not overwritten and no new confirmation is sent.
+- Fixed clock so timestamp outcomes are deterministic.
+- Fake sender throws after saving: determine persisted state and retry/outbox policy if needed.
+- Whether two services injected with a shared repository truly share state as required.
 
-Những tình huống này có giá trị hơn việc đếm số lần `get(Class<T>)` xuất hiện trên bag.
+These scenarios carry far more value than counting calls to `get(Class<T>)` on a bag.
 
-## 12. Khi nào một nhóm dependency có thể được chấp nhận?
+## 12. When can grouping dependencies be acceptable?
 
-Để tránh cực đoan, có những nơi **nhóm nhiều dependency** là thiết kế hợp lý:
+To avoid extremes, there are places where **grouping multiple dependencies** is a sound design:
 
-1. **Composition root hoặc module cấu hình:** nó thực sự có trách nhiệm lắp ghép nhiều service. Nó có thể dùng registry/container làm công cụ, nhưng không truyền API tra cứu tổng quát sâu vào domain.
-2. **Factory với tập cấu hình giới hạn:** factory nhận `DatabaseSettings` và `Clock` để tạo một loại component, miễn ranh giới trách nhiệm rõ.
-3. **Aggregate/facade nghiệp vụ:** tập hợp các cộng tác viên phía sau một interface hành vi có ý nghĩa như `InventoryReservation` hoặc `PaymentAuthorization`.
-4. **Request context chứa dữ liệu theo request:** `RequestIdentity` hoặc `TraceMetadata` có thể là value object, được truyền đúng scope; nó không phải kho mọi service.
-5. **Migration adapter tạm thời:** trong lúc refactor hệ thống cũ, một nơi lắp ghép có thể còn dùng bag để giải quyết các dependency rồi tiêm tường minh cho lớp mới.
+1. **Composition root or configuration module:** its actual responsibility is wiring many services. It can use a registry/container as a tool without passing generic lookup APIs deep into the domain.
+2. **Factory with a bounded configuration set:** a factory accepting `DatabaseSettings` and `Clock` to build one type of component, provided responsibility boundaries remain clear.
+3. **Business aggregate/facade:** grouping collaborators behind a meaningful behavioral interface such as `InventoryReservation` or `PaymentAuthorization`.
+4. **Request context holding per-request data:** `RequestIdentity` or `TraceMetadata` can be a value object passed in the proper scope; it is not a store of every service.
+5. **Temporary migration adapter:** while refactoring legacy systems, an assembly point may temporarily resolve dependencies from a bag and inject them explicitly into the new class.
 
-Tiêu chí đánh giá không phải “ít tham số nhất” mà là **mức độ rõ ràng của hợp đồng và khả năng thay đổi có kiểm soát**. Một constructor ba tham số có tên rõ có thể tốt hơn một constructor một tham số chứa một ngàn khả năng.
+The evaluation criterion is not "fewest parameters," but **contract clarity and controlled changeability**. A constructor with three clearly named parameters can be far better than a one-parameter constructor hiding a thousand capabilities.
 
-## 13. Những lỗi sửa sai cần tránh
+## 13. Fixing mistakes to avoid
 
-### 13.1. Đổi tên bag nhưng không đổi quyền tra cứu
+### 13.1. Renaming the bag without changing lookup power
 
-`ApplicationContext` đổi thành `OrderContext` mà vẫn cho lấy bất cứ repository, client hay logger không làm phụ thuộc hiện ra rõ hơn.
+Renaming `ApplicationContext` to `OrderContext` while still letting it fetch any repository, client, or logger does not make dependencies clearer.
 
-### 13.2. Dùng fallback ngầm cho dependency thiếu
+### 13.2. Silently falling back for missing dependencies
 
 ~~~java
 OrderStore store = bag.find(OrderStore.class)
         .orElseGet(InMemoryOrderStore::new);
 ~~~
 
-Trong production, thiếu cấu hình database có thể bị che bằng bộ nhớ tạm, gây mất dữ liệu hoặc hành vi sai. Với dependency bắt buộc, **báo lỗi wiring sớm** thay vì chọn mặc định không được phê duyệt.
+In production, missing database configuration can be masked by an in-memory fallback, causing data loss or wrong behavior. For required dependencies, **fail wiring early** rather than picking an unapproved default.
 
-### 13.3. Tạo một interface khổng lồ để tránh generic Map
+### 13.3. Creating a giant interface to avoid a generic Map
 
-Một interface `AllServices` với hàng chục getter vẫn trao cho business service quyền truy cập mọi thứ. Hãy thu hẹp theo trách nhiệm hoặc chia thành các port có hành vi rõ.
+An `AllServices` interface with dozens of getters still grants business services access to everything. Narrow by responsibility or split into ports with clear behavior.
 
-### 13.4. Bỏ bag nhưng giữ Service Locator tĩnh
+### 13.4. Removing the bag while keeping a static Service Locator
 
-Thay `bag.require(PaymentGateway.class)` bằng `GlobalServices.get(PaymentGateway.class)` khiến vấn đề tệ hơn: dependency còn bị che và giờ phụ thuộc vào trạng thái toàn cục khó cô lập.
+Replacing `bag.require(PaymentGateway.class)` with `GlobalServices.get(PaymentGateway.class)` makes things worse: dependencies remain hidden and now depend on hard-to-isolate global state.
 
-### 13.5. Đưa dữ liệu theo request vào singleton constructor
+### 13.5. Pushing per-request data into a singleton constructor
 
-Không phải mọi thứ từng được lấy từ bag đều nên trở thành field `final` của singleton service. Request identity, transaction hoặc session ngắn hạn cần đi theo vòng đời phù hợp.
+Not everything previously fetched from a bag should become a `final` field on a singleton service. Request identity, transactions, or short-lived sessions must follow appropriate lifetimes.
 
-### 13.6. Ép mọi đối tượng đều phải inject
+### 13.6. Forcing every object to be injected
 
-Đối tượng giá trị, collection nội bộ hay helper thuần tính toán có thể được tạo cục bộ. DI tập trung vào **quyền chọn và sử dụng cộng tác viên** mà ứng dụng cần quản lý/chuyển đổi; không phải cấm `new` ở mọi nơi.
+Value objects, internal collections, or pure calculation helpers can be created locally. DI focuses on **selecting and using collaborators** the application needs to manage or swap—not forbidding `new` everywhere.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Tìm nhu cầu thật.** Một `InvoiceService` nhận `ApplicationServices` rồi gọi `get(InvoiceStore.class)`, `get(Clock.class)` và `get(TaxCalculator.class)`. Hãy viết lại chữ ký constructor bộc lộ đúng ba dependency; thêm kiểm tra `null` và cập nhật wiring tại composition root.
+**Exercise 1 — Find the real needs.** An `InvoiceService` takes `ApplicationServices` and calls `get(InvoiceStore.class)`, `get(Clock.class)`, and `get(TaxCalculator.class)`. Rewrite the constructor signature to expose those exact three dependencies; add `null` checks and update wiring at the composition root.
 
-**Bài 2 — Phân biệt bag với config.** So sánh `HttpClientSettings(baseUrl, timeout)`, `Map<Class<?>, Object>` và `PaymentProcessor.authorize(...)`. Object nào là cấu hình có ý nghĩa, object nào là registry và object nào là abstraction hành vi? Giải thích vì sao.
+**Exercise 2 — Distinguish a bag from config.** Compare `HttpClientSettings(baseUrl, timeout)`, `Map<Class<?>, Object>`, and `PaymentProcessor.authorize(...)`. Which object is meaningful configuration, which is a registry, and which is a behavioral abstraction? Explain why.
 
-**Bài 3 — Scope thay đổi ngầm.** `DependencyBag` trả một `RequestContext` mới cho từng request, nhưng sau refactor lập trình viên inject một context vào constructor của service singleton. Hãy dự đoán lỗi và sửa bằng method parameter hoặc typed scoped provider.
+**Exercise 3 — Silent scope shift.** `DependencyBag` returned a fresh `RequestContext` for every request, yet after refactoring a developer injects one context into a singleton service's constructor. Predict the bug and fix it with a method parameter or typed scoped provider.
 
-**Bài 4 — Test lỗi wiring.** Từ ví dụ `Main.java`, bỏ `NoticeSender` khỏi bag và kiểm tra thời điểm lỗi được phát hiện. So sánh với lời gọi constructor `new ExplicitOrderService(store, null, clock)`.
+**Exercise 4 — Test wiring failure.** Using `Main.java`, remove `NoticeSender` from the bag and check when the error is detected. Compare with calling `new ExplicitOrderService(store, null, clock)`.
 
-**Bài 5 — Constructor dài.** Một class có 10 dependency, trong đó 6 dependency dùng cho thanh toán và 4 dependency dùng cho gửi email. Đề xuất cách tách trách nhiệm hoặc xây hai facade có hành vi rõ ràng mà không tạo `AllServices`.
+**Exercise 5 — Long constructor.** A class has 10 dependencies, 6 for payment and 4 for sending emails. Propose how to split responsibilities or build two facades with clear behaviors without creating `AllServices`.
 
-**Bài 6 — Ownership.** Một registry trả về cùng `Connection` mutable cho mọi request, trong khi các consumer gọi `close()` ở cuối request. Giải thích vì sao cách này rủi ro; đề xuất dùng pool chung và factory tạo/mượn connection theo tác vụ với quy tắc trả về pool.
+**Exercise 6 — Ownership.** A registry returns the same mutable `Connection` for every request, while consumers call `close()` at the end of each request. Explain why this is risky; propose using a shared pool and a factory creating/borrowing connections per task with pool-return rules.
 
-## 15. Tự kiểm tra hiểu bài
+## 15. Self-check understanding
 
-**Câu 1.** Truyền `Dependencies` qua constructor có tự động là constructor injection tốt không? **Không.** Nếu service dùng object đó để tự tra cứu tùy ý, dependency thật vẫn bị che giấu.
+**Question 1.** Does passing `Dependencies` via constructor automatically constitute good constructor injection? **No.** If the service uses that object to perform arbitrary lookups itself, true dependencies remain hidden.
 
-**Câu 2.** Khi nào việc sử dụng `container.resolve(...)` có thể hợp lý? **Tại composition root hoặc phần cấu hình lắp ghép**, nơi có nhiệm vụ tạo object graph; tránh đưa container vào logic nghiệp vụ.
+**Question 2.** When can calling `container.resolve(...)` be reasonable? **At the composition root or wiring configuration**, whose job is building the object graph; avoid putting the container inside business logic.
 
-**Câu 3.** Nếu đổi `Map<Class<?>, Object>` thành một class có typed getter, anti-pattern có biến mất không? **Không nhất thiết.** Nếu class vẫn là kho mọi dịch vụ và consumer có quyền tra cứu rộng, vấn đề hợp đồng ẩn còn nguyên.
+**Question 3.** If `Map<Class<?>, Object>` is replaced with a class having typed getters, does the anti-pattern disappear? **Not necessarily.** If the class remains a store of every service and consumers retain broad lookup rights, the hidden-contract issue persists.
 
-**Câu 4.** Vì sao constructor tường minh giúp fail fast? **Vì** nhu cầu bắt buộc hiện ra trong tham số; có thể kiểm tra thiếu dependency ngay khi tạo service và container/root có thể xác minh wiring sớm.
+**Question 4.** Why do explicit constructors help fail fast? **Because** required collaborators appear in parameters; missing dependencies can be checked immediately when constructing the service, and containers/roots can verify wiring early.
 
-**Câu 5.** Constructor nhiều tham số có phải lúc nào cũng nên đổi thành dependency bag? **Không.** Hãy xem trách nhiệm class có cần tách và những nhóm nào thực sự có ý nghĩa như facade hoặc value object.
+**Question 5.** Should a constructor with many parameters always be turned into a dependency bag? **No.** Evaluate whether class responsibilities need splitting and which groups genuinely make sense as facades or value objects.
 
-**Câu 6.** Có nên inject một `SessionFactory` thay vì một session toàn cục nếu mỗi transaction cần session riêng? **Thường có thể**, với điều kiện factory có kiểu cụ thể, scope và ownership của session được định nghĩa rõ.
+**Question 6.** Should a `SessionFactory` be injected instead of a global session when each transaction needs its own session? **Usually yes**, provided the factory is specifically typed and session scope and ownership are clearly defined.
 
-**Câu 7.** Test cần ưu tiên điều gì sau khi bỏ dependency bag? **Kết quả nghiệp vụ, side effect và lỗi có ý nghĩa**, cộng một số test wiring/scope ở composition root, thay vì đếm mọi lần tra cứu nội bộ.
+**Question 7.** What should tests prioritize after removing a dependency bag? **Business outcomes, meaningful side effects, and errors**, plus wiring/scope tests at the composition root, rather than counting internal lookups.
 
-## Ghi nhớ
+## Takeaways
 
-- **Dependency bag tổng quát che giấu nhu cầu thực sự** dù bản thân bag được truyền qua constructor. Nó thường là một dạng Service Locator nằm trong lớp nghiệp vụ.
-- **Constructor injection tường minh** cho biết class cần chính xác những cộng tác viên nào, giúp phát hiện lỗi cấu hình sớm, kiểm thử bằng Java thuần và kiểm soát object graph tại composition root.
-- **Không phải mọi nhóm dữ liệu đều sai:** value object, configuration có ý nghĩa, facade hành vi và typed factory đều có chỗ đứng nếu hợp đồng và trách nhiệm rõ ràng.
-- Khi refactor, **đừng chỉ đổi cú pháp**: cần xác định liệu lookup trước đây trả instance dùng chung, theo request hay transient, và ai sở hữu/đóng tài nguyên.
-- **DI container/registry nên phục vụ việc lắp ghép**, không trở thành API tra cứu toàn cục của domain. Mục tiêu của DI/IoC là tách việc sử dụng phụ thuộc khỏi việc lựa chọn, tạo và lắp ghép chúng.
+- **A generic dependency bag hides true requirements** even when the bag itself is passed via constructor. It is usually a form of Service Locator inside business classes.
+- **Explicit constructor injection** states exactly which collaborators a class needs, enabling early configuration-error detection, plain Java testing, and object graph control at the composition root.
+- **Not every grouping is wrong:** value objects, meaningful configuration, behavioral facades, and typed factories all have a valid place when contracts and responsibilities are clear.
+- When refactoring, **do not change syntax alone**: determine whether prior lookups returned shared, per-request, or transient instances, and who owns/closes resources.
+- **DI containers/registries should serve wiring**, not become a global lookup API for the domain. The goal of DI/IoC is separating using dependencies from choosing, creating, and wiring them.

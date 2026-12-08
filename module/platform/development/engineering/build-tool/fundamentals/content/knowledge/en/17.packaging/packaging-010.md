@@ -1,31 +1,31 @@
-# Kiểm tra nội dung artifact và chạy thử sản phẩm đã đóng gói
+# Inspecting Artifact Contents and Smoke-Testing Packaged Products
 
-Một dự án Java biên dịch thành công chưa có nghĩa sản phẩm phát hành đã sẵn sàng. Mã nguồn có thể chạy tốt trong IDE hoặc trên classpath của Gradle/Maven nhưng artifact cuối cùng vẫn thiếu class, resource, dependency, manifest hoặc cấu hình khởi chạy. Một JAR có thể được tạo ra nhưng không chạy được bằng `java -jar`; một WAR có thể thiếu thư viện cần thiết; một ZIP phân phối có thể chứa sai cấu trúc thư mục hoặc script không có quyền thực thi.
+A Java project compiling cleanly does not guarantee the release product is ready. Source code may run fine in an IDE or on Gradle/Maven's classpath while the final artifact still lacks classes, resources, dependencies, a manifest, or launch configuration. A JAR may be built yet fail to run with `java -jar`; a WAR may lack needed libraries; a distribution ZIP may have the wrong directory layout or scripts without execute permissions.
 
-Vì vậy, quy trình đóng gói cần có bước **kiểm tra nội dung artifact** và **chạy thử chính sản phẩm đã đóng gói**. Hai việc này xác nhận những điều khác nhau:
+Therefore, packaging workflows need two checks: **inspecting artifact contents** and **smoke-testing the packaged product itself**. These two activities verify different things:
 
-- Kiểm tra nội dung xác nhận archive có đúng file, metadata, class, resource và dependency cần thiết.
-- Chạy thử xác nhận artifact có thể khởi động và thực hiện một hành vi quan trọng trong môi trường gần với cách người dùng sẽ sử dụng nó.
+- Content inspection verifies the archive has the right files, metadata, classes, resources, and dependencies.
+- Smoke testing verifies the artifact can start up and perform a core behavior in an environment close to how users will run it.
 
-Build chỉ kiểm tra source set hoặc chạy test trên classpath phát triển có thể bỏ sót lỗi đóng gói. Chạy thử artifact sau khi tạo giúp phát hiện nhóm lỗi chỉ xuất hiện ở ranh giới giữa build và runtime.
+Builds that only check source sets or run tests on the development classpath can miss packaging bugs. Testing the generated artifact catches defects that appear specifically at the boundary between build and runtime.
 
-## 1. Vì sao cần kiểm tra artifact sau khi đóng gói?
+## 1. Why Inspect Artifacts After Packaging?
 
-Trong quá trình phát triển, ứng dụng thường được chạy từ IDE hoặc bằng task như `run`. Các công cụ này có thể tự tạo classpath đầy đủ từ thư mục class, resource và dependency đã phân giải. Khi đóng gói, plugin có thể áp dụng quy tắc khác: chọn file nào đưa vào archive, tạo manifest ra sao, có đưa dependency vào hay không, và resource nào được merge.
+During development, applications are often launched from an IDE or via a task like `run`. Those tools construct a full classpath directly from class directories, resources, and resolved dependencies. During packaging, plugins follow different rules: which files enter the archive, how the manifest is written, whether dependencies are included, and how resources are merged.
 
-Một số lỗi chỉ xuất hiện trong artifact:
+Some bugs only surface inside the packaged artifact:
 
-- JAR thiếu `Main-Class` hoặc khai báo sai tên lớp chính.
-- JAR chứa lớp chính nhưng thiếu một resource cần thiết.
-- Dependency có trong runtime classpath của IDE nhưng không có trong distribution.
-- File `META-INF/services` bị ghi đè khi tạo fat JAR.
-- WAR thiếu thư viện hoặc cấu hình cần thiết trong `WEB-INF`.
-- Archive có tên đúng nhưng chứa nhầm version hoặc classifier.
-- Script khởi chạy dùng đường dẫn tuyệt đối của máy build.
-- Tệp cấu hình hoặc chứng thư không được đưa vào sản phẩm.
-- Artifact bị hỏng trong quá trình upload, copy hoặc publish.
+- JAR lacks `Main-Class` or declares the wrong main class name.
+- JAR contains the main class but lacks a required resource.
+- A dependency present on the IDE's runtime classpath is missing from the distribution.
+- `META-INF/services` files were overwritten while building a fat JAR.
+- WAR lacks required libraries or configuration in `WEB-INF`.
+- Archive has the right filename yet contains the wrong version or classifier.
+- Launch script hard-codes an absolute path from the build machine.
+- Configuration files or certificates were omitted from the product.
+- Artifact was corrupted during upload, copy, or publish.
 
-Ví dụ luồng tổng quát:
+General verification flow:
 
 ```text
 Source + dependencies + build configuration
@@ -34,7 +34,7 @@ Source + dependencies + build configuration
              Compile / test
                   |
                   v
-              Package
+               Package
                   |
                   v
            JAR / WAR / ZIP
@@ -53,35 +53,35 @@ Source + dependencies + build configuration
             Publish / deploy
 ```
 
-Chỉ publish hoặc triển khai sau khi các bước kiểm tra phù hợp với sản phẩm đã thành công.
+Only publish or deploy after product-appropriate checks succeed.
 
-## 2. Xác định artifact cần kiểm tra
+## 2. Identify the Artifact to Inspect
 
-Trước khi viết lệnh kiểm tra, cần biết chính xác sản phẩm build tạo ra là gì và nằm ở đâu.
+Before writing inspection commands, know exactly what product the build creates and where it lives.
 
-| Loại sản phẩm | Định dạng | Nội dung thường cần xác nhận |
+| Product Type | Format | Contents Usually Verified |
 |---|---|---|
-| JAR thư viện | `.jar` | Class public, resource, metadata, version và dependency declaration |
-| Executable JAR | `.jar` | Main-Class, lớp điểm vào, resource và runtime dependency |
-| Fat/uber JAR | `.jar` | Class của ứng dụng và dependency, service descriptor, resource merge, license/notice |
-| WAR | `.war` | `WEB-INF/classes`, `WEB-INF/lib`, cấu hình web và tài nguyên tĩnh |
-| Distribution ZIP/TAR | `.zip`, `.tar`, `.tar.gz` | Cây thư mục, script khởi chạy, JAR phụ thuộc, config và quyền file |
-| Container image | Image OCI/Docker | Entrypoint, runtime, JAR được copy, user, port và cấu hình cần thiết |
+| Library JAR | `.jar` | Public classes, resources, metadata, version, and dependency declarations |
+| Executable JAR | `.jar` | `Main-Class`, entry-point class, resources, and runtime dependencies |
+| Fat/uber JAR | `.jar` | Application and dependency classes, service descriptors, merged resources, licenses/notices |
+| WAR | `.war` | `WEB-INF/classes`, `WEB-INF/lib`, web config, and static resources |
+| Distribution ZIP/TAR | `.zip`, `.tar`, `.tar.gz` | Directory tree, launch scripts, dependency JARs, config, and file permissions |
+| Container image | OCI/Docker image | Entrypoint, runtime, copied JAR, user, ports, and required config |
 
-Vị trí output thường gặp:
+Common output locations:
 
 ```text
 Gradle: build/libs/
 Maven:  target/
 ```
 
-Tên file thực tế phụ thuộc `group`, `artifactId`/project name, version, classifier, extension và cấu hình archive. Không nên hard-code tên file trong pipeline nếu build tool có thể cung cấp output provider hoặc property tương ứng.
+Exact filenames depend on `group`, `artifactId`/project name, version, classifier, extension, and archive configuration. Avoid hard-coding filenames in pipelines when the build tool can expose an output provider or property.
 
-## 3. Kiểm tra tính toàn vẹn của archive
+## 3. Verifying Archive Integrity
 
-Trước khi kiểm tra nội dung, xác nhận file tồn tại, có kích thước hợp lý và có thể được công cụ archive đọc.
+Before inspecting contents, confirm the file exists, has a reasonable size, and can be read by archive tools.
 
-### 3.1. Kiểm tra file tồn tại và kích thước
+### 3.1. Checking File Existence and Size
 
 Linux/macOS:
 
@@ -96,42 +96,42 @@ Get-Item .\build\libs\application.jar |
     Select-Object FullName, Length, LastWriteTime
 ```
 
-Nếu file không tồn tại, kiểm tra task package, tên archive và output directory. Nếu file có kích thước bằng 0 hoặc nhỏ bất thường, có thể task thất bại giữa chừng hoặc artifact chưa được tạo đầy đủ.
+If the file is missing, check the packaging task, archive name, and output directory. If the file has zero size or is unusually small, the task may have failed mid-way or the artifact was not fully written.
 
-### 3.2. Kiểm tra cấu trúc ZIP/JAR/WAR
+### 3.2. Checking ZIP/JAR/WAR Structure
 
-JAR và WAR dựa trên định dạng ZIP. Có thể kiểm tra bằng JDK `jar`:
+JAR and WAR files are based on the ZIP format. Check them with JDK `jar`:
 
 ```bash
 jar --list --file build/libs/application.jar
 ```
 
-Hoặc dùng `unzip`:
+or with `unzip`:
 
 ```bash
 unzip -t build/libs/application.jar
 ```
 
-`jar --list` hiển thị entry; `unzip -t` kiểm tra cấu trúc và CRC của các entry. Một archive có thể đọc được vẫn chứa nội dung sai, vì vậy bước này chỉ xác nhận tính toàn vẹn cấu trúc ở mức archive.
+`jar --list` displays entries; `unzip -t` tests archive structure and entry CRCs. A readable archive can still hold wrong contents, so this step only verifies structural integrity at the archive level.
 
-Với ZIP distribution:
+For ZIP distributions:
 
 ```bash
 unzip -l build/distributions/application.zip
 unzip -t build/distributions/application.zip
 ```
 
-Trên Windows có thể dùng `tar -tf` nếu phiên bản hệ thống hỗ trợ, hoặc công cụ ZIP tương ứng.
+On Windows, you can use `tar -tf` if supported by your system version, or an appropriate ZIP utility.
 
-## 4. Kiểm tra nội dung JAR
+## 4. Inspecting JAR Contents
 
-### 4.1. Liệt kê class và resource
+### 4.1. Listing Classes and Resources
 
 ```bash
 jar tf build/libs/application.jar
 ```
 
-Ví dụ một JAR ứng dụng tối giản có thể chứa:
+An example minimal application JAR might contain:
 
 ```text
 META-INF/
@@ -141,15 +141,15 @@ com/example/service/OrderService.class
 application.properties
 ```
 
-Kiểm tra những entry quan trọng:
+Check key entries:
 
-- Lớp điểm vào có mặt đúng package không?
-- Các lớp cần thiết có nằm trong archive không?
-- Resource cấu hình và template có được đóng gói không?
-- Có vô tình đưa file test, file `.java`, file local hoặc dữ liệu nhạy cảm vào không?
-- Có file trùng tên hoặc package đáng ngờ không?
+- Is the entry-point class present under the right package?
+- Are required classes inside the archive?
+- Were config resources and templates packaged?
+- Were test files, `.java` sources, local files, or sensitive data accidentally included?
+- Are there unexpected duplicate filenames or suspicious packages?
 
-Có thể lọc danh sách trên Linux/macOS:
+You can filter listings on Linux/macOS:
 
 ```bash
 jar tf build/libs/application.jar | grep 'com/example/Application.class'
@@ -162,33 +162,33 @@ jar tf .\build\libs\application.jar |
     Select-String 'com/example/Application.class'
 ```
 
-Không nên chỉ dựa vào tên file JAR để kết luận nội dung đúng. Cần kiểm tra những entry quan trọng theo hợp đồng đóng gói của dự án.
+Do not infer valid contents solely from the JAR filename. Verify essential entries against the project's packaging contract.
 
-### 4.2. Kiểm tra manifest
+### 4.2. Inspecting the Manifest
 
-Manifest nằm tại:
+The manifest resides at:
 
 ```text
 META-INF/MANIFEST.MF
 ```
 
-Đọc nội dung bằng:
+Read its contents with:
 
 ```bash
 unzip -p build/libs/application.jar META-INF/MANIFEST.MF
 ```
 
-Với executable JAR truyền thống, kiểm tra:
+For traditional executable JARs, verify:
 
 ```text
 Main-Class: com.example.Application
 ```
 
-Nếu có `Class-Path`, xác nhận từng URL tham chiếu trỏ tới file được phân phối ở vị trí tương ứng. Nếu JAR được tạo bởi framework như Spring Boot, manifest có thể có loader class riêng và thuộc tính `Start-Class`; cần hiểu đúng định dạng executable archive của framework thay vì chỉ đòi một manifest tối giản.
+If `Class-Path` is present, verify every referenced URL points to a file distributed at the matching relative location. If the JAR was produced by a framework like Spring Boot, the manifest may specify a custom loader class and `Start-Class` attribute; understand that framework's executable archive format rather than expecting a minimal manifest.
 
-### 4.3. Kiểm tra phiên bản và metadata
+### 4.3. Checking Version and Metadata
 
-Manifest có thể chứa:
+The manifest may contain:
 
 ```text
 Implementation-Title: Example Application
@@ -196,70 +196,70 @@ Implementation-Version: 2.4.0
 Implementation-Vendor: Example Team
 ```
 
-Nếu dự án dựa vào các thuộc tính này để hiển thị version hoặc chẩn đoán runtime, cần xác nhận chúng phản ánh đúng phiên bản build. Không đưa token, password, private key hoặc thông tin nội bộ nhạy cảm vào manifest vì người nhận artifact có thể đọc được.
+If the project relies on these attributes to report versions or diagnose runtime issues, confirm they reflect the exact build version. Never put tokens, passwords, private keys, or sensitive internal data in the manifest, since artifact recipients can read it.
 
-### 4.4. Kiểm tra class bằng `javap`
+### 4.4. Inspecting Classes with `javap`
 
-JDK cung cấp `javap` để xem cấu trúc class file:
+The JDK provides `javap` to inspect class file structure:
 
 ```bash
 javap -classpath build/libs/application.jar -public com.example.Application
 ```
 
-Có thể xác nhận lớp tồn tại và xem public method. Nếu cần kiểm tra bytecode hoặc chữ ký chi tiết hơn, dùng các tùy chọn như `-c`, `-p` hoặc `-verbose` phù hợp.
+You can confirm the class exists and view its public methods. If deeper bytecode or signature inspection is needed, use options such as `-c`, `-p`, or `-verbose` as appropriate.
 
-`javap` giúp kiểm tra class đã đóng gói. Nó không xác nhận toàn bộ dependency runtime, cấu hình hệ thống hoặc hành vi ứng dụng.
+`javap` verifies packaged classes. It does not verify all runtime dependencies, system configuration, or application behavior.
 
-## 5. Kiểm tra dependency và cấu trúc fat JAR
+## 5. Checking Dependencies and Fat JAR Layout
 
-JAR thông thường của Java plugin thường chỉ chứa output của project và resource; dependency bên ngoài không tự động được chép vào JAR. Vì vậy, cần hiểu loại artifact trước khi kiểm tra.
+A standard Java plugin JAR usually contains only project outputs and resources; external dependencies are not copied into the JAR automatically. Understand the artifact type before inspecting it.
 
-### 5.1. JAR thông thường
+### 5.1. Standard JAR
 
-Một JAR thư viện thường chứa class và resource của chính module. Dependency được mô tả trong POM hoặc Gradle Module Metadata khi publish. Consumer build tool phân giải dependency riêng.
+A library JAR normally contains only its own module's classes and resources. Dependencies are described in POM or Gradle Module Metadata when published. Consumer build tools resolve dependencies separately.
 
-Khi kiểm tra JAR thông thường, không nên kết luận thiếu dependency chỉ vì không thấy JAR phụ bên trong archive. Hãy kiểm tra metadata publication và runtime classpath của consumer.
+When inspecting a standard JAR, do not conclude dependencies are missing merely because no dependency JARs appear inside the archive. Inspect publication metadata and the consumer's runtime classpath.
 
-### 5.2. Fat/uber JAR
+### 5.2. Fat/Uber JAR
 
-Fat JAR chứa class/resource của ứng dụng cùng nội dung dependency được hợp nhất hoặc lồng theo quy ước của plugin. Kiểm tra:
+A Fat JAR contains the application's classes/resources alongside dependency contents merged or nested per plugin convention. Check:
 
-- Class của các thư viện bắt buộc có mặt.
-- Không có duplicate class gây che khuất hoặc lỗi liên kết.
-- `META-INF/services` được merge đúng khi nhiều thư viện đăng ký provider.
-- Resource cùng tên được xử lý theo chiến lược phù hợp.
-- Chữ ký cũ trong `META-INF` được xử lý khi archive bị tái đóng gói.
-- License và notice của dependency được giữ theo yêu cầu phân phối.
-- Native library hoặc file ngoài archive được đóng gói/cung cấp đúng cách.
+- Classes of required libraries are present.
+- No duplicate classes cause shadowing or linkage errors.
+- `META-INF/services` files were merged properly when multiple libraries register providers.
+- Colliding resources are handled under an appropriate strategy.
+- Old signatures in `META-INF` were handled when the archive was repackaged.
+- Dependency licenses and notices are preserved per distribution requirements.
+- Native libraries or external files are packaged/supplied appropriately.
 
-Ví dụ kiểm tra một số entry:
+Example entry checks:
 
 ```bash
 jar tf build/libs/application-all.jar | grep 'META-INF/services'
 jar tf build/libs/application-all.jar | grep 'com/example/Application.class'
 ```
 
-Fat JAR có thể chứa dependency theo cấu trúc phẳng hoặc dạng nested archive tùy plugin. Ví dụ executable JAR của Spring Boot thường có class ứng dụng trong `BOOT-INF/classes/` và dependency JAR trong `BOOT-INF/lib/`; không nên áp dụng quy tắc kiểm tra JAR phẳng cho mọi archive.
+A Fat JAR may store dependencies in a flat layout or as nested archives depending on the plugin. For instance, Spring Boot executable JARs typically put app classes under `BOOT-INF/classes/` and dependency JARs under `BOOT-INF/lib/`; do not apply flat-JAR inspection rules to every archive.
 
-### 5.3. Kiểm tra dependency tĩnh bằng `jdeps`
+### 5.3. Checking Static Dependencies with `jdeps`
 
-JDK có công cụ `jdeps` để phân tích phụ thuộc ở mức class/package/module:
+The JDK includes `jdeps` to analyze dependencies at class/package/module level:
 
 ```bash
 jdeps --summary build/libs/application.jar
 ```
 
-Hoặc:
+or:
 
 ```bash
 jdeps --recursive build/libs/application.jar
 ```
 
-`jdeps` giúp xem dependency mà bytecode tham chiếu và có thể phát hiện một số phụ thuộc không được giải quyết trong phân tích. Kết quả phụ thuộc classpath/module path được cung cấp và không thay thế smoke test. Reflection, service loading, resource lookup và các dependency được xác định lúc runtime có thể không được phát hiện đầy đủ.
+`jdeps` inspects dependencies referenced by bytecode and can spot unresolved references during static analysis. Output depends on the supplied classpath/module path and does not replace smoke testing. Reflection, service loading, resource lookups, and runtime-determined dependencies may not be fully detected.
 
-## 6. Kiểm tra WAR và web application archive
+## 6. Inspecting a WAR and Web Application Archive
 
-WAR thường có cấu trúc:
+A WAR typically has the layout:
 
 ```text
 application.war
@@ -271,29 +271,29 @@ application.war
 │   ├── lib/
 │   │   ├── dependency-a.jar
 │   │   └── dependency-b.jar
-│   └── web.xml              # Có thể không cần với cấu hình Servlet hiện đại
-└── index.html               # Ví dụ tài nguyên web tĩnh
+│   └── web.xml              # May be omitted with modern Servlet configuration
+└── index.html               # Example static web resource
 ```
 
-Kiểm tra:
+Check:
 
-- Class ứng dụng nằm trong `WEB-INF/classes/`.
-- Dependency cần đóng gói nằm trong `WEB-INF/lib/`.
-- Static resource nằm đúng vị trí và có thể được server phục vụ.
-- `web.xml` có mặt nếu ứng dụng yêu cầu; nhiều ứng dụng hiện đại dùng annotation/configuration và không cần file này.
-- Không đóng gói nhầm dependency do container cung cấp theo mô hình deployment đã chọn.
+- Application classes sit in `WEB-INF/classes/`.
+- Bundled dependencies sit in `WEB-INF/lib/`.
+- Static resources sit in the proper locations and can be served by the server.
+- `web.xml` is present if required by the app; many modern apps use annotations/programmatic configuration and omit this file.
+- Container-provided dependencies are not mistakenly packaged under the chosen deployment model.
 
-Liệt kê WAR:
+List the WAR:
 
 ```bash
 jar tf target/application.war
 ```
 
-WAR hợp lệ về cấu trúc chưa chứng minh nó triển khai được trên servlet container. Cần chạy thử trên container/phiên bản tương thích hoặc dùng integration test kiểm tra deployment.
+A structurally valid WAR does not prove it deploys cleanly onto a servlet container. Test deployment on a compatible container/version or run an integration test verifying deployment.
 
-## 7. Kiểm tra distribution ZIP/TAR
+## 7. Inspecting a ZIP/TAR Distribution
 
-Một distribution thường chứa nhiều thành phần:
+A distribution typically contains multiple components:
 
 ```text
 application-2.4.0/
@@ -309,22 +309,22 @@ application-2.4.0/
 └── README.txt
 ```
 
-Kiểm tra:
+Check:
 
-- Tên thư mục gốc và version có đúng không?
-- Script Unix và Windows đều có mặt nếu sản phẩm hỗ trợ hai nền tảng.
-- Script Unix có executable bit trong archive hoặc được cài đặt với quyền phù hợp.
-- Script trỏ tới JAR và thư mục config đúng vị trí tương đối.
-- Các dependency runtime được chép đủ.
-- File cấu hình mẫu không chứa secret.
-- Không có file tạm, cache hoặc output kiểm thử ngoài ý muốn.
-- README hướng dẫn lệnh chạy và yêu cầu JDK chính xác.
+- Are the root directory name and version accurate?
+- Are both Unix and Windows scripts present if both platforms are supported?
+- Do Unix scripts have the executable bit inside the archive or get installed with appropriate permissions?
+- Do scripts point to the JAR and config directory at accurate relative paths?
+- Were all runtime dependencies copied?
+- Do sample config files contain zero secrets?
+- Are temporary files, caches, or unintended test outputs absent?
+- Does the README document accurate launch commands and JDK requirements?
 
-Một file ZIP có thể lưu Unix permission trong external attributes, nhưng hành vi bảo toàn quyền phụ thuộc công cụ tạo và giải nén archive. Cần kiểm tra distribution sau khi giải nén trên hệ điều hành đích.
+A ZIP file can store Unix permissions in external attributes, yet preserving permissions depends on the tools creating and extracting the archive. Test the distribution after extracting it on the target OS.
 
-## 8. Kiểm tra checksum và chữ ký artifact
+## 8. Verifying Artifact Checksums and Signatures
 
-Khi artifact được copy hoặc publish qua nhiều hệ thống, cần xác nhận file nhận được đúng là file đã tạo.
+When an artifact is copied or published across multiple systems, confirm the received file matches the original built file.
 
 Linux:
 
@@ -344,75 +344,75 @@ Windows PowerShell:
 Get-FileHash .\build\libs\application.jar -Algorithm SHA256
 ```
 
-So sánh SHA-256 của file nguồn và file tải về. Checksum giúp phát hiện thay đổi nội dung, nhưng nếu checksum được lấy từ cùng một nguồn không đáng tin cậy thì nó không chứng minh nguồn gốc. Với yêu cầu xác thực publisher, cần quy trình ký và xác minh chữ ký.
+Compare SHA-256 hashes of the source file and downloaded file. Checksums detect content modification, though if the checksum comes from the same untrusted source it does not prove provenance. Where publisher authenticity is required, use signing and signature verification workflows.
 
-Với JAR được ký, có thể kiểm tra bằng:
+For signed JARs, verify using:
 
 ```bash
 jarsigner -verify -verbose -certs application.jar
 ```
 
-Kết quả cần được đánh giá theo certificate, trust policy, timestamp và cảnh báo của JDK. Một thông báo signature verification thành công không tự chứng minh publisher là tổ chức mà người dùng mong đợi nếu certificate chain không được tin cậy hoặc danh tính chưa được xác minh.
+Evaluate the result against certificates, trust policy, timestamps, and JDK warnings. A successful signature verification message does not prove the publisher is the organization users expect if the certificate chain is untrusted or identity has not been verified.
 
-Nếu archive được shading hoặc sửa đổi sau khi ký, chữ ký cũ có thể mất hiệu lực. Quy trình đúng thường là hoàn tất đóng gói trước, sau đó ký artifact cuối cùng.
+If an archive is shaded or altered after signing, old signatures may become invalid. The right workflow is completing packaging first, then signing the final artifact.
 
-## 9. Chạy thử artifact đã đóng gói là gì?
+## 9. What Is Smoke-Testing a Packaged Artifact?
 
-Smoke test là kiểm tra ngắn nhằm xác nhận sản phẩm có thể khởi động và thực hiện một số hành vi cốt lõi. Với artifact Java, smoke test nên chạy đúng file JAR/WAR/distribution mà pipeline dự định phát hành.
+A smoke test is a brief check confirming the product can start and perform core behaviors. For Java artifacts, smoke tests should run the exact JAR/WAR/distribution file the pipeline intends to release.
 
-Smoke test thường xác nhận:
+Smoke tests typically verify:
 
-- JVM có thể nạp điểm vào.
-- Manifest hoặc script khởi chạy hoạt động.
-- Dependency runtime cần thiết có mặt.
-- Resource và cấu hình được tìm thấy.
-- Ứng dụng khởi động thành công.
-- Một endpoint hoặc lệnh kiểm tra sức khỏe trả kết quả mong đợi.
-- Ứng dụng có thể dừng sạch sau kiểm tra.
+- The JVM can load the entry point.
+- The manifest or launch script works.
+- Required runtime dependencies are present.
+- Resources and configuration are found.
+- The application starts cleanly.
+- A health endpoint or check command returns the expected result.
+- The application shuts down cleanly after testing.
 
-Smoke test không thay thế unit/integration test. Nó có phạm vi nhỏ, tập trung vào artifact và đường chạy khởi động quan trọng.
+Smoke tests do not replace unit/integration tests. They have a narrow scope focused on the artifact and critical startup paths.
 
-## 10. Chạy executable JAR trực tiếp
+## 10. Running an Executable JAR Directly
 
-Với JAR có manifest `Main-Class` và dependency runtime đã được xử lý, chạy:
+For a JAR with manifest `Main-Class` and handled runtime dependencies, run:
 
 ```bash
 java -jar build/libs/application.jar
 ```
 
-Nếu ứng dụng hỗ trợ chế độ kiểm tra nhanh, có thể truyền đối số:
+If the application supports a quick-check mode, pass an argument:
 
 ```bash
 java -jar build/libs/application.jar --self-test
 ```
 
-`--self-test` chỉ là ví dụ; ứng dụng cần tự triển khai chức năng này. Một self-test tốt nên kiểm tra các điều kiện khởi động quan trọng mà không tạo dữ liệu production hoặc thực hiện tác dụng phụ không thể đảo ngược.
+`--self-test` is only an example; the application itself must implement this feature. A good self-test verifies critical startup conditions without mutating production data or causing irreversible side effects.
 
-Nếu ứng dụng chạy như server, smoke test có thể khởi động tiến trình, đợi health endpoint sẵn sàng, gửi request kiểm tra rồi dừng tiến trình. Cần có timeout, xử lý exit code và dọn dẹp tiến trình ngay cả khi request thất bại.
+If the application runs as a server, a smoke test can start the process, wait for the health endpoint to become ready, send a probe request, and stop the process. Enforce timeouts, check exit codes, and clean up the process even when requests fail.
 
-### 10.1. Kiểm tra endpoint sau khởi động
+### 10.1. Checking Endpoints After Startup
 
-Ví dụ lệnh chạy một server đã cấu hình health endpoint:
+Example command running a server with a configured health endpoint:
 
 ```bash
 java -jar build/libs/application.jar --server.port=18080
 ```
 
-Sau khi server sẵn sàng:
+Once the server is ready:
 
 ```bash
 curl --fail --silent --show-error http://localhost:18080/actuator/health
 ```
 
-Kết quả cần được kiểm tra theo hợp đồng của ứng dụng, ví dụ HTTP status thành công và body biểu thị trạng thái healthy. Không nên chỉ kiểm tra tiến trình còn tồn tại vì ứng dụng có thể đang khởi động dở hoặc không thể phục vụ request.
+Validate the response against the application's contract, such as a successful HTTP status and a body indicating healthy state. Do not check only whether the process is alive, since the app might still be starting up or unable to serve requests.
 
-Sau kiểm tra, dừng server bằng cơ chế shutdown được hỗ trợ. Không để tiến trình smoke test còn chạy và chiếm port cho các job tiếp theo.
+After testing, stop the server using a supported shutdown mechanism. Never leave smoke-test processes running and holding ports for subsequent jobs.
 
-## 11. Chạy thử distribution đã giải nén
+## 11. Testing an Extracted Distribution
 
-Nếu sản phẩm được phát hành dưới dạng ZIP/TAR, smoke test nên giải nén archive vào một thư mục tạm rồi chạy script khởi động bên trong. Việc chạy từ thư mục project gốc có thể vô tình sử dụng file hoặc dependency không có trong distribution.
+If the product is released as a ZIP/TAR, the smoke test should extract the archive into a temporary directory and invoke the launch script inside. Running from the project root directory can accidentally pick up files or dependencies absent from the distribution.
 
-Ví dụ trên Linux/macOS:
+Example on Linux/macOS:
 
 ```bash
 tmp_dir="$(mktemp -d)"
@@ -420,9 +420,9 @@ unzip -q build/distributions/application.zip -d "$tmp_dir"
 find "$tmp_dir" -maxdepth 3 -type f
 ```
 
-Sau đó chạy script trong thư mục `bin/` của distribution đã giải nén. Trong CI, cần dùng `trap` hoặc cơ chế cleanup tương ứng để xóa thư mục tạm và dừng tiến trình khi job kết thúc.
+Then execute the script inside the extracted distribution's `bin/` directory. In CI, use `trap` or equivalent cleanup to delete temporary directories and stop processes when the job exits.
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $tempDir = Join-Path $env:TEMP ([guid]::NewGuid().ToString())
@@ -430,26 +430,26 @@ Expand-Archive -LiteralPath '.\build\distributions\application.zip' -Destination
 Get-ChildItem -LiteralPath $tempDir -Recurse -File
 ```
 
-Smoke test phải chạy đúng script và cấu trúc được đóng gói. Nếu script chỉ hoạt động khi đứng ở project root, có thể nó đang phụ thuộc working directory ngoài ý muốn.
+Smoke tests must run the exact packaged script and layout. If the script only works when invoked from the project root, it may have an unintended dependency on the working directory.
 
-## 12. Chạy thử WAR trên servlet container
+## 12. Testing a WAR on a Servlet Container
 
-Với WAR, cần xác định servlet container hoặc application server mà sản phẩm hỗ trợ, ví dụ Tomcat hoặc một server Jakarta EE tương thích. Các phiên bản container khác nhau có thể hỗ trợ namespace/API khác nhau, nên phải kiểm tra version matrix.
+For a WAR, identify which servlet container or application server the product supports, such as Tomcat or a compatible Jakarta EE server. Different container versions can support different namespaces/APIs, so check the version matrix.
 
-Quy trình smoke test thường gồm:
+A smoke-test sequence usually includes:
 
-1. Khởi động container thử nghiệm.
-2. Deploy đúng file WAR vừa tạo.
-3. Chờ deployment hoàn tất và kiểm tra log.
-4. Gọi health endpoint hoặc một luồng HTTP quan trọng.
-5. Xác nhận status/body và các tương tác cần thiết.
-6. Undeploy hoặc dừng container.
+1. Starting a test container.
+2. Deploying the exact newly built WAR file.
+3. Waiting for deployment completion and checking logs.
+4. Calling a health endpoint or key HTTP flow.
+5. Verifying status/body and expected interactions.
+6. Undeploying or stopping the container.
 
-Không nên kiểm tra WAR bằng cách chỉ chạy các class trong `build/classes` hoặc `target/classes`; việc đó bỏ qua deployment descriptor, `WEB-INF/lib`, container class loading và các khác biệt runtime.
+Do not test a WAR solely by running classes in `build/classes` or `target/classes`; doing so bypasses deployment descriptors, `WEB-INF/lib`, container classloading, and runtime differences.
 
-## 13. Tạo task kiểm tra nội dung JAR trong Gradle
+## 13. Creating a JAR Content Verification Task in Gradle
 
-Gradle có thể nối bước kiểm tra archive vào task graph. Ví dụ dưới đây tạo task xác nhận JAR có manifest và lớp chính.
+Gradle can wire archive verification into the task graph. The following example defines a task confirming the JAR has a manifest and main class.
 
 ```groovy
 import org.gradle.api.tasks.bundling.Jar
@@ -502,21 +502,21 @@ tasks.named('check') {
 }
 ```
 
-Task này:
+This task:
 
-- Chờ task `jar` tạo archive.
-- Khai báo file JAR là input.
-- Mở archive như ZIP và tìm manifest.
-- Đọc `Main-Class` rồi xác nhận class entry tương ứng tồn tại.
-- Làm build thất bại nếu cấu trúc không đúng.
+- Waits for the `jar` task to produce the archive.
+- Declares the JAR file as an input.
+- Opens the archive as a ZIP and locates the manifest.
+- Reads `Main-Class` and verifies the corresponding class entry exists.
+- Fails the build if the structure is invalid.
 
-Ví dụ giả định lớp chính là `com.example.Application`. Dự án cần thay tên này theo ứng dụng. Với JAR không phải executable, bỏ phần kiểm tra `Main-Class` và xác nhận các entry phù hợp với hợp đồng thư viện.
+The example assumes the main class is `com.example.Application`. Replace this name per application. For non-executable JARs, omit the `Main-Class` check and verify entries matching the library contract.
 
-Task trên chỉ kiểm tra cấu trúc cơ bản. Nó chưa xác nhận dependency ngoài archive, startup, database, endpoint hoặc hành vi ứng dụng. Những điều đó cần smoke/integration test riêng.
+This task checks only basic structure. It does not validate external dependencies, startup, databases, endpoints, or application behavior. Those require dedicated smoke/integration tests.
 
-## 14. Tạo task smoke test JAR trong Gradle
+## 14. Creating a JAR Smoke-Test Task in Gradle
 
-Nếu ứng dụng có chế độ `--self-test` trả exit code `0` khi kiểm tra thành công và khác `0` khi thất bại, có thể gọi artifact sau khi package bằng `Exec` task.
+If the application has a `--self-test` mode returning exit code `0` on success and non-zero on failure, you can invoke the packaged artifact with an `Exec` task.
 
 ```groovy
 import org.gradle.api.tasks.bundling.Jar
@@ -539,22 +539,22 @@ tasks.named('check') {
 }
 ```
 
-Gradle thực thi lệnh `java -jar` trên file archive đã tạo. Nếu ứng dụng trả exit code khác `0`, task `Exec` thất bại và `check` thất bại.
+Gradle executes `java -jar` against the created archive file. If the application exits non-zero, the `Exec` task fails and `check` fails.
 
-Lưu ý:
+Notes:
 
-- `java` phải có trong `PATH` của tiến trình Gradle. Với yêu cầu JDK cụ thể, nên cấu hình toolchain/Java launcher tương ứng thay vì dựa vào JDK mặc định của shell.
-- Ứng dụng phải triển khai `--self-test`; nếu không, dùng một lệnh smoke test phù hợp với ứng dụng, chẳng hạn khởi động server và gọi health endpoint.
-- Task `Exec` có tác dụng chạy tiến trình và thường không nên được cache như một task tạo output thuần túy.
-- Không chạy smoke test có tác dụng phụ production trong `check` của mọi môi trường. Dùng endpoint mock, database tạm hoặc môi trường kiểm thử.
+- `java` must be on the Gradle process's `PATH`. When specific JDK versions are required, configure the corresponding toolchain/Java launcher rather than relying on the shell's default JDK.
+- The application must implement `--self-test`; otherwise use a smoke-test command suitable for your app, such as starting the server and calling a health endpoint.
+- An `Exec` task runs a process and normally should not be cached like a pure output-producing task.
+- Never run smoke tests with production side effects during `check` across arbitrary environments. Use mock endpoints, ephemeral databases, or test environments.
 
-## 15. Maven: kiểm tra và chạy thử artifact
+## 15. Maven: Inspecting and Smoke-Testing Artifacts
 
-Maven có thể thực hiện kiểm tra artifact thông qua plugin goals được gắn vào lifecycle. Unit test thường chạy qua Surefire ở phase `test`; integration test thường dùng Failsafe ở các phase `integration-test` và `verify`.
+Maven can inspect artifacts via plugin goals bound to lifecycle phases. Unit tests normally run via Surefire in the `test` phase; integration tests normally use Failsafe in `integration-test` and `verify`.
 
-Với kiểm tra artifact đã đóng gói, cần bảo đảm bước kiểm tra chạy sau khi `package` tạo ra JAR/WAR. Một integration test có thể khởi chạy JAR hoặc deploy WAR vào container thử nghiệm rồi xác nhận hành vi.
+For checking packaged artifacts, ensure verification runs after `package` builds the JAR/WAR. An integration test can launch the JAR or deploy the WAR into a test container and assert behavior.
 
-Ví dụ cấu hình Failsafe:
+Example Failsafe configuration:
 
 ```xml
 <build>
@@ -576,19 +576,19 @@ Ví dụ cấu hình Failsafe:
 </build>
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 mvn clean verify
 ```
 
-Maven thực hiện các phase trước và tới `verify`; artifact đã được tạo ở `package`, sau đó integration test có thể kiểm tra sản phẩm. Failsafe không tự động biết cách khởi chạy mọi JAR/WAR; test code hoặc plugin hỗ trợ phải triển khai bước khởi động, chờ sẵn sàng, kiểm tra và cleanup.
+Maven runs preceding phases up through `verify`; the artifact is created at `package`, and then integration tests can inspect the product. Failsafe does not automatically know how to start every JAR/WAR; test code or supporting plugins must implement startup, readiness polling, checks, and cleanup.
 
-### 15.1. Integration test khởi chạy JAR
+### 15.1. Integration Test Launching the JAR
 
-Một test có thể dùng `ProcessBuilder` để chạy artifact được tạo trong `target/`, sau đó kiểm tra exit code hoặc output. Cần truyền đường dẫn artifact qua system property/plugin configuration hoặc xác định từ Maven build output theo cách ổn định.
+A test can use `ProcessBuilder` to run the artifact created in `target/`, then verify its exit code or output. Pass the artifact path via a system property/plugin configuration or resolve it deterministically from Maven build output.
 
-Ví dụ Java minh họa cách khởi chạy một tiến trình:
+Java example illustrating launching a process:
 
 ```java
 import java.nio.file.Path;
@@ -620,67 +620,67 @@ public class PackagedApplicationSmokeTest {
 }
 ```
 
-Đây là ví dụ tối giản về timeout và exit code, không phải test framework hoàn chỉnh. Với JUnit/Failsafe, nên dùng assertion, quản lý output và cleanup trong `finally`, đồng thời lấy đường dẫn artifact từ cấu hình Maven thay vì hard-code version.
+This is a minimal timeout and exit-code illustration, not a complete test framework. With JUnit/Failsafe, use assertions, output capture, and cleanup in `finally`, and obtain the artifact path from Maven configuration instead of hard-coding a version.
 
-## 16. Kiểm tra artifact bằng CI
+## 16. Verifying Artifacts in CI
 
-CI nên kiểm tra đúng artifact sẽ được publish hoặc deploy. Không nên chỉ chạy test trên source tree rồi tải một file khác từ thư mục build mà chưa xác minh.
+CI should validate the exact artifact that will be published or deployed. Do not run tests only on the source tree and then upload a different file from the build directory unverified.
 
-Một pipeline có thể gồm:
+A pipeline might consist of:
 
-1. Build sạch với toolchain/version đã chọn.
-2. Chạy unit test và integration test.
-3. Tạo JAR/WAR/distribution.
-4. Kiểm tra cấu trúc archive và metadata.
-5. Tính checksum hoặc xác minh chữ ký nếu quy trình yêu cầu.
-6. Giải nén/chạy thử artifact trong môi trường tạm.
-7. Lưu artifact và report.
-8. Publish/deploy đúng file đã kiểm tra.
+1. Clean build with selected toolchain/version.
+2. Run unit tests and integration tests.
+3. Package JAR/WAR/distribution.
+4. Inspect archive structure and metadata.
+5. Compute checksums or verify signatures if required by policy.
+6. Extract/smoke-test the artifact in a temporary environment.
+7. Archive artifact and reports.
+8. Publish/deploy the exact verified file.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```bash
 ./gradlew clean check build
 ```
 
-Nếu `check` đã phụ thuộc vào kiểm tra layout và smoke test, lệnh `build` sẽ sử dụng cùng graph theo dependency mặc định của Java plugin. Trong CI, có thể chọn một entry point chuẩn như `build` và bảo đảm các kiểm tra bắt buộc được nối vào lifecycle.
+If `check` already depends on layout verification and smoke tests, `build` uses the same task graph via the Java plugin's standard dependencies. In CI, pick a standard entry point like `build` and ensure mandatory checks are wired into the lifecycle.
 
-Ví dụ Maven:
+Maven example:
 
 ```bash
 mvn clean verify
 ```
 
-Nếu integration test artifact được cấu hình qua Failsafe, `verify` là phase quan trọng để xác nhận kết quả sau package và integration-test.
+If artifact integration tests are configured via Failsafe, `verify` is the key phase confirming results after `package` and `integration-test`.
 
-### 16.1. Kiểm tra file thực sự được publish
+### 16.1. Verifying the Exact File Being Published
 
-Một lỗi pipeline phổ biến là kiểm tra `build/libs/application.jar` nhưng publish một file khác, chẳng hạn file có classifier hoặc version khác. Nên dùng cùng một output provider/property để:
+A common pipeline bug is verifying `build/libs/application.jar` while publishing a different file, such as one with a different classifier or version. Use the exact same output provider/property to:
 
-- Kiểm tra artifact.
-- Tính checksum.
-- Lưu artifact CI.
-- Upload/publish artifact.
+- Inspect the artifact.
+- Compute checksums.
+- Save CI artifacts.
+- Upload/publish the artifact.
 
-Nếu publish từ repository sau khi upload, có thể tải lại artifact và so sánh checksum với file đã kiểm tra. Điều này xác nhận đường truyền publish/download không làm thay đổi nội dung.
+When publishing to a repository, you can re-download the artifact after upload and compare its checksum with the checked file. This confirms the upload/download path did not alter contents.
 
-## 17. Tính tái lập của artifact
+## 17. Artifact Reproducibility
 
-Tính tái lập (reproducibility) nghĩa là cùng đầu vào được kiểm soát có thể tạo ra artifact tương đương hoặc giống byte-for-byte theo tiêu chí của dự án.
+Reproducibility means controlled identical inputs produce equivalent or byte-for-byte identical artifacts per project criteria.
 
-Một số yếu tố ảnh hưởng:
+Influencing factors:
 
-- Version JDK và build tool.
-- Version dependency và repository metadata.
-- Thời gian sửa file, timestamp archive hoặc thứ tự entry.
-- Encoding, line ending và cách xử lý file permission.
-- Biến môi trường, hostname, build number hoặc đường dẫn tuyệt đối được nhúng vào artifact.
-- Generator tạo nội dung không xác định.
-- Resource được thêm từ thư mục có trạng thái ngoài dự án.
+- JDK and build tool versions.
+- Dependency versions and repository metadata.
+- File modification times, archive timestamps, or entry ordering.
+- Encoding, line endings, and file permission handling.
+- Environment variables, hostnames, build numbers, or absolute paths embedded in artifacts.
+- Generators producing non-deterministic output.
+- Resources pulled from directories with state outside the project.
 
-Gradle archive task có các tùy chọn như `preserveFileTimestamps` và `reproducibleFileOrder` để hỗ trợ archive reproducible. Cấu hình cụ thể cần phù hợp yêu cầu và phiên bản Gradle.
+Gradle archive tasks provide options such as `preserveFileTimestamps` and `reproducibleFileOrder` to support reproducible archives. Exact configuration must fit Gradle version and project needs.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.withType(AbstractArchiveTask).configureEach {
@@ -689,74 +689,74 @@ tasks.withType(AbstractArchiveTask).configureEach {
 }
 ```
 
-Khi artifact cần reproducible, có thể build hai lần trong môi trường sạch và so sánh SHA-256. Nếu checksum khác, cần xác định thành phần nào tạo khác biệt; checksum khác không tự chứng minh artifact sai, nhưng là tín hiệu cần điều tra khi dự án cam kết byte-for-byte reproducibility.
+When an artifact must be reproducible, build twice in clean environments and compare SHA-256 digests. If checksums differ, identify which component introduces variance; differing checksums do not automatically mean an artifact is broken, yet they are a signal to investigate when byte-for-byte reproducibility is committed.
 
-## 18. Kiểm tra nội dung không mong muốn và thông tin nhạy cảm
+## 18. Checking for Unwanted Contents and Sensitive Data
 
-Artifact là sản phẩm có thể được gửi cho khách hàng hoặc triển khai công khai. Vì vậy, ngoài kiểm tra file bắt buộc, cần xác nhận không đóng gói nhầm:
+Artifacts may be shipped to customers or deployed publicly. Beyond verifying required files, confirm you did not accidentally bundle:
 
-- `.env`, file credential, token, private key hoặc mật khẩu.
-- File cấu hình cá nhân và đường dẫn local.
-- Source map hoặc debug dump không được phép phân phối.
-- Test fixture chứa dữ liệu cá nhân hoặc dữ liệu production.
-- Log, dump, cache và file tạm.
-- Dependency hoặc thư viện không được phép phân phối.
+- `.env`, credential files, tokens, private keys, or passwords.
+- Personal configuration files and local paths.
+- Source maps or debug dumps not cleared for distribution.
+- Test fixtures containing personal or production data.
+- Logs, dumps, caches, and temporary files.
+- Dependencies or libraries not licensed for redistribution.
 
-Không nên chỉ tìm theo tên file. Secret có thể nằm trong properties, YAML, JSON, manifest hoặc resource bất kỳ. Dự án có yêu cầu bảo mật nên dùng scanner phù hợp trên artifact và kiểm tra license/dependency theo chính sách tổ chức.
+Do not search only by filename. Secrets can reside inside properties, YAML, JSON, manifests, or arbitrary resources. Projects with security requirements should run appropriate scanners against artifacts and audit licenses/dependencies per organizational policy.
 
-## 19. Những lỗi thường gặp khi kiểm tra artifact
+## 19. Common Errors When Verifying Artifacts
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| IDE chạy được nhưng `java -jar` thất bại | JAR thiếu dependency hoặc manifest sai | Kiểm tra manifest, runtime dependency và packaging strategy |
-| `no main manifest attribute` | Không khai báo Main-Class cho executable JAR | Cấu hình Gradle/Maven manifest hoặc dùng Application distribution |
-| `NoClassDefFoundError` sau đóng gói | Dependency có trên IDE classpath nhưng không được phân phối | Tạo distribution có `lib/`, khai báo Class-Path hoặc fat JAR |
-| JAR không có resource | Resource chưa được thêm vào source set hoặc task processResources | Kiểm tra output resource và archive entries |
-| WAR deploy thất bại | Sai cấu trúc `WEB-INF`, thiếu dependency hoặc không tương thích container | Inspect WAR và chạy thử trên container đúng version |
-| Fat JAR mất service provider | `META-INF/services` bị ghi đè khi merge | Cấu hình merge service descriptors và test ServiceLoader |
-| Archive đọc được nhưng ứng dụng lỗi | Cấu trúc ZIP hợp lệ nhưng nội dung hoặc runtime dependency sai | Kiểm tra entry, manifest và smoke test |
-| Artifact publish khác artifact đã kiểm tra | Pipeline dùng đường dẫn/file khác ở bước upload | Dùng cùng output provider và so checksum sau upload |
-| Script distribution không chạy trên Linux | Thiếu executable bit, line ending sai hoặc shebang không hợp lệ | Kiểm tra mode, LF và chạy thử sau khi giải nén |
-| Smoke test treo | Server không sẵn sàng, thiếu timeout hoặc cleanup | Đặt timeout, readiness probe và dọn dẹp tiến trình |
-| Artifact có secret | File cấu hình hoặc metadata nhạy cảm bị đóng gói | Scan artifact và chuyển secret sang runtime/secret store |
-| Checksum khác giữa hai lần build | Timestamp, thứ tự entry hoặc dữ liệu môi trường thay đổi | Kiểm tra reproducible archive và nguồn input không xác định |
+| Runs in IDE but `java -jar` fails | JAR lacks dependencies or manifest is wrong | Check manifest, runtime dependencies, and packaging strategy |
+| `no main manifest attribute` | `Main-Class` not declared for executable JAR | Configure Gradle/Maven manifest or use Application distribution |
+| `NoClassDefFoundError` after packaging | Dependency present on IDE classpath yet absent from distribution | Create distribution with `lib/`, declare `Class-Path`, or use fat JAR |
+| JAR missing resources | Resource not added to source set or `processResources` task | Inspect resource outputs and archive entries |
+| WAR deploy fails | Invalid `WEB-INF` structure, missing dependency, or container incompatibility | Inspect WAR and test on matching container version |
+| Fat JAR loses service providers | `META-INF/services` overwritten during merge | Configure service descriptor merging and test `ServiceLoader` |
+| Archive is readable yet app fails | ZIP structure valid yet contents or runtime dependencies wrong | Inspect entries, manifest, and run smoke tests |
+| Published artifact differs from tested artifact | Pipeline used a different path/file during upload | Use the same output provider and compare checksums after upload |
+| Distribution script fails on Linux | Missing executable bit, wrong line endings, or invalid shebang | Check permissions, LF endings, and test after extraction |
+| Smoke test hangs | Server never becomes ready, missing timeout, or missing cleanup | Add timeouts, readiness probes, and process cleanup |
+| Artifact contains secrets | Sensitive config or metadata packaged | Scan artifacts and move secrets to runtime/secret store |
+| Checksums differ between two builds | Timestamps, entry ordering, or environment data changed | Check reproducible archive settings and non-deterministic inputs |
 
-## 20. Quy trình kiểm tra artifact từ đầu đến cuối
+## 20. End-to-End Artifact Verification Workflow
 
-Có thể dùng trình tự sau cho một lần build phát hành:
+You can follow this sequence for a release build:
 
-1. **Xác định sản phẩm:** JAR, WAR, ZIP/TAR hay container image; ghi nhận output path và version.
-2. **Xác nhận file được tạo:** kiểm tra tồn tại, kích thước và thời gian.
-3. **Kiểm tra archive:** xác nhận cấu trúc ZIP/JAR/WAR đọc được và không hỏng.
-4. **Kiểm tra nội dung:** class, resource, manifest, dependency layout và file cần thiết.
-5. **Kiểm tra metadata:** Main-Class, version, classifier, POM/module metadata và cấu hình launch.
-6. **Kiểm tra integrity/provenance:** checksum, chữ ký và dependency verification theo chính sách.
-7. **Kiểm tra file không mong muốn:** secret, dữ liệu local, test fixture và file tạm.
-8. **Chạy thử artifact:** khởi động đúng JAR/script/WAR/container đã đóng gói.
-9. **Kiểm tra hành vi:** health endpoint, lệnh self-test hoặc luồng nghiệp vụ tối thiểu.
-10. **Dọn dẹp:** dừng process, undeploy, xóa thư mục tạm và thu hồi tài nguyên test.
-11. **Lưu bằng chứng:** log, report, checksum và artifact đã xác minh.
-12. **Publish/deploy:** sử dụng chính file đã qua các bước kiểm tra.
+1. **Identify the product:** JAR, WAR, ZIP/TAR, or container image; record output path and version.
+2. **Confirm file creation:** verify existence, size, and timestamp.
+3. **Check archive:** verify ZIP/JAR/WAR structure is readable and uncorrupted.
+4. **Inspect contents:** classes, resources, manifest, dependency layout, and required files.
+5. **Inspect metadata:** `Main-Class`, version, classifier, POM/module metadata, and launch settings.
+6. **Verify integrity/provenance:** checksums, signatures, and dependency verification per policy.
+7. **Check for unwanted files:** secrets, local data, test fixtures, and temporary files.
+8. **Smoke-test the artifact:** launch the exact packaged JAR/script/WAR/container.
+9. **Verify behavior:** health endpoint, self-test command, or minimal business flow.
+10. **Clean up:** stop processes, undeploy, remove temporary directories, and reclaim test resources.
+11. **Store evidence:** logs, reports, checksums, and the verified artifact.
+12. **Publish/deploy:** promote the exact file that passed all checks.
 
-## 21. Mức kiểm tra theo loại sản phẩm
+## 21. Verification Depth by Product Type
 
-Không phải mọi artifact cần cùng một bộ smoke test. Có thể chọn mức kiểm tra theo mục đích:
+Not every artifact requires the same smoke test suite. Select check depth based on purpose:
 
-| Sản phẩm | Kiểm tra cấu trúc tối thiểu | Smoke test phù hợp |
+| Product | Minimum Structure Check | Appropriate Smoke Test |
 |---|---|---|
-| JAR thư viện | Class/API, resource, POM/module metadata, sources/Javadoc nếu phát hành | Consumer sample project compile và chạy một API đại diện |
-| Executable JAR | Manifest, Main-Class, dependency/runtime layout | `java -jar` với self-test hoặc khởi động và gọi health endpoint |
-| Fat JAR | Class/resource merge, service descriptors, license, manifest | Chạy artifact độc lập trong môi trường sạch |
-| WAR | `WEB-INF/classes`, `WEB-INF/lib`, resource và descriptor | Deploy lên servlet container tương thích, gọi endpoint |
-| Distribution ZIP/TAR | Cây thư mục, script, lib, config, permissions | Giải nén sang thư mục tạm và chạy script như người dùng |
-| Container image | Entrypoint, command, user, port, JAR/config | Chạy container và kiểm tra health/readiness |
+| Library JAR | Public classes/APIs, resources, POM/module metadata, sources/Javadoc if released | Sample consumer project compiles and executes a representative API |
+| Executable JAR | Manifest, `Main-Class`, dependency/runtime layout | `java -jar` with self-test or launch and query health endpoint |
+| Fat JAR | Merged classes/resources, service descriptors, licenses, manifest | Run artifact standalone in a clean environment |
+| WAR | `WEB-INF/classes`, `WEB-INF/lib`, resources, and descriptors | Deploy to compatible servlet container and call endpoint |
+| Distribution ZIP/TAR | Directory tree, scripts, `lib`, config, permissions | Extract to temporary directory and run script as a user would |
+| Container image | Entrypoint, command, user, port, JAR/config | Run container and verify health/readiness |
 
-Với thư viện, việc compile một consumer sample có giá trị đặc biệt vì nó xác nhận metadata publication và dependency graph có thể được consumer sử dụng. Với ứng dụng, chạy file artifact thật thường quan trọng hơn việc chỉ kiểm tra class output.
+For libraries, compiling a sample consumer is especially valuable because it validates publication metadata and the dependency graph as consumers experience them. For applications, running the actual artifact file is typically more telling than inspecting class outputs alone.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Kiểm tra artifact xác nhận sản phẩm đóng gói có cấu trúc, nội dung và metadata đúng như hợp đồng phát hành. Chạy thử artifact xác nhận sản phẩm có thể khởi động và thực hiện một hành vi cốt lõi trong môi trường gần với cách người dùng sẽ sử dụng.
+Artifact inspection confirms that a packaged product matches its release contract in structure, contents, and metadata. Smoke testing confirms that the product starts up and performs a core behavior in an environment resembling real usage.
 
-JAR/WAR/ZIP cần được kiểm tra bằng công cụ archive, manifest, class/resource inspection và các công cụ phân tích phù hợp. Sau đó, smoke test phải chạy đúng file hoặc distribution đã tạo, không vô tình dùng classpath đầy đủ của IDE hoặc thư mục build khác. Với Gradle, có thể nối kiểm tra layout và smoke test vào `check`; với Maven, có thể tích hợp kiểm tra sau package qua Failsafe hoặc plugin chuyên dụng.
+JAR/WAR/ZIP files should be checked using archive tools, manifest inspection, class/resource checks, and suitable analyzers. Afterward, smoke tests must run the exact generated file or distribution without accidentally falling back on an IDE's full classpath or another build directory. With Gradle, layout checks and smoke tests can wire into `check`; with Maven, post-package verification can run via Failsafe or dedicated plugins.
 
-Một artifact chỉ nên được publish hoặc deploy sau khi các kiểm tra cần thiết đã đạt. Việc lưu checksum, report, log và chính file đã kiểm tra giúp pipeline có thể truy vết sản phẩm được phát hành và giảm rủi ro khác biệt giữa môi trường phát triển, CI và production.
+An artifact should be published or deployed only after required checks pass. Retaining checksums, reports, logs, and the exact verified file gives pipelines traceability over released products and reduces discrepancies between development, CI, and production.

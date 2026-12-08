@@ -1,30 +1,30 @@
-# Phục hồi cơ sở dữ liệu, broker và cấu hình dịch vụ
+# Recovering Databases, Brokers, and Service Configurations
 
-Trong kiến trúc microservices, phục hồi thảm họa không kết thúc ở việc khởi động lại các container hay đưa một cơ sở dữ liệu từ bản backup về trạng thái hoạt động. Một hành trình nghiệp vụ có thể dựa trên **database**, **message broker**, **schema registry**, **cấu hình**, **secret**, **danh tính workload**, **artifact của ứng dụng** và nhiều hệ thống bên ngoài. Nếu chỉ khôi phục từng thành phần độc lập, các thành phần có thể hoạt động nhưng **không cùng nói về một trạng thái nghiệp vụ**: đơn đã ghi trong database nhưng sự kiện không còn trong broker; broker phát lại message đã xử lý và gây trừ kho hai lần; service được phục hồi với cấu hình hoặc khóa mã hóa không còn tương thích dữ liệu.
+In a microservices architecture, disaster recovery does not end with restarting containers or bringing one database back from a backup. A single business journey may rely on **databases**, **message brokers**, **schema registries**, **configurations**, **secrets**, **workload identities**, **application artifacts**, and multiple external systems. Restoring each component independently may leave them all running yet **disagreeing on the business state**: orders recorded in the database are missing from the broker; the broker replays processed messages and deducts inventory twice; a service starts with configurations or encryption keys incompatible with the restored data.
 
-Bài học này trình bày cách thiết kế và diễn tập quy trình phục hồi đồng bộ **cơ sở dữ liệu, broker và cấu hình dịch vụ**. Mục tiêu không chỉ là các thành phần “Up”, mà còn là bảo đảm **RPO/RTO được hiểu đúng**, dữ liệu không bị mất hoặc nhân đôi ngoài ngưỡng cho phép, những bất biến nghiệp vụ còn đúng và hệ thống có thể nhận traffic trở lại một cách có kiểm soát.
+This lesson explains how to design and rehearse synchronized recovery across **databases, brokers, and service configurations**. The goal is not merely "Up" components, but ensuring **RPO/RTO are properly understood**, data is not lost or duplicated beyond acceptable limits, business invariants hold, and the system resumes accepting traffic in a controlled manner.
 
-Các ví dụ dùng hệ thống thương mại điện tử gồm Order, Payment, Inventory và Notification; database quan hệ kiểu PostgreSQL, broker dạng log phân vùng kiểu Kafka và cấu hình được quản lý qua GitOps/secret manager. Ví dụ là mô hình học tập: lựa chọn công cụ, câu lệnh backup, lưu trữ và quy trình failover thật phải phù hợp với phiên bản phần mềm, managed service, topology và quy định tổ chức.
+Examples use an e-commerce system comprising Order, Payment, Inventory, and Notification; a PostgreSQL-style relational database, a Kafka-style partitioned-log broker, and configurations managed via GitOps/secret managers. These examples serve as a learning model: real-world tools, backup commands, storage, and failover procedures must match your actual software versions, managed services, topology, and organizational policies.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **backup**, **replication**, **high availability**, **failover**, **disaster recovery** và **business continuity**.
-- Đặt và đo **Recovery Point Objective (RPO)**, **Recovery Time Objective (RTO)** cho cả một hành trình nghiệp vụ, không chỉ cho từng máy chủ.
-- Thiết kế backup, restore và point-in-time recovery (PITR) cho database, xác minh dữ liệu và khả năng ứng dụng chạy trên dữ liệu đã phục hồi.
-- Xác định các thành phần phải bảo toàn khi khôi phục broker: dữ liệu topic, partition, offset, metadata, ACL, schema/serializer, consumer group và trạng thái xử lý.
-- Phục hồi cấu hình, secret reference, khóa mã hóa, workload identity và phiên bản image tương thích với trạng thái dữ liệu.
-- Lập thứ tự khôi phục theo dependency graph, kiểm soát **split-brain**, replay/duplicate và dữ liệu được ghi sau thời điểm restore.
-- Thiết kế reconciliation, idempotency, transactional outbox/inbox và quyết định khi nào có thể mở traffic.
-- Viết runbook và tổ chức game day thực sự đo được thời gian phục hồi và mức mất dữ liệu.
+- Distinguish **backup**, **replication**, **high availability**, **failover**, **disaster recovery**, and **business continuity**.
+- Define and measure **Recovery Point Objective (RPO)** and **Recovery Time Objective (RTO)** for an entire business journey, not just individual servers.
+- Design database backups, restores, and point-in-time recovery (PITR), verifying data and application readiness on restored data.
+- Identify components that must be preserved when recovering a broker: topic data, partitions, offsets, metadata, ACLs, schemas/serializers, consumer groups, and processing state.
+- Recover configurations, secret references, encryption keys, workload identities, and image versions compatible with the restored data state.
+- Build a dependency-graph recovery order, controlling **split-brain**, replay/duplicates, and writes committed after the restore point.
+- Design reconciliation, idempotency, transactional outbox/inbox, and decide when traffic can reopen.
+- Write runbooks and run game days that genuinely measure recovery time and data loss.
 
-## 2. Trước tiên: xác định điều gì cần được phục hồi
+## 2. First: Identify What Needs to Be Recovered
 
-Một ứng dụng nhiều dịch vụ có thể có kiến trúc:
+A multi-service application may have this architecture:
 
 ~~~text
-                 Người dùng / API Gateway
+                 Users / API Gateway
                           |
                           v
                    Checkout Service
@@ -46,270 +46,270 @@ Một ứng dụng nhiều dịch vụ có thể có kiến trúc:
                  v              v
             Inventory DB    Delivery ledger
 
-Những phần phụ trợ:
+Supporting components:
   Container registry, deployment manifests,
   config repository, secret manager, KMS,
   workload identities, DNS, certificates,
-  schema registry, monitoring và external providers
+  schema registry, monitoring and external providers
 ~~~
 
-Giả sử hạ tầng primary region không còn khả dụng. Khôi phục lại Order DB thành công **không đủ** nếu:
+Suppose the primary region infrastructure becomes unavailable. Successfully restoring Order DB **is not enough** if:
 
-- Payment DB có dữ liệu từ thời điểm muộn hơn và hai bên bất đồng về trạng thái thanh toán.
-- Topic `OrderCreated` bị mất, Inventory không nhận lệnh reserve.
-- Offset của consumer được khôi phục muộn hơn dữ liệu nghiệp vụ, khiến message chưa xử lý bị bỏ qua.
-- Secret manager bị thiếu khóa giải mã giá trị trong DB hoặc bị reset policy truy cập.
-- Deployment khởi động nhầm image mới chưa tương thích với schema database đã khôi phục.
-- DNS vẫn trỏ tới primary cũ, gây hai khu vực nhận lệnh ghi cùng lúc.
+- Payment DB holds data from a later timestamp and the two disagree on payment state.
+- The `OrderCreated` topic is lost, so Inventory never receives reserve commands.
+- Consumer offsets are restored later than business data, skipping unprocessed messages.
+- Secret manager lacks the decryption key for DB values or its access policy was reset.
+- Deployment mistakenly boots a new image incompatible with the restored database schema.
+- DNS still points to the old primary, allowing two regions to accept writes simultaneously.
 
-**Đối tượng khôi phục thực sự là khả năng thực hiện hành trình nghiệp vụ với dữ liệu nhất quán**, không phải số lượng pod hoặc cluster đang hoạt động.
+**The true recovery target is the ability to execute the business journey with consistent data**, not the number of running pods or clusters.
 
-## 3. Phân biệt backup, replication, HA và DR
+## 3. Distinguishing Backup, Replication, HA, and DR
 
-| Khái niệm | Giải quyết chủ yếu | Không tự bảo đảm |
+| Concept | Primarily solves | Does not automatically guarantee |
 |---|---|---|
-| Backup | Có bản sao dữ liệu để khôi phục sau mất/xóa/hỏng | Khả năng phục vụ liên tục hoặc RTO thấp |
-| Point-in-time recovery | Khôi phục database về một thời điểm được hỗ trợ | Các hệ thống khác cũng ở cùng trạng thái nghiệp vụ |
-| Replication | Duy trì bản sao tương đối gần dữ liệu gốc | Bảo vệ khỏi xóa nhầm, logical corruption hay ransomware nếu lỗi lan sang replica |
-| High availability | Giảm downtime khi một instance/node lỗi | Vượt qua lỗi toàn region hoặc mất nhiều lớp phụ thuộc |
-| Failover | Chuyển workload sang nơi còn hoạt động | Tính đúng đắn khi có hai primary đồng thời |
-| Disaster recovery | Phục hồi dịch vụ và dữ liệu sau sự cố lớn | Tự động bảo đảm mọi dữ liệu ứng dụng đúng nếu không diễn tập |
-| Business continuity | Duy trì hoạt động kinh doanh theo phương án đã chọn | Có thể yêu cầu quy trình thủ công, không chỉ hệ thống IT |
+| Backup | Retains data copies to recover after loss/deletion/corruption | Continuous serving or low RTO |
+| Point-in-time recovery | Restores a database to a supported point in time | Other systems sharing the same business state |
+| Replication | Maintains copies relatively close to source data | Protection against accidental delete, logical corruption, or ransomware if propagated to replicas |
+| High availability | Reduces downtime when an instance/node fails | Surviving full-region loss or multi-layer dependency outages |
+| Failover | Shifts workloads to a working location | Correctness when two primaries operate simultaneously |
+| Disaster recovery | Restores services and data after major incidents | Automatically ensuring all app data is valid without rehearsal |
+| Business continuity | Sustains business operations per chosen plan | May require manual processes, not just IT systems |
 
-**Replication không phải backup.** Nếu một thao tác `DELETE` sai bị replicate ngay, bản sao cũng có thể mất dữ liệu. **Backup không phải DR đã kiểm chứng** nếu không có khả năng restore và chạy ứng dụng trên dữ liệu đó.
+**Replication is not backup.** If an erroneous `DELETE` replicates immediately, copies lose data too. **Unverified backups are not proven DR** without the ability to restore and run the application on that data.
 
-Tương tự, có ba replica của Kafka không đồng nghĩa topic còn dữ liệu sau việc xóa nhầm, retention quá ngắn hoặc cluster metadata bị phá đồng loạt. Phải xác định failure domain và mục tiêu phục hồi riêng.
+Similarly, having three Kafka replicas does not ensure topics retain data after accidental deletion, overly short retention, or simultaneous cluster metadata destruction. Separate failure domains and recovery targets must be defined.
 
-## 4. Phạm vi sự cố và failure domain
+## 4. Incident Scope and Failure Domains
 
-Một runbook tốt phân biệt các cấp sự cố:
+A good runbook distinguishes incident tiers:
 
-1. **Lỗi process/pod:** ứng dụng crash hoặc health probe sai; thường do orchestration tự xử lý.
-2. **Lỗi node/zone:** một nhóm host mất; thường cần replication/failover trong region.
-3. **Lỗi service dependency:** database primary hoặc broker cluster bị lỗi; cần cơ chế chuyển vai trò, kiểm tra đồng bộ.
-4. **Lỗi toàn region:** network, storage, control plane hoặc nhiều dependency cùng mất.
-5. **Logical corruption:** bug ghi dữ liệu sai, deploy migration lỗi, dữ liệu bị xóa nhầm; replica có thể đã nhận lỗi.
-6. **Security incident:** ransomware, credential compromise, unauthorized config change; bản backup hoặc bản phục hồi có thể bị nhiễm.
-7. **Mất control plane:** Git repository, secret manager, KMS, artifact registry hoặc DNS không hoạt động; data plane có thể còn chạy một thời gian.
+1. **Process/pod failure:** application crashes or health probes fail; usually handled automatically by orchestration.
+2. **Node/zone failure:** a group of hosts is lost; usually requires intra-region replication/failover.
+3. **Service dependency failure:** primary database or broker cluster fails; requires role transition and sync verification.
+4. **Full-region outage:** network, storage, control plane, or multiple dependencies go down together.
+5. **Logical corruption:** bugs write bad data, faulty migrations deploy, data is accidentally deleted; replicas may already have received the fault.
+6. **Security incident:** ransomware, credential compromise, unauthorized config change; backups or restored instances may be infected.
+7. **Control plane loss:** Git repository, secret manager, KMS, artifact registry, or DNS fails; the data plane may still run for a while.
 
-Mỗi cấp đòi một cách phục hồi khác nhau. Không nên kích hoạt toàn bộ DR sang secondary region chỉ vì một pod restart. Ngược lại, khi một regional dependency không còn khả dụng, chỉ scale thêm pod ở primary có thể không có ích.
+Each tier demands a different recovery path. Never trigger full DR to a secondary region just because a pod restarted. Conversely, when a regional dependency is unavailable, scaling more pods in the primary region will not help.
 
-### Câu hỏi ở giai đoạn đánh giá
+### Assessment-Stage Questions
 
-- Sự cố có còn đang diễn ra và có khả năng lan sang nơi khôi phục không?
-- Vùng nào đang giữ bản dữ liệu **được xác định là có thẩm quyền**?
-- Có rủi ro hai hệ thống cùng nhận ghi không?
-- Thời điểm nào được xem là “last known good”?
-- Các bản sao dữ liệu/backup có chứng cứ kiểm tra toàn vẹn và quyền truy cập không?
-- Khả năng phục hồi tự động có đáp ứng RTO, hay phải thực hiện điều tra logical corruption trước?
+- Is the incident ongoing and capable of spreading to the recovery site?
+- Which location holds the data **designated as authoritative**?
+- Is there risk of two systems accepting writes concurrently?
+- What timestamp is considered "last known good"?
+- Do data copies/backups have integrity verification evidence and accessible permissions?
+- Does automated recovery meet RTO, or must logical corruption be investigated first?
 
-## 5. Định nghĩa RPO, RTO và mục tiêu nghiệp vụ
+## 5. Defining RPO, RTO, and Business Objectives
 
-**RPO (Recovery Point Objective)** là lượng mất dữ liệu tối đa có thể chấp nhận, thường biểu diễn dưới dạng khoảng thời gian giữa điểm dữ liệu đã phục hồi và thời điểm xảy ra sự cố. RPO 5 phút là **mục tiêu**, không phải cam kết backup 5 phút một lần tự động làm cho mọi database và broker đều mất tối đa 5 phút.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss, typically expressed as the time interval between the recovered data point and the incident timestamp. A 5-minute RPO is a **target**, not a guarantee that backing up every 5 minutes automatically bounds every database and broker to at most 5 minutes of loss.
 
-**RTO (Recovery Time Objective)** là thời gian tối đa đặt mục tiêu để chức năng được phục hồi đến mức đã định sau khi gián đoạn. RTO phải gắn với tiêu chí “dịch vụ phục hồi” cụ thể, không dừng ở việc database process đã mở cổng TCP.
+**RTO (Recovery Time Objective)** is the maximum target time to restore a function to a defined level after disruption. RTO must tie to explicit "service recovered" criteria, not stopping at a database process listening on a TCP port.
 
-Ngoài ra có thể xem **Maximum Tolerable Period of Disruption (MTPD/MAO)** trong phân tích liên tục kinh doanh: khoảng gián đoạn dài nhất trước khi hậu quả không thể chấp nhận; RTO cần nằm trong ranh giới kinh doanh cho phép.
+You may also consider **Maximum Tolerable Period of Disruption (MTPD/MAO)** in business continuity analysis: the longest disruption before consequences become unacceptable; RTO must sit within allowed business limits.
 
-Ví dụ bảng mục tiêu minh họa:
+Illustrative target table:
 
-| Năng lực | RPO mục tiêu | RTO mục tiêu | Điều kiện xem là phục hồi |
+| Capability | Target RPO | Target RTO | Recovered criteria |
 |---|---|---|---|
-| Checkout/Order | <= 5 phút | <= 45 phút | Tạo đơn mới hợp lệ, đơn cũ không nhân đôi |
-| Payment ledger | Gần 0 theo mức cam kết đã phân tích | <= 60 phút | Đối soát payment attempts và không charge trùng |
-| Catalog | <= 30 phút | <= 30 phút | Đọc sản phẩm/giá đúng ngưỡng freshness |
-| Notification | <= 30 phút | <= 120 phút | Backlog gửi được xử lý, không mất event |
-| Analytics | <= 4 giờ | <= 8 giờ | Pipeline xử lý lại từ nguồn được giữ |
-| Cấu hình/secret | Phục hồi được phiên bản đã phê duyệt | Trước khi mở service | Identity, secrets và policy có hiệu lực đúng |
+| Checkout/Order | <= 5 minutes | <= 45 minutes | Valid new orders created, old orders not duplicated |
+| Payment ledger | Near 0 per analyzed commitment | <= 60 minutes | Payment attempts reconciled and zero duplicate charges |
+| Catalog | <= 30 minutes | <= 30 minutes | Products/prices read within freshness bounds |
+| Notification | <= 30 minutes | <= 120 minutes | Outbound backlog drained, zero lost events |
+| Analytics | <= 4 hours | <= 8 hours | Pipeline reprocesses from retained sources |
+| Config/secrets | Approved version recoverable | Before opening services | Identity, secrets, and policies take effect properly |
 
-Tất cả con số chỉ là bài tập thiết kế. Payment có thể yêu cầu invariant nghiêm ngặt và quy trình reconciliation đặc biệt, không được diễn giải “RPO 0” như lời hứa không mất dữ liệu nếu topology chưa chứng minh được điều đó.
+All figures are design exercises. Payment may require strict invariants and special reconciliation; never interpret "RPO 0" as a promise of zero loss unless the topology proves it.
 
-### RPO và RTO của chuỗi phụ thuộc
+### RPO and RTO of the Dependency Chain
 
-Nếu Order khôi phục trong 15 phút nhưng Payment và broker cần thêm 50 phút, **checkout RTO không thể được suy ra bằng 15 phút**. Cần xét critical path và các bước kiểm tra end-to-end.
+If Order recovers in 15 minutes while Payment and the broker need another 50 minutes, **checkout RTO cannot be claimed as 15 minutes**. Account for the critical path and end-to-end verification steps.
 
-Tương tự, nếu Order DB phục hồi tại 10:00, Payment DB tại 10:08 và broker tại 09:56, **RPO của hành trình** không chỉ bằng RPO tốt nhất trong ba thành phần. Phải có chiến lược đồng bộ, replay và đối soát để đưa các thành phần tới một trạng thái nghiệp vụ chấp nhận được.
+Likewise, if Order DB recovers at 10:00, Payment DB at 10:08, and the broker at 09:56, **journey RPO** is not simply the best RPO among the three. Sync, replay, and reconciliation strategies are required to bring all components to an acceptable business state.
 
-## 6. Inventory tài sản và dependency graph để phục hồi
+## 6. Asset Inventory and Dependency Graph for Recovery
 
-Khi DR bắt đầu, nhóm phải biết chính xác những gì cần dựng lại. Một danh sách tài sản:
+When DR begins, the team must know exactly what to rebuild. An asset inventory:
 
-| Thành phần | Dữ liệu/metadata quan trọng | Cơ chế bảo vệ |
+| Component | Critical data/metadata | Protection mechanism |
 |---|---|---|
 | Order DB | Tables, indexes, sequences, WAL, roles, migrations | Backup + WAL/PITR + restore test |
-| Payment DB | Ledger, payment attempts, idempotency keys | Backup/PITR + reconciliation với provider |
-| Inventory DB | Reservation, available stock, allocation | Backup + invariant checking |
-| Message broker | Topic data, partitions, offsets, configs, ACL | Replication + backup/replication phù hợp |
-| Schema registry | Schema IDs/versions/compatibility settings | Backup/export metadata có kiểm soát |
-| Secret manager/KMS | Secrets, phiên bản, key references, policies | Khả năng khôi phục và quyền truy cập độc lập |
-| Config source | Deployment manifests, feature flags, runtime config | Git/versioned config + protected backup |
-| Artifact registry | Image/JAR digest, signatures, SBOM | Immutable artifact + multi-region/redundant storage |
-| DNS/network | Endpoint, TLS, load balancer, private routes | IaC/runbook failover có kiểm soát |
-| Observability | SLO dashboard, log/trace, alert rules | Telemetry phục hồi sớm để giám sát recovery |
-| External providers | Payment status, email delivery status | API đối soát, operation id và lịch sử request |
+| Payment DB | Ledger, payment attempts, idempotency keys | Backup/PITR + reconciliation with provider |
+| Inventory DB | Reservations, available stock, allocations | Backup + invariant checking |
+| Message broker | Topic data, partitions, offsets, configs, ACLs | Suitable replication + backup/replication |
+| Schema registry | Schema IDs/versions/compatibility settings | Controlled metadata backup/export |
+| Secret manager/KMS | Secrets, versions, key references, policies | Independent recovery and access permissions |
+| Config source | Deployment manifests, feature flags, runtime configs | Git/versioned configs + protected backup |
+| Artifact registry | Image/JAR digests, signatures, SBOM | Immutable artifacts + multi-region/redundant storage |
+| DNS/network | Endpoints, TLS, load balancers, private routes | Controlled IaC/runbook failover |
+| Observability | SLO dashboards, logs/traces, alert rules | Early telemetry recovery to monitor recovery |
+| External providers | Payment status, email delivery status | Reconciliation APIs, operation IDs, and request logs |
 
-Dependency graph không nhất thiết là một chuỗi tuyến tính. Có thể phục hồi nhiều thành phần song song, nhưng phải biết **thành phần nào cần có trước khi cho phép ghi mới**.
+The dependency graph is not necessarily a linear chain. Many components can recover in parallel, yet you must know **which components must exist before allowing new writes**.
 
-## 7. Tài liệu phục hồi không thể chỉ là “run backup mỗi đêm”
+## 7. Recovery Documentation Cannot Just Say "Run Nightly Backup"
 
-Một kế hoạch đầy đủ cần thông tin:
+A complete plan needs:
 
-- **Owner và người có quyền ra quyết định** cho từng dữ liệu, service và bước failover.
-- Bản backup được tạo ở đâu, ở chế độ nào, retention bao lâu, mã hóa bằng key nào.
-- Nhận diện backup, checksum, timestamp, WAL/archive hoặc log sequence và điểm khôi phục hỗ trợ.
-- Vị trí và quyền khôi phục ở region/tenant/account tách biệt.
-- Quy trình tạo môi trường sạch và khôi phục IAM, network, KMS, DNS.
-- Mapping giữa database schema, application image version và message schema.
-- Giới hạn dữ liệu có thể bị mất và cách xác minh tính đúng đắn nghiệp vụ.
-- Quy trình fencing primary cũ và mở traffic mới.
-- Cách rollback hoặc dừng nếu phát hiện restore không đáng tin.
-- Danh sách kiểm tra sau khôi phục và kênh liên lạc khi ứng cứu.
+- **Owners and authorized decision-makers** for every dataset, service, and failover step.
+- Where backups are created, in what mode, retention length, and encryption key used.
+- Backup identifiers, checksums, timestamps, WAL/archive or log sequences, and supported recovery points.
+- Recovery location and permissions in an isolated region/tenant/account.
+- Procedures to provision a clean environment and restore IAM, networking, KMS, DNS.
+- Mapping between database schema, application image version, and message schemas.
+- Bounds on potential data loss and how business correctness is verified.
+- Procedures to fence the old primary and open new traffic.
+- How to roll back or halt if a restore proves untrustworthy.
+- Post-recovery checklists and emergency communication channels.
 
-Nếu tài liệu khôi phục trỏ đến một registry hoặc secret manager duy nhất vốn cũng nằm trong region đã mất, đó là **phụ thuộc vòng**. Cần có đường bootstrap độc lập đủ để dựng lại hệ thống.
+If recovery documentation points to a single registry or secret manager located inside the lost region, that is a **circular dependency**. An independent bootstrap path sufficient to rebuild the system is mandatory.
 
-## 8. Cơ sở dữ liệu: chiến lược bảo vệ và khả năng PITR
+## 8. Databases: Protection Strategies and PITR Capability
 
-Một database quan hệ thường hỗ trợ vài cơ chế:
+A relational database typically supports several mechanisms:
 
-1. **Logical backup**: export schema/data theo định dạng công cụ, thuận tiện cho migration và kiểm tra ở một số trường hợp.
-2. **Physical/base backup**: chụp tập dữ liệu vật lý nhất quán theo công cụ database.
-3. **Transaction log archival**: lưu WAL/binlog/redo hoặc cơ chế tương đương để phục hồi tới một mốc.
-4. **Replication/failover**: duy trì standby/read replica cho lỗi hạ tầng nhanh.
-5. **Snapshot của hệ thống lưu trữ**: chỉ an toàn khi được phối hợp theo quy tắc consistency của database hoặc cung cấp consistency phù hợp.
+1. **Logical backup**: exports schema/data in tool format, convenient for migrations and inspection in certain cases.
+2. **Physical/base backup**: captures a consistent physical dataset per database tooling.
+3. **Transaction log archival**: retains WAL/binlog/redo or equivalent to recover to a specific point.
+4. **Replication/failover**: maintains standby/read replicas for fast infrastructure recovery.
+5. **Storage-level snapshots**: safe only when coordinated per database consistency rules or offering appropriate consistency.
 
-Không có cơ chế nào phù hợp tất cả. Với PostgreSQL, **PITR** thường dựa trên base backup và WAL archive liên tục. Nếu chỉ giữ base backup mà mất chuỗi WAL cần thiết, không thể phục hồi tùy ý đến thời điểm gần sự cố.
+No single mechanism fits all cases. With PostgreSQL, **PITR** typically relies on base backups and continuous WAL archiving. Keeping only base backups without the needed WAL chain prevents recovering arbitrarily close to the incident.
 
-### 8.1. Backup phải đầy đủ chuỗi phụ thuộc
+### 8.1. Backups Must Have a Complete Dependency Chain
 
-Ví dụ:
-
-~~~text
-T0  Base backup hoàn tất
-T1  WAL segment được archive
-T2  WAL segment tiếp theo được archive
-T3  Bug ghi dữ liệu sai
-T4  Thảm họa hoặc phát hiện lỗi
-
-Mục tiêu PITR: phục hồi về trước T3 nếu có đủ WAL,
-sau đó đánh giá tác động tới các sự kiện đã phát ra.
-~~~
-
-Điểm restore cần được xác định bằng cơ chế và timestamp/log sequence mà database hỗ trợ; không chỉ chọn một giờ trên dashboard. Với logical corruption, việc “khôi phục càng mới càng tốt” có thể đưa dữ liệu sai trở lại.
-
-### 8.2. Thiết kế lịch backup
-
-Tần suất backup phụ thuộc lượng dữ liệu, tốc độ ghi, độ dài log được giữ, băng thông, chi phí và RPO. Ví dụ tạo base backup mỗi ngày kèm archive WAL liên tục có thể cho PITR giữa hai bản base backup nếu chuỗi WAL hoàn chỉnh và chính sách công cụ đúng.
-
-Cần xác minh:
-
-- Backup job **đã hoàn tất**, không chỉ được schedule.
-- Backup có thể giải mã và đọc, metadata/công cụ tương thích.
-- WAL/archive lag không vượt ngưỡng rủi ro.
-- Bản backup được lưu ở failure domain phù hợp, không bị xóa đồng thời với primary.
-- Retention cho phép quay về **trước** thời điểm phát hiện corruption, không chỉ trước outage.
-- Có xác minh phục hồi định kỳ vào môi trường cô lập.
-
-## 9. Tính toàn vẹn và bảo mật của backup
-
-Một bản backup chứa dữ liệu khách hàng và có thể là mục tiêu tấn công. Nên có:
-
-- Mã hóa khi lưu/truyền, tách quyền đọc backup khỏi quyền quản trị production khi thích hợp.
-- Snapshot hoặc backup immutable/WORM/object lock trong thời hạn được chọn để hạn chế xóa/sửa trái phép.
-- IAM theo quyền tối thiểu, audit mọi thao tác restore, download, delete và rotate.
-- Key management và cơ chế **khôi phục khóa mã hóa** khi primary KMS không hoạt động.
-- Kiểm tra checksum/manifest và khả năng đọc theo công cụ.
-- Bản sao ở region hoặc account độc lập theo threat model.
-- Restore drill trên dữ liệu đã bảo vệ quyền riêng tư và quyền truy cập.
-- Quy trình xử lý legal retention, xóa dữ liệu theo chính sách và dữ liệu nhạy cảm.
-
-**Mã hóa backup nhưng làm mất key giải mã không tạo ra khả năng phục hồi.** Kế hoạch DR phải xác định ai có quyền dùng khóa, cách bootstrap và khi nào có thể khôi phục một key hoặc key material theo công nghệ được dùng. Không sao chép secret plaintext vào tài liệu DR như phương án dự phòng.
-
-## 10. Quy trình database restore an toàn
-
-Một quy trình khái niệm:
+Example:
 
 ~~~text
-(1) Chặn ghi/fence primary lỗi
-(2) Xác định điểm dữ liệu tin cậy cần khôi phục
-(3) Dựng database restore target cô lập
-(4) Nạp base backup hoặc snapshot hợp lệ
-(5) Áp transaction logs tới mốc đã chọn
-(6) Kiểm tra consistency, schema, indexes, roles
-(7) Chạy business invariants và đối soát
-(8) Chọn image/config tương thích
-(9) Mở read-only kiểm thử, rồi mới mở writes
-(10) Ghi nhận recovery point và bắt đầu theo dõi RPO/RTO
+T0  Base backup completed
+T1  WAL segment archived
+T2  Next WAL segment archived
+T3  Bug writes bad data
+T4  Disaster or error detected
+
+PITR goal: recover prior to T3 if sufficient WAL exists,
+then assess impact on already-emitted events.
 ~~~
 
-Đây không phải danh sách câu lệnh SQL có thể áp dụng cho mọi database. Với managed database, thao tác restore/PITR thường thông qua API của nhà cung cấp. Với database tự quản lý, phải dùng tài liệu tương ứng phiên bản DB/backup tool và tuân thủ isolation, ownership, permission.
+Restore points must be specified using database-supported mechanisms and timestamps/log sequences; never simply pick an hour on a dashboard. For logical corruption, "recover as recent as possible" can reintroduce corrupted data.
 
-### 10.1. Không restore đè production khi chưa xác định điểm tốt
+### 8.2. Designing Backup Schedules
 
-Nếu nghi lỗi ứng dụng ghi sai dữ liệu từ 09:30, restore một bản lúc 10:05 có thể đưa lại corruption. Restore vào môi trường cô lập, kiểm tra thời điểm và phạm vi ảnh hưởng, chọn recovery point phù hợp, rồi mới quyết định cutover.
+Backup frequency depends on data size, write rate, retained log length, bandwidth, cost, and RPO. For example, taking daily base backups paired with continuous WAL archiving enables PITR between base backups provided the WAL chain is intact and tool policies are sound.
 
-Nếu dữ liệu sai chỉ ảnh hưởng vài bản ghi, có thể ưu tiên **logical repair/reconciliation** thay vì quay lùi toàn database và làm mất nhiều giao dịch hợp lệ. Quyết định dựa trên phạm vi corruption và mục tiêu RPO.
+Verify:
 
-### 10.2. Khôi phục schema và vai trò
+- Backup jobs **actually completed**, not merely scheduled.
+- Backups can be decrypted and read, with compatible metadata/tools.
+- WAL/archive lag does not exceed risk thresholds.
+- Backups reside in an appropriate failure domain, immune to simultaneous deletion with the primary.
+- Retention allows rolling back **before** corruption detection, not merely before an outage.
+- Periodic restore verification into an isolated environment occurs.
 
-Database không chỉ có các bảng:
+## 9. Backup Integrity and Security
+
+A backup holds customer data and can be an attack target. It should have:
+
+- Encryption at rest/in transit, separating backup read permissions from production admin privileges where appropriate.
+- Immutable/WORM/object-lock snapshots or backups for a chosen window to restrict unauthorized deletion/modification.
+- Least-privilege IAM, auditing every restore, download, delete, and rotation operation.
+- Key management and **encryption key recovery** when primary KMS is down.
+- Checksum/manifest checks and tool-level readability tests.
+- Copies in an independent region or account per the threat model.
+- Restore drills conducted on privacy-protected data and scoped permissions.
+- Procedures for legal retention, policy-driven deletion, and sensitive data handling.
+
+**Encrypting backups while losing decryption keys yields zero recoverability.** DR plans must define who holds key usage rights, bootstrap paths, and when keys or key material can be recovered per the chosen technology. Never paste plaintext secrets into DR documents as a fallback.
+
+## 10. Safe Database Restore Procedure
+
+Conceptual workflow:
+
+~~~text
+(1) Block writes / fence failed primary
+(2) Identify trusted recovery data point
+(3) Provision isolated database restore target
+(4) Load valid base backup or snapshot
+(5) Replay transaction logs to chosen target
+(6) Verify consistency, schema, indexes, roles
+(7) Run business invariants and reconciliation
+(8) Select compatible image/config
+(9) Open read-only tests, then open writes
+(10) Record recovery point and monitor RPO/RTO
+~~~
+
+This is not a universal SQL script applicable to all databases. For managed databases, restore/PITR typically runs via provider APIs. For self-managed databases, follow documentation matching your exact DB/backup tool version while respecting isolation, ownership, and permissions.
+
+### 10.1. Do Not Overwrite Production Before Finding a Good Point
+
+If an application bug is suspected of writing bad data since 09:30, restoring a 10:05 copy reintroduces the corruption. Restore into an isolated environment, inspect timestamps and blast radius, choose the proper recovery point, and only then decide on cutover.
+
+If bad data affects only a few records, **logical repair/reconciliation** may be preferable to rolling back the entire database and losing many valid transactions. Decide based on corruption scope and RPO targets.
+
+### 10.2. Restoring Schemas and Roles
+
+A database holds more than tables:
 
 - Schema migrations, indexes, constraints, extensions, stored procedures.
 - Roles/privileges, row-level security policies, database settings.
-- Sequences/identity values sau restore để tránh xung đột ID.
-- Connection endpoint, TLS CA/certificates, server parameters.
-- Collation/encoding/timezone liên quan hành vi ứng dụng.
-- Version tương thích của engine và extension.
+- Sequences/identity values post-restore to prevent ID collisions.
+- Connection endpoints, TLS CAs/certificates, server parameters.
+- Collations/encodings/timezones tied to application behavior.
+- Engine and extension version compatibility.
 
-Một database được restore với dữ liệu nhưng thiếu extension hoặc role có thể khiến ứng dụng khởi động lỗi hoặc bỏ qua kiểm soát truy cập. Không cấp quyền admin cho mọi service chỉ để “cho chạy lại nhanh”.
+A database restored with data yet missing an extension or role can crash the application at boot or bypass access controls. Never grant admin privileges to every service just to "get it running faster".
 
-## 11. Khôi phục nhiều database: không có một transaction toàn hệ thống
+## 11. Restoring Multiple Databases: There Is No Global Transaction
 
-Microservices thường sở hữu database riêng. Giả sử:
+Microservices typically own separate databases. Suppose:
 
 ~~~text
-T0  Order O-42 tạo -> Order DB commit
-T1  OrderCreated event phát
-T2  Payment xử lý -> Provider charge
-T3  Payment DB lưu PAID
-T4  PaymentCompleted event phát
-T5  Order DB cập nhật trạng thái PAID
+T0  Order O-42 created -> Order DB commit
+T1  OrderCreated event emitted
+T2  Payment processed -> Provider charge
+T3  Payment DB stores PAID
+T4  PaymentCompleted event emitted
+T5  Order DB updates status PAID
 ~~~
 
-Nếu Order DB được restore tới T1, Payment DB tới T3 và broker tới T2, trạng thái có thể là:
+If Order DB restores to T1, Payment DB to T3, and the broker to T2, the resulting state can be:
 
 ~~~text
 Order: PENDING
 Payment: PAID
-Broker: thiếu PaymentCompleted hoặc offset không rõ
-Provider: đã charge
+Broker: missing PaymentCompleted or unclear offset
+Provider: charged
 ~~~
 
-Không thể chỉ cho Order retry payment mới với idempotency key khác; điều đó có thể charge trùng. Cần xác định **nguồn có thẩm quyền** cho từng loại sự thật và reconciliation theo business ID.
+You cannot simply let Order retry a new payment with a different idempotency key; that risks double charging. Identify the **authoritative source** for each kind of truth and reconcile by business ID.
 
-### Chiến lược xử lý
+### Handling Strategy
 
-- Payment Provider/ledger là nguồn kiểm tra trạng thái charge thực.
-- Order DB là nguồn đơn/hợp đồng bán hàng trong phạm vi owner.
-- Transactional outbox/inbox giúp phát lại sự kiện an toàn.
-- Idempotency key ổn định để cùng operation không tạo tác động hai lần.
-- Reconciliation job so sánh Order/Payment/Inventory với provider, phát hiện trạng thái cần sửa.
-- Một số nghiệp vụ có thể tạm ở trạng thái `PENDING_RECONCILIATION` thay vì trả kết luận sai.
+- Payment Provider/ledger is the authority for checking real charge status.
+- Order DB is the authority for orders/sales contracts within owner scope.
+- Transactional outbox/inbox allows safe event re-emission.
+- Stable idempotency keys ensure repeated operations do not act twice.
+- Reconciliation jobs compare Order/Payment/Inventory against providers, detecting states needing repair.
+- Some items may temporarily enter `PENDING_RECONCILIATION` rather than returning a false conclusion.
 
-**Sự nhất quán sau DR cần được chứng minh bằng invariant**, không bằng việc mọi database được chọn cùng một timestamp trên các máy có đồng hồ khác nhau.
+**Post-DR consistency must be proven via invariants**, not by picking identical clock timestamps across machines whose clocks differ.
 
-## 12. Transactional outbox giúp phục hồi sự kiện đã commit
+## 12. Transactional Outbox Helps Recover Committed Events
 
-Vấn đề phổ biến:
+Common problem:
 
 ~~~text
-Order DB COMMIT thành công
+Order DB COMMIT succeeds
        |
-Process crash
+Process crashes
        |
-Event chưa được publish -> service khác không biết Order mới
+Event never published -> other services unaware of new Order
 ~~~
 
-Nếu business update và outbox record được ghi **trong cùng database transaction**, một publisher độc lập có thể đọc lại outbox sau restore và publish:
+If the business update and outbox record are written **in the same database transaction**, an independent publisher can re-read the outbox after restore and publish:
 
 ~~~text
 BEGIN TRANSACTION
@@ -318,20 +318,20 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Sau sự cố:
+After an incident:
 
-- Nếu transaction chưa commit, cả business row và outbox row đều không được xác nhận.
-- Nếu transaction đã commit, outbox record còn trong cùng recovery point của database.
-- Publisher có thể gửi lại event chưa xác nhận; consumer phải deduplicate.
-- Nếu restore mất các transaction sau recovery point, cần đánh giá những event đã phát trước DR nhưng business row không còn trong bản restore.
+- Uncommitted transactions leave neither the business row nor the outbox row.
+- Committed transactions preserve the outbox record at the database's recovery point.
+- The publisher can resend unacknowledged events; consumers must deduplicate.
+- If restore drops transactions after the recovery point, assess events already emitted before DR whose business rows no longer exist in the restored DB.
 
-**Outbox không xóa được bài toán lệch timeline** nếu broker còn event mới hơn database vừa được rollback. Cần đối soát nguồn dữ liệu và kế hoạch xử lý message đến sau recovery point.
+**Outbox does not remove timeline skew** when the broker retains events newer than a rolled-back database. Reconcile data sources and plan how to handle messages arriving past the recovery point.
 
-## 13. Inbox/idempotency giúp replay không gây side effect trùng
+## 13. Inbox/Idempotency Prevents Replay from Duplicating Side Effects
 
-Khi broker phát lại message sau restore hoặc consumer crash, phải chống xử lý trùng.
+When the broker replays messages after restore or consumer crash, duplicate processing must be prevented.
 
-Schema minh họa:
+Illustrative schema:
 
 ~~~sql
 CREATE TABLE processed_message (
@@ -342,161 +342,161 @@ CREATE TABLE processed_message (
 );
 ~~~
 
-Trong cùng transaction với business update:
+Within the same transaction as the business update:
 
 ~~~text
 BEGIN
   INSERT processed_message (consumer_name, event_id)
-  Nếu đã tồn tại:
-      không chạy business effect lần nữa
-  Nếu chưa tồn tại:
-      kiểm tra version/business key
-      cập nhật database
-      ghi outbox tiếp theo nếu cần
+  If already exists:
+      do not execute business effect again
+  If does not exist:
+      check version/business key
+      update database
+      write next outbox if needed
 COMMIT
-ACK broker sau COMMIT
+ACK broker after COMMIT
 ~~~
 
-Nếu business effect là gọi external provider, database transaction không bao phủ provider; cần **idempotency key do provider hiểu**, kết quả tra cứu hoặc reconciliation khi outcome chưa xác định.
+If the business effect calls an external provider, the database transaction does not span the provider; **provider-understood idempotency keys**, lookup queries, or reconciliation are needed when outcomes are uncertain.
 
-Một rủi ro của restore: processed_message ledger có thể bị rollback về **trước** một message đã thực thi side effect. Nếu replay event đó, chỉ dedup bằng ledger mới phục hồi có thể không đủ. Cần kiểm tra business record và external operation key để bảo vệ side effect xuyên recovery boundary.
+A restore hazard: the `processed_message` ledger may roll back to **before** a message that already executed a side effect. When replaying that event, deduplicating solely via the restored ledger may fail. Check business records and external operation keys to protect side effects across recovery boundaries.
 
-## 14. Message broker phải khôi phục những gì?
+## 14. What Must Be Recovered on a Message Broker?
 
-Với broker phân tán kiểu Kafka, không chỉ có “nội dung một topic”. Cần xét:
+With a distributed broker like Kafka, recovery covers more than "a topic's contents":
 
-| Đối tượng | Ý nghĩa | Rủi ro khi mất/sai |
+| Object | Meaning | Risk if lost/wrong |
 |---|---|---|
-| Topic records | Sự kiện/command đã publish | Mất workflow hoặc dữ liệu phân tích |
-| Partition count và key mapping | Xác định đường phân phối event | Thay mapping có thể phá ordering theo aggregate |
-| Topic configuration | Retention, compaction, cleanup, replication, min ISR | Dữ liệu bị xóa sớm hoặc độ bền thay đổi |
-| Consumer group offsets | Vị trí ứng dụng dự kiến tiếp tục đọc | Skip message chưa xử lý hoặc replay quá nhiều |
-| Transactional/producer metadata | Liên quan producer fencing và giao dịch trong phạm vi broker | Nguy cơ duplicate, conflict hoặc workflow lẫn lộn |
-| ACL và identities | Ai có quyền publish/subscribe/admin | Service lỗi hoặc mở quyền quá rộng |
-| Schema registry | Schema IDs/versions/compatibility | Consumer decode lỗi dù record còn |
-| Connectors/source/sink state | Offset và trạng thái đồng bộ với nguồn/đích | Duplicate hoặc bỏ sót dữ liệu ở external systems |
-| DLQ/retry topics | Sự kiện đang chờ xử lý lại | Mất khả năng khôi phục nghiệp vụ lỗi tạm thời |
+| Topic records | Published events/commands | Lost workflows or analytics data |
+| Partition count and key mapping | Determines event distribution path | Changing mapping can break per-aggregate ordering |
+| Topic configuration | Retention, compaction, cleanup, replication, min ISR | Premature data deletion or altered durability |
+| Consumer group offsets | Position where apps expect to resume reading | Skipping unprocessed messages or excessive replay |
+| Transactional/producer metadata | Producer fencing and broker-scoped transactions | Risk of duplicates, conflicts, or scrambled workflows |
+| ACLs and identities | Who can publish/subscribe/admin | Service failures or overly broad permissions |
+| Schema registry | Schema IDs/versions/compatibility | Consumer decoding errors despite intact records |
+| Connectors/source/sink state | Separate offsets and sync state with sources/sinks | Duplicates or missed data in external systems |
+| DLQ/retry topics | Events awaiting retry | Loss of recovery for transient failures |
 
-Chi tiết metadata và hành vi phục hồi khác nhau theo broker và chế độ triển khai; ví dụ cụ thể phải bám vào tài liệu đúng phiên bản Kafka và kiến trúc metadata quorum/controller. Không nên tự copy thư mục dữ liệu giữa cluster khác identity rồi giả định chạy được.
+Exact metadata and recovery behavior vary by broker and deployment mode; concrete procedures must follow documentation for your exact Kafka version and quorum/controller architecture. Never copy raw data directories between clusters with different identities and expect them to work.
 
-### Replication nội bộ không phải bảo vệ mọi thảm họa
+### Internal Replication Does Not Protect Against All Disasters
 
-Một topic có replication factor 3 bảo vệ trước một số lỗi broker/node khi các replicas ở failure domain phù hợp. Nhưng nếu toàn bộ region mất, topic bị xóa bởi quản trị viên, retention xóa dữ liệu hoặc thông tin xác thực bị xâm nhập, các replica cùng cluster có thể không giúp phục hồi dữ liệu đã mất.
+A topic with replication factor 3 protects against some broker/node failures when replicas sit in proper failure domains. Yet if an entire region goes down, an admin deletes the topic, retention expires data, or credentials are compromised, replicas in the same cluster may not recover lost data.
 
-Để có DR, có thể cân nhắc cross-region replication, backup/export, durable source log, hoặc khả năng tái phát event từ database outbox. Mỗi phương án có RPO, RTO, chi phí và tính đúng đắn khác nhau.
+For DR, consider cross-region replication, backups/exports, durable source logs, or re-emitting events from database outboxes. Each option differs in RPO, RTO, cost, and correctness.
 
-## 15. Phục hồi broker từ replication/backup không phải “resume offset cũ”
+## 15. Broker Recovery Is Not Simply "Resume Old Offsets"
 
-Giả sử group `inventory-consumer` đã xử lý tới offset 5.000 ở primary. Secondary broker chỉ có dữ liệu tới offset tương ứng 4.800 theo chiến lược replication. Nếu copy metadata group hoặc tự set offset mà không đối chiếu trạng thái database, có thể:
+Suppose group `inventory-consumer` processed up to offset 5,000 on the primary. The secondary broker only holds data up to corresponding offset 4,800 per replication lag. Copying group metadata or setting offsets blindly without checking database state can:
 
-- **Skip** 200 message chưa được xử lý tại secondary.
-- **Replay** message đã được xử lý tại database.
-- **Đọc sai vị trí** vì offset của hai cluster không có cùng quy tắc mapping.
-- **Bỏ message sau retention** nếu offset trỏ tới dữ liệu đã bị xóa.
-- **Phá thứ tự theo key** nếu partition mapping thay đổi.
+- **Skip** 200 messages never processed on the secondary.
+- **Replay** messages already applied to the database.
+- **Read the wrong position** because offsets across two clusters do not share identical mapping rules.
+- **Miss messages past retention** if offsets point to purged data.
+- **Break per-key ordering** if partition mapping changed.
 
-Offset là vị trí trong một log cụ thể, **không phải business sequence toàn cục** và không tự tương đương giữa hai cluster.
+An offset is a position within a specific log, **not a global business sequence**, and is not automatically equivalent across two clusters.
 
-### 15.1. Chọn vị trí khôi phục theo nguồn có thẩm quyền
+### 15.1. Selecting Recovery Positions from Authoritative Sources
 
-Một quy trình:
+Procedure:
 
-1. Xác định broker/log đích, topic/partition mapping và replication lag.
-2. Xác định trạng thái database đã phục hồi của từng consumer.
-3. Chọn điểm replay đủ sớm để không bỏ message cần thiết, trong retention còn sẵn.
-4. Đảm bảo consumer có idempotency/inbox và version handling.
-5. Dừng outbound side effect nhạy cảm hoặc chuyển sang mode reconciliation nếu chưa chắc outcome.
-6. Khởi chạy consumer trong chế độ có kiểm soát, đo lag, duplicate, DLQ và tác động nghiệp vụ.
-7. Chỉ chuyển sang xử lý bình thường sau khi xác minh được trạng thái.
+1. Identify the target broker/log, topic/partition mapping, and replication lag.
+2. Determine each consumer's restored database state.
+3. Choose a replay point early enough not to miss needed messages, within remaining retention.
+4. Ensure consumers have idempotency/inbox and version handling.
+5. Pause sensitive outbound side effects or switch to reconciliation mode when outcomes are uncertain.
+6. Start consumers under controlled mode, monitoring lag, duplicates, DLQs, and business impact.
+7. Return to normal processing only after state is verified.
 
-Với broker có công cụ chuyển đổi offset hoặc replication metadata, phải kiểm tra cơ chế cụ thể; không mặc định offset số N ở source chính là offset N ở target.
+If using broker tools for offset translation or replication metadata, verify exact mechanics; never assume offset N on source equals offset N on target.
 
-## 16. Broker recovery: ba chiến lược phổ biến
+## 16. Broker Recovery: Three Common Strategies
 
-### 16.1. Khôi phục cluster từ backup đúng định dạng
+### 16.1. Restoring a Cluster from Properly Formatted Backups
 
-Dùng backup/restore được broker hoặc platform hỗ trợ, cùng các metadata cần thiết; giữ record order, configs, identity và quyền tương ứng. Phù hợp khi backup thực sự có thể restore đúng version/topology. Cần kiểm tra thử trong môi trường tách biệt.
+Use broker- or platform-supported backup/restore alongside required metadata; preserve record ordering, configs, identities, and permissions. Suitable when backups can genuinely restore matching versions/topologies. Test in an isolated environment.
 
-### 16.2. Chuyển sang secondary replicated cluster
+### 16.2. Failing Over to a Replicated Secondary Cluster
 
-Nếu replication liên vùng đã được thiết kế, có thể chuyển producer/consumer sang secondary sau khi đánh giá replication lag và fencing primary. Cần quyết định rõ nguồn nào là primary mới, kiểm tra schema registry, client auth và offset mapping.
+When cross-region replication is designed, producers/consumers can switch to the secondary after assessing replication lag and fencing the primary. Designate the new primary explicitly, and check schema registry, client auth, and offset mapping.
 
-**Không khởi động hai producer/cluster cùng nhận business commands từ cùng hệ thống ngoài** khi không có chiến lược xử lý split-brain. Hai primary có thể cùng xử lý đơn hàng hoặc thanh toán.
+**Never let two producers/clusters concurrently accept business commands from the same external systems** without a split-brain resolution strategy. Two primaries could process the same orders or payments.
 
-### 16.3. Tái tạo event từ nguồn bền vững
+### 16.3. Regenerating Events from Durable Sources
 
-Nếu broker không còn record, đôi khi có thể rebuild projection từ event store/outbox/business database. Nhưng không phải event nào cũng tái tạo được: lệnh đã gửi tới provider ngoài, external event đến từ đối tác hoặc log chỉ tồn tại ở broker có thể đã mất vĩnh viễn.
+If the broker loses records, projections can sometimes rebuild from event stores/outboxes/business databases. However, not all events can be regenerated: commands already sent to external providers, incoming partner webhooks, or broker-only logs may be permanently gone.
 
-Phải phân loại **event tái tạo được** và **event không thể tái tạo** trước khi lấy chiến lược replay làm kế hoạch DR duy nhất.
+Classify **regenerable events** vs. **non-regenerable events** before relying solely on replay for DR.
 
-## 17. Ví dụ cụ thể: OrderCreated và PaymentCompleted bị lệch
+## 17. Concrete Example: `OrderCreated` and `PaymentCompleted` Out of Sync
 
-Giả sử trước thảm họa:
+Suppose before the disaster:
 
 ~~~text
 Order DB: O42 = PAID
 Payment DB: P42 = CAPTURED
-Broker: đã publish PaymentCompleted(E42)
-Inventory DB: đã reserve hàng cho O42
-Notification DB: email chưa gửi
+Broker: published PaymentCompleted(E42)
+Inventory DB: reserved stock for O42
+Notification DB: email not yet sent
 ~~~
 
-Sau DR:
+After DR:
 
 ~~~text
 Order DB restore: O42 = CREATED
 Payment DB restore: P42 = CAPTURED
-Broker secondary: chưa thấy E42
-Inventory DB: đã reserve
-Notification DB: chưa có record
+Broker secondary: E42 not seen yet
+Inventory DB: reserved
+Notification DB: no record
 ~~~
 
-Nếu coi Order DB là nguồn duy nhất rồi gửi `ChargePayment` mới, hệ thống có thể trừ tiền lần nữa. Nếu chỉ lấy trạng thái Payment DB và bỏ qua Order, người dùng có thể không tìm thấy đơn đã thanh toán.
+Treating Order DB as the sole truth and firing a new `ChargePayment` risks charging twice. Taking only Payment DB state while ignoring Order can leave the user unable to see their paid order.
 
-**Quy trình đề xuất:**
+**Recommended procedure:**
 
-1. Tạm chặn mutation/checkout hoặc đưa trạng thái vào maintenance mode.
-2. Dùng `orderId`, `paymentAttemptId`, `providerChargeId` và event IDs để ghép các bản ghi.
-3. Hỏi provider/ledger về khoản tiền đã thực hiện, ưu tiên nguồn có thẩm quyền.
-4. Chỉnh trạng thái Order bằng nghiệp vụ reconciliation được kiểm soát, tránh update SQL tùy tiện nếu cần domain invariants.
-5. Phát lại `PaymentCompleted` có event identity/business key ổn định khi hợp đồng cho phép; consumer chống duplicate.
-6. Kiểm tra inventory và notification trước khi mở traffic.
-7. Lưu dấu vết khôi phục, số operation được điều chỉnh và các case chưa thể tự quyết.
+1. Pause mutations/checkout or switch to maintenance mode.
+2. Correlate records via `orderId`, `paymentAttemptId`, `providerChargeId`, and event IDs.
+3. Query the provider/ledger for executed charges, prioritizing the authoritative source.
+4. Correct Order state through controlled business reconciliation, avoiding ad-hoc SQL updates where domain invariants apply.
+5. Replay `PaymentCompleted` with a stable event identity/business key when contract allows; consumers deduplicate.
+6. Verify inventory and notifications before opening traffic.
+7. Record recovery audit trail, adjusted operation counts, and unresolved cases requiring manual decision.
 
-Trạng thái `PAID` ở một bảng chỉ là bằng chứng của hệ thống đó, không tự chứng minh provider đã capture thành công. Ngược lại, timeout của Order không chứng minh provider chưa charge.
+A `PAID` status in one table is only evidence within that system; it does not prove the provider captured funds. Conversely, an Order timeout does not prove the provider did not charge.
 
-## 18. Cấu hình dịch vụ cũng là một phần của dữ liệu cần phục hồi
+## 18. Service Configuration Is Also Part of Recoverable Data
 
-Config thường nằm ở nhiều nơi:
+Configs often live in multiple places:
 
-- Git repository chứa Kubernetes manifests, Helm values hoặc Kustomize overlays.
-- Infrastructure as Code (IaC) cho network, namespace, role và storage.
-- Config server, feature-flag service, parameter store hoặc environment variables.
-- Secret manager/KMS chứa phiên bản secret, key material hoặc reference.
-- Container registry với image digest đã được duyệt.
-- Admission policies, certificates, DNS và external endpoints.
+- Git repositories holding Kubernetes manifests, Helm values, or Kustomize overlays.
+- Infrastructure as Code (IaC) for networks, namespaces, roles, and storage.
+- Config servers, feature-flag services, parameter stores, or environment variables.
+- Secret managers/KMS storing secret versions, key material, or references.
+- Container registries with approved image digests.
+- Admission policies, certificates, DNS, and external endpoints.
 
-Khôi phục **image đúng** nhưng **config sai** có thể nguy hiểm hơn service không khởi động: ứng dụng có thể kết nối tới database production cũ, publish vào broker nhầm hoặc bật tính năng chưa được kiểm thử.
+Restoring the **right image** with the **wrong config** can be worse than a service failing to start: the app might connect to the old production database, publish to the wrong broker, or enable untested features.
 
-### Bảng ví dụ các thành phần config
+### Example Config Components Table
 
-| Thành phần | Cần xác minh khi DR |
+| Component | Verify during DR |
 |---|---|
-| Image digest | Binary tương thích schema restored và được phê duyệt |
-| DB endpoint | Trỏ tới primary mới, không tới region lỗi |
-| Broker bootstrap addresses | Đúng cluster, TLS và producer/consumer ACL |
-| Feature flags | Không bật lệnh ghi khi reconciler chưa hoàn tất |
-| Retry policy | Không tạo retry storm khi dependency chưa sẵn sàng |
-| Secret references | Đúng version/alias và quyền đọc theo service |
-| TLS truststore/CA | Tin đúng certificate của endpoint DR |
-| Clock/timezone | Phù hợp quy tắc timestamp, token expiry, audit |
-| Object storage bucket | Không ghi nhầm dữ liệu DR về bucket lỗi |
-| External provider credentials | Sandbox/production được phân biệt rõ |
-| DNS/Ingress | Traffic chỉ đi vào vùng đã được kiểm tra |
+| Image digest | Binary matches restored schema and is approved |
+| DB endpoint | Points to new primary, not failed region |
+| Broker bootstrap addresses | Correct cluster, TLS, and producer/consumer ACLs |
+| Feature flags | Do not enable write commands while reconciliation is incomplete |
+| Retry policy | Do not create retry storms while dependencies are unready |
+| Secret references | Right version/alias and per-service read permissions |
+| TLS truststore/CA | Trusts the DR endpoint's certificate |
+| Clock/timezone | Matches timestamp, token expiry, audit rules |
+| Object storage bucket | DR does not mistakenly write to failed bucket |
+| External provider credentials | Sandbox/production strictly separated |
+| DNS/Ingress | Traffic routes only to verified region |
 
-## 19. GitOps và khôi phục trạng thái đã phê duyệt
+## 19. GitOps and Recovering Approved State
 
-Một repository cấu hình có thể chứa:
+A configuration repository might look like:
 
 ~~~text
 infra/
@@ -520,502 +520,502 @@ policies/
   identity/
 ~~~
 
-Đây là cấu trúc minh họa. Quan trọng không phải tên folder, mà là **cấu hình versioned, review được, có quyền sở hữu và có thể dựng lại ở môi trường khác**.
+This structure is illustrative. What matters is not folder names, but **versioned, reviewable configs with clear ownership and rebuildability in another environment**.
 
-Khi DR:
+During DR:
 
-1. Chọn commit/tag cấu hình đã được biết tốt.
-2. Xác nhận image digests tương ứng, không chỉ dùng `latest`.
-3. Áp IaC/network/IAM và storage dependency theo thứ tự phù hợp.
-4. Kết nối config đến DB/broker mục tiêu, chưa mở người dùng ghi ngay.
-5. Kiểm tra diff giữa desired và live state.
-6. Chỉ sau khi điều kiện dữ liệu/secret thỏa mãn mới mở lại reconciliation và autoscaling theo policy.
+1. Select a known-good configuration commit/tag.
+2. Confirm matching image digests, never relying solely on `latest`.
+3. Apply IaC/network/IAM and storage dependencies in order.
+4. Point configs at target DB/broker without immediately opening user writes.
+5. Diff desired vs. live state.
+6. Only once data/secret conditions pass, re-enable automated reconciliation and autoscaling per policy.
 
-**GitOps không thể thay backup database**. Git chứa cấu hình và desired state, không chứa toàn bộ bản ghi giao dịch đang chạy. Ngược lại, restore database không giúp dựng lại namespace, TLS và workload identities nếu chúng không được quản lý.
+**GitOps cannot replace database backups.** Git holds configs and desired state, not live transaction records. Conversely, restoring a database does not recreate namespaces, TLS, and workload identities if those are unmanaged.
 
-## 20. Secret manager, KMS và khóa mã hóa trong DR
+## 20. Secret Manager, KMS, and Encryption Keys in DR
 
-Một service có thể lưu dữ liệu được mã hóa bởi KMS key. Restore database thành công nhưng mất khả năng sử dụng key gốc khiến ứng dụng **không giải mã được**. Cần thiết kế key availability/backup/replication theo khả năng của KMS được chọn.
+A service may store data encrypted by a KMS key. Restoring the database yet losing access to the original key leaves the application **unable to decrypt**. Design key availability/backup/replication per your chosen KMS capabilities.
 
-Phân biệt:
+Distinguish:
 
-- **Secret value:** password/token/credential cần cho một service.
-- **Secret reference:** đường dẫn/tên/version chỉ tới giá trị, có thể lưu trong config.
-- **KMS key:** key dùng mã hóa hoặc wrap data key; cách bảo vệ và export khác nhau theo provider.
-- **Workload identity/IAM policy:** danh tính nào được phép đọc secret hoặc sử dụng KMS key.
-- **Certificate/CA:** xác minh TLS, ký request hoặc mTLS giữa các dịch vụ.
-- **Rotation state:** secret cũ/mới có thể cùng cần trong cửa sổ chuyển tiếp.
+- **Secret value:** password/token/credential needed by a service.
+- **Secret reference:** path/name/version pointing to the value, storable in config.
+- **KMS key:** key encrypting or wrapping data keys; protection and export vary by provider.
+- **Workload identity/IAM policy:** which identity may read a secret or use a KMS key.
+- **Certificate/CA:** verifies TLS, signs requests, or enforces mTLS across services.
+- **Rotation state:** old/new secrets may both be needed during transition windows.
 
-Một recovery checklist:
+Recovery checklist:
 
-1. Secret manager có sẵn từ region DR chưa?
-2. Reference trong config có trỏ đúng secret và version?
-3. Workload identity sau restore có quyền tối thiểu cần thiết?
-4. KMS key cho dữ liệu lịch sử còn khả dụng và được phép sử dụng?
-5. Certificate/trust chain có đúng hostname/region mới?
-6. Các token cũ bị compromise đã được thu hồi chưa?
-7. Có cơ chế rotate credentials sau incident theo mức rủi ro?
-8. Audit có ghi lại ai đã truy cập hoặc phục hồi secret không?
+1. Is the secret manager reachable from the DR region?
+2. Do config references point to the right secret and version?
+3. Does the restored workload identity hold least-privilege access?
+4. Is the KMS key for historical data still available and authorized?
+5. Do certificates/trust chains match the new hostname/region?
+6. Have compromised old tokens been revoked?
+7. Is credential rotation planned post-incident based on risk?
+8. Does auditing record who accessed or recovered secrets?
 
-**Không đưa plaintext secret vào Git, image, log, ticket hoặc README** để đơn giản hóa DR. Cần thiết kế bootstrap/escrow theo policy và bảo vệ quyền truy cập.
+**Never place plaintext secrets in Git, images, logs, tickets, or READMEs** to simplify DR. Design policy-compliant bootstrap/escrow and protect access rights.
 
-## 21. Phục hồi Kubernetes và môi trường runtime
+## 21. Recovering Kubernetes and Runtime Environments
 
-Ngay cả khi database và broker sẵn sàng, runtime cần được tái tạo:
+Even with databases and brokers ready, the runtime must be recreated:
 
 - Cluster/network, ingress/load balancer, DNS, private routing.
 - Namespaces, service accounts, RBAC/IAM, NetworkPolicy.
-- CRDs/controllers/operators nếu service phụ thuộc.
-- StorageClasses, PVC/volume và CSI driver.
-- HPA/autoscaler, resource quotas/limits, priority classes.
-- Deployments/StatefulSets/Jobs/CronJobs và image pull secrets.
-- ConfigMaps, Secret references, admission policy, pod security.
-- Observability agents, alert routing và backup operators.
+- CRDs/controllers/operators if services depend on them.
+- StorageClasses, PVCs/volumes, and CSI drivers.
+- HPA/autoscalers, resource quotas/limits, priority classes.
+- Deployments/StatefulSets/Jobs/CronJobs and image pull secrets.
+- ConfigMaps, Secret references, admission policies, pod security.
+- Observability agents, alert routing, and backup operators.
 
-**Không nhất thiết snapshot nguyên trạng mọi object Kubernetes.** Với các object desired state được quản lý tốt bằng GitOps/IaC, có thể dựng lại bằng khai báo. Nhưng stateful workloads, PVC, custom-resource state và metadata điều phối đòi kế hoạch bảo vệ riêng. Cần phân biệt tài nguyên có thể tái tạo với dữ liệu bắt buộc restore.
+**Snapshotting every Kubernetes object verbatim is not always necessary.** Declarative desired state managed via GitOps/IaC can be rebuilt from source. However, stateful workloads, PVCs, custom-resource state, and orchestration metadata require dedicated protection plans. Separate regenerable resources from data requiring restore.
 
-### Đừng mở Deployment quá sớm
+### Do Not Unpause Deployments Too Early
 
-Nếu mọi service được bật đồng loạt khi database vừa lắng nghe TCP, các consumer có thể:
+If all services start simultaneously the instant the database opens TCP, consumers may:
 
-- Commit offset khi schema registry chưa sẵn sàng.
-- Retry và gây tải lớn vào provider chưa ổn định.
-- Phát sự kiện sai khi database đang cần reconciliation.
-- Chạy migration ngoài thứ tự, phá schema vừa restore.
-- Khởi động CronJob billing/settlement và nhân đôi các lệnh tiền.
+- Commit offsets before the schema registry is ready.
+- Retry and hammer an unstable provider.
+- Emit wrong events while the database still needs reconciliation.
+- Run out-of-order migrations, breaking the restored schema.
+- Trigger billing/settlement CronJobs and duplicate monetary actions.
 
-Có thể scale consumer/write-capable components về 0 hoặc bật **maintenance/read-only mode** trong giai đoạn kiểm tra, theo thiết kế và năng lực của ứng dụng.
+Scale consumers/write-capable components to 0 or enable **maintenance/read-only mode** during verification, per application design and capabilities.
 
-## 22. Thứ tự khôi phục phụ thuộc dependency graph
+## 22. Dependency-Graph Recovery Sequence
 
-Một thứ tự điển hình cho sự cố lớn:
+Typical sequence for a major incident:
 
 ~~~text
-0. Incident command / quyết định DR / freeze changes
+0. Incident command / DR decision / freeze changes
                      |
                      v
-1. Fence primary cũ + xác nhận authoritative region
+1. Fence old primary + confirm authoritative region
                      |
                      v
 2. Bootstrap IAM / network / KMS / secrets / registry
                      |
                      v
-3. Restore DB + broker + schema registry (có thể song song)
+3. Restore DB + broker + schema registry (parallelizable)
                      |
                      v
-4. Kiểm tra recovery points, schema, metadata, quyền
+4. Verify recovery points, schemas, metadata, permissions
                      |
                      v
-5. Reconcile dữ liệu, outbox/inbox, offset và providers
+5. Reconcile data, outbox/inbox, offsets, and providers
                      |
                      v
-6. Khởi động internal services trong maintenance mode
+6. Start internal services in maintenance mode
                      |
                      v
 7. Canary reads, controlled writes, synthetic journeys
                      |
                      v
-8. Chuyển DNS/traffic và mở dần production
+8. Shift DNS/traffic and gradually reopen production
                      |
                      v
-9. Giám sát, đối soát sau DR, đóng incident
+9. Monitor, post-DR reconcile, close incident
 ~~~
 
-Thứ tự chính xác thay đổi theo kiến trúc. Ví dụ config server phụ thuộc vào database có thể tạo vòng dependency; cần thiết kế bootstrap mode hoặc seed config trước. Một số database/broker có thể phục hồi song song, nhưng **mở consumers** phải tuân thủ quy tắc dữ liệu/offset.
+Exact order varies by architecture. For example, a config server depending on a database creates a circular dependency; design a bootstrap mode or pre-seeded config. Databases and brokers can often restore in parallel, yet **enabling consumers** must obey data/offset rules.
 
-## 23. Fencing và phòng tránh split-brain
+## 23. Fencing and Split-Brain Prevention
 
-**Split-brain** xảy ra khi hai môi trường cùng tin mình là primary và nhận ghi độc lập. Trong e-commerce, hai vùng cùng xử lý một order hoặc cả hai phát lệnh thanh toán có thể tạo hậu quả khó đối soát.
+**Split-brain** occurs when two environments both believe they are primary and accept independent writes. In e-commerce, two regions processing the same order or both issuing payment requests can leave irreconcilable damage.
 
-Trước khi cutover:
+Before cutover:
 
-- Xác định ai có quyền quyết định primary.
-- Ngăn primary cũ nhận writes hoặc revoke credential/network route khi cần.
-- Dùng cơ chế leader election/fencing/quorum theo platform, không chỉ “tắt DNS”.
-- Đảm bảo producer mới không phát event từ hai nguồn cùng business key một cách không kiểm soát.
-- Xác minh database primary election và write endpoint đúng.
-- Đánh giá nguy cơ primary cũ hồi phục muộn rồi tiếp tục nhận lệnh.
-- Có quy trình đưa primary cũ trở lại làm standby bằng resynchronization, không cho ghi tùy tiện.
+- Define who has authority to designate the primary.
+- Block the old primary from accepting writes or revoke credentials/network routes as needed.
+- Use platform-supported leader election/fencing/quorum rather than merely "switching DNS".
+- Ensure new producers do not emit events from two sources for the same business key uncontrollably.
+- Verify database primary election and correct write endpoint.
+- Assess the risk of the old primary recovering late and resuming commands.
+- Maintain a procedure to rejoin the old primary as a standby via resynchronization, never letting it accept ad-hoc writes.
 
-**DNS TTL không phải hàng rào an toàn tuyệt đối.** Client có cache, connection pool hoặc IP cố định; DNS đã chuyển không đảm bảo mọi writer đã ngừng kết nối vùng cũ.
+**DNS TTL is not an absolute safety barrier.** Clients hold caches, connection pools, or pinned IPs; a switched DNS record does not guarantee all writers have stopped hitting the old region.
 
-## 24. Điểm phục hồi nhất quán giữa database và broker
+## 24. Consistent Recovery Points Across Database and Broker
 
-Một hệ thống có thể lưu `orderId=O42` trong DB và phát event E42 vào broker. Tại DR, nếu:
+A system may store `orderId=O42` in the DB and emit event `E42` to the broker. In DR, if:
 
 ~~~text
 DB restored to:    T=10:01
 Broker restored to T=10:05
 ~~~
 
-thì broker có thể còn event nói về order mà bản DB không có. Nếu ngược lại:
+the broker may hold events describing orders absent from the DB. Conversely, if:
 
 ~~~text
 DB restored to:    T=10:05
 Broker restored to T=10:01
 ~~~
 
-DB có thể có outbox record cho event chưa được thấy trong broker restore, và publisher cần phát lại.
+the DB may hold outbox records for events unseen in the restored broker, requiring the publisher to re-emit them.
 
-Không thể giải quyết mọi trường hợp bằng một câu “restore cùng timestamp”. Các hệ thống có cơ chế clock/log riêng, chưa chắc cung cấp distributed consistent snapshot. Thay vào đó:
+Not every scenario can be solved by "restore to the same timestamp". Systems use independent clocks and logs and may not provide distributed consistent snapshots. Instead:
 
-1. **Ghi business/event identity bền vững** cùng transaction khi có thể.
-2. Lưu outbox/inbox và version/sequence cho aggregate.
-3. Chọn nguồn dữ liệu có thẩm quyền theo miền nghiệp vụ.
-4. Phân loại trường hợp `DB ahead` và `broker ahead`.
-5. Replay những event được phép theo idempotency.
-6. Đối soát event chưa chắc chắn với record và external providers.
-7. Dừng mở traffic nếu xuất hiện sai lệch không giải thích được trong giao dịch quan trọng.
+1. **Persist business/event identities durably** in the same transaction where possible.
+2. Retain outbox/inbox and per-aggregate versions/sequences.
+3. Designate authoritative data sources per business domain.
+4. Classify `DB ahead` vs. `broker ahead` cases.
+5. Replay eligible events using idempotency.
+6. Reconcile uncertain events against records and external providers.
+7. Hold off opening traffic if unexplained discrepancies arise in critical transactions.
 
-### Một bảng reconciliation minh họa
+### An Illustrative Reconciliation Table
 
-| Order DB | Broker/outbox | Payment provider | Hành động |
+| Order DB | Broker/outbox | Payment provider | Action |
 |---|---|---|---|
-| Có order, event chưa phát | Có outbox record | Chưa charge | Publish event theo cùng eventId, kiểm tra tiếp |
-| Có order, event bị replay | Đã từng phát | Không liên quan | Consumer dedup, không tạo order/stock effect trùng |
-| Mất order do DB rollback | Event vẫn tồn tại | Chưa charge | Quarantine/rebuild theo nguồn có thẩm quyền, tránh tự tạo dữ liệu mù |
-| Order PENDING | PaymentCompleted thiếu | Đã charge | Reconcile với provider, cập nhật trạng thái đúng và phát event an toàn |
-| Order PAID | Broker thiếu event cho downstream | Đã charge | Reconstruct từ ledger/outbox khi contract cho phép |
-| Order CANCELLED | Broker có event cũ OrderCreated | Có thể đã có side effect | Dùng version/state machine, không ghi lùi trạng thái |
+| Order present, event unsent | Outbox record present | Not charged | Publish event with same eventId, continue checking |
+| Order present, event replayed | Previously emitted | Unrelated | Consumer deduplicates, no duplicate order/stock effect |
+| Order lost via DB rollback | Event still exists | Not charged | Quarantine/rebuild from authoritative source; avoid blind creation |
+| Order PENDING | Missing PaymentCompleted | Charged | Reconcile with provider, update to right state, emit event safely |
+| Order PAID | Broker missing downstream event | Charged | Reconstruct from ledger/outbox if contract permits |
+| Order CANCELLED | Broker holds stale OrderCreated | May have side effects | Use versions/state machine; never regress state |
 
-Đây là ma trận xử lý thiết kế, không phải kịch bản để chạy UPDATE trực tiếp lên production. Mỗi thao tác sửa trạng thái cần có audit và tuân thủ nghiệp vụ.
+This is a design matrix, not a license to run direct `UPDATE` statements in production. Every state correction needs an audit trail and business compliance.
 
-## 25. Consumer offset và database checkpoint: một cặp phải đối chiếu
+## 25. Consumer Offsets and Database Checkpoints: A Pair to Reconcile
 
-Một consumer xử lý event theo thứ tự:
+A consumer processes events in sequence:
 
 ~~~text
 A. Poll event E
-B. Bắt đầu DB transaction
-C. Ghi inbox + business state
+B. Start DB transaction
+C. Write inbox + business state
 D. Commit DB
-E. Commit/ACK offset ở broker
+E. Commit/ACK offset at broker
 ~~~
 
-Sự cố giữa D và E gây redelivery; idempotency xử lý được nếu checkpoint và state cùng tồn tại như thiết kế. Nhưng DR có thể restore broker và database về **hai thời điểm khác nhau**. Đó là lý do cần đối chiếu:
+Failures between D and E cause redelivery; idempotency handles this when checkpoints and state coexist as designed. However, DR can restore the broker and database to **two different timestamps**. Therefore reconcile:
 
-- Offset đã commit trong broker.
-- Message ID/sequence đã xử lý trong DB.
-- Business data thực sự đã commit.
-- Retention của log còn đủ để replay hay không.
-- Retry topics, DLQ và trạng thái message đang chờ.
+- Offsets committed in the broker.
+- Message IDs/sequences processed in the DB.
+- Business data actually committed.
+- Whether log retention still suffices for replay.
+- Retry topics, DLQs, and pending message states.
 
-Nếu broker offset đi **trước** DB restored state, consumer có thể bỏ qua work chưa còn trong DB. Có thể cần rewinding offset theo quy trình an toàn; không làm mù, vì replay có thể gây side effect ngoài. Nếu DB đi trước broker, có thể cần tái tạo event từ outbox hoặc xử lý recovery gap.
+If broker offsets sit **ahead** of restored DB state, consumers can skip work no longer in the DB. Controlled offset rewinding may be needed; never rewind blindly, as replay can trigger external side effects. If the DB is ahead of the broker, events may need regeneration from the outbox or gap handling.
 
-**Không coi `consumer lag = 0` là dữ liệu đã nhất quán**. Lag = 0 chỉ cho biết vị trí tiêu thụ so với log hiện có trong cách đo cụ thể, không chứng minh những message bị mất do retention hoặc cross-cluster replication đã được bù.
+**Never treat `consumer lag = 0` as consistent data.** Lag = 0 only reflects consumption relative to currently available log records under a specific metric, not whether messages lost to retention or cross-cluster replication have been recovered.
 
-## 26. Quản lý retention, DLQ và replay window
+## 26. Managing Retention, DLQs, and Replay Windows
 
-Một hệ thống chỉ có thể replay event còn được giữ hoặc tái tạo. Nếu broker giữ message 24 giờ nhưng thời gian phát hiện logical corruption có thể là 3 ngày, broker không tự cung cấp log đủ cho recovery ba ngày trước.
+A system can replay only events that are still retained or regenerable. If the broker keeps messages for 24 hours while detecting logical corruption takes 3 days, the broker alone cannot supply logs for 3 days prior.
 
-Chính sách cần xét:
+Policies to review:
 
-- Retention theo loại topic (command, event, analytics, retry, DLQ).
-- Khả năng tái sinh event từ database outbox hoặc event store.
-- Backup/export logs nếu cần thời gian bảo vệ dài hơn.
-- Dung lượng lưu trữ và chi phí tăng khi retention kéo dài.
-- Compacted topics không phải bản lưu đầy đủ mọi historical event.
-- Dead-letter queue và parking topics có chính sách backup/khôi phục riêng.
-- Schema cần để giải mã event cũ vẫn còn truy cập được.
-- Khả năng consumer phiên bản mới đọc event format lịch sử.
+- Retention per topic class (command, event, analytics, retry, DLQ).
+- Ability to regenerate events from database outbox or event store.
+- Log backups/exports if longer protection windows are needed.
+- Storage footprint and rising costs with extended retention.
+- Compacted topics are not complete archives of all historical events.
+- Dead-letter queues and parking topics require dedicated backup/recovery policies.
+- Schemas needed to decode old events must remain accessible.
+- Newer consumer versions must remain capable of reading historical event formats.
 
-**Không tăng retention vô hạn** như biện pháp DR duy nhất. Cần thiết kế quy tắc dữ liệu, bảo mật, deletion policy, throughput replay và kiểm thử thời gian thực sự cần để reprocess.
+**Never extend retention indefinitely** as your sole DR measure. Design data governance, security, deletion policies, replay throughput, and test how long reprocessing actually takes.
 
-## 27. Thảm họa do cấu hình sai hoặc deploy lỗi
+## 27. Disasters Caused by Misconfiguration or Bad Deployments
 
-Không phải mọi DR bắt đầu từ mất hạ tầng. Một thay đổi config có thể khiến hàng chục service cùng kết nối sai broker hoặc credential bị thu hồi đồng loạt.
+Not all DR begins with lost infrastructure. A config change can point dozens of services to the wrong broker or revoke credentials fleet-wide.
 
-Ví dụ:
+Example:
 
 ~~~text
-T0  Config commit thay broker URL
-T1  GitOps áp manifest mới
-T2  Consumers lỗi authentication và ngừng xử lý
-T3  Queue lag tăng
-T4  Đội on-call phát hiện
+T0  Config commit changes broker URL
+T1  GitOps applies new manifest
+T2  Consumers fail authentication and stall
+T3  Queue lag climbs
+T4  On-call team detects issue
 ~~~
 
-Trong trường hợp này, có thể **rollback config** nhanh hơn phục hồi broker từ backup; không nên khởi động một cuộc restore data không cần thiết.
+Here, **rolling back config** can be far faster than restoring the broker from backup; avoid unnecessary data restores.
 
-Tuy nhiên nếu config sai đã khiến service ghi vào database nhầm vùng hoặc phát side effect tới provider, chỉ rollback Git commit không giải quyết dữ liệu đã bị thay đổi. Cần đánh giá:
+However, if the bad config caused services to write into the wrong region's database or send side effects to providers, reverting the Git commit will not fix mutated data. Assess:
 
-- Config/version nào có hiệu lực lúc đó?
-- Service nào đã thực sự nhận và áp config?
-- Có tác động lên data plane không?
-- Secret/credential mới có bị lộ hoặc revoke sai?
-- Có cần restore dữ liệu, reconcile hay chỉ khôi phục config?
+- Which config/version was active at the time?
+- Which services actually pulled and applied the config?
+- Was the data plane impacted?
+- Were new secrets/credentials exposed or wrongly revoked?
+- Is data restoration, reconciliation, or only config rollback needed?
 
-Một yếu tố vận hành quan trọng là **deployment audit**: phải truy ngược mỗi service đang chạy tới image digest, config revision, secret version và database/broker endpoint.
+A crucial operational capability is **deployment audit**: trace every running service back to its exact image digest, config revision, secret version, and database/broker endpoints.
 
-## 28. Khôi phục secret sau sự cố bảo mật
+## 28. Secret Recovery After a Security Incident
 
-Nếu primary bị compromise, **không nên tự động sao chép nguyên trạng toàn bộ credential bị nghi đã lộ** sang secondary rồi mở traffic. Cần có phương án:
+If the primary is compromised, **never automatically copy all potentially exposed credentials verbatim** to the secondary and open traffic. Have a plan to:
 
-1. Xác định thông tin xác thực nào có thể đã bị chiếm.
-2. Tạo danh tính/credential mới trong môi trường đã làm sạch.
-3. Thu hồi token, khóa API hoặc certificate cũ theo khả năng của dependency.
-4. Phục hồi data encryption keys cần đọc dữ liệu lịch sử theo quy trình an toàn, không lẫn với việc tiếp tục sử dụng user password bị lộ.
-5. Cập nhật secret references, RBAC và các quyền service.
-6. Kiểm tra service không còn dùng credential cũ từ cache hoặc environment.
-7. Theo dõi audit log và truy cập bất thường sau DR.
+1. Identify which credentials may have been compromised.
+2. Mint new identities/credentials in a clean environment.
+3. Revoke old tokens, API keys, or certificates per dependency capabilities.
+4. Recover data encryption keys needed to read historical data securely, separate from continuing to use compromised user passwords.
+5. Update secret references, RBAC, and service permissions.
+6. Verify services no longer hold old credentials in caches or environment variables.
+7. Monitor audit logs and anomalous access post-DR.
 
-Không phải mọi loại KMS key có thể export hoặc copy giữa region/account. Thiết kế DR phải hiểu giới hạn của key service và có đường tiếp cận tương thích với chính sách bảo mật.
+Not all KMS key types can be exported or copied across regions/accounts. DR designs must understand key service constraints and provide access paths aligned with security policies.
 
-## 29. Kiểm tra phục hồi trước khi mở traffic
+## 29. Pre-Traffic Recovery Checks
 
-Một checklist dữ liệu:
+A data verification checklist:
 
-| Hạng mục | Kiểm tra tối thiểu |
+| Item | Minimum check |
 |---|---|
-| Database accessible | Kết nối được qua identity đúng, không mở quyền admin tràn lan |
-| Schema compatibility | Version schema đúng với image dự định chạy |
-| Data integrity | Row count, constraints, checksum/sample hoặc tính nhất quán phù hợp |
-| Business invariant | Order/payment/stock ledger không mâu thuẫn nghiêm trọng |
-| Broker | Topic/partition/config/ACL/schema registry có đủ |
-| Consumer | Offset mapping và replay policy đã được kiểm soát |
-| Outbox/inbox | Pending records có thể tiếp tục, duplicate không gây effect mới |
-| Config | Endpoint, feature flags, TLS, secrets đúng DR environment |
-| Artifact | Image digest đã phê duyệt, còn trong registry |
-| Runtime | Readiness, CPU/memory, shutdown, autoscaling hoạt động |
-| Network | DNS, routing, firewall và external callback đúng vùng |
-| Observability | Logs/metrics/traces/alerts thực sự tới nơi theo dõi |
-| Security | IAM, encryption và audit đã bật theo chính sách |
+| Database accessible | Reachable via proper identity, without overly broad admin access |
+| Schema compatibility | Schema version matches the image intended to run |
+| Data integrity | Row counts, constraints, checksums/samples, or suitable consistency checks |
+| Business invariant | Order/payment/stock ledgers have no severe contradictions |
+| Broker | Topics/partitions/configs/ACLs/schema registry intact |
+| Consumer | Offset mapping and replay policy under control |
+| Outbox/inbox | Pending records can resume; duplicates cause no new effects |
+| Config | Endpoints, feature flags, TLS, secrets match DR environment |
+| Artifact | Approved image digest still present in registry |
+| Runtime | Readiness, CPU/memory, shutdown, autoscaling operational |
+| Network | DNS, routing, firewalls, and external callbacks match region |
+| Observability | Logs/metrics/traces/alerts actually reach monitoring sinks |
+| Security | IAM, encryption, and auditing enabled per policy |
 
-### Synthetic user journeys
+### Synthetic User Journeys
 
-Trước khi mở traffic rộng, chạy kịch bản bằng tài khoản thử nghiệm và provider sandbox:
+Before opening broad traffic, run scenarios using test accounts and provider sandboxes:
 
-- Đăng nhập hoặc sử dụng session hợp lệ.
-- Xem sản phẩm và giá đúng.
-- Đặt một đơn test duy nhất, xác nhận không phát trùng order.
-- Reserve inventory và kiểm tra stock delta đúng.
-- Thanh toán qua sandbox với cùng idempotency key.
-- Xác minh Order cuối cùng ở trạng thái hợp lệ.
-- Phát lại event test để chắc chắn consumer dedup.
-- Kiểm tra notification, order visibility và reconciliation.
-- Dừng/khởi động một consumer để kiểm tra recovery tiếp tục.
+- Authenticate or use a valid test session.
+- Browse products and verify accurate prices.
+- Place a single test order, confirming no duplicate orders occur.
+- Reserve inventory and verify correct stock delta.
+- Pay via sandbox with the same idempotency key.
+- Verify Order ends in a valid state.
+- Replay the test event to confirm consumer deduplication.
+- Check notifications, order visibility, and reconciliation.
+- Stop/restart a consumer to verify uninterrupted recovery.
 
-**Không test trực tiếp bằng giao dịch thanh toán thật** nếu không có quy trình sandbox/ủy quyền phù hợp. Mọi test phải có cách dọn và tránh gây ảnh hưởng khách hàng thật.
+**Never test directly with real payment transactions** without an authorized sandbox process. Every test must support cleanup and avoid impacting real customers.
 
-## 30. Kế hoạch mở lại traffic theo giai đoạn
+## 30. Phased Traffic Reopening Plan
 
-Không nhất thiết chuyển 100% người dùng ngay khi smoke test xanh.
+Do not necessarily route 100% of users immediately upon green smoke tests.
 
-Một cách an toàn:
-
-~~~text
-Phase 0: Môi trường DR cô lập, không nhận traffic public
-Phase 1: Read-only và internal synthetic tests
-Phase 2: Một số write test có kiểm soát và đối soát
-Phase 3: Canary một phần traffic hoặc cohort đã định
-Phase 4: Mở rộng dần khi SLI/ledger/lag ổn định
-Phase 5: Full traffic + giám sát sau DR
-~~~
-
-Trong mỗi giai đoạn cần tiêu chí chuyển tiếp:
-
-- Tỷ lệ success và latency user journey có đạt?
-- Payment/stock invariants có đúng?
-- Broker lag có giảm, DLQ có tăng bất thường?
-- Database lock, connection pool và WAL/archive có ổn?
-- Secret auth errors, certificate và DNS lỗi có xuất hiện?
-- Có message cũ được replay tạo hiệu ứng trùng?
-- Có kế hoạch dừng/rollback nếu tiêu chí không đạt?
-
-Nếu hệ thống chỉ phục hồi read-only trong RTO nhưng chưa nhận được write quan trọng, cần ghi rõ **mức dịch vụ đã phục hồi**. Không tuyên bố RTO đạt cho checkout chỉ vì trang sản phẩm đã mở.
-
-## 31. Khôi phục môi trường primary cũ sau failover
-
-Sau khi secondary thành primary mới, primary cũ có thể hoạt động lại. Đây là thời điểm nguy hiểm.
-
-**Không** đơn giản bật lại primary cũ và cho service kết nối vào dữ liệu cũ:
-
-- Có thể có giao dịch đã ghi ở DR nhưng primary cũ chưa nhận.
-- Broker logs đã diverge hoặc offset mapping khác.
-- Secrets và roles có thể đã được rotate.
-- DNS/client cache còn trỏ qua hai vùng.
-- Các job scheduled có thể chạy hai lần.
-
-Quy trình:
-
-1. Giữ primary cũ ở trạng thái không nhận ghi.
-2. Kiểm tra storage/cluster có phù hợp để resync từ nguồn authoritative mới.
-3. Dùng cơ chế rebuild standby/replication được database/broker hỗ trợ.
-4. Không merge hai lịch sử ghi diverged nếu chưa có conflict-resolution plan thực sự.
-5. Chạy consistency checks, chuyển cấu hình và identity có kiểm soát.
-6. Cập nhật topology/runbook; quyết định có **failback** hay giữ DR region thành primary.
-7. Diễn tập failback riêng; không coi failback luôn an toàn hoặc luôn bắt buộc.
-
-## 32. Quan sát RPO/RTO trên thực tế
-
-Khi sự cố xảy ra, cần ghi timeline:
+A safer approach:
 
 ~~~text
-10:00  Sự cố bắt đầu ảnh hưởng checkout
-10:04  Alert phát hiện
-10:10  Incident command kích hoạt DR
-10:15  Primary được fence
-10:25  Database restore target sẵn sàng
-10:32  Broker/schema registry phục hồi
-10:40  Reconciliation và smoke test đạt
-10:47  Canary ghi thành công
-10:55  Mở lại production traffic phù hợp
+Phase 0: Isolated DR environment, no public traffic
+Phase 1: Read-only and internal synthetic tests
+Phase 2: Controlled limited write tests and reconciliation
+Phase 3: Canary subset of traffic or defined cohort
+Phase 4: Gradual ramp-up as SLI/ledger/lag stabilize
+Phase 5: Full traffic + post-DR monitoring
 ~~~
 
-Ví dụ trên cho **actual recovery duration** từ 10:00 tới 10:55 là 55 phút, nếu định nghĩa RTO kết thúc ở “checkout phục hồi và nhận traffic đúng”. Nếu RTO mục tiêu 45 phút, đã **không đạt** dù mọi thành phần đều hoạt động cuối cùng.
+Define promotion gates at each phase:
 
-RPO phải đo riêng:
+- Are user-journey success rates and latencies meeting targets?
+- Do payment/stock invariants hold?
+- Is broker lag shrinking without unusual DLQ spikes?
+- Are database locks, connection pools, and WAL/archiving stable?
+- Are any secret auth errors, certificate issues, or DNS errors appearing?
+- Are replayed old messages producing duplicate effects?
+- Is a halt/rollback plan ready if gates fail?
 
-- Dữ liệu cuối có thể xác nhận ở recovery point nào?
-- Những business operations nào có thể thiếu?
-- Có bao nhiêu operation được lấy lại từ log, outbox hoặc provider?
-- Bao nhiêu operation còn chưa thể đối soát?
-- Độ trễ/khả năng mất dữ liệu của broker và từng database có gì khác?
-- Số liệu được xác minh bởi ai, ở nguồn nào?
+If the system recovers only read-only within RTO without accepting critical writes, explicitly report the **recovered service level**. Never claim checkout RTO is met merely because the product page loads.
 
-**RPO “0” có nghĩa nghiêm ngặt**, không chỉ là thấy database có replication. Cần chứng minh bằng cơ chế commit, network failure model và mục tiêu đã ký; trong một số kiến trúc, đạt RPO gần 0 đổi lại latency hoặc availability.
+## 31. Recovering the Old Primary Environment Post-Failover
 
-## 33. Chỉ số vận hành cần theo dõi trong và sau DR
+After the secondary becomes the new primary, the old primary may come back online. This is a dangerous moment.
 
-| Chỉ số | Mục đích |
+**Do not** simply power the old primary back on and let services reconnect to stale data:
+
+- DR may hold committed transactions missing from the old primary.
+- Broker logs have diverged or offset mappings differ.
+- Secrets and roles may have rotated.
+- DNS/client caches may still point across both regions.
+- Scheduled jobs could run twice.
+
+Procedure:
+
+1. Keep the old primary blocked from accepting writes.
+2. Check whether storage/clusters are suitable for resyncing from the new authoritative source.
+3. Use database/broker-supported standby/replication rebuild mechanisms.
+4. Never merge two diverged write histories without a genuine conflict-resolution plan.
+5. Run consistency checks, and transition configs and identities under control.
+6. Update topology/runbooks; decide whether to **fail back** or keep the DR region as primary.
+7. Rehearse failback separately; never assume failback is always safe or mandatory.
+
+## 32. Observing Actual RPO/RTO in Practice
+
+When an incident happens, record a timeline:
+
+~~~text
+10:00  Incident starts impacting checkout
+10:04  Alert detects issue
+10:10  Incident command activates DR
+10:15  Primary fenced
+10:25  Database restore target ready
+10:32  Broker/schema registry recovered
+10:40  Reconciliation and smoke tests pass
+10:47  Canary writes succeed
+10:55  Appropriate production traffic reopened
+~~~
+
+In this example, **actual recovery duration** from 10:00 to 10:55 is 55 minutes, if RTO ends at "checkout recovered and properly serving traffic". Against a 45-minute RTO target, it **missed**, even though every component eventually came up.
+
+Measure RPO separately:
+
+- To what recovery point is the last confirmed data valid?
+- Which business operations might be missing?
+- How many operations were recovered via logs, outbox, or providers?
+- How many operations remain unreconciled?
+- How do data lag/loss compare between the broker and each database?
+- Who verified the figures, and from which sources?
+
+**"RPO 0" has a strict meaning**, beyond seeing database replication enabled. It must be proven via commit mechanics, network failure models, and signed targets; in some architectures, near-0 RPO trades off latency or availability.
+
+## 33. Operational Metrics to Track During and After DR
+
+| Metric | Purpose |
 |---|---|
-| Time to detect | Thời gian từ tác động đầu tới khi phát hiện |
-| Time to declare DR | Thời gian đưa quyết định chuyển chiến lược |
-| Time to restore data | Thời gian database/broker có dữ liệu truy cập được |
-| Time to recover user journey | RTO thực tế cho checkout/payment |
-| Data loss window/operations | RPO thực đo theo dữ liệu phục hồi |
-| WAL archive lag / backup age | Mức sẵn sàng khôi phục database |
-| Broker replication lag | Độ lệch dữ liệu giữa primary-secondary |
-| Consumer lag/backlog age | Thời gian để downstream bắt kịp |
-| Replayed/duplicate events | Kích thước và hiệu quả dedup trong recovery |
-| Reconciliation exceptions | Những operation chưa thể giải thích |
-| Payment charge mismatches | Lỗi nghiêm trọng cần ưu tiên xử lý |
-| Inventory discrepancy | Rủi ro oversell hoặc reservation sai |
-| Secret/auth failure | Cấu hình/danh tính DR chưa đúng |
-| SLI success/latency | Trải nghiệm người dùng sau cutover |
-| Backup restore drill success | Khả năng phục hồi đã được kiểm chứng trước sự cố |
+| Time to detect | Duration from initial impact to detection |
+| Time to declare DR | Duration to decide strategy switch |
+| Time to restore data | Duration until databases/brokers have accessible data |
+| Time to recover user journey | Actual RTO for checkout/payment |
+| Data loss window/operations | Measured RPO across recovered data |
+| WAL archive lag / backup age | Database recoverability readiness |
+| Broker replication lag | Data divergence between primary and secondary |
+| Consumer lag/backlog age | Time for downstream to catch up |
+| Replayed/duplicate events | Scale and effectiveness of dedupe during recovery |
+| Reconciliation exceptions | Unexplained operations |
+| Payment charge mismatches | Critical errors needing priority handling |
+| Inventory discrepancy | Oversell or incorrect reservation risks |
+| Secret/auth failures | Misconfigured DR configs/identities |
+| SLI success/latency | User experience post-cutover |
+| Backup restore drill success | Recoverability verified prior to incident |
 
-Metric hạ tầng “CPU 20%” không chứng minh checkout được phục hồi. Cần **end-to-end SLI**, ledger correctness và những chỉ số dữ liệu quan trọng.
+An infrastructure metric reading "CPU 20%" does not prove checkout recovered. Track **end-to-end SLIs**, ledger correctness, and critical data indicators.
 
-## 34. Kiểm thử khôi phục: cần diễn tập trước khi thảm họa thật
+## 34. Recovery Testing: Rehearse Before a Real Disaster
 
-Một bản backup chỉ đáng tin khi có restore test. Diễn tập nên kiểm chứng cả **thời gian**, **thao tác**, **quyền truy cập** và **dữ liệu**.
+A backup is trustworthy only when backed by restore tests. Drills should validate **time**, **procedures**, **access rights**, and **data**.
 
-### 34.1. Bốn cấp độ diễn tập
+### 34.1. Four Drill Tiers
 
-1. **Backup integrity check:** xác minh file/manifest/chữ ký/checksum và trạng thái job.
-2. **Isolated component restore:** restore một DB, topic hoặc secret reference vào môi trường thử nghiệm riêng.
-3. **Application recovery test:** chạy service thật trên dữ liệu khôi phục; test API, schema và IAM.
-4. **Full disaster recovery game day:** giả lập mất một failure domain, chuyển hệ thống sang môi trường DR, chạy synthetic user journeys, đo RTO/RPO và failback plan.
+1. **Backup integrity check:** verify files/manifests/signatures/checksums and job status.
+2. **Isolated component restore:** restore one DB, topic, or secret reference into a separate test environment.
+3. **Application recovery test:** run real services against restored data; test APIs, schemas, and IAM.
+4. **Full disaster recovery game day:** simulate losing a failure domain, cut over to the DR environment, run synthetic user journeys, measure RTO/RPO, and test failback plans.
 
-Cấp 1 không thể thay thế cấp 4. Một checksum tốt chỉ nói artifact chưa bị lỗi theo phép kiểm tra đó; không chứng minh schema và application sẽ chạy.
+Tier 1 cannot replace Tier 4. A clean checksum only indicates the artifact was uncorrupted under that check; it does not prove schemas and applications will run.
 
-### 34.2. Ma trận fault injection
+### 34.2. Fault Injection Matrix
 
-| Case | Sự cố giả lập | Bằng chứng cần thu |
+| Case | Simulated incident | Evidence to collect |
 |---|---|---|
-| D01 | Xóa nhầm một tập record test | PITR/repair khôi phục đúng và audit được |
-| D02 | Mất primary DB node | Standby promotion và write fencing đúng |
-| D03 | Mất toàn bộ primary region | DR region xử lý được synthetic checkout |
-| D04 | Broker primary mất một số record sau replication lag | Xác định gap, replay hoặc đánh dấu loss rõ |
-| D05 | Consumer offset được restore đi trước DB | Không skip business effect chưa được commit |
-| D06 | Consumer DB đi trước broker log | Reconcile/outbox lấp thiếu event |
-| D07 | Schema registry không khôi phục được | Không cho consumer decode sai âm thầm |
-| D08 | Secret reference trỏ phiên bản không còn tồn tại | Service khởi động lỗi có kiểm soát, secret restore đúng |
-| D09 | KMS key không truy cập được | Phát hiện sớm, không mở traffic với dữ liệu không đọc được |
-| D10 | Primary cũ hồi phục trong lúc DR nhận ghi | Fencing ngăn split-brain |
-| D11 | Message trùng sau restart consumer | Inbox/idempotency ngăn effect trùng |
-| D12 | Payment provider đã charge nhưng DB restore về PENDING | Reconciliation không charge lại |
-| D13 | Artifact registry ở primary không có sẵn | Pull được digest đã phê duyệt từ nguồn DR |
-| D14 | Quá tải backlog sau cutover | Controlled replay/backpressure, giữ SLI |
-| D15 | Restore từ backup nhiễm logical corruption | Phát hiện, chọn recovery point hoặc logical repair |
-| D16 | Failback sang primary cũ | Dữ liệu được resync từ authority mới, không diverge |
+| D01 | Accidental deletion of test records | PITR/repair restores accurately and is auditable |
+| D02 | Loss of primary DB node | Standby promotion and write fencing work properly |
+| D03 | Loss of entire primary region | DR region processes synthetic checkout |
+| D04 | Broker primary loses records due to replication lag | Gaps identified, replayed, or loss clearly marked |
+| D05 | Consumer offsets restored ahead of DB | Uncommitted business effects are not skipped |
+| D06 | Consumer DB ahead of broker log | Reconciliation/outbox fills missing events |
+| D07 | Schema registry cannot be recovered | Consumers do not silently decode incorrectly |
+| D08 | Secret reference points to nonexistent version | Service fails startup cleanly; secret restores properly |
+| D09 | KMS key unreachable | Detected early; traffic not opened on unreadable data |
+| D10 | Old primary recovers while DR accepts writes | Fencing prevents split-brain |
+| D11 | Duplicate messages after consumer restart | Inbox/idempotency blocks duplicate effects |
+| D12 | Payment provider charged yet DB restored to PENDING | Reconciliation avoids charging again |
+| D13 | Artifact registry in primary unavailable | Approved digests pulled from DR source |
+| D14 | Backlog overload post-cutover | Controlled replay/backpressure preserves SLIs |
+| D15 | Restoring from backup containing logical corruption | Detected; clean recovery point or logical repair chosen |
+| D16 | Failback to old primary | Data resynced from new authority without divergence |
 
-## 35. Bài thực hành: diễn tập khôi phục Order–Payment–Inventory
+## 35. Hands-On Exercise: Rehearsing Order–Payment–Inventory Recovery
 
-Đề bài: hệ thống có Order DB, Payment DB, Inventory DB, broker, schema registry, GitOps và secret manager. Sự cố xảy ra lúc 14:20, primary region không thể sử dụng. Backup/PITR của các database và replication của broker có recovery points khác nhau. Payment provider ngoài vẫn hoạt động.
+Prompt: the system has Order DB, Payment DB, Inventory DB, a broker, a schema registry, GitOps, and a secret manager. An incident occurs at 14:20 rendering the primary region unusable. Backups/PITR for the databases and broker replication have differing recovery points. The external payment provider remains operational.
 
-### Bước 1 — Xác định mục tiêu
+### Step 1 — Define Targets
 
-Ví dụ chọn:
+Example choices:
 
 ~~~text
-Checkout RTO: 60 phút
-Order DB RPO: <= 5 phút
-Broker RPO: <= 10 phút
-Payment correctness: không charge trùng
-Inventory correctness: không oversell
+Checkout RTO: 60 minutes
+Order DB RPO: <= 5 minutes
+Broker RPO: <= 10 minutes
+Payment correctness: zero duplicate charges
+Inventory correctness: zero overselling
 ~~~
 
-Đây là mục tiêu minh họa; phải công bố các ngoại lệ và ranh giới phụ thuộc giữa các hệ thống.
+These are illustrative targets; declare exceptions and cross-system dependency boundaries explicitly.
 
-### Bước 2 — Chuẩn bị bằng chứng
+### Step 2 — Prepare Evidence
 
-Tạo tập dữ liệu thử nghiệm có:
+Create a test dataset containing:
 
-- Một order chưa thanh toán.
-- Một order đã thanh toán và phát event.
-- Một charge provider đã thành công nhưng response bị mất.
-- Một reservation đã commit nhưng consumer ACK chưa ghi.
-- Một event nằm trong DLQ.
-- Một bản cập nhật cấu hình vừa được phê duyệt.
-- Một secret vừa rotate, dữ liệu cũ vẫn dùng key mã hóa cũ.
+- An unpaid order.
+- A paid order with emitted event.
+- A provider charge that succeeded while the response was lost.
+- A committed reservation whose consumer ACK was not recorded.
+- An event sitting in the DLQ.
+- A recently approved configuration update.
+- A recently rotated secret where older data still uses the previous encryption key.
 
-Ghi những ID/sequence cần đối chiếu; không dùng dữ liệu khách hàng thật nếu không có quyền và biện pháp bảo vệ phù hợp.
+Record IDs/sequences to reconcile; never use real customer data without proper authorization and safeguards.
 
-### Bước 3 — Tiêm sự cố
+### Step 3 — Inject Incident
 
-Giả lập primary region unreachable. Đảm bảo mục tiêu fault rõ và có thể khôi phục, không vô ý gây tác động production. Dừng writes tại nguồn cũ; xác minh fencing.
+Simulate primary region unreachable. Ensure faults are clear and reversible without accidentally impacting production. Halt writes at the old source; verify fencing.
 
-### Bước 4 — Restore infrastructure/config
+### Step 4 — Restore Infrastructure/Config
 
-Dựng network/IAM, KMS/secret references, registry artifacts, database target, broker/schema registry và service identities theo dependency graph.
+Provision network/IAM, KMS/secret references, registry artifacts, target databases, broker/schema registry, and service identities per the dependency graph.
 
-### Bước 5 — Restore data
+### Step 5 — Restore Data
 
-Chọn DB recovery points hợp lệ từ backup/WAL; phục hồi broker từ replication/backup. Ghi chính xác mỗi điểm restore và khoảng dữ liệu có nguy cơ thiếu.
+Select valid DB recovery points from backups/WAL; recover the broker from replication/backup. Record each exact restore point and potential data-loss window.
 
-### Bước 6 — Reconcile
+### Step 6 — Reconcile
 
-So sánh Order, Payment, Inventory và provider. Với những outcome chưa biết, sử dụng stable operation IDs; không phát payment command mới khi charge cũ chưa được kiểm tra. Kiểm tra replay duplicate và các event gap.
+Compare Order, Payment, Inventory, and provider. For unknown outcomes, use stable operation IDs; never issue new payment commands before checking prior charges. Inspect replay duplicates and event gaps.
 
-### Bước 7 — Kiểm tra chức năng
+### Step 7 — Functional Verification
 
-Chạy synthetic checkout, payment sandbox và inventory. Kiểm tra readiness, schema, secret access và end-to-end state. Bật consumer có kiểm soát, theo dõi offset/lag và DLQ.
+Run synthetic checkout, payment sandbox, and inventory flows. Check readiness, schemas, secret access, and end-to-end state. Enable consumers under control, tracking offsets/lag and DLQs.
 
-### Bước 8 — Mở traffic và đo RTO/RPO
+### Step 8 — Open Traffic and Measure RTO/RPO
 
-Đánh dấu thời điểm user journey phục hồi, đo actual recovery, số operations bị mất hoặc chưa được giải thích; không chỉ đánh dấu “pods ready”. So sánh với mục tiêu.
+Mark when user journeys recover, measure actual recovery duration and lost or unexplained operations—not just "pods ready". Compare against targets.
 
-### Bước 9 — Failback hoặc giữ DR
+### Step 9 — Failback or Retain DR
 
-Quyết định authority mới. Nếu failback, resync primary cũ từ nơi đã nhận writes và diễn tập kế hoạch chuyển theo hướng ngược lại. Không cho hai vùng cùng ghi khi thiếu conflict-resolution.
+Decide the new authority. If failing back, resync the old primary from whichever side accepted writes and rehearse reversing direction. Never allow two regions to write concurrently without conflict resolution.
 
-### Bước 10 — Rút kinh nghiệm
+### Step 10 — Retrospective
 
-Lưu timeline, điểm mất dữ liệu, bước thủ công chậm, credential bị thiếu, consumer replay bugs và danh sách sửa runbook. Tạo nhiệm vụ để lần diễn tập sau có thể đo mức cải thiện.
+Archive the timeline, data-loss points, slow manual steps, missing credentials, consumer replay bugs, and runbook edits. Create action items so the next drill measures improvement.
 
-## 36. Runbook tối thiểu có thể giao ca
+## 36. Minimum Handover-Ready Runbook
 
-Một mẫu khung:
+Skeleton template:
 
 ~~~markdown
 # Disaster Recovery Runbook — Order/Payment/Inventory
 
-## Trigger và quyết định
-- Tiêu chí kích hoạt:
+## Triggers and Decisions
+- Activation criteria:
 - Incident commander:
-- Authority của dữ liệu:
-- Mức dịch vụ cần phục hồi:
-- RTO/RPO và time window:
+- Data authority:
+- Required service recovery level:
+- RTO/RPO and time window:
 
-## An toàn trước thao tác
-- Fencing primary:
-- Tạm dừng scheduled jobs:
-- Phạm vi credential cần khóa/rotate:
-- Bằng chứng và timeline đã chụp:
+## Pre-Operation Safety
+- Primary fencing:
+- Pause scheduled jobs:
+- Credential scope to lock/rotate:
+- Captured evidence and timeline:
 
-## Recovery inputs
+## Recovery Inputs
 - Database backup ID / WAL range:
 - Broker cluster/topic recovery source:
 - Schema registry snapshot:
@@ -1023,131 +1023,131 @@ Một mẫu khung:
 - KMS/secret manager path:
 - DNS/network/IAM config revision:
 
-## Thực hiện
+## Execution
 - Infrastructure bootstrap:
-- Database restore và consistency checks:
+- Database restore and consistency checks:
 - Broker/topic/offset restore:
-- Cấu hình, identity, secret checks:
-- Service startup và hạn chế ghi:
+- Configuration, identity, secret checks:
+- Service startup and write restrictions:
 
-## Reconciliation và acceptance
+## Reconciliation and Acceptance
 - Order/Payment/Inventory invariants:
-- Replay, duplicate và DLQ:
+- Replay, duplicates, and DLQ:
 - Synthetic user journey:
-- SLI, lag, auth and latency:
-- Sign-off để mở traffic:
+- SLI, lag, auth, and latency:
+- Sign-off to open traffic:
 
-## Sau cutover
-- RTO/RPO thực tế:
-- Dữ liệu còn chưa đối soát:
-- Giám sát 24h theo policy:
-- Kế hoạch failback:
-- Owner và action items:
+## Post-Cutover
+- Actual RTO/RPO:
+- Unreconciled data remaining:
+- 24h monitoring per policy:
+- Failback plan:
+- Owners and action items:
 ~~~
 
-Mẫu chỉ thể hiện những trường cần điền, không phải file runbook thực thi tự động. Trong sự cố thật, runbook cần link tới hành động đúng phiên bản platform, command được phê duyệt, người trực và đường liên lạc dự phòng.
+This template only outlines fields to populate, not an auto-executable script. In a real incident, the runbook must link to platform-version-specific actions, approved commands, on-call staff, and backup communication channels.
 
-## 37. Các sai lầm thường gặp
+## 37. Common Mistakes
 
-**Cho rằng replica = backup.** Logical corruption, xóa nhầm hoặc xâm nhập có thể lan sang replica. Cần bản backup tách failure domain và restore test.
+**Assuming replicas = backup.** Logical corruption, accidental deletes, or intrusions can propagate to replicas. Failure-domain-isolated backups and restore tests are required.
 
-**Chỉ đo thời gian DB khởi động.** Checkout có thể chưa chạy vì broker, secret, DNS hoặc provider reconciliation. RTO phải gắn user journey.
+**Measuring only DB startup time.** Checkout can still be down due to broker, secret, DNS, or provider reconciliation. RTO must bind to user journeys.
 
-**Restore mỗi thành phần tới timestamp khác nhau rồi xem hệ thống nhất quán.** Cần kiểm tra outbox/inbox, event gap, business ledger và external provider.
+**Restoring each component to different timestamps and assuming consistency.** Check outbox/inbox, event gaps, business ledgers, and external providers.
 
-**Copy consumer offsets mà không đối chiếu database.** Có thể skip message chưa được áp dụng hoặc replay side effect trùng.
+**Copying consumer offsets without reconciling the database.** Can skip unapplied messages or replay duplicate side effects.
 
-**Tăng retention broker và tin đã có DR.** Retention không bảo vệ tất cả cluster metadata, ACL, schema registry hoặc disaster scenarios.
+**Extending broker retention and calling it DR.** Retention does not protect all cluster metadata, ACLs, schema registries, or disaster scenarios.
 
-**Bật mọi consumer/CronJob cùng lúc.** Có thể gây retry storm, duplicate billing hoặc publish dữ liệu mâu thuẫn.
+**Turning on all consumers/CronJobs at once.** Can trigger retry storms, duplicate billing, or conflicting data publishes.
 
-**Khôi phục cấu hình Git nhưng không secret/KMS.** Image có thể chạy nhưng không giải mã dữ liệu hoặc xác thực dependency.
+**Restoring Git configs without secrets/KMS.** Images may boot yet fail to decrypt data or authenticate to dependencies.
 
-**Dùng latest image khi DR.** Không biết binary có tương thích DB schema và message formats đã restore. Pin digest đã được xét.
+**Using the `latest` image during DR.** Unclear whether the binary matches restored DB schemas and message formats. Pin vetted digests.
 
-**Không fence vùng primary cũ.** Nếu primary hồi phục và tiếp tục nhận ghi, có thể phát sinh hai lịch sử nghiệp vụ mâu thuẫn.
+**Failing to fence the old primary region.** If the primary recovers and resumes writes, two conflicting business histories emerge.
 
-**Chỉ kiểm tra HTTP 200.** Một endpoint vẫn có thể trả 200 khi order/payment ledger sai. Cần invariant và synthetic flow end-to-end.
+**Checking only HTTP 200.** An endpoint can return 200 while order/payment ledgers are broken. End-to-end invariants and synthetic flows are required.
 
-**Giữ backup cùng account/region/credential với hệ thống chính.** Khi failure domain hoặc tài khoản bị compromise, backup có thể mất theo.
+**Keeping backups under the same account/region/credentials as production.** If that failure domain or account is compromised, backups can be lost alongside it.
 
-**Không phục hồi thử key mã hóa.** Backup data tồn tại nhưng không giải mã được khi KMS/key unavailable.
+**Never testing encryption key recovery.** Backup data exists yet cannot be decrypted when KMS/keys are unavailable.
 
-**Dùng một idempotency ledger đã rollback như bằng chứng tuyệt đối.** Side effect ngoài có thể đã xảy ra sau recovery point; cần reconciliation và business operation key.
+**Treating a rolled-back idempotency ledger as absolute proof.** External side effects may have occurred past the recovery point; reconciliation and business operation keys are needed.
 
-**Bỏ qua dữ liệu trong DLQ, retry topic, schema registry và config service.** Hệ thống có thể mất những workflow đang chờ hoặc không decode được event.
+**Ignoring data in DLQs, retry topics, schema registries, and config services.** The system may lose pending workflows or fail to decode events.
 
-**Không diễn tập failback.** Đưa primary cũ trở lại có thể gây split-brain hoặc ghi đè dữ liệu mới từ DR.
+**Never rehearsing failback.** Bringing the old primary back can trigger split-brain or overwrite newer DR data.
 
-**Đo RPO bằng lời hứa của nhà cung cấp mà không kiểm tra dữ liệu thật.** RPO end-to-end phải tính tới lag, backup integrity, khả năng replay và consistency.
+**Measuring RPO from vendor promises instead of checking real data.** End-to-end RPO must factor in lag, backup integrity, replayability, and consistency.
 
-## 38. Checklist thiết kế trước khi công nhận kế hoạch DR
+## 38. Design Checklist Before Approving a DR Plan
 
-1. Những user journeys nào bắt buộc phục hồi và ở mức chức năng nào?
-2. RPO, RTO, MTPD và tiêu chí acceptance có được owner kinh doanh chấp thuận?
-3. Mỗi database có backup/PITR được test và quyền khôi phục độc lập không?
-4. Có bản backup trước thời điểm có thể phát hiện logical corruption không?
-5. Dữ liệu backup, WAL, config và KMS có nằm ngoài cùng failure domain?
-6. Broker có chiến lược DR cho topic data, config, ACL, offsets, retry/DLQ không?
-7. Schema registry có thể khôi phục để giải mã event lịch sử?
-8. Có phân biệt offset giữa source cluster và target cluster, tránh copy mù?
-9. Outbox, inbox, idempotency và business keys có đủ để replay an toàn?
-10. Khi database và broker recovery points lệch, có ma trận reconciliation?
-11. External payment/provider status có thể truy vấn lại và đối soát?
-12. Identity, secret version, KMS key và TLS certificate được phục hồi an toàn?
-13. GitOps config, IaC và image digests có thể truy cập từ DR region?
-14. Đã biết cách dừng/disable scheduled jobs và consumers trong recovery?
-15. Có cơ chế fencing để tránh hai vùng cùng nhận ghi?
-16. Có synthetic user journeys và correctness checks trước cutover?
-17. Có dashboard về actual RTO/RPO, lag, bad events và reconciliation exceptions?
-18. Có thể rollback/canary và giới hạn tải khi mở traffic?
-19. Có runbook failback và kế hoạch resync primary cũ?
-20. Đã diễn tập trong môi trường cô lập đủ giống production và lưu kết quả cải tiến?
+1. Which user journeys must recover, and to what functional level?
+2. Have business owners approved RPO, RTO, MTPD, and acceptance criteria?
+3. Does every database have tested backups/PITR and independent restore permissions?
+4. Are backups retained prior to when logical corruption might be detected?
+5. Are backups, WAL, configs, and KMS placed outside the same failure domain?
+6. Does the broker have a DR strategy for topic data, configs, ACLs, offsets, and retry/DLQs?
+7. Can the schema registry recover to decode historical events?
+8. Are source-cluster and target-cluster offsets distinguished instead of copied blindly?
+9. Are outbox, inbox, idempotency, and business keys sufficient for safe replay?
+10. When database and broker recovery points diverge, is there a reconciliation matrix?
+11. Can external payment/provider statuses be queried and reconciled?
+12. Are identities, secret versions, KMS keys, and TLS certificates recovered securely?
+13. Are GitOps configs, IaC, and image digests accessible from the DR region?
+14. Is there a known way to stop/disable scheduled jobs and consumers during recovery?
+15. Is fencing in place to prevent two regions from accepting writes concurrently?
+16. Are synthetic user journeys and correctness checks run prior to cutover?
+17. Are dashboards available for actual RTO/RPO, lag, bad events, and reconciliation exceptions?
+18. Are rollback/canary and load-limiting controls ready when opening traffic?
+19. Are failback runbooks and old-primary resync plans prepared?
+20. Has the plan been rehearsed in a production-like isolated environment with tracked improvements?
 
-## 39. Bài tập tự luyện
+## 39. Self-Study Exercises
 
-### Bài A — Recovery point không đồng bộ
+### Exercise A — Unsynchronized Recovery Points
 
-Order DB được restore tới 10:05, Payment DB tới 10:08, broker secondary tới 10:02. Một PaymentCompleted event lúc 10:06 đã tạo charge thành công. Hãy lập bảng trạng thái có thể xảy ra, chọn nguồn kiểm chứng và thiết kế reconciliation để không charge lần hai.
+Order DB restores to 10:05, Payment DB to 10:08, secondary broker to 10:02. A `PaymentCompleted` event at 10:06 recorded a successful charge. Build a table of possible states, pick verification sources, and design reconciliation to prevent double charging.
 
-### Bài B — Offset đi trước DB
+### Exercise B — Offsets Ahead of DB
 
-Consumer đã commit offset 6.000 nhưng database được restore về khi mới áp dụng message tới 5.800. Hãy mô tả các rủi ro, cách lựa chọn replay range, điều kiện idempotency và cách xử lý external side effects đã xảy ra.
+A consumer committed offset 6,000, yet the database restored to when only messages up to 5,800 had been applied. Describe the risks, how to choose the replay range, idempotency conditions, and how to handle already-executed external side effects.
 
-### Bài C — Restore database từ backup và WAL
+### Exercise C — Restoring Database from Backup and WAL
 
-Có base backup lúc 00:00, WAL archive hợp lệ tới 09:58, ứng dụng bắt đầu ghi sai từ 09:55, phát hiện lúc 10:10. Hãy xác định các phương án restore/repair, tác động mất dữ liệu hợp lệ và lý do không mặc định restore tới 09:58.
+Base backup at 00:00, valid WAL archive up to 09:58; the application began writing bad data at 09:55, detected at 10:10. Identify restore/repair options, impact on valid data loss, and why 09:58 is not the default restore target.
 
-### Bài D — Schema registry không có trong backup
+### Exercise D — Schema Registry Missing from Backup
 
-Broker lưu đủ records nhưng consumer mới lỗi khi decode event version cũ. Hãy thiết kế danh sách metadata cần khôi phục, smoke tests và policy không xóa schema vẫn còn dùng bởi historical events.
+The broker retained records, yet the new consumer fails decoding older event versions. Design the metadata list needing recovery, smoke tests, and policies prohibiting deletion of schemas still referenced by historical events.
 
-### Bài E — Mất secret manager và KMS
+### Exercise E — Loss of Secret Manager and KMS
 
-Database backup còn nguyên, nhưng workloads không truy cập được secret và key giải mã. Hãy phân biệt secret, secret reference, key material và IAM; đề xuất thứ tự bootstrap, cách kiểm tra và cách tránh lưu plaintext secret trong Git/runbook.
+Database backups are intact, yet workloads cannot access secrets and decryption keys. Distinguish secrets, secret references, key material, and IAM; propose bootstrap order, verification steps, and how to avoid plaintext secrets in Git/runbooks.
 
-### Bài F — Split-brain sau failover
+### Exercise F — Post-Failover Split-Brain
 
-Primary region tạm ngừng mạng rồi hoạt động lại khi DR region đã nhận order mới. Hãy thiết kế fencing, nguồn authoritative, cơ chế resync và điều kiện được phép failback.
+The primary region temporarily lost networking and then came back while the DR region had accepted new orders. Design fencing, authoritative source designation, resync mechanics, and conditions permitting failback.
 
-### Bài G — Kiểm tra RTO thực tế
+### Exercise G — Checking Actual RTO
 
-Sự cố ảnh hưởng checkout lúc 14:00; phát hiện 14:05; database phục hồi 14:22; broker 14:30; consumer/reconciliation 14:50; người dùng checkout thành công lại từ 15:03. Với RTO mục tiêu 60 phút, hãy xác định thời điểm kết thúc đo và lý do không tính 14:22 là phục hồi đầy đủ.
+An incident disrupts checkout at 14:00; detected at 14:05; database recovers at 14:22; broker at 14:30; consumer/reconciliation at 14:50; users successfully check out again at 15:03. Against a 60-minute RTO target, determine the end timestamp and why 14:22 does not count as full recovery.
 
-### Bài H — Phân loại dữ liệu broker
+### Exercise H — Classifying Broker Data
 
-Một số topic chứa event tái sinh từ outbox, một số nhận webhook từ đối tác, một số là analytics stream có thể reprocess. Hãy chọn backup/replay policy theo mức độ không thể tái tạo và đề xuất cách xác minh RPO.
+Some topics carry outbox-regenerable events, some receive partner webhooks, and some are reprocessable analytics streams. Choose backup/replay policies based on non-regenerability and propose how to verify RPO.
 
-### Bài I — Security incident
+### Exercise I — Security Incident
 
-Credential của CI và registry bị compromise, nghi image tag đã bị ghi đè. Hãy xác định cách sử dụng digest/signature/provenance, làm sạch runtime, rotate credentials và chọn artifact đáng tin trước khi khôi phục production.
+CI and registry credentials are compromised, and image tags are suspected of having been overwritten. Specify how to use digests/signatures/provenance, sanitize runtime, rotate credentials, and select trusted artifacts before restoring production.
 
-### Bài J — Chỉ số DR cho lãnh đạo
+### Exercise J — Executive DR Metrics
 
-Thiết kế dashboard thể hiện actual RTO, actual RPO, số user journeys đang phục hồi, số giao dịch chưa đối soát, dữ liệu bị ảnh hưởng và người chịu trách nhiệm. Phân biệt số liệu đã xác nhận với ước lượng trong incident.
+Design a dashboard displaying actual RTO, actual RPO, recovering user journeys, unreconciled transactions, affected data, and accountable owners. Distinguish confirmed figures from estimates during an active incident.
 
-## 40. Tóm lược
+## 40. Summary
 
-Phục hồi thảm họa trong microservices là bài toán **phục hồi một hệ thống có trạng thái phân tán**, không chỉ khởi động lại vài process. Database cần backup/PITR và kiểm tra dữ liệu; broker cần chiến lược bảo vệ records, offsets, metadata và schemas; cấu hình cần GitOps, image digests, secret manager, KMS, IAM và network phù hợp. Những thành phần này có thể phục hồi tại **những mốc khác nhau**, nên hệ thống cần idempotency, transactional outbox/inbox, reconciliation và một nguồn dữ liệu có thẩm quyền cho từng lĩnh vực.
+Disaster recovery in microservices is the problem of **recovering a system with distributed state**, not merely restarting a few processes. Databases require backups/PITR and data validation; brokers require strategies protecting records, offsets, metadata, and schemas; configurations require appropriate GitOps, image digests, secret managers, KMS, IAM, and networking. Because these components may recover at **different timestamps**, the system requires idempotency, transactional outbox/inbox, reconciliation, and an authoritative data source per domain.
 
-Một kế hoạch DR đáng tin cậy phải trả lời được bốn câu hỏi: **Dữ liệu nào còn? Dữ liệu nào mất hoặc chưa biết? Có thể xử lý nghiệp vụ mới mà không gây thêm sai lệch không? Người dùng đã thực sự nhận được dịch vụ ở mức cam kết chưa?** Chỉ sau khi có bằng chứng về tính đúng đắn, RPO/RTO và khả năng giám sát end-to-end, quá trình phục hồi mới được coi là hoàn tất về mặt nghiệp vụ.
+A trustworthy DR plan must answer four questions: **Which data remains? Which data is lost or unknown? Can new business work proceed without introducing further inconsistency? Are users actually receiving service at the committed level?** Only with evidence of correctness, RPO/RTO compliance, and end-to-end observability can recovery be considered business-complete.

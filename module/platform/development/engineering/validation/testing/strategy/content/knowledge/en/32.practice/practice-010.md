@@ -1,524 +1,524 @@
-# Phân tích một sự cố lọt lỗi và đề xuất thay đổi có bằng chứng
+# Analyzing an Escaped Defect Incident and Proposing Evidence-Backed Changes
 
-**Chương:** Thực hành  
-**Phạm vi module:** `VALIDATION_TESTING_STRATEGY`
+**Chapter:** Practice  
+**Module scope:** `VALIDATION_TESTING_STRATEGY`
 
-Một sự cố production thường không xuất phát từ một nguyên nhân đơn lẻ. Một thay đổi có thể làm lộ giả định chưa được kiểm tra; bộ test có thể thiếu tình huống biên; dữ liệu hoặc môi trường kiểm thử có thể không đại diện; cảnh báo có thể phát hiện muộn; quy trình phát hành có thể cho phép tiếp tục dù còn rủi ro chưa được xử lý. Nếu nhóm chỉ thêm một test tái hiện đúng lỗi vừa xảy ra, vấn đề cụ thể có thể được ngăn tái diễn nhưng những điều kiện nền tảng đã tạo ra khoảng trống vẫn còn.
+A production incident rarely stems from a single isolated cause. A change may expose an untested assumption; a test suite may lack boundary cases; test data or environments may be unrepresentative; alerts may trigger too late; or release processes may let changes proceed despite unresolved risks. If a team merely adds one test reproducing the exact bug that occurred, that specific issue may not recur, yet the underlying conditions that created the gap remain intact.
 
-Bài thực hành này hướng dẫn cách phân tích một sự cố lọt lỗi (escaped defect/production escape), xác định điều gì đã xảy ra và vì sao các lớp kiểm soát không phát hiện trước phát hành, phân biệt bằng chứng với giả thuyết, rồi đề xuất thay đổi có thể kiểm chứng. Trọng tâm là biến bài học từ sự cố thành hành động cụ thể trong yêu cầu, thiết kế test, dữ liệu, môi trường, pipeline, giám sát và quy trình phát hành.
+This practice guides how to analyze an escaped defect (production escape), determine what happened and why control layers missed it before release, separate evidence from hypotheses, and propose verifiable changes. The focus is turning incident lessons into concrete improvements in requirements, test design, data, environments, pipelines, monitoring, and release processes.
 
-Tình huống xuyên suốt là một lỗi tính tổng tiền đơn hàng chỉ xuất hiện với một tổ hợp chiết khấu, thuế và nhiều dòng hàng. Lỗi được phát hiện sau khi phát hành, khiến một số giao dịch bị tính sai. Dữ liệu trong bài là giả lập để luyện phương pháp; khi áp dụng vào sự cố thật, phải thay bằng log, trace, dữ liệu và quyết định đã được xác minh của tổ chức.
+The ongoing scenario is an order-total calculation bug appearing only with a specific combination of discounts, taxes, and multiple line items. The defect surfaced post-release, causing miscalculations on some transactions. Data in this lesson is simulated to practice the method; when applying it to a real incident, replace it with your organization's verified logs, traces, data, and decisions.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Lập timeline sự cố từ thay đổi đến phát hiện, giảm thiểu và khắc phục.
-- Xác định phạm vi ảnh hưởng bằng dữ liệu và truy vết.
-- Phân biệt triệu chứng, nguyên nhân trực tiếp, yếu tố góp phần và nguyên nhân hệ thống.
-- Đánh giá vì sao test, review, CI, release gate và monitoring không ngăn hoặc phát hiện sớm sự cố.
-- Dùng bằng chứng để xây dựng giả thuyết và kiểm tra giả thuyết.
-- Đề xuất hành động sửa lỗi, phòng ngừa, phát hiện và giảm thiểu có chủ sở hữu, mức ưu tiên và tiêu chí hoàn tất.
-- Xây dựng test hồi quy và kiểm soát bổ sung ở đúng tầng.
-- Đánh giá hiệu quả sau cải tiến mà không tối ưu một chỉ số đơn lẻ.
-- Viết báo cáo hậu kiểm rõ ràng, có thể truy vết và không quy lỗi cho cá nhân.
+- Build an incident timeline from change to detection, mitigation, and remediation.
+- Determine blast radius using data and traces.
+- Distinguish symptoms, direct causes, contributing factors, and systemic causes.
+- Evaluate why tests, reviews, CI, release gates, and monitoring failed to prevent or catch the incident early.
+- Use evidence to form and test hypotheses.
+- Propose corrective, preventive, detective, and mitigative actions with owners, priorities, and completion criteria.
+- Build regression tests and supplementary controls at the right layers.
+- Measure post-improvement effectiveness without optimizing a single isolated metric.
+- Write clear, traceable, blameless post-incident reviews.
 
-## 1. Mục tiêu và nguyên tắc của bài thực hành
+## 1. Objectives and Principles of the Practice
 
-Phân tích sự cố không nhằm tìm một cá nhân để quy trách nhiệm. Mục tiêu là hiểu hệ thống đã cho phép lỗi đi qua những lớp kiểm soát nào, vì sao các tín hiệu chưa đủ mạnh và thay đổi nào sẽ giảm xác suất hoặc tác động của sự cố tương tự.
+Incident analysis is not about finding an individual to blame. The goal is understanding which control layers allowed the bug through, why signals were too weak, and which changes reduce the probability or impact of similar incidents.
 
-### 1.1. Phân biệt sự cố và lỗi
+### 1.1. Distinguishing incidents and defects
 
-- **Defect/bug:** sai lệch trong phần mềm, cấu hình, dữ liệu hoặc tài liệu so với hành vi mong đợi.
-- **Incident:** sự kiện vận hành làm suy giảm hoặc đe dọa dịch vụ, dữ liệu, giao dịch hoặc trải nghiệm người dùng.
-- **Escaped defect:** lỗi không được phát hiện trước một mốc kiểm soát đã xác định và đi đến môi trường sau kiểm thử, thường là production hoặc người dùng.
-- **Root cause:** nguyên nhân nền tảng được xác minh có vai trò tạo ra lỗi hoặc cho phép lỗi lọt qua kiểm soát.
+- **Defect/bug:** a deviation in software, configuration, data, or documentation from expected behavior.
+- **Incident:** an operational event degrading or threatening service, data, transactions, or user experience.
+- **Escaped defect:** a defect undetected before a defined control milestone that reaches a downstream environment, typically production or users.
+- **Root cause:** a verified underlying cause playing a role in creating the bug or letting it slip past controls.
 
-Một defect có thể tạo ra incident, nhưng không phải defect nào cũng gây incident. Một incident cũng có thể liên quan đến nhiều defect, cấu hình hoặc yếu tố vận hành. Khi phân tích, cần ghi rõ đối tượng đang điều tra.
+A defect can cause an incident, though not every defect causes an incident. An incident can also involve multiple defects, configurations, or operational factors. Clearly note what you are investigating during analysis.
 
-### 1.2. Phân biệt các câu hỏi
+### 1.2. Distinguishing the core questions
 
-Một báo cáo tốt trả lời ít nhất bốn câu hỏi:
+A good report answers at least four questions:
 
-1. **Điều gì đã xảy ra?** Triệu chứng, thời gian, phạm vi và tác động.
-2. **Vì sao nó xảy ra?** Cơ chế kỹ thuật và điều kiện kích hoạt.
-3. **Vì sao không được ngăn hoặc phát hiện sớm hơn?** Khoảng trống trong yêu cầu, test, review, dữ liệu, môi trường, pipeline hoặc giám sát.
-4. **Cần thay đổi gì và bằng chứng nào cho thấy thay đổi có tác dụng?** Hành động, chủ sở hữu, thời hạn và tiêu chí xác minh.
+1. **What happened?** Symptoms, timeline, scope, and impact.
+2. **Why did it happen?** Technical mechanism and trigger conditions.
+3. **Why wasn't it prevented or detected earlier?** Gaps in requirements, tests, reviews, data, environments, pipelines, or monitoring.
+4. **What must change and what evidence shows it works?** Actions, owners, deadlines, and verification criteria.
 
-### 1.3. Nguyên tắc phân tích
+### 1.3. Analysis principles
 
-- Bắt đầu từ bằng chứng, không bắt đầu từ kết luận có sẵn.
-- Phân biệt điều đã biết, điều suy luận và điều chưa rõ.
-- Xem xét điều kiện hệ thống và quy trình, không chỉ hành động của một cá nhân.
-- Tìm nguyên nhân có thể kiểm chứng và có khả năng thay đổi.
-- Không thêm test trùng lặp nếu chưa xác định được khoảng trống cần lấp.
-- Ưu tiên hành động giảm rủi ro lớn và có thể xác minh.
-- Ghi cả điều đã hoạt động tốt để duy trì những kiểm soát hữu ích.
+- Start from evidence, not predetermined conclusions.
+- Separate known facts, inferences, and unknowns.
+- Examine system and process conditions, not just individual actions.
+- Seek verifiable, actionable causes.
+- Do not add redundant tests before identifying the specific gap to close.
+- Prioritize actions that reduce high risk and can be verified.
+- Document what worked well so useful controls are preserved.
 
-## 2. Tình huống thực hành: tính sai tổng tiền đơn hàng
+## 2. Practice Scenario: Incorrect Order Total Calculation
 
-### 2.1. Bối cảnh hệ thống
+### 2.1. System context
 
-Một hệ thống thương mại điện tử có các thành phần:
+An e-commerce system includes these components:
 
-- **Order API:** tiếp nhận đơn hàng và hiển thị tổng tiền.
-- **Pricing Service:** tính giá dòng hàng, chiết khấu và thuế.
-- **Order Database:** lưu chi tiết dòng hàng và tổng tiền.
-- **Payment Adapter:** gửi số tiền cần thu đến cổng thanh toán.
-- **Order Projection:** cung cấp dữ liệu đọc cho giao diện và báo cáo.
-- **CI/CD:** chạy unit test, API test, integration test và một số E2E trước phát hành.
+- **Order API:** accepts orders and displays totals.
+- **Pricing Service:** calculates line-item prices, discounts, and taxes.
+- **Order Database:** persists line-item details and order totals.
+- **Payment Adapter:** sends the amount to charge to the payment gateway.
+- **Order Projection:** provides read data for UI and reporting.
+- **CI/CD:** runs unit, API, integration, and select E2E tests pre-release.
 
-Quy tắc nghiệp vụ được phê duyệt trong tình huống giả lập:
+Approved business rules in the simulated scenario:
 
-1. Chiết khấu được áp dụng trên giá trị hàng đủ điều kiện trước thuế.
-2. Phí vận chuyển được cộng sau chiết khấu.
-3. Thuế được tính trên cơ sở tính thuế đã được định nghĩa cho từng nhóm hàng.
-4. Tiền được làm tròn đến đơn vị nhỏ nhất theo quy tắc của loại tiền tệ.
-5. Số tiền lưu trong đơn hàng và gửi sang cổng thanh toán phải nhất quán.
+1. Discounts apply to eligible merchandise value before tax.
+2. Shipping fees are added after discounts.
+3. Taxes are calculated on the defined taxable base per item category.
+4. Monetary values are rounded to the smallest currency unit per currency rules.
+5. Amounts persisted in the order and sent to the payment gateway must match.
 
-Đây là quy tắc của ví dụ. Trong một sản phẩm thật, nhóm phải lấy quy tắc từ nguồn nghiệp vụ có thẩm quyền, không tự suy ra từ code hiện tại.
+These are rules for the example. In a real product, teams must take rules from authoritative business sources rather than inferring them from existing code.
 
-### 2.2. Triệu chứng được báo cáo
+### 2.2. Reported symptoms
 
-Sau khi phát hành phiên bản `2026.11.3`, bộ phận hỗ trợ nhận được phản ánh rằng một số đơn hàng hiển thị tổng tiền thấp hơn số tiền được gửi đến cổng thanh toán. Một số khách hàng thấy số tiền trên biên nhận không khớp với tổng tiền trên trang xác nhận.
+After releasing version `2026.11.3`, support received reports that some orders displayed a lower total than the amount sent to the payment gateway. Some customers saw receipt amounts mismatching the total on the confirmation page.
 
-Điều tra ban đầu cho thấy lỗi xuất hiện ở một tổ hợp:
+Initial investigation showed the bug occurred under a specific combination:
 
-- Đơn hàng có nhiều dòng hàng.
-- Có chiết khấu phần trăm.
-- Có ít nhất một dòng hàng chịu thuế với giá trị tạo phần thập phân.
-- Một số giá trị được làm tròn ở cấp dòng hàng, sau đó tổng hợp và làm tròn lần nữa.
+- Orders with multiple line items.
+- Percentage discounts applied.
+- At least one taxable line item producing fractional values.
+- Some values rounded at line-item level, then summed and rounded again.
 
-Không phải mọi đơn hàng đều bị ảnh hưởng. Đơn một dòng hoặc đơn không có chiết khấu thường cho kết quả đúng.
+Not all orders were affected. Single-item orders or orders without discounts generally produced correct totals.
 
-### 2.3. Dữ liệu giả lập ban đầu
+### 2.3. Initial simulated data
 
-Giả sử báo cáo sự cố ghi nhận:
+Suppose the incident report records:
 
-| Thuộc tính | Giá trị giả lập |
+| Attribute | Simulated value |
 |---|---|
-| Phiên bản phát hành | `2026.11.3` |
-| Thời điểm bắt đầu ảnh hưởng | 09:20 UTC |
-| Thời điểm phát hiện | 10:05 UTC |
-| Thời điểm tạm dừng rollout | 10:18 UTC |
-| Thời điểm áp dụng biện pháp giảm thiểu | 10:42 UTC |
-| Đơn hàng được xác định có sai lệch | 37 |
-| Đơn hàng đã thanh toán trong nhóm ảnh hưởng | 21 |
-| Sai lệch tối đa trong mẫu điều tra | 1.20 đơn vị tiền tệ |
-| Phạm vi | Một khu vực thuế và một nhóm quy tắc chiết khấu |
+| Released version | `2026.11.3` |
+| Impact start time | 09:20 UTC |
+| Detection time | 10:05 UTC |
+| Rollout pause time | 10:18 UTC |
+| Mitigation applied time | 10:42 UTC |
+| Orders confirmed with mismatch | 37 |
+| Paid orders in affected group | 21 |
+| Max discrepancy in investigated sample | 1.20 currency units |
+| Scope | One tax region and one discount rule group |
 
-Các số liệu chỉ dùng để luyện tập. Chúng không phải số liệu của một sự cố thật.
+Numbers are for practice only; they are not figures from a real incident.
 
-### 2.4. Timeline ban đầu
+### 2.4. Initial timeline
 
-| Thời điểm | Sự kiện | Nguồn bằng chứng cần tìm |
+| Time | Event | Evidence source to check |
 |---|---|---|
-| T-2 ngày | Pull request thay đổi cách áp dụng chiết khấu và tổng hợp dòng hàng được merge | PR, diff, review, yêu cầu và test report |
-| T-1 ngày | CI chạy thành công | Pipeline run, test list, skip/retry và artifact |
-| T-1 ngày | Release candidate được triển khai staging | Deployment log, cấu hình, dữ liệu staging |
-| 09:20 | Bắt đầu rollout production | Deployment event, version theo instance |
-| 09:35 | Đơn hàng đầu tiên trong mẫu có sai lệch | Order record, pricing trace, payment request |
-| 10:05 | Hỗ trợ nhận báo cáo khách hàng | Ticket, biên nhận, thông tin đơn hàng |
-| 10:18 | Tạm dừng rollout | Quyết định release, người thực hiện, trạng thái traffic |
-| 10:42 | Áp dụng biện pháp giảm thiểu | Feature flag/config, kiểm tra sau thay đổi |
-| 13:10 | Bản sửa được triển khai có kiểm soát | Build, migration/config nếu có, test result |
-| 14:00 | Đối soát mẫu đơn hàng hoàn tất | Reconciliation report và danh sách ngoại lệ |
+| T-2 days | PR changing discount application and line-item aggregation merged | PR, diff, reviews, requirements, and test reports |
+| T-1 day | CI ran green | Pipeline run, test list, skips/retries, and artifacts |
+| T-1 day | Release candidate deployed to staging | Deployment logs, config, staging data |
+| 09:20 | Production rollout started | Deployment events, per-instance versions |
+| 09:35 | First order in sample showed discrepancy | Order record, pricing trace, payment request |
+| 10:05 | Support received customer report | Tickets, receipts, order info |
+| 10:18 | Rollout paused | Release decision, operator, traffic state |
+| 10:42 | Mitigation applied | Feature flag/config, post-change checks |
+| 13:10 | Controlled fix deployed | Build, migration/config if any, test results |
+| 14:00 | Sample order reconciliation completed | Reconciliation report and exception list |
 
-Không được coi timeline này là đầy đủ cho đến khi đối chiếu timestamp từ các hệ thống và xác nhận múi giờ. Nếu hai nguồn có đồng hồ lệch, cần ghi sai số và nguồn thời gian chuẩn.
+Do not treat this timeline as complete until timestamps across systems are cross-checked and time zones confirmed. If two sources have clock skew, record the offset and authoritative time source.
 
-## 3. Bước 1 — Bảo toàn bằng chứng và xác định phạm vi
+## 3. Step 1 — Preserve Evidence and Determine Scope
 
-Trước khi phân tích nguyên nhân, bảo toàn dữ liệu cần thiết. Việc sửa cấu hình, retry job hoặc triển khai hotfix có thể làm thay đổi trạng thái ban đầu.
+Before analyzing causes, preserve necessary data. Changing configs, retrying jobs, or deploying hotfixes can overwrite initial state.
 
-### 3.1. Thu thập bằng chứng
+### 3.1. Collect evidence
 
-Các nguồn cần xem xét:
+Sources to inspect:
 
-- Mã commit, pull request, review comment và build artifact.
-- Kết quả CI đầy đủ, gồm test đã chạy, bị skip, retry hoặc quarantine.
-- Log ứng dụng, structured log, trace và metric theo correlation ID.
-- Dữ liệu đơn hàng, dòng hàng, chiết khấu, thuế và số tiền đã lưu.
-- Request/response với payment provider đã được làm sạch dữ liệu nhạy cảm.
-- Cấu hình, feature flag, phiên bản runtime và deployment event.
-- Ticket hỗ trợ, báo cáo khách hàng và kết quả đối soát.
-- Lịch sử thay đổi quy tắc nghiệp vụ và tài liệu liên quan.
+- Commit hashes, pull requests, review comments, and build artifacts.
+- Complete CI results, including executed, skipped, retried, or quarantined tests.
+- Application logs, structured logs, traces, and metrics by correlation ID.
+- Persisted order, line-item, discount, tax, and amount records.
+- Sanitized payment provider requests/responses.
+- Configurations, feature flags, runtime versions, and deployment events.
+- Support tickets, customer reports, and reconciliation outputs.
+- Business rule change history and related documentation.
 
-Không chỉ lưu ảnh chụp màn hình. Ảnh có thể cho thấy triệu chứng nhưng thường không đủ để xác định phép tính, trạng thái lưu trữ hoặc chuỗi sự kiện.
+Do not save only screenshots. Screenshots show symptoms but rarely suffice to verify calculations, persisted state, or event sequences.
 
-### 3.2. Bảo vệ dữ liệu nhạy cảm
+### 3.2. Protect sensitive data
 
-Khi thu thập bằng chứng:
+When gathering evidence:
 
-- Ẩn hoặc loại bỏ token, API key, cookie và thông tin xác thực.
-- Chỉ dùng định danh khách hàng/đơn hàng cần thiết cho điều tra.
-- Không sao chép dữ liệu cá nhân vào tài liệu chia sẻ rộng.
-- Giới hạn quyền truy cập và thời hạn lưu bằng chứng.
-- Ghi rõ dữ liệu nào đã được biến đổi hoặc ẩn danh.
+- Mask or strip tokens, API keys, cookies, and credentials.
+- Use only customer/order identifiers necessary for investigation.
+- Never copy personal data into broadly shared documents.
+- Restrict access permissions and evidence retention windows.
+- Record which data was transformed or anonymized.
 
-### 3.3. Xác định phạm vi ảnh hưởng
+### 3.3. Determine blast radius
 
-Đừng chỉ đếm số ticket. Truy vấn dữ liệu theo điều kiện có khả năng gây lỗi:
+Do not count support tickets alone. Query data using trigger conditions:
 
-- Phiên bản ứng dụng và khoảng thời gian triển khai.
-- Nhóm quy tắc chiết khấu.
-- Khu vực hoặc loại thuế.
-- Số dòng hàng và giá trị tạo phần thập phân.
-- Số tiền hiển thị, số tiền lưu và số tiền gửi provider.
-- Trạng thái thanh toán và hoàn tiền.
+- Application version and deployment time window.
+- Discount rule group.
+- Tax region or tax type.
+- Line-item counts and fractional amounts.
+- Displayed amounts, persisted amounts, and amounts sent to providers.
+- Payment and refund statuses.
 
-Đối chiếu ba đại lượng quan trọng: expected amount theo quy tắc đã phê duyệt, amount lưu trong Order Database và amount gửi sang Payment Adapter. Xác định sai lệch ở bước nào và số đơn bị ảnh hưởng.
+Compare three critical values: expected amount per approved rules, amount saved in Order Database, and amount sent to Payment Adapter. Identify at which step mismatch occurs and how many orders are affected.
 
-### 3.4. Ghi độ tin cậy của phạm vi
+### 3.4. Record scope confidence
 
-Phân biệt:
+Distinguish:
 
-- **Đã xác nhận:** đơn có bằng chứng đầy đủ về sai lệch.
-- **Có khả năng ảnh hưởng:** thỏa điều kiện kích hoạt nhưng chưa đủ dữ liệu để kết luận.
-- **Chưa đánh giá:** thiếu log hoặc dữ liệu lịch sử.
-- **Đã loại trừ:** có bằng chứng cho thấy không thuộc phạm vi.
+- **Confirmed:** orders with complete evidence of discrepancy.
+- **Potentially affected:** meet trigger conditions yet lack enough data to conclude.
+- **Unassessed:** missing logs or historical data.
+- **Excluded:** evidence proves outside scope.
 
-Không báo cáo một con số duy nhất nếu dữ liệu chưa đủ. Nêu rõ số xác nhận và số đang điều tra.
+Never report a single number if data is incomplete. State confirmed counts separately from items still under investigation.
 
-## 4. Bước 2 — Xây dựng giả thuyết và xác minh nguyên nhân
+## 4. Step 2 — Form Hypotheses and Verify Causes
 
-Một triệu chứng có thể có nhiều giả thuyết. Cần ghi giả thuyết, bằng chứng ủng hộ, bằng chứng phản bác và bước kiểm tra tiếp theo.
+One symptom can have multiple hypotheses. Record each hypothesis, supporting evidence, refuting evidence, and next verification steps.
 
-### 4.1. Danh sách giả thuyết ban đầu
+### 4.1. Initial hypothesis list
 
-| Giả thuyết | Bằng chứng cần tìm | Kiểm tra có thể thực hiện |
+| Hypothesis | Evidence to seek | Test to perform |
 |---|---|---|
-| H1: Công thức chiết khấu thay đổi sai thứ tự | Diff của Pricing Service và quy tắc nghiệp vụ | Tính lại bằng ví dụ độc lập, so sánh trước/sau |
-| H2: Làm tròn ở cấp dòng thay vì tổng đơn | Giá trị trung gian và cấu hình scale/rounding | Dùng bộ dữ liệu tạo phần thập phân, đối chiếu từng bước |
-| H3: UI và Payment Adapter dùng hai nguồn tổng tiền | Trace và payload ở hai ranh giới | So sánh nguồn dữ liệu và thời điểm đọc |
-| H4: Cấu hình thuế khác giữa staging và production | Config snapshot đã làm sạch | So sánh profile, flag và version cấu hình |
-| H5: Dữ liệu cũ hoặc cache làm sai kết quả | Timestamp, cache key và record history | Tái hiện với cache sạch và dữ liệu mới |
-| H6: Race condition khi cập nhật chiết khấu | Trace đồng thời, transaction và thứ tự event | Chạy kịch bản đồng thời có kiểm soát |
+| H1: Discount formula changed application order | Pricing Service diff and business rules | Recompute using independent example, compare before/after |
+| H2: Rounded at line-item level instead of order total | Intermediate values and scale/rounding config | Use fractional dataset, trace step by step |
+| H3: UI and Payment Adapter read two different total sources | Traces and payloads at both boundaries | Compare data sources and read timestamps |
+| H4: Tax config differs between staging and production | Sanitized config snapshots | Compare profiles, flags, and config versions |
+| H5: Stale data or cache skewed results | Timestamps, cache keys, and record history | Reproduce with clean cache and fresh data |
+| H6: Race condition when updating discounts | Concurrent traces, transactions, and event order | Run controlled concurrency scenario |
 
-### 4.2. Ví dụ bằng chứng giả lập
+### 4.2. Simulated evidence example
 
-Giả sử điều tra thu được:
+Suppose the investigation collects:
 
-| Quan sát | Bằng chứng | Ý nghĩa |
+| Observation | Evidence | Meaning |
 |---|---|---|
-| Order API hiển thị `98.34` | Response được lưu theo request ID | Triệu chứng ở phía người dùng |
-| Database lưu `98.34` | Record và audit timestamp | Sai lệch đã tồn tại trước bước hiển thị |
-| Payment request gửi `99.54` | Payload đã làm sạch, cùng order ID | Payment Adapter dùng giá trị khác với giá trị lưu |
-| Pricing trace có tổng trung gian `99.54` | Trace theo từng dòng hàng | Khác biệt phát sinh trước khi lưu đơn |
-| Cấu hình thuế staging và production giống nhau | Snapshot cấu hình đã chuẩn hóa | Giảm khả năng H4, trong phạm vi snapshot |
-| Chỉ các đơn nhiều dòng có phần thập phân bị ảnh hưởng | Query đối chiếu và test tái hiện | Ủng hộ giả thuyết liên quan đến làm tròn |
+| Order API displays `98.34` | Response saved by request ID | Symptom visible to users |
+| Database persists `98.34` | Record and audit timestamp | Discrepancy existed before display step |
+| Payment request sends `99.54` | Sanitized payload, same order ID | Payment Adapter used a different value than persisted |
+| Pricing trace shows intermediate total `99.54` | Per-line-item trace | Divergence occurred before order persistence |
+| Staging and production tax configs match | Normalized config snapshots | Lowers likelihood of H4 within snapshot scope |
+| Only multi-line fractional orders affected | Reconciliation query and repro test | Supports rounding-related hypothesis |
 
-Các quan sát này ủng hộ H2 và H3. Chúng chưa đủ để khẳng định H1 hoặc H6 không liên quan; cần kiểm tra diff, logic tính và thứ tự ghi dữ liệu.
+These observations support H2 and H3. They do not yet rule out H1 or H6; inspect diffs, calculation logic, and write order.
 
-### 4.3. Dùng phép tính độc lập làm oracle
+### 4.3. Use an independent calculation as oracle
 
-Không dùng chính Pricing Service đã gây nghi ngờ để tạo expected amount. Tạo bảng tính hoặc hàm tham chiếu độc lập từ quy tắc đã được nghiệp vụ xác nhận. Kiểm tra từng thành phần:
+Do not use the suspect Pricing Service itself to generate expected amounts. Build a spreadsheet or independent reference function from business-confirmed rules. Check every component:
 
-- Giá trị từng dòng trước chiết khấu.
-- Mức chiết khấu đủ điều kiện.
-- Cơ sở tính thuế.
-- Phí vận chuyển.
-- Quy tắc và điểm làm tròn.
-- Tổng cuối cùng.
+- Pre-discount line-item values.
+- Eligible discount amounts.
+- Taxable base.
+- Shipping fees.
+- Rounding rules and rounding points.
+- Final total.
 
-Nếu quy tắc nghiệp vụ còn mơ hồ, dừng việc kết luận expected amount và yêu cầu chủ sở hữu nghiệp vụ xác nhận. Không dùng kết quả hiện tại của production như định nghĩa đúng.
+If business rules are ambiguous, halt concluding expected amounts and ask the business owner to confirm. Never treat current production output as the definition of correctness.
 
-### 4.4. Tách nguyên nhân trực tiếp và yếu tố góp phần
+### 4.4. Separate direct causes from contributing factors
 
-Trong ví dụ, có thể xác định:
+In the example, we can identify:
 
-- **Nguyên nhân trực tiếp:** một nhánh tính toán làm tròn từng dòng trước khi tổng hợp, trong khi quy tắc yêu cầu tổng hợp theo một cơ sở khác.
-- **Yếu tố góp phần:** test hiện có chủ yếu dùng một dòng hàng hoặc dữ liệu không tạo phần thập phân.
-- **Yếu tố góp phần:** assertion kiểm tra tổng tiền trong response nhưng không đối chiếu số tiền lưu và payload payment.
-- **Yếu tố góp phần:** dữ liệu staging không có tổ hợp khu vực/chiết khấu giống nhóm đơn bị ảnh hưởng.
-- **Yếu tố phát hiện muộn:** dashboard theo dõi tỷ lệ payment thành công nhưng không đối chiếu amount giữa order và payment.
+- **Direct cause:** one calculation branch rounded each line before summing, whereas business rules required summing on a different basis.
+- **Contributing factor:** existing tests mainly used single-line orders or numbers without fractional remainders.
+- **Contributing factor:** assertions checked response totals without reconciling persisted database amounts against payment payloads.
+- **Contributing factor:** staging data lacked the region/discount combination matching the affected orders.
+- **Late-detection factor:** dashboards tracked payment success rates without reconciling order amounts against payment amounts.
 
-Đây là cấu trúc giả định để thực hành. Trong sự cố thật, mỗi kết luận cần gắn với bằng chứng cụ thể và mức độ tin cậy.
+This is a simulated structure for practice. In real incidents, tie every conclusion to concrete evidence and a confidence level.
 
-## 5. Bước 3 — Tìm khoảng trống trong các lớp kiểm soát
+## 5. Step 3 — Find Gaps Across Control Layers
 
-Không chỉ hỏi “test nào thiếu?”. Hãy xem toàn bộ chuỗi kiểm soát từ yêu cầu đến vận hành.
+Do not ask only "which test was missing?" Inspect the entire control chain from requirements to operations.
 
-### 5.1. Yêu cầu và quy tắc nghiệp vụ
+### 5.1. Requirements and business rules
 
-Kiểm tra:
+Check:
 
-- Quy tắc làm tròn có được viết rõ không?
-- Thứ tự chiết khấu, thuế và phí có được định nghĩa không?
-- Có ví dụ expected result được nghiệp vụ phê duyệt không?
-- Các trường hợp nhiều dòng, nhiều loại thuế và giá trị biên có được nêu không?
-- Yêu cầu có liên kết đến test và rủi ro không?
+- Are rounding rules written explicitly?
+- Is the order of discounts, taxes, and fees defined?
+- Are there business-approved expected-result examples?
+- Are multi-line, multi-tax, and boundary cases stated?
+- Do requirements link to tests and risks?
 
-Nếu yêu cầu chỉ ghi “tính tổng tiền chính xác”, tester không có oracle đủ cụ thể để xác định đúng/sai ở các trường hợp biên.
+If requirements merely say "calculate total accurately," testers lack a concrete oracle to judge edge cases.
 
-### 5.2. Thiết kế và review code
+### 5.2. Design and code review
 
-Kiểm tra:
+Check:
 
-- Thay đổi có làm thay đổi quy tắc tính toán hoặc kiểu dữ liệu không?
-- Reviewer có được cung cấp ví dụ biên không?
-- Logic tiền tệ có dùng kiểu dữ liệu phù hợp và quy tắc rounding nhất quán không?
-- Nguồn tổng tiền có duy nhất giữa UI, database và payment không?
-- Có rủi ro do tính toán lặp lại ở nhiều thành phần không?
+- Did the change alter calculation rules or data types?
+- Were reviewers given boundary examples?
+- Does monetary logic use appropriate data types and consistent rounding rules?
+- Is there a single source of truth for totals across UI, database, and payment?
+- Is calculation logic duplicated across components?
 
-Review không nên bị xem là một checkbox. Cần xác định thông tin nào giúp reviewer nhận ra rủi ro và liệu có thời gian để kiểm tra.
+Review should not be treated as a rubber-stamp checkbox. Identify what information helps reviewers spot risks and whether they had time to inspect it.
 
-### 5.3. Unit và component test
+### 5.3. Unit and component tests
 
-Đánh giá:
+Evaluate:
 
-- Có test cho nhiều dòng hàng không?
-- Có test giá trị thập phân và ranh giới rounding không?
-- Expected value có độc lập với implementation không?
-- Có test cho các nhóm thuế và điều kiện chiết khấu không?
-- Có test bất biến như tổng tiền không âm hoặc tổng các thành phần khớp không?
+- Are there tests for multiple line items?
+- Are there tests for fractional values and rounding boundaries?
+- Are expected values independent of the implementation?
+- Are tax groups and discount conditions tested?
+- Are invariants tested, such as non-negative totals or components summing consistently?
 
-### 5.4. Integration và API test
+### 5.4. Integration and API tests
 
-Đánh giá:
+Evaluate:
 
-- Database có lưu đúng giá trị đã tính không?
-- API trả về có lấy từ cùng nguồn dữ liệu với payment không?
-- Payment Adapter có dùng tổng tiền đã được xác minh không?
-- Có kiểm tra idempotency và giao dịch trùng không?
-- Có đối chiếu số tiền giữa các ranh giới không?
+- Does the database persist the exact calculated value?
+- Does the API return totals from the same source used by payment?
+- Does Payment Adapter use the verified total?
+- Are idempotency and duplicate transactions checked?
+- Are amounts reconciled across boundaries?
 
-### 5.5. Regression và E2E
+### 5.5. Regression and E2E
 
-Đánh giá:
+Evaluate:
 
-- Thay đổi có phân tích tác động đến checkout, payment, refund và reporting không?
-- Bộ hồi quy có ca rủi ro cao cho tiền tệ không?
-- Có E2E đại diện kiểm tra xuyên suốt từ giỏ hàng đến payment không?
-- Suite có bị cắt phạm vi do thời gian mà không ghi rủi ro không?
-- Kết quả CI có nêu rõ test skip hoặc blocked không?
+- Did the change analyze impact on checkout, payment, refunds, and reporting?
+- Does regression include high-risk monetary cases?
+- Is there a representative E2E checking cart through payment?
+- Was suite scope trimmed for time without recording risks?
+- Do CI results visibly flag skipped or blocked tests?
 
-### 5.6. Dữ liệu và môi trường kiểm thử
+### 5.6. Test data and environments
 
-Đánh giá:
+Evaluate:
 
-- Dữ liệu staging có đại diện cho nhiều dòng và phân bố giá trị không?
-- Có test data tạo ra phần thập phân và điều kiện thuế thực tế không?
-- Cấu hình staging có tương đương về quy tắc nghiệp vụ không?
-- Có dữ liệu cũ hoặc trạng thái cache ảnh hưởng kết quả không?
-- Dữ liệu test có thể tái tạo và truy vết không?
+- Does staging data represent multi-line orders and realistic value distributions?
+- Does test data produce fractional remainders and realistic tax conditions?
+- Are staging business-rule configs equivalent to production?
+- Can stale data or cache state skew results?
+- Is test data reproducible and traceable?
 
-### 5.7. Release gate và giám sát
+### 5.7. Release gates and monitoring
 
-Đánh giá:
+Evaluate:
 
-- Release gate có yêu cầu test bắt buộc cho tính toán tiền không?
-- Có kiểm tra đối chiếu order amount và payment amount không?
-- Có cảnh báo sai lệch hoặc bất thường theo nhóm giao dịch không?
-- Có canary hoặc rollout từng phần không?
-- Có thể dừng rollout nhanh khi xuất hiện dấu hiệu sai lệch không?
-- Có dashboard đủ dữ liệu để xác định phạm vi ảnh hưởng không?
+- Does the release gate require mandatory tests for money calculations?
+- Is there a check reconciling order amount vs. payment amount?
+- Are there alerts on discrepancies or anomalies by transaction group?
+- Does rollout use canary or phased deployment?
+- Can rollout halt quickly when discrepancy signals appear?
+- Do dashboards carry enough data to determine blast radius?
 
-### 5.8. Ma trận khoảng trống kiểm soát
+### 5.8. Control gap matrix
 
-| Lớp kiểm soát | Câu hỏi | Khoảng trống giả lập | Bằng chứng cần xác minh |
+| Control layer | Question | Simulated gap | Evidence to verify |
 |---|---|---|---|
-| Yêu cầu | Quy tắc rounding có rõ? | Ví dụ biên chưa được ghi trong acceptance criteria | Story, tài liệu nghiệp vụ, quyết định owner |
-| Review | Rủi ro thay đổi có được nhận diện? | Review không có checklist cho tiền tệ | PR, review comment, checklist |
-| Unit | Có kiểm tra nhiều dòng và phần thập phân? | Fixture chỉ có một dòng | Test source và report |
-| Integration | Có đối chiếu dữ liệu lưu với payment? | Không có assertion liên hệ hai hệ thống | Test run, trace và database record |
-| Regression | Có luồng liên quan refund/reporting? | Tập hồi quy không gắn với dependency | Test selection log và impact analysis |
-| Dữ liệu | Staging có điều kiện đại diện? | Thiếu tổ hợp khu vực/chiết khấu | Dataset manifest và test data |
-| Release | Có gate cho bất biến tài chính? | Chỉ dựa vào test pass chung | Release checklist và quyết định go/no-go |
-| Monitoring | Có phát hiện sai lệch tiền? | Chỉ theo dõi payment success rate | Dashboard, alert rule và incident timeline |
+| Requirements | Are rounding rules clear? | Boundary examples missing from acceptance criteria | Stories, business docs, owner decisions |
+| Review | Was change risk identified? | Review lacked a monetary calculation checklist | PRs, review comments, checklists |
+| Unit | Multi-line and decimals tested? | Fixtures contained only single-line items | Test source and reports |
+| Integration | Persisted vs. payment amount compared? | No cross-system assertion linking the two | Test runs, traces, and DB records |
+| Regression | Refund/reporting impact checked? | Regression selection not tied to dependencies | Test selection logs and impact analysis |
+| Data | Staging conditions representative? | Missing region/discount combinations | Dataset manifests and test data |
+| Release | Financial invariant gate exists? | Relied on generic test pass status | Release checklist and go/no-go decision |
+| Monitoring | Amount mismatch detected? | Monitored only payment success rate | Dashboards, alert rules, incident timeline |
 
-## 6. Bước 4 — Dùng phương pháp phân tích nguyên nhân có kiểm soát
+## 6. Step 4 — Apply Controlled Causal Analysis Methods
 
-Các kỹ thuật như 5 Whys, fishbone hoặc fault tree giúp tổ chức suy nghĩ, nhưng không tự tạo ra sự thật. Mỗi nhánh cần được xác minh.
+Techniques like 5 Whys, fishbone, or fault trees structure thinking, yet do not manufacture facts. Every branch must be verified.
 
-### 6.1. Ví dụ 5 Whys
+### 6.1. Example 5 Whys
 
-**Vấn đề:** Một số đơn hàng bị lưu tổng tiền thấp hơn số tiền gửi sang payment provider.
+**Problem:** Some orders persisted a lower total than the amount sent to the payment provider.
 
-1. **Vì sao có sai lệch?** Vì hai thành phần sử dụng giá trị tổng tiền được tính ở hai bước khác nhau.
-2. **Vì sao hai giá trị khác nhau?** Vì một nhánh làm tròn ở cấp dòng hàng trước khi tổng hợp, nhánh khác tổng hợp rồi làm tròn.
-3. **Vì sao hai nhánh có quy tắc khác nhau?** Vì logic tính toán được cập nhật ở một thành phần nhưng nguồn tổng tiền dùng để lưu đơn chưa được chuẩn hóa.
-4. **Vì sao khác biệt không được phát hiện trước phát hành?** Vì test không đối chiếu expected value độc lập và không so sánh giá trị ở database với payment payload.
-5. **Vì sao test và review bỏ sót?** Vì tiêu chí chấp nhận và checklist thay đổi chưa yêu cầu kiểm tra các bất biến tiền tệ xuyên ranh giới; test data không có tổ hợp nhiều dòng tạo phần thập phân.
+1. **Why was there a mismatch?** Because two components used totals calculated at different steps.
+2. **Why did the two values differ?** Because one branch rounded at line-item level before summing while the other summed before rounding.
+3. **Why did the two branches use different rules?** Because calculation logic updated in one component while the total source persisted for orders was not standardized.
+4. **Why wasn't the divergence caught pre-release?** Because tests did not compare against independent expected values and did not compare database values against payment payloads.
+5. **Why did tests and reviews miss it?** Because acceptance criteria and change checklists did not require checking cross-boundary monetary invariants, and test data lacked multi-line fractional combinations.
 
-Kết luận này cần được kiểm chứng bằng diff, trace, test source, yêu cầu và dữ liệu. Nếu bằng chứng chỉ xác nhận đến câu hỏi thứ hai, các câu sau vẫn là giả thuyết, chưa phải root cause đã xác minh.
+These conclusions must be verified with diffs, traces, test source, requirements, and data. If evidence only verifies down to the second question, subsequent answers remain hypotheses, not verified root causes.
 
-### 6.2. Fishbone: các nhóm nguyên nhân
+### 6.2. Fishbone: causal categories
 
-Có thể phân loại giả thuyết theo:
+Group hypotheses across:
 
-- **People/knowledge:** hiểu biết về quy tắc tiền tệ, người review, chia sẻ tri thức.
-- **Process:** tiêu chí chấp nhận, phân tích tác động, release gate, bàn giao bản sửa.
-- **Technology:** thuật toán, kiểu dữ liệu, rounding, transaction, API.
-- **Test:** oracle, coverage, test level, assertion, regression selection.
-- **Data/environment:** test data, cấu hình, cache, phiên bản dịch vụ.
-- **Observability/operations:** log, metric, alert, canary và quy trình phản ứng.
+- **People/knowledge:** understanding of currency rules, reviewers, knowledge sharing.
+- **Process:** acceptance criteria, impact analysis, release gates, fix handoffs.
+- **Technology:** algorithms, data types, rounding, transactions, APIs.
+- **Testing:** oracles, coverage, test levels, assertions, regression selection.
+- **Data/environment:** test data, configuration, caches, service versions.
+- **Observability/operations:** logs, metrics, alerts, canary, and response procedures.
 
-Không dùng sơ đồ fishbone để liệt kê mọi nguyên nhân tưởng tượng rồi kết luận tất cả đều gây ra sự cố. Mỗi nhánh cần được phân loại thành đã xác nhận, bị bác bỏ hoặc cần điều tra.
+Never use a fishbone diagram to list every imaginable cause and declare them all responsible. Classify each branch as confirmed, refuted, or under investigation.
 
-### 6.3. Fault tree: từ điều kiện đến tác động
+### 6.3. Fault tree: from conditions to impact
 
-Ví dụ dạng cây lỗi:
+Example fault tree:
 
 ```mermaid
 flowchart TD
-    A[Khách hàng bị tính sai số tiền] --> B{Sai lệch xuất hiện ở đâu?}
-    B --> C[Giá trị tính toán sai]
-    B --> D[Giá trị lưu và gửi payment không đồng nhất]
-    C --> E[Quy tắc rounding không đúng]
-    C --> F[Dữ liệu đầu vào hoặc thuế sai]
-    D --> G[Hai nguồn tổng tiền khác nhau]
-    D --> H[Trạng thái cập nhật không đồng bộ]
-    E --> I[Thiếu test giá trị biên]
-    G --> J[Thiếu kiểm tra bất biến xuyên ranh giới]
+    A[Customer charged mismatched amount] --> B{Where did divergence occur?}
+    B --> C[Calculated value wrong]
+    B --> D[Persisted and payment amounts inconsistent]
+    C --> E[Wrong rounding rule]
+    C --> F[Wrong input data or tax]
+    D --> G[Two different total sources]
+    D --> H[Async state update mismatch]
+    E --> I[Missing boundary value tests]
+    G --> J[Missing cross-boundary invariant checks]
 ```
 
-Sơ đồ là cách tổ chức giả thuyết. Nhóm cần xác minh nhánh nào thực sự xảy ra, không suy ra rằng mọi node đều là nguyên nhân của incident.
+The diagram organizes hypotheses. Verify which branches actually occurred rather than assuming every node caused the incident.
 
-### 6.4. Phân biệt nguyên nhân và tương quan
+### 6.4. Distinguish causation from correlation
 
-Một test mới được thêm sau sự cố có thể phát hiện lỗi, nhưng điều đó không chứng minh thiếu test là nguyên nhân kỹ thuật duy nhất. Một deployment gần thời điểm incident có thể liên quan, nhưng cần chứng minh thay đổi đó kích hoạt cơ chế lỗi.
+A new test added after an incident may catch the bug, yet that does not prove missing that test was the sole technical cause. A recent deployment near the incident time may correlate, yet you must prove that change activated the failure mechanism.
 
-Hãy dùng các phép so sánh:
+Use controlled comparisons:
 
-- Phiên bản trước và sau thay đổi trên cùng dữ liệu.
-- Cùng phiên bản với các bộ dữ liệu khác nhau.
-- Cùng bộ dữ liệu trên các nhánh tính toán khác nhau.
-- Trace của đơn lỗi và đơn không lỗi.
-- Test chạy trên môi trường đại diện và môi trường hiện tại.
+- Version before vs. after change on identical data.
+- Same version across different datasets.
+- Same dataset across different calculation branches.
+- Traces of failing orders vs. non-failing orders.
+- Tests on a representative environment vs. current environment.
 
-Chỉ kết luận khi bằng chứng đủ để giải thích cơ chế và phạm vi.
+Conclude only when evidence suffices to explain both mechanism and scope.
 
-## 7. Bước 5 — Đề xuất hành động có bằng chứng
+## 7. Step 5 — Propose Evidence-Backed Actions
 
-Hành động sau sự cố cần xử lý cả lỗi cụ thể và khoảng trống kiểm soát. Mỗi hành động phải có lý do, người sở hữu, mức ưu tiên, thời hạn và tiêu chí xác minh.
+Post-incident actions must address both the specific defect and control gaps. Each action requires rationale, owner, priority, deadline, and verification criteria.
 
-### 7.1. Phân loại hành động
+### 7.1. Action categories
 
-| Loại hành động | Mục đích | Ví dụ trong tình huống |
+| Action type | Purpose | Example in scenario |
 |---|---|---|
-| Corrective | Sửa lỗi hiện tại và khôi phục trạng thái đúng | Sửa phép tính và đối soát các đơn bị ảnh hưởng |
-| Preventive | Giảm khả năng lỗi tương tự xảy ra | Chuẩn hóa một nguồn tính tổng tiền và thêm test biên |
-| Detective | Phát hiện sai lệch sớm hơn | Đối chiếu order amount với payment amount và cảnh báo |
-| Mitigative | Giảm tác động khi lỗi vẫn xảy ra | Canary, feature flag, dừng rollout và quy trình hoàn tiền |
-| Process/systemic | Sửa cách làm tạo ra khoảng trống | Cập nhật acceptance criteria, review checklist và release gate |
+| Corrective | Fix current defect and restore accurate state | Fix calculation and reconcile affected orders |
+| Preventive | Reduce probability of similar bugs recurring | Standardize single total-calculation source and add boundary tests |
+| Detective | Catch discrepancies earlier | Reconcile order amount vs. payment amount and alert |
+| Mitigative | Reduce impact if defects still occur | Canary, feature flag, rollout halt, and refund procedures |
+| Process/systemic | Fix practices that created the gap | Update acceptance criteria, review checklists, and release gates |
 
-Một hành động có thể thuộc nhiều nhóm. Hãy phân loại theo mục tiêu chính để tránh bỏ sót lớp kiểm soát.
+One action may span categories. Classify by primary intent so no control layer is forgotten.
 
-### 7.2. Hành động sửa lỗi trực tiếp
+### 7.2. Direct corrective actions
 
-Ví dụ:
+Examples:
 
-- Sửa thuật toán làm tròn theo quy tắc nghiệp vụ đã xác nhận.
-- Dùng một nguồn tổng tiền đã được xác minh cho lưu trữ và payment payload.
-- Đối soát các đơn bị ảnh hưởng và xác định hoàn tiền/điều chỉnh cần thiết.
-- Thêm log/trace cho các thành phần tính toán với định danh giao dịch, không ghi dữ liệu nhạy cảm.
+- Fix the rounding algorithm per confirmed business rules.
+- Use a single verified total source for persistence and payment payloads.
+- Reconcile affected orders and determine needed refunds/adjustments.
+- Add logs/traces to calculation components with transaction IDs, without logging sensitive data.
 
-Tiêu chí hoàn tất cần chứng minh expected amount, database amount và payment amount nhất quán trong các tình huống liên quan.
+Completion criteria must prove expected amount, database amount, and payment amount match across relevant cases.
 
-### 7.3. Hành động phòng ngừa
+### 7.3. Preventive actions
 
-- Bổ sung unit test cho nhiều dòng, giá trị thập phân và ranh giới làm tròn.
-- Tạo test dữ liệu có nhiều nhóm thuế và chiết khấu.
-- Thêm integration test đọc lại dữ liệu đã lưu.
-- Thêm contract/assertion cho số tiền gửi sang payment provider.
-- Liên kết rủi ro tài chính với test hồi quy bắt buộc.
-- Bổ sung checklist review khi thay đổi pricing hoặc money calculation.
+- Add unit tests for multi-line orders, fractional values, and rounding boundaries.
+- Create datasets spanning multiple tax groups and discounts.
+- Add integration tests reading back persisted records.
+- Add contract/assertions for amounts sent to payment providers.
+- Link financial risks to mandatory regression tests.
+- Add a review checklist for pricing or money-calculation changes.
 
-### 7.4. Hành động phát hiện
+### 7.4. Detective actions
 
-- Đối chiếu amount trong order với amount gửi payment và amount provider xác nhận.
-- Theo dõi sai lệch theo currency, khu vực và loại quy tắc.
-- Cảnh báo khi có chênh lệch vượt ngưỡng được nghiệp vụ phê duyệt.
-- Gắn correlation ID để truy từ đơn hàng đến request, event và giao dịch.
-- Thêm canary metric riêng cho phiên bản mới.
+- Reconcile order amounts against amounts sent to payment and confirmed by providers.
+- Track discrepancies by currency, region, and rule type.
+- Alert when discrepancies exceed business-approved thresholds.
+- Propagate correlation IDs linking orders to requests, events, and transactions.
+- Add per-version canary metrics.
 
-### 7.5. Hành động giảm thiểu
+### 7.5. Mitigative actions
 
-- Dừng rollout khi chỉ số sai lệch vượt ngưỡng.
-- Tắt feature flag nếu có thể khôi phục hành vi an toàn.
-- Giữ quy trình đối soát và hoàn tiền có kiểm soát.
-- Chuẩn bị runbook cho support và operations.
-- Xác định điều kiện rollback/roll-forward.
+- Halt rollout when discrepancy metrics breach thresholds.
+- Toggle feature flags if safe behavior restoration is possible.
+- Maintain controlled reconciliation and refund workflows.
+- Prepare runbooks for support and operations.
+- Define rollback/roll-forward conditions.
 
-### 7.6. Tránh hành động quá chung chung
+### 7.6. Avoid overly vague actions
 
-Các đề xuất sau chưa đủ:
+Proposals like these are insufficient:
 
-- “Tăng cường kiểm thử.”
-- “QA cần cẩn thận hơn.”
-- “Bổ sung thêm nhiều test.”
-- “Cải thiện quy trình review.”
+- "Strengthen testing."
+- "QA must be more careful."
+- "Add more tests."
+- "Improve the review process."
 
-Hãy chuyển thành hành động kiểm chứng được, ví dụ: “Bổ sung integration test xác minh số tiền trong Order Database bằng expected value độc lập và khớp với payment request cho các đơn nhiều dòng có chiết khấu và thuế; test phải chạy trong pipeline trước khi merge.”
+Convert them into verifiable actions, e.g.: "Add integration tests verifying Order Database totals against independent expected values and payment request payloads for multi-line orders with discounts and taxes; tests must run in the pre-merge pipeline."
 
-## 8. Ưu tiên hành động theo rủi ro và bằng chứng
+## 8. Prioritizing Actions by Risk and Evidence
 
-Không phải mọi hành động đều cần làm ngay. Ưu tiên dựa trên tác động nếu không thực hiện, khả năng tái diễn, mức liên quan đến nguyên nhân đã xác minh, độ bao phủ và chi phí.
+Not every action must happen immediately. Prioritize by consequence if skipped, likelihood of recurrence, strength of tie to verified causes, coverage, and cost.
 
-### 8.1. Tiêu chí ưu tiên
+### 8.1. Prioritization criteria
 
-- Mức nghiêm trọng của hậu quả.
-- Khả năng lỗi tái diễn hoặc mở rộng phạm vi.
-- Mức độ chắc chắn của bằng chứng.
-- Số lượng người dùng hoặc giao dịch bị ảnh hưởng.
-- Khả năng phát hiện trước khi gây tác động.
-- Thời gian và chi phí thực hiện.
-- Phụ thuộc vào nhóm hoặc nền tảng khác.
-- Khả năng giảm thiểu ngay trong khi chờ sửa dài hạn.
+- Severity of consequences.
+- Likelihood of recurrence or scope expansion.
+- Strength of supporting evidence.
+- Number of affected users or transactions.
+- Ability to detect before user impact.
+- Implementation time and cost.
+- Dependencies on other teams or platforms.
+- Immediate mitigation options while awaiting long-term fixes.
 
-### 8.2. Ma trận hành động ví dụ
+### 8.2. Example action matrix
 
-| Hành động | Tác động giảm rủi ro | Độ khẩn cấp | Công sức | Ưu tiên gợi ý |
+| Action | Risk reduction impact | Urgency | Effort | Suggested priority |
 |---|---|---|---|---|
-| Sửa logic rounding và xác minh phép tính độc lập | Rất cao | Ngay | Trung bình | P0/P1 theo mức ảnh hưởng |
-| Đối soát 37 đơn giả lập bị ảnh hưởng và xử lý ngoại lệ | Rất cao | Ngay | Trung bình | P0 |
-| Thêm unit test cho giá trị biên | Cao | Trước release kế tiếp | Thấp | P1 |
-| Thêm integration test đối chiếu database/payment payload | Rất cao | Trước release kế tiếp | Trung bình | P1 |
-| Thêm dashboard cảnh báo amount mismatch | Cao | Sớm | Trung bình | P1 |
-| Cập nhật checklist review pricing | Trung bình/cao | Trong chu kỳ | Thấp | P1/P2 |
-| Tái cấu trúc toàn bộ pricing engine | Có thể cao, phạm vi rộng | Cần phân tích | Rất cao | Đánh giá riêng |
+| Fix rounding logic and verify with independent calculation | Very high | Immediate | Medium | P0/P1 per impact |
+| Reconcile 37 simulated affected orders and handle exceptions | Very high | Immediate | Medium | P0 |
+| Add unit tests for boundary values | High | Before next release | Low | P1 |
+| Add integration tests reconciling DB/payment payloads | Very high | Before next release | Medium | P1 |
+| Add amount mismatch alert dashboard | High | Early | Medium | P1 |
+| Update pricing review checklist | Medium/high | Within cycle | Low | P1/P2 |
+| Refactor entire pricing engine | Potentially high, broad scope | Needs analysis | Very high | Evaluate separately |
 
-Mức ưu tiên chỉ mang tính minh họa. Chủ sở hữu phát hành và nghiệp vụ phải quyết định theo mức ảnh hưởng thực tế.
+Priorities are illustrative. Release and business owners must decide based on actual impact.
 
-### 8.3. Quick win và thay đổi hệ thống
+### 8.3. Quick wins vs. systemic changes
 
-Tách:
+Separate:
 
-- **Giảm thiểu ngay:** feature flag, dừng rollout, đối soát, cảnh báo tạm thời.
-- **Sửa nguyên nhân:** thay đổi logic và kiểm tra tính đúng.
-- **Phòng ngừa dài hạn:** test data, oracle, traceability, review và release gate.
-- **Cải thiện hệ thống:** nguồn dữ liệu tính tiền thống nhất, observability và quy trình quản trị rủi ro.
+- **Immediate mitigation:** feature flags, halting rollout, reconciliation, temporary alerts.
+- **Cause remediation:** logic fixes and accuracy checks.
+- **Long-term prevention:** test data, oracles, traceability, reviews, and release gates.
+- **Systemic improvement:** unified monetary calculation source, observability, and risk governance.
 
-Không để quick win thay thế hành động phòng ngừa. Ngược lại, không trì hoãn biện pháp giảm thiểu có tác dụng ngay chỉ vì giải pháp kiến trúc dài hạn chưa sẵn sàng.
+Never let quick wins replace preventive actions. Conversely, do not delay effective immediate mitigations waiting for a long-term architectural fix.
 
-## 9. Thiết kế bộ test hồi quy sau sự cố
+## 9. Designing Post-Incident Regression Tests
 
-Test mới phải kiểm tra cơ chế gây lỗi và các bất biến liên quan, không chỉ sao chép một bộ dữ liệu production thành một test duy nhất.
+New tests must verify the failure mechanism and related invariants, not merely copy one production payload into a single test.
 
-### 9.1. Xây dựng ma trận dữ liệu
+### 9.1. Build a data matrix
 
-Với phép tính tiền, xem xét:
+For monetary calculations, consider:
 
-| Chiều dữ liệu | Các giá trị cần xem xét |
+| Data dimension | Values to consider |
 |---|---|
-| Số dòng hàng | Một dòng, hai dòng, nhiều dòng |
-| Chiết khấu | Không có, phần trăm, số tiền cố định, nhiều điều kiện |
-| Thuế | Không chịu thuế, một nhóm thuế, nhiều nhóm thuế |
-| Giá trị | Số nguyên, phần thập phân, sát ngưỡng làm tròn |
-| Phí | Không phí, phí cố định, phí theo vùng |
-| Currency | Loại tiền có số chữ số thập phân khác nhau theo phạm vi hỗ trợ |
-| Trạng thái | Tạo đơn, thanh toán, hủy, hoàn tiền |
-| Nguồn tính | Preview, create order, payment, read model |
+| Line-item count | Single line, two lines, many lines |
+| Discounts | None, percentage, fixed amount, stacked rules |
+| Taxes | Tax-exempt, single tax group, multiple tax groups |
+| Values | Integers, fractional amounts, near rounding midpoints |
+| Fees | None, flat fee, region-based fee |
+| Currency | Currencies with varying decimal places within supported scope |
+| States | Order creation, payment, cancellation, refund |
+| Calculation sources | Preview, create order, payment, read model |
 
-Không cần tạo mọi tổ hợp Cartesian nếu số lượng quá lớn. Chọn tổ hợp đại diện theo rủi ro và dùng pairwise hoặc kỹ thuật thiết kế test phù hợp khi có nhiều chiều.
+You do not need every Cartesian combination if the count explodes. Select risk-based combinations and use pairwise or suitable test-design techniques across many dimensions.
 
-### 9.2. Dùng expected value độc lập
+### 9.2. Use independent expected values
 
-Expected amount cần được tính từ quy tắc nghiệp vụ đã phê duyệt bằng cách độc lập với implementation. Có thể dùng bảng ví dụ chuẩn, hàm tham chiếu đơn giản hoặc fixture được review.
+Expected amounts must be computed from approved business rules independently of the implementation. Use golden example tables, simple reference functions, or reviewed fixtures.
 
-Tránh tạo expected value bằng cách gọi lại chính hàm `calculateTotal()` của production code. Test như vậy có thể lặp lại cùng lỗi và vẫn pass.
+Avoid computing expected values by calling the production code's `calculateTotal()` function. Such tests replicate the exact same bug and still pass.
 
-### 9.3. Kiểm tra bất biến xuyên ranh giới
+### 9.3. Check invariants across boundaries
 
-Ví dụ assertion:
+Example assertions:
 
 ```java
 assertEquals(expectedTotal, orderView.total());
@@ -527,333 +527,333 @@ assertEquals(expectedTotal, paymentRequest.amount());
 assertEquals(1, paymentRepository.countByOrderId(orderId));
 ```
 
-Đây là pseudocode. Kiểu tiền cần dùng biểu diễn chính xác phù hợp với currency; tránh so sánh `float`/`double` trực tiếp nếu hệ thống yêu cầu độ chính xác thập phân. Test thực tế cần đọc dữ liệu qua ranh giới tương ứng, không chỉ kiểm tra object trong bộ nhớ.
+This is pseudocode. Monetary types must use exact representations suited to the currency; avoid direct `float`/`double` comparisons when decimal precision is required. Real tests must read persisted and transmitted data across boundaries, not merely inspect in-memory objects.
 
-### 9.4. Chọn tầng test
+### 9.4. Choose test levels
 
-| Tầng | Mục tiêu sau sự cố |
+| Level | Post-incident goal |
 |---|---|
-| Unit | Xác minh công thức, thứ tự áp dụng, rounding và giá trị biên |
-| Component | Kiểm tra phối hợp giữa Pricing logic và adapter nội bộ |
-| Integration | Xác minh dữ liệu lưu và payment request nhất quán |
-| API | Kiểm tra response và mã lỗi theo hợp đồng |
-| E2E | Xác minh luồng tạo đơn đến thanh toán với một số kịch bản đại diện |
-| Monitoring/operational test | Xác minh mismatch được phát hiện và cảnh báo đúng |
+| Unit | Verify formulas, application order, rounding, and boundary values |
+| Component | Check coordination between Pricing logic and internal adapters |
+| Integration | Verify persisted database records and payment requests match |
+| API | Verify responses and error codes against contracts |
+| E2E | Verify cart-to-payment flows for select representative scenarios |
+| Monitoring/operational test | Verify mismatches are detected and alerted properly |
 
-Không đưa toàn bộ tổ hợp vào E2E vì chi phí và độ bất ổn cao. Dùng tầng thấp để kiểm tra chi tiết, tầng tích hợp để xác minh ranh giới và E2E để kiểm tra luồng nghiệp vụ đại diện.
+Do not stuff every combination into E2E due to high cost and flakiness. Use low layers for calculation detail, integration for boundaries, and E2E for representative business flows.
 
-### 9.5. Đặt điều kiện hồi quy vào pipeline
+### 9.5. Place regression checks in the pipeline
 
-Xác định test nào chạy:
+Specify which tests run:
 
-- Mỗi commit/pull request.
-- Trước merge hoặc trước release candidate.
-- Trong canary/post-deployment.
-- Theo lịch cho kiểm tra mở rộng.
+- On every commit/pull request.
+- Before merge or before release candidates.
+- During canary/post-deployment.
+- On schedule for extended checks.
 
-Test bảo vệ bất biến tài chính quan trọng nên có vị trí phù hợp trong release gate. Nếu một test bị quarantine hoặc blocked, cần ghi rủi ro và người chấp nhận ngoại lệ.
+Tests guarding critical financial invariants deserve placement in release gates. If a test is quarantined or blocked, record the risk and exception approver.
 
-## 10. Đề xuất thay đổi có thể đo lường
+## 10. Proposing Measurable Changes
 
-Mỗi hành động cần một tiêu chí xác minh, không chỉ trạng thái “đã hoàn thành”.
+Every action needs verification criteria, not just a "done" status.
 
-### 10.1. Mẫu action item
+### 10.1. Action item template
 
-| Trường | Câu hỏi |
+| Field | Question |
 |---|---|
-| ID | Có mã truy vết không? |
-| Vấn đề/bằng chứng | Hành động xử lý phát hiện nào? |
-| Hành động cụ thể | Thay đổi gì, ở thành phần nào? |
-| Loại | Corrective, preventive, detective, mitigative hay process |
-| Chủ sở hữu | Ai chịu trách nhiệm hoàn tất? |
-| Ưu tiên | Mức nào và vì sao? |
-| Hạn hoàn thành | Khi nào cần xong? |
-| Phụ thuộc | Cần nhóm, dữ liệu hoặc môi trường nào? |
-| Tiêu chí hoàn tất | Bằng chứng nào xác nhận hành động có hiệu lực? |
-| Rủi ro còn lại | Điều gì vẫn chưa được giải quyết? |
+| ID | Is there a traceable identifier? |
+| Issue/evidence | Which finding does the action address? |
+| Specific action | What changes, in which component? |
+| Type | Corrective, preventive, detective, mitigative, or process |
+| Owner | Who is accountable for completion? |
+| Priority | What level and why? |
+| Due date | When must it finish? |
+| Dependencies | Which teams, data, or environments are needed? |
+| Completion criteria | What evidence proves the action took effect? |
+| Residual risk | What remains unresolved? |
 
-### 10.2. Ví dụ action plan
+### 10.2. Example action plan
 
-| ID | Hành động | Chủ sở hữu giả định | Tiêu chí xác minh |
+| ID | Action | Assumed owner | Verification criteria |
 |---|---|---|---|
-| A1 | Sửa logic rounding theo quy tắc đã duyệt | Pricing owner | Bộ test tham chiếu độc lập đạt cho các trường hợp đã xác định |
-| A2 | Đối soát các giao dịch trong phạm vi ảnh hưởng | Finance/Ops owner | Mọi đơn có trạng thái xác minh; ngoại lệ có quyết định xử lý |
-| A3 | Bổ sung unit test nhiều dòng và giá trị biên | Pricing test owner | Test chạy trong CI và thất bại với phiên bản logic lỗi trước đó |
-| A4 | Bổ sung integration assertion cho database và payment amount | Order/Payment test owner | Test chứng minh ba giá trị khớp trên môi trường tích hợp |
-| A5 | Thêm metric và alert mismatch | Observability owner | Test alert xác nhận tín hiệu, ngưỡng và routing đúng |
-| A6 | Cập nhật checklist review và release gate | QA/release lead | Pull request và release checklist có mục bắt buộc, có bằng chứng sử dụng |
+| A1 | Fix rounding logic per approved rules | Pricing owner | Independent reference test suite passes across defined cases |
+| A2 | Reconcile transactions in affected scope | Finance/Ops owner | All orders have verified states; exceptions have handling decisions |
+| A3 | Add multi-line and boundary unit tests | Pricing test owner | Tests run in CI and fail against the prior buggy logic |
+| A4 | Add integration assertions for DB and payment amounts | Order/Payment test owner | Tests prove all three amounts match in integration env |
+| A5 | Add mismatch metric and alert | Observability owner | Test alerts confirm signal, threshold, and routing |
+| A6 | Update review checklist and release gate | QA/release lead | PR and release checklists enforce items with usage evidence |
 
-Chủ sở hữu trong bảng là vai trò giả định, không phải tên cá nhân. Khi áp dụng thật, chỉ định người hoặc nhóm chịu trách nhiệm và người phê duyệt.
+Owners in the table are illustrative roles, not personal names. In practice, assign accountable individuals or teams and approvers.
 
-### 10.3. Tiêu chí hoàn tất phải đo được
+### 10.3. Completion criteria must be measurable
 
-Ví dụ chưa đủ: “Thêm test cho rounding”.
+Insufficient example: "Add rounding tests."
 
-Ví dụ tốt hơn:
+Better example:
 
-> Có test tự động cho ít nhất các lớp dữ liệu đã xác định: một/nhiều dòng, có/không chiết khấu, thuế theo nhóm và giá trị sát ranh giới rounding. Expected amount lấy từ fixture tham chiếu được nghiệp vụ review. Test chạy trong pipeline trước merge và chứng minh thất bại trên implementation cũ có lỗi.
+> Automated tests cover at least the defined data classes: single/multi-line, with/without discounts, grouped taxes, and values near rounding boundaries. Expected amounts come from business-reviewed reference fixtures. Tests run pre-merge in the pipeline and are proven to fail against the prior buggy implementation.
 
-Ví dụ chưa đủ: “Cải thiện monitoring”.
+Insufficient example: "Improve monitoring."
 
-Ví dụ tốt hơn:
+Better example:
 
-> Metric đối chiếu amount theo order ID được phát khi Order và Payment có cùng giao dịch; dashboard phân đoạn theo phiên bản và currency; alert được kiểm tra bằng dữ liệu giả lập mismatch; log không chứa dữ liệu xác thực hoặc thông tin thanh toán nhạy cảm.
+> An amount-reconciliation metric keyed by order ID emits whenever Order and Payment share a transaction; dashboards segment by version and currency; alerts are tested using simulated mismatch data; logs contain no credentials or sensitive payment details.
 
-## 11. Xác minh rằng hành động đã có tác dụng
+## 11. Verifying That Actions Took Effect
 
-Một action item được đánh dấu done chỉ chứng minh công việc đã được thực hiện theo mô tả. Cần kiểm tra nó có thực sự giảm khoảng trống và không tạo tác dụng phụ.
+Marking an action item done only confirms the work was executed as described. Verify it actually closes the gap without introducing side effects.
 
-### 11.1. Kiểm tra hồi quy của chính hành động
+### 11.1. Regression-check the action itself
 
-Với test mới:
+For new tests:
 
-- Chạy test trên phiên bản đã sửa.
-- Nếu có thể, chạy trên phiên bản lỗi trước đó để xác nhận test có khả năng phát hiện lỗi.
-- Kiểm tra expected value độc lập.
-- Kiểm tra test ổn định qua nhiều lần chạy và môi trường phù hợp.
-- Xác minh test được gọi trong pipeline đúng thời điểm.
+- Run the test on the fixed version.
+- Whenever possible, run against the prior buggy version to confirm the test catches the bug.
+- Verify expected values are independent.
+- Check stability across multiple runs and appropriate environments.
+- Verify the test runs at the intended stage in the pipeline.
 
-Một test mới luôn pass cả trên phiên bản lỗi cũ có thể không tái hiện được defect và cần xem lại oracle hoặc dữ liệu.
+A new test that passes even on the old buggy code fails to reproduce the defect and needs oracle or data review.
 
-### 11.2. Kiểm tra monitoring và cảnh báo
+### 11.2. Verify monitoring and alerts
 
-Tạo tín hiệu giả lập có kiểm soát và xác minh:
+Inject controlled synthetic signals and verify:
 
-- Metric được phát đúng.
-- Dashboard hiển thị đúng phạm vi.
-- Ngưỡng cảnh báo kích hoạt đúng.
-- Alert đến đúng kênh/nhóm chịu trách nhiệm.
-- Alert có đủ thông tin điều tra nhưng không lộ dữ liệu nhạy cảm.
-- Tín hiệu bình thường không tạo cảnh báo giả quá mức.
+- Metrics emit accurately.
+- Dashboards display the right scope.
+- Alert thresholds trigger properly.
+- Alerts reach the right channel/team.
+- Alerts carry enough diagnostic info without leaking sensitive data.
+- Normal signals do not trigger excessive false positives.
 
-### 11.3. Kiểm tra release gate
+### 11.3. Verify release gates
 
-Xác minh release gate thực sự chặn hoặc yêu cầu phê duyệt khi test bắt buộc fail, blocked hoặc chưa chạy. Không chỉ kiểm tra tài liệu checklist đã được sửa; cần kiểm tra workflow hoặc quy trình thực thi.
+Verify the release gate actually blocks or requires approval when mandatory tests fail, block, or skip. Do not just check that a checklist document was edited; test the actual workflow or enforcement mechanism.
 
-### 11.4. Đánh giá sau một số chu kỳ
+### 11.4. Review after several cycles
 
-Theo dõi các bản phát hành tiếp theo:
+Track subsequent releases:
 
-- Có tái diễn sai lệch tương tự không?
-- Test mới có phát hiện lỗi liên quan trong môi trường trước production không?
-- Có tăng thời gian pipeline hoặc flaky rate không?
-- Cảnh báo có hữu ích và đúng mức không?
-- Có phát sinh tác dụng phụ như chặn release quá mức không?
+- Have similar discrepancies recurred?
+- Do new tests catch related bugs pre-production?
+- Did pipeline duration or flaky rates rise?
+- Are alerts actionable and properly tuned?
+- Did side effects appear, such as excessive release blocking?
 
-Không thể kết luận một thay đổi đã loại bỏ hoàn toàn rủi ro chỉ vì không có incident trong một khoảng thời gian ngắn. Cần xem số giao dịch, mức phơi nhiễm và độ dài thời gian quan sát.
+Never conclude a change eliminated all risk simply because no incident happened over a short period. Consider transaction counts, exposure, and observation duration.
 
-## 12. Đánh giá hiệu quả bằng chỉ số cân bằng
+## 12. Evaluating Effectiveness with Balanced Metrics
 
-Sau sự cố, nhóm thường muốn đặt target như “không để lỗi này xảy ra lần nữa”. Mục tiêu đó có thể đúng về ý định nhưng không đủ để đo. Chọn chỉ số phản ánh cả phòng ngừa, phát hiện và tác động.
+Post-incident, teams often want targets like "never let this bug happen again." Good intention, insufficient measurement. Pick metrics covering prevention, detection, and impact.
 
-### 12.1. Chỉ số dẫn dắt
+### 12.1. Leading indicators
 
-- Tỷ lệ thay đổi pricing có test giá trị biên.
-- Tỷ lệ test tài chính có expected value độc lập.
-- Tỷ lệ release chạy kiểm tra đối chiếu amount.
-- Tỷ lệ rủi ro tài chính có test và chủ sở hữu.
-- Tỷ lệ action item hậu kiểm hoàn tất đúng hạn với bằng chứng.
+- Percentage of pricing changes with boundary-value tests.
+- Percentage of financial tests using independent expected values.
+- Percentage of releases running amount-reconciliation checks.
+- Percentage of financial risks with tests and owners.
+- Percentage of post-incident actions completed on time with evidence.
 
-### 12.2. Chỉ số kết quả
+### 12.2. Outcome metrics
 
-- Số incident sai lệch amount theo release.
-- Tổng số giao dịch bị ảnh hưởng và mức sai lệch.
-- Số lỗi liên quan được phát hiện sau production.
-- Thời gian từ giao dịch đầu tiên bị ảnh hưởng đến phát hiện.
-- Thời gian khôi phục và hoàn tất đối soát.
+- Number of amount-mismatch incidents per release.
+- Total affected transactions and discrepancy magnitudes.
+- Number of related bugs discovered in production.
+- Time from first affected transaction to detection.
+- Time to recover and complete reconciliation.
 
-### 12.3. Chỉ số cân bằng
+### 12.3. Balancing metrics
 
-- Thời gian CI và thời gian phát hành.
-- Flaky rate của test tài chính.
-- Tỷ lệ false positive của alert.
-- Số release bị chặn do môi trường/test không sẵn sàng.
-- Chi phí vận hành và bảo trì kiểm tra mới.
+- CI duration and release lead time.
+- Flaky rate of financial tests.
+- Alert false-positive rate.
+- Releases delayed due to unready environments/tests.
+- Operational and maintenance cost of new checks.
 
-Không nên tối ưu số lỗi production bằng cách ngừng ghi nhận hoặc phân loại lỗi khác đi. Cần giữ định nghĩa và nguồn dữ liệu ổn định để so sánh.
+Never game production bug counts by stopping logging or reclassifying bugs. Keep definitions and data sources consistent across comparisons.
 
-### 12.4. Xác định baseline và kỳ đánh giá
+### 12.4. Establish baselines and evaluation windows
 
-Ghi baseline trước khi thay đổi nếu dữ liệu có sẵn. Sau đó chọn kỳ đánh giá đủ số giao dịch hoặc release để có ý nghĩa. Với lỗi hiếm, có thể cần theo dõi lâu hơn và bổ sung test chủ động thay vì chờ lỗi thật xảy ra.
+Record pre-change baselines if data exists. Pick evaluation windows covering enough transactions or releases to be meaningful. For rare defects, monitor longer and run proactive checks rather than waiting for real failures.
 
-## 13. Viết báo cáo hậu kiểm (post-incident review)
+## 13. Writing the Post-Incident Review Report
 
-Báo cáo nên ngắn gọn ở phần điều hành nhưng đủ chi tiết để kỹ thuật và QA có thể truy vết.
+Reports should be concise for executives while detailed enough for engineering and QA to trace.
 
-### 13.1. Cấu trúc báo cáo
+### 13.1. Report structure
 
-1. **Tóm tắt:** điều gì xảy ra, phạm vi và mức độ ảnh hưởng.
-2. **Timeline:** các mốc quan trọng với nguồn timestamp.
-3. **Phát hiện:** bằng chứng xác nhận, dữ liệu và cách xác định phạm vi.
-4. **Nguyên nhân:** nguyên nhân trực tiếp, yếu tố góp phần và mức độ tin cậy.
-5. **Khoảng trống kiểm soát:** yêu cầu, review, test, CI, môi trường, release và monitoring.
-6. **Giảm thiểu/khắc phục:** hành động đã thực hiện và kết quả.
-7. **Hành động tiếp theo:** corrective, preventive, detective, mitigative và systemic.
-8. **Chỉ số xác minh:** baseline, target, owner và thời điểm xem lại.
-9. **Rủi ro còn lại:** phần chưa giải quyết và người chấp nhận.
-10. **Bài học duy trì:** điều gì đã hoạt động tốt và cần tiếp tục.
+1. **Summary:** what happened, scope, and impact severity.
+2. **Timeline:** key milestones with timestamp sources.
+3. **Findings:** verified evidence, data, and blast-radius analysis.
+4. **Causes:** direct causes, contributing factors, and confidence levels.
+5. **Control gaps:** requirements, reviews, tests, CI, environments, releases, and monitoring.
+6. **Mitigation/remediation:** actions taken and outcomes.
+7. **Follow-up actions:** corrective, preventive, detective, mitigative, and systemic.
+8. **Verification metrics:** baselines, targets, owners, and review dates.
+9. **Residual risks:** unresolved aspects and acceptors.
+10. **Lessons to sustain:** what worked well and must continue.
 
-### 13.2. Phân biệt mức độ chắc chắn
+### 13.2. Distinguish certainty levels
 
-Có thể dùng các nhãn:
+Use labels such as:
 
-- `CONFIRMED`: được hỗ trợ bởi bằng chứng trực tiếp và tái hiện được.
-- `SUPPORTED`: có nhiều bằng chứng phù hợp nhưng chưa tái hiện đầy đủ.
-- `HYPOTHESIS`: giả thuyết cần kiểm tra thêm.
-- `REJECTED`: đã có bằng chứng phản bác.
-- `UNKNOWN`: chưa có đủ dữ liệu.
+- `CONFIRMED`: supported by direct evidence and reproducible.
+- `SUPPORTED`: backed by multiple consistent pieces of evidence, not yet fully reproduced.
+- `HYPOTHESIS`: requires further testing.
+- `REJECTED`: refuted by evidence.
+- `UNKNOWN`: insufficient data.
 
-Nhãn giúp người đọc không nhầm một suy luận hợp lý với kết luận đã xác minh.
+Labels stop readers from confusing plausible inferences with verified conclusions.
 
-### 13.3. Ghi điều đã hoạt động tốt
+### 13.3. Document what worked well
 
-Ví dụ:
+Examples:
 
-- Correlation ID giúp nối request, order và payment payload.
-- Bộ phận hỗ trợ chuyển báo cáo sớm với định danh đơn hàng.
-- Feature flag cho phép giảm thiểu trước khi có bản sửa đầy đủ.
-- Đối soát dữ liệu xác định được phạm vi giao dịch.
+- Correlation IDs connected requests, orders, and payment payloads.
+- Support escalated early with order identifiers.
+- Feature flags enabled mitigation before the full fix shipped.
+- Data reconciliation scoped affected transactions.
 
-Ghi nhận những điểm này giúp duy trì và mở rộng kiểm soát hữu ích.
+Capturing strengths preserves and scales effective controls.
 
-## 14. Bài tập thực hành theo nhóm
+## 14. Group Hands-On Exercises
 
-Người học có thể làm bài trong 60–90 phút với vai trò QA lead, tester, developer, operations và product owner. Một người điều phối ghi nhận quyết định và bằng chứng.
+Learners can complete this in 60–90 minutes playing QA lead, tester, developer, operations, and product owner. A facilitator records decisions and evidence.
 
-### 14.1. Bài tập A — Xác định phạm vi và timeline
+### 14.1. Exercise A — Scope and timeline
 
-**Đầu vào:** tình huống ở mục 2.
+**Input:** scenario in Section 2.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn các nguồn dữ liệu cần thu thập.
-2. Lập timeline có mốc bắt đầu ảnh hưởng, phát hiện, giảm thiểu và khắc phục.
-3. Xác định những dữ liệu còn thiếu để kết luận phạm vi.
-4. Phân loại các đơn hàng thành đã xác nhận, có khả năng ảnh hưởng, chưa đánh giá hoặc đã loại trừ.
-5. Nêu cách bảo vệ dữ liệu nhạy cảm.
+1. Select data sources to collect.
+2. Build a timeline with impact start, detection, mitigation, and remediation.
+3. Identify missing data needed to finalize scope.
+4. Classify orders as confirmed, potentially affected, unassessed, or excluded.
+5. Specify how sensitive data is protected.
 
-**Đầu ra:** timeline, bảng phạm vi và danh sách câu hỏi điều tra.
+**Deliverable:** timeline, scope table, and investigative questions list.
 
-### 14.2. Bài tập B — Kiểm tra giả thuyết
+### 14.2. Exercise B — Testing hypotheses
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn ít nhất ba giả thuyết trong mục 4.
-2. Với mỗi giả thuyết, ghi bằng chứng ủng hộ và phản bác.
-3. Đề xuất phép kiểm tra có thể phân biệt các giả thuyết.
-4. Chỉ ra điều kiện nào cần được nghiệp vụ xác nhận.
-5. Đánh dấu kết luận là confirmed, supported, hypothesis, rejected hoặc unknown.
+1. Pick at least three hypotheses from Section 4.
+2. For each hypothesis, list supporting and refuting evidence.
+3. Propose checks that differentiate the hypotheses.
+4. Identify conditions needing business confirmation.
+5. Tag conclusions as confirmed, supported, hypothesis, rejected, or unknown.
 
-**Đầu ra:** bảng giả thuyết và kết luận có mức độ tin cậy.
+**Deliverable:** hypothesis table and conclusions with confidence levels.
 
-### 14.3. Bài tập C — Phân tích khoảng trống kiểm soát
+### 14.3. Exercise C — Control gap analysis
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Rà soát các lớp từ yêu cầu đến monitoring.
-2. Xác định lớp nào đã có kiểm soát và lớp nào thiếu bằng chứng.
-3. Phân biệt lỗi test cụ thể với vấn đề hệ thống.
-4. Xác định ít nhất một kiểm soát phòng ngừa và một kiểm soát phát hiện.
+1. Review layers from requirements to monitoring.
+2. Identify which layers had controls and which lacked evidence.
+3. Separate specific test defects from systemic problems.
+4. Identify at least one preventive and one detective control.
 
-**Đầu ra:** ma trận khoảng trống, mỗi hàng gắn với bằng chứng hoặc câu hỏi cần xác minh.
+**Deliverable:** gap matrix, each row tied to evidence or questions to verify.
 
-### 14.4. Bài tập D — Đề xuất action plan
+### 14.4. Exercise D — Proposing an action plan
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Đề xuất từ 5 đến 8 hành động.
-2. Có ít nhất một hành động corrective, preventive, detective và mitigative.
-3. Xếp ưu tiên theo rủi ro và công sức.
-4. Gán vai trò sở hữu, thời hạn và phụ thuộc.
-5. Viết tiêu chí hoàn tất đo được.
+1. Propose 5 to 8 actions.
+2. Include at least one corrective, preventive, detective, and mitigative action.
+3. Prioritize by risk and effort.
+4. Assign owner roles, deadlines, and dependencies.
+5. Write measurable completion criteria.
 
-**Đầu ra:** action register có thể đưa vào backlog.
+**Deliverable:** backlog-ready action register.
 
-### 14.5. Bài tập E — Thiết kế test hồi quy
+### 14.5. Exercise E — Designing regression tests
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo ma trận dữ liệu cho nhiều dòng, chiết khấu, thuế và rounding.
-2. Chọn expected value độc lập.
-3. Chọn test ở unit, integration, API và E2E.
-4. Xác định bất biến xuyên ranh giới.
-5. Chọn test nào là release gate và test nào chạy theo lịch.
+1. Build a data matrix for multi-line items, discounts, taxes, and rounding.
+2. Pick independent expected values.
+3. Pick unit, integration, API, and E2E tests.
+4. Define cross-boundary invariants.
+5. Specify which tests belong in release gates vs. scheduled runs.
 
-**Đầu ra:** test strategy cập nhật, test case và vị trí chạy trong pipeline.
+**Deliverable:** updated test strategy, test cases, and pipeline placement.
 
-### 14.6. Bài tập F — Xác minh hiệu quả
+### 14.6. Exercise F — Verifying effectiveness
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chọn hai chỉ số dẫn dắt, hai chỉ số kết quả và ít nhất một chỉ số cân bằng.
-2. Định nghĩa công thức và nguồn dữ liệu.
-3. Đặt baseline, target hoặc ngưỡng dựa trên giả định rõ.
-4. Nêu kỳ quan sát và giới hạn kết luận.
+1. Select two leading indicators, two outcome metrics, and at least one balancing metric.
+2. Define formulas and data sources.
+3. Set baselines, targets, or thresholds based on clear assumptions.
+4. State observation windows and interpretation limits.
 
-**Đầu ra:** measurement plan và dashboard sketch.
+**Deliverable:** measurement plan and dashboard sketch.
 
-## 15. Gợi ý lời giải và lập luận mẫu
+## 15. Suggested Solution and Sample Reasoning
 
-Phần này là một phương án phân tích tham khảo. Nhóm có thể chọn giải pháp khác nếu bằng chứng và ràng buộc của mình hỗ trợ kết luận đó.
+This section is a reference analysis approach. Teams may pick other solutions if their evidence and constraints support those conclusions.
 
-### 15.1. Kết luận nguyên nhân mẫu
+### 15.1. Sample causal conclusions
 
-Giả sử diff và trace xác nhận nhánh tính toán mới làm tròn từng dòng trước khi tổng hợp, trong khi quy tắc nghiệp vụ yêu cầu tổng hợp trên cơ sở chưa làm tròn theo cách đã phê duyệt. Database lưu giá trị từ nhánh này, còn Payment Adapter dùng kết quả trung gian từ nhánh khác.
+Suppose diffs and traces confirm the new calculation branch rounded per line before summing, whereas business rules require summing unrounded values per approved rules. The database persisted this branch's value while Payment Adapter consumed an intermediate result from another branch.
 
-Kết luận có thể ghi:
+Conclusions can state:
 
-- **Nguyên nhân trực tiếp — CONFIRMED:** hai thành phần dùng hai giá trị tổng tiền được tính theo quy tắc rounding khác nhau.
-- **Yếu tố góp phần — CONFIRMED:** unit test hiện có không bao gồm nhiều dòng có phần thập phân và expected value không độc lập.
-- **Yếu tố góp phần — CONFIRMED:** integration test không đối chiếu số tiền đã lưu với payload payment.
-- **Yếu tố góp phần — SUPPORTED:** dữ liệu staging thiếu tổ hợp chiết khấu/thuế thuộc phạm vi lỗi; cần xác nhận manifest dữ liệu và lịch sử staging.
-- **Khoảng trống phát hiện — CONFIRMED:** không có cảnh báo mismatch giữa order và payment amount trong thời điểm sự cố.
+- **Direct cause — CONFIRMED:** two components used totals computed under different rounding rules.
+- **Contributing factor — CONFIRMED:** existing unit tests omitted multi-line fractional cases and used non-independent expected values.
+- **Contributing factor — CONFIRMED:** integration tests did not compare persisted amounts against payment payloads.
+- **Contributing factor — SUPPORTED:** staging data lacked the affected discount/tax combinations; requires verifying data manifests and staging history.
+- **Detection gap — CONFIRMED:** no alert monitored mismatches between order and payment amounts at incident time.
 
-### 15.2. Hành động ưu tiên mẫu
+### 15.2. Sample prioritized actions
 
-1. Sửa nguồn tính tổng tiền và bảo đảm Order/Payment dùng cùng giá trị đã xác minh.
-2. Đối soát giao dịch bị ảnh hưởng và xử lý ngoại lệ theo nghiệp vụ.
-3. Thêm unit test cho rounding và tổ hợp nhiều dòng.
-4. Thêm integration test đối chiếu database với payment request.
-5. Thêm kiểm tra bất biến amount trong release gate.
-6. Thêm metric/alert cho mismatch và dashboard theo phiên bản.
-7. Cập nhật tiêu chí chấp nhận và review checklist cho thay đổi pricing.
-8. Rà soát các luồng refund, cancellation và reporting có dùng cùng giá trị.
+1. Fix the total-calculation source and ensure Order/Payment consume the exact verified value.
+2. Reconcile affected transactions and resolve exceptions per business rules.
+3. Add unit tests for rounding and multi-line combinations.
+4. Add integration tests comparing database records with payment requests.
+5. Add amount-invariant checks to release gates.
+6. Add mismatch metrics/alerts and per-version dashboards.
+7. Update acceptance criteria and review checklists for pricing changes.
+8. Audit refund, cancellation, and reporting flows consuming the same values.
 
-### 15.3. Vì sao không chỉ thêm một E2E test?
+### 15.3. Why not just add one E2E test?
 
-Một E2E test có thể tái hiện đúng đơn hàng bị lỗi, nhưng nếu chỉ thêm test đó:
+One E2E test can reproduce the exact failing order, yet adding only that test:
 
-- Công thức có thể vẫn sai ở nhiều tổ hợp chưa được bao phủ.
-- Test khó chỉ ra tầng gây sai lệch.
-- E2E có thể chậm và phụ thuộc payment sandbox.
-- Không nhất thiết kiểm tra đầy đủ giá trị đã lưu so với payload.
-- Không tạo cảnh báo nếu sai lệch xuất hiện trong production do điều kiện chưa có trong test.
+- Leaves formulas broken for uncovered combinations.
+- Poorly pinpoints which layer caused divergence.
+- Can be slow and reliant on payment sandboxes.
+- Does not necessarily check persisted values against payloads thoroughly.
+- Provides no alert if production mismatches occur under untested conditions.
 
-Do đó, dùng unit test để kiểm tra công thức, integration test để xác minh ranh giới dữ liệu, E2E đại diện để kiểm tra hành trình và monitoring để phát hiện sai lệch thực tế.
+Hence, use unit tests for formulas, integration tests for data boundaries, representative E2Es for journeys, and monitoring to catch live discrepancies.
 
-### 15.4. Vì sao cần chỉ số cân bằng?
+### 15.4. Why balanced metrics matter?
 
-Nếu chỉ đo số lỗi sai lệch sau release, nhóm có thể không phát hiện vấn đề trong thời gian ít giao dịch. Nếu chỉ đo số test mới, nhóm có thể thêm nhiều test nhưng làm pipeline quá chậm. Cần kết hợp phạm vi rủi ro được bảo vệ, thời gian phản hồi, flaky rate, lỗi lọt và mức sử dụng cảnh báo.
+Measuring only post-release mismatch incidents may miss problems during low-traffic windows. Measuring only new test counts may bloat suites and slow pipelines. Combine covered risk scope, feedback speed, flaky rates, escaped defects, and alert utility.
 
-## 16. Rubric đánh giá chất lượng phân tích
+## 16. Rubric for Evaluating Analysis Quality
 
-Có thể dùng thang 0–3 cho từng tiêu chí:
+Use a 0–3 scale per criterion:
 
-| Tiêu chí | 0 — Chưa đạt | 1 — Cơ bản | 2 — Tốt | 3 — Rất tốt |
+| Criterion | 0 — Unsatisfactory | 1 — Basic | 2 — Good | 3 — Very good |
 |---|---|---|---|---|
-| Timeline/phạm vi | Thiếu mốc và tác động | Có mốc nhưng thiếu nguồn hoặc giới hạn | Có nguồn và phạm vi rõ | Có độ tin cậy, dữ liệu thiếu và sai số thời gian |
-| Phân tích nguyên nhân | Kết luận theo cảm tính | Có giả thuyết nhưng ít kiểm chứng | Tách nguyên nhân và yếu tố góp phần | Mỗi kết luận gắn bằng chứng và giả thuyết bị bác bỏ |
-| Khoảng trống kiểm soát | Chỉ nói thiếu test | Xem xét vài tầng | Xem xét yêu cầu đến vận hành | Chỉ ra quan hệ giữa các lớp và nguyên nhân hệ thống |
-| Thiết kế test | Chỉ thêm một test trùng lỗi | Có test tái hiện | Có test theo tầng và dữ liệu biên | Có oracle độc lập, bất biến và release gate hợp lý |
-| Action plan | Hành động chung chung | Có hành động nhưng thiếu owner/tiêu chí | Có owner, ưu tiên và tiêu chí | Có phụ thuộc, rủi ro còn lại và cách kiểm chứng hiệu quả |
-| Đo lường | Chỉ có số lượng | Có chỉ số nhưng thiếu định nghĩa | Có công thức và nguồn | Có baseline, chỉ số cân bằng và giới hạn diễn giải |
-| Báo cáo | Thiếu truy vết | Có tóm tắt và hành động | Rõ ràng, có bằng chứng | Phân biệt chắc chắn, minh bạch rủi ro và duy trì bài học tốt |
+| Timeline/scope | Missing milestones and impact | Milestones present yet missing sources or limits | Clear sources and scope | Includes confidence levels, missing data, and clock skew |
+| Causal analysis | Gut-feel conclusions | Hypotheses present with little verification | Separates causes and contributing factors | Every conclusion tied to evidence and refuted hypotheses |
+| Control gaps | Only states "missing tests" | Examines a few layers | Examines requirements through operations | Shows cross-layer relationships and systemic causes |
+| Test design | Adds only one bug-copy test | Has reproduction test | Tiered tests and boundary data | Independent oracles, invariants, and sound release gates |
+| Action plan | Vague actions | Actions lack owners/criteria | Has owners, priorities, and criteria | Includes dependencies, residual risks, and verification methods |
+| Measurement | Counts only | Metrics lack definitions | Has formulas and sources | Baselines, balancing metrics, and interpretation limits |
+| Reporting | Untraceable | Summary and actions present | Clear, evidence-backed | Distinguishes certainty, transparent risks, preserves good practices |
 
-Điểm số giúp cấu trúc phản hồi, không nên dùng để xếp hạng cá nhân. Nhóm nên thảo luận vì sao một tiêu chí chưa đạt và cần bổ sung bằng chứng nào.
+Scores structure feedback; never use them to rank individuals. Teams should discuss why a criterion scored low and what evidence is needed.
 
-## 17. Mẫu báo cáo phân tích sự cố
+## 17. Incident Analysis Report Template
 
-Có thể dùng mẫu sau để ghi kết quả bài tập hoặc hậu kiểm thực tế:
+Use this template for exercise results or real post-incident reviews:
 
 ```text
 INCIDENT / ESCAPED DEFECT:
@@ -861,18 +861,18 @@ SERVICE / VERSION:
 SEVERITY / BUSINESS IMPACT:
 
 1. SUMMARY
-- Triệu chứng:
-- Phạm vi đã xác nhận:
-- Phạm vi đang điều tra:
-- Biện pháp giảm thiểu:
+- Symptoms:
+- Confirmed scope:
+- Scope under investigation:
+- Mitigation applied:
 
 2. TIMELINE
-- Thay đổi:
-- Triển khai:
-- Bắt đầu ảnh hưởng:
-- Phát hiện:
-- Giảm thiểu:
-- Khắc phục:
+- Change:
+- Deployment:
+- Impact start:
+- Detection:
+- Mitigation:
+- Remediation:
 
 3. EVIDENCE
 - Source/build:
@@ -881,11 +881,11 @@ SEVERITY / BUSINESS IMPACT:
 - Test/CI/release records:
 
 4. CAUSAL ANALYSIS
-- Nguyên nhân trực tiếp:
-- Yếu tố góp phần:
-- Khoảng trống kiểm soát:
-- Giả thuyết chưa xác minh:
-- Bằng chứng phản bác:
+- Direct cause:
+- Contributing factors:
+- Control gaps:
+- Unverified hypotheses:
+- Refuting evidence:
 
 5. ACTIONS
 - Corrective:
@@ -895,88 +895,88 @@ SEVERITY / BUSINESS IMPACT:
 - System/process:
 
 6. VALIDATION
-- Test mới và tầng chạy:
-- Oracle/expected result:
+- New tests and levels:
+- Oracles/expected results:
 - Release gate:
-- Monitoring/alert:
-- Tiêu chí hoàn tất:
+- Monitoring/alerts:
+- Completion criteria:
 
 7. METRICS / REVIEW DATE
 - Baseline:
 - Target/threshold:
 - Balancing metric:
 - Owner:
-- Ngày xem lại:
+- Review date:
 
 8. RESIDUAL RISK / DECISIONS
-- Rủi ro còn lại:
-- Người chấp nhận:
-- Điều kiện xem xét lại:
+- Residual risk:
+- Risk acceptor:
+- Re-review conditions:
 
 9. WHAT WORKED WELL
-- Kiểm soát cần duy trì:
+- Controls to preserve:
 ```
 
-## 18. Những sai lầm thường gặp khi phân tích sự cố
+## 18. Common Mistakes When Analyzing Incidents
 
-### 18.1. Kết luận quá sớm từ một log
+### 18.1. Concluding too early from one log line
 
-Một dòng log có thể chỉ phản ánh một thành phần hoặc một thời điểm. Đối chiếu nhiều nguồn theo correlation ID và timeline trước khi kết luận.
+One log entry may reflect only one component or moment. Cross-check multiple sources by correlation ID and timeline before concluding.
 
-### 18.2. Chỉ tìm lỗi ở code
+### 18.2. Hunting only for code bugs
 
-Yêu cầu mơ hồ, dữ liệu không đại diện, môi trường lệch, release gate yếu hoặc thiếu monitoring cũng có thể tạo điều kiện cho lỗi lọt. Phân tích toàn bộ chuỗi kiểm soát.
+Vague requirements, unrepresentative data, environment drift, weak release gates, or missing monitoring can equally enable escapes. Inspect the whole control chain.
 
-### 18.3. Dùng 5 Whys để ép có đúng năm nguyên nhân
+### 18.3. Forcing 5 Whys to produce exactly five causes
 
-5 Whys là kỹ thuật đặt câu hỏi, không phải quy tắc số lượng. Có thể cần ít hơn hoặc nhiều hơn năm bước; có thể có nhiều nhánh nguyên nhân.
+5 Whys is a questioning technique, not a quota rule. You may need fewer or more than five steps, and causal trees often branch.
 
-### 18.4. Nhầm tương quan với nguyên nhân
+### 18.4. Confusing correlation with causation
 
-Một thay đổi xảy ra gần thời điểm incident chưa chắc là nguyên nhân. Tái hiện và kiểm tra cơ chế gây lỗi bằng dữ liệu độc lập.
+A change occurring near an incident is not automatically the cause. Reproduce and verify the failure mechanism with independent data.
 
-### 18.5. Chỉ thêm test tái hiện triệu chứng
+### 18.5. Adding tests that only reproduce the symptom
 
-Test mới cần bao phủ nguyên nhân và bất biến liên quan. Một test duy nhất có thể không bảo vệ các tổ hợp dữ liệu, ranh giới tích hợp hoặc trạng thái bất đồng bộ.
+New tests must cover the underlying cause and related invariants. A single reproduction test may leave data combinations, integration boundaries, or async states unprotected.
 
-### 18.6. Đề xuất hành động không có owner hoặc tiêu chí hoàn tất
+### 18.6. Proposing actions without owners or completion criteria
 
-“Cải thiện test” không thể kiểm chứng. Mỗi action cần chủ sở hữu, thời hạn, phụ thuộc và bằng chứng hoàn tất.
+"Improve testing" is unverifiable. Every action needs an owner, deadline, dependencies, and completion evidence.
 
-### 18.7. Tạo quá nhiều action item
+### 18.7. Creating too many action items
 
-Danh sách dài nhưng không có ưu tiên làm phân tán nguồn lực. Chọn hành động giảm rủi ro cao nhất trước, gom các công việc liên quan và theo dõi phần còn lại.
+Long unprioritized lists scatter resources. Pick high-risk-reduction actions first, group related work, and track the rest.
 
-### 18.8. Bỏ qua điều đã hoạt động tốt
+### 18.8. Ignoring what worked well
 
-Hậu kiểm chỉ tập trung vào sai sót có thể khiến nhóm vô tình loại bỏ cơ chế đã giúp phát hiện hoặc giảm thiểu incident. Ghi nhận và duy trì các kiểm soát hữu ích.
+Postmortems focused solely on failures can accidentally dismantle mechanisms that helped detect or contain the incident. Record and sustain helpful controls.
 
-### 18.9. Đóng hậu kiểm khi action mới chỉ được tạo
+### 18.9. Closing reviews once tickets are filed
 
-Tạo ticket không chứng minh rủi ro đã giảm. Cần xác minh thay đổi thực sự được triển khai, test có hiệu lực và chỉ số được theo dõi.
+Filing a ticket does not prove risk decreased. Verify changes shipped, tests catch defects, and metrics are watched.
 
-## 19. Checklist hoàn tất bài thực hành
+## 19. Practice Completion Checklist
 
-Trước khi nộp phân tích, hãy kiểm tra:
+Before submitting your analysis, check:
 
-- [ ] Timeline có nguồn dữ liệu và múi giờ rõ.
-- [ ] Phạm vi ảnh hưởng phân biệt xác nhận, có khả năng và chưa đánh giá.
-- [ ] Bằng chứng được bảo toàn và dữ liệu nhạy cảm được bảo vệ.
-- [ ] Triệu chứng được phân biệt với nguyên nhân trực tiếp.
-- [ ] Giả thuyết có bằng chứng ủng hộ, phản bác và bước xác minh.
-- [ ] Quy tắc nghiệp vụ/expected result có nguồn có thẩm quyền.
-- [ ] Các lớp kiểm soát từ yêu cầu đến monitoring được rà soát.
-- [ ] Khoảng trống test được mô tả cụ thể theo dữ liệu, oracle và tầng.
-- [ ] Hành động gồm sửa lỗi, phòng ngừa, phát hiện và giảm thiểu phù hợp.
-- [ ] Hành động có owner, ưu tiên, thời hạn và tiêu chí hoàn tất.
-- [ ] Test hồi quy kiểm tra nguyên nhân và bất biến, không chỉ triệu chứng.
-- [ ] Có kế hoạch xác minh alert, release gate và hành động sau triển khai.
-- [ ] Chỉ số có baseline, định nghĩa và chỉ số cân bằng.
-- [ ] Rủi ro còn lại và người chấp nhận được ghi nhận.
-- [ ] Bài học và kiểm soát đã hoạt động tốt được duy trì.
+- [ ] Timeline has clear data sources and time zones.
+- [ ] Blast radius separates confirmed, probable, and unassessed scope.
+- [ ] Evidence is preserved and sensitive data is protected.
+- [ ] Symptoms are separated from direct causes.
+- [ ] Hypotheses include supporting, refuting evidence, and verification steps.
+- [ ] Business rules/expected results come from authoritative sources.
+- [ ] Control layers from requirements through monitoring are reviewed.
+- [ ] Test gaps are described specifically by data, oracles, and levels.
+- [ ] Actions include corrective, preventive, detective, and mitigative measures.
+- [ ] Actions have owners, priorities, deadlines, and completion criteria.
+- [ ] Regression tests check causes and invariants, not just symptoms.
+- [ ] Plans verify alerts, release gates, and post-deploy checks.
+- [ ] Metrics have baselines, definitions, and balancing metrics.
+- [ ] Residual risks and acceptors are documented.
+- [ ] Lessons and controls that worked well are preserved.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Phân tích một sự cố lọt lỗi cần đi từ bằng chứng đến giả thuyết, từ giả thuyết đến nguyên nhân được xác minh, rồi từ nguyên nhân đến hành động có thể kiểm chứng. Nhóm cần hiểu phạm vi và tác động, dựng timeline, kiểm tra các lớp kiểm soát từ yêu cầu đến vận hành và phân biệt điều đã biết với điều chưa rõ. Không nên dừng ở kết luận “thiếu test” nếu chưa xác định test nào, dữ liệu nào, oracle nào và ranh giới nào đã bỏ sót hành vi.
+Analyzing an escaped defect incident moves from evidence to hypotheses, from hypotheses to verified causes, and from causes to verifiable actions. Teams need to grasp scope and impact, reconstruct timelines, audit control layers from requirements to operations, and separate known facts from unknowns. Never stop at "missing tests" without naming which test, data, oracle, and boundary missed the behavior.
 
-Một kế hoạch cải tiến tốt kết hợp sửa lỗi trực tiếp, test phòng ngừa, kiểm soát phát hiện, biện pháp giảm thiểu và thay đổi quy trình. Mỗi hành động cần chủ sở hữu, ưu tiên, thời hạn và tiêu chí hoàn tất dựa trên bằng chứng. Sau khi triển khai, cần xác minh test mới có thể phát hiện lỗi cũ, release gate thực sự thực thi, monitoring tạo tín hiệu đúng và rủi ro được theo dõi qua các chu kỳ tiếp theo. Mục tiêu của hậu kiểm là làm cho hệ thống và quy trình có khả năng phát hiện, ngăn chặn và phục hồi tốt hơn, đồng thời duy trì những điều đã hoạt động hiệu quả.
+A strong improvement plan blends direct fixes, preventive tests, detective controls, mitigative measures, and process changes. Every action needs an owner, priority, deadline, and evidence-based completion criteria. Post-rollout, verify new tests catch the legacy bug, release gates actually enforce checks, alerts fire properly, and risks stay tracked across future cycles. The purpose of post-incident reviews is making systems and processes better at detecting, preventing, and recovering while preserving what already works effectively.

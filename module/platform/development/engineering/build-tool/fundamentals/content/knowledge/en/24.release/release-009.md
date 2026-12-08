@@ -1,28 +1,28 @@
-# Phân biệt phát hành thư viện với triển khai ứng dụng
+# Distinguishing Library Publishing from Application Deployment
 
-Một dự án Java có thể tạo ra JAR, ZIP distribution hoặc container image, nhưng việc tạo artifact chưa nói lên nó được dùng như thế nào sau build. Một thư viện được phát hành để project khác khai báo và sử dụng; một ứng dụng được triển khai để một môi trường thực thi và phục vụ người dùng hoặc hệ thống khác. Hai hoạt động có thể dùng chung build tool và repository, nhưng có mục tiêu, metadata, versioning, cách phân phối và trách nhiệm vận hành khác nhau.
+A Java project can produce a JAR, a ZIP distribution, or a container image, yet producing an artifact does not dictate how it will be used after the build. A library is published for other projects to declare and consume; an application is deployed to an environment to execute and serve users or other systems. Both activities may share build tools and repositories, yet they have different goals, metadata, versioning, distribution mechanisms, and operational responsibilities.
 
-**Phát hành thư viện (library release)** tạo ra một thành phần có thể được consumer tích hợp vào dependency graph. Consumer cần biết tọa độ artifact, phiên bản, API công khai, dependency bắc cầu, variant và các điều kiện tương thích.
+**Library release** produces a component that consumers can integrate into their dependency graph. Consumers need artifact coordinates, version, public API, transitive dependencies, variants, and compatibility terms.
 
-**Triển khai ứng dụng (application deployment)** đưa một chương trình có thể chạy vào một môi trường cụ thể. Đơn vị triển khai có thể là executable JAR, application distribution, container image hoặc package phù hợp với nền tảng. Môi trường đó cần runtime, cấu hình, secrets, quyền truy cập, tài nguyên và quy trình cập nhật/rollback.
+**Application deployment** delivers an executable program into a specific environment. The deployment unit may be an executable JAR, application distribution, container image, or platform-specific package. That environment requires a runtime, configuration, secrets, access rights, resources, and update/rollback procedures.
 
-Phân biệt hai hoạt động giúp nhóm chọn đúng task Gradle/Maven, repository, quy tắc version và pipeline phát hành. Một library JAR có thể được publish lên Maven repository nhưng không cần được chạy trực tiếp. Một application JAR cũng có thể được lưu trong artifact repository, nhưng việc lưu artifact không đồng nghĩa ứng dụng đã được triển khai và đang phục vụ.
+Distinguishing the two activities helps teams choose the right Gradle/Maven tasks, repositories, versioning rules, and release pipelines. A library JAR can be published to a Maven repository without needing to run directly. An application JAR can also be stored in an artifact repository, yet storing the artifact does not mean the application has been deployed and is serving traffic.
 
-## 1. Hai mục tiêu khác nhau
+## 1. Two Different Goals
 
-| Khía cạnh | Phát hành thư viện | Triển khai ứng dụng |
+| Aspect | Library release | Application deployment |
 |---|---|---|
-| Người/đối tượng tiếp nhận | Developer, build của project consumer hoặc hệ thống phụ thuộc | Runtime environment, máy chủ, container platform hoặc người vận hành |
-| Mục tiêu | Cung cấp API/implementation có thể tái sử dụng | Khởi chạy một chương trình để thực hiện chức năng |
-| Artifact thường gặp | Library JAR, POM, Gradle Module Metadata, sources/Javadoc JAR, chữ ký và checksum | Executable JAR, distribution ZIP/TAR, container image, package cài đặt |
-| Metadata quan trọng | Coordinates, version, dependency graph, variants, API/ABI, license | Entry point, runtime requirement, config, port, health check, resource và deployment manifest |
-| Versioning | Thể hiện mức thay đổi contract và compatibility | Thể hiện bản phát hành của ứng dụng hoặc image được triển khai |
-| Nơi phân phối | Maven-compatible repository, artifact registry | Registry, server, container registry, package store hoặc nền tảng triển khai |
-| Kiểm chứng chính | Consumer có resolve và sử dụng đúng API/dependency không? | Ứng dụng có khởi động, hoạt động và đáp ứng yêu cầu vận hành không? |
-| Cập nhật | Consumer nâng dependency version và build lại | Thay phiên bản ứng dụng trong môi trường đích |
-| Rollback | Consumer quay về version thư viện trước trong dependency graph | Triển khai lại image/package/version ứng dụng trước |
+| Recipient / audience | Developers, consumer project builds, or dependent systems | Runtime environment, servers, container platforms, or operators |
+| Goal | Provide reusable API/implementation | Launch a program to perform functionality |
+| Common artifacts | Library JAR, POM, Gradle Module Metadata, sources/Javadoc JARs, signatures, and checksums | Executable JAR, distribution ZIP/TAR, container image, installer package |
+| Key metadata | Coordinates, version, dependency graph, variants, API/ABI, license | Entry point, runtime requirements, config, ports, health checks, resources, and deployment manifests |
+| Versioning | Communicates level of contract and compatibility changes | Identifies the deployed application release or image |
+| Distribution target | Maven-compatible repository, artifact registry | Registry, server, container registry, package store, or deployment platform |
+| Primary verification | Can consumers resolve and properly use the API/dependencies? | Does the application start, function, and satisfy operational requirements? |
+| Updates | Consumers bump dependency versions and rebuild | Replace the application version in the target environment |
+| Rollback | Consumers revert to a prior library version in their dependency graph | Redeploy the prior application image/package/version |
 
-Luồng khái quát:
+High-level flow:
 
 ~~~text
                  Source code
@@ -47,13 +47,13 @@ Luồng khái quát:
       and runs
 ~~~
 
-Build là bước tạo output. Publish là bước đưa artifact cùng metadata vào nơi consumer có thể lấy. Deploy là bước đưa ứng dụng vào môi trường chạy và kích hoạt nó theo quy trình vận hành. Các bước có thể nằm trong cùng một CI pipeline, nhưng không nên xem chúng là một hành động duy nhất.
+Build is the step that produces output. Publish is the step that places artifacts and metadata where consumers can retrieve them. Deploy is the step that places an application into a runtime environment and activates it per operational procedures. Steps may live in the same CI pipeline, yet should never be treated as a single action.
 
-## 2. Phát hành thư viện có nghĩa là công bố một contract
+## 2. Releasing a Library Means Publishing a Contract
 
-### 2.1. Library cung cấp thành phần cho consumer
+### 2.1. Libraries Provide Components for Consumers
 
-Một thư viện thường cung cấp một hoặc nhiều package public, ví dụ:
+A library typically exposes one or more public packages, for example:
 
 ~~~java
 package com.example.money;
@@ -79,28 +79,28 @@ public final class Money {
 }
 ~~~
 
-Consumer khai báo dependency đến artifact chứa lớp Money, sau đó import và sử dụng API. Consumer không cần chạy thư viện như một process độc lập.
+Consumers declare a dependency on the artifact containing the `Money` class, then import and use the API. Consumers do not need to run the library as an independent process.
 
-Một library release vì vậy phải quan tâm đến:
+A library release must therefore care about:
 
-- Tên và tọa độ artifact ổn định.
-- Version có ý nghĩa đối với compatibility.
-- API public và các thay đổi có thể ảnh hưởng consumer.
-- Dependency bắc cầu được công bố đúng.
-- Variant phù hợp với compile/runtime hoặc platform.
-- Metadata đủ để build tool phân giải artifact.
-- License, nguồn gốc, chữ ký và checksum theo chính sách phát hành.
-- Tài liệu và ví dụ để consumer tích hợp.
+- Stable artifact name and coordinates.
+- Versions meaningful for compatibility.
+- Public APIs and changes that may impact consumers.
+- Accurately published transitive dependencies.
+- Variants suited for compile/runtime or platforms.
+- Sufficient metadata for build tools to resolve the artifact.
+- Licenses, origin, signatures, and checksums per release policy.
+- Documentation and examples for consumer integration.
 
-### 2.2. Maven coordinates nhận diện artifact
+### 2.2. Maven Coordinates Identify Artifacts
 
-Artifact Maven thường được nhận diện bằng groupId, artifactId, version, packaging/type và classifier nếu có. Ví dụ:
+Maven artifacts are typically identified by `groupId`, `artifactId`, `version`, `packaging`/`type`, and `classifier` if any. Example:
 
 ~~~text
 com.example.platform:money-core:2.4.1
 ~~~
 
-Consumer Maven khai báo:
+Maven consumer declares:
 
 ~~~xml
 <dependency>
@@ -110,7 +110,7 @@ Consumer Maven khai báo:
 </dependency>
 ~~~
 
-Gradle consumer khai báo:
+Gradle consumer declares:
 
 ~~~kotlin
 dependencies {
@@ -118,58 +118,58 @@ dependencies {
 }
 ~~~
 
-Coordinates phải ổn định và không nên thay nội dung của một release version đã phát hành. Nếu artifact 2.4.1 đã được consumer tải về, thay file ở repository bằng nội dung khác có thể khiến hai build cùng khai báo 2.4.1 nhưng nhận bytecode khác nhau. Điều này phá tính tái lập và làm điều tra lỗi rất khó.
+Coordinates must remain stable, and contents of an already-released version must not change. Once `2.4.1` has been downloaded by consumers, overwriting the repository file with different contents can cause two builds declaring `2.4.1` to receive different bytecode. That breaks reproducibility and makes bug investigation very hard.
 
-### 2.3. Metadata quan trọng không chỉ là file JAR
+### 2.3. Metadata Matters Beyond the JAR File
 
-Một library release thường cần metadata bên cạnh JAR:
+A library release generally needs metadata alongside the JAR:
 
-- Maven POM mô tả coordinates, dependency, scope, packaging và thông tin project.
-- Gradle Module Metadata có thể mô tả variants, capabilities và dependency information chi tiết hơn cho consumer Gradle.
-- Sources JAR giúp consumer đọc source khi debug hoặc IDE hiển thị implementation.
-- Javadoc JAR cung cấp tài liệu API.
-- Checksums và signatures hỗ trợ kiểm tra tính toàn vẹn và nguồn phát hành.
-- License/notice và release notes giúp consumer đánh giá quyền sử dụng và thay đổi.
+- Maven POM describes coordinates, dependencies, scopes, packaging, and project info.
+- Gradle Module Metadata can describe variants, capabilities, and richer dependency details for Gradle consumers.
+- Sources JAR helps consumers read sources during debugging or lets IDEs display implementations.
+- Javadoc JAR provides API documentation.
+- Checksums and signatures support integrity and publisher verification.
+- Licenses/notices and release notes help consumers assess usage rights and changes.
 
-Nếu chỉ copy file JAR vào một thư mục mà không công bố metadata, consumer có thể phải tự quản lý dependency bắc cầu và version. Việc publish đúng repository format giúp build tool giải quyết graph tự động.
+If you merely copy a JAR into a directory without publishing metadata, consumers may have to manage transitive dependencies and versions manually. Publishing in the proper repository format enables build tools to resolve the graph automatically.
 
-## 3. Versioning của thư viện và compatibility
+## 3. Library Versioning and Compatibility
 
-### 3.1. Version là một phần của contract
+### 3.1. Version Is Part of the Contract
 
-Thư viện thường dùng semantic versioning hoặc một chính sách version tương đương. Với dạng MAJOR.MINOR.PATCH:
+Libraries commonly use semantic versioning or an equivalent versioning policy. In the form `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích với consumer theo contract đã công bố.
-- MINOR: bổ sung tính năng tương thích ngược.
-- PATCH: sửa lỗi tương thích ngược, không chủ ý thay đổi API contract.
+- MAJOR: incompatible changes for consumers per the published contract.
+- MINOR: backward-compatible feature additions.
+- PATCH: backward-compatible bug fixes without intentionally altering the API contract.
 
-Ví dụ, từ 2.4.1 lên 2.4.2 thường là bản sửa lỗi; từ 2.4.1 lên 2.5.0 thường là bổ sung tính năng tương thích; từ 2.4.1 lên 3.0.0 có thể bao gồm breaking changes.
+For example, `2.4.1` to `2.4.2` is usually a bug fix; `2.4.1` to `2.5.0` is usually a compatible feature addition; `2.4.1` to `3.0.0` may include breaking changes.
 
-Semantic versioning chỉ hữu ích khi nhóm định nghĩa rõ public API và tuân thủ chính sách. Không nên tăng PATCH cho một thay đổi làm consumer không compile được. Cũng không nên tăng MINOR cho việc xóa method public mà không có quy ước compatibility khác được công bố.
+Semantic versioning works only when the team clearly defines its public API and follows the policy. Never bump PATCH for a change that breaks consumer compilation. Nor should you bump MINOR when removing a public method unless a different compatibility convention was explicitly published.
 
-### 3.2. API compatibility và binary compatibility
+### 3.2. API Compatibility and Binary Compatibility
 
-Một thay đổi có thể ảnh hưởng consumer theo nhiều cách:
+A change can affect consumers in several ways:
 
-- Source compatibility: mã nguồn consumer còn biên dịch được không?
-- Binary compatibility: bytecode consumer đã biên dịch có tiếp tục liên kết và chạy được không?
-- Behavioral compatibility: hành vi có còn phù hợp với contract không?
-- Serialization/data compatibility: dữ liệu được ghi bởi version trước có đọc được bởi version mới không?
-- Runtime compatibility: thư viện còn hỗ trợ Java runtime và dependency versions đã công bố không?
+- Source compatibility: does consumer source code still compile?
+- Binary compatibility: does previously compiled consumer bytecode still link and execute?
+- Behavioral compatibility: does behavior still conform to the contract?
+- Serialization/data compatibility: can data written by an older version be read by the new version?
+- Runtime compatibility: does the library still support published Java runtimes and dependency versions?
 
-Ví dụ, đổi tên method public có thể làm source consumer không biên dịch. Xóa method hoặc thay đổi signature có thể khiến bytecode cũ gặp NoSuchMethodError. Thay đổi cách xử lý null hoặc rounding có thể giữ compile/binary compatibility nhưng phá behavioral compatibility.
+For instance, renaming a public method can break consumer source compilation. Removing a method or changing a signature can cause existing bytecode to fail with `NoSuchMethodError`. Altering null handling or rounding can preserve compile/binary compatibility while breaking behavioral compatibility.
 
-### 3.3. Deprecation trước khi loại bỏ API
+### 3.3. Deprecation Before Removing APIs
 
-Với thư viện có nhiều consumer, nên có lộ trình:
+For libraries with multiple consumers, follow a staged path:
 
-1. Giới thiệu API mới.
-2. Đánh dấu API cũ deprecated và giải thích cách chuyển đổi.
-3. Cung cấp release notes và migration guide.
-4. Cho consumer đủ thời gian chuyển đổi theo chính sách hỗ trợ.
-5. Chỉ loại bỏ API cũ trong release có mức version phản ánh breaking change.
+1. Introduce the new API.
+2. Mark the old API deprecated and explain how to migrate.
+3. Provide release notes and migration guides.
+4. Give consumers sufficient transition time per support policy.
+5. Remove the old API only in a release whose version level reflects a breaking change.
 
-Ví dụ:
+Example:
 
 ~~~java
 public class MoneyFormatter {
@@ -184,23 +184,23 @@ public class MoneyFormatter {
 }
 ~~~
 
-Trong code thực tế, có thể thêm Javadoc chỉ ra API thay thế. Mức version và thời điểm loại bỏ phải theo chính sách của thư viện.
+In real code, add Javadoc pointing to the replacement API. Version levels and removal timing must adhere to the library's policy.
 
-### 3.4. Versioning không tự bảo đảm tương thích
+### 3.4. Versioning Does Not Automatically Guarantee Compatibility
 
-Hai artifact có cùng major version không tự động tương thích nếu nhóm không kiểm soát API, dependency hoặc hành vi. Có thể dùng API compatibility checker, binary compatibility validator, compile test với consumer mẫu và integration test để phát hiện thay đổi ngoài ý muốn.
+Two artifacts sharing the same major version are not automatically compatible if the team does not control APIs, dependencies, or behavior. Use API compatibility checkers, binary compatibility validators, compile tests with sample consumers, and integration tests to catch unintended changes.
 
-Đối với thư viện public, một sample consumer hoặc compatibility test thường hữu ích hơn chỉ chạy unit test bên trong thư viện. Unit test xác nhận implementation; consumer test xác nhận artifact đã publish có thể được sử dụng theo cách người nhận mong đợi.
+For public libraries, a sample consumer or compatibility test is often more informative than running unit tests inside the library alone. Unit tests validate the implementation; consumer tests validate that the published artifact can be used as recipients expect.
 
-## 4. Dependency metadata và ranh giới API
+## 4. Dependency Metadata and API Boundaries
 
-### 4.1. Dependency bắc cầu
+### 4.1. Transitive Dependencies
 
-Giả sử library money-core sử dụng slf4j-api. Consumer khai báo money-core và build tool cần biết dependency nào phải có trên classpath.
+Suppose the `money-core` library uses `slf4j-api`. Consumers declare `money-core`, and the build tool needs to know which dependencies must sit on the classpath.
 
-Nếu metadata của library công bố dependency đúng, consumer có thể resolve dependency bắc cầu. Nếu chỉ phát hành JAR mà bỏ POM/Module Metadata, consumer có thể thiếu thư viện lúc compile hoặc runtime.
+If library metadata publishes dependencies accurately, consumers can resolve transitive dependencies. If only the JAR is released without POM/Module Metadata, consumers may lack libraries at compile or runtime.
 
-Gradle Java Library plugin phân biệt dependency được công bố qua API với dependency implementation nội bộ. Ví dụ:
+The Gradle Java Library plugin distinguishes dependencies exposed through the API from internal implementation dependencies. Example:
 
 ~~~kotlin
 plugins {
@@ -213,45 +213,45 @@ dependencies {
 }
 ~~~
 
-Nếu kiểu của money-types xuất hiện trong public API của library, api có thể phù hợp. Nếu SLF4J chỉ được dùng bên trong implementation, implementation giúp không làm dependency đó trở thành compile API của consumer.
+If types from `money-types` appear in the library's public API, `api` may be appropriate. If SLF4J is used only inside the implementation, `implementation` prevents that dependency from becoming part of the consumer's compile API.
 
-Trong Maven, scope và dependency management cũng ảnh hưởng metadata consumer nhận. Hãy chọn scope theo cách thư viện dùng dependency và cách consumer cần nhìn thấy nó.
+In Maven, scopes and `dependencyManagement` likewise shape the metadata consumers receive. Select scopes based on how the library uses the dependency and how consumers need to see it.
 
-### 4.2. Dependency optional và exclusions
+### 4.2. Optional Dependencies and Exclusions
 
-Không phải mọi dependency của library đều cần tự động truyền sang consumer. Một integration tùy chọn có thể được công bố theo cách optional hoặc qua module/artifact riêng. Consumer chỉ thêm integration nếu cần.
+Not every library dependency needs to propagate automatically to consumers. Optional integrations can be published as optional or placed in separate modules/artifacts. Consumers add the integration only when needed.
 
-Exclusion có thể loại một dependency bắc cầu, nhưng dùng rộng rãi có thể khiến consumer thiếu class hoặc nhận graph không tương thích. Library nên công bố dependency graph có chủ đích và kiểm tra bằng một consumer project độc lập.
+Exclusions can suppress a transitive dependency, though using them broadly can leave consumers missing classes or receiving incompatible graphs. Libraries should publish an intentional dependency graph and verify it with an independent consumer project.
 
-### 4.3. Platform và BOM
+### 4.3. Platforms and BOMs
 
-Nếu nhiều library thuộc cùng một release train, có thể phát hành BOM/platform để consumer căn chỉnh version. Ví dụ, platform có thể quản lý version của money-core, money-format và money-jdbc.
+If multiple libraries share a release train, a BOM/platform can be released so consumers align versions. For instance, a platform can manage versions of `money-core`, `money-format`, and `money-jdbc`.
 
-Consumer Maven import BOM trong dependencyManagement; consumer Gradle có thể dùng platform dependency. BOM không nhất thiết kéo mọi library vào classpath; consumer vẫn khai báo module mà nó cần.
+Maven consumers import the BOM inside `dependencyManagement`; Gradle consumers can use a `platform` dependency. A BOM does not force every library onto the classpath; consumers still declare the modules they need.
 
-## 5. Snapshot, prerelease và release version
+## 5. Snapshot, Pre-release, and Release Versions
 
-### 5.1. Snapshot là trạng thái phát triển
+### 5.1. Snapshots Represent Development State
 
-Trong Maven, version có hậu tố SNAPSHOT như 2.5.0-SNAPSHOT thường đại diện cho trạng thái phát triển chưa phải release bất biến. Repository snapshot có thể cập nhật artifact theo thời gian và metadata chỉ đến timestamped snapshot cụ thể.
+In Maven, versions with a `SNAPSHOT` suffix such as `2.5.0-SNAPSHOT` typically represent mutable development state rather than an immutable release. Snapshot repositories can update artifacts over time, with metadata pointing to specific timestamped snapshots.
 
-Snapshot hữu ích cho nhóm phối hợp giữa các module trước khi phát hành chính thức, nhưng không nên dùng như dependency production lâu dài nếu yêu cầu build tái lập. Một build chạy hôm nay và ngày mai có thể resolve snapshot khác nhau.
+Snapshots help teams coordinate across modules prior to official release, yet should not serve as long-term production dependencies when reproducible builds are required. A build run today and tomorrow may resolve different snapshots.
 
-Gradle không có một loại version SNAPSHOT đặc biệt trong core giống Maven, nhưng tổ chức có thể dùng naming convention, repository policy và dynamic/changing module semantics cho artifact phát triển. Cần hiểu cache và refresh behavior của build tool đang dùng.
+Gradle lacks a special built-in `SNAPSHOT` version type in core like Maven, though organizations can use naming conventions, repository policies, and dynamic/changing module semantics for development artifacts. Understand cache and refresh behavior of your build tool.
 
-### 5.2. Release version nên bất biến
+### 5.2. Release Versions Should Be Immutable
 
-Khi một release version được publish, không nên ghi đè cùng coordinates bằng nội dung mới. Nếu cần sửa lỗi, phát hành version tiếp theo. Điều này giúp consumer có thể tái lập build, cache nhất quán, checksum/provenance ổn định và truy vết artifact trong production.
+Once a release version is published, never overwrite the same coordinates with new contents. When bug fixes are needed, publish the next version. This enables consumers to reproduce builds, maintain consistent caches, preserve stable checksums/provenance, and trace artifacts in production.
 
-### 5.3. Prerelease
+### 5.3. Pre-releases
 
-Alpha, beta, milestone hoặc release candidate có thể giúp consumer thử trước. Quy ước version phải rõ ràng và repository nên phân tách quyền truy cập/prerelease khỏi release ổn định. Không để prerelease vô tình được dùng trong production chỉ vì version range hoặc dependency resolution chọn nó.
+Alpha, beta, milestone, or release candidate versions allow consumers to test early. Version conventions must be clear, and repositories should separate access/pre-releases from stable releases. Ensure pre-releases are not accidentally picked up in production merely due to version ranges or dependency resolution.
 
-## 6. Publish library bằng Gradle
+## 6. Publishing Libraries with Gradle
 
-### 6.1. Cấu hình Maven Publish Plugin
+### 6.1. Configuring the Maven Publish Plugin
 
-Gradle Maven Publish Plugin tạo publication từ component của project. Ví dụ:
+The Gradle Maven Publish Plugin creates publications from project components. Example:
 
 ~~~kotlin
 plugins {
@@ -288,20 +288,20 @@ publishing {
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- java-library tạo Java library component.
-- maven-publish cung cấp khả năng publish Maven-compatible publication.
-- group, version và artifactId xác định coordinates.
-- from(components["java"]) đưa component Java vào publication.
-- withSourcesJar() và withJavadocJar() tạo artifact phụ nếu chính sách phát hành yêu cầu.
-- Repository trong publishing là đích publish; nó khác repository dùng để resolve dependency.
+- `java-library` creates the Java library component.
+- `maven-publish` enables publishing Maven-compatible publications.
+- `group`, `version`, and `artifactId` establish coordinates.
+- `from(components["java"])` places the Java component into the publication.
+- `withSourcesJar()` and `withJavadocJar()` create supplementary artifacts if required by release policy.
+- Repositories under `publishing` are publish targets; they differ from repositories used to resolve dependencies.
 
-Credentials được lấy từ Gradle properties để minh họa. Trong môi trường thực tế, nên cung cấp secrets từ CI secret store hoặc cơ chế credential an toàn; không commit username/password vào build file hoặc gradle.properties chia sẻ.
+Credentials are read from Gradle properties for illustration. In real environments, supply secrets from CI secret stores or secure credential mechanisms; never commit usernames/passwords into build files or shared `gradle.properties`.
 
-### 6.2. Publish task
+### 6.2. Publish Tasks
 
-Gradle tạo task theo publication và repository, ví dụ:
+Gradle creates tasks per publication and repository, e.g.:
 
 ~~~bash
 ./gradlew tasks --all
@@ -309,43 +309,43 @@ Gradle tạo task theo publication và repository, ví dụ:
 ./gradlew publish
 ~~~
 
-publishToMavenLocal đưa publication vào Maven local repository của người dùng để thử nghiệm tích hợp. Nó không chứng minh artifact đã được publish lên repository dùng chung.
+`publishToMavenLocal` places publications into the user's local Maven repository for integration testing. It does not prove the artifact was published to a shared repository.
 
-publish thực hiện các task publish được cấu hình cho repository. Trong CI, cần đảm bảo credentials, URL, version và branch/tag policy đúng trước khi chạy task này.
+`publish` executes configured publish tasks to declared repositories. In CI, verify credentials, URLs, versions, and branch/tag policies before running this task.
 
-### 6.3. Kiểm tra publication trước khi publish
+### 6.3. Inspecting Publications Before Publishing
 
-Có thể kiểm tra:
+You can inspect:
 
-- JAR chứa đúng class/resource.
-- POM và Gradle Module Metadata mô tả đúng coordinates/dependencies.
-- Sources/Javadoc artifact có mặt nếu yêu cầu.
-- Version không phải release đã tồn tại.
-- Public API không có thay đổi ngoài dự kiến.
-- Dependency graph được consumer mong đợi.
-- Checksums/signatures được tạo theo chính sách repository.
+- JAR contains the right classes/resources.
+- POM and Gradle Module Metadata describe accurate coordinates/dependencies.
+- Sources/Javadoc artifacts are present if required.
+- Version is not an already-existing release.
+- Public API has no unintended changes.
+- Dependency graph matches consumer expectations.
+- Checksums/signatures are generated per repository policy.
 
-Dùng lệnh jar tf để xem nội dung JAR và xem POM/Module Metadata được tạo trong publication staging/build output hoặc repository local. Không chỉ dựa vào việc task publish kết thúc thành công.
+Use `jar tf` to inspect JAR contents and check generated POM/Module Metadata in publication staging/build outputs or local repositories. Do not rely solely on the publish task exiting cleanly.
 
-### 6.4. Test bằng consumer độc lập
+### 6.4. Testing with an Independent Consumer
 
-Một cách kiểm tra có giá trị là tạo một project nhỏ không dùng project dependency trực tiếp, mà resolve đúng coordinates từ local hoặc staging repository.
+A valuable check is creating a small project without direct project dependencies that instead resolves the exact coordinates from a local or staging repository.
 
-Consumer test có thể:
+A consumer test can:
 
-1. Khai báo dependency theo coordinates.
-2. Resolve compile/runtime classpath.
-3. Compile một đoạn code sử dụng public API.
-4. Chạy test hoặc một smoke test nhỏ.
-5. Kiểm tra dependency bắc cầu và version được chọn.
+1. Declare dependency by coordinates.
+2. Resolve compile/runtime classpaths.
+3. Compile code exercising the public API.
+4. Run tests or a small smoke test.
+5. Inspect transitive dependencies and selected versions.
 
-Điều này xác nhận artifact đã publish và metadata của nó có thể được sử dụng độc lập. Nếu chỉ dùng project dependency trong cùng multi-project build, một số vấn đề metadata publication có thể bị che khuất.
+This confirms the published artifact and its metadata can be used standalone. Using only project dependencies inside a multi-project build can mask publication metadata defects.
 
-## 7. Publish library bằng Maven
+## 7. Publishing Libraries with Maven
 
-### 7.1. POM mô tả artifact
+### 7.1. POM Describes the Artifact
 
-Một library Maven thường có packaging jar và coordinates:
+A Maven library typically has packaging `jar` and coordinates:
 
 ~~~xml
 <groupId>com.example.platform</groupId>
@@ -354,9 +354,9 @@ Một library Maven thường có packaging jar và coordinates:
 <packaging>jar</packaging>
 ~~~
 
-POM có thể khai báo dependencies, properties, license, developers, SCM, issue management và các thông tin khác tùy yêu cầu repository/tổ chức.
+The POM can declare dependencies, properties, licenses, developers, SCM, issue management, and other fields depending on repository/organization requirements.
 
-Ví dụ dependency:
+Dependency example:
 
 ~~~xml
 <dependencies>
@@ -368,11 +368,11 @@ Ví dụ dependency:
 </dependencies>
 ~~~
 
-Maven sẽ đưa dependency metadata thích hợp vào POM phát hành để consumer có thể resolve dependency bắc cầu theo scope.
+Maven places appropriate dependency metadata into the released POM so consumers can resolve transitive dependencies by scope.
 
-### 7.2. Repository đích qua distributionManagement
+### 7.2. Target Repository via `distributionManagement`
 
-POM có thể khai báo repository phát hành:
+The POM can declare publish repositories:
 
 ~~~xml
 <distributionManagement>
@@ -387,9 +387,9 @@ POM có thể khai báo repository phát hành:
 </distributionManagement>
 ~~~
 
-ID repository được liên kết với credentials trong settings.xml của người dùng/CI, không nên ghi secret trực tiếp trong POM.
+Repository IDs map to credentials in user/CI `settings.xml`; never place secrets directly in the POM.
 
-Ví dụ settings.xml:
+Example `settings.xml`:
 
 ~~~xml
 <settings>
@@ -403,35 +403,35 @@ Ví dụ settings.xml:
 </settings>
 ~~~
 
-Giá trị trong ví dụ là placeholder. CI nên tạo settings phù hợp từ secret store hoặc dùng cơ chế credential được tổ chức hỗ trợ.
+Values in the example are placeholders. CI should generate appropriate settings from a secret store or use an organization-supported credential mechanism.
 
-### 7.3. Publish bằng deploy lifecycle
+### 7.3. Publishing via the `deploy` Lifecycle
 
-Chạy:
+Run:
 
 ~~~bash
 ./mvnw deploy
 ~~~
 
-Maven thực thi các phase trước đó trong default lifecycle, bao gồm compile, test, package, verify và deploy theo plugin binding/configuration. Vì vậy, deploy thường vừa build/test vừa upload artifact và metadata lên repository.
+Maven executes preceding phases in the default lifecycle, including compile, test, package, verify, and deploy per plugin bindings/configuration. Thus, `deploy` both builds/tests and uploads artifacts and metadata to the repository.
 
-Nếu cần chỉ tạo artifact local để kiểm tra, có thể dùng package hoặc install theo mục đích. install đưa artifact vào local Maven repository; deploy đưa artifact tới remote repository đã cấu hình. Hai bước này không giống nhau.
+If you only want to create a local artifact for inspection, use `package` or `install` as appropriate. `install` places the artifact into the local Maven repository; `deploy` sends the artifact to the configured remote repository. The two steps are not the same.
 
-### 7.4. Phân biệt local install và remote deploy
+### 7.4. Distinguishing Local Install from Remote Deploy
 
-| Lệnh | Đích | Người tiêu thụ |
+| Command | Target | Consumers |
 |---|---|---|
-| mvnw package | Thư mục target của project | Người build kiểm tra artifact cục bộ |
-| mvnw install | Local Maven repository của người dùng | Các project build trên cùng máy |
-| mvnw deploy | Remote repository trong distributionManagement hoặc cấu hình deploy | Các consumer được cấp quyền truy cập |
+| `mvnw package` | Project's `target` directory | Builder inspecting artifact locally |
+| `mvnw install` | User's local Maven repository | Project builds on the same machine |
+| `mvnw deploy` | Remote repository in `distributionManagement` or deploy config | Consumers granted access |
 
-Không nên dùng local install như bằng chứng release đã được công bố. Máy khác không tự nhìn thấy artifact trong local Maven repository của bạn.
+Do not treat local install as proof a release was published. Other machines cannot automatically see artifacts inside your local Maven repository.
 
-## 8. Triển khai ứng dụng là đưa artifact vào runtime environment
+## 8. Application Deployment Means Putting Artifacts into a Runtime Environment
 
-### 8.1. Ứng dụng có entry point và runtime contract
+### 8.1. Applications Have Entry Points and Runtime Contracts
 
-Một ứng dụng Java thường có main class hoặc launcher do framework cung cấp. Ví dụ:
+A Java application normally has a main class or a framework-provided launcher. Example:
 
 ~~~java
 package com.example.order;
@@ -443,24 +443,24 @@ public class OrderApplication {
 }
 ~~~
 
-Để triển khai, cần biết cách khởi chạy và tham số JVM, Java runtime version, dependency runtime, resource, port/protocol, network access, cấu hình môi trường, secrets, quyền truy cập, health check, logging, metrics, shutdown behavior và tài nguyên CPU/RAM. Chỉ có JAR không đảm bảo các điều kiện này đã được đáp ứng.
+To deploy, you need to know launch commands and JVM flags, Java runtime version, runtime dependencies, resources, ports/protocols, network access, environment configuration, secrets, permissions, health checks, logging, metrics, shutdown behavior, and CPU/RAM resources. Having only a JAR does not guarantee those requirements are met.
 
-### 8.2. Các dạng artifact ứng dụng
+### 8.2. Types of Application Artifacts
 
-| Dạng | Đặc điểm | Khi phù hợp |
+| Form | Characteristics | When Appropriate |
 |---|---|---|
-| Thin executable JAR | JAR ứng dụng, dependency được cung cấp bên ngoài | Ứng dụng đơn giản hoặc distribution có thư mục lib/script |
-| Fat/uber JAR | Gộp dependency vào một archive | Muốn triển khai một file, plugin xử lý resource/metadata đúng |
-| Framework executable JAR | Archive có launcher và cấu trúc theo framework | Ứng dụng dùng framework hỗ trợ kiểu đóng gói này |
-| Application distribution | JAR, dependency và script trong ZIP/TAR | Cần JVM options, script, nhiều file runtime |
-| Container image | Ứng dụng cùng runtime/base image và file cần thiết | Triển khai trên container platform hoặc orchestration |
-| Native image/package | Executable hoặc package theo công cụ/framework | Khi cần mô hình runtime/native cụ thể và đã đánh giá trade-off |
+| Thin executable JAR | Application JAR with dependencies supplied externally | Simple apps or distributions with a `lib/` folder and scripts |
+| Fat/uber JAR | Bundles dependencies into one archive | Single-file deployment where plugins handle resources/metadata properly |
+| Framework executable JAR | Archive with framework-defined launcher and layout | Apps built on frameworks supporting this packaging style |
+| Application distribution | JARs, dependencies, and scripts in ZIP/TAR | Needs JVM options, launch scripts, multiple runtime files |
+| Container image | App paired with runtime/base image and required files | Deploying to container platforms or orchestrators |
+| Native image/package | Tool/framework-specific executable or package | When specific native/runtime tradeoffs have been evaluated |
 
-Không có một dạng duy nhất phù hợp mọi ứng dụng. Lựa chọn phụ thuộc nền tảng vận hành, cách quản lý runtime, nhu cầu scale, startup, observability và quy trình cập nhật.
+No single format fits every application. Choice depends on the operational platform, runtime management, scaling needs, startup characteristics, observability, and update workflows.
 
-### 8.3. Application distribution với Gradle
+### 8.3. Application Distributions with Gradle
 
-Gradle Application plugin có thể tạo distribution chứa application JAR, runtime dependency và script:
+The Gradle Application plugin creates a distribution containing the application JAR, runtime dependencies, and launch scripts:
 
 ~~~kotlin
 plugins {
@@ -472,13 +472,13 @@ application {
 }
 ~~~
 
-Chạy ứng dụng trong build:
+Run the application during build:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-Tạo distribution:
+Create distributions:
 
 ~~~bash
 ./gradlew installDist
@@ -486,56 +486,56 @@ Tạo distribution:
 ./gradlew distTar
 ~~~
 
-Distribution thường có thư mục bin chứa script và lib chứa JAR. Script giúp thiết lập classpath và gọi main class. Artifact distribution có thể được upload như build artifact hoặc đưa vào package/deployment process.
+A distribution typically has a `bin` directory with scripts and a `lib` directory with JARs. Scripts set up the classpath and invoke the main class. Distribution artifacts can be uploaded as build artifacts or fed into packaging/deployment pipelines.
 
-### 8.4. Executable JAR không đồng nghĩa đã deploy
+### 8.4. An Executable JAR Does Not Mean Deployed
 
-Một JAR có Main-Class có thể chạy bằng java -jar nếu runtime dependency được cung cấp. Nhưng nó chưa được triển khai chỉ vì lệnh chạy thử thành công trên máy developer.
+A JAR with `Main-Class` can run via `java -jar` if runtime dependencies are supplied. However, it is not deployed merely because a test run succeeded on a developer machine.
 
-Deployment còn cần đặt artifact vào môi trường đích, cấp cấu hình, secrets, network policy, quyền truy cập, tài nguyên và cách giám sát. Một ứng dụng chạy trong terminal local có thể thất bại trong container nếu thiếu certificate, timezone, filesystem permission hoặc biến môi trường.
+Deployment also requires placing the artifact in the target environment, supplying configuration, secrets, network policies, permissions, resources, and monitoring. An application that runs in a local terminal can fail in a container if certificates, timezone, filesystem permissions, or environment variables are missing.
 
-## 9. Cấu hình ứng dụng theo môi trường
+## 9. Environment-Specific Application Configuration
 
-### 9.1. Không đóng cứng cấu hình production vào artifact
+### 9.1. Do Not Hard-Code Production Config into Artifacts
 
-Một artifact nên có thể được dùng ở nhiều môi trường nếu thiết kế cho phép. Cấu hình thay đổi theo môi trường như database URL, endpoint, feature flag và log level thường được truyền từ bên ngoài.
+A single artifact should work across multiple environments when designed properly. Environment-varying configuration such as database URLs, endpoints, feature flags, and log levels are normally supplied externally.
 
-Ví dụ, ứng dụng có thể đọc environment variables:
+For instance, the application can read environment variables:
 
 ~~~java
 String databaseUrl = System.getenv("DATABASE_URL");
 String portValue = System.getenv().getOrDefault("PORT", "8080");
 ~~~
 
-Hoặc dùng system properties:
+Or use system properties:
 
 ~~~bash
 java -Dapp.environment=staging -jar order-service.jar
 ~~~
 
-Cấu hình thực tế phụ thuộc framework, nhưng nguyên tắc chung là tách code/artifact khỏi giá trị môi trường có thể thay đổi.
+Exact configuration depends on the framework, yet the general principle is separating code/artifacts from mutable environment values.
 
-### 9.2. Secrets cần được cấp an toàn
+### 9.2. Secrets Must Be Supplied Securely
 
-Không đặt password, token, private key hoặc credential production trong source code, JAR, Version Catalog/POM, file properties được commit, Docker image layer công khai hoặc build log.
+Never put production passwords, tokens, private keys, or credentials inside source code, JARs, Version Catalogs/POMs, committed properties files, public Docker image layers, or build logs.
 
-Dùng secret manager, CI/CD secret store hoặc cơ chế cấp credential của nền tảng triển khai. Hạn chế quyền của từng secret và tránh in giá trị vào log.
+Use a secret manager, CI/CD secret store, or the deployment platform's credential injection. Scope each secret tightly and avoid printing values to logs.
 
-### 9.3. Config mặc định và config bên ngoài
+### 9.3. Default Config and External Config
 
-Có thể đóng gói default properties trong resource, sau đó cho phép external config ghi đè. Thứ tự ưu tiên phải được định nghĩa rõ để người vận hành biết giá trị nào thắng khi có nhiều nguồn. Không nên để cấu hình cùng key được đọc theo thứ tự không rõ ràng.
+Default properties can be packaged inside resources while allowing external configuration to override them. Precedence order must be clearly defined so operators know which value wins across multiple sources. Avoid reading identical keys from ambiguous precedence orders.
 
-### 9.4. Một artifact, nhiều môi trường
+### 9.4. One Artifact, Multiple Environments
 
-Một pipeline tốt thường build artifact một lần từ source revision đã xác định, sau đó đưa cùng artifact qua các môi trường dev/test/staging/production với cấu hình riêng. Điều này giảm nguy cơ mỗi môi trường chạy một binary khác nhau do build lại với property khác.
+A well-designed pipeline builds the artifact once from a verified source revision, then promotes that same artifact through dev/test/staging/production with environment-specific configs. This reduces the risk of environments running different binaries caused by rebuilding with different properties.
 
-Nếu build cần tạo artifact riêng theo môi trường, hãy ghi rõ lý do và lưu metadata/provenance tương ứng. Không nên mặc định build lại cho production nếu mục tiêu là promote cùng một artifact đã được kiểm thử.
+If a build must produce distinct per-environment artifacts, document why and preserve matching metadata/provenance. Do not default to rebuilding for production when the goal is promoting a single tested artifact.
 
-## 10. Container image và triển khai ứng dụng
+## 10. Container Images and Application Deployment
 
-### 10.1. Container image đóng gói runtime contract
+### 10.1. Container Images Package the Runtime Contract
 
-Một container image thường chứa ứng dụng, runtime hoặc base image, thư viện hệ thống và lệnh khởi chạy. Ví dụ Dockerfile đơn giản:
+A container image typically holds the application, runtime or base image, system libraries, and startup command. Simple Dockerfile example:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -544,31 +544,31 @@ COPY build/libs/order-service.jar app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Ví dụ này minh họa image có JRE 21 và JAR ứng dụng. Trong production cần pin base image theo digest hoặc version policy phù hợp, quét image, chạy bằng user ít quyền, quản lý certificate/timezone và không nhúng secret vào image.
+This example illustrates an image with JRE 21 and the application JAR. In production, pin base images by digest or an appropriate version policy, scan images, run as a least-privilege user, manage certificates/timezones, and never bake secrets into images.
 
-### 10.2. Build image và deploy image là hai bước
+### 10.2. Building an Image and Deploying an Image Are Two Steps
 
-- Build image: tạo container image từ JAR, base image và các lớp filesystem.
-- Push image: đưa image lên container registry.
-- Deploy image: cấu hình nền tảng chạy image, số replica, resource limit, network, secret và health check.
-- Rollout: thay workload đang chạy bằng version mới theo chiến lược được chọn.
+- Build image: create container image from JAR, base image, and filesystem layers.
+- Push image: upload image to a container registry.
+- Deploy image: configure the platform to run the image, replica counts, resource limits, networking, secrets, and health checks.
+- Rollout: replace running workloads with the new version using the selected strategy.
 
-Push image thành công chưa có nghĩa workload đã được triển khai thành công. Deployment có thể bị từ chối, container crash, health check fail hoặc không kết nối được dịch vụ phụ trợ.
+A successful image push does not mean the workload deployed cleanly. Deployments can be rejected, containers can crash, health checks can fail, or dependent services can be unreachable.
 
-### 10.3. Tag image và tính bất biến
+### 10.3. Image Tags and Immutability
 
-Tag như latest hoặc staging có thể được di chuyển sang digest khác theo thời gian. Đối với release cần truy vết, nên lưu digest image và dùng định danh bất biến khi promote/rollback.
+Tags like `latest` or `staging` can be moved to point to different digests over time. For traceable releases, record image digests and use immutable identifiers when promoting/rolling back.
 
 ~~~text
 registry.example.com/order-service:2.4.1
 registry.example.com/order-service@sha256:...
 ~~~
 
-Tag thuận tiện cho con người, digest định danh chính xác nội dung image. Chính sách cụ thể tùy registry và deployment platform.
+Tags are convenient for humans; digests uniquely identify image contents. Specific policies depend on the registry and deployment platform.
 
-## 11. Publish artifact ứng dụng và deploy là hai hoạt động có thể tách rời
+## 11. Publishing Application Artifacts and Deploying Can Be Decoupled
 
-Ứng dụng cũng có thể được lưu trong artifact repository. Ví dụ CI upload executable JAR hoặc distribution ZIP vào repository để một deployment job lấy về. Việc publish ở đây là lưu trữ và phân phối file; deployment là cài đặt/cập nhật runtime.
+Applications can also be stored in an artifact repository. For example, CI uploads an executable JAR or distribution ZIP to a repository for a deployment job to retrieve. Publishing here is storing and distributing the file; deployment is installing/updating the runtime.
 
 ~~~text
 Commit / Tag
@@ -595,43 +595,43 @@ Promote same artifact to production
 Monitor / rollback if required
 ~~~
 
-Đối với library, publish lên repository thường là hành động cung cấp version mới cho consumer. Đối với application, upload artifact là một phần trong chuỗi triển khai; cần bước đưa nó vào môi trường chạy.
+For a library, publishing to a repository makes a new version available to consumers. For an application, uploading the artifact is one stage in the delivery chain; an additional step must place it into the runtime environment.
 
-## 12. Versioning ứng dụng và release strategy
+## 12. Application Versioning and Release Strategies
 
-### 12.1. Application version
+### 12.1. Application Version
 
-Ứng dụng cũng cần version để truy vết release. Version có thể theo semantic versioning, calendar versioning hoặc chính sách nội bộ. Ngoài version hiển thị, release nên lưu Git commit/tag, build run ID, artifact checksum, dependency lock/graph, build tool và JDK version, image digest nếu có, migration/version schema liên quan.
+Applications also need versions for release traceability. Versions can follow semantic versioning, calendar versioning, or internal policy. Beyond the display version, a release should record Git commit/tag, build run ID, artifact checksums, dependency lock/graph, build tool and JDK versions, image digest if applicable, and related schema/migration versions.
 
-Những thông tin này giúp biết chính xác code và dependency nào đang chạy trong production.
+This record reveals the exact code and dependencies running in production.
 
-### 12.2. Version library và version application có thể độc lập
+### 12.2. Library Versions and Application Versions Can Be Independent
 
-Một ứng dụng có thể phụ thuộc money-core 2.4.1 nhưng có version riêng 7.8.0. Khi phát hành money-core 2.4.2, application không tự động đổi version dependency cho đến khi build được cập nhật và phát hành theo quy trình của ứng dụng.
+An application may depend on `money-core` `2.4.1` while carrying its own version `7.8.0`. When `money-core` `2.4.2` is released, the application does not automatically change its dependency version until its build is updated and released through the application's workflow.
 
-Ngược lại, một application release có thể thay đổi code mà không phát hành library mới. Hai chu kỳ release phục vụ hai consumer khác nhau.
+Conversely, an application release can change application code without releasing any new library. The two release cycles serve different consumers.
 
-### 12.3. Release candidate và promotion
+### 12.3. Release Candidates and Promotion
 
-Một release candidate của ứng dụng có thể được triển khai ở staging, kiểm tra smoke/integration, sau đó promote cùng artifact/image digest sang production. Nếu build lại ở mỗi môi trường, artifact có thể khác nhau do dependency, timestamp, configuration filtering hoặc môi trường build.
+An application release candidate can deploy to staging, pass smoke/integration checks, and then promote the exact same artifact/image digest to production. Rebuilding in each environment risks producing differing artifacts due to dependencies, timestamps, configuration filtering, or build environment differences.
 
-Với thư viện, release candidate có thể được publish vào staging repository để consumer test trước. Sau khi xác nhận, artifact được promote hoặc publish vào release repository theo chính sách bất biến.
+For libraries, release candidates can publish to a staging repository for consumer testing first. Once verified, the artifact is promoted or published to the immutable release repository.
 
-## 13. Repository phát hành và môi trường triển khai
+## 13. Release Repositories and Deployment Environments
 
-| Nơi lưu trữ | Vai trò | Đối tượng sử dụng |
+| Storage/Platform | Role | Users |
 |---|---|---|
-| Maven repository | Lưu JAR/POM và metadata theo coordinates | Maven/Gradle consumer |
-| Gradle-compatible repository | Lưu module, metadata và variants | Gradle consumer |
-| Artifact registry tổng quát | Lưu build outputs, ZIP/TAR, package hoặc release assets | CI/CD và người vận hành |
-| Container registry | Lưu container images theo tag/digest | Container runtime/orchestrator |
-| Deployment platform | Lưu trạng thái workload/configuration và quản lý rollout | Runtime/operator |
+| Maven repository | Stores JARs/POMs and metadata by coordinates | Maven/Gradle consumers |
+| Gradle-compatible repository | Stores modules, metadata, and variants | Gradle consumers |
+| General artifact registry | Stores build outputs, ZIP/TAR, packages, or release assets | CI/CD and operators |
+| Container registry | Stores container images by tag/digest | Container runtimes/orchestrators |
+| Deployment platform | Stores workload/configuration state and manages rollouts | Runtime/operators |
 
-Một repository có thể phục vụ nhiều loại artifact, nhưng policy cần phân biệt snapshot/release, quyền đọc/ghi và retention. Không cấp quyền publish cho mọi developer nếu tổ chức cần kiểm soát release production.
+One repository service can host multiple artifact types, yet policies must separate snapshots/releases, read/write rights, and retention. Do not grant publish rights to every developer if the organization requires controlled production releases.
 
-## 14. Gradle: tách publishing và application distribution
+## 14. Gradle: Separating Publishing from Application Distribution
 
-### 14.1. Library project
+### 14.1. Library Project
 
 ~~~kotlin
 plugins {
@@ -664,9 +664,9 @@ publishing {
 }
 ~~~
 
-Task publish sẽ tạo publication cho consumer. Không cần cấu hình main class nếu artifact chỉ là library.
+The `publish` task creates a publication for consumers. There is no need to configure a main class if the artifact is strictly a library.
 
-### 14.2. Application project
+### 14.2. Application Project
 
 ~~~kotlin
 plugins {
@@ -681,7 +681,7 @@ application {
 }
 ~~~
 
-Application plugin hỗ trợ run và tạo distribution. Ví dụ:
+The Application plugin supports `run` and distribution creation. Example:
 
 ~~~bash
 ./gradlew run
@@ -689,179 +689,179 @@ Application plugin hỗ trợ run và tạo distribution. Ví dụ:
 ./gradlew distZip
 ~~~
 
-Nếu tổ chức muốn lưu ZIP distribution trong artifact repository, có thể upload output distribution bằng pipeline hoặc cấu hình publication phù hợp. Nhưng bước triển khai vẫn cần đưa distribution vào môi trường chạy, cấu hình và khởi động ứng dụng.
+If the organization wants to archive the ZIP distribution in an artifact repository, pipelines can upload the distribution output or configure an appropriate publication. However, deployment still requires delivering the distribution to the runtime environment, configuring it, and starting the application.
 
-### 14.3. Không dùng một publication cho mọi mục tiêu mà không xác định consumer
+### 14.3. Do Not Use One Publication Pattern Without Identifying Consumers
 
-Gradle Maven Publish có thể publish cả library và application artifact. Việc plugin cho phép publish không có nghĩa artifact đó phù hợp làm dependency cho consumer. Hãy quyết định consumer cần một component API hay một gói triển khai có entry point và runtime dependency.
+Gradle Maven Publish can publish both library and application artifacts. Simply because the plugin permits publishing does not mean an artifact suits consumption as a library dependency. Decide whether consumers expect an API component or a deployable package with an entry point and runtime dependencies.
 
-## 15. Maven: tách install/deploy artifact khỏi deployment ứng dụng
+## 15. Maven: Separating Artifact Install/Deploy from Application Deployment
 
 ### 15.1. Library
 
-Với library project, POM mô tả coordinates và dependencies. Chạy:
+For a library project, the POM describes coordinates and dependencies. Run:
 
 ~~~bash
 ./mvnw verify
 ./mvnw deploy
 ~~~
 
-verify kiểm tra artifact qua các phase được cấu hình; deploy upload artifact và metadata lên repository đích.
+`verify` checks the artifact across configured phases; `deploy` uploads artifacts and metadata to the target repository.
 
 ### 15.2. Application
 
-Ứng dụng Maven có thể tạo executable JAR hoặc distribution qua plugin phù hợp. Sau khi package, CI có thể lưu file JAR/ZIP như artifact rồi chuyển sang deployment job.
+A Maven application can build an executable JAR or distribution via appropriate plugins. After packaging, CI can store the JAR/ZIP as an artifact and hand it off to a deployment job.
 
 ~~~bash
 ./mvnw package
 ~~~
 
-Lệnh này tạo package theo cấu hình project; nó không tự cài đặt ứng dụng lên production. Deployment có thể do container pipeline, script, Ansible, Kubernetes, service manager hoặc nền tảng khác thực hiện.
+This command creates the package per project configuration; it does not install the application to production. Deployment may be performed by container pipelines, scripts, Ansible, Kubernetes, service managers, or other platforms.
 
-### 15.3. Maven deploy không đồng nghĩa triển khai ứng dụng
+### 15.3. Maven `deploy` Does Not Mean Application Deployment
 
-Maven phase deploy có nghĩa đưa artifact của Maven project lên remote repository theo cấu hình. Nó không có nghĩa kết nối vào server production, restart service hoặc cập nhật workload. Tên phase dễ gây hiểu nhầm nếu không phân biệt ngữ cảnh build lifecycle với vận hành ứng dụng.
+The Maven `deploy` phase means uploading Maven project artifacts to a configured remote repository. It does not mean connecting to production servers, restarting services, or updating workloads. The phase name easily causes confusion if build lifecycles are not distinguished from application operations.
 
-## 16. Kiểm chứng trước khi phát hành thư viện
+## 16. Pre-Release Verification for Libraries
 
-Trước khi publish library, cần xác nhận artifact thực sự dùng được từ góc nhìn consumer.
+Before publishing a library, confirm the artifact actually works from a consumer's perspective.
 
-### 16.1. Build và test
+### 16.1. Build and Test
 
-Chạy test, kiểm tra Javadoc/source nếu yêu cầu và xác nhận không có lỗi API hoặc dependency. Với thư viện có nhiều module, kiểm tra các artifact liên quan được version nhất quán.
+Run tests, verify Javadoc/sources if required, and confirm there are no API or dependency errors. For multi-module libraries, verify related artifacts share consistent versioning.
 
-### 16.2. Kiểm tra publication metadata
+### 16.2. Inspect Publication Metadata
 
-Xác nhận POM/Gradle Module Metadata chứa đúng group/artifact/version, dependency và scope/variant, license và thông tin SCM nếu repository yêu cầu, sources/Javadoc artifacts nếu policy yêu cầu, và không chứa URL repository hoặc secret riêng của máy build.
+Confirm POM/Gradle Module Metadata contains accurate group/artifact/version, dependencies and scopes/variants, license and SCM details if required by the repository, sources/Javadoc artifacts if required by policy, and no local repository URLs or build-machine secrets.
 
-### 16.3. Kiểm tra consumer
+### 16.3. Consumer Verification
 
-Dùng project consumer độc lập để resolve đúng coordinates. Compile code sử dụng API public, chạy smoke test và xem dependency tree. Điều này phát hiện lỗi metadata mà test nội bộ có thể bỏ sót.
+Use an independent consumer project to resolve the exact coordinates. Compile code exercising the public API, run smoke tests, and inspect the dependency tree. This catches metadata bugs that internal tests can miss.
 
-### 16.4. Kiểm tra tính toàn vẹn và nguồn gốc
+### 16.4. Integrity and Origin Verification
 
-Tạo checksum của artifact cuối cùng, ký theo policy nếu cần, lưu provenance và release notes. Consumer hoặc repository policy có thể dùng thông tin đó để xác minh nguồn và nội dung.
+Compute checksums of the final artifact, sign per policy if needed, and record provenance and release notes. Consumers or repository policies can use these to verify origin and contents.
 
-## 17. Kiểm chứng trước khi triển khai ứng dụng
+## 17. Pre-Deployment Verification for Applications
 
-Một ứng dụng cần kiểm tra cả artifact lẫn điều kiện vận hành.
+An application requires verifying both the artifact and operational readiness.
 
-### 17.1. Artifact và runtime
+### 17.1. Artifact and Runtime
 
-- Đúng entry point hoặc launcher.
-- Đủ runtime dependencies.
-- Đúng Java runtime version.
-- Resource và file cần thiết được đóng gói.
-- Native dependency tương thích OS/architecture nếu có.
-- Image/package được tạo từ source revision dự kiến.
+- Correct entry point or launcher.
+- Complete runtime dependencies.
+- Correct Java runtime version.
+- Required resources and files packaged.
+- Native dependencies compatible with OS/architecture if any.
+- Image/package built from the expected source revision.
 
-### 17.2. Configuration và secrets
+### 17.2. Configuration and Secrets
 
-- Giá trị config bắt buộc đã được cấp.
-- Secrets lấy từ nguồn an toàn.
-- Không có secret bị nhúng vào JAR/image/log.
-- External config có quyền đọc đúng.
-- Cấu hình theo environment được review.
+- Mandatory config values supplied.
+- Secrets sourced securely.
+- No secrets baked into JARs/images/logs.
+- External configs have appropriate read permissions.
+- Environment-specific configuration reviewed.
 
-### 17.3. Readiness và health
+### 17.3. Readiness and Health
 
-- Ứng dụng khởi động thành công.
-- Health endpoint hoặc cơ chế kiểm tra tương đương hoạt động.
-- Kết nối database/message broker/service ngoài được xác nhận.
-- Log và metrics được thu thập.
-- Shutdown/restart hoạt động theo chính sách.
+- Application starts cleanly.
+- Health endpoint or equivalent check responds properly.
+- Connections to databases/message brokers/external services verified.
+- Logs and metrics collected.
+- Shutdown/restart behaves per policy.
 
-### 17.4. Rollout và rollback
+### 17.4. Rollout and Rollback
 
-Deployment plan cần xác định cập nhật tuần tự hay rolling/canary/blue-green, tiêu chí tiếp tục hoặc dừng rollout, thời gian quan sát và health threshold, cách quay về version/image digest trước, tương thích database schema giữa phiên bản cũ và mới, và ai có quyền thực hiện/xác nhận deployment.
+The deployment plan must specify sequential vs. rolling/canary/blue-green updates, criteria to advance or halt rollout, observation windows and health thresholds, how to revert to the prior version/image digest, database schema compatibility between old and new versions, and who is authorized to execute/approve deployments.
 
-Một container chạy được chưa chắc deployment hoàn tất. Cần kiểm tra ứng dụng đã sẵn sàng phục vụ và không gây lỗi cho hệ thống phụ thuộc.
+A running container does not guarantee a complete deployment. Verify the application is ready to serve and does not break dependent systems.
 
-## 18. Database migration và compatibility khi triển khai
+## 18. Database Migrations and Deployment Compatibility
 
-Ứng dụng thường phụ thuộc database schema. Nếu version mới yêu cầu cột hoặc bảng chưa tồn tại, rollout có thể thất bại. Nếu migration phá tương thích ngay trong lúc instance cũ vẫn đang chạy, rolling deployment có thể gây lỗi.
+Applications often depend on database schemas. If a new version requires columns or tables that do not yet exist, rollout fails. If a migration breaks compatibility immediately while old instances are still running, rolling deployments can fail.
 
-Một chiến lược thường dùng là expand-and-contract:
+A common strategy is expand-and-contract:
 
-1. Thêm schema mới theo cách vẫn tương thích với application version đang chạy.
-2. Deploy application version có thể đọc/ghi theo schema chuyển tiếp.
-3. Migrate dữ liệu hoặc chuyển dần traffic.
-4. Xác nhận không còn instance/code cũ cần schema cũ.
-5. Loại bỏ schema cũ ở release sau.
+1. Add new schema changes in a manner compatible with the currently running application version.
+2. Deploy an application version capable of reading/writing against the transitional schema.
+3. Migrate data or shift traffic gradually.
+4. Confirm no old instances/code still require the legacy schema.
+5. Remove the legacy schema in a subsequent release.
 
-Không phải migration nào cũng cần nhiều giai đoạn, nhưng với deployment không downtime hoặc rolling rollout, cần xem xét compatibility giữa application version và schema version.
+Not every migration requires multiple phases, yet zero-downtime or rolling rollouts require evaluating compatibility between application versions and schema versions.
 
-Thư viện cũng có thể ảnh hưởng serialization hoặc schema contract, nhưng việc migrate database của ứng dụng tiêu thụ thường thuộc trách nhiệm deployment/application chứ không phải library publish đơn thuần.
+Libraries can also affect serialization or schema contracts, though migrating a consuming application's database belongs to application/deployment responsibility rather than library publishing alone.
 
-## 19. Promotion, rollback và truy vết release
+## 19. Promotion, Rollback, and Release Traceability
 
-### 19.1. Promote cùng artifact
+### 19.1. Promoting the Same Artifact
 
-Một quy trình an toàn thường build một lần, test artifact, sau đó promote cùng artifact qua các môi trường. Lưu checksum/digest giúp xác nhận staging và production nhận đúng nội dung đã kiểm thử.
+A safe workflow builds once, tests the artifact, and promotes that same artifact across environments. Recording checksums/digests confirms staging and production receive the exact tested contents.
 
-Với library, staging repository có thể giữ release candidate để consumer thử. Khi được chấp thuận, artifact được chuyển sang release repository theo policy.
+For libraries, a staging repository can hold release candidates for consumer testing. Once approved, the artifact moves to the release repository per policy.
 
-Với application, registry có thể lưu image và digest. Deployment staging dùng digest đó; production promote cùng digest thay vì build lại từ source.
+For applications, a registry can store images and digests. Staging deployment uses that digest; production promotes the same digest rather than rebuilding from source.
 
-### 19.2. Rollback ứng dụng
+### 19.2. Application Rollback
 
-Rollback thường là triển khai lại application version hoặc image digest trước. Cần đảm bảo artifact cũ vẫn được lưu, cấu hình tương thích với version cũ, database migration không làm version cũ không thể chạy, secrets và external contracts vẫn hợp lệ, health check và monitoring xác nhận rollback thành công.
+Rollback typically means redeploying the previous application version or image digest. Ensure old artifacts remain stored, configuration remains compatible with the old version, database migrations do not prevent the old version from running, secrets and external contracts remain valid, and health checks and monitoring confirm rollback success.
 
-### 19.3. Rollback thư viện
+### 19.3. Library Rollback
 
-Library release đã publish thường không nên bị xóa hoặc ghi đè vì consumer có thể đang phụ thuộc vào nó. Nếu release có lỗi, phát hành version sửa lỗi và hướng dẫn consumer nâng cấp. Consumer có thể pin về version trước trong khi chờ bản mới.
+Published library releases should generally not be deleted or overwritten because consumers may already depend on them. When a release has a bug, publish a fix version and guide consumers to upgrade. Consumers can pin back to a prior version while awaiting the fix.
 
-Với repository nội bộ, policy có thể cho phép quarantine hoặc deprecate một release, nhưng không nên thay byte của cùng coordinates/version mà không có quy trình thông báo và xử lý rõ ràng.
+For internal repositories, policy may permit quarantining or deprecating a release, yet never swap bytes at the same coordinates/version without a clear notification and remediation process.
 
-## 20. Bảo mật và quyền trong hai quy trình
+## 20. Security and Permissions Across Both Workflows
 
-Library publishing và application deployment thường cần quyền khác nhau.
+Library publishing and application deployment typically require different permissions.
 
-| Quyền | Library release | Application deployment |
+| Permission | Library release | Application deployment |
 |---|---|---|
-| Ghi artifact repository | Có thể cần | Có thể cần để lưu build output |
-| Ghi container registry | Không nhất thiết | Thường cần nếu deploy container |
-| Truy cập production secrets | Không cần cho compile/publish thông thường | Chỉ job/runtime được cấp quyền phù hợp |
-| Thay đổi production workload | Không cần | Chỉ deployment identity/operator có quyền |
-| Ký artifact | Theo release policy | Theo release/image policy |
-| Xóa/ghi đè release | Thường bị hạn chế | Tag có thể thay đổi theo policy; digest nên được truy vết bất biến |
+| Write artifact repository | May be needed | May be needed to store build outputs |
+| Write container registry | Not necessarily | Usually needed if deploying containers |
+| Access production secrets | Not needed for routine compile/publish | Only authorized deployment jobs/runtimes |
+| Modify production workloads | Not needed | Only authorized deployment identities/operators |
+| Sign artifacts | Per release policy | Per release/image policy |
+| Delete/overwrite releases | Usually restricted | Tags may update per policy; digests should be immutably tracked |
 
-Không nên cấp cho job build từ pull request không tin cậy quyền publish release hoặc deploy production. Tách build/test, publish và deployment theo trust boundary giúp giảm rủi ro khi mã thay đổi chưa được review.
+Never grant untrusted pull request build jobs permission to publish releases or deploy to production. Separating build/test, publishing, and deployment across trust boundaries reduces risk when unreviewed code changes arrive.
 
-Credentials nên được giới hạn theo repository/environment, có thời hạn hoặc rotation theo policy. Không truyền secrets qua command line nếu có nguy cơ xuất hiện trong process list hoặc log; dùng cơ chế secret injection được nền tảng hỗ trợ.
+Credentials should be scoped per repository/environment with expiration or rotation per policy. Do not pass secrets via command-line arguments if they risk appearing in process lists or logs; use platform-supported secret injection.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-- **Cho rằng build thành công là đã release.** Build chỉ tạo output; publish còn cần metadata, repository và quyền phát hành.
-- **Cho rằng Maven deploy là deploy ứng dụng.** Maven deploy upload artifact lên repository; deployment vận hành là bước khác.
-- **Cho rằng mọi JAR đều là library.** Executable JAR có thể là ứng dụng; vai trò phụ thuộc consumer và cách sử dụng.
-- **Cho rằng mọi executable JAR đều chứa dependency.** Thin JAR có thể cần classpath hoặc thư mục lib bên ngoài.
-- **Dùng SNAPSHOT làm dependency production không kiểm soát.** Nội dung có thể thay đổi giữa các lần resolve.
-- **Ghi đè release version đã publish.** Điều này phá tính bất biến, cache và khả năng tái lập.
-- **Không công bố dependency metadata.** Consumer có thể compile hoặc chạy thất bại dù JAR đã tải được.
-- **Chỉ test nội bộ library.** Consumer có thể gặp lỗi do POM/variants/API publication.
-- **Build lại artifact ở mỗi môi trường.** Các môi trường có thể chạy bytecode khác nhau; nên promote cùng artifact khi quy trình yêu cầu.
-- **Đưa production secrets vào JAR hoặc image.** Artifact có thể được lưu trữ/chia sẻ rộng và không nên chứa bí mật.
-- **Coi push image là deployment thành công.** Workload còn phải được khởi chạy, health check và giám sát.
-- **Không có kế hoạch rollback.** Release có thể gây lỗi dù build/test thành công.
-- **Bỏ qua database compatibility.** Schema thay đổi có thể làm rolling deployment hoặc rollback thất bại.
+- **Assuming a successful build means released.** Building only creates outputs; publishing requires metadata, repositories, and release permissions.
+- **Assuming Maven `deploy` means deploying an application.** Maven `deploy` uploads artifacts to a repository; operational deployment is a separate step.
+- **Assuming every JAR is a library.** Executable JARs can be applications; roles depend on consumers and usage.
+- **Assuming every executable JAR contains its dependencies.** Thin JARs may require an external classpath or `lib` directory.
+- **Using `SNAPSHOT` as an uncontrolled production dependency.** Contents can change between resolution runs.
+- **Overwriting already-published release versions.** This breaks immutability, caches, and reproducibility.
+- **Omitting dependency metadata.** Consumers may fail to compile or run even after downloading the JAR.
+- **Testing libraries solely internally.** Consumers may hit errors from POM/variants/API publication.
+- **Rebuilding artifacts per environment.** Environments may run different bytecode; promote the same artifact when workflow requires.
+- **Baking production secrets into JARs or images.** Artifacts are widely stored/shared and must never contain secrets.
+- **Treating an image push as a successful deployment.** Workloads must still launch, pass health checks, and be monitored.
+- **Having no rollback plan.** Releases can still fail even when builds/tests pass.
+- **Ignoring database compatibility.** Schema changes can break rolling deployments or rollbacks.
 
-## 22. Bảng chọn quy trình theo loại project
+## 22. Workflow Selection Table by Project Type
 
-| Loại project | Build output | Bước tiếp theo chính | Câu hỏi kiểm chứng |
+| Project type | Build output | Main next step | Verification question |
 |---|---|---|---|
-| Java library | JAR + POM/Module Metadata, có thể kèm sources/Javadoc | Publish lên Maven-compatible repository | Consumer resolve, compile và chạy được không? |
-| Shared platform/BOM | POM/platform metadata | Publish version policy cho nhiều consumer | Version constraints có đúng và nhất quán không? |
-| CLI application | Executable JAR hoặc application distribution | Phân phối package và cấu hình runtime | Lệnh khởi chạy và dependency có đầy đủ không? |
-| Web/service application | Executable JAR, distribution hoặc container image | Deploy vào server/container platform | Health, config, network và resource có đúng không? |
-| Batch application | JAR/image và job configuration | Đăng ký/chạy job trong scheduler | Input, retry, idempotency và output có đúng không? |
-| Framework/plugin extension | Plugin/library artifact và metadata | Publish để host application resolve | Host framework version và extension contract có tương thích không? |
+| Java library | JAR + POM/Module Metadata, optionally sources/Javadoc | Publish to Maven-compatible repository | Can consumers resolve, compile, and run? |
+| Shared platform/BOM | POM/platform metadata | Publish version policy for multiple consumers | Are version constraints accurate and consistent? |
+| CLI application | Executable JAR or application distribution | Distribute package and configure runtime | Are launch commands and dependencies complete? |
+| Web/service application | Executable JAR, distribution, or container image | Deploy to server/container platform | Are health, config, network, and resources right? |
+| Batch application | JAR/image and job configuration | Register/run job in scheduler | Are inputs, retries, idempotency, and outputs right? |
+| Framework/plugin extension | Plugin/library artifact and metadata | Publish for host application resolution | Are host framework version and extension contract compatible? |
 
-## 23. Ví dụ: một repository có library và application
+## 23. Example: A Repository Containing a Library and an Application
 
-Giả sử hệ thống có hai project Gradle: domain là thư viện dùng chung và application là chương trình chạy.
+Suppose a system has two Gradle projects: `domain` as a shared library and `application` as a runnable program.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 order-platform/
@@ -872,7 +872,7 @@ order-platform/
     └── build.gradle.kts
 ~~~
 
-Module domain:
+Module `domain`:
 
 ~~~kotlin
 plugins {
@@ -893,7 +893,7 @@ publishing {
 }
 ~~~
 
-Module application:
+Module `application`:
 
 ~~~kotlin
 plugins {
@@ -912,16 +912,16 @@ dependencies {
 }
 ~~~
 
-Hai version độc lập:
+Two independent versions:
 
-- order-domain 1.5.0 là version của library contract.
-- order application 4.2.0 là version của ứng dụng được triển khai.
+- `order-domain` `1.5.0` is the version of the library contract.
+- `order` application `4.2.0` is the version of the deployed application.
 
-Khi domain được cập nhật, application cần build/test lại với version hoặc project output tương ứng. Sau đó application có thể tạo distribution hoặc container image để triển khai. Publish domain không tự deploy application; build application cũng không tự phát hành domain lên repository trừ khi pipeline được cấu hình rõ.
+When `domain` updates, `application` must rebuild/retest against the updated version or project output. `application` can then produce a distribution or container image for deployment. Publishing `domain` does not automatically deploy `application`; building `application` does not automatically release `domain` to a repository unless the pipeline explicitly configures it.
 
-## 24. Ví dụ pipeline: library release
+## 24. Example Pipeline: Library Release
 
-Một pipeline library release có thể gồm:
+A library release pipeline might look like:
 
 ~~~text
 Checkout tagged source
@@ -954,11 +954,11 @@ Publish immutable release
 Release notes / announce to consumers
 ~~~
 
-Các bước cụ thể phụ thuộc repository và chính sách tổ chức. Điểm quan trọng là consumer metadata/API phải được xác nhận trước khi publish, và release version phải bất biến sau khi công bố.
+Exact steps depend on repository and organizational policy. What matters is verifying consumer metadata/APIs before publishing, and keeping release versions immutable after publication.
 
-## 25. Ví dụ pipeline: application deployment
+## 25. Example Pipeline: Application Deployment
 
-Một pipeline ứng dụng có thể gồm:
+An application pipeline might look like:
 
 ~~~text
 Checkout source revision
@@ -992,45 +992,45 @@ Monitor rollout
         +---- unhealthy --> Rollback / investigate
 ~~~
 
-Artifact repository hoặc container registry là nơi lưu trữ; deployment platform là nơi quản lý workload đang chạy. Pipeline cần tách quyền publish khỏi quyền deploy và chỉ cấp quyền production ở bước được kiểm soát.
+An artifact repository or container registry is a storage location; the deployment platform manages running workloads. Pipelines must separate publish permissions from deploy permissions and grant production permissions only at controlled stages.
 
-## 26. Bài tập vận dụng
+## 26. Practice Exercise
 
-Một tổ chức có thư viện order-domain và ứng dụng order-service. Thư viện cung cấp public API cho nhiều ứng dụng nội bộ; order-service sử dụng thư viện, kết nối PostgreSQL và chạy trong container.
+An organization has the `order-domain` library and the `order-service` application. The library provides a public API for multiple internal applications; `order-service` uses the library, connects to PostgreSQL, and runs in a container.
 
-Hãy xác định:
+Determine:
 
-1. Artifact nào nên được phát hành như library và coordinates gồm những thành phần nào?
-2. Vì sao library release cần POM hoặc Gradle Module Metadata ngoài JAR?
-3. Khi public API của thư viện thay đổi không tương thích, version nên phản ánh điều gì?
-4. Consumer test giúp phát hiện vấn đề nào mà unit test nội bộ có thể bỏ sót?
-5. Vì sao không nên ghi đè nội dung của cùng release coordinates/version?
-6. publishToMavenLocal, Maven install và remote deploy khác nhau như thế nào?
-7. Executable JAR của order-service cần những điều kiện runtime nào?
-8. Vì sao publish JAR lên artifact repository chưa có nghĩa service đã được triển khai?
-9. Cấu hình database và password nên được cấp vào container bằng cách nào?
-10. Vì sao nên promote cùng image digest từ staging sang production?
-11. Nếu database schema thay đổi, cần kiểm tra compatibility với application version cũ ra sao?
-12. Library release lỗi và application deployment lỗi có chiến lược rollback khác nhau ở điểm nào?
-13. Job nào nên có quyền ghi release repository và job nào cần quyền thay đổi production workload?
-14. Những thông tin nào cần lưu để truy vết một application release đang chạy?
+1. Which artifact should be released as a library, and what components make up its coordinates?
+2. Why does a library release require a POM or Gradle Module Metadata in addition to the JAR?
+3. When the library's public API makes an incompatible change, what should its version reflect?
+4. Which issues do consumer tests catch that internal unit tests may miss?
+5. Why should contents at the same release coordinates/version never be overwritten?
+6. How do `publishToMavenLocal`, Maven `install`, and remote `deploy` differ?
+7. Which runtime conditions does the `order-service` executable JAR require?
+8. Why does publishing a JAR to an artifact repository not mean the service has been deployed?
+9. How should database config and passwords be supplied to the container?
+10. Why promote the exact same image digest from staging to production?
+11. If the database schema changes, how must compatibility with the old application version be verified?
+12. How do rollback strategies differ between a buggy library release and a buggy application deployment?
+13. Which job should hold write permission to the release repository, and which job needs permission to alter production workloads?
+14. Which information must be recorded to trace a running application release?
 
-Có thể thực hành bằng cách tạo một Gradle Java Library project và một Application project phụ thuộc vào nó. Publish library vào Maven local, tạo consumer project resolve coordinates, sau đó tạo application distribution. Cuối cùng, đóng gói ứng dụng thành container image thử nghiệm và phân biệt rõ bước build image, push image và chạy workload.
+You can practice by creating a Gradle Java Library project and an Application project depending on it. Publish the library to Maven local, create a consumer project resolving the coordinates, and then create an application distribution. Finally, package the application into a test container image and clearly distinguish building the image, pushing the image, and running the workload.
 
-## 27. Nguyên tắc duy trì lâu dài
+## 27. Long-Term Maintenance Principles
 
-- Xác định consumer trước khi chọn cách phát hành artifact.
-- Giữ tọa độ và release version của library ổn định, bất biến.
-- Công bố dependency metadata, variants và tài liệu API đúng.
-- Dùng versioning phản ánh mức compatibility của public contract.
-- Kiểm tra library từ một consumer độc lập trước khi publish.
-- Tách repository release, snapshot và staging theo policy.
-- Cấp credentials publish qua secret store và giới hạn quyền.
-- Chọn application package theo runtime/deployment platform.
-- Tách cấu hình môi trường và secrets khỏi artifact.
-- Build artifact một lần rồi promote cùng artifact/digest khi quy trình yêu cầu.
-- Kiểm tra health, observability, resource và database compatibility sau deploy.
-- Lưu checksum, signature, provenance, source revision và release metadata.
-- Chuẩn bị rollback trước khi triển khai thay đổi có rủi ro.
+- Identify consumers before choosing how to release an artifact.
+- Keep library coordinates and release versions stable and immutable.
+- Publish accurate dependency metadata, variants, and API documentation.
+- Use versioning that reflects compatibility of the public contract.
+- Verify libraries from an independent consumer before publishing.
+- Separate release, snapshot, and staging repositories per policy.
+- Supply publish credentials through secret stores and restrict permissions.
+- Select application packaging based on runtime/deployment platforms.
+- Separate environment configuration and secrets from artifacts.
+- Build artifacts once and promote the same artifact/digest when required by workflow.
+- Verify health, observability, resources, and database compatibility after deployment.
+- Retain checksums, signatures, provenance, source revisions, and release metadata.
+- Prepare rollback plans prior to deploying risky changes.
 
-Phát hành thư viện là công bố một thành phần có contract để consumer tích hợp; triển khai ứng dụng là đưa một chương trình vào môi trường runtime và chịu trách nhiệm cho hoạt động của nó. Khi giữ rõ hai mục tiêu này, nhóm có thể dùng đúng cơ chế publish của Gradle/Maven cho library, đúng distribution/container/deployment workflow cho application, đồng thời quản lý version, metadata, bảo mật và rollback theo trách nhiệm của từng loại artifact.
+Publishing a library means releasing a contracted component for consumers to integrate; deploying an application means placing a program into a runtime environment and taking responsibility for operating it. Keeping these two goals distinct lets teams use the right Gradle/Maven publishing mechanisms for libraries and the right distribution/container/deployment workflows for applications, while managing versioning, metadata, security, and rollbacks appropriately for each artifact type.

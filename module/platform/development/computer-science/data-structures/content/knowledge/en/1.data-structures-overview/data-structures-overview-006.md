@@ -1,75 +1,75 @@
-# Cấu trúc tĩnh, động, khả biến và bất biến
+# Static, Dynamic, Mutable, and Immutable Structures
 
-Trong học phần **Cấu trúc dữ liệu (COMPUTER_SCIENCE_DATA_STRUCTURES)**, việc chọn mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap hay đồ thị không chỉ phụ thuộc vào thao tác tìm kiếm hoặc chèn/xóa. Hai câu hỏi nền tảng khác cũng ảnh hưởng trực tiếp đến thiết kế: **kích thước cấu trúc có thể thay đổi như thế nào** và **trạng thái đã tạo có được sửa tại chỗ hay không**.
+In the **Data Structures (COMPUTER_SCIENCE_DATA_STRUCTURES)** module, choosing among arrays, linked lists, stacks, queues, hash tables, trees, heaps, or graphs does not depend only on search or insertion/deletion operations. Two other foundational questions directly shape design: **how the size of a structure can change** and **whether an already-created state can be modified in place**.
 
-Bài này phân biệt bốn khái niệm thường dễ bị trộn lẫn: *tĩnh* (static), *động* (dynamic), *khả biến* (mutable) và *bất biến* (immutable). Từ đó, ta phân tích bất biến dữ liệu (*invariant*), chi phí thời gian/bộ nhớ và các tình huống lựa chọn cấu trúc phù hợp.
+This lesson distinguishes four concepts that are often mixed up: *static*, *dynamic*, *mutable*, and *immutable*. From there, we analyze data *invariants*, time/memory costs, and scenarios for choosing the right structure.
 
-## 1. Hai trục phân loại độc lập
+## 1. Two Independent Axes of Classification
 
-### 1.1. Tĩnh và động: khả năng thay đổi quy mô
+### 1.1. Static vs. Dynamic: Ability to Change Scale
 
-- **Cấu trúc có kích thước cố định (tĩnh theo kích thước):** số vị trí chứa phần tử hoặc dung lượng tối đa của một đối tượng được xác định khi đối tượng được tạo và không tự mở rộng. Muốn chứa nhiều hơn, thường phải tạo vùng lưu trữ hoặc đối tượng khác.
-- **Cấu trúc động:** số phần tử có thể tăng hoặc giảm trong lúc chương trình chạy. Cấu trúc có thể cấp phát/giải phóng nút, hoặc thay một vùng lưu trữ cũ bằng vùng lớn hơn khi cần.
+- **Fixed-size structure (statically sized):** the number of element slots or maximum capacity of an object is determined when the object is created and does not grow automatically. To hold more, you usually must allocate another storage region or object.
+- **Dynamic structure:** the number of elements can grow or shrink while the program runs. The structure can allocate/free nodes, or replace an older storage buffer with a larger one when needed.
 
-Ví dụ, một mảng khai báo `int a[8]` trong C có tám ô; dù thay giá trị từng ô, nó vẫn có độ dài cố định. Một danh sách liên kết có thể thêm nút mới mà không cần dời toàn bộ các nút đang có. Một *dynamic array* như `list` của Python có thể tăng độ dài, nhưng khi hết sức chứa của bộ đệm nội bộ, nó có thể phải cấp phát lại và sao chép các tham chiếu.
+For example, an array declared `int a[8]` in C has eight slots; even if you change individual slot values, it still has a fixed length. A linked list can add new nodes without moving existing nodes. A *dynamic array* like Python's `list` can grow in length, though when its internal buffer runs out of capacity, it may have to reallocate and copy references.
 
-**Phân biệt quan trọng:** “tĩnh/động” có nhiều nghĩa tùy ngữ cảnh. *Static allocation* và *dynamic allocation* nói về cách cấp phát bộ nhớ; *static array* và *dynamic array* thường nói về kích thước có thể thay đổi hay không. Một mảng có độ dài cố định vẫn có thể được cấp phát trên vùng nhớ động (*heap memory*). Đừng suy ra “cấp phát trên heap” thì cấu trúc nhất định co giãn được; **heap memory** cũng là khái niệm khác với **heap** — cấu trúc dữ liệu dùng trong hàng đợi ưu tiên.
+**Important distinction:** “static/dynamic” carries multiple meanings depending on context. *Static allocation* and *dynamic allocation* refer to how memory is allocated; *static array* and *dynamic array* usually refer to whether size can change. A fixed-length array can still be allocated on *heap memory*. Do not infer that “allocated on the heap” automatically means the structure is resizable; **heap memory** is also a different concept from a **heap** — the data structure used in priority queues.
 
-### 1.2. Khả biến và bất biến: có thay đổi trạng thái cũ không?
+### 1.2. Mutable vs. Immutable: Is the Old State Modified?
 
-- **Khả biến (mutable):** một đối tượng có thể được sửa *tại chỗ*, chẳng hạn gán lại phần tử, thêm hoặc xóa phần tử. Những tham chiếu khác trỏ đến cùng đối tượng sẽ quan sát được thay đổi.
-- **Bất biến (immutable):** sau khi tạo, trạng thái được xem là không thay đổi. Thao tác “cập nhật” phải tạo ra **phiên bản/giá trị mới**, còn phiên bản cũ giữ nguyên.
+- **Mutable:** an object can be modified *in place*, such as reassigning an element, adding, or removing elements. Other references pointing to the same object will observe the changes.
+- **Immutable:** after creation, the state is treated as unchanging. An “update” operation must create a **new version/value**, while the old version stays intact.
 
-Ví dụ: danh sách Python `[1, 2]` có thể `append(3)`; tuple `(1, 2)` không thể gán lại `tuple[0]`. Tuy nhiên, một tuple chứa danh sách vẫn có thể quan sát thấy thay đổi trong danh sách lồng bên trong: bất biến của **vỏ ngoài** chưa chắc là bất biến *sâu* của toàn bộ đồ thị đối tượng.
+For example, Python's list `[1, 2]` supports `append(3)`; the tuple `(1, 2)` cannot reassign `tuple[0]`. However, a tuple containing a list can still show changes inside the nested list: **outer-shell** immutability does not guarantee *deep* immutability across the entire object graph.
 
-**Tĩnh không đồng nghĩa bất biến; động không đồng nghĩa khả biến.** Một mảng cố định vẫn sửa được phần tử. Ngược lại, một danh sách liên kết bất biến có thể tạo phiên bản dài hơn bằng cách thêm nút mới trỏ đến đuôi cũ.
+**Static does not mean immutable; dynamic does not mean mutable.** A fixed-size array can still have its elements modified. Conversely, an immutable linked list can produce a longer version by prepending a new node pointing to the old tail.
 
-### 1.3. Ma trận bốn trường hợp
+### 1.3. Four-Case Matrix
 
-| Quy mô của cấu trúc | Khả biến | Bất biến |
+| Structure scale | Mutable | Immutable |
 |---|---|---|
-| **Cố định** | Mảng `int a[8]` trong C: luôn tám ô nhưng có thể thay giá trị từng ô. | Tuple Python gồm các giá trị bất biến: mỗi tuple giữ nguyên số phần tử và các tham chiếu trong nó. |
-| **Thay đổi được** | `list` Python, `ArrayList` Java, danh sách liên kết hoặc bảng băm có API thêm/xóa. | Danh sách liên kết bền vững (*persistent list*), vector bất biến: tạo phiên bản với số phần tử khác nhau mà vẫn giữ phiên bản cũ. |
+| **Fixed** | `int a[8]` array in C: always eight slots, yet each slot's value can change. | Python tuple of immutable values: each tuple keeps its element count and references unchanged. |
+| **Resizable** | Python `list`, Java `ArrayList`, linked list, or hash table with add/remove APIs. | Persistent linked list, immutable vector: creates versions with different element counts while keeping old versions. |
 
-Tính “động” ở cột bất biến mô tả **độ dài của các phiên bản trong một chuỗi thao tác**. Bản thân từng phiên bản bất biến không đổi độ dài sau khi tạo.
+The “dynamic” quality in the immutable column describes the **lengths of versions across a sequence of operations**. Each individual immutable version does not change length after creation.
 
-## 2. Kích thước (size), sức chứa (capacity) và bất biến cấu trúc
+## 2. Size, Capacity, and Structural Invariants
 
-Hai số đo rất dễ nhầm trong cấu trúc mảng:
+Two measurements are very easy to confuse in array-based structures:
 
-- **`size` / `length`:** số phần tử đang được sử dụng.
-- **`capacity`:** số ô có thể chứa ngay mà chưa cần cấp phát lại bộ đệm.
+- **`size` / `length`:** the number of elements currently in use.
+- **`capacity`:** the number of slots available immediately without reallocating the buffer.
 
-Một mảng động thường duy trì bất biến:
+A dynamic array typically maintains the invariant:
 
 ```text
 0 <= size <= capacity
-Các vị trí [0, size) chứa phần tử hợp lệ.
-Vùng [size, capacity) chưa thuộc dãy phần tử logic.
+Positions [0, size) hold valid elements.
+Region [size, capacity) does not belong to the logical sequence.
 ```
 
-Ví dụ giả định bộ đệm có `capacity = 4` và `size = 3`:
+Example assuming a buffer with `capacity = 4` and `size = 3`:
 
 ```text
-Chỉ số:     0     1     2     3
-Bộ đệm:   [ A ] [ B ] [ C ] [ - ]
-            \___________/
-             3 phần tử logic
+Index:     0     1     2     3
+Buffer:  [ A ] [ B ] [ C ] [ - ]
+           \___________/
+            3 logical elements
 ```
 
-Thêm `D` chỉ cần sử dụng ô trống. Khi thêm `E`, nếu bộ đệm đã đầy, cấu trúc phải xin bộ đệm mới (ví dụ sức chứa 8), sao chép bốn phần tử rồi ghi thêm `E`. Đây là mô hình minh họa; **mức tăng capacity cụ thể phụ thuộc cách triển khai và ngôn ngữ**, không phải mọi `list` đều tăng gấp đôi.
+Adding `D` simply uses the empty slot. When adding `E`, if the buffer is full, the structure must request a new buffer (e.g., capacity 8), copy the four elements, and write `E`. This is an illustrative model; **the exact capacity growth rate depends on the implementation and language**, not every `list` doubles.
 
-Nếu tăng sức chứa theo hệ số lớn hơn 1, chi phí sao chép của nhiều lần mở rộng được phân bổ trên nhiều lần `append`, cho độ phức tạp **O(1) trung bình khấu hao (amortized)** mỗi lần thêm cuối dãy. Nhưng một lần riêng lẻ trúng thời điểm mở rộng vẫn có thể tốn **O(n)**. Ngược lại, chèn tại đầu mảng động thường phải dịch chuyển khoảng `n` phần tử, nên có độ phức tạp O(n) ngay cả khi còn ô trống.
+If capacity grows by a factor greater than 1, the copying cost of occasional expansions is spread across many `append` calls, giving **O(1) amortized** complexity per append at the end. Yet a single call that hits an expansion can still cost **O(n)**. Conversely, inserting at the front of a dynamic array usually shifts around `n` elements, so it takes O(n) even when empty slots remain.
 
-Với danh sách liên kết đơn, mỗi nút chứa dữ liệu và tham chiếu `next`. Thêm ở đầu có thể O(1) mà không dời các nút khác, nhưng tìm phần tử thứ `i` cần đi theo liên kết từ đầu, thường O(n). Đây là ví dụ điển hình của việc đánh đổi khả năng mở rộng và truy cập ngẫu nhiên.
+In a singly linked list, each node holds data and a `next` reference. Prepending at the head can be O(1) without shifting other nodes, whereas finding the `i`-th element requires following links from the head, typically O(n). This is a classic example of trading off extensibility and random access.
 
-## 3. Khả biến, tham chiếu dùng chung và bản sao
+## 3. Mutability, Shared References, and Copies
 
-Xét đoạn Python:
+Consider this Python snippet:
 
 ```python
 items = ["A", "B"]
-alias = items           # Cả hai tên trỏ cùng một danh sách.
+alias = items           # Both names point to the same list.
 
 items[0] = "X"
 items.append("C")
@@ -78,43 +78,43 @@ print(alias)            # ['X', 'B', 'C']
 print(alias is items)   # True
 ```
 
-Thay đổi `items` làm `alias` thấy dữ liệu mới. Điều này rất hữu ích khi nhiều thành phần chủ ý chia sẻ một trạng thái; nhưng nếu code tưởng `alias` là “ảnh chụp tại thời điểm cũ”, lỗi có thể khó phát hiện.
+Modifying `items` causes `alias` to see the new data. This is very useful when multiple components intentionally share one state; however, if code assumes `alias` is a “snapshot from an earlier point in time”, bugs can be hard to catch.
 
-Sao chép danh sách là một lựa chọn khác:
+Copying the list is another option:
 
 ```python
 items = [["A"], ["B"]]
-snapshot = items.copy()      # Chỉ sao chép danh sách ngoài.
+snapshot = items.copy()      # Copies only the outer list.
 
 items.append(["C"])
-print(len(snapshot))         # 2: thêm ở tầng ngoài không ảnh hưởng.
+print(len(snapshot))         # 2: outer-level append does not affect it.
 
 items[0].append("X")
-print(snapshot[0])           # ['A', 'X']: đối tượng lồng trong vẫn dùng chung.
+print(snapshot[0])           # ['A', 'X']: nested object is still shared.
 ```
 
-`list.copy()` chỉ tạo **bản sao nông (shallow copy)**. Nếu muốn trạng thái cũ không thể bị sửa gián tiếp, cần xét từng phần tử lồng bên trong và chọn sao chép sâu có kiểm soát hoặc dùng các giá trị bất biến ở mọi cấp cần thiết.
+`list.copy()` creates only a **shallow copy**. If you want the old state never to be altered indirectly, inspect each nested element and choose controlled deep copying or use immutable values at every necessary level.
 
-Cùng bài toán với tuple bất biến chứa chuỗi:
+The same task with an immutable tuple of strings:
 
 ```python
 before = ("A", "B")
-after = before + ("C",)      # Tạo một tuple mới.
+after = before + ("C",)      # Creates a new tuple.
 
 print(before)                # ('A', 'B')
 print(after)                 # ('A', 'B', 'C')
 print(before is after)       # False
 ```
 
-`before` vẫn có thể được lưu làm trạng thái trước thao tác. Tuy nhiên, nối tuple dài `n` phần tử thường phải tạo và chép khoảng `n` tham chiếu: **O(n) thời gian và O(n) bộ nhớ mới**. “Bất biến” không tự động bảo đảm rẻ hơn hay nhanh hơn.
+`before` can still be kept as the pre-operation state. However, concatenating onto an `n`-element tuple typically allocates and copies around `n` references: **O(n) time and O(n) new memory**. “Immutable” does not automatically guarantee cheaper or faster.
 
-Lưu ý thêm: việc gán tên khác (`x = new_value`) là **gán lại biến/tham chiếu**, không phải sửa trạng thái bên trong đối tượng cũ. Tương tự, `const` trong JavaScript ngăn gán lại *binding* nhưng không mặc nhiên làm mảng hay object được tham chiếu trở thành bất biến.
+Note also: assigning a different name (`x = new_value`) is **rebinding a variable/reference**, not mutating the internal state of the old object. Similarly, `const` in JavaScript prevents rebinding the *binding* but does not automatically make the referenced array or object immutable.
 
-## 4. Cấu trúc bất biến bền vững và chia sẻ cấu trúc
+## 4. Persistent Immutable Structures and Structural Sharing
 
-Nếu cứ sao chép toàn bộ dữ liệu mỗi lần sửa, các cấu trúc bất biến lớn sẽ tốn thời gian và bộ nhớ. Một cách tổ chức khác là **persistent data structure** (*cấu trúc dữ liệu bền vững*): sau một cập nhật, cả phiên bản cũ và phiên bản mới vẫn dùng được; những phần không đổi có thể **chia sẻ cấu trúc**.
+If all data were copied on every edit, large immutable structures would waste time and memory. Another organization is a **persistent data structure**: after an update, both the old and new versions remain usable, and unchanged parts can use **structural sharing**.
 
-Ví dụ danh sách liên kết đơn bất biến:
+Example of an immutable singly linked list:
 
 ```python
 from dataclasses import dataclass
@@ -125,136 +125,136 @@ class Node:
     next: "Node | None" = None
 
 old = Node("B", Node("C"))
-new = Node("A", old)      # A -> B -> C; old vẫn là B -> C.
+new = Node("A", old)      # A -> B -> C; old remains B -> C.
 
 assert old.value == "B"
-assert new.next is old    # Hai phiên bản chia sẻ toàn bộ đuôi cũ.
+assert new.next is old    # Both versions share the entire old tail.
 ```
 
-Trong ví dụ này, thêm đầu danh sách mới tốn **O(1) thời gian và O(1) bộ nhớ bổ sung**, vì chỉ tạo một nút. Không có nút cũ nào bị sửa. Khi muốn thay nút ở sâu trong danh sách liên kết đơn, thường phải tạo lại đoạn đường đi đến nút đó, chi phí O(k) nếu nút ở vị trí `k` tính từ đầu.
+In this example, prepending to the new list takes **O(1) time and O(1) extra memory**, since only one node is created. No old node is modified. When replacing a node deep inside a singly linked list, you typically must recreate the path leading to that node, costing O(k) if the node is at position `k` from the head.
 
-Ý tưởng tương tự áp dụng cho một số cấu trúc cây cân bằng, vector bền vững và bản đồ băm dựa trên trie: phiên bản mới sao chép các nút nằm trên đường cập nhật nhưng chia sẻ các nhánh còn lại. Với **cây cân bằng** có chiều cao O(log n), một cập nhật có thể cần O(log n) nút mới thay vì sao chép toàn bộ `n` phần tử. Chi phí chính xác tùy cấu trúc, thao tác và triển khai.
+The same idea applies to some balanced trees, persistent vectors, and trie-based hash maps: the new version copies the nodes along the update path while sharing the remaining branches. In a **balanced tree** of height O(log n), an update may require O(log n) new nodes instead of copying all `n` elements. Exact cost depends on the structure, operation, and implementation.
 
-Cần phân biệt hai tính từ:
+Distinguish two adjectives:
 
-- **Immutable:** trạng thái của một phiên bản không sửa tại chỗ.
-- **Persistent:** các phiên bản trước vẫn truy cập được sau khi tạo phiên bản mới, thường nhờ chia sẻ cấu trúc để hiệu quả.
+- **Immutable:** a version's state is not modified in place.
+- **Persistent:** earlier versions remain accessible after creating a new version, usually using structural sharing for efficiency.
 
-Một tuple là bất biến, nhưng việc nối hai tuple trong Python không tự động có cơ chế chia sẻ cấu trúc như danh sách liên kết bền vững ở trên.
+A tuple is immutable, yet concatenating two tuples in Python does not automatically provide structural sharing like the persistent linked list above.
 
-## 5. So sánh độ phức tạp và chi phí bộ nhớ
+## 5. Comparing Complexity and Memory Cost
 
-Bảng sau giả định cấu trúc được triển khai theo cách phổ biến, `n` là số phần tử hiện có. Các giá trị O(1) hoặc O(log n) của thao tác cập nhật được nêu kèm điều kiện tương ứng.
+The table below assumes standard implementations, where `n` is the current number of elements. O(1) or O(log n) values for update operations are stated alongside their corresponding conditions.
 
-| Cấu trúc và thao tác | Thời gian | Bộ nhớ bổ sung mỗi thao tác | Lưu ý |
+| Structure and operation | Time | Extra memory per operation | Notes |
 |---|---:|---:|---|
-| Mảng cố định: đọc/ghi phần tử tại chỉ số hợp lệ | O(1) | O(1) | Không tự tăng số ô; ghi tại chỉ số chỉ áp dụng nếu khả biến. |
-| Mảng động khả biến: đọc theo chỉ số | O(1) | O(1) | Bộ đệm liên tiếp hỗ trợ truy cập ngẫu nhiên. |
-| Mảng động khả biến: thêm cuối | O(1) khấu hao; O(n) khi mở rộng | O(1) thông thường; O(n) lúc mở rộng | Có thể giữ capacity lớn hơn size để tránh cấp phát liên tục. |
-| Mảng động khả biến: chèn/xóa ở đầu hoặc giữa | O(n) | O(1) phụ trợ trong trường hợp không phải mở rộng | Phải dịch chuyển nhiều phần tử. |
-| Danh sách liên kết đơn khả biến: thêm/xóa đầu | O(1) | O(1) khi thêm, không tính quản lý bộ nhớ | Truy cập phần tử theo chỉ số là O(n). |
-| Tuple phẳng bất biến: tạo bản mới bằng nối/thay một vị trí | O(n) | O(n) | Tạo vùng lưu trữ mới cho các tham chiếu. |
-| Danh sách liên kết đơn bền vững: thêm đầu | O(1) | O(1) | Chia sẻ phần đuôi cũ; giữ các phiên bản lâu sẽ giữ các nút liên quan trong bộ nhớ. |
-| Cây tìm kiếm cân bằng bền vững: sửa theo khóa | O(log n) | O(log n) | Giả định cây cân bằng và sao chép đường đi; chi phí thực tế tùy triển khai. |
+| Fixed array: read/write element at valid index | O(1) | O(1) | Does not auto-grow slots; writing at index applies only if mutable. |
+| Mutable dynamic array: read by index | O(1) | O(1) | Contiguous buffer supports random access. |
+| Mutable dynamic array: append at end | O(1) amortized; O(n) on resize | O(1) normally; O(n) during resize | May keep capacity larger than size to avoid constant reallocation. |
+| Mutable dynamic array: insert/delete at front or middle | O(n) | O(1) auxiliary when not resizing | Must shift many elements. |
+| Mutable singly linked list: insert/delete at head | O(1) | O(1) on insert, excluding allocator overhead | Access by index is O(n). |
+| Flat immutable tuple: create new version by concat/replace one slot | O(n) | O(n) | Allocates new storage for references. |
+| Persistent singly linked list: prepend at head | O(1) | O(1) | Shares old tail; keeping old versions long-term retains referenced nodes in memory. |
+| Persistent balanced search tree: update by key | O(log n) | O(log n) | Assumes balanced tree and path copying; actual cost depends on implementation. |
 
-Từ bảng, không thể kết luận “động luôn tốt hơn tĩnh” hoặc “bất biến luôn chậm hơn khả biến”. Việc truy cập, chèn/xóa, bản sao lịch sử, khuôn dạng dữ liệu và tần suất cập nhật quyết định cấu trúc nào phù hợp.
+From the table, we cannot conclude “dynamic is always better than static” or “immutable is always slower than mutable”. Access patterns, insertions/deletions, historical snapshots, data layout, and update frequency determine which structure fits.
 
-### 5.1. Những chi phí ngoài Big-O
+### 5.1. Costs Outside Big-O
 
-- **Tính cục bộ bộ nhớ:** phần tử của mảng thường nằm gần nhau trong bộ đệm, tận dụng cache tốt; nút danh sách liên kết có thể nằm rải rác và cần thêm con trỏ.
-- **Phân mảnh và cấp phát:** cấp phát nhiều nút nhỏ hoặc nhiều phiên bản mới tạo thêm chi phí của bộ cấp phát và bộ thu gom rác (nếu có).
-- **Bộ nhớ dự phòng:** mảng động có thể giữ các ô `capacity - size` chưa sử dụng để việc thêm cuối nhanh hơn.
-- **Tham chiếu giữ lại:** cấu trúc bền vững có thể chia sẻ nút hiệu quả, nhưng giữ nhiều phiên bản cũ cũng ngăn giải phóng các nút mà chúng còn tham chiếu.
-- **Tính dễ dự đoán:** một bộ đệm cố định thường cho giới hạn dung lượng rõ ràng; mảng động có thể phát sinh một lần cấp phát lại tốn thời gian trong thao tác cụ thể.
-- **Đồng thời:** đối tượng bất biến giúp tránh lỗi do nhiều luồng sửa cùng một đối tượng, nhưng không tự giải quyết mọi vấn đề đồng bộ khi nhiều luồng cùng quyết định phiên bản mới nào là phiên bản hiện hành.
+- **Memory locality:** array elements usually sit close together in memory, utilizing CPU cache well; linked list nodes can be scattered and require extra pointers.
+- **Fragmentation and allocation:** allocating many small nodes or many new versions adds allocator and garbage-collector overhead (if present).
+- **Slack capacity:** dynamic arrays may retain `capacity - size` unused slots to make appending faster.
+- **Retained references:** persistent structures share nodes efficiently, yet holding onto many old versions also prevents freeing nodes they still reference.
+- **Predictability:** a fixed buffer usually provides clear capacity bounds; a dynamic array can incur an expensive reallocation latency spike on a specific operation.
+- **Concurrency:** immutable objects prevent bugs caused by multiple threads mutating the same object, though they do not by themselves solve synchronization when multiple threads decide which new version is the current one.
 
-## 6. Bất biến dữ liệu (invariant) không phải là bất biến đối tượng (immutability)
+## 6. Data Invariant Is Not Object Immutability
 
-Hai thuật ngữ tiếng Việt dễ giống nhau nhưng giải quyết hai việc khác nhau:
+In English, “invariant” and “immutable” address two different things (and in Vietnamese they share similar wording, which makes them easy to confuse):
 
-- **Invariant (điều kiện bất biến):** một mệnh đề phải đúng ở các thời điểm xác định của thuật toán, thường là trước và sau mỗi thao tác công khai.
-- **Immutability (tính bất biến của đối tượng):** trạng thái của đối tượng không đổi sau khi tạo.
+- **Invariant:** a condition that must hold at specific points of an algorithm, typically before and after every public operation.
+- **Immutability:** an object's state does not change after creation.
 
-Một cấu trúc **khả biến** hoàn toàn có thể và cần duy trì **invariant**. Ví dụ với queue triển khai bằng mảng vòng dung lượng `C`, bất biến có thể là `0 <= size <= C` và vị trí chèn tiếp theo được xác định bởi `(head + size) % C`. Thao tác `enqueue` thay đổi `size` và phần tử chứa, nhưng phải giữ các điều kiện đó đúng sau khi kết thúc.
+A **mutable** structure can and must maintain **invariants**. For example, in a queue implemented with a circular array of capacity `C`, the invariant can be `0 <= size <= C` and the next insertion slot is given by `(head + size) % C`. The `enqueue` operation mutates `size` and stored elements, yet must leave those conditions true upon completion.
 
-Một số bất biến hay gặp khi học các cấu trúc dữ liệu:
+Some common invariants when studying data structures:
 
-| Cấu trúc | Ví dụ invariant cần giữ |
+| Structure | Example invariant to preserve |
 |---|---|
-| Mảng động | `0 <= size <= capacity`; các vị trí đang dùng nằm trong phạm vi hợp lệ. |
-| Danh sách liên kết đơn | Con trỏ `head` dẫn đến đúng chuỗi nút, nút cuối có `next = None` nếu không dùng sentinel/cấu trúc vòng. |
-| Stack | `pop` lấy phần tử được `push` vào gần nhất trong số những phần tử chưa lấy ra (LIFO). |
-| Queue | `dequeue` lấy phần tử còn lại được `enqueue` sớm nhất (FIFO). |
-| Bảng băm | Khóa được tra cứu ở vị trí hoặc chuỗi xung đột phù hợp quy tắc băm và chiến lược xử lý va chạm. |
-| Cây tìm kiếm nhị phân | Mọi khóa trong nhánh trái nhỏ hơn nút và mọi khóa trong nhánh phải lớn hơn nút, với chính sách khóa trùng được xác định rõ. |
-| Heap nhị phân tối thiểu (*min-heap*) | Giá trị cha không lớn hơn giá trị mỗi con; cây thỏa dạng gần hoàn chỉnh khi biểu diễn bằng mảng. |
-| Đồ thị | Cấu trúc cạnh phải thống nhất với lựa chọn đồ thị có hướng/vô hướng; nếu lưu vô hướng bằng hai danh sách kề thì cạnh `u—v` xuất hiện từ cả hai phía. |
+| Dynamic array | `0 <= size <= capacity`; active slots lie within valid bounds. |
+| Singly linked list | `head` pointer leads to the proper chain of nodes, and the last node has `next = None` if not using a sentinel/circular layout. |
+| Stack | `pop` retrieves the most recently pushed element among those not yet removed (LIFO). |
+| Queue | `dequeue` retrieves the earliest enqueued remaining element (FIFO). |
+| Hash table | Keys are looked up at the slot or collision chain matching the hash rule and collision-resolution strategy. |
+| Binary search tree | Every key in the left subtree is smaller than the node and every key in the right subtree is larger, with a clearly defined duplicate-key policy. |
+| Binary min-heap | Parent value is no greater than each child's value; tree satisfies near-completeness when represented as an array. |
+| Graph | Edge storage must align with directed vs. undirected choice; if storing undirected edges in two adjacency lists, edge `u—v` appears from both sides. |
 
-Một API thao tác khả biến có thể thực hiện nhiều bước trung gian làm một invariant tạm thời chưa đúng; điều thiết yếu là khôi phục invariant trước khi trả quyền điều khiển cho người gọi, hoặc dùng cơ chế đồng bộ khi đối tượng được chia sẻ đồng thời.
+A mutable API operation may go through intermediate steps where an invariant temporarily does not hold; what is essential is restoring the invariant before returning control to the caller, or using synchronization when the object is shared concurrently.
 
-## 7. Chọn cách tổ chức qua bài toán thực tế
+## 7. Choosing Organization Through Practical Problems
 
-### 7.1. Bộ đệm 60 giá trị cảm biến gần nhất
+### 7.1. Buffer of the Last 60 Sensor Readings
 
-Hệ thống chỉ cần tối đa 60 mẫu mới nhất. **Bộ đệm vòng có capacity cố định, khả biến** thường phù hợp: ghi đè vị trí cũ khi đầy, thời gian cập nhật O(1), giới hạn bộ nhớ rõ ràng. Không nhất thiết dùng danh sách động tăng mãi theo thời gian.
+The system only needs at most the 60 most recent samples. A **fixed-capacity, mutable circular buffer** usually fits well: overwrite the oldest slot when full, O(1) update time, clear memory bound. You do not necessarily want a dynamic list growing indefinitely over time.
 
-### 7.2. Hàng đợi yêu cầu dịch vụ
+### 7.2. Service Request Queue
 
-Số yêu cầu đang chờ biến động theo lưu lượng. Một **queue động, khả biến** có thể thêm ở cuối và lấy ở đầu hiệu quả, ví dụ triển khai bằng deque hoặc danh sách liên kết với con trỏ đầu/cuối. Chọn mảng động rồi xóa phần tử đầu bằng cách dịch cả dãy có thể gây O(n) mỗi lần lấy.
+The number of pending requests fluctuates with traffic. A **dynamic, mutable queue** can append at the back and remove from the front efficiently, e.g., implemented with a deque or a linked list with head/tail pointers. Picking a dynamic array and deleting the front element by shifting the whole sequence can cause O(n) per removal.
 
-Nếu hệ thống cần giới hạn số việc chờ để kiểm soát tải, **queue dung lượng cố định** cũng có thể là thiết kế đúng; khi đầy phải có chính sách từ chối, chờ hoặc loại bỏ rõ ràng.
+If the system needs to cap queued work for load control, a **fixed-capacity queue** can also be the right design; when full, it must have a clear policy to reject, wait, or drop items.
 
-### 7.3. Hoàn tác trong trình biên tập
+### 7.3. Undo in an Editor
 
-Mỗi lần chỉnh sửa cần giữ được phiên bản cũ để `undo`/`redo`. **Cấu trúc bất biến bền vững** phù hợp khi các phiên bản chia sẻ phần lớn nội dung: sửa một nhánh tạo nút mới trên đường đi, phần còn lại dùng lại. Nếu chỉ dùng mảng khả biến, cần ghi lịch sử thao tác hoặc tạo bản sao riêng để bảo toàn trạng thái cũ. Lưu mọi bản chụp đầy đủ có thể tốn O(n) bộ nhớ cho mỗi phiên bản.
+Each edit needs to preserve older versions for `undo`/`redo`. A **persistent immutable structure** fits when versions share most of their content: editing a branch creates new nodes along the path while reusing the rest. If using only mutable arrays, you must record an operation log or create separate copies to preserve old states. Storing full snapshots every time can cost O(n) memory per version.
 
-### 7.4. Đồ thị quan hệ thường xuyên thay đổi
+### 7.4. Frequently Changing Relationship Graph
 
-Ứng dụng thường xuyên thêm/xóa đỉnh và cạnh có thể dùng **danh sách kề khả biến** để thao tác nhanh và hạn chế tạo bản sao. Nếu hệ thống cần xử lý song song nhiều ảnh chụp nhất quán tại các thời điểm khác nhau, đồ thị bất biến hoặc cơ chế snapshot/phiên bản có thể hợp lý hơn; đổi lại cần xem xét chi phí duy trì phiên bản và thu hồi bộ nhớ.
+An application frequently adding/removing vertices and edges can use a **mutable adjacency list** for fast edits and minimal copying. If the system must process multiple consistent snapshots in parallel at different timestamps, an immutable graph or snapshot/versioning mechanism may be more appropriate; in return, evaluate version maintenance and memory reclamation costs.
 
-### 7.5. Bảng dữ liệu được đọc nhiều, cập nhật ít
+### 7.5. Read-Heavy, Rarely Updated Lookup Table
 
-Một bảng tra cứu hình thành một lần rồi phục vụ hàng triệu lượt đọc có thể chọn biểu diễn **bất biến** để người dùng không vô tình sửa dữ liệu chung. Dạng lưu trữ liên tục, bảng băm hoặc cây được lựa chọn tiếp theo dựa trên thao tác: truy cập theo chỉ số, tra khóa, duyệt theo thứ tự, hay truy vấn khoảng. “Bất biến” là quyết định về trạng thái, không thay thế cho quyết định về cấu trúc tra cứu.
+A lookup table built once and serving millions of reads can use an **immutable** representation so callers cannot accidentally mutate shared data. Whether to store it contiguously, in a hash table, or in a tree is then chosen from operations: index access, key lookup, ordered traversal, or range queries. “Immutability” is a decision about state, not a substitute for choosing the lookup structure.
 
-## 8. Quy trình ra quyết định
+## 8. Decision-Making Process
 
-Khi gặp bài toán mới, hãy trả lời theo thứ tự:
+When facing a new problem, answer in order:
 
-1. **Có biết giới hạn số phần tử không?** Nếu giới hạn cố định và nhỏ, ưu tiên kiểm tra khả năng dùng bộ đệm cố định. Nếu số phần tử biến động hoặc không biết giới hạn, xem cấu trúc động.
-2. **Truy cập theo chỉ số hay thêm/xóa ở đâu?** Mảng thường tốt cho truy cập ngẫu nhiên; danh sách liên kết tốt cho một số thay đổi con trỏ khi đã có vị trí; queue, stack, heap, hash table, tree và graph giải quyết những kiểu truy vấn khác nhau.
-3. **Có cần giữ phiên bản cũ không?** Nếu cần hoàn tác, so sánh trạng thái, chia sẻ snapshot hoặc xử lý đồng thời dễ kiểm soát, xét cách tổ chức bất biến/bền vững.
-4. **Ai nắm tham chiếu đến dữ liệu?** Nếu nhiều thành phần cùng giữ tham chiếu đến đối tượng khả biến, định nghĩa rõ quyền thay đổi, cơ chế sao chép và cách đồng bộ.
-5. **Chi phí nào quan trọng nhất?** So sánh thời gian trung bình, trường hợp xấu nhất, bộ nhớ bổ sung, độ trễ cấp phát lại, khả năng tận dụng cache và độ phức tạp mã nguồn.
-6. **Invariant nào phải được bảo toàn?** Viết điều kiện về `size`, liên kết, thứ tự, khóa, cây hoặc cạnh trước khi triển khai các thao tác thay đổi cấu trúc.
+1. **Is an element-count bound known?** If the bound is fixed and small, check fixed-buffer options first. If element count varies or is unbounded, consider dynamic structures.
+2. **Index access or where do insertions/deletions happen?** Arrays are usually good for random access; linked lists are good for certain pointer updates when positions are known; queues, stacks, heaps, hash tables, trees, and graphs address different query patterns.
+3. **Do old versions need to be kept?** If undo, state diffing, snapshot sharing, or controllable concurrency is needed, consider immutable/persistent organization.
+4. **Who holds references to the data?** If multiple components hold references to a mutable object, clearly define mutation ownership, copying mechanisms, and synchronization.
+5. **Which cost matters most?** Compare average time, worst-case time, auxiliary memory, reallocation latency spikes, cache utilization, and codebase complexity.
+6. **Which invariants must be preserved?** Write down conditions on `size`, links, ordering, keys, trees, or edges before implementing operations that modify the structure.
 
-Đừng dùng nhãn “tĩnh”, “động”, “khả biến” hay “bất biến” làm đáp án thay cho đo đạc. Chúng là hai trục phân loại giúp thu hẹp lựa chọn, còn tính đúng đắn và hiệu năng phụ thuộc thao tác thực tế.
+Do not use labels like “static”, “dynamic”, “mutable”, or “immutable” as answers in place of measurement. They are two classification axes that help narrow choices, while correctness and performance depend on actual operations.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check
 
-**Câu 1.** Mảng có 100 ô được tạo khi chương trình chạy và có thể gán lại giá trị ở từng ô. Nó có nhất thiết là cấu trúc động không?
+**Question 1.** A 100-slot array is created at runtime and values at each slot can be reassigned. Is it necessarily a dynamic structure?
 
-**Đáp án:** Không. Nếu độ dài luôn là 100 ô thì nó cố định theo kích thước dù được cấp phát lúc chạy; việc gán lại phần tử cho biết nó khả biến.
+**Answer:** No. If its length is always 100 slots, it is fixed in size even though allocated at runtime; reassigning elements indicates it is mutable.
 
-**Câu 2.** Vì sao một lần `append` vào mảng động có thể O(n), trong khi ta vẫn nói thêm cuối có O(1) khấu hao?
+**Question 2.** Why can a single `append` to a dynamic array be O(n), while we still say appending at the end is O(1) amortized?
 
-**Đáp án:** Lần mở rộng bộ đệm có thể phải sao chép `n` phần tử. Khi capacity được tăng theo chiến lược phù hợp, những lần sao chép hiếm đó được phân bổ trên nhiều lần thêm, khiến chi phí bình quân khấu hao là O(1).
+**Answer:** Buffer expansion may have to copy `n` elements. When capacity grows under a suitable strategy, those rare copies are spread across many appends, making the amortized average cost O(1).
 
-**Câu 3.** Một tuple Python chứa `([1, 2],)` có hoàn toàn bất biến không?
+**Question 3.** Is a Python tuple containing `([1, 2],)` completely immutable?
 
-**Đáp án:** Tuple không cho thay tham chiếu phần tử thứ nhất, nhưng có thể sửa danh sách mà nó tham chiếu. Đó là bất biến nông; đối tượng lồng trong vẫn khả biến.
+**Answer:** The tuple does not allow replacing the reference in its first slot, yet the list it references can be mutated. That is shallow immutability; the nested object remains mutable.
 
-**Câu 4.** Trong danh sách liên kết bất biến, thêm một nút vào đầu có buộc sao chép toàn bộ các nút cũ không?
+**Question 4.** In an immutable linked list, does prepending a node at the head force copying all old nodes?
 
-**Đáp án:** Không. Nút mới có thể trỏ tới đầu cũ và chia sẻ cả đuôi, mất O(1) thời gian và bộ nhớ bổ sung. Việc cập nhật một nút ở sâu bên trong thì có thể phải sao chép đường đi đến nút đó.
+**Answer:** No. The new node can point to the old head and share the entire tail, taking O(1) time and extra memory. Updating a node deep inside, however, may require copying the path to that node.
 
-**Câu 5.** “Queue giữ nguyên quy tắc FIFO” có nghĩa queue là đối tượng bất biến không?
+**Question 5.** Does “a Queue preserves the FIFO rule” mean a queue is an immutable object?
 
-**Đáp án:** Không. FIFO là **invariant/hành vi** của cấu trúc queue. Một queue khả biến vẫn có thể thêm và lấy phần tử trong khi duy trì quy tắc FIFO.
+**Answer:** No. FIFO is a behavioral **invariant** of the queue structure. A mutable queue can still enqueue and dequeue elements while maintaining the FIFO rule.
 
-## Ghi nhớ
+## Takeaways
 
-- **Tĩnh/động** trả lời: *quy mô hoặc khả năng chứa phần tử có thể thay đổi thế nào?*
-- **Khả biến/bất biến** trả lời: *trạng thái của một phiên bản có được sửa tại chỗ không?*
-- **Invariant** là điều kiện đúng mà thao tác phải bảo toàn, kể cả với cấu trúc khả biến.
-- **Persistent data structure** cho phép giữ phiên bản cũ; chia sẻ cấu trúc giúp giảm chi phí tạo phiên bản mới trong nhiều trường hợp.
-- Chọn cấu trúc dựa trên thao tác cần tối ưu, ràng buộc bộ nhớ và yêu cầu quản lý trạng thái, rồi kiểm chứng bằng độ phức tạp và phép đo phù hợp.
+- **Static/dynamic** answers: *how can scale or element capacity change?*
+- **Mutable/immutable** answers: *can a version's state be modified in place?*
+- **Invariant** is a true condition that operations must preserve, even on mutable structures.
+- **Persistent data structures** let you keep old versions; structural sharing reduces the cost of creating new versions in many cases.
+- Choose structures based on operations to optimize, memory constraints, and state-management needs, then verify with complexity analysis and appropriate benchmarks.

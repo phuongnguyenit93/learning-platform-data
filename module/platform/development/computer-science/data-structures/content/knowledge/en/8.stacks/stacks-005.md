@@ -1,76 +1,76 @@
-# Ngăn xếp lời gọi và mối liên hệ với đệ quy
+# The Call Stack and Its Connection to Recursion
 
-## 1. Một lời gọi hàm phải ghi nhớ những gì?
+## 1. What Must a Function Call Remember?
 
-Hãy hình dung chương trình tính tổng số nút của một cây thư mục. Khi đang xử lý thư mục A, nó phải mở thư mục con B; bên trong B lại cần xử lý C. Chương trình cần nhớ rằng sau khi hoàn thành C, nó phải quay về B, rồi tiếp tục những việc còn lại ở A. **Ngăn xếp lời gọi (call stack)** là mô hình cho cơ chế ghi nhớ và quay lại đó.
+Imagine a program computing the total number of nodes in a directory tree. While processing directory A, it must open subdirectory B; inside B, it needs to process C. The program must remember that after finishing C, it has to return to B, and then resume the remaining work in A. The **call stack** is the model for that mechanism of remembering and returning.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**; học bất biến, thao tác và độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Ở chương **Ngăn xếp**, bài này giải thích mối liên hệ giữa **stack LIFO** và **đệ quy (recursion)**, từ đó giúp phân tích và hiện thực thuật toán trên cây, đồ thị và những bài toán phân rã thành bài toán con.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build a foundation through **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, learning invariants, operations, and time/space complexity to choose suitable structures. In the **Stacks** chapter, this lesson explains the connection between the **LIFO stack** and **recursion**, helping you analyze and implement algorithms on trees, graphs, and problems decomposed into subproblems.
 
-**Mục tiêu học tập:**
+**Learning objectives:**
 
-1. Phân biệt stack như một **kiểu dữ liệu trừu tượng (ADT)** với call stack do môi trường thực thi quản lý.
-2. Mô tả **stack frame**, thứ tự gọi–trả về, điểm tiếp tục thực thi và các biến cục bộ.
-3. Theo dõi đúng thứ tự **push/pop** khi chạy hàm đệ quy.
-4. Viết điều kiện dừng, bước tiến tới điều kiện dừng và lập luận tính đúng đắn.
-5. Phân tích riêng **thời gian**, **độ sâu lời gọi** và **bộ nhớ phụ**.
-6. Hiểu lỗi vượt độ sâu lời gọi, đệ quy đuôi và cách chuyển sang stack tường minh.
-7. Vận dụng vào DFS, duyệt cây và quay lui có phục hồi trạng thái.
+1. Distinguish a stack as an **Abstract Data Type (ADT)** from the call stack managed by the execution runtime.
+2. Describe a **stack frame**, call–return order, resumption point, and local variables.
+3. Accurately trace the **push/pop** sequence during recursive function execution.
+4. Write base cases, progress steps toward the base case, and correctness arguments.
+5. Separately analyze **time**, **call depth**, and **auxiliary space**.
+6. Understand call-depth limit errors, tail recursion, and converting to an explicit stack.
+7. Apply these ideas to DFS, tree traversal, and backtracking with state restoration.
 
-## 2. Stack LIFO và call stack: giống nhau ở đâu?
+## 2. LIFO Stacks and the Call Stack: How Are They Alike?
 
-Một **stack** tuân theo nguyên tắc **Last In, First Out (LIFO)**: phần tử được đưa vào sau cùng sẽ được lấy ra trước tiên.
+A **stack** obeys the **Last In, First Out (LIFO)** rule: the element inserted last is removed first.
 
-| Thao tác stack ADT | Ý nghĩa | Chi phí phổ biến với cài đặt phù hợp |
+| Stack ADT operation | Meaning | Common cost with suitable implementation |
 | --- | --- | --- |
-| **push(x)** | Đưa x lên đỉnh | O(1) với linked list, O(1) khấu hao với mảng động |
-| **pop()** | Lấy và loại phần tử đỉnh | O(1) thường gặp |
-| **peek()/top()** | Xem phần tử đỉnh, không loại | O(1) |
-| **is_empty()** | Kiểm tra rỗng | O(1) |
+| **push(x)** | Place x on top | O(1) with linked list, O(1) amortized with dynamic array |
+| **pop()** | Retrieve and remove the top element | Typically O(1) |
+| **peek()/top()** | Inspect the top element without removing | O(1) |
+| **is_empty()** | Check whether empty | O(1) |
 
-**Call stack** có đặc tính LIFO tương tự, nhưng các phần tử được quản lý là **khung lời gọi hàm** chứ không phải giá trị do ứng dụng tùy ý push:
+The **call stack** has similar LIFO behavior, except the managed elements are **function call frames** rather than arbitrary application values pushed by user code:
 
-- Khi hàm **được gọi**, một trạng thái lời gọi mới được tạo và đặt lên trên trạng thái đang chờ.
-- Khi hàm **kết thúc**, trạng thái lời gọi đó được thu hồi theo thứ tự ngược.
-- Điều khiển trở lại vị trí đã gọi hàm, trong khung lời gọi nằm ngay dưới.
+- When a function **is called**, a new call state is created and placed on top of the waiting state.
+- When a function **returns**, that call state is reclaimed in reverse order.
+- Control resumes at the call site inside the frame immediately underneath.
 
 ~~~text
-Tại thời điểm gọi A -> B -> C:
+At the moment of calling A -> B -> C:
 
       +--------------------+
-Đỉnh  | Frame của C       |  <-- đang chạy
+Top   | Frame of C         |  <-- currently running
       +--------------------+
-      | Frame của B       |  <-- tạm chờ C
+      | Frame of B         |  <-- waiting on C
       +--------------------+
-      | Frame của A       |  <-- tạm chờ B
+      | Frame of A         |  <-- waiting on B
       +--------------------+
-Đáy   | Frame gọi A       |  <-- ví dụ chương trình chính
+Bot   | Caller frame of A  |  <-- e.g., main program
       +--------------------+
 
-C trả về -> frame C rời stack -> B chạy tiếp
-B trả về -> frame B rời stack -> A chạy tiếp
+C returns -> frame C leaves stack -> B resumes
+B returns -> frame B leaves stack -> A resumes
 ~~~
 
-**Điểm cần phân biệt:** Stack ADT là một giao diện cấu trúc dữ liệu mà bạn có thể cài bằng **mảng động** hoặc **danh sách liên kết**. Call stack là cơ chế ngữ nghĩa thực thi lời gọi; việc một runtime cài đặt các frame vật lý như thế nào là chi tiết của ngôn ngữ và máy ảo. Hãy dùng mô hình ngăn xếp để suy luận, không mặc định mọi biến cục bộ đều nằm nguyên vẹn trong một vùng RAM gọi là stack.
+**Key distinction:** The Stack ADT is a data structure interface you can implement with a **dynamic array** or **linked list**. The call stack is a call-execution semantics mechanism; how a runtime lays out physical frames in memory is an implementation detail of the language and VM. Use the stack model to reason about execution, without assuming every local variable sits intact in a single RAM region literally called the stack.
 
-### 2.1. Vì sao LIFO là quy tắc phù hợp?
+### 2.1. Why Is LIFO the Right Rule?
 
-Giả sử A gọi B và B gọi C. Khi C chưa xong, B chưa thể hoàn tất phần công việc cần kết quả từ C; khi B chưa xong, A cũng chưa thể tiếp tục qua chỗ cần kết quả từ B. Vì vậy **C phải hoàn thành trước B, B phải hoàn thành trước A**. Đó là trình tự LIFO.
+Suppose A calls B and B calls C. Until C finishes, B cannot complete the work that depends on C's result; until B finishes, A cannot proceed past the point that needs B's result. Therefore **C must finish before B, and B must finish before A**. That is LIFO order.
 
-Quy tắc này không riêng đệ quy: một chuỗi hàm **không đệ quy** như main → parse → read_token cũng dùng call stack. Đệ quy chỉ là trường hợp một hàm gọi lại **chính nó** (trực tiếp) hoặc trở lại chính nó qua một chuỗi hàm khác (gián tiếp).
+This rule is not unique to recursion: a **non-recursive** call chain such as main → parse → read_token also uses the call stack. Recursion is simply the case where a function calls **itself** directly or returns to itself through a chain of other functions (indirectly).
 
-## 3. Một stack frame chứa gì?
+## 3. What Does a Stack Frame Contain?
 
-Mỗi lần gọi một hàm cần một **ngữ cảnh thực thi riêng**. Mô hình khái niệm của một frame thường gồm:
+Each function call needs its own **execution context**. The conceptual model of a frame typically includes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Tham số / đối số** | Dữ liệu đầu vào của lần gọi cụ thể |
-| **Biến cục bộ và giá trị tạm** | Trạng thái tính toán mà lần gọi cần giữ |
-| **Địa chỉ/điểm tiếp tục (return address)** | Nơi chương trình tiếp tục khi hàm con kết thúc |
-| **Trạng thái điều khiển** | Bước đang chạy, trạng thái lưu cần thiết của môi trường thực thi |
-| **Thông tin liên kết frame** | Giúp trở lại ngữ cảnh lời gọi trước, tùy cách cài đặt |
+| **Parameters / arguments** | Input data for that specific call |
+| **Local variables and temporaries** | Computation state the call must retain |
+| **Return address / resumption point** | Where execution continues when the callee finishes |
+| **Control state** | Current execution step and saved runtime state as needed |
+| **Frame link metadata** | Helps restore the caller's context, depending on implementation |
 
-Ví dụ hàm **outer** có biến cục bộ x, gọi **inner** có biến cục bộ y:
+Consider an **outer** function with local variable x calling **inner** with local variable y:
 
 ~~~python
 def inner(value):
@@ -85,45 +85,45 @@ def outer(number):
 assert outer(2) == 110
 ~~~
 
-Khi **inner(5)** đang chạy, trạng thái của **outer(2)** vẫn phải được ghi nhớ: **x = 5** và điểm cần tiếp tục là phép nhân kết quả trả về với 10. Biến y của inner là trạng thái riêng của inner, không phải biến x của outer.
+While **inner(5)** is running, the state of **outer(2)** must still be remembered: **x = 5** and the resumption point is multiplying the returned result by 10. Inner's variable y belongs exclusively to inner, not to outer's x.
 
-### 3.1. Mỗi lần gọi đệ quy có các biến cục bộ riêng
+### 3.1. Each Recursive Call Has Its Own Local Variables
 
-Với một hàm gọi lại chính nó, **mã hàm giống nhau**, nhưng mỗi lời gọi có **tham số, biến cục bộ và vị trí thực thi riêng**. Vì vậy, thay đổi một biến cục bộ trong frame sâu hơn không có nghĩa tự động thay đổi biến cục bộ cùng tên trong frame phía trên.
+When a function calls itself, the **function code is identical**, yet each call has its own **parameters, local variables, and execution point**. Modifying a local variable in a deeper frame does not automatically change a local variable of the same name in an upper frame.
 
-Tuy nhiên, nếu các frame cùng nắm tham chiếu đến **một đối tượng có thể thay đổi** bên ngoài, chúng vẫn có thể cùng sửa đối tượng ấy. “Biến cục bộ riêng” không đồng nghĩa “mọi dữ liệu mà biến tham chiếu tới đều được sao chép”.
+However, if frames hold references to the **same mutable external object**, they can still mutate that shared object together. "Separate local variables" does not mean "all data referenced by those variables is copied".
 
-### 3.2. Call stack khác heap
+### 3.2. Call Stack vs. Heap
 
-**Call stack** mô tả ngữ cảnh lời gọi đang hoạt động; **heap** thường chỉ khu vực cấp phát các đối tượng sống theo cơ chế riêng. Trong nhiều ngôn ngữ, frame có thể lưu **tham chiếu** đến đối tượng nằm ở heap. Python tạo các đối tượng như list và dict theo cơ chế quản lý đối tượng của runtime; không nên khẳng định một list lớn là “nằm trên call stack” chỉ vì nó được tạo trong một hàm đệ quy.
+The **call stack** describes active call contexts; the **heap** usually refers to an area allocating objects with independent lifetimes. In many languages, a frame holds **references** to objects residing on the heap. Python allocates objects like lists and dicts via the runtime's object manager; do not claim a large list "lives on the call stack" just because it was created inside a recursive function.
 
-Điều quan trọng cho phân tích bộ nhớ là: **các frame còn hoạt động có thể giữ những đối tượng còn sống**, nên tổng bộ nhớ chương trình giữ lại có thể tăng theo độ sâu đệ quy, bất kể vùng lưu vật lý.
+What matters for memory analysis is that **active frames can keep referenced objects alive**, so total retained program memory can grow with recursion depth regardless of physical placement.
 
-## 4. Đệ quy là gì và vì sao dùng call stack?
+## 4. What Is Recursion and Why Does It Use the Call Stack?
 
-Một hàm là **đệ quy trực tiếp** khi nó gọi lại chính nó với một bài toán nhỏ hơn. Dạng thường gặp:
+A function is **directly recursive** when it calls itself on a smaller subproblem. The typical form has:
 
-1. **Điều kiện dừng (base case):** bài toán đủ đơn giản để trả kết quả ngay.
-2. **Bước đệ quy (recursive case):** giải bài toán hiện tại thông qua lời gọi với đầu vào tiến gần điều kiện dừng.
-3. **Ghép kết quả:** khi lời gọi con trả về, khung cha tiếp tục xử lý.
+1. **Base case:** a case simple enough to return an answer immediately.
+2. **Recursive case:** solving the current problem via a call on input closer to the base case.
+3. **Combining results:** when the child call returns, the parent frame finishes processing.
 
-Sơ đồ điều khiển:
+Control-flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Gọi f(x)"] --> B{"Đã đạt điều kiện dừng?"}
-    B -->|Có| C["Trả kết quả cơ sở"]
-    B -->|Không| D["Chuẩn bị bài toán con nhỏ hơn"]
-    D --> E["Gọi f(x') - tạo frame mới"]
-    E --> F["Nhận kết quả sau khi frame con trả về"]
-    F --> G["Kết hợp và trả kết quả"]
+    A["Call f(x)"] --> B{"Base case reached?"}
+    B -->|Yes| C["Return base result"]
+    B -->|No| D["Prepare smaller subproblem"]
+    D --> E["Call f(x') - push new frame"]
+    E --> F["Receive result after child frame returns"]
+    F --> G["Combine and return result"]
 ~~~
 
-**Không phải mọi thuật toán đệ quy đều chỉ gọi một lần.** Duyệt cây nhị phân có thể gọi hai lần (nhánh trái rồi nhánh phải), quay lui có thể duyệt nhiều lựa chọn. Nhưng tại **một thời điểm**, call stack chỉ giữ các lời gọi đang nằm trên **một đường thực thi hiện hành**.
+**Not every recursive algorithm makes only one call.** Binary tree traversal can make two calls (left branch then right branch), and backtracking can try many choices. At any **single moment**, however, the call stack holds only the calls along **one active execution path**.
 
-## 5. Theo dõi từng frame với giai thừa
+## 5. Tracing Frame by Frame with Factorial
 
-Giai thừa của n nguyên không âm:
+Factorial of a non-negative integer n:
 
 \[
 0! = 1,\qquad 1! = 1,\qquad n! = n\cdot(n-1)!\quad(n\ge 2).
@@ -132,28 +132,28 @@ Giai thừa của n nguyên không âm:
 ~~~python
 def factorial(n: int) -> int:
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n <= 1:
-        return 1                 # Điều kiện dừng
-    return n * factorial(n - 1)  # Bước đệ quy
+        return 1                 # Base case
+    return n * factorial(n - 1)  # Recursive step
 
 assert factorial(4) == 24
 ~~~
 
-### 5.1. Pha đi xuống: push các frame
+### 5.1. Descent Phase: Pushing Frames
 
-Khi gọi factorial(4):
+When calling factorial(4):
 
 ~~~text
-factorial(4) cần 4 * factorial(3)  -> chờ
-factorial(3) cần 3 * factorial(2)  -> chờ
-factorial(2) cần 2 * factorial(1)  -> chờ
-factorial(1) trả về 1              -> base case
+factorial(4) needs 4 * factorial(3)  -> waiting
+factorial(3) needs 3 * factorial(2)  -> waiting
+factorial(2) needs 2 * factorial(1)  -> waiting
+factorial(1) returns 1               -> base case
 ~~~
 
-Tại điểm sâu nhất (chưa tính frame của trình gọi), stack có **4 frame factorial**, mỗi frame mang n khác nhau: 4, 3, 2, 1. Các phép nhân ở các frame 4, 3, 2 **chưa hoàn tất** vì còn chờ kết quả của frame con.
+At the deepest point (excluding the caller's frame), the stack holds **4 factorial frames**, each carrying a distinct n: 4, 3, 2, 1. The multiplications in frames 4, 3, and 2 are **not finished yet** because they are waiting on their child frames.
 
-### 5.2. Pha đi lên: pop các frame
+### 5.2. Ascent Phase: Popping Frames
 
 ~~~text
 factorial(1) = 1           -> pop frame n=1
@@ -162,22 +162,22 @@ factorial(3) = 3 * 2  = 6  -> pop frame n=3
 factorial(4) = 4 * 6 = 24  -> pop frame n=4
 ~~~
 
-| Thời điểm | Đỉnh call stack | Việc đang chờ ở frame bên dưới |
+| Moment | Top of call stack | Pending work in frame below |
 | --- | --- | --- |
-| Sau khi gọi n = 4 | n = 4 | Trình gọi chờ kết quả |
-| Sau khi gọi n = 3 | n = 3 | n = 4 chờ nhân với 4 |
-| Sau khi gọi n = 2 | n = 2 | n = 3 chờ nhân với 3 |
-| Sau khi gọi n = 1 | n = 1 | n = 2 chờ nhân với 2 |
-| n = 1 trả về | n = 2 | Hoàn tất 2 × 1 |
-| n = 2 trả về | n = 3 | Hoàn tất 3 × 2 |
-| n = 3 trả về | n = 4 | Hoàn tất 4 × 6 |
-| n = 4 trả về | Trình gọi | Nhận 24 |
+| After calling n = 4 | n = 4 | Caller waits for result |
+| After calling n = 3 | n = 3 | n = 4 waits to multiply by 4 |
+| After calling n = 2 | n = 2 | n = 3 waits to multiply by 3 |
+| After calling n = 1 | n = 1 | n = 2 waits to multiply by 2 |
+| n = 1 returns | n = 2 | Completes 2 × 1 |
+| n = 2 returns | n = 3 | Completes 3 × 2 |
+| n = 3 returns | n = 4 | Completes 4 × 6 |
+| n = 4 returns | Caller | Receives 24 |
 
-**Bất biến quan trọng:** Mỗi frame đang chờ biết chính xác **đầu vào của nó** và **cách dùng kết quả con**. Khi frame ở đỉnh kết thúc, chương trình có đủ thông tin để quay về đúng frame cha. Đây chính là công việc call stack thực hiện.
+**Key invariant:** Every waiting frame knows its exact **input** and **how to use the child result**. When the top frame finishes, the program has everything needed to return to the right parent frame. That is what the call stack accomplishes.
 
-### 5.3. Phân tích thời gian và bộ nhớ
+### 5.3. Time and Space Analysis
 
-Nếu giả định mỗi phép nhân số nguyên có chi phí O(1) trên mô hình số có độ dài cố định và n đủ nhỏ để không tràn số, factorial có:
+Assuming each integer multiplication takes O(1) under a fixed-width integer model and n is small enough not to overflow, factorial has:
 
 \[
 T(n)=T(n-1)+O(1)=O(n),
@@ -187,13 +187,13 @@ T(n)=T(n-1)+O(1)=O(n),
 D(n)=D(n-1)+1=O(n),
 \]
 
-trong đó **D(n)** là số frame đang hoạt động ở độ sâu lớn nhất. Vì mỗi frame cần O(1) trạng thái trong mô hình này, **bộ nhớ phụ do đệ quy là O(n)**.
+where **D(n)** is the maximum number of active frames at the deepest point. Since each frame holds O(1) state in this model, **auxiliary space from recursion is O(n)**.
 
-Trong Python, kết quả giai thừa là số nguyên độ chính xác tùy ý, lớn dần theo n. Nếu tính cả chi phí phép nhân các số nguyên rất dài, tổng thời gian/bộ nhớ để tính và lưu kết quả có thể vượt mô hình O(n) với phép nhân hằng số. Đây là ví dụ cho việc **nêu rõ giả định** khi báo cáo Big-O.
+In Python, factorial results are arbitrary-precision integers that grow with n. If you include the cost of multiplying very long integers, total time and space to compute and store the result can exceed the O(n) constant-time-multiplication model. This illustrates why you must **state assumptions explicitly** when reporting Big-O.
 
-## 6. Đệ quy gián tiếp và độ sâu lời gọi
+## 6. Indirect Recursion and Call Depth
 
-Đệ quy không nhất thiết gọi lại cùng hàm trong một dòng. Ví dụ kiểm tra tính chẵn/lẻ theo cách minh họa:
+Recursion does not have to call the same function on one line. Consider an illustrative even/odd check:
 
 ~~~python
 def is_even(n):
@@ -210,9 +210,9 @@ assert is_even(4)
 assert is_odd(5)
 ~~~
 
-**Tiền điều kiện:** Ví dụ chỉ dành cho **n nguyên không âm**. Nếu truyền n âm, hai hàm sẽ giảm mãi và không gặp n = 0; nếu truyền kiểu không đúng cũng có thể sai. Khi có **đệ quy gián tiếp**, việc xem từng hàm riêng lẻ chưa đủ để đánh giá khả năng dừng; cần phân tích toàn bộ **chu trình lời gọi**.
+**Precondition:** This example assumes **non-negative integer n**. Passing negative n makes both functions decrement forever without hitting n = 0; passing an invalid type can also fail. With **indirect recursion**, inspecting each function in isolation is not enough to prove termination; you must analyze the entire **call cycle**.
 
-Một đường gọi có thể là:
+One call trace is:
 
 ~~~text
 is_even(4)
@@ -223,54 +223,54 @@ is_even(4)
                   -> True
 ~~~
 
-Tại điểm sâu nhất có 5 frame thuộc hai hàm khác nhau. Chúng vẫn được đẩy vào và lấy ra theo LIFO, không có “stack riêng” cho từng tên hàm trong mô hình này.
+At the deepest point there are 5 frames belonging to two different functions. They are still pushed and popped in LIFO order; there is no "separate stack" per function name in this model.
 
-## 7. Ba điều kiện để đệ quy đúng và dừng
+## 7. Three Conditions for Correct and Terminating Recursion
 
-Một chương trình đệ quy cần trả lời:
+A recursive program must answer three questions:
 
-1. **Đúng ở cơ sở?** Mọi đầu vào tới điều kiện dừng được xử lý đúng?
-2. **Tiến triển?** Mỗi lời gọi thực sự đưa bài toán tới gần điều kiện dừng, theo một thước đo không âm giảm nghiêm ngặt?
-3. **Kết hợp đúng?** Nếu lời gọi con trả lời đúng bài toán nhỏ hơn, cách ghép kết quả có tạo lời giải đúng cho bài toán hiện tại?
+1. **Correct base case?** Is every input reaching the base case handled properly?
+2. **Progress?** Does every recursive call genuinely move the problem closer to the base case under a strictly decreasing non-negative measure?
+3. **Correct combination?** Assuming child calls return correct answers for smaller subproblems, does combining them produce the right answer for the current problem?
 
-Với factorial, một **thước đo tiến triển** là n:
+For factorial, a **progress measure** is n:
 
-- **Cơ sở:** n = 0 hoặc 1, trả 1.
-- **Tiến triển:** nếu n > 1 thì gọi với n − 1, nhỏ hơn n nhưng vẫn không âm.
-- **Kết hợp:** theo định nghĩa, n! = n × (n − 1)!.
+- **Base case:** n = 0 or 1, returns 1.
+- **Progress:** if n > 1, it calls with n − 1, strictly smaller than n yet still non-negative.
+- **Combination:** by definition, n! = n × (n − 1)!.
 
-Đó cũng là cấu trúc cơ bản của một chứng minh **quy nạp**. Giả sử lời gọi factorial(n−1) trả đúng; khi nhân với n ta được factorial(n) đúng. Điều kiện dừng giúp chuỗi quy nạp có điểm khởi đầu.
+This is also the basic structure of an **inductive proof**. Assume factorial(n−1) returns the right value; multiplying by n gives the right factorial(n). The base case anchors the induction chain.
 
-### 7.1. Hai lỗi đệ quy điển hình
+### 7.1. Two Classic Recursion Bugs
 
 ~~~python
-# Lỗi 1: không có điều kiện dừng.
+# Bug 1: no base case.
 def bad_one(n):
     return bad_one(n + 1)
 
-# Lỗi 2: có điều kiện dừng nhưng không tiến gần tới nó.
+# Bug 2: has a base case, but makes no progress toward it.
 def bad_two(n):
     if n == 0:
         return 0
-    return bad_two(n)  # Đầu vào không đổi.
+    return bad_two(n)  # Input is unchanged.
 ~~~
 
-**Không chạy trực tiếp hai hàm lỗi** trên dữ liệu bình thường: chúng tạo chuỗi lời gọi không dừng cho tới khi môi trường thực thi báo lỗi hoặc cạn tài nguyên. Đối với dữ liệu cấu trúc có **chu trình** (đồ thị, liên kết ngược), điều kiện dừng theo độ lớn chưa chắc đủ; có thể cần **tập visited** để ngăn thăm lại.
+**Do not call these two buggy functions directly** on normal inputs: they produce non-terminating call chains until the runtime raises an error or runs out of resources. For data structures with **cycles** (graphs, back-links), a size-based base case alone may not suffice; a **visited set** may be needed to avoid revisiting nodes.
 
-### 7.2. Đệ quy có thể đúng về toán học nhưng không chạy được
+### 7.2. Mathematically Sound Recursion Can Still Fail to Run
 
-Một hàm đệ quy có điều kiện dừng đúng vẫn có thể bị giới hạn bởi **độ sâu lời gọi** của runtime hoặc bộ nhớ của hệ thống. Ví dụ factorial(n) với n đủ lớn có độ sâu n, dù mọi lời gọi đều giảm n. Vì thế, chứng minh kết thúc về mặt toán học và bảo đảm chạy trong giới hạn tài nguyên là **hai vấn đề khác nhau**.
+A recursive function with a valid base case can still hit the runtime's **call-depth limit** or system memory limits. For instance, factorial(n) for sufficiently large n reaches depth n even though every call decreases n. Therefore, proving mathematical termination and guaranteeing execution within resource bounds are **two separate problems**.
 
-## 8. Đếm lời gọi khác với đếm frame đồng thời
+## 8. Counting Total Calls vs. Counting Simultaneous Frames
 
-Không được dùng số **lời gọi đã xảy ra** để suy thẳng ra số **frame cùng tồn tại**. Với một hàm phân nhánh thành hai lời gọi con, tổng lời gọi có thể tăng rất nhanh nhưng tại một thời điểm ngăn xếp chỉ giữ **một đường đệ quy**.
+Do not infer the number of **simultaneously active frames** directly from the **total number of calls made**. For a branching function making two child calls, total calls can grow rapidly while the stack holds only **one recursive path** at any instant.
 
-### 8.1. Fibonacci ngây thơ: nhiều lời gọi, độ sâu nhỏ hơn
+### 8.1. Naive Fibonacci: Many Calls, Smaller Depth
 
 ~~~python
 def fibonacci(n):
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n <= 1:
         return n
     return fibonacci(n - 1) + fibonacci(n - 2)
@@ -278,7 +278,7 @@ def fibonacci(n):
 assert fibonacci(6) == 8
 ~~~
 
-Hàm trên tính lại cùng bài toán con nhiều lần:
+This function recomputes the same subproblems repeatedly:
 
 ~~~text
 fib(5)
@@ -289,14 +289,14 @@ fib(5)
     ├── fib(2)
     └── fib(1)
 
-fib(3) và fib(2) xuất hiện lặp lại.
+fib(3) and fib(2) appear repeatedly.
 ~~~
 
-Với mô hình cộng số có chi phí hằng số, số lời gọi của Fibonacci ngây thơ tăng theo hàm mũ (một chặn trên dễ dùng là **O(2^n)**; chặt hơn là \(\Theta(\varphi^n)\) với \(\varphi\) là tỷ lệ vàng). Nhưng độ sâu tối đa chỉ **O(n)** vì mỗi đường gọi giảm n ít nhất một đơn vị trước khi dừng.
+Under a constant-cost addition model, the call count of naive Fibonacci grows exponentially (a simple upper bound is **O(2^n)**; a tighter bound is \(\Theta(\varphi^n)\) where \(\varphi\) is the golden ratio). Yet maximum depth is only **O(n)** because every call path decreases n by at least one before stopping.
 
-**Kết luận quan trọng:** Fibonacci ngây thơ có **thời gian hàm mũ** và **bộ nhớ stack tuyến tính**. Hai con số mô tả hai khía cạnh khác nhau.
+**Key conclusion:** Naive Fibonacci has **exponential time** and **linear stack space**. Those two quantities measure two different aspects.
 
-### 8.2. Giảm lời gọi lặp bằng memoization
+### 8.2. Eliminating Duplicate Calls with Memoization
 
 ~~~python
 from functools import lru_cache
@@ -304,7 +304,7 @@ from functools import lru_cache
 @lru_cache(maxsize=None)
 def fib_memo(n):
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     if n <= 1:
         return n
     return fib_memo(n - 1) + fib_memo(n - 2)
@@ -312,13 +312,13 @@ def fib_memo(n):
 assert fib_memo(30) == 832040
 ~~~
 
-Memoization lưu kết quả của từng n để không tính lại. Trong mô hình phép cộng O(1), có **O(n)** trạng thái khác nhau; tổng thời gian O(n), **bộ nhớ cache O(n)** và **bộ nhớ stack O(n)** theo đường đệ quy dài nhất. Chi phí thực tế của số nguyên lớn và giới hạn recursion vẫn cần xét riêng. **Cache giúp giảm số lần tính, không tự xóa độ sâu chuỗi đệ quy lần đầu**.
+Memoization caches each n's result so it is not recomputed. Under an O(1) addition model, there are **O(n)** distinct states; total time is O(n), **cache space is O(n)**, and **stack space is O(n)** along the longest recursive path. The real cost of big integers and recursion limits still warrants separate consideration. **Caching cuts down recomputation, but does not eliminate the depth of the first recursive chain.**
 
-## 9. Đệ quy trên cây: mỗi đường đi là một chuỗi frame
+## 9. Tree Recursion: Each Path Is a Frame Chain
 
-Cấu trúc **cây** vốn có định nghĩa tự nhiên: mỗi cây con cũng là một cây. Ta có thể giải bài toán trên một nút bằng cách giải cùng bài toán trên các nút con.
+**Trees** have a natural recursive definition: every subtree is also a tree. You can solve a problem at a node by solving the same problem on its child nodes.
 
-Ví dụ tính **chiều cao cây nhị phân**, quy ước cây rỗng cao 0 và nút lá cao 1:
+Consider computing **binary tree height**, with empty tree height 0 and leaf height 1:
 
 \[
 H(null)=0,\qquad
@@ -346,11 +346,11 @@ root = TreeNode(10,
 assert tree_height(root) == 3
 ~~~
 
-### 9.1. Call stack phản ánh cấu trúc cây như thế nào?
+### 9.1. How Does the Call Stack Reflect Tree Structure?
 
-Khi đang xử lý một nút, lời gọi của nút cha **chờ** kết quả hai cây con. Với biểu thức ở trên, Python sẽ tính chiều cao cây con trái rồi cây con phải (theo thứ tự đánh giá đối số). Hai nhánh **không nhất thiết cùng nằm trên stack** tại một thời điểm. Độ sâu lớn nhất của call stack tương ứng với **đường đi dài nhất từ gốc xuống một nút rỗng**.
+While processing a node, the parent call **waits** for both subtrees' results. In the expression above, Python evaluates the left subtree height and then the right subtree height (left-to-right argument evaluation). Both branches **do not stay on the stack simultaneously**. Maximum call stack depth corresponds to the **longest path from the root down to an empty node**.
 
-Ví dụ:
+Example:
 
 ~~~text
         10
@@ -359,27 +359,27 @@ Ví dụ:
      /
     3
 
-Chuỗi frame sâu nhất:
+Deepest frame chain:
 height(10) -> height(5) -> height(3) -> height(None)
 ~~~
 
-Nếu cây có n nút và chiều cao h (đếm theo số nút trên đường sâu nhất), thuật toán thăm mỗi nút một lần nên **thời gian O(n)**. Nếu mỗi frame chỉ giữ O(1) trạng thái, **bộ nhớ phụ của lời gọi O(h)**, với một mức frame hằng số thêm ở trường hợp cây con rỗng.
+If the tree has n nodes and height h (counting nodes along the deepest path), the algorithm visits each node once, so **time is O(n)**. If each frame keeps O(1) state, **call auxiliary space is O(h)**, plus a constant extra frame level for the empty subtree base case.
 
-- **Cây cân bằng:** h thường O(log n), nên bộ nhớ stack O(log n).
-- **Cây lệch thành một chuỗi:** h = O(n), nên bộ nhớ stack O(n).
-- **Tổng thời gian vẫn O(n)** với cả hai dạng, bởi mọi nút được xử lý đúng một lần.
+- **Balanced tree:** h is typically O(log n), so stack space is O(log n).
+- **Skewed chain-like tree:** h = O(n), so stack space is O(n).
+- **Total time remains O(n)** in both shapes because every node is processed once.
 
-### 9.2. Một chú ý về giá trị cục bộ lớn
+### 9.2. A Note on Large Local Values
 
-O(h) chỉ đúng khi mỗi frame giữ **O(1) bộ nhớ phụ**. Nếu tại một lời gọi trên đường sâu k, chương trình tạo và **giữ lại** một mảng có độ dài tỷ lệ với k trong khi gọi con, tổng vùng nhớ còn sống có thể lớn hơn O(h), thậm chí O(h²) trong một ví dụ thích hợp. Các vùng nhớ đó có thể được cấp trên heap, nhưng vẫn bị **giữ sống bởi những frame đang hoạt động**.
+O(h) holds only when each frame retains **O(1) auxiliary space**. If at depth k a call creates and **retains** an array of length proportional to k while invoking children, total live memory can exceed O(h)—even reaching O(h²) in a suitable example. Those allocations may live on the heap, yet remain **kept alive by active frames**.
 
-Vì thế, phân tích bộ nhớ cần tính **số frame tối đa nhân lượng trạng thái sống trong từng frame**, và tính riêng bộ nhớ dữ liệu đầu vào/đầu ra.
+Therefore, space analysis must consider **maximum frames times live state per frame**, while accounting separately for input and output data.
 
-## 10. Đệ quy DFS trên đồ thị: phải ngăn chu trình
+## 10. Recursive Graph DFS: Cycles Must Be Prevented
 
-**Depth-First Search (DFS)** đi sâu dọc một nhánh trước khi quay lui, phù hợp tự nhiên với call stack. Nhưng **đồ thị** khác cây ở chỗ một đỉnh có thể có nhiều đường dẫn tới nó, thậm chí có chu trình.
+**Depth-First Search (DFS)** goes deep along one branch before backtracking, fitting the call stack naturally. However, **graphs** differ from trees in that a vertex can have multiple incoming paths and even cycles.
 
-Nếu chỉ gọi đệ quy cho mọi láng giềng mà không đánh dấu, một đồ thị A → B → A sẽ tạo chuỗi lời gọi không dừng. Cần **visited** để ghi nhớ đỉnh đã được khám phá.
+If you recursively visit every neighbor without marking, a graph A → B → A causes an infinite call chain. You need **visited** to remember already-explored vertices.
 
 ~~~python
 def dfs_recursive(graph, start):
@@ -387,7 +387,7 @@ def dfs_recursive(graph, start):
     order = []
 
     def visit(u):
-        visited.add(u)            # Đánh dấu trước khi gọi con
+        visited.add(u)            # Mark before recursing into children
         order.append(u)
         for v in graph.get(u, []):
             if v not in visited:
@@ -400,47 +400,47 @@ graph = {
     "A": ["B", "C"],
     "B": ["D"],
     "C": ["D"],
-    "D": ["A"],       # Chu trình D -> A
+    "D": ["A"],       # Cycle D -> A
 }
 
 assert dfs_recursive(graph, "A") == ["A", "B", "D", "C"]
 ~~~
 
-### 10.1. Vì sao phải đánh dấu trước lời gọi sâu hơn?
+### 10.1. Why Mark Before Recursing Deeper?
 
-Khi vào visit(u), ngay lập tức đưa u vào visited, **trước khi** xét láng giềng. Nếu một nhánh quay ngược trở lại u, điều kiện **v not in visited** sẽ thất bại; u không được gọi lại.
+Upon entering visit(u), immediately add u to visited **before** inspecting neighbors. If a branch loops back to u, the check **v not in visited** fails, and u is not called again.
 
-**Bất biến:** Mọi đỉnh đã bắt đầu xử lý đều thuộc visited; mỗi đỉnh được đi vào thân visit nhiều nhất một lần. Với tập visited có tra cứu O(1) kỳ vọng, duyệt phần đồ thị tới được có:
+**Invariant:** Every vertex whose visit has begun belongs to visited; each vertex enters the body of visit at most once. With expected O(1) set lookup, exploring the reachable subgraph takes:
 
 \[
 T=O(V_r+E_r),
 \]
 
-trong đó \(V_r\) và \(E_r\) là số đỉnh/cạnh thực sự được thăm từ điểm bắt đầu. Khi duyệt **toàn đồ thị**, lặp qua mọi đỉnh để bắt đầu DFS ở thành phần chưa thăm sẽ cho O(V + E) với danh sách kề.
+where \(V_r\) and \(E_r\) are the vertices and edges actually traversed from start. When traversing the **entire graph**, iterating over all vertices to start DFS from unvisited components yields O(V + E) with adjacency lists.
 
-**Bộ nhớ phụ:** visited có thể O(V), danh sách order O(V), và call stack O(h), với h là độ dài đường DFS sâu nhất, **h ≤ V** khi không gọi lại đỉnh đã thăm. Tính cả visited/order, tổng bộ nhớ phụ O(V). Dùng call stack không làm mất nhu cầu lưu visited trong đồ thị có chu trình.
+**Auxiliary space:** visited can take O(V), order takes O(V), and the call stack takes O(h), where h is the longest DFS path, with **h ≤ V** when visited vertices are never revisited. Including visited/order, total auxiliary space is O(V). Using the call stack does not remove the need for visited in cyclic graphs.
 
-### 10.2. DFS không phải BFS
+### 10.2. DFS Is Not BFS
 
-**DFS** đi sâu trước, dùng call stack hoặc stack tường minh. **BFS** thăm theo lớp khoảng cách và dùng **queue FIFO**. Cả hai có thể tốn O(V + E) trên danh sách kề, nhưng thứ tự duyệt và các thuộc tính thuật toán khác nhau. Chỉ đổi từ stack sang queue không phải thay đổi vô hại nếu bài toán cần đường đi ngắn nhất theo số cạnh trong đồ thị không trọng số.
+**DFS** goes deep first using the call stack or an explicit stack. **BFS** explores layer by distance using a **FIFO queue**. Both can run in O(V + E) on adjacency lists, yet their traversal orders and algorithmic properties differ. Swapping a stack for a queue is not a harmless change if the problem needs shortest paths by edge count in an unweighted graph.
 
-## 11. Chuyển đệ quy sang stack tường minh
+## 11. Converting Recursion to an Explicit Stack
 
-Đệ quy dùng **call stack ẩn** do runtime quản lý. Ta cũng có thể tự tạo **stack ADT** để lưu trạng thái cần thiết cho việc tiếp tục thuật toán. Cách này thường giúp kiểm soát bộ nhớ và tránh giới hạn độ sâu đệ quy của ngôn ngữ, nhưng **không tự giảm số công việc thuật toán**.
+Recursion uses the **implicit call stack** managed by the runtime. You can also create an **explicit stack ADT** to store the state needed to continue the algorithm. This often helps control memory and avoid language recursion-depth limits, though it **does not automatically reduce algorithmic work**.
 
-### 11.1. Giai thừa: lưu các phép nhân đang chờ
+### 11.1. Factorial: Storing Pending Multiplications
 
 ~~~python
 def factorial_explicit_stack(n):
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
 
     pending_multipliers = []
     while n > 1:
-        pending_multipliers.append(n)  # Đẩy việc còn chờ
+        pending_multipliers.append(n)  # Push pending work
         n -= 1
 
-    answer = 1                       # Trường hợp cơ sở
+    answer = 1                       # Base case
     while pending_multipliers:
         answer *= pending_multipliers.pop()
     return answer
@@ -448,14 +448,14 @@ def factorial_explicit_stack(n):
 assert factorial_explicit_stack(4) == 24
 ~~~
 
-Stack tường minh trên chứa các **phép nhân cần hoàn thành** theo thứ tự ngược. Nó mô phỏng công việc khung cha phải nhớ sau khi lời gọi con kết thúc, nhưng **không tự động biến thuật toán thành O(1) bộ nhớ**: pending_multipliers có thể chứa O(n) phần tử.
+The explicit stack holds the **multiplications waiting to be completed** in reverse order. It simulates the work a parent frame remembers after its child returns, yet it **does not automatically turn the algorithm into O(1) space**: pending_multipliers can hold O(n) elements.
 
-Nếu bài toán chỉ cần kết quả giai thừa, một vòng lặp đơn giản không cần lưu các phép nhân chờ:
+If the problem only needs the factorial value, a simple loop avoids storing pending multipliers:
 
 ~~~python
 def factorial_loop(n):
     if n < 0:
-        raise ValueError("n phải không âm")
+        raise ValueError("n must be non-negative")
     answer = 1
     for value in range(2, n + 1):
         answer *= value
@@ -464,26 +464,26 @@ def factorial_loop(n):
 assert factorial_loop(4) == 24
 ~~~
 
-Trong mô hình phép nhân hằng số, vòng lặp có thời gian O(n), **bộ nhớ phụ O(1)** nếu không tính bộ nhớ của số kết quả lớn. Đây mới là ví dụ **đổi cách giải** giúp giảm nhu cầu lưu trạng thái đang chờ, không chỉ thay một stack ẩn bằng stack do ta quản lý.
+Under a constant-time multiplication model, the loop runs in O(n) time and **O(1) auxiliary space** excluding the large output integer. That is an **algorithmic change** that eliminates pending state—not merely swapping an implicit stack for a manually managed one.
 
-### 11.2. Một phiên bản DFS tường minh mô phỏng đúng frame
+### 11.2. An Explicit-Stack DFS Faithfully Simulating Frames
 
-Để giữ **thứ tự DFS giống phiên bản đệ quy** khi thứ tự láng giềng không đổi, mỗi frame tường minh cần lưu **đỉnh đang xử lý** và **bộ duyệt các láng giềng chưa xét**. Nếu chỉ push mọi láng giềng cùng lúc, thứ tự có thể khác, đặc biệt khi đồ thị có cạnh chéo.
+To preserve the **exact same traversal order as recursive DFS** given fixed neighbor order, each explicit frame must store the **current vertex** and an **iterator over remaining neighbors**. Simply pushing all neighbors at once can change the order, especially with cross edges.
 
 ~~~python
 def dfs_explicit_frames(graph, start):
     visited = {start}
     order = [start]
 
-    # Mỗi frame: (đỉnh, iterator của các láng giềng)
+    # Each frame: (vertex, iterator over neighbors)
     frames = [(start, iter(graph.get(start, [])))]
 
     while frames:
-        u, neighbors = frames[-1]     # Peek, chưa pop
+        u, neighbors = frames[-1]     # Peek, do not pop yet
         try:
-            v = next(neighbors)       # Tiếp tục đúng chỗ tạm dừng
+            v = next(neighbors)       # Resume from exact paused point
         except StopIteration:
-            frames.pop()             # Đã duyệt hết con của u
+            frames.pop()             # Finished all children of u
             continue
 
         if v not in visited:
@@ -496,36 +496,36 @@ def dfs_explicit_frames(graph, start):
 assert dfs_explicit_frames(graph, "A") == dfs_recursive(graph, "A")
 ~~~
 
-**Liên hệ trực tiếp với stack frame của hàm:** Bộ iterator đóng vai trò **điểm tiếp tục thực thi**. Khi một đỉnh con hoàn thành, thuật toán pop frame con rồi tiếp tục iterator của frame cha. Đây chính là cơ chế mà phiên bản đệ quy đã giao cho call stack.
+**Direct link to function stack frames:** The iterator acts as the **resumption point**. When a child vertex finishes, the algorithm pops the child frame and resumes the parent frame's iterator. That is precisely what the recursive version delegates to the call stack.
 
-### 11.3. Chi phí của DFS tường minh
+### 11.3. Cost of Explicit-Frame DFS
 
-Phiên bản dùng danh sách kề, iterator và visited nói trên có **O(V + E)** thời gian để duyệt toàn đồ thị, dưới giả định thao tác set có O(1) kỳ vọng. Độ sâu của frames là **O(h)** với h là độ dài đường DFS hiện hành, tối đa O(V). Visited và order có thể dùng O(V) bộ nhớ.
+Using adjacency lists, iterators, and visited as above runs in **O(V + E)** time for the whole graph, assuming expected O(1) set operations. The depth of frames is **O(h)** where h is the active DFS path length, at most O(V). Visited and order can use O(V) space.
 
-**Ưu điểm:** Không cần một lời gọi hàm Python mới cho mỗi đỉnh, giảm nguy cơ chạm giới hạn recursion khi đồ thị rất sâu. **Giới hạn:** Vẫn có thể hết bộ nhớ nếu đồ thị/stack quá lớn; thuật toán có thể không phù hợp với luồng dữ liệu đang bị sửa trong khi iterator duyệt. Do đó, stack tường minh là một cách **quản lý tài nguyên chủ động**, không phải giải pháp vô hạn cho mọi kích thước đầu vào.
+**Advantage:** Avoids creating a new Python function call per vertex, lowering the risk of hitting recursion limits on very deep graphs. **Limitation:** Can still run out of memory if the graph/stack is huge; also may not suit data streams mutated while iterators are open. Thus an explicit stack is **active resource management**, not an unlimited fix for arbitrary input sizes.
 
-### 11.4. Vì sao một cách viết stack khác cho thứ tự khác?
+### 11.4. Why Another Stack Variant Yields a Different Order
 
-Một triển khai DFS thường gặp là push các láng giềng lên stack rồi pop để xử lý. Cách này cũng có thể đúng về **tập đỉnh đến được**, nhưng:
+A common DFS variant pushes all neighbors onto a stack and pops them to process. That can still compute the correct **set of reachable vertices**, yet:
 
-- Stack lấy phần tử **cuối được push trước**, nên thứ tự có thể ngược với thứ tự danh sách kề.
-- Nếu nhiều cạnh dẫn tới cùng đỉnh mà chưa đánh dấu đúng thời điểm, một đỉnh có thể được push nhiều lần.
-- Ngay cả khi push theo thứ tự ngược để ưu tiên láng giềng bên trái, việc đánh dấu **toàn bộ hàng xóm ngay khi push** có thể làm thứ tự DFS khác đệ quy khi có cạnh chéo.
+- A stack pops the **last-pushed** item first, which can reverse adjacency list order.
+- If multiple edges lead to the same vertex without timely marking, a vertex may be pushed multiple times.
+- Even when pushing in reverse order to favor earlier neighbors, marking **all neighbors on push** can make DFS order differ from recursion when cross edges exist.
 
-Vì thế phải phân biệt **đúng tập đỉnh tới được**, **đúng thứ tự DFS mong muốn** và **đúng giới hạn bộ nhớ**. Cách dùng frame có iterator ở mục 11.2 giúp mô phỏng chặt chẽ hành vi đệ quy.
+So distinguish **correct reachable set**, **desired DFS order**, and **space bounds**. Using frames with iterators as in section 11.2 closely mirrors recursive behavior.
 
-## 12. Quay lui (backtracking): stack giữ cả việc cần hoàn tác
+## 12. Backtracking: The Stack Also Tracks What to Undo
 
-Trong **quay lui**, một hàm thường:
+In **backtracking**, a function usually:
 
-1. Chọn một phương án.
-2. Ghi thay đổi vào **trạng thái hiện hành**.
-3. Gọi đệ quy để khám phá tiếp.
-4. **Hoàn tác** thay đổi sau khi lời gọi con trả về.
+1. Picks an option.
+2. Applies the change to the **current state**.
+3. Recurses to explore further.
+4. **Undoes** the change after the child call returns.
 
-Call stack giúp nhớ đang ở **lựa chọn nào**, nhưng **không tự động hoàn tác các đối tượng dùng chung**. Phần khôi phục trạng thái phải được viết rõ.
+The call stack remembers **which choice is active**, yet **does not automatically revert shared mutable objects**. State restoration must be written explicitly.
 
-### 12.1. Ví dụ liệt kê các tập con
+### 12.1. Example: Generating Subsets
 
 ~~~python
 def subsets(numbers):
@@ -537,10 +537,10 @@ def subsets(numbers):
             result.append(chosen.copy())
             return
 
-        # Nhánh 1: không chọn numbers[index].
+        # Branch 1: do not pick numbers[index].
         explore(index + 1)
 
-        # Nhánh 2: chọn phần tử, khám phá, rồi hoàn tác.
+        # Branch 2: pick element, explore, then undo.
         chosen.append(numbers[index])
         explore(index + 1)
         chosen.pop()
@@ -551,137 +551,137 @@ def subsets(numbers):
 assert subsets([1, 2]) == [[], [2], [1], [1, 2]]
 ~~~
 
-**Bất biến:** Trước và sau khi explore(index) hoàn tất, danh sách **chosen** ở frame gọi nó phải trở lại trạng thái cũ. Câu lệnh **chosen.pop()** ở cuối nhánh chọn là một phần thiết yếu của thuật toán, không phải tối ưu hiệu năng.
+**Invariant:** Before and after explore(index) completes, the list **chosen** in its caller frame must return to its previous state. The statement **chosen.pop()** at the end of the choose branch is essential to correctness, not an optimization.
 
-Với n phần tử, có **2^n tập con**. Khi sao chép trạng thái chosen vào kết quả ở mỗi lá, tổng thời gian và bộ nhớ lưu đầu ra có thể là **O(n·2^n)**. Độ sâu call stack và độ dài chosen lớn nhất là **O(n)**; không nên cộng bộ nhớ đầu ra vào “bộ nhớ stack”. Nếu chỉ phát từng tập con cho người gọi mà không giữ tất cả, chi phí lưu kết quả có thể khác.
+With n elements, there are **2^n subsets**. Copying chosen into the output at every leaf yields **O(n·2^n)** total time and output space. Call stack depth and maximum length of chosen are **O(n)**; do not conflate output space with "stack space". Streaming subsets one by one without storing them all changes output storage cost.
 
-### 12.2. Quay lui gặp ngoại lệ
+### 12.2. Backtracking When Exceptions Occur
 
-Trong mã có thể phát sinh ngoại lệ, trạng thái dùng chung cần được phục hồi theo hợp đồng. Một mẫu an toàn hơn cho nhánh chọn là:
+In code that may raise exceptions, shared state should be restored per contract. A safer pattern for the choose branch is:
 
 ~~~python
 chosen.append(value)
 try:
     explore_next()
 finally:
-    chosen.pop()   # Khôi phục kể cả khi lời gọi con báo lỗi
+    chosen.pop()   # Restore even if the child call raises an error
 ~~~
 
-Đây là mẫu minh họa, **value** và **explore_next** là các thành phần cần được định nghĩa trong thuật toán thực tế. Khôi phục ở finally giúp duy trì bất biến khi có exception trong luồng Python thông thường; nó không phải bảo đảm chống lỗi tiến trình hoặc bị chấm dứt cưỡng bức.
+This is an illustrative pattern; **value** and **explore_next** are components defined in the actual algorithm. Restoring in finally preserves the invariant across normal Python exceptions; it does not guard against hard process crashes or forced termination.
 
-## 13. Đệ quy đuôi và tối ưu hóa lời gọi đuôi
+## 13. Tail Recursion and Tail-Call Optimization
 
-Một lời gọi là **tail call** khi kết quả của hàm con được trả trực tiếp và frame cha không còn việc phải thực hiện **sau** khi lời gọi đó trả về.
+A call is a **tail call** when the callee's result is returned directly and the parent frame has no remaining work to perform **after** that call returns.
 
-So sánh:
+Compare:
 
 ~~~python
 def factorial_regular(n):
     if n <= 1:
         return 1
     return n * factorial_regular(n - 1)
-    # Sau khi hàm con trả về vẫn phải nhân với n.
+    # Still must multiply by n after the child call returns.
 
 def factorial_tail(n, acc=1):
     if n <= 1:
         return acc
     return factorial_tail(n - 1, acc * n)
-    # Không còn phép nhân chờ sau khi lời gọi con trả về.
+    # No pending multiplication after the child call returns.
 ~~~
 
-Đoạn mã minh họa giả định **n nguyên không âm** như công thức giai thừa. Hàm factorial_tail đẩy kết quả tích lũy vào tham số **acc**, do đó lời gọi đệ quy nằm ở vị trí đuôi.
+The illustrative code assumes **non-negative integer n** per the factorial formula. factorial_tail moves the accumulated result into parameter **acc**, putting the recursive call in tail position.
 
-**Tail-call optimization (TCO)** là khả năng của một số ngôn ngữ/runtime **tái sử dụng frame hiện tại** khi điều kiện tối ưu phù hợp, thay vì tạo thêm frame. Tuy nhiên:
+**Tail-call optimization (TCO)** is the ability of some languages/runtimes to **reuse the current frame** when optimization conditions apply, instead of allocating a new frame. However:
 
-- **Đệ quy đuôi không mặc nhiên có O(1) bộ nhớ stack** nếu runtime không bảo đảm TCO.
-- **Python thông dụng không thực hiện tối ưu tail recursion** theo cách bảo đảm loại bỏ các frame lời gọi; viết factorial_tail không giúp tránh giới hạn recursion của Python.
-- Các ngôn ngữ/runtime khác nhau có quy tắc riêng và có thể bị ảnh hưởng bởi chế độ debug, xử lý ngoại lệ hoặc đặc tính của lời gọi.
+- **Tail recursion does not inherently give O(1) stack space** unless the runtime guarantees TCO.
+- **Standard Python does not perform tail-recursion optimization** in a way guaranteed to eliminate call frames; writing factorial_tail does not avoid Python's recursion limit.
+- Different languages/runtimes have different rules and can be affected by debug modes, exception handling, or call traits.
 
-Vì vậy, với đường đệ quy có thể rất sâu, hãy dựa trên **bảo đảm của môi trường thực thi thực tế**, hoặc cân nhắc vòng lặp/stack tường minh.
+Therefore, for potentially very deep recursive paths, rely on **actual runtime guarantees** or prefer loops/explicit stacks.
 
-## 14. Khi độ sâu lời gọi vượt giới hạn
+## 14. When Call Depth Exceeds Limits
 
-Mỗi frame đang hoạt động tiêu thụ tài nguyên. Call stack có thể bị giới hạn bởi runtime, cấu hình hệ điều hành, bộ nhớ sẵn có hoặc các cơ chế bảo vệ riêng. Nếu độ sâu tăng quá lớn, chương trình có thể báo lỗi, ném ngoại lệ hoặc bị dừng theo cách phụ thuộc môi trường.
+Every active frame consumes resources. The call stack can be capped by the runtime, OS configuration, available memory, or explicit safeguards. If depth grows too large, the program may error, raise an exception, or terminate depending on the environment.
 
-### 14.1. Python và RecursionError
+### 14.1. Python and RecursionError
 
-Trong Python, nếu vượt giới hạn độ sâu lời gọi được interpreter quản lý, thường gặp **RecursionError**. Có thể xem giới hạn cấu hình bằng:
+In Python, exceeding the interpreter-managed call-depth limit typically raises **RecursionError**. You can inspect the configured limit with:
 
 ~~~python
 import sys
 
-print("Giới hạn đệ quy hiện tại:", sys.getrecursionlimit())
+print("Current recursion limit:", sys.getrecursionlimit())
 ~~~
 
-Giá trị được in **không phải một số cố định trên mọi hệ thống**, cũng không phải lời hứa rằng mọi lời gọi đều có thể đạt đúng mức ấy; các frame nội bộ và trạng thái hiện tại có thể ảnh hưởng. Không nên dùng việc **tăng tùy tiện giới hạn recursion** làm giải pháp đầu tiên. Đặt giới hạn quá cao có thể làm tiến trình cạn tài nguyên hoặc gặp giới hạn ngăn xếp ở cấp thấp.
+The printed value is **not a universal constant across systems**, nor a guarantee that every call chain can reach that exact depth; internal frames and current state affect it. Do not treat **arbitrarily raising the recursion limit** as a first-choice fix. Setting it too high can exhaust process resources or hit low-level C stack limits.
 
-Với thuật toán phải xử lý một danh sách liên kết dài hàng triệu nút, một cây lệch sâu hoặc chuỗi phụ thuộc rất dài, vòng lặp hoặc **stack tường minh** thường có khả năng kiểm soát tài nguyên tốt hơn.
+For algorithms traversing a million-node linked list, a deep skewed tree, or long dependency chains, a loop or **explicit stack** usually provides better resource control.
 
-### 14.2. Ba nguyên nhân cần phân biệt
+### 14.2. Three Distinct Causes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Direction to fix |
 | --- | --- | --- |
-| Gọi mãi không dừng | Thiếu base case hoặc đầu vào không tiến gần điều kiện dừng | Sửa logic, chứng minh thước đo tiến triển |
-| Lặp do dữ liệu có chu trình | Đi lại cùng đỉnh/đối tượng khi duyệt | Thêm visited hoặc trạng thái đang xử lý |
-| Logic đúng nhưng đường gọi quá sâu | Đầu vào có độ sâu hợp lệ lớn hơn khả năng runtime | Đổi sang vòng lặp/stack tường minh, thay thuật toán hoặc giới hạn dữ liệu |
+| Calls never terminate | Missing base case or input makes no progress toward base case | Fix logic, prove progress measure |
+| Loop due to cyclic data | Revisiting the same vertex/object during traversal | Add visited or active-state tracking |
+| Logic correct, path too deep | Valid input has depth exceeding runtime capacity | Switch to loop/explicit stack, change algorithm, or bound input |
 
-**Không nên xử lý bằng cách bắt RecursionError rồi giả vờ trả kết quả thành công.** Khi lỗi xuất hiện, phần lớn công việc có thể đang dở; trả một giá trị thiếu mà không báo lỗi có nguy cơ tạo kết quả sai.
+**Never handle this by catching RecursionError and pretending to return a valid answer.** When the error fires, most work may be incomplete; silently returning a partial value risks producing wrong results.
 
-### 14.3. Exception cũng làm tháo dỡ các frame
+### 14.3. Exceptions Also Unwind Frames
 
-Khi một lời gọi con ném ngoại lệ không được xử lý tại đó, runtime tìm nơi xử lý thích hợp ở những ngữ cảnh gọi phía trên. Các frame liên quan được **unwind** theo thứ tự phù hợp với ngữ nghĩa ngoại lệ, tương tự pha trả về nhưng **không hoàn thành tất cả phép tính đang chờ**.
+When a child call raises an unhandled exception, the runtime searches upper calling contexts for a matching handler. Relevant frames are **unwound** according to exception semantics—similar to the return phase, except **without completing pending computations**.
 
-Trong Python, **finally** có thể chạy khi rời một frame vì **return** hoặc do ngoại lệ truyền ra:
+In Python, **finally** runs when leaving a frame via either **return** or an escaping exception:
 
 ~~~python
 def show_unwind(n):
-    print("vào", n)
+    print("enter", n)
     try:
         if n == 0:
             return
         show_unwind(n - 1)
     finally:
-        print("ra", n)
+        print("exit", n)
 
 show_unwind(2)
 ~~~
 
-Thứ tự in là:
+Expected output order:
 
 ~~~text
-vào 2
-vào 1
-vào 0
-ra 0
-ra 1
-ra 2
+enter 2
+enter 1
+enter 0
+exit 0
+exit 1
+exit 2
 ~~~
 
-Ví dụ này phù hợp với cơ chế thu hồi tài nguyên và phục hồi trạng thái trong **backtracking**. Tuy vậy, không phải mọi trường hợp chấm dứt tiến trình đều chạy finally; ngữ nghĩa ngoại lệ phải được hiểu theo môi trường cụ thể.
+This matches resource cleanup and state restoration in **backtracking**. Still, not every form of process termination runs finally; exception semantics must be understood in context.
 
-## 15. Phân tích độ phức tạp có hệ thống
+## 15. Systematic Complexity Analysis
 
-Khi đánh giá thuật toán đệ quy, đặt riêng ba câu hỏi:
+When evaluating a recursive algorithm, ask three separate questions:
 
-1. **Thời gian:** Có bao nhiêu lời gọi/bước xử lý tổng cộng? Mỗi lời gọi làm việc gì ngoài gọi con?
-2. **Độ sâu:** Tại thời điểm sâu nhất, có bao nhiêu frame cùng hoạt động?
-3. **Bộ nhớ:** Mỗi frame giữ bao nhiêu trạng thái? Ngoài frame còn có visited, memo, đầu vào, kết quả hay đối tượng tạm nào?
+1. **Time:** How many total calls/steps occur? What work does each call do aside from child calls?
+2. **Depth:** At the deepest point, how many frames are active simultaneously?
+3. **Space:** How much state does each frame retain? Aside from frames, what visited sets, memos, inputs, outputs, or temporaries exist?
 
-| Thuật toán | Thời gian (mô hình thao tác đơn giản) | Độ sâu cực đại | Bộ nhớ phụ chính |
+| Algorithm | Time (simple operation model) | Maximum depth | Main auxiliary space |
 | --- | --- | --- | --- |
-| Giai thừa đệ quy | O(n) | O(n) | O(n) stack |
-| Giai thừa dùng vòng lặp | O(n) | O(1) | O(1) ngoài giá trị kết quả |
-| Tìm nhị phân đệ quy trên mảng đã sắp xếp | O(log n) | O(log n) | O(log n) stack |
-| Chiều cao cây nhị phân n nút | O(n) | O(h) | O(h) stack |
-| DFS cây n nút | O(n) | O(h) | O(h) stack nếu không lưu danh sách kết quả |
-| DFS đồ thị bằng danh sách kề | O(V + E) | O(V) xấu nhất | O(V) visited và stack, chưa tính đồ thị đầu vào |
-| Fibonacci ngây thơ | O(2^n) chặn trên | O(n) | O(n) stack |
-| Fibonacci có memo | O(n) | O(n) | O(n) cache và stack |
-| Sinh mọi tập con và lưu kết quả | O(n·2^n) | O(n) | O(n) stack/path; O(n·2^n) đầu ra |
+| Recursive factorial | O(n) | O(n) | O(n) stack |
+| Loop factorial | O(n) | O(1) | O(1) excluding result value |
+| Recursive binary search on sorted array | O(log n) | O(log n) | O(log n) stack |
+| Binary tree height (n nodes) | O(n) | O(h) | O(h) stack |
+| Tree DFS (n nodes) | O(n) | O(h) | O(h) stack if output list not stored |
+| Adjacency-list graph DFS | O(V + E) | O(V) worst case | O(V) visited and stack, excluding input graph |
+| Naive Fibonacci | O(2^n) upper bound | O(n) | O(n) stack |
+| Memoized Fibonacci | O(n) | O(n) | O(n) cache and stack |
+| Generate and store all subsets | O(n·2^n) | O(n) | O(n) stack/path; O(n·2^n) output |
 
-**Giả định bảng:** Các phép toán số, tra cứu set và xử lý một phần tử có chi phí hằng số; các số nguyên rất lớn hoặc khóa dài có thể làm chi phí thực tế khác. Với cây, h là chiều cao; với đồ thị, V và E là số đỉnh và cạnh của phần được xử lý hoặc toàn đồ thị như đã nêu.
+**Table assumptions:** Arithmetic, set lookup, and single-element handling take constant time; very large integers or long keys can change actual costs. For trees, h is height; for graphs, V and E are the vertices and edges of the processed subgraph or full graph as noted.
 
-### 15.1. Ví dụ tìm nhị phân đệ quy
+### 15.1. Recursive Binary Search Example
 
 ~~~python
 def binary_search_recursive(values, target, lo=0, hi=None):
@@ -703,43 +703,43 @@ assert binary_search_recursive(data, 9) == 3
 assert binary_search_recursive(data, 6) == -1
 ~~~
 
-**Tiền điều kiện:** values đã được sắp xếp tăng dần bằng cùng quy tắc so sánh đang dùng để tìm. Mỗi lời gọi chỉ xét **một nửa** vùng còn lại:
+**Precondition:** values is sorted in ascending order using the same comparison rule as the search. Each call inspects **one half** of the remaining range:
 
 \[
 T(n)=T(\lfloor n/2\rfloor)+O(1)=O(\log n).
 \]
 
-Call stack sâu O(log n), và mỗi frame giữ O(1) biến cục bộ. Một phiên bản **vòng lặp** có thể đạt cùng thời gian O(log n) nhưng chỉ cần O(1) bộ nhớ phụ, vì không phải lưu các frame chờ.
+The call stack reaches depth O(log n), with each frame holding O(1) locals. An **iterative** version achieves the same O(log n) time using only O(1) auxiliary space, because it avoids retaining waiting frames.
 
-### 15.2. Lỗi phân tích thường gặp
+### 15.2. Common Analysis Mistakes
 
-**Lỗi A — Cho rằng hai nhánh đệ quy có hai stack độc lập.** Với chương trình thực thi tuần tự, lời gọi nhánh trái có thể hoàn tất trước khi nhánh phải bắt đầu; độ sâu phụ thuộc **đường gọi sâu nhất**, không phải tổng số nút của cây lời gọi.
+**Mistake A — Assuming two recursive branches have two independent stacks.** In sequential execution, the left branch completes before the right branch starts; depth depends on the **deepest single call path**, not the total node count of the call tree.
 
-**Lỗi B — Cho rằng gọi hai lần luôn là O(2^n).** Nếu mỗi lời gọi giảm n theo quy tắc khác nhau, quan hệ truy hồi mới quyết định thời gian; ví dụ duyệt hai cây con rời nhau của một cây n nút vẫn chỉ O(n).
+**Mistake B — Assuming two recursive calls always mean O(2^n).** If each call reduces n under a different rule, the recurrence dictates time; visiting two disjoint subtrees of an n-node tree is still O(n).
 
-**Lỗi C — Cho rằng O(1) công việc trong mỗi frame nên tổng bộ nhớ O(1).** Nếu cùng lúc có h frame, bộ nhớ là O(h) trong mô hình mỗi frame O(1).
+**Mistake C — Assuming O(1) work per frame implies O(1) total space.** With h simultaneous frames, space is O(h) under the O(1)-per-frame model.
 
-**Lỗi D — Bỏ qua kết quả được lưu.** Sinh 2^n tập con rồi giữ tất cả trong bộ nhớ cần rất nhiều không gian, dù call stack chỉ sâu O(n).
+**Mistake D — Ignoring stored output.** Generating 2^n subsets and retaining them all in memory requires huge space even though call-stack depth is only O(n).
 
-**Lỗi E — Quên dữ liệu lớn được frame giữ tham chiếu.** Một frame có thể giữ sống mảng tạm lớn trong khi gọi con; phần này cần tính vào bộ nhớ thực tế.
+**Mistake E — Forgetting large data referenced by frames.** A frame can keep a large temporary array alive across child calls; include that in actual memory analysis.
 
-## 16. Cách quan sát call stack khi học và gỡ lỗi
+## 16. Observing the Call Stack While Learning and Debugging
 
-Một số cách thực hành hữu ích:
+Useful practical habits:
 
-- **Vẽ bảng frame:** ghi tên hàm, đối số, việc còn chờ, giá trị trả về. Chỉ cần ví dụ nhỏ như n = 3 hoặc cây 4 nút.
-- **In theo độ sâu:** thêm khoảng trắng theo cấp gọi để thấy khi đi xuống và khi quay lên.
-- **Đặt breakpoint:** dùng debugger xem các frame hiện hành, giá trị tham số và vị trí gọi hàm.
-- **Đọc traceback:** khi có exception, traceback cho thấy chuỗi lời gọi liên quan, giúp phân biệt lỗi đầu vào, base case và chu trình.
-- **Thử dữ liệu đối nghịch:** danh sách rỗng, một phần tử, cây lệch, đồ thị có chu trình, khóa lặp, đường phụ thuộc sâu.
+- **Draw a frame table:** note function name, arguments, pending work, and return value. Small inputs like n = 3 or a 4-node tree suffice.
+- **Indent prints by depth:** add indentation per call level to see descent and ascent.
+- **Set breakpoints:** use a debugger to inspect active frames, parameter values, and call sites.
+- **Read tracebacks:** on exceptions, tracebacks reveal the relevant call chain, helping separate bad inputs, base cases, and cycles.
+- **Test adversarial inputs:** empty lists, single elements, skewed trees, cyclic graphs, duplicate keys, and deep dependency chains.
 
-Ví dụ in vết có thụt lề:
+Indented tracing example:
 
 ~~~python
 def trace_factorial(n, depth=0):
     if n < 0:
-        raise ValueError("n phải không âm")
-    print("  " * depth + f"vào factorial({n})")
+        raise ValueError("n must be non-negative")
+    print("  " * depth + f"enter factorial({n})")
 
     if n <= 1:
         result = 1
@@ -747,53 +747,53 @@ def trace_factorial(n, depth=0):
         child = trace_factorial(n - 1, depth + 1)
         result = n * child
 
-    print("  " * depth + f"ra factorial({n}) = {result}")
+    print("  " * depth + f"exit factorial({n}) = {result}")
     return result
 
 assert trace_factorial(3) == 6
 ~~~
 
-Kết quả in dự kiến:
+Expected output:
 
 ~~~text
-vào factorial(3)
-  vào factorial(2)
-    vào factorial(1)
-    ra factorial(1) = 1
-  ra factorial(2) = 2
-ra factorial(3) = 6
+enter factorial(3)
+  enter factorial(2)
+    enter factorial(1)
+    exit factorial(1) = 1
+  exit factorial(2) = 2
+exit factorial(3) = 6
 ~~~
 
-Đoạn in vết phục vụ **quan sát quá trình**, không phải thành phần bắt buộc của thuật toán. Khi đo hiệu năng, nên tắt in ra màn hình vì I/O có thể chi phối thời gian thực thi và che khuất chi phí thuật toán.
+Trace printing serves **process observation**, not mandatory algorithmic work. When benchmarking, disable console printing because I/O can dominate runtime and mask algorithmic cost.
 
-## 17. Mini project: sắp thứ tự công việc theo phụ thuộc
+## 17. Mini Project: Ordering Tasks by Dependencies
 
-**Bối cảnh:** Một hệ thống triển khai có các công việc và quan hệ phụ thuộc. Ví dụ, ứng dụng **app** chỉ chạy sau **auth** và **db**, còn **auth** cũng cần **db**. Ta muốn xuất một thứ tự mà mọi công việc xuất hiện **sau** những công việc nó phụ thuộc.
+**Context:** A deployment system has tasks and dependency relationships. For example, **app** only runs after **auth** and **db**, while **auth** also needs **db**. We want to output an order in which every task appears **after** the tasks it depends on.
 
-Đây là một bài toán trên **đồ thị có hướng**. Hãy biểu diễn cạnh từ **công việc tới điều kiện tiên quyết**; với cách biểu diễn này, một công việc được đưa vào kết quả **sau khi** DFS xử lý xong mọi điều kiện tiên quyết. Đồ thị không được có chu trình phụ thuộc.
+This is a **directed graph** problem. Represent edges from **task to prerequisite**; under this representation, a task enters the result **after** DFS finishes all its prerequisites. The graph must contain no dependency cycle.
 
-### 17.1. Ba trạng thái đỉnh khi DFS
+### 17.1. Three Vertex States During DFS
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| **0 — Chưa thăm** | Chưa bắt đầu xử lý công việc |
-| **1 — Đang xử lý** | Công việc nằm trên đường gọi DFS hiện tại |
-| **2 — Hoàn tất** | Toàn bộ điều kiện tiên quyết đã xử lý xong |
+| **0 — Unvisited** | Processing has not started for this task |
+| **1 — Visiting** | Task lies on the active DFS call path |
+| **2 — Done** | All prerequisites have finished processing |
 
-Nếu khi duyệt gặp lại một đỉnh ở trạng thái **1**, nghĩa là vừa gặp **cạnh quay về đường đệ quy hiện hành** và tồn tại chu trình. Call stack lúc này chứa một đường giúp giải thích chu trình đó. Nếu gặp trạng thái **2**, ta không cần xử lý lại.
+If traversal encounters a vertex in state **1**, it has hit a **back edge to the current recursion path**, proving a cycle exists. At that moment, the call stack contains a path explaining the cycle. Upon seeing state **2**, no reprocessing is needed.
 
-### 17.2. Cài đặt minh họa
+### 17.2. Illustrative Implementation
 
 ~~~python
 def order_by_dependencies(dependencies):
-    # Map: công việc -> danh sách những việc phải hoàn tất trước nó.
-    state = {}  # 0: chưa thăm; 1: đang xử lý; 2: hoàn tất
+    # Map: task -> list of tasks that must finish before it.
+    state = {}  # 0: unvisited; 1: visiting; 2: done
     result = []
 
     def visit(job):
         current = state.get(job, 0)
         if current == 1:
-            raise ValueError(f"chu trình phụ thuộc tại {job}")
+            raise ValueError(f"dependency cycle at {job}")
         if current == 2:
             return
 
@@ -824,105 +824,103 @@ cyclic = {
 try:
     order_by_dependencies(cyclic)
 except ValueError:
-    pass   # Chu trình được phát hiện.
+    pass   # Cycle detected.
 else:
-    raise AssertionError("phải phát hiện chu trình")
+    raise AssertionError("cycle must be detected")
 ~~~
 
-**Bất biến:** Đỉnh trạng thái 1 nằm trên đường DFS đang xử lý; đỉnh trạng thái 2 đã được đưa vào kết quả và các prerequisite của nó đã được đưa vào trước. Vì vậy, khi thêm job vào result, toàn bộ điều kiện tiên quyết đến được của nó đã xuất hiện.
+**Invariant:** State-1 vertices lie on the active DFS path; state-2 vertices are already in result and their prerequisites were appended beforehand. Therefore, when job is added to result, all its reachable prerequisites have already appeared.
 
-Nếu V là số công việc khác nhau (kể cả công việc chỉ xuất hiện ở danh sách phụ thuộc) và E là số quan hệ, thuật toán có thời gian **O(V + E)** với map tra cứu kỳ vọng O(1). Bộ nhớ **O(V)** cho state/result và **O(h)** call stack, trong đó h có thể tới V. Với chuỗi phụ thuộc rất sâu, cần cân nhắc **DFS dùng stack tường minh** hoặc thuật toán topo dùng bậc vào và queue (như Kahn) để tránh phụ thuộc giới hạn recursion.
+If V is the number of distinct tasks (including tasks appearing only in dependency lists) and E is the number of dependency relations, the algorithm runs in **O(V + E)** time with expected O(1) map lookups. Space is **O(V)** for state/result plus **O(h)** for the call stack, where h can reach V. For very deep dependency chains, consider **explicit-stack DFS** or an in-degree queue topological sort (such as Kahn's algorithm) to avoid recursion-limit constraints.
 
-**Lưu ý thực tế:** Thứ tự topo có thể **không duy nhất** khi nhiều công việc độc lập. Nếu hệ thống yêu cầu thứ tự xác định, cần quy định thứ tự chọn công việc/phụ thuộc, không chỉ phụ thuộc vào thứ tự tình cờ của cấu trúc lưu trữ.
+**Practical note:** Topological order may **not be unique** when multiple tasks are independent. If a system requires deterministic ordering, specify a tie-breaking order rather than relying on incidental storage order.
 
-### 17.3. Mở rộng bài tập
+### 17.3. Project Extensions
 
-1. Yêu cầu thuật toán trả thêm danh sách **đường đi tạo chu trình** bằng cách theo dõi các đỉnh đang ở trong stack.
-2. Viết bản dùng **stack tường minh** lưu đỉnh cùng iterator điều kiện tiên quyết.
-3. Cho phép **đầu vào rất sâu**, đo độ sâu lớn nhất và so sánh với phiên bản đệ quy.
-4. Thêm điều kiện công việc ưu tiên cao hơn, nhưng không được vi phạm quan hệ phụ thuộc; hãy lý giải khi nào cần thêm **heap** hoặc hàng đợi ưu tiên.
+1. Have the algorithm also return the **cycle path** by tracking vertices currently on the stack.
+2. Write an **explicit-stack** version storing each vertex with an iterator over its prerequisites.
+3. Supply **very deep inputs**, measure maximum depth, and compare against the recursive version.
+4. Add higher-priority tasks without violating dependencies; explain when a **heap** or priority queue becomes necessary.
 
-## 18. Bài tập và gợi ý đáp án
+## 18. Exercises and Suggested Answers
 
-### Bài 1 — Vẽ thứ tự stack frame
+### Exercise 1 — Drawing Stack Frame Order
 
-Với lời gọi **factorial(3)**, hãy vẽ các frame tại thời điểm sâu nhất, ghi tham số n và phép nhân mà frame cha đang chờ. Khi lời gọi kết thúc, thứ tự pop là gì?
+For **factorial(3)**, draw the frames at the deepest point, noting parameter n and the pending multiplication in each parent frame. When calls finish, what is the pop order?
 
-*Gợi ý:* Các frame factorial(3), factorial(2), factorial(1) cùng hoạt động; pop theo 1, 2, 3. Kết quả lần lượt 1, 2, 6.
+*Hint:* Frames factorial(3), factorial(2), factorial(1) are active simultaneously; pop order is 1, 2, 3. Return values are 1, 2, 6.
 
-### Bài 2 — Có hai lời gọi thì bộ nhớ bao nhiêu?
+### Exercise 2 — How Much Space With Two Calls?
 
-Hàm duyệt cây nhị phân đệ quy gọi lần lượt vào nhánh trái và nhánh phải. Cây có n nút và chiều cao h. Hãy phân tích thời gian và bộ nhớ stack nếu mỗi frame dùng O(1) biến cục bộ.
+A recursive binary tree traversal visits the left subtree and then the right subtree. The tree has n nodes and height h. Analyze time and stack space assuming O(1) locals per frame.
 
-*Gợi ý:* Mỗi nút được xử lý một lần: O(n) thời gian. Call stack chỉ chứa một đường gọi tại một thời điểm: O(h) bộ nhớ, không phải O(n) chỉ vì có hai lời gọi.
+*Hint:* Each node is processed once: O(n) time. The call stack holds only one call path at a time: O(h) space, not O(n) merely because there are two calls.
 
-### Bài 3 — Chứng minh tiến triển
+### Exercise 3 — Proving Progress
 
-Hàm f(n) gọi f(n−2) khi n > 0 nhưng chỉ có base case n = 0. Với n lẻ dương có chuyện gì xảy ra? Hãy sửa điều kiện dừng hoặc thước đo để thuật toán an toàn.
+Function f(n) calls f(n−2) when n > 0, with only base case n = 0. What happens for positive odd n? Fix the base case or domain check to make it safe.
 
-*Gợi ý:* Chuỗi n = 3 → 1 → −1 → −3 không bao giờ tới 0. Cần thiết kế base case cho các trạng thái có thể đạt hoặc kiểm tra miền đầu vào.
+*Hint:* Sequence n = 3 → 1 → −1 → −3 never reaches 0. Design base cases for all reachable states or validate the input domain.
 
-### Bài 4 — Phân biệt thời gian và độ sâu Fibonacci
+### Exercise 4 — Time vs. Depth in Fibonacci
 
-Vì sao Fibonacci đệ quy ngây thơ tốn thời gian hàm mũ nhưng chỉ cần O(n) frame cùng lúc? Memoization thay đổi đại lượng nào?
+Why does naive recursive Fibonacci take exponential time yet need only O(n) simultaneous frames? Which metric does memoization change?
 
-*Gợi ý:* Tổng số nhánh lớn nhưng tại một thời điểm chỉ chạy một đường sâu; cache tránh tính lại trạng thái nhưng không loại bỏ đường gọi sâu n đầu tiên.
+*Hint:* Total branches are huge, yet only one deep path runs at a time; caching avoids recomputing states without eliminating the first depth-n call path.
 
-### Bài 5 — DFS có chu trình
+### Exercise 5 — DFS With Cycles
 
-Với đồ thị A → B → C → A và cạnh A → D, hãy mô tả chuyện xảy ra nếu không có visited. Sau khi thêm visited, mỗi đỉnh có thể được gọi visit mấy lần?
+Given graph A → B → C → A and edge A → D, describe what happens without visited. Once visited is added, how many times can visit be entered per vertex?
 
-*Gợi ý:* Không có visited, chu trình gây gọi lặp. Đánh dấu ngay khi bắt đầu visit làm mỗi đỉnh được đi vào thân hàm tối đa một lần.
+*Hint:* Without visited, the cycle causes infinite calls. Marking at the start of visit ensures each vertex enters the function body at most once.
 
-### Bài 6 — So sánh đệ quy và stack tường minh
+### Exercise 6 — Comparing Recursion and Explicit Stack
 
-Viết hai phiên bản DFS cho cùng danh sách kề: một dùng hàm gọi đệ quy, một lưu **(đỉnh, iterator)** trên stack. Hãy so sánh tập đỉnh, thứ tự đi qua, độ phức tạp và giới hạn độ sâu.
+Write two DFS versions for the same adjacency list: one recursive, one storing **(vertex, iterator)** on a stack. Compare visited set, traversal order, complexity, and depth limits.
 
-*Gợi ý:* Với quy tắc xử lý láng giềng giống nhau, cách lưu iterator có thể khôi phục chính xác điểm tiếp tục của mỗi frame; thời gian O(V + E), bộ nhớ O(V) kể cả visited.
+*Hint:* With identical neighbor order, storing an iterator restores each frame's exact resumption point; O(V + E) time, O(V) space including visited.
 
-### Bài 7 — Backtracking và hoàn tác
+### Exercise 7 — Backtracking and Undo
 
-Trong thuật toán sinh tập con, bỏ dòng **chosen.pop()** sau lời gọi nhánh chọn. Hãy chạy tay với danh sách [1, 2] và chỉ ra vì sao kết quả sau đó sai.
+In the subset generator, remove **chosen.pop()** after the choose-branch call. Hand-trace [1, 2] and explain why the subsequent result is wrong.
 
-*Gợi ý:* chosen vẫn giữ phần tử của nhánh trước khi quay về cấp cha; trạng thái được “thừa kế” không đúng sang nhánh khác. Phải khôi phục chosen về giá trị trước khi chọn.
+*Hint:* chosen retains elements from the prior branch upon returning to the parent level; state leaks improperly into another branch. chosen must be restored before choosing.
 
-### Bài 8 — Tail recursion
+### Exercise 8 — Tail Recursion
 
-Hãy biến tính giai thừa từ kiểu **n × factorial(n−1)** thành kiểu sử dụng **accumulator**. Vì sao phiên bản đó vẫn có thể gặp RecursionError trong Python? Viết lại bằng vòng lặp.
+Rewrite factorial from **n × factorial(n−1)** to use an **accumulator**. Why can that version still hit RecursionError in Python? Rewrite it as a loop.
 
-*Gợi ý:* Tail call chỉ giúp giảm frame nếu runtime hỗ trợ TCO tương ứng; Python thông dụng không bảo đảm. Vòng lặp giữ cùng công thức tích lũy nhưng không phải gọi n lần.
+*Hint:* Tail calls reduce frames only if the runtime guarantees TCO; standard Python does not. A loop keeps the same accumulation formula without n nested calls.
 
-### Bài 9 — Bảng chi phí
+### Exercise 9 — Complexity Table
 
-Ba thuật toán có số lời gọi lần lượt là O(n), O(n log n) và O(2^n). Có thể kết luận bộ nhớ stack của chúng theo ba số đó không? Muốn phân tích cần thông tin gì?
+Three algorithms make O(n), O(n log n), and O(2^n) calls respectively. Can you deduce their stack space from those three figures? What information do you need?
 
-*Gợi ý:* Không. Cần hình dạng cây lời gọi, độ sâu đường dài nhất, kích thước frame và dữ liệu tạm mà frame giữ sống.
+*Hint:* No. You need the call tree shape, longest path depth, frame size, and temporary data kept alive by frames.
 
-### Bài 10 — Phát hiện chu trình phụ thuộc
+### Exercise 10 — Dependency Cycle Detection
 
-Cho A phụ thuộc B, B phụ thuộc C, C phụ thuộc A. Trong thuật toán ở mục 17, tại sao gặp trạng thái 1 chứng minh có chu trình? Gặp trạng thái 2 có làm phát sinh chu trình mới không?
+Suppose A depends on B, B depends on C, and C depends on A. In section 17's algorithm, why does encountering state 1 prove a cycle? Does encountering state 2 create a new cycle?
 
-*Gợi ý:* Trạng thái 1 tương ứng một đỉnh trên đường đang xử lý; quay lại đỉnh ấy tạo đường khép kín. Trạng thái 2 đã hoàn tất nên có thể bỏ qua mà không cần duyệt lại.
+*Hint:* State 1 marks a vertex on the active path; returning to it forms a closed loop. State 2 is already finished and can be skipped without revisiting.
 
-## 19. Checklist trước khi chọn đệ quy
+## 19. Checklist Before Choosing Recursion
 
-1. **Bài toán có cấu trúc tự lặp?** Cây, chia để trị, DFS hoặc quay lui thường phù hợp.
-2. **Điều kiện dừng đầy đủ?** Dữ liệu rỗng, một phần tử, đầu vào không hợp lệ và chu trình được xử lý?
-3. **Thước đo tiến triển?** Mỗi lời gọi có làm bài toán nhỏ đi theo một tiêu chí rõ ràng?
-4. **Bất biến của frame?** Frame cha phải giữ trạng thái nào và làm gì sau khi frame con trả về?
-5. **Có dữ liệu dùng chung cần phục hồi?** Backtracking phải hoàn tác các thay đổi.
-6. **Đã tính tổng lời gọi và độ sâu riêng?** Đừng nhầm thời gian với bộ nhớ stack.
-7. **Frame có giữ dữ liệu lớn?** Hãy tính cả đối tượng tạm và đầu ra, không chỉ số lượng frame.
-8. **Độ sâu cực đại có kiểm soát được?** Nếu có thể quá sâu, cân nhắc vòng lặp hoặc stack tường minh.
-9. **Runtime có bảo đảm TCO không?** Đừng mặc định tail recursion tiết kiệm stack.
-10. **Có cần visited/memo?** Đồ thị có chu trình cần visited; bài toán con trùng nhau có thể hưởng lợi từ memo.
-11. **Thứ tự duyệt có quan trọng không?** Chuyển sang stack tường minh phải bảo toàn điểm tiếp tục và thứ tự con khi cần.
-12. **Có kiểm thử ca biên và dữ liệu lớn?** Chạy tay bài toán nhỏ, đo độ sâu, kiểm kết quả, cân nhắc giới hạn tài nguyên.
+1. **Does the problem have self-similar structure?** Trees, divide-and-conquer, DFS, or backtracking often fit.
+2. **Are base cases complete?** Are empty data, single elements, invalid inputs, and cycles handled?
+3. **Is there a progress measure?** Does every call shrink the problem by a clear criterion?
+4. **What are the frame invariants?** What state must a parent frame keep, and what happens after the child returns?
+5. **Is shared data mutated?** Backtracking must undo changes.
+6. **Have total calls and max depth been separated?** Do not confuse time with stack space.
+7. **Do frames retain large data?** Account for temporaries and outputs, not just frame count.
+8. **Is maximum depth bounded?** If it can grow very deep, consider a loop or explicit stack.
+9. **Does the runtime guarantee TCO?** Never assume tail recursion saves stack frames by default.
+10. **Are visited/memoization needed?** Cyclic graphs need visited; overlapping subproblems benefit from memoization.
+11. **Does traversal order matter?** Converting to an explicit stack must preserve resumption points and child order when required.
+12. **Have boundary cases and large inputs been tested?** Hand-trace small cases, measure depth, check outputs, and weigh resource limits.
 
-## 20. Tổng kết
+## 20. Summary
 
-**Ngăn xếp lời gọi** giải thích cách chương trình nhớ ngữ cảnh khi các hàm gọi lồng nhau: **lời gọi sau cùng kết thúc trước tiên (LIFO)**. Đệ quy tận dụng cơ chế đó để giữ trạng thái của từng bài toán con và tiếp tục tính toán khi kết quả được trả về. Mỗi lần gọi tạo một ngữ cảnh riêng; độ sâu lớn nhất quyết định số frame cùng tồn tại, trong khi tổng số lời gọi và công việc quyết định thời gian.
+**The call stack** explains how a program remembers context across nested calls: **last called, first returned (LIFO)**. Recursion leverages that mechanism to hold each subproblem's state and resume computation upon return. Each call creates its own context; maximum depth determines simultaneous active frames, whereas total calls and per-call work determine time.
 
-Để dùng đệ quy đúng và hiệu quả, cần **base case, thước đo tiến triển, bất biến và chính sách lưu trạng thái**. Trên cây và đồ thị, call stack biểu diễn đường đi DFS hiện tại; trong quay lui, chương trình còn phải hoàn tác các thay đổi dùng chung. Khi độ sâu lớn hoặc muốn quản lý tài nguyên chủ động, có thể chuyển sang **stack tường minh**, đôi khi thay bằng vòng lặp ít bộ nhớ hơn. Chọn cách nào phải dựa trên **độ sâu, độ phức tạp thời gian–bộ nhớ, giới hạn runtime và tính rõ ràng của thuật toán**, không chỉ dựa trên việc mã đệ quy ngắn hơn.
-
-
+To use recursion correctly and effectively, you need **base cases, a progress measure, invariants, and a state-management policy**. On trees and graphs, the call stack represents the active DFS path; in backtracking, the program must also undo shared mutations. When depth is large or explicit resource control is needed, you can convert to an **explicit stack**, or sometimes a lower-memory loop. Choose the approach based on **depth, time–space complexity, runtime limits, and algorithmic clarity**, not merely because recursive code is shorter.

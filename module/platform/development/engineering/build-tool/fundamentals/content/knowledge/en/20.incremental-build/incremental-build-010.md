@@ -1,39 +1,39 @@
-# Kiểm chứng tính đúng trước khi tối ưu tỷ lệ dùng cache
+# Verifying correctness before optimizing cache hit rates
 
-Build tăng dần và build cache giúp giảm thời gian chờ bằng cách bỏ qua công việc không cần chạy lại hoặc tái sử dụng kết quả đã được tạo trước đó. Nhưng một task bị bỏ qua sai có thể khiến ứng dụng dùng bytecode, resource hoặc artifact cũ. Vì vậy, tối ưu cache chỉ có ý nghĩa khi build tool luôn nhận ra đúng lúc nào kết quả còn hợp lệ và lúc nào phải thực hiện lại công việc.
+Incremental builds and the build cache cut waiting times by skipping unnecessary work or reusing previously produced results. Yet a wrongly skipped task can cause an application to run with stale bytecode, resources, or artifacts. Therefore, cache optimization makes sense only when the build tool always accurately distinguishes when results remain valid versus when work must re-execute.
 
-Nguyên tắc quan trọng là: **xác nhận tính đúng của việc bỏ qua và tái sử dụng task trước; sau đó mới cải thiện tỷ lệ cache hit**. Một cache hit sai có thể làm build báo thành công với kết quả lỗi thời. Một cache miss không cần thiết chủ yếu làm build chậm hơn. Hai vấn đề này có mức độ nghiêm trọng khác nhau.
+The core principle is: **verify correctness of task skipping and reuse first; only then improve the cache hit rate**. A false cache hit can make a build report success with outdated results. An unnecessary cache miss primarily makes the build slower. These two problems carry very different severity.
 
-Bài học này giải thích cách build tăng dần hoạt động, cách phân biệt task up-to-date với cache hit, cách mô hình hóa input/output, cách thiết kế kiểm thử tính đúng và cách tối ưu hiệu quả sau khi đã có bằng chứng.
+This lesson explains how incremental builds work, how to distinguish up-to-date tasks from cache hits, how to model inputs/outputs, how to design correctness tests, and how to optimize performance once you have evidence.
 
-## 1. Build tăng dần và build cache giải quyết điều gì?
+## 1. What do incremental builds and the build cache solve?
 
-Một build gồm nhiều công việc: biên dịch mã nguồn, xử lý resource, sinh mã, chạy test, đóng gói và tạo báo cáo. Nếu mỗi lần thay đổi nhỏ đều chạy lại toàn bộ công việc, thời gian build sẽ tăng theo kích thước dự án.
+A build consists of many tasks: compiling source code, processing resources, generating code, running tests, packaging, and producing reports. If every small change re-executed all work, build times would grow with project size.
 
-Build tăng dần (incremental build) tận dụng thông tin về đầu vào và đầu ra để xác định công việc nào cần chạy lại.
+An incremental build leverages information about inputs and outputs to determine which work needs to rerun.
 
-Ví dụ, nếu chỉ sửa một file Java trong module A, build tool có thể chỉ biên dịch phần bị ảnh hưởng và những công việc phụ thuộc vào nó. Các task độc lập có đầu vào và đầu ra không đổi có thể được bỏ qua.
+For example, editing just one Java file in module A lets the build tool recompile only the affected portion and tasks depending on it. Independent tasks with unchanged inputs and outputs can be skipped.
 
-Build cache mở rộng khả năng tái sử dụng: nếu một task đã được thực hiện với cùng implementation và cùng tập input đã khai báo, build tool có thể lấy output đã lưu từ cache thay vì thực hiện lại task.
+The build cache extends reusability: if a task has already run with the same implementation and declared input set, the build tool can retrieve stored outputs from cache instead of re-executing the task.
 
-Hai cơ chế liên quan nhưng không giống nhau:
+The two mechanisms are related, though not identical:
 
-- **Incremental execution / up-to-date checking:** xác định task có cần chạy lại trong workspace hiện tại hay không.
-- **Build cache:** tái sử dụng output đã tạo trước đó cho một task có cùng cache key.
+- **Incremental execution / up-to-date checking:** determines whether a task needs to rerun in the current workspace.
+- **Build cache:** reuses previously generated outputs for a task sharing the same cache key.
 
-## 2. Phân biệt UP-TO-DATE và FROM-CACHE trong Gradle
+## 2. Distinguishing UP-TO-DATE and FROM-CACHE in Gradle
 
-Khi chạy Gradle, trạng thái task cung cấp manh mối quan trọng về việc build đã làm gì.
+When running Gradle, task statuses provide vital clues about what the build actually did.
 
-| Trạng thái | Ý nghĩa | Task có thực thi action không? |
+| Status | Meaning | Did task execute action? |
 |---|---|---|
-| SUCCESS | Task đã chạy và hoàn thành | Có |
-| UP-TO-DATE | Input và output được xem là không đổi so với lần chạy trước trong workspace | Không |
-| FROM-CACHE | Output được khôi phục từ local hoặc remote build cache | Không chạy action để tạo output |
-| NO-SOURCE | Không có source input phù hợp để xử lý | Không |
-| SKIPPED | Task bị bỏ qua theo điều kiện hoặc cấu hình | Tùy trường hợp |
+| SUCCESS | Task ran and completed | Yes |
+| UP-TO-DATE | Inputs and outputs are considered unchanged compared to the previous workspace run | No |
+| FROM-CACHE | Outputs were restored from local or remote build cache | Action did not run to produce outputs |
+| NO-SOURCE | No matching source inputs to process | No |
+| SKIPPED | Task was skipped due to a condition or configuration | Depends on case |
 
-Ví dụ output:
+Example output:
 
 ```text
 > Task :compileJava UP-TO-DATE
@@ -42,78 +42,78 @@ Ví dụ output:
 > Task :jar
 ```
 
-UP-TO-DATE có nghĩa Gradle đã kiểm tra trạng thái của task và xác định không cần thực hiện lại trong workspace này.
+UP-TO-DATE means Gradle inspected the task's state and determined it does not need to re-execute in this workspace.
 
-Một ví dụ khác:
+Another example:
 
 ```text
 > Task :compileJava FROM-CACHE
 ```
 
-FROM-CACHE có nghĩa Gradle tìm thấy output tương ứng trong build cache và khôi phục nó.
+FROM-CACHE means Gradle found corresponding outputs in the build cache and restored them.
 
-Không nên coi UP-TO-DATE và FROM-CACHE là hai cách gọi cho cùng một việc. UP-TO-DATE dựa trên output hiện có và trạng thái input/output trong workspace. FROM-CACHE dùng output được lưu theo cache key, có thể đến từ một build khác hoặc một máy khác.
+Do not treat UP-TO-DATE and FROM-CACHE as two names for the same thing. UP-TO-DATE relies on existing outputs and input/output state in the workspace. FROM-CACHE uses outputs stored by cache key, potentially originating from another build or machine.
 
-### 2.1. Clean build không đồng nghĩa với cache miss
+### 2.1. A clean build does not mean a cache miss
 
-Lệnh Gradle:
+The Gradle command:
 
 ```bash
 ./gradlew clean build
 ```
 
-xóa output của project trước khi build. Nếu build cache được bật và task cacheable, Gradle vẫn có thể khôi phục output từ cache. Do đó, một clean build có thể có task FROM-CACHE.
+deletes project outputs before building. If the build cache is enabled and tasks are cacheable, Gradle can still restore outputs from cache. Thus, a clean build can contain FROM-CACHE tasks.
 
-Muốn kiểm tra hành vi không dùng build cache:
+To test behavior without using the build cache:
 
 ```bash
 ./gradlew clean build --no-build-cache
 ```
 
-Lệnh này tắt build cache cho lần chạy đó, nhưng up-to-date checking vẫn là cơ chế riêng. Khi cần buộc task chạy lại để làm baseline, có thể kết hợp các tùy chọn phù hợp, chẳng hạn:
+This command disables the build cache for that run, though up-to-date checking remains a separate mechanism. When needing to force tasks to rerun as a baseline, combine appropriate flags, for example:
 
 ```bash
 ./gradlew clean build --no-build-cache --rerun-tasks
 ```
 
-Không nên dùng kết quả của một lần chạy đơn lẻ để kết luận cache đúng. Cần thử nhiều tình huống thay đổi input và so sánh output.
+Do not conclude a cache is correct from a single run. Test multiple input-change scenarios and compare outputs.
 
-## 3. Vì sao phải kiểm chứng tính đúng trước?
+## 3. Why must correctness be verified first?
 
-Giả sử task generateConfig đọc một file cấu hình và tạo config.json. Nếu file cấu hình thay đổi nhưng task không khai báo file đó là input, Gradle có thể cho rằng task vẫn up-to-date hoặc tìm thấy output cache cũ.
+Suppose task generateConfig reads a config file and creates config.json. If the config file changes yet the task does not declare it as an input, Gradle may assume the task is still up-to-date or find stale cached outputs.
 
-Kết quả:
+Result:
 
-- Build kết thúc thành công.
-- Không có lỗi compile hoặc test nhất thiết xuất hiện.
-- config.json vẫn chứa giá trị cũ.
-- Artifact đóng gói có thể dùng cấu hình không đúng.
+- The build finishes successfully.
+- Compile or test errors do not necessarily appear.
+- config.json still holds old values.
+- The packaged artifact may use wrong configuration.
 
-Đây là **false cache hit** hoặc **false up-to-date**: build tool tái sử dụng hoặc bỏ qua task dù output không còn hợp lệ.
+This is a **false cache hit** or **false up-to-date**: the build tool reuses or skips a task even though outputs are no longer valid.
 
-Ngược lại, nếu task khai báo một input không thực sự ảnh hưởng đến output, chẳng hạn một đường dẫn tạm thay đổi mỗi lần chạy, task có thể luôn bị thực hiện lại dù kết quả không đổi. Đây là **false cache miss** hoặc cache miss không cần thiết.
+Conversely, if a task declares an input that does not genuinely affect outputs—such as a temporary path changing every run—the task may always re-execute even though results do not change. This is a **false cache miss** or unnecessary cache miss.
 
-| Vấn đề | Điều gì xảy ra? | Hậu quả |
+| Issue | What happens? | Consequence |
 |---|---|---|
-| False hit | Task bị bỏ qua hoặc output được lấy từ cache dù input ảnh hưởng đến kết quả đã thay đổi | Kết quả sai hoặc lỗi thời |
-| False miss | Task chạy lại dù output cũ vẫn hợp lệ | Build chậm và tốn tài nguyên |
-| Cache hit hợp lệ | Input đầy đủ, cache key đúng, output tương ứng | Tiết kiệm thời gian mà vẫn đúng |
-| Task chạy lại hợp lệ | Có input hoặc điều kiện output thay đổi | Đảm bảo kết quả phản ánh trạng thái hiện tại |
+| False hit | Task is skipped or outputs come from cache even though inputs affecting results changed | Wrong or stale results |
+| False miss | Task reruns even though old outputs remain valid | Slower builds and wasted resources |
+| Valid cache hit | Complete inputs, right cache key, matching outputs | Saves time while staying accurate |
+| Valid task rerun | An input or output condition changed | Ensures results reflect current state |
 
-False hit là lỗi tính đúng cần ưu tiên xử lý. Không được hy sinh tính đúng chỉ để tăng phần trăm cache hit.
+A false hit is a correctness bug that takes top priority. Never sacrifice correctness just to raise cache hit percentages.
 
-## 4. Mô hình input và output đầy đủ
+## 4. Complete input and output modeling
 
-Để build tool quyết định đúng, task cần mô tả đầy đủ những gì nó đọc và những gì nó tạo.
+For a build tool to decide accurately, a task must fully describe what it reads and what it creates.
 
-Một task thường có:
+A task typically has:
 
-- **Inputs:** source files, resource files, classpath, compiler arguments, version, flags, environment values hoặc cấu hình ảnh hưởng đến kết quả.
-- **Outputs:** file hoặc thư mục được task tạo ra.
-- **Implementation:** logic thực thi task và classpath của implementation.
-- **Execution environment:** những điều kiện mà task phụ thuộc, nếu chúng ảnh hưởng đến kết quả.
+- **Inputs:** source files, resource files, classpath, compiler arguments, versions, flags, environment values, or configuration affecting results.
+- **Outputs:** files or directories created by the task.
+- **Implementation:** task execution logic and implementation classpath.
+- **Execution environment:** conditions the task depends on, if they affect results.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -124,60 +124,60 @@ flowchart LR
     T --> E["Main.class"]
 ```
 
-Nếu một input có thể thay đổi output nhưng không được khai báo, build tool có thể bỏ qua task sai. Nếu output không được khai báo đúng, build tool khó theo dõi trạng thái hoặc khôi phục kết quả từ cache.
+If an input can alter outputs without being declared, the build tool can skip the task wrongly. If outputs are misdeclared, the build tool struggles to track state or restore results from cache.
 
-### 4.1. Các input thường bị bỏ sót
+### 4.1. Commonly omitted inputs
 
-Những input dễ bị quên trong custom task:
+Inputs easily forgotten in custom tasks:
 
-- File cấu hình được đọc bằng đường dẫn hard-code.
-- Biến môi trường.
-- JVM system property.
-- Compiler arguments hoặc tool options.
-- Phiên bản generator.
-- Classpath hoặc annotation processor.
-- Locale, timezone hoặc encoding.
-- File schema được tải từ thư mục khác.
-- Version của dữ liệu đầu vào.
-- Giá trị được lấy từ current working directory.
-- Nội dung tải từ mạng hoặc service bên ngoài.
+- Config files read via hard-coded paths.
+- Environment variables.
+- JVM system properties.
+- Compiler arguments or tool options.
+- Generator versions.
+- Classpaths or annotation processors.
+- Locale, timezone, or encoding.
+- Schema files loaded from another directory.
+- Versions of input data.
+- Values derived from the current working directory.
+- Content downloaded from networks or external services.
 
-Không phải mọi yếu tố đều cần đưa vào cache key. Nhưng nếu yếu tố đó có thể làm thay đổi output, task phải mô hình hóa nó như input hoặc không được cache task đó.
+Not every factor needs to enter the cache key. However, if a factor can alter outputs, the task must model it as an input or not be cached.
 
-### 4.2. Các output thường bị bỏ sót
+### 4.2. Commonly omitted outputs
 
-Task có thể tạo nhiều file nhưng chỉ khai báo một output. Khi đó file còn lại có thể không được theo dõi hoặc không được khôi phục đầy đủ.
+A task may produce multiple files while declaring only one output. Remaining files may go untracked or fail to be restored completely.
 
-Ví dụ generator tạo:
+For example, a generator creates:
 
 - Java source files.
 - Resource files.
 - Metadata JSON.
-- Index file.
+- An index file.
 
-Nếu task chỉ khai báo thư mục Java source mà quên resource hoặc metadata, cache restore có thể không tái tạo đầy đủ trạng thái mà task cần.
+If the task declares only the Java source directory while forgetting resources or metadata, cache restoration may fail to recreate the full state needed by the task.
 
-Hãy khai báo output file hoặc output directory bao phủ đúng những gì task chịu trách nhiệm tạo. Tránh để nhiều task cùng ghi vào một output directory mà không có ranh giới rõ ràng.
+Declare output files or output directories covering everything the task is responsible for producing. Avoid having multiple tasks write to the same output directory without clear boundaries.
 
-## 5. Khai báo input/output cho custom task trong Gradle
+## 5. Declaring inputs/outputs for custom tasks in Gradle
 
-Gradle dùng các annotation trên task property để theo dõi input và output.
+Gradle uses annotations on task properties to track inputs and outputs.
 
-Một số annotation thường gặp:
+Common annotations:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| @Input | Giá trị scalar như string, boolean, number hoặc property cấu hình |
-| @InputFile | Một file input |
-| @InputFiles | Một tập file input |
-| @Classpath | Classpath mà nội dung và thứ tự entry có ý nghĩa theo quy tắc chuẩn hóa classpath |
-| @CompileClasspath | Classpath dùng cho compile, với normalization phù hợp cho ABI |
-| @OutputFile | Một file được task tạo |
-| @OutputDirectory | Một thư mục output |
-| @Nested | Một nhóm property có cấu trúc |
-| @Internal | Property không được dùng làm input/output để theo dõi; chỉ dùng khi nó không ảnh hưởng đến kết quả hoặc được mô hình hóa ở nơi khác |
+| @Input | Scalar values such as string, boolean, number, or config property |
+| @InputFile | A single input file |
+| @InputFiles | A set of input files |
+| @Classpath | Classpath whose entry contents and order are meaningful under classpath normalization rules |
+| @CompileClasspath | Classpath used for compilation, with ABI-appropriate normalization |
+| @OutputFile | A single file produced by the task |
+| @OutputDirectory | An output directory |
+| @Nested | A structured group of properties |
+| @Internal | Property excluded from input/output tracking; use only when it does not affect results or is modeled elsewhere |
 
-Ví dụ một task sinh báo cáo từ file nguồn và định dạng:
+Example of a task generating a report from source files and a format:
 
 ```kotlin
 import org.gradle.api.DefaultTask
@@ -225,9 +225,9 @@ abstract class GenerateReport : DefaultTask() {
 }
 ```
 
-Đây là ví dụ minh họa cách mô hình hóa task. Khi áp dụng trong dự án thật, cần bảo đảm mọi file được đọc đều thuộc sourceFiles, thứ tự xử lý được xác định, output không phụ thuộc trạng thái ẩn và encoding được quy định rõ.
+This example illustrates how to model a task. When applying in real projects, ensure every read file belongs to sourceFiles, processing order is deterministic, outputs do not depend on hidden state, and encoding is explicitly defined.
 
-Đăng ký task:
+Registering the task:
 
 ```kotlin
 tasks.register<GenerateReport>("generateReport") {
@@ -240,45 +240,45 @@ tasks.register<GenerateReport>("generateReport") {
 }
 ```
 
-Nếu thay đổi reportFormat hoặc nội dung file nguồn, Gradle có thể nhận ra input thay đổi và thực hiện lại task. Nếu mọi input không đổi và output còn hợp lệ, task có thể là UP-TO-DATE hoặc lấy từ cache khi phù hợp.
+If reportFormat or source file contents change, Gradle can detect changed inputs and re-execute the task. If all inputs are unchanged and outputs remain valid, the task can be UP-TO-DATE or fetched from cache when appropriate.
 
 ### 5.1. Path sensitivity
 
-Với file input, Gradle cần biết đường dẫn có ảnh hưởng đến kết quả hay không.
+For file inputs, Gradle needs to know whether paths affect the result.
 
-Một số lựa chọn:
+Some options:
 
-- RELATIVE: xem đường dẫn tương đối trong tập input; hữu ích khi task cần giữ cấu trúc thư mục nhưng workspace có thể di chuyển.
-- ABSOLUTE: đường dẫn tuyệt đối là một phần của trạng thái input; có thể làm giảm khả năng dùng cache giữa các workspace.
-- NAME_ONLY: chỉ tên file được dùng trong normalization.
-- NONE: chỉ nội dung file được xét, đường dẫn bị bỏ qua.
+- RELATIVE: inspects relative paths within the input set; useful when the task preserves directory structure yet workspaces may relocate.
+- ABSOLUTE: absolute paths are part of input state; can reduce cache sharing across workspaces.
+- NAME_ONLY: only file names are used in normalization.
+- NONE: only file contents are evaluated; paths are ignored.
 
-Chọn sensitivity theo cách task thực sự xử lý file. Nếu output ghi lại relative path, không được dùng normalization bỏ qua đường dẫn tương đối. Nếu task chỉ đọc nội dung và tên file không ảnh hưởng, có thể dùng normalization phù hợp hơn.
+Choose sensitivity based on how the task actually processes files. If outputs record relative paths, do not use normalization that ignores relative paths. If the task only reads contents and file names have no effect, a looser normalization can be used.
 
-Không nên chọn NONE chỉ để tăng cache hit nếu tên hoặc vị trí file ảnh hưởng đến output.
+Do not pick NONE just to raise cache hits if file names or locations affect outputs.
 
-### 5.2. Classpath phải được khai báo đúng loại
+### 5.2. Classpaths must be declared with the right type
 
-Nếu task dùng thư viện trên classpath, hãy khai báo classpath bằng property phù hợp thay vì chuyển nó thành một string tùy tiện. Gradle có cơ chế normalization cho classpath để giảm cache miss do những khác biệt không ảnh hưởng đến kết quả.
+If a task uses libraries on a classpath, declare the classpath using the proper property rather than turning it into an arbitrary string. Gradle provides normalization for classpaths to reduce cache misses from differences that do not affect results.
 
-Với task biên dịch, Java plugin và compiler task đã mô hình hóa nhiều input cần thiết. Khi viết custom compiler hoặc code generator, cần mô hình hóa classpath và compiler options tương ứng.
+For compilation tasks, the Java plugin and compiler tasks already model many required inputs. When writing custom compilers or code generators, model classpaths and compiler options accordingly.
 
-## 6. Khi nào task đủ an toàn để cache?
+## 6. When is a task safe enough to cache?
 
-Không phải task nào cũng nên đánh dấu cacheable.
+Not every task should be marked cacheable.
 
-Một task phù hợp với build cache khi:
+A task fits the build cache when:
 
-- Output được xác định hoàn toàn từ input đã khai báo.
-- Task có kết quả xác định với cùng input.
-- Task không phụ thuộc vào trạng thái ẩn của máy.
-- Task không tạo side effect bên ngoài output đã khai báo.
-- Output có thể được tái sử dụng trên workspace khác nếu dùng remote cache.
-- Task implementation và dependency của nó được kiểm soát.
+- Outputs are completely determined by declared inputs.
+- The task produces deterministic results for identical inputs.
+- The task does not depend on hidden machine state.
+- The task produces no side effects outside declared outputs.
+- Outputs can be reused in another workspace if using a remote cache.
+- Task implementation and its dependencies are controlled.
 
-### 6.1. Các yếu tố phá vỡ tính cacheable
+### 6.1. Factors breaking cacheability
 
-Ví dụ task đọc thời gian hiện tại:
+Example of a task reading current time:
 
 ```groovy
 tasks.register('generateBuildInfo') {
@@ -292,415 +292,414 @@ tasks.register('generateBuildInfo') {
 }
 ```
 
-Output thay đổi theo thời điểm thực thi dù source không đổi. Nếu thời gian không được mô hình hóa như input, task không thể được tái sử dụng một cách đúng đắn theo cache key thông thường.
+Outputs change with execution time even when sources do not change. Unless time is modeled as an input, the task cannot be reused properly under ordinary cache keys.
 
-Các nguồn không xác định khác:
+Other sources of non-determinism:
 
-- Random number.
-- Network response không cố định.
-- Database state thay đổi.
-- File ngoài project chưa khai báo.
-- Biến môi trường không khai báo.
-- Username hoặc home directory.
-- Locale hoặc timezone không được kiểm soát.
-- Nội dung phụ thuộc vào thứ tự duyệt file không xác định.
-- Task ghi vào một dịch vụ hoặc database bên ngoài.
+- Random numbers.
+- Unpinned network responses.
+- Mutable database state.
+- Undeclared files outside the project.
+- Undeclared environment variables.
+- Username or home directory.
+- Uncontrolled locale or timezone.
+- Contents depending on non-deterministic file traversal order.
+- Tasks writing to an external service or database.
 
-Có thể sửa bằng cách biến những yếu tố hợp lệ thành input rõ ràng, cố định môi trường hoặc loại task khỏi cache. Không nên ép cache một task chỉ vì muốn tăng tỷ lệ hit.
+Fix these by turning valid factors into explicit inputs, pinning the environment, or excluding the task from caching. Do not force caching on a task merely to increase hit rates.
 
-### 6.2. @CacheableTask và mặc định an toàn
+### 6.2. @CacheableTask and safe defaults
 
-Với custom task, annotation @CacheableTask tuyên bố rằng output có thể được lưu và tái sử dụng từ build cache. Chỉ dùng nó sau khi đã khai báo đầy đủ input/output và bảo đảm task có tính xác định.
+For custom tasks, the @CacheableTask annotation declares that outputs can be stored and reused from the build cache. Use it only after fully declaring inputs/outputs and ensuring determinism.
 
-Nếu chưa thể bảo đảm điều đó, để task không cacheable hoặc dùng @DisableCachingByDefault để ghi rõ lý do. Một task không cacheable vẫn có thể tham gia up-to-date checking nếu input/output được khai báo đúng.
+If that cannot yet be guaranteed, leave the task non-cacheable or use @DisableCachingByDefault to state the reason explicitly. A non-cacheable task can still participate in up-to-date checking when inputs/outputs are declared properly.
 
-### 6.3. Không dùng @Internal để che input
+### 6.3. Do not use @Internal to hide inputs
 
-@Internal loại property khỏi cơ chế theo dõi input/output của Gradle. Nếu property đó thực sự ảnh hưởng đến output, dùng @Internal có thể khiến Gradle không nhận ra thay đổi.
+@Internal excludes a property from Gradle's input/output tracking. If that property actually affects outputs, using @Internal can prevent Gradle from detecting changes.
 
-Chỉ đánh dấu @Internal khi property không ảnh hưởng đến output hoặc giá trị đó đã được biểu diễn qua một input khác. Không dùng annotation này như cách né lỗi validation hoặc làm cache hit tăng giả tạo.
+Mark @Internal only when a property does not affect outputs or its value is already represented through another input. Do not use this annotation to dodge validation errors or artificially inflate cache hits.
 
-## 7. Kiểm chứng task không bỏ qua khi input thay đổi
+## 7. Verifying tasks do not skip when inputs change
 
-Trước khi tối ưu cache, cần có bộ thử nghiệm cho những loại thay đổi có thể ảnh hưởng đến output.
+Before optimizing caching, establish a test suite covering the types of changes that can affect outputs.
 
-Một ma trận cơ bản:
+A basic matrix:
 
-| Thay đổi | Kỳ vọng |
+| Change | Expectation |
 |---|---|
-| Không thay đổi gì | Task có thể UP-TO-DATE |
-| Sửa nội dung source | Task xử lý source phải chạy lại |
-| Thêm file input | Task phải nhận file mới |
-| Xóa file input | Output tương ứng phải được cập nhật hoặc xóa |
-| Đổi compiler option | Task biên dịch phải chạy lại |
-| Đổi dependency/classpath | Task phụ thuộc classpath phải được kiểm tra lại |
-| Đổi resource | Task xử lý resource phải chạy lại |
-| Đổi property ảnh hưởng output | Task liên quan phải chạy lại |
-| Xóa output do task tạo | Task phải tạo lại output |
-| Đổi task implementation | Kết quả cũ không được dùng nếu implementation key thay đổi |
+| Nothing changed | Task can be UP-TO-DATE |
+| Edit source content | Task processing source must rerun |
+| Add input file | Task must pick up the new file |
+| Delete input file | Corresponding output must be updated or deleted |
+| Change compiler option | Compilation task must rerun |
+| Change dependency/classpath | Tasks depending on classpath must be re-evaluated |
+| Change resource | Task processing resources must rerun |
+| Change property affecting output | Related task must rerun |
+| Delete task-generated output | Task must recreate output |
+| Change task implementation | Old result must not be reused if implementation key changed |
 
-Không phải mọi thay đổi đều phải chạy lại toàn bộ build. Kỳ vọng đúng là task bị ảnh hưởng và những task phụ thuộc cần chạy lại, còn task độc lập tiếp tục được bỏ qua.
+Not every change needs to rerun the whole build. The right expectation is that affected tasks and their dependents rerun while independent tasks continue to be skipped.
 
-### 7.1. Kiểm tra no-op build
+### 7.1. Testing a no-op build
 
-Chạy build lần đầu:
+Run the initial build:
 
 ```bash
 ./gradlew clean build
 ```
 
-Chạy lại mà không thay đổi input:
+Rerun without modifying inputs:
 
 ```bash
 ./gradlew build
 ```
 
-Những task đã có input/output ổn định có thể hiện UP-TO-DATE. Nếu task liên tục chạy lại, đó có thể là false miss hoặc task có chủ ý luôn chạy.
+Tasks with stable inputs/outputs should show UP-TO-DATE. If a task keeps rerunning, it may be a false miss or intentionally configured to always run.
 
-### 7.2. Sửa một input
+### 7.2. Editing an input
 
-Sửa một file source hoặc resource rồi chạy lại:
+Edit one source or resource file and rerun:
 
 ```bash
 ./gradlew build --info
 ```
 
-Kiểm tra task liên quan có chạy lại không. Nếu task báo UP-TO-DATE hoặc FROM-CACHE trong khi output lẽ ra phải thay đổi, hãy điều tra input declaration và cache key.
+Check whether relevant tasks rerun. If a task reports UP-TO-DATE or FROM-CACHE when outputs should have changed, investigate input declarations and cache keys.
 
-### 7.3. Thêm, xóa và đổi tên file
+### 7.3. Adding, deleting, and renaming files
 
-Đừng chỉ thử sửa nội dung file. File addition, deletion và rename có thể bị bỏ sót nếu task chỉ khai báo một danh sách file không được cập nhật đúng.
+Do not test only file content edits. File additions, deletions, and renames can be missed if a task declares a file list that is not updated properly.
 
-Với generator, resource processor hoặc compiler tùy chỉnh, hãy kiểm tra cả ba trường hợp.
+For custom generators, resource processors, or compilers, test all three cases.
 
-### 7.4. Xóa output
+### 7.4. Deleting outputs
 
-Nếu output bị xóa khỏi build directory nhưng input không đổi, task cần nhận ra output không còn đầy đủ và tạo lại.
+If outputs are deleted from the build directory while inputs remain unchanged, the task must recognize outputs are incomplete and recreate them.
 
-Ví dụ, xóa file generated do task sở hữu rồi chạy task đó. Nếu task vẫn bị đánh dấu UP-TO-DATE và output không được tạo lại, khai báo output hoặc cách theo dõi task đang sai.
+For example, delete a generated file owned by a task and rerun that task. If the task is still marked UP-TO-DATE and the output is not recreated, the output declaration or task tracking is broken.
 
-## 8. So sánh incremental build với clean build
+## 8. Comparing incremental builds with clean builds
 
-Một cách mạnh để kiểm chứng là so sánh kết quả từ hai đường đi:
+A strong verification method is comparing results from two paths:
 
-1. Thay đổi input và build tăng dần từ trạng thái trước đó.
-2. Từ cùng source state, chạy clean build hoàn toàn.
+1. Modify inputs and build incrementally from the prior state.
+2. From the exact same source state, run a full clean build.
 
-Nếu cả hai đường đi tạo kết quả khác nhau về mặt chức năng hoặc nội dung quan trọng, incremental build có thể đang bỏ sót một công việc cần thiết.
+If the two paths yield functionally different results or differ in important content, the incremental build may be skipping necessary work.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart TD
-    A["Cùng source state sau thay đổi"] --> B["Incremental build"]
+    A["Same source state after changes"] --> B["Incremental build"]
     A --> C["Clean build"]
-    B --> D["Artifact incremental"]
-    C --> E["Artifact clean"]
-    D --> F["So sánh output và hành vi"]
+    B --> D["Incremental artifacts"]
+    C --> E["Clean artifacts"]
+    D --> F["Compare outputs and behavior"]
     E --> F
-    F --> G{"Kết quả tương đương?"}
-    G -->|Có| H["Tăng độ tin cậy cho incremental path"]
-    G -->|Không| I["Điều tra task bị bỏ qua hoặc output cũ"]
+    F --> G{"Equivalent results?"}
+    G -->|Yes| H["Increases confidence in incremental path"]
+    G -->|No| I["Investigate skipped tasks or stale outputs"]
 ```
 
-Không nhất thiết mọi byte trong JAR phải giống nếu archive chứa timestamp hoặc metadata không ổn định. Khi đó, so sánh các file class/resource quan trọng, nội dung giải nén, test result hoặc hành vi ứng dụng. Nếu dự án yêu cầu reproducible archive, hãy chuẩn hóa timestamp và thứ tự file trước khi so sánh hash.
+Not every byte inside a JAR must match if archives contain unstable timestamps or metadata. In that case, compare important class/resource files, extracted contents, test results, or application behavior. If the project requires reproducible archives, normalize timestamps and file ordering before comparing hashes.
 
-## 9. Kiểm tra cache restore độc lập
+## 9. Verifying cache restoration independently
 
-Sau khi xác nhận up-to-date checking đúng, mới kiểm tra build cache.
+Only after confirming up-to-date checking is accurate should you test the build cache.
 
-Một thử nghiệm đơn giản:
+A simple test:
 
 ```bash
 ./gradlew clean build --build-cache
 ./gradlew clean build --build-cache
 ```
 
-Lần đầu thực hiện task và lưu output vào cache. Lần thứ hai clean xóa output trong workspace; task cacheable có cùng key có thể được khôi phục với trạng thái FROM-CACHE.
+The first run executes tasks and stores outputs in cache. The second run's clean deletes workspace outputs; cacheable tasks with matching keys can be restored with FROM-CACHE status.
 
-Quan sát output và dùng:
+Observe outputs and use:
 
 ```bash
 ./gradlew clean build --build-cache --info
 ```
 
-để xem thông tin cache chi tiết hơn.
+to view more detailed caching information.
 
-Kết quả mong đợi không phải mọi task đều FROM-CACHE. Một số task không cacheable, luôn thực thi hoặc phụ thuộc vào trạng thái bên ngoài. Điều cần xác nhận là task được cache có output giống với lần thực thi trực tiếp và không bỏ qua input ảnh hưởng đến kết quả.
+The expected outcome is not that every task becomes FROM-CACHE. Some tasks are non-cacheable, always execute, or depend on external state. What must be verified is that cached tasks produce the same outputs as direct execution and do not ignore inputs affecting results.
 
-### 9.1. Kiểm tra cache giữa hai workspace
+### 9.1. Testing caching across two workspaces
 
-Remote cache có thể cho phép một workspace khôi phục output do workspace khác tạo. Để kiểm tra tính relocatable:
+A remote cache lets one workspace restore outputs created by another. To test relocatability:
 
-1. Build từ checkout A.
-2. Đẩy output cache lên remote cache theo chính sách của nhóm.
-3. Tạo checkout B ở đường dẫn khác nhưng cùng commit.
-4. Chạy build ở B.
-5. Xác nhận task phù hợp được khôi phục từ cache.
-6. So sánh output với clean build tại B.
+1. Build from checkout A.
+2. Push cached outputs to the remote cache per team policy.
+3. Create checkout B at a different path on the same commit.
+4. Run the build in B.
+5. Confirm eligible tasks restore from cache.
+6. Compare outputs against a clean build in B.
 
-Nếu output phụ thuộc đường dẫn tuyệt đối của workspace, task có thể không an toàn để chia sẻ cache hoặc cần điều chỉnh path normalization.
+If outputs depend on absolute workspace paths, the task may be unsafe for cache sharing or require adjusting path normalization.
 
-## 10. Kiểm chứng remote cache và ranh giới tin cậy
+## 10. Verifying the remote cache and trust boundaries
 
-Remote build cache giúp nhiều máy hoặc CI dùng chung output. Nhưng cache dùng chung cũng mở rộng ranh giới tin cậy.
+A remote build cache lets multiple machines or CI share outputs. However, a shared cache also widens the trust boundary.
 
-Cần kiểm soát:
+Control:
 
-- Ai được đọc cache.
-- Ai được ghi cache.
-- Branch hoặc pipeline nào được phép publish.
-- Cache key có phản ánh đầy đủ input không.
-- Output có chứa secret hoặc dữ liệu riêng tư không.
-- Cache artifact có được lưu ở hạ tầng tin cậy không.
+- Who can read the cache.
+- Who can write to the cache.
+- Which branches or pipelines can publish.
+- Whether cache keys reflect all inputs.
+- Whether outputs contain secrets or private data.
+- Whether cached artifacts are stored on trusted infrastructure.
 
-Không nên để một pipeline không đáng tin cậy ghi output vào cache mà pipeline phát hành tin cậy sẽ sử dụng. Một cache entry sai hoặc bị đầu độc có thể khiến build tiêu thụ output không mong muốn.
+Never let an untrusted pipeline write outputs into a cache consumed by trusted release pipelines. A bad or poisoned cache entry can cause builds to consume unintended outputs.
 
-Với cache dùng chung, cần tách quyền đọc và ghi theo chính sách, chỉ cho pipeline phù hợp publish output và xem xét cách phân vùng cache theo trust boundary.
+For shared caches, separate read and write permissions by policy, permit only appropriate pipelines to publish outputs, and consider partitioning caches by trust boundary.
 
-## 11. Incremental build khác incremental task
+## 11. Incremental build vs. incremental task
 
-Hai khái niệm này thường bị dùng lẫn.
+These two terms are often used interchangeably.
 
-- Incremental build: build tool bỏ qua task không cần chạy lại hoặc khôi phục output từ cache.
-- Incremental task: một task thực sự chạy nhưng chỉ xử lý phần input đã thay đổi.
+- Incremental build: the build tool skips tasks that do not need to rerun or restores outputs from cache.
+- Incremental task: a task that actually runs, yet processes only the changed subset of inputs.
 
-Ví dụ task phân tích hàng nghìn file có thể dùng API InputChanges của Gradle để nhận danh sách file thêm, sửa hoặc xóa và chỉ xử lý phần thay đổi.
+For instance, a task analyzing thousands of files can use Gradle's InputChanges API to receive the list of added, modified, or removed files and process only the delta.
 
-Một task incremental vẫn cần khai báo toàn bộ input/output đúng. Nếu logic xử lý thay đổi không xử lý trường hợp file bị xóa hoặc đổi tên, output có thể chứa dữ liệu cũ.
+An incremental task still needs to declare all inputs/outputs accurately. If change-processing logic fails to handle deleted or renamed files, outputs can retain stale data.
 
-Tối ưu incremental task chỉ nên thực hiện sau khi đã có một cách chạy đầy đủ làm chuẩn để so sánh kết quả.
+Incremental task optimizations should be implemented only after establishing a full-execution path as a baseline for comparing results.
 
-## 12. Maven và tính đúng của incremental build
+## 12. Maven and incremental build correctness
 
-Maven có cơ chế build theo lifecycle và plugin goal. Nhiều plugin có logic riêng để xác định file nào cần xử lý lại, nhưng Maven core không cung cấp mô hình task graph và up-to-date/build cache tổng quát giống Gradle.
+Maven operates via lifecycles and plugin goals. Many plugins have their own logic to decide which files to reprocess, though Maven core does not provide a general-purpose task graph and up-to-date/build cache model like Gradle.
 
-Ví dụ, Maven Compiler Plugin có thể kiểm tra source file và class output để quyết định việc biên dịch. Resources Plugin và plugin khác cũng có cách xử lý riêng.
+For example, the Maven Compiler Plugin inspects source files and class outputs to decide compilation. The Resources Plugin and others have their own handling.
 
-Điều này có nghĩa:
+This means:
 
-- Hành vi incremental phụ thuộc vào plugin và phiên bản plugin.
-- Một plugin có thể chạy lại toàn bộ công việc, plugin khác có thể bỏ qua output không đổi.
-- Build cache cho Maven thường cần extension hoặc công cụ bổ sung; không nên giả định Maven core tự có cache task-level như Gradle.
-- Khi thay plugin version, cần kiểm tra lại hành vi incremental của plugin đó.
+- Incremental behavior depends on the plugin and plugin version.
+- One plugin may rerun all work while another skips unchanged outputs.
+- Build caching in Maven typically requires extensions or extra tools; do not assume Maven core natively includes task-level caching like Gradle.
+- When changing plugin versions, re-verify that plugin's incremental behavior.
 
-### 12.1. Kiểm tra Maven với clean và non-clean build
+### 12.1. Testing Maven with clean and non-clean builds
 
-Tạo baseline:
+Create a baseline:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Chạy lại không clean:
+Rerun without clean:
 
 ```bash
 ./mvnw verify
 ```
 
-Sau đó sửa, thêm hoặc xóa source/resource và chạy lại. Kiểm tra log của plugin để xác định file nào được xử lý lại.
+Then edit, add, or delete sources/resources and rerun. Inspect plugin logs to see which files were reprocessed.
 
-Nếu kết quả incremental khác clean build, thử chạy clean để xác định liệu output cũ có đang bị giữ lại.
+If incremental results differ from a clean build, run clean to see whether stale outputs were being retained.
 
-### 12.2. Kiểm tra sau khi đổi dependency hoặc plugin
+### 12.2. Re-verifying after changing dependencies or plugins
 
-Sau khi thay version plugin hoặc dependency:
+After changing plugin or dependency versions:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Clean build giúp tránh dựa vào output cũ được tạo bởi plugin hoặc dependency trước đó. Với thay đổi quan trọng, nên chạy cả test tích hợp và kiểm tra artifact cuối cùng.
+A clean build avoids relying on stale outputs produced by earlier plugins or dependencies. For major changes, run integration tests and inspect final artifacts too.
 
-### 12.3. Maven build cache extension
+### 12.3. Maven build cache extensions
 
-Một số dự án Maven sử dụng extension hoặc plugin bổ sung để cache kết quả build. Khi dùng, cần hiểu:
+Some Maven projects use extensions or extra plugins to cache build results. When using one, understand:
 
-- Extension nào đang quản lý cache.
-- Input nào được đưa vào cache key.
-- Plugin goal nào được hỗ trợ.
-- Cách extension xử lý output, file xóa và dependency.
-- Cache local hay remote.
-- Cách kiểm tra cache restore và invalidation.
+- Which extension manages the cache.
+- Which inputs enter the cache key.
+- Which plugin goals are supported.
+- How the extension handles outputs, deleted files, and dependencies.
+- Whether the cache is local or remote.
+- How cache restoration and invalidation are verified.
 
-Không nên đánh đồng một extension cache với tính năng mặc định của Maven. Hãy đọc tài liệu của đúng extension và kiểm thử các tình huống thay đổi input tương tự như với Gradle.
+Never equate a cache extension with default Maven behavior. Read documentation for that exact extension and test input-change scenarios just as you would with Gradle.
 
-## 13. Các lỗi thiết kế khiến cache sai
+## 13. Design bugs that cause wrong caches
 
-### 13.1. Đọc file nhưng không khai báo input
+### 13.1. Reading files without declaring inputs
 
-Task đọc file config bằng đường dẫn hard-code. Khi file đổi, Gradle không biết input đã thay đổi.
+A task reads a config file via a hard-coded path. When the file changes, Gradle does not know inputs changed.
 
-Cách sửa: đưa file thành @InputFile hoặc @InputFiles và cấu hình path sensitivity phù hợp.
+Fix: turn the file into `@InputFile` or `@InputFiles` and configure suitable path sensitivity.
 
-### 13.2. Đọc biến môi trường nhưng không khai báo input
+### 13.2. Reading environment variables without declaring inputs
 
-Task dùng biến môi trường để chọn output, nhưng giá trị không được đưa vào input property.
+A task uses an environment variable to choose output, yet the value is not exposed in an input property.
 
-Cách sửa: truyền giá trị qua Property được đánh dấu @Input hoặc không cache task nếu không thể mô hình hóa an toàn.
+Fix: pass the value via a `@Input`-annotated Property, or do not cache the task if it cannot be modeled safely.
 
-### 13.3. Ghi output ngoài thư mục đã khai báo
+### 13.3. Writing outputs outside declared directories
 
-Task khai báo một output nhưng ghi thêm file vào thư mục khác. Khi cache restore, file phụ có thể không được khôi phục.
+A task declares one output yet writes extra files into another directory. On cache restoration, extra files may not be restored.
 
-Cách sửa: khai báo toàn bộ output thuộc trách nhiệm task và tránh side effect ngoài output.
+Fix: declare all outputs owned by the task and avoid side effects outside outputs.
 
-### 13.4. Nhiều task cùng ghi một output
+### 13.4. Multiple tasks writing the same output
 
-Hai task ghi vào cùng một file hoặc directory có thể tạo kết quả phụ thuộc thứ tự chạy.
+Two tasks writing to the same file or directory can produce results depending on execution order.
 
-Cách sửa: tách output riêng, tạo task tổng hợp rõ ràng hoặc khai báo quan hệ đúng.
+Fix: separate outputs, create an explicit aggregation task, or declare proper relationships.
 
-### 13.5. Phụ thuộc vào thời gian hoặc thứ tự file không xác định
+### 13.5. Depending on time or non-deterministic file order
 
-Task duyệt file theo thứ tự không ổn định hoặc ghi timestamp hiện tại vào output.
+A task traverses files in an unstable order or writes the current timestamp into outputs.
 
-Cách sửa: sắp xếp input trước khi xử lý, chuẩn hóa timestamp hoặc đưa thời gian thành input rõ ràng nếu nghiệp vụ thực sự cần.
+Fix: sort inputs before processing, normalize timestamps, or model time as an explicit input if genuinely required by business logic.
 
-### 13.6. Đánh dấu cacheable quá sớm
+### 13.6. Marking cacheable prematurely
 
-Task được gắn @CacheableTask dù còn đọc mạng, trạng thái máy hoặc file ngoài.
+A task is annotated with `@CacheableTask` while still reading the network, machine state, or external files.
 
-Cách sửa: loại task khỏi cache cho đến khi input/output được mô hình hóa đầy đủ và kết quả có tính xác định.
+Fix: exclude the task from caching until inputs/outputs are fully modeled and results are deterministic.
 
-## 14. False miss: tối ưu sau khi tính đúng đã được xác nhận
+## 14. False misses: optimizing after correctness is confirmed
 
-Khi đã kiểm chứng không có false hit, có thể tìm nguyên nhân khiến task chạy lại không cần thiết.
+Once you have verified there are no false hits, investigate why tasks rerun unnecessarily.
 
-Một số nguồn false miss:
+Sources of false misses:
 
-- Đưa đường dẫn tuyệt đối vào input trong khi chỉ cần relative path.
-- Dùng timestamp hoặc build number không cần thiết làm input.
-- Khai báo toàn bộ repository làm input thay vì chỉ file cần thiết.
-- Dùng classpath normalization quá nghiêm ngặt.
-- Task implementation thay đổi vì logic không liên quan.
-- Output bị ghi thêm metadata ngẫu nhiên.
-- Nhiều task có output chồng lấn.
-- Task phụ thuộc vào biến môi trường thay đổi theo từng máy.
+- Including absolute paths in inputs when only relative paths are needed.
+- Using unnecessary timestamps or build numbers as inputs.
+- Declaring the entire repository as an input instead of only required files.
+- Using overly strict classpath normalization.
+- Changing task implementation due to unrelated logic.
+- Writing random metadata into outputs.
+- Multiple tasks with overlapping outputs.
+- Tasks depending on environment variables that vary per machine.
 
-Cách cải thiện:
+How to improve:
 
-1. Xác định task tốn thời gian qua build scan hoặc log.
-2. Kiểm tra lý do task không up-to-date hoặc không cache hit.
-3. Phân biệt input thực sự ảnh hưởng output với dữ liệu chỉ mang tính môi trường.
-4. Chọn normalization đúng.
-5. Chuẩn hóa output.
-6. Chia task lớn thành các task có trách nhiệm rõ nếu điều đó làm giảm phạm vi invalidation.
-7. Chạy lại ma trận kiểm thử tính đúng sau mỗi thay đổi.
+1. Identify expensive tasks via build scans or logs.
+2. Inspect why tasks are not up-to-date or missing cache hits.
+3. Separate inputs genuinely affecting outputs from merely environmental data.
+4. Choose accurate normalization.
+5. Normalize outputs.
+6. Split large tasks into focused tasks with clear responsibilities if doing so shrinks invalidation scope.
+7. Rerun the correctness test matrix after every change.
 
-Không loại một input chỉ vì nó làm cache miss. Trước hết phải chứng minh input đó không ảnh hưởng đến output hoặc đã được biểu diễn ở nơi khác.
+Never remove an input merely because it causes cache misses. First prove that input does not affect outputs or is already represented elsewhere.
 
-## 15. Đo hiệu quả cache đúng cách
+## 15. Measuring cache effectiveness properly
 
-Tỷ lệ cache hit là một chỉ số hữu ích nhưng không nên là mục tiêu duy nhất.
+Cache hit rate is a useful metric, yet must not be the sole objective.
 
-Có thể đo:
+Metrics to measure:
 
-- Số task được khôi phục từ cache.
-- Thời gian tiết kiệm được.
-- Kích thước dữ liệu tải từ cache.
-- Thời gian giải nén và khôi phục output.
-- Task nào thường xuyên miss.
-- Chi phí remote cache so với thực thi lại.
-- Tỷ lệ task UP-TO-DATE.
-- Thời gian build clean và incremental.
+- Number of tasks restored from cache.
+- Time saved.
+- Size of data downloaded from cache.
+- Time spent unpacking and restoring outputs.
+- Which tasks miss frequently.
+- Remote cache cost versus re-execution.
+- Ratio of UP-TO-DATE tasks.
+- Clean and incremental build durations.
 
-Ví dụ, cache hit cho một task mất 0,2 giây có thể ít giá trị hơn việc cải thiện một task compile mất 90 giây. Một cache hit lớn nhưng tải artifact chậm cũng có thể không tiết kiệm thời gian.
+For instance, a cache hit on a 0.2-second task is worth less than improving a 90-second compile task. A large cache hit with slow artifact downloads might also save no time.
 
-Hãy ưu tiên theo thời gian thực tế và tác động đến developer feedback loop, không chỉ theo phần trăm task.
+Prioritize actual wall-clock time and developer feedback loop impact, not merely task percentages.
 
-### 15.1. Dùng Gradle Build Scan hoặc log
+### 15.1. Using Gradle Build Scans or logs
 
-Có thể chạy với thông tin chi tiết:
+You can run with detailed info:
 
 ```bash
 ./gradlew build --info
 ```
 
-Build Scan có thể cung cấp thêm dữ liệu về task execution, cache và thời gian nếu dự án đã cấu hình dịch vụ phù hợp. Khi dùng dịch vụ bên ngoài, cần tuân thủ chính sách dữ liệu và quyền riêng tư của tổ chức.
+Build Scans can provide deeper data on task execution, caching, and timing if the project has configured an appropriate service. When using external services, comply with organizational data and privacy policies.
 
-## 16. Một ma trận kiểm chứng thực tế
+## 16. A practical verification matrix
 
-Trước khi bật remote cache rộng rãi hoặc tối ưu hit rate, nên thực hiện tối thiểu các kịch bản:
+Before enabling remote caching broadly or optimizing hit rates, execute at least these scenarios:
 
-| Kịch bản | Cách thực hiện | Điều cần xác nhận |
+| Scenario | How to perform | What to verify |
 |---|---|---|
-| Clean baseline | Clean và build không cache | Output đầy đủ và test đạt |
-| No-op | Chạy lại không đổi input | Task phù hợp UP-TO-DATE |
-| Source edit | Sửa một source file | Compile và task downstream cần thiết chạy lại |
-| Resource edit | Sửa resource | Resource processing và artifact cập nhật |
-| Input addition | Thêm file mới | File mới được nhận vào output |
-| Input deletion | Xóa file nguồn | Output cũ tương ứng không còn |
-| Config change | Đổi compiler option hoặc property | Task bị ảnh hưởng được invalidated |
-| Dependency change | Đổi classpath/version | Task phụ thuộc classpath được thực hiện lại |
-| Output deletion | Xóa output do task tạo | Task tạo lại output |
-| Cache restore | Clean rồi build với cache | FROM-CACHE tạo output đúng |
-| Workspace relocation | Build từ checkout khác đường dẫn | Cache hit vẫn đúng nếu task được thiết kế relocatable |
-| Implementation change | Sửa logic task | Cache key thay đổi và output mới được tạo |
+| Clean baseline | Clean and build without cache | Complete outputs and passing tests |
+| No-op | Rerun without changing inputs | Eligible tasks are UP-TO-DATE |
+| Source edit | Edit one source file | Compile and needed downstream tasks rerun |
+| Resource edit | Edit a resource | Resource processing and artifacts update |
+| Input addition | Add a new file | New file is included in outputs |
+| Input deletion | Delete a source file | Corresponding stale output is gone |
+| Config change | Change compiler option or property | Affected tasks are invalidated |
+| Dependency change | Change classpath/version | Tasks depending on classpath re-execute |
+| Output deletion | Delete task-generated output | Task recreates output |
+| Cache restoration | Clean then build with cache | FROM-CACHE produces accurate outputs |
+| Workspace relocation | Build from a different checkout path | Cache hits stay accurate if task is designed relocatable |
+| Implementation change | Edit task logic | Cache key changes and fresh outputs are produced |
 
-Khi phát hiện false hit, dừng tối ưu và sửa mô hình input/output trước. Khi tất cả trường hợp tính đúng đã đạt, mới xem xét cải thiện false miss.
+Whenever a false hit is discovered, halt optimization and fix the input/output model first. Once all correctness scenarios pass, consider improving false misses.
 
-## 17. Quy trình xử lý khi nghi ngờ cache trả kết quả sai
+## 17. Workflow when suspecting the cache returns wrong results
 
-1. Ghi lại source commit, build tool, JDK và task có trạng thái đáng ngờ.
-2. Chạy task với cache tắt và ép thực thi lại khi phù hợp.
-3. So sánh output mới với output được khôi phục hoặc output cũ.
-4. Kiểm tra input/output annotations hoặc khai báo task.
-5. Tìm file, biến môi trường, classpath hoặc property chưa được khai báo.
-6. Kiểm tra task có đọc mạng, thời gian, random hoặc trạng thái máy không.
-7. Sửa mô hình task và thêm trường hợp kiểm thử tái hiện lỗi.
-8. Xóa hoặc vô hiệu hóa cache entry sai theo quy trình của hạ tầng cache.
-9. Chạy lại ma trận correctness trước khi bật cache trở lại.
+1. Record the source commit, build tool, JDK, and task with suspect status.
+2. Run the task with cache disabled and force re-execution where appropriate.
+3. Compare fresh outputs against restored or stale outputs.
+4. Check input/output annotations or task declarations.
+5. Search for undeclared files, environment variables, classpaths, or properties.
+6. Check whether the task reads network, time, randomness, or machine state.
+7. Fix the task model and add a test case reproducing the bug.
+8. Delete or invalidate bad cache entries per cache infrastructure procedures.
+9. Rerun the correctness matrix before re-enabling caching.
 
-Không nên chỉ xóa cache rồi kết luận lỗi đã hết. Nếu input vẫn bị khai báo thiếu, lỗi sẽ quay lại khi cache được tạo lại.
+Never merely delete the cache and assume the bug is gone. If an input remains undeclared, the bug returns as soon as the cache entry is recreated.
 
-## 18. Checklist trước khi tối ưu cache hit rate
+## 18. Checklist before optimizing cache hit rates
 
-- [ ] Có clean build làm baseline.
-- [ ] No-op build bỏ qua đúng các task không đổi.
-- [ ] Sửa source làm task liên quan chạy lại.
-- [ ] Thêm, xóa và đổi tên file được xử lý đúng.
-- [ ] Thay compiler options, classpath hoặc config làm invalidation đúng.
-- [ ] Xóa output buộc task tạo lại output.
-- [ ] Incremental output tương đương clean output theo tiêu chí dự án.
-- [ ] Task cacheable khai báo đầy đủ input và output.
-- [ ] Không có input ẩn như environment, thời gian, network hoặc file ngoài.
-- [ ] Task không xác định hoặc có side effect không được cache.
-- [ ] Cache restore tạo output tương đương thực thi trực tiếp.
-- [ ] Remote cache chỉ được ghi bởi pipeline đáng tin cậy.
-- [ ] False hit đã được loại trừ trước khi xử lý false miss.
-- [ ] Chỉ số cache được đánh giá theo thời gian tiết kiệm thực tế.
+- [ ] Clean build exists as baseline.
+- [ ] No-op build skips unchanged tasks properly.
+- [ ] Editing sources reruns related tasks.
+- [ ] File additions, deletions, and renames are handled properly.
+- [ ] Changing compiler options, classpaths, or configs triggers proper invalidation.
+- [ ] Deleting outputs forces tasks to recreate outputs.
+- [ ] Incremental outputs match clean outputs per project criteria.
+- [ ] Cacheable tasks fully declare inputs and outputs.
+- [ ] No hidden inputs such as environment, time, network, or external files.
+- [ ] Non-deterministic or side-effecting tasks are not cached.
+- [ ] Cache restoration yields outputs equivalent to direct execution.
+- [ ] Remote cache is written only by trusted pipelines.
+- [ ] False hits have been eliminated before addressing false misses.
+- [ ] Cache metrics are evaluated by actual time saved.
 
-## 19. Ghi nhớ
+## 19. Key takeaways
 
-- Incremental build bỏ qua công việc không cần chạy lại; build cache tái sử dụng output đã lưu.
-- UP-TO-DATE và FROM-CACHE là hai trạng thái khác nhau.
-- False hit có thể tạo kết quả sai; false miss chủ yếu làm build chậm.
-- Task cần khai báo đầy đủ input và output để build tool quyết định đúng.
-- Input ẩn như environment, file ngoài, thời gian, random và network có thể làm cache sai.
-- Chỉ đánh dấu custom task cacheable khi output xác định từ input đã khai báo.
-- Path sensitivity và classpath normalization phải phản ánh đúng cách task sử dụng dữ liệu.
-- Kiểm tra source edit, resource edit, file addition/deletion, config change và output deletion.
-- So sánh incremental build với clean build để phát hiện output lỗi thời.
-- Kiểm tra FROM-CACHE riêng sau khi đã xác nhận up-to-date behavior.
-- Maven incremental behavior phụ thuộc vào plugin; không mặc định nó có task cache tổng quát như Gradle.
-- Chỉ tối ưu false miss sau khi đã kiểm chứng không có false hit.
-- Đánh giá cache bằng thời gian tiết kiệm và độ tin cậy, không chỉ phần trăm hit.
+- Incremental builds skip unnecessary work; the build cache reuses stored outputs.
+- UP-TO-DATE and FROM-CACHE are two different statuses.
+- False hits can yield wrong results; false misses primarily slow builds down.
+- Tasks must fully declare inputs and outputs so the build tool makes right decisions.
+- Hidden inputs like environment, external files, time, randomness, and network can corrupt cache behavior.
+- Mark custom tasks cacheable only when outputs are deterministic from declared inputs.
+- Path sensitivity and classpath normalization must match how tasks use data.
+- Test source edits, resource edits, file additions/deletions, config changes, and output deletions.
+- Compare incremental builds against clean builds to catch stale outputs.
+- Test FROM-CACHE separately after confirming up-to-date behavior.
+- Maven incremental behavior depends on plugins; do not assume it has general-purpose task caching like Gradle.
+- Optimize false misses only after verifying there are no false hits.
+- Evaluate caches by time saved and reliability, not just hit percentages.
 
-## 20. Tự kiểm tra
+## 20. Self-check
 
-1. UP-TO-DATE khác FROM-CACHE ở điểm nào?
-2. Vì sao false cache hit nguy hiểm hơn false cache miss?
-3. Nếu task đọc một file nhưng không khai báo file đó là input, điều gì có thể xảy ra?
-4. Khi nào nên đánh dấu custom task bằng @CacheableTask?
-5. PathSensitivity.RELATIVE khác ABSOLUTE như thế nào?
-6. Vì sao không nên dùng @Internal cho property ảnh hưởng đến output?
-7. Những trường hợp thay đổi nào cần đưa vào ma trận kiểm chứng incremental build?
-8. Vì sao cần so sánh incremental build với clean build?
-9. Làm thế nào để kiểm tra cache restore bằng FROM-CACHE?
-10. Maven incremental behavior khác Gradle task up-to-date/build cache ra sao?
-11. Vì sao một task đọc thời gian hiện tại thường không an toàn để cache?
-12. Sau khi correctness đã được xác nhận, có thể tối ưu false miss bằng những cách nào?
+1. How does UP-TO-DATE differ from FROM-CACHE?
+2. Why is a false cache hit more dangerous than a false cache miss?
+3. If a task reads a file without declaring it as an input, what can happen?
+4. When should a custom task be annotated with @CacheableTask?
+5. How does PathSensitivity.RELATIVE differ from ABSOLUTE?
+6. Why should @Internal not be used for properties affecting outputs?
+7. Which change scenarios belong in an incremental build verification matrix?
+8. Why compare incremental builds with clean builds?
+9. How do you test cache restoration with FROM-CACHE?
+10. How does Maven incremental behavior differ from Gradle task up-to-date/build caching?
+11. Why is a task reading current time usually unsafe to cache?
+12. Once correctness is verified, how can false misses be optimized?
 
-Khi có thể chứng minh task chỉ được bỏ qua hoặc khôi phục cache khi toàn bộ input liên quan không đổi, và output incremental khớp với clean build, bạn đã có nền tảng an toàn để tối ưu tỷ lệ dùng cache.
-
+When you can prove tasks are skipped or restored from cache only when all relevant inputs are unchanged, and incremental outputs match clean builds, you have a safe foundation to optimize cache hit rates.

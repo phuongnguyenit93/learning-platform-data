@@ -1,115 +1,115 @@
-# Hard link, symbolic link và liên kết bị đứt
+# Hard Links, Symbolic Links, and Dangling Links
 
-Trong hệ thống tệp, một đường dẫn như `/home/linh/report.txt` là cách tìm tới một đối tượng được lưu trữ. Tên tệp không nhất thiết là nơi chứa dữ liệu: thư mục lưu các mục tên, còn metadata và nội dung tệp được quản lý bởi hệ thống tệp. Vì vậy, một đối tượng có thể có nhiều tên cùng trỏ tới nó, hoặc một tên có thể lưu đường dẫn để dẫn tới một đối tượng khác.
+In a file system, a path such as `/home/linh/report.txt` is a way to locate a stored object. A filename is not necessarily where the data resides: directories store name entries, while metadata and file contents are managed by the file system. Therefore, one object can have multiple names pointing to it, or one name can store a path leading to another object.
 
-Hai cơ chế phổ biến là **hard link** và **symbolic link (symlink)**. Hard link tạo thêm một tên cho cùng đối tượng tệp. Symlink là một đối tượng riêng chứa đường dẫn đích; khi truy cập, hệ thống phân giải đường dẫn đó để tìm đối tượng được trỏ tới. Nếu đường dẫn đích không còn tồn tại hoặc không thể phân giải, symlink trở thành **dangling link** (liên kết bị đứt).
+Two common mechanisms are **hard links** and **symbolic links (symlinks)**. A hard link creates an additional name for the same file object. A symlink is a separate object containing a target path; when accessed, the system resolves that path to find the pointed-to object. If the target path no longer exists or cannot be resolved, the symlink becomes a **dangling link**.
 
-## 1. Tên tệp, directory entry và inode
+## 1. Filenames, directory entries, and inodes
 
-Trên các hệ thống tệp kiểu Unix như ext4, XFS hoặc UFS, có thể hình dung một thư mục là tập hợp các **directory entry**. Mỗi entry liên kết một tên trong thư mục với một inode hoặc định danh đối tượng tương ứng. Inode lưu metadata của tệp như loại tệp, quyền truy cập, chủ sở hữu, kích thước, thời gian và các tham chiếu tới những block dữ liệu.
+On Unix-like file systems such as ext4, XFS, or UFS, a directory can be pictured as a collection of **directory entries**. Each entry associates a name in the directory with a corresponding inode or object identifier. The inode stores file metadata such as file type, access permissions, owner, size, timestamps, and references to data blocks.
 
-Tên `report.txt` nằm trong directory entry. Nội dung của tệp không được nhân bản chỉ vì ta tạo thêm một tên khác cho cùng inode.
+The name `report.txt` resides in the directory entry. File contents are not duplicated just because we create another name for the same inode.
 
 ```mermaid
 flowchart TD
-    D[Thư mục /docs]
+    D[Directory /docs]
     D --> E1[Directory entry: report.txt]
     D --> E2[Directory entry: report-hard.txt]
     D --> E3[Directory entry: report-link.txt]
-    E1 --> I[Inode 420<br/>metadata và dữ liệu của tệp]
+    E1 --> I[Inode 420<br/>file metadata and data]
     E2 --> I
-    E3 --> S[Inode 815<br/>đối tượng symbolic link]
-    S -->|Nội dung lưu: report.txt| I
+    E3 --> S[Inode 815<br/>symbolic link object]
+    S -->|Stored content: report.txt| I
 ```
 
-Sơ đồ cho thấy `report.txt` và `report-hard.txt` là hai tên cùng tham chiếu inode 420. `report-link.txt` tham chiếu inode 815 của chính symlink; inode này lưu chuỗi đường dẫn `report.txt`. Khi hệ thống theo symlink, nó tiếp tục phân giải chuỗi đó để tìm tệp đích.
+The diagram shows that `report.txt` and `report-hard.txt` are two names referencing the same inode 420. `report-link.txt` references inode 815 of the symlink itself; this inode stores the path string `report.txt`. When the system follows the symlink, it continues resolving that string to locate the target file.
 
-Inode là cách tổ chức phổ biến trong các hệ thống tệp Unix, không phải mô hình bắt buộc của mọi hệ thống tệp. Khi học hard link và symlink, mô hình inode giúp giải thích rõ sự khác biệt giữa tên, đối tượng tệp và đường dẫn.
+Inodes are a common organization in Unix file systems, not a mandatory model for every file system. When learning hard links and symlinks, the inode model helps clearly explain the difference between a name, a file object, and a path.
 
-## 2. Hard link: nhiều tên cho cùng một đối tượng
+## 2. Hard links: multiple names for the same object
 
-**Hard link** là một directory entry mới tham chiếu tới cùng đối tượng tệp với một tên hiện có. Hai tên hard link không có quan hệ bản gốc và bản sao: chúng bình đẳng vì cùng trỏ tới một inode.
+A **hard link** is a new directory entry referencing the same file object as an existing name. Two hard link names do not have an original-and-copy relationship: they are equal because both point to the same inode.
 
-Ví dụ trên Linux hoặc hệ thống Unix có lệnh `ln`:
+Example on Linux or a Unix system with the `ln` command:
 
 ```bash
 printf 'Noi dung ban dau\n' > report.txt
 ln report.txt report-hard.txt
 ```
 
-Sau lệnh trên, `report.txt` và `report-hard.txt` là hai tên của cùng một tệp. Ghi nội dung qua một tên sẽ được nhìn thấy khi đọc qua tên còn lại, vì cả hai cùng tham chiếu dữ liệu của một inode.
+After the commands above, `report.txt` and `report-hard.txt` are two names for the same file. Writing content through one name will be seen when reading through the other name, because both reference the data of one inode.
 
-Có thể kiểm tra inode và số hard link bằng:
+You can check the inode and hard link count using:
 
 ```bash
 ls -li report.txt report-hard.txt
 stat -c '%n inode=%i links=%h' report.txt report-hard.txt
 ```
 
-Trên GNU/Linux, hai đường dẫn sẽ hiển thị cùng số inode và link count. Cú pháp `stat -c` là phần mở rộng của GNU coreutils; trên hệ Unix khác, dùng tùy chọn tương ứng của `stat` hoặc `ls -i`.
+On GNU/Linux, both paths will display the same inode number and link count. The `stat -c` syntax is a GNU coreutils extension; on other Unix systems, use the corresponding `stat` option or `ls -i`.
 
 ### Link count
 
-Metadata của một tệp thông thường có trường link count, thường được gọi là `st_nlink`. Trường này đếm số directory entry hard link đang tham chiếu tới inode. Khi tạo thêm hard link, link count tăng; khi xóa một tên bằng `unlink()` hoặc lệnh `rm`, link count giảm.
+Metadata of a regular file has a link count field, commonly referred to as `st_nlink`. This field counts the number of hard link directory entries currently referencing the inode. When an additional hard link is created, the link count increases; when a name is removed with `unlink()` or the `rm` command, the link count decreases.
 
-Nếu link count vẫn lớn hơn 0, đối tượng còn ít nhất một tên trong hệ thống tệp. Nếu link count về 0 nhưng tiến trình vẫn đang mở tệp, dữ liệu vẫn có thể được truy cập qua file descriptor đang mở. Hệ thống chỉ thu hồi dữ liệu khi không còn tên liên kết và không còn tham chiếu đang sử dụng đối tượng, theo cơ chế quản lý của hệ điều hành.
+If the link count is still greater than 0, the object has at least one name in the file system. If the link count drops to 0 while a process still has the file open, the data can still be accessed via the open file descriptor. The system only reclaims the data when there are no remaining linked names and no open references using the object, according to the operating system's management mechanism.
 
-### Xóa hoặc đổi tên một hard link
+### Deleting or renaming a hard link
 
-Giả sử `report.txt` và `report-hard.txt` cùng trỏ tới inode 420. Khi xóa `report.txt`, hệ thống chỉ xóa directory entry mang tên đó. `report-hard.txt` vẫn tham chiếu inode 420 nên dữ liệu còn nguyên.
+Suppose `report.txt` and `report-hard.txt` both point to inode 420. When `report.txt` is deleted, the system only removes the directory entry bearing that name. `report-hard.txt` still references inode 420, so the data remains intact.
 
 ```bash
 rm report.txt
 cat report-hard.txt
 ```
 
-Lệnh `mv` trong cùng hệ thống tệp thường đổi tên directory entry; nó không tạo bản sao dữ liệu. Nếu một hard link khác còn tồn tại, đối tượng vẫn có thể được truy cập qua tên đó.
+The `mv` command within the same file system typically renames a directory entry; it does not create a data copy. If another hard link still exists, the object can still be accessed via that name.
 
-### Giới hạn của hard link
+### Limitations of hard links
 
-- Hard link thông thường chỉ được tạo trong cùng một hệ thống tệp. Không thể tạo hard link từ một filesystem sang filesystem khác; thao tác thường thất bại với lỗi `EXDEV` hoặc thông báo `Invalid cross-device link`.
-- Người dùng thông thường không được tạo hard link tới thư mục. Hạn chế này tránh tạo chu trình trong cấu trúc thư mục và giữ các quy tắc duyệt cây thư mục nhất quán. Một số hệ thống có liên kết thư mục nội bộ do hệ thống quản lý, nhưng không phải thao tác hard link tệp thông thường.
-- Hard link không tạo một bản sao độc lập. Nội dung, quyền, chủ sở hữu và metadata gắn với cùng inode nên thay đổi qua một tên ảnh hưởng tới các tên còn lại.
+- Regular hard links can only be created within the same file system. You cannot create a hard link from one file system to another; the operation usually fails with error `EXDEV` or the message `Invalid cross-device link`.
+- Regular users are not permitted to create hard links to directories. This restriction avoids creating cycles in the directory structure and keeps directory tree traversal rules consistent. Some systems have internal directory links managed by the system, but that is not a regular file hard link operation.
+- A hard link does not create an independent copy. Content, permissions, owner, and metadata are tied to the same inode, so changes through one name affect the remaining names.
 
-## 3. Symbolic link: một đối tượng lưu đường dẫn đích
+## 3. Symbolic links: an object storing a target path
 
-**Symbolic link** (symlink, liên kết tượng trưng) là một đối tượng tệp riêng. Nội dung của nó lưu chuỗi đường dẫn tới đích, có thể là đường dẫn tương đối hoặc tuyệt đối.
+A **symbolic link** (symlink) is a separate file object. Its content stores a path string to the target, which can be a relative or absolute path.
 
-Tạo symlink bằng `ln -s`:
+Create a symlink with `ln -s`:
 
 ```bash
 ln -s report.txt report-link.txt
 ```
 
-`report-link.txt` có inode riêng của symlink và lưu nội dung `report.txt`. Khi chạy `cat report-link.txt`, hệ thống phân giải symlink rồi mở tệp `report.txt`.
+`report-link.txt` has its own symlink inode and stores the content `report.txt`. When running `cat report-link.txt`, the system resolves the symlink and then opens `report.txt`.
 
-Có thể xem chuỗi đích mà symlink lưu bằng:
+You can view the target string stored by a symlink using:
 
 ```bash
 readlink report-link.txt
 ls -l report-link.txt
 ```
 
-`readlink` đọc nội dung đường dẫn của symlink; nó không cần mở tệp đích. `ls -l` thường hiển thị mũi tên `->` cùng chuỗi đích để người dùng dễ quan sát.
+`readlink` reads the symlink's path content; it does not need to open the target file. `ls -l` usually displays an arrow `->` along with the target string for easy inspection.
 
-### Symlink có thể trỏ tới nhiều loại đích
+### Symlinks can point to many kinds of targets
 
-Symlink có thể trỏ tới tệp hoặc thư mục, tới một đường dẫn trên filesystem khác, hoặc tới một đường dẫn chưa tồn tại. Hệ thống không cần tạo sẵn đối tượng đích khi tạo symlink.
+A symlink can point to a file or directory, to a path on another file system, or to a path that does not yet exist. The system does not require the target object to already exist when creating a symlink.
 
-Ví dụ:
+Examples:
 
 ```bash
 ln -s /srv/releases/app-v3 current-app
 ln -s ../shared/config.yaml config-link.yaml
 ```
 
-Symlink đầu tiên lưu đường dẫn tuyệt đối. Symlink thứ hai lưu đường dẫn tương đối. Cả hai đều là chuỗi đường dẫn; hệ thống chỉ kiểm tra việc phân giải đích khi ứng dụng truy cập qua liên kết.
+The first symlink stores an absolute path. The second symlink stores a relative path. Both are path strings; the system only checks target resolution when an application accesses through the link.
 
-## 4. Đường dẫn tương đối và tuyệt đối trong symlink
+## 4. Relative and absolute paths in symlinks
 
-Đường dẫn tuyệt đối bắt đầu từ thư mục gốc `/`. Đường dẫn tương đối được diễn giải dựa trên **thư mục chứa symlink**, không phải thư mục làm việc hiện tại của tiến trình đang truy cập liên kết.
+An absolute path starts from the root directory `/`. A relative path is interpreted based on the **directory containing the symlink**, not the current working directory of the process accessing the link.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 /srv/app/
@@ -120,15 +120,15 @@ Ví dụ cấu trúc:
     └── config-link -> ../releases/v3/config.yaml
 ```
 
-Vì `config-link` nằm trong `/srv/app/current`, đích `../releases/v3/config.yaml` được phân giải từ thư mục `/srv/app/current`, đi lên một cấp rồi vào `releases/v3/config.yaml`. Nó không được tính từ thư mục mà người dùng đang đứng trong terminal.
+Because `config-link` is located in `/srv/app/current`, the target `../releases/v3/config.yaml` is resolved from the directory `/srv/app/current`, going up one level and then into `releases/v3/config.yaml`. It is not calculated from the directory the user is standing in inside a terminal.
 
-Đường dẫn tương đối thường giúp di chuyển cả cây thư mục mà liên kết vẫn hoạt động, miễn là quan hệ tương đối giữa symlink và đích được giữ nguyên. Đường dẫn tuyệt đối dễ hiểu khi đích có vị trí cố định, nhưng có thể bị đứt nếu cây thư mục được chuyển sang máy hoặc vị trí khác.
+Relative paths often allow moving an entire directory tree while keeping links working, provided the relative relationship between the symlink and the target is preserved. Absolute paths are easy to understand when the target has a fixed location, but they can break if the directory tree is moved to another machine or location.
 
-## 5. Dangling link: symlink không phân giải được đích
+## 5. Dangling links: symlinks whose targets cannot be resolved
 
-Một **dangling symlink** là symlink mà đường dẫn đích hiện không phân giải được thành đối tượng tồn tại. Symlink vẫn tồn tại như một đối tượng riêng, nhưng thao tác mở hoặc truy cập theo đường dẫn thường thất bại.
+A **dangling symlink** is a symlink whose target path currently cannot be resolved to an existing object. The symlink itself still exists as a separate object, but operations that open or access along the path usually fail.
 
-Ví dụ:
+Example:
 
 ```bash
 ln -s missing.txt broken-link.txt
@@ -136,88 +136,88 @@ readlink broken-link.txt
 cat broken-link.txt
 ```
 
-`readlink` vẫn có thể in `missing.txt`, vì chuỗi đích được lưu trong symlink. Nhưng `cat` báo không tìm thấy tệp vì đường dẫn đích chưa tồn tại.
+`readlink` can still print `missing.txt`, because the target string is stored inside the symlink. However, `cat` reports file not found because the target path does not yet exist.
 
-Dangling link có thể xuất hiện khi:
+Dangling links can appear when:
 
-- Tệp hoặc thư mục đích bị xóa.
-- Đích được đổi tên hoặc di chuyển.
-- Một filesystem hoặc volume chứa đích chưa được mount.
-- Đường dẫn tương đối bị mất hiệu lực sau khi di chuyển cây thư mục.
-- Symlink được tạo trước để chờ một phiên bản phần mềm hoặc tệp cấu hình sẽ được triển khai sau.
+- The target file or directory is deleted.
+- The target is renamed or moved.
+- A file system or volume containing the target is not mounted yet.
+- A relative path becomes invalid after moving a directory tree.
+- The symlink is created ahead of time to wait for a software release or configuration file to be deployed later.
 
-Dangling link không nhất thiết là dấu hiệu dữ liệu bị mất. Trong một số quy trình triển khai, symlink có thể được tạo trước hoặc tạm thời trỏ tới phiên bản chưa sẵn sàng. Tuy nhiên, nếu một ứng dụng mong đợi đích luôn tồn tại, dangling link là lỗi cần điều tra.
+A dangling link is not necessarily a sign of lost data. In some deployment workflows, a symlink may be created in advance or temporarily point to a version that is not ready yet. However, if an application expects the target to always exist, a dangling link is an error that needs investigation.
 
-### Đích xuất hiện trở lại
+### When the target reappears
 
-Symlink lưu đường dẫn chứ không lưu inode đích. Nếu đường dẫn đó được tạo lại, symlink có thể hoạt động trở lại và trỏ tới đối tượng mới ở cùng đường dẫn.
+A symlink stores a path rather than a target inode. If that path is created again, the symlink can work again and point to the new object at the same path.
 
-Ví dụ, `broken-link.txt` lưu `missing.txt`. Nếu sau đó tạo `missing.txt`, việc truy cập qua symlink sẽ mở tệp vừa tạo. Đây là khác biệt quan trọng so với hard link: hard link tiếp tục tham chiếu inode ban đầu miễn là inode còn tồn tại, còn symlink phân giải lại pathname mỗi lần truy cập.
+For example, `broken-link.txt` stores `missing.txt`. If `missing.txt` is later created, accessing through the symlink will open the newly created file. This is a key difference from hard links: a hard link continues referencing the original inode as long as the inode exists, whereas a symlink re-resolves the pathname on every access.
 
-## 6. Hard link và symlink khác nhau như thế nào?
+## 6. How do hard links and symlinks differ?
 
-| Khía cạnh | Hard link | Symbolic link |
+| Aspect | Hard link | Symbolic link |
 | --- | --- | --- |
-| Bản chất | Directory entry khác trỏ tới cùng đối tượng/inode | Đối tượng riêng lưu chuỗi đường dẫn đích |
-| Inode | Dùng chung inode với tên còn lại | Có inode riêng cho symlink |
-| Dữ liệu tệp | Không sao chép dữ liệu; cùng một nội dung | Symlink chỉ lưu đường dẫn, dữ liệu nằm ở đích |
-| Khi xóa một tên | Các hard link còn lại vẫn truy cập đối tượng | Xóa đích có thể làm symlink bị đứt |
-| Khi đổi tên đích | Hard link khác vẫn truy cập cùng inode | Symlink có thể hỏng vì pathname cũ không còn tồn tại |
-| Khác filesystem | Không thể tạo hard link thông thường qua filesystem | Có thể trỏ sang filesystem khác nếu đường dẫn phân giải được |
-| Trỏ tới thư mục | Thông thường bị cấm với người dùng | Được hỗ trợ trên các hệ thống phổ biến |
-| Đích chưa tồn tại | Không thể tạo hard link tới đối tượng chưa có | Có thể tạo symlink tới đường dẫn chưa tồn tại |
-| Cách phân giải | Tìm directory entry và tham chiếu inode | Đọc pathname rồi tiếp tục phân giải đường dẫn |
+| Nature | Another directory entry pointing to the same object/inode | A separate object storing a target path string |
+| Inode | Shares inode with the other names | Has its own inode for the symlink |
+| File data | Does not copy data; same single content | Symlink only stores the path; data resides at the target |
+| When deleting a name | Remaining hard links still access the object | Deleting the target can break the symlink |
+| When renaming the target | Other hard links still access the same inode | Symlink can break because the old pathname no longer exists |
+| Across file systems | Cannot create regular hard links across file systems | Can point to another file system if the path resolves |
+| Pointing to a directory | Normally prohibited for users | Supported on common systems |
+| Target does not exist yet | Cannot create a hard link to a nonexistent object | Can create a symlink to a nonexistent path |
+| Resolution method | Look up directory entry and reference inode | Read pathname and continue path resolution |
 
-Điểm phân biệt quan trọng nhất: hard link là một tên khác của cùng đối tượng; symlink là một đối tượng riêng hướng việc phân giải đường dẫn sang một pathname khác.
+The most important distinction: a hard link is another name for the same object; a symlink is a separate object that redirects path resolution to another pathname.
 
-## 7. Điều gì xảy ra khi tệp đích bị xóa hoặc đổi tên?
+## 7. What happens when the target file is deleted or renamed?
 
-Giả sử có ba tên:
+Suppose there are three names:
 
 ```text
 report.txt        -> inode 420
 report-hard.txt   -> inode 420
-report-link.txt   -> nội dung "report.txt", inode 815
+report-link.txt   -> content "report.txt", inode 815
 ```
 
-Nếu đổi tên `report.txt` thành `report-v2.txt`:
+If `report.txt` is renamed to `report-v2.txt`:
 
-- `report-v2.txt` vẫn trỏ tới inode 420.
-- `report-hard.txt` vẫn trỏ tới inode 420.
-- `report-link.txt` vẫn lưu chuỗi `report.txt`, nên trở thành dangling link nếu không còn đường dẫn đó.
+- `report-v2.txt` still points to inode 420.
+- `report-hard.txt` still points to inode 420.
+- `report-link.txt` still stores the string `report.txt`, so it becomes a dangling link if that path no longer exists.
 
-Nếu sau đó tạo một tệp mới có tên `report.txt`, symlink có thể trỏ tới tệp mới. Nó không tự quay lại inode 420.
+If a new file named `report.txt` is created afterward, the symlink can point to the new file. It does not automatically revert to inode 420.
 
-Với hard link, nếu xóa `report-v2.txt` nhưng `report-hard.txt` vẫn tồn tại, inode 420 vẫn còn một tên. Khi xóa cả hai tên, link count về 0; nếu không còn file descriptor đang mở hoặc tham chiếu khác, hệ thống có thể thu hồi inode và các block dữ liệu.
+For hard links, if `report-v2.txt` is deleted while `report-hard.txt` still exists, inode 420 still has one name. When both names are deleted, the link count drops to 0; if there are no remaining open file descriptors or other references, the system can reclaim the inode and data blocks.
 
-## 8. Xóa symlink không giống xóa đích
+## 8. Deleting a symlink is not the same as deleting the target
 
-Khi chạy:
+When running:
 
 ```bash
 rm report-link.txt
 ```
 
-thao tác xóa loại bỏ chính directory entry của symlink và đối tượng symlink. Tệp `report.txt` ở đích không bị xóa.
+the delete operation removes the symlink's directory entry and the symlink object itself. The target file `report.txt` is not deleted.
 
-Đây là quy tắc cần nhớ khi quản trị hệ thống: xóa một symbolic link thông thường không xóa tệp mà nó trỏ tới. Tương tự, `unlink("report-link.txt")` trong chương trình POSIX loại bỏ tên symlink, không theo liên kết để xóa đích.
+This is a rule to remember in system administration: deleting a regular symbolic link does not delete the file it points to. Similarly, `unlink("report-link.txt")` in a POSIX program removes the symlink name without following the link to delete the target.
 
-Ngược lại, khi dùng `cat`, `open()` hoặc nhiều thao tác thông thường với đường dẫn kết thúc bằng symlink, hệ thống sẽ theo symlink để truy cập đích. Hành vi cụ thể phụ thuộc API và cờ được sử dụng; các công cụ xóa thường được thiết kế để xóa liên kết được chỉ định.
+Conversely, when using `cat`, `open()`, or many regular operations on a path ending in a symlink, the system follows the symlink to access the target. Specific behavior depends on the API and flags used; removal tools are generally designed to remove the specified link.
 
-## 9. Các lệnh và API thường dùng
+## 9. Commonly used commands and APIs
 
-### Lệnh shell
+### Shell commands
 
-| Lệnh | Ý nghĩa |
+| Command | Meaning |
 | --- | --- |
-| `ln source hard-name` | Tạo hard link mới tới cùng đối tượng với `source`. |
-| `ln -s target link-name` | Tạo symlink lưu đường dẫn `target`. |
-| `readlink link-name` | Đọc chuỗi đích của symlink. |
-| `ls -li path` | Liệt kê inode và thông tin liên kết trên các hệ Unix phổ biến. |
-| `stat path` | Xem metadata của đối tượng; cần chú ý có theo symlink hay không. |
-| `rm link-name` | Xóa tên được chỉ định; nếu đó là symlink, xóa symlink. |
+| `ln source hard-name` | Create a new hard link to the same object as `source`. |
+| `ln -s target link-name` | Create a symlink storing the path `target`. |
+| `readlink link-name` | Read the symlink's target string. |
+| `ls -li path` | List inodes and link information on common Unix systems. |
+| `stat path` | View object metadata; note whether symlinks are followed. |
+| `rm link-name` | Delete the specified name; if it is a symlink, delete the symlink. |
 
-Ví dụ tạo và kiểm tra cả hai loại liên kết trong một thư mục thử nghiệm:
+Example creating and inspecting both link types in a test directory:
 
 ```bash
 mkdir link-demo
@@ -233,87 +233,87 @@ cat hard.txt
 cat soft.txt
 ```
 
-`original.txt` và `hard.txt` có cùng inode. `soft.txt` có inode riêng và lưu chuỗi `original.txt`. Khi đọc `soft.txt`, hệ thống theo liên kết để mở `original.txt`.
+`original.txt` and `hard.txt` have the same inode. `soft.txt` has its own inode and stores the string `original.txt`. When reading `soft.txt`, the system follows the link to open `original.txt`.
 
-### API POSIX
+### POSIX APIs
 
-| API | Chức năng |
+| API | Function |
 | --- | --- |
-| `link(oldpath, newpath)` | Tạo hard link mới tới đối tượng được chỉ định bởi `oldpath`, theo quy tắc của hệ thống. |
-| `symlink(target, linkpath)` | Tạo symlink tại `linkpath` và lưu chuỗi `target`. |
-| `unlink(path)` | Xóa một directory entry; nếu `path` là symlink cuối đường dẫn, xóa chính symlink đó. |
-| `stat(path, &st)` | Lấy metadata sau khi theo symlink ở thành phần cuối đường dẫn. |
-| `lstat(path, &st)` | Lấy metadata của chính symlink ở thành phần cuối, không theo nó. |
-| `readlink(path, buf, size)` | Đọc chuỗi đích của symlink; dữ liệu trả về không được tự động thêm ký tự kết thúc chuỗi `\0`. |
+| `link(oldpath, newpath)` | Create a new hard link to the object specified by `oldpath`, according to system rules. |
+| `symlink(target, linkpath)` | Create a symlink at `linkpath` storing the string `target`. |
+| `unlink(path)` | Remove a directory entry; if `path` is a trailing symlink, remove the symlink itself. |
+| `stat(path, &st)` | Retrieve metadata after following a symlink at the final path component. |
+| `lstat(path, &st)` | Retrieve metadata of the symlink itself at the final component, without following it. |
+| `readlink(path, buf, size)` | Read the symlink's target string; returned data is not automatically NUL-terminated with `\0`. |
 
-Khác biệt giữa `stat()` và `lstat()` rất hữu ích khi viết công cụ quản lý tệp. Nếu cần xác định một đường dẫn có phải symlink hay không, hãy dùng `lstat()` rồi kiểm tra macro `S_ISLNK(st.st_mode)`. `stat()` thường trả metadata của đối tượng đích nên không cho biết thành phần cuối có phải symlink hay không.
+The difference between `stat()` and `lstat()` is very useful when writing file management tools. If you need to determine whether a path is a symlink, use `lstat()` and check the `S_ISLNK(st.st_mode)` macro. `stat()` usually returns the metadata of the target object, so it does not tell you whether the final component was a symlink.
 
-Một số API có biến thể `*at()` như `linkat()`, `fstatat()` hoặc `unlinkat()` cho phép thao tác tương đối với file descriptor của thư mục. Chúng hữu ích khi xây dựng chương trình xử lý đường dẫn an toàn và giảm phụ thuộc vào thư mục làm việc hiện tại.
+Some APIs have `*at()` variants such as `linkat()`, `fstatat()`, or `unlinkat()` that allow operations relative to a directory file descriptor. They are useful when building programs that handle paths safely and reduce dependence on the current working directory.
 
-## 10. Chuỗi symlink, vòng lặp và lỗi phân giải
+## 10. Symlink chains, loops, and resolution errors
 
-Một symlink có thể trỏ tới một symlink khác. Hệ thống tiếp tục phân giải từng đường dẫn cho tới khi tìm thấy đối tượng cuối cùng hoặc gặp lỗi.
+A symlink can point to another symlink. The system continues resolving each path until it finds the final object or encounters an error.
 
-Ví dụ:
+Example:
 
 ```text
 latest -> current
 current -> releases/v3
 releases/v3 -> app-v3
-app-v3 -> (thư mục thật)
+app-v3 -> (real directory)
 ```
 
-Đường dẫn `latest` được phân giải qua nhiều liên kết trước khi tới thư mục thật. Chuỗi symlink có thể hữu ích cho cấu trúc triển khai phiên bản, nhưng quá nhiều lớp liên kết làm việc chẩn đoán khó hơn.
+The path `latest` is resolved through multiple links before reaching the real directory. Symlink chains can be useful for version deployment layouts, but too many layers of links make diagnosis harder.
 
-Nếu các symlink tạo thành vòng lặp, chẳng hạn `a -> b` và `b -> a`, hệ thống không thể tìm được đích cuối cùng. Trên Linux, thao tác phân giải thường thất bại với lỗi `ELOOP` khi vượt giới hạn số lần theo symlink.
+If symlinks form a loop, such as `a -> b` and `b -> a`, the system cannot find a final target. On Linux, resolution typically fails with the `ELOOP` error when the limit on symlink traversals is exceeded.
 
-Một đường dẫn cũng có thể thất bại dù symlink tồn tại vì thiếu quyền tìm kiếm (search permission) trên một thư mục trong đường dẫn, filesystem chưa được mount, thành phần đường dẫn không phải thư mục hoặc tên đích không tồn tại. Do đó, không phải mọi lỗi mở symlink đều là dangling link.
+A path can also fail even when the symlink exists due to missing search permission on a directory along the path, an unmounted file system, a path component that is not a directory, or a nonexistent target name. Therefore, not every error opening a symlink is a dangling link.
 
-## 11. Tác động của hard link khi chỉnh sửa tệp
+## 11. Impact of hard links when editing files
 
-Vì hard link chia sẻ cùng inode, cách chương trình cập nhật nội dung ảnh hưởng đến tất cả tên liên kết.
+Because hard links share the same inode, how a program updates content affects all linked names.
 
-Nếu chương trình mở tệp và ghi đè trực tiếp nội dung của inode, mọi hard link đều nhìn thấy nội dung mới. Nhưng một số trình soạn thảo hoặc công cụ triển khai cập nhật tệp bằng cách tạo tệp tạm rồi rename tệp tạm đè lên tên cũ. Khi đó, tên được thay thế có thể trỏ tới inode mới, trong khi hard link còn lại vẫn trỏ tới inode cũ.
+If a program opens the file and overwrites the inode's contents directly, every hard link sees the new content. However, some editors or deployment tools update files by creating a temporary file and then renaming the temporary file over the old name. In that case, the replaced name can point to a new inode, while the remaining hard link still points to the old inode.
 
-Ví dụ ban đầu:
+Initial example:
 
 ```text
 config.txt       -> inode 100
 config-backup    -> inode 100
 ```
 
-Một công cụ tạo tệp tạm `config.tmp` với inode 200 rồi rename thành `config.txt`:
+A tool creates a temporary file `config.tmp` with inode 200 and renames it to `config.txt`:
 
 ```text
 config.txt       -> inode 200
 config-backup    -> inode 100
 ```
 
-Sau thao tác, hai tên không còn là hard link của cùng inode. Đây là lý do không nên xem hard link như một bản backup độc lập hoặc giả định mọi cách lưu tệp đều cập nhật tất cả tên liên kết.
+After the operation, the two names are no longer hard links to the same inode. This is why hard links should not be treated as independent backups or assumed to be updated across all linked names by every file-saving method.
 
-## 12. Lưu ý về quyền truy cập và an toàn đường dẫn
+## 12. Notes on access permissions and path safety
 
-Hard link chia sẻ metadata của inode. Thay đổi quyền, chủ sở hữu hoặc nội dung qua một tên ảnh hưởng tới cùng đối tượng được truy cập qua các tên hard link khác. Tạo thêm hard link không tạo một bộ quyền riêng.
+Hard links share inode metadata. Changing permissions, owner, or content through one name affects the same object accessed through other hard link names. Creating an additional hard link does not create a separate set of permissions.
 
-Với symlink, quyền truy cập tới dữ liệu thường được kiểm tra trên đối tượng đích và các thư mục trong đường dẫn. Quyền trên chính symlink thường không được dùng theo cách giống quyền của tệp đích trên nhiều hệ thống Unix; quy tắc chi tiết tùy hệ thống tệp và hệ điều hành.
+For symlinks, access permissions to data are typically checked on the target object and the directories along the path. Permissions on the symlink itself are generally not used in the same way as file permissions on many Unix systems; exact rules depend on the file system and operating system.
 
-Chương trình đặc quyền cần cẩn thận khi thao tác qua symlink. Nếu chương trình kiểm tra một pathname rồi mở lại pathname đó, một tiến trình khác có thể thay symlink giữa hai thao tác. Đây là dạng lỗi **TOCTOU (time-of-check to time-of-use)**. Với thao tác nhạy cảm, có thể dùng API dựa trên directory file descriptor, cờ không theo symlink như `O_NOFOLLOW` khi phù hợp, và kiểm tra đối tượng thực sự đã mở bằng `fstat()`.
+Privileged programs must be careful when operating through symlinks. If a program checks a pathname and then reopens that pathname, another process can swap the symlink between the two operations. This is a form of **TOCTOU (time-of-check to time-of-use)** vulnerability. For sensitive operations, you can use APIs based on directory file descriptors, non-following flags such as `O_NOFOLLOW` where appropriate, and verify the actually opened object with `fstat()`.
 
-Không nên chỉ kiểm tra chuỗi đường dẫn để kết luận đối tượng nằm trong một thư mục an toàn. Symlink có thể dẫn ra ngoài cây thư mục dự kiến. Hệ thống xử lý tệp cần xác định rõ có cho phép theo symlink hay không và áp dụng quy tắc phân giải đường dẫn phù hợp.
+You should not inspect only the path string to conclude that an object lies within a safe directory. A symlink can lead outside the intended directory tree. Systems handling files must explicitly decide whether following symlinks is allowed and apply appropriate path resolution rules.
 
-## 13. Quy trình chẩn đoán một liên kết bị đứt
+## 13. Procedure for diagnosing a broken link
 
-Khi ứng dụng báo không tìm thấy tệp qua một đường dẫn nghi là symlink, có thể kiểm tra theo trình tự:
+When an application reports file not found through a path suspected to be a symlink, you can check in sequence:
 
-1. **Xác nhận đối tượng cuối là symlink:** dùng `ls -l` hoặc `lstat()`.
-2. **Đọc chuỗi đích:** dùng `readlink` để biết chính xác pathname mà symlink lưu.
-3. **Xác định cách diễn giải:** nếu là đường dẫn tương đối, tính từ thư mục chứa symlink.
-4. **Kiểm tra đích:** xác nhận tệp/thư mục đích tồn tại với đúng chữ hoa/thường và tên thành phần.
-5. **Kiểm tra mount và quyền:** bảo đảm filesystem đã được mount và tiến trình có quyền đi qua mọi thư mục trong đường dẫn.
-6. **Kiểm tra chuỗi liên kết:** phát hiện symlink trung gian bị đứt hoặc vòng lặp.
-7. **Kiểm tra thay đổi gần đây:** xem đích có bị đổi tên, xóa hoặc thay thế trong lúc triển khai hay không.
+1. **Confirm the final object is a symlink:** use `ls -l` or `lstat()`.
+2. **Read the target string:** use `readlink` to find the exact pathname stored by the symlink.
+3. **Determine how it is interpreted:** if it is a relative path, evaluate it from the directory containing the symlink.
+4. **Check the target:** confirm the target file/directory exists with exact case and component names.
+5. **Check mounts and permissions:** ensure the file system is mounted and the process has permission to traverse every directory along the path.
+6. **Check link chains:** detect broken intermediate symlinks or loops.
+7. **Check recent changes:** see if the target was renamed, deleted, or replaced during a deployment.
 
-Ví dụ trên Linux:
+Example on Linux:
 
 ```bash
 ls -l config-link
@@ -321,15 +321,15 @@ readlink config-link
 namei -l config-link
 ```
 
-`namei -l` hiển thị từng thành phần trên đường dẫn và quyền tương ứng, giúp phát hiện thành phần thư mục nào gây lỗi. Đây là công cụ thường có trên Linux; hệ điều hành khác có thể dùng công cụ tương đương.
+`namei -l` shows each component along the path and its corresponding permissions, helping detect which directory component causes the error. This tool is commonly available on Linux; other operating systems can use equivalent tools.
 
-## Ghi nhớ
+## Key takeaways
 
-- Directory entry liên kết tên trong thư mục với một đối tượng của hệ thống tệp; trên hệ thống kiểu Unix, inode chứa metadata và tham chiếu dữ liệu.
-- Hard link tạo thêm tên cho cùng inode. Xóa một tên chỉ giảm link count; đối tượng còn tồn tại nếu vẫn có hard link hoặc tham chiếu đang mở.
-- Symbolic link là đối tượng riêng lưu pathname. Nó có thể trỏ tới tệp, thư mục, filesystem khác hoặc đường dẫn chưa tồn tại.
-- Đường dẫn tương đối trong symlink được diễn giải từ thư mục chứa symlink; đường dẫn tuyệt đối bắt đầu từ `/`.
-- Dangling symlink vẫn tồn tại nhưng đích không phân giải được; nếu pathname đích được tạo lại, liên kết có thể hoạt động trở lại.
-- Hard link không thể tạo qua filesystem và thông thường không được dùng cho thư mục; symlink linh hoạt hơn nhưng phụ thuộc vào pathname.
-- `stat()` theo symlink cuối, `lstat()` xem chính symlink, còn `readlink()` đọc chuỗi đích.
-- Xóa symlink loại bỏ liên kết, không xóa tệp đích. Khi xử lý đường dẫn nhạy cảm, cần chú ý symlink, quyền thư mục và lỗi TOCTOU.
+- Directory entries link a name in a directory to a file system object; on Unix-like systems, inodes store metadata and data references.
+- A hard link creates an additional name for the same inode. Deleting a name only decrements the link count; the object continues to exist while hard links or open references remain.
+- A symbolic link is a separate object storing a pathname. It can point to a file, directory, another file system, or a nonexistent path.
+- Relative paths in a symlink are interpreted from the directory containing the symlink; absolute paths start from `/`.
+- A dangling symlink still exists, but its target cannot be resolved; if the target pathname is recreated, the link can work again.
+- Hard links cannot be created across file systems and are normally disallowed for directories; symlinks are more flexible but depend on pathnames.
+- `stat()` follows a trailing symlink, `lstat()` inspects the symlink itself, and `readlink()` reads the target string.
+- Deleting a symlink removes the link, not the target file. When handling sensitive paths, pay attention to symlinks, directory permissions, and TOCTOU bugs.

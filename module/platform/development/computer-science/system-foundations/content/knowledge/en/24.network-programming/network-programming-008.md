@@ -1,12 +1,12 @@
-# Timeout theo giai đoạn, hạn chót tổng thể và hủy tác vụ
+# Phase Timeouts, Overall Deadlines, and Task Cancellation
 
-Một request mạng có thể đi qua nhiều bước: chờ connection pool, phân giải DNS, thiết lập TCP, thương lượng TLS, gửi request, chờ server xử lý, nhận response header và đọc response body. Mỗi bước có thể bị chậm hoặc mắc kẹt vì một nguyên nhân khác nhau. Nếu chỉ đặt một timeout chung chung hoặc chỉ dựa vào timeout mặc định của socket, ứng dụng có thể chờ quá lâu, cắt một request hợp lệ hoặc tiếp tục làm việc sau khi người gọi đã bỏ cuộc.
+A network request may traverse many steps: waiting on a connection pool, DNS resolution, TCP setup, TLS negotiation, sending the request, waiting for server processing, receiving response headers, and reading the response body. Every step can stall or slow down for a different reason. Relying on a single generic timeout or default socket timeouts can make the application wait far too long, abort valid requests prematurely, or keep doing work after the caller has already given up.
 
-Thiết kế timeout tốt cần phân biệt **timeout theo giai đoạn** (phase timeout), **timeout do không có tiến triển** (inactivity timeout) và **hạn chót tổng thể** (overall deadline). Deadline tổng thể giới hạn thời gian của toàn bộ thao tác; mỗi giai đoạn được cấp một phần ngân sách nằm trong giới hạn đó. Khi deadline hết hạn hoặc người dùng hủy, tín hiệu hủy cần được truyền xuống các thao tác mạng và tác vụ phụ thuộc, đồng thời tài nguyên phải được giải phóng đúng cách.
+Good timeout design distinguishes **phase timeouts**, **inactivity timeouts**, and **overall deadlines**. The overall deadline bounds the duration of the entire operation; each phase receives a portion of that budget within the overall cap. When the deadline expires or the user cancels, cancellation signals must propagate down to network operations and dependent tasks, and resources must be released cleanly.
 
-## 1. Một request mạng gồm nhiều giai đoạn
+## 1. A Network Request Consists of Multiple Phases
 
-Một thao tác HTTP tới dịch vụ từ xa có thể gồm các bước sau:
+An HTTP call to a remote service can involve the following steps:
 
 ```mermaid
 sequenceDiagram
@@ -16,8 +16,8 @@ sequenceDiagram
     participant S as TCP/TLS socket
     participant R as Remote service
     A->>P: Acquire connection
-    P-->>A: Connection hoặc yêu cầu tạo mới
-    A->>D: Resolve hostname (nếu cần)
+    P-->>A: Connection or request to create new
+    A->>D: Resolve hostname (if needed)
     D-->>A: IP address
     A->>S: TCP connect
     S->>R: SYN / SYN-ACK / ACK
@@ -28,73 +28,73 @@ sequenceDiagram
     S-->>A: Data / EOF
 ```
 
-Các giai đoạn thường được quan sát riêng:
+Each phase is typically observed individually:
 
-| Giai đoạn | Công việc | Ví dụ nguyên nhân chậm |
+| Phase | Work Performed | Example Slowdown Causes |
 | --- | --- | --- |
-| Pool acquisition | Chờ connection hoặc slot trong pool | Pool cạn, request đồng thời tăng cao |
-| DNS | Đổi hostname thành địa chỉ IP | Resolver chậm, timeout, retry DNS |
-| TCP connect | Thiết lập kết nối tới IP/port | Packet loss, firewall drop SYN, server quá tải |
-| TLS handshake | Thương lượng phiên mã hóa và xác thực peer | RTT cao, proxy, certificate validation, server chậm |
-| Request write | Gửi header và body | Socket backpressure, peer đọc chậm |
-| Server processing | Server xử lý request | Queue nội bộ, database hoặc dependency chậm |
-| Response headers | Chờ byte đầu tiên/response header | Server chưa hoàn tất xử lý, upstream bị treo |
-| Response body | Đọc toàn bộ hoặc stream dữ liệu | Server gửi từng phần chậm, kết nối gián đoạn |
+| Pool acquisition | Wait for connection or slot in pool | Pool exhausted, high concurrency spike |
+| DNS | Convert hostname to IP address | Slow resolver, timeouts, DNS retries |
+| TCP connect | Establish connection to IP/port | Packet loss, firewall dropping SYN, overloaded server |
+| TLS handshake | Negotiate encrypted session and verify peer | High RTT, proxy, certificate validation, slow server |
+| Request write | Send headers and body | Socket backpressure, slow-reading peer |
+| Server processing | Server handles request | Internal queues, slow database or dependency |
+| Response headers | Wait for first byte / response headers | Server processing incomplete, hung upstream |
+| Response body | Read complete or streamed payload | Server sending slowly in chunks, connection disruption |
 
-Không phải mọi request đều chạy đủ các bước. Kết nối keep-alive đã có thể bỏ qua DNS, TCP connect và TLS handshake; cache DNS có thể làm giảm thời gian phân giải; proxy có thể thêm một hoặc nhiều chặng khác.
+Not every request executes every step. Keep-alive connections can skip DNS, TCP connect, and TLS handshake; DNS caches can cut resolution time; proxies can add one or more extra hops.
 
-## 2. Phân biệt phase timeout, inactivity timeout và deadline
+## 2. Distinguishing Phase Timeouts, Inactivity Timeouts, and Deadlines
 
-Ba loại giới hạn thời gian có mục đích khác nhau.
+Three kinds of time limits serve different purposes.
 
-### Timeout theo giai đoạn
+### Phase Timeout
 
-Phase timeout giới hạn thời gian cho một bước cụ thể, ví dụ:
+A phase timeout bounds the time spent in a specific step, for example:
 
-- DNS phải hoàn tất trong tối đa 300 ms.
-- TCP connect phải hoàn tất trong tối đa 500 ms.
-- TLS handshake phải hoàn tất trong tối đa 700 ms.
-- Server phải gửi response header trong tối đa 2 giây sau khi request được gửi xong.
+- DNS must finish within at most 300 ms.
+- TCP connect must finish within at most 500 ms.
+- TLS handshake must finish within at most 700 ms.
+- Server must send response headers within at most 2 seconds after sending the request finishes.
 
-Phase timeout giúp xác định request bị chậm ở đâu và tránh một giai đoạn chiếm toàn bộ thời gian chờ. Tuy nhiên, nếu mỗi giai đoạn có timeout riêng mà không có deadline tổng thể, tổng thời gian vẫn có thể vượt xa mục tiêu của ứng dụng.
+Phase timeouts help identify which step is slow and prevent one stage from consuming the entire wait budget. However, if each phase has its own independent timeout without an overall deadline, total elapsed time can far exceed the application's goal.
 
-### Inactivity timeout
+### Inactivity Timeout
 
-Inactivity timeout giới hạn khoảng thời gian không có tiến triển hoặc không nhận được byte mới. Ví dụ, response body được stream liên tục; ứng dụng có thể hủy nếu 15 giây không nhận thêm dữ liệu.
+An inactivity timeout limits how long an operation can go without progress or new bytes. For example, a response body streams continuously; the application can abort if 15 seconds pass without receiving new data.
 
-Inactivity timeout phù hợp để phát hiện kết nối bị treo giữa chừng, nhưng một stream hợp lệ có thể im lặng lâu hơn khoảng đó. Nếu ứng dụng xử lý tác vụ lâu mà không gửi dữ liệu thường xuyên, inactivity timeout quá ngắn có thể cắt nhầm request hợp lệ.
+Inactivity timeouts work well for catching connections stalled mid-transfer, though a valid stream may pause longer than that interval. If a server takes time computing before sending periodic chunks, too short an inactivity timeout can break valid requests.
 
-### Overall deadline
+### Overall Deadline
 
-Overall deadline là thời điểm tuyệt đối mà toàn bộ thao tác phải kết thúc. Nó bao gồm thời gian chờ pool, DNS, connect, TLS, gửi request, server xử lý, đọc response và các lần retry được phép.
+An overall deadline is an absolute point in time by which the entire operation must finish. It covers waiting for the pool, DNS, connect, TLS, sending the request, server processing, reading the response, and any allowed retries.
 
-Ví dụ, một request có deadline 2 giây. Dù TCP connect chỉ dùng 100 ms, ứng dụng vẫn không được dành thêm 2 giây cho từng giai đoạn tiếp theo. Mỗi bước phải dùng phần thời gian còn lại của cùng deadline.
+For example, a request has a 2-second deadline. Even if TCP connect takes only 100 ms, the application still must not grant another full 2 seconds to each subsequent phase. Every step must draw from the remaining time of that same deadline.
 
-| Cơ chế | Giới hạn điều gì? | Có bảo đảm tổng thời gian không vượt mục tiêu? |
+| Mechanism | What Does It Bound? | Guarantees Total Time Stays Within Target? |
 | --- | --- | --- |
-| Connect timeout | Một lần thiết lập kết nối | Không |
-| Read/inactivity timeout | Khoảng chờ giữa các lần nhận dữ liệu hoặc một lần đọc | Không |
-| Response-header timeout | Chờ response header | Không, nếu các bước khác không bị giới hạn |
-| Overall deadline | Toàn bộ thao tác và các bước con | Có, nếu mọi bước đều tuân thủ và hủy được khi hết hạn |
+| Connect timeout | One connection setup attempt | No |
+| Read/inactivity timeout | Gap between data arrivals or a single read | No |
+| Response-header timeout | Waiting for response headers | No, unless all other steps are also bounded |
+| Overall deadline | Entire operation and child steps | Yes, provided every step honors it and aborts on expiry |
 
-## 3. Dùng một deadline chung thay vì cộng các timeout độc lập
+## 3. Sharing One Deadline Instead of Summing Independent Timeouts
 
-Giả sử API gateway cần trả response trong tối đa 2.000 ms. Một request có thể được chia ngân sách minh họa như sau:
+Suppose an API gateway must return a response within 2,000 ms. An illustrative request budget could allocate:
 
-| Giai đoạn | Ngân sách tối đa dự kiến |
+| Phase | Illustrative Max Budget |
 | --- | ---: |
-| Chờ connection pool | 100 ms |
+| Wait for connection pool | 100 ms |
 | DNS | 200 ms |
 | TCP connect | 300 ms |
 | TLS handshake | 300 ms |
-| Gửi request và chờ response header | 700 ms |
-| Đọc response body | 250 ms |
-| Dự phòng xử lý và cleanup | 150 ms |
-| **Tổng** | **2.000 ms** |
+| Send request and wait for response headers | 700 ms |
+| Read response body | 250 ms |
+| Processing headroom and cleanup | 150 ms |
+| **Total** | **2,000 ms** |
 
-Đây là ngân sách thiết kế, không phải các giá trị phù hợp cho mọi hệ thống. Trong thực tế, nhiều bước có thể dùng chung một pool hoặc connection đã mở; ngân sách phải dựa trên latency đo được và SLO của dịch vụ.
+This is an illustrative design budget, not universal settings for every system. In practice, many paths reuse pooled connections; budgets must reflect measured latencies and service SLOs.
 
-Điểm quan trọng là mỗi phase timeout phải được giới hạn bởi thời gian còn lại:
+The critical rule is that every phase timeout must be capped by remaining time:
 
 ```text
 remaining = deadline - monotonic_now()
@@ -106,64 +106,64 @@ else:
     run_phase(timeout=phase_limit)
 ```
 
-Không nên tính thời gian còn lại bằng đồng hồ lịch có thể nhảy do NTP hoặc người quản trị chỉnh giờ. Dùng **monotonic clock** để đo khoảng thời gian vì nó không lùi/nhảy theo điều chỉnh wall clock.
+Do not compute remaining time using a wall clock that can jump due to NTP or administrator clock adjustments. Use a **monotonic clock** to measure elapsed durations because it never steps backward or jumps with wall-clock adjustments.
 
-### Deadline tuyệt đối và duration
+### Absolute Deadlines vs. Durations
 
-Trong một tiến trình, lưu deadline dưới dạng thời điểm monotonic tuyệt đối rồi tính `remaining` trước mỗi lần chờ. Cách này tránh cộng dồn sai số khi mỗi giai đoạn bắt đầu một bộ đếm timeout mới.
+Inside a single process, store the deadline as an absolute monotonic timestamp and compute `remaining` before each wait. This prevents rounding/accumulation drift when each phase starts a new relative timer.
 
-Khi gửi ngân sách sang máy khác, không gửi trực tiếp giá trị monotonic clock của máy hiện tại vì clock domain của hai máy không giống nhau. Có thể truyền thời lượng còn lại hoặc dùng deadline protocol có quy tắc chuyển đổi rõ ràng. Nếu truyền wall-clock timestamp, phải cân nhắc clock skew; các RPC framework như gRPC có cơ chế biểu diễn deadline/timeout khi truyền qua wire.
+When propagating a budget to another machine, do not transmit the raw local monotonic timestamp because clock domains differ across machines. Pass the remaining duration or use a wire deadline protocol with explicit conversion rules. If passing wall-clock timestamps, account for clock skew; RPC frameworks such as gRPC provide built-in mechanisms for transmitting deadlines/timeouts over the wire.
 
-## 4. Chọn giá trị timeout từ SLO và latency thực tế
+## 4. Choosing Timeout Values from SLOs and Real Latency
 
-Timeout không nên chọn chỉ vì một con số tròn dễ nhớ. Cần xem:
+Do not pick timeouts simply because a number is round and easy to remember. Consider:
 
-- SLO/latency objective của request từ góc nhìn người dùng.
-- Phân phối latency của dependency, đặc biệt p95, p99 và tail latency.
-- RTT giữa các vùng mạng và thời gian TLS/DNS trong môi trường thật.
-- Request có kích thước lớn, stream dài hay xử lý đồng bộ không.
-- Mức thời gian dành cho retry và cleanup.
-- Mức tải đồng thời, giới hạn pool và khả năng phục hồi của dependency.
+- User-facing SLO/latency objectives for the request.
+- Dependency latency distributions, especially p95, p99, and tail latency.
+- Network RTT across zones and real-world TLS/DNS times.
+- Whether requests carry large payloads, long streams, or synchronous processing.
+- Budget reserved for retries and cleanup.
+- Concurrency levels, pool limits, and dependency recovery capacity.
 
-Nếu SLO của API là 1 giây, đặt connect timeout 3 giây đã không phù hợp vì một lần connect có thể vượt toàn bộ ngân sách. Ngược lại, đặt read timeout 100 ms cho dịch vụ có p99 300 ms sẽ tạo timeout giả và làm tăng tải retry.
+If an API SLO is 1 second, setting a 3-second connect timeout is already misaligned because one connect attempt can exceed the whole budget. Conversely, setting a 100 ms read timeout for a service whose p99 is 300 ms causes false timeouts and amplifies retry load.
 
-### Timeout quá ngắn và quá dài
+### Too Short vs. Too Long Timeouts
 
-| Cấu hình | Hậu quả thường gặp |
+| Configuration | Common Consequence |
 | --- | --- |
-| Quá ngắn | Cắt request hợp lệ, retry storm, tăng tải khi hệ thống đang chậm |
-| Quá dài | Giữ socket/thread/connection pool lâu, tăng queueing và làm người dùng chờ |
-| Chỉ có phase timeout | Tổng thời gian không có giới hạn rõ ràng |
-| Chỉ có inactivity timeout | Stream có tiến triển nhỏ giọt có thể sống lâu vô hạn |
-| Không truyền deadline xuống dependency | Request cha hết hạn nhưng request con vẫn tiếp tục chiếm tài nguyên |
+| Too short | Cuts valid requests, triggers retry storms, adds load when system slows |
+| Too long | Ties up sockets/threads/connection pools, increases queueing, makes users wait |
+| Only phase timeouts | Total duration has no clear upper bound |
+| Only inactivity timeout | Slowly trickling streams can stay alive indefinitely |
+| Not propagating deadline to dependencies | Parent times out while child requests keep consuming resources |
 
-Timeout nên là một phần của thiết kế tải và SLO, không chỉ là tham số kỹ thuật của thư viện HTTP.
+Timeouts belong in load and SLO design, not merely as isolated HTTP client library knobs.
 
-## 5. Timeout khi chờ connection pool
+## 5. Connection Pool Wait Timeouts
 
-Nhiều HTTP client tái sử dụng kết nối để giảm chi phí TCP/TLS. Trước khi gửi request, client có thể phải chờ một connection rảnh hoặc chờ được cấp slot trong pool.
+Many HTTP clients reuse connections to amortize TCP/TLS costs. Before sending a request, a client may have to wait for a free connection or a slot in the pool.
 
-Nếu pool acquisition không có timeout, request có thể chờ vô hạn dù connect/read timeout đã được cấu hình. Đây là nguyên nhân thường bị bỏ sót khi dịch vụ tăng tải.
+If pool acquisition lacks a timeout, requests can wait indefinitely even when connect and read timeouts are configured. This is a frequently missed failure mode under load spikes.
 
-Ví dụ, pool cho phép tối đa 50 kết nối nhưng 50 request trước đó đang bị giữ bởi response body chưa được đóng. Request thứ 51 có thể nằm trong hàng đợi chờ connection.
+For example, a pool caps at 50 connections, and all 50 are held by earlier requests whose response bodies were never closed. The 51st request can sit waiting in the pool queue.
 
-Biện pháp:
+Mitigations:
 
-- Đặt giới hạn thời gian chờ pool nằm trong overall deadline.
-- Đóng/consume response body theo hợp đồng của HTTP client để trả connection về pool.
-- Đặt giới hạn concurrency và backpressure ở caller.
-- Theo dõi pool leased/idle/pending và thời gian chờ pool.
-- Không tăng pool vô hạn để che một dependency đang xử lý chậm.
+- Bound pool acquisition time within the overall deadline.
+- Close/drain response bodies per the HTTP client contract so connections return to the pool.
+- Enforce concurrency limits and backpressure at the caller.
+- Track leased/idle/pending pool counts and pool wait durations.
+- Do not grow pools indefinitely to mask a slow downstream dependency.
 
-Pool timeout khác connect timeout: pool timeout xảy ra trước khi có connection để thử kết nối; connect timeout chỉ bắt đầu khi client thực sự thiết lập kết nối mới.
+Pool timeout differs from connect timeout: pool timeout happens before obtaining a connection to dial; connect timeout starts only when the client actually establishes a new connection.
 
-## 6. DNS timeout
+## 6. DNS Timeouts
 
-DNS lookup có thể gồm nhiều bước: chọn resolver, gửi truy vấn, chờ response, thử resolver khác hoặc thử địa chỉ/record khác. Một hostname có thể trả nhiều A/AAAA record; client có thể thử nhiều địa chỉ theo chiến lược riêng.
+DNS lookups can involve multiple steps: choosing a resolver, sending a query, waiting for a response, failing over to another resolver, or trying multiple addresses/records. One hostname can return multiple A/AAAA records; clients may attempt addresses per their own strategy.
 
-Timeout của socket ứng dụng không nhất thiết giới hạn thời gian DNS. Ví dụ, một API gọi resolver đồng bộ trong thư viện hệ thống có thể chờ resolver lâu hơn connect timeout của socket HTTP.
+Application socket timeouts do not necessarily bound DNS resolution time. For instance, an API invoking a synchronous system resolver can block waiting on DNS longer than the HTTP socket's connect timeout.
 
-Khi chẩn đoán DNS:
+When diagnosing DNS:
 
 ```bash
 getent ahosts api.example.test
@@ -171,109 +171,109 @@ resolvectl query api.example.test
 dig +time=1 +tries=1 api.example.test
 ```
 
-Các lệnh dùng resolver path khác nhau; `dig` truy vấn DNS trực tiếp theo cấu hình của nó và không nhất thiết mô phỏng đầy đủ NSS lookup mà ứng dụng dùng. `resolvectl` chỉ có trên hệ thống dùng systemd-resolved.
+These commands use different resolution paths; `dig` queries DNS directly per its own configuration and does not necessarily mirror the full NSS lookup path used by applications. `resolvectl` exists only on systems running systemd-resolved.
 
-Nếu cần timeout/hủy DNS có kiểm soát, dùng resolver bất đồng bộ hoặc API cho phép đặt deadline. Bọc một lời gọi `getaddrinfo()` blocking trong future rồi hủy future không chắc dừng được thao tác resolver đang chạy ở thread nền; nó có thể tiếp tục tiêu thụ tài nguyên sau khi caller timeout.
+When controlled DNS timeouts/cancellation are required, use an async resolver or an API supporting deadlines. Wrapping a blocking `getaddrinfo()` call in a future and canceling the future does not necessarily stop the underlying resolver running in a background thread; it can keep consuming resources after the caller times out.
 
-## 7. TCP connect timeout
+## 7. TCP Connect Timeouts
 
-Thiết lập TCP cần hoàn tất handshake. Nếu SYN bị drop hoặc không có phản hồi, kernel có thể retransmit nhiều lần theo TCP retry policy. Thời gian chờ mặc định có thể dài hơn nhiều so với SLO của ứng dụng.
+TCP setup must complete the handshake. If SYN packets are dropped or unanswered, the kernel retransmits multiple times according to TCP retry policies. Default wait durations can be far longer than application SLOs.
 
-Connect timeout giới hạn thời gian client chờ kết nối mới. Với socket blocking, API hoặc thư viện có thể cung cấp timeout riêng. Với socket non-blocking trên POSIX, mô hình thường là:
+Connect timeout bounds how long the client waits for a new connection. With blocking sockets, APIs or libraries may provide a specific timeout setting. With non-blocking sockets on POSIX, the typical pattern is:
 
-1. Đặt socket ở chế độ non-blocking.
-2. Gọi `connect()`; kết quả có thể báo `EINPROGRESS`.
-3. Chờ socket writable bằng `poll()`/`select()` với thời gian còn lại của deadline.
-4. Khi socket báo writable, kiểm tra `SO_ERROR` để xác định connect thực sự thành công hay thất bại.
-5. Nếu deadline hết hạn, đóng socket và trả lỗi timeout.
+1. Set the socket to non-blocking mode.
+2. Call `connect()`; it may return `EINPROGRESS`.
+3. Wait for the socket to become writable via `poll()`/`select()` using the deadline's remaining time.
+4. Once writable, check `SO_ERROR` to determine whether connection actually succeeded or failed.
+5. If the deadline expires, close the socket and return a timeout error.
 
-Socket writable không tự động có nghĩa kết nối thành công; phải kiểm tra `SO_ERROR`. Nếu chờ nhiều địa chỉ IP, mỗi lần thử cần dùng phần ngân sách còn lại thay vì cấp lại toàn bộ timeout.
+A writable socket does not automatically mean the connection succeeded; `SO_ERROR` must be checked. When trying multiple IP addresses, each attempt must draw from the remaining budget rather than resetting the full timeout.
 
-### Connect timeout không phải request timeout
+### Connect Timeout Is Not Request Timeout
 
-Connect hoàn tất chỉ chứng minh TCP connection đã thiết lập. TLS handshake, gửi request, server xử lý và đọc response vẫn có thể bị treo. Vì vậy, connect timeout cần đi cùng deadline tổng thể và các giới hạn phase phù hợp.
+Completing connect only proves the TCP connection was established. TLS handshake, sending the request, server processing, and reading the response can still hang. Connect timeouts therefore must accompany an overall deadline and per-phase bounds.
 
-## 8. TLS handshake timeout
+## 8. TLS Handshake Timeouts
 
-Sau TCP connect, HTTPS cần TLS handshake trước khi trao đổi HTTP application data. Handshake có thể cần nhiều round trip và công việc CPU để xác thực certificate, chọn cipher suite hoặc thực hiện key exchange.
+After TCP connect, HTTPS requires a TLS handshake before exchanging HTTP application data. Handshakes can take multiple round trips plus CPU work for certificate verification, cipher-suite selection, and key exchange.
 
-TLS handshake timeout giới hạn thời gian hoàn tất bước này. Nó nên nằm trong overall deadline và thường tách khỏi connect timeout để quan sát chính xác giai đoạn nào chậm.
+A TLS handshake timeout caps how long this step may take. It should fit within the overall deadline and typically be tracked separately from connect timeout so you can tell which phase is slow.
 
-Timeout TLS không đồng nghĩa certificate không hợp lệ. Các lỗi cần phân biệt:
+A TLS timeout does not mean the certificate is invalid. Distinguish these errors:
 
-- Timeout: handshake không hoàn tất trong thời gian cho phép.
-- Certificate verification error: certificate hết hạn, hostname không khớp hoặc trust chain không hợp lệ.
-- Protocol/cipher error: hai phía không thống nhất được phiên bản hoặc bộ mã hóa.
-- Connection reset: peer hoặc thiết bị trung gian đóng kết nối.
+- Timeout: handshake did not finish within the allotted time.
+- Certificate verification error: expired certificate, hostname mismatch, or invalid trust chain.
+- Protocol/cipher error: peers failed to agree on a TLS version or cipher suite.
+- Connection reset: peer or intermediary closed the connection.
 
-Không tắt certificate verification để “sửa” timeout. Xác thực TLS là kiểm tra bảo mật; cần điều tra nguyên nhân riêng.
+Never disable certificate verification to "fix" a timeout. TLS validation is a security check; investigate root causes separately.
 
-## 9. Request write timeout và backpressure
+## 9. Request Write Timeouts and Backpressure
 
-Sau handshake, client ghi HTTP headers và request body vào socket. Nếu server/proxy không đọc đủ nhanh, send buffer có thể đầy và thao tác ghi bị chặn hoặc trả trạng thái chưa thể ghi.
+After the handshake, the client writes HTTP headers and request body to the socket. If the server or proxy reads too slowly, the send buffer can fill and writes either block or report not-writable.
 
-Write timeout giới hạn thời gian chờ để dữ liệu được chuyển xuống socket theo semantics của API. Nó không chứng minh server đã nhận, parse hoặc commit request.
+Write timeout bounds how long the client waits for data to be handed down to the socket per API semantics. It does not prove the server received, parsed, or committed the request.
 
-Với request body lớn hoặc streaming upload:
+For large request bodies or streaming uploads:
 
-- Giới hạn thời gian không có tiến triển khi ghi.
-- Dùng overall deadline để giới hạn tổng upload.
-- Theo dõi bytes đã gửi và tốc độ gửi.
-- Hủy producer/body stream khi caller hủy hoặc deadline hết.
-- Không retry upload từ đầu nếu chưa biết server đã nhận/commit tới đâu và request không idempotent.
+- Bound inactivity time while writing.
+- Use an overall deadline to cap total upload time.
+- Track bytes sent and transmission rate.
+- Cancel the body producer/stream if the caller cancels or the deadline expires.
+- Do not blindly retry an upload from scratch without knowing how much the server accepted/committed if the request is non-idempotent.
 
-Một write thành công ở client thường chỉ cho biết dữ liệu đã được chấp nhận vào buffer của hệ điều hành hoặc transport layer theo API; server có thể chưa xử lý dữ liệu đó.
+A successful write on the client usually only confirms the OS buffer or transport layer accepted the bytes per API semantics; the server may not have processed them yet.
 
-## 10. Response-header timeout
+## 10. Response-Header Timeouts
 
-Sau khi gửi request, client thường chờ byte đầu tiên hoặc response headers. **Response-header timeout** giới hạn khoảng chờ cho tới khi header bắt đầu/hoàn tất theo semantics thư viện.
+After sending the request, the client typically waits for the first byte or response headers. **Response-header timeout** bounds how long to wait until headers begin or complete per library semantics.
 
-Đây là khoảng quan trọng để phát hiện server xử lý quá lâu trước khi phản hồi. Nó không nhất thiết giới hạn thời gian đọc toàn bộ body.
+This interval is critical for catching servers taking too long before replying. It does not necessarily bound reading the entire body.
 
-Ví dụ, server trả header sau 100 ms rồi stream body trong 10 phút. Response-header timeout 2 giây vẫn có thể thành công; muốn giới hạn toàn bộ request, cần overall deadline. Nếu muốn stream có thể tiếp tục lâu nhưng không được im lặng quá lâu, thêm inactivity timeout cho body.
+For example, a server returns headers after 100 ms and streams a body for 10 minutes. A 2-second response-header timeout succeeds; to cap the entire request, an overall deadline is needed. To allow long streams while catching stalled transfers, add a body inactivity timeout.
 
-## 11. Read timeout và streaming response
+## 11. Read Timeouts and Streaming Responses
 
-Read timeout có nhiều cách hiểu tùy API:
+Read timeout has different meanings across APIs:
 
-- Timeout cho một lần đọc socket.
-- Timeout giữa hai lần nhận byte.
-- Timeout chờ response header.
-- Timeout cho toàn bộ việc đọc body.
+- Timeout for a single socket read call.
+- Timeout between two consecutive byte arrivals (inactivity).
+- Timeout waiting for response headers.
+- Timeout for reading the entire body.
 
-Tên gọi giống nhau không bảo đảm semantics giống nhau. Phải đọc hợp đồng của thư viện đang dùng.
+Identical option names do not guarantee identical semantics. Always verify the contract of the library you use.
 
-Với streaming response, inactivity timeout có thể được reset sau mỗi lần nhận dữ liệu. Nếu server gửi một byte mỗi 10 giây và read timeout là 15 giây, stream có thể tồn tại rất lâu. Overall deadline vẫn cần thiết nếu ứng dụng có giới hạn tổng thời gian.
+With streaming responses, an inactivity timeout may reset whenever bytes arrive. If a server sends one byte every 10 seconds and the read timeout is 15 seconds, the stream can stay open for a very long time. An overall deadline is still necessary if the application caps total duration.
 
-Với download lớn, có thể đặt:
+For large downloads, combine:
 
-- Deadline tổng theo thời gian tải cho phép.
-- Inactivity timeout để phát hiện kết nối không tiến triển.
-- Giới hạn kích thước dữ liệu và tốc độ tối thiểu nếu nghiệp vụ yêu cầu.
+- Overall deadline matching allowed download duration.
+- Inactivity timeout to detect stalled connections.
+- Payload size limits and minimum transfer-rate enforcement if business rules require.
 
-Không nên đặt một timeout ngắn cố định cho mọi body nếu có endpoint trả dữ liệu lớn hoặc stream dài hợp lệ.
+Avoid applying a single short fixed timeout to all bodies when endpoints legitimately serve large files or long streams.
 
-## 12. Socket timeout như SO_RCVTIMEO và SO_SNDTIMEO
+## 12. Socket Timeouts Such as SO_RCVTIMEO and SO_SNDTIMEO
 
-Trên nhiều hệ Unix, `SO_RCVTIMEO` và `SO_SNDTIMEO` cấu hình giới hạn chờ cho các thao tác nhận/gửi blocking trên socket.
+On many Unix systems, `SO_RCVTIMEO` and `SO_SNDTIMEO` configure wait limits for blocking receive/send calls on a socket.
 
-- `SO_RCVTIMEO` áp dụng cho thao tác nhận dữ liệu.
-- `SO_SNDTIMEO` áp dụng cho thao tác gửi dữ liệu.
+- `SO_RCVTIMEO` applies to receive operations.
+- `SO_SNDTIMEO` applies to send operations.
 
-Đây không phải overall deadline của một request. Một vòng lặp gọi `recv()` nhiều lần có thể kéo dài hơn timeout cấu hình nếu mỗi lần đều nhận được một ít dữ liệu trước khi hết thời gian chờ. Một thao tác có thể trả về một phần dữ liệu thay vì đủ số byte mong muốn.
+These are not overall request deadlines. A loop calling `recv()` repeatedly can exceed the configured timeout if each call receives a small amount of data before the timer expires. A single operation can also return partial data rather than all requested bytes.
 
-Ngoài ra:
+Additionally:
 
-- Semantics và kiểu lỗi timeout phụ thuộc OS.
-- Socket non-blocking thường dùng readiness API và deadline do ứng dụng quản lý.
-- DNS lookup và một số bước TLS/runtime không nhất thiết bị giới hạn bởi socket options này.
-- Một thư viện HTTP có thể dùng event loop hoặc nhiều socket nội bộ, nên cài đặt `SO_RCVTIMEO` trực tiếp không thay thế cấu hình timeout của client.
+- Exact timeout semantics and error types depend on the OS.
+- Non-blocking sockets typically rely on readiness APIs and application-managed deadlines.
+- DNS lookups and some TLS/runtime steps are not necessarily governed by these socket options.
+- HTTP libraries often use event loops or internal sockets, so setting `SO_RCVTIMEO` directly does not replace client timeout settings.
 
-Hãy dùng socket timeout cho mục đích mà API định nghĩa và duy trì deadline ở tầng request.
+Use socket timeouts strictly for what the API defines and maintain deadlines at the request layer.
 
-## 13. Overall deadline bằng monotonic clock
+## 13. Overall Deadlines with a Monotonic Clock
 
-Một cách triển khai đơn giản là tạo deadline một lần khi nhận request, sau đó mọi thao tác con lấy thời gian còn lại.
+A clean implementation computes the deadline once when handling starts, then passes remaining time to every child operation.
 
 Pseudocode:
 
@@ -292,11 +292,11 @@ function handle_request(request, total_budget):
     return response.with_body(body)
 ```
 
-Trong code thực tế, cần kiểm tra `remaining(deadline)` trước từng thao tác; nếu bằng hoặc nhỏ hơn 0 thì hủy ngay. Không truyền timeout âm hoặc vô tình biến giá trị âm thành “vô hạn” theo quy ước của thư viện.
+In real code, check `remaining(deadline)` before every operation; if zero or negative, abort immediately. Never pass negative timeouts or accidentally trigger library conventions where zero/negative means "infinite."
 
-### Ví dụ với Go context
+### Go Context Example
 
-Go `context.Context` có thể mang deadline/cancellation xuyên qua call graph:
+Go's `context.Context` carries deadlines and cancellation across a call graph:
 
 ```go
 import (
@@ -327,11 +327,11 @@ func fetch(ctx context.Context, client *http.Client, url string) error {
 }
 ```
 
-`NewRequestWithContext` gắn context vào request; deadline hoặc cancel sẽ hủy request theo semantics của `net/http`. Đọc body cũng nằm trong vòng đời request, vì vậy cần đóng body. `http.Client.Timeout` là một lựa chọn giới hạn toàn bộ request, bao gồm connection, redirect và đọc response body; khi dùng đồng thời, cần hiểu timeout nào ngắn hơn sẽ chi phối. Các timeout trong `http.Transport` như `TLSHandshakeTimeout` và `ResponseHeaderTimeout` vẫn hữu ích để tách từng giai đoạn.
+`NewRequestWithContext` attaches the context to the request; deadline expiry or cancellation aborts the request per `net/http` semantics. Reading the body is part of the request lifecycle, so the body must be closed. `http.Client.Timeout` is an option capping the entire request including connections, redirects, and reading the response body; when both are used, whichever is shorter wins. `http.Transport` timeouts such as `TLSHandshakeTimeout` and `ResponseHeaderTimeout` remain valuable for separating individual phases.
 
-### Ví dụ với Python asyncio
+### Python asyncio Example
 
-Ví dụ dưới đây giả định `client` là một `aiohttp.ClientSession` và dùng `asyncio.timeout()` có từ Python 3.11:
+The example below assumes `client` is an `aiohttp.ClientSession` and uses `asyncio.timeout()` introduced in Python 3.11:
 
 ```python
 import asyncio
@@ -343,15 +343,15 @@ async def fetch_with_deadline(client, url):
                 response.raise_for_status()
                 return await response.read()
     except TimeoutError:
-        # Deadline tổng thể đã hết.
+        # Overall deadline expired.
         raise
 ```
 
-`asyncio.timeout()` đặt deadline cho khối async trong event loop và hủy task khi hết hạn; context manager chuyển cancellation do timeout thành `TimeoutError` khi thoát khối. Client HTTP cụ thể vẫn có thể có connect/read timeout riêng. Với thư viện blocking hoặc DNS blocking, hủy coroutine không nhất thiết dừng ngay công việc đang chạy trong thread/native resolver.
+`asyncio.timeout()` sets a deadline for the async block on the event loop and cancels the task on expiry; the context manager converts timeout cancellation into `TimeoutError` upon exiting the block. Specific HTTP clients may also have their own connect/read timeouts. With blocking libraries or blocking DNS, canceling a coroutine does not necessarily stop work running in threads or native resolvers immediately.
 
-## 14. Deadline propagation qua nhiều dịch vụ
+## 14. Deadline Propagation Across Services
 
-Trong hệ phân tán, một request thường gọi nhiều dependency:
+In distributed systems, one request frequently calls multiple dependencies:
 
 ```mermaid
 flowchart LR
@@ -362,49 +362,49 @@ flowchart LR
     O --> D[Database]
 ```
 
-Nếu gateway có deadline 2 giây nhưng order service gọi payment service với timeout 5 giây, request con có thể tiếp tục sau khi caller đã bỏ cuộc. Tài nguyên vẫn bị chiếm và kết quả có thể không còn được sử dụng.
+If the gateway has a 2-second deadline while the order service calls the payment service with a 5-second timeout, the child request can keep running after the caller gave up. Resources stay occupied and the result may never be used.
 
-Nguyên tắc:
+Principles:
 
-1. Tạo deadline tại biên request hoặc lấy deadline từ caller.
-2. Trước mỗi lời gọi downstream, tính ngân sách còn lại.
-3. Truyền deadline/remaining budget cho dependency.
-4. Deadline con không được dài hơn deadline cha.
-5. Giữ một phần ngân sách cho serialize response, cleanup và trả lỗi.
-6. Khi deadline cha hết, hủy các lời gọi con còn đang chạy.
+1. Create the deadline at the request edge or extract it from the caller.
+2. Before each downstream call, compute remaining budget.
+3. Propagate the deadline/remaining budget to the dependency.
+4. Child deadlines must never exceed parent deadlines.
+5. Reserve some budget for response serialization, cleanup, and error handling.
+6. When the parent deadline expires, cancel in-flight child calls.
 
-Không nên truyền timestamp monotonic của máy A sang máy B. Dùng protocol deadline có quy ước rõ hoặc truyền remaining duration, đồng thời trừ thời gian đã tiêu tốn trước khi dispatch. Với gRPC, client API nhận deadline; runtime truyền timeout budget tới server và server có thể quan sát deadline/cancellation qua context.
+Never send machine A's raw monotonic timestamp to machine B. Use a well-defined protocol deadline or pass remaining duration, subtracting time already spent before dispatch. In gRPC, the client API accepts a deadline; the runtime propagates the timeout budget to the server, which can observe deadline/cancellation via context.
 
-### Fan-out và ngân sách chung
+### Fan-Out and Shared Budget
 
-Nếu một request gọi đồng thời 5 dịch vụ, tổng latency không nhất thiết là tổng 5 timeout. Nhưng tất cả nhánh phải dùng chung deadline của request cha. Khi một nhánh không còn cần thiết hoặc caller hủy, các nhánh phụ cũng nên được cancel.
+If a request calls 5 services concurrently, total latency is not necessarily the sum of 5 timeouts. Yet all branches must share the parent request's deadline. When one branch becomes unnecessary or the caller cancels, remaining branches should be canceled too.
 
-Nếu ứng dụng đợi tất cả nhánh, latency bị chi phối bởi nhánh chậm nhất. Nếu chỉ cần 3/5 kết quả, cần quy tắc quorum/partial response rõ ràng và hủy các nhánh dư sau khi đủ kết quả.
+If the application waits for all branches, latency is governed by the slowest branch. If only 3 of 5 results are required, enforce clear quorum/partial-response rules and cancel redundant branches once enough results arrive.
 
-## 15. Hủy tác vụ (cancellation) là gì?
+## 15. What Is Cancellation?
 
-Cancellation là tín hiệu yêu cầu một thao tác đang chạy dừng càng sớm càng tốt. Nó có thể đến từ:
+Cancellation is a signal asking an in-flight operation to stop as soon as possible. It can originate from:
 
-- Người dùng nhấn Cancel hoặc đóng trang.
-- HTTP client đóng kết nối hoặc hủy request.
-- Deadline tổng thể hết hạn.
-- Request cha bị hủy.
-- Hệ thống shutdown hoặc thu hồi worker.
-- Một nhánh khác đã có kết quả nên nhánh còn lại không cần chạy nữa.
+- A user clicking Cancel or closing a page.
+- An HTTP client closing the connection or aborting the request.
+- Overall deadline expiration.
+- Parent request cancellation.
+- System shutdown or worker reclamation.
+- Another branch already succeeding so remaining branches are no longer needed.
 
-Cancellation thường là **cooperative**: mỗi thành phần phải quan sát tín hiệu hủy, dừng chờ, ngừng tạo công việc mới và giải phóng tài nguyên. Không phải mọi lời gọi hệ điều hành hoặc thư viện blocking đều có thể bị ngắt ngay lập tức.
+Cancellation is usually **cooperative**: every component must observe the cancellation signal, stop waiting, avoid launching new work, and release resources. Not every OS call or blocking library can be interrupted immediately.
 
-### Cancellation khác timeout
+### Cancellation vs. Timeout
 
-- Timeout là một điều kiện thời gian: thời gian cho phép đã hết.
-- Cancellation là một tín hiệu điều khiển: có yêu cầu dừng.
-- Deadline expiration thường kích hoạt cancellation, nhưng cancellation cũng có thể xảy ra trước deadline do người dùng hoặc logic nghiệp vụ.
+- Timeout is a time condition: allowed time has run out.
+- Cancellation is a control signal: a request to stop.
+- Deadline expiration usually triggers cancellation, yet cancellation can also happen before the deadline due to user action or business logic.
 
-Nên giữ lý do hủy riêng biệt như `DEADLINE_EXCEEDED`, `USER_CANCELLED`, `PARENT_CANCELLED` hoặc `SHUTDOWN`, thay vì gộp mọi trường hợp thành một lỗi timeout.
+Keep cancellation reasons distinct—such as `DEADLINE_EXCEEDED`, `USER_CANCELLED`, `PARENT_CANCELLED`, or `SHUTDOWN`—instead of collapsing every case into a generic timeout error.
 
-## 16. Hủy phải truyền xuống toàn bộ call tree
+## 16. Cancellation Must Propagate Through the Entire Call Tree
 
-Một handler có thể gọi HTTP client, database, worker pool và stream. Khi handler bị hủy, các tác vụ con cần nhận tín hiệu tương ứng.
+A handler may invoke an HTTP client, database, worker pool, and streams. When the handler is canceled, all child tasks should receive the signal.
 
 ```mermaid
 flowchart TD
@@ -421,133 +421,133 @@ flowchart TD
     E --> I[Stop worker / discard result]
 ```
 
-Nếu một thành phần bỏ qua context, nó có thể tiếp tục chạy sau khi request cha kết thúc. Đây là dạng **orphan work**: công việc không còn caller chờ kết quả nhưng vẫn tiêu thụ CPU, socket, connection pool hoặc quota downstream.
+If a component ignores the context, it can keep running after the parent request ends. This creates **orphan work**: work with no remaining caller waiting for results, still consuming CPU, sockets, connection pools, or downstream quotas.
 
-Các quy tắc:
+Rules:
 
-- Truyền cancellation token/context qua mọi API có hỗ trợ.
-- Kiểm tra cancellation tại các điểm chờ và giữa các bước xử lý dài.
-- Không bắt rồi nuốt lỗi cancellation như một lỗi nghiệp vụ bình thường.
-- Khi hủy, đóng response body/socket hoặc giải phóng tài nguyên theo đúng ownership.
-- Hủy tác vụ con khi parent kết thúc, kể cả khi parent kết thúc thành công sớm.
-- Không khởi tạo retry mới khi deadline đã hết hoặc token đã bị hủy.
+- Pass cancellation tokens/contexts through all APIs that support them.
+- Check for cancellation at wait points and between long processing steps.
+- Never catch and swallow cancellation exceptions as ordinary business errors.
+- On cancel, close response bodies/sockets or release resources following strict ownership.
+- Cancel child tasks when the parent finishes, even if the parent completes early with success.
+- Do not start new retries once the deadline has expired or the token is canceled.
 
-## 17. Cancellation không có nghĩa server đã dừng xử lý
+## 17. Cancellation Does Not Mean the Server Stopped Processing
 
-Đây là một điểm rất quan trọng trong lập trình mạng. Khi client timeout hoặc đóng socket, client chỉ biết nó không còn chờ kết quả. Server có thể:
+This is a crucial point in network programming. When a client times out or closes a socket, the client only knows it is no longer waiting for a response. The server may have:
 
-- Chưa nhận request.
-- Đã nhận một phần request body.
-- Đã nhận đầy đủ request và đang xử lý.
-- Đã commit transaction nhưng response chưa về client.
-- Đã hoàn tất và gửi response nhưng packet bị mất trên đường về.
+- Not yet received the request.
+- Received part of the request body.
+- Received the full request and be actively processing it.
+- Committed the transaction while the response has not yet reached the client.
+- Finished and sent the response while packets were lost in transit.
 
-TCP connection đóng không tự động rollback transaction của server. Vì vậy, sau timeout client không thể kết luận thao tác nghiệp vụ chưa xảy ra.
+Closing a TCP connection does not automatically roll back a server-side transaction. Therefore, after a timeout, the client cannot conclude the business operation did not occur.
 
-Với thao tác thay đổi trạng thái như tạo đơn hàng hoặc thanh toán:
+For state-changing operations like creating orders or payments:
 
-- Dùng idempotency key hoặc request ID ổn định.
-- Có API truy vấn trạng thái operation nếu cần xác minh kết quả.
-- Thiết kế server kiểm tra cancellation ở các ranh giới an toàn.
-- Không retry một thao tác không idempotent chỉ vì client không nhận response.
+- Use idempotency keys or stable request IDs.
+- Provide a status-query API to verify outcomes when needed.
+- Design servers to check cancellation at safe boundaries.
+- Never retry a non-idempotent operation merely because the client received no response.
 
-Cancellation mạng là yêu cầu dừng truyền/đợi; rollback nghiệp vụ cần transaction hoặc giao thức riêng.
+Network cancellation requests stopping transmission/waiting; business rollback requires transactions or explicit protocol compensation.
 
-## 18. Cleanup khi timeout hoặc cancellation
+## 18. Cleanup on Timeout or Cancellation
 
-Khi timeout xảy ra, ứng dụng cần đóng hoặc trả lại tài nguyên:
+When a timeout occurs, the application must close or return resources:
 
-- Đóng socket mới tạo nếu connect/TLS thất bại.
-- Đóng response body để HTTP client có cơ hội trả connection về pool hoặc loại bỏ connection không còn dùng được.
-- Hủy timer, callback, resolver task và worker task.
-- Trả semaphore/connection slot đúng một lần.
-- Ngừng producer đang ghi request body.
-- Ghi nhận phase và nguyên nhân timeout trước khi dọn context.
+- Close newly created sockets if connect/TLS fails.
+- Close response bodies so the HTTP client can return healthy connections to the pool or discard unusable ones.
+- Cancel timers, callbacks, resolver tasks, and worker tasks.
+- Release semaphores/connection slots exactly once.
+- Stop producers writing request bodies.
+- Record the phase and timeout cause before tearing down context.
 
-Không phải connection nào cũng có thể tái sử dụng sau timeout. Nếu protocol framing bị mất đồng bộ hoặc body chưa được consume theo semantics client, thư viện có thể phải đóng connection thay vì trả về pool.
+Not every connection can be reused after a timeout. If protocol framing lost synchronization or a body was not drained per client semantics, the library may need to close the connection instead of returning it to the pool.
 
-Cleanup cũng cần giới hạn thời gian. Có thể dành một phần nhỏ của ngân sách cho đóng stream, ghi log hoặc hoàn tất transaction cleanup. Không nên bắt đầu cleanup dài hơn deadline mà không có chính sách shutdown rõ ràng.
+Cleanup itself needs time bounds. A small slice of budget can be reserved for closing streams, logging, or transaction cleanup. Do not start cleanup longer than the deadline without clear shutdown policies.
 
-## 19. Race giữa completion và cancellation
+## 19. Races Between Completion and Cancellation
 
-Completion và cancellation có thể xảy ra gần như đồng thời. Ví dụ response đến đúng lúc timer deadline hết hạn. Hệ thống cần quy tắc xác định kết quả cuối cùng:
+Completion and cancellation can happen almost simultaneously—for instance, a response arrives right as the deadline timer fires. The system needs deterministic rules to pick a single final outcome:
 
-- Nếu response đã hoàn tất và được commit vào trạng thái request trước khi cancellation thắng, trả kết quả.
-- Nếu cancellation đã thắng, bỏ kết quả đến muộn và bảo đảm callback/resource không được hoàn tất hai lần.
-- Nếu kết quả nghiệp vụ có thể đã commit ở server nhưng response bị bỏ, cung cấp idempotency/status query để caller xác minh.
+- If the response completed and committed to request state before cancellation won, return the result.
+- If cancellation won, discard the late response and guarantee callbacks/resources are not finalized twice.
+- If the server may have committed business state while the response was dropped, offer idempotency/status queries so callers can verify.
 
-Một task có thể nhận nhiều tín hiệu cancel; thao tác cancel nên idempotent. Chỉ một nơi chịu trách nhiệm đóng tài nguyên hoặc ownership phải được chuyển giao rõ ràng để tránh double-close và race tái sử dụng socket.
+A task may receive multiple cancel signals; cancellation should be idempotent. Only one owner should close a resource, or ownership must be transferred explicitly to avoid double-close and socket-descriptor reuse races.
 
-Không nên dùng một thread tùy ý đóng file descriptor đang được thread khác dùng nếu không có giao thức ownership; số descriptor có thể được tái sử dụng cho socket khác. Ưu tiên cancellation API của event loop/client hoặc cơ chế `shutdown`/close được tài liệu thư viện bảo đảm.
+Never have an arbitrary thread close a file descriptor currently used by another thread without an ownership protocol; the descriptor number could be reassigned to a different socket. Prefer the event loop/client's cancellation API or documented `shutdown`/close mechanisms guaranteed by the library.
 
-## 20. Retry phải nằm trong deadline tổng thể
+## 20. Retries Must Fit Within the Overall Deadline
 
-Retry có thể giúp vượt qua lỗi transient như connection reset hoặc timeout ngắn do mạng dao động. Nhưng retry làm tăng số request và có thể khiến dependency quá tải hơn.
+Retries can overcome transient errors such as connection resets or brief timeouts due to network jitter. Yet retries increase request volume and can worsen downstream overload.
 
-Một retry policy cần xác định:
+A retry policy must define:
 
-- Lỗi nào được retry: timeout, reset, một số mã HTTP như 429/503 theo hợp đồng.
-- Thao tác có idempotent không.
-- Số lần retry tối đa.
-- Backoff và jitter.
-- Deadline còn lại tối thiểu để thử lại.
-- Có tuân thủ `Retry-After` không.
-- Có retry budget ở cấp service không.
+- Which errors are retryable: timeouts, resets, or specific HTTP codes like 429/503 per contract.
+- Whether the operation is idempotent.
+- Maximum retry count.
+- Backoff and jitter.
+- Minimum remaining deadline needed to attempt a retry.
+- Whether `Retry-After` headers are honored.
+- Service-level retry budgets.
 
-Ví dụ, deadline còn 100 ms nhưng backoff dự kiến 500 ms thì không nên chờ retry. Nếu mỗi attempt được cấp lại 2 giây, một request có thể kéo dài 6 giây dù SLO chỉ là 2 giây.
+For example, if 100 ms remain in the deadline and planned backoff is 500 ms, do not sleep and retry. If each attempt were granted a fresh 2 seconds, one request could stretch to 6 seconds despite a 2-second SLO.
 
-### Exponential backoff và jitter
+### Exponential Backoff and Jitter
 
 ```text
 delay = min(max_delay, base_delay * 2^attempt) + random_jitter
 ```
 
-Jitter tránh nhiều client retry cùng thời điểm sau một outage. Tuy nhiên, backoff vẫn phải bị giới hạn bởi remaining deadline và retry budget.
+Jitter prevents clients from retrying in lockstep after an outage. Still, backoff must be capped by remaining deadline and retry budget.
 
-### Phân biệt lỗi retryable
+### Classifying Retryable Errors
 
-| Lỗi | Có nên retry? | Điều kiện |
+| Error | Retry? | Conditions |
 | --- | --- | --- |
-| DNS timeout tạm thời | Có thể | Còn deadline; resolver/dependency có khả năng phục hồi |
-| TCP connection refused | Có thể | Service có thể vừa restart; dùng backoff và giới hạn |
-| Connect/read timeout | Có thể | Request idempotent hoặc có idempotency key; không retry mù |
-| TLS certificate invalid | Thường không | Đây thường là lỗi cấu hình/bảo mật, không phải lỗi transient |
-| HTTP 400/401/403 | Thường không | Sửa request/credentials/authorization |
-| HTTP 429/503 | Có thể | Tuân thủ Retry-After, retry budget và deadline |
-| User cancellation | Không | Caller đã yêu cầu dừng |
-| Deadline exceeded | Không | Không còn ngân sách để thực hiện attempt mới |
+| Transient DNS timeout | Possibly | Deadline remains; resolver/dependency likely recoverable |
+| TCP connection refused | Possibly | Service may be restarting; use backoff and caps |
+| Connect/read timeout | Possibly | Request is idempotent or carries an idempotency key; never retry blindly |
+| Invalid TLS certificate | Usually not | Usually configuration/security error, not transient |
+| HTTP 400/401/403 | Usually not | Fix request, credentials, or authorization |
+| HTTP 429/503 | Possibly | Honor Retry-After, retry budget, and deadline |
+| User cancellation | No | Caller explicitly requested stop |
+| Deadline exceeded | No | No budget left for a new attempt |
 
-Retry ở nhiều tầng cùng lúc có thể nhân số request. Nếu client retry 3 lần, gateway retry 3 lần và service retry 3 lần, một request ban đầu có thể tạo tới 27 attempt ở dependency cuối. Chọn một tầng chịu trách nhiệm retry hoặc phối hợp retry budget toàn call tree.
+Retrying at multiple layers simultaneously can multiply requests. If the client retries 3 times, the gateway retries 3 times, and the service retries 3 times, one initial request can produce 27 attempts at the leaf dependency. Choose one layer responsible for retries or coordinate retry budgets across the call tree.
 
-## 21. Timeout, circuit breaker và bulkhead
+## 21. Timeouts, Circuit Breakers, and Bulkheads
 
-Timeout giới hạn thời gian chờ của một request. Nó không giới hạn tổng số request đang chạy hoặc ngăn caller mới tiếp tục gọi dependency đang lỗi.
+Timeouts bound how long one request waits. They do not limit total concurrent requests or stop new callers from hitting a failing dependency.
 
-Các cơ chế bổ trợ:
+Complementary mechanisms:
 
-- **Circuit breaker:** tạm ngừng gọi dependency khi tỷ lệ lỗi cao, sau đó thử lại có kiểm soát.
-- **Bulkhead:** giới hạn concurrency hoặc pool riêng để lỗi một dependency không chiếm hết tài nguyên của service.
-- **Rate limit:** giới hạn tốc độ request.
-- **Backpressure:** làm chậm hoặc từ chối công việc mới khi hệ thống không còn khả năng xử lý.
-- **Retry budget:** giới hạn phần traffic bổ sung dành cho retry.
+- **Circuit breaker:** temporarily stops calling a dependency when error rates spike, then probes carefully for recovery.
+- **Bulkhead:** isolates concurrency or pools so failures in one dependency cannot exhaust all service resources.
+- **Rate limit:** caps request rate.
+- **Backpressure:** slows down or rejects new work when the system lacks capacity.
+- **Retry budget:** caps the extra traffic share allowed for retries.
 
-Khi timeout tăng, thường cần xem cả pool wait, queue length và concurrency. Nếu chỉ tăng timeout, hệ thống có thể giữ nhiều request treo hơn và làm cạn worker/socket.
+When raising timeouts, check pool wait times, queue depths, and concurrency too. Simply increasing timeouts can hold more hung requests and exhaust workers or sockets.
 
-## 22. Timeout trong các thư viện HTTP phổ biến
+## 22. Timeouts in Common HTTP Libraries
 
-Tên tùy chọn khác nhau giữa thư viện; cần đọc semantics thay vì suy luận chỉ từ tên.
+Option names differ across libraries; read the exact semantics instead of guessing from names.
 
-| Nền tảng/API | Cấu hình thường gặp | Ý nghĩa cần chú ý |
+| Platform/API | Common Configuration | Semantics to Note |
 | --- | --- | --- |
-| Go `net/http` | `http.Client.Timeout` | Giới hạn tổng thời gian request, gồm redirects và đọc response body; context có thể hủy sớm hơn. |
-| Go `http.Transport` | `DialContext`, `TLSHandshakeTimeout`, `ResponseHeaderTimeout`, `IdleConnTimeout` | Các giới hạn theo giai đoạn hoặc vòng đời idle connection; `IdleConnTimeout` không phải request deadline. |
-| Python Requests | `timeout=(connect, read)` | Connect timeout và read inactivity timeout; tuple này không phải deadline tổng cho toàn bộ download. |
-| Python asyncio | `asyncio.timeout()` / `wait_for()` | Hủy task coroutine khi hết thời gian; blocking native/thread work có thể tiếp tục. |
-| Java HTTP Client | `HttpRequest.timeout()` | Giới hạn thời gian request theo API; kết quả và cancellation phụ thuộc client implementation. |
-| Node.js | `AbortSignal.timeout()` | Tạo signal hủy sau duration; client/operation phải hỗ trợ signal đó để dừng. |
-| gRPC | Deadline trong client call/context | Deadline được truyền xuống server; server có thể quan sát cancellation qua context. |
+| Go `net/http` | `http.Client.Timeout` | Bounds total request duration including redirects and reading body; context can cancel earlier. |
+| Go `http.Transport` | `DialContext`, `TLSHandshakeTimeout`, `ResponseHeaderTimeout`, `IdleConnTimeout` | Per-phase or idle-connection lifecycle limits; `IdleConnTimeout` is not a request deadline. |
+| Python Requests | `timeout=(connect, read)` | Connect timeout and read inactivity timeout; this tuple is not a total download deadline. |
+| Python asyncio | `asyncio.timeout()` / `wait_for()` | Cancels coroutine task on expiry; blocking native/thread work may continue. |
+| Java HTTP Client | `HttpRequest.timeout()` | Bounds request duration per API; behavior and cancellation depend on client implementation. |
+| Node.js | `AbortSignal.timeout()` | Creates an abort signal after duration; client/operation must support that signal to stop. |
+| gRPC | Deadline in client call/context | Propagated to server; server can observe cancellation via context. |
 
-### Python Requests: connect/read không phải total deadline
+### Python Requests: Connect/Read Is Not a Total Deadline
 
 ```python
 import requests
@@ -558,9 +558,9 @@ response = requests.get(
 )
 ```
 
-Read timeout thường giới hạn khoảng chờ giữa các byte, không giới hạn tổng thời gian tải body nếu dữ liệu vẫn tiếp tục đến. Với request cần deadline tổng thể, phải quản lý deadline ở tầng ứng dụng, kiểm tra thời gian còn lại và hủy/đóng response phù hợp; một lệnh blocking đơn giản không phải lúc nào cũng có thể bị ngắt tức thời.
+Read timeout usually bounds the pause between bytes, not total body download duration if data keeps arriving. When a request requires an overall deadline, manage the deadline in the application layer, check remaining time, and close/abort responses appropriately; simple blocking calls are not always interruptible instantaneously.
 
-### Go: tách transport timeout và request deadline
+### Go: Separating Transport Timeouts and Request Deadlines
 
 ```go
 transport := &http.Transport{
@@ -578,149 +578,149 @@ client := &http.Client{
 }
 ```
 
-Trong ví dụ này, `Client.Timeout` là giới hạn tổng request. `TLSHandshakeTimeout` và `ResponseHeaderTimeout` giới hạn giai đoạn tương ứng. `IdleConnTimeout` chỉ kiểm soát thời gian giữ connection idle trong pool; không phải timeout của request đang chạy.
+In this example, `Client.Timeout` is the overall request limit. `TLSHandshakeTimeout` and `ResponseHeaderTimeout` bound their respective phases. `IdleConnTimeout` only governs how long idle connections stay in the pool; it is not a timeout on active requests.
 
-Không nên cấu hình nhiều timeout mà không biết thứ tự áp dụng. Khi timeout tổng ngắn hơn phase timeout, deadline tổng sẽ kết thúc request trước.
+Do not configure multiple timeouts without knowing their precedence. When the overall timeout is shorter than a phase timeout, the overall deadline terminates the request first.
 
-## 23. Quan sát và ghi log timeout
+## 23. Observing and Logging Timeouts
 
-Một log chỉ ghi `request timeout` thường không đủ để tìm nguyên nhân. Nên ghi các trường không nhạy cảm:
+A log saying only `request timeout` rarely suffices for root-cause analysis. Log non-sensitive fields:
 
 - Request/trace ID.
-- Dependency hoặc hostname logic.
-- Phase bị timeout: pool, DNS, connect, TLS, write, response headers, body.
-- Timeout cấu hình và remaining deadline khi phase bắt đầu.
-- Duration thực tế của phase.
-- Số attempt/retry và backoff đã dùng.
-- Cancellation reason: deadline, user, parent hoặc shutdown.
-- Connection reuse hay connection mới.
-- Protocol/address family khi hữu ích.
+- Dependency or logical hostname.
+- Timed-out phase: pool, DNS, connect, TLS, write, response headers, body.
+- Configured timeout and remaining deadline when the phase started.
+- Actual phase duration.
+- Attempt/retry count and backoff used.
+- Cancellation reason: deadline, user, parent, or shutdown.
+- Connection reuse vs. fresh connection.
+- Protocol/address family where helpful.
 
-Metric nên có:
+Recommended metrics:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| `request_duration` | Tổng latency so với SLO |
-| `phase_duration{phase}` | Xác định giai đoạn chậm |
-| `timeout_total{phase}` | Theo dõi timeout theo giai đoạn |
-| `pool_wait_duration` | Phát hiện cạn connection pool |
-| `inflight_requests` | Theo dõi số request đang chạy |
-| `retry_attempts` | Phát hiện retry amplification |
-| `cancel_total{reason}` | Phân biệt timeout với user/parent cancellation |
-| `deadline_remaining_at_dispatch` | Xem dependency nhận được bao nhiêu ngân sách |
+| `request_duration` | Overall latency against SLO |
+| `phase_duration{phase}` | Pinpoint slow phase |
+| `timeout_total{phase}` | Track timeouts per phase |
+| `pool_wait_duration` | Detect connection pool exhaustion |
+| `inflight_requests` | Track active concurrent requests |
+| `retry_attempts` | Detect retry amplification |
+| `cancel_total{reason}` | Distinguish timeouts from user/parent cancellation |
+| `deadline_remaining_at_dispatch` | Inspect how much budget dependencies receive |
 
-Tránh đưa URL chứa token, authorization header, cookie hoặc payload nhạy cảm vào log/metric label. Label có cardinality cao như full URL hoặc request ID cũng có thể làm hệ thống metric quá tải.
+Avoid placing URLs containing tokens, authorization headers, cookies, or sensitive payloads in logs or metric labels. High-cardinality labels like full URLs or request IDs can also overload metric backends.
 
-## 24. Kiểm thử timeout và cancellation
+## 24. Testing Timeouts and Cancellation
 
-Không nên chỉ kiểm thử đường thành công. Hãy mô phỏng lỗi ở từng phase:
+Do not test only the happy path. Simulate failures in every phase:
 
-1. DNS không trả lời hoặc resolver trả lời chậm.
-2. TCP SYN bị drop hoặc server không lắng nghe.
-3. TCP connect thành công nhưng TLS handshake bị treo.
-4. Server nhận request nhưng trì hoãn response header.
-5. Server gửi header rồi dừng giữa response body.
-6. Server gửi dữ liệu nhỏ giọt để kiểm tra inactivity timeout.
-7. Pool bị giữ hết connection để kiểm tra acquisition timeout.
-8. Caller hủy trước deadline và kiểm tra task con có dừng không.
-9. Deadline hết trong lúc retry backoff.
-10. Response hoàn tất cùng thời điểm cancellation để kiểm tra race.
+1. Unresponsive DNS or slow resolver replies.
+2. Dropped TCP SYN packets or server not listening.
+3. TCP connect succeeds while TLS handshake hangs.
+4. Server accepts request but delays response headers.
+5. Server sends headers and stalls mid-body.
+6. Server trickles bytes slowly to test inactivity timeouts.
+7. Exhaust pool connections to test acquisition timeouts.
+8. Caller cancels before deadline and verifies child tasks stop.
+9. Deadline expires during retry backoff.
+10. Response finishes at the exact instant of cancellation to test races.
 
-Sau mỗi thử nghiệm, xác minh socket/connection pool/worker count được thu hồi, không có task mồ côi và retry không vượt ngân sách.
+After each test, verify sockets, pool slots, and worker counts are reclaimed, no orphan tasks remain, and retries never exceed budget.
 
-## 25. Quy trình chẩn đoán request timeout
+## 25. Troubleshooting Request Timeouts
 
-Khi client báo timeout, đi theo thứ tự:
+When clients report timeouts, trace in order:
 
-1. Xác định deadline tổng và timeout phase được cấu hình.
-2. Đo pool wait; kiểm tra connection leased/idle/pending.
-3. Đo DNS lookup; phân biệt resolver API của ứng dụng với lệnh DNS kiểm tra thủ công.
-4. Đo TCP connect; kiểm tra route, firewall, SYN retransmission và server listener.
-5. Đo TLS handshake; kiểm tra certificate, proxy và TLS log.
-6. Đo thời gian gửi request; xem body size và backpressure.
-7. Đo time-to-first-byte/response-header; đối chiếu server trace và dependency.
-8. Đo tốc độ đọc body và khoảng im lặng giữa các chunk.
-9. Kiểm tra request con có nhận deadline/cancellation từ request cha không.
-10. Kiểm tra retry count, backoff, idempotency và cleanup sau timeout.
+1. Identify configured overall deadline and phase timeouts.
+2. Check pool wait; inspect leased/idle/pending connections.
+3. Check DNS lookup; distinguish application resolver APIs from manual DNS CLI tools.
+4. Check TCP connect; inspect routing, firewalls, SYN retransmissions, and server listeners.
+5. Check TLS handshake; inspect certificates, proxies, and TLS logs.
+6. Check request write duration; inspect body size and backpressure.
+7. Check time-to-first-byte/response-headers; correlate server traces and dependencies.
+8. Check body read speed and gaps between chunks.
+9. Verify child requests inherit deadlines/cancellation from parent requests.
+10. Verify retry counts, backoff, idempotency, and post-timeout cleanup.
 
-Đối chiếu timestamp/trace ID giữa client, gateway và server để phân biệt request chưa tới server với request đã được xử lý nhưng response không về kịp.
+Correlate timestamps and trace IDs across client, gateway, and server to separate requests that never reached the server from requests processed where responses failed to return in time.
 
-## 26. Các lỗi thiết kế thường gặp
+## 26. Common Design Mistakes
 
-- **Đặt connect timeout nhưng không đặt overall deadline:** request vẫn có thể treo ở TLS, response hoặc body.
-- **Mỗi retry nhận timeout mới đầy đủ:** tổng thời gian vượt SLO và caller phải chờ lâu.
-- **Dùng read timeout làm total timeout:** stream nhỏ giọt có thể sống vô hạn.
-- **Không giới hạn pool wait:** request xếp hàng trước cả khi bắt đầu connect.
-- **Dùng wall clock để đo duration:** NTP hoặc chỉnh giờ có thể làm phép tính thời gian sai.
-- **Hủy future nhưng blocking work vẫn chạy:** task nền tiếp tục chiếm thread/socket.
-- **Không propagate deadline xuống downstream:** orphan work sau khi caller đã timeout.
-- **Coi client timeout là server rollback:** server có thể đã commit thao tác.
-- **Retry non-idempotent request:** có thể tạo side effect lặp.
-- **Nuốt cancellation exception:** chương trình tiếp tục làm việc dù caller đã yêu cầu dừng.
-- **Không đóng response body:** connection không được trả về pool hoặc resource bị giữ.
-- **Tăng timeout để che pool exhaustion:** request treo lâu hơn và giữ tài nguyên nhiều hơn.
+- **Setting connect timeout without an overall deadline:** requests can still hang in TLS, response headers, or body reads.
+- **Granting each retry a full new timeout:** total time breaches SLO and keeps callers waiting too long.
+- **Using read timeout as total timeout:** trickling streams can survive indefinitely.
+- **Unbounded pool wait:** requests queue up before dialing even starts.
+- **Using wall clock for durations:** NTP or clock changes break elapsed-time math.
+- **Canceling a future while blocking work keeps running:** background work keeps holding threads and sockets.
+- **Failing to propagate deadlines downstream:** orphan work after callers have already timed out.
+- **Treating client timeout as server rollback:** the server may have already committed the operation.
+- **Retrying non-idempotent requests:** can cause duplicate side effects.
+- **Swallowing cancellation exceptions:** the program keeps executing after the caller requested termination.
+- **Not closing response bodies:** connections fail to return to the pool or resources leak.
+- **Raising timeouts to hide pool exhaustion:** requests hang longer and hold even more resources.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Check Exercises
 
-### Bài 1: Phase timeout hay deadline?
+### Exercise 1: Phase Timeout or Deadline?
 
-Một HTTP client có connect timeout 500 ms và read timeout 2 giây. Có thể kết luận request chắc chắn kết thúc trong 2,5 giây không?
+An HTTP client has a 500 ms connect timeout and a 2-second read timeout. Can you conclude every request finishes within 2.5 seconds?
 
-**Lời giải:** Không. DNS, pool wait, TLS, write và nhiều lần đọc body có thể làm tổng thời gian dài hơn. Cần overall deadline và kiểm soát từng phase theo remaining budget.
+**Solution:** No. DNS, pool wait, TLS, request writes, and multiple body reads can make total time longer. You need an overall deadline and per-phase bounds capped by remaining budget.
 
-### Bài 2: Stream nhỏ giọt
+### Exercise 2: Trickling Stream
 
-Server gửi một byte mỗi 8 giây. Read inactivity timeout là 10 giây. Request có thể chạy bao lâu?
+A server sends one byte every 8 seconds. Read inactivity timeout is 10 seconds. How long can the request run?
 
-**Lời giải:** Có thể chạy rất lâu vì mỗi byte đến trước khi inactivity timeout hết và timer đọc được reset theo semantics thư viện. Overall deadline mới giới hạn tổng thời gian.
+**Solution:** It can run for a very long time because each byte arrives before the inactivity timeout expires, resetting the read timer per library semantics. Only an overall deadline bounds total duration.
 
-### Bài 3: Chọn clock
+### Exercise 3: Choosing a Clock
 
-Vì sao nên dùng monotonic clock để tính remaining deadline trong một tiến trình?
+Why use a monotonic clock to compute remaining deadline inside a single process?
 
-**Lời giải:** Wall clock có thể nhảy do NTP hoặc chỉnh giờ; monotonic clock phù hợp để đo khoảng thời gian và không bị lùi theo điều chỉnh lịch.
+**Solution:** Wall clocks can jump due to NTP or manual adjustments; monotonic clocks measure elapsed intervals safely and do not step backward.
 
-### Bài 4: Client timeout sau khi gửi POST
+### Exercise 4: Client Timeout After Sending POST
 
-Client gửi POST tạo đơn hàng rồi timeout khi chờ response. Có thể gửi lại POST ngay không?
+A client sends a POST to create an order and times out waiting for the response. Can it immediately resend the POST?
 
-**Lời giải:** Không nên retry mù. Server có thể đã tạo đơn và commit nhưng response bị mất. Cần idempotency key hoặc truy vấn trạng thái operation trước khi quyết định retry.
+**Solution:** Do not retry blindly. The server may have created and committed the order while the response was lost. An idempotency key or operation status query is needed before deciding to retry.
 
-### Bài 5: Hủy coroutine
+### Exercise 5: Canceling a Coroutine
 
-Một coroutine gọi thư viện resolver blocking trong thread pool. `asyncio` timeout hủy coroutine. Công việc resolver chắc chắn dừng ngay không?
+A coroutine invokes a blocking resolver library inside a thread pool. `asyncio` timeout cancels the coroutine. Is the resolver work guaranteed to stop immediately?
 
-**Lời giải:** Không. Coroutine bị hủy nhưng lời gọi blocking trong thread/native resolver có thể tiếp tục. Cần API resolver bất đồng bộ/có cancellation hoặc giới hạn tài nguyên và chấp nhận semantics của thư viện.
+**Solution:** No. The coroutine is canceled, yet the blocking call inside the thread or native resolver may continue running. Use an async/cancellable resolver API or bound resources and account for library semantics.
 
-### Bài 6: Deadline propagation
+### Exercise 6: Deadline Propagation
 
-Gateway còn 300 ms nhưng gọi service con với timeout cố định 2 giây. Lỗi thiết kế là gì?
+A gateway has 300 ms remaining yet calls a child service with a fixed 2-second timeout. What is the design flaw?
 
-**Lời giải:** Timeout con vượt deadline cha, tạo orphan work sau khi gateway đã bỏ request. Cần truyền remaining budget/deadline và hủy lời gọi con khi parent hết hạn.
+**Solution:** The child timeout exceeds the parent deadline, creating orphan work after the gateway abandons the request. Pass remaining budget/deadline and cancel child calls when the parent expires.
 
-### Bài 7: Retry budget
+### Exercise 7: Retry Budget
 
-Request còn 120 ms, backoff lần retry tiếp theo là 200 ms. Có nên chờ và retry không?
+A request has 120 ms remaining, and the next retry backoff is 200 ms. Should it sleep and retry?
 
-**Lời giải:** Không. Backoff đã dài hơn remaining deadline; attempt mới không thể hoàn tất trong ngân sách. Trả lỗi deadline thay vì tạo thêm tải.
+**Solution:** No. Backoff already exceeds the remaining deadline; a new attempt cannot finish within budget. Return a deadline error instead of adding load.
 
-### Bài 8: Phân loại lỗi TLS
+### Exercise 8: Classifying TLS Errors
 
-Client nhận lỗi certificate hostname mismatch. Có nên retry nhiều lần với backoff như lỗi mạng không?
+A client receives a certificate hostname mismatch error. Should it retry multiple times with backoff like a network glitch?
 
-**Lời giải:** Thường không. Đây là lỗi xác thực/cấu hình certificate, không phải lỗi transient. Cần sửa hostname hoặc certificate chain; không tắt xác thực để bỏ qua.
+**Solution:** Usually not. This is a certificate validation/configuration error, not a transient failure. Fix the hostname or certificate chain; do not disable validation to bypass it.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Một request mạng có nhiều phase: pool, DNS, TCP connect, TLS, write, server processing, response header và body.
-- Phase timeout giới hạn một bước; inactivity timeout giới hạn khoảng không có tiến triển; overall deadline giới hạn toàn bộ thao tác.
-- Mọi phase và retry phải dùng chung deadline, lấy `remaining = deadline - monotonic_now()`.
-- Dùng monotonic clock cho duration trong một process; không truyền raw monotonic timestamp sang máy khác.
-- DNS và pool wait có thể nằm ngoài connect timeout; cần đo và giới hạn riêng.
-- Connect thành công không có nghĩa TLS, HTTP request hoặc response đã thành công.
-- Socket `SO_RCVTIMEO`/`SO_SNDTIMEO` không thay thế overall deadline; nhiều lần đọc nhỏ có thể kéo dài tổng thời gian.
-- Deadline phải được truyền xuống dependency và các tác vụ con; ngân sách con không được vượt ngân sách cha.
-- Cancellation khác timeout và có thể đến từ user, parent, deadline hoặc shutdown; cần propagate và cleanup đúng cách.
-- Client timeout không chứng minh server chưa commit; thao tác không idempotent cần idempotency key hoặc status query.
-- Retry chỉ dành cho lỗi phù hợp, phải có backoff/jitter, retry budget và remaining deadline đủ lớn.
-- Theo dõi timeout theo phase, pool wait, deadline còn lại, retry và cancellation reason để tìm nguyên nhân thay vì chỉ ghi “request timeout”.
+- A network request has multiple phases: pool, DNS, TCP connect, TLS, write, server processing, response headers, and body.
+- Phase timeouts bound one step; inactivity timeouts bound periods without progress; overall deadlines bound the entire operation.
+- All phases and retries must share one deadline, computing `remaining = deadline - monotonic_now()`.
+- Use monotonic clocks for durations inside one process; never pass raw monotonic timestamps to another machine.
+- DNS and pool waits can fall outside connect timeouts; measure and bound them separately.
+- Connect success does not imply TLS, HTTP request, or response succeeded.
+- Socket `SO_RCVTIMEO`/`SO_SNDTIMEO` do not replace an overall deadline; many small reads can extend total duration.
+- Deadlines must propagate to dependencies and child tasks; child budgets must never exceed parent budgets.
+- Cancellation differs from timeout and may come from users, parents, deadlines, or shutdown; propagate and clean up properly.
+- Client timeout does not prove the server did not commit; non-idempotent operations need idempotency keys or status queries.
+- Retry only eligible errors, with backoff/jitter, retry budgets, and sufficient remaining deadline.
+- Track per-phase timeouts, pool waits, remaining deadlines, retries, and cancellation reasons to diagnose root causes rather than logging only "request timeout."

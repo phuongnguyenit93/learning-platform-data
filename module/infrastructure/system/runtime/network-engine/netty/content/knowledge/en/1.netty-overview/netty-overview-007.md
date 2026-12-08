@@ -1,52 +1,52 @@
-# Phân biệt Netty, Java NIO và thư viện giao thức cấp cao
+# Distinguishing Netty, Java NIO, and High-Level Protocol Libraries
 
-## 1. Ba lựa chọn giải quyết những tầng vấn đề khác nhau
+## 1. Three Options Solving Different Layers of the Problem
 
-Khi xây dựng một hệ thống truyền dữ liệu qua mạng bằng Java, ba tên gọi **Java NIO**, **Netty** và **thư viện giao thức cấp cao** thường xuất hiện cùng nhau. Chúng không phải ba sản phẩm có chức năng hoàn toàn tương đương:
+When building a networked data-transfer system in Java, three names—**Java NIO**, **Netty**, and **high-level protocol libraries**—often appear together. They are not three functionally equivalent products:
 
-- **Java NIO** (đặc biệt là `java.nio.channels`) cung cấp các API nền tảng để làm việc với kênh I/O, bộ đệm, `Selector` và socket. Người viết ứng dụng trực tiếp điều phối việc chấp nhận kết nối, đọc/ghi và quản lý trạng thái.
-- **Netty** là framework mạng hướng sự kiện xây trên các cơ chế I/O của Java và, khi được cấu hình phù hợp, các transport native theo hệ điều hành. Netty tổ chức việc quản lý kết nối, phân phối sự kiện, pipeline xử lý dữ liệu và codec để ứng dụng tập trung vào logic giao thức.
-- **Thư viện giao thức cấp cao** thường cung cấp những thao tác đã mang ý nghĩa của một giao thức: gọi HTTP API, gửi một RPC, mở một WebSocket, xử lý thông điệp gRPC, v.v. Ứng dụng làm việc với request/response hoặc thông điệp có cấu trúc thay vì trực tiếp xử lý từng lần socket có thể đọc hoặc ghi.
+- **Java NIO** (especially `java.nio.channels`) provides the foundational APIs for working with I/O channels, buffers, `Selector`, and sockets. The application developer directly orchestrates accepting connections, reading/writing, and managing state.
+- **Netty** is an event-driven network framework built on top of Java's I/O mechanisms and, when appropriately configured, OS-specific native transports. Netty organizes connection management, event dispatching, data-processing pipelines, and codecs so the application can focus on protocol logic.
+- **High-level protocol libraries** typically provide operations that already carry the semantics of a specific protocol: calling an HTTP API, sending an RPC, opening a WebSocket, handling gRPC messages, etc. The application works with requests/responses or structured messages rather than directly handling each time a socket becomes readable or writable.
 
-Trong phạm vi module **RUNTIME_NETWORK_ENGINE_NETTY**, mục tiêu là xây dựng client/server bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline, codec, transport TCP/UDP, `ByteBuf`, backpressure, TLS và kiểm thử `EmbeddedChannel`. Phân biệt các tầng này giúp chọn đúng công cụ trước khi thiết kế chương trình.
+Within module **RUNTIME_NETWORK_ENGINE_NETTY**, the goal is to build asynchronous clients/servers with Netty and understand `EventLoop`, `Channel`, pipelines, codecs, TCP/UDP transports, `ByteBuf`, backpressure, TLS, and `EmbeddedChannel` testing. Distinguishing these layers helps pick the right tool before designing a program.
 
-### Bức tranh các tầng
+### Picture of the Layers
 
 ~~~text
-ỨNG DỤNG / NGHIỆP VỤ
+APPLICATION / BUSINESS LOGIC
     |
-    +-- API giao thức cấp cao (ví dụ: gRPC Java, HTTP client, WebClient)
+    +-- High-level protocol API (e.g., gRPC Java, HTTP client, WebClient)
     |      |
-    |      +-- Implementation có thể dùng Netty, Java NIO hoặc engine khác
+    |      +-- Implementation may use Netty, Java NIO, or another engine
     |
-    +-- Ứng dụng tự thiết kế giao thức TCP/UDP
+    +-- Application designing custom TCP/UDP protocol
            |
            +-- Netty: Channel + EventLoop + Pipeline + Codec + ByteBuf
            |      |
-           |      +-- Java NIO transport hoặc native transport phù hợp
+           |      +-- Java NIO transport or appropriate native transport
            |
-           +-- Java NIO trực tiếp: Channel + Selector + ByteBuffer
+           +-- Direct Java NIO: Channel + Selector + ByteBuffer
                   |
-                 Socket / hệ điều hành / TCP, UDP
+                 Socket / Operating System / TCP, UDP
 ~~~
 
-**Lưu ý:** Đây là sơ đồ các khả năng triển khai, không phải một chuỗi tầng bắt buộc. Ví dụ, một thư viện HTTP client trong JDK không cần chạy trên Netty; ngược lại, gRPC Java có thể sử dụng Netty làm transport. Vì vậy, “dùng gRPC” và “dùng Netty” có thể đồng thời đúng ở hai tầng khác nhau.
+**Note:** This is a diagram of implementation possibilities, not a mandatory layer stack. For example, an HTTP client library in the JDK does not need to run on Netty; conversely, gRPC Java can use Netty as its transport. Therefore, "using gRPC" and "using Netty" can both be true at two different layers simultaneously.
 
-## 2. Java NIO cung cấp những gì?
+## 2. What Does Java NIO Provide?
 
-Java NIO là một tập hợp API trong thư viện chuẩn Java. Đối với lập trình mạng, những thành phần thường gặp là:
+Java NIO is a set of APIs in the Java standard library. For network programming, the commonly encountered components are:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `ServerSocketChannel` | Lắng nghe và chấp nhận kết nối TCP |
-| `SocketChannel` | Đọc/ghi dữ liệu trên kết nối TCP |
-| `DatagramChannel` | Gửi/nhận datagram UDP |
-| `ByteBuffer` | Giữ dữ liệu, quản lý `position`, `limit`, `capacity` |
-| `Selector` và `SelectionKey` | Theo dõi nhiều channel được đăng ký và các trạng thái sẵn sàng như `OP_ACCEPT`, `OP_READ`, `OP_WRITE` |
+| `ServerSocketChannel` | Listening for and accepting TCP connections |
+| `SocketChannel` | Reading/writing data over a TCP connection |
+| `DatagramChannel` | Sending/receiving UDP datagrams |
+| `ByteBuffer` | Holding data and managing `position`, `limit`, `capacity` |
+| `Selector` and `SelectionKey` | Monitoring multiple registered channels and readiness states such as `OP_ACCEPT`, `OP_READ`, `OP_WRITE` |
 
-Một `SocketChannel` chỉ hoạt động ở chế độ không chặn khi đã được cấu hình thích hợp, chẳng hạn `configureBlocking(false)`. Với mô hình selector, `select()` thông báo channel **sẵn sàng** thực hiện một số thao tác; nó không có nghĩa rằng Java đã tự đọc, phân khung và giải mã xong một thông điệp. Lệnh `read()` có thể trả về số byte nhỏ hơn mong muốn, trả về `0` trong chế độ không chặn hoặc `-1` khi đầu kia đóng luồng đọc.
+A `SocketChannel` operates in non-blocking mode only when properly configured, such as via `configureBlocking(false)`. With the selector model, `select()` notifies that a channel is **ready** to perform certain operations; it does not mean Java has automatically read, framed, and decoded a complete message. A `read()` call may return fewer bytes than desired, return `0` in non-blocking mode, or return `-1` when the peer closes the read stream.
 
-Đoạn mã sau cho thấy cấu trúc điều phối kết nối ở tầng NIO. Đây là **khung minh họa**, chưa phải echo server hoàn chỉnh:
+The snippet below shows connection orchestration structure at the NIO level. This is an **illustrative skeleton**, not a complete echo server:
 
 ~~~java
 try (Selector selector = Selector.open();
@@ -73,41 +73,41 @@ try (Selector selector = Selector.open();
                     client.register(selector, SelectionKey.OP_READ);
                 }
             } else if (key.isReadable()) {
-                // Tự đọc ByteBuffer; xử lý read() == 0 hoặc -1.
-                // Tự ghép frame, xử lý lỗi và lưu dữ liệu chưa ghi hết.
-                // Tự đăng ký OP_WRITE khi cần ghi tiếp.
+                // Manually read ByteBuffer; handle read() == 0 or -1.
+                // Manually reassemble frames, handle errors, and save unwritten data.
+                // Manually register OP_WRITE when further writing is needed.
             }
         }
     }
 }
 ~~~
 
-Các import cho phần khung gồm `java.net.InetSocketAddress`, `java.nio.channels.*` và `java.util.Iterator`. Khi triển khai thật, cần thêm quản lý bộ đệm cho từng kết nối, đóng channel, xử lý dữ liệu dở dang, cập nhật interest set an toàn giữa các luồng, viết tiếp khi socket chưa nhận hết dữ liệu và cơ chế giới hạn hàng đợi.
+Imports for the skeleton include `java.net.InetSocketAddress`, `java.nio.channels.*`, and `java.util.Iterator`. In a real implementation, you must add per-connection buffer management, channel closing, handling partial data, thread-safe interest-set updates, continuing writes when the socket has not accepted all bytes, and queue-bounding mechanisms.
 
-Không nên đánh đồng toàn bộ Java NIO với “mọi hoạt động đều bất đồng bộ”. NIO có cả channel chặn, channel không chặn và các API bất đồng bộ riêng như `AsynchronousSocketChannel`. Mô hình `Selector` là mô hình **readiness**: ứng dụng nhận biết lúc nào nên thử I/O; nó khác về giao diện với completion callback của API bất đồng bộ.
+Do not equate all of Java NIO with "every operation is asynchronous." NIO includes blocking channels, non-blocking channels, and separate asynchronous APIs such as `AsynchronousSocketChannel`. The `Selector` model is a **readiness** model: the application learns when to attempt I/O; its interface differs from completion callbacks in asynchronous APIs.
 
-## 3. Netty bổ sung gì trên nền I/O?
+## 3. What Does Netty Add on Top of I/O?
 
-Netty cung cấp các thành phần thường phải tự xây khi sử dụng `Selector` trực tiếp:
+Netty provides the components that typically must be built manually when using `Selector` directly:
 
-| Thành phần Netty | Ý nghĩa |
+| Netty Component | Meaning |
 | --- | --- |
-| `ServerBootstrap` / `Bootstrap` | Cấu hình và khởi tạo TCP server, TCP client hoặc các loại channel phù hợp |
-| `Channel` | Đại diện cho một endpoint/kết nối hoặc một transport được quản lý bởi Netty |
-| `EventLoopGroup` / `EventLoop` | Quản lý các vòng lặp xử lý sự kiện I/O, thực thi task và lịch chạy |
-| `ChannelPipeline` / `ChannelHandler` | Tách từng bước xử lý inbound/outbound, lỗi và sự kiện |
-| Codec / frame decoder | Chuyển luồng byte thành frame hoặc đối tượng có nghĩa, và ngược lại |
-| `ByteBuf` | Bộ đệm có chỉ số đọc/ghi riêng, hỗ trợ cấp phát và tái sử dụng hiệu quả |
-| `ChannelFuture`, `ChannelPromise` | Theo dõi thành công/thất bại của thao tác bất đồng bộ |
-| `SslHandler`, `EmbeddedChannel` | Tích hợp TLS và kiểm thử handler/pipeline không cần socket thật |
+| `ServerBootstrap` / `Bootstrap` | Configures and initializes TCP servers, TCP clients, or appropriate channel types |
+| `Channel` | Represents an endpoint/connection or transport managed by Netty |
+| `EventLoopGroup` / `EventLoop` | Manages I/O event-processing loops, task execution, and scheduling |
+| `ChannelPipeline` / `ChannelHandler` | Separates individual inbound/outbound processing steps, errors, and events |
+| Codecs / frame decoders | Converts a byte stream into frames or meaningful objects, and vice versa |
+| `ByteBuf` | Buffer with separate read/write indices, supporting efficient allocation and reuse |
+| `ChannelFuture`, `ChannelPromise` | Tracks success/failure of asynchronous operations |
+| `SslHandler`, `EmbeddedChannel` | Integrates TLS and tests handlers/pipelines without real sockets |
 
-Với transport NIO phổ biến, `NioEventLoopGroup` kết hợp với `NioServerSocketChannel`, `NioSocketChannel` hoặc `NioDatagramChannel`. Netty cũng có transport native phù hợp với từng nền tảng, nhưng việc có sẵn transport đó tùy hệ điều hành, dependency và cấu hình triển khai.
+With the common NIO transport, `NioEventLoopGroup` pairs with `NioServerSocketChannel`, `NioSocketChannel`, or `NioDatagramChannel`. Netty also offers platform-appropriate native transports, though availability depends on the OS, dependencies, and deployment setup.
 
-Netty **không tự biến byte thành thông điệp nghiệp vụ**. Ứng dụng vẫn phải xác định cách phân khung, schema thông điệp, kiểm tra dữ liệu, xác thực, phân quyền, timeout và cách phản hồi lỗi. Netty giúp tổ chức và tái sử dụng các cơ chế xử lý đó.
+Netty **does not automatically turn bytes into business messages**. The application must still define framing, message schemas, data validation, authentication, authorization, timeouts, and error responses. Netty helps organize and reuse those processing mechanisms.
 
-### Dòng dữ liệu qua pipeline
+### Data Flow Through the Pipeline
 
-Ví dụ một giao thức TCP đơn giản: client gửi dòng `PING\n`, server trả `PONG\n`.
+Consider a simple TCP protocol: the client sends a `PING\n` line, and the server replies `PONG\n`.
 
 ~~~text
 TCP socket
@@ -116,23 +116,23 @@ TCP socket
 NioSocketChannel
    |
    v
-LineBasedFrameDecoder   --> xác định ranh giới từng dòng
+LineBasedFrameDecoder   --> identifies each line's boundaries
    |
    v
-StringDecoder           --> ByteBuf thành String UTF-8
+StringDecoder           --> ByteBuf into UTF-8 String
    |
    v
-Handler nghiệp vụ       --> "PING" thành "PONG\n"
+Business handler        --> "PING" into "PONG\n"
    |
    v
-StringEncoder           --> String thành byte gửi ra TCP
+StringEncoder           --> String into bytes sent over TCP
 ~~~
 
-Ở NIO trực tiếp, ứng dụng phải tự lưu byte khi mới nhận được nửa chuỗi `PI`, ghép với `NG\n` ở lần đọc kế tiếp và chỉ khi đó mới xử lý `PING`. Ở Netty, `LineBasedFrameDecoder` giải quyết phần phân khung trước khi gọi handler nghiệp vụ.
+With raw NIO, the application must store bytes itself when only half of `"PI"` arrives, combine them with `"NG\n"` on the next read, and only then process `"PING"`. In Netty, `LineBasedFrameDecoder` resolves framing before invoking the business handler.
 
-### Ví dụ Netty: TCP server xử lý thông điệp theo dòng
+### Netty Example: Line-Based TCP Server
 
-Ví dụ dành cho Netty 4.x, với các module Netty tương ứng có mặt trong classpath:
+Example targeting Netty 4.x, with the corresponding Netty modules present on the classpath:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -195,25 +195,25 @@ public final class LineProtocolServer {
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. `bossGroup` nhận kết nối mới; `workerGroup` phụ trách I/O của các channel con.
-2. Mỗi channel có pipeline của riêng nó. Decoder giữ dữ liệu cho đến khi gặp dấu xuống dòng hoặc vượt giới hạn frame.
-3. `SimpleChannelInboundHandler<String>` nhận một thông điệp đã giải mã, thay vì tự xử lý `Selector` và `ByteBuffer`.
-4. `writeAndFlush()` khởi tạo thao tác ghi theo cơ chế bất đồng bộ của Netty; có thể gắn listener lên `ChannelFuture` để theo dõi lỗi ghi trong hệ thống thực tế.
-5. `closeFuture()` đợi channel server đóng; `shutdownGracefully()` giải phóng event loop khi kết thúc.
+1. `bossGroup` accepts new connections; `workerGroup` handles I/O for child channels.
+2. Each channel has its own pipeline. The decoder buffers data until a newline arrives or the frame limit is exceeded.
+3. `SimpleChannelInboundHandler<String>` receives a single decoded message instead of managing `Selector` and `ByteBuffer` directly.
+4. `writeAndFlush()` initiates an asynchronous Netty write operation; listeners can be attached to `ChannelFuture` to monitor write errors in production systems.
+5. `closeFuture()` waits for the server channel to close; `shutdownGracefully()` releases the event loops on exit.
 
-Ví dụ xử lý một giao thức demo, chưa bao gồm xác thực, hạn mức kết nối, idle timeout, TLS, điều tiết tải hoặc khả năng vận hành sản xuất. Không chạy đồng thời ví dụ NIO và Netty trên cùng cổng 9000.
+The example handles a demo protocol and omits authentication, connection quotas, idle timeouts, TLS, load throttling, or production-grade operations. Do not run the NIO and Netty examples simultaneously on the same port 9000.
 
-## 4. Thư viện giao thức cấp cao làm gì?
+## 4. What Do High-Level Protocol Libraries Do?
 
-Một thư viện cấp cao thường cung cấp API đã hiểu **khái niệm của giao thức cụ thể**, ví dụ:
+A high-level library typically exposes APIs that already understand **concepts of a specific protocol**, for example:
 
-- **JDK `java.net.http.HttpClient`:** tạo HTTP request, xử lý HTTP response, HTTPS, HTTP/2 và WebSocket client mà không trực tiếp thao tác với TCP frame hoặc selector.
-- **gRPC Java:** định nghĩa dịch vụ và thông điệp bằng Protocol Buffers, gọi phương thức RPC, hỗ trợ streaming, deadline, metadata và status của gRPC. Một lựa chọn transport của gRPC Java dựa trên Netty, nhưng code nghiệp vụ thường dùng stub và message.
-- **Spring WebClient / Spring WebFlux:** cung cấp mô hình lập trình HTTP ở mức request, response và luồng dữ liệu reactive. Reactor Netty là một engine thường được dùng ở dưới, tùy cấu hình và môi trường chạy.
+- **JDK `java.net.http.HttpClient`:** creates HTTP requests, handles HTTP responses, HTTPS, HTTP/2, and WebSocket clients without directly interacting with TCP frames or selectors.
+- **gRPC Java:** defines services and messages with Protocol Buffers, invokes RPC methods, and supports streaming, deadlines, metadata, and gRPC statuses. One transport option of gRPC Java is built on Netty, yet business code normally uses stubs and messages.
+- **Spring WebClient / Spring WebFlux:** provides an HTTP programming model at the request, response, and reactive data-stream level. Reactor Netty is a commonly used engine underneath, depending on configuration and runtime environment.
 
-Ví dụ gọi một HTTP API bằng thư viện chuẩn Java (JDK 11 trở lên):
+Example calling an HTTP API with the Java standard library (JDK 11 or later):
 
 ~~~java
 import java.net.URI;
@@ -236,96 +236,96 @@ response.thenAccept(result ->
 );
 ~~~
 
-Đây là ví dụ sử dụng một endpoint minh họa, không yêu cầu dịch vụ đó đang tồn tại. API `sendAsync()` trả về `CompletableFuture`; ứng dụng thực phải quản lý vòng đời chương trình, timeout và xử lý lỗi của future. Để **gọi HTTP API chuẩn**, lập trình viên không cần tự tạo Netty pipeline hoặc tự triển khai HTTP parser.
+This example uses an illustrative endpoint and does not require that service to exist. The `sendAsync()` API returns a `CompletableFuture`; a real application must manage program lifecycle, timeouts, and future error handling. To **call a standard HTTP API**, a developer does not need to build a Netty pipeline or implement an HTTP parser manually.
 
-Không có một thư viện giao thức cấp cao duy nhất phù hợp với mọi giao thức tùy biến. Nếu thiết kế giao thức nhị phân riêng cho game server hoặc gateway thiết bị, Netty thường đưa ra mức kiểm soát thích hợp hơn một HTTP client hay gRPC stub.
+No single high-level protocol library fits every custom protocol. If designing a proprietary binary protocol for a game server or device gateway, Netty usually offers more suitable control than an HTTP client or gRPC stub.
 
-## 5. So sánh theo trách nhiệm kỹ thuật
+## 5. Comparison by Technical Responsibility
 
-| Tiêu chí | Java NIO trực tiếp | Netty | Thư viện giao thức cấp cao |
+| Criterion | Direct Java NIO | Netty | High-Level Protocol Library |
 | --- | --- | --- | --- |
-| Mức trừu tượng | Channel, buffer, readiness/completion API | Channel, event loop, pipeline, codec | Request/response, RPC, message hoặc stream theo giao thức |
-| Thiết lập kết nối | Tự quản lý channel và selector/task I/O | Bootstrap, event loop, channel lifecycle | Thường ẩn phần lớn chi tiết kết nối |
-| Nhận dữ liệu TCP | Đọc `ByteBuffer`, tự xử lý dữ liệu thiếu | `ByteBuf`, frame decoder và handler | Nhận đối tượng thông điệp đã được parse |
-| Ghi dữ liệu | Theo dõi dữ liệu ghi chưa hết và `OP_WRITE` khi dùng selector | `write()`, `flush()`, `ChannelFuture`, hàng đợi ghi | Gửi request/message; chi tiết flush thường do thư viện quyết định |
-| Xử lý giao thức | Tự xây hoặc ghép library codec | Có nhiều codec, nhưng vẫn phải thiết kế logic ứng dụng | Hiểu ngữ nghĩa của giao thức mà thư viện hỗ trợ |
-| Quản lý thread | Ứng dụng tự thiết kế | EventLoopGroup và executor tùy cấu hình | Thư viện/framework quyết định hoặc cung cấp API cấu hình |
-| Bộ nhớ và ownership | Thường thao tác `ByteBuffer` | `ByteBuf` có thể reference-counted | Thường làm việc với object/stream, tùy API vẫn phải quản lý tài nguyên |
-| TLS | Tự tích hợp `SSLEngine`/giải pháp khác khi dùng NIO mức thấp | `SslHandler` tích hợp vào pipeline | Thường hỗ trợ HTTPS/TLS qua cấu hình client/server |
-| Kiểm thử | Tự dựng channel/socket hoặc lớp giả lập | Có `EmbeddedChannel` cho handler/pipeline | Test request, stub, mock hoặc server tích hợp |
-| Phù hợp nhất | Học cơ chế I/O, cần kiểm soát cực thấp hoặc phát triển hạ tầng | TCP/UDP tùy biến, gateway, server có nhiều kết nối, protocol engine | Hệ thống đã dùng giao thức chuẩn như HTTP, gRPC |
+| Abstraction level | Channels, buffers, readiness/completion APIs | Channels, event loops, pipelines, codecs | Protocol-specific requests/responses, RPCs, messages, or streams |
+| Connection setup | Manually manage channels and selector/I/O tasks | Bootstrap, event loops, channel lifecycle | Usually hides most connection details |
+| Receiving TCP data | Read `ByteBuffer`, manually handle incomplete data | `ByteBuf`, frame decoders, and handlers | Receive already-parsed message objects |
+| Writing data | Track partially written data and `OP_WRITE` with selector | `write()`, `flush()`, `ChannelFuture`, write queue | Send requests/messages; flush details usually handled by library |
+| Protocol handling | Build yourself or assemble codec libraries | Many codecs available, yet application logic must still be designed | Understands semantics of the supported protocol |
+| Thread management | Application designs it itself | `EventLoopGroup` and configurable executors | Decided by library/framework or exposed via config API |
+| Memory & ownership | Typically manipulates `ByteBuffer` | `ByteBuf` may be reference-counted | Usually works with objects/streams; some APIs still require resource cleanup |
+| TLS | Manually integrate `SSLEngine`/other solutions in low-level NIO | `SslHandler` integrated into pipeline | Typically supports HTTPS/TLS via client/server config |
+| Testing | Build mock channels/sockets or harnesses yourself | Provides `EmbeddedChannel` for handlers/pipelines | Test requests, stubs, mocks, or integration servers |
+| Best suited for | Learning I/O internals, ultra-low-level control, or building infrastructure | Custom TCP/UDP, gateways, high-connection servers, protocol engines | Systems using standard protocols such as HTTP or gRPC |
 
-Netty nằm ở giữa mức cơ sở của NIO và các API nghiệp vụ. Nó giảm nhiều phần công việc hạ tầng nhưng vẫn cho phép can thiệp sâu vào kết nối, bộ đệm, codec và luồng sự kiện.
+Netty sits between raw NIO primitives and business-level APIs. It eliminates much of the infrastructure boilerplate while still allowing deep control over connections, buffers, codecs, and event flows.
 
-## 6. Những khác biệt dễ gây lỗi khi triển khai
+## 6. Differences That Commonly Cause Bugs in Implementation
 
-### 6.1. Một lần đọc TCP không tương ứng một thông điệp
+### 6.1. One TCP Read Does Not Equal One Message
 
-TCP là **luồng byte có thứ tự**, không phải hàng đợi các thông điệp riêng biệt. Gửi hai lần `PING\n` có thể được nhận trong một lần đọc, hoặc một dòng có thể bị chia qua nhiều lần đọc. Điều này đúng với cả Java NIO và Netty.
+TCP is an **ordered byte stream**, not a queue of distinct messages. Sending `PING\n` twice may be received in a single read, or a single line may be split across multiple reads. This holds true for both Java NIO and Netty.
 
-Cần chọn cơ chế phân khung phù hợp: dấu phân cách dòng, độ dài cố định, tiền tố độ dài hoặc parser theo giao thức. Trong Netty, các lớp như `LineBasedFrameDecoder` và `LengthFieldBasedFrameDecoder` có thể giúp, nhưng cấu hình phải khớp chính xác định dạng gửi/nhận và đặt giới hạn kích thước thông điệp.
+Choose an appropriate framing mechanism: line delimiters, fixed lengths, length prefixes, or protocol-specific parsers. In Netty, classes such as `LineBasedFrameDecoder` and `LengthFieldBasedFrameDecoder` help, provided their configuration matches the send/receive format exactly and enforces message size limits.
 
-### 6.2. Event loop không có nghĩa là không tồn tại thread
+### 6.2. An Event Loop Does Not Mean Threads Do Not Exist
 
-Netty vận hành I/O bằng các thread event loop; một channel thường gắn với một event loop trong vòng đời được đăng ký của nó. Một handler chặn event loop bằng `Thread.sleep()`, truy vấn JDBC đồng bộ hoặc gọi mạng chặn kéo dài có thể làm chậm cả các channel khác trên cùng vòng lặp.
+Netty drives I/O using event loop threads; a channel typically stays bound to one event loop for the duration of its registration. A handler blocking an event loop with `Thread.sleep()`, synchronous JDBC queries, or long blocking network calls can slow down all other channels sharing that same loop.
 
-Đưa công việc chặn hoặc tính toán dài sang executor thích hợp và thiết kế điểm trả kết quả an toàn. Với NIO trực tiếp, trách nhiệm tổ chức thread và tránh chặn vòng lặp do ứng dụng tự đảm nhận. Thư viện cấp cao cũng có thể sử dụng event loop ở tầng triển khai, nên vẫn phải đọc hợp đồng thread của framework.
+Move blocking or long-running computation onto an appropriate executor and design a safe point to return results. With raw NIO, organizing threads and avoiding blocking the loop is entirely the application's responsibility. High-level libraries may also use event loops under the hood, so always check the framework's threading contract.
 
-### 6.3. `ByteBuffer` và `ByteBuf` có quy tắc khác nhau
+### 6.3. `ByteBuffer` and `ByteBuf` Follow Different Rules
 
-`ByteBuffer` dùng `position`, `limit` và thao tác như `flip()`, `compact()` để chuyển giữa trạng thái đọc/ghi. `ByteBuf` dùng `readerIndex` và `writerIndex`; một số loại buffer được quản lý theo **reference counting**.
+`ByteBuffer` uses `position`, `limit`, and operations like `flip()`, `compact()` to switch between read/write modes. `ByteBuf` uses separate `readerIndex` and `writerIndex`; certain buffer types are managed by **reference counting**.
 
-Ở Netty, khi một handler giữ `ByteBuf` để xử lý bất đồng bộ hoặc chuyển quyền sở hữu, cần hiểu lúc nào `retain()`/`release()` là cần thiết. `SimpleChannelInboundHandler` mặc định tự giải phóng thông điệp inbound thuộc kiểu nó xử lý sau `channelRead0()`, nếu đó là đối tượng reference-counted. Ví dụ server phía trên nhận `String` nên không cần tự gọi `release()`.
+In Netty, when a handler retains a `ByteBuf` for asynchronous processing or transfers ownership, you must understand when `retain()`/`release()` is needed. `SimpleChannelInboundHandler` auto-releases inbound messages of its handled type after `channelRead0()` by default, if they are reference-counted objects. The server example above receives a `String`, so it does not need to call `release()` manually.
 
-Không tùy tiện giữ tham chiếu đến `ByteBuf` sau khi handler đã giải phóng, và cũng không giải phóng hai lần; lỗi ownership có thể gây memory leak hoặc lỗi truy cập buffer đã được thu hồi.
+Do not arbitrarily hold references to a `ByteBuf` after the handler has released it, and do not release twice; ownership bugs can cause memory leaks or access-after-release errors.
 
-### 6.4. “Async write” không bảo đảm dữ liệu lập tức tới bên nhận
+### 6.4. "Async Write" Does Not Guarantee Immediate Delivery to the Receiver
 
-Trong Netty, `writeAndFlush()` trả về future; thời điểm future hoàn tất không đồng nghĩa ứng dụng ở đầu kia đã xử lý nghiệp vụ thành công. TCP còn có bộ đệm hệ điều hành, mạng và logic ứng dụng bên nhận.
+In Netty, `writeAndFlush()` returns a future; when that future completes does not mean the application on the other end has successfully processed the business work. TCP also involves OS buffers, the network, and receiver-side application logic.
 
-Nếu đầu ra chậm hơn đầu vào, hàng đợi ghi có thể tăng. Netty có `Channel.isWritable()`, sự kiện `channelWritabilityChanged()` và cơ chế watermarks để hỗ trợ backpressure ở cấp channel; ứng dụng vẫn phải quyết định tạm ngưng đọc, giới hạn yêu cầu, gom/bỏ thông điệp hoặc phản hồi quá tải theo giao thức. Với NIO trực tiếp, ứng dụng tự quản lý hàng đợi ghi và trạng thái `OP_WRITE`. Ở thư viện cấp cao, backpressure hoặc flow control phụ thuộc đặc tính giao thức và API đang dùng.
+If output is slower than input, write queues can grow. Netty provides `Channel.isWritable()`, the `channelWritabilityChanged()` event, and watermarks to support channel-level backpressure; the application must still decide whether to pause reading, rate-limit requests, coalesce/drop messages, or signal overload per the protocol. With raw NIO, the application manually manages write queues and `OP_WRITE` interest. In high-level libraries, backpressure or flow control depends on the protocol characteristics and API in use.
 
-### 6.5. TLS và UDP không tự thay đổi bản chất giao thức
+### 6.5. TLS and UDP Do Not Automatically Change Protocol Semantics
 
-Netty cho phép thêm `SslHandler` vào pipeline TLS cho transport hỗ trợ, nhưng việc cấu hình chứng chỉ, trust, hostname verification ở phía client và xác thực vẫn là trách nhiệm của hệ thống. Một HTTP client thường đóng gói phần kết nối HTTPS tiện dụng hơn.
+Netty lets you add `SslHandler` to the pipeline for TLS on supported transports, yet configuring certificates, trust stores, client-side hostname verification, and authentication remains the system's responsibility. An HTTP client typically packages HTTPS connection setup more conveniently.
 
-Netty hỗ trợ cả TCP và UDP thông qua channel/transport phù hợp. **UDP** gửi/nhận datagram, không có kết nối luồng TCP và không tự bảo đảm thứ tự, tin cậy hay chống trùng lặp. Chọn Netty không khiến UDP tự có các bảo đảm ấy; nếu cần, giao thức ứng dụng hoặc giao thức chuyên dụng phải bổ sung.
+Netty supports both TCP and UDP via appropriate channels/transports. **UDP** sends/receives datagrams without TCP stream connections and does not automatically guarantee ordering, reliability, or deduplication. Choosing Netty does not give UDP those guarantees automatically; if needed, the application protocol or a specialized protocol must add them.
 
-### 6.6. Không có lựa chọn “luôn nhanh nhất”
+### 6.6. No Option Is "Always the Fastest"
 
-Hiệu năng phụ thuộc giao thức, số lượng kết nối, kích thước message, chi phí codec, allocation, GC, direct memory, TLS, backpressure, kernel và cách triển khai. Việc tự viết NIO có thể nhanh trong một bài toán rất hẹp nhưng chi phí bảo trì và xử lý cạnh tranh cao; Netty có overhead trừu tượng nhưng tiết kiệm nhiều lỗi hạ tầng. Thư viện cấp cao đôi khi có thêm chi phí serialization và middleware, đổi lại cung cấp các tính năng giao thức cần thiết.
+Performance depends on the protocol, connection count, message size, codec overhead, allocations, GC, direct memory, TLS, backpressure, kernel tuning, and deployment. Hand-written NIO may be fast for a very narrow problem yet carries high maintenance and concurrency costs; Netty adds abstraction overhead while preventing many infrastructure bugs. High-level libraries sometimes introduce extra serialization and middleware costs in exchange for providing necessary protocol features.
 
-So sánh công bằng cần đo cùng workload và cùng mục tiêu: throughput, p95/p99 latency, CPU, bộ nhớ, số kết nối, hành vi khi client chậm và hiệu quả sau khi bật TLS.
+A fair comparison requires measuring identical workloads and targets: throughput, p95/p99 latency, CPU, memory, connection count, behavior with slow clients, and impact after enabling TLS.
 
-## 7. Chọn công cụ theo bài toán
+## 7. Choosing the Tool Based on the Problem
 
-| Tình huống | Lựa chọn khởi đầu hợp lý | Vì sao |
+| Scenario | Reasonable Starting Choice | Why |
 | --- | --- | --- |
-| Viết chương trình chỉ gọi REST/HTTP API của bên thứ ba | `HttpClient` hoặc HTTP client cấp cao phù hợp | Có sẵn HTTP semantics, TLS, request/response và API xử lý lỗi |
-| Xây hệ thống microservice giao tiếp qua RPC định nghĩa bằng protobuf | gRPC Java | Có sẵn schema, stub, streaming và quy ước RPC |
-| Xây gateway TCP nhị phân tùy biến, xử lý nhiều kết nối | Netty | Cần frame decoder, event loop, channel lifecycle và kiểm soát buffer |
-| Xây UDP gateway nhận datagram từ thiết bị | Netty hoặc `DatagramChannel`, tùy độ phức tạp | Cần điều khiển datagram và xử lý luồng sự kiện tùy biến |
-| Học sâu hoạt động của multiplexing/selector hoặc viết hạ tầng I/O chuyên biệt | Java NIO trực tiếp | Kiểm soát được từng thao tác readiness, buffer và interest set |
-| Xây HTTP server trong ứng dụng đã dùng framework web | Framework HTTP đang sử dụng | Routing, validation, auth, middleware, observability đã sẵn có |
-| Xây HTTP server có phần mở rộng Netty handler hoặc protocol chuyển đổi riêng | Netty hoặc framework chạy trên Netty | Cần can thiệp tầng channel, codec hoặc handler |
+| Writing a program that only calls third-party REST/HTTP APIs | `HttpClient` or an appropriate high-level HTTP client | Built-in HTTP semantics, TLS, request/response, and error-handling APIs |
+| Building microservices communicating via protobuf-defined RPC | gRPC Java | Built-in schemas, stubs, streaming, and RPC conventions |
+| Building a custom binary TCP gateway handling many connections | Netty | Needs frame decoders, event loops, channel lifecycles, and buffer control |
+| Building a UDP gateway receiving datagrams from devices | Netty or `DatagramChannel`, depending on complexity | Needs datagram control and custom event-stream processing |
+| Deeply studying multiplexing/selectors or writing specialized I/O infra | Direct Java NIO | Control over every readiness operation, buffer, and interest set |
+| Building an HTTP server in an app already using a web framework | The web framework currently in use | Routing, validation, auth, middleware, and observability are already built in |
+| Building an HTTP server with custom Netty handlers or protocol upgrades | Netty or a Netty-based framework | Needs intervention at the channel, codec, or handler level |
 
-Có thể dùng đồng thời nhiều lựa chọn: ứng dụng cung cấp gRPC cho nghiệp vụ, dùng Netty bên dưới và dùng Java NIO tại tầng transport; hoặc hệ thống có HTTP API thông thường bên cạnh một TCP gateway riêng viết bằng Netty.
+Multiple options can be used together: an application exposes gRPC for business logic, uses Netty underneath, and uses Java NIO at the transport layer; or a system runs a standard HTTP API alongside a dedicated TCP gateway written in Netty.
 
-### Bốn câu hỏi trước khi quyết định
+### Four Questions Before Deciding
 
-1. **Ứng dụng cần hiểu giao thức nào?** HTTP/gRPC chuẩn hay định dạng thông điệp TCP/UDP tự thiết kế?
-2. **Cần kiểm soát ở tầng nào?** Chỉ request/response, hay cần channel lifecycle, framing, write queue và transport?
-3. **Nhóm phát triển có sẵn hạ tầng gì?** Framework web, monitoring, security và công cụ test hiện có có thể giải quyết phần lớn yêu cầu hay không?
-4. **Đã đo các yêu cầu phi chức năng chưa?** Tải kết nối, độ trễ, memory, timeout, client chậm và khả năng vận hành có thể thay đổi lựa chọn.
+1. **Which protocol does the application need to understand?** Standard HTTP/gRPC, or a custom-designed TCP/UDP message format?
+2. **At what layer is control required?** Only request/response, or channel lifecycle, framing, write queues, and transport?
+3. **What infrastructure does the team already have?** Can existing web frameworks, monitoring, security, and testing tools satisfy most requirements?
+4. **Have non-functional requirements been measured?** Connection load, latency, memory, timeouts, slow clients, and operability can alter the choice.
 
-## 8. Kiểm tra lại cách hiểu qua tình huống
+## 8. Verifying Understanding Through a Scenario
 
-Một hệ thống có 30.000 thiết bị giữ kết nối TCP, mỗi thiết bị gửi gói nhị phân gồm tiền tố độ dài, mã lệnh và payload. Hệ thống phải hạn chế bộ nhớ khi có thiết bị gửi nhanh hơn tốc độ xử lý.
+A system has 30,000 devices maintaining TCP connections, each sending binary packets with a length prefix, command code, and payload. The system must bound memory when some devices send faster than the processing rate.
 
-- Với **Java NIO**, nhóm tự quản lý kết nối, `Selector`, buffer theo thiết bị, xử lý frame chưa hoàn chỉnh và hàng đợi ghi.
-- Với **Netty**, nhóm có thể dùng `LengthFieldBasedFrameDecoder`, codec nhị phân, handler nghiệp vụ, `EventLoop` và cơ chế kiểm soát khả năng ghi. Nhóm vẫn phải xác định độ dài hợp lệ, giới hạn tải, ownership của `ByteBuf` và quy tắc timeout.
-- Với một **thư viện HTTP hoặc gRPC cấp cao**, chỉ hợp lý nếu thiết bị thực sự hỗ trợ giao thức đó hoặc có một gateway chuyển đổi phía trước. Các API này không tự hiểu định dạng TCP nhị phân riêng.
+- With **Java NIO**, the team manually manages connections, `Selector`, per-device buffers, incomplete frames, and write queues.
+- With **Netty**, the team can use `LengthFieldBasedFrameDecoder`, binary codecs, business handlers, `EventLoop`, and writability controls. The team still has to validate acceptable lengths, load limits, `ByteBuf` ownership, and timeout rules.
+- With a **high-level HTTP or gRPC library**, it only makes sense if devices actually support that protocol or sit behind a translating gateway in front. Those APIs do not understand custom binary TCP formats out of the box.
 
-Nếu cùng ứng dụng chỉ cần **gửi yêu cầu HTTPS đến dịch vụ thanh toán**, nên bắt đầu từ HTTP client phù hợp; tự ghép request HTTP bằng socket Netty làm tăng đáng kể trách nhiệm về giao thức mà không tạo giá trị thiết yếu.
+If that same application only needs to **send HTTPS requests to a payment service**, it should start with an appropriate HTTP client; assembling HTTP requests manually over Netty sockets significantly increases protocol responsibility without delivering essential value.
 
-**Điểm cần nhớ:** Java NIO là bộ công cụ I/O nền tảng; Netty là framework tổ chức I/O bất đồng bộ và xử lý giao thức; thư viện cấp cao cung cấp API theo một giao thức cụ thể. Chọn tầng trừu tượng thấp nhất mà bài toán **thực sự cần kiểm soát**, đồng thời tận dụng các tầng cao hơn khi chúng đã giải quyết đúng yêu cầu.
+**Key takeaway:** Java NIO is the foundational I/O toolkit; Netty is a framework for organizing asynchronous I/O and protocol processing; high-level libraries provide protocol-specific APIs. Pick the lowest abstraction layer the problem **actually needs to control**, while leveraging higher layers whenever they already solve the requirements well.

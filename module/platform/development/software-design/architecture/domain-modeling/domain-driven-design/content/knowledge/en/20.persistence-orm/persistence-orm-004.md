@@ -1,71 +1,71 @@
-# Quan hệ sở hữu, cascade và orphan removal theo vòng đời nghiệp vụ
+# Ownership, Cascade, and Orphan Removal by Business Lifecycle
 
-Trong một mô hình miền, một đối tượng có thể chứa hoặc liên kết với nhiều đối tượng khác. Ví dụ, đơn hàng có các dòng hàng; hồ sơ khách hàng có các địa chỉ; dự án có các công việc; tài khoản có các giao dịch. Khi lưu những quan hệ này bằng ORM, nhóm thường gặp các cấu hình `cascade`, `orphanRemoval` và các tùy chọn xóa liên quan.
+In a domain model, an object can contain or associate with many other objects. For example, an order has order lines; a customer profile has addresses; a project has tasks; an account has transactions. When persisting these relationships with an ORM, teams often encounter `cascade`, `orphanRemoval`, and related deletion options.
 
-Những cấu hình đó có thể làm cho việc lưu và xóa dữ liệu thuận tiện, nhưng cũng có thể xóa nhầm dữ liệu hoặc làm mất lịch sử nếu quan hệ lưu trữ không phản ánh đúng vòng đời nghiệp vụ. Trong Domain-Driven Design (DDD), cần xác định đối tượng nào thực sự sở hữu vòng đời của đối tượng khác, đối tượng nào chỉ tham chiếu, aggregate root nào kiểm soát thay đổi và dữ liệu nào phải được giữ lại sau khi một quy trình kết thúc.
+Those settings can make saving and deleting data convenient, but they can also delete data by mistake or lose history if persistence relationships do not accurately reflect the business lifecycle. In Domain-Driven Design (DDD), you must determine which object truly owns another object's lifecycle, which objects are merely referenced, which aggregate root controls changes, and which data must be retained after a process ends.
 
-Một điểm cần phân biệt rõ: **ownership trong mô hình nghiệp vụ không đồng nghĩa với owning side trong ánh xạ JPA**. Tương tự, cascade của ORM là cơ chế lan truyền thao tác persistence, không tự quyết định chính sách nghiệp vụ. Bài học này giải thích cách phối hợp các khái niệm đó theo vòng đời của đối tượng, với ví dụ Java/JPA và các tình huống thường gặp.
+One crucial distinction: **ownership in the business model is not synonymous with the owning side in JPA mapping**. Likewise, ORM cascade is a mechanism for propagating persistence operations; it does not decide business policy by itself. This lesson explains how to align those concepts with object lifecycles, using Java/JPA examples and common scenarios.
 
-## 1. Bắt đầu từ vòng đời nghiệp vụ, không bắt đầu từ annotation
+## 1. Start from the Business Lifecycle, Not from Annotations
 
-Trước khi cấu hình `CascadeType.REMOVE` hoặc `orphanRemoval = true`, hãy hỏi nghiệp vụ điều gì xảy ra khi đối tượng cha được kết thúc hoặc khi một đối tượng con không còn liên kết với cha.
+Before configuring `CascadeType.REMOVE` or `orphanRemoval = true`, ask the business what happens when a parent object ends or when a child object is no longer linked to the parent.
 
-Ví dụ, với đơn hàng:
+For example, with an order:
 
-- Một `OrderLine` trong đơn nháp thường không có ý nghĩa độc lập ngoài đơn hàng.
-- Khi người dùng bỏ một dòng hàng khỏi đơn nháp, dòng đó có thể được loại bỏ khỏi aggregate.
-- Khi đơn đã xác nhận, việc bỏ một dòng hàng có thể cần quy trình điều chỉnh hoặc hủy một phần thay vì xóa trực tiếp.
-- Khi đơn đã phát sinh hóa đơn, thanh toán hoặc vận đơn, việc xóa đơn có thể không được phép vì cần giữ lịch sử giao dịch.
+- An `OrderLine` in a draft order usually has no independent meaning outside the order.
+- When a user removes a line from a draft order, that line can be removed from the aggregate.
+- Once an order is confirmed, removing a line may require an amendment or partial cancellation workflow instead of direct deletion.
+- Once an order has generated invoices, payments, or shipments, deleting the order may not be permitted because transaction history must be preserved.
 
-Như vậy, cùng một quan hệ `Order` - `OrderLine` có thể có hành vi khác nhau tùy trạng thái và chính sách. Annotation ORM không thể tự suy ra những quy tắc đó.
+Thus, the exact same `Order` - `OrderLine` relationship can behave differently depending on state and policy. ORM annotations cannot deduce those rules on their own.
 
-Một quy trình phân tích phù hợp thường bắt đầu bằng các câu hỏi:
+A sound analysis process typically starts with these questions:
 
-1. Đối tượng nào sở hữu vòng đời của đối tượng còn lại theo nghiệp vụ?
-2. Đối tượng con có thể tồn tại độc lập sau khi tách khỏi cha không?
-3. Đối tượng bên ngoài có được phép truy cập và thay đổi con trực tiếp không?
-4. Khi cha bị xóa, con cần bị xóa, lưu trữ, chuyển chủ sở hữu hay giữ lại?
-5. Có lịch sử, giao dịch hoặc nghĩa vụ nào ngăn việc xóa không?
-6. Những thay đổi nào phải được thực hiện cùng nhau để bảo vệ invariant?
+1. Which object owns the other object's lifecycle according to the business?
+2. Can the child object exist independently after being detached from the parent?
+3. Are external objects allowed to access and modify the child directly?
+4. When the parent is deleted, should the child be deleted, archived, transferred to a new owner, or retained?
+5. Is there any history, transaction, or obligation that prevents deletion?
+6. Which changes must be executed together to protect invariants?
 
-Chỉ sau khi trả lời những câu hỏi đó, nhóm mới quyết định cách ánh xạ quan hệ và cấu hình cascade.
+Only after answering these questions should the team decide how to map the relationship and configure cascades.
 
-## 2. Ownership nghiệp vụ và association là hai quan hệ khác nhau
+## 2. Business Ownership and Association Are Different Relationships
 
-**Ownership (quan hệ sở hữu)** trong mô hình miền diễn tả việc vòng đời của một đối tượng phụ thuộc vào đối tượng sở hữu. Đối tượng được sở hữu thường chỉ có ý nghĩa trong phạm vi chủ sở hữu và được thay đổi thông qua chủ sở hữu.
+**Ownership** in a domain model expresses that one object's lifecycle depends on the owning object. An owned object typically has meaning only within its owner's scope and is modified through the owner.
 
-**Association/reference (quan hệ liên kết/tham chiếu)** chỉ cho biết hai đối tượng có liên quan hoặc biết đến nhau. Nó không có nghĩa một bên có quyền xóa hoặc điều khiển vòng đời của bên còn lại.
+**Association/reference** only indicates that two objects are related or aware of each other. It does not imply that one side has the right to delete or control the other side's lifecycle.
 
-| Quan hệ | Ý nghĩa nghiệp vụ | Hệ quả khi đối tượng cha kết thúc |
+| Relationship | Business Meaning | Consequence When Parent Ends |
 | --- | --- | --- |
-| Ownership | Đối tượng con phụ thuộc vòng đời và quy tắc của cha | Có thể loại bỏ con cùng cha nếu chính sách cho phép |
-| Association/reference | Hai đối tượng có liên hệ nhưng có vòng đời riêng | Thường giữ đối tượng được tham chiếu hoặc xử lý bằng chính sách riêng |
+| Ownership | Child depends on parent's lifecycle and rules | Child may be removed with parent if policy permits |
+| Association/reference | Two objects are related but have separate lifecycles | Referenced object is usually retained or handled by a separate policy |
 
-### 2.1. Ví dụ quan hệ sở hữu
+### 2.1. Examples of ownership relationships
 
-Một `Order` có thể sở hữu các `OrderLine`. Dòng hàng chỉ có ý nghĩa như một phần của đơn cụ thể. Bên ngoài không nên tải một dòng hàng rồi thay đổi số lượng mà bỏ qua quy tắc của đơn. `Order` aggregate root kiểm soát thêm, sửa và loại bỏ dòng hàng.
+An `Order` may own its `OrderLine` items. An order line only makes sense as part of a specific order. External code should not load an order line and change its quantity while bypassing order rules. The `Order` aggregate root controls adding, modifying, and removing lines.
 
-Một `ShoppingCart` có thể sở hữu các `CartItem` nếu cart item chỉ tồn tại trong giỏ hàng. Khi giỏ bị xóa theo chính sách, các item có thể được loại bỏ cùng nó.
+A `ShoppingCart` may own its `CartItem` instances if cart items exist solely inside the cart. When the cart is deleted per policy, the items can be removed along with it.
 
-### 2.2. Ví dụ quan hệ tham chiếu
+### 2.2. Examples of reference relationships
 
-Một `Order` tham chiếu `CustomerId`, nhưng khách hàng có vòng đời riêng. Xóa đơn nháp không có nghĩa xóa khách hàng.
+An `Order` references `CustomerId`, yet the customer has a separate lifecycle. Deleting a draft order does not mean deleting the customer.
 
-Một `Invoice` có thể tham chiếu `OrderId`, nhưng hóa đơn có vòng đời và yêu cầu lưu trữ riêng. Xóa đơn không nên tự động xóa hóa đơn.
+An `Invoice` may reference `OrderId`, yet the invoice has its own lifecycle and retention requirements. Deleting an order should not automatically delete the invoice.
 
-Một `Student` có thể tham chiếu `Course`; xóa một lượt đăng ký không có nghĩa xóa khóa học hoặc sinh viên. Một `User` có thể được gán vào nhiều `Role`; xóa user không nhất thiết có nghĩa xóa các role dùng chung.
+A `Student` may reference a `Course`; removing an enrollment does not mean deleting the course or the student. A `User` may be assigned to many `Role`s; deleting a user does not necessarily mean deleting shared roles.
 
-### 2.3. Không suy ra ownership từ quan hệ một-nhiều
+### 2.3. Do not infer ownership from a one-to-many relationship
 
-Quan hệ một-nhiều trong UML, object graph hoặc database không tự chứng minh rằng cha sở hữu con. Một khách hàng có nhiều đơn hàng, nhưng các đơn hàng có thể là aggregate độc lập. Một phòng ban có nhiều nhân viên, nhưng nhân viên không nhất thiết phải bị xóa khi phòng ban bị giải thể.
+A one-to-many relationship in UML, an object graph, or a database does not prove that the parent owns the child. A customer has many orders, yet those orders can be independent aggregates. A department has many employees, yet employees do not necessarily get deleted when a department is dissolved.
 
-Hãy xác định vòng đời và quy tắc trước, sau đó mới quyết định quan hệ trong mô hình và database.
+Determine lifecycles and rules first, then decide the relationships in the model and database.
 
-## 3. Aggregate root là ranh giới truy cập và thay đổi
+## 3. The Aggregate Root Is the Access and Mutation Boundary
 
-Trong DDD, aggregate là ranh giới nhất quán gồm một aggregate root cùng các đối tượng nội bộ. Aggregate root bảo vệ invariant và là cổng truy cập từ bên ngoài.
+In DDD, an aggregate is a consistency boundary comprising an aggregate root and its internal objects. The aggregate root protects invariants and acts as the external gateway.
 
-Nếu `OrderLine` thuộc aggregate `Order`, application service nên tải `Order` qua repository rồi gọi `order.removeLine(lineId)`. Nó không nên gọi `orderLineRepository.deleteById(lineId)` để xóa dòng hàng độc lập, vì thao tác đó có thể bỏ qua điều kiện trạng thái, số dòng tối thiểu, tổng tiền hoặc các quy tắc khác của đơn.
+If `OrderLine` belongs to the `Order` aggregate, the application service should load `Order` via its repository and call `order.removeLine(lineId)`. It should not call `orderLineRepository.deleteById(lineId)` to delete an order line independently, because that operation could bypass status checks, minimum line counts, total amounts, or other order rules.
 
 ```text
 Application Service
@@ -80,23 +80,23 @@ Order (Aggregate Root)
         +---- OrderLine B
         +---- OrderLine C
 
-Yêu cầu bỏ OrderLine B
+Request to remove OrderLine B
         |
         v
 Order.removeLine(lineId)
         |
-        +--> kiểm tra trạng thái đơn
-        +--> kiểm tra dòng hàng tồn tại
-        +--> kiểm tra invariant
-        +--> loại bỏ dòng hàng
-        +--> cập nhật dữ liệu dẫn xuất và ghi nhận event nếu cần
+        +--> check order status
+        +--> check line exists
+        +--> check invariants
+        +--> remove line
+        +--> update derived data and record event if needed
 ```
 
-Aggregate root quyết định việc loại bỏ có hợp lệ hay không. ORM sau đó thực hiện lưu hoặc xóa các bản ghi tương ứng theo mapping. Thứ tự này quan trọng: domain model quyết định hành vi; persistence mapping hỗ trợ lưu trạng thái đã được quyết định.
+The aggregate root decides whether removal is valid. The ORM then persists or deletes the corresponding records according to the mapping. This order matters: the domain model decides behavior; persistence mapping helps store the decided state.
 
-### 3.1. Tham chiếu aggregate khác bằng ID
+### 3.1. Referencing other aggregates by ID
 
-Nếu `Order` liên quan đến `Customer`, `Payment` hoặc `Shipment` nhưng các đối tượng đó có vòng đời độc lập, hãy cân nhắc giữ ID thay vì nhúng toàn bộ object graph.
+If `Order` relates to `Customer`, `Payment`, or `Shipment` yet those objects have independent lifecycles, consider holding their IDs rather than embedding the full object graph.
 
 ```java
 public final class Order {
@@ -105,15 +105,15 @@ public final class Order {
 }
 ```
 
-Điều này giới hạn ranh giới aggregate. Xóa `Order` không lan sang `Customer`, `Payment` hoặc `Shipment` chỉ vì chúng được tham chiếu.
+This keeps aggregate boundaries explicit. Deleting `Order` does not cascade to `Customer`, `Payment`, or `Shipment` merely because they are referenced.
 
-## 4. Ownership nghiệp vụ khác owning side của JPA
+## 4. Business Ownership Differs from JPA's Owning Side
 
-Trong JPA, quan hệ hai chiều có một phía được gọi là **owning side**. Đây là phía mà ORM sử dụng để xác định cập nhật quan hệ trong database, thường là phía chứa foreign key. Phía còn lại có thể khai báo `mappedBy` và được gọi là inverse side.
+In JPA, a bidirectional relationship has one side called the **owning side**. This is the side the ORM uses to determine relationship updates in the database, usually the side containing the foreign key. The other side can declare `mappedBy` and is called the inverse side.
 
-Đây là khái niệm ánh xạ persistence, không phải khẳng định bên nào sở hữu vòng đời theo nghiệp vụ.
+This is a persistence mapping concept, not a statement about which side owns the business lifecycle.
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -136,17 +136,17 @@ public class OrderLineEntity {
 }
 ```
 
-Trong mapping này:
+In this mapping:
 
-- `OrderLineEntity.order` là owning side của quan hệ JPA vì nó chứa `@JoinColumn` và quản lý foreign key `order_id`.
-- `OrderEntity.lines` là inverse side vì khai báo `mappedBy = "order"`.
-- Về nghiệp vụ, `Order` vẫn có thể là aggregate root sở hữu vòng đời của `OrderLine`.
+- `OrderLineEntity.order` is the owning side of the JPA relationship because it holds `@JoinColumn` and manages the `order_id` foreign key.
+- `OrderEntity.lines` is the inverse side because it declares `mappedBy = "order"`.
+- In the business domain, `Order` can still be the aggregate root that owns `OrderLine`'s lifecycle.
 
-Vì vậy, không được kết luận `OrderLine` sở hữu `Order` trong nghiệp vụ chỉ vì `OrderLineEntity` là owning side của mapping JPA.
+Therefore, do not conclude that `OrderLine` owns `Order` in the business domain just because `OrderLineEntity` is the owning side of the JPA mapping.
 
-### 4.1. Cập nhật cả hai phía của quan hệ hai chiều
+### 4.1. Updating both sides of a bidirectional relationship
 
-Khi dùng association hai chiều, helper method trong entity cha nên đồng bộ cả collection và tham chiếu phía con. Nếu chỉ thêm vào collection inverse side mà không cập nhật owning side, ORM có thể không ghi foreign key như mong muốn.
+When using a bidirectional association, helper methods on the parent entity should synchronize both the collection and the child-side reference. If you only add to the inverse-side collection without updating the owning side, the ORM may not write the foreign key as expected.
 
 ```java
 public void addLine(OrderLineEntity line) {
@@ -160,67 +160,67 @@ public void removeLine(OrderLineEntity line) {
 }
 ```
 
-Đây là chi tiết quan trọng của mapping hai chiều. Nó không thay thế kiểm tra invariant nghiệp vụ trong aggregate root.
+This is an important detail of bidirectional mapping. It does not replace checking business invariants in the aggregate root.
 
-## 5. Cascade trong JPA là gì?
+## 5. What Is Cascade in JPA?
 
-**Cascade** là cơ chế lan truyền một số thao tác persistence từ entity này sang entity liên kết. Khi một thao tác được gọi trên entity nguồn, ORM có thể áp dụng thao tác tương ứng cho entity đích nếu quan hệ được cấu hình cascade.
+**Cascade** is a mechanism that propagates certain persistence operations from one entity to associated entities. When an operation is invoked on a source entity, the ORM can apply the corresponding operation to target entities if the relationship is configured to cascade.
 
-Ví dụ, khi lưu một `OrderEntity` mới cùng các `OrderLineEntity`, nhóm có thể muốn thao tác persist trên đơn hàng được lan truyền đến các dòng hàng. Khi đó, `CascadeType.PERSIST` có thể phù hợp với quan hệ sở hữu.
+For example, when saving a new `OrderEntity` along with its `OrderLineEntity` items, the team may want the persist operation on the order to propagate to the lines. In that case, `CascadeType.PERSIST` can suit an ownership relationship.
 
-JPA cung cấp các loại cascade chính:
+JPA provides the main cascade types:
 
-| Loại | Ý nghĩa khái quát |
+| Type | General Meaning |
 | --- | --- |
-| `PERSIST` | Lan truyền thao tác persist |
-| `MERGE` | Lan truyền thao tác merge |
-| `REMOVE` | Lan truyền thao tác remove |
-| `REFRESH` | Lan truyền thao tác refresh |
-| `DETACH` | Lan truyền thao tác detach |
-| `ALL` | Bao gồm tất cả các loại cascade trên |
+| `PERSIST` | Propagates the persist operation |
+| `MERGE` | Propagates the merge operation |
+| `REMOVE` | Propagates the remove operation |
+| `REFRESH` | Propagates the refresh operation |
+| `DETACH` | Propagates the detach operation |
+| `ALL` | Includes all of the cascade types above |
 
-Cascade chỉ điều khiển việc lan truyền thao tác persistence. Nó không phải cơ chế tự động thực thi mọi quy tắc nghiệp vụ khi một đối tượng thay đổi.
+Cascade only controls propagation of persistence operations. It is not a mechanism for automatically enforcing all business rules when an object changes.
 
 ### 5.1. Cascade PERSIST
 
-Khi tạo một đơn mới cùng các dòng hàng mới, `CascadeType.PERSIST` cho phép persist đơn hàng kéo theo persist các dòng hàng được liên kết.
+When creating a new order with new lines, `CascadeType.PERSIST` allows persisting the order to cascade to persisting the associated lines.
 
 ```java
 @OneToMany(mappedBy = "order", cascade = CascadeType.PERSIST)
 private List<OrderLineEntity> lines = new ArrayList<>();
 ```
 
-Chỉ nên dùng khi các dòng hàng thực sự thuộc vòng đời của đơn và cần được lưu cùng aggregate. Nếu đối tượng liên kết đã tồn tại độc lập, không nên cascade persist một cách tùy tiện.
+Use this only when the lines truly belong to the order's lifecycle and need to be persisted with the aggregate. If the linked object already exists independently, do not cascade persist arbitrarily.
 
 ### 5.2. Cascade MERGE
 
-`CascadeType.MERGE` lan truyền thao tác merge đến entity liên kết. Nó có thể hữu ích khi ứng dụng merge một đồ thị entity detached.
+`CascadeType.MERGE` propagates merge operations to linked entities. It can be helpful when the application merges a detached entity graph.
 
-Tuy nhiên, merge một object graph cũ có thể ghi đè dữ liệu mới hơn nếu ứng dụng không kiểm soát version và trạng thái. Trong thiết kế DDD, một cách thường dùng là tải aggregate đang được quản lý qua repository, gọi hành vi trên root rồi để persistence context ghi thay đổi. Không cần thêm cascade merge chỉ vì muốn mọi quan hệ đều có `ALL`.
+However, merging an old object graph can overwrite newer data if the application does not control versions and state. In DDD design, a common pattern is to load the managed aggregate via the repository, invoke behavior on the root, and let the persistence context flush the changes. You do not need to add cascade merge simply so every relationship has `ALL`.
 
 ### 5.3. Cascade REMOVE
 
-`CascadeType.REMOVE` lan truyền thao tác remove từ entity cha sang entity liên kết. Nó chỉ phù hợp khi đối tượng đích thực sự phụ thuộc vòng đời vào nguồn và được phép xóa cùng nguồn.
+`CascadeType.REMOVE` propagates remove operations from a parent entity to linked entities. It is only appropriate when the target object truly depends on the source's lifecycle and is permitted to be deleted with the source.
 
-Ví dụ, một `OrderLine` riêng tư có thể bị xóa khi `Order` bị xóa trong trường hợp đơn nháp chưa phát sinh nghĩa vụ khác và chính sách cho phép xóa. Nhưng một `Customer`, `Payment`, `Invoice` hoặc `Product` được tham chiếu không nên bị xóa theo đơn hàng.
+For example, a private `OrderLine` may be removed when `Order` is deleted if the order is a draft with no other obligations and policy permits deletion. By contrast, a referenced `Customer`, `Payment`, `Invoice`, or `Product` should not be deleted along with an order.
 
-Theo JPA, cascade remove được thiết kế cho các quan hệ `OneToOne` và `OneToMany`. Ứng dụng portable không nên khai báo `CascadeType.REMOVE` trên `ManyToOne` hoặc `ManyToMany`. Đây cũng là một lý do để tránh cascade remove qua các quan hệ tham chiếu hoặc đối tượng được chia sẻ.
+Per JPA, cascade remove is intended for `OneToOne` and `OneToMany` relationships. Portable applications should not declare `CascadeType.REMOVE` on `ManyToOne` or `ManyToMany`. This is also another reason to avoid cascading removal across reference relationships or shared objects.
 
-### 5.4. Cascade REFRESH và DETACH
+### 5.4. Cascade REFRESH and DETACH
 
-`REFRESH` và `DETACH` thường ít được dùng hơn trong ứng dụng nghiệp vụ thông thường. Chúng ảnh hưởng đến trạng thái entity được quản lý trong persistence context. Chỉ cấu hình khi có nhu cầu rõ ràng và hiểu hệ quả đối với object graph.
+`REFRESH` and `DETACH` are used less frequently in typical business applications. They affect entity state managed inside the persistence context. Configure them only when there is a clear need and their impact on the object graph is understood.
 
-### 5.5. Cascade ALL không phải lựa chọn mặc định
+### 5.5. Cascade ALL is not the default choice
 
-`CascadeType.ALL` tương đương việc bật mọi loại cascade. Nó tiện cho quan hệ cha-con có ownership rõ, nhưng có thể gây tác động rộng hơn dự kiến nếu quan hệ chỉ là tham chiếu.
+`CascadeType.ALL` enables every cascade type. It is convenient for parent-child relationships with clear ownership, but it can cause broader side effects than intended if the relationship is merely a reference.
 
-Đừng thêm `cascade = CascadeType.ALL` vào mọi association theo thói quen. Hãy chọn đúng thao tác cần lan truyền, ví dụ chỉ `PERSIST` hoặc `PERSIST, MERGE`, và chỉ thêm `REMOVE` khi vòng đời thực sự phụ thuộc.
+Do not add `cascade = CascadeType.ALL` to every association out of habit. Choose the specific operations that need propagation—for example, only `PERSIST` or `PERSIST, MERGE`—and add `REMOVE` only when lifecycles are genuinely dependent.
 
-## 6. Orphan removal là gì?
+## 6. What Is Orphan Removal?
 
-**Orphan removal** là cơ chế xóa entity con khi nó bị loại khỏi quan hệ sở hữu được cấu hình `orphanRemoval = true`. Trong JPA, tùy chọn này áp dụng cho quan hệ `@OneToOne` và `@OneToMany`.
+**Orphan removal** is a mechanism that deletes a child entity when it is removed from an owning relationship configured with `orphanRemoval = true`. In JPA, this option applies to `@OneToOne` and `@OneToMany` relationships.
 
-Ví dụ, nếu `OrderLine` chỉ có ý nghĩa trong một `Order`, khi dòng hàng bị loại khỏi collection của đơn, ORM có thể xóa entity dòng hàng khỏi database khi flush.
+For example, if `OrderLine` only has meaning within an `Order`, when the line is removed from the order's collection, the ORM can delete the order line entity from the database upon flush.
 
 ```java
 @OneToMany(
@@ -231,32 +231,32 @@ Ví dụ, nếu `OrderLine` chỉ có ý nghĩa trong một `Order`, khi dòng h
 private List<OrderLineEntity> lines = new ArrayList<>();
 ```
 
-Hai cơ chế trong mapping trên có trách nhiệm liên quan nhưng khác nhau:
+The two mechanisms in that mapping have related yet distinct responsibilities:
 
-- `cascade = CascadeType.ALL` lan truyền các thao tác persistence được liệt kê, bao gồm persist, merge và remove.
-- `orphanRemoval = true` yêu cầu loại bỏ entity con khi nó không còn thuộc quan hệ sở hữu, theo semantics của JPA.
+- `cascade = CascadeType.ALL` propagates the listed persistence operations, including persist, merge, and remove.
+- `orphanRemoval = true` instructs the ORM to delete a child entity when it no longer belongs to the owning relationship, according to JPA semantics.
 
-Nói ngắn gọn, cascade remove xử lý trường hợp thao tác remove trên cha được lan truyền xuống con; orphan removal xử lý trường hợp con bị tách khỏi quan hệ sở hữu.
+In short, cascade remove handles the case where a remove operation on the parent propagates to the child; orphan removal handles the case where a child is detached from the owning relationship.
 
-### 6.1. Orphan removal không phải xóa mọi đối tượng mất tham chiếu
+### 6.1. Orphan removal does not delete every unreferenced object
 
-Orphan removal không có nghĩa ORM tự tìm mọi object không còn được tham chiếu trong toàn hệ thống rồi xóa chúng. Nó gắn với một association cụ thể được cấu hình và semantics của quan hệ đó.
+Orphan removal does not mean the ORM searches the entire system for unreferenced objects and deletes them. It is tied to a specific configured association and that relationship's semantics.
 
-Nếu một `Product` được nhiều đơn hàng tham chiếu, bỏ sản phẩm khỏi một đơn không có nghĩa xóa sản phẩm. Đây là quan hệ tham chiếu, không phải ownership riêng tư của đơn.
+If a `Product` is referenced by many orders, removing the product from one order does not mean deleting the product. That is a reference relationship, not private ownership by the order.
 
-### 6.2. Orphan removal gắn với vòng đời riêng tư
+### 6.2. Orphan removal is tied to a private lifecycle
 
-JPA định nghĩa orphan removal cho các quan hệ một-một và một-nhiều mà entity đích được xem là sở hữu riêng bởi entity nguồn. Khi entity nguồn bị remove, thao tác remove cũng được áp dụng đến entity đích như thể có cascade remove.
+JPA defines orphan removal for one-to-one and one-to-many relationships where the target entity is considered privately owned by the source entity. When the source entity is removed, the remove operation also applies to the target entity as if cascade remove were set.
 
-Không nên dùng orphan removal nếu entity con có thể được chuyển sang chủ sở hữu khác hoặc cần tồn tại độc lập. Khi cần chuyển quyền sở hữu, hãy thiết kế hành vi chuyển giao rõ ràng và kiểm tra semantics của provider; không dựa vào việc tách rồi gắn lại object trong cùng một lần xử lý như một kỹ thuật chung.
+Do not use orphan removal if a child entity can be transferred to another owner or needs to exist independently. When ownership transfer is required, design an explicit transfer behavior and check provider semantics; do not rely on detaching and reattaching an object within a single unit of work as a general technique.
 
-### 6.3. Thời điểm xóa
+### 6.3. Timing of deletion
 
-Orphan removal được thực thi theo lifecycle của persistence context, thường tại thời điểm flush. Vì vậy, việc gọi `collection.remove(...)` không nhất thiết phát câu lệnh SQL ngay tại dòng code đó. Nhóm cần kiểm thử trạng thái cuối và SQL được sinh ra bởi ORM đang sử dụng.
+Orphan removal executes according to the persistence context lifecycle, typically at flush time. Thus, calling `collection.remove(...)` does not necessarily issue a SQL statement immediately at that line of code. The team must test the final state and the SQL generated by the ORM in use.
 
-## 7. Ví dụ JPA: Order sở hữu OrderLine
+## 7. JPA Example: Order Owns OrderLine
 
-Giả sử đơn hàng nháp sở hữu các dòng hàng. Khi bỏ một dòng, đơn cần kiểm tra trạng thái, tìm đúng dòng và cập nhật collection. Khi đơn được xóa theo chính sách, các dòng hàng riêng tư cũng được loại bỏ.
+Suppose a draft order owns its lines. When removing a line, the order must check its status, locate the right line, and update the collection. When the order is deleted per policy, its private lines are removed as well.
 
 ```java
 @Entity
@@ -341,24 +341,24 @@ public class OrderLineEntity {
 }
 ```
 
-Đây là ví dụ tập trung vào ownership và mapping; một ứng dụng thực tế cần bổ sung constructor/factory, ID, giá trị tiền, kiểm tra quantity, equality, domain event và cách ánh xạ domain entity sang persistence entity nếu hai mô hình được tách riêng.
+This example focuses on ownership and mapping; a real application needs constructors/factories, IDs, monetary values, quantity checks, equality, domain events, and mapping between domain entities and persistence entities if the two models are separated.
 
-Một số điểm cần chú ý:
+Key points to note:
 
-- `OrderEntity.lines` có `cascade = ALL` vì dòng hàng được xem là entity con riêng tư của đơn trong ví dụ này.
-- `orphanRemoval = true` thể hiện việc bỏ dòng khỏi collection sẽ loại bỏ entity con khi flush.
-- `OrderLineEntity.order` là owning side của quan hệ JPA vì nó giữ foreign key.
-- `OrderEntity` vẫn là aggregate root theo nghiệp vụ và kiểm soát hành vi `removeLine`.
-- Việc tách `order` khỏi child cần được đồng bộ với collection. Với mapping và provider cụ thể, cần kiểm tra SQL flush và ràng buộc foreign key để bảo đảm thao tác được thực hiện như mong muốn.
-- Không dùng mapping này làm mẫu cho `Customer`, `Product`, `Payment` hoặc các đối tượng có vòng đời độc lập.
+- `OrderEntity.lines` uses `cascade = ALL` because order lines are treated as private child entities of the order in this example.
+- `orphanRemoval = true` expresses that removing a line from the collection deletes the child entity upon flush.
+- `OrderLineEntity.order` is the owning side of the JPA relationship because it holds the foreign key.
+- `OrderEntity` remains the aggregate root in the business domain and controls the `removeLine` behavior.
+- Detaching `order` from the child must stay synchronized with the collection. With a specific mapping and provider, test flush SQL and foreign key constraints to ensure the operation behaves as intended.
+- Do not use this mapping as a template for `Customer`, `Product`, `Payment`, or objects with independent lifecycles.
 
-### 7.1. Đơn đã xác nhận cần hành vi khác
+### 7.1. Confirmed orders require different behavior
 
-Nếu đơn đã xác nhận, `removeLine()` có thể từ chối thao tác. Nếu nghiệp vụ cho phép bỏ một mặt hàng sau xác nhận, có thể cần một use case như `RequestOrderAmendment`, `CancelOrderLine` hoặc `ReturnOrderLine`, tùy thời điểm và chính sách. Việc đó có thể phát sinh hoàn tiền, giải phóng tồn kho hoặc điều chỉnh hóa đơn; không nên dùng orphan removal như một cách thay thế quy trình.
+If an order has already been confirmed, `removeLine()` may reject the operation. If the business allows dropping an item after confirmation, a use case like `RequestOrderAmendment`, `CancelOrderLine`, or `ReturnOrderLine` may be needed depending on timing and policy. That can trigger refunds, inventory release, or invoice adjustments; do not use orphan removal as a substitute for a business workflow.
 
-## 8. Ví dụ: quan hệ tham chiếu không nên cascade remove
+## 8. Example: Reference Relationships Should Not Cascade Remove
 
-Giả sử nhiều đơn hàng cùng tham chiếu một khách hàng. Mapping có thể là:
+Suppose multiple orders reference one customer. The mapping might be:
 
 ```java
 @Entity
@@ -372,146 +372,146 @@ public class OrderEntity {
 }
 ```
 
-Không nên cấu hình:
+Do not configure:
 
 ```java
-// Không phù hợp nếu Customer có vòng đời độc lập
+// Inappropriate if Customer has an independent lifecycle
 @ManyToOne(cascade = CascadeType.REMOVE)
 private CustomerEntity customer;
 ```
 
-Nếu xóa một đơn hàng, cascade remove có thể lan thao tác xóa đến khách hàng được tham chiếu. Điều này có thể làm hỏng các đơn hàng khác hoặc lịch sử khách hàng.
+If an order is deleted, cascade remove could propagate deletion to the referenced customer. That could break other orders or customer history.
 
-Tương tự, không nên cascade remove từ `Order` sang `Product` trong quan hệ nhiều-nhiều hoặc nhiều đơn hàng cùng tham chiếu sản phẩm. `Product` thường là aggregate độc lập trong context catalog; việc một dòng hàng không còn dùng sản phẩm không có nghĩa sản phẩm bị xóa.
+Similarly, do not cascade remove from `Order` to `Product` in a many-to-many relationship or where multiple orders reference the same product. `Product` is typically an independent aggregate in the catalog context; an order line no longer using a product does not mean the product should be deleted.
 
-Một quy tắc an toàn là chỉ cascade remove khi đối tượng đích thực sự là đối tượng con có vòng đời phụ thuộc và chính sách nghiệp vụ cho phép xóa cùng nguồn. Với reference đến aggregate khác, thông thường không cascade remove.
+A safe rule is to cascade remove only when the target object is genuinely a child object with a dependent lifecycle and business policy allows deleting it with the source. For references to other aggregates, normally do not cascade remove.
 
-## 9. Cascade ORM và ON DELETE CASCADE của database
+## 9. ORM Cascade vs. Database `ON DELETE CASCADE`
 
-Hai cơ chế này có tên giống nhau nhưng hoạt động ở các tầng khác nhau.
+These two mechanisms share similar names but operate at different layers.
 
-**ORM cascade** được cấu hình trong mapping entity. ORM lan truyền thao tác persistence như persist, merge hoặc remove qua object graph khi ứng dụng gọi thao tác tương ứng.
+**ORM cascade** is configured in entity mappings. The ORM propagates persistence operations such as persist, merge, or remove across the object graph when the application invokes the corresponding operation.
 
-**Database `ON DELETE CASCADE`** là hành vi của foreign key constraint. Khi một hàng cha bị xóa trong database, database tự động xóa các hàng con tham chiếu theo constraint.
+**Database `ON DELETE CASCADE`** is a behavior of a foreign key constraint. When a parent row is deleted in the database, the database automatically deletes referencing child rows according to the constraint.
 
-| Tiêu chí | ORM cascade | Database `ON DELETE CASCADE` |
+| Criterion | ORM Cascade | Database `ON DELETE CASCADE` |
 | --- | --- | --- |
-| Nơi cấu hình | Mapping ORM | Foreign key constraint trong database |
-| Thời điểm | Khi ORM thực hiện thao tác lifecycle | Khi database thực thi lệnh xóa hàng cha |
-| Phạm vi | Object graph và các thao tác cascade được cấu hình | Các hàng có foreign key phụ thuộc |
-| Callback/entity lifecycle | ORM có thể quản lý lifecycle của entity liên quan | Database xóa hàng mà không gọi lifecycle callback của ORM cho từng entity |
-| Cache persistence context | ORM có thể cập nhật trạng thái object được quản lý | Database không tự đồng bộ object đang nằm trong bộ nhớ ORM |
-| Tính phụ thuộc công nghệ | Theo JPA/provider | Theo database và schema |
+| Where configured | ORM mapping | Foreign key constraint in the database |
+| Timing | When the ORM executes lifecycle operations | When the database executes a parent row delete |
+| Scope | Object graph and configured cascade operations | Rows with dependent foreign keys |
+| Callbacks/entity lifecycle | ORM can manage lifecycles of related entities | Database deletes rows without invoking ORM lifecycle callbacks per entity |
+| Persistence context cache | ORM can update states of managed objects | Database does not automatically sync objects held in ORM memory |
+| Technology dependency | Per JPA/provider | Per database and schema |
 
-Không nên bật cả hai cơ chế mà không hiểu thứ tự và hệ quả. Nếu database tự xóa hàng con, ORM có thể vẫn còn object hoặc cache cũ trong persistence context. Ngược lại, nếu ORM xóa từng entity trước, database cascade có thể không còn nhiều việc phải làm.
+Do not enable both mechanisms without understanding their ordering and consequences. If the database deletes child rows directly, the ORM may still hold stale objects or cache entries in the persistence context. Conversely, if the ORM deletes each entity first, database cascade may have little left to do.
 
-`ON DELETE CASCADE` hữu ích trong một số schema khi quan hệ phụ thuộc rõ và cần bảo vệ referential integrity ngay cả khi có thao tác SQL ngoài ORM. Tuy nhiên, nó không tự phát domain event, không gọi hành vi của aggregate root và không thực hiện quy trình nghiệp vụ như hoàn tiền hay thu hồi quyền.
+`ON DELETE CASCADE` is useful in certain schemas when dependencies are clear and referential integrity must be protected even against SQL outside the ORM. However, it does not emit domain events, invoke aggregate root behavior, or execute business processes such as refunds or revoking permissions.
 
-## 10. Orphan removal và cascade remove: so sánh trực tiếp
+## 10. Orphan Removal vs. Cascade Remove: Direct Comparison
 
-| Tình huống | `CascadeType.REMOVE` | `orphanRemoval = true` |
+| Scenario | `CascadeType.REMOVE` | `orphanRemoval = true` |
 | --- | --- | --- |
-| Gọi remove trên entity cha | Lan remove sang entity con được cascade | Entity con trong quan hệ orphan-removal cũng bị remove khi cha bị remove theo semantics JPA |
-| Loại entity con khỏi collection | Không tự động có nghĩa remove chỉ vì cascade remove | Entity con bị remove khi trở thành orphan và flush |
-| Phạm vi quan hệ | Theo mapping cascade | Quan hệ `OneToOne`/`OneToMany` riêng tư |
-| Ý nghĩa chính | Lan truyền thao tác remove | Xóa entity con khi bị tách khỏi quan hệ sở hữu |
-| Phù hợp | Con cần bị xóa khi cha bị xóa | Con không có vòng đời độc lập ngoài cha |
+| Calling remove on parent entity | Propagates remove to cascaded child entities | Child entities in an orphan-removal relationship are also removed when the parent is removed per JPA semantics |
+| Removing child entity from collection | Does not automatically imply remove solely from cascade remove | Child entity is removed when it becomes an orphan and flushes |
+| Relationship scope | Per cascade mapping | Private `OneToOne`/`OneToMany` relationships |
+| Primary meaning | Propagating the remove operation | Deleting a child entity when detached from an owning relationship |
+| Suitable for | Children that must be deleted when the parent is deleted | Children with no independent lifecycle outside the parent |
 
-Nếu cần cả việc lưu con cùng cha và xóa orphan khi tách con, mapping có thể dùng `cascade = PERSIST` hoặc `ALL` cùng `orphanRemoval = true`, tùy các thao tác thực sự cần lan truyền.
+If you need both saving children with the parent and deleting orphans when detaching children, the mapping can use `cascade = PERSIST` or `ALL` together with `orphanRemoval = true`, depending on which operations truly need propagation.
 
-### 10.1. Không dùng orphan removal để chuyển con giữa cha
+### 10.1. Do not use orphan removal to move a child between parents
 
-Orphan removal được thiết kế cho đối tượng con riêng tư. Nếu một entity cần chuyển từ aggregate cha A sang aggregate cha B, việc tách khỏi A có thể khiến ORM đánh dấu nó để xóa. Không nên dựa vào việc remove khỏi collection rồi add sang collection khác trong cùng transaction như một cách chuyển giao portable.
+Orphan removal is designed for private children. If an entity needs to move from parent aggregate A to parent aggregate B, detaching it from A can cause the ORM to mark it for deletion. Do not rely on removing from one collection and adding to another within the same transaction as a portable transfer mechanism.
 
-Nếu nghiệp vụ cho phép chuyển quyền sở hữu, hãy mô hình hóa thao tác đó rõ ràng, kiểm tra ràng buộc và chọn mapping/persistence flow phù hợp. Có thể đối tượng không thực sự là orphan-owned child và cần được mô hình hóa như entity độc lập.
+If the business permits transferring ownership, model that operation explicitly, check constraints, and choose an appropriate mapping/persistence flow. The object may not actually be an orphan-owned child and may need to be modeled as an independent entity.
 
-## 11. Cascade trong các loại quan hệ JPA
+## 11. Cascades Across JPA Relationship Types
 
 ### 11.1. One-to-One
 
-Một `UserProfile` có thể là phần mở rộng riêng tư của `UserAccount`. Nếu profile không có ý nghĩa độc lập và phải kết thúc cùng tài khoản, cascade và orphan removal có thể phù hợp.
+A `UserProfile` may be a private extension of `UserAccount`. If the profile has no independent meaning and must end with the account, cascade and orphan removal can be appropriate.
 
-Nhưng nếu hồ sơ có lịch sử, được tham chiếu bởi quy trình khác hoặc cần lưu lại sau khi tài khoản đóng, không nên xóa nó tự động. Cần xác định hành vi close, archive hoặc retention trước.
+However, if the profile has history, is referenced by other workflows, or must be retained after account closure, do not delete it automatically. Define close, archive, or retention behaviors first.
 
 ### 11.2. One-to-Many
 
-Đây là quan hệ thường gặp giữa aggregate root và entity nội bộ, ví dụ `Order` - `OrderLine`, `Cart` - `CartItem`. `CascadeType.PERSIST` và `orphanRemoval = true` thường phù hợp nếu child thực sự phụ thuộc vòng đời vào parent.
+This is common between an aggregate root and internal entities, such as `Order` - `OrderLine` or `Cart` - `CartItem`. `CascadeType.PERSIST` and `orphanRemoval = true` are often appropriate when the child genuinely depends on the parent's lifecycle.
 
-Tuy nhiên, `Department` - `Employee` có thể là quan hệ một-nhiều nhưng không nên cascade remove nếu nhân viên vẫn tồn tại khi phòng ban giải thể. Cần phân biệt quan hệ sở hữu với quan hệ tổ chức.
+However, `Department` - `Employee` may be a one-to-many relationship yet should not cascade remove if employees continue to exist when a department is dissolved. Distinguish ownership relationships from organizational relationships.
 
 ### 11.3. Many-to-One
 
-Đây thường là phía con tham chiếu đến cha hoặc một aggregate khác. Ví dụ `OrderLine` tham chiếu `Order`, hoặc `Order` tham chiếu `Customer`. Thông thường không cascade remove từ phía many-to-one đến đối tượng được tham chiếu vì nó có thể được chia sẻ.
+This is usually the child side referencing a parent or another aggregate—for example, `OrderLine` referencing `Order`, or `Order` referencing `Customer`. Normally do not cascade remove from the many-to-one side to the referenced object because it may be shared.
 
-Trong mapping hai chiều, `ManyToOne` thường là owning side của foreign key. Điều này không có nghĩa nó sở hữu vòng đời của đối tượng phía kia.
+In bidirectional mappings, `ManyToOne` is usually the owning side of the foreign key. This does not mean it owns the lifecycle of the object on the other side.
 
 ### 11.4. Many-to-Many
 
-Quan hệ nhiều-nhiều thường biểu diễn hai tập đối tượng có vòng đời riêng, ví dụ `Student` - `Course`, `User` - `Role`, `Product` - `Category`. Xóa một liên kết thường chỉ nên xóa hàng trong join table, không xóa các entity ở hai đầu.
+Many-to-many relationships typically represent two sets of objects with independent lifecycles, such as `Student` - `Course`, `User` - `Role`, or `Product` - `Category`. Removing an association should usually only delete the row in the join table, not the entities at either end.
 
-Vì vậy, tránh cascade remove qua `ManyToMany` nếu các đối tượng đích được chia sẻ. Nếu bản thân mối quan hệ có thuộc tính và vòng đời riêng, cân nhắc mô hình hóa join entity như `Enrollment`, `UserRoleAssignment` hoặc `ProductCategoryAssignment`.
+Therefore, avoid cascade remove across `ManyToMany` if target objects are shared. If the relationship itself has attributes and its own lifecycle, consider modeling a join entity such as `Enrollment`, `UserRoleAssignment`, or `ProductCategoryAssignment`.
 
-### 11.5. Bảng gợi ý
+### 11.5. Reference guide table
 
-| Quan hệ | Ví dụ | Cascade remove/orphan removal thường có phù hợp? |
+| Relationship | Example | Are cascade remove/orphan removal usually appropriate? |
 | --- | --- | --- |
-| One-to-Many sở hữu riêng tư | Order - OrderLine | Có thể phù hợp nếu child chỉ thuộc parent và chính sách cho phép |
-| One-to-One sở hữu riêng tư | User - UserPreferences | Có thể phù hợp nếu preferences không có vòng đời riêng |
-| Many-to-One tham chiếu | Order - Customer | Thường không cascade remove |
-| Many-to-Many chia sẻ | User - Role | Thường chỉ xóa liên kết, không xóa entity ở hai đầu |
-| One-to-Many nhưng child độc lập | Department - Employee | Không cascade remove chỉ vì quan hệ một-nhiều |
+| Privately owned One-to-Many | Order - OrderLine | May be appropriate if child belongs solely to parent and policy allows |
+| Privately owned One-to-One | User - UserPreferences | May be appropriate if preferences have no independent lifecycle |
+| Reference Many-to-One | Order - Customer | Usually do not cascade remove |
+| Shared Many-to-Many | User - Role | Usually only delete the link, not entities on either end |
+| One-to-Many with independent child | Department - Employee | Do not cascade remove solely because it is one-to-many |
 
-Đây là gợi ý, không phải quy tắc thay thế phân tích nghiệp vụ. Một số miền có semantics đặc biệt và cần quyết định khác.
+These are suggestions, not rules that replace business analysis. Some domains have special semantics and require different decisions.
 
-## 12. Tách aggregate domain khỏi persistence entity
+## 12. Separating Domain Aggregates from Persistence Entities
 
-Không phải dự án DDD nào cũng ánh xạ trực tiếp domain entity bằng JPA annotation. Một số dự án dùng persistence entity riêng và mapper chuyển đổi giữa domain model với schema.
+Not every DDD project maps domain entities directly with JPA annotations. Some projects use separate persistence entities and mappers to convert between the domain model and the schema.
 
-Khi tách hai mô hình:
+When separating the two models:
 
-- Domain aggregate kiểm soát hành vi và invariant.
-- Persistence entity biểu diễn cấu trúc lưu trữ và quan hệ ORM.
-- Repository adapter tải persistence graph, chuyển thành aggregate rồi lưu thay đổi.
-- Cascade và orphan removal được cấu hình trong persistence mapping dựa trên ownership đã xác nhận ở domain model.
+- The domain aggregate controls behavior and invariants.
+- Persistence entities represent storage structure and ORM relationships.
+- The repository adapter loads the persistence graph, converts it into an aggregate, and saves changes.
+- Cascades and orphan removal are configured in the persistence mapping based on ownership verified in the domain model.
 
-Tách mô hình có thể giúp domain không phụ thuộc ORM, nhưng tăng công việc mapping và nguy cơ sai lệch. Chỉ nên áp dụng khi lợi ích về ranh giới, kiểm soát schema hoặc độ độc lập đáng với chi phí.
+Separating models can keep the domain free of ORM dependencies, though it increases mapping effort and risk of divergence. Apply it only when the benefits in boundaries, schema control, or decoupling justify the cost.
 
-Nếu domain model và persistence model dùng chung class, vẫn cần giữ các quy tắc: không để ORM mapping quyết định hành vi nghiệp vụ, không công khai thao tác phá vỡ aggregate root và không dùng cascade quá rộng.
+If the domain model and persistence model share classes, still uphold the rules: do not let ORM mapping dictate business behavior, do not expose operations that bypass the aggregate root, and do not over-broadly configure cascades.
 
-## 13. Xóa, hủy và lưu trữ: không phải cùng một lifecycle
+## 13. Deleting, Cancelling, and Archiving Are Not the Same Lifecycle
 
-Một aggregate có thể có nhiều trạng thái kết thúc khác nhau. Việc một object không còn được dùng không tự động có nghĩa bản ghi phải bị xóa.
+An aggregate can have several distinct end states. An object no longer being actively used does not automatically mean its record should be deleted.
 
-| Hành vi | Ví dụ | Xử lý persistence thường gặp |
+| Behavior | Example | Typical Persistence Handling |
 | --- | --- | --- |
-| Remove child khỏi aggregate | Bỏ dòng hàng trong đơn nháp | Cập nhật aggregate; orphan removal có thể xóa child row |
-| Delete aggregate | Xóa bản nháp tạo nhầm, chưa có tham chiếu cần giữ | Remove root; cascade remove cho child riêng tư nếu phù hợp |
-| Cancel | Hủy đơn đã được xác nhận | Giữ aggregate và chuyển trạng thái; thực hiện quy trình bù nếu cần |
-| Close | Đóng tài khoản | Giữ dữ liệu và ghi nhận thời điểm/trạng thái đóng |
-| Archive | Lưu trữ hợp đồng kết thúc | Đánh dấu hoặc chuyển dữ liệu sang vùng lưu trữ |
-| Erase data | Xóa dữ liệu theo chính sách đã xác nhận | Xóa/ẩn danh phạm vi cụ thể, xử lý bản sao và tham chiếu |
+| Remove child from aggregate | Removing a line from a draft order | Update aggregate; orphan removal may delete the child row |
+| Delete aggregate | Deleting an accidental draft with no references to retain | Remove root; cascade remove private children if appropriate |
+| Cancel | Cancelling a confirmed order | Retain aggregate and transition status; execute compensating workflows if needed |
+| Close | Closing an account | Retain data and record closing time/status |
+| Archive | Archiving a completed contract | Flag or move data to archive storage |
+| Erase data | Erasing data per confirmed policy | Delete/anonymize specific scope, handle copies and references |
 
-### 13.1. Không xóa lịch sử giao dịch chỉ để làm sạch object graph
+### 13.1. Do not delete transaction history just to clean up the object graph
 
-Một đơn đã giao có thể được tham chiếu bởi hóa đơn, thanh toán, hoàn tiền, vận đơn và yêu cầu hỗ trợ. Những dữ liệu này có ý nghĩa độc lập. Nếu cần xóa thông tin nhận diện, có thể phải ẩn danh một số trường trong khi vẫn giữ số liệu giao dịch cần thiết theo chính sách.
+A delivered order may be referenced by invoices, payments, refunds, shipments, and support tickets. That data carries independent meaning. If identifying information must be erased, certain fields may need anonymization while retaining transaction figures required by policy.
 
-### 13.2. Snapshot giúp giữ ý nghĩa lịch sử
+### 13.2. Snapshots help preserve historical meaning
 
-Một hóa đơn có thể lưu tên và địa chỉ xuất hóa đơn tại thời điểm phát hành. Nếu chỉ tham chiếu hồ sơ khách hàng hiện tại, thay đổi địa chỉ sau này có thể làm báo cáo lịch sử hiển thị sai. Snapshot là quyết định mô hình hóa để giữ thông tin cần thiết tại thời điểm sự kiện xảy ra.
+An invoice may store the customer name and billing address at the time of issuance. If it only referenced the current customer profile, a later address change could corrupt historical reports. Snapshots are a modeling decision to retain essential information at the time an event occurred.
 
-## 14. Cascade và domain event
+## 14. Cascades and Domain Events
 
-Cascade ORM chỉ thực hiện thao tác persistence trong object graph. Nó không tự động phát domain event có ý nghĩa nghiệp vụ.
+ORM cascades only perform persistence operations across an object graph. They do not automatically emit meaningful business domain events.
 
-Ví dụ, khi một `Order` bị hủy, việc xóa `OrderLine` khỏi database không tự động:
+For example, when an `Order` is cancelled, deleting `OrderLine` rows from the database does not automatically:
 
-- Giải phóng tồn kho đã giữ.
-- Hủy hoặc hoàn giao dịch thanh toán.
-- Thông báo cho đơn vị vận chuyển.
-- Ghi nhận lý do hủy.
-- Cập nhật projection hoặc hệ thống chăm sóc khách hàng.
+- Release reserved inventory.
+- Void or refund payment transactions.
+- Notify the shipping carrier.
+- Record the cancellation reason.
+- Update projections or customer support systems.
 
-Những việc này cần được mô hình hóa bằng hành vi nghiệp vụ và quy trình điều phối. Aggregate có thể ghi nhận `OrderCancelled`; application layer công bố sự kiện sau khi thay đổi được commit hoặc dùng Transactional Outbox. Các context liên quan tiếp tục xử lý theo hợp đồng của chúng.
+These actions must be modeled through business behaviors and orchestration workflows. The aggregate can record `OrderCancelled`; the application layer publishes the event after changes commit or uses a Transactional Outbox. Related contexts continue processing per their contracts.
 
 ```text
 CancelOrder command
@@ -531,154 +531,154 @@ Commit / Outbox
        +------> Support/read model updates
 ```
 
-Nếu quy trình có nhiều bước và có thể thất bại giữa chừng, cần trạng thái trung gian, retry, idempotency và có thể saga/process manager. Không dùng cascade delete như một cách thay thế cho workflow liên context.
+If a process involves multiple steps and can fail partway through, intermediate states, retries, idempotency, and possibly a saga/process manager are required. Do not use cascade delete as a substitute for cross-context workflows.
 
-## 15. Giao dịch, thứ tự flush và lỗi khi xóa
+## 15. Transactions, Flush Order, and Errors During Deletion
 
-Khi ORM xóa entity cha hoặc orphan, câu lệnh SQL có thể được phát tại flush hoặc commit. Các ràng buộc foreign key, thứ tự xóa và trạng thái persistence context có thể ảnh hưởng kết quả.
+When an ORM deletes a parent entity or orphan, SQL statements may be issued at flush or commit. Foreign key constraints, deletion ordering, and persistence context state can all affect the outcome.
 
-Nhóm cần chú ý:
+The team should watch out for:
 
-- Xóa child trước hay parent trước để không vi phạm foreign key.
-- Có entity đang được quản lý trong persistence context nhưng bị xóa bởi database cascade không.
-- Collection đã bị thay đổi có đồng bộ với owning side không.
-- Có entity detached hoặc proxy nào đang được tham chiếu không.
-- Có optimistic version hoặc audit listener nào cần được thực thi không.
-- Khi constraint từ chối xóa, transaction và trạng thái ứng dụng được xử lý ra sao.
+- Whether children are deleted before parents to avoid violating foreign keys.
+- Whether any entity managed in the persistence context was deleted by a database cascade.
+- Whether a modified collection is synchronized with the owning side.
+- Whether any detached entities or proxies are still referenced.
+- Whether optimistic versions or audit listeners need to execute.
+- How the transaction and application state are handled when a constraint rejects deletion.
 
-### 15.1. Không dựa vào thứ tự SQL ngầm
+### 15.1. Do not rely on implicit SQL ordering
 
-Không nên giả định ORM luôn phát câu lệnh theo đúng thứ tự mà code gọi. ORM có thể gom thao tác và sắp xếp SQL theo dependency hoặc chiến lược riêng. Khi mapping có orphan removal, foreign key không nullable hoặc nhiều cascade, cần kiểm thử với provider thực tế.
+Do not assume the ORM always issues SQL statements in the exact order code calls methods. ORMs may batch operations and order SQL based on dependencies or internal strategies. When a mapping has orphan removal, non-nullable foreign keys, or multiple cascades, test against the actual provider.
 
-### 15.2. Kiểm tra trạng thái sau flush
+### 15.2. Verify state after flush
 
-Một kiểm thử chỉ xác nhận collection trong bộ nhớ đã bỏ child chưa đủ chứng minh bản ghi đã bị xóa. Có thể cần flush, clear persistence context và truy vấn lại database để kiểm tra trạng thái đã lưu.
+A test that only checks an in-memory collection removed a child does not prove the record was deleted. You may need to flush, clear the persistence context, and re-query the database to verify persisted state.
 
-### 15.3. Xử lý lỗi ràng buộc
+### 15.3. Handling constraint errors
 
-Nếu database từ chối xóa vì còn tham chiếu, đó có thể là dấu hiệu chính sách chưa được xử lý đầy đủ. Application layer nên chuyển lỗi persistence thành kết quả phù hợp hoặc lỗi nghiệp vụ có thể hiểu, thay vì để client nhận thông báo SQL thô.
+If the database rejects a deletion because references remain, it may indicate a policy was not fully handled. The application layer should translate persistence errors into appropriate outcomes or understandable business errors rather than letting clients receive raw SQL messages.
 
-## 16. Kiểm thử ownership, cascade và orphan removal
+## 16. Testing Ownership, Cascade, and Orphan Removal
 
-Các kiểm thử nên chứng minh mapping thực hiện đúng vòng đời đã quyết định, đồng thời xác nhận không xóa nhầm đối tượng được tham chiếu.
+Tests should prove the mapping enforces the decided lifecycle while confirming referenced objects are not accidentally deleted.
 
-### 16.1. Kiểm thử persist cascade
+### 16.1. Testing persist cascade
 
-Tạo một aggregate mới cùng các child, lưu root và xác nhận các child được lưu đúng. Sau khi clear persistence context, tải lại root và kiểm tra collection.
+Create a new aggregate with children, save the root, and verify the children are persisted properly. After clearing the persistence context, reload the root and inspect the collection.
 
-### 16.2. Kiểm thử orphan removal
+### 16.2. Testing orphan removal
 
-1. Tạo và lưu một đơn có hai dòng hàng.
-2. Tải đơn trong một transaction mới.
-3. Gọi hành vi `removeLine()` trên root.
-4. Flush và commit.
-5. Clear persistence context.
-6. Xác nhận dòng hàng đã bị loại bỏ khỏi database và dòng còn lại vẫn tồn tại.
+1. Create and save an order with two lines.
+2. Load the order in a new transaction.
+3. Invoke `removeLine()` on the root.
+4. Flush and commit.
+5. Clear the persistence context.
+6. Verify the removed line is deleted from the database and the remaining line still exists.
 
-Kiểm tra cả collection và hàng trong database. Nếu có mapping hai chiều, xác nhận owning side được đồng bộ.
+Inspect both the collection and database rows. If bidirectional mapping is used, confirm the owning side was synchronized.
 
-### 16.3. Kiểm thử cascade remove
+### 16.3. Testing cascade remove
 
-Tạo đơn cùng các dòng hàng riêng tư, xóa đơn theo chính sách và xác nhận các dòng hàng bị xóa. Đồng thời tạo khách hàng hoặc sản phẩm được tham chiếu và xác nhận chúng vẫn tồn tại.
+Create an order with private lines, delete the order per policy, and verify the lines are deleted. Simultaneously create a referenced customer or product and verify they still exist.
 
-### 16.4. Kiểm thử không xóa đối tượng được chia sẻ
+### 16.4. Testing that shared objects are not deleted
 
-Tạo hai đơn cùng tham chiếu một khách hàng hoặc sản phẩm. Xóa một đơn nháp theo chính sách. Xác nhận đơn còn lại và đối tượng được tham chiếu vẫn tồn tại.
+Create two orders referencing the same customer or product. Delete one draft order per policy. Verify the remaining order and the referenced object still exist.
 
-### 16.5. Kiểm thử trạng thái không cho phép xóa
+### 16.5. Testing disallowed states
 
-Thử loại bỏ dòng hàng khi đơn đã xác nhận hoặc đã giao. Xác nhận domain model từ chối hoặc yêu cầu use case điều chỉnh phù hợp; database không bị thay đổi một phần.
+Attempt to remove a line when the order is already confirmed or shipped. Verify the domain model rejects it or requires an appropriate amendment use case; the database is not partially altered.
 
-### 16.6. Dùng đúng ORM provider và database
+### 16.6. Use the real ORM provider and database
 
-Hành vi flush, orphan removal, cascade và SQL sinh ra có thể phụ thuộc provider. Nên dùng integration test với phiên bản ORM và database mục tiêu, đặc biệt khi mapping có foreign key không nullable, database cascade hoặc callback.
+Flush, orphan removal, cascade behavior, and generated SQL can depend on the provider. Use integration tests against the target ORM version and database, especially when mappings involve non-nullable foreign keys, database cascades, or callbacks.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | Improvement |
 | --- | --- | --- |
-| Coi owning side JPA là ownership nghiệp vụ | Chọn sai đối tượng có quyền xóa và quản lý vòng đời | Phân tích ownership trong domain trước khi mapping |
-| Thêm `CascadeType.ALL` cho mọi quan hệ | Xóa hoặc thay đổi lan sang entity độc lập | Chọn cascade theo từng thao tác và vòng đời |
-| Dùng cascade remove từ `Order` sang `Customer` hoặc `Product` | Xóa đối tượng được nhiều aggregate tham chiếu | Tham chiếu bằng ID hoặc mapping không cascade remove |
-| Bật orphan removal cho entity có vòng đời độc lập | Tách liên kết có thể xóa nhầm entity cần giữ | Chỉ dùng cho child riêng tư của parent |
-| Xóa child qua repository riêng | Bỏ qua invariant của aggregate root | Thay đổi collection qua hành vi của root |
-| Chỉ cập nhật inverse collection | Foreign key có thể không được cập nhật như mong muốn | Đồng bộ owning side và inverse side |
-| Nhầm ORM cascade với database ON DELETE CASCADE | Không hiểu callback, cache và SQL thực tế | Phân biệt cơ chế ở hai tầng và kiểm thử |
-| Dùng orphan removal để chuyển child sang parent khác | Entity có thể bị đánh dấu xóa theo semantics orphan | Mô hình hóa chuyển giao hoặc thiết kế lại ownership |
-| Dùng xóa vật lý thay cho cancel/close/archive | Mất lịch sử và các nghĩa vụ liên quan | Dùng hành vi kết thúc vòng đời đúng ngữ nghĩa |
-| Giả định cascade tự phát domain event | Các context khác không được thông báo | Tạo event và workflow riêng |
-| Chỉ kiểm tra object trong bộ nhớ | Không phát hiện SQL hoặc foreign key lỗi khi flush | Flush, clear và truy vấn lại database trong integration test |
+| Treating JPA owning side as business ownership | Choosing the wrong object to control deletion and lifecycle | Analyze ownership in the domain before mapping |
+| Adding `CascadeType.ALL` to every relationship | Deletions or updates propagate to independent entities | Choose cascades per operation and lifecycle |
+| Cascading remove from `Order` to `Customer` or `Product` | Deletes objects referenced by multiple aggregates | Reference by ID or map without cascade remove |
+| Enabling orphan removal on entities with independent lifecycles | Unlinking can accidentally delete entities that must remain | Use only for private children of the parent |
+| Deleting children through a separate repository | Bypasses aggregate root invariants | Modify collections through root behavior |
+| Updating only the inverse collection | Foreign key may not be updated as expected | Synchronize both owning side and inverse side |
+| Confusing ORM cascade with database `ON DELETE CASCADE` | Misunderstanding actual callbacks, cache, and SQL | Distinguish mechanisms across layers and test |
+| Using orphan removal to move a child to another parent | Entity may be marked for deletion per orphan semantics | Model transfer explicitly or redesign ownership |
+| Using physical deletion instead of cancel/close/archive | Loses history and related obligations | Use lifecycle-ending behaviors with proper semantics |
+| Assuming cascade emits domain events automatically | Other contexts are never notified | Create explicit events and workflows |
+| Inspecting only in-memory objects | Fails to catch SQL or foreign key errors on flush | Flush, clear, and re-query the database in integration tests |
 
-## 18. Quy trình thiết kế quan hệ sở hữu và cascade
+## 18. Process for Designing Ownership and Cascades
 
-Khi ánh xạ một quan hệ bằng ORM, nhóm có thể đi theo các bước sau.
+When mapping a relationship with an ORM, the team can follow these steps.
 
-### Bước 1: Xác định ý nghĩa nghiệp vụ của hai đối tượng
+### Step 1: Determine the business meaning of both objects
 
-Mô tả mỗi đối tượng, danh tính, vòng đời và các hành vi quan trọng. Tránh bắt đầu bằng cardinality trong database.
+Describe each object, its identity, lifecycle, and key behaviors. Avoid starting from database cardinality.
 
-### Bước 2: Xác định ownership hay reference
+### Step 2: Determine ownership vs. reference
 
-Hỏi đối tượng con có thể tồn tại độc lập không, ai có quyền thay đổi nó và điều gì xảy ra khi liên kết bị loại bỏ. Ghi rõ các trường hợp ngoại lệ theo trạng thái.
+Ask whether the child object can exist independently, who has permission to modify it, and what happens when the link is removed. Document state-dependent exceptions.
 
-### Bước 3: Xác định aggregate boundary
+### Step 3: Determine aggregate boundaries
 
-Nếu hai đối tượng cần cùng bảo vệ invariant, xem xét đưa chúng vào cùng aggregate. Chọn root và giới hạn truy cập bên ngoài qua root.
+If both objects must jointly protect an invariant, consider placing them in the same aggregate. Choose the root and restrict external access through the root.
 
-### Bước 4: Xác định hành vi khi kết thúc vòng đời
+### Step 4: Determine end-of-lifecycle behaviors
 
-Phân biệt remove, cancel, close, deactivate, archive và erase. Xác định điều kiện, quyền, lịch sử và tác động đến các quan hệ khác.
+Distinguish remove, cancel, close, deactivate, archive, and erase. Define preconditions, permissions, history, and effects on other relationships.
 
-### Bước 5: Chọn cascade tối thiểu cần thiết
+### Step 5: Choose the minimal required cascade
 
-Quyết định có cần `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH` hay `ALL` không. Không chọn `ALL` chỉ vì tiện.
+Decide whether `PERSIST`, `MERGE`, `REMOVE`, `REFRESH`, `DETACH`, or `ALL` is needed. Do not pick `ALL` merely for convenience.
 
-### Bước 6: Quyết định orphan removal
+### Step 6: Decide on orphan removal
 
-Chỉ bật `orphanRemoval = true` khi child là đối tượng riêng tư và việc tách khỏi parent đồng nghĩa nó không còn tồn tại trong mô hình.
+Enable `orphanRemoval = true` only when the child is a private object and detaching it from the parent means it ceases to exist in the model.
 
-### Bước 7: Thiết kế mapping JPA
+### Step 7: Design the JPA mapping
 
-Chọn owning side, `mappedBy`, foreign key, nullability và helper method đồng bộ hai phía. Phân biệt rõ owning side persistence với ownership nghiệp vụ.
+Select the owning side, `mappedBy`, foreign key, nullability, and helper methods synchronizing both sides. Clearly distinguish persistence owning side from business ownership.
 
-### Bước 8: Xác định database constraint
+### Step 8: Define database constraints
 
-Chọn `ON DELETE CASCADE`, `RESTRICT`, `SET NULL` hoặc hành vi khác dựa trên chính sách và cách ORM thực thi. Tránh để constraint tự quyết định quy trình nghiệp vụ.
+Choose `ON DELETE CASCADE`, `RESTRICT`, `SET NULL`, or other behavior based on policy and how the ORM executes. Avoid letting constraints dictate business workflows.
 
-### Bước 9: Kiểm thử lifecycle và tác động phụ
+### Step 9: Test lifecycles and side effects
 
-Kiểm thử persist, merge, remove, orphan, reference còn tồn tại, trạng thái không cho phép và flush/commit. Kiểm tra cả event, audit và workflow liên context nếu có.
+Test persist, merge, remove, orphans, surviving references, disallowed states, and flush/commit. Verify events, audits, and cross-context workflows where applicable.
 
-## 19. Nguyên tắc thực hành
+## 19. Practical Principles
 
-Khi sử dụng cascade và orphan removal trong DDD/JPA, nhóm nên nhớ:
+When using cascade and orphan removal in DDD/JPA, the team should remember:
 
-- **Ownership là quyết định nghiệp vụ.** Xác định vòng đời trước khi cấu hình annotation.
-- **Owning side JPA là quyết định ánh xạ.** Nó cho biết phía nào quản lý foreign key, không nói ai sở hữu vòng đời.
-- **Aggregate root kiểm soát thay đổi.** Entity nội bộ được thêm, sửa và loại bỏ qua hành vi của root.
-- **Cascade chỉ lan truyền thao tác persistence.** Nó không thay thế domain policy hoặc application workflow.
-- **Chọn cascade tối thiểu.** Chỉ lan truyền những thao tác thực sự cần thiết.
-- **Chỉ dùng orphan removal cho child riêng tư.** Không dùng cho đối tượng có vòng đời độc lập hoặc được chia sẻ.
-- **Không cascade remove qua reference tùy tiện.** Customer, Product, Invoice, Payment và các aggregate khác thường không bị xóa cùng đối tượng tham chiếu.
-- **Phân biệt ORM cascade với database cascade.** Hai cơ chế có lifecycle, cache và callback khác nhau.
-- **Không nhầm xóa với hủy hoặc lưu trữ.** Dùng trạng thái và hành vi miền khi lịch sử cần được giữ.
-- **Đồng bộ hai phía của quan hệ JPA.** Đặc biệt khi dùng `mappedBy` và association hai chiều.
-- **Kiểm thử đến database thật.** Flush, clear và xác nhận hàng cùng quan hệ sau commit.
-- **Phối hợp liên context bằng event/workflow.** Cascade ORM không thực hiện thay các quy trình phân tán.
+- **Ownership is a business decision.** Determine lifecycles before configuring annotations.
+- **JPA owning side is a mapping decision.** It indicates which side manages the foreign key, not who owns the lifecycle.
+- **The aggregate root controls changes.** Internal entities are added, modified, and removed through root behavior.
+- **Cascade only propagates persistence operations.** It does not replace domain policies or application workflows.
+- **Choose minimal cascades.** Propagate only operations that are genuinely needed.
+- **Use orphan removal only for private children.** Never use it for objects with independent lifecycles or shared objects.
+- **Do not cascade remove arbitrarily across references.** Customer, Product, Invoice, Payment, and other aggregates are generally not deleted alongside referencing objects.
+- **Distinguish ORM cascade from database cascade.** The two mechanisms have different lifecycles, caches, and callbacks.
+- **Do not confuse deletion with cancellation or archiving.** Use status and domain behaviors when history must be preserved.
+- **Synchronize both sides of a JPA relationship.** Especially when using `mappedBy` and bidirectional associations.
+- **Test down to the real database.** Flush, clear, and verify rows and relationships after commit.
+- **Coordinate across contexts with events/workflows.** ORM cascades cannot perform distributed workflows.
 
-Quan hệ sở hữu, cascade và orphan removal chỉ an toàn khi phản ánh đúng vòng đời nghiệp vụ. Ownership quyết định đối tượng nào phụ thuộc vào đối tượng nào; aggregate root bảo vệ invariant và kiểm soát thay đổi; cascade lan truyền thao tác persistence; orphan removal xóa child riêng tư khi nó bị tách khỏi quan hệ; còn database constraint bảo vệ tính toàn vẹn tham chiếu ở tầng lưu trữ. Phân biệt rõ các trách nhiệm này giúp nhóm tránh xóa nhầm dữ liệu, giữ được lịch sử và xây dựng mapping ORM phù hợp với domain model.
+Ownership, cascade, and orphan removal are safe only when they accurately reflect the business lifecycle. Ownership determines which object depends on which; the aggregate root protects invariants and controls changes; cascade propagates persistence operations; orphan removal deletes private children when detached from the relationship; and database constraints protect referential integrity at the storage layer. Clearly separating these responsibilities helps teams avoid accidental data loss, preserve history, and build ORM mappings suited to the domain model.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Phân biệt ownership nghiệp vụ với association/reference bằng ví dụ `Order` - `OrderLine` và `Order` - `Customer`.
-2. Vì sao owning side của quan hệ JPA không đồng nghĩa với đối tượng sở hữu vòng đời theo DDD?
-3. Aggregate root cần kiểm soát thao tác xóa entity nội bộ như thế nào?
-4. `CascadeType.PERSIST`, `MERGE` và `REMOVE` có ý nghĩa gì?
-5. Vì sao `CascadeType.ALL` không nên được cấu hình mặc định cho mọi association?
-6. Orphan removal là gì và khác cascade remove ở điểm nào?
-7. Vì sao `orphanRemoval = true` phù hợp với `OrderLine` riêng tư nhưng thường không phù hợp với `Product` được nhiều đơn hàng tham chiếu?
-8. Trong mapping hai chiều `Order` - `OrderLine`, owning side và inverse side nằm ở đâu? Vì sao cần đồng bộ cả hai phía?
-9. Phân biệt ORM cascade với database `ON DELETE CASCADE` về lifecycle, callback và cache.
-10. Vì sao hủy một đơn đã xác nhận thường cần domain event và workflow thay vì xóa dây chuyền các bản ghi?
-11. Những trường hợp nào cần kiểm thử flush, clear persistence context và truy vấn lại database?
-12. Hãy chọn một quan hệ trong hệ thống của bạn, xác định ownership/reference, aggregate root, cascade cần dùng, orphan removal có phù hợp không và cách kiểm thử để chứng minh không xóa nhầm dữ liệu.
+1. Distinguish business ownership from association/reference using the examples `Order` - `OrderLine` and `Order` - `Customer`.
+2. Why does the owning side of a JPA relationship not equate to the lifecycle owner in DDD?
+3. How should the aggregate root control deleting internal entities?
+4. What do `CascadeType.PERSIST`, `MERGE`, and `REMOVE` mean?
+5. Why should `CascadeType.ALL` not be configured by default for every association?
+6. What is orphan removal, and how does it differ from cascade remove?
+7. Why is `orphanRemoval = true` suitable for a private `OrderLine` yet usually unsuitable for a `Product` referenced by many orders?
+8. In a bidirectional `Order` - `OrderLine` mapping, where are the owning side and inverse side? Why must both sides be synchronized?
+9. Distinguish ORM cascade from database `ON DELETE CASCADE` regarding lifecycle, callbacks, and cache.
+10. Why does cancelling a confirmed order usually require domain events and workflows rather than cascading row deletions?
+11. In which cases must tests flush, clear the persistence context, and re-query the database?
+12. Pick a relationship in your system, identify ownership/reference, aggregate root, needed cascades, whether orphan removal is appropriate, and how to test that no data is deleted by mistake.

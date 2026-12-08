@@ -1,175 +1,175 @@
-# Thông lượng thông điệp, byte vào ra và độ trễ phản hồi trong Netty
+# Message Throughput, Inbound/Outbound Bytes, and Response Latency in Netty
 
-> **Chương:** Quan sát hệ thống  
+> **Chapter:** Observability  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Ngữ cảnh:** Đo lường client/server bất đồng bộ dùng `EventLoop`, `Channel`, pipeline handler, codec, `ByteBuf`, TCP/UDP, TLS và backpressure. Các ví dụ Java sử dụng phong cách Netty 4.1, không yêu cầu một thư viện metrics cụ thể.
+> **Context:** Instrumenting asynchronous clients/servers using `EventLoop`, `Channel`, pipeline handlers, codecs, `ByteBuf`, TCP/UDP, TLS, and backpressure. Java examples follow Netty 4.1 conventions without requiring a specific metrics library.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **message throughput** (thông điệp/giây) và **byte throughput** (byte/giây), cũng như phép đo theo kết nối và theo toàn dịch vụ.
-2. Xác định rõ ranh giới đo **byte transport** so với **message ứng dụng** trong `ChannelPipeline`, kể cả khi có TLS và decoder.
-3. Giải thích sự khác nhau giữa **độ trễ xử lý phía server**, **thời gian ghi outbound** và **round-trip time (RTT) phía client**.
-4. Thiết kế Counter, Histogram, Gauge và các nhãn metric không làm phát sinh cardinality quá lớn.
-5. Đặt handler đo lưu lượng inbound/outbound, liên kết request/response bằng correlation ID và dùng `System.nanoTime()` đúng cách.
-6. Đọc kết quả p50, p95, p99, phát hiện giảm throughput do nghẽn `EventLoop`, queue nghiệp vụ, client chậm hoặc lỗi mạng.
-7. Kiểm thử tính đúng đắn của phép đo bằng `EmbeddedChannel` và đo end-to-end với socket/TLS thực.
-8. Tránh đo trùng, log dữ liệu nhạy cảm, đưa công việc blocking vào EventLoop hoặc hiểu sai trạng thái `ChannelFuture`.
+1. Distinguish **message throughput** (messages/sec) from **byte throughput** (bytes/sec), as well as per-connection versus service-wide measurements.
+2. Clearly define measurement boundaries for **transport bytes** versus **application messages** in `ChannelPipeline`, including with TLS and decoders.
+3. Explain the differences between **server-side processing latency**, **outbound write duration**, and **client-side round-trip time (RTT)**.
+4. Design Counters, Histograms, Gauges, and metric labels without causing excessive cardinality.
+5. Place inbound/outbound traffic handlers, correlate requests and responses via correlation IDs, and use `System.nanoTime()` properly.
+6. Interpret p50, p95, and p99 results and diagnose throughput drops caused by `EventLoop` congestion, business queues, slow clients, or network errors.
+7. Verify measurement correctness with `EmbeddedChannel` and end-to-end testing over real sockets/TLS.
+8. Avoid double-counting, logging sensitive data, running blocking work on the `EventLoop`, or misinterpreting `ChannelFuture` states.
 
-## 2. Vì sao cần đo cả thông lượng và độ trễ?
+## 2. Why Measure Both Throughput and Latency?
 
-Một Netty server có thể xử lý hàng chục nghìn kết nối bất đồng bộ nhưng vẫn gặp sự cố khi client tăng tốc gửi dữ liệu, handler nghiệp vụ chậm, downstream nghẽn hoặc client nhận dữ liệu quá chậm.
+A Netty server can handle tens of thousands of asynchronous connections and still fail when clients ramp up send rates, business handlers slow down, downstream dependencies stall, or clients consume too slowly.
 
-Chỉ nhìn một thông số dễ đưa đến kết luận sai:
+Looking at a single metric easily leads to wrong conclusions:
 
-- “Có 20.000 message/giây” không nói lên mỗi message có 100 byte hay 1 MiB.
-- “Có 80 MiB/giây inbound” không cho biết bao nhiêu request hợp lệ đã giải mã.
-- “`writeAndFlush()` thành công” không chứng minh peer đã nhận hoặc xử lý nghiệp vụ.
-- “Độ trễ trung bình 12 ms” có thể che giấu 1% request phải chờ vài giây.
-- “CPU thấp” không có nghĩa hệ thống không nghẽn: có thể đang chờ DB, TCP flow control hoặc queue.
+- "20,000 messages/sec" does not tell you whether each message is 100 bytes or 1 MiB.
+- "80 MiB/sec inbound" does not tell you how many valid requests were decoded.
+- "`writeAndFlush()` succeeded" does not prove the peer received or processed the business operation.
+- "12 ms average latency" can hide 1% of requests waiting several seconds.
+- "Low CPU" does not mean there is no bottleneck: threads may be waiting on a DB, TCP flow control, or queues.
 
-Một bảng điều khiển hữu ích phải trả lời ba câu:
+A useful dashboard must answer three questions:
 
-1. **Bao nhiêu dữ liệu đi vào và đi ra?**
-2. **Mỗi request mất bao lâu để có phản hồi?**
-3. **Khi throughput hoặc latency xấu đi, dữ liệu đang chờ ở đâu?**
+1. **How much data is entering and leaving?**
+2. **How long does each request take to produce a response?**
+3. **When throughput or latency degrades, where is data waiting?**
 
 ```mermaid
 flowchart TD
-    A[TCP socket / Channel] --> B[Đếm byte transport]
+    A[TCP socket / Channel] --> B[Count transport bytes]
     B --> C[TLS / codec / decoder]
-    C --> D[Đếm message nghiệp vụ]
+    C --> D[Count business messages]
     D --> E[Business handler / executor]
-    E --> F[Đo thời gian request → response]
+    E --> F[Measure request -> response duration]
     F --> G[Encoder / TLS / outbound]
-    G --> H[Đếm byte outbound]
-    D -. tương quan .-> F
-    I[EventLoop lag / queue / writability] -. giải thích nghẽn .-> E
+    G --> H[Count outbound bytes]
+    D -. correlate .-> F
+    I[EventLoop lag / queue / writability] -. explain bottlenecks .-> E
 ```
 
-## 3. Ba nhóm số đo nền tảng
+## 3. Three Foundational Metric Groups
 
-| Nhóm | Đơn vị | Ví dụ ý nghĩa | Không nên nhầm với |
+| Group | Unit | Example Meaning | Do Not Confuse With |
 | --- | --- | --- | --- |
-| Message throughput | messages/s, requests/s, responses/s | Số message nghiệp vụ đã qua một ranh giới | Số packet TCP hoặc số callback `channelRead()` |
-| Byte throughput | bytes/s, MiB/s | Lưu lượng ở vị trí pipeline đã chọn | Payload có thể khác kích thước trên dây |
-| Response latency | ms, s; p50/p95/p99 | Thời gian hoàn thành một giao dịch theo định nghĩa cụ thể | `ChannelFuture` success không phải ACK nghiệp vụ |
+| Message throughput | messages/s, requests/s, responses/s | Number of business messages crossing a boundary | Number of TCP packets or `channelRead()` callbacks |
+| Byte throughput | bytes/s, MiB/s | Data volume at the chosen pipeline position | Payload size may differ from bytes on the wire |
+| Response latency | ms, s; p50/p95/p99 | Time to complete a transaction by a specific definition | `ChannelFuture` success is not a business ACK |
 
-Để so sánh môi trường hoặc phiên bản phần mềm, luôn ghi **định nghĩa và điểm bắt đầu/kết thúc**. Cùng tên “request latency” nhưng một hệ thống đo tới lúc gọi `write()`, hệ thống khác đo tới lúc client nhận response sẽ cho kết quả khác nhau.
+To compare environments or software releases, always document **the definition and start/end points**. Two systems sharing the name "request latency"—one stopping at `write()`, the other when the client receives the response—will report different numbers.
 
-### 3.1. Throughput là tốc độ tính trên một khoảng thời gian
+### 3.1. Throughput Is a Rate Over a Time Interval
 
-Nếu trong 10 giây handler nhận 48.000 message hợp lệ:
+If a handler receives 48,000 valid messages over 10 seconds:
 
 \[
 \text{message throughput} = \frac{48\,000}{10} = 4\,800\ \text{message/s}
 \]
 
-Nếu trong 10 giây transport nhận 80.000.000 byte:
+If the transport receives 80,000,000 bytes over 10 seconds:
 
 \[
 \text{byte throughput} = \frac{80\,000\,000}{10} = 8\,000\,000\ \text{B/s}
 \]
 
-Đây là **byte/giây** theo hệ thập phân; nếu hiển thị MiB/s thì chia cho `1\,048\,576`. Phân biệt **MB** (10^6 byte) và **MiB** (2^20 byte), và **Mb/s** (megabit/giây) với **MB/s** (megabyte/giây).
+This is decimal **bytes/sec**; to display MiB/s, divide by `1\,048\,576`. Distinguish **MB** (10^6 bytes) from **MiB** (2^20 bytes), and **Mb/s** (megabits/sec) from **MB/s** (megabytes/sec).
 
-Thông lượng đo theo cửa sổ 1 giây nhạy với burst, còn cửa sổ 5 phút cho xu thế ổn định hơn. Nên dùng cả góc nhìn ngắn và dài để tránh bỏ lỡ nghẽn nhất thời hoặc kết luận từ một spike đơn lẻ.
+Throughput over a 1-second window is sensitive to bursts, whereas a 5-minute window shows a steadier trend. Use both short and long views so you neither miss transient congestion nor overreact to an isolated spike.
 
-### 3.2. Tính kích thước message trung bình
+### 3.2. Computing Average Message Size
 
-Ví dụ cùng khoảng đo có 60 MiB inbound và 120.000 message ứng dụng:
+For example, if the same interval records 60 MiB inbound and 120,000 application messages:
 
 \[
 \text{bytes/message} \approx \frac{60 \times 1\,048\,576}{120\,000} \approx 524{,}3\ \text{B/message}
 \]
 
-Nhưng cách chia này **chỉ có ý nghĩa nếu byte và message đo cùng một tập traffic**. Nếu byte counter có cả TLS handshake, Ping/Pong, retransmission trong hệ điều hành hoặc traffic khác mà message counter không có, tỷ số chỉ phản ánh xấp xỉ và không được diễn giải như “kích thước request trung bình chính xác”.
+However, this division **is only meaningful if bytes and messages measure the exact same traffic set**. If the byte counter includes TLS handshakes, Ping/Pong frames, OS retransmissions, or other traffic excluded from the message counter, the ratio is only an approximation and must not be interpreted as "exact average request size."
 
-Để đo payload size chính xác, hãy đo `readableBytes()` của frame/message ở đúng ranh giới ứng dụng và dùng Histogram riêng cho kích thước.
+To measure payload sizes accurately, read `readableBytes()` on the frame/message right at the application boundary and record it in a dedicated Histogram.
 
-## 4. Chọn ranh giới đo trong ChannelPipeline
+## 4. Choosing Measurement Boundaries in ChannelPipeline
 
-Netty inbound đi từ đầu pipeline đến các handler phía sau; outbound ghi theo chiều ngược lại. **Vị trí handler quyết định ý nghĩa metric.**
+Netty inbound events flow from the head of the pipeline toward downstream handlers; outbound writes flow in reverse. **Handler placement defines the metric's meaning.**
 
-Giả sử TCP client/server dùng TLS và giao thức từng dòng:
+Suppose a TCP client/server uses TLS and a line-delimited protocol:
 
 ```text
 HEAD
   │
-  ├─ wireByteMetrics       ← ByteBuf transport (trước giải mã TLS)
+  ├─ wireByteMetrics       ← Transport ByteBuf (before TLS decryption)
   ├─ SslHandler            ← decrypt inbound / encrypt outbound
   ├─ LineBasedFrameDecoder
   ├─ StringDecoder
   ├─ StringEncoder
-  ├─ businessMetrics       ← request/response dạng String
+  ├─ businessMetrics       ← String request/response
   └─ businessHandler
 TAIL
 ```
 
 - **Inbound:** socket → `wireByteMetrics` → `SslHandler` → decoder → `businessMetrics` → business.
 - **Outbound:** business → `businessMetrics` → encoder → `SslHandler` → `wireByteMetrics` → socket.
-- Nếu `wireByteMetrics` đứng **trước `SslHandler` theo thứ tự pipeline**, nó có thể đếm `ByteBuf` TLS records đi qua handler, bao gồm overhead/handshake do Netty tạo. Đây là số byte ở ranh giới pipeline gần transport; **không** phải bộ đếm mọi byte thực sự phát trên card mạng hoặc mọi TCP retransmission.
-- Nếu đặt byte metrics **sau `SslHandler`**, số byte đo thường là **plaintext application-side**. Số đó khác byte có TLS overhead.
-- `businessMetrics` sau decoder đếm message đã được phân khung, không đếm các TCP fragment tùy ý.
+- If `wireByteMetrics` sits **before `SslHandler` in pipeline order**, it counts `ByteBuf` TLS records passing through the handler, including Netty-generated overhead/handshakes. This is the byte count at the pipeline boundary near the transport; it is **not** a counter of every physical NIC byte or TCP retransmission.
+- If byte metrics sit **after `SslHandler`**, the measured bytes are typically **application-side plaintext**, which differs from bytes with TLS overhead.
+- `businessMetrics` after the decoder counts framed messages rather than arbitrary TCP fragments.
 
-Một `ByteBuf` nhận từ socket có thể chứa nhiều message; một message có thể cần nhiều lần `channelRead()` trước khi decoder tạo được frame. Vì vậy **không** coi mỗi sự kiện `channelRead()` ở đầu pipeline là một “request”.
+A single `ByteBuf` read from a socket may contain multiple messages; conversely, one message may span multiple `channelRead()` calls before the decoder emits a frame. Therefore, **never** treat every `channelRead()` event at the head of the pipeline as one "request."
 
-### 4.1. Bảng định nghĩa chỉ số theo vị trí
+### 4.1. Metric Definitions by Pipeline Position
 
-| Vị trí | Đếm được | Không đếm hoặc không chứng minh |
+| Position | What It Counts | What It Does Not Count or Prove |
 | --- | --- | --- |
-| Trước TLS inbound | ByteBuf chứa dữ liệu nhận từ transport, có thể là TLS record | Số request hợp lệ |
-| Sau TLS, trước decoder | Byte plaintext sau giải mã | TLS overhead và số request đã hoàn tất |
-| Sau decoder | Frame/message hợp lệ được phát xuống pipeline | Số packet TCP hoặc mọi request đã xử lý xong |
-| Trước encoder outbound | Response/message ứng dụng được đưa vào pipeline | Peer thực sự đã nhận |
-| Sau encoder, trước TLS outbound | Byte payload protocol đã encode | Overhead TLS |
-| Sau TLS outbound, trước transport | ByteBuf đã mã hóa/được truyền xuống outbound | TCP ACK hay client đã xử lý |
-| Trên phía client theo correlation ID | RTT/response latency theo hợp đồng giao thức | Phân rã chính xác từng thành phần mạng nếu không có tracing |
+| Before inbound TLS | `ByteBuf` containing data from transport, possibly TLS records | Valid request count |
+| After TLS, before decoder | Decrypted plaintext bytes | TLS overhead or completed requests |
+| After decoder | Valid frames/messages forwarded down the pipeline | TCP packet count or finished request processing |
+| Before outbound encoder | Application responses/messages submitted to the pipeline | Whether the peer actually received them |
+| After encoder, before outbound TLS | Encoded protocol payload bytes | TLS overhead |
+| After outbound TLS, before transport | Encrypted/outbound `ByteBuf` passed down | TCP ACK or client processing |
+| Client-side via correlation ID | Protocol-contract RTT/response latency | Exact breakdown per network hop without tracing |
 
-Với WebSocket, đếm `WebSocketFrame` không đồng nghĩa đếm **business message** nếu có fragmentation/continuation frames. Với HTTP/2, một TCP `Channel` chứa nhiều stream; cần metric theo request/stream, không chỉ theo Channel. Với UDP, một `DatagramPacket` là một datagram, nhưng việc gửi thành công không đảm bảo datagram được nhận.
+With WebSockets, counting `WebSocketFrame` does not equal counting **business messages** when fragmentation/continuation frames exist. With HTTP/2, one TCP `Channel` carries many streams; metrics must track requests/streams, not just `Channel` reads. With UDP, each `DatagramPacket` is one datagram, yet a successful send does not guarantee delivery.
 
-## 5. Counter, Histogram và Gauge: dùng đúng loại
+## 5. Counter, Histogram, and Gauge: Using the Right Type
 
-| Loại metric | Bản chất | Ví dụ Netty |
+| Metric Type | Nature | Netty Example |
 | --- | --- | --- |
-| **Counter** | Giá trị chỉ tăng trong vòng đời tiến trình, reset khi process restart | `netty_wire_bytes_read_total`, `netty_app_requests_total` |
-| **Histogram** | Phân bố quan sát theo bucket, count và sum | `netty_response_latency_seconds` |
-| **Gauge** | Giá trị có thể tăng hoặc giảm | `netty_active_channels`, `netty_pending_requests` |
-| **Rate từ Counter** | Suy ra tốc độ theo cửa sổ thời gian | `rate(netty_app_requests_total[5m])` |
+| **Counter** | Monotonically increasing within a process lifetime; resets on restart | `netty_wire_bytes_read_total`, `netty_app_requests_total` |
+| **Histogram** | Distribution of observations across buckets, count, and sum | `netty_response_latency_seconds` |
+| **Gauge** | Value that can rise or fall | `netty_active_channels`, `netty_pending_requests` |
+| **Rate from Counter** | Derived speed over a time window | `rate(netty_app_requests_total[5m])` |
 
-Đơn vị nên rõ trong tên:
+Units should be explicit in metric names:
 
-- `_total` cho bộ đếm đơn điệu.
-- `_seconds` cho duration; convert ms/nanos sang seconds khi xuất metric.
-- `_bytes` cho số byte; `_bytes_total` khi là Counter.
-- `_in_flight` hoặc `_pending` cho Gauge số lượng đang chờ.
-- `_ratio` khi là tỷ lệ (0 đến 1), nếu hệ thống đo metric kiểu này.
+- `_total` for monotonic counters.
+- `_seconds` for durations; convert ms/nanos to seconds when exporting.
+- `_bytes` for byte values; `_bytes_total` when a Counter.
+- `_in_flight` or `_pending` for Gauges of waiting counts.
+- `_ratio` when representing a ratio (0 to 1), if your system emits ratio metrics.
 
-Không đo latency bằng Counter “tổng millisecond” rồi chỉ nhìn giá trị thô. Histogram cho phép quan sát phân bố, đặc biệt p95/p99 khi có tail latency.
+Do not measure latency with a "total milliseconds" Counter and inspect raw totals alone. Histograms expose distributions, especially p95/p99 tail latency.
 
-### 5.1. Gợi ý bộ metric tối thiểu
+### 5.1. Suggested Minimum Metric Set
 
-| Metric | Loại | Ranh giới/ý nghĩa |
+| Metric | Type | Boundary / Meaning |
 | --- | --- | --- |
-| `netty_wire_bytes_read_total` | Counter | ByteBuf inbound tại wire handler |
-| `netty_wire_bytes_write_attempted_total` | Counter | Byte outbound đã đưa vào pipeline tại wire handler |
-| `netty_wire_bytes_write_success_total` | Counter | Byte có promise outbound hoàn tất thành công |
-| `netty_app_requests_total` | Counter | Request hợp lệ đi qua business metrics handler |
-| `netty_app_responses_attempted_total` | Counter | Response được gọi write vào pipeline ứng dụng |
-| `netty_app_responses_write_failed_total` | Counter | Response write future lỗi |
-| `netty_response_latency_seconds` | Histogram | Nhận request đã decode → response write future hoàn tất |
-| `netty_response_timed_out_total` | Counter | Không có phản hồi trong deadline đo |
-| `netty_active_channels` | Gauge | Connection đang tồn tại/active |
-| `netty_pending_business_requests` | Gauge | Request ứng dụng đang chờ |
-| `netty_unwritable_channels` | Gauge | Channel đang có outbound pressure |
-| `netty_eventloop_task_lag_seconds` | Histogram | Độ trễ task chờ được EventLoop thực thi |
+| `netty_wire_bytes_read_total` | Counter | Inbound `ByteBuf` bytes at the wire handler |
+| `netty_wire_bytes_write_attempted_total` | Counter | Outbound bytes submitted to the pipeline at the wire handler |
+| `netty_wire_bytes_write_success_total` | Counter | Bytes whose outbound write promise succeeded |
+| `netty_app_requests_total` | Counter | Valid requests passing through the business metrics handler |
+| `netty_app_responses_attempted_total` | Counter | Responses written into the application pipeline |
+| `netty_app_responses_write_failed_total` | Counter | Failed response write futures |
+| `netty_response_latency_seconds` | Histogram | Decoded request received → response write future completed |
+| `netty_response_timed_out_total` | Counter | No response within measurement deadline |
+| `netty_active_channels` | Gauge | Currently open/active connections |
+| `netty_pending_business_requests` | Gauge | Application requests currently pending |
+| `netty_unwritable_channels` | Gauge | Channels experiencing outbound pressure |
+| `netty_eventloop_task_lag_seconds` | Histogram | Delay while tasks wait for EventLoop execution |
 
-Trong tài liệu và dashboard hãy phân biệt rõ **write attempted** với **write future success**; không cộng chúng lại như hai nguồn traffic độc lập.
+In documentation and dashboards, clearly distinguish **write attempted** from **write future success**; never add them together as two independent traffic sources.
 
-## 6. Code Netty: đếm byte inbound/outbound ở ranh giới transport
+## 6. Netty Code: Counting Inbound/Outbound Bytes at the Transport Boundary
 
-Ví dụ dưới đây không phụ thuộc Prometheus hay Micrometer để giữ trọng tâm vào Netty. Một `MetricsRecorder` thật nên ghi nhận metric **nhanh, thread-safe, không blocking và không ném exception trong luồng I/O**.
+The example below avoids coupling to Prometheus or Micrometer to keep focus on Netty. A real `MetricsRecorder` must record metrics **quickly, thread-safely, without blocking, and without throwing exceptions on the I/O thread**.
 
 ```java
 interface MetricsRecorder {
@@ -178,7 +178,7 @@ interface MetricsRecorder {
 }
 ```
 
-Handler dùng `ChannelDuplexHandler` để quan sát cả đọc lẫn ghi:
+The handler extends `ChannelDuplexHandler` to observe both reads and writes:
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -201,7 +201,7 @@ final class WireByteMetricsHandler extends ChannelDuplexHandler {
             metrics.add("netty_wire_bytes_read_total", bytes);
         }
 
-        // Chỉ quan sát; không thay đổi readerIndex, không release.
+        // Observe only; do not modify readerIndex or release.
         ctx.fireChannelRead(msg);
     }
 
@@ -225,25 +225,25 @@ final class WireByteMetricsHandler extends ChannelDuplexHandler {
             });
         }
 
-        // Giữ nguyên promise và ownership của message.
+        // Preserve the promise and message ownership.
         ctx.write(msg, promise);
     }
 }
 ```
 
-**Diễn giải chính xác:**
+**Exact interpretation:**
 
-- `readableBytes()` không thay đổi chỉ số đọc; không nên gọi `readBytes(...)` chỉ để đếm.
-- Inbound gọi `ctx.fireChannelRead(msg)`, outbound gọi `ctx.write(msg, promise)` để giữ nguyên luồng dữ liệu.
-- Đăng ký listener **trước** khi forward write; callback cập nhật thành công/thất bại dựa trên `ChannelPromise`.
-- Không `release()` buffer vì handler chỉ quan sát, không nhận quyền sở hữu lâu dài.
-- “Write success” là thao tác ghi theo semantics của Netty/transport tại vị trí quan sát; **không tương đương ACK nghiệp vụ** hoặc client đã đọc.
-- Handler ví dụ chỉ đếm `ByteBuf`. Nếu đặt ở vị trí nhận `ByteBufHolder`, `DatagramPacket`, `FileRegion` hoặc custom message, cần bộ đo tương ứng; không ép kiểu hoặc giả định mọi object đều là ByteBuf.
-- Đếm trước `SslHandler` giúp thấy phần byte TLS record, kể cả control/handshake; nên tách kết nối có TLS và không TLS bằng một nhãn loại transport có **số giá trị hữu hạn**.
+- `readableBytes()` does not advance the read index; never call `readBytes(...)` just to count.
+- Inbound forwards via `ctx.fireChannelRead(msg)`, outbound via `ctx.write(msg, promise)` to preserve data flow.
+- Attach the listener **before** forwarding the write; the callback updates success/failure based on `ChannelPromise`.
+- Do not `release()` the buffer because this handler only observes and does not take lasting ownership.
+- "Write success" follows Netty/transport write semantics at the observation point; it is **not equivalent to a business ACK** or proof that the client read the data.
+- The example handler counts only `ByteBuf`. If placed where `ByteBufHolder`, `DatagramPacket`, `FileRegion`, or custom messages arrive, add matching handling; never cast blindly or assume every object is a `ByteBuf`.
+- Counting before `SslHandler` includes TLS record bytes, including control/handshake traffic; separate TLS and non-TLS connections with a **bounded-cardinality** transport-type label.
 
-Nếu việc ghi metrics ném exception, nó có thể phá pipeline hoặc làm rò message khi handler không forward. Recorder production cần được thiết kế fail-safe và không thực hiện I/O blocking, network push hay xử lý histogram nặng trực tiếp trên EventLoop.
+If recording metrics throws an exception, it can break the pipeline or leak messages if forwarding is skipped. Production recorders must be fail-safe and never perform blocking I/O, synchronous network pushes, or heavy histogram work directly on the EventLoop.
 
-### 6.1. Đặt handler vào pipeline
+### 6.1. Placing the Handler in the Pipeline
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -259,7 +259,7 @@ import java.nio.charset.StandardCharsets;
 final class ObservedServerInitializer
         extends ChannelInitializer<SocketChannel> {
 
-    private final SslContext tls; // null nếu dịch vụ TCP plaintext.
+    private final SslContext tls; // null for plaintext TCP service.
     private final MetricsRecorder metrics;
 
     ObservedServerInitializer(SslContext tls, MetricsRecorder metrics) {
@@ -269,8 +269,8 @@ final class ObservedServerInitializer
 
     @Override
     protected void initChannel(SocketChannel ch) {
-        // Inbound: WireByteMetricsHandler chạy trước SslHandler.
-        // Outbound: TLS encrypt xong mới đến WireByteMetricsHandler.
+        // Inbound: WireByteMetricsHandler runs before SslHandler.
+        // Outbound: TLS encrypts before reaching WireByteMetricsHandler.
         ch.pipeline().addLast(
             "wireMetrics", new WireByteMetricsHandler(metrics));
 
@@ -294,28 +294,28 @@ final class ObservedServerInitializer
 }
 ```
 
-`BusinessMetricsHandler` được triển khai ở mục 7. `ExampleRequestHandler` đại diện cho business logic và phải được thay bằng handler thực tế. Khi server sử dụng HTTPS/WebSocket/HTTP/2, cần thay codec và điểm đo “logical message” cho đúng protocol.
+`BusinessMetricsHandler` is implemented in Section 7. `ExampleRequestHandler` represents business logic and should be replaced by your real handler. For HTTPS/WebSocket/HTTP/2 servers, swap in the appropriate codecs and "logical message" measurement points.
 
-**Vị trí của `wireMetrics` được chọn có chủ đích.** Nếu đưa handler này sau TLS trong thứ tự pipeline, byte count đổi thành byte đã giải mã/chuẩn bị mã hóa ở tầng gần ứng dụng. Đừng thay đổi vị trí giữa các phiên bản triển khai mà vẫn so sánh biểu đồ như thể metric không đổi định nghĩa.
+**The placement of `wireMetrics` is deliberate.** Moving it after TLS in pipeline order changes byte counts into decrypted/pre-encryption application-layer bytes. Never move its position between releases while comparing charts as though the metric definition stayed identical.
 
-## 7. Code Netty: đếm thông điệp và đo độ trễ phản hồi
+## 7. Netty Code: Counting Messages and Measuring Response Latency
 
-Ví dụ protocol TCP dạng dòng:
+Example line-based TCP protocol:
 
 ```text
 Request:  requestId|command\n
 Response: requestId|result\n
 ```
 
-Giả định:
+Assumptions:
 
-- `requestId` không rỗng, dài tối đa 64 ký tự, duy nhất trong số request còn pending **của một Channel**.
-- `LineBasedFrameDecoder` đã giới hạn độ dài frame.
-- Một request có tối đa một response tương quan bằng ID; response có thể hoàn tất khác thứ tự request.
-- Timer theo dõi metric có timeout 5 giây; timeout đo đạc **không** tự hủy request nghiệp vụ.
-- Handler metrics có state per-channel nên tạo **instance mới cho mỗi Channel** và **không** gắn `@Sharable`.
+- `requestId` is non-empty, up to 64 characters long, and unique among pending requests **on a single Channel**.
+- `LineBasedFrameDecoder` already bounds frame length.
+- Each request has at most one response correlated by ID; responses may complete out of request order.
+- The metric tracking timer has a 5-second timeout; measurement timeout **does not** automatically cancel the business request.
+- The metrics handler holds per-channel state, so create a **new instance per Channel** and **do not** annotate it `@Sharable`.
 
-### 7.1. Handler đo request → write completion
+### 7.1. Handler Measuring Request → Write Completion
 
 ```java
 import io.netty.channel.ChannelDuplexHandler;
@@ -333,7 +333,7 @@ final class BusinessMetricsHandler extends ChannelDuplexHandler {
 
     private final MetricsRecorder metrics;
 
-    // Handler tạo riêng cho Channel; state chỉ đổi trên EventLoop.
+    // Handler is per-Channel; state is mutated only on the EventLoop.
     private final Map<String, PendingTiming> pending = new HashMap<>();
 
     private static final class PendingTiming {
@@ -369,7 +369,7 @@ final class BusinessMetricsHandler extends ChannelDuplexHandler {
             } else if (pending.containsKey(id)) {
                 metrics.add("netty_app_duplicate_request_id_total", 1L);
             } else if (pending.size() >= MAX_TRACKED) {
-                // Quan sát bị giới hạn, KHÔNG cấp thêm bộ nhớ vô hạn.
+                // Bounded tracking; DO NOT allocate unbounded memory.
                 metrics.add("netty_timing_tracking_overflow_total", 1L);
             } else {
                 PendingTiming timing =
@@ -442,25 +442,25 @@ final class BusinessMetricsHandler extends ChannelDuplexHandler {
 }
 ```
 
-### 7.2. Ý nghĩa metric trong ví dụ
+### 7.2. Metric Semantics in the Example
 
-- `netty_app_requests_total` tăng khi handler thấy một `String` inbound sau decoder. Điều này đo **đầu vào đã decode tới handler**, không có nghĩa request đã được nghiệp vụ chấp nhận hay xử lý thành công.
-- `netty_app_responses_attempted_total` tăng khi một `String` response đi qua `write()` của metrics handler. Cần tránh gọi `write()` từ một vị trí pipeline khiến handler này bị bỏ qua nếu muốn đo đầy đủ.
-- `netty_response_latency_seconds` ghi thời gian từ lúc request đã decode đến khi **outbound write promise** kết thúc, bao gồm thời gian chờ và xử lý ở các bước được thực thi giữa hai mốc.
-- Đo tại cuối write promise có thể bao gồm thời gian chờ network write/backpressure; **không** xác nhận ứng dụng client đã đọc hoặc server bên kia đã xử lý.
-- `netty_response_timed_out_total` chỉ là timeout **instrumentation** sau 5 giây. Nó không hủy request và không bảo đảm request không còn chạy.
-- `netty_response_aborted_total` đếm entry đo đạc còn mở khi Channel đóng; tránh hiểu đó là số giao dịch nghiệp vụ chắc chắn thất bại.
-- Khi hai response cùng ID hoặc response không có request tương ứng, metric cảnh báo **correlation** có vấn đề. Handler metrics không được tự sửa logic nghiệp vụ bằng cách ánh xạ response sang request khác.
+- `netty_app_requests_total` increments when the handler sees a decoded inbound `String`. This measures **decoded input reaching the handler**, not that the request was accepted or processed successfully by business logic.
+- `netty_app_responses_attempted_total` increments when a `String` response passes through the metrics handler's `write()`. Avoid calling `write()` from a pipeline position that bypasses this handler if complete measurement is desired.
+- `netty_response_latency_seconds` records elapsed time from decoded request arrival until the **outbound write promise** completes, including wait and processing times in steps executed between those two points.
+- Measuring at write promise completion may include network write/backpressure wait time; it **does not** confirm that the client application read the data or the remote side processed it.
+- `netty_response_timed_out_total` is only an **instrumentation** timeout after 5 seconds. It neither cancels the request nor guarantees the request is no longer running.
+- `netty_response_aborted_total` counts open timing entries when the Channel closes; do not interpret this as an exact count of business transactions guaranteed to have failed.
+- When two responses share an ID or a response has no matching request, metrics signal a **correlation** bug. The metrics handler must never try to "fix" business logic by guessing another request.
 
-**Lưu ý về ngưỡng:** `MAX_TRACKED=128` chỉ giới hạn bộ nhớ của *metrics handler*. Nó **không phải quota admission** cho business handler. Ứng dụng vẫn phải có giới hạn request in-flight, worker queue, payload bytes và outbound writes độc lập; khi quá tải có thể trả lỗi/đóng Channel theo hợp đồng.
+**Threshold note:** `MAX_TRACKED=128` only bounds memory of the *metrics handler*. It is **not an admission quota** for the business handler. The application still needs independent limits on in-flight requests, worker queues, payload bytes, and outbound writes; under overload, return errors or close the Channel per your protocol contract.
 
-### 7.3. Nối handler nghiệp vụ để thử nghiệm
+### 7.3. Connecting a Business Handler for Testing
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.SimpleChannelInboundHandler;
 
-// Chỉ là ví dụ response nhanh, không gọi database/blocking ở EventLoop.
+// Fast-response example only; never run database/blocking calls on the EventLoop.
 final class ExampleRequestHandler
         extends SimpleChannelInboundHandler<String> {
 
@@ -475,62 +475,62 @@ final class ExampleRequestHandler
 
         String id = line.substring(0, separator);
 
-        // ctx.writeAndFlush đi ngược qua businessMetrics handler.
+        // ctx.writeAndFlush travels backward through businessMetrics handler.
         ctx.writeAndFlush(id + "|OK\n");
     }
 }
 ```
 
-Pipeline từ mục 6 dùng `StringEncoder` để chuyển response sang `ByteBuf` và `LineBasedFrameDecoder` để phân khung inbound. Nếu gọi `ctx.writeAndFlush(...)` **từ chính metrics handler** mà không điều chỉnh đường outbound, write có thể bắt đầu ở handler phía trước và không đi qua `BusinessMetricsHandler.write()` của nó. Điểm đặt handler và API ghi phải được kiểm chứng bằng test.
+The pipeline from Section 6 uses `StringEncoder` to convert responses to `ByteBuf` and `LineBasedFrameDecoder` for inbound framing. Calling `ctx.writeAndFlush(...)` **from the metrics handler's own context** without adjusting the outbound path would start the write ahead of it and bypass `BusinessMetricsHandler.write()`. Handler placement and write APIs must be verified with tests.
 
-### 7.4. Đo phía client khác gì?
+### 7.4. How Does Client-Side Measurement Differ?
 
-Nếu client muốn biết **RTT application**, lưu timestamp **trước khi gửi request** và dừng khi client decode được response tương quan; phạm vi bao gồm client queue/encoding, network, thời gian server, network chiều về và callback phía client.
+If a client wants to know **application RTT**, capture the timestamp **before sending the request** and stop when the client decodes the correlated response; this spans client queue/encoding, network, server time, return network, and client callbacks.
 
 ```text
 Client:
-t0 = System.nanoTime() trước khi submit request
+t0 = System.nanoTime() before submitting request
     -> write/encode/TLS/TCP
-    -> network tới server
-    -> server xử lý
-    -> network về client
-t1 = System.nanoTime() khi nhận response đúng requestId
+    -> network to server
+    -> server processing
+    -> network back to client
+t1 = System.nanoTime() upon receiving response with matching requestId
 
 Client RTT = (t1 - t0) / 1_000_000.0 ms
 ```
 
-Một client có thể đo thêm `write_completion_latency` từ t0 đến write future success. Giá trị này **khác** RTT request-response. Nếu request bị timeout hoặc reconnect, dừng phép đo theo quy tắc kết thúc của attempt; không trộn response từ Channel cũ vào request mới.
+A client can also measure `write_completion_latency` from `t0` to write future success. That metric is **distinct from** request-response RTT. If a request times out or reconnects, end measurement according to the attempt's termination rules; never match a response from an old Channel to a new request.
 
-Nếu client và server không đồng bộ clock, không lấy timestamp t0 ở client trừ timestamp t1 ở server để suy ra latency. Có thể dùng monotonic clock ở **cùng một process**; đối với phân rã xuyên dịch vụ, dùng tracing spans và hiểu giới hạn đồng bộ đồng hồ.
+If client and server clocks are not synchronized, never subtract client `t0` from server `t1` to compute latency. Use a monotonic clock within **the same process**; for cross-service breakdowns, use tracing spans while accounting for clock-skew limits.
 
-## 8. Kiến trúc metrics và ảnh hưởng lên EventLoop
+## 8. Metrics Architecture and Impact on EventLoop
 
-Một event loop có thể phục vụ nhiều Channel. Mỗi callback metrics nằm trên hot path: dù chỉ thêm vài microsecond, chi phí tích lũy qua hàng triệu message.
+One EventLoop can serve many Channels. Every metrics callback sits on the hot path: even a few microseconds accumulate across millions of messages.
 
-Một hệ thống đo đạc nên có:
+An observability design should ensure:
 
-- Counter/Gauge/Histogram được cập nhật qua cấu trúc thread-safe, không cần I/O mạng mỗi message.
-- Exporter hoặc scraper thu thập theo lịch độc lập; không `HTTP POST` metrics trực tiếp trong `channelRead()`.
-- Không giữ toàn bộ payload/request/response trong cấu trúc metric.
-- Không tạo metric mới theo `channelId` hoặc `requestId`.
-- Không khóa toàn cục trong mỗi callback nếu có thể tránh.
-- Có cơ chế giám sát độ trễ/tràn queue của **chính hệ thống telemetry**.
+- Counters/Gauges/Histograms update via thread-safe structures without network I/O per message.
+- Exporters or scrapers collect on an independent schedule; never `HTTP POST` metrics directly inside `channelRead()`.
+- Full payloads/requests/responses are never stored inside metric structures.
+- New metric series are never created per `channelId` or `requestId`.
+- Global locks are avoided on every callback wherever possible.
+- Queue depth/latency of the **telemetry subsystem itself** is monitored.
 
-### 8.1. Tách đo ở từng cấp
+### 8.1. Separating Measurement by Level
 
-| Cấp | Cách đo | Giá trị |
+| Level | How to Measure | Value |
 | --- | --- | --- |
-| Channel | Attribute hoặc handler state riêng, aggregate khi close | Dễ hiểu đặc điểm per-connection |
-| EventLoop | Task lag, task runtime, số Channel được phục vụ | Phát hiện callback blocking |
-| Server process | Counter/Histogram toàn node | Theo dõi năng lực/hiệu năng |
-| Upstream/tenant/route | Tập nhãn hữu hạn và có ý nghĩa | Tìm nhóm gây quá tải |
-| Cluster | Tổng hợp từ nhiều instance | Đánh giá capacity và SLO |
+| Channel | Per-handler state or attributes, aggregated on close | Understand per-connection behavior |
+| EventLoop | Task lag, task runtime, active Channel count | Detect blocking callbacks |
+| Server process | Node-wide Counters/Histograms | Track capacity and performance |
+| Upstream/tenant/route | Bounded, meaningful label sets | Identify overload sources |
+| Cluster | Aggregated across instances | Evaluate capacity and SLOs |
 
-**Không nên xuất mọi Channel làm một time series độc lập.** 100.000 Channel với nhiều nhãn mỗi Channel sẽ tạo cardinality cực lớn. Khi cần phân tích một kết nối riêng, dùng log/tracing có lấy mẫu hoặc debug theo quyền truy cập.
+**Do not export every Channel as an independent time series.** 100,000 Channels with multiple labels each creates massive cardinality. To inspect a specific connection, use sampled logging/tracing or access-controlled debugging.
 
-### 8.2. Các nhãn nên và không nên dùng
+### 8.2. Labels to Use and Labels to Avoid
 
-Nhãn có số lượng giá trị hữu hạn:
+Labels with bounded cardinality:
 
 ```text
 service="netty-gateway"
@@ -541,64 +541,64 @@ result="success"
 operation="publish"
 ```
 
-Nhãn có thể tạo cardinality rất cao, nên tránh:
+Labels that can explode cardinality and should be avoided:
 
 ```text
-channel_id="... từng connection ..."
-request_id="... từng request ..."
-client_ip="... mỗi client ..."
-user_id="... mỗi người dùng ..."
-raw_exception_message="... biến đổi liên tục ..."
+channel_id="... per connection ..."
+request_id="... per request ..."
+client_ip="... per client ..."
+user_id="... per user ..."
+raw_exception_message="... unbounded text ..."
 ```
 
-Không nên để thông tin bí mật, token hoặc payload trong metric label hay log. Lỗi TLS, exception và endpoint cần được phân nhóm có kiểm soát, không dùng chuỗi exception tùy ý làm label.
+Never place secrets, tokens, or payloads in metric labels or logs. TLS errors, exceptions, and endpoints must be grouped into controlled categories rather than using raw exception strings as labels.
 
-## 9. Histogram và tail latency: vì sao p99 quan trọng?
+## 9. Histograms and Tail Latency: Why p99 Matters
 
-Giả sử 990 request hoàn tất trong 10 ms, còn 10 request mất 2 giây.
+Suppose 990 requests complete in 10 ms, while 10 requests take 2 seconds.
 
-Trung bình:
+Average:
 
 \[
 \frac{990 \times 10 + 10 \times 2\,000}{1\,000}
 = 29{,}9\ \text{ms}
 \]
 
-Mức trung bình 29,9 ms có thể trông “ổn”, nhưng 1% request thực sự mất **2.000 ms**. Người dùng/đối tác quan tâm nhiều đến tail latency vì một thao tác có thể gọi liên tiếp nhiều dịch vụ.
+An average of 29.9 ms may look "fine," yet 1% of requests actually took **2,000 ms**. Users and callers care deeply about tail latency because a single user action often fans out across multiple sequential service calls.
 
-Theo định nghĩa percentile phổ biến:
+By standard percentile definitions:
 
-- **p50:** khoảng một nửa quan sát không vượt giá trị này.
-- **p95:** khoảng 95% quan sát không vượt giá trị này.
-- **p99:** khoảng 99% quan sát không vượt giá trị này.
-- Percentile có ý nghĩa khi đủ mẫu; p99 trên 10 request ít giá trị hơn p99 trên hàng chục nghìn request.
+- **p50:** roughly half of observations do not exceed this value.
+- **p95:** roughly 95% of observations do not exceed this value.
+- **p99:** roughly 99% of observations do not exceed this value.
+- Percentiles require sufficient sample volume to be meaningful; p99 over 10 requests carries far less weight than p99 over tens of thousands of requests.
 
-Đối với histogram có bucket cố định, percentile được **ước lượng** từ bucket; bucket quá thưa có thể làm p99 thiếu chính xác.
+With fixed-bucket histograms, percentiles are **approximated** from buckets; overly coarse buckets can make p99 inaccurate.
 
-### 9.1. Chọn bucket theo SLO
+### 9.1. Choosing Buckets Aligned with SLOs
 
-Giả sử mục tiêu “95% response dưới 200 ms”. Histogram nên có bucket bao quanh ngưỡng:
+Suppose the target is "95% of responses under 200 ms." The histogram should include buckets bracketing that threshold:
 
 ```text
 5 ms, 10 ms, 25 ms, 50 ms, 100 ms,
 200 ms, 400 ms, 800 ms, 1.6 s, 3.2 s, ...
 ```
 
-Cụ thể với Prometheus, base unit của duration nên là **seconds**, ví dụ 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, ...
+Specifically in Prometheus, the base unit for duration should be **seconds**, e.g., 0.005, 0.01, 0.025, 0.05, 0.1, 0.2, 0.4, ...
 
-Bucket cần được kiểm thử với đặc tính workload để tránh chi phí không cần thiết hoặc thiếu độ phân giải ở vùng quan trọng.
+Buckets should be tested against your actual workload profile to avoid unnecessary overhead or poor resolution in critical regions.
 
-## 10. Truy vấn Prometheus/PromQL tham khảo
+## 10. Reference Prometheus/PromQL Queries
 
-Các biểu thức sau **giả định** ứng dụng export Counter và classic Histogram với đúng tên đã nêu. Nếu dùng Micrometer, OpenTelemetry hoặc native histogram, tên series và cách truy vấn có thể khác.
+The following expressions **assume** the application exports Counters and classic Histograms with the exact names listed above. If using Micrometer, OpenTelemetry, or native histograms, series names and query syntax may differ.
 
-**Thông lượng request toàn service, theo trung bình 5 phút:**
+**Service-wide request throughput, 5-minute average rate:**
 
 ```promql
 sum(rate(netty_app_requests_total[5m]))
 ```
 
-**Thông lượng byte inbound/outbound thành MiB/s:**
+**Inbound/outbound byte throughput in MiB/s:**
 
 ```promql
 sum(rate(netty_wire_bytes_read_total[5m])) / 1048576
@@ -606,7 +606,7 @@ sum(rate(netty_wire_bytes_read_total[5m])) / 1048576
 sum(rate(netty_wire_bytes_write_success_total[5m])) / 1048576
 ```
 
-**p95 response latency theo histogram bucket:**
+**p95 response latency from histogram buckets:**
 
 ```promql
 histogram_quantile(
@@ -617,7 +617,7 @@ histogram_quantile(
 )
 ```
 
-**p99 theo service/operation nếu bộ nhãn ổn định:**
+**p99 by service/operation when labels are bounded:**
 
 ```promql
 histogram_quantile(
@@ -628,7 +628,7 @@ histogram_quantile(
 )
 ```
 
-**Tỷ lệ lỗi write gần đây so với số response attempted:**
+**Recent write error ratio relative to attempted responses:**
 
 ```promql
 sum(rate(netty_app_responses_write_failed_total[5m]))
@@ -639,31 +639,31 @@ clamp_min(
 )
 ```
 
-Biểu thức cuối chỉ ước lượng theo số lỗi đã đo được ở handler tương ứng và dùng mẫu số được chặn để tránh chia cho 0; không đại diện cho **tỷ lệ lỗi nghiệp vụ**. Nếu traffic thấp hoặc các metric không quan sát cùng phạm vi, cần thiết kế numerator/denominator phù hợp thay vì dựa vào tỷ lệ này.
+The final expression only estimates the error ratio measured at that handler and clamps the denominator to avoid division by zero; it does not represent **business error rate**. Under low traffic or when metrics span different scopes, design matching numerators and denominators instead of relying on this ratio blindly.
 
-### 10.1. Counter reset và rate window
+### 10.1. Counter Resets and Rate Windows
 
-Counter về 0 khi process restart. `rate(...)` được thiết kế để xử lý reset trong cửa sổ quan sát phù hợp; không tính tốc độ bằng cách lấy số cuối trừ số đầu thủ công mà không xét restart.
+Counters reset to 0 when a process restarts. `rate(...)` is designed to handle resets within appropriate observation windows; never calculate rates by manually subtracting end minus start values without accounting for restarts.
 
-Cửa sổ 1 phút phản ứng nhanh nhưng dễ nhiễu; cửa sổ 5 hoặc 15 phút ổn định hơn. Cho alert, cần kết hợp lượng mẫu tối thiểu và độ bền của vấn đề để tránh alert khi traffic gần 0.
+A 1-minute window reacts fast but is noisy; 5-minute or 15-minute windows are smoother. For alerting, require minimum sample volume and sustained duration to prevent alerts when traffic is near zero.
 
-## 11. Đọc chung throughput, latency và backlog
+## 11. Reading Throughput, Latency, and Backlog Together
 
-Throughput giảm không tự động có nghĩa server “nhàn hơn”. Có thể downstream đã chậm, khiến backpressure giảm lượng request được tiếp nhận.
+A drop in throughput does not automatically mean the server is "less busy." Downstream slowdowns can trigger backpressure that throttles incoming requests.
 
-| Quan sát | Giả thuyết cần kiểm chứng |
+| Observation | Hypotheses to Verify |
 | --- | --- |
-| Requests/s tăng, p95/p99 ổn định | Hệ thống còn headroom hoặc workload nhỏ hơn |
-| Requests/s tăng, p99 tăng mạnh | Queue, CPU, GC, DB, TLS hoặc outbound gần bão hòa |
-| Requests/s giảm, inbound bytes/s vẫn cao | Payload to hơn, traffic protocol/control, decode lỗi hoặc drop |
-| Inbound messages/s cao, outbound responses/s thấp | Work pending, timeout, queue đầy hoặc giao thức bất đối xứng |
-| Bytes write attempted tăng, write success thấp | Channel unwritable, peer chậm, write failure hoặc buffer |
-| p99 cao nhưng CPU thấp | Blocking I/O, DB pool, timer, flow control hoặc network |
-| EventLoop task lag cao, nhiều Channel chậm | Handler blocking, task queue hoặc pressure GC |
-| Wire bytes tăng nhưng app messages không tăng | TLS handshake, frame không hoàn chỉnh, traffic lỗi hoặc khác ranh giới đo |
-| Response latency thấp nhưng client RTT cao | Đường mạng, client queue, client decoder hoặc điểm dừng metric khác |
+| Requests/s up, p95/p99 steady | Headroom remains or per-request work is smaller |
+| Requests/s up, p99 surges | Queues, CPU, GC, DB, TLS, or outbound nearing saturation |
+| Requests/s down, inbound bytes/s still high | Larger payloads, protocol/control traffic, decode failures, or drops |
+| Inbound messages/s high, outbound responses/s low | Pending work, timeouts, full queues, or asymmetric protocol |
+| Bytes write attempted up, write success low | Unwritable channels, slow peers, write failures, or buffering |
+| p99 high while CPU is low | Blocking I/O, DB pool exhaustion, timers, flow control, or network |
+| EventLoop task lag high, many Channels slow | Blocking handlers, task queue buildup, or GC pressure |
+| Wire bytes up while app messages flat | TLS handshakes, incomplete frames, malformed traffic, or mismatched boundaries |
+| Server response latency low while client RTT high | Network path, client queues, client decoder, or differing metric stop points |
 
-Một cách phân tích theo pipeline:
+Pipeline-oriented breakdown:
 
 ```mermaid
 flowchart LR
@@ -672,107 +672,107 @@ flowchart LR
     C --> D[Business completions/s]
     D --> E[Outbound responses/s]
     E --> F[Wire bytes/s]
-    G[Queue wait / EventLoop lag / DB timeout] -. điều tra .-> C
-    H[Channel writability / TCP RTT] -. điều tra .-> F
+    G[Queue wait / EventLoop lag / DB timeout] -. investigate .-> C
+    H[Channel writability / TCP RTT] -. investigate .-> F
 ```
 
-Cần đo **bắt đầu chờ queue**, **bắt đầu xử lý**, **xử lý xong**, **ghi response** nếu muốn xác định nguyên nhân latency chi tiết. Một số đo end-to-end duy nhất không giải thích được bottleneck.
+Measure **queue entry**, **execution start**, **processing completion**, and **response write** if you need to pinpoint latency causes. A single end-to-end measurement cannot isolate where the bottleneck sits.
 
-### 11.1. Dùng Little's Law để kiểm chứng
+### 11.1. Cross-Checking with Little's Law
 
-Trong trạng thái tương đối ổn định:
+In steady state:
 
 \[
 L = \lambda W
 \]
 
-Với `L` là số request in-flight trung bình, `λ` là throughput và `W` là thời gian một request tồn tại trong hệ thống.
+Where `L` is average in-flight requests, `λ` is throughput, and `W` is average time a request spends in the system.
 
-Ví dụ throughput 500 request/s và thời gian trung bình 0,2 s → khoảng 100 request in-flight. Nếu thực tế thấy hàng nghìn request pending liên tục, có thể có những request timeout không được dọn, backlog lớn hoặc cách định nghĩa metric không đồng nhất.
+For example, 500 requests/s at 0.2 s average duration yields roughly 100 in-flight requests. If thousands of requests remain pending continuously in practice, timed-out requests may not be getting cleaned up, a large backlog has accumulated, or metric definitions are inconsistent.
 
-Little's Law không có nghĩa mọi queue đều được phép tăng vô hạn; nó cần áp đúng phạm vi và khoảng quan sát đủ ổn định.
+Little's Law does not authorize unbounded queues; it applies only within a consistent boundary and a sufficiently stable observation interval.
 
-## 12. Liên hệ với backpressure của Netty
+## 12. Relationship to Netty Backpressure
 
-`WriteBufferWaterMark` và `Channel.isWritable()` giúp ứng dụng biết outbound buffer có đang chịu áp lực hay không. Để hiểu điều này cùng throughput/latency, theo dõi:
+`WriteBufferWaterMark` and `Channel.isWritable()` tell the application whether outbound buffers are under pressure. To interpret them alongside throughput and latency, track:
 
-- Số Channel đang unwritable, thời gian ở trạng thái unwritable.
-- Outbound pending bytes, ứng dụng queue size và oldest-message age.
-- Tốc độ byte `write attempted` so với byte `write success`.
-- Số request in-flight và thời gian chờ trước khi business executor nhận việc.
-- Số lần `AUTO_READ` bị tắt/bật vì inbound overload.
-- EventLoop lag để phát hiện task dài.
+- Count of unwritable Channels and duration spent unwritable.
+- Outbound pending bytes, application queue depth, and oldest-message age.
+- Byte rate of `write attempted` versus `write success`.
+- In-flight request count and queue wait time before the business executor picks up work.
+- How often `AUTO_READ` is toggled off/on due to inbound overload.
+- EventLoop lag to catch long-running tasks.
 
-**Watermark là tín hiệu, không phải hard cap.** Nếu handler vẫn tiếp tục `writeAndFlush()` vô hạn khi `isWritable=false`, memory pressure có thể tăng. Hàng đợi ứng dụng phải có giới hạn byte/count, và metrics phải giúp chứng minh rằng chúng **không tăng không giới hạn dưới tải kéo dài**.
+**Watermarks are signals, not hard caps.** If handlers keep calling `writeAndFlush()` unboundedly while `isWritable=false`, memory pressure continues to climb. Application queues must enforce byte/count caps, and metrics must demonstrate that queues **do not grow without bound under sustained load**.
 
-Khi quan sát throughput giảm sau khi backpressure có hiệu lực, đó có thể là **tác động mong đợi của cơ chế bảo vệ** chứ không phải lỗi. Đánh giá cùng thời gian chờ, error rate, latency SLO và tốc độ hồi phục khi downstream nhanh trở lại.
+When throughput drops after backpressure engages, that may be the **expected protective behavior** rather than a bug. Evaluate it alongside wait times, error rates, latency SLOs, and recovery speed once downstream catches up.
 
-### 12.1. Quản lý `ByteBuf` khi đo đạc
+### 12.1. Managing `ByteBuf` During Measurement
 
-Handler đo ByteBuf phải:
+Handlers measuring `ByteBuf` must:
 
-1. Không gọi `release()` với message chỉ đi qua.
-2. Không giữ message reference trong một collection không giới hạn để “phân tích sau”.
-3. Chỉ đo `readableBytes()` mà không thay đổi `readerIndex`/`writerIndex`.
-4. Nếu tạo bản sao hoặc `retain()` để xử lý ngoài callback, phải có quota và release đúng một lần.
-5. Nếu instrumentation gặp lỗi, cô lập lỗi của telemetry để không gây leak hoặc làm hỏng dữ liệu ứng dụng.
+1. Never call `release()` on messages merely passing through.
+2. Never retain message references in an unbounded collection for "later analysis."
+3. Inspect only `readableBytes()` without altering `readerIndex`/`writerIndex`.
+4. If duplicating or calling `retain()` for processing outside the callback, enforce quotas and release exactly once.
+5. Isolate telemetry failures so instrumentation errors never leak buffers or corrupt application data.
 
-Direct memory ngoài Java heap cũng cần được quan sát bên cạnh message throughput; một lượng lớn `ByteBuf` pending có thể làm RSS tăng dù heap chưa tăng tương ứng.
+Off-heap direct memory must also be monitored alongside message throughput; large numbers of pending `ByteBuf` instances can drive up RSS even when Java heap stays flat.
 
-## 13. Tránh đo trùng và đếm nhầm
+## 13. Avoiding Double-Counting and Miscounting
 
-Một thông điệp đi qua nhiều handler. Nếu mọi handler đều tăng `requests_total`, một request sẽ bị đếm nhiều lần. Cần định nghĩa **một điểm đo chuẩn** cho mỗi metric.
+A message traverses multiple handlers. If every handler increments `requests_total`, one request gets counted multiple times. Define **one canonical measurement point** for each metric.
 
-Ví dụ:
+For example:
 
-- `received_frames_total`: tăng sau frame decoder, có thể tính cả control frame tùy protocol.
-- `requests_accepted_total`: tăng sau validation/admission thành công.
-- `requests_completed_total`: tăng sau xử lý nghiệp vụ hoàn tất theo hợp đồng.
-- `responses_write_success_total`: tăng sau write future thành công.
-- `client_responses_observed_total`: tăng khi client decode response tương quan.
+- `received_frames_total`: incremented after the frame decoder, optionally including control frames per protocol.
+- `requests_accepted_total`: incremented after successful validation/admission.
+- `requests_completed_total`: incremented when business processing completes per contract.
+- `responses_write_success_total`: incremented when the write future succeeds.
+- `client_responses_observed_total`: incremented when the client decodes a correlated response.
 
-Những Counter này đo **các giai đoạn khác nhau**; không so sánh chênh lệch một cách máy móc khi có request streaming, fire-and-forget hoặc response nhiều phần.
+These Counters measure **distinct stages**; do not mechanically compare arithmetic differences across them when streaming, fire-and-forget requests, or multi-part responses exist.
 
-### 13.1. Các trường hợp đặc thù
+### 13.1. Protocol-Specific Considerations
 
-| Giao thức/tình huống | Điểm cần chú ý |
+| Protocol / Scenario | What to Watch |
 | --- | --- |
-| TCP stream | Không có ranh giới message ở tầng TCP; cần frame decoder |
-| UDP | Đếm datagram size và drop; send success không bảo đảm delivered |
-| WebSocket | Text/Binary frame, continuation, Ping/Pong, Close phải được định nghĩa riêng |
-| HTTP/1.1 | Request/response có thể có body chia chunk; cần phân biệt head, content, full message |
-| HTTP/2 | Nhiều stream trên một Channel; đo theo stream/request, không theo `channelRead` |
-| TLS | Wire bytes chứa handshake và record overhead; plaintext bytes khác |
-| Compression | Compressed wire byte có thể nhỏ hơn payload byte |
-| Reconnect/retry | Attempt khác logical operation; cần tách request attempt và idempotent operation |
-| Batch processing | Một batch có nhiều business events; phải chọn “message” hoặc “event” làm đơn vị |
+| TCP stream | No message boundaries at TCP layer; requires a frame decoder |
+| UDP | Track datagram sizes and drops; send success does not guarantee delivery |
+| WebSocket | Text/Binary frames, continuations, Ping/Pong, and Close must be defined separately |
+| HTTP/1.1 | Requests/responses may use chunked bodies; distinguish head, content, and full message |
+| HTTP/2 | Multiplexed streams on one Channel; measure per stream/request, not per `channelRead` |
+| TLS | Wire bytes include handshake and record overhead; plaintext bytes differ |
+| Compression | Compressed wire bytes can be smaller than payload bytes |
+| Reconnect / retry | An attempt differs from a logical operation; separate request attempts from idempotent operations |
+| Batch processing | One batch contains multiple business events; choose "message" or "event" as the unit |
 
-## 14. Kiểm thử bằng EmbeddedChannel
+## 14. Testing with EmbeddedChannel
 
-`EmbeddedChannel` có ích để xác nhận handler metrics đếm đúng, không mutate buffer và không làm hỏng pipeline. Không nên chỉ test rằng một Counter tăng; cần kiểm tra **ý nghĩa** tăng trong từng trường hợp.
+`EmbeddedChannel` is effective for verifying that metrics handlers count accurately, do not mutate buffers, and do not break the pipeline. Do not test merely that a Counter increments; verify **why and by how much** in each case.
 
-### 14.1. Ma trận kiểm thử
+### 14.1. Test Matrix
 
-| Tình huống | Điều kỳ vọng |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Inbound 3 `ByteBuf` lần lượt 10, 20, 30 byte | `wire_bytes_read_total` tăng 60 byte |
-| Một frame TCP chia thành nhiều ByteBuf | App request count chỉ tăng sau khi decoder tạo đủ frame |
-| Một ByteBuf chứa hai dòng request | App request count tăng 2, wire read chỉ đo byte thực nhận |
-| Một request và một response cùng ID | Có một latency observation |
-| Hai request hoàn tất đảo thứ tự | Correlation ID cho phép đo đúng từng request |
-| Response không có pending ID | Tăng unmatched, không sửa thời gian của request khác |
-| Request quá 5 giây | Timeout đo đạc tăng, pending timing được dọn |
-| Kênh đóng với nhiều pending | Timer hủy, pending clear, aborted tăng |
-| Outbound write promise thất bại | Tăng failure; không tính là write success |
-| TLS handshake xảy ra | Wire byte metric có thể bao gồm handshake nếu handler trước TLS |
-| Channel không writable | Byte attempted có thể tăng nếu ứng dụng vẫn gửi; qua đó phát hiện thiết kế thiếu backpressure |
-| Instrumentation dùng cùng handler cho nhiều Channel | Cần test phát hiện sai scope; handler per-Channel |
-| Ngắt/reconnect rồi request ID lặp lại | Metric timing không ghép nhầm phiên |
-| Inbound ByteBuf release | Handler metrics không double release hoặc leak |
+| Inbound 3 `ByteBuf`s of 10, 20, 30 bytes | `wire_bytes_read_total` increases by 60 bytes |
+| One TCP frame split across multiple `ByteBuf`s | App request count increments only after decoder emits a full frame |
+| One `ByteBuf` containing two request lines | App request count increments by 2; wire read counts actual received bytes |
+| One request and one response with matching ID | Exactly one latency observation recorded |
+| Two requests completing out of order | Correlation IDs record accurate latency per request |
+| Response with no pending ID | Unmatched counter increments; other requests' timings untouched |
+| Request exceeds 5 seconds | Measurement timeout increments; pending timing entry cleaned up |
+| Channel closes with multiple pending requests | Timers cancelled, pending cleared, aborted counter increments |
+| Outbound write promise fails | Failure counter increments; not counted as write success |
+| TLS handshake occurs | Wire byte metric may include handshake if handler precedes TLS |
+| Channel not writable | Attempted bytes may grow if app keeps writing, exposing missing backpressure |
+| Shared stateful handler across Channels | Test catches scoping bug; handler must be per-Channel |
+| Disconnect/reconnect reusing request IDs | Timing metrics do not cross-correlate sessions |
+| Inbound `ByteBuf` release | Metrics handler neither double-releases nor leaks |
 
-Để test timer với EmbeddedChannel, dùng các API chạy pending/scheduled tasks của test channel một cách xác định. Những số đo latency dựa vào thời gian thực chỉ nên assert phạm vi/đơn điệu, không đòi kết quả nano giây chính xác; có thể inject clock/ticker để kiểm thử riêng logic tính duration.
+To test timers with `EmbeddedChannel`, use deterministic pending/scheduled task execution APIs on the test channel. Latency assertions using wall/nano time should only verify bounds/monotonicity rather than exact nanosecond equality; inject a fake clock/ticker to unit-test duration math directly.
 
-### 14.2. Ví dụ unit test đơn giản cho byte count
+### 14.2. Simple Unit Test Example for Byte Counts
 
 ```java
 import io.netty.buffer.Unpooled;
@@ -793,7 +793,7 @@ final class TestMetricsRecorder implements MetricsRecorder {
 
     @Override
     public void observeSeconds(String name, double seconds) {
-        // Trong unit test này chỉ kiểm tra bộ đếm byte.
+        // Only byte counters are checked in this unit test.
     }
 
     long total(String name) {
@@ -818,111 +818,111 @@ void testReadBytes() {
             throw new AssertionError("Expected 30 inbound bytes");
         }
     } finally {
-        // ByteBuf vẫn đi qua pipeline; test giải phóng chúng.
+        // ByteBufs continue down the pipeline; test releases them.
         channel.finishAndReleaseAll();
     }
 }
 ```
 
-Bài test cần được đặt trong một class test hoàn chỉnh với JUnit nếu muốn chạy tự động. Ví dụ tập trung vào nguyên tắc số liệu và ownership; chỉ số thực tế còn phụ thuộc thứ tự handler khi ghép cùng TLS/encoder.
+Put tests into a full JUnit test class for automated runs. The example focuses on counting and ownership principles; actual metrics also depend on handler ordering relative to TLS and encoders.
 
-### 14.3. Integration/load test với socket thật
+### 14.3. Integration and Load Testing with Real Sockets
 
-- Đo TCP plaintext và TLS bằng cùng payload; kiểm chứng wire bytes có thể khác vì TLS overhead.
-- Thử message lớn, message rất nhỏ và fragmentation.
-- Cho client nhận chậm để quan sát `isWritable`, outbound bytes và p99 response latency.
-- Cho business executor bị nghẽn để so sánh queue wait và EventLoop task lag.
-- Tạo burst ngắn rồi tải kéo dài; histogram/throughput phải phản ánh cả hai.
-- Khởi động lại server, kiểm tra Counter reset nhưng rate query không báo spike giả.
-- Mô phỏng lỗi mạng, reconnect và response đến muộn; correlation không nhầm request mới.
-- Đảm bảo instrumentation không tự tạo bottleneck khi tăng số kết nối.
-- So sánh metric với traffic generator và network capture phù hợp (có xét TLS, kernel retransmission và đoạn mạng đang đo).
+- Measure plaintext TCP and TLS with identical payloads; verify wire bytes differ due to TLS overhead.
+- Test large messages, tiny messages, and fragmentation.
+- Slow down a client reader to observe `isWritable`, outbound bytes, and p99 response latency.
+- Stall the business executor to compare queue wait against EventLoop task lag.
+- Generate short bursts followed by sustained load; verify both histograms and throughput reflect them.
+- Restart the server and verify Counter resets do not produce false spikes in rate queries.
+- Simulate network errors, reconnects, and late responses; verify correlation never mixes into new requests.
+- Confirm instrumentation does not become a bottleneck at higher connection counts.
+- Compare metrics with the traffic generator and appropriate network captures (accounting for TLS, kernel retransmissions, and the measured segment).
 
-## 15. Xây dựng dashboard và cảnh báo
+## 15. Building Dashboards and Alerts
 
-Một dashboard Netty tối thiểu nên trình bày cùng nhau:
+A minimal Netty dashboard should display together:
 
-1. **Ingress messages/s và bytes/s:** lượng request/message đầu vào và byte gần transport.
-2. **Egress responses/s và bytes/s:** lượng response bắt đầu ghi, bytes outbound hoàn tất.
-3. **p50/p95/p99 response latency:** phân biệt mốc server và RTT client.
-4. **Pending/in-flight requests:** tải đang chờ.
-5. **Channel active, new, closed, unwritable:** mức sử dụng kết nối và pressure.
-6. **EventLoop lag và worker queue wait:** nút thắt thực thi.
-7. **Timeout, write failures, decoder failures, TLS failures:** các nhóm lỗi.
-8. **Heap/direct memory/RSS, GC, CPU:** tài nguyên liên quan.
+1. **Ingress messages/s and bytes/s:** incoming request/message rates and near-transport byte rates.
+2. **Egress responses/s and bytes/s:** initiated response writes and completed outbound bytes.
+3. **p50/p95/p99 response latency:** distinguishing server milestones from client RTT.
+4. **Pending/in-flight requests:** queued work load.
+5. **Active, new, closed, unwritable Channels:** connection utilization and pressure.
+6. **EventLoop lag and worker queue wait:** execution bottlenecks.
+7. **Timeouts, write failures, decoder failures, TLS failures:** error categories.
+8. **Heap/direct memory/RSS, GC, CPU:** supporting resource metrics.
 
-Ví dụ định nghĩa SLO:
+Example SLO definition:
 
-> Trong cửa sổ 30 phút, ít nhất 99% request được **hoàn tất nghiệp vụ thành công** trong tối đa 200 ms từ lúc server chấp nhận request.
+> Over a 30-minute window, at least 99% of requests must reach **successful business completion** within at most 200 ms from server request admission.
 
-Đây là mục tiêu ví dụ, **khác** phép đo latency kết thúc ở write promise và **khác** success của write. Nếu muốn SLO nghiệp vụ như trên, phải đo từ đúng thời điểm **accepted** đến đúng thời điểm **business success**, và có Counter riêng cho lỗi nghiệp vụ.
+This illustrative target **differs** from latency ending at the write promise and **differs** from write success. To enforce such a business SLO, measure from exact **accepted** time to exact **business success** time, with a separate Counter for business failures.
 
-Cảnh báo nên kết hợp điều kiện:
+Alerts should combine conditions:
 
-- p99 cao **và** số lượng request đủ lớn.
-- Throughput giảm **đồng thời** queue pending/timeout tăng.
-- Unwritable channels tăng lâu, outbound bytes pending không giảm.
-- EventLoop task lag vượt ngưỡng liên tục.
-- Tỷ lệ lỗi decoder, TLS hoặc write tăng đột biến theo baseline.
+- High p99 **and** sufficient request volume.
+- Throughput drops **while** pending queues/timeouts rise.
+- Unwritable channels stay elevated while outbound pending bytes fail to drain.
+- EventLoop task lag continuously exceeds threshold.
+- Decoder, TLS, or write error rates jump sharply above baseline.
 
-Không cảnh báo chỉ vì bytes/s giảm khi traffic đầu vào cũng giảm.
+Do not alert merely because bytes/s drops when incoming traffic itself has dropped.
 
-## 16. Sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Đếm mỗi `channelRead()` như một business message | Sai khi TCP phân mảnh/gom frame | Đếm sau decoder |
-| Dùng cùng Counter cho byte encrypted và plaintext | Dashboard không nhất quán | Đặt tên theo ranh giới pipeline |
-| Coi `writeAndFlush()` success là peer ACK | Diễn giải sai delivery | Dùng ACK/result ở tầng ứng dụng |
-| Dùng `System.currentTimeMillis()` để đo khoảng thời gian ngắn | Đồng hồ wall-clock có thể điều chỉnh | Dùng `System.nanoTime()` để đo duration cùng process |
-| Chỉ báo latency trung bình | Che tail latency | Histogram p95/p99 và phân bố |
-| Tạo label `requestId`, `channelId` | Cardinality lớn, telemetry có thể quá tải | Aggregate metric, dùng trace/log chi tiết có chọn lọc |
-| Ghi log payload trong handler đo | Rủi ro dữ liệu nhạy cảm, chi phí I/O | Chỉ ghi metadata đã kiểm soát |
-| Push metrics HTTP trong `channelRead()` | Chặn EventLoop | Recorder nonblocking, scrape/export độc lập |
-| Đếm outbound attempted như bytes đã nhận | Thống kê lạc quan | Phân biệt attempted, write completion, app ACK |
-| Không hủy timer của request đã xong | Giữ state/rò bộ nhớ | Cancel timer, clear khi Channel đóng |
-| Dùng một `BusinessMetricsHandler` mutable cho nhiều Channel | Correlation lẫn client | Handler instance riêng mỗi Channel |
-| Không có hard cap pending chỉ vì đã có metrics | OOM/latency tăng vô hạn | Quota per-channel/global, backpressure |
-| So sánh p99 từ hai workload hoặc bucket khác nhau như tuyệt đối | Kết luận sai | Chuẩn hóa scope/labels/bucket |
-| Không đo lỗi/cancel/timeout | Chỉ thấy phần request “may mắn” hoàn tất | Đo cả outcomes và số pending còn mở |
+| Counting each `channelRead()` as a business message | Wrong under TCP fragmentation or coalescing | Count after the decoder |
+| Reusing one Counter for encrypted and plaintext bytes | Inconsistent dashboards | Name metrics by pipeline boundary |
+| Treating `writeAndFlush()` success as peer ACK | Misinterpreting delivery guarantees | Use application-layer ACKs/results |
+| Using `System.currentTimeMillis()` for short intervals | Wall clock can jump or adjust | Use `System.nanoTime()` for same-process durations |
+| Reporting only mean latency | Hides tail latency | Use p95/p99 histograms and distributions |
+| Adding `requestId`, `channelId` labels | Cardinality explosion, telemetry overload | Aggregate metrics; use selective traces/logs for details |
+| Logging payloads inside metrics handlers | Sensitive data exposure and I/O overhead | Log only controlled metadata |
+| Pushing HTTP metrics inside `channelRead()` | Blocks the EventLoop | Use nonblocking recorders and independent scraping/export |
+| Counting attempted outbound bytes as delivered bytes | Optimistic statistics | Separate attempted, write completion, and app ACK |
+| Failing to cancel timers on finished requests | State retention / memory leak | Cancel timers and clear on Channel close |
+| Sharing one mutable `BusinessMetricsHandler` across Channels | Cross-client correlation corruption | Create a separate handler instance per Channel |
+| Skipping hard pending caps just because metrics exist | Unbounded OOM or latency | Enforce per-channel/global quotas and backpressure |
+| Comparing p99 directly across different workloads or buckets | Wrong conclusions | Standardize scope, labels, and buckets |
+| Ignoring errors, cancellations, and timeouts | Only observes "lucky" completed requests | Measure all outcomes and open pending counts |
 
-## 17. Quy trình áp dụng vào một dịch vụ Netty
+## 17. Rollout Checklist for a Netty Service
 
-1. **Định nghĩa “message” và “response”:** frame, request, logical event hay stream; nêu rõ semantics.
-2. **Vẽ pipeline:** đánh dấu điểm đo byte encrypted/plaintext, message đã decode và response đã encode.
-3. **Chọn Counter/Histogram/Gauge:** đặt tên chứa đơn vị, phân biệt attempted/success/failure.
-4. **Đặt timer theo correlation ID:** lưu timestamp trên EventLoop hoặc request context; timeout và cleanup khi Channel đóng.
-5. **Giữ chi phí thấp:** recorder thread-safe, nonblocking, không lưu payload và không tạo label vô hạn.
-6. **Bổ sung metric để giải thích nguyên nhân:** EventLoop lag, worker queue, inbound/outbound pressure, memory.
-7. **Kiểm thử với EmbeddedChannel:** byte count, fragmentation, message count, write promise, timeout, close và ByteBuf lifecycle.
-8. **Kiểm thử với socket/TLS thật:** so sánh byte wire với byte ứng dụng, tạo peer chậm và burst.
-9. **Xây dashboard/SLO rõ semantics:** chọn đúng mốc đo latency và ranh giới accepted/success.
-10. **Quan sát và điều chỉnh:** dùng traffic, tail latency và error rate cùng nhau để quyết định capacity hoặc backpressure.
+1. **Define "message" and "response":** frame, request, logical event, or stream; document exact semantics.
+2. **Diagram the pipeline:** mark encrypted/plaintext byte, decoded message, and encoded response measurement points.
+3. **Select Counter/Histogram/Gauge:** include units in names and separate attempted/success/failure.
+4. **Track timers by correlation ID:** store timestamps on the EventLoop or request context; handle timeouts and Channel-close cleanup.
+5. **Keep overhead low:** thread-safe, nonblocking recorder; never retain payloads or create unbounded labels.
+6. **Add diagnostic metrics:** EventLoop lag, worker queues, inbound/outbound pressure, and memory.
+7. **Test with `EmbeddedChannel`:** byte counts, fragmentation, message counts, write promises, timeouts, closes, and `ByteBuf` lifecycle.
+8. **Test with real sockets/TLS:** compare wire vs. application bytes, simulate slow peers and bursts.
+9. **Build dashboards/SLOs with clear semantics:** choose exact latency milestones and accepted/success boundaries.
+10. **Observe and tune:** evaluate traffic, tail latency, and error rates together to adjust capacity or backpressure.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Một lần `channelRead()` nhận 100 byte có nhất thiết là một request không? Vì sao?
-2. Nếu đặt byte metrics sau `SslHandler`, metric đó có thể khác byte metrics trước TLS ở điểm nào?
-3. Sự khác biệt giữa message throughput và byte throughput là gì khi payload size biến thiên?
-4. Vì sao cần phân biệt `write_attempted`, `write_success` và ACK nghiệp vụ?
-5. Đo response latency từ request đã decode tới write future hoàn tất khác RTT phía client như thế nào?
-6. Tại sao dùng `System.nanoTime()` thay cho `System.currentTimeMillis()` khi đo khoảng thời gian?
-7. Nếu một request timeout rồi response đến muộn, nên xử lý timer và metric ra sao?
-8. Vì sao một handler đo response theo request ID cần instance riêng cho từng Channel hoặc key session?
-9. Những nhãn nào không nên đưa vào Counter hoặc Histogram khi có hàng trăm nghìn Channel?
-10. Cùng một lượng request/giây, vì sao traffic TLS byte/giây có thể khác traffic plaintext?
-11. Khi p99 tăng và outbound unwritable channels tăng, bạn cần kiểm tra thêm những metric nào?
-12. Tại sao cần kiểm thử bằng cả `EmbeddedChannel` và socket thật?
-13. Nếu metric báo thời gian response thấp nhưng client thấy RTT cao, hãy nêu ba giả thuyết.
-14. Một dịch vụ WebSocket phân mảnh message cần đếm logical message ở vị trí nào?
+1. Does a single `channelRead()` receiving 100 bytes necessarily represent one request? Why or why not?
+2. How can byte metrics placed after `SslHandler` differ from byte metrics placed before TLS?
+3. What is the difference between message throughput and byte throughput when payload sizes vary?
+4. Why is it important to separate `write_attempted`, `write_success`, and business ACK?
+5. How does measuring response latency from decoded request to write future completion differ from client-side RTT?
+6. Why use `System.nanoTime()` instead of `System.currentTimeMillis()` for duration measurement?
+7. If a request times out and its response arrives late, how should timers and metrics be handled?
+8. Why does a handler tracking responses by request ID need a separate instance per Channel or session key?
+9. Which labels must be excluded from Counters or Histograms when serving hundreds of thousands of Channels?
+10. At the same requests/sec rate, why can TLS bytes/sec differ from plaintext bytes/sec?
+11. When p99 latency rises alongside outbound unwritable channels, which additional metrics should you inspect?
+12. Why is testing with both `EmbeddedChannel` and real sockets necessary?
+13. If metrics report low server response latency yet clients observe high RTT, list three hypotheses.
+14. In a WebSocket service that fragments messages, where should logical messages be counted?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - **Netty 4.1 API:** `ChannelPipeline`, `ChannelDuplexHandler`, `ChannelHandlerContext`, `ChannelPromise`, `ChannelFuture`, `ByteBuf`.
 - **Netty 4.1 API:** `SslHandler`, `LineBasedFrameDecoder`, `StringDecoder`, `StringEncoder`, `EmbeddedChannel`, `WriteBufferWaterMark`.
-- **Micrometer / OpenTelemetry Metrics / Prometheus:** khái niệm Counter, Gauge, Histogram, aggregation, units, label cardinality và telemetry overhead.
-- **PromQL:** `rate(...)`, `histogram_quantile(...)`, cách tổng hợp Histogram theo nhãn `le`.
-- **Java SE:** `System.nanoTime()` và các nguyên tắc đo thời gian bằng monotonic clock.
-- **Lý thuyết hàng đợi:** Little's Law, throughput, in-flight count và latency trong hệ thống bất đồng bộ.
+- **Micrometer / OpenTelemetry Metrics / Prometheus:** Counter, Gauge, Histogram concepts, aggregation, units, label cardinality, and telemetry overhead.
+- **PromQL:** `rate(...)`, `histogram_quantile(...)`, aggregating Histograms by the `le` label.
+- **Java SE:** `System.nanoTime()` and monotonic-clock timing principles.
+- **Queueing Theory:** Little's Law, throughput, in-flight count, and latency in asynchronous systems.
 
-> **Ghi nhớ:** Một metric chỉ hữu ích khi **đã định nghĩa rõ ranh giới đo**. Trong Netty, byte ở transport, message sau decoder và thời gian request–response là ba góc nhìn khác nhau; hãy đo đúng điểm pipeline, bảo vệ EventLoop và đối chiếu thông lượng với độ trễ cùng backlog để hiểu trạng thái thực của hệ thống.
+> **Key takeaway:** A metric is only useful when its **measurement boundary is clearly defined**. In Netty, transport bytes, decoded messages, and request–response duration are three distinct views; measure at the right pipeline points, protect the EventLoop, and read throughput together with latency and backlog to understand true system state.

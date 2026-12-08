@@ -1,29 +1,29 @@
-# Vòng đời yêu cầu HTTP và phản hồi
+# HTTP Request and Response Lifecycle
 
-## 1. Tổng quan vòng đời HTTP trong Web MVC
+## 1. Overview of the HTTP Lifecycle in Web MVC
 
-Trong ứng dụng Web MVC, trình duyệt gửi một **HTTP request** để yêu cầu máy chủ đọc dữ liệu hoặc thực hiện một thao tác. Ứng dụng tiếp nhận request, xác định Controller phù hợp, xử lý nghiệp vụ thông qua Model hoặc dịch vụ ứng dụng, rồi tạo **HTTP response** trả về cho client.
+In a Web MVC application, the browser sends an **HTTP request** asking the server to read data or perform an operation. The application receives the request, identifies the appropriate Controller, processes business logic through the Model or application services, and generates an **HTTP response** returned to the client.
 
-Vòng đời này nối ba thành phần MVC với giao thức web:
+This lifecycle connects the three MVC components to the web protocol:
 
-- **Controller** là điểm tiếp nhận request, chuyển dữ liệu giao thức thành lời gọi ứng dụng và chọn cách phản hồi.
-- **Model** hoặc lớp nghiệp vụ xử lý dữ liệu và quy tắc của ứng dụng.
-- **View** trình bày kết quả thành HTML. Với API, Controller có thể trả JSON hoặc một định dạng khác thay cho template HTML.
+- **Controller** is the entry point for requests, translating protocol data into application calls and choosing how to respond.
+- **Model** or business layer handles application data and rules.
+- **View** presents the result as HTML. For APIs, the Controller can return JSON or another format instead of an HTML template.
 
-Một request không nhất thiết luôn đi qua toàn bộ các bước giống nhau. Request có thể bị từ chối ở lớp bảo mật, không khớp route, lỗi khi bind dữ liệu hoặc phát sinh exception trong lúc nghiệp vụ chạy. Vì vậy, thiết kế Web MVC cần hiểu cả luồng thành công lẫn các điểm kết thúc sớm.
+A request does not necessarily always follow the exact same set of steps. A request may be rejected at the security layer, fail to match a route, fail during data binding, or throw an exception while business logic runs. Therefore, Web MVC design must account for both the happy path and early termination points.
 
-## 2. HTTP request gồm những gì?
+## 2. What Does an HTTP Request Consist Of?
 
-HTTP là giao thức trao đổi theo mô hình request/response. Một request thường có các thành phần:
+HTTP is a request/response exchange protocol. A request typically has the following parts:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Part | Meaning | Example |
 |---|---|---|
-| Method | Ý định thao tác với tài nguyên | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
-| Request target | Đường dẫn và query string | `/products?keyword=book&page=2` |
-| Headers | Metadata về nội dung, client, xác thực và điều kiện request | `Accept`, `Content-Type`, `Authorization`, `Cookie` |
-| Body | Dữ liệu gửi kèm khi cần | JSON, form fields, file upload |
+| Method | Intended operation on the resource | `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
+| Request target | Path and query string | `/products?keyword=book&page=2` |
+| Headers | Metadata about content, client, authentication, and request conditions | `Accept`, `Content-Type`, `Authorization`, `Cookie` |
+| Body | Payload sent when needed | JSON, form fields, file upload |
 
-Ví dụ một request HTTP:
+Example of an HTTP request:
 
 ```http
 POST /orders/42/cancel HTTP/1.1
@@ -35,43 +35,43 @@ Cookie: SESSION=...
 reason=Changed+my+mind
 ```
 
-Request trên yêu cầu hủy đơn hàng số `42`, gửi lý do dưới dạng form và cho biết client mong muốn nhận HTML. Cookie có thể mang định danh phiên đăng nhập; máy chủ dùng định danh đó để tìm trạng thái phiên đã lưu.
+The request above asks to cancel order number `42`, sends the reason as a form, and indicates that the client expects to receive HTML. The cookie may carry a login session identifier; the server uses that identifier to look up stored session state.
 
-### 2.1. Method và ngữ nghĩa
+### 2.1. Methods and Semantics
 
-HTTP method thể hiện ý định của client:
+The HTTP method expresses the client's intent:
 
-- `GET` lấy biểu diễn của tài nguyên và được thiết kế để an toàn, không yêu cầu thay đổi trạng thái nghiệp vụ.
-- `POST` gửi dữ liệu để xử lý, tạo tài nguyên hoặc thực hiện một hành động.
-- `PUT` thường thay thế toàn bộ biểu diễn tài nguyên tại URI đích và có ngữ nghĩa idempotent.
-- `PATCH` áp dụng một phần thay đổi theo định dạng được API quy định.
-- `DELETE` yêu cầu xóa tài nguyên; method này cũng có ngữ nghĩa idempotent theo HTTP dù phản hồi giữa các lần gọi có thể khác nhau.
+- `GET` retrieves a representation of a resource and is designed to be safe, requiring no business state change.
+- `POST` submits data for processing, creating a resource, or performing an action.
+- `PUT` typically replaces the entire representation of a resource at the target URI and has idempotent semantics.
+- `PATCH` applies partial modifications according to a format defined by the API.
+- `DELETE` requests deleting a resource; this method also has idempotent semantics in HTTP even though responses across calls may differ.
 
-Không dùng `GET` cho hành động thay đổi dữ liệu như thanh toán, hủy đơn hoặc xóa tài khoản. Trình duyệt, proxy hoặc crawler có thể tự động truy cập URL GET, gây ra thao tác ngoài ý muốn.
+Do not use `GET` for state-changing actions such as payment, order cancellation, or account deletion. Browsers, proxies, or crawlers may automatically access GET URLs, triggering unintended operations.
 
-### 2.2. Headers và content negotiation
+### 2.2. Headers and Content Negotiation
 
-Header cho máy chủ biết cách diễn giải request và cách client muốn nhận response:
+Headers tell the server how to interpret the request and how the client wants to receive the response:
 
-- `Content-Type` mô tả định dạng của body request, ví dụ `application/json` hoặc `application/x-www-form-urlencoded`.
-- `Accept` mô tả những định dạng response client chấp nhận, ví dụ `text/html` hoặc `application/json`.
-- `Authorization` mang thông tin xác thực theo cơ chế được ứng dụng hỗ trợ.
-- `Cookie` gửi cookie đã được trình duyệt lưu cho origin phù hợp.
-- `If-None-Match` hoặc `If-Modified-Since` cho phép request có điều kiện để tái sử dụng cache.
+- `Content-Type` describes the format of the request body, such as `application/json` or `application/x-www-form-urlencoded`.
+- `Accept` describes which response formats the client accepts, such as `text/html` or `application/json`.
+- `Authorization` carries authentication credentials according to the mechanism supported by the application.
+- `Cookie` sends cookies previously stored by the browser for the matching origin.
+- `If-None-Match` or `If-Modified-Since` enables conditional requests to reuse caches.
 
-Khi hỗ trợ nhiều kiểu client, ứng dụng có thể chọn HTML hoặc JSON theo route riêng, hoặc dùng content negotiation. Hợp đồng response phải rõ ràng để client không nhận nhầm HTML lỗi trong khi đang chờ JSON.
+When supporting multiple client types, an application can select HTML or JSON via separate routes, or use content negotiation. Response contracts must be explicit so a client does not mistakenly receive an HTML error page when expecting JSON.
 
-## 3. HTTP response gồm những gì?
+## 3. What Does an HTTP Response Consist Of?
 
-Response là thông điệp máy chủ gửi lại cho client. Nó thường gồm:
+A response is the message the server sends back to the client. It typically consists of:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Part | Meaning | Example |
 |---|---|---|
-| Status code | Kết quả xử lý ở mức HTTP | `200 OK`, `201 Created`, `302 Found`, `400 Bad Request`, `404 Not Found`, `500 Internal Server Error` |
-| Headers | Metadata về response và cache | `Content-Type`, `Location`, `Cache-Control`, `Set-Cookie` |
-| Body | Nội dung trả về nếu có | HTML, JSON, file hoặc nội dung lỗi |
+| Status code | Processing outcome at the HTTP level | `200 OK`, `201 Created`, `302 Found`, `400 Bad Request`, `404 Not Found`, `500 Internal Server Error` |
+| Headers | Metadata about the response and caching | `Content-Type`, `Location`, `Cache-Control`, `Set-Cookie` |
+| Body | Returned content if present | HTML, JSON, file, or error content |
 
-Ví dụ response HTML:
+Example of an HTML response:
 
 ```http
 HTTP/1.1 200 OK
@@ -79,13 +79,13 @@ Content-Type: text/html; charset=UTF-8
 Cache-Control: no-store
 
 <!doctype html>
-<html lang="vi">
-  <head><title>Chi tiết đơn hàng</title></head>
-  <body><h1>Đơn hàng #42</h1></body>
+<html lang="en">
+  <head><title>Order Details</title></head>
+  <body><h1>Order #42</h1></body>
 </html>
 ```
 
-Ví dụ response API:
+Example of an API response:
 
 ```http
 HTTP/1.1 201 Created
@@ -95,55 +95,55 @@ Location: /api/orders/43
 {"id":43,"status":"PENDING"}
 ```
 
-Status code và headers là một phần của hợp đồng HTTP. Client nên dựa vào chúng để quyết định bước tiếp theo thay vì chỉ đọc nội dung body.
+The status code and headers are part of the HTTP contract. Clients should rely on them to decide the next step rather than only inspecting the body content.
 
-## 4. Các bước từ trình duyệt đến Controller
+## 4. Steps from Browser to Controller
 
-Trong triển khai Spring MVC trên Servlet stack, request thường đi qua các lớp sau. Tên và thứ tự chi tiết có thể khác ở framework hoặc kiến trúc triển khai khác.
+In a Spring MVC implementation on the Servlet stack, a request typically passes through the following layers. Exact names and ordering may differ in other frameworks or deployment architectures.
 
 ```mermaid
 flowchart TD
-    A[Browser / HTTP client] --> B[DNS, kết nối TCP và TLS]
+    A[Browser / HTTP client] --> B[DNS, TCP connection, and TLS]
     B --> C[Reverse proxy / Web server]
     C --> D[Servlet container]
     D --> E[Servlet Filters]
     E --> F[DispatcherServlet]
-    F --> G[HandlerMapping chọn handler]
+    F --> G[HandlerMapping selects handler]
     G --> H[HandlerInterceptor]
-    H --> I[Argument Resolver và Data Binding]
+    H --> I[Argument Resolver and Data Binding]
     I --> J[Controller]
     J --> K[Application Service / Model]
     K --> J
-    J --> L[View hoặc Response Body]
+    J --> L[View or Response Body]
     L --> M[HTTP response]
     M --> A
 ```
 
-### 4.1. Client tạo kết nối và gửi request
+### 4.1. Client Establishes Connection and Sends Request
 
-Trình duyệt phân giải tên miền, thiết lập kết nối đến máy chủ và thương lượng TLS nếu dùng HTTPS. Trong môi trường thực tế, request có thể đi qua CDN, load balancer, reverse proxy hoặc API gateway trước khi đến ứng dụng.
+The browser resolves the domain name, establishes a connection to the server, and negotiates TLS if using HTTPS. In real-world environments, a request may pass through a CDN, load balancer, reverse proxy, or API gateway before reaching the application.
 
-Các lớp hạ tầng có thể xử lý TLS termination, giới hạn kích thước request, rate limiting, nén, chuyển tiếp header hoặc định tuyến đến instance ứng dụng. Ứng dụng cần cấu hình tin cậy proxy một cách chính xác; không nên tin mọi `X-Forwarded-*` header từ client tùy ý.
+Infrastructure layers may handle TLS termination, request size limits, rate limiting, compression, header forwarding, or routing to an application instance. The application must be configured to trust proxies accurately; it should not blindly trust arbitrary `X-Forwarded-*` headers from clients.
 
-### 4.2. Servlet container và Filter
+### 4.2. Servlet Container and Filters
 
-Servlet container như Tomcat tiếp nhận request và chuyển đến servlet phù hợp. Trong Spring MVC, `DispatcherServlet` là front controller nhận request để điều phối đến handler.
+A servlet container such as Tomcat receives the request and forwards it to the appropriate servlet. In Spring MVC, `DispatcherServlet` is the front controller that receives requests and dispatches them to handlers.
 
-Trước `DispatcherServlet`, servlet filter có thể xử lý các mối quan tâm xuyên suốt như:
+Before `DispatcherServlet`, servlet filters can handle cross-cutting concerns such as:
 
-- Xác thực và tích hợp security context.
-- CORS và kiểm tra header.
-- CSRF protection trong cấu hình bảo mật phù hợp.
-- Ghi log, correlation ID và tracing.
-- Nén response hoặc giới hạn request.
+- Authentication and security context integration.
+- CORS and header validation.
+- CSRF protection under the appropriate security configuration.
+- Logging, correlation IDs, and tracing.
+- Response compression or request limits.
 
-Filter hoạt động ở mức Servlet API và có thể bao quanh cả request lẫn response. Filter bảo mật có thể chặn request trước khi Controller được gọi.
+Filters operate at the Servlet API level and can wrap both requests and responses. A security filter can block a request before the Controller is ever invoked.
 
-### 4.3. DispatcherServlet chọn Controller
+### 4.3. DispatcherServlet Selects the Controller
 
-`DispatcherServlet` nhận request và dùng các `HandlerMapping` để tìm handler phù hợp dựa trên route, HTTP method, điều kiện header và các cấu hình mapping khác.
+`DispatcherServlet` receives the request and uses `HandlerMapping` instances to find the matching handler based on route, HTTP method, header conditions, and other mapping configurations.
 
-Ví dụ:
+For example:
 
 ```java
 @Controller
@@ -152,34 +152,34 @@ public class ProductController {
 
     @GetMapping("/{id}")
     public String detail(@PathVariable long id, Model model) {
-        // Chuẩn bị dữ liệu và chọn View
+        // Prepare data and select View
         return "products/detail";
     }
 }
 ```
 
-Request `GET /products/42` có thể được ánh xạ đến phương thức `detail`. Nếu không có handler phù hợp, ứng dụng thường trả `404 Not Found` hoặc một phản hồi tương ứng theo cấu hình.
+A `GET /products/42` request can be mapped to the `detail` method. If no matching handler exists, the application usually returns `404 Not Found` or a configured fallback response.
 
-### 4.4. Interceptor và chuẩn bị tham số
+### 4.4. Interceptors and Argument Preparation
 
-Spring MVC có thể gọi `HandlerInterceptor` quanh quá trình thực thi handler. Interceptor thường phù hợp với logging, đo thời gian hoặc kiểm tra điều kiện chung ở tầng MVC. Các kiểm soát bảo mật quan trọng nên được đặt trong Spring Security hoặc lớp authorization có thẩm quyền, tránh dựa vào interceptor tùy tiện để bảo vệ nghiệp vụ.
+Spring MVC can invoke `HandlerInterceptor` around handler execution. Interceptors are typically suitable for logging, timing, or checking common conditions at the MVC layer. Critical security controls should reside in Spring Security or an authoritative authorization layer rather than relying on ad-hoc interceptors to protect business logic.
 
-Các `HandlerMethodArgumentResolver`, message converter và data binder giúp chuyển dữ liệu request thành tham số phương thức Controller:
+`HandlerMethodArgumentResolver`s, message converters, and data binders help convert request data into Controller method parameters:
 
-- `@PathVariable` đọc giá trị từ đường dẫn.
-- `@RequestParam` đọc query parameter hoặc form parameter.
-- `@RequestHeader` đọc header.
-- `@CookieValue` đọc cookie.
-- `@ModelAttribute` bind dữ liệu form vào đối tượng.
-- `@RequestBody` dùng message converter để đọc body, thường là JSON, thành đối tượng Java.
+- `@PathVariable` reads values from the path.
+- `@RequestParam` reads query parameters or form parameters.
+- `@RequestHeader` reads headers.
+- `@CookieValue` reads cookies.
+- `@ModelAttribute` binds form data into an object.
+- `@RequestBody` uses a message converter to read the body, usually JSON, into a Java object.
 
-Nếu chuyển đổi kiểu hoặc binding thất bại, Controller có thể chưa được gọi; framework sẽ chuyển lỗi đến cơ chế xử lý lỗi phù hợp.
+If type conversion or binding fails, the Controller may not be called; the framework routes the error to the appropriate error handling mechanism.
 
-## 5. Controller gọi Model hoặc dịch vụ ứng dụng
+## 5. Controller Invokes the Model or Application Service
 
-Sau khi request được bind, Controller thực hiện validation ở ranh giới đầu vào rồi gọi nghiệp vụ. Với thao tác đơn giản, Controller có thể gọi hành vi Model. Với use case gồm nhiều bước hoặc nhiều thành phần, Controller thường gọi Application Service.
+After the request is bound, the Controller performs validation at the input boundary and then invokes business logic. For simple operations, the Controller might invoke Model behavior. For use cases involving multiple steps or components, the Controller usually invokes an Application Service.
 
-Ví dụ tạo sản phẩm:
+Example of creating a product:
 
 ```java
 public record CreateProductRequest(
@@ -205,36 +205,36 @@ public class ProductController {
         }
 
         long id = productService.create(form.name(), form.price());
-        redirectAttributes.addFlashAttribute("message", "Đã tạo sản phẩm.");
+        redirectAttributes.addFlashAttribute("message", "Product created.");
         return "redirect:/products/" + id;
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. Spring bind form fields vào `CreateProductRequest`.
-2. `@Valid` kích hoạt validation theo các annotation khai báo.
-3. `BindingResult` chứa lỗi để Controller trả lại biểu mẫu khi dữ liệu không hợp lệ.
-4. Khi hợp lệ, Controller gọi `ProductApplicationService`.
-5. Dịch vụ ứng dụng áp dụng quy tắc nghiệp vụ và lưu sản phẩm.
-6. Controller chuyển hướng đến trang chi tiết sau khi thành công.
+1. Spring binds form fields into `CreateProductRequest`.
+2. `@Valid` triggers validation based on declared annotations.
+3. `BindingResult` holds errors so the Controller can return the form when data is invalid.
+4. When valid, the Controller invokes `ProductApplicationService`.
+5. The application service applies business rules and persists the product.
+6. The Controller redirects to the detail page upon success.
 
-Validation phía trình duyệt có thể cải thiện trải nghiệm nhưng không thay thế validation phía máy chủ. Domain Model hoặc dịch vụ nghiệp vụ vẫn cần bảo vệ các bất biến như tên duy nhất hoặc điều kiện giá hợp lệ trong mọi luồng gọi.
+Browser-side validation can improve user experience, but it never replaces server-side validation. The Domain Model or business service still needs to protect invariants such as unique names or valid price rules across every invocation path.
 
-## 6. Tạo response HTML: View Resolution và rendering
+## 6. Generating an HTML Response: View Resolution and Rendering
 
-Khi Controller trả về tên View hoặc `ModelAndView`, Spring MVC có thể dùng `ViewResolver` để tìm template phù hợp. Framework truyền dữ liệu trong Model cho View; View engine kết hợp dữ liệu với template để tạo HTML.
+When the Controller returns a View name or `ModelAndView`, Spring MVC can use a `ViewResolver` to locate the matching template. The framework passes data in the Model to the View; the View engine combines that data with the template to produce HTML.
 
 ```mermaid
 flowchart LR
-    A[Controller trả tên View + Model] --> B[ViewResolver]
+    A[Controller returns View name + Model] --> B[ViewResolver]
     B --> C[Template Engine]
     C --> D[HTML]
     D --> E[HTTP response]
 ```
 
-Ví dụ Controller:
+Controller example:
 
 ```java
 @GetMapping("/{id}")
@@ -245,13 +245,13 @@ public String detail(@PathVariable long id, Model model) {
 }
 ```
 
-Chuỗi `products/detail` là logical view name. Cấu hình ứng dụng quyết định template file tương ứng. View chỉ nên nhận dữ liệu đã chuẩn bị cho trình bày, không tự truy vấn repository hoặc thực hiện quy tắc nghiệp vụ.
+The string `products/detail` is a logical view name. Application configuration determines the corresponding template file. The View should only receive data prepared for presentation, not query repositories directly or execute business rules.
 
-Sau khi render, response thường có `Content-Type: text/html; charset=UTF-8`. Servlet container ghi response về client. Nếu response đã được commit, việc thay đổi status hoặc headers sau đó không còn thực hiện được.
+After rendering, the response usually has `Content-Type: text/html; charset=UTF-8`. The servlet container writes the response to the client. Once the response has been committed, changing the status or headers afterward is no longer possible.
 
-## 7. Tạo response JSON: REST Controller
+## 7. Generating a JSON Response: REST Controller
 
-Với API, Controller có thể trả đối tượng Java để framework serialize thành JSON qua `HttpMessageConverter` như Jackson.
+For APIs, the Controller can return Java objects for the framework to serialize into JSON via an `HttpMessageConverter` such as Jackson.
 
 ```java
 public record ProductResponse(
@@ -276,41 +276,41 @@ public class ProductApiController {
 }
 ```
 
-`@RestController` kết hợp `@Controller` và `@ResponseBody`, vì vậy giá trị trả về được ghi vào response body thay vì được hiểu là tên template. Có thể dùng `ResponseEntity` để kiểm soát status, headers và body.
+`@RestController` combines `@Controller` and `@ResponseBody`, so the return value is written directly to the response body instead of being interpreted as a template name. `ResponseEntity` can be used to control status, headers, and body.
 
-HTML Controller và REST Controller có thể gọi cùng Application Service hoặc query service. Chúng chỉ khác nhau ở adapter và cách biểu diễn response.
+HTML Controllers and REST Controllers can invoke the same Application Service or query service. They differ only in the adapter and how the response is represented.
 
-## 8. Status code và các kiểu phản hồi thường gặp
+## 8. Status Codes and Common Response Types
 
-Status code mô tả kết quả ở mức HTTP. Một số nhóm thường gặp:
+Status codes describe the outcome at the HTTP level. Common groups include:
 
-| Nhóm / mã | Ý nghĩa | Tình huống thường dùng |
+| Group / Code | Meaning | Common Scenarios |
 |---|---|---|
-| `2xx` | Request được xử lý thành công | `200 OK`, `201 Created`, `202 Accepted`, `204 No Content` |
-| `3xx` | Client cần thực hiện điều hướng hoặc dùng cache | `301`, `302`, `303`, `304`, `307`, `308` |
-| `400` | Request không hợp lệ | Body sai định dạng hoặc dữ liệu đầu vào không đáp ứng hợp đồng |
-| `401` | Thiếu hoặc không hợp lệ thông tin xác thực | Phiên đăng nhập hết hạn |
-| `403` | Đã xác thực nhưng không được phép | Người dùng không có quyền thao tác |
-| `404` | Không tìm thấy tài nguyên hoặc route | ID không tồn tại |
-| `409` | Xung đột với trạng thái hiện tại | Đơn đã giao nên không thể hủy |
-| `422` | Nội dung request hợp lệ về cú pháp nhưng không thể xử lý theo ngữ nghĩa | Dữ liệu không đáp ứng quy tắc API đã quy định |
-| `500` | Lỗi không dự kiến phía máy chủ | Lỗi lập trình hoặc trạng thái hệ thống bất thường |
-| `503` | Dịch vụ tạm thời không sẵn sàng | Quá tải hoặc phụ thuộc đang bảo trì |
+| `2xx` | Request processed successfully | `200 OK`, `201 Created`, `202 Accepted`, `204 No Content` |
+| `3xx` | Client needs to redirect or use cache | `301`, `302`, `303`, `304`, `307`, `308` |
+| `400` | Invalid request | Malformed body or input data failing the contract |
+| `401` | Missing or invalid authentication | Login session expired |
+| `403` | Authenticated but not permitted | User lacks permission for the action |
+| `404` | Resource or route not found | ID does not exist |
+| `409` | Conflict with current state | Order already shipped and cannot be canceled |
+| `422` | Request content syntactically valid but semantically unprocessable | Data fails API-defined semantic rules |
+| `500` | Unexpected server error | Programming bug or abnormal system state |
+| `503` | Service temporarily unavailable | Overload or dependency under maintenance |
 
-Không chọn status chỉ theo cảm giác. Cần dựa trên ngữ nghĩa HTTP và hợp đồng của ứng dụng. Với API, nên định nghĩa cấu trúc lỗi ổn định; với HTML, có thể render trang lỗi hoặc redirect kèm thông báo phù hợp.
+Do not pick status codes arbitrarily. Base them on HTTP semantics and the application's contract. For APIs, define a stable error structure; for HTML, render an error page or redirect with an appropriate notice.
 
-## 9. Post/Redirect/Get và xử lý form
+## 9. Post/Redirect/Get and Form Handling
 
-Với biểu mẫu HTML thay đổi dữ liệu, mẫu **Post/Redirect/Get (PRG)** thường được dùng:
+For HTML forms that modify data, the **Post/Redirect/Get (PRG)** pattern is commonly used:
 
-1. Trình duyệt gửi POST để thực hiện thao tác.
-2. Máy chủ xử lý request và lưu kết quả.
-3. Máy chủ trả redirect, thường là `303 See Other` hoặc cơ chế redirect phù hợp.
-4. Trình duyệt gửi GET đến trang kết quả.
+1. The browser sends a POST to perform the action.
+2. The server processes the request and saves the result.
+3. The server returns a redirect, typically `303 See Other` or an appropriate redirect mechanism.
+4. The browser sends a GET to the result page.
 
-PRG giúp khi người dùng refresh trang kết quả, trình duyệt tải lại GET thay vì gửi lại POST vừa thực hiện. Nó giảm việc gửi lặp do thao tác refresh thông thường, nhưng không thay thế idempotency hoặc kiểm soát trùng lặp cho nghiệp vụ quan trọng.
+PRG ensures that when the user refreshes the result page, the browser reloads the GET rather than resubmitting the POST just executed. It reduces duplicate submissions from normal refreshes, though it does not replace idempotency or duplicate controls for critical business operations.
 
-Ví dụ:
+Example:
 
 ```java
 @PostMapping
@@ -322,63 +322,63 @@ public String create(@Valid @ModelAttribute("form") CreateProductRequest form,
     }
 
     long id = productService.create(form.name(), form.price());
-    attributes.addFlashAttribute("message", "Đã tạo sản phẩm.");
+    attributes.addFlashAttribute("message", "Product created.");
     return "redirect:/products/" + id;
 }
 ```
 
-Flash attribute được giữ cho request tiếp theo để hiển thị thông báo một lần. Khi validation thất bại, Controller thường trả lại View ngay để giữ dữ liệu đã nhập và hiển thị lỗi gắn với trường.
+Flash attributes are retained for the next request to display a one-time message. When validation fails, the Controller usually returns the View immediately to preserve entered data and display field-level errors.
 
-Lưu ý: tiền tố `redirect:` trong Spring MVC biểu thị một lần chuyển hướng; status cụ thể phụ thuộc cấu hình `RedirectView` và phiên bản/framework. Nếu hợp đồng yêu cầu rõ `303 See Other`, hãy cấu hình status đó tường minh thay vì giả định mọi redirect đều tự động là `303`.
+Note: the `redirect:` prefix in Spring MVC indicates a redirect; the exact status code depends on `RedirectView` configuration and framework version. If the contract explicitly requires `303 See Other`, configure that status explicitly rather than assuming every redirect automatically returns `303`.
 
-## 10. Session, cookie và tính không trạng thái của HTTP
+## 10. Sessions, Cookies, and HTTP Statelessness
 
-HTTP được thiết kế theo mô hình stateless: mỗi request có thể được xử lý độc lập và giao thức không tự ghi nhớ các request trước. Tuy vậy, ứng dụng web thường cần duy trì trạng thái đăng nhập, giỏ hàng hoặc tùy chọn người dùng qua nhiều request.
+HTTP is designed around a stateless model: each request can be handled independently and the protocol does not automatically remember previous requests. Nevertheless, web applications often need to maintain login state, shopping carts, or user preferences across requests.
 
-Một cách phổ biến là dùng session:
+A common approach is to use sessions:
 
-1. Máy chủ tạo session và lưu trạng thái phía máy chủ.
-2. Máy chủ gửi cookie chứa session identifier về trình duyệt qua `Set-Cookie`.
-3. Trình duyệt gửi cookie đó trong các request phù hợp.
-4. Máy chủ tra cứu session để khôi phục ngữ cảnh người dùng.
+1. The server creates a session and stores session state server-side.
+2. The server sends a cookie containing the session identifier to the browser via `Set-Cookie`.
+3. The browser sends that cookie in matching subsequent requests.
+4. The server looks up the session to restore user context.
 
-Cookie phiên nên được cấu hình `Secure`, `HttpOnly` và `SameSite` phù hợp với luồng ứng dụng. `Secure` yêu cầu gửi qua HTTPS; `HttpOnly` ngăn JavaScript đọc cookie; `SameSite` giúp giảm một số rủi ro gửi cookie cross-site nhưng không thay thế đầy đủ CSRF protection.
+Session cookies should be configured with `Secure`, `HttpOnly`, and `SameSite` appropriate to the application flow. `Secure` requires transmission over HTTPS; `HttpOnly` prevents JavaScript from reading the cookie; `SameSite` helps reduce certain cross-site cookie-sending risks but does not fully replace CSRF protection.
 
-Session không làm HTTP trở thành stateful ở cấp giao thức; nó là cơ chế ứng dụng dùng thông tin định danh để liên kết nhiều request. Nếu dùng token thay session cookie, cần xác định nơi lưu token, vòng đời, thu hồi và cách bảo vệ token khỏi lộ lọt.
+Sessions do not make HTTP stateful at the protocol level; they are an application mechanism using an identifier to link multiple requests. If using tokens instead of session cookies, you must define where tokens are stored, their lifecycle, revocation, and how to protect them from leaks.
 
-## 11. Bảo mật trong vòng đời request/response
+## 11. Security in the Request/Response Lifecycle
 
-Các lớp khác nhau có thể thực hiện kiểm soát bảo mật, nhưng không lớp nào thay thế được kiểm tra nghiệp vụ cần thiết:
+Different layers can enforce security controls, but no single layer replaces necessary business checks:
 
-- **HTTPS:** bảo vệ tính bí mật và toàn vẹn của dữ liệu trên đường truyền.
-- **Authentication:** xác định người gửi request.
-- **Authorization:** kiểm tra người đó có quyền trên tài nguyên và hành động cụ thể hay không.
-- **CSRF protection:** bảo vệ request thay đổi trạng thái khi dùng cơ chế xác thực tự động gửi như cookie.
-- **Input validation:** kiểm tra kiểu, kích thước, định dạng và ràng buộc đầu vào.
-- **Output encoding:** escape dữ liệu động theo ngữ cảnh để giảm nguy cơ XSS.
-- **Security headers:** cấu hình các header phù hợp như Content-Security-Policy, X-Content-Type-Options và Referrer-Policy.
-- **Rate limiting và giới hạn body:** giảm nguy cơ lạm dụng endpoint hoặc gửi request quá lớn.
-- **Error handling:** không trả stack trace, thông tin kết nối hay dữ liệu nhạy cảm.
+- **HTTPS:** protects confidentiality and integrity of data in transit.
+- **Authentication:** identifies who sent the request.
+- **Authorization:** checks whether that identity has permission on the specific resource and action.
+- **CSRF protection:** protects state-changing requests when using automatically sent credentials like cookies.
+- **Input validation:** checks types, sizes, formats, and input constraints.
+- **Output encoding:** contextually escapes dynamic data to reduce XSS risk.
+- **Security headers:** configures appropriate headers such as Content-Security-Policy, X-Content-Type-Options, and Referrer-Policy.
+- **Rate limiting and body limits:** reduces abuse of endpoints or overly large requests.
+- **Error handling:** never exposes stack traces, connection details, or sensitive data.
 
-Đặc biệt, không xem việc ẩn nút trên View là phân quyền. Client có thể gửi request trực tiếp; Controller, security layer hoặc Application Service phải kiểm tra quyền ở phía máy chủ.
+In particular, do not treat hiding a button in the View as authorization. Clients can send requests directly; the Controller, security layer, or Application Service must enforce permissions on the server side.
 
-## 12. Cache và response có điều kiện
+## 12. Caching and Conditional Responses
 
-Không phải response nào cũng cần tạo lại toàn bộ nội dung. HTTP hỗ trợ cache để giảm tải và tăng tốc độ:
+Not every response needs to be regenerated from scratch. HTTP supports caching to reduce load and improve speed:
 
-- `Cache-Control` quy định response có thể được cache và trong bao lâu.
-- `ETag` cung cấp validator cho một phiên bản biểu diễn.
-- `Last-Modified` cho biết thời điểm nội dung được cập nhật.
-- `If-None-Match` và `If-Modified-Since` cho phép client hỏi nội dung có thay đổi không.
-- `304 Not Modified` cho biết client có thể dùng bản cache hiện có.
+- `Cache-Control` specifies whether a response can be cached and for how long.
+- `ETag` provides a validator for a specific version of a representation.
+- `Last-Modified` indicates when the content was last updated.
+- `If-None-Match` and `If-Modified-Since` allow clients to ask whether content has changed.
+- `304 Not Modified` tells the client it can reuse its existing cached copy.
 
-Ví dụ, một trang danh mục công khai có thể được cache trong thời gian ngắn. Trang chứa dữ liệu cá nhân hoặc thông tin tài khoản cần chính sách cache chặt chẽ hơn, thường là `private` hoặc `no-store` tùy yêu cầu. Không đặt cache công khai cho response chứa dữ liệu riêng tư chỉ vì nó được tạo từ một View HTML.
+For example, a public catalog page may be cached briefly. Pages containing personal data or account information require stricter cache policies, typically `private` or `no-store` depending on requirements. Do not enable public caching on responses containing private data just because they were generated by an HTML View.
 
-## 13. Xử lý exception trong Spring MVC
+## 13. Exception Handling in Spring MVC
 
-Exception có thể phát sinh khi bind dữ liệu, chạy Controller, gọi nghiệp vụ hoặc render View. Spring MVC có cơ chế `HandlerExceptionResolver`; ứng dụng cũng có thể dùng `@ControllerAdvice` và `@ExceptionHandler` để ánh xạ lỗi tập trung.
+Exceptions can occur during data binding, Controller execution, business logic, or View rendering. Spring MVC provides the `HandlerExceptionResolver` mechanism; applications can also use `@ControllerAdvice` and `@ExceptionHandler` for centralized error mapping.
 
-Ví dụ:
+Example:
 
 ```java
 @ControllerAdvice
@@ -389,53 +389,53 @@ public class WebExceptionHandler {
             ProductNotFoundException exception) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy sản phẩm.");
-        problem.setTitle("Không tìm thấy tài nguyên");
+                "Product not found.");
+        problem.setTitle("Resource not found");
         return ResponseEntity.status(HttpStatus.NOT_FOUND).body(problem);
     }
 }
 ```
 
-Trong ứng dụng HTML, handler có thể trả về tên trang lỗi hoặc `ModelAndView`; trong API, có thể trả Problem Details hoặc error DTO. Cần giữ thông báo cho client an toàn, đồng thời ghi log phía máy chủ với correlation ID để điều tra.
+In HTML applications, handlers can return an error page name or `ModelAndView`; in APIs, they can return Problem Details or an error DTO. Keep client-facing messages safe while logging details server-side with a correlation ID for investigation.
 
-Không phải mọi exception đều nên được chuyển thành cùng một status. Lỗi validation, từ chối nghiệp vụ, không có quyền, tài nguyên không tồn tại và lỗi hạ tầng có ngữ nghĩa khác nhau.
+Not every exception should be mapped to the same status. Validation errors, business rejections, missing permissions, missing resources, and infrastructure failures carry different semantics.
 
-## 14. Các điểm kết thúc sớm của request
+## 14. Early Termination Points for a Request
 
-Request có thể kết thúc trước khi Controller hoàn thành:
+A request can terminate before the Controller finishes:
 
-| Điểm phát sinh | Ví dụ | Phản hồi thường gặp |
+| Point of Origin | Example | Common Response |
 |---|---|---|
-| Reverse proxy / gateway | Request quá lớn, rate limit, upstream không sẵn sàng | `413`, `429`, `502`, `503` |
-| Filter bảo mật | Chưa đăng nhập hoặc CSRF token không hợp lệ | `401`, redirect đăng nhập hoặc `403` theo cấu hình |
-| Handler mapping | Không có route phù hợp | `404` |
-| Method mapping | Route có nhưng HTTP method không được hỗ trợ | `405 Method Not Allowed` |
-| Data binding | Kiểu dữ liệu không chuyển đổi được | `400` hoặc trang lỗi validation theo ứng dụng |
-| Application Service / Model | Từ chối nghiệp vụ hoặc không tìm thấy tài nguyên | `409`, `422`, `404` hoặc status theo hợp đồng |
-| Infrastructure | Database hoặc dịch vụ ngoài lỗi | `500`, `502`, `503` hoặc phản hồi phù hợp |
-| View rendering | Template lỗi hoặc dữ liệu render không hợp lệ | Thường là lỗi máy chủ nếu response chưa commit |
+| Reverse proxy / gateway | Request too large, rate limit, upstream unavailable | `413`, `429`, `502`, `503` |
+| Security filter | Unauthenticated or invalid CSRF token | `401`, login redirect, or `403` per configuration |
+| Handler mapping | No matching route | `404` |
+| Method mapping | Route exists but HTTP method is unsupported | `405 Method Not Allowed` |
+| Data binding | Data type cannot be converted | `400` or validation error page per application |
+| Application Service / Model | Business rejection or resource not found | `409`, `422`, `404`, or contracted status |
+| Infrastructure | Database or external service failure | `500`, `502`, `503`, or appropriate response |
+| View rendering | Template error or invalid render data | Typically a server error if response is uncommitted |
 
-Khi response đã commit, ứng dụng có thể không còn khả năng đổi status hoặc thay body bằng trang lỗi khác. Vì vậy, xử lý lỗi nên được thực hiện trước khi ghi response khi có thể; log cần ghi nhận nếu lỗi xảy ra trong lúc stream response.
+Once the response is committed, the application may no longer be able to change the status code or replace the body with a different error page. Therefore, error handling should happen before writing the response whenever possible; logs must record errors that occur while streaming a response.
 
-## 15. Kiểm thử vòng đời HTTP
+## 15. Testing the HTTP Lifecycle
 
-Kiểm thử Web MVC nên xác minh cả đầu vào, quá trình điều phối và response:
+Web MVC tests should verify inputs, dispatching, and responses:
 
-| Phạm vi | Nội dung kiểm thử | Công cụ hoặc cách làm |
+| Scope | What to Test | Tools or Approach |
 |---|---|---|
-| Routing | Route, method và path variable được ánh xạ đúng | Spring MockMvc / WebMvcTest |
-| Binding | Query, form, JSON và header được đọc đúng | MockMvc với request mẫu |
-| Validation | Dữ liệu sai không gọi nghiệp vụ và lỗi được trả đúng | Controller test |
-| Security | Authentication, authorization, CSRF và CORS theo cấu hình | Spring Security test support |
-| Application Service | Use case thành công, từ chối và lỗi dependency | Unit test và integration test |
-| View rendering | Template, dữ liệu, trạng thái rỗng và lỗi hiển thị đúng | View/template test |
-| HTTP response | Status, headers, content type, redirect và body đúng | MockMvc hoặc API integration test |
-| End-to-end | Trình duyệt hoàn tất luồng người dùng từ request đến response | Browser test |
+| Routing | Routes, methods, and path variables map accurately | Spring MockMvc / WebMvcTest |
+| Binding | Query, form, JSON, and headers are read accurately | MockMvc with sample requests |
+| Validation | Invalid data does not invoke business logic and errors return properly | Controller tests |
+| Security | Authentication, authorization, CSRF, and CORS per configuration | Spring Security test support |
+| Application Service | Use case success, rejection, and dependency failures | Unit tests and integration tests |
+| View rendering | Templates, data, empty states, and errors display properly | View/template tests |
+| HTTP response | Status, headers, content type, redirects, and body are correct | MockMvc or API integration tests |
+| End-to-end | Browser completes user flow from request to response | Browser tests |
 
-Một bộ kiểm thử cơ bản cho tạo sản phẩm nên bao gồm: GET biểu mẫu trả `200`; POST dữ liệu hợp lệ tạo sản phẩm rồi redirect; POST dữ liệu không hợp lệ trả lại biểu mẫu cùng lỗi; người chưa đăng nhập bị yêu cầu xác thực; và lỗi không dự kiến không làm lộ stack trace.
+A basic test suite for product creation should include: GET form returns `200`; POST valid data creates the product and redirects; POST invalid data returns the form with errors; unauthenticated users are asked to authenticate; and unexpected errors do not leak stack traces.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Vòng đời HTTP trong Web MVC bắt đầu khi client gửi request và kết thúc khi máy chủ gửi response. Request đi qua hạ tầng web, filter và bộ định tuyến; Controller nhận dữ liệu đã bind, gọi Model hoặc dịch vụ ứng dụng; kết quả được render thành HTML hoặc serialize thành JSON. Các lớp bảo mật, xử lý lỗi, session và cache tác động đến luồng ở những điểm khác nhau.
+The HTTP lifecycle in Web MVC begins when the client sends a request and ends when the server sends a response. The request flows through web infrastructure, filters, and the router; the Controller receives bound data and invokes the Model or application service; the result is rendered as HTML or serialized as JSON. Security layers, error handling, sessions, and caching influence the flow at various points.
 
-Hiểu rõ method, headers, body, status code, View Resolution, response serialization và các điểm kết thúc sớm giúp thiết kế Controller đúng trách nhiệm. Khi kết hợp validation phía máy chủ, phân quyền, CSRF, output encoding, xử lý lỗi nhất quán và kiểm thử hợp đồng HTTP, ứng dụng Web MVC sẽ có luồng tương tác dễ dự đoán và đáng tin cậy hơn.
+Understanding methods, headers, bodies, status codes, View Resolution, response serialization, and early termination points helps design Controllers with clear responsibilities. Combined with server-side validation, authorization, CSRF, output encoding, consistent error handling, and HTTP contract testing, a Web MVC application achieves a more predictable and reliable interaction flow.

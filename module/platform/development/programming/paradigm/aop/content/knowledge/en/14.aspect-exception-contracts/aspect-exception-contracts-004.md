@@ -1,10 +1,10 @@
-# Rủi ro nuốt lỗi và che khuất nguyên nhân gốc trong AOP
+# Risks of Swallowing Errors and Masking Root Causes in AOP
 
-> **Mục tiêu:** Hiểu tại sao advice của lập trình hướng khía cạnh (Aspect-Oriented Programming — AOP) có thể làm mất thông tin lỗi từ phần nghiệp vụ gốc; phân biệt nuốt ngoại lệ, thay ngoại lệ, đánh mất nguyên nhân, làm sai stack trace và che lỗi bằng cleanup; biết bảo toàn hợp đồng return/throw khi kết hợp nhiều aspect. Nội dung thuộc AOP tổng quát, áp dụng cho những mô hình weaving và interception hỗ trợ các điểm can thiệp tương ứng, không giả định một framework riêng.
+> **Objective:** Understand why Aspect-Oriented Programming (AOP) advice can lose error information from the original business logic; distinguish swallowing exceptions, replacing exceptions, losing causes, distorting stack traces, and masking errors via cleanup; and know how to preserve the return/throw contract when composing multiple aspects. The content applies to general AOP, covering weaving and interception models that support the corresponding interception points, without assuming a specific framework.
 
-## 1. Khi nghiệp vụ thất bại nhưng caller tưởng thành công
+## 1. When Business Logic Fails Yet the Caller Thinks It Succeeded
 
-Một phương thức có thể báo lỗi bằng exception:
+A method can signal failure with an exception:
 
 ~~~text
 Caller -> Around advice -> Original operation
@@ -12,7 +12,7 @@ Caller -> Around advice -> Original operation
                               +-- throws IOException
 ~~~
 
-Nếu một advice chỉ có nhiệm vụ ghi log mà bắt lỗi rồi trả về giá trị bình thường:
+If an advice whose only job is logging catches the error and returns a normal value:
 
 ~~~text
 try:
@@ -22,20 +22,20 @@ catch exception:
     return "SUCCESS"
 ~~~
 
-thì caller không còn biết rằng thao tác thật sự thất bại. Đây là trường hợp **swallowing**: lỗi bị bắt nhưng tín hiệu lỗi không đi tiếp theo hợp đồng.
+then the caller no longer knows that the operation actually failed. This is **swallowing**: the error is caught, and the failure signal is not propagated to the required boundary per contract.
 
-Nguy cơ đặc biệt lớn khi caller sử dụng exception để quyết định retry, rollback, ghi audit hoặc ngắt workflow. Một return bình thường không đồng nghĩa dữ liệu/thao tác đã thành công về mặt nghiệp vụ.
+The risk is especially severe when the caller relies on exceptions to decide on retries, rollbacks, audit logging, or halting a workflow. A normal return does not mean the data or operation succeeded at the business level.
 
-Tuy nhiên, có **recovery hợp lệ**: một policy có thể chuyển sang nguồn dữ liệu dự phòng rồi trả kết quả được định nghĩa rõ. Khác biệt nằm ở **hợp đồng của thao tác** và việc fallback có thật sự đáp ứng hợp đồng, không phải chỉ ở sự hiện diện của catch.
+However, there is **valid recovery**: a policy might switch to a fallback data source and return a well-defined result. The difference lies in the **operation's contract** and whether the fallback genuinely satisfies that contract—not merely in the presence of a `catch` block.
 
-## 2. Hợp đồng phương thức gồm cả đường thất bại
+## 2. Method Contracts Include the Failure Path
 
-Một phương thức Java có thể kết thúc theo hai kiểu:
+A Java method can complete in two ways:
 
-- **Normal completion:** trả một giá trị hoặc kết thúc bình thường với void.
-- **Abrupt completion:** ném exception hoặc Error.
+- **Normal completion:** returning a value or finishing normally for `void`.
+- **Abrupt completion:** throwing an exception or `Error`.
 
-Ví dụ chữ ký:
+Example signature:
 
 ~~~java
 interface Reader {
@@ -43,42 +43,42 @@ interface Reader {
 }
 ~~~
 
-Đây là mảnh khai báo minh họa, chưa phải chương trình độc lập.
+This is an illustrative declaration snippet, not a standalone program.
 
-Caller của Reader.read có thể phân biệt một chuỗi hợp lệ với IOException để thực hiện policy khác nhau. Nếu advice biến IOException thành String hợp lệ về kiểu nhưng sai ý nghĩa, caller sẽ không thể thực hiện nhánh xử lý lỗi cần thiết.
+Callers of `Reader.read` can distinguish a valid string from an `IOException` to apply different policies. If an advice turns `IOException` into a type-compatible `String` with misleading meaning, the caller will be unable to execute the necessary error-handling branch.
 
-Trong AOP, advice không chỉ được phép quan sát log: một số quanh advice có quyền thay return, bỏ qua proceed hoặc chuyển ngoại lệ. Quyền năng đó làm **đường return/throw** trở thành thành phần quan trọng của hợp đồng khi kết hợp aspect.
+In AOP, advice is not limited to log observation: some around advices may replace return values, skip `proceed`, or translate exceptions. That power makes the **return/throw path** a vital part of the contract when composing aspects.
 
-## 3. Bốn khái niệm dễ bị gộp nhầm
+## 3. Four Concepts Easily Conflated
 
-| Hiện tượng | Mô tả | Rủi ro |
+| Phenomenon | Description | Risk |
 |---|---|---|
-| **Swallowing** | Bắt exception rồi không đưa thất bại tiếp đến boundary cần thiết | Caller tin rằng normal completion xảy ra |
-| **Masking** | Một exception mới thay thế exception ban đầu | Caller thấy sai điểm thất bại quan trọng |
-| **Lost cause** | Tạo wrapper nhưng bỏ tham chiếu nguyên nhân | Không truy được chuỗi nguyên nhân |
-| **Lost stack context** | Ném một lỗi mới hoặc làm thay stack context không hợp lý | Stack trace hướng về mã advice thay vì nguồn lỗi |
+| **Swallowing** | Catching an exception and failing to propagate failure to the required boundary | Caller believes normal completion occurred |
+| **Masking** | A new exception replaces the initial exception | Caller sees the wrong failure point |
+| **Lost cause** | Creating a wrapper while dropping the cause reference | Unable to trace the causal chain |
+| **Lost stack context** | Throwing a new error or improperly altering stack context | Stack trace points to advice code instead of the error source |
 
-Một advice có thể gặp nhiều hiện tượng cùng lúc. Ví dụ: Original ném IOException, advice ghi audit bằng một formatter, formatter ném IllegalStateException rồi được truyền ra ngoài mà không gắn cause. Lỗi Original bị che, và log cấp trên chỉ có thông tin về formatter.
+An advice can exhibit several phenomena at once. For example: `Original` throws `IOException`; the advice writes an audit log via a formatter; the formatter throws `IllegalStateException`, which propagates outward without attaching a cause. `Original`'s error is masked, and upstream logs contain only information about the formatter.
 
-Để phân tích đúng cần hỏi: **Lỗi đầu tiên là gì? Lỗi nào caller nhìn thấy? Ai thay đổi luồng giữa hai thời điểm đó?**
+To analyze properly, ask: **What was the first error? Which error did the caller see? Who altered the flow between those two moments?**
 
-## 4. Phân biệt loại lỗi Java
+## 4. Distinguishing Java Error Categories
 
-Trong Java có ba nhóm quan trọng:
+Java has three major categories:
 
-1. **Checked exception:** các Exception phải tuân thủ quy tắc kiểm tra của compiler, trừ những nhánh unchecked.
-2. **Unchecked exception:** RuntimeException và các subclass, không bắt buộc khai báo bằng throws.
-3. **Error:** các trường hợp từ java.lang.Error và subclass, thường chỉ tình trạng nghiêm trọng hoặc lỗi nền tảng.
+1. **Checked exceptions:** `Exception` types subject to compiler checking rules, excluding unchecked branches.
+2. **Unchecked exceptions:** `RuntimeException` and its subclasses, not required to be declared with `throws`.
+3. **Errors:** cases from `java.lang.Error` and subclasses, usually indicating severe conditions or platform failures.
 
-Một advice bắt Exception không bao phủ mọi Error. Một advice bắt Throwable bao phủ cả Exception và Error, nhưng **bắt được không có nghĩa phục hồi được**.
+An advice catching `Exception` does not cover every `Error`. An advice catching `Throwable` covers both `Exception` and `Error`, yet **being able to catch does not mean being able to recover**.
 
-Đặc biệt, không nên bắt Throwable rồi tự trả fallback như thành công, bởi nó có thể che OutOfMemoryError, StackOverflowError hoặc các lỗi nghiêm trọng khác.
+In particular, never catch `Throwable` and arbitrarily return a fallback as success, because that can mask `OutOfMemoryError`, `StackOverflowError`, or other severe failures.
 
-Một số hạ tầng cần finally hoặc catch(Throwable) để **dọn trạng thái và ném lại cùng lỗi**; đó là nhu cầu khác với nuốt tất cả exception. Không có catch-all nào bảo đảm logger vẫn hoạt động an toàn trong mọi lỗi của JVM.
+Some infrastructure needs `finally` or `catch(Throwable)` to **clean up state and rethrow the exact same error**; that is a different need from swallowing all exceptions. No catch-all guarantees that a logger will still work safely during every JVM failure.
 
-## 5. Advice có thể thay đường điều khiển của phần gốc
+## 5. Advice Can Alter the Original Control Flow
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Caller
@@ -92,20 +92,20 @@ Caller
         Original
 ~~~
 
-Nếu Original ném IOException:
+If `Original` throws `IOException`:
 
-- Recovery có thể ném lại IOException.
-- Recovery có thể chuyển thành một lỗi cấp cao có cause.
-- Recovery có thể thực hiện fallback thật và trả bình thường.
-- Recovery cũng có thể nuốt IOException rồi trả giá trị sai.
+- `Recovery` can rethrow `IOException`.
+- `Recovery` can translate it into a higher-level error with a cause.
+- `Recovery` can perform real fallback and return normally.
+- `Recovery` can also swallow `IOException` and return a wrong value.
 
-Trace và Audit ở ngoài **chỉ thấy kết quả từ các lớp bên trong**, không mặc định biết exception đầu tiên của Original.
+`Trace` and `Audit` on the outside **only see the outcome from inner layers** and do not automatically know `Original`'s initial exception.
 
-Cùng một lỗi có thể được nhiều advice ghi nhận ở những thời điểm khác nhau mà caller chỉ thấy một lỗi hoặc thậm chí không thấy lỗi nào.
+The same error can be recorded by multiple advices at different moments while the caller sees only one error—or even no error at all.
 
-## 6. Short-circuit và swallowing không phải một
+## 6. Short-Circuiting and Swallowing Are Not the Same
 
-Short-circuit là khi một advice **không gọi phần còn lại**:
+Short-circuiting occurs when an advice **does not invoke the rest of the chain**:
 
 ~~~text
 Guard rejects input
@@ -115,9 +115,9 @@ Guard rejects input
   Original never runs
 ~~~
 
-Không có exception từ Original bị nuốt, vì Original chưa chạy.
+No exception from `Original` was swallowed, because `Original` never ran.
 
-Swallowing có thể xảy ra khi Original đã chạy và ném lỗi:
+Swallowing can occur when `Original` has run and thrown an error:
 
 ~~~text
 Original executes
@@ -127,13 +127,13 @@ Original executes
   Recovery catches and returns REJECTED
 ~~~
 
-Hai đường đều có thể trả REJECTED, nhưng chỉ đường thứ hai đã tạo ra lỗi từ phần gốc. Phân biệt này quan trọng với kiểm toán, transaction và việc đo số lần thực thi.
+Both paths may return `REJECTED`, yet only the second generated an error from the original logic. Distinguishing them matters for auditing, transactions, and execution counting.
 
-Khi debug, nên có cách xác định **Original đã được vào hay chưa**, thay vì suy từ dòng log của advice bên ngoài.
+When debugging, have a way to tell **whether `Original` was entered**, rather than inferring it from outer advice log lines.
 
-## 7. Nuốt exception làm hỏng retry
+## 7. Swallowing Exceptions Breaks Retries
 
-Caller có thể retry khi nhận một IOException tạm thời:
+A caller may retry upon receiving a transient `IOException`:
 
 ~~~text
 try call operation
@@ -141,15 +141,15 @@ if transient IOException:
     retry within bounded policy
 ~~~
 
-Nếu advice nằm bên trong bắt IOException rồi trả bình thường, caller **không nhận exception** và bỏ qua logic retry. Một hệ thống có thể âm thầm sử dụng kết quả thiếu dữ liệu.
+If an inner advice catches `IOException` and returns normally, the caller **receives no exception** and skips retry logic. A system may silently proceed with incomplete data.
 
-Ngược lại, advice tự retry cũng có thể sai nếu caller hoặc hệ thống đã có một policy retry khác. Tác dụng phụ có thể lặp khi attempt đầu thực sự đã thay đổi trạng thái ngoài hệ thống nhưng bị mất phản hồi.
+Conversely, an advice retrying on its own can also be wrong if the caller or system already has another retry policy. Side effects can repeat when the first attempt actually modified external state before its response was lost.
 
-Không dùng nuốt lỗi hay retry như thủ thuật làm giảm log. Cần hiểu **loại lỗi, số lần Original chạy và tính idempotent**.
+Do not use error swallowing or retry as a trick to reduce log volume. Understand the **error type, how many times `Original` runs, and idempotency**.
 
-## 8. Nuốt lỗi và transaction
+## 8. Swallowing Errors and Transactions
 
-Trong nhiều thiết kế, kết thúc normal hoặc exceptional là tín hiệu quan trọng cho thành phần quản lý một đơn vị công việc. Nếu advice chuyển lỗi thành return, thành phần phía ngoài có thể quyết định dựa trên kết quả sai.
+In many designs, normal or exceptional completion is a key signal for the component managing a unit of work. If an advice turns an error into a return, the outer component may make decisions based on the wrong outcome.
 
 ~~~text
 Begin unit of work
@@ -158,13 +158,13 @@ Begin unit of work
 Commit decision observes normal return
 ~~~
 
-Sơ đồ này mô tả rủi ro trong **những hệ dùng return/throw làm tín hiệu**, không phải quy tắc commit/rollback chung của mọi transaction manager.
+This diagram illustrates the risk in **systems that use return/throw as signals**, not a universal commit/rollback rule for every transaction manager.
 
-Ngoài ra, Original có thể đã tạo một phần side effect trước khi ném lỗi. Việc bắt rồi trả OK không khôi phục trạng thái, không tự rollback và không bảo đảm dữ liệu nhất quán.
+Moreover, `Original` may already have produced partial side effects before throwing. Catching and returning `OK` does not restore state, does not automatically roll back, and does not guarantee data consistency.
 
-## 9. Exception masking trong finally
+## 9. Exception Masking in `finally`
 
-Trong Java, finally thường được dùng để cleanup. Nhưng nếu finally ném lỗi mới khi try đã ném lỗi chính, lỗi mới có thể **thay thế lỗi chính** truyền ra caller.
+In Java, `finally` is commonly used for cleanup. However, if `finally` throws a new error while `try` has already thrown a primary error, the new error can **replace the primary error** propagated to the caller.
 
 ~~~text
 try:
@@ -173,26 +173,26 @@ finally:
     throw CleanupIllegalStateException
 ~~~
 
-Caller có thể chỉ bắt CleanupIllegalStateException. Nếu exception gốc không được lưu trong cause hoặc suppressed, chuỗi truy nguyên có thể bị mất.
+The caller may catch only `CleanupIllegalStateException`. If the original exception is not preserved in `cause` or `suppressed`, the traceability chain can be lost.
 
-Đây là tình huống đặc biệt dễ gặp trong AOP, vì after/finally advice thường gọi logger, serializer, metric sink hoặc đóng resource. Nếu chính thao tác cleanup/observability thất bại, lỗi thứ cấp có thể che lỗi mà advice định quan sát.
+This situation is especially common in AOP, because after/finally advice frequently calls loggers, serializers, metric sinks, or closes resources. If the cleanup/observability step itself fails, the secondary error can mask the very error the advice set out to observe.
 
-## 10. Finally không có khả năng miễn lỗi
+## 10. `finally` Is Not Immune to Failures
 
-Cần xác định rõ:
+Define clearly:
 
-- Nếu Original lỗi rồi cleanup lỗi, lỗi nào được ưu tiên?
-- Lỗi cleanup có được gắn làm suppressed không?
-- Nếu Original thành công nhưng cleanup lỗi, caller phải nhận tín hiệu nào?
-- Cleanup là bắt buộc hay best-effort?
-- Có nguy cơ lỗi formatter, serializer hoặc log sink che lỗi gốc?
-- Liệu việc dùng finally ở một advice có thay đổi hợp đồng Error không?
+- If `Original` fails and then cleanup fails, which error takes priority?
+- Should the cleanup error be attached as suppressed?
+- If `Original` succeeds yet cleanup fails, what signal must the caller receive?
+- Is cleanup mandatory or best-effort?
+- Is there a risk of a formatter, serializer, or log sink masking the original error?
+- Does using `finally` in an advice alter the `Error` contract?
 
-Một observer chỉ đo thời gian thường muốn bảo toàn lỗi của Original, nhưng một resource bắt buộc đóng thành công có thể có hợp đồng xử lý lỗi khác. Không tự động catch mọi lỗi cleanup rồi im lặng khi resource đóng là điều kiện nghiệp vụ bắt buộc.
+An observer solely measuring duration usually wants to preserve `Original`'s error, whereas a resource that must close successfully may have a different error-handling contract. Do not automatically catch and silence all cleanup errors when resource closure is a mandatory business condition.
 
-## 11. Cause và suppressed: hai quan hệ khác nhau
+## 11. `cause` and `suppressed`: Two Different Relationships
 
-Trong Java, Throwable có thể giữ **cause**:
+In Java, a `Throwable` can hold a **cause**:
 
 ~~~text
 DomainFailure
@@ -200,9 +200,9 @@ DomainFailure
 IOException from storage
 ~~~
 
-Cause nói rằng một lỗi cấp thấp dẫn tới lỗi được báo ở cấp cao.
+`cause` states that a lower-level error led to the higher-level error being reported.
 
-Throwable cũng có thể giữ **suppressed exceptions**:
+A `Throwable` can also hold **suppressed exceptions**:
 
 ~~~text
 Primary IOException
@@ -210,13 +210,13 @@ Primary IOException
       CleanupIllegalStateException
 ~~~
 
-Suppressed hữu ích khi lỗi thứ cấp phát sinh trong lúc đang xử lý/đóng resource nhưng cần giữ lỗi chính làm lỗi truyền ra.
+`suppressed` is useful when a secondary error occurs while handling/closing resources and the primary error must remain the thrown exception.
 
-Không nên gộp mọi lỗi vào suppressed không suy nghĩ; cách lưu phải phản ánh ngữ nghĩa. Nhưng nếu một cleanup thất bại sau khi Original đã thất bại, hãy chủ động tránh **vứt mất cả primary lẫn secondary information**.
+Do not dump every error into `suppressed` indiscriminately; storage choices must reflect semantics. Still, when cleanup fails after `Original` already failed, actively avoid **losing either primary or secondary information**.
 
-## 12. Bảo toàn stack trace và danh tính exception
+## 12. Preserving Stack Traces and Exception Identity
 
-Nếu advice chỉ quan sát, một lựa chọn thường tốt là:
+If an advice merely observes, a usually good choice is:
 
 ~~~text
 catch original E:
@@ -224,9 +224,9 @@ catch original E:
     throw E
 ~~~
 
-Việc ném lại cùng Throwable giúp giữ danh tính và thông tin mà Throwable đang chứa, thay vì tạo exception mới vô cớ.
+Rethrowing the same `Throwable` preserves the identity and information carried by that `Throwable`, rather than creating a new exception needlessly.
 
-Khi cần chuyển lỗi cấp thấp thành một ngoại lệ domain, nên có constructor nhận cause:
+When translating a low-level error into a domain exception, provide a constructor accepting `cause`:
 
 ~~~java
 final class DataFailure extends RuntimeException {
@@ -236,19 +236,19 @@ final class DataFailure extends RuntimeException {
 }
 ~~~
 
-Đây là khai báo Java minh họa.
+This is an illustrative Java declaration.
 
-Caller thấy DataFailure, nhưng đường getCause vẫn dẫn về lỗi cấp thấp. Ngược lại, new DataFailure("failed", null) chỉ cung cấp message mới mà có thể làm mất liên hệ tới IOException ban đầu.
+The caller sees `DataFailure`, while `getCause` still leads to the low-level error. Conversely, `new DataFailure("failed", null)` provides only a new message and can sever the link to the initial `IOException`.
 
-### 12.1. Không biến việc thêm log thành việc thay exception
+### 12.1. Do Not Turn Logging Additions into Exception Replacement
 
-Một advice không nên tạo RuntimeException mới chỉ để ghi thêm một message trong khi hợp đồng caller cần IOException nguyên bản.
+An advice should not instantiate a new `RuntimeException` merely to prepend a message when the caller contract requires the original `IOException`.
 
-Nếu cần thay loại lỗi, đó phải là **quy tắc mapping được thiết kế, tài liệu hóa và kiểm thử**, không phải một phản ứng tùy ý tại catch.
+If changing the error type is needed, it must be a **designed, documented, and tested mapping rule**, not an ad-hoc reaction inside a `catch`.
 
-## 13. Checked exceptions và hợp đồng throws
+## 13. Checked Exceptions and `throws` Contracts
 
-Xét API:
+Consider the API:
 
 ~~~java
 interface Reader {
@@ -256,17 +256,17 @@ interface Reader {
 }
 ~~~
 
-Caller của API này có thể xử lý IOException. Một wrapper triển khai Reader không thể tùy tiện mở rộng throws checked exception thành Exception chung trong khai báo override.
+Callers of this API can handle `IOException`. A wrapper implementing `Reader` cannot arbitrarily widen its checked exception `throws` clause to generic `Exception` in the overriding declaration.
 
-Một aspect được weave vào đường thực thi cũng cần tôn trọng hợp đồng của ngôn ngữ/cơ chế được dùng. Nếu advice chuyển checked IOException thành unchecked RuntimeException, caller có thể bỏ lỡ nhánh xử lý IOException vốn đúng.
+An aspect woven into an execution path must likewise respect the contract of the language/mechanism used. If an advice converts a checked `IOException` into an unchecked `RuntimeException`, callers can miss the proper `IOException` handling branch.
 
-Một lỗi chuyển đổi có thể không bị compiler Java thông thường bắt nếu xảy ra qua reflection/proxy, nhưng nó vẫn làm thay đổi **API contract được quan sát**.
+A conversion mistake might not be caught by the ordinary Java compiler when occurring via reflection/proxies, yet it still changes the **observed API contract**.
 
-## 14. Java Dynamic Proxy và ngoại lệ bọc
+## 14. Java Dynamic Proxy and Wrapper Exceptions
 
-Java Dynamic Proxy chuyển method invocation tới InvocationHandler. Nếu handler sử dụng **Method.invoke**, exception của method đích thường được bọc trong **InvocationTargetException**.
+Java Dynamic Proxy routes method invocations to an `InvocationHandler`. If the handler uses **`Method.invoke`**, exceptions from the target method are typically wrapped in **`InvocationTargetException`**.
 
-Ví dụ đoạn handler **chỉ là mảnh minh họa**:
+Example handler snippet (**illustrative fragment only**):
 
 ~~~java
 (proxy, method, args) -> {
@@ -278,17 +278,17 @@ Ví dụ đoạn handler **chỉ là mảnh minh họa**:
 }
 ~~~
 
-Việc ném lại nguyên nhân gốc giúp tránh trả một wrapper reflection không được dự kiến. Nhưng phải nhớ: nếu handler đưa ra một checked exception **không tương thích throws của method giao diện**, Java Dynamic Proxy có thể bọc nó trong **UndeclaredThrowableException**.
+Rethrowing the original cause avoids returning an unexpected reflection wrapper. However, remember: if the handler throws a checked exception **incompatible with the interface method's `throws` clause**, Java Dynamic Proxy can wrap it in **`UndeclaredThrowableException`**.
 
-Đó là quy tắc của một cơ chế proxy cụ thể, không phải quy tắc chung của mọi loại weaving AOP.
+That is a rule of one specific proxy mechanism, not a universal rule of every AOP weaving approach.
 
-## 15. Ví dụ Java 17 số 1: lỗi được bảo toàn và lỗi bị nuốt
+## 15. Java 17 Example #1: Preserved Errors vs. Swallowed Errors
 
-Ví dụ này lắp thủ công một chuỗi **Trace → Audit → Original**, sau đó thêm một **Swallow** ở giữa. Nó minh họa cách advice ngoài nhìn thấy exception hay normal return theo kết quả của advice trong.
+This example manually composes a **Trace -> Audit -> Original** chain, then inserts a **Swallow** layer in the middle. It illustrates how an outer advice sees an exception or a normal return depending on the inner advice's outcome.
 
-**Đây là chương trình Java thuần mô phỏng around advice, không phải cú pháp của một công cụ weaving tự động.**
+**This is plain Java simulating around advice, not the syntax of an automatic weaving tool.**
 
-Lưu file **AdviceExceptionMaskingDemo.java**:
+Save the file **`AdviceExceptionMaskingDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -406,14 +406,14 @@ public class AdviceExceptionMaskingDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac AdviceExceptionMaskingDemo.java
 java AdviceExceptionMaskingDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 == safe ok ==
@@ -455,63 +455,63 @@ java AdviceExceptionMaskingDemo
 [caller] FALLBACK
 ~~~
 
-### 15.1. Đường thành công
+### 15.1. Success Path
 
-Trace vào trước Audit. Original trả OK; Audit ghi return/finally, Trace ghi return/finally, Caller nhận OK. Với observer thuần, các advice không cần thay kết quả.
+`Trace` enters before `Audit`. `Original` returns `OK`; `Audit` logs return/finally, `Trace` logs return/finally, and `Caller` receives `OK`. For pure observers, advices do not alter the result.
 
-### 15.2. Đường checked IOException
+### 15.2. Checked `IOException` Path
 
-Original ném IOException. Audit và Trace đều ghi nhận rồi ném lại **cùng exception object**. Caller nhận IOException với message disk offline.
+`Original` throws `IOException`. Both `Audit` and `Trace` record it and rethrow **the exact same exception object**. `Caller` receives `IOException` with message `disk offline`.
 
-Điều đó không có nghĩa lỗi xảy ra nhiều lần. Một lỗi được quan sát ở hai boundary nên có hai thông điệp, nhưng chỉ một Original invocation đã ném lỗi.
+This does not mean the error happened multiple times. A single error was observed at two boundaries and thus produced two log lines, while only one `Original` invocation threw.
 
-### 15.3. Đường unchecked RuntimeException
+### 15.3. Unchecked `RuntimeException` Path
 
-Original ném IllegalArgumentException. Audit và Trace đều giữ nguyên loại và message. Caller có thể tiếp tục phân loại chính xác.
+`Original` throws `IllegalArgumentException`. Both `Audit` and `Trace` preserve its type and message. `Caller` can continue classifying accurately.
 
-### 15.4. Đường Swallow
+### 15.4. Swallow Path
 
-Original ném IOException, Audit ghi rồi ném lại. Swallow bắt và trả FALLBACK, nên Trace ở ngoài chỉ thấy normal return. Caller không còn nhận IOException.
+`Original` throws `IOException`; `Audit` logs it and rethrows. `Swallow` catches it and returns `FALLBACK`, so the outer `Trace` sees only a normal return. `Caller` no longer receives `IOException`.
 
-Nếu FALLBACK là một kết quả đã được API định nghĩa là cách phục hồi hợp lệ, hành vi có thể đúng. Nếu Caller tưởng thao tác I/O thành công, nó là **che lỗi nguy hiểm**.
+If `FALLBACK` is a result defined by the API as a valid recovery, the behavior may be right. If `Caller` believes the I/O operation succeeded, it is **dangerous error masking**.
 
-### 15.5. Giới hạn của ví dụ
+### 15.5. Limitations of the Example
 
-Chương trình chỉ điều khiển một chain thủ công, không giải thích engine AOP nào chọn pointcut hoặc đặt precedence. Các catch minh họa IOException/RuntimeException, không catch Error. Trong hệ thật, lỗi logger, retry, transaction, async và chính sách phân quyền phải được kiểm thử riêng.
+The program orchestrates a manual chain and does not explain how an AOP engine selects pointcuts or assigns precedence. The `catch` clauses illustrate `IOException`/`RuntimeException` without catching `Error`. In real systems, logger errors, retries, transactions, async execution, and authorization policies must be tested separately.
 
-## 16. Một fallback chỉ hợp lệ khi đáp ứng hợp đồng
+## 16. A Fallback Is Valid Only When It Satisfies the Contract
 
-Không phải cứ bắt rồi trả kết quả là sai. Nhưng để gọi là **recovery**, cần ít nhất:
+Catching and returning a result is not inherently wrong. However, to qualify as **recovery**, it requires at least:
 
-- API cho phép giá trị thay thế và caller nhận biết được semantics của nó.
-- Chỉ những lỗi có thể phục hồi được bắt.
-- Hành vi sau khi Original đã có một phần side effect được xác định.
-- Không có yêu cầu rollback/retry ở ngoài bị phá.
-- Có thông tin quan sát cần thiết về lần thất bại.
-- Fallback không làm lộ hoặc biến dạng dữ liệu.
-- Lỗi từ chính nguồn fallback được truyền/báo đúng.
-- Không nuốt Error như một loại normal failure.
+- The API permits a substitute value and callers recognize its semantics.
+- Only recoverable errors are caught.
+- Behavior when `Original` already produced partial side effects is defined.
+- No outer rollback/retry expectations are violated.
+- Necessary observability data about the failure is captured.
+- The fallback does not leak or distort data.
+- Errors from the fallback source itself are propagated/reported properly.
+- `Error`s are not swallowed as ordinary failures.
 
-Một advice chỉ ghi metrics thường không sở hữu quyết định fallback. Một chính sách fallback nên là thành phần có **quyền và thông tin ngữ nghĩa đầy đủ**.
+A metrics-only advice generally does not own fallback decisions. A fallback policy should belong to a component with **sufficient authority and semantic context**.
 
-## 17. Try-with-resources và suppressed exceptions
+## 17. Try-with-Resources and Suppressed Exceptions
 
-Java có cơ chế **try-with-resources** giúp tránh lỗi đóng resource che lỗi chính trong một số trường hợp.
+Java provides **try-with-resources**, which helps prevent resource-closing errors from masking the primary error in certain cases.
 
-Khi thân try ném IOException và AutoCloseable.close cũng ném IllegalStateException, IOException được giữ làm **primary exception**; lỗi close được thêm vào danh sách **suppressed**.
+When the `try` body throws `IOException` and `AutoCloseable.close` also throws `IllegalStateException`, `IOException` is kept as the **primary exception**; the close error is added to its **suppressed** list.
 
-Đây là cách tư duy tốt khi thiết kế cleanup trong advice: không để một lỗi phụ vô tình xóa thông tin về lỗi đã xảy ra trước.
+This is a sound way of thinking when designing advice cleanup: do not let a secondary failure accidentally erase information about an earlier error.
 
-Tuy nhiên không phải mọi resource có thể chuyển thành AutoCloseable, và không phải mọi thất bại thứ cấp nên được xử lý như nhau. Cần quyết định theo ranh giới trách nhiệm.
+However, not every resource can be turned into an `AutoCloseable`, and not every secondary failure should be treated identically. Decide according to responsibility boundaries.
 
-## 18. Ví dụ Java 17 số 2: masking và suppressed
+## 18. Java 17 Example #2: Masking and Suppressed
 
-Ví dụ dùng hai phương thức độc lập:
+This example uses two independent methods:
 
-- **unsafe:** finally ném exception mới, che primary IOException.
-- **safe:** try-with-resources giữ primary IOException và gắn lỗi close vào suppressed.
+- **`unsafe`:** `finally` throws a new exception, masking the primary `IOException`.
+- **`safe`:** `try-with-resources` preserves the primary `IOException` and attaches the `close` error to `suppressed`.
 
-Lưu file **ExceptionSuppressionDemo.java**:
+Save the file **`ExceptionSuppressionDemo.java`**:
 
 ~~~java
 import java.io.IOException;
@@ -574,14 +574,14 @@ public class ExceptionSuppressionDemo {
 }
 ~~~
 
-Chạy với JDK 17:
+Run with JDK 17:
 
 ~~~bash
 javac ExceptionSuppressionDemo.java
 java ExceptionSuppressionDemo
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 == unsafe ==
@@ -597,23 +597,23 @@ java ExceptionSuppressionDemo
 [caller] suppressed[0] IllegalStateException: close failed
 ~~~
 
-### 18.1. Vì sao unsafe làm mất primary?
+### 18.1. Why Does `unsafe` Lose the Primary?
 
-Thân try chuẩn bị ném IOException, nhưng finally ném IllegalStateException. Lỗi finally được truyền ra. Trong code này, Throwable truyền ra không giữ IOException như cause hoặc suppressed, nên Caller không thể truy từ lỗi cuối về primary.
+The `try` body is ready to throw `IOException`, yet `finally` throws `IllegalStateException`. The `finally` error propagates out. In this code, the propagated `Throwable` retains `IOException` neither as cause nor as suppressed, so the caller cannot trace back from the final error to the primary.
 
-### 18.2. Vì sao safe giữ được primary?
+### 18.2. Why Does `safe` Preserve the Primary?
 
-Câu lệnh try-with-resources có quy tắc ưu tiên primary exception từ thân try và ghi lỗi close thành suppressed. Caller bắt IOException, còn Throwable.getSuppressed trả ra IllegalStateException do close.
+The `try-with-resources` statement gives priority to the primary exception from the `try` body and records `close` errors as suppressed. The caller catches `IOException`, while `Throwable.getSuppressed` yields the `IllegalStateException` from `close`.
 
-### 18.3. Áp dụng cho advice
+### 18.3. Applying This to Advice
 
-Nếu một advice xử lý resource khi Original lỗi, cần tránh một finally chứa I/O/serialization có thể tự ném và che nguyên nhân. Khi cleanup cũng có khả năng lỗi, nên chọn pattern bảo toàn primary và ghi nhận secondary phù hợp.
+If an advice handles resources when `Original` fails, avoid a `finally` block containing I/O or serialization that could throw and mask the root cause. When cleanup can also fail, choose a pattern that preserves the primary error and records secondary failures appropriately.
 
-Nếu Original thành công nhưng cleanup thất bại, tùy hợp đồng cleanup failure có thể trở thành lỗi chính của toàn thao tác. Không tự nuốt lỗi của resource bắt buộc.
+If `Original` succeeds yet cleanup fails, depending on the contract, the cleanup failure may become the primary error of the whole operation. Do not silently swallow failures of mandatory resources.
 
-## 19. Logging rồi rethrow khác logging rồi return
+## 19. Logging Then Rethrowing vs. Logging Then Returning
 
-Hai pattern khái niệm:
+Two conceptual patterns:
 
 ~~~text
 Observer:
@@ -622,7 +622,7 @@ Observer:
     throw E
 ~~~
 
-và:
+and:
 
 ~~~text
 Swallowing:
@@ -631,34 +631,34 @@ Swallowing:
     return success-shaped value
 ~~~
 
-Khác biệt là Caller có còn tín hiệu thất bại hay không.
+The difference is whether the caller still receives a failure signal.
 
-Một dòng log không thay thế exception contract; caller có thể dựa vào exception type để retry, abort hoặc đánh dấu giao dịch thất bại.
+A log line does not replace an exception contract; the caller may rely on the exception type to retry, abort, or mark a transaction as failed.
 
-Nếu policy cho phép return fallback, đừng dùng “OK” không phân biệt; nên có API hoặc kết quả thể hiện rõ trạng thái recovered/fallback.
+If policy permits returning a fallback, do not return an indistinguishable `"OK"`; use an API or result clearly indicating a recovered/fallback state.
 
-## 20. Log đầy đủ ở mọi advice có tốt không?
+## 20. Is Logging Full Stack Traces in Every Advice Good?
 
-Một IOException có thể đi qua nhiều quanh advice. Nếu Trace, Audit, Metrics và Caller đều in full stack trace, vận hành có thể thấy bốn log cho **một lỗi** và đếm sai tần suất lỗi.
+A single `IOException` may pass through multiple around advices. If `Trace`, `Audit`, `Metrics`, and `Caller` all print full stack traces, operations may see four logs for **one error** and miscount error frequency.
 
-Các vai trò nên được xác định:
+Roles should be clearly assigned:
 
-- Aspect gần method có thể tăng metric theo loại lỗi.
-- Aspect ở boundary có thể ghi một event lỗi đã chuẩn hóa.
-- Boundary có quyền quan sát chi tiết có thể ghi stack trace đầy đủ.
-- External API có thể gửi mã lỗi an toàn và correlation ID.
+- An aspect close to the method can increment metrics by error type.
+- A boundary aspect can emit one normalized error event.
+- A boundary authorized for detailed observability can log the full stack trace.
+- An external API can return a safe error code and correlation ID.
 
-Không có một quy tắc chung cho mọi hệ rằng “chỉ log một lần”. Nhưng phải biết **mỗi log đại diện cho error occurrence, advice observation hay attempt**.
+There is no universal rule that says "log only once". Rather, know **whether each log represents an error occurrence, an advice observation, or an attempt**.
 
-### 20.1. Stack trace có thể chứa dữ liệu nhạy cảm
+### 20.1. Stack Traces Can Contain Sensitive Data
 
-Exception message có thể chứa đường dẫn, URL, identifier hoặc chuỗi từ input. Không tự động in raw arguments hoặc Throwable ở mọi sink. Cần phân loại dữ liệu, redaction, giới hạn kích thước và quyền truy cập phù hợp.
+Exception messages can contain paths, URLs, identifiers, or raw input substrings. Do not automatically print raw arguments or `Throwable`s to every sink. Apply data classification, redaction, size limits, and appropriate access controls.
 
-## 21. After-returning và after-throwing theo boundary riêng
+## 21. After-Returning and After-Throwing Follow Their Own Boundary
 
-Một after-returning advice bên ngoài Recovery có thể được kích hoạt khi Recovery chuyển IOException thành fallback, vì từ góc nhìn bên ngoài có **normal completion**.
+An after-returning advice outside `Recovery` may fire when `Recovery` converts `IOException` into a fallback, because from the outside perspective a **normal completion** occurred.
 
-Một after-throwing advice bên ngoài không nhất thiết thấy lỗi Original nếu lỗi đã được catch ở tầng trong.
+An outer after-throwing advice does not necessarily see `Original`'s error if it was caught at an inner layer.
 
 ~~~text
 Original throws IOException
@@ -666,7 +666,7 @@ Inner returns FALLBACK
 Outer after-returning observes FALLBACK
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Original throws IOException
@@ -674,11 +674,11 @@ Inner converts to DomainFailure
 Outer after-throwing observes DomainFailure
 ~~~
 
-Điều này không chứng minh pointcut sai; đó là **hệ quả của exception flow** qua các lớp advice.
+This does not prove the pointcut is wrong; it is a **consequence of exception flow** across advice layers.
 
-## 22. Advice có thể thất bại trước Original
+## 22. Advice Can Fail Before `Original`
 
-Một before advice có thể ném lỗi khi chuẩn bị logging hoặc trích xuất ngữ cảnh. Khi đó Original chưa chắc được gọi.
+A before advice can throw an error while preparing logs or extracting context. In that case, `Original` has not necessarily been called.
 
 ~~~text
 Before advice
@@ -688,13 +688,13 @@ Before advice
    +-- Original not reached
 ~~~
 
-Nếu Caller nhận IllegalArgumentException từ formatter, đó là lỗi ở advice, không phải bằng chứng nghiệp vụ gốc đã ném cùng loại lỗi.
+If the caller receives `IllegalArgumentException` from the formatter, that is an advice failure—not evidence that the core business logic threw the same exception type.
 
-Để phân biệt, có thể đặt một bộ đếm **Original invocation** trong ca thử tối thiểu; log của advice không đủ chứng minh Original đã chạy.
+To distinguish them, place an **`Original` invocation counter** in minimal test cases; advice logs alone do not prove `Original` executed.
 
-## 23. Retry và multiple proceed
+## 23. Retry and Multiple `proceed` Calls
 
-Một quanh advice có thể retry bằng cách gọi continuation nhiều lần khi công cụ cho phép:
+An around advice can retry by invoking the continuation multiple times when the tool permits:
 
 ~~~text
 Outer Trace
@@ -704,21 +704,21 @@ Outer Trace
 Outer Trace sees OK
 ~~~
 
-Trace ở ngoài có thể ghi một lần normal return, trong khi một aspect nằm **bên trong Retry** ghi một attempt failure và một attempt success.
+Outer `Trace` may record one normal return, while an aspect **inside Retry** records one attempt failure and one attempt success.
 
-Do đó cần phân biệt:
+Therefore, distinguish:
 
-- Số lời gọi của Caller.
-- Số lần advice ngoài được vào.
-- Số lần continuation của Retry được gọi.
-- Số lần Original thực sự chạy.
-- Số lần xảy ra side effect.
+- Number of caller invocations.
+- Number of outer advice entries.
+- Number of times Retry invokes the continuation.
+- Number of times `Original` actually runs.
+- Number of times side effects occur.
 
-Retry không tự là swallowing, vì attempt sau có thể thành công thật. Nhưng retry thiếu idempotency và giới hạn lỗi có thể nguy hiểm như nuốt lỗi.
+Retry is not automatically swallowing, because a later attempt may genuinely succeed. Still, retrying without idempotency and failure bounds can be just as dangerous as swallowing errors.
 
-## 24. Async errors không xuất hiện trong cùng call stack
+## 24. Async Errors Do Not Appear on the Same Call Stack
 
-Một method Java trả **CompletableFuture** có thể return bình thường nhưng future hoàn thành exceptionally sau đó:
+A Java method returning **`CompletableFuture`** can return normally while the future completes exceptionally later:
 
 ~~~text
 submitAsync() returns future normally
@@ -726,88 +726,88 @@ submitAsync() returns future normally
                     +-- later: task fails
 ~~~
 
-Một quanh advice đo tới lúc submitAsync return không nhất thiết thấy exception xảy ra lúc tác vụ chạy.
+An around advice measuring only until `submitAsync` returns will not necessarily see exceptions occurring while the task executes.
 
-Các lỗi của CompletableFuture có thể được bọc trong CompletionException khi join, hoặc ExecutionException khi get. Cần kiểm tra **cause chain** để phân biệt wrapper và lỗi gốc.
+`CompletableFuture` failures may be wrapped in `CompletionException` on `join`, or `ExecutionException` on `get`. Inspect the **cause chain** to distinguish the wrapper from the original error.
 
-Nếu một stage exceptionally bắt lỗi rồi trả fallback, stage sau có thể hoàn thành bình thường. Đây cũng có thể là recovery hợp lệ hoặc nuốt lỗi, tùy hợp đồng.
+If an `exceptionally` stage catches an error and returns a fallback, downstream stages may complete normally. That too can be valid recovery or error swallowing, depending on the contract.
 
-### 24.1. Không tin rằng fire-and-forget đã được quan sát
+### 24.1. Do Not Trust That Fire-and-Forget Was Observed
 
-Nếu advice tạo một tác vụ nền và không quan sát future/completion, exception trong task có thể không truyền về Caller. Cần một policy failure sink hoặc completion callback có vòng đời phù hợp.
+If an advice spawns a background task without observing the future/completion, exceptions inside the task may never reach the caller. A failure sink policy or lifecycle-aware completion callback is needed.
 
-ThreadLocal dùng trong advice đồng bộ cũng không tự lan truyền tới mọi async continuation, nên correlation và exception mapping cần thiết kế riêng.
+`ThreadLocal` used in synchronous advice does not automatically propagate to every async continuation, so correlation and exception mapping require dedicated design.
 
-## 25. Fail-open và fail-closed của observability
+## 25. Fail-Open and Fail-Closed for Observability
 
-Khi logging/metrics/audit sink thất bại, chính sách có thể:
+When logging/metrics/audit sinks fail, policy may choose:
 
-- **Fail-open:** cho nghiệp vụ tiếp tục, có thể phù hợp telemetry best-effort.
-- **Fail-closed:** không cho nghiệp vụ hoàn tất nếu không đáp ứng được yêu cầu quan sát/kiểm soát bắt buộc.
+- **Fail-open:** allow business execution to proceed, suited for best-effort telemetry.
+- **Fail-closed:** prevent business execution from completing if mandatory observation/control requirements cannot be met.
 
-Không có đáp án phổ quát. Điều quan trọng là quyết định có căn cứ:
+There is no universal answer. What matters is a reasoned decision:
 
-1. Event có bắt buộc không?
-2. Người gọi cần tín hiệu lỗi nào?
-3. Có thể ghi buffer hoặc retry sink không?
-4. Rủi ro mất audit có được chấp nhận không?
-5. Khi nghiệp vụ cũng lỗi, giữ primary như thế nào?
-6. Có giới hạn thời gian hoặc tài nguyên cho việc quan sát không?
+1. Is the event mandatory?
+2. What error signal does the caller need?
+3. Can the sink be buffered or retried?
+4. Is the risk of losing audit data acceptable?
+5. When business logic also fails, how is the primary error preserved?
+6. Are there time or resource limits on observation?
 
-Một metrics advice không nên tự fail-closed chỉ vì logger ném RuntimeException bất ngờ; ngược lại một policy bảo mật bắt buộc không nên luôn fail-open chỉ để tránh exception.
+A metrics advice should not fail-closed simply because a logger threw an unexpected `RuntimeException`; conversely, a mandatory security policy should not always fail-open merely to avoid throwing exceptions.
 
-## 26. Không tự addSuppressed mọi exception
+## 26. Do Not Arbitrarily `addSuppressed` Every Exception
 
-Suppressed rất hữu ích nhưng phải dùng có chủ đích.
+`suppressed` is very useful, yet must be applied deliberately.
 
-- Một Throwable không thể suppress chính nó.
-- Một số Throwable có thể tắt suppression theo constructor.
-- Một danh sách hàng nghìn suppressed errors có thể gây tăng bộ nhớ hoặc log khó đọc.
-- Những lỗi retry khác nhau có thể cần báo dưới một aggregate exception riêng.
+- A `Throwable` cannot suppress itself.
+- Some `Throwable`s disable suppression via their constructor.
+- Thousands of suppressed errors can grow memory or produce unreadable logs.
+- Failures across distinct retry attempts may need reporting under a dedicated aggregate exception.
 
-Nếu tạo domain failure từ một low-level failure, cause thường diễn đạt nguyên nhân tốt hơn. Nếu resource close lỗi trong lúc primary IOException đã tồn tại, suppressed có thể phù hợp hơn.
+If creating a domain failure from a low-level failure, `cause` usually expresses causation better. If resource closure fails when a primary `IOException` already exists, `suppressed` may be more appropriate.
 
-Chọn cấu trúc lỗi theo **quan hệ thực tế**, không theo cách làm cho stack trace trông dài hơn.
+Choose the error structure based on **actual relationships**, not to make stack traces look longer.
 
-## 27. Không nhầm lỗi weaving với lỗi runtime advice
+## 27. Do Not Confuse Weaving Errors with Runtime Advice Errors
 
-Một hệ AOP có thể thất bại ở nhiều tầng:
+An AOP system can fail at multiple layers:
 
-- Parser/validator pointcut từ chối biểu thức.
-- Bộ dệt không thể xử lý class hoặc bytecode.
-- JVM không nạp/liên kết được class sau biến đổi.
-- Advice tự ném lỗi ở runtime.
-- Original ném lỗi nghiệp vụ.
-- Logger/cleanup của advice tạo lỗi thứ cấp.
+- Pointcut parser/validator rejects an expression.
+- Weaver fails to process a class or bytecode.
+- JVM fails to load/link transformed classes.
+- Advice itself throws at runtime.
+- `Original` throws a business error.
+- Advice logger/cleanup introduces a secondary error.
 
-Một RuntimeException hiện ở stack trace có tên interceptor chưa chứng minh interceptor gây ra lỗi; nó có thể chỉ là khung bao qua đó lỗi Original được truyền.
+A `RuntimeException` whose stack trace names an interceptor does not prove the interceptor caused the error; it may merely be the frame through which `Original`'s error propagated.
 
-Cần truy cause/suppressed, vị trí phát sinh lỗi đầu tiên và số lần Original được vào.
+Trace cause/suppressed, where the first error originated, and how many times `Original` was entered.
 
-## 28. Các kiểm thử tối thiểu cho hợp đồng ngoại lệ
+## 28. Minimal Tests for Exception Contracts
 
-| Ca thử | Điều cần xác minh |
+| Test Case | What to Verify |
 |---|---|
-| Original trả bình thường | Observer không thay return |
-| Original ném IOException | Caller nhận đúng loại hoặc mapping được hợp đồng cho phép |
-| Original ném RuntimeException | Không tự trả success giả |
-| Original ném Error | Không bị catch-all nuốt |
-| Advice lỗi trước proceed | Original chưa chạy và lỗi được phân loại đúng |
-| Advice cleanup lỗi trong finally | Primary không bị che ngoài chính sách |
-| Try-with-resources lỗi kép | Secondary nằm trong suppressed |
-| Inner Recovery trả fallback | Outer thấy normal return có ý nghĩa rõ |
-| Inner tạo domain exception | Cause chain giữ original |
-| Multiple proceed do Retry | Original count và advice count đúng |
-| Java Dynamic Proxy | Reflection wrapper và checked contract đúng |
-| Future hoàn thành exceptionally | Lỗi được quan sát ở completion |
-| Log sink thất bại | Fail-open/fail-closed đúng hợp đồng |
-| Hai aspect cùng ghi lỗi | Không nhân số lỗi nghiệp vụ chỉ vì nhiều logs |
+| `Original` returns normally | Observer does not alter return |
+| `Original` throws `IOException` | Caller receives exact type or contract-permitted mapping |
+| `Original` throws `RuntimeException` | No fake success returned |
+| `Original` throws `Error` | Not swallowed by catch-all |
+| Advice fails before `proceed` | `Original` did not run and error is classified properly |
+| Advice cleanup fails in `finally` | Primary is not masked outside policy |
+| Try-with-resources double failure | Secondary appears in `suppressed` |
+| Inner `Recovery` returns fallback | Outer sees normal return with clear semantics |
+| Inner creates domain exception | Cause chain retains original |
+| Multiple `proceed` from Retry | `Original` count and advice count are accurate |
+| Java Dynamic Proxy | Reflection wrapper and checked contract honored |
+| Future completes exceptionally | Failure observed at completion |
+| Log sink fails | Fail-open/fail-closed honors contract |
+| Two aspects log the same error | Business error count not multiplied by extra logs |
 
-Không chỉ test success path. Các lỗi swallowing/masking thường chỉ lộ khi **Original và advice cùng đi qua exceptional flow**.
+Do not test only the success path. Swallowing/masking bugs typically surface only when **both `Original` and advice traverse the exceptional flow**.
 
-## 29. Kiểm thử exception identity, cause và suppressed
+## 29. Testing Exception Identity, Cause, and Suppressed
 
-Trong một unit test, ta có thể tạo trước một exception E cho Original ném ra, rồi kiểm tra Caller nhận **cùng object** nếu advice chỉ quan sát.
+In a unit test, you can pre-create an exception `E` for `Original` to throw, then verify the caller receives **the same object** when advice only observes.
 
 Pseudocode:
 
@@ -817,168 +817,168 @@ Caller catches C
 assert C is same object as E
 ~~~
 
-Nếu một policy chuyển lỗi thành D:
+If a policy maps the error to `D`:
 
 ~~~text
 Caller catches D
 assert D.getCause() is E
 ~~~
 
-Nếu cleanup thứ cấp ném S:
+If secondary cleanup throws `S`:
 
 ~~~text
 Caller catches E
 assert E.getSuppressed() contains S
 ~~~
 
-Những kiểm thử này mạnh hơn việc chỉ kiểm tra một dòng “[ERROR]” có xuất hiện. Chúng giúp chứng minh **hợp đồng của lỗi tại ranh giới Caller**.
+These tests are far stronger than merely asserting that an `"[ERROR]"` line appeared. They prove the **error contract at the caller boundary**.
 
-## 30. Quy trình điều tra khi mất nguyên nhân gốc
+## 30. Investigation Workflow When Root Causes Are Lost
 
-1. Bắt đầu từ exception **Caller thực sự nhận**.
-2. Kiểm tra getCause và getSuppressed đầy đủ.
-3. Xác định Original có thật sự chạy hay không.
-4. Liệt kê các advice và thứ tự bao ngoài/bên trong.
-5. Kiểm tra các catch quanh continuation.
-6. Tìm catch kết thúc bằng return fallback.
-7. Tìm catch tạo exception mới nhưng không truyền cause.
-8. Tìm finally, resource close, serializer hoặc logger có thể ném.
-9. Xác định exception đầu tiên phát sinh ở Original hay advice.
-10. Kiểm tra reflection/proxy có wrapper không.
-11. Kiểm tra retry, số lần proceed và số lần Original.
-12. Kiểm tra async completion nếu phương thức trả future.
-13. Đối chiếu throws contract với policy domain-level.
-14. Tái hiện trường hợp lỗi kép (Original + cleanup).
-15. Viết regression tests cho normal, checked, unchecked và Error paths.
+1. Start from the exception **the caller actually receives**.
+2. Inspect `getCause` and `getSuppressed` completely.
+3. Determine whether `Original` actually ran.
+4. List all advices and their outer-to-inner ordering.
+5. Inspect every `catch` wrapping continuation calls.
+6. Look for `catch` blocks ending in a fallback `return`.
+7. Look for `catch` blocks creating new exceptions without forwarding `cause`.
+8. Check `finally`, resource closing, serializers, or loggers that may throw.
+9. Identify whether the first exception arose in `Original` or in an advice.
+10. Check whether reflection/proxies introduce wrappers.
+11. Check retry logic, `proceed` counts, and `Original` execution counts.
+12. Check async completion if the method returns a future.
+13. Cross-check `throws` contracts against domain-level policies.
+14. Reproduce double-failure scenarios (`Original` + cleanup).
+15. Add regression tests for normal, checked, unchecked, and `Error` paths.
 
-Không thay đồng thời precedence, catch, retry và fallback. Khi đổi nhiều biến một lúc khó chỉ ra thay đổi nào làm lỗi không còn bị che.
+Do not change precedence, `catch`, retry, and fallback all at once. Changing multiple variables simultaneously makes it hard to tell which change fixed the masking.
 
-## 31. Những lỗi thường gặp
+## 31. Common Mistakes
 
-**Lỗi 1 — catch(Exception) rồi trả mặc định:** che thất bại và làm Caller tưởng thành công.
+**Mistake 1 — `catch(Exception)` and returning a default:** hides failure and misleads the caller into believing it succeeded.
 
-**Lỗi 2 — finally ném lỗi phụ:** thay primary bằng lỗi cleanup.
+**Mistake 2 — `finally` throwing a secondary error:** replaces the primary error with a cleanup error.
 
-**Lỗi 3 — Tạo RuntimeException không cause:** mất thông tin nguyên nhân.
+**Mistake 3 — Creating `RuntimeException` without `cause`:** loses root-cause diagnostics.
 
-**Lỗi 4 — Catch Throwable rồi nuốt Error:** có thể che sự cố JVM nghiêm trọng.
+**Mistake 4 — Catching `Throwable` and swallowing `Error`:** can mask critical JVM failures.
 
-**Lỗi 5 — Chỉ in message:** không đủ stack/cause để chẩn đoán trong điều kiện cần thiết.
+**Mistake 5 — Printing only the message:** insufficient stack/cause for diagnosing complex failures.
 
-**Lỗi 6 — In full stack trace ở mọi aspect:** một lỗi gây nhiều log trùng và lộ dữ liệu.
+**Mistake 6 — Printing full stack traces in every advice:** one error causes duplicate logs and potential data leaks.
 
-**Lỗi 7 — Không giải bọc InvocationTargetException:** lỗi reflection che lỗi target.
+**Mistake 7 — Failing to unwrap `InvocationTargetException`:** reflection errors mask target errors.
 
-**Lỗi 8 — Đưa checked exception ra ngoài chữ ký hợp đồng:** có thể gây wrapper proxy không dự kiến.
+**Mistake 8 — Throwing checked exceptions outside the contract signature:** can trigger unexpected proxy wrappers.
 
-**Lỗi 9 — Retry không kiểm soát:** lặp side effect khi lần đầu thất bại sau khi đã thực hiện tác dụng phụ.
+**Mistake 9 — Uncontrolled retries:** repeats side effects after an attempt failed post-mutation.
 
-**Lỗi 10 — Coi Future return là task success:** bỏ sót lỗi async xảy ra sau.
+**Mistake 10 — Treating Future return as task success:** misses async failures happening later.
 
-**Lỗi 11 — Logger failure được coi là lỗi nghiệp vụ:** không phân biệt nguồn lỗi.
+**Mistake 11 — Treating logger failures as business failures:** confuses error sources.
 
-**Lỗi 12 — Catch rồi printStackTrace nhưng không ném lại:** logging không thay exception contract.
+**Mistake 12 — Catching, calling `printStackTrace`, and not rethrowing:** logging does not satisfy an exception contract.
 
-**Lỗi 13 — Chỉ unit test từng advice:** không kiểm tra kết hợp nhiều aspect, precedence và masking.
+**Mistake 13 — Unit-testing only individual advices:** misses multi-aspect composition, precedence, and masking.
 
-**Lỗi 14 — Không định nghĩa fail-open/fail-closed:** hệ thống phản ứng ngẫu nhiên khi sink lỗi.
+**Mistake 14 — Leaving fail-open/fail-closed undefined:** system behaves unpredictably when sinks fail.
 
-## 32. Checklist trước khi dùng catch trong advice
+## 32. Checklist Before Using `catch` in Advice
 
-- [ ] Advice này là observer hay có quyền phục hồi?
-- [ ] Original có hợp đồng throws rõ ràng?
-- [ ] Catch có quá rộng không?
-- [ ] Có nuốt Error hoặc IOException quan trọng?
-- [ ] Return fallback có ý nghĩa đúng trong API?
-- [ ] Nếu chuyển exception, cause có giữ không?
-- [ ] Nếu cleanup cũng lỗi, primary có bị che không?
-- [ ] Có dùng suppressed thích hợp cho secondary failure?
-- [ ] Có xử lý checked exception đúng khi qua proxy?
-- [ ] Có giải bọc InvocationTargetException khi cần?
-- [ ] Có theo dõi lỗi async ở đúng completion boundary?
-- [ ] Có phân biệt attempt failure với request outcome?
-- [ ] Có test số lần Original trong retry/short-circuit?
-- [ ] Có quyết định fail-open/fail-closed cho logging và audit?
-- [ ] Có giới hạn dữ liệu nhạy cảm trong exception/log?
-- [ ] Có integration test nhiều aspect ở cả normal và exceptional paths?
+- [ ] Is this advice an observer or authorized to recover?
+- [ ] Does `Original` have an explicit `throws` contract?
+- [ ] Is the `catch` overly broad?
+- [ ] Could it swallow `Error` or critical `IOException`s?
+- [ ] Does returning a fallback carry valid meaning in the API?
+- [ ] If translating exceptions, is `cause` preserved?
+- [ ] If cleanup also fails, is the primary error protected from masking?
+- [ ] Is `suppressed` used appropriately for secondary failures?
+- [ ] Are checked exceptions handled properly across proxies?
+- [ ] Is `InvocationTargetException` unwrapped when needed?
+- [ ] Are async failures observed at the proper completion boundary?
+- [ ] Are attempt failures distinguished from request outcomes?
+- [ ] Is `Original`'s execution count tested under retry/short-circuiting?
+- [ ] Is fail-open/fail-closed decided for logging and auditing?
+- [ ] Is sensitive data restricted in exceptions and logs?
+- [ ] Are there multi-aspect integration tests for both normal and exceptional paths?
 
-## 33. Bài tập tự kiểm tra
+## 33. Self-Check Exercises
 
-### Câu 1. Bắt rồi trả OK
+### Question 1. Catch and Return OK
 
-Original ném IOException, advice bắt rồi trả “OK”. Caller còn bắt IOException được không?
+`Original` throws `IOException`; the advice catches it and returns `"OK"`. Can the caller still catch `IOException`?
 
-**Đáp án:** không, nếu advice kết thúc bình thường. Đây là swallowing nếu API không cho phép recovery kiểu đó.
+**Answer:** No, if the advice completes normally. This is swallowing unless the API permits that kind of recovery.
 
-### Câu 2. Lỗi kép trong finally
+### Question 2. Double Error in `finally`
 
-Original ném IOException A, finally ném IllegalStateException B. Caller có thể thấy lỗi nào?
+`Original` throws `IOException` A; `finally` throws `IllegalStateException` B. Which error may the caller see?
 
-**Đáp án:** B có thể che A nếu code không bảo toàn primary.
+**Answer:** B can mask A if the code does not preserve the primary error.
 
-### Câu 3. Cause và suppressed
+### Question 3. `cause` and `suppressed`
 
-Một domain exception được sinh ra bởi IOException; quan hệ nào thường phù hợp? Cleanup cùng lúc thất bại thì sao?
+A domain exception is triggered by an `IOException`; which relationship usually fits? What if cleanup fails at the same time?
 
-**Đáp án:** cause cho chuỗi nguyên nhân; suppressed phù hợp để giữ lỗi cleanup thứ cấp khi primary vẫn được ném.
+**Answer:** `cause` for the causal chain; `suppressed` is appropriate for preserving secondary cleanup errors while keeping the primary exception thrown.
 
-### Câu 4. Outer after-throwing
+### Question 4. Outer After-Throwing
 
-Inner bắt IOException và trả fallback. Outer after-throwing có chắc nhận IOException?
+An inner advice catches `IOException` and returns a fallback. Is an outer after-throwing advice guaranteed to receive `IOException`?
 
-**Đáp án:** không. Outer có thể chỉ thấy normal return.
+**Answer:** No. The outer layer may see only a normal return.
 
-### Câu 5. Checked exception qua dynamic proxy
+### Question 5. Checked Exception Through Dynamic Proxy
 
-Handler ném thẳng một checked exception ngoài throws của interface method. Có thể xảy ra điều gì?
+A handler directly throws a checked exception outside the interface method's `throws` clause. What can happen?
 
-**Đáp án:** cơ chế Java Dynamic Proxy có thể dùng UndeclaredThrowableException để bọc lỗi.
+**Answer:** Java Dynamic Proxy can wrap the error in `UndeclaredThrowableException`.
 
-### Câu 6. Catch Throwable
+### Question 6. Catch `Throwable`
 
-Một around advice catch Throwable và trả default trong mọi trường hợp. Nguy cơ chính?
+An around advice catches `Throwable` and returns a default in all cases. What is the main risk?
 
-**Đáp án:** nuốt cả Error, che tình trạng nghiêm trọng và báo success giả.
+**Answer:** Swallowing `Error`, hiding severe conditions, and reporting fake success.
 
-### Câu 7. Retry
+### Question 7. Retry
 
-Một lời gọi thất bại sau khi đã ghi một side effect; retry có an toàn mặc định không?
+A call fails after writing a side effect; is retry safe by default?
 
-**Đáp án:** không. Cần idempotency, transaction semantics và giới hạn loại lỗi.
+**Answer:** No. Idempotency, transaction semantics, and error-type restrictions are required.
 
-### Câu 8. Future
+### Question 8. Future
 
-Method trả CompletableFuture bình thường nhưng task sau đó lỗi. After-returning quanh method có chắc quan sát lỗi task?
+A method returns a `CompletableFuture` normally, and the task fails later. Does an after-returning advice on the method automatically observe the task failure?
 
-**Đáp án:** không, nếu chỉ quan sát thời điểm method return.
+**Answer:** No, if it only observes the moment the method returns.
 
-### Câu 9. Logger trong finally
+### Question 9. Logger in `finally`
 
-Original ném IOException; logger trong finally ném RuntimeException. Vì sao Caller nhận lỗi logger?
+`Original` throws `IOException`; a logger inside `finally` throws `RuntimeException`. Why does the caller receive the logger error?
 
-**Đáp án:** exception mới từ finally có thể che primary.
+**Answer:** The new exception from `finally` can mask the primary error.
 
-### Câu 10. Hai log khác nhau
+### Question 10. Two Different Logs
 
-Audit trong ghi attempt failure, Trace ngoài ghi request success sau recovery. Có chắc thông tin mâu thuẫn?
+Inner `Audit` logs an attempt failure, while outer `Trace` logs request success after recovery. Are the two records necessarily contradictory?
 
-**Đáp án:** không. Chúng quan sát hai ranh giới và hai loại outcome khác nhau.
+**Answer:** No. They observe two different boundaries and two different kinds of outcomes.
 
-## 34. Kết luận
+## 34. Conclusion
 
-**Swallowing** khiến Caller không còn tín hiệu thất bại mà phần gốc đã tạo. **Masking** khiến lỗi mới hoặc wrapper che đi nguyên nhân gốc. Trong AOP, nguy cơ tăng lên vì nhiều advice có thể cùng bao một join point và thay đổi đường return/throw trước khi Caller nhìn thấy kết quả.
+**Swallowing** deprives the caller of the failure signal generated by the original logic. **Masking** lets a new error or wrapper hide the root cause. In AOP, the danger grows because multiple advices can wrap the same join point and alter the return/throw path before the caller sees the outcome.
 
-Các nguyên tắc cốt lõi:
+Core principles:
 
-- Một observer không nên tự chuyển lỗi thành success-shaped return.
-- Log không thay được exception contract.
-- Mỗi advice chỉ nhìn thấy trạng thái mà phần bên trong truyền ra.
-- Finally/cleanup có thể che primary nếu tự ném lỗi.
-- Cause và suppressed giúp bảo toàn quan hệ giữa các lỗi khác vai trò.
-- Java checked exceptions và proxy/reflection cần được xử lý đúng hợp đồng.
-- Không catch Throwable rồi giả vờ thành công.
-- Retry/short-circuit thay đổi số lần Original chạy và lỗi được nhìn thấy.
-- Async failure phải được quan sát tại completion boundary.
-- Kiểm thử đường lỗi quan trọng không kém kiểm thử đường thành công.
+- An observer should not turn errors into success-shaped returns.
+- Logging does not replace an exception contract.
+- Each advice sees only what inner layers pass outward.
+- `finally`/cleanup can mask the primary error if it throws.
+- `cause` and `suppressed` preserve relationships between errors with different roles.
+- Java checked exceptions and proxy/reflection must obey the contract.
+- Never catch `Throwable` and pretend success.
+- Retries and short-circuits alter how many times `Original` runs and which errors are observed.
+- Async failures must be observed at the completion boundary.
+- Testing error paths is just as important as testing success paths.
 
-**Câu hỏi cuối cùng khi viết catch trong advice:** *Tôi đang thực sự phục hồi lỗi này theo hợp đồng, hay chỉ nên quan sát và giữ nguyên tín hiệu thất bại cho thành phần chịu trách nhiệm tiếp theo?*
+**The final question to ask when writing a `catch` in advice:** *Am I genuinely recovering from this error under the contract, or should I merely observe and preserve the failure signal for the next responsible component?*

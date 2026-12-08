@@ -1,68 +1,68 @@
-# Đọc và cải tiến buildfile cũ mà vẫn giữ hợp đồng đầu ra trong Apache Ant
+# Reading and Improving Legacy Buildfiles While Preserving Output Contracts in Apache Ant
 
-## 1. Bảo trì buildfile không chỉ là làm XML dễ đọc hơn
+## 1. Maintaining a Buildfile Is More Than Making XML Pretty
 
-Một dự án Java tồn tại nhiều năm có thể có file **build.xml** dài, nhiều target, lặp đường dẫn, dùng thư viện cũ hoặc chứa các quy tắc ngầm mà không ai còn nhớ rõ. Việc đổi tên property, tách target hay rút gọn file XML có vẻ đơn giản, nhưng một thay đổi nhỏ trong Apache Ant có thể khiến:
+A Java project that has existed for years may have a long **build.xml** with many targets, repeated paths, legacy libraries, or implicit conventions nobody fully remembers anymore. Renaming properties, splitting targets, or trimming XML looks simple, yet a small edit in Apache Ant can cause:
 
-- JAR đổi tên, đổi thư mục hoặc mất một resource mà ứng dụng cần lúc chạy.
-- Script triển khai gọi target cũ bị lỗi dù target mới chạy thành công.
-- Manifest của JAR thiếu **Main-Class**, làm mất khả năng chạy bằng lệnh **java -jar**.
-- Class được compile bằng Java version khác, làm artifact không chạy trên máy khách hàng.
-- CI vẫn báo **BUILD SUCCESSFUL** nhưng gói phát hành không còn giống gói mà consumer mong đợi.
+- The JAR to change name, move directories, or lose a resource needed at runtime.
+- Deployment scripts invoking an old target to fail even though a new target succeeds.
+- The JAR manifest to lose **Main-Class**, breaking **java -jar** launches.
+- Classes to compile under a different Java level, leaving the artifact unable to run on customer machines.
+- CI to report **BUILD SUCCESSFUL** while the release package no longer matches what consumers expect.
 
-Vì vậy, mục tiêu của bảo trì là **cải thiện khả năng hiểu, khả năng sửa và tính ổn định của buildfile trong khi giữ nguyên hợp đồng đầu ra đã được các bên sử dụng**.
+Therefore, the goal of maintenance is **to improve readability, modifiability, and stability of the buildfile while preserving the output contract already relied upon by consumers**.
 
-**Hợp đồng đầu ra (output contract)** không chỉ là một tên tệp. Nó gồm mọi điều mà hệ thống khác có lý do chính đáng để dựa vào: lệnh gọi Ant, tên target, mã thoát, đường dẫn artifact, nội dung gói, thông tin manifest, định dạng báo cáo, cách tìm dependency, những file được copy, vị trí sinh tài liệu và hành vi mà CI/CD quan sát.
+**An output contract** is more than a filename. It covers everything external systems legitimately rely on: Ant invocations, target names, exit codes, artifact paths, package contents, manifest metadata, report formats, dependency lookup behavior, copied files, documentation locations, and behaviors observed by CI/CD.
 
-Ví dụ, hệ thống triển khai đang đọc **deploy/catalog-cli.jar** sau khi chạy **ant release**. Nếu ta đổi output thành **dist/app.jar** mà không cập nhật consumer, refactor đã phá hợp đồng dù bản JAR mới vẫn chạy trên máy phát triển.
+For instance, suppose deployment reads **deploy/catalog-cli.jar** after running **ant release**. Changing the output to **dist/app.jar** without updating consumers breaks the contract even if the new JAR runs fine on a developer machine.
 
-## 2. Xác định chính xác điều gì phải được giữ
+## 2. Identifying Exactly What Must Be Preserved
 
-Trước khi sửa, cần mô tả hợp đồng theo các lớp sau:
+Before editing, catalog the contract across these layers:
 
-| Lớp hợp đồng | Ví dụ | Vì sao quan trọng |
+| Contract layer | Examples | Why it matters |
 |---|---|---|
-| **Điểm gọi công khai** | **ant**, **ant release**, **ant test**, **ant -Denv=prod package** | CI và script người dùng gọi target/property theo tên |
-| **Đường dẫn đầu ra** | **dist/catalog-cli.jar**, **deploy/catalog-cli.jar** | Tool downstream thường đọc một vị trí cố định |
-| **Danh sách tệp đầu ra** | JAR, ZIP, Javadoc, XML report, checksum | Có thể có nhiều consumer hơn một job deploy |
-| **Nội dung artifact** | Class, resource, configuration, file service descriptor | Thiếu một entry cũng có thể gây lỗi runtime |
-| **Metadata artifact** | Manifest, version, Main-Class, classpath, timestamp | Ảnh hưởng tới runtime, khả năng truy vết và checksum |
-| **Tương thích runtime** | Bytecode Java 8, tên main class | Build thành công chưa chắc ứng dụng chạy đúng |
-| **Tác dụng phụ có chủ ý** | Copy file vào staging, tạo reports, xóa thư mục tạm | Pipeline khác có thể dựa vào sản phẩm trung gian |
-| **Trạng thái và báo cáo** | Mã thoát khác 0 khi test lỗi, đường dẫn report XML | CI cần phân biệt đạt/thất bại và đọc kết quả |
-| **Cấu hình nhận từ ngoài** | **-Drelease.version=...**, **build.properties**, biến môi trường | Consumer dựa vào khả năng chọn phiên bản/môi trường |
+| **Public entry points** | **ant**, **ant release**, **ant test**, **ant -Denv=prod package** | CI and user scripts invoke targets/properties by name |
+| **Output paths** | **dist/catalog-cli.jar**, **deploy/catalog-cli.jar** | Downstream tools often read fixed locations |
+| **Output file set** | JAR, ZIP, Javadoc, XML reports, checksums | More consumers may exist than just one deploy job |
+| **Artifact contents** | Classes, resources, configurations, service descriptors | Missing a single entry can cause runtime failures |
+| **Artifact metadata** | Manifest, version, Main-Class, classpath, timestamps | Affects runtime, traceability, and checksums |
+| **Runtime compatibility** | Java 8 bytecode, main class name | Build success alone does not guarantee runtime execution |
+| **Intentional side effects** | Copying to staging, generating reports, wiping temp folders | Other pipelines may rely on intermediate artifacts |
+| **Status and reporting** | Non-zero exit code on test failure, XML report paths | CI must distinguish pass/fail and parse results |
+| **External configuration** | **-Drelease.version=...**, **build.properties**, env vars | Consumers rely on selecting version/environment |
 
-Không phải mọi byte của artifact đều luôn là hợp đồng. Ví dụ, nếu JAR cũ nhúng thời điểm build hiện tại, hai lần chạy cùng source có thể có checksum khác nhau. Cần **xác định mức tương đương mà dự án cam kết**:
+Not every artifact byte is always part of the contract. For example, if a legacy JAR embeds the current build timestamp, two runs from identical sources produce different checksums. You must **define the equivalence level the project commits to**:
 
-1. **Tương đương giao diện:** tên target, tham số, tên file và vị trí không đổi.
-2. **Tương đương nội dung/khả năng chạy:** lớp Java, resource, manifest và hành vi ứng dụng vẫn phù hợp.
-3. **Tương đương byte-for-byte:** checksum của artifact trùng nhau dưới cùng đầu vào và toolchain đã chốt.
+1. **Interface equivalence:** target names, parameters, filenames, and paths stay unchanged.
+2. **Content/runnability equivalence:** Java classes, resources, manifest, and application behavior remain valid.
+3. **Byte-for-byte equivalence:** artifact checksums match identically under pinned inputs and toolchain.
 
-Nếu consumer xác thực SHA-256 hoặc ký JAR, mức byte-for-byte có thể bắt buộc. Nếu artifact cũ chứa timestamp biến thiên, phải tách metadata động và quy tắc so sánh một cách minh bạch; không được tuyên bố refactor giữ nguyên byte chỉ vì tên file giống nhau.
+If consumers validate SHA-256 digests or sign JARs, byte-for-byte equivalence may be mandatory. If legacy artifacts embed varying timestamps, isolate dynamic metadata and comparison rules transparently; never claim a refactor is byte-identical merely because filenames match.
 
-## 3. Cách đọc một build.xml cũ
+## 3. How to Read an Existing `build.xml`
 
-### 3.1. Bắt đầu từ project, default target và basedir
+### 3.1. Start with Project Name, Default Target, and `basedir`
 
-Ví dụ:
+Example:
 
 ~~~xml
 <project name="legacy-catalog" default="release" basedir=".">
-    <!-- Các property, path, target nằm ở đây -->
+    <!-- Properties, paths, targets live here -->
 </project>
 ~~~
 
-Ba thuộc tính đáng chú ý:
+Three attributes to note:
 
-- **name** là tên dự án trong ngữ cảnh Ant và log; có thể được script dựa vào.
-- **default** là target chạy khi người dùng chỉ gọi **ant**.
-- **basedir** ảnh hưởng cách giải quyết nhiều đường dẫn tương đối, đặc biệt file và thư mục do task truy cập.
+- **name** is the project name in Ant context and logs; scripts may depend on it.
+- **default** is the target executed when users run bare **ant**.
+- **basedir** governs how many relative paths resolve, especially files and directories accessed by tasks.
 
-Không nên thay default target chỉ vì tên mới dễ hiểu hơn. Nếu CI chỉ gọi **ant**, đổi từ **release** sang **test** sẽ thay hành vi của mọi job không chỉ định target.
+Do not change the default target merely because another name sounds nicer. If CI runs bare **ant**, switching from **release** to **test** changes every job that omits an explicit target.
 
-### 3.2. Vẽ đồ thị phụ thuộc của target
+### 3.2. Map the Target Dependency Graph
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <target name="prepare"/>
@@ -71,25 +71,25 @@ Giả sử:
 <target name="release" depends="test"/>
 ~~~
 
-Luồng mục tiêu:
+Target flow:
 
 ~~~text
 prepare → compile → test → release
 ~~~
 
-Khi gọi **ant release**, Ant lập kế hoạch theo quan hệ **depends**. Trong một lần thực thi Ant, target phụ thuộc đã chạy thì thường không được chạy lại chỉ vì nhiều target khác cùng tham chiếu đến nó. Thứ tự trong **depends** cũng có ý nghĩa với những target có tác dụng phụ.
+When invoking **ant release**, Ant plans execution using **depends** relationships. Within a single Ant run, a dependent target that already executed is normally not run again simply because multiple targets depend on it. Order inside **depends** also matters when targets have side effects.
 
-Đọc cả **target được gọi trực tiếp** và các target mà nó phụ thuộc. Một target tên **package** có thể thực hiện thêm việc copy, sinh version file hoặc xóa thư mục. Đổi dependencies có thể làm thay đổi artifact dù phần XML tạo JAR không hề bị sửa.
+Read both **the invoked target** and every target it depends on. A target named **package** might also copy files, generate a version file, or wipe folders. Altering dependencies can change artifacts even if the JAR-creation XML was untouched.
 
-### 3.3. Phân biệt khai báo ở cấp project và bên trong target
+### 3.3. Distinguish Project-Level Declarations from Inside-Target Tasks
 
-Không phải mọi phần tử trong build.xml đều nằm trong target. Các khai báo cấu hình ở cấp project, ví dụ **property**, **path**, **taskdef**, có thể được Ant xử lý trong giai đoạn cấu hình project; target được chạy sau theo lịch thực thi.
+Not every element in `build.xml` sits inside a target. Project-level configuration declarations, such as **property**, **path**, and **taskdef**, may be evaluated during project configuration, whereas targets execute later in scheduled order.
 
-Điều này quan trọng khi một thư viện chỉ được tạo ở target **prepare** nhưng **taskdef** lại khai báo ở cấp project và cần lớp từ thư viện đó. Việc chỉ thêm **depends="prepare"** cho target sử dụng task có thể chưa bảo đảm thư viện đã sẵn có lúc taskdef được đăng ký. Cần hiểu thứ tự Ant cấu hình project và lúc task thực thi.
+This matters if a library is produced only inside a **prepare** target while **taskdef** sits at project level needing classes from that library. Adding **depends="prepare"** on the consuming target may not guarantee the library exists at the moment `taskdef` is registered. Understand the order in which Ant configures the project versus executes targets.
 
-### 3.4. Theo dấu property tới nguồn định nghĩa đầu tiên
+### 3.4. Trace Properties Back to Their First Definition
 
-Ví dụ:
+Example:
 
 ~~~xml
 <property file="build.properties"/>
@@ -97,38 +97,38 @@ Ví dụ:
 <property environment="env"/>
 ~~~
 
-Property của Ant có tính chất **gần như bất biến sau khi đã được đặt**: một lần gán sau thường không ghi đè giá trị đã tồn tại. Tham số từ lệnh **-D** là user property có ưu tiên cao; các file property, khai báo property và môi trường cần được phân tích theo **thứ tự nạp và phạm vi**.
+Ant properties are **largely immutable once set**: later assignments normally do not overwrite an existing value. Parameters passed via **-D** are user properties with high precedence; property files, property declarations, and environment variables must be analyzed by **loading order and scope**.
 
-Vì thế, khi chuyển một property xuống file khác hoặc đổi thứ tự import, giá trị thực tế có thể đổi dù nội dung key/value trông giống nhau. Trước khi “gom các property cho gọn”, hãy tìm:
+Consequently, moving a property to another file or changing import order can alter effective values even when key/value pairs look unchanged. Before "tidying up properties," inspect:
 
-- Tên key đang được dùng trong những task và target nào.
-- Giá trị đến từ **-D**, file properties, environment hay khai báo tại XML.
-- Giá trị có thể được truyền từ caller hay không.
-- Đường dẫn sử dụng **location** hay **value**, và việc chuẩn hóa đường dẫn có làm thay đổi cách dùng không.
+- Which tasks and targets consume each key.
+- Whether values come from **-D**, property files, environment variables, or XML declarations.
+- Whether external callers can supply the value.
+- Whether paths use **location** or **value**, and whether path resolution changes usage.
 
-**Property là một phần của giao diện build** khi script bên ngoài truyền nó. Đổi tên **-Ddeploy.dir** thành **-Dpublish.dir** có thể là thay đổi không tương thích dù bên trong buildfile đã cập nhật tất cả tham chiếu.
+**Properties are part of the build interface** when external scripts pass them. Renaming **-Ddeploy.dir** to **-Dpublish.dir** can be a breaking change even if every internal reference in the buildfile was updated.
 
-### 3.5. Kiểm tra các cấu trúc Ant ảnh hưởng đầu ra
+### 3.5. Inspect Ant Constructs That Affect Outputs
 
-| Cấu trúc | Cần quan sát |
+| Construct | What to observe |
 |---|---|
-| **fileset / patternset** | Đường dẫn gốc, includes, excludes, default excludes, thư mục rỗng |
-| **copy / move / delete** | Thứ tự thực thi, overwrite, flatten, filtering, encoding, file đích |
+| **fileset / patternset** | Base dir, includes, excludes, default excludes, empty dirs |
+| **copy / move / delete** | Execution order, overwrite, flatten, filtering, encoding, destination |
 | **javac** | srcdir, destdir, source/target/release, debug, classpath, includeantruntime, encoding |
 | **jar / zip / war** | basedir, fileset, manifest, duplicate, compress, entry timestamps |
-| **path / classpathref** | Thư mục gốc package, JAR nào được nạp và theo phạm vi nào |
-| **exec / java** | Exit code, tham số, working dir, môi trường, failonerror |
-| **available / condition / uptodate** | Nhánh điều kiện có thể bị đổi theo trạng thái file trên máy |
-| **import / include** | Đường dẫn file con, mục tiêu trùng tên, cách override và resolution |
-| **macrodef / presetdef / antcall** | Cách truyền thuộc tính, phạm vi property, thực thi target phụ |
+| **path / classpathref** | Root package dirs, which JARs load and in what scope |
+| **exec / java** | Exit codes, arguments, working dir, environment, failonerror |
+| **available / condition / uptodate** | Conditional branches that may flip based on machine files |
+| **import / include** | Subfile paths, colliding targets, overrides and path resolution |
+| **macrodef / presetdef / antcall** | Attribute passing, property scope, sub-target execution |
 
-Một điều kiện **if/unless** trong target hoặc một **fileset** mặc định bỏ qua một số file có thể khiến hai môi trường sinh kết quả khác nhau. Khi bảo trì, hãy quan sát **file thực sự vào/ra của task**, không chỉ tên target.
+An **if/unless** condition on a target or default excludes in a **fileset** can make two environments yield different results. During maintenance, trace **the actual files entering and leaving tasks**, not just target names.
 
-## 4. Lập bản mô tả hiện trạng trước khi sửa
+## 4. Recording a Baseline Description Before Editing
 
-Với buildfile không rõ lịch sử, hãy tạo một **baseline quan sát được** trên một commit cố định và môi trường có thể mô tả lại.
+For a buildfile with unclear history, establish an **observable baseline** on a fixed commit and reproducible environment.
 
-### 4.1. Ghi lại công cụ và lệnh đã chạy
+### 4.1. Record Tool Versions and Commands Executed
 
 ~~~bash
 ant -version
@@ -138,13 +138,13 @@ ant -f build.xml -projecthelp
 ant -f build.xml -verbose release
 ~~~
 
-**-projecthelp** hỗ trợ nhận diện target có mô tả, nhưng không bảo đảm hiển thị đầy đủ mọi target hoặc hợp đồng của chúng. **-verbose** giúp thấy các bước thao tác, file được xử lý và đường dẫn được sử dụng. Ghi cả phiên bản Ant, JDK, hệ điều hành, các file property, tham số **-D**, biến môi trường có ảnh hưởng và target thực tế.
+**-projecthelp** helps identify documented targets, though it does not guarantee showing every target or its full contract. **-verbose** reveals executed steps, processed files, and resolved paths. Record Ant version, JDK version, OS, property files, **-D** parameters, influential environment variables, and target invoked.
 
-Nếu build có thao tác upload/triển khai, hãy chạy phần **kiểm tra/đóng gói** trong môi trường an toàn hoặc dùng chế độ thử được dự án hỗ trợ; không gọi target phát hành thật chỉ để thu thập baseline. Với task xóa/copy file, nên dùng workspace riêng để tránh đụng dữ liệu thật.
+If the build performs upload/deployment steps, test only the **verification/packaging** subset in a safe environment or use a project-supported dry-run mode; never invoke live release targets solely to capture a baseline. For delete/copy tasks, use an isolated workspace so real data is untouched.
 
-### 4.2. Lưu dấu vết của artifact và báo cáo
+### 4.2. Capture Artifact and Report Evidence
 
-Trên PowerShell, có thể liệt kê các file đã tạo:
+In PowerShell, list generated files:
 
 ~~~powershell
 Get-ChildItem -LiteralPath dist, deploy -Recurse -File |
@@ -153,7 +153,7 @@ Get-FileHash -Path dist/catalog-cli.jar -Algorithm SHA256
 jar tf dist/catalog-cli.jar
 ~~~
 
-Trên shell Unix có công cụ tương ứng:
+On Unix shells, use equivalent tools:
 
 ~~~bash
 find dist deploy -type f -print
@@ -161,14 +161,14 @@ sha256sum dist/catalog-cli.jar
 jar tf dist/catalog-cli.jar
 ~~~
 
-Nên lưu manifest và các entry quan trọng bên trong archive ở nơi đối chiếu riêng. **jar tf** cho biết danh sách entry nhưng không chứng minh nội dung byte của mỗi entry trùng nhau. Khi cần so sánh sâu, giải nén hai archive vào hai thư mục tạm riêng rồi so sánh nội dung, timestamp và metadata theo mức hợp đồng yêu cầu.
+Save the manifest and key archive entries separately for comparison. **jar tf** lists entries without proving entry bytes match. For deep comparison, extract both archives into separate temporary directories and compare contents, timestamps, and metadata at the required contract level.
 
-Một bản ghi baseline có thể trông như sau:
+A baseline record might look like:
 
 ~~~text
 Command        : ant -f build.xml release
-Ant/JDK        : <phiên bản thực tế>
-Source revision: <commit đang khảo sát>
+Ant/JDK        : <actual versions>
+Source revision: <commit under inspection>
 Result         : BUILD SUCCESSFUL, exit code 0
 Outputs        :
   dist/catalog-cli.jar
@@ -178,37 +178,37 @@ JAR manifest   :
   Implementation-Version: 2.4.0
 Required entry :
   catalog.properties
-Consumer       : deploy script đọc deploy/catalog-cli.jar
-SHA-256        : <giá trị tính từ file đã tạo>
+Consumer       : deploy script reads deploy/catalog-cli.jar
+SHA-256        : <digest computed from generated file>
 ~~~
 
-Đây là **mẫu ghi nhận**, không phải dữ liệu đã chạy thực tế. Với ứng dụng có kiểm thử hoặc báo cáo, bổ sung vị trí report và quy ước exit code khi lỗi.
+This is a **recording template**, not live run output. For projects with tests or reports, add report locations and failure exit code conventions.
 
-### 4.3. Tìm consumer của buildfile
+### 4.3. Identify Consumers of the Buildfile
 
-Hợp đồng thường nằm ngoài build.xml: script CI, batch/shell deploy, hướng dẫn vận hành, task lịch định kỳ, Dockerfile hoặc phần mềm khác đọc trực tiếp file sinh ra. Hãy tìm các chuỗi như **ant release**, **dist/**, **deploy/**, tên JAR, tên report và các property **-D** trong toàn bộ phạm vi dự án liên quan.
+Contracts often live outside `build.xml`: CI scripts, batch/shell deploy scripts, runbooks, scheduled tasks, Dockerfiles, or downstream software reading emitted files directly. Search across the relevant project scope for strings like **ant release**, **dist/**, **deploy/**, JAR names, report names, and **-D** properties.
 
-Ví dụ, nếu script deploy chứa:
+For example, if a deploy script runs:
 
 ~~~bash
 java -jar deploy/catalog-cli.jar
 ~~~
 
-thì đường dẫn **deploy/catalog-cli.jar** và manifest **Main-Class** là đầu ra mà refactor cần bảo tồn. Nếu một API downstream nhận file **catalog.properties** nằm ở gốc JAR, đổi file đó sang **config/catalog.properties** là thay đổi hành vi dù các file class không đổi.
+then **deploy/catalog-cli.jar** and manifest **Main-Class** are outputs the refactor must preserve. If a downstream consumer expects **catalog.properties** at the JAR root, moving it to **config/catalog.properties** changes behavior even though all class files remain identical.
 
-## 5. Ví dụ thực hành: đọc buildfile cũ rồi cải tiến có kiểm soát
+## 5. Practical Example: Reading a Legacy Buildfile and Improving It Safely
 
-Giả sử một dự án đã phát hành thành công nhiều năm, và các job phụ thuộc vào lệnh **ant release**. Đầu ra cam kết:
+Suppose a project has released successfully for years, and jobs rely on **ant release**. Committed outputs:
 
 ~~~text
-build/classes/                # class và resource trung gian
-dist/catalog-cli.jar          # artifact đóng gói
-deploy/catalog-cli.jar        # bản sao để deploy
+build/classes/                # intermediate classes and resources
+dist/catalog-cli.jar          # packaged artifact
+deploy/catalog-cli.jar        # deployment copy
 ~~~
 
-Manifest của JAR chứa **Main-Class: example.catalog.Main** và **Implementation-Version: 2.4.0**. Ứng dụng được biên dịch cho Java 8. Yêu cầu bảo trì là giảm lặp đường dẫn mà **giữ nguyên những điều trên**.
+The JAR manifest contains **Main-Class: example.catalog.Main** and **Implementation-Version: 2.4.0**. The app compiles for Java 8. The maintenance goal is reducing repeated paths while **preserving all of the above**.
 
-### 5.1. Buildfile ban đầu
+### 5.1. Initial Buildfile
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -249,7 +249,7 @@ Manifest của JAR chứa **Main-Class: example.catalog.Main** và **Implementat
 </project>
 ~~~
 
-Hãy đọc theo **đường đi của dữ liệu**:
+Read it by **data flow**:
 
 ~~~text
 src/java         -> javac   -> build/classes
@@ -258,11 +258,11 @@ build/classes    -> jar     -> dist/catalog-cli.jar
 dist/*.jar       -> copy    -> deploy/catalog-cli.jar
 ~~~
 
-Nếu chỉ xem tác vụ **jar**, ta có thể bỏ sót **copy resources** hoặc bản sao **deploy**. Nếu chỉ nhìn **BUILD SUCCESSFUL**, ta vẫn chưa chứng minh cấu trúc archive được giữ.
+Looking only at the **jar** task risks missing **copy resources** or the **deploy** copy. Checking only **BUILD SUCCESSFUL** fails to prove archive structure was preserved.
 
-### 5.2. Bước cải tiến đầu tiên: đặt tên đường dẫn và giá trị lặp
+### 5.2. First Improvement Step: Naming Repeated Paths and Values
 
-Để cải thiện khả năng hiểu, đưa những literal đang lặp vào property và giữ nguyên target, quan hệ depends, đối số task, thứ tự xử lý:
+To improve clarity, extract repeated literals into properties while keeping targets, `depends`, task arguments, and execution order unchanged:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -312,133 +312,133 @@ Nếu chỉ xem tác vụ **jar**, ta có thể bỏ sót **copy resources** ho�
 </project>
 ~~~
 
-Với cùng giá trị property, dự định của refactor là **không thay target công khai, nguồn đầu vào, đường dẫn đầu ra, cấu hình compiler, resource, manifest hoặc thứ tự thao tác**.
+With default property values, the refactor intends **not to alter public targets, input sources, output paths, compiler settings, resources, manifest, or task order**.
 
-Tuy nhiên, có một chi tiết quan trọng: property mới cũng có thể bị ảnh hưởng bởi giá trị **-D** truyền từ ngoài. Ví dụ, nếu caller dùng **-Ddist.dir=/tmp/output**, đầu ra của buildfile cải tiến có thể thay đổi, trong khi buildfile cũ với đường dẫn literal không thay đổi. Đây là một **khả năng cấu hình mới**, cần quyết định có thuộc hợp đồng mong muốn hay không và ghi nhận bằng phép đối chiếu trên các cách gọi được hỗ trợ. Không nên mặc định mọi phép trích literal thành property là tương đương cho mọi môi trường.
+However, notice an important subtlety: new properties can also be overridden by external **-D** arguments. For example, if a caller passes **-Ddist.dir=/tmp/output**, the improved buildfile's output changes, whereas the old literal-path buildfile would not. Decide whether this **new configurability** belongs in the desired contract and verify supported invocations. Never assume extracting literals into properties is equivalent across all environments.
 
-### 5.3. Khi nên dừng ở bước nhỏ này
+### 5.3. Knowing When to Stop at This Small Step
 
-Không cần tách 20 file XML hoặc tạo framework mới chỉ để tránh bảy đường dẫn lặp. Nếu việc đặt tên property đã khiến luồng build dễ đọc và các consumer không bị ảnh hưởng, đó là một cải tiến có giá trị.
+There is no need to split 20 XML files or invent a framework merely to eliminate seven repeated paths. If naming properties makes the build flow easy to read and leaves consumers unaffected, that is already a valuable improvement.
 
-Sau khi đã hiểu đầy đủ cấu trúc và có bằng chứng bảo toàn đầu ra, mới cân nhắc tách macro dùng chung, gom classpath hoặc chia file import. Độ phức tạp mới luôn cần được cân bằng với khả năng bảo trì thực tế.
+Only after fully understanding the structure and proving output preservation should you consider extracting shared macros, grouping classpaths, or splitting imported files. New complexity must always be balanced against practical maintainability.
 
-## 6. Những thay đổi nhìn nhỏ nhưng dễ phá hợp đồng
+## 6. Small-Looking Changes That Easily Break Contracts
 
-### 6.1. Thay target hoặc default target
+### 6.1. Changing Targets or the Default Target
 
-Đổi:
+Changing:
 
 ~~~xml
 <project default="release">
 ~~~
 
-thành:
+to:
 
 ~~~xml
 <project default="test">
 ~~~
 
-có thể khiến job gọi đơn giản **ant** ngừng tạo artifact. Đổi target **release** thành **package** còn làm script gọi **ant release** báo lỗi.
+can cause jobs running bare **ant** to stop building artifacts. Renaming **release** to **package** breaks scripts calling **ant release**.
 
-Nếu cần tên mới nhưng consumer còn dùng tên cũ, có thể giữ một target tương thích:
+When a new name is needed while consumers still invoke the old name, keep a compatibility target:
 
 ~~~xml
 <target name="package" depends="compile">
-    <!-- Các bước đóng gói đã được chuyển vào đây -->
+    <!-- Packaging steps moved here -->
 </target>
 
 <target name="release" depends="package"
         description="Legacy public target for existing callers"/>
 ~~~
 
-Đây chỉ là ví dụ cách giữ **điểm gọi**; việc chuyển các thao tác bên trong phải bảo đảm chúng vẫn diễn ra đúng thứ tự và không lặp. Nếu target **release** cũ còn tạo thêm file hoặc report, wrapper mới cũng phải giữ tác dụng đó.
+This illustrates preserving the **invocation entry point**; migrating internal operations must still keep order and avoid duplicate execution. If the old **release** target produced extra files or reports, the wrapper must preserve those effects too.
 
-### 6.2. Thay quan hệ depends hoặc điều kiện target
+### 6.2. Changing `depends` Relationships or Target Conditions
 
-Giả sử trước đây **release** phụ thuộc **test**; đổi thành phụ thuộc trực tiếp **compile** có thể khiến artifact được phát hành ngay cả khi test thất bại. Đổi **if/unless** cũng có thể tạo khác biệt khi caller truyền property hoặc khi một file trung gian có sẵn.
+Suppose **release** previously depended on **test**; changing it to depend directly on **compile** can publish artifacts even when tests fail. Changing **if/unless** can also alter behavior when callers pass properties or when intermediate files already exist.
 
-Với target có tác dụng phụ như xóa thư mục, tải dependency, sửa version file hoặc upload, thay thứ tự phụ thuộc có thể ảnh hưởng cả dữ liệu ngoài artifact. Nên phân biệt **phần tối ưu hóa mong muốn** với thay đổi hành vi cần được phê duyệt.
+For targets with side effects such as wiping folders, fetching dependencies, bumping version files, or uploading, changing dependency order can affect state outside the artifact. Separate **desired optimizations** from behavioral changes requiring explicit approval.
 
-### 6.3. Sửa fileset cho “gọn”
+### 6.3. "Cleaning Up" a `fileset`
 
-Ví dụ cũ:
+Old version:
 
 ~~~xml
 <fileset dir="src/resources" includes="**/*"/>
 ~~~
 
-Nếu thay bằng:
+Changing it to:
 
 ~~~xml
 <fileset dir="src/resources" includes="**/*.properties"/>
 ~~~
 
-thì file JSON, XML, template hoặc metadata dịch vụ có thể biến mất khỏi JAR. Một package Java chạy đúng ở chức năng smoke test vẫn có thể lỗi ở nhánh runtime dùng resource bị thiếu.
+can omit JSON, XML, templates, or service metadata files from the JAR. A Java package that passes a basic smoke test can still fail at runtime in branches reading the missing resource.
 
-Thay **default excludes**, tên thư mục gốc, **includeemptydirs**, **flatten** hoặc kiểu copy **filtering** cũng có thể đổi nội dung. Khi di chuyển copy sang target khác, phải bảo đảm resource vẫn được copy **trước khi** Ant tạo JAR.
+Changing **default excludes**, root directories, **includeemptydirs**, **flatten**, or copy **filtering** can also alter contents. When moving copy steps to another target, verify resources are still copied **before** Ant builds the JAR.
 
-### 6.4. Thay cấu hình javac
+### 6.4. Changing `javac` Configuration
 
-Thay **source="8" target="8"** bằng **release="17"** không phải refactor thuần cấu trúc: class mới có thể không chạy trên Java 8. Ngược lại, **source/target** không hoàn toàn giống **release** vì **release** còn giới hạn API nền tảng Java được phép dùng trong quá trình compile.
+Replacing **source="8" target="8"** with **release="17"** is not a pure structural refactor: new classes may fail to run on Java 8. Conversely, **source/target** are not identical to **release**, since **release** also restricts which Java platform APIs can be used at compile time.
 
-Các thuộc tính **encoding**, **includeantruntime**, **debug**, **classpath**, **bootclasspath** và annotation processors cũng có thể thay bytecode hoặc hành vi. Muốn nâng mức Java, hãy ghi thành thay đổi hợp đồng tương thích runtime và xác minh với môi trường tiêu thụ thực tế.
+Attributes like **encoding**, **includeantruntime**, **debug**, **classpath**, **bootclasspath**, and annotation processors can all change bytecode or behavior. To upgrade the Java level, treat it as a runtime-compatibility contract change and test on the actual consuming runtime.
 
-### 6.5. Đổi cấu hình jar/zip hoặc manifest
+### 6.5. Changing `jar`/`zip` or Manifest Configuration
 
-Các lựa chọn như **includes**, **excludes**, **manifest**, **filesonly**, **duplicate**, **compress**, encoding tên entry và thời điểm sửa đổi có thể làm thay đổi nội dung hoặc checksum. Nếu consumer chạy:
+Options such as **includes**, **excludes**, **manifest**, **filesonly**, **duplicate**, **compress**, entry filename encoding, and modification timestamps can alter contents or checksums. If a consumer runs:
 
 ~~~bash
 java -jar deploy/catalog-cli.jar
 ~~~
 
-thì thiếu **Main-Class** là lỗi rõ ràng. Nếu consumer kiểm tra chữ ký hoặc checksum, thay đổi metadata ZIP cũng có thể phá hợp đồng byte-for-byte ngay cả khi nội dung class vẫn giống nhau.
+missing **Main-Class** is an obvious failure. If a consumer checks signatures or checksums, changing ZIP metadata can break a byte-for-byte contract even when class contents match.
 
-Không nên bật thêm filtering hoặc tự ghi timestamp hiện tại vào manifest chỉ để dễ xem log. Thời điểm phát hành thực tế có thể được quản lý ở release record bên ngoài JAR.
+Do not enable extra filtering or inject current build timestamps into the manifest just for log convenience. Actual release timestamps can be tracked in release records outside the JAR.
 
-### 6.6. Gộp lệnh bằng antcall, macrodef hoặc import
+### 6.6. Consolidating with `antcall`, `macrodef`, or `import`
 
-Các công cụ tổ chức buildfile rất hữu ích, nhưng không phải phép thay thế vô điều kiện:
+Buildfile organization tools are helpful, but not unconditional drop-in replacements:
 
-- **macrodef** tạo một thao tác tái sử dụng; thuộc tính và nested elements phải được truyền đúng. Nó phù hợp khi nhiều nơi thực sự cùng một cấu trúc task.
-- **presetdef** đặt cấu hình mặc định cho một task/type; cần hiểu việc ghi đè thuộc tính ở nơi sử dụng.
-- **antcall** gọi target khác trong một ngữ cảnh Ant mới; property có quy tắc truyền kế thừa và target có thể thực thi lại, không giống hệt quan hệ **depends** trong cùng project execution.
-- **import/include** đưa nội dung buildfile khác vào; cần để ý tên target, cách ghi đè, thứ tự định nghĩa và đường dẫn tương đối khi file được tách ra.
+- **macrodef** creates a reusable operation; attributes and nested elements must be passed accurately. It fits when multiple call sites genuinely share the exact same task structure.
+- **presetdef** establishes default attributes for a task/type; understand how call-site overrides interact.
+- **antcall** invokes another target inside a fresh Ant context; property inheritance rules differ and targets may execute again, unlike **depends** within a single project run.
+- **import/include** pull in external buildfiles; check target names, override rules, definition ordering, and relative path resolution when splitting files.
 
-Đặc biệt, chuyển một target phụ thuộc bằng **depends** thành gọi qua **antcall** chỉ để “tái sử dụng” có thể khiến một số tác vụ chạy nhiều lần, phát sinh output hoặc làm thay đổi giá trị property ở ngữ cảnh con. Chỉ thực hiện khi chủ đích về scope và vòng đời rõ ràng.
+In particular, replacing a **depends** dependency with **antcall** just for "reuse" can make tasks execute multiple times, produce duplicate outputs, or alter child property values. Do this only with clear intent around scope and lifecycle.
 
-## 7. Lộ trình cải tiến theo từng thay đổi nhỏ
+## 7. Incremental Improvement Roadmap Through Small Edits
 
-Một cách làm giúp giảm rủi ro:
+A low-risk approach:
 
-1. **Khoanh phạm vi:** chọn một target hoặc nhóm output liên quan, xác định consumer và đường dẫn artifact.
-2. **Lưu hiện trạng:** chạy các lệnh mà consumer thực sự gọi ở môi trường được kiểm soát; lưu log, kết quả, danh sách file, manifest, checksum khi phù hợp.
-3. **Chỉ đổi cấu trúc:** đặt tên property, bổ sung mô tả, loại bỏ một đoạn lặp đã chứng minh tương đương; giữ nguyên tham số task và thứ tự chạy.
-4. **Đối chiếu lại:** chạy cùng lệnh, cùng tập đầu vào, cùng Ant/JDK; so tên target, exit code, file sinh ra, nội dung/metadata quan trọng.
-5. **Ghi rõ hợp đồng:** đưa thông tin target, đường dẫn artifact, runtime version và property công khai vào tài liệu của dự án.
-6. **Tách thay đổi hành vi:** nếu muốn đổi phiên bản Java, bổ sung test, chuẩn hóa timestamp hoặc đổi đường dẫn output, hãy thực hiện như một thay đổi riêng với consumer được cập nhật.
+1. **Bound the scope:** choose one target or related output group; identify consumers and artifact paths.
+2. **Capture current state:** run the exact commands consumers invoke in a controlled environment; save logs, outputs, file lists, manifests, and checksums where relevant.
+3. **Change structure only:** name properties, add descriptions, remove proven-equivalent duplication; keep task arguments and execution order untouched.
+4. **Compare outputs:** run the same commands, inputs, and Ant/JDK; compare target names, exit codes, generated files, contents, and key metadata.
+5. **Document the contract:** record targets, artifact paths, runtime version, and public properties in project documentation.
+6. **Isolate behavior changes:** to bump Java version, add tests, normalize timestamps, or move output paths, make that a separate change with consumers updated alongside it.
 
-Sự phân tách này giúp một thay đổi **đổi cấu trúc** được đánh giá theo tiêu chí giữ nguyên hợp đồng; còn một thay đổi **đổi hành vi** được đánh giá theo yêu cầu mới và ảnh hưởng triển khai. Không nên trộn hai loại vào một bản sửa lớn khi không cần thiết.
+This separation lets **structural edits** be judged against contract preservation, while **behavioral edits** are judged against new requirements and deployment impact. Avoid mixing both into one large change unnecessarily.
 
-### Một bảng ghi quyết định refactor mẫu
+### Sample Refactor Decision Table
 
-| Thay đổi | Kỳ vọng ảnh hưởng hợp đồng | Bằng chứng cần thu thập |
+| Change | Expected contract impact | Evidence to collect |
 |---|---|---|
-| Đặt tên cho đường dẫn đang lặp | Không đổi với bộ cấu hình đã chốt | Paths trước/sau và input property |
-| Thêm mô tả cho target | Không đổi output | Target vẫn gọi và chạy như cũ |
-| Tách XML thành import | Có nguy cơ đổi scope/path | Output, property, target override, path resolution |
-| Dùng antcall thay depends | Có thể đổi số lần thực thi | Task execution log và tác dụng phụ |
-| Đổi Java source/target/release | Thay đổi tương thích runtime | Bytecode và chạy trên Java được hỗ trợ |
-| Bật copy filtering | Có thể đổi bytes resource | Entry content và encoding |
-| Đổi vị trí JAR | Phá đường dẫn đã công bố | Caller/deploy script đã cập nhật hay chưa |
-| Chuẩn hóa timestamp ZIP | Có thể đổi checksum nhưng tăng tái lập | Hợp đồng byte-level và policy artifact |
+| Name repeated paths | None for pinned configuration | Before/after paths and input properties |
+| Add target descriptions | No output change | Targets still callable and run identically |
+| Split XML via import | Risk of changing scope/paths | Outputs, properties, target overrides, path resolution |
+| Replace depends with antcall | May alter execution count | Task execution logs and side effects |
+| Change Java source/target/release | Changes runtime compatibility | Bytecode and run on supported Java |
+| Enable copy filtering | May alter resource bytes | Entry contents and encoding |
+| Change JAR location | Breaks published path | Whether callers/deploy scripts were updated |
+| Normalize ZIP timestamps | May change checksums while improving reproducibility | Byte-level contract and artifact policy |
 
-## 8. Kiểm tra bảo toàn đầu ra như thế nào?
+## 8. How to Verify Output Preservation
 
-Không có một phép kiểm duy nhất bao phủ mọi hợp đồng. Cần chọn phép đối chiếu tương ứng với điều consumer thật sự dùng.
+No single check covers every contract. Match comparison checks to what consumers actually rely on.
 
-### 8.1. So sánh điểm gọi và trạng thái
+### 8.1. Comparing Entry Points and Exit Statuses
 
-Các lệnh hiện có như:
+Existing invocations such as:
 
 ~~~bash
 ant -f build.xml release
@@ -446,132 +446,132 @@ ant -f build.xml test
 ant -f build.xml -Dartifact.version=2.4.0 release
 ~~~
 
-cần tiếp tục có ý nghĩa trong các điều kiện được hỗ trợ. Giữ tên target và input property; bảo đảm khi test thất bại, Ant vẫn trả exit code khác 0 nếu đây là điều CI mong đợi.
+must retain their meaning under supported conditions. Preserve target names and input properties; ensure failing tests still make Ant exit non-zero if CI relies on that.
 
-Nếu refactor bổ sung tên target mới, chưa nên xóa tên cũ khi consumer vẫn còn gọi. Một target tương thích có thể đóng vai trò alias trong giai đoạn chuyển tiếp.
+If refactoring introduces new target names, do not remove old names while callers still invoke them. A compatibility target can serve as an alias during transition.
 
-### 8.2. So sánh cây file và byte artifact
+### 8.2. Comparing File Trees and Artifact Bytes
 
-Chạy bản cũ và bản mới từ **hai checkout/workspace độc lập** nhưng cùng commit đầu vào cần so sánh, cùng JDK/Ant, cùng dependency, cùng property và cùng điều kiện build. Nếu chạy liên tiếp trong một workspace, output cũ có thể còn sót, làm so sánh sai lệch.
+Run the old and new versions from **two independent checkouts/workspaces** using the exact same input commit, JDK/Ant, dependencies, properties, and build conditions. Running sequentially in one workspace leaves old outputs behind and skews comparisons.
 
-Ghi rõ:
+Check explicitly:
 
-- Danh sách file sinh ra và đường dẫn tương đối.
-- Kích thước, checksum khi có yêu cầu byte-level.
-- Danh sách entry của JAR/ZIP, vị trí resource, tên class và manifest.
-- Quyền file hoặc metadata cần thiết cho deploy trên nền tảng mục tiêu.
-- Exit code và report mà hệ thống CI đọc.
+- List of generated files and relative paths.
+- File sizes, plus checksums when byte-level equivalence is required.
+- JAR/ZIP entry lists, resource locations, class names, and manifest.
+- File permissions or metadata required by deployment on the target OS.
+- Exit codes and reports consumed by CI.
 
-Lưu ý: một JAR cũ không có timestamp ổn định có thể có checksum khác nhau giữa **hai lần chạy cùng phiên bản buildfile**. Khi đó cần quan sát độ biến thiên nền trước khi quy lỗi cho refactor. Có thể đối chiếu nội dung entry sau giải nén và đặt kế hoạch riêng nếu muốn đưa build sang chế độ tái lập byte-for-byte.
+Note: a legacy JAR without deterministic timestamps can yield different checksums across **two runs of the exact same buildfile**. Measure baseline variance before blaming a refactor. You can compare extracted entry contents and plan separately if migrating the build toward byte-for-byte reproducibility.
 
-### 8.3. So sánh hành vi chạy thực tế
+### 8.3. Comparing Runtime Behavior
 
-Một JAR chứa đúng tên file nhưng không tương thích runtime vẫn có thể phá hợp đồng. Với ứng dụng có Main-Class, kiểm tra:
+A JAR with the right filename can still break contracts if runtime compatibility fails. For apps with `Main-Class`, verify:
 
 ~~~bash
 java -jar deploy/catalog-cli.jar
 ~~~
 
-Trên Java version mà sản phẩm tuyên bố hỗ trợ, dùng dữ liệu kiểm tra an toàn và quan sát exit code. Với library JAR không có main, thử một chương trình tiêu thụ tối thiểu hoặc bộ tích hợp phù hợp thay vì chạy java -jar.
+Run on every Java version the product claims to support using safe test data and check exit codes. For library JARs without a main class, run a minimal consumer program or appropriate integration suite instead of `java -jar`.
 
-Trong trường hợp báo cáo XML, code generation, Javadoc hoặc file cấu hình sinh ra, consumer tương ứng mới là thước đo: report path cần tồn tại, schema phù hợp, resource vẫn đọc được và cấu hình cần thiết không bị thay đổi.
+For XML reports, code generation, Javadocs, or generated configs, the consumer determines correctness: expected report path exists, schema matches, resources remain readable, and required configuration is preserved.
 
-### 8.4. Điều kiện chấp nhận một thay đổi
+### 8.4. Acceptance Criteria for a Change
 
-Một refactor có thể được coi là giữ hợp đồng khi các **điểm gọi được hỗ trợ** còn hoạt động, output được đặt đúng nơi, các nội dung/metadata có ý nghĩa được bảo toàn và không xuất hiện side effect mới không mong muốn. Nếu một điểm khác biệt là có chủ đích, hãy ghi rõ nó là **thay đổi hợp đồng được phê duyệt**, không lẫn với kết quả của refactor trung tính.
+A refactor preserves the contract when **supported entry points** continue working, outputs land at expected paths, meaningful contents and metadata remain intact, and no unintended side effects appear. When a difference is intentional, document it as an **approved contract change**, separate from neutral refactoring.
 
-## 9. Các sự cố thường gặp khi bảo trì
+## 9. Common Maintenance Incidents
 
-| Hiện tượng sau khi sửa | Nguyên nhân có khả năng | Hướng điều tra |
+| Symptom after editing | Likely cause | Where to investigate |
 |---|---|---|
-| **ant** chạy nhưng không còn tạo JAR | Default target hoặc depends thay đổi | So project default và đồ thị target |
-| **ant release** báo target không tồn tại | Đã đổi tên/xóa target công khai | Giữ alias hoặc cập nhật caller có chủ đích |
-| JAR tạo được nhưng thiếu file cấu hình | Copy/fileset thay đổi, chạy sau jar | So entry JAR, excludes và thứ tự task |
-| CI không tìm thấy artifact | dist/deploy path hoặc tên file đổi | So consumer script và cây file đầu ra |
-| Local chạy được, CI lỗi | Ant/JDK, path, case sensitivity, env hoặc property khác | Chốt thông tin môi trường và lệnh chạy |
-| Ứng dụng không chạy được với Java cũ | source/target/release đổi | Kiểm tra bytecode và runtime hỗ trợ |
-| Cùng source nhưng checksum JAR đổi | Timestamp, manifest, archive metadata hoặc toolchain | So entry và metadata, không chỉ file name |
-| Build mới chạy chậm/target chạy hai lần | Đổi depends sang antcall hoặc thay incremental behavior | Đọc log target execution và state file |
-| Bản cũ đọc -Dkey, bản mới không còn | Property bị đổi tên hoặc ghi sớm | Tìm nguồn/ưu tiên property |
-| File report vẫn có nhưng CI báo thất bại | Report path/format, exit code hoặc task failonerror thay đổi | Kiểm tra hợp đồng CI và logger |
-| Build xóa nhầm dữ liệu | basedir hoặc biến output/clean dir bị đổi | Kiểm tra resolved path và phạm vi delete |
+| **ant** runs but stops creating the JAR | Default target or `depends` changed | Check project default and target graph |
+| **ant release** says target does not exist | Public target renamed or removed | Keep alias or update callers intentionally |
+| JAR exists but lacks config files | Copy/fileset changed or ran after jar | Check JAR entries, excludes, task ordering |
+| CI cannot find artifact | `dist`/`deploy` path or filename changed | Compare consumer scripts and output file tree |
+| Passes locally, fails in CI | Different Ant/JDK, paths, case sensitivity, env, or properties | Pin environment info and exact command |
+| App fails on older Java | `source`/`target`/`release` changed | Check bytecode level and supported runtime |
+| Same source yields different JAR checksum | Timestamps, manifest, archive metadata, or toolchain | Compare entries and metadata, not just filename |
+| New build slower / target runs twice | Switched `depends` to `antcall` or altered incrementality | Read target execution logs and state files |
+| Old build read `-Dkey`, new build ignores it | Property renamed or set earlier | Trace property source and precedence |
+| Report file exists yet CI fails | Report path/format, exit code, or `failonerror` changed | Inspect CI contract and logger |
+| Build deletes wrong data | `basedir` or output/clean path variable changed | Inspect resolved paths and delete scope |
 
-### Trường hợp 1 — “Cleanup” xóa quá rộng
+### Case 1 — "Cleanup" Deletes Too Broadly
 
-Một target cũ có thể chỉ xóa **build/classes**, còn refactor dùng:
+An old target might delete only **build/classes**, while the refactored build runs:
 
 ~~~xml
 <delete dir="build"/>
 ~~~
 
-Nếu **build/** còn chứa report hoặc file do người dùng sinh mà công việc tiếp theo cần, thay đổi này không tương đương. Xác định **quyền sở hữu thư mục** trước khi mở rộng phạm vi delete; tránh dùng cleanup như một bước tự động trên workspace chưa được kiểm soát.
+If **build/** also holds reports or user-generated files needed by subsequent steps, this change is not equivalent. Confirm **directory ownership** before expanding delete scope; avoid automatic cleanup over uncontrolled workspaces.
 
-### Trường hợp 2 — Tối ưu build tăng dần làm sai file được đóng gói
+### Case 2 — Incremental Optimization Packages Wrong Files
 
-Ant **javac** có thể bỏ qua biên dịch một số file nếu class được coi là mới hơn source. Việc chuyển thư mục output hoặc thay điều kiện incrementality có thể khiến file .class cũ còn sót hoặc bị bỏ qua. Đánh giá refactor nên có trường hợp **clean workspace** và trường hợp **build tăng dần**, vì hợp đồng của hai cách gọi có thể khác nhau.
+Ant's **javac** may skip compiling files when classes appear newer than sources. Changing output directories or incrementality conditions can leave stale `.class` files behind or skip recompiles. Validate refactors with both **clean workspace** and **incremental build** cases, because contracts for those two invocation modes can differ.
 
-Không nên kết luận “không thay đổi” chỉ vì build lần thứ hai báo thành công khi output cũ vẫn có sẵn. Cần biết file nào thực sự được tạo ở lần build vừa chạy.
+Never conclude "no changes" solely because a second run succeeded with prior outputs still sitting on disk. Know which files were actually produced during the current run.
 
-### Trường hợp 3 — Di chuyển build fragment sang file import
+### Case 3 — Moving Build Fragments to Imported Files
 
-Nếu tách một đoạn build.xml thành **build/common.xml**, các đường dẫn tương đối trong fragment cần được xem xét theo cách Ant giải quyết path và project đang chạy, không mặc định chúng trở thành đường dẫn tương đối với file XML mới. Tên target có thể bị trùng hoặc có cơ chế override khác. Đừng chỉ xem XML đã parse được; phải kiểm tra đường dẫn đầu ra, target resolution và giá trị property thực tế.
+If you split a fragment of `build.xml` into **build/common.xml**, relative paths inside the fragment must be checked against how Ant resolves paths in the running project, rather than assuming they automatically become relative to the new XML file. Target names can also collide or follow different override rules. Do not stop at checking whether the XML parses; verify actual output paths, target resolution, and effective property values.
 
-### Trường hợp 4 — Thay task tùy biến
+### Case 4 — Replacing Custom Tasks
 
-Một custom task được định nghĩa qua **taskdef** có thể dựa vào Ant classpath, phiên bản dependency hoặc một tham số undocumented. Thay nó bằng task tích hợp chỉ vì kết quả dễ đọc hơn có thể làm đổi nội dung file, mã thoát hoặc thứ tự thao tác. Trước khi thay, ghi cụ thể task đó đọc gì, ghi gì, xử lý lỗi thế nào và bên ngoài quan sát gì.
+A custom task registered via **taskdef** may depend on Ant's classpath, dependency versions, or undocumented parameters. Replacing it with a built-in task just for readability can alter file contents, exit codes, or execution order. Before replacing, document exactly what the custom task reads, writes, how it handles errors, and what external behavior is observed.
 
-## 10. Khi cần đổi hợp đồng, hãy công bố rõ thay đổi
+## 10. When the Contract Must Change, Announce Changes Explicitly
 
-Đôi khi mục tiêu thật sự là nâng Java version, đổi tên artifact, thêm checksum, chuẩn hóa ZIP timestamp hoặc thay quy trình deploy. Những việc đó có thể cần thiết, nhưng không nên được ghi nhận như **refactor không đổi hành vi**.
+Sometimes the real objective is upgrading Java versions, renaming artifacts, adding checksums, normalizing ZIP timestamps, or changing deployment workflows. Those edits can be necessary, but never label them as **behavior-preserving refactors**.
 
-Cách xử lý phù hợp là:
+Proper handling:
 
-1. Mô tả đầu ra cũ, đầu ra mới và consumer bị ảnh hưởng.
-2. Xác định phương thức tương thích trong thời gian chuyển tiếp: giữ target alias, copy thêm file cũ hoặc cung cấp cấu hình chọn phiên bản.
-3. Cập nhật CI, script deploy, tài liệu và quy trình vận hành cùng với thay đổi.
-4. Áp dụng kiểm tra trên môi trường tiêu thụ thực tế, quan sát kết quả rồi loại bỏ giao diện cũ khi đã hết consumer.
+1. Describe the old output, new output, and affected consumers.
+2. Define transition compatibility: keep target aliases, copy legacy paths, or offer a version-selection switch.
+3. Update CI, deploy scripts, documentation, and operational runbooks alongside the change.
+4. Test in realistic consumer environments, observe results, and remove legacy bridges once no consumers remain.
 
-Ví dụ, nếu muốn đổi **deploy/catalog-cli.jar** sang **release/catalog-cli-2.5.0.jar**, có thể tạm thời tạo cả hai đường dẫn nếu chính sách cho phép. Nhưng cần biết rõ file nào là artifact chính thức, file nào là cầu nối tương thích và khi nào được phép xóa cầu nối. Không để một bản sao cũ âm thầm tồn tại vô thời hạn mà không có quyền sở hữu.
+For example, when migrating **deploy/catalog-cli.jar** to **release/catalog-cli-2.5.0.jar**, you may temporarily emit both paths if policy allows. Still, explicitly identify which file is the official artifact, which is the compatibility bridge, and when the bridge can be removed. Never let an unowned legacy duplicate linger indefinitely.
 
-## 11. Checklist thực hành khi nhận một buildfile cũ
+## 11. Practical Checklist When Inheriting a Legacy Buildfile
 
-Trước khi thay đổi:
+Before making changes:
 
-- Xác định **default target**, các target gọi từ CI, properties bên ngoài và basedir.
-- Vẽ đồ thị **depends** của luồng build liên quan.
-- Tìm file XML được **import/include**, taskdef, macrodef và công cụ ngoài mà Ant gọi.
-- Lập danh mục output: tên, vị trí, nội dung, metadata và tác dụng phụ có chủ đích.
-- Ghi một baseline có Ant/JDK version, source revision, lệnh và tham số thật.
+- Identify **default target**, targets called by CI, external properties, and `basedir`.
+- Map the **depends** graph for relevant build flows.
+- Locate XML files pulled in via **import/include**, `taskdef`, `macrodef`, and external tools invoked by Ant.
+- Inventory outputs: names, paths, contents, metadata, and intentional side effects.
+- Record a baseline with Ant/JDK versions, source revision, commands, and real parameters.
 
-Khi cải tiến:
+While improving:
 
-- Chỉ sửa một nhóm hành vi nhỏ và chọn tên/đường dẫn dễ hiểu.
-- Giữ thứ tự xử lý, classpath, includes/excludes và cấu hình compile/package trừ khi thay đổi được chấp thuận.
-- Kiểm tra property precedence; tránh vô tình thay khả năng nhận tham số **-D**.
-- Giữ target công khai hoặc tạo đường tương thích khi consumer chưa đổi.
-- Không trộn việc dọn dẹp file hoặc nâng cấp toolchain vào một refactor thuần cấu trúc.
+- Modify one small group of behaviors at a time and pick clear names/paths.
+- Keep execution order, classpaths, includes/excludes, and compile/package settings unless changes are approved.
+- Check property precedence; avoid accidentally breaking **-D** overrides.
+- Keep public targets or provide compatibility paths until consumers migrate.
+- Never mix cleanup or toolchain upgrades into a pure structural refactor.
 
-Trước khi coi là hoàn tất:
+Before considering it complete:
 
-- Chạy lại đúng lệnh consumer dùng, với cùng đầu vào và môi trường đã chốt.
-- Đối chiếu file đầu ra, manifest, resource, bytecode, report và exit code tương ứng.
-- Ghi rõ khác biệt nào là chủ đích, khác biệt nào chưa giải thích được.
-- Cập nhật tài liệu hợp đồng để lần bảo trì sau không phải đoán lại.
+- Re-run the exact consumer commands using pinned inputs and environment.
+- Compare output files, manifests, resources, bytecode, reports, and exit codes.
+- Document which differences are intentional and ensure none are unexplained.
+- Update contract documentation so future maintainers do not have to guess.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Khi đọc một buildfile Ant cũ, hãy xem nó như một **giao diện đang được tiêu thụ**, không chỉ là một tệp XML cần làm đẹp. Cách hiểu chính xác bắt đầu từ **project/default target → đồ thị depends → property và classpath → luồng file đầu vào/đầu ra → consumer**.
+When reading a legacy Ant buildfile, view it as an **interface actively consumed by callers**, not just an XML file needing cosmetic cleanup. Accurate understanding moves from **project/default target → depends graph → properties and classpaths → input/output data flow → consumers**.
 
-Cải tiến an toàn thường là những bước nhỏ: đặt tên cho đường dẫn, làm rõ target, giảm lặp ở nơi có bằng chứng và giữ nguyên hành vi được cam kết. Thước đo thành công là **người dùng và hệ thống downstream vẫn gọi được cùng giao diện và nhận đúng artifact**, trong khi buildfile trở nên dễ đọc, dễ chẩn đoán và dễ thay đổi hơn ở tương lai.
+Safe improvements usually happen in small steps: name paths, clarify targets, eliminate verified duplication, and preserve committed behavior. The measure of success is that **users and downstream systems continue calling the same interface and receiving the exact expected artifacts**, while the buildfile becomes easier to read, diagnose, and evolve.
 
-### Tài liệu tham khảo
+### References
 
-- [Apache Ant Manual — Using Apache Ant](https://ant.apache.org/manual/using.html): project, target, depends, properties, path-like structures.
-- [Apache Ant Manual — Running Ant](https://ant.apache.org/manual/running.html): cách gọi target, -projecthelp, -verbose và -diagnostics.
-- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): cách định nghĩa property và hành vi gán giá trị.
-- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): compile classpath và các tham số ảnh hưởng bytecode.
-- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): file copy, filtering và cấu hình file set.
-- [Apache Ant Manual — Jar Task](https://ant.apache.org/manual/Tasks/jar.html): manifest và nội dung archive.
-- [Apache Ant Manual — Import Task](https://ant.apache.org/manual/Tasks/import.html): tách buildfile và target override.
-- [Apache Ant Manual — AntCall Task](https://ant.apache.org/manual/Tasks/antcall.html): gọi target con và ngữ cảnh property.
-- [Apache Ant Manual — Macrodef Task](https://ant.apache.org/manual/Tasks/macrodef.html): khai báo thao tác tái sử dụng trong Ant.
+- [Apache Ant Manual — Using Apache Ant](https://ant.apache.org/manual/using.html): projects, targets, `depends`, properties, path-like structures.
+- [Apache Ant Manual — Running Ant](https://ant.apache.org/manual/running.html): invoking targets, `-projecthelp`, `-verbose`, and `-diagnostics`.
+- [Apache Ant Manual — Property Task](https://ant.apache.org/manual/Tasks/property.html): defining properties and assignment behavior.
+- [Apache Ant Manual — Javac Task](https://ant.apache.org/manual/Tasks/javac.html): compile classpaths and options affecting bytecode.
+- [Apache Ant Manual — Copy Task](https://ant.apache.org/manual/Tasks/copy.html): file copying, filtering, and fileset configuration.
+- [Apache Ant Manual — Jar Task](https://ant.apache.org/manual/Tasks/jar.html): manifests and archive contents.
+- [Apache Ant Manual — Import Task](https://ant.apache.org/manual/Tasks/import.html): splitting buildfiles and target overrides.
+- [Apache Ant Manual — AntCall Task](https://ant.apache.org/manual/Tasks/antcall.html): invoking sub-targets and property context.
+- [Apache Ant Manual — Macrodef Task](https://ant.apache.org/manual/Tasks/macrodef.html): declaring reusable operations in Ant.

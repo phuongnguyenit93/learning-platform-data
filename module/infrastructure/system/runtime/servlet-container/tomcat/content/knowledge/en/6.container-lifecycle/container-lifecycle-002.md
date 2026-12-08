@@ -1,12 +1,12 @@
-# Quan hệ vòng đời giữa Server, Service, Engine, Host và Context
+# Lifecycle Relationships Between Server, Service, Engine, Host, and Context
 
-Tomcat quản lý một instance thông qua các thành phần có quan hệ cha-con và cùng tham gia vòng đời khởi tạo, khởi động, dừng và giải phóng tài nguyên. Năm thành phần thường gặp là **Server**, **Service**, **Engine**, **Host** và **Context**. Hiểu quan hệ giữa chúng giúp đọc đúng cấu hình server.xml, biết một thay đổi tác động đến phạm vi nào và xác định vị trí cần kiểm tra khi Tomcat hoặc một web application không khởi động được.
+Tomcat manages an instance through components with parent-child relationships that together participate in the lifecycle of initialization, startup, shutdown, and resource release. The five most common components are **Server**, **Service**, **Engine**, **Host**, and **Context**. Understanding the relationships among them helps you read server.xml accurately, know what scope a change affects, and identify where to inspect when Tomcat or a web application fails to start.
 
-Có hai góc nhìn cần phân biệt. Góc nhìn cấu hình cho biết thành phần nào chứa hoặc quản lý thành phần nào. Góc nhìn xử lý request cho biết request đi qua Connector, Engine, Host, Context rồi đến servlet. Hai góc nhìn có liên quan nhưng không trùng nhau: **Connector nằm trong Service cùng cấp cấu hình với Engine; Service nhóm Connector với Engine chứ không phải một Container định tuyến URL.**
+Two perspectives should be distinguished. The configuration perspective tells you which component contains or manages which other component. The request-processing perspective tells you how a request flows through Connector, Engine, Host, Context, and then to a servlet. The two perspectives are related but not identical: **Connector sits inside Service at the same configuration level as Engine; Service groups Connectors with an Engine rather than being a URL-routing Container.**
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Một cấu trúc Tomcat phổ biến có thể mô tả như sau:
+A typical Tomcat structure can be depicted as follows:
 
 ~~~text
 Server
@@ -31,56 +31,56 @@ Server
                     +-- Context: /api
 ~~~
 
-Trong cấu trúc này:
+In this structure:
 
-- **Server** đại diện cho toàn bộ Tomcat server instance trong tiến trình JVM.
-- **Service** gom một Engine với một hoặc nhiều Connector. Các Connector của Service chuyển request vào cùng Engine.
-- **Engine** là Container cấp cao nhất trong cây xử lý web request của Service.
-- **Host** đại diện cho một virtual host, tức một nhóm ứng dụng được chọn theo tên host của request.
-- **Context** đại diện cho một web application, thường được triển khai từ thư mục ứng dụng hoặc file WAR.
+- **Server** represents the entire Tomcat server instance inside the JVM process.
+- **Service** groups one Engine with one or more Connectors. A Service's Connectors forward requests into the same Engine.
+- **Engine** is the top-level Container in the Service's web request processing tree.
+- **Host** represents a virtual host—a group of applications selected by the request's host name.
+- **Context** represents a web application, typically deployed from an application directory or a WAR file.
 
-Engine, Host và Context đều thuộc mô hình Container. Chúng có thể chứa Container con và cùng tham gia định tuyến request. Server và Service là thành phần quản lý vòng đời ở lớp cao hơn, không phải cấp URL mapping.
+Engine, Host, and Context all belong to the Container model. They can contain child Containers and participate together in request routing. Server and Service are lifecycle management components at a higher layer, not URL mapping levels.
 
-Một Context thường chứa các Wrapper đại diện cho servlet. Wrapper không nằm trong năm cấp được nêu ở đề bài, nhưng giúp hoàn thiện đường đi: Context chọn Wrapper phù hợp với servlet mapping, sau đó Wrapper quản lý servlet tương ứng.
+A Context typically contains Wrappers representing servlets. Wrapper is not among the five levels listed in the title, but it completes the path: Context selects the Wrapper matching the servlet mapping, and the Wrapper manages the corresponding servlet.
 
-## 2. Server: vòng đời của toàn bộ Tomcat instance
+## 2. Server: Lifecycle of the Entire Tomcat Instance
 
-Server là đối tượng gốc trong cấu hình Tomcat. Trong cấu hình tiêu chuẩn, nó được khai báo bằng phần tử Server ở cấp cao nhất của server.xml và chứa một hoặc nhiều Service.
+Server is the root object in Tomcat's configuration. In a standard configuration, it is declared by the top-level Server element in server.xml and contains one or more Services.
 
-Server chịu trách nhiệm quản lý vòng đời các Service. Khi Server được khởi tạo, nó khởi tạo các Service trực thuộc; khi bắt đầu chạy, nó khởi động các Service; khi dừng, nó điều phối việc dừng các Service và giải phóng tài nguyên liên quan.
+Server is responsible for managing the lifecycle of Services. When Server is initialized, it initializes its child Services; when it starts running, it starts the Services; when stopping, it coordinates stopping the Services and releasing related resources.
 
-Các trách nhiệm thường thấy của Server gồm:
+Typical responsibilities of Server include:
 
-- Là điểm gốc của cấu hình Tomcat trong một JVM.
-- Quản lý tập hợp Service.
-- Điều phối init, start, stop và destroy xuống các Service.
-- Quản lý cơ chế chờ lệnh shutdown nếu cấu hình sử dụng shutdown port.
-- Phát các lifecycle event ở phạm vi Server và quản lý các listener gắn với vòng đời của nó.
+- Serving as the root of Tomcat configuration within a JVM.
+- Managing the collection of Services.
+- Coordinating init, start, stop, and destroy down to the Services.
+- Managing the shutdown command listener mechanism if the configuration uses a shutdown port.
+- Emitting Server-scoped lifecycle events and managing listeners attached to its lifecycle.
 
-Ví dụ phần tử Server trong server.xml:
+Example Server element in server.xml:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
-    <!-- Một hoặc nhiều Service -->
+    <!-- One or more Services -->
 </Server>
 ~~~
 
-Port 8005 trong ví dụ là shutdown port của cấu hình mẫu, không phải cổng HTTP của ứng dụng. Lệnh shutdown được gửi đến cổng này để yêu cầu Tomcat dừng theo cơ chế cấu hình. Trong production, cần giới hạn quyền truy cập hoặc vô hiệu hóa shutdown port theo yêu cầu triển khai; không để một cổng quản trị như vậy mở cho mạng không tin cậy.
+Port 8005 in the example is the sample configuration's shutdown port, not the application's HTTP port. The shutdown command is sent to this port to instruct Tomcat to stop according to the configured mechanism. In production, restrict access or disable the shutdown port according to deployment requirements; do not leave such an administrative port open to untrusted networks.
 
-Nếu Server không khởi tạo được, lỗi có thể khiến toàn bộ Tomcat instance không thể chạy. Nếu chỉ một Context gặp lỗi khi triển khai, phạm vi ảnh hưởng thường hẹp hơn: các ứng dụng khác trong cùng Host hoặc Service có thể vẫn hoạt động, tùy nguyên nhân và cấu hình.
+If Server fails to initialize, the error can prevent the entire Tomcat instance from running. If only a single Context fails during deployment, the scope of impact is usually narrower: other applications in the same Host or Service may continue running, depending on the cause and configuration.
 
-## 3. Service: nhóm Engine với các Connector
+## 3. Service: Grouping Engine with Connectors
 
-Service là lớp kết nối giữa giao tiếp mạng và mô hình Container. Một Service chứa:
+Service is the layer connecting network communication and the Container model. A Service contains:
 
-- Một Engine để xử lý request ở phía Container.
-- Một hoặc nhiều Connector tiếp nhận các giao thức/kết nối khác nhau và đưa request đến Engine đó.
+- One Engine to handle requests on the Container side.
+- One or more Connectors that accept different protocols/connections and pass requests to that Engine.
 
-Ví dụ một Service có thể có HTTP Connector ở cổng 8080 và HTTPS Connector ở cổng 8443. Cả hai Connector dùng chung Engine, Host và các Context phía sau. Điều này cho phép cùng một ứng dụng được truy cập qua nhiều cổng hoặc giao thức, tùy chính sách triển khai.
+For example, a Service can have an HTTP Connector on port 8080 and an HTTPS Connector on port 8443. Both Connectors share the same Engine, Hosts, and Contexts behind them. This allows the same application to be accessed over multiple ports or protocols, depending on deployment policy.
 
-Service không phải là một Container và không có URL mapping riêng. Nó tổ chức các thành phần cùng thuộc một cấu hình xử lý request. Trong Tomcat tiêu chuẩn, một Service có một Engine; muốn có nhiều nhóm Engine độc lập thường cấu hình nhiều Service trong cùng Server.
+Service is not a Container and has no URL mapping of its own. It organizes components that belong to the same request-processing configuration. In standard Tomcat, one Service has one Engine; if you want multiple independent Engine groups, you typically configure multiple Services within the same Server.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~xml
 <Service name="Catalina">
@@ -92,26 +92,26 @@ Ví dụ cấu trúc:
     <Connector port="8443"
                protocol="org.apache.coyote.http11.Http11NioProtocol"
                SSLEnabled="true">
-        <!-- TLS configuration phù hợp phiên bản Tomcat -->
+        <!-- TLS configuration appropriate for the Tomcat version -->
     </Connector>
 
     <Engine name="Catalina" defaultHost="localhost">
-        <!-- Host và Context -->
+        <!-- Host and Context -->
     </Engine>
 </Service>
 ~~~
 
-Đoạn XML chỉ minh họa quan hệ cấu trúc; phần TLS được lược bỏ và cần cấu hình đầy đủ theo phiên bản Tomcat, chứng chỉ và chính sách bảo mật thực tế. Connector là phần tử con của Service, không nằm bên trong Engine.
+The XML snippet only illustrates structural relationships; the TLS section is omitted and must be fully configured according to the Tomcat version, certificates, and actual security policy. Connector is a child element of Service, not inside Engine.
 
-Service giúp phân biệt lỗi ở lớp nhận kết nối với lỗi trong cây ứng dụng. Nếu HTTP Connector không bind được cổng, có thể do cổng đang bị chiếm hoặc cấu hình protocol sai. Nếu Connector nhận request nhưng ứng dụng ở một Host không được chọn, cần kiểm tra Engine và Host thay vì chỉ kiểm tra cổng.
+Service helps separate errors at the connection-acceptance layer from errors in the application tree. If an HTTP Connector cannot bind a port, the cause might be a port conflict or an invalid protocol configuration. If the Connector accepts requests but an application on a particular Host is not selected, check Engine and Host rather than checking only the port.
 
-## 4. Engine: Container gốc định tuyến theo Host
+## 4. Engine: Root Container Routing by Host
 
-Engine là Container cấp cao nhất trong cây Container của một Service. Connector của Service chuyển request đến Engine. Engine đọc thông tin host trong request, chọn Host phù hợp và chuyển request xuống Host đó.
+Engine is the highest-level Container in a Service's Container tree. A Service's Connectors pass requests to the Engine. Engine reads the host information from the request, selects the matching Host, and forwards the request to that Host.
 
-Engine thường có thuộc tính defaultHost. Nếu tên host của request không khớp một Host được cấu hình, Engine có thể dùng defaultHost theo quy tắc của Tomcat. Vì vậy, cấu hình defaultHost cần trỏ đến Host hợp lệ.
+Engine typically has a defaultHost attribute. If the request's host name does not match any configured Host, Engine can fall back to defaultHost according to Tomcat's rules. Therefore, defaultHost must point to a valid Host.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Engine name="Catalina" defaultHost="localhost">
@@ -120,23 +120,23 @@ Ví dụ:
 </Engine>
 ~~~
 
-Engine có thể chứa các Valve ở cấp Engine để xử lý request ở phạm vi rộng, ví dụ ghi log hoặc áp dụng một chính sách chung. Engine cũng tham gia vòng đời của các Host con. Khi Engine khởi động, nó khởi động các Container con theo cơ chế lifecycle của Tomcat; khi dừng, nó điều phối việc dừng cây con.
+Engine can contain Engine-level Valves to process requests broadly, such as logging or enforcing a shared policy. Engine also participates in the lifecycle of its child Hosts. When Engine starts, it starts child Containers via Tomcat's lifecycle mechanism; when stopping, it coordinates stopping the subtree.
 
-Engine thường là điểm thích hợp để đặt cấu hình dùng chung cho nhiều Host trong cùng Service. Tuy nhiên, thay đổi ở Engine có thể ảnh hưởng tất cả ứng dụng bên dưới, vì vậy cần đánh giá phạm vi tác động trước khi triển khai.
+Engine is often a suitable place for configuration shared across multiple Hosts in the same Service. However, changes at the Engine level can affect all applications underneath, so evaluate the blast radius before deploying.
 
-## 5. Host: virtual host và nhóm ứng dụng
+## 5. Host: Virtual Host and Application Group
 
-Host đại diện cho một virtual host trong Tomcat. Nó cho phép một Engine phục vụ nhiều tên miền hoặc hostname khác nhau. Engine chọn Host dựa trên tên host trong request HTTP, sau đó Host định tuyến đến Context tương ứng.
+Host represents a virtual host in Tomcat. It allows one Engine to serve multiple distinct domain names or hostnames. Engine chooses a Host based on the host name in the HTTP request, and Host then routes to the corresponding Context.
 
-Ví dụ, cùng một Tomcat có thể phục vụ:
+For example, the same Tomcat instance can serve:
 
-- **shop.example.com** với các ứng dụng cửa hàng.
-- **admin.example.com** với ứng dụng quản trị.
-- **api.example.com** với các API.
+- **shop.example.com** with storefront applications.
+- **admin.example.com** with administrative applications.
+- **api.example.com** with APIs.
 
-Mỗi Host có thể có appBase riêng, nơi Tomcat tìm các ứng dụng được triển khai. HostConfig là một lifecycle listener quan trọng thường được dùng để triển khai ứng dụng từ appBase khi Host khởi động và theo dõi việc triển khai tự động nếu được bật.
+Each Host can have its own appBase, where Tomcat looks for deployed applications. HostConfig is an important lifecycle listener commonly used to deploy applications from appBase when Host starts and monitor automatic deployment if enabled.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Host name="shop.example.com"
@@ -146,33 +146,33 @@ Ví dụ:
 </Host>
 ~~~
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-- **name:** tên host mà Engine dùng để đối chiếu với request.
-- **appBase:** thư mục chứa các web application được triển khai cho Host.
-- **unpackWARs:** có giải nén WAR khi triển khai hay không.
-- **autoDeploy:** có theo dõi thay đổi ứng dụng khi Tomcat đang chạy hay không; hành vi cụ thể phụ thuộc cấu hình Host và deployer.
-- **deployOnStartup:** có triển khai ứng dụng khi Host khởi động hay không.
+- **name:** host name that Engine matches against requests.
+- **appBase:** directory containing web applications deployed for the Host.
+- **unpackWARs:** whether to unpack WAR files upon deployment.
+- **autoDeploy:** whether to watch for application changes while Tomcat is running; exact behavior depends on Host configuration and deployer.
+- **deployOnStartup:** whether to deploy applications when Host starts.
 
-Không nên bật autoDeploy hoặc reloadable một cách tùy tiện trong production. Theo dõi file và tự reload có thể tạo tải I/O, thay đổi ứng dụng ngoài quy trình release hoặc gây gián đoạn khi có file được cập nhật không đồng bộ.
+Do not enable autoDeploy or reloadable indiscriminately in production. File watching and automatic reloading can generate I/O load, alter applications outside the release process, or cause disruptions when files are updated asynchronously.
 
-Host cũng có thể chứa Valve và listener. Cấu hình ở Host có thể tác động mọi Context thuộc Host đó, chẳng hạn access log theo virtual host hoặc cơ chế triển khai ứng dụng.
+Host can also contain Valves and listeners. Host-level configuration can affect all Contexts belonging to that Host, such as per-virtual-host access logs or application deployment behavior.
 
-## 6. Context: vòng đời của một web application
+## 6. Context: Lifecycle of a Web Application
 
-Context đại diện cho một web application. Đây là cấp mà cấu hình triển khai, classloader, tài nguyên, session, ServletContext và servlet của ứng dụng được quản lý.
+Context represents a web application. This is the level where deployment configuration, classloader, resources, sessions, ServletContext, and application servlets are managed.
 
-Một Context thường có:
+A Context typically has:
 
-- **Context path:** tiền tố URL để truy cập ứng dụng.
-- **DocBase:** thư mục hoặc WAR chứa nội dung ứng dụng.
-- **Web application classloader:** nạp lớp của ứng dụng và các thư viện đi kèm.
-- **ServletContext:** môi trường chia sẻ thông tin và tài nguyên trong phạm vi ứng dụng.
-- **Manager và session:** quản lý session của ứng dụng theo cấu hình.
-- **Pipeline và Valve:** xử lý ở phạm vi Context trước khi request tới servlet.
-- **Các Wrapper:** đại diện cho servlet được ánh xạ trong ứng dụng.
+- **Context path:** URL prefix for accessing the application.
+- **DocBase:** directory or WAR containing the application's content.
+- **Web application classloader:** loads the application's classes and bundled libraries.
+- **ServletContext:** shared environment for information and resources scoped to the application.
+- **Manager and sessions:** manages the application's sessions according to configuration.
+- **Pipeline and Valves:** Context-scoped processing before the request reaches a servlet.
+- **Wrappers:** represent the servlets mapped inside the application.
 
-Ví dụ về quan hệ Context:
+Example of Context relationship:
 
 ~~~xml
 <Host name="localhost" appBase="webapps">
@@ -182,15 +182,15 @@ Ví dụ về quan hệ Context:
 </Host>
 ~~~
 
-Đây là ví dụ giải thích thuộc tính, không phải khuyến nghị đặt mọi Context trực tiếp trong server.xml. Với triển khai thông thường, Tomcat khuyến nghị quản lý Context qua file context descriptor riêng dưới conf/Catalina/localhost hoặc qua cấu trúc ứng dụng; tránh chỉnh server.xml cho từng ứng dụng nếu không cần thiết. Quy tắc đặt tên file descriptor, path và docBase cần tuân theo phiên bản Tomcat đang dùng.
+This example explains the attributes, not a recommendation to place every Context directly inside server.xml. For normal deployments, Tomcat recommends managing Contexts via separate context descriptor files under conf/Catalina/localhost or via application structure; avoid editing server.xml for individual applications unless necessary. Rules for naming descriptor files, path, and docBase must follow the Tomcat version in use.
 
-Context path xác định tiền tố URL. Ví dụ Context có path /inventory sẽ nhận URL bắt đầu bằng /inventory. Ứng dụng ROOT có context path rỗng và được truy cập trực tiếp từ root của Host.
+The Context path determines the URL prefix. For example, a Context with path /inventory receives URLs starting with /inventory. The ROOT application has an empty context path and is accessed directly from the Host's root.
 
-Khi Context khởi động, Tomcat thiết lập môi trường web application, khởi tạo các thành phần cần thiết, gọi lifecycle listener của ServletContext và nạp các servlet được cấu hình load-on-startup. Servlet không có load-on-startup có thể được nạp khi request đầu tiên yêu cầu nó. Vì vậy Context ở trạng thái STARTED không nhất thiết có nghĩa mọi servlet đã được khởi tạo trước request đầu tiên.
+When Context starts, Tomcat sets up the web application environment, initializes required components, invokes ServletContext lifecycle listeners, and loads servlets configured with load-on-startup. Servlets without load-on-startup may be loaded when the first request requires them. Hence a Context in the STARTED state does not necessarily mean every servlet has been initialized before the first request.
 
-## 7. Cây cấu hình và đường đi của request
+## 7. Configuration Tree and Request Path
 
-Quan hệ vòng đời và quan hệ xử lý request có liên hệ trực tiếp. Tuy nhiên, khi đọc cấu hình cần nhớ Connector không phải Container con của Engine.
+Lifecycle relationships and request-processing relationships are directly connected. However, when reading configuration, remember that Connector is not a child Container of Engine.
 
 ~~~mermaid
 flowchart TB
@@ -205,7 +205,7 @@ flowchart TB
     H2 --> X3["Context: /console"]
 ~~~
 
-Đường đi request có thể mô tả riêng:
+The request path can be illustrated separately:
 
 ~~~mermaid
 flowchart LR
@@ -217,29 +217,29 @@ flowchart LR
     W --> A["Application logic"]
 ~~~
 
-Các bước chính:
+Main steps:
 
-1. Connector nhận kết nối và phân tích request theo protocol.
-2. Connector chuyển request đến Engine của Service.
-3. Engine chọn Host theo hostname, hoặc defaultHost nếu phù hợp.
-4. Host chọn Context dựa trên context path.
-5. Context chọn Wrapper theo servlet mapping.
-6. Servlet thực thi và gọi các thành phần nghiệp vụ cần thiết.
+1. Connector accepts the connection and parses the request according to the protocol.
+2. Connector passes the request to the Service's Engine.
+3. Engine selects the Host by hostname, or defaultHost if appropriate.
+4. Host selects the Context based on the context path.
+5. Context selects the Wrapper by servlet mapping.
+6. The servlet executes and invokes the necessary business logic components.
 
-Ví dụ client gửi:
+For example, the client sends:
 
 ~~~http
 GET /catalog/items/42 HTTP/1.1
 Host: shop.example.com
 ~~~
 
-Nếu Engine có Host shop.example.com và Host đó có Context /catalog, request được đưa đến ứng dụng tương ứng. Context sau đó ánh xạ phần đường dẫn còn lại đến servlet/controller theo cấu hình ứng dụng. Nếu Host hoặc Context không khớp, request có thể nhận 404 hoặc được xử lý bởi default host tùy cấu hình.
+If Engine has Host shop.example.com and that Host has Context /catalog, the request is routed to the corresponding application. Context then maps the remaining path to a servlet/controller according to the application's configuration. If Host or Context does not match, the request may receive a 404 or be handled by the default host depending on configuration.
 
-## 8. Trình tự vòng đời: init, start, stop và destroy
+## 8. Lifecycle Sequence: init, start, stop, and destroy
 
-Các thành phần Tomcat triển khai mô hình Lifecycle. LifecycleBase cung cấp cơ chế quản lý trạng thái và phát lifecycle event; các lớp cụ thể như StandardServer, StandardService và các Container triển khai công việc tương ứng ở từng cấp.
+Tomcat components implement the Lifecycle model. LifecycleBase provides state management and lifecycle event firing; concrete classes such as StandardServer, StandardService, and Containers implement the work at each level.
 
-Có thể hình dung vòng đời tổng quát:
+The general lifecycle can be visualized as:
 
 ~~~text
 NEW
@@ -256,136 +256,136 @@ STOPPING_PREP -> STOPPING -> STOPPED
                               v
 DESTROYING -> DESTROYED
 
-Một lỗi lifecycle có thể đưa thành phần vào trạng thái FAILED.
+A lifecycle error can move the component into the FAILED state.
 ~~~
 
-Tên trạng thái cụ thể và các chuyển tiếp trung gian phụ thuộc Lifecycle implementation. Đây là mô hình khái quát để hiểu thứ tự công việc, không phải cam kết mọi thành phần đều phát cùng tập event theo một thứ tự giống hệt nhau.
+Exact state names and intermediate transitions depend on the Lifecycle implementation. This is a general model to understand task ordering, not a guarantee that every component emits the exact same set of events in the exact same order.
 
-### 8.1. Khởi tạo (init)
+### 8.1. Initialization (init)
 
-Ở giai đoạn init, Tomcat chuẩn bị các đối tượng và tài nguyên cần thiết nhưng chưa nhận traffic như một server đã khởi động hoàn chỉnh.
+In the init phase, Tomcat prepares required objects and resources, but does not yet accept traffic as a fully started server.
 
-Trình tự khái quát:
+General sequence:
 
-1. Server khởi tạo các Service.
-2. Service khởi tạo Engine và các Connector.
-3. Engine, Host và Context khởi tạo các thành phần Container con theo quan hệ lifecycle.
-4. Các thành phần kiểm tra cấu hình, chuẩn bị pipeline, listener và tài nguyên cần thiết.
+1. Server initializes Services.
+2. Service initializes Engine and Connectors.
+3. Engine, Host, and Context initialize child Container components according to lifecycle relationships.
+4. Components validate configuration and prepare pipelines, listeners, and required resources.
 
-Một lỗi cấu hình XML, class không tìm thấy hoặc tài nguyên không truy cập được có thể làm một thành phần init thất bại. Hãy tìm exception đầu tiên trong log khởi động, vì các lỗi sau có thể chỉ là hệ quả.
+An XML configuration error, missing class, or inaccessible resource can cause a component's init to fail. Look for the first exception in the startup logs, as subsequent errors may merely be consequences.
 
-### 8.2. Khởi động (start)
+### 8.2. Startup (start)
 
-Khi Server start, nó điều phối start xuống các Service. Service khởi động Engine và sau đó khởi động các Connector theo cơ chế của StandardService. Engine tiếp tục khởi động Host; Host khởi động hoặc triển khai các Context; Context thiết lập môi trường web application.
+When Server starts, it coordinates start down to the Services. Service starts Engine and then starts Connectors according to StandardService's mechanism. Engine proceeds to start Hosts; Host starts or deploys Contexts; Context sets up the web application environment.
 
-Trình tự khái quát:
+General sequence:
 
-1. Server chuyển sang quá trình STARTING và yêu cầu các Service start.
-2. Service start Engine để cây Container sẵn sàng xử lý request.
-3. Engine start các Host; Host triển khai và start các Context.
-4. Context chạy các bước cấu hình ứng dụng, gọi ServletContextListener và nạp các servlet có load-on-startup.
-5. Service start Connector để tiếp nhận kết nối theo cấu hình.
-6. Khi các thành phần cần thiết đã sẵn sàng, trạng thái lifecycle chuyển sang STARTED.
+1. Server transitions into STARTING and instructs Services to start.
+2. Service starts Engine so the Container tree is ready to process requests.
+3. Engine starts Hosts; Hosts deploy and start Contexts.
+4. Context executes application configuration steps, invokes ServletContextListeners, and loads load-on-startup servlets.
+5. Service starts Connectors to accept connections as configured.
+6. When required components are ready, lifecycle state transitions to STARTED.
 
-Thứ tự chính xác của listener và công việc nội bộ phụ thuộc phiên bản, HostConfig, ContextConfig và cấu hình triển khai. Điểm cần nhớ về kiến trúc là Service phối hợp Engine với Connector; Engine/Host/Context quản lý cây web application.
+The exact order of listeners and internal work depends on version, HostConfig, ContextConfig, and deployment configuration. The architectural takeaway is that Service coordinates Engine with Connectors; Engine/Host/Context manage the web application tree.
 
-Không nên chỉ dựa vào thông báo “Tomcat started” để kết luận mọi ứng dụng đều khỏe. Một Context có thể triển khai lỗi trong khi tiến trình Tomcat vẫn chạy; readiness check nên kiểm tra các ứng dụng và dependency quan trọng theo yêu cầu hệ thống.
+Do not rely solely on a "Tomcat started" message to conclude every application is healthy. A Context may fail deployment while the Tomcat process keeps running; readiness checks should verify critical applications and dependencies according to system requirements.
 
-### 8.3. Dừng (stop)
+### 8.3. Shutdown (stop)
 
-Khi Server nhận yêu cầu shutdown, nó điều phối stop đến các Service. Service ngừng tiếp nhận request mới qua các Connector và dừng cây Engine/Container theo quy trình của phiên bản Tomcat.
+When Server receives a shutdown request, it coordinates stop to the Services. Service stops accepting new requests via Connectors and stops the Engine/Container tree according to the Tomcat version's procedure.
 
-Ở cấp web application, Context dừng các thành phần của ứng dụng. Các callback như ServletContextListener.contextDestroyed và Servlet.destroy được gọi theo hợp đồng tương ứng khi thành phần đã được khởi tạo. Tài nguyên ứng dụng cần được đóng đúng cách: executor do ứng dụng tạo, scheduler, connection, file handle và thread riêng.
+At the web application level, Context stops the application's components. Callbacks such as ServletContextListener.contextDestroyed and Servlet.destroy are invoked according to their respective contracts if the component was initialized. Application resources must be closed properly: application-created executors, schedulers, connections, file handles, and custom threads.
 
-Một quy trình dừng tốt cần:
+A good stop procedure should:
 
-- Ngừng hoặc hạn chế nhận request mới.
-- Cho các request đang xử lý có thời gian hoàn tất trong giới hạn graceful shutdown được cấu hình.
-- Dừng Context và giải phóng tài nguyên ứng dụng.
-- Dừng Connector, Engine và các thành phần còn lại.
-- Ghi log trạng thái dừng để có thể xác nhận hoàn tất.
+- Stop or restrict accepting new requests.
+- Give in-flight requests time to finish within the configured graceful shutdown limit.
+- Stop Context and release application resources.
+- Stop Connectors, Engine, and remaining components.
+- Log the stopped status so completion can be confirmed.
 
-Không nên giả định mọi request đang chạy đều chắc chắn được hoàn tất khi shutdown. Nếu timeout của service manager hoặc container ngắn hơn thời gian xử lý request, tiến trình có thể bị kill trước khi hoàn tất. Ứng dụng nên xử lý shutdown hook/lifecycle callback nhanh, có giới hạn và không bắt đầu công việc nền mới khi đang dừng.
+Do not assume every in-flight request is guaranteed to finish during shutdown. If the service manager's or container's timeout is shorter than the request processing time, the process may be killed before completion. Applications should keep shutdown hooks/lifecycle callbacks fast and bounded, and not start new background work while stopping.
 
-### 8.4. Giải phóng (destroy)
+### 8.4. Destruction (destroy)
 
-Destroy giải phóng tài nguyên và trạng thái cấu hình của các thành phần sau khi đã dừng. Server điều phối destroy xuống Service; Service giải phóng Engine và Connector; cây Container giải phóng Host, Context và các thành phần con.
+Destroy releases resources and configuration state of components after they have stopped. Server coordinates destroy down to Services; Service destroys Engine and Connectors; the Container tree destroys Hosts, Contexts, and child components.
 
-Destroy khác stop ở mục đích:
+Destroy differs from stop in purpose:
 
-- Stop đưa thành phần ra khỏi trạng thái hoạt động.
-- Destroy giải phóng tài nguyên gắn với vòng đời của đối tượng.
+- Stop takes the component out of the active operating state.
+- Destroy releases resources tied to the object's lifecycle.
 
-Một đối tượng đã destroy thường không được tái sử dụng như thể chưa từng khởi tạo. Khi cần khởi chạy lại, cách thông thường là dùng lifecycle transition được hỗ trợ hoặc tạo lại instance theo quy trình quản lý của Tomcat.
+A destroyed object is generally not reused as if it had never been initialized. When a restart is needed, the standard approach is to use supported lifecycle transitions or recreate instances through Tomcat's management process.
 
-## 9. Lifecycle event và listener
+## 9. Lifecycle Events and Listeners
 
-Tomcat phát các lifecycle event để thành phần khác có thể phản ứng khi một đối tượng được init, start, stop hoặc destroy. Các listener có thể gắn với Server, Service, Engine, Host hoặc Context tùy loại listener và phạm vi cấu hình.
+Tomcat emits lifecycle events so other components can react when an object is initialized, started, stopped, or destroyed. Listeners can be attached to Server, Service, Engine, Host, or Context depending on the listener type and configuration scope.
 
-Một số nhóm event thường gặp trong mô hình Lifecycle:
+Common event groups in the Lifecycle model:
 
-- before_init và after_init.
-- before_start, start và after_start.
-- before_stop, stop và after_stop.
-- before_destroy và after_destroy.
-- periodic cho công việc định kỳ ở một số Container.
+- before_init and after_init.
+- before_start, start, and after_start.
+- before_stop, stop, and after_stop.
+- before_destroy and after_destroy.
+- periodic for periodic tasks on certain Containers.
 
-Tên event cụ thể và thời điểm phát phải đối chiếu với Lifecycle API của phiên bản Tomcat. Không nên xây logic ứng dụng dựa trên giả định rằng mọi listener ở mọi cấp sẽ nhận mọi event.
+Exact event names and firing times must be checked against the Lifecycle API of the Tomcat version. Do not build application logic assuming every listener at every level receives every event.
 
-Ở cấp ứng dụng web, Servlet API có các callback riêng:
+At the web application level, the Servlet API has its own callbacks:
 
-- ServletContextListener.contextInitialized khi web application khởi tạo.
-- ServletContextListener.contextDestroyed khi web application dừng.
-- Servlet.init khi servlet được khởi tạo.
-- Servlet.destroy khi servlet được hủy.
+- ServletContextListener.contextInitialized when the web application initializes.
+- ServletContextListener.contextDestroyed when the web application stops.
+- Servlet.init when a servlet is initialized.
+- Servlet.destroy when a servlet is destroyed.
 
-Các callback này thuộc vòng đời web application và servlet; chúng không đồng nghĩa với toàn bộ vòng đời Server. Ví dụ, reload một Context có thể gọi lại callback của ứng dụng đó trong khi Server và Service vẫn hoạt động.
+These callbacks belong to the web application and servlet lifecycle; they are not synonymous with the entire Server lifecycle. For instance, reloading a Context can re-invoke callbacks for that application while Server and Service remain running.
 
-## 10. Phạm vi tác động khi restart hoặc reload
+## 10. Blast Radius When Restarting or Reloading
 
-Hiểu cây thành phần giúp chọn thao tác có phạm vi nhỏ nhất phù hợp với sự cố.
+Understanding the component tree helps choose the smallest-scope action appropriate for an incident.
 
-| Thao tác | Phạm vi thường bị tác động | Ví dụ tình huống |
+| Action | Typical Scope Affected | Example Scenario |
 |---|---|---|
-| Restart toàn Server/Tomcat process | Tất cả Service, Connector, Engine, Host và Context trong JVM | Nâng JDK, thay cấu hình cấp Server hoặc xử lý lỗi tiến trình |
-| Restart một Service theo cơ chế quản trị hỗ trợ | Engine và các Connector thuộc Service đó | Tách nhóm endpoint/giao thức trong cấu hình nhiều Service |
-| Restart/reload một Context | Một web application | Triển khai bản WAR mới hoặc cập nhật cấu hình riêng ứng dụng |
-| Reload một Host hoặc thay đổi cấu hình Host | Các Context thuộc Host có thể bị ảnh hưởng | Thay appBase hoặc cấu hình virtual host |
-| Thay cấu hình Connector | Kết nối đi qua Connector đó | Cổng, TLS, protocol hoặc giới hạn kết nối |
+| Restart entire Server/Tomcat process | All Services, Connectors, Engines, Hosts, and Contexts in the JVM | JDK upgrade, Server-level config change, or process-level failure |
+| Restart one Service via supported management mechanism | That Service's Engine and Connectors | Isolating endpoint/protocol groups in multi-Service configs |
+| Restart/reload one Context | A single web application | Deploying a new WAR or updating app-specific config |
+| Reload a Host or change Host config | Contexts belonging to that Host may be affected | Changing appBase or virtual host configuration |
+| Change Connector configuration | Connections passing through that Connector | Port, TLS, protocol, or connection limits |
 
-Không phải mọi thao tác reload đều được hỗ trợ qua cùng một giao diện quản trị hoặc đều không gián đoạn. Cách triển khai và mức độ an toàn phụ thuộc phiên bản Tomcat, loại cấu hình, trạng thái request và công cụ điều phối. Thay đổi server.xml thường cần restart Tomcat để áp dụng chắc chắn; thay đổi ứng dụng có thể được Host deployer hoặc Manager xử lý theo cấu hình.
+Not every reload action is supported through the same management interface or is non-disruptive. Implementation and safety depend on Tomcat version, configuration type, request state, and orchestration tools. Changes to server.xml generally require a Tomcat restart to take effect reliably; application changes may be handled by the Host deployer or Manager depending on configuration.
 
-Reload Context có thể tạo lại classloader ứng dụng, đóng session hoặc làm gián đoạn request đang chạy. Nếu ứng dụng tạo thread, ThreadLocal, JDBC driver hoặc tài nguyên static mà không giải phóng, reload lặp lại có thể gây classloader leak và giữ lại bộ nhớ.
+Reloading a Context can recreate the application classloader, close sessions, or interrupt in-flight requests. If the application creates threads, ThreadLocals, JDBC drivers, or static resources without releasing them, repeated reloads can cause classloader leaks and retain memory.
 
-## 11. Chẩn đoán lỗi theo cấp lifecycle
+## 11. Diagnosing Errors by Lifecycle Level
 
-Khi Tomcat không hoạt động như mong đợi, hãy xác định thành phần đầu tiên không đạt trạng thái mong muốn:
+When Tomcat does not behave as expected, identify the first component that failed to reach its desired state:
 
-| Triệu chứng | Cấp cần kiểm tra trước | Bằng chứng |
+| Symptom | Level to Check First | Evidence |
 |---|---|---|
-| JVM chạy nhưng Tomcat không start | Server / cấu hình gốc | catalina log, parse server.xml, exception khi init |
-| Service không start | Service, Engine hoặc Connector | connector bind error, Engine init/start failure |
-| Cổng không lắng nghe | Connector | port conflict, bind address, protocol và TLS |
-| Host không được chọn | Engine / Host | Host name, defaultHost, request Host header |
-| Một ứng dụng không truy cập được | Host / Context | deploy log, appBase, context path, WAR và Context state |
-| Context start nhưng endpoint 404 | Context / Wrapper / ứng dụng | servlet mapping, filter, route và application log |
-| Ứng dụng lỗi khi dừng hoặc reload | Context / ứng dụng | callback destroy, thread còn sống, resource cleanup và classloader |
-| Toàn bộ Tomcat dừng bất thường | JVM / Server / Service | process exit, OOM, shutdown signal, fatal error và system log |
+| JVM runs but Tomcat does not start | Server / root configuration | catalina log, server.xml parsing, init exception |
+| Service fails to start | Service, Engine, or Connector | connector bind error, Engine init/start failure |
+| Port is not listening | Connector | port conflict, bind address, protocol, and TLS |
+| Host is not selected | Engine / Host | Host name, defaultHost, request Host header |
+| One application is unreachable | Host / Context | deploy log, appBase, context path, WAR, and Context state |
+| Context starts but endpoint returns 404 | Context / Wrapper / application | servlet mapping, filter, route, and application log |
+| Application errors on stop or reload | Context / application | destroy callbacks, live threads, resource cleanup, and classloader |
+| Entire Tomcat stops unexpectedly | JVM / Server / Service | process exit, OOM, shutdown signal, fatal error, and system log |
 
-Các bước điều tra thực tế:
+Practical investigation steps:
 
-1. Xác định tiến trình JVM có tồn tại và đúng CATALINA_BASE hay không.
-2. Đọc log từ thời điểm start để tìm lỗi đầu tiên.
-3. Xác nhận Server và Service đã khởi tạo/khởi động.
-4. Kiểm tra từng Connector có bind đúng cổng và địa chỉ không.
-5. Kiểm tra Engine chọn đúng Host theo hostname.
-6. Kiểm tra Host đã deploy Context và Context đã ở trạng thái hoạt động.
-7. Kiểm tra servlet mapping, filter và log ứng dụng.
-8. Khi stop/reload lỗi, kiểm tra callback destroy, thread và tài nguyên chưa giải phóng.
+1. Verify whether the JVM process exists and uses the right CATALINA_BASE.
+2. Read logs from startup time to find the first error.
+3. Confirm Server and Service initialized/started.
+4. Check whether each Connector bound the right port and address.
+5. Check whether Engine selects the right Host by hostname.
+6. Check whether Host deployed the Context and Context is active.
+7. Check servlet mappings, filters, and application logs.
+8. On stop/reload errors, check destroy callbacks, threads, and unreleased resources.
 
-## 12. Thực hành đọc cấu trúc server.xml
+## 12. Practice Reading server.xml Structure
 
-Ví dụ sau minh họa quan hệ Server → Service → Engine → Host. Connector là phần tử con trực tiếp của Service:
+The following example illustrates the Server → Service → Engine → Host relationship. Connector is a direct child element of Service:
 
 ~~~xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -405,19 +405,19 @@ Ví dụ sau minh họa quan hệ Server → Service → Engine → Host. Connec
 </Server>
 ~~~
 
-Trong ví dụ này, Tomcat có một Server chứa Service tên Catalina. Service có một HTTP Connector và một Engine. Engine có Host localhost. Host triển khai các web application trong appBase webapps. Mỗi ứng dụng được triển khai trở thành một Context; các servlet của ứng dụng được quản lý bên dưới Context.
+In this example, Tomcat has one Server containing a Service named Catalina. The Service has one HTTP Connector and one Engine. The Engine has Host localhost. The Host deploys web applications under appBase webapps. Each deployed application becomes a Context; the application's servlets are managed beneath the Context.
 
-Khi đọc server.xml, hãy lần lượt trả lời:
+When reading server.xml, answer in order:
 
-1. Có bao nhiêu Server và Service trong cấu hình instance?
-2. Mỗi Service có Connector nào và Engine nào?
-3. Engine dùng defaultHost nào?
-4. Có những Host nào và appBase của từng Host ở đâu?
-5. Ứng dụng nào được triển khai thành Context, context path là gì?
-6. Connector, Engine, Host hoặc Context có listener/Valve đặc biệt nào làm thay đổi hành vi?
+1. How many Servers and Services are in the instance configuration?
+2. Which Connectors and which Engine does each Service have?
+3. Which defaultHost does the Engine use?
+4. Which Hosts exist and where is each Host's appBase?
+5. Which applications are deployed as Contexts, and what are their context paths?
+6. Do Connector, Engine, Host, or Context have special listeners/Valves that alter behavior?
 
-Không nên sao chép nguyên ví dụ này vào production mà chưa đối chiếu phiên bản, quyền file, TLS, network exposure, shutdown port và chính sách deploy. Cấu hình thực tế có thể chứa Executor, Realm, Valve, listener, Resource và các thành phần khác.
+Do not copy this example verbatim into production without verifying version, file permissions, TLS, network exposure, shutdown port, and deploy policy. Real configurations may contain Executors, Realms, Valves, listeners, Resources, and other components.
 
-## Kết luận
+## Conclusion
 
-Server quản lý toàn bộ Tomcat instance; Service nhóm một Engine với các Connector; Engine định tuyến request đến Host; Host đại diện virtual host và quản lý các Context; Context là vòng đời của một web application. Khi khởi tạo và khởi động, lifecycle được điều phối từ cấp cao xuống các thành phần con để chuẩn bị Container trước khi tiếp nhận traffic. Khi dừng và destroy, Tomcat dừng xử lý, giải phóng ứng dụng và thu hồi tài nguyên theo cây lifecycle. Nắm rõ cấu trúc này giúp đọc server.xml, xác định phạm vi tác động của thay đổi và khoanh vùng lỗi tại đúng cấp thay vì restart toàn bộ Tomcat cho mọi sự cố.
+Server manages the entire Tomcat instance; Service groups one Engine with Connectors; Engine routes requests to Hosts; Host represents a virtual host and manages Contexts; Context is the lifecycle of a web application. During initialization and startup, lifecycles are coordinated from the top level down to child components to prepare Containers before accepting traffic. During stop and destroy, Tomcat halts processing, shuts down applications, and reclaims resources along the lifecycle tree. Mastering this structure helps you read server.xml, scope the blast radius of changes, and isolate failures at the right layer instead of restarting all of Tomcat for every incident.

@@ -1,39 +1,39 @@
-# Phân phối cấu hình tập trung và giới hạn phụ thuộc khi khởi động
+# Centralized Configuration Distribution and Minimizing Startup Dependencies
 
-> **Bối cảnh:** Software Architecture · Microservices · Cấu hình và bí mật  
-> **Mục tiêu:** Thiết kế cách phân phối cấu hình nhất quán cho nhiều dịch vụ, đồng thời kiểm soát rủi ro khi Config Server, Secret Manager hoặc mạng chưa sẵn sàng lúc ứng dụng khởi động.
+> **Context:** Software Architecture · Microservices · Configuration and Secrets  
+> **Objective:** Design consistent configuration distribution across multiple services while controlling risks when the Config Server, Secret Manager, or network is unavailable at application startup.
 
-## 1. Vì sao quản lý tập trung có thể tạo phụ thuộc khởi động?
+## 1. Why Can Centralized Management Create Startup Dependencies?
 
-Giả sử một hệ thống thương mại điện tử gồm **Order Service**, **Payment Service**, **Inventory Service** và **Notification Service**. Mỗi dịch vụ cần cấu hình theo môi trường: URL kết nối, timeout, giới hạn retry, tên topic, ngưỡng nghiệp vụ, feature flag, chứng chỉ và bí mật.
+Consider an e-commerce system composed of **Order Service**, **Payment Service**, **Inventory Service**, and **Notification Service**. Each service needs environment-specific configuration: connection URLs, timeouts, retry limits, topic names, business thresholds, feature flags, certificates, and secrets.
 
-Khi đặt từng giá trị thủ công trong từng container, người vận hành khó biết phiên bản nào đang chạy, ai đã thay đổi và vì sao hai instance xử lý khác nhau. **Quản lý cấu hình tập trung** giúp thống nhất nguồn dữ liệu, phân quyền, theo dõi thay đổi, xác thực và phân phối phiên bản.
+When values are set manually inside each container, operators struggle to see which version is running, who changed what, and why two instances behave differently. **Centralized configuration management** unifies the data source, access control, change tracking, validation, and version distribution.
 
-Tuy nhiên, nếu mọi Pod đều phải kết nối Config Server trước khi tạo application context, **Config Server trở thành phụ thuộc cứng khi khởi động**. Khi một node bị mất hoặc cluster autoscale đúng lúc Config Server ngừng hoạt động, các Pod mới có thể không lên được dù Pod cũ đang chạy bình thường với cấu hình đã tải.
+However, if every Pod must connect to the Config Server before creating its application context, **the Config Server becomes a hard startup dependency**. If a node fails or the cluster autoscales while the Config Server is down, new Pods may fail to start even though existing Pods continue running fine with previously loaded configuration.
 
-> **Phân biệt quan trọng:** Config Server không nằm trên đường phục vụ mỗi request nhưng vẫn có thể quyết định **khả năng khởi động và thay thế instance**. Đó là rủi ro về khả năng phục hồi mà chỉ kiểm thử request khi hệ thống đã chạy sẽ không phát hiện.
+> **Key distinction:** Even though the Config Server is not on the per-request serving path, it can still dictate **the ability to start and replace instances**. That is a resilience risk that testing requests only while the system is already up will miss.
 
-Mục tiêu kiến trúc là **centralized governance** nhưng không bắt buộc mọi ứng dụng phải phụ thuộc trực tiếp vào một remote configuration endpoint trong mọi giai đoạn vận hành.
+The architectural goal is **centralized governance** without forcing every application to depend directly on a remote configuration endpoint during every operational phase.
 
-## 2. Phân loại cấu hình trước khi chọn cơ chế phân phối
+## 2. Classifying Configuration Before Choosing a Distribution Mechanism
 
-Không nên coi mọi giá trị là cùng một loại dữ liệu.
+Not all values should be treated as the same kind of data.
 
-| Loại | Ví dụ | Đặc điểm | Hướng phân phối |
+| Category | Examples | Characteristics | Distribution Direction |
 |---|---|---|---|
-| **Cấu hình triển khai ổn định** | Service name, region, port, endpoint nền tảng | Ít thay đổi theo từng release | Deployment manifest, env, file gắn version |
-| **Cấu hình hành vi** | HTTP timeout, retry budget, batch size | Có thể làm thay đổi nghiệp vụ | Config repository có schema và rollout |
-| **Feature flag** | Bật checkout flow mới cho 10% khách hàng | Thay đổi thường xuyên, theo cohort | Flag SDK/service có cache và fallback |
-| **Bí mật** | Database password, API credential, private key | Nhạy cảm, có quyền đọc và vòng đời rotation | Secret Manager hoặc secret provision được bảo vệ |
-| **Policy bảo mật** | Issuer/audience tin cậy, yêu cầu MFA, denylist | Thiếu/sai có thể tạo lỗ hổng | Nguồn xác thực, validation và fail-closed |
-| **Service discovery động** | Danh sách instance Order API còn healthy | Thay đổi theo topology | DNS, service discovery, mesh |
-| **Dữ liệu nghiệp vụ** | Tồn kho, giá đơn, trạng thái thanh toán | Là nguồn sự thật giao dịch | Database/domain service, không đưa vào Config Server |
+| **Stable deployment config** | Service name, region, port, platform endpoints | Changes infrequently per release | Deployment manifests, env, versioned files |
+| **Behavioral config** | HTTP timeouts, retry budgets, batch sizes | Can alter business behavior | Schema-validated config repository with rollout |
+| **Feature flags** | Enable new checkout flow for 10% of customers | Changes frequently, per cohort | Flag SDK/service with cache and fallback |
+| **Secrets** | Database passwords, API credentials, private keys | Sensitive, governed by read permissions and rotation | Secret Manager or protected secret provisioning |
+| **Security policies** | Trusted issuer/audience, MFA requirements, denylist | Missing/wrong values create vulnerabilities | Authenticated source, validation, fail-closed |
+| **Dynamic service discovery** | Healthy Order API instances | Changes with topology | DNS, service discovery, mesh |
+| **Business data** | Inventory levels, order prices, payment state | Transactional source of truth | Databases/domain services, never Config Server |
 
-**Cấu hình thường không đồng nghĩa với bí mật.** Các timeout có thể nằm trong Git repository; mật khẩu và private key cần cơ chế quản lý riêng. Mã hóa một secret trong Git chưa đủ nếu không xác định rõ quyền giải mã, vị trí khóa, lịch sử rotation và thu hồi.
+**Regular configuration is not the same as secrets.** Timeouts can live in a Git repository; passwords and private keys need dedicated management. Encrypting a secret in Git is insufficient without defining decryption permissions, key locations, rotation history, and revocation.
 
-**Cấu hình cũng không đồng nghĩa với dữ liệu nghiệp vụ.** Không nên dùng Config Server thay thế Order Database chỉ vì cần thay đổi nội dung theo thời gian.
+**Configuration is also not business data.** Never use a Config Server in place of an Order Database simply because values change over time.
 
-## 3. Vai trò kiến trúc: Control plane và data plane
+## 3. Architectural Roles: Control Plane and Data Plane
 
 ~~~text
              +-------------------------------+
@@ -70,49 +70,49 @@ Không nên coi mọi giá trị là cùng một loại dữ liệu.
                        data plane
 ~~~
 
-- **Nguồn sự thật:** nơi chủ sở hữu phê duyệt từng key, schema và môi trường sử dụng.
-- **Control plane:** chịu trách nhiệm xây dựng phiên bản, kiểm tra policy, phân quyền đọc và ghi, ghi audit và phân phối.
-- **Consumer:** mỗi service xác minh nguồn, schema, phiên bản và những ràng buộc của cấu hình trước khi áp dụng.
-- **Active snapshot:** tập giá trị đã xác minh mà service đang thực sự sử dụng. Request nghiệp vụ nên đọc snapshot trong bộ nhớ hoặc local runtime thay vì truy vấn Config Server liên tục.
-- **Secret plane:** cấp bí mật dựa trên workload identity, thời hạn và quyền. Nó có thể độc lập với kho cấu hình thường.
+- **Source of truth:** where owners approve each key, schema, and target environment.
+- **Control plane:** responsible for versioning, policy checks, read/write authorization, auditing, and distribution.
+- **Consumers:** each service verifies the source, schema, version, and constraints of configuration before applying it.
+- **Active snapshot:** the verified set of values currently in use by the service. Business requests should read from an in-memory or local runtime snapshot instead of repeatedly querying the Config Server.
+- **Secret plane:** issues secrets based on workload identity, lifetimes, and permissions. It can operate independently of the general config store.
 
-Quản lý tập trung giúp **quản trị** một nguồn cấu hình; điều đó không buộc **runtime lookup** phải tập trung. Một service có thể nhận cấu hình từ artifact đã kiểm tra trong quy trình deploy và tiếp tục phục vụ ngay cả khi Config Server đang gián đoạn.
+Centralized management centralizes **governance** of a configuration source; it does not require **runtime lookups** to be centralized. A service can receive validated configuration from the deployment pipeline and keep serving even during a Config Server outage.
 
-## 4. Các mô hình phân phối thường gặp
+## 4. Common Distribution Models
 
-| Mô hình | Cách hoạt động | Ưu điểm | Giới hạn |
+| Model | How It Works | Advantages | Limitations |
 |---|---|---|---|
-| **Build/deploy-time injection** | Pipeline/controller chuẩn bị file, env, manifest hoặc volume trước khi Pod boot | Khởi động không cần gọi remote config trực tiếp; rollback dễ gắn với release | Thay đổi thường cần rollout/restart |
-| **Pull khi khởi động** | Application gọi Config Server để tạo property sources | Quản trị thống nhất, cấu hình theo profile | Config Server/network trở thành dependency boot |
-| **Pull định kỳ** | Client poll hoặc long poll phiên bản | Có thể cập nhật khi đang chạy | Cần cache, TTL, xử lý stale và poll storm |
-| **Push/event-driven** | Publisher thông báo có version mới, consumer tải và apply | Cập nhật nhanh, giảm polling | Event mất/trùng/đảo thứ tự; cần resync |
-| **Sidecar/agent** | Agent lấy config và đặt snapshot qua file/socket local | Tách distribution khỏi application | Agent cũng phải bootstrap, xác minh và cache đúng |
-| **Kubernetes ConfigMap/Secret** | Kubernetes inject env hoặc mount file | Tích hợp orchestration | Env không tự cập nhật; file cập nhật không đồng nghĩa app reload |
-| **Feature flag SDK** | SDK đọc evaluation rules và giữ cache | Có cohort/rollout/kill switch | Offline default và tính nhất quán cần thiết kế |
+| **Build/deploy-time injection** | Pipeline/controller prepares files, env, manifests, or volumes before Pod boot | Startup does not require remote config calls; rollback ties cleanly to releases | Changes typically require rollout/restart |
+| **Pull at startup** | Application calls Config Server to build property sources | Unified governance, profile-based config | Config Server and network become boot dependencies |
+| **Periodic pull** | Client polls or long-polls for versions | Supports runtime updates | Needs caching, TTLs, stale handling, and poll-storm protection |
+| **Push/event-driven** | Publisher notifies of new versions; consumer fetches and applies | Fast updates, reduces polling | Lost/duplicate/reordered events; requires resync |
+| **Sidecar/agent** | Agent fetches config and exposes snapshot via local file/socket | Decouples distribution from the app | Agent still must bootstrap, verify, and cache properly |
+| **Kubernetes ConfigMap/Secret** | Kubernetes injects env vars or mounts files | Orchestration integration | Env vars do not auto-update; file updates do not auto-reload apps |
+| **Feature flag SDK** | SDK loads evaluation rules and maintains a cache | Supports cohorts, rollouts, and kill switches | Offline defaults and consistency must be designed |
 
-Chọn cơ chế theo **tần suất đổi**, **mức độ nhạy cảm**, **độ trễ phân phối**, **yêu cầu nhất quán**, **khả năng chấp nhận cấu hình cũ** và **SLO khởi động**.
+Choose mechanisms based on **change frequency**, **sensitivity**, **distribution latency**, **consistency requirements**, **stale-config tolerance**, and **startup SLOs**.
 
-Một hệ thống có thể kết hợp: ConfigMap versioned cho timeout, Secret Manager cho credential, DNS/mesh cho service discovery và flag SDK cho rollout tính năng.
+A single system can combine mechanisms: versioned ConfigMaps for timeouts, a Secret Manager for credentials, DNS/mesh for service discovery, and a flag SDK for feature rollouts.
 
-## 5. Bootstrap dependency và vòng phụ thuộc
+## 5. Bootstrap Dependencies and Dependency Cycles
 
-Một ứng dụng cần những giá trị tối thiểu để truy cập kho cấu hình: URL Config Server, environment, CA/trust bundle, danh tính workload, thời hạn kết nối và có thể cả credential.
+An application needs a minimal set of values to reach the configuration store: Config Server URL, environment, CA/trust bundle, workload identity, connection timeouts, and potentially credentials.
 
-Nếu các giá trị đó chỉ có ở chính Config Server, sẽ tạo vòng phụ thuộc:
+If those values exist only inside the Config Server itself, a dependency cycle emerges:
 
 ~~~text
-Ứng dụng phải biết URL + identity để truy cập Config Server
+App must know URL + identity to reach Config Server
                          |
                          v
-URL + identity lại chỉ có thể tải từ Config Server
+URL + identity can only be downloaded from Config Server
                          |
                          v
-Không thể bootstrap một cách xác định
+Cannot bootstrap deterministically
 ~~~
 
-Cần một **bootstrap root** nhỏ, ổn định và được cấp từ nguồn tin cậy độc lập: deployment metadata, DNS nội bộ, workload identity, trust bundle, volume do hạ tầng provision hoặc cơ chế tương đương. Tránh phụ thuộc dây chuyền dài **app → service discovery → config service → secret service → app khác** khi mọi mắt xích đều phải thành công lúc khởi động.
+You need a small, stable **bootstrap root** supplied by an independent trusted source: deployment metadata, internal DNS, workload identity, trust bundles, infrastructure-provisioned volumes, or equivalent. Avoid long chains like **app → service discovery → config service → secret service → another app** where every link must succeed at startup.
 
-Ví dụ mô tả cấu hình bootstrap do ứng dụng tự định nghĩa:
+Example illustrating application-defined bootstrap configuration:
 
 ~~~yaml
 app:
@@ -123,59 +123,59 @@ app:
     read-timeout: 3s
 ~~~
 
-Các thuộc tính **app.bootstrap.\*** là ví dụ minh họa, không phải thuộc tính được Spring Boot tự hiểu. Code của ứng dụng hoặc thư viện bootstrap phải xử lý chúng.
+The **`app.bootstrap.*`** properties are illustrative and are not natively interpreted by Spring Boot. Application code or a bootstrap library must handle them.
 
-Một bootstrap root tốt trả lời được: **đang kết nối đúng cấu hình của service và môi trường nào, bằng danh tính gì, và bằng cách nào xác minh server là nguồn tin cậy?**
+A solid bootstrap root answers: **which service and environment configuration am I connecting to, under what identity, and how do I verify the server is a trusted source?**
 
-## 6. Phân loại phụ thuộc: Bắt buộc hay có thể thiếu tạm thời?
+## 6. Classifying Dependencies: Required vs. Temporarily Missing?
 
-### 6.1. Hard dependency: Thiếu thì không được phục vụ
+### 6.1. Hard Dependencies: Cannot Serve Without Them
 
-Ví dụ:
+Examples:
 
-- Ứng dụng phải xác thực JWT nhưng chưa có issuer/audience tin cậy.
-- Không có credential hợp lệ để thực hiện giao dịch ghi lên database.
-- Thiếu địa chỉ/payment provider của đường thanh toán bắt buộc.
-- Cấu hình tenant/region sai có thể ghi dữ liệu vào nhầm vùng.
-- Thiếu schema version bắt buộc để hiểu dữ liệu.
+- The application must verify JWTs but lacks a trusted issuer/audience.
+- Valid credentials are unavailable to perform database write transactions.
+- A mandatory payment provider address is missing from the checkout path.
+- Incorrect tenant/region config could write data into the wrong region.
+- A required schema version needed to interpret data is missing.
 
-Khi thiếu hard dependency, service phải **fail closed** cho chức năng liên quan: không tự chấp nhận mọi token, không bỏ qua TLS certificate, không chọn nhầm môi trường. Tùy kiến trúc, process có thể dừng boot hoặc lên process nhưng **readiness = false**/disable tính năng tương ứng.
+When a hard dependency is missing, the service must **fail closed** for the affected functionality: never accept arbitrary tokens, never skip TLS verification, and never guess the wrong environment. Depending on architecture, the process can abort boot or start up with **`readiness = false`** / the corresponding feature disabled.
 
-Hard dependency về **dữ liệu cấu hình** không nhất thiết đồng nghĩa phải gọi **remote Config Server** khi boot: một snapshot đã được provision từ pipeline và qua validation có thể là nguồn hợp lệ.
+A hard dependency on **configuration data** does not necessarily require calling a **remote Config Server** at boot: a pipeline-provisioned, validated snapshot can serve as a valid source.
 
-### 6.2. Soft dependency: Có fallback an toàn
+### 6.2. Soft Dependencies: Safe Fallbacks Exist
 
-Ví dụ: logging level, UI flags, sampling, HTTP timeout mặc định đã được kiểm thử hoặc batch size của background job không thiết yếu.
+Examples: logging levels, UI flags, sampling rates, tested default HTTP timeouts, or batch sizes for non-critical background jobs.
 
-Nếu remote source không truy cập được, có thể dùng **default đã kiểm thử** hoặc **last-known-good snapshot (LKG)** đúng policy, ghi degraded state và hẹn cập nhật tiếp.
+If the remote source is unreachable, the service can use a **tested default** or a policy-compliant **last-known-good snapshot (LKG)**, record a degraded state, and schedule subsequent updates.
 
-**Không được coi một cấu hình là optional chỉ để Pod lên trạng thái Running.** Giá trị fallback phải có nghĩa nghiệp vụ, giới hạn thời gian và đủ bảo đảm an toàn.
+**Never treat a setting as optional merely to get the Pod into `Running` state.** Fallback values must make business sense, be time-bounded, and preserve safety guarantees.
 
-### 6.3. Readiness theo năng lực phục vụ thực tế
+### 6.3. Readiness Reflects Actual Serving Capability
 
-Một instance có thể **liveness = UP** nhưng **readiness = DOWN**. Liveness hỏi process còn sống hay không; readiness hỏi có đủ điều kiện nhận traffic hay chưa.
+An instance can have **`liveness = UP`** while **`readiness = DOWN`**. Liveness asks whether the process is alive; readiness asks whether it is fit to receive traffic.
 
-Ví dụ Notification Service không lấy được flag của giao diện email mới nhưng vẫn có thể gửi email bằng bản hiện hành. Có thể tiếp tục phục vụ nếu policy cho phép. Trái lại, Payment Service không có khóa xác minh danh tính nguồn gọi đến thì không được nhận yêu cầu thanh toán như thể mọi thứ bình thường.
+For example, Notification Service failing to fetch a new email UI flag can still send emails using its current template if policy allows. Conversely, Payment Service lacking the key to verify caller identities must not accept payment requests as if everything were normal.
 
-## 7. Thiết kế để không tạo remote dependency cho mọi lần boot
+## 7. Designing to Avoid Remote Dependencies on Every Boot
 
-Một số biện pháp có thể kết hợp:
+Several measures can be combined:
 
-1. **Pre-provision cấu hình trong release:** pipeline lấy, validate và đóng gói/đính kèm snapshot phù hợp trước khi tạo Pod.
-2. **Giữ cấu hình active local:** request nghiệp vụ đọc snapshot đã kiểm tra, không phụ thuộc Config Server trong luồng request.
-3. **Tách runtime refresh khỏi startup:** refresh config không thiết yếu chạy sau boot hoặc qua agent riêng; timeout fetch không mặc nhiên giết process.
-4. **Bảo vệ hard dependency bằng readiness:** thiếu/sai cấu hình bắt buộc thì không nhận traffic.
-5. **Giới hạn deadline bootstrap:** remote fetch cần timeout rõ; retry có backoff+jitter và tổng số lần giới hạn.
-6. **Tách policy cho từng nhóm key:** logging có fallback khác secret, authentication và financial policy.
-7. **Bảo toàn khả năng scale:** pod mới cần có đường lấy snapshot hợp lệ khi remote source không sẵn sàng.
+1. **Pre-provision configuration in the release:** the pipeline fetches, validates, and packages/attaches the appropriate snapshot before creating Pods.
+2. **Keep active configuration local:** business requests read a validated local snapshot without depending on the Config Server on the request path.
+3. **Decouple runtime refresh from startup:** non-critical config refreshes run after boot or via a dedicated agent; fetch timeouts do not automatically kill the process.
+4. **Guard hard dependencies with readiness:** missing or invalid mandatory configuration prevents serving traffic.
+5. **Bound bootstrap deadlines:** remote fetches need explicit timeouts and bounded retries with backoff and jitter.
+6. **Apply distinct policies per key group:** logging has different fallback rules than secrets, authentication, and financial policies.
+7. **Preserve scaling capability:** new Pods need a path to obtain a valid snapshot when the remote source is unavailable.
 
-Ví dụ nếu Config Server đang down, 12 Pod cũ có bản config hợp lệ trong RAM sẽ tiếp tục nhận request theo policy. Nhưng khi node mất, Pod thay thế **không tự có snapshot RAM đó**. Thiết kế phải chuẩn bị một local artifact/volume/cache hợp lệ cho **cold start**, hoặc chấp nhận Pod mới not-ready cho tới khi nguồn bắt buộc phục hồi.
+For instance, if the Config Server goes down, 12 existing Pods with valid configuration in RAM will continue serving requests per policy. However, if a node fails, replacement Pods **do not inherit that RAM snapshot**. Your design must provide a valid local artifact/volume/cache for **cold starts**, or accept that new Pods stay not-ready until the mandatory source recovers.
 
-## 8. Last-known-good snapshot và các giới hạn
+## 8. Last-Known-Good Snapshots and Their Limits
 
-**LKG** là snapshot đã từng được tải từ nguồn tin cậy và **thành công qua validation** trước khi kích hoạt. Nó giảm độ phụ thuộc vào một dịch vụ cấu hình trong thời gian mất kết nối.
+An **LKG** is a snapshot previously fetched from a trusted source that **passed validation** before activation. It reduces reliance on the configuration service during connectivity losses.
 
-Một LKG tốt có metadata:
+A well-formed LKG includes metadata:
 
 ~~~json
 {
@@ -193,23 +193,23 @@ Một LKG tốt có metadata:
 }
 ~~~
 
-Thông tin cần được kiểm tra:
+Fields that must be verified:
 
-- **Đúng service/environment/tenant/region:** không dùng nhầm config staging cho production hoặc tenant khác.
-- **Tương thích với phiên bản binary:** schema v2 có thể không đáp ứng code chỉ hiểu schema v3.
-- **Chưa vượt TTL/max staleness:** hạn stale phải phù hợp từng key, không dùng một TTL chung cho mọi loại dữ liệu.
-- **Integrity và nguồn:** kiểm tra hash, chữ ký hoặc cơ chế bảo vệ theo threat model; file có thể bị sửa nếu chỉ tin tên.
-- **Không chứa secret hết hạn:** lease/revocation của secret vẫn có hiệu lực dù file snapshot còn tồn tại.
-- **Có cơ chế lưu cho pod mới:** bộ nhớ của pod cũ không giúp cold start của pod mới; cần artifact/volume/agent được thiết kế.
+- **Correct service/environment/tenant/region:** never apply staging config to production or another tenant.
+- **Compatibility with the binary version:** schema v2 may not satisfy code requiring schema v3.
+- **Within TTL/max staleness:** staleness limits must fit each key category rather than using one global TTL for everything.
+- **Integrity and origin:** verify hashes, signatures, or threat-model-appropriate protections; trusting a filename alone leaves files vulnerable to tampering.
+- **No expired or revoked secrets:** secret leases and revocations remain binding even if a snapshot file persists on disk.
+- **Storage accessible to new Pods:** in-memory state of old Pods does not help new Pod cold starts; provisioned artifacts, volumes, or agents are needed.
 
-**LKG không phải phương án mặc định cho toàn bộ bí mật và security policy.** Nếu một credential đã bị thu hồi hoặc policy yêu cầu version mới trước deadline, việc tiếp tục dùng bản cũ có thể không an toàn; cần fail closed hoặc disable chức năng.
+**LKG is not a universal default for secrets and security policies.** If a credential is revoked or policy mandates a newer version by a deadline, continuing with an older version can be unsafe; fail closed or disable the affected feature.
 
-### Kích hoạt snapshot nguyên tử
+### Atomic Snapshot Activation
 
-Quy trình:
+Flow:
 
 ~~~text
-Download một snapshot version N
+Download snapshot version N
           |
           v
 Verify source + integrity + service/environment binding
@@ -224,36 +224,36 @@ Build immutable in-memory configuration object
 Atomic swap (activeVersion = N)
           |
           v
-Audit + metrics, giữ bản trước để rollback khi được phép
+Audit + metrics, retain prior version for permitted rollback
 ~~~
 
-Nếu snapshot mới lỗi ở bước nào, **không apply một phần**: giữ toàn bộ bản cũ hợp lệ và báo tình trạng. Tránh một request thấy timeout v17 nhưng retry budget v18 vì thay từng field rời rạc.
+If the new snapshot fails at any step, **never apply it partially**: retain the full prior valid snapshot and report the status. Prevent a request from reading v17 timeouts alongside v18 retry budgets caused by updating individual fields separately.
 
-## 9. Versioning, rollout và tính nhất quán
+## 9. Versioning, Rollouts, and Consistency
 
-Cấu hình có hai lớp nhất quán:
+Configuration has two consistency layers:
 
-- **Trong một instance:** key liên quan cần được đọc từ cùng một snapshot.
-- **Giữa các instance:** nhiều Pod có thể chạy version khác nhau trong thời gian rolling update.
+- **Intra-instance:** related keys must be read from the same snapshot.
+- **Inter-instance:** multiple Pods may run different versions during a rolling update.
 
-Đối với logging hoặc một số timeout, **eventual consistency** có thể chấp nhận được. Đối với phí giao dịch, encoding message, partition mapping hoặc chính sách bảo mật, việc chạy lẫn version có thể sinh lỗi dữ liệu.
+For logging or certain timeouts, **eventual consistency** may be acceptable. For transaction fees, message encodings, partition mappings, or security policies, mixed versions can corrupt data.
 
-Cần xác định **compatibility window**:
+Define a **compatibility window**:
 
-- Binary mới phải hiểu config cũ còn hợp lệ trong thời gian rollout, hoặc chỉ được deploy khi config mới đã provision.
-- Cấu hình mới phải tương thích với các instance cũ đang nhận traffic.
-- Thay đổi phá vỡ hợp đồng nên dùng **expand → migrate → contract**, giao thức versioned hoặc rollout có cổng kiểm tra.
-- Với nghiệp vụ chạy lâu, có thể phải **pin configVersion** trong workflow để không thay đổi giữa chừng.
+- New binaries must understand older valid configs during rollout, or deploy only once new config is provisioned.
+- New configurations must remain compatible with older instances still serving traffic.
+- Breaking contract changes should use **expand → migrate → contract**, versioned protocols, or gated rollouts.
+- Long-running workflows may need to **pin `configVersion`** so behavior does not shift mid-flight.
 
-Ví dụ checkout tính phí theo tariff v7 từ lúc tạo đơn; không nên tính phần cuối theo tariff v8 chỉ vì runtime refresh xảy ra giữa giao dịch. Đây có thể là **business policy version** cần lưu vào giao dịch, không chỉ là một key cấu hình động.
+For example, checkout calculates fees under tariff v7 when creating an order; final settlement should not switch to tariff v8 just because a runtime refresh occurred mid-transaction. That may be a **business policy version** persisted on the transaction rather than a simple dynamic config key.
 
-Không giả định publisher có thể cập nhật nhiều microservice một cách **atomic**. Hệ thống nên chịu được **mixed-version interval** có quan sát rõ ràng.
+Never assume a publisher can update multiple microservices **atomically**. The system should tolerate an observable **mixed-version interval**.
 
-## 10. Spring Boot và Spring Cloud Config
+## 10. Spring Boot and Spring Cloud Config
 
-Với Spring Boot 3 và phiên bản Spring Cloud tương thích, Config Client có thể tải cấu hình từ Config Server qua cơ chế **Config Data import**.
+With Spring Boot 3 and a compatible Spring Cloud version, a Config Client can load configuration from a Config Server via **Config Data import**.
 
-Ví dụ Order Service với remote config là phụ thuộc bắt buộc:
+Example for Order Service with remote config as a required dependency:
 
 ~~~yaml
 spring:
@@ -268,7 +268,7 @@ spring:
       label: release-2026-11-12
 ~~~
 
-Nếu remote config là nguồn tùy chọn **và ứng dụng đã có một bộ default/snapshot đủ dùng**, có thể sử dụng:
+If remote config is an optional source **and the application already has sufficient defaults or a local snapshot**, you can use:
 
 ~~~yaml
 spring:
@@ -276,19 +276,19 @@ spring:
     import: "optional:configserver:https://config.internal.example"
 ~~~
 
-**Cần hiểu chính xác giới hạn của optional import:**
+**Understand the exact limits of `optional:` import:**
 
-- Nó **không tự cung cấp LKG cache**.
-- Nó **không tự xác thực schema, compatibility hoặc tenant binding** thay logic ứng dụng.
-- Nó **không biến mọi giá trị từ remote thành optional**. Các thuộc tính bắt buộc vẫn phải được validate.
-- Nó **không tự bảo đảm runtime refresh** cho bean đã tạo.
-- Retry, fail-fast và timeout thực tế phụ thuộc phiên bản Spring Boot/Spring Cloud, dependency và cấu hình. Cần kiểm chứng trên stack đang dùng.
+- It **does not automatically provide an LKG cache**.
+- It **does not verify schemas, compatibility, or tenant binding** on behalf of application logic.
+- It **does not turn every remote value into an optional property**. Required properties must still be validated.
+- It **does not automatically guarantee runtime refresh** for already-instantiated beans.
+- Actual retry, fail-fast, and timeout behavior depends on the Spring Boot/Spring Cloud version, dependencies, and configuration. Verify against your target stack.
 
-Nếu config bắt buộc không có, ứng dụng nên fail startup hoặc not-ready theo chính sách thay vì mặc nhiên dùng một giá trị nguy hiểm.
+If required configuration is absent, the application should fail startup or report not-ready per policy rather than silently using dangerous defaults.
 
-### 10.1. Validation khi bind cấu hình
+### 10.1. Validation During Configuration Binding
 
-Có thể thiết kế một object immutable:
+Design an immutable properties object:
 
 ~~~java
 @ConfigurationProperties(prefix = "payment")
@@ -300,13 +300,13 @@ public record PaymentProperties(
 ) {}
 ~~~
 
-Ứng dụng cần bật đăng ký **@ConfigurationProperties**, dependency validation thích hợp và xây dựng validation liên trường. Ví dụ tổng thời gian retry phải nhỏ hơn deadline của nghiệp vụ; URL provider phải thuộc môi trường đúng; timeout phải dương.
+The application must enable **`@ConfigurationProperties`** registration, include the appropriate validation dependency, and implement cross-field checks. For example, total retry duration must stay below the business deadline, the provider URL must belong to the right environment, and timeouts must be positive.
 
-Một cấu hình syntactically valid nhưng **payment.maxAttempts = 99** vẫn có thể làm hệ thống quá tải. Validation nên tồn tại cả ở **publisher** lẫn **consumer**, vì consumer là nơi cuối cùng quyết định hành vi thực tế.
+A syntactically valid config with **`payment.maxAttempts = 99`** can still overload the system. Validation should exist at both the **publisher** and the **consumer**, because the consumer ultimately enforces runtime behavior.
 
-### 10.2. Tránh gọi Config Server trong request path
+### 10.2. Avoid Calling the Config Server on the Request Path
 
-Ví dụ nên tránh:
+Pattern to avoid:
 
 ~~~java
 @GetMapping("/orders/{id}")
@@ -316,11 +316,11 @@ OrderDto getOrder(@PathVariable UUID id) {
 }
 ~~~
 
-Mỗi request nay phụ thuộc độ trễ/availability của control plane. Thay bằng một **active configuration snapshot** đã validate trong bộ nhớ; fetch/refresh đi theo luồng riêng.
+Every request now depends on the latency and availability of the control plane. Replace this with a validated **active configuration snapshot** in memory; run fetching and refreshing on a separate flow.
 
-## 11. Kubernetes ConfigMap và Secret: Các hành vi cần biết
+## 11. Kubernetes ConfigMaps and Secrets: Essential Behaviors
 
-**Inject qua environment variables:**
+**Injecting via environment variables:**
 
 ~~~yaml
 env:
@@ -331,62 +331,62 @@ env:
         key: paymentTimeoutMs
 ~~~
 
-Giá trị được đưa vào process khi khởi động. **Sửa ConfigMap không tự thay biến môi trường của process đã chạy.** Cần restart/rollout hoặc cơ chế cấu hình runtime khác.
+Values are passed to the process at startup. **Modifying a ConfigMap does not update environment variables in already running processes.** A restart/rollout or another runtime config mechanism is needed.
 
-**Mount qua file volume:** nội dung ConfigMap/Secret có thể được Kubernetes cập nhật sau một độ trễ, nhưng ứng dụng phải **chủ động đọc lại và apply an toàn**. Các kiểu mount như **subPath** có hành vi cập nhật khác; không tự coi mọi file đã đổi là bean Spring đã refresh.
+**Mounting as file volumes:** ConfigMap/Secret contents may be updated by Kubernetes after a delay, but the application must **actively re-read and safely apply them**. Mount styles such as **`subPath`** have different update semantics; never assume a changed file automatically refreshes Spring beans.
 
-**Secret:** Base64 encoding trong Kubernetes Secret **không phải mã hóa bảo mật**. Cần kiểm soát RBAC, quyền truy cập etcd/API, encryption at rest, audit và chính sách log. Nếu dùng External Secrets Operator hoặc CSI driver, phải hiểu secret backend/controller down sẽ ảnh hưởng **provision** hay **rotation** ra sao.
+**Secrets:** Base64 encoding in a Kubernetes Secret **is not security encryption**. Enforce RBAC, etcd/API access controls, encryption at rest, auditing, and logging policies. If using External Secrets Operator or a CSI driver, understand how secret backend or controller outages affect **provisioning** and **rotation**.
 
-**Versioned immutable ConfigMap:** thay vì sửa một key dưới tên cố định, pipeline có thể tạo ConfigMap có suffix version/hash và sửa deployment reference trong rollout. Bằng cách đó Pod nào dùng cấu hình nào trở nên rõ và rollback dễ theo release.
+**Versioned immutable ConfigMaps:** instead of mutating a key under a static name, pipelines can create ConfigMaps with a version/hash suffix and update deployment references during rollouts. This makes it obvious which Pod runs which configuration and ties rollbacks cleanly to releases.
 
-## 12. Bí mật và giới hạn của caching
+## 12. Secrets and the Limits of Caching
 
-Secret Manager giải quyết vấn đề khác Config Server thường: quản lý **thông tin nhạy cảm**, danh tính workload, ACL, thời hạn, rotation, audit và revocation.
+A Secret Manager solves a different problem from a general Config Server: managing **sensitive data**, workload identities, ACLs, leases, rotation, auditing, and revocation.
 
-Một ứng dụng muốn lấy payment credential nên:
+An application retrieving payment credentials should:
 
-1. Dùng **workload identity** hoặc cơ chế xác thực máy phù hợp, không hardcode token bootstrap trong image.
-2. Chỉ có quyền đọc secret của service, environment và tenant được phép.
-3. Không gửi credential trong query string, log, metric tag hoặc exception text.
-4. Giữ credential trong bộ nhớ/cơ chế lưu bảo vệ phù hợp, giảm số nơi sao chép.
-5. Hỗ trợ **rotation**: cập nhật connection pool/client theo kế hoạch, có overlap nếu provider hỗ trợ.
-6. Xác định ứng xử khi secret backend down và khi secret đã hết lease/revoke.
-7. Không bao giờ dùng default credential, tắt TLS hay bỏ qua authentication chỉ vì fetch thất bại.
+1. Use **workload identity** or an appropriate machine-authentication mechanism instead of hardcoding bootstrap tokens in images.
+2. Have read access only to secrets for its authorized service, environment, and tenant.
+3. Never place credentials in query strings, logs, metric tags, or exception text.
+4. Store credentials in memory or protected storage while minimizing copies.
+5. Support **rotation**: update connection pools and clients on schedule, using overlap when supported by the provider.
+6. Define behavior when the secret backend is down or when a secret lease expires/is revoked.
+7. Never fall back to default credentials, disable TLS, or bypass authentication just because a fetch failed.
 
-Bí mật có thể có **lease ngắn** hoặc bị revoke giữa lúc hệ thống đang chạy. Một LKG snapshot cho timeout vẫn có thể hợp lệ, trong khi secret cũ trong cùng snapshot đã hết hạn. Do đó retention, TTL và fallback của **secret** phải tách khỏi **non-sensitive config**.
+Secrets can have **short leases** or be revoked mid-run. An LKG snapshot for timeouts may remain valid while an old secret in the same snapshot has expired. Therefore, retention, TTL, and fallback policies for **secrets** must remain separate from **non-sensitive configuration**.
 
-## 13. Runtime refresh: Tải và xác minh trước khi áp dụng
+## 13. Runtime Refresh: Load and Verify Before Applying
 
-Nếu service cần thay đổi cấu hình mà không restart, phân biệt **event có phiên bản mới** và **chấp nhận phiên bản đó**.
+If a service must change configuration without restarting, distinguish **receiving a new-version event** from **accepting that version**.
 
 ~~~mermaid
 flowchart TD
-  A["Publisher công bố configVersion N"] --> B["Polling hoặc notification"]
-  B --> C["Consumer tải snapshot N"]
-  C --> D["Kiểm tra nguồn, schema, compatibility"]
-  D --> E{"Snapshot hợp lệ?"}
-  E -->|Có| F["Atomic activation N"]
-  F --> G["Ghi activeVersion + metrics"]
-  E -->|Không| H["Giữ snapshot cũ + cảnh báo"]
+  A["Publisher publishes configVersion N"] --> B["Polling or notification"]
+  B --> C["Consumer downloads snapshot N"]
+  C --> D["Verify source, schema, compatibility"]
+  D --> E{"Is snapshot valid?"}
+  E -->|Yes| F["Atomic activation N"]
+  F --> G["Record activeVersion + metrics"]
+  E -->|No| H["Keep old snapshot + alert"]
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- **Idempotent:** nhận notification trùng không gây side effect lặp.
-- **Có thứ tự:** nhận event v6 sau v7 không tự downgrade.
-- **Có resync:** mất một event không làm instance mãi kẹt; định kỳ so version với nguồn.
-- **Atomic apply:** các key liên quan dùng chung snapshot.
-- **Validation trước commit:** kiểu dữ liệu, dải giá trị, schema, tính tương thích.
-- **Rollback có kiểm soát:** quay về bản đã được phê duyệt; không để notification cũ vô tình rollback.
-- **Có kế hoạch rebuild resource:** đổi database connection, truststore hoặc consumer config có thể yêu cầu tái tạo client/restart thay vì đổi một biến trong RAM.
+- **Idempotent:** duplicate notifications cause no repeated side effects.
+- **Ordered:** receiving event v6 after v7 must not trigger an unintended downgrade.
+- **Resync-capable:** a dropped event cannot leave an instance stuck forever; periodically reconcile versions against the source.
+- **Atomic apply:** related keys share the same snapshot.
+- **Pre-commit validation:** types, ranges, schemas, and compatibility.
+- **Controlled rollback:** revert to an approved version without letting stale notifications trigger accidental rollbacks.
+- **Resource rebuild plan:** changing database connections, truststores, or consumer configurations may require recreating clients or restarting rather than flipping a variable in RAM.
 
-Một số cấu hình có thể update trong request kế tiếp; một số nên **pin theo transaction/workflow**. Không có một cơ chế refresh chung an toàn cho mọi class thuộc tính.
+Some settings can update on the next request; others should be **pinned per transaction/workflow**. No single refresh mechanism is safe for every property class.
 
-## 14. Quản lý thay đổi cấu hình như thay đổi phần mềm
+## 14. Treating Configuration Changes Like Software Changes
 
-Một thay đổi YAML có thể gây sự cố lớn như một thay đổi code. Ví dụ timeout về 0, retry tăng 50 lần, bật flag cho toàn bộ user hoặc thay nhầm endpoint production.
+A YAML change can cause as major an outage as a code change—for example, setting timeout to 0, increasing retries 50x, enabling a flag for all users, or pointing to the wrong production endpoint.
 
-Một pipeline nên có:
+A pipeline should include:
 
 ~~~text
 Propose + owner review
@@ -398,7 +398,7 @@ Schema / policy / secret scan
 Type + range + cross-field validation
         |
         v
-Compatibility check với service binary
+Compatibility check with service binary
         |
         v
 Staging / synthetic tests
@@ -407,126 +407,126 @@ Staging / synthetic tests
 Publish immutable configVersion
         |
         v
-Canary theo instance/region/tenant
+Canary by instance/region/tenant
         |
         v
-Observe metrics, progressive rollout hoặc rollback
+Observe metrics, progressive rollout or rollback
 ~~~
 
-Cần audit: ai sửa, lý do, ticket/change ID, service/env, phiên bản trước/sau, thời gian áp dụng và kết quả kiểm tra. Không đưa plaintext secret vào diff/log.
+Audit trails must record: who changed it, why, ticket/change ID, service/env, prior/new versions, applied timestamp, and validation results. Never expose plaintext secrets in diffs or logs.
 
-Với thay đổi có nguy cơ lớn, rollout trước một phần nhỏ instance hoặc region. **Blast radius** phải tương ứng với phạm vi sở hữu: config của Notification Service không tự động đổi Payment Service trừ khi có hợp đồng chung rõ ràng.
+For high-risk changes, roll out first to a small subset of instances or a single region. **Blast radius** must align with ownership boundaries: Notification Service configuration must not implicitly change Payment Service unless governed by an explicit shared contract.
 
-## 15. Failure modes khi khởi động và phục hồi
+## 15. Failure Modes During Startup and Recovery
 
-| Sự cố | Hiện tượng thường gặp | Cách xử lý phù hợp |
+| Failure | Common Symptom | Appropriate Handling |
 |---|---|---|
-| Config Server unreachable | Pod mới không hoàn tất boot | Deadline, local snapshot hợp lệ hoặc not-ready, không retry vô hạn |
-| Config Server 5xx | Hàng trăm Pod retry cùng lúc | Backoff + jitter, limit concurrency, không gây retry storm |
-| Config trả 200 nhưng dữ liệu không hợp lệ | Boot lỗi hoặc hành vi sai | Schema validation, từ chối activate, giữ bản trước |
-| Config nhầm environment | Prod chạy endpoint staging | Kiểm tra service/env/tenant/region binding |
-| Snapshot stale quá policy | Dùng quy tắc quá hạn | Disable chức năng/fail closed, alert |
-| Secret Manager unavailable | Pod mới không lấy credential | Provision hợp lệ từ trước hoặc không nhận traffic |
-| Secret đã revoke | Connection/auth thất bại | Refresh/rotate theo policy; không giữ cache vô hạn |
-| Event config đảo thứ tự | Version cũ ghi đè version mới | Kiểm tra ordering và explicit rollback |
-| Pod mới và cũ khác version | Hành vi tạm khác nhau | Mixed-version compatibility window và telemetry |
-| Cluster restart khi remote down | Cold start hàng loạt thất bại | Pre-provision snapshot, rolling update an toàn |
-| Controller cấu hình bị lỗi | File không refresh | Giữ active snapshot hợp lệ, alert theo staleness |
-| Key toàn cục bị sửa sai | Nhiều service lỗi đồng thời | Namespace, owner, ACL và canary |
+| Config Server unreachable | New Pods fail to complete boot | Explicit deadline, valid local snapshot or not-ready, no infinite retries |
+| Config Server returns 5xx | Hundreds of Pods retry simultaneously | Backoff + jitter, concurrency limits, prevent retry storms |
+| Config returns 200 with invalid data | Boot failure or wrong behavior | Schema validation, reject activation, keep prior version |
+| Config targets wrong environment | Prod uses staging endpoint | Validate service/env/tenant/region binding |
+| Snapshot stale beyond policy | Expired rules in use | Disable feature / fail closed, alert |
+| Secret Manager unavailable | New Pods cannot obtain credentials | Pre-provisioned valid secrets or refuse traffic |
+| Secret revoked | Connection/auth failures | Refresh/rotate per policy; never cache indefinitely |
+| Out-of-order config events | Older version overwrites newer | Enforce ordering and explicit rollbacks |
+| Old and new Pods run different versions | Temporary behavioral differences | Mixed-version compatibility window and telemetry |
+| Cluster restart during remote outage | Mass cold-start failure | Pre-provisioned snapshots, safe rolling updates |
+| Config controller fails | Files stop refreshing | Retain valid active snapshot, alert on staleness |
+| Global key misconfigured | Multiple services fail at once | Namespacing, ownership, ACLs, and canaries |
 
-**Cấu hình trung tâm bị lỗi không nhất thiết đồng nghĩa ứng dụng hiện có phải tắt.** Đó là lý do cần active snapshot và chính sách stale. Ngược lại, **một secret hết hạn hoặc một policy an ninh bị thu hồi không được dùng mãi chỉ để duy trì availability**.
+**A central configuration outage does not necessarily mean existing applications must shut down.** That is why active snapshots and staleness policies exist. Conversely, **an expired secret or revoked security policy must never be used indefinitely just to preserve availability**.
 
-## 16. Liveness, readiness và startup probes
+## 16. Liveness, Readiness, and Startup Probes
 
-Khi deploy trên Kubernetes, cần phân biệt:
+When deploying on Kubernetes, distinguish:
 
-- **Startup probe:** quá trình khởi tạo cơ bản của ứng dụng đã hoàn thành chưa? Có thể dành đủ thời gian cho một quá trình khởi động hợp lệ, nhưng không thay việc đặt deadline rõ ràng.
-- **Liveness probe:** process có còn hoạt động và có cần restart không? Không nên gọi remote Config Server trong liveness để tránh Config Server chậm biến thành restart loop.
-- **Readiness probe:** instance có đủ điều kiện phục vụ request theo hợp đồng hiện tại không? Có thể phản ánh thiếu config bắt buộc, connection thiết yếu hoặc key hết hạn.
+- **Startup probe:** has basic application initialization finished? It can provide sufficient time for valid startup, but does not replace explicit deadlines.
+- **Liveness probe:** is the process still functioning or does it need a restart? Never query a remote Config Server in liveness checks, or Config Server latency turns into restart loops.
+- **Readiness probe:** is the instance fit to serve requests under its current contract? It can reflect missing required config, critical connections, or expired keys.
 
-Tránh đưa tình trạng của một service cấu hình phụ vào liveness của toàn hệ thống. Nếu refresh feature flag lỗi, một instance vẫn có thể khỏe và tiếp tục phục vụ bằng snapshot hợp lệ; đánh dấu degraded/metric riêng phù hợp hơn.
+Avoid coupling overall liveness to an auxiliary config service. If feature flag refresh fails, an instance can remain healthy and serve with a valid snapshot; emitting a degraded status/metric is more appropriate.
 
-Với payment endpoint thiếu issuer tin cậy hoặc thiếu secret bắt buộc, readiness phải phản ánh **không an toàn để nhận traffic**, ngay cả khi JVM vẫn trả HTTP health response.
+For a payment endpoint missing a trusted issuer or mandatory secret, readiness must report **unsafe to accept traffic**, even if the JVM still responds to HTTP health checks.
 
-## 17. Giảm thundering herd khi nhiều Pod khởi động
+## 17. Mitigating Thundering Herds When Many Pods Boot
 
-Nếu 300 Pod cùng yêu cầu config và secret sau một đợt autoscale hoặc node restart, Config Server/Secret Manager có thể quá tải, kéo dài lỗi.
+If 300 Pods request config and secrets simultaneously after an autoscale event or node restart, the Config Server and Secret Manager can overload, prolonging the outage.
 
-Biện pháp:
+Mitigations:
 
-- **Exponential backoff + jitter** và tổng deadline có giới hạn.
-- Tôn trọng **Retry-After/429** nếu service cung cấp.
-- Giới hạn concurrency trên client và controller; tránh deploy/restart toàn bộ replica đồng thời.
-- Chuẩn bị artifact cấu hình versioned trước rollout nếu phù hợp.
-- Sử dụng agent/cache local được bảo vệ đúng integrity/TTL.
-- Giữ đủ instance cũ trong rolling deployment; cấu hình **maxUnavailable/maxSurge** theo SLO.
-- Theo dõi thời gian bootstrap và số instance đang chờ cấu hình.
+- **Exponential backoff + jitter** and bounded overall deadlines.
+- Respect **`Retry-After`/`429`** responses if provided.
+- Limit concurrency on clients and controllers; avoid deploying/restarting all replicas simultaneously.
+- Pre-stage versioned configuration artifacts before rollout when appropriate.
+- Use local agents/caches with proper integrity and TTL controls.
+- Maintain sufficient old instances during rolling deployments; tune **`maxUnavailable`/`maxSurge`** per SLOs.
+- Monitor bootstrap latency and the number of instances awaiting configuration.
 
-Backoff không sửa tận gốc phụ thuộc kiến trúc nếu **mọi Pod bắt buộc phải fetch remote thành công**. Nó chỉ giảm tải và cải thiện phục hồi khi Config Server trở lại.
+Backoff alone does not fix an architectural bottleneck if **every Pod requires a successful remote fetch**. It only reduces load and aids recovery once the Config Server returns.
 
-## 18. Tình huống thực tế: Config Server down đúng lúc rollout
+## 18. Real-World Scenario: Config Server Goes Down Mid-Rollout
 
-Order Service có 8 Pod đang chạy bản **configVersion=v17**. Nhóm triển khai image mới, nhưng Config Server mất kết nối 20 phút.
+Order Service has 8 Pods running **`configVersion=v17`**. The team rolls out a new image, and the Config Server loses connectivity for 20 minutes.
 
-### Thiết kế A: Luôn fetch remote khi boot
+### Design A: Always Fetch Remotely at Boot
 
 ~~~text
 Config Server DOWN
         |
         v
-Pod mới không thể fetch config
+New Pods cannot fetch config
         |
         v
-Startup fail hoặc readiness không lên
+Startup fails or readiness stays down
         |
         v
-Rollout mắc kẹt; capacity giảm nếu Pod cũ bị thay quá nhiều
+Rollout stalls; capacity drops if too many old Pods were replaced
 ~~~
 
-Trong khi đó Pod cũ vẫn có thể chạy với v17 trong RAM. Nếu toàn bộ Pod bị xóa hoặc node drain cùng lúc, khả năng phục hồi kém dù business service không có lỗi code.
+Meanwhile, old Pods could have continued serving with v17 in RAM. If all Pods are deleted or nodes drain simultaneously, resilience collapses despite zero business-code bugs.
 
-### Thiết kế B: Config artifact đã provision
+### Design B: Pre-Provisioned Config Artifact
 
 ~~~text
-Pipeline xác minh config v18 tương thích với image-42
+Pipeline verifies config v18 compatible with image-42
         |
         v
 Deploy reference: image-42 + immutable config v18
         |
         v
-Pod mới đọc snapshot local đã provision
+New Pods read pre-provisioned local snapshot
         |
         v
 Parse/verify/validate → activeVersion=v18
         |
         v
-Ready khi dependency thiết yếu đạt yêu cầu
+Ready once critical dependencies succeed
         |
         v
-Remote refresh lỗi → giữ v18 nếu policy còn cho phép
+Remote refresh fails → keep v18 while policy permits
 ~~~
 
-Ở thiết kế B, **v18 phải tồn tại và được provision thành công trước sự cố**. Một local cache nằm trong RAM của Pod cũ không giúp Pod mới. Nếu binary mới yêu cầu schema 4 nhưng artifact chỉ schema 3, phải từ chối chạy chứ không gắng dùng bản không tương thích.
+In Design B, **v18 must already exist and be provisioned before the outage**. A local cache sitting inside old Pods' RAM does not help new Pods. If the new binary requires schema 4 while the artifact is schema 3, it must refuse to run rather than force an incompatible version.
 
-### Thiết kế C: Remote import optional và default
+### Design C: Optional Remote Import with Defaults
 
-Chỉ an toàn nếu default/snapshot đã được kiểm tra và không thiếu key thiết yếu. Nếu thiếu authentication issuer mà app chấp nhận mọi JWT để boot cho xong thì availability đạt được bằng cách phá bảo mật.
+Safe only if defaults/snapshots are validated and no mandatory keys are missing. If an authentication issuer is missing and the app accepts any JWT just to finish booting, availability is bought by breaking security.
 
-**Kết luận tình huống:** Khả năng khởi động của một Pod mới phải được thiết kế và kiểm thử riêng. Khả năng sống sót của Pod cũ không chứng minh cold start chịu được outage của Config Server.
+**Scenario takeaway:** New Pod startup resilience must be designed and tested explicitly. Existing Pod survival does not prove cold starts can survive a Config Server outage.
 
-## 19. Observability: Mỗi instance đang dùng bản nào?
+## 19. Observability: Which Version Is Each Instance Running?
 
-Một instance nên trả lời được:
+An instance should be able to answer:
 
-- **activeConfigVersion**, **schemaVersion**, source và thời điểm kích hoạt?
-- Có đang dùng **live snapshot**, **deployment artifact** hay **LKG**?
-- Lần fetch/validation gần nhất thành công lúc nào?
-- Nhóm cấu hình nào đang **stale, missing, expired hoặc incompatible**?
-- Bản mới nào bị reject và vì sao?
-- Tình trạng config có làm instance not-ready hay disable tính năng nào?
-- Có sự khác biệt version giữa các replica ngoài cửa sổ cho phép?
+- What are **`activeConfigVersion`**, **`schemaVersion`**, source, and activation timestamp?
+- Is it running a **live snapshot**, **deployment artifact**, or **LKG**?
+- When was the last successful fetch and validation?
+- Which config groups are **stale, missing, expired, or incompatible**?
+- Which new revision was rejected and why?
+- Is configuration status causing the instance to be not-ready or disabling any features?
+- Is there unexpected version skew across replicas beyond the allowed window?
 
-Ví dụ metrics tự định nghĩa:
+Illustrative custom metrics:
 
 ~~~text
 config_active_version_info{service,environment,version} 1
@@ -539,84 +539,84 @@ config_fallback_total{service,source} ...
 config_stale_instances{service,environment} ...
 ~~~
 
-Đây là **tên metrics minh họa**, không phải tên mặc định từ Spring/Kubernetes. Không đưa secret, token, credential URL hoặc giá trị cấu hình nhạy cảm vào log/metric. Tránh nhãn cardinality cao.
+These are **illustrative metric names**, not built-in defaults from Spring or Kubernetes. Never put secrets, tokens, credential URLs, or sensitive values in logs or metrics. Avoid high-cardinality labels.
 
-Alert theo **stale quá deadline**, nhiều pod fail startup, bootstrap latency cao, mixed-version kéo dài hoặc integrity failure. Một lần refresh lỗi nhưng active snapshot còn hợp lệ có thể chỉ cần cảnh báo mức thấp hơn.
+Alert on **staleness past deadline**, mass Pod startup failures, high bootstrap latency, prolonged mixed versions, or integrity failures. A single refresh failure while the active snapshot remains valid may warrant a lower-severity alert.
 
-## 20. Kịch bản kiểm thử có fault injection
+## 20. Fault-Injection Test Scenarios
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected Behavior |
 |---|---|
-| Config Server down khi Pod cũ đang phục vụ | Pod giữ active snapshot hợp lệ theo policy |
-| Config Server down khi Pod mới khởi động | Boot từ snapshot đã provision hoặc not-ready/fail rõ nguyên nhân |
-| Remote trả YAML thiếu key bắt buộc | Validation reject, không im lặng dùng giá trị nguy hiểm |
-| Remote trả key sai schema/ngoài giới hạn | Reject snapshot, không apply một phần |
-| Snapshot đúng format nhưng nhầm service/env | Reject bằng identity binding |
-| Local cache stale quá TTL | Fail closed hoặc disable chức năng liên quan |
-| Secret hết lease/revoked | Không tiếp tục dùng ngoài policy |
-| Notification v9 đến trước v8 | Không ghi lùi về v8 ngoài quyết định rollback rõ ràng |
-| Hai event cùng version | Activation idempotent |
-| ConfigMap đổi nhưng được inject qua env | Process chưa đổi giá trị nếu không restart |
-| File volume cập nhật | App chỉ đổi active snapshot sau verify/validation |
-| Hai Pod chạy version khác nhau | Hệ thống tuân thủ compatibility window |
-| 200 Pod cùng boot khi remote chậm | Jitter/backoff/limit concurrency làm giảm storm |
-| Config mới không tương thích binary cũ | Canary/compatibility gate chặn rollout |
-| Đổi timeout giữa một workflow dài | Workflow dùng snapshot nhất quán hoặc pin version |
-| Gateway/config source trả token/secret của tenant khác | Consumer từ chối, audit theo trust boundary |
+| Config Server down while existing Pods serve traffic | Pods retain valid active snapshot per policy |
+| Config Server down when new Pods boot | Boot from pre-provisioned snapshot or report not-ready/fail clearly |
+| Remote returns YAML missing required key | Validation rejects; never silently falls back to dangerous value |
+| Remote returns wrong schema or out-of-range key | Reject snapshot with zero partial application |
+| Valid format snapshot for wrong service/env | Reject via identity binding check |
+| Local cache stale past TTL | Fail closed or disable affected feature |
+| Secret lease expired or revoked | Stop using once outside policy |
+| Notification v9 arrives before v8 | Never downgrade to v8 outside explicit rollback |
+| Duplicate events for same version | Activation is idempotent |
+| ConfigMap changes when injected via env | Running process unchanged without restart |
+| File volume updates | App updates active snapshot only after verification/validation |
+| Two Pods run different versions | System honors compatibility window |
+| 200 Pods boot simultaneously while remote is slow | Jitter/backoff/concurrency limits curb storm |
+| New config incompatible with old binary | Canary/compatibility gate blocks rollout |
+| Timeout changes mid-long workflow | Workflow uses consistent snapshot or pins version |
+| Gateway/config source returns another tenant's token/secret | Consumer rejects; audited at trust boundary |
 
-Kiểm thử cả **cold start**, **warm restart**, **rollout**, **network partition**, **outage kéo dài** và **secret rotation**. Test một Pod đang sống khi Config Server down là chưa đủ.
+Test **cold starts**, **warm restarts**, **rollouts**, **network partitions**, **prolonged outages**, and **secret rotations**. Testing only an already-running Pod during a Config Server outage is insufficient.
 
-## 21. Những anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-**1. Gọi Config Server cho mỗi request.** Biến control plane thành dependency của data plane; dùng active snapshot local.
+**1. Calling Config Server on every request.** Turns the control plane into a data-plane dependency; use a local active snapshot.
 
-**2. Coi mọi giá trị có cùng mức quan trọng.** Timeout có default khác với credential hoặc issuer bảo mật; dùng policy riêng.
+**2. Treating all values as equally critical.** Timeouts have different fallback semantics than credentials or security issuers; use distinct policies.
 
-**3. Coi tải được YAML là hợp lệ.** Phải kiểm tra schema, range, cross-field, environment, integrity và compatibility.
+**3. Assuming valid YAML means valid configuration.** Validate schemas, ranges, cross-field rules, environments, integrity, and compatibility.
 
-**4. Refresh từng key rời rạc.** Dẫn đến trạng thái nửa cũ nửa mới; dùng snapshot nguyên tử.
+**4. Refreshing individual keys piecemeal.** Leads to half-old, half-new state; use atomic snapshots.
 
-**5. Bật import optional nhưng không thiết kế default.** Pod có thể boot sai hành vi; optional không thay validation.
+**5. Enabling `optional` imports without designing defaults.** Pods may boot with broken behavior; optional does not replace validation.
 
-**6. Cache bí mật vô thời hạn.** Credential có thể hết hạn hoặc bị thu hồi; respect lease và rotation.
+**6. Caching secrets indefinitely.** Credentials expire or get revoked; honor leases and rotations.
 
-**7. Không gắn version với runtime.** Không biết instance nào dùng cấu hình nào hoặc thay đổi nào gây incident.
+**7. Not tying versions to runtime.** Impossible to know which instance runs which config or which change triggered an incident.
 
-**8. Dùng key toàn cục thiếu namespace/owner.** Tăng blast radius giữa service và môi trường.
+**8. Using global keys without namespaces or owners.** Expands blast radius across services and environments.
 
-**9. Coi ConfigMap volume update là Spring bean tự refresh.** Application cần cơ chế reload/activation thật.
+**9. Assuming ConfigMap volume updates auto-refresh Spring beans.** The application needs genuine reload/activation mechanics.
 
-**10. Chỉ test khi đã chạy.** Bỏ sót phụ thuộc khởi động khi deploy, autoscale hoặc restart toàn cluster.
+**10. Testing only while running.** Misses startup dependencies during deploys, autoscaling, or cluster-wide restarts.
 
-## 22. Checklist lựa chọn kiến trúc
+## 22. Architecture Selection Checklist
 
-Trước khi phân phối một key mới, trả lời:
+Before distributing a new key, answer:
 
-1. **Ai sở hữu key?** Service, team, environment, tenant và người phê duyệt nào?
-2. **Đây là config, secret, discovery hay business data?** Chọn đúng source of truth.
-3. **Có bắt buộc ở boot không?** Thiếu thì process dừng, not-ready hay chỉ disable một feature?
-4. **Có default hoặc LKG an toàn không?** Giới hạn stale và nguồn được xác minh thế nào?
-5. **Pod mới lấy dữ liệu từ đâu khi Config Server down?** Không dựa vào RAM của Pod cũ.
-6. **Có cần runtime refresh không?** Nếu không, versioned deploy + rollout có thể đơn giản hơn.
-7. **Giới hạn consistency là gì?** Có chấp nhận mixed version trong quá trình rollout?
-8. **Cấu hình có ràng buộc cross-field hoặc cross-service không?** Có compatibility test?
-9. **Secret có lease/rotation/revocation không?** Fallback khác non-sensitive config thế nào?
-10. **Nguồn và dữ liệu được xác thực ra sao?** Identity, ACL, trust chain, integrity.
-11. **Có thể rollback không?** Snapshot cũ còn được phép dùng và tương thích chứ?
-12. **Làm sao biết config đã active?** Version, audit, metrics, readiness và alert.
-13. **Nếu 200 Pod cùng khởi động thì sao?** Deadline, jitter, cache/provision và capacity.
-14. **Đã kiểm thử cold start khi control plane unavailable chưa?** Không chỉ kiểm thử request.
+1. **Who owns the key?** Which service, team, environment, tenant, and approver?
+2. **Is this config, a secret, discovery, or business data?** Choose the right source of truth.
+3. **Is it required at boot?** If missing, does the process halt, stay not-ready, or disable a feature?
+4. **Is there a safe default or LKG?** What are the staleness limits and how is source integrity verified?
+5. **Where do new Pods get data if the Config Server is down?** Do not rely on old Pods' RAM.
+6. **Is runtime refresh actually needed?** If not, versioned deploys + rollouts may be simpler.
+7. **What are the consistency bounds?** Are mixed versions acceptable during rollout?
+8. **Are there cross-field or cross-service constraints?** Are compatibility tests in place?
+9. **Does the secret have a lease/rotation/revocation?** How does fallback differ from non-sensitive config?
+10. **How are sources and payloads authenticated?** Identity, ACLs, trust chain, integrity.
+11. **Can it be rolled back?** Is the older snapshot still permitted and compatible?
+12. **How do we know the config is active?** Versioning, audit, metrics, readiness, and alerts.
+13. **What if 200 Pods boot simultaneously?** Deadlines, jitter, caching/provisioning, and capacity.
+14. **Have we tested cold starts while the control plane is unavailable?** Not just steady-state requests.
 
-## 23. Kết luận và câu hỏi tự kiểm tra
+## 23. Conclusion and Self-Check Question
 
-**Cấu hình tập trung nên tập trung quyền quản trị và nguồn sự thật, không nhất thiết tập trung mọi lần đọc tại runtime.** Để giảm phụ thuộc khởi động, service cần biết rõ bootstrap root, hard/soft dependencies, khả năng dùng snapshot hợp lệ, giới hạn stale, kiểm tra version và chính sách readiness.
+**Centralized configuration should centralize governance and the source of truth, not necessarily every runtime read.** To minimize startup dependencies, services need clear bootstrap roots, hard/soft dependency classification, validated local snapshots, staleness limits, version checks, and readiness policies.
 
-Một giải pháp an toàn thường có ba lớp:
+A resilient solution typically has three layers:
 
-- **Control plane:** review, validate, version, audit và phân phối config/secret theo quyền.
-- **Startup/runtime:** đọc snapshot tương thích, xác minh và kích hoạt nguyên tử; giữ request path độc lập với Config Server khi phù hợp.
-- **Recovery:** boot Pod mới, rollout/rollback, xử lý staleness, secret rotation và lỗi nguồn cấu hình theo policy rõ ràng.
+- **Control plane:** review, validate, version, audit, and distribute configs/secrets with access control.
+- **Startup/runtime:** load compatible snapshots, verify and activate atomically; keep request paths independent of the Config Server where appropriate.
+- **Recovery:** cold-start new Pods, handle rollouts/rollbacks, enforce staleness, rotate secrets, and handle source outages under clear policies.
 
-**Câu hỏi quyết định:** *Nếu Config Server mất kết nối đúng lúc toàn bộ Pod cần được thay mới, instance mới sẽ lấy bản cấu hình nào, từ nguồn tin cậy nào, và chứng minh bản đó còn hợp lệ bằng cách nào?*
+**Decisive question:** *If the Config Server loses connectivity at the exact moment all Pods must be replaced, which configuration version will new instances load, from which trusted source, and how will they prove it is still valid?*
 
-Một thiết kế trả lời được câu hỏi này theo từng loại cấu hình sẽ giảm đáng kể nguy cơ sự cố Config Server làm gián đoạn cả hệ microservices.
+A design that answers this question per configuration category significantly lowers the risk of a Config Server outage bringing down the entire microservices architecture.

@@ -1,168 +1,168 @@
 # Import partial failure
 
-## 1. Lỗi một phần là vấn đề an toàn nghiệp vụ
+## 1. Partial failure is a business security issue
 
-Trong chương **Import Security** của module bảo vệ logic nghiệp vụ, *partial failure* là tình huống một phần công việc import đã hoàn tất hoặc tạo hiệu ứng, trong khi phần khác thất bại, chưa chạy hoặc chưa xác định được kết quả.
+In the **Import Security** chapter of the business logic security module, *partial failure* refers to a situation where part of an import job has completed or produced effects while another part fails, has not run, or has an undetermined outcome.
 
-Ví dụ, một tệp chứa 1.000 lệnh điều chỉnh tồn kho. Worker đã commit 400 lệnh rồi mất kết nối. Người dùng nhìn thấy trạng thái `FAILED` và bấm chạy lại. Nếu hệ thống thực hiện lại cả tệp, 400 lệnh đầu có thể được áp dụng lần nữa. Nếu hệ thống báo “rollback toàn bộ” dù đã commit từng dòng, người dùng có thể ra quyết định dựa trên tồn kho không đúng thực tế.
+For example, a file contains 1,000 inventory adjustment commands. A worker commits 400 commands and then loses its connection. The user sees a `FAILED` status and clicks rerun. If the system re-executes the entire file, the first 400 commands may be applied a second time. If the system reports “rolled back completely” even though rows were committed individually, users may make decisions based on inaccurate inventory.
 
-Lỗi một phần còn có thể bị khai thác có chủ đích. Người có quyền import đặt một dòng lỗi ở cuối tệp để giữ các thay đổi đầu nhưng làm job mang nhãn thất bại; tạo cập nhật cha thành công nhưng bỏ lại các cập nhật con bắt buộc; hoặc yêu cầu hủy job trong lúc worker vẫn tiếp tục ghi dữ liệu.
+Partial failures can also be exploited intentionally. An authorized importer places a failing row at the end of a file to retain earlier changes while leaving the job labeled as failed; creates a successful parent update while omitting mandatory child updates; or requests job cancellation while a worker continues writing data.
 
-Mục tiêu không phải là làm mọi import thành công. Mục tiêu là giữ các invariant khi có lỗi, biểu diễn trung thực những gì đã commit, và chỉ phục hồi bằng các thao tác được phép.
+The goal is not to make every import succeed. The goal is to preserve invariants when failures occur, truthfully represent what has committed, and recover solely through authorized operations.
 
-## 2. Xác định đơn vị nguyên tử trước khi nói “thành công”
+## 2. Define the atomic unit before saying “success”
 
-Một dòng trong CSV không tự động tương đương một giao dịch nghiệp vụ. Cần trả lời: **những thay đổi nào bắt buộc phải cùng thành công hoặc cùng không xảy ra?**
+One row in a CSV does not automatically correspond to one business transaction. You must answer: **which changes must either all succeed together or not happen at all?**
 
-| Đơn vị nguyên tử | Ví dụ | Bảo đảm cần có |
+| Atomic unit | Example | Guarantee needed |
 |---|---|---|
-| Toàn tệp | Cấu hình bảng giá phải thay đồng bộ | Không công bố trạng thái giá bị pha giữa hai phiên bản |
-| Nhóm đối tượng | Đơn hàng và toàn bộ dòng hàng | Không có đơn được xác nhận với chi tiết chưa hợp lệ |
-| Một thao tác độc lập | Gắn một nhãn cho một khách hàng | Lỗi ở khách hàng khác không làm sai thao tác đã commit |
-| Một nhóm có invariant chung | Hai vế chuyển tồn kho | Không trừ bên gửi mà thiếu cộng bên nhận |
-| Một phiên bản dữ liệu | Import danh mục rồi chuyển con trỏ phiên bản | Chỉ phiên bản hoàn tất mới được nhìn thấy bởi người dùng |
+| Whole file | Price list configuration must switch synchronously | Never expose pricing state mixed across two versions |
+| Object group | Order and all its line items | Never confirm an order with invalid details |
+| Single independent operation | Attach one tag to one customer | An error on another customer does not invalidate committed operations |
+| Group sharing an invariant | Both sides of an inventory transfer | Never deduct from source without crediting destination |
+| Data version | Import catalog then switch version pointer | Only a completed version becomes visible to users |
 
-### 2.1. Chunk kỹ thuật không phải ranh giới nghiệp vụ mặc định
+### 2.1. Technical chunks are not default business boundaries
 
-Chia mỗi 500 dòng thành một chunk giúp giới hạn bộ nhớ và thời gian xử lý. Nhưng nếu một đơn hàng nằm ở hai chunk, commit theo chunk có thể để lại nửa đơn hàng. Nếu mỗi dòng độc lập, buộc cả 500 dòng cùng rollback cũng có thể không cần thiết.
+Splitting every 500 rows into a chunk bounds memory and processing time. However, if one order spans two chunks, chunk-level commits can leave half an order. If each row is independent, forcing all 500 rows to roll back together may also be unnecessary.
 
-Hãy nhóm theo invariant trước, sau đó mới chọn kích thước xử lý. Với nhóm quá lớn, cần thiết kế trạng thái chưa công bố hoặc workflow nhiều bước; không phá nhóm chỉ vì muốn giữ một con số chunk cố định.
+Group by invariants first, then choose processing size. For oversized groups, design unpublished states or multi-step workflows; never split an invariant group just to preserve a fixed chunk count.
 
-### 2.2. Ba đại lượng cần tách biệt
+### 2.2. Three quantities to keep separate
 
 ```text
-Dòng đầu vào         → vị trí trong tệp, hữu ích cho báo lỗi.
-Đơn vị nghiệp vụ     → nhóm thay đổi cần nguyên tử.
-Lần thử xử lý        → một lần worker cố apply đơn vị đó.
+Input row       → position in the file, useful for error reporting.
+Business unit   → group of changes requiring atomicity.
+Processing attempt → one worker attempt to apply that unit.
 ```
 
-Một đơn vị nghiệp vụ có thể chứa nhiều dòng và được thử nhiều lần nhưng chỉ được áp dụng hiệu ứng theo hợp đồng chống lặp đã định nghĩa. Không dùng số lần thử làm số thao tác đã thành công.
+A business unit may contain multiple rows and be retried multiple times, yet its effect must be applied only according to the defined deduplication contract. Never use attempt count as the count of succeeded operations.
 
-## 3. Viết business invariants cho lỗi một phần
+## 3. Write business invariants for partial failure
 
-Giả sử import điều chỉnh tồn kho theo từng sự kiện độc lập, ngoại trừ sự kiện chuyển kho gồm hai vế. Các invariant có thể là:
+Suppose inventory adjustments are imported as independent events, except two-sided warehouse transfers. Invariants might be:
 
-| Mã | Invariant |
+| Code | Invariant |
 |---|---|
-| P1 | Không có đơn vị nghiệp vụ nào ở trạng thái nửa commit |
-| P2 | Mỗi thao tác có định danh ổn định không tạo hiệu ứng lặp khi retry |
-| P3 | Kết quả `APPLIED` chỉ tồn tại khi hiệu ứng và bằng chứng apply đã cùng commit |
-| P4 | Kết quả commit chưa rõ không được tự coi là thất bại chưa tạo hiệu ứng |
-| P5 | Quyền, phê duyệt và trạng thái nghiệp vụ phải hợp lệ tại điểm apply được chấp nhận |
-| P6 | Job đã hủy không được bắt đầu commit thêm đơn vị sau điểm hủy có hiệu lực đã định nghĩa |
-| P7 | Dòng lỗi không được làm bỏ qua invariant của các dòng còn lại |
-| P8 | Retry hoặc tiếp tục job không được đổi dữ liệu, phạm vi hay chính sách dưới phê duyệt cũ |
-| P9 | Trạng thái và số đếm phải phản ánh dữ liệu đã commit, không chỉ phản ánh tiến độ đọc tệp |
-| P10 | Rollback hoặc compensation không được xóa dấu vết và bỏ qua quyền nghiệp vụ |
+| P1 | No business unit exists in a half-committed state |
+| P2 | Each operation with a stable identifier produces no duplicate effects on retry |
+| P3 | An `APPLIED` result exists only when both the effect and apply evidence committed together |
+| P4 | An unknown commit outcome must not be assumed to have failed without effect |
+| P5 | Permissions, approvals, and business state must be valid at the accepted apply point |
+| P6 | A canceled job must not begin committing new units after the defined effective cancellation point |
+| P7 | Failing rows must not cause remaining rows' invariants to be bypassed |
+| P8 | Retrying or resuming a job must not change data, scope, or policy under an old approval |
+| P9 | Status and counts must reflect committed data, not merely file-reading progress |
+| P10 | Rollback or compensation must not erase audit trails or bypass business permissions |
 
-Các invariant này buộc thiết kế làm rõ cả hành vi lỗi lẫn hành vi bình thường. Ví dụ P6 cần một điểm hiệu lực cụ thể; chỉ có nút “Hủy” trên giao diện chưa đủ.
+These invariants force the design to clarify both error behavior and normal behavior. For example, P6 requires a concrete effective point; a “Cancel” button in the UI alone is insufficient.
 
-## 4. Chọn mô hình xử lý phù hợp với nghiệp vụ
+## 4. Choose a processing model suited to business needs
 
-### 4.1. All-or-nothing trong một ranh giới giao dịch
+### 4.1. All-or-nothing within a single transaction boundary
 
-Với tập dữ liệu đủ nhỏ và các thay đổi cùng database, có thể validate trước rồi apply trong một transaction. Một lỗi làm rollback toàn bộ thay đổi thuộc transaction đó.
+For sufficiently small datasets whose changes live in the same database, validate beforehand and apply within one transaction. Any error rolls back all changes belonging to that transaction.
 
-Tuy nhiên:
+However:
 
-- Validate trước không giữ nguyên quyền và dữ liệu trong suốt khoảng chờ; phải kiểm tra lại điều kiện có thể thay đổi tại thời điểm apply.
-- Transaction dài có thể gây khóa lâu và tăng rủi ro vận hành.
-- Một lời gọi ra dịch vụ khác không tự được rollback vì transaction database bị rollback.
-- Ghi log “đã xử lý 100 dòng” không có nghĩa 100 dòng đã commit.
+- Pre-validation does not freeze permissions and data over the waiting interval; mutable conditions must be re-checked at apply time.
+- Long transactions can hold locks too long and increase operational risk.
+- Calls to external services do not automatically roll back when the database transaction rolls back.
+- Logging “processed 100 rows” does not mean 100 rows committed.
 
-Không dùng nhãn all-or-nothing nếu thực tế đã commit nhiều chunk độc lập rồi cố xóa ngược khi lỗi.
+Never label a flow all-or-nothing if it actually commits multiple independent chunks and tries to delete backward on error.
 
-### 4.2. Commit theo đơn vị nghiệp vụ độc lập
+### 4.2. Commit per independent business unit
 
-Mỗi đơn vị có transaction riêng. Job có thể kết thúc với một số đơn vị `APPLIED` và một số bị từ chối hoặc chưa hoàn tất.
+Each unit gets its own transaction. A job may finish with some units `APPLIED` and others rejected or incomplete.
 
-Đây là một hợp đồng nghiệp vụ cần được công bố rõ, không phải hành vi tình cờ khi code bắt exception và tiếp tục vòng lặp. Những đơn vị có phụ thuộc phải được nhóm hoặc điều phối theo điều kiện rõ ràng.
+This is a business contract that must be explicitly published, not accidental behavior from catching exceptions and continuing a loop. Dependent units must be grouped or orchestrated under explicit conditions.
 
-### 4.3. Staging và công bố phiên bản
+### 4.3. Staging and version publishing
 
-Với danh mục hoặc bảng giá lớn, có thể ghi dữ liệu vào phiên bản chưa hoạt động, kiểm tra tính đầy đủ rồi chuyển một con trỏ phiên bản trong transaction ngắn.
+For large catalogs or price lists, write data into an inactive version, verify completeness, and switch a version pointer in a short transaction.
 
 ```text
-Upload bất biến
-  → parse / staging phiên bản mới
-  → kiểm tra toàn bộ invariant của phiên bản
-  → phê duyệt đúng phiên bản nếu cần
-  → công bố nguyên tử
+Immutable upload
+  → parse / stage new version
+  → verify all version invariants
+  → approve exact version if required
+  → atomic publish
 ```
 
-Trong thiết kế này, các chunk staging có thể đã được ghi mà chưa có hiệu ứng nghiệp vụ nhìn thấy. Tất cả đường đọc phải tôn trọng phiên bản được công bố; nếu một API đọc trực tiếp dữ liệu staging, bảo đảm công bố nguyên tử bị phá vỡ.
+In this design, staging chunks may already be persisted without visible business effects. Every read path must respect the published version; if an API reads staging data directly, the atomic publish guarantee is broken.
 
-### 4.4. Workflow nhiều bước và compensation
+### 4.4. Multi-step workflows and compensation
 
-Khi thao tác trải qua nhiều hệ thống, cần mô hình trạng thái, idempotency và đối soát giữa các bước. Một số lỗi có thể cần compensation: tạo thao tác nghiệp vụ đối ứng để khắc phục hiệu ứng trước đó.
+When an operation spans multiple systems, build state models, idempotency, and cross-step reconciliation. Some failures may require compensation: issuing a counteracting business operation to remediate a prior effect.
 
-Compensation không đồng nghĩa quay ngược thời gian. Email đã gửi không thể bị “unsend” bằng rollback database; tiền đã chuyển có thể cần nghiệp vụ hoàn tiền riêng; hàng đã xuất có thể không thể tự tăng lại kho bằng cách xóa bản ghi import.
+Compensation does not mean turning back time. A sent email cannot be “unsent” by a database rollback; transferred funds may require a dedicated refund flow; shipped goods may not allow restoring inventory simply by deleting an import record.
 
-## 5. Phân loại lỗi trước khi quyết định retry
+## 5. Classify errors before deciding to retry
 
-| Loại kết quả | Ví dụ | Cách xử lý phù hợp |
+| Outcome type | Example | Appropriate handling |
 |---|---|---|
-| Lỗi đầu vào xác định | Thiếu mã kho, số lượng sai định dạng | Từ chối đơn vị; sửa dữ liệu theo revision mới nếu cần |
-| Vi phạm invariant | Điều chỉnh làm tồn kho âm trái policy | Không retry mù; cần thay đổi điều kiện hoặc nghiệp vụ được phép |
-| Lỗi quyền/phê duyệt | Người yêu cầu mất quyền kho trước lúc apply | Từ chối hoặc tạm dừng theo policy; không dùng quyền worker để vượt qua |
-| Lỗi tạm thời, biết chưa commit | Transaction bị rollback do tranh chấp | Retry có giới hạn và kiểm tra lại điều kiện hiện hành |
-| Kết quả commit chưa rõ | Kết nối mất sau khi gửi lệnh commit | Đối soát bằng định danh thao tác trước khi quyết định áp dụng lại |
-| Hiệu ứng ngoài hệ thống chưa rõ | Dịch vụ đích timeout sau yêu cầu | Tra cứu theo idempotency key hoặc quy trình đối soát của đích |
-| Lỗi hệ thống nghiêm trọng | Không đọc được staging, sai phiên bản dữ liệu | Dừng/tạm dừng để tránh áp dụng sai hoặc báo cáo sai |
+| Deterministic input error | Missing warehouse code, malformed quantity | Reject unit; correct data in a new revision if needed |
+| Invariant violation | Adjustment causes negative stock contrary to policy | Never blindly retry; adjust conditions or perform authorized business action |
+| Permission/approval error | Requester lost warehouse permission before apply | Reject or pause per policy; never use worker privileges to bypass |
+| Transient error, known uncommitted | Transaction rolled back due to contention | Bounded retry with re-verification of current conditions |
+| Unknown commit outcome | Connection dropped after sending commit | Reconcile by operation identifier before deciding to reapply |
+| Unknown external effect | Target service timed out after request | Query by idempotency key or target's reconciliation workflow |
+| Severe system error | Cannot read staging, data version mismatch | Stop/pause to prevent misapplication or false reporting |
 
-### 5.1. Timeout không chứng minh rollback
+### 5.1. Timeout does not prove rollback
 
 ```text
-Worker gửi COMMIT
-Database commit thành công
-Kết nối đứt trước khi worker nhận được phản hồi
-Worker thấy timeout
+Worker sends COMMIT
+Database commits successfully
+Connection drops before worker receives response
+Worker observes timeout
 ```
 
-Nếu đánh dấu ngay là `FAILED_NOT_APPLIED` rồi chạy lại, hệ thống có thể tạo hiệu ứng lặp. Cần trạng thái như `RECONCILING` hoặc `OUTCOME_UNKNOWN` cho trường hợp chưa biết kết quả, sau đó tra cứu bằng khóa nghiệp vụ ổn định ở nguồn có thẩm quyền.
+Immediately marking `FAILED_NOT_APPLIED` and rerunning can create duplicate effects. A state such as `RECONCILING` or `OUTCOME_UNKNOWN` is required for unknown outcomes, followed by querying an authoritative source using the stable business key.
 
-Không dùng một lần đọc từ replica đang trễ để kết luận ledger không tồn tại và thao tác chưa commit. Cơ chế đối soát phải đáp ứng yêu cầu nhất quán của quyết định retry.
+Never use a single read from a lagging replica to conclude the ledger entry does not exist and the operation did not commit. Reconciliation mechanisms must meet the consistency requirements of retry decisions.
 
-### 5.2. Không retry mọi lỗi cùng một cách
+### 5.2. Do not retry all errors the same way
 
-Retry một dòng thiếu quyền bằng tài khoản service mạnh hơn là vượt quyền. Retry một dòng sai dữ liệu một nghìn lần là lãng phí tài nguyên. Retry một hiệu ứng chưa rõ mà không có khóa ổn định có thể làm sai số dư.
+Retrying an unauthorized row using a stronger service account is privilege escalation. Retrying a malformed row a thousand times wastes resources. Retrying an uncertain effect without a stable key can corrupt balances.
 
-Đặt số lần thử, khoảng chờ, điều kiện dừng và cách chuyển sang đối soát riêng cho từng nhóm lỗi. Mỗi lần apply mới vẫn phải kiểm tra quyền và invariant hiện hành.
+Configure attempt limits, backoff intervals, stop conditions, and transitions to reconciliation separately per error class. Every new apply attempt must still check current permissions and invariants.
 
-## 6. State machine phản ánh đúng dữ liệu đã xảy ra
+## 6. State machines that truthfully reflect what happened
 
-### 6.1. Trạng thái job
+### 6.1. Job states
 
-Một mô hình khái niệm có thể là:
+A conceptual model might be:
 
 ```mermaid
 stateDiagram-v2
     [*] --> STAGED
     STAGED --> VALIDATED
-    VALIDATED --> APPROVED: Nếu nghiệp vụ cần duyệt
-    VALIDATED --> APPLYING: Nếu không cần duyệt
+    VALIDATED --> APPROVED: If business rules require approval
+    VALIDATED --> APPLYING: If no approval required
     APPROVED --> APPLYING
-    APPLYING --> PAUSED: Quyền thay đổi hoặc cần can thiệp
-    PAUSED --> APPLYING: Được phép tiếp tục đúng revision
-    APPLYING --> RECONCILING: Có kết quả chưa rõ
-    RECONCILING --> APPLYING: Đã xác minh và còn đơn vị cần chạy
-    RECONCILING --> PAUSED: Chưa đủ điều kiện tiếp tục
+    APPLYING --> PAUSED: Permissions changed or intervention needed
+    PAUSED --> APPLYING: Permitted to resume exact revision
+    APPLYING --> RECONCILING: Uncertain outcome exists
+    RECONCILING --> APPLYING: Verified and units remain to run
+    RECONCILING --> PAUSED: Conditions not met to resume
     APPLYING --> COMPLETED
     APPLYING --> COMPLETED_WITH_REJECTIONS
     APPLYING --> FAILED
     APPLYING --> CANCEL_REQUESTED
     PAUSED --> CANCEL_REQUESTED
     RECONCILING --> CANCEL_REQUESTED
-    CANCEL_REQUESTED --> CANCELLED: Đã chặn apply mới và đối soát phần đang chạy
+    CANCEL_REQUESTED --> CANCELLED: New applies blocked and in-flight reconciled
 ```
 
-Sơ đồ minh họa các chuyển trạng thái quan trọng, không liệt kê mọi đường chuyển của một sản phẩm cụ thể. Các trạng thái trước apply cũng cần đường từ chối hoặc hủy phù hợp.
+The diagram illustrates key transitions, not every transition of a specific product. Pre-apply states also need appropriate rejection or cancellation paths.
 
-`FAILED` không được ngầm hiểu là “không có dữ liệu nào thay đổi”. Khi hợp đồng cho phép commit từng đơn vị, phản hồi phải kèm thông tin đã apply, bị từ chối và chưa xác định. `CANCELLED` cũng có thể đi kèm phần đã commit trước điểm hủy.
+`FAILED` must never implicitly mean “no data changed.” When the contract allows per-unit commits, responses must report applied, rejected, and undetermined counts. `CANCELLED` may also accompany portions committed prior to the cancellation point.
 
-Không kết thúc job ở trạng thái hoàn tất nếu vẫn còn kết quả chưa rõ. Nếu cần đóng vận hành trong khi chờ một quy trình ngoài hệ thống, phải dùng trạng thái và trách nhiệm đối soát thể hiện rõ điều đó.
+Never finish a job in a completed state while undetermined outcomes remain. If operational closure is needed while awaiting an external process, use statuses and reconciliation ownership that make that explicit.
 
-### 6.2. Trạng thái đơn vị và lịch sử attempt
+### 6.2. Unit states and attempt history
 
 ```text
 PENDING
@@ -171,78 +171,78 @@ PENDING
   → RETRY_WAIT
   → RECONCILING
 
-RETRY_WAIT  → thử lại khi policy cho phép
-RECONCILING → xác nhận APPLIED hoặc xác nhận chưa apply rồi xử lý tiếp
+RETRY_WAIT  → retry when policy permits
+RECONCILING → confirm APPLIED or confirm unapplied then proceed
 ```
 
-Trạng thái worker đang chạy có thể được biểu diễn bằng attempt, lease và epoch riêng. Nó không phải bằng chứng dữ liệu đã commit.
+Running worker state can be represented separately via attempts, leases, and epochs. It is not proof that data committed.
 
-Một đơn vị `APPLIED` không được đưa về `PENDING` chỉ để nút “chạy lại” hoạt động. Nếu cần sửa tác động đã áp dụng, dùng nghiệp vụ điều chỉnh hoặc compensation có định danh mới và liên kết với thao tác gốc.
+An `APPLIED` unit must not be reset to `PENDING` merely to make a “rerun” button work. To correct an applied effect, issue an adjustment or compensation operation with a new identifier linked to the original operation.
 
-Lưu lịch sử attempt để biết ai chạy, epoch nào, thời điểm nào và lỗi gì. Một lỗi đến muộn từ attempt cũ không được ghi đè kết quả thành công của attempt mới.
+Store attempt history to track who ran, which epoch, when, and what error occurred. A late error from an old attempt must never overwrite a successful result from a newer attempt.
 
-## 7. Cố định đầu vào và kiểm tra quyền tại điểm apply
+## 7. Freeze inputs and check permissions at apply time
 
-### 7.1. Bind phê duyệt với đúng nội dung
+### 7.1. Bind approval to the exact content
 
-Một phê duyệt import nên gắn với revision bất biến gồm:
+An import approval should bind to an immutable revision containing:
 
-- Tệp hoặc tập dữ liệu staging đã cố định.
-- Phiên bản schema và mapping cột.
-- Chế độ tạo/cập nhật, chính sách trùng và phạm vi thao tác.
-- Nhóm đơn vị nghiệp vụ và các giá trị đã được preview.
-- Phạm vi tenant, nguồn dữ liệu và điều kiện duyệt có liên quan.
+- Frozen file or staging dataset.
+- Schema version and column mapping.
+- Create/update mode, duplicate policy, and operation scope.
+- Business unit groupings and previewed values.
+- Tenant scope, data source, and relevant approval conditions.
 
-Nếu sửa một dòng lỗi rồi tiếp tục, cần tạo revision mới hoặc một tập sửa có quan hệ rõ với revision cũ. Không cập nhật âm thầm staging đã duyệt và để worker tiếp tục dùng phê duyệt cũ.
+If a failing row is fixed to continue, create a new revision or a modification set explicitly linked to the old revision. Never silently update approved staging data and let workers continue under the old approval.
 
-### 7.2. Preview không phải quyết định quyền vĩnh viễn
+### 7.2. Preview is not a permanent authorization grant
 
-Giữa preview và apply, đối tượng có thể đổi chủ sở hữu, chuyển trạng thái, bị khóa hoặc người yêu cầu mất quyền. Worker phải kiểm tra theo policy hiện hành trong ranh giới nhất quán của quyết định apply.
+Between preview and apply, an object may change owner, change state, be locked, or the requester may lose permission. Workers must check current policy within the consistency boundary of the apply decision.
 
-Service account có quyền đọc staging và ghi database không có nghĩa nó được phép thay mặt mọi người thực hiện mọi nghiệp vụ. Lưu người khởi tạo, tenant và ngữ cảnh ủy quyền đáng tin cậy; kiểm tra điều kiện áp dụng theo ngữ cảnh đó. Không nhận một trường `runAsUserId` tùy ý từ tệp rồi tin rằng đã có ủy quyền.
+A service account having permission to read staging and write the database does not mean it is authorized to act on behalf of everyone for every business operation. Persist the initiator, tenant, and trusted delegation context; enforce apply conditions against that context. Never accept an arbitrary `runAsUserId` field from a file and trust it as delegation.
 
-Khi quyền thay đổi, có thể tạm dừng toàn job để duyệt lại hoặc chỉ từ chối các đơn vị không còn được phép, tùy hợp đồng đã công bố. Không âm thầm đổi chính sách giữa hai chunk.
+When permissions change, you may pause the entire job for re-approval or reject only the newly unauthorized units, per published contract. Never silently shift policies between chunks.
 
-### 7.3. Dòng phụ thuộc không được coi là độc lập khi tiện retry
+### 7.3. Dependent rows must not be treated as independent for retry convenience
 
-Ví dụ, tạo đơn hàng thành công nhưng dòng áp dụng hạn mức thất bại. Nếu nghiệp vụ yêu cầu hạn mức trước khi xác nhận đơn, trạng thái đơn phải còn chưa công bố hoặc cả nhóm phải rollback. Không tiếp tục xác nhận chỉ vì “dòng tạo đơn đã thành công”.
+For example, creating an order succeeds while the quota-application row fails. If business rules require quota reservation before order confirmation, the order must remain unpublished or the entire group must roll back. Never proceed with confirmation merely because “the order-creation row succeeded.”
 
-Với dependency graph, đơn vị chỉ đủ điều kiện chạy khi các tiền điều kiện đã được xác nhận theo thiết kế. Không dùng một số đếm tiến độ chung để thay thế trạng thái của từng phụ thuộc.
+With a dependency graph, a unit becomes eligible to run only after its preconditions are confirmed per design. Never use an overall progress counter as a substitute for per-dependency state.
 
-## 8. Transaction của một đơn vị apply
+## 8. Transaction of a single apply unit
 
-Trong một database giao dịch, ranh giới thường cần bao gồm:
+Within a transactional database, the boundary typically needs to encompass:
 
 ```text
-Kiểm tra quyền và trạng thái job theo cơ chế đồng bộ đã chọn
-  + xác minh đúng revision/epoch
-  + khóa dữ liệu nghiệp vụ liên quan
-  + kiểm tra invariant hiện tại
-  + phân xử idempotency
-  + thay đổi nghiệp vụ
-  + ledger apply
-  + kết quả đơn vị
+Check permissions and job state under chosen synchronization mechanism
+  + verify exact revision/epoch
+  + lock relevant business data
+  + check current invariants
+  + arbitrate idempotency
+  + apply business changes
+  + apply ledger entry
+  + unit outcome
   + outbox
-  = một commit
+  = single commit
 ```
 
-Không thực hiện lời gọi chậm tới dịch vụ ngoài trong transaction chỉ để tạo cảm giác nguyên tử. Với hiệu ứng ngoài, dùng giao thức riêng như outbox, idempotency ở đích và đối soát.
+Never perform slow calls to external services inside the transaction merely to simulate atomicity. For external effects, use dedicated protocols such as outbox, target-side idempotency, and reconciliation.
 
-### 8.1. Mã giả Java
+### 8.1. Java pseudocode
 
-Ví dụ dưới đây mô tả một đơn vị độc lập. Đây là mã giả thể hiện trách nhiệm; các repository và API không phải thư viện có sẵn.
+The example below depicts an independent unit. This is pseudocode illustrating responsibilities; repositories and APIs are not off-the-shelf libraries.
 
-Giả định:
+Assumptions:
 
-- Dữ liệu quyền, job và dữ liệu nghiệp vụ có cơ chế đồng bộ phù hợp trong cùng database.
-- Các luồng đổi quyền, hủy và apply tuân thủ thứ tự khóa tương thích.
-- Ledger, kết quả đơn vị, outbox và hiệu ứng nghiệp vụ cùng transaction.
-- Worker được cấp một epoch; job đổi epoch sẽ vô hiệu các attempt cũ.
+- Authorization data, job state, and business data have an appropriate synchronization mechanism within the same database.
+- Permission-change, cancellation, and apply flows follow compatible lock ordering.
+- Ledger, unit outcome, outbox, and business effect share the same transaction.
+- Workers receive an epoch; changing the job's epoch invalidates older attempts.
 
 ```java
 ApplyOutcome applyUnit(WorkerAttempt attempt, String unitId) {
     return transactions.required(() -> {
-        // Thứ tự khóa phải được dùng thống nhất ở các luồng liên quan.
+        // Lock ordering must be used consistently across related flows.
         AuthorizationGuard guard = guards.lockForTenant(attempt.tenantId());
         ImportJob job = jobs.lockByTenantAndId(
             attempt.tenantId(), attempt.jobId());
@@ -261,7 +261,7 @@ ApplyOutcome applyUnit(WorkerAttempt attempt, String unitId) {
         unit.requireEligibleForAttempt(attempt);
         dependencies.requireSatisfied(unit);
 
-        // Định danh và payload bất biến, không sinh khóa mới cho mỗi retry.
+        // Identifier and payload are immutable; never mint a new key per retry.
         OperationKey key = operationKeys.fromApprovedUnit(job, unit);
         AppliedOperation previous = ledger.findCommitted(key);
         if (previous != null) {
@@ -271,7 +271,7 @@ ApplyOutcome applyUnit(WorkerAttempt attempt, String unitId) {
             return ApplyOutcome.alreadyApplied(previous.resultReference());
         }
 
-        // Cơ chế claim phải phân xử cả các job khác dùng cùng operation key.
+        // Claim mechanism must also arbitrate other jobs using the same operation key.
         ledger.claimWithinTransaction(key, unit.payloadFingerprint());
         DomainChange change = domain.lockAndValidateCurrentState(unit);
         change.apply();
@@ -287,195 +287,195 @@ ApplyOutcome applyUnit(WorkerAttempt attempt, String unitId) {
 }
 ```
 
-`claimWithinTransaction` không được là một thao tác `SELECT` rồi `INSERT` thiếu ràng buộc. Nếu có tranh chấp với job khác, repository phải dùng cơ chế database phù hợp; bên thua rollback hoặc đọc lại bằng transaction hợp lệ, xác minh payload và chuyển sang kết quả replay. Không bỏ qua mọi lỗi unique như thể thao tác đã thành công.
+`claimWithinTransaction` must not be an unconstrained `SELECT` followed by `INSERT`. When contending with another job, the repository must use an appropriate database mechanism; the loser rolls back or reads again in a valid transaction, verifies the payload, and transitions to the replay result. Never ignore all unique errors as if the operation succeeded.
 
-Các phương thức kiểm tra quyền trong ví dụ chỉ có ý nghĩa khi thay đổi quyền được phân xử nhất quán với guard. Nếu quyền nằm ở dịch vụ khác hoặc cache, phải xác định bảo đảm và độ trễ thực tế; transaction ứng dụng không tự giải quyết được trạng thái quyền cũ ở hệ thống ngoài.
+Authorization checks in the example are only meaningful if permission changes synchronize consistently with the guard. If permissions live in an external service or cache, establish actual guarantees and staleness bounds; an application transaction cannot by itself resolve stale permissions in an external system.
 
-### 8.2. Ghi nhận lỗi sau rollback cần tránh lỗi đến muộn
+### 8.2. Recording failures after rollback must avoid stale errors
 
-Một exception xảy ra trước commit có thể làm rollback cả thay đổi nghiệp vụ và kết quả đơn vị. Nếu cần ghi nhận lỗi, thực hiện bằng transaction riêng sau khi đã biết transaction apply không commit.
+An exception before commit may roll back both business changes and unit status. To record the failure, use a separate transaction after confirming the apply transaction did not commit.
 
-Lần ghi lỗi phải có điều kiện phù hợp với `attemptId`, epoch và trạng thái hiện tại. Không cho attempt cũ ghi `REJECTED` lên đơn vị đã `APPLIED` bởi attempt mới. Nếu kết quả commit còn chưa rõ, ghi nhận nhu cầu đối soát thay vì kết luận chưa áp dụng.
+The failure write must be conditional on `attemptId`, epoch, and current state. Never let an old attempt write `REJECTED` over a unit already marked `APPLIED` by a newer attempt. If the commit outcome is uncertain, record a reconciliation need rather than concluding unapplied.
 
-## 9. Hủy job, lease và worker cũ
+## 9. Job cancellation, leases, and stale workers
 
-### 9.1. Lease hết hạn không bảo đảm worker đã dừng
+### 9.1. Expired lease does not guarantee the worker stopped
 
-Worker A có thể bị treo, mất kết nối với bộ điều phối nhưng vẫn chạy và còn kết nối tới database. Worker B được giao tiếp quản sau khi lease của A hết hạn. Nếu chỉ dựa vào lease, cả hai có thể tiếp tục ghi.
+Worker A may stall, lose contact with the coordinator, yet keep running with an open database connection. Worker B takes over after A's lease expires. Relying on leases alone allows both to keep writing.
 
-Dùng fencing token hoặc epoch tăng đơn điệu để phân biệt quyền xử lý hiện tại. Tuy nhiên, chỉ kiểm tra epoch lúc nhận message là chưa đủ; worker cũ có thể đã vượt qua kiểm tra trước khi epoch đổi.
+Use a fencing token or monotonically increasing epoch to distinguish current processing authority. However, checking the epoch only when receiving a message is insufficient; the stale worker may have passed that check before the epoch changed.
 
-Việc kiểm tra epoch, trạng thái job và commit đơn vị phải cùng cơ chế phân xử. Trong ví dụ khóa job ở trên, luồng hủy hoặc chuyển quyền worker cũng khóa job và tăng epoch; một worker giữ epoch cũ không được commit đơn vị mới sau điểm thay đổi đã có hiệu lực.
+Epoch checks, job status, and unit commits must share the same arbitration mechanism. In the job-locking example above, cancellation or worker handoff also locks the job and increments the epoch; a worker holding an old epoch cannot commit new units once the change takes effect.
 
-### 9.2. Định nghĩa điểm hiệu lực của hủy
+### 9.2. Defining the effective cancellation point
 
-Một hợp đồng dễ kiểm chứng là:
-
-```text
-Luồng apply giữ khóa job trong transaction ngắn của một đơn vị.
-Luồng hủy lấy cùng khóa, đổi trạng thái và epoch rồi commit.
-
-Đơn vị đã commit trước điểm hủy → vẫn đã áp dụng.
-Lần apply kiểm tra sau điểm hủy → bị từ chối.
-```
-
-Nếu yêu cầu hủy phải chờ một transaction đang giữ khóa kết thúc, giao diện nên biểu diễn `CANCEL_REQUESTED` trong lúc chờ, thay vì khẳng định mọi hoạt động đã dừng ngay khi người dùng nhấn nút.
-
-Hủy không tự hoàn tác các đơn vị đã commit và không tự thu hồi thông điệp đã gửi ra ngoài. Nếu còn hiệu ứng chưa xác định, cần đối soát trước khi khẳng định kết quả cuối cùng của việc hủy.
-
-### 9.3. Không giữ khóa cho cả quá trình xử lý tệp
-
-Parse, gọi mạng và đọc tệp lớn nên ở ngoài transaction apply khi có thể. Khóa cần bao phủ quyết định và thay đổi của một đơn vị, không phải toàn bộ thời gian worker hoạt động.
-
-Khóa job cho mọi đơn vị có thể giảm mức song song. Nếu cần mở rộng, phải dùng cơ chế kiểm soát tương đương hoặc tổ chức nhóm xử lý khác mà vẫn giữ được điểm hiệu lực hủy và invariant. Không bỏ kiểm tra chỉ để tăng throughput.
-
-## 10. Retry và phục hồi có kiểm soát
-
-### 10.1. Xây dựng tập công việc phục hồi từ trạng thái có thẩm quyền
-
-Sau sự cố:
-
-1. Xác định revision đầu vào và policy xử lý đã được phê duyệt.
-2. Đối chiếu ledger, kết quả đơn vị và những hiệu ứng ngoài đang chờ xác nhận.
-3. Tách đơn vị đã commit, bị từ chối xác định, retry được và chưa rõ kết quả.
-4. Kiểm tra quyền tiếp tục và cấp epoch mới khi cần tiếp quản worker.
-5. Chỉ đưa đơn vị đủ điều kiện trở lại hàng đợi, giữ nguyên operation key.
-6. Tổng hợp lại trạng thái job sau khi các kết quả đã được xác nhận.
-
-Không coi checkpoint “đã đọc đến dòng 400” là bằng chứng 400 dòng đã commit. Checkpoint đọc có thể dùng để tối ưu, nhưng dữ liệu apply và ledger mới quyết định cần làm gì tiếp.
-
-### 10.2. Không dùng tệp lỗi như một tệp mới hoàn toàn một cách mù quáng
-
-Tệp báo lỗi có thể chứa dữ liệu nhạy cảm và định danh các thao tác cũ. Khi người dùng sửa rồi gửi lại, hệ thống phải phân biệt:
-
-- Retry cùng thao tác chưa apply: giữ định danh và kiểm tra payload theo hợp đồng.
-- Sửa nội dung sau khi bị từ chối: revision mới, có liên kết với lần trước và phê duyệt lại nếu cần.
-- Sửa một thao tác đã apply: nghiệp vụ điều chỉnh mới, không ghi đè lịch sử cũ.
-
-Không mặc định “đổi job ID” nghĩa là mọi thao tác trong tệp đều mới.
-
-### 10.3. Khóa idempotency của API không đủ cho phục hồi
-
-Idempotency ở endpoint tạo job giúp tránh tạo nhiều job cho cùng request. Nhưng worker vẫn có thể nhận message lặp hoặc retry sau crash. Cần idempotency ở đơn vị hiệu ứng với phạm vi nghiệp vụ ổn định.
-
-Nếu resume API dùng `Idempotency-Key`, khóa phải được phân vùng theo tenant, chủ thể và hành động, đồng thời gắn với revision và yêu cầu cụ thể. Khi trả lại kết quả cũ, vẫn kiểm tra quyền xem job và quyền tiếp tục hiện tại.
-
-## 11. Hiệu ứng ngoài database và compensation
-
-### 11.1. Outbox không biến lời gọi ngoài thành một transaction chung
-
-Khi commit dữ liệu nghiệp vụ, ghi cùng một bản ghi outbox. Worker gửi outbox có thể gửi nhiều lần nếu mất phản hồi. Hệ thống đích cần nhận cùng operation key và xử lý idempotent hoặc cung cấp cơ chế tra cứu để đối soát.
-
-Ví dụ, đã tạo yêu cầu hoàn tiền nội bộ không có nghĩa tiền đã được hoàn ở cổng thanh toán. Theo dõi riêng trạng thái yêu cầu nội bộ và trạng thái hiệu ứng được đích xác nhận.
-
-### 11.2. Compensation phải là nghiệp vụ có điều kiện
-
-Nếu một điều chỉnh tồn kho đã commit và sau đó hàng đã được bán, xóa bản ghi điều chỉnh rồi trừ ngược có thể làm tồn kho âm. Compensation cần kiểm tra invariant hiện tại, quyền, phê duyệt và khả năng thực hiện.
-
-Một thao tác compensation nên có:
-
-- Định danh chống lặp riêng.
-- Liên kết tới thao tác gốc.
-- Lý do và người có thẩm quyền yêu cầu.
-- Tiền điều kiện và kết quả thực tế.
-- Trạng thái chờ đối soát hoặc can thiệp khi không thể tự động hoàn tất.
-
-Không xóa ledger gốc để “cho phép import lại”. Điều đó xóa bằng chứng chống lặp và có thể làm một thao tác cũ xuất hiện như mới.
-
-## 12. Kết quả và báo cáo không được tạo cảm giác an toàn sai
-
-Một báo cáo nên phân biệt tối thiểu:
+A testable contract is:
 
 ```text
-applied              → hiệu ứng đã xác nhận commit
-replayed             → thao tác đã có, không tạo hiệu ứng mới
-rejected             → bị từ chối xác định theo dữ liệu/quyền/invariant
-pending              → chưa được xử lý
-retryWait            → chờ thử lại theo policy
-reconciling          → kết quả chưa rõ, đang đối soát
-cancelledBeforeApply → bị chặn trước khi apply
+Apply flow holds the job lock during a short transaction for one unit.
+Cancel flow acquires the same lock, updates state and epoch, and commits.
+
+Units committed before cancellation point → remain applied.
+Apply attempts checked after cancellation → rejected.
 ```
 
-Các nhóm trạng thái cần loại trừ nhau theo đơn vị nghiệp vụ đã chọn. Số dòng đầu vào có thể khác số đơn vị, vì một nhóm nhiều dòng được commit cùng nhau. Báo rõ cả hai nếu người dùng cần đối chiếu.
+If a cancellation request must wait for an in-progress transaction holding the lock to finish, the UI should display `CANCEL_REQUESTED` while waiting rather than claiming all activity halted the instant the button was clicked.
 
-Ví dụ báo cáo trung thực:
+Cancellation does not automatically undo committed units and does not recall already-dispatched external messages. If uncertain effects remain, reconcile before declaring the final outcome of cancellation.
+
+### 9.3. Do not hold locks for the entire file-processing duration
+
+Parsing, network calls, and reading large files should happen outside the apply transaction whenever possible. Locks should cover the decision and mutation of one unit, not the entire worker lifecycle.
+
+Locking the job for every unit may reduce parallelism. If scaling up is needed, use an equivalent control mechanism or partition work differently while preserving the effective cancellation point and invariants. Never drop checks just to increase throughput.
+
+## 10. Controlled retry and recovery
+
+### 10.1. Build the recovery workload from authoritative state
+
+After an incident:
+
+1. Identify the approved input revision and processing policy.
+2. Reconcile the ledger, unit outcomes, and pending external effects.
+3. Separate committed units, deterministically rejected units, retryable units, and undetermined outcomes.
+4. Verify resume permissions and issue a new epoch when handing off to a new worker.
+5. Re-enqueue only eligible units, preserving original operation keys.
+6. Recompute job status once outcomes are confirmed.
+
+Never treat a “read up to line 400” checkpoint as proof that 400 rows committed. Read checkpoints help optimize progress, whereas applied data and the ledger dictate what remains to be done.
+
+### 10.2. Do not blindly treat error files as brand-new files
+
+Error report files may contain sensitive data and old operation identifiers. When users edit and resubmit, the system must distinguish:
+
+- Retrying the same unapplied operation: keep the identifier and verify payload per contract.
+- Fixing content after rejection: new revision, linked to the previous attempt, and re-approved if required.
+- Modifying an already-applied operation: new adjustment workflow, without overwriting prior history.
+
+Never assume “new job ID” means every operation in the file is new.
+
+### 10.3. API idempotency keys are not enough for recovery
+
+Idempotency at the job-creation endpoint prevents creating duplicate jobs for the same request. Workers can still receive duplicate messages or retry after crashes. You need idempotency at the effect unit level with a stable business scope.
+
+If a resume API uses an `Idempotency-Key`, partition the key by tenant, principal, and action, and bind it to the specific revision and request. When returning a prior result, still verify current job view and resume permissions.
+
+## 11. External effects and compensation
+
+### 11.1. Outbox does not make external calls part of one shared transaction
+
+When committing business data, write an outbox record alongside it. The outbox dispatcher may deliver multiple times if responses are lost. Target systems must accept the same operation key and handle it idempotently, or provide a lookup mechanism for reconciliation.
+
+For example, creating an internal refund request does not mean funds were refunded at the payment gateway. Track internal request state and target-confirmed effect state separately.
+
+### 11.2. Compensation must be a conditional business operation
+
+If an inventory adjustment committed and items were subsequently sold, deleting the adjustment record and subtracting back can drive stock negative. Compensation must verify current invariants, permissions, approvals, and feasibility.
+
+A compensation operation should have:
+
+- Its own deduplication identifier.
+- A link to the original operation.
+- Reason and authorized requester.
+- Preconditions and actual outcome.
+- A state awaiting reconciliation or intervention when it cannot complete automatically.
+
+Never delete the original ledger entry to “allow re-importing.” That erases deduplication evidence and can make an old operation appear new.
+
+## 12. Results and reporting must not create a false sense of security
+
+Reports should distinguish at minimum:
 
 ```text
-Trạng thái job: RECONCILING
-Đơn vị nghiệp vụ: 1.000
-Đã apply: 400
-Bị từ chối: 20
-Chưa chạy: 579
-Chưa rõ kết quả: 1
-
-Chưa được chạy lại toàn bộ. Một đơn vị đang được xác minh kết quả commit.
+applied              → effect confirmed committed
+replayed             → operation already existed, no new effect created
+rejected             → deterministically rejected by data/permissions/invariants
+pending              → not yet processed
+retryWait            → waiting for retry per policy
+reconciling          → outcome uncertain, currently reconciling
+cancelledBeforeApply → blocked prior to apply
 ```
 
-Trạng thái tổng hợp phải được tính từ kết quả có thẩm quyền hoặc được cập nhật cùng transaction phù hợp. Không tăng `successCount` khi vừa lấy dòng khỏi queue. Nếu dùng bộ đếm bất đồng bộ để hiển thị tiến độ, cần phân biệt ước lượng tiến độ với kết quả nghiệp vụ cuối cùng.
+Status buckets must be mutually exclusive for the chosen business unit. Input row count may differ from unit count when multi-row groups commit together. Report both clearly if users need to reconcile.
 
-Báo cáo lỗi phải được kiểm tra quyền theo tenant và job, có thời hạn lưu và không lộ dữ liệu của đối tượng mà người dùng không được biết. Không trả stack trace, credential hoặc toàn bộ dữ liệu nhạy cảm trong mỗi dòng lỗi.
+Example of a truthful report:
 
-## 13. Ma trận kiểm thử lỗi và lạm dụng logic
+```text
+Job status: RECONCILING
+Business units: 1,000
+Applied: 400
+Rejected: 20
+Not started: 579
+Outcome unknown: 1
 
-Kiểm thử cần cố ý đặt sự cố tại các điểm khác nhau của ranh giới commit. Chỉ kiểm tra happy path hoặc ném lỗi trước khi transaction bắt đầu sẽ bỏ sót các tình huống nguy hiểm nhất.
+Cannot rerun the entire batch. One unit is currently verifying its commit outcome.
+```
 
-| Tình huống | Kết quả cần chứng minh |
+Aggregate status must be computed from authoritative results or updated within the appropriate transaction. Never increment `successCount` simply upon dequeuing a row. If using asynchronous counters for progress bars, distinguish progress estimates from final business outcomes.
+
+Error reports must be authorized by tenant and job, have retention limits, and avoid leaking data about objects the user is not allowed to know. Never expose stack traces, credentials, or full sensitive payloads in per-row errors.
+
+## 13. Failure and logic abuse test matrix
+
+Tests must deliberately inject faults at different points around the commit boundary. Testing only the happy path or throwing errors before the transaction starts misses the most dangerous scenarios.
+
+| Scenario | Outcome to prove |
 |---|---|
-| Một dòng sai trong nhóm nguyên tử | Cả nhóm không được ở trạng thái nửa commit |
-| Dòng cuối lỗi sau nhiều đơn vị độc lập đã commit | Báo rõ phần đã apply; không tuyên bố rollback toàn tệp |
-| Lỗi sau thay đổi nghiệp vụ, trước ghi ledger trong cùng transaction | Hiệu ứng và ledger cùng rollback nếu chưa commit |
-| Mất phản hồi sau commit | Chuyển sang đối soát hoặc tìm ledger; không apply lần hai |
-| Crash sau commit, trước ack message | Message nhận lại không tạo thêm hiệu ứng |
-| Lỗi giữa hai vế chuyển kho | Không tạo chuyển kho chỉ có một vế |
-| Cùng đơn vị được hai worker nhận | Cơ chế phân xử giữ invariant và kết quả không ghi đè lẫn nhau |
-| Worker cũ sống lại sau khi đổi epoch | Không commit được đơn vị mới bằng quyền xử lý cũ |
-| Hủy đua với apply | Kết quả phù hợp điểm hiệu lực hủy; không nói đã hoàn tác phần commit trước đó |
-| Thu hồi quyền giữa preview và apply | Đơn vị không được apply nhờ quyền service account |
-| Thu hồi quyền giữa hai đơn vị | Đơn vị tiếp theo được kiểm tra hiện hành theo policy |
-| Sửa staging sau phê duyệt | Bị chặn hoặc buộc tạo revision và duyệt lại |
-| Retry cả tệp bằng job ID mới | Những thao tác đã commit không tạo hiệu ứng lặp |
-| Ghi nhận lỗi trễ từ attempt cũ | Không đổi đơn vị đã apply thành rejected/pending |
-| Outbox gửi lại sau timeout | Đích không tạo hiệu ứng ngoài hợp đồng chống lặp |
-| Compensation bị từ chối bởi trạng thái mới | Có trạng thái cần can thiệp; không xóa dấu vết gốc |
-| Người khác tenant truy cập báo cáo lỗi | Không nhận dữ liệu hoặc thông tin tồn tại vượt quyền |
-| Một kết quả còn unknown | Không báo job hoàn tất không cần đối soát |
+| Invalid row inside an atomic group | Entire group never ends up half-committed |
+| Last row fails after multiple independent units committed | Accurately reports applied portions; does not claim whole-file rollback |
+| Error after business mutation, before ledger write in same transaction | Effect and ledger roll back together when uncommitted |
+| Lost response after commit | Transitions to reconciliation or finds ledger; never applies twice |
+| Crash after commit, before message ack | Redelivered message produces no extra effects |
+| Failure between two sides of a stock transfer | Never produces a one-sided transfer |
+| Same unit picked up by two workers | Arbitration preserves invariants and prevents overwriting each other's outcomes |
+| Stale worker revives after epoch change | Cannot commit new units using old processing authority |
+| Cancellation races with apply | Outcome obeys effective cancellation point; does not claim prior commits were undone |
+| Permission revoked between preview and apply | Unit cannot be applied using service account privileges |
+| Permission revoked between two units | Subsequent unit is checked against current policy |
+| Staging modified after approval | Blocked or forces a new revision and re-approval |
+| Entire file retried with a new job ID | Already-committed operations produce no duplicate effects |
+| Late failure write from stale attempt | Does not overwrite an applied unit to rejected/pending |
+| Outbox redelivered after timeout | Target creates no duplicate effects beyond contract |
+| Compensation rejected by new state | Enters intervention-required state; original trail preserved |
+| User from another tenant accesses error report | Receives no data or unauthorized existence information |
+| One outcome remains unknown | Does not report job completed without reconciliation |
 
-### 13.1. Kiểm thử đồng thời phải kiểm soát được thứ tự
+### 13.1. Concurrency tests must control execution order
 
-Dùng barrier hoặc điểm dừng trong integration test để tạo ít nhất hai thứ tự:
+Use barriers or breakpoints in integration tests to force at least two orderings:
 
 ```text
-Apply commit trước → hủy commit sau
-  → giữ kết quả đã apply; chặn đơn vị mới theo trạng thái hủy.
+Apply commits first → cancel commits second
+  → preserve applied result; block new units per cancelled state.
 
-Hủy commit trước → worker thử apply sau
-  → worker không được thay đổi dữ liệu bằng epoch cũ.
+Cancel commits first → worker attempts apply second
+  → worker cannot mutate data using old epoch.
 ```
 
-Kiểm tra cả dữ liệu nghiệp vụ, ledger, trạng thái đơn vị, outbox và báo cáo tổng hợp. Không chỉ nhìn một trường trạng thái job.
+Inspect business data, ledger, unit states, outbox, and summary reports together. Never look at a single job status field alone.
 
-### 13.2. Kiểm thử kết quả commit chưa rõ
+### 13.2. Testing uncertain commit outcomes
 
-Mô phỏng server đã commit nhưng client mất phản hồi. Sau phục hồi, xác nhận hệ thống tra cứu theo operation key, xác nhận hiệu ứng đã có và không áp dụng lần nữa. Thử cả trường hợp transaction thật sự chưa commit để chứng minh luồng đối soát không làm mất thao tác hợp lệ.
+Simulate the server committing while the client loses the response. Upon recovery, verify the system looks up by operation key, confirms the effect exists, and does not apply again. Also test the case where the transaction genuinely did not commit to prove reconciliation does not drop valid operations.
 
-Nếu có dịch vụ ngoài, chạy kịch bản đích đã thực hiện nhưng response bị mất. Một mock luôn trả timeout trước khi tạo hiệu ứng sẽ không kiểm tra được rủi ro này.
+When external services are involved, test scenarios where the target executed the request but the response was lost. A mock that always times out before producing effects will not catch this risk.
 
-## 14. Audit và bài tập thiết kế
+## 14. Audit and design exercise
 
-Audit nên ghi job/revision, tenant, người yêu cầu, người duyệt nếu có, unit ID, operation key, attempt/epoch, quyết định quyền, kết quả commit, thời điểm hủy và các liên kết compensation. Không ghi dữ liệu nhạy cảm chỉ để chứng minh đã xử lý một dòng.
+Audits should record job/revision, tenant, requester, approver if any, unit ID, operation key, attempt/epoch, authorization decision, commit outcome, cancellation timestamp, and compensation links. Do not log sensitive data merely to prove a row was processed.
 
-Phân biệt sự kiện “bắt đầu thử”, “commit xác nhận”, “kết quả chưa rõ”, “đối soát hoàn tất” và “compensation đã xác nhận”. Sự kiện audit trong outbox có thể gắn với commit nghiệp vụ; các lần bị từ chối hoặc rollback cần đường ghi phù hợp mà không giả mạo thành công.
+Distinguish events for “attempt started,” “commit confirmed,” “outcome uncertain,” “reconciliation complete,” and “compensation confirmed.” Audit events in the outbox can ride alongside business commits; rejections or rollbacks need appropriate write paths without fabricating success.
 
-**Bài tập:** hệ thống import 10.000 điều chỉnh tồn kho, commit mỗi 200 dòng. Có sự kiện chuyển kho gồm hai dòng ở hai chunk khác nhau. Sau 3.000 dòng, worker mất phản hồi commit. Người dùng đồng thời nhấn hủy, rồi tải báo cáo lỗi và gửi lại toàn bộ tệp.
+**Exercise:** A system imports 10,000 inventory adjustments, committing every 200 rows. A transfer event spans two rows across two different chunks. After 3,000 rows, the worker loses its commit response. Simultaneously, the user clicks cancel, downloads the error report, and resubmits the entire file.
 
-Hãy thiết kế:
+Design:
 
-1. Đơn vị nguyên tử và cách gom hai vế chuyển kho.
-2. Định danh thao tác ổn định qua các lần gửi lại.
-3. Trạng thái cho kết quả commit chưa rõ và cơ chế đối soát.
-4. Điểm hiệu lực hủy, epoch và điều kiện worker cũ được phép ghi.
-5. Ranh giới transaction giữa hiệu ứng, ledger, kết quả đơn vị và outbox.
-6. Báo cáo thể hiện đúng phần đã apply, chưa apply, bị từ chối và đang đối soát.
-7. Quy trình điều chỉnh nếu người dùng muốn hoàn tác những phần đã commit.
+1. The atomic unit and how to group both sides of a transfer.
+2. Stable operation identifiers across resubmissions.
+3. States for uncertain commit outcomes and reconciliation mechanisms.
+4. Effective cancellation point, epochs, and conditions under which stale workers may write.
+5. Transaction boundaries across effects, ledger, unit outcomes, and outbox.
+6. Reporting that accurately shows applied, unapplied, rejected, and reconciling portions.
+7. An adjustment workflow if the user wants to undo already-committed portions.
 
-Một thiết kế đạt yêu cầu phải trả lời được: **“Phần nào chắc chắn đã xảy ra, phần nào chưa xảy ra, phần nào chưa biết, và hành động tiếp theo nào được phép?”** Mỗi câu trả lời cần dựa trên trạng thái có thẩm quyền và invariant được bảo vệ, thay vì suy luận từ một thông báo lỗi chung.
+A satisfactory design must answer: **“Which parts definitely happened, which parts did not happen, which parts are unknown, and what next actions are permitted?”** Every answer must rely on authoritative state and enforced invariants rather than inference from a generic error message.

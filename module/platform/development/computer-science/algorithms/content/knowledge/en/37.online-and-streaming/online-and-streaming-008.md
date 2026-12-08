@@ -1,65 +1,65 @@
-# Misra–Gries và bước kiểm chứng tần suất
+# Misra–Gries and the Frequency Verification Pass
 
-> **Chủ đề:** Computer Science Algorithms → **Trực tuyến và luồng**.  
-> **Mục tiêu:** Tìm mọi phần tử xuất hiện **nhiều hơn n/k lần** trong một luồng dài mà lượt đầu chỉ lưu tối đa **k−1 bộ đếm**. Giải thích thuật toán **Misra–Gries**, bất biến triệt tiêu nhóm k phần tử phân biệt, chứng minh **không bỏ sót heavy hitter** nhưng có thể có **ứng viên giả**, cách **đếm lại chính xác ở lượt hai**, sai số của bộ đếm, độ phức tạp, tổng hợp sketch từng phân đoạn, các trường hợp biên và lỗi thường gặp. Có **ba chương trình Java 17 độc lập**, stdout, kiểm thử oracle và bài tập.
+> **Topic:** Computer Science Algorithms → **Online and Streaming**.  
+> **Objective:** Find every element appearing **more than n/k times** in a long stream while the first pass stores at most **k−1 counters**. Explains the **Misra–Gries** algorithm, the k-distinct-element cancellation invariant, proofs of **never missing a heavy hitter** while allowing **false-positive candidates**, **exact recounting in a second pass**, counter error bounds, complexity, merging per-partition sketches, edge cases, and common pitfalls. Includes **three standalone Java 17 programs**, stdout, oracle checks, and exercises.
 
-## 1. Bài toán: heavy hitters trong dữ liệu dòng chảy
+## 1. Problem: Heavy Hitters in Flowing Data
 
-Một luồng phần tử (*stream*) có thứ tự:
+An ordered stream of elements:
 
 `a1, a2, ..., an`.
 
-Mỗi phần tử có thể là mã người dùng, ID sản phẩm, gói tin, sự kiện hệ thống, từ khóa, số nguyên hoặc một khóa bất kỳ có thể so sánh bằng phép bằng nhau.
+Each element can be a user ID, product ID, network packet, system event, keyword, integer, or any key supporting equality comparison.
 
-Định nghĩa tần suất thực:
+Define true frequency:
 
 `f(x)=|{i : ai=x}|`.
 
-Với tham số nguyên `k≥2`, ta cần trả tập:
+Given an integer parameter `k≥2`, we want to return the set:
 
 `H_k={x : f(x)>n/k}`.
 
-Dấu **lớn hơn nghiêm ngặt** rất quan trọng. Nếu n=12 và k=3, các phần tử có tần suất 5 trở lên là heavy hitter; tần suất đúng 4 **không** phải heavy hitter theo định nghĩa này.
+The **strict greater-than** sign is critical. If n=12 and k=3, elements with frequency 5 or more are heavy hitters; frequency exactly 4 is **not** a heavy hitter under this definition.
 
-**Ví dụ ứng dụng:**
+**Example applications:**
 
-- Giám sát một số ít ID gây lượng truy cập đặc biệt lớn.
-- Phát hiện các sự kiện phổ biến trong log mà không giữ toàn bộ histogram.
-- Đưa ra danh sách ứng viên khóa thường gặp để đọc lại dữ liệu và tính thống kê chính xác.
-- Tổng hợp các phân đoạn dữ liệu trong hệ thống phân tán.
+- Monitoring a small set of IDs causing unusually high traffic.
+- Detecting popular log events without storing the full histogram.
+- Producing a candidate list of frequent keys to re-read data and compute exact statistics.
+- Aggregating data partitions in distributed systems.
 
-Trong một luồng có nhiều khóa phân biệt, bảng đếm đầy đủ có thể cần O(U) bộ nhớ, với U là số khóa khác nhau. Misra–Gries thay thế bảng đó bằng **O(k) bộ nhớ** bất kể U lớn thế nào.
+In a stream with many distinct keys, a full counting table can take O(U) memory, where U is the number of distinct keys. Misra–Gries replaces that table with **O(k) memory** regardless of how large U is.
 
-### 1.1. Không có k phần tử cùng vượt n/k
+### 1.1. Never k Elements Simultaneously Exceeding n/k
 
-Giả sử có ít nhất k phần tử khác nhau, mỗi phần tử xuất hiện **hơn n/k** lần. Tổng tần suất của chúng sẽ lớn hơn `k·n/k=n`, vô lý vì luồng chỉ có n vị trí.
+Suppose there were at least k distinct elements each appearing **more than n/k** times. Their combined frequency would exceed `k·n/k=n`, impossible since the stream has only n positions.
 
-Vì vậy:
+Therefore:
 
 `|H_k|≤k−1`.
 
-Đó là lý do một phương pháp chỉ giữ k−1 ứng viên có cơ hội tìm được mọi heavy hitter.
+That is why a method keeping only k−1 candidates has a chance of capturing all heavy hitters.
 
-### 1.2. Bài toán tìm ứng viên khác đếm chính xác
+### 1.2. Candidate Finding vs. Exact Counting
 
-Hai câu hỏi phải tách riêng:
+Two questions must be kept separate:
 
-1. **Ai có thể** có tần suất >n/k?
-2. **Ai thực sự** có tần suất >n/k?
+1. **Who might** have frequency >n/k?
+2. **Who actually** has frequency >n/k?
 
-Misra–Gries lượt đầu trả lời câu1 một cách xác định và không bỏ sót. Lượt thứ hai đếm tần suất thật của các ứng viên và trả lời câu2. Nếu chỉ có một lượt, bộ đếm MG là **ước lượng dưới**, không phải histogram thực.
+Misra–Gries's first pass answers question 1 deterministically with no false negatives. The second pass counts true frequencies of those candidates and answers question 2. With only one pass, MG counters are **lower estimates**, not a true histogram.
 
-## 2. Ba quy tắc của Misra–Gries
+## 2. Three Rules of Misra–Gries
 
-Duy trì một ánh xạ `counters` từ khóa tới **số đếm nguyên dương**, chứa nhiều nhất `k−1` khóa.
+Maintain a map `counters` from keys to **positive integer counts**, holding at most `k−1` keys.
 
-Khi đọc một phần tử x:
+When reading an element x:
 
-1. **x đã có:** tăng `counters[x]` thêm1.
-2. **x chưa có, còn ô trống:** thêm x với bộ đếm1.
-3. **x chưa có, đã đủ k−1 khóa:** giảm **tất cả** bộ đếm hiện có đi1; x hiện tại **không được thêm**; xóa mọi bộ đếm trở thành0.
+1. **x is present:** increment `counters[x]` by 1.
+2. **x is absent, slot available:** insert x with count 1.
+3. **x is absent, already at k−1 keys:** decrement **all** existing counters by 1; current x is **not inserted**; remove every counter that reaches 0.
 
-Cả ba trường hợp đều xử lý **đúng một phần tử của luồng**. Không cần quay lại phần tử đã đọc.
+All three cases process **exactly one stream element**. No backtracking to previously read elements is needed.
 
 Pseudocode:
 
@@ -84,216 +84,216 @@ MisraGries(stream, k):
     return counters, deletedGroups
 ```
 
-**Không thay bước3 bằng “xóa khóa có đếm nhỏ nhất”**: đó là một chính sách khác và không có cùng chứng minh triệt tiêu k khóa. Bước3 phải giảm đồng thời mọi bộ đếm, và **không chèn x** trong vòng đó.
+**Do not replace step 3 with "evict the key with smallest count"**: that is a different policy and does not share the k-key cancellation proof. Step 3 must decrement all counters simultaneously and **must not insert x** in that round.
 
-### 2.1. Vì sao chọn k−1 thay vì k bộ đếm?
+### 2.1. Why k−1 Instead of k Counters?
 
-Khi bảng đầy, có `k−1` khóa khác nhau đang lưu và x là khóa thứ k **khác tất cả khóa đó**. Có thể coi thao tác giảm đồng thời và bỏ x là hủy **một lần xuất hiện của k khóa khác nhau**. Đó là đơn vị cơ bản của chứng minh.
+When the table is full, `k−1` distinct keys are stored and x is a k-th key **distinct from all of them**. Batch decrementing plus dropping x corresponds to cancelling **one occurrence each of k distinct keys**. That is the fundamental unit of the proof.
 
-Nếu giữ k bộ đếm, ngưỡng bảo đảm tự nhiên sẽ thay đổi. Không được dùng một cấu trúc k bộ đếm rồi vẫn tuyên bố công thức k−1 mà không phân tích lại.
+Keeping k counters changes the natural guaranteed threshold. Do not use a k-counter structure while still claiming the k−1 formula without re-analyzing it.
 
-### 2.2. Bộ đếm không phải số lần xuất hiện thật
+### 2.2. Counters Are Not True Occurrence Counts
 
-Một khóa có thể đã xuất hiện nhiều lần nhưng bị giảm hoặc xóa khỏi bảng. Nếu nó xuất hiện lại, thuật toán có thể thêm nó với bộ đếm1. Vì thế số đếm ở cuối chỉ phản ánh lượng phần tử **chưa bị triệt tiêu** trong cách diễn giải của thuật toán, không ghi lại mọi lần xuất hiện trong lịch sử.
+A key may have appeared many times yet been decremented or evicted from the table. If it reappears later, the algorithm may re-insert it with count 1. Hence final counts reflect only occurrences **not yet cancelled** under the algorithm's accounting, not all historical occurrences.
 
-## 3. Bất biến triệt tiêu: căn cứ của bảo đảm
+## 3. Cancellation Invariant: Basis of the Guarantee
 
-Gọi:
+Let:
 
-- `N`: số phần tử đã xử lý;
-- `C`: tổng các bộ đếm hiện tại, `C=Σ_y counters[y]`;
-- `D`: số lần gặp trường hợp3, tức số lần triệt tiêu một nhóm;
-- `k`: tham số thuật toán.
+- `N`: number of elements processed;
+- `C`: sum of current counters, `C=Σ_y counters[y]`;
+- `D`: number of times case 3 occurred, i.e., group cancellations;
+- `k`: algorithm parameter.
 
-**Bất biến chính xác của bản Misra–Gries đơn vị:**
+**Exact invariant of unit-weight Misra–Gries:**
 
 `N = C + k·D`.
 
-### 3.1. Chứng minh bằng quy nạp
+### 3.1. Proof by Induction
 
-Ban đầu N=C=D=0, công thức đúng.
+Initially N=C=D=0, so the equation holds.
 
-Khi gặp khóa đã có hoặc chèn vào ô trống:
+When hitting an existing key or inserting into a free slot:
 
-- N tăng1;
-- C tăng1;
-- D không đổi.
+- N increases by 1;
+- C increases by 1;
+- D stays unchanged.
 
-Vì vậy đẳng thức vẫn đúng.
+So the equality continues to hold.
 
-Khi gặp khóa mới lúc bảng đầy:
+When seeing a new key while the table is full:
 
-- N tăng1;
-- Có k−1 bộ đếm dương bị giảm đi1 ⇒ C giảm `k−1`;
-- D tăng1.
+- N increases by 1;
+- `k−1` positive counters each drop by 1 ⇒ C decreases by `k−1`;
+- D increases by 1.
 
-Chênh lệch `N−C` tăng `1+(k−1)=k`, đúng bằng lượng tăng của `kD`.
+The difference `N−C` increases by `1+(k−1)=k`, matching the increase in `kD`.
 
-Tại mọi thời điểm:
+At all times:
 
 `D=(N−C)/k≤floor(N/k)`.
 
-Trong code dùng `long` cho N, C, D khi luồng có thể dài; nếu lưu nguyên luồng trong `int[]`, N của demo không vượt chiều dài mảng Java.
+In code, use `long` for N, C, D when streams can be long; when storing an entire stream in `int[]`, demo N does not exceed Java array length.
 
-### 3.2. Diễn giải hủy nhóm
+### 3.2. Group-Cancellation Interpretation
 
-Mỗi lần trường hợp3 xảy ra, ta xóa về mặt tư duy một lần xuất hiện của **k khóa khác nhau**:
+Each time case 3 occurs, we conceptually delete one occurrence of **k distinct keys**:
 
-- k−1 khóa trong bảng bị trừ1;
-- phần tử x mới đến bị tiêu thụ và không được chèn.
+- k−1 keys in the table lose 1;
+- newly arriving element x is consumed without insertion.
 
-Sau D lần như vậy, tối đa **D lần xuất hiện của cùng một khóa** có thể bị xóa, vì một nhóm triệt tiêu không chứa một khóa hai lần.
+After D such rounds, at most **D occurrences of any single key** can be deleted, because no cancelled group contains the same key twice.
 
-Tập phần tử “còn sống” có số lần xuất hiện của mỗi khóa bằng bộ đếm cuối cùng. Bài học này là phép **diễn giải để chứng minh**, không cần lưu danh sách phần tử bị hủy trong code.
+The remaining "surviving" elements have per-key counts equal to the final counters. This is a **conceptual proof device**, requiring no list of cancelled elements in code.
 
-### 3.3. Chặn lỗi từng khóa
+### 3.3. Per-Key Error Bound
 
-Ký hiệu `m(x)` là bộ đếm cuối cùng của x nếu x còn trong bảng; nếu x không có, quy ước `m(x)=0`.
+Let `m(x)` be x's final counter if x remains in the table; if absent, define `m(x)=0`.
 
-Do chỉ xóa bớt các lần xuất hiện và mỗi khóa bị xóa nhiều nhất D lần:
+Because occurrences are only removed and each key is deleted at most D times:
 
 `m(x) ≤ f(x) ≤ m(x)+D`.
 
-Vì `D≤floor(N/k)`:
+Since `D≤floor(N/k)`:
 
 `0≤f(x)−m(x)≤floor(N/k)`.
 
-Đây là **bảo đảm xác định** (*deterministic additive error bound*), không phải một ước lượng theo xác suất.
+This is a **deterministic additive error bound**, not a probabilistic estimate.
 
-### 3.4. Không bỏ sót phần tử nặng
+### 3.4. Never Missing Heavy Elements
 
-Giả sử một khóa x có:
+Suppose a key x has:
 
 `f(x)>N/k`.
 
-Nếu x **không còn** trong bảng, `m(x)=0` nên theo chặn trên:
+If x were **absent** from the table, `m(x)=0`, so by the upper bound:
 
 `f(x)≤D≤N/k`,
 
-mâu thuẫn. Vậy:
+a contradiction. Hence:
 
-`f(x)>N/k ⇒ x có trong counters`.
+`f(x)>N/k ⇒ x is in counters`.
 
-Misra–Gries có **không âm tính giả** đối với ngưỡng nghiêm ngặt `>N/k`, khi cài đặt đúng và đọc đủ luồng. Nhưng nó **có thể có dương tính giả**.
+Misra–Gries has **no false negatives** for the strict threshold `>N/k`, when implemented properly and run over the whole stream. However, it **can have false positives**.
 
-### 3.5. Vì sao không có chiều đảo?
+### 3.5. Why Does the Converse Fail?
 
-Công thức chỉ nói **nếu heavy thì chắc chắn là ứng viên**. Một ứng viên có thể xuất hiện rất ít nhưng vẫn nằm trong bảng vì tới gần cuối luồng còn ô trống hoặc các nhóm đã được triệt tiêu.
+The formula states only **if heavy, then definitely a candidate**. A candidate may appear very rarely yet sit in the table because free slots remained near the end of the stream or prior groups were cancelled.
 
-Do đó:
+Thus:
 
-`x có trong counters` **không suy ra** `f(x)>N/k`.
+`x is in counters` **does not imply** `f(x)>N/k`.
 
-Muốn xác nhận cần **lượt kiểm chứng tần suất**.
+Confirmation requires a **frequency verification pass**.
 
-## 4. Ví dụ 20 phần tử với k=3
+## 4. 20-Element Example with k=3
 
-Luồng:
+Stream:
 
 ```text
 1, 2, 1, 3, 1, 4, 1, 2, 2, 1,
 5, 2, 2, 1, 6, 2, 1, 7, 2, 2
 ```
 
-Với `k=3`, bảng chỉ chứa **tối đa hai khóa**. Một số bước quan trọng:
+With `k=3`, the table holds **at most two keys**. Key steps:
 
-| Bước | Phần tử | Thao tác | Bộ đếm sau bước | D |
+| Step | Element | Action | Counters after step | D |
 |---:|---:|---|---|---:|
-| 1 | 1 | Thêm1 | `{1:1}` | 0 |
-| 2 | 2 | Thêm2 | `{1:1,2:1}` | 0 |
-| 3 | 1 | Tăng1 | `{1:2,2:1}` | 0 |
-| 4 | 3 | Bảng đầy, triệt tiêu | `{1:1}` | 1 |
-| 5 | 1 | Tăng1 | `{1:2}` | 1 |
-| 6 | 4 | Thêm4 | `{1:2,4:1}` | 1 |
-| 7 | 1 | Tăng1 | `{1:3,4:1}` | 1 |
-| 8 | 2 | Bảng đầy, triệt tiêu | `{1:2}` | 2 |
-| 9 | 2 | Thêm2 | `{1:2,2:1}` | 2 |
-| 10 | 1 | Tăng1 | `{1:3,2:1}` | 2 |
-| 11 | 5 | Bảng đầy, triệt tiêu | `{1:2}` | 3 |
-| 14 | 1 | Sau các lần tăng ở bước12–14 | `{1:3,2:2}` | 3 |
-| 15 | 6 | Bảng đầy, triệt tiêu | `{1:2,2:1}` | 4 |
-| 18 | 7 | Bảng đầy, triệt tiêu | `{1:2,2:1}` | 5 |
-| 20 | 2 | Tăng2 | `{1:2,2:3}` | 5 |
+| 1 | 1 | Insert 1 | `{1:1}` | 0 |
+| 2 | 2 | Insert 2 | `{1:1,2:1}` | 0 |
+| 3 | 1 | Inc 1 | `{1:2,2:1}` | 0 |
+| 4 | 3 | Full, cancel | `{1:1}` | 1 |
+| 5 | 1 | Inc 1 | `{1:2}` | 1 |
+| 6 | 4 | Insert 4 | `{1:2,4:1}` | 1 |
+| 7 | 1 | Inc 1 | `{1:3,4:1}` | 1 |
+| 8 | 2 | Full, cancel | `{1:2}` | 2 |
+| 9 | 2 | Insert 2 | `{1:2,2:1}` | 2 |
+| 10 | 1 | Inc 1 | `{1:3,2:1}` | 2 |
+| 11 | 5 | Full, cancel | `{1:2}` | 3 |
+| 14 | 1 | After increments at steps 12–14 | `{1:3,2:2}` | 3 |
+| 15 | 6 | Full, cancel | `{1:2,2:1}` | 4 |
+| 18 | 7 | Full, cancel | `{1:2,2:1}` | 5 |
+| 20 | 2 | Inc 2 | `{1:2,2:3}` | 5 |
 
-Kết quả lượt một:
+Pass-one output:
 
 `counters={1:2,2:3}`.
 
-Tổng số đếm `C=2+3=5`; D=5; N=20:
+Counter sum `C=2+3=5`; D=5; N=20:
 
 `C+kD=5+3·5=20`.
 
-Tần suất thật khi kiểm lại:
+True frequencies on verification:
 
 `f(1)=7`, `f(2)=8`.
 
-Ngưỡng:
+Threshold:
 
 `N/k=20/3≈6.6667`.
 
-Vậy cả 1 và 2 đều là heavy hitters, vì 7 và 8 **lớn hơn** 20/3.
+So both 1 and 2 are heavy hitters, since 7 and 8 are **greater than** 20/3.
 
-Chặn lỗi:
+Error bounds:
 
 - x=1: `m(1)=2`, `2≤f(1)=7≤2+5=7`.
 - x=2: `m(2)=3`, `3≤f(2)=8≤3+5=8`.
 
-Ví dụ cho thấy bộ đếm lượt một **thấp hơn tần suất thật rất nhiều** nhưng vẫn xác định đúng **danh sách có thể cần kiểm lại**.
+The example shows pass-one counters can be **much lower than true frequencies**, yet still identify the **exact candidate list to recheck**.
 
-### 4.1. Nếu x bị xóa khỏi bảng thì sao?
+### 4.1. What If x Is Deleted from the Table?
 
-Một khóa x không có trong cuối bảng có `m(x)=0`, nên:
+A key x absent at table end has `m(x)=0`, so:
 
 `f(x)≤D=5`.
 
-Vì ngưỡng heavy hitter là `>20/3`, mọi khóa không có trong bảng chắc chắn không heavy. Đây là lý do chỉ cần kiểm lại tối đa k−1 ứng viên.
+Because the heavy-hitter threshold is `>20/3`, any absent key is guaranteed not heavy. That is why rechecking at most k−1 candidates suffices.
 
-## 5. Dương tính giả: không được bỏ qua bước kiểm chứng
+## 5. False Positives: Never Skip Verification
 
-Với `k=3`, xem luồng:
+With `k=3`, consider the stream:
 
 `1,2,3,4,5,6,7,8,9,10,11`.
 
-N=11, mỗi khóa chỉ xuất hiện **một lần**. Không có heavy hitter vì:
+N=11, every key appears **once**. There are no heavy hitters because:
 
 `1≤11/3≈3.667`.
 
-Nhưng Misra–Gries lượt một:
+Yet pass-one Misra–Gries:
 
-- Hủy các nhóm `{1,2,3}`, `{4,5,6}`, `{7,8,9}`;
-- Hai phần tử cuối được thêm vào các ô trống.
+- Cancels groups `{1,2,3}`, `{4,5,6}`, `{7,8,9}`;
+- Inserts the last two elements into the free slots.
 
-Cuối cùng:
+Finally:
 
 `counters={10:1,11:1}`,
 
-với D=3 và `C+kD=2+3·3=11`.
+with D=3 and `C+kD=2+3·3=11`.
 
-**Cả hai ứng viên đều là dương tính giả**. Lượt hai đo tần suất thật của 10 và11 bằng1 rồi loại cả hai; đầu ra heavy hitter đúng là tập rỗng.
+**Both candidates are false positives**. Pass two measures true frequencies of 10 and 11 as 1 and rejects both; the true heavy-hitter output is the empty set.
 
-### 5.1. Biên bằng đúng N/k
+### 5.1. Boundary Exactly Equal to N/k
 
-Với `k=3` và:
+With `k=3` and:
 
 `1,2,3,1,2,3`,
 
-N=6, mỗi khóa xuất hiện **đúng hai lần**:
+N=6, every key appears **exactly twice**:
 
 `f(x)=2=N/k`.
 
-Không có khóa nào thuộc `H_3`, vì đề yêu cầu **>`** chứ không phải **≥**. Misra–Gries có thể trả bảng rỗng, điều đó **không vi phạm** bất kỳ bảo đảm nào.
+No key belongs to `H_3`, because the definition requires **`>`**, not **`≥`**. Misra–Gries may return an empty table, which **violates no guarantee**.
 
-### 5.2. Vì sao không dùng m(x)>N/k làm bộ lọc?
+### 5.2. Why Not Filter Using m(x)>N/k?
 
-Trong ví dụ N=20, m(1)=2 và m(2)=3, đều nhỏ hơn6.667 dù tần suất thật của hai khóa đều vượt ngưỡng. Lọc bằng **bộ đếm MG** ở bước này có thể loại nhầm heavy hitters. Chỉ lọc sau khi có **exact counts ở lượt hai**.
+In the N=20 example, m(1)=2 and m(2)=3, both below 6.667 even though both keys' true frequencies exceed the threshold. Filtering by **MG counters** at this stage can wrongly drop heavy hitters. Filter only after obtaining **exact counts in pass two**.
 
-### 5.3. Trường hợp không có heavy hitter
+### 5.3. Case with No Heavy Hitters
 
-Thuật toán không bắt buộc trả về ít nhất một khóa. Một luồng gần đồng đều có thể không có phần tử nào vượt N/k; kết quả chính xác phải là **tập rỗng**.
+The algorithm is not required to return at least one key. A nearly uniform stream may have no element exceeding N/k; the correct output must be **the empty set**.
 
-## 6. Lượt hai: kiểm chứng tần suất chính xác
+## 6. Pass Two: Exact Frequency Verification
 
-Sau lượt một, bảng chứa ≤k−1 khóa ứng viên. Ta tạo bảng `exactCounts` khởi tạo bằng0 **chỉ cho các khóa này**, rồi đọc lại toàn bộ luồng:
+After pass one, the table holds ≤k−1 candidate keys. Create `exactCounts` initialized to 0 **for those keys only**, then re-read the entire stream:
 
 ```text
 candidates := keys(MisraGries(stream, k).counters)
@@ -310,41 +310,41 @@ heavyHitters := {
 }
 ```
 
-Lượt hai trả:
+Pass two returns:
 
-- **Đúng tập** phần tử có tần suất `>n/k`.
-- **Đúng tần suất** của những phần tử được trả.
-- Không cần bảng đếm cho toàn bộ U khóa.
+- **The exact set** of elements with frequency `>n/k`.
+- **Exact frequencies** of those returned elements.
+- Without needing a counting table for all U keys.
 
-### 6.1. Chứng minh đầu ra exact
+### 6.1. Proof of Exact Output
 
-**Không bỏ sót:** Mọi heavy hitter đã được chứng minh nằm trong danh sách ứng viên từ lượt một. Lượt hai đếm đúng tất cả lần xuất hiện của ứng viên, nên mọi heavy hitter vượt threshold và được giữ.
+**No omissions:** Every heavy hitter is proved to appear in pass one's candidate list. Pass two counts all occurrences of candidates accurately, so every heavy hitter clears the threshold and is kept.
 
-**Không giữ sai:** Mỗi ứng viên được giữ chỉ khi tần suất thật đo ở lượt hai `>n/k`. Do đó không còn dương tính giả.
+**No false inclusions:** Each candidate is kept only if its true frequency measured in pass two is `>n/k`. Thus no false positives remain.
 
-Kết hợp hai chiều suy ra tập kết quả **chính xác**.
+Combining both directions proves the output set is **exact**.
 
-### 6.2. Cần nguồn có thể đọc lại
+### 6.2. Requires a Re-Readable Source
 
-Nếu đầu vào là file log hoặc bảng dữ liệu có thể quét lại, chi phí thêm một lượt thường chấp nhận được.
+If the input is a log file or database table that can be rescanned, the extra pass cost is often acceptable.
 
-Nếu đầu vào là luồng chỉ đi qua **một lần và không được lưu/replay**, không thể tự gọi một biến `exactCount` từ bộ đếm MG là “đúng”. Cần cơ chế khác: lưu sự kiện, pipeline có log đọc lại, một pass thứ hai theo batch, hoặc chấp nhận kết quả xấp xỉ và khoảng lỗi.
+If the input is a stream passing **once without storage/replay**, you cannot label an MG-derived `exactCount` variable as "exact." Another mechanism is needed: storing events, a replayable log pipeline, a batched second pass, or accepting approximate results and error intervals.
 
-### 6.3. Không được xác minh trên dữ liệu khác
+### 6.3. Do Not Verify Against Different Data
 
-Hai lượt phải kiểm **cùng một multiset sự kiện** của một phiên snapshot:
+Both passes must inspect **the exact same multiset of events** from a single snapshot:
 
-- Nếu log có sự kiện thêm/xóa giữa hai lượt, N, candidate và exact frequency có thể không tương ứng.
-- Cần checkpoint/snapshot, offset bắt đầu–kết thúc hoặc một ranh giới batch xác định.
-- Nếu sắp thứ tự lại nhưng **không thêm/bớt** sự kiện, exact frequency không đổi; bộ đếm MG và danh sách ứng viên **có thể đổi**, nhưng bảo đảm không bỏ sót vẫn giữ.
+- If a log receives additions/deletions between passes, N, candidates, and exact frequencies may diverge.
+- A checkpoint/snapshot, start–end offsets, or a fixed batch boundary is required.
+- If order changes **without adding/removing** events, exact frequencies remain unchanged; MG counters and candidate lists **may change**, while the no-miss guarantee still holds.
 
-### 6.4. Cộng dồn exact counts
+### 6.4. Accumulating Exact Counts
 
-Với Java `int[]` demo, mỗi khóa có frequency ≤số phần tử mảng; vẫn dùng `long` để minh họa API đếm luồng dài. Trên hệ thống thực, tránh tràn counter và đảm bảo so sánh ngưỡng dùng số nguyên chính xác, không dựa vào phép chia floating nếu không cần.
+In the Java `int[]` demo, each key's frequency is ≤ array length; `long` is still used to model long-stream APIs. In real systems, prevent counter overflow and ensure threshold comparisons use exact integer arithmetic rather than unnecessary floating-point division.
 
-## 7. Java 17 — hai lượt Misra–Gries đầy đủ
+## 7. Java 17 — Full Two-Pass Misra–Gries
 
-Lưu **MisraGriesTwoPassDemo.java**:
+Save as **MisraGriesTwoPassDemo.java**:
 
 ```java
 import java.util.Iterator;
@@ -452,14 +452,14 @@ public class MisraGriesTwoPassDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 MisraGriesTwoPassDemo.java
 java MisraGriesTwoPassDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 length=20, k=3
@@ -475,199 +475,199 @@ empty stream candidates={}
 invalid k rejected=true
 ```
 
-### 7.1. Vì sao dùng TreeMap?
+### 7.1. Why Use TreeMap?
 
-Ví dụ in ra theo thứ tự tăng dần của ID để stdout ổn định trên các lần chạy. Thuật toán MG chỉ cần ánh xạ khóa→số đếm; trong production có thể dùng HashMap để có truy cập trung bình O(1), nhưng cần chú ý chi phí duyệt mọi counter ở bước triệt tiêu.
+The example prints in ascending ID order so stdout is deterministic across runs. MG needs only a key→count map; in production a `HashMap` can give O(1) average access, keeping in mind the cost of iterating all counters during cancellation.
 
-### 7.2. Công thức ngưỡng trong code
+### 7.2. Threshold Formula in Code
 
-Đếm chính xác `f(x)` là số nguyên. Điều kiện:
+Exact count `f(x)` is an integer. Condition:
 
 `f(x)>N/k`,
 
-tương đương:
+is equivalent to:
 
 `f(x)>floor(N/k)`.
 
-Java `long threshold=N/k` dùng chia nguyên khi N≥0, k≥2, vì vậy lọc `count>threshold` đúng với định nghĩa nghiêm ngặt.
+Java `long threshold=N/k` performs integer division when N≥0, k≥2, so filtering `count>threshold` matches the strict definition.
 
-### 7.3. Không lấy N từ số lượng counter
+### 7.3. Never Derive N from Counter Counts
 
-N là **số phần tử luồng gốc**, không phải tổng bộ đếm còn lại và không phải số khóa phân biệt. Trong ví dụ N=20 trong khi tổng counter chỉ bằng5.
+N is the **original stream element count**, not the sum of remaining counters and not the number of distinct keys. In the example N=20 whereas counters sum to only 5.
 
-## 8. Các trường hợp biên của thuật toán
+## 8. Algorithm Edge Cases
 
-### 8.1. k=2: đa số tuyệt đối
+### 8.1. k=2: Strict Majority
 
-Với k=2, chỉ giữ một counter. MG trở thành biến thể của thuật toán majority vote kiểu Boyer–Moore để **tìm ứng viên** phần tử xuất hiện >N/2.
+With k=2, only one counter is maintained. MG becomes a Boyer–Moore-style majority vote variant to **find a candidate** appearing >N/2 times.
 
-Ví dụ:
+Example:
 
 `9,2,9,3,9,9,5`.
 
-N=7, khóa9 xuất hiện4 lần (>3.5). Lượt một giữ ứng viên9, nhưng lượt hai vẫn cần đếm **đúng4** để xác minh majority.
+N=7, key 9 appears 4 times (>3.5). Pass one keeps candidate 9, yet pass two still needs to count **exact 4** to verify majority.
 
-Một ứng viên majority không có nghĩa dữ liệu thực sự có đa số; nếu không có khóa nào xuất hiện >N/2, vẫn có thể còn một ứng viên sau lượt đầu.
+A majority candidate does not mean data truly has a majority; if no key appears >N/2, pass one may still leave a candidate.
 
 ### 8.2. k>N
 
-Khi k>N, bảng có ít nhất N ô khả dụng, nên sẽ không có lần triệt tiêu nào, D=0. Mọi khóa xuất hiện được lưu cùng **tần suất chính xác**.
+When k>N, the table has at least N available slots, so no cancellation ever occurs, D=0. Every appearing key is stored with its **exact frequency**.
 
-Vì `N/k<1`, mọi khóa đã xuất hiện ít nhất1 lần đều đạt điều kiện `f(x)>N/k`. Lượt hai không cần thiết về mặt toán học trong trường hợp này, nhưng API hai lượt vẫn cho đúng kết quả.
+Since `N/k<1`, every key appearing at least once satisfies `f(x)>N/k`. Pass two is mathematically unnecessary in this case, though the two-pass API still yields the right answer.
 
 ### 8.3. N=0
 
-Luồng rỗng không có heavy hitter. D=0, counters rỗng, kết quả lượt hai rỗng. Không được chia cho N để tính tỷ lệ tần suất rồi gây lỗi chia0.
+An empty stream has no heavy hitters. D=0, counters empty, pass-two result empty. Do not divide by N to compute frequency ratios and cause division by 0.
 
-### 8.4. k không hợp lệ
+### 8.4. Invalid k
 
-Bản cài đặt chuẩn ở đây quy định k≥2. `k=1` sẽ tạo ngân sách0 counter và ngưỡng >N; bài toán không có heavy hitter, nhưng không tương thích với nhánh thao tác bảng đầy thông thường. Nên từ chối `k<2` thay vì âm thầm thay ngữ nghĩa.
+The standard implementation here requires k≥2. `k=1` would give a 0-counter budget and threshold >N; there are no heavy hitters, yet it clashes with normal full-table logic. Reject `k<2` rather than silently altering semantics.
 
-### 8.5. Khóa âm, số0 và chuỗi
+### 8.5. Negative Keys, 0, and Strings
 
-MG không yêu cầu khóa dương hoặc phải là số. Các số âm, số0, chuỗi và ID tùy ý đều hợp lệ, miễn phép bằng nhau và lưu khóa có hành vi nhất quán. `null` có cần hỗ trợ không là quyết định của cấu trúc map và hợp đồng API.
+MG does not require keys to be positive or numeric. Negative numbers, 0, strings, and arbitrary IDs are all valid, provided equality and key storage behave consistently. Whether `null` is supported is a decision of the map structure and API contract.
 
-### 8.6. Dữ liệu rất lệch hoặc mọi khóa khác nhau
+### 8.6. Highly Skewed Data or All Distinct Keys
 
-Một phần tử rất thường gặp sẽ không bị loại khỏi cuối bảng nếu f>N/k. Ngược lại, nếu mọi khóa khác nhau, kết quả exact thường rỗng, nhưng bảng lượt một có thể còn tối đa k−1 khóa cuối — ứng viên giả.
+A very frequent element will not be evicted from the final table if f>N/k. Conversely, if all keys are distinct, the exact result is empty (unless k>N), yet pass one's table may hold up to k−1 trailing keys — false-positive candidates.
 
-## 9. Độ phức tạp thời gian và bộ nhớ
+## 9. Time and Space Complexity
 
-Gọi N là số phần tử luồng và k≥2.
+Let N be stream length and k≥2.
 
-**Bộ nhớ:** tối đa k−1 khóa/counter, O(k) mục lưu trữ. Bảng second-pass cũng O(k). Nếu khóa là chuỗi có độ dài thay đổi, cần tính thêm bộ nhớ lưu **bản thân khóa**, không chỉ số lượng counter.
+**Memory:** at most k−1 keys/counters, O(k) stored entries. Second-pass table is also O(k). If keys are variable-length strings, also account for memory storing the **keys themselves**, not just counter counts.
 
-**Thời gian khi dùng HashMap:** bước tăng/chèn thường O(1) kỳ vọng; khi bảng đầy và khóa mới, giảm tất cả k−1 bộ đếm mất O(k). Nhưng mỗi lần triệt tiêu cần k phần tử đóng góp theo bất biến `D≤N/k`, nên tổng chi phí của **mọi vòng giảm** là O(kD)=O(N). Vì vậy có thể phân tích **amortized O(N) expected** cho hashing phù hợp và counter update đơn vị.
+**Time with HashMap:** increment/insert is normally O(1) expected; when full on a new key, decrementing all k−1 counters takes O(k). Yet each cancellation requires k contributing elements per invariant `D≤N/k`, so total cost across **all decrement rounds** is O(kD)=O(N). Thus it can be analyzed as **amortized O(N) expected** given suitable hashing and unit counter updates.
 
-**Thời gian với TreeMap ở Java demo:** mỗi tìm/chèn/xóa có chi phí O(log k), vòng quét O(k) ở từng lần hủy. Tổng O(N log k+N) thao tác thông thường dưới giả thiết phép so sánh khóa O(1). Không được gọi `O(1)` worst-case cho từng sự kiện vì sự kiện triệt tiêu có thể quét toàn bảng.
+**Time with TreeMap in Java demo:** each lookup/insert/delete costs O(log k), plus O(k) scan per cancellation. Total O(N log k+N) typical operations assuming O(1) key comparison. Do not call it `O(1)` worst-case per event because cancellation events can scan the whole table.
 
-**Lượt hai:** O(N) tra cứu kỳ vọng với HashMap, hoặc O(N log k) với TreeMap; thêm O(k) để lọc. Nếu phải đọc dữ liệu từ ổ đĩa, thông lượng I/O hai lượt có thể là chi phí chi phối.
+**Pass two:** O(N) expected lookups with `HashMap`, or O(N log k) with `TreeMap`; plus O(k) to filter. If reading from disk, two-pass I/O throughput may dominate cost.
 
-### 9.1. Hai lượt không có nghĩa bộ nhớ chứa toàn bộ luồng
+### 9.1. Two Passes Does Not Mean Holding the Whole Stream in Memory
 
-Một implementation streaming thực sự quét một file hoặc nguồn replayable, không cần đưa mọi sự kiện vào một mảng. Các demo Java dùng `int[]` để tái lập stdout và tạo oracle; phần **thuật toán** chỉ giữ O(k) bộ nhớ, nhưng **bản demo nếu tính cả mảng input** tất nhiên chiếm O(N).
+A true streaming implementation scans a file or replayable source twice without loading all events into an array. The Java demos use `int[]` for reproducible stdout and test oracles; the **algorithm** itself holds only O(k) memory, though the **demo if counting the input array** naturally occupies O(N).
 
-### 9.2. Nếu k rất lớn
+### 9.2. If k Is Very Large
 
-Khi k gần N, bảng có thể lưu nhiều khóa, tiến gần histogram. Chọn k là một trade-off giữa bộ nhớ và ngưỡng phát hiện; không có giá trị k “đúng cho mọi ứng dụng”.
+When k approaches N, the table can store many keys, approaching a histogram. Choosing k is a trade-off between memory and detection threshold; there is no single "right" k for every application.
 
-### 9.3. Chi phí khóa không phải số nguyên
+### 9.3. Cost of Non-Integer Keys
 
-Với khóa chuỗi dài, băm/so sánh có thể phụ thuộc độ dài khóa; giữ các khóa trong map cần cấp phát và có rủi ro rác/GC. Bảo đảm thuật toán về **số lượng counter** không tự chứng minh thời gian xử lý chuỗi là O(1).
+With long string keys, hashing/comparison can depend on key length; keeping keys in a map allocates memory and adds GC pressure. An algorithm guarantee on **counter count** does not prove string processing time is O(1).
 
-## 10. Dùng tham số k để đặt ngưỡng cần tìm
+## 10. Using Parameter k to Set the Target Threshold
 
-Từ guarantee:
+From the guarantee:
 
-`f(x)>N/k ⇒ x là ứng viên`.
+`f(x)>N/k ⇒ x is a candidate`.
 
-Muốn tìm mọi khóa chiếm **hơn tỷ lệ φ** của luồng, với 0<φ<1, chọn k sao cho:
+To capture every key accounting for **more than fraction φ** of the stream, with 0<φ<1, choose k so that:
 
 `1/k≤φ`.
 
-Một lựa chọn an toàn là `k=ceil(1/φ)` (và ít nhất2). Khi `f(x)>φN`, ta có `f(x)>N/k`, nên MG không bỏ sót.
+A safe choice is `k=ceil(1/φ)` (and at least 2). Whenever `f(x)>φN`, we have `f(x)>N/k`, so MG misses none.
 
-### 10.1. Khi yêu cầu ≥ thay vì >
+### 10.1. When ≥ Is Required Instead of >
 
-Nếu đề muốn các khóa có:
+If a problem wants keys with:
 
 `f(x)≥φN`,
 
-trường hợp đúng bằng ngưỡng có thể bị loại khi `1/k=φ`. Có thể chọn k lớn hơn để `1/k<φ`, hoặc diễn đạt chính xác ngưỡng số nguyên `T` và đảm bảo:
+keys sitting right on the threshold could be dropped when `1/k=φ`. Choose a larger k so `1/k<φ`, or express the integer threshold `T` explicitly and ensure:
 
 `T>N/k`.
 
-Bộ lọc second-pass phải dùng **điều kiện mà ứng dụng thực sự cần**, không mặc định luôn `>N/k` nếu mục tiêu đã đổi.
+The second-pass filter must apply **the condition the application actually needs**, never defaulting to `>N/k` if the target changed.
 
-### 10.2. Biết n trước hay không?
+### 10.2. Must n Be Known in Advance?
 
-MG không cần biết N trước khi chạy lượt một. Chỉ tăng `N` mỗi phần tử. Cuối luồng mới dùng N để định ngưỡng và bộ lọc.
+MG does not need to know N before running pass one. Just increment `N` on each element. Only at stream end is N used for thresholding and filtering.
 
-Nếu nguồn đang chạy vô hạn và chưa có ranh giới, câu hỏi “tần suất >N/k” cần định nghĩa N theo một epoch, batch, prefix, hay cửa sổ cụ thể.
+If the source runs infinitely with no boundary, "frequency >N/k" must define N over a specific epoch, batch, prefix, or window.
 
-### 10.3. Mức tin cậy: deterministic không phải probability
+### 10.3. Confidence Level: Deterministic, Not Probabilistic
 
-Misra–Gries không cần seed ngẫu nhiên, không cần hash ngẫu nhiên để chứng minh không bỏ sót. Kết quả counters phụ thuộc thứ tự, nhưng bảo đảm inclusion đúng trên **mọi thứ tự** của cùng multiset.
+Misra–Gries needs no random seed and no random hash to prove no false negatives. Final counters depend on order, yet the inclusion guarantee holds for **every permutation** of the same multiset.
 
-## 11. Gộp các phân đoạn: Misra–Gries có thể tạo sketch hợp nhất
+## 11. Merging Partitions: Misra–Gries Forms a Mergeable Sketch
 
-Trong hệ thống phân tán, luồng thường được chia thành các phần liên tiếp hoặc partition rời nhau:
+In distributed systems, streams are often split into contiguous chunks or disjoint partitions:
 
 `S=S_A ⧺ S_B`.
 
-Mỗi worker có thể chạy MG với **cùng k** rồi gửi sketch gồm:
+Each worker can run MG with the **same k** and emit a sketch consisting of:
 
-- Danh sách `(key, counter)` tối đa k−1 phần tử.
-- Số sự kiện phần đó `N_A` hay `N_B`.
-- Ngân sách sai số `D_A` hay `D_B`.
+- `(key, counter)` list of at most k−1 items.
+- Event count `N_A` or `N_B` for that shard.
+- Error budget `D_A` or `D_B`.
 
-Để tạo một sketch cho toàn bộ:
+To build a combined sketch:
 
-1. Cộng counter cùng khóa từ cả hai bảng.
-2. Nếu số khóa còn lại **≥k**, chọn `δ` là giá trị counter dương nhỏ nhất đang có.
-3. Trừ δ khỏi **tất cả khóa đang có** và xóa các khóa về0.
-4. Cộng δ vào ngân sách triệt tiêu D.
-5. Lặp đến khi chỉ còn tối đa k−1 khóa.
+1. Sum counters for matching keys across both tables.
+2. While the remaining key count is **≥k**, choose `δ` as the smallest positive counter currently present.
+3. Subtract δ from **all currently present keys** and remove keys hitting 0.
+4. Add δ to cancellation budget D.
+5. Repeat until at most k−1 keys remain.
 
-**Chú ý:** Với phiên bản merge này, có thể giảm đồng thời **m≥k khóa** thay vì đúng k khóa; không nhất thiết còn đẳng thức `N=C+kD`. Tuy nhiên các bound xác định vẫn đúng.
+**Note:** With this merge version, a step may decrement **m≥k keys** simultaneously rather than exactly k keys; equality `N=C+kD` need not hold anymore. However, the deterministic bounds remain valid.
 
-### 11.1. Vì sao gộp không bỏ sót heavy hitter?
+### 11.1. Why Does Merging Never Miss Heavy Hitters?
 
-Sketch của mỗi phần có:
+Each shard's sketch satisfies:
 
 `m_A(x)≤f_A(x)≤m_A(x)+D_A`,
 
 `m_B(x)≤f_B(x)≤m_B(x)+D_B`.
 
-Sau cộng hai map:
+After adding both maps:
 
 `m_A(x)+m_B(x) ≤ f_A(x)+f_B(x) ≤ m_A(x)+m_B(x)+D_A+D_B`.
 
-Mỗi phép trừ δ trên một nhóm có m≥k khóa phân biệt làm giảm counter của **mỗi khóa** không quá δ, trong khi làm giảm **tổng counter** ít nhất `kδ`. Tăng ngân sách D thêm δ giữ:
+Each subtraction of δ across m≥k distinct keys reduces **each key's** counter by at most δ, while reducing the **sum of counters** by at least `kδ`. Adding δ to budget D preserves:
 
 `m(x)≤f(x)≤m(x)+D`,
 
-và luôn có:
+and always maintains:
 
 `kD≤N`.
 
-Do đó mọi khóa với `f(x)>N/k` vẫn phải xuất hiện trong sketch hợp nhất. Đây là lý do merge đúng có thể dùng để chọn **ứng viên toàn cục**.
+Thus every key with `f(x)>N/k` must still appear in the merged sketch. This is why proper merging can select **global candidates**.
 
-### 11.2. Đẳng thức N=C+kD đổi thành bất đẳng thức
+### 11.2. Equality N=C+kD Relaxes to an Inequality
 
-Ở sketch tạo bởi MG đơn vị:
+In a sketch produced by single-stream MG:
 
 `N=C+kD`.
 
-Sau merge có thể chỉ bảo đảm:
+After merging, only:
 
 `C+kD≤N`
 
-vì một lần giảm δ từ m>k khóa xóa **mδ** đơn vị counter, lớn hơn kδ. Không dùng test equality của bản single-stream để bác bỏ một sketch merge hợp lệ.
+is guaranteed, because subtracting δ across m>k keys removes **mδ** counter units, more than kδ. Do not use the single-stream equality test to reject a valid merged sketch.
 
-### 11.3. Kết quả merge không cần bằng kết quả chạy tuần tự
+### 11.3. Merged Results Need Not Match Sequential Results
 
-Chạy MG một lượt trên `S_A ⧺ S_B` và gộp hai sketch có thể cho **counters khác nhau**. Hai kết quả đều có thể hợp lệ nếu giữ đúng cận lỗi và không bỏ sót heavy hitter.
+Running single-pass MG on `S_A ⧺ S_B` vs. merging two sketches can yield **different counters**. Both can be valid as long as error bounds hold and no heavy hitter is missed.
 
-Không đặt test `mergedCounters.equals(directCounters)` làm điều kiện correctness chung. Test đúng là:
+Never assert `mergedCounters.equals(directCounters)` as a general correctness test. The right tests are:
 
-- Số khóa ≤k−1.
+- Key count ≤k−1.
 - `kD≤N`.
-- Với mọi khóa: `m(x)≤f(x)≤m(x)+D`.
-- Mọi khóa thật có `f(x)>N/k` còn trong bảng.
-- Sau lượt kiểm chứng toàn cục, tập heavy hitters là **như nhau**.
+- For all keys: `m(x)≤f(x)≤m(x)+D`.
+- Every true key with `f(x)>N/k` remains in the table.
+- After global verification, the heavy-hitter set is **identical**.
 
-### 11.4. Cần đúng phân vùng và nguồn replay
+### 11.4. Requires Disjoint Partitions and Replay Source
 
-Nếu hai worker xử lý các vùng **chồng lặp** mà không loại trùng sự kiện, tổng N và frequency bị đếm hai lần. Nếu hai vùng bị bỏ sót sự kiện, kết quả không còn tương ứng luồng gốc. Việc merge sketch không sửa được lỗi partitioning hay snapshot.
+If two workers process **overlapping** regions without deduplicating events, total N and frequencies get double-counted. If regions omit events, results no longer reflect the original stream. Sketch merging cannot fix partitioning or snapshot bugs.
 
-### 11.5. Gộp nhiều partition
+### 11.5. Merging Many Partitions
 
-Có thể áp dụng merge theo cây. Mỗi nút nội bộ nhận sketch `(N,D,counters)` từ hai con rồi tạo sketch mới. Vì mỗi bước giữ bound, toàn cây vẫn có guarantee, với cùng k và dữ liệu không bị đếm trùng. Second pass cần đếm lại ứng viên trên **toàn bộ các partition** và cộng exact counts.
+Merging can be arranged in a tree. Each internal node receives sketches `(N,D,counters)` from two children and produces a new sketch. Because each step preserves the bounds, the whole tree retains the guarantee, given the same k and no double-counted data. The second pass must recount candidates across **all partitions** and sum exact counts.
 
-## 12. Java 17 — gộp sketch và kiểm chứng toàn cục
+## 12. Java 17 — Sketch Merging and Global Verification
 
-Lưu **MisraGriesMergeDemo.java**:
+Save **MisraGriesMergeDemo.java**:
 
 ```java
 import java.util.Iterator;
@@ -814,14 +814,14 @@ public class MisraGriesMergeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 MisraGriesMergeDemo.java
 java MisraGriesMergeDemo
 ```
 
-Stdout dự kiến:
+Expected stdout:
 
 ```text
 left counters={1=3, 2=1}
@@ -837,47 +837,47 @@ pruned heavy={}
 different k rejected=true
 ```
 
-### 12.1. Ví dụ reduction khi union có bốn khóa
+### 12.1. Reduction Example When Union Has Four Keys
 
-Sketch đầu giữ `{1:2,2:2}`, sketch sau `{3:2,4:2}`; hợp nhất có bốn khóa khi k=3. Lấy min=2 và trừ cả bốn khóa, bảng về rỗng; ngân sách D tăng2.
+The first sketch keeps `{1:2,2:2}`, the second `{3:2,4:2}`; their union has four keys when k=3. Taking min=2 and subtracting from all four keys empties the table; budget D increases by 2.
 
-Trên tổng luồng8 phần tử, mỗi khóa xuất hiện2 lần. Ngưỡng `8/3≈2.667`, nên thật sự **không có heavy hitter**. Sketch rỗng và ngân sách2 là hợp lệ: `f(x)=2≤D`.
+Across the 8-element total stream, each key appears 2 times. Threshold `8/3≈2.667`, so there truly are **no heavy hitters**. Empty sketch and budget 2 are valid: `f(x)=2≤D`.
 
-Ở đây `N=8`, `C=0`, `kD=3·2=6`, nên `C+kD=6<8`; đây là lý do phải dùng **bất đẳng thức** cho sketch merge, không dùng bất biến equality từ MG đơn vị.
+Here `N=8`, `C=0`, `kD=3·2=6`, so `C+kD=6<8`; this is why merged sketches use an **inequality** rather than unit MG's equality invariant.
 
-### 12.2. Những điều demo không hứa
+### 12.2. What the Demo Does Not Promise
 
-Phép merge chỉ áp dụng cho cùng k và các phần dữ liệu **không trùng lặp**. Nếu dùng `long` với khối lượng lớn hơn khả năng biểu diễn, cần kiểm overflow hoặc dùng số nguyên lớn. Code minh họa là triển khai didactic, không phải hệ thống streaming production có kiểm tra metadata partition, giao dịch snapshot hay deduplication.
+Merging applies only for matching k and **non-overlapping** data partitions. If using `long` with totals exceeding representable range, check overflow or use big integers. The sample code is a didactic implementation, not a production streaming engine checking partition metadata, snapshot transactions, or deduplication.
 
-## 13. Kiểm thử độc lập: so với histogram thật trên luồng nhỏ
+## 13. Independent Testing: Against True Histogram on Small Streams
 
-Một cách test mạnh cho MG là tự tạo luồng có thể liệt kê hoàn toàn rồi dựng histogram `truth`. Không sử dụng chính counters MG làm oracle.
+A strong way to test MG is generating exhaustively enumerable streams and building a `truth` histogram. Never use MG's own counters as the oracle.
 
-Với mỗi luồng kiểm:
+For each stream check:
 
 1. `counters.size()≤k−1`.
-2. Mọi counter còn lại dương.
-3. Với MG trực tiếp: `N=sumCounters+kD`.
-4. Với merge: `sumCounters+kD≤N`.
-5. Với từng khóa thật x: `m(x)≤f(x)≤m(x)+D`.
-6. Nếu `f(x)>N/k` thì x nhất định có trong bảng.
-7. Sau recount, tập heavy hitters **bằng đúng** histogram lọc `f(x)>N/k`.
-8. Thử cả các luồng không có heavy hitter, k=2, k>N, N=0, khóa âm, các luồng có phần tử phổ biến nằm ở đầu/giữa/cuối, và thứ tự tráo ngẫu nhiên.
-9. Với merge, thử điểm chia luồng bằng0 và bằngN, nhiều phân đoạn không giao nhau.
-10. Với dữ liệu bất biến, so kết quả exact giữa direct và merged — dù counters có thể khác.
+2. Every remaining counter is positive.
+3. For direct MG: `N=sumCounters+kD`.
+4. For merged: `sumCounters+kD≤N`.
+5. For every true key x: `m(x)≤f(x)≤m(x)+D`.
+6. If `f(x)>N/k`, x must be in the table.
+7. After recount, the heavy hitters set **equals** the histogram filtered by `f(x)>N/k`.
+8. Test streams with no heavy hitters, k=2, k>N, N=0, negative keys, streams with popular items at start/middle/end, and random shuffles.
+9. For merge, test split points 0 and N, and multiple disjoint segments.
+10. For immutable data, compare exact results between direct and merged — even though counters may differ.
 
-Một test chỉ xác nhận “bộ đếm nhỏ hơn N” là rất yếu; nó không kiểm soundness, completeness hay lỗi ở bước xác minh lượt hai.
+A test checking only "counters smaller than N" is very weak; it misses soundness, completeness, and second-pass verification bugs.
 
-## 14. Java 17 — bộ kiểm chứng ngẫu nhiên có oracle
+## 14. Java 17 — Randomized Oracle Verification Suite
 
-Chương trình sau sinh **2.500 luồng xác định bằng seed**, mỗi luồng có N từ0 tới74, k từ2 tới10, khóa âm/dương và khóa xuất hiện lệch. Với mỗi luồng, nó dựng **histogram chính xác** rồi đối chiếu với:
+The program below generates **2,500 seeded deterministic streams**, each with N from 0 to 74, k from 2 to 10, negative/positive keys, and skewed occurrences. For each stream, it builds the **exact histogram** and cross-checks:
 
-- MG trực tiếp.
-- MG của hai phần và phép merge.
-- Recount của ứng viên trong toàn bộ luồng.
-- Mọi cận sai số và ngưỡng nghiêm ngặt.
+- Direct MG.
+- MG on two halves followed by merge.
+- Recounting candidates over the whole stream.
+- All error bounds and strict thresholds.
 
-Lưu **MisraGriesOracleDemo.java**:
+Save **MisraGriesOracleDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -1071,14 +1071,14 @@ public class MisraGriesOracleDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 MisraGriesOracleDemo.java
 java MisraGriesOracleDemo
 ```
 
-Stdout khi mọi bất biến đều được thỏa:
+Stdout when all invariants hold:
 
 ```text
 random cases passed=2500
@@ -1090,523 +1090,523 @@ strict boundary passed=true
 k greater than n passed=true
 ```
 
-Nếu một phép kiểm phát hiện phản ví dụ, chương trình ném `AssertionError` thay vì in các dòng `passed=true`.
+If any check detects a counterexample, the program throws `AssertionError` instead of printing `passed=true`.
 
-### 14.1. Test chống implementation bug, không thay định lý
+### 14.1. Tests Catch Implementation Bugs, Not Replace Theorems
 
-Kiểm 2.500 luồng nhỏ không thể chứng minh algorithm đúng với **mọi luồng**. Chính chứng minh bất biến và chặn lỗi ở các mục3,11 mới đưa guarantee toán học. Bộ oracle giúp phát hiện lỗi lập trình như sai dấu threshold, quên tiêu thụ x khi hủy nhóm, xóa counter quá sớm hoặc merge bị mất candidate.
+Testing 2,500 small streams cannot prove the algorithm correct for **all streams**. The invariant and error-bound proofs in Sections 3 and 11 provide the mathematical guarantee. The oracle catches coding bugs such as wrong threshold signs, forgetting to consume x during cancellation, deleting counters prematurely, or losing candidates during merges.
 
-### 14.2. Chú ý chi phí của oracle
+### 14.2. Note the Oracle's Cost
 
-Dựng toàn bộ histogram và mảng input đòi O(U+N) bộ nhớ của **test harness**, không phải bộ nhớ MG cần trong production. Không được cộng phần brute-force/ground-truth vào yêu cầu bộ nhớ chính của sketch.
+Building the full histogram and storing the input array takes O(U+N) memory in the **test harness**, not the memory MG needs in production. Do not add brute-force/ground-truth harness space to the sketch's main memory requirement.
 
-## 15. Có thể giảm chi phí lượt hai bằng gì?
+## 15. How Can Second-Pass Cost Be Reduced?
 
-### 15.1. Nguồn replayable
+### 15.1. Replayable Source
 
-Cách trực tiếp và dễ kiểm chứng nhất:
+The most direct and verifiable way:
 
-1. Quét file lần1 bằng MG.
-2. Giữ ≤k−1 ứng viên.
-3. Quét file lần2, đếm đúng tần suất của ứng viên.
-4. Trả `(key, exactCount)` vượt threshold.
+1. Scan file pass 1 with MG.
+2. Retain ≤k−1 candidates.
+3. Scan file pass 2, counting exact candidate frequencies.
+4. Return `(key, exactCount)` exceeding the threshold.
 
-Đây là thuật toán hai lượt, O(k) bộ nhớ phụ và thời gian tuyến tính/amortized theo N.
+This is a two-pass algorithm with O(k) auxiliary memory and linear/amortized time in N.
 
-### 15.2. Lưu log có checkpoint
+### 15.2. Checkpointed Log Storage
 
-Dịch vụ online có thể ghi một log sự kiện có offset; khi cần thống kê một epoch, cố định `[offsetStart,offsetEnd)` rồi replay khoảng đó. Cần định nghĩa rõ cách xử lý sự kiện trùng lặp và thay đổi dữ liệu.
+An online service can write an event log with offsets; to compute epoch statistics, fix `[offsetStart,offsetEnd)` and replay that range. Duplicate-event and data-mutation policies must be specified clearly.
 
-### 15.3. Đếm chính xác song song theo partition
+### 15.3. Parallel Exact Counting by Partition
 
-Với distributed stream, mỗi worker sau khi nhận tập candidate **toàn cục** có thể đếm exact các candidate trong partition của mình; reducer cộng kết quả. Điều kiện là các partition **không chồng lặp** và bao phủ đúng snapshot.
+In a distributed stream, after receiving the **global** candidate set, each worker can count candidates exactly within its own partition; a reducer sums results. The requirement is that partitions are **disjoint** and cover the exact snapshot.
 
-### 15.4. Không có replay
+### 15.4. Without Replay
 
-Nếu không có cơ chế replay hoặc bộ nhớ bổ sung cho exact histograms, đầu ra phù hợp có thể là:
+If there is no replay mechanism or extra memory for exact histograms, a suitable output is:
 
 `(key, estimatedCount, lowerBound, upperBound)`,
 
-với:
+with:
 
 `lowerBound=m(x)`, `upperBound=m(x)+D`.
 
-Đừng đặt tên field `exactCount` cho một ước lượng MG. Nếu nhu cầu là chỉ phát hiện ứng viên, một lượt là đủ; nếu hợp đồng cần tần suất **chính xác**, kiến trúc dữ liệu phải hỗ trợ việc đó.
+Do not name a field `exactCount` for an MG estimate. If only candidate detection is needed, one pass suffices; if the contract requires **exact** frequencies, the data architecture must support it.
 
-## 16. Weighted streams, tổng hợp sự kiện và cập nhật âm
+## 16. Weighted Streams, Event Aggregation, and Negative Updates
 
-### 16.1. Sự kiện có trọng số dương
+### 16.1. Positive Weighted Events
 
-Một sự kiện `(x,w)` có w là số nguyên dương có thể được hiểu là **w lần xuất hiện của x**. Mở rộng stream bằng cách lặp x w lần rồi chạy MG là đúng về định nghĩa nhưng có thể quá chậm nếu w lớn.
+An event `(x,w)` with positive integer w can be viewed as **w occurrences of x**. Expanding the stream by repeating x w times and running MG is valid by definition yet too slow when w is large.
 
-Có các thuật toán **weighted Misra–Gries** xử lý một khối lượng dương cùng khóa theo từng đợt và trừ minimum thích hợp. Muốn dùng guarantee, phải thiết kế quy tắc cập nhật trọng số và ngân sách D nhất quán, không được chỉ cộng `w` vào counter hiện có rồi bỏ qua trường hợp đầy.
+**Weighted Misra–Gries** algorithms process positive mass on a key in batches and subtract an appropriate minimum. To preserve guarantees, weighted update rules and budget D must be designed consistently, rather than simply adding `w` to an existing counter and skipping the full-table case.
 
-### 16.2. Phân biệt frequency theo số sự kiện và theo tổng trọng số
+### 16.2. Distinguishing Event-Count Frequency from Total-Weight Frequency
 
-Nếu stream gồm `(x,w)`, có thể hỏi:
+If a stream consists of `(x,w)`, one can ask for:
 
-- Số **sự kiện** có khóa x.
-- Tổng **weight** của các sự kiện có khóa x.
+- Number of **events** with key x.
+- Total **weight** of events with key x.
 
-Hai loại heavy hitters này **khác nhau**. Phải công bố denominator là `N` hay tổng trọng số `W`.
+These two notions of heavy hitters **differ**. State explicitly whether the denominator is `N` or total weight `W`.
 
-### 16.3. Không hỗ trợ xóa theo bản MG insertion-only
+### 16.3. Deletions Not Supported in Insertion-Only MG
 
-MG chuẩn trong bài xử lý **luồng chỉ thêm** (*insertion-only*) với mỗi cập nhật là một lần xuất hiện. Nếu có cập nhật âm, đảo ngược sự kiện, hoặc sliding window mà sự kiện cũ hết hạn, không thể chỉ `counter[x]--` rồi vẫn giữ chứng minh cũ. Những sự kiện đã bị triệt tiêu từ trước không còn được lưu để đảo ngược chính xác.
+Standard MG here handles **insertion-only** streams where each update is one occurrence. With negative updates, event retractions, or sliding windows where old events expire, one cannot simply do `counter[x]--` and preserve the old proof. Previously cancelled events are no longer stored to invert accurately.
 
-Có thể dùng cấu trúc khác cho turnstile streams hoặc quản lý cửa sổ theo bucket/epoch và xây lại sketch, tùy guarantee cần đạt.
+Other structures for turnstile streams or bucketed/epoch window management with sketch rebuilding can be used, depending on required guarantees.
 
-### 16.4. Sliding window
+### 16.4. Sliding Window
 
-Bài toán “heavy hitters trong **W sự kiện gần nhất**” khác bài toán trên **toàn bộ prefix**. Nếu một khóa từng phổ biến nhưng lâu rồi không xuất hiện, sketch tích lũy không tự loại ảnh hưởng cũ.
+"Heavy hitters in the **most recent W events**" differs from heavy hitters over the **entire prefix**. If a key was once popular yet hasn't appeared for a long time, a cumulative sketch does not automatically evict its old influence.
 
-Cần thuật toán dành cho sliding window, replay cửa sổ, hoặc phân đoạn/compaction được phân tích phù hợp. Không thể tự gọi MG nguyên luồng là MG sliding window.
+Sliding-window algorithms, window replay, or appropriately analyzed segmentation/compaction are required. Never call full-stream MG a sliding-window MG.
 
-## 17. Misra–Gries so với các thuật toán liên quan
+## 17. Misra–Gries vs. Related Algorithms
 
-| Thuật toán | Mục tiêu điển hình | Ý nghĩa bộ đếm |
+| Algorithm | Typical goal | Counter meaning |
 |---|---|---|
-| **Boyer–Moore majority vote** | Ứng viên >N/2 | k=2, cần lượt xác minh |
-| **Misra–Gries** | Mọi ứng viên >N/k | ≤k−1 bộ đếm, **ước lượng dưới** với lỗi cộng ≤N/k |
-| **Space-Saving** | Heavy hitters/top-k gần đúng | Thường thay khóa có counter nhỏ nhất, có cấu trúc error riêng |
-| **Count-Min Sketch** | Ước lượng point-frequency nhiều khóa | Bảo đảm thường **ước lượng trên** với xác suất phụ thuộc width/depth và mô hình cập nhật |
-| **Histogram đầy đủ** | Tần suất chính xác mọi khóa | O(U) bộ nhớ |
-| **Reservoir sampling** | Mẫu đại diện của luồng | Không tự bảo đảm tìm mọi khóa >N/k |
-| **Lossy Counting** | Frequent items theo sai số đặt trước | Chia bucket và làm sạch ứng viên với bound riêng |
+| **Boyer–Moore majority vote** | Candidate >N/2 | k=2, needs verification pass |
+| **Misra–Gries** | All candidates >N/k | ≤k−1 counters, **lower estimate** with additive error ≤N/k |
+| **Space-Saving** | Approximate heavy hitters/top-k | Usually replaces smallest-counter key, distinct error structure |
+| **Count-Min Sketch** | Point-frequency estimates for many keys | Usually **overestimate** guarantee with probability depending on width/depth and update model |
+| **Full histogram** | Exact frequency of every key | O(U) memory |
+| **Reservoir sampling** | Representative stream sample | Does not guarantee finding all >N/k keys |
+| **Lossy Counting** | Frequent items within preset error | Buckets and pruning with distinct bounds |
 
-Không hoán đổi proof của các thuật toán này. Đặc biệt MG không dùng “thay counter nhỏ nhất và gán min+1” của Space-Saving; Count-Min không mặc nhiên cho **exact frequencies** dù có bộ đếm lớn.
+Never swap proofs across these algorithms. In particular, MG does not use Space-Saving's "replace smallest counter and set to min+1"; Count-Min does not automatically give **exact frequencies** even with large counters.
 
-### 17.1. Heavy hitters khác top-k lớn nhất
+### 17.1. Heavy Hitters Differ from Largest Top-k
 
-Bài toán `f(x)>N/k` dùng một **ngưỡng tuyệt đối tương đối với N**. Bài toán **top-k keys** hỏi k khóa phổ biến nhất dù tần suất rất thấp và sát nhau. MG với k−1 counters không bảo đảm trả đủ **k khóa top-k** theo nghĩa xếp hạng, đặc biệt nếu các khóa đều có frequency≤N/k.
+The `f(x)>N/k` problem uses an **absolute threshold relative to N**. The **top-k keys** problem asks for the k most popular keys even when all frequencies are very low and close. MG with k−1 counters does not guarantee returning **k top-k keys** by rank, especially if keys all have frequency ≤N/k.
 
-### 17.2. Tần suất sự kiện không phải tỷ lệ xác suất độc lập
+### 17.2. Event Frequency Is Not an IID Probability Rate
 
-MG không giả định các sự kiện IID, không cần phân phối ổn định, không cần dữ liệu ngẫu nhiên. Nó có guarantee worst-case cho một **chuỗi bất kỳ**.
+MG assumes no IID events, needs no stationary distribution, and needs no random data. It gives a worst-case guarantee for an **arbitrary sequence**.
 
-## 18. Các lỗi triển khai và suy luận thường gặp
+## 18. Common Implementation and Reasoning Mistakes
 
-### Lỗi 1 — Giữ k counter rồi tuyên bố guarantee k−1
+### Mistake 1 — Keeping k counters while claiming the k−1 guarantee
 
-Ngưỡng và chứng minh phụ thuộc ngân sách counter; cần nhất quán.
+Thresholds and proofs depend on counter budget; stay consistent.
 
-### Lỗi 2 — Xem counter MG là exact frequency
+### Mistake 2 — Treating MG counters as exact frequencies
 
-Counter đã bị giảm bởi các nhóm triệt tiêu; thường nhỏ hơn f(x).
+Counters were reduced by group cancellations; usually smaller than f(x).
 
-### Lỗi 3 — Dùng `m(x)>N/k` để lọc trước bước recount
+### Mistake 3 — Filtering by `m(x)>N/k` before recounting
 
-Có thể loại heavy hitter thật do m(x) thấp hơn f(x).
+Can discard true heavy hitters whose m(x) is lower than f(x).
 
-### Lỗi 4 — Bỏ lượt hai nhưng gọi output là danh sách heavy hitter chính xác
+### Mistake 4 — Skipping pass two while calling output the exact heavy-hitter list
 
-Lượt một chỉ cho **candidate superset**.
+Pass one gives only a **candidate superset**.
 
-### Lỗi 5 — Quên kiểm ứng viên dương tính giả
+### Mistake 5 — Forgetting to check false-positive candidates
 
-Trong luồng 1..11 với k=3, hai candidate cuối đều không heavy.
+In stream 1..11 with k=3, both final candidates are non-heavy.
 
-### Lỗi 6 — Dùng điều kiện `>=N/k` cho định nghĩa `>N/k`
+### Mistake 6 — Using `>=N/k` for definition `>N/k`
 
-Trường hợp tần suất đúng ngưỡng không đủ để gọi heavy.
+Keys sitting right on the threshold do not qualify as heavy.
 
-### Lỗi 7 — Hiểu sai phép chia nguyên
+### Mistake 7 — Misunderstanding integer division
 
-Với tần suất nguyên, `f>N/k` tương đương `f>floor(N/k)`; không phải `f>=floor(N/k)`.
+For integer frequencies, `f>N/k` equals `f>floor(N/k)`; not `f>=floor(N/k)`.
 
-### Lỗi 8 — Dùng tổng counter thay độ dài stream N
+### Mistake 8 — Using counter sum instead of stream length N
 
-Trong ví dụ20 sự kiện, counters chỉ cộng thành5, không thể dùng5 làm denominator.
+In the 20-event example, counters sum to only 5; 5 cannot be used as the denominator.
 
-### Lỗi 9 — Khi bảng đầy vẫn thêm x với counter1 trước khi giảm
+### Mistake 9 — Inserting x with counter 1 before decrementing when full
 
-Đó không còn là phép hủy k khóa đúng quy tắc và có thể vượt số counter.
+Breaks the valid k-key cancellation rule and can exceed the counter limit.
 
-### Lỗi 10 — Chỉ giảm một counter trong trường hợp3
+### Mistake 10 — Decrementing only one counter in case 3
 
-Chứng minh hủy nhóm k khác nhau bị phá.
+Breaks the k-distinct-key cancellation proof.
 
-### Lỗi 11 — Không xóa counter về0
+### Mistake 11 — Not removing counters hitting 0
 
-Để lại khóa0 chiếm ô có thể làm sai dung lượng và tạo ứng viên không cần thiết.
+Leaving zero keys occupies slots, distorting capacity and leaving dead candidates.
 
-### Lỗi 12 — Cho phép counter âm
+### Mistake 12 — Allowing negative counters
 
-Bất biến survivor counters là **không âm**, khóa đang lưu phải có số đếm dương.
+The invariant of surviving counters is **nonnegative**; stored keys must have positive counts.
 
-### Lỗi 13 — Đếm D sai
+### Mistake 13 — Incrementing D wrongly
 
-Mỗi lần bảng đầy gặp khóa ngoài bảng chỉ tăng D **một lần** trong bản đơn vị, dù giảm k−1 counters.
+Each time a full table meets an absent key, D increments only **once** in unit MG, even though k−1 counters are decremented.
 
-### Lỗi 14 — Khẳng định m(x)=f(x)−D cho mọi khóa
+### Mistake 14 — Claiming m(x)=f(x)−D for every key
 
-Đúng là `f(x)−D≤m(x)≤f(x)`; một khóa không nhất thiết bị xóa ở **mọi** nhóm.
+The true bound is `f(x)−D≤m(x)≤f(x)`; a key need not be cancelled in **every** group.
 
-### Lỗi 15 — Quên chứng minh khóa bị xóa có f(x)≤D
+### Mistake 15 — Forgetting the proof that evicted keys have f(x)≤D
 
-Đây là phần cốt lõi đảm bảo không bỏ sót.
+This is the core guaranteeing no false negatives.
 
-### Lỗi 16 — Kết luận không có heavy hitter vì bảng từng rỗng ở giữa luồng
+### Mistake 16 — Concluding no heavy hitters exist because the table emptied mid-stream
 
-Khóa nặng về sau có thể xuất hiện và được giữ trong bảng cuối.
+Heavy keys appearing later can still enter and stay in the final table.
 
-### Lỗi 17 — Chỉ thử một thứ tự dữ liệu
+### Mistake 17 — Testing only one data ordering
 
-Kết quả candidates/counters phụ thuộc thứ tự; bảo đảm cần đúng với mọi hoán vị.
+Candidates/counters depend on order; the guarantee must hold over all permutations.
 
-### Lỗi 18 — Quên k=2
+### Mistake 18 — Forgetting k=2
 
-Đó là trường hợp majority vote; vẫn phải recount.
+That is the majority vote case; still requires recounting.
 
-### Lỗi 19 — Quên k>N
+### Mistake 19 — Forgetting k>N
 
-Khi bảng đủ rộng, D=0 và số đếm chính xác; chương trình không nên bị chia0 hay lỗi cấp phát vô lý.
+When the table is wide enough, D=0 and counts are exact; code must not hit division by 0 or absurd allocations.
 
-### Lỗi 20 — Không xử lý N=0
+### Mistake 20 — Not handling N=0
 
-Luồng rỗng phải trả rỗng, không chia số lần xuất hiện cho0.
+Empty streams must return empty, without dividing occurrence counts by 0.
 
-### Lỗi 21 — Cho k=1 mà không có ngữ nghĩa rõ
+### Mistake 21 — Allowing k=1 without clear semantics
 
-Bản chuẩn nhận k≥2; cần validate để tránh bảng dung lượng âm/0.
+The standard version takes k≥2; validate to prevent negative/zero-capacity tables.
 
-### Lỗi 22 — Không tính bộ nhớ lưu khóa biến độ dài
+### Mistake 22 — Ignoring memory for variable-length keys
 
-O(k) entries không bảo đảm O(k) bytes nếu khóa là chuỗi tùy ý dài.
+O(k) entries does not guarantee O(k) bytes if keys are arbitrarily long strings.
 
-### Lỗi 23 — Tuyên bố O(1) worst-case cho mọi update
+### Mistake 23 — Claiming O(1) worst-case for every update
 
-Trường hợp full+unseen quét O(k) counters; phân tích tổng/amortized mới giải thích thời gian tốt.
+Full+unseen scans O(k) counters; total/amortized analysis explains good overall speed.
 
-### Lỗi 24 — HashMap có O(1) deterministic worst-case trong mọi trường hợp
+### Mistake 24 — Claiming `HashMap` is deterministic O(1) worst-case in all cases
 
-Thao tác băm có giả thiết về hàm băm và dữ liệu; không nên tuyên bố guarantee quá mức.
+Hashing relies on hash-function and data assumptions; avoid overstating guarantees.
 
-### Lỗi 25 — Quên recount phải đọc **cùng snapshot**
+### Mistake 25 — Forgetting recount must read the **exact same snapshot**
 
-Hai lượt trên hai phiên dữ liệu khác nhau có thể tạo sai đáp án.
+Two passes over two different data versions yield wrong answers.
 
-### Lỗi 26 — Gộp sketch bằng cách nối danh sách keys nhưng không giảm về k−1
+### Mistake 26 — Merging sketches by combining key lists without reducing back to k−1
 
-Bảng có thể vượt giới hạn bộ nhớ và thiếu error analysis.
+Table can exceed memory limits and lack error analysis.
 
-### Lỗi 27 — Gộp counter mà bỏ ngân sách D của từng partition
+### Mistake 27 — Merging counters while dropping each partition's budget D
 
-Sai cận f≤m+D cho toàn luồng.
+Breaks `f≤m+D` for the combined stream.
 
-### Lỗi 28 — Áp `N=C+kD` cho sketch gộp có lúc giảm m>k keys
+### Mistake 28 — Enforcing `N=C+kD` on merged sketches where m>k keys were decremented
 
-Sau merge có thể chỉ có `C+kD≤N`.
+After merging, only `C+kD≤N` is guaranteed.
 
-### Lỗi 29 — Buộc merged counters phải giống direct counters
+### Mistake 29 — Requiring merged counters to equal direct counters
 
-Hai sketch có thể khác nhưng đều có bảo đảm đúng và exact heavy set giống nhau sau recount.
+Two sketches can differ yet both satisfy the bounds and yield the same exact heavy set after recounting.
 
-### Lỗi 30 — Merge các partition overlap
+### Mistake 30 — Merging overlapping partitions
 
-Đếm trùng dữ liệu gây sai tần suất toàn cục.
+Double-counts data and corrupts global frequencies.
 
-### Lỗi 31 — Dùng k khác nhau nhưng merge không chuyển đổi bảo đảm
+### Mistake 31 — Merging sketches with different k without adapting guarantees
 
-Thuật toán merge demo yêu cầu cùng k; không gộp tùy ý.
+The demo merge requires identical k; do not merge arbitrarily.
 
-### Lỗi 32 — Bỏ qua overflow của counter/N
+### Mistake 32 — Ignoring counter/N overflow
 
-Luồng dài nên dùng số nguyên có miền đủ lớn và kiểm an toàn khi cộng.
+Long streams should use sufficiently wide integers and safe addition checks.
 
-### Lỗi 33 — Trộn weighted frequency với event count
+### Mistake 33 — Mixing weighted frequency with event count
 
-Một lần xuất hiện có weight100 không giống 100 sự kiện nếu câu hỏi đếm **số sự kiện**.
+One occurrence of weight 100 is not 100 events if the query counts **events**.
 
-### Lỗi 34 — Dùng MG insertion-only cho sự kiện xóa
+### Mistake 34 — Using insertion-only MG for deletion events
 
-Triệt tiêu trong quá khứ không thể đảo bằng cách giảm counter hiện tại.
+Past cancellations cannot be inverted by decrementing current counters.
 
-### Lỗi 35 — Gọi heavy hitters toàn lịch sử là heavy hitters cửa sổ trượt
+### Mistake 35 — Calling full-history heavy hitters sliding-window heavy hitters
 
-Cần định nghĩa và giữ đúng cửa sổ.
+Windows must be explicitly defined and maintained.
 
-### Lỗi 36 — Gọi heavy hitter detection là top-k exact ranking
+### Mistake 36 — Calling heavy-hitter detection exact top-k ranking
 
-Ngưỡng >N/k không bảo đảm trả các top-k có tần suất dưới ngưỡng.
+Threshold >N/k does not guarantee returning top-k keys below the threshold.
 
-### Lỗi 37 — Lấy test random thay chứng minh worst-case
+### Mistake 37 — Taking random tests as a worst-case proof
 
-Oracle phát hiện bug; bất biến triệt tiêu mới chứng minh guarantee cho mọi stream.
+Oracles catch bugs; the cancellation invariant proves the guarantee for all streams.
 
-### Lỗi 38 — Không kiểm case biên đúng bằng threshold
+### Mistake 38 — Not testing boundary cases exactly equal to threshold
 
-Nếu dùng sai `>=`, sẽ nhận khóa tần suất N/k, trái định nghĩa.
+Wrongly using `>=` accepts keys of frequency N/k, violating the definition.
 
-### Lỗi 39 — Dựa vào thứ tự HashMap để viết expected stdout
+### Mistake 39 — Relying on `HashMap` iteration order for expected stdout
 
-Thứ tự HashMap không phải API ổn định; demo dùng TreeMap để xuất kết quả xác định.
+`HashMap` order is not a stable API; the demo uses `TreeMap` for deterministic output.
 
-### Lỗi 40 — Giữ toàn bộ stream trong biến “sketch”
+### Mistake 40 — Storing the entire stream in a "sketch" variable
 
-Một demo lưu int[] để test/replay là dễ hiểu, nhưng implementation streaming thực sự nên đọc từ iterator/file mà không giữ mọi phần tử trong RAM.
+A demo keeping `int[]` for test/replay is clear, yet real streaming implementations read from an iterator/file without holding every element in RAM.
 
-## 19. Bài tập có lời giải
+## 19. Exercises with Solutions
 
-### Bài 1 — Ngưỡng
+### Exercise 1 — Threshold
 
-N=100,k=5. Một khóa xuất hiện20 lần có là heavy hitter không?
+N=100, k=5. Is a key appearing 20 times a heavy hitter?
 
-**Đáp án:** Không, vì yêu cầu `f>20`; phải ít nhất21.
+**Answer:** No, because `f>20` is required; at least 21.
 
-### Bài 2 — Số lượng heavy hitters
+### Exercise 2 — Number of Heavy Hitters
 
-Với threshold `>N/k`, có thể có k heavy hitters không?
+With threshold `>N/k`, can there be k heavy hitters?
 
-**Đáp án:** Không, tối đa k−1 khóa.
+**Answer:** No, at most k−1 keys.
 
-### Bài 3 — Dung lượng
+### Exercise 3 — Capacity
 
-k=7 cần lưu tối đa bao nhiêu bộ đếm?
+For k=7, at most how many counters must be stored?
 
-**Đáp án:** 6.
+**Answer:** 6.
 
-### Bài 4 — Cập nhật đã có
+### Exercise 4 — Updating Present Key
 
-Bảng `{A:3,B:2}`, k=3, x=A. Bảng mới?
+Table `{A:3,B:2}`, k=3, x=A. New table?
 
-**Đáp án:** `{A:4,B:2}`.
+**Answer:** `{A:4,B:2}`.
 
-### Bài 5 — Còn ô trống
+### Exercise 5 — Free Slot Available
 
-Bảng `{A:3}`, k=3, x=C. Bảng mới?
+Table `{A:3}`, k=3, x=C. New table?
 
-**Đáp án:** `{A:3,C:1}`.
+**Answer:** `{A:3,C:1}`.
 
-### Bài 6 — Bảng đầy
+### Exercise 6 — Table Full
 
-Bảng `{A:3,B:1}`, k=3, x=C. Bảng mới?
+Table `{A:3,B:1}`, k=3, x=C. New table?
 
-**Đáp án:** `{A:2}`; C không được thêm trong lần hủy đó.
+**Answer:** `{A:2}`; C is not inserted in that cancellation step.
 
-### Bài 7 — D của bài6
+### Exercise 7 — D in Exercise 6
 
-D tăng bao nhiêu?
+How much does D increase?
 
-**Đáp án:** 1, không phải2.
+**Answer:** 1, not 2.
 
-### Bài 8 — Bất biến khối lượng
+### Exercise 8 — Mass Invariant
 
-N=20,k=3,sumCounters=5. D bằng?
+N=20, k=3, sumCounters=5. What is D?
 
-**Đáp án:** `(20−5)/3=5`.
+**Answer:** `(20−5)/3=5`.
 
-### Bài 9 — Chặn lỗi
+### Exercise 9 — Error Bounds
 
-k=3,N=20,D=5,m(A)=2. Tần suất thật của A nằm trong khoảng nào?
+k=3, N=20, D=5, m(A)=2. In what range does A's true frequency lie?
 
-**Đáp án:** `2≤f(A)≤7`.
+**Answer:** `2≤f(A)≤7`.
 
-### Bài 10 — Khóa bị loại
+### Exercise 10 — Dropped Key
 
-N=20,k=3,D=5, khóa B không trong bảng. f(B) tối đa?
+N=20, k=3, D=5, key B not in table. Maximum f(B)?
 
-**Đáp án:** 5, nên không thể vượt20/3.
+**Answer:** 5, so it cannot exceed 20/3.
 
-### Bài 11 — Heavy hitter bắt buộc còn lại
+### Exercise 11 — Guaranteed Surviving Heavy Hitter
 
-N=20,k=3, f(X)=8. X có chắc chắn là ứng viên?
+N=20, k=3, f(X)=8. Is X guaranteed to be a candidate?
 
-**Đáp án:** Có, vì `8>20/3`.
+**Answer:** Yes, because `8>20/3`.
 
-### Bài 12 — Heavy hitter chưa chắc được xác nhận
+### Exercise 12 — Unconfirmed Heavy Hitter
 
-Một ứng viên có m(X)=1. Có thể f(X)=1 không?
+A candidate has m(X)=1. Can f(X)=1?
 
-**Đáp án:** Có; ứng viên vẫn có thể là dương tính giả.
+**Answer:** Yes; the candidate can still be a false positive.
 
-### Bài 13 — Bước verify
+### Exercise 13 — Verify Step
 
-Ứng viên X có exactCount5, N=20,k=3. Có giữ X không?
+Candidate X has `exactCount=5`, N=20, k=3. Keep X?
 
-**Đáp án:** Không, 5 không lớn hơn20/3.
+**Answer:** No, 5 is not greater than 20/3.
 
-### Bài 14 — Tại sao phải lượt hai?
+### Exercise 14 — Why a Second Pass?
 
-**Đáp án:** Bộ đếm MG đã bị giảm trong các nhóm triệt tiêu, không bằng exactCount; lượt hai loại false positives và cung cấp frequency thật.
+**Answer:** MG counters were reduced during group cancellations and do not equal `exactCount`; pass two filters false positives and yields true frequencies.
 
-### Bài 15 — Bằng đúng threshold
+### Exercise 15 — Exactly Equal to Threshold
 
-N=6,k=3, mỗi khóa 1,2,3 xuất hiện2 lần. Heavy hitters?
+N=6, k=3, each of keys 1, 2, 3 appears 2 times. Heavy hitters?
 
-**Đáp án:** Rỗng, vì `2=N/k`, không phải lớn hơn.
+**Answer:** Empty, because `2=N/k`, not greater.
 
-### Bài 16 — Trường hợp k=2
+### Exercise 16 — The k=2 Case
 
-k=2 tìm ngưỡng nào?
+What threshold does k=2 search for?
 
-**Đáp án:** Strict majority `f>N/2`, ứng viên kiểu Boyer–Moore.
+**Answer:** Strict majority `f>N/2`, Boyer–Moore-style candidate.
 
-### Bài 17 — Không có majority
+### Exercise 17 — No Majority
 
-Một ứng viên từ lượt một có chứng minh tồn tại majority không?
+Does a candidate from pass one prove a majority exists?
 
-**Đáp án:** Không, cần recount.
+**Answer:** No, a recount is required.
 
-### Bài 18 — k>N
+### Exercise 18 — k>N
 
-N=3,k=8, có giảm counters lần nào không?
+N=3, k=8, are counters ever decremented?
 
-**Đáp án:** Không, D=0, mọi khóa xuất hiện được lưu đúng số lần.
+**Answer:** No, D=0, every appearing key is stored with exact count.
 
-### Bài 19 — Luồng rỗng
+### Exercise 19 — Empty Stream
 
-N=0, heavy hitters là gì?
+N=0, what are the heavy hitters?
 
-**Đáp án:** Tập rỗng.
+**Answer:** Empty set.
 
-### Bài 20 — Tần suất trong map
+### Exercise 20 — Frequencies in Map
 
-Map cuối `{1:2,2:3}` của luồng N=20 có cho biết exact count là2 và3 không?
+Does final map `{1:2,2:3}` for stream N=20 mean exact counts are 2 and 3?
 
-**Đáp án:** Không, ví dụ actual counts là7 và8.
+**Answer:** No, actual counts in the example are 7 and 8.
 
-### Bài 21 — Chi phí bộ nhớ
+### Exercise 21 — Memory Cost
 
-Nếu U=10^9 nhưng k=100, cần bao nhiêu counter?
+If U=10^9 yet k=100, how many counters are needed?
 
-**Đáp án:** Tối đa99, không phụ thuộc trực tiếp vào U (chưa kể kích thước biểu diễn khóa).
+**Answer:** At most 99, independent of U directly (aside from key representation size).
 
-### Bài 22 — Amortized scan
+### Exercise 22 — Amortized Scan
 
-Vì sao dù một lần hủy quét O(k) vẫn có thể phân tích tổng O(N) cho các vòng quét?
+Why can total scan work be analyzed as O(N) even though one cancellation scans O(k)?
 
-**Đáp án:** Mỗi lần hủy ứng với k phần tử bị triệt tiêu nên D≤N/k; tổng O(kD)=O(N).
+**Answer:** Each cancellation corresponds to k eliminated elements so D≤N/k; total O(kD)=O(N).
 
-### Bài 23 — HashMap và TreeMap
+### Exercise 23 — HashMap vs. TreeMap
 
-TreeMap có ưu điểm gì trong demo?
+What advantage does `TreeMap` have in the demo?
 
-**Đáp án:** Thứ tự in khóa xác định; tra cứu O(log k) thay vì O(1) kỳ vọng của hashing.
+**Answer:** Deterministic key print order; O(log k) lookup instead of O(1) expected hashing.
 
-### Bài 24 — Nhân bản sự kiện
+### Exercise 24 — Duplicated Events
 
-Nếu cùng một sự kiện bị đưa vào hai partition rồi merge, frequency có đúng không?
+If the same event enters two partitions and is then merged, is frequency accurate?
 
-**Đáp án:** Không; bị đếm hai lần nếu không có deduplication.
+**Answer:** No; it gets double-counted without deduplication.
 
-### Bài 25 — Merge budget
+### Exercise 25 — Merge Budget
 
-D_A=2,D_B=3, merge trừ thêm δ=4. Budget cuối?
+D_A=2, D_B=3, merge subtracts an additional δ=4. Final budget?
 
-**Đáp án:** 9.
+**Answer:** 9.
 
-### Bài 26 — Merge mass
+### Exercise 26 — Merge Mass
 
-Sau merge có luôn `N=C+kD` không?
+After merging, does `N=C+kD` always hold?
 
-**Đáp án:** Không, khi giảm m>k khóa chỉ có thể đảm bảo `C+kD≤N`.
+**Answer:** No, when decrementing m>k keys only `C+kD≤N` is guaranteed.
 
-### Bài 27 — Merge candidates
+### Exercise 27 — Merge Candidates
 
-Nếu chạy direct và merge tạo counters khác nhau, có phải merge sai?
+If direct and merged runs produce different counters, is merge buggy?
 
-**Đáp án:** Không nhất thiết; kiểm cận error, không bỏ sót heavy và kết quả recount.
+**Answer:** Not necessarily; check error bounds, no-miss heavy property, and recount output.
 
-### Bài 28 — Gộp nhiều partition
+### Exercise 28 — Merging Many Partitions
 
-Một tree merge có giữ bound không nếu các partition rời nhau và cùng k?
+Does a merge tree preserve bounds if partitions are disjoint with the same k?
 
-**Đáp án:** Có, do mỗi phép merge bảo toàn `m≤f≤m+D` và `kD≤N`.
+**Answer:** Yes, since every merge preserves `m≤f≤m+D` and `kD≤N`.
 
-### Bài 29 — Chọn k theo φ
+### Exercise 29 — Choosing k from φ
 
-Muốn bắt mọi khóa có tần suất hơn5% N, có thể chọn k nào?
+To catch every key appearing more than 5% of N, which k can be chosen?
 
-**Đáp án:** k=20 (nếu strict >5%) hoặc lớn hơn, vì N/k≤0.05N.
+**Answer:** k=20 (for strict >5%) or larger, since N/k≤0.05N.
 
-### Bài 30 — Mục tiêu ≥5%
+### Exercise 30 — Target ≥5%
 
-Nếu cần bắt các khóa **đúng bằng**5%, dùng k=20 có chắc chắn không?
+To catch keys appearing **at least** 5%, is k=20 guaranteed?
 
-**Đáp án:** Không; cần đặt `1/k<0.05` (ví dụ k=21) rồi verify theo điều kiện ≥5% N.
+**Answer:** No; set `1/k<0.05` (e.g., k=21) and verify using the ≥5% N condition.
 
-### Bài 31 — Recount trên snapshot khác
+### Exercise 31 — Recount on a Different Snapshot
 
-Luồng thay đổi giữa hai lượt có ảnh hưởng không?
+Does a stream mutating between the two passes matter?
 
-**Đáp án:** Có; cần snapshot/offset nhất quán để N và exact frequency cùng một tập sự kiện.
+**Answer:** Yes; a consistent snapshot/offset is needed so N and exact frequencies refer to the same event set.
 
-### Bài 32 — Đếm có trọng số
+### Exercise 32 — Weighted Counting
 
-100 sự kiện weight1 và một sự kiện weight100 có giống nhau khi tính **event frequency** không?
+Are 100 events of weight 1 and one event of weight 100 equivalent when computing **event frequency**?
 
-**Đáp án:** Không; chúng chỉ có thể giống nhau nếu bài toán định nghĩa theo tổng weight.
+**Answer:** No; they are equivalent only if the problem defines frequency by total weight.
 
-### Bài 33 — Window
+### Exercise 33 — Window
 
-Có thể lấy MG của lịch sử đầy đủ để gọi là MG cho 1.000 sự kiện cuối không?
+Can full-history MG be called MG for the last 1,000 events?
 
-**Đáp án:** Không, cần thuật toán/quy trình cửa sổ phù hợp.
+**Answer:** No, a suitable sliding-window algorithm/process is needed.
 
-### Bài 34 — Algorithm khác
+### Exercise 34 — Another Algorithm
 
-Space-Saving có thay khóa có counter nhỏ nhất như bước3 của MG không?
+Does Space-Saving replace the smallest-counter key just like step 3 of MG?
 
-**Đáp án:** Space-Saving có cơ chế thay khóa/min riêng; không giống MG giảm **tất cả** counter.
+**Answer:** Space-Saving has its own replacement/min rule; it is not identical to MG's decrementing **all** counters.
 
-### Bài 35 — So true và estimate
+### Exercise 35 — Comparing True vs. Estimate
 
-N=100,k=5,D=12,m(X)=3. Có thể khẳng định f(X)=3 không?
+N=100, k=5, D=12, m(X)=3. Can we conclude f(X)=3?
 
-**Đáp án:** Không; biết `3≤f(X)≤15`.
+**Answer:** No; we know `3≤f(X)≤15`.
 
-### Bài 36 — Bảo đảm không bỏ sót
+### Exercise 36 — No-False-Negatives Guarantee
 
-Mệnh đề nào đúng: “x heavy ⇒ x ứng viên” hay “x ứng viên ⇒ x heavy”?
+Which implication holds: "x heavy ⇒ x candidate" or "x candidate ⇒ x heavy"?
 
-**Đáp án:** Chỉ mệnh đề thứ nhất được MG bảo đảm.
+**Answer:** Only the first implication is guaranteed by MG.
 
-## 20. Checklist triển khai Misra–Gries + xác minh
+## 20. Checklist for Implementing Misra–Gries + Verification
 
-1. Đã định nghĩa **đơn vị sự kiện** và khóa x?
-2. Đã xác định N là số sự kiện của cùng một snapshot?
-3. Đã công bố điều kiện `f(x)>N/k` có dấu nghiêm ngặt?
-4. Đã validate k≥2?
-5. Đã giới hạn bảng ở k−1 khóa?
-6. Khi x đã có, tăng đúng bộ đếm của x?
-7. Khi còn ô, chèn x với1?
-8. Khi đầy và x mới, **giảm tất cả** counters?
-9. Có bỏ phần tử x trong vòng triệt tiêu thay vì chèn?
-10. Có xóa mọi counter giảm về0?
-11. Có giữ các counter còn lại **dương**?
-12. Có đếm D chính xác mỗi lần triệt tiêu?
-13. Có kiểm bất biến `N=sumCounters+kD` cho bản direct?
-14. Có kiểm `m(x)≤f(x)≤m(x)+D` bằng oracle ở test?
-15. Có hiểu khóa **không trong bảng** có f(x)≤D?
-16. Có chứng minh không bỏ sót khóa f>N/k?
-17. Có hiểu vẫn có thể có **false positives**?
-18. Có tránh lọc candidate bằng m(x)>N/k trước recount?
-19. Lượt hai có bắt đầu exactCounts của mọi candidate từ0?
-20. Có quét lại **toàn bộ** luồng đã dùng lượt một?
-21. Có kiểm threshold từ exact count, không phải MG estimate?
-22. Có đồng nhất snapshot/offset giữa hai lượt?
-23. Có xử lý trường hợp không thể replay?
-24. Có xử lý N=0/k>N/k=2?
-25. Có kiểm trường hợp f=N/k bị loại theo dấu strict?
-26. Có dùng long/đếm không overflow?
-27. Có cân nhắc HashMap vs TreeMap và chi phí khóa?
-28. Có phân biệt O(k) **bộ nhớ sketch** với mảng dữ liệu của demo?
-29. Có thử luồng mọi khóa khác nhau và luồng rất lệch?
-30. Có thử hoán vị thứ tự dữ liệu?
-31. Nếu merge, các partition có rời nhau và phủ đúng N?
-32. Nếu merge, hai sketch có cùng k?
-33. Có cộng counters cùng khóa rồi giảm về k−1?
-34. Có cộng D của partition và D do merge?
-35. Có kiểm `sumCounters+kD≤N` sau merge?
-36. Có chấp nhận merged counters khác direct counters nếu vẫn đúng guarantee?
-37. Có kiểm exact heavy set sau merge bằng lượt replay toàn cục?
-38. Có phân biệt frequency theo event và theo weight?
-39. Có tránh dùng MG nguyên lịch sử cho sliding window/turnstile?
-40. Có tách mục tiêu heavy hitters khỏi top-k exact ranking?
-41. Có bộ oracle histogram độc lập với code MG?
-42. Có kiểm ít nhất một tình huống **candidate giả nhưng output verified rỗng**?
-43. Có ghi rõ cấp độ bảo đảm: candidate deterministic hay exact after verification?
-44. Có thể giải thích bằng chứng triệt tiêu k khóa phân biệt?
+1. Defined **event unit** and key x?
+2. Defined N as the event count of a single consistent snapshot?
+3. Stated strict condition `f(x)>N/k`?
+4. Validated k≥2?
+5. Capped table at k−1 keys?
+6. When x is present, incremented x's counter only?
+7. When space remains, inserted x with 1?
+8. When full and x is new, **decremented all** counters?
+9. Dropped element x during cancellation instead of inserting it?
+10. Removed every counter hitting 0?
+11. Kept remaining counters **positive**?
+12. Counted D accurately per cancellation?
+13. Checked invariant `N=sumCounters+kD` for direct runs?
+14. Checked `m(x)≤f(x)≤m(x)+D` against an oracle in tests?
+15. Understood keys **absent from table** satisfy f(x)≤D?
+16. Proved no key with f>N/k is missed?
+17. Understood **false positives** can still occur?
+18. Avoided filtering candidates by m(x)>N/k before recounting?
+19. Pass two initializes `exactCounts` of all candidates from 0?
+20. Re-scanned the **entire** stream used in pass one?
+21. Checked threshold using exact count, not MG estimate?
+22. Synchronized snapshot/offsets across both passes?
+23. Addressed the non-replayable case?
+24. Handled N=0 / k>N / k=2?
+25. Tested f=N/k exclusion under strict `>`?
+26. Used `long`/overflow-safe counting?
+27. Weighed `HashMap` vs. `TreeMap` and key memory costs?
+28. Distinguished O(k) **sketch memory** from the demo's data array?
+29. Tested all-distinct streams and heavily skewed streams?
+30. Tested permutations of input order?
+31. If merging, ensured partitions are disjoint and sum to N?
+32. If merging, ensured both sketches share the same k?
+33. Summed matching-key counters then reduced back to k−1?
+34. Summed partition D values plus merge D?
+35. Checked `sumCounters+kD≤N` after merge?
+36. Accepted merged counters differing from direct counters if guarantees hold?
+37. Checked exact heavy set after merge via global replay?
+38. Distinguished event-count frequency from weight-based frequency?
+39. Avoided using full-history MG for sliding-window/turnstile streams?
+40. Separated heavy hitters from exact top-k ranking?
+41. Built a histogram oracle independent of MG code?
+42. Tested at least one case with **false-positive candidates yet empty verified output**?
+43. Stated guarantee level clearly: deterministic candidates vs. exact after verification?
+44. Able to explain the k-distinct-key cancellation proof?
 
-**Kết luận:** Misra–Gries không phải máy đếm tần suất chính xác một lượt. Nó giữ tối đa **k−1 counter**, xóa theo nhóm **k phần tử khác nhau**, và bảo đảm rằng **mọi khóa có tần suất thực >N/k đều còn trong bảng**. Bất biến `N=sumCounters+kD` ở bản direct dẫn tới khoảng lỗi xác định `m(x)≤f(x)≤m(x)+D`, với `D≤N/k`. Nhưng **ứng viên có thể là false positive**; chỉ lượt hai đếm lại **trên cùng dữ liệu** mới loại được false positives và trả tần suất thật. Khi merge sketch, giữ ngân sách lỗi và bound `sumCounters+kD≤N` thay vì ép bất biến equality. Một triển khai đáng tin luôn phân biệt **ứng viên**, **ước lượng bộ đếm**, **tần suất đã kiểm chứng**, và giới hạn của các nguồn không thể replay.
+**Conclusion:** Misra–Gries is not a single-pass exact frequency counter. It holds at most **k−1 counters**, cancels groups of **k distinct elements**, and guarantees that **every key with true frequency >N/k remains in the table**. The direct-run invariant `N=sumCounters+kD` yields the deterministic error interval `m(x)≤f(x)≤m(x)+D`, with `D≤N/k`. Yet **candidates may be false positives**; only a second recount pass **over the exact same data** removes false positives and returns true frequencies. When merging sketches, track the error budget and bound `sumCounters+kD≤N` rather than enforcing equality. A reliable implementation always distinguishes **candidates**, **counter estimates**, **verified frequencies**, and the limitations of non-replayable sources.

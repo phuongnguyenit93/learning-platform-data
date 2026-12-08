@@ -1,44 +1,44 @@
-# Lấy tài liệu bằng Get API và nhiều tài liệu bằng Multi Get API
+# Retrieving a Document with the Get API and Multiple Documents with the Multi Get API
 
-Elasticsearch không chỉ cung cấp Query DSL để tìm document theo nội dung mà còn có các API **lấy trực tiếp document theo định danh**. Khi ứng dụng đã biết `_index` và `_id`, dùng **Get API** thường rõ ràng và phù hợp hơn việc tạo truy vấn `_search` để tìm ID. Khi cần lấy nhiều document đã biết ID, **Multi Get API** (`_mget`) gom các yêu cầu vào một lần gọi và trả kết quả cho từng ID.
+Elasticsearch not only provides Query DSL to search documents by content, but also offers APIs to **retrieve documents directly by identifier**. When an application already knows `_index` and `_id`, using the **Get API** is usually clearer and more suitable than constructing a `_search` query to look up an ID. When retrieving multiple documents with known IDs, the **Multi Get API** (`_mget`) batches the requests into a single call and returns a result per ID.
 
-Trong chương **Thao tác document** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, bài này đi từ cấu trúc phản hồi, tính realtime, `_source`, các tham số `routing` và `refresh`, đến cách đọc nhiều ID, xử lý kết quả thiếu/lỗi, tối ưu batch và tích hợp Java/Spring Data Elasticsearch. Những nguyên tắc đó bổ trợ cho việc học mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, bảo mật và sao lưu.
+In the **Document Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, this lesson walks through response structure, real-time behavior, `_source`, the `routing` and `refresh` parameters, reading multiple IDs, handling missing/error items, batch optimization, and Java/Spring Data Elasticsearch integration. These principles complement studying mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, security, and backups.
 
-## 1. Khi nào dùng Get và Multi Get?
+## 1. When to Use Get and Multi Get?
 
-| Nhu cầu | API phù hợp | Ví dụ |
+| Need | Appropriate API | Example |
 | --- | --- | --- |
-| Biết chính xác ID của **một** document | **Get** | `GET /products/_doc/p-1001` |
-| Chỉ kiểm tra ID có tồn tại | **Exists** (HEAD) | `HEAD /products/_doc/p-1001` |
-| Chỉ muốn phần `_source` của một document | **Get source** | `GET /products/_source/p-1001` |
-| Biết danh sách ID của **nhiều** document | **Multi Get** | `POST /products/_mget` |
-| Cần lọc theo tên, giá, trạng thái, thời gian | **Search** / Query DSL | `GET /products/_search` |
-| Không biết ID, cần relevance, sort hoặc aggregation | **Search** / Query DSL | `match`, `bool`, `aggs` |
+| Know the exact ID of **one** document | **Get** | `GET /products/_doc/p-1001` |
+| Only check whether an ID exists | **Exists** (HEAD) | `HEAD /products/_doc/p-1001` |
+| Want only the `_source` of one document | **Get source** | `GET /products/_source/p-1001` |
+| Know a list of IDs for **multiple** documents | **Multi Get** | `POST /products/_mget` |
+| Need to filter by name, price, status, or time | **Search** / Query DSL | `GET /products/_search` |
+| Don't know IDs; need relevance, sorting, or aggregations | **Search** / Query DSL | `match`, `bool`, `aggs` |
 
-**Get/Multi Get không thực hiện tìm kiếm toàn văn.** Chúng lấy document đã biết ID, không cần analyzer, `match`, BM25 hay vector similarity để xác định đối tượng cần đọc. Search là công cụ khác: nhận điều kiện truy vấn, lựa chọn shard và trả những hit phù hợp với Query DSL.
+**Get/Multi Get do not perform full-text search.** They retrieve documents with known IDs without needing analyzers, `match`, BM25, or vector similarity to identify what to read. Search is a different tool: it accepts query conditions, selects shards, and returns hits matching Query DSL.
 
-### 1.1. Index, ID và routing là chìa khóa đọc
+### 1.1. Index, ID, and Routing Are the Keys to Reading
 
-Một document có định danh `_id` **trong phạm vi index**. Hai index khác nhau có thể cùng chứa `_id: "p-1001"` mà không phải cùng document. Khi tạo document, Elasticsearch xác định shard bằng quy tắc định tuyến; với hệ thống sử dụng **custom routing**, phải cung cấp routing phù hợp khi đọc.
+A document has an `_id` identifier **scoped to an index**. Two different indices can both contain `_id: "p-1001"` without referring to the same document. When a document is created, Elasticsearch determines its shard via routing rules; for systems using **custom routing**, the matching routing value must be supplied when reading.
 
 ~~~text
-Ứng dụng đã biết:
+Application already knows:
   index = catalog-products-lab
   id    = p-1001
-  (routing = ... nếu đã index bằng custom routing)
+  (routing = ... if indexed with custom routing)
 
   -> Get API
-  -> shard chứa document
-  -> kết quả: found, _source, metadata
+  -> shard holding document
+  -> result: found, _source, metadata
 ~~~
 
-ID dạng chuỗi như `p-1001` có thể do ứng dụng gán hoặc do Elasticsearch sinh ra khi tạo document mà không chỉ định ID. Nếu dùng ID tự sinh, ứng dụng cần **lưu lại ID trả về** để Get/Multi Get về sau. Không mặc định Get có thể tìm document chỉ từ một trường nghiệp vụ `sku` nếu `sku` không phải `_id`.
+String IDs like `p-1001` can be assigned by the application or generated by Elasticsearch when creating a document without specifying an ID. If using auto-generated IDs, the application must **store the returned ID** for later Get/Multi Get calls. Do not assume Get can look up a document solely from a business field like `sku` if `sku` is not `_id`.
 
-## 2. Chuẩn bị dữ liệu thực hành
+## 2. Preparing Practice Data
 
-Các lệnh minh họa bằng REST API cho cluster thử nghiệm. Cần dùng endpoint HTTP(S), thông tin xác thực và quyền phù hợp với môi trường. Trong Kibana Dev Tools, có thể nhập phương thức, đường dẫn và JSON tương ứng; không phải chạy thêm service ngoài Elasticsearch.
+The commands illustrate REST API calls for a test cluster. Use the HTTP(S) endpoint, credentials, and permissions appropriate for your environment. In Kibana Dev Tools, you can enter the HTTP method, path, and corresponding JSON; no external service besides Elasticsearch is needed.
 
-### 2.1. Tạo index với mapping tường minh
+### 2.1. Create an Index with an Explicit Mapping
 
 ~~~http
 PUT /catalog-products-lab
@@ -61,9 +61,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ dùng `store: true` cho `sku` để minh họa tham số `stored_fields` sau này. Thông thường **không cần** bật `store: true` cho tất cả trường: `_source` mặc định đã phục vụ việc lấy lại document JSON.
+The example enables `store: true` on `sku` to demonstrate the `stored_fields` parameter later. Normally, you **do not need** to set `store: true` on every field: `_source` already serves to retrieve the JSON document by default.
 
-### 2.2. Tạo hai document có ID xác định
+### 2.2. Create Two Documents with Explicit IDs
 
 ~~~http
 PUT /catalog-products-lab/_doc/p-1001?refresh=false
@@ -71,7 +71,7 @@ Content-Type: application/json
 
 {
   "sku": "AUD-1001",
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "category": "audio",
   "price": 1290000,
   "in_stock": true,
@@ -85,7 +85,7 @@ Content-Type: application/json
 
 {
   "sku": "KEY-1002",
-  "name": "Bàn phím không dây",
+  "name": "Wireless Keyboard",
   "category": "accessory",
   "price": 890000,
   "in_stock": false,
@@ -93,23 +93,23 @@ Content-Type: application/json
 }
 ~~~
 
-Hai request trên ghi vào cùng index nhưng có hai `_id` khác nhau. `refresh=false` không yêu cầu refresh tức thì cho mỗi request; đó là cơ hội quan sát khác biệt giữa Get realtime và Search near real-time ở phần tiếp theo.
+Both requests write to the same index with two different `_id` values. `refresh=false` does not request an immediate refresh per request; this gives an opportunity to observe the difference between real-time Get and near real-time Search in the next section.
 
-## 3. Get API: lấy một document theo ID
+## 3. Get API: Retrieving a Document by ID
 
-Cú pháp:
+Syntax:
 
 ~~~http
 GET /{index}/_doc/{id}
 ~~~
 
-Với dữ liệu mẫu:
+With the sample data:
 
 ~~~http
 GET /catalog-products-lab/_doc/p-1001
 ~~~
 
-Phản hồi thành công điển hình (các số version/sequence chỉ có tính minh họa):
+Typical success response (version/sequence numbers are illustrative only):
 
 ~~~json
 {
@@ -121,7 +121,7 @@ Phản hồi thành công điển hình (các số version/sequence chỉ có t�
   "found": true,
   "_source": {
     "sku": "AUD-1001",
-    "name": "Tai nghe Bluetooth",
+    "name": "Bluetooth Headphones",
     "category": "audio",
     "price": 1290000,
     "in_stock": true,
@@ -130,27 +130,27 @@ Phản hồi thành công điển hình (các số version/sequence chỉ có t�
 }
 ~~~
 
-Các trường thường đáng chú ý:
+Notable response fields:
 
-| Trường phản hồi | Ý nghĩa |
+| Response Field | Meaning |
 | --- | --- |
-| `_index` | Index vật lý mà Elasticsearch xác định là nơi chứa document |
-| `_id` | ID của document trong index đó |
-| `found` | Có tìm được document tại đích đã yêu cầu hay không |
-| `_source` | Nội dung nguồn của document khi cấu hình cho phép trả source |
-| `_version` | Version được Elasticsearch quản lý cho document |
-| `_seq_no` | Số thứ tự thao tác, hữu ích với optimistic concurrency control |
-| `_primary_term` | Thế hệ primary shard liên quan tới thao tác |
+| `_index` | Physical index Elasticsearch resolved as containing the document |
+| `_id` | Document ID within that index |
+| `found` | Whether a document was found at the requested target |
+| `_source` | Source content of the document when configuration permits returning source |
+| `_version` | Version managed by Elasticsearch for the document |
+| `_seq_no` | Operation sequence number, useful for optimistic concurrency control |
+| `_primary_term` | Primary shard generation associated with the operation |
 
-`_seq_no` và `_primary_term` có thể dùng làm điều kiện cập nhật/xóa **ở các API ghi hỗ trợ `if_seq_no` và `if_primary_term`**. Đừng xem chúng là trường nghiệp vụ để sắp xếp sản phẩm, hoặc giả định số thứ tự tăng tuyến tính trên toàn cluster. Các metadata thay đổi theo hoạt động thực tế; ví dụ response không nhằm đóng đinh số cụ thể.
+`_seq_no` and `_primary_term` can be used as conditions for updating/deleting **in write APIs that support `if_seq_no` and `if_primary_term`**. Do not treat them as business fields for sorting products, or assume sequence numbers increment linearly across the entire cluster. Metadata values change with actual activity; example responses are not meant to hardcode specific numbers.
 
-### 3.1. Nếu ID không tồn tại?
+### 3.1. What If the ID Does Not Exist?
 
 ~~~http
 GET /catalog-products-lab/_doc/p-does-not-exist
 ~~~
 
-Khi index tồn tại nhưng không có document ở ID/routing yêu cầu, phản hồi điển hình là **HTTP 404** cùng một body dạng:
+When the index exists but no document resides at the requested ID/routing, the typical response is **HTTP 404** with a body like:
 
 ~~~json
 {
@@ -160,150 +160,150 @@ Khi index tồn tại nhưng không có document ở ID/routing yêu cầu, ph�
 }
 ~~~
 
-Điều này **khác** với các lỗi như index không tồn tại, thiếu quyền, sai routing, timeout hoặc một shard không khả dụng. Khi nhận 404, ứng dụng cần xem **bối cảnh và body/error** thay vì kết luận vô điều kiện rằng “sản phẩm đã bị xóa”.
+This **differs** from errors such as missing index, insufficient permissions, wrong routing, timeouts, or an unavailable shard. When receiving 404, the application should inspect the **context and body/error** instead of unconditionally concluding "the product was deleted".
 
-Phân biệt thêm: GET theo `_id` chỉ có nghĩa khi xác định được đúng một index. Nếu một **index alias** trỏ tới nhiều index, các API yêu cầu một index duy nhất như Get có thể báo lỗi thay vì tự tìm ở mọi index. Muốn lấy cùng một ID từ nhiều index đã biết, nên dùng Multi Get với `_index` tường minh.
+Further distinction: GET by `_id` only makes sense when a single index is resolved. If an **index alias** points to multiple indices, single-index APIs like Get may return an error instead of searching across every index. To retrieve the same ID from multiple known indices, use Multi Get with explicit `_index` entries.
 
-## 4. Realtime Get khác Search sau refresh
+## 4. Real-Time Get Differs from Post-Refresh Search
 
-Một đặc điểm quan trọng: **Get API mặc định có tính realtime** (`realtime=true`). Nó có thể thấy document được index/update/delete gần đây ngay cả khi chưa diễn ra lần **refresh** để cập nhật searcher.
+An important characteristic: **the Get API is real-time by default** (`realtime=true`). It can see a recently indexed/updated/deleted document even before a **refresh** occurs to update the searcher.
 
-Ngược lại, **Search API** hoạt động theo mô hình **near real-time**: thay đổi mới xuất hiện trong `_search` sau khi được refresh.
+Conversely, the **Search API** operates under a **near real-time** model: new changes appear in `_search` after being refreshed.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant ES as Elasticsearch shard
-    participant T as Translog / bộ nhớ ghi
+    participant T as Translog / write buffer
     participant S as Searcher
     App->>ES: PUT /_doc/p-1001?refresh=false
-    ES->>T: Ghi và xác nhận theo durability
+    ES->>T: Write and acknowledge per durability
     ES-->>App: Write acknowledged
     App->>ES: GET /_doc/p-1001
-    ES-->>App: Có thể thấy phiên bản mới (realtime)
+    ES-->>App: Can see new version (real-time)
     App->>ES: GET /_search
-    ES->>S: Tìm trong view đã refresh
-    S-->>App: Có thể chưa thấy bản ghi mới
+    ES->>S: Search in refreshed view
+    S-->>App: May not see new record yet
     App->>ES: POST /_refresh
-    ES->>S: Mở view mới
+    ES->>S: Open new view
     App->>ES: GET /_search
-    S-->>App: Có thể thấy document mới
+    S-->>App: Can see new document
 ~~~
 
-Sơ đồ mô tả các mốc logic: trong thực tế Elasticsearch có thể refresh nền xen kẽ, nên một truy vấn `_search` ngay sau write **cũng có thể** thấy document nếu refresh đã xảy ra.
+The diagram illustrates logical milestones: in practice, Elasticsearch may run background refreshes intermittently, so a `_search` query right after a write **might also** see the document if a refresh happened to occur.
 
-### 4.1. Tham số realtime
+### 4.1. The `realtime` Parameter
 
 ~~~http
-# Mặc định: Get realtime
+# Default: Real-time Get
 GET /catalog-products-lab/_doc/p-1001?realtime=true
 
-# Không yêu cầu đọc realtime
+# Do not require real-time read
 GET /catalog-products-lab/_doc/p-1001?realtime=false
 ~~~
 
-Khi `realtime=false`, Get dựa trên trạng thái đã được refresh của shard, nên có thể chưa thấy bản ghi mới khi chưa refresh. Thay đổi tùy chọn này không giống việc bật/tắt translog durability, và **không phải** cách kiểm soát quyền truy cập.
+With `realtime=false`, Get relies on the refreshed state of the shard, so it may not see a newly written record until a refresh occurs. Changing this option is not the same as toggling translog durability, and it is **not** a way to control access permissions.
 
-### 4.2. Tham số refresh của Get
+### 4.2. The `refresh` Parameter of Get
 
-Get hỗ trợ yêu cầu refresh các shard liên quan trước khi thực hiện đọc:
+Get supports requesting a refresh on the relevant shards before performing the read:
 
 ~~~http
 GET /catalog-products-lab/_doc/p-1001?refresh=true
 ~~~
 
-Tuy nhiên, **không nên gọi `refresh=true` trên mọi lần đọc**: refresh thường xuyên có thể sinh nhiều segment nhỏ và làm tăng chi phí CPU/I/O. Với bài toán “ghi xong rồi phải `_search` thấy ngay”, cân nhắc `refresh=wait_for` ở thao tác ghi phù hợp thay vì dùng Get để ép refresh.
+However, **do not pass `refresh=true` on every read**: frequent refreshes can generate many small segments and increase CPU/I/O overhead. For the "write then immediately see via `_search`" requirement, consider `refresh=wait_for` on the appropriate write operation rather than using Get to force a refresh.
 
-### 4.3. Refresh, flush và durability là các khái niệm khác nhau
+### 4.3. Refresh, Flush, and Durability Are Different Concepts
 
-| Khái niệm | Mục đích |
+| Concept | Purpose |
 | --- | --- |
-| **Realtime Get** | Đọc document theo ID với khả năng thấy thay đổi mới không cần chờ search refresh |
-| **Refresh** | Làm thay đổi mới xuất hiện trong `_search` |
-| **Flush** | Thực hiện Lucene commit và quản lý thế hệ translog để thuận lợi phục hồi |
-| **Translog durability** | Kiểm soát việc đồng bộ thao tác ghi đã xác nhận để giảm rủi ro mất dữ liệu do sự cố |
+| **Real-time Get** | Read a document by ID with the ability to see new changes without waiting for a search refresh |
+| **Refresh** | Make recent changes visible in `_search` |
+| **Flush** | Perform a Lucene commit and manage translog generations to aid recovery |
+| **Translog durability** | Control syncing of acknowledged writes to reduce risk of data loss on failure |
 
-Không gọi `_flush` để “sửa” lỗi Get không thấy document; hãy kiểm tra index, ID, routing, quyền và refresh/realtime semantics trước.
+Do not call `_flush` to "fix" a Get not seeing a document; check index, ID, routing, permissions, and refresh/real-time semantics first.
 
-## 5. Lấy một phần nội dung bằng _source filtering
+## 5. Retrieving Partial Content with `_source` Filtering
 
-Ứng dụng thường không cần toàn bộ JSON. Ví dụ, trang danh sách sản phẩm chỉ cần `sku`, `name` và `price`. Get API hỗ trợ **source filtering**, chỉ trả các field được chọn trong `_source`.
+Applications often do not need the entire JSON. For instance, a product listing page may only need `sku`, `name`, and `price`. The Get API supports **source filtering**, returning only selected fields inside `_source`.
 
 ~~~http
 GET /catalog-products-lab/_doc/p-1001?_source_includes=sku,name,price
 ~~~
 
-Phần `_source` trong kết quả chỉ chứa các field được chọn:
+The `_source` portion of the result contains only the selected fields:
 
 ~~~json
 {
   "sku": "AUD-1001",
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "price": 1290000
 }
 ~~~
 
-Lưu ý đây chỉ là **phần `_source`** của response; Get API vẫn trả metadata bên ngoài như `_index`, `_id`, `found` khi thích hợp.
+Note that this is only **the `_source` part** of the response; the Get API still returns outer metadata such as `_index`, `_id`, and `found` as appropriate.
 
-Loại trừ field không cần trả:
+Excluding fields that are not needed:
 
 ~~~http
 GET /catalog-products-lab/_doc/p-1001?_source_excludes=updated_at
 ~~~
 
-Có thể chỉ định mẫu wildcard trong include/exclude khi API cho phép, ví dụ các đường dẫn field lồng nhau. Với query URL, cần URL-encode các ký tự đặc biệt theo thư viện HTTP đang dùng.
+Wildcard patterns can be specified in include/exclude when permitted by the API, such as nested field paths. In query URLs, special characters must be URL-encoded according to the HTTP library in use.
 
-### 5.1. Trả dữ liệu nguồn trực tiếp
+### 5.1. Returning Source Data Directly
 
-Nếu không cần envelope metadata, dùng **Get source API**:
+If you do not need the metadata envelope, use the **Get source API**:
 
 ~~~http
 GET /catalog-products-lab/_source/p-1001
 ~~~
 
-API này trả nội dung source JSON trực tiếp thay vì object có `_index`, `_id`, `found`. Có thể kết hợp source filtering theo tham số API hỗ trợ.
+This API returns the raw source JSON directly instead of an object wrapping `_index`, `_id`, and `found`. It can be combined with source filtering parameters supported by the API.
 
-Trường hợp chỉ cần kiểm tra có/không, không nên lấy cả `_source`: dùng **HEAD exists** ở phần kế tiếp.
+If you only need to check existence, do not fetch the entire `_source`: use **HEAD exists** in the next section.
 
-### 5.2. Tắt trả _source không đồng nghĩa xóa source
+### 5.2. Disabling `_source` Return Does Not Mean Deleting the Source
 
 ~~~http
 GET /catalog-products-lab/_doc/p-1001?_source=false
 ~~~
 
-Khi tham số `_source=false`, Get không trả nội dung `_source`, nhưng vẫn có thể báo `found: true` và metadata tương ứng. Đây là **quyết định về response**.
+With `_source=false`, Get omits `_source` from the response, but can still report `found: true` and the corresponding metadata. This is a **response-level choice**.
 
-Ngược lại, **tắt `_source` trong mapping** là quyết định cấu trúc index: source gốc có thể không được lưu để lấy lại theo cách thông thường. Một số khả năng như reindex, update hoặc debug dữ liệu phụ thuộc vào `_source`; không tắt ở production chỉ để tiết kiệm đĩa khi chưa hiểu hệ quả. Những hình thức **synthetic `_source`** có thể có trong một số phiên bản/hình thức triển khai và cần đánh giá riêng.
+In contrast, **disabling `_source` in the mapping** is an index-structure decision: the original source may not be stored for normal retrieval. Capabilities such as reindexing, updating, or debugging data depend on `_source`; do not disable it in production just to save disk space without understanding the consequences. Forms of **synthetic `_source`** may exist in certain versions/deployments and should be evaluated separately.
 
-**Bảo mật:** `_source_includes`/`_source_excludes` là cách giảm dữ liệu trả về, **không phải** cơ chế bảo vệ bí mật. Client có quyền đọc `_source` có thể gửi request khác để yêu cầu trường khác nếu không có phân quyền thích hợp. Khi cần giới hạn field thực sự, dùng cơ chế quyền của Elasticsearch, thiết kế index, API gateway hoặc lớp ứng dụng có kiểm soát phù hợp.
+**Security:** `_source_includes`/`_source_excludes` are ways to reduce returned payload size, **not** a mechanism for protecting secrets. A client with permission to read `_source` can issue another request asking for other fields unless proper authorization is in place. When true field-level restriction is required, use Elasticsearch authorization features, index design, an API gateway, or a properly controlled application layer.
 
-## 6. Kiểm tra document có tồn tại bằng HEAD
+## 6. Checking Document Existence with HEAD
 
 ~~~http
 HEAD /catalog-products-lab/_doc/p-1001
 HEAD /catalog-products-lab/_doc/p-does-not-exist
 ~~~
 
-Trong trường hợp bình thường:
+Under normal conditions:
 
-- **HTTP 200**: có document ở địa chỉ đã yêu cầu.
-- **HTTP 404**: không có document tại địa chỉ đó.
+- **HTTP 200**: a document exists at the requested address.
+- **HTTP 404**: no document exists at that address.
 
-HEAD không trả document body. Ứng dụng nên xử lý HTTP status thay vì mong phản hồi có `found` hoặc `_source`.
+HEAD returns no document body. The application should inspect the HTTP status rather than expecting `found` or `_source` in the response.
 
-**Đánh đổi:** nếu bước tiếp theo chắc chắn phải lấy toàn bộ document, gọi HEAD rồi GET tạo **hai request**. Khi đó thường chỉ cần GET và kiểm tra `found`. HEAD phù hợp khi nghiệp vụ thật sự chỉ cần biết sự tồn tại, hoặc cần xác thực tiền điều kiện độc lập.
+**Trade-off:** if the next step definitely needs the full document, calling HEAD followed by GET makes **two requests**. In that case, usually just call GET and check `found`. HEAD fits when business logic genuinely only needs existence, or needs an independent precondition check.
 
-HEAD không thay optimistic concurrency control: trong khoảng giữa HEAD và thao tác ghi, document có thể bị thay đổi bởi request khác.
+HEAD does not replace optimistic concurrency control: between a HEAD call and a write operation, the document could be modified by another request.
 
-## 7. Stored fields và _source khác nhau
+## 7. Stored Fields and `_source` Are Different
 
-Trong mapping bài lab, `sku` được đặt `store: true`. Vì vậy có thể yêu cầu riêng field đó:
+In the lab mapping, `sku` was configured with `store: true`. Thus you can request that field individually:
 
 ~~~http
 GET /catalog-products-lab/_doc/p-1001?stored_fields=sku
 ~~~
 
-Kết quả thường có `fields` chứa giá trị đã lưu riêng, ví dụ:
+The result typically includes `fields` containing the separately stored value, for example:
 
 ~~~json
 {
@@ -316,40 +316,40 @@ Kết quả thường có `fields` chứa giá trị đã lưu riêng, ví dụ:
 }
 ~~~
 
-Ví dụ giản lược metadata version. Điểm cần nhớ:
+This example omits version metadata for brevity. Key points to remember:
 
-| Cơ chế | Dữ liệu trả về | Điều kiện |
+| Mechanism | Returned Data | Condition |
 | --- | --- | --- |
-| `_source` | Document nguồn JSON theo cấu hình source | Index có lưu/cung cấp source phù hợp |
-| `_source_includes`/`_source_excludes` | Một tập con của source JSON | Source khả dụng |
-| `stored_fields` | Những field đã bật `store: true` trong mapping | Field được lưu riêng |
-| `HEAD` | Không có body document | Chỉ cần HTTP status |
+| `_source` | JSON source document per source configuration | Index stores/provides source appropriately |
+| `_source_includes`/`_source_excludes` | A subset of the JSON source | Source is available |
+| `stored_fields` | Fields with `store: true` enabled in mapping | Field is stored separately |
+| `HEAD` | No document body | Only HTTP status needed |
 
-**`doc_values` không tương đương `stored_fields`**: doc values tối ưu truy cập theo cột cho sort, aggregation hoặc một số truy vấn, còn stored field phục vụ cơ chế đọc trường đã lưu riêng. Với đa số ứng dụng CRUD thông thường, `_source` là cách lấy nội dung dễ sử dụng hơn.
+**`doc_values` is not equivalent to `stored_fields`**: doc values optimize columnar access for sorting, aggregations, or certain queries, whereas stored fields serve dedicated per-field retrieval. For most typical CRUD applications, `_source` is the easier way to retrieve content.
 
-Không bật `store: true` hàng loạt mà không đo chi phí lưu trữ. Elasticsearch có thể cần xử lý dữ liệu source để thực hiện filtering; giảm số field trả về thường giúp giảm payload mạng, nhưng **không bảo đảm giảm đúng tỷ lệ công việc đọc từ đĩa**.
+Do not enable `store: true` indiscriminately without measuring storage overhead. Elasticsearch may need to parse source data to perform filtering; reducing returned fields usually shrinks network payloads, but **does not guarantee proportional savings in disk read work**.
 
-## 8. Multi Get API: lấy nhiều document theo ID
+## 8. Multi Get API: Retrieving Multiple Documents by ID
 
-**Multi Get** (`_mget`) gộp các lần lấy document đã biết ID vào **một request**. Elasticsearch có thể phân phối công việc đến những shard liên quan và trả lại một array kết quả theo thứ tự các mục yêu cầu.
+**Multi Get** (`_mget`) combines multiple known-ID document fetches into **one request**. Elasticsearch can distribute the work to the relevant shards and return a result array in the order of the requested items.
 
 ~~~mermaid
 flowchart LR
-    App["Ứng dụng: danh sách ID"] --> Req["POST /_mget"]
-    Req --> D1["Shard giữ p-1001"]
-    Req --> D2["Shard giữ p-1002"]
-    Req --> D3["Shard giữ p-2000"]
-    D1 --> Resp["docs[]: từng phần tử"]
+    App["Application: list of IDs"] --> Req["POST /_mget"]
+    Req --> D1["Shard holding p-1001"]
+    Req --> D2["Shard holding p-1002"]
+    Req --> D3["Shard holding p-2000"]
+    D1 --> Resp["docs[]: per item"]
     D2 --> Resp
     D3 --> Resp
     Resp --> App
 ~~~
 
-Multi Get giúp giảm **round trip HTTP** và overhead điều phối so với gọi Get riêng lẻ liên tiếp. Tuy nhiên, **một request MGET không có nghĩa chỉ cần một lần truy cập shard**, cũng không mặc định hiệu quả hơn mọi phương án request song song. Dung lượng payload, số lượng shard, heap và kích thước document vẫn quyết định hiệu năng.
+Multi Get reduces **HTTP round trips** and coordination overhead compared to sequential individual Get calls. However, **one MGET request does not mean only one shard access**, nor is it automatically faster than every parallel-request strategy. Payload size, shard count, heap, and document size still govern performance.
 
-### 8.1. Multi Get cho nhiều ID trong cùng một index
+### 8.1. Multi Get for Multiple IDs in the Same Index
 
-Dùng đường dẫn có index và mảng `ids`:
+Use an index-scoped path and an `ids` array:
 
 ~~~http
 POST /catalog-products-lab/_mget
@@ -364,7 +364,7 @@ Content-Type: application/json
 }
 ~~~
 
-Phản hồi dạng rút gọn:
+Abbreviated response:
 
 ~~~json
 {
@@ -375,7 +375,7 @@ Phản hồi dạng rút gọn:
       "found": true,
       "_source": {
         "sku": "AUD-1001",
-        "name": "Tai nghe Bluetooth",
+        "name": "Bluetooth Headphones",
         "category": "audio",
         "price": 1290000,
         "in_stock": true,
@@ -388,7 +388,7 @@ Phản hồi dạng rút gọn:
       "found": true,
       "_source": {
         "sku": "KEY-1002",
-        "name": "Bàn phím không dây",
+        "name": "Wireless Keyboard",
         "category": "accessory",
         "price": 890000,
         "in_stock": false,
@@ -404,13 +404,13 @@ Phản hồi dạng rút gọn:
 }
 ~~~
 
-Trong phản hồi thực tế, các phần tử tìm thấy có thể có thêm `_version`, `_seq_no` và `_primary_term`. **Điểm quan trọng là kết quả thiếu ID vẫn xuất hiện trong mảng `docs` với `found: false`**, không phải biến mất khiến client khó ghép với request ban đầu.
+In actual responses, found items may also include `_version`, `_seq_no`, and `_primary_term`. **The key point is that missing IDs still appear in the `docs` array with `found: false`**, rather than disappearing and making it hard for the client to correlate with the original request.
 
-### 8.2. Multi Get trên nhiều index
+### 8.2. Multi Get Across Multiple Indices
 
-Nếu document nằm ở nhiều index, dùng đường dẫn `/_mget` và mảng `docs` để chỉ định `_index` cho từng mục.
+If documents reside across multiple indices, use the `/_mget` endpoint and the `docs` array to specify `_index` per item.
 
-Trước hết tạo một index lưu trữ mẫu:
+First create a sample archive index:
 
 ~~~http
 PUT /catalog-products-archive-lab
@@ -433,12 +433,12 @@ Content-Type: application/json
 
 {
   "sku": "OLD-0999",
-  "name": "Tai nghe phiên bản cũ",
+  "name": "Headphones older version",
   "price": 390000
 }
 ~~~
 
-Lấy hai document ở hai index bằng một lời gọi:
+Retrieve two documents from two indices in a single call:
 
 ~~~http
 POST /_mget
@@ -458,20 +458,20 @@ Content-Type: application/json
 }
 ~~~
 
-Không nên chỉ ánh xạ kết quả theo `_id` nếu ứng dụng lấy nhiều index: cùng `_id` có thể tồn tại ở cả hai. Khi ghép dữ liệu, sử dụng **cặp `(_index, _id)`**, và thêm routing nếu mô hình yêu cầu.
+Do not key results solely by `_id` if the application fetches across multiple indices: the same `_id` may exist in both. When matching data, use **the `(_index, _id)` pair**, and add routing if the model requires it.
 
-### 8.3. Nên dùng ids hay docs?
+### 8.3. Should You Use `ids` or `docs`?
 
-| Dạng request | Ưu điểm | Khi sử dụng |
+| Request Form | Advantage | When to Use |
 | --- | --- | --- |
-| `{"ids": [...]}` với `/{index}/_mget` | Ngắn, dễ đọc | Nhiều ID trong cùng một index, không cần tùy chọn riêng |
-| `{"docs": [...]}` | Khai báo `_index`, `_id` và tùy chọn theo từng mục | Nhiều index hoặc cần routing/source filtering khác nhau |
+| `{"ids": [...]}` with `/{index}/_mget` | Short, readable | Multiple IDs in one index without per-item options |
+| `{"docs": [...]}` | Specifies `_index`, `_id`, and options per item | Multiple indices or differing routing/source filtering |
 
-Không dùng `ids` ở đường dẫn toàn cluster `/_mget` khi không có index mặc định để suy ra đích; với nhiều index, cung cấp `_index` tường minh cho từng document.
+Do not use `ids` on the cluster-wide `/_mget` endpoint when there is no default index to infer the target; for multiple indices, explicitly provide `_index` for each document.
 
-## 9. Chỉ lấy field cần thiết cho từng mục MGET
+## 9. Fetching Only Needed Fields per MGET Item
 
-MGET cho phép chỉ định các trường nguồn khác nhau theo từng document trong mảng `docs`.
+MGET allows specifying different source fields per document inside the `docs` array.
 
 ~~~http
 POST /_mget
@@ -496,13 +496,13 @@ Content-Type: application/json
 }
 ~~~
 
-Trường `_source` trong từng mục có thể được dùng để yêu cầu một tập con theo cú pháp API hỗ trợ. Khi chọn `"_source": false`, phần nội dung nguồn có thể không được trả cho mục tương ứng.
+The `_source` field in each item can be used to request a subset using supported API syntax. Selecting `"_source": false` omits the source content for that item.
 
-Lợi ích điển hình là **giảm kích thước JSON trả về** nếu document chứa mô tả dài, metadata lớn hoặc dữ liệu không cần ở màn hình hiện tại. Song source filtering không phải cơ chế phân quyền và không biến trường chưa được lưu thành dữ liệu có thể lấy được.
+A typical benefit is **reducing the returned JSON size** when documents contain long descriptions, large metadata, or data unnecessary for the current screen. However, source filtering is not an authorization mechanism and does not make unstored fields retrievable.
 
-## 10. Realtime, refresh và lỗi ở cấp từng mục của MGET
+## 10. Real-Time, Refresh, and Per-Item Errors in MGET
 
-Multi Get có các tham số như `realtime`, `refresh`, `preference` ở cấp request để điều chỉnh ngữ nghĩa đọc:
+Multi Get supports request-level parameters such as `realtime`, `refresh`, and `preference` to tune read semantics:
 
 ~~~http
 POST /catalog-products-lab/_mget?realtime=true&refresh=false
@@ -513,11 +513,11 @@ Content-Type: application/json
 }
 ~~~
 
-**`realtime=true` là mặc định** và giúp đọc thay đổi gần đây theo ID mà không nhất thiết chờ search refresh. Còn `refresh=true` có thể khiến shard liên quan được refresh trước khi đọc; không nên bật thường xuyên nếu không cần. Từng phần tử MGET được lấy từ shard tương ứng và **không tạo một ảnh chụp giao dịch nhất quán của tất cả document tại cùng một thời điểm**.
+**`realtime=true` is the default** and allows reading recent changes by ID without necessarily waiting for a search refresh. Meanwhile, `refresh=true` can cause the relevant shards to refresh before reading; avoid enabling it routinely unless needed. Each MGET item is retrieved from its respective shard and **does not produce a consistent transactional snapshot of all documents at the exact same point in time**.
 
-### 10.1. Lỗi từng item khác lỗi toàn request
+### 10.1. Per-Item Errors vs. Whole-Request Errors
 
-Một request MGET có thể chứa mục đọc được, mục không tồn tại và mục lỗi. Ví dụ một index không tồn tại có thể làm phần tử tương ứng chứa thông tin `error`:
+An MGET request can contain found items, missing items, and failing items. For example, a non-existent index can cause its corresponding item to contain an `error` object:
 
 ~~~json
 {
@@ -545,25 +545,25 @@ Một request MGET có thể chứa mục đọc được, mục không tồn t�
 }
 ~~~
 
-Đây là response **minh họa đã rút gọn**, không phải mẫu đầy đủ cho mọi phiên bản/kiểu lỗi. Đừng chỉ kiểm tra HTTP 200 rồi kết luận tất cả document thành công. Ứng dụng cần duyệt **từng phần tử**:
+This is an **abbreviated illustrative response**, not a complete template for every version/error type. Do not merely check HTTP 200 and conclude all documents succeeded. The application must iterate over **each element**:
 
-1. Có `error`: ghi nhận kiểu lỗi, index, ID, routing và quyết định retry/alert phù hợp.
-2. `found: false`: xử lý thiếu document theo nghiệp vụ.
-3. `found: true`: đọc `_source` nếu có và kiểm tra metadata cần thiết.
+1. Has `error`: record the error type, index, ID, routing, and decide on appropriate retry/alerting.
+2. `found: false`: handle the missing document per business logic.
+3. `found: true`: read `_source` if present and inspect required metadata.
 
-Không retry mù quáng các lỗi **thiếu quyền** hoặc **index không tồn tại** như thể đó là timeout tạm thời; cần phân loại lỗi trước. Với request mạng thất bại hoàn toàn, không có kết quả item đáng tin để sử dụng, nên xử lý theo retry/backoff ở cấp request.
+Do not blindly retry **permission errors** or **missing index** errors as if they were transient timeouts; classify errors first. When the network request fails completely, there are no reliable item results to use, so handle it with request-level retry/backoff.
 
-### 10.2. Thứ tự kết quả và đồng bộ dữ liệu
+### 10.2. Result Ordering and Data Consistency
 
-MGET trả mảng `docs` theo thứ tự các phần tử đã yêu cầu, giúp ứng dụng ghép phản hồi với danh sách ID đầu vào. Tuy nhiên, nếu có ID trùng lặp hoặc đọc từ nhiều index, không nên tự ép kết quả vào map chỉ theo ID mà bỏ mất mục khác.
+MGET returns the `docs` array in the order of the requested items, helping the application match responses back to the input ID list. However, if there are duplicate IDs or reads from multiple indices, do not force results into a map keyed only by ID and drop other entries.
 
-**MGET không phải một transaction đọc nhất quán trên nhiều shard.** Trong lúc MGET chạy, document A có thể vừa được update còn document B chưa; ứng dụng có thể quan sát các phiên bản không đồng thời. Nếu nghiệp vụ cần một snapshot logic nhất quán giữa nhiều đối tượng, cần thiết kế ở tầng dữ liệu hoặc quy trình ứng dụng, không dựa đơn thuần vào MGET.
+**MGET is not a consistent read transaction across multiple shards.** While MGET runs, document A might just have been updated while document B has not; the application may observe non-simultaneous versions. If business logic requires a consistent logical snapshot across multiple objects, design it at the data layer or application workflow rather than relying solely on MGET.
 
-## 11. Custom routing: tại sao đúng ID vẫn không đọc được?
+## 11. Custom Routing: Why Can the Right ID Still Fail to Read?
 
-Elasticsearch dùng **routing** để xác định shard chứa document. Theo mặc định, routing thường được suy ra từ ID. Khi ghi bằng **custom routing**, phải dùng routing tương ứng để tìm đúng shard.
+Elasticsearch uses **routing** to determine which shard holds a document. By default, routing is typically derived from the ID. When writing with **custom routing**, you must supply the matching routing to locate the right shard.
 
-Ví dụ index yêu cầu routing tường minh:
+Example index requiring explicit routing:
 
 ~~~http
 PUT /tenant-products-lab
@@ -582,7 +582,7 @@ Content-Type: application/json
 }
 ~~~
 
-Ghi document của tenant:
+Write a tenant document:
 
 ~~~http
 PUT /tenant-products-lab/_doc/p-1001?routing=tenant-a&refresh=wait_for
@@ -590,17 +590,17 @@ Content-Type: application/json
 
 {
   "tenant_id": "tenant-a",
-  "name": "Tai nghe cho tenant A"
+  "name": "Headphones for tenant A"
 }
 ~~~
 
-Đọc lại:
+Read back:
 
 ~~~http
-# Đúng routing đã dùng khi index
+# Exact routing used when indexing
 GET /tenant-products-lab/_doc/p-1001?routing=tenant-a
 
-# Trong MGET: đặt routing cho từng mục
+# In MGET: set routing per item
 POST /tenant-products-lab/_mget
 Content-Type: application/json
 
@@ -611,32 +611,32 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu thiếu hoặc dùng routing khác, Elasticsearch có thể từ chối yêu cầu (khi `_routing.required`) hoặc tìm nhầm shard và trả kết quả không có document, tùy cấu hình. **Đừng kết luận dữ liệu mất** khi ID đúng nhưng routing sai.
+If routing is omitted or differs, Elasticsearch may reject the request (when `_routing.required`) or check the wrong shard and return no document, depending on configuration. **Do not conclude data was lost** when the ID is right but routing is wrong.
 
-**Routing không phải cơ chế phân quyền tenant.** Với hệ thống đa tenant, cần xác thực tenant và kiểm soát quyền truy cập độc lập; không cho người dùng tùy ý gửi `routing` rồi dựa vào đó làm bảo mật.
+**Routing is not a tenant authorization mechanism.** In a multi-tenant system, authenticate the tenant and enforce access control independently; never let users pass arbitrary `routing` values and rely on that for security.
 
-## 12. Alias và việc lấy document
+## 12. Aliases and Document Retrieval
 
-Ứng dụng thường sử dụng alias như `products-read` thay cho index vật lý để không phụ thuộc tên index khi reindex/cutover.
+Applications often use an alias such as `products-read` instead of a physical index to decouple from index names during reindexing/cutover.
 
-| Cấu hình alias | Get theo ID | Multi Get |
+| Alias Configuration | Get by ID | Multi Get |
 | --- | --- | --- |
-| Alias trỏ **một** index | Có thể dùng khi API phân giải được một index | Có thể chỉ định alias như index đích theo quy tắc API |
-| Alias trỏ **nhiều** index | Không thể giả định Get tự tìm ID trên tất cả; thường gặp lỗi yêu cầu một index duy nhất | Dùng `docs` với index cụ thể để bảo đảm rõ đích |
-| Alias đổi đích từ v1 sang v2 | Request mới có thể đọc dữ liệu từ đích mới sau cập nhật alias | Cần xét từng request, index đích, consistency và thời điểm cutover |
+| Alias pointing to **one** index | Usable when the API resolves a single index | Can specify the alias as target index per API rules |
+| Alias pointing to **multiple** indices | Cannot assume Get automatically searches IDs across all; usually errors requiring a single index | Use `docs` with explicit concrete indices to ensure clear targeting |
+| Alias switches target from v1 to v2 | New requests can read from the new target after alias update | Must evaluate per request, target index, consistency, and cutover timing |
 
-**Lưu ý đặc biệt:** `is_write_index: true` dùng để chỉ định **write index** khi ghi qua alias; nó **không** làm Get theo ID mặc nhiên biết phải tìm ở write index nếu alias vẫn trỏ nhiều index. Khi thiết kế đường đọc theo ID, hãy dùng alias chỉ trỏ một index hoặc index vật lý xác định; với search trên nhiều index, dùng `_search` phù hợp.
+**Special note:** `is_write_index: true` designates the **write index** when writing through an alias; it does **not** make Get by ID automatically know to check only the write index if the alias still points to multiple indices. When designing ID-based read paths, use an alias pointing to a single index or an explicit physical index; for searching across multiple indices, use `_search` appropriately.
 
-Một lần chuyển alias nguyên tử chỉ thay đổi **metadata đích**, không sao chép document, không chờ reindex và không bảo đảm mọi cập nhật đồng thời đã được chuyển sang index mới. Vì vậy nếu Get sau cutover trả 404, hãy kiểm tra kế hoạch reindex/delta đồng bộ chứ không chỉ nghi ngờ cấu hình Get.
+An atomic alias switch only changes **target metadata**; it does not copy documents, wait for reindexing, or guarantee all concurrent updates have moved to the new index. Therefore, if Get returns 404 after a cutover, inspect the reindex/delta-sync plan rather than suspecting only the Get configuration.
 
-## 13. Java API Client: đọc một hoặc nhiều document
+## 13. Java API Client: Reading One or Multiple Documents
 
-Với **Elasticsearch Java API Client**, kiểu trả về của Get thường là `GetResponse<T>`; nếu biết DTO tương ứng với `_source`, client có thể deserialize JSON thành object Java.
+With the **Elasticsearch Java API Client**, Get typically returns `GetResponse<T>`; given a DTO matching `_source`, the client can deserialize the JSON into a Java object.
 
-Ví dụ dùng `ProductDoc` là một record hoặc POJO của ứng dụng với các field/ánh xạ JSON tương ứng:
+Example using `ProductDoc` as an application record or POJO with matching fields/JSON mappings:
 
 ~~~java
-// ElasticsearchClient client đã được cấu hình với endpoint, TLS, auth.
+// ElasticsearchClient client is already configured with endpoint, TLS, auth.
 var response = client.get(
     g -> g.index("catalog-products-lab").id("p-1001"),
     ProductDoc.class
@@ -646,13 +646,13 @@ if (response.found()) {
     ProductDoc product = response.source();
     System.out.println(product);
 } else {
-    System.out.println("Không tìm thấy product");
+    System.out.println("Product not found");
 }
 ~~~
 
-**Cẩn thận:** `source()` có thể là `null` khi request không lấy source hoặc index không cung cấp source; không giả định `found()` luôn kéo theo object DTO được giải mã. Với GET missing, hành vi ném exception hoặc trả response `found=false` còn phụ thuộc vào phiên bản client/transport và cách xử lý status; cần dùng đúng API và kiểm tra ngoại lệ theo phiên bản đang triển khai.
+**Be careful:** `source()` can be `null` when the request does not fetch source or the index does not provide source; do not assume `found()` always implies a decoded DTO object. On a missing GET, whether an exception is thrown or a response with `found=false` is returned can also depend on client/transport version and status handling; use the proper API and check exceptions for your deployed version.
 
-Lấy nhiều ID:
+Retrieving multiple IDs:
 
 ~~~java
 var response = client.mget(
@@ -667,19 +667,19 @@ for (var item : response.docs()) {
         if (result.found()) {
             System.out.println(result.source());
         } else {
-            System.out.println("ID không tồn tại: " + result.id());
+            System.out.println("ID does not exist: " + result.id());
         }
     } else if (item.isFailure()) {
-        System.err.println("MGET item lỗi: " + item.failure());
+        System.err.println("MGET item error: " + item.failure());
     }
 }
 ~~~
 
-Đây là ví dụ hướng sử dụng **Java API Client kiểu typed response**; tên class/builder và cách phát hiện item lỗi cần đối chiếu với phiên bản thư viện trong ứng dụng. Điểm cốt lõi là **kiểm tra từng item**, không coi cả batch thành công chỉ vì `client.mget(...)` trả response.
+This example demonstrates **typed-response usage in the Java API Client**; exact class/builder names and item failure detection should be checked against your application's library version. The core point is to **inspect every item**, rather than treating the entire batch as successful simply because `client.mget(...)` returned a response.
 
 ### 13.1. Spring Data Elasticsearch
 
-Trong **Spring Data Elasticsearch**, có thể dùng `ElasticsearchOperations`/`ElasticsearchRestTemplate` phù hợp với phiên bản để đọc theo ID, chẳng hạn:
+In **Spring Data Elasticsearch**, you can use `ElasticsearchOperations`/`ElasticsearchRestTemplate` appropriate to your version to read by ID, for example:
 
 ~~~java
 ProductDoc product = operations.get(
@@ -689,86 +689,86 @@ ProductDoc product = operations.get(
 );
 ~~~
 
-Với nhiều ID, Spring Data có API multi-get trong những phiên bản tương ứng hoặc có thể dùng Elasticsearch Java API Client trực tiếp; hãy kiểm tra chữ ký và kiểu phản hồi của bản Spring Data đang dùng. Các repository dùng ID có thể có `findById` và `findAllById`, nhưng **không nên giả định mọi phương thức repository luôn tạo đúng một request MGET trong mọi phiên bản hoặc cấu hình**.
+For multiple IDs, Spring Data provides multi-get APIs in corresponding versions, or you can use the Elasticsearch Java API Client directly; verify signatures and return types for your Spring Data version. ID-based repositories may offer `findById` and `findAllById`, but **do not assume every repository method always issues a single MGET request across all versions or configurations**.
 
-Một số quy tắc triển khai:
+Implementation guidelines:
 
-- Lưu `_id` cùng index/routing cần thiết trong mô hình nghiệp vụ hoặc metadata.
-- Bỏ kết quả thiếu theo chính sách nghiệp vụ (trả 404, null, danh sách thiếu), không ép thành object rỗng.
-- Xử lý timeout, retry có backoff và lỗi phân quyền/cluster riêng biệt.
-- Giới hạn batch, tránh đưa danh sách ID khổng lồ vào một request.
-- Kiểm soát dữ liệu trong log: không in toàn bộ `_source` nếu có PII, token hay thông tin nhạy cảm.
+- Store `_id` along with any required index/routing in your business model or metadata.
+- Handle missing results per business policy (returning 404, null, missing list) rather than coercing into empty objects.
+- Handle timeouts, retries with backoff, and authorization/cluster errors separately.
+- Bound batch sizes; avoid putting huge lists of IDs into a single request.
+- Control logged data: do not print entire `_source` payloads if they contain PII, tokens, or sensitive information.
 
-## 14. Hiệu năng, batching và các sai lầm phổ biến
+## 14. Performance, Batching, and Common Pitfalls
 
-### 14.1. MGET giảm round trip nhưng không thay đổi số shard phải đọc
+### 14.1. MGET Reduces Round Trips but Does Not Change How Many Shards Must Be Read
 
-Giả sử API của ứng dụng cần hiển thị 80 sản phẩm đã biết ID:
+Suppose an application API needs to display 80 products with known IDs:
 
 ~~~text
-Phương án A:
+Option A:
   HTTP GET p-1
   HTTP GET p-2
   ...
   HTTP GET p-80
 
-Phương án B:
+Option B:
   HTTP POST /_mget
   ids: [p-1, p-2, ..., p-80]
 ~~~
 
-Phương án B thường giảm overhead mạng và code điều phối so với 80 request **tuần tự**, nhưng Elasticsearch vẫn phải định tuyến từng ID đến shard tương ứng. Nếu response gồm những document rất lớn, tải mạng/heap của một batch vẫn có thể nặng. Cần benchmark theo **số ID, kích thước source, độ phân tán shard, concurrency và p95/p99 latency**.
+Option B usually reduces network overhead and coordination code compared to 80 **sequential** requests, but Elasticsearch still has to route each ID to its corresponding shard. If the response contains very large documents, network/heap load for one batch can still be heavy. Benchmark according to **ID count, source size, shard scatter, concurrency, and p95/p99 latency**.
 
-### 14.2. Quy tắc batching thực tế
+### 14.2. Practical Batching Rules
 
-1. **Giới hạn số ID và dung lượng request/response** theo workload; không có một kích thước batch tối ưu cho mọi cluster.
-2. Sử dụng `_source` filtering để giảm payload không cần thiết.
-3. Nếu sử dụng **custom routing**, truyền routing đúng cho từng ID; có thể nhóm theo index/routing theo thiết kế.
-4. Theo dõi **từng item failure**, phân biệt 404 hợp lệ, thiếu quyền và lỗi tạm thời.
-5. Dùng timeout và retry có kiểm soát; khi request thất bại hoàn toàn, không được giả định đã có đầy đủ kết quả.
-6. Đo độ trễ và thông lượng so với Get tuần tự/song song, không tối ưu chỉ theo số request HTTP.
+1. **Cap ID counts and request/response payload sizes** to fit your workload; there is no single optimal batch size for all clusters.
+2. Use `_source` filtering to trim unnecessary payload data.
+3. If using **custom routing**, pass the exact routing per ID; consider grouping by index/routing by design.
+4. Monitor **per-item failures**, distinguishing valid 404s, permission errors, and transient failures.
+5. Apply timeouts and controlled retries; when a request fails completely, never assume partial results are complete.
+6. Measure latency and throughput against sequential/parallel Get calls rather than optimizing solely by HTTP request count.
 
-### 14.3. Bảng sự cố
+### 14.3. Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 | --- | --- | --- |
-| Get 404 với ID “đúng” | Sai index/alias, sai routing, chưa đồng bộ sang index mới | Kiểm tra `_index`, `_id`, routing và cutover |
-| Get tìm được nhưng không có `_source` | `_source=false` trong request hoặc source không khả dụng | Kiểm tra request và mapping |
-| Get thấy bản ghi mới nhưng `_search` chưa thấy | Chưa refresh | Dùng `refresh=wait_for` khi ghi cần search ngay |
-| HEAD 404 nhưng ứng dụng khẳng định đã ghi | Sai index/routing, write chưa hoàn tất, vấn đề đồng bộ | Kiểm tra write response và địa chỉ đọc |
-| MGET HTTP 200 nhưng thiếu một số sản phẩm | Một số `docs[]` có `found:false` hoặc `error` | Duyệt từng item, lập chính sách lỗi/thiếu |
-| MGET qua nhiều index trả sai document | Client chỉ ghép bằng `_id` | Ghép bằng index + ID (+ routing nếu cần) |
-| MGET gây spike heap và p99 cao | Batch quá lớn, source lớn, phân bố shard phức tạp | Chia batch, lọc source, benchmark |
-| Alias đọc trỏ nhiều index khiến Get lỗi | Get cần resolve đích đơn nhất | Dùng index cụ thể hoặc thiết kế alias single-index |
-| `stored_fields` không trả field | Trường chưa được mapping `store: true` | Dùng `_source` hoặc cập nhật thiết kế index |
-| Lộ dữ liệu qua Get | Quyền đọc quá rộng, chỉ dựa source filtering | Thiết lập role/FLS/DLS hoặc API bảo vệ đúng |
+| Get 404 for the "right" ID | Wrong index/alias, wrong routing, not synced to new index yet | Check `_index`, `_id`, routing, and cutover |
+| Get finds document without `_source` | `_source=false` in request or source unavailable | Check request and mapping |
+| Get sees new record but `_search` does not | Not refreshed yet | Use `refresh=wait_for` on writes requiring immediate search |
+| HEAD 404 despite app claiming it wrote | Wrong index/routing, write incomplete, sync issue | Check write response and read address |
+| MGET HTTP 200 yet some products missing | Some `docs[]` have `found:false` or `error` | Iterate every item; define missing/error policy |
+| Multi-index MGET returns wrong document | Client keyed solely by `_id` | Key by index + ID (+ routing if needed) |
+| MGET causes heap spikes and high p99 | Oversized batch, large sources, wide shard scatter | Split batches, filter source, benchmark |
+| Read alias pointing to multiple indices fails Get | Get requires resolving a single target | Use a concrete index or single-index alias design |
+| `stored_fields` returns no field | Field not mapped with `store: true` | Use `_source` or update index design |
+| Data leak via Get | Overly broad read roles, relying only on source filtering | Configure roles/FLS/DLS or proper API protection |
 
-## 15. Lab tổng hợp: từ một ID đến nhiều ID
+## 15. Capstone Lab: From Single ID to Multiple IDs
 
-Sau khi tạo index và dữ liệu ở các phần trên, thực hiện các bước sau:
+After creating the index and data from the earlier sections, complete these steps:
 
-1. Gọi `GET /catalog-products-lab/_doc/p-1001` và xác định `_index`, `_id`, `found`, `_source`, `_seq_no`, `_primary_term`.
-2. Gọi `HEAD /catalog-products-lab/_doc/p-1001` rồi `HEAD /catalog-products-lab/_doc/p-nope`. Quan sát **HTTP status**, không tìm body response.
-3. Dùng `_source_includes=sku,name,price` để chỉ lấy ba trường; so sánh kích thước JSON trả về với Get đầy đủ.
-4. Gọi `GET /catalog-products-lab/_source/p-1001` và phân biệt body của Get source với Get thông thường.
-5. Gọi `GET /catalog-products-lab/_doc/p-1001?stored_fields=sku` và phân tích sự khác nhau giữa `fields` và `_source`.
-6. Gọi `POST /catalog-products-lab/_mget` với hai ID có thật và một ID không tồn tại. Giải thích từng phần tử `docs[]`.
-7. Gọi `POST /_mget` với `docs` chứa một ID từ `catalog-products-lab` và một ID từ `catalog-products-archive-lab`. Ghép kết quả theo `(_index, _id)`.
-8. Tạo document với custom routing trong `tenant-products-lab`, rồi dùng Get/MGET với routing tương ứng. Giải thích vì sao đọc thiếu routing có thể thất bại.
-9. Thực hiện một update ngắn trên `p-1001` với `refresh=false`; so sánh kết quả Get realtime và Search trước/sau `POST /catalog-products-lab/_refresh`.
-10. Viết pseudocode/API handler trả danh sách sản phẩm theo thứ tự ID người dùng gửi: `found=true` trả DTO; `found=false` ghi nhận ID thiếu; `error` trả thông tin lỗi được chuẩn hóa mà không để lộ dữ liệu nhạy cảm.
+1. Call `GET /catalog-products-lab/_doc/p-1001` and identify `_index`, `_id`, `found`, `_source`, `_seq_no`, and `_primary_term`.
+2. Call `HEAD /catalog-products-lab/_doc/p-1001`, then `HEAD /catalog-products-lab/_doc/p-nope`. Observe **HTTP status** without expecting a response body.
+3. Use `_source_includes=sku,name,price` to fetch only three fields; compare returned JSON size with full Get.
+4. Call `GET /catalog-products-lab/_source/p-1001` and distinguish the Get source body from regular Get.
+5. Call `GET /catalog-products-lab/_doc/p-1001?stored_fields=sku` and analyze the difference between `fields` and `_source`.
+6. Call `POST /catalog-products-lab/_mget` with two real IDs and one non-existent ID. Explain each element of `docs[]`.
+7. Call `POST /_mget` with `docs` containing one ID from `catalog-products-lab` and one ID from `catalog-products-archive-lab`. Match results by `(_index, _id)`.
+8. Create a document with custom routing in `tenant-products-lab`, then use Get/MGET with the matching routing. Explain why reading without routing can fail.
+9. Perform a brief update on `p-1001` with `refresh=false`; compare real-time Get and Search results before/after `POST /catalog-products-lab/_refresh`.
+10. Write pseudocode/an API handler returning products in the order of user-submitted IDs: `found=true` returns DTO; `found=false` records missing ID; `error` returns normalized error info without leaking sensitive data.
 
-**Bài mở rộng về tính nhất quán:** Một MGET lấy sản phẩm A và B trong lúc dịch vụ khác cập nhật giá của cả hai qua các request độc lập. Vì sao MGET có thể đọc giá mới của A nhưng giá cũ của B? Nếu nghiệp vụ cần cả hai giá thay đổi như một đơn vị, bạn phải thiết kế giải pháp ở đâu?
+**Consistency extension exercise:** An MGET fetches products A and B while another service updates the prices of both via independent requests. Why can MGET read A's new price but B's old price? If business rules require both prices to change as a single unit, where must you design the solution?
 
-## 16. Tổng kết
+## 16. Summary
 
-**Get API** đọc **một document theo `_index` + `_id`** (và routing phù hợp khi có), mặc định realtime, trả metadata và `_source` khi khả dụng. **HEAD exists** phù hợp nếu chỉ cần biết document có tồn tại; **Get source** chỉ trả nội dung nguồn; `_source` filtering giúp giảm dữ liệu trả về nhưng không phải cơ chế phân quyền.
+The **Get API** reads **a single document by `_index` + `_id`** (and routing when applicable), is real-time by default, and returns metadata plus `_source` when available. **HEAD exists** fits when you only need to know whether a document exists; **Get source** returns only the source content; `_source` filtering reduces returned payload size but is not an authorization mechanism.
 
-**Multi Get API** gom **nhiều ID** vào một request, hỗ trợ đọc từ một hoặc nhiều index và có thể chỉ định tùy chọn theo từng document. MGET tiết kiệm round trip nhưng không tự tạo giao dịch nhất quán giữa các document; phải duyệt `docs[]` để xử lý **found, missing và error** cho từng mục.
+The **Multi Get API** combines **multiple IDs** into one request, supports reading from one or multiple indices, and allows per-document options. MGET saves round trips but does not create a consistent transaction across documents; you must iterate `docs[]` to handle **found, missing, and error** per item.
 
-Khi ứng dụng cần truy vấn theo **nội dung, filter, relevance, aggregation hoặc vector**, dùng **Search API** thay vì cố thay bằng Get/MGET. Biết chọn đúng API, hiểu cơ chế refresh và xử lý đầy đủ các trường hợp lỗi là nền tảng vận hành Elasticsearch an toàn và hiệu quả từ REST đến Java/Spring Data Elasticsearch.
+When an application needs to query by **content, filters, relevance, aggregations, or vectors**, use the **Search API** instead of trying to substitute Get/MGET. Knowing how to choose the right API, understand refresh mechanics, and handle all error cases forms the foundation for operating Elasticsearch safely and efficiently from REST to Java/Spring Data Elasticsearch.
 
-### Tài liệu tham khảo
+### References
 
 - [Elastic Docs – Get a document](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-get)
 - [Elastic Docs – Get multiple documents](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-mget)

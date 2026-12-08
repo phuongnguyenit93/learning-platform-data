@@ -1,120 +1,120 @@
-# Sentinel và thiết kế flow control hoặc circuit breaking với Spring Cloud Alibaba
+# Sentinel and Designing Flow Control or Circuit Breaking with Spring Cloud Alibaba
 
-## 1. Bối cảnh: flash sale làm chậm Inventory, kéo sập cả Orders
+## 1. Context: Flash Sale Slows Inventory and Brings Down Orders
 
-Nền tảng thương mại điện tử triển khai Spring Boot microservices trên **Alibaba Cloud ACK/ECS**. Ứng dụng `orders-service` nhận requests qua API Gateway/ALB, gọi `inventory-service` để giữ hàng, `pricing-service` để báo giá, `payment-service` để thanh toán và ghi giao dịch trong RDS/PolarDB. Một chiến dịch giảm giá đột ngột làm lượng truy cập tăng gấp 20; Inventory bắt đầu trả lời chậm, số kết nối và threads chờ downstream tăng, rồi Orders cũng trả HTTP 5xx. Đây là **cascading failure**: lỗi của một dependency lan ra nhiều dịch vụ.
+An e-commerce platform runs Spring Boot microservices on **Alibaba Cloud ACK/ECS**. `orders-service` receives requests through API Gateway/ALB, calls `inventory-service` to reserve stock, `pricing-service` for price quotes, `payment-service` to charge payments, and persists transactions in RDS/PolarDB. A sudden promotional campaign drives 20x traffic; Inventory begins responding slowly, downstream waiting connections and threads build up, and Orders starts returning HTTP 5xx. This is a **cascading failure**: failure in one dependency spreads across multiple services.
 
-Một cách xử lý thô là tăng số Pod Orders. Nhưng thêm Pod khi **Inventory DB đã quá tải** có thể làm tăng đồng thời số requests đang chờ, khiến cả hệ thống suy giảm nhanh hơn. Một cách khác là luôn trả giá trị fallback `stockAvailable=true`; nó giảm lỗi kỹ thuật trên dashboard nhưng có thể tạo đơn hàng vượt tồn kho.
+A naive fix is scaling up Orders Pods. Yet adding Pods while the **Inventory DB is already saturated** increases concurrent waiting requests, degrading the entire system faster. Another naive fix is returning a fallback `stockAvailable=true`; it hides technical errors on dashboards while overselling inventory.
 
-**Sentinel**, tích hợp trong **Spring Cloud Alibaba (SCA)**, cung cấp các cơ chế **flow control (giới hạn tốc độ/đồng thời), circuit breaking (ngắt tạm thời đường gọi không ổn định), system protection và một số dạng traffic shaping**. Nó giúp áp dụng ranh giới bảo vệ ở đúng resource, nhưng **không thay thế** business validation, transactional idempotency, retry policy hay cơ sở dữ liệu nguồn sự thật.
+**Sentinel**, integrated into **Spring Cloud Alibaba (SCA)**, provides **flow control (rate/concurrency limiting), circuit breaking (temporarily opening unstable call paths), system protection, and traffic shaping**. It places protective boundaries around exact resources, yet **does not replace** business validation, transactional idempotency, retry policies, or the source-of-truth database.
 
-Trong chương **Microservices với Spring Cloud Alibaba** của module **CLOUD_PROVIDERS_ALIBABA**, bài học kết hợp các khái niệm Spring Boot/SCA với hạ tầng Alibaba Cloud: Nacos cho rule config, ACK/ECI/ECS cho replicas, API Gateway/ALB cho edge traffic, RDS/PolarDB làm downstream, RocketMQ/SMQ cho async buffering, RAM/VPC bảo vệ cấu hình và CloudMonitor/SLS/ARMS để quan sát. Tập trung vào cách **chọn flow control hay circuit breaking**, xác định ngưỡng và hành vi fail-safe, kiểm thử và vận hành thực tế.
+Within the **Microservices with Spring Cloud Alibaba** chapter of **CLOUD_PROVIDERS_ALIBABA**, this lesson pairs Spring Boot/SCA concepts with Alibaba Cloud infrastructure: Nacos for rule config, ACK/ECI/ECS for replicas, API Gateway/ALB for edge traffic, RDS/PolarDB as downstream stores, RocketMQ/SMQ for async buffering, RAM/VPC for protecting configs, and CloudMonitor/SLS/ARMS for observability. We focus on **choosing flow control vs. circuit breaking**, setting thresholds and fail-safe behaviors, testing, and real operations.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao **QPS limit**, **concurrent-thread isolation** và **circuit breaker** không thể dùng thay nhau.
-2. Xác định resource boundaries cho HTTP endpoints, Feign calls, nghiệp vụ và downstream DB/HTTP/RocketMQ.
-3. Thiết kế `FlowRule` theo QPS hoặc concurrent threads; hiểu **direct/relate/chain**, **fast reject/warm-up/uniform queue**.
-4. Thiết kế `DegradeRule` theo **slow request ratio, error ratio, error count** với `minRequestAmount`, `statIntervalMs`, `timeWindow` và trạng thái **CLOSED/OPEN/HALF_OPEN**.
-5. Tích hợp SCA Sentinel với `@SentinelResource`, `blockHandler`, `fallback`, OpenFeign và Spring Cloud Gateway theo phiên bản phù hợp.
-6. Phân biệt **in-memory rules**, **Sentinel Dashboard** và **persistent rule datasource trên Nacos**; tránh rule biến mất khi Pod khởi động lại.
-7. Hiểu giới hạn **per-instance** khi chạy nhiều ACK Pods và khi nào cần token server cluster flow control hoặc rate limiting ở API Gateway.
-8. Chọn HTTP response/fallback an toàn: 429/503, Retry-After, stale read có gắn cờ, không báo giao dịch thanh toán thành công khi dependency lỗi.
-9. Định nghĩa metrics, SLO, load/chaos tests, rollout, cảnh báo, security và chi phí.
-10. Hoàn thành lab flash sale, lỗi Inventory, half-open probe, dynamic Nacos rules và phân tích p95/p99, block rate.
+1. Explain why **QPS limits**, **concurrent-thread isolation**, and **circuit breakers** are not interchangeable.
+2. Define resource boundaries for HTTP endpoints, Feign calls, business units, and downstream DB/HTTP/RocketMQ dependencies.
+3. Design `FlowRule` by QPS or concurrent threads; understand **direct/relate/chain** and **fast reject/warm-up/uniform queue**.
+4. Design `DegradeRule` by **slow request ratio, error ratio, and error count** with `minRequestAmount`, `statIntervalMs`, `timeWindow`, and **CLOSED/OPEN/HALF_OPEN** states.
+5. Integrate SCA Sentinel with `@SentinelResource`, `blockHandler`, `fallback`, OpenFeign, and Spring Cloud Gateway per matching version.
+6. Distinguish **in-memory rules**, **Sentinel Dashboard**, and **persistent rule datasources on Nacos**, preventing rules from disappearing on Pod restarts.
+7. Understand **per-instance** limits across multiple ACK Pods and when a cluster token server or API Gateway rate limiting is needed.
+8. Select safe HTTP responses/fallbacks: 429/503, `Retry-After`, flagged stale reads, and never reporting payment success when dependencies fail.
+9. Define metrics, SLOs, load/chaos tests, rollouts, alerts, security, and costs.
+10. Complete labs on flash sales, Inventory failures, half-open probes, dynamic Nacos rules, and p95/p99 and block-rate analysis.
 
-**Thông điệp cốt lõi:** *Flow control bảo vệ capacity khi có quá nhiều yêu cầu; circuit breaking bảo vệ khi dependency không còn khỏe.* Cả hai phải đi kèm **timeout, concurrency budget, idempotency và business correctness**.
+**Core message:** *Flow control protects capacity when too many requests arrive; circuit breaking protects callers when a dependency turns unhealthy.* Both must accompany **timeouts, concurrency budgets, idempotency, and business correctness**.
 
-## 2. Bản đồ kiến trúc và các vị trí đặt hàng rào bảo vệ
+## 2. Architecture Map and Where to Place Guardrails
 
 ```mermaid
 flowchart TB
     U["Client / Mobile"] --> APIG["Alibaba Cloud APIG / ALB"]
-    APIG --> ORD["Orders Pods trên ACK"]
+    APIG --> ORD["Orders Pods on ACK"]
     ORD -->|"sync HTTP"| INV["Inventory Pods + RDS"]
     ORD -->|"sync HTTP"| PAY["Payment service / provider"]
     ORD -->|"sync HTTP"| PRICE["Pricing service / cache"]
     ORD -->|"async event"| MQ["RocketMQ / SMQ"]
     MQ --> NOTIFY["Email / Analytics workers"]
     N["Nacos config: flow/degrade rules"] -.-> ORD
-    S["Sentinel engine trong mỗi app instance"] -.-> ORD
+    S["Sentinel engine in each app instance"] -.-> ORD
     S -.-> INV
     M["SLS/ARMS/CloudMonitor + metrics"] -.-> S
 ```
 
-Trên sơ đồ có **nhiều tầng chống quá tải**:
+The diagram shows **multiple overload protection layers**:
 
-| Tầng | Công cụ | Vấn đề chính được xử lý | Không thay thế |
+| Layer | Tool | Primary Problem Handled | What It Does Not Replace |
 | --- | --- | --- | --- |
-| Internet/edge | APIG, WAF, ALB, authentication/rate limit | Abuse, burst đầu vào, per-client quotas | Business resource isolation |
-| Service runtime | Sentinel `FlowRule` | Per-resource QPS hoặc concurrent calls | Global quota giữa tất cả Pods nếu chỉ dùng local rules |
-| Dependency health | Sentinel `DegradeRule` | Downstream chậm/lỗi nhiều, tự ngắt tạm | HTTP timeout hoặc xác thực payment outcome |
-| Thread/connection pools | Bounded executors, DB pool, Feign/HTTP clients | Ngăn một dependency chiếm hết threads/connections | Cross-instance limit |
-| Async buffering | ApsaraMQ/SMQ, outbox | Tách thời gian, đệm burst cho background work | Instant feedback của bước bắt buộc |
-| Elastic compute | ACK HPA/Cluster Autoscaler, ECS scaling | Thêm capacity khi thực sự cần | Ngăn overload ngay lập tức trước khi scale |
-| Observability | SLS/ARMS/CloudMonitor, Sentinel metrics | Phát hiện rule overblocking và lỗi thật | Rule correctness / incident response |
+| Internet/edge | APIG, WAF, ALB, authentication/rate limits | Abuse, inbound bursts, per-client quotas | Business resource isolation |
+| Service runtime | Sentinel `FlowRule` | Per-resource QPS or concurrent calls | Global quota across all Pods if using local rules only |
+| Dependency health | Sentinel `DegradeRule` | Slow/failing downstream, auto trip | HTTP timeouts or payment outcome verification |
+| Thread/connection pools | Bounded executors, DB pools, Feign/HTTP clients | Stops one dependency from starving threads/connections | Cross-instance limits |
+| Async buffering | ApsaraMQ/SMQ, outbox | Decouples timing, absorbs bursts for background work | Immediate feedback for synchronous steps |
+| Elastic compute | ACK HPA/Cluster Autoscaler, ECS scaling | Adds capacity for sustained growth | Immediate overload protection before scaling completes |
+| Observability | SLS/ARMS/CloudMonitor, Sentinel metrics | Detects rule overblocking and real errors | Rule correctness / incident response |
 
-### 2.1. Sentinel chạy ở đâu?
+### 2.1. Where Does Sentinel Run?
 
-Với Spring Boot/Java, **Sentinel Core chạy trong process ứng dụng**. Mỗi Orders Pod có rule manager và traffic statistics của chính nó, trừ khi bật cơ chế cluster flow control chuyên biệt. Nacos là **nguồn cấu hình**; Dashboard là **control plane/observability**; bản thân Nacos hoặc Dashboard **không thực hiện quyết định chặn từng request** của ứng dụng.
+In Spring Boot/Java, **Sentinel Core executes inside the application process**. Each Orders Pod maintains its own rule manager and traffic statistics, unless cluster flow control is explicitly enabled. Nacos is the **config source**; Dashboard is the **control plane/observability UI**; neither Nacos nor Dashboard **decides per-request blocking inline** for the application.
 
-### 2.2. Tại sao chỉ thêm replicas không đủ?
+### 2.2. Why Adding Replicas Alone Is Not Enough
 
-Giả sử một Orders Pod chỉ nên gửi tối đa **30 request/s** tới inventory. Với **5 Pod**, đặt local 30 QPS có thể cho tổng gần **150 request/s**, tùy cách load balance. Nếu Inventory chỉ chịu 60 request/s thì ngưỡng này vẫn quá cao. Cần điều tiết trên gateway, global token budget hoặc local threshold đã tính theo số replicas, đồng thời bảo vệ Inventory từ chính phía nhận.
+Suppose one Orders Pod should send at most **30 requests/s** to Inventory. With **5 Pods**, a local 30 QPS rule yields up to roughly **150 requests/s**, depending on load balancing. If Inventory only sustains 60 requests/s, that aggregate rate still overwhelms it. Throttle at the gateway, use a global token budget, or scale local thresholds with replica count—while also protecting Inventory on the receiving side.
 
-### 2.3. Nguồn sự thật và fallback
+### 2.3. Source of Truth and Fallbacks
 
-Sentinel là thành phần **điều khiển lưu lượng**; RDS/PolarDB vẫn là nguồn sự thật cho stock/payment/order. Khi Inventory không khả dụng, có thể trả `UNKNOWN` hoặc `503` và yêu cầu thử lại, **không** tự chuyển `stock=UNKNOWN` thành `stock=AVAILABLE`. Với dashboard giá/catelog có thể chọn cache cũ **nếu người dùng thấy rõ độ tươi dữ liệu** và nghiệp vụ cho phép.
+Sentinel is a **traffic control** component; RDS/PolarDB remains the source of truth for stock/payments/orders. When Inventory is unavailable, return `UNKNOWN` or `503` asking to retry—**never** convert `stock=UNKNOWN` into `stock=AVAILABLE`. For catalog/price browsing, stale caches may be acceptable **if data freshness is clearly shown** and business policy approves.
 
-## 3. Phân biệt flow control, circuit breaking, timeout, retry và fallback
+## 3. Distinguishing Flow Control, Circuit Breaking, Timeout, Retry, and Fallback
 
-| Cơ chế | Câu hỏi quyết định | Tín hiệu | Tác dụng | Rủi ro nếu lạm dụng |
+| Mechanism | Decision Question | Signal | Effect | Risk if Misused |
 | --- | --- | --- | --- | --- |
-| **Flow control** | Quá nhiều requests so với capacity? | QPS, concurrent threads, caller/route | Chặn/trễ có kiểm soát để bảo vệ tài nguyên | Threshold quá thấp → mất traffic hợp lệ |
-| **Circuit breaking** | Dependency chậm hoặc lỗi quá nhiều? | Slow ratio, error ratio/count trong cửa sổ | Mở mạch, fail-fast, thử half-open | Open quá dễ hoặc không phục hồi đúng |
-| **Timeout** | Một attempt được chờ tối đa bao lâu? | Duration/deadline | Dừng chờ, giải phóng tài nguyên | Timeout ngắn → false failure; dài → saturation |
-| **Retry** | Có thể thử lại lỗi transient không? | Error classification + remaining deadline | Tăng xác suất hoàn tất | Retry storm, double business side effect |
-| **Fallback** | Có câu trả lời giảm cấp hợp lệ không? | BlockException hoặc business exception | Trả cached/limited/error response phù hợp | Che dữ liệu sai bằng `200 OK` giả |
-| **Bulkhead** | Một dependency có thể dùng bao nhiêu threads/connections? | Pool/semaphore | Ngăn lan truyền lỗi giữa chức năng | Pool nhỏ hơn demand → quá nhiều reject |
-| **Queue buffering** | Có cần xử lý ngay không? | Business async contract/backlog | Hấp thụ burst và xử lý sau | Backlog/retention, không biết trạng thái ngay |
-| **Autoscaling** | Tải ổn định cao có cần thêm capacity? | CPU, RPS, lag, custom metrics | Tăng worker resources | Scale chậm hoặc mở quá nhiều connection tới DB |
+| **Flow control** | Too many requests for capacity? | QPS, concurrent threads, caller/route | Controlled rejection/shaping to protect resources | Too low → drops valid traffic |
+| **Circuit breaking** | Is the dependency slow or failing often? | Slow ratio, error ratio/count in window | Opens circuit, fails fast, probes half-open | Trips too easily or fails to recover properly |
+| **Timeout** | How long can a single attempt wait? | Duration/deadline | Stops waiting, frees resources | Too short → false failures; too long → saturation |
+| **Retry** | Can transient errors be retried? | Error class + remaining deadline | Improves completion probability | Retry storms, duplicate business side effects |
+| **Fallback** | Is a valid degraded response possible? | `BlockException` or business exception | Returns cached/limited/error response | Masks bad data behind fake `200 OK` |
+| **Bulkhead** | How many threads/connections may one dependency consume? | Pool/semaphore | Stops error spread across features | Pool below demand → excessive rejects |
+| **Queue buffering** | Does this need immediate completion? | Async business contract/backlog | Absorbs bursts for later processing | Backlog/retention, no instant status |
+| **Autoscaling** | Does sustained load need more capacity? | CPU, RPS, lag, custom metrics | Adds worker resources | Slow scale-up or DB connection exhaustion |
 
-### 3.1. Một tình huống, ba quyết định khác nhau
+### 3.1. One Situation, Three Different Decisions
 
-Inventory service bình thường xử lý 100 requests/s với p99 = 80 ms:
+Inventory service normally serves 100 requests/s at p99 = 80 ms:
 
-- Nếu Orders bất ngờ gửi **500 requests/s** dù Inventory vẫn khỏe: **FlowRule QPS** hoặc gateway rate limit bảo vệ capacity.
-- Nếu Inventory chỉ còn 30 requests/s nhưng **80% requests mất 2 giây**: **DegradeRule slow-request ratio** có thể ngắt sớm để Orders không giữ threads chờ.
-- Nếu payment call đang chạy 10 giây dù client chỉ còn 800 ms deadline: cần **timeout/deadline propagation**; circuit breaker không thay được timeout của lần gọi đang thực hiện.
+- If Orders suddenly sends **500 requests/s** while Inventory is healthy: **FlowRule QPS** or gateway rate limiting protects capacity.
+- If Inventory slows to 30 requests/s and **80% of requests take 2 seconds**: **DegradeRule slow-request ratio** trips early so Orders stops holding waiting threads.
+- If a payment call hangs for 10 seconds while the client only has 800 ms left: enforce **timeouts/deadline propagation**; a circuit breaker cannot abort an already-running slow attempt.
 
-### 3.2. Cơ chế có thể cùng kích hoạt
+### 3.2. Mechanisms Can Trigger Together
 
-Một request có thể chạm QPS threshold trước khi đi tới downstream; khi đó `FlowException` và `blockHandler` chạy. Nếu qua QPS nhưng circuit đang `OPEN`, request có thể bị chặn bởi `DegradeException` thay vì gọi dependency. Nếu qua cả hai và dependency ném exception, `fallback` (nếu có) được chọn. **Không gom tất cả thành một counter `error`**.
+A request can hit the QPS threshold before calling downstream; `FlowException` and `blockHandler` execute. If it passes QPS while the circuit is `OPEN`, `DegradeException` blocks it without hitting the dependency. If it passes both and the dependency throws an exception, `fallback` (if defined) runs. **Never lump all of them into one generic `error` counter.**
 
-## 4. Tương thích phiên bản Spring Cloud Alibaba và Sentinel năm 2026
+## 4. Spring Cloud Alibaba and Sentinel Version Compatibility in 2026
 
-Theo tài liệu phát hành chính thức SCA tại thời điểm biên soạn:
+Per official SCA release documentation at the time of authoring:
 
-| SCA version line | Spring Boot | Spring Cloud | Sentinel core theo BOM | Ghi chú |
+| SCA version line | Spring Boot | Spring Cloud | Sentinel core in BOM | Notes |
 | --- | --- | --- | --- | --- |
-| **2025.0.0.0** | 3.5.0 | 2025.0.0 | 1.8.9 | Nhánh Boot 3.5/Spring Cloud 2025.0 |
-| **2025.1.0.0** | 4.0.0 | 2025.1.0 | 1.8.9 | Nhánh Boot 4 / Jackson 3 compatibility |
+| **2025.0.0.0** | 3.5.0 | 2025.0.0 | 1.8.9 | Boot 3.5 / Spring Cloud 2025.0 line |
+| **2025.1.0.0** | 4.0.0 | 2025.1.0 | 1.8.9 | Boot 4 / Jackson 3 compatibility line |
 
-**Không tự ghép** SCA `2025.1.0.0` với Boot 3.2 hoặc Sentinel `1.6.x` chỉ vì Maven vẫn resolve được dependency. Chọn một **Spring Boot–Spring Cloud–SCA BOM** được công bố tương thích, rồi kiểm tra Spring Cloud Gateway/OpenFeign/Nacos/Sentinel adapters trên cùng nhánh. Một số tài liệu cũ dùng `spring-cloud-starter-alibaba-sentinel` nhưng API/transport/tên cấu hình vẫn tương tự; phải đối chiếu version chính xác.
+**Never mix** SCA `2025.1.0.0` with Boot 3.2 or Sentinel `1.6.x` merely because Maven resolves the artifacts. Pick a published compatible **Spring Boot–Spring Cloud–SCA BOM**, then verify Spring Cloud Gateway/OpenFeign/Nacos/Sentinel adapters on that same branch. Legacy docs still reference `spring-cloud-starter-alibaba-sentinel`, while APIs/transport/config names can evolve—always verify exact version behavior.
 
-### 4.1. Sentinel 1.8.x khác những ví dụ legacy
+### 4.1. Sentinel 1.8.x Differs from Legacy Examples
 
-Từ **1.8.0**, circuit breaking được thiết kế theo **slow request ratio**, **error ratio** và **error count**, với state `CLOSED/OPEN/HALF_OPEN`. Tài liệu 1.6/1.7 có các ví dụ `DEGRADE_GRADE_RT` theo average response time kiểu cũ; **không copy trực tiếp** để thiết kế threshold trong dự án 1.8.9.
+Since **1.8.0**, circuit breaking uses **slow request ratio**, **error ratio**, and **error count**, with `CLOSED/OPEN/HALF_OPEN` states. Sentinel 1.6/1.7 docs show older average-RT `DEGRADE_GRADE_RT` examples; **do not copy those directly** when designing thresholds for 1.8.9.
 
-### 4.2. API của Alibaba Cloud không cùng version với OSS library
+### 4.2. Alibaba Cloud APIs Do Not Share Versions with the OSS Library
 
-**Spring Cloud Alibaba** là tập tích hợp Java, còn **Alibaba Cloud APIG/ALB/Nacos managed** là dịch vụ cloud vận hành riêng. Thêm starter không tự bật APIG rate limit hoặc cấp quyền Nacos. Kiểm tra Region, edition, network/ACL, console và khả năng managed service khi deploy.
+**Spring Cloud Alibaba** is a Java integration suite, while **Alibaba Cloud APIG/ALB/managed Nacos** are separate cloud services. Adding a starter does not enable APIG rate limits or grant Nacos permissions. Verify Region, edition, network/ACL, console, and managed capabilities during deployment.
 
-## 5. Sentinel Core: resource → entry → statistics → rule → quyết định
+## 5. Sentinel Core: Resource → Entry → Statistics → Rule → Decision
 
-Sentinel bảo vệ một **resource** — đơn vị được quan sát và giới hạn, ví dụ tên logic `inventoryQuery`, endpoint `GET:/inventory/{sku}` hoặc một Feign call. App đi vào resource qua **Sentinel entry** (explicit API, annotation proxy, servlet filter hoặc framework adapter), Sentinel kiểm tra một **slot chain** với thống kê và rules, rồi cho request đi tiếp hoặc ném `BlockException`.
+Sentinel protects a **resource**—an observable, rate-controllable unit such as a logical name `inventoryQuery`, endpoint `GET:/inventory/{sku}`, or Feign call. Apps enter a resource via a **Sentinel entry** (explicit API, annotation proxy, servlet filter, or framework adapter); Sentinel checks a **slot chain** using real-time statistics and rules, then either proceeds or throws `BlockException`.
 
 ```mermaid
 flowchart LR
@@ -129,53 +129,53 @@ flowchart LR
     STAT -.-> SLOT
 ```
 
-Sơ đồ mô tả **logic**, không cam kết thứ tự class slots chính xác giữa mọi Sentinel versions/adapters; thuật toán thực dùng SPI/slot chain. Điều quan trọng: `@SentinelResource(value="inventoryQuery")` định danh tài nguyên, **không đặt limit**. Limit phát sinh khi có `FlowRule`, `DegradeRule`, `ParamFlowRule` hoặc rule tương ứng **trùng resource name**.
+This diagram shows **logical flow**, not a fixed slot class order across every Sentinel version/adapter; actual execution relies on the SPI/slot chain. Key principle: `@SentinelResource(value="inventoryQuery")` identifies the resource—it **sets no limits**. Limits only apply when a `FlowRule`, `DegradeRule`, `ParamFlowRule`, or matching rule targets that **exact resource name**.
 
-### 5.1. Những tên resource thường dùng
+### 5.1. Common Resource Names
 
-| Resource | Owner | Vì sao |
+| Resource | Owner | Why |
 | --- | --- | --- |
-| `GET:/v1/catalog/search` | Edge/API | QPS cao, read-only, có fallback cached |
-| `inventoryQuery` | Orders | Giới hạn lookup tới Inventory API |
-| `reserveStock` | Inventory | Hạn chế đồng thời writes/locks RDS |
-| `paymentAuthorization` | Payments | Fail-fast khi provider chậm, không fabricate success |
-| `orderReportExport` | Reporting | Chống export song song chiếm CPU/OSS |
-| `inventoryFeign:getAvailability` | Feign adapter | Theo dõi dependency health độc lập HTTP route |
+| `GET:/v1/catalog/search` | Edge/API | High QPS, read-only, cache fallback available |
+| `inventoryQuery` | Orders | Caps lookup rate to Inventory API |
+| `reserveStock` | Inventory | Bounds concurrent RDS writes/locks |
+| `paymentAuthorization` | Payments | Fails fast when provider slows; never fabricates success |
+| `orderReportExport` | Reporting | Prevents concurrent exports starving CPU/OSS |
+| `inventoryFeign:getAvailability` | Feign adapter | Tracks dependency health separately from HTTP routes |
 
-### 5.2. Tránh resource cardinality explosion
+### 5.2. Avoid Resource Cardinality Explosion
 
-**Không** dùng `resource="GET:/orders/1001"`, `resource="GET:/orders/1002"` cho mỗi ID, hoặc `resource="tenant:actual-user-ID"` với hàng triệu values. Rule/metrics sẽ phình và tăng CPU/memory. Dùng tên template `GET:/orders/{id}`; nếu muốn hot-key protection dùng **parameter flow control** với giá trị index có cardinality budget và tránh đưa PII vào labels.
+**Never** create `resource="GET:/orders/1001"`, `resource="GET:/orders/1002"` per ID, or `resource="tenant:actual-user-ID"` across millions of values. Rules and metrics explode, spiking CPU/memory. Use templated names like `GET:/orders/{id}`; for hot-key protection, use **parameter flow control** with a cardinality budget on indexed arguments and never put PII in labels.
 
-### 5.3. Phải thực sự đi qua Sentinel entry
+### 5.3. Calls Must Actually Cross the Sentinel Entry
 
-Annotation được AOP/proxy intercept; gọi method từ chính class đó qua `this.method()` có thể **bypass proxy**. Tương tự, đặt `@SentinelResource` lên một utility không được Spring quản lý hoặc tự new object có thể không được instrumentation. Luôn test **response under pressure** chứ không chỉ kiểm tra annotation có trong source code.
+Annotations work via AOP proxies; calling `this.method()` inside the same class **bypasses the proxy**. Likewise, placing `@SentinelResource` on an unmanaged utility or `new` object skips instrumentation. Always test **behavior under pressure**, not merely whether an annotation exists in source code.
 
-## 6. FlowRule: giới hạn QPS hoặc số request đồng thời
+## 6. `FlowRule`: Limiting QPS or Concurrent Requests
 
-**FlowRule** có các trường quan trọng:
+Key **`FlowRule`** fields:
 
-| Field | Ý nghĩa | Giá trị ví dụ |
+| Field | Meaning | Example Value |
 | --- | --- | --- |
-| `resource` | Tên resource chính xác | `inventoryQuery` |
-| `grade` | `FLOW_GRADE_QPS` hoặc `FLOW_GRADE_THREAD` | QPS |
-| `count` | Ngưỡng theo `grade` | 80 QPS hoặc 20 concurrent calls |
-| `limitApp` | Caller/origin được rule áp dụng; mặc định `default` | `default` |
+| `resource` | Exact resource name | `inventoryQuery` |
+| `grade` | `FLOW_GRADE_QPS` or `FLOW_GRADE_THREAD` | QPS |
+| `count` | Threshold matching `grade` | 80 QPS or 20 concurrent calls |
+| `limitApp` | Caller/origin matched by rule; default `default` | `default` |
 | `strategy` | `DIRECT`, `RELATE`, `CHAIN` | `DIRECT` |
-| `refResource` | Resource liên quan/entrance cho relate/chain | `createOrder` |
+| `refResource` | Related/entrance resource for relate/chain | `createOrder` |
 | `controlBehavior` | Fast reject, warm-up, uniform rate limiter | Reject |
-| `warmUpPeriodSec` | Giai đoạn tăng dần cho warm-up | 30 giây |
-| `maxQueueingTimeMs` | Giới hạn chờ trong uniform queue | 200 ms |
-| `clusterMode` | Bật kiểm soát theo token server nếu có config | `false` |
+| `warmUpPeriodSec` | Ramp duration for warm-up | 30 seconds |
+| `maxQueueingTimeMs` | Max wait inside uniform queue | 200 ms |
+| `clusterMode` | Enables token-server control if configured | `false` |
 
-### 6.1. QPS limit
+### 6.1. QPS Limit
 
-QPS rule đo **số lần đi vào resource trên giây**, không đo tổng body bytes hoặc chi phí SQL. Với 1 Orders Pod `FlowRule(resource=inventoryQuery,grade=QPS,count=80)`, nếu request inflow vượt threshold, Sentinel có thể `FlowException` những requests đến tiếp.
+A QPS rule counts **entries per second**, not payload bytes or SQL cost. With one Orders Pod running `FlowRule(resource=inventoryQuery, grade=QPS, count=80)`, excess arrivals throw `FlowException`.
 
-**Không suy** rằng toàn ACK cluster giới hạn 80 QPS. Nếu chạy 5 Pods thì tổng có thể gần **5 × 80 = 400 QPS** khi tải đều và local rule trên mỗi Pod. Nếu traffic không đều, một Pod có thể block ở 80 dù Pod khác còn rảnh.
+**Never assume** the whole ACK cluster is capped at 80 QPS. Across 5 Pods, aggregate throughput approaches **5 × 80 = 400 QPS** if traffic balances evenly under local rules. If traffic is skewed, one Pod may reject at 80 while another sits idle.
 
-### 6.2. Concurrent-thread count
+### 6.2. Concurrent-Thread Count
 
-Concurrent rule đếm các **entries đang thực thi** trong một resource, thích hợp để bảo vệ pool/đường gọi chậm. Ví dụ nếu mỗi Inventory call mất 200 ms và Orders phục vụ 50 QPS, trung bình có khoảng:
+A concurrency rule counts **currently active entries** inside a resource, ideal for protecting pools/slow paths. If each Inventory call takes 200 ms and Orders serves 50 QPS, average concurrency is roughly:
 
 ```text
 Concurrency ≈ arrival_rate × response_time
@@ -183,42 +183,42 @@ Concurrency ≈ arrival_rate × response_time
             ≈ 10 in-flight calls.
 ```
 
-Nếu latency tăng lên 1.2 s, cùng 50 QPS có thể tạo **60 in-flight calls**, làm cạn thread/connection pool. Đặt `FLOW_GRADE_THREAD,count=25` có thể cô lập tài nguyên trước khi pool bị exhausted. Đây là **ước lượng Little's law**, không phải số thread cố định Sentinel sẽ cấp cho bất kỳ app. Với async/reactive pipelines, phải hiểu adapter count entry lifetime và thread semantics, không gán máy móc servlet thread model.
+If latency jumps to 1.2 s, the same 50 QPS creates **60 in-flight calls**, exhausting thread/connection pools. Setting `FLOW_GRADE_THREAD, count=25` isolates the resource before pools drain. This is a **Little's Law estimate**, not a fixed thread allocation Sentinel grants. For async/reactive pipelines, inspect adapter entry lifetimes and thread semantics rather than blindly applying servlet thread assumptions.
 
-### 6.3. Ưu tiên nào?
+### 6.3. Which Should You Prioritize?
 
-| Dữ liệu quan sát | Rule nên xem trước | Lý do |
+| Observed Signal | Rule to Evaluate First | Reason |
 | --- | --- | --- |
-| Flash sale requests rất lớn, dependency khỏe | QPS limit tại edge và per resource | Cắt burst ngay |
-| Latency dependency tăng, threads chờ | Concurrent rule + circuit breaker | Cô lập tài nguyên và fail-fast |
-| Nhiều requests lặp vào một SKU nóng | ParamFlowRule | Hạn chế hot key thay vì toàn API |
-| Tenant/caller lạm dụng một route | Authenticated caller quota ở gateway; `limitApp` nếu trusted origin | Không để mọi tenant dùng chung một budget |
-| Mỗi instance tải không đều hoặc quota toàn hệ rất nghiêm | Cluster token limit / APIG rate limit | Local threshold không cộng chính xác thành global |
+| Huge flash-sale burst, healthy dependency | QPS limit at edge and per resource | Sheds burst immediately |
+| Rising dependency latency, threads piling up | Concurrent rule + circuit breaker | Isolates resources and fails fast |
+| Repeated hits on one hot SKU | `ParamFlowRule` | Throttles hot key instead of whole API |
+| One tenant/caller abusing a route | Gateway authenticated caller quota; `limitApp` if trusted origin | Prevents shared-budget starvation |
+| Uneven instance load or strict global quota | Cluster token limit / APIG rate limit | Local thresholds do not sum cleanly to global |
 
-## 7. Traffic shaping: fast reject, warm-up và uniform rate limiting
+## 7. Traffic Shaping: Fast Reject, Warm-Up, and Uniform Rate Limiting
 
-Sentinel không chỉ có `count`; `controlBehavior` quyết định **hành vi khi tốc độ vào vượt ngưỡng**.
+Sentinel offers more than `count`; `controlBehavior` governs **what happens when arrivals exceed the threshold**.
 
-| Behavior | Tên hằng trong Sentinel Java | Cách hành xử | Khi nên dùng |
+| Behavior | Sentinel Java Constant | Behavior | When to Use |
 | --- | --- | --- | --- |
-| **Fast reject** | `CONTROL_BEHAVIOR_DEFAULT` | Từ chối ngay bằng `FlowException` khi không đủ budget | API latency-sensitive, payment/inventory cần fail-fast |
-| **Warm-up** | `CONTROL_BEHAVIOR_WARM_UP` | Sau khi ít tải, cho QPS tăng dần tới mức ổn định | Pod mới tạo, cache/DB connection pools cần thời gian nóng |
-| **Uniform rate limiter** | `CONTROL_BEHAVIOR_RATE_LIMITER` | Điều tiết đều, có thể cho một phần requests chờ trong giới hạn | Background jobs, outbound API quota, không yêu cầu latency thấp |
-| **Warm-up + rate limiter** | `CONTROL_BEHAVIOR_WARM_UP_RATE_LIMITER` nếu adapter/version hỗ trợ | Kết hợp khởi động chậm và ra đều | Cần kiểm thử theo build Sentinel thực |
+| **Fast reject** | `CONTROL_BEHAVIOR_DEFAULT` | Immediately throws `FlowException` when over budget | Latency-sensitive APIs, payment/inventory fail-fast |
+| **Warm-up** | `CONTROL_BEHAVIOR_WARM_UP` | Gradually ramps QPS from idle up to steady limit | Fresh Pods needing cache/DB pool warm-up |
+| **Uniform rate limiter** | `CONTROL_BEHAVIOR_RATE_LIMITER` | Smooths traffic, queuing excess within a bounded wait | Background jobs, outbound API quotas without tight latency SLOs |
+| **Warm-up + rate limiter** | `CONTROL_BEHAVIOR_WARM_UP_RATE_LIMITER` if supported by version | Combines slow ramp with steady pacing | Verify against actual Sentinel build |
 
-### 7.1. Fast reject giúp giữ latency tail
+### 7.1. Fast Reject Protects Tail Latency
 
-Giả sử Inventory mỗi instance chỉ chịu 60 QPS mà upstream gửi 180 QPS. Fast reject khoảng phần vượt ngưỡng sớm, giúp **60 requests hợp lệ** có cơ hội đạt latency SLO thay vì 180 requests đều rơi vào queue phía DB và timeout. **Đừng retry trực tiếp mọi 429 ngay lập tức**: client/backoff/rate limit cần hợp tác; 429 có thể làm tổng lượt thử tăng nếu không có chính sách.
+Suppose each Inventory instance handles 60 QPS while upstream sends 180 QPS. Fast-rejecting the excess early lets the **60 admitted requests** meet latency SLOs instead of letting all 180 queue behind the DB and time out. **Never immediately retry every 429**: client backoff and rate limits must cooperate, otherwise retries amplify load.
 
-### 7.2. Warm-up cho Pod mới
+### 7.2. Warm-Up for New Pods
 
-Pod trên ACK vừa khởi động có thể đang nạp caches/JIT, kết nối RDS và load credentials. Nếu nhận 200 QPS ngay, p99 có thể cao dù pod đủ capacity sau 30 giây. Warm-up nâng ngưỡng cho phép dần trong `warmUpPeriodSec`, **không** phải startup readiness probe và không tự bảo đảm database đã healthy.
+A newly started ACK Pod may still be warming caches/JIT, opening RDS pools, and fetching credentials. Taking 200 QPS immediately spikes p99 even though it handles that smoothly 30 seconds later. Warm-up ramps the limit over `warmUpPeriodSec`—though it is **not** a startup readiness probe and does not ensure DB health.
 
-Với HPA rolling scale, nên kết hợp readiness/startup probes, connection pool readiness và warm-up. Nếu cấu hình Warm-up quá thấp, Pod mới có thể block phần lớn traffic dù toàn cluster còn headroom; đo cả error/blocked rate khi rollout.
+Pair warm-up with readiness/startup probes and pool initialization during HPA rolling scales. Setting warm-up too low can reject legitimate traffic on fresh Pods despite cluster headroom; monitor error/block rates during rollouts.
 
-### 7.3. Uniform queue có thể tăng độ trễ
+### 7.3. Uniform Queue Increases Latency
 
-Uniform rate limiter cho requests **chờ có giới hạn** trước khi được thực thi. Không nhầm nó với **durable message queue**: nếu Pod chết, requests đang chờ trong process có thể bị mất; nếu queueing time vượt HTTP deadline, client timeout trước khi được xử lý. Ví dụ API tổng deadline 500 ms, chỉ cho phép `maxQueueingTimeMs=100` nếu còn margin cho downstream và return path.
+Uniform rate limiting holds excess requests in a **bounded wait** before executing. Do not confuse it with a **durable message queue**: if the Pod dies, queued in-memory requests are lost; if queue wait eats into the HTTP deadline, clients time out before execution. For a 500 ms total API deadline, allow at most e.g. `maxQueueingTimeMs=100` if downstream and return paths still fit.
 
 ```text
 HTTP total deadline          500 ms
@@ -228,105 +228,105 @@ Network + app overhead       100 ms
 Safety margin                100 ms
 ```
 
-Các số trên là **budget minh họa**, không phải cấu hình được Sentinel tự đồng bộ với API Gateway. Nếu cần chờ vài phút/giờ, trả `202` và dùng RocketMQ/SMQ/CloudFlow; đừng giữ HTTP threads chờ trong Sentinel.
+These numbers are an **illustrative budget**, not auto-synced with API Gateway. If work takes minutes or hours, return `202` and use RocketMQ/SMQ/CloudFlow instead of parking HTTP threads in Sentinel.
 
-### 7.4. Chọn behavior theo SLO
+### 7.4. Choosing Behavior by SLO
 
-- **Checkout payment authorization:** fast reject và trạng thái có thể retry/unknown rõ ràng; không xếp hàng vô hạn.
-- **Inventory read-only:** fast reject hoặc degrade tới cached read **được đánh dấu stale**, không dùng giá trị cũ cho bước commit.
-- **Batch export:** queueing/rate limiting ngắn hoặc async job queue nếu thời gian dài; giới hạn RDS concurrent queries.
-- **Pod cold start:** warm-up với readiness; đánh giá kỹ khi cluster scale xuống rồi tăng lại.
+- **Checkout payment authorization:** fast reject with clear retryable/unknown states; never queue indefinitely.
+- **Inventory read-only:** fast reject or degrade to cached reads **marked stale**; never commit using stale counts.
+- **Batch exports:** short queueing/rate limiting or async job queues for long jobs; cap concurrent RDS queries.
+- **Pod cold starts:** warm-up paired with readiness; evaluate carefully when scaling down and back up.
 
-## 8. Flow strategy: DIRECT, RELATE, CHAIN và caller origin
+## 8. Flow Strategy: DIRECT, RELATE, CHAIN, and Caller Origin
 
-Ngoài ngưỡng, Sentinel hỗ trợ flow control theo **invocation relationship**.
+Beyond thresholds, Sentinel supports flow control by **invocation relationship**.
 
-| Strategy | Ý nghĩa | Ví dụ |
+| Strategy | Meaning | Example |
 | --- | --- | --- |
-| **DIRECT** | Giới hạn resource dựa trên thống kê/caller origin của chính resource | `inventoryQuery` tối đa 60 QPS trên instance |
-| **RELATE** | Giới hạn một resource theo lượng gọi của resource liên quan | Bảo vệ `readStock` khi `reserveStock` đang quá tải |
-| **CHAIN** | Giới hạn resource theo entrance context hoặc call chain xác định | Chỉ áp limit `dbRead` khi được gọi từ `reportExport` |
+| **DIRECT** | Limits resource using its own traffic/caller origin stats | `inventoryQuery` max 60 QPS per instance |
+| **RELATE** | Limits one resource based on load of a related resource | Throttle `readStock` while `reserveStock` is saturated |
+| **CHAIN** | Limits resource only when entered from a specific entrance/chain | Throttle `dbRead` only when called via `reportExport` |
 
-### 8.1. Direct là mặc định hợp lý
+### 8.1. Direct Is the Sensible Default
 
-Khi chưa có nhu cầu phức tạp, dùng `DIRECT` trên một resource có tên ổn định. Dễ hiểu trên Dashboard, dễ load test và giảm rủi ro sai `refResource`/context. `limitApp=default` không phải tenant-level quota; muốn phân nguồn gọi, cần **trusted `origin`** do `RequestOriginParser`/trusted gateway gắn, không tin header do client tự gửi.
+Unless you have complex coupling, start with `DIRECT` on stably named resources. It is clear in Dashboard, easy to load-test, and avoids `refResource`/context bugs. `limitApp=default` is not a tenant quota; differentiating callers requires a **trusted `origin`** injected by `RequestOriginParser`/trusted gateways, never raw client headers.
 
-### 8.2. Relate để ưu tiên nghiệp vụ quan trọng
+### 8.2. Relate to Prioritize Critical Business Paths
 
-Giả sử `reserveStock` là luồng **ghi** trong flash sale và `searchStock` là luồng **đọc**. Khi ghi đang cao, hệ thống có thể muốn giảm tốc độ đọc để ưu tiên transactions có giá trị. `RELATE` cho phép ràng buộc rule của resource A vào thống kê resource B. Nhưng **sai chiều** có thể chặn payment/stock write thay vì report read; phải vẽ trước quan hệ và diễn tập.
+Suppose `reserveStock` is the **write** path in a flash sale and `searchStock` is the **read** path. Under heavy writes, throttling reads preserves valuable checkout capacity. `RELATE` links resource A's rule to resource B's metrics. Watch the direction carefully: **reversing it blocks payment/stock writes instead of report reads**; diagram and drill it first.
 
-### 8.3. Chain cần context được propagate đúng
+### 8.3. Chain Requires Accurate Context Propagation
 
-Một method `dbRead` có thể được gọi từ `checkout` và `reportExport`. Nếu chỉ muốn throttle export, có thể theo chain/entrance. Tuy nhiên Spring AOP, Reactor, thread pool/async context và call chain phải được instrument phù hợp; nếu context mất giữa threads, rule có thể không kích hoạt như dự định. **Không dựa vào CHAIN để thực thi security policy**; nó là traffic rule không phải authorization.
+A `dbRead` method may be invoked from both `checkout` and `reportExport`. Chain/entrance rules throttle only the export path. However, Spring AOP, Reactor, thread pools/async executors, and call chains must propagate context properly; losing context across threads prevents the rule from firing. **Never rely on CHAIN for security enforcement**—it is a traffic rule, not authorization.
 
-### 8.4. Bảo vệ theo caller
+### 8.4. Caller-Based Protection
 
-Trong Sentinel, origin có thể được thiết lập bằng `RequestOriginParser` cho HTTP/web integration hoặc `ContextUtil.enter` trong programmatic entry. Không lấy IP/người dùng chưa xác thực làm trusted origin. Với per-tenant quota ở Internet edge, **API Gateway rate limiting + authenticated identity** thường là lớp thích hợp hơn, phối hợp với Sentinel per-service resource protection.
+In Sentinel, origin is extracted via `RequestOriginParser` in web integrations or `ContextUtil.enter` programmatically. Never use unauthenticated IPs or user-supplied headers as trusted origins. For per-tenant quotas at the Internet edge, **API Gateway rate limiting + authenticated identity** is usually the right outer layer paired with Sentinel per-service protection.
 
-## 9. Hotspot parameter flow control và system protection
+## 9. Hotspot Parameter Flow Control and System Protection
 
-### 9.1. Một SKU nóng không nên làm cả API bị chặn
+### 9.1. One Hot SKU Should Not Block the Entire API
 
-Flash sale cho SKU `A100` tạo 90% requests ở endpoint `/inventory/{sku}`. Giới hạn toàn endpoint 100 QPS sẽ chặn cả SKU khác ít tải. **ParamFlowRule** có thể áp riêng lên tham số có chỉ số được chọn, ví dụ `skuId` ở index 0, với threshold theo key và exception item cho một số giá trị.
+A flash sale on SKU `A100` generates 90% of `/inventory/{sku}` traffic. Capping the whole endpoint at 100 QPS blocks unrelated quiet SKUs. **`ParamFlowRule`** targets a specific argument index, e.g., `skuId` at index 0, with per-key thresholds and optional item overrides.
 
 ```java
-// Ví dụ cấu hình ParamFlowRule trong lab; cần dependency param-flow của Sentinel.
+// Lab ParamFlowRule config example; requires Sentinel param-flow dependency.
 ParamFlowRule skuRule = new ParamFlowRule("inventoryBySku")
     .setParamIdx(0)
     .setCount(5);
 ParamFlowRuleManager.loadRules(java.util.List.of(skuRule));
 
-// Ở entry dùng arguments để Sentinel đọc paramIdx=0:
+// Pass arguments at entry so Sentinel inspects paramIdx=0:
 Entry entry = null;
 try {
     entry = SphU.entry("inventoryBySku", EntryType.IN, 1, skuId);
-    // Đọc tồn kho của skuId trong service lab.
+    // Read stock for skuId in lab service.
 } catch (BlockException ex) {
-    // Trả RATE_LIMITED / 429 theo HTTP contract của lab.
+    // Return RATE_LIMITED / 429 per lab HTTP contract.
 } finally {
     if (entry != null) {
-        entry.exit(1, skuId); // Quan trọng: exit cùng args đã truyền vào entry.
+        entry.exit(1, skuId); // Important: exit with the exact args passed to entry.
     }
 }
 ```
 
-`skuId` ở code là placeholder phải được lấy từ method input đã validate; cần import `Entry`, `EntryType`, `SphU`, `BlockException` và các classes ParamFlow tương ứng. Với `SphU.entry(..., args)`, **phải gọi `entry.exit(count, args)` tương ứng** để thống kê tham số và context chính xác. **Không** gắn raw customer email/phone/PII làm parameter labels; thống kê hot parameters có thể nhiều key, hãy giới hạn cardinality và kiểm tra hiệu năng nếu keys thay đổi liên tục. Hotspot rule **không ngăn** bot xoay hàng triệu SKU để bypass quota; cần WAF/auth/quota ở edge.
+`skuId` is a placeholder obtained from validated method input; import `Entry`, `EntryType`, `SphU`, `BlockException`, and ParamFlow classes. With `SphU.entry(..., args)`, **always call matching `entry.exit(count, args)`** so parameter statistics and context stay clean. **Never** pass raw customer emails/phones/PII as parameter labels; hot-parameter maps can grow large, so bound cardinality and benchmark under high key churn. Hotspot rules **do not stop** bots rotating millions of SKUs; pair with WAF/auth/quotas at the edge.
 
-### 9.2. SystemRule bảo vệ máy/instance
+### 9.2. `SystemRule` Protects the Host/Instance
 
-Ngoài FlowRule, Sentinel có **system adaptive protection rules** dựa trên một số chỉ số như load, CPU usage, average RT, inbound QPS hoặc thread count theo phiên bản và chế độ. Đây là lớp **local instance stability**, không thay cho ACK HPA/cluster capacity hoặc giới hạn DB connection pools. Tránh set system CPU/load threshold rất thấp chỉ vì một máy benchmark nhỏ, vì tài nguyên giữa ECS/containers khác nhau.
+Sentinel also provides **system adaptive protection rules** tracking system load, CPU usage, average RT, inbound QPS, or thread count per version/mode. This acts as **local instance stability protection**, not a substitute for ACK HPA/cluster sizing or DB pool limits. Avoid setting tiny system CPU/load thresholds derived from a small dev VM, since ECS/container capacities vary.
 
-### 9.3. AuthorityRule là traffic origin control, không là IAM
+### 9.3. `AuthorityRule` Is Traffic Origin Control, Not IAM
 
-`AuthorityRule` có thể allow/deny dựa trên origin **được ứng dụng nhận diện**. Nó không thay **RAM, RBAC, JWT claims, API Gateway auth, database GRANT hoặc VPC SG**. Nếu request origin đến từ header giả mạo, dùng AuthorityRule như cơ chế bảo mật duy nhất là không an toàn.
+`AuthorityRule` allows/denies based on the **application-identified origin**. It never replaces **RAM, RBAC, JWT claims, API Gateway auth, database GRANTs, or VPC SGs**. If origin comes from a spoofable header, relying on `AuthorityRule` for security is unsafe.
 
-## 10. Circuit breaking với DegradeRule: ba chiến lược từ Sentinel 1.8
+## 10. Circuit Breaking with `DegradeRule`: Three Strategies Since Sentinel 1.8
 
-**Circuit breaker** không chặn vì có quá nhiều requests, mà chặn khi resource/downstream có dấu hiệu **không khỏe** dựa trên kết quả calls trong một khoảng thống kê. Sentinel 1.8.x có ba cơ chế:
+A **circuit breaker** does not trip simply because traffic is high; it trips when a resource/downstream looks **unhealthy** over a statistical window. Sentinel 1.8.x provides three strategies:
 
-| `grade` / strategy | `count` là gì? | Điều kiện bật | Phù hợp |
+| `grade` / strategy | What Is `count`? | Trigger Condition | Best Fit For |
 | --- | --- | --- | --- |
-| **Slow request ratio** | Ngưỡng **maximum allowed response time**, đơn vị **milliseconds** | Tỷ lệ calls có RT lớn hơn `count` vượt `slowRatioThreshold`, đủ min requests | Dependency chậm dần, sắp cạn threads |
-| **Error ratio** | Ngưỡng tỷ lệ exception, trong khoảng **0–1** | Exception ratio > `count`, đủ min requests | Lỗi HTTP/client/backend tăng cao và được phân loại đúng |
-| **Error count** | Số lượng exceptions trong statistics window | Error count > `count`, đủ min requests | Lỗi tuyệt đối trong cửa sổ dài hơn |
+| **Slow request ratio** | **Maximum allowed response time** threshold in **milliseconds** | Fraction of calls with RT > `count` exceeds `slowRatioThreshold`, meeting min requests | Dependency slowing down, threatening thread exhaustion |
+| **Error ratio** | Exception ratio threshold in **0–1** | Exception ratio > `count`, meeting min requests | Elevated HTTP/client/backend errors properly classified |
+| **Error count** | Absolute exception count in stats window | Error count > `count`, meeting min requests | Absolute error tracking over longer windows |
 
-### 10.1. Các thuộc tính bắt buộc hiểu
+### 10.1. Attributes You Must Understand
 
-| Field | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `resource` | Tên resource logic đang có entries | `inventoryFeignCall` |
-| `grade` | Một trong ba breaker strategies | `DEGRADE_GRADE_EXCEPTION_RATIO` |
-| `count` | Threshold có ý nghĩa **khác nhau theo grade** | 0.5 ratio hoặc 500 ms |
-| `timeWindow` | Thời gian circuit giữ **OPEN**, đơn vị **giây** | 10s |
-| `minRequestAmount` | Số calls tối thiểu trong statistics window trước khi đánh giá | 20 |
-| `statIntervalMs` | Độ dài thống kê, đơn vị **milliseconds** | 10.000 ms |
-| `slowRatioThreshold` | Tỷ lệ slow calls khiến slow-ratio breaker mở | 0.6 |
+| `resource` | Logical resource name receiving entries | `inventoryFeignCall` |
+| `grade` | One of the three breaker strategies | `DEGRADE_GRADE_EXCEPTION_RATIO` |
+| `count` | Threshold whose unit **depends on `grade`** | `0.5` ratio or `500` ms |
+| `timeWindow` | Duration circuit stays **OPEN**, in **seconds** | `10` s |
+| `minRequestAmount` | Minimum calls in stats window before evaluating | `20` |
+| `statIntervalMs` | Statistical window length in **milliseconds** | `10,000` ms |
+| `slowRatioThreshold` | Slow-call fraction tripping slow-ratio breaker | `0.6` |
 
-**Không nhầm `timeWindow` là thống kê, hoặc `statIntervalMs` là thời gian OPEN.** Ví dụ `timeWindow=10` nghĩa là 10 **giây**; `statIntervalMs=10000` là 10 **nghìn mili-giây**. Với slow request ratio, `count=500` nghĩa là **RT tối đa 500 ms**, **không** phải 500 calls hay ratio 500.
+**Never confuse `timeWindow` with the stats window, or `statIntervalMs` with OPEN duration.** `timeWindow=10` means 10 **seconds**; `statIntervalMs=10000` means 10 **thousand milliseconds**. In slow-request ratio mode, `count=500` means **max RT 500 ms**, **not** 500 calls or ratio 500.
 
-### 10.2. Slow request ratio
+### 10.2. Slow Request Ratio
 
-Giả sử rule:
+Example rule:
 
 ```text
 resource=inventoryFeignCall
@@ -338,9 +338,9 @@ statIntervalMs=10000 ms
 timeWindow=10 seconds
 ```
 
-Trong 10 giây gần nhất có 50 calls đủ điều kiện, 35 calls mất hơn 500 ms → slow ratio **70%** > 60% → mở mạch. Sentinel ngừng gọi thực tế trong thời gian OPEN, trả `DegradeException`/blockHandler sớm. Nó **không** tự cancel 35 HTTP calls đã hoàn tất chậm; timeout/concurrency budgets vẫn cần.
+If 50 eligible calls occur in the last 10 seconds and 35 exceed 500 ms → slow ratio **70%** > 60% → circuit opens. Sentinel skips calling downstream while OPEN, failing fast via `DegradeException`/`blockHandler`. It does **not** abort 35 slow HTTP calls already in flight; timeouts and concurrency budgets remain essential.
 
-### 10.3. Error ratio
+### 10.3. Error Ratio
 
 ```text
 resource=paymentPartnerQuery
@@ -351,9 +351,9 @@ statIntervalMs=10000 ms
 timeWindow=15 seconds
 ```
 
-Nếu 30 calls hoàn tất, 18 có exceptions được ghi nhận → error ratio 60% > 50% → breaker mở (sau khi đạt điều kiện thống kê thực tế). **HTTP 500 response không phải lúc nào cũng là Java exception**: một client method trả `ResponseEntity(status=500)` nhưng không throw có thể không được thống kê là exception. Cần adapter/decoder/trace error đúng, đồng thời không tính các business rejections hợp lệ (`OUT_OF_STOCK`, invalid payment card) như hạ tầng lỗi cần ngắt mạch.
+If 30 calls finish and 18 record exceptions → error ratio 60% > 50% → breaker opens (upon meeting exact statistical checks). **An HTTP 500 response is not always a Java exception**: a client returning `ResponseEntity(status=500)` without throwing will not count as an exception. Configure proper decoders/error tracing, while excluding valid business rejections (`OUT_OF_STOCK`, declined card) from tripping infrastructure breakers.
 
-### 10.4. Error count
+### 10.4. Error Count
 
 ```text
 resource=notificationProviderCall
@@ -364,22 +364,22 @@ statIntervalMs=60000 ms
 timeWindow=30 seconds
 ```
 
-Nếu có 11 lỗi trong 60 giây, breaker mở. Threshold **đếm tuyệt đối** nhạy với traffic volume: 11 lỗi/10.000 requests có thể vẫn khá khỏe, trong khi 5 lỗi/6 requests đã là lỗi nghiêm trọng nhưng không vượt count 10. Dùng **error ratio** khi cần chuẩn hóa theo volume; dùng **error count** khi số lỗi tuyệt đối có ý nghĩa rõ.
+If 11 errors happen within 60 seconds, the breaker opens. **Absolute counts** depend heavily on volume: 11 errors out of 10,000 requests may be fine, whereas 5 errors out of 6 requests is severe yet stays below 10. Prefer **error ratio** to normalize by volume; use **error count** when absolute counts matter.
 
-### 10.5. Error accounting: lỗi nào phải tính?
+### 10.5. Error Accounting: Which Errors Count?
 
-| Outcome | Tính là lỗi breaker? | Giải thích |
+| Outcome | Count Toward Breaker? | Explanation |
 | --- | --- | --- |
-| Network timeout/HTTP 5xx do dependency | Thường **có** | Cần client adapter throw/trace error |
-| Connection refused/TLS failure | Có, nếu bảo vệ đúng resource | Đây là availability failure |
-| `InventoryOutOfStock` hợp lệ | Thường **không** | Business result, không có nghĩa dependency unhealthy |
-| `PaymentDeclined` hợp lệ | Thường **không** | Không ngắt cổng thanh toán vì card bị từ chối |
-| `FlowException`/other `BlockException` | **Không** tính là downstream business exception theo breaker metrics | Flow rule đang bảo vệ capacity |
-| `DegradeException` do breaker OPEN | Không phải thêm lỗi thực của dependency | Không tự nhân tỷ lệ lỗi khi đã mở |
+| Downstream network timeout / HTTP 5xx | Usually **yes** | Client adapter must throw/trace error |
+| Connection refused / TLS failure | Yes, if wrapping the right resource | True availability failure |
+| Valid `InventoryOutOfStock` | Usually **no** | Business outcome, not unhealthy dependency |
+| Valid `PaymentDeclined` | Usually **no** | Do not trip payment gateway on declined cards |
+| `FlowException` / other `BlockException` | **No**—not counted as downstream error in breaker stats | Flow rule is shedding capacity |
+| `DegradeException` while breaker OPEN | Does not add new dependency failures | Avoids inflating failure ratio while open |
 
-Sentinel API cho phép `Tracer.trace(ex)` cho **programmatic entry** và annotation xử lý exceptions theo `exceptionsToIgnore` khi cấu hình. Kiểm tra `@SentinelResource` được proxy đúng và test metrics; fallback có thể **che exception khỏi caller**, nhưng breaker vẫn phải thấy failure ở đúng boundary để không nhận dạng dependency là healthy giả.
+Sentinel's API offers `Tracer.trace(ex)` for **programmatic entries**, and `@SentinelResource` honors `exceptionsToIgnore`. Verify AOP proxying and test metrics: a `fallback` may **hide exceptions from callers**, yet the breaker must still observe failures at the right boundary to avoid falsely treating a broken dependency as healthy.
 
-## 11. Trạng thái CLOSED → OPEN → HALF_OPEN và cơ chế hồi phục
+## 11. `CLOSED → OPEN → HALF_OPEN` States and Recovery Mechanics
 
 ```mermaid
 stateDiagram-v2
@@ -392,43 +392,43 @@ stateDiagram-v2
 
 ### 11.1. CLOSED
 
-Requests đi qua, circuit breaker thống kê kết quả. Nếu đáp ứng **minRequestAmount** trong cửa sổ và threshold bị vượt, chuyển **OPEN**. MinRequestAmount hạn chế mở mạch vì vài calls đầu ít đại diện; nhưng đặt quá cao có thể khiến hệ thống quá tải trước khi đủ samples.
+Requests flow normally while the breaker tracks outcomes. Once `minRequestAmount` is met within the window and the threshold breaches, state transitions to **OPEN**. `minRequestAmount` prevents tripping on a handful of unrepresentative calls, though setting it too high delays protection during outages.
 
 ### 11.2. OPEN
 
-Những request mới **không chạy downstream code** trong thời gian `timeWindow`. Trả một kết quả fail-fast có contract rõ: `503 Service Unavailable` hoặc degraded response hợp lệ với marker; nếu là edge QPS thì `429 Too Many Requests` thường phù hợp hơn. **Circuit OPEN không có nghĩa Inventory thực sự chết**; nó có nghĩa policy đang bảo vệ vì thống kê/health của resource cho thấy rủi ro.
+New requests **skip executing downstream code** for `timeWindow` seconds, returning a clear fail-fast contract: `503 Service Unavailable` or a marked valid degraded response (for edge QPS limits, `429 Too Many Requests` fits better). **Circuit OPEN does not prove Inventory is completely dead**; it means resource health stats indicate unacceptable risk.
 
 ### 11.3. HALF_OPEN
 
-Sau timeWindow, Sentinel cho một số **probe calls** qua để thử khả năng phục hồi (hành vi cụ thể phụ thuộc 1.8.x). Probe thành công → CLOSED; probe thất bại → OPEN lại. **Không** cho hàng nghìn callers đồng thời probe sau timeout; nếu mọi instance mở/đóng cùng lúc có thể xảy ra thundering herd. Jitter, retries budget và deployment rollout góp phần giảm nguy cơ.
+Once `timeWindow` expires, Sentinel admits **probe calls** to test recovery (exact behavior depends on 1.8.x). Probe succeeds → `CLOSED`; probe fails → `OPEN` again. **Avoid** letting thousands of callers probe simultaneously on timeout; synchronized opening/closing across instances causes thundering herds. Jitter, retry budgets, and staggered rollouts help smooth recovery.
 
-### 11.4. Thời gian OPEN không đồng nghĩa lỗi đã được sửa
+### 11.4. OPEN Duration Does Not Fix the Underlying Fault
 
-`timeWindow=10` **không** “đợi 10 giây rồi tự cho tất cả requests qua”, mà là cửa sổ trước probe. Nếu downstream vẫn lỗi, mạch mở lại. Nếu downstream đã khỏe nhưng probe thất bại do network một lần, thời gian recovery kéo dài thêm; chọn `timeWindow` và minRequestAmount dựa vào kết quả load/chaos tests.
+`timeWindow=10` does **not** mean "wait 10 seconds then automatically pass all requests"; it is the cooldown before probing. If downstream is still broken, the circuit re-opens. If downstream recovered yet a single probe hits a network blip, recovery waits another window; tune `timeWindow` and `minRequestAmount` using load/chaos tests.
 
-### 11.5. Local circuit vs toàn cụm
+### 11.5. Local Circuit vs. Cluster-Wide Circuit
 
-Mỗi Orders Pod theo dõi resource và mở/đóng circuit theo thống kê riêng. Một Pod nhận toàn requests thất bại có thể OPEN, Pod khác chưa OPEN. **Không nhầm** điều này với circuit breaker shared state toàn cluster. Đặt thêm protection ở dependency để đảm bảo nó được bảo vệ bất kể callers có cấu hình thế nào.
+Each Orders Pod tracks resource stats and opens/closes its own circuit independently. One Pod seeing failures may turn `OPEN` while a peer stays `CLOSED`. **Never mistake this for cluster-wide shared circuit state.** Add protective limits on the receiving dependency itself so it stays safe regardless of caller states.
 
-## 12. Thiết kế ngưỡng từ capacity/SLO thay vì đặt một con số may rủi
+## 12. Designing Thresholds from Capacity/SLOs Rather Than Guesswork
 
-Để chọn threshold, đo **đường cong throughput–latency–errors** khi tăng tải trong Staging. Khi concurrency vượt capacity, queueing time tăng nhanh; một threshold QPS thấp hơn **knee point** cho phép giảm p99 và giữ downstream khỏe. Tránh lấy **QPS cao nhất thấy trong production** rồi áp thành limit: QPS đó có thể đã đi kèm mất SLO và retries.
+Measure the **throughput–latency–error curve** under increasing load in Staging. Once concurrency passes capacity, queueing latency shoots up; picking a QPS threshold just below the **knee point** keeps p99 low and downstream healthy. Never copy **peak observed production QPS** directly as a limit—that peak may have coincided with breached SLOs and retries.
 
-### 12.1. Quy trình hiệu chỉnh từng bước
+### 12.1. Step-by-Step Calibration Process
 
-1. Xác định **business criticality**: inventory reserve write, stock read, payment authorize, analytics read.
-2. Lấy **baseline**: throughput, CPU, RDS active connections, HTTP p50/p95/p99, error ratio, queue depth theo instance/route.
-3. Chạy load test từ thấp lên cao, có ramp-up và steady state, xác định **capacity đáp ứng p99 SLO**.
-4. Đặt **per-instance flow rule** dưới ngưỡng gây saturation, giữ headroom cho GC, retries và HA failover.
-5. Bảo vệ downstream riêng bằng **concurrent-entry rule** nếu thời gian chờ biến động lớn.
-6. Chỉ bật breaker khi có đủ **minRequestAmount** và nguyên nhân error/slow chính xác; lựa chọn `timeWindow` theo thời gian phục hồi thực.
-7. Thử lỗi dependency với controlled fault injection, xem p99 của **upstream** có giảm và downstream có hồi phục không.
-8. Quan sát tỷ lệ **blocked hợp lệ vs false blocks**, business conversion và số thao tác bắt buộc bị từ chối.
-9. Triển khai canary 5–10% traffic, giám sát và rollback rule khi cần.
+1. Classify **business criticality**: inventory reserve writes, stock reads, payment authorizations, analytics reads.
+2. Capture **baselines**: throughput, CPU, active RDS connections, HTTP p50/p95/p99, error ratios, and queue depths per instance/route.
+3. Run ramp-up and steady-state load tests to locate **capacity within p99 SLO**.
+4. Set **per-instance flow rules** below saturation, keeping headroom for GC, retries, and HA failovers.
+5. Guard variable-latency downstreams with **concurrent-entry rules**.
+6. Enable breakers with sufficient `minRequestAmount` and accurate slow/error signals; size `timeWindow` to realistic recovery times.
+7. Inject controlled downstream faults and verify **upstream** p99 improves while downstream recovers.
+8. Track **legitimate blocks vs. false blocks**, business conversion, and rejected critical actions.
+9. Canary on 5–10% traffic, monitor, and keep rule rollbacks ready.
 
-### 12.2. Ví dụ tính per-instance limit
+### 12.2. Per-Instance Limit Calculation Example
 
-Giả sử Inventory DB chấp nhận khoảng **240 read queries/s** ở p99 dưới 150 ms, trong đó **80 QPS** dành riêng cho internal/background và các ứng dụng khác. Budget còn **160 QPS** cho Orders. Nếu Orders có **4 Pods** phân phối đều, điểm khởi đầu có thể là:
+Suppose the Inventory DB sustains around **240 read queries/s** under p99 < 150 ms, with **80 QPS** reserved for internal/background consumers. Remaining budget for Orders is **160 QPS**. Across **4 evenly balanced Orders Pods**, a starting point is:
 
 ```text
 Total budget for Orders           = 160 QPS
@@ -438,27 +438,27 @@ Background/other consumers        = 80 QPS
 Max theoretical all consumers     = 200 QPS (< 240 QPS)
 ```
 
-**Chỉ minh họa**: QPS đến một backend có thể không phân phối đều và không phải request nào cũng tiêu tốn đúng một SQL query. Có cache, retries, N+1 SQL và network overhead; vì vậy cần đo **actual downstream QPS**. Nếu HPA scale từ 4 lên 8 Pods với local 30 QPS, potential caller budget thành 240 QPS và có thể phá ngân sách ban đầu. Phải có global limiting hoặc policy điều chỉnh khi số replicas thay đổi.
+**Illustrative only**: backend QPS is rarely perfectly balanced and one request does not always equal one SQL query. Caching, retries, N+1 SQL, and network overhead change multipliers, so measure **actual downstream QPS**. If HPA scales 4 → 8 Pods at 30 QPS local each, potential caller load hits 240 QPS and breaks the budget. Pair with global limits or dynamic adjustment when replicas scale.
 
-### 12.3. Little's law cho concurrency
+### 12.3. Little's Law for Concurrency
 
-Với downstream response time bình quân 0.25s và 80 QPS:
+At 0.25 s average downstream latency and 80 QPS:
 
 ```text
 L = λ × W = 80 requests/s × 0.25s = 20 concurrent requests.
 ```
 
-Nếu DB connection pool chỉ 25 và mỗi request giữ một connection, cho phép 80 concurrent entries là **quá cao**. Ngược lại, nếu phần lớn entry dùng cache và chỉ một phần gọi DB, cần đo concurrency thật theo dependency, không cứ `maxPoolSize=25` là `count=25`. `FLOW_GRADE_THREAD` là lightweight isolation, không thay bulkhead/pool sizing và timeout.
+If the DB connection pool is only 25 and each call holds one connection, allowing 80 concurrent entries is **too high**. Conversely, if most entries hit cache and only a fraction hit DB, measure true dependency concurrency rather than blindly setting `count=25` to match `maxPoolSize=25`. `FLOW_GRADE_THREAD` is lightweight isolation—not a replacement for bulkhead/pool sizing and timeouts.
 
-### 12.4. Quy tắc false positives
+### 12.4. Rules Against False Positives
 
-Breaker error ratio 50% với `minRequestAmount=5` có thể mở vì **3 lỗi trong 5 calls** lúc startup, gây mất availability không cần thiết. Đặt min requests đủ để thống kê ổn định theo traffic; với resource ít traffic, có thể dùng fallback và health checks thay vì breaker nhạy. Không cho **business 4xx** (user nhập sai) bị tính thành dependency errors khiến circuit mở.
+A 50% error-ratio breaker with `minRequestAmount=5` can trip on **3 failures out of 5 startup calls**, causing needless outages. Set `minRequestAmount` high enough for statistical stability; for very low-traffic endpoints, rely on fallbacks and health checks rather than twitchy breakers. Never count **business 4xx** (bad user input) as dependency failures tripping the circuit.
 
-## 13. Thiết lập Spring Boot/Spring Cloud Alibaba Sentinel bằng BOM
+## 13. Setting Up Spring Boot/Spring Cloud Alibaba Sentinel with BOM
 
-Ví dụ chọn một bộ version tương thích **Spring Boot 3.5.0 / Spring Cloud 2025.0.0 / Spring Cloud Alibaba 2025.0.0.0**, Sentinel 1.8.9 (theo release notes). **Không phải cam kết đây là bản vá mới nhất**; kiểm tra security fixes và bản phát hành trước khi build Production.
+Example uses a compatible tuple: **Spring Boot 3.5.0 / Spring Cloud 2025.0.0 / Spring Cloud Alibaba 2025.0.0.0**, Sentinel 1.8.9 (per release notes). **This is not a guarantee of the latest security patch**; verify security fixes and releases before building for production.
 
-### 13.1. Maven BOM (rút gọn, có thể chạy khi cấu hình đủ project)
+### 13.1. Abbreviated Maven BOM (Runnable in a Full Project)
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -515,9 +515,9 @@ Ví dụ chọn một bộ version tương thích **Spring Boot 3.5.0 / Spring C
 </project>
 ```
 
-**Không ghim riêng** `com.alibaba.csp:sentinel-core` về một version cũ nếu đã import SCA BOM. Khi cần `sentinel-datasource-nacos`, dùng version phù hợp được BOM/compatibility xác nhận, không tự chọn thư viện khác major. Nếu xây Gateway/WebFlux, thay `spring-boot-starter-web` bằng WebFlux ở project riêng và dùng adapter phù hợp; không mix Servlet + Reactor gateway một cách ngẫu nhiên.
+**Do not pin `com.alibaba.csp:sentinel-core` manually** to an older version when importing the SCA BOM. When `sentinel-datasource-nacos` is needed, use the BOM/compatibility-approved version rather than mixing major libraries. For Gateway/WebFlux, swap `spring-boot-starter-web` for WebFlux in its own project with the matching adapter—never mix Servlet + Reactor gateway stacks haphazardly.
 
-### 13.2. `application.yml` cơ bản
+### 13.2. Basic `application.yml`
 
 ```yaml
 server:
@@ -541,11 +541,11 @@ management:
         include: health,info,metrics
 ```
 
-`dashboard` trong ví dụ chỉ là **địa chỉ lab placeholder**; trong ACK dùng service DNS và network policy đúng. Port `8719` là **Sentinel client command/transport port**, không phải API business port; bảo vệ khỏi Internet. Bật `eager` để khởi tạo sớm trong bài lab; nếu app không connect Dashboard thì engine local vẫn có thể hoạt động với rules đã load. Đừng kết luận `Dashboard offline` nghĩa là Sentinel **không enforce**.
+`dashboard` here is a **lab placeholder address**; on ACK use proper service DNS and network policies. Port `8719` is **Sentinel's client command/transport port**, not a business API port—shield it from the Internet. Enable `eager` for early initialization in labs; if the app cannot reach Dashboard, the local engine still enforces already-loaded rules. Never assume `Dashboard offline` means Sentinel is **not enforcing**.
 
-### 13.3. Tạo resource và gọi đúng qua proxy
+### 13.3. Creating Resources and Invoking Through Proxies
 
-Spring Cloud Alibaba starter có thể tích hợp Servlet routes, `@SentinelResource` và framework clients, nhưng **resource name không nhất thiết giống tên controller endpoint**. Ví dụ:
+The Spring Cloud Alibaba starter can instrument Servlet routes, `@SentinelResource`, and framework clients, yet **resource names do not necessarily equal controller endpoint names**. For example:
 
 ```text
 HTTP adapter resource: GET:/v1/inventory/A100 or normalized route
@@ -553,17 +553,17 @@ Business resource:     inventoryQuery
 Feign resource:        inventory-client:getAvailability
 ```
 
-Nếu cả ba cùng instrument, một HTTP request có thể bị nhiều rules bảo vệ (không phải ba bản sao traffic). Cần đặt rule đúng tên và quan sát `Resources` trong Dashboard sau khi đã có traffic. Nếu muốn tránh cardinality explosion, cấu hình URL normalization/cleaner để động `/v1/orders/{id}` không tạo hàng nghìn resource names.
+If all three are instrumented, one HTTP request can pass through multiple rules (not three copies of traffic). Match rules to exact resource names and inspect `Resources` in Dashboard after sending traffic. To prevent cardinality explosion, configure URL normalization/cleaning so dynamic `/v1/orders/{id}` paths do not spawn thousands of resource names.
 
-## 14. Mẫu `@SentinelResource`, `blockHandler` và `fallback` an toàn
+## 14. Safe `@SentinelResource`, `blockHandler`, and `fallback` Patterns
 
-### 14.1. Ba kết quả khác nhau
+### 14.1. Three Distinct Outcomes
 
-- **Business success:** Inventory thực sự trả về số lượng còn lại.
-- **Blocked by Sentinel:** `FlowException` hoặc `DegradeException`; nếu không thực hiện downstream, trả mã `RATE_LIMITED`/ `CIRCUIT_OPEN` để caller biết **chưa có kết quả tồn kho xác thực**.
-- **Unexpected service exception:** timeout/network/database lỗi mà method đã chạy; `fallback` có thể trả `DEPENDENCY_FAILED`, nhưng **không** tự giả định còn hàng.
+- **Business success:** Inventory actually returned remaining quantity.
+- **Blocked by Sentinel:** `FlowException` or `DegradeException`; since downstream wasn't called, return `RATE_LIMITED`/`CIRCUIT_OPEN` so callers know **no authoritative stock result exists**.
+- **Unexpected service exception:** timeout/network/database failure after the method ran; `fallback` may return `DEPENDENCY_FAILED`, yet **never** assume stock is available.
 
-Ví dụ dưới đây trình bày **các lớp liên quan**, phải có implementation `InventoryClient` và error mapping thực khi tích hợp. Sử dụng Java 17+/Spring Boot 3.x.
+The example below shows **involved types**; actual `InventoryClient` implementation and error mapping are required on integration. Uses Java 17+/Spring Boot 3.x.
 
 ```java
 import com.alibaba.csp.sentinel.annotation.SentinelResource;
@@ -615,9 +615,9 @@ public class InventoryQueryService {
 }
 ```
 
-**Lưu ý:** Trong Java, mỗi `public` top-level type thường phải ở file riêng; code block ghép các class nhằm dễ học, hãy tách thành `StockResult.java`, `InventoryQueryService.java`, `InventoryClient.java`, `UnknownSkuException.java` trong project lab. `InventoryClient` và `UnknownSkuException` **chưa được cài đặt trong snippet**, vì thế không tuyên bố đoạn ghép này compile độc lập.
+**Note:** In Java, each `public` top-level type normally belongs in its own file; this block combines classes for readability—split into `StockResult.java`, `InventoryQueryService.java`, `InventoryClient.java`, and `UnknownSkuException.java` in a lab project. `InventoryClient` and `UnknownSkuException` are **not implemented in this snippet**, so do not claim this combined block compiles standalone.
 
-### 14.2. Map sang HTTP status đúng nghĩa
+### 14.2. Mapping to Meaningful HTTP Status Codes
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -648,21 +648,21 @@ public class InventoryController {
 }
 ```
 
-`429` phản ánh quota/flow limit, `503` thường hợp lý khi circuit mở hoặc upstream không sẵn sàng. Với internal synchronous microservices có thể chọn gRPC status tương đương. **Không trả `HTTP 200 availableQuantity=0` khi không kết nối được Inventory**, vì số 0 là kết quả nghiệp vụ xác thực còn `null`/UNKNOWN là trạng thái không biết.
+`429` reflects quota/flow limits, while `503` fits open circuits or unavailable upstreams. For internal synchronous microservices, choose matching gRPC statuses. **Never return `HTTP 200 availableQuantity=0` when Inventory is unreachable**, because zero is an authoritative business figure whereas `null`/UNKNOWN denotes unknown state.
 
-### 14.3. Chữ ký handler đúng và precedence
+### 14.3. Handler Signatures and Precedence
 
-`blockHandler` phải có cùng tham số đầu vào với method gốc và thêm **`BlockException` ở cuối**, trả cùng kiểu. `fallback` có cùng tham số và có thể thêm **`Throwable`**. Nếu handler đặt ở class khác thì phải `static` với `blockHandlerClass/fallbackClass` theo cơ chế annotation. Nếu có cả `blockHandler` và `fallback`, khi bị Sentinel block, **blockHandler có ưu tiên**. `exceptionsToIgnore` dùng cho business errors không nên trigger fallback/breaker theo ngữ nghĩa đã xác định.
+`blockHandler` must take the exact original parameters plus **`BlockException` at the end** and return the same type. `fallback` takes the same parameters plus an optional **`Throwable`**. When placed on another class, methods must be `static` via `blockHandlerClass`/`fallbackClass`. If both `blockHandler` and `fallback` exist, Sentinel blocks invoke **`blockHandler` first**. `exceptionsToIgnore` skips fallback/breaker tracking for defined business errors.
 
-### 14.4. AOP self-invocation và exception filtering
+### 14.4. AOP Self-Invocation and Exception Filtering
 
-Gọi `this.findStock(sku)` từ method cùng object thường **không qua Spring AOP proxy**. Controller ở ví dụ gọi bean `InventoryQueryService` từ bean khác, giúp proxy intercept. Nếu dùng `@Transactional` + `@SentinelResource` trên cùng method, kiểm tra thứ tự advice và boundary thực, đặc biệt khi exception bị fallback thành `StockResult` bình thường: một transaction có thể không rollback nếu lỗi đã bị nuốt trước transaction interceptor.
+Calling `this.findStock(sku)` within the same object **bypasses the Spring AOP proxy**. The controller above calls the `InventoryQueryService` bean externally so the proxy intercepts it. When stacking `@Transactional` + `@SentinelResource` on one method, inspect advice ordering and boundaries: if a fallback swallows an exception into a normal `StockResult`, a transaction might commit instead of rolling back.
 
-**Không bật fallback chung bắt mọi `Throwable` để biến lỗi lập trình/vi phạm business invariant thành success**. Dùng exception hierarchy rõ, log sanitized errors và test rollback behavior.
+**Never enable a catch-all `Throwable` fallback that turns programming bugs or broken business invariants into successes.** Maintain clear exception hierarchies, log sanitized errors, and test rollback behavior.
 
-## 15. Programmatic entry và rule manager: học Core trước khi nối Dashboard
+## 15. Programmatic Entries and Rule Managers: Learn Core Before Dashboard
 
-### 15.1. Tạo `FlowRule` và `DegradeRule` qua API
+### 15.1. Creating `FlowRule` and `DegradeRule` via API
 
 ```java
 import com.alibaba.csp.sentinel.slots.block.RuleConstant;
@@ -695,9 +695,9 @@ public final class LabSentinelRules {
 }
 ```
 
-Trong lab, có thể gọi `LabSentinelRules.init()` một lần sau khi Spring context khởi tạo để thấy tác dụng; **không áp cách này song song với dynamic Nacos datasource cho cùng resource/type trong Production** vì `loadRules` có thể ghi đè tập rules đến từ nguồn khác. `FlowRuleManager.loadRules` cập nhật **in-memory rule list**, không phải ghi vào Nacos hoặc bền qua restart.
+In a lab, call `LabSentinelRules.init()` once after Spring context startup to observe behavior; **never combine this with a dynamic Nacos datasource for the same resource/type in Production** because `loadRules` overwrites rules loaded from external sources. `FlowRuleManager.loadRules` updates an **in-memory rule list**—it does not write to Nacos or survive restarts.
 
-### 15.2. Khi không dùng annotation, tự tạo entry
+### 15.2. Creating Entries Programmatically Without Annotations
 
 ```java
 import com.alibaba.csp.sentinel.Entry;
@@ -726,22 +726,22 @@ public PaymentStatus authorizePayment(String orderId, String stableKey) {
 }
 ```
 
-Đây là **method minh họa**, các classes `PaymentStatus`, `paymentProvider`, `DependencyUnavailableException` là các thành phần domain cần cài đặt; **không compile độc lập**. `Tracer.trace` phải nằm trong phạm vi entry còn active. Không gọi `entry.exit()` hai lần, không làm `return success` trong catch `BlockException`. Với async/Reactive execution, context propagation và exit cần adapter phù hợp, không dùng synchronous try/finally nếu entry kết thúc trước khi publisher thực sự xử lý.
+This is an **illustrative method**; `PaymentStatus`, `paymentProvider`, and `DependencyUnavailableException` are domain types you must implement—**does not compile standalone**. `Tracer.trace` must run while the entry is still active. Never call `entry.exit()` twice, and never return success inside `catch (BlockException)`. For async/Reactive flows, context propagation and exit require dedicated adapters instead of synchronous `try/finally` that exits before the publisher completes.
 
-### 15.3. Khi nào dùng annotation và khi nào programmatic?
+### 15.3. When to Use Annotations vs. Programmatic Entries?
 
-| Cách | Ưu điểm | Cần lưu ý |
+| Approach | Pros | Watch Out For |
 | --- | --- | --- |
-| Servlet filter/framework auto instrumentation | Bảo vệ URLs mà không sửa nhiều code | Resource names/URL cardinality, HTTP response mapping |
-| `@SentinelResource` | Tên resource logic gắn business boundary, dễ maintain | Spring proxy, handler signatures, self-invocation |
-| `SphU.entry` | Kiểm soát chính xác boundary, parameter args và error tracing | Phải exit đúng, tránh leak context |
-| Feign/RestTemplate/Gateway adapter | Bảo vệ RPC/gateway routes có sẵn | SDK/Boot compatibility, double instrumentation, fallback semantics |
+| Servlet filter/framework auto-instrumentation | Protects URLs with minimal code edits | Resource name/URL cardinality, HTTP response mapping |
+| `@SentinelResource` | Logical resource names tied to business boundaries, easy maintenance | Spring proxy, handler signatures, self-invocation |
+| `SphU.entry` | Exact boundary control, param args, and error tracing | Must exit cleanly; avoid context leaks |
+| Feign/RestTemplate/Gateway adapters | Protects RPC/gateway routes out of the box | SDK/Boot compatibility, double instrumentation, fallback semantics |
 
-## 16. Cấu hình rules động và lưu bền trên Nacos
+## 16. Dynamic Rules and Persistence on Nacos
 
-Trong môi trường ACK/ECS, Pod có thể bị recreate, rolling deploy hoặc autoscale. Nếu rules chỉ tồn tại trong bộ nhớ của từng process, chúng có thể mất hoặc không đồng nhất. Sentinel hỗ trợ **ReadableDataSource** lấy rules từ **Nacos** và theo dõi thay đổi theo cấu hình thích hợp. SCA Sentinel starter có thể tự cấu hình datasource dựa trên `spring.cloud.sentinel.datasource`.
+On ACK/ECS, Pods recreate, roll, and autoscale. In-memory process rules disappear or drift. Sentinel supports **`ReadableDataSource`** reading rules from **Nacos** and watching updates. The SCA Sentinel starter auto-configures datasources via `spring.cloud.sentinel.datasource`.
 
-### 16.1. Nacos làm source of truth cho rule sets
+### 16.1. Nacos as Source of Truth for Rule Sets
 
 ```mermaid
 flowchart LR
@@ -757,9 +757,9 @@ flowchart LR
     DASH -.-> WATCH3
 ```
 
-**Nacos không trực tiếp kiểm tra QPS của mỗi request.** Các Pods theo dõi config và local Sentinel engine thực thi rules. Phân tán cấu hình có độ trễ và có thể lỗi kết nối; không khẳng định mọi Pod áp rule mới cùng một nanosecond. Cần quan sát **effective rules per instance** và khả năng rollback.
+**Nacos does not inspect QPS on every request.** Pods subscribe to config changes and the local Sentinel engine enforces rules. Config distribution has propagation delay and can encounter connection errors; never claim every Pod applies a rule in the exact same nanosecond. Track **effective rules per instance** and maintain rollbacks.
 
-### 16.2. Spring Boot `application.yml` có hai datasource
+### 16.2. Spring Boot `application.yml` with Two Datasources
 
 ```yaml
 spring:
@@ -787,7 +787,7 @@ spring:
             rule-type: degrade
 ```
 
-Đây là ví dụ với property style của **Spring Cloud Alibaba 2025.x**. Nếu sử dụng MSE Nacos managed có authentication/RAM integration, client credentials và private endpoint phải theo deployment policy; **không hardcode username/password**. Tên `orders-flow`/`orders-degrade` là định danh datasource tự chọn, `data-id` là Nacos configuration key; `rule-type=flow/degrade` quyết định parser rule class.
+This matches the **Spring Cloud Alibaba 2025.x** property style. When using managed MSE Nacos with auth/RAM integration, supply client credentials and private endpoints per deployment policy—**never hardcode username/password**. `orders-flow`/`orders-degrade` are user-chosen datasource names, `data-id` is the Nacos config key, and `rule-type=flow/degrade` selects the rule parser class.
 
 ### 16.3. Nacos `orders-flow.json`
 
@@ -812,7 +812,7 @@ spring:
 ]
 ```
 
-Với **Sentinel Java 1.8.x**: `FlowRule.grade=1` tương ứng QPS, `grade=0` tương ứng thread count; `strategy=0` là direct và `controlBehavior=0` fast reject trong cấu hình minh họa. **Dùng hằng trong Java** để tránh magic numbers, và chỉ dùng JSON numbers sau khi kiểm `FlowRule` serialization/SDK versions thật. `count=4` của `orderReportExport` là **4 concurrent entries mỗi Pod**, không phải 4 exports toàn cluster.
+In **Sentinel Java 1.8.x**: `FlowRule.grade=1` is QPS, `grade=0` is thread count; `strategy=0` is direct and `controlBehavior=0` is fast reject in this sample. **Use Java constants** in code to avoid magic numbers, and verify JSON serialization against your exact SDK before using numeric fields. `count=4` on `orderReportExport` means **4 concurrent entries per Pod**, not 4 exports cluster-wide.
 
 ### 16.4. Nacos `orders-degrade.json`
 
@@ -829,63 +829,63 @@ Với **Sentinel Java 1.8.x**: `FlowRule.grade=1` tương ứng QPS, `grade=0` t
 ]
 ```
 
-Trong Sentinel 1.8.x, `grade=1` trong **DegradeRule** là **exception ratio**, khác với `grade=1` của FlowRule (QPS). Đừng copy numeric grade mà không xét loại rule. `count=0.5` là tỷ lệ exception trên interval, `timeWindow=15` giữ OPEN khoảng 15 giây. Nếu môi trường dùng một SDK/adapter khác, kiểm tra JSON binding và enum constants trước khi publish config.
+In Sentinel 1.8.x, `grade=1` in **`DegradeRule`** means **exception ratio**, unlike `grade=1` in `FlowRule` (QPS). Never copy numeric grades across rule types blindly. `count=0.5` is the exception ratio over the interval, and `timeWindow=15` keeps OPEN for ~15 seconds. Verify JSON binding and enum constants for your exact SDK/adapter before publishing.
 
-### 16.5. Rule source management
+### 16.5. Rule Source Management
 
-- **Một rule type, một nguồn chính thức** cho mỗi service/environment. Đừng để Dashboard memory override Nacos nhưng không được persist, gây chênh lệch khi Pod restart.
-- Config Nacos nên có **namespace theo environment**, group/DataId theo service và rule type, phân quyền edit/approve rõ.
-- Áp dụng canary: thay bản rule của staging trước, sau đó cho một nhóm Pods/prod config theo policy; kiểm tra metrics, rồi mở rộng.
-- Nếu Nacos datasource **load thất bại**, tài liệu SCA nêu app có thể vẫn **startup bình thường và log lỗi**; phải có monitor phát hiện rule missing. Đừng biến “pod ready” thành bằng chứng rule đã load.
-- Lập **last-known-good** rule policy/failsafe cho dependency critical; nếu config unavailable từ startup, cần quyết định fail-safe/fail-open phù hợp nghiệp vụ và khả năng phục hồi.
-- Thay đổi ở Nacos phải có review, rollback version/history, audit operator và liên kết change ticket.
+- **One rule type, one authoritative source** per service/environment. Never let Dashboard memory edits override Nacos transiently and drift on Pod restarts.
+- Organize Nacos configs with **namespaces per environment**, groups/Data IDs per service and rule type, and strict edit/approve permissions.
+- Canary changes: update staging first, then a subset of Pods/prod configs per policy; check metrics before expanding.
+- If the Nacos datasource **fails to load**, SCA docs note the app may still **start up normally and log an error**; monitor actively to catch missing rules rather than treating "pod ready" as proof rules loaded.
+- Define a **last-known-good** rule policy/failsafe for critical dependencies; decide fail-safe vs. fail-open if config is missing at startup.
+- Tie Nacos edits to reviews, rollback revisions/history, operator audits, and change tickets.
 
-### 16.6. Cẩn thận với stale rule trong cluster
+### 16.6. Watch Out for Stale Rules Across the Cluster
 
-Khi Nacos mạng chập chờn, Pods mới có thể nhận rule khác Pods cũ. Cần metrics `config_last_success_timestamp`, hash/version rule set và alert drift (nếu chưa có sẵn phải tự instrument). Với quota mang tính pháp lý/financial/global, không đặt trách nhiệm chỉ vào eventual Nacos config + local counters; sử dụng **centralized enforcement** ở boundary thích hợp.
+During Nacos network jitter, new Pods may load different rules from older Pods. Emit `config_last_success_timestamp`, rule-set hashes/versions, and drift alerts (instrumenting them yourself if absent). For legal/financial/global quotas, never rely solely on eventual Nacos config + local counters—use **centralized enforcement** at the appropriate boundary.
 
-## 17. Sentinel Dashboard: quan sát và chỉnh rules nhưng không tự là cấu hình bền
+## 17. Sentinel Dashboard: Observing and Tuning Rules Without Assuming Persistence
 
-Sentinel Dashboard cung cấp **machine discovery, resources/metrics, rule management và cluster token server/client view** (tùy version). Theo tài liệu OSS Dashboard, rules được push từ Dashboard tới client và **mặc định lưu in memory**, nên có thể mất sau restart.
+Sentinel Dashboard offers **machine discovery, resources/metrics, rule management, and cluster token server/client views** (depending on version). Per OSS Dashboard docs, rules pushed from Dashboard to clients are **stored in memory by default** and vanish on restart.
 
-### 17.1. Luồng kết nối
+### 17.1. Connection Flow
 
 ```text
 Orders Pod (Sentinel client)
-  -> gửi heartbeat tới Dashboard:8080
-  <- Dashboard gọi HTTP command port 8719 trên Pod
-  -> client apply rules in-memory
+  -> sends heartbeat to Dashboard:8080
+  <- Dashboard calls HTTP command port 8719 on Pod
+  -> client applies rules in-memory
 
 External Nacos config:
-  -> client datasource subscribe changes
-  -> update local rules
+  -> client datasource subscribes to changes
+  -> updates local rules
 ```
 
-Nếu Dashboard không tìm thấy app, kiểm `spring.application.name`, `spring.cloud.sentinel.transport.dashboard`, client IP, port 8719, ACK Service/Pod reachability, network policy và việc **app đã thực sự nhận traffic**. Không dùng `localhost:8080` trong nhiều Pods để trỏ tới Dashboard ngoài Pod; `localhost` là chính container.
+If Dashboard does not show the app, check `spring.application.name`, `spring.cloud.sentinel.transport.dashboard`, client IP, port 8719, ACK Service/Pod reachability, network policies, and whether **the app has actually received traffic**. Never point multiple Pods to `localhost:8080` for an external Dashboard—`localhost` is the container itself.
 
-### 17.2. Các bước lab trên Dashboard
+### 17.2. Lab Steps on Dashboard
 
-1. Khởi chạy Dashboard **trong private lab** với credentials phù hợp; không public Internet không kiểm soát.
-2. Khởi chạy Orders app, gửi traffic vào resource `inventoryQuery`.
-3. Quan sát Machines/Resources, QPS, blocked requests, RT và exception count.
-4. Tạo `FlowRule` `inventoryQuery` với ngưỡng thấp trên môi trường lab; gửi traffic > QPS để thấy `FlowException`.
-5. Tạo breaker rule và lỗi downstream kiểm soát để thấy `OPEN`, rồi `HALF_OPEN`, `CLOSED`.
-6. Restart Pod nếu dùng **chỉ memory rule**; quan sát rule có thể mất, giải thích vì sao Production cần datasource Nacos.
-7. Publish rule Nacos (cùng resource) qua đường được duyệt và xác nhận Pods load đồng nhất; không chạy cả hai nguồn rule conflict cùng lúc.
+1. Launch Dashboard **in a private lab** with authentication; never expose publicly without controls.
+2. Start the Orders app and send traffic to `inventoryQuery`.
+3. Inspect Machines/Resources, QPS, blocked requests, RT, and exception counts.
+4. Create a low-threshold `FlowRule` on `inventoryQuery` in the lab; send traffic > QPS to trigger `FlowException`.
+5. Create a breaker rule and controlled downstream errors to watch `OPEN`, `HALF_OPEN`, and `CLOSED`.
+6. Restart a Pod when using **in-memory rules only**; observe rules disappearing and explain why production requires a Nacos datasource.
+7. Publish the Nacos rule (same resource) via the approved path and verify Pods load consistently—never run conflicting rule sources concurrently.
 
-### 17.3. Dashboard không phải đủ monitoring lịch sử
+### 17.3. Dashboard Does Not Provide Long-Term Historical Monitoring
 
-Tài liệu Sentinel Dashboard nói có dữ liệu **real-time ngắn hạn**, mặc định nhiều metrics không lưu bền để phân tích các tuần. Với Production, dùng SLS/ARMS/Prometheus/CloudMonitor theo khả năng tích hợp, ghi business events và alert. Nếu SRE chỉ nhìn Dashboard 5 phút sau incident, có thể mất bối cảnh trước khi breaker mở.
+Sentinel Dashboard docs note it stores **short-term real-time metrics**, not multi-week history by default. In production, send metrics/events/alerts to SLS/ARMS/Prometheus/CloudMonitor per integration support. An SRE checking Dashboard 5 minutes after an incident may miss the pre-trip context.
 
-### 17.4. An toàn khi quản trị
+### 17.4. Administrative Security
 
-Sentinel command port cho phép đọc/thay rules, là bề mặt quản trị quan trọng. Chặn public access, chỉ cho Dashboard/monitoring theo VPC/NetworkPolicy; bật audit/VPN/bastion nếu operator cần truy cập. Không cấp quyền Nacos edit cho public workload hoặc runtime Pods không cần sửa rules.
+Sentinel's command port permits reading and rewriting rules, making it a critical control surface. Block public access and allow only Dashboard/monitoring over VPC/NetworkPolicy; use VPN/bastion + audit for operator access. Never grant Nacos write permissions to public workloads or runtime Pods.
 
-## 18. OpenFeign, RestTemplate và Spring Cloud Gateway
+## 18. OpenFeign, RestTemplate, and Spring Cloud Gateway
 
 ### 18.1. OpenFeign + Sentinel
 
-Spring Cloud Alibaba Sentinel tích hợp **Spring Cloud OpenFeign** khi bật:
+Spring Cloud Alibaba Sentinel integrates with **Spring Cloud OpenFeign** when enabled:
 
 ```yaml
 feign:
@@ -893,7 +893,7 @@ feign:
     enabled: true
 ```
 
-Thêm dependencies Feign theo **SCA/Spring Cloud BOM tương thích**; ví dụ interface:
+Add Feign dependencies matching your **SCA/Spring Cloud BOM**; example interface:
 
 ```java
 import org.springframework.cloud.openfeign.FeignClient;
@@ -907,46 +907,46 @@ public interface InventoryFeignClient {
 }
 ```
 
-`InventoryFallbackFactory` là bean cần viết riêng, có thể nhận cause và trả `StockResult(status="DEPENDENCY_UNAVAILABLE",quantity=null)`; **không trả stock 1** để “cho checkout chạy tiếp”. Với nhánh Spring Cloud/Feign mới, thuộc tính/config callback có thể khác theo phiên bản, nên tham khảo documentation cho exact starter/Boot branch. Đặc biệt nếu bật cả Feign Sentinel và `@SentinelResource`, có thể có **hai resource scopes**; chọn một boundary rõ cho thống kê breaker.
+`InventoryFallbackFactory` is a custom bean inspecting the cause and returning `StockResult(status="DEPENDENCY_UNAVAILABLE", quantity=null)`; **never return stock 1** just to "keep checkout moving." Property/callback configs can vary across newer Spring Cloud/Feign branches, so verify docs for your exact starter/Boot line. If both Feign Sentinel and `@SentinelResource` wrap the call, **two resource scopes** exist—pick one clear boundary for breaker stats.
 
-### 18.2. RestTemplate integration
+### 18.2. RestTemplate Integration
 
-SCA cung cấp `@SentinelRestTemplate` cho `RestTemplate` calls trong những branches được hỗ trợ, với `blockHandler`/ `fallback` có chữ ký interceptor-specific; **không copy handler signature của `@SentinelResource` sang RestTemplate**. Khi dùng WebClient/reactive HTTP, cần Reactor-compatible integration hoặc một explicit reactive guard phù hợp; không tự đặt Servlet filter và tin nó bảo vệ mọi reactive chain.
+SCA provides `@SentinelRestTemplate` for `RestTemplate` in supported branches, using interceptor-specific `blockHandler`/`fallback` signatures—**do not copy `@SentinelResource` signatures to RestTemplate**. For WebClient/reactive HTTP, use Reactor-compatible integrations or explicit reactive guards; never assume a Servlet filter protects reactive chains.
 
-### 18.3. Spring Cloud Gateway adapter
+### 18.3. Spring Cloud Gateway Adapter
 
-Sentinel có adapter cho **Spring Cloud Gateway** với:
+Sentinel's **Spring Cloud Gateway** adapter offers:
 
-- `GatewayFlowRule` theo **route ID** hoặc `ApiDefinition` (nhóm URL patterns).
-- Có thể phân luồng theo request header, URL param, client IP khi cấu hình adapter phù hợp.
-- `SentinelGatewayFilter` và `SentinelGatewayBlockExceptionHandler` xử lý block tại gateway.
-- `GatewayCallbackManager` custom block handler có thể tạo JSON 429 phù hợp API contract.
+- `GatewayFlowRule` by **route ID** or `ApiDefinition` (URL pattern groups).
+- Splitting traffic by request header, URL param, or client IP when configured properly.
+- `SentinelGatewayFilter` and `SentinelGatewayBlockExceptionHandler` to handle gateway blocks.
+- `GatewayCallbackManager` custom block handlers returning JSON 429s matching API contracts.
 
-Gateway adapter version phải khớp Spring Cloud Gateway/Reactive stack; trong SCA 2025.x có những cải tiến adapter theo Spring Cloud version. **Không sao chép ví dụ Zuul cũ** vào Gateway WebFlux Boot 4 rồi kỳ vọng classes còn tương thích.
+Match the Gateway adapter version to your Spring Cloud Gateway/Reactive stack; SCA 2025.x includes adapter updates for the Spring Cloud version. **Never copy legacy Zuul examples** into Boot 4 WebFlux Gateway expecting compatibility.
 
-### 18.4. API Gateway cloud và Spring Cloud Gateway không trùng quyền hạn
+### 18.4. Cloud API Gateway and Spring Cloud Gateway Have Distinct Scopes
 
-**Alibaba Cloud APIG/ALB** là dịch vụ hạ tầng được quản lý; **Spring Cloud Gateway** là ứng dụng Java có thể deploy trên ACK/ECS. Sentinel Gateway adapter cài **trong Spring Cloud Gateway Java app**, không tự chỉnh APIG rate limit của cloud. Có thể phối hợp:
+**Alibaba Cloud APIG/ALB** is a managed infrastructure service; **Spring Cloud Gateway** is a Java app deployed on ACK/ECS. The Sentinel Gateway adapter runs **inside the Spring Cloud Gateway Java app**—it does not alter cloud APIG rate limits. Layer them cleanly:
 
 ```text
 Internet
   -> APIG: per-client auth/rate-limit/IP/WAF
-  -> Spring Cloud Gateway (nếu kiến trúc có)
+  -> Spring Cloud Gateway (if present in architecture)
   -> Orders: per-business-resource Sentinel FlowRule
   -> Inventory: receiver local flow and breaker/dependency timeouts
 ```
 
-Tránh duplicate retries/limits có quy tắc khác nhau khiến clients nhận 429/503 bất nhất. Xác định rõ **lớp nào là quota chung**, lớp nào là downstream health guard, tài liệu hóa status/headers và kiểm soát chi phí egress.
+Avoid stacking conflicting retries/limits that return inconsistent 429/503s. Define clearly **which layer owns global quotas** vs. downstream health guards, document status/headers, and control egress costs.
 
-## 19. Cluster flow control: vì sao local 100 QPS không phải global 100 QPS
+## 19. Cluster Flow Control: Why Local 100 QPS Is Not Global 100 QPS
 
-### 19.1. Giới hạn theo Pod
+### 19.1. Per-Pod Limits
 
-Một Orders Deployment có 10 Pods, mỗi Pod `FlowRule count=100 QPS`, cho tổng tiềm năng khoảng **1.000 QPS** (phân phối đều). Nếu business cần **tối đa 100 QPS toàn hệ** tới một vendor API, local rule này **không đáp ứng**. Hạ local mỗi Pod xuống 10 QPS khi scale=10 chỉ là xấp xỉ và vỡ khi HPA thay số Pod hoặc traffic skew.
+An Orders Deployment with 10 Pods each running `FlowRule count=100 QPS` permits roughly **1,000 QPS** total (if evenly balanced). If a business contract caps a vendor API at **100 QPS cluster-wide**, local rules **cannot enforce that**. Dividing local limits down to 10 QPS for 10 Pods only approximates and breaks whenever HPA scales Pods or traffic skews.
 
-### 19.2. Sentinel cluster token server
+### 19.2. Sentinel Cluster Token Server
 
-Sentinel có **cluster flow control**: **token clients** trong các ứng dụng xin token từ **token server**, áp **global/average threshold** theo rule. `ClusterFlowConfig` có các tham số như `flowId`, `thresholdType`, `fallbackToLocalWhenFail`. Đây là cơ chế khác **Nacos rule distribution**, vì Nacos chỉ cập nhật config chứ không cộng request counts từ tất cả Pods.
+Sentinel offers **cluster flow control**: **token clients** inside apps request tokens from a **token server** enforcing **global/average thresholds**. `ClusterFlowConfig` sets `flowId`, `thresholdType`, and `fallbackToLocalWhenFail`. This differs completely from **Nacos rule distribution**, because Nacos only distributes static configs rather than aggregating live request counts across Pods.
 
 ```mermaid
 flowchart LR
@@ -959,29 +959,29 @@ flowchart LR
     TS --> LIMIT["Global budget e.g. 120 QPS"]
 ```
 
-### 19.3. Token server cũng có lỗi riêng
+### 19.3. Token Servers Introduce Their Own Failure Modes
 
-Khi token server unreachable, config `fallbackToLocalWhenFail` quyết định có chuyển về local enforcement hay không. **Nếu fallback local rule quá rộng**, outage của token server có thể làm global cap bị vượt; nếu fail-closed quá cứng, tạo availability incident. Tùy nghiệp vụ (vendor contractual quota/payment safety vs best-effort catalog) cần thiết kế failover, token server HA/latency và alert. Cluster flow control thêm một dependency mạng mỗi quyết định theo mode; không mặc định nó rẻ/đơn giản hơn quota ở APIG.
+When the token server is unreachable, `fallbackToLocalWhenFail` controls whether clients fall back to local enforcement. **If local fallbacks are too permissive**, a token-server outage breaches global caps; if strictly fail-closed, it causes availability outages. Design failover, token-server HA/latency, and alerts around business risk (contractual vendor caps vs. best-effort catalog). Cluster flow control adds network round-trips depending on mode—never assume it is cheaper or simpler than APIG quotas.
 
-### 19.4. APIG rate limit hay Sentinel cluster token?
+### 19.4. APIG Rate Limit or Sentinel Cluster Tokens?
 
-| Mục tiêu | Cách phù hợp hơn |
+| Goal | Better Fit |
 | --- | --- |
-| Chặn public caller/tenant ở Internet edge | APIG rate limiting dựa trên identity/auth, WAF |
-| Bảo vệ mỗi service process khỏi overload | Sentinel local QPS/thread |
-| Shared quota toàn Orders Pods tới API đối tác | Sentinel cluster token flow control hoặc distributed limiter |
-| Giới hạn tổng writes RDS từ nhiều sản phẩm khác nhau | Gateway/central quota và DB-side safeguards, không chỉ Orders Sentinel |
-| Chặn khi downstream chậm/lỗi nhiều | Sentinel `DegradeRule` ở đúng caller resource |
+| Block public callers/tenants at Internet edge | APIG rate limiting on authenticated identity/auth, WAF |
+| Protect each service process from overload | Sentinel local QPS/thread |
+| Shared quota across Orders Pods to partner API | Sentinel cluster token flow control or distributed limiter |
+| Cap total RDS writes across multiple products | Gateway/central quotas and DB safeguards, not just Orders Sentinel |
+| Cut calls when downstream slows/errors | Sentinel `DegradeRule` on the caller resource |
 
-**Không nhầm local circuit breaker với cluster flow control**: circuit breaker dựa vào health results của resource, còn global token server chủ yếu kiểm soát **tổng tốc độ/capacity**.
+**Never confuse local circuit breakers with cluster flow control**: breakers react to resource health outcomes, whereas global token servers govern **aggregate throughput/capacity**.
 
-## 20. Thiết kế theo nghiệp vụ: Inventory, Payments, Catalog và background workers
+## 20. Business-Aligned Design: Inventory, Payments, Catalog, and Background Workers
 
-### 20.1. Inventory read: được phép dùng cached stale data?
+### 20.1. Inventory Reads: When Are Cached Stale Reads Acceptable?
 
-**Bài toán:** Client mở product details, thấy `stockQuantity`; khi Inventory API quá tải, có thể dùng cache gần đây để người dùng vẫn duyệt danh mục.
+**Problem:** Client opens product details showing `stockQuantity`; when Inventory API is overloaded, recent cache keeps catalog browsing working.
 
-**Thiết kế:** `FlowRule` cho read route, `DegradeRule` nếu Inventory chậm/lỗi; `fallback` trả object có `stale=true`, `checkedAt`, `source=CACHE`, TTL giới hạn nếu business owner phê duyệt. **Không** dùng cached inventory như nguồn xác thực khi **reserve stock hoặc checkout**.
+**Design:** `FlowRule` on the read route, `DegradeRule` for slow/failing Inventory; `fallback` returns an object carrying `stale=true`, `checkedAt`, `source=CACHE`, and bounded TTL if business owners approve. **Never** rely on cached inventory as authoritative truth during **stock reservation or checkout**.
 
 ```json
 {
@@ -994,89 +994,89 @@ Khi token server unreachable, config `fallbackToLocalWhenFail` quyết định c
 }
 ```
 
-Đây là **JSON contract minh họa**; nếu dữ liệu cũ có thể khiến user hiểu nhầm là đang có hàng, cần UI ghi rõ “ước tính, sẽ xác nhận lúc đặt hàng” hoặc trả trạng thái UNKNOWN thay vì đưa con số.
+This is an **illustrative JSON contract**; if stale numbers risk misleading users into believing stock is guaranteed, have the UI label "estimated, confirmed at checkout" or return `UNKNOWN` instead of a number.
 
-### 20.2. ReserveStock: không trả success giả
+### 20.2. `ReserveStock`: Never Return Fake Success
 
-**Bài toán:** Cần giữ 2 sản phẩm trong RDS khi payment chưa hoàn tất. Cả hai RDS transactions và inventory constraints phải bảo đảm không oversell.
+**Problem:** Need to reserve 2 units in RDS before payment finishes. Both RDS transactions and inventory constraints must prevent overselling.
 
-- Dùng `FlowRule` concurrent count để không mở quá nhiều DB writes/locks.
-- Nếu resource bị blocked, trả `503/429` hoặc `PENDING_RETRY` theo API contract; **không** tạo reservation ID giả.
-- Caller dùng **idempotency key** `orderId + reservationVersion`, DB unique constraint/conditional update.
-- Nếu lỗi sau DB commit nhưng response mất, caller query reservation state trước retry.
-- Nếu timeout/circuit open và business yêu cầu xử lý về sau, có thể enqueue **command có durable acceptance** vào RocketMQ/SMQ và để workflow quản lý `PENDING`; không chuyển logic một cách âm thầm mà vẫn trả `RESERVED`.
+- Use concurrent-count `FlowRule` to avoid opening excessive DB writes/locks.
+- If blocked, return `503/429` or `PENDING_RETRY` per API contract; **never** invent a fake reservation ID.
+- Caller supplies an **idempotency key** `orderId + reservationVersion`, backed by DB unique constraints/conditional updates.
+- If an error occurs after DB commit yet the response drops, the caller queries reservation state before retrying.
+- On timeout/open circuit where business supports deferred processing, enqueue a **durably accepted command** into RocketMQ/SMQ managing `PENDING`—never silently switch to async while returning `RESERVED`.
 
-### 20.3. Payment authorization: breaker để fail-fast, không thay reconciliation
+### 20.3. Payment Authorization: Fail Fast with Breakers, Never Skip Reconciliation
 
-**Bài toán:** Payment partner p99 tăng từ 300 ms lên 5 giây và 65% HTTP responses là 5xx.
+**Problem:** Payment partner p99 jumps from 300 ms to 5 seconds and 65% of HTTP responses are 5xx.
 
-**Thiết kế:** HTTP client timeout/deadline hợp lý, `DegradeRule` error ratio/slow ratio trên resource `paymentAuthorization`, block response `DEPENDENCY_UNAVAILABLE`, circuit half-open probe. Khi request timeout, **outcome mơ hồ**: query provider bằng stable idempotency key rồi mới quyết định retry/compensate. Không gọi fallback `approved=true` hoặc tái khởi tạo charge khi provider có thể đã commit.
+**Design:** Bounded HTTP client timeouts/deadlines, error-ratio/slow-ratio `DegradeRule` on `paymentAuthorization`, `DEPENDENCY_UNAVAILABLE` block response, and half-open probes. When a request times out, **the outcome is ambiguous**: query the provider with a stable idempotency key before deciding to retry or compensate. Never return `approved=true` or initiate a new charge when the partner may have already committed.
 
-### 20.4. Catalog price/search: degrade hợp lệ có điều kiện
+### 20.4. Catalog Price/Search: Conditionally Valid Degradation
 
-Catalog search nhiều khả năng chịu eventual consistency. Khi search backend chậm, `fallback` có thể trả danh sách đề xuất cache, chỉ rõ `partial=true` hoặc `source=CACHE`; user vẫn duyệt được. Tuy nhiên **giá checkout cuối cùng** phải kiểm lại authoritative pricing/tax rule, tránh giá stale bị dùng cho payment.
+Catalog search generally tolerates eventual consistency. When the search backend slows, `fallback` can return cached recommendations flagged `partial=true` or `source=CACHE` so browsing continues. Still, **final checkout pricing** must verify authoritative pricing/tax rules so stale prices are never charged.
 
-### 20.5. Background exporter: queue hiệu quả hơn giữ HTTP requests
+### 20.5. Background Exporter: Queues Beat Holding HTTP Requests
 
-Hệ thống báo cáo muốn export một triệu rows RDS ra OSS. Dù `FlowRule threadCount=2` giúp không chạy quá hai export cùng lúc trên mỗi Pod, một HTTP request có thể mất hàng phút và gateway timeout. Giải pháp tốt hơn: `POST /exports` trả `202` sau khi ghi job+outbox, enqueue command vào SMQ/RocketMQ, worker xử lý với rate limit, ghi OSS và cập nhật trạng thái. Sentinel vẫn có thể bảo vệ **từng bước worker** khỏi overload, nhưng **durable queue + job ledger** là boundary chờ dài.
+Reporting needs to export one million RDS rows to OSS. Even if `FlowRule threadCount=2` caps concurrent exports per Pod, an HTTP request running for minutes times out gateways. Better approach: `POST /exports` writes a job + outbox record, returns `202`, enqueues to SMQ/RocketMQ, and rate-limited workers write to OSS and update job status. Sentinel can still protect **individual worker steps** from overload, while **durable queues + job ledgers** handle long waits.
 
-### 20.6. Khi mọi request thất bại, circuit breaker có thể không đo đúng
+### 20.6. When Every Request Fails Yet the Circuit Breaker Never Trips
 
-Nếu adapter chỉ đo RT của HTTP request thành công và không trace exception của response `HTTP 500`, error-ratio breaker có thể không OPEN dù downstream thật sự lỗi. Review Feign `ErrorDecoder`, HTTP client exceptions và cách adapter đánh dấu failures, đồng thời không coi business `404 sku not found` là outage. **Test theo SDK thật**, không dựa vào dashboard label duy nhất.
+If an adapter only records RT on successful calls and fails to trace exceptions on `HTTP 500`, an error-ratio breaker stays `CLOSED` even while downstream fails completely. Inspect Feign `ErrorDecoder`, HTTP client exceptions, and failure recording, while ensuring business `404 sku not found` does not count as an outage. **Test against real SDK behavior**, not dashboard labels alone.
 
-## 21. Mã HTTP, fallback contract và tương tác với retry của client
+## 21. HTTP Codes, Fallback Contracts, and Client Retries
 
-### 21.1. Bảng mapping nhất quán
+### 21.1. Consistent Mapping Table
 
-| Loại kết quả | HTTP code thường phù hợp | Body và hành vi |
+| Outcome Type | Typical HTTP Code | Body and Behavior |
 | --- | --- | --- |
-| Business read thành công | 200 | Kết quả authoritative, status rõ |
-| Cached read theo policy | 200 kèm `stale=true` hoặc HTTP cache semantics thích hợp | Timestamp, source, TTL/notice |
-| Per-caller/API quota bị giới hạn | 429 | `RATE_LIMITED`, `Retry-After` nếu có thể |
-| Downstream unavailable/circuit OPEN | 503 | `DEPENDENCY_UNAVAILABLE`, không giả business success |
-| Caller deadline exceeded | 504 nếu gateway quyết định; hoặc timeout-specific status theo layer | Không khẳng định downstream chưa commit |
-| Invalid user request | 400/422 | Business validation error, không retry như infrastructure |
-| Business conflict/out of stock | 409/422 theo contract | Không coi là lỗi service để mở circuit |
-| Async request đã lưu bền | 202 | Operation/status URL, chưa xong business work |
+| Successful business read | 200 | Authoritative result, clear status |
+| Policy-approved cached read | 200 with `stale=true` or appropriate HTTP cache headers | Timestamp, source, TTL/notice |
+| Per-caller/API quota exceeded | 429 | `RATE_LIMITED`, `Retry-After` when meaningful |
+| Downstream unavailable / circuit OPEN | 503 | `DEPENDENCY_UNAVAILABLE`, never fake business success |
+| Caller deadline exceeded | 504 at gateway; or layer-specific timeout status | Never assume downstream did not commit |
+| Invalid user input | 400/422 | Business validation error; do not retry like infra error |
+| Business conflict / out of stock | 409/422 per contract | Never count as service failure to trip circuit |
+| Durably persisted async request | 202 | Operation/status URL; business work pending |
 
-**Mã 429/503 chỉ là gợi ý thiết kế API**, không phải `@SentinelResource` tự động map chuẩn; blockHandler hoặc web filter/gateway handler phải triển khai phù hợp. Với **service-to-service** nên trả error code machine-readable và propagating traceId.
+**429/503 are API design conventions**, not automatic defaults of `@SentinelResource`; implement matching `blockHandler` or web/gateway handlers. For **service-to-service** calls, return machine-readable error codes and propagate `traceId`.
 
-### 21.2. Retry-After và jitter
+### 21.2. `Retry-After` and Jitter
 
-Nếu client nhận 429, không để hàng trăm nghìn users retry ngay ở giây tiếp theo. Dùng exponential backoff, jitter và max attempts. Nếu `Retry-After: 1`, client vẫn cần overall request deadline và idempotency; với payment/stock mutation, retry chỉ được phép khi business operation có key bảo vệ.
+When clients receive 429, prevent hundreds of thousands of callers from retrying together one second later. Enforce exponential backoff, jitter, and max attempts. Even with `Retry-After: 1`, clients must respect overall request deadlines and idempotency; payment/stock mutations may retry only when protected by stable operation keys.
 
-### 21.3. Có nên fallback sang một dịch vụ dự phòng?
+### 21.3. Should You Fall Back to a Secondary Service?
 
-Chuyển sang **read replica/cache** chỉ an toàn nếu read model tương thích và đáp ứng data freshness. Chuyển sang **payment provider B** khi provider A timeout có nguy cơ **double-charge** nếu A đã commit. Mọi alternate path với side effects phải có **idempotency across providers, reconciliation và manual review**; tránh fallback tự gọi một service khác rồi ẩn mất lỗi gốc.
+Switching to a **read replica/cache** is safe only when read models and freshness match policy. Switching to **payment provider B** after provider A times out risks **double charging** if A committed. Any alternate side-effecting path requires **cross-provider idempotency, reconciliation, and manual review**—avoid fallbacks that silently call another service and hide the primary failure.
 
-### 21.4. Sentinel FlowException không phải cảnh báo WAF
+### 21.4. Sentinel `FlowException` Is Not a WAF Alert
 
-WAF/APIG có thể block do bot/security policy, Sentinel FlowRule block vì capacity/resource throughput. Cả hai có thể xuất hiện 429/403 tùy policy nhưng **owners khác nhau**: security team xử lý abuse, SRE xử lý resource load, product team điều chỉnh business SLO. Traces cần gắn layer `blockSource=APIG/SENTINEL/BUSINESS`.
+WAF/APIG blocks bots/security threats; Sentinel `FlowRule` sheds capacity/throughput. Both can return 429/403 depending on policy, yet **owners differ**: security handles abuse, SRE handles resource capacity, and product tunes business SLOs. Tag traces with `blockSource=APIG/SENTINEL/BUSINESS`.
 
-## 22. Metrics, tracing và cảnh báo: phải tách block, downstream errors và business errors
+## 22. Metrics, Tracing, and Alerts: Separate Blocks, Downstream Errors, and Business Errors
 
-### 22.1. Metrics tối thiểu theo resource/instance
+### 22.1. Minimum Metrics per Resource/Instance
 
-| Metric/nhóm | Ý nghĩa | Khi bất thường |
+| Metric/Group | Meaning | When Abnormal |
 | --- | --- | --- |
-| `passQps` / pass count | Requests được Sentinel cho qua | So traffic baseline và downstream capacity |
-| `blockQps` / block count | Requests bị rule chặn | Rule quá chặt hoặc burst vượt capacity |
-| `rt` p50/p95/p99 | Latency của resource được instrument | Downstream slow / pool queueing |
-| `successQps`, `exceptionQps` | Calls thành công/lỗi theo Sentinel stats | Breaker error classification |
-| Circuit state changes | CLOSED/OPEN/HALF_OPEN transitions | Churn gây hồi phục chậm, false opens |
-| `activeThread` / concurrent entries | Calls đang chạy | Resource isolation threshold |
-| Dashboard rule version/hash | Rule effective trên từng Pod | Config drift/Nacos failure |
-| HTTP 429/503/504 | Client-visible effects | SLO và retry behavior |
-| RDS CPU/IO/locks/connections | Downstream health | Load shedding có thực sự cứu DB? |
-| Feign/HTTP client timeout | Outbound dependency health | Timeout budget và breaker hiệu quả |
-| HPA replicas/Pod restart/OOM | Capacity dynamics | Rules per instance có đổi khi scale? |
-| Business orders/accepted/declined | Business conversion và correctness | Overblocking làm mất doanh thu/hỏng nghiệp vụ |
+| `passQps` / pass count | Requests admitted by Sentinel | Compare against traffic baseline and downstream capacity |
+| `blockQps` / block count | Requests blocked by rules | Rule too tight or burst above capacity |
+| `rt` p50/p95/p99 | Latency of instrumented resource | Slow downstream / pool queueing |
+| `successQps`, `exceptionQps` | Successful/errored calls in Sentinel stats | Check breaker error classification |
+| Circuit state changes | `CLOSED`/`OPEN`/`HALF_OPEN` transitions | Flapping delays recovery, false opens |
+| `activeThread` / concurrent entries | In-flight calls | Check resource isolation thresholds |
+| Dashboard rule version/hash | Effective rules active on each Pod | Config drift / Nacos load failure |
+| HTTP 429/503/504 | Client-visible outcomes | Check SLOs and retry amplification |
+| RDS CPU/IO/locks/connections | Downstream health | Verify load shedding is protecting the DB |
+| Feign/HTTP client timeouts | Outbound dependency health | Check timeout budgets and breaker alignment |
+| HPA replicas / Pod restarts / OOM | Capacity dynamics | Check whether per-instance rules scale safely |
+| Business orders accepted/declined | Conversion and correctness | Detect overblocking costing revenue or breaking logic |
 
-**Ghi chú tên:** Một số metrics trên là **khái niệm**, không nhất thiết có nguyên label Prometheus đó trong mọi plugin. Dùng tên thực từ Sentinel logs, ARMS/OpenTelemetry/CloudMonitor exporter và thống nhất mapping. `blockQps` cao không luôn là lỗi; trong flash sale, block có thể là kết quả bảo vệ mong muốn nhưng cần kiểm tác động business.
+**Naming note:** Some metrics above are **conceptual**, not guaranteed verbatim Prometheus labels across every plugin. Map them to exact names from Sentinel logs, ARMS/OpenTelemetry, or CloudMonitor exporters. High `blockQps` is not always an error—during a flash sale it may prove protection is working, though business impact must still be tracked.
 
-### 22.2. Circuit state observer
+### 22.2. Circuit State Observer
 
-Sentinel có API đăng ký **state change observer** để log `CLOSED→OPEN→HALF_OPEN`:
+Sentinel provides an API to register a **state change observer** logging `CLOSED→OPEN→HALF_OPEN`:
 
 ```java
 import com.alibaba.csp.sentinel.slots.block.degrade.circuitbreaker.EventObserverRegistry;
@@ -1091,26 +1091,26 @@ EventObserverRegistry.getInstance().addStateChangeObserver(
 );
 ```
 
-Đoạn code là **snippet đăng ký tại app startup**, không standalone Java class. Interface/argument types cần kiểm chính xác theo Sentinel 1.8.9; không đưa exception stack trace/secret/PII vào mỗi state change. Gắn service/instance/namespace/resource và `ruleVersion` để phân tích vì sao mở.
+This is a **startup registration snippet**, not a standalone Java class. Verify exact interface/argument types for Sentinel 1.8.9; never dump full stack traces, secrets, or PII on every state change. Tag service, instance, namespace, resource, and `ruleVersion` to explain why circuits tripped.
 
-### 22.3. SLO mẫu và alert
+### 22.3. Sample SLOs and Alerts
 
-| Điều kiện (minh họa) | Đánh giá | Hành động |
+| Condition (illustrative) | Assessment | Action |
 | --- | --- | --- |
-| API checkout p99 > 800 ms trong 5 phút | SLO nguy cơ | Kiểm downstream RT, threads và circuit |
-| `inventoryQuery` block rate > 10% trong 3 phút | Capacity hoặc rule quá chặt | Đo per-Pod QPS, HPA, DB health, thay rule có approval |
-| Circuit OPEN > 3 lần/5 phút | Dependency flapping hoặc cấu hình quá nhạy | Điều tra error classification/min requests/window |
-| Payment failures > 1% | Business-critical alert | Provider reconciliation, không fallback approved |
-| Nacos rule datasource không load sau startup | Protection thiếu | Chặn rollout/có fallback last-known-good |
-| Dashboard port 8719 exposed public | Security incident | Thu hồi public access/rotate auth và audit |
-| Source RDS CPU > 90%, locks tăng | Downstream saturation | Bảo vệ concurrency/DB queries |
-| API 429 tăng khi HPA scale xuống | Local threshold/capacity thiếu | Xem lịch HPA/warm-up/readiness và retry policy |
+| Checkout API p99 > 800 ms for 5 min | SLO at risk | Inspect downstream RT, threads, and circuits |
+| `inventoryQuery` block rate > 10% for 3 min | Tight capacity or rule | Check per-Pod QPS, HPA, DB health; adjust rule with approval |
+| Circuit OPEN > 3 times / 5 min | Flapping dependency or overly sensitive config | Inspect error classification, min requests, and window |
+| Payment failures > 1% | Business-critical alert | Reconcile with provider; never fake approved fallback |
+| Nacos rule datasource fails to load post-startup | Missing protection | Block rollout / apply last-known-good fallback |
+| Dashboard port 8719 publicly exposed | Security incident | Revoke public access, rotate auth, and audit |
+| Source RDS CPU > 90%, rising locks | Downstream saturation | Protect concurrency and DB queries |
+| API 429 spikes during HPA scale-down | Insufficient local threshold/capacity | Check HPA schedule, warm-up, readiness, and retries |
 
-Các ngưỡng **chỉ để học**. Cần hiệu chỉnh theo SLO, cost, traffic thật; nên kết hợp **burn-rate alert** hơn là thông báo mỗi lần một request bị block. Nếu một resource có 3 calls/phút, breaker error ratio có thể không đủ sample để quyết định; đừng đặt `minRequestAmount=100` rồi ngạc nhiên vì circuit không bao giờ mở.
+Thresholds are **for learning only**; calibrate to real SLOs, costs, and traffic, preferring **burn-rate alerts** over paging on single blocked requests. If a resource gets 3 calls/minute, an error-ratio breaker lacks sample volume—never set `minRequestAmount=100` and wonder why it never opens.
 
-### 22.4. Correlation và business traces
+### 22.4. Correlation and Business Traces
 
-Một trace minh họa:
+Illustrative trace log:
 
 ```json
 {
@@ -1127,24 +1127,24 @@ Một trace minh họa:
 }
 ```
 
-Đây là **schema log ứng dụng tự định nghĩa**, không phải JSON format mặc định của Sentinel. Nếu resource đã bị chặn, `businessOutcome=NOT_CONFIRMED` an toàn hơn `PAYMENT_FAILED` vì **không** đồng nghĩa provider đã từ chối giao dịch. Không ghi customer email/token/payment details vào log.
+This is a **custom application log schema**, not Sentinel's built-in format. When blocked, `businessOutcome=NOT_CONFIRMED` is safer than `PAYMENT_FAILED` because it **does not imply the provider declined**. Never log card numbers, tokens, emails, or payment PII.
 
-## 23. Quy tắc triển khai an toàn và load/chaos testing
+## 23. Safe Deployment Rules and Load/Chaos Testing
 
-### 23.1. Từ Staging sang Production
+### 23.1. From Staging to Production
 
-1. Định danh các **critical resources** và dependency owners; lập sơ đồ call graph.
-2. Kiểm tra SCA BOM/Sentinel version, các adapter Feign/Gateway và AOP instrumentation.
-3. Chạy smoke test có traffic, xem resource names đúng trong Dashboard/traces.
-4. Xác minh rule JSON Nacos được parser load, effective rule đúng trên **tất cả Pods**, không chỉ một instance.
-5. Load test ramp-up để thấy điểm p99 gãy; chọn QPS/thread thresholds và slow/error strategy.
-6. Fault injection vào Inventory mock/timeout để mở breaker; quan sát 429/503 và không có business success giả.
-7. Chạy canary với một nhóm Pods/namespace hoặc version rule riêng, theo dõi fail-fast rate, RDS health, conversion.
-8. Mở rộng rollout có **rollback plan** cho code và Nacos config; không thay rule + app + gateway limit cùng lúc nếu không cần.
-9. Xác nhận CloudMonitor/SLS/ARMS alert, Nacos edit audit, dashboard port network policies và runbook.
-10. Diễn tập Pod restart/HPA scale và Nacos outage để kiểm protection vẫn đúng.
+1. Identify **critical resources** and dependency owners; draw the call graph.
+2. Verify SCA BOM/Sentinel version, Feign/Gateway adapters, and AOP instrumentation.
+3. Run traffic smoke tests and verify exact resource names in Dashboard/traces.
+4. Confirm Nacos rule JSON parses and loads on **all Pods**, not just one instance.
+5. Ramp load tests to locate the p99 knee point; pick QPS/thread thresholds and slow/error strategies.
+6. Inject faults into mock Inventory/timeouts to trip breakers; observe 429/503s and zero fake successes.
+7. Canary on a Pod subset/namespace or rule version, monitoring fail-fast rates, RDS health, and conversion.
+8. Expand rollout with **rollback plans** for code and Nacos configs; avoid changing rules, app code, and gateway limits simultaneously unnecessarily.
+9. Verify CloudMonitor/SLS/ARMS alerts, Nacos edit audits, port 8719 network policies, and runbooks.
+10. Drill Pod restarts, HPA scaling, and Nacos outages to verify protections hold.
 
-### 23.2. Một kế hoạch fault injection có trách nhiệm
+### 23.2. A Responsible Fault-Injection Plan
 
 ```text
 Healthy baseline:
@@ -1172,77 +1172,77 @@ Test D — recovery:
   Assert no retry storm and business ledger consistent
 ```
 
-Các expected outcomes chỉ đúng khi code/adapter, request distribution, mock timings và clock thống kê phù hợp. Bài **không** yêu cầu gây lỗi cho production hoặc tấn công public services. Với K6/JMeter/wrk, chỉ load **lab private endpoint** theo quota đã duyệt; không tự load test dịch vụ của người khác.
+Expected outcomes hold only when code/adapters, request distribution, mock timings, and stats windows align. This lesson **never** asks to disrupt production or attack public services. With k6/JMeter/wrk, load-test **authorized private lab endpoints** within approved quotas only.
 
-### 23.3. Load test phải so sánh trước/sau
+### 23.3. Load Tests Must Compare Before vs. After
 
-| Chỉ tiêu | Không có protection | Có protection | Kỳ vọng hợp lý |
+| Metric | Without Protection | With Protection | Reasonable Expectation |
 | --- | --- | --- | --- |
-| Allowed requests | Có thể overload backend | Giới hạn theo budget | Ít hơn nhưng ổn định hơn |
-| HTTP p99 | Tăng đột biến khi saturation | Giữ ở vùng ổn định cho accepted | Cần xem cả blocked rate |
-| RDS connections/locks | Có thể tăng kịch trần | Giảm do concurrency limit | Không xuống 0 vì background workloads |
-| Dependency 5xx | Lan sang callers | Circuit fast-fail sau threshold | 503 tăng một phần có chủ đích |
-| Business correctness | Có nguy cơ oversell/double retry | Không thay invariants, vẫn cần DB checks | Không tự động guaranteed |
-| Recovery | Phụ thuộc manual restart | Probe half-open + metrics | Không đảm bảo tự sửa bug |
+| Allowed requests | Can overload backend | Capped within budget | Lower peak, higher stability |
+| HTTP p99 | Spikes sharply at saturation | Steady for accepted requests | Evaluate alongside blocked rate |
+| RDS connections/locks | Can hit ceiling | Reduced via concurrency cap | Never zero due to background load |
+| Dependency 5xx | Spreads to callers | Circuit fails fast past threshold | Intentional rise in controlled 503s |
+| Business correctness | Risk of oversell/double retry | Still requires DB invariants | Not guaranteed automatically |
+| Recovery | Needs manual restarts | Half-open probes + metrics | Does not fix underlying bugs itself |
 
-### 23.4. Không dùng benchmark sai đơn vị
+### 23.4. Avoid Benchmarking in Mismatched Units
 
-`load generator RPS` khác `Sentinel resource QPS` nếu một HTTP request gọi cùng resource 2 lần; `per-instance QPS` khác `cluster sum QPS`; `Feign error count` khác `HTTP 5xx` nếu adapter không throw. Thu thập đủ các điểm đo và labels trước khi so.
+`load generator RPS` differs from `Sentinel resource QPS` if one HTTP call invokes the resource twice; `per-instance QPS` differs from `cluster sum QPS`; `Feign error count` differs from `HTTP 5xx` if decoders do not throw. Align measurement points and labels before comparing.
 
-## 24. Bảo mật: Nacos rules, Dashboard command port và API authentication
+## 24. Security: Nacos Rules, Dashboard Command Port, and API Authentication
 
-### 24.1. Các bề mặt quyền cần bảo vệ
+### 24.1. Permission Surfaces to Protect
 
-| Tài nguyên | Quyền/chính sách | Lỗ hổng thường gặp |
+| Resource | Policy / Permission | Common Vulnerability |
 | --- | --- | --- |
-| **Sentinel Dashboard** | Chỉ private network/bastion, authn/authz phù hợp | Dashboard public cho mọi người chỉnh limit |
-| **Sentinel command port (mặc định 8719)** | Chỉ Dashboard/authorized control plane truy cập | Port mở Internet → người lạ thay rules local |
-| **Nacos namespace/group/dataId** | Config edit có role và audit; runtime read-only nếu khả thi | Runtime app/admin credentials lộ hoặc sửa rules không review |
-| **ACK Pods/Services** | NetworkPolicy/SG cho intra-VPC; health/admin endpoints riêng | App debug port bị expose qua public ingress |
-| **APIG/ALB/WAF** | TLS, JWT, client identity, rate limits | Tin `X-User-ID` client tự gắn |
-| **RDS/PolarDB/Redis** | Database credentials, VPC/SG, per-service role | Chặn ở caller nhưng DB mở quyền root |
-| **SLS/ARMS** | Masked logs, retention và least privilege | Traces ghi full payment/PII khi circuit OPEN |
-| **Cloud resource APIs** | RAM policies và audit changes | Một service có quyền `AdministratorAccess` không cần thiết |
+| **Sentinel Dashboard** | Private network/bastion only, authn/authz enforced | Public Dashboard letting anyone edit limits |
+| **Sentinel command port (default 8719)** | Accessible only by Dashboard/authorized control plane | Open to Internet → attackers alter local rules |
+| **Nacos namespace/group/dataId** | Role-based audited edits; runtime read-only where possible | Leaked admin credentials or unreviewed edits |
+| **ACK Pods/Services** | NetworkPolicy/SG for intra-VPC; separate health/admin endpoints | App debug ports exposed via public ingress |
+| **APIG/ALB/WAF** | TLS, JWT, client identity, rate limits | Trusting client-supplied `X-User-ID` |
+| **RDS/PolarDB/Redis** | DB credentials, VPC/SG, per-service roles | Caller throttled while DB allows root access |
+| **SLS/ARMS** | Masked logs, retention, least privilege | Traces capturing full payment/PII on OPEN |
+| **Cloud resource APIs** | RAM policies and change audits | Service holding unneeded `AdministratorAccess` |
 
-**Lưu ý:** Sentinel OSS Dashboard không phải một hệ thống phân quyền doanh nghiệp hoàn chỉnh như RAM. Khi cần multi-team quản trị rules, đặt một **approval/config pipeline** ghi versioned Nacos config qua tài khoản dịch vụ có quyền hẹp. RAM bảo vệ tài nguyên Alibaba Cloud; **Nacos auth** và network policies vẫn cần tách biệt theo deployment.
+**Note:** Sentinel OSS Dashboard is not an enterprise IAM system like RAM. For multi-team governance, use an **approval/config pipeline** pushing versioned Nacos configs via a narrowly scoped service account. RAM secures Alibaba Cloud resources; **Nacos auth** and network policies still must be maintained per deployment.
 
-### 24.2. Không dùng `limitApp` hoặc `RequestOriginParser` thay JWT
+### 24.2. Never Replace JWTs with `limitApp` or `RequestOriginParser`
 
-Sentinel `limitApp` giúp phân biệt lưu lượng theo caller identity **đã được tin cậy**. Nếu origin lấy trực tiếp từ `X-Tenant-Id` do client gửi mà không xác thực, kẻ xấu có thể đổi header để né quota. Nên để API Gateway xác thực token, ghi một identity đã kiểm tra vào trusted channel/context, rồi áp rate limiting; resource protection trong service là tuyến phòng thủ thứ hai.
+Sentinel `limitApp` separates traffic by **trusted** caller identity. If origin reads unverified `X-Tenant-Id` headers directly from clients, attackers spoof headers to bypass quotas. Validate tokens at API Gateway, pass verified identity through trusted channels/context, and apply rate limits—service resource protection is the second line of defense.
 
-### 24.3. Kiểm soát người được giảm/tăng limit
+### 24.3. Controlling Who Can Lower or Raise Limits
 
-Một thay đổi rule từ `count=60` thành `count=0` có thể **tắt đường gọi**; từ 60 lên 100.000 có thể **mở cửa cho overload**. Cả hai là thay đổi production mang rủi ro cao. Cần:
+Changing a rule from `count=60` to `count=0` **cuts off traffic**; raising 60 to 100,000 **invites overload**. Both are high-risk production changes requiring:
 
-1. Change request có resource, current/new threshold, thời gian áp dụng và lý do.
-2. Kiểm tra **impact đến RDS/payments/tenant fairness**, không chỉ traffic từ một Pod.
-3. Canary, metrics và rollback.
-4. Audit người thực hiện, config version/hash, promotion từ staging.
-5. Phân quyền tách **viewer**, **editor** và **approver**, không đưa quyền sửa tất cả Nacos rules cho developer service account.
+1. Change requests naming resource, old/new thresholds, effective window, and rationale.
+2. Impact review on **RDS/payments/tenant fairness**, not just one Pod's traffic.
+3. Canary, metrics, and rollback.
+4. Operator audit, config version/hash, and staging promotion.
+5. Separation of **viewer**, **editor**, and **approver**—never give developer service accounts blanket edit access across all Nacos rules.
 
-### 24.4. Nhất quán với dữ liệu nhạy cảm
+### 24.4. Handling Sensitive Data Consistently
 
-Một log `CircuitOpen paymentAuthorization for customer 123` có thể đủ để debug, nhưng **không** ghi card PAN, credential, signed URLs, email raw hoặc user token. Nếu cần phân tích theo user/tenant, dùng hash/opaque identifier có policy và retention phù hợp. Hạn chế trace labels có cardinality lớn và PII.
+A log entry `CircuitOpen paymentAuthorization for customer 123` may aid debugging, yet **never** log card PANs, credentials, signed URLs, raw emails, or user tokens. Use opaque/hashed identifiers with retention policies for per-user/tenant analysis, and avoid high-cardinality PII trace labels.
 
-## 25. FinOps: guardrails giúp giảm chi phí nhưng cũng có thể làm mất doanh thu
+## 25. FinOps: Guardrails Lower Infra Costs Yet Can Cost Revenue
 
-### 25.1. Những nguồn chi phí của một hệ microservices
+### 25.1. Microservices Cost Drivers
 
-| Nhóm phí | Có liên quan thế nào đến Sentinel? |
+| Cost Category | How It Relates to Sentinel |
 | --- | --- |
-| ACK/ECS/ECI compute | Flow control có thể giảm CPU/threads khi burst; vẫn trả compute đã cấp |
-| RDS/PolarDB compute/IO/storage | Giảm calls/locks vào DB quá tải có thể giảm IO spike và lỗi |
-| APIG/ALB/WAF | Edge rate limiting có phí request/traffic theo edition; Sentinel local không thay mức bill edge |
-| Nacos managed/MSE | Config center cluster, watch/availability và resource quota |
-| SLS/ARMS/CloudMonitor | Ghi metrics/traces/error logs, storage/retention; tránh log mỗi blocked request với full stack |
-| RocketMQ/SMQ | Async overflow design có broker storage, requests, retries và DLQ |
-| Network/egress | Cross-Region/VPC/public endpoint, failed/retried calls có thể tăng truyền |
-| Third-party payment/API | Quota/rate limiting ngăn vượt cam kết và retry charges |
-| Operational cost | Incident, investigation và test/rollout complexity |
+| ACK/ECS/ECI compute | Flow control curbs CPU/thread spikes; provisioned compute still bills |
+| RDS/PolarDB compute/IO/storage | Shedding DB overload reduces IO spikes and failures |
+| APIG/ALB/WAF | Edge rate limiting bills by requests/traffic per edition; local Sentinel does not reduce edge billing |
+| Managed MSE Nacos | Config center cluster, watches/availability, and quotas |
+| SLS/ARMS/CloudMonitor | Metric/trace/log ingestion and retention; avoid logging full stack traces per blocked call |
+| RocketMQ/SMQ | Async overflow incurs broker storage, requests, retries, and DLQ costs |
+| Network/egress | Cross-Region/VPC/public transfers; failed/retried calls add bytes |
+| Third-party payment/APIs | Quotas/rate limits prevent overage charges and retry fees |
+| Operational cost | Incidents, debugging, and test/rollout complexity |
 
-**Sentinel OSS không thu tiền trên mỗi `FlowRule`**, nhưng Pod CPU/memory, Dashboard/Nacos/service networking và việc triển khai vận hành có chi phí. Đừng chọn rule sao cho chỉ giảm chi phí hạ tầng mà chặn **giao dịch hợp lệ** và làm giảm tỷ lệ chuyển đổi.
+**OSS Sentinel charges nothing per `FlowRule`**, yet Pod CPU/memory, Dashboard/Nacos networking, and operations carry real costs. Never tune limits purely to slash infra bills at the cost of blocking **valid transactions** and hurting conversion.
 
-### 25.2. Ví dụ lượng requests đã bảo vệ
+### 25.2. Protected Request Volume Example
 
 ```text
 Flash sale load                        4,000 incoming requests/s
@@ -1250,42 +1250,42 @@ Gateway admits                        2,000 requests/s
 Orders local Sentinel sum admits       800 requests/s
 Inventory DB sustainable budget        650 queries/s
 
-Nếu 1 admitted HTTP call ≈ 1 inventory query:
-  800 > 650: Sentinel rules vẫn quá rộng.
-Nếu 30% requests hit cache:
+If 1 admitted HTTP call ≈ 1 inventory query:
+  800 > 650: Sentinel rules are still too wide.
+If 30% requests hit cache:
   800 × 70% ≈ 560 inventory queries/s
-  có thể dưới budget, nếu cache hit ratio giữ được.
+  may fit budget, if cache hit ratio holds.
 ```
 
-Đây là **số giả lập**. Không thiết kế threshold chỉ dựa vào cache hit ở lab khi production hot keys/TTL khác. Sử dụng measurements thật và giữ headroom. `blockCount` có thể là **một chỉ số bảo vệ thành công**, nhưng cần đặt cạnh orders lost, retry loops và refund incidents.
+These are **synthetic figures**. Never size production thresholds purely from lab cache hit rates when production hot keys/TTLs differ. Use real measurements with headroom. `blockCount` shows **protection working**, yet must sit beside lost orders, retry loops, and refund metrics.
 
-### 25.3. Scale-out vs nâng limit
+### 25.3. Scale-Out vs. Raising Limits
 
-Khi traffic tăng, có ít nhất ba phương án:
+When traffic climbs, consider three options:
 
-1. **Thêm Pods** nếu Orders CPU là bottleneck và downstream còn capacity, HPA/Cluster Autoscaler đủ nhanh.
-2. **Tối ưu code/cache/DB** nếu mỗi request tạo 20 queries hoặc long transactions; nâng Sentinel limit chỉ làm DB bận hơn.
-3. **Chuyển background work sang queue** nếu nghiệp vụ không cần kết quả đồng bộ, dùng `202`/operation status thay vì giữ threads.
+1. **Add Pods** if Orders CPU is the bottleneck, downstream has spare capacity, and HPA/Cluster Autoscaler reacts fast enough.
+2. **Optimize code/cache/DB** if each request fires 20 queries or long transactions; raising Sentinel limits only hammers the DB harder.
+3. **Offload background work to queues** if synchronous replies aren't needed, returning `202`/job status instead of holding threads.
 
-So sánh theo **total cost per successful business operation**, p95/p99 và error budget, không chỉ cost per request. Một request bị block tại edge vẫn có chi phí client/network nhưng tránh expensive downstream work.
+Evaluate by **total cost per successful business operation**, p95/p99, and error budgets—not cost per raw request. An edge-blocked request still incurs minor client/network cost yet spares expensive downstream work.
 
-### 25.4. Rule changes cần đo doanh thu và tỷ lệ thành công
+### 25.4. Measure Revenue and Success Rate on Every Rule Change
 
-Nếu tăng QPS limit từ 100 lên 200 làm 5xx tăng từ 0.1% lên 8%, total success có thể giảm và chi phí retries tăng. Nếu giảm limit từ 100 về 10 làm p99 khỏe nhưng chặn 90% orders, cũng không đạt business goal. Tối ưu một **Pareto frontier** giữa availability, latency, user experience, overload risk và cost.
+Raising a QPS cap from 100 to 200 might push 5xx from 0.1% to 8%, lowering total completions and raising retry costs. Dropping 100 to 10 keeps p99 spotless while rejecting 90% of orders. Optimize along the **Pareto frontier** balancing availability, latency, UX, overload risk, and cost.
 
-## 26. Troubleshooting: Sentinel không chặn, chặn sai hoặc circuit không mở
+## 26. Troubleshooting: Sentinel Not Blocking, Overblocking, or Failing to Open Circuit
 
-### 26.1. Cây chẩn đoán
+### 26.1. Diagnostic Tree
 
 ```mermaid
 flowchart TD
-    S["Rule chưa cho kết quả mong muốn"] --> A{"Resource name hiện trong metrics?"}
-    A -->|Không| RES["Check instrumentation, proxy, URL normalization, traffic"]
-    A -->|Có| B{"Effective rule đã load vào Pod?"}
-    B -->|Không| CFG["Check Nacos DataId/namespace/parse/auth/network"]
-    B -->|Có| C{"Test thật vượt threshold?"}
-    C -->|Không| RATE["Check per-Pod QPS, sample window, HPA/traffic split"]
-    C -->|Có| D{"Flow hoặc Degrade?"}
+    S["Rule not behaving as expected"] --> A{"Resource name shown in metrics?"}
+    A -->|No| RES["Check instrumentation, proxy, URL normalization, traffic"]
+    A -->|Yes| B{"Effective rule loaded into Pod?"}
+    B -->|No| CFG["Check Nacos DataId/namespace/parse/auth/network"]
+    B -->|Yes| C{"Actual test load exceeds threshold?"}
+    C -->|No| RATE["Check per-Pod QPS, sample window, HPA/traffic split"]
+    C -->|Yes| D{"Flow or Degrade?"}
     D -->|Flow| FLOW["QPS vs thread count, behavior, context/origin"]
     D -->|Degrade| DEG["error tracing, minRequestAmount, statIntervalMs, timeWindow"]
     FLOW --> E["Check handler HTTP status, blocked metrics"]
@@ -1293,54 +1293,54 @@ flowchart TD
     E --> F["Canary fix, re-test and business reconciliation"]
 ```
 
-### 26.2. Bảng triệu chứng và nguyên nhân
+### 26.2. Symptom and Cause Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hành động |
+| Symptom | Possible Cause | Action |
 | --- | --- | --- |
-| `@SentinelResource` không có tác dụng | Gọi method bằng `this`, bean tự new, thiếu AOP integration | Gọi từ bean khác qua proxy, test explicit entry |
-| Dashboard không thấy application | Không có traffic/heartbeat, sai Dashboard addr, Pod IP, port 8719 | Kiểm app logs, network, heartbeat, resource calls |
-| Pod restart rồi mất limit | Dashboard rule chỉ in-memory | Nacos datasource hoặc last-known-good config |
-| Nacos rule không load nhưng Pod Ready | DataId/group/namespace sai, JSON parse/auth error | Check datasource logs/effective rules, alert startup drift |
-| Limit 60 QPS nhưng cluster nhận 300 | Rule local, có 5 Pods | Tính per-instance vs global, APIG/cluster tokens |
-| Limit 60 QPS mà một Pod chỉ nhận 20 | Gateway/HPA load distribution, traffic không tới resource | Inspect instance QPS/route chain |
-| `FlowException` tăng khi dependency khỏe | QPS cap quá chặt, warm-up/rate limiter | Load test threshold, adjust với approval |
-| `DegradeRule` không mở khi HTTP 500 | ErrorDecoder không ném exception / Tracer không ghi | Đo exception stats, sửa instrumentation |
-| Circuit không mở khi chỉ có 3 requests | `minRequestAmount=20`, window quá ngắn | Tăng test volume, không giảm min blindly |
-| Circuit mở liên tục vì `400` | Business validation bị tính thành infra error | Exclude/handle business exceptions correctly |
-| Circuit OPEN rồi không thấy hồi phục | Probe failed, downstream vẫn chậm, timeout mismatch | Check half-open probes + dependent service health |
-| `Fallback` bị gọi thay blockHandler | Handler signature sai, rule không thuộc resource đó | Kiểm `blockHandler` params/return và annotation |
-| Client nhận HTTP 200 dù DB lỗi | Fallback fabricate business data | Trả UNKNOWN/503, audit affected orders |
-| Feign không được bảo vệ | `feign.sentinel.enabled` chưa bật, BOM mismatch | Verify adapter, resource names, client call |
-| Gateway không có route limit | Sai routeId/adapter/WebFlux version | GatewayFlowRule và GatewayFilter wiring |
-| Hot SKU vẫn làm nghẽn DB | Chỉ limit toàn route, không param-flow | ParamFlowRule/DB lock/cache, bảo vệ write path |
-| HPA scale lên nhưng DB bị quá tải | Local limits nhân số replicas | Global quota/gateway/backpressure/downstream admission |
-| Chaos test khiến nhiều 429/503 hơn nhưng p99 giảm | Load shedding đang có hiệu quả | So accepted success rate và business outcome |
+| `@SentinelResource` has no effect | Self-invocation via `this`, unmanaged `new` bean, missing AOP | Call through another Spring bean proxy; test explicit entry |
+| Dashboard misses the app | Zero traffic/heartbeats, wrong Dashboard addr, Pod IP, port 8719 | Check app logs, network, heartbeats, resource calls |
+| Pod restart loses limits | Dashboard rules were in-memory only | Configure Nacos datasource or last-known-good config |
+| Pod Ready yet Nacos rules missing | Wrong DataId/group/namespace, JSON parse/auth error | Check datasource logs/effective rules; alert on load errors |
+| Limit 60 QPS yet cluster takes 300 | Local per-Pod rule across 5 Pods | Account for per-instance vs. global; use APIG/cluster tokens |
+| Limit 60 QPS yet one Pod stops at 20 | Skewed gateway/HPA load or traffic misses resource | Inspect per-instance QPS/route chains |
+| `FlowException` spikes while dependency healthy | QPS cap too tight, warm-up/rate limiter | Load-test thresholds and adjust with approval |
+| `DegradeRule` stays CLOSED on HTTP 500 | `ErrorDecoder` doesn't throw / `Tracer` missing | Check exception stats and fix instrumentation |
+| Circuit stays CLOSED after 3 requests | `minRequestAmount=20` or window too short | Increase test volume; do not blindly drop min |
+| Circuit trips constantly on `400` | Business validations counted as infra errors | Exclude/handle business exceptions properly |
+| Circuit stays OPEN without recovering | Probe fails, slow downstream, timeout mismatch | Inspect half-open probes and downstream health |
+| `fallback` runs instead of `blockHandler` | Wrong handler signature or rule on different resource | Check `blockHandler` args/return type and annotation |
+| Client gets HTTP 200 despite DB down | Fallback fabricates stock/business data | Return UNKNOWN/503; audit affected orders |
+| Feign calls unprotected | `feign.sentinel.enabled` off or BOM mismatch | Verify adapter, resource names, and calls |
+| Gateway lacks route limits | Wrong `routeId`/adapter/WebFlux version | Check `GatewayFlowRule` and `GatewayFilter` wiring |
+| Hot SKU still overloads DB | Only route-level limit, no param-flow | Add `ParamFlowRule`/DB locks/cache; guard writes |
+| HPA scales up yet DB saturates | Local limits multiply by replica count | Use global quotas/gateway/backpressure/admission |
+| Chaos test raises 429/503 while p99 drops | Load shedding is working as intended | Compare accepted success rate and business outcomes |
 
-### 26.3. Runbook: dependency lỗi làm circuit OPEN
+### 26.3. Runbook: Dependency Failure Opens Circuit
 
-1. Xác định **resource name, instance/Pod, DegradeRule version, strategy và threshold**.
-2. Lấy sample `HTTP 5xx`, traceId, Feign/client error, source RDS/Inventory metrics trong interval.
-3. Phân biệt **slow** do network/DB locks/GC với **error** do code/schema/credentials. Không nới breaker nếu downstream chưa khỏe.
-4. Xác nhận `timeWindow`, Half-open probes, SLO của caller, HTTP return codes.
-5. Nếu payment outcome ambiguous, **query provider/ledger theo idempotency key**, không tự retry charge với key mới.
-6. Sửa upstream/downstream nguyên nhân (pool, query, failover, config); canary traffic an toàn và quan sát CLOSED.
-7. Khi đã khỏe, điều chỉnh threshold/timeout/retry budget theo dữ liệu, publish Nacos config version được phê duyệt.
-8. Lưu incident timeline, affected request count, business correctness reconciliation và follow-up tests.
+1. Identify **resource name, instance/Pod, `DegradeRule` version, strategy, and thresholds**.
+2. Pull sample `HTTP 5xx`, `traceId`, Feign/client errors, and source RDS/Inventory metrics for the window.
+3. Separate **slowness** (network/DB locks/GC) from **errors** (code/schema/credentials). Never widen breakers before downstream recovers.
+4. Verify `timeWindow`, half-open probes, caller SLOs, and HTTP status codes.
+5. For ambiguous payment outcomes, **query the provider/ledger by idempotency key**—never retry with a new key.
+6. Fix root causes (pools, queries, failover, config), canary traffic safely, and observe transition to `CLOSED`.
+7. Once healthy, tune thresholds/timeouts/retry budgets with data and publish an approved Nacos config version.
+8. Document timeline, affected request count, business reconciliation, and follow-up tests.
 
-### 26.4. Runbook: bị over-block sau rolling deploy
+### 26.4. Runbook: Overblocking After Rolling Deploy
 
-1. So sánh rules trước/sau, Pod count/HPA và warm-up settings.
-2. Kiểm HPA scale xuống/CPU, cold start, Nacos effective rule trên từng Pod và resource names.
-3. Xác nhận 429 từ APIG hay Sentinel, không nhầm WAF/security blocks.
-4. Nếu threshold quá chặt, rollback rule Nacos về last-known-good theo approval; không xóa hết safeguards trong production.
-5. Canary re-test throughput, RDS IO/connection pool, p99, valid business success.
-6. Đánh giá có phải tăng capacity thật hoặc chuyển workloads async thay vì chỉ nâng limit.
+1. Diff rules before/after, Pod counts/HPA, and warm-up settings.
+2. Check HPA scale-down/CPU, cold starts, Nacos effective rules per Pod, and resource names.
+3. Distinguish APIG 429 vs. Sentinel 429 vs. WAF/security blocks.
+4. If thresholds are too tight, roll back Nacos rules to last-known-good with approval; never strip all production safeguards.
+5. Canary re-test throughput, RDS IO/pools, p99, and valid business completions.
+6. Assess whether genuine capacity additions or async offloading are required rather than just bumping limits.
 
-## 27. Bài thực hành: bảo vệ Orders trước flash sale và Inventory outage
+## 27. Lab: Protecting Orders Against Flash Sales and Inventory Outages
 
-### 27.1. Phạm vi lab và tài nguyên
+### 27.1. Lab Scope and Resources
 
-Sử dụng **sandbox Alibaba Cloud** có quyền và ngân sách được duyệt; nếu không có quyền tạo tài nguyên cloud, dùng Spring Boot chạy local với Nacos local/mock Inventory nhưng **không tuyên bố kết quả đã đo trên ACK/Alibaba Cloud**.
+Use an **authorized Alibaba Cloud sandbox** with approved budget; without cloud permissions, run Spring Boot locally with local Nacos/mock Inventory—**never claim results measured on ACK/Alibaba Cloud**.
 
 ```text
 Language/Framework:       Java 17+, Spring Boot 3.5.x (example)
@@ -1349,27 +1349,27 @@ Application A:            orders-sentinel-lab (port 8081)
 Application B:            inventory-mock-lab (port 8082)
 Rule datasource:          Nacos lab namespace, orders-flow/degrade.json
 Observability:            Sentinel Dashboard private, SLS/metrics optional
-Deployment:               1 Pod → 2 Pods (ACK lab) hoặc 1 → 2 local processes
+Deployment:               1 Pod → 2 Pods (ACK lab) or 1 → 2 local processes
 Dependency:               RDS MySQL mock/safe dataset, no real payments
 Optional:                 Cloud-native API Gateway/ALB private route
 Traffic generator:        k6/JMeter/wrk/hey against lab endpoint only
 Cost guard:               cap replicas, request rate, duration and cleanup
 ```
 
-**Không load test** Internet endpoints, production RDS/PolarDB hoặc payment partner thật. Dữ liệu SKU/Order ID hoàn toàn giả lập; nếu mô phỏng slow dependency, dùng mock delay có bounded duration, không làm treo services do người khác đang sử dụng.
+**Never load-test** public Internet endpoints, production RDS/PolarDB, or real payment partners. Use synthetic SKU/Order IDs; for slow-dependency simulation, bound mock delays so shared services never hang.
 
-### 27.2. Chuẩn bị Orders app và resource protection
+### 27.2. Preparing the Orders App and Resource Protection
 
-1. Tạo Spring Boot app từ BOM mục 13 và `spring-cloud-starter-alibaba-sentinel`.
-2. Định nghĩa `InventoryQueryService.findStock(sku)` có `@SentinelResource("inventoryQuery")`, `blockHandler` và `fallback` đúng chữ ký như mục 14.
-3. Controller `GET /v1/inventory/{sku}` gọi bean service qua Spring proxy, map `OK→200`, `RATE_LIMITED→429`, `CIRCUIT_OPEN/DEPENDENCY_FAILED→503`.
-4. Implement mock Inventory `GET /internal/inventory/{sku}` có chế độ `healthy`, `slow`, `errors` bằng **một config lab có quyền**; không dùng route ẩn không bảo mật trong production.
-5. Gán `InventoryClient` timeout cố định, connection pool nhỏ, exception decoder cho 5xx; không tự retry mọi errors.
-6. Gửi request qua endpoint một lần và kiểm service/HTTP có thông tin status đúng, không có `null` bị hiểu là zero stock.
+1. Create a Spring Boot app using the Section 13 BOM and `spring-cloud-starter-alibaba-sentinel`.
+2. Define `InventoryQueryService.findStock(sku)` with `@SentinelResource("inventoryQuery")`, `blockHandler`, and `fallback` signatures matching Section 14.
+3. Controller `GET /v1/inventory/{sku}` calls the service bean through the Spring proxy, mapping `OK→200`, `RATE_LIMITED→429`, `CIRCUIT_OPEN/DEPENDENCY_FAILED→503`.
+4. Implement mock Inventory `GET /internal/inventory/{sku}` supporting `healthy`, `slow`, and `errors` modes controlled via **an authorized lab config**; never ship insecure hidden modes to production.
+5. Configure fixed `InventoryClient` timeouts, small connection pool, and 5xx exception decoding; do not blindly retry all errors.
+6. Send one test request and verify status fields so `null` is never treated as zero stock.
 
-### 27.3. Nhiệm vụ A — QPS limit và HTTP 429
+### 27.3. Task A — QPS Limit and HTTP 429
 
-Trên **lab Nacos**, tạo `orders-flow.json`:
+In **lab Nacos**, create `orders-flow.json`:
 
 ```json
 [
@@ -1384,14 +1384,14 @@ Trên **lab Nacos**, tạo `orders-flow.json`:
 ]
 ```
 
-Bật traffic khoảng **15 requests/s** vào **một instance** trong 30 giây, với mock dependency luôn trả 200. Kỳ vọng:
+Send ~**15 requests/s** to **one instance** for 30 seconds while mock dependency returns 200. Expected:
 
-- `passQps` quanh ngưỡng, một phần requests vượt ngưỡng bị `FlowException` và map thành **429**.
-- Tỷ lệ chặn không chính xác 66,7% ở mọi second do timing/statistics, request distribution và load generator; đánh giá theo timeseries.
-- Inventory mock và HTTP client pool không bị quá tải.
-- `blockHandler` chạy mà `fallback` không thay thế với `FlowException`.
+- `passQps` hovers near the limit; excess hits `FlowException` mapped to **429**.
+- Exact block ratio will not equal 66.7% every second due to windowing, arrival jitter, and generator timing; evaluate over time series.
+- Inventory mock and HTTP client pools stay healthy.
+- `blockHandler` runs on `FlowException` instead of `fallback`.
 
-Ví dụ **k6 script minh họa**, chỉ chạy trong môi trường được phê duyệt:
+Illustrative **k6 script**—run only in authorized environments:
 
 ```javascript
 import http from 'k6/http';
@@ -1417,21 +1417,21 @@ export default function () {
 }
 ```
 
-Lưu ý với k6 versions mới, các options về VUs/RPS/scenarios thay đổi theo executor; khi cần **đúng 15 RPS** nên dùng `constant-arrival-rate` executor và cấu hình `rate/timeUnit/preAllocatedVUs` phù hợp. Trường hợp mục tiêu của lab là kiểm rule đơn giản, lệnh trên đủ minh họa **traffic cap**, không phải phép đo khoa học chính xác throughput. Trong production không đặt SLO p99 bao gồm cả intentional 429 mà không phân lớp results.
+Note for newer k6 versions: VUs/RPS options vary by executor; for **exact 15 RPS**, use the `constant-arrival-rate` executor with tuned `rate`/`timeUnit`/`preAllocatedVUs`. For a simple lab cap test, the script above suffices—not a scientific throughput benchmark. In production, separate intentional 429s when reporting p99 SLOs.
 
-### 27.4. Nhiệm vụ B — Concurrent calls
+### 27.4. Task B — Concurrent Calls
 
-1. Thay flow JSON trên lab thành `grade=0, count=3`, nghĩa là tối đa **3 entries đồng thời trên instance**.
-2. Chuyển mock Inventory sang `slow=500ms`, tạo 10 requests gần cùng lúc.
-3. Kỳ vọng chỉ một số entries đang thực thi, phần vượt concurrent threshold bị block, ngay cả khi QPS trung bình không quá cao.
-4. Đo `activeThread`/inflight và HTTP status 429, xác nhận không có nhiều hơn 3 downstream calls đồng thời **trong phạm vi resource đã instrument**.
-5. Sau thí nghiệm trả lại grade QPS trước khi bật thử circuit.
+1. Update lab flow JSON to `grade=0, count=3` (max **3 concurrent entries per instance**).
+2. Switch mock Inventory to `slow=500ms` and fire 10 nearly simultaneous requests.
+3. Expect at most 3 entries executing while excess gets blocked, even at modest average QPS.
+4. Measure `activeThread`/in-flight counts and HTTP 429s, confirming no more than 3 concurrent downstream calls **within the instrumented resource**.
+5. Reset grade back to QPS before testing circuits.
 
-**Lưu ý:** `FLOW_GRADE_THREAD` là một dạng semaphore limit Sentinel, không có nghĩa ứng dụng chỉ tạo 3 JVM threads; HTTP request có thể dùng các threads cho logic khác ngoài resource.
+**Note:** `FLOW_GRADE_THREAD` is a Sentinel semaphore cap, not a cap limiting the JVM to 3 threads; HTTP requests can use other threads outside the resource.
 
-### 27.5. Nhiệm vụ C — Circuit breaker theo slow request ratio
+### 27.5. Task C — Circuit Breaker by Slow Request Ratio
 
-Cập nhật `orders-flow.json` thành rule thông thoáng/không bị chặn trong lab, và `orders-degrade.json`:
+Update `orders-flow.json` to a non-blocking high threshold for the lab, and `orders-degrade.json`:
 
 ```json
 [
@@ -1447,73 +1447,73 @@ Cập nhật `orders-flow.json` thành rule thông thoáng/không bị chặn tr
 ]
 ```
 
-Với DegradeRule 1.8.x: `grade=0` là **slow request ratio**, `count=300` là RT threshold **300 ms**, `slowRatioThreshold=0.6` là 60%. Đặt Inventory mock trả lời **700–900 ms** cho 80% requests trong 10 giây với số calls đủ mẫu. Quan sát:
+In DegradeRule 1.8.x: `grade=0` is **slow request ratio**, `count=300` is the **300 ms** RT threshold, and `slowRatioThreshold=0.6` is 60%. Set mock Inventory to **700–900 ms** for 80% of requests over 10 seconds with enough samples. Observe:
 
-1. Trước đủ `minRequestAmount`, breaker chưa đủ điều kiện thống kê.
-2. Khi ratio vượt threshold, circuit **OPEN** và calls mới bị `DegradeException`/503 mà không gọi mock.
-3. Đợi **timeWindow** rồi kiểm **HALF_OPEN probe**; nếu mock vẫn slow, circuit có thể OPEN lại.
-4. Trả mock về healthy 30–50 ms, đợi probe thành công và circuit **CLOSED**.
-5. Log trạng thái từ `EventObserverRegistry` hoặc Dashboard/metrics. Ghi P99 trước/giữa/sau failure.
+1. Before `minRequestAmount`, the breaker has insufficient statistical samples.
+2. Once the ratio breaches threshold, circuit goes **OPEN** and new calls hit `DegradeException`/503 without calling the mock.
+3. Wait **`timeWindow`** and observe the **`HALF_OPEN` probe**; if the mock stays slow, the circuit re-opens.
+4. Restore mock to healthy 30–50 ms, wait for a successful probe, and observe **`CLOSED`**.
+5. Log transitions from `EventObserverRegistry` or Dashboard/metrics, recording p99 before/during/after failure.
 
-**Không** khẳng định mọi request lập tức OPEN ở request thứ 20; sampling windows, concurrency, completed requests và SDK implementation quyết định thời điểm.
+**Never** claim every run trips on the exact 20th request; sampling windows, concurrency, completion timing, and SDK details determine the exact moment.
 
-### 27.6. Nhiệm vụ D — Error ratio và `exceptionsToIgnore`
+### 27.6. Task D — Error Ratio and `exceptionsToIgnore`
 
-1. Đổi Nacos DegradeRule sang `grade=1,count=0.5,minRequestAmount=20,statIntervalMs=10000,timeWindow=10`.
-2. Mock Inventory trả **HTTP 503** cho khoảng 70% requests, bảo đảm Feign/HTTP client **chuyển 503 thành exception** mà Sentinel đang thống kê.
-3. Kỳ vọng circuit OPEN sau khi đủ samples và error ratio, `fallback` cho lỗi dependency, `blockHandler` cho `DegradeException`.
-4. Khôi phục mock về 200; quan sát HALF_OPEN → CLOSED.
-5. Cho mock trả **business `SKU_NOT_FOUND`** (thường 404 domain error) và đánh dấu `UnknownSkuException` trong `exceptionsToIgnore`; nó **không** nên mở circuit nếu theo business contract đã xác nhận.
-6. Nếu circuit không mở, kiểm HTTP decoder/Tracer và effective rule, **không vội hạ threshold** khi lỗi không được instrument.
+1. Change Nacos DegradeRule to `grade=1, count=0.5, minRequestAmount=20, statIntervalMs=10000, timeWindow=10`.
+2. Make mock Inventory return **HTTP 503** for ~70% of requests, ensuring the Feign/HTTP client **translates 503 into an exception** counted by Sentinel.
+3. Expect circuit `OPEN` once min samples and error ratio trigger, `fallback` on dependency errors, and `blockHandler` on `DegradeException`.
+4. Restore mock to 200; observe `HALF_OPEN → CLOSED`.
+5. Make mock return business **`SKU_NOT_FOUND`** (typically 404 domain error) and list `UnknownSkuException` in `exceptionsToIgnore`; it should **not** trip the circuit per business contract.
+6. If the circuit fails to open, inspect HTTP decoders/`Tracer` and effective rules—**do not drop thresholds blindly** when errors are uninstrumented.
 
-### 27.7. Nhiệm vụ E — Warm-up, uniform rate limiter
+### 27.7. Task E — Warm-Up and Uniform Rate Limiter
 
-- **Warm-up:** cấu hình `controlBehavior=1` (đối với `FlowRule` phiên bản Java minh họa), `warmUpPeriodSec=10`; sau khi nguồn traffic lâu idle, bắt đầu một burst nhỏ và đo passQps tăng dần. So với fast reject baseline.
-- **Uniform queue:** cấu hình `controlBehavior=2`, `maxQueueingTimeMs=100` và QPS count phù hợp; đo waiting time và blocked requests khi request không thể chờ kịp.
-- **Nghiệm thu:** không có HTTP requests bị giữ lâu hơn overall gateway/app deadline mà không được ghi nhận, không dùng memory queue thay thế durable job queues.
-- **Cleanup:** trả behavior về fast reject trước các thử nghiệm khác để không nhầm kết quả.
+- **Warm-up:** set `controlBehavior=1` (per illustrative Java `FlowRule` mapping), `warmUpPeriodSec=10`; after prolonged idle time, send a small burst and measure `passQps` ramping gradually compared to fast-reject baseline.
+- **Uniform queue:** set `controlBehavior=2`, `maxQueueingTimeMs=100`, and an appropriate QPS count; measure wait times and rejections when requests cannot complete within deadline.
+- **Acceptance:** zero HTTP requests held past overall gateway/app deadlines unlogged, and zero reliance on in-memory queues for durable jobs.
+- **Cleanup:** restore fast reject before later tests to prevent skewed results.
 
-Các giá trị `controlBehavior` số là **constant mapping của FlowRule Java**, không phải HTTP/API config; kiểm version thực tế.
+Numeric `controlBehavior` values are **Java `FlowRule` constants**, not generic HTTP configs; verify exact version constants.
 
-### 27.8. Nhiệm vụ F — Hot parameter `skuId`
+### 27.8. Task F — Hot Parameter `skuId`
 
-1. Chọn resource `inventoryBySku`, nhận `skuId` từ endpoint, tạo `ParamFlowRule(paramIdx=0,count=5)`.
-2. Gọi cùng SKU `A100` trên 1 instance nhiều hơn 5 lần/s và xen kẽ các SKU khác.
-3. Xác nhận hotspot `A100` bị block theo threshold, trong khi những SKU ít traffic không bị block chỉ vì `A100`.
-4. Kiểm `EntryType.IN` và `entry.exit(1,skuId)` dùng cùng arguments.
-5. Đánh giá cardinality, memory overhead; không dùng PII làm parameter.
+1. Target resource `inventoryBySku` accepting `skuId` and apply `ParamFlowRule(paramIdx=0, count=5)`.
+2. Call `A100` on 1 instance at >5 req/s mixed with other SKUs.
+3. Confirm hot `A100` throttles at the threshold while low-traffic SKUs remain unaffected.
+4. Verify `EntryType.IN` and `entry.exit(1, skuId)` pass identical arguments.
+5. Evaluate cardinality and memory overhead; never pass PII as parameters.
 
-### 27.9. Nhiệm vụ G — Từ một instance sang nhiều ACK Pods
+### 27.9. Task G — Single Instance to Multiple ACK Pods
 
-1. Với **1 Pod** và `FlowRule QPS=5`, đo passQps/blockQps trên chính Pod.
-2. Scale **2 Pods** trên ACK hoặc chạy 2 processes local, giữ cùng rule Nacos.
-3. Gửi traffic qua load balancer và đo **per-Pod** vs **aggregate** QPS. Kỳ vọng tổng accepted có thể gần gấp đôi nếu load distribution phù hợp.
-4. Nếu yêu cầu toàn hệ tối đa **5 QPS**, giải thích tại sao local rule không đủ; thiết kế APIG/global token limiter.
-5. Tạo network partition giả lập tới Nacos ở **lab** (không production), quan sát Pods còn giữ last known rule hay startup load thất bại; khôi phục network và kiểm rule versions.
-6. Kiểm Pod readiness/transport port 8719 không bị expose Internet.
+1. With **1 Pod** and `FlowRule QPS=5`, measure `passQps`/`blockQps` on that Pod.
+2. Scale to **2 Pods** on ACK (or 2 local processes) sharing the same Nacos rule.
+3. Send traffic through the load balancer and compare **per-Pod** vs. **aggregate** QPS. Total admitted rate roughly doubles when load balances evenly.
+4. If the system requires a strict **5 QPS** global cap, explain why local rules fail and design an APIG/global token limiter.
+5. Simulate a network partition to Nacos in the **lab** (never production); check whether running Pods retain last-known rules or fail startup, then restore networking and verify rule versions.
+6. Confirm Pod readiness and transport port 8719 are never exposed to the Internet.
 
-### 27.10. Nhiệm vụ H — Fallback đúng, không làm sai nghiệp vụ
+### 27.10. Task H — Correct Fallbacks Without Corrupting Business Semantics
 
-Thử ba đường:
+Test three paths:
 
-| Test | Mock outcome | Kết quả yêu cầu |
+| Test | Mock Outcome | Required Result |
 | --- | --- | --- |
-| H1 | Inventory trả 10 available | 200 và `availableQuantity=10` từ source |
+| H1 | Inventory returns 10 available | 200 with `availableQuantity=10` from source |
 | H2 | Sentinel flow block | 429, `RATE_LIMITED`, quantity null/UNKNOWN |
-| H3 | Circuit OPEN/dependency timeout | 503, `CIRCUIT_OPEN` hoặc `DEPENDENCY_FAILED`, không fabricate stock |
+| H3 | Circuit OPEN / dependency timeout | 503, `CIRCUIT_OPEN` or `DEPENDENCY_FAILED`, never fabricate stock |
 
-Với payment giả lập, nếu client timeout sau mock commit, kiểm **idempotency ledger** trước retry; không cho fallback trả `approved=true`. Bài kiểm thử này đánh giá **business correctness**, không chỉ xem request đã được xử lý bằng blockHandler.
+For simulated payments, if the client times out after mock commit, query the **idempotency ledger** before retrying—never return `approved=true` in fallback. This validates **business correctness**, not just `blockHandler` execution.
 
-### 27.11. Nhiệm vụ I — Monitoring/FinOps và rollback rules
+### 27.11. Task I — Monitoring/FinOps and Rule Rollback
 
-1. Thu thập QPS/blockQPS/RT/errors/circuit state ở Sentinel cùng HTTP 429/503, RDS pool/CPU và HPA replicas.
-2. Ghi **Nacos ruleVersion** trước/sau thay đổi, đánh giá diff và effective rule per Pod.
-3. So p99 và valid business success **trước/sau** khi bật protection; không gọi tăng 503 là “thành công” nếu có false block lớn.
-4. Kiểm SLS log sanitization, Sentinel command port network, Nacos write permission.
-5. Thử rollback Nacos về bản last-known-good trong lab; xác nhận các Pods nhận rule và metrics phục hồi.
-6. Ghi các khoản chi phí phát sinh: ACK/ECS, Nacos/MSE, Dashboard, SLS/ARMS, RDS, APIG, load generator; xóa resources khi được phê duyệt.
+1. Collect Sentinel QPS/`blockQps`/RT/errors/circuit state alongside HTTP 429/503, RDS pools/CPU, and HPA replicas.
+2. Record **Nacos `ruleVersion`** before/after changes, inspecting diffs and effective rules per Pod.
+3. Compare p99 and valid business completions **before/after** enabling protection; never celebrate rising 503s if false blocks spike.
+4. Verify SLS log sanitization, Sentinel command port networking, and Nacos write permissions.
+5. Practice rolling Nacos back to last-known-good in the lab and confirm Pods pick up the reverted rules and recover metrics.
+6. Record incurred costs: ACK/ECS, Nacos/MSE, Dashboard, SLS/ARMS, RDS, APIG, load generator; tear down resources once approved.
 
-### 27.12. Biểu mẫu báo cáo thực hành
+### 27.12. Lab Report Template
 
 ```text
 Lab environment/Region/SCA Boot Cloud Sentinel versions:
@@ -1533,162 +1533,155 @@ Nacos outage/drift findings, rule rollback evidence:
 Cost estimates, security checks, incident notes and cleanup:
 ```
 
-**Không khẳng định đã chạy k6, Maven/Gradle, Java hoặc một tài nguyên Alibaba Cloud thật** nếu mới chỉ đọc/viết tài liệu. Các config và kết quả trong bài là **mẫu để học viên tự thực hiện**, cần điều chỉnh theo quota và SDK thực tế.
+**Never claim to have run k6, Maven/Gradle, Java, or real Alibaba Cloud resources** if you only read/wrote docs. Configs and outputs in this lesson are **templates for learners to execute**, adjusted to actual quotas and SDKs.
 
-## 28. Ma trận nghiệm thu và những anti-pattern cần tránh
+## 28. Acceptance Matrix and Anti-Patterns to Avoid
 
-### 28.1. Tiêu chí nghiệm thu
+### 28.1. Acceptance Criteria
 
-| Mã | Chủ đề | Điều kiện PASS |
+| ID | Topic | Passing Condition |
 | --- | --- | --- |
-| T01 | Version compatibility | SCA 2025.x, Spring Cloud/Boot, Sentinel core và adapter khớp BOM |
-| T02 | Resource instrumentation | `inventoryQuery` xuất hiện sau calls thật, tên ổn định |
-| T03 | QPS flow | Requests vượt count trên **một instance** bị giới hạn |
-| T04 | Thread flow | Concurrent entries bị cap mà không cần count QPS cao |
-| T05 | Fast reject | Block nhanh, không giữ thêm requests trong memory queue |
-| T06 | Warm-up | Throughput admitted tăng dần sau cold/idle theo policy |
-| T07 | Uniform queue | Waiting time bounded, không vượt HTTP deadline |
-| T08 | Flow strategies | Phân biệt DIRECT/RELATE/CHAIN và đúng refResource/context |
-| T09 | Origin | Trusted caller identity, không tin raw client header |
-| T10 | Hot parameter | SKU hot bị giới hạn mà SKU ít traffic không bị chặn toàn bộ |
-| T11 | Param entry lifecycle | `entry(...,args)` có `exit(count,args)` tương ứng |
-| T12 | Circuit slow ratio | RT threshold (ms) và `slowRatioThreshold` được hiểu đúng |
-| T13 | Circuit error ratio | `count=0.5` là 50%, đủ min requests/interval |
-| T14 | Circuit error count | `count` đếm lỗi tuyệt đối, không nhầm tỷ lệ |
-| T15 | Time units | `statIntervalMs` tính ms, `timeWindow` tính giây |
-| T16 | CLOSED→OPEN | Circuit mở sau threshold với lỗi/slow thực |
-| T17 | OPEN fail-fast | Requests bị block, không tiếp tục gọi dependency |
-| T18 | HALF_OPEN probe | Probe đánh giá hồi phục, CLOSED sau healthy |
-| T19 | Exception accounting | HTTP 5xx được trace như dependency failure khi phù hợp |
-| T20 | Business error exclusion | `OUT_OF_STOCK`/`PaymentDeclined` không làm circuit mở |
-| T21 | Annotation handler | `blockHandler` nhận `BlockException` đúng signature |
-| T22 | Fallback | `fallback` không biến unknown stock thành stock available |
-| T23 | AOP proxy | Calls qua bean proxy được bảo vệ, self-invocation được nhận biết |
-| T24 | Programmatic entry | Mỗi `SphU.entry` có `exit`, exception trace đúng |
-| T25 | Nacos datasource | FLOW/DEGRADE dataIds và JSON parser load đúng |
-| T26 | Rule persistence | Restart Pod vẫn lấy lại rule bền vững từ Nacos |
-| T27 | Rule consistency | Effective rules/version được xác nhận trên tất cả Pods |
-| T28 | Dashboard | Máy/resource/metrics hiện đúng; hiểu memory-only rule |
-| T29 | OpenFeign | Adapter bật đúng, fallback không mask business state |
-| T30 | Spring Cloud Gateway | GatewayFlowRule áp theo route/ApiDefinition khi có adapter |
-| T31 | Local vs global | Hai Pods local 5 QPS không được báo là cluster max 5 QPS |
-| T32 | Cluster token flow | Hiểu token server/client và fail-to-local behavior |
-| T33 | HTTP status | QPS 429, circuit/dependency 503, timeout không giả business failure |
-| T34 | Downstream safety | RDS/Inventory p99/connections giữ trong budget khi chặn |
-| T35 | Monitoring | Có pass/block/exception/RT/circuit events và business SLO |
-| T36 | Alert/runbook | Xác định nguyên nhân lỗi và rollback rule có approval |
-| T37 | Security | 8719/Dashboard/Nacos edit không expose public, least privilege |
-| T38 | Capacity | HPA replicas được đưa vào tính toán tổng QPS |
-| T39 | FinOps | Đo compute/DB/broker/observability và impact success rate |
-| T40 | Cleanup | Lab resources đã cleanup có kiểm soát, không có thêm phí |
+| T01 | Version compatibility | SCA 2025.x, Spring Cloud/Boot, Sentinel core, and adapters align via BOM |
+| T02 | Resource instrumentation | `inventoryQuery` appears after real calls with a stable name |
+| T03 | QPS flow | Excess requests on **one instance** are throttled |
+| T04 | Thread flow | Concurrent entries capped without needing high QPS |
+| T05 | Fast reject | Rejects promptly without parking requests in memory queues |
+| T06 | Warm-up | Admitted throughput ramps smoothly from cold/idle per policy |
+| T07 | Uniform queue | Wait times bounded within HTTP deadlines |
+| T08 | Flow strategies | Distinguishes DIRECT/RELATE/CHAIN with valid `refResource`/context |
+| T09 | Origin | Uses trusted caller identities, never raw client headers |
+| T10 | Hot parameter | Hot SKU throttles without blocking low-traffic SKUs |
+| T11 | Param entry lifecycle | Every `entry(..., args)` pairs with matching `exit(count, args)` |
+| T12 | Circuit slow ratio | RT threshold (ms) and `slowRatioThreshold` configured accurately |
+| T13 | Circuit error ratio | `count=0.5` means 50%, with sufficient min requests/interval |
+| T14 | Circuit error count | `count` tracks absolute errors, not a ratio |
+| T15 | Time units | `statIntervalMs` in ms, `timeWindow` in seconds |
+| T16 | `CLOSED→OPEN` | Opens past threshold on real errors/slow calls |
+| T17 | `OPEN` fail-fast | Requests block without hitting downstream |
+| T18 | `HALF_OPEN` probe | Probes evaluate recovery and return `CLOSED` when healthy |
+| T19 | Exception accounting | HTTP 5xx traced as dependency failure where appropriate |
+| T20 | Business error exclusion | `OUT_OF_STOCK`/`PaymentDeclined` do not open circuits |
+| T21 | Annotation handler | `blockHandler` takes `BlockException` with matching signature |
+| T22 | Fallback | `fallback` never turns unknown stock into available stock |
+| T23 | AOP proxy | Bean proxy intercepts calls; self-invocation gaps recognized |
+| T24 | Programmatic entry | Every `SphU.entry` pairs with `exit` and proper error tracing |
+| T25 | Nacos datasource | FLOW/DEGRADE Data IDs and JSON parsers load cleanly |
+| T26 | Rule persistence | Pod restarts retain rules persistently from Nacos |
+| T27 | Rule consistency | Effective rules/versions verified across all Pods |
+| T28 | Dashboard | Machines/resources/metrics visible; memory-only caveat understood |
+| T29 | OpenFeign | Adapter enabled; fallback never masks business state |
+| T30 | Spring Cloud Gateway | `GatewayFlowRule` applied by route/`ApiDefinition` with adapter |
+| T31 | Local vs. global | 2 Pods at 5 QPS local never mislabeled as 5 QPS cluster-wide |
+| T32 | Cluster token flow | Token server/client and fail-to-local trade-offs understood |
+| T33 | HTTP status | QPS 429, circuit/dependency 503, timeouts not faked as business failures |
+| T34 | Downstream safety | RDS/Inventory p99/connections stay within budget under load |
+| T35 | Monitoring | Tracks pass/block/exception/RT/circuit events and business SLOs |
+| T36 | Alerts/runbooks | Isolates root causes and rolls back rules with approval |
+| T37 | Security | 8719/Dashboard/Nacos write unexposed publicly; least privilege |
+| T38 | Capacity | HPA replicas factored into aggregate QPS |
+| T39 | FinOps | Evaluates compute/DB/broker/observability costs and conversion impact |
+| T40 | Cleanup | Lab resources cleaned up safely without lingering charges |
 
-### 28.2. Anti-pattern và hậu quả
+### 28.2. Anti-Patterns and Consequences
 
-| Anti-pattern | Hậu quả | Cách đúng hơn |
+| Anti-Pattern | Consequence | Better Approach |
 | --- | --- | --- |
-| Đặt `@SentinelResource` rồi tưởng đã có QPS rule | Không có rule nên không chặn | Định danh resource và nạp FlowRule riêng |
-| Cùng class gọi `this.findStock()` | AOP proxy có thể bị bypass | Gọi qua Spring bean hoặc explicit entry |
-| `FlowRule count=100` trên 10 Pods và gọi đó là global 100 QPS | Có thể cho tới ~1.000 QPS | APIG/cluster token flow/central quota |
-| Dùng `DegradeRule` thay `timeout` | HTTP calls vẫn có thể treo tới timeout client | Deadline/timeout + circuit |
-| Dùng `count=500` cho error ratio | Sai đơn vị; rule không còn đúng | Dùng 0–1 cho error ratio |
-| Dùng `statIntervalMs=10` vì muốn 10 giây | Cửa sổ chỉ 10 ms, dễ sai thống kê | Đặt 10000 ms cho 10 giây |
-| Hạ `minRequestAmount` về 1 để “circuit chắc chắn mở” | Flapping/false positives khi ít calls | Cân bằng sample size và traffic thật |
-| Tính tất cả business `4xx` vào error ratio | Circuit OPEN vì user nhập sai | Error classification và exclusions |
-| `fallback` trả stock=100 khi Inventory down | Oversell và dữ liệu sai | UNKNOWN/503 hoặc cached stale có marker |
-| Payment timeout rồi fallback `approved=true` | Double charge/đơn hàng sai | Query provider ledger bằng idempotency key |
-| Retry mọi 429/503 lập tức | Retry storm, vô hiệu load shedding | Capped backoff + jitter và retry budget |
-| Chỉ cấu hình rules trên Dashboard | Pod restart mất rules | Persistent Nacos datasource |
-| Dashboard và Nacos cùng là nguồn rules, không rõ precedence | Rule drift hoặc overwrite | Một source of truth, change pipeline |
-| Nacos rule không load nhưng readiness vẫn xanh | Không có protection trên Pod mới | Validate effective rules/config health |
-| Public command port 8719 | Người ngoài có thể thay rules/đọc trạng thái | Private network + auth/ACL |
-| `limitApp` dựa vào header client tự ghi | Caller né quota, bypass policy | Identity đáng tin từ APIG/token |
-| Tăng Pod vô hạn để giảm 429 | Gây bão kết nối tới RDS | Rate limit theo downstream budget |
-| Giữ HTTP request trong rate limiter vài phút | Gateway timeout, memory queue mất khi restart | Durable queue + `202` |
-| Coi giảm p99 sau block là đủ thành công | Có thể block 90% customers | So accepted success, conversion và SLO |
-| Load test Production payment provider | Tác động người dùng, phí và giao dịch thật | Mock/staging with clear rate/cost caps |
+| Adding `@SentinelResource` assuming QPS limit is active | Zero rules exist, nothing blocks | Name resource and load `FlowRule` separately |
+| Calling `this.findStock()` inside same class | AOP proxy bypassed | Call via Spring bean or explicit entry |
+| Setting `FlowRule count=100` on 10 Pods calling it global 100 QPS | Admits ~1,000 QPS | APIG / cluster token flow / central quota |
+| Using `DegradeRule` instead of `timeout` | HTTP calls still hang until client timeout | Combine deadlines/timeouts + circuit breakers |
+| Setting `count=500` for error ratio | Wrong unit; broken rule | Use 0–1 for error ratio |
+| Setting `statIntervalMs=10` wanting 10 seconds | 10 ms window causes noisy stats | Set `10000` ms for 10 seconds |
+| Dropping `minRequestAmount` to 1 "so circuit definitely opens" | Flapping/false positives on low traffic | Balance sample size with real traffic |
+| Counting all business `4xx` in error ratio | Circuit opens from invalid user input | Classify errors and exclude business rejections |
+| Returning `stock=100` fallback when Inventory is down | Overselling and corrupted data | `UNKNOWN`/503 or marked stale cache |
+| Payment timeout falling back to `approved=true` | Double charges / wrong orders | Query provider ledger by idempotency key |
+| Retrying every 429/503 immediately | Retry storm defeats load shedding | Capped backoff + jitter and retry budgets |
+| Configuring rules only in Dashboard | Pod restarts wipe rules | Persistent Nacos datasource |
+| Editing both Dashboard and Nacos without precedence | Rule drift or silent overwrites | Single source of truth and change pipeline |
+| Nacos rule fails to load yet readiness stays green | New Pods run unprotected | Validate effective rules/config health |
+| Exposing command port 8719 publicly | External actors alter rules/read state | Private networking + auth/ACL |
+| Basing `limitApp` on client-supplied header | Callers spoof headers to bypass quotas | Trusted identity from APIG/tokens |
+| Scaling Pods endlessly to fix 429s | Connection storm against RDS | Rate-limit to downstream budget |
+| Holding HTTP requests in rate limiter for minutes | Gateway timeouts, lost memory queues | Durable queues + `202` |
+| Declaring victory just because p99 fell after blocking | Might be blocking 90% of customers | Evaluate accepted completions, conversion, and SLOs |
+| Load-testing Production payment providers | Affects real users, fees, and ledgers | Use mocks/staging with rate/cost caps |
 
-## 29. Checklist Production: từ capacity planning đến rule governance
+## 29. Production Checklist: From Capacity Planning to Rule Governance
 
-### 29.1. Kiến trúc, tài nguyên và ngưỡng
+### 29.1. Architecture, Resources, and Thresholds
 
-- [ ] Xác định rõ **flow control** (capacity) hay **circuit breaker** (health) cho từng resource.
-- [ ] Có call graph Orders/Inventory/Payments/Pricing, latency budgets và source-of-truth DB.
-- [ ] Dùng SCA/Boot/Cloud/Sentinel/Feign/Gateway versions cùng compatibility matrix, không trộn legacy.
-- [ ] Resource names ổn định, đã normalized URLs, không có per-user resource explosion.
-- [ ] Có QPS budget và concurrent budget **theo một Pod**, kèm số replicas và global downstream limit.
-- [ ] Đã xác minh threshold từ load tests chứ không chỉ sao chép mặc định.
-- [ ] FlowRule dùng đúng QPS/thread, strategy DIRECT/RELATE/CHAIN và controlBehavior.
-- [ ] Circuit DegradeRule có đúng grade, count, min requests, stats window, OPEN time.
-- [ ] Có timeout/deadline/connection pool/bulkhead/retry budget độc lập với Sentinel.
-- [ ] Không tính business errors vào downstream error ratio.
-- [ ] Có xử lý hot SKU/caller origin nếu thực sự cần, không dùng raw PII/origin untrusted.
-- [ ] Global quotas ở APIG/cluster token server nếu phải áp toàn cluster.
-- [ ] HPA scaling không khiến tổng allowed requests phá capacity RDS/partner.
+- [ ] Clearly chose **flow control** (capacity) vs. **circuit breaker** (health) per resource.
+- [ ] Documented Orders/Inventory/Payments/Pricing call graph, latency budgets, and source-of-truth DBs.
+- [ ] Aligned SCA/Boot/Cloud/Sentinel/Feign/Gateway versions from the compatibility matrix without mixing legacy bits.
+- [ ] Stabilized resource names with normalized URLs, avoiding per-user resource explosion.
+- [ ] Defined QPS and concurrency budgets **per Pod**, accounting for replica counts and global downstream limits.
+- [ ] Validated thresholds with load tests rather than copying defaults.
+- [ ] `FlowRule` uses proper QPS/thread grade, DIRECT/RELATE/CHAIN strategy, and `controlBehavior`.
+- [ ] `DegradeRule` configures exact grade, count, min requests, stats window, and OPEN duration.
+- [ ] Independent timeouts/deadlines/connection pools/bulkheads/retry budgets configured alongside Sentinel.
+- [ ] Business errors excluded from downstream error ratios.
+- [ ] Hot SKU/caller origin protection configured where needed without raw PII or untrusted origins.
+- [ ] Global quotas enforced at APIG/cluster token server when cluster-wide caps are required.
+- [ ] HPA scaling will not push aggregate admitted requests past RDS/partner capacity.
 
-### 29.2. Tính đúng nghiệp vụ
+### 29.2. Business Correctness
 
-- [ ] `blockHandler` nhận BlockException đúng chữ ký và trả status machine-readable.
-- [ ] `fallback` không fabricate payment/stock/order success.
-- [ ] HTTP 429 vs 503 vs 504 được mô tả rõ, không nhập nhằng retryable business state.
-- [ ] Payment/stock mutation có stable idempotency key và transaction/ledger.
-- [ ] Timeout của external provider được coi là **unknown outcome** nếu chưa reconcile.
-- [ ] Stale cached read có `stale/checkedAt/source`, không được dùng cho checkout commit khi policy cấm.
-- [ ] Background work dài sử dụng durable queue/`202` nếu thích hợp, không đợi trong HTTP thread.
-- [ ] Không cho lỗi Sentinel/rule update nuốt exception làm transaction commit sai.
+- [ ] `blockHandler` accepts `BlockException` with exact signature and returns machine-readable statuses.
+- [ ] `fallback` never fabricates payment/stock/order success.
+- [ ] HTTP 429 vs. 503 vs. 504 documented clearly without conflating retryable business states.
+- [ ] Payment/stock mutations use stable idempotency keys and transactional ledgers.
+- [ ] External provider timeouts are treated as **unknown outcomes** until reconciled.
+- [ ] Stale cached reads carry `stale`/`checkedAt`/`source` and are blocked from checkout commits per policy.
+- [ ] Long background tasks use durable queues/`202` rather than blocking HTTP threads.
+- [ ] Sentinel/rule errors never swallow exceptions and cause improper transaction commits.
 
-### 29.3. Rule persistence, security và vận hành
+### 29.3. Rule Persistence, Security, and Operations
 
-- [ ] Có Nacos persistent datasource, mỗi service+env+rule type có một nguồn chính thức.
-- [ ] Nacos dataId/group/namespace/credential/versioned config được review; không hardcode secret.
-- [ ] Dashboard chỉ truy cập qua mạng tin cậy; port client 8719 không public.
-- [ ] Có kiểm tra effective rules sau startup/restart/rollout và alert datasource load failure.
-- [ ] Có runbook rollback Nacos rule, audit operator, change approval và canary.
-- [ ] Có monitoring Sentinel pass/block/RT/exception/circuit state và logs correlation ID.
-- [ ] Đo SLO tại HTTP/business layer, RDS/PolarDB CPU/IO/locks, HPA replicas và consumer health.
-- [ ] Có chaos tests dependency slow/error, half-open probe, HPA scale và Nacos outage.
-- [ ] SLS/ARMS metrics/logs có policy masking PII, retention và cost budgets.
-- [ ] Khi server token cluster unavailable, fallback-to-local được thiết kế theo rủi ro quota thật.
-- [ ] Nhóm vận hành hiểu `Dashboard online` không đồng nghĩa `rules persisted`.
-- [ ] Có cost/performance review trước khi nâng limit hoặc tăng replicas.
+- [ ] Nacos persistent datasource configured; one authoritative source per service + env + rule type.
+- [ ] Nacos `dataId`/group/namespace/credentials/versioned configs reviewed; zero hardcoded secrets.
+- [ ] Dashboard accessible only over trusted networks; client port 8719 never public.
+- [ ] Effective rules verified after startup/restart/rollout with alerts on datasource load failures.
+- [ ] Nacos rule rollback runbook, operator audits, change approvals, and canary procedures established.
+- [ ] Sentinel pass/block/RT/exception/circuit-state metrics and correlation-ID logs monitored.
+- [ ] SLOs measured at HTTP/business layers, RDS/PolarDB CPU/IO/locks, HPA replicas, and consumer health.
+- [ ] Chaos tests run for slow/failing dependencies, half-open probes, HPA scaling, and Nacos outages.
+- [ ] SLS/ARMS metrics/logs enforce PII masking, retention, and cost budgets.
+- [ ] When cluster token server is unavailable, fallback-to-local matches actual quota risks.
+- [ ] Operations team understands `Dashboard online` does not equal `rules persisted`.
+- [ ] Cost/performance reviewed before raising limits or scaling replicas.
 
-## 30. Tài liệu chính thức và nguồn tham khảo
+## 30. Official Documentation and References
 
-Các nguồn dưới đây thuộc **Spring Cloud Alibaba/Sentinel** hoặc tài liệu chính thức của dự án OSS được đối chiếu vào **tháng 11/2026**. Khi triển khai hãy xem chính xác **bản Spring Boot/Cloud/SCA/Sentinel**, các tính năng đã bật trong Region/instance và tài liệu có thể thay đổi. Đừng copy ví dụ từ Sentinel 1.5/1.6 sang 1.8.9 mà không kiểm tra semantic khác biệt của circuit breaking.
+Sources below belong to **Spring Cloud Alibaba/Sentinel** or official OSS project documentation cross-referenced in **11/2026**. When deploying, check exact **Spring Boot/Cloud/SCA/Sentinel versions**, enabled features in your Region/instance, and doc updates. Never copy Sentinel 1.5/1.6 snippets into 1.8.9 without verifying circuit-breaking semantic changes.
 
 ### 30.1. Spring Cloud Alibaba
 
-- [Version compatibility — SCA 2025.x](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/) — Boot/Cloud/Sentinel BOM matrix, 2025.0 và 2025.1 branch.
-- [Sentinel overview](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/overview/) — vị trí Sentinel trong SCA, stability features.
-- [Sentinel quick start](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/quick-start/) — starter `spring-cloud-starter-alibaba-sentinel`, annotation resource.
-- [Sentinel advanced guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/advanced-guide/) — Dashboard/port 8719, Feign/RestTemplate/Gateway, datasource Nacos và properties.
-- [Spring Cloud Alibaba GitHub releases](https://github.com/alibaba/spring-cloud-alibaba/releases) — changelog, compatibility và adapter fixes.
-- [SCA 2025.1.x Sentinel sample](https://github.com/alibaba/spring-cloud-alibaba/blob/2025.1.x/spring-cloud-alibaba-examples/sentinel-example/README.md) — cấu hình dynamic datasource và rule names.
+- [Version compatibility — SCA 2025.x](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/) — Boot/Cloud/Sentinel BOM matrix, 2025.0 and 2025.1 branches.
+- [Sentinel overview](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/overview/) — Sentinel's role in SCA, stability features.
+- [Sentinel quick start](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/quick-start/) — `spring-cloud-starter-alibaba-sentinel` starter, resource annotations.
+- [Sentinel advanced guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/sentinel/advanced-guide/) — Dashboard/port 8719, Feign/RestTemplate/Gateway, Nacos datasources, and properties.
+- [Spring Cloud Alibaba GitHub releases](https://github.com/alibaba/spring-cloud-alibaba/releases) — changelogs, compatibility, and adapter fixes.
+- [SCA 2025.1.x Sentinel sample](https://github.com/alibaba/spring-cloud-alibaba/blob/2025.1.x/spring-cloud-alibaba-examples/sentinel-example/README.md) — dynamic datasource config and rule naming.
 
-### 30.2. Sentinel core, flow control và circuit breaking
+### 30.2. Sentinel Core, Flow Control, and Circuit Breaking
 
-- [Sentinel: How to Use](https://github.com/alibaba/Sentinel/wiki/How-to-Use) — `SphU.entry`, `@SentinelResource`, FlowRule/DegradeRule và try/finally.
-- [Flow Control](https://github.com/alibaba/Sentinel/wiki/Flow-Control) — QPS/thread counts, DIRECT/RELATE/CHAIN, warm-up và uniform queue.
-- [Flow Control: Warm Up](https://github.com/alibaba/Sentinel/wiki/Flow-Control%3A-Warm-Up) — cold start traffic shaping.
-- [Circuit Breaking (Sentinel 1.8+)](https://github.com/alibaba/Sentinel/wiki/Circuit-Breaking) — slow request ratio, exception ratio/count và state transitions.
-- [Circuit Breaking documentation](https://sentinelguard.io/en-us/docs/circuit-breaking.html) — bản tiếng Anh của tài liệu 1.8+.
-- [Sentinel `@SentinelResource` annotation support](https://github.com/alibaba/Sentinel/wiki/%E6%B3%A8%E8%A7%A3%E6%94%AF%E6%8C%81) — blockHandler/fallback signatures, exceptionsToIgnore.
-- [Hotspot parameter flow control](https://sentinelguard.io/en-us/docs/parameter-flow-control.html) — `ParamFlowRule`, entry args và áp lực hot key.
-- [FlowRule Java source (1.8 branch)](https://github.com/alibaba/Sentinel/blob/1.8/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/flow/FlowRule.java) — grade, strategy, controlBehavior, queue params.
+- [Sentinel: How to Use](https://github.com/alibaba/Sentinel/wiki/How-to-Use) — `SphU.entry`, `@SentinelResource`, `FlowRule`/`DegradeRule`, and `try/finally`.
+- [Flow Control](https://github.com/alibaba/Sentinel/wiki/Flow-Control) — QPS/thread counts, DIRECT/RELATE/CHAIN, warm-up, and uniform queueing.
+- [Flow Control: Warm Up](https://github.com/alibaba/Sentinel/wiki/Flow-Control%3A-Warm-Up) — cold-start traffic shaping.
+- [Circuit Breaking (Sentinel 1.8+)](https://github.com/alibaba/Sentinel/wiki/Circuit-Breaking) — slow request ratio, exception ratio/count, and state transitions.
+- [Circuit Breaking documentation](https://sentinelguard.io/en-us/docs/circuit-breaking.html) — English 1.8+ documentation.
+- [Sentinel `@SentinelResource` annotation support](https://github.com/alibaba/Sentinel/wiki/%E6%B3%A8%E8%A7%A3%E6%94%AF%E6%8C%81) — `blockHandler`/`fallback` signatures, `exceptionsToIgnore`.
+- [Hotspot parameter flow control](https://sentinelguard.io/en-us/docs/parameter-flow-control.html) — `ParamFlowRule`, entry args, and hot-key pressure.
+- [FlowRule Java source (1.8 branch)](https://github.com/alibaba/Sentinel/blob/1.8/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/flow/FlowRule.java) — grade, strategy, `controlBehavior`, queue params.
 
-### 30.3. Rule governance, Dashboard và Gateway/Cluster
+### 30.3. Rule Governance, Dashboard, and Gateway/Cluster
 
-- [Dynamic Rule Configuration](https://github.com/alibaba/Sentinel/wiki/Dynamic-Rule-Configuration) — in-memory vs persistent dynamic datasource Nacos.
-- [Sentinel Dashboard](https://github.com/alibaba/Sentinel/wiki/Dashboard) — discovery, metrics, rules in-memory mặc định, ngắn hạn.
-- [API Gateway Flow Control](https://github.com/alibaba/Sentinel/wiki/API-Gateway-Flow-Control) — GatewayFlowRule/ApiDefinition và adapters.
+- [Dynamic Rule Configuration](https://github.com/alibaba/Sentinel/wiki/Dynamic-Rule-Configuration) — in-memory vs. persistent Nacos dynamic datasources.
+- [Sentinel Dashboard](https://github.com/alibaba/Sentinel/wiki/Dashboard) — discovery, metrics, default in-memory rules, short-term retention.
+- [API Gateway Flow Control](https://github.com/alibaba/Sentinel/wiki/API-Gateway-Flow-Control) — `GatewayFlowRule`/`ApiDefinition` and adapters.
 - [Cluster Flow Control](https://sentinelguard.io/en-us/docs/cluster-flow-control.html) — token server/client, global thresholds, fail-to-local.
-- [Sentinel FAQ](https://github.com/alibaba/Sentinel/wiki/FAQ) — lỗi thường gặp, nhiều rules cùng resource, BlockException.
-- [Sentinel project releases](https://github.com/alibaba/Sentinel/releases) — cập nhật engine, adapters, security/dependencies.
+- [Sentinel FAQ](https://github.com/alibaba/Sentinel/wiki/FAQ) — common errors, multiple rules on one resource, `BlockException`.
+- [Sentinel project releases](https://github.com/alibaba/Sentinel/releases) — engine updates, adapters, security/dependencies.
 
-**Kết luận:** Với Spring Cloud Alibaba trên Alibaba Cloud, hãy chọn **FlowRule** khi cần bảo vệ tài nguyên khỏi **tốc độ hoặc concurrency quá lớn**, và chọn **DegradeRule** khi một downstream **chậm/lỗi đến mức cần fail-fast**. Thiết kế threshold dựa vào đo tải và SLO, chứ không dùng giá trị chung cho mọi resource. Giữ **rules bền vững qua Nacos**, bảo vệ Dashboard/port quản trị, nhớ rằng **limit local không phải limit toàn ACK cluster**, và đặc biệt **không biến fallback thành kết quả tồn kho/thanh toán giả**. Kết hợp với timeouts, idempotency, kiểm chứng business ledger, observability và FinOps để bảo vệ cả hệ thống lẫn tính đúng đắn của giao dịch.
-
-
-
-
-
-
-
+**Conclusion:** With Spring Cloud Alibaba on Alibaba Cloud, choose **`FlowRule`** to protect resources from **excessive request rates or concurrency**, and choose **`DegradeRule`** when a downstream turns **slow/error-prone enough to fail fast**. Calibrate thresholds from load tests and SLOs rather than using one number everywhere. Keep **rules persistent in Nacos**, secure Dashboard/admin ports, remember **local limits are not ACK cluster-wide limits**, and above all **never turn fallbacks into fake inventory or payment successes**. Combine with timeouts, idempotency, ledger verification, observability, and FinOps to protect both system stability and transaction correctness.

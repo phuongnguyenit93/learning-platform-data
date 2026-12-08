@@ -1,65 +1,65 @@
-# Set, Rename, Remove, Convert và Date processor
+# Set, Rename, Remove, Convert, and Date Processors
 
-**Chương:** Ingest pipeline  
+**Chapter:** Ingest pipeline  
 **Module:** DATABASE_ENGINE_SEARCH_ELASTICSEARCH  
-**Phạm vi:** Chuẩn hóa document khi ingest bằng set, rename, remove, convert và date processor; hiểu thứ tự thực thi, field path, điều kiện, xử lý lỗi và mô phỏng pipeline; gắn pipeline vào Index/Bulk API; thiết kế dữ liệu đầu vào an toàn và tích hợp Java/Spring Data Elasticsearch.
+**Scope:** Normalize documents during ingestion using the `set`, `rename`, `remove`, `convert`, and `date` processors; understand execution order, field paths, conditions, error handling, and pipeline simulation; attach pipelines to the Index/Bulk API; design safe input data and integrate with Java/Spring Data Elasticsearch.
 
-## 1. Ingest pipeline giải quyết vấn đề gì?
+## 1. What problem do ingest pipelines solve?
 
-Dữ liệu đưa vào Elasticsearch thường đến từ nhiều nguồn với cấu trúc và định dạng khác nhau:
+Data sent to Elasticsearch often comes from multiple sources with varying structures and formats:
 
-- Hệ thống cũ gửi mã sản phẩm dưới tên legacy_code, hệ thống mới cần product_id.
-- Giá bán và số lượng tồn kho đến dưới dạng chuỗi như "1299.50" hoặc "12".
-- Timestamp có thể là ISO 8601, Unix seconds hoặc chuỗi ngày giờ theo định dạng riêng.
-- Một số field chỉ phục vụ migration, debug hoặc chứa thông tin không cần lưu trong index.
-- Document thiếu field tùy chọn hoặc có dữ liệu không đồng nhất giữa các nguồn.
+- Legacy systems send product codes under `legacy_code`, while new systems expect `product_id`.
+- Prices and stock counts arrive as strings such as `"1299.50"` or `"12"`.
+- Timestamps may be ISO 8601, Unix seconds, or custom date-time strings.
+- Some fields exist only for migration or debugging, or contain information that should not be stored in the index.
+- Documents may omit optional fields or contain inconsistent data across sources.
 
-Nếu mỗi ứng dụng tự chuẩn hóa theo cách riêng, mapping dễ phát sinh xung đột, query phải xử lý nhiều dạng dữ liệu và logic bị lặp ở nhiều service.
+If every application normalizes data in its own way, mappings easily develop conflicts, queries must handle multiple data shapes, and logic is duplicated across services.
 
-**Ingest pipeline** cho phép Elasticsearch chạy một chuỗi processor trên document trước khi document được index. Mỗi processor nhận document hiện tại, đọc hoặc thay đổi field, rồi chuyển kết quả cho processor tiếp theo.
+An **ingest pipeline** lets Elasticsearch run a sequence of processors on a document before it is indexed. Each processor receives the current document, reads or modifies fields, and passes the result to the next processor.
 
-Bài này tập trung vào năm processor cơ bản:
+This lesson focuses on five fundamental processors:
 
-- **set:** gán giá trị hoặc tạo field.
-- **rename:** đổi tên field hoặc di chuyển field sang path khác.
-- **remove:** xóa field không cần lưu.
-- **convert:** chuyển kiểu dữ liệu.
-- **date:** parse chuỗi ngày giờ và ghi timestamp vào field đích.
+- **set:** assigns a value or creates a field.
+- **rename:** renames a field or moves it to another path.
+- **remove:** deletes fields that do not need to be stored.
+- **convert:** converts data types.
+- **date:** parses date-time strings and writes the timestamp to a target field.
 
-Các processor này thường được kết hợp theo thứ tự: chuẩn hóa tên field, bổ sung giá trị mặc định, chuyển kiểu, parse ngày giờ, rồi loại field tạm hoặc dữ liệu không cần lưu.
+These processors are typically combined in order: normalize field names, populate default values, convert types, parse dates, and then remove temporary fields or data that should not be stored.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích ingest pipeline và thứ tự processor.
-- Tạo, đọc, cập nhật và xóa pipeline.
-- Dùng set, rename, remove, convert và date đúng mục đích.
-- Hiểu field path dạng lồng nhau và cách xử lý field không tồn tại.
-- Dùng if, ignore_missing, override và on_failure phù hợp.
-- Mô phỏng pipeline trước khi ghi dữ liệu thật.
-- Gắn pipeline vào Index API, Bulk API hoặc index default.
-- Thiết kế mapping tương thích với dữ liệu sau chuẩn hóa.
-- Tích hợp pipeline trong Java/Spring Data Elasticsearch.
-- Kiểm soát dữ liệu lỗi, thông tin nhạy cảm và chi phí ingest.
+- Explain ingest pipelines and processor order.
+- Create, read, update, and delete pipelines.
+- Use `set`, `rename`, `remove`, `convert`, and `date` for their intended purposes.
+- Understand nested field paths and how to handle missing fields.
+- Use `if`, `ignore_missing`, `override`, and `on_failure` appropriately.
+- Simulate pipelines before writing real data.
+- Attach pipelines to the Index API, Bulk API, or index defaults.
+- Design mappings compatible with normalized data.
+- Integrate pipelines in Java/Spring Data Elasticsearch.
+- Control invalid data, sensitive information, and ingest costs.
 
-## 2. Pipeline chạy như thế nào?
+## 2. How does a pipeline run?
 
-Ingest pipeline là một danh sách processor được thực thi tuần tự trên document trước khi document được ghi vào index.
+An ingest pipeline is a list of processors executed sequentially on a document before it is written to an index.
 
 ~~~mermaid
 flowchart TD
-    A["Document đầu vào"] --> B["Processor 1: set / rename"]
+    A["Input document"] --> B["Processor 1: set / rename"]
     B --> C["Processor 2: convert"]
     C --> D["Processor 3: date"]
     D --> E["Processor 4: remove"]
-    E --> F["Mapping và index document"]
-    B -. "Lỗi" .-> X["on_failure / xử lý lỗi"]
-    C -. "Lỗi" .-> X
-    D -. "Lỗi" .-> X
+    E --> F["Mapping and index document"]
+    B -. "Error" .-> X["on_failure / error handling"]
+    C -. "Error" .-> X
+    D -. "Error" .-> X
 ~~~
 
-Ví dụ một hệ thống quản lý sản phẩm gửi document:
+For example, a product management system sends the document:
 
 ~~~json
 {
@@ -73,7 +73,7 @@ Ví dụ một hệ thống quản lý sản phẩm gửi document:
 }
 ~~~
 
-Document chuẩn hóa sau pipeline có thể trở thành:
+The normalized document after the pipeline can become:
 
 ~~~json
 {
@@ -86,40 +86,40 @@ Document chuẩn hóa sau pipeline có thể trở thành:
 }
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-1. rename đổi legacy_code thành product_id.
-2. convert đổi unit_price thành double và stock_count thành integer.
-3. date parse created_at_raw theo timezone nguồn và ghi vào @timestamp.
-4. remove xóa field nguồn và field tạm sau khi đã chuyển đổi.
+1. `rename` renames `legacy_code` to `product_id`.
+2. `convert` converts `unit_price` to double and `stock_count` to integer.
+3. `date` parses `created_at_raw` according to the source timezone and writes to `@timestamp`.
+4. `remove` deletes source and temporary fields after conversion.
 
-Thứ tự rất quan trọng. Nếu remove created_at_raw trước khi date processor chạy, pipeline sẽ không còn dữ liệu để parse. Nếu rename field trước rồi convert, convert phải tham chiếu tên field mới.
+Order matters greatly. If `created_at_raw` is removed before the `date` processor runs, the pipeline will no longer have data to parse. If a field is renamed first and then converted, `convert` must reference the new field name.
 
-### 2.1. Pipeline thay đổi document trước khi index
+### 2.1. Pipelines modify documents before indexing
 
-Processor sửa ingest document trong pipeline context. Mapping áp dụng lên document sau khi pipeline hoàn tất. Vì vậy, nếu convert biến chuỗi thành số, field mapping nên là numeric để nhận giá trị mới.
+Processors modify the ingest document within the pipeline context. Mapping is applied to the document after the pipeline completes. Therefore, if `convert` turns a string into a number, the field mapping should be numeric to accept the new value.
 
-Pipeline không thay thế mapping:
+Pipelines do not replace mappings:
 
-- convert không tự thay đổi mapping đã tồn tại.
-- rename không tự xóa mapping cũ khỏi index.
-- date processor không tự sửa field mapping sai kiểu.
-- Nếu index đã có mapping không tương thích, cần thiết kế index mới/reindex theo quy trình migration.
+- `convert` does not automatically alter an existing mapping.
+- `rename` does not automatically delete old mappings from the index.
+- The `date` processor does not automatically fix a mistyped field mapping.
+- If an index already has an incompatible mapping, you must design a new index and reindex according to a migration process.
 
-### 2.2. Processor chạy tuần tự
+### 2.2. Processors run sequentially
 
-Mỗi processor nhìn thấy kết quả do processor trước tạo ra. Điều này hữu ích khi:
+Each processor sees the results produced by the preceding processor. This is useful when:
 
-- set tạo field mặc định, rồi convert chuyển kiểu.
-- rename đưa field về tên chuẩn, rồi date parse field đó.
-- date tạo timestamp chuẩn, rồi remove field raw.
-- set thêm metadata, rồi các processor sau dùng metadata đó trong điều kiện.
+- `set` creates a default field, then `convert` casts its type.
+- `rename` standardizes a field name, then `date` parses that field.
+- `date` creates a standard timestamp, then `remove` deletes the raw field.
+- `set` adds metadata, then subsequent processors use that metadata in conditions.
 
-Không giả định các processor chạy song song hoặc tự sắp xếp theo tên.
+Do not assume processors run in parallel or sort themselves alphabetically.
 
-## 3. Chuẩn bị index và dữ liệu lab
+## 3. Preparing the lab index and data
 
-Tạo index cho catalog. Mapping phản ánh kiểu dữ liệu sau chuẩn hóa.
+Create an index for the catalog. The mapping reflects the data types after normalization.
 
 ~~~http
 PUT /products-ingest-lab
@@ -180,21 +180,21 @@ PUT /products-ingest-lab
 }
 ~~~
 
-Các field legacy_code, unit_price, stock_count và created_at_raw là field đầu vào; chúng sẽ được chuyển đổi hoặc loại bỏ trước khi index. Mapping của index đích không cần khai báo các field đã bị remove.
+The fields `legacy_code`, `unit_price`, `stock_count`, and `created_at_raw` are input fields; they will be transformed or removed before indexing. The target index mapping does not need to declare fields that have been removed.
 
-Nếu muốn giữ lại dữ liệu nguồn để audit, hãy chọn field raw riêng và mapping rõ ràng thay vì xóa toàn bộ. Ví dụ có thể giữ created_at_raw trong index lưu trữ thô nhưng không giữ trong index phục vụ search.
+If you want to keep source data for auditing, choose a separate raw field with explicit mapping instead of deleting everything. For example, you might keep `created_at_raw` in a raw archival index while omitting it from a search-facing index.
 
-## 4. Set processor: tạo hoặc gán giá trị
+## 4. Set processor: creating or assigning values
 
-Set processor gán một giá trị vào field. Đây là cách đơn giản để:
+The `set` processor assigns a value to a field. This is a straightforward way to:
 
-- Tạo metadata như source_system.
-- Gán trạng thái mặc định.
-- Tạo field cố định để phân biệt loại document.
-- Sao chép giá trị từ template có sẵn trong document.
-- Ghi nhận giá trị fallback khi field chưa có.
+- Create metadata such as `source_system`.
+- Assign a default status.
+- Create a fixed field to distinguish document types.
+- Copy a value using a template from existing document fields.
+- Populate a fallback value when a field is not yet present.
 
-### 4.1. Gán giá trị tĩnh
+### 4.1. Assigning static values
 
 ~~~http
 PUT /_ingest/pipeline/products-set-lab
@@ -219,18 +219,18 @@ PUT /_ingest/pipeline/products-set-lab
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- field là path cần ghi.
-- value là giá trị được gán.
-- override false giữ giá trị hiện có nếu field đã tồn tại.
-- override mặc định là true; khai báo rõ override giúp ý định pipeline dễ đọc.
+- `field` is the path to write to.
+- `value` is the assigned value.
+- `override: false` preserves the existing value if the field already exists.
+- `override` defaults to `true`; declaring `override` explicitly makes the pipeline's intent easier to read.
 
-Với override false, processor không ghi đè dữ liệu đã có. Đây là lựa chọn phù hợp khi chỉ muốn gán default.
+With `override: false`, the processor does not overwrite existing data. This is the appropriate choice when you only want to assign defaults.
 
-### 4.2. Set có điều kiện
+### 4.2. Conditional set
 
-Có thể dùng tùy chọn if để chỉ chạy processor khi điều kiện đúng. Điều kiện được viết bằng Painless và có thể truy cập document context qua ctx.
+You can use the `if` option to run the processor only when a condition is true. Conditions are written in Painless and can access the document context via `ctx`.
 
 ~~~http
 PUT /_ingest/pipeline/products-set-conditional
@@ -254,13 +254,13 @@ PUT /_ingest/pipeline/products-set-conditional
 }
 ~~~
 
-Nếu document đã có status, processor đầu tiên bỏ qua. Nếu category là clearance, processor thứ hai tạo review_required.
+If the document already has a `status`, the first processor skips. If `category` is `clearance`, the second processor creates `review_required`.
 
-Điều kiện if chỉ quyết định processor có chạy hay không. Nó không phải query filter trên index và không thay thế authorization.
+The `if` condition only decides whether the processor runs. It is not a query filter on the index and does not replace authorization.
 
-### 4.3. Set giá trị từ field khác bằng Mustache template
+### 4.3. Setting values from another field with Mustache templates
 
-Set processor hỗ trợ template để lấy giá trị từ document:
+The `set` processor supports templates to pull values from the document:
 
 ~~~http
 PUT /_ingest/pipeline/products-set-template
@@ -282,13 +282,13 @@ PUT /_ingest/pipeline/products-set-template
 }
 ~~~
 
-Template được render trong ingest context. Nếu field nguồn không có, kết quả có thể rỗng; hãy kiểm tra điều kiện tồn tại trước khi dùng template nếu giá trị là bắt buộc.
+Templates are rendered in the ingest context. If the source field is missing, the result may be empty; check an existence condition before using a template if the value is required.
 
-Không đưa chuỗi do người dùng kiểm soát vào cấu trúc source template hoặc pipeline definition. Dữ liệu đầu vào nên là giá trị document đã được validate.
+Do not insert user-controlled strings into template structures or pipeline definitions. Input data should consist of validated document values.
 
-### 4.4. Set vào field lồng nhau
+### 4.4. Setting nested fields
 
-Field path có thể dùng dấu chấm:
+Field paths can use dot notation:
 
 ~~~json
 {
@@ -299,11 +299,11 @@ Field path có thể dùng dấu chấm:
 }
 ~~~
 
-Nếu metadata chưa tồn tại, Elasticsearch có thể tạo object path cần thiết. Nếu một phần path đang là scalar thay vì object, processor có thể thất bại do xung đột cấu trúc.
+If `metadata` does not exist yet, Elasticsearch can create the required object path. If part of the path is currently a scalar instead of an object, the processor may fail due to a structural conflict.
 
-### 4.5. Copy field
+### 4.5. Copying fields
 
-Set processor hỗ trợ copy_from để lấy giá trị từ field khác thay vì Mustache template:
+The `set` processor supports `copy_from` to take a value from another field instead of a Mustache template:
 
 ~~~json
 {
@@ -315,13 +315,13 @@ Set processor hỗ trợ copy_from để lấy giá trị từ field khác thay 
 }
 ~~~
 
-copy_from và value là hai cách cung cấp dữ liệu cho set; không cấu hình cả hai trong cùng một processor. Kiểm tra khả năng hỗ trợ trên phiên bản cluster đang chạy nếu pipeline phải tương thích nhiều phiên bản.
+`copy_from` and `value` are two ways to supply data to `set`; do not configure both in the same processor. Verify support on your cluster version if the pipeline must be compatible across multiple versions.
 
-## 5. Rename processor: chuẩn hóa tên field
+## 5. Rename processor: normalizing field names
 
-Rename processor di chuyển giá trị từ field nguồn sang field đích. Nó hữu ích khi nhiều nguồn dùng tên field khác nhau nhưng index cần một schema thống nhất.
+The `rename` processor moves a value from a source field to a target field. It is useful when multiple sources use different field names but the index requires a unified schema.
 
-### 5.1. Đổi tên field cơ bản
+### 5.1. Basic field renaming
 
 ~~~http
 PUT /_ingest/pipeline/products-rename-lab
@@ -343,15 +343,15 @@ PUT /_ingest/pipeline/products-rename-lab
 }
 ~~~
 
-Sau rename:
+After renaming:
 
-- legacy_code không còn ở vị trí cũ.
-- product_id nhận giá trị của legacy_code.
-- unit_price được chuyển sang price.
+- `legacy_code` is no longer at its old path.
+- `product_id` receives the value of `legacy_code`.
+- `unit_price` is moved to `price`.
 
-Rename không chuyển kiểu dữ liệu. Nếu unit_price là chuỗi, field price vẫn là chuỗi sau rename; cần convert riêng nếu mapping đích là double.
+`rename` does not convert data types. If `unit_price` is a string, `price` remains a string after renaming; a separate `convert` is needed if the target mapping is `double`.
 
-### 5.2. Rename field lồng nhau
+### 5.2. Renaming nested fields
 
 ~~~json
 {
@@ -362,11 +362,11 @@ Rename không chuyển kiểu dữ liệu. Nếu unit_price là chuỗi, field p
 }
 ~~~
 
-Dấu chấm biểu diễn object path. Field nguồn và đích phải tương thích với cấu trúc object hiện có.
+Dots represent object paths. Source and target fields must be compatible with the existing object structure.
 
-### 5.3. Target field đã tồn tại
+### 5.3. When the target field already exists
 
-Mặc định rename không ghi đè target field đang tồn tại. Có thể cấu hình override true nếu chủ đích là thay giá trị đích:
+By default, `rename` does not overwrite an existing target field. You can configure `override: true` if the intent is to replace the target value:
 
 ~~~json
 {
@@ -378,11 +378,11 @@ Mặc định rename không ghi đè target field đang tồn tại. Có thể c
 }
 ~~~
 
-Nếu cả nguồn và đích đều có giá trị, override true sẽ thay target bằng giá trị nguồn. Hãy chọn rõ quy tắc ưu tiên dữ liệu; không dùng override true một cách máy móc vì có thể ghi mất ID chuẩn đã được hệ thống trước tạo.
+If both source and target have values, `override: true` replaces the target with the source value. Define data precedence rules explicitly; do not apply `override: true` mechanically, as it can overwrite a canonical ID generated by an earlier system.
 
 ### 5.4. ignore_missing
 
-Nếu document có thể không chứa field nguồn, có thể dùng ignore_missing true:
+If a document might not contain the source field, you can use `ignore_missing: true`:
 
 ~~~json
 {
@@ -394,18 +394,18 @@ Nếu document có thể không chứa field nguồn, có thể dùng ignore_mis
 }
 ~~~
 
-Khi field không tồn tại, processor bỏ qua thay vì làm pipeline thất bại. Chỉ dùng ignore_missing khi field thực sự là tùy chọn. Nếu field bắt buộc theo hợp đồng dữ liệu, nên để pipeline báo lỗi để phát hiện upstream gửi sai schema.
+When the field does not exist, the processor skips instead of failing the pipeline. Use `ignore_missing` only when the field is genuinely optional. If the field is required by the data contract, let the pipeline fail so upstream schema violations are caught.
 
-## 6. Remove processor: loại field không cần index
+## 6. Remove processor: dropping fields not meant for indexing
 
-Remove processor xóa field khỏi document ingest. Dùng khi:
+The `remove` processor deletes a field from the ingest document. Use it when:
 
-- Xóa dữ liệu tạm sau khi chuyển đổi.
-- Bỏ field nhạy cảm không cần lưu trong search index.
-- Loại field debug, payload lớn hoặc metadata chỉ phục vụ upstream.
-- Chuẩn hóa schema đầu ra.
+- Removing temporary data after conversion.
+- Dropping sensitive fields that should not be stored in the search index.
+- Removing debug fields, large payloads, or metadata only relevant upstream.
+- Standardizing the output schema.
 
-### 6.1. Xóa một field
+### 6.1. Removing a single field
 
 ~~~http
 PUT /_ingest/pipeline/products-remove-lab
@@ -420,11 +420,11 @@ PUT /_ingest/pipeline/products-remove-lab
 }
 ~~~
 
-Field temporary_trace sẽ không còn trong document được index nếu processor chạy thành công.
+The `temporary_trace` field will no longer appear in the indexed document if the processor runs successfully.
 
-### 6.2. Xóa nhiều field
+### 6.2. Removing multiple fields
 
-Để xóa nhiều path, khai báo một remove processor cho mỗi field:
+To remove multiple paths, declare a `remove` processor for each field:
 
 ~~~json
 {
@@ -451,9 +451,9 @@ Field temporary_trace sẽ không còn trong document được index nếu proce
 }
 ~~~
 
-Mỗi remove processor xóa một field path. Tách từng field thành processor riêng giúp thứ tự và chính sách ignore_missing rõ ràng.
+Each `remove` processor deletes a field path. Separating each field into its own processor keeps the order and `ignore_missing` policy clear.
 
-### 6.3. Xóa field lồng nhau
+### 6.3. Removing nested fields
 
 ~~~json
 {
@@ -464,30 +464,30 @@ Mỗi remove processor xóa một field path. Tách từng field thành processo
 }
 ~~~
 
-Nếu xóa field cuối cùng trong object, cấu trúc object rỗng có thể vẫn còn tùy document và processor. Nếu cần xóa toàn bộ object, remove path object tương ứng.
+If the last field inside an object is removed, an empty object structure may remain depending on the document and processor. If you need to remove the entire object, remove the corresponding object path.
 
-### 6.4. Không dùng remove thay cho chính sách bảo vệ dữ liệu đầu vào
+### 6.4. Do not use remove as a substitute for input data protection policies
 
-Remove processor chỉ xóa field khỏi document được index. Nó không xóa dữ liệu khỏi:
+The `remove` processor only deletes a field from the indexed document. It does not remove data from:
 
-- Hệ thống nguồn.
-- Log upstream hoặc dead-letter queue.
-- Index khác.
-- Snapshot/backup đã có.
-- Message queue hoặc hệ thống analytics.
+- Source systems.
+- Upstream logs or dead-letter queues.
+- Other indices.
+- Existing snapshots/backups.
+- Message queues or analytics systems.
 
-Nếu field nhạy cảm không nên đi qua Elasticsearch, tốt nhất loại bỏ hoặc giảm thiểu ngay tại nguồn và trên đường truyền. Pipeline là lớp phòng vệ bổ sung, không phải toàn bộ chiến lược privacy.
+If a sensitive field should not pass through Elasticsearch, it is best to strip or minimize it at the source and in transit. Pipelines are an additional defense layer, not an entire privacy strategy.
 
-## 7. Convert processor: chuyển kiểu dữ liệu
+## 7. Convert processor: converting data types
 
-Convert processor chuyển kiểu giá trị field để tương thích với mapping và query. Ví dụ:
+The `convert` processor converts a field's value type to be compatible with mappings and queries. Examples:
 
-- Chuỗi "1299.50" thành double.
-- Chuỗi "12" thành integer.
-- Chuỗi "true" thành boolean.
-- Numeric ID thành string nếu schema yêu cầu.
+- String `"1299.50"` to `double`.
+- String `"12"` to `integer`.
+- String `"true"` to `boolean`.
+- Numeric ID to `string` if required by the schema.
 
-### 7.1. Chuyển string thành double
+### 7.1. Converting string to double
 
 ~~~http
 PUT /_ingest/pipeline/products-convert-lab
@@ -511,7 +511,7 @@ PUT /_ingest/pipeline/products-convert-lab
 }
 ~~~
 
-Với input:
+With input:
 
 ~~~json
 {
@@ -520,7 +520,7 @@ Với input:
 }
 ~~~
 
-Output có các giá trị numeric:
+The output contains numeric values:
 
 ~~~json
 {
@@ -531,11 +531,11 @@ Output có các giá trị numeric:
 }
 ~~~
 
-Khi dùng target_field khác field nguồn, pipeline tạo giá trị đã chuyển đổi ở đích. Field nguồn vẫn còn cho đến khi được remove. Đây là cách hữu ích khi muốn giữ dữ liệu raw trong một bước xử lý hoặc để debug.
+When `target_field` differs from the source field, the pipeline places the converted value at the target. The source field remains until it is removed. This is useful when you want to retain raw data for another processing step or for debugging.
 
-### 7.2. Chuyển kiểu ngay trên field nguồn
+### 7.2. Converting types in place on the source field
 
-Nếu không chỉ định target_field, convert thay giá trị tại field được chỉ định:
+If `target_field` is not specified, `convert` replaces the value at the specified field:
 
 ~~~json
 {
@@ -546,36 +546,36 @@ Nếu không chỉ định target_field, convert thay giá trị tại field đ�
 }
 ~~~
 
-Sau processor, stock_count trở thành số nguyên. Nếu mapping đích mong muốn tên field là stock, hãy kết hợp rename hoặc dùng target_field.
+After the processor, `stock_count` becomes an integer. If the target mapping expects the field name `stock`, combine with `rename` or use `target_field`.
 
-### 7.3. Các kiểu chuyển đổi thường dùng
+### 7.3. Common conversion types
 
-Các kiểu phổ biến gồm:
+Common types include:
 
-| type | Kết quả | Ví dụ đầu vào |
+| type | Result | Example input |
 |---|---|---|
-| integer | Số nguyên 32-bit | "12" |
-| long | Số nguyên 64-bit | "9000000000" |
-| float | Số thực độ chính xác đơn | "12.5" |
-| double | Số thực độ chính xác kép | "1299.50" |
-| boolean | Boolean | "true" |
-| string | Chuỗi | 123 |
-| ip | Địa chỉ IP hợp lệ | "192.0.2.10" |
-| auto | Tự suy luận kiểu từ giá trị | "12" |
+| integer | 32-bit integer | `"12"` |
+| long | 64-bit integer | `"9000000000"` |
+| float | Single-precision floating point | `"12.5"` |
+| double | Double-precision floating point | `"1299.50"` |
+| boolean | Boolean | `"true"` |
+| string | String | `123` |
+| ip | Valid IP address | `"192.0.2.10"` |
+| auto | Automatically infer type from value | `"12"` |
 
-Tập kiểu và chi tiết chuyển đổi phụ thuộc phiên bản Elasticsearch. Kiểm tra tài liệu đúng phiên bản, đặc biệt với auto và ip. Không giả định mọi chuỗi đều có thể convert thành boolean hoặc numeric.
+Supported types and conversion details depend on the Elasticsearch version. Check the documentation for your version, especially for `auto` and `ip`. Do not assume every string can be converted to `boolean` or numeric types.
 
-### 7.4. Convert array
+### 7.4. Converting arrays
 
-Nếu field chứa mảng giá trị cùng kiểu, convert có thể chuyển các phần tử phù hợp. Cần test với dữ liệu thực tế:
+If a field holds an array of values of the same type, `convert` can convert compatible elements. Test with real data for:
 
-- Mảng có phần tử null.
-- Mảng trộn chuỗi và số.
-- Chuỗi rỗng.
-- Giá trị ngoài miền numeric.
-- Kiểu không thể chuyển đổi.
+- Arrays containing `null` elements.
+- Arrays mixing strings and numbers.
+- Empty strings.
+- Values outside numeric bounds.
+- Non-convertible types.
 
-Không giả định một phần tử lỗi sẽ tự bị bỏ qua. Một lỗi convert có thể làm processor/pipeline thất bại nếu không có ignore_failure hoặc on_failure.
+Do not assume a single invalid element will automatically be skipped. A conversion error can cause the processor/pipeline to fail unless `ignore_failure` or `on_failure` is configured.
 
 ### 7.5. ignore_missing
 
@@ -590,26 +590,26 @@ Không giả định một phần tử lỗi sẽ tự bị bỏ qua. Một lỗ
 }
 ~~~
 
-Nếu field không tồn tại hoặc null theo semantics của processor, ignore_missing true cho phép bỏ qua trường hợp đó. Giá trị tồn tại nhưng không thể chuyển đổi vẫn là lỗi conversion; đừng dùng ignore_missing để che lỗi định dạng.
+If the field does not exist or is `null` per processor semantics, `ignore_missing: true` allows skipping that case. A value that exists but cannot be converted is still a conversion error; do not use `ignore_missing` to hide format errors.
 
-### 7.6. Convert không thay thế validation nghiệp vụ
+### 7.6. Convert does not replace business validation
 
-Chuỗi "999999999999999999999" có thể vượt miền integer. Giá "0" có thể convert thành công nhưng không hợp lệ về nghiệp vụ. Convert chỉ thực hiện chuyển kiểu; cần kiểm tra:
+The string `"999999999999999999999"` can exceed `integer` bounds. A price of `"0"` may convert successfully yet be invalid in business terms. `convert` only performs type conversion; you still need to check:
 
-- Miền min/max.
-- Giá trị âm/dương.
-- NaN/Infinity nếu kiểu hoặc nguồn cho phép.
-- Độ chính xác tiền tệ.
-- Đơn vị tiền tệ.
-- Các quy tắc domain khác.
+- Min/max bounds.
+- Negative/positive values.
+- NaN/Infinity if permitted by the type or source.
+- Currency precision.
+- Currency units.
+- Other domain rules.
 
-Đối với tiền tệ, chọn mapping và precision có chủ đích. Không coi double là cách lưu tiền tệ chính xác tuyệt đối; cân nhắc scaled_float với scaling_factor hoặc biểu diễn minor units bằng long tùy yêu cầu.
+For currency, choose mapping and precision deliberately. Do not treat `double` as an exact representation for money; consider `scaled_float` with `scaling_factor` or representing minor units as `long` depending on requirements.
 
-## 8. Date processor: parse ngày giờ
+## 8. Date processor: parsing date and time
 
-Date processor đọc chuỗi hoặc giá trị ngày giờ ở field nguồn, parse theo một hoặc nhiều format, rồi ghi giá trị thời gian đã chuẩn hóa vào target field. Nó thường được dùng để tạo @timestamp cho event, log hoặc dữ liệu lịch sử.
+The `date` processor reads a date-time string or value from a source field, parses it using one or more formats, and writes the normalized timestamp into a target field. It is commonly used to generate `@timestamp` for events, logs, or historical data.
 
-### 8.1. Cú pháp cơ bản
+### 8.1. Basic syntax
 
 ~~~http
 PUT /_ingest/pipeline/events-date-lab
@@ -628,15 +628,15 @@ PUT /_ingest/pipeline/events-date-lab
 }
 ~~~
 
-- field là field chứa ngày giờ đầu vào.
-- target_field là field nhận timestamp đã parse; mặc định thường là @timestamp.
-- formats là danh sách format được thử để parse giá trị.
+- `field` is the field containing the input date-time.
+- `target_field` is the field receiving the parsed timestamp; the default is typically `@timestamp`.
+- `formats` is the list of formats attempted to parse the value.
 
-Date processor không tự sửa mapping. Field đích nên có mapping date hoặc date_nanos theo độ chính xác cần thiết.
+The `date` processor does not automatically fix mappings. The target field should have a `date` or `date_nanos` mapping depending on the required precision.
 
-### 8.2. Nhiều format đầu vào
+### 8.2. Multiple input formats
 
-Nếu các nguồn gửi timestamp không đồng nhất, có thể khai báo nhiều format:
+If sources send inconsistent timestamps, multiple formats can be declared:
 
 ~~~http
 PUT /_ingest/pipeline/events-date-multi-format
@@ -658,19 +658,19 @@ PUT /_ingest/pipeline/events-date-multi-format
 }
 ~~~
 
-Elasticsearch thử các format được khai báo để parse giá trị. Nên giữ danh sách format vừa đủ, theo hợp đồng nguồn dữ liệu. Một danh sách quá rộng có thể khiến dữ liệu sai vô tình được parse theo format không mong muốn.
+Elasticsearch tries the declared formats to parse the value. Keep the format list concise and aligned with the data source contract. An overly broad list can cause malformed data to accidentally parse under an unintended format.
 
-Các format đặc biệt thường gặp:
+Common special formats:
 
-- ISO8601: timestamp ISO 8601.
-- UNIX: số giây kể từ Unix epoch.
-- UNIX_MS: số mili giây kể từ Unix epoch.
-- UNIX_NANOS: số nano giây kể từ Unix epoch.
-- Pattern tùy chỉnh theo cú pháp date format của Java.
+- `ISO8601`: ISO 8601 timestamp.
+- `UNIX`: seconds since the Unix epoch.
+- `UNIX_MS`: milliseconds since the Unix epoch.
+- `UNIX_NANOS`: nanoseconds since the Unix epoch.
+- Custom patterns using Java date format syntax.
 
-### 8.3. Pattern tùy chỉnh
+### 8.3. Custom patterns
 
-Ví dụ nguồn gửi ngày giờ dạng ngày-tháng-năm và giờ 24h:
+For example, a source sends date-times in day-month-year and 24-hour format:
 
 ~~~json
 {
@@ -684,21 +684,21 @@ Ví dụ nguồn gửi ngày giờ dạng ngày-tháng-năm và giờ 24h:
 }
 ~~~
 
-Pattern cần khớp chính xác dữ liệu nguồn. Phân biệt:
+The pattern must match the source data exactly. Distinguish:
 
-- MM là tháng.
-- mm là phút.
-- dd là ngày trong tháng.
-- HH là giờ 00–23.
-- hh là giờ 01–12 và thường cần AM/PM marker.
+- `MM` is month.
+- `mm` is minute.
+- `dd` is day of month.
+- `HH` is hour 00–23.
+- `hh` is hour 01–12 and typically requires an AM/PM marker.
 
-Không dùng pattern gần giống mà chưa kiểm tra bằng simulate.
+Do not use an approximate pattern without testing it with simulate first.
 
 ### 8.4. Timezone
 
-Nguồn có thể gửi giờ địa phương mà không có offset. Khi đó cần cấu hình timezone để parser hiểu đúng thời điểm:
+Sources may send local time without an offset. In that case, configure `timezone` so the parser interprets the instant correctly:
 
-Nếu không khai báo timezone, date processor dùng UTC. Không nên dựa vào timezone mặc định khi nguồn thực tế gửi giờ địa phương.
+If `timezone` is not declared, the `date` processor uses UTC. Do not rely on the default timezone when the source actually sends local time.
 
 ~~~http
 PUT /_ingest/pipeline/events-date-vietnam
@@ -719,15 +719,15 @@ PUT /_ingest/pipeline/events-date-vietnam
 }
 ~~~
 
-Ví dụ đầu vào "2026-11-20 09:30:00" theo Asia/Ho_Chi_Minh tương ứng "2026-11-20T02:30:00Z". Elasticsearch lưu thời điểm theo UTC epoch; khi trả về, date field thường được serialize theo định dạng ISO 8601 UTC.
+For example, the input `"2026-11-20 09:30:00"` in `Asia/Ho_Chi_Minh` corresponds to `"2026-11-20T02:30:00Z"`. Elasticsearch stores instants as UTC epochs; when returned, `date` fields are typically serialized in ISO 8601 UTC format.
 
-Nếu input đã có timezone offset rõ ràng, offset trong input xác định thời điểm. timezone option chủ yếu giúp diễn giải input không chứa zone/offset. Không cộng hoặc trừ offset thêm một lần ở ứng dụng sau khi parser đã xử lý.
+If the input already includes an explicit timezone offset, the offset in the input determines the instant. The `timezone` option mainly helps interpret inputs without a zone/offset. Do not add or subtract the offset a second time in the application after the parser has already handled it.
 
 ### 8.5. Locale
 
-Locale cần thiết khi timestamp chứa tên tháng hoặc tên ngày phụ thuộc ngôn ngữ:
+`locale` is needed when timestamps contain language-dependent month or day names:
 
-Locale mặc định là ENGLISH; khai báo rõ locale khi chuỗi ngày giờ phụ thuộc ngôn ngữ khác.
+The default locale is `ENGLISH`; declare `locale` explicitly when date-time strings depend on another language.
 
 ~~~json
 {
@@ -742,17 +742,17 @@ Locale mặc định là ENGLISH; khai báo rõ locale khi chuỗi ngày giờ p
 }
 ~~~
 
-Ví dụ "20 Nov 2026" phụ thuộc locale để parse từ viết tắt tháng. Chọn locale khớp nguồn. Với dữ liệu đa ngôn ngữ, cân nhắc pipeline riêng theo nguồn/locale thay vì một parser mơ hồ.
+For example, `"20 Nov 2026"` relies on the locale to parse the month abbreviation. Choose a locale matching the source. For multilingual data, consider separate pipelines per source/locale instead of a single ambiguous parser.
 
-### 8.6. Date processor và date mapping
+### 8.6. Date processor and date mapping
 
-Date processor parse dữ liệu trước khi index. Mapping date của field đích vẫn cần tương thích với giá trị đầu ra. Nếu muốn lưu độ chính xác nano giây, cân nhắc date_nanos và format/nguồn phù hợp.
+The `date` processor parses data before indexing. The `date` mapping of the target field still needs to be compatible with the output value. If you need nanosecond precision, consider `date_nanos` and an appropriate format/source.
 
-Date processor không biến một field bất kỳ thành date mapping. Nếu field đã được mapping là keyword trong index hiện tại, việc pipeline ghi timestamp vào đó không tự thay đổi mapping và có thể gây mapping conflict.
+The `date` processor does not turn an arbitrary field into a `date` mapping. If a field is already mapped as `keyword` in the current index, having a pipeline write a timestamp there does not change the mapping and may cause a mapping conflict.
 
-### 8.7. Xử lý timestamp lỗi
+### 8.7. Handling invalid timestamps
 
-Một timestamp không parse được có thể làm pipeline thất bại. Có thể dùng processor-level on_failure để đánh dấu document và giữ lại giá trị raw:
+An unparseable timestamp can fail the pipeline. You can use processor-level `on_failure` to flag the document and preserve the raw value:
 
 ~~~http
 PUT /_ingest/pipeline/events-date-resilient
@@ -787,17 +787,17 @@ PUT /_ingest/pipeline/events-date-resilient
 }
 ~~~
 
-Trong handler, metadata _ingest.on_failure_message chứa thông tin lỗi của processor. Có thể ghi lại raw date để xử lý sau. Cần mapping phù hợp cho ingest_error và chính sách retention; không đưa toàn bộ raw payload nhạy cảm vào error field.
+Inside the handler, `_ingest.on_failure_message` contains the processor's error message. You can record the raw date for later remediation. Ensure proper mapping for `ingest_error` and a retention policy; do not dump full sensitive raw payloads into error fields.
 
-## 9. Kết hợp năm processor thành pipeline hoàn chỉnh
+## 9. Combining the five processors into a complete pipeline
 
-Ta xây pipeline cho catalog legacy:
+Let's build a pipeline for the legacy catalog:
 
-1. Gán source_system nếu upstream chưa gửi.
-2. Rename legacy_code thành product_id.
-3. Convert unit_price thành price và stock_count thành stock.
-4. Date parse created_at_raw sang @timestamp.
-5. Remove field nguồn và temporary_trace.
+1. Assign `source_system` if not sent by upstream.
+2. Rename `legacy_code` to `product_id`.
+3. Convert `unit_price` to `price` and `stock_count` to `stock`.
+4. Parse `created_at_raw` into `@timestamp` using `date`.
+5. Remove source fields and `temporary_trace`.
 
 ~~~http
 PUT /_ingest/pipeline/products-normalize-v1
@@ -877,21 +877,21 @@ PUT /_ingest/pipeline/products-normalize-v1
 }
 ~~~
 
-Pipeline này giả định các field giá, tồn kho và ngày giờ bắt buộc phải hợp lệ. Nếu nguồn có thể gửi thiếu hoặc sai, hãy thiết kế ignore_missing/on_failure rõ ràng thay vì âm thầm bỏ qua dữ liệu lỗi.
+This pipeline assumes price, stock, and date fields are required to be valid. If the source may omit them or send invalid values, explicitly design `ignore_missing`/`on_failure` instead of silently discarding bad data.
 
-### 9.1. Vì sao thứ tự này?
+### 9.1. Why this order?
 
-| Thứ tự | Processor | Lý do |
+| Order | Processor | Reason |
 |---:|---|---|
-| 1 | set | Bổ sung metadata khi thiếu |
-| 2 | rename | Chuẩn hóa tên định danh |
-| 3 | convert | Tạo giá trị numeric đúng kiểu |
-| 4 | date | Tạo timestamp chuẩn |
-| 5 | remove | Xóa field nguồn sau khi đã dùng |
+| 1 | set | Populate metadata when missing |
+| 2 | rename | Standardize identifier names |
+| 3 | convert | Produce numeric values with the right types |
+| 4 | date | Produce standard timestamps |
+| 5 | remove | Delete source fields after they have been consumed |
 
-Nếu remove chạy trước convert/date, dữ liệu nguồn không còn để chuyển đổi. Nếu rename field sang tên khác, các processor sau phải dùng tên mới.
+If `remove` runs before `convert`/`date`, the source data is no longer available for conversion. If a field is renamed to another name, subsequent processors must use the new name.
 
-### 9.2. Đầu vào mẫu
+### 9.2. Sample input
 
 ~~~json
 {
@@ -905,7 +905,7 @@ Nếu remove chạy trước convert/date, dữ liệu nguồn không còn để
 }
 ~~~
 
-### 9.3. Kết quả mong đợi
+### 9.3. Expected output
 
 ~~~json
 {
@@ -919,21 +919,21 @@ Nếu remove chạy trước convert/date, dữ liệu nguồn không còn để
 }
 ~~~
 
-Giá trị timestamp được chuẩn hóa về cùng một thời điểm UTC. Các field nguồn đã được chuyển đổi hoặc remove.
+The timestamp value is normalized to the corresponding UTC instant. Source fields have been converted or removed.
 
-## 10. Xử lý lỗi: ignore_failure, on_failure và ignore_missing
+## 10. Error handling: ignore_failure, on_failure, and ignore_missing
 
-Pipeline cần phân biệt ba tình huống:
+A pipeline must distinguish three situations:
 
-- Field không tồn tại.
-- Processor gặp lỗi khi xử lý giá trị tồn tại.
-- Một lỗi có thể được xử lý và pipeline tiếp tục theo chính sách.
+- The field does not exist.
+- The processor encounters an error while processing an existing value.
+- An error can be handled and the pipeline continues according to policy.
 
 ### 10.1. ignore_missing
 
-ignore_missing thường có trên processor có thể tham chiếu field nguồn như rename, remove, convert hoặc date. Khi bật, field không tồn tại được bỏ qua theo semantics của processor.
+`ignore_missing` is commonly available on processors that reference a source field, such as `rename`, `remove`, `convert`, or `date`. When enabled, missing fields are skipped according to the processor's semantics.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -944,11 +944,11 @@ Ví dụ:
 }
 ~~~
 
-Dùng khi field là tùy chọn. Không dùng để che việc upstream bỏ quên một field bắt buộc.
+Use it when the field is optional. Do not use it to mask upstream omissions of a required field.
 
 ### 10.2. ignore_failure
 
-ignore_failure true cho phép bỏ qua lỗi của processor và tiếp tục các processor tiếp theo:
+`ignore_failure: true` skips errors from the processor and continues to the following processors:
 
 ~~~json
 {
@@ -960,11 +960,11 @@ ignore_failure true cho phép bỏ qua lỗi của processor và tiếp tục c�
 }
 ~~~
 
-Cần thận trọng: nếu conversion thất bại, field có thể vẫn giữ giá trị ban đầu và processor sau có thể nhận dữ liệu không đúng kiểu. Dùng ignore_failure chỉ khi logic sau đó chấp nhận trạng thái này hoặc đã có bước kiểm tra khác.
+Be cautious: if conversion fails, the field may retain its original value and later processors may receive data of the wrong type. Use `ignore_failure` only when downstream logic accepts this state or another validation step is in place.
 
-### 10.3. on_failure ở cấp processor
+### 10.3. Processor-level on_failure
 
-Có thể xử lý lỗi ngay tại processor:
+Errors can be handled right at the processor:
 
 ~~~json
 {
@@ -990,11 +990,11 @@ Có thể xử lý lỗi ngay tại processor:
 }
 ~~~
 
-Processor on_failure được thực thi khi processor đó lỗi. Sau khi handler xử lý, pipeline có thể tiếp tục với processor tiếp theo. Nếu cần đánh dấu document để kiểm tra, hãy set field trạng thái rõ ràng và mapping nó.
+Processor `on_failure` runs when that processor fails. Once the handler finishes, the pipeline can continue with the next processor. If the document needs to be flagged for inspection, set an explicit status field and map it.
 
-### 10.4. on_failure ở cấp pipeline
+### 10.4. Pipeline-level on_failure
 
-Có thể khai báo on_failure ở ngoài danh sách processors để xử lý lỗi không được handler riêng bắt:
+You can declare `on_failure` outside the `processors` list to handle errors not caught by local handlers:
 
 ~~~http
 PUT /_ingest/pipeline/products-with-error-handler
@@ -1034,23 +1034,23 @@ PUT /_ingest/pipeline/products-with-error-handler
 }
 ~~~
 
-Pipeline-level on_failure xử lý lỗi phát sinh trong pipeline khi chưa được processor-level handler xử lý. Handler nên giữ thông tin đủ để quan sát và sửa dữ liệu, nhưng không nên ghi toàn bộ document nhạy cảm vào error metadata.
+Pipeline-level `on_failure` handles errors raised in the pipeline that were not handled by processor-level handlers. The handler should retain enough information to observe and fix the data, but should not write entire sensitive documents into error metadata.
 
-### 10.5. Không đánh đồng ignore_missing với ignore_failure
+### 10.5. Do not equate ignore_missing with ignore_failure
 
-| Option | Trường hợp | Ý nghĩa |
+| Option | Scenario | Meaning |
 |---|---|---|
-| ignore_missing | Field không tồn tại | Bỏ qua thiếu field theo processor |
-| ignore_failure | Processor phát sinh lỗi | Bỏ qua lỗi và tiếp tục |
-| on_failure | Processor hoặc pipeline lỗi | Chạy chuỗi handler đã định nghĩa |
+| ignore_missing | Field does not exist | Skip missing field per processor |
+| ignore_failure | Processor raises an error | Ignore error and continue |
+| on_failure | Processor or pipeline fails | Run the defined handler chain |
 
-Một field có thể tồn tại nhưng giá trị không parse được. ignore_missing không giải quyết trường hợp đó. Ngược lại, ignore_failure có thể che lỗi conversion mà hệ thống cần phát hiện.
+A field may exist yet have an unparseable value. `ignore_missing` does not resolve that case. Conversely, `ignore_failure` can hide conversion errors that the system needs to detect.
 
-## 11. Processor condition và Mustache template
+## 11. Processor conditions and Mustache templates
 
 ### 11.1. if condition
 
-Các processor hỗ trợ tùy chọn if có thể chạy có điều kiện bằng Painless expression:
+Processors supporting the `if` option can run conditionally using a Painless expression:
 
 ~~~json
 {
@@ -1063,7 +1063,7 @@ Các processor hỗ trợ tùy chọn if có thể chạy có điều kiện b�
 }
 ~~~
 
-Có thể dùng condition để xử lý nhiều schema nguồn:
+Conditions can be used to handle multiple source schemas:
 
 ~~~json
 {
@@ -1075,11 +1075,11 @@ Có thể dùng condition để xử lý nhiều schema nguồn:
 }
 ~~~
 
-Điều kiện nên ngắn, rõ và tránh logic phức tạp. Nếu pipeline có nhiều nhánh lớn, cân nhắc pipeline riêng theo nguồn hoặc cấu trúc pipeline có mô tả rõ.
+Conditions should be short, clear, and avoid complex logic. If a pipeline has many large branches, consider separate pipelines per source or clearly documented pipeline structures.
 
-### 11.2. Mustache trong set
+### 11.2. Mustache in set
 
-Set processor hỗ trợ Mustache template để lấy dữ liệu từ context:
+The `set` processor supports Mustache templates to pull data from the context:
 
 ~~~json
 {
@@ -1090,24 +1090,24 @@ Set processor hỗ trợ Mustache template để lấy dữ liệu từ context:
 }
 ~~~
 
-Không xem Mustache là cách thay thế validation. Nếu field thiếu, nội dung render có thể không như mong đợi. Dùng if hoặc bước kiểm tra trước.
+Do not treat Mustache as a replacement for validation. If a field is missing, the rendered content may not match expectations. Use `if` or prior validation steps.
 
 ### 11.3. Pipeline parameterization
 
-Pipeline có thể nhận giá trị động qua ingest metadata hoặc các cách truyền context phù hợp với API. Không nên tạo pipeline definition mới cho từng document chỉ để thay một giá trị nhỏ. Với logic cần thay đổi theo request, hãy cân nhắc:
+Pipelines can receive dynamic values through ingest metadata or appropriate API context mechanisms. Do not create a new pipeline definition for each document just to change a small value. For logic that varies by request, consider:
 
-- Đưa giá trị vào document theo schema được kiểm soát.
-- Dùng processor if để chọn nhánh.
-- Dùng pipeline ID riêng theo nguồn hoặc phiên bản.
-- Chỉ dùng script processor khi logic thực sự cần script.
+- Placing values inside the document under a controlled schema.
+- Using processor `if` conditions to select branches.
+- Using separate pipeline IDs per source or version.
+- Using a `script` processor only when the logic genuinely requires scripting.
 
-Giữ pipeline definition ổn định giúp quản trị, test và rollback dễ hơn.
+Keeping pipeline definitions stable makes administration, testing, and rollback easier.
 
-## 12. Simulate API: kiểm tra pipeline trước khi index
+## 12. Simulate API: verifying pipelines before indexing
 
-Không nên đưa pipeline mới vào production khi chưa kiểm tra output. Simulate API cho phép chạy pipeline trên document mẫu mà không ghi document vào index.
+Do not push a new pipeline to production without checking its output. The Simulate API lets you run a pipeline against sample documents without writing them to an index.
 
-### 12.1. Mô phỏng pipeline đã lưu
+### 12.1. Simulating a stored pipeline
 
 ~~~http
 POST /_ingest/pipeline/products-normalize-v1/_simulate?verbose=true
@@ -1128,11 +1128,11 @@ POST /_ingest/pipeline/products-normalize-v1/_simulate?verbose=true
 }
 ~~~
 
-verbose true giúp xem kết quả sau từng processor, hữu ích khi xác định bước nào tạo field sai hoặc làm mất dữ liệu.
+`verbose: true` shows the result after each processor, which is useful for pinpointing which step created an incorrect field or dropped data.
 
-### 12.2. Mô phỏng pipeline inline
+### 12.2. Simulating an inline pipeline
 
-Có thể gửi pipeline definition trực tiếp tới simulate API:
+You can pass a pipeline definition directly to the simulate API:
 
 ~~~http
 POST /_ingest/pipeline/_simulate
@@ -1164,37 +1164,37 @@ POST /_ingest/pipeline/_simulate
 }
 ~~~
 
-Inline simulation hữu ích khi thử một pipeline nhỏ trước khi tạo stored pipeline.
+Inline simulation is useful when testing a small pipeline before creating a stored pipeline.
 
-### 12.3. Test nhiều trường hợp
+### 12.3. Testing multiple cases
 
-Một bộ test nên có:
+A test suite should include:
 
-- Document hợp lệ đầy đủ field.
-- Field tùy chọn bị thiếu.
-- Field bắt buộc bị thiếu.
-- Chuỗi numeric hợp lệ.
-- Chuỗi numeric không hợp lệ.
-- Timestamp ISO 8601.
-- Timestamp theo pattern tùy chỉnh.
-- Timestamp sai định dạng.
-- Target field đã tồn tại.
-- Field nguồn đã được rename từ lần xử lý trước.
+- Valid document with all fields.
+- Missing optional field.
+- Missing required field.
+- Valid numeric string.
+- Invalid numeric string.
+- ISO 8601 timestamp.
+- Custom-pattern timestamp.
+- Malformed timestamp.
+- Target field already existing.
+- Source field already renamed from a prior processing pass.
 
-Không chỉ test một document “đẹp”. Dữ liệu production thường chứa edge cases mà mẫu lý tưởng không thể hiện.
+Do not test only a "happy" document. Production data often contains edge cases that ideal samples do not expose.
 
-### 12.4. Simulate không kiểm tra mapping đích đầy đủ
+### 12.4. Simulate does not fully check target mappings
 
-Simulate xác minh hành vi processor và document output. Nó không thay thế kiểm tra mapping, index API hoặc Bulk API thật. Sau simulate:
+Simulate verifies processor behavior and document output. It does not replace testing real mappings, the Index API, or the Bulk API. After simulating:
 
-1. Kiểm tra mapping đích.
-2. Index một số document thử vào index staging.
-3. Kiểm tra mapping conflicts và response.
-4. Mới rollout pipeline vào workload thật.
+1. Check the target mapping.
+2. Index a few test documents into a staging index.
+3. Check for mapping conflicts and inspect responses.
+4. Only then roll out the pipeline to real workloads.
 
-## 13. Gắn pipeline vào Index API và Bulk API
+## 13. Attaching pipelines to the Index API and Bulk API
 
-### 13.1. Gọi pipeline theo request
+### 13.1. Calling a pipeline per request
 
 ~~~http
 POST /products-ingest-lab/_doc?pipeline=products-normalize-v1
@@ -1208,7 +1208,7 @@ POST /products-ingest-lab/_doc?pipeline=products-normalize-v1
 }
 ~~~
 
-Tham số pipeline chỉ định ingest pipeline cần chạy cho request. Pipeline được thực thi trước khi document được index.
+The `pipeline` parameter specifies the ingest pipeline to execute for the request. The pipeline runs before the document is indexed.
 
 ### 13.2. Bulk API
 
@@ -1220,11 +1220,11 @@ POST /products-ingest-lab/_bulk?pipeline=products-normalize-v1
 {"legacy_code":"SKU-2003","product_name":"Wireless Mouse","unit_price":"25.00","stock_count":"40","category":"accessory","created_at_raw":"2026-11-21 12:00:00"}
 ~~~
 
-Pipeline query parameter áp dụng cho các operation phù hợp trong bulk request. Kiểm tra item-level errors trong Bulk response; HTTP request có thể trả về thành công nhưng một số item vẫn thất bại.
+The `pipeline` query parameter applies to eligible operations in the bulk request. Check item-level errors in the Bulk response; the HTTP request can return success while individual items still fail.
 
 ### 13.3. Default pipeline
 
-Có thể cấu hình index setting index.default_pipeline để pipeline tự chạy khi request không chỉ định pipeline:
+You can configure the `index.default_pipeline` index setting so a pipeline runs automatically when the request does not specify a pipeline:
 
 ~~~http
 PUT /products-default-pipeline-lab
@@ -1243,44 +1243,44 @@ PUT /products-default-pipeline-lab
 }
 ~~~
 
-Nếu request chỉ định pipeline khác, pipeline trong request có thể thay default pipeline. Giá trị pipeline=_none có thể bỏ qua default pipeline trong request đó; final pipeline, nếu được cấu hình, vẫn chạy.
+If a request specifies another pipeline, the request pipeline can override the default pipeline. The value `pipeline=_none` skips the default pipeline for that request; the final pipeline, if configured, still runs.
 
 ### 13.4. Final pipeline
 
-index.final_pipeline chỉ định pipeline cuối cùng chạy sau pipeline được chọn bởi request/default pipeline. Final pipeline luôn được áp dụng theo index setting và không thể bị bỏ qua bằng cách đặt pipeline=_none.
+`index.final_pipeline` specifies the last pipeline to run after the pipeline chosen by the request/default pipeline. The final pipeline is always applied per the index setting and cannot be skipped by setting `pipeline=_none`.
 
-Final pipeline hữu ích cho bước chuẩn hóa hoặc kiểm soát bắt buộc mà caller không được tự ý bỏ qua. Tuy nhiên, cần thận trọng vì mọi ingest request vào index đều chịu ảnh hưởng; thay đổi final pipeline có thể tác động toàn bộ producer.
+The final pipeline is useful for mandatory normalization or control steps that callers must not bypass arbitrarily. However, be cautious because every ingest request to the index is affected; changing the final pipeline can impact all producers.
 
-### 13.5. Đọc và xóa pipeline
+### 13.5. Reading and deleting pipelines
 
-Đọc pipeline:
+Read a pipeline:
 
 ~~~http
 GET /_ingest/pipeline/products-normalize-v1
 ~~~
 
-Liệt kê pipeline:
+List pipelines:
 
 ~~~http
 GET /_ingest/pipeline
 ~~~
 
-Xóa pipeline lab:
+Delete a lab pipeline:
 
 ~~~http
 DELETE /_ingest/pipeline/products-normalize-v1
 ~~~
 
-Chỉ xóa pipeline sau khi xác nhận không còn index setting hoặc producer nào tham chiếu ID đó.
+Delete a pipeline only after confirming that no index settings or producers still reference that ID.
 
-## 14. Java và Spring Data Elasticsearch
+## 14. Java and Spring Data Elasticsearch
 
-### 14.1. Tạo pipeline bằng Elasticsearch Java API Client
+### 14.1. Creating pipelines with the Elasticsearch Java API Client
 
-Java API Client có request cho ingest pipeline. Ví dụ khái niệm:
+The Java API Client provides requests for ingest pipelines. Conceptual example:
 
 ~~~java
-// PSEUDOCODE: generated builder và model khác nhau theo Elasticsearch Java API Client version.
+// PSEUDOCODE: generated builders and models differ by Elasticsearch Java API Client version.
 PutPipelineRequest request = PutPipelineRequest.of(p -> p
     .id("products-normalize-v1")
     .description("Normalize legacy product documents")
@@ -1308,14 +1308,14 @@ PutPipelineRequest request = PutPipelineRequest.of(p -> p
 client.ingest().putPipeline(request);
 ~~~
 
-Đây là pseudocode mô tả cấu trúc. Tên processor model, generated builder, cách tạo map cấu hình và overload của putPipeline phụ thuộc phiên bản client. Dùng REST JSON làm hợp đồng đối chiếu và kiểm tra JSON request thực tế trước khi triển khai.
+This is pseudocode illustrating structure. Processor model names, generated builders, configuration map creation, and `putPipeline` overloads depend on the client version. Use REST JSON as the reference contract and inspect the actual JSON request before deployment.
 
-### 14.2. Index document qua pipeline
+### 14.2. Indexing documents through a pipeline
 
-Pseudocode với Java API Client:
+Pseudocode with the Java API Client:
 
 ~~~java
-// PSEUDOCODE: xác nhận builder index/pipeline theo client version.
+// PSEUDOCODE: verify index/pipeline builders against your client version.
 IndexRequest<ProductInput> request = IndexRequest.of(i -> i
     .index("products-ingest-lab")
     .id("SKU-2001")
@@ -1326,193 +1326,192 @@ IndexRequest<ProductInput> request = IndexRequest.of(i -> i
 IndexResponse response = client.index(request);
 ~~~
 
-Ứng dụng gửi document raw và chỉ định pipeline ID. Elasticsearch chuẩn hóa document trước khi index.
+The application sends the raw document and specifies the pipeline ID. Elasticsearch normalizes the document before indexing.
 
 ### 14.3. Spring Data Elasticsearch
 
-Spring Data Elasticsearch có ElasticsearchOperations và repository abstraction. Với ingest pipeline:
+Spring Data Elasticsearch provides `ElasticsearchOperations` and repository abstractions. For ingest pipelines:
 
-- Tạo pipeline qua Elasticsearch Java API Client hoặc API quản trị phù hợp.
-- Khi index, truyền pipeline ID qua request options/API hỗ trợ trong phiên bản Spring Data đang dùng.
-- Nếu abstraction hiện tại không expose pipeline parameter, dùng Elasticsearch Java API Client trực tiếp cho thao tác index đó.
-- Không tự chạy cùng logic chuẩn hóa ở cả ứng dụng và ingest pipeline nếu không có hợp đồng rõ; có thể dẫn đến convert hoặc rename hai lần.
+- Create pipelines via the Elasticsearch Java API Client or an appropriate management API.
+- When indexing, pass the pipeline ID via the request options/API supported in your Spring Data version.
+- If the current abstraction does not expose the pipeline parameter, use the Elasticsearch Java API Client directly for that index operation.
+- Do not duplicate the exact same normalization logic in both the application and the ingest pipeline without a clear contract; doing so can lead to converting or renaming twice.
 
-Một service thường có cấu trúc:
+A service typically follows this structure:
 
-1. Validate request đầu vào ở application boundary.
-2. Chọn pipeline ID từ allowlist theo loại nguồn.
-3. Gửi document raw qua Index/Bulk API.
-4. Kiểm tra item-level errors.
-5. Map response và correlation ID cho observability.
+1. Validate the input request at the application boundary.
+2. Select a pipeline ID from an allowlist based on source type.
+3. Send the raw document via the Index/Bulk API.
+4. Inspect item-level errors.
+5. Map responses and correlation IDs for observability.
 
-### 14.4. Pipeline ID không phải dữ liệu do client tự do chọn
+### 14.4. Pipeline IDs must not be freely chosen by clients
 
-Không nhận bất kỳ pipeline ID nào từ user cuối. API nên ánh xạ loại nguồn hoặc phiên bản schema sang pipeline ID được cấu hình sẵn. Điều này ngăn client gọi pipeline ngoài phạm vi nghiệp vụ và tránh tạo dependency vào tên pipeline nội bộ.
+Do not accept arbitrary pipeline IDs from end users. The API should map a source type or schema version to preconfigured pipeline IDs. This prevents clients from invoking pipelines outside business scope and avoids creating dependencies on internal pipeline names.
 
-## 15. Thiết kế pipeline có thể vận hành lâu dài
+## 15. Designing pipelines for long-term operation
 
-### 15.1. Idempotence và retry
+### 15.1. Idempotence and retries
 
-Bulk request có thể được retry sau timeout hoặc lỗi mạng. Pipeline nên có hành vi ổn định khi cùng document được gửi lại:
+Bulk requests may be retried after timeouts or network errors. Pipelines should behave stably when the same document is submitted again:
 
-- set với override false nếu chỉ bổ sung default.
-- rename với ignore_missing true nếu nguồn có thể đã được chuẩn hóa trước, nhưng phải xử lý xung đột target.
-- convert có thể lặp lại với giá trị đã là kiểu đích nếu processor hỗ trợ conversion đó.
-- remove với ignore_missing true giúp retry không lỗi khi field đã bị xóa.
-- date parser cần chấp nhận định dạng đầu vào thực tế và tránh parse nhầm timestamp đã chuẩn hóa.
+- `set` with `override: false` if only adding defaults.
+- `rename` with `ignore_missing: true` if the source might already be normalized, while handling target collisions.
+- `convert` can be repeated on a value already in the target type if the processor supports that conversion.
+- `remove` with `ignore_missing: true` prevents retries from failing when the field has already been removed.
+- `date` parsers must accept the actual input format and avoid misparsing already-normalized timestamps.
 
-Không giả định mọi pipeline tự động idempotent. Thiết kế retry dựa trên contract dữ liệu và kiểm tra simulate nhiều lần với output của lần trước.
+Do not assume every pipeline is automatically idempotent. Design retries around the data contract and test simulating multiple times using the output of the previous pass.
 
-### 15.2. Version hóa pipeline
+### 15.2. Versioning pipelines
 
-Dùng ID rõ ràng như:
+Use clear IDs such as:
 
-- products-normalize-v1
-- products-normalize-v2
-- events-normalize-v1
+- `products-normalize-v1`
+- `products-normalize-v2`
+- `events-normalize-v1`
 
-Quy trình thay đổi:
+Change workflow:
 
-1. Tạo ID version mới.
-2. Simulate bộ test cũ và test mới.
-3. Index thử vào staging.
-4. So sánh document output và mapping.
-5. Chuyển producer/index setting sang version mới.
-6. Theo dõi lỗi ingest và latency.
-7. Giữ version cũ trong thời gian rollback cần thiết.
-8. Xóa version cũ khi không còn caller.
+1. Create a new version ID.
+2. Simulate both existing and new test suites.
+3. Test indexing into staging.
+4. Compare document outputs and mappings.
+5. Switch producers/index settings to the new version.
+6. Monitor ingest errors and latency.
+7. Retain the old version for the required rollback window.
+8. Delete the old version once no callers remain.
 
-PUT cùng ID cập nhật pipeline hiện tại; caller có thể chịu logic mới ngay sau khi thay đổi được áp dụng. Dùng version ID riêng giảm rủi ro rollout bất ngờ.
+`PUT` on the same ID updates the existing pipeline; callers may immediately experience the new logic once the change is applied. Using separate version IDs reduces the risk of unexpected rollouts.
 
-### 15.3. Tách pipeline theo nguồn
+### 15.3. Separating pipelines by source
 
-Nếu nguồn A gửi ISO 8601 và nguồn B gửi ngày dạng dd/MM/yyyy, không nên tạo một pipeline có quá nhiều nhánh mơ hồ. Có thể dùng pipeline riêng theo source contract, hoặc một pipeline chính có điều kiện rõ ràng.
+If source A sends ISO 8601 and source B sends dates in `dd/MM/yyyy` format, avoid creating a single pipeline with too many ambiguous branches. You can use separate pipelines per source contract, or one main pipeline with clear conditions.
 
-### 15.4. Chọn field nào giữ lại
+### 15.4. Choosing which fields to keep
 
-Mỗi field nên có mục đích:
+Every field should serve a purpose:
 
-- Field chuẩn hóa phục vụ query/aggregation.
-- Field raw cần cho audit hoặc replay.
-- Field tạm chỉ dùng để chuyển đổi.
-- Field nhạy cảm cần loại bỏ hoặc giảm độ chính xác.
+- Normalized fields for querying/aggregations.
+- Raw fields needed for auditing or replay.
+- Temporary fields used only for conversion.
+- Sensitive fields to be removed or reduced in precision.
 
-Không xóa field raw trước khi xác nhận giá trị đích được tạo thành công nếu dữ liệu nguồn cần cho recovery.
+Do not delete raw fields before confirming the target values are created successfully if the source data is needed for recovery.
 
-### 15.5. Quan sát và theo dõi lỗi
+### 15.5. Observability and error monitoring
 
-Theo dõi:
+Monitor:
 
-- Tỷ lệ Bulk item thất bại.
-- Lỗi processor theo type/tag.
-- Số document đi qua on_failure.
-- Latency ingest và throughput.
+- Bulk item failure rate.
+- Processor errors by type/tag.
+- Number of documents going through `on_failure`.
+- Ingest latency and throughput.
 - Mapping conflicts.
-- Tỷ lệ document thiếu field chuẩn hóa.
-- Số lượng field lỗi theo source system/schema version.
+- Rate of documents missing normalized fields.
+- Count of invalid fields by source system/schema version.
 
-Dùng processor tag/description để nhận diện bước trong log và lỗi. Tránh lưu raw payload hoặc thông tin cá nhân vào error field.
+Use processor `tag`/`description` to identify steps in logs and errors. Avoid storing raw payloads or personal information in error fields.
 
-## 16. Các lỗi thường gặp
+## 16. Common errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| rename thất bại vì field không tồn tại | Nguồn không gửi field bắt buộc | Kiểm tra schema hoặc dùng ignore_missing có chủ đích |
-| rename báo target đã tồn tại | Target field có giá trị và override false | Quy định nguồn nào được ưu tiên; dùng override true chỉ khi cần |
-| convert báo lỗi parse | Chuỗi không phải số/boolean hợp lệ | Validate upstream, on_failure hoặc quarantine policy |
-| mapping conflict sau convert | Mapping đích không đúng kiểu | Kiểm tra mapping trước khi index |
-| date processor không parse được | Format hoặc timezone không khớp | Kiểm tra formats, locale và simulate |
-| Timestamp lệch giờ | Diễn giải giờ địa phương sai timezone | Khai báo timezone IANA theo nguồn |
-| Field raw vẫn còn | Chưa có remove hoặc remove sai path | Kiểm tra thứ tự và field path |
-| Field bị xóa trước khi convert | Processor remove đứng quá sớm | Đưa remove về cuối pipeline |
-| Pipeline thất bại khi thiếu field tùy chọn | ignore_missing chưa được bật | Bật theo đúng contract dữ liệu |
-| Lỗi conversion bị che | Dùng ignore_failure không kiểm soát | Ghi nhận lỗi hoặc dùng on_failure |
-| Bulk trả HTTP 200 nhưng một số document lỗi | Bulk item-level errors | Kiểm tra response.errors và từng item |
-| Request không chạy pipeline mong muốn | Pipeline ID sai hoặc default/request setting khác | Kiểm tra tham số pipeline và index settings |
-| Pipeline mới ảnh hưởng toàn bộ producer | Cập nhật cùng pipeline ID dùng chung | Version ID và rollout có kiểm soát |
-| Pipeline lặp lại làm mất dữ liệu | Rename/set/remove không idempotent theo schema | Test retry và xử lý target collision |
-| Simulate pass nhưng index thất bại | Mapping hoặc ingest/index integration chưa phù hợp | Test trên staging index với mapping thật |
-| Ingest latency tăng | Nhiều processor/script hoặc parse phức tạp | Đo từng bước, giảm logic và chuẩn hóa ở nguồn |
+| `rename` fails because field does not exist | Source did not send required field | Check schema or use `ignore_missing` deliberately |
+| `rename` reports target already exists | Target field has a value and `override` is false | Define which source takes priority; use `override: true` only when needed |
+| `convert` reports parse error | String is not a valid number/boolean | Validate upstream, use `on_failure`, or apply a quarantine policy |
+| Mapping conflict after `convert` | Target mapping has the wrong type | Verify mapping before indexing |
+| `date` processor fails to parse | Format or timezone does not match | Check formats, locale, and simulate |
+| Timestamp offset by hours | Local time interpreted under wrong timezone | Declare the source's IANA timezone |
+| Raw field still remains | Missing `remove` or wrong path in `remove` | Check order and field path |
+| Field removed before `convert` | `remove` processor placed too early | Move `remove` toward the end of the pipeline |
+| Pipeline fails when optional field is missing | `ignore_missing` not enabled | Enable according to data contract |
+| Conversion error is hidden | Uncontrolled use of `ignore_failure` | Record error or use `on_failure` |
+| Bulk returns HTTP 200 but some documents fail | Bulk item-level errors | Inspect `response.errors` and every item |
+| Request does not run expected pipeline | Wrong pipeline ID or different default/request setting | Check `pipeline` parameter and index settings |
+| New pipeline affects all producers | Updated the same shared pipeline ID | Version IDs and roll out with control |
+| Repeated pipeline execution loses data | `rename`/`set`/`remove` not idempotent with schema | Test retries and handle target collisions |
+| Simulate passes but indexing fails | Mapping or ingest/index integration mismatch | Test on a staging index with real mappings |
+| Ingest latency increases | Too many processors/scripts or complex parsing | Measure each step, reduce logic, and normalize at the source |
 
-## 17. Checklist trước khi đưa vào production
+## 17. Pre-production checklist
 
-- [ ] Đã xác định schema đầu vào và schema đầu ra.
-- [ ] Mapping index đích khớp kiểu dữ liệu sau pipeline.
-- [ ] Processor chạy đúng thứ tự phụ thuộc.
-- [ ] set có override phù hợp.
-- [ ] rename xử lý target collision và missing field.
-- [ ] remove chỉ xóa field không còn cần.
-- [ ] convert kiểm tra miền giá trị và kiểu dữ liệu.
-- [ ] date formats khớp mọi định dạng nguồn hợp lệ.
-- [ ] Timezone và locale được xác định theo nguồn.
-- [ ] on_failure/ignore_failure phản ánh chính sách lỗi.
-- [ ] Simulate có verbose và test cả dữ liệu lỗi.
-- [ ] Đã test Bulk item-level errors.
-- [ ] Pipeline ID được quản lý/version hóa.
-- [ ] Default/final pipeline được hiểu rõ.
-- [ ] Retry không gây mất dữ liệu hoặc lỗi không kiểm soát.
-- [ ] Field nhạy cảm được xử lý theo privacy policy.
-- [ ] Đã đo ingest throughput và latency.
-- [ ] Có rollback plan và người sở hữu pipeline.
+- [ ] Input and output schemas are defined.
+- [ ] Target index mapping matches data types after the pipeline.
+- [ ] Processors run in the correct dependency order.
+- [ ] `set` has the appropriate `override` setting.
+- [ ] `rename` handles target collisions and missing fields.
+- [ ] `remove` deletes only fields that are no longer needed.
+- [ ] `convert` checks value ranges and data types.
+- [ ] `date` formats match all valid source formats.
+- [ ] Timezone and locale are determined by source.
+- [ ] `on_failure`/`ignore_failure` reflect the error policy.
+- [ ] Simulated with verbose mode and tested with invalid data as well.
+- [ ] Tested Bulk item-level errors.
+- [ ] Pipeline IDs are managed/versioned.
+- [ ] Default/final pipelines are clearly understood.
+- [ ] Retries do not cause data loss or uncontrolled errors.
+- [ ] Sensitive fields are handled according to privacy policy.
+- [ ] Ingest throughput and latency have been measured.
+- [ ] Rollback plan and pipeline owner are defined.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. Ingest pipeline chạy ở thời điểm nào trong vòng đời index document?
-2. Processor có chạy song song hay tuần tự?
-3. set khác rename ở hành vi nào?
-4. override false của set có ý nghĩa gì?
-5. Rename có tự chuyển kiểu field không?
-6. Khi target_field đã tồn tại, rename xử lý thế nào?
-7. ignore_missing khác ignore_failure ra sao?
-8. Remove processor có thể xóa nhiều field như thế nào?
-9. Convert string sang double cần chú ý những trường hợp lỗi nào?
-10. Convert có tự thay đổi mapping không?
-11. Date processor cần những thông tin nào để parse timestamp?
-12. timezone ảnh hưởng thế nào với timestamp không có offset?
-13. Khi input đã có offset, có nên cộng thêm timezone offset ở ứng dụng không?
-14. Vì sao phải remove field raw sau khi đã chuyển đổi thay vì trước đó?
-15. Simulate API giúp phát hiện vấn đề gì và không thay thế kiểm tra nào?
-16. Default pipeline khác final pipeline ra sao?
-17. Vì sao HTTP 200 của Bulk API chưa chắc mọi item thành công?
-18. on_failure có thể dùng để ghi nhận metadata lỗi nào?
-19. Vì sao cần version hóa pipeline ID?
-20. Pipeline nên được thiết kế thế nào để chịu được retry?
+1. At what point in the document indexing lifecycle does an ingest pipeline run?
+2. Do processors run in parallel or sequentially?
+3. How does `set` differ in behavior from `rename`?
+4. What does `override: false` mean for `set`?
+5. Does `rename` automatically convert field types?
+6. When `target_field` already exists, how does `rename` behave?
+7. How does `ignore_missing` differ from `ignore_failure`?
+8. How can the `remove` processor delete multiple fields?
+9. What error cases need attention when converting strings to `double`?
+10. Does `convert` automatically change the mapping?
+11. What information does the `date` processor need to parse a timestamp?
+12. How does `timezone` affect timestamps without an offset?
+13. When the input already has an offset, should the application add a timezone offset again?
+14. Why must raw fields be removed after conversion rather than before?
+15. What issues does the Simulate API help uncover, and which checks does it not replace?
+16. How does a default pipeline differ from a final pipeline?
+17. Why does HTTP 200 from the Bulk API not guarantee all items succeeded?
+18. What error metadata can `on_failure` record?
+19. Why should pipeline IDs be versioned?
+20. How should a pipeline be designed to withstand retries?
 
-### Bài tập tình huống
+### Scenario exercise
 
-Một hệ thống catalog nhận dữ liệu từ ba nguồn:
+A catalog system receives data from three sources:
 
-- Hệ thống cũ gửi legacy_code, unit_price dạng string và created_at theo giờ Việt Nam.
-- Partner API gửi productCode, price dạng numeric và timestamp ISO 8601 có offset.
-- Batch import gửi stock_count dạng string, có thể thiếu category và chứa temporary_trace.
+- Legacy system sends `legacy_code`, `unit_price` as a string, and `created_at` in Vietnam time.
+- Partner API sends `productCode`, `price` as numeric, and ISO 8601 timestamps with offset.
+- Batch import sends `stock_count` as a string, may omit `category`, and includes `temporary_trace`.
 
-Hãy thiết kế:
+Design:
 
-1. Mapping đích thống nhất.
-2. Pipeline cho từng source contract hoặc một pipeline điều kiện rõ ràng.
-3. set default category/source metadata khi được phép.
-4. rename mã sản phẩm về product_id.
-5. convert giá và tồn kho.
-6. date parse theo format/timezone chính xác.
-7. remove temporary_trace và field raw sau khi chuyển đổi.
-8. on_failure cho conversion/date lỗi.
-9. Simulate test với dữ liệu thiếu, sai format và target collision.
-10. Versioning, Bulk API rollout và rollback.
-11. Kiểm tra mapping conflict, privacy và ingest latency.
+1. A unified target mapping.
+2. Pipelines for each source contract or one clear conditional pipeline.
+3. `set` for default `category`/source metadata where permitted.
+4. `rename` for product codes to `product_id`.
+5. `convert` for price and stock.
+6. `date` parsing with accurate formats/timezones.
+7. `remove` for `temporary_trace` and raw fields after conversion.
+8. `on_failure` for conversion/date errors.
+9. Simulate tests with missing data, wrong formats, and target collisions.
+10. Versioning, Bulk API rollout, and rollback.
+11. Checks for mapping conflicts, privacy, and ingest latency.
 
-Giải thích vì sao không nên dùng ignore_failure cho mọi processor và vì sao mapping cần được thiết kế theo output cuối cùng của pipeline.
+Explain why `ignore_failure` should not be used for every processor and why mappings must be designed around the final output of the pipeline.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines) — khái niệm pipeline, processor, simulate và cách áp dụng.
-- [Set processor](https://www.elastic.co/docs/reference/enrich-processor/set-processor) — gán giá trị cho field.
-- [Rename processor](https://www.elastic.co/docs/reference/enrich-processor/rename-processor) — di chuyển field và xử lý target collision.
-- [Remove processor](https://www.elastic.co/docs/reference/enrich-processor/remove-processor) — loại field khỏi document.
-- [Convert processor](https://www.elastic.co/docs/reference/enrich-processor/convert-processor) — chuyển đổi kiểu dữ liệu.
-- [Date processor](https://www.elastic.co/docs/reference/enrich-processor/date-processor) — parse ngày giờ, formats, timezone và locale.
-- [Simulate pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate) — mô phỏng pipeline trên document mẫu.
-- [Index API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-index) — index document và chọn pipeline.
-- [Bulk API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-bulk) — ingest nhiều document và kiểm tra item-level errors.
+- [Ingest pipelines](https://www.elastic.co/docs/manage-data/ingest/transform-enrich/ingest-pipelines) — pipeline concepts, processors, simulate, and usage.
+- [Set processor](https://www.elastic.co/docs/reference/enrich-processor/set-processor) — assigning values to fields.
+- [Rename processor](https://www.elastic.co/docs/reference/enrich-processor/rename-processor) — moving fields and handling target collisions.
+- [Remove processor](https://www.elastic.co/docs/reference/enrich-processor/remove-processor) — deleting fields from documents.
+- [Convert processor](https://www.elastic.co/docs/reference/enrich-processor/convert-processor) — converting data types.
+- [Date processor](https://www.elastic.co/docs/reference/enrich-processor/date-processor) — parsing date-time strings, formats, timezone, and locale.
+- [Simulate pipeline API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-ingest-simulate) — simulating pipelines on sample documents.
+- [Index API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-index) — indexing documents and selecting pipelines.
+- [Bulk API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk) — ingesting multiple documents and inspecting item-level errors.
 
-**Tiêu chí hoàn thành:** Người học xây dựng được ingest pipeline dùng set, rename, remove, convert và date theo đúng thứ tự; xử lý được field thiếu, target collision, dữ liệu sai kiểu và timestamp đa định dạng; mô phỏng pipeline trước khi index; gắn pipeline vào Index/Bulk API hoặc default/final pipeline; đồng thời thiết kế mapping, error handling, versioning, retry và tích hợp Java/Spring Data Elasticsearch có kiểm soát.
-
+**Completion criteria:** Learners can build ingest pipelines using `set`, `rename`, `remove`, `convert`, and `date` in the proper order; handle missing fields, target collisions, mistyped data, and multi-format timestamps; simulate pipelines before indexing; attach pipelines to the Index/Bulk API or default/final pipelines; and design controlled mappings, error handling, versioning, retries, and Java/Spring Data Elasticsearch integrations.

@@ -1,22 +1,22 @@
-# Đọc và ghi cấu hình bằng loadproperties, loadfile và propertyfile trong Apache Ant
+# Reading and Writing Configuration with `loadproperties`, `loadfile`, and `propertyfile` in Apache Ant
 
-Apache Ant cung cấp các task để làm việc với dữ liệu cấu hình bên ngoài build file. Ba task thường gặp là **loadproperties**, **loadfile** và **propertyfile**. Chúng có tên gần giống nhau nhưng đảm nhiệm ba hướng xử lý khác nhau:
+Apache Ant provides tasks for working with configuration data outside the buildfile. Three commonly encountered tasks are **loadproperties**, **loadfile**, and **propertyfile**. They have similar-sounding names but handle three different processing directions:
 
-- **loadproperties** đọc file theo định dạng Java Properties và đưa từng cặp khóa/giá trị vào hệ thống property của Ant.
-- **loadfile** đọc toàn bộ nội dung của một file thành một property duy nhất.
-- **propertyfile** tạo mới hoặc cập nhật các mục trong file properties để lưu cấu hình lâu dài.
+- **loadproperties** reads a file in Java Properties format and loads each key/value pair into Ant's property system.
+- **loadfile** reads the entire content of a file into a single property.
+- **propertyfile** creates or updates entries in a properties file to persist configuration long-term.
 
-Hiểu đúng vai trò của từng task giúp build file tách cấu hình khỏi logic build, đọc nội dung văn bản cần thiết và cập nhật những giá trị như số build hoặc thời điểm phát hành.
+Understanding the exact role of each task helps separate buildfile logic from configuration, read required text content, and update values such as build numbers or release timestamps.
 
-## 1. Phân biệt ba task
+## 1. Distinguishing the three tasks
 
-| Task | Hướng dữ liệu | Kết quả | Tình huống phù hợp |
+| Task | Data direction | Result | Appropriate scenario |
 |---|---|---|---|
-| loadproperties | File properties → Ant | Nhiều property trong project | Nạp cấu hình môi trường, phiên bản, thư mục, endpoint. |
-| loadfile | File văn bản → Ant | Một property chứa toàn bộ nội dung file | Đọc banner, ghi chú phát hành hoặc nội dung mẫu. |
-| propertyfile | Ant → File properties | File được tạo hoặc cập nhật | Tăng số build, ghi phiên bản, cập nhật thời điểm chạy. |
+| loadproperties | Properties file → Ant | Multiple properties in the project | Loading environment configs, versions, directories, endpoints. |
+| loadfile | Text file → Ant | One property containing the entire file content | Reading banners, release notes, or template content. |
+| propertyfile | Ant → Properties file | File created or updated | Incrementing build numbers, writing versions, updating run timestamps. |
 
-Ví dụ, file cấu hình:
+For example, a configuration file:
 
 ~~~properties
 app.name=Inventory Service
@@ -24,17 +24,17 @@ app.version=2.4.0
 app.environment=staging
 ~~~
 
-Nếu muốn dùng từng giá trị trong build file, hãy dùng **loadproperties**. Nếu có file release-notes.txt chứa nhiều dòng văn bản và muốn đưa cả nội dung vào một property, hãy dùng **loadfile**. Nếu muốn ghi build.number mới vào file để lần chạy sau tiếp tục sử dụng, hãy dùng **propertyfile**.
+If you want to use individual values in the buildfile, use **loadproperties**. If you have a `release-notes.txt` file containing multiple lines of text and want to put the entire content into one property, use **loadfile**. If you want to write a new `build.number` to a file so subsequent runs can continue using it, use **propertyfile**.
 
-Một điểm quan trọng: property trong Ant có nguyên tắc **first definition wins**. Task đọc file không biến property thành biến có thể gán lại. Task ghi file cũng không đồng nghĩa với việc cập nhật lại các property đã nạp trong bộ nhớ của project.
+An important point: properties in Ant follow the **first definition wins** principle. File-reading tasks do not turn properties into reassignable variables. File-writing tasks also do not imply updating properties already loaded in the project's memory.
 
-## 2. Đọc file properties bằng loadproperties
+## 2. Reading properties files with `loadproperties`
 
-### 2.1. Mục đích và cách hoạt động
+### 2.1. Purpose and how it works
 
-Task loadproperties đọc một file theo định dạng Java Properties. Mỗi khóa trong file trở thành tên property, còn giá trị tương ứng trở thành giá trị property.
+The `loadproperties` task reads a file in Java Properties format. Each key in the file becomes a property name, and its corresponding value becomes the property value.
 
-Ví dụ file config/build.properties:
+Example `config/build.properties` file:
 
 ~~~properties
 app.name=Inventory Service
@@ -43,13 +43,13 @@ app.environment=staging
 build.number=15
 ~~~
 
-Nạp file:
+Load the file:
 
 ~~~xml
 <loadproperties srcFile="config/build.properties"/>
 ~~~
 
-Sau khi task chạy, build file có thể tham chiếu:
+After the task runs, the buildfile can reference:
 
 ~~~xml
 <echo message="Application: ${app.name}"/>
@@ -58,32 +58,32 @@ Sau khi task chạy, build file có thể tham chiếu:
 <echo message="Build: ${build.number}"/>
 ~~~
 
-Như vậy, loadproperties biến nhiều dòng cấu hình thành nhiều property riêng biệt. Bạn có thể dùng chúng trong thuộc tính task, điều kiện target, đường dẫn hoặc nội dung log.
+Thus, `loadproperties` turns multiple configuration lines into multiple separate properties. You can use them in task attributes, target conditions, paths, or log messages.
 
-### 2.2. Cú pháp và thuộc tính thường dùng
+### 2.2. Syntax and commonly used attributes
 
 ~~~xml
 <loadproperties srcFile="path/to/config.properties"/>
 ~~~
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| srcFile | File properties cần đọc. |
-| resource | Tên resource cần nạp từ classpath. Có thể dùng thay cho srcFile. |
-| classpath | Classpath để tìm resource. |
-| classpathref | Tham chiếu đến một path đã khai báo bằng id để tìm resource. |
-| prefix | Tiền tố được thêm vào tên các property được nạp. |
-| prefixValues | Nếu bật, thêm cùng tiền tố vào tên property trong các tham chiếu ${...} nằm trong giá trị được nạp. |
-| encoding | Bảng mã dùng để đọc file. |
-| failonerror | Quyết định việc không đọc được nguồn có làm build thất bại hay không. |
+| srcFile | Properties file to read. |
+| resource | Resource name to load from the classpath. Can be used instead of `srcFile`. |
+| classpath | Classpath to search for the resource. |
+| classpathref | Reference to a path declared with an `id` to search for the resource. |
+| prefix | Prefix prepended to the names of loaded properties. |
+| prefixValues | If enabled, prepends the same prefix to property names in `${...}` references inside loaded values. |
+| encoding | Character encoding used to read the file. |
+| failonerror | Determines whether failing to read the source causes the build to fail. |
 
-Thông thường, bạn chọn một nguồn đọc: srcFile cho file trên hệ thống file hoặc resource cho tài nguyên có thể tìm thấy qua classpath.
+Typically, you choose one source to read: `srcFile` for a file on the filesystem or `resource` for a resource locatable via the classpath.
 
-### 2.3. Nạp file với prefix
+### 2.3. Loading a file with a `prefix`
 
-Khi nhiều file cấu hình có thể chứa các khóa trùng tên, dùng prefix để phân biệt các nhóm property.
+When multiple configuration files may contain colliding key names, use `prefix` to distinguish property groups.
 
-Ví dụ file:
+Example file:
 
 ~~~properties
 name=Inventory Service
@@ -91,7 +91,7 @@ version=2.4.0
 environment=staging
 ~~~
 
-Nạp với prefix:
+Load with a prefix:
 
 ~~~xml
 <loadproperties
@@ -99,7 +99,7 @@ Nạp với prefix:
     prefix="app"/>
 ~~~
 
-Các property được tạo có tên:
+The created properties are named:
 
 ~~~text
 app.name
@@ -107,16 +107,16 @@ app.version
 app.environment
 ~~~
 
-Khi sử dụng:
+When using them:
 
 ~~~xml
 <echo message="Application: ${app.name}"/>
 <echo message="Version: ${app.version}"/>
 ~~~
 
-prefix chỉ thay đổi tên property khi nạp. Nó không thay đổi nội dung file nguồn.
+`prefix` only changes property names upon loading. It does not alter the source file's content.
 
-Cách này hữu ích khi một build file cần nạp nhiều nhóm cấu hình:
+This approach is useful when one buildfile needs to load multiple configuration groups:
 
 ~~~xml
 <loadproperties srcFile="config/app.properties" prefix="app"/>
@@ -124,18 +124,18 @@ Cách này hữu ích khi một build file cần nạp nhiều nhóm cấu hình
 <loadproperties srcFile="config/deployment.properties" prefix="deploy"/>
 ~~~
 
-Cả ba file có thể chứa khóa name, nhưng chúng được phân biệt thành app.name, db.name và deploy.name.
+All three files can contain the `name` key, yet they are distinguished as `app.name`, `db.name`, and `deploy.name`.
 
-### 2.4. Hiểu prefixValues
+### 2.4. Understanding `prefixValues`
 
-Giả sử file config/message.properties có nội dung:
+Suppose `config/message.properties` contains:
 
 ~~~properties
 name=Inventory Service
 welcome=Welcome to ${name}
 ~~~
 
-Nếu nạp:
+If loaded with:
 
 ~~~xml
 <loadproperties
@@ -143,9 +143,9 @@ Nếu nạp:
     prefix="app"/>
 ~~~
 
-thì tên property trở thành app.name và app.welcome. Tuy nhiên, phần tham chiếu ${name} bên trong giá trị welcome vẫn giữ nguyên tên name.
+then the property names become `app.name` and `app.welcome`. However, the `${name}` reference inside the `welcome` value keeps the name `name`.
 
-Khi muốn tham chiếu bên trong giá trị cũng được thêm tiền tố, dùng prefixValues="true":
+When you want references inside values to also receive the prefix, use `prefixValues="true"`:
 
 ~~~xml
 <loadproperties
@@ -154,27 +154,27 @@ Khi muốn tham chiếu bên trong giá trị cũng được thêm tiền tố, 
     prefixValues="true"/>
 ~~~
 
-Giá trị sau khi nạp có ý nghĩa tương đương:
+The loaded values are effectively equivalent to:
 
 ~~~text
 app.name = Inventory Service
 app.welcome = Welcome to ${app.name}
 ~~~
 
-Khi đó, nếu Ant mở rộng property reference trong một task sử dụng app.welcome, tham chiếu sẽ trỏ đến app.name.
+Then, when Ant expands property references in a task that uses `app.welcome`, the reference will point to `app.name`.
 
-Cần phân biệt hai hành vi:
+Distinguish between the two behaviors:
 
-- prefix đổi tên các property được nạp.
-- prefixValues điều chỉnh tên property được tham chiếu trong các giá trị được nạp.
+- `prefix` renames the loaded properties.
+- `prefixValues` adjusts referenced property names inside the loaded values.
 
-prefixValues không phải tùy chọn để mở rộng mọi biểu thức ngay lập tức; nó điều chỉnh tên trong các tham chiếu property.
+`prefixValues` is not an option to immediately expand every expression; it adjusts names within property references.
 
-### 2.5. Nạp resource từ classpath
+### 2.5. Loading a resource from the classpath
 
-Không phải cấu hình nào cũng nằm dưới dạng file có đường dẫn trực tiếp. Nếu file properties được đóng gói trong classpath, có thể dùng thuộc tính resource.
+Not every configuration resides as a file with a direct path. If a properties file is packaged on the classpath, you can use the `resource` attribute.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="build.config.classpath">
@@ -188,9 +188,9 @@ Ví dụ:
     prefix="defaults"/>
 ~~~
 
-Ant tìm resource defaults.properties qua classpath đã chỉ định và nạp các property với tiền tố defaults.
+Ant locates the `defaults.properties` resource through the specified classpath and loads the properties with the `defaults` prefix.
 
-Có thể khai báo classpath trực tiếp nếu không cần tái sử dụng:
+You can declare the classpath inline if reuse is not needed:
 
 ~~~xml
 <loadproperties resource="defaults.properties">
@@ -200,11 +200,11 @@ Có thể khai báo classpath trực tiếp nếu không cần tái sử dụng:
 </loadproperties>
 ~~~
 
-resource phù hợp với cấu hình được phân phối cùng tài nguyên của build hoặc thư viện hỗ trợ. srcFile phù hợp khi bạn muốn chỉ rõ file cấu hình nằm ở vị trí nào trên hệ thống file.
+`resource` is suitable for configuration distributed alongside build resources or support libraries. `srcFile` is suitable when you want to specify explicitly where the configuration file resides on the filesystem.
 
-### 2.6. Định dạng file properties
+### 2.6. Properties file format
 
-File properties thường có dạng khóa và giá trị:
+Properties files usually have key-and-value pairs:
 
 ~~~properties
 app.name=Inventory Service
@@ -212,14 +212,14 @@ app.version=2.4.0
 app.environment=staging
 ~~~
 
-Có thể dùng dấu bằng hoặc dấu hai chấm để phân cách khóa và giá trị:
+Either an equals sign or a colon can separate keys and values:
 
 ~~~properties
 app.name=Inventory Service
 app.version:2.4.0
 ~~~
 
-Dòng bắt đầu bằng # hoặc ! thường được xem là chú thích:
+Lines starting with `#` or `!` are typically treated as comments:
 
 ~~~properties
 # Application configuration
@@ -228,9 +228,9 @@ app.name=Inventory Service
 app.version=2.4.0
 ~~~
 
-Khoảng trắng đầu dòng được xử lý theo quy tắc của định dạng Java Properties. Nếu giá trị cần chứa ký tự đặc biệt, dấu phân cách hoặc xuống dòng, hãy dùng quy tắc escape của định dạng này.
+Leading whitespace is handled according to Java Properties format rules. If a value needs to contain special characters, delimiters, or line breaks, use the format's escaping rules.
 
-Ví dụ:
+Example:
 
 ~~~properties
 message=Hello\=Ant
@@ -239,18 +239,18 @@ multiline=First line\
   second line
 ~~~
 
-Một số lưu ý:
+Some notes:
 
-- Dấu bằng hoặc dấu hai chấm trong giá trị có thể cần escape tùy vị trí.
-- Dấu gạch chéo ngược có ý nghĩa đặc biệt trong file properties.
-- Một dấu gạch chéo ngược ở cuối dòng có thể nối dòng tiếp theo vào cùng giá trị.
-- Ký tự Unicode có thể được biểu diễn bằng escape dạng \uXXXX theo định dạng Java Properties.
+- Equals signs or colons in values may require escaping depending on position.
+- Backslashes have special meaning in properties files.
+- A trailing backslash at the end of a line can join the next line into the same value.
+- Unicode characters can be represented using `\uXXXX` escapes in Java Properties format.
 
-Nếu cấu hình có tiếng Việt hoặc ký tự ngoài ASCII, hãy thống nhất encoding giữa công cụ tạo file và task đọc file. Có thể chỉ định encoding trên loadproperties khi phiên bản Ant đang dùng hỗ trợ thuộc tính này. Định dạng properties truyền thống của Java dùng ISO-8859-1 và escape Unicode; khi chọn encoding khác, cần bảo đảm file được ghi và đọc cùng một quy ước.
+If configuration contains Vietnamese or non-ASCII characters, align the encoding between the tool creating the file and the task reading it. You can specify `encoding` on `loadproperties` when your Ant version supports this attribute. Traditional Java properties format uses ISO-8859-1 with Unicode escapes; when choosing another encoding, ensure the file is written and read with the same convention.
 
-### 2.7. Nạp có điều kiện khi file cấu hình là tùy chọn
+### 2.7. Conditional loading when a configuration file is optional
 
-Trong một số project, file cấu hình cục bộ có thể không tồn tại ở mọi máy. Khi task hỗ trợ failonerror, có thể cho phép bỏ qua lỗi đọc nguồn tùy chọn:
+In some projects, a local configuration file may not exist on every machine. When the task supports `failonerror`, you can allow ignoring read errors for optional sources:
 
 ~~~xml
 <loadproperties
@@ -259,15 +259,15 @@ Trong một số project, file cấu hình cục bộ có thể không tồn t�
     failonerror="false"/>
 ~~~
 
-Cách dùng này chỉ phù hợp khi file thực sự không bắt buộc. Nếu file chứa cấu hình cần thiết để build đúng, nên để lỗi đọc file làm build thất bại để tránh sử dụng cấu hình thiếu hoặc không chính xác.
+This usage is only appropriate when the file is genuinely optional. If the file holds configuration required for a correct build, let file-reading errors fail the build to avoid running with missing or inaccurate configuration.
 
-## 3. Đọc toàn bộ nội dung file bằng loadfile
+## 3. Reading entire file contents with `loadfile`
 
-### 3.1. Mục đích và cách hoạt động
+### 3.1. Purpose and how it works
 
-loadfile đọc toàn bộ nội dung của một file văn bản và lưu vào **một property duy nhất**. Task này không phân tích nội dung theo cặp khóa/giá trị như loadproperties.
+`loadfile` reads the entire content of a text file and stores it in **a single property**. This task does not parse contents into key/value pairs like `loadproperties`.
 
-Ví dụ file release-notes.txt:
+Example `release-notes.txt` file:
 
 ~~~text
 Version 2.4.0
@@ -277,7 +277,7 @@ Version 2.4.0
 - Fix startup configuration.
 ~~~
 
-Nạp nội dung:
+Load the content:
 
 ~~~xml
 <loadfile
@@ -286,15 +286,15 @@ Nạp nội dung:
     encoding="UTF-8"/>
 ~~~
 
-Sau đó có thể dùng property trong task khác:
+Then you can use the property in another task:
 
 ~~~xml
 <echo message="${release.notes}"/>
 ~~~
 
-Property release.notes chứa toàn bộ nội dung file, bao gồm các dòng và ký tự xuống dòng được đọc.
+The `release.notes` property holds the entire file content, including the lines and newline characters read.
 
-### 3.2. Cú pháp và thuộc tính thường dùng
+### 3.2. Syntax and commonly used attributes
 
 ~~~xml
 <loadfile
@@ -303,18 +303,18 @@ Property release.notes chứa toàn bộ nội dung file, bao gồm các dòng v
     encoding="UTF-8"/>
 ~~~
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| property | Tên property nhận toàn bộ nội dung file. |
-| srcFile | File văn bản cần đọc. |
-| encoding | Bảng mã dùng để giải mã nội dung file. |
-| failonerror | Quyết định việc không đọc được file có làm build thất bại hay không. |
+| property | Name of the property receiving the entire file content. |
+| srcFile | Text file to read. |
+| encoding | Character encoding used to decode the file content. |
+| failonerror | Determines whether failing to read the file causes the build to fail. |
 
-property và srcFile là hai thông tin cốt lõi: Ant cần biết nội dung đi từ file nào và sẽ được đặt vào property nào.
+`property` and `srcFile` are the two core pieces of information: Ant needs to know which file the content comes from and which property it will be placed into.
 
-### 3.3. Dùng loadfile để đưa nội dung vào task
+### 3.3. Using `loadfile` to pass content into tasks
 
-Ví dụ đưa banner vào log:
+Example sending a banner to the log:
 
 ~~~xml
 <loadfile
@@ -327,7 +327,7 @@ Ví dụ đưa banner vào log:
 </target>
 ~~~
 
-Ví dụ đưa ghi chú phát hành vào file khác:
+Example writing release notes to another file:
 
 ~~~xml
 <loadfile
@@ -341,13 +341,13 @@ Ví dụ đưa ghi chú phát hành vào file khác:
 </target>
 ~~~
 
-Trong ví dụ thứ hai, loadfile chỉ đọc nội dung và tạo property. Task echo mới là task ghi nội dung ra file đích.
+In the second example, `loadfile` only reads the content and creates the property. The `echo` task is what writes the content to the destination file.
 
-### 3.4. Biến đổi nội dung bằng filterchain
+### 3.4. Transforming content with `filterchain`
 
-loadfile có thể kết hợp filterchain để biến đổi nội dung trong lúc đọc. Điều này hữu ích khi file chứa dòng chú thích, khoảng trắng thừa hoặc cần áp dụng một số bộ lọc trước khi lưu vào property.
+`loadfile` can be combined with `filterchain` to transform content while reading. This is useful when a file contains comment lines, trailing whitespace, or needs certain filters applied before storing into a property.
 
-Ví dụ file config/banner.txt:
+Example `config/banner.txt` file:
 
 ~~~text
 # Banner shown during build
@@ -356,7 +356,7 @@ Release channel: staging
 # Internal note: this line is not shown
 ~~~
 
-Nạp file và loại các dòng chú thích bắt đầu bằng #:
+Load the file and strip comment lines starting with `#`:
 
 ~~~xml
 <loadfile
@@ -373,9 +373,9 @@ Nạp file và loại các dòng chú thích bắt đầu bằng #:
 </loadfile>
 ~~~
 
-Sau filterchain, property chứa nội dung đã qua bộ lọc. striplinecomments là filter reader loại các dòng chú thích theo ký hiệu được khai báo trong phần tử comment.
+After the `filterchain`, the property contains the filtered content. `striplinecomments` is a filter reader that removes comment lines matching the marker declared in the `comment` element.
 
-Có thể kết hợp nhiều filter reader theo thứ tự:
+Multiple filter readers can be chained in order:
 
 ~~~xml
 <loadfile
@@ -393,18 +393,18 @@ Có thể kết hợp nhiều filter reader theo thứ tự:
 </loadfile>
 ~~~
 
-Thứ tự filter reader có ý nghĩa vì đầu ra của bộ lọc trước trở thành đầu vào cho bộ lọc tiếp theo. Chỉ thêm filter khi bạn thực sự muốn thay đổi nội dung đọc được; nếu cần giữ nguyên file, hãy nạp trực tiếp.
+Filter reader order matters because the output of an earlier filter becomes the input to the next filter. Only add filters when you actually want to alter the content being read; if you need to keep the file unchanged, load it directly.
 
-### 3.5. loadfile không phải cách đọc file properties thành nhiều property
+### 3.5. `loadfile` is not for reading a properties file into multiple properties
 
-Giả sử file có nội dung:
+Suppose a file contains:
 
 ~~~properties
 app.name=Inventory Service
 app.version=2.4.0
 ~~~
 
-Nếu dùng:
+If you use:
 
 ~~~xml
 <loadfile
@@ -413,38 +413,38 @@ Nếu dùng:
     encoding="UTF-8"/>
 ~~~
 
-Ant tạo một property tên config.text, chứa nguyên nội dung hai dòng. Ant không tự tạo app.name và app.version.
+Ant creates a single property named `config.text`, containing the raw two-line content. Ant does not automatically create `app.name` and `app.version`.
 
-Muốn có từng property riêng, hãy dùng loadproperties:
+To get individual properties, use `loadproperties`:
 
 ~~~xml
 <loadproperties srcFile="config/build.properties"/>
 ~~~
 
-Đây là khác biệt quan trọng nhất giữa hai task đọc file.
+This is the most important difference between the two file-reading tasks.
 
-### 3.6. Kích thước nội dung và cách sử dụng
+### 3.6. Content size and usage
 
-Vì toàn bộ file được giữ trong một property, loadfile phù hợp với nội dung văn bản có kích thước hợp lý như banner, ghi chú phát hành, mẫu thông báo hoặc một đoạn cấu hình cần chuyển tiếp.
+Because the entire file is held in a single property, `loadfile` is suited for reasonably sized text content such as banners, release notes, message templates, or a configuration snippet that needs to be forwarded.
 
-Không nên mặc định dùng loadfile cho file nhị phân hoặc file cực lớn. Property là dữ liệu chuỗi trong bộ nhớ build; task này không phải cơ chế truyền file nhị phân hay xử lý luồng dữ liệu dung lượng lớn.
+Do not use `loadfile` by default for binary files or very large files. A property is string data in build memory; this task is not a mechanism for transferring binary files or streaming large data volumes.
 
-Nếu nội dung được đưa vào log hoặc thông điệp lỗi, hãy kiểm soát dữ liệu trước khi in. File có thể chứa token, mật khẩu hoặc thông tin nội bộ mà bạn không muốn xuất hiện trong log build.
+If the content is output to logs or error messages, validate the data before printing. Files may contain tokens, passwords, or internal information you do not want appearing in build logs.
 
-## 4. Ghi và cập nhật file properties bằng propertyfile
+## 4. Writing and updating properties files with `propertyfile`
 
-### 4.1. Mục đích và cách hoạt động
+### 4.1. Purpose and how it works
 
-propertyfile tạo mới hoặc cập nhật một file theo định dạng Java Properties. Khác với loadproperties và loadfile, task này ghi dữ liệu từ build vào file để lưu lại cho những lần chạy sau.
+`propertyfile` creates or updates a file in Java Properties format. Unlike `loadproperties` and `loadfile`, this task writes data from the build to a file to persist it for future runs.
 
-Ví dụ file build.properties ban đầu:
+Example initial `build.properties` file:
 
 ~~~properties
 app.version=2.4.0
 build.number=15
 ~~~
 
-Build file:
+Buildfile:
 
 ~~~xml
 <propertyfile file="build.properties">
@@ -455,16 +455,16 @@ Build file:
 </propertyfile>
 ~~~
 
-Sau khi task chạy, build.number được tăng lên một đơn vị. Lần chạy tiếp theo có thể đọc lại file để lấy giá trị mới.
+After the task runs, `build.number` is incremented by one. The next run can read the file again to obtain the new value.
 
-propertyfile phù hợp với những dữ liệu cần được duy trì giữa các lần chạy, chẳng hạn:
+`propertyfile` is well suited for data that needs to persist across runs, such as:
 
-- Số build tăng dần.
-- Phiên bản hoặc mã phát hành.
-- Thời điểm build gần nhất.
-- Một số giá trị trạng thái do quy trình build quản lý.
+- Incrementing build numbers.
+- Release versions or identifiers.
+- Last build timestamp.
+- State values managed by the build process.
 
-### 4.2. Cú pháp và thuộc tính thường dùng
+### 4.2. Syntax and commonly used attributes
 
 ~~~xml
 <propertyfile file="path/to/build.properties">
@@ -472,19 +472,19 @@ propertyfile phù hợp với những dữ liệu cần được duy trì giữa
 </propertyfile>
 ~~~
 
-Các thuộc tính thường dùng của task:
+Commonly used task attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| file | File properties cần tạo hoặc cập nhật. |
-| comment | Chú thích phần đầu file được ghi ra. |
-| encoding | Bảng mã dùng khi ghi file, nếu phiên bản Ant hỗ trợ thuộc tính này. |
+| file | Properties file to create or update. |
+| comment | Header comment written to the file. |
+| encoding | Character encoding used when writing the file, if your Ant version supports this attribute. |
 
-Mỗi phần tử con entry mô tả một property cần cập nhật. Task có thể xử lý nhiều entry trong một lần chạy.
+Each child `entry` element describes one property to update. The task can process multiple entries in a single run.
 
-### 4.3. Cập nhật giá trị chuỗi
+### 4.3. Updating string values
 
-Với giá trị chuỗi, khai báo key và value:
+For string values, declare `key` and `value`:
 
 ~~~xml
 <propertyfile file="config/build.properties"
@@ -495,21 +495,21 @@ Với giá trị chuỗi, khai báo key và value:
 </propertyfile>
 ~~~
 
-Nếu khóa đã tồn tại, giá trị được cập nhật. Nếu khóa chưa tồn tại, task thêm khóa mới vào file.
+If a key already exists, its value is updated. If the key does not exist yet, the task adds the new key to the file.
 
-Nếu file chưa tồn tại, propertyfile có thể tạo file mới và ghi các entry đã khai báo.
+If the file does not exist yet, `propertyfile` can create a new file and write the declared entries.
 
-### 4.4. Tăng số build bằng type int
+### 4.4. Incrementing build numbers with `type="int"`
 
-Một ứng dụng thường cần số build tăng dần sau mỗi lần chạy quy trình phát hành.
+An application often needs an incrementing build number after each execution of the release process.
 
-Ví dụ:
+Example:
 
 ~~~properties
 build.number=15
 ~~~
 
-Cấu hình Ant:
+Ant configuration:
 
 ~~~xml
 <propertyfile file="build.properties">
@@ -521,34 +521,34 @@ Cấu hình Ant:
 </propertyfile>
 ~~~
 
-Kết quả sau lần chạy đầu tiên với giá trị ban đầu là 15:
+Result after the first run with an initial value of 15:
 
 ~~~properties
 build.number=16
 ~~~
 
-Các thuộc tính trong entry:
+Attributes inside `entry`:
 
-- key: tên property cần cập nhật.
-- type="int": xử lý giá trị như số nguyên.
-- operation="+": cộng giá trị mới vào giá trị hiện tại.
-- value="1": số được cộng.
-- default="0": giá trị khởi đầu nếu khóa chưa có trong file.
+- `key`: name of the property to update.
+- `type="int"`: treats the value as an integer.
+- `operation="+"`: adds the new value to the current value.
+- `value="1"`: amount to add.
+- `default="0"`: starting value if the key is not yet in the file.
 
-Các phép toán số học thường dùng gồm:
+Commonly used arithmetic operations include:
 
-| operation | Ý nghĩa |
+| operation | Meaning |
 |---|---|
-| = | Gán giá trị. |
-| + | Cộng. |
-| - | Trừ. |
-| * | Nhân. |
-| / | Chia. |
-| % | Lấy phần dư. |
+| = | Assign value. |
+| + | Add. |
+| - | Subtract. |
+| * | Multiply. |
+| / | Divide. |
+| % | Modulo (remainder). |
 
-Các phép toán số học yêu cầu giá trị hiện tại có thể chuyển thành số hợp lệ. Nếu file chứa chuỗi không phải số trong một entry kiểu int, task có thể thất bại khi xử lý giá trị đó.
+Arithmetic operations require the current value to be parseable as a valid number. If the file contains a non-numeric string for an `int`-typed entry, the task may fail when processing that value.
 
-Ví dụ tăng số build:
+Example incrementing a build number:
 
 ~~~xml
 <entry key="build.number"
@@ -558,7 +558,7 @@ Ví dụ tăng số build:
        default="0"/>
 ~~~
 
-Ví dụ giảm bộ đếm:
+Example decrementing a counter:
 
 ~~~xml
 <entry key="retry.remaining"
@@ -568,11 +568,11 @@ Ví dụ giảm bộ đếm:
        default="3"/>
 ~~~
 
-Hãy chọn giá trị default phù hợp với ý nghĩa nghiệp vụ. Nếu không khai báo mặc định, giá trị mặc định phụ thuộc loại entry và quy tắc của task.
+Choose a `default` value suited to the business meaning. If no default is declared, the fallback depends on the entry type and the task's rules.
 
-### 4.5. Ghi ngày giờ bằng type date
+### 4.5. Writing timestamps with `type="date"`
 
-Có thể ghi thời điểm cập nhật bằng entry kiểu date:
+You can record the update timestamp using a `date`-typed entry:
 
 ~~~xml
 <propertyfile file="build.properties">
@@ -583,33 +583,33 @@ Có thể ghi thời điểm cập nhật bằng entry kiểu date:
 </propertyfile>
 ~~~
 
-value="now" yêu cầu task lấy thời điểm hiện tại. pattern xác định định dạng chuỗi ngày giờ theo quy tắc của Java date format.
+`value="now"` instructs the task to capture the current timestamp. `pattern` defines the date-time string format according to Java date format rules.
 
-Ví dụ giá trị được ghi:
+Example written value:
 
 ~~~properties
 last.build=2026-11-12 22:30:00
 ~~~
 
-Giá trị cụ thể phụ thuộc thời điểm chạy và múi giờ của môi trường build.
+The exact value depends on the execution time and the build environment's timezone.
 
-Một số mẫu định dạng:
+Some formatting patterns:
 
-| Pattern | Dạng kết quả minh họa |
+| Pattern | Illustrative output format |
 |---|---|
 | yyyy-MM-dd | 2026-11-12 |
 | yyyyMMdd | 20261112 |
 | yyyy-MM-dd HH:mm:ss | 2026-11-12 22:30:00 |
 | dd/MM/yyyy | 12/11/2026 |
 
-Ký tự hoa và thường trong pattern có ý nghĩa khác nhau. Ví dụ MM là tháng, còn mm là phút.
+Uppercase and lowercase characters in patterns have different meanings. For example, `MM` is month, whereas `mm` is minute.
 
-### 4.6. Nhiều entry trong cùng một lần ghi
+### 4.6. Multiple entries in a single write
 
-Bạn có thể cập nhật nhiều giá trị cùng lúc:
+You can update multiple values at once:
 
 ~~~xml
-<propertyfile file="build.properties"
+<propertyfile file="config/build.properties"
               comment="Build metadata">
     <entry key="app.version" value="2.5.0"/>
     <entry key="build.number"
@@ -624,40 +624,40 @@ Bạn có thể cập nhật nhiều giá trị cùng lúc:
 </propertyfile>
 ~~~
 
-Cách này giúp một task ghi đồng bộ các metadata của lần build. Mỗi entry có kiểu và quy tắc riêng.
+This lets a single task write build metadata atomically together. Each entry has its own type and rules.
 
-### 4.7. Comment và định dạng file
+### 4.7. Comments and file formatting
 
-Thuộc tính comment đặt chú thích phần đầu cho file được ghi. Không nên xem propertyfile như trình chỉnh sửa văn bản bảo toàn nguyên vẹn từng dòng, thứ tự, khoảng trắng và chú thích ban đầu. Task đọc các property rồi ghi lại file theo cơ chế lưu trữ properties; bố cục và comment cũ có thể không được giữ nguyên như bản gốc.
+The `comment` attribute sets the header comment for the written file. Do not treat `propertyfile` as a text editor that preserves every original line, order, whitespace, and comment intact. The task reads the properties and rewrites the file using properties persistence mechanics; old layout and comments may not be preserved verbatim.
 
-Nếu file cấu hình có comment do con người biên soạn, thứ tự đặc biệt hoặc format cần bảo toàn tuyệt đối, hãy cân nhắc dùng một công cụ xử lý văn bản phù hợp thay vì dùng propertyfile để sửa file đó.
+If a configuration file has human-authored comments, special ordering, or formatting that must be preserved strictly, consider using an appropriate text-processing tool instead of using `propertyfile` to edit that file.
 
-## 5. Property trong bộ nhớ và giá trị được ghi ra file
+## 5. In-memory properties vs. values written to a file
 
-Đây là điểm cần hiểu rõ khi kết hợp ba task.
+This is essential to understand when combining the three tasks.
 
-### 5.1. loadproperties và loadfile đặt property cho project
+### 5.1. `loadproperties` and `loadfile` set properties on the project
 
-Hai task đọc file đưa dữ liệu vào hệ thống property của Ant:
+Both file-reading tasks load data into Ant's property system:
 
 ~~~xml
 <loadproperties srcFile="build.properties"/>
 <loadfile property="release.notes" srcFile="release-notes.txt"/>
 ~~~
 
-Các property đã được đặt tuân theo quy tắc bất biến thông thường của Ant. Nếu property cùng tên đã tồn tại, task đọc file không nên được xem là cách ghi đè giá trị cũ.
+Already-set properties follow Ant's standard immutability rules. If a property with the same name already exists, file-reading tasks should not be treated as a way to overwrite the old value.
 
-### 5.2. propertyfile cập nhật file, không phải phép gán property thông thường
+### 5.2. `propertyfile` updates a file, not a standard property assignment
 
-Task propertyfile lưu giá trị vào file. Nó không phải cơ chế để gán lại một property đã được nạp trong project.
+The `propertyfile` task persists values to a file. It is not a mechanism for reassigning a property already loaded in the project.
 
-Ví dụ, nếu build file đã nạp:
+For example, if the buildfile already loaded:
 
 ~~~xml
 <loadproperties srcFile="build.properties"/>
 ~~~
 
-sau đó cập nhật file:
+and then updates the file:
 
 ~~~xml
 <propertyfile file="build.properties">
@@ -668,9 +668,9 @@ sau đó cập nhật file:
 </propertyfile>
 ~~~
 
-thì file trên đĩa có số build mới. Property build.number đã được nạp trước đó trong project vẫn giữ giá trị cũ trong lần chạy hiện tại.
+then the file on disk has the new build number. The `build.number` property loaded earlier in the project still retains its old value for the current run.
 
-Nếu cần đọc lại giá trị vừa ghi, có thể nạp file vào một namespace mới bằng prefix:
+If you need to read back the newly written value, load the file into a new namespace using a prefix:
 
 ~~~xml
 <loadproperties
@@ -678,41 +678,41 @@ Nếu cần đọc lại giá trị vừa ghi, có thể nạp file vào một n
     prefix="stored"/>
 ~~~
 
-Sau đó dùng ${stored.build.number} để đọc giá trị vừa được lưu.
+Then use `${stored.build.number}` to read the newly persisted value.
 
-Không nên kỳ vọng nạp lại vào cùng tên property sẽ ghi đè giá trị cũ, vì nguyên tắc first definition wins vẫn áp dụng.
+Do not expect reloading into the same property name to overwrite the old value, because the first-definition-wins rule still applies.
 
-### 5.3. Chọn đúng task theo hướng dữ liệu
+### 5.3. Choosing the right task by data direction
 
 ~~~text
-                   File properties
+                   Properties file
                   /               \
                  /                 \
         loadproperties             propertyfile
               |                         ^
               v                         |
-      Nhiều property trong Ant     Cập nhật file
+      Multiple Ant properties      Update file
                                        
-       File văn bản
+        Text file
             |
             v
          loadfile
             |
             v
-    Một property chứa nội dung
+    One property with content
 ~~~
 
-- Dữ liệu đi từ file properties vào nhiều property: loadproperties.
-- Dữ liệu đi từ file văn bản vào một property: loadfile.
-- Dữ liệu từ build được ghi trở lại file properties: propertyfile.
+- Data flows from a properties file into multiple properties: `loadproperties`.
+- Data flows from a text file into one property: `loadfile`.
+- Data from the build is written back to a properties file: `propertyfile`.
 
-## 6. Kết hợp ba task trong một quy trình
+## 6. Combining the three tasks in a workflow
 
-Một build có thể vừa nạp cấu hình ứng dụng, vừa đọc ghi chú phát hành, vừa cập nhật metadata cho lần chạy.
+A build can load application configuration, read release notes, and update metadata for the run.
 
-### 6.1. Cấu trúc file đầu vào
+### 6.1. Input file structure
 
-Giả sử có các file:
+Suppose you have these files:
 
 ~~~text
 project/
@@ -722,7 +722,7 @@ project/
     └── release-notes.txt
 ~~~
 
-config/build.properties:
+`config/build.properties`:
 
 ~~~properties
 name=Inventory Service
@@ -731,7 +731,7 @@ environment=staging
 build.number=15
 ~~~
 
-config/release-notes.txt:
+`config/release-notes.txt`:
 
 ~~~text
 # Release notes
@@ -741,21 +741,21 @@ Inventory Service 2.4.0
 - Improve report export.
 ~~~
 
-### 6.2. Build file kết hợp các task
+### 6.2. Buildfile combining the tasks
 
 ~~~xml
 <project name="inventory-service" default="show-config" basedir=".">
 
     <property name="config.dir" location="config"/>
 
-    <!-- Nạp từng cấu hình thành property có prefix app. -->
+    <!-- Load each configuration entry as a property with prefix app. -->
     <loadproperties
         srcFile="config/build.properties"
         prefix="app"
         prefixValues="true"
         encoding="UTF-8"/>
 
-    <!-- Đọc toàn bộ ghi chú, bỏ dòng comment. -->
+    <!-- Read all release notes, stripping comment lines. -->
     <loadfile
         property="release.notes"
         srcFile="config/release-notes.txt"
@@ -789,7 +789,7 @@ Inventory Service 2.4.0
                    pattern="yyyy-MM-dd HH:mm:ss"/>
         </propertyfile>
 
-        <!-- Nạp lại vào namespace riêng để đọc giá trị mới. -->
+        <!-- Reload into a separate namespace to read the new value. -->
         <loadproperties
             srcFile="config/build.properties"
             prefix="stored"
@@ -801,25 +801,25 @@ Inventory Service 2.4.0
 </project>
 ~~~
 
-### 6.3. Theo dõi dữ liệu qua từng bước
+### 6.3. Tracing data step by step
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant show-config
 ~~~
 
-Ant nạp các property app.*, đọc toàn bộ release notes vào release.notes, sau đó target show-config sử dụng các giá trị này.
+Ant loads the `app.*` properties, reads the entire release notes into `release.notes`, and then the `show-config` target uses those values.
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant update-build-metadata
 ~~~
 
-Ant thực hiện target cập nhật file. Nếu build.number ban đầu là 15, file được cập nhật thành 16; đồng thời last.build nhận thời điểm hiện tại. Task loadproperties bên trong target nạp các giá trị vừa ghi vào namespace stored.*, nhờ đó target có thể in số build mới.
+Ant executes the target that updates the file. If `build.number` was initially 15, the file is updated to 16; at the same time, `last.build` receives the current timestamp. The `loadproperties` task inside the target loads the newly written values into the `stored.*` namespace, allowing the target to print the new build number.
 
-Luồng dữ liệu:
+Data flow:
 
 ~~~text
 build.properties
@@ -842,22 +842,22 @@ build.properties
       |
       | propertyfile
       v
-  Cập nhật build.number và last.build
+  Updates build.number and last.build
       |
       | loadproperties (prefix=stored)
       v
   stored.build.number, stored.last.build
 ~~~
 
-Trong quy trình thực tế, hãy cân nhắc thời điểm nạp cấu hình và thời điểm cập nhật file. Nếu nạp app.* ở cấp project trước khi chạy target cập nhật metadata, các property đó vẫn là ảnh chụp giá trị lúc nạp. Nếu target cần giá trị mới, hãy nạp lại vào namespace riêng sau khi ghi file.
+In real workflows, consider when configuration is loaded versus when the file is updated. If `app.*` is loaded at the project level before running the metadata-update target, those properties remain a snapshot from load time. If a target needs the new values, reload them into a separate namespace after writing the file.
 
-## 7. Xử lý lỗi và encoding
+## 7. Error handling and encoding
 
-### 7.1. File bắt buộc và file tùy chọn
+### 7.1. Required files and optional files
 
-Nếu file là đầu vào bắt buộc, nên để task thất bại khi không thể đọc file. Build thiếu cấu hình quan trọng có thể tạo artifact sai hoặc dùng giá trị mặc định ngoài ý muốn.
+If a file is a mandatory input, let the task fail when it cannot read the file. A build missing critical configuration might produce wrong artifacts or fall back to unintended default values.
 
-Nếu file là tùy chọn, có thể dùng failonerror="false" ở task hỗ trợ thuộc tính này:
+If a file is optional, you can use `failonerror="false"` on tasks supporting this attribute:
 
 ~~~xml
 <loadproperties
@@ -866,11 +866,11 @@ Nếu file là tùy chọn, có thể dùng failonerror="false" ở task hỗ tr
     failonerror="false"/>
 ~~~
 
-Khi dùng chế độ bỏ qua lỗi, cần có giá trị mặc định hoặc logic khác để build vẫn hoạt động đúng nếu file không tồn tại. Không nên biến lỗi đọc cấu hình bắt buộc thành cảnh báo rồi tiếp tục một cách âm thầm.
+When ignoring errors, ensure default values or alternative logic are in place so the build still operates properly if the file does not exist. Do not turn errors reading required configuration into warnings and continue silently.
 
-### 7.2. Chọn encoding rõ ràng
+### 7.2. Choosing an explicit encoding
 
-Với file văn bản có tiếng Việt, hãy thống nhất UTF-8 giữa nơi tạo file và nơi đọc file:
+For text files containing Vietnamese or other non-ASCII characters, standardize on UTF-8 between the file creator and file reader:
 
 ~~~xml
 <loadfile
@@ -879,75 +879,74 @@ Với file văn bản có tiếng Việt, hãy thống nhất UTF-8 giữa nơi 
     encoding="UTF-8"/>
 ~~~
 
-Với file properties, hãy chú ý quy tắc encoding của Java Properties và phiên bản Ant. Định dạng truyền thống sử dụng ISO-8859-1 cùng escape Unicode; nếu chọn encoding khác thông qua thuộc tính được task hỗ trợ, cần đảm bảo file được ghi và đọc theo cùng encoding.
+For properties files, pay attention to Java Properties encoding rules and the Ant version. The traditional format uses ISO-8859-1 with Unicode escapes; if you select another encoding via an attribute supported by the task, ensure the file is written and read with the same encoding.
 
-Khi dùng propertyfile, hãy xác định encoding đầu ra phù hợp với các công cụ sẽ đọc file ở những lần chạy sau. Một file được ghi theo encoding khác với cách task đọc có thể dẫn đến giá trị tiếng Việt bị sai ký tự.
+When using `propertyfile`, determine an output encoding compatible with the tools that will read the file in subsequent runs. A file written with an encoding different from how a task reads it can lead to corrupted Vietnamese characters.
 
-### 7.3. Giá trị chứa nội dung nhiều dòng
+### 7.3. Values containing multi-line content
 
-loadfile có thể đưa nội dung nhiều dòng vào một property. Khi chuyển tiếp giá trị này sang task khác, hãy hiểu cách task đích xử lý ký tự xuống dòng. Ví dụ, echo có thể in nội dung nhiều dòng ra log hoặc ghi vào file.
+`loadfile` can put multi-line content into a single property. When forwarding this value to another task, understand how the target task handles newline characters. For example, `echo` can print multi-line content to the log or write it to a file.
 
-Đối với nội dung lớn hoặc dữ liệu nhị phân, nên dùng các task thao tác trực tiếp trên file thay vì đưa toàn bộ nội dung vào một property.
+For large contents or binary data, use tasks that operate directly on files instead of loading the entire content into a property.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common misconceptions
 
-### 8.1. Dùng loadfile để đọc từng khóa properties
+### 8.1. Using `loadfile` to read individual properties keys
 
-loadfile tạo một property chứa nguyên nội dung file. Muốn mỗi khóa thành một property riêng, dùng loadproperties.
+`loadfile` creates one property containing the entire raw file content. To turn each key into its own property, use `loadproperties`.
 
-### 8.2. Dùng loadproperties để đọc file văn bản bất kỳ
+### 8.2. Using `loadproperties` to read arbitrary text files
 
-loadproperties mong đợi định dạng Java Properties. Một file Markdown, release notes hoặc HTML không phải file properties hợp lệ cho mục đích này. Dùng loadfile nếu cần nội dung văn bản nguyên khối.
+`loadproperties` expects Java Properties format. A Markdown file, release notes, or HTML is not a valid properties file for this purpose. Use `loadfile` when you need monolithic text content.
 
-### 8.3. Nghĩ rằng propertyfile chỉ thay đổi property trong bộ nhớ
+### 8.3. Thinking `propertyfile` only changes properties in memory
 
-propertyfile cập nhật file trên hệ thống file. Nó không phải phép gán lại property trong project. Nếu cần dùng giá trị vừa ghi, hãy nạp lại bằng tên property mới.
+`propertyfile` updates a file on the filesystem. It is not a reassignment of properties in the project. If you need to use the newly written value, reload it under a new property name.
 
-### 8.4. Nghĩ rằng loadproperties có thể ghi đè property cũ
+### 8.4. Thinking `loadproperties` can overwrite old properties
 
-Property của Ant tuân theo first definition wins. Nạp lại cùng tên không phải cách đáng tin cậy để thay thế giá trị đã được đặt.
+Ant properties follow first-definition-wins. Reloading under the same name is not a reliable way to replace a value that has already been set.
 
-### 8.5. Nhầm prefix với prefixValues
+### 8.5. Confusing `prefix` with `prefixValues`
 
-prefix đổi tên các property được nạp. prefixValues điều chỉnh tên property reference bên trong giá trị. Hai thuộc tính này giải quyết hai vấn đề khác nhau.
+`prefix` renames the loaded properties. `prefixValues` adjusts property reference names inside values. These two attributes solve two different problems.
 
-### 8.6. Nghĩ rằng propertyfile bảo toàn nguyên trạng file
+### 8.6. Thinking `propertyfile` preserves the file verbatim
 
-propertyfile đọc và ghi lại dữ liệu theo định dạng properties. Comment, thứ tự và cách trình bày ban đầu có thể thay đổi. Nếu cần bảo toàn format do con người biên soạn, hãy chọn công cụ chỉnh sửa văn bản phù hợp.
+`propertyfile` reads and rewrites data in properties format. Comments, ordering, and original formatting may change. If you need to preserve human-authored formatting, choose an appropriate text-editing tool.
 
-### 8.7. Bỏ qua encoding
+### 8.7. Ignoring encoding
 
-Một file UTF-8 được đọc bằng encoding khác có thể làm hỏng tiếng Việt. Với file văn bản và cấu hình, hãy thống nhất encoding và khai báo rõ khi task hỗ trợ.
+A UTF-8 file read with a different encoding can corrupt Vietnamese characters. For text and configuration files, standardize the encoding and declare it explicitly when supported by the task.
 
-## 9. Cách chọn task phù hợp
+## 9. How to choose the right task
 
-| Nhu cầu | Task nên dùng | Kết quả |
+| Need | Task to use | Result |
 |---|---|---|
-| Đọc app.version, app.name, db.url từ file cấu hình. | loadproperties | Nhiều property riêng trong Ant. |
-| Đưa toàn bộ ghi chú phát hành vào một property. | loadfile | Một property chứa văn bản nhiều dòng. |
-| Tăng build.number trong file sau mỗi lần build. | propertyfile | File properties được cập nhật. |
-| Đọc resource properties nằm trong classpath. | loadproperties với resource | Nhiều property được nạp từ resource. |
-| Lọc bỏ dòng comment khi đọc văn bản. | loadfile với filterchain | Một property chứa nội dung đã lọc. |
-| Cập nhật thời điểm build gần nhất. | propertyfile với entry kiểu date | Một giá trị ngày giờ được lưu trong file. |
+| Read `app.version`, `app.name`, `db.url` from a config file. | `loadproperties` | Multiple separate properties in Ant. |
+| Put entire release notes into one property. | `loadfile` | One property containing multi-line text. |
+| Increment `build.number` in a file after each build. | `propertyfile` | Updated properties file. |
+| Read a properties resource located on the classpath. | `loadproperties` with `resource` | Multiple properties loaded from the resource. |
+| Filter out comment lines when reading text. | `loadfile` with `filterchain` | One property containing filtered content. |
+| Update the last build timestamp. | `propertyfile` with a `date`-typed entry | A date-time value persisted in the file. |
 
-Một quy trình cấu hình thường có ba giai đoạn:
+A configuration workflow often has three stages:
 
-1. Nạp các giá trị đầu vào bằng loadproperties và loadfile.
-2. Sử dụng các property trong target và task của build.
-3. Ghi các metadata cần duy trì giữa các lần chạy bằng propertyfile.
+1. Load input values using `loadproperties` and `loadfile`.
+2. Use the properties in build targets and tasks.
+3. Persist metadata needed across runs using `propertyfile`.
 
-Không phải build nào cũng cần cả ba task. Hãy chọn task dựa trên cấu trúc dữ liệu và hướng dữ liệu cần xử lý.
+Not every build needs all three tasks. Choose tasks based on the data structure and the data direction to handle.
 
-## 10. Ghi nhớ
+## 10. Key takeaways
 
-- **loadproperties** đọc file Java Properties và tạo nhiều property riêng trong Ant.
-- **loadfile** đọc toàn bộ file văn bản vào một property duy nhất; nó không phân tích từng dòng thành cặp khóa/giá trị.
-- **propertyfile** tạo hoặc cập nhật file properties để lưu giá trị lâu dài.
-- **prefix** thêm tiền tố vào tên property; **prefixValues** điều chỉnh các tham chiếu property nằm trong giá trị.
-- **filterchain** cho phép biến đổi nội dung trong lúc đọc bằng các task hỗ trợ.
-- Property đã đặt không bị ghi đè theo cách thông thường; ghi file bằng propertyfile không tự cập nhật property cũ trong bộ nhớ.
-- Hãy khai báo encoding rõ ràng và nhất quán, đặc biệt khi file chứa tiếng Việt.
-- Chọn loadproperties cho cấu hình dạng khóa/giá trị, loadfile cho nội dung văn bản nguyên khối và propertyfile cho cập nhật cấu hình lưu trên đĩa.
+- **loadproperties** reads a Java Properties file and creates multiple separate properties in Ant.
+- **loadfile** reads an entire text file into a single property; it does not parse lines into key/value pairs.
+- **propertyfile** creates or updates a properties file to persist values long-term.
+- **prefix** prepends a prefix to property names; **prefixValues** adjusts property references inside values.
+- **filterchain** allows transforming content while reading in tasks that support it.
+- Already-set properties are not overwritten by standard means; writing a file with `propertyfile` does not automatically update old properties in memory.
+- Declare encoding explicitly and consistently, especially when files contain Vietnamese characters.
+- Choose `loadproperties` for key/value configuration, `loadfile` for monolithic text content, and `propertyfile` for updating on-disk configuration.
 
-Khi nắm rõ hướng dữ liệu và phạm vi tác động của từng task, bạn có thể tổ chức cấu hình Ant thành các file dễ quản lý, đọc dữ liệu có kiểm soát và lưu lại metadata giữa các lần build.
-
+Once you understand the data direction and scope of effect of each task, you can organize Ant configuration into manageable files, read data predictably, and persist metadata across builds.

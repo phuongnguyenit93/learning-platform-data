@@ -1,53 +1,53 @@
 # JavaScript encoding
 
-> **Chương:** Output encoding  
-> **Học phần:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
+> **Chapter:** Output encoding  
+> **Module:** Application Security — Browser Security (`SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY`)
 
-Khi server tạo HTML có chứa JavaScript, dữ liệu động có thể được đặt vào một đoạn mã đang được browser phân tích. Nếu dữ liệu được nối trực tiếp vào source code, ký tự trong input có thể làm thay đổi cấu trúc JavaScript hoặc thoát khỏi vị trí chuỗi dự kiến. Đây là một đường dẫn phổ biến dẫn tới **Cross-Site Scripting (XSS)**.
+When the server generates HTML containing JavaScript, dynamic data can be placed into a block of code being parsed by the browser. If data is concatenated directly into source code, characters in the input can alter JavaScript structure or break out of the intended string position. This is a common path leading to **Cross-Site Scripting (XSS)**.
 
-**JavaScript encoding** là cách biểu diễn dữ liệu không tin cậy sao cho JavaScript parser hiểu nó là giá trị dữ liệu trong một context cụ thể, không phải cú pháp hoặc câu lệnh mới. Tuy nhiên, khi JavaScript nằm trong HTML `<script>`, dữ liệu còn đi qua HTML parser trước JavaScript parser. Vì vậy, chỉ escape dấu nháy theo cú pháp JavaScript chưa chắc đã bảo vệ được toàn bộ context.
+**JavaScript encoding** is the practice of representing untrusted data so that the JavaScript parser interprets it as a data value in a specific context rather than new syntax or statements. However, when JavaScript resides inside HTML `<script>`, the data also passes through the HTML parser before the JavaScript parser. Therefore, escaping quotes according to JavaScript syntax alone does not necessarily protect the entire context.
 
-Nguyên tắc ưu tiên là **không ghép dữ liệu không tin cậy vào JavaScript source**. Hãy truyền dữ liệu qua JSON/API, DOM text, hoặc một data channel được serialize an toàn. Khi bắt buộc phải nhúng dữ liệu vào HTML, cần serializer hiểu cả JavaScript/JSON và ranh giới raw-text của HTML.
+The preferred principle is **do not concatenate untrusted data into JavaScript source**. Pass data through JSON/APIs, DOM text, or a safely serialized data channel. When embedding data in HTML is unavoidable, you need a serializer that understands both JavaScript/JSON and the raw-text boundaries of HTML.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích JavaScript context và vì sao encoding phụ thuộc vị trí dữ liệu được chèn vào.
-2. Phân biệt JavaScript string literal, expression, template literal, inline event handler và script block.
-3. Giải thích vì sao HTML parser có thể kết thúc `<script>` trước khi JavaScript parser xử lý chuỗi.
-4. Phân biệt JavaScript string escaping với JSON serialization và HTML-safe JSON serialization.
-5. Nhận diện rủi ro khi dùng `eval`, `Function`, string timer và `javascript:` URL.
-6. Chọn cách truyền dữ liệu an toàn thay cho nối chuỗi JavaScript.
-7. Kiểm chứng output encoding bằng test case và DevTools trong môi trường lab.
+1. Explain the JavaScript context and why encoding depends on where data is inserted.
+2. Distinguish JavaScript string literals, expressions, template literals, inline event handlers, and script blocks.
+3. Explain why the HTML parser can terminate `<script>` before the JavaScript parser processes a string.
+4. Distinguish JavaScript string escaping from JSON serialization and HTML-safe JSON serialization.
+5. Recognize the risks of using `eval`, `Function`, string timers, and `javascript:` URLs.
+6. Choose safe data-passing methods instead of JavaScript string concatenation.
+7. Verify output encoding using test cases and DevTools in a lab environment.
 
-## 2. JavaScript context là gì?
+## 2. What is a JavaScript context?
 
-JavaScript context là vị trí trong source code nơi dữ liệu được chèn vào và được JavaScript parser diễn giải. Một giá trị có thể nằm trong:
+A JavaScript context is the position in source code where data is inserted and interpreted by the JavaScript parser. A value may sit inside:
 
-- String literal dùng dấu nháy đơn hoặc kép.
-- Template literal dùng dấu backtick.
-- Expression hoặc vị trí nhận một giá trị JavaScript.
-- Object/array literal hoặc JSON-like data.
-- Inline event handler như `onclick`.
-- Script block được nhúng trong HTML.
-- Một vùng code được thực thi động qua `eval` hoặc `Function`.
+- A string literal using single or double quotes.
+- A template literal using backticks.
+- An expression or position expecting a JavaScript value.
+- An object/array literal or JSON-like data.
+- An inline event handler such as `onclick`.
+- A script block embedded in HTML.
+- A code region dynamically executed via `eval` or `Function`.
 
-Ví dụ:
+Example:
 
 ```js
 const displayName = "USER_VALUE"; // String literal
-const message = `Xin chào ${USER_VALUE}`; // Template literal
+const message = `Hello ${USER_VALUE}`; // Template literal
 const settings = { theme: USER_VALUE }; // Expression/value
 ```
 
-Các vị trí này có quy tắc cú pháp khác nhau. Encoder cho string literal không thể biến input tùy ý thành một expression an toàn. Một chuỗi được escape đúng bên trong dấu nháy vẫn có thể không an toàn nếu nó được đưa vào template literal, HTML attribute hoặc vùng script của HTML theo cách khác.
+These positions have different syntax rules. An encoder for a string literal cannot turn arbitrary input into a safe expression. A properly escaped string inside quotes can still be unsafe if placed into a template literal, an HTML attribute, or an HTML script region in a different manner.
 
-**Context do cú pháp bao quanh dữ liệu quyết định.** Tên biến như `userName`, nguồn dữ liệu như database hay việc dữ liệu đã được validate không thay đổi context đầu ra.
+**Context is determined by the syntax surrounding the data.** Variable names like `userName`, data sources like a database, or the fact that data was validated do not change the output context.
 
-## 3. Quy tắc ưu tiên: giữ dữ liệu tách khỏi code
+## 3. Priority rule: keep data separate from code
 
-Thay vì tạo JavaScript source từ dữ liệu, hãy truyền dữ liệu qua API và xử lý bằng JavaScript đã có sẵn:
+Instead of generating JavaScript source from data, pass data through an API and handle it with static JavaScript:
 
 ```js
 const response = await fetch("/api/page-data");
@@ -56,18 +56,18 @@ const pageData = await response.json();
 document.querySelector("#welcome").textContent = pageData.displayName;
 ```
 
-Trong cách này:
+In this approach:
 
-- JavaScript source là code tĩnh do ứng dụng kiểm soát.
-- JSON parser chuyển response thành dữ liệu.
-- `textContent` đặt giá trị thành text node, không parse thành HTML.
-- Dữ liệu không được thực thi như code chỉ vì nó chứa dấu nháy hoặc ký tự đặc biệt.
+- JavaScript source is static code controlled by the application.
+- The JSON parser converts the response into data.
+- `textContent` sets the value as a text node, without parsing as HTML.
+- Data is not executed as code merely because it contains quotes or special characters.
 
-Nếu cần truyền một giá trị server-rendered vào frontend, cân nhắc endpoint JSON, framework hydration có serializer an toàn hoặc data attribute được HTML-attribute-encode đúng cách. Tránh tạo đoạn `<script>` bằng nối chuỗi.
+If you need to pass a server-rendered value to the frontend, consider a JSON endpoint, framework hydration with a safe serializer, or properly HTML-attribute-encoded data attributes. Avoid constructing `<script>` blocks by string concatenation.
 
 ## 4. JavaScript string literal context
 
-Một cách nội suy thường gặp:
+A common interpolation pattern:
 
 ```html
 <script>
@@ -75,34 +75,34 @@ Một cách nội suy thường gặp:
 </script>
 ```
 
-Nếu dữ liệu chứa dấu nháy kết thúc string, backslash, newline hoặc ký tự điều khiển, nó có thể làm thay đổi cú pháp. JavaScript string literal có quy tắc escape riêng; HTML entity encoding không phải encoder JavaScript.
+If the data contains a closing quote, backslash, newline, or control character, it can alter the syntax. JavaScript string literals have their own escaping rules; HTML entity encoding is not a JavaScript encoder.
 
-Ví dụ, nếu dữ liệu có dấu nháy đơn và được nối vào giữa cặp dấu nháy đơn mà không encode, parser có thể hiểu phần sau là code thay vì nội dung string. Chỉ escape ký tự `'` cũng chưa đủ: cần xử lý backslash, ký tự điều khiển, line terminator và các ranh giới parser khác.
+For example, if data contains a single quote and is concatenated inside single quotes without encoding, the parser can treat what follows as code instead of string content. Escaping only `'` is also insufficient: backslashes, control characters, line terminators, and other parser boundaries must be handled.
 
-### 4.1 Những ký tự cần quan tâm
+### 4.1 Characters to watch out for
 
-Trong string literal, serializer phải xử lý tối thiểu:
+In a string literal, the serializer must handle at minimum:
 
-- Dấu phân cách string đang dùng (`'` hoặc `"`).
-- Dấu backslash `\\`.
-- Newline, carriage return, tab và ký tự điều khiển.
-- Line separator và paragraph separator (`U+2028`, `U+2029`) khi tương thích với môi trường đích cần được bảo đảm.
-- Các ký tự có thể làm thay đổi parser context khi script được nhúng trong HTML, đặc biệt dấu `<` mở đầu chuỗi `</script`.
+- The string delimiter in use (`'` or `"`).
+- Backslash `\\`.
+- Newline, carriage return, tab, and control characters.
+- Line separator and paragraph separator (`U+2028`, `U+2029`) when compatibility with the target environment must be guaranteed.
+- Characters capable of changing parser context when the script is embedded in HTML, especially `<` which starts `</script`.
 
-Đừng tự viết hàm thay ký tự theo một vài ví dụ. JavaScript có escape sequence, Unicode escape, surrogate pair và quy tắc parser riêng. Hãy dùng serializer/encoder được thiết kế rõ cho context đầu ra hoặc tránh nội suy.
+Do not write your own character-replacement function based on a few examples. JavaScript has escape sequences, Unicode escapes, surrogate pairs, and specific parser rules. Use a serializer/encoder explicitly designed for the output context, or avoid interpolation.
 
 ## 5. JavaScript expression context
 
-Expression context là nơi JavaScript mong đợi một giá trị hoặc biểu thức:
+An expression context is a place where JavaScript expects a value or expression:
 
 ```js
 const userId = USER_VALUE;
 const options = { enabled: USER_VALUE };
 ```
 
-Không có một phép “JavaScript string escape” chung nào có thể làm cho input tùy ý trở thành expression an toàn. Nếu muốn truyền một chuỗi, nó phải được serialize thành một string literal hợp lệ; nếu muốn truyền object/array, cần serializer dữ liệu phù hợp. Không đặt input thô vào vị trí expression.
+There is no generic "JavaScript string escape" that can turn arbitrary input into a safe expression. If you want to pass a string, it must be serialized into a valid string literal; if you want to pass an object/array, an appropriate data serializer is needed. Do not place raw input into an expression position.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```html
 <script>
@@ -110,52 +110,52 @@ Ví dụ, thay vì:
 </script>
 ```
 
-hãy lấy dữ liệu qua API:
+fetch the data via an API:
 
 ```js
 const pageConfig = await fetch("/api/page-config").then((r) => r.json());
 ```
 
-Hoặc nếu kiến trúc server-rendered cần nhúng dữ liệu, dùng cơ chế serialize có bảo vệ HTML script context như trình bày ở mục 8. Không dùng validation kiểu “chỉ chứa chữ và số” để biến một expression thành an toàn; cú pháp JavaScript rộng hơn nhiều.
+Or if a server-rendered architecture needs to embed data, use a serialization mechanism that protects the HTML script context as described in section 8. Do not rely on "alphanumeric only" validation to make an expression safe; JavaScript syntax is much broader.
 
 ## 6. Template literal context
 
-Template literal dùng dấu backtick và cho phép biểu thức nội suy bằng `${...}`:
+Template literals use backticks and allow interpolated expressions via `${...}`:
 
 ```js
-const greeting = `Xin chào ${displayName}`;
+const greeting = `Hello ${displayName}`;
 ```
 
-Nếu dữ liệu được nối vào bên trong template literal source, các ký tự backtick, backslash và chuỗi `${` có thể ảnh hưởng cấu trúc. Một encoder dành cho string dùng dấu nháy kép không tự động an toàn trong template literal.
+If data is concatenated into template literal source, backticks, backslashes, and the sequence `${` can alter the structure. An encoder built for double-quoted strings is not automatically safe inside a template literal.
 
-Không tạo template literal source bằng cách ghép chuỗi từ input. Hãy tạo template trong code tĩnh và truyền dữ liệu qua biến:
+Do not construct template literal source by concatenating strings from input. Write the template in static code and pass data via variables:
 
 ```js
-const greeting = `Xin chào ${pageData.displayName}`;
+const greeting = `Hello ${pageData.displayName}`;
 document.querySelector("#welcome").textContent = greeting;
 ```
 
-Ở đây `${pageData.displayName}` là expression được viết sẵn trong code; dữ liệu chỉ được lấy làm giá trị runtime, không được parser đọc lại như source code.
+Here `${pageData.displayName}` is an expression written ahead of time in code; the data is only read as a runtime value and is not re-parsed as source code.
 
-## 7. Inline event handler và JavaScript trong HTML attribute
+## 7. Inline event handlers and JavaScript inside HTML attributes
 
-Các attribute như `onclick`, `onerror`, `onload` chứa JavaScript được browser biên dịch trong ngữ cảnh HTML attribute. Ví dụ:
+Attributes such as `onclick`, `onerror`, and `onload` contain JavaScript compiled by the browser within an HTML attribute context. Example:
 
 ```html
-<button onclick="showMessage('USER_VALUE')">Mở</button>
+<button onclick="showMessage('USER_VALUE')">Open</button>
 ```
 
-Đây là **hai context lồng nhau**:
+This is **two nested contexts**:
 
 1. HTML quoted attribute context.
-2. JavaScript source context bên trong event handler.
+2. JavaScript source context inside the event handler.
 
-Một lần HTML attribute encoding không giải quyết đầy đủ cú pháp JavaScript bên trong. Ngược lại, chỉ JavaScript string escaping không bảo vệ cú pháp HTML attribute bên ngoài. Việc cố áp dụng nhiều lớp escape thủ công rất dễ sai thứ tự hoặc tạo double encoding.
+A single pass of HTML attribute encoding does not fully address the inner JavaScript syntax. Conversely, JavaScript string escaping alone does not protect the outer HTML attribute syntax. Attempting to apply multiple layers of manual escaping easily gets the order wrong or causes double encoding.
 
-**Cách xử lý tốt nhất là bỏ inline event handler.** Dùng event listener trong file JavaScript tĩnh:
+**The best approach is to eliminate inline event handlers.** Use event listeners in a static JavaScript file:
 
 ```html
-<button id="open-message">Mở</button>
+<button id="open-message">Open</button>
 ```
 
 ```js
@@ -165,58 +165,58 @@ button.addEventListener("click", () => {
 });
 ```
 
-Code handler không được tạo từ input. Dữ liệu được truyền như giá trị runtime. Cách này cũng giúp triển khai CSP chặt chẽ dễ hơn vì không phụ thuộc inline event handler.
+Handler code is not generated from input. Data is passed as a runtime value. This approach also makes deploying a strict CSP easier because it does not rely on inline event handlers.
 
-## 8. Ranh giới HTML `<script>` và JavaScript parser
+## 8. The boundary between HTML `<script>` and the JavaScript parser
 
-Đây là điểm đặc biệt dễ bị bỏ sót khi nói về JavaScript encoding.
+This is a detail especially easy to overlook when discussing JavaScript encoding.
 
-Khi browser đọc HTML, **HTML parser xử lý nội dung `<script>` như raw text**. Nó tìm dấu kết thúc script `</script` theo quy tắc HTML trước khi JavaScript parser phân tích toàn bộ nội dung thành code. Vì vậy, một chuỗi JavaScript có chứa `</script>` vẫn có thể kết thúc element script ở tầng HTML parser, ngay cả khi ký tự đó đang nằm bên trong dấu nháy JavaScript.
+When the browser reads HTML, **the HTML parser processes `<script>` content as raw text**. It searches for the script-closing token `</script` according to HTML rules before the JavaScript parser parses the entire content as code. Consequently, a JavaScript string containing `</script>` can still terminate the script element at the HTML parser layer, even when those characters lie inside JavaScript quotes.
 
-Ví dụ minh họa cấu trúc dễ lỗi:
+Example illustrating the vulnerable structure:
 
 ```html
 <script>
-  const text = "DỮ_LIỆU_CÓ_CHUỖI_ĐÓNG_SCRIPT";
+  const text = "DATA_CONTAINING_SCRIPT_CLOSE_SEQUENCE";
 </script>
 ```
 
-JavaScript string escaping thông thường không nhất thiết xử lý ranh giới HTML này. Nếu serializer chỉ escape dấu nháy mà giữ nguyên `<`, HTML parser vẫn có thể nhận ra chuỗi bắt đầu thẻ đóng script.
+Standard JavaScript string escaping does not necessarily handle this HTML boundary. If a serializer only escapes quotes while leaving `<` intact, the HTML parser can still recognize the start of a script closing tag.
 
-**Giải pháp ưu tiên:** không nhúng dữ liệu không tin cậy vào executable script. Nếu bắt buộc phải serialize dữ liệu trong `<script>`, cần dùng serializer hiểu HTML script raw-text context, thường biểu diễn ký tự `<` bằng escape Unicode `\u003c` trong JSON output để chuỗi `</script` không xuất hiện dưới dạng ký tự literal trong HTML source. Cũng cần xử lý các line separator theo yêu cầu tương thích.
+**Preferred solution:** do not embed untrusted data into executable scripts. If serializing data inside `<script>` is mandatory, use a serializer that understands the HTML script raw-text context, typically representing `<` with the Unicode escape `\u003c` in JSON output so that `</script` never appears literally in the HTML source. Line separators must also be handled per compatibility requirements.
 
-## 9. JSON serialization không đồng nghĩa HTML-safe JSON
+## 9. JSON serialization does not equate to HTML-safe JSON
 
-`JSON.stringify` tạo một chuỗi JSON hợp lệ cho dữ liệu JavaScript. Nhưng **JSON hợp lệ chưa chắc an toàn khi nhúng trực tiếp vào HTML**.
+`JSON.stringify` produces a valid JSON string for JavaScript data. However, **valid JSON is not necessarily safe when embedded directly into HTML**.
 
-Ví dụ:
+Example:
 
 ```js
 const json = JSON.stringify({ message: userInput });
 ```
 
-Nếu `json` được đặt trực tiếp vào nội dung `<script>` hoặc `<script type="application/json">`, HTML parser vẫn nhận diện dấu đóng `</script`. `type="application/json"` làm script element trở thành data block thay vì JavaScript thực thi, nhưng **không thay đổi quy tắc HTML parser tìm thẻ đóng script**.
+If `json` is placed directly into `<script>` or `<script type="application/json">`, the HTML parser still recognizes the closing sequence `</script>`. `type="application/json"` turns the script element into a data block instead of executable JavaScript, but **does not change the HTML parser rule for finding the script end tag**.
 
-Vì vậy, có hai lớp serialization khác nhau:
+Thus, there are two distinct layers of serialization:
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Goal | Example |
 | --- | --- | --- |
-| JSON serialization | Biểu diễn object/array/string thành cú pháp JSON hợp lệ | `JSON.stringify(value)` |
-| HTML-safe JSON serialization | Bảo đảm JSON có thể đặt trong HTML script raw-text mà không tạo chuỗi đóng element hoặc làm sai HTML | JSON serializer của framework có escape `<` thành `\u003c` và xử lý ký tự đặc biệt phù hợp |
+| JSON serialization | Represent objects/arrays/strings as valid JSON syntax | `JSON.stringify(value)` |
+| HTML-safe JSON serialization | Ensure JSON can sit inside HTML script raw-text without creating element-closing sequences or corrupting HTML | A framework JSON serializer that escapes `<` to `\u003c` and handles special characters properly |
 
-Một số thư viện server cung cấp tùy chọn HTML-safe JSON như `JSON_HEX_TAG` hoặc cơ chế tương đương. Cách triển khai phụ thuộc ngôn ngữ/framework. Không mặc định rằng `JSON.stringify` hoặc `JSON.stringify` cộng HTML encoding thông thường đã đủ.
+Some server libraries provide HTML-safe JSON options such as `JSON_HEX_TAG` or equivalent mechanisms. Implementation details depend on the language/framework. Do not assume `JSON.stringify` or `JSON.stringify` plus normal HTML encoding is sufficient.
 
-### 9.1 Ví dụ dùng data block khi phải render server-side
+### 9.1 Example using a data block when server-side rendering is required
 
-Markup có thể dùng data block:
+Markup can use a data block:
 
 ```html
 <script id="page-data" type="application/json">
-  {"title":"Tiêu đề đã serialize an toàn cho HTML script context"}
+  {"title":"Title safely serialized for HTML script context"}
 </script>
 ```
 
-Sau đó đọc nội dung như JSON:
+Then read the content as JSON:
 
 ```js
 const dataElement = document.querySelector("#page-data");
@@ -224,25 +224,25 @@ const pageData = JSON.parse(dataElement.textContent);
 document.querySelector("#title").textContent = pageData.title;
 ```
 
-Điều kiện bắt buộc: server phải tạo nội dung bằng **HTML-safe JSON serializer** trước khi đặt vào data block. Đừng chèn JSON thô. Nếu có thể, endpoint JSON riêng vẫn là lựa chọn dễ kiểm soát hơn.
+Mandatory condition: the server must generate the content using an **HTML-safe JSON serializer** before placing it into the data block. Do not insert raw JSON. When possible, a dedicated JSON endpoint remains easier to control.
 
-## 10. JavaScript encoding khác HTML encoding và URL encoding
+## 10. JavaScript encoding differs from HTML encoding and URL encoding
 
-Các loại encoding giải quyết những parser/grammar khác nhau:
+Different types of encoding solve different parsers/grammars:
 
-| Loại | Mục tiêu | Không thay thế |
+| Type | Goal | Does not replace |
 | --- | --- | --- |
-| JavaScript string encoding | Biểu diễn dữ liệu như literal trong JavaScript string context | HTML raw-text handling, URL validation |
-| JSON serialization | Chuyển giá trị thành JSON | HTML-safe serialization khi nhúng vào `<script>` |
-| HTML text/attribute encoding | Bảo vệ cú pháp HTML text/attribute | JavaScript expression/string grammar |
-| URL component encoding | Biểu diễn thành phần URL như query parameter | Validate scheme/host; HTML attribute encoding |
-| CSS encoding/validation | Xử lý giá trị theo CSS context | JavaScript hoặc HTML encoding |
+| JavaScript string encoding | Represent data as a literal in a JavaScript string context | HTML raw-text handling, URL validation |
+| JSON serialization | Convert values to JSON | HTML-safe serialization when embedded in `<script>` |
+| HTML text/attribute encoding | Protect HTML text/attribute syntax | JavaScript expression/string grammar |
+| URL component encoding | Represent URL components such as query parameters | Scheme/host validation; HTML attribute encoding |
+| CSS encoding/validation | Handle values per CSS context | JavaScript or HTML encoding |
 
-Ví dụ: encode `&` thành `&amp;` là thao tác HTML entity; JavaScript parser không xem `&amp;` như cách escape string tổng quát. Ngược lại, `\\u003c` là dạng escape Unicode trong JavaScript/JSON string, không phải cách mã hóa HTML attribute. Chọn encoder theo context cuối cùng, không theo nguồn dữ liệu.
+For example, encoding `&` to `&amp;` is an HTML entity operation; the JavaScript parser does not treat `&amp;` as a general string escape. Conversely, `\\u003c` is a Unicode escape inside a JavaScript/JSON string, not an HTML attribute encoding. Choose the encoder based on the final context, not the data source.
 
-## 11. `eval`, `Function` và timer nhận chuỗi
+## 11. `eval`, `Function`, and string-accepting timers
 
-Các API thực thi chuỗi biến dữ liệu thành source code:
+String-executing APIs turn data into source code:
 
 ```js
 eval(userSuppliedText);
@@ -250,9 +250,9 @@ new Function(userSuppliedText)();
 setTimeout(userSuppliedText, 1000);
 ```
 
-Nếu dữ liệu có thể bị người dùng hoặc nguồn ngoài kiểm soát, các API này tạo ra đường thực thi code trực tiếp. JavaScript string encoding không thể biến một đoạn code không tin cậy thành logic an toàn; escape string chỉ có ý nghĩa nếu mục tiêu là một string literal, không phải một chương trình cần thực thi.
+If data can be controlled by users or external sources, these APIs create a direct code execution path. JavaScript string encoding cannot turn untrusted code into safe logic; string escaping only makes sense if the target is a string literal, not a program to execute.
 
-Hãy truyền function thay vì chuỗi:
+Pass a function instead of a string:
 
 ```js
 setTimeout(() => {
@@ -260,156 +260,156 @@ setTimeout(() => {
 }, 1000);
 ```
 
-Nếu ứng dụng cần biểu thức hoặc rule động, dùng parser cho một ngôn ngữ dữ liệu giới hạn, schema validation và allowlist thao tác. Không dùng JavaScript evaluator để thực thi cấu hình hoặc biểu thức do người dùng cung cấp.
+If an application needs dynamic expressions or rules, use a parser for a restricted data language, schema validation, and an allowlist of operations. Do not use a JavaScript evaluator to execute user-supplied configurations or expressions.
 
-## 12. `javascript:` URL không phải bài toán escape string
+## 12. `javascript:` URLs are not a string escaping problem
 
-Một URL như `javascript:...` có thể được browser diễn giải như mã trong một số ngữ cảnh điều hướng. Việc HTML-encode hoặc JavaScript-escape chuỗi không biến scheme này thành URL an toàn.
+A URL like `javascript:...` can be interpreted by the browser as code in certain navigation contexts. HTML-encoding or JavaScript-escaping the string does not turn this scheme into a safe URL.
 
-Khi xử lý link do người dùng cung cấp:
+When handling user-supplied links:
 
-1. Parse bằng `URL` với base rõ ràng nếu cho phép URL tương đối.
-2. Allowlist scheme cần thiết, thường là `https:` và có thể `http:` theo chính sách.
-3. Kiểm tra host/path nếu chỉ cho phép đích nội bộ.
-4. Gán URL đã kiểm tra vào `href` bằng DOM property.
-5. Khi render HTML phía server, vẫn encode giá trị URL theo HTML attribute context.
+1. Parse with `URL` using an explicit base if relative URLs are permitted.
+2. Allowlist required schemes, typically `https:` and possibly `http:` per policy.
+3. Validate host/path if only internal destinations are permitted.
+4. Assign the validated URL to `href` using a DOM property.
+5. When rendering HTML server-side, still encode the URL value for the HTML attribute context.
 
-Không dùng regex đơn giản như `startsWith("https")` thay cho parser URL. `javascript:` phải bị từ chối nếu ứng dụng không có nhu cầu đặc biệt (thông thường không có).
+Do not use simple regexes like `startsWith("https")` instead of a URL parser. `javascript:` must be rejected unless the application has a special requirement (typically none).
 
-## 13. JavaScript encoding ở server-side template
+## 13. JavaScript encoding in server-side templates
 
-Một template engine có thể cung cấp filter/encoder cho JavaScript context. Cần kiểm tra rõ filter đó bảo vệ **string literal nào**, có xử lý dấu backslash, quote, control character và line separator không, và liệu nó có xử lý ranh giới HTML `<script>` hay không.
+A template engine may provide filters/encoders for the JavaScript context. Verify clearly **which string literal** the filter protects, whether it handles backslashes, quotes, control characters, and line separators, and whether it handles the HTML `<script>` boundary.
 
-Không giả định các filter sau tương đương:
+Do not assume the following filters are equivalent:
 
 - HTML escape.
 - JavaScript string escape.
 - JSON serialize.
 - HTML-safe JSON serialize.
 
-Tên filter trong mỗi framework có thể gây hiểu nhầm. Hãy đọc tài liệu chính thức của đúng framework/version và kiểm thử output HTML thực tế. Tránh tự xây dựng filter bằng các lệnh replace rời rạc.
+Filter names in each framework can be misleading. Read the official documentation for the exact framework/version and test the actual HTML output. Avoid building custom filters out of ad-hoc replace calls.
 
-Một template an toàn hơn thường dùng external JavaScript và data endpoint. Nếu server phải render bootstrap data, dùng helper được framework thiết kế để serialize dữ liệu vào HTML script context, không nối chuỗi thủ công.
+A safer template typically uses external JavaScript and a data endpoint. If the server must render bootstrap data, use the helper designed by the framework to serialize data into an HTML script context, without manual string concatenation.
 
-## 14. CSP và Trusted Types hỗ trợ nhưng không thay encoding
+## 14. CSP and Trusted Types help, but do not replace encoding
 
-**Content Security Policy (CSP)** có thể hạn chế inline script, event handler và nguồn script được phép tải. Một policy dùng nonce/hash giúp giảm khả năng script không được phép thực thi. Nhưng CSP không biến việc nối dữ liệu vào JavaScript source thành an toàn; một script đã được tin cậy vẫn có thể chứa lỗi injection.
+**Content Security Policy (CSP)** can restrict inline scripts, event handlers, and allowed script sources. A policy using nonces/hashes helps reduce the likelihood of unauthorized script execution. However, CSP does not make concatenating data into JavaScript source safe; an already trusted script can still contain an injection flaw.
 
-**Trusted Types** kiểm soát một số DOM sink nhận HTML/script-like string, ví dụ `innerHTML`. Cơ chế này hữu ích cho DOM XSS, nhưng không phải encoder cho JavaScript inline context và không tự bảo vệ mọi chỗ nhúng dữ liệu vào script.
+**Trusted Types** control certain DOM sinks that accept HTML/script-like strings, such as `innerHTML`. This mechanism is useful for DOM XSS, but it is not an encoder for the inline JavaScript context and does not automatically protect every place data is embedded into scripts.
 
-Ví dụ CSP định hướng:
+Illustrative CSP example:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{RANDOM_PER_RESPONSE}'; object-src 'none'; base-uri 'none'
 ```
 
-`{RANDOM_PER_RESPONSE}` là placeholder; server phải sinh nonce ngẫu nhiên mới cho mỗi response và gắn cùng nonce vào script được phép. Không copy placeholder literal vào production. Hãy triển khai CSP theo luồng script thực tế, kiểm tra report-only trước khi cưỡng chế nếu ứng dụng có nhiều tích hợp.
+`{RANDOM_PER_RESPONSE}` is a placeholder; the server must generate a fresh random nonce per response and attach the same nonce to allowed scripts. Do not copy literal placeholders into production. Deploy CSP according to real script flows, testing in report-only mode before enforcing if the application has many integrations.
 
-## 15. Chọn cách truyền dữ liệu an toàn
+## 15. Choosing a safe data-passing method
 
-| Nhu cầu | Cách ưu tiên | Lưu ý |
+| Need | Preferred approach | Notes |
 | --- | --- | --- |
-| Hiển thị text | JSON/API rồi `textContent` | Không parse dữ liệu thành HTML |
-| Cấu hình frontend | Endpoint JSON | Giữ code và data tách biệt |
-| Giá trị nhỏ trong server-rendered HTML | Quoted `data-*` attribute với HTML attribute encoding | Đọc bằng `dataset`; không dùng event handler attribute |
-| Bootstrap object bắt buộc inline | Framework HTML-safe JSON serializer | Xử lý `</script`, line separator và parser context |
-| Nội dung HTML có định dạng | Sanitizer chuyên dụng rồi đưa vào HTML sink | Chỉ khi thật sự cần markup |
-| Hành động UI | `addEventListener` với closure | Không tạo inline handler từ dữ liệu |
-| Timer/callback | Truyền function | Không truyền chuỗi code cho timer |
-| URL do người dùng nhập | URL parser + scheme/host allowlist | Sau đó encode theo context khi render HTML |
+| Display text | JSON/API then `textContent` | Does not parse data as HTML |
+| Frontend configuration | JSON endpoint | Keeps code and data separate |
+| Small values in server-rendered HTML | Quoted `data-*` attribute with HTML attribute encoding | Read via `dataset`; do not use event handler attributes |
+| Bootstrap object required inline | Framework HTML-safe JSON serializer | Handles `</script`, line separators, and parser context |
+| Formatted HTML content | Dedicated sanitizer then pass to HTML sink | Only when markup is genuinely needed |
+| UI actions | `addEventListener` with closure | Do not construct inline handlers from data |
+| Timers/callbacks | Pass a function | Do not pass code strings to timers |
+| User-entered URLs | URL parser + scheme/host allowlist | Then encode per context when rendering HTML |
 
-## 16. Quy trình review JavaScript context
+## 16. JavaScript context review workflow
 
-Khi tìm thấy dữ liệu được render vào JavaScript, hãy thực hiện các bước:
+When you find data being rendered into JavaScript, follow these steps:
 
-1. **Tìm source:** dữ liệu từ query string, form, API, database, cookie, storage, `postMessage` hay hệ thống ngoài?
-2. **Xác định vị trí:** string literal, expression, template literal, inline handler, executable script hay JSON data block?
-3. **Kiểm tra parser lồng nhau:** JavaScript có nằm trong HTML `<script>` hoặc quoted attribute không?
-4. **Ưu tiên tách code/data:** chuyển sang API JSON, data attribute hoặc DOM API.
-5. **Nếu cần serialize:** dùng serializer đúng cho JS/JSON và HTML raw-text context; không tự escape thủ công.
-6. **Loại bỏ dynamic execution:** tìm `eval`, `Function`, string timer và `javascript:` URL.
-7. **Kiểm tra URL riêng:** parse và allowlist scheme/host trước khi gán.
-8. **Bổ sung CSP:** hạn chế inline script/event handler và nguồn script; dùng Trusted Types cho sink phù hợp.
-9. **Test output cuối:** xem HTML response, DOM sau parse, Console và hành vi của browser với input biên.
+1. **Find the source:** does the data come from query string, form, API, database, cookie, storage, `postMessage`, or an external system?
+2. **Identify the location:** string literal, expression, template literal, inline handler, executable script, or JSON data block?
+3. **Check nested parsers:** is the JavaScript inside HTML `<script>` or a quoted attribute?
+4. **Prefer separating code/data:** switch to a JSON API, data attribute, or DOM API.
+5. **If serialization is required:** use the right serializer for JS/JSON and HTML raw-text context; do not escape manually.
+6. **Eliminate dynamic execution:** search for `eval`, `Function`, string timers, and `javascript:` URLs.
+7. **Check URLs separately:** parse and allowlist scheme/host before assigning.
+8. **Add CSP:** restrict inline scripts/event handlers and script sources; apply Trusted Types to appropriate sinks.
+9. **Test final output:** inspect HTML response, parsed DOM, Console, and browser behavior with boundary inputs.
 
-## 17. Thực hành kiểm chứng trong môi trường lab
+## 17. Hands-on verification in a lab environment
 
-Thực hiện trên ứng dụng local hoặc trang lab bạn quản lý, với dữ liệu giả. Không thử nghiệm trên tài khoản hoặc website bên ngoài.
+Perform these exercises on a local application or lab page you manage, with dummy data. Do not test against external accounts or websites.
 
-### Bài thử A — String literal và dấu nháy
+### Test A — String literals and quotes
 
-Tạo trang lab nhận tham số `name`, rồi so sánh hai cách: nối trực tiếp vào source `<script>` và lấy dữ liệu từ endpoint JSON. Dùng input chứa dấu nháy đơn/kép, backslash và newline; quan sát response source và Console.
+Create a lab page accepting a `name` parameter, then compare two methods: concatenating directly into `<script>` source and fetching data from a JSON endpoint. Use inputs containing single/double quotes, backslashes, and newlines; observe response source and Console.
 
-**Kỳ vọng:** Nối chuỗi trực tiếp có thể làm hỏng cú pháp hoặc thay đổi cấu trúc script. Cách lấy JSON giữ dữ liệu tách khỏi source code.
+**Expected:** Direct concatenation can break syntax or alter script structure. Fetching JSON keeps data separate from source code.
 
-### Bài thử B — Template literal
+### Test B — Template literals
 
-Trong một trang lab, truyền dữ liệu có backtick và chuỗi `${...}` vào một template literal được tạo từ source động; so sánh với template literal tĩnh dùng biến runtime.
+On a lab page, pass data containing backticks and `${...}` into a template literal built from dynamic source; compare with a static template literal using a runtime variable.
 
-**Kỳ vọng:** Template literal source động cần xử lý cú pháp riêng; template tĩnh chỉ chèn giá trị runtime không khiến dữ liệu được parse lại như code.
+**Expected:** Dynamic template literal source requires dedicated syntax handling; static templates merely interpolating runtime values do not cause data to be re-parsed as code.
 
-### Bài thử C — Ranh giới `</script>`
+### Test C — The `</script>` boundary
 
-Tạo dữ liệu JSON lab có một chuỗi chứa `</script>` và render lần lượt bằng JSON thô trong `<script type="application/json">` và bằng HTML-safe JSON serializer. Xem DOM trong Elements và nội dung response trong Network.
+Create lab JSON data with a string containing `</script>` and render it first using raw JSON inside `<script type="application/json">` and then using an HTML-safe JSON serializer. Inspect the DOM in Elements and response body in Network.
 
-**Kỳ vọng:** Data block vẫn bị HTML parser xử lý theo raw-text rule; serializer an toàn phải ngăn chuỗi đóng script xuất hiện literal trong HTML source (ví dụ escape `<` thành `\u003c`). JSON hợp lệ đơn thuần chưa đủ.
+**Expected:** Even data blocks are processed by the HTML parser under raw-text rules; a safe serializer must prevent the script-closing sequence from appearing literally in HTML source (e.g., escaping `<` to `\u003c`). Plain valid JSON alone is not enough.
 
-### Bài thử D — Inline event handler và event listener
+### Test D — Inline event handlers and event listeners
 
-So sánh nút có `onclick` được ghép từ dữ liệu với nút có `addEventListener` trong file JavaScript tĩnh. Quan sát CSP khi chặn inline handler.
+Compare a button with `onclick` concatenated from data against a button using `addEventListener` in a static JavaScript file. Observe CSP when blocking inline handlers.
 
-**Kỳ vọng:** Event listener tách code khỏi data và phù hợp hơn với CSP chặt. Không dùng input người dùng làm source handler.
+**Expected:** Event listeners separate code from data and fit better with strict CSP. Do not use user input as handler source.
 
-### Bài thử E — API thực thi chuỗi
+### Test E — String-executing APIs
 
-Trong code lab, tìm `eval`, `Function`, `setTimeout`/`setInterval` nhận chuỗi. Thay bằng callback hoặc parser dữ liệu giới hạn, sau đó kiểm tra chức năng còn hoạt động.
+In the lab codebase, search for `eval`, `Function`, and string-accepting `setTimeout`/`setInterval`. Replace them with callbacks or a restricted data parser, then verify functionality still works.
 
-**Kỳ vọng:** Ứng dụng không cần biên dịch input thành JavaScript source để thực hiện tác vụ UI thông thường.
+**Expected:** Applications do not need to compile input into JavaScript source to perform ordinary UI tasks.
 
-## 18. Các lỗi thường gặp
+## 18. Common mistakes
 
-| Nhận định/cách làm sai | Vì sao không an toàn | Hướng xử lý |
+| Wrong assumption/practice | Why it is unsafe | Remediation |
 | --- | --- | --- |
-| Dùng HTML escape cho JavaScript string | HTML entity không phải JavaScript string escape | Tách data khỏi code hoặc dùng serializer đúng context |
-| Chỉ escape dấu nháy | Bỏ sót backslash, newline, control char và parser boundary | Dùng serializer đã được kiểm chứng |
-| Cho rằng `JSON.stringify` đủ để nhúng `<script>` | HTML parser vẫn nhận diện `</script>` | Dùng HTML-safe JSON serializer hoặc endpoint riêng |
-| Dùng JavaScript encoder trong HTML attribute | HTML parser chạy trước và có cú pháp attribute riêng | Bỏ inline handler; nếu bắt buộc cần encoder cho từng context lồng nhau |
-| Nối input vào template literal source | Backtick và `${` có thể thay đổi cấu trúc | Template tĩnh, dữ liệu runtime |
-| Dùng `eval` để đọc cấu hình | Biến dữ liệu thành code thực thi | JSON.parse và schema validation |
-| Tin URL đã JavaScript-escape | Escape không kiểm tra scheme/host | Parse URL và allowlist scheme/host |
-| Dùng `javascript:` URL | URL trở thành đường thực thi code | Từ chối scheme không được phép |
-| Tắt auto-escaping của template | Dữ liệu có thể trở thành source code/markup | Dùng serializer/encoder context-aware |
-| Cho rằng CSP sửa được mọi injection | Script được tin cậy vẫn có thể có lỗi | Sửa source/sink và encoding tại gốc |
+| Using HTML escape for JavaScript strings | HTML entities are not JavaScript string escapes | Separate data from code or use a context-appropriate serializer |
+| Escaping only quotes | Misses backslashes, newlines, control chars, and parser boundaries | Use a vetted serializer |
+| Assuming `JSON.stringify` suffices for embedding in `<script>` | HTML parser still recognizes `</script>` | Use an HTML-safe JSON serializer or separate endpoint |
+| Using a JavaScript encoder inside an HTML attribute | HTML parser runs first and has its own attribute syntax | Drop inline handlers; if mandatory, encode for each nested context |
+| Concatenating input into template literal source | Backticks and `${` can alter structure | Static templates, runtime data |
+| Using `eval` to read configuration | Turns data into executable code | `JSON.parse` and schema validation |
+| Trusting a JavaScript-escaped URL | Escaping does not validate scheme/host | Parse URL and allowlist scheme/host |
+| Using `javascript:` URLs | URL becomes a code execution path | Reject disallowed schemes |
+| Disabling template auto-escaping | Data can become source code/markup | Use context-aware serializers/encoders |
+| Assuming CSP fixes all injection | Trusted scripts can still contain flaws | Fix source/sink and encoding at the root |
 
-## 19. Checklist review JavaScript encoding
+## 19. JavaScript encoding review checklist
 
-- [ ] Dữ liệu không tin cậy không được nối trực tiếp vào JavaScript source.
-- [ ] Phân biệt string literal, expression, template literal, inline handler và script block.
-- [ ] Ưu tiên endpoint JSON hoặc data channel tách khỏi code.
-- [ ] Nếu serialize inline, dùng serializer hiểu HTML `<script>` raw-text context.
-- [ ] Đã kiểm thử chuỗi `</script`, dấu nháy, backslash, newline và Unicode line separator.
-- [ ] Không dùng `eval`, `Function` hoặc timer nhận chuỗi không tin cậy.
-- [ ] Không dùng `javascript:` URL; URL được parse và allowlist scheme/host.
-- [ ] Không dùng inline event handler được tạo từ dữ liệu.
-- [ ] Đã kiểm tra template filter thực sự bảo vệ context nào.
-- [ ] CSP hạn chế inline script và Trusted Types được áp dụng ở sink phù hợp khi có thể.
-- [ ] Test kiểm tra HTML response, DOM cuối cùng và hành vi browser.
-- [ ] Không log hoặc đưa dữ liệu nhạy cảm vào URL/test artifact.
+- [ ] Untrusted data is never concatenated directly into JavaScript source.
+- [ ] String literals, expressions, template literals, inline handlers, and script blocks are distinguished.
+- [ ] JSON endpoints or data channels separate from code are preferred.
+- [ ] If serializing inline, a serializer aware of the HTML `<script>` raw-text context is used.
+- [ ] Tested with `</script`, quotes, backslashes, newlines, and Unicode line separators.
+- [ ] No `eval`, `Function`, or timers accepting untrusted strings.
+- [ ] No `javascript:` URLs; URLs are parsed and scheme/host allowlisted.
+- [ ] No inline event handlers generated from data.
+- [ ] Verified which context template filters actually protect.
+- [ ] CSP restricts inline scripts and Trusted Types are applied at appropriate sinks where possible.
+- [ ] Tests verify the HTML response, final DOM, and browser behavior.
+- [ ] No sensitive data is logged or placed into URLs/test artifacts.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-check questions
 
-1. Vì sao JavaScript string encoding không thể bảo vệ mọi JavaScript expression context?
-2. Tại sao `</script>` có thể kết thúc script dù nó nằm trong dấu nháy JavaScript?
-3. JSON hợp lệ khác HTML-safe JSON như thế nào?
-4. Vì sao `<script type="application/json">` vẫn cần xử lý chuỗi đóng script?
-5. Inline event handler chứa những context lồng nhau nào?
-6. Vì sao template literal cần chú ý backtick và `${`?
-7. `eval` và `setTimeout` nhận chuỗi tạo ra rủi ro gì?
-8. Vì sao JavaScript escaping không thay thế URL scheme validation?
-9. CSP và Trusted Types hỗ trợ những lớp phòng vệ nào, và giới hạn của chúng là gì?
+1. Why can JavaScript string encoding not protect every JavaScript expression context?
+2. Why can `</script>` terminate a script even when inside JavaScript quotes?
+3. How does valid JSON differ from HTML-safe JSON?
+4. Why does `<script type="application/json">` still need handling for script-closing sequences?
+5. Which nested contexts does an inline event handler contain?
+6. Why do template literals require attention to backticks and `${`?
+7. What risks do `eval` and string-accepting `setTimeout` introduce?
+8. Why does JavaScript escaping not replace URL scheme validation?
+9. Which defense layers do CSP and Trusted Types support, and what are their limits?
 
-## 21. Ghi nhớ
+## 21. Takeaway
 
-JavaScript encoding chỉ có ý nghĩa khi biết dữ liệu được chèn vào **string literal, expression, template literal hay một context lồng trong HTML**. Đặc biệt, HTML parser xử lý `<script>` trước JavaScript parser và có thể nhận diện `</script>` ngay cả khi chuỗi nằm trong JavaScript string. Vì vậy, `JSON.stringify` hoặc escape dấu nháy đơn thuần chưa đủ để nhúng dữ liệu an toàn vào HTML.
+JavaScript encoding is only meaningful when you know whether data is being inserted into a **string literal, expression, template literal, or a context nested inside HTML**. In particular, the HTML parser processes `<script>` before the JavaScript parser and can recognize `</script>` even inside a JavaScript string. Therefore, `JSON.stringify` or simple quote escaping alone is not enough to safely embed data into HTML.
 
-Ưu tiên giữ code và data tách biệt bằng JSON/API, DOM API và `textContent`. Nếu buộc phải inline data, dùng serializer HTML-safe đã được kiểm chứng; tránh inline event handler, `eval`, `Function` và string timer; validate URL độc lập; bổ sung CSP và Trusted Types phù hợp. **Dữ liệu phải được serialize theo parser context cuối cùng để browser luôn hiểu nó là giá trị, không phải source code ngoài ý muốn.**
+Prefer keeping code and data separate using JSON/APIs, DOM APIs, and `textContent`. If inline data is unavoidable, use a vetted HTML-safe serializer; avoid inline event handlers, `eval`, `Function`, and string timers; validate URLs independently; and add appropriate CSP and Trusted Types. **Data must be serialized for the final parser context so the browser always treats it as a value, never as unintended source code.**

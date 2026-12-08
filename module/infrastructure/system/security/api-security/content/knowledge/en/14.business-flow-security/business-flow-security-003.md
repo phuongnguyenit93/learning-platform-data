@@ -1,131 +1,131 @@
-# Giới hạn automation trên purchase, transfer và publish
+# Limiting Automation on Purchase, Transfer, and Publish
 
-API có thể được gọi tự động bởi ứng dụng di động, tác vụ nền, đối tác tích hợp hoặc script hợp lệ. Automation giúp xử lý nhanh và nhất quán, nhưng cũng có thể bị lạm dụng để mua hàng hàng loạt, chiếm suất ưu tiên, thử giao dịch tài chính, chuyển tiền liên tục hoặc phát tán nội dung rác. Những hành vi này thường khai thác cách một luồng nghiệp vụ được thiết kế, chứ không nhất thiết vượt qua đăng nhập hay phá vỡ một endpoint riêng lẻ.
+APIs can be called automatically by mobile apps, background tasks, integration partners, or legitimate scripts. Automation enables fast and consistent processing, yet it can also be abused to bulk-buy goods, seize priority slots, probe financial transactions, repeatedly transfer money, or distribute spam content. These behaviors typically exploit how a business flow is designed, rather than necessarily bypassing login or breaking an individual endpoint.
 
-**Business flow security** bảo vệ toàn bộ chuỗi hành động và trạng thái của nghiệp vụ. Để giới hạn automation trên purchase, transfer và publish, hệ thống cần kết hợp xác thực, phân quyền, giới hạn tốc độ và quota, kiểm tra rủi ro, idempotency, kiểm soát đồng thời và state machine phía server. Mỗi request phải được đánh giá trong ngữ cảnh của tài khoản, tài nguyên, giá trị giao dịch và trạng thái hiện tại.
+**Business flow security** protects the entire sequence of business actions and states. To limit automation on purchase, transfer, and publish, a system must combine authentication, authorization, rate limiting and quotas, risk checks, idempotency, concurrency control, and a server-side state machine. Each request must be evaluated in the context of the account, resource, transaction value, and current state.
 
-Rate limiting đơn thuần không đủ. Một bot có thể phân tán request qua nhiều IP hoặc tài khoản; một request duy nhất cũng có thể tạo ra side effect lớn; nhiều request song song có thể vượt hạn mức nếu hệ thống chỉ kiểm tra rồi mới cập nhật. Vì vậy, các giới hạn phải được thực thi tại service sở hữu nghiệp vụ và bảo vệ cả số lượng, giá trị, tần suất lẫn chuyển trạng thái.
+Rate limiting alone is not enough. A bot can distribute requests across multiple IPs or accounts; a single request can also trigger a major side effect; multiple parallel requests can exceed limits if the system checks first and updates later. Therefore, limits must be enforced at the service owning the business logic and protect quantity, value, frequency, and state transitions alike.
 
-## 1. Automation hợp lệ và automation bị lạm dụng
+## 1. Legitimate automation vs. abusive automation
 
-Automation hợp lệ thường có danh tính, mục đích và phạm vi rõ ràng. Ví dụ, một đối tác được cấp quyền đặt hàng theo hợp đồng, một service nội bộ xử lý thanh toán hoặc một công cụ quản trị lên lịch xuất bản nội dung. Automation bị lạm dụng có thể dùng credential hợp lệ nhưng thực hiện hành vi vượt quá mục đích được cấp.
+Legitimate automation typically has a clear identity, purpose, and scope. For instance, a partner granted order-placement permissions under a contract, an internal service processing payments, or an admin tool scheduling content publication. Abusive automation may use valid credentials yet perform actions exceeding its granted purpose.
 
-| Luồng nghiệp vụ | Automation hợp lệ | Dấu hiệu lạm dụng có thể gặp |
+| Business flow | Legitimate automation | Potential signs of abuse |
 | --- | --- | --- |
-| Purchase | Ứng dụng tạo đơn theo giỏ hàng của khách; đối tác đặt hàng theo quota hợp đồng | Mua vét số lượng giới hạn, tạo nhiều đơn để giữ hàng, lặp thanh toán, săn ưu đãi bằng nhiều tài khoản. |
-| Transfer | Service chuyển tiền theo lệnh đã được phê duyệt; người dùng lập lịch chuyển định kỳ | Chia nhỏ giao dịch để né hạn mức, thử nhiều tài khoản nhận, phát lại lệnh hoặc chuyển tiền hàng loạt. |
-| Publish | Người dùng lên lịch bài viết; hệ thống nội bộ đăng nội dung đã duyệt | Đăng spam, tạo nhiều nội dung gần giống nhau, phát tán liên kết độc hại hoặc dùng tài khoản tự động để thao túng tương tác. |
+| Purchase | App creating orders from a customer's cart; partner placing orders within contract quota | Buying out limited stock, creating multiple orders to hold goods, repeating payments, hunting promotions via multiple accounts. |
+| Transfer | Service transferring funds per approved instructions; user scheduling recurring transfers | Splitting transactions to evade limits, probing multiple recipient accounts, replaying commands, or bulk transfers. |
+| Publish | User scheduling posts; internal system publishing approved content | Posting spam, creating numerous near-duplicate items, spreading malicious links, or using automated accounts to manipulate engagement. |
 
-Không thể kết luận một request là độc hại chỉ vì nó được gửi nhanh hoặc đến từ script. Quyết định cần dựa trên danh tính, quyền, lịch sử, quy mô, giá trị, quan hệ tài nguyên và chính sách của nghiệp vụ. Cũng cần bảo đảm automation hợp lệ có đường tích hợp được cấp quyền và quota phù hợp.
+A request cannot be deemed malicious solely because it is sent rapidly or comes from a script. Decisions must rely on identity, permissions, history, scale, value, resource relationships, and business policy. It is also necessary to ensure legitimate automation has integration paths granted appropriate permissions and quotas.
 
-## 2. Mô hình kiểm soát chung cho business flow
+## 2. General control model for business flows
 
-Một quyết định cho phép thực hiện hành động nhạy cảm nên xem xét:
+A decision to allow a sensitive action should consider:
 
-- **Subject:** user, service, tenant hoặc đối tác đã xác thực; trạng thái tài khoản và mức độ tin cậy.
-- **Action:** purchase, reserve, transfer, approve, publish hoặc cancel.
-- **Resource:** giỏ hàng, hàng tồn kho, tài khoản nguồn/đích, bài viết hoặc chiến dịch cụ thể.
-- **Context:** giá trị, số lượng, thời gian, thiết bị, địa chỉ nhận, lịch sử giao dịch, trạng thái quy trình và kết quả đánh giá rủi ro.
-- **Limits:** giới hạn tần suất, số lần, tổng giá trị, số lượng, số tài nguyên đang chờ và quota theo thời gian.
+- **Subject:** authenticated user, service, tenant, or partner; account status and trust level.
+- **Action:** purchase, reserve, transfer, approve, publish, or cancel.
+- **Resource:** specific cart, inventory, source/destination account, post, or campaign.
+- **Context:** value, quantity, timing, device, shipping address, transaction history, workflow state, and risk evaluation result.
+- **Limits:** limits on frequency, attempt count, total value, quantity, pending resources, and time-based quotas.
 
-Các kiểm soát cần nằm ở server. Frontend có thể hiển thị hạn mức và yêu cầu xác nhận, nhưng client không được quyết định giá cuối cùng, số dư, trạng thái đã duyệt, danh tính người sở hữu hoặc kết quả kiểm tra rủi ro.
+Controls must reside on the server. The frontend can display limits and request confirmation, but the client must never determine final prices, balances, approved statuses, owner identities, or risk check outcomes.
 
 ```mermaid
 flowchart TD
-    A[Request từ user hoặc service] --> B[Xác thực identity và kiểm tra quyền]
-    B --> C[Kiểm tra state và quan hệ tài nguyên]
-    C --> D[Idempotency và chống replay]
-    D --> E[Rate limit, quota và velocity]
-    E --> F[Đánh giá rủi ro / step-up]
-    F --> G{Policy cho phép?}
-    G -->|Không| H[Từ chối, trì hoãn hoặc yêu cầu duyệt]
-    G -->|Có| I[Thực thi chuyển trạng thái có kiểm soát]
-    I --> J[Audit, event và monitoring]
+    A[Request from user or service] --> B[Authenticate identity and check permissions]
+    B --> C[Check state and resource relationships]
+    C --> D[Idempotency and anti-replay]
+    D --> E[Rate limit, quota, and velocity]
+    E --> F[Risk assessment / step-up]
+    F --> G{Policy allows?}
+    G -->|No| H[Reject, delay, or require approval]
+    G -->|Yes| I[Execute controlled state transition]
+    I --> J[Audit, events, and monitoring]
 ```
 
-Không phải request nào cũng cần mọi lớp kiểm soát với cùng mức độ. Một thao tác đọc thông thường có thể chỉ cần quyền và rate limit cơ bản; chuyển tiền giá trị lớn hoặc xuất bản hàng loạt cần thêm xác nhận, kiểm tra rủi ro và phê duyệt.
+Not every request needs every control layer at the same intensity. A routine read operation may only need permissions and basic rate limits; high-value transfers or bulk publishing require additional confirmation, risk checks, and approvals.
 
-## 3. Phân biệt rate limit, quota, velocity và concurrency limit
+## 3. Distinguishing rate limit, quota, velocity, and concurrency limit
 
-Các giới hạn giải quyết những dạng lạm dụng khác nhau:
+Different limits address different forms of abuse:
 
-| Cơ chế | Giới hạn điều gì? | Ví dụ |
+| Mechanism | What does it limit? | Example |
 | --- | --- | --- |
-| Rate limit | Số request trong một khoảng thời gian | Tối đa một số request purchase mỗi phút trên một identity. |
-| Quota | Tổng số lần hoặc tổng giá trị được phép trong một chu kỳ | Hạn mức tổng tiền transfer mỗi ngày hoặc số bài publish mỗi ngày. |
-| Velocity check | Tốc độ thay đổi của hành vi hoặc chuỗi sự kiện | Nhiều giao dịch tăng đột ngột, đổi liên tục tài khoản nhận hoặc địa chỉ giao hàng. |
-| Concurrency limit | Số thao tác đồng thời đang chạy | Chỉ cho phép một reservation đang xử lý cho cùng một cart hoặc một lệnh transfer. |
-| Cooldown | Khoảng chờ giữa các hành động nhạy cảm | Chờ trước khi dùng beneficiary mới hoặc thay đổi thông tin nhận tiền. |
-| Risk-based step-up | Yêu cầu bằng chứng mạnh hơn khi rủi ro tăng | Xác nhận giao dịch lại bằng MFA hoặc phê duyệt bổ sung. |
+| Rate limit | Number of requests within a time period | Maximum number of purchase requests per minute per identity. |
+| Quota | Total count or total value allowed within a cycle | Daily total transfer amount limit or daily published post count. |
+| Velocity check | Rate of change of behavior or event sequence | Sudden spike in transactions, repeatedly changing recipient accounts or shipping addresses. |
+| Concurrency limit | Number of concurrent operations currently running | Allowing only one reservation in progress for the same cart or transfer order. |
+| Cooldown | Waiting period between sensitive actions | Waiting before using a new beneficiary or changing payout details. |
+| Risk-based step-up | Requiring stronger evidence when risk increases | Re-confirming a transaction with MFA or additional approval. |
 
-### 3.1. Chọn khóa giới hạn phù hợp
+### 3.1. Choosing the right limiting keys
 
-Giới hạn chỉ theo IP thường không đủ. Một IP có thể đại diện cho nhiều người dùng hợp lệ qua NAT, trong khi bot có thể thay đổi IP. Nên kết hợp nhiều chiều tùy nghiệp vụ:
+Limiting by IP alone is usually insufficient. One IP can represent many legitimate users behind NAT, while bots can rotate IPs. Combine multiple dimensions depending on the business:
 
-- User hoặc service identity đã xác thực.
-- Tenant, organization hoặc đối tác tích hợp.
-- Payment instrument, tài khoản nguồn/đích hoặc beneficiary.
-- Cart, order, campaign, content author hoặc tài nguyên đang được xử lý.
-- Device/session và IP như tín hiệu bổ sung, có xét đến quyền riêng tư và độ tin cậy.
+- Authenticated user or service identity.
+- Tenant, organization, or integration partner.
+- Payment instrument, source/destination account, or beneficiary.
+- Cart, order, campaign, content author, or resource being processed.
+- Device/session and IP as supplementary signals, accounting for privacy and reliability.
 
-Không dùng một khóa dễ bị người gọi tự chọn như `X-Client-Id` hoặc `tenantId` trong body nếu server chưa xác minh quan hệ của nó với principal. Với hệ thống phân tán, bộ đếm và quota phải được cập nhật nguyên tử trong kho dữ liệu dùng chung hoặc cơ chế giới hạn có tính nhất quán phù hợp; bộ đếm trong bộ nhớ của từng instance có thể bị vượt khi request được phân tán qua nhiều instance.
+Do not use a key easily chosen by the caller such as `X-Client-Id` or `tenantId` in the body if the server has not verified its relationship to the principal. For distributed systems, counters and quotas must be updated atomically in a shared data store or a consistently coordinated limiting mechanism; per-instance in-memory counters can be bypassed when requests are spread across instances.
 
-### 3.2. Burst và cửa sổ thời gian
+### 3.2. Bursts and time windows
 
-Fixed window dễ triển khai nhưng có thể cho phép burst ở ranh giới hai cửa sổ. Token bucket hoặc sliding window có thể phù hợp hơn khi cần kiểm soát tốc độ và burst. Dù chọn thuật toán nào, cần định nghĩa rõ thời gian reset, cách xử lý retry, giới hạn đồng thời và hành vi khi kho quota tạm thời không sẵn sàng.
+Fixed windows are easy to implement, yet can allow bursts at the boundary of two windows. Token bucket or sliding window algorithms may be better suited when rate and burst control are needed. Regardless of the algorithm chosen, clearly define reset times, retry handling, concurrency limits, and behavior when the quota store is temporarily unavailable.
 
-Khi không thể kiểm tra hạn mức cho thao tác tài chính hoặc thao tác tạo side effect lớn, hệ thống nên fail closed hoặc đưa request vào trạng thái chờ kiểm tra theo chính sách. Không nên âm thầm bỏ qua quota vì Redis hoặc dịch vụ rate limit bị lỗi.
+When limits cannot be checked for financial operations or operations with major side effects, the system should fail closed or put requests into a pending-inspection state per policy. Do not silently skip quotas because Redis or the rate-limit service failed.
 
-## 4. Bảo vệ purchase và inventory reservation
+## 4. Protecting purchase and inventory reservation
 
-Purchase thường bao gồm nhiều bước: tạo giỏ hàng, xác nhận giá, giữ hàng, thanh toán và tạo đơn hoàn tất. Nếu mỗi endpoint chỉ kiểm tra độc lập, bot có thể khai thác khoảng trống giữa các bước.
+Purchases typically involve multiple steps: creating a cart, confirming prices, holding inventory, paying, and creating a completed order. If each endpoint checks only independently, bots can exploit gaps between steps.
 
-### 4.1. Rủi ro phổ biến
+### 4.1. Common risks
 
-- Tạo nhiều đơn hoặc reservation để giữ hàng dù không có ý định thanh toán.
-- Gửi song song nhiều request mua cùng một mặt hàng giới hạn.
-- Thay giá, chiết khấu, thuế hoặc số lượng trong request để thao túng tổng tiền.
-- Phát lại request thanh toán hoặc submit order nhiều lần khi timeout.
-- Tạo nhiều tài khoản để vượt quota mua trên một người dùng.
-- Giữ hàng lâu bằng cách liên tục gia hạn reservation hoặc tạo cart mới.
+- Creating multiple orders or reservations to hold stock with no intent to pay.
+- Sending parallel requests to buy the same limited item.
+- Altering price, discount, tax, or quantity in requests to manipulate the total.
+- Replaying payment requests or submitting an order multiple times on timeout.
+- Creating multiple accounts to bypass per-user purchase quotas.
+- Holding inventory long-term by repeatedly extending reservations or creating new carts.
 
-### 4.2. Kiểm soát theo luồng
+### 4.2. Flow-level controls
 
-**Xác minh quyền và sở hữu:** cart phải thuộc user hoặc tenant đã xác thực. Nếu đối tác đặt hàng thay khách hàng, cần quyền đại diện rõ ràng và audit.
+**Permission and ownership verification:** the cart must belong to the authenticated user or tenant. If a partner places orders on a customer's behalf, explicit delegation rights and auditing are required.
 
-**Tính toán phía server:** giá, thuế, phí vận chuyển, ưu đãi, tồn kho và tổng tiền phải được tính lại ở server từ nguồn dữ liệu tin cậy. Không nhận `totalPrice`, `discountAmount` hoặc `paymentStatus` làm giá trị có thẩm quyền từ client.
+**Server-side calculation:** prices, taxes, shipping fees, promotions, inventory, and totals must be recalculated on the server from trusted data sources. Do not accept `totalPrice`, `discountAmount`, or `paymentStatus` as authoritative values from the client.
 
-**Giữ hàng có thời hạn:** tạo reservation với TTL và giới hạn số reservation đang hoạt động theo identity, SKU, campaign hoặc tenant. Khi hết hạn hoặc thanh toán thất bại, giải phóng hàng theo một luồng idempotent.
+**Time-bounded holding:** create reservations with a TTL and limit active reservations per identity, SKU, campaign, or tenant. When expired or payment fails, release stock through an idempotent flow.
 
-**Giới hạn số lượng và tốc độ:** áp dụng quota theo tài khoản, địa chỉ giao hàng, payment instrument hoặc chương trình khuyến mại. Với hàng khan hiếm, có thể thêm giới hạn theo campaign và yêu cầu xác minh bổ sung khi hành vi bất thường.
+**Quantity and rate limits:** apply quotas by account, shipping address, payment instrument, or promotional program. For scarce goods, campaign-level limits and additional verification for anomalous behavior can be added.
 
-**Idempotency:** mỗi ý định purchase có một idempotency key duy nhất trong phạm vi principal và endpoint. Nếu client retry do timeout, server trả kết quả của thao tác đã xử lý thay vì tạo đơn hoặc charge lần nữa. Cùng key nhưng payload khác phải bị từ chối.
+**Idempotency:** each purchase intent has a unique idempotency key within the scope of the principal and endpoint. If the client retries due to timeout, the server returns the result of the processed operation instead of creating another order or charging again. The same key with a different payload must be rejected.
 
-**Concurrency:** dùng transaction, unique constraint, conditional update hoặc cơ chế reservation nguyên tử để tránh hai request đồng thời cùng bán một đơn vị hàng. Không chỉ đọc tồn kho rồi trừ bằng hai thao tác tách rời.
+**Concurrency:** use transactions, unique constraints, conditional updates, or atomic reservation mechanisms to prevent two concurrent requests from selling the same unit of stock. Do not merely read inventory and subtract it in two separate operations.
 
-### 4.3. State machine cho purchase
+### 4.3. State machine for purchase
 
-Một luồng đơn hàng có thể gồm:
+An order flow may consist of:
 
 ```mermaid
 stateDiagram-v2
     [*] --> CART
-    CART --> QUOTED: Server xác nhận giá
-    QUOTED --> RESERVED: Giữ hàng thành công
-    RESERVED --> PAYMENT_PENDING: Tạo yêu cầu thanh toán
-    PAYMENT_PENDING --> PAID: Thanh toán xác nhận
-    PAYMENT_PENDING --> PAYMENT_FAILED: Thanh toán thất bại
-    RESERVED --> EXPIRED: Hết thời gian giữ hàng
-    PAYMENT_FAILED --> RELEASED: Giải phóng reservation
+    CART --> QUOTED: Server confirms price
+    QUOTED --> RESERVED: Inventory held successfully
+    RESERVED --> PAYMENT_PENDING: Create payment request
+    PAYMENT_PENDING --> PAID: Payment confirmed
+    PAYMENT_PENDING --> PAYMENT_FAILED: Payment failed
+    RESERVED --> EXPIRED: Hold expired
+    PAYMENT_FAILED --> RELEASED: Release reservation
     EXPIRED --> RELEASED
-    PAID --> FULFILLING: Bắt đầu xử lý đơn
+    PAID --> FULFILLING: Start order fulfillment
 ```
 
-Chỉ cho phép các chuyển trạng thái đã định nghĩa. Client không được gửi `status: PAID` hoặc gọi endpoint hoàn tất đơn để bỏ qua bước thanh toán. Callback từ payment provider cần xác minh chữ ký, merchant/account, amount, currency và reference; callback lặp phải được xử lý idempotent.
+Allow only defined state transitions. Clients must not submit `status: PAID` or call an order completion endpoint to bypass payment. Callbacks from payment providers must verify signature, merchant/account, amount, currency, and reference; duplicate callbacks must be handled idempotently.
 
-### 4.4. Ví dụ idempotency cho purchase
+### 4.4. Idempotency example for purchase
 
-Request có thể mang key trong header:
+The request can carry the key in a header:
 
 ```http
 POST /api/purchases
@@ -139,7 +139,7 @@ Content-Type: application/json
 }
 ```
 
-Pseudo-code ở service:
+Service-level pseudo-code:
 
 ```java
 @Transactional
@@ -172,209 +172,209 @@ public PurchaseResult purchase(
 }
 ```
 
-Đây là pseudo-code minh họa; `claimAtomically` phải tạo bản ghi `IN_PROGRESS` trước side effect bằng unique constraint cho `(subject, operation, idempotency_key)`. Khi hai request cùng key đến đồng thời, chỉ một request được claim; request còn lại nhận trạng thái đang xử lý hoặc kết quả đã lưu. Việc claim, ghi nhận kết quả và side effect nội bộ cần nằm trong transaction phù hợp. Nếu inventory, payment và order nằm ở các service/database khác nhau, không giữ một transaction database mở xuyên suốt các network call. Dùng reservation, transactional outbox và saga/compensation để quản lý tiến trình phân tán. Với payment provider, truyền idempotency key tương ứng và đối soát trạng thái trước khi retry để tránh trường hợp đã charge nhưng chưa lưu kết quả key ở hệ thống của mình.
+This is illustrative pseudo-code; `claimAtomically` must create an `IN_PROGRESS` record before side effects using a unique constraint on `(subject, operation, idempotency_key)`. When two requests with the same key arrive concurrently, only one claims it; the other receives an in-progress status or the stored result. Claiming, recording the result, and internal side effects must reside in an appropriate transaction. If inventory, payment, and orders live in separate services/databases, do not hold a database transaction open across network calls. Use reservations, transactional outbox, and saga/compensation to manage distributed progress. For the payment provider, pass a corresponding idempotency key and reconcile status before retrying to avoid situations where a charge succeeded yet the key result was not saved in your system.
 
-## 5. Bảo vệ transfer và các giao dịch giá trị
+## 5. Protecting transfers and value-bearing transactions
 
-Transfer có rủi ro cao vì một request có thể di chuyển tài sản. Kiểm soát cần xét danh tính, tài khoản nguồn, người nhận, giá trị, trạng thái lệnh và sự đồng ý của chủ tài khoản.
+Transfers carry high risk because a single request can move assets. Controls must examine identity, source account, recipient, value, order status, and account holder consent.
 
-### 5.1. Kiểm tra quyền và tính hợp lệ
+### 5.1. Permission and validity checks
 
-- Tài khoản nguồn phải thuộc người gọi hoặc nằm trong phạm vi ủy quyền hợp lệ.
-- Người nhận phải hợp lệ; beneficiary mới hoặc thay đổi gần đây có thể cần cooldown hoặc xác minh bổ sung.
-- Currency, amount, fee và exchange rate phải được xác định/kiểm tra phía server.
-- Tài khoản phải đủ số dư khả dụng và không bị khóa, phong tỏa hoặc hạn chế giao dịch.
-- Người gọi phải có quyền cho đúng loại transfer và đúng ngưỡng giá trị.
-- Giao dịch vượt ngưỡng rủi ro có thể yêu cầu step-up authentication hoặc phê duyệt hai người (dual control).
+- The source account must belong to the caller or fall within valid delegated authority.
+- The recipient must be valid; new or recently changed beneficiaries may require a cooldown or additional verification.
+- Currency, amount, fee, and exchange rate must be determined/verified server-side.
+- The account must have sufficient available balance and not be locked, frozen, or transaction-restricted.
+- The caller must have permissions for the specific transfer type and value threshold.
+- Transactions exceeding risk thresholds may require step-up authentication or dual control.
 
-### 5.2. Giới hạn theo số lần và giá trị
+### 5.2. Count and value limits
 
-Có thể áp dụng nhiều hạn mức đồng thời:
+Multiple limits can be enforced simultaneously:
 
-| Hạn mức | Mục đích |
+| Limit | Purpose |
 | --- | --- |
-| Số tiền mỗi giao dịch | Giới hạn tác động của một lệnh đơn lẻ. |
-| Tổng tiền theo ngày/chu kỳ | Ngăn chia nhỏ giao dịch để vượt hạn mức tổng. |
-| Số giao dịch trong khoảng thời gian | Phát hiện automation tạo lệnh liên tục. |
-| Tổng tiền đến một beneficiary | Hạn chế tập trung dòng tiền vào người nhận bất thường. |
-| Số beneficiary mới | Hạn chế tạo hàng loạt tài khoản nhận. |
-| Số lệnh đang chờ | Ngăn xếp hàng quá nhiều giao dịch chưa hoàn tất. |
+| Amount per transaction | Caps the impact of a single instruction. |
+| Total amount per day/cycle | Prevents splitting transactions to bypass overall limits. |
+| Transaction count within a timeframe | Detects automation continuously generating instructions. |
+| Total amount to one beneficiary | Restricts concentrating funds into an unusual recipient. |
+| Number of new beneficiaries | Restricts creating payout accounts in bulk. |
+| Pending instruction count | Prevents queuing too many incomplete transactions. |
 
-Hạn mức nên tính trên các chiều liên quan và cập nhật nguyên tử. Chỉ kiểm tra tổng tiền hiện tại trước khi ghi có thể bị race condition: hai request song song cùng đọc một hạn mức còn trống rồi cả hai đều được duyệt. Cần dùng transaction với lock, conditional update, ledger reservation hoặc cơ chế quota nguyên tử.
+Limits should be calculated across relevant dimensions and updated atomically. Checking only the current total before writing is vulnerable to race conditions: two parallel requests both read remaining quota and both get approved. Use transactions with locks, conditional updates, ledger reservations, or atomic quota mechanisms.
 
-### 5.3. Xác nhận mạnh và step-up authentication
+### 5.3. Strong confirmation and step-up authentication
 
-Với giao dịch có rủi ro cao, có thể yêu cầu người dùng xác nhận lại bằng MFA, passkey hoặc cơ chế step-up phù hợp. Nội dung xác nhận nên gắn với giao dịch cụ thể: tài khoản nguồn, người nhận, số tiền, currency và thời điểm. Một lần xác thực chung không nên được tái sử dụng vô hạn cho các giao dịch khác nhau.
+For high-risk transactions, users may be required to re-confirm via MFA, passkey, or an appropriate step-up mechanism. Confirmation details should bind to the specific transaction: source account, recipient, amount, currency, and timestamp. A generic authentication event should not be endlessly reused across different transactions.
 
-Nếu beneficiary vừa được thêm hoặc thông tin nhận tiền vừa thay đổi, có thể áp dụng thời gian chờ, thông báo ngoài băng hoặc yêu cầu phê duyệt. Những biện pháp này phải được thiết kế để tránh khóa nhầm người dùng hợp lệ và có quy trình hỗ trợ khi mất thiết bị.
+If a beneficiary was just added or payout details were recently changed, a waiting period, out-of-band notification, or approval requirement can be applied. These measures must be designed to avoid locking out legitimate users and include support workflows when devices are lost.
 
-### 5.4. Idempotency, ledger và state machine
+### 5.4. Idempotency, ledger, and state machine
 
-Transfer cần một định danh lệnh duy nhất và xử lý retry an toàn. Không dùng mỗi request ID do client tự sinh làm bằng chứng giao dịch chưa từng tồn tại; server phải lưu key trong phạm vi actor/operation và phát hiện payload khác nhau cho cùng key.
+Transfers need a unique instruction identifier and safe retry handling. Do not use a client-generated request ID alone as proof that a transaction never existed; the server must store keys scoped to actor/operation and detect differing payloads for the same key.
 
-Ledger nên ghi bút toán cân bằng theo một transaction nguyên tử ở hệ thống sổ cái. Không cập nhật số dư nguồn và đích bằng hai lệnh độc lập mà không có cơ chế đảm bảo nhất quán. Với luồng phân tán, dùng trạng thái pending/reserved và quy trình xác nhận/hoàn tác có kiểm soát. Chỉ cần reversal khi đã có bút toán hoặc side effect cần đảo; lỗi xảy ra trước khi ghi sổ có thể kết thúc ở `FAILED` mà không tạo bút toán đảo.
+The ledger should record balanced entries in an atomic transaction within the ledger system. Do not update source and destination balances with two independent commands without a consistency guarantee. For distributed flows, use pending/reserved states and controlled confirmation/reversal procedures. A reversal is only needed when ledger entries or side effects requiring reversal have occurred; failures before posting can end in `FAILED` without creating reversing entries.
 
-Ví dụ state machine:
+Example state machine:
 
 ```mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> PENDING_CONFIRMATION: Kiểm tra policy thành công
-    PENDING_CONFIRMATION --> APPROVED: Xác nhận / phê duyệt hợp lệ
-    PENDING_CONFIRMATION --> REJECTED: Từ chối hoặc hết hạn
+    DRAFT --> PENDING_CONFIRMATION: Policy check succeeded
+    PENDING_CONFIRMATION --> APPROVED: Valid confirmation / approval
+    PENDING_CONFIRMATION --> REJECTED: Rejected or expired
     APPROVED --> PROCESSING: Reserve ledger
-    PROCESSING --> COMPLETED: Ghi sổ thành công
-    PROCESSING --> FAILED: Thất bại trước khi ghi sổ
-    PROCESSING --> REVERSAL_PENDING: Kết quả một phần / cần hoàn tác
-    REVERSAL_PENDING --> REVERSED: Hoàn tác bút toán thành công
+    PROCESSING --> COMPLETED: Ledger posted successfully
+    PROCESSING --> FAILED: Failed before posting
+    PROCESSING --> REVERSAL_PENDING: Partial result / needs reversal
+    REVERSAL_PENDING --> REVERSED: Entries reversed successfully
 ```
 
-Không cho client tự chuyển `PENDING_CONFIRMATION` sang `COMPLETED`. Mỗi chuyển trạng thái phải được gắn với actor hoặc service được phép, bằng chứng xác nhận, reference duy nhất và audit event.
+Do not let clients transition `PENDING_CONFIRMATION` to `COMPLETED` themselves. Every state transition must be tied to an authorized actor or service, confirmation evidence, a unique reference, and an audit event.
 
-## 6. Bảo vệ publish và luồng phân phối nội dung
+## 6. Protecting publish and content distribution flows
 
-Publish có thể không trực tiếp di chuyển tiền nhưng automation quy mô lớn có thể gây spam, lừa đảo, phát tán mã độc, thao túng tìm kiếm hoặc làm giảm chất lượng nền tảng.
+Publishing may not directly move money, yet large-scale automation can cause spam, phishing, malware distribution, search manipulation, or platform degradation.
 
-### 6.1. Kiểm soát theo tác giả và tenant
+### 6.1. Author and tenant controls
 
-Giới hạn số bài tạo mới, số bài chờ duyệt, số lần chỉnh sửa, số lịch xuất bản và lượng media tải lên theo user, tenant, loại tài khoản hoặc mức độ tin cậy. Với tài khoản mới hoặc có lịch sử vi phạm, có thể áp dụng quota thấp hơn và tăng dần sau khi đạt điều kiện.
+Limit newly created posts, posts awaiting review, edits, scheduled publications, and uploaded media volume by user, tenant, account type, or trust level. For new accounts or accounts with violation history, lower quotas can be applied and gradually increased once conditions are met.
 
-Không chỉ đếm request tạo bài. Một bài có thể bị sửa liên tục, đổi URL hoặc thay media để né kiểm soát. Cần theo dõi chuỗi hành động trên cùng nội dung và quan hệ giữa các bài.
+Do not count only post creation requests. A single post can be edited repeatedly, have its URL swapped, or have media replaced to evade controls. Track the sequence of actions on the same content and relationships between posts.
 
-### 6.2. Moderation và state machine
+### 6.2. Moderation and state machine
 
-Một luồng publish có thể gồm `DRAFT`, `SUBMITTED`, `REVIEW`, `APPROVED`, `SCHEDULED`, `PUBLISHED`, `REJECTED` và `REMOVED`. Chỉ service moderation hoặc actor có quyền mới được chuyển qua các trạng thái duyệt. Client không thể đặt `status=PUBLISHED` trong request cập nhật nội dung.
+A publish flow may include `DRAFT`, `SUBMITTED`, `REVIEW`, `APPROVED`, `SCHEDULED`, `PUBLISHED`, `REJECTED`, and `REMOVED`. Only moderation services or authorized actors can transition through review states. Clients cannot set `status=PUBLISHED` in a content update request.
 
-Kiểm tra nội dung có thể bao gồm spam similarity, số lượng liên kết, reputation của domain, malware scan cho file, loại MIME thực tế, kích thước media, metadata và chính sách nội dung. Kết quả tự động nên được xem là tín hiệu/rule trong pipeline moderation; nội dung có rủi ro cao có thể cần review thủ công.
+Content checks can include spam similarity, link counts, domain reputation, malware scans for files, actual MIME types, media dimensions, metadata, and content policies. Automated results should be treated as signals/rules in a moderation pipeline; high-risk content may require manual review.
 
-### 6.3. Chống lặp và thao túng
+### 6.3. Anti-duplication and anti-manipulation
 
-Phát hiện các bài gần giống nhau được đăng bởi cùng tài khoản hoặc nhiều tài khoản liên quan; giới hạn lịch xuất bản dày đặc; kiểm tra URL rút gọn hoặc redirect theo chính sách; ngăn thay nội dung sau khi đã duyệt mà không chạy lại bước moderation. Với chỉnh sửa quan trọng, cần đưa bài về trạng thái review hoặc tạo phiên bản mới cần duyệt.
+Detect near-duplicate posts published by the same account or multiple related accounts; limit dense publication schedules; inspect shortened URLs or redirects per policy; prevent altering content after approval without re-running moderation. For significant edits, return the post to review state or create a new version requiring approval.
 
-Nếu publish có side effect bên ngoài như gửi thông báo, phân phối feed hoặc webhook, hãy dùng event/outbox và idempotent consumer để tránh gửi lặp khi message được retry. Hủy hoặc gỡ bài cần phát ra event có định danh để các downstream service xử lý nhất quán.
+If publishing has external side effects such as sending notifications, feed distribution, or webhooks, use events/outbox and idempotent consumers to avoid duplicate dispatches on message retry. Canceling or removing a post must emit an identified event so downstream services handle it consistently.
 
-## 7. Idempotency và chống replay trên mọi luồng
+## 7. Idempotency and anti-replay across all flows
 
-Automation thường retry khi timeout, mất kết nối hoặc nhận response không rõ ràng. Nếu endpoint không idempotent, retry có thể tạo đơn trùng, chuyển tiền hai lần hoặc publish nhiều bản sao.
+Automation frequently retries on timeouts, dropped connections, or unclear responses. If an endpoint is not idempotent, retries can create duplicate orders, transfer money twice, or publish multiple copies.
 
-Một thiết kế idempotency cần xác định:
+An idempotency design must define:
 
-1. **Key scope:** key thuộc principal/tenant nào và operation nào. Không dùng một key toàn cục dễ va chạm giữa các user.
-2. **Request fingerprint:** cùng key phải gắn với cùng nội dung có ý nghĩa; nếu payload khác, trả lỗi conflict.
-3. **Atomic claim:** chỉ một request được quyền xử lý key mới; request đồng thời phải chờ hoặc nhận trạng thái đang xử lý.
-4. **Stored outcome:** lưu trạng thái và kết quả đủ để retry trả lại cùng kết quả mà không lặp side effect.
-5. **Retention:** lưu key lâu hơn khoảng thời gian retry hợp lý và phù hợp với thời hạn nghiệp vụ; giao dịch tài chính có thể cần đối chiếu lâu hơn.
+1. **Key scope:** which principal/tenant and which operation the key belongs to. Do not use a global key prone to collisions across users.
+2. **Request fingerprint:** the same key must bind to the same meaningful content; if the payload differs, return a conflict error.
+3. **Atomic claim:** only one request is permitted to process a new key; concurrent requests must wait or receive an in-progress status.
+4. **Stored outcome:** store sufficient status and result so retries return the same outcome without repeating side effects.
+5. **Retention:** store keys longer than reasonable retry periods and aligned with business deadlines; financial transactions may require longer reconciliation windows.
 
-Idempotency không thay thế authorization. Mỗi lần replay vẫn phải xác định principal và kiểm tra quyền phù hợp trước khi trả dữ liệu kết quả đã lưu. Nếu quyền đã bị thu hồi, response có thể cần bị giới hạn theo chính sách hiện tại.
+Idempotency does not replace authorization. Every replay must still identify the principal and check appropriate permissions before returning stored result data. If permissions were revoked, the response may need to be restricted under current policy.
 
-Với webhook hoặc callback từ đối tác, xác minh chữ ký trên raw body, timestamp và event ID; chống replay bằng cửa sổ thời gian và kho event ID đã xử lý. Không chỉ tin `eventId` do request gửi mà không xác minh nguồn phát.
+For webhooks or partner callbacks, verify the signature over the raw body, timestamp, and event ID; prevent replay using a time window and a store of processed event IDs. Do not trust a request-sent `eventId` without verifying the issuer.
 
-## 8. Chống race condition và vượt hạn mức bằng request song song
+## 8. Preventing race conditions and limit bypasses via parallel requests
 
-Một lỗi thường gặp là kiểm tra giới hạn và ghi dữ liệu ở hai bước không nguyên tử:
+A common flaw is checking limits and writing data in two non-atomic steps:
 
 ```text
-Đọc quota còn lại: 1
-Request A kiểm tra: còn 1 -> cho phép
-Request B kiểm tra: còn 1 -> cho phép
-Request A ghi giao dịch
-Request B ghi giao dịch
-Kết quả: quota bị vượt
+Read remaining quota: 1
+Request A checks: 1 remaining -> allow
+Request B checks: 1 remaining -> allow
+Request A writes transaction
+Request B writes transaction
+Result: quota exceeded
 ```
 
-Các biện pháp phù hợp gồm:
+Appropriate measures include:
 
-- Transaction với row-level lock hoặc optimistic versioning.
-- Conditional update kiểu “chỉ cập nhật nếu giá trị hiện tại vẫn dưới giới hạn”.
-- Unique constraint để ngăn tạo hai resource có cùng business key.
-- Reservation trước khi xử lý side effect và giải phóng reservation khi thất bại.
-- Atomic counter hoặc script trong kho dữ liệu phân tán, với key và TTL được thiết kế cẩn thận.
-- Ledger và double-entry accounting cho giao dịch tiền.
+- Transactions with row-level locks or optimistic versioning.
+- Conditional updates like "update only if current value is still below limit."
+- Unique constraints to prevent creating two resources with the same business key.
+- Reservations before processing side effects and releasing reservations on failure.
+- Atomic counters or scripts in a distributed data store, with carefully designed keys and TTLs.
+- Ledgers and double-entry accounting for monetary transactions.
 
-Không giữ database lock trong khi chờ một network call dài. Với quy trình nhiều service, hãy dùng saga, outbox/inbox và state transition có thể retry/compensate. Mỗi bước phải có định danh ổn định và có thể xử lý lặp mà không tạo side effect trùng.
+Do not hold database locks while waiting for a long network call. For multi-service workflows, use sagas, outbox/inbox, and retryable/compensatable state transitions. Each step must have a stable identifier and be repeatable without creating duplicate side effects.
 
-## 9. Risk-based controls và trải nghiệm người dùng
+## 9. Risk-based controls and user experience
 
-Một chính sách tốt không nhất thiết áp dụng CAPTCHA hoặc MFA cho mọi request. Có thể dùng risk engine để chọn mức kiểm soát tương ứng:
+A good policy does not necessarily apply CAPTCHA or MFA to every request. A risk engine can be used to select the corresponding level of control:
 
-| Mức rủi ro | Ví dụ tín hiệu | Hành động có thể áp dụng |
+| Risk level | Example signals | Possible actions |
 | --- | --- | --- |
-| Thấp | Hành vi quen thuộc, trong quota, tài khoản ổn định | Cho phép theo luồng chuẩn. |
-| Trung bình | Tần suất tăng, thiết bị mới, beneficiary mới, nhiều thao tác gần nhau | Giảm tốc độ, yêu cầu xác nhận bổ sung hoặc cooldown. |
-| Cao | Giá trị lớn bất thường, nhiều dấu hiệu gian lận, credential có dấu hiệu bị chiếm | Step-up authentication, giữ lệnh chờ duyệt hoặc từ chối. |
-| Rất cao | Credential bị xác định lộ lọt, hành vi vi phạm rõ ràng hoặc policy cấm | Chặn, thu hồi phiên/credential liên quan và mở quy trình điều tra. |
+| Low | Familiar behavior, within quota, stable account | Allow via standard flow. |
+| Medium | Elevated frequency, new device, new beneficiary, multiple rapid actions | Throttle, require additional confirmation, or cooldown. |
+| High | Unusually large value, multiple fraud indicators, signs of compromised credentials | Step-up authentication, hold instruction for approval, or reject. |
+| Very high | Confirmed leaked credentials, clear policy violation, or prohibited behavior | Block, revoke related sessions/credentials, and open investigation workflow. |
 
-Risk score chỉ là đầu vào cho policy, không nên trở thành một con số bí ẩn duy nhất quyết định mọi thứ. Cần có lý do quyết định có thể audit, giới hạn quyền truy cập vào dữ liệu tín hiệu và cơ chế xử lý false positive. Thông báo cho người dùng nên đủ rõ để họ biết cần làm gì, nhưng không tiết lộ ngưỡng chống gian lận hoặc chi tiết giúp kẻ xấu điều chỉnh hành vi né tránh.
+A risk score is merely an input to policy and should not become a single opaque number dictating everything. Auditable decision reasons, restricted access to signal data, and false-positive handling mechanisms are required. User-facing messages should be clear enough to tell them what to do, without leaking anti-fraud thresholds or details that help bad actors tune evasion behavior.
 
-## 10. API contract và phản hồi khi bị giới hạn
+## 10. API contract and responses when limited
 
-API nên công bố các trạng thái có thể quan sát được để client xử lý retry, chờ duyệt hoặc yêu cầu xác nhận:
+APIs should expose observable states so clients can handle retries, pending approvals, or confirmation requests:
 
-| HTTP status | Trường hợp thường gặp | Hành vi client |
+| HTTP status | Common scenario | Client behavior |
 | --- | --- | --- |
-| `400 Bad Request` | Request sai cấu trúc hoặc thiếu trường | Sửa request theo schema. |
-| `401 Unauthorized` | Credential thiếu hoặc không hợp lệ | Xác thực lại theo quy trình. |
-| `403 Forbidden` | Không có quyền thực hiện hành động | Không retry cùng quyền; hiển thị trạng thái phù hợp. |
-| `409 Conflict` | Idempotency key gắn payload khác, state conflict hoặc resource đã được xử lý | Đọc trạng thái hiện tại hoặc tạo lệnh mới đúng quy trình. |
-| `422 Unprocessable Content` | Vi phạm điều kiện nghiệp vụ | Sửa dữ liệu hoặc điều kiện nghiệp vụ trước khi thử lại. |
-| `429 Too Many Requests` | Vượt rate limit hoặc quota tạm thời | Tôn trọng `Retry-After` nếu có; backoff có jitter. |
-| `202 Accepted` | Lệnh đã nhận và đang chờ duyệt/xử lý bất đồng bộ | Poll endpoint trạng thái hoặc nhận webhook đã xác thực. |
+| `400 Bad Request` | Malformed request or missing fields | Fix request according to schema. |
+| `401 Unauthorized` | Missing or invalid credentials | Re-authenticate according to flow. |
+| `403 Forbidden` | Lacks permission to perform action | Do not retry with same permissions; display appropriate status. |
+| `409 Conflict` | Idempotency key bound to different payload, state conflict, or resource already processed | Read current state or create a new instruction properly. |
+| `422 Unprocessable Content` | Violates business conditions | Fix data or business conditions before retrying. |
+| `429 Too Many Requests` | Exceeded rate limit or temporary quota | Respect `Retry-After` if present; backoff with jitter. |
+| `202 Accepted` | Instruction accepted and awaiting approval/async processing | Poll status endpoint or receive verified webhook. |
 
-Không trả chi tiết quá mức như chính xác rule phát hiện bot, ngưỡng chống gian lận hoặc tài khoản nào bị gắn cờ. Tuy nhiên, response cần có error code ổn định, correlation ID và hướng xử lý phù hợp. Không dùng `429` cho mọi trường hợp bị từ chối: thiếu quyền, vi phạm trạng thái và vượt quota là các tình huống khác nhau.
+Do not return excessive detail such as exact bot-detection rules, anti-fraud thresholds, or which account was flagged. However, responses need stable error codes, correlation IDs, and appropriate guidance. Do not use `429` for every rejection: lacking permissions, state violations, and quota exhaustion are distinct situations.
 
-Với retry, client nên dùng exponential backoff có jitter, tôn trọng `Retry-After` và giữ nguyên idempotency key cho cùng một ý định nghiệp vụ. Không tạo key mới cho mỗi lần retry vì điều đó làm mất tác dụng chống lặp.
+For retries, clients should use exponential backoff with jitter, respect `Retry-After`, and keep the same idempotency key for the same business intent. Do not generate a new key on each retry, as that defeats duplicate prevention.
 
-## 11. Kiểm thử business flow security
+## 11. Testing business flow security
 
-Kiểm thử phải bao phủ chuỗi nghiệp vụ và hành vi song song, không chỉ kiểm tra từng endpoint trả `200` hay `403`.
+Testing must cover business sequences and parallel behavior, not just check whether individual endpoints return `200` or `403`.
 
-| Nhóm kiểm thử | Tình huống | Kết quả mong đợi |
+| Test category | Scenario | Expected result |
 | --- | --- | --- |
-| Purchase quota | Một tài khoản mua vượt số lượng hoặc tổng giá trị cho phép | Từ chối hoặc yêu cầu xác minh; không giữ hàng vượt quota. |
-| Purchase concurrency | Nhiều request mua đồng thời một SKU chỉ còn một đơn vị | Chỉ một reservation thành công. |
-| Purchase retry | Gửi lại cùng idempotency key sau timeout | Chỉ một order/payment side effect. |
-| Price integrity | Client gửi giá hoặc discount tự sửa | Server tính lại; giá client không có thẩm quyền. |
-| Transfer limits | Chia nhỏ nhiều lệnh để vượt tổng hạn mức ngày | Tổng quota vẫn được áp dụng trên chu kỳ. |
-| Transfer replay | Gửi lại cùng lệnh transfer hoặc webhook | Không ghi sổ hoặc chi trả lần hai. |
-| Transfer race | Hai lệnh song song cùng dùng số dư/hạn mức còn lại | Không chi vượt số dư hoặc quota. |
-| Beneficiary risk | Tạo beneficiary mới rồi chuyển giá trị lớn ngay | Áp dụng cooldown/step-up/approval theo policy. |
-| Publish quota | Tạo nhiều bài hoặc lịch đăng vượt quota | Giới hạn số bài và số bài chờ xử lý. |
-| Publish moderation | Sửa nội dung sau khi đã duyệt | Chạy lại moderation hoặc đưa về trạng thái review. |
-| Cross-tenant | Service automation thao tác tài nguyên tenant khác | Từ chối; không phát sinh side effect. |
-| Risk service unavailable | Risk engine hoặc quota store không phản hồi | Thực hiện fail-closed hoặc chuyển pending theo chính sách đã định nghĩa. |
+| Purchase quota | One account buys beyond allowed quantity or total value | Reject or require verification; do not hold stock beyond quota. |
+| Purchase concurrency | Multiple concurrent requests buying a SKU with only one unit left | Only one reservation succeeds. |
+| Purchase retry | Resending the same idempotency key after timeout | Only one order/payment side effect. |
+| Price integrity | Client sends modified price or discount | Server recalculates; client price has no authority. |
+| Transfer limits | Splitting instructions to exceed daily total limit | Total quota still enforced across the cycle. |
+| Transfer replay | Resending the same transfer instruction or webhook | No second ledger posting or payout. |
+| Transfer race | Two parallel instructions using the remaining balance/limit | Never spend beyond balance or quota. |
+| Beneficiary risk | Creating a new beneficiary then immediately transferring large value | Apply cooldown/step-up/approval per policy. |
+| Publish quota | Creating posts or schedules beyond quota | Cap post count and pending queue count. |
+| Publish moderation | Editing content after approval | Re-run moderation or return to review state. |
+| Cross-tenant | Service automation operates on another tenant's resources | Reject; generate no side effects. |
+| Risk service unavailable | Risk engine or quota store does not respond | Fail closed or move to pending per defined policy. |
 
-Các test concurrency cần thực sự chạy request song song và kiểm tra dữ liệu cuối cùng trong database/ledger. Với test idempotency, xác minh cả response và side effect. Với luồng bất đồng bộ, kiểm tra message được giao lặp, out-of-order và consumer retry.
+Concurrency tests must genuinely execute parallel requests and inspect final data in the database/ledger. For idempotency tests, verify both responses and side effects. For async flows, test duplicate delivery, out-of-order messages, and consumer retries.
 
-## 12. Monitoring, audit và xử lý sự cố
+## 12. Monitoring, auditing, and incident handling
 
-Nên ghi nhận các sự kiện nghiệp vụ quan trọng: actor/workload, tenant, operation, resource ID, amount/quantity ở mức phù hợp, idempotency key đã băm hoặc định danh an toàn, policy decision, risk reason code, state transition, correlation ID và thời điểm. Không ghi access token, thông tin thẻ đầy đủ, mã xác thực, bí mật hoặc payload cá nhân nguyên vẹn.
+Important business events should be logged: actor/workload, tenant, operation, resource ID, appropriate amount/quantity, hashed idempotency key or safe identifier, policy decision, risk reason code, state transition, correlation ID, and timestamp. Do not log access tokens, full card details, verification codes, secrets, or raw personal payloads.
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Tỷ lệ request bị rate limit hoặc quota reject theo user, tenant, client và endpoint.
-- Số reservation hết hạn, đơn chưa thanh toán và tỷ lệ chuyển từ reservation sang purchase thành công.
-- Số transfer pending/rejected, giá trị giao dịch, beneficiary mới và tỷ lệ step-up thất bại.
-- Số bài publish, bài chờ moderation, bài bị gỡ và nội dung trùng lặp.
-- Số idempotency conflict, duplicate callback, retry và side effect được suppress.
-- Tỷ lệ request chạy song song, lock conflict và lỗi quota store.
+- Rate-limited or quota-rejected request rate by user, tenant, client, and endpoint.
+- Expired reservations, unpaid orders, and reservation-to-successful-purchase conversion rate.
+- Pending/rejected transfers, transaction value, new beneficiaries, and step-up failure rate.
+- Published posts, posts awaiting moderation, removed posts, and duplicate content.
+- Idempotency conflicts, duplicate callbacks, retries, and suppressed side effects.
+- Parallel request rate, lock conflicts, and quota store errors.
 
-Khi phát hiện automation bất thường, có thể giảm quota hoặc tạm dừng operation theo principal/resource, yêu cầu step-up, khóa beneficiary hoặc campaign có liên quan, đưa giao dịch vào review và thu hồi credential nếu có dấu hiệu bị chiếm. Mọi hành động cần có audit, phạm vi ảnh hưởng rõ và cách khôi phục cho người dùng hợp lệ.
+When abnormal automation is detected, you can lower quotas or pause operations by principal/resource, require step-up, lock related beneficiaries or campaigns, route transactions to review, and revoke credentials if signs of compromise exist. Every action needs auditing, a clear blast radius, and a recovery path for legitimate users.
 
-## 13. Checklist thiết kế giới hạn automation
+## 13. Automation limiting design checklist
 
-- [ ] Đã mô tả state machine và các chuyển trạng thái hợp lệ của purchase, transfer hoặc publish.
-- [ ] Mỗi endpoint kiểm tra identity, function permission, object ownership và tenant scope.
-- [ ] Giá, số dư, trạng thái duyệt và các dữ liệu có thẩm quyền được xác định phía server.
-- [ ] Có rate limit, quota, velocity, cooldown và concurrency limit phù hợp với nghiệp vụ.
-- [ ] Quota được cập nhật nguyên tử trên hệ thống phân tán; không thể vượt bằng request song song.
-- [ ] Idempotency key được scope theo actor/operation, gắn request fingerprint và lưu kết quả an toàn.
-- [ ] Retry, callback, webhook và message consumer có cơ chế chống replay và xử lý lặp.
-- [ ] Purchase có reservation TTL, kiểm soát tồn kho và giá server-side.
-- [ ] Transfer có hạn mức theo số lần/giá trị, beneficiary controls, step-up và ledger nhất quán.
-- [ ] Publish có quota, moderation state, kiểm tra media/link và duyệt lại khi nội dung thay đổi.
-- [ ] Risk-based control có audit reason và cơ chế xử lý false positive.
-- [ ] API contract định nghĩa rõ `409`, `422`, `429`, `202` và hướng retry.
-- [ ] Test bao gồm abuse case, cross-tenant, replay, race condition, retry và side effect.
-- [ ] Monitoring phát hiện bất thường mà không thu thập bí mật hoặc dữ liệu cá nhân quá mức.
+- [ ] Documented the state machine and valid state transitions for purchase, transfer, or publish.
+- [ ] Every endpoint verifies identity, function permission, object ownership, and tenant scope.
+- [ ] Prices, balances, approval states, and authoritative data are determined server-side.
+- [ ] Rate limits, quotas, velocity, cooldowns, and concurrency limits fit the business logic.
+- [ ] Quotas are updated atomically across distributed systems; cannot be bypassed via parallel requests.
+- [ ] Idempotency keys are scoped by actor/operation, bound to request fingerprints, and store results safely.
+- [ ] Retries, callbacks, webhooks, and message consumers have anti-replay and duplicate handling.
+- [ ] Purchase has reservation TTLs, inventory controls, and server-side pricing.
+- [ ] Transfer has count/value limits, beneficiary controls, step-up, and a consistent ledger.
+- [ ] Publish has quotas, moderation states, media/link checks, and re-review on content changes.
+- [ ] Risk-based controls have audit reasons and false-positive handling mechanisms.
+- [ ] API contracts clearly define `409`, `422`, `429`, `202`, and retry guidance.
+- [ ] Tests include abuse cases, cross-tenant, replay, race conditions, retries, and side effects.
+- [ ] Monitoring detects anomalies without collecting secrets or excessive personal data.
 
-Giới hạn automation hiệu quả cần bảo vệ cả tốc độ, số lượng, giá trị và trạng thái của nghiệp vụ. Khi quota, idempotency, authorization, state machine và risk controls được thực thi nhất quán tại service sở hữu dữ liệu, hệ thống có thể hỗ trợ automation hợp lệ trong khi giảm khả năng bot hoặc script lạm dụng purchase, transfer và publish.
+Effective automation limiting requires protecting business speed, quantity, value, and state. When quotas, idempotency, authorization, state machines, and risk controls are consistently enforced at the data-owning service, the system can support legitimate automation while reducing the ability of bots or scripts to abuse purchase, transfer, and publish flows.

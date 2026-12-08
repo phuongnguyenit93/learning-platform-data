@@ -1,196 +1,196 @@
-# Xác định nguồn dữ liệu chuẩn và vai trò Redis
+# Identifying the Source of Truth and Redis's Role
 
-## 1. Vì sao phải xác định nguồn dữ liệu chuẩn?
+## 1. Why Must You Identify the Source of Truth?
 
-Trong một hệ thống có cả Redis và cơ sở dữ liệu khác, cùng một dữ liệu có thể xuất hiện ở nhiều nơi. Ví dụ, giá của sản phẩm 42 được lưu trong PostgreSQL để quản lý đơn hàng và đồng thời lưu trong Redis để trả lời nhanh các yêu cầu xem sản phẩm. Khi hai giá trị khác nhau, hệ thống phải có quy tắc rõ ràng để quyết định **giá trị nào có thẩm quyền** và **bên nào phải được sửa theo bên còn lại**.
+In a system that has both Redis and another database, the same data may appear in multiple places. For example, the price of product 42 is stored in PostgreSQL for order management and simultaneously stored in Redis to answer product-view requests quickly. When the two values differ, the system must have a clear rule to decide **which value is authoritative** and **which side must be corrected to match the other**.
 
-Quy tắc đó là cốt lõi của khái niệm **nguồn dữ liệu chuẩn (source of truth, authoritative source)**. Nguồn dữ liệu chuẩn không nhất thiết phải là một máy chủ, một bảng SQL hay một công nghệ duy nhất. Nó là **thành phần hoặc quy trình được hệ thống công nhận có quyền quyết định trạng thái đúng của một loại dữ liệu tại một thời điểm xác định**.
+That rule is the core of the concept of **source of truth (authoritative source)**. A source of truth does not necessarily have to be a single server, a single SQL table, or a single technology. It is **the component or process recognized by the system as having the authority to decide the correct state of a data type at a defined point in time**.
 
-Trong module **DATABASE_ENGINE_KEY_VALUE_REDIS**, Redis cung cấp String, Hash, Set, Sorted Set và Streams; có TTL, RDB/AOF, replication, clustering và Java client. Các tính năng này rất hữu ích nhưng không tự quyết định Redis nên là cache hay hệ thống ghi nhận chính. Cùng một Redis có thể làm cache sản phẩm, lưu session, quản lý bộ đếm hạn mức và chuyển tải Stream sự kiện. **Vai trò của từng nhóm key phải được xác định riêng**.
+In the **DATABASE_ENGINE_KEY_VALUE_REDIS** module, Redis provides Strings, Hashes, Sets, Sorted Sets, and Streams; it has TTL, RDB/AOF, replication, clustering, and Java clients. These features are very useful, but they do not automatically decide whether Redis should be a cache or the primary system of record. The same Redis deployment can serve as a product cache, store sessions, manage quota counters, and transport event Streams. **The role of each key group must be defined separately**.
 
-Bài học này giúp bạn:
+This lesson helps you:
 
-1. Đặt tên chính xác nguồn dữ liệu chuẩn cho từng dữ liệu nghiệp vụ, kể cả khi nhiều bản sao cùng tồn tại.
-2. Chọn Redis làm cache, nơi lưu trạng thái tạm thời, kho dữ liệu chính hoặc thành phần truyền sự kiện theo điều kiện cụ thể.
-3. Thiết lập đường ghi, đường đọc, cơ chế vô hiệu hóa cache, mức nhất quán và phạm vi chấp nhận mất dữ liệu.
-4. Phân tích lỗi từng phần giữa Redis, database, worker và ứng dụng Java.
-5. Thiết kế kế hoạch đối soát, khôi phục và bằng chứng rằng dữ liệu vẫn đúng sau sự cố.
+1. Accurately name the source of truth for each piece of business data, even when multiple copies coexist.
+2. Choose Redis as a cache, an ephemeral state store, a primary data store, or an event transport component under specific conditions.
+3. Establish write paths, read paths, cache invalidation mechanisms, consistency levels, and acceptable data loss bounds.
+4. Analyze partial failures across Redis, the database, workers, and the Java application.
+5. Design a reconciliation, recovery, and evidence plan proving that data remains correct after an incident.
 
-## 2. Phân biệt các khái niệm dễ bị trộn lẫn
+## 2. Distinguishing Commonly Confused Concepts
 
-| Khái niệm | Câu hỏi cần trả lời | Ví dụ |
+| Concept | Question to answer | Example |
 |---|---|---|
-| **Nguồn dữ liệu chuẩn** | Khi có xung đột, trạng thái nào được dùng làm căn cứ? | Bảng giá trong DB quan hệ có version nghiệp vụ |
-| **Hệ thống ghi có thẩm quyền (system of record)** | Hệ thống nào ghi nhận và bảo toàn trạng thái nghiệp vụ cần lưu lâu dài? | DB đơn hàng được cập nhật qua transaction |
-| **Bản sao (replica)** | Bản sao nhận thay đổi từ nguồn nào và trễ bao nhiêu? | Redis replica nhận dữ liệu từ primary |
-| **Cache** | Dữ liệu có thể bỏ đi và tạo lại từ đâu? | Key lưu JSON mô tả sản phẩm trong Redis |
-| **Projection / read model** | Dữ liệu được tính từ các sự kiện hoặc bản ghi nào? | Sorted Set xếp hạng từ các giao dịch đã xác nhận |
-| **Nguồn sự kiện** | Thành phần nào lưu lịch sử thay đổi cần phát lại? | Event log bền vững hoặc Stream được quản trị theo RPO |
-| **Trạng thái tạm thời** | Mất hoặc hết hạn trạng thái ảnh hưởng nghiệp vụ đến mức nào? | Token rate limit cho một cửa sổ 60 giây |
-| **Bản sao lưu** | Có thể khôi phục trạng thái vào thời điểm nào? | RDB/AOF đã được kiểm tra và restore thử |
+| **Source of truth** | When a conflict occurs, which state is used as the authoritative baseline? | The price table in a relational DB with a business version |
+| **System of record** | Which system records and preserves business state that must be persisted long-term? | The order DB updated via transactions |
+| **Replica** | From which source does the copy receive changes, and how much lag does it have? | A Redis replica receiving data from a primary |
+| **Cache** | Where can the data be discarded and regenerated from? | A key storing product description JSON in Redis |
+| **Projection / read model** | From which events or records is the data computed? | A Sorted Set leaderboard derived from confirmed transactions |
+| **Event source** | Which component stores the change history that needs to be replayed? | A durable event log or a Stream governed according to RPO |
+| **Ephemeral state** | To what extent does losing or expiring the state affect the business? | Rate-limit tokens for a 60-second window |
+| **Backup** | To what point in time can the state be restored? | A tested RDB/AOF backup that has been trial-restored |
 
-**Nguồn chuẩn là vai trò về ngữ nghĩa dữ liệu. Primary là vai trò trong topology Redis.** Redis primary có quyền tiếp nhận ghi trong một nhóm replication nhưng không mặc nhiên là nguồn dữ liệu chuẩn cho mọi key; nếu key được sao từ DB nghiệp vụ, DB có thể vẫn là nguồn chuẩn.
+**Source of truth is a data semantics role. Primary is a role in the Redis topology.** A Redis primary has the authority to accept writes within a replication group, but it is not automatically the source of truth for every key; if a key is copied from a business DB, the DB may still be the source of truth.
 
-Cũng không thể xác định nguồn chuẩn chỉ qua câu hỏi “bản nào có timestamp mới nhất”. Đồng hồ giữa các máy có thể lệch; hai luồng cập nhật có thể chứa ngữ nghĩa khác nhau. Với số dư hoặc tồn kho, việc lấy giá trị ghi sau cùng theo thời gian nhận có thể làm mất giao dịch hợp lệ. Quyền quyết định thường dựa trên transaction, version nghiệp vụ, thứ tự sự kiện hoặc một chính sách giải quyết xung đột đã được thiết kế trước.
+Nor can the source of truth be determined merely by asking "which copy has the latest timestamp?". Clocks across machines can drift; two update streams can carry different semantics. For balances or inventory, taking the last-written value by arrival time can lose valid transactions. Authority usually rests on transactions, business versions, event ordering, or a pre-designed conflict-resolution policy.
 
-## 3. Nguồn dữ liệu chuẩn là một hợp đồng, không chỉ một nhãn
+## 3. Source of Truth Is a Contract, Not Just a Label
 
-Để gọi một thành phần là nguồn dữ liệu chuẩn cho dữ liệu X, hãy ghi rõ:
+To designate a component as the source of truth for data X, explicitly specify:
 
-- **Ai được ghi X?** Một service, một DB transaction, một worker hay nhiều writer?
-- **Ghi được xác nhận lúc nào?** Khi Redis trả OK, khi DB commit, khi log bền vững nhận sự kiện, hay sau khi cả hai đều cập nhật?
-- **Ai được phép đọc X?** Đọc trực tiếp từ chuẩn, đọc qua Redis cache, đọc từ replica hay từ projection?
-- **Khi hai bản lệch, bên nào thắng?** Theo version, theo thứ tự transaction, theo event log, hay cần người vận hành xử lý?
-- **Có thể tạo lại X từ đâu?** Từ bảng chính, backup, outbox, sự kiện hay không thể tái tạo?
-- **Mất X có chấp nhận được không?** RPO, RTO, thời gian dữ liệu cũ được phép xuất hiện và tác động tới người dùng.
-- **Chuyển quyền ghi như thế nào?** Nếu failover hay migration, có cơ chế fencing để hai bên không cùng nghĩ mình là nguồn chuẩn?
+- **Who may write X?** A service, a DB transaction, a worker, or multiple writers?
+- **When is a write acknowledged?** When Redis returns OK, when the DB commits, when a durable log accepts the event, or after both are updated?
+- **Who may read X?** Read directly from the source of truth, read via Redis cache, read from a replica, or from a projection?
+- **When two copies diverge, which one wins?** By version, by transaction order, by event log, or requiring operator intervention?
+- **Where can X be regenerated from?** From the main table, a backup, an outbox, events, or is it non-regenerable?
+- **Is losing X acceptable?** RPO, RTO, how long stale data is allowed to appear, and the impact on users.
+- **How is write authority transferred?** During failover or migration, is there a fencing mechanism so that both sides do not simultaneously think they are the source of truth?
 
-Mẫu tài liệu tối thiểu:
+Minimal documentation template:
 
-| Thuộc tính | Ví dụ: giá sản phẩm |
+| Attribute | Example: product price |
 |---|---|
-| Đối tượng | ProductPrice |
-| Nguồn chuẩn | DB quan hệ, bảng products |
-| Chủ sở hữu ghi | CatalogService |
-| Ràng buộc ghi | Transaction DB, tăng version đơn điệu |
-| Redis | String JSON catalog:product:42:v1; projection phục vụ đọc |
-| Đường đọc | Redis hit; miss nạp từ DB |
-| Cập nhật cache | Invalidation qua outbox sau DB commit |
-| Mức stale | Có giới hạn được xác định riêng cho UI; bước thanh toán xác minh giá theo nguồn giao dịch |
-| Khôi phục | Xóa key Redis và nạp lại từ DB |
-| Đối soát | So bản ghi/version DB với các key cache được lấy mẫu |
+| Entity | ProductPrice |
+| Source of truth | Relational DB, `products` table |
+| Write owner | CatalogService |
+| Write constraint | DB transaction, monotonically increasing version |
+| Redis | JSON String `catalog:product:42:v1`; read-serving projection |
+| Read path | Redis hit; miss loads from DB |
+| Cache update | Invalidation via outbox after DB commit |
+| Staleness level | Separate bounded limit for UI; checkout step verifies price against transactional source |
+| Recovery | Delete Redis key and reload from DB |
+| Reconciliation | Compare DB records/versions against sampled cache keys |
 
-Khi hợp đồng này được áp dụng, nhóm kỹ thuật biết lúc Redis và DB bất đồng nên sửa bản cache theo bản ghi có thẩm quyền, thay vì đoán giá trị nào mới nhất.
+When this contract is applied, engineering teams know when Redis and the DB disagree to fix the cache copy from the authoritative record rather than guessing which value is newest.
 
-## 4. Các vai trò Redis có thể đảm nhận
+## 4. Roles Redis Can Assume
 
-### 4.1. Redis là cache có thể tái tạo
+### 4.1. Redis as a Regenerable Cache
 
-Đây là cách dùng phổ biến: Redis giữ một bản đọc nhanh, còn dữ liệu chuẩn nằm ở database hoặc dịch vụ khác.
+This is a common usage: Redis holds a fast-read copy, while the authoritative data resides in another database or service.
 
 ~~~mermaid
 flowchart LR
-    W[Ứng dụng ghi] --> D[(DB gốc: nguồn chuẩn)]
-    D --> E[Sự kiện thay đổi / outbox]
-    E --> I[Vô hiệu hóa hoặc cập nhật cache]
-    I --> R[(Redis: bản sao)]
-    A[Ứng dụng đọc] --> R
+    W[Write application] --> D[(Source DB: source of truth)]
+    D --> E[Change events / outbox]
+    E --> I[Invalidate or update cache]
+    I --> R[(Redis: copy)]
+    A[Read application] --> R
     A -->|Cache miss| D
 ~~~
 
-Ví dụ: thông tin sản phẩm, danh sách bài viết, cấu hình được quản trị trong DB, profile có thể tải lại. Khi Redis bị mất hết key, hệ thống có thể nạp lại dữ liệu từ nguồn chuẩn, dù cần tính toán tải tăng hoặc cache stampede.
+Examples: product details, article lists, DB-managed configuration, reloadable profiles. If Redis loses all keys, the system can reload data from the source of truth, though increased load or cache stampede must be accounted for.
 
-Các hệ quả thiết kế:
+Design implications:
 
-- Không cho phép chỉ sửa dữ liệu trong cache rồi xem như đã đổi nghiệp vụ.
-- TTL, eviction và flush cache có thể chấp nhận nếu dữ liệu gốc còn nguyên và hệ thống được chuẩn bị cho miss.
-- Bản sao Redis có thể stale; phải đặt ngưỡng thời gian stale chấp nhận, đường cập nhật/invalidation và cách sửa sai lệch.
-- Backup Redis có thể phục vụ tăng tốc khởi động nhưng **không thay thế backup nguồn chuẩn**.
+- Do not allow modifying data only in the cache and treating it as a business change.
+- TTL, eviction, and cache flushes are acceptable if the source data remains intact and the system is prepared for misses.
+- The Redis copy may become stale; you must define an acceptable staleness threshold, an update/invalidation path, and how to repair drift.
+- Redis backups may speed up startup, **but they do not replace backups of the source of truth**.
 
-### 4.2. Redis là kho trạng thái tạm thời có thẩm quyền
+### 4.2. Redis as an Authoritative Ephemeral State Store
 
-Một số trạng thái chỉ tồn tại trong Redis. Trong cửa sổ hiệu lực, Redis chính là nơi quyết định trạng thái hợp lệ; mất key có thể gây thay đổi hành vi chấp nhận được hoặc không, tùy nghiệp vụ.
+Some state exists only in Redis. Within its validity window, Redis is the place that decides valid state; losing keys may cause acceptable or unacceptable behavioral changes depending on the business domain.
 
-Ví dụ:
+Examples:
 
-- **Session** lưu ở String/Hash với TTL. Redis có thể là nguồn chuẩn của session còn hoạt động; Redis mất session thì người dùng phải đăng nhập lại.
-- **Rate limiter** đếm yêu cầu trong cửa sổ thời gian. Redis quyết định còn quota ngắn hạn hay không; mất đếm có thể làm cấp lại quota hoặc gây từ chối.
-- **Presence** đánh dấu user online trong thời hạn ngắn. Dữ liệu có thể tái tạo nhờ heartbeat.
-- **Distributed coordination** dùng key TTL để biểu diễn khóa hoặc lease. Các client phụ thuộc phải có timeout và fencing phù hợp, bởi mất hoặc hết hạn lease có thể tạo xung đột quyền thực thi.
+- **Sessions** stored in Strings/Hashes with a TTL. Redis can be the source of truth for active sessions; if Redis loses sessions, users must log in again.
+- **Rate limiters** counting requests in a time window. Redis decides whether short-term quota remains; losing counts may re-grant quota or cause rejections.
+- **Presence** marking users online for a short duration. Data can be regenerated via heartbeats.
+- **Distributed coordination** using TTL keys to represent locks or leases. Dependent clients must have appropriate timeouts and fencing, because losing or expiring a lease can create execution ownership conflicts.
 
-Không được mặc định “tạm thời” nghĩa là “không quan trọng”. Session mất hàng loạt có tác động trải nghiệm; rate limit mất đếm có thể gây lỗ hổng bảo vệ; khóa phân tán hết hạn nhưng tác vụ cũ vẫn chạy có thể phá tính đúng đắn của dữ liệu phía sau.
+Never assume "ephemeral" means "unimportant". Mass session loss impacts user experience; losing rate-limit counts can create a security/protection gap; an expired distributed lock whose old task is still running can corrupt downstream data correctness.
 
-### 4.3. Redis là kho dữ liệu chính
+### 4.3. Redis as a Primary Data Store
 
-Redis cũng có thể được thiết kế làm nơi giữ trạng thái ứng dụng **có thẩm quyền**: ví dụ một trò chơi thời gian thực dùng Sorted Set và Hash làm trạng thái chính, một hệ thống đếm có thể tái dựng có thời hạn, hoặc một dịch vụ có mô hình dữ liệu phù hợp Redis.
+Redis can also be designed as an **authoritative** store of application state: for example, a real-time game using Sorted Sets and Hashes as primary state, a counting system rebuildable within a bounded period, or a service whose data model fits Redis well.
 
-Điều này hợp lý khi đã chấp nhận và kiểm chứng:
+This is reasonable when you have accepted and verified that:
 
-- Ngữ nghĩa thao tác và transaction Redis đáp ứng ràng buộc nghiệp vụ.
-- Chính sách RDB/AOF, replication/failover và backup/restore tương ứng với RPO/RTO.
-- Kiểm soát maxmemory, eviction và TTL không vô tình xóa dữ liệu chuẩn.
-- Có quy trình upgrade, migration, đối soát, ghi nhận write acknowledgement và giám sát persistence.
-- Mỗi key quan trọng có chủ sở hữu, schema, version và cách giải quyết thao tác lỗi hoặc retry.
+- Redis operation and transaction semantics satisfy business invariants.
+- RDB/AOF policies, replication/failover, and backup/restore match RPO/RTO.
+- `maxmemory`, eviction, and TTL are controlled so they do not accidentally delete authoritative data.
+- Procedures exist for upgrades, migrations, reconciliation, write acknowledgement tracking, and persistence monitoring.
+- Every critical key has an owner, schema, version, and a way to handle failed operations or retries.
 
-**Redis là primary của cluster hay bật AOF không tự chứng minh dữ liệu sẽ không thể mất.** Tính bền vững và mức nhất quán phải được đánh giá theo cấu hình, cách client xác nhận ghi và kịch bản failover cụ thể.
+**Being a cluster primary or enabling AOF does not by itself prove that data cannot be lost.** Durability and consistency guarantees must be evaluated based on the specific configuration, how clients acknowledge writes, and concrete failover scenarios.
 
-### 4.4. Redis là read model / materialized view
+### 4.4. Redis as a Read Model / Materialized View
 
-Ví dụ, bảng xếp hạng trong Sorted Set được tính từ sự kiện giao dịch được lưu bền ở nơi khác:
+For example, a leaderboard in a Sorted Set computed from transaction events persisted elsewhere:
 
 ~~~redis
 ZADD leaderboard:weekly 870 user:21 650 user:35 400 user:18
 ZREVRANGE leaderboard:weekly 0 9 WITHSCORES
 ~~~
 
-Nếu nguồn sự kiện/bảng giao dịch đầy đủ, Sorted Set có thể xóa và dựng lại. Khi sai lệch, giải pháp là so với nguồn bền và tái tính. Nếu chỉ Redis lưu score và không có dữ liệu gốc nào tạo lại được, bảng xếp hạng không còn là projection thuần túy: Redis đang giữ dữ liệu chuẩn cho phần score đó.
+If the event source / transaction table is complete, the Sorted Set can be deleted and rebuilt. When drift occurs, the fix is to compare against the durable source and recompute. If only Redis stores the scores and no source data exists to recreate them, the leaderboard is no longer a pure projection: Redis is holding the source of truth for those scores.
 
-### 4.5. Redis Streams làm cơ chế truyền và lưu sự kiện
+### 4.5. Redis Streams as an Event Transport and Storage Mechanism
 
-Streams có entry ID, thứ tự theo Stream, consumer groups và Pending Entries List (PEL). Nhưng cần phân biệt ba trường hợp:
+Streams have entry IDs, per-Stream ordering, consumer groups, and a Pending Entries List (PEL). However, three cases must be distinguished:
 
-1. **Stream là hàng đợi chuyển tiếp:** sự kiện được DB/outbox ghi nhận trước, Stream chứa bản sao để worker xử lý. Nguồn chuẩn cho nghiệp vụ vẫn là DB/outbox.
-2. **Stream là nhật ký có thẩm quyền:** ứng dụng xem một event đã được chấp nhận khi nó được ghi vào Stream theo mức durability quy định. Phải tính RPO, retention, replica lag, backup, xử lý retry và tái phát.
-3. **Stream chỉ là tín hiệu thay đổi:** nếu mọi trạng thái có thể dựng lại từ DB, có thể chấp nhận mất tín hiệu trong một cửa sổ và quét để bù, nhưng cần thiết kế đường đối soát.
+1. **Stream as a forwarding queue:** events are recorded by a DB/outbox first, and the Stream holds a copy for workers to process. The business source of truth remains the DB/outbox.
+2. **Stream as an authoritative log:** the application considers an event accepted once it is written to the Stream under the specified durability level. You must account for RPO, retention, replica lag, backups, retry handling, and replay.
+3. **Stream solely as a change signal:** if all state can be rebuilt from the DB, losing signals during a window and scanning to catch up may be acceptable, but a reconciliation path must be designed.
 
-Redis **Pub/Sub** truyền thông điệp tới subscriber hiện có mà không cung cấp một nhật ký bền vững có thể đọc lại theo kiểu Streams; không dùng Pub/Sub làm nguồn chuẩn cho sự kiện phải phục hồi sau mất kết nối.
+Redis **Pub/Sub** delivers messages to currently connected subscribers without providing a durable log that can be re-read like Streams; do not use Pub/Sub as a source of truth for events that must recover after disconnects.
 
-## 5. Chọn nguồn chuẩn theo từng loại dữ liệu
+## 5. Choosing the Source of Truth by Data Type
 
-Một hệ thống có nhiều nguồn chuẩn tùy đối tượng; điều quan trọng là không tạo ra hai nơi cùng tuyên bố quyền ghi cho *cùng một thực thể* mà không có giao thức hòa giải.
+A system can have multiple sources of truth depending on the entity; what matters is not creating two places that both claim write authority for *the same entity* without a reconciliation protocol.
 
-| Đối tượng | Nguồn chuẩn hợp lý trong một thiết kế ví dụ | Redis đảm nhận | Hệ quả nếu Redis bị mất |
+| Entity | Reasonable source of truth in an example design | Redis's role | Consequence if Redis is lost |
 |---|---|---|---|
-| Giá bán tại thời điểm xác nhận đơn | DB giao dịch sản phẩm/đơn hàng | Cache String/Hash phục vụ trang xem | Có thể tải lại, nhưng tải DB tăng; phải xác nhận lại giá khi checkout |
-| Tồn kho có bảo đảm không bán quá số lượng | Cơ chế đặt chỗ/transaction tồn kho có thẩm quyền | Counter hoặc projection để đọc nhanh | Không được dùng count từ cache cũ để chấp nhận đơn vượt tồn |
-| Giỏ hàng đã lưu bền | DB theo user và version giỏ | Hash cache | Nạp lại DB; xử lý cập nhật đồng thời theo version |
-| Session hoạt động | Có thể là Redis nếu đó là kho session chính | String/Hash TTL | Có thể phải đăng nhập lại; phải chấp nhận trước mức tác động |
-| Quota API trong cửa sổ ngắn | Redis hoặc dịch vụ rate limiting chuyên dụng | String/ZSet với TTL | Xác định fail-open/fail-closed khi Redis lỗi |
-| Bảng xếp hạng theo đơn hàng | Nhật ký giao dịch được xác nhận | Sorted Set projection | Tái dựng từ các giao dịch |
-| Hàng đợi cập nhật thống kê | DB outbox hoặc log bền vững | Stream để phân phối, hoặc log gốc nếu đã chọn rõ | Nếu Stream là bản sao, phát lại; nếu Stream là gốc, mất dữ liệu có thể là mất sự kiện |
-| Mã khuyến mãi dùng một lần | DB/transaction hoặc bộ điều phối quyền tiêu thụ có ràng buộc | Cache quyền lợi, bộ đếm phụ trợ | Không thể chấp nhận chỉ vì key cache nói “chưa dùng” |
-| Token thu hồi | Nơi quản lý phiên/token có thẩm quyền, có thể là Redis nếu thiết kế cho phép | Set/String với TTL | Mất dấu thu hồi có thể gây rủi ro; cần đánh giá riêng |
-| Dữ liệu có thể tải từ API bên ngoài | Dịch vụ nguồn bên ngoài | Cache ngắn hạn | Tạm mất khả năng đáp ứng nếu nguồn ngoài lỗi; cần TTL và fallback |
+| Selling price at order confirmation | Product/order transactional DB | String/Hash cache for view pages | Can be reloaded, but DB load increases; price must be re-verified at checkout |
+| Inventory guaranteed against overselling | Authoritative inventory reservation/transaction mechanism | Counter or projection for fast reads | Must not use a stale cached count to accept orders exceeding stock |
+| Persisted shopping cart | DB keyed by user and cart version | Hash cache | Reload from DB; handle concurrent updates by version |
+| Active session | Can be Redis if it is the primary session store | String/Hash with TTL | Users may have to log in again; impact must be accepted beforehand |
+| API quota in a short window | Redis or a dedicated rate-limiting service | String/ZSet with TTL | Define fail-open/fail-closed behavior when Redis errors |
+| Order-based leaderboard | Confirmed transaction log | Sorted Set projection | Rebuild from transactions |
+| Statistics update queue | DB outbox or durable log | Stream for distribution, or primary log if explicitly chosen | If Stream is a copy, replay; if Stream is primary, data loss may mean lost events |
+| Single-use promo code | DB/transaction or constrained redemption coordinator | Benefit cache, auxiliary counter | Cannot approve merely because a cache key says "unused" |
+| Revoked tokens | Authoritative session/token manager, possibly Redis if design permits | Set/String with TTL | Losing revocation records can pose a security risk; must be evaluated separately |
+| Data loadable from external APIs | External source service | Short-term cache | Temporarily unable to serve if external source fails; requires TTL and fallback |
 
-Bảng trên là **các lựa chọn thiết kế có điều kiện**, không phải quy tắc mọi hệ thống bắt buộc dùng PostgreSQL làm chuẩn. Chẳng hạn, trò chơi có thể chọn Redis làm kho chuẩn cho điểm số trong trận, rồi lưu kết quả cuối vào DB theo một giao thức chuyển quyền cụ thể.
+The table above represents **conditional design choices**, not a universal rule forcing every system to use PostgreSQL as the source of truth. For instance, a game may choose Redis as the authoritative store for in-match scores and then persist the final result to a DB under an explicit authority-handoff protocol.
 
-## 6. Xác định đường ghi trước khi xác định đường đọc
+## 6. Define the Write Path Before Defining the Read Path
 
-Nguồn chuẩn thường thể hiện rõ nhất qua **đường ghi được xác nhận**.
+The source of truth is usually seen most clearly through the **acknowledged write path**.
 
 ~~~mermaid
 flowchart TD
-    A[Client gửi lệnh thay đổi] --> B{Ai có quyền quyết định?}
-    B -->|DB giao dịch| C[Commit DB và version]
-    C --> D[ACK theo hợp đồng DB]
-    D --> E[Đồng bộ hoặc vô hiệu hóa Redis]
-    B -->|Redis làm nguồn chính| F[Ghi Redis với điều kiện và durability đã chọn]
-    F --> G[ACK theo hợp đồng Redis]
-    G --> H[Backup / đồng bộ sang hệ khác nếu cần]
-    B -->|Log sự kiện có thẩm quyền| I[Ghi eventId vào log]
-    I --> J[ACK khi log đạt mức bảo đảm]
-    J --> K[Worker cập nhật DB / projection]
+    A[Client sends mutation command] --> B{Who has decision authority?}
+    B -->|Transactional DB| C[Commit DB and version]
+    C --> D[ACK per DB contract]
+    D --> E[Sync or invalidate Redis]
+    B -->|Redis as primary store| F[Write Redis with chosen condition and durability]
+    F --> G[ACK per Redis contract]
+    G --> H[Backup / sync to other systems if needed]
+    B -->|Authoritative event log| I[Write eventId to log]
+    I --> J[ACK when log meets guarantee level]
+    J --> K[Worker updates DB / projections]
 ~~~
 
-Cần tránh ba nhầm lẫn:
+Three misconceptions must be avoided:
 
-1. **“Ghi trước vào Redis” không đồng nghĩa “Redis là nguồn chuẩn”.** Một ứng dụng write-behind có thể chấp nhận ghi ở Redis trước DB, nhưng có thể vẫn quy định log sự kiện bền là cơ sở để tái phát. Đích đến DB cuối cùng chưa đủ để trả lời dữ liệu nào có thẩm quyền trong thời gian chờ flush.
-2. **“Client đã nhận HTTP 200” không chứng minh mọi bản sao đã cập nhật.** Phải ghi rõ response được phát sau mốc nào: Redis OK, DB COMMIT hay nhận event bền vững.
-3. **“Ghi thành công ở hai hệ thống” không có nghĩa việc ghi có tính nguyên tử xuyên chúng.** Nếu một thành phần hỏng giữa hai bước, phải có cơ chế phát hiện và sửa.
+1. **"Writing to Redis first" does not mean "Redis is the source of truth."** A write-behind application might accept writes in Redis before the DB, yet still designate a durable event log as the basis for replay. The eventual DB destination alone does not answer which copy is authoritative while waiting to flush.
+2. **"The client received HTTP 200" does not prove all copies are updated.** You must explicitly state after which milestone the response is emitted: Redis OK, DB COMMIT, or durable event acceptance.
+3. **"Writes succeeded in two systems" does not mean the write is atomic across them.** If one component fails between the two steps, there must be a mechanism to detect and repair it.
 
-Quy tắc thiết kế tốt là mỗi đối tượng/aggregate có **một đường ghi quyết định version hoặc thứ tự nghiệp vụ**, rồi các bản khác được cập nhật từ đường đó.
+A good design rule is that each entity/aggregate has **one write path that decides the version or business order**, and other copies are updated from that path.
 
-## 7. Cache-aside và read-through khi DB là nguồn chuẩn
+## 7. Cache-Aside and Read-Through When the DB Is the Source of Truth
 
-### 7.1. Luồng đọc cơ bản
+### 7.1. Basic Read Flow
 
-Với giá sản phẩm, DB là nguồn chuẩn nhưng hầu hết request đọc từ Redis:
+For product prices, the DB is the source of truth, yet most requests read from Redis:
 
 ~~~mermaid
 sequenceDiagram
-    participant U as API Java
+    participant U as Java API
     participant R as Redis cache
-    participant D as DB chuẩn
+    participant D as Source DB
     U->>R: GET catalog:product:42:v1
     alt Cache hit
       R-->>U: Product version 17
@@ -198,91 +198,91 @@ sequenceDiagram
       R-->>U: nil
       U->>D: SELECT product 42
       D-->>U: Product version 17
-      U->>R: SET cache có TTL
+      U->>R: SET cache with TTL
     end
-    U-->>U: Trả dữ liệu theo freshness contract
+    U-->>U: Return data per freshness contract
 ~~~
 
-Nếu logic này nằm trong service gọi Redis thì thường gọi là **cache-aside**. Nếu một lớp cache thống nhất chịu trách nhiệm miss/load và ứng dụng chỉ gọi API đọc, đó là **read-through**. Cả hai vẫn phải có quy tắc độ cũ.
+If this logic lives in the service calling Redis, it is typically called **cache-aside**. If a unified cache layer takes responsibility for misses/loads and the application simply calls a read API, it is **read-through**. Both still require staleness rules.
 
-Tính nhất quán ở đây thường là **eventual consistency**: cache có thể chậm nhìn thấy thay đổi. Ngưỡng stale thực tế phụ thuộc TTL, invalidation, khả năng worker chạy và lỗi phát sinh. Không nên cam kết “dữ liệu tối đa cũ 5 phút” nếu TTL 5 phút nhưng ứng dụng có thể liên tục gia hạn một entry cũ hoặc một writer không phát invalidation.
+Consistency here is usually **eventual consistency**: the cache may see changes with a delay. The actual staleness bound depends on TTL, invalidation, worker availability, and errors. You must not promise "data is at most 5 minutes stale" with a 5-minute TTL if the application can repeatedly extend an old entry or if a writer fails to emit invalidations.
 
-### 7.2. Race điền cache cũ sau khi ghi mới
+### 7.2. Stale Fill Race After a New Write
 
-Giả sử:
+Suppose:
 
-1. Request A miss Redis, đọc DB giá 120.000, version 17.
-2. Request B cập nhật DB lên 125.000, version 18; B xóa cache.
-3. A thực hiện SET giá 120.000 vào Redis sau lệnh xóa của B.
-4. Các request sau đọc cache version 17 dù DB đã có version 18.
+1. Request A misses Redis and reads DB price 120,000, version 17.
+2. Request B updates DB to 125,000, version 18; B deletes the cache.
+3. A executes SET price 120,000 into Redis after B's delete command.
+4. Subsequent requests read cached version 17 even though the DB already has version 18.
 
-Đây là **stale fill race**; việc xóa key sau cập nhật là cần nhưng không đủ.
+This is a **stale fill race**; deleting the key after an update is necessary but not sufficient.
 
-Biện pháp tùy mức độ bảo đảm:
+Mitigations depending on the required guarantee:
 
-- Chấp nhận cửa sổ stale được định nghĩa, kết hợp TTL hữu hạn cho dữ liệu không quá nhạy cảm.
-- Sử dụng version/epoch gắn với dữ liệu và bảo đảm không cho payload có version thấp hơn ghi đè version mới hơn.
-- Tổ chức loader, invalidator và writer theo cùng key/version; tránh cho request tải DB chậm ghi đè bản cache đã bị vô hiệu hóa.
-- Đối với giao dịch cần quyết định chính xác, đọc lại nguồn chuẩn tại điểm xác nhận, thay vì dựa vào cache hiển thị.
+- Accept a defined staleness window combined with a finite TTL for less sensitive data.
+- Attach a version/epoch to the data and prevent a lower-version payload from overwriting a newer version.
+- Coordinate loaders, invalidators, and writers around the same key/version; prevent a slow DB-loading request from overwriting an already-invalidated cache entry.
+- For transactions requiring exact decisions, re-read the source of truth at the confirmation point rather than relying on the display cache.
 
-**GET version rồi SET qua hai lệnh riêng** vẫn có race. Nếu cần so version và cập nhật nguyên tử phía Redis, dùng Lua/Redis Functions hoặc WATCH/MULTI/EXEC với xử lý retry và kiểm tra ràng buộc Redis Cluster.
+**Reading the version with GET and then calling SET in two separate commands** still has a race. If you need to compare versions and update atomically on the Redis side, use Lua/Redis Functions or WATCH/MULTI/EXEC with retry handling and Redis Cluster constraint checks.
 
-### 7.3. Negative caching và ý nghĩa của “không tồn tại”
+### 7.3. Negative Caching and the Meaning of "Does Not Exist"
 
-Khi DB không có sản phẩm 999, có thể cache một marker “không tồn tại” trong thời gian ngắn. Nhưng “không tìm thấy trong Redis” có ba nghĩa khác nhau:
+When the DB does not have product 999, you can cache a "not found" marker briefly. However, "not found in Redis" has three distinct meanings:
 
-- Key cache chưa được nạp.
-- Key đã hết TTL/evicted.
-- Nghiệp vụ thực sự không tồn tại ở DB.
+- The cache key has not been populated yet.
+- The key expired via TTL or was evicted.
+- The entity genuinely does not exist in the DB.
 
-Đừng coi **GET nil** là bằng chứng sản phẩm không tồn tại ở nguồn chuẩn. Dùng marker có kiểu/metadata rõ ràng, TTL tương ứng với tần suất tạo bản ghi mới và cơ chế invalidation khi có sản phẩm mới.
+Never treat **GET returning nil** as proof that a product does not exist in the source of truth. Use a marker with an explicit type/metadata, a TTL aligned with new-record creation frequency, and an invalidation mechanism when a new product is created.
 
-## 8. Write-through, write-behind và quyền xác nhận ghi
+## 8. Write-Through, Write-Behind, and Write Acknowledgement Authority
 
-### 8.1. Write-through: DB commit nằm trong đường ghi
+### 8.1. Write-Through: DB Commit Is on the Write Path
 
-Một lựa chọn phổ biến khi DB là nguồn chuẩn:
+A common option when the DB is the source of truth:
 
 ~~~text
 Client -> Java service -> DB transaction COMMIT
                          -> Redis cache SET/DEL
-       <- ACK theo hợp đồng đã định
+       <- ACK per defined contract
 ~~~
 
-Nếu DB commit thành công rồi Redis timeout, DB vẫn giữ dữ liệu mới. Việc rollback transaction DB đã commit chỉ vì Redis không phản hồi không diễn ra tự động. Có thể chọn một trong các hợp đồng:
+If the DB commit succeeds and then Redis times out, the DB still holds the new data. Rolling back an already-committed DB transaction merely because Redis failed to respond does not happen automatically. You can choose one of these contracts:
 
-- **DB commit là mốc thành công:** trả kết quả nghiệp vụ thành công, đồng thời ghi nhận công việc sửa cache theo cơ chế bền vững.
-- **Yêu cầu xử lý cả cache trước response:** phải xử lý tình huống trả lỗi dù DB đã commit và client retry; cần idempotency, tra cứu transaction và chính sách phục hồi.
+- **DB commit is the success milestone:** return the business success result while durably recording the cache-repair work.
+- **Require handling the cache too before responding:** you must handle returning an error even though the DB committed and the client may retry; idempotency, transaction lookup, and a recovery policy are required.
 
-Để không mất yêu cầu sửa cache khi service chết giữa DB COMMIT và gửi sự kiện, có thể ghi **transactional outbox trong cùng transaction DB**. Worker phát sự kiện invalidation/update từ outbox sau commit, retry nếu Redis không sẵn sàng. Khi đó cache cập nhật bất đồng bộ; phải ghi rõ mức độ stale cho phép.
+To avoid losing the cache-repair work if the service crashes between DB COMMIT and sending an event, you can write a **transactional outbox record inside the same DB transaction**. A worker publishes invalidation/update events from the outbox after commit and retries if Redis is unavailable. In that case, the cache updates asynchronously; the allowed staleness bound must be documented.
 
-### 8.2. Write-behind: tại thời điểm ACK ai đang có thẩm quyền?
+### 8.2. Write-Behind: Who Is Authoritative at ACK Time?
 
-Nếu ứng dụng HSET giá mới trong Redis, trả OK rồi worker ghi xuống DB về sau, cần định nghĩa:
+If the application runs HSET for the new price in Redis, returns OK, and a worker writes to the DB later, you must define:
 
-- Redis payload hay **log sự kiện đủ bền** là bản xác nhận thao tác đã tiếp nhận?
-- DB gốc chưa cập nhật có được trả kết quả cũ cho client không?
-- Nếu worker chết sau DB COMMIT nhưng trước XACK, event xử lý lại ra sao?
-- Nếu Redis primary lỗi và replica thiếu một entry đã ACK, RPO thực tế thế nào?
-- Nếu queue backlog dài, có ngừng nhận ghi hay tiếp tục hứa hẹn dữ liệu đã lưu?
+- Is the Redis payload or a **sufficiently durable event log** the acknowledgement that the operation was accepted?
+- Is the un-updated origin DB allowed to return old results to clients?
+- If the worker crashes after DB COMMIT but before XACK, how is the event reprocessed?
+- If the Redis primary fails and the replica is missing an ACKed entry, what is the actual RPO?
+- If the queue backlog grows long, do you stop accepting writes or keep promising that data is saved?
 
-Một mô hình hợp lệ có thể coi **log sự kiện** là nguồn chuẩn cho thao tác được xác nhận; Redis cache và DB chỉ là hai projection ở những thời điểm khác nhau. Một mô hình khác coi Redis là nguồn chuẩn tạm thời cho tới khi flush thành công. Dù chọn cách nào, phải có **chuyển quyền và ghi dấu đã flush**. Không được đồng thời xem DB cũ là chuẩn và xác nhận ghi mới chỉ tồn tại ở Redis mà không có điều khoản nhất quán rõ ràng.
+One valid model treats the **event log** as the source of truth for acknowledged operations; the Redis cache and DB are merely two projections at different points in time. Another model treats Redis as a temporary source of truth until flushed successfully. Whichever you choose, there must be **authority handoff and a flushed marker**. You must never simultaneously treat the old DB as authoritative while acknowledging new writes that exist only in Redis without explicit consistency clauses.
 
-### 8.3. So sánh các phương án phổ biến
+### 8.3. Comparing Common Approaches
 
-| Phương án | Mốc ACK | Nguồn chuẩn khi có xung đột | Cửa sổ rủi ro |
+| Approach | ACK milestone | Source of truth on conflict | Risk window |
 |---|---|---|---|
-| DB write + Redis invalidate | DB COMMIT theo hợp đồng nghiệp vụ | DB | Cache cũ nếu invalidation thất bại hoặc race |
-| Read-through cache trên DB | Không tạo mốc ACK ghi | DB | Stale cache, miss storm |
-| Redis làm kho chính | Ghi Redis theo durability policy | Redis cho loại dữ liệu đó | Mất ghi do persistence/failover nếu cam kết cao hơn khả năng thực tế |
-| Redis write-behind không có log bền | Redis nhận giá trị | Không có nguồn bền bảo đảm cho ghi chưa flush | Mất dữ liệu chưa ghi DB khi Redis lỗi |
-| Durable event log + projection Redis/DB | Log xác nhận sự kiện theo chính sách | Log + quy tắc áp dụng sự kiện | Projection chậm, replay trùng hoặc sai thứ tự |
+| DB write + Redis invalidate | DB COMMIT per business contract | DB | Stale cache if invalidation fails or races |
+| Read-through cache over DB | Does not define a write ACK milestone | DB | Stale cache, miss storm |
+| Redis as primary store | Redis write per durability policy | Redis for that data type | Lost writes from persistence/failover if promises exceed actual capability |
+| Redis write-behind without durable log | Redis accepts value | No durable source guaranteeing unflushed writes | Loss of data not yet written to DB on Redis failure |
+| Durable event log + Redis/DB projections | Log confirms event per policy | Log + event application rules | Lagging projections, duplicate or out-of-order replay |
 
-Không có một pattern tự động cung cấp strong consistency cho toàn hệ thống. Tính nhất quán là **thuộc tính của giao thức thao tác trên toàn luồng dữ liệu**.
+No single pattern automatically provides strong consistency across the entire system. Consistency is a **property of the operational protocol across the entire data flow**.
 
-## 9. Ví dụ Java: DB làm chuẩn, Redis làm cache
+## 9. Java Example: DB as Source of Truth, Redis as Cache
 
-Giả sử CatalogService quản lý dữ liệu sản phẩm trong DB PostgreSQL (chỉ là ví dụ). Schema đơn giản:
+Suppose `CatalogService` manages product data in a PostgreSQL DB (example only). Simple schema:
 
 ~~~sql
 CREATE TABLE products (
@@ -303,10 +303,10 @@ CREATE TABLE outbox_events (
 );
 ~~~
 
-Service ghi DB và outbox trong **cùng transaction**, bảo đảm một thay đổi đã commit sẽ có dấu vết invalidation để worker thử lại:
+The service writes the DB and outbox in the **same transaction**, ensuring a committed change leaves an invalidation trail that a worker can retry:
 
 ~~~java
-// Giả mã có ý định minh họa giao thức, không phải mã chạy độc lập.
+// Pseudocode intended to illustrate the protocol, not standalone runnable code.
 @Transactional
 public Product updatePrice(long id, long expectedVersion, long newPriceMinor) {
     Product committed = productRepository.updateIfVersionMatches(
@@ -323,7 +323,7 @@ public Product updatePrice(long id, long expectedVersion, long newPriceMinor) {
 }
 ~~~
 
-Phần truy vấn cần thực hiện optimistic locking; ví dụ:
+The query must perform optimistic locking; for example:
 
 ~~~sql
 UPDATE products
@@ -332,12 +332,12 @@ WHERE id = :id AND version = :expectedVersion
 RETURNING id, name, price_minor, version;
 ~~~
 
-Nếu không có dòng trả về, một writer khác đã thay đổi version hoặc id không tồn tại: client phải xử lý xung đột, không tự ghi cache theo version cũ. Cú pháp **RETURNING** là ví dụ cho PostgreSQL; DB khác có cú pháp và cơ chế tương ứng.
+If no row is returned, another writer changed the version or the ID does not exist: the client must handle the conflict rather than writing the cache with an old version. The **RETURNING** syntax is a PostgreSQL example; other DBs have corresponding syntax and mechanisms.
 
-Worker đọc outbox sau khi COMMIT và invalidate cache:
+A worker reads the outbox after COMMIT and invalidates the cache:
 
 ~~~java
-// Giả mã: xử lý trùng event là hợp lệ nếu delete idempotent.
+// Pseudocode: duplicate event processing is valid if delete is idempotent.
 public void processOutbox(OutboxEvent event) {
     String key = "catalog:product:" + event.aggregateId() + ":v1";
     redis.del(key);
@@ -345,14 +345,14 @@ public void processOutbox(OutboxEvent event) {
 }
 ~~~
 
-Đoạn worker tối giản này còn một cửa sổ lỗi: **DEL xong nhưng markProcessed chưa thành công** dẫn đến DEL lại; DEL idempotent thường xử lý được. Ngược lại, nếu đánh dấu processed trước khi DEL thì có thể mất invalidation. Cần quy trình polling/retry và giám sát tuổi outbox.
+This minimal worker still has a failure window: **DEL completes, then `markProcessed` fails**, causing DEL to run again; idempotent DEL usually handles that safely. Conversely, marking processed before DEL can lose an invalidation. Polling/retry procedures and outbox age monitoring are required.
 
-Tuy nhiên, **đến cả việc có outbox cũng chưa loại bỏ hoàn toàn stale fill race**: một loader có thể đang tải version cũ rồi SET sau DEL. Nếu nghiệp vụ yêu cầu bảo đảm mạnh hơn TTL, phải dùng cache version/fencing hoặc đọc nguồn chuẩn tại điểm giao dịch.
+However, **even having an outbox does not completely eliminate the stale fill race**: a loader may already be loading an old version and call SET after DEL. If the business requires stronger guarantees than TTL, cache version/fencing or reading the source of truth at the transaction point must be used.
 
-### 9.1. Đọc với cache có version
+### 9.1. Reading with a Versioned Cache
 
 ~~~java
-// Giả mã: RedisClient, CacheCodec, Repository là các adapter do ứng dụng định nghĩa.
+// Pseudocode: RedisClient, CacheCodec, Repository are application-defined adapters.
 public Product findProduct(long id) {
     String key = "catalog:product:" + id + ":v1";
     Product cached = cache.getProduct(key);
@@ -364,180 +364,180 @@ public Product findProduct(long id) {
         return null;
     }
 
-    // Hàm này cần thực thi quy tắc version nguyên tử và chống
-    // stale fill sau invalidation nếu hợp đồng yêu cầu mức đó.
+    // This method must enforce atomic version rules and prevent
+    // stale fills after invalidation if the contract requires that level.
     cache.putIfAllowedByVersion(key, canonical, Duration.ofMinutes(5));
     return canonical;
 }
 ~~~
 
-Nếu writer ngoài ứng dụng thay đổi DB mà không phát outbox/CDC, cache sẽ stale đến khi TTL hết hoặc đối soát sửa. Do đó, xác định nguồn chuẩn phải đi cùng **kiểm kê toàn bộ đường ghi**, bao gồm script vận hành, batch job và hệ thống thứ ba.
+If a writer outside the application modifies the DB without emitting outbox/CDC events, the cache will remain stale until TTL expires or reconciliation repairs it. Therefore, identifying the source of truth must go hand in hand with **inventorying all write paths**, including operational scripts, batch jobs, and third-party systems.
 
-### 9.2. Chú ý Java client và lỗi không chắc chắn
+### 9.2. Java Client Notes and Uncertain Failures
 
-Một timeout khi gửi lệnh Redis có thể xảy ra **sau khi Redis đã thực thi lệnh nhưng trước khi Java nhận phản hồi**. Retry có thể an toàn với DEL, nhưng có thể ghi trùng với INCR, LPUSH hoặc XADD nếu không có idempotency. Một retry HTTP update cũng có thể chạy lại transaction DB nếu ứng dụng không gắn idempotency key.
+A timeout when sending a Redis command can occur **after Redis has executed the command but before Java receives the response**. Retrying may be safe for DEL, but it can write duplicates for INCR, LPUSH, or XADD without idempotency. An HTTP update retry can also re-run a DB transaction if the application does not attach an idempotency key.
 
-Lettuce/Jedis/Spring Data Redis nên được cấu hình timeout, pool và retry theo đặc điểm lệnh. Trong Redis Cluster, cần hỗ trợ MOVED/ASK/topology refresh; trong Sentinel cần kiểm thử đổi primary. Những chi tiết client này không thay thế việc xác định rõ hệ thống nào được quyền xác nhận ghi.
+Lettuce/Jedis/Spring Data Redis should have timeouts, pools, and retries configured according to command semantics. In Redis Cluster, MOVED/ASK/topology refresh must be supported; in Sentinel, primary failover must be tested. These client details do not replace explicitly defining which system has authority to acknowledge writes.
 
-## 10. Redis làm nguồn chuẩn: những ràng buộc phải thiết kế
+## 10. Redis as Source of Truth: Constraints That Must Be Designed
 
-### 10.1. Atomicity trong Redis không phải transaction xuyên hệ thống
+### 10.1. Atomicity in Redis Is Not Cross-System Transactions
 
-Redis thực thi các command theo mô hình server; nhiều thao tác đơn lẻ như INCR, HSET, ZADD là nguyên tử về mặt thực thi của command trên node liên quan. MULTI/EXEC bảo đảm các lệnh trong transaction được chạy liên tiếp, không xen lệnh của client khác, nhưng **không có rollback tự động cho các lệnh đã thành công khi một lệnh lúc thực thi thất bại**.
+Redis executes commands under its server model; many single operations such as INCR, HSET, and ZADD are atomic with respect to command execution on the relevant node. MULTI/EXEC guarantees that commands in the transaction run sequentially without interleaving commands from other clients, but **there is no automatic rollback for already-succeeded commands when a command fails at execution time**.
 
-Nếu cần kiểm tra điều kiện và cập nhật nhiều cấu trúc, Lua/Redis Functions hoặc WATCH/MULTI/EXEC có thể hỗ trợ logic nguyên tử theo phạm vi phù hợp; cần xử lý kiểu dữ liệu, lỗi và kết quả. Trong Redis Cluster, các key dùng trong thao tác đa key phải nằm cùng hash slot theo quy định của thao tác đó.
+If you need to check conditions and update multiple structures, Lua/Redis Functions or WATCH/MULTI/EXEC can support atomic logic within the appropriate scope; data types, errors, and results must be handled. In Redis Cluster, keys used in a multi-key operation must reside in the same hash slot per that operation's rules.
 
-Ví dụ bộ đếm quota theo phút dùng Redis làm nguồn quyết định trong cửa sổ:
+Example of a per-minute quota counter using Redis as the authoritative decider within the window:
 
 ~~~redis
 INCR rate:api:user:123:minute:202611291100
 EXPIRE rate:api:user:123:minute:202611291100 60
 ~~~
 
-Hai lệnh riêng biệt có cửa sổ lỗi: nếu INCR thành công nhưng EXPIRE không chạy, key có thể tồn tại lâu hơn thiết kế. Cần nguyên tử hóa chính sách tạo key + TTL theo script/transaction hoặc chấp nhận và xử lý rủi ro. Một lệnh EXPIRE 60 giây trong ví dụ cũng được gọi lại ở mỗi request thì TTL có thể tiếp tục được gia hạn; thông thường cần thời hạn gắn với **cửa sổ thời gian cố định**, không refresh theo mỗi lượt tăng nếu yêu cầu quota theo phút.
+Two separate commands create a failure window: if INCR succeeds but EXPIRE does not run, the key may live longer than designed. Key creation + TTL policy should be made atomic via a script/transaction, or the risk must be accepted and handled. Calling EXPIRE 60 seconds in the example on every request can also keep extending the TTL; typically, the expiration should align with a **fixed time window**, not refresh on every increment if a per-minute quota is required.
 
-### 10.2. TTL và maxmemory khi Redis là nguồn chuẩn
+### 10.2. TTL and `maxmemory` When Redis Is the Source of Truth
 
-Một key bị xóa do TTL hoặc eviction **không còn tồn tại trong nguồn chuẩn Redis**. Vì vậy:
+A key deleted due to TTL or eviction **no longer exists in the Redis source of truth**. Therefore:
 
-- Key session có TTL cố ý; sự biến mất sau hạn là đúng nếu nghiệp vụ cho phép.
-- Key chứa đơn hàng chưa lưu nơi khác không nên có TTL ngắn hoặc chịu eviction như cache.
-- Cấu hình maxmemory và eviction policy cần tương thích vai trò key. Nếu một instance trộn cache có thể bỏ với state quan trọng, phải phân tích tác động khi hết bộ nhớ và cân nhắc tách instance/cluster hoặc chính sách quản lý bộ nhớ riêng.
-- Không dùng EXPIRE cho dữ liệu cần lưu lâu dài nếu không có cơ chế lưu trữ thay thế.
-- Khi restore từ backup cũ, key session/token có thể đã hết hạn hoặc tái xuất hiện trạng thái đã bị thu hồi; cần quy tắc phục hồi riêng.
+- Session keys have intentional TTLs; disappearing after expiration is right if the business permits it.
+- Keys holding orders not stored elsewhere must not have short TTLs or be subject to eviction like a cache.
+- `maxmemory` and eviction policy configurations must match the key's role. If an instance mixes disposable cache with critical state, analyze the impact of memory exhaustion and consider separating instances/clusters or applying distinct memory management policies.
+- Do not use EXPIRE on data that must be retained long-term without an alternative storage mechanism.
+- When restoring from an old backup, session/token keys may have already expired or revoked state may reappear; dedicated recovery rules are needed.
 
-### 10.3. Persistence, replication và RPO
+### 10.3. Persistence, Replication, and RPO
 
-| Cơ chế | Lợi ích | Giới hạn quan trọng |
+| Mechanism | Benefit | Important limitation |
 |---|---|---|
-| RDB snapshot | Phục hồi ảnh chụp logic của dữ liệu | Có thể mất ghi sau snapshot nếu không có cơ chế khác |
-| AOF | Ghi lại thao tác để phục hồi theo chính sách append/fsync | Có cửa sổ mất ghi tùy cấu hình và tình huống lỗi |
-| Redis replica | Tăng khả năng đọc và failover | Replication thường bất đồng bộ; replica có thể chưa nhận ghi đã được primary xác nhận |
-| WAIT | Chờ một số replica báo đã nhận ghi trong phạm vi lệnh | Không biến Redis thành hệ thống nhất quán mạnh và không đồng nghĩa replica đã bền trên disk |
-| Backup ngoài | Phục hồi khi lỗi vận hành hoặc hạ tầng | Cần thử restore, kiểm tra phiên bản và khoảng cách đến mốc ghi hiện tại |
+| RDB snapshot | Recovers a logical point-in-time snapshot of data | Writes after the snapshot can be lost without another mechanism |
+| AOF | Logs operations for recovery per append/fsync policy | Has a write-loss window depending on configuration and failure scenario |
+| Redis replica | Scales reads and supports failover | Replication is typically asynchronous; replicas may not have received writes acknowledged by the primary |
+| WAIT | Waits for a number of replicas to acknowledge receiving writes within command scope | Does not turn Redis into a strongly consistent system and does not mean replicas have persisted to disk |
+| External backup | Recovers from operational or infrastructure failures | Requires testing restore, checking versions, and measuring the gap to current writes |
 
-Ví dụ: Redis primary xác nhận một INCR, nhưng replica chưa nhận, primary lỗi và replica được promote. Giá trị tăng vừa được ACK có thể mất. Nếu nghiệp vụ yêu cầu **RPO = 0 cho mọi lệnh đã xác nhận**, không được suy ra điều đó chỉ từ việc bật replica và AOF; phải đánh giá toàn bộ đường ACK, persistence, failover và kiến trúc bền vững.
+Example: the Redis primary acknowledges an INCR, the replica has not received it yet, the primary fails, and the replica is promoted. The increment that was just ACKed can be lost. If the business requires **RPO = 0 for every acknowledged command**, you must not infer that merely from enabling replicas and AOF; you must evaluate the entire ACK path, persistence, failover, and durability architecture.
 
-RPO là **mức mất dữ liệu chấp nhận**; RTO là **thời gian khôi phục chấp nhận**. Cần đặt chúng riêng cho dữ liệu Redis chuẩn, cache có thể tái tạo, session và Streams. Một ứng dụng có thể chấp nhận mất 30 giây thống kê lượt xem nhưng không chấp nhận mất một cập nhật thanh toán đã xác nhận.
+RPO is the **acceptable data loss**; RTO is the **acceptable recovery time**. Set them separately for authoritative Redis data, regenerable cache, sessions, and Streams. An application may tolerate losing 30 seconds of view statistics, but not a confirmed payment update.
 
-### 10.4. Streams không đồng nghĩa exactly-once
+### 10.4. Streams Do Not Mean Exactly-Once
 
-Khi Redis Streams nhận sự kiện, một worker có thể:
+When Redis Streams receive events, a worker may:
 
-1. Đọc entry bằng XREADGROUP.
-2. Ghi DB và COMMIT.
-3. Chết trước XACK.
-4. Sau khởi động, entry pending được xử lý lại.
+1. Read an entry with XREADGROUP.
+2. Write to the DB and COMMIT.
+3. Crash before XACK.
+4. After restarting, reprocess the pending entry.
 
-Vì vậy, cần **idempotency key/eventId** được bảo vệ bằng ràng buộc tại DB hoặc logic nghiệp vụ. PEL cho biết entry chưa ACK; nó không chứng minh side effect chưa được commit. Không nên đánh dấu sự kiện đã xử lý trước khi DB commit.
+Therefore, an **idempotency key/eventId** protected by DB constraints or business logic is required. The PEL indicates that an entry is unACKed; it does not prove side effects have not been committed. Events should not be marked processed before the DB commits.
 
-Nếu Stream là nguồn chuẩn, retention/trimming phải bảo toàn phạm vi dữ liệu cần replay. **XACK chỉ đánh dấu trạng thái consumer group; không tự động xóa entry khỏi Stream**. Một chính sách trim quá sớm có thể làm mất khả năng phục hồi dù worker còn cần đọc lại dữ liệu.
+If a Stream is the source of truth, retention/trimming must preserve the range of data needed for replay. **XACK only updates consumer-group state; it does not automatically delete the entry from the Stream**. Trimming too aggressively can destroy recovery capability while workers still need to re-read data.
 
-## 11. Độ nhất quán khi nhiều bản sao cùng tồn tại
+## 11. Consistency When Multiple Copies Coexist
 
-### 11.1. Các mức bảo đảm thường dùng
+### 11.1. Commonly Used Guarantee Levels
 
-| Mức hoặc tính chất | Ý nghĩa thực tế | Ví dụ khi Redis tham gia |
+| Level or property | Practical meaning | Example when Redis participates |
 |---|---|---|
-| Strong consistency trong phạm vi giao thức | Đọc sau ghi theo thứ tự đã cam kết phải thấy trạng thái phù hợp | Đọc tại DB primary sau transaction; cache phải được phối hợp nếu tham gia bảo đảm |
-| Read-after-write | Client vừa cập nhật thành công có thể đọc thấy kết quả của mình | Client đọc lại DB chuẩn hoặc cache có session/version được bảo đảm |
-| Eventual consistency | Các bản sao có thể tạm lệch nhưng sẽ hội tụ nếu không có ghi mới và cơ chế đồng bộ hoạt động | Redis projection cập nhật qua outbox |
-| Monotonic reads | Trong một chuỗi quan sát, client không thấy version lùi | Tránh chuyển từ replica mới sang replica cũ chưa bắt kịp |
-| Bounded staleness | Dữ liệu có thể cũ trong một giới hạn được công bố | Cache TTL và pipeline invalidation có SLA có thể kiểm chứng |
-| At-least-once delivery | Event có thể được xử lý nhiều lần; không nên mất nếu log bảo toàn điều kiện đã nhận | Stream consumer group với retry và idempotency |
+| Strong consistency within protocol scope | Reads after committed writes in order must observe the corresponding state | Read from DB primary after transaction; cache must be coordinated if participating in the guarantee |
+| Read-after-write | A client that just updated successfully can read its own result | Client reads the authoritative DB or a cache with guaranteed session/version |
+| Eventual consistency | Copies may temporarily diverge but converge if new writes stop and sync continues | Redis projection updated via outbox |
+| Monotonic reads | Across a sequence of observations, a client does not see versions go backward | Avoid switching from a newer replica to a lagging replica |
+| Bounded staleness | Data may be stale within a published bound | Cache TTL and invalidation pipeline with verifiable SLAs |
+| At-least-once delivery | Events may be processed multiple times; should not be lost if the log preserves accepted entries | Stream consumer group with retries and idempotency |
 
-Bảng chỉ mô tả ý nghĩa. Không được suy rằng dùng Redis tự đạt một mức nhất quán cụ thể: cần xét lệnh nào, instance nào, từ đâu đọc, có failover không và hệ thống có đồng bộ hay không.
+The table only describes meanings. Do not infer that using Redis automatically achieves a particular consistency level: you must examine which commands, which instances, where reads go, whether failover can occur, and whether steps are synchronous.
 
-### 11.2. Replica đọc chậm hơn primary
+### 11.2. Replicas Lagging Behind the Primary
 
-Nếu ứng dụng ghi vào Redis primary rồi đọc ngay từ replica, replica có thể chưa áp dụng ghi mới vì replication bất đồng bộ. Đây là **replica lag**, không phải lỗi parse dữ liệu.
+If the application writes to a Redis primary and immediately reads from a replica, the replica may not have applied the new write yet due to asynchronous replication. This is **replica lag**, not a data-parsing bug.
 
-Với dữ liệu đòi hỏi read-after-write, có thể route các lượt đọc liên quan về primary theo chính sách, hoặc dùng mốc version/offset có bảo đảm được xác minh. Tăng số replica không tự làm mất độ trễ đồng bộ.
+For data requiring read-after-write, relevant reads can be routed to the primary per policy, or verified version/offset watermarks can be used. Adding more replicas does not eliminate synchronization latency.
 
-Với Redis Cluster, primary của từng shard có quyền với các slot tương ứng. Một client đọc qua replica cần biết nó đang chấp nhận dữ liệu có thể stale. Dữ liệu cùng một aggregate nên được đặt key và hash slot có chủ đích nếu cần thao tác đa key nguyên tử.
+With Redis Cluster, each shard's primary is authoritative for its slots. A client reading from a replica must know it is accepting potentially stale data. Data belonging to the same aggregate should be deliberately keyed and placed in the same hash slot if atomic multi-key operations are needed.
 
-### 11.3. Hai nguồn ghi đồng thời: split-brain ở tầng ứng dụng
+### 11.3. Two Concurrent Write Sources: Application-Layer Split-Brain
 
-Giả sử khi chuyển DB hoặc Redis sang môi trường mới, cả hai endpoint cùng được ứng dụng ghi vì một số Java instance còn giữ connection cũ. Lúc đó có thể xuất hiện hai chuỗi cập nhật khác nhau:
+Suppose during a DB or Redis migration to a new environment, both endpoints receive writes because some Java instances still hold old connections. Two divergent update sequences can appear:
 
 ~~~text
-DB/Redis cũ: version 40 -> 41A -> 42A
-DB/Redis mới: version 40 -> 41B -> 42B
+Old DB/Redis: version 40 -> 41A -> 42A
+New DB/Redis: version 40 -> 41B -> 42B
 ~~~
 
-Không có quy tắc “chọn timestamp lớn nhất” nào tự bảo toàn mọi giao dịch. Phải tránh tình trạng này bằng:
+No "pick the largest timestamp" rule automatically preserves all transactions. This must be prevented by:
 
-- Một nguồn ghi có thẩm quyền ở mỗi epoch/chặng.
-- **Fencing** để tác vụ hoặc client cũ không còn quyền ghi sau cutover.
-- Drain connection pool, background worker và scheduler trước khi đổi route.
-- Đối soát delta trước khi mở ghi ở nguồn mới.
-- Nếu đã phân kỳ, dừng ghi và hòa giải theo transaction/event có thẩm quyền; không ghi đè dữ liệu bằng snapshot tùy tiện.
+- Having one authoritative write source per epoch/phase.
+- **Fencing** so old tasks or clients lose write authority after cutover.
+- Draining connection pools, background workers, and schedulers before switching routes.
+- Reconciling deltas before opening writes on the new source.
+- If divergence has already occurred, halting writes and reconciling per authoritative transactions/events; never overwrite data blindly with a snapshot.
 
-Thời điểm chuyển quyền phải có thể kiểm chứng, nhất là khi dữ liệu cũ và mới đều được người dùng nhìn thấy.
+The authority handoff point must be verifiable, especially when both old and new data have been visible to users.
 
-## 12. Những kịch bản xung đột cần có câu trả lời rõ ràng
+## 12. Conflict Scenarios Requiring Explicit Answers
 
-### 12.1. Redis có giá 120.000, DB có giá 125.000
+### 12.1. Redis Has Price 120,000, DB Has Price 125,000
 
-Nếu DB là nguồn chuẩn và update đã commit, giá 125.000 là dữ liệu cần được phản ánh trên Redis. Hệ thống phải tìm nguyên nhân: invalidation chưa phát, worker lỗi, request cũ điền lại cache hay đọc sai DB replica. Giải pháp có thể là DEL cache, version fence và kiểm lại đường ghi.
+If the DB is the source of truth and the update committed, 125,000 is the data that must be reflected in Redis. The system must find the root cause: invalidation not emitted, worker failure, old request repopulating cache, or reading a lagging DB replica. Fixes may include DEL cache, version fencing, and auditing write paths.
 
-Không chọn giá 125.000 *chỉ vì nó lớn hơn*; căn cứ là **quyền sở hữu và version transaction**. Nếu DB là replica chậm còn Redis là nguồn chính cho dữ liệu đó, hướng giải quyết có thể ngược lại.
+Do not pick 125,000 *merely because it is larger*; the basis is **ownership and transaction version**. If the DB is a lagging replica while Redis is the primary source for that data, the resolution could go the opposite way.
 
-### 12.2. Redis mất toàn bộ key session sau failover
+### 12.2. Redis Loses All Session Keys After Failover
 
-Nếu Redis được xác định là nguồn chuẩn của session và business chấp nhận mất session khi có sự cố, người dùng đăng nhập lại. Nếu chính sách bảo mật cần bảo toàn trạng thái thu hồi token, việc mất key thu hồi có thể tạo nguy cơ; phải bố trí nguồn bảo toàn khác hoặc cơ chế token không còn hợp lệ theo cách đáng tin.
+If Redis is designated as the source of truth for sessions and the business accepts losing sessions on failure, users log in again. If security policy requires preserving token revocation state, losing revocation keys can create risk; another durable store must be arranged or tokens invalidated reliably.
 
-Đánh giá nguồn chuẩn phải xét cả **hệ quả của trạng thái vắng mặt**, không chỉ dữ liệu có hay không.
+Source-of-truth evaluation must examine **the consequences of absent state**, not just whether data is present.
 
-### 12.3. Redis Stream có event, DB chưa có bản ghi tương ứng
+### 12.3. Redis Stream Has an Event, DB Lacks the Corresponding Record
 
-Nếu Stream được chọn làm log chuẩn và worker ghi DB bất đồng bộ, sự chênh lệch có thể hợp lệ trong SLA flush. Nhưng nếu event đang chờ quá lâu hoặc đã bị trim trước khi commit, đó là sự cố nghiêm trọng.
+If the Stream was chosen as the authoritative log and workers write to the DB asynchronously, the discrepancy may be normal within the flush SLA. But if the event has been waiting too long or was trimmed before commit, that is a severe incident.
 
-Nếu DB/outbox là chuẩn, có thể phát lại event từ outbox khi Stream thiếu; kiểm tra eventId và trạng thái tiến trình. Trong cả hai trường hợp, worker phải an toàn trước retry trùng.
+If the DB/outbox is authoritative, missing events can be replayed from the outbox into the Stream; check `eventId` and progress state. In both cases, workers must be safe against duplicate retries.
 
-### 12.4. DB đã ghi xong nhưng Redis không cập nhật vì network timeout
+### 12.4. DB Finished Writing, Redis Did Not Update Due to Network Timeout
 
-Nếu DB là nguồn chuẩn, dữ liệu mới đã được xác nhận trong DB. Java service cần làm rõ kết quả với client: HTTP timeout không nhất thiết nghĩa là transaction chưa chạy. Idempotency key hoặc request ID cho phép xác định thao tác trước đã hoàn tất hay chưa. Outbox giúp phát lại việc cập nhật cache khi Redis trở lại.
+If the DB is the source of truth, the new data is already confirmed in the DB. The Java service must clarify the outcome to the client: an HTTP timeout does not necessarily mean the transaction did not run. An idempotency key or request ID allows determining whether the prior operation completed. An outbox lets cache updates replay once Redis recovers.
 
-### 12.5. Redis làm nguồn chuẩn nhưng bị eviction
+### 12.5. Redis Is the Source of Truth but Experiences Eviction
 
-Nếu Redis xóa dữ liệu quan trọng vì chính sách bộ nhớ, nguồn chuẩn thực sự đã mất thông tin. Không thể lấy lại chỉ nhờ cache miss. Cần xem RDB/AOF/backup, phục hồi phiên bản đúng, nhận diện khoảng ghi đã mất và điều chỉnh cấu hình/tách dữ liệu để không lặp lại. Điều này cho thấy chọn nguồn chuẩn là một **cam kết vận hành**.
+If Redis deletes critical data due to memory policies, the source of truth has genuinely lost information. It cannot be recovered merely via a cache miss. You must inspect RDB/AOF/backups, restore the right version, identify the lost write window, and adjust configuration / isolate data so it does not recur. This demonstrates that choosing a source of truth is an **operational commitment**.
 
-## 13. Đối soát và kiểm toán: làm sao chứng minh nguồn chuẩn đã được tôn trọng?
+## 13. Reconciliation and Auditing: How to Prove the Source of Truth Was Respected
 
-Một chiến lược tốt phải xác định dữ liệu và bằng chứng có thể thu thập.
+A sound strategy must define what data and evidence can be collected.
 
-### 13.1. Đối soát theo nhóm key
+### 13.1. Reconciliation by Key Group
 
-| Nhóm | Cách đối soát hợp lý | Khi phát hiện lệch |
+| Group | Reasonable reconciliation approach | When drift is detected |
 |---|---|---|
-| Cache sản phẩm | So ID, version và trường nghiệp vụ với DB chuẩn; mẫu key hot và toàn bộ key critical | DEL/refresh có kiểm soát, xem lại invalidation |
-| Cache giỏ hàng | So version, field/value theo user, kể cả các cập nhật đồng thời | Tái tải từ DB, cảnh báo conflict |
-| Bảng xếp hạng ZSet | So member và score với kết quả tái tính từ nguồn sự kiện | Rebuild projection hoặc phát lại missing event |
-| Session Redis chuẩn | Kiểm trạng thái TTL, lỗi ghi, replication, tần suất mất session | Khôi phục theo chính sách session; không tùy tiện phục hồi token đã hết hạn |
-| Rate limiter Redis chuẩn | Kiểm counter, TTL, hành vi sau failover và chính sách fail-open/fail-closed | Sửa script/routing, giảm tác động abuse |
-| Stream làm log chuẩn | Kiểm phạm vi entry ID, retention, consumer group và PEL, backlog, bản backup | Dừng trim hoặc ghi nếu nguy cơ mất sự kiện, phục hồi/replay |
-| Cache dựa trên DB replica | Kiểm DB replica lag và mốc version khi nạp | Tránh nạp stale hoặc route đọc từ primary đúng yêu cầu |
+| Product cache | Compare ID, version, and business fields against authoritative DB; sample hot keys and cover all critical keys | Controlled DEL/refresh, inspect invalidation |
+| Cart cache | Compare version and field/values per user, accounting for concurrent updates | Reload from DB, alert on conflict |
+| ZSet leaderboard | Compare members and scores against recomputed results from event source | Rebuild projection or replay missing events |
+| Authoritative Redis sessions | Check TTL state, write errors, replication, session-loss frequency | Recover per session policy; do not arbitrarily restore expired tokens |
+| Authoritative Redis rate limiters | Check counters, TTL, post-failover behavior, and fail-open/fail-closed policy | Fix scripts/routing, mitigate abuse impact |
+| Authoritative Stream log | Check entry ID range, retention, consumer groups and PEL, backlog, backups | Stop trimming or writes if event loss threatens, recover/replay |
+| Cache backed by DB replica | Check DB replica lag and version at load time | Avoid stale loads or route reads to primary as required |
 
-**DBSIZE bằng nhau không chứng minh hai bản Redis có cùng dữ liệu.** Cần kiểm tập key, giá trị logic, TTL và metadata có ý nghĩa. Với Stream, XLEN bằng nhau cũng chưa chứng minh entry ID và trạng thái consumer group giống nhau.
+**Equal `DBSIZE` does not prove two Redis instances hold the same data.** You must verify the key set, logical values, TTLs, and meaningful metadata. For Streams, equal `XLEN` does not prove entry IDs and consumer group states match.
 
-SCAN hỗ trợ duyệt key theo từng đợt, nhưng không tạo snapshot khi có ghi đồng thời. Trong Redis Cluster phải duyệt đủ các primary/slot; chạy một lần SCAN trên một node không duyệt cả cluster. Đối soát có tính quyết định nên dùng mốc nhất quán, version hoặc cơ chế bù thay đổi có thể kiểm chứng.
+`SCAN` helps iterate keys in batches, but does not produce a snapshot under concurrent writes. In Redis Cluster, you must iterate across all primaries/slots; running a single `SCAN` on one node does not scan the entire cluster. Deterministic reconciliation should use consistency checkpoints, versions, or verifiable change-compensation mechanisms.
 
-### 13.2. Lưu chỉ số vận hành
+### 13.2. Recording Operational Metrics
 
-Có thể theo dõi:
+You can track:
 
-- Cache hit/miss, tỷ lệ cache fill thất bại, p95/p99 của lượt đọc.
-- Số cache entry version cũ hoặc lệch với nguồn chuẩn, phân theo prefix.
-- Outbox backlog và tuổi sự kiện chưa phát, số lần retry và tỷ lệ lỗi invalidation.
-- Số lệnh ghi thành công, timeout với kết quả không chắc chắn, số idempotency conflict.
-- Redis INFO persistence/replication, replica lag, failover, evicted_keys và expired_keys.
-- Redis Streams consumer lag, pending entries, số event retry và khả năng replay.
-- Thời gian khôi phục thực tế và điểm dữ liệu gần nhất có thể phục hồi từ backup.
+- Cache hit/miss, cache fill failure rate, read p95/p99.
+- Number of cache entries with stale versions or drifting from the source of truth, broken down by prefix.
+- Outbox backlog and age of oldest unpublished event, retry count, and invalidation error rate.
+- Write successes, timeouts with uncertain outcome, idempotency conflicts.
+- Redis `INFO persistence`/`replication`, replica lag, failovers, `evicted_keys`, and `expired_keys`.
+- Redis Streams consumer lag, pending entries, event retries, and replay capability.
+- Actual recovery time and the latest recoverable data point from backups.
 
-Đặt cảnh báo theo **mức tác động của dữ liệu**. Một session hết hạn đúng TTL là hành vi bình thường; một key đơn hàng biến mất trước khi giao dịch được lưu có thể là lỗi cần dừng hệ thống. Chỉ số phải phân biệt hai loại.
+Set alerts based on **data impact level**. A session expiring at its TTL is normal behavior; an order key disappearing before the transaction is persisted may be a stop-the-line failure. Metrics must distinguish the two.
 
-### 13.3. Mẫu biên bản quyền sở hữu dữ liệu
+### 13.3. Data Ownership Record Template
 
 ~~~text
 Data domain          : product-price
@@ -548,84 +548,84 @@ ACK condition        : DB transaction committed
 Redis role           : read cache, replaceable
 Cache key            : catalog:product:{id}:v1
 Invalidation         : transactional outbox + consumer
-Allowed stale window : theo SLO đã thống nhất; checkout đọc nguồn chuẩn
+Allowed stale window : per agreed SLO; checkout reads authoritative source
 Recovery             : invalidate and refill from DB
 Owner                : Catalog team
 Verification         : sample ID/version + update/failover test
 ~~~
 
-Mẫu này đủ cụ thể để một đội khác hiểu phải phục hồi từ đâu khi phát hiện giá sản phẩm lệch.
+This template is concrete enough for another team to know where to recover from when product price drift is discovered.
 
-## 14. Chuyển đổi vai trò Redis qua thời gian
+## 14. Evolving Redis's Role Over Time
 
-Vai trò của Redis có thể thay đổi khi hệ thống phát triển. Ví dụ:
+Redis's role can evolve as the system grows. For example:
 
-- Giai đoạn 1: Redis chỉ là cache, DB là nguồn chuẩn cho giỏ hàng.
-- Giai đoạn 2: Redis ghi giỏ hàng trước để giảm latency, worker flush DB sau.
-- Giai đoạn 3: Redis hoặc log sự kiện được chọn làm chuẩn mới cho trạng thái giỏ đang hoạt động, DB chỉ lưu ảnh chụp định kỳ.
+- Phase 1: Redis is purely a cache, DB is the source of truth for shopping carts.
+- Phase 2: Redis accepts cart writes first to reduce latency, and workers flush to the DB later.
+- Phase 3: Redis or an event log is designated as the new source of truth for active cart state, and the DB only stores periodic snapshots.
 
-Đây là một **migration quyền dữ liệu**, không chỉ là thay code ghi cache. Cần thiết kế rõ:
+This is a **data-authority migration**, not merely changing cache-writing code. You must explicitly design:
 
-1. Thống kê toàn bộ writer, reader, key, TTL, version và luồng đồng bộ.
-2. Chọn thời điểm chuẩn mới bắt đầu nhận quyền ghi và cách fencing nguồn cũ.
-3. Chụp/đối soát dữ liệu tại mốc nhất quán; xử lý ghi phát sinh trong thời gian copy.
-4. Thay hợp đồng ACK và đọc; cập nhật Java clients, job, consumer và runbook.
-5. Theo dõi lệch, phục hồi và rollback nếu có lỗi; rollback sau khi nguồn mới đã nhận ghi phải bảo toàn các ghi đó.
-6. Chỉ hủy nguồn cũ khi đã chứng minh môi trường mới bảo đảm được RPO/RTO và có backup được restore thử.
+1. An inventory of all writers, readers, keys, TTLs, versions, and sync flows.
+2. When the new source of truth begins accepting write authority and how to fence the old source.
+3. Snapshotting/reconciling data at a consistent point; handling writes occurring during the copy.
+4. Updating ACK and read contracts; updating Java clients, jobs, consumers, and runbooks.
+5. Monitoring drift, recovery, and rollback on failure; rolling back after the new source has accepted writes must preserve those writes.
+6. Decommissioning the old source only after proving the new environment meets RPO/RTO and has trial-restored backups.
 
-Không thể “quay lui” bằng cách đổi lại endpoint cũ nếu Redis mới đã xác nhận thêm dữ liệu mà endpoint cũ không có. Trong trường hợp ấy phải phát lại/hòa giải các ghi mới hoặc khắc phục theo hướng roll-forward.
+You cannot simply "roll back" by switching endpoints back if the new Redis has acknowledged additional data that the old endpoint lacks. In that case, you must replay/reconcile the new writes or choose a roll-forward fix.
 
-## 15. Tình huống thực hành: Java e-commerce dùng Redis hỗn hợp
+## 15. Practical Scenario: Java E-Commerce Using Hybrid Redis
 
-Giả sử một hệ thống bán hàng có bốn thành phần:
+Suppose a retail system has four components:
 
-- **CatalogService:** lưu giá và mô tả sản phẩm trong PostgreSQL, Redis String/Hash làm cache đọc nhanh.
-- **CartService:** lưu giỏ hàng chuẩn trong DB, Redis Hash tăng tốc truy vấn.
-- **SessionService:** Redis String TTL là kho session chính; mất session sẽ cần đăng nhập lại.
-- **AnalyticsService:** nhận sự kiện xem sản phẩm qua Redis Streams và ghi bảng tổng hợp theo batch; dữ liệu click nguồn có thể được lưu trong log khác nếu nghiệp vụ yêu cầu replay.
+- **CatalogService:** stores product prices and descriptions in PostgreSQL, with Redis String/Hash as a fast read cache.
+- **CartService:** stores authoritative carts in the DB, with Redis Hashes accelerating queries.
+- **SessionService:** Redis String with TTL is the primary session store; losing sessions requires re-login.
+- **AnalyticsService:** receives product-view events via Redis Streams and writes summary tables in batches; source click data may be stored in another log if business requires replay.
 
-Các câu hỏi thiết kế:
+Design questions:
 
-**Trường hợp A — Cập nhật giá có race.** Một request đọc sản phẩm version 6 trong DB; request khác commit version 7 và xóa cache; request đầu mới SET version 6. Cần chỉ ra nguồn chuẩn, stale fill race, TTL và cơ chế version/fencing. Nếu checkout bắt buộc đúng giá, quyết định cuối không dùng cache version 6.
+**Case A — Price update race.** One request reads product version 6 from the DB; another request commits version 7 and deletes the cache; the first request then SETs version 6. You must identify the source of truth, the stale fill race, TTL, and version/fencing mechanisms. If checkout requires the exact price, the final decision must not use cached version 6.
 
-**Trường hợp B — Session mất sau failover.** Hai Redis replica không đồng bộ đầy đủ, primary gặp sự cố. Người dùng bị logout hoặc trạng thái revoke mất. Nhóm phải đặt yêu cầu RPO cho session khác với giá sản phẩm cache và mô tả cách phục hồi/thu hồi token đúng chính sách.
+**Case B — Session loss after failover.** Two Redis replicas are not fully synced, and the primary fails. Users are logged out or revocation state is lost. The team must set an RPO requirement for sessions distinct from cached product prices and describe how to recover/revoke tokens per policy.
 
-**Trường hợp C — Stream mất sự kiện sau ACK.** Nếu chỉ có Redis Stream, primary xác nhận XADD rồi lỗi trước khi replica nhận, có thể mất event. Nếu event là doanh thu phải giữ, cần đổi cơ chế tiếp nhận hoặc yêu cầu durability; không thể mặc nhiên coi XADD thành công là bảo đảm bền vững tuyệt đối.
+**Case C — Stream event loss after ACK.** If only a Redis Stream exists and the primary acknowledges XADD before failing prior to replica sync, events can be lost. If the event represents revenue that must be kept, the ingestion mechanism or durability requirement must change; you cannot blindly treat XADD success as absolute durability.
 
-**Trường hợp D — Hai API ghi giỏ theo hai đường.** WebApp cập nhật DB trước, mobile API chỉ HSET Redis, không có giao thức đồng bộ. Khi hai giá trị lệch, không có cách chọn đúng nếu chưa quy định người sở hữu ghi. Cần thống nhất một đường ghi, version và sửa API lệch.
+**Case D — Two APIs writing carts via two paths.** WebApp updates the DB first, while the mobile API only runs HSET in Redis without a sync protocol. When the two values diverge, there is no right choice unless a write owner is defined. You must unify onto one write path, version it, and fix the divergent API.
 
-### Bài tập phân loại
+### Classification Exercise
 
-Hãy lập bảng cho các trường dữ liệu sau: mã giảm giá dùng một lần, session, sản phẩm, lượt xem, số dư ví, leaderboard và tác vụ chưa xử lý. Với mỗi loại, ghi **nguồn chuẩn, Redis role, thời điểm ACK, stale cho phép, RPO, TTL/eviction và cách khôi phục**. Sau đó mô phỏng Redis timeout sau INCR và DB commit nhưng trước Redis invalidation để xem chính sách retry có tạo ra sai lệch hoặc ghi trùng hay không.
+Build a table for the following data items: single-use promo codes, sessions, products, view counts, wallet balances, leaderboards, and pending tasks. For each type, record **source of truth, Redis role, ACK point, allowed staleness, RPO, TTL/eviction, and recovery method**. Then simulate a Redis timeout after INCR and a DB commit before Redis invalidation to see whether your retry policy causes drift or duplicate writes.
 
-## 16. Lỗi tư duy thường gặp
+## 16. Common Thinking Traps
 
-1. **“Dữ liệu nằm ở Redis nên Redis là nguồn chuẩn.”** Bản cache và bản dữ liệu chuẩn có thể cùng tồn tại; quyền ghi/khôi phục mới quyết định vai trò.
-2. **“Redis primary luôn là nguồn chuẩn.”** Primary chỉ là node nhận ghi trong topology replication Redis.
-3. **“Có AOF và replica nghĩa là RPO = 0.”** Cần đánh giá ACK, fsync, replication và failover cùng nhau.
-4. **“Hai nơi cùng được ghi sẽ tự đồng bộ.”** Không có cơ chế giao dịch/xung đột thì sẽ phân kỳ khi lỗi.
-5. **“TTL có thể dùng cho mọi key.”** TTL/eviction xóa dữ liệu; có thể đúng với cache nhưng nguy hiểm với dữ liệu chuẩn cần tồn tại lâu.
-6. **“DEL cache sau DB commit luôn đủ.”** Stale fill race có thể đưa bản cũ trở lại.
-7. **“Timestamp mới hơn thì dữ liệu đúng.”** Phải căn cứ version, quyền ghi và ngữ nghĩa thay đổi; timestamp có thể lệch.
-8. **“Outbox làm Redis và DB luôn đồng bộ tức thì.”** Outbox bảo toàn ý định phát sự kiện khi cùng transaction DB, nhưng worker cập nhật cache vẫn bất đồng bộ.
-9. **“XACK nghĩa là DB chưa từng xử lý event trùng.”** Worker có thể commit rồi chết trước XACK; idempotency cần được thực thi tại nơi có side effect.
-10. **“Hỏng Redis thì cứ đọc DB.”** Nếu Redis là nguồn chuẩn cho session hoặc ghi chưa flush, DB có thể không có dữ liệu cần trả.
-11. **“Rollback chỉ cần đổi endpoint.”** Sau khi nguồn mới nhận ghi, phải bảo toàn delta hoặc chọn roll-forward.
-12. **“Hit rate tốt chứng minh nguồn chuẩn được tôn trọng.”** Cache có thể trả rất nhanh một giá trị đã lỗi thời.
+1. **"The data is in Redis, so Redis is the source of truth."** A cache copy and authoritative data can coexist; write/recovery authority determines the role.
+2. **"The Redis primary is always the source of truth."** Primary is just the node accepting writes in a Redis replication topology.
+3. **"Having AOF and replicas means RPO = 0."** ACK, fsync, replication, and failover must all be evaluated together.
+4. **"Two places written concurrently will synchronize themselves."** Without a transactional/conflict mechanism, they will diverge on failure.
+5. **"TTL can be used on every key."** TTL/eviction deletes data; fine for caches, dangerous for authoritative data that must persist long-term.
+6. **"Deleting the cache after DB commit is always enough."** A stale fill race can bring old values back.
+7. **"A newer timestamp means the data is right."** You must rely on versions, write authority, and mutation semantics; clocks can drift.
+8. **"An outbox keeps Redis and the DB instantaneously in sync."** An outbox preserves emission intent alongside the DB transaction, but cache-updating workers are still asynchronous.
+9. **"XACK means the DB never processed duplicate events."** A worker can commit and crash before XACK; idempotency must be enforced where side effects occur.
+10. **"If Redis fails, just read the DB."** If Redis is the source of truth for sessions or unflushed writes, the DB may not have the needed data.
+11. **"Rollback just means switching endpoints back."** Once the new source has accepted writes, you must preserve the delta or roll forward.
+12. **"A good hit rate proves the source of truth is respected."** A cache can serve stale values very quickly.
 
-## 17. Checklist rà soát thiết kế
+## 17. Design Review Checklist
 
-- [ ] Mỗi nhóm dữ liệu có một nguồn chuẩn rõ ràng tại từng giai đoạn vận hành.
-- [ ] Đã kiểm kê tất cả thành phần có thể ghi, kể cả batch, worker và script vận hành.
-- [ ] Đã định nghĩa mốc ACK và dữ liệu nào có quyền thắng khi xung đột.
-- [ ] Đã phân loại Redis là cache, trạng thái tạm thời, dữ liệu chính, projection hay log cho từng nhóm key.
-- [ ] Đã viết mức nhất quán/staleness cần có cho các đường đọc nghiệp vụ.
-- [ ] Khi DB là nguồn chuẩn, đã có invalidation/update/repair và biện pháp kiểm soát race.
-- [ ] Khi Redis là nguồn chuẩn, đã đánh giá TTL, eviction, RDB/AOF, replica lag, backup và RPO/RTO.
-- [ ] Những lệnh có tác dụng phụ được xử lý retry với idempotency hoặc phát hiện kết quả không chắc chắn.
-- [ ] Nếu dùng Streams, đã định nghĩa event ownership, retention, XACK, PEL, retry và điều kiện replay.
-- [ ] Có phép đối soát theo key/version/giá trị, cùng chỉ số cảnh báo dữ liệu sai lệch.
-- [ ] Diễn tập Redis restart, failover, DB lỗi, write timeout và chuyển nguồn có fencing.
-- [ ] Có tài liệu cho nhóm phát triển Java về route, pool, timeout, failover và quy trình sửa lỗi.
+- [ ] Each data group has one clear source of truth at every operational phase.
+- [ ] All components capable of writing—including batch jobs, workers, and operational scripts—have been inventoried.
+- [ ] The ACK milestone and which copy wins on conflict are defined.
+- [ ] Redis is classified as cache, ephemeral state, primary data, projection, or log for each key group.
+- [ ] Required consistency/staleness bounds are documented for business read paths.
+- [ ] When the DB is the source of truth, invalidation/update/repair and race controls are in place.
+- [ ] When Redis is the source of truth, TTL, eviction, RDB/AOF, replica lag, backups, and RPO/RTO have been evaluated.
+- [ ] Commands with side effects handle retries with idempotency or uncertain-outcome detection.
+- [ ] If using Streams, event ownership, retention, XACK, PEL, retries, and replay conditions are defined.
+- [ ] Reconciliation by key/version/value exists along with alerts for data drift.
+- [ ] Redis restarts, failovers, DB errors, write timeouts, and fenced source migrations have been rehearsed.
+- [ ] Documentation exists for the Java team covering routing, pools, timeouts, failovers, and repair procedures.
 
-**Điểm cần ghi nhớ:** Nguồn dữ liệu chuẩn là quyết định về quyền xác nhận, thay đổi và khôi phục dữ liệu. Redis có thể là cache để đọc nhanh, kho trạng thái có thời hạn, nguồn chính hoặc Stream truyền sự kiện. Dù dùng vai trò nào, hệ thống chỉ nhất quán khi mọi đường ghi, đọc, retry, failover và phục hồi cùng tuân theo một hợp đồng quyền dữ liệu có thể kiểm chứng.
+**Key takeaway:** The source of truth is a decision about authority to acknowledge, mutate, and recover data. Redis can be a fast-read cache, a time-bounded state store, a primary source, or an event transport Stream. Regardless of role, a system is only consistent when every write path, read path, retry, failover, and recovery follows one verifiable data-authority contract.

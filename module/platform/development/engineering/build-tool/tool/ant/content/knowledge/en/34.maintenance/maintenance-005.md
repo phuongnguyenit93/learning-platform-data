@@ -1,49 +1,49 @@
-# Thay task lỗi thời và kiểm tra tương thích sau nâng cấp Ant hoặc JDK
+# Replacing Deprecated Tasks and Checking Compatibility After Ant or JDK Upgrades
 
-## 1. Vì sao bảo trì build Ant cần được thực hiện có kiểm chứng?
+## 1. Why Must Ant Build Maintenance Be Verified?
 
-Một dự án Java có thể sử dụng Apache Ant trong nhiều năm mà không thay đổi đáng kể cấu trúc `build.xml`. Trong thời gian đó, phiên bản Ant, JDK, thư viện bên thứ ba, hệ điều hành và công cụ CI có thể thay đổi. Những task từng chạy được có thể bị đánh dấu lỗi thời, phụ thuộc vào chương trình đã bị loại khỏi JDK hoặc thay đổi hành vi khi dùng toolchain mới.
+A Java project can rely on Apache Ant for many years without major structural changes to `build.xml`. Over that time, Ant versions, JDKs, third-party libraries, operating systems, and CI tooling evolve. Tasks that once worked may become deprecated, depend on tools removed from the JDK, or change behavior under a newer toolchain.
 
-Giả sử một dự án đang xây dựng ổn định với Ant cũ và JDK cũ. Sau khi chuyển sang Ant mới hoặc JDK mới, có thể gặp những tình huống như:
+Suppose a project builds reliably on an older Ant and JDK. After moving to a newer Ant or newer JDK, situations like these can occur:
 
-- Task `<copydir>` hoặc `<deltree>` còn trong build nhưng được Ant khuyến nghị thay bằng task hiện đại.
-- Target sinh mã JNI vẫn gọi công cụ `javah` đã không còn trong các bản JDK hiện đại.
-- Script phụ thuộc `tools.jar` hoặc `rt.jar`, trong khi JDK từ Java 9 có cấu trúc module khác.
-- Task `<scriptdef>` dùng engine JavaScript vốn có sẵn ở JDK cũ, nhưng engine tương ứng không còn đi kèm JDK mới.
-- Bộ kiểm thử cũ sử dụng reflection vào API nội bộ của JDK và lỗi khi chạy trên runtime mới.
-- Thay task copy/move/delete khiến tên tệp, thời gian sửa đổi hoặc danh sách tệp trong JAR thay đổi ngoài dự kiến.
-- Lệnh Ant báo `BUILD SUCCESSFUL` nhưng đầu ra bị thiếu resource, chứa file cũ hoặc không khởi chạy được.
+- Tasks like `<copydir>` or `<deltree>` remain in the build even though Ant recommends replacing them with modern tasks.
+- A JNI header generation target still calls `javah`, which no longer exists in modern JDKs.
+- Scripts depend on `tools.jar` or `rt.jar`, while JDKs from Java 9 onward have a different module layout.
+- `<scriptdef>` relies on a JavaScript engine bundled in older JDKs, but that engine no longer ships with newer JDKs.
+- Legacy test suites use reflection into JDK internal APIs and fail on newer runtimes.
+- Changing copy/move/delete tasks alters filenames, modification timestamps, or the entry list inside a JAR unexpectedly.
+- Ant prints `BUILD SUCCESSFUL`, yet outputs are missing resources, contain stale files, or fail to launch.
 
-**Mục tiêu bảo trì** không chỉ là làm cho cảnh báo biến mất. Một thay đổi có giá trị khi build **vẫn thực hiện đúng công việc cần làm**, sản phẩm đầu ra **đáp ứng hợp đồng cũ hoặc thay đổi có chủ đích**, và dự án có thể được xây dựng, kiểm thử, đóng gói trên các môi trường mà nhóm cam kết hỗ trợ.
+**The goal of maintenance** is not simply making warnings disappear. A change is valuable when the build **still performs its required work**, output artifacts **honor the existing contract or intentional changes**, and the project can be built, tested, and packaged across all environments the team commits to support.
 
-Trong bài học này, ta thực hiện một quy trình có thể lặp lại:
+In this lesson, we follow a repeatable workflow:
 
-1. Kiểm kê phiên bản toolchain, task lỗi thời và tích hợp phụ thuộc JDK.
-2. Xác định task thay thế và sự khác biệt về ý nghĩa trước khi sửa XML.
-3. Chuyển từng nhóm task sang cấu hình mới, giữ cấu trúc đầu ra cần thiết.
-4. Kiểm chứng clean build, incremental build, test, artifact và khả năng chạy.
-5. Chạy ma trận phiên bản Ant/JDK và có phương án xử lý lỗi hoặc quay lại phiên bản trước.
+1. Inventory toolchain versions, deprecated tasks, and JDK-dependent integrations.
+2. Identify replacement tasks and semantic differences before editing XML.
+3. Migrate each group of tasks to the new configuration while preserving required output layout.
+4. Verify clean builds, incremental builds, tests, artifacts, and runnability.
+5. Run an Ant/JDK version matrix and keep an error-handling or rollback plan.
 
-## 2. Phân biệt lỗi thời, bị loại bỏ và không còn tương thích
+## 2. Distinguishing Deprecated, Removed, and Incompatible
 
-Ba trạng thái này khác nhau, nên cách xử lý cũng khác nhau.
+These three states are different, so they require different remedies.
 
-| Trạng thái | Ý nghĩa | Ví dụ | Hướng xử lý |
-| --- | --- | --- | --- |
-| **Deprecated trong Ant** | Task còn được nhận diện nhưng tài liệu khuyến nghị không dùng cho cấu hình mới | `<copydir>`, `<copyfile>`, `<deltree>`, `<rename>` | Thay bằng task hiện đại và kiểm tra lại tham số |
-| **Bị loại khỏi môi trường JDK** | Task hoặc lệnh gọi một công cụ không còn được phân phối cùng JDK mới | `javah`, `rmic`, `pack200` theo từng mốc JDK | Thay quy trình sinh/đóng gói bằng cơ chế hiện hành |
-| **Không tương thích phiên bản** | Task vẫn tồn tại nhưng thư viện, API, compiler, module hoặc runtime thay đổi | Task bên thứ ba dùng reflection sâu; script dựa vào engine JavaScript cũ | Nâng phiên bản thư viện, đổi API hoặc thiết kế lại bước build |
-| **Cảnh báo cấu hình** | Build chạy được nhưng đang phụ thuộc vào hành vi ngầm có thể đổi | Không khai báo `includeantruntime` hoặc dùng `source`/`target` không phù hợp | Khai báo tường minh và kiểm thử trên toolchain đích |
+| State | Meaning | Examples | Maintenance approach |
+|---|---|---|---|
+| **Deprecated in Ant** | Task is still recognized, but documentation advises against using it in new configurations | `<copydir>`, `<copyfile>`, `<deltree>`, `<rename>` | Replace with modern tasks and verify parameters |
+| **Removed from the JDK** | Tool or command invoked by a task is no longer distributed with modern JDKs | `javah`, `rmic`, `pack200` depending on JDK release | Replace generation/packaging flow with current mechanisms |
+| **Version incompatible** | Task still exists, but libraries, APIs, compiler, modules, or runtime changed | Third-party task using deep reflection; script relying on old JS engine | Upgrade libraries, switch APIs, or redesign the build step |
+| **Configuration warnings** | Build runs but relies on implicit behavior that may change | Omitting `includeantruntime` or mismatched `source`/`target` | Declare explicitly and test on target toolchain |
 
-**Không đồng nhất “deprecated” với “không chạy được”.** Một task deprecated có thể vẫn hoạt động trên phiên bản Ant hiện tại. Tuy nhiên, nó có chi phí bảo trì: người mới khó hiểu, khả năng hỗ trợ trong tương lai kém và thường có lựa chọn thay thế rõ ràng hơn.
+**Do not equate "deprecated" with "broken."** A deprecated task may still work on your current Ant version. However, it carries maintenance cost: newcomers find it harder to understand, future support is weak, and clearer alternatives usually exist.
 
-Ngược lại, một lỗi phát sinh sau khi nâng JDK **không nhất thiết là lỗi do Ant**. Ví dụ, Ant chỉ điều phối `javac` hoặc `java`; nguyên nhân gốc có thể nằm ở source code, thư viện build phụ trợ, annotation processor, công cụ JDK bị loại bỏ hoặc ứng dụng dưới kiểm thử.
+Conversely, a failure after upgrading the JDK **is not necessarily an Ant bug**. For instance, Ant merely orchestrates `javac` or `java`; the root cause may lie in source code, helper build libraries, annotation processors, removed JDK tools, or the application under test.
 
-## 3. Kiểm kê hiện trạng trước khi thay đổi
+## 3. Inventorying the Current State Before Making Changes
 
-### 3.1. Ghi rõ toolchain đang dùng
+### 3.1. Record Exact Toolchains in Use
 
-Trên từng môi trường quan trọng, bắt đầu bằng:
+On each important environment, start with:
 
 ```bash
 ant -version
@@ -52,27 +52,27 @@ javac -version
 ant -diagnostics
 ```
 
-Lệnh `ant -version` cho biết Ant launcher đang gọi phiên bản nào. `java -version` cho thấy runtime của lệnh Java trên đường dẫn hiện tại; `javac -version` giúp phát hiện compiler khác phiên bản. `ant -diagnostics` cung cấp thêm thông tin chẩn đoán môi trường Ant, các thư viện phụ trợ và thông số Java.
+`ant -version` shows which version the Ant launcher invokes. `java -version` shows the Java runtime on the current path; `javac -version` catches a mismatched compiler version. `ant -diagnostics` outputs diagnostic information on the Ant environment, supporting libraries, and Java settings.
 
-Nếu CI chạy Ant qua wrapper, script hoặc IDE, cũng cần kiểm tra **đường dẫn JDK thực tế** mà tiến trình Ant sử dụng, bởi `JAVA_HOME` và chương trình `java` trên `PATH` có thể trỏ đến nơi khác nhau. Hãy ghi nhận phiên bản JDK/Ant của môi trường cũ và môi trường đích trước khi kết luận về lỗi tương thích.
+If CI runs Ant via a wrapper, script, or IDE, also inspect the **actual JDK path** used by the Ant process, since `JAVA_HOME` and the `java` binary on `PATH` may point to different installations. Record both the source and target JDK/Ant versions before diagnosing compatibility failures.
 
-Kết quả chẩn đoán có thể chứa đường dẫn nội bộ hoặc thông tin cấu hình của máy; khi đưa vào issue hoặc tài liệu công khai, chỉ chia sẻ phần cần thiết.
+Diagnostic output may contain internal paths or machine configuration; share only necessary details in public issues or documentation.
 
-### 3.2. Xem danh sách target và quan hệ phụ thuộc
+### 3.2. Inspect Target Lists and Dependency Relationships
 
 ```bash
 ant -p
 ant -noinput -verbose -f build.xml verify
 ```
 
-`ant -p` hiển thị những target có thể liệt kê từ buildfile; mức hiển thị phụ thuộc description của target. Lệnh `-verbose` cho phép hiểu target/task nào thực sự chạy. Trong dự án lớn, không chỉ đọc `build.xml` ở thư mục gốc: task có thể được khai báo trong file import, macro, antlib hoặc cấu hình được sinh ra.
+`ant -p` displays targets listable from the buildfile; visibility depends on target descriptions. `-verbose` shows which targets and tasks actually run. In large projects, do not inspect only the root `build.xml`: tasks may live in imported files, macros, antlibs, or generated configurations.
 
-Sơ đồ tư duy:
+Conceptual map:
 
 ```text
 build.xml
    |
-   +-- import/include các file XML khác
+   +-- import/include other XML files
    |
    +-- target compile --> javac / compiler
    |
@@ -82,14 +82,14 @@ build.xml
    |
    +-- target dist --> jar / zip / tar / signing
    |
-   +-- taskdef/typedef --> JAR, antlib và thư viện ngoài
+   +-- taskdef/typedef --> JARs, antlibs, and external libraries
 ```
 
-Task được đăng ký bằng `<taskdef>` có thể **không thuộc Ant core**. Nếu chỉ nâng Ant mà giữ nguyên JAR plugin cũ, vẫn có thể gặp lỗi class loading, thiếu dependency hoặc API không tương thích.
+Tasks registered via `<taskdef>` may **not belong to Ant core**. Upgrading Ant alone while leaving old plugin JARs untouched can still cause class-loading errors, missing dependencies, or incompatible APIs.
 
-### 3.3. Tìm các task đáng xem xét
+### 3.3. Search for Tasks Worth Reviewing
 
-Trong repository có công cụ tìm kiếm `rg`, ví dụ:
+In a repository with `rg`, for example:
 
 ```bash
 rg -n -g '*.xml' '<(copydir|copyfile|deltree|rename|javah|rmic|javadoc2)\b' .
@@ -97,34 +97,34 @@ rg -n -g '*.xml' '<(taskdef|typedef|scriptdef|import|include)\b' .
 rg -n -g '*.xml' '(tools\.jar|rt\.jar|pack200|source=|target=)' .
 ```
 
-Các lệnh này là **gợi ý kiểm kê**, không phải bộ kiểm tra XML đầy đủ: task có thể dùng namespace, được sinh động, viết trong macro hoặc nằm ở file không có phần mở rộng `.xml`. Cũng cần xem script CI, shell, Dockerfile, cấu hình IDE và nơi thiết lập `ANT_HOME`/`JAVA_HOME`.
+These commands are **inventory hints**, not a complete XML analyzer: tasks may use XML namespaces, be generated dynamically, live inside macros, or appear in files without `.xml` extensions. Also check CI scripts, shell scripts, Dockerfiles, IDE configs, and wherever `ANT_HOME`/`JAVA_HOME` are set.
 
-Tạo một bảng theo dõi:
+Build a tracking table:
 
-| Vị trí | Cơ chế cũ | Phụ thuộc | Rủi ro | Quyết định |
-| --- | --- | --- | --- | --- |
-| `build.xml` / `resources` | `copydir` | Ant core | Đầu vào và mtime có thể thay đổi khi chuyển | Đổi sang `copy` + `fileset` |
-| `build.xml` / `clean` | `deltree` | Ant core | Xóa sai thư mục khi chuyển | Đổi sang `delete` và kiểm tra đường dẫn |
-| `native.xml` | Lệnh `javah` | JDK cũ | Không còn công cụ trên JDK mới | Dùng `javac -h` |
-| `test.xml` | Custom test runner | Plugin JAR | API/classpath không tương thích | Nâng plugin và chạy lại test |
+| Location | Legacy mechanism | Dependency | Risk | Decision |
+|---|---|---|---|---|
+| `build.xml` / `resources` | `copydir` | Ant core | Inputs and mtime may change during migration | Switch to `copy` + `fileset` |
+| `build.xml` / `clean` | `deltree` | Ant core | Deleting wrong folder during migration | Switch to `delete` and validate path |
+| `native.xml` | `javah` command | Legacy JDK | Tool missing on modern JDKs | Use `javac -h` |
+| `test.xml` | Custom test runner | Plugin JAR | Incompatible API/classpath | Upgrade plugin and rerun tests |
 
-Mỗi hàng cần có **đầu ra cần giữ nguyên hoặc cần thay đổi có chủ đích**. Không nên thay hàng loạt bằng tìm-kiếm-thay-thế nếu chưa xác định ý nghĩa tham số của task cũ.
+Each row should state **outputs that must remain unchanged or change intentionally**. Avoid blind search-and-replace without verifying the semantics of the old task's parameters.
 
-## 4. Bảng thay thế các task Ant deprecated thường gặp
+## 4. Replacement Table for Common Deprecated Ant Tasks
 
-| Task cũ | Mục đích | Task thay thế | Điểm phải kiểm tra |
-| --- | --- | --- | --- |
-| `<copydir>` | Sao chép cây thư mục | `<copy>` với `todir` và `<fileset>` | Includes/excludes, filter, timestamps, thư mục rỗng, ghi đè |
-| `<copyfile>` | Sao chép một file | `<copy file="..." tofile="..."/>` | Điều kiện ghi đè, khi file nguồn không tồn tại |
-| `<deltree>` | Xóa đệ quy thư mục | `<delete dir="..."/>` | Phạm vi đường dẫn và thứ tự target clean |
-| `<rename>` | Đổi tên hoặc di chuyển file | `<move file="..." tofile="..."/>` | Xử lý file đích đã có, di chuyển qua filesystem |
-| `<javadoc2>` | Sinh JavaDoc theo cách cũ | `<javadoc>` | Tham số công cụ, charset/doclint, JDK hiện hành |
+| Legacy task | Purpose | Replacement task | Things to verify |
+|---|---|---|---|
+| `<copydir>` | Copy a directory tree | `<copy>` with `todir` and `<fileset>` | Includes/excludes, filters, timestamps, empty dirs, overwrite |
+| `<copyfile>` | Copy a single file | `<copy file="..." tofile="..."/>` | Overwrite conditions, behavior when source file is missing |
+| `<deltree>` | Recursively delete directory | `<delete dir="..."/>` | Path scope and clean target ordering |
+| `<rename>` | Rename or move file | `<move file="..." tofile="..."/>` | Existing destination file handling, cross-filesystem moves |
+| `<javadoc2>` | Legacy JavaDoc generation | `<javadoc>` | Tool arguments, charset/doclint, current JDK |
 
-Đây là những trường hợp phù hợp để minh họa việc đổi task. Với mọi task khác, cần xem tài liệu **đúng phiên bản Ant đang dùng** để xác định nó có thật sự deprecated hay có thay đổi tương thích nào. Không nên tự coi mọi task lâu đời là lỗi thời.
+These cases illustrate task migration well. For any other task, consult the documentation for **the exact Ant version in use** to verify whether it is genuinely deprecated or has compatibility changes. Do not assume every long-standing task is obsolete.
 
-### 4.1. Thay `copydir` bằng `copy` và `fileset`
+### 4.1. Replacing `copydir` with `copy` and `fileset`
 
-**Cấu hình cũ:**
+**Old configuration:**
 
 ```xml
 <copydir src="src/resources"
@@ -132,7 +132,7 @@ Mỗi hàng cần có **đầu ra cần giữ nguyên hoặc cần thay đổi c
          includes="**/*.properties"/>
 ```
 
-**Cấu hình mới:**
+**New configuration:**
 
 ```xml
 <copy todir="build/classes"
@@ -144,26 +144,26 @@ Mỗi hàng cần có **đầu ra cần giữ nguyên hoặc cần thay đổi c
 </copy>
 ```
 
-`<fileset>` giữ đường dẫn tương đối của các file được chọn. Vì vậy `src/resources/config/app.properties` trở thành `build/classes/config/app.properties`. Nếu thay bằng `<copy file="...">` cho từng file mà bỏ mất cấu trúc thư mục, chương trình có thể không còn tìm được resource qua classpath.
+`<fileset>` preserves relative paths of matched files. Thus `src/resources/config/app.properties` becomes `build/classes/config/app.properties`. Replacing it with `<copy file="...">` per file without preserving directory layout can prevent the application from finding resources on the classpath.
 
-Các thuộc tính cần suy nghĩ cẩn thận:
+Attributes to consider carefully:
 
-- `overwrite` quyết định việc ghi lại đích dù được xem là mới hơn nguồn; mặc định của `copy` không phải luôn ghi đè bằng mọi giá.
-- `preservelastmodified` bảo toàn mtime nguồn; nếu cần sản phẩm nén tái lập byte, timestamp entry phải được chuẩn hóa ở khâu đóng gói hoặc staging.
-- `filtering`, `<filterset>` và `<filterchain>` thay đổi **nội dung** file; chỉ bật nếu bản build cũ thực sự làm điều đó.
-- `includeEmptyDirs` ảnh hưởng đến thư mục rỗng, có thể là phần thiết yếu của gói phân phối.
-- `flatten="true"` gom file về một thư mục và có nguy cơ trùng tên; không bật chỉ để làm cấu hình ngắn hơn.
+- `overwrite` controls overwriting destinations even if newer than sources; `copy`'s default does not always overwrite unconditionally.
+- `preservelastmodified` keeps source mtime; if byte-reproducible archives are needed, entry timestamps must be normalized during packaging or staging.
+- `filtering`, `<filterset>`, and `<filterchain>` alter file **contents**; enable them only if the old build actually did so.
+- `includeEmptyDirs` affects empty directories, which can be an essential part of a distribution package.
+- `flatten="true"` collapses files into one directory and risks filename collisions; do not enable it just to shorten config.
 
-### 4.2. Thay `copyfile` bằng `copy`
+### 4.2. Replacing `copyfile` with `copy`
 
-**Cũ:**
+**Old:**
 
 ```xml
 <copyfile src="config/default.properties"
           dest="build/classes/app.properties"/>
 ```
 
-**Mới:**
+**New:**
 
 ```xml
 <copy file="config/default.properties"
@@ -171,9 +171,9 @@ Các thuộc tính cần suy nghĩ cẩn thận:
       overwrite="true"/>
 ```
 
-`overwrite="true"` ở đây là một **lựa chọn có chủ đích** nếu build phải dùng đúng cấu hình đầu vào hiện tại. Với tài nguyên bình thường, có thể chọn `overwrite="false"` và dùng tiêu chí mtime để tránh sao chép không cần thiết. Khi nâng cấp, hãy so đầu ra và xác định cách cũ xử lý file đích đã có, thay vì áp đặt cùng một giá trị cho mọi task copy.
+`overwrite="true"` here is an **intentional choice** when the build must always use the current input config. For ordinary resources, you might choose `overwrite="false"` and rely on mtime to avoid redundant copies. During upgrades, compare outputs and check how the legacy configuration handled existing destination files rather than forcing one setting across every copy task.
 
-Nếu giá trị cấu hình tùy theo môi trường, không hardcode nhầm file `dev` cho bản `prod`:
+When configuration varies by environment, do not accidentally hard-code a `dev` file for `prod`:
 
 ```xml
 <property name="build.profile" value="dev"/>
@@ -182,17 +182,17 @@ Nếu giá trị cấu hình tùy theo môi trường, không hardcode nhầm fi
       overwrite="true"/>
 ```
 
-Trong CI, có thể chọn bằng `ant -Dbuild.profile=prod verify`. Nên kiểm tra tên profile hợp lệ bằng `<fail>`/`<condition>` để tránh âm thầm dùng sai cấu hình.
+In CI, you can select it with `ant -Dbuild.profile=prod verify`. Validate profile names with `<fail>`/`<condition>` to avoid silently using the wrong configuration.
 
-### 4.3. Thay `deltree` bằng `delete`
+### 4.3. Replacing `deltree` with `delete`
 
-**Cũ:**
+**Old:**
 
 ```xml
 <deltree dir="build"/>
 ```
 
-**Mới:**
+**New:**
 
 ```xml
 <target name="clean">
@@ -200,9 +200,9 @@ Trong CI, có thể chọn bằng `ant -Dbuild.profile=prod verify`. Nên kiểm
 </target>
 ```
 
-`<delete dir="...">` xóa cả cây thư mục. Không dùng nó với đường dẫn được ghép từ biến chưa được kiểm tra hoặc mặc định rỗng, vì target `clean` có thể làm mất dữ liệu ngoài ý muốn. Với thư mục cần xóa **chọn lọc**, dùng `<delete>` lồng `<fileset>` để giới hạn pattern.
+`<delete dir="...">` removes the entire directory tree. Never pass a path built from unvalidated or empty-default variables, or `clean` could wipe unintended data. For **selective** directory cleanup, nest a `<fileset>` inside `<delete>` to constrain patterns.
 
-Ví dụ chỉ xóa file `.tmp`:
+Example deleting only `.tmp` files:
 
 ```xml
 <delete>
@@ -211,18 +211,18 @@ Ví dụ chỉ xóa file `.tmp`:
 </delete>
 ```
 
-Đừng nhầm “clean phải xóa mọi thứ” với “có thể xóa tùy ý”. Nên cố định vị trí output trong cây build của dự án và giữ việc xóa trong phạm vi đó.
+Do not confuse "clean must remove everything" with "clean may delete arbitrarily." Anchor outputs inside the project's build tree and confine deletion within that scope.
 
-### 4.4. Thay `rename` bằng `move`
+### 4.4. Replacing `rename` with `move`
 
-**Cũ:**
+**Old:**
 
 ```xml
 <rename src="build/output.tmp"
         dest="build/output.txt"/>
 ```
 
-**Mới:**
+**New:**
 
 ```xml
 <move file="build/output.tmp"
@@ -230,18 +230,18 @@ Ví dụ chỉ xóa file `.tmp`:
       overwrite="true"/>
 ```
 
-`<move>` hỗ trợ di chuyển file và tập file. Cần kiểm tra:
+`<move>` moves files and file sets. Check:
 
-- File đích đã tồn tại thì ghi đè, bỏ qua hay báo lỗi theo đặc tả?
-- Việc di chuyển có thể đi qua filesystem khác; không nên mặc định đây luôn là phép đổi tên nguyên tử.
-- Quyền file, timestamp và symbolic link có cần giữ như cũ?
-- Bản build có bước khác đang dùng đường dẫn nguồn trước khi move không?
+- When the destination file already exists, should it overwrite, skip, or fail per specification?
+- Moves can cross filesystems; do not assume they are always atomic renames.
+- Do file permissions, timestamps, and symbolic links need to be preserved?
+- Does another build step still read the source path before the move happens?
 
-Với file output phục vụ các target tiếp theo, hãy bảo đảm thứ tự phụ thuộc `depends` phản ánh thời điểm tên file mới xuất hiện.
+For output files consumed by subsequent targets, ensure `depends` ordering reflects when the new filename becomes available.
 
-### 4.5. Chuyển task JavaDoc cũ
+### 4.5. Migrating Legacy JavaDoc Tasks
 
-**Cũ:**
+**Old:**
 
 ```xml
 <javadoc2 sourcepath="src"
@@ -249,7 +249,7 @@ Với file output phục vụ các target tiếp theo, hãy bảo đảm thứ t
           packagenames="demo.*"/>
 ```
 
-**Mới:**
+**New:**
 
 ```xml
 <javadoc sourcepath="src"
@@ -260,28 +260,28 @@ Với file output phục vụ các target tiếp theo, hãy bảo đảm thứ t
          docencoding="UTF-8"/>
 ```
 
-`<javadoc>` vẫn gọi công cụ tài liệu của JDK; thay task chỉ giải quyết cú pháp Ant. JDK mới có thể thay đổi chế độ kiểm tra tài liệu, API có sẵn và cách hiển thị HTML. Vì vậy cần xem build có lỗi doclint hoặc cảnh báo cần giải quyết, và nếu tài liệu API là artifact phát hành thì kiểm tra cả cấu trúc đầu ra.
+`<javadoc>` still invokes the JDK documentation tool; switching the task only updates Ant syntax. Newer JDKs may enforce stricter doclint checks, available APIs, and HTML output layout. Check whether the build hits doclint errors or warnings that must be resolved, and if API docs are a release artifact, inspect the output structure as well.
 
-## 5. Các công cụ JDK cũ cần thay hoặc thiết kế lại
+## 5. Legacy JDK Tools Requiring Replacement or Redesign
 
-Không phải vấn đề nào cũng giải quyết bằng một task Ant khác. Một số công cụ từng nằm trong JDK đã biến mất hoặc được thay bằng cơ chế mới.
+Not every issue can be solved by swapping one Ant task for another. Several tools once bundled in the JDK have been removed or superseded.
 
-| Phụ thuộc cũ | Thay đổi ở JDK hiện đại | Hướng bảo trì |
-| --- | --- | --- |
-| `javah` | Công cụ bị loại bỏ từ JDK 10 | Dùng `javac -h` để sinh JNI header |
-| `rmic` | Công cụ `rmic` bị loại bỏ từ JDK 15 | Loại bước tạo static stub cũ; xem lại thiết kế Java RMI và runtime hỗ trợ |
-| `pack200`/`unpack200` | Công cụ/API Pack200 bị loại bỏ từ JDK 14 | Phân phối JAR/ZIP chuẩn hoặc dùng cơ chế đóng gói khác phù hợp |
-| `tools.jar`/`rt.jar` | Không còn cấu trúc JAR đó từ JDK 9 | Dùng module/API chính thức, cập nhật thư viện phụ thuộc |
-| Nashorn có sẵn trong JDK | Engine Nashorn bị loại bỏ từ JDK 15 | Cung cấp engine độc lập tương thích hoặc thay script task bằng task Java |
-| Sử dụng API nội bộ JDK | Module system và encapsulation mạnh hơn trên JDK mới | Nâng dependency, chuyển sang API được hỗ trợ |
+| Legacy dependency | Change in modern JDKs | Maintenance path |
+|---|---|---|
+| `javah` | Tool removed since JDK 10 | Use `javac -h` to generate JNI headers |
+| `rmic` | `rmic` tool removed since JDK 15 | Remove legacy static stub generation; review Java RMI design and runtime support |
+| `pack200`/`unpack200` | Pack200 tools/API removed since JDK 14 | Distribute standard JAR/ZIP or use another suitable packaging mechanism |
+| `tools.jar`/`rt.jar` | JAR layout removed since JDK 9 | Use official modules/APIs and update dependent libraries |
+| Built-in JDK Nashorn | Nashorn engine removed since JDK 15 | Supply a compatible standalone engine or replace script tasks with Java tasks |
+| Internal JDK API usage | Module system and stronger encapsulation in newer JDKs | Upgrade dependencies and switch to supported APIs |
 
-Các mốc ở bảng giúp khoanh vùng nguyên nhân; với từng dự án, cần kiểm tra phiên bản JDK nguồn/đích và cách plugin dùng công cụ. Không phải mọi dự án dùng RMI hoặc JavaScript đều cần cùng một phương án thay thế.
+The milestones in this table help pinpoint causes; for each project, verify source/target JDK versions and how plugins invoke tools. Not every project using RMI or JavaScript needs the exact same replacement strategy.
 
-### 5.1. Sinh JNI header bằng `javac -h`
+### 5.1. Generating JNI Headers with `javac -h`
 
-Quy trình cũ có thể dùng task `<javah>` sau khi đã biên dịch class. Với JDK hiện đại, công cụ `javac` tự sinh JNI header qua tùy chọn `-h`.
+Legacy workflows often ran `<javah>` after compiling classes. On modern JDKs, `javac` generates JNI headers directly via the `-h` option.
 
-Ví dụ Java:
+Java example:
 
 ```java
 package demo;
@@ -291,14 +291,14 @@ public class NativeBridge {
 }
 ```
 
-Chạy bằng công cụ JDK:
+Running with JDK tools:
 
 ```bash
 mkdir -p build/classes build/headers
 javac -d build/classes -h build/headers src/demo/NativeBridge.java
 ```
 
-Lệnh `mkdir -p` ở đây dùng trong shell Unix; khi thực thi nhiều hệ điều hành, để Ant tạo thư mục bằng `<mkdir>` rồi gọi compiler. Tại Ant, có thể cấu hình `<javac>` với compiler arguments tương ứng:
+`mkdir -p` here uses Unix shell syntax; across operating systems, let Ant create directories with `<mkdir>` before invoking the compiler. In Ant, configure `<javac>` with the corresponding compiler arguments:
 
 ```xml
 <target name="compile-native-bridge">
@@ -314,23 +314,23 @@ Lệnh `mkdir -p` ở đây dùng trong shell Unix; khi thực thi nhiều hệ 
 </target>
 ```
 
-Đây là **mẫu cơ chế** cho JDK hỗ trợ `javac -h`. Nếu target có nhiều source, file sinh tự động, annotation processor hoặc incremental compile, hãy xác định rõ compiler được gọi lại khi signature native thay đổi. File header có thể còn sót nếu phương thức native bị xóa; quy trình clean build và kiểm tra danh sách header là cần thiết.
+This is a **mechanism pattern** for JDKs supporting `javac -h`. If the target involves multiple sources, generated files, annotation processors, or incremental compilation, ensure the compiler re-runs when native signatures change. Stale header files can linger if native methods are deleted; clean builds and header-list verification are necessary.
 
-### 5.2. Không để build phụ thuộc JAR nội bộ của JDK
+### 5.2. Eliminating Dependencies on Internal JDK JARs
 
-Một cấu hình cũ đôi khi thêm:
+Legacy configurations sometimes included:
 
 ```xml
 <pathelement location="${java.home}/../lib/tools.jar"/>
 ```
 
-Với JDK 9 trở lên, cấu trúc cũ có thể không còn. Nếu code gọi compiler API, hãy cân nhắc `javax.tools.JavaCompiler` trong module `java.compiler` hoặc công cụ chuẩn của JDK, tùy nhu cầu. Nếu đây là thư viện bên thứ ba, nâng lên phiên bản hỗ trợ JDK đích thường thích hợp hơn việc tìm cách tự sao chép `tools.jar`.
+On JDK 9 and newer, that directory structure may no longer exist. If code invokes the compiler API, consider `javax.tools.JavaCompiler` in module `java.compiler` or standard JDK tooling, depending on requirements. If it comes from a third-party library, upgrading to a version supporting the target JDK is far better than trying to copy `tools.jar` manually.
 
-Không xem việc thêm một chuỗi `--add-opens` vào JVM là lời giải lâu dài cho mọi lỗi reflection. Tham số này có thể hữu ích để khoanh vùng hoặc duy trì tạm thời, nhưng nên nâng dependency và chuyển API khi có lựa chọn chính thức.
+Do not treat adding a string of `--add-opens` flags to the JVM as a permanent fix for every reflection error. Those flags are useful for isolating issues or temporary continuity, but dependencies should be upgraded and migrated to official APIs when available.
 
-### 5.3. Script task và engine ngôn ngữ
+### 5.3. Script Tasks and Language Engines
 
-Một build cũ có thể chứa:
+A legacy build might contain:
 
 ```xml
 <scriptdef name="generate-info" language="javascript">
@@ -338,13 +338,13 @@ Một build cũ có thể chứa:
 </scriptdef>
 ```
 
-Nếu trước đó dựa vào engine JavaScript có sẵn trong JDK, khi nâng runtime có thể gặp lỗi **không tìm thấy scripting engine**. Cần xác định engine được Ant sử dụng và classpath của engine đó. Các hướng xử lý là khai báo dependency script engine tương thích, thay bằng task Ant có sẵn, hoặc viết custom Ant task bằng Java cho logic quan trọng cần bảo trì dài hạn.
+If it previously relied on the JavaScript engine bundled in the JDK, upgrading the runtime can raise **scripting engine not found** errors. Determine which engine Ant uses and its classpath. Options include declaring a compatible script engine dependency, replacing the logic with built-in Ant tasks, or writing a custom Java Ant task for critical long-term logic.
 
-Việc thay bằng task Java thuần thường giúp hành vi và test dễ xác định hơn, nhưng vẫn cần so sánh dữ liệu sinh ra trước/sau nếu đó là một phần artifact.
+Replacing it with pure Java tasks usually makes behavior and testing more deterministic, though generated outputs must still be compared before and after if they form part of an artifact.
 
-## 6. Nâng cấp compiler: `source`/`target` và `release`
+## 6. Upgrading Compiler Settings: `source`/`target` and `release`
 
-Một build Ant đời cũ có thể:
+An older Ant build may contain:
 
 ```xml
 <javac srcdir="src"
@@ -353,9 +353,9 @@ Một build Ant đời cũ có thể:
        target="8"/>
 ```
 
-`source` giới hạn mức cú pháp; `target` điều khiển phiên bản class file. Nhưng cặp này **không đủ để đảm bảo** mã biên dịch trên JDK mới chỉ gọi API tồn tại ở Java 8. Một chương trình có thể tạo bytecode mức 8 nhưng vẫn gọi API thư viện chuẩn xuất hiện sau Java 8, dẫn đến lỗi khi chạy trên JDK 8.
+`source` restricts syntax level; `target` controls class file bytecode version. However, that pair **is not enough to guarantee** code compiled on a newer JDK only calls APIs present in Java 8. A program can emit Java 8 bytecode while still calling standard-library APIs introduced after Java 8, causing runtime failures on JDK 8.
 
-Với JDK 9 trở lên, `javac --release N` được thiết kế để kiểm tra mức ngôn ngữ, bytecode và API platform của mức đích. Trong Ant hỗ trợ thuộc tính `release`, cấu hình có thể là:
+On JDK 9 and later, `javac --release N` is designed to validate language level, bytecode, and platform APIs for the target version. In Ant versions supporting the `release` attribute, configuration looks like:
 
 ```xml
 <javac srcdir="src"
@@ -365,22 +365,22 @@ Với JDK 9 trở lên, `javac --release N` được thiết kế để kiểm t
        release="17"/>
 ```
 
-Khi dùng `release`, tránh khai báo đồng thời `source` và `target` cho cùng compiler invocation; tổ hợp tùy chọn mâu thuẫn có thể khiến `javac` báo lỗi. `release=17` cũng đòi hỏi compiler đủ mới để hỗ trợ mức 17. Không thể dùng compiler JDK 11 để xuất bytecode Java 17.
+When using `release`, avoid specifying `source` and `target` simultaneously on the same compiler invocation; conflicting combinations can cause `javac` to error. `release=17` also requires a compiler recent enough to support level 17; a JDK 11 compiler cannot emit Java 17 bytecode.
 
-Đặc biệt:
+Specifically:
 
-- Compile với `--release 17` trên JDK 21 **không thay thế** việc test trên JVM 17.
-- API của **dependency bên ngoài JDK** vẫn phải được kiểm tra riêng; `--release` không biến một thư viện Java 21 thành thư viện Java 17.
-- Annotation processor, compiler plugin, thư viện tùy biến có thể phụ thuộc API/JDK của chính môi trường build.
-- `includeantruntime="false"` giúp classpath compiler ít phụ thuộc tình cờ vào các JAR của Ant đang chạy.
+- Compiling with `--release 17` on JDK 21 **does not replace** testing on a Java 17 JVM.
+- APIs of **non-JDK dependencies** must still be verified separately; `--release` does not turn a Java 21 library into a Java 17 library.
+- Annotation processors, compiler plugins, and custom tools may depend on the build environment's own JDK/APIs.
+- `includeantruntime="false"` keeps the compiler classpath from accidentally picking up Ant's own runtime JARs.
 
-Nếu vẫn cần build cho JDK 8, hãy đặt `release="8"` trên compiler có hỗ trợ mức đó, rồi kiểm thử thực sự trên runtime 8 theo chính sách dự án. Chỉ chọn các JDK đang được tổ chức và dependency hỗ trợ; bản Java không còn được hỗ trợ về bảo mật cần có chính sách quản lý riêng.
+If you still need to build for JDK 8, set `release="8"` on a compiler that supports that level, and test on an actual Java 8 runtime per project policy. Only target JDKs supported by your organization and dependencies; end-of-life Java versions without security support require explicit management policies.
 
-## 7. Ví dụ thực hành: chuyển build cũ sang cấu hình Ant dễ bảo trì
+## 7. Practical Example: Migrating a Legacy Build to Maintainable Ant Configuration
 
-### 7.1. Cấu trúc dự án
+### 7.1. Project Layout
 
-Ta dùng dự án Java nhỏ:
+We use a small Java project:
 
 ```text
 ant-maintenance-demo/
@@ -433,11 +433,11 @@ public final class App {
 }
 ```
 
-Chương trình cố ý dùng tài nguyên trong classpath và một chế độ smoke test. Nếu thao tác `copy` hoặc đóng gói bị lỗi, ứng dụng sẽ ném exception, JVM thoát khác 0 và Ant có thể chặn bản build.
+The program intentionally uses a classpath resource and a smoke-test mode. If `copy` or packaging fails, the application throws an exception, the JVM exits non-zero, and Ant can fail the build.
 
-### 7.2. Cấu hình cũ minh họa
+### 7.2. Illustrative Legacy Configuration
 
-Một phần build file cũ có thể có dạng:
+Part of an old build file might look like:
 
 ```xml
 <target name="clean">
@@ -455,11 +455,11 @@ Một phần build file cũ có thể có dạng:
 </target>
 ```
 
-Đây chỉ là đoạn minh họa cách dùng task cũ. Khi thay, cần giữ những đường dẫn và file mà các target khác phụ thuộc. Không nên chuyển sang một file XML mới mà bỏ qua target thực sự làm chương trình chạy được.
+This merely illustrates legacy task usage. When migrating, preserve the paths and files that downstream targets depend on. Do not replace it with a new XML file that drops targets required for the program to run.
 
-### 7.3. `build.xml` sau bảo trì
+### 7.3. Maintained `build.xml`
 
-Ví dụ hoàn chỉnh dưới đây dùng `<delete>`, `<copy>`, `<javac>`, `<jar>` và `<java>`; không cần `copydir`, `copyfile` hay `deltree`. Chạy trên Ant hỗ trợ `<javac release="17">` và JDK 17 trở lên.
+The complete example below uses `<delete>`, `<copy>`, `<javac>`, `<jar>`, and `<java>`; it avoids `copydir`, `copyfile`, and `deltree`. Run on Ant supporting `<javac release="17">` and JDK 17 or newer.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -522,7 +522,7 @@ Ví dụ hoàn chỉnh dưới đây dùng `<delete>`, `<copy>`, `<javac>`, `<ja
 </project>
 ```
 
-**Cách chạy:**
+**How to run:**
 
 ```bash
 ant -version
@@ -532,13 +532,13 @@ java -jar build/dist/app.jar
 jar tf build/dist/app.jar
 ```
 
-Với đầu vào ở trên, `smoke` phải in `SMOKE_TEST_OK`. Lệnh `java -jar` phải in `Application mode=production`. Danh sách entry của JAR cần có `demo/App.class`, `app.properties` và `META-INF/MANIFEST.MF`.
+With the inputs above, `smoke` must print `SMOKE_TEST_OK`. The `java -jar` command must print `Application mode=production`. The JAR entry listing must contain `demo/App.class`, `app.properties`, and `META-INF/MANIFEST.MF`.
 
-Lệnh `clean verify` cố ý tạo lại artifact từ đầu để xác nhận build không phụ thuộc class hoặc resource của lần chạy trước. Khi áp dụng cho dự án thật, thay smoke test mẫu bằng unit test, integration test và kiểm tra hợp đồng artifact đang dùng.
+Running `clean verify` intentionally rebuilds the artifact from scratch to confirm the build does not rely on classes or resources from a previous run. In real projects, replace the sample smoke test with unit tests, integration tests, and actual artifact contract checks.
 
-### 7.4. Nếu cần di chuyển artifact thì dùng `move` ở target riêng
+### 7.4. If an Artifact Must Be Moved, Use `move` in a Dedicated Target
 
-Ví dụ ở mục 7.3 cho `<jar>` ghi trực tiếp vào vị trí đích cuối, nên không cần bước đổi tên. Nếu quy trình thật yêu cầu một file tạm trước khi xuất bản:
+The example in section 7.3 writes `<jar>` directly to its final destination, so no rename step is needed. If a real workflow requires a staging filename prior to publishing:
 
 ```xml
 <target name="publish-local" depends="package">
@@ -549,28 +549,28 @@ Ví dụ ở mục 7.3 cho `<jar>` ghi trực tiếp vào vị trí đích cuố
 </target>
 ```
 
-Không gọi target `publish-local` trước `smoke` nếu smoke vẫn trỏ vào `build/dist/app.jar`: lúc đó build sẽ kiểm tra file đã được di chuyển đi. Cần thiết kế lại dependency và đường dẫn theo **thứ tự thực tế** của quy trình đóng gói.
+Do not run `publish-local` before `smoke` if `smoke` still points to `build/dist/app.jar`: otherwise the build would try to verify a file that has already been moved away. Design dependencies and paths around the **actual order** of the packaging workflow.
 
-## 8. Kiểm tra tương thích ngay sau nâng Ant
+## 8. Checking Compatibility Immediately After Upgrading Ant
 
-### 8.1. Nâng Ant khác với nâng JDK
+### 8.1. Upgrading Ant Differs from Upgrading the JDK
 
-Hai bước này nên được quan sát độc lập khi có thể:
+Observe these two steps independently whenever possible:
 
-| Giai đoạn | Ant | JDK | Điều cần xác nhận |
-| --- | --- | --- | --- |
-| Baseline | Bản cũ | Bản cũ | Build/test/artifact hiện tại hợp lệ |
-| A | Bản mới | Bản cũ, nếu Ant mới hỗ trợ | Task, cú pháp, antlib và thay đổi từ Ant |
-| B | Bản mới | Bản JDK mục tiêu | Compiler, runtime, tool JDK và thư viện |
-| C | Bản mới | Các JDK chính thức hỗ trợ | Ma trận tương thích và phát hành |
+| Phase | Ant | JDK | What to verify |
+|---|---|---|---|
+| Baseline | Old version | Old version | Current build/test/artifact are valid |
+| A | New version | Old version, if supported by new Ant | Tasks, syntax, antlibs, and Ant changes |
+| B | New version | Target JDK | Compiler, runtime, JDK tools, and libraries |
+| C | New version | All officially supported JDKs | Compatibility matrix and releases |
 
-**Không phải mọi tổ hợp trong bảng đều khả thi.** Phiên bản Ant mới có thể yêu cầu mức Java tối thiểu cao hơn JDK cũ. Khi đó chọn một bước chuyển được nhà phát triển Ant hỗ trợ và ghi rõ giới hạn, thay vì cố ép Ant mới chạy trên runtime không phù hợp.
+**Not every combination in the table is feasible.** A newer Ant release may require a higher minimum Java version than the old JDK. In that case, choose a transition path supported by Ant and document the constraint instead of forcing new Ant onto an unsupported runtime.
 
-Mỗi giai đoạn nên dùng cùng revision mã nguồn, cùng dữ liệu đầu vào và các dependency đã được cố định. Nếu vừa nâng Ant, nâng JDK, nâng plugin test và thay đổi source code trong một lần, việc khoanh vùng nguyên nhân khi build hỏng sẽ khó hơn nhiều.
+Each phase should use the same source revision, same input data, and pinned dependencies. Upgrading Ant, upgrading the JDK, upgrading test plugins, and editing source code all at once makes isolating breakages far harder.
 
-### 8.2. Kiểm tra taskdefs và thư viện Ant tùy chỉnh
+### 8.2. Checking Taskdefs and Custom Ant Libraries
 
-Các cấu hình cũ có thể chứa:
+Legacy configurations may contain:
 
 ```xml
 <taskdef name="custom-check"
@@ -578,73 +578,73 @@ Các cấu hình cũ có thể chứa:
          classpath="tools/build-support.jar"/>
 ```
 
-Khi nâng Ant/JDK, cần xác nhận:
+When upgrading Ant/JDK, verify:
 
-- JAR của custom task đã được biên dịch cho phiên bản Java tương thích.
-- Các dependency kèm theo nằm trên classpath của task, không vô tình lấy từ `ANT_HOME/lib` trên một máy riêng.
-- Class không sử dụng API nội bộ của Ant/JDK đã thay đổi.
-- Các task tùy chọn như `<junit>`, `<junitlauncher>`, SSH, Ivy hoặc code generation có bộ thư viện phù hợp phiên bản Ant.
-- Bản cập nhật không sinh classpath conflict do lặp một thư viện với hai phiên bản.
+- The custom task JAR was compiled for a compatible Java version.
+- Bundled dependencies reside on the task classpath rather than accidentally coming from `ANT_HOME/lib` on a single machine.
+- Classes do not call internal Ant/JDK APIs that have changed.
+- Optional tasks such as `<junit>`, `<junitlauncher>`, SSH, Ivy, or code generators have libraries matching the Ant version.
+- Updates do not introduce classpath conflicts by loading two versions of the same library.
 
-Nếu Ant báo `taskdef class ... cannot be found`, `NoClassDefFoundError`, `UnsupportedClassVersionError` hoặc `ClassNotFoundException`, cần xem **classpath và mức bytecode** của task trước khi sửa tên XML. Nếu một task Ant vẫn tồn tại nhưng code của task không tương thích Java, chỉ đổi tên task sẽ không giải quyết vấn đề.
+If Ant reports `taskdef class ... cannot be found`, `NoClassDefFoundError`, `UnsupportedClassVersionError`, or `ClassNotFoundException`, inspect the task's **classpath and bytecode level** before editing XML task names. If an Ant task exists but its backing code is Java-incompatible, renaming the task will not solve the error.
 
-### 8.3. Kiểm tra file import, property và điều kiện
+### 8.3. Checking Imported Files, Properties, and Conditions
 
-Khi chuyển version, những thay đổi nhỏ cũng có thể làm sai logic:
+Across version upgrades, subtle shifts can break logic:
 
-- Thứ tự đặt property: Ant properties có tính chất **đặt một lần**, nên override từ CLI có thể bị ảnh hưởng nếu script tự tái định nghĩa các giá trị bằng cơ chế khác.
-- `<import>`, `<include>` và target trùng tên: cần kiểm tra target cuối cùng được gọi và quan hệ phụ thuộc.
-- Macro `<macrodef>` có thể bọc task cũ; tìm task ở XML cấp cao chưa chắc tìm hết.
-- Pattern của `fileset`, đường dẫn và encoding có thể cho kết quả khác giữa OS, đặc biệt nếu file tên có chữ hoa/thường hoặc ký tự Unicode.
-- Target dùng `if`/`unless` có thể chạy hoặc bị bỏ qua do property được đặt khác trước; `BUILD SUCCESSFUL` không chứng minh task đã thực thi.
+- Property assignment order: Ant properties follow **set-once** semantics, so CLI overrides can be affected if scripts redefine values via other mechanisms.
+- `<import>`, `<include>`, and colliding target names: check which target ultimately executes and its dependency relationships.
+- `<macrodef>` macros may wrap legacy tasks; searching only top-level XML can miss them.
+- `fileset` patterns, paths, and encodings can yield different results across OSes, especially with mixed-case filenames or Unicode characters.
+- Targets using `if`/`unless` may run or skip due to properties being set differently earlier; `BUILD SUCCESSFUL` does not prove a task executed.
 
-Chạy `ant -noinput -verbose verify` giúp quan sát quá trình trong quá trình điều tra. Không cần duy trì chế độ log quá chi tiết ở mọi lượt CI nếu chi phí và độ nhiễu lớn; bật khi cần khoanh vùng.
+Run `ant -noinput -verbose verify` while investigating. There is no need to leave noisy verbose logging enabled on every CI run; enable it when isolating issues.
 
-## 9. Kiểm tra tương thích sau nâng JDK
+## 9. Checking Compatibility After Upgrading the JDK
 
-### 9.1. Compiler, classpath và bytecode
+### 9.1. Compiler, Classpath, and Bytecode
 
-Khi chuyển từ JDK 8 lên JDK mới hoặc giữa các JDK LTS, cần kiểm tra:
+When moving from JDK 8 to modern JDKs or between JDK LTS releases, inspect:
 
-- Cú pháp và API được dùng bởi source code.
-- Giá trị `release`/`source`/`target`.
-- Annotation processors, code generator và công cụ biên dịch ngoài.
-- Phiên bản các dependency được đặt trên compile classpath và runtime classpath.
-- Quy trình kiểm thử thực sự chạy trên JDK đích.
+- Syntax and APIs used by source code.
+- `release`/`source`/`target` values.
+- Annotation processors, code generators, and external compiler tools.
+- Versions of dependencies on both compile classpath and runtime classpath.
+- Test execution actually running on the target JDK.
 
-Các lỗi thường gặp:
+Common errors:
 
-| Lỗi hoặc dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra |
-| --- | --- | --- |
-| `invalid target release` | Compiler JDK quá cũ cho mức release yêu cầu | In `javac -version`, giảm target hoặc nâng compiler |
-| `UnsupportedClassVersionError` | Class/dependency được biên dịch cho Java mới hơn runtime | Xem mức bytecode và JDK chạy test |
-| `NoClassDefFoundError` | Thư viện không có trên runtime/module path hoặc bị loại khỏi JDK | Kiểm tra dependency/runtime classpath |
-| `InaccessibleObjectException` | Thư viện reflection vào thành phần JDK bị đóng | Nâng thư viện, dùng API được hỗ trợ |
-| `NoSuchMethodError` | Các bản dependency không tương thích nhị phân | Kiểm tra dependency resolution và classpath |
-| Task báo không tìm thấy `javah`/`rmic` | Công cụ JDK đã bị loại bỏ | Thay bước build, không chỉ sửa PATH |
+| Error or symptom | Possible cause | What to check |
+|---|---|---|
+| `invalid target release` | JDK compiler is too old for requested release level | Print `javac -version`, lower target or upgrade compiler |
+| `UnsupportedClassVersionError` | Class/dependency compiled for newer Java than runtime | Check bytecode version and test runtime JDK |
+| `NoClassDefFoundError` | Library missing from runtime/module path or removed from JDK | Inspect dependencies and runtime classpath |
+| `InaccessibleObjectException` | Library reflecting into encapsulated JDK internals | Upgrade library, switch to supported APIs |
+| `NoSuchMethodError` | Binary-incompatible dependency versions | Inspect dependency resolution and classpath |
+| Task reports missing `javah`/`rmic` | JDK tool was removed | Replace build step, do not just tweak PATH |
 
-Chú ý: `NoClassDefFoundError` và `NoSuchMethodError` cũng có thể đến từ thư viện bên thứ ba có version mâu thuẫn, không phải vì JDK vừa nâng. Cần đọc stack trace và xác định đúng class/module gây lỗi.
+Note: `NoClassDefFoundError` and `NoSuchMethodError` can also come from conflicting third-party dependency versions rather than the JDK upgrade itself. Read the stack trace and pinpoint the exact class/module causing the failure.
 
-### 9.2. Java module system và reflective access
+### 9.2. Java Module System and Reflective Access
 
-Từ Java 9, JDK có hệ thống module. Khi chạy ứng dụng hoặc build plugin trên JDK mới, việc truy cập package nội bộ của JDK có thể không còn được phép như trước. Một số thư viện đời cũ dùng reflection, instrumentation hoặc bytecode enhancement có thể phát sinh lỗi runtime dù trước đó biên dịch được.
+Since Java 9, the JDK includes the module system. Running applications or build plugins on newer JDKs may block access to internal JDK packages that previously worked. Older libraries using reflection, instrumentation, or bytecode enhancement can fail at runtime even after compiling cleanly.
 
-Quy trình xử lý ưu tiên:
+Preferred remediation workflow:
 
-1. Xác định dependency hoặc đoạn mã gây truy cập bị chặn từ stack trace.
-2. Kiểm tra bản thư viện tương thích JDK đích và cập nhật theo hướng dẫn của dự án đó.
-3. Chuyển sang API chính thức khi có thể.
-4. Nếu tạm dùng `--add-opens` hay `--add-exports`, ghi rõ phạm vi, lý do, thời điểm cần loại bỏ và kiểm thử trong CI; không coi đây là cách thay thế cho việc nâng thư viện vĩnh viễn.
+1. Identify the dependency or code performing blocked access from the stack trace.
+2. Check for a version compatible with the target JDK and upgrade per that project's guidance.
+3. Migrate to official APIs where possible.
+4. If temporarily using `--add-opens` or `--add-exports`, document scope, rationale, removal target, and CI test coverage; never treat them as permanent substitutes for upgrading libraries.
 
-### 9.3. Javadoc và warning chuyển thành lỗi
+### 9.3. Javadoc and Warnings Promoted to Errors
 
-Build có thể thất bại tại bước tài liệu API khi JDK mới kiểm tra tag, liên kết hoặc cú pháp mạnh hơn. Nếu có target `javadoc`, thử chạy riêng target đó và xem loại cảnh báo. Chỉ tắt kiểm tra khi đã biết hậu quả; mục tiêu là xuất được tài liệu đúng, không đơn thuần đạt mã thoát 0.
+Builds can fail during API doc generation when a newer JDK enforces stricter checks on tags, links, or syntax. If there is a `javadoc` target, run it standalone and review warning categories. Only suppress checks once consequences are understood; the goal is valid documentation, not merely exit code 0.
 
-### 9.4. Script, encoding và timezone
+### 9.4. Scripts, Encoding, and Timezone
 
-Sau nâng JDK, khác biệt locale mặc định, character set hoặc xử lý ký tự có thể làm file sinh khác nhau. Một số JDK mới dùng UTF-8 làm default charset, trong khi hệ thống cũ phụ thuộc encoding bản địa.
+After a JDK upgrade, differences in default locale, charset, or character handling can alter generated files. Newer JDKs use UTF-8 as the default charset, whereas older setups sometimes relied on platform native encoding.
 
-Với file nguồn, chỉ rõ:
+For source files, specify explicitly:
 
 ```xml
 <javac srcdir="src"
@@ -654,92 +654,92 @@ Với file nguồn, chỉ rõ:
        release="17"/>
 ```
 
-Với task copy có filter, tài liệu sinh hoặc file cấu hình, hãy định nghĩa charset ở task tương ứng nếu có hỗ trợ. Một định dạng văn bản có encoding cố định nên được kiểm tra bằng cả nội dung lẫn byte, đặc biệt khi có tiếng Việt.
+For filtered copy tasks, generated docs, or config files, specify the charset on each supporting task. Text formats with fixed encodings should be verified by both content and bytes, especially with non-ASCII text such as Vietnamese.
 
-## 10. Kiểm tra sau khi thay task: đừng chỉ dựa vào `BUILD SUCCESSFUL`
+## 10. Verifying After Replacing Tasks: Do Not Rely Solely on `BUILD SUCCESSFUL`
 
-Một phép kiểm chứng tốt gồm ít nhất bốn lớp.
+Thorough verification has at least four layers.
 
-### 10.1. Clean build
+### 10.1. Clean Build
 
 ```bash
 ant -noinput clean verify
 ```
 
-Clean build phải thật sự tạo class, resource và artifact từ trạng thái đã xóa đầu ra. Kiểm tra:
+A clean build must rebuild classes, resources, and artifacts from an emptied output state. Verify:
 
-- Đúng số file nguồn và module được biên dịch.
-- Không thiếu resource hoặc script phân phối.
-- Target test thực sự chạy và lỗi test làm Ant thất bại.
-- JAR/WAR/ZIP có đúng cấu trúc, manifest, version, tên file và vị trí.
+- The right number of source files and modules compiled.
+- No resources or distribution scripts are missing.
+- Test targets actually execute and failing tests fail Ant.
+- JAR/WAR/ZIP has the right structure, manifest, version, filename, and path.
 
-### 10.2. Incremental build
+### 10.2. Incremental Build
 
 ```bash
 ant -noinput verify
 ```
 
-Kiểm tra thêm các thay đổi nhỏ mà không chạy `clean`:
+Also test small edits without running `clean`:
 
-1. Sửa file Java và xác nhận class/JAR được cập nhật.
-2. Sửa một file resource và xác nhận artifact chứa phiên bản mới.
-3. Thêm file mới vào tập tài nguyên và xác nhận nó được đóng gói nếu phù hợp.
-4. Xóa hoặc đổi tên file nguồn/resource và kiểm tra đầu ra không còn chứa bản cũ.
-5. Đổi cấu hình biên dịch hoặc dependency và xác nhận không tái sử dụng class cũ sai điều kiện.
+1. Edit a Java file and confirm classes/JAR update.
+2. Edit a resource file and confirm the artifact includes the updated version.
+3. Add a new resource file and confirm it is packaged if appropriate.
+4. Delete or rename a source/resource file and verify outputs no longer contain the stale version.
+5. Change compiler settings or dependencies and confirm stale classes are not wrongly reused.
 
-Điểm quan trọng: cơ chế incremental của một số task Ant dựa trên **mtime**. Thay task `copy` và các flag liên quan đến timestamp có thể khiến file bị bỏ qua ngoài ý muốn hoặc bị copy lại mọi lần. Nếu xóa source nhưng class cũ vẫn còn trong thư mục build, JAR có thể chứa dữ liệu không còn thuộc mã nguồn hiện hành. Clean build và incremental build cần được kiểm chứng **riêng**.
+Important point: incremental behavior in several Ant tasks relies on **mtime**. Changing `copy` tasks and timestamp-related flags can cause files to be skipped unexpectedly or copied on every run. If a source file is deleted while its `.class` lingers in the build folder, the JAR can include code no longer present in current sources. Clean builds and incremental builds must be verified **separately**.
 
-### 10.3. Kiểm thử hành vi
+### 10.3. Behavioral Testing
 
-Chạy unit test, integration test và smoke test từ artifact. Ví dụ với dự án ở mục 7:
+Run unit tests, integration tests, and smoke tests against the packaged artifact. For example, using the project in section 7:
 
 ```bash
 ant -noinput clean verify
 java -jar build/dist/app.jar
 ```
 
-Nếu resource `app.properties` bị mất, chương trình sẽ báo lỗi thay vì chỉ in thành công. Đây là bằng chứng trực tiếp cho một phần hợp đồng sản phẩm.
+If `app.properties` is missing, the program fails instead of reporting false success. That gives direct proof for part of the product contract.
 
-Với ứng dụng WAR/EAR, kiểm tra cấu trúc `WEB-INF`/`META-INF`, thư viện và deployment descriptor; chạy trên application server đích khi thuộc cam kết hỗ trợ. Với thư viện JAR, cân nhắc API compatibility hoặc consumer test.
+For WAR/EAR apps, verify `WEB-INF`/`META-INF` structure, libraries, and deployment descriptors; run on the target application server if committed in support scope. For library JARs, consider API compatibility or consumer tests.
 
-### 10.4. So sánh artifact
+### 10.4. Artifact Comparison
 
-Xem danh sách entry:
+Inspect the entry list:
 
 ```bash
 jar tf build/dist/app.jar
 ```
 
-Lấy checksum:
+Compute the checksum:
 
 ```bash
 sha256sum build/dist/app.jar
 ```
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 build/dist/app.jar
 ```
 
-**Checksum bằng nhau** là bằng chứng mạnh về byte đầu ra giống nhau. **Checksum khác nhau** chưa đủ để khẳng định code sai vì JAR có metadata như timestamp, thứ tự entry, manifest và cách nén có thể đổi giữa toolchain. Nếu yêu cầu phát hành là reproducible build, phải chuẩn hóa metadata và kiểm tra nguyên nhân khác hash. Nếu thay đổi có chủ đích làm artifact khác, hãy so danh sách entry, nội dung, API và hành vi theo đặc tả.
+**Matching checksums** provide strong evidence of identical output bytes. **Differing checksums** alone do not prove broken code because JARs embed metadata such as timestamps, entry order, manifests, and compression that can vary across toolchains. If release requirements mandate reproducible builds, normalize metadata and investigate hash differences. If an upgrade intentionally changes the artifact, compare entry lists, contents, APIs, and behavior against specifications.
 
-Đặc biệt, nâng JDK có thể tạo bytecode khác dù source giống nhau. Khi hợp đồng chỉ yêu cầu tương thích chức năng, không nên ép mọi phiên bản JDK phải tạo cùng hash nếu quy trình chưa được thiết kế để làm điều đó.
+In particular, upgrading the JDK can emit different bytecode from identical sources. When the contract only requires functional compatibility, do not force every JDK version to yield identical hashes unless the pipeline was specifically engineered for reproducibility.
 
-## 11. Ví dụ ma trận kiểm tra Ant và JDK trong CI
+## 11. Example Ant and JDK Compatibility Matrix in CI
 
-Để phân biệt lỗi do Ant và JDK, lý tưởng là thử các tổ hợp thực sự được hỗ trợ:
+To separate Ant issues from JDK issues, test actually supported combinations:
 
-| Job | Ant | JDK | Mục tiêu |
-| --- | --- | --- | --- |
-| Baseline | Phiên bản đang sản xuất | JDK đang sản xuất | Bằng chứng hiện trạng |
-| Ant mới | Ant mục tiêu | JDK tương thích cũ | Phát hiện thay đổi hành vi Ant |
-| JDK mới | Ant mục tiêu | JDK mục tiêu | Kiểm tra compiler/runtime |
-| Tương thích mở rộng | Ant mục tiêu | Các JDK còn được hỗ trợ | Bảo đảm không phá vỡ người dùng |
+| Job | Ant | JDK | Goal |
+|---|---|---|---|
+| Baseline | Production version | Production JDK | Proof of current baseline |
+| New Ant | Target Ant | Older compatible JDK | Detect Ant behavior changes |
+| New JDK | Target Ant | Target JDK | Verify compiler/runtime |
+| Extended compatibility | Target Ant | Other supported JDKs | Ensure users are not broken |
 
-Không phải mọi phiên bản Ant/JDK tùy ý đều ghép được; hãy kiểm tra mức Java tối thiểu theo tài liệu chính thức của phiên bản Ant. Cấu hình matrix phải xuất phát từ phạm vi hỗ trợ của **sản phẩm**, không chạy một tích Descartes lớn chỉ vì kỹ thuật CI cho phép.
+Not every arbitrary Ant/JDK pair is valid; check minimum Java requirements in the official docs for that Ant version. Matrix entries should reflect **product support commitments**, not a huge Cartesian product merely because CI allows it.
 
-Ví dụ rút gọn với GitHub Actions, kiểm tra JDK 17 và 21 trên Ubuntu/Windows bằng một bản Ant cố định:
+Condensed GitHub Actions example testing JDK 17 and 21 on Ubuntu/Windows with a pinned Ant version:
 
 ```yaml
 name: Ant and JDK compatibility
@@ -805,123 +805,123 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 ```
 
-Ví dụ sử dụng PowerShell Core (`pwsh`) trên hai hệ điều hành để tránh khác biệt giữa shell Unix và Windows. Trong CI thực tế, cần **xác thực checksum hoặc chữ ký** của bản Ant tải về bằng thông tin được quản lý đáng tin cậy, cân nhắc ghim action bằng commit SHA và dùng runner/image đã được tổ chức chấp thuận. Giá trị `1.10.15` minh họa một phiên bản Ant được chỉ định rõ; không mặc định đó là phiên bản mới nhất tại mọi thời điểm.
+This example uses PowerShell Core (`pwsh`) on both OSes to avoid differences between Unix and Windows shells. In real CI, **verify checksums or signatures** of downloaded Ant archives against trusted values, consider pinning actions by commit SHA, and use organization-approved runners/images. The value `1.10.15` illustrates an explicitly pinned Ant version; do not assume it is always the latest release.
 
-Nếu dự án cam kết hỗ trợ macOS hoặc nhiều vendor JDK, bổ sung các ô tương ứng. Cũng cần test các target ngoài `verify` nếu tài liệu API, native packaging, database migration hoặc release publishing là một phần quan trọng của quy trình nâng cấp.
+If the project commits to macOS or multiple JDK vendors, add corresponding matrix entries. Also test targets beyond `verify` if API docs, native packaging, database migrations, or release publishing are critical to the upgrade.
 
-## 12. Các lỗi thường gặp sau thay task và nâng toolchain
+## 12. Common Errors After Replacing Tasks and Upgrading Toolchains
 
-| Triệu chứng | Khả năng nguyên nhân | Việc nên kiểm tra |
-| --- | --- | --- |
-| `Problem: failed to create task or type ...` | Tên task không hợp lệ, thiếu antlib hoặc plugin | XML namespace, `taskdef`, classpath, bản Ant |
-| `ClassNotFoundException`/`NoClassDefFoundError` | Thư viện custom task thiếu hoặc sai bản | JAR của task và dependency |
-| `UnsupportedClassVersionError` | Class được build cho JDK cao hơn runtime | Compiler, `release` và bản JVM đang chạy |
-| `invalid target release` | `javac` quá cũ so với mức đích | `javac -version` và mức `release` |
-| Không tìm thấy `javah` | JDK đã bỏ công cụ | Sinh header với `javac -h` |
-| Test script JavaScript không chạy | Thiếu engine scripting | `scriptdef`, JDK và script engine classpath |
-| Clean build đạt, incremental build thiếu cập nhật | Mtime, `uptodate`/`copy`, stale class/resource | Thay đổi file và xem output trước/sau |
-| JAR tồn tại nhưng ứng dụng lỗi | Sai cấu trúc resource/manifest hoặc runtime dependency | `jar tf`, smoke test `java -jar` |
-| Chỉ Windows lỗi | Đường dẫn, shell, encoding, filesystem | So với job Linux cùng JDK |
-| Chỉ JDK mới lỗi | API JDK, module encapsulation, dependency | Stack trace, compiler/runtime version |
-| Hash JAR khác sau nâng | Timestamp, thứ tự entry, bytecode, manifest, nén | Phân tích archive và nội dung class/resource |
-| Target không chạy dù build xanh | Điều kiện `if`/`unless` hoặc dependency không đúng | `ant -verbose`, target graph, property |
+| Symptom | Possible cause | What to check |
+|---|---|---|
+| `Problem: failed to create task or type ...` | Invalid task name, missing antlib or plugin | XML namespaces, `taskdef`, classpath, Ant version |
+| `ClassNotFoundException`/`NoClassDefFoundError` | Missing or mismatched custom task library | Task JAR and its dependencies |
+| `UnsupportedClassVersionError` | Class built for newer JDK than runtime | Compiler, `release`, and executing JVM version |
+| `invalid target release` | `javac` too old for target release level | `javac -version` and `release` value |
+| Missing `javah` | JDK removed the tool | Generate headers with `javac -h` |
+| JavaScript script test fails | Missing scripting engine | `scriptdef`, JDK, and script engine classpath |
+| Clean build passes, incremental fails to update | Mtime, `uptodate`/`copy`, stale class/resource | Modify files and compare outputs before/after |
+| JAR exists but app crashes | Wrong resource/manifest layout or runtime dependency | `jar tf`, `java -jar` smoke test |
+| Fails only on Windows | Paths, shell, encoding, filesystem | Compare with Linux job on same JDK |
+| Fails only on newer JDK | JDK API, module encapsulation, dependencies | Stack trace, compiler/runtime version |
+| JAR hash differs after upgrade | Timestamps, entry ordering, bytecode, manifest, compression | Inspect archive and class/resource contents |
+| Target skipped even though build is green | `if`/`unless` condition or wrong dependency | `ant -verbose`, target graph, properties |
 
-Đọc **lỗi đầu tiên có ý nghĩa** trong log và so với môi trường gần nhất chỉ khác một yếu tố. Nếu đồng thời đổi JDK, Ant, nguồn và dependency thì cần tạo một nhánh thử nghiệm độc lập để tìm thay đổi gây ra lỗi.
+Read **the first meaningful error** in the log and compare against the closest environment differing by just one factor. If JDK, Ant, source code, and dependencies all changed together, create an isolated test branch to pinpoint which change caused the breakage.
 
-## 13. Chiến lược bảo trì an toàn cho dự án lớn
+## 13. Safe Maintenance Strategy for Large Projects
 
-### 13.1. Tách thay đổi cấu trúc và thay đổi chức năng
+### 13.1. Separate Structural Changes from Functional Changes
 
-Một pull request chỉ thay `copydir` thành `copy` dễ review hơn PR vừa thay task, vừa đổi nội dung artifact, vừa chuyển JDK và nâng các thư viện nghiệp vụ. Nếu buộc thay đồng thời vì phụ thuộc phiên bản, hãy mô tả rõ sự phụ thuộc và tác động.
+A pull request changing only `copydir` to `copy` is far easier to review than one simultaneously changing tasks, altering artifact contents, switching JDKs, and upgrading business libraries. When version dependencies force combined changes, clearly document those dependencies and impacts.
 
-Ví dụ chia thành các bước:
+Example phased plan:
 
-1. Ghi baseline: kết quả test, danh sách artifact, checksum, phiên bản Ant/JDK.
-2. Thay các task deprecated đơn giản: copy/delete/move; so đầu ra.
-3. Nâng thư viện custom task và task tùy chọn.
-4. Nâng Ant; kiểm tra các target.
-5. Nâng JDK/`release` và xử lý công cụ bị loại.
-6. Chạy ma trận CI, kiểm tra artifact cuối và ghi nhận thay đổi có chủ đích.
+1. Record baseline: test results, artifact list, checksums, Ant/JDK versions.
+2. Replace simple deprecated tasks: copy/delete/move; compare outputs.
+3. Upgrade custom task libraries and optional tasks.
+4. Upgrade Ant; verify targets.
+5. Upgrade JDK/`release` and replace removed tools.
+6. Run CI matrix, verify final artifacts, and document intentional changes.
 
-Thứ tự thực tế có thể khác tùy tương thích của phiên bản Ant/JDK; cần chọn lộ trình mà mỗi giai đoạn vẫn có thể xây dựng và kiểm tra được.
+Actual ordering may vary with Ant/JDK compatibility; choose a path where every stage remains buildable and testable.
 
-### 13.2. Có phương án rollback
+### 13.2. Keep a Rollback Plan
 
-Nên giữ thông tin phiên bản Ant/JDK và cấu hình CI cũ để có thể quay lại nhanh trong trường hợp phát hiện lỗi phát hành. Khi sửa `build.xml`, version control cho phép quay lại từng thay đổi. Nếu đang nâng dependency, dùng phiên bản cố định hoặc lock/checksum để tránh “rollback buildfile” nhưng vẫn nhận thư viện đã thay.
+Record previous Ant/JDK versions and CI config so you can revert quickly if a release issue surfaces. For `build.xml` edits, version control lets you revert individual changes. When upgrading dependencies, use pinned versions or locks/checksums so rolling back the buildfile does not leave modified libraries behind.
 
-Rollback không phải giải pháp dài hạn cho JDK đã ngừng hỗ trợ, nhưng là biện pháp vận hành có thể cần dùng trong khoảng thời gian xử lý sự cố được kiểm soát.
+Rollback is not a long-term solution for unsupported JDKs, but it is a practical operational safeguard during controlled incident response.
 
-### 13.3. Ưu tiên task đa nền tảng
+### 13.3. Prefer Cross-Platform Core Tasks
 
-Nhiều công việc có thể thực hiện bằng task core của Ant:
+Many operations are handled cleanly by Ant core tasks:
 
-- `<copy>` thay lệnh `cp`/`copy` trong shell.
-- `<delete>` thay các lệnh xóa khác nhau trên Linux/Windows.
-- `<mkdir>` để tạo thư mục.
-- `<move>` để di chuyển file.
-- `<path>`/`<pathelement>` để dựng classpath.
+- `<copy>` instead of shell `cp`/`copy`.
+- `<delete>` instead of OS-specific delete commands.
+- `<mkdir>` for creating directories.
+- `<move>` for moving files.
+- `<path>`/`<pathelement>` for constructing classpaths.
 
-Task Ant không loại bỏ mọi khác biệt OS, nhưng thường giúp giới hạn cách diễn giải đường dẫn và exit code. Nếu buộc gọi lệnh ngoài bằng `<exec>`, khai báo rõ điều kiện hệ điều hành, công cụ cần cài và cách xử lý lỗi.
+Ant tasks do not eliminate all OS differences, but they standardize path interpretation and exit codes. When external commands via `<exec>` are unavoidable, document OS assumptions, required tools, and error handling.
 
-### 13.4. Tài liệu hóa quyết định
+### 13.4. Document Decisions
 
-Với mỗi thay đổi task hoặc toolchain, nên ghi:
+For each task or toolchain change, record:
 
-| Trường | Ví dụ |
-| --- | --- |
-| Thành phần cũ | `<copydir>` trong target `resources` |
-| Thay thế | `<copy>` + `<fileset>` |
-| Lý do | Task cũ deprecated, khó bảo trì |
-| Khác biệt cần quan tâm | `includes`, `overwrite`, mtime |
-| Kết quả kiểm tra | Clean/incremental build, resource list, smoke test |
-| Môi trường đã xác nhận | Ant cụ thể, JDK 17/21, OS đích |
-| Rủi ro còn lại | Ví dụ chưa kiểm tra Windows ARM64 |
+| Field | Example |
+|---|---|
+| Old component | `<copydir>` in `resources` target |
+| Replacement | `<copy>` + `<fileset>` |
+| Reason | Old task deprecated, harder to maintain |
+| Key differences | `includes`, `overwrite`, mtime |
+| Verification results | Clean/incremental build, resource list, smoke test |
+| Verified environments | Specific Ant version, JDK 17/21, target OSes |
+| Remaining risks | E.g., not yet tested on Windows ARM64 |
 
-Một bản ghi như vậy giúp người khác tiếp tục nâng cấp sau này mà không phải suy đoán tại sao một thuộc tính được đặt thành `true` hoặc `false`.
+Such a record lets future maintainers continue upgrades without guessing why an attribute was set to `true` or `false`.
 
-## 14. Bài thực hành
+## 14. Practice Exercises
 
-### Bài 1: Chuyển task mà giữ nguyên đầu ra
+### Exercise 1: Migrate a Task While Preserving Output
 
-Tạo dự án mục 7, sau đó viết một target phụ bằng `copydir` để sao chép resource (chỉ dùng để quan sát cơ chế cũ). Chuyển sang `copy` + `fileset`. So số lượng file, đường dẫn tương đối, nội dung và khả năng chạy JAR.
+Set up the project from section 7, then add a temporary target using `copydir` to copy resources (solely to observe legacy behavior). Migrate to `copy` + `fileset`. Compare file counts, relative paths, contents, and JAR runnability.
 
-### Bài 2: Phát hiện file đầu ra cũ
+### Exercise 2: Catch Stale Output Files
 
-Chạy `ant clean verify`, sau đó thử xóa `resources/app.properties` hoặc đổi tên rồi chạy `ant verify` mà không clean. Quan sát vì sao file đã copy từ lần trước có thể còn ở `build/classes`. Khắc phục bằng chiến lược clean/prune đầu ra phù hợp trước giai đoạn phát hành, rồi so với clean build từ cùng source.
+Run `ant clean verify`, then delete or rename `resources/app.properties` and run `ant verify` without cleaning. Observe why the previously copied file can remain in `build/classes`. Resolve this with an appropriate clean/prune strategy before packaging, and compare against a clean build from the same sources.
 
-### Bài 3: Kiểm tra mức JDK
+### Exercise 3: Test JDK Levels
 
-Chạy build mẫu với JDK 17 và JDK 21, giữ `release=17`. Thử đặt `-Djava.release=21` khi đang dùng compiler JDK 17 và ghi nhận lỗi. Giải thích sự khác nhau giữa runtime/compiler thực tế và mức Java đích.
+Run the sample build on JDK 17 and JDK 21 while keeping `release=17`. Try setting `-Djava.release=21` when compiling with a JDK 17 compiler and record the error. Explain the difference between the actual runtime/compiler and the target Java level.
 
-### Bài 4: Kiểm tra mã thoát
+### Exercise 4: Test Exit Codes
 
-Tạm thay `app.mode=production` bằng giá trị sai trong file nguồn của bài thực hành. Chạy `ant clean verify` và xác nhận target `smoke` thất bại do `failonerror="true"`. Khôi phục cấu hình, chạy lại và xác nhận build thành công.
+Temporarily change `app.mode=production` to an invalid value in the exercise source file. Run `ant clean verify` and confirm `smoke` fails because of `failonerror="true"`. Restore the config, rerun, and confirm the build succeeds.
 
-### Bài 5: Rà soát dự án Ant đang bảo trì
+### Exercise 5: Audit an Active Ant Project
 
-Chọn một dự án sử dụng nhiều file XML, `taskdef` hoặc antlib. Lập danh sách task core lỗi thời, custom task và công cụ JDK cũ. Đề xuất cách thay, kiểm tra được bằng test/đầu ra, và ma trận phiên bản Ant/JDK cần có. Không thay task chưa hiểu semantics hoặc chưa xác định đầu ra mong muốn.
+Pick a project using multiple XML files, `taskdef`, or antlibs. Inventory deprecated core tasks, custom tasks, and legacy JDK tools. Propose replacements, test/output checks, and the needed Ant/JDK matrix. Do not replace any task whose semantics or expected output you have not yet verified.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Bảo trì Apache Ant sau một đợt nâng Ant hoặc JDK cần tách hai việc:
+Maintaining Apache Ant after an Ant or JDK upgrade requires separating two efforts:
 
-- **Thay các task deprecated bằng task hiện đại có semantics rõ ràng**, ví dụ `copydir` → `copy`, `copyfile` → `copy`, `deltree` → `delete`, `rename` → `move` và `javadoc2` → `javadoc`.
-- **Kiểm chứng tương thích thật sự của toolchain và artifact**, gồm compiler level, công cụ JDK bị loại, module/API, custom task, clean/incremental build, test và khả năng chạy trên runtime được hỗ trợ.
+- **Replace deprecated tasks with modern tasks that have clear semantics**, such as `copydir` → `copy`, `copyfile` → `copy`, `deltree` → `delete`, `rename` → `move`, and `javadoc2` → `javadoc`.
+- **Verify real toolchain and artifact compatibility**, covering compiler level, removed JDK tools, modules/APIs, custom tasks, clean/incremental builds, tests, and execution on supported runtimes.
 
-Một bản build báo thành công chỉ chứng minh những task đã chạy không báo lỗi. Bảo trì chỉ hoàn tất khi **sản phẩm đầu ra vẫn đúng**, các môi trường cam kết hỗ trợ đã được kiểm tra và các thay đổi hành vi có chủ đích được ghi lại để người sau có thể tiếp tục bảo trì.
+A build reporting success proves only that executed tasks did not error out. Maintenance is complete only when **produced artifacts remain valid**, all committed environments have been tested, and intentional behavior changes are documented for future maintainers.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Ant Manual — Deprecated Tasks](https://ant.apache.org/manual/deprecated.html): danh sách task lỗi thời và hướng thay thế.
-- [Apache Ant — Copy](https://ant.apache.org/manual/Tasks/copy.html): sao chép file/resource, `fileset`, mtime và filter.
-- [Apache Ant — Delete](https://ant.apache.org/manual/Tasks/delete.html): xóa file hoặc cây thư mục.
-- [Apache Ant — Move](https://ant.apache.org/manual/Tasks/move.html): di chuyển và đổi tên.
-- [Apache Ant — Javac](https://ant.apache.org/manual/Tasks/javac.html): `release`, `source`, `target` và cấu hình compiler.
-- [Apache Ant — Javadoc](https://ant.apache.org/manual/Tasks/javadoc.html): tạo tài liệu API.
-- [Apache Ant — Java](https://ant.apache.org/manual/Tasks/java.html): chạy JVM con, classpath, xử lý exit code.
-- [Apache Ant — Running Ant](https://ant.apache.org/manual/running.html): lệnh Ant và tham số chẩn đoán.
-- [OpenJDK JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): cơ chế `javac --release`.
-- [OpenJDK JEP 313 — Remove the Native-Header Generation Tool](https://openjdk.org/jeps/313): chuyển từ `javah` sang `javac -h`.
-- [OpenJDK JEP 367 — Remove the Pack200 Tools and API](https://openjdk.org/jeps/367): loại bỏ Pack200.
-- [OpenJDK JEP 372 — Remove the Nashorn JavaScript Engine](https://openjdk.org/jeps/372): tác động đến script engine.
-- [OpenJDK JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): những thay đổi trong truy cập API nội bộ của JDK.
+- [Apache Ant Manual — Deprecated Tasks](https://ant.apache.org/manual/deprecated.html): list of deprecated tasks and replacement guidance.
+- [Apache Ant — Copy](https://ant.apache.org/manual/Tasks/copy.html): copying files/resources, `fileset`, mtime, and filters.
+- [Apache Ant — Delete](https://ant.apache.org/manual/Tasks/delete.html): deleting files or directory trees.
+- [Apache Ant — Move](https://ant.apache.org/manual/Tasks/move.html): moving and renaming.
+- [Apache Ant — Javac](https://ant.apache.org/manual/Tasks/javac.html): `release`, `source`, `target`, and compiler options.
+- [Apache Ant — Javadoc](https://ant.apache.org/manual/Tasks/javadoc.html): generating API documentation.
+- [Apache Ant — Java](https://ant.apache.org/manual/Tasks/java.html): running child JVMs, classpaths, and exit code handling.
+- [Apache Ant — Running Ant](https://ant.apache.org/manual/running.html): Ant commands and diagnostic flags.
+- [OpenJDK JEP 247 — Compile for Older Platform Versions](https://openjdk.org/jeps/247): the `javac --release` mechanism.
+- [OpenJDK JEP 313 — Remove the Native-Header Generation Tool](https://openjdk.org/jeps/313): moving from `javah` to `javac -h`.
+- [OpenJDK JEP 367 — Remove the Pack200 Tools and API](https://openjdk.org/jeps/367): Pack200 removal.
+- [OpenJDK JEP 372 — Remove the Nashorn JavaScript Engine](https://openjdk.org/jeps/372): impact on script engines.
+- [OpenJDK JEP 403 — Strongly Encapsulate JDK Internals](https://openjdk.org/jeps/403): changes in accessing JDK internal APIs.

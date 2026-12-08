@@ -1,46 +1,46 @@
-# Calip quay và đường kính của bao lồi
+# Rotating Calipers and Diameter of a Convex Hull
 
-**Đường kính của một tập điểm** trong hình học tính toán là khoảng cách Euclid lớn nhất giữa hai điểm thuộc tập. Với n điểm trong mặt phẳng, cách trực tiếp duyệt mọi cặp để lấy khoảng cách lớn nhất cần O(n²) thời gian. Khi n lớn, ta có thể cải thiện bằng hai ý tưởng quan trọng:
+The **diameter of a point set** in computational geometry is the maximum Euclidean distance between any two points in the set. For n points in the plane, checking every pair directly to find the maximum distance takes O(n²) time. For large n, we can improve this using two key ideas:
 
-1. **Chỉ cần xét các đỉnh của bao lồi (convex hull)**, bởi một cặp điểm xa nhất có thể chọn ở các điểm cực biên.
-2. Trên bao lồi có h đỉnh theo thứ tự ngược chiều kim đồng hồ, dùng kỹ thuật **calip quay (rotating calipers)** để tìm đường kính với **O(h)** thời gian sau khi đã có bao lồi.
+1. **Only convex hull vertices need to be considered**, because a farthest pair can always be chosen among the extreme boundary points.
+2. Given a convex hull of h vertices in counterclockwise order, the **rotating calipers** technique finds the diameter in **O(h)** time once the hull is built.
 
-Bài **“Calip quay và đường kính của bao lồi”** thuộc nhóm **Hình học tính toán** trong Computer Science Algorithms, tập trung vào cơ chế các cặp điểm đối cực (*antipodal pairs*), phép nhân có hướng để xác định đỉnh xa cạnh, cách dịch con trỏ đối cực theo góc quay của cạnh, xử lý cạnh song song và trường hợp diện tích bằng nhau, các cấu hình suy biến và an toàn số nguyên.
+This lesson, **"Rotating Calipers and Diameter of a Convex Hull"**, belongs to **Computational Geometry** in Computer Science Algorithms, focusing on **antipodal pairs**, cross products to measure vertex height from an edge, advancing the opposite pointer monotonically as edges rotate, handling parallel edges and equal-area ties, degenerate configurations, and integer overflow safety.
 
-Phần cuối có chương trình **Java 17+ chạy độc lập**, xây bao lồi bằng **monotone chain**, rồi dùng **rotating calipers** để tính bình phương đường kính. Mã đã được kiểm tra đối chiếu với phép duyệt **tất cả cặp điểm** trên 512 tập con của lưới 3×3, 1.536 biến thể thứ tự/trùng lặp và 5.000 tập điểm sinh bằng seed cố định. Bài sử dụng tọa độ nguyên trong khoảng [−10⁹,10⁹] để mọi phép nhân có hướng và bình phương khoảng cách đều vừa kiểu long.
+The final section provides a **standalone Java 17+ program** that builds the convex hull via **monotone chain** and computes the squared diameter using **rotating calipers**. The code is cross-checked against **all-pairs** brute force across all 512 subsets of a 3×3 grid, 1,536 order/duplicate variants, and 5,000 fixed-seed random point sets. The lesson restricts integer coordinates to [−10⁹,10⁹] so every cross product and squared distance fits in `long`.
 
-## 1. Phát biểu bài toán chính xác
+## 1. Exact Problem Statement
 
-Cho tập hữu hạn các điểm P={p₀,p₁,...,pₙ₋₁} trong mặt phẳng. Mỗi điểm p có tọa độ (x,y). Khoảng cách Euclid giữa hai điểm a,b:
+Given a finite set of points P={p₀,p₁,...,pₙ₋₁} in the plane, where each point p has coordinates (x,y). Euclidean distance between a and b:
 
 ~~~text
 dist(a,b) = sqrt((a.x-b.x)^2 + (a.y-b.y)^2).
 ~~~
 
-Đường kính:
+Diameter:
 
 ~~~text
-diameter(P) = max dist(a,b), với a,b thuộc P.
+diameter(P) = max dist(a,b), over a,b in P.
 
 diameterSquared(P)
     = max [(a.x-b.x)^2 + (a.y-b.y)^2].
 ~~~
 
-Nếu chỉ cần tìm **cặp điểm xa nhất** hoặc so sánh các khoảng cách, ta không cần lấy căn bậc hai: vì sqrt tăng đơn điệu trên số không âm, cặp tối ưu của khoảng cách Euclid cũng tối ưu của **bình phương khoảng cách**.
+If we only need a **farthest pair** or distance comparisons, no square root is required: since `sqrt` is monotonically increasing on non-negative numbers, an optimal pair for Euclidean distance is also optimal for **squared distance**.
 
-Trong chương trình:
+In the program:
 
-- Nếu tập điểm **rỗng**, không có cặp để tối ưu và trả **Optional.empty**.
-- Nếu chỉ có **một điểm phân biệt**, trả chính điểm đó ở hai đầu với khoảng cách bình phương **0**.
-- Điểm trùng nhau được phép xuất hiện trong input, nhưng được loại khi xây bao lồi.
-- Nếu có nhiều cặp cùng khoảng cách tối đa, chọn **cặp theo thứ tự từ điển nhỏ nhất** để kết quả xác định.
-- Mỗi tọa độ nguyên phải nằm trong **[−1.000.000.000,1.000.000.000]**.
+- If the point set is **empty**, no pair exists to optimize and **Optional.empty** is returned.
+- If there is only **one distinct point**, that point is returned at both ends with squared distance **0**.
+- Duplicate points are permitted in input and deduplicated when building the convex hull.
+- If multiple pairs tie for maximum distance, the **lexicographically smallest pair** is chosen for deterministic results.
+- Every integer coordinate must lie in **[−1,000,000,000, 1,000,000,000]**.
 
-Quy ước này được dùng nhất quán từ thuật toán tới code, tránh tranh luận mơ hồ về trường hợp 0 hoặc 1 điểm.
+These conventions are enforced consistently from algorithm to code, avoiding ambiguity on 0- or 1-point inputs.
 
-## 2. Vì sao cách vét cạn O(n²)?
+## 2. Why Is Brute Force O(n²)?
 
-Cách đơn giản thử mọi cặp điểm a,b:
+The straightforward method tests all pairs a, b:
 
 ~~~text
 best = 0
@@ -49,56 +49,56 @@ for i=0..n-1:
         best = max(best, squaredDistance(p[i],p[j]))
 ~~~
 
-Có n(n−1)/2 cặp phân biệt, nên cần **O(n²)** phép tính và O(1) bộ nhớ bổ sung. Với n nhỏ như vài chục điểm, cách này rất hữu ích vì đơn giản và dễ kiểm tra.
+There are n(n−1)/2 distinct pairs, requiring **O(n²)** operations and O(1) extra space. For small n such as dozens of points, this is great for simplicity and verification.
 
-Tuy nhiên, với n=100.000 thì có xấp xỉ 5 tỷ cặp, quá đắt. Tối ưu chính là khai thác **hình dạng hình học của tập điểm** thay vì xét từng cặp tùy ý.
+However, for n=100,000 there are roughly 5 billion pairs, which is far too slow. Optimization exploits the **geometric shape of the point set** instead of testing arbitrary pairs.
 
-Vẫn cần giữ thuật toán vét cạn làm **oracle độc lập** khi kiểm thử cài đặt calip quay: nếu cùng hai phương pháp trả một cặp điểm và bình phương khoảng cách giống nhau cho hàng nghìn tập điểm nhỏ, ta có bằng chứng thực nghiệm tốt về logic của thuật toán mới.
+Still, keep brute force as an **independent oracle** when testing rotating calipers: if both methods return the exact same point pair and squared distance across thousands of small point sets, we gain strong empirical confidence in the calipers logic.
 
-## 3. Bao lồi là gì?
+## 3. What Is a Convex Hull?
 
-**Bao lồi** của tập điểm P là tập lồi nhỏ nhất chứa toàn bộ P. Trong trường hợp có ít nhất ba điểm không thẳng hàng, biên của bao lồi là một đa giác lồi, các đỉnh là những điểm cực biên lấy từ P.
+The **convex hull** of point set P is the smallest convex set containing all of P. When at least three points are non-collinear, the convex hull's boundary is a convex polygon whose vertices are extreme points from P.
 
-Ví dụ gồm:
+Example:
 
 ~~~text
 P = {(0,0), (3,0), (3,2), (0,2), (1,1), (3,0)}.
 
-Bao lồi:
+Convex hull:
 (0,0) -> (3,0) -> (3,2) -> (0,2) -> (0,0).
 
-(1,1) nằm trong hình chữ nhật nên bị bỏ khỏi danh sách đỉnh.
-(3,0) xuất hiện trùng hai lần nên chỉ giữ một lần.
+(1,1) lies inside the rectangle so it is dropped from vertices.
+(3,0) appears twice so it is kept once.
 ~~~
 
-Với một tập điểm hoàn toàn **thẳng hàng**, bao lồi theo nghĩa hình học là **một đoạn thẳng**; chương trình chỉ giữ **hai đầu mút** nếu có ít nhất hai tọa độ phân biệt.
+For a completely **collinear** point set, the convex hull geometrically is a **line segment**; the program retains **only the two extreme endpoints** when at least two distinct coordinates exist.
 
-Chính việc chỉ giữ đỉnh cực biên là cơ sở giảm số lượng ứng viên: mọi điểm ở trong hoặc trên một cạnh đều không cần xét riêng để đạt đường kính tối đa, trừ trường hợp tập chỉ có một điểm duy nhất.
+Retaining only extreme vertices shrinks the candidate pool: interior and edge-interior points never need separate testing to achieve maximum diameter, except when the set has only one distinct point.
 
-## 4. Tại sao đường kính đạt ở các đỉnh bao lồi?
+## 4. Why Is the Diameter Achieved at Convex Hull Vertices?
 
-Xét một điểm x nằm trong bao lồi và một điểm b cố định. Hàm **bình phương khoảng cách** f(x)=|x−b|² là hàm lồi theo tọa độ x.
+Consider a point x inside the convex hull and a fixed point b. The **squared distance** function f(x)=|x−b|² is convex in x.
 
-Nếu x là tổ hợp lồi của các đỉnh v₁,...,vₕ, ta có:
+If x is a convex combination of hull vertices v₁,...,vₕ:
 
 ~~~text
 x = λ₁v₁ + ... + λₕvₕ,
 λₖ>=0, Σλₖ=1.
 ~~~
 
-Theo tính lồi (hoặc bất đẳng thức tam giác và tính chất cực đại), có ít nhất một đỉnh vₖ không gần b hơn x:
+By convexity (or the triangle inequality and maximum principle), at least one vertex vₖ is no closer to b than x:
 
 ~~~text
 |x-b| <= max_k |v_k-b|.
 ~~~
 
-Thay x bằng một đỉnh không làm giảm khoảng cách. Sau đó có thể áp dụng lập luận tương tự cho b để thay b bằng một đỉnh khác. Do đó **một cặp điểm xa nhất có thể được chọn trong các đỉnh của bao lồi**.
+Replacing x with a hull vertex never decreases distance. Applying the same argument to b replaces b with a hull vertex as well. Thus **a farthest pair can always be chosen among the vertices of the convex hull**.
 
-Đây là lập luận tồn tại, không nói mọi cặp đỉnh đều xa nhất. Cũng không có nghĩa chỉ cần lấy hai đỉnh có độ chênh x lớn nhất: một cặp tạo đường chéo có thể xa hơn các cặp theo riêng từng trục.
+This is an existence statement, not a claim that every vertex pair is farthest. Nor does it mean picking the two vertices with maximum x-difference suffices: a diagonal pair can be longer than axis-aligned spans.
 
-## 5. Hướng quay và tích có hướng
+## 5. Orientation and Cross Product
 
-Với ba điểm a,b,c, định nghĩa **tích có hướng trong mặt phẳng**:
+For three points a, b, c, define the **2D cross product**:
 
 ~~~text
 cross(a,b,c)
@@ -106,54 +106,54 @@ cross(a,b,c)
       - (b.y-a.y)*(c.x-a.x).
 ~~~
 
-Giá trị này bằng **hai lần diện tích có hướng** của tam giác a,b,c.
+This value equals **twice the signed area** of triangle a, b, c.
 
-- cross(a,b,c)>0: c nằm bên **trái** hướng từ a đến b, ba điểm quay **ngược chiều kim đồng hồ (CCW)**.
-- cross(a,b,c)<0: c nằm bên **phải**, quay theo chiều kim đồng hồ.
-- cross(a,b,c)=0: a,b,c **thẳng hàng**.
+- cross(a,b,c)>0: c lies to the **left** of direction a→b, turning **counterclockwise (CCW)**.
+- cross(a,b,c)<0: c lies to the **right**, turning clockwise.
+- cross(a,b,c)=0: a, b, c are **collinear**.
 
-Độ lớn |cross| cho biết diện tích hình bình hành tạo bởi hai vector. Khi cạnh a→b được giữ cố định, độ lớn này tỷ lệ với **khoảng cách vuông góc từ c đến đường thẳng qua cạnh**, vì chiều dài cạnh là một hằng số.
+Magnitude |cross| gives the area of the parallelogram spanned by the two vectors. When edge a→b is fixed, this magnitude is proportional to the **perpendicular distance from c to the edge's line**, since edge length is constant.
 
-Với đa giác lồi được liệt kê **CCW**, tất cả đỉnh nằm bên trái hoặc trên đường thẳng chứa mỗi cạnh có hướng, nên **cross(a,b,c)≥0** khi a,b là hai đỉnh kề theo hướng CCW. Do đó trong calip quay ta có thể so **cross trực tiếp** mà không cần lấy trị tuyệt đối.
+For a **CCW** convex polygon, every vertex lies on or to the left of each directed edge, so **cross(a,b,c)≥0** when a, b are consecutive CCW vertices. Thus rotating calipers can compare **cross values directly** without taking absolute values.
 
-## 6. Xây bao lồi bằng monotone chain
+## 6. Building the Convex Hull via Monotone Chain
 
-Một cách cài đặt bao lồi phổ biến là **Andrew’s monotone chain**:
+A common convex hull algorithm is **Andrew's monotone chain**:
 
-1. Sắp điểm theo thứ tự từ điển **x tăng, nếu bằng x thì y tăng**.
-2. Xóa tọa độ trùng.
-3. Quét trái qua phải để xây **lower hull**. Mỗi khi ba điểm cuối không tạo góc trái nghiêm ngặt (cross≤0), bỏ điểm ở giữa.
-4. Quét ngược phải qua trái để xây **upper hull**, dùng cùng điều kiện cross≤0.
-5. Bỏ điểm cuối bị lặp ở hai chuỗi rồi ghép lower+upper.
+1. Sort points lexicographically: **ascending x, breaking ties by ascending y**.
+2. Remove duplicate coordinates.
+3. Scan left to right to build the **lower hull**. Whenever the last three points do not make a strict left turn (cross≤0), pop the middle point.
+4. Scan right to left to build the **upper hull**, using the same `cross≤0` rule.
+5. Remove the duplicated endpoint at the end of each chain and concatenate lower+upper.
 
-Pseudo-code phần lower:
+Lower-hull pseudocode:
 
 ~~~text
 lower = []
-for p theo thứ tự x,y tăng:
+for p in ascending (x,y):
     while lower.size >= 2
           and cross(lower[-2], lower[-1], p) <= 0:
         pop lower[-1]
     push p
 ~~~
 
-Upper tương tự nhưng quét theo thứ tự ngược. Khi ghép kết quả, với ít nhất ba điểm không thẳng hàng, ta có các đỉnh theo **thứ tự CCW**, không lặp điểm đầu ở cuối.
+Upper is symmetric in reverse order. Concatenating gives vertices in **CCW order** without repeating the start vertex at the end whenever at least three points are non-collinear.
 
-Cả hai lần quét đều O(n), vì mỗi điểm được thêm một lần và loại nhiều nhất một lần trong một stack. Bước **sắp xếp O(n log n)** chi phối tổng thời gian.
+Both scans take O(n) because each point is added once and popped at most once per stack. The **O(n log n) sort** dominates total runtime.
 
-## 7. Vì sao điều kiện cross≤0 quan trọng?
+## 7. Why Does the Condition cross≤0 Matter?
 
-Trong monotone chain, khi có ba điểm a,b,c liên tiếp mà cross(a,b,c)<0, đường đi đang rẽ sang phải, không phù hợp với phần đang xây của bao lồi. Bỏ b là cần thiết.
+In monotone chain, when three consecutive points a, b, c give cross(a,b,c)<0, the path turns right, violating convexity of the hull under construction. Dropping b is required.
 
-Khi cross=0, ba điểm thẳng hàng. Nếu giữ mọi điểm thẳng hàng trên cạnh, kết quả có thể chứa nhiều đỉnh liên tiếp tạo cross=0. Thuật toán calip quay đơn giản trong bài dựa trên đa giác lồi có **các bước rẽ trái nghiêm ngặt**, nên ta chọn xóa **điểm nằm giữa** khi cross=0.
+When cross=0, three points are collinear. Keeping intermediate collinear edge points can leave consecutive edges with cross=0. Simple rotating calipers here assumes a convex polygon with **strict left turns**, so we drop the **middle point** when cross=0.
 
-Ví dụ:
+Example:
 
 ~~~text
 P = {(-3,-3),(-1,-1),(0,0),(5,5)}.
 ~~~
 
-Tất cả thẳng hàng. Hull chỉ còn **(-3,-3) và (5,5)**. Bình phương đường kính:
+All are collinear. The hull becomes **(-3,-3) and (5,5)**. Squared diameter:
 
 ~~~text
 (5-(-3))^2 + (5-(-3))^2
@@ -161,47 +161,47 @@ Tất cả thẳng hàng. Hull chỉ còn **(-3,-3) và (5,5)**. Bình phương 
 = 128.
 ~~~
 
-Nếu chỉ kiểm tra cross<0 thay vì cross≤0, nhiều điểm thẳng hàng nằm trên cạnh còn lại; về lý thuyết vẫn có thể tìm đường kính bằng phiên bản calip phù hợp, nhưng phải xử lý các cạnh zero-angle khác. Bản code hiện tại cố ý giữ hull **không có các điểm thẳng hàng trung gian**.
+Checking `cross<0` instead of `cross≤0` retains intermediate collinear edge points; while modified calipers can handle zero-angle edges, they require extra plateau logic. This code intentionally keeps the hull **free of intermediate collinear vertices**.
 
-## 8. Cặp điểm đối cực (antipodal pair)
+## 8. Antipodal Pairs
 
-Khi hình dung một đa giác lồi bị kẹp giữa **hai đường thẳng song song**, ta có thể quay hai đường thẳng kẹp quanh đa giác. Các điểm tiếp xúc với hai đường thẳng là những **điểm cực biên theo hai hướng đối nhau**, dẫn đến khái niệm cặp điểm **đối cực**.
+Imagine clamping a convex polygon between **two parallel supporting lines** and rotating both lines around the polygon. The contact points on opposite lines are **extreme points in opposite directions**, called an **antipodal pair**.
 
-Một định lý nền tảng của rotating calipers: **cặp đỉnh tạo đường kính của đa giác lồi là một cặp đối cực**, tức tồn tại các đường đỡ song song của bao lồi tiếp xúc với hai đỉnh đó.
+A foundational theorem of rotating calipers: **a diameter pair of a convex polygon is an antipodal pair**, meaning parallel supporting lines of the hull touch both vertices.
 
-Không nhất thiết phải sinh toàn bộ cặp đỉnh. Khi cố định một cạnh có hướng, ta tìm đỉnh đối diện có **độ cao vuông góc lớn nhất** so với đường thẳng chứa cạnh. Khi cạnh quay dần quanh bao lồi, đỉnh ở phía đối diện chỉ cần dịch tiếp **theo chiều CCW**, không phải quay lại đầu cho mỗi cạnh.
+We do not need to test all vertex pairs. Fixing a directed edge, we find the opposite vertex with **maximum perpendicular height** from the edge's line. As the edge advances around the hull, the opposite vertex only advances **CCW** without ever resetting to the beginning for each edge.
 
-Đây là trực giác hình học khiến hai con trỏ i và j cho tổng O(h) bước trên hull, khác O(h²) của việc thử mọi cặp đỉnh.
+That geometric monotonicity is why the two pointers i and j take O(h) total steps on the hull instead of O(h²).
 
-## 9. Từ độ cao tới so sánh cross
+## 9. From Height to Cross-Product Comparison
 
-Với cạnh e=(H[i],H[i+1]) của hull CCW, và một đỉnh H[j] ở phía đối diện, độ cao từ H[j] xuống đường thẳng của e bằng:
+For edge e=(H[i],H[i+1]) of a CCW hull and an opposite vertex H[j], the perpendicular height from H[j] to e's line is:
 
 ~~~text
 height(j) = cross(H[i],H[i+1],H[j])
             / length(H[i],H[i+1]).
 ~~~
 
-Vì cạnh e đang cố định, mẫu số không thay đổi. Do đó:
+With edge e fixed, the denominator is constant. Hence:
 
 ~~~text
 height(nextJ)>height(j)
-tương đương
+is equivalent to
 cross(H[i],H[i+1],H[nextJ])
   > cross(H[i],H[i+1],H[j]).
 ~~~
 
-Không cần phép chia, căn bậc hai hay số thực. Mã so **hai giá trị long chính xác**.
+No division, square root, or floating-point numbers are needed. The code compares **two exact `long` values**.
 
-Điều kiện chọn **dấu >** là chủ ý: chỉ tăng j khi đỉnh kế có **độ cao lớn hơn**. Nếu độ cao bằng nhau, hai đỉnh có thể là hai điểm chạm của một cạnh trên đường đỡ song song; phải xét cả hai như ứng viên thay vì lặng lẽ bỏ một.
+Using **strict `>`** is intentional: advance j only when the next vertex has **strictly greater height**. When heights are equal, two adjacent vertices form a parallel edge touching the opposite supporting line; both must be tested as candidates rather than silently skipping one.
 
-## 10. Công thức hai con trỏ quay
+## 10. Rotating Two-Pointer Formula
 
-Giả sử hull H có h≥3 đỉnh theo CCW, không có điểm trung gian thẳng hàng; sử dụng chỉ số modulo h.
+Assume hull H has h≥3 vertices in CCW order with no intermediate collinear points; indices are taken modulo h.
 
 ~~~text
 j = 1
-best = chưa có cặp
+best = none
 
 for i = 0..h-1:
     nextI = (i+1) % h
@@ -210,39 +210,39 @@ for i = 0..h-1:
           > cross(H[i],H[nextI],H[j]):
         j = (j+1) % h
 
-    xét cặp (H[i],H[j])
-    xét cặp (H[nextI],H[j])
+    consider pair (H[i],H[j])
+    consider pair (H[nextI],H[j])
 
     nextJ = (j+1)%h
     if cross(edge, H[nextJ]) == cross(edge, H[j]):
-        xét cặp (H[i],H[nextJ])
-        xét cặp (H[nextI],H[nextJ])
+        consider pair (H[i],H[nextJ])
+        consider pair (H[nextI],H[nextJ])
 ~~~
 
-Ở mỗi cạnh, j dừng tại một đỉnh có độ cao cực đại theo hướng cạnh hiện tại. Bởi đa giác lồi và cạnh lần lượt quay theo một chiều, j có thể tiếp tục tiến từ vị trí đạt được trước đó. **Không được đặt lại j=0 ở mọi i** nếu muốn giữ O(h).
+At each edge, j stops at a vertex achieving maximum height for the current edge direction. Because the polygon is convex and edges rotate monotonically, j resumes from its previous position. **Never reset j=0 on each i** if you want O(h).
 
-Hàm chọn cặp luôn so **bình phương khoảng cách**. Ứng viên có giá trị lớn hơn thay thế best; nếu bằng nhau, dùng quy tắc phá hòa theo thứ tự từ điển để kết quả tái hiện được.
+The candidate selection function always compares **squared distances**. A strictly larger distance replaces `best`; on ties, a lexicographical tie-breaker ensures deterministic output.
 
-## 11. Vì sao xét cả i và i+1?
+## 11. Why Check Both i and i+1?
 
-Một cạnh hiện tại e có **hai đầu** là H[i] và H[i+1]. Đỉnh đối diện j đạt cực đại cross so với đường thẳng chứa cạnh.
+The current edge e has **two endpoints**: H[i] and H[i+1]. The opposite vertex j maximizes cross relative to e's line.
 
-Cặp đường đỡ song song có thể đi qua một **đỉnh** ở phía đối diện và một **cạnh** ở phía này. Nếu cặp tạo đường kính gắn với đầu **i+1** thay vì i, chỉ thử (H[i],H[j]) sẽ có nguy cơ không nhận diện đúng sự kiện đối cực trong cách duyệt hiện tại.
+A pair of parallel supporting lines can pass through one **vertex** on one side and an **edge** on the other. If the diameter pair involves endpoint **i+1** rather than i, checking only `(H[i],H[j])` could miss that antipodal configuration in this traversal scheme.
 
-Vì vậy mỗi lần xác định đỉnh đối diện, bản code xét cả:
+Hence whenever the opposite vertex is located, the code checks both:
 
 ~~~text
 (H[i], H[j])
 (H[i+1], H[j])
 ~~~
 
-Chi phí thêm vẫn O(1) cho mỗi cạnh. Trong nhiều cách trình bày calipers có thể chỉ xét một số cặp trên điều kiện bất biến khác, nhưng việc xét hai đầu mút ở đây giúp mô tả đối cực và tránh lỗi bỏ ứng viên quan trọng.
+The extra cost is still O(1) per edge. Some calipers formulations test different subsets under different loop invariants, whereas testing both endpoints here keeps antipodal coverage simple and prevents missed candidates.
 
-## 12. Diện tích bằng nhau và các cạnh song song
+## 12. Equal Areas and Parallel Edges
 
-Đây là một tình huống dễ gây lỗi. Giả sử cạnh e ở đáy của hình chữ nhật. Hai đỉnh ở cạnh trên có cùng độ cao so với đường thẳng chứa e.
+This is an easy source of bugs. Suppose edge e is the bottom edge of a rectangle. Both vertices along the top edge share the same height above e's line.
 
-Ví dụ hình chữ nhật:
+Rectangle example:
 
 ~~~text
 H[0]=(0,0)
@@ -250,29 +250,29 @@ H[1]=(3,0)
 H[2]=(3,2)
 H[3]=(0,2)
 
-Cạnh e = H[0] -> H[1].
+Edge e = H[0] -> H[1].
 
 cross(H[0],H[1],H[2]) = 6.
 cross(H[0],H[1],H[3]) = 6.
 ~~~
 
-Nếu j đã tới H[2], H[3] là đỉnh kế có **diện tích bằng nhau**, chứ không lớn hơn. Vì vậy vòng while dùng dấu > dừng lại, nhưng nhánh **tie** vẫn thử H[3].
+Once j reaches H[2], H[3] has **equal area**, not strictly greater. The strict `>` `while` loop stops, while the **tie** branch still tests H[3].
 
-Hai đường chéo đều có bình phương khoảng cách **3²+2²=13**. Bản code chọn cặp với thứ tự từ điển nhỏ nhất: **(0,0) và (3,2)**.
+Both diagonals have squared distance **3²+2²=13**. The code selects the lexicographically smallest pair: **(0,0) and (3,2)**.
 
-Trên bao lồi không có ba đỉnh liên tiếp thẳng hàng, tập đỉnh có độ cao cực đại đối với một cạnh có thể gồm một đỉnh, hoặc **hai đỉnh kề nhau** tạo thành một cạnh song song. Do đó thử j và j+1 ở trường hợp bằng nhau là đủ cho plateau này.
+On a convex hull with no three consecutive collinear vertices, the set of vertices maximizing height for a given edge is either a single vertex or **two adjacent vertices** forming a parallel edge. Thus checking j and j+1 on equality handles the entire plateau.
 
-## 13. Chạy tay hình chữ nhật
+## 13. Hand Trace on a Rectangle
 
-Input gồm các điểm:
+Input points:
 
 ~~~text
 (0,0), (3,0), (3,2), (0,2),
-(1,1) là điểm trong,
-(3,0) được nhập trùng.
+(1,1) interior point,
+(3,0) duplicate.
 ~~~
 
-Sau lọc và monotone chain:
+After deduplication and monotone chain:
 
 ~~~text
 Hull CCW = [
@@ -283,57 +283,57 @@ Hull CCW = [
 ].
 ~~~
 
-Xét cạnh đáy:
+Inspect bottom edge:
 
 ~~~text
 e = (0,0)->(3,0).
-Cross với (3,0) = 0.
-Cross với (3,2) = 6.
-Cross với (0,2) = 6.
+Cross with (3,0) = 0.
+Cross with (3,2) = 6.
+Cross with (0,2) = 6.
 ~~~
 
-Con trỏ j tiến tới (3,2). Cạnh trên có độ cao bằng nhau nên nhánh tie còn xét (0,2). Ta cập nhật các khoảng cách bình phương.
+Pointer j advances to (3,2). Since the top edge has equal height, the tie branch also tests (0,2). Squared distances are updated.
 
-Hai đường chéo:
+Two diagonals:
 
 ~~~text
 dist²((0,0),(3,2)) = 3²+2² = 13.
 dist²((3,0),(0,2)) = (-3)²+2² = 13.
 ~~~
 
-Hai cạnh dài có bình phương 9, các cạnh ngắn có bình phương 4. Do đó đường kính có bình phương **13**, độ dài thực là sqrt(13), khoảng 3,60555. Chương trình trả chính xác 13, không dùng double để quyết định cặp tối ưu.
+Long sides have squared length 9; short sides have squared length 4. Thus squared diameter is **13**, and true length is sqrt(13) ≈ 3.60555. The program returns exact 13 without using `double` to choose the optimal pair.
 
-## 14. Chứng minh vì sao các cặp đối cực đủ để tìm đường kính
+## 14. Proof That Antipodal Pairs Suffice for Diameter
 
-Gọi a,b là một cặp điểm trên đa giác lồi làm cực đại khoảng cách. Xét các đường đỡ đi qua a và b theo hai hướng đối nhau, vuông góc với vector nối a,b.
+Let a, b be a pair of points on the convex polygon maximizing distance. Construct lines through a and b perpendicular to segment ab.
 
-Nếu tồn tại điểm khác nằm vượt đường đỡ ở phía ngoài gần a theo chiều ra xa b, khi đó khoảng cách của nó tới b sẽ lớn hơn khoảng cách a–b, mâu thuẫn với tính tối ưu. Tương tự ở b. Vì thế tồn tại **hai đường đỡ song song** chạm đa giác tại a và b: chúng là cặp **đối cực**.
+If another point lay strictly past a's line away from b, its distance to b would exceed |a−b|, contradicting optimality. Symmetrically at b. Therefore **two parallel supporting lines** touch the polygon at a and b: they form an **antipodal pair**.
 
-Khi xoay cặp đường đỡ quanh đa giác, các điểm tiếp xúc thay đổi tại các góc tương ứng với cạnh. Mỗi lần có một cạnh làm đường đỡ, ta có thể chọn đỉnh/cạnh đối diện cực đại diện tích (độ cao). Vì vậy các sự kiện calipers khi quét hết các cạnh sẽ bao phủ những cặp đối cực cần thiết để đạt đường kính.
+As the pair of parallel supporting lines rotates around the polygon, contact pairs change at edge-angle transitions. Each time an edge aligns with a supporting line, the opposite supporting line touches a vertex (or parallel edge) maximizing cross (height). Thus scanning every edge's calipers events visits all necessary antipodal pairs containing the diameter.
 
-Trong trường hợp một đường đỡ chạm **một cạnh** thay vì một đỉnh, cần xét cả hai đầu mút; trường hợp hai đỉnh phía đối diện cùng độ cao phải xét nhánh tie. Đó là lý do bản pseudo-code không chỉ cập nhật một cặp tại mỗi cạnh.
+When a supporting line touches **an edge** rather than a single vertex, checking both endpoints covers it; when the opposite supporting line touches a parallel edge, the equal-area branch covers it. That is why the pseudocode evaluates more than a single pair per edge.
 
-## 15. Chứng minh con trỏ j quay tổng O(h)
+## 15. Proof That Pointer j Moves O(h) Total Steps
 
-Với một cạnh cố định của đa giác lồi CCW, diện tích có hướng của tam giác tạo bởi cạnh ấy và các đỉnh còn lại **tăng dần rồi giảm dần** theo trình tự đi quanh đa giác, nếu hiểu vùng có cùng độ cao là plateau gồm tối đa hai đỉnh kề nhau sau khi bỏ các điểm thẳng hàng trung gian.
+For a fixed edge of a CCW convex polygon, the signed triangle area formed with remaining vertices **increases then decreases** unimodally around the polygon, where any plateau of maximum height consists of at most two adjacent vertices after dropping intermediate collinear points.
 
-Khi cạnh hỗ trợ xoay từ H[i]→H[i+1] tới H[i+1]→H[i+2], hướng pháp tuyến ngoài của cạnh cũng quay theo một chiều. Đỉnh cực đại của **hàm tuyến tính theo pháp tuyến** (support function) vì thế thay đổi theo **thứ tự tuần hoàn**, không phải quay ngược tùy ý.
+As the supporting edge rotates from H[i]→H[i+1] to H[i+1]→H[i+2], its outward normal rotates monotonically in one direction. The vertex maximizing the **linear support function** along that normal therefore advances **monotonically in cyclic order**, never jumping backward arbitrarily.
 
-Do đó, nếu giữ j từ cạnh trước và chỉ tăng khi cross của đỉnh tiếp theo **lớn hơn**, j sẽ gặp vị trí cực đại tương ứng của cạnh mới. Trên toàn bộ một vòng quay của các cạnh, j đi qua mỗi đỉnh tối đa một số lần hằng số, nên tổng số lần tăng **O(h)**.
+Hence keeping j from the previous edge and advancing only while the next vertex's cross is **strictly larger** moves j directly to the maximum for the new edge. Over one full revolution of edges, j advances through each vertex at most a constant number of times, totaling **O(h)** increments.
 
-Mỗi lần i tăng đúng một đơn vị, chạy h bước; ngoài vòng while, chỉ có O(1) phép cross và so khoảng cách. Tổng chi phí calipers là **O(h)**.
+Outer index i increments once per step for h iterations; outside the `while` loop, only O(1) cross and distance checks execute. Total calipers work is **O(h)**.
 
-Phân tích này dựa vào **tính lồi và thứ tự CCW**. Nếu đưa đa giác lõm hoặc dãy đỉnh xáo trộn vào vòng calipers, hàm diện tích không còn dạng đơn đỉnh cần thiết và kết quả/cận thời gian không được bảo đảm.
+This analysis relies on **convexity and CCW order**. Passing a concave polygon or scrambled vertex order breaks unimodality, invalidating both correctness and the time bound.
 
-## 16. Tại sao không dùng căn bậc hai để so cặp?
+## 16. Why Avoid Square Roots When Comparing Pairs?
 
-Cần cực đại:
+We want to maximize:
 
 ~~~text
 dist(a,b) = sqrt(dx²+dy²).
 ~~~
 
-Vì sqrt tăng trên [0,+∞), cực đại của dist và của **distSquared** là cùng cặp. Vì vậy mã so:
+Because `sqrt` is strictly increasing on [0,+∞), the maximizer of `dist` and **`distSquared`** is the exact same pair. So the code compares:
 
 ~~~text
 dx = a.x-b.x.
@@ -341,24 +341,24 @@ dy = a.y-b.y.
 d² = dx*dx + dy*dy.
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Không cần Math.sqrt ở mỗi lần so.
-- Không có việc hai khoảng cách nguyên khác nhau bị **làm tròn thành cùng một double**.
-- Có thể kiểm tra chính xác tie khi bình phương khoảng cách bằng nhau.
-- Cấu trúc Diameter lưu **long distanceSquared** phù hợp bài toán tối ưu.
+- No `Math.sqrt` per comparison.
+- No risk of two distinct integer distances **rounding to the same `double`**.
+- Exact tie detection when squared distances match.
+- `Diameter` stores **`long distanceSquared`**, fitting exact optimization.
 
-Nếu người dùng chỉ cần giá trị khoảng cách thực cuối cùng, có thể lấy Math.sqrt((double) best.distanceSquared) **sau khi đã tìm xong cặp**. Khi đó cần chấp nhận phần biểu diễn số thực làm tròn cho kết quả hiển thị; không dùng nó để quyết định vị trí tối ưu.
+If the caller needs the real floating-point distance at the end, take `Math.sqrt((double) best.distanceSquared)` **after the optimal pair is selected**. Accept floating-point rounding for display only; never use it to pick the pair.
 
-## 17. Kiểm soát tràn số khi tọa độ nguyên lớn
+## 17. Preventing Overflow for Large Integer Coordinates
 
-Trong chương trình, mọi tọa độ thỏa:
+In the program, all coordinates satisfy:
 
 ~~~text
 -1_000_000_000 <= x,y <= 1_000_000_000.
 ~~~
 
-Do đó:
+Therefore:
 
 ~~~text
 |dx| <= 2_000_000_000.
@@ -369,9 +369,9 @@ dx² + dy² <= 8_000_000_000_000_000_000
              = 9_223_372_036_854_775_807.
 ~~~
 
-Từng tích trong phép cross có trị tuyệt đối tối đa **4·10^18**; hiệu của hai tích có trị tuyệt đối không quá **8·10^18**, cũng nhỏ hơn Long.MAX_VALUE. Vì vậy tất cả phép cross và dist² trong code đều an toàn trên **long**, kể cả điểm ở bốn góc của hình vuông có biên ±10^9.
+Each product in `cross` has magnitude at most **4·10^18**; subtracting two products has magnitude at most **8·10^18**, also strictly under `Long.MAX_VALUE`. Thus all `cross` and `dist²` operations in the code are safe in **`long`**, even for corners of the square at ±10^9.
 
-Ví dụ đường chéo từ (−10^9,−10^9) tới (10^9,10^9) có:
+For example, the diagonal from (−10^9,−10^9) to (10^9,10^9) has:
 
 ~~~text
 dx=2_000_000_000.
@@ -380,39 +380,39 @@ d²=4·10^18+4·10^18
   =8_000_000_000_000_000_000.
 ~~~
 
-**Không đổi phép tính trên long về int**. Giá trị 8·10^18 không thể biểu diễn bằng int. Nếu đầu bài cho tọa độ long **bất kỳ** tới ±9·10^18, ngay cả hiệu hai tọa độ cũng có thể tràn long; khi đó cần BigInteger hoặc một cách hình học số nguyên có độ rộng đủ lớn, không được sử dụng bản cài này như thể không có giới hạn.
+**Never downgrade `long` calculations to `int`.** 8·10^18 cannot fit in `int`. If a problem allows arbitrary `long` coordinates up to ±9·10^18, even coordinate differences can overflow `long`; in that case use `BigInteger` or wider integer arithmetic rather than reusing this bounded implementation unchecked.
 
-## 18. Cách phá hòa để có một đáp án duy nhất
+## 18. Tie-Breaking for a Unique Deterministic Answer
 
-Một hình chữ nhật có hai đường chéo cùng độ dài. Một đa giác đều có thể có nhiều cặp đỉnh đối diện cùng đường kính.
+A rectangle has two diagonals of equal length. A regular polygon has many antipodal diameter pairs.
 
-Nếu bài chỉ hỏi giá trị lớn nhất, mọi cặp xa nhất đều là đáp án. Nhưng để tiện kiểm thử và tái hiện, bản Java quy định:
+If a problem asks only for the maximum distance value, any farthest pair is valid. For testability and reproducibility, the Java code enforces:
 
-1. Trong mỗi cặp, sắp hai điểm **theo x tăng rồi y tăng**.
-2. Chọn cặp có **distanceSquared lớn hơn**.
-3. Nếu distanceSquared bằng nhau, chọn cặp có thứ tự từ điển **nhỏ nhất** khi so first rồi second.
+1. Within each pair, order the two points by **ascending x then ascending y**.
+2. Prefer the pair with **larger `distanceSquared`**.
+3. On equal `distanceSquared`, prefer the **lexicographically smallest** pair comparing `first` then `second`.
 
 ~~~text
-Đường chéo rectangle:
-((0,0),(3,2)) có d²=13.
-((0,2),(3,0)) cũng d²=13.
+Rectangle diagonals:
+((0,0),(3,2)) has d²=13.
+((0,2),(3,0)) also has d²=13.
 
-Cặp được chọn: ((0,0),(3,2)).
+Selected pair: ((0,0),(3,2)).
 ~~~
 
-Điều này không làm thay đổi độ phức tạp: mỗi lần cập nhật ứng viên chỉ cần so vài số nguyên O(1). Quy tắc tie càng hữu ích khi oracle vét cạn và calipers được kiểm tra **bằng cả cặp điểm**, chứ không chỉ bằng khoảng cách.
+This does not change asymptotic complexity: each candidate update compares a constant number of integers in O(1). Deterministic tie-breaking is especially handy when checking both brute force and calipers **by full point pair**, not just distance.
 
-## 19. Tập rỗng, một điểm, hai điểm và thẳng hàng
+## 19. Empty, Single-Point, Two-Point, and Collinear Sets
 
-Không nên đưa mọi trường hợp vào vòng calipers h≥3.
+Do not push every input into the h≥3 calipers loop.
 
-**Không điểm:** không xác định khoảng cách lớn nhất giữa hai điểm. Chương trình trả Optional.empty, không giả vờ có hai điểm (0,0).
+**Zero points:** maximum distance between two points is undefined. Return `Optional.empty` rather than fabricating (0,0).
 
-**Một điểm phân biệt:** chỉ có một vị trí. Quy ước trả cặp (p,p) với distanceSquared=0. Nếu input có nhiều bản sao cùng tọa độ, sau khử trùng vẫn là một điểm.
+**One distinct point:** only one position exists. By convention return `(p,p)` with `distanceSquared=0`. Multiple duplicate copies of the same point collapse to one point.
 
-**Hai điểm phân biệt:** đường kính là khoảng cách giữa chúng. Không cần tính cross với ba đỉnh.
+**Two distinct points:** diameter is the distance between them. No three-vertex cross check is needed.
 
-**Tất cả điểm thẳng hàng:** monotone chain loại các điểm giữa, hull chỉ gồm hai đầu mút. Ví dụ:
+**All points collinear:** monotone chain drops middle points, leaving only the two endpoints. Example:
 
 ~~~text
 (-3,-3), (-1,-1), (0,0), (5,5).
@@ -420,24 +420,24 @@ Hull=[(-3,-3),(5,5)].
 Diameter² = 128.
 ~~~
 
-**Điểm lặp, điểm nội bộ, điểm trên cạnh:** khử trùng hoặc loại khỏi hull. Việc loại này không làm mất một cặp có thể đạt đường kính cao hơn cặp đỉnh cực biên.
+**Duplicates, interior points, edge-interior points:** deduplicated or dropped from the hull. Dropping them never loses a pair achieving a larger diameter than extreme vertices.
 
-## 20. Mã Java 17+ chạy độc lập
+## 20. Standalone Java 17+ Implementation
 
-Chương trình **RotatingCalipersDiameter.java** dùng Java record cho Point và Diameter, List và Optional. API chính:
+The program **RotatingCalipersDiameter.java** uses Java records for `Point` and `Diameter`, `List`, and `Optional`. Main API:
 
-- **convexHull(input):** trả List<Point> bất biến, gồm các đỉnh CCW của bao lồi, không lặp điểm đầu ở cuối, không giữ điểm thẳng hàng trung gian.
-- **diameter(input):** trả Optional<Diameter>. Với input rỗng trả empty; với một điểm trả cặp trùng; với ≥2 điểm tìm cặp xa nhất bằng calipers sau convexHull.
-- **cross:** dấu và diện tích có hướng trong long.
-- **squaredDistance:** bình phương khoảng cách nguyên chính xác trong long với miền tọa độ đã chốt.
-- **choose:** chọn ứng viên có d² lớn hơn, phá hòa theo thứ tự từ điển.
-- **bruteDiameter:** oracle độc lập duyệt mọi cặp từ input gốc.
-- **validateHull:** xác nhận hull có hướng CCW nghiêm ngặt và mọi điểm đầu vào nằm bên trong hoặc trên biên từng cạnh; xử lý riêng hull có 0,1,2 đỉnh.
-- **verify:** 512 tập con của lưới 3×3, biến thể đảo input/trùng điểm, 5.000 bộ random với seed, tọa độ giới hạn và input không hợp lệ.
+- **`convexHull(input)`:** returns immutable `List<Point>` of CCW hull vertices, without repeating the start vertex at the end or keeping intermediate collinear points.
+- **`diameter(input)`:** returns `Optional<Diameter>`. Empty input yields empty; one point yields a self-pair; ≥2 points find the farthest pair via calipers after `convexHull`.
+- **`cross`:** signed cross product in `long`.
+- **`squaredDistance`:** exact integer squared distance in `long` within the bounded coordinate domain.
+- **`choose`:** selects the candidate with larger d², breaking ties lexicographically.
+- **`bruteDiameter`:** independent oracle checking all pairs from original input.
+- **`validateHull`:** checks strict CCW hull orientation and that every input point lies inside or on every edge; handles 0, 1, and 2 vertices separately.
+- **`verify`:** tests 512 subsets of a 3×3 grid, order-reversal/duplicate variants, 5,000 seeded random sets, boundary coordinates, and invalid inputs.
 
-Hàm Point kiểm tra mỗi tọa độ thuộc [−10^9,10^9] ngay khi tạo. Nếu null list/null point, thuật toán chủ động ném IllegalArgumentException. Kết quả chứa các Point bất biến và một giá trị long bình phương khoảng cách.
+`Point` validates every coordinate in [−10^9,10^9] upon construction. Null lists or null points throw `IllegalArgumentException`. Output holds immutable `Point`s and a `long` squared distance.
 
-Đây là chương trình **độc lập và hoàn chỉnh**, không chỉ là pseudo-code. Lưu đúng tên file tương ứng public class:
+This is a **complete runnable program**, not pseudocode. Save under the matching public class filename:
 
 ~~~java
 import java.util.*;
@@ -758,14 +758,14 @@ public final class RotatingCalipersDiameter {
     }
 ~~~
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ~~~bash
 javac RotatingCalipersDiameter.java
 java RotatingCalipersDiameter
 ~~~
 
-**Stdout chính xác của phần main sau khi chạy kiểm thử thành công:**
+**Exact stdout of main after passing all tests:**
 
 ~~~text
 Rectangle hull: [Point[x=0, y=0], Point[x=3, y=0], Point[x=3, y=2], Point[x=0, y=2]]
@@ -780,162 +780,162 @@ Seeded random point sets: 5000 PASS
 Hull, overflow-bound and invalid cases: PASS
 ~~~
 
-Ví dụ rectangle đã loại điểm nội bộ và trùng; collinear chỉ còn hai đầu; cực trị tọa độ cho d²=8·10^18 vẫn nằm trong long. Các dòng PASS chỉ in khi toàn bộ test tương ứng đã hoàn tất.
+The rectangle example drops the interior point and duplicate; collinear reduces to two endpoints; coordinate extremes yield d²=8·10^18 fitting inside `long`. PASS lines print only once every test in each group completes.
 
-## 21. Phân tích tổng thời gian và bộ nhớ
+## 21. Total Time and Space Complexity
 
-Gọi n là số điểm input (bao gồm trùng), h là số đỉnh hull sau loại trùng/thẳng hàng.
+Let n be the number of input points (including duplicates) and h be the number of hull vertices after removing duplicates and intermediate collinear points.
 
-| Giai đoạn | Thời gian | Bộ nhớ bổ sung |
+| Stage | Time | Auxiliary Space |
 | --- | --- | --- |
-| Kiểm tra tọa độ và copy input | O(n) | O(n) |
-| Sort theo x/y | O(n log n) | O(n) |
-| Xóa điểm trùng | O(n) | O(n) |
+| Validate coordinates and copy input | O(n) | O(n) |
+| Sort by x/y | O(n log n) | O(n) |
+| Deduplicate points | O(n) | O(n) |
 | Monotone chain (lower+upper) | O(n) | O(n) |
-| Rotating calipers trên h đỉnh | **O(h)** | O(1) ngoài hull |
-| Tổng tìm diameter từ input | **O(n log n)** | **O(n)** |
-| Vét cạn mọi cặp input | O(n²) | O(1) |
+| Rotating calipers on h vertices | **O(h)** | O(1) beyond hull |
+| Total diameter from input | **O(n log n)** | **O(n)** |
+| Brute-force all input pairs | O(n²) | O(1) |
 
-Trong trường hợp h≪n, phần calipers rất rẻ sau khi đã tính hull. Nếu một ứng dụng đã có hull CCW và cần nhiều truy vấn liên quan, có thể tái sử dụng hull thay vì sắp điểm lại.
+When h≪n, calipers is very cheap once the hull is known. If an application already holds a CCW hull and needs repeated geometric queries, it can reuse the hull without re-sorting.
 
-Nếu input chỉ vài điểm, cách vét cạn có thể nhanh và ít phức tạp hơn trong thời gian thực dù có cận O(n²). Cận thời gian tốt hơn không có nghĩa luôn cần triển khai cấu trúc phức tạp cho mọi n.
+If the input has only a few points, brute force can be faster and simpler in wall-clock time despite O(n²). Better asymptotic bounds do not automatically justify complex machinery for tiny n.
 
-## 22. Oracle và bất biến kiểm thử bao lồi
+## 22. Oracle and Convex Hull Invariants
 
-Bộ test không chỉ tự so diameter với một phép đo khác của cùng thuật toán. Nó có một **bruteDiameter độc lập** trên điểm input gốc, thử mọi cặp, không cần hull và không dùng calipers.
+The test suite does not compare diameter against another metric from the same algorithm. It uses an **independent `bruteDiameter`** over the original input points, checking all pairs with no hull and no calipers.
 
-Đồng thời validateHull kiểm tra:
+Simultaneously, `validateHull` checks:
 
-- Mọi đỉnh hull là một điểm có thật trong input.
-- Với hull 0/1 đỉnh, cấu hình input tương ứng thật sự rỗng hoặc tất cả tọa độ bằng nhau.
-- Với hull 2 đỉnh, tất cả điểm input thẳng hàng và nằm giữa hai đầu mút theo thứ tự từ điển.
-- Với hull h≥3, mọi bộ ba đỉnh liên tiếp tạo **cross>0**; hull có hướng CCW nghiêm ngặt.
-- Mọi điểm input nằm bên trái hoặc trên **mọi cạnh CCW** của hull (cross≥0).
+- Every hull vertex is an actual point from input.
+- For 0/1-vertex hulls, input is genuinely empty or all coordinates are equal.
+- For 2-vertex hulls, all input points are collinear and lie between both endpoints in lexicographical order.
+- For h≥3, every three consecutive vertices give **cross>0**; the hull is strictly CCW.
+- Every input point lies to the left of or on **every CCW hull edge** (cross≥0).
 
-Những kiểm tra trên đảm bảo đoạn bao của polygon là lồi và chứa tất cả điểm gốc; kết hợp đỉnh hull thuộc input cho thấy đó chính là bao lồi. Đồng thời, vì oracle duyệt mọi cặp input, lỗi bỏ mất điểm ứng viên sẽ lộ khi calipers trả cặp hoặc khoảng cách sai.
+These invariants ensure the polygon boundary is convex and encloses all input points; combined with vertices belonging to input, that guarantees it is the exact convex hull. Furthermore, because the oracle scans every input pair, dropping a candidate point shows up whenever calipers returns the wrong pair or distance.
 
-Khi so kết quả, bộ kiểm thử so **cả Optional<Diameter>** gồm hai đầu mút theo quy tắc phá hòa và distanceSquared, không chỉ so số d².
+When checking equality, the suite compares **the entire `Optional<Diameter>`** including tie-broken endpoints and `distanceSquared`, not just d².
 
-## 23. Kiểm thử vét cạn 512 tập con lưới 3×3
+## 23. Exhaustive Testing of All 512 Subsets of a 3×3 Grid
 
-Xét lưới tọa độ nguyên:
-
-~~~text
-x ∈ {-1,0,1}.
-y ∈ {-1,0,1}.
-
-Tổng 9 điểm phân biệt.
-~~~
-
-Mỗi điểm được chọn hoặc bỏ, nên có:
+Consider the integer grid:
 
 ~~~text
-2^9 = 512 tập con.
+x in {-1,0,1}.
+y in {-1,0,1}.
+
+Total 9 distinct points.
 ~~~
 
-Mỗi tập con thử ba biến thể:
-
-1. Thứ tự chọn điểm ban đầu.
-2. **Đảo ngược** toàn bộ thứ tự input.
-3. Sau khi đảo, **thêm một bản sao của điểm đầu** nếu danh sách không rỗng.
-
-Tổng:
+Each point is either included or excluded, giving:
 
 ~~~text
-512*3 = 1536 biến thể input.
+2^9 = 512 subsets.
 ~~~
 
-Mọi biến thể đều được chạy validateHull và so **diameter** với bruteDiameter. Tập này bao phủ rỗng, một điểm, hai điểm, nhiều điểm thẳng hàng, tam giác, tứ giác lồi, điểm trong, cạnh song song, cặp đường kính bằng nhau, thứ tự input đảo và điểm lặp.
+Each subset is tested under three variants:
 
-Số 512 là số tập con **không phân biệt thứ tự**; số 1.536 là tổng lần chạy các biến thể có kiểm tra. Không nhân nhầm thành số cấu hình hình học độc lập.
+1. Initial point order.
+2. **Reversed** input order.
+3. After reversing, **appending a duplicate of the first point** if non-empty.
 
-## 24. Kiểm thử 5.000 tập điểm random có seed
-
-Chương trình dùng **Random(4282026L)** tạo 5.000 tập input, mỗi tập có số điểm n ngẫu nhiên từ 0 tới 40. Các dạng được luân phiên:
-
-- Một phần có tọa độ chọn từ các giá trị biên **−10^9, −10^9+1, −1, 0, 1, 10^9−1, 10^9**; giúp thử cross và dist² rất lớn.
-- Một phần tạo các điểm trên đường thẳng y=x, cố ý có cấu hình suy biến.
-- Phần còn lại lấy tọa độ nguyên ngẫu nhiên trong [−1000,1000] để tạo các polygon nhiều góc.
-
-Mỗi tập được kiểm tra **hull CCW/bao chứa toàn bộ input**, sau đó so cặp đường kính từ calipers với kết quả brute-force. Với n≤40, oracle O(n²) còn đủ nhanh; sự độc lập của oracle quan trọng hơn tốc độ.
-
-Bộ test cũng thử riêng input rỗng, một điểm, nhiều bản sao cùng điểm, collinear, bốn góc ±10^9 và đối số không hợp lệ (null list, null point, tọa độ ngoài giới hạn). Toàn bộ các trường hợp này đã trả PASS trong bản chạy Java.
-
-## 25. Sai lầm phổ biến và cách tránh
-
-1. **Duyệt mọi cặp input** rồi gọi đó là rotating calipers: đây vẫn là O(n²), chưa khai thác hình học.
-2. **Không tính bao lồi trước:** điểm nội bộ làm hỏng tính đơn điệu của con trỏ j.
-3. **Đưa hull chưa sắp CCW** vào thuật toán; so cross có thể đổi dấu không kiểm soát.
-4. **Để trùng đỉnh đầu ở cuối hull**, tạo cạnh độ dài 0 làm sai bất biến.
-5. **Giữ nhiều điểm thẳng hàng trung gian** nhưng dùng phiên bản xử lý plateau chỉ dành cho hull nghiêm ngặt.
-6. **Dùng cross<0 thay vì cross≤0** trong monotone chain khi muốn loại các điểm giữa.
-7. **Lấy trị tuyệt đối cross không cần thiết** trên hull CCW, che giấu lỗi hướng polygon.
-8. **Tính cross bằng int** khi tọa độ tới 10^9; phép nhân có thể tràn.
-9. **Tính dx*dx bằng int rồi ép sang long**; đã quá muộn để tránh tràn.
-10. **Dùng long với tọa độ long tùy ý không kiểm chứng cận**, ngay cả phép trừ tọa độ có thể tràn.
-11. **Lấy sqrt trước để so cặp**, gây mất chính xác khi tie hoặc khoảng cách lớn.
-12. **Reset j về 0 ở mỗi cạnh**, có thể biến O(h) thành O(h²).
-13. **Chỉ xét cặp (i,j)**, bỏ các ứng viên gắn với đầu i+1.
-14. **Bỏ nhánh equal-area** khi hai đỉnh phía đối diện có cùng độ cao.
-15. **Dùng điều kiện >= trong while mà không hiểu plateau**; có thể bỏ một ứng viên cần xét.
-16. **Cho j quay vô hạn** nếu không có tính lồi hoặc dữ liệu lẫn điểm sai thứ tự.
-17. **Nhầm cực đại khoảng cách với cực đại diện tích tam giác**; cross chỉ là tín hiệu để tiến j, không phải đại lượng tối ưu cuối.
-18. **Nhầm diameter với chiều rộng tối thiểu**; đây là hai bài calipers khác nhau.
-19. **Cho rằng hai điểm có x xa nhau nhất luôn xa nhất theo Euclid**; đường chéo có thể dài hơn.
-20. **Không xử lý input rỗng, một điểm, hai điểm** trước vòng h≥3.
-21. **Quên điểm trùng hoặc collinear**, gây đỉnh sai/độ dài sai.
-22. **Chỉ so giá trị d² mà bỏ cặp đầu mút** khi test quy tắc tie.
-23. **Không kiểm tra hull chứa tất cả điểm**, có thể tính đúng trên hull sai một cách ngẫu nhiên.
-24. **Thay đổi quy tắc tie mà không đổi oracle**, tạo false alarm trong kiểm thử.
-25. **Nhầm tổng O(h) với O(n)** khi chưa tính chi phí xây hull O(n log n).
-26. **So khoảng cách bằng double** rồi tin rằng hoàn toàn chính xác ở các tọa độ biên.
-27. **Không áp dụng modulo h khi lấy i+1 hoặc j+1**, truy cập vượt mảng.
-28. **Không giới hạn tọa độ**, nhưng vẫn tuyên bố không có overflow.
-
-## 26. Bài tập tự luyện
-
-**Bài 1 — Hull hình chữ nhật:** cho các điểm (0,0),(3,0),(3,2),(0,2),(1,1) và một điểm (3,0) trùng. Dựng hull CCW và tính đường kính bình phương.
-
-**Bài 2 — Cross:** tính cross((0,0),(3,0),(3,2)) và cross((0,0),(3,0),(0,2)). Vì sao cả hai bằng 6 và liên quan đến nhánh tie?
-
-**Bài 3 — Cặp xa nhất:** chứng minh điểm cực đại của khoảng cách tới một điểm cố định có thể chọn là đỉnh hull bằng tính lồi của bình phương khoảng cách.
-
-**Bài 4 — Monotone chain:** sắp các điểm (−3,−3),(−1,−1),(0,0),(5,5), theo dõi lower/upper và giải thích vì sao giữ hai đầu mút.
-
-**Bài 5 — Vết calipers:** chạy tay i và j trên hull hình chữ nhật, ghi diện tích cross, các ứng viên xét và best sau mỗi cạnh.
-
-**Bài 6 — Tie:** cho hình vuông có hai đường chéo bằng nhau. Đề xuất một quy tắc chọn cặp xác định và cài hàm choose tương ứng.
-
-**Bài 7 — Trường hợp suy biến:** thiết kế đầu vào rỗng, một điểm, hai điểm, all-collinear, mọi điểm trùng; mô tả kết quả mong đợi cho từng trường hợp.
-
-**Bài 8 — Tràn số:** với tọa độ ±10^9, chứng minh dx²+dy²≤8·10^18<Long.MAX_VALUE và cross theo công thức chương trình không vượt long.
-
-**Bài 9 — Vét cạn:** sinh mọi tập con của lưới 3×3, so diameter từ calipers với brute-force trên input gốc.
-
-**Bài 10 — Oracle hull:** kiểm tra mọi bộ ba đỉnh liên tiếp có cross>0 và mọi điểm input nằm bên trái mỗi cạnh CCW. Vì sao các bất biến này củng cố tính đúng?
-
-**Bài 11 — So sánh thuật toán:** chạy thử dữ liệu n=50,500,5000 theo cả brute-force và hull+calipers, ghi thời gian và quan sát sự khác biệt.
-
-**Bài 12 — Tọa độ rất lớn:** nếu tọa độ được phép tới Long.MAX_VALUE, hãy thay cross/dist² bằng BigInteger và phân tích chi phí số học đa độ chính xác.
-
-**Bài 13 — Bài toán khác:** tìm **chiều rộng tối thiểu** hoặc **hình chữ nhật bao nhỏ nhất** của polygon lồi. Đánh dấu những phần có thể tái sử dụng từ rotating calipers và những bất biến mới cần chứng minh.
-
-**Bài 14 — Đếm cặp đường kính:** nếu đề yêu cầu tất cả cặp đạt cực đại, không chỉ một cặp phá hòa, hãy bổ sung cơ chế thu tất cả sự kiện đối cực và xử lý tie bằng tập cặp không trùng.
-
-## 27. Tổng kết: khi nào chọn rotating calipers?
-
-Nếu bài yêu cầu **đường kính Euclid của một tập điểm trong mặt phẳng**, chiến lược tiêu chuẩn là:
+Total:
 
 ~~~text
-Điểm đầu vào (có thể trùng)
-    ↓ Sắp theo tọa độ
-Bao lồi CCW không giữ điểm thẳng hàng trung gian
-    ↓ Duyệt cạnh i và đỉnh đối cực j quay một chiều
-Các cặp ứng viên tại sự kiện calipers
-    ↓ So bình phương khoảng cách nguyên chính xác
-Một cặp đường kính và khoảng cách bình phương lớn nhất
+512*3 = 1536 variants.
 ~~~
 
-Phần sắp và dựng hull tốn **O(n log n)**, trong khi calipers chỉ **O(h)**. Mỗi bước tăng j dựa trên việc **cross của đỉnh kế lớn hơn**, còn kết quả tối ưu dựa trên **bình phương khoảng cách**. Hai đại lượng không được nhầm cho nhau. Khi độ cao bằng nhau, xét thêm ứng viên bên cạnh để bảo toàn các tình huống cặp đối cực gắn với cạnh song song.
+Every variant runs `validateHull` and compares **diameter** against `bruteDiameter`. This covers empty, single-point, two-point, collinear, triangle, convex quad, interior-point, parallel-edge, tied-diameter, reversed-input, and duplicate cases.
 
-**Điểm ghi nhớ:** không phải mọi cặp điểm đều cần duyệt; cặp xa nhất có thể chọn trên bao lồi, và những cặp cần xét phát sinh từ chuyển động đơn điệu của các đường đỡ song song. Cần giữ đúng hướng CCW, loại trùng/thẳng hàng trung gian, xử lý số điểm nhỏ và chứng minh an toàn overflow cho miền tọa độ đã chọn. Với các điều kiện ấy, **hull + rotating calipers** là một lời giải O(n log n) chính xác, mạnh và dễ dùng lại cho hình học tính toán.
+512 is the count of **unordered subsets**; 1,536 is the total number of checked variant runs. Do not mistake it for 1,536 distinct geometric configurations.
+
+## 24. Seeded Testing of 5,000 Random Point Sets
+
+The program uses **`Random(4282026L)`** to generate 5,000 input sets, each with n randomly chosen from 0 to 40. Distributions cycle through:
+
+- Boundary coordinates drawn from **−10^9, −10^9+1, −1, 0, 1, 10^9−1, 10^9**, stressing huge cross and dist² values.
+- Points along line y=x, deliberately testing collinear degeneracies.
+- Random integer coordinates in [−1000,1000] forming multi-corner polygons.
+
+Each set checks **CCW hull / full input containment**, then compares the calipers diameter pair against brute force. For n≤40, the O(n²) oracle stays fast, and oracle independence outweighs speed.
+
+The suite also explicitly tests empty, single-point, repeated single-point, collinear, ±10^9 four-corner, and invalid arguments (null list, null point, out-of-bounds coordinates). All cases pass in the Java run.
+
+## 25. Common Mistakes and How to Avoid Them
+
+1. **Checking all input pairs** and calling it rotating calipers: that is still O(n²), missing the geometric speedup.
+2. **Not computing the convex hull first:** interior points break monotonicity of pointer j.
+3. **Feeding an unsorted/CW hull** into the algorithm; cross signs flip uncontrollably.
+4. **Keeping a duplicate start vertex at the end of the hull**, creating a zero-length edge and breaking invariants.
+5. **Retaining intermediate collinear points** while using plateau logic meant only for strictly convex hulls.
+6. **Using `cross<0` instead of `cross≤0`** in monotone chain when trying to drop middle points.
+7. **Unnecessarily taking `abs(cross)`** on a CCW hull, masking polygon orientation bugs.
+8. **Computing cross in `int`** for coordinates up to 10^9; products overflow.
+9. **Computing `dx*dx` in `int` before casting to `long`**; too late to prevent overflow.
+10. **Using `long` on arbitrary `long` coordinates without checking bounds**, where even coordinate subtraction overflows.
+11. **Taking `sqrt` before comparing pairs**, losing exactness on ties or large distances.
+12. **Resetting j to 0 at every edge**, turning O(h) into O(h²).
+13. **Checking only pair `(i,j)`**, missing candidates involving endpoint `i+1`.
+14. **Skipping the equal-area branch** when two opposite vertices share the same height.
+15. **Using `>=` in the `while` loop without understanding plateaus**; can skip a candidate that must be checked.
+16. **Letting j loop infinitely** if convexity is violated or points are misordered.
+17. **Confusing maximum distance with maximum triangle area**; cross only guides advancing j, it is not the final objective maximized.
+18. **Confusing diameter with minimum width**; those are two different calipers problems.
+19. **Assuming the two points farthest apart in x are always farthest in Euclidean distance**; a diagonal can be longer.
+20. **Not handling empty, 1-point, and 2-point inputs** before entering the h≥3 loop.
+21. **Forgetting duplicates or collinearity**, producing invalid vertices/lengths.
+22. **Comparing only d² without endpoints** when testing tie-breaking rules.
+23. **Not verifying hull containment**, allowing a buggy hull to pass coincidentally.
+24. **Changing tie-breaking rules without updating the oracle**, causing false test failures.
+25. **Confusing the O(h) calipers pass with O(n) total time**, forgetting O(n log n) hull construction.
+26. **Comparing distances in `double`** and assuming exactness near coordinate limits.
+27. **Forgetting modulo h on `i+1` or `j+1`**, causing index out-of-bounds errors.
+28. **Imposing no coordinate limits** while still claiming overflow cannot occur.
+
+## 26. Practice Exercises
+
+**Exercise 1 — Rectangle hull:** Given (0,0),(3,0),(3,2),(0,2),(1,1) and a duplicate (3,0). Build the CCW hull and compute the squared diameter.
+
+**Exercise 2 — Cross:** Compute `cross((0,0),(3,0),(3,2))` and `cross((0,0),(3,0),(0,2))`. Why do both equal 6 and how does that relate to the tie branch?
+
+**Exercise 3 — Farthest pair:** Prove that the farthest point from a fixed point can be chosen as a hull vertex using convexity of squared distance.
+
+**Exercise 4 — Monotone chain:** Sort (−3,−3),(−1,−1),(0,0),(5,5), trace lower/upper chains, and explain why only two endpoints remain.
+
+**Exercise 5 — Calipers trace:** Hand-trace i and j around the rectangle hull, recording cross areas, checked candidate pairs, and `best` after each edge.
+
+**Exercise 6 — Ties:** Given a square with two equal diagonals, propose a deterministic tie-break rule and implement the corresponding `choose` method.
+
+**Exercise 7 — Degenerate cases:** Design empty, 1-point, 2-point, all-collinear, and all-duplicate inputs; describe expected results for each.
+
+**Exercise 8 — Overflow:** For coordinates in ±10^9, prove `dx²+dy²≤8·10^18<Long.MAX_VALUE` and that cross as implemented does not overflow `long`.
+
+**Exercise 9 — Brute force:** Generate all subsets of the 3×3 grid and compare calipers diameter against brute force on raw input.
+
+**Exercise 10 — Hull oracle:** Verify every consecutive triple has `cross>0` and every input point lies to the left of or on every CCW edge. Why do these invariants confirm correctness?
+
+**Exercise 11 — Algorithm benchmark:** Run n=50, 500, 5000 with both brute force and hull+calipers, timing them and observing the scaling difference.
+
+**Exercise 12 — Huge coordinates:** Allow coordinates up to `Long.MAX_VALUE`, replace cross/dist² with `BigInteger`, and analyze multi-precision arithmetic costs.
+
+**Exercise 13 — Related calipers problems:** Research **minimum width** or **minimum-area enclosing rectangle** of a convex polygon. Note what can be reused from rotating calipers and what new invariants must be proved.
+
+**Exercise 14 — Counting all diameter pairs:** If a problem asks for every pair achieving the maximum rather than one tie-broken pair, add collection of all antipodal ties into a deduplicated set of pairs.
+
+## 27. Summary: When to Choose Rotating Calipers?
+
+When a problem asks for the **Euclidean diameter of a planar point set**, the standard pipeline is:
+
+~~~text
+Input points (duplicates allowed)
+    ↓ Sort by coordinates
+CCW convex hull dropping intermediate collinear points
+    ↓ Sweep edge i and monotonically rotating antipodal vertex j
+Candidate pairs at calipers events
+    ↓ Compare exact integer squared distances
+One diameter pair and maximum squared distance
+~~~
+
+Sorting and building the hull take **O(n log n)**, while calipers takes just **O(h)**. Advancing j relies on **the next vertex having strictly greater cross**, whereas the final optimum relies on **squared distance**. Never confuse those two quantities. On equal heights, check the adjacent vertex too so parallel-edge antipodal pairs are preserved.
+
+**Key takeaway:** not every pair of points needs checking; a farthest pair can be chosen on the convex hull, and candidate pairs arise from the monotonic rotation of parallel supporting lines. Maintain strict CCW orientation, drop duplicates and intermediate collinear points, handle small point counts, and prove overflow safety for the chosen coordinate bounds. Under those conditions, **hull + rotating calipers** is an exact, clean, and reusable O(n log n) solution in computational geometry.

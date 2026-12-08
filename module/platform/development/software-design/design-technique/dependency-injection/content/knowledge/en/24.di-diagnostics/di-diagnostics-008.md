@@ -1,19 +1,19 @@
-# Kiểm thử vượt qua nhưng cấu hình lắp ghép ứng dụng bị thiếu
+# Tests Pass Yet Application Composition Configuration Is Missing
 
-## 1. Hiện tượng: unit test xanh, ứng dụng vẫn không khởi động hoặc không phục vụ được
+## 1. Phenomenon: Unit Tests Are Green, Yet the App Still Fails to Start or Serve
 
-Trong **Dependency Injection (DI)**, lớp nghiệp vụ nhận các cộng tác viên qua constructor hoặc một cơ chế injection tường minh; **composition root** quyết định implementation nào được tạo, được kết nối và có vòng đời ra sao. Đây là một cách thực hiện **Inversion of Control (IoC)**: phần sử dụng dependency không tự quyết định việc tạo/lắp ghép dependency.
+In **Dependency Injection (DI)**, business classes receive collaborators through constructors or an explicit injection mechanism; the **composition root** decides which implementations are created, how they are connected, and what lifecycles they have. This is one way to realize **Inversion of Control (IoC)**: the consumer of a dependency does not decide how to create or wire it.
 
-DI giúp kiểm thử dễ dàng hơn, nhưng cũng tạo ra một sự khác biệt cần hiểu: **đồ thị đối tượng trong bài test không nhất thiết là đồ thị ứng dụng chạy thật**.
+DI makes testing easier, yet also introduces a distinction that must be understood: **the object graph in tests is not necessarily the graph running in production**.
 
-Một nhóm phát triển có thể gặp tình huống:
+A development team may encounter this situation:
 
-- Hàng chục unit test của `CheckoutService` đều PASS vì test truyền `FakeOrderRepository` và `RecordingReceiptSender`.
-- Ở một cấu hình triển khai, ứng dụng chọn gửi biên nhận qua email, nhưng composition root **chưa đăng ký** implementation `ReceiptSender` cho kênh `EMAIL`.
-- Các unit test không dựng composition root nên không phát hiện cấu hình thiếu.
-- Ứng dụng thật thất bại khi khởi động, hoặc tệ hơn, chỉ thất bại khi request đầu tiên đi qua nhánh thiếu dependency.
+- Dozens of unit tests for `CheckoutService` PASS because the tests pass in `FakeOrderRepository` and `RecordingReceiptSender`.
+- In one deployment configuration, the application chooses to send receipts via email, yet the composition root **forgot to register** a `ReceiptSender` implementation for the `EMAIL` channel.
+- Unit tests do not assemble the composition root, so they never detect the missing configuration.
+- The real application fails at startup, or worse, fails only when the first request traverses the branch missing the dependency.
 
-Đây là lỗi **thiếu kiểm chứng việc lắp ghép** (*composition/wiring gap*), không nhất thiết là lỗi thuật toán nghiệp vụ.
+This is a **composition/wiring verification gap**, not necessarily a bug in business algorithms.
 
 ```text
 UNIT TEST
@@ -21,101 +21,101 @@ UNIT TEST
                            +--> CheckoutService --> PASS
   RecordingReceiptSender --+
 
-ỨNG DỤNG THẬT
+REAL APPLICATION
   Application composition root
     +--> ConcreteOrderRepository ------+
-    +--> ReceiptSender cho EMAIL: ???  +--> CheckoutService
+    +--> ReceiptSender for EMAIL: ???  +--> CheckoutService
                                          ^
                                          |
-                               THIẾU BINDING / SAI CẤU HÌNH
+                               MISSING BINDING / MISCONFIGURATION
 ```
 
-**Các mục tiêu của bài:**
+**Lesson objectives:**
 
-1. Phân biệt test logic một lớp với test **đồ thị dependency thực sự được lắp**.
-2. Chẩn đoán thiếu binding, sai binding, thiếu cấu hình, nhánh chưa được khởi tạo và scope/lifecycle sai.
-3. Hiểu vì sao constructor injection cải thiện phát hiện sớm nhưng **không tự kiểm chứng mọi configuration profile**.
-4. Xây ví dụ Java thuần gồm unit test PASS và composition root thất bại do thiếu đăng ký.
-5. Bổ sung **composition smoke test** và các kiểm tra startup/readiness phù hợp.
-6. Biết giới hạn giữa việc dựng graph thành công, kết nối hạ tầng thật và kiểm thử toàn luồng trước khi chuyển sang DI container.
+1. Distinguish testing a single class's logic from testing the **actually wired dependency graph**.
+2. Diagnose missing bindings, wrong bindings, missing config, uninitialized branches, and wrong scopes/lifecycles.
+3. Understand why constructor injection improves early detection yet **does not automatically verify every configuration profile**.
+4. Build a plain Java example containing passing unit tests alongside a composition root failing due to a missing registration.
+5. Add **composition smoke tests** and appropriate startup/readiness checks.
+6. Understand the boundaries between building the graph, connecting to real infrastructure, and end-to-end testing before moving to a DI container.
 
-## 2. Cần kiểm chứng những lớp trách nhiệm khác nhau
+## 2. Different Layers of Responsibility Require Verification
 
-Một bài test chỉ chứng minh những điều **thật sự được chạy** trong phạm vi của nó. Không nên suy từ `UNIT PASS` thành “ứng dụng production đã cấu hình đúng”.
+A test proves only what is **actually executed** within its scope. Do not infer from `UNIT PASS` that "the production app is configured properly."
 
-| Loại kiểm chứng | Đồ thị được sử dụng | Phát hiện tốt | Chưa đủ để chứng minh |
+| Verification Type | Graph Used | Good at Catching | Insufficient to Prove |
 | --- | --- | --- | --- |
-| **Unit test** | Graph nhỏ tự dựng với fake/stub hoặc implementation thuần Java. | Quy tắc nghiệp vụ, validation, phối hợp các port, xử lý lỗi do fake đưa vào. | Production root có đăng ký đủ implementation hay không. |
-| **Composition/root smoke test** | Đi qua **cách xây graph của executable** với cấu hình đại diện. | Thiếu binding, cấu hình không hợp lệ, trùng lựa chọn, không tạo được entry point. | Giao thức HTTP/database/email thực hoạt động đúng, nếu adapter chỉ tạo lazy. |
-| **Component test** | Một nhóm thành phần thật phối hợp với các ranh giới ngoài được thay thế. | Wiring giữa các lớp trong component, mapping/điều phối và lifecycle nội bộ. | Toàn bộ đường triển khai hoặc hệ thống ngoài không nằm trong phạm vi. |
-| **Contract test** | Chạy cùng tập hành vi trên nhiều implementation của một port. | Fake và adapter thật có nhất quán với một hợp đồng cụ thể không. | Cấu hình production có chọn đúng implementation không. |
-| **Integration test** | Adapter thật với database, file, HTTP test server, queue hoặc dịch vụ thử. | Kết nối, câu lệnh, mapping, transaction, cấu hình client và cleanup. | Toàn bộ các route/profile chưa được test. |
-| **End-to-end test** | Đường đi từ entry point qua các thành phần đã triển khai. | Một luồng người dùng/ca sử dụng hoàn chỉnh trong môi trường thử. | Mọi tổ hợp tính năng hoặc mọi trường hợp lỗi. |
+| **Unit test** | Small manually assembled graph with fakes/stubs or plain Java implementations. | Business rules, validation, port coordination, handling fake-injected errors. | Whether production root registered all implementations. |
+| **Composition/root smoke test** | Traverses **the executable's graph construction** with representative config. | Missing bindings, invalid config, ambiguous selections, inability to build entry points. | Real HTTP/database/email protocols work, if adapters construct lazily. |
+| **Component test** | A group of real components interacting with replaced external boundaries. | Wiring between classes inside component, mapping/orchestration, internal lifecycles. | Full deployment path or external systems outside scope. |
+| **Contract test** | Runs the same behavior suite across multiple implementations of a port. | Whether fakes and real adapters stay consistent with a specific contract. | Whether production config selects the right implementation. |
+| **Integration test** | Real adapters against test databases, files, HTTP test servers, queues, or sandboxes. | Connectivity, queries, mapping, transactions, client config, cleanup. | Untested routes/profiles. |
+| **End-to-end test** | Path from entry point through deployed components. | A complete user flow/use case in a test environment. | All feature combinations or all error cases. |
 
-Những cấp kiểm thử này **bổ sung cho nhau**. Một unit test rất tốt vẫn có thể bỏ qua lỗi cấu hình vì nó chủ động truyền đủ dependency. Ngược lại, một smoke test chỉ khởi tạo được graph chưa chứng minh logic xử lý đơn hàng đúng.
+These test levels **complement one another**. A great unit test can still miss configuration errors because it deliberately supplies complete dependencies. Conversely, a smoke test that merely instantiates the graph does not prove order-processing logic is right.
 
-### 2.1. “Ứng dụng có thể tạo object” khác “ứng dụng có thể phục vụ”
+### 2.1. "The App Can Instantiate Objects" Differs from "The App Can Serve"
 
-Phân biệt ít nhất ba mốc:
+Distinguish at least three milestones:
 
-1. **Constructed:** các object được tạo và reference bắt buộc đã nối theo quy tắc composition.
-2. **Ready:** những điều kiện mà ứng dụng coi là cần để nhận việc đã được xác thực; ví dụ cấu hình bắt buộc, endpoint, kết nối thiết yếu hoặc đăng ký listener.
-3. **Serving:** một request/job đi qua entry point có thể thực thi và tạo kết quả mong muốn.
+1. **Constructed:** objects are created and mandatory references are connected per composition rules.
+2. **Ready:** conditions the app considers necessary to accept work have been verified, such as mandatory config, endpoints, critical connections, or listener registrations.
+3. **Serving:** a request/job entering through an entry point can execute and produce the expected outcome.
 
-Nếu adapter HTTP chỉ lưu URL trong constructor và kết nối khi gọi `send()`, việc root dựng adapter thành công **không chứng minh endpoint có thể truy cập**. Tương tự, một route chưa đăng ký có thể không phát lộ khi khởi động nếu chưa có phép kiểm tra route table.
+If an HTTP adapter only stores a URL in its constructor and connects during `send()`, the root building the adapter successfully **does not prove the endpoint is reachable**. Similarly, an unregistered route may remain hidden at startup without a routing-table check.
 
-## 3. Những nguyên nhân khiến test PASS nhưng wiring thiếu
+## 3. Why Tests Pass While Wiring Is Missing
 
-### 3.1. Test không gọi composition root
+### 3.1. Tests Do Not Invoke the Composition Root
 
 ```java
-// Unit test dựng graph riêng:
+// Unit test constructs its own graph:
 CheckoutService service =
         new CheckoutService(new FakeOrderRepository(),
                             new RecordingReceiptSender());
 ```
 
-Đây là điều **đúng đắn** cho unit test. Nhưng nó không chạm tới `ApplicationComposition.build(...)`, vì vậy không biết application graph có thiếu `ReceiptSender` hoặc dùng cấu hình khác không.
+This is **completely right** for a unit test. Yet it never touches `ApplicationComposition.build(...)`, so it has no idea whether the application graph lacks `ReceiptSender` or uses different config.
 
-### 3.2. Một profile hoặc nhánh điều kiện thiếu binding
+### 3.2. A Profile or Conditional Branch Lacks a Binding
 
-Ví dụ chỉ đăng ký `CONSOLE`, trong khi cấu hình `production` chọn `EMAIL`. Cấu hình `local` chạy được; nhánh production chưa được kiểm chứng.
+For example, only `CONSOLE` is registered while `production` configuration selects `EMAIL`. The `local` config works; the production branch remains untested.
 
-Điểm này cũng áp dụng cho các chế độ `local`, `staging`, `production`, vùng địa lý, tenant, tính năng bật/tắt, hoặc các executable khác nhau như API server, CLI và worker.
+This also applies across `local`, `staging`, `production` modes, regions, tenants, feature flags, or separate executables such as API servers, CLIs, and workers.
 
-### 3.3. Đăng ký đúng interface nhưng sai implementation
+### 3.3. Right Interface Registered, Wrong Implementation
 
-Không có binding thiếu về mặt kỹ thuật, nhưng ứng dụng vô tình nhận `NoOpReceiptSender` thay cho sender thật. Một smoke test chỉ kiểm tra `!= null` có thể PASS, dù yêu cầu gửi biên nhận đã bị bỏ qua.
+There is technically no missing binding, yet the app accidentally receives `NoOpReceiptSender` instead of the real sender. A smoke test checking only `!= null` can PASS, even though receipt delivery is silently skipped.
 
-**Thiếu binding**, **binding sai** và **binding không đầy đủ theo môi trường** là những lỗi có liên quan nhưng không giống nhau.
+**Missing binding**, **wrong binding**, and **environment-incomplete binding** are related yet distinct errors.
 
-### 3.4. Nhánh lazy không được khởi tạo trong test
+### 3.4. Lazy Branch Never Initialized in Tests
 
-Một factory/provider có thể chỉ tạo client khi request gọi tính năng hiếm. Root khởi động được vì mới inject provider, nhưng factory chưa được gọi; lỗi thiếu cấu hình hoặc thiếu binding chỉ hiện ra ở lần truy cập đầu tiên.
+A factory/provider might construct a client only when a request hits a rare feature. The root boots because only the provider was injected, while the factory was never called; missing config or binding errors appear only on first access.
 
-Điều này là hệ quả của **lazy initialization** và cách kiểm tra startup, không phải dấu hiệu DI tự hỏng.
+This is a consequence of **lazy initialization** and startup checks, not a sign that DI itself is broken.
 
-### 3.5. Test thay bean/adapter thật bằng fake mà không kiểm tra root thật
+### 3.5. Tests Override Real Beans/Adapters Without Testing the Real Root
 
-Một số framework hỗ trợ cấu hình hoặc annotation cho phép test **ghi đè** binding production bằng mock. Điều này hữu ích khi kiểm tra service, nhưng nếu mọi test đều ghi đè bean bị thiếu, toàn bộ suite có thể xanh dù cấu hình thật vẫn thiếu.
+Some frameworks allow test configs or annotations to **override** production bindings with mocks. That is helpful when testing services, yet if every test overrides the missing bean, the entire suite stays green even though real config is broken.
 
-### 3.6. Root của executable khác chưa được kiểm tra
+### 3.6. Another Executable's Root Was Never Checked
 
-Web API khởi động tốt chưa đảm bảo batch worker có đủ listener, sender hoặc repository. Nếu có nhiều entry point hoặc executable, mỗi graph thực tế cần được kiểm tra theo phạm vi phù hợp.
+A healthy Web API boot does not guarantee the batch worker has all listeners, senders, or repositories. With multiple entry points or executables, each real graph must be verified within its appropriate scope.
 
-## 4. Ví dụ Java thuần: chỗ thiếu binding nằm ở composition root
+## 4. Plain Java Example: Missing Binding Lives at the Composition Root
 
-Ta mô phỏng hệ thống checkout:
+We model a checkout system:
 
-- `CheckoutService` cần `OrderRepository` và `ReceiptSender`.
-- `CheckoutController` là entry point.
-- Cấu hình chọn `CONSOLE` hoặc `EMAIL`.
-- Composition root giữ một **bảng đăng ký có kiểu nghiệp vụ rõ ràng** `Map<ReceiptChannel, ReceiptSender>`.
-- Ta cố tình tạo một trường hợp **chọn `EMAIL` nhưng không đăng ký sender email** để quan sát lỗi.
+- `CheckoutService` needs `OrderRepository` and `ReceiptSender`.
+- `CheckoutController` is the entry point.
+- Configuration selects `CONSOLE` or `EMAIL`.
+- The composition root maintains a **domain-typed registry** `Map<ReceiptChannel, ReceiptSender>`.
+- We intentionally set up a case **selecting `EMAIL` without registering an email sender** to observe the failure.
 
-Bảng `Map` chỉ thuộc **vùng composition**; `CheckoutService` không tra cứu một service locator tổng quát. Các adapter dùng bộ nhớ và in console nên không truy cập database hoặc gửi email thật.
+The `Map` belongs strictly to the **composition area**; `CheckoutService` does not query a general service locator. Adapters use memory and print to console so no real database or email is touched.
 
-Lưu đoạn sau trong `WiringDiagnosticsDemo.java`:
+Save the following in `WiringDiagnosticsDemo.java`:
 
 ```java
 import java.util.ArrayList;
@@ -275,14 +275,14 @@ public class WiringDiagnosticsDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac WiringDiagnosticsDemo.java
 java WiringDiagnosticsDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Boot with missing EMAIL binding:
@@ -292,15 +292,15 @@ EMAIL_SENT:ORD-100
 CONFIRMED:ORD-100
 ```
 
-### 4.1. Chỗ nào thật sự bị thiếu?
+### 4.1. Where Is the Binding Actually Missing?
 
-Trong lần bootstrap đầu tiên:
+During the first bootstrap attempt:
 
 ```text
 RuntimeOptions(EMAIL, false)
            |
            v
-Map các sender chỉ có khóa CONSOLE
+Sender map contains only CONSOLE key
            |
            v
 senders.get(EMAIL) == null
@@ -309,42 +309,42 @@ senders.get(EMAIL) == null
 WIRING_MISSING_SENDER:EMAIL
 ```
 
-`CheckoutService` vẫn là một lớp có thiết kế DI hợp lý: hai dependency bắt buộc hiện ra trong constructor. **Vấn đề nằm ở composition root**: lựa chọn `EMAIL` nhưng không có implementation tương ứng.
+`CheckoutService` remains a well-designed DI class: both required dependencies appear in its constructor. **The bug lives in the composition root**: selecting `EMAIL` without a corresponding implementation.
 
-Đoạn code cố ý có cờ `registerEmailAdapter` để tái hiện cấu hình thiếu theo cách xác định. Trong ứng dụng thật, nguyên nhân có thể là một module chưa được nạp, một binding bị tắt bởi profile, một factory không được gọi hoặc gói triển khai thiếu cấu hình.
+The code deliberately has the `registerEmailAdapter` flag to reproduce missing configuration deterministically. In a real application, the cause might be an unloaded module, a profile-disabled binding, an uninvoked factory, or missing deployment config.
 
-### 4.2. Vì sao kiểm tra thiếu binding ở root tốt hơn bỏ qua?
+### 4.2. Why Is Checking Missing Bindings at the Root Better Than Ignoring Them?
 
-Một lựa chọn nguy hiểm là:
+A dangerous alternative is:
 
 ```java
-// Anti-pattern: fallback âm thầm khi phải có sender EMAIL.
+// Anti-pattern: silent fallback when an EMAIL sender is required.
 ReceiptSender chosen = senders.get(selectedChannel);
 if (chosen == null) {
-    chosen = orderId -> { /* bỏ qua việc gửi */ };
+    chosen = orderId -> { /* skip sending */ };
 }
 ```
 
-Đoạn trên là minh họa ngắn, giả định `senders` và `selectedChannel` đã có. Hệ thống có thể khởi động thành công, đơn được lưu nhưng **không có biên nhận**. Nếu gửi biên nhận là yêu cầu bắt buộc, fallback im lặng có thể gây mất chức năng nghiêm trọng hơn một lỗi startup rõ ràng.
+The snippet above is a short illustration assuming `senders` and `selectedChannel` exist. The system can boot, orders get saved, yet **no receipt is ever sent**. If sending receipts is a mandatory requirement, silent fallback causes worse functional loss than a clear startup failure.
 
-Nếu có chế độ demo hoặc tắt gửi biên nhận **hợp lệ theo nghiệp vụ**, root phải chọn chế độ đó **tường minh**, có tên và test riêng; không được dùng nó làm phương án che cấu hình thiếu.
+If there is a **business-valid** demo mode or receipt-disabled mode, the root must select that mode **explicitly**, with its own name and tests; never use it to paper over missing configuration.
 
-### 4.3. Điều constructor injection phát hiện được và chưa phát hiện được
+### 4.3. What Constructor Injection Catches vs. Does Not Catch
 
-`Objects.requireNonNull` ở `CheckoutService` giúp fail-fast nếu có ai truyền `null`. Tuy nhiên:
+`Objects.requireNonNull` in `CheckoutService` helps fail fast if anyone passes `null`. However:
 
-- Nó không tự chọn được `EMAIL` hay `CONSOLE`.
-- Nó không bảo đảm sender được đăng ký đúng với mọi cấu hình.
-- Nó không bảo đảm sender gọi mạng/email thật được.
-- Nó không bảo đảm lifecycle và thread safety của adapter.
+- It cannot choose `EMAIL` vs. `CONSOLE` itself.
+- It does not ensure senders are properly registered across all configs.
+- It does not ensure the sender can make real network/email calls.
+- It does not ensure adapter lifecycle and thread safety.
 
-**Constructor injection làm dependency rõ ràng; composition test kiểm tra việc cung cấp dependency có đúng không.** Đây là hai lớp bảo vệ bổ sung.
+**Constructor injection makes dependencies explicit; composition tests verify whether dependencies are supplied properly.** These are two complementary layers of protection.
 
-## 5. Unit test PASS dù production root đang thiếu
+## 5. Unit Tests PASS Even While the Production Root Is Missing
 
-Bây giờ ta viết một unit test **đúng cho phạm vi của nó**. Nó không biết root, vì chỉ cần xác minh `CheckoutService` phối hợp đúng repository và sender được truyền vào.
+Now we write a unit test that is **right for its scope**. It knows nothing about the root, because it only needs to verify `CheckoutService` coordinates the passed repository and sender properly.
 
-Lưu file `CheckoutServiceUnitTest.java` cạnh file demo:
+Save `CheckoutServiceUnitTest.java` beside the demo file:
 
 ```java
 final class RecordingOrderRepository implements OrderRepository {
@@ -420,26 +420,26 @@ public class CheckoutServiceUnitTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac WiringDiagnosticsDemo.java CheckoutServiceUnitTest.java
 java CheckoutServiceUnitTest
 ```
 
-Kết quả:
+Output:
 
 ```text
 UNIT PASS
 ```
 
-Đây **không phải unit test sai**. Nó chứng minh service sử dụng đúng các port đã được cung cấp và xử lý input không hợp lệ; nó **không có trách nhiệm** chứng minh `ApplicationComposition.build(...)` đăng ký đủ sender. Vấn đề của bộ kiểm thử là **thiếu một lớp kiểm chứng cấu hình**, không phải cần sửa mọi unit test thành integration test.
+This is **not a bad unit test**. It proves the service uses its supplied ports properly and handles invalid input; it has **no responsibility** to prove `ApplicationComposition.build(...)` registers every sender. The gap in the test suite is **missing a configuration verification layer**, not that all unit tests must be turned into integration tests.
 
-## 6. Bổ sung composition smoke test đi qua root thật
+## 6. Adding a Composition Smoke Test Going Through the Real Root
 
-Ta cần một bài test gọi **chính phương thức lắp ghép mà ứng dụng dùng** (ở ví dụ là `ApplicationComposition.build`), với các cấu hình được hỗ trợ.
+We need a test invoking **the exact assembly method the application uses** (here `ApplicationComposition.build`), across supported configurations.
 
-Lưu `ApplicationCompositionSmokeTest.java` cạnh hai file trên:
+Save `ApplicationCompositionSmokeTest.java` next to the other two files:
 
 ```java
 public class ApplicationCompositionSmokeTest {
@@ -485,14 +485,14 @@ public class ApplicationCompositionSmokeTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac WiringDiagnosticsDemo.java ApplicationCompositionSmokeTest.java
 java ApplicationCompositionSmokeTest
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 MISSING BINDING DETECTED
@@ -503,143 +503,143 @@ CONFIRMED:SMOKE-E
 GRAPH SMOKE PASS
 ```
 
-### 6.1. Hai nhóm assert phục vụ hai mục đích khác nhau
+### 6.1. Two Assertion Groups Serving Two Different Purposes
 
-- **Negative test** `missingBindingMustFailClearly()`: đưa vào một cấu hình **cố ý sai** để chứng minh root phát hiện lỗi và báo mã dễ chẩn đoán. Test này PASS **không** có nghĩa cấu hình thiếu đó được phép triển khai.
-- **Positive smoke test** `supportedModesMustBoot()`: dựng graph cho các chế độ **được tuyên bố hỗ trợ** và đi qua entry point. Nếu một cấu hình đáng lẽ hợp lệ mà root không dựng được, test phải FAIL.
+- **Negative test** `missingBindingMustFailClearly()`: supplies an **intentionally broken** configuration to prove the root detects the error and reports an actionable diagnostic code. This test passing does **not** mean the missing config is deployable.
+- **Positive smoke test** `supportedModesMustBoot()`: builds graphs for modes **declared as supported** and invokes the entry point. If a supposedly valid config cannot be built by the root, the test must FAIL.
 
-Trong CI thực, các cấu hình production được hỗ trợ phải xuất hiện ở nhóm **positive** và dùng các binding chính xác theo môi trường thử. Không được gọi cấu hình đang thiếu là “được kiểm chứng” chỉ vì ta viết negative test mong nó thất bại.
+In real CI, supported production configurations must appear in the **positive** group using accurate bindings matching the test environment. Never call a missing configuration "verified" merely because a negative test expects it to fail.
 
-### 6.2. Smoke test có thể cần một nơi kiểm tra riêng
+### 6.2. Smoke Tests May Need Dedicated Verification Setup
 
-Một số adapter có constructor tốn tài nguyên, cần mạng hoặc secret. Để không gọi production trong CI, có thể:
+Some adapters have constructors that are resource-heavy, require networking, or need secrets. To avoid hitting production from CI, you can:
 
-1. Tách phần **định nghĩa binding/selection** khỏi phần tạo kết nối có side effect.
-2. Dùng một môi trường thử được cấp quyền hoặc test double **ở đúng ranh giới hệ thống ngoài**.
-3. Giữ đủ cấu hình và đường wiring cần kiểm tra để tránh thay toàn bộ root bằng một root giả khác.
-4. Bổ sung integration test riêng cho adapter thật với database/test server/sandbox.
+1. Separate **binding/selection definitions** from side-effecting connection creation.
+2. Use an authorized test environment or test doubles **strictly at the external system boundary**.
+3. Keep enough real configuration and wiring paths under test to avoid replacing the entire root with a separate fake root.
+4. Add separate integration tests for real adapters against test databases/test servers/sandboxes.
 
-Nếu smoke test tự tạo `new CheckoutService(fake, fake)` giống unit test, nó **không kiểm tra root**. Tên test là `ApplicationSmokeTest` không thay đổi điều đó.
+If a smoke test manually builds `new CheckoutService(fake, fake)` like a unit test, it **is not testing the root**. Naming the test `ApplicationSmokeTest` does not change that.
 
-## 7. Chẩn đoán lỗi thiếu wiring theo trình tự có thể lặp lại
+## 7. Repeatable Sequence for Diagnosing Missing Wiring
 
-Khi xuất hiện báo cáo “test đều xanh nhưng deploy lỗi”, không nên bắt đầu bằng sửa ngẫu nhiên annotation hoặc thêm `new` trong service. Có thể dùng quy trình sau.
+When receiving a report "all tests are green yet deploy failed," do not begin by tweaking annotations randomly or inserting `new` inside services. Use the following sequence.
 
-### Bước 1: Xác định lỗi nằm ở pha nào
+### Step 1: Identify Which Phase Failed
 
-- **Compile:** chương trình không có constructor phù hợp, type mismatch hoặc module thiếu class tại build.
-- **Startup/bootstrap:** root thiếu binding, cấu hình bắt buộc hoặc tạo adapter thất bại.
-- **READY nhưng first request lỗi:** dependency được tạo lazy, route/handler chưa được tạo, hoặc một nhánh hiếm chưa được chạm đến.
-- **Runtime sau một thời gian:** credential hết hạn, connection bị đóng, request scope bị capture, hoặc phụ thuộc ngoài mất kết nối.
+- **Compile:** program lacks a matching constructor, type mismatch, or module missing a class at build.
+- **Startup/bootstrap:** root missing binding, required config, or adapter construction fails.
+- **READY yet first request fails:** dependency created lazily, route/handler uncreated, or a rare branch untouched.
+- **Runtime after some time:** expired credentials, closed connection, captured request scope, or external dependency lost connectivity.
 
-Các pha dẫn đến **những loại test khác nhau**; không gom mọi thứ dưới nhãn “DI bị lỗi”.
+Different phases lead to **different test types**; do not lump everything under "DI is broken."
 
-### Bước 2: Ghi lại cấu hình có thể tái hiện
+### Step 2: Record a Reproducible Configuration
 
-Tập trung vào các thông tin **không bí mật**:
+Focus on **non-secret** details:
 
-- Executable và entry point nào đang chạy?
-- Profile/mode nào đang được chọn?
-- Tính năng/route nào gây lỗi?
-- Loại binding nào thiếu hoặc sai?
-- Root nào đã chạy; factory có lazy không?
-- Lỗi phát sinh trước READY hay trong request/job?
+- Which executable and entry point are running?
+- Which profile/mode is selected?
+- Which feature/route failed?
+- Which binding type is missing or wrong?
+- Which root ran; is the factory lazy?
+- Did failure happen before READY or inside a request/job?
 
-Không dump toàn bộ biến môi trường, connection string, token hoặc exception cause chứa URL nhạy cảm chỉ để tìm lỗi DI. Có thể log **tên khóa bị thiếu** và mã lỗi chuẩn hóa thay vì giá trị bí mật.
+Do not dump all environment variables, connection strings, tokens, or exception causes containing sensitive URLs just to find a DI bug. Log **missing key names** and standardized error codes instead of secret values.
 
-### Bước 3: Vẽ graph dự kiến và graph thực tế
+### Step 3: Draw the Intended Graph and Actual Graph
 
 ```text
-Graph dự kiến:
+Intended graph:
   CheckoutController
       -> CheckoutService
            -> OrderRepository (SQL adapter)
            -> ReceiptSender (EMAIL adapter)
 
-Graph thực tế theo chế độ EMAIL:
+Actual graph in EMAIL mode:
   CheckoutController
       -> CheckoutService
            -> OrderRepository (SQL adapter)
            -> ReceiptSender (MISSING)
 ```
 
-Chỉ liệt kê class chưa đủ; cần biết **instance được chọn theo profile**, scope và nguồn cấu hình. Hai instance cùng interface có thể có lifetime và quyền truy cập khác nhau.
+Listing classes alone is insufficient; identify **instances selected by profile**, scopes, and config sources. Two instances of the same interface can have different lifetimes and access permissions.
 
-### Bước 4: So sánh cách lắp graph trong unit test và executable
+### Step 4: Compare Graph Assembly in Unit Tests vs. Executable
 
-Nếu unit test lắp `RecordingReceiptSender` còn application root cần `DemoEmailReceiptSender`, thử xác minh rằng production root thật sự tạo và truyền `DemoEmailReceiptSender`. Đừng sửa fake vì unit test không có lỗi trong phạm vi của nó.
+If unit tests wire `RecordingReceiptSender` while the application root needs `DemoEmailReceiptSender`, verify that the production root actually instantiates and passes `DemoEmailReceiptSender`. Do not edit the fake because unit tests have no fault within their scope.
 
-### Bước 5: Dựng lại root với cấu hình đang gặp lỗi
+### Step 5: Rebuild the Root with the Failing Configuration
 
-Nếu lỗi thiếu binding, ưu tiên bổ sung **composition smoke test** cho profile/mode đó. Nếu lỗi lazy, thêm bước kích hoạt factory cần thiết hoặc readiness check theo contract. Nếu lỗi kết nối thật, bổ sung integration test với môi trường thử có kiểm soát.
+If the error is a missing binding, prioritize adding a **composition smoke test** for that profile/mode. If lazy, add a step triggering the needed factory or contract-aligned readiness check. If real connectivity failed, add integration tests with a controlled test environment.
 
-### Bước 6: Sửa tại đúng ranh giới
+### Step 6: Fix at the Exact Boundary
 
-- Thiếu đăng ký: thêm binding/adapter vào composition root hoặc module cấu hình đúng.
-- Sai implementation: sửa selector/qualifier/tên binding và test hành vi cần thiết.
-- Thiếu cấu hình: thêm xác thực fail-fast và xử lý secret an toàn.
-- Scope sai: thay cách cấp dependency, không giữ request-scoped instance trong singleton.
-- Resource sống không đúng: chỉnh ownership, start/stop, drain và cleanup.
-- Route/handler thiếu: đăng ký entry point thực và kiểm tra routing, không chỉ dựng service.
+- Missing registration: add the binding/adapter to the composition root or proper config module.
+- Wrong implementation: fix selector/qualifier/binding name and test needed behavior.
+- Missing config: add fail-fast validation and handle secrets safely.
+- Wrong scope: fix dependency supply mechanism; never hold request-scoped instances in singletons.
+- Wrong resource lifetime: fix ownership, start/stop, drain, and cleanup.
+- Missing route/handler: register the real entry point and test routing, not just service construction.
 
-### Bước 7: Chạy lại test ở phạm vi phù hợp
+### Step 7: Re-run Tests at Matching Scopes
 
-Chạy unit test để bảo vệ logic, composition smoke test cho graph, integration test cho adapter liên quan và regression test đi qua entry point phát sinh lỗi. Với cấu hình có nhiều chế độ, cần đảm bảo ca vừa bị lỗi có mặt trong **ma trận test**.
+Run unit tests to guard logic, composition smoke tests for graphs, integration tests for involved adapters, and regression tests through the failing entry point. With multi-mode configs, ensure the failing case is included in the **test matrix**.
 
-## 8. Ma trận cấu hình: không chỉ test “môi trường mặc định”
+## 8. Configuration Matrix: Do Not Test Only the "Default Environment"
 
-Một root có thể dựng thành công với `CONSOLE` nhưng thiếu `EMAIL`. Càng nhiều profile, tính năng và executable, rủi ro bỏ sót nhánh càng lớn.
+A root may assemble cleanly with `CONSOLE` yet miss `EMAIL`. The more profiles, features, and executables exist, the greater the risk of missed branches.
 
-| Executable | Cấu hình | Điều kiện phải kiểm tra | Phạm vi test |
+| Executable | Configuration | Condition to Verify | Test Scope |
 | --- | --- | --- | --- |
-| CLI demo | CONSOLE | Console sender tồn tại; command được lắp ghép. | Positive composition smoke. |
-| HTTP server | EMAIL | Email sender được đăng ký; controller/route thực được tạo. | Composition smoke + integration/sandbox. |
-| Worker | EMAIL | Consumer/handler/job graph đầy đủ; lifecycle được quản lý. | Worker bootstrap smoke + test xử lý message. |
-| Profile thử | EMAIL thiếu binding *cố ý* | Root từ chối trước khi phục vụ, có mã lỗi rõ. | Negative configuration test. |
-| Chế độ tính năng tùy chọn tắt | Không cần sender ở use case không gửi biên nhận | Không tạo nhầm dependency bắt buộc hoặc fallback không cho phép. | Test đường không sử dụng + cấu hình hợp lệ. |
+| CLI demo | CONSOLE | Console sender exists; command wired. | Positive composition smoke. |
+| HTTP server | EMAIL | Email sender registered; real controller/route built. | Composition smoke + integration/sandbox. |
+| Worker | EMAIL | Full consumer/handler/job graph; lifecycle managed. | Worker bootstrap smoke + message processing test. |
+| Test profile | EMAIL *intentionally* missing binding | Root refuses before serving, clear error code. | Negative configuration test. |
+| Optional feature off | No sender needed in non-receipt use case | Does not mistakenly require dependency or silent fallback. | Unused-path test + valid config. |
 
-Không cần test **tích Descartes của mọi cờ tính năng** nếu số tổ hợp quá lớn. Hãy chọn theo rủi ro: mỗi executable, mỗi profile có wiring khác, mỗi nhóm implementation, nhánh lazy trọng yếu và các tổ hợp từng gây lỗi.
+You do not need to test the **Cartesian product of every feature flag** if combinations explode. Select by risk: each executable, each profile with distinct wiring, each implementation group, key lazy branches, and previously broken combinations.
 
-**Nguyên tắc:** danh sách mode/profile được phép triển khai phải được nêu rõ; CI không nên mặc định chỉ kiểm tra cấu hình tiện nhất để chạy ở máy phát triển.
+**Principle:** deployable modes/profiles must be explicitly listed; CI should not default to checking only whichever configuration is most convenient on a developer's laptop.
 
-### 8.1. Khi feature flag quyết định có cần dependency hay không
+### 8.1. When Feature Flags Decide Whether a Dependency Is Required
 
-Có hai mô hình khác nhau:
+There are two different models:
 
-- **Tính năng bắt buộc:** nếu `EMAIL` được chọn, phải có `ReceiptSender` phù hợp và root phải báo lỗi nếu thiếu.
-- **Tính năng thực sự tùy chọn:** nếu email bị tắt theo sản phẩm, có thể không tạo sender email; controller/use case phải thể hiện trạng thái không gửi theo hợp đồng, không giả vờ đã gửi.
+- **Mandatory feature:** if `EMAIL` is chosen, a matching `ReceiptSender` must exist and the root must error if missing.
+- **Truly optional feature:** if email is disabled per product spec, the email sender need not be created; the controller/use case must reflect the non-sent status per contract, never pretending it sent.
 
-Tránh dùng `null` mơ hồ trong constructor để ngầm đại diện cả “bị thiếu cấu hình” lẫn “tính năng chủ động tắt”. Nên biểu diễn bằng configuration/strategy rõ ràng và kiểm thử từng nhánh.
+Avoid ambiguous `null` in constructors to silently represent both "missing config" and "intentionally disabled feature." Represent them via explicit configuration/strategies and test every branch.
 
-## 9. Phát hiện sớm: validation ở composition root
+## 9. Early Detection: Validation at the Composition Root
 
-Một root tốt cần phân biệt:
+A good root clearly separates:
 
 ```text
 1. Parse configuration
-2. Validate required settings và tổ hợp lựa chọn
-3. Resolve/register adapter cho các vai trò bắt buộc
+2. Validate required settings and selection combinations
+3. Resolve/register adapters for mandatory roles
 4. Construct object graph
-5. Start adapter/lifecycle component cần thiết
-6. Validate readiness khi hợp đồng yêu cầu
+5. Start required adapters/lifecycle components
+6. Validate readiness when contract requires
 7. Expose entry point / accept work
 ```
 
-Trong ví dụ, `WIRING_MISSING_SENDER:EMAIL` xuất hiện ở bước lựa chọn, trước khi root tạo `CheckoutService`. Việc báo lỗi **đúng vai trò** dễ chẩn đoán hơn một `NullPointerException` ở request đầu tiên.
+In the example, `WIRING_MISSING_SENDER:EMAIL` surfaces at the selection step, before the root constructs `CheckoutService`. Reporting an error **naming the exact role** is far easier to diagnose than a `NullPointerException` on the first request.
 
-### 9.1. Ba mức validation khác nhau
+### 9.1. Three Distinct Levels of Validation
 
-| Mức | Ví dụ | Điều được bảo đảm |
+| Level | Example | What Is Guaranteed |
 | --- | --- | --- |
-| **Type/constructor validation** | `Objects.requireNonNull(sender)`. | Constructor không nhận `null` đối với dependency bắt buộc. |
-| **Composition validation** | Chế độ EMAIL phải có đúng một `ReceiptSender` hợp lệ. | Root có thể lắp graph theo lựa chọn đó. |
-| **Readiness/integration validation** | Client có thể kết nối tới test server hoặc dịch vụ yêu cầu. | Điều kiện kết nối đã kiểm tra tại thời điểm kiểm tra, không bảo đảm không lỗi trong tương lai. |
+| **Type/constructor validation** | `Objects.requireNonNull(sender)`. | Constructor does not accept `null` for mandatory dependencies. |
+| **Composition validation** | EMAIL mode must have exactly one valid `ReceiptSender`. | The root can assemble the graph under that choice. |
+| **Readiness/integration validation** | Client can connect to test server or required service. | Connectivity condition held at check time; does not guarantee zero future errors. |
 
-Không mức nào tự thay thế hoàn toàn mức khác. Đặc biệt, readiness thành công tại thời điểm khởi động vẫn không bảo đảm backend sẽ không timeout hoặc hết hạn token khi đang phục vụ.
+None of these levels fully replaces another. Notably, succeeding readiness at startup still does not guarantee a backend will never time out or expire tokens while serving.
 
-### 9.2. Lỗi cấu hình cần rõ nhưng không lộ dữ liệu nhạy cảm
+### 9.2. Config Errors Should Be Clear Without Exposing Sensitive Data
 
-Thông báo tốt:
+Good messages:
 
 ```text
 WIRING_MISSING_SENDER:EMAIL
@@ -647,116 +647,116 @@ CONFIG_MISSING:RECEIPT_ENDPOINT
 INVALID_RECEIPT_TIMEOUT
 ```
 
-Thông báo không an toàn có thể là dump toàn bộ `RuntimeOptions`, URI chứa credential, `Authorization` header hoặc object chứa secret. Cần ghi **tên vai trò/khóa và mã lỗi**, không ghi giá trị bí mật. Khi thư viện ngoài ném exception có thể chứa input nhạy cảm, hãy kiểm duyệt cause/message trước khi đưa vào log tập trung.
+Unsafe messages might dump the entire `RuntimeOptions`, URIs containing credentials, `Authorization` headers, or objects holding secrets. Log **role/key names and error codes**, never secret values. When external libraries throw exceptions possibly embedding sensitive input, sanitize causes/messages before sending them to centralized logs.
 
-### 9.3. Constructor injection không kiểm tra chính sách đăng ký
+### 9.3. Constructor Injection Does Not Check Registration Policies
 
-Ngay cả khi mọi constructor đều kiểm tra `null`, vẫn có lỗi khi:
+Even when every constructor checks `null`, bugs still happen when:
 
-- Hai implementation cạnh tranh một vai trò nhưng selector không rõ.
-- Root chọn `NoOp` thay vì adapter thật.
-- Một handler chưa được nối vào router hoặc queue consumer.
-- Provider tạo dependency sai khi request đầu tiên gọi.
-- Scope tạo theo request bị giữ trong singleton.
-- Config được đọc nhưng không được truyền đến adapter cần nó.
+- Two implementations compete for one role with an unclear selector.
+- Root picks `NoOp` instead of the real adapter.
+- A handler is never wired to a router or queue consumer.
+- A provider creates the wrong dependency on first request call.
+- A per-request scope gets retained inside a singleton.
+- Config is parsed yet never passed to the adapter needing it.
 
-Cần kiểm tra các **invariant của graph**, không chỉ `instanceof` hoặc `!= null`.
+You must test **graph invariants**, not just `instanceof` or `!= null`.
 
-## 10. Các tình huống chẩn đoán khác ngoài “không có binding”
+## 10. Other Diagnostic Scenarios Beyond "No Binding"
 
-### 10.1. Nhiều ứng viên, không biết chọn ai
+### 10.1. Multiple Candidates, Unclear Which to Choose
 
-Nếu có hai `PaymentGateway` hoặc hai `ReceiptSender` cùng vai trò, container có thể báo cấu hình mơ hồ, hoặc root thủ công có thể chọn nhầm.
+If there are two `PaymentGateway` or two `ReceiptSender` beans for the same role, a container may report an ambiguous configuration, or a manual root may pick the wrong one.
 
-**Chẩn đoán:** kiểm tra điều kiện lựa chọn, tên/qualifier/khóa, và test với tất cả mode được hỗ trợ. Đừng dựa vào thứ tự duyệt `HashMap` hay thứ tự đăng ký không được quy định.
+**Diagnosis:** inspect selection conditions, names/qualifiers/keys, and test every supported mode. Never rely on `HashMap` iteration order or unspecified registration order.
 
-### 10.2. Cấu hình lắp ghép có dependency vòng
+### 10.2. Assembly Configuration Contains a Dependency Cycle
 
-`ServiceA` bắt buộc có `ServiceB` qua constructor trong khi `ServiceB` cũng bắt buộc có `ServiceA`. Root thủ công không thể tạo một graph constructor thuần bằng cách đổi thứ tự `new`. Container cũng có thể phát hiện hoặc báo lỗi tùy cơ chế.
+`ServiceA` requires `ServiceB` via constructor while `ServiceB` also requires `ServiceA`. A manual root cannot construct a pure constructor graph simply by reordering `new` calls. Containers may also detect and reject this depending on mechanism.
 
-**Chẩn đoán:** xem lại ranh giới trách nhiệm, tách hợp đồng hoặc chuyển sang cơ chế điều phối hợp lý. Không giấu vòng bằng Service Locator hay provider tùy tiện chỉ để test khởi động PASS.
+**Diagnosis:** review responsibility boundaries, split contracts, or move to a proper orchestration mechanism. Do not hide cycles with Service Locator or arbitrary providers merely to make startup tests pass.
 
-### 10.3. Service được tạo nhưng entry point không sử dụng
+### 10.3. Service Constructed Yet Entry Point Unused
 
-Một smoke test gọi `new CheckoutService(...)` có thể PASS, trong khi router chưa đăng ký `/checkout`, command chưa được đưa vào CLI hoặc worker không đăng ký message handler.
+A smoke test calling `new CheckoutService(...)` may PASS, while the router never registered `/checkout`, the CLI never registered the command, or the worker never registered the message handler.
 
-**Chẩn đoán:** có ít nhất một test ở **ranh giới entry point** phù hợp với executable. Nếu framework tạo handler tự động, cần xác nhận handler thực sự hiện diện và có dependency đã nối.
+**Diagnosis:** have at least one test at the **entry-point boundary** matching the executable. If the framework auto-discovers handlers, verify the handler actually exists and has its dependencies wired.
 
-### 10.4. Startup không lỗi nhưng lazy provider lỗi ở first use
+### 10.4. Startup Succeeds Yet Lazy Provider Fails on First Use
 
 ```java
-// Pseudocode: root inject factory, chưa gọi factory tại startup.
+// Pseudocode: root injects factory without invoking factory at startup.
 CheckoutService service = new CheckoutService(
         repository,
         new LazyReceiptSender(() -> createEmailSender(config)));
 ```
 
-Đoạn trên dùng một decorator/factory giả định chưa được định nghĩa trong ví dụ chạy. Nếu `createEmailSender` đọc cấu hình hoặc mở kết nối lúc đầu tiên gửi, root có thể báo READY trước khi phát hiện thiếu secret.
+This snippet uses a hypothetical decorator/factory not defined in the runnable example. If `createEmailSender` reads configuration or opens a connection on the first send, the root can report READY before discovering a missing secret.
 
-**Chẩn đoán:** phân loại dependency nào cần **fail-fast trước READY**, dependency nào có thể lazy theo chính sách. Nếu bắt buộc, dùng warm-up/readiness có ý nghĩa và test đường tạo thật; nếu tùy chọn, thiết kế lỗi first-use và fallback tường minh.
+**Diagnosis:** classify which dependencies must **fail fast before READY**, and which may be lazy per policy. If mandatory, use meaningful warm-up/readiness and test the real creation path; if optional, design explicit first-use failure handling and fallbacks.
 
-### 10.5. Đối tượng đúng nhưng vòng đời sai
+### 10.5. Right Object, Wrong Lifecycle
 
-Một root có thể inject đúng interface nhưng giữ `RequestContext` từ request đầu trong singleton, hoặc đóng connection pool trước khi các request đang xử lý kết thúc.
+A root may inject the right interface yet keep `RequestContext` from the first request inside a singleton, or close the connection pool before in-flight requests finish.
 
-**Chẩn đoán:** test identity theo scope, ownership, cleanup khi exception và shutdown. “Wiring đủ” chỉ là điều kiện cần; **lifetime của các tham chiếu phải tương thích**.
+**Diagnosis:** test identity per scope, ownership, cleanup on exceptions, and shutdown. "Complete wiring" is only a necessary condition; **reference lifetimes must be compatible**.
 
-## 11. Không nên sửa lỗi wiring bằng những cách che giấu lỗi
+## 11. Do Not Fix Wiring Bugs with Error-Hiding Hacks
 
-| Cách sửa vội | Vì sao nguy hiểm | Hướng tốt hơn |
+| Hasty Fix | Why It Is Dangerous | Better Direction |
 | --- | --- | --- |
-| `new` adapter trong service khi locator trả `null`. | Tạo phụ thuộc ngầm, lẫn cấu hình và logic nghiệp vụ. | Sửa đăng ký/selection tại root; inject qua constructor. |
-| Gắn `NoOpReceiptSender` làm default không có chủ đích. | Test/health xanh nhưng chức năng bắt buộc biến mất. | Chế độ demo/tắt tính năng phải tường minh và được test. |
-| Test chỉ dùng fake rồi bỏ qua bootstrap. | Không phát hiện graph production thiếu. | Giữ unit test, bổ sung composition smoke test thật. |
-| Chạy toàn bộ framework/context cho từng unit test. | Test chậm, khó xác định nguyên nhân và vẫn có thể override binding. | Phân tầng test: unit nhanh, một số root/integration test chọn lọc. |
-| Catch mọi lỗi startup rồi tiếp tục báo READY. | Chuyển lỗi cấu hình thành lỗi request khó phát hiện. | Fail-fast cho dependency bắt buộc và log mã lỗi an toàn. |
-| Bật mọi profile/binding trong CI để “chắc chắn đủ”. | Có thể tạo tổ hợp khác production, che thiếu binding ở profile thực. | Dựng từng cấu hình hợp lệ theo cùng cơ chế lựa chọn. |
-| Ghi log toàn bộ configuration/exception. | Có thể lộ password, token, endpoint chứa credential. | Log các trường đã được phép và mã lỗi có thể đối chiếu. |
+| Instantiate adapter via `new` inside service when locator returns `null`. | Creates hidden dependency, mixes config with business logic. | Fix registration/selection at root; inject via constructor. |
+| Attach `NoOpReceiptSender` as an unintended default. | Tests/health stay green while mandatory feature vanishes. | Demo/disabled modes must be explicit and tested. |
+| Test only with fakes and skip bootstrap. | Fails to catch missing production graph wiring. | Keep unit tests, add real composition smoke tests. |
+| Boot full framework/context for every unit test. | Tests slow down, causes blur, and overrides can still mask bindings. | Layer tests: fast units, selective root/integration tests. |
+| Catch all startup errors and still report READY. | Shifts config errors into hard-to-spot request failures. | Fail fast for mandatory dependencies and log safe error codes. |
+| Enable all profiles/bindings in CI to "make sure enough exist." | Creates combinations unlike production, hiding missing bindings in real profiles. | Build each valid config using the exact same selection mechanism. |
+| Log full configuration/exceptions. | Can leak passwords, tokens, endpoints with credentials. | Log permitted fields and cross-referenceable error codes. |
 
-## 12. Khi sử dụng DI container, cần kiểm tra điều gì?
+## 12. When Using a DI Container, What Still Needs Checking?
 
-Sau khi hiểu wiring bằng Java thuần, DI container có thể tự động hóa việc chọn, tạo và inject. Nhưng **container không bảo đảm rằng mọi profile và entry point đã được kiểm chứng**.
+Once you understand wiring in plain Java, a DI container can automate selecting, creating, and injecting. However, **the container does not guarantee all profiles and entry points have been verified**.
 
-Những lỗi thường xuất hiện ở cấu hình container:
+Common container configuration bugs:
 
-- Bean/implementation không được đăng ký hoặc nằm ngoài phạm vi module scan.
-- Binding bị loại bởi profile, điều kiện, feature flag hoặc cấu hình environment.
-- Có nhiều bean cùng kiểu, nhưng qualifier/selection không rõ hoặc sai.
-- Một bean bị thay bằng mock/test override, khiến test pass khác production.
-- Scope singleton/request/task bị phối hợp sai.
-- Circular dependency hoặc vòng đời khởi tạo không phù hợp.
-- Lazy bean chỉ nổ khi được truy xuất lần đầu.
-- Controller/listener chưa được đăng ký dù service đã có trong container.
-- Hook startup/shutdown không quản lý đúng resource do ứng dụng tự tạo.
+- Bean/implementation unregistered or outside module scan range.
+- Binding excluded by profile, condition, feature flag, or environment config.
+- Multiple beans of the same type, with unclear or wrong qualifier/selection.
+- A bean replaced by a mock/test override, making tests pass differently from production.
+- Singleton/request/task scopes combined incorrectly.
+- Circular dependencies or incompatible initialization lifecycles.
+- Lazy bean exploding only on first access.
+- Controller/listener unregistered even though the service exists in the container.
+- Startup/shutdown hooks failing to manage application-created resources properly.
 
-### 12.1. Kiểm thử container với cấu hình gần production
+### 12.1. Testing the Container with Production-Like Configurations
 
-Một container smoke test nên:
+A container smoke test should:
 
-1. Nạp **module cấu hình thực của executable** cần kiểm tra.
-2. Chọn profile/feature flag đại diện cho trạng thái triển khai thật.
-3. Tránh ghi đè những binding **đang muốn kiểm chứng** bằng mock.
-4. Xác nhận graph tạo được và những entry point/handler quan trọng hiện diện.
-5. Nếu cần readiness, kích hoạt đường khởi tạo lazy hoặc kiểm tra tích hợp phù hợp.
-6. Dọn container và tài nguyên đúng lifecycle của framework.
+1. Load the **actual configuration modules of the executable** under test.
+2. Select profiles/feature flags representative of real deployment states.
+3. Avoid overriding the very bindings **you want to verify** with mocks.
+4. Confirm the graph builds and critical entry points/handlers are present.
+5. If readiness is required, trigger lazy initialization paths or appropriate integration checks.
+6. Clean up the container and resources following framework lifecycle rules.
 
-Tên annotation, chính sách scan, qualifier, lazy và destroy callback **phụ thuộc framework**. Không nên kết luận từ một cú pháp DI container bất kỳ rằng mọi implementation đã được load đúng; hãy đọc contract của framework và test bằng chính cách bootstrap đó.
+Annotation names, scan policies, qualifiers, laziness, and destroy callbacks **depend on the framework**. Never conclude from generic DI container syntax that all implementations loaded properly; read the framework contract and test using that exact bootstrap path.
 
-### 12.2. Root không nhất thiết nằm trong một file duy nhất
+### 12.2. The Root Need Not Live in a Single File
 
-Một ứng dụng có thể tổ chức wiring thành nhiều factory/module, rồi composition root điều phối chúng. Test không cần assert mọi lời gọi `new` nằm trong `main`; cần xác nhận **đường bootstrap thực** đã tạo và nối graph đúng.
+An application may organize wiring into multiple factories/modules coordinated by a composition root. Tests do not need to assert every `new` call sits inside `main`; they must verify the **actual bootstrap path** created and connected the graph right.
 
-Ngược lại, nếu test gọi một factory phụ nhưng executable không bao giờ gọi factory đó, test vẫn có thể xanh. Chẩn đoán phải lần theo **đường từ entry point khởi động**, không chỉ kiểm tra một module wiring đứng riêng.
+Conversely, if tests call an auxiliary factory that the executable never invokes, tests still stay green. Diagnostics must trace the **path from the startup entry point**, not just test a standalone wiring module.
 
-## 13. CI/CD nên có những chốt kiểm tra gì?
+## 13. What Checkpoints Should CI/CD Have?
 
-Một pipeline hợp lý cho bài toán wiring có thể chia thành các nhóm:
+A sensible pipeline for wiring can be split into groups:
 
 ```text
 Compile / static checks
           |
           v
-Fast unit tests (fake, Clock.fixed, no network)
+Fast unit tests (fakes, Clock.fixed, no network)
           |
           v
 Composition smoke tests
@@ -770,67 +770,67 @@ Selected integration tests
           |
           v
 Deployment smoke/readiness checks
-  - route/handler được đăng ký
-  - cấu hình bắt buộc hợp lệ
-  - tài nguyên thiết yếu sẵn sàng
+  - routes/handlers registered
+  - mandatory config valid
+  - critical resources ready
 ```
 
-Các chốt kiểm tra có thể chạy ở thời điểm khác nhau; không nhất thiết mọi test dùng cùng một máy hay cùng một môi trường. Quan trọng là **mỗi chốt có một phạm vi và điều kiện PASS rõ ràng**.
+Checkpoints can run at different stages; not all tests must run on the same machine or environment. What matters is that **each checkpoint has a clear scope and PASS criterion**.
 
-### 13.1. Không mở kết nối production chỉ để kiểm tra wiring
+### 13.1. Do Not Open Production Connections Just to Check Wiring
 
-Root smoke test ở CI không nên làm side effect như gửi tiền, gửi email tới khách hàng hoặc ghi dữ liệu production. Đối với adapter thật, dùng cấu hình sandbox/test server hoặc chế độ chỉ xác thực cấu trúc khi phù hợp. Những kiểm tra có I/O phải có quyền truy cập, cleanup và giới hạn tác động rõ ràng.
+Root smoke tests in CI must not cause side effects like charging money, emailing customers, or writing production data. For real adapters, use sandbox/test-server configs or structural-validation-only modes where appropriate. Checks involving I/O must have explicit access permissions, cleanup, and impact boundaries.
 
-Một phương án thiết kế là tách **cấu hình/binding validation** khỏi **connection warm-up**, nhưng phải có test bổ sung kiểm tra quá trình warm-up thật. Tách pha giúp kiểm tra nhanh, không phải lý do bỏ qua lỗi kết nối.
+One design option is separating **config/binding validation** from **connection warm-up**, yet adding supplementary tests verifying real warm-up. Splitting phases speeds checks up—it is not an excuse to ignore connectivity errors.
 
-### 13.2. Không biến health check thành một bài test giả
+### 13.2. Do Not Turn Health Checks into Fake Tests
 
-Một endpoint `/health` trả HTTP 200 vì tiến trình còn chạy không chứng minh các dependency bắt buộc đang được nối đúng. `Liveness` và `readiness` có mục tiêu khác nhau.
+A `/health` endpoint returning HTTP 200 merely because the process is running does not prove mandatory dependencies are wired properly. `Liveness` and `readiness` have different goals.
 
-Nếu readiness yêu cầu email sender hoặc database phải dùng được, cần xác định cách kiểm tra theo hợp đồng vận hành. Đồng thời phải tránh health check tạo side effect nguy hiểm hoặc gửi request tốn phí không kiểm soát.
+If readiness requires the email sender or database to be usable, define checks matching the operational contract. At the same time, ensure health checks avoid dangerous side effects or triggering costly uncontrolled requests.
 
-### 13.3. Ghi nhận nguyên nhân có thể hành động
+### 13.3. Record Actionable Causes
 
-Một lỗi như `WIRING_MISSING_SENDER:EMAIL` cho biết **vai trò** và **lựa chọn cấu hình** đang thiếu, hỗ trợ sửa ở composition root. Kèm correlation ID hoặc tên module đã được cho phép có thể hữu ích. Tránh đưa secret, raw request body, token hoặc toàn bộ cause của thư viện chưa rà soát vào telemetry.
+An error such as `WIRING_MISSING_SENDER:EMAIL` identifies the missing **role** and **config choice**, guiding fixes at the composition root. Including correlation IDs or permitted module names can help. Avoid dumping secrets, raw request bodies, tokens, or unreviewed library causes into telemetry.
 
-## 14. Bài tập thực hành: một worker dùng cấu hình khác API
+## 14. Practice Exercise: A Worker Using Different Config from the API
 
-**Bối cảnh:** hệ thống đặt hàng có hai executable:
+**Context:** an ordering system has two executables:
 
-- **API server:** tạo đơn và ghi vào repository.
-- **Worker:** đọc sự kiện `ORDER_CREATED`, chọn `NotificationSender` theo kênh `EMAIL` hoặc `SMS`, rồi gửi thông báo.
+- **API server:** creates orders and writes them to the repository.
+- **Worker:** reads `ORDER_CREATED` events, selects `NotificationSender` by `EMAIL` or `SMS` channel, and sends notifications.
 
-Unit test của `NotificationService` dùng `FakeMessageRepository` và `RecordingNotificationSender`; tất cả PASS. API cũng khởi động được. Tuy nhiên, worker ở production chọn `SMS` mà module wiring chỉ đăng ký sender `EMAIL`.
+Unit tests for `NotificationService` use `FakeMessageRepository` and `RecordingNotificationSender`; all PASS. The API also starts cleanly. However, the production worker selects `SMS` while the wiring module registered only the `EMAIL` sender.
 
-Hãy thực hiện:
+Perform the following:
 
-1. **Vẽ hai object graph** cho API và worker. Phân biệt binding dùng chung và binding chỉ thuộc worker.
-2. **Giải thích unit PASS:** fake trong unit test đã chứng minh điều gì, và vì sao không chạm tới lỗi thiếu `SMS`?
-3. **Thiết kế mã lỗi:** nếu worker chọn `SMS` nhưng không có sender, composition root nên báo lỗi gì và ở pha nào?
-4. **Viết root smoke test:** tạo worker graph bằng mode `EMAIL` và `SMS`, xác minh cả hai mode hỗ trợ tạo entry point và gọi handler thử trong môi trường an toàn.
-5. **Viết negative test:** cố ý bỏ sender `SMS` và assert root fail-fast, không fallback sang `EMAIL` hoặc `NoOp`.
-6. **Phân biệt kiểm tra cấu hình và I/O:** root tạo được `SmsSender` có chứng minh API SMS thật sẽ chấp nhận token và request không? Cần integration test nào?
-7. **Xử lý lazy:** nếu SMS client được tạo khi message đầu tiên đến, phải bổ sung kiểm tra readiness hoặc chính sách first-use failure nào?
-8. **Xử lý lifecycle:** ai sở hữu SMS client và message consumer? Khi worker shutdown, phải ngừng nhận message, xử lý in-flight và đóng resource theo thứ tự nào?
-9. **Cấu hình nhiều môi trường:** lập ma trận local/staging/production. Trong profile nào sender SMS được đăng ký, trong profile nào được phép tắt? Viết rõ nguyên tắc chọn binding.
-10. **Bảo vệ dữ liệu:** lỗi thiếu token có thể log tên khóa nhưng không log giá trị. Hãy đề xuất hai mã lỗi an toàn và hai trường metadata được phép ghi.
+1. **Draw the two object graphs** for the API and worker. Distinguish shared bindings from worker-only bindings.
+2. **Explain why unit tests PASS:** what did fakes in unit tests prove, and why did they never hit the missing `SMS` error?
+3. **Design error codes:** if the worker chooses `SMS` with no sender available, what error should the composition root report and in which phase?
+4. **Write root smoke tests:** build the worker graph in `EMAIL` and `SMS` modes, verify both supported modes build the entry point and invoke the handler in a safe environment.
+5. **Write negative tests:** intentionally omit the `SMS` sender and assert the root fails fast without falling back to `EMAIL` or `NoOp`.
+6. **Distinguish config check from I/O:** does the root creating `SmsSender` prove the real SMS API will accept tokens and requests? Which integration test is needed?
+7. **Handle laziness:** if the SMS client is constructed when the first message arrives, what readiness check or first-use failure policy must be added?
+8. **Handle lifecycle:** who owns the SMS client and message consumer? When the worker shuts down, in what order must it stop receiving messages, process in-flight work, and close resources?
+9. **Multi-environment config:** build a local/staging/production matrix. In which profile is the SMS sender registered, and in which may it be disabled? Write out the binding selection rule.
+10. **Protect data:** a missing token error may log the key name without logging the value. Propose two safe error codes and two permitted metadata fields.
 
-**Gợi ý đối chiếu:** unit test dùng fake là đúng để kiểm chứng logic của `NotificationService`; lỗi nằm ở **worker composition root** và cấu hình `SMS`. Tách graph theo executable, có smoke test cho các mode được hỗ trợ và integration test cho SMS sandbox. Nếu `SMS` là bắt buộc, phải từ chối startup thiếu binding; nếu tính năng tùy chọn thì biểu diễn chế độ tắt tường minh. Với client lazy, cần kiểm tra đúng thời điểm yêu cầu readiness. Không giả định API server khởi động tốt đồng nghĩa worker đã có đủ dependency.
+**Reference hints:** fake-based unit tests rightly verify `NotificationService` logic; the bug is in the **worker composition root** and `SMS` config. Separate graphs by executable, add smoke tests for supported modes, and integration tests for the SMS sandbox. If `SMS` is mandatory, reject startup on missing bindings; if optional, represent the disabled mode explicitly. With lazy clients, check readiness at the right time. Never assume a healthy API server boot means the worker has all its dependencies.
 
-## 15. Checklist chẩn đoán nhanh
+## 15. Quick Diagnostic Checklist
 
-| Câu hỏi | Dấu hiệu cần có |
+| Question | Sign to Look For |
 | --- | --- |
-| Unit test có sử dụng root của ứng dụng không? | Biết rõ unit dùng graph riêng và có lớp test khác kiểm tra root. |
-| Có liệt kê mode/profile được hỗ trợ không? | Có ma trận cấu hình tối thiểu cho từng executable. |
-| Root có từ chối thiếu dependency bắt buộc không? | Có mã lỗi fail-fast, không dùng `null` hoặc No-Op fallback ngầm. |
-| Binding có đúng implementation, không chỉ đúng interface? | Test lựa chọn theo khóa/profile và kiểm chứng hành vi entry point. |
-| Có kiểm tra các nhánh lazy trọng yếu? | Readiness/warm-up hoặc test first-use theo hợp đồng. |
-| Entry point có được đăng ký và gọi thật trong test? | Không chỉ assert service constructor thành công. |
-| Scope và ownership có được kiểm tra? | Không giữ request context trong singleton; close đúng sau stop/drain. |
-| Test có che cấu hình production bằng mock override không? | Root smoke test không thay những binding đang muốn chứng minh. |
-| Adapter thật có integration test trong môi trường an toàn? | Có kiểm tra I/O, giao thức và lỗi của boundary quan trọng. |
-| Log chẩn đoán có để lộ secret không? | Chỉ dùng mã lỗi và trường metadata đã được phép. |
-| Khi thêm implementation/route mới, test nào phải đổi? | Có quy trình cập nhật ma trận và smoke test của graph liên quan. |
+| Do unit tests use the application's root? | Clearly know unit tests use their own graph and another test layer verifies the root. |
+| Are supported modes/profiles listed? | Have a minimal configuration matrix per executable. |
+| Does the root reject missing mandatory dependencies? | Fail-fast error codes exist, no silent `null` or No-Op fallbacks. |
+| Does the binding supply the right implementation, not just right interface? | Tests verify key/profile selection and entry-point behavior. |
+| Are critical lazy branches tested? | Readiness/warm-up or contract-aligned first-use tests exist. |
+| Is the entry point actually registered and called in tests? | Do not merely assert the service constructor succeeds. |
+| Are scope and ownership verified? | No request context kept in singletons; close properly after stop/drain. |
+| Do tests mask production config via mock overrides? | Root smoke tests do not replace the very bindings being proven. |
+| Do real adapters have integration tests in a safe environment? | I/O, protocols, and critical boundary error handling are tested. |
+| Do diagnostic logs expose secrets? | Only permitted error codes and metadata fields are emitted. |
+| When adding a new implementation/route, which tests must change? | Have a process to update the config matrix and relevant graph smoke tests. |
 
-**Điểm cần nhớ:** **Unit test PASS không có nghĩa application composition root đã được kiểm chứng.** Constructor injection giúp dependency của từng lớp rõ ràng, nhưng chỉ những bài test **thực sự dựng graph của executable với cấu hình tương ứng** mới có thể phát hiện thiếu/sai binding ở ranh giới lắp ghép. Hãy kết hợp unit test với composition smoke test, readiness và integration test theo mục tiêu; báo lỗi cấu hình bắt buộc sớm, tránh fallback ngầm và luôn kiểm soát scope, lifecycle trước khi giao wiring cho DI container.
+**Key point to remember:** **Passing unit tests do not mean the application composition root has been verified.** Constructor injection makes each class's dependencies clear, yet only tests that **actually assemble the executable's graph with matching configurations** can catch missing/wrong bindings at the wiring boundary. Combine unit tests with composition smoke tests, readiness, and targeted integration tests; report missing mandatory config early, avoid silent fallbacks, and verify scopes and lifecycles before delegating wiring to a DI container.

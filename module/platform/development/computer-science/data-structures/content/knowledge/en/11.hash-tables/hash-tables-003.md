@@ -1,147 +1,147 @@
-# Điều kiện nhất quán giữa phép so sánh bằng nhau và hàm băm
+# Consistency Requirement Between Equality Comparison and Hash Function
 
-## 1. Vì sao bảng băm cần hai quy tắc đồng ý với nhau?
+## 1. Why does a hash table need both rules to agree?
 
-Một hệ thống bán hàng nhận hai mã sản phẩm **SP-001** và **sp-001**. Theo quy tắc nghiệp vụ, mã không phân biệt chữ hoa/chữ thường, nên hai chuỗi đại diện cho **cùng một sản phẩm**. Nếu ứng dụng thêm tồn kho bằng khóa **SP-001** rồi tra cứu bằng **sp-001**, kết quả phải tìm được bản ghi đã lưu.
+A retail system receives two product codes **SP-001** and **sp-001**. According to business rules, codes are case-insensitive, so the two strings represent **the same product**. If the application inserts inventory using key **SP-001** and then looks it up using **sp-001**, it must find the stored record.
 
-Điều gì xảy ra nếu phép so sánh bằng nhau coi hai mã là một, nhưng hàm băm lại tính giá trị khác nhau? Bảng băm có thể tìm kiếm tại một vùng khác vùng đã lưu bản ghi. Dữ liệu vẫn tồn tại nhưng **không được tra cứu đúng**; ứng dụng có thể tạo khóa trùng hoặc không xóa được khóa cũ.
+What happens if equality comparison treats the two codes as one, yet the hash function computes different values for them? The hash table can search in a region different from where the record was stored. The data still exists, yet **is not retrieved properly**; the application can create duplicate keys or fail to delete the old key.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**; quan tâm đến **bất biến, thao tác, độ phức tạp thời gian và bộ nhớ** để chọn cấu trúc phù hợp. Bài thuộc chương **Bảng băm** này tập trung vào bất biến quan trọng nhất giữa hai thao tác: **so sánh bằng nhau** và **tính hàm băm**.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**; focusing on **invariants, operations, time complexity, and memory complexity** to choose the right structure. This lesson in the **Hash Tables** chapter focuses on the most critical invariant between two operations: **equality comparison** and **hash computation**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt identity, equality theo giá trị và equality của khóa nghiệp vụ.
-2. Phát biểu điều kiện **hai khóa bằng nhau phải có hash bằng nhau** và chứng minh chiều ngược lại không đúng.
-3. Mô phỏng cách hash table dùng hash để xác định vị trí ứng viên và dùng equality để xác nhận khóa.
-4. Thiết kế khóa bất biến, khóa nhiều trường và khóa cần chuẩn hóa ký tự.
-5. Phát hiện lỗi cài đặt equality/hash trong Python, Java và các cấu trúc tương đương.
-6. Kiểm tra hợp đồng bằng phép thử thuộc tính; phân tích tính đúng đắn, va chạm và chi phí.
+1. Distinguish identity, value equality, and business-key equality.
+2. State the requirement **equal keys must have equal hashes** and prove the converse is false.
+3. Trace how a hash table uses hashes to locate candidate positions and equality to confirm a key.
+4. Design immutable keys, multi-field keys, and keys requiring character normalization.
+5. Detect equality/hash implementation bugs in Python, Java, and equivalent structures.
+6. Test the contract with property-based checks; analyze correctness, collisions, and cost.
 
-## 2. Bảng băm dùng hash và equality như thế nào?
+## 2. How do hash tables use hash and equality?
 
-Một **hash map/dictionary** ánh xạ khóa tới giá trị; một **hash set** lưu tập các khóa duy nhất. Mô hình tra cứu đơn giản gồm:
+A **hash map/dictionary** maps keys to values; a **hash set** stores a collection of unique keys. A simple lookup model consists of:
 
-1. Tính giá trị băm **h(k)** của khóa k.
-2. Quy đổi hash thành **vùng lưu trữ ứng viên**; ví dụ trong mô hình đồ chơi có m bucket, chỉ số là \(h(k)\bmod m\).
-3. So sánh các khóa ứng viên trong vùng ấy với k bằng **equality**.
-4. Nếu có khóa bằng nhau thì trả giá trị; nếu không thì báo không tìm thấy.
+1. Compute the hash value **h(k)** of key k.
+2. Convert the hash into a **candidate storage region**; for example, in a toy model with m buckets, the index is \(h(k)\bmod m\).
+3. Compare candidate keys in that region against k using **equality**.
+4. If an equal key is found, return the value; otherwise, report not found.
 
 ~~~text
-Khóa truy vấn k
+Query key k
       |
       v
-  tính hash(k)
+  compute hash(k)
       |
       v
   bucketIndex
       |
       v
-  bucket chứa các ứng viên
+  bucket holding candidates
       |
-      +--- key A -- equality(k, A) ? --> không
+      +--- key A -- equality(k, A) ? --> no
       |
-      +--- key B -- equality(k, B) ? --> có --> trả value B
+      +--- key B -- equality(k, B) ? --> yes --> return value B
       |
       +--- ...
 ~~~
 
-Sơ đồ minh họa **separate chaining**; nhiều thư viện dùng **open addressing**, probing hoặc các kỹ thuật khác. Tuy cách lưu khác nhau, ý tưởng vẫn là: **hash thu hẹp nơi phải xét, equality quyết định khóa có thực sự là một hay không**.
+The diagram illustrates **separate chaining**; many libraries use **open addressing**, probing, or other techniques. Although storage layout differs, the core idea remains: **hash narrows where to inspect, and equality decides whether the keys are truly the same**.
 
-| Khái niệm | Câu hỏi trả lời | Vai trò |
+| Concept | Question it answers | Role |
 | --- | --- | --- |
-| **Equality** | Hai khóa có cùng ý nghĩa định danh? | Quyết định trùng khóa và kết quả tra cứu |
-| **Hash** | Từ khóa, tạo giá trị dẫn tới vùng ứng viên nào? | Định hướng và giảm số ứng viên cần so |
-| **Bucket/slot** | Ứng viên được lưu ở đâu? | Tổ chức vật lý hoặc logic của bảng |
-| **Collision** | Các khóa khác nhau cùng hash hoặc cùng bucket? | Trường hợp phải xử lý mà không làm mất khóa |
+| **Equality** | Do two keys have the same identifying meaning? | Determines key duplication and lookup result |
+| **Hash** | From a key, what value leads to a candidate region? | Directs search and reduces candidates to compare |
+| **Bucket/slot** | Where are candidates stored? | Physical or logical organization of the table |
+| **Collision** | Do different keys share a hash or bucket? | Case that must be handled without losing keys |
 
-**Hash không phải bằng chứng bằng nhau.** Nhiều khóa khác nhau có thể cho cùng hash; bảng băm vẫn phải so đúng equality khi xác nhận khóa.
+**A hash is not proof of equality.** Many different keys can yield the same hash; a hash table must still check equality properly when confirming a key.
 
-## 3. Định nghĩa equality: đồng nhất hay cùng khóa?
+## 3. Defining equality: object identity or same key?
 
-### 3.1. Identity và value equality
+### 3.1. Identity and value equality
 
-**Identity** là hai tham chiếu cùng chỉ tới một đối tượng; **value equality** là hai đối tượng có nội dung bằng nhau theo quy tắc của kiểu.
+**Identity** means two references point to the exact same object; **value equality** means two objects have equal contents under the type's rules.
 
 ~~~python
 a = ["A", "B"]
 b = ["A", "B"]
 c = a
 
-assert a == b       # Nội dung danh sách bằng nhau.
-assert a is not b   # Hai đối tượng riêng.
-assert a is c       # Hai tham chiếu cùng đối tượng.
+assert a == b       # List contents are equal.
+assert a is not b   # Two separate objects.
+assert a is c       # Two references to the same object.
 ~~~
 
-Trong Python, **is** kiểm tra identity, còn **==** sử dụng phép equality của kiểu dữ liệu. Một lớp tùy biến có thể cho hai đối tượng khác identity bằng nhau dựa trên một phần các trường.
+In Python, **is** checks identity, while **==** invokes the data type's equality operation. A custom class can let two objects with different identities be equal based on a subset of their fields.
 
-### 3.2. Equality theo khóa nghiệp vụ
+### 3.2. Business-key equality
 
-Hai bản ghi có cùng **product_id** có thể có số lượng tồn kho khác nhau ở hai thời điểm. Nếu product_id là định danh, chúng vẫn là **một sản phẩm**. Ngược lại, hai sản phẩm trùng tên hiển thị không nhất thiết có cùng khóa.
+Two records with the same **product_id** can have different stock quantities at two points in time. If product_id is the identifier, they are still **one product**. Conversely, two products sharing a display name do not necessarily share a key.
 
-Giả sử quy tắc định danh được biểu diễn bằng hàm khóa chuẩn:
+Suppose the identification rule is expressed by a canonical key function:
 
 \[
 K(x)=(tenant\_id,\ normalized\_sku).
 \]
 
-Hai bản ghi a và b được xem là cùng khóa khi:
+Two records a and b are considered the same key when:
 
 \[
 a\sim b\iff K(a)=K(b).
 \]
 
-Việc chuẩn hóa SKU là một quyết định nghiệp vụ: có loại khoảng trắng biên không, có phân biệt hoa/thường không, dùng dạng chuẩn Unicode nào? Phải xác định **trước khi cài đặt hash**.
+How SKU is normalized is a business decision: should leading/trailing whitespace be stripped, is it case-sensitive, and which Unicode normalization form is used? This must be decided **before implementing the hash**.
 
-### 3.3. Equality cần có tính chất của quan hệ tương đương
+### 3.3. Equality needs the properties of an equivalence relation
 
-| Tính chất | Phát biểu | Ý nghĩa |
+| Property | Statement | Meaning |
 | --- | --- | --- |
-| **Phản xạ** | \(a\sim a\) | Khóa bằng chính nó |
-| **Đối xứng** | \(a\sim b\Rightarrow b\sim a\) | Đổi vị trí toán hạng không đổi kết quả |
-| **Bắc cầu** | \(a\sim b\) và \(b\sim c\Rightarrow a\sim c\) | Phân chia khóa thành những nhóm nhất quán |
+| **Reflexive** | \(a\sim a\) | A key equals itself |
+| **Symmetric** | \(a\sim b\Rightarrow b\sim a\) | Swapping operands does not change the result |
+| **Transitive** | \(a\sim b\) and \(b\sim c\Rightarrow a\sim c\) | Partitions keys into consistent groups |
 
-**Phản ví dụ:** xem hai số bằng nhau nếu chênh lệch dưới 0,1. Khi đó 0,00 gần 0,09; 0,09 gần 0,18; nhưng 0,00 không gần 0,18. Quan hệ “gần bằng” theo epsilon **không bắc cầu**, không nên dùng trực tiếp làm equality của hash key.
+**Counterexample:** consider two numbers equal if their difference is below 0.1. Then 0.00 is close to 0.09, and 0.09 is close to 0.18, yet 0.00 is not close to 0.18. Epsilon "approximate equality" is **not transitive** and should not be used directly as hash-key equality.
 
-## 4. Hợp đồng bắt buộc: bằng nhau thì hash bằng nhau
+## 4. Mandatory contract: equal keys imply equal hashes
 
-Với tập khóa hợp lệ D, quy tắc đúng là:
+Over a valid key domain D, the required rule is:
 
 \[
 \boxed{\forall a,b\in D:\quad a=b\ \Longrightarrow\ h(a)=h(b).}
 \]
 
-Đọc bằng lời: **Nếu hai khóa được coi là bằng nhau, hàm băm phải trả cùng giá trị cho chúng.**
+In words: **If two keys are considered equal, the hash function must return the same value for both.**
 
-Đây là quy tắc **một chiều**:
+This is a **one-way** rule:
 
 \[
 a=b \Rightarrow h(a)=h(b)
-\quad\text{nhưng}\quad
+\quad\text{but}\quad
 h(a)=h(b)\ \not\Rightarrow\ a=b.
 \]
 
-### 4.1. Ví dụ chiều bắt buộc
+### 4.1. Example of the mandatory direction
 
-Hai khóa **Key(7, " SP-001 ")** và **Key(7, "sp-001")** được chuẩn hóa thành cùng bộ **(7, "sp-001")** theo chính sách giả định không phân biệt chữ hoa và bỏ khoảng trắng biên. Nếu equality coi chúng bằng nhau, hash của chúng bắt buộc bằng nhau.
+Two keys **Key(7, " SP-001 ")** and **Key(7, "sp-001")** normalize to the same pair **(7, "sp-001")** under a hypothetical policy that ignores case and strips leading/trailing whitespace. If equality considers them equal, their hashes must be equal.
 
 ~~~text
 a = Key(7, " SP-001 ")
 b = Key(7, "sp-001")
 
-K(a) == K(b) là True.
-a == b là True.
-hash(a) == hash(b) bắt buộc là True.
+K(a) == K(b) is True.
+a == b is True.
+hash(a) == hash(b) MUST be True.
 ~~~
 
-### 4.2. Ví dụ chiều ngược sai: va chạm
+### 4.2. Example of the invalid converse: collision
 
-Giả sử hàm băm đồ chơi:
+Suppose a toy hash function:
 
 \[
 h(k)=k\bmod 4.
 \]
 
-Ta có h(5) = 1 và h(9) = 1, nhưng **5 khác 9**. Hai số có hash bằng nhau vẫn là hai khóa riêng.
+We have h(5) = 1 and h(9) = 1, yet **5 differs from 9**. Two numbers with equal hashes remain two separate keys.
 
 ~~~text
 bucket 1:
@@ -149,27 +149,27 @@ bucket 1:
     [9  -> "B"]
     [13 -> "C"]
 
-Tìm khóa 9:
-    Chọn bucket 1.
-    So 9 == 5 ? không.
-    So 9 == 9 ? có -> trả "B".
+Lookup key 9:
+    Select bucket 1.
+    Compare 9 == 5 ? no.
+    Compare 9 == 9 ? yes -> return "B".
 ~~~
 
-Hàm mod 4 chỉ để minh họa, không phải đề xuất sản xuất. Điều quan trọng là collision không được làm các khóa khác nhau bị gộp.
+The mod 4 function is for illustration only, not a production recommendation. What matters is that collisions must not merge distinct keys.
 
-### 4.3. Vì sao đây là điều kiện cần để tra cứu?
+### 4.3. Why is this a necessary condition for lookup?
 
-Trong mô hình \(index(k)=h(k)\bmod m\), nếu a bằng b nhưng h(a) khác h(b), chúng **có thể** đi tới hai vùng lưu trữ khác nhau. Tìm bằng b sẽ không kiểm tra vùng chứa a. Dù tình cờ hai hash rơi vào cùng một bucket với cấu hình hiện tại, lần **rehash/resize** hoặc đổi thuật toán phân vùng có thể làm lỗi xuất hiện.
+In the model \(index(k)=h(k)\bmod m\), if a equals b yet h(a) differs from h(b), they **can** go to two different storage regions. Looking up with b will not inspect the region containing a. Even if the two hashes happen to land in the same bucket in the current configuration, a **rehash/resize** or a change in partitioning algorithm can expose the bug.
 
-### 4.4. Điều kiện bổ sung: ổn định khi đang lưu
+### 4.4. Additional condition: stability while stored
 
-Trong thời gian khóa nằm trong hash table, **giá trị và quy tắc dùng để tính equality/hash phải ổn định**. Nếu trường tham gia khóa thay đổi, nơi đã lưu mục và nơi tính lại khi tra cứu có thể không còn nhất quán.
+While a key resides in a hash table, **the values and rules used to compute equality/hash must stay stable**. If a field participating in the key changes, where the entry was stored and where a later lookup searches may no longer agree.
 
-> Khóa bằng nhau → cùng hash; khóa đã chèn → giữ nguyên ý nghĩa equality/hash trong suốt thời gian sử dụng trong bảng.
+> Equal keys → same hash; inserted key → preserve equality/hash meaning for the entire time it is used in the table.
 
-## 5. Phản ví dụ: equality không phân biệt hoa, hash lại phân biệt
+## 5. Counterexample: case-insensitive equality, case-sensitive hash
 
-Lớp Python dưới đây là một **cài đặt sai**, chỉ để quan sát lỗi hợp đồng:
+The Python class below is a **broken implementation**, shown only to observe the contract violation:
 
 ~~~python
 class BadSku:
@@ -183,7 +183,7 @@ class BadSku:
         )
 
     def __hash__(self):
-        # SAI: dựa trên ký tự gốc, chưa chuẩn hóa.
+        # WRONG: based on raw character, unnormalized.
         return ord(self.raw[0])
 
 
@@ -193,12 +193,12 @@ b = BadSku("abc")
 assert a == b
 assert hash(a) == ord("A")
 assert hash(b) == ord("a")
-assert hash(a) != hash(b)  # Vi phạm hợp đồng.
+assert hash(a) != hash(b)  # Contract violation.
 ~~~
 
-Hai khóa bằng nhau nhưng có hash là 65 và 97. Dùng lớp này trong dictionary/set có thể làm tra cứu hoặc phát hiện trùng khóa sai. **Không sử dụng mẫu cài đặt này cho sản phẩm.**
+Two equal keys have hashes 65 and 97. Using this class in a dictionary/set can break lookups or duplicate-key detection. **Do not use this implementation pattern in production.**
 
-### 5.1. Sửa bằng một hàm khóa chuẩn
+### 5.1. Fixing via a canonical key function
 
 ~~~text
 Equality(a, b):
@@ -208,28 +208,28 @@ Hash(a):
     return hash(K(a))
 ~~~
 
-Khi K(a) bằng K(b), hai hàm băm nhận cùng dạng chuẩn nên tự nhiên thỏa hợp đồng. Tuy nhiên K không được thay đổi tùy **locale**, cấu hình hay trạng thái của đối tượng trong lúc khóa đang lưu. Giải pháp mạnh hơn là **lưu khóa chuẩn dưới dạng bất biến**.
+When K(a) equals K(b), both hash calls receive the same canonical form and naturally satisfy the contract. However, K must not vary with **locale**, configuration, or object state while the key is stored. A stronger solution is to **store the canonical key in an immutable form**.
 
-## 6. Va chạm bình thường khác lỗi hợp đồng
+## 6. Normal collisions differ from contract bugs
 
-Một hash có đầu ra độ rộng hữu hạn, trong khi miền khóa có thể lớn hơn nhiều. Theo nguyên lý chuồng bồ câu, **phải tồn tại va chạm** nếu số khóa phân biệt lớn hơn số hash có thể trả.
+A hash has a finite-width output, while the key domain can be much larger. By the pigeonhole principle, **collisions must exist** whenever the number of distinct keys exceeds the number of possible hash outputs.
 
-Những mệnh đề đúng:
+True statements:
 
-- Hai khóa bằng nhau **bắt buộc** có cùng hash.
-- Hai khóa khác nhau **được phép** có cùng hash.
-- Hai khóa có hash bằng nhau **chưa đủ** để xem là một khóa.
-- Hash phân phối tốt giúp hiệu năng; equality đúng giúp tính đúng đắn.
+- Two equal keys **must** have the same hash.
+- Two different keys **are allowed** to have the same hash.
+- Two keys having equal hashes is **not enough** to treat them as one key.
+- A well-distributed hash enables performance; accurate equality enables correctness.
 
-### 6.1. Chaining và open addressing
+### 6.1. Chaining and open addressing
 
-Với **chaining**, các khóa khác nhau có thể chung bucket và được lưu thành nhiều phần tử. Khi tìm, bảng so equality trên từng ứng viên.
+With **chaining**, distinct keys can share a bucket and be stored as multiple elements. On lookup, the table checks equality on each candidate.
 
-Với **open addressing**, các khóa có cùng vị trí đầu sẽ được tìm vị trí khác qua **chuỗi probing**. Tra cứu lại phải dùng quy tắc probing tương thích và equality để xác nhận khóa.
+With **open addressing**, keys sharing an initial position are assigned other slots via a **probing sequence**. Subsequent lookups must use a compatible probing rule and equality to confirm the key.
 
-### 6.2. Hash luôn bằng 0: đúng nhưng rất chậm
+### 6.2. Constant hash returning 0: correct but very slow
 
-Một hàm hash luôn trả 0 thỏa điều kiện **khóa bằng nhau → hash bằng nhau**, nhưng tất cả khóa tranh cùng vùng ứng viên, làm chi phí có thể tăng đáng kể.
+A hash function that always returns 0 satisfies **equal keys → equal hashes**, yet all keys contend for the same candidate region, which can increase cost significantly.
 
 ~~~python
 from dataclasses import dataclass
@@ -239,7 +239,7 @@ class CollisionKey:
     identifier: int
 
     def __hash__(self):
-        return 0   # Hợp đồng đúng, phân phối rất kém.
+        return 0   # Valid contract, very poor distribution.
 
 
 cache = {
@@ -253,32 +253,32 @@ assert cache[CollisionKey(5)] == "five"
 assert cache[CollisionKey(9)] == "nine"
 ~~~
 
-**Kết luận:** Tính **đúng đắn** của cặp equality/hash và **chất lượng phân phối** của hàm băm là hai yêu cầu khác nhau. Một hàm băm có thể không vi phạm hợp đồng nhưng làm mất lợi thế hiệu năng kỳ vọng.
+**Conclusion:** **Correctness** of the equality/hash pair and **distribution quality** of the hash function are two distinct requirements. A hash function can obey the contract yet lose the expected performance advantage.
 
-## 7. Khóa có thể sửa là một nguồn lỗi khác
+## 7. Mutable keys are another source of bugs
 
-Giả sử hàm hash dựa trên trường **product_id** có thể thay đổi. Ta chèn đối tượng khi ID = 10 rồi sửa thành 20. Lần tìm tiếp theo tính hash từ **20**, trong khi bảng đã tổ chức mục theo **10**.
+Suppose the hash function depends on a mutable **product_id** field. We insert the object when ID = 10 and then change it to 20. The next lookup computes the hash from **20**, whereas the table organized the entry under **10**.
 
 ~~~text
-Thời điểm t0:
+Time t0:
     key.id = 10
     hash(key) = hash(10)
-    chèn key vào vùng ứng viên tương ứng
+    insert key into corresponding candidate region
 
-Thời điểm t1:
+Time t1:
     key.id = 20
     hash(key) = hash(20)
-    tra cứu có thể tìm vùng ứng viên khác
+    lookup may search a different candidate region
 
-Hậu quả:
-    không tìm thấy mục đã lưu;
-    không xóa được khóa cũ;
-    chèn thêm bản ghi trùng về mặt logic.
+Consequences:
+    stored entry is not found;
+    old key cannot be deleted;
+    logically duplicate record gets inserted.
 ~~~
 
-Đây là lỗi **thay đổi khóa sau khi chèn**, khác với collision hợp lệ. Không nên mong bảng băm tự biết mọi trường của đối tượng đã bị sửa để tái tổ chức các bucket.
+This is a **post-insertion key mutation** bug, distinct from a valid collision. You should not expect a hash table to detect every field change on an object and reorganize buckets automatically.
 
-### 7.1. Ví dụ khóa mutable không an toàn
+### 7.1. Unsafe mutable key example
 
 ~~~python
 class MutableKey:
@@ -297,42 +297,42 @@ class MutableKey:
 
 key = MutableKey(10)
 table = {key: "stored"}
-key.identifier = 20  # KHÔNG AN TOÀN khi key vẫn nằm trong table.
+key.identifier = 20  # UNSAFE while key is still in table.
 
-# Không dựa vào kết quả table.get(key) sau khi sửa.
-# Hợp đồng ổn định của key đã bị phá vỡ.
+# Do not rely on the result of table.get(key) after mutation.
+# The key's stability contract has been broken.
 ~~~
 
-Không cần khẳng định một phép tra cứu trong một runtime cụ thể **luôn** thất bại; một va chạm tình cờ có thể che lỗi. Điều chắc chắn là cấu trúc không còn có được sự bảo đảm về khóa mà nó dựa vào.
+You need not claim that a lookup in a specific runtime **always** fails; an accidental collision could mask the bug. What is certain is that the structure no longer has the key guarantee it relies upon.
 
-### 7.2. Phân tách key và value
+### 7.2. Separating key and value
 
-Một thiết kế an toàn:
+A safe design:
 
 ~~~text
-Key bất biến:
+Immutable Key:
     (tenant_id, normalized_sku)
 
-Value có thể sửa:
+Mutable Value:
     display_name
     price
     stock
     last_updated
 ~~~
 
-Khi cập nhật **stock**, không thay key. Khi cần đổi chính **sku** hoặc **tenant_id**, thao tác phải:
+When updating **stock**, do not alter the key. When you need to change **sku** or **tenant_id** itself, the operation must:
 
-1. Lấy bản ghi theo key cũ.
-2. Xóa key cũ khỏi map bằng quy trình hợp lệ.
-3. Tạo key mới theo chính sách chuẩn hóa.
-4. Chèn lại; quyết định rõ cách xử lý nếu key mới đã tồn tại.
-5. Cập nhật các chỉ mục phụ và tham chiếu khác nếu cần.
+1. Retrieve the record under the old key.
+2. Delete the old key from the map via the valid procedure.
+3. Construct the new key per the normalization policy.
+4. Reinsert; decide explicitly how to handle the case where the new key already exists.
+5. Update secondary indices and other references if needed.
 
-Quy tắc tương tự áp dụng với cây tìm kiếm: sửa trực tiếp trường quyết định thứ tự có thể phá bất biến BST, dù không dùng hàm băm.
+A similar rule applies to search trees: directly mutating a field that determines ordering can break BST invariants, even without a hash function.
 
-## 8. Python: thiết kế khóa bất biến từ một dạng chuẩn
+## 8. Python: designing an immutable key from a canonical form
 
-Giả sử nghiệp vụ quy định một SKU được nhận dạng bởi **(tenant_id, sku)**; SKU không phân biệt hoa/thường, bỏ khoảng trắng biên và sử dụng chuẩn Unicode NFC. Đây là **lựa chọn cho ví dụ**, không phải chính sách mặc định cho mọi hệ thống mã.
+Suppose business rules specify that an SKU is identified by **(tenant_id, sku)**; SKU is case-insensitive, strips outer whitespace, and uses Unicode NFC normalization. This is a **choice for this example**, not a default policy for every code system.
 
 ~~~python
 from dataclasses import dataclass
@@ -341,7 +341,7 @@ import unicodedata
 
 def canonical_sku(raw: str) -> str:
     if type(raw) is not str:
-        raise TypeError("SKU phải là chuỗi")
+        raise TypeError("SKU must be a string")
     normalized = unicodedata.normalize("NFC", raw.strip())
     return unicodedata.normalize("NFC", normalized.casefold())
 
@@ -353,7 +353,7 @@ class ProductKey:
 
     def __post_init__(self):
         if type(self.tenant_id) is not int:
-            raise TypeError("tenant_id phải là số nguyên")
+            raise TypeError("tenant_id must be an integer")
         object.__setattr__(self, "sku", canonical_sku(self.sku))
 
 
@@ -376,32 +376,32 @@ stock[c] = 8
 assert len(stock) == 2
 ~~~
 
-### 8.1. Vì sao lớp trên nhất quán?
+### 8.1. Why is the class above consistent?
 
-- **canonical_sku** tạo một dạng đại diện thống nhất cho những chuỗi được coi là cùng mã.
-- **frozen=True** ngăn gán lại các trường của ProductKey bằng thao tác thông thường.
-- **dataclass** với equality mặc định dùng các trường đã khai báo để so sánh; trong trường hợp frozen và các trường hashable, Python có thể sinh hàm hash nhất quán từ cùng các trường.
-- Thành phần khóa gồm **int** và **str** bất biến nên không có một danh sách hoặc đối tượng mutable ẩn đang tham gia hash.
-- **type(tenant_id) is int** loại trừ boolean. Trong Python, **True == 1** và **hash(True) == hash(1)**; nếu nghiệp vụ không muốn ID True trở thành ID 1 thì cần kiểm tra kiểu đầu vào.
+- **canonical_sku** produces a unified representation for strings treated as the same code.
+- **frozen=True** prevents reassigning ProductKey fields via normal operations.
+- **dataclass** with default equality uses the declared fields for comparison; when frozen and all fields are hashable, Python can generate a consistent hash function from the same fields.
+- Key components consist of immutable **int** and **str**, so no hidden mutable list or object participates in the hash.
+- **type(tenant_id) is int** excludes booleans. In Python, **True == 1** and **hash(True) == hash(1)**; if business logic does not want boolean ID True to become ID 1, input types must be checked.
 
-**Đừng suy rằng frozen bảo vệ được mọi trường lồng bên trong.** Nếu một đối tượng có trường chứa dữ liệu mutable được dùng bởi custom equality/hash, đóng băng khả năng gán lại thuộc tính ngoài không tự làm nội dung bên trong bất biến.
+**Do not infer that frozen protects every nested inner field.** If an object has a field holding mutable data used by custom equality/hash, freezing reassignment of the outer attribute does not make the inner contents immutable.
 
-### 8.2. Dạng chuẩn phải có quyết định nghiệp vụ
+### 8.2. Canonical form requires a business decision
 
-Một vài phép chuẩn hóa có thể vô tình gộp khóa:
+Some normalizations can accidentally merge keys:
 
-- Bỏ khoảng trắng biên: hai mã có khoảng trắng đầu/cuối trở thành một.
-- Casefold: một số chuỗi Unicode khác nhau ở dạng gốc có thể cùng dạng sau casefold.
-- NFC: các biểu diễn Unicode tương đương được chuyển về dạng chung.
-- NFKC: có thể gộp thêm các ký tự tương thích, thay đổi phân biệt nghiệp vụ.
+- Stripping outer whitespace: two codes differing only in leading/trailing spaces become one.
+- Casefolding: certain strings differing in original form can match after casefolding.
+- NFC: canonically equivalent Unicode representations are converted to a common form.
+- NFKC: can merge compatibility characters further, altering business distinctions.
 
-Nếu mã kỹ thuật **phân biệt hoa/thường**, không được tự ý casefold. Nếu giá trị gốc cần hiển thị, lưu **display_sku** riêng và lưu **canonical_sku** để định danh; đừng hy sinh thông tin hiển thị chỉ vì nhu cầu hash.
+If technical codes are **case-sensitive**, do not arbitrarily casefold. If the original value is needed for display, store **display_sku** separately and store **canonical_sku** for identification; do not sacrifice display information just for hashing needs.
 
-## 9. Python: quan hệ giữa __eq__ và __hash__
+## 9. Python: relationship between __eq__ and __hash__
 
-Trong Python, các phương thức đặc biệt **__eq__** và **__hash__** biểu diễn hai phía của hợp đồng khóa.
+In Python, the special methods **__eq__** and **__hash__** represent the two sides of the key contract.
 
-### 9.1. Định nghĩa equality nhưng không định nghĩa hash
+### 9.1. Defining equality without defining hash
 
 ~~~python
 class Ticket:
@@ -422,14 +422,14 @@ assert x == y
 try:
     hash(x)
 except TypeError:
-    print("Ticket không hashable")
+    print("Ticket is unhashable")
 ~~~
 
-Với một lớp Python tự định nghĩa **__eq__** nhưng không định nghĩa **__hash__**, Python thường đặt **__hash__ = None**, khiến đối tượng không thể dùng trực tiếp làm khóa dict/set. Điều này giúp tránh vô tình sử dụng **hash dựa trên identity** trong khi equality lại dựa trên giá trị.
+When a Python class defines **__eq__** without defining **__hash__**, Python normally sets **__hash__ = None**, making instances unusable directly as dict/set keys. This prevents accidentally using **identity-based hashing** while equality is value-based.
 
-**Không nên sửa bằng cách gán hàm hash của lớp gốc theo identity** nếu equality không dùng identity; khi ấy hai đối tượng cùng ticket_id có thể bằng nhau nhưng hash khác nhau.
+**Do not fix this by inheriting an identity-based hash function from the base class** if equality does not use identity; then two objects with the same ticket_id could be equal yet have different hashes.
 
-### 9.2. Cài đặt equality và hash thủ công trên cùng khóa
+### 9.2. Manually implementing equality and hash on the same key
 
 ~~~python
 class StableTicketKey:
@@ -437,7 +437,7 @@ class StableTicketKey:
 
     def __init__(self, tenant_id, ticket_id):
         if type(tenant_id) is not int or type(ticket_id) is not int:
-            raise TypeError("ID phải là số nguyên")
+            raise TypeError("IDs must be integers")
         self._tenant_id = tenant_id
         self._ticket_id = ticket_id
 
@@ -463,21 +463,21 @@ assert p != r
 assert {p: "ok"}[q] == "ok"
 ~~~
 
-Đoạn mã biểu diễn đúng **hai phương thức dùng cùng tuple khóa**, nhưng chỉ dùng quy ước tên thuộc tính bắt đầu bằng dấu gạch dưới; nó **chưa chặn việc gán lại hai thuộc tính**. Vì vậy chưa phải một ví dụ bất biến hoàn chỉnh như ProductKey ở mục 8. Trong ứng dụng thật, ưu tiên kiểu dữ liệu bất biến được hỗ trợ rõ ràng hoặc thêm kiểm soát vòng đời đủ mạnh.
+The snippet correctly shows **both methods using the same key tuple**, but relies only on the leading-underscore naming convention; it **does not block reassigning the two attributes**. Thus it is not yet a complete immutable example like ProductKey in Section 8. In real applications, prefer explicitly supported immutable data types or add strong lifecycle controls.
 
-### 9.3. Những điều cần nhớ với dict và set
+### 9.3. Things to remember with dict and set
 
-- Một phần tử **hashable** có thể dùng làm khóa nếu tuân hợp đồng.
-- **list** và **dict** thông thường là mutable và unhashable; không dùng trực tiếp làm key.
-- **tuple** chỉ hashable khi các thành phần tham gia cũng hashable.
-- Một **tuple chứa list** vẫn không trở thành khóa hợp lệ chỉ vì lớp ngoài là tuple.
-- Mọi khóa so bằng nhau phải có hash bằng nhau; không có yêu cầu mọi khóa khác nhau phải cho hash khác nhau.
+- A **hashable** element can be used as a key if it obeys the contract.
+- Standard **list** and **dict** are mutable and unhashable; do not use them directly as keys.
+- A **tuple** is only hashable when its participating elements are also hashable.
+- A **tuple containing a list** does not become a valid key just because the outer layer is a tuple.
+- All keys that compare equal must have equal hashes; there is no requirement that distinct keys produce distinct hashes.
 
-## 10. Ca biên: số thực, kiểu dữ liệu và Unicode
+## 10. Edge cases: floating-point numbers, data types, and Unicode
 
-### 10.1. NaN không có equality số học thông thường
+### 10.1. NaN lacks ordinary arithmetic equality
 
-NaN (Not a Number) trong số thực IEEE 754 không bằng chính nó theo toán tử số học thông thường:
+NaN (Not a Number) in IEEE 754 floating-point does not equal itself under ordinary arithmetic operators:
 
 ~~~python
 import math
@@ -488,19 +488,19 @@ assert not (x < 10.0)
 assert math.isnan(x)
 ~~~
 
-NaN không đáp ứng tính **phản xạ** của equality số học. Không nên dùng số thực tùy ý chứa NaN làm khóa nghiệp vụ nếu không có chính sách rõ ràng. Một số runtime/container có xử lý đặc biệt theo **identity** hoặc định nghĩa equality riêng cho NaN; không suy rằng mọi ngôn ngữ giống nhau.
+NaN does not satisfy the **reflexivity** of arithmetic equality. Arbitrary floats containing NaN should not be used as business keys without an explicit policy. Some runtimes/containers handle NaN specially by **identity** or define custom equality for NaN; do not assume all languages behave identically.
 
-Các lựa chọn an toàn: từ chối NaN khi tạo key, hoặc tạo **kiểu khóa chuẩn hóa** tự định nghĩa lớp NaN và dùng cùng quy tắc trong equality/hash. Phải kiểm tra cả việc serialize và đọc lại.
+Safe options: reject NaN when constructing keys, or create a **canonical key type** that defines the NaN equivalence class explicitly and uses the same rule in equality/hash. Serialization and deserialization must also be checked.
 
-### 10.2. +0.0, -0.0 và sai số
+### 10.2. +0.0, -0.0, and precision error
 
-Trong phép so sánh số học thông thường, **+0.0 == -0.0** dù biểu diễn bit khác nhau. Một hàm hash khóa số học phải cho **hash bằng nhau** nếu equality coi hai số đó bằng nhau. Hàm hash tự viết bằng byte thô có thể gây lỗi nếu không xử lý số 0 có dấu.
+In ordinary arithmetic comparison, **+0.0 == -0.0** even though their bit representations differ. A numeric key hash function must yield **equal hashes** if equality considers those two numbers equal. A hand-rolled hash over raw bytes can introduce bugs if signed zero is not handled.
 
-Đừng lấy điều kiện **abs(a-b) < epsilon** làm equality của hash key: phép gần bằng có thể không bắc cầu. Nếu cần nhóm giá trị đo theo độ chính xác cố định, hãy **lượng tử hóa xác định** rồi dùng giá trị lượng tử hóa làm khóa, kèm quy tắc làm tròn/điểm biên.
+Do not use **abs(a-b) < epsilon** as hash-key equality: approximate equality can fail transitivity. If measurements must be grouped to a fixed precision, perform **deterministic quantization** and use the quantized value as the key, along with rounding/boundary rules.
 
-### 10.3. Các kiểu khác nhau nhưng bằng nhau
+### 10.3. Different types that compare equal
 
-Trong Python:
+In Python:
 
 ~~~python
 assert True == 1
@@ -510,15 +510,15 @@ mapping = {True: "yes"}
 assert mapping[1] == "yes"
 ~~~
 
-Đây là hành vi hợp đồng của các giá trị số tương thích, không phải bug của dict. Nếu nghiệp vụ định danh cần phân biệt **kiểu ID**, hãy từ chối kiểu sai hoặc đưa thông tin loại ID vào **khóa chuẩn**.
+This is contractual behavior for compatible numeric values, not a dict bug. If business identification needs to distinguish **ID types**, reject the wrong type or include the ID-kind information in the **canonical key**.
 
-### 10.4. Unicode và chuỗi hiển thị giống nhau
+### 10.4. Unicode and visually identical strings
 
 ~~~python
 import unicodedata
 
-composed = "\u00e9"       # é dựng sẵn
-decomposed = "e\u0301"    # e + dấu kết hợp
+composed = "\u00e9"       # precomposed é
+decomposed = "e\u0301"    # e + combining acute accent
 
 assert composed != decomposed
 assert (
@@ -527,13 +527,13 @@ assert (
 )
 ~~~
 
-Hai chuỗi có thể hiển thị giống nhau nhưng không bằng nhau ở cấp dãy code point. Nếu dùng Unicode chuẩn hóa cho equality, phải **dùng chính dạng chuẩn đó để băm**. Không viết một hàm chuẩn hóa cho lookup và một hàm khác cho hash nếu không chứng minh được hai hàm luôn nhất quán.
+Two strings can look identical yet not be equal at the code-point sequence level. If Unicode normalization is used for equality, **that exact same normalized form must be used for hashing**. Do not write one normalization function for lookup and another for hashing unless you prove they are always consistent.
 
-## 11. Khóa hợp thành và biểu diễn dữ liệu
+## 11. Composite keys and data representation
 
-Một product_id có thể chỉ duy nhất **trong phạm vi tenant**. Nếu bỏ tenant khỏi hash nhưng vẫn dùng trong equality, hợp đồng **không sai** (vì hash trùng được phép), nhưng phân phối kém và có thể gây quá nhiều collision. Nếu bỏ tenant khỏi equality, mới là lỗi **trùng định danh**.
+A product_id may be unique only **within a tenant**. Dropping tenant from the hash while keeping it in equality does **not break the contract** (since hash collisions are allowed), yet distribution degrades and can cause excessive collisions. Dropping tenant from equality, on the other hand, causes an **identity collision bug**.
 
-### 11.1. Dùng cùng tuple khóa để giảm sai sót
+### 11.1. Use the same key tuple to reduce mistakes
 
 ~~~python
 def business_key(tenant_id, sku):
@@ -548,36 +548,36 @@ assert hash(first) == hash(second)
 assert first != third
 ~~~
 
-Tuple giúp làm rõ thứ tự và ranh giới trường. Trái lại, tự ghép chuỗi không có ranh giới có thể gây collision ở **mức định danh**, nghiêm trọng hơn collision hash:
+Tuples make field order and boundaries explicit. By contrast, concatenating strings without boundaries can cause **identity-level** collisions, more severe than hash collisions:
 
 ~~~text
 ("ab", "c")  -> "abc"
 ("a", "bc")  -> "abc"
 ~~~
 
-Hai cặp trường khác nhau đã biến thành cùng một chuỗi **trước khi tính hash**, nên không có cách nào để hàm hash phân biệt nữa. Hãy dùng cấu trúc dữ liệu có trường riêng hoặc serialization có quy tắc độ dài/escaping rõ ràng.
+Two distinct field pairs became the exact same string **before hashing**, leaving no way for the hash function to distinguish them. Use a data structure with separate fields or serialization with clear length-prefixing/escaping rules.
 
-### 11.2. Hash không phải mã định danh bền vững
+### 11.2. Hashes are not durable identifiers
 
-Hàm hash mặc định của một runtime có thể thay đổi theo **seed, tiến trình hoặc phiên bản**. Chẳng hạn, hash của chuỗi trong Python có cơ chế ngẫu nhiên hóa để tăng khả năng chống những tình huống va chạm có chủ đích. Vì vậy:
+A runtime's default hash function can vary by **seed, process, or version**. For example, Python string hashing uses randomization to strengthen resistance against deliberate collision scenarios. Therefore:
 
-- Dùng **khóa chuẩn** hoặc ID nghiệp vụ để lưu lâu dài.
-- Dùng hash của container để tra cứu trong bộ nhớ theo hợp đồng của runtime.
-- Nếu cần phân vùng ổn định giữa máy chủ, đặc tả **encoding, thuật toán hash và phiên bản**; đừng dùng bừa hash của đối tượng trong một tiến trình.
+- Use **canonical keys** or business IDs for long-term storage.
+- Use container hashes for in-memory lookups under the runtime's contract.
+- If stable partitioning across servers is needed, specify the **encoding, hash algorithm, and version**; do not casually rely on an object's in-process hash.
 
-Hash cho bảng băm cũng **không tự là cơ chế mật mã hay xác thực**. Chống giả mạo, xác nhận tính toàn vẹn và lưu mật khẩu cần thiết kế bảo mật riêng.
+Hash-table hashes are also **not cryptographic or authentication mechanisms**. Anti-tampering, integrity verification, and password storage require dedicated security designs.
 
-## 12. Java: hợp đồng equals và hashCode
+## 12. Java: the equals and hashCode contract
 
-Trong Java, **HashMap** và **HashSet** sử dụng các khái niệm tương ứng qua phương thức **equals** và **hashCode** của đối tượng khóa. Hợp đồng quan trọng:
+In Java, **HashMap** and **HashSet** use the corresponding concepts via a key object's **equals** and **hashCode** methods. The key contract:
 
-- Nếu **a.equals(b)** trả true thì **a.hashCode()** và **b.hashCode()** phải bằng nhau.
-- Nếu hai hashCode bằng nhau, hai đối tượng **không bắt buộc** equals.
-- Trong lúc đối tượng đang dùng làm khóa, không được thay đổi những thuộc tính tham gia equals/hashCode.
+- If **a.equals(b)** returns true, then **a.hashCode()** and **b.hashCode()** must be equal.
+- If two hashCodes are equal, the two objects are **not required** to be equal.
+- While an object is used as a key, attributes participating in equals/hashCode must not be mutated.
 
-### 12.1. Dùng Java record cho khóa bất biến
+### 12.1. Using a Java record for immutable keys
 
-Với Java hiện đại hỗ trợ **record** (Java 16 trở lên), có thể lưu hai trường định danh và dựa vào phương thức equals/hashCode được sinh từ cùng tập trường. Ví dụ này dùng chính sách **trim + NFC + lowercase với Locale.ROOT**; đó là chính sách cụ thể của Java, **không hoàn toàn tương đương Unicode casefold** của Python ở mục 8:
+In modern Java supporting **records** (Java 16 and above), you can store two identifying fields and rely on equals/hashCode generated from the same set of fields. This example uses **trim + NFC + lowercase with Locale.ROOT**; that is a Java-specific policy and **not completely equivalent to Python's Unicode casefold** in Section 8:
 
 ~~~java
 import java.text.Normalizer;
@@ -619,23 +619,23 @@ public class Main {
 }
 ~~~
 
-**Chú ý:** Java chỉ chạy các biểu thức **assert** nếu assertion được bật, ví dụ qua tùy chọn **-ea** của JVM. Ví dụ này dùng assert để minh họa; trong bài kiểm thử thật cần framework kiểm thử hoặc lời gọi kiểm tra luôn thực thi.
+**Note:** Java only executes **assert** expressions if assertions are enabled, such as via the JVM **-ea** flag. This example uses assert for illustration; real tests need a testing framework or checks that always execute.
 
-### 12.2. Tại sao không chỉ ghi đè equals?
+### 12.2. Why not override only equals?
 
-Nếu một lớp Java tự ghi đè equals nhưng dùng hashCode kế thừa từ Object dựa trên identity, hai đối tượng khác nhau nhưng cùng giá trị có thể **equals true mà hashCode khác nhau**, vi phạm hợp đồng.
+If a Java class overrides equals while keeping Object's identity-based hashCode, two distinct objects with equal values can return **equals true yet different hashCodes**, violating the contract.
 
-Một cách sửa là ghi đè **cả equals và hashCode từ cùng bộ trường**. Khi dùng record, các phương thức được sinh sẵn từ các thành phần của record, giúp giảm khả năng sai sót. Tuy nhiên, nếu một thành phần tham gia equals/hashCode là **đối tượng mutable**, phải đảm bảo giá trị logic của nó vẫn bất biến khi dùng làm khóa.
+One fix is to override **both equals and hashCode from the same set of fields**. With records, both methods are automatically generated from the record components, reducing errors. However, if a component participating in equals/hashCode is a **mutable object**, its logical value must remain immutable while used as a key.
 
-### 12.3. Không phụ thuộc giá trị số chính xác
+### 12.3. Do not depend on exact numeric values
 
-Đừng kiểm thử rằng hashCode của một khóa phải là **một số cố định do ta đo được** nếu API không cam kết con số đó. Đa số kiểm thử nên tập trung vào tính chất **a equals b thì hashCode bằng nhau**, đồng thời kiểm tra hành vi HashMap/HashSet.
+Do not assert in tests that a key's hashCode equals **a fixed number you happened to observe** unless the API guarantees that number. Most tests should focus on **if a equals b then hashCodes are equal**, alongside testing HashMap/HashSet behavior.
 
-## 13. C++: KeyEqual và Hash trong unordered_map
+## 13. C++: KeyEqual and Hash in unordered_map
 
-**std::unordered_map** và **std::unordered_set** cho phép cung cấp **hàm băm** và **phép so sánh khóa**. Tiêu chuẩn yêu cầu nếu hai khóa được coi là tương đương bởi phép so sánh khóa thì hàm băm phải cho cùng giá trị.
+**std::unordered_map** and **std::unordered_set** allow supplying a **hash function** and a **key-comparison predicate**. The standard requires that if two keys are considered equivalent by the key comparison, the hash function must produce the same value.
 
-Ví dụ C++20 sau dùng một **khóa gồm hai số nguyên**, so bằng nhau theo cả hai trường và băm cùng hai trường đó:
+The following C++20 example uses a **two-integer key**, comparing equality on both fields and hashing those same two fields:
 
 ~~~cpp
 #include <cassert>
@@ -655,7 +655,7 @@ struct ProductKeyHash {
     std::size_t operator()(const ProductKey& key) const noexcept {
         std::size_t a = std::hash<int>{}(key.tenant_id);
         std::size_t b = std::hash<int>{}(key.product_id);
-        // Kết hợp cả hai hash; không yêu cầu không va chạm.
+        // Combine both hashes; collision freedom is not required.
         return a ^ (b + std::size_t{0x9e3779b9}
                     + (a << 6) + (a >> 2));
     }
@@ -666,110 +666,110 @@ int main() {
         ProductKey, std::string, ProductKeyHash>;
 
     Map products;
-    products[ProductKey{7, 101}] = "Áo";
+    products[ProductKey{7, 101}] = "Shirt";
 
-    assert(products.at(ProductKey{7, 101}) == "Áo");
+    assert(products.at(ProductKey{7, 101}) == "Shirt");
     assert(products.find(ProductKey{8, 101}) == products.end());
     assert(products.size() == 1);
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **operator==** so cả tenant_id và product_id.
-- **ProductKeyHash** dùng cùng hai trường, nên hai khóa bằng nhau luôn đưa cùng cặp giá trị vào phép kết hợp hash.
-- Các khóa **khác nhau** vẫn có thể va chạm sau khi kết hợp.
-- **unordered_map không bảo đảm thứ tự duyệt tăng dần của khóa**. Muốn thứ tự có cấu trúc, cân nhắc **std::map** hay một chỉ mục sắp xếp riêng.
+- **operator==** compares both tenant_id and product_id.
+- **ProductKeyHash** uses those same two fields, so equal keys always feed the same pair of values into the hash combiner.
+- **Different** keys can still collide after combining.
+- **unordered_map does not guarantee ascending key iteration order**. For structured ordering, consider **std::map** or a separate sorted index.
 
-**Điều kiện bổ sung:** không sửa trường key đang được unordered_map quản lý. Với API chuẩn C++, phần key bên trong mục thường được xem là bất biến qua iterator thông thường; điều đó giúp bảo vệ bất biến cấu trúc. Một ví dụ tự tạo con trỏ ngoại lai để thay đổi nội dung đối tượng khóa sẽ không trở thành cách cập nhật hợp lệ.
+**Additional condition:** do not mutate key fields managed by unordered_map. Under the standard C++ API, the key part inside an entry is normally treated as constant through ordinary iterators, protecting structural invariants. Using an external pointer trick to alter the key object's contents is not a valid way to update.
 
-### 13.1. Custom equality phải khớp custom hash
+### 13.1. Custom equality must match custom hash
 
-Nếu C++ KeyEqual được thiết kế để coi hai chuỗi SKU không phân biệt hoa thường nhưng hàm Hash lại băm nguyên chuỗi, lỗi vẫn giống phản ví dụ Python. Việc chuyển ngôn ngữ không thay đổi quy tắc toán học:
+If a C++ KeyEqual is designed to treat two SKU strings as case-insensitive while Hash hashes the raw string, the bug is the same as the Python counterexample. Changing languages does not alter the mathematical rule:
 
 \[
 KeyEqual(a,b)=true\Rightarrow Hash(a)=Hash(b).
 \]
 
-Thiết kế tối ưu thường là **chuẩn hóa khóa khi tạo** rồi giữ một biểu diễn bất biến dùng chung cho mọi container.
+The cleanest design is usually to **normalize the key upon construction** and keep one immutable representation shared across all containers.
 
-## 14. Độ phức tạp: tính đúng đắn chưa đủ để nhanh
+## 14. Complexity: correctness is not enough to be fast
 
-Gọi n là số khóa đang lưu, m là số bucket, **hệ số tải (load factor)**:
+Let n be the number of stored keys and m the number of buckets; the **load factor** is:
 
 \[
 \alpha=\frac{n}{m}.
 \]
 
-Nếu hash phân phối tốt, kích thước bảng được quản lý phù hợp, và thao tác hash/equality trên khóa được coi O(1), các thao tác **lookup/insert/delete** của bảng băm thường được mô hình là **O(1) kỳ vọng hoặc trung bình**.
+If the hash distributes well, table size is managed appropriately, and key hash/equality operations are treated as O(1), hash table **lookup/insert/delete** operations are commonly modeled as **O(1) expected or average**.
 
-Nhưng hiệu năng có thể suy giảm vì:
+However, performance can degrade because of:
 
-1. Nhiều khóa băm vào cùng vùng ứng viên (collision).
-2. Hệ số tải quá cao, dẫn tới nhiều bước kiểm tra/probing.
-3. Hash/equality của khóa quá đắt, ví dụ so chuỗi rất dài.
-4. Bảng cần **resize/rehash**, một thao tác có thể phải xử lý nhiều mục.
-5. Các trường hợp đối nghịch tạo nhiều va chạm có chủ đích.
+1. Many keys hashing to the same candidate region (collisions).
+2. Too high a load factor, leading to many inspection/probing steps.
+3. Expensive key hash/equality, such as comparing very long strings.
+4. The table needing to **resize/rehash**, an operation that may have to process many entries.
+5. Adversarial cases crafting many deliberate collisions.
 
-### 14.1. Chaining: phân biệt trung bình và xấu nhất
+### 14.1. Chaining: distinguishing average and worst case
 
-Trong mô hình chaining đơn giản, nếu hash phân bố gần đều, chi phí tìm có thể gần **O(1 + alpha)**, không tính riêng độ dài khóa. Khi m tỷ lệ với n và alpha được khống chế bởi một ngưỡng cố định, đó là O(1) theo n.
+In a simple chaining model, if the hash spreads roughly uniformly, search cost can be close to **O(1 + alpha)**, excluding key length. When m scales with n and alpha is bounded by a fixed threshold, this is O(1) in n.
 
-Nếu tất cả n khóa chung một bucket và danh sách ứng viên được duyệt tuần tự, việc tìm có thể cần **O(n)** lần so sánh. Một số cài đặt thương mại có cách tổ chức bucket tốt hơn trong trường hợp nhiều collision; không nên áp dụng một khẳng định xấu nhất duy nhất cho mọi thư viện khi chưa biết cài đặt.
+If all n keys share one bucket and candidates are scanned sequentially, lookup can require **O(n)** comparisons. Some commercial implementations organize buckets better under heavy collision; do not apply a single worst-case claim to every library without knowing its implementation.
 
-### 14.2. Open addressing và hệ số tải
+### 14.2. Open addressing and load factor
 
-Với open addressing, các ô bận gây chuỗi probing dài hơn khi bảng gần đầy. Chính sách giới hạn load factor và kiểu probing ảnh hưởng đáng kể tới số bước kiểm tra.
+With open addressing, occupied slots create longer probing chains as the table nears capacity. Policies limiting load factor and choosing the probing scheme heavily influence the number of inspection steps.
 
-**Điểm chung:** hash/equality đúng giúp **kết quả đúng**; hash phân phối tốt và kiểm soát load factor giúp **chi phí thấp**.
+**Common takeaway:** correct hash/equality yields **correct results**; well-distributed hashing and load-factor control yield **low cost**.
 
-### 14.3. Rehash vẫn phải duy trì hợp đồng
+### 14.3. Rehashing must still uphold the contract
 
-Khi số phần tử tăng, bảng có thể cấp mảng bucket mới và **phân phối lại các mục** theo số bucket mới. Đó là rehash/resize, không phải đổi ý nghĩa equality của khóa.
+As element count rises, the table may allocate a new bucket array and **redistribute entries** under the new bucket count. That is resizing/rehashing, not changing the meaning of key equality.
 
 ~~~text
-Trước:  m = 4, index = hash(k) mod 4
-Sau:    m = 8, index = hash(k) mod 8
+Before: m = 4, index = hash(k) mod 4
+After:  m = 8, index = hash(k) mod 8
 
-Các mục được tổ chức lại theo m mới.
-Nhưng hai khóa bằng nhau phải có cùng hash như trước.
+Entries are reorganized under the new m.
+Yet two equal keys must have the same hash as before.
 ~~~
 
-Một lần rehash có thể tốn **O(n)** công việc. Với chiến lược tăng dung lượng thích hợp, chi phí được phân bổ để các thao tác thêm liên tiếp có **O(1) khấu hao/kỳ vọng** theo mô hình phù hợp. Không được nói **mọi lần insert luôn O(1)**.
+A single rehash can take **O(n)** work. With a suitable capacity-growth strategy, the cost is amortized so successive insertions have **O(1) amortized/expected** cost in the appropriate model. One must not say **every single insert is always O(1)**.
 
-### 14.4. Kích thước khóa cũng là chi phí
+### 14.4. Key size is also a cost
 
-Nếu khóa là số nguyên kích thước cố định, hash và equality có thể coi O(1). Nhưng với chuỗi dài L:
+If the key is a fixed-width integer, hash and equality can be treated as O(1). For a string of length L:
 
-- Tạo dạng chuẩn có thể tốn **O(L)**.
-- Tính hash một chuỗi mới có thể phải đọc O(L) ký tự.
-- So sánh hai chuỗi có thể mất O(L) trong trường hợp xấu nhất.
+- Creating the canonical form can take **O(L)**.
+- Hashing a new string may have to read O(L) characters.
+- Comparing two strings can take O(L) in the worst case.
 
-Do đó “hash table tra cứu O(1)” thường ngầm giả định **chi phí thao tác trên khóa là hằng số hoặc đã được tính riêng**. Với khóa lớn, cần xét cả thời gian chuẩn hóa, bộ nhớ giữ khóa và chiến lược cache hash nếu phù hợp.
+Therefore "hash table lookup is O(1)" usually assumes implicitly that **key operation costs are constant or accounted for separately**. For large keys, consider normalization time, key storage memory, and hash-caching strategies where appropriate.
 
-## 15. So sánh hash map với cây và danh sách khi chọn khóa
+## 15. Comparing hash maps with trees and lists when choosing keys
 
-| Cấu trúc | Cần equality/hash? | Cần thứ tự? | Tra cứu thông thường |
+| Structure | Needs equality/hash? | Needs ordering? | Typical lookup |
 | --- | --- | --- | --- |
-| **Mảng/danh sách chưa sắp xếp** | Cần equality đúng khi tìm | Không nhất thiết | O(n) tìm tuyến tính |
-| **Hash map/hash set** | Equality tương đương, hash nhất quán | Không yêu cầu tổng thứ tự | O(1) kỳ vọng với giả định hợp lý |
-| **BST cân bằng / ordered map** | Cần comparator nhất quán; có thể định nghĩa khóa bằng compare = 0 | Có | O(log n) theo chiều cao cây cân bằng |
-| **Mảng đã sắp xếp + binary search** | Comparator tìm phải tương thích comparator sắp | Có | O(log n) lần so sánh |
-| **Heap** | Cần quan hệ ưu tiên phù hợp | Thứ tự ưu tiên, không nhất thiết phân biệt ID | Lấy cực trị O(1), tìm ID bất kỳ thường O(n) |
+| **Unsorted array/list** | Needs proper equality on search | Not necessarily | O(n) linear search |
+| **Hash map/hash set** | Equivalence equality, consistent hash | No total order required | O(1) expected under reasonable assumptions |
+| **Balanced BST / ordered map** | Needs consistent comparator; can define key by compare = 0 | Yes | O(log n) in balanced tree height |
+| **Sorted array + binary search** | Search comparator must match sort comparator | Yes | O(log n) comparisons |
+| **Heap** | Needs suitable priority relation | Priority order, not necessarily ID uniqueness | Peek extremum O(1), search arbitrary ID usually O(n) |
 
-**Không phải mọi comparator dùng để sort đều cần trùng với equality nghiệp vụ.** Hai sản phẩm ID khác nhau có thể cùng giá và ngang hạng khi sắp theo giá. Tuy nhiên, nếu một **ordered set/map** xem comparator trả 0 là cùng khóa, còn hash map xem equality theo ID là khác khóa, hai container có thể biểu diễn **hai tập khóa logic khác nhau**.
+**Not every comparator used for sorting needs to match business equality.** Two products with different IDs can have the same price and tie when sorted by price. However, if an **ordered set/map** treats comparator returning 0 as the same key while a hash map treats equality by ID as different keys, the two containers can represent **two different logical key sets**.
 
-Nếu cùng một kiểu khóa phải có cùng định danh trong cả hash map và ordered map, quy tắc thiết kế dễ kiểm chứng là:
+If the same key type must represent the same identity in both a hash map and an ordered map, an easily verified design rule is:
 
 \[
 compare(a,b)=0\iff a=b.
 \]
 
-Muốn duyệt theo giá/tên nhưng giữ định danh theo ID, hãy dùng **chỉ mục sắp xếp riêng có tiêu chí phụ là ID** thay vì âm thầm thay equality của khóa.
+If you want to iterate by price/name while preserving ID identity, use a **separate sorted index with ID as a tie-breaker** instead of silently altering key equality.
 
-## 16. Kiểm thử hợp đồng equality/hash theo thuộc tính
+## 16. Property-based testing of the equality/hash contract
 
-Không chỉ kiểm tra dictionary trả đúng một giá trị cụ thể. Hãy kiểm các **tính chất chung** mà mọi khóa phải thỏa. Với ProductKey ở mục 8, ta có thể tạo một tập đầu vào đại diện:
+Do not only test that a dictionary returns a specific value. Test the **general properties** every key must satisfy. With ProductKey from Section 8, we can build a representative input set:
 
 ~~~python
 from itertools import product
@@ -783,30 +783,30 @@ samples = [
     ProductKey(1, "e\u0301"),
 ]
 
-# Phản xạ, đối xứng và hợp đồng hash.
+# Reflexivity, symmetry, and hash contract.
 for a, b in product(samples, repeat=2):
     assert a == a
     assert (a == b) == (b == a)
     if a == b:
         assert hash(a) == hash(b)
 
-# Bắc cầu của equality.
+# Transitivity of equality.
 for a, b, c in product(samples, repeat=3):
     if a == b and b == c:
         assert a == c
 
-# Kiểm tra tra cứu thực sự bằng đối tượng khóa mới.
+# Test actual lookup using a fresh key object.
 stock = {samples[0]: 42}
 assert stock[samples[1]] == 42
 assert samples[4] == samples[5]
 assert hash(samples[4]) == hash(samples[5])
 ~~~
 
-**Không viết** một kiểm thử khẳng định nếu a khác b thì hash(a) phải khác hash(b): đây **không phải yêu cầu** của hàm băm, sẽ báo sai với collision hợp lệ.
+**Do not write** a test asserting that if a differs from b then hash(a) must differ from hash(b): that is **not a requirement** of a hash function and will produce false failures on valid collisions.
 
-### 16.1. Kiểm thử collision cố tình
+### 16.1. Intentional collision testing
 
-Lớp CollisionKey ở mục 6 cho phép ép **mọi khóa có hash 0**. Dùng nó để kiểm tra một bảng băm hoặc cấu trúc tùy biến có thực sự so equality khi collision hay không:
+The CollisionKey class in Section 6 lets us force **all keys to have hash 0**. Use it to verify whether a custom hash table or structure actually checks equality on collision:
 
 ~~~python
 entries = {
@@ -819,9 +819,9 @@ for i in range(100):
     assert entries[CollisionKey(i)] == i * 10
 ~~~
 
-Test này kiểm tra **tính đúng đắn khi va chạm**, không chứng minh hiệu năng tốt. Mục tiêu là phát hiện cài đặt sai kiểu “hash giống nhau thì xem là cùng khóa”.
+This test verifies **correctness under collisions**, not good performance. Its goal is to catch broken implementations like "same hash means same key".
 
-### 16.2. Kiểm thử cập nhật giá trị nhưng giữ khóa
+### 16.2. Testing value updates while keeping the key
 
 ~~~python
 key = ProductKey(3, "B-7")
@@ -832,91 +832,91 @@ stock[key]["count"] = 5
 assert stock[new_equal_key]["count"] == 5
 assert len(stock) == 1
 
-# Cập nhật count không làm thay đổi equality/hash của ProductKey.
+# Updating count does not change equality/hash of ProductKey.
 assert key == new_equal_key
 assert hash(key) == hash(new_equal_key)
 ~~~
 
-Không cần và không nên sửa **key.sku** để cập nhật tồn kho. Nếu đổi mã định danh, hãy xóa–chèn lại theo quy trình nghiệp vụ.
+You do not need to and should not modify **key.sku** to update stock. If changing the identifier, delete and reinsert according to the business workflow.
 
-### 16.3. Hạn chế của kiểm thử hữu hạn
+### 16.3. Limitations of finite testing
 
-Một tập mẫu vài giá trị **không chứng minh** hợp đồng đúng với mọi đầu vào. Khi có thể, hãy bổ sung **property-based testing** sinh dữ liệu đa dạng:
+A finite sample of a few values **does not prove** the contract holds for all inputs. Where possible, supplement with **property-based testing** generating diverse data:
 
-- SKU khác chữ hoa/thường, có khoảng trắng đầu/cuối.
-- Unicode dạng dựng sẵn và dạng dấu kết hợp.
-- Chuỗi rỗng, chuỗi rất dài, emoji và ký tự nhiều code point.
-- Hai tenant khác nhau cùng SKU.
-- Giá trị kiểu sai, boolean khi chờ số nguyên, null.
-- Các giá trị số đặc biệt nếu miền khóa cho phép float.
-- Khóa serialize rồi đọc lại.
-- Nhiều khóa collision có chủ đích.
+- SKUs with differing letter case, leading/trailing spaces.
+- Precomposed Unicode and combining-mark sequences.
+- Empty strings, very long strings, emoji, and multi-code-point characters.
+- Two different tenants with the same SKU.
+- Wrong-type values, booleans where integers are expected, null.
+- Special numeric values if the key domain allows floats.
+- Serialized and deserialized keys.
+- Many deliberately colliding keys.
 
-Một bài test còn phải đối chiếu **hành vi container**, không chỉ gọi trực tiếp hai phương thức. Hash map/set có thể có các tối ưu nội bộ như kiểm tra identity của cùng một object; những tối ưu đó **không làm một hợp đồng equality/hash sai trở thành đúng**.
+A test suite must also check **container behavior**, not just call the two methods directly. Hash maps/sets can have internal optimizations such as fast-path identity checks for the same object; those optimizations **do not make a broken equality/hash contract correct**.
 
-## 17. Xây đặc tả khóa trước khi viết code
+## 17. Building a key specification before writing code
 
-Một lớp khóa đáng tin cậy thường xuất phát từ **đặc tả định danh**, không phải từ việc tìm một hàm hash nhanh trước tiên.
+A reliable key class usually grows out of an **identity specification**, rather than picking a fast hash function first.
 
-### 17.1. Bảy câu hỏi thiết kế
+### 17.1. Seven design questions
 
-1. **Miền khóa là gì?** Ví dụ cặp tenant_id nguyên và SKU chuỗi, hay chỉ product_id số nguyên?
-2. **Khi nào hai khóa bằng nhau?** Quy định chính xác trường nào tham gia.
-3. **Dữ liệu được chuẩn hóa thế nào?** Unicode, chữ hoa/thường, khoảng trắng, kiểu và giá trị thiếu.
-4. **Các trường khóa có bất biến không?** Nếu bản ghi thay đổi, phần nào được phép đổi?
-5. **Hash có dùng cùng biểu diễn?** Mọi trường tạo equality có được băm nhất quán?
-6. **Bản ghi trùng khóa xử lý ra sao?** Từ chối, cập nhật, hợp nhất hay ghi đè?
-7. **Có chia sẻ khóa giữa hệ thống không?** Quy định encoding, phiên bản và quy trình migration.
+1. **What is the key domain?** E.g., an integer tenant_id and string SKU pair, or only integer product_id?
+2. **When are two keys equal?** Specify exactly which fields participate.
+3. **How is data normalized?** Unicode, case, whitespace, types, and missing values.
+4. **Are key fields immutable?** When a record changes, which parts are allowed to change?
+5. **Does the hash use the same representation?** Are all fields forming equality hashed consistently?
+6. **How are duplicate keys handled?** Reject, update, merge, or overwrite?
+7. **Are keys shared across systems?** Specify encoding, versioning, and migration procedures.
 
-### 17.2. Luồng tạo khóa chuẩn
+### 17.2. Canonical key creation flow
 
 ~~~mermaid
 flowchart TD
-    A["Dữ liệu nhập: tenant và SKU"] --> B["Kiểm tra kiểu / miền hợp lệ"]
-    B --> C["Chuẩn hóa theo quy tắc nghiệp vụ"]
-    C --> D["Tạo giá trị Key bất biến"]
-    D --> E["Equality trên Key"]
-    D --> F["Hash trên cùng Key"]
+    A["Input data: tenant and SKU"] --> B["Validate type / domain"]
+    B --> C["Normalize per business rules"]
+    C --> D["Create immutable Key value"]
+    D --> E["Equality on Key"]
+    D --> F["Hash on same Key"]
     E --> G["Hash map / hash set"]
     F --> G
-    D --> H["Serialization có phiên bản"]
+    D --> H["Versioned serialization"]
 ~~~
 
-Một **điểm duy nhất tạo khóa chuẩn** giúp tránh tình huống tra cứu dùng Unicode NFC, hash dùng chuỗi gốc, còn bước nhập liệu dùng NFKC. Nếu chính sách thay đổi, cần đánh giá những khóa trước đây **khác nhau nay trở thành bằng nhau**, hoặc ngược lại.
+A **single canonical key construction point** avoids situations where lookup uses Unicode NFC, hashing uses the raw string, and ingestion uses NFKC. If the policy changes, you must evaluate keys that were previously **distinct and now become equal**, or vice versa.
 
-### 17.3. Thay đổi quy tắc khóa là thay đổi dữ liệu
+### 17.3. Changing key rules is changing data
 
-Giả sử phiên bản 1 xem **ABC** và **abc** là hai SKU khác nhau; phiên bản 2 gộp chúng. Nếu cơ sở dữ liệu đang có **hai bản ghi riêng**, nâng cấp hàm canonicalization có thể khiến chúng **va chạm định danh**.
+Suppose version 1 treats **ABC** and **abc** as two distinct SKUs; version 2 merges them. If the database already holds **two separate records**, upgrading the canonicalization function can cause them to **collide in identity**.
 
-Cần có kế hoạch:
+You need a plan to:
 
-1. Thống kê các nhóm khóa sẽ bị gộp hoặc tách.
-2. Quy định cách giải quyết bản ghi trùng sau chuẩn hóa.
-3. Chuyển đổi dữ liệu hoặc gắn **phiên bản quy tắc khóa**.
-4. Xây lại các chỉ mục có dùng hash, equality hoặc comparator tương ứng.
-5. Đối chiếu mọi thành phần tạo khóa: API, cache, database, batch, thông điệp.
+1. Inventory key groups that will merge or split.
+2. Specify how duplicate records after normalization are resolved.
+3. Migrate the data or attach a **key-rule version**.
+4. Rebuild indices that use the corresponding hash, equality, or comparator.
+5. Reconcile all components creating keys: APIs, caches, databases, batch jobs, messages.
 
-Chỉ thay code tính hash trong một service mà không cập nhật dữ liệu/chỉ mục liên quan là không đủ khi bản chất equality đã đổi.
+Changing hash code in a single service without updating related data/indices is insufficient when the nature of equality has changed.
 
-## 18. Mini project: chỉ mục sản phẩm nhiều tenant
+## 18. Mini project: multi-tenant product index
 
-**Bối cảnh:** Một kho hàng có nhiều tenant. Mỗi tenant được phép dùng SKU trùng tenant khác. SKU không phân biệt hoa/thường và bỏ khoảng trắng biên; thông tin tồn kho có thể đổi. Hệ thống cần:
+**Context:** A warehouse serves multiple tenants. Each tenant may use SKUs that overlap with other tenants. SKUs are case-insensitive and strip outer whitespace; inventory details can change. The system needs to:
 
-- Chèn sản phẩm mới.
-- Tra cứu bằng một chuỗi mã nhập lại từ bên ngoài.
-- Cập nhật tồn kho nhưng **không đổi định danh**.
-- Từ chối tạo bản ghi thứ hai có cùng khóa logic.
-- Cho phép đổi SKU thông qua một thao tác cập nhật định danh riêng.
-- Đảm bảo cache trong bộ nhớ và dữ liệu lưu trữ thống nhất.
+- Insert new products.
+- Look up using an externally supplied code string.
+- Update stock **without changing identity**.
+- Reject creating a second record with the same logical key.
+- Allow changing an SKU through a dedicated identity-update operation.
+- Keep the in-memory cache and stored data consistent.
 
-### 18.1. Thiết kế dữ liệu
+### 18.1. Data design
 
 ~~~text
-ProductKey (bất biến):
+ProductKey (immutable):
     tenant_id: int
     sku: canonical_string
 
-ProductRecord (có thể cập nhật):
+ProductRecord (updatable):
     display_sku: string
     name: string
     stock: int
@@ -926,7 +926,7 @@ Hash map:
     ProductKey -> ProductRecord
 ~~~
 
-Lớp ProductKey có thể dùng lại từ mục 8. Giả sử chính sách nghiệp vụ **không cho stock âm** và **không cho hai bản ghi cùng ProductKey**, ta có thể viết một lớp quản lý nhỏ:
+ProductKey can be reused from Section 8. Assuming business policy **disallows negative stock** and **disallows two records with the same ProductKey**, we can write a small manager class:
 
 ~~~python
 class Catalog:
@@ -935,10 +935,10 @@ class Catalog:
 
     def add(self, tenant_id, raw_sku, name, stock):
         if type(stock) is not int or stock < 0:
-            raise ValueError("stock phải là số nguyên không âm")
+            raise ValueError("stock must be a non-negative integer")
         key = ProductKey(tenant_id, raw_sku)
         if key in self._items:
-            raise ValueError("SKU đã tồn tại trong tenant")
+            raise ValueError("SKU already exists in tenant")
         self._items[key] = {
             "display_sku": raw_sku,
             "name": name,
@@ -951,7 +951,7 @@ class Catalog:
 
     def update_stock(self, tenant_id, raw_sku, new_stock):
         if type(new_stock) is not int or new_stock < 0:
-            raise ValueError("stock không hợp lệ")
+            raise ValueError("invalid stock")
         key = ProductKey(tenant_id, raw_sku)
         if key not in self._items:
             raise KeyError(key)
@@ -963,7 +963,7 @@ class Catalog:
         if old_key not in self._items:
             raise KeyError(old_key)
         if new_key != old_key and new_key in self._items:
-            raise ValueError("SKU đích đã tồn tại")
+            raise ValueError("target SKU already exists")
 
         record = self._items.pop(old_key)
         record["display_sku"] = new_raw
@@ -971,7 +971,7 @@ class Catalog:
 
 
 catalog = Catalog()
-catalog.add(7, " SP-01 ", "Áo", 10)
+catalog.add(7, " SP-01 ", "Shirt", 10)
 assert catalog.get(7, "sp-01")["stock"] == 10
 catalog.update_stock(7, "Sp-01", 12)
 assert catalog.get(7, "SP-01")["stock"] == 12
@@ -982,180 +982,177 @@ assert catalog.get(7, "sp-01") is None
 assert catalog.get(7, "sp-02")["stock"] == 12
 ~~~
 
-### 18.2. Phạm vi của ví dụ
+### 18.2. Scope of the example
 
-Ví dụ chỉ chạy trong bộ nhớ, **không có nhiều luồng**, không có database transaction và không bảo đảm tính nguyên tử khi có lỗi bất thường giữa các bước. Với hệ thống thực tế, đổi SKU có thể cần **giao dịch** và cập nhật các bản ghi có tham chiếu khóa, các cache/chỉ mục phụ, lịch sử audit và chính sách xử lý trùng.
+The example runs purely in memory, **is single-threaded**, has no database transactions, and provides no atomicity guarantee if an unexpected error occurs mid-step. In real systems, renaming an SKU may require a **transaction** and updating referencing records, secondary caches/indices, audit logs, and conflict-handling policies.
 
-Nếu muốn cho caller đọc giá trị nhưng **không tự sửa record**, không nên trả trực tiếp dict nội bộ có thể sửa như trong ví dụ; hãy trả bản sao/kiểu dữ liệu chỉ đọc hoặc cung cấp phương thức cập nhật có kiểm tra. Quy tắc này không làm thay đổi hợp đồng equality/hash nhưng ảnh hưởng bất biến nghiệp vụ.
+If callers should read values **without mutating the record directly**, do not return the internal mutable dict directly as in the example; return a copy/read-only view or provide validated update methods. This rule does not change the equality/hash contract, though it affects business invariants.
 
-### 18.3. Bộ kiểm thử cho mini project
+### 18.3. Test suite for the mini project
 
-Hãy tự bổ sung:
+Add tests covering:
 
-1. Thêm cùng SKU với chữ hoa khác nhau trong **cùng tenant** phải báo trùng.
-2. Thêm cùng SKU ở **tenant khác** phải được nhận.
-3. Hai chuỗi Unicode tương đương phải tra được cùng mục theo chính sách.
-4. Đổi stock không làm tăng số lượng khóa.
-5. Đổi SKU sang một SKU khác đã tồn tại phải **không làm mất bản ghi cũ**.
-6. Lưu dạng chuẩn rồi đọc lại phải giữ đúng định danh.
-7. Khi đổi phiên bản chuẩn hóa, phải phát hiện các khóa có nguy cơ bị gộp.
+1. Adding the same SKU with different casing in **the same tenant** must report a duplicate.
+2. Adding the same SKU in **a different tenant** must be accepted.
+3. Two equivalent Unicode strings must look up the same entry per policy.
+4. Changing stock must not increase key count.
+5. Renaming an SKU to another existing SKU must **not lose the old record**.
+6. Saving in canonical form and reading back must preserve identity.
+7. When changing normalization versions, keys at risk of merging must be detected.
 
-### 18.4. Đánh giá độ phức tạp
+### 18.4. Complexity evaluation
 
-Giả sử các khóa có kích thước cố định hoặc chi phí hash/equality được tính O(1), số phần tử n và hash phân bố tốt:
+Assuming keys are fixed-size or hash/equality cost is treated as O(1), with n elements and a well-distributed hash:
 
-- **add/get/update_stock:** O(1) kỳ vọng cho mỗi tra cứu/chèn.
-- **rename_sku:** gồm số lượng hữu hạn thao tác tra cứu, xóa và chèn nên cũng O(1) kỳ vọng trong mô hình này.
-- **Bộ nhớ hash map:** O(n), chưa tính dung lượng đối tượng ProductRecord và nội dung chuỗi.
+- **add/get/update_stock:** O(1) expected per lookup/insertion.
+- **rename_sku:** involves a finite number of lookup, delete, and insert operations, so also O(1) expected in this model.
+- **Hash map memory:** O(n), excluding ProductRecord object size and string contents.
 
-Nếu SKU có độ dài L, tạo khóa mới và chuẩn hóa mỗi lần có thể tốn O(L); kết luận về tổng thời gian cần cộng thêm chi phí ấy. Khi rehash hoặc collision xấu, thao tác có thể đắt hơn O(1).
+If an SKU has length L, constructing and normalizing a new key each time can take O(L); total time conclusions must add that cost. During rehashes or heavy collisions, operations can cost more than O(1).
 
-## 19. Các lỗi thiết kế thường gặp
+## 19. Common design mistakes
 
-| Lỗi | Tại sao sai? | Cách phòng tránh |
+| Mistake | Why is it wrong? | Prevention |
 | --- | --- | --- |
-| **Equals không phân biệt hoa, hash phân biệt hoa** | Hai khóa bằng nhau có hash khác nhau | Cả hai dùng cùng chuỗi chuẩn |
-| **Dùng identity hash cho value equality** | Hai đối tượng khác identity nhưng cùng định danh có thể băm khác | Băm trường quyết định equality |
-| **Hash và equality dùng những trường khác không nhất quán** | Trường ngoài equality có thể làm hai khóa bằng nhau khác hash | Hash dựa trên cùng khóa chuẩn của equality |
-| **Sửa key đang nằm trong map** | Vị trí cũ không còn phù hợp với hash mới | Khóa bất biến; đổi key qua xóa–chèn |
-| **Dùng so sánh gần bằng epsilon** | Quan hệ không bắc cầu | Lượng tử hóa rõ ràng rồi so giá trị chuẩn |
-| **Dùng hash giống nhau làm dấu hiệu trùng** | Collision có thể xảy ra giữa khóa khác nhau | Luôn kiểm tra equality |
-| **Đòi khóa khác phải có hash khác** | Đặt yêu cầu bất khả thi cho miền khóa đủ lớn | Kiểm tính đúng khi collision và chất lượng phân phối riêng |
-| **Khóa nhiều trường ghép chuỗi thiếu ranh giới** | Hai bộ trường khác nhau có thể thành một chuỗi | Dùng tuple/record hoặc serialization có độ dài |
-| **Hash cố định nhưng phân phối quá kém** | Bảng đúng logic nhưng có thể tra cứu rất chậm | Đánh giá collision và load factor |
-| **Dùng hash runtime làm mã lưu bền** | Giá trị có thể đổi giữa các tiến trình/phiên bản | Lưu key/ID chuẩn, định nghĩa giao thức riêng |
-| **Đổi chuẩn hóa không migration** | Khóa cũ và mới có thể bị gộp/tách | Kiểm dữ liệu, xây lại chỉ mục, có phiên bản |
-| **Dùng dữ liệu mutable lồng trong khóa** | Giá trị logic có thể đổi dù thuộc tính ngoài được đóng băng | Bất biến sâu cho mọi trường tham gia hash |
+| **Case-insensitive equals, case-sensitive hash** | Equal keys get different hashes | Both use the same canonical string |
+| **Using identity hash for value equality** | Two objects with different identities but same identity key can hash differently | Hash the fields determining equality |
+| **Hash and equality use fields inconsistently** | An extra field outside equality can give equal keys different hashes | Base hash on the same canonical key as equality |
+| **Mutating a key sitting in a map** | Old position no longer matches the new hash | Immutable keys; change keys via delete–insert |
+| **Using epsilon approximate comparison** | Relation is not transitive | Quantize explicitly, then compare canonical values |
+| **Treating equal hashes as duplicate signal** | Collisions can occur between distinct keys | Always check equality |
+| **Demanding distinct keys have distinct hashes** | Imposes an impossible requirement for large key domains | Test collision correctness and distribution quality separately |
+| **Concatenating multi-field keys without boundaries** | Two different field tuples can become one string | Use tuple/record or length-prefixed serialization |
+| **Fixed hash with very poor distribution** | Logically valid table, yet lookups can be very slow | Evaluate collisions and load factor |
+| **Using runtime hash as a persistent ID** | Value can change across processes/versions | Store canonical key/ID, define a separate protocol |
+| **Changing normalization without migration** | Old and new keys can merge or split | Audit data, rebuild indices, version rules |
+| **Using mutable nested data inside a key** | Logical value can change even when outer attributes are frozen | Deep immutability for all hash-contributing fields |
 
-### 19.1. Một lỗi có thể xuất hiện muộn
+### 19.1. A bug that can surface late
 
-Ứng dụng thử với 10 khóa, mọi truy vấn đều đúng; sau đó sản phẩm tăng lên 100.000 mục hoặc hash table bắt đầu rehash. Những khóa vốn bằng nhau nhưng hash khác nhau có thể được tổ chức sang các bucket khác, và lỗi lúc này mới thấy.
+An application is tested with 10 keys and every query passes; later, products grow to 100,000 entries or the hash table starts rehashing. Keys that were equal yet had different hashes can get placed into different buckets, and the bug only becomes visible then.
 
-**Bài học:** Không lấy việc một vài lần tra cứu tình cờ thành công làm bằng chứng rằng hợp đồng hash/equality đúng. Cần **kiểm tra bất biến ngay trên định nghĩa kiểu khóa**, rồi mới đánh giá hiệu năng và tải thực tế.
+**Lesson:** Do not take a few accidentally successful lookups as proof that the hash/equality contract is right. **Verify invariants directly on the key type definition**, then evaluate performance and realistic workloads.
 
-## 20. Bài tập vận dụng
+## 20. Practice exercises
 
-### Bài 1 — Xác định chiều kéo theo
+### Exercise 1 — Determining the implication direction
 
-Cho ba mệnh đề:
+Given three statements:
 
-1. Nếu hai khóa bằng nhau thì hash phải bằng nhau.
-2. Nếu hai khóa khác nhau thì hash phải khác nhau.
-3. Nếu hash bằng nhau thì hai khóa phải bằng nhau.
+1. If two keys are equal, their hashes must be equal.
+2. If two keys are different, their hashes must be different.
+3. If hashes are equal, the two keys must be equal.
 
-**Yêu cầu:** Mệnh đề nào là điều kiện bắt buộc của hash table? Hai mệnh đề còn lại sai vì sao?
+**Task:** Which statement is a mandatory condition of a hash table? Why are the other two false?
 
-**Gợi ý:** Chỉ mệnh đề 1 là hợp đồng. Mệnh đề 2 và 3 phủ nhận collision giữa các khóa khác nhau.
+**Hint:** Only statement 1 is the contract. Statements 2 and 3 deny collisions between different keys.
 
-### Bài 2 — Truy vết bucket
+### Exercise 2 — Tracing a bucket
 
-Một bảng đồ chơi có m = 5 và hàm h(k) = k mod 5. Lần lượt thêm khóa 2, 7, 12 với các giá trị khác nhau.
+A toy table has m = 5 and function h(k) = k mod 5. Insert keys 2, 7, 12 with distinct values in order.
 
-**Yêu cầu:** Chúng vào bucket nào? Khi tìm 7, có được trả ngay giá trị của 2 vì cùng bucket không?
+**Task:** Which bucket do they enter? When looking up 7, can we return 2's value immediately because they share a bucket?
 
-**Gợi ý:** Cả ba cùng bucket 2. Phải so equality với khóa ứng viên để tìm đúng 7.
+**Hint:** All three go to bucket 2. Must check equality against candidate keys to find 7 accurately.
 
-### Bài 3 — Tìm lỗi trong một lớp
+### Exercise 3 — Finding a bug in a class
 
-Một lớp định nghĩa hai user bằng nhau nếu cùng email sau khi lowercase, nhưng hashCode/hash được tính trên chuỗi email gốc.
+A class defines two users as equal if they share the same lowercased email, yet hashCode/hash is computed on the raw email string.
 
-**Yêu cầu:** Nêu cặp dữ liệu vi phạm, điều kiện nào sai, và cách sửa.
+**Task:** Give a violating data pair, state which condition fails, and show how to fix it.
 
-**Gợi ý:** Email khác chữ hoa/thường có thể bằng nhau nhưng hash khác nhau. Dùng cùng dạng email chuẩn trong cả hai phép toán. Cân nhắc liệu lowercase có đúng đặc tả nghiệp vụ không.
+**Hint:** Emails differing in letter case can be equal yet have different hashes. Use the same canonical email form in both operations. Consider whether lowercase matches business requirements.
 
-### Bài 4 — Khóa bất biến
+### Exercise 4 — Immutable keys
 
-Một đối tượng Product có ID và stock; hash và equality cùng phụ thuộc cả ID và stock. Sau khi thêm Product vào set, chương trình tăng stock.
+A Product object has ID and stock; both hash and equality depend on both ID and stock. After adding Product to a set, the program increases stock.
 
-**Yêu cầu:** Tại sao lookup có thể sai dù hash và equality **ban đầu** nhất quán? Đề xuất thiết kế tốt hơn.
+**Task:** Why can lookup fail even though hash and equality were **initially** consistent? Propose a better design.
 
-**Gợi ý:** Hash của đối tượng thay đổi do stock đổi. Tách **ProductKey(ID)** bất biến khỏi ProductRecord(stock) có thể sửa.
+**Hint:** The object's hash changes because stock changed. Separate immutable **ProductKey(ID)** from mutable ProductRecord(stock).
 
-### Bài 5 — So sánh gần bằng số thực
+### Exercise 5 — Floating-point approximate equality
 
-Giả sử equality của khóa số thực là chênh lệch dưới 0,1. Xét 0,00; 0,09; 0,18.
+Suppose floating-point key equality is difference under 0.1. Consider 0.00, 0.09, 0.18.
 
-**Yêu cầu:** Kiểm phản xạ, đối xứng, bắc cầu; giải thích vì sao không nên dùng quan hệ này cho hash key.
+**Task:** Check reflexivity, symmetry, and transitivity; explain why this relation should not be used for hash keys.
 
-**Gợi ý:** 0,00 gần 0,09; 0,09 gần 0,18; nhưng 0,00 không gần 0,18. Nên chuẩn hóa bằng quy tắc lượng tử hóa được công bố.
+**Hint:** 0.00 is close to 0.09, 0.09 is close to 0.18, yet 0.00 is not close to 0.18. Normalize with a documented quantization rule instead.
 
-### Bài 6 — Chất lượng hash và tính đúng đắn
+### Exercise 6 — Hash quality and correctness
 
-Một lập trình viên tạo hàm hash luôn trả 0, nhưng viết equality đúng và cơ chế xử lý collision đầy đủ.
+A programmer writes a hash function that always returns 0, while writing correct equality and full collision handling.
 
-**Yêu cầu:** Bảng có thể trả kết quả đúng không? Tại sao hiệu năng vẫn có thể xấu?
+**Task:** Can the table return correct results? Why can performance still be poor?
 
-**Gợi ý:** Có thể đúng logic. Khi nhiều khóa cùng vùng ứng viên, mỗi truy vấn có thể phải so nhiều khóa.
+**Hint:** It can be logically correct. When many keys share the candidate region, each query may have to compare many keys.
 
-### Bài 7 — Khóa hợp thành
+### Exercise 7 — Composite keys
 
-Hai tenant 7 và 8 cùng có SKU **SP-01**. Một bản ghi khác có các trường chuỗi ("ab", "c"), một bản ghi nữa có ("a", "bc").
+Two tenants 7 and 8 both have SKU **SP-01**. Another record has string fields ("ab", "c"), and another has ("a", "bc").
 
-**Yêu cầu:** Đề xuất khóa không gộp nhầm hai tenant và không nhập nhằng cặp chuỗi.
+**Task:** Propose a key that neither merges the two tenants nor confuses the string pairs.
 
-**Gợi ý:** Dùng tuple hoặc record gồm từng trường và phiên bản quy tắc chuẩn hóa; tránh nối chuỗi trực tiếp.
+**Hint:** Use a tuple or record containing individual fields and the normalization-rule version; avoid naive string concatenation.
 
-### Bài 8 — Java equals và hashCode
+### Exercise 8 — Java equals and hashCode
 
-Một class Java chỉ ghi đè equals dựa trên user_id, giữ hashCode kế thừa từ Object.
+A Java class overrides only equals based on user_id, keeping hashCode inherited from Object.
 
-**Yêu cầu:** Nêu khả năng vi phạm hợp đồng và viết hướng sửa. Record giúp gì?
+**Task:** Explain the potential contract violation and how to fix it. How does a record help?
 
-**Gợi ý:** Hash dựa trên identity có thể khác với equality theo user_id. Ghi đè cả hai dựa trên cùng key hoặc dùng record có các thành phần bất biến.
+**Hint:** Identity-based hash can differ from user_id equality. Override both based on the same key, or use a record with immutable components.
 
-### Bài 9 — C++ unordered_map
+### Exercise 9 — C++ unordered_map
 
-Một unordered_map sử dụng **KeyEqual** không phân biệt chữ hoa nhưng **Hash** băm byte gốc. Khi chèn hai chuỗi khác hoa/thường, kết quả có thể sai thế nào?
+An unordered_map uses a case-insensitive **KeyEqual** yet a **Hash** that hashes raw bytes. When inserting two strings differing in case, how can the result go wrong?
 
-**Gợi ý:** KeyEqual trả true mà Hash cho hash khác nhau, vi phạm điều kiện tương đương của khóa. Cả hai phải dựa trên một dạng chuẩn chung.
+**Hint:** KeyEqual returns true while Hash produces different hashes, violating key equivalence requirements. Both must rely on a common canonical form.
 
-### Bài 10 — Kiểm thử thuộc tính
+### Exercise 10 — Property testing
 
-Với kiểu ProductKey có tenant_id và SKU chuẩn, hãy xây các tập dữ liệu gồm chữ hoa/thường, Unicode kết hợp, hai tenant, chuỗi rỗng, nhiều khóa collision và cập nhật value.
+For ProductKey with tenant_id and canonical SKU, build test sets including mixed case, combining Unicode, two tenants, empty strings, many colliding keys, and value updates.
 
-**Yêu cầu:** Kiểm các quan hệ **phản xạ, đối xứng, bắc cầu**, điều kiện equality ⇒ hash, và việc tra cứu bằng **đối tượng khóa tương đương khác identity**.
+**Task:** Test **reflexivity, symmetry, transitivity**, the equality ⇒ hash condition, and lookup using an **equivalent key object with a different identity**.
 
-**Gợi ý:** Dùng cặp, bộ ba sinh từ tập mẫu; không yêu cầu hash khác nhau khi key khác nhau. Kết hợp test thuộc tính với test dict/set.
+**Hint:** Use pairs and triples generated from the sample set; do not require hashes to differ when keys differ. Combine property tests with dict/set tests.
 
-### Bài 11 — Chuyển phiên bản chuẩn hóa
+### Exercise 11 — Changing normalization versions
 
-Phiên bản cũ xem **ABC** và **abc** là hai SKU; phiên bản mới coi là một. Hệ thống đang có cả hai bản ghi.
+The old version treated **ABC** and **abc** as two SKUs; the new version treats them as one. The system already contains both records.
 
-**Yêu cầu:** Nếu chỉ sửa code hash/equality rồi khởi động lại, những rủi ro nào xuất hiện? Lập kế hoạch migration ngắn.
+**Task:** If you only change the hash/equality code and restart, what risks appear? Outline a brief migration plan.
 
-**Gợi ý:** Có trùng khóa logic mới, khó xác định bản ghi cần giữ và chỉ mục cũ không còn phù hợp. Phải phân loại, xử lý gộp, đổi biểu diễn, xây lại chỉ mục và kiểm tra dữ liệu.
+**Hint:** New logical-key duplicates appear, it becomes unclear which record to keep, and old indices are stale. Classify conflicts, merge/resolve duplicates, convert representations, rebuild indices, and verify data.
 
-### Bài 12 — Phân tích chi phí đầy đủ
+### Exercise 12 — Full cost analysis
 
-Tra cứu hash map có n mục, key là chuỗi dài L, hệ số tải được khống chế. Trong mô hình hash và equality trên chuỗi chưa cache có chi phí O(L), tại sao không nên báo tổng truy vấn luôn O(1)?
+A hash map lookup has n entries, string keys of length L, and controlled load factor. In a model where uncached string hash and equality cost O(L), why shouldn't you report total query time as always O(1)?
 
-**Gợi ý:** O(1) kỳ vọng theo **số ứng viên** không đồng nghĩa hash/so sánh key miễn phí. Cần cộng O(L) cho việc tạo/đọc khóa và các phép so sánh khi cần.
+**Hint:** Expected O(1) in **candidate count** does not mean key hashing/comparison is free. Add O(L) for creating/reading the key and comparisons as needed.
 
-## 21. Checklist và tổng kết
+## 21. Checklist and summary
 
-Trước khi dùng một kiểu dữ liệu làm khóa bảng băm, hãy kiểm:
+Before using a data type as a hash table key, check:
 
-1. **Định nghĩa khóa:** Đã phát biểu rõ khi nào hai bản ghi là cùng một định danh?
-2. **Equality:** Có phản xạ, đối xứng và bắc cầu trên miền khóa hợp lệ?
-3. **Hash:** Mọi cặp khóa được equality coi bằng nhau có cùng hash?
-4. **Collision:** Bảng có giữ được hai khóa khác nhau dù hash giống nhau?
-5. **Bất biến:** Mọi trường tham gia equality/hash đều ổn định khi khóa nằm trong bảng?
-6. **Chuẩn hóa:** Unicode, hoa/thường, khoảng trắng, null và kiểu dữ liệu có chính sách rõ?
-7. **Khóa nhiều trường:** Có phân biệt từng trường, từng tenant và tránh serialization nhập nhằng?
-8. **Ca biên:** Đã cân nhắc NaN, ±0.0, boolean so với số nguyên và giá trị không hợp lệ?
-9. **Hiệu năng:** Có kiểm load factor, collision, chi phí hash và độ dài khóa?
-10. **Vòng đời:** Khi đổi định danh, có xóa/chèn lại và đồng bộ những chỉ mục liên quan?
-11. **Lưu bền:** Có dùng khóa hoặc ID thực thay vì hash runtime làm định danh lâu dài?
-12. **Kiểm thử:** Có test thuộc tính equality/hash, tra cứu bằng khóa tương đương, và nhiều collision?
-13. **Thay đổi chính sách:** Có kế hoạch versioning/migration nếu quy tắc định danh thay đổi?
+1. **Key definition:** Is it clearly stated when two records represent the same identity?
+2. **Equality:** Is it reflexive, symmetric, and transitive over the valid key domain?
+3. **Hash:** Do every pair of keys considered equal by equality have the same hash?
+4. **Collision:** Can the table keep two distinct keys even if their hashes match?
+5. **Immutability:** Are all fields participating in equality/hash stable while the key sits in the table?
+6. **Normalization:** Do Unicode, case, whitespace, null, and data types have explicit policies?
+7. **Multi-field keys:** Are fields and tenants separated without ambiguous serialization?
+8. **Edge cases:** Have NaN, ±0.0, booleans vs. integers, and invalid values been considered?
+9. **Performance:** Have load factor, collisions, hash cost, and key length been checked?
+10. **Lifecycle:** When changing identity, are old keys deleted, new ones inserted, and related indices synced?
+11. **Persistence:** Are real keys or IDs stored rather than runtime hashes as long-term identifiers?
+12. **Testing:** Are there property tests for equality/hash, lookups with equivalent keys, and heavy collisions?
+13. **Policy changes:** Is there a versioning/migration plan if identification rules change?
 
-**Tổng kết:** Bảng băm cần **hai cơ chế làm việc cùng nhau**. Equality trả lời **“hai khóa có phải là một?”**; hash giúp tìm **“nên bắt đầu tìm ở đâu?”**. Điều kiện bắt buộc là:
+**Summary:** A hash table needs **two mechanisms working together**. Equality answers **"are two keys the same?"**; hashing helps find **"where should the search begin?"**. The mandatory condition is:
 
 \[
 \boxed{a=b\Rightarrow h(a)=h(b).}
 \]
 
-**Chiều ngược lại không đúng** vì collision là hợp lệ. Bên cạnh đó, khóa phải **ổn định khi nằm trong bảng** và equality nên là **quan hệ tương đương**. Thiết kế một dạng khóa chuẩn, bất biến, dùng chung cho equality/hash; kiểm thử bằng khóa khác identity, dữ liệu Unicode, nhiều tenant và va chạm có chủ đích; đồng thời tách **tính đúng đắn** khỏi **chất lượng phân phối hash**. Đó là nền tảng để bảng băm có thể vừa tra cứu chính xác vừa đạt hiệu năng kỳ vọng trong mô hình dữ liệu thích hợp.
-
-
-
+**The converse is false** because collisions are valid. In addition, keys must remain **stable while in the table** and equality should be an **equivalence relation**. Designing a canonical, immutable key form shared by equality and hash; testing with distinct-identity keys, Unicode data, multiple tenants, and deliberate collisions; and separating **correctness** from **hash distribution quality** form the foundation for hash tables that both look up accurately and achieve expected performance in the right data model.

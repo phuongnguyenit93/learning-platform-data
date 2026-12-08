@@ -1,54 +1,54 @@
-# Xuất bản thư viện vào kho thử nghiệm và dùng từ dự án khác với Maven
+# Publishing a Library to a Sandbox Repository and Consuming It from Another Project with Maven
 
-## 1. Bài thực hành tổng hợp cần chứng minh điều gì?
+## 1. What Must This Comprehensive Practice Prove?
 
-Đây là bài **Thực hành tổng hợp** của chủ đề **Build Tool Maven**. Bạn sẽ đóng vai hai nhóm phát triển:
+This is a **Comprehensive Practice** exercise for the **Build Tool Maven** topic. You will take on two team roles:
 
-- **Nhóm A** tạo thư viện Java `calc-kit` có public API, viết unit tests, đóng gói và **xuất bản** artifact vào một Maven repository thử nghiệm.
-- **Nhóm B** tạo một Maven project hoàn toàn độc lập, khai dependency bằng `groupId:artifactId:version`, **tải lại artifact từ repository** và dùng API của thư viện trong code Java.
+- **Team A** builds a Java library `calc-kit` with a public API, writes unit tests, packages it, and **publishes** the artifact to a sandbox Maven repository.
+- **Team B** builds a completely independent Maven project, declares the dependency via `groupId:artifactId:version`, **downloads the artifact from the repository**, and uses the library's API in Java code.
 
-Bài kiểm cuối cùng không chỉ là “producer chạy `BUILD SUCCESS`”. Nó còn phải chứng minh consumer **không dùng nhầm JAR được cài sẵn trong local repository** của producer hoặc một module cùng reactor.
+The final test is not merely "producer prints `BUILD SUCCESS`." It must also prove that the consumer **does not accidentally use a JAR pre-installed in the producer's local repository** or a module in the same reactor.
 
 ```text
-calc-kit-library (project độc lập)
+calc-kit-library (independent project)
   | Java 17 + JUnit 5
   | mvn clean verify      -> JAR, POM, sources JAR
   | mvn clean deploy      -> deploy to file:// sandbox
   v
-Sandbox Maven repository (remote-style, trên filesystem)
+Sandbox Maven repository (remote-style, on filesystem)
   | GAV: dev.example.training.mavenlab:calc-kit:1.0.0
   | calc-kit-1.0.0.jar
   | calc-kit-1.0.0.pom
   | calc-kit-1.0.0-sources.jar
   v
-calc-kit-consumer (project Maven khác)
-  | chỉ khai repository URL và GAV
-  | local Maven repository riêng, ban đầu không có calc-kit
+calc-kit-consumer (different Maven project)
+  | declares only repository URL and GAV
+  | separate local Maven repository, initially without calc-kit
   | mvn clean verify
   v
 consumer: double(21)=42
 ```
 
-Bài dùng **Apache Maven 3.9.x**, **JDK 17**, **Maven Deploy Plugin 3.2.0** và **JUnit Jupiter 5.11.4**. Đích xuất bản là `file://`, không phải Maven Central/Nexus/Artifactory thật. Đây là một protocol repository được Maven hỗ trợ, giúp trải nghiệm publish/resolve giống cách dùng kho qua HTTPS nhưng không cần server hay token.
+This lesson uses **Apache Maven 3.9.x**, **JDK 17**, **Maven Deploy Plugin 3.2.0**, and **JUnit Jupiter 5.11.4**. The publish target is `file://`, not a real Maven Central/Nexus/Artifactory server. It is a repository protocol supported by Maven, giving you the same publish/resolve experience as an HTTPS repository without needing a server or tokens.
 
-### Mục tiêu sau bài
+### Objectives After This Lesson
 
-1. Phân biệt `package`, `verify`, `install`, `deploy` và `deploy-file`.
-2. Hiểu GAV và layout đường dẫn artifact.
-3. Tạo thư viện có source, 4 JUnit tests và source JAR đính kèm.
-4. Publish JAR + POM + attached artifacts vào sandbox repository.
-5. Tạo consumer độc lập với dependency Maven chuẩn, không có `systemPath`.
-6. Chỉ định repository đọc bằng `<repositories>` và property CLI.
-7. Dùng local repo cách ly để **chứng minh artifact đến từ sandbox**.
-8. Chạy consumer compile/tests/app với stdout chính xác.
-9. Kiểm `dependency:tree`, `jar tf`, checksums và các lỗi thường gặp.
-10. Biết cách versioning, nâng phiên bản, xử lý SNAPSHOT, CI permissions và credential management.
+1. Distinguish `package`, `verify`, `install`, `deploy`, and `deploy-file`.
+2. Understand GAVs and artifact path layout.
+3. Create a library with source, 4 JUnit tests, and an attached source JAR.
+4. Publish JAR + POM + attached artifacts to a sandbox repository.
+5. Create an independent consumer with a standard Maven dependency, without `systemPath`.
+6. Specify the read repository using `<repositories>` and a CLI property.
+7. Use an isolated local repo to **prove the artifact came from the sandbox**.
+8. Run consumer compile/tests/app with exact stdout.
+9. Inspect `dependency:tree`, `jar tf`, checksums, and common errors.
+10. Understand versioning, version upgrades, SNAPSHOT handling, CI permissions, and credential management.
 
-## 2. Khái niệm: POM, JAR, Maven repository và coordinates
+## 2. Concepts: POM, JAR, Maven Repository, and Coordinates
 
-### 2.1. GAV — danh tính của thư viện
+### 2.1. GAV — The Library's Identity
 
-Một dependency được nhận diện bởi ba thành phần chính:
+A dependency is identified by three primary coordinates:
 
 ```text
 groupId    = dev.example.training.mavenlab
@@ -57,17 +57,17 @@ version    = 1.0.0
 type       = jar
 ```
 
-Dạng biểu diễn artifact đầy đủ có thể là:
+Full artifact representation:
 
 ```text
 dev.example.training.mavenlab:calc-kit:jar:1.0.0
 ```
 
-`groupId` thường mô tả namespace của tổ chức/nhóm và được đổi từ dấu chấm sang folder separator. `artifactId` là tên thư viện. `version` giúp người tiêu thụ chọn chính xác bản họ cần, thay vì tự lấy “bản mới nhất”.
+`groupId` typically describes an organization/team namespace and maps dots to folder separators. `artifactId` is the library name. `version` lets consumers pick the exact release they need rather than pulling "the latest."
 
-### 2.2. Repository layout
+### 2.2. Repository Layout
 
-Với GAV trên, sandbox sẽ chứa ít nhất các file:
+With the GAV above, the sandbox will contain at least these files:
 
 ```text
 <repository-root>/
@@ -82,39 +82,39 @@ Với GAV trên, sandbox sẽ chứa ít nhất các file:
                         └── calc-kit-1.0.0-sources.jar
 ```
 
-Maven có thể tạo `maven-metadata.xml` và các checksum sidecar files khác. Không coi chỉ có đúng ba file là điều kiện cần. Điều quan trọng là **artifact chính, POM metadata và classifier sources đã được publish đúng tọa độ**.
+Maven may also generate `maven-metadata.xml` and checksum sidecar files. Do not treat having strictly three files as a requirement. What matters is that **the main artifact, POM metadata, and `sources` classifier were published at the right coordinates**.
 
-### 2.3. Local repository khác repository để chia sẻ
+### 2.3. Local Repository vs. Shared Repository
 
-| Vị trí | Ví dụ | Ý nghĩa |
+| Location | Example | Meaning |
 | --- | --- | --- |
-| Local của producer | `~/.m2/repository` | Cache dependencies và artifacts được install trên máy A |
-| Sandbox repository | `file:///tmp/maven-calc-lab-repo` | Nơi A publish để B tải |
-| Local cách ly của consumer | `/tmp/maven-calc-consumer-m2` | Cache riêng, tạo phép thử không phụ thuộc producer |
-| Maven Central/mirror | HTTPS repository | Nơi tải Maven plugins/JUnit dùng trong demo |
+| Producer's local repo | `~/.m2/repository` | Dependency cache and artifacts installed on machine A |
+| Sandbox repository | `file:///tmp/maven-calc-lab-repo` | Where A publishes so B can download |
+| Consumer's isolated local repo | `/tmp/maven-calc-consumer-m2` | Separate cache, creating a test independent of producer |
+| Maven Central/mirror | HTTPS repository | Where Maven plugins/JUnit used in the demo are fetched |
 
-Maven xem repository `file://` là **remote repository theo chức năng resolve/deploy**, dù vật lý ở cùng máy. Để giả lập hai máy mà không cần chạy hai máy thật, ta dùng các local repository tách biệt.
+Maven treats a `file://` repository as a **remote repository in terms of resolve/deploy mechanics**, even though it is physically on the same machine. To simulate two machines without using two real machines, we use separate local repositories.
 
-### 2.4. Vì sao JAR thôi chưa đủ?
+### 2.4. Why Is the JAR Alone Not Enough?
 
-Binary JAR có class files cho Java compiler và runtime. Nhưng **POM** mô tả GAV, packaging, dependencies, scopes và metadata. Nếu producer chỉ copy JAR bằng tay mà không deploy POM, consumer có thể không resolve được transitive dependencies hoặc Maven báo artifact descriptor missing.
+The binary JAR holds class files for the Java compiler and runtime. However, the **POM** describes GAV, packaging, dependencies, scopes, and metadata. If the producer manually copies only the JAR without deploying the POM, consumers may fail to resolve transitive dependencies or Maven may report a missing artifact descriptor.
 
-Source JAR là artifact **đính kèm** có classifier `sources`, giúp IDE xem source. Nó không thay binary JAR và không được Maven compiler dùng thay JAR chính.
+The source JAR is an **attached** artifact with classifier `sources`, helping IDEs display sources. It does not replace the binary JAR and is not used by the Maven compiler in place of the main JAR.
 
-## 3. Chuẩn bị môi trường, phạm vi và cấu trúc
+## 3. Preparing Environment, Scope, and Structure
 
-### 3.1. Kiểm công cụ
+### 3.1. Checking Tools
 
 ```bash
 mvn -version
 java -version
 ```
 
-`mvn -version` phải chỉ ra Maven 3.9.x chạy bằng JDK 17 trở lên cho ví dụ. Java 17 hỗ trợ `Math.multiplyExact` được dùng trong thư viện. Maven plugins/JUnit có thể cần tải từ Central hoặc mirror; sandbox file repository không thay thế các kho công khai đó.
+`mvn -version` must show Maven 3.9.x running on JDK 17 or higher for this example. Java 17 supports `Math.multiplyExact` used in the library. Maven plugins/JUnit may need to download from Central or a mirror; the sandbox file repository does not replace those public repositories.
 
-**Lưu ý an toàn:** Không đưa credentials thật vào POM hoặc command demo. Chỉ chạy `deploy` với `-DaltDeploymentRepository` trỏ đúng folder sandbox. Nếu dùng parent POM công ty có `distributionManagement`, kiểm effective POM để tránh vô ý publish tới production.
+**Safety note:** Do not put real credentials in demo POMs or commands. Only run `deploy` with `-DaltDeploymentRepository` pointing to the sandbox folder. If using a corporate parent POM that defines `distributionManagement`, inspect the effective POM so you don't accidentally publish to production.
 
-### 3.2. Cấu trúc hai project tách rời
+### 3.2. Two Separate Project Structures
 
 ```text
 maven-publish-consume-lab/
@@ -130,11 +130,11 @@ maven-publish-consume-lab/
         └── test/java/dev/example/mavenlab/app/ConsumerMainTest.java
 ```
 
-**Không có POM aggregator root** và không có `<modules>` ghép hai projects. Library và consumer có `pom.xml` riêng, phải chạy Maven ở từng thư mục. Điều này quan trọng vì một reactor multi-module có thể resolve sibling project trực tiếp mà chưa cần remote repository; như vậy không chứng minh được bài toán chia sẻ artifact.
+**There is no root aggregator POM** and no `<modules>` combining the two projects. Library and consumer have separate `pom.xml` files, and Maven must be invoked in each directory. This is critical because a multi-module reactor resolves sibling projects directly without needing a remote repository, which would fail to demonstrate artifact sharing.
 
-## 4. Project A — POM thư viện hoàn chỉnh
+## 4. Project A — Complete Library POM
 
-Tạo `calc-kit-library/pom.xml`:
+Create `calc-kit-library/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -205,28 +205,28 @@ Tạo `calc-kit-library/pom.xml`:
 </project>
 ```
 
-### 4.1. Hiểu POM producer
+### 4.1. Understanding the Producer POM
 
-- `groupId:artifactId:version` quyết định thư mục repository.
-- `packaging=jar` kích hoạt lifecycle phù hợp: compile, test, package JAR.
-- `maven.compiler.release=17` xác định bytecode API mức Java 17.
-- `junit-jupiter` chỉ có scope **test** nên không thành runtime transitive dependency của consumer.
-- `maven-surefire-plugin` chạy JUnit tests có tên `*Test`.
-- `maven-source-plugin:jar-no-fork` bind phase `package` để tạo **attached** `calc-kit-1.0.0-sources.jar`.
-- `maven-deploy-plugin:3.2.0` xử lý publish theo `id::url`.
-- Không có `distributionManagement` hay tokens vì lab cố ý yêu cầu chỉ định đích rõ ràng trên CLI.
+- `groupId:artifactId:version` determines the repository directory.
+- `packaging=jar` activates the corresponding lifecycle: compile, test, package JAR.
+- `maven.compiler.release=17` sets bytecode/API level to Java 17.
+- `junit-jupiter` has **test** scope only, so it does not become a runtime transitive dependency of consumers.
+- `maven-surefire-plugin` runs JUnit tests named `*Test`.
+- `maven-source-plugin:jar-no-fork` binds to `package` to create the **attached** `calc-kit-1.0.0-sources.jar`.
+- `maven-deploy-plugin:3.2.0` handles publishing via `id::url`.
+- No `distributionManagement` or tokens appear because the lab intentionally specifies the target explicitly on the CLI.
 
-**Sự khác nhau giữa plugin và dependency:** `maven-deploy-plugin` là build plugin của producer, không xuất hiện như một compile dependency trong `pom.xml` của consumer. Maven plugins làm việc trong lifecycle; Java application libraries được khai dưới `<dependencies>`.
+**Difference between plugin and dependency:** `maven-deploy-plugin` is a producer build plugin; it does not appear as a compile dependency in the consumer's `pom.xml`. Maven plugins operate in the lifecycle; Java application libraries are declared under `<dependencies>`.
 
-### 4.2. Tại sao không cấu hình Maven Central ở đây?
+### 4.2. Why Not Configure Maven Central Here?
 
-Maven Central có yêu cầu xác minh namespace, metadata, signing/publisher protocol và quyền publish riêng. Bài chỉ cần hiểu cơ chế Maven artifact repository, không phải xin tài khoản Central. `file://` giúp thử quy trình một cách an toàn mà không tạo một GAV thật trên Internet.
+Maven Central requires namespace verification, metadata, signing/publisher protocols, and dedicated publishing credentials. This exercise only needs to demonstrate Maven artifact repository mechanics, not setting up a Central account. `file://` lets you test the workflow safely without creating real GAVs on the Internet.
 
-## 5. Project A — Java source và unit tests
+## 5. Project A — Java Source and Unit Tests
 
-### 5.1. SafeMath.java
+### 5.1. `SafeMath.java`
 
-Tạo `calc-kit-library/src/main/java/dev/example/mavenlab/calc/SafeMath.java`:
+Create `calc-kit-library/src/main/java/dev/example/mavenlab/calc/SafeMath.java`:
 
 ```java
 package dev.example.mavenlab.calc;
@@ -246,15 +246,15 @@ public final class SafeMath {
 }
 ```
 
-Library có public API `doubleExact(int)` và `describe(int)`:
-- Với input `21`, `doubleExact` trả 42 và `describe` trả chính xác `double(21)=42`.
-- `Math.multiplyExact` ném `ArithmeticException` khi số nguyên bị tràn, tránh kết quả overflow không phát hiện.
-- Class không phụ thuộc thư viện ngoài Java 17.
-- Constructor private phù hợp utility class chỉ chứa static methods.
+The library exposes public APIs `doubleExact(int)` and `describe(int)`:
+- For input `21`, `doubleExact` returns 42 and `describe` returns exactly `double(21)=42`.
+- `Math.multiplyExact` throws `ArithmeticException` on integer overflow, preventing silent overflow results.
+- The class has no external dependencies outside Java 17.
+- A private constructor suits a utility class containing only static methods.
 
-### 5.2. SafeMathTest.java
+### 5.2. `SafeMathTest.java`
 
-Tạo `calc-kit-library/src/test/java/dev/example/mavenlab/calc/SafeMathTest.java`:
+Create `calc-kit-library/src/test/java/dev/example/mavenlab/calc/SafeMathTest.java`:
 
 ```java
 package dev.example.mavenlab.calc;
@@ -290,26 +290,26 @@ final class SafeMathTest {
 }
 ```
 
-Đây là **4 JUnit Jupiter unit tests**. Hãy giữ tests trong `src/test/java` đúng package và tên `*Test`. Nếu log báo `Tests run: 0`, đó không phải kết quả mong đợi dù Maven vẫn có thể in BUILD SUCCESS.
+These are **4 JUnit Jupiter unit tests**. Keep tests in `src/test/java` under the right package and named `*Test`. If the log prints `Tests run: 0`, that is not the expected outcome even if Maven prints `BUILD SUCCESS`.
 
-### 5.3. Verify trước khi publish
+### 5.3. Verify Before Publishing
 
-Từ `calc-kit-library`:
+From `calc-kit-library`:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Đây là lệnh chạy build lifecycle đến `verify`, chưa thực hiện `install` hoặc `deploy`.
+This runs the build lifecycle up to `verify`, without performing `install` or `deploy`.
 
-Tóm tắt log kỳ vọng, không phải bản chép nguyên console:
+Expected log summary (not a verbatim console capture):
 
 ```text
 Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Các artifact chính trong `target`:
+Main artifacts in `target`:
 
 ```text
 target/
@@ -320,85 +320,85 @@ target/
 └── surefire-reports/
 ```
 
-Các files bổ sung như Maven status/metadata có thể xuất hiện tùy plugin.
+Additional Maven status/metadata files may appear depending on plugins.
 
-### 5.4. Kiểm binary và sources JAR
+### 5.4. Inspecting Binary and Sources JARs
 
 ```bash
 jar tf target/calc-kit-1.0.0.jar
 jar tf target/calc-kit-1.0.0-sources.jar
 ```
 
-Trong binary JAR cần có:
+The binary JAR must contain:
 
 ```text
 dev/example/mavenlab/calc/SafeMath.class
 ```
 
-Trong source JAR cần có:
+The source JAR must contain:
 
 ```text
 dev/example/mavenlab/calc/SafeMath.java
 ```
 
-Đây là các **dòng đại diện trong listings**, không phải toàn bộ output. Nếu chỉ thấy `SafeMath.java` mà không có `SafeMath.class` trong JAR chính, consumer không thể compile API qua dependency bình thường.
+These are **representative lines from the listings**, not the full output. If you see only `SafeMath.java` without `SafeMath.class` in the main JAR, consumers cannot compile against the API through a normal dependency.
 
-## 6. Tạo sandbox Maven repository trên Linux/macOS
+## 6. Creating the Sandbox Maven Repository on Linux/macOS
 
-### 6.1. Chuẩn bị folder
+### 6.1. Preparing the Folder
 
 ```bash
 mkdir -p /tmp/maven-calc-lab-repo
 ```
 
-Đây là một folder thử nghiệm, không chứa thông tin production. URI tương ứng:
+This is a scratch folder containing no production data. Corresponding URI:
 
 ```text
 file:///tmp/maven-calc-lab-repo
 ```
 
-Maven repository layout sẽ được tạo dưới folder này. Trước khi chạy, xác nhận path đúng và writable. **Không sử dụng `~/.m2/repository` làm đích deploy**, vì đó là local cache chứ không phải kho chia sẻ.
+The Maven repository layout will be created under this folder. Before running, verify the path is correct and writable. **Do not use `~/.m2/repository` as the deploy target**, since that is a local cache rather than a shared repository.
 
-### 6.2. Deploy bằng Maven Deploy Plugin 3.2.0
+### 6.2. Deploying with Maven Deploy Plugin 3.2.0
 
-Trong `calc-kit-library`:
+In `calc-kit-library`:
 
 ```bash
 mvn -B -ntp clean deploy \
   '-DaltDeploymentRepository=training-sandbox::file:///tmp/maven-calc-lab-repo'
 ```
 
-Theo Apache Maven Deploy Plugin 3.x, `altDeploymentRepository` dùng format:
+Per Apache Maven Deploy Plugin 3.x, `altDeploymentRepository` uses the format:
 
 ```text
 -DaltDeploymentRepository=id::url
 ```
 
-Ở đây:
-- `training-sandbox` là **repository ID**;
-- `file:///tmp/maven-calc-lab-repo` là URL filesystem repository;
-- `::` là hai dấu hai chấm ngăn cách;
-- không dùng format plugin 2.x `id::layout::url`.
+Here:
+- `training-sandbox` is the **repository ID**;
+- `file:///tmp/maven-calc-lab-repo` is the filesystem repository URL;
+- `::` is the double-colon separator;
+- do not use the Plugin 2.x format `id::layout::url`.
 
-**Vì sao `clean deploy` chứ không chỉ `deploy:deploy`?** `mvn clean deploy` chạy compile/tests/package và phase deploy theo Maven lifecycle, nên tạo main JAR và source JAR trước upload. Gọi `deploy:deploy` trực tiếp không tự bảo đảm source đã compile và artifacts đã package.
+**Why `clean deploy` instead of only `deploy:deploy`?** `mvn clean deploy` runs compile/tests/package and the deploy phase in the Maven lifecycle, ensuring the main JAR and source JAR are built before upload. Invoking `deploy:deploy` directly does not guarantee sources were compiled and artifacts packaged.
 
-### 6.3. Mối quan hệ install và deploy
+### 6.3. Relationship Between `install` and `deploy`
 
-Trong Maven 3 default lifecycle, `deploy` ở sau `install`. `mvn clean deploy` có thể:
-- tạo JAR/POM/sources;
-- chạy 4 tests;
-- install artifacts vào **local repository của producer**;
-- deploy artifacts vào sandbox repository.
+In Maven 3's default lifecycle, `deploy` comes after `install`. `mvn clean deploy`:
+- builds JAR/POM/sources;
+- runs 4 tests;
+- installs artifacts into **the producer's local repository**;
+- deploys artifacts into the sandbox repository.
 
-Vì thế việc consumer chạy cùng local repository producer **không chứng minh** repository sandbox hoạt động. Phần 9 sẽ dùng một local Maven repository mới riêng biệt.
+Hence a consumer running with the producer's local repository **does not prove** the sandbox repository works. Section 9 uses a fresh, separate local Maven repository.
 
-### 6.4. Kiểm files trong sandbox
+### 6.4. Inspecting Files in the Sandbox
 
 ```bash
 find /tmp/maven-calc-lab-repo -type f
 ```
 
-Những đường dẫn quan trọng:
+Key paths:
 
 ```text
 /tmp/maven-calc-lab-repo/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
@@ -406,42 +406,42 @@ Những đường dẫn quan trọng:
 /tmp/maven-calc-lab-repo/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0-sources.jar
 ```
 
-Có thể tồn tại `maven-metadata.xml` và checksum sidecars. Không đòi danh sách file chính xác giống nhau trên mọi Maven/Resolver transport versions; điều cần kiểm là **3 artifact files trên có thật và thuộc đúng GAV**.
+`maven-metadata.xml` and checksum sidecars may also exist. Do not require the exact file list to be identical across all Maven/Resolver transport versions; what matters is that **those 3 artifact files exist under the right GAV**.
 
-### 6.5. So bytes của artifact
+### 6.5. Comparing Artifact Bytes
 
 ```bash
 cmp target/calc-kit-1.0.0.jar \
   /tmp/maven-calc-lab-repo/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
 ```
 
-Với hai binary files giống nhau, `cmp` trả exit code 0 và không in nội dung.
+When both binary files are identical, `cmp` returns exit code 0 and prints nothing.
 
 ```bash
 sha256sum target/calc-kit-1.0.0.jar
 sha256sum /tmp/maven-calc-lab-repo/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
 ```
 
-Nếu bytes khớp, hai SHA-256 digests khớp. Chúng phụ thuộc artifact cụ thể, không nên tự bịa checksum vào tài liệu. **Hash chứng minh equality/integrity theo bytes, không xác thực danh tính người đã publish**.
+If bytes match, the two SHA-256 digests match. They depend on the specific artifact; do not fabricate checksums in documentation. **A hash proves byte-level equality/integrity; it does not authenticate the publisher's identity.**
 
-## 7. Windows PowerShell: deploy tới file:// an toàn
+## 7. Windows PowerShell: Deploying Safely to `file://`
 
-Nếu dùng Windows, chọn folder:
+On Windows, pick a folder:
 
 ```powershell
 New-Item -ItemType Directory -Force -Path 'C:\Temp\maven-calc-lab-repo' |
     Out-Null
 ```
 
-Trong `calc-kit-library` chạy:
+Inside `calc-kit-library`, run:
 
 ```powershell
 mvn -B -ntp clean deploy '-DaltDeploymentRepository=training-sandbox::file:///C:/Temp/maven-calc-lab-repo'
 ```
 
-Đường dẫn filesystem `C:\Temp\maven-calc-lab-repo` và URI `file:///C:/Temp/maven-calc-lab-repo` là hai cách biểu diễn khác nhau. URI dùng dấu `/`, không dùng `file://C:\Temp\...`. Hãy tạo folder trước và bảo đảm user có quyền ghi.
+Filesystem path `C:\Temp\maven-calc-lab-repo` and URI `file:///C:/Temp/maven-calc-lab-repo` are two different representations. URIs use forward slashes `/`; do not write `file://C:\Temp\...`. Create the folder first and verify write permissions.
 
-Kiểm kết quả:
+Check the result:
 
 ```powershell
 Get-ChildItem -LiteralPath 'C:\Temp\maven-calc-lab-repo' -Recurse -File
@@ -449,11 +449,11 @@ Get-FileHash 'target\calc-kit-1.0.0.jar' -Algorithm SHA256
 Get-FileHash 'C:\Temp\maven-calc-lab-repo\dev\example\training\mavenlab\calc-kit\1.0.0\calc-kit-1.0.0.jar' -Algorithm SHA256
 ```
 
-Hai file JAR có Hash giống nhau khi nội dung deployment đúng. Trên Windows Shell truyền tham số Maven với single quotes ở PowerShell; CMD có quy tắc quotes khác, nên trong CMD dùng double quotes. Không copy một `file:///C:/...` vào Linux mà không sửa đường dẫn.
+Both JARs have matching hashes when deployment succeeded properly. In PowerShell, wrap the Maven `-D` parameter in single quotes; CMD has different quoting rules, so use double quotes in CMD. Do not copy a `file:///C:/...` URI directly to Linux without adjusting the path.
 
-## 8. Project B — POM consumer hoàn chỉnh
+## 8. Project B — Complete Consumer POM
 
-Tạo `calc-kit-consumer/pom.xml`:
+Create `calc-kit-consumer/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -521,25 +521,25 @@ Tạo `calc-kit-consumer/pom.xml`:
 </project>
 ```
 
-### 8.1. Cách consumer tìm được library
+### 8.1. How the Consumer Finds the Library
 
-- `<repositories>` khai **nơi Maven tải dependencies**. Nó không dùng để publish.
-- `<url>${lab.repo.url}</url>` là property Maven được cung cấp bằng CLI: `-Dlab.repo.url=file:///tmp/maven-calc-lab-repo`. **Không bỏ qua tham số**; nếu property chưa được thay, URL chưa hợp lệ cho sandbox.
-- `releases=true` tương ứng thư viện `1.0.0` không phải SNAPSHOT.
-- Dependency `calc-kit` có default scope **compile**, vì không khai `<scope>`.
-- JUnit là test dependency **của chính consumer**; scope `test` trong producer không được truyền cho consumer như runtime dependency.
-- Không có `systemPath` hay source của `SafeMath` trong consumer.
-- Không có `distributionManagement`, vì consumer đang **dùng** library chứ không publish library.
+- `<repositories>` declares **where Maven downloads dependencies**. It is not used for publishing.
+- `<url>${lab.repo.url}</url>` is a Maven property passed on the CLI: `-Dlab.repo.url=file:///tmp/maven-calc-lab-repo`. **Do not omit this parameter**; if unresolved, the URL is invalid for the sandbox.
+- `releases=true` matches the non-SNAPSHOT `1.0.0` library release.
+- Dependency `calc-kit` defaults to **compile** scope since `<scope>` is omitted.
+- JUnit is **the consumer's own** test dependency; `test` scope in the producer is never propagated to the consumer as a runtime dependency.
+- No `systemPath` and no copy of `SafeMath` source exist in the consumer.
+- No `distributionManagement`, because the consumer **uses** the library rather than publishing it.
 
-### 8.2. Vì sao property URL tốt hơn hard-code?
+### 8.2. Why Is a Property URL Better Than Hard-Coding?
 
-Linux/macOS và Windows có file paths khác nhau, nhưng consumer POM vẫn giống nhau. Bằng cách truyền `-Dlab.repo.url=...`, bạn có thể đổi sandbox root mà không sửa tọa độ hay Java source. Trong production, nhiều nhóm lấy repository URL từ parent POM hoặc settings/mirror policy thay vì CLI; trong bài tập, property tường minh giúp dễ kiểm sai/đúng.
+Linux/macOS and Windows have different file paths, yet the consumer POM stays identical. By passing `-Dlab.repo.url=...`, you can relocate the sandbox root without touching coordinates or Java sources. In production, teams usually inherit repository URLs from a parent POM or settings/mirror policies rather than CLI flags; in this exercise, an explicit property makes testing right/wrong URLs easy.
 
-## 9. Project B — Java code và unit tests
+## 9. Project B — Java Code and Unit Tests
 
-### 9.1. ConsumerMain.java
+### 9.1. `ConsumerMain.java`
 
-Tạo `calc-kit-consumer/src/main/java/dev/example/mavenlab/app/ConsumerMain.java`:
+Create `calc-kit-consumer/src/main/java/dev/example/mavenlab/app/ConsumerMain.java`:
 
 ```java
 package dev.example.mavenlab.app;
@@ -561,17 +561,17 @@ public final class ConsumerMain {
 }
 ```
 
-Import `SafeMath` chỉ hợp lệ khi thư viện `calc-kit:1.0.0` nằm trên Maven compile classpath. Consumer **không nhìn thấy file SafeMath.java gốc**; nó biên dịch dựa trên public class trong binary JAR.
+Importing `SafeMath` succeeds only when `calc-kit:1.0.0` is on Maven's compile classpath. The consumer **never sees the original `SafeMath.java` file**; it compiles against the public class in the binary JAR.
 
-Với đúng thư viện, stdout chính xác:
+With the right library, exact stdout is:
 
 ```text
 consumer: double(21)=42
 ```
 
-### 9.2. ConsumerMainTest.java
+### 9.2. `ConsumerMainTest.java`
 
-Tạo `calc-kit-consumer/src/test/java/dev/example/mavenlab/app/ConsumerMainTest.java`:
+Create `calc-kit-consumer/src/test/java/dev/example/mavenlab/app/ConsumerMainTest.java`:
 
 ```java
 package dev.example.mavenlab.app;
@@ -607,25 +607,25 @@ final class ConsumerMainTest {
 }
 ```
 
-Có **3 tests**. Test đầu kiểm public API producer được gọi trong consumer; test hai kiểm giá trị âm; test ba xác nhận overflow contract. Chúng không dùng source copy hoặc file path của thư viện producer. Nếu consumer resolve nhầm version có API khác, compile/test sẽ giúp phát hiện.
+There are **3 tests**. The first checks the producer's public API called from the consumer; the second checks negative input; the third checks the overflow contract. None use source copies or file paths from the producer library. If the consumer accidentally resolves a version with a different API, compile/tests help detect it.
 
-## 10. Consumer phải dùng local Maven repository cách ly
+## 10. The Consumer Must Use an Isolated Local Maven Repository
 
-### 10.1. Chiếc bẫy của mvn install
+### 10.1. The Trap of `mvn install`
 
-Vì producer gọi `mvn clean deploy`, Maven 3 lifecycle cũng đi qua `install`. Artifact `calc-kit:1.0.0` có thể xuất hiện ở:
+Because the producer ran `mvn clean deploy`, the Maven 3 lifecycle also passed through `install`. Thus `calc-kit:1.0.0` already exists at:
 
 ```text
 ~/.m2/repository/dev/example/training/mavenlab/calc-kit/1.0.0/
 ```
 
-Nếu ngay sau đó chạy consumer với local repo mặc định, Maven có thể dùng JAR này mà **không truy vấn sandbox**. Build consumer PASS khi đó chứng minh Java dependency resolution từ local cache, **không chứng minh đã publish thành công ra nơi chia sẻ**.
+If you immediately run the consumer with the default local repo, Maven can pick up this JAR **without querying the sandbox**. A passing consumer build then proves resolution from the local cache, **not that publishing to the shared repository worked**.
 
-**Giải pháp:** truyền một local repository khác, mới cho consumer, bằng `-Dmaven.repo.local`. Nó có thể cần tải lại Maven plugins và JUnit từ Central/mirror; đó là hoạt động bình thường.
+**Solution:** pass a fresh, separate local repository to the consumer using `-Dmaven.repo.local`. It may need to re-download Maven plugins and JUnit from Central/mirror; that is expected behavior.
 
-### 10.2. Linux/macOS — chạy consumer
+### 10.2. Linux/macOS — Running the Consumer
 
-Từ `calc-kit-consumer`, sau khi producer deploy thành công:
+From `calc-kit-consumer`, after the producer deploy succeeds:
 
 ```bash
 mvn -B -ntp \
@@ -634,39 +634,39 @@ mvn -B -ntp \
   clean verify
 ```
 
-Để chứng minh lần đầu thật sạch, folder `/tmp/maven-calc-consumer-m2` phải **chưa có GAV calc-kit:1.0.0**. Nếu từng chạy bài, dùng một tên folder mới; không xóa toàn `~/.m2`. Maven sẽ:
-1. Đọc POM consumer.
-2. Thay `${lab.repo.url}` bằng `file:///tmp/maven-calc-lab-repo`.
+For a truly clean first run, `/tmp/maven-calc-consumer-m2` must **not yet contain `calc-kit:1.0.0`**. If you have run the exercise before, use a fresh folder name; do not wipe `~/.m2`. Maven will:
+1. Read the consumer POM.
+2. Substitute `${lab.repo.url}` with `file:///tmp/maven-calc-lab-repo`.
 3. Resolve GAV `dev.example.training.mavenlab:calc-kit:1.0.0`.
-4. Tìm JAR/POM ở sandbox rồi đưa vào local cache của consumer.
-5. Tải các Maven plugins/JUnit chưa có từ Central/mirror.
-6. Compile consumer và chạy 3 unit tests.
+4. Fetch JAR/POM from the sandbox into the consumer's local cache.
+5. Download any uncached Maven plugins/JUnit from Central/mirror.
+6. Compile the consumer and run 3 unit tests.
 
-Tóm tắt log kỳ vọng:
+Expected log summary:
 
 ```text
 Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Đây là tóm tắt, log thật có thể nhiều dòng downloading và plugin executions khác.
+This is a summary; the real log will show download lines and plugin executions.
 
-### 10.3. Kiểm local repository của consumer
+### 10.3. Inspecting the Consumer's Local Repository
 
 ```bash
 find /tmp/maven-calc-consumer-m2/dev/example/training/mavenlab/calc-kit -type f
 ```
 
-Kiểm ít nhất:
+Check at least:
 
 ```text
 /tmp/maven-calc-consumer-m2/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
 /tmp/maven-calc-consumer-m2/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.pom
 ```
 
-Source JAR **không nhất thiết tự được tải**: Maven compile/test cần binary JAR, không cần source JAR. IDE/goal resolve-sources có thể yêu cầu sources riêng.
+The source JAR **does not necessarily download automatically**: Maven compile/test needs the binary JAR, not the source JAR. IDEs or `resolve-sources` goals request sources separately.
 
-### 10.4. Chạy consumer từ binary JAR đã tải về
+### 10.4. Running the Consumer from the Downloaded Binary JAR
 
 ```bash
 java -cp \
@@ -674,43 +674,43 @@ java -cp \
   dev.example.mavenlab.app.ConsumerMain
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 consumer: double(21)=42
 ```
 
-`target/classes` chứa `ConsumerMain`; đường dẫn thứ hai là **artifact tải về local cache riêng của consumer**. Không dùng `calc-kit-library/target/calc-kit-1.0.0.jar` trong classpath, vì như vậy bypass Maven repository.
+`target/classes` holds `ConsumerMain`; the second path is **the artifact downloaded into the consumer's dedicated local cache**. Do not pass `calc-kit-library/target/calc-kit-1.0.0.jar` on the classpath, as that bypasses the Maven repository.
 
-**Vì sao không dùng java -jar?** POM consumer chưa khai `Main-Class` trong manifest; default JAR cũng không tự đóng gói dependencies. `java -cp` mô tả chính xác runtime classpath cần thiết. Trong project thật có thể dùng Maven Exec Plugin hoặc application packaging riêng, nhưng không cần để hoàn thành phép thử publish/consume.
+**Why not `java -jar`?** The consumer POM does not declare `Main-Class` in its manifest, nor does the default JAR bundle dependencies. `java -cp` specifies the exact runtime classpath needed. In real projects you could use Maven Exec Plugin or separate application packaging, which is unnecessary to complete this publish/consume test.
 
-### 10.5. Windows PowerShell — consumer
+### 10.5. Windows PowerShell — Consumer
 
-Trong `calc-kit-consumer`:
+Inside `calc-kit-consumer`:
 
 ```powershell
 mvn -B -ntp '-Dmaven.repo.local=C:\Temp\maven-calc-consumer-m2' '-Dlab.repo.url=file:///C:/Temp/maven-calc-lab-repo' clean verify
 ```
 
-Kiểm repository:
+Inspect repository:
 
 ```powershell
 Get-ChildItem -LiteralPath 'C:\Temp\maven-calc-consumer-m2\dev\example\training\mavenlab\calc-kit\1.0.0' -File
 ```
 
-Chạy Java với classpath separator `;` trên Windows:
+Run Java with Windows classpath separator `;`:
 
 ```powershell
 java -cp 'target\classes;C:\Temp\maven-calc-consumer-m2\dev\example\training\mavenlab\calc-kit\1.0.0\calc-kit-1.0.0.jar' dev.example.mavenlab.app.ConsumerMain
 ```
 
-Stdout giống Linux: `consumer: double(21)=42`. Nếu không có quyền tạo `C:\Temp`, dùng một folder được phép trong `$env:TEMP` và chỉnh đồng bộ cả producer sandbox URL lẫn consumer local repo path. Không copy nguyên path Windows sang macOS.
+Stdout matches Linux: `consumer: double(21)=42`. If you lack permission to create `C:\Temp`, use an authorized folder under `$env:TEMP` and update both the producer sandbox URL and the consumer local repo path consistently. Do not copy Windows paths verbatim onto macOS.
 
-## 11. Kiểm dependency:tree và artifact contents
+## 11. Inspecting `dependency:tree` and Artifact Contents
 
-### 11.1. Dependency graph của consumer
+### 11.1. Consumer's Dependency Graph
 
-Với consumer, dùng plugin version cố định:
+In the consumer, with a pinned plugin version:
 
 ```bash
 mvn -B -ntp \
@@ -719,52 +719,52 @@ mvn -B -ntp \
   org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree
 ```
 
-Dòng thể hiện quan hệ trực tiếp dự kiến:
+Expected direct relation lines:
 
 ```text
 [INFO] dev.example.training.mavenlab:calc-kit-consumer:jar:1.0.0
 [INFO] +- dev.example.training.mavenlab:calc-kit:jar:1.0.0:compile
 ```
 
-Đây là **fragment của Maven log**, không phải toàn bộ log. Còn có các nhánh JUnit test dependencies và các transitive artifacts tương ứng. Tên version/type/scope của `calc-kit` phải khớp consumer POM.
+This is a **Maven log fragment**, not the entire log. JUnit test dependencies and their transitive artifacts also appear. The version/type/scope of `calc-kit` must match the consumer POM.
 
-### 11.2. Kiểm JAR trong local cache consumer
+### 11.2. Inspecting the JAR in Consumer's Local Cache
 
 ```bash
 jar tf /tmp/maven-calc-consumer-m2/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
 ```
 
-Phải tìm được:
+You must find:
 
 ```text
 dev/example/mavenlab/calc/SafeMath.class
 ```
 
-Nếu file tồn tại nhưng class không có, có thể producer đóng gói sai artifact hoặc consumer tải một bản khác dưới cùng coordinates.
+If the file exists yet the class is absent, either the producer packaged the wrong artifact or the consumer downloaded a different build under the same coordinates.
 
-### 11.3. So SHA-256 giữa sandbox và consumer
+### 11.3. Comparing SHA-256 Between Sandbox and Consumer
 
 ```bash
 sha256sum /tmp/maven-calc-lab-repo/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
 sha256sum /tmp/maven-calc-consumer-m2/dev/example/training/mavenlab/calc-kit/1.0.0/calc-kit-1.0.0.jar
 ```
 
-Hashes khớp khi byte nội dung khớp; không dựa vào việc hai filenames giống nhau. SHA-256 kiểm **toàn vẹn file**, nhưng không chứng minh publisher có danh tính tin cậy hay artifact không chứa mã độc.
+Hashes match when byte contents match; do not rely solely on matching filenames. SHA-256 verifies **file integrity**, though it does not prove the publisher's identity is trustworthy or that the artifact is free of malware.
 
-Trên PowerShell:
+On PowerShell:
 
 ```powershell
 Get-FileHash 'C:\Temp\maven-calc-lab-repo\dev\example\training\mavenlab\calc-kit\1.0.0\calc-kit-1.0.0.jar' -Algorithm SHA256
 Get-FileHash 'C:\Temp\maven-calc-consumer-m2\dev\example\training\mavenlab\calc-kit\1.0.0\calc-kit-1.0.0.jar' -Algorithm SHA256
 ```
 
-### 11.4. Tại sao không hard-code số file trong repository?
+### 11.4. Why Not Hard-Code an Exact File Count in the Repository?
 
-Maven Deploy Plugin và Resolver có thể tạo checksums, metadata và local tracking files. SNAPSHOT còn có timestamped versions và `maven-metadata.xml`. Quan trọng là artifact/path đúng và consumer thực sự compile/test. Không coi “bắt buộc đúng 3 files” là QA rule.
+Maven Deploy Plugin and Resolver may create checksums, metadata, and local tracking files. SNAPSHOTs also produce timestamped versions and `maven-metadata.xml`. What matters is that the right artifacts/paths exist and the consumer actually compiles and passes tests. Never treat "must have strictly 3 files" as a QA rule.
 
-## 12. Negative test: giả lập URL sai và local cache mới
+## 12. Negative Test: Simulating a Wrong URL and a Fresh Local Cache
 
-Để kiểm hành vi thực sự phụ thuộc sandbox URL, dùng một local Maven cache **mới khác** và URL không có thư viện:
+To confirm the consumer truly depends on the sandbox URL, use a **different fresh** local Maven cache and a URL lacking the library:
 
 ```bash
 mvn -B -ntp \
@@ -773,22 +773,22 @@ mvn -B -ntp \
   clean verify
 ```
 
-**Đây là thí nghiệm lỗi có chủ đích, không phải lệnh thành công**. Với GAV mẫu không được publish ở repository khác và cache vừa tạo, Maven dự kiến fail khi resolve `calc-kit:1.0.0`. Maven có thể vẫn download public plugins/JUnit trước đó; lỗi này không thể được dùng để kết luận “Java source sai”.
+**This is an intentional failure experiment, not a passing command.** Since the sample GAV is not published in another repository and the cache is brand new, Maven is expected to fail resolving `calc-kit:1.0.0`. Maven may still download public plugins/JUnit beforehand; this failure must not be interpreted as "Java source is broken."
 
-Nếu lệnh sai URL mà vẫn PASS, kiểm:
-- repo mới thật sự trống đối với calc-kit chưa?
-- organization mirror hoặc alternate repository có cùng GAV không?
-- consumer vẫn chạy từ đúng directory/POM chứ?
-- Có `systemPath`, IDE-added library hay modules reactor phụ trợ không?
-- `settings.xml` hoặc parent POM còn repository khác không?
+If the command with the wrong URL still PASSES, check:
+- Was the new repo truly empty of `calc-kit`?
+- Does an organization mirror or alternate repository host the same GAV?
+- Was the consumer executed from the right directory/POM?
+- Is there any `systemPath`, IDE-added library, or auxiliary reactor module?
+- Does `settings.xml` or a parent POM declare another repository?
 
-**Không xóa hoặc sửa production repository để làm negative test.** Sử dụng một GAV và một local cache sandbox mới.
+**Never delete or alter a production repository to perform a negative test.** Use a fresh GAV and a fresh local cache sandbox.
 
-## 13. DistributionManagement vs repositories vs settings.xml
+## 13. `distributionManagement` vs. `repositories` vs. `settings.xml`
 
-### 13.1. distributionManagement phục vụ publish
+### 13.1. `distributionManagement` Is for Publishing
 
-Trong project thật có repository manager, producer có thể khai:
+In a real project with a repository manager, the producer may declare:
 
 ```xml
 <distributionManagement>
@@ -803,11 +803,11 @@ Trong project thật có repository manager, producer có thể khai:
 </distributionManagement>
 ```
 
-**Đây là fragment minh họa, không phải file POM lab và URL `example.invalid` không hoạt động.** `mvn deploy` dùng `distributionManagement` để chọn đích nếu không có alternate deployment target được áp dụng.
+**This is an illustrative fragment, not the lab POM file, and `example.invalid` is non-functional.** `mvn deploy` uses `distributionManagement` to pick the destination unless an alternate deployment target overrides it.
 
-### 13.2. repositories phục vụ dependency download
+### 13.2. `repositories` Is for Dependency Downloads
 
-Consumer dùng:
+Consumers use:
 
 ```xml
 <repositories>
@@ -818,13 +818,13 @@ Consumer dùng:
 </repositories>
 ```
 
-`<repositories>` không tự cấp quyền upload. Nó chỉ cho Maven biết nơi **resolve** artifact khi local cache chưa có.
+`<repositories>` grants no upload rights. It only tells Maven where to **resolve** artifacts when absent from local cache.
 
-**Ghi nhớ:** `distributionManagement` của producer không được truyền tự động vào consumer POM. Consumer cần cấu hình đọc qua POM/parent/settings/mirror hoặc có repository công khai phù hợp.
+**Remember:** producer `distributionManagement` is not automatically inherited or transferred into consumer POMs. Consumers must configure read access via POM/parent/settings/mirror or use an accessible public repository.
 
-### 13.3. Credentials ở settings.xml
+### 13.3. Credentials in `settings.xml`
 
-Với một HTTPS registry bảo vệ:
+For a protected HTTPS registry:
 
 ```xml
 <settings>
@@ -838,31 +838,31 @@ Với một HTTPS registry bảo vệ:
 </settings>
 ```
 
-Đây là file `settings.xml` **minh họa**, không đưa vào repository source công khai. `server/id` phải khớp repository ID được dùng khi Maven deploy, và credentials được cấp qua CI secret manager/user settings.
+This is an **illustrative `settings.xml`**; never commit it to a public source repository. `server/id` must match the repository ID used when Maven deploys, and credentials are supplied via a CI secret manager or user settings.
 
-Trong sandbox file://, không cần server credentials: file permissions của OS quyết định khả năng ghi/đọc. Nếu Maven báo 401/403 trên HTTPS registry thật, kiểm server ID, permission/ACL và token scope; không dùng token production để thử trên PR chưa review.
+In a `file://` sandbox, no server credentials are needed: OS filesystem permissions govern read/write access. If Maven reports 401/403 on a real HTTPS registry, inspect server ID, permissions/ACL, and token scopes; never use production tokens to test unreviewed PRs.
 
-### 13.4. altDeploymentRepository có thể override đích
+### 13.4. `altDeploymentRepository` Can Override the Destination
 
 ```text
 -DaltDeploymentRepository=training-sandbox::file:///tmp/maven-calc-lab-repo
 ```
 
-Định dạng `id::url` áp dụng cho Maven Deploy Plugin 3.x. Plugin 2.x trước đây dùng `id::layout::url`; copy nhầm format làm deploy fail. Với server credentials thật, không gán repository ID có token production vào một URL tùy tiện: một số plugin version có protections chống credential reuse, nhưng policy/CLI review vẫn là bắt buộc.
+The `id::url` syntax applies to Maven Deploy Plugin 3.x. Older Plugin 2.x used `id::layout::url`; copying the wrong format fails deployment. When real server credentials exist, never bind a repository ID carrying a production token to an arbitrary URL: some plugin versions guard against credential reuse, yet policy/CLI review remains mandatory.
 
-## 14. package, verify, install, deploy và deploy-file
+## 14. `package`, `verify`, `install`, `deploy`, and `deploy-file`
 
-| Maven command | Hoạt động | Repository side effect |
+| Maven command | Behavior | Repository side effect |
 | --- | --- | --- |
-| `mvn clean package` | Compile/test/package JAR | Không tự install/deploy |
-| `mvn clean verify` | Package rồi chạy verify goals | Không tự install/deploy |
-| `mvn clean install` | Verify + cài artifacts | Ghi local Maven repository |
-| `mvn clean deploy` | Lifecycle đến deploy | Ghi remote repository theo config, trong Maven 3 còn đi qua install |
-| `mvn deploy:deploy-file` | Upload một artifact file có sẵn | Không tự bảo đảm chạy compile/tests của project |
+| `mvn clean package` | Compile/test/package JAR | Does not install/deploy |
+| `mvn clean verify` | Package then run verify goals | Does not install/deploy |
+| `mvn clean install` | Verify + install artifacts | Writes to local Maven repository |
+| `mvn clean deploy` | Lifecycle through deploy | Writes to configured remote repository; in Maven 3 also passes through install |
+| `mvn deploy:deploy-file` | Uploads an existing artifact file | Does not ensure project compile/tests ran |
 
-### 14.1. deploy:deploy-file dùng cho artifact có sẵn
+### 14.1. `deploy:deploy-file` for Pre-Built Artifacts
 
-Ví dụ chỉ mang tính cú pháp:
+Syntax-only example:
 
 ```bash
 mvn org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
@@ -872,54 +872,54 @@ mvn org.apache.maven.plugins:maven-deploy-plugin:3.2.0:deploy-file \
   '-Durl=file:///tmp/maven-calc-lab-repo'
 ```
 
-**Không thể chạy nguyên văn** vì đường dẫn `third-party.jar`/`.pom` chỉ là minh họa. Goal này hữu ích khi bên thứ ba cung cấp JAR/POM nhưng không có source Maven project. Còn project `calc-kit-library` của bài có POM đầy đủ và attached sources, nên **`mvn clean deploy`** mới là lựa chọn phù hợp.
+**Cannot be run verbatim** because `/absolute/path/to/third-party.*` are illustrative placeholders. This goal is useful when a third party provides a JAR/POM without a Maven source project. Our `calc-kit-library` project has a full POM and attached sources, so **`mvn clean deploy`** is the proper choice.
 
-### 14.2. Install không phải xuất bản liên máy
+### 14.2. `install` Is Not Cross-Machine Publishing
 
-Một developer chạy `mvn install` rồi ngay lập tức build consumer trên chính máy đó có thể lầm tưởng thành công publish. Thực ra artifact chỉ tồn tại trong local repository của developer. Máy khác dùng local repo mới vẫn không tìm được nếu không có remote repository. Phần local repo cách ly là **bước chứng minh tối quan trọng**.
+A developer who runs `mvn install` and immediately builds the consumer on the same machine can mistakenly believe publishing succeeded. In fact, the artifact exists only in that developer's local repository. Another machine using a fresh local repo cannot find it without a remote repository. The isolated local repo step is the **critical proof**.
 
-## 15. Versioning: release vs SNAPSHOT
+## 15. Versioning: Release vs. SNAPSHOT
 
-### 15.1. Release version 1.0.0
+### 15.1. Release Version `1.0.0`
 
-`1.0.0` là bản phát hành cụ thể. Trong production, release artifacts thường được xem là immutable để tránh hai developer có cùng GAV nhưng lấy được hai bytes khác nhau.
+`1.0.0` is a concrete release. In production, release artifacts are normally treated as immutable so two developers using the same GAV never receive different bytes.
 
-Sandbox file:// không có đầy đủ các chức năng của repository manager như ACL, staging, immutable deployment enforcement. Không dùng khả năng overwrite trên filesystem sandbox để biện minh cho việc publish đè release artifact ở production.
+A `file://` sandbox lacks repository manager protections such as ACLs, staging, and immutable deployment enforcement. Do not cite filesystem overwrite ability in the sandbox to justify overwriting release artifacts in production.
 
-### 15.2. Nâng lên 1.0.1
+### 15.2. Upgrading to `1.0.1`
 
-Một thí nghiệm:
-1. Đổi library POM version thành `1.0.1`.
-2. Giữ API `SafeMath.doubleExact`/`describe` để tương thích, hoặc thêm một method mới.
-3. Chạy `verify` rồi deploy lại sandbox.
-4. Consumer ban đầu vẫn khai `1.0.0` nên tiếp tục nhận binary cũ.
-5. Đổi consumer dependency version sang `1.0.1`, build với local repo riêng.
-6. Dùng `dependency:tree` xác nhận Maven thực sự chọn `1.0.1`.
+An experiment:
+1. Change library POM version to `1.0.1`.
+2. Keep `SafeMath.doubleExact`/`describe` compatible, or add a new method.
+3. Run `verify` and deploy to the sandbox again.
+4. The original consumer still pins `1.0.0`, so it keeps resolving the old binary.
+5. Update the consumer dependency version to `1.0.1` and build with a separate local repo.
+6. Run `dependency:tree` to confirm Maven actually picks `1.0.1`.
 
-**Bài học:** Có bản mới trong repository **không có nghĩa** Maven tự chọn bản đó khi POM đã pin `1.0.0`. GAV là đầu vào có chủ đích để build reproducible.
+**Lesson:** Having a newer version in a repository **does not mean** Maven automatically switches to it when the POM pins `1.0.0`. GAVs are intentional inputs for reproducible builds.
 
 ### 15.3. SNAPSHOT
 
-Nếu version là `1.0.1-SNAPSHOT`:
-- Publish theo snapshot policy, có thể có timestamped artifacts và metadata.
-- Consumer repository phải bật `<snapshots><enabled>true</enabled></snapshots>`.
-- `mvn -U` có thể buộc check snapshot updates; **không phải cơ chế bắt buộc tải lại mọi release JAR đã cached**.
-- Đừng coi SNAPSHOT là immutable release.
-- Với repository manager thật, tách release/snapshot repositories và ACL.
+If version is `1.0.1-SNAPSHOT`:
+- Published under snapshot policy, with timestamped artifacts and metadata.
+- Consumer repository must enable `<snapshots><enabled>true</enabled></snapshots>`.
+- `mvn -U` forces checking snapshot updates; **it is not a mechanism to re-download already-cached release JARs**.
+- Never treat SNAPSHOTs as immutable releases.
+- With real repository managers, separate release/snapshot repositories and ACLs.
 
-### 15.4. Các classifier và attached artifacts
+### 15.4. Classifiers and Attached Artifacts
 
-`calc-kit-1.0.0-sources.jar` có classifier `sources`. Maven binary dependency mặc định không cần classifier, nên lấy `calc-kit-1.0.0.jar`. Nếu yêu cầu source files, IDE hoặc Maven Dependency Plugin có thể tải thêm `sources` artifact; nó không tự thay runtime JAR.
+`calc-kit-1.0.0-sources.jar` has classifier `sources`. A default Maven binary dependency omits classifiers, fetching `calc-kit-1.0.0.jar`. When source files are wanted, IDEs or Maven Dependency Plugin fetch the `sources` artifact separately; it never replaces the runtime JAR.
 
-Trong thư viện public, Javadoc JAR và chữ ký số có thể là điều kiện bổ sung tùy registry. Không nhầm `SHA-256`, `sources.jar` với GPG signature/provenance.
+For public libraries, Javadoc JARs and digital signatures may also be required by registries. Do not confuse `SHA-256` or `sources.jar` with GPG signatures/provenance.
 
-## 16. CI/CD và quyền publish
+## 16. CI/CD and Publishing Permissions
 
-### 16.1. PR pipeline chỉ build/test
+### 16.1. PR Pipeline Should Only Build/Test
 
-Pull request từ fork hoặc branch chưa review có thể sửa `pom.xml` và Maven plugin executions, nên `mvn verify` là code execution từ PR. **Không cấp publish secrets cho PR job**.
+Pull requests from forks or unreviewed branches can modify `pom.xml` and Maven plugin executions, meaning `mvn verify` executes PR code. **Never grant publish secrets to PR jobs.**
 
-Một workflow GitHub Actions minh họa, nằm trong repository `calc-kit-library`:
+Illustrative GitHub Actions workflow inside the `calc-kit-library` repository:
 
 ```yaml
 name: Verify library PR
@@ -944,183 +944,183 @@ jobs:
       - run: mvn -B -ntp clean verify
 ```
 
-Workflow trên **không publish** và không cấu hình registry credentials. Với production, nên pin actions theo reviewed commit SHA, đặt branch protections/required checks, và không cho untrusted PR job chạy trên self-hosted runner có quyền production.
+The workflow above **does not publish** and configures no registry credentials. In production, pin actions to reviewed commit SHAs, enforce branch protections/required checks, and never run untrusted PR jobs on self-hosted runners with production access.
 
-### 16.2. Trusted release pipeline
+### 16.2. Trusted Release Pipeline
 
-Khi phát hành:
-1. Checkout protected branch/tag đã review.
-2. Kiểm POM version/GAV, active profiles và dependency graph.
-3. Chạy tests/security checks ở environment phù hợp.
-4. Chỉ job publish có credentials ghi đúng registry.
-5. Deploy và ghi lại artifact inventory/chữ ký/checksums.
-6. Khi upload partial failure, kiểm registry state trước khi retry.
-7. Không dùng `-DskipTests` chỉ vì muốn nhanh mà không có equivalent verified test artifact.
+When releasing:
+1. Check out a protected, reviewed branch/tag.
+2. Verify POM version/GAV, active profiles, and dependency graph.
+3. Run tests/security checks in an appropriate environment.
+4. Only the publish job receives write credentials for the target registry.
+5. Deploy and record artifact inventory/signatures/checksums.
+6. On partial upload failure, inspect registry state before retrying.
+7. Never pass `-DskipTests` for speed without an equivalent verified test artifact.
 
-Trong thực tế có thể dùng Nexus/Artifactory/GitHub Packages/Maven Central theo các quy trình riêng; không suy rằng `file://` demo chứng minh mọi bước staging, ACL, signing hay trusted publishing đã được cấu hình.
+In practice, Nexus, Artifactory, GitHub Packages, or Maven Central have their own protocols; do not assume a `file://` demo proves staging, ACLs, signing, or trusted publishing are all configured.
 
-### 16.3. Side effects và partial publication
+### 16.3. Side Effects and Partial Publication
 
-`deployAtEnd=true` của Deploy Plugin có thể trì hoãn upload trong reactor nhưng **không tạo một transaction atomic**. Nếu một batch có nhiều artifacts và có lỗi giữa các uploads, một số files có thể đã được publish. Vì vậy CI release phải kiểm artifact inventory, repository policy, retry strategy, rollback/promotion và quyền xóa. Sandbox một module không minh họa hết rủi ro multi-module production release.
+Deploy Plugin's `deployAtEnd=true` delays uploads across a reactor, yet **does not create an atomic transaction**. If a batch of multiple artifacts fails mid-upload, some files may already be published. Release CI must therefore check artifact inventory, repository policies, retry strategies, rollback/promotion, and deletion permissions. A single-module sandbox does not expose all risks of multi-module production releases.
 
-## 17. Troubleshooting thường gặp
+## 17. Common Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm và sửa |
+| Symptom | Possible cause | Check and fix |
 | --- | --- | --- |
-| `mvn -version` báo JDK 11 | `JAVA_HOME`/Toolchain sai | Dùng Java 17+ theo POM |
-| Producer không compile | Sai package/path hoặc Java source | So `SafeMath.java` và class |
-| Library Tests run 0 | Surefire/JUnit không phát hiện | Kiểm tên `SafeMathTest`, JUnit engine |
-| Không có binary JAR | `package`/plugin/packaging sai | `mvn clean verify`, kiểm target |
-| Không có sources JAR | Source Plugin chưa bind | Kiểm `jar-no-fork` trong executions |
-| `mvn deploy` thiếu repo | Không có destination | Truyền `-DaltDeploymentRepository=id::url` |
-| Alternative repo format error | Dùng `id::layout::url` cũ | Plugin 3.x dùng `id::url` |
-| Sandbox folder trống | Deploy thất bại/URI sai | Kiểm file:// path và logs |
-| Windows file URI không hoạt động | URL chứa backslash/ổ sai | Dùng `file:///C:/...` đúng ổ |
-| Maven báo permission denied | Folder không writable | Kiểm OS file permissions |
-| Repo có POM nhưng thiếu JAR | Project artifact không package | Kiểm main `target/*.jar` |
-| Consumer báo artifact not found | URL, version, groupId sai | So POM và layout sandbox |
-| Consumer vẫn PASS khi URL sai | Artifact đã cached trong local repo | Dùng local consumer repo mới |
-| Consumer POM URL unresolved | Không truyền `-Dlab.repo.url` | Thêm CLI property |
-| Consumer lỗi JUnit download | Isolated repo lạnh và network/mirror | Kiểm Central/mirror, không dùng `-o` lần đầu |
-| Java import SafeMath fail | Dependency GAV sai/chưa resolve | `dependency:tree`, repository URL |
-| Java runtime ClassNotFound | `java -cp` thiếu calc-kit binary | Thêm JAR downloaded từ consumer cache |
-| `java -jar` báo no main manifest | POM không tạo executable JAR | Dùng `java -cp` như hướng dẫn |
-| JAR tồn tại nhưng thiếu class | Artifact sai/đóng gói lỗi | `jar tf` và checksum |
-| Source JAR không tải về local | Maven compile không cần sources | IDE/resolve-sources khi muốn |
-| Dependency version khác | `dependencyManagement`/GAV mismatch | Xem `dependency:tree` |
-| SNAPSHOT không resolve | Repository snapshots policy tắt | Bật đúng snapshot repo |
-| Release overwrite bị từ chối | Registry immutable policy | Dùng version mới; không force overwrite |
-| HTTP 401/403 khi dùng HTTPS | Credentials/server ID/ACL sai | settings.xml, secret manager |
-| HTTP 409 | GAV tồn tại hoặc conflict | Kiểm remote state, tránh retry mù |
-| Maven mirror bỏ qua sandbox | settings.xml mirror pattern | Kiểm effective settings/resolver logs |
-| Maven offline fail cache mới | Plugins/JUnit chưa có | Tải dependencies qua repo khi có mạng |
-| SHA-256 sandbox khác producer | Artifact bytes khác | Kiểm file đúng version/build |
-| CI PR có deploy token | Trust boundary sai | Tách PR verify và protected publish |
-| Deploy báo success nhưng consumer sai API | Binary khác mong đợi hoặc runtime classpath | JAR listing/tests/dependency tree |
-| Consumer chạy đúng chỉ trên máy producer | Depend vào local install | Test bằng fresh isolated local Maven cache |
+| `mvn -version` shows JDK 11 | Wrong `JAVA_HOME`/Toolchain | Use Java 17+ per POM |
+| Producer fails to compile | Wrong package/path or Java source | Check `SafeMath.java` and class |
+| Library `Tests run 0` | Surefire/JUnit didn't discover | Check `SafeMathTest` name, JUnit engine |
+| No binary JAR | Wrong `package`/plugin/packaging | `mvn clean verify`, inspect `target` |
+| No sources JAR | Source Plugin not bound | Check `jar-no-fork` in executions |
+| `mvn deploy` missing repo | No destination specified | Pass `-DaltDeploymentRepository=id::url` |
+| Alternative repo format error | Used old `id::layout::url` | Plugin 3.x uses `id::url` |
+| Sandbox folder empty | Deploy failed or wrong URI | Check `file://` path and logs |
+| Windows file URI fails | URL has backslashes or wrong drive | Use `file:///C:/...` with right drive |
+| Maven reports permission denied | Folder not writable | Check OS file permissions |
+| Repo has POM but lacks JAR | Project artifact not packaged | Check main `target/*.jar` |
+| Consumer reports artifact not found | Wrong URL, version, or groupId | Compare POM and sandbox layout |
+| Consumer still PASSES with wrong URL | Artifact already cached in local repo | Use a fresh consumer local repo |
+| Consumer POM URL unresolved | Forgot `-Dlab.repo.url` | Add CLI property |
+| Consumer fails downloading JUnit | Cold isolated repo and network/mirror issue | Check Central/mirror; don't pass `-o` first time |
+| Java import `SafeMath` fails | Wrong dependency GAV / unresolved | `dependency:tree`, repository URL |
+| Java runtime `ClassNotFound` | `java -cp` missing `calc-kit` binary | Add JAR downloaded into consumer cache |
+| `java -jar` reports no main manifest | POM does not build an executable JAR | Use `java -cp` as instructed |
+| JAR exists yet lacks class | Wrong artifact or broken packaging | `jar tf` and checksum |
+| Source JAR not downloaded locally | Maven compile doesn't need sources | IDE/`resolve-sources` when desired |
+| Unexpected dependency version | `dependencyManagement`/GAV mismatch | Inspect `dependency:tree` |
+| SNAPSHOT does not resolve | Repository snapshots policy disabled | Enable proper snapshot repo |
+| Release overwrite rejected | Registry immutability policy | Bump to new version; don't force overwrite |
+| HTTP 401/403 on HTTPS | Wrong credentials/server ID/ACL | `settings.xml`, secret manager |
+| HTTP 409 | GAV already exists or conflict | Inspect remote state, avoid blind retries |
+| Maven mirror bypasses sandbox | `settings.xml` mirror pattern | Inspect effective settings/resolver logs |
+| Maven offline fails on fresh cache | Plugins/JUnit missing | Resolve dependencies online first |
+| Sandbox SHA-256 differs from producer | Different artifact bytes | Verify exact version/build files |
+| CI PR job has deploy token | Broken trust boundary | Separate PR verify and protected publish |
+| Deploy reports success yet consumer sees wrong API | Unexpected binary or runtime classpath | JAR listing/tests/`dependency:tree` |
+| Consumer works only on producer's machine | Relied on local `install` | Test with fresh isolated local Maven cache |
 
-### 17.1. Runbook khi consumer thất bại
+### 17.1. Runbook When Consumer Fails
 
-1. Xác nhận producer GAV đúng `dev.example.training.mavenlab:calc-kit:1.0.0`.
-2. Xác nhận Maven 3.9.x/JDK17 và producer 4 tests PASS.
-3. Xác nhận output `calc-kit-1.0.0.jar` và sources JAR.
-4. Xác nhận `mvn clean deploy` đã chạy với **sandbox file URL đúng**.
-5. Kiểm file `calc-kit-1.0.0.pom` và main JAR ở repository layout.
-6. Đối chiếu `lab.repo.url` được truyền vào consumer.
-7. Chạy consumer với local Maven repo **chưa có** artifact GAV.
-8. Kiểm Maven Resolver error (missing POM/JAR, mirror, offline, permissions).
-9. Chạy `dependency:tree` và `jar tf` từ local consumer cache.
-10. Kiểm 3 tests PASS và ứng dụng in đúng `consumer: double(21)=42`.
-11. Nếu file khác bytes, so SHA-256 producer, sandbox và consumer.
-12. Chỉ khi ba mốc producer/sandbox/consumer đạt mới ghi end-to-end PASS.
+1. Confirm producer GAV is `dev.example.training.mavenlab:calc-kit:1.0.0`.
+2. Confirm Maven 3.9.x/JDK 17 and producer's 4 tests PASS.
+3. Confirm outputs `calc-kit-1.0.0.jar` and sources JAR.
+4. Confirm `mvn clean deploy` ran with the **correct sandbox file URL**.
+5. Verify `calc-kit-1.0.0.pom` and main JAR exist in repository layout.
+6. Verify `lab.repo.url` passed to the consumer.
+7. Run the consumer with a local Maven repo **not yet containing** the artifact GAV.
+8. Inspect any Maven Resolver error (missing POM/JAR, mirror, offline, permissions).
+9. Run `dependency:tree` and `jar tf` on the local consumer cache.
+10. Verify 3 tests PASS and app prints `consumer: double(21)=42`.
+11. If file bytes differ, compare SHA-256 across producer, sandbox, and consumer.
+12. Record end-to-end PASS only once producer, sandbox, and consumer all verify cleanly.
 
-**Tránh các cách chữa tạm:** không copy JAR trực tiếp vào `.m2/repository`, không đặt `systemPath` trỏ tới `target` producer, không xóa global Maven cache, không tự cấp production token để vượt lỗi sandbox.
+**Avoid bad shortcuts:** never copy JARs directly into `.m2/repository`, never set `systemPath` pointing to producer `target`, never delete the global Maven cache, and never grant production tokens to work around sandbox errors.
 
-## 18. Checklist nghiệm thu
+## 18. Acceptance Checklist
 
-### Producer và sandbox
+### Producer and Sandbox
 
-- [ ] Source library Java 17 đúng package và API.
-- [ ] Producer POM có đúng GAV và version `1.0.0`.
-- [ ] Maven Compiler/Surefire/Source/Deploy plugins được pin versions.
-- [ ] `mvn clean verify` chạy 4 JUnit tests và PASS.
-- [ ] `target/calc-kit-1.0.0.jar` có `SafeMath.class`.
-- [ ] `target/calc-kit-1.0.0-sources.jar` có `SafeMath.java`.
-- [ ] `mvn clean deploy` chỉ rõ `training-sandbox::file:///...`.
-- [ ] Sandbox có JAR, POM, source JAR ở đúng repository path.
-- [ ] Không có credentials thật hoặc production distributionManagement trong lab.
-- [ ] SHA-256 producer JAR và sandbox JAR khớp.
+- [ ] Java 17 library source has exact package and API.
+- [ ] Producer POM has exact GAV and version `1.0.0`.
+- [ ] Maven Compiler/Surefire/Source/Deploy plugins pinned.
+- [ ] `mvn clean verify` runs 4 JUnit tests and PASSES.
+- [ ] `target/calc-kit-1.0.0.jar` contains `SafeMath.class`.
+- [ ] `target/calc-kit-1.0.0-sources.jar` contains `SafeMath.java`.
+- [ ] `mvn clean deploy` explicitly targets `training-sandbox::file:///...`.
+- [ ] Sandbox holds JAR, POM, and source JAR at exact repository path.
+- [ ] No real credentials or production `distributionManagement` in the lab.
+- [ ] SHA-256 of producer JAR and sandbox JAR match.
 
 ### Consumer
 
-- [ ] Consumer là Maven project độc lập, không nằm cùng reactor.
-- [ ] POM khai dependency GAV đúng, không có `systemPath`.
-- [ ] `<repositories>` có `training-sandbox` và property URL.
-- [ ] CLI truyền `-Dlab.repo.url` và dùng local cache khác producer.
-- [ ] Cache consumer ban đầu chưa chứa `calc-kit:1.0.0`.
-- [ ] Consumer resolve JAR/POM từ sandbox, 3 unit tests PASS.
-- [ ] `dependency:tree` xác nhận `calc-kit:jar:1.0.0:compile`.
-- [ ] `jar tf` trên JAR đã tải cho thấy `SafeMath.class`.
-- [ ] `java -cp` dùng **JAR trong local consumer repo**, không dùng producer target.
-- [ ] Stdout đúng `consumer: double(21)=42`.
-- [ ] Negative test URL sai được phân tích với cache mới/mirror effects.
+- [ ] Consumer is an independent Maven project outside the same reactor.
+- [ ] POM declares exact dependency GAV with no `systemPath`.
+- [ ] `<repositories>` defines `training-sandbox` with property URL.
+- [ ] CLI passes `-Dlab.repo.url` and a local cache distinct from producer's.
+- [ ] Consumer cache initially lacks `calc-kit:1.0.0`.
+- [ ] Consumer resolves JAR/POM from sandbox and 3 unit tests PASS.
+- [ ] `dependency:tree` confirms `calc-kit:jar:1.0.0:compile`.
+- [ ] `jar tf` on the downloaded JAR shows `SafeMath.class`.
+- [ ] `java -cp` uses the **JAR inside the consumer local repo**, not producer `target`.
+- [ ] Stdout is `consumer: double(21)=42`.
+- [ ] Negative test with wrong URL analyzed accounting for fresh cache/mirror effects.
 
-### Khi áp dụng cho dự án thật
+### When Applying to Real Projects
 
-- [ ] Release version là immutable theo repository policy.
-- [ ] Có phân quyền đọc/ghi, staging, retention và credential scopes.
-- [ ] Credentials lưu trong settings/CI secrets, không ở POM.
-- [ ] CI PR chỉ verify, không có publish secret.
-- [ ] Protected release mới deploy, tests/quality gates đạt.
-- [ ] Source/Javadoc/signing/SBOM/provenance theo yêu cầu registry.
-- [ ] Artifact inventory và checksums được kiểm sau publish.
-- [ ] Có runbook khi timeout, partial upload hoặc HTTP 409.
+- [ ] Release versions are immutable per repository policy.
+- [ ] Read/write permissions, staging, retention, and credential scopes enforced.
+- [ ] Credentials stored in settings/CI secrets, never in POMs.
+- [ ] CI PRs only verify, holding no publish secrets.
+- [ ] Only protected releases deploy after passing tests/quality gates.
+- [ ] Source/Javadoc/signing/SBOM/provenance follow registry requirements.
+- [ ] Artifact inventory and checksums verified post-publish.
+- [ ] Runbook exists for timeouts, partial uploads, or HTTP 409.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**1.** Vì sao `mvn install` chưa chứng minh library được publish cho nhóm khác? Vì nó chỉ ghi vào local Maven repository.
+**1.** Why does `mvn install` not prove a library is published for other teams? Because it writes only to the local Maven repository.
 
-**2.** Mục đích `mvn deploy` trong bài? Upload artifacts vào sandbox repository `file://`.
+**2.** What is the purpose of `mvn deploy` in this lesson? Uploading artifacts to the `file://` sandbox repository.
 
-**3.** GAV ở đây là gì? `dev.example.training.mavenlab:calc-kit:1.0.0`.
+**3.** What is the GAV here? `dev.example.training.mavenlab:calc-kit:1.0.0`.
 
-**4.** Repository path của artifact được suy ra từ gì? groupId path, artifactId, version và artifact filename.
+**4.** How is an artifact's repository path derived? From `groupId` path, `artifactId`, `version`, and artifact filename.
 
-**5.** Vì sao cần POM cùng JAR? POM chứa tọa độ, dependencies/scopes và metadata resolution.
+**5.** Why is the POM needed alongside the JAR? The POM holds coordinates, dependencies/scopes, and resolution metadata.
 
-**6.** Vì sao cần source JAR? Để IDE/tooling xem source; nó không phải binary classpath artifact.
+**6.** Why is the source JAR useful? For IDEs/tooling to view source code; it is not a binary classpath artifact.
 
-**7.** Format `altDeploymentRepository` Deploy Plugin 3.x? `id::url`.
+**7.** What is the Deploy Plugin 3.x `altDeploymentRepository` format? `id::url`.
 
-**8.** Consumer dùng `<repositories>` hay `distributionManagement` để tải? `<repositories>` hoặc repository/mirror tương ứng.
+**8.** Does the consumer use `<repositories>` or `distributionManagement` to download? `<repositories>` or corresponding repository/mirror configuration.
 
-**9.** Producer dùng `distributionManagement` để làm gì? Khai đích publish mặc định.
+**9.** What does the producer use `distributionManagement` for? Declaring the default publish destination.
 
-**10.** Vì sao consumer phải dùng local Maven repo riêng? Tránh dùng bản producer đã `install`, chứng minh remote sandbox được dùng.
+**10.** Why must the consumer use a separate local Maven repo? To avoid picking up the producer's `install`ed copy and prove the remote sandbox is used.
 
-**11.** Stdout chương trình consumer là gì? `consumer: double(21)=42`.
+**11.** What is the consumer program's stdout? `consumer: double(21)=42`.
 
-**12.** Producer chạy bao nhiêu unit tests? **4**.
+**12.** How many unit tests does the producer run? **4**.
 
-**13.** Consumer chạy bao nhiêu unit tests? **3**.
+**13.** How many unit tests does the consumer run? **3**.
 
-**14.** `junit-jupiter` scope test của producer có thành runtime dependency của consumer không? Không.
+**14.** Does the producer's `test`-scope `junit-jupiter` become a runtime dependency of the consumer? No.
 
-**15.** Khi đổi producer version thành `1.0.1`, consumer còn `1.0.0` có tự lấy version mới không? Không.
+**15.** After bumping the producer version to `1.0.1`, does a consumer still declaring `1.0.0` pick up the new version automatically? No.
 
-**16.** SNAPSHOT khác release ở điểm gì? Có cơ chế update/metadata riêng, không giả định immutable.
+**16.** How do SNAPSHOTs differ from releases? They use separate update/metadata mechanics and must not be assumed immutable.
 
-**17.** `mvn -U` có buộc mọi release JAR tải lại không? Không.
+**17.** Does `mvn -U` force re-downloading all release JARs? No.
 
-**18.** Nếu consumer chỉ dùng source JAR thì compiler có class binary không? Không; cần artifact JAR chính.
+**18.** If a consumer only has the source JAR, does the compiler get binary classes? No; it needs the main binary artifact JAR.
 
-**19.** Tại sao `java -jar` của consumer không được bảo đảm? Chưa cấu hình Main-Class và bundling dependencies.
+**19.** Why is `java -jar` not supported out of the box on the consumer? `Main-Class` and dependency bundling were not configured.
 
-**20.** Hai SHA-256 bằng nhau chứng minh gì? Bytes tương đương, không xác thực publisher.
+**20.** What do matching SHA-256 digests prove? Matching bytes, not publisher authentication.
 
-**21.** Một negative test URL sai nhưng vẫn PASS có thể do gì? Mirror khác hoặc local cache chứa GAV.
+**21.** Why might a negative test with a wrong URL still PASS? Another mirror or an existing local cache already has the GAV.
 
-**22.** Có nên chạy `-o` trên local repo mới hoàn toàn không? Không nếu JUnit/plugins chưa được cache.
+**22.** Should `-o` be used on a completely fresh local repo? No, if JUnit/plugins are not yet cached.
 
-**23.** Publish trực tiếp vào Maven Central khi thực hành có cần thiết không? Không; sandbox file:// đủ để học cơ chế.
+**23.** Is publishing directly to Maven Central necessary for this exercise? No; a `file://` sandbox suffices to learn the mechanics.
 
-**24.** Khi HTTP 409 do release đã tồn tại nên làm gì? Kiểm registry và tăng version nếu cần, không overwrite mù.
+**24.** On HTTP 409 because a release already exists, what should you do? Inspect the registry and increment the version if needed; do not blindly overwrite.
 
-**25.** Vì sao producer code dùng Math.multiplyExact? Để overflow có behavior xác định, kiểm API của library từ consumer.
+**25.** Why does producer code use `Math.multiplyExact`? So overflow has deterministic behavior to test the library API from the consumer.
 
-**26.** `dependency:tree` từ consumer giúp làm gì? Xác nhận phiên bản/scope artifact Maven thực dùng.
+**26.** What does `dependency:tree` on the consumer show? The actual artifact version and scope Maven uses.
 
-**27.** Khi không tìm thấy `SafeMath.class` trong JAR từ consumer cache nên xem gì? Artifact GAV, jar listing, publish output.
+**27.** When `SafeMath.class` is missing from the JAR in the consumer cache, what should you inspect? Artifact GAV, `jar tf` listing, and publish output.
 
-**28.** Vì sao một workflow PR không nên có token upload? PR có thể thay POM/plugins, tức là có khả năng chạy code chưa tin cậy.
+**28.** Why must a PR workflow never hold upload tokens? PRs can alter POMs/plugins, executing untrusted code.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Bài **Thực hành tổng hợp** này chứng minh đầy đủ chu trình **build thư viện → kiểm thử → đóng gói → xuất bản JAR/POM vào Maven repository → dùng lại từ một Maven project độc lập**. Quan trọng nhất là kiểm bằng **consumer local cache mới**, vì `mvn deploy` có thể làm library xuất hiện trong local repository của producer và che giấu việc sandbox repository chưa thật sự hoạt động.
+This **Comprehensive Practice** exercise demonstrates the complete cycle **build library → test → package → publish JAR/POM to a Maven repository → consume from an independent Maven project**. Most crucially, verifying with a **fresh consumer local cache** matters because `mvn deploy` puts the library into the producer's local repository, which can mask a broken sandbox repository configuration.
 
-Khi producer có 4 tests PASS, sandbox chứa binary JAR/POM/sources, consumer dùng đúng GAV và repository URL, 3 consumer tests PASS và chương trình in **`consumer: double(21)=42`**, ta mới có đủ bằng chứng end-to-end. Sau đó có thể chuyển từ sandbox `file://` sang repository manager thực, với source trust, CI release protection, credentials, immutability và artifact provenance theo chính sách.
+Only when the producer's 4 tests PASS, the sandbox contains binary JAR/POM/sources, the consumer uses exact GAV and repository URL, 3 consumer tests PASS, and the application prints **`consumer: double(21)=42`** do you have complete end-to-end evidence. From there you can move from a `file://` sandbox to a real repository manager with source trust, CI release protection, credentials, immutability, and artifact provenance per policy.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories)
 - [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)

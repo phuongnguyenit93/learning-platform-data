@@ -1,62 +1,62 @@
-# Giới hạn phạm vi ảnh hưởng bằng phân vùng hoặc mô hình cell trong Microservices
+# Limiting Blast Radius via Partitioning or Cell-Based Models in Microservices
 
-Một hệ thống Microservices có thể chạy hàng trăm instance và nhiều bản sao database nhưng vẫn gặp sự cố toàn cục khi một tenant tạo quá nhiều truy vấn, một shared dependency bị nghẽn hoặc một bản phát hành lỗi được triển khai đồng thời. Vì vậy, mục tiêu vận hành không chỉ là **phục hồi nhanh sau lỗi** mà còn là **giới hạn số khách hàng, request và nghiệp vụ bị ảnh hưởng** khi lỗi xuất hiện.
+A microservices system can run hundreds of instances and multiple database replicas yet still suffer a global outage when one tenant fires excessive queries, a shared dependency saturates, or a buggy release rolls out everywhere at once. Operational goals therefore extend beyond **recovering quickly after failures** to **bounding how many customers, requests, and business flows are affected** when a failure occurs.
 
-Hai nhóm kỹ thuật thường được dùng là **phân vùng (partitioning/sharding)** và **mô hình cell (cell-based architecture)**. Phân vùng chia dữ liệu hoặc công việc theo một khóa xác định. Mô hình cell tổ chức một nhóm dịch vụ và tài nguyên thành đơn vị có khả năng phục vụ tương đối độc lập. Chúng không đồng nghĩa với nhau và cũng không tự động đem lại khả năng chịu lỗi: ranh giới chỉ thực sự có hiệu lực khi các nguồn tài nguyên, đường gọi và quy trình vận hành phù hợp.
+Two common families of techniques are **partitioning/sharding** and **cell-based architecture**. Partitioning splits data or work by a deterministic key. A cell model organizes a group of services and resources into a relatively self-contained serving unit. They are not synonymous and do not automatically confer fault tolerance: boundaries only hold when resources, call paths, and operational processes align.
 
-Bài viết thuộc chủ đề **Vận hành và SLO** trong kiến trúc hệ thống Microservices, tập trung vào thiết kế blast radius, cô lập lỗi, lựa chọn khóa phân vùng, định tuyến theo cell, chỉ số SLO và các phép thử xác nhận tính độc lập.
+This article belongs to the **Operations and SLO** topic in Microservices system architecture, focusing on blast radius design, fault isolation, partition key selection, cell routing, SLO metrics, and tests verifying independence.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích blast radius, failure domain, fault isolation và sự liên hệ với SLO/error budget.
-- Phân biệt logical partition, physical shard, tenant isolation, availability zone và cell.
-- Đọc dependency graph để nhận ra các điểm chung có nguy cơ làm lỗi lan rộng.
-- Chọn partition key, thiết kế routing và phát hiện hot partition/noisy neighbor.
-- Tổ chức dịch vụ, database, cache, worker, queue và quota thành những cell có ranh giới rõ ràng.
-- Đề xuất phương án triển khai, failover, resharding và di chuyển tenant có kiểm soát.
-- Kết hợp bulkhead, rate limit, timeout, circuit breaker và backpressure.
-- Thiết lập global SLO và per-cell SLO, đánh giá ảnh hưởng thật của một cell outage.
-- Kiểm thử blast radius thông qua fault injection, canary và diễn tập sự cố.
-- Cân bằng chi phí, độ phức tạp và mức độc lập cần thiết.
+- Explain blast radius, failure domains, fault isolation, and their ties to SLOs/error budgets.
+- Distinguish logical partitions, physical shards, tenant isolation, availability zones, and cells.
+- Read a dependency graph to spot shared choke points where failures can spread.
+- Select partition keys, design routing, and detect hot partitions/noisy neighbors.
+- Organize services, databases, caches, workers, queues, and quotas into cells with clear boundaries.
+- Propose controlled rollout, failover, resharding, and tenant-migration procedures.
+- Combine bulkheads, rate limits, timeouts, circuit breakers, and backpressure.
+- Define global SLOs and per-cell SLOs, and quantify the true impact of a cell outage.
+- Test blast radius via fault injection, canaries, and incident drills.
+- Balance cost, complexity, and required independence.
 
-## 2. Blast radius và failure domain
+## 2. Blast Radius and Failure Domains
 
-**Blast radius** là phạm vi chịu hậu quả khi một thành phần, một thay đổi phần mềm hoặc một luồng tải gặp lỗi. Có thể đo bằng số request thất bại, tenant, giao dịch, service hoặc vùng địa lý bị ảnh hưởng.
+**Blast radius** is the scope of damage when a component, software change, or traffic flow fails. It can be measured by failed requests, affected tenants, transactions, services, or geographic regions.
 
-Giả sử nền tảng SaaS có 100 tenant. Nếu tất cả chung một cụm ứng dụng và database writer, lỗi của database có thể làm toàn bộ 100 tenant ngừng tạo đơn hàng. Nếu tenant được chia thành bốn cell có database và worker độc lập, một lỗi khu trú ở cell chứa 25 tenant có thể chỉ ảnh hưởng 25 tenant. Con số là minh họa khi phân bố đều; nếu cell đó chứa 70% traffic thì tác động theo request có thể vẫn rất lớn.
+Suppose a SaaS platform serves 100 tenants. If all share one application cluster and database writer, a database failure can stop all 100 tenants from placing orders. If tenants are split across four cells with independent databases and workers, a fault confined to one cell of 25 tenants may impact only those 25 tenants. That figure assumes uniform distribution; if that cell carries 70% of traffic, request-level impact remains huge.
 
-**Failure domain** là nhóm thành phần có thể thất bại do cùng một nguyên nhân. Các ví dụ:
+A **failure domain** is a group of components that can fail from a single root cause. Examples:
 
-- Một process/Pod cùng mất khi container lỗi.
-- Nhiều Pod trên cùng node cùng mất khi node lỗi.
-- Các node trong một availability zone có thể cùng bị ảnh hưởng bởi sự cố zone.
-- Các service sử dụng chung database primary có thể cùng nghẽn khi primary quá tải.
-- Nhiều cell dùng một control plane/configuration service có thể cùng lỗi vì cấu hình sai.
-- Các tenant chia chung pool connection có thể bị ảnh hưởng bởi một truy vấn giữ kết nối lâu.
+- Processes/Pods failing together when a container crashes.
+- Multiple Pods on the same node failing when that node goes down.
+- Nodes in an availability zone affected together by a zone outage.
+- Services sharing a database primary stalling together when the primary saturates.
+- Multiple cells sharing one control plane/config service failing together on bad config.
+- Tenants sharing a connection pool impacted by one long-running query holding connections.
 
-**Fault isolation** cố gắng giữ hậu quả ở trong miền đã định. **Fault containment** là những cơ chế cụ thể như giới hạn concurrency, queue có dung lượng hữu hạn, quota, timeouts, partition ownership hoặc tài nguyên độc lập.
+**Fault isolation** aims to keep consequences inside a defined domain. **Fault containment** provides concrete mechanisms such as concurrency caps, bounded queues, quotas, timeouts, partition ownership, or dedicated resources.
 
-Một kiến trúc đặt tên nhiều nhóm là "cell" chưa chắc đã giới hạn blast radius. Cần xác định thành phần nào thực sự dùng chung và chứng minh các nhóm không kéo nhau vào tình trạng lỗi.
+Merely naming several clusters "cells" does not bound blast radius. Identify what remains truly shared and prove groups cannot drag each other into failure.
 
-## 3. Partition, shard và cell khác nhau thế nào?
+## 3. How Partitions, Shards, and Cells Differ
 
-### 3.1. Logical partition
+### 3.1. Logical Partition
 
-**Partition** chia tập dữ liệu hoặc việc xử lý theo một khóa hoặc quy tắc:
+**Partitioning** divides a dataset or workload by a key or rule:
 
-- Orders chia theo tenantId.
-- Dữ liệu lịch sử chia theo tháng.
-- Kafka events chia theo orderId.
-- Queue worker phân theo khu vực.
-- Cache keys có namespace theo tenant.
+- Orders partitioned by `tenantId`.
+- Historical records partitioned by month.
+- Kafka events partitioned by `orderId`.
+- Queue workers partitioned by region.
+- Cache keys namespaced by tenant.
 
-Một logical partition có thể vẫn nằm trên cùng database host hoặc cùng broker cluster với partition khác. Vì thế, logical partition không tự cô lập lỗi CPU, disk hoặc mạng của tài nguyên chung.
+One logical partition can still live on the same database host or broker cluster as others. Thus, logical partitioning alone does not isolate CPU, disk, or network failures on shared resources.
 
-### 3.2. Physical sharding
+### 3.2. Physical Sharding
 
-**Sharding** thường chỉ việc phân phối tập dữ liệu qua nhiều shard hoặc database instance/cluster. Mỗi shard giữ một phần dữ liệu và có thể được vận hành riêng.
+**Sharding** usually refers to distributing datasets across multiple shards or database instances/clusters. Each shard holds a subset of data and can operate independently.
 
 ~~~text
 Tenant 001, 004, 007 ---> Shard A ---> Database Cluster A
@@ -64,11 +64,11 @@ Tenant 002, 005, 008 ---> Shard B ---> Database Cluster B
 Tenant 003, 006, 009 ---> Shard C ---> Database Cluster C
 ~~~
 
-Nếu database cluster A quá tải, shard B và C có cơ hội tiếp tục hoạt động. Tuy nhiên, khả năng đó phụ thuộc việc chúng không cùng bị nghẽn bởi router, hệ thống backup, network hoặc connection pool chung.
+If database cluster A saturates, shards B and C have a chance to keep running—provided they do not share a choked router, backup system, network, or connection pool.
 
-### 3.3. Cell-based architecture
+### 3.3. Cell-Based Architecture
 
-**Cell** là một đơn vị phục vụ một nhóm tenant/workload đã được phân quyền sở hữu, thường có application instances, workers, cache và persistence tương ứng.
+A **cell** is a self-contained serving unit for an assigned set of tenants/workloads, typically bundling application instances, workers, caches, and persistence.
 
 ~~~text
                     +-----------------------+
@@ -86,23 +86,23 @@ Client ------------>| Global routing/gateway|
        Tenant 1-30          Tenant 31-60       Tenant 61-90
 ~~~
 
-Một cell có thể chứa nhiều partition. Một shard có thể chỉ là phần dữ liệu thuộc một cell. Cell tập trung vào **ranh giới vận hành và ranh giới lỗi**, trong khi partition chủ yếu mô tả **cách chia khối lượng dữ liệu hoặc công việc**.
+A cell may contain multiple partitions. A shard may be just the data layer inside a cell. Cells emphasize **operational and fault boundaries**, whereas partitions mainly describe **how data or work volume is divided**.
 
-| Tiêu chí | Partition/Sharding | Cell |
+| Criterion | Partition/Sharding | Cell |
 |---|---|---|
-| Đơn vị chia | Dữ liệu hoặc công việc | Tập dịch vụ và tài nguyên phục vụ |
-| Mục tiêu | Phân bố lưu trữ, workload, tăng song song | Cô lập lỗi, triển khai và công suất theo miền |
+| Unit of division | Data or work items | Bundle of services and serving resources |
+| Goal | Distribute storage, workload, parallelism | Isolate faults, deployments, and capacity by domain |
 | Routing | Key → partition/shard | Tenant/request → cell |
-| Ranh giới lỗi | Chỉ rõ khi hạ tầng đủ độc lập | Là mục tiêu thiết kế |
-| Dịch vụ | Có thể dùng một deployment chung | Có thể triển khai riêng mỗi cell |
-| Dữ liệu | Partition trong một DB hoặc shard nhiều DB | Cell có dữ liệu thuộc phạm vi sở hữu |
-| Đánh đổi | Query xuyên shard, hot key, reshard | Directory, vận hành nhiều bản, chi phí nền |
+| Fault boundary | Clear only when infra is sufficiently independent | Explicit design objective |
+| Services | Often a single shared deployment | Can deploy independently per cell |
+| Data | Partitions in one DB or shards across DBs | Cell owns data within its boundary |
+| Trade-offs | Cross-shard queries, hot keys, resharding | Directory management, multi-instance ops, baseline cost |
 
-Phân vùng và cell có thể kết hợp. Không nên chọn một chiến lược chỉ vì tên gọi, mà cần dựa trên phạm vi lỗi muốn giới hạn.
+Partitioning and cells can be combined. Choose a strategy based on the failure scope you need to contain, not the label.
 
-## 4. Vẽ dependency graph và xác định điểm chung
+## 4. Mapping the Dependency Graph and Identifying Shared Points
 
-Trước khi quyết định chia cell, xem một request đi qua những đâu:
+Before splitting into cells, trace what a request touches:
 
 ~~~text
 User
@@ -119,72 +119,72 @@ Order Service
  |----> Message broker ---> Notification worker
 ~~~
 
-Với mỗi cạnh, đặt câu hỏi:
+For every edge, ask:
 
-1. Thành phần này lỗi thì bao nhiêu tenant bị ảnh hưởng?
-2. Khi dependency chậm, thread, connection, queue hoặc retry của caller có bị giữ đến cạn không?
-3. Có ranh giới timeout và concurrency limit không?
-4. Có secret, DNS, auth, config hoặc control plane chung cho toàn bộ hệ thống không?
-5. Tải của tenant A có thể làm tenant B không còn tài nguyên không?
-6. Khi ứng dụng đang rolling deploy, một bản lỗi có thể tác động đến tất cả cell cùng lúc không?
-7. Nếu cần failover, dữ liệu có hiện diện và nhất quán ở đích mới không?
+1. If this component fails, how many tenants are affected?
+2. When this dependency slows down, will callers' threads, connections, queues, or retries exhaust?
+3. Are explicit timeouts and concurrency limits enforced?
+4. Are secrets, DNS, auth, config, or control planes shared globally?
+5. Can tenant A's load starve tenant B of resources?
+6. During a rolling deploy, can a bad release hit every cell simultaneously?
+7. If failover is needed, is data present and consistent at the new target?
 
-Một bản đồ rõ ràng sẽ chỉ ra một số điểm chung phải làm HA, một số điểm nên đặt quota và một số thành phần nên được tách hoàn toàn.
+A clear map reveals which shared components must be HA, which need quotas, and which should be split completely.
 
-### 4.1. Ví dụ về cô lập giả
+### 4.1. Example of False Isolation
 
-Hệ thống có 12 Pod Order Service chia thành ba namespace Kubernetes, mỗi namespace bốn Pod, nhưng tất cả ghi vào một PostgreSQL primary. Nếu một query chạy chậm làm DB cạn connection, cả ba namespace đều bị ảnh hưởng. Số namespace cao không làm database biến thành ba failure domain.
+A system runs 12 Order Service Pods split across three Kubernetes namespaces (four Pods each), yet all write to one PostgreSQL primary. If a slow query exhausts DB connections, all three namespaces fail together. Having three namespaces does not turn one database into three failure domains.
 
-Ngược lại, có ba database cluster độc lập nhưng mọi request phải gọi một directory service duy nhất mà không có cache hoặc fallback: mất directory vẫn làm ba cell không nhận request mới. Cả data plane và control plane cần được phân tích.
+Conversely, having three independent database clusters while every request synchronously calls a single uncached directory service without fallback means losing the directory stops all three cells from accepting requests. Both data plane and control plane must be analyzed.
 
-## 5. Các cấp độ cô lập có thể áp dụng
+## 5. Applicable Isolation Levels
 
-### 5.1. Logical isolation
+### 5.1. Logical Isolation
 
-Một database có tenant_id trên các bảng, API luôn truy vấn đúng tenant và cache dùng key prefix. Rẻ và dễ vận hành nhưng tài nguyên vật lý còn dùng chung. Cần authorization, data scoping và quota để hạn chế ảnh hưởng logic.
+One database with `tenant_id` on tables; APIs always scope queries by tenant, and caches use key prefixes. Cheap and simple to operate, though physical resources remain shared. Enforce authorization, data scoping, and quotas to contain logical blast radius.
 
-### 5.2. Resource isolation
+### 5.2. Resource Isolation
 
-Các tenant/workload có connection pool, worker queue, cache namespace hoặc database shard riêng. Giúp ngăn noisy neighbor lấy hết tài nguyên, nhưng vẫn còn các shared dependencies.
+Tenants/workloads receive separate connection pools, worker queues, cache namespaces, or database shards. Prevents noisy neighbors from monopolizing resources, though shared dependencies remain.
 
-### 5.3. Cell isolation
+### 5.3. Cell Isolation
 
-Mỗi nhóm tenant có application, worker, persistence và khả năng deploy riêng, kèm routing rõ ràng. Mức cô lập cao hơn, đổi lại phải quản lý nhiều cell, backup, migration, monitoring và capacity.
+Each tenant group gets dedicated applications, workers, persistence, and independent deployability behind explicit routing. Higher isolation comes at the cost of managing multiple cells, backups, migrations, monitoring, and capacity.
 
-Mức nào phù hợp tùy SLO, quy mô và chi phí. Một nền tảng nhỏ có thể bắt đầu từ bulkhead/quota và logical partition; hệ thống lớn với yêu cầu độ tin cậy cao có thể tiến tới cell.
+The right level depends on SLOs, scale, and cost. Smaller platforms often start with bulkheads/quotas and logical partitions; large high-reliability systems graduate to cells.
 
-## 6. Chọn partition key
+## 6. Choosing a Partition Key
 
-Khóa phân vùng quyết định nơi dữ liệu/công việc thuộc về. Một khóa tốt cần ổn định, có thể định tuyến trước khi xử lý, phân bố tải hợp lý và tôn trọng ranh giới nghiệp vụ.
+The partition key determines where data/work lives. A good key is immutable/stable, routable before processing, balances load reasonably, and respects business boundaries.
 
-| Partition key | Phù hợp với | Rủi ro |
+| Partition Key | Suitable For | Risks |
 |---|---|---|
-| tenantId | SaaS đa tenant | Tenant lớn thành hot partition |
-| customerId | Dữ liệu theo khách hàng | Khó xử lý truy vấn xuyên nhiều customer |
-| orderId | Workflow theo từng đơn | Truy vấn tổng hợp theo tenant có thể fan-out |
-| region | Độ trễ và data residency | Vùng không cân bằng; migration xuyên vùng |
-| time range | Lưu trữ lịch sử, log/analytics | Partition gần nhất luôn nóng |
-| hash của khóa | Phân tán key tương đối đều | Mất locality nghiệp vụ, chuyển key khó |
-| workload type | Checkout, reporting, background batch | Cần cơ chế phối hợp và quyền dữ liệu |
+| `tenantId` | Multi-tenant SaaS | Large tenants become hot partitions |
+| `customerId` | Customer-scoped data | Cross-customer aggregate queries are hard |
+| `orderId` | Per-order workflows | Tenant-wide aggregate queries may fan out |
+| `region` | Latency and data residency | Uneven regional load; cross-region migrations |
+| `time range` | Historical storage, logs/analytics | Latest partition is always hot |
+| hash of key | Even key distribution | Loses business locality; key moves are hard |
+| workload type | Checkout, reporting, background batch | Requires coordination and data permissions |
 
-### 6.1. Hot partition và tải lệch
+### 6.1. Hot Partitions and Skewed Load
 
-Giả sử bốn partition có số tenant bằng nhau, nhưng tenant X tạo 55% RPS toàn hệ thống. Nếu X thuộc partition A, A bão hòa trong khi B/C/D còn rảnh. Chia **đều số tenant** không đồng nghĩa chia đều CPU, IOPS hay request.
+Suppose four partitions hold equal tenant counts, yet Tenant X generates 55% of system RPS. If X sits in Partition A, A saturates while B/C/D sit idle. Dividing **tenants evenly** does not divide CPU, IOPS, or requests evenly.
 
-Có thể giải quyết bằng cách:
+Mitigations:
 
-- Chuyển tenant lớn sang shard/cell riêng.
-- Sử dụng weighted placement theo peak traffic, dữ liệu và CPU.
-- Tách các tác vụ batch/reporting khỏi đường giao dịch.
-- Giới hạn concurrency, rate hoặc resource budget theo tenant.
-- Dùng cache và tối ưu truy vấn phù hợp.
-- Chia thêm theo secondary key khi nghiệp vụ thực sự hỗ trợ.
+- Move large tenants to dedicated shards/cells.
+- Use weighted placement based on peak traffic, data size, and CPU.
+- Separate batch/reporting jobs off transactional paths.
+- Enforce per-tenant concurrency, rate, or resource-cost budgets.
+- Add caching and query optimization appropriately.
+- Sub-partition by a secondary key where the domain supports it.
 
-Không tùy tiện chia nhỏ dữ liệu cần transaction mạnh giữa nhiều shard, vì chi phí nhất quán và giao dịch xuyên shard có thể cao.
+Never split data requiring strong cross-shard transactions arbitrarily, as coordination and distributed consistency costs can be high.
 
-## 7. Định tuyến tenant tới cell
+## 7. Routing Tenants to Cells
 
-Một thiết kế thường có **Cell Directory** lưu mapping bền vững:
+A common design uses a **Cell Directory** storing durable mappings:
 
 ~~~text
 tenant-101 -> cell-a
@@ -193,7 +193,7 @@ tenant-103 -> cell-a
 tenant-900 -> dedicated-cell-1
 ~~~
 
-Request đi theo đường:
+Request path:
 
 ~~~text
 Client
@@ -211,30 +211,30 @@ Cell directory / cached placement
 Cell gateway / service discovery
   |
   v
-Application + persistence của cell
+Cell's application + persistence
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- TenantId cần lấy từ ngữ cảnh đã xác thực/ủy quyền; không tin một header do client tùy ý gửi.
-- Cell URI/endpoint lấy từ cấu hình tin cậy, không tạo URL trực tiếp từ dữ liệu người dùng.
-- Directory cần version, owner, quy tắc cache và invalidation.
-- Không có mapping thì trả lỗi có kiểm soát; **không route ngẫu nhiên sang cell khác**.
-- Những request của cùng workflow phải dùng routing nhất quán trong thời gian xử lý.
-- Tracing/log gắn cellId, placementVersion và correlationId.
-- Mapping phải tuân thủ quy tắc data residency và tenant placement policy.
+- Extract `tenantId` from authenticated/authorized context; never trust an arbitrary client-supplied header.
+- Resolve cell URIs/endpoints from trusted config, never constructing URLs directly from user input.
+- Directories need versioning, ownership, caching rules, and invalidation policies.
+- Missing mappings must fail cleanly; **never route randomly to another cell**.
+- Requests within the same workflow must route consistently throughout execution.
+- Attach `cellId`, `placementVersion`, and `correlationId` to traces/logs.
+- Mappings must obey data residency and tenant placement policies.
 
-### 7.1. Hash modulo và giới hạn
+### 7.1. Modulo Hashing and Its Limits
 
 ~~~text
 cellIndex = hash(tenantId) mod N
 ~~~
 
-Đây là phép chia đơn giản nhưng nguy hiểm nếu dữ liệu đã được lưu bền vững theo cell. Đổi N từ 4 thành 5 có thể làm nhiều tenant đổi đích. Nếu router đổi tính toán trước khi dữ liệu được chuyển, client có thể đọc sai chỗ.
+Simple math, yet dangerous once stateful data is persisted per cell. Changing `N` from 4 to 5 remaps many tenants. If routers switch hashes before data migrates, clients read from the wrong cell.
 
-Consistent hashing có thể giảm lượng key cần chuyển khi thêm/bớt node, nhưng **không tự chuyển dữ liệu, không xử lý split-brain và không bảo đảm transaction**. Với storage stateful, nên có placement được quản lý và workflow di chuyển an toàn.
+Consistent hashing reduces key movement when adding/removing nodes, yet **does not migrate data, prevent split-brain, or guarantee transactions**. For stateful storage, use managed placement and safe migration workflows.
 
-### 7.2. Java router minh họa
+### 7.2. Illustrative Java Router
 
 ~~~java
 record CellTarget(String cellId, URI baseUri, long placementVersion) {}
@@ -258,11 +258,11 @@ final class TenantCellRouter {
 }
 ~~~
 
-Mã chỉ minh họa việc ánh xạ. Lớp gateway phải kiểm tra quyền của tenant và có cơ chế xử lý lỗi. Base URI phải đến từ directory/config đáng tin cậy để tránh SSRF. Khi migration đang diễn ra, trạng thái mapping cần được điều phối bởi state machine để không có hai writer độc lập cùng nhận quyền.
+This snippet illustrates mapping only. The gateway must enforce tenant authorization and error handling. Base URIs must originate from trusted directory/config sources to prevent SSRF. During migrations, mapping state transitions must be coordinated by a state machine so two independent writers never claim authority simultaneously.
 
-## 8. Kiến trúc của một cell
+## 8. Anatomy of a Cell
 
-Một cell có thể chứa:
+A cell can contain:
 
 ~~~text
 +------------------ CELL A -------------------+
@@ -285,37 +285,37 @@ Một cell có thể chứa:
 +----------------------------------------------+
 ~~~
 
-Đây là một cấu trúc gợi ý, không phải yêu cầu mọi hệ thống phải nhân bản mọi service. Nếu một dịch vụ chung đủ HA và lỗi của nó không kéo theo đường phục vụ chính, có thể cân nhắc dùng chung. Phải phân tích mức phụ thuộc thay vì mặc định.
+This is a suggested layout, not a rule that every service must be duplicated everywhere. If a shared service is sufficiently HA and its failures do not cascade onto the primary serving path, sharing can be weighed. Analyze dependency impact rather than assuming.
 
-### 8.1. Những tài nguyên thường cần tách hoặc đặt quota
+### 8.1. Resources Commonly Split or Quota-Bounded
 
-- API/worker instances, autoscaling và rollout theo cell.
-- Database/shard hoặc ít nhất workload quota và isolation rõ ràng.
-- Cache, connection pools, queue capacity và message consumers.
-- CPU/RAM, số Pod/node, IOPS và băng thông khi chia sẻ hạ tầng.
-- Quyền truy cập, secret và lưu trữ trong từng failure domain.
-- Telemetry cellId, alert và runbook để khôi phục đúng phạm vi.
+- API/worker instances, autoscaling, and per-cell rollouts.
+- Databases/shards, or at minimum explicit workload quotas and isolation.
+- Caches, connection pools, queue capacity, and message consumers.
+- CPU/RAM, Pod/node counts, IOPS, and bandwidth when sharing underlying infra.
+- Access permissions, secrets, and storage scoped per failure domain.
+- `cellId` telemetry, alerts, and runbooks scoped for localized recovery.
 
-### 8.2. Thành phần dùng chung có thể phá isolation
+### 8.2. Shared Components That Can Break Isolation
 
-Các thành phần thường còn chung gồm DNS, gateway, auth, feature flags, KMS, broker cluster, CI/CD, config service, schema registry, control plane và third-party API. Lỗi một trong những thành phần đó có thể tạo correlated outage.
+Common remaining shared components include DNS, gateways, auth, feature flags, KMS, broker clusters, CI/CD, config services, schema registries, control planes, and third-party APIs. Failing any of these can cause a correlated outage.
 
-Cần kiểm tra:
+Verify:
 
-1. Thành phần chung có HA và đủ capacity không?
-2. Client có timeout và bounded retry khi gọi nó không?
-3. Có cache an toàn để tiếp tục hoạt động khi nó mất tạm thời không?
-4. Có local quota/bulkhead ngăn một cell chiếm hết nó không?
-5. Có canary cho thay đổi cấu hình ở tầng chung không?
-6. Nếu nó mất, cell vẫn có thể xử lý traffic đã biết mapping trong thời gian giới hạn không?
+1. Is the shared component HA with enough capacity?
+2. Do clients enforce timeouts and bounded retries when calling it?
+3. Is there safe caching so cells keep serving during brief outages?
+4. Do local quotas/bulkheads prevent one cell from exhausting it?
+5. Are config changes at the shared layer canaried?
+6. If it goes down, can cells continue serving known-mapping traffic for a bounded period?
 
-Một control plane có HA vẫn có thể phát cấu hình sai đến toàn bộ cell. Vì vậy phải có kiểm soát chất lượng, rollout theo wave và đường rollback config.
+Even an HA control plane can push bad configuration to every cell at once. Enforce quality gates, wave rollouts, and config rollback paths.
 
-## 9. Bulkhead: cách ly tài nguyên bên trong service
+## 9. Bulkheads: Isolating Resources Inside a Service
 
-**Bulkhead pattern** giới hạn tài nguyên theo nhóm công việc để khi một luồng chậm hoặc lỗi, luồng khác còn capacity.
+The **Bulkhead pattern** partitions resources by workload class so one slow or failing flow leaves capacity for others.
 
-Ví dụ:
+Example:
 
 ~~~text
                Order Service
@@ -331,28 +331,28 @@ Ví dụ:
                 Database
 ~~~
 
-Nếu report query chạy lâu và Report Pool đầy, request report có thể bị từ chối hoặc xếp hàng hữu hạn; checkout vẫn còn thread/connection riêng. Các con số chỉ để minh họa và phải được đo trên workload thật.
+If a long report query fills Report Pool, report requests are rejected or boundedly queued while checkout retains dedicated threads/connections. Numbers are illustrative and must be measured against real workloads.
 
-| Cơ chế | Phạm vi giới hạn | Tác dụng |
+| Mechanism | Scope Bounded | Effect |
 |---|---|---|
-| Concurrency semaphore | Số việc đang chạy | Giữ thread/connection không bị chiếm hết |
-| Bounded queue | Số việc chờ | Ngăn memory growth |
-| Rate limiter | Request/cost units theo thời gian | Cô lập noisy neighbor |
-| Connection pool riêng | Số kết nối xuống DB/API | Giảm tranh chấp |
-| Circuit breaker | Lời gọi đến dependency lỗi | Chặn thác lỗi và retry storm |
-| Timeout/deadline | Thời gian giữ tài nguyên | Tránh chờ vô hạn |
-| CPU/memory quota | Tài nguyên được cấp | Giảm chiếm dụng chéo |
-| Tenant quota | Ngân sách per tenant | Hạn chế một khách hàng làm quá tải nhóm |
+| Concurrency semaphore | In-flight executions | Keeps threads/connections from total exhaustion |
+| Bounded queue | Waiting items | Prevents unbounded memory growth |
+| Rate limiter | Requests/cost units per interval | Contains noisy neighbors |
+| Separate connection pools | Connections to DB/APIs | Reduces contention |
+| Circuit breaker | Calls to failing dependencies | Stops cascading errors and retry storms |
+| Timeout/deadline | Resource hold duration | Prevents infinite waits |
+| CPU/memory quotas | Allocated compute | Curbs cross-workload starvation |
+| Tenant quotas | Per-tenant budget | Stops one customer from overloading peers |
 
-### 9.1. Noisy neighbor
+### 9.1. Noisy Neighbors
 
-Một tenant gọi 50 request/giây có thể tốn nhiều CPU hơn tenant gọi 500 request/giây nếu mỗi request chạy query rất lớn. Vì thế quota theo RPS không đủ. Cần đo request cost, DB time, CPU, message bytes, storage I/O và số job đang chạy; rồi áp giới hạn tương ứng.
+One tenant sending 50 requests/second can consume far more CPU than another sending 500 requests/second if each request runs a massive query. RPS-based quotas alone are insufficient. Measure request cost, DB time, CPU, message bytes, storage I/O, and active jobs, and apply matching limits.
 
-## 10. Cô lập dữ liệu
+## 10. Data Isolation
 
-### 10.1. Logical isolation trong database
+### 10.1. Logical Isolation in Databases
 
-Một schema phổ biến là có tenant_id:
+A common schema includes `tenant_id`:
 
 ~~~sql
 CREATE TABLE orders (
@@ -363,9 +363,9 @@ CREATE TABLE orders (
 );
 ~~~
 
-Mọi thao tác phải dùng tenant đã xác thực và điều kiện dữ liệu tương ứng. Có thể bổ sung Row-Level Security khi phù hợp để giảm rủi ro truy cập chéo. Tuy vậy, tất cả tenant vẫn chia CPU, WAL, storage I/O và connection limit của database server.
+Every operation must enforce authenticated tenant context and scoped predicates. Row-Level Security can add defense-in-depth against cross-tenant access. Still, all tenants share CPU, WAL, storage I/O, and connection limits on that database server.
 
-### 10.2. Database riêng theo cell
+### 10.2. Dedicated Databases per Cell
 
 ~~~text
 Cell A --> DB cluster A
@@ -373,48 +373,48 @@ Cell B --> DB cluster B
 Cell C --> DB cluster C
 ~~~
 
-Cô lập vật lý tăng cơ hội giảm blast radius nhưng làm tăng số backup, migration, credential, monitoring và quy trình DR. Nếu mọi DB cluster vẫn dùng chung một dịch vụ điều khiển bị lỗi, phần chung đó còn là failure domain.
+Physical isolation strengthens blast-radius containment while multiplying backups, migrations, credentials, monitoring, and DR workflows. If all DB clusters share one buggy control plane, that shared layer remains a failure domain.
 
-### 10.3. Truy vấn xuyên cell
+### 10.3. Cross-Cell Queries
 
-Dashboard tổng hợp tất cả tenant có thể phải fan-out đến từng cell. Nếu một cell chậm, toàn bộ request có thể chờ. Phương án:
+Dashboards aggregating across all tenants may have to fan out to every cell. If one cell stalls, the whole request waits. Solutions:
 
-- Đồng bộ dữ liệu tổng hợp qua pipeline bất đồng bộ để đọc ở hệ thống analytics.
-- Cho phép kết quả một phần có ghi rõ độ mới và phạm vi nếu nghiệp vụ chấp nhận.
-- Giới hạn deadline, fan-out concurrency và retry.
-- Cache số liệu toàn cục, tránh query nóng bắn hàng trăm yêu cầu xuyên cell.
-- Đặt quyền truy cập và data residency rõ ràng cho dữ liệu tổng hợp.
+- Replicate summary data asynchronously to an analytics store for global reads.
+- Allow partial results with explicit freshness and scope indicators if business rules accept it.
+- Enforce strict deadlines, fan-out concurrency caps, and bounded retries.
+- Cache global aggregates to prevent hot queries blasting hundreds of cross-cell calls.
+- Enforce strict access controls and data residency rules on aggregated data.
 
-Cell architecture hiệu quả khi critical path của một tenant ít phải gọi đồng bộ đến các cell khác.
+Cell architecture thrives when a tenant's critical path rarely needs synchronous calls to other cells.
 
-## 11. Message broker và partition
+## 11. Message Brokers and Partitions
 
-Kafka partition phân phối sự kiện theo key và xác định phạm vi thứ tự trong từng partition. Nhưng nhiều partition có thể cùng nằm trên một broker cluster, dùng chung disk, network và quota. **Một Kafka partition không tương đương một failure-isolated cell.**
+Kafka partitions distribute events by key and enforce ordering within each partition. Yet many partitions share one broker cluster, sharing disks, networks, and quotas. **A Kafka partition is not equivalent to a failure-isolated cell.**
 
-Các rủi ro:
+Risks:
 
-- Broker cluster mất làm nhiều partition ngừng hoạt động.
-- Một consumer process xử lý nhiều partition và bị OOM có thể làm group rebalance.
-- Poison message làm lag tăng; retry vô hạn có thể chiếm tài nguyên toàn worker.
-- Một producer phát quá nhiều message lớn, tăng broker network/storage load.
-- Consumer đọc message sai tenant/cell gây ghi nhầm dữ liệu.
+- Losing the broker cluster halts multiple partitions at once.
+- A consumer process handling many partitions OOMing triggers group rebalances.
+- Poison messages build lag; infinite retries starve entire workers.
+- One producer flooding oversized payloads spikes broker network/storage load.
+- Consumers processing messages from the wrong tenant/cell corrupt state.
 
-Các biện pháp:
+Mitigations:
 
-1. Chọn message key theo ordering/ownership, ví dụ orderId hoặc tenantId.
-2. Đặt producer/consumer quota khi broker hỗ trợ.
-3. Giới hạn message size, batch size và retry; dùng DLQ và backoff có chủ đích.
-4. Cân nhắc topic hoặc broker cluster riêng theo cell nếu SLO yêu cầu isolation mạnh.
-5. Đo consumer lag, oldest message age, throughput và error theo partition/cell.
-6. Xác minh consumer chỉ cập nhật dữ liệu mà nó thực sự sở hữu.
+1. Pick message keys matching ordering/ownership, e.g., `orderId` or `tenantId`.
+2. Enforce producer/consumer quotas where the broker supports them.
+3. Bound message sizes, batch sizes, and retries; use DLQs and intentional backoff.
+4. Consider per-cell topics or broker clusters when SLOs require strong isolation.
+5. Track consumer lag, oldest message age, throughput, and errors per partition/cell.
+6. Verify consumers mutate only data they legitimately own.
 
-Nếu một event tạo side effect, cơ chế idempotency phải chịu được duplicate delivery và retry trong cùng hoặc khác worker.
+When events trigger side effects, idempotency must tolerate duplicate deliveries and retries across the same or different workers.
 
-## 12. Kubernetes namespace và availability zone
+## 12. Kubernetes Namespaces and Availability Zones
 
-Namespace giúp tổ chức object và áp policy/quota. Nó **không tự động tách node, network, CNI, control plane hoặc storage**.
+Namespaces organize objects and apply policies/quotas. They **do not automatically isolate nodes, networks, CNIs, control planes, or storage**.
 
-Ví dụ ResourceQuota:
+Example ResourceQuota:
 
 ~~~yaml
 apiVersion: v1
@@ -431,37 +431,37 @@ spec:
     pods: "80"
 ~~~
 
-Quota hạn chế lượng tài nguyên một namespace được khai báo sử dụng, không bảo đảm sẽ có sẵn CPU/RAM thực tế khi tất cả node đã đầy. Cần kết hợp scheduling, node capacity, anti-affinity/topology spread, NetworkPolicy, quyền truy cập và observability.
+Quotas cap declared resource requests per namespace; they do not guarantee actual CPU/RAM is free when cluster nodes fill up. Pair with scheduling, node capacity, anti-affinity/topology spread, `NetworkPolicy`, access controls, and observability.
 
-### 12.1. Multi-node và multi-AZ
+### 12.1. Multi-Node and Multi-AZ
 
-- Nhiều Pod trên một node vẫn có cùng failure domain của node.
-- Nhiều Pod trên nhiều node cùng AZ chịu lỗi node nhưng chưa chịu được zone outage.
-- Pod trên nhiều AZ tăng khả năng chịu lỗi AZ nếu database/network/dependencies cũng phù hợp.
-- Một cell có thể trải nhiều AZ; cell không bắt buộc bằng một AZ.
-- Các cell ở cùng cluster có thể cùng bị tác động bởi cluster control plane hoặc một cấu hình sai.
+- Multiple Pods on one node share that node's failure domain.
+- Multiple Pods across nodes in one AZ survive node loss, not zone outages.
+- Pods across multiple AZs survive AZ outages only if databases, networks, and dependencies also span AZs properly.
+- A cell can span multiple AZs; a cell does not have to equal one AZ.
+- Cells sharing one cluster can still suffer together from cluster control-plane outages or misconfigurations.
 
-Mức tách biệt phải phù hợp mục tiêu rủi ro và chi phí, không chỉ dựa vào số replica.
+Separation must match risk targets and budget, not merely replica counts.
 
-## 13. Các mô hình cell theo ranh giới nghiệp vụ
+## 13. Cell Models by Business Boundary
 
-### 13.1. Tenant cell
+### 13.1. Tenant Cells
 
-Gán nhóm tenant vào cell. Phù hợp SaaS, dễ tính tác động theo khách hàng và di chuyển tenant lớn ra riêng. Phải quản lý weighted placement và tenant migration.
+Assign groups of tenants to cells. Fits SaaS well, simplifies per-customer impact sizing and isolating large tenants. Requires weighted placement and tenant migration tooling.
 
-### 13.2. Geographic cell
+### 13.2. Geographic Cells
 
-Gán request/dữ liệu theo region để giảm latency và đáp ứng data residency. Failover xuyên vùng cần kiểm chứng replication, quyền lưu trữ dữ liệu và chiến lược khôi phục.
+Place requests/data by region to cut latency and meet data residency rules. Cross-region failover requires verifying replication, legal storage permissions, and recovery procedures.
 
-### 13.3. Workload cell
+### 13.3. Workload Cells
 
-Tách realtime checkout, reporting, batch import hoặc inference để các đặc tính tải không ảnh hưởng nhau. Có thể dùng shared DB nhưng phải áp giới hạn theo workload; isolation vật lý phụ thuộc topology.
+Separate real-time checkout, reporting, batch imports, or inference so differing load profiles do not interfere. May share a DB with strict workload quotas; physical isolation depends on topology.
 
-### 13.4. Dedicated customer cell
+### 13.4. Dedicated Customer Cells
 
-Khách hàng lớn hoặc cần cam kết vận hành đặc biệt có cell riêng. Giúp quản lý quota và ảnh hưởng, nhưng tốn tài nguyên và automation.
+Large tenants or customers with strict operational commitments receive dedicated cells. Simplifies quotas and blast-radius guarantees, at higher resource and automation cost.
 
-Một kiến trúc có thể kết hợp các chiều:
+Architectures can combine dimensions:
 
 ~~~text
 Region 1:
@@ -474,40 +474,40 @@ Region 2:
   Cell B2: regulated tenants
 ~~~
 
-## 14. Quy mô cell và capacity planning
+## 14. Cell Sizing and Capacity Planning
 
-Giả sử load test cho thấy mỗi cell xử lý ổn định 600 request/giây khi đạt SLO. Nhóm dùng mục tiêu 75% công suất để có headroom:
+Suppose load tests show each cell handles 600 requests/second stably while meeting SLOs. The team targets 75% utilization for headroom:
 
 ~~~text
 Planning capacity per cell
 = 600 × 0.75
-= 450 request/second
+= 450 requests/second
 ~~~
 
-Nếu peak traffic dự kiến là 1.600 RPS:
+If projected peak traffic is 1,600 RPS:
 
 ~~~text
 Estimated cell count = ceil(1600 / 450) = 4
 ~~~
 
-Đây là ước lượng sơ bộ, chưa chứng minh bốn cell đủ. Phải xét traffic skew, các request có chi phí khác nhau, database throughput, hot tenant, lỗi một Pod hoặc AZ, và capacity của shared gateway/identity.
+This is a rough estimate, not proof four cells suffice. Factor in traffic skew, varying request costs, database throughput, hot tenants, single-Pod or AZ loss, and shared gateway/identity capacity.
 
-**Điểm quan trọng:** mục tiêu tránh vượt capacity không chỉ phụ thuộc số tenant. Một cell chứa ít tenant nhưng một khách hàng rất lớn có thể nóng hơn cell chứa hàng trăm tenant nhỏ.
+**Key insight:** avoiding overload depends on more than tenant counts. A cell holding few tenants including one massive customer can run far hotter than a cell holding hundreds of tiny tenants.
 
-### 14.1. Dự phòng khi một cell lỗi
+### 14.1. Redundancy When a Cell Fails
 
-Có hai chiến lược khác nhau:
+Two distinct strategies:
 
-- **Cô lập và khôi phục tại chỗ:** chỉ tenant thuộc cell lỗi bị ảnh hưởng, cell khác tiếp tục hoạt động.
-- **Failover sang cell khác:** cần dữ liệu/replication, quyền ghi và capacity dự phòng ở đích.
+- **Isolate and recover in place:** only tenants in the failed cell experience errors; other cells keep running.
+- **Fail over to another cell:** requires data replication, write authority, and spare headroom at the target.
 
-Không được mặc định failover workload có trạng thái sang cell rỗng. Nếu Cell B không có dữ liệu của tenant ở Cell A, đổi route có thể làm hệ thống đọc ra dữ liệu trống hoặc tạo hai nguồn dữ liệu không nhất quán.
+Never blindly fail over stateful workloads to an empty cell. If Cell B lacks Cell A's tenant data, flipping routes serves empty reads or creates split-brain datasets.
 
-## 15. Resharding và di chuyển tenant an toàn
+## 15. Resharding and Safe Tenant Migration
 
-Khi cell nóng hoặc cần mở rộng, việc chuyển tenant là một bài toán dữ liệu và routing, không chỉ đổi config.
+When a cell runs hot or needs scaling, moving tenants is a data and routing problem, not a config flip.
 
-Một quy trình minh họa:
+Illustrative workflow:
 
 ~~~text
 ACTIVE_ON_A
@@ -534,25 +534,25 @@ VERIFY DATA AND TRAFFIC ON B
 RETIRE OLD COPY WHEN SAFE
 ~~~
 
-Điểm cần làm rõ:
+Questions to settle:
 
-- Quyền ghi chính thức nằm ở đâu trong từng giai đoạn?
-- Request đang chạy trước cutover có tiếp tục ghi vào A không?
-- Event tới muộn có được xử lý ở đúng cell owner không?
-- Backfill và write mới có thể làm dữ liệu hai phía lệch không?
-- Nếu cutover thất bại, rollback mapping có làm mất các bản ghi mới ở B không?
-- Khi nào được xóa bản sao A theo chính sách dữ liệu?
-- Có trace/audit để tái hiện một tenant đã di chuyển như thế nào không?
+- Where does official write authority reside during each stage?
+- Do in-flight requests started before cutover keep writing to A?
+- Are late-arriving events routed to the right owner cell?
+- Can backfill and live writes diverge between the two sides?
+- If cutover fails, would rolling back mappings lose new writes made on B?
+- When may copy A be deleted per data retention policies?
+- Is there trace/audit lineage proving how a tenant migrated?
 
-Nên có placementVersion và cơ chế fencing để ngăn writer cũ tiếp tục nhận ghi sau khi quyền sở hữu đã chuyển. Việc copy dữ liệu một lần rồi đổi hash không xử lý đầy đủ race condition.
+Use `placementVersion` and fencing to stop the old writer from accepting writes after ownership transfers. Copying data once and swapping a hash leaves race conditions wide open.
 
-## 16. Cell-based architecture và SLO
+## 16. Cell-Based Architecture and SLOs
 
-**SLO** là mục tiêu định lượng cho trải nghiệm người dùng, ví dụ tỷ lệ request thành công, latency hoặc độ mới dữ liệu. Cell giúp giảm số người dùng bị lỗi khi sự cố khu trú, nhưng không làm SLO tự động đạt.
+An **SLO** sets quantitative targets for user experience, such as success ratio, latency, or data freshness. Cells shrink how many users fail during localized outages, though they do not automatically guarantee SLO attainment.
 
-### 16.1. Ví dụ tính ảnh hưởng của một cell outage
+### 16.1. Calculating the Impact of One Cell Outage
 
-Giả sử traffic được chia đều vào bốn cell. Một cell phục vụ 25% tổng request và bị ngừng hoàn toàn trong 10 phút của một ngày 1.440 phút. Giả định traffic ổn định, không có lỗi khác:
+Suppose traffic splits evenly across four cells. One cell serves 25% of requests and suffers a complete 10-minute outage in a 1,440-minute day. Assuming steady traffic and zero other errors:
 
 ~~~text
 Global request error fraction
@@ -563,7 +563,7 @@ Global request success fraction
 ≈ 99.8264%
 ~~~
 
-Nếu một shared dependency khiến **cả bốn cell** cùng thất bại 10 phút:
+If a shared dependency knocks out **all four cells** for 10 minutes:
 
 ~~~text
 Global request error fraction
@@ -574,35 +574,35 @@ Global request success fraction
 ≈ 99.3056%
 ~~~
 
-Cô lập giúp giảm ảnh hưởng tổng khoảng bốn lần trong ví dụ. Nhưng 99.8264% vẫn chưa đạt SLO 99.9% nếu SLO được đánh giá theo cửa sổ đó. Nếu tải không đều hoặc cell có traffic khác nhau, phải tính trọng số request thực tế chứ không tính trung bình số cell.
+Isolation cuts overall impact roughly fourfold here. Yet 99.8264% still misses a 99.9% SLO if evaluated over that window. When load is uneven across cells, weight by actual request counts rather than averaging cell counts.
 
-### 16.2. Global SLO và per-cell SLO
+### 16.2. Global SLOs vs. Per-Cell SLOs
 
-Theo dõi đồng thời:
+Monitor simultaneously:
 
-- **Global SLO:** trải nghiệm chung của sản phẩm.
-- **Per-cell SLO:** tránh lỗi của một nhóm khách hàng bị che bởi trung bình toàn cầu.
-- **Per-tenant/per-tier SLO:** nếu sản phẩm có cam kết riêng.
-- **Dependency SLI:** database latency, queue lag, auth error, routing error theo cell.
-- **Control-plane SLI:** availability/latency của directory, config, gateway và shared services.
+- **Global SLO:** overall product experience.
+- **Per-cell SLO:** prevents one customer cohort's outage from hiding in the global mean.
+- **Per-tenant/per-tier SLO:** when contractual commitments differ.
+- **Dependency SLIs:** database latency, queue lag, auth errors, routing errors per cell.
+- **Control-plane SLIs:** availability/latency of directory, config, gateway, and shared services.
 
-Ví dụ Cell A có success 99%, B/C/D có 100%. Nếu A chỉ nhận 1% traffic, chỉ số global có thể vẫn gần 99.99% nhưng khách hàng trong A chịu trải nghiệm rất xấu. Cần alert theo cell/cohort có ngưỡng phù hợp.
+For instance, Cell A hits 99% success while B/C/D hit 100%. If A carries only 1% of traffic, global success stays near 99.99% while Cell A customers suffer terribly. Set per-cell/cohort alerts with appropriate thresholds.
 
-### 16.3. Error budget và release policy
+### 16.3. Error Budgets and Release Policies
 
-Với request-based SLO 99.9%, error budget là 0.1% request đủ điều kiện trong cửa sổ đo. Không nên quy đổi máy móc thành số phút cố định nếu lưu lượng thay đổi theo giờ. Một phút peak có thể ảnh hưởng nhiều request hơn một phút ban đêm.
+With a 99.9% request-based SLO, the error budget is 0.1% of eligible requests in the window. Never convert that mechanically into fixed downtime minutes when traffic varies by hour. One peak minute impacts far more requests than one overnight minute.
 
-Khi một cell đốt error budget nhanh:
+When a cell burns budget fast:
 
-1. Dừng rollout trên cell đó và các wave chưa triển khai.
-2. Xác định lỗi cục bộ hay lỗi của shared dependency.
-3. Ngăn retry storm sang các cell/dependency khác.
-4. Ưu tiên khôi phục trải nghiệm người dùng và tính đúng đắn dữ liệu.
-5. Cập nhật risk/release policy dựa trên nguyên nhân và bằng chứng kiểm thử.
+1. Halt rollouts on that cell and pending waves.
+2. Determine whether the fault is localized or a shared dependency.
+3. Prevent retry storms from spilling into other cells/dependencies.
+4. Prioritize restoring user experience and data correctness.
+5. Update risk/release policies using root-cause and test evidence.
 
-## 17. Observability theo cell
+## 17. Per-Cell Observability
 
-Nếu dashboard chỉ có service_name=order-service, một cell lỗi có thể bị che khi tổng trung bình tốt. Nên thêm những dimension hữu hạn như cell_id, region, deployment_version, workload_class và contract_version.
+If dashboards carry only `service_name=order-service`, one broken cell hides behind a healthy global average. Add bounded dimensions like `cell_id`, `region`, `deployment_version`, `workload_class`, and `contract_version`.
 
 ~~~text
 service_name = order-service
@@ -612,25 +612,25 @@ deployment_version = 2.7.3
 workload_class = checkout
 ~~~
 
-Không đưa tenantId hoặc orderId của hàng triệu đối tượng vào mọi label Prometheus vì cardinality có thể tăng cực lớn. Những ID cụ thể thường phù hợp với log/trace hoặc hệ truy vấn riêng có kiểm soát hơn.
+Never put millions of `tenantId` or `orderId` values into every Prometheus label, as cardinality will explode. Specific IDs belong in controlled logs/traces or dedicated query systems.
 
-| Nhóm metric | Gợi ý đo theo cell |
+| Metric Group | Suggested Per-Cell Measurements |
 |---|---|
 | Traffic | RPS, request bytes, concurrent requests |
 | User experience | Success rate, p50/p95/p99 latency |
 | App | Timeouts, retries, circuit breaker state |
-| Database | Query latency, connection pool wait, locks, IOPS |
+| Database | Query latency, connection pool waits, locks, IOPS |
 | Messaging | Queue depth, oldest message age, consumer lag, DLQ |
 | Capacity | CPU, memory, throttling, quota usage, pending Pods |
-| Routing | Missing placement, stale mapping, misrouted requests |
-| Release | Image digest, config version, rollout wave |
+| Routing | Missing placements, stale mappings, misrouted requests |
+| Release | Image digests, config versions, rollout waves |
 | Cross-cell | Fan-out requests, partial failures, shared dependency errors |
 
-Distributed tracing nên có cellId/correlationId để biết request đi qua cell nào và tại sao. Nếu một request liên tục gọi các cell khác, đó có thể là dấu hiệu ranh giới dữ liệu chưa được thiết kế đúng. Dữ liệu nhạy cảm phải được lọc khỏi log/trace theo chính sách.
+Distributed traces should carry `cellId`/`correlationId` to show which cells a request touched and why. Persistent cross-cell hops often indicate flawed data boundaries. Scrub sensitive data from logs/traces per policy.
 
-## 18. Progressive delivery theo cell
+## 18. Progressive Delivery by Cell
 
-Một ưu điểm của cell là triển khai theo wave:
+A key benefit of cells is wave-based rollouts:
 
 ~~~text
 Build candidate image
@@ -650,201 +650,201 @@ Deploy Cell B
 Deploy Cell C, D
 ~~~
 
-Cách này giới hạn phạm vi nếu bản mới có lỗi. Tuy nhiên, cần tránh các lỗi đồng bộ:
+This limits blast radius when a release is buggy. Still, watch out for synchronous/global failure modes:
 
-- Migration phá hủy schema trong database chung có thể ảnh hưởng mọi cell.
-- Config global được bật toàn hệ thống trước khi canary.
-- Producer mới phát event không tương thích tới consumer cũ ở nhiều cell.
-- Shared library, TLS hoặc secret rotation làm tất cả cell lỗi.
-- Cell canary có workload khác phần còn lại, không phát hiện đường nghiệp vụ hiếm.
+- Destructive schema migrations on a shared database hitting every cell.
+- Global configs pushed system-wide prior to the canary.
+- New producers emitting incompatible events to old consumers in other cells.
+- Shared libraries, TLS, or secret rotations breaking all cells together.
+- Canary cells having atypical workloads that miss rare business paths.
 
-Các wave cần có điều kiện dừng dựa trên metric per-cell và global. Không chỉ dựa vào kết quả CI của một phiên bản rồi rollout đồng thời tất cả cell.
+Waves need halt conditions based on both per-cell and global metrics. Never roll out simultaneously to all cells on CI green alone.
 
-## 19. Failover: cần thiết kế dữ liệu và ownership
+## 19. Failover Requires Data and Ownership Design
 
-Khi Cell A không khả dụng, có thể giữ tenant A tạm thời lỗi và phục hồi tại chỗ, hoặc chuyển tenant sang Cell B đã được chuẩn bị. Mỗi lựa chọn có mức rủi ro riêng.
+When Cell A goes down, you can keep Cell A tenants degraded and recover in place, or move them to a prepared Cell B. Each carries distinct risks.
 
-Để failover stateful cần:
+Stateful failover requires:
 
-- **RTO:** thời gian khôi phục mục tiêu.
-- **RPO:** lượng dữ liệu tối đa có thể mất.
-- **Replication:** dữ liệu đã có ở đích mới hay chưa.
-- **Consistency:** đích có trạng thái đủ mới để xử lý nghiệp vụ không.
-- **Fencing:** nguồn cũ có bị ngăn ghi sau khi chuyển quyền không.
-- **Capacity:** đích mới có chịu thêm tải mà không kéo tenant của nó vào lỗi không.
-- **Residency:** chuyển vùng có hợp lệ về dữ liệu không.
-- **Rollback/roll-forward:** nếu failover thất bại, trạng thái được đồng bộ/khôi phục ra sao.
+- **RTO:** target recovery time.
+- **RPO:** maximum acceptable data loss.
+- **Replication:** whether data already exists at the target.
+- **Consistency:** whether target state is fresh enough to serve safely.
+- **Fencing:** whether the old source is blocked from writing after handover.
+- **Capacity:** whether the target handles extra load without hurting existing tenants.
+- **Residency:** whether cross-region transfer complies with data laws.
+- **Rollback/roll-forward:** how state syncs/recovers if failover fails.
 
-Với worker stateless, failover có thể đơn giản hơn nếu job nằm trong queue bền vững và worker khác có quyền xử lý. Với database có trạng thái, chuyển route mà không có replication không phải failover an toàn.
+For stateless workers, failover can be simpler if jobs sit in a durable queue and authorized workers can consume them. For stateful databases, flipping routes without replication is never safe failover.
 
-## 20. Shared dependencies và nguy cơ correlated outage
+## 20. Shared Dependencies and Correlated Outage Risk
 
-Ngay cả khi tách app/database theo cell, một số thành phần có thể còn chung:
+Even with per-cell apps/databases, several components often stay shared:
 
-1. DNS, CDN hoặc global gateway.
-2. Identity provider, token verification, shared secrets/KMS.
-3. Cell directory, service discovery và configuration service.
-4. CI/CD pipeline, schema migrations và release automation.
-5. Kafka/broker cluster, object storage hoặc payment provider.
-6. Hệ thống logs/metrics/traces nếu đường gửi telemetry chặn xử lý chính.
-7. Rate limits hoặc license quotas ở dịch vụ bên ngoài.
+1. DNS, CDN, or global gateways.
+2. Identity providers, token verification, shared secrets/KMS.
+3. Cell directories, service discovery, and config services.
+4. CI/CD pipelines, schema migrations, and release automation.
+5. Kafka/broker clusters, object storage, or payment providers.
+6. Logging/metrics/tracing systems if telemetry paths block main execution.
+7. External rate limits or license quotas.
 
-Một lỗi toàn cục có thể bắt nguồn từ tài nguyên chung. Các giải pháp gồm HA, cấu hình có version, cache theo chính sách, bounded retries, quota theo cell, circuit breaker, không đồng bộ logging và kiểm soát rollout. Không nên giả định tất cả shared dependencies đều có thể nhân bản độc lập; cần xác định cái nào là điểm lỗi đáng giảm thiểu theo SLO.
+Global outages frequently trace back to shared resources. Countermeasures include HA, versioned configs, policy-bounded caching, bounded retries, per-cell quotas, circuit breakers, async logging, and staged rollouts. Do not assume all shared dependencies must be duplicated everywhere; prioritize which single points of failure to eliminate based on SLOs.
 
-### 20.1. Control plane và data plane
+### 20.1. Control Plane vs. Data Plane
 
-Control plane quản lý placement, cấu hình và tạo cell. Data plane xử lý request/ghi dữ liệu của tenant. Trong một thiết kế chịu lỗi tốt, data plane có thể tiếp tục phục vụ những request đã biết routing trong một khoảng giới hạn ngay cả khi control plane tạm mất, nếu điều đó không tạo rủi ro dữ liệu stale/split-brain.
+The control plane manages placement, config, and cell provisioning. The data plane serves tenant requests and writes. In resilient designs, the data plane keeps serving known-route requests for a bounded period even if the control plane goes down temporarily, provided stale routing does not risk split-brain.
 
-Câu hỏi thực hành: khi directory ngừng 10 phút, gateway có cache placement không, TTL là bao lâu, và nếu tenant đang được migrate thì request có thể tiếp tục tới cell cũ một cách an toàn không? Cần kiểm thử, không chỉ đưa ra giả định.
+Practical check: if the directory is down for 10 minutes, does the gateway cache placements, what is the TTL, and if a tenant is mid-migration can requests safely keep hitting the old cell? Test this rather than assuming.
 
-## 21. Runbook xử lý sự cố một cell
+## 21. Runbook for a Single-Cell Incident
 
-Giả sử p99 của Cell B tăng từ 150 ms lên 2 giây; Cell A/C bình thường.
+Suppose Cell B's p99 jumps from 150 ms to 2 seconds while Cells A and C look normal.
 
-1. Xác định thời điểm bắt đầu, loại request, nhóm tenant và SLI bị ảnh hưởng ở B.
-2. Kiểm tra rollout/config/migration mới nhất của B.
-3. Xem saturation CPU, thread, DB pool, queue lag, lock và third-party errors.
-4. So sánh với cell khác để phân biệt lỗi cục bộ và shared dependency.
-5. Tạm dừng rollout chưa hoàn tất, cô lập batch workload hoặc noisy tenant nếu phù hợp.
-6. Áp timeout, circuit breaker và bounded retries để ngăn lỗi lan.
-7. Rollback deployment hoặc repair đúng thành phần; tránh chuyển dữ liệu/tenant tùy ý.
-8. Theo dõi lại p99, error rate, backlog và tính đúng đắn dữ liệu.
-9. Ghi số tenant/request chịu ảnh hưởng, error budget burn và nguyên nhân.
-10. Cập nhật capacity plan, quota, test hoặc chính sách canary.
+1. Pinpoint onset time, request types, tenant groups, and impacted SLIs in B.
+2. Inspect B's latest rollouts/configs/migrations.
+3. Check CPU/thread/DB pool saturation, queue lag, locks, and third-party errors.
+4. Compare against other cells to separate local faults from shared dependencies.
+5. Pause unfinished rollouts; isolate batch jobs or noisy tenants if warranted.
+6. Enforce timeouts, circuit breakers, and bounded retries to contain spread.
+7. Roll back deployments or repair the failing component; never move data/tenants ad hoc.
+8. Re-verify p99, error rates, backlogs, and data accuracy.
+9. Record impacted tenants/requests, error-budget burn, and root cause.
+10. Update capacity plans, quotas, tests, or canary policies.
 
-Nếu nhiều cell lỗi đồng thời và có stack trace giống nhau, ưu tiên xem shared config, library hoặc dependency. Đừng tự kết luận lỗi từng cell độc lập.
+If multiple cells fail simultaneously with identical stack traces, check shared configs, libraries, or dependencies first rather than assuming independent cell failures.
 
-## 22. Kiểm thử blast radius và failure isolation
+## 22. Testing Blast Radius and Fault Isolation
 
-Một sơ đồ có nhiều cell chưa đủ để khẳng định chịu lỗi; cần thử nghiệm có kiểm soát.
+A multi-cell diagram alone proves nothing; run controlled tests.
 
-### 22.1. Fault injection theo cell
+### 22.1. Per-Cell Fault Injection
 
-Trên môi trường test hoặc môi trường được phép diễn tập:
+In test or authorized drill environments:
 
-- Ngừng một Pod của Cell A và kiểm tra readiness/draining.
-- Làm database A chậm hoặc mất kết nối có giới hạn thời gian.
-- Đưa queue A vào tình trạng backlog hoặc poison message.
-- Tạo tải bất thường từ một tenant thuộc A.
-- Tạm ngắt cache A hoặc tăng latency.
-- Canary một phiên bản ứng dụng lỗi có chủ đích ở A, rồi rollback.
-- Mô phỏng directory tạm mất trong khi gateway có cached placement.
+- Terminate a Pod in Cell A and verify readiness/draining.
+- Slow or drop Cell A's database connectivity for a bounded duration.
+- Induce backlog or poison messages in Cell A's queue.
+- Generate abnormal traffic from one tenant in Cell A.
+- Briefly break or slow Cell A's cache.
+- Canary an intentionally buggy app release in Cell A, then roll back.
+- Simulate temporary directory loss while the gateway holds cached placements.
 
-**Kỳ vọng:** A suy giảm đúng phạm vi đã thử, B/C giữ SLO; không có retry storm xuống dependency dùng chung; dữ liệu không bị route sang cell khác.
+**Expected results:** A degrades strictly within tested bounds while B/C hold SLOs; no retry storms hit shared dependencies; data never misroutes to another cell.
 
-### 22.2. Kiểm chứng theo điều kiện
+### 22.2. Verification Criteria
 
-Ghi lại:
+Record:
 
-- Tỷ lệ request lỗi và p95/p99 của từng cell.
-- Số tenant và nghiệp vụ bị ảnh hưởng.
-- Saturation của shared gateway, broker, auth và database nếu có.
-- Số misrouted requests hoặc cross-cell writes.
-- Thời gian phát hiện, thời gian khôi phục và error budget tiêu thụ.
-- Hành vi khi phục hồi backlog, reconnect và retry.
-- Khả năng dừng rollout đúng tại cell lỗi.
+- Error ratios and p95/p99 per cell.
+- Number of impacted tenants and business flows.
+- Saturation on shared gateways, brokers, auth, and databases if any.
+- Any misrouted requests or cross-cell writes.
+- Detection time, recovery time, and error-budget consumption.
+- Backlog recovery, reconnection, and retry behavior.
+- Ability to halt rollout cleanly at the failing cell.
 
-Nếu chỉ một cell bị lỗi nhưng global p95 gần như không đổi, phép thử vẫn phải báo rằng **cell đó đã bị ảnh hưởng**, không chỉ nhìn chỉ số toàn hệ thống.
+If only one cell degrades while global p95 barely moves, test assertions must still flag that **the impacted cell failed**, rather than watching global numbers alone.
 
-### 22.3. Thử shared dependency
+### 22.3. Testing Shared Dependencies
 
-Ngoài lỗi cục bộ, cần thử một số failure domain chung như directory, auth, gateway hoặc broker. Đây là cách nhận ra những đường lan truyền còn sót. Không inject lỗi vào hệ thống đang có khách hàng thực nếu chưa được phép và chưa có biện pháp giới hạn ảnh hưởng.
+Beyond local faults, test shared failure domains like directory, auth, gateway, or broker to uncover hidden propagation paths. Never inject faults into live customer-facing environments without authorization and strict impact bounds.
 
-## 23. Automation khi có nhiều cell
+## 23. Automation at Multi-Cell Scale
 
-Khi số cell tăng, vận hành thủ công dễ tạo drift:
+As cell counts grow, manual operations invite drift:
 
-- Cell A chạy version khác mà không ai biết.
-- Database migration bị bỏ sót ở một cell.
-- Quota/rate limit không nhất quán.
-- Secret rotation thành công ở đa số cell nhưng còn lỗi ở một nhóm.
-- Pipeline rollout thiếu điều kiện dừng.
-- Monitoring không có cell_id và không xác định được owner.
+- Cell A runs a different version unnoticed.
+- A database migration is skipped in one cell.
+- Quotas/rate limits diverge.
+- Secret rotation succeeds in most cells yet silently fails in one group.
+- Rollout pipelines lack halt gates.
+- Monitoring omits `cell_id` and obscures ownership.
 
-Nên dùng IaC và cấu hình mẫu theo cell, nhưng phát hành theo wave có điều kiện dừng. Cần inventory các thuộc tính: cellId, region, owner, tenant placement, app version/digest, DB schema, rollout status, quota và health. Automation tạo consistency nhưng có thể nhân bản lỗi cấu hình rất nhanh nếu không có canary.
+Use IaC and templated per-cell configs, deployed in gated waves. Maintain an inventory tracking `cellId`, region, owner, tenant placement, app version/digest, DB schema, rollout status, quotas, and health. Automation drives consistency—yet without canaries it can also replicate broken configs everywhere instantly.
 
-## 24. Đánh đổi về chi phí và độ phức tạp
+## 24. Cost and Complexity Trade-Offs
 
-Cell nhỏ thường giới hạn phạm vi lỗi tốt hơn nhưng tăng baseline cost vì mỗi cell cần replica, cache, database, observability và headroom. Cell lớn tiết kiệm overhead nhưng một sự cố ảnh hưởng nhiều tenant hơn.
+Smaller cells bound blast radius better while raising baseline costs because every cell needs replicas, caches, databases, observability, and headroom. Larger cells cut overhead while exposing more tenants to a single outage.
 
-| Tiêu chí | Ít cell, kích thước lớn | Nhiều cell, kích thước nhỏ |
+| Criterion | Fewer, Larger Cells | More, Smaller Cells |
 |---|---|---|
-| Baseline cost | Có thể thấp hơn | Có thể cao hơn |
-| Blast radius mỗi cell | Rộng | Hẹp |
-| Sử dụng tài nguyên | Dễ tận dụng pool lớn | Có thể thừa capacity ở cell ít tải |
-| Tenant placement | Ít nơi cần quản lý | Dễ tách tenant đặc biệt nhưng quản lý phức tạp |
-| Rollout | Ít đơn vị triển khai | Có thể canary theo nhiều wave |
-| Migration | Ít shard/DB | Nhiều luồng migrate và schema |
-| Monitoring | Đơn giản hơn | Nhiều dimension, alert và runbook |
-| Khôi phục | Ít thao tác nhưng tác động rộng | Có thể tập trung vào một cell |
+| Baseline cost | Typically lower | Typically higher |
+| Blast radius per cell | Wide | Narrow |
+| Resource efficiency | Easier to leverage large pools | Low-load cells may carry idle capacity |
+| Tenant placement | Fewer locations to manage | Easy to isolate special tenants, higher management overhead |
+| Rollouts | Fewer deployment units | Can canary across many waves |
+| Migrations | Fewer shards/DBs | More migration streams and schemas |
+| Monitoring | Simpler | More dimensions, alerts, and runbooks |
+| Recovery | Fewer operations, wider impact | Can focus tightly on a single cell |
 
-Mục tiêu tối ưu không chỉ là chi phí hạ tầng nhỏ nhất. Cần so sánh tổn thất do outage, SLO cam kết, công sức vận hành, khả năng di chuyển tenant và sự phân bố tải thực tế.
+Optimization aims beyond lowest infra spend. Weigh outage losses, committed SLOs, operational toil, tenant mobility, and real traffic distribution.
 
-## 25. Tình huống thực hành: SaaS có tenant lớn
+## 25. Practice Scenario: SaaS with Large Tenants
 
-**Bối cảnh:** nền tảng có 240 tenant. Hai mươi tenant lớn tạo 60% traffic; 220 tenant nhỏ tạo 40%. Tất cả dùng chung app và DB primary. Một tenant lớn chạy batch import làm checkout chậm cho toàn bộ người dùng.
+**Context:** a platform has 240 tenants. Twenty large tenants drive 60% of traffic; 220 small tenants drive 40%. All share one app cluster and DB primary. One large tenant runs a batch import that slows checkout for everyone.
 
-**Hướng giải quyết:**
+**Solution direction:**
 
-1. Đo CPU, DB query time, IOPS, pool wait và peak theo tenant.
-2. Tối ưu các truy vấn/transaction gây lock, phân trang batch.
-3. Dùng worker pool và database connection budget riêng cho batch import.
-4. Đặt quota per tenant dựa trên chi phí thực tế, không chỉ số request.
-5. Chọn tenantId làm placement key và tạo cell directory versioned.
-6. Chia các tenant nhỏ vào cell theo weighted load, cấp cell riêng cho tenant lớn khi cần.
-7. Giữ app, cache, worker và DB/shard của cell theo ranh giới cô lập đã chọn.
-8. Viết quy trình migrate tenant và kiểm thử ownership/fencing.
-9. Triển khai cell lần lượt, chạy fault injection tại một cell.
-10. Theo dõi per-cell SLO, global SLO và shared dependency usage.
+1. Measure CPU, DB query time, IOPS, pool waits, and peaks per tenant.
+2. Optimize locking queries/transactions and paginate batch imports.
+3. Isolate batch imports onto separate worker pools and DB connection budgets.
+4. Enforce cost-based per-tenant quotas, not just request counts.
+5. Select `tenantId` as the placement key and build a versioned cell directory.
+6. Group small tenants into cells via weighted load, granting large tenants dedicated cells as needed.
+7. Keep cell apps, caches, workers, and DBs/shards aligned to isolation boundaries.
+8. Build tenant-migration workflows and test ownership/fencing.
+9. Deploy cells incrementally and run fault injection in one cell.
+10. Track per-cell SLOs, global SLOs, and shared-dependency usage.
 
-**Câu hỏi suy luận:**
+**Discussion questions:**
 
-- Nếu các cell có DB riêng nhưng cùng gọi payment provider hạn mức 1000 RPS, sự cố noisy neighbor còn lan ở đâu?
-- Nếu directory mất nhưng cache mapping còn, điều kiện nào cho phép tiếp tục phục vụ an toàn?
-- Vì sao không tự route tenant từ Cell A lỗi sang Cell B khi B không có dữ liệu?
-- Tại sao 60 tenant mỗi cell chưa chắc cân bằng hơn 40 tenant mỗi cell?
-- Nếu rollout một cấu hình sai đồng loạt đến tất cả cell, cell architecture đã bảo vệ release failure chưa?
-- Khi cutover tenant sang B, làm sao ngăn job cũ tiếp tục ghi vào A?
+- If cells have separate DBs yet share a payment provider capped at 1,000 RPS, where can noisy neighbors still spill over?
+- If the directory goes down while mappings remain cached, under what conditions is continuing to serve safe?
+- Why shouldn't you blindly reroute tenants from failed Cell A to Cell B when B lacks their data?
+- Why might 60 tenants per cell be less balanced than 40 in one cell and 80 in another?
+- If a bad config pushes to all cells simultaneously, does cell architecture protect against release failures?
+- When cutting over a tenant to B, how do you stop legacy jobs from writing to A?
 
-## 26. Checklist trước khi vận hành
+## 26. Pre-Operations Checklist
 
-### Ranh giới và routing
+### Boundaries and Routing
 
-- [ ] Có dependency graph và danh sách failure domain dùng chung.
-- [ ] Đã xác định blast radius mong muốn theo tenant, request và nghiệp vụ.
-- [ ] Partition key phù hợp locality, phân bố tải và data ownership.
-- [ ] Có biện pháp cho hot partition và tenant lớn.
-- [ ] Directory/placement có version, owner, kiểm soát update và cache policy.
-- [ ] Tenant identity được xác thực trước routing; không đọc/ghi nhầm cell.
-- [ ] Có state machine và fencing cho tenant migration.
-- [ ] Query/fan-out xuyên cell bị giới hạn, không phụ thuộc đồng bộ không cần thiết.
+- [ ] Dependency graph and list of shared failure domains exist.
+- [ ] Target blast radius defined by tenant, request, and business flow.
+- [ ] Partition key fits locality, load balance, and data ownership.
+- [ ] Mitigations in place for hot partitions and large tenants.
+- [ ] Directory/placement has versioning, ownership, update controls, and cache policies.
+- [ ] Tenant identity authenticated prior to routing; no cross-cell reads/writes.
+- [ ] State machine and fencing exist for tenant migrations.
+- [ ] Cross-cell queries/fan-outs bounded without unnecessary synchronous coupling.
 
-### Tài nguyên và khả năng chịu lỗi
+### Resources and Fault Tolerance
 
-- [ ] Mỗi cell có capacity đo được, headroom và quota.
-- [ ] Worker, queue, DB pool, cache có mức isolation phù hợp SLO.
-- [ ] Có timeout, circuit breaker, bounded retry và backpressure.
-- [ ] Pod/node/zone placement phù hợp mục tiêu HA.
-- [ ] Đã phân tích shared gateway, DNS, auth, KMS, broker và control plane.
-- [ ] Failover stateful có replication, RTO/RPO, fencing và đủ capacity ở đích.
-- [ ] Có quy trình backup, restore và migration theo cell.
+- [ ] Each cell has measured capacity, headroom, and quotas.
+- [ ] Workers, queues, DB pools, and caches isolated to match SLOs.
+- [ ] Timeouts, circuit breakers, bounded retries, and backpressure configured.
+- [ ] Pod/node/zone placement aligns with HA goals.
+- [ ] Shared gateways, DNS, auth, KMS, brokers, and control planes analyzed.
+- [ ] Stateful failover covers replication, RTO/RPO, fencing, and target headroom.
+- [ ] Per-cell backup, restore, and migration procedures exist.
 
-### SLO, kiểm thử, triển khai
+### SLOs, Testing, Deployment
 
-- [ ] Có global SLO và per-cell/per-cohort SLO cho phần cần giám sát.
-- [ ] Metric theo cellId gồm throughput, error, p95/p99 và saturation.
-- [ ] Có alert và runbook cho local/correlated outage.
-- [ ] Canary và rollout có wave, điều kiện dừng và rollback.
-- [ ] Có thử lỗi Pod, DB, broker, directory và một số shared dependency.
-- [ ] Bài thử xác nhận các cell không bị inject vẫn giữ mức phục vụ yêu cầu.
-- [ ] Có inventory app version/digest, schema và tenant placement.
-- [ ] Chi phí thêm cell đã được so với lợi ích về blast radius và SLO.
-- [ ] Kết quả diễn tập và postmortem được dùng để cải thiện ranh giới.
+- [ ] Global SLOs and per-cell/cohort SLOs defined where monitoring is needed.
+- [ ] Per-`cellId` metrics track throughput, errors, p95/p99, and saturation.
+- [ ] Alerts and runbooks handle both local and correlated outages.
+- [ ] Canaries and rollouts use waves, halt gates, and rollbacks.
+- [ ] Tested failures of Pods, DBs, brokers, directory, and key shared dependencies.
+- [ ] Tests verify uninjected cells maintain required service levels.
+- [ ] Inventory tracks app versions/digests, schemas, and tenant placements.
+- [ ] Added cell cost weighed against blast radius and SLO benefits.
+- [ ] Drill findings and postmortems feed back into boundary improvements.
 
-## 27. Kết luận
+## 27. Conclusion
 
-**Phân vùng** xác định dữ liệu hoặc công việc được chia và định tuyến thế nào. **Cell-based architecture** tổ chức các tài nguyên cần thiết thành đơn vị phục vụ tương đối độc lập, giúp giới hạn số khách hàng chịu tác động nếu một nhóm lỗi. Trong Microservices, hiệu quả của hai cách này phụ thuộc vào ranh giới **thực tế** của database, broker, cache, routing, shared dependencies và quy trình vận hành.
+**Partitioning** defines how data or work is split and routed. **Cell-based architecture** packages required resources into relatively independent serving units, limiting how many customers suffer when a group fails. In Microservices, their effectiveness depends on **actual** boundaries across databases, brokers, caches, routing, shared dependencies, and operational practices.
 
-Một hệ thống có nhiều cell vẫn có thể sập toàn cục nếu dùng chung một gateway lỗi, config sai được đẩy đồng loạt hoặc failover dữ liệu không an toàn. Do vậy, cần đo blast radius, chọn khóa phân vùng có cơ sở, quản lý placement, áp bulkhead/quota, triển khai theo wave và kiểm chứng qua fault injection.
+Even a multi-cell system can suffer a global outage if a shared gateway fails, bad configs roll out everywhere simultaneously, or stateful failover corrupts data. Measure blast radius, pick well-grounded partition keys, manage placements, enforce bulkheads/quotas, deploy in waves, and verify via fault injection.
 
-Hướng làm bền vững là **vẽ ranh giới lỗi → đo tải và SLO → chia partition/cell hợp lý → kiểm soát nguồn tài nguyên chung → thử sự cố và khả năng khôi phục → cải tiến theo bằng chứng vận hành**. Khi đó, cell và partition mới trở thành cơ chế giúp hệ thống chịu lỗi cục bộ mà không kéo theo toàn bộ nền tảng.
+The durable approach is **map failure boundaries → measure load and SLOs → partition/cell thoughtfully → govern shared resources → test failures and recovery → refine from operational evidence**. Only then do cells and partitions contain local failures without bringing down the whole platform.

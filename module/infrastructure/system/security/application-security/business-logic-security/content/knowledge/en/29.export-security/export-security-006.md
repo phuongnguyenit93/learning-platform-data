@@ -1,71 +1,71 @@
-# Export retention — Quản lý thời hạn lưu giữ bản xuất dữ liệu
+# Export retention — Managing exported data retention periods
 
-## 1. Export là một bản sao cần có vòng đời riêng
+## 1. An export is a copy that requires its own lifecycle
 
-Trong chương **Export Security** của Business Logic Security, export retention là tập quy tắc xác định bản xuất dữ liệu được lưu ở đâu, tồn tại bao lâu, khi nào không còn được truy cập và làm thế nào xác minh việc dọn bỏ những bản sao thuộc phạm vi quản lý.
+In the **Export Security** chapter of Business Logic Security, export retention is the set of rules determining where exported data is stored, how long it exists, when it is no longer accessible, and how to verify the purge of copies within managed scope.
 
-Một file CSV, XLSX hoặc PDF xuất từ hệ thống thường tập hợp nhiều đối tượng và field trong một nơi. Quyền xem dữ liệu nguồn có thể thay đổi sau khi file được tạo, trong khi file vẫn còn ở object storage, thư mục tạm hoặc một URL tải đã phát hành. Vì vậy, xóa một dòng job trong database hoặc ẩn nút Download chưa đủ thực hiện retention.
+A CSV, XLSX, or PDF file exported from a system often aggregates many objects and fields into a single place. Permissions to view source data can change after the file is created, while the file still sits in object storage, temporary directories, or an already-issued download URL. Therefore, deleting a job row in the database or hiding the Download button is not enough to enforce retention.
 
-Trong phạm vi module này, retention phải giữ các invariant nghiệp vụ:
+Within this module's scope, retention must preserve these business invariants:
 
-- Người dùng chỉ được tải export còn trong thời hạn và đúng phạm vi quyền.
-- Retry, tải lại hoặc thăm trang trạng thái không tự gia hạn bản xuất.
-- Worker không được công bố lại export đã hết hạn, bị thu hồi hoặc đã hủy.
-- Quá trình xóa đúng artifact của đúng tenant/job, không tác động dữ liệu nguồn hoặc file của job khác.
-- Hệ thống không báo “đã xóa toàn bộ” khi vẫn còn những bản sao trong phạm vi cần xử lý.
+- Users can only download exports that are within their retention period and within proper permission scope.
+- Retries, re-downloads, or polling the status page do not automatically extend the export.
+- Workers must not republish exports that have expired, been revoked, or been cancelled.
+- Deletion targets the exact artifacts of the exact tenant/job without affecting source data or another job's files.
+- The system does not report "everything deleted" while copies remain within scope needing handling.
 
-Mục tiêu là thiết kế vòng đời có thể thực thi và kiểm chứng, thay vì chỉ gắn một field `expiresAt` lên response.
+The goal is to design an enforceable, verifiable lifecycle rather than merely attaching an `expiresAt` field to responses.
 
-## 2. Phân biệt các mốc thời gian và phạm vi lưu giữ
+## 2. Distinguish retention milestones and scopes
 
-### 2.1. Hết quyền tải khác với đã xóa payload
+### 2.1. Download expiration differs from payload deletion
 
-| Khái niệm | Ý nghĩa | Bằng chứng cần có |
+| Concept | Meaning | Required evidence |
 | --- | --- | --- |
-| Thời hạn truy cập | Đến thời điểm nào hệ thống còn chấp nhận yêu cầu tải mới | Gate kiểm tra thời gian và quyền ở đường tải |
-| Hạn dọn payload đang hoạt động | Khi nào phải loại bỏ file ở kho phục vụ và nơi tạm liên quan | Kết quả xóa/đối soát artifact theo phạm vi |
-| Thời hạn backup/bản sao khác | Bao lâu bản sao còn nằm trong hệ thống dự phòng hoặc lưu trữ riêng | Policy và cơ chế hết hạn/khôi phục tương ứng |
-| Thời hạn metadata/audit | Giữ thông tin nào về job và quá trình xóa, trong bao lâu | Dữ liệu tối thiểu, quyền truy cập và lịch dọn riêng |
+| Access deadline | Until when the system still accepts new download requests | Time and permission check gate on the download path |
+| Active payload purge deadline | When the file must be removed from serving storage and related temp locations | Scoped artifact deletion/reconciliation results |
+| Backup/other copy retention | How long copies remain in backup systems or separate archives | Corresponding expiration/restoration policy and mechanisms |
+| Metadata/audit retention | Which job and deletion records are kept, and for how long | Minimal data, access controls, and separate purge schedule |
 
-Một export hết quyền tải có thể đang chờ dọn. Một object không còn xuất hiện ở URL thông thường có thể vẫn có version cũ. Một metadata job còn tồn tại không có nghĩa phải giữ nguyên payload.
+An export whose download access has expired may still be waiting for purge. An object no longer appearing at a normal URL may still have old versions. Retaining job metadata does not mean keeping the raw payload intact.
 
-Không dùng cùng một nhãn mơ hồ `DELETED` để che tất cả những trạng thái này. Nếu chỉ xác minh đã dọn active storage, ghi rõ phạm vi đó.
+Do not use a single vague `DELETED` label to mask all of these states. If only active storage cleanup has been verified, state that exact scope.
 
-### 2.2. Policy do server xác định
+### 2.2. Server-determined policies
 
-Thời hạn có thể phụ thuộc loại export, độ nhạy cảm, mục đích sử dụng và chính sách tổ chức. Client có thể chọn một loại báo cáo được cấp quyền nhưng không tự quyết định giữ dữ liệu vô hạn bằng `retentionDays`, `expiresAt` hoặc tag object tự khai.
+Retention periods may depend on export type, sensitivity, usage purpose, and organizational policy. Clients can choose an authorized report type, but must not decide to keep data indefinitely via self-asserted `retentionDays`, `expiresAt`, or object tags.
 
-Các con số trong bài chỉ phục vụ thiết kế kỹ thuật minh họa, không phải thời hạn áp dụng chung cho dữ liệu thật. Bản xuất tiện dụng và hồ sơ nghiệp vụ gốc có thể có vòng đời khác nhau; xóa export không đồng nghĩa xóa chứng từ hay dữ liệu nguồn.
+Numbers in this lesson are solely for technical design illustration, not general retention periods for real data. Convenience exports and original business records may have separate lifecycles; deleting an export does not mean deleting vouchers or source data.
 
-### 2.3. Lập danh mục mọi bản sao được tạo
+### 2.3. Inventory every copy created
 
-Một job có thể tạo nhiều artifact:
+A job can create multiple artifacts:
 
 ```text
-file cuối dùng để tải
-file staging trước khi publish
-file tạm và dữ liệu spill trên worker
-các chunk trung gian hoặc file nén
-multipart upload chưa hoàn tất
-version cũ và replica ở object storage
-cache phân phối nếu có
-bản sao trong backup hoặc snapshot hạ tầng
-metadata, log và thông tin chẩn đoán liên quan
+final file used for download
+staging file prior to publication
+temporary files and spill data on workers
+intermediate chunks or compressed files
+incomplete multipart uploads
+old versions and replicas in object storage
+distribution caches if any
+copies in backups or infrastructure snapshots
+related metadata, logs, and diagnostics
 ```
 
-Nếu không biết mình đã tạo những bản sao nào, hệ thống khó chứng minh retention được thực hiện. Danh mục này cũng giúp tránh việc giữ lại một file tạm chứa đầy đủ dữ liệu sau khi file cuối đã được xóa.
+Without knowing which copies were created, the system can hardly prove retention was enforced. This inventory also prevents leaving behind a temporary file containing full data after the final file was deleted.
 
-## 3. Chọn deadline cố định, không trượt theo hoạt động
+## 3. Choose fixed deadlines, not sliding activity windows
 
-### 3.1. Định nghĩa rõ mốc bắt đầu
+### 3.1. Clearly define the start milestone
 
-Một policy minh họa cho bản xuất nội bộ:
+An illustrative policy for internal exports:
 
 ```text
-requestedAt: lúc server chấp nhận job
-firstReadyAt: lần đầu job được publish thành công
-availability: 24 giờ tính từ firstReadyAt
-maximumJobLifetime: 48 giờ tính từ requestedAt
+requestedAt: when the server accepted the job
+firstReadyAt: the first time the job was successfully published
+availability: 24 hours from firstReadyAt
+maximumJobLifetime: 48 hours from requestedAt
 
 accessExpiresAt = min(
   firstReadyAt + availability,
@@ -73,31 +73,31 @@ accessExpiresAt = min(
 )
 ```
 
-Mốc giới hạn toàn job ngăn một job chậm hoặc bị retry liên tục tồn tại không giới hạn trước khi publish. Nếu worker hoàn thành sau giới hạn đó, không công bố file như một export mới còn đầy đủ thời gian tải; xử lý nó theo nhánh hết hạn và dọn staging.
+The total job lifetime limit prevents a slow or repeatedly retried job from existing indefinitely before publication. If a worker finishes past that limit, do not publish the file as a fresh export with a full download window; route it to expiration handling and clean up staging.
 
-### 3.2. Không lấy `updatedAt` làm thời điểm gia hạn ngầm
+### 3.2. Do not treat `updatedAt` as an implicit extension
 
-Các thao tác sau không được làm deadline tự chạy xa hơn trong hợp đồng này:
+The following actions must not push the deadline further out under this contract:
 
-- Người dùng mở trang tiến độ.
-- Gửi lại request cùng idempotency key.
-- Worker báo heartbeat hoặc nhận lại message.
-- Tải lại file hoặc xin lại URL tải.
-- Cleanup retry sau lỗi lưu trữ.
+- User opening the progress page.
+- Resending a request with the same idempotency key.
+- Worker sending heartbeats or redelivering a message.
+- Re-downloading the file or requesting a new download URL.
+- Cleanup retries after storage errors.
 
-`firstReadyAt` và deadline được ghi nhận theo một chuyển trạng thái có kiểm soát. Không gán lại chúng bằng thời điểm hiện tại mỗi lần consumer xử lý message READY.
+`firstReadyAt` and the deadline are recorded during a controlled state transition. Do not overwrite them with the current time every time a consumer processes a READY message.
 
-Nếu sản phẩm cho phép gia hạn, đó là một operation riêng: cần quyền, lý do, giới hạn mới, kiểm tra trạng thái và audit. Không cho sửa trực tiếp `expiresAt` qua DTO cập nhật job thông thường.
+If the product permits extensions, that is a separate operation requiring permission, reason, new limits, state checks, and auditing. Never allow editing `expiresAt` directly through a routine job-update DTO.
 
-### 3.3. Thời gian phải đến từ nguồn tin cậy
+### 3.3. Time must come from a trusted source
 
-Lưu deadline dưới dạng thời điểm tuyệt đối, thống nhất cách dùng UTC/Instant. Trình duyệt có thể hiển thị theo múi giờ người dùng nhưng không quyết định thời hạn bằng đồng hồ của nó.
+Store deadlines as absolute timestamps, consistently using UTC/`Instant`. Browsers may display them in the user's time zone, but must not determine expiration using client clocks.
 
-Định nghĩa biên rõ ràng: trong bài, request tải mới chỉ hợp lệ khi `now < accessExpiresAt`. Tại đúng thời điểm bằng deadline, export đã hết quyền tải. Các service tham gia cần có cơ chế đồng hồ và độ chính xác phù hợp với cam kết đó.
+Define clear boundary semantics: in this lesson, a new download request is valid only when `now < accessExpiresAt`. At the exact deadline instant, the export's download rights have expired. Participating services need clock synchronization and precision matching that commitment.
 
-## 4. Mô hình dữ liệu và trạng thái không được mập mờ
+## 4. Unambiguous data and state models
 
-### 4.1. Metadata tối thiểu cho vòng đời
+### 4.1. Minimal lifecycle metadata
 
 ```text
 ExportJob
@@ -106,13 +106,13 @@ ExportJob
   requestedAt, firstReadyAt, accessExpiresAt
   availabilityState
   artifactManifestId, generation
-  revocationReason, cancellationState nếu có
+  revocationReason, cancellationState if any
 
 ArtifactManifest
   jobId, generation, manifestVersion
-  danh sách artifactRef do server quản lý
-  loại bản sao, vị trí, version/generation lưu trữ
-  kích thước/checksum cần thiết để nhận diện và đối soát
+  list of server-managed artifactRefs
+  copy type, location, storage version/generation
+  sizes/checksums needed for identification and reconciliation
 
 PurgeTask
   jobId, generation, manifestVersion
@@ -120,18 +120,18 @@ PurgeTask
   deleteDueAt, lastErrorCode, verifiedAt
 ```
 
-Không dùng filename hiển thị hoặc object key client gửi làm định danh duy nhất để xóa. Artifact reference cần trỏ tới đối tượng cụ thể trong kho do hệ thống quản lý.
+Never use the display filename or a client-sent object key as the sole identifier for deletion. Artifact references must point to exact system-managed objects in storage.
 
-### 4.2. Tách khả năng phục vụ khỏi tiến độ dọn bỏ
+### 4.2. Separate servability from cleanup progress
 
-Một mô hình minh họa:
+An illustrative model:
 
 ```text
 availabilityState:
   REQUESTED → RUNNING → READY
                         → EXPIRED
                         → REVOKED
-  REQUESTED/RUNNING → FAILED hoặc CANCELLED
+  REQUESTED/RUNNING → FAILED or CANCELLED
 
 purgeState:
   PENDING → IN_PROGRESS → VERIFIED
@@ -139,66 +139,66 @@ purgeState:
                        → BLOCKED
 ```
 
-Export có thể đã EXPIRED nhưng purge vẫn PENDING. Nó phải bị chặn tải ngay, không chờ trạng thái purge đổi thành VERIFIED.
+An export may already be `EXPIRED` while purge is still `PENDING`. It must be blocked from download immediately without waiting for `purgeState` to turn `VERIFIED`.
 
-READY trong database cũng chưa đủ cho phép tải: nếu đồng hồ đã qua deadline nhưng sweeper chưa cập nhật EXPIRED, gate vẫn phải từ chối. Cách kiểm tra theo thời gian giúp tính đúng không phụ thuộc lịch chạy cleanup.
+`READY` in the database is also insufficient to allow downloading: if the clock has passed the deadline before a sweeper marks `EXPIRED`, the gate must still reject. Time-based checks ensure correctness independent of cleanup schedules.
 
-### 4.3. Không xóa metadata quá sớm
+### 4.3. Do not delete metadata too early
 
-Nếu xóa job trước khi dọn object, worker có thể mất danh sách những gì phải xóa. Nếu xóa dấu vết hết hạn trước khi những message cũ hoặc backup cũ không còn khả năng quay lại, export có thể bị công bố lại ngoài ý muốn.
+Deleting the job before cleaning up objects can leave workers without a list of what to delete. Deleting expiration records while old messages or old backups can still reappear risks unintentionally republishing the export.
 
-Giữ metadata/tombstone tối thiểu đủ để điều phối và chứng minh trong thời hạn đã chọn. Tombstone vẫn có thể chứa thông tin định danh, nên nó cũng cần quyền truy cập và retention riêng; không mặc nhiên giữ mọi chi tiết vĩnh viễn.
+Keep minimal metadata/tombstones long enough to coordinate and prove enforcement within the chosen period. Tombstones can still contain identifying details, so they also need their own access controls and retention; do not blindly keep every detail forever.
 
-## 5. Chặn truy cập độc lập với tác vụ xóa
+## 5. Block access independently of deletion jobs
 
-### 5.1. Đường tải phải xét quyền và deadline
+### 5.1. Download path must check permissions and deadline
 
-Một request tải mới cần thỏa các điều kiện phù hợp:
+A new download request must satisfy the appropriate conditions:
 
 ```text
-actor đã được xác thực
-AND đúng tenant/job hoặc có quyền chia sẻ được cấp rõ
-AND còn quyền tải loại dữ liệu của export theo policy
-AND job đang có artifact READY hợp lệ
-AND không bị thu hồi/hủy theo trạng thái áp dụng
-AND thời điểm quyết định < accessExpiresAt
+actor is authenticated
+AND matches tenant/job or holds explicitly granted sharing permission
+AND still has permission to download the export's data type per policy
+AND job has a valid READY artifact
+AND is not revoked/cancelled under applicable state
+AND decision time < accessExpiresAt
 ```
 
-Quyền submit job không tự là quyền tải file mãi mãi. Khi phạm vi quyền đối tượng hoặc field đã đổi, hệ thống cần áp dụng chính sách đã công bố: xét quyền hiện hành, thu hồi export hoặc quyền đọc snapshot lịch sử riêng. Một bản sao chứa dữ liệu cũ không tự mang theo quyền đọc vĩnh viễn.
+Permission to submit a job is not perpetual permission to download the file. When object or field permission scope changes, the system must enforce its published policy: evaluate current permissions, revoke exports, or apply separate historical-snapshot read permissions. A copy holding older data does not carry eternal read rights.
 
-Kiểm tra cả các đường download, preview, HEAD, Range/resume và tải lại theo thiết kế thực tế. Ẩn nút trên UI không chặn được URL đã biết.
+Enforce checks across download, preview, `HEAD`, `Range`/resume, and re-download paths per actual design. Hiding a UI button does not block a known URL.
 
-### 5.2. Chọn rõ cách xử lý stream đang chạy
+### 5.2. Explicitly decide how to handle active streams
 
-Trong hợp đồng minh họa, hệ thống xét điều kiện ngay trước khi chấp nhận một lần tải; stream đã được chấp nhận trước deadline có thể hoàn tất. Một request resume mới sau deadline phải được xét lại và bị từ chối.
+In the illustrative contract, the system evaluates conditions right before accepting a download initiation; a stream already accepted before the deadline may finish. A new resume request after the deadline must be re-evaluated and rejected.
 
-Nếu sản phẩm yêu cầu ngắt stream tại deadline hoặc khi thu hồi, cần một cơ chế truyền tải thực sự hỗ trợ và test riêng. Không suy ra khả năng đó từ việc xóa metadata hoặc hết hạn URL. Dữ liệu người dùng đã tải hợp lệ về thiết bị của họ không thể bị thu hồi từ xa chỉ bằng xóa file trên server.
+If the product requires terminating streams at the deadline or upon revocation, it needs a transport mechanism that genuinely supports it and dedicated tests. Do not infer such capability from deleting metadata or expiring URLs. Data a user already validly downloaded to their device cannot be remotely recalled simply by deleting server files.
 
-### 5.3. Presigned URL có vòng đời riêng
+### 5.3. Presigned URLs have a separate lifecycle
 
-Với đường tải trực tiếp qua URL ký, deadline của khả năng tải phải được giới hạn bởi các mốc liên quan:
+For direct downloads via signed URLs, download capability deadlines must be bounded by the relevant milestones:
 
 ```text
 URL expiry <= min(
   accessExpiresAt,
-  now + giới hạn thời gian link của server,
-  thời hạn credential/khả năng ký tương ứng
+  now + server link lifetime cap,
+  corresponding signing credential lifetime
 )
 ```
 
-Cần tính đúng độ chính xác mà provider hỗ trợ; không làm tròn lên khiến link vượt deadline. Không phát hành link có thời gian sử dụng không còn dương.
+Compute using the precision supported by the provider; do not round up and push the link past the deadline. Never issue links with non-positive remaining lifetime.
 
-Amazon S3 mô tả presigned URL là bearer capability, chịu giới hạn của credential; S3 kiểm tra hết hạn khi nhận request và một download bắt đầu trước lúc hết hạn có thể tiếp tục sau đó. Xem [Amazon S3 — Using presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
+Amazon S3 describes presigned URLs as bearer capabilities bounded by signing credentials; S3 checks expiration upon receiving the request, and a download started before expiration can continue afterward. See [Amazon S3 — Using presigned URLs](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html).
 
-Khi đã phát URL trực tiếp, việc thay quyền trong ứng dụng không tự làm mọi request storage quay qua policy của ứng dụng. Nếu cần xét quyền hiện hành ở từng request, cân nhắc gateway tải có xác thực hoặc cơ chế thu hồi được thiết kế phù hợp. Đừng hứa thu hồi tức thời chỉ vì link có TTL ngắn.
+Once a direct URL is issued, changing permissions in the application does not force every storage request back through application policy. If current permissions must be checked on every request, consider an authenticated download gateway or a suitably designed revocation mechanism. Do not promise instant revocation merely because links have short TTLs.
 
-Không ghi URL ký đầy đủ vào log hoặc công bố lại qua metadata công khai. Cache phân phối cũng cần giữ đúng giới hạn truy cập, thay vì phục vụ bản sao đã cache sau khi ứng dụng từ chối tải mới.
+Never log full signed URLs or expose them via public metadata. Distribution caches must also preserve access limits instead of serving cached copies after the application denies new downloads.
 
-## 6. Minh họa Java: deadline cố định và gate tải
+## 6. Java illustration: fixed deadline and download gate
 
-### 6.1. Tính deadline từ policy phía server
+### 6.1. Compute deadlines from server-side policy
 
-Ví dụ dùng `Instant` và `Duration`; các giá trị policy được quản lý bởi ứng dụng:
+Example using `Instant` and `Duration`; policy values are managed by the application:
 
 ```java
 public record ExportRetentionPolicy(
@@ -228,15 +228,15 @@ public Instant accessDeadline(
 }
 ```
 
-Luồng publish chỉ tiếp tục nếu thời điểm publish vẫn nằm trước deadline tính được và chuyển trạng thái/generation còn hợp lệ. Deadline đã commit không bị tính lại từ một `firstReadyAt` mới khi retry.
+Publication continues only if the publish timestamp still falls before the computed deadline and the state/generation transition remains valid. Committed deadlines must not be recomputed from a new `firstReadyAt` on retries.
 
-### 6.2. Gate tải không phụ thuộc sweeper
+### 6.2. Download gate independent of sweepers
 
 ```java
 @Transactional(readOnly = true)
 public AuthorizedArtifact authorizeDownload(UUID jobId) {
     Actor actor = currentActor.requireActiveTenantActor();
-    ExportJob job = jobs.findInTenant(actor.tenantId(), jobId)
+    ExportJob job = exports.findInTenant(actor.tenantId(), jobId)
         .orElseThrow(ExportUnavailableException::new);
 
     authorization.requireCanDownload(actor, job);
@@ -253,154 +253,154 @@ public AuthorizedArtifact authorizeDownload(UUID jobId) {
 }
 ```
 
-`Actor`, repository, policy và các kiểu domain là thành phần cần tự hiện thực. `AuthorizedArtifact` là descriptor nội bộ cho đường tải, không phải một token công khai được phép dùng lại bất kỳ lúc nào.
+`Actor`, repositories, policy, and domain types must be implemented separately. `AuthorizedArtifact` is an internal descriptor for the download path, not a public token reusable at any time.
 
-Điều kiện áp dụng:
+Conditions of use:
 
-- Actor/tenant lấy từ context tin cậy, không lấy từ query parameter `ownerId` hoặc body của client.
-- Policy xét trạng thái thu hồi/hủy và quyền đọc nội dung phù hợp. Ví dụ không giả định quyền sở hữu job luôn đủ cho mọi loại export.
-- Thời điểm quyết định và việc bắt đầu phục vụ phải theo ranh giới tải đã định nghĩa. Không xếp descriptor vào queue nhiều giờ rồi dùng nó mà không kiểm tra lại.
-- Artifact reference cố định tới đúng generation/version, không mở một key chung mà worker khác có thể ghi đè nội dung.
-- Response lỗi không cần tiết lộ job của tenant khác tồn tại hay không. Mã HTTP cụ thể tùy hợp đồng API.
-- Transaction kiểm tra không nên bị giữ mở trong toàn bộ quá trình stream file lớn chỉ vì method có annotation; tách vòng đời truyền tải theo thiết kế phù hợp.
+- Actor/tenant come from trusted context, not client `ownerId` query parameters or request bodies.
+- Policy checks revocation/cancellation state and appropriate content read permissions. For instance, do not assume job ownership suffices for every export type.
+- Decision timing and serving initiation must obey defined download boundaries. Do not queue a descriptor for hours and reuse it without re-checking.
+- Artifact references pin to exact generations/versions, never opening a shared key whose contents another worker might overwrite.
+- Error responses should avoid disclosing whether another tenant's job exists. Exact HTTP codes depend on API contracts.
+- Verification transactions must not be held open across streaming large files just because a method carries an annotation; separate transfer lifecycles by design.
 
-Mã này bảo vệ khả năng bắt đầu tải qua ứng dụng. Nó không thực hiện xóa payload, không tự thu hồi link trực tiếp đã phát và không thay thế cơ chế kiểm soát cache.
+This code protects initiating downloads through the application. It does not delete payloads, revoke already-issued direct links, or replace cache controls.
 
-## 7. Dọn bỏ là một workflow có retry và bằng chứng
+## 7. Cleanup is a workflow with retries and evidence
 
-### 7.1. Luồng cleanup có thể thực hiện lại an toàn
+### 7.1. Safely repeatable cleanup flow
 
-Một quy trình minh họa:
+An illustrative process:
 
 ```text
-1. Chọn job/artifact tới hạn từ metadata tin cậy.
-2. Claim purge task theo generation và manifest version.
-3. Ghi nhận trạng thái không còn được phục vụ khi phù hợp; commit.
-4. Xóa các artifact chính xác trong manifest, ngoài transaction DB kéo dài.
-5. Đối soát kết quả theo phạm vi active storage đã chọn.
-6. Ghi VERIFIED bằng cập nhật có điều kiện trên đúng claim/generation.
-7. Nếu lỗi: ghi trạng thái có thể retry hoặc BLOCKED, không báo đã xóa.
+1. Select due jobs/artifacts from trusted metadata.
+2. Claim purge task by generation and manifest version.
+3. Record unservable state where appropriate; commit.
+4. Delete exact artifacts in the manifest, outside long DB transactions.
+5. Reconcile results across the chosen active storage scope.
+6. Record VERIFIED using a conditional update on the exact claim/generation.
+7. On failure: record retryable or BLOCKED state; never report deleted.
 ```
 
-Việc không còn object đúng phiên bản có thể được coi là kết quả idempotent thành công khi đã kiểm chứng bằng quyền/nguồn quan sát phù hợp. Lỗi permission, timeout hoặc mất kết nối không được tự quy thành “chắc là đã xóa”.
+Absence of the exact object version can count as an idempotent success once verified with sufficient permissions/observation sources. Permission errors, timeouts, or dropped connections must not be assumed to mean "probably deleted".
 
-Một worker chết sau khi xóa object nhưng trước cập nhật metadata cần có thể nhận lại task và đối soát, thay vì tạo lại file để hoàn tất job.
+A worker crashing after deleting an object but before updating metadata must be able to re-claim the task and reconcile, rather than regenerating the file to complete the job.
 
-### 7.2. Không xóa theo đường dẫn do client điều khiển
+### 7.2. Never delete by client-controlled paths
 
-Cleanup chỉ làm việc trong namespace/kho được quản lý, dựa trên artifact ID và mapping phía server. Với file local, cần xác minh đường dẫn thực nằm trong vùng export được chỉ định và xử lý an toàn quan hệ đường dẫn theo hệ thống đang dùng.
+Cleanup operates strictly within managed namespaces/buckets using server-side artifact IDs and mappings. For local files, verify the resolved canonical path lies within the designated export area and handle path semantics safely for the host OS.
 
-Không dùng filename người dùng chọn, đường dẫn tương đối chưa kiểm chứng hoặc một prefix quá rộng làm mục tiêu xóa. Một job tenant A không được khiến cleanup xóa file của tenant B hoặc dữ liệu nguồn.
+Never target user-chosen filenames, unverified relative paths, or overly broad prefixes for deletion. A tenant A job must never cause cleanup to delete tenant B's files or source data.
 
-### 7.3. Chống worker cũ và file xuất hiện lại
+### 7.3. Guard against stale workers and reappearing files
 
-Các race cần xử lý:
+Races to handle:
 
-- Cleanup chọn generation G1 nhưng worker mới đã tạo G2.
-- Worker G1 upload xong sau khi job bị hủy hoặc hết hạn.
-- Một message READY cũ chạy sau khi purge đã được xác minh.
-- Upload thành công nhưng worker chết trước khi đăng ký artifact vào metadata.
+- Cleanup selects generation G1 while a new worker already created G2.
+- Worker G1 finishes uploading after the job was cancelled or expired.
+- An old `READY` message runs after purge was already verified.
+- Upload succeeds, yet the worker crashes before registering the artifact in metadata.
 
-Dùng key/namespace riêng theo job và generation, chuyển trạng thái có điều kiện, lease/fencing phù hợp và tombstone để ngăn publish muộn. Chỉ một fencing token nằm trong log không ngăn được ghi file ngoài database; tài nguyên/đường publish cần thực thi kiểm tra tương ứng.
+Use dedicated keys/namespaces per job and generation, conditional state transitions, appropriate leases/fencing, and tombstones to block late publication. A fencing token sitting solely in logs does not stop file writes outside the database; resources/publication paths must enforce corresponding checks.
 
-Manifest và cơ chế phát hiện orphan phải bao phủ khoảng trống giữa ghi object và cập nhật metadata. Có thể đăng ký ý định tạo artifact trước, dùng metadata/tag do server kiểm soát và inventory đối soát những artifact không được job hợp lệ tham chiếu.
+Manifests and orphan detection must cover the gap between object write and metadata update. You can pre-register artifact creation intent, attach server-controlled metadata/tags, and run inventory reconciliation for artifacts not referenced by valid jobs.
 
-Không coi một lần kiểm tra “không còn file” là bảo đảm vĩnh viễn nếu worker cũ vẫn có thể tái tạo cùng vị trí. Cần đóng đường ghi/publish muộn hoặc tiếp tục dọn orphan theo cam kết.
+Never treat a single "file absent" check as a permanent guarantee if stale workers can recreate the same location. Close late write/publish paths or continue orphan cleanup per guarantees.
 
-## 8. Object storage: lifecycle, version và multipart
+## 8. Object storage: lifecycle, versioning, and multipart
 
-### 8.1. Lifecycle là lớp hỗ trợ, không phải đồng hồ authorization
+### 8.1. Storage lifecycle is a helper layer, not the authorization clock
 
-Object storage có thể hỗ trợ tự động hết hạn. Tuy nhiên, deadline truy cập của ứng dụng không nên phụ thuộc việc tác vụ storage đã thực sự chạy hay chưa.
+Object storage may support automatic expiration. However, application access deadlines must not rely on whether storage tasks have physically executed yet.
 
-AWS mô tả S3 Lifecycle xử lý expiration bất đồng bộ và không bảo đảm thời điểm hoàn tất chính xác. Xem [Amazon S3 — Lifecycle configuration considerations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/how-to-set-lifecycle-configuration-intro.html).
+AWS notes that S3 Lifecycle processes expiration asynchronously without guaranteeing exact completion timing. See [Amazon S3 — Lifecycle configuration considerations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/how-to-set-lifecycle-configuration-intro.html).
 
-Do đó, có thể phối hợp lifecycle với worker dọn chủ động và đối soát. Nếu có yêu cầu dọn trước một deadline cụ thể, cần thiết kế khả năng đáp ứng/quan sát riêng, không chỉ trỏ vào rule cấu hình.
+Therefore, pair lifecycle rules with active cleanup workers and reconciliation. If cleanup is required before a specific deadline, design dedicated capability/observability instead of pointing only at a configuration rule.
 
-### 8.2. Delete marker không phải mọi byte đã biến mất
+### 8.2. Delete markers do not mean all bytes vanished
 
-Trong bucket có versioning, expiration hoặc một thao tác xóa thông thường có thể tạo delete marker, còn phiên bản dữ liệu cũ trở thành noncurrent. AWS mô tả riêng việc xóa current và noncurrent version tại [Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html).
+In versioned buckets, expiration or standard deletes can create delete markers while prior data versions become noncurrent. AWS separately documents deleting current and noncurrent versions in [Deleting object versions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/DeletingObjectVersions.html).
 
-Manifest/purge policy cần biết có versioning không, version nào đã được tạo, replica nào thuộc phạm vi và cách xử lý noncurrent version. Kiểm tra GET không chỉ định version trả không thấy file chưa chứng minh một version cụ thể không còn đọc được.
+Manifest/purge policies must know whether versioning is enabled, which versions were created, which replicas are in scope, and how to handle noncurrent versions. Seeing `GET` without a version ID return not found does not prove a specific version is unreadable.
 
-Không chỉ kiểm tra `HEAD key` hiện hành nếu hệ thống từng phát URL trỏ version cũ. Cần bằng chứng phù hợp cho từng version/đích nằm trong phạm vi dọn, với quyền kiểm tra đáng tin cậy.
+Do not check only `HEAD key` on current versions if the system previously issued URLs pointing to older versions. Gather proper evidence for each version/target within cleanup scope using trusted inspection permissions.
 
-### 8.3. Multipart và file tạm có vòng đời riêng
+### 8.3. Multipart uploads and temporary files have separate lifecycles
 
-Một multipart upload chưa hoàn tất không phải object cuối đã publish. S3 có hành động `AbortIncompleteMultipartUpload` để dọn các phần upload chưa hoàn tất; nó không xóa các object đã hoàn tất. Xem [Amazon S3 — Deleting incomplete multipart uploads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html).
+An incomplete multipart upload is not a published final object. S3 provides `AbortIncompleteMultipartUpload` to clean up incomplete parts; it does not delete completed objects. See [Amazon S3 — Deleting incomplete multipart uploads](https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpu-abort-incomplete-mpu-lifecycle-config.html).
 
-Tương tự, worker có thể để lại chunk local, file nén tạm hoặc spill khi crash. Đặt thời hạn và cơ chế dọn phù hợp cho từng loại, gắn chúng với job/attempt khi có thể. Không chờ job READY mới bắt đầu theo dõi những bản sao này.
+Similarly, workers can leave local chunks, temporary archives, or spill files behind on crash. Set appropriate lifetimes and cleanup mechanisms for each type, tying them to job/attempt where possible. Do not wait for a job to become `READY` before tracking these copies.
 
-### 8.4. Khi storage khóa giữ lại dữ liệu
+### 8.4. When storage locks retain data
 
-Một artifact có thể bị cơ chế retention lock hoặc hold ngăn xóa. Chẳng hạn S3 Object Lock bảo vệ object version khỏi bị xóa/ghi đè theo chế độ được cấu hình; xem [Amazon S3 — Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html).
+An artifact may be blocked from deletion by a retention lock or legal hold. For example, S3 Object Lock protects object versions from deletion or overwriting per configured mode; see [Amazon S3 — Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html).
 
-Ứng dụng cần thể hiện BLOCKED và lý do phù hợp, tiếp tục chặn tải theo policy và chuyển việc xử lý tới vai trò quản trị có thẩm quyền. Không báo purge VERIFIED, không tự gỡ khóa và không âm thầm kéo dài quyền download vì payload chưa thể xóa.
+The application must show `BLOCKED` with an appropriate reason, continue blocking downloads per policy, and escalate to an authorized administrative role. Never falsely report purge `VERIFIED`, never auto-remove locks, and never silently extend download rights just because payloads cannot yet be deleted.
 
-## 9. Backup, replica và phục hồi không được làm sống lại export
+## 9. Backups, replicas, and recovery must not resurrect exports
 
-### 9.1. Xác định retention theo từng bản sao
+### 9.1. Define retention per copy
 
-Backup có thể giữ dữ liệu lâu hơn kho phục vụ. Nếu điều đó thuộc thiết kế được chấp thuận, phải ghi rõ phạm vi, quyền đọc/khôi phục, thời điểm hết hạn và trạng thái dọn. Không dùng câu “đã xóa toàn bộ” để mô tả việc chỉ xóa bản đang phục vụ.
+Backups may retain data longer than active serving storage. If that is part of an approved design, clearly document scope, read/restore permissions, expiration, and cleanup state. Never use "fully deleted" to describe deleting only the active serving copy.
 
-Mã hóa giúp bảo vệ dữ liệu lưu trữ nhưng không tự thực hiện deadline truy cập hoặc chứng minh mọi bản sao đã bị xóa. Checksum giúp nhận diện/đối soát artifact, không phải bằng chứng xóa.
+Encryption protects stored data, yet does not enforce access deadlines or prove all copies were deleted. Checksums identify/reconcile artifacts, not serve as proof of deletion.
 
-### 9.2. Tombstone và policy hiện hành phải sống qua restore
+### 9.2. Tombstones and current policies must survive restores
 
-Một backup cũ có thể chứa job READY và deadline chưa được cập nhật trạng thái EXPIRED. Khi restore:
+An old backup may contain `READY` jobs whose deadlines have not yet been flipped to `EXPIRED`. Upon restore:
 
-- Gate tải vẫn kiểm tra thời gian hiện tại, không chỉ nhìn trạng thái trong backup.
-- Áp dụng lại những tombstone/thu hồi có thẩm quyền mà bản restore chưa chứa.
-- Không khôi phục đường public hoặc cache như một khả năng tải mới không kiểm tra quyền.
-- Worker nhận message cũ vẫn bị kiểm tra generation, trạng thái và deadline.
-- Dữ liệu phục hồi dùng để đối soát không tự được công bố thành export cho người dùng.
+- The download gate still checks current time, not just the state stored in the backup.
+- Re-apply authoritative tombstones/revocations missing from the restored backup.
+- Never restore public paths or caches as unauthenticated new download capabilities.
+- Workers receiving old messages are still checked for generation, state, and deadline.
+- Data restored for reconciliation does not automatically become published as user-facing exports.
 
-Cần giữ dấu vết vô hiệu hóa đủ lâu so với cửa sổ có thể phục hồi và tuổi message/job liên quan, hoặc có cơ chế tái dựng tương đương. Nếu dấu vết đó bị mất khi restore cùng một backup cũ, việc “có tombstone trong database” chưa giải quyết được vấn đề.
+Retain invalidation trails long enough relative to restorable backup windows and related message/job lifetimes, or provide equivalent reconstruction mechanisms. If those trails vanish when restoring an old backup, merely "having tombstones in the database" has not solved the problem.
 
-### 9.3. Tạo lại file là một yêu cầu mới có kiểm soát
+### 9.3. Re-creating a file is a new controlled request
 
-Người dùng muốn dữ liệu mới sau khi export hết hạn có thể tạo job mới nếu được cấp quyền, còn quota và nguồn dữ liệu cho phép. Job mới có policy và deadline riêng; không sửa một job EXPIRED thành READY chỉ để tái sử dụng URL cũ.
+Users wanting fresh data after an export expires may create a new job if authorized, and if quotas and source data permit. The new job receives its own policy and deadline; never flip an `EXPIRED` job back to `READY` just to reuse an old URL.
 
-Với cùng idempotency key của một yêu cầu đã hết hạn, trả trạng thái/kết quả theo hợp đồng đã định, không tự sinh payload mới và khởi động lại TTL. Nếu cho phép yêu cầu mới, định danh ý định mới phải rõ ràng và vẫn đi qua kiểm tra quyền hiện hành.
+For the same idempotency key of an expired request, return status/results per defined contract without auto-generating a new payload and resetting TTL. If a new request is allowed, the new intent identifier must be distinct and pass through current permission checks.
 
-## 10. Metadata, log và audit cũng có retention
+## 10. Metadata, logs, and audits also have retention
 
-Một job đã xóa payload có thể vẫn cần bằng chứng tối thiểu như job ID, policy version, phạm vi purge, thời điểm hoàn tất và mã lỗi. Không nhất thiết giữ nguyên filter chứa danh sách khách hàng, nội dung báo cáo hoặc URL ký để chứng minh điều đó.
+A job whose payload was deleted may still require minimal evidence such as job ID, policy version, purge scope, completion timestamps, and error codes. Keeping raw filters containing customer lists, report contents, or signed URLs is unnecessary to prove this.
 
-OWASP nhấn mạnh việc quản lý thời hạn của log cùng các bản sao/backup liên quan trong [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). Với export, hãy áp dụng một policy rõ cho metadata và dữ liệu chẩn đoán, thay vì coi log là nơi lưu miễn trừ mọi giới hạn.
+OWASP emphasizes managing log retention alongside related copies/backups in the [Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html). For exports, apply clear policies to metadata and diagnostics rather than treating logs as exempt from all limits.
 
-Audit hữu ích có thể ghi:
+Useful audit records may capture:
 
 ```text
-jobId, tenant tham chiếu, chủ thể thao tác theo policy
+jobId, tenant reference, acting subject per policy
 exportKind, policyVersion, generation, manifestVersion
-accessExpiresAt, thời điểm quyết định tải hoặc từ chối
-purgeScope, số artifact dự kiến/đã đối soát
-mã lỗi, attempt, verifiedAt, correlationId
+accessExpiresAt, timestamp of download decision or denial
+purgeScope, expected/reconciled artifact counts
+error code, attempt, verifiedAt, correlationId
 ```
 
-Giới hạn quyền đọc audit và tránh ghi nội dung nhạy cảm của export. Một hash hoặc ID liên kết vẫn có thể là thông tin cần bảo vệ theo ngữ cảnh; không tự coi chúng là dữ liệu vô danh.
+Restrict audit read access and avoid logging sensitive export contents. Even hashes or correlation IDs can be sensitive depending on context; never assume they are anonymous data.
 
-Thông tin người dùng nhìn thấy nên phân biệt “đã hết hạn tải”, “đang dọn dữ liệu” và trạng thái khác cần công bố. Không trình bày thất bại storage như thể file còn được gia hạn sử dụng.
+User-facing messages should distinguish "download expired", "cleaning up data", and other publishable states. Do not present storage failures as though the file's usage window was extended.
 
-## 11. Kiểm thử deadline, retry và tác động thực tế
+## 11. Testing deadlines, retries, and real side effects
 
-### 11.1. Dùng clock điều khiển được
+### 11.1. Use a controllable clock
 
-Không chờ 24 giờ hoặc dùng sleep để kiểm tra hết hạn. Inject `Clock` và dùng clock cố định hoặc `MutableClock` do test harness hiện thực.
+Do not wait 24 hours or use sleep calls to test expiration. Inject `Clock` and use a fixed clock or `MutableClock` implemented by the test harness.
 
-Ba mốc quan trọng:
+Three key milestones:
 
 ```text
 T = accessExpiresAt
-T - epsilon: cho tải nếu các điều kiện khác hợp lệ
-T: từ chối request tải mới
-T + epsilon: tiếp tục từ chối, dù cleanup chưa chạy
+T - epsilon: download allowed if other conditions hold
+T: new download request denied
+T + epsilon: remains denied even before cleanup runs
 ```
 
-Epsilon phải phù hợp độ chính xác của tầng đang test. Với signed URL hoặc database cắt độ chính xác tới giây, test cả quá trình chuyển đổi để không làm tròn theo hướng kéo dài thời hạn.
+Epsilon must match the precision of the layer under test. For signed URLs or databases truncating to seconds, test boundary transitions so rounding never extends expiration.
 
-Một ca quan trọng:
+An important case:
 
 ```java
 @Test
@@ -415,89 +415,89 @@ void expiredPayloadIsDeniedEvenBeforeCleanupRuns() {
 }
 ```
 
-`clock`, fixture và probe ở đây là thành phần test. Ca này chứng minh gate không phụ thuộc việc file đã bị xóa; cần actor/context hợp lệ và positive control trước deadline để tránh ca âm giả.
+`clock`, fixtures, and probes here are test harness components. This case proves the gate does not depend on file deletion; include a valid actor/context and a pre-deadline positive control to prevent false negatives.
 
-### 11.2. Ma trận tình huống tấn công logic
+### 11.2. Logic attack scenario matrix
 
-| Tình huống | Cách kích hoạt | Oracle |
+| Scenario | Trigger | Oracle |
 | --- | --- | --- |
-| Sliding TTL | Mở tiến độ, tải lại, retry cùng yêu cầu | Deadline đã ghi không thay đổi |
-| Client tự gia hạn | Gửi retention/expiresAt ngoài hợp đồng | Không làm rộng thời hạn hoặc quyền |
-| READY quá muộn | Worker hoàn tất sau maximumJobLifetime | Không publish khả năng tải mới |
-| Sweeper trễ | Giữ payload tồn tại sau accessExpiresAt | Request mới vẫn bị chặn |
-| Link cũ | Dùng URL đã phát qua deadline/thu hồi theo mô hình | Không vượt cam kết truy cập đã chọn |
-| Resume | Bắt đầu lại sau deadline | Được xét như request mới theo hợp đồng |
-| Khác tenant | Dùng jobId hoặc artifactRef tenant khác | Không tải, không xóa nhầm |
-| Retry cleanup | Xóa thành công rồi mất phản hồi/worker chết | Đối soát an toàn, không tạo lại payload |
-| Version cũ | Tạo delete marker nhưng giữ noncurrent version | Không báo đã dọn toàn phạm vi khi version còn |
-| Upload dở | Worker chết trong multipart/staging | Các phần dở được theo dõi và dọn |
-| Publish muộn | Worker cũ hoàn thành sau cancel/expire | Bị chặn publish, artifact orphan được xử lý |
-| Generation thay đổi | Cleanup G1 chạy khi G2 tồn tại | Không xóa nhầm G2; metadata cập nhật có điều kiện |
-| Storage từ chối xóa | Permission lỗi hoặc retention lock | RETRY/BLOCKED đúng loại, không VERIFIED giả |
-| Restore backup | Khôi phục job READY cũ sau khi đã hết hạn | Không sống lại quyền tải hoặc republish |
-| Metadata cleanup | Dọn job trước khi purge payload xong | Test phát hiện mất khả năng truy vết/dọn artifact |
+| Sliding TTL | Open progress, re-download, retry same request | Recorded deadline remains unchanged |
+| Client self-extension | Send non-contract retention/expiresAt | Does not extend duration or permissions |
+| Too-late READY | Worker completes past maximumJobLifetime | Does not publish new download capability |
+| Delayed sweeper | Keep payload present past accessExpiresAt | New requests still blocked |
+| Stale link | Use issued URL past deadline/revocation per model | Does not exceed chosen access guarantee |
+| Resume | Restart download after deadline | Evaluated as a new request per contract |
+| Cross-tenant | Use another tenant's jobId or artifactRef | Neither downloads nor deletes mistakenly |
+| Cleanup retry | Delete succeeds then response lost / worker crashes | Safe reconciliation; does not recreate payload |
+| Old versions | Create delete marker while keeping noncurrent version | Does not report full scope purged while version remains |
+| Incomplete upload | Worker crashes during multipart/staging | Incomplete parts tracked and cleaned |
+| Late publish | Stale worker finishes after cancel/expire | Blocked from publishing; orphan artifact handled |
+| Generation change | G1 cleanup runs while G2 exists | Does not delete G2; metadata updated conditionally |
+| Storage refuses delete | Permission error or retention lock | Proper RETRY/BLOCKED state, no false VERIFIED |
+| Backup restore | Restore old READY job after expiration | Does not resurrect download rights or republish |
+| Metadata cleanup | Delete job before payload purge finishes | Tests catch lost traceability/artifact cleanup |
 
-### 11.3. Tách test ứng dụng khỏi bằng chứng storage
+### 11.3. Separate application tests from storage evidence
 
-Test policy/clock xác minh điều kiện truy cập và deadline. Test cleanup với fake storage giúp điều khiển lỗi, crash và idempotency. Test tích hợp storage trong môi trường riêng cần kiểm tra những tính chất provider mà fake không mô phỏng đầy đủ, như versioning, multipart hoặc lock.
+Policy/clock tests verify access conditions and deadlines. Cleanup tests with fake storage allow controlling errors, crashes, and idempotency. Storage integration tests in dedicated environments must verify provider traits fakes do not fully emulate, such as versioning, multipart uploads, or object locks.
 
-Không coi một mock `delete()` được gọi là bằng chứng mọi byte/bản sao đã bị dọn. Cũng không coi `403` khi đọc object là bằng chứng object không còn tồn tại. Nguồn quan sát phải có quyền và phạm vi đủ để kết luận tương ứng.
+Do not treat a mock `delete()` invocation as proof all bytes/copies were purged. Nor treat a `403` when reading an object as proof the object no longer exists. Observation sources must have permissions and scope sufficient to draw that conclusion.
 
-Với race, điều phối bằng barrier/latch hoặc fault injection ở ranh giới commit/upload/publish. Sau request, đọc metadata đã commit qua transaction mới và đối soát artifact độc lập. Log truy cập hoặc audit từ chối có thể phát sinh; dữ liệu đơn hàng, giá, phê duyệt và reservation nguồn không được đổi chỉ vì export hết hạn.
+For races, coordinate with barriers/latches or fault injection at commit/upload/publish boundaries. After requests finish, read committed metadata in a new transaction and reconcile artifacts independently. Access logs or denial audits may be emitted; orders, prices, approvals, and source reservations must never change just because an export expired.
 
-## 12. Quan sát vận hành và xử lý tồn đọng
+## 12. Operational monitoring and backlog handling
 
-Các số đo hữu ích gồm:
+Useful metrics include:
 
-- Payload active đã quá hạn nhưng chưa dọn và tuổi tồn đọng lớn nhất.
-- Số purge task retry/BLOCKED theo lý do.
-- Artifact orphan, staging và multipart quá tuổi.
-- Số lần từ chối tải sau hết hạn hoặc sau thu hồi.
-- Job hoàn tất muộn bị chặn publish và attempt cũ bị loại.
-- Mức khớp giữa manifest, inventory lưu trữ và kết quả dọn theo scope.
+- Overdue unpurged active payloads and maximum backlog age.
+- Purge task counts in retry/`BLOCKED` broken down by reason.
+- Aged orphan artifacts, staging files, and incomplete multipart uploads.
+- Download denials after expiration or revocation.
+- Late-completing jobs blocked from publication and rejected stale attempts.
+- Alignment between manifests, storage inventory, and scoped purge outcomes.
 
-Một queue cleanup trống không chứng minh retention đúng nếu hệ thống chưa tạo task cho orphan hoặc version cũ. Cần đối soát từ cả metadata job và inventory kho theo namespace được quản lý.
+An empty cleanup queue does not prove retention is working if the system never creates tasks for orphans or old versions. Reconcile from both job metadata and storage inventory within managed namespaces.
 
-Ví dụ báo cáo trung thực:
+Example of honest reporting:
 
 ```text
 Export: E-17, generation G3
-Access: hết hạn, gate đang từ chối request mới
-Purge scope: active storage và staging đã đăng ký
+Access: expired, gate rejecting new requests
+Purge scope: active storage and registered staging
 Expected artifacts: 4
 Verified absent/deleted: 3
-Remaining: 1 noncurrent version bị storage lock
+Remaining: 1 noncurrent version under storage lock
 Purge state: BLOCKED
-Backups: theo policy riêng, chưa tuyên bố đã dọn toàn bộ
+Backups: under separate policy, full deletion not claimed
 ```
 
-Thông tin vận hành chi tiết chỉ dành cho vai trò phù hợp. Phía người dùng có thể chỉ cần biết bản xuất không còn khả dụng; việc payload đang chờ xử lý không cấp lại quyền tải.
+Detailed operational info is restricted to appropriate roles. Users may need to know only that the export is no longer available; pending payload cleanup does not re-grant download rights.
 
-Khi phát hiện backlog, sửa nguồn gây bỏ sót hoặc lỗi retry cùng với xử lý artifact. Không chỉ chỉnh trạng thái database thành VERIFIED để làm sạch dashboard.
+When discovering a backlog, fix the root cause of omissions or retry errors alongside cleaning up artifacts. Never simply flip database state to `VERIFIED` to clean up dashboards.
 
-## 13. Bài tập thực hành
+## 13. Hands-on exercise
 
-Một hệ thống đang triển khai:
+A system currently implements:
 
 ```text
-- expiresAt được tính bằng updatedAt + 30 ngày.
-- Mỗi lần lấy tiến độ đều cập nhật updatedAt.
-- Chỉ cron ban đêm kiểm tra file quá hạn.
-- Download chỉ kiểm tra job.status == READY.
-- Signed URL được cấp lại với TTL cố định dù job sắp hết hạn.
-- Cleanup chỉ xóa key hiện hành trong bucket versioned rồi xóa dòng job.
-- Worker retry có thể đặt lại READY và firstReadyAt.
-- Restore backup khôi phục toàn bộ job cũ mà không đối soát tombstone.
+- expiresAt is calculated as updatedAt + 30 days.
+- Every progress poll updates updatedAt.
+- Only a nightly cron checks expired files.
+- Downloads only check job.status == READY.
+- Signed URLs are re-issued with a fixed TTL even when the job is about to expire.
+- Cleanup deletes only the current key in a versioned bucket and deletes the job row.
+- Worker retries can reset READY and firstReadyAt.
+- Backup restores bring back all old jobs without tombstone reconciliation.
 ```
 
-Hãy thiết kế lại:
+Redesign it:
 
-1. Chọn mốc bắt đầu, giới hạn tuyệt đối và công thức deadline không trượt.
-2. Phân biệt hết quyền tải, tiến độ purge active storage và retention của backup/metadata.
-3. Thiết kế gate tải cùng cách giới hạn link và xử lý resume theo cam kết rõ ràng.
-4. Xây manifest đủ nhận diện file cuối, staging, version cũ và upload chưa hoàn tất.
-5. Ngăn worker cũ republish hoặc cleanup xóa nhầm generation mới.
-6. Định nghĩa bằng chứng trước khi ghi purge VERIFIED và cách xử lý BLOCKED.
-7. Viết test clock/race/restore để chứng minh export hết hạn không sống lại và không tác động dữ liệu nguồn.
+1. Choose start milestones, absolute limits, and a non-sliding deadline formula.
+2. Distinguish download expiration, active storage purge progress, and backup/metadata retention.
+3. Design a download gate along with link bounding and explicit resume semantics.
+4. Build a manifest identifying final files, staging, old versions, and incomplete uploads.
+5. Prevent stale workers from republishing or cleanup from deleting newer generations.
+6. Define evidence required before recording purge `VERIFIED` and how to handle `BLOCKED`.
+7. Write clock/race/restore tests proving expired exports do not resurrect and do not alter source data.
 
-Export retention được thực hiện đúng khi thời hạn truy cập luôn được cưỡng chế, các bản sao được xử lý theo phạm vi và deadline đã xác định, còn retry, phục hồi hay lỗi dọn dẹp không tạo ra một vòng đời mới ngoài quyền được cấp.
+Export retention works properly when access deadlines are consistently enforced, copies are handled within defined scopes and deadlines, and retries, restores, or cleanup errors cannot create a new lifecycle beyond granted permissions.

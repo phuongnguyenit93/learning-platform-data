@@ -1,89 +1,89 @@
-# Kiểm thử tích hợp giao dịch và lớp lưu trữ
+# Integration Testing for Transactions and the Persistence Layer
 
-Trong ứng dụng MVC, Controller tiếp nhận request, application service điều phối use case, Model bảo vệ quy tắc nghiệp vụ và repository/DAO làm việc với database. Unit test có thể kiểm tra từng thành phần bằng mock, nhưng không chứng minh được câu truy vấn thực thi đúng, mapping entity phù hợp schema, transaction commit hoặc rollback như mong đợi, hay database thực sự bảo vệ các ràng buộc khi nhiều request chạy đồng thời.
+In an MVC application, Controllers receive requests, application services orchestrate use cases, Models guard business rules, and repositories/DAOs interact with the database. Unit tests can check individual components with mocks, yet they cannot prove that queries execute accurately, entity mappings match the schema, transactions commit or roll back as expected, or the database enforces constraints under concurrent requests.
 
-**Kiểm thử tích hợp giao dịch và lớp lưu trữ** xác minh cách các thành phần phối hợp với database thật hoặc môi trường database tương đương production. Bài kiểm thử cần đi qua ranh giới persistence, quan sát dữ liệu sau flush/commit/rollback, xác minh constraint, transaction propagation, isolation và hành vi đồng thời. Với ứng dụng web MVC, có thể bổ sung kiểm thử từ HTTP request qua Controller và application service đến database để xác nhận toàn bộ use case.
+**Integration testing for transactions and the persistence layer** verifies how components collaborate with a real database or an environment equivalent to production. Tests must cross the persistence boundary, inspect data after flush/commit/rollback, and verify constraints, transaction propagation, isolation, and concurrent behavior. For MVC web apps, you can add tests spanning from an HTTP request through the Controller and application service down to the database to verify full use cases.
 
-Bài học thuộc module **MODEL_VIEW_CONTROLLER**: tổ chức ứng dụng theo Model–View–Controller để phân tách trạng thái/nghiệp vụ, trình bày và tiếp nhận tương tác. Trọng tâm ở đây là kiểm chứng ranh giới transaction và lớp lưu trữ, nơi dữ liệu của nhiều request cần được giữ nhất quán.
+This lesson belongs to the **MODEL_VIEW_CONTROLLER** module: structuring applications into Model–View–Controller to separate state/business logic, presentation, and request handling. The focus here is validating the transaction and persistence boundaries where data across multiple requests must stay consistent.
 
-## 1. Vì sao cần kiểm thử tích hợp?
+## 1. Why integration testing is needed
 
-Một repository có thể vượt qua unit test dùng mock nhưng vẫn có lỗi khi chạy với database:
+A repository can pass mocked unit tests while still failing against a real database:
 
-- JPQL hoặc native SQL sai cú pháp theo dialect thực tế.
-- Mapping kiểu dữ liệu, enum, quan hệ hoặc tên cột không khớp schema.
-- Truy vấn thiếu điều kiện tenant hoặc lọc sai trạng thái.
-- Lazy relationship bị truy cập sau khi persistence context đóng.
-- Unique constraint chỉ phát hiện khi flush hoặc commit.
-- Database default không được áp dụng vì ứng dụng gửi NULL tường minh.
-- Hai transaction đồng thời ghi đè dữ liệu của nhau.
-- Service gọi nhiều repository nhưng một phần dữ liệu đã commit trước khi bước khác thất bại.
-- Migration tạo schema khác với schema mà test đang sử dụng.
+- JPQL or native SQL syntax errors under the real dialect.
+- Data type, enum, relationship, or column-name mismatches against the schema.
+- Queries missing tenant filters or filtering the wrong status.
+- Lazy relationships accessed after the persistence context closes.
+- Unique constraints triggered only upon flush or commit.
+- Database defaults bypassed because the application explicitly sends `NULL`.
+- Two concurrent transactions overwriting each other's updates.
+- A service invoking multiple repositories where an early write commits before a later step fails.
+- Migrations producing a different schema from the one used in tests.
 
-Mock repository chỉ xác nhận rằng service gọi đúng phương thức mock và xử lý giá trị trả về theo kịch bản test. Nó không thực thi SQL, không chạy constraint, không tạo transaction database và không tái hiện hành vi locking.
+Mocking a repository only checks that a service calls the expected mock method and reacts to a canned return value. It executes no SQL, enforces no constraints, opens no database transactions, and reproduces no locking behavior.
 
-Kiểm thử tích hợp bổ sung bằng chứng rằng cấu hình persistence, truy vấn, mapping và transaction hoạt động cùng nhau.
+Integration tests provide evidence that persistence configuration, queries, mappings, and transactions work together properly.
 
-### 1.1. Các cấp độ kiểm thử liên quan
+### 1.1. Related testing levels
 
-| Loại kiểm thử | Thành phần thật | Điều có thể xác minh |
+| Test type | Real components | What it verifies |
 |---|---|---|
-| Unit test Model/service | Logic nghiệp vụ; repository thường được mock | Quy tắc, nhánh xử lý và kết quả độc lập database |
-| Repository integration test | Repository, ORM/JDBC và database | SQL/JPQL, mapping, query, constraint |
-| Transaction integration test | Application service, transaction manager, repository và database | Commit, rollback, propagation, isolation |
-| MVC integration test | HTTP pipeline, Controller, service, persistence và database | Hợp đồng HTTP cùng tác động dữ liệu thực |
-| System/end-to-end test | Nhiều thành phần và hạ tầng gần production | Luồng nghiệp vụ xuyên hệ thống |
+| Model/service unit test | Business logic; repositories typically mocked | Rules, branches, and database-independent outcomes |
+| Repository integration test | Repository, ORM/JDBC, and database | SQL/JPQL, mappings, queries, constraints |
+| Transaction integration test | Application service, transaction manager, repository, and database | Commit, rollback, propagation, isolation |
+| MVC integration test | HTTP pipeline, Controller, service, persistence, and database | HTTP contract together with real data side effects |
+| System/end-to-end test | Multiple components and near-production infrastructure | Cross-system business flows |
 
-Không cần biến mọi unit test thành test tích hợp. Unit test nhanh giúp kiểm tra nhiều trường hợp quy tắc; integration test tập trung vào những ranh giới mà mock không thể chứng minh.
+Do not turn every unit test into an integration test. Fast unit tests cover rule permutations; integration tests focus on boundaries that mocks cannot prove.
 
-## 2. Xác định điều cần chứng minh trước khi viết test
+## 2. Clarify what to prove before writing a test
 
-Một test tích hợp tốt bắt đầu từ một giả thuyết cụ thể. Ví dụ:
+A good integration test starts with a concrete hypothesis. For example:
 
-- Lưu một Task rồi tải lại phải nhận đúng title, status và owner.
-- Hai task cùng tenant không được trùng mã theo unique constraint.
-- Nếu ghi task thành công nhưng ghi lịch sử thất bại trong cùng use case, cả hai thay đổi phải rollback.
-- Khi hai request cập nhật cùng version, một request phải nhận xung đột thay vì âm thầm ghi đè.
-- Người dùng tenant A không thể truy vấn dữ liệu tenant B.
-- Database migration mới tạo đủ index, foreign key và default cần thiết.
+- Saving a Task and reloading it yields the expected title, status, and owner.
+- Two tasks in the same tenant cannot share the same code due to a unique constraint.
+- If saving a task succeeds but writing the audit log fails in the same use case, both changes roll back.
+- When two requests update the same version, one must receive a conflict instead of silently overwriting.
+- Users in tenant A cannot query data belonging to tenant B.
+- A new database migration creates all required indexes, foreign keys, and defaults.
 
-Mỗi test nên có dữ liệu đầu vào, hành động và kết quả quan sát rõ. Tránh viết test chỉ kiểm tra phương thức không ném exception; một thao tác có thể không ném lỗi nhưng vẫn lưu sai trạng thái.
+Every test needs clear inputs, actions, and observable assertions. Avoid writing tests that only verify no exception was thrown; an operation can succeed silently while storing corrupt state.
 
-Một mẫu suy nghĩ hữu ích:
+A useful mental template:
 
-1. Thiết lập dữ liệu ban đầu trong database.
-2. Gọi repository hoặc use case qua ranh giới cần kiểm tra.
-3. Buộc ORM đồng bộ thay đổi nếu cần.
-4. Đọc lại từ database theo cách không dùng lại trạng thái cache cũ.
-5. Kiểm tra dữ liệu, ràng buộc và trạng thái transaction.
+1. Seed initial state in the database.
+2. Invoke the repository or use case across the target boundary.
+3. Force ORM synchronization when needed.
+4. Read back from the database in a way that bypasses stale cache state.
+5. Assert data, constraints, and transaction state.
 
-## 3. Chọn database cho integration test
+## 3. Choosing a database for integration tests
 
-Lựa chọn database ảnh hưởng trực tiếp đến giá trị của test. Một embedded database như H2 có thể khởi động nhanh, nhưng cú pháp SQL, kiểu dữ liệu, collation, locking, isolation và hành vi constraint có thể khác PostgreSQL, MySQL hoặc SQL Server đang chạy production.
+Database choice directly determines test value. An embedded database like H2 starts fast, yet its SQL syntax, data types, collation, locking, isolation, and constraint behavior can diverge from PostgreSQL, MySQL, or SQL Server in production.
 
-Nếu ứng dụng dùng một hệ quản trị cụ thể, nên ưu tiên test trên cùng loại engine và phiên bản tương thích.
+If the application targets a specific DBMS, prefer testing against the same engine and a compatible version.
 
-### 3.1. Embedded database
+### 3.1. Embedded databases
 
-Embedded database phù hợp khi:
-- Truy vấn dùng tính năng SQL phổ thông.
-- Mapping đơn giản.
-- Test tập trung vào luồng ORM cơ bản.
-- Tốc độ khởi động là ưu tiên và khác biệt dialect không ảnh hưởng mục tiêu test.
+Embedded databases suit scenarios where:
+- Queries use standard SQL features.
+- Mappings are straightforward.
+- Tests focus on basic ORM flows.
+- Startup speed is prioritized and dialect differences do not affect what is being tested.
 
-Giới hạn:
-- Có thể chấp nhận cú pháp mà production từ chối hoặc ngược lại.
-- Kiểu dữ liệu, JSON, sequence, collation và function có thể khác.
-- Locking và isolation không đại diện chính xác cho production.
-- Migration có thể có nhánh riêng cho từng database.
+Limitations:
+- May accept syntax rejected in production or vice versa.
+- Data types, JSON handling, sequences, collation, and functions can differ.
+- Locking and isolation do not accurately represent production.
+- Migrations may contain engine-specific branches.
 
-Không nên chỉ dựa vào H2 để kết luận rằng native query, migration hoặc concurrency behavior sẽ chạy đúng trên database thật.
+Never rely solely on H2 to conclude that native queries, migrations, or concurrency behavior will work properly on the real database.
 
 ### 3.2. Testcontainers
 
-Testcontainers khởi chạy database trong container phục vụ test và tự quản lý vòng đời container. Cách này cho phép kiểm tra với engine gần production mà không cần cài database thủ công trên máy của mỗi lập trình viên.
+Testcontainers spins up databases in containers for tests and manages container lifecycles automatically. This lets teams test against a near-production engine without manually installing databases on every developer machine.
 
-Ví dụ dùng PostgreSQL:
+Example using PostgreSQL:
 
 ~~~java
 @Testcontainers
@@ -117,25 +117,25 @@ class TaskRepositoryIntegrationTest {
     @Autowired
     TestEntityManager entityManager;
 
-    // Các test đặt tại đây
+    // Tests go here
 }
 ~~~
 
-Ví dụ minh họa cấu hình JUnit 5, Testcontainers và Spring Boot. Dự án cần khai báo dependency tương ứng và chọn image/version phù hợp với môi trường production. Annotation **@AutoConfigureTestDatabase(replace = NONE)** giúp Spring không thay datasource container bằng embedded database.
+This illustrates JUnit 5, Testcontainers, and Spring Boot configuration. Projects must declare the required dependencies and select an image/version matching production. **@AutoConfigureTestDatabase(replace = NONE)** prevents Spring from swapping the container datasource for an embedded database.
 
-Một số phiên bản Spring Boot mới hỗ trợ service connection cho Testcontainers; dự án có thể dùng cơ chế đó thay cho DynamicPropertySource. Điều quan trọng là test thực sự kết nối container mong muốn.
+Newer Spring Boot versions support service connections for Testcontainers; projects may use that mechanism instead of `DynamicPropertySource`. What matters is verifying the test connects to the intended container.
 
-### 3.3. Không dùng database container như một mock
+### 3.3. Do not treat a database container like a mock
 
-Container vẫn là database thật trong phạm vi test. Nó thực thi SQL, transaction và constraint. Tuy vậy, cấu hình container cần tương đồng với production ở những yếu tố có ảnh hưởng: phiên bản engine, extension, collation, timezone, isolation, schema và migration.
+A container still runs a real database within the test scope: it executes SQL, transactions, and constraints. Keep container configuration aligned with production where relevant: engine version, extensions, collation, time zone, isolation, schema, and migrations.
 
-Testcontainers không tự làm dữ liệu test độc lập. Vẫn cần chiến lược tạo dữ liệu, dọn dẹp và tránh phụ thuộc thứ tự chạy.
+Testcontainers does not automatically make test data independent. You still need strategies for creating, cleaning up, and avoiding order-dependent test data.
 
-## 4. Kiểm thử repository với Spring Data JPA
+## 4. Testing repositories with Spring Data JPA
 
-Spring Boot cung cấp **@DataJpaTest** cho các test tập trung vào JPA. Annotation này thường cấu hình entity scan, repository và các thành phần persistence liên quan; test được chạy trong transaction và mặc định rollback sau mỗi test method.
+Spring Boot provides **@DataJpaTest** for JPA-focused tests. This annotation configures entity scanning, repositories, and persistence components; tests run inside a transaction that rolls back by default after each test method.
 
-Ví dụ:
+Example:
 
 ~~~java
 @DataJpaTest
@@ -150,7 +150,7 @@ class TaskRepositoryTest {
     @Test
     void savesAndFindsTask() {
         Task task = Task.create(
-            "Chuẩn bị báo cáo",
+            "Prepare report",
             tenantId
         );
 
@@ -162,36 +162,36 @@ class TaskRepositoryTest {
             .orElseThrow();
 
         assertThat(loaded.getTitle())
-            .isEqualTo("Chuẩn bị báo cáo");
+            .isEqualTo("Prepare report");
         assertThat(loaded.getTenantId())
             .isEqualTo(tenantId);
     }
 }
 ~~~
 
-Test xác minh entity được lưu và tải lại từ database. **flush()** yêu cầu persistence context đồng bộ thay đổi xuống database; **clear()** xóa entity đang được quản lý khỏi persistence context. Khi truy vấn sau đó, ORM phải tải lại dữ liệu thay vì chỉ trả object đang nằm trong first-level cache.
+The test verifies the entity is persisted and reloaded from the database. **flush()** tells the persistence context to synchronize pending changes to the database; **clear()** evicts managed entities from the persistence context. Subsequent queries must reload data from the database instead of returning an object sitting in the first-level cache.
 
-### 4.1. Vì sao cần flush và clear?
+### 4.1. Why flush and clear?
 
-JPA có persistence context theo dõi entity. Sau khi gọi save, dữ liệu có thể chỉ nằm trong bộ nhớ của persistence context và chưa được gửi SQL xuống database. Nếu test chỉ đọc lại object trong cùng context, test có thể vượt qua dù mapping hoặc SQL thực tế có lỗi.
+JPA tracks entities inside a persistence context. After calling `save`, changes may stay in memory within the persistence context without any SQL reaching the database yet. If a test reads the object back from the same context, it can pass even when mappings or SQL are broken.
 
-- **flush():** buộc ORM đồng bộ các thay đổi đang chờ xuống database trong transaction hiện tại.
-- **clear():** detach các entity đang quản lý để lần đọc tiếp theo không dùng lại instance đã có trong context.
-- **find lại:** kiểm tra dữ liệu được đọc từ database qua mapping.
+- **flush():** forces the ORM to send pending changes to the database within the active transaction.
+- **clear():** detaches managed entities so subsequent reads cannot reuse instances already in the context.
+- **re-querying:** verifies data is actually loaded back from the database through ORM mappings.
 
-Flush không phải commit. Transaction vẫn có thể rollback sau flush. Test cần hiểu chính xác nó đang xác minh SQL được thực thi hay dữ liệu đã được commit và nhìn thấy từ transaction khác.
+Flushing is not committing. A transaction can still roll back after a flush. Tests must be clear on whether they are verifying executed SQL or data committed and visible to a separate transaction.
 
-### 4.2. Dùng TestEntityManager hoặc EntityManager
+### 4.2. Using TestEntityManager or EntityManager
 
-TestEntityManager là tiện ích trong Spring Boot JPA test slice, hỗ trợ persist, flush, clear và thao tác entity trong test. Có thể dùng EntityManager trực tiếp nếu cần kiểm soát chi tiết hơn.
+`TestEntityManager` is a helper in Spring Boot's JPA test slice offering persist, flush, clear, and entity utilities. Direct `EntityManager` can be used for finer control.
 
-Không nên phụ thuộc vào helper riêng nếu test cần chạy ngoài @DataJpaTest. Khi đó, EntityManager, JdbcTemplate hoặc repository có thể được inject trong cấu hình integration phù hợp.
+Avoid relying on slice-specific helpers if tests must run outside `@DataJpaTest`. In broader integration setups, inject `EntityManager`, `JdbcTemplate`, or repositories directly.
 
-## 5. Kiểm thử truy vấn và mapping
+## 5. Testing queries and mappings
 
-Một repository test nên xác minh kết quả theo ngữ nghĩa truy vấn, không chỉ kiểm tra số lượng tổng quát.
+A repository test should verify query semantics, not merely total row counts.
 
-Ví dụ tìm công việc theo tenant và trạng thái:
+Example filtering tasks by tenant and status:
 
 ~~~java
 @Test
@@ -220,26 +220,26 @@ void filtersTasksByTenantAndStatus() {
 }
 ~~~
 
-Test này kiểm tra cả điều kiện tenant và status. Nếu bỏ sót tenant filter, task C có thể xuất hiện. Nếu test chỉ kiểm tra kết quả không rỗng, lỗi truy cập chéo tenant có thể không bị phát hiện.
+This test verifies both the tenant filter and status filter. Without the tenant filter, task C would appear. A test checking only that the result is non-empty would miss a cross-tenant data leak.
 
-### 5.1. Kiểm thử quan hệ entity
+### 5.1. Testing entity relationships
 
-Với quan hệ one-to-many hoặc many-to-one, nên kiểm tra:
-- Foreign key được ghi đúng.
-- Cascade được áp dụng theo thiết kế.
-- Orphan removal có hành vi đúng nếu được cấu hình.
-- Quan hệ lazy/eager hoạt động trong phạm vi persistence context dự kiến.
-- Xóa entity cha tuân thủ constraint và quy tắc nghiệp vụ.
-- Không xuất hiện truy vấn N+1 trong use case quan trọng.
+For one-to-many or many-to-one associations, verify:
+- Foreign keys are written accurately.
+- Cascades behave as designed.
+- Orphan removal behaves properly if configured.
+- Lazy/eager associations behave within the expected persistence context boundary.
+- Deleting parent entities respects constraints and business rules.
+- Critical use cases do not trigger unexpected N+1 queries.
 
-Ví dụ:
+Example:
 
 ~~~java
 @Test
 void loadsTaskWithAssignedUser() {
     User user = users.save(User.create("An"));
     Task task = tasks.save(
-        Task.create("Chuẩn bị báo cáo", tenantId, user)
+        Task.create("Prepare report", tenantId, user)
     );
 
     entityManager.flush();
@@ -253,30 +253,30 @@ void loadsTaskWithAssignedUser() {
 }
 ~~~
 
-Tên repository method và model là minh họa. Nếu use case cần assignee, nên viết truy vấn fetch phù hợp hoặc projection; không nên để View vô tình kích hoạt lazy query sau khi transaction đã đóng.
+Repository method and model names are illustrative. When a use case needs the assignee, write an explicit fetch query or projection; never let Views accidentally trigger lazy queries after a transaction has closed.
 
-### 5.2. Kiểm thử projection và DTO
+### 5.2. Testing projections and DTOs
 
-Nếu repository trả projection cho trang danh sách, hãy kiểm tra đúng trường được chọn và kiểu dữ liệu. Projection giúp tránh tải entity graph lớn và giảm nguy cơ đưa trường nội bộ vào ViewModel.
+When a repository returns a projection for list views, verify the exact fields selected and their types. Projections avoid loading large entity graphs and reduce the risk of leaking internal columns into ViewModels.
 
-Không nên chỉ assert số phần tử. Hãy kiểm tra các trường quan trọng và điều kiện lọc, đặc biệt với tenant, owner, trạng thái và quyền.
+Do not assert only element counts. Verify key fields and filter predicates, especially tenant, owner, status, and permissions.
 
-## 6. Kiểm thử constraint của database
+## 6. Testing database constraints
 
-Một số quy tắc cần được bảo vệ ngay tại database để chống race condition và dữ liệu không hợp lệ. Integration test nên xác minh constraint thực sự tồn tại và được thực thi.
+Certain rules must be enforced right inside the database to prevent race conditions and invalid data. Integration tests should verify constraints actually exist and are enforced.
 
-Các loại thường gặp:
+Common constraints:
 
-| Constraint | Điều cần xác minh |
+| Constraint | What to verify |
 |---|---|
-| NOT NULL | Không thể lưu giá trị null ở cột bắt buộc |
-| UNIQUE | Không thể tạo hai hàng trùng khóa duy nhất |
-| FOREIGN KEY | Không thể tham chiếu hàng không tồn tại |
-| CHECK | Giá trị phải thỏa điều kiện ở database |
-| DEFAULT | Giá trị mặc định được áp dụng đúng khi cột được bỏ qua |
-| INDEX | Truy vấn quan trọng có index theo schema; hiệu năng cần test riêng |
+| NOT NULL | Null values cannot be stored in required columns |
+| UNIQUE | Two rows cannot share the same unique key |
+| FOREIGN KEY | Cannot reference a nonexistent row |
+| CHECK | Values must satisfy database-level conditions |
+| DEFAULT | Default values apply when columns are omitted |
+| INDEX | Key queries have schema indexes; performance belongs in dedicated tests |
 
-Ví dụ kiểm tra unique constraint:
+Example testing a unique constraint:
 
 ~~~java
 @Test
@@ -293,53 +293,53 @@ void rejectsDuplicateTaskCode() {
 }
 ~~~
 
-Tên exception cụ thể có thể khác theo tầng và thời điểm flush; Spring thường chuyển lỗi persistence thành DataAccessException. Không nên assert message SQL cụ thể vì message phụ thuộc database và driver.
+Exact exception types can vary by layer and flush timing; Spring generally translates persistence failures into `DataAccessException`. Avoid asserting exact SQL error strings because messages depend on database engine and driver.
 
-Sau khi một constraint violation xảy ra, transaction có thể bị đánh dấu rollback-only và persistence context không còn phù hợp để tiếp tục dùng. Hãy để test transaction kết thúc hoặc rollback, thay vì tiếp tục thao tác tùy tiện trên cùng context.
+After a constraint violation occurs, the transaction may be marked rollback-only and the persistence context is no longer safe for further operations. Let the test transaction end or roll back instead of continuing operations on the same context.
 
-### 6.1. Kiểm thử default và null
+### 6.1. Testing defaults and nulls
 
-Cần phân biệt:
-- Cột bị bỏ khỏi câu INSERT.
-- Cột được INSERT với NULL.
-- Cột được INSERT với giá trị cụ thể.
+Distinguish between:
+- Column omitted from the `INSERT` statement.
+- Column inserted with `NULL`.
+- Column inserted with an explicit value.
 
-Database default thường chỉ áp dụng khi cột được bỏ qua hoặc dùng từ khóa DEFAULT. Nếu ORM gửi NULL tường minh, default có thể không được áp dụng.
+Database defaults typically apply only when the column is omitted or the `DEFAULT` keyword is used. If the ORM explicitly sends `NULL`, defaults may not trigger.
 
-Có thể dùng JdbcTemplate trong integration test để kiểm tra trực tiếp câu lệnh bỏ cột và câu lệnh gửi NULL. Với ORM, cần kiểm tra SQL thực tế hoặc mapping như insertable/updatable/default theo cấu hình entity. Không suy luận rằng annotation hoặc giá trị khởi tạo Java chứng minh database default đang hoạt động.
+You can use `JdbcTemplate` in integration tests to verify both omitted-column inserts and explicit-NULL inserts directly. For ORMs, verify actual generated SQL or entity mapping settings such as `insertable`/`updatable`/defaults. Never infer from Java annotations or field initializers that a database default is active.
 
-## 7. Kiểm thử migration và schema
+## 7. Testing migrations and schemas
 
-Ứng dụng thường dùng Flyway hoặc Liquibase để quản lý schema theo phiên bản. Test tích hợp nên khởi tạo database rỗng rồi chạy migration thực tế, sau đó thực thi repository và use case.
+Applications often use Flyway or Liquibase for versioned schema management. Integration tests should start from an empty database, execute real migrations, and then exercise repositories and use cases.
 
-Điều này phát hiện:
-- Migration thiếu cột hoặc index.
-- Kiểu dữ liệu khác với mapping entity.
-- Foreign key hoặc unique constraint bị thiếu.
-- Migration mới không chạy được trên phiên bản database mục tiêu.
-- Dữ liệu cũ không được chuyển đổi đúng.
-- Native query không tương thích schema sau migration.
+This catches:
+- Migrations missing columns or indexes.
+- Column types differing from entity mappings.
+- Missing foreign keys or unique constraints.
+- New migrations failing against the target database version.
+- Legacy data failing transformation.
+- Native queries incompatible with post-migration schemas.
 
-Không nên tạo schema test bằng cách Hibernate tự generate nếu mục tiêu là xác minh migration. Nếu test chỉ dùng create-drop, migration có thể chưa từng chạy và lỗi deploy vẫn bị bỏ sót.
+Do not let Hibernate auto-generate the test schema when the goal is verifying migrations. Relying on `create-drop` leaves migrations untested and lets deployment failures slip through.
 
-Một cấu hình integration có thể đặt Hibernate ở chế độ validate hoặc không tự tạo schema, rồi để Flyway/Liquibase tạo cấu trúc. Cách cấu hình cụ thể phụ thuộc Spring Boot và chiến lược migration của dự án.
+Integration setups can configure Hibernate to validate mode or disable auto-DDL, letting Flyway/Liquibase create the schema. Exact settings depend on Spring Boot and your migration strategy.
 
-### 7.1. Test migration từ phiên bản cũ
+### 7.1. Testing upgrades from older schema versions
 
-Với thay đổi schema có chuyển đổi dữ liệu, nên kiểm thử nâng cấp từ schema phiên bản trước:
-1. Tạo database với migration cũ.
-2. Seed dữ liệu đại diện cho phiên bản cũ.
-3. Chạy migration mới.
-4. Đọc lại dữ liệu và xác minh mapping/chuyển đổi.
-5. Xác minh constraint và index sau migration.
+For schema changes involving data migration, test upgrading from an earlier schema version:
+1. Initialize the database using older migrations.
+2. Seed representative legacy data.
+3. Run the new migration.
+4. Read data back and verify mappings/transformations.
+5. Verify constraints and indexes after migration.
 
-Test tạo database mới từ đầu chỉ chứng minh chuỗi migration đầy đủ có thể chạy trên database rỗng; nó chưa chứng minh nâng cấp dữ liệu đang tồn tại an toàn.
+Testing migrations only from an empty database proves the full chain runs on a blank slate; it does not prove existing data upgrades safely.
 
-## 8. Kiểm thử transaction commit và rollback
+## 8. Testing transaction commits and rollbacks
 
-Một use case có thể cập nhật nhiều repository trong cùng một transaction. Cần kiểm tra rằng nếu bước sau thất bại, thay đổi trước đó không bị commit một phần.
+A single use case may update multiple repositories inside one transaction. Tests must verify that if a later step fails, earlier writes do not partially commit.
 
-Ví dụ service:
+Example service:
 
 ~~~java
 @Service
@@ -370,25 +370,25 @@ class RegisterTaskService {
 }
 ~~~
 
-Nếu ghi audit thất bại do lỗi runtime và cả hai repository tham gia cùng transaction manager, task cũng phải rollback theo chính sách mặc định. Test cần xác minh bằng một transaction độc lập sau khi phương thức service kết thúc.
+If writing the audit entry throws a runtime error and both repositories share the transaction manager, the task write must roll back under default rules. Tests should verify this from an independent transaction after the service method returns.
 
-### 8.1. Bẫy transaction của chính test
+### 8.1. The test-transaction trap
 
-**@DataJpaTest** mặc định chạy test method trong một transaction và rollback sau test. Điều này rất hữu ích để cô lập dữ liệu, nhưng có thể che khuất hành vi commit của application service.
+**@DataJpaTest** runs test methods inside a transaction and rolls back afterward by default. While great for data isolation, this can mask an application service's real commit behavior.
 
-Nếu test method đã mở transaction, service có propagation REQUIRED thường tham gia transaction đó. Khi service trả về, transaction chưa commit vì transaction ngoài cùng thuộc test vẫn đang mở. Do đó, test không thể kết luận rằng service đã commit chỉ vì phương thức đã kết thúc.
+When a test method already has an active transaction, a service using `REQUIRED` propagation joins that existing transaction. When the service returns, nothing has committed yet because the outer test transaction is still open. Thus, a test cannot conclude a service committed simply because the method returned.
 
-Để kiểm tra transaction boundary của service:
-- Dùng test không có transaction bao ngoài.
-- Gọi service để transaction do service mở tự commit hoặc rollback khi phương thức kết thúc.
-- Đọc lại bằng một transaction độc lập hoặc JdbcTemplate sau lời gọi.
-- Nếu cần kiểm tra chính xác visibility giữa hai transaction, dùng hai connection/transaction riêng.
+To verify a service's transaction boundary:
+- Run the test without an enclosing outer transaction.
+- Call the service so its own transaction commits or rolls back upon completion.
+- Read back via an independent transaction or `JdbcTemplate` afterward.
+- When verifying visibility between concurrent transactions, use two separate connections/transactions.
 
-Có thể dùng TransactionTemplate để điều khiển ranh giới rõ ràng. **@Commit** hoặc **@Rollback(false)** có thể hữu ích trong một số test, nhưng cần dọn dữ liệu chắc chắn; không dùng chúng như giải pháp mặc định vì dễ làm test phụ thuộc nhau.
+`TransactionTemplate` gives explicit boundary control. **@Commit** or **@Rollback(false)** can help in select tests, provided data is cleaned up reliably; avoid using them as a default because tests easily pollute one another.
 
-### 8.2. Test rollback khi bước sau thất bại
+### 8.2. Testing rollback when a later step fails
 
-Có thể dùng một collaborator test cố ý ném exception hoặc cấu hình repository để tạo lỗi constraint. Ví dụ:
+You can configure a test collaborator to throw an exception or trigger a database constraint error. Example:
 
 ~~~java
 @Test
@@ -402,51 +402,51 @@ void rollsBackTaskWhenAuditWriteFails() {
 }
 ~~~
 
-Test này phải chạy mà không có transaction bao ngoài test method. Nếu service transaction đã rollback khi exception thoát khỏi proxy, truy vấn sau đó từ transaction mới phải không thấy task vừa tạo.
+This test must execute without an enclosing transaction on the test method. When the service transaction rolls back as the exception leaves the proxy, querying from a fresh transaction afterward must find no created task.
 
-Khi dùng mock để làm audit service ném exception, test vẫn xác minh transaction của database đối với task repository, nhưng chưa xác minh persistence thật của audit repository. Có thể bổ sung một integration test với constraint thật để kiểm tra cả hai repository.
+When using a mock to make the audit step throw, the test still verifies database rollback for the task repository, though it does not test real audit repository persistence. Supplement with an integration test triggering a real constraint if both repositories must be exercised.
 
-### 8.3. Kiểm thử checked exception và rollback rule
+### 8.3. Testing checked exceptions and rollback rules
 
-Spring transaction mặc định thường rollback với RuntimeException và Error; checked exception không tự động rollback trừ khi cấu hình rollbackFor hoặc transaction rule tương ứng.
+Spring transactions roll back by default on `RuntimeException` and `Error`; checked exceptions do not roll back automatically unless `rollbackFor` or an explicit transaction rule is configured.
 
-Nếu use case ném checked exception sau khi lưu dữ liệu, test nên xác minh chính sách đã chọn:
-- Nếu checked exception phải rollback, cấu hình rollbackFor và kiểm tra dữ liệu không tồn tại.
-- Nếu checked exception được phép commit, xác minh hành vi đó có chủ đích và được tài liệu hóa.
+If a use case throws a checked exception after writing data, tests should verify the intended policy:
+- If checked exceptions must roll back, configure `rollbackFor` and assert data is absent.
+- If committing on checked exceptions is intentional, verify and document that behavior.
 
-Không nên chỉ kiểm tra loại exception; phải kiểm tra trạng thái database sau khi transaction kết thúc.
+Never assert only the exception type; inspect database state after the transaction finishes.
 
-## 9. Kiểm thử propagation
+## 9. Testing propagation
 
-Propagation xác định service con tham gia transaction hiện tại hay tạo transaction riêng. Cần test theo hành vi dữ liệu quan sát được, không chỉ kiểm tra annotation có tồn tại.
+Propagation determines whether a nested service joins the active transaction or starts its own. Test observable data outcomes rather than checking whether annotations exist.
 
-| Propagation | Hành vi cần kiểm tra |
+| Propagation | Behavior to verify |
 |---|---|
-| REQUIRED | Service con tham gia transaction hiện tại; lỗi có thể rollback toàn bộ |
-| REQUIRES_NEW | Transaction con commit/rollback độc lập với transaction ngoài |
-| MANDATORY | Gọi khi không có transaction phải thất bại |
-| SUPPORTS | Chạy có hoặc không có transaction tùy caller |
-| NOT_SUPPORTED | Tạm ngưng transaction hiện tại trong phạm vi phương thức |
-| NESTED | Savepoint/rollback một phần nếu transaction manager hỗ trợ |
+| `REQUIRED` | Inner service joins active transaction; errors can roll back everything |
+| `REQUIRES_NEW` | Inner transaction commits/rolls back independently of the outer transaction |
+| `MANDATORY` | Calling without an active transaction must fail |
+| `SUPPORTS` | Executes with or without a transaction depending on the caller |
+| `NOT_SUPPORTED` | Suspends any active transaction for the duration of the method |
+| `NESTED` | Partial savepoint/rollback when supported by the transaction manager |
 
-Ví dụ với REQUIRES_NEW: service ngoài cập nhật một bản ghi rồi gọi service con ghi audit độc lập. Nếu service ngoài rollback nhưng transaction con đã commit, audit vẫn tồn tại. Đây có thể là hành vi đúng khi audit ghi nhận nỗ lực thao tác; nhưng nếu audit mang ý nghĩa “nghiệp vụ đã thành công”, nó có thể tạo dữ liệu gây hiểu nhầm.
+Example with `REQUIRES_NEW`: an outer service updates a record and invokes an inner audit service that writes independently. If the outer service rolls back after the inner transaction committed, the audit row remains. That may be intended if audits record attempted operations, yet misleading if audits imply the business action succeeded.
 
-Test cần kiểm tra chính xác semantics mong muốn và sử dụng transaction manager/database hỗ trợ propagation tương ứng. Không mặc định NESTED hoạt động như một transaction phân tán; nó thường dựa trên savepoint và phụ thuộc transaction manager.
+Tests must verify the exact semantics desired using a transaction manager and database supporting the chosen propagation. Never assume `NESTED` works like a distributed transaction; it typically relies on savepoints and varies by transaction manager.
 
-## 10. Kiểm thử isolation và truy cập đồng thời
+## 10. Testing isolation and concurrent access
 
-Một test chạy tuần tự không thể chứng minh hai request đồng thời không ghi đè nhau. Với use case quan trọng, cần tạo hai transaction riêng, thường trên hai thread và hai connection, rồi điều phối thời điểm đọc/ghi.
+Sequential tests cannot prove two concurrent requests will not overwrite each other. For critical use cases, spawn two separate transactions—typically on two threads with two connections—and coordinate read/write timing.
 
-Các tình huống có thể kiểm tra:
-- Hai transaction cùng đọc một version rồi cập nhật.
-- Hai request tạo cùng khóa unique.
-- Hai giao dịch cùng trừ số lượng tồn kho.
-- Một transaction giữ lock trong khi transaction khác cố đọc hoặc ghi.
-- Isolation level ngăn hoặc cho phép hiện tượng đọc theo đặc tính database.
+Scenarios to verify:
+- Two transactions read the same version and attempt updates.
+- Two requests insert the same unique key.
+- Two transactions decrement inventory simultaneously.
+- One transaction holds a lock while another attempts to read or write.
+- Isolation levels prevent or permit read phenomena per database semantics.
 
 ### 10.1. Optimistic locking
 
-Với JPA, entity có trường @Version. Khi hai transaction cùng sửa version cũ, một transaction có thể thất bại do optimistic lock.
+With JPA, entities carry a `@Version` field. When two transactions update an outdated version, one fails with an optimistic lock conflict.
 
 ~~~java
 @Entity
@@ -461,36 +461,36 @@ class InventoryItem {
 }
 ~~~
 
-Test cần:
-1. Tạo entity với version ban đầu.
-2. Mở hai transaction độc lập.
-3. Cả hai đọc cùng version.
-4. Điều phối để transaction A cập nhật và commit.
-5. Transaction B cập nhật theo version cũ.
-6. Xác minh B nhận optimistic locking failure hoặc lỗi đã được chuyển đổi theo hợp đồng.
-7. Đọc lại database để xác minh số lượng cuối không bị cập nhật mất.
+Steps for the test:
+1. Create the entity with an initial version.
+2. Open two independent transactions.
+3. Have both read the same version.
+4. Coordinate so transaction A updates and commits.
+5. Have transaction B update using the stale version.
+6. Verify B receives an optimistic locking failure or the mapped domain error per contract.
+7. Read back from the database to verify the final quantity suffered no lost updates.
 
-Cần kiểm soát đồng bộ bằng CountDownLatch, CyclicBarrier hoặc công cụ tương đương; tránh dùng sleep ngẫu nhiên vì không bảo đảm thứ tự.
+Synchronize workers using `CountDownLatch`, `CyclicBarrier`, or equivalent tools; avoid arbitrary sleeps, which cannot guarantee ordering.
 
-### 10.2. Unique constraint dưới tải đồng thời
+### 10.2. Unique constraints under concurrent load
 
-Một kiểm tra “chưa tồn tại” trong Java không ngăn hai request đồng thời cùng tạo một giá trị. Unique constraint ở database là lớp bảo vệ cuối.
+Checking "does not exist yet" in Java will not stop two concurrent requests from inserting the same value. A database unique constraint is the final line of defense.
 
-Test có thể chạy hai transaction cùng insert một email hoặc mã đơn. Kết quả mong đợi là chỉ một transaction commit; transaction còn lại nhận lỗi constraint và application service chuyển thành kết quả xung đột phù hợp.
+Tests can run two transactions inserting the same email or order code simultaneously. Exactly one transaction should commit; the other receives a constraint violation that the application service maps to an appropriate conflict result.
 
-Không nên giả định thread nào luôn thắng. Test chỉ nên kiểm tra bất biến cuối: có đúng một hàng, và kết quả của hai thao tác phản ánh một thành công cùng một thất bại.
+Never assert that a specific thread always wins. Assert the final invariant: exactly one row exists, and the outcomes show one success and one failure.
 
-### 10.3. Isolation phụ thuộc database
+### 10.3. Database-dependent isolation
 
-READ_COMMITTED, REPEATABLE_READ và SERIALIZABLE có hành vi cụ thể khác nhau giữa hệ quản trị. Test concurrency nên chạy trên engine gần production. Không nên viết một test H2 rồi kết luận PostgreSQL hoặc MySQL sẽ có cùng locking behavior.
+`READ_COMMITTED`, `REPEATABLE_READ`, and `SERIALIZABLE` behave differently across DBMS engines. Run concurrency tests against a near-production engine. Do not write an H2 test and assume PostgreSQL or MySQL shares identical locking behavior.
 
-Test cần giới hạn thời gian chờ và cleanup transaction/thread trong finally để tránh làm treo suite khi có deadlock hoặc lỗi đồng bộ.
+Enforce wait timeouts and clean up transactions/threads inside `finally` blocks so deadlocks or synchronization errors never hang the suite.
 
-## 11. Kiểm thử lớp lưu trữ qua luồng MVC
+## 11. Testing the persistence layer through MVC flows
 
-Repository test xác minh persistence; MVC integration test xác minh request thực sự đi qua binding, security, Controller, service và database.
+Repository tests verify persistence; MVC integration tests verify requests actually pass through binding, security, Controllers, services, and the database.
 
-Với Spring Boot, có thể dùng @SpringBootTest và @AutoConfigureMockMvc:
+With Spring Boot, combine `@SpringBootTest` and `@AutoConfigureMockMvc`:
 
 ~~~java
 @SpringBootTest
@@ -509,144 +509,144 @@ class TaskFlowIntegrationTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                     {
-                      "title": "Chuẩn bị báo cáo"
+                      "title": "Prepare report"
                     }
                     """))
             .andExpect(status().isCreated())
             .andExpect(jsonPath("$.title")
-                .value("Chuẩn bị báo cáo"));
+                .value("Prepare report"));
 
         assertThat(tasks.findAll())
             .extracting(Task::getTitle)
-            .contains("Chuẩn bị báo cáo");
+            .contains("Prepare report");
     }
 }
 ~~~
 
-Ví dụ cần bổ sung authentication, tenant context và request DTO theo ứng dụng thật. Nếu endpoint trả 202 cho background job, test nên xác minh job record được tạo và status URL truy vấn được; không nên đợi worker chạy thật trong mọi test Controller.
+Adapt authentication, tenant context, and request DTOs to your real application. If an endpoint returns 202 for a background job, verify the job record is persisted and its status URL is queryable rather than waiting for background workers in every Controller test.
 
-### 11.1. Test transaction ở HTTP boundary
+### 11.1. Testing transactions at the HTTP boundary
 
-Nếu test method có @Transactional, request MockMvc có thể được xử lý trong thread/request transaction khác với transaction của test. Không nên giả định transaction test bao bọc transaction của server như một lời gọi phương thức thông thường.
+If a test method is annotated with `@Transactional`, MockMvc requests may execute in a different thread/request transaction than the test's transaction. Never assume a test transaction wraps server transactions like a plain Java method call.
 
-Để xác minh dữ liệu được commit qua endpoint:
-- Không gắn @Transactional lên test method nếu mục tiêu là quan sát commit.
-- Gửi HTTP request.
-- Sau response, truy vấn bằng repository hoặc JDBC trong transaction độc lập.
-- Kiểm tra cả dữ liệu đã lưu và các side effect bền vững.
+To verify data commits through an endpoint:
+- Omit `@Transactional` from the test method when observing commits.
+- Send the HTTP request.
+- After the response, query via repository or JDBC in a separate transaction.
+- Verify both stored data and durable side effects.
 
-Nếu dùng rollback test để dọn dữ liệu, hãy hiểu transaction nào đang rollback. Request HTTP qua MockMvc thường đi qua pipeline server và có thể mở transaction riêng ở application service.
+When using rollback tests for cleanup, be clear about which transaction is rolling back. MockMvc HTTP requests pass through the server pipeline and may open separate transactions in application services.
 
-## 12. Kiểm thử tenant isolation và phân quyền dữ liệu
+## 12. Testing tenant isolation and data authorization
 
-Một repository method có thể bind tham số an toàn nhưng vẫn trả sai dữ liệu nếu thiếu tenant condition. Test cần tạo ít nhất hai tenant và xác minh truy vấn không vượt phạm vi.
+A repository method may bind parameters safely yet still leak data if it omits a tenant predicate. Tests should create at least two tenants and verify queries never cross boundaries.
 
-Ví dụ:
-- Tạo task A thuộc tenant A.
-- Tạo task B thuộc tenant B.
-- Gọi use case với principal thuộc tenant A.
-- Xác minh chỉ task A xuất hiện.
-- Thử thay ID sang task B và xác minh bị từ chối hoặc không tìm thấy theo chính sách.
+Example:
+- Create task A belonging to tenant A.
+- Create task B belonging to tenant B.
+- Invoke the use case as a principal in tenant A.
+- Assert only task A appears.
+- Attempt requesting task B's ID and verify it is rejected or not found per policy.
 
-Không chỉ kiểm tra status code. Cần xác minh response không chứa title, ID hoặc trường nào của tenant B. Kiểm tra cả endpoint list, detail, update, delete và download nếu chúng truy cập cùng tài nguyên.
+Do not assert only the status code. Confirm the response contains no titles, IDs, or fields from tenant B. Test list, detail, update, delete, and download endpoints if they touch the same resources.
 
-Nếu database dùng Row-Level Security, test cần chạy bằng role tương ứng với ứng dụng, thiết lập tenant context trên connection và xác minh context được reset đúng khi connection pool tái sử dụng connection.
+If the database uses Row-Level Security, run tests under the application's database role, set the tenant context on the connection, and verify the context resets cleanly when the connection pool reuses connections.
 
-## 13. Kiểm thử outbox và tác dụng phụ sau commit
+## 13. Testing outbox and post-commit side effects
 
-Nếu use case ghi dữ liệu nghiệp vụ và outbox event trong cùng transaction, integration test cần xác minh:
+When a use case writes business data and an outbox event in the same transaction, integration tests must verify:
 
-- Khi transaction commit, cả business row và outbox row cùng tồn tại.
-- Khi transaction rollback, cả hai đều không tồn tại.
-- Dispatcher chỉ publish event đã commit.
-- Nếu publish thất bại, event vẫn có thể được retry.
-- Consumer xử lý message trùng lặp mà không tạo tác dụng phụ lặp ngoài ý muốn.
+- When the transaction commits, both the business row and outbox row exist.
+- When the transaction rolls back, neither row exists.
+- The dispatcher publishes only committed events.
+- Failed publishes can be retried.
+- Consumers handle duplicate messages without triggering unintended duplicate side effects.
 
-Không nên kiểm thử outbox bằng cách chỉ mock publisher và xác minh phương thức được gọi. Cần test database để chứng minh job/event record cùng nằm trong transaction với dữ liệu nghiệp vụ.
+Do not test an outbox by mocking the publisher and verifying a method call. Use database tests to prove the job/event record shares the transaction with business data.
 
-Với listener AFTER_COMMIT, kiểm tra event chỉ được xử lý sau commit. Cần lưu ý listener chạy trong bộ nhớ không tự bảo đảm giao sự kiện bền vững nếu process dừng sau commit; test outbox sẽ xác minh cơ chế bền vững phù hợp hơn cho tác vụ quan trọng.
+For `AFTER_COMMIT` listeners, verify events run only after commit. Remember that in-memory listeners do not guarantee durable delivery if the process crashes right after commit; outbox tests verify durable reliability for critical workflows.
 
-## 14. Kiểm thử query performance và N+1
+## 14. Testing query performance and N+1 queries
 
-Integration test chủ yếu xác minh tính đúng đắn, nhưng có thể bổ sung kiểm tra truy vấn cho các use case quan trọng:
-- Đếm số SQL statement trong một luồng đọc.
-- Xác minh fetch join hoặc entity graph giảm N+1.
-- Kiểm tra pagination và thứ tự ổn định.
-- Kiểm tra index bằng execution plan ở bộ test hiệu năng riêng.
-- Dùng dataset đủ đại diện để phát hiện truy vấn tăng theo số bản ghi.
+Integration tests mainly verify correctness, though they can include query checks on critical paths:
+- Count SQL statements executed during a read flow.
+- Verify fetch joins or entity graphs eliminate N+1 queries.
+- Check pagination and deterministic ordering.
+- Inspect indexes via execution plans in dedicated performance suites.
+- Use representative datasets to detect queries scaling linearly with row count.
 
-Không nên khẳng định truy vấn nhanh chỉ vì test chạy dưới một số mili giây trên máy phát triển. Thời gian phụ thuộc phần cứng, cache, container và dữ liệu. Test hiệu năng nên có môi trường, dataset, warm-up và ngưỡng được kiểm soát riêng.
+Never claim a query is fast simply because a test finishes in a few milliseconds on a developer laptop. Timings vary with hardware, caches, containers, and dataset size. Performance tests belong in controlled environments with proper datasets, warm-up, and thresholds.
 
-Có thể dùng Hibernate statistics hoặc datasource proxy để đếm query trong test. Nhưng không nên buộc mọi test vào số lượng SQL quá chi tiết nếu thay đổi ORM không làm thay đổi hợp đồng; hãy tập trung vào dấu hiệu N+1 hoặc tải dữ liệu ngoài ý muốn.
+Hibernate statistics or datasource proxies can count queries in tests. However, avoid locking every test to an exact SQL statement count if harmless ORM changes do not break contracts; focus on catching N+1 patterns or unintended full-graph loads.
 
-## 15. Dọn dữ liệu và cô lập test
+## 15. Data cleanup and test isolation
 
-Integration test cần chạy độc lập và có thể chạy song song. Một số chiến lược:
+Integration tests must run independently and support parallel execution. Common cleanup strategies:
 
-| Cách dọn dữ liệu | Phù hợp | Lưu ý |
+| Cleanup strategy | Best suited for | Notes |
 |---|---|---|
-| Rollback transaction test | Repository test đơn giản | Không dùng để chứng minh commit thực |
-| Xóa dữ liệu theo test ID | Test không chạy trong transaction bao ngoài | Cần cleanup kể cả khi test thất bại |
-| Schema/database riêng | Suite song song hoặc nhiều module | Tốn tài nguyên hơn nhưng cô lập tốt |
-| Truncate bảng | Dataset lớn, cần reset nhanh | Cẩn thận foreign key và transaction |
-| Tạo container/schema mới | Test migration hoặc test độc lập mạnh | Chậm hơn, cần quản lý vòng đời |
+| Test transaction rollback | Simple repository tests | Cannot prove real commits |
+| Delete by test ID | Tests without an enclosing transaction | Must clean up even when tests fail |
+| Isolated schema/database | Parallel suites or multi-module setups | Higher resource cost, strong isolation |
+| Table truncation | Large datasets needing fast resets | Watch foreign keys and transactions |
+| Fresh container/schema | Migration tests or strict isolation | Slower, requires lifecycle management |
 
-Tránh để test phụ thuộc vào thứ tự chạy hoặc ID tự tăng bắt đầu từ một giá trị cố định. Dùng UUID hoặc tạo dữ liệu riêng theo test khi phù hợp. Không chia sẻ mutable fixture giữa các test method.
+Avoid depending on execution order or auto-increment IDs starting at a fixed number. Use UUIDs or per-test isolated records where appropriate. Never share mutable fixtures across test methods.
 
-Nếu dùng @DirtiesContext, chỉ dùng khi test thực sự làm thay đổi context không thể khôi phục; không thêm vào mọi test vì sẽ làm suite chậm.
+Use `@DirtiesContext` only when a test genuinely mutates unrecoverable context state; adding it to every test slows down the suite dramatically.
 
-## 16. Kiểm thử transaction timeout, deadlock và retry
+## 16. Testing transaction timeouts, deadlocks, and retries
 
-Các tình huống vận hành như lock timeout, deadlock hoặc serialization failure cần được xử lý có chủ đích.
+Operational hazards such as lock timeouts, deadlocks, and serialization failures require deliberate handling.
 
-Test có thể:
-- Tạo hai transaction lấy lock theo thứ tự khác nhau để xác minh deadlock được database phát hiện.
-- Kiểm tra ứng dụng chuyển lỗi sang mã lỗi phù hợp.
-- Xác minh retry chỉ áp dụng với lỗi có thể thử lại.
-- Giới hạn thời gian chờ để suite không bị treo.
-- Kiểm tra transaction sau lỗi được rollback và connection được trả về pool.
+Tests can:
+- Run two transactions acquiring locks in opposite orders to verify the database detects deadlocks.
+- Verify the application translates the failure into an appropriate error code.
+- Verify retries run only for retryable errors.
+- Enforce bounded waits so the suite never hangs.
+- Verify failed transactions roll back and return connections to the pool.
 
-Không nên phụ thuộc vào timing quá mong manh để tái hiện deadlock trong mọi lần chạy. Có thể dành một nhóm integration test chuyên biệt cho concurrency, chạy trên database thật và có cơ chế đồng bộ rõ. Test thường xuyên nên tập trung vào bất biến và đường lỗi ổn định.
+Avoid relying on fragile timing to reproduce deadlocks on every build. Dedicate a specialized concurrency integration suite running against a real database with explicit synchronization. Regular suites should focus on invariants and stable error paths.
 
-## 17. Những lỗi thường gặp khi viết integration test
+## 17. Common mistakes when writing integration tests
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ mock repository rồi gọi đó là test tích hợp | Không thực thi SQL hoặc transaction thật | Dùng database test thật |
-| Chỉ dùng H2 cho hệ thống phụ thuộc dialect cụ thể | Bỏ sót lỗi schema, query và locking production | Dùng Testcontainers với engine tương thích |
-| Không flush trước khi kiểm tra constraint | Lỗi SQL chưa được thực thi nên test vượt qua giả | Gọi flush hoặc saveAndFlush |
-| Đọc lại entity trong cùng persistence context | Có thể chỉ đọc object trong cache | Flush, clear rồi tải lại |
-| Test có @Transactional khi cần chứng minh service commit | Service tham gia transaction test và chưa commit | Bỏ transaction bao ngoài hoặc điều khiển transaction rõ |
-| Kiểm tra exception nhưng không kiểm tra database | Không biết dữ liệu đã rollback chưa | Đọc lại bằng transaction độc lập |
-| Dùng sleep để test concurrency | Test không ổn định | Dùng barrier/latch và timeout |
-| Chỉ kiểm tra truy vấn trả dữ liệu không rỗng | Bỏ sót lọc tenant hoặc quyền | Seed nhiều tenant và assert chính xác ID |
-| Tạo schema bằng Hibernate thay vì migration | Migration lỗi không bị phát hiện | Chạy Flyway/Liquibase trong test |
-| Chia sẻ dữ liệu test giữa các method | Test phụ thuộc thứ tự và chạy song song lỗi | Fixture riêng, rollback hoặc cleanup |
-| Assert nguyên văn lỗi SQL | Test phụ thuộc driver/dialect | Assert exception type, error code ứng dụng và dữ liệu cuối |
+| Mocking repositories and calling it an integration test | No real SQL or transactions executed | Use a real test database |
+| Using only H2 for dialect-dependent systems | Misses production schema, query, and locking bugs | Use Testcontainers with a compatible engine |
+| Skipping flush before checking constraints | Broken SQL has not run yet, producing false passes | Call `flush` or `saveAndFlush` |
+| Re-reading entities inside the same persistence context | May return cached in-memory objects | Flush, clear, then reload |
+| Annotating commit-verification tests with `@Transactional` | Service joins test transaction and never commits | Remove outer transaction or manage transactions explicitly |
+| Asserting exceptions without checking the database | Unknown whether partial writes rolled back | Query again from an independent transaction |
+| Using sleep for concurrency tests | Flaky, timing-dependent tests | Use barriers/latches and timeouts |
+| Asserting only non-empty query results | Misses tenant or authorization leaks | Seed multiple tenants and assert exact IDs |
+| Generating schema via Hibernate instead of migrations | Broken migrations go undetected | Run Flyway/Liquibase in tests |
+| Sharing test data across methods | Order-dependent tests fail in parallel runs | Isolated fixtures, rollbacks, or explicit cleanup |
+| Asserting verbatim SQL error strings | Tests break across drivers/dialects | Assert exception types, app error codes, and final state |
 
-## 18. Quy trình xây dựng bộ kiểm thử tích hợp
+## 18. Workflow for building an integration test suite
 
-Khi thêm một use case có persistence, hãy thực hiện theo thứ tự:
+When adding a use case involving persistence, follow these steps:
 
-1. Xác định bất biến và ranh giới transaction của use case.
-2. Liệt kê truy vấn, quan hệ entity, constraint và migration liên quan.
-3. Chọn database test tương thích production.
-4. Viết repository integration test cho truy vấn và mapping quan trọng.
-5. Kiểm tra constraint bằng flush và đọc lại dữ liệu.
-6. Viết service integration test cho commit, rollback và propagation.
-7. Viết concurrency test cho unique, version hoặc lock quan trọng.
-8. Kiểm thử tenant scope và quyền truy cập ở các endpoint.
-9. Kiểm thử migration trên database rỗng và nâng cấp từ schema cũ khi cần.
-10. Bổ sung MVC integration test cho những luồng HTTP có rủi ro cao.
-11. Kiểm tra outbox, retry và tác dụng phụ nếu use case phát sự kiện.
-12. Bảo đảm dữ liệu được cô lập, test có timeout và chạy độc lập.
+1. Identify invariants and transaction boundaries for the use case.
+2. List queries, entity relationships, constraints, and related migrations.
+3. Choose a production-compatible test database.
+4. Write repository integration tests for critical queries and mappings.
+5. Verify constraints by flushing and reloading data.
+6. Write service integration tests for commit, rollback, and propagation.
+7. Write concurrency tests for critical unique keys, versions, or locks.
+8. Test tenant scoping and access control across endpoints.
+9. Test migrations on an empty database and upgrades from legacy schemas when needed.
+10. Add MVC integration tests for high-risk HTTP flows.
+11. Verify outbox, retries, and side effects if the use case emits events.
+12. Ensure data isolation, explicit timeouts, and independent test execution.
 
-Không phải use case nào cũng cần đủ mọi loại test. Hãy chọn theo rủi ro: một CRUD đơn giản có thể cần repository test và một vài MVC test; chuyển tiền, đặt chỗ hoặc cập nhật nhiều bảng cần kiểm tra transaction, concurrency và constraint kỹ hơn.
+Not every use case needs every kind of test. Prioritize by risk: simple CRUD may need repository tests and a few MVC tests, whereas fund transfers, bookings, or multi-table updates require thorough transaction, concurrency, and constraint testing.
 
-## 19. Những điểm cần ghi nhớ
+## 19. Key takeaways
 
-Unit test với mock kiểm tra logic của từng thành phần, nhưng không chứng minh database thực thi truy vấn, mapping và transaction đúng. Repository integration test nên chạy với database tương thích production, dùng dữ liệu rõ ràng và xác minh kết quả sau flush/clear.
+Mocked unit tests verify individual component logic, yet cannot prove the database executes queries, mappings, and transactions accurately. Repository integration tests should run against a production-compatible database with explicit data, asserting state after flush and clear.
 
-Để kiểm tra commit/rollback, cần hiểu transaction của test. @DataJpaTest thường tự mở transaction và rollback sau mỗi test; điều này tiện cho cô lập dữ liệu nhưng có thể che khuất ranh giới commit của service. Khi cần chứng minh commit hoặc rollback của use case, hãy gọi service trong điều kiện không có transaction bao ngoài và quan sát database từ transaction độc lập.
+To test commits and rollbacks, understand how test transactions behave. `@DataJpaTest` opens a transaction and rolls back per test by default—convenient for isolation, yet capable of hiding service commit boundaries. When proving a use case commits or rolls back, invoke the service without an enclosing transaction and inspect the database from an independent transaction.
 
-Dùng Testcontainers khi cần xác minh dialect, constraint, migration, isolation và locking trên engine thật. Kiểm thử các bất biến bằng constraint, optimistic locking, tenant scope, outbox và concurrency; không dựa vào sleep hoặc assert message SQL. Kết hợp repository, service và MVC integration test giúp xác nhận dữ liệu đi xuyên qua các tầng MVC mà vẫn nhất quán khi thành công, thất bại hoặc có request đồng thời.
+Use Testcontainers when verifying dialect behavior, constraints, migrations, isolation, and locking on a real engine. Protect invariants with constraints, optimistic locking, tenant scoping, outbox patterns, and concurrency tests—never relying on sleeps or raw SQL error strings. Combining repository, service, and MVC integration tests confirms data flows reliably across MVC layers under success, failure, and concurrent load.

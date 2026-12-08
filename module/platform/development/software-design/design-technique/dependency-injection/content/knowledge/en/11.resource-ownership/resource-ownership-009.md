@@ -1,14 +1,14 @@
-# Rò rỉ tài nguyên khi factory hoặc provider tạo instance ngoài quản lý
+# Resource Leaks When Factories or Providers Create Unmanaged Instances
 
-Trong **Dependency Injection (DI)**, một lớp có thể nhận trực tiếp cộng tác viên qua constructor, hoặc nhận một **factory/provider** để tạo cộng tác viên khi cần. Cách thứ hai hữu ích khi mỗi thao tác cần một kết nối, session, stream hoặc đối tượng mang trạng thái riêng. Tuy nhiên, nó dễ phát sinh lỗi nếu người viết chỉ quan tâm đến **ai tạo instance** mà bỏ qua **ai có trách nhiệm đóng instance ấy**.
+In **Dependency Injection (DI)**, a class can receive a collaborator directly via its constructor, or receive a **factory/provider** to create collaborators when needed. The second approach is useful when each operation needs its own connection, session, stream, or stateful object. However, it easily leads to bugs if the author focuses only on **who creates the instance** while overlooking **who is responsible for closing that instance**.
 
-Giả sử một service được tiêm `SessionFactory`, rồi gọi `factory.open()` cho mỗi lần lưu tài liệu. Factory đã được lắp ghép đúng theo DI, nhưng kết quả của `open()` có thể là **resource mới ngoài phạm vi quản lý tự động của container**. Nếu mỗi session cần `close()` mà consumer bỏ qua, hệ thống có thể cạn connection pool, giữ socket hoặc file handle quá lâu, ngay cả khi từng thao tác nghiệp vụ nhìn có vẻ thành công.
+Suppose a service is injected with `SessionFactory`, and calls `factory.open()` every time it stores a document. The factory is wired properly under DI, yet the result of `open()` may be a **new resource outside the container's automatic management**. If each session requires `close()` and the consumer omits it, the system can exhaust connection pools or hold sockets or file handles too long, even when each business operation appears to succeed.
 
-Bài thuộc chương **Sở hữu tài nguyên** của module **Dependency Injection**. Mục tiêu là xác định ranh giới ownership khi sử dụng factory/provider, thực hành `try-with-resources` bằng Java 17 thuần, hiểu vòng đời ở composition root và phân tích các đường lỗi trước khi chuyển sang DI container.
+This lesson belongs to the **Resource Ownership** chapter of the **Dependency Injection** module. The goal is to establish ownership boundaries when using factories/providers, practice `try-with-resources` in plain Java 17, understand lifecycles at the composition root, and analyze failure paths before moving to a DI container.
 
-## 1. Lắp ghép đúng phụ thuộc vẫn có thể rò rỉ tài nguyên
+## 1. Properly Wired Dependencies Can Still Leak Resources
 
-Xét service sau, với hai interface sẽ được định nghĩa đầy đủ ở phần thực hành:
+Consider the following service, with the two interfaces defined in full in the hands-on section:
 
 ~~~java
 final class DocumentService {
@@ -21,52 +21,52 @@ final class DocumentService {
     void store(String content) {
         StorageSession session = factory.open();
         session.save(content);
-        // Bỏ quên session.close().
+        // Forgot session.close().
     }
 }
 ~~~
 
-`DocumentService` không tự chọn loại session và cũng không tự tạo một adapter cụ thể. Đây là **constructor injection hợp lệ**. Nhưng mỗi lần gọi `store()` có thể tạo một session mới mà không bao giờ giải phóng.
+`DocumentService` neither picks the session type nor instantiates a concrete adapter itself. This is **valid constructor injection**. Yet every call to `store()` may create a new session that is never released.
 
-Hệ quả phụ thuộc loại tài nguyên:
+The impact depends on the resource type:
 
-| Tài nguyên do factory cấp | Nếu không hoàn tất cleanup | Dấu hiệu |
+| Resource Provided by Factory | If Cleanup Is Not Completed | Symptom |
 | --- | --- | --- |
-| Connection/session mượn từ pool | Connection không được trả về pool đúng lúc | Pool cạn, request chờ hoặc timeout |
-| File hoặc network stream | File descriptor/socket tiếp tục bị giữ | Số handle tăng; lỗi mở tài nguyên mới |
-| Buffer trực tiếp/handle native | Tài nguyên ngoài heap được giữ lâu hơn nhu cầu | Áp lực bộ nhớ và native resource |
-| Subscription/listener | Callback vẫn đăng ký sau khi tác vụ kết thúc | Tích lũy listener, xử lý lặp, giữ tham chiếu |
-| Temporary file | File không được xóa theo chính sách | Dung lượng lưu trữ tăng |
+| Connection/session borrowed from a pool | Connection is not returned to the pool on time | Pool exhaustion, waiting requests, or timeouts |
+| File or network stream | File descriptors/sockets remain held | Rising handle counts; failures opening new resources |
+| Direct buffer/native handle | Off-heap resources retained longer than needed | Memory and native resource pressure |
+| Subscription/listener | Callback remains registered after task ends | Listener accumulation, duplicate processing, retained references |
+| Temporary file | File is not deleted per policy | Growing storage usage |
 
-**Rò rỉ tài nguyên không nhất thiết là rò rỉ heap.** Một object không còn tham chiếu Java vẫn có thể từng sở hữu handle cần giải phóng theo giao thức riêng. Garbage collector không phải công cụ thay thế cho một lịch đóng tài nguyên xác định; nhiều pool chỉ trả connection về khi caller gọi `close()`.
+**A resource leak is not necessarily a heap leak.** An object with no remaining Java references may still have held a handle requiring release under a specific protocol. The garbage collector is no substitute for deterministic resource-closing schedules; many pools only reclaim a connection when the caller invokes `close()`.
 
-Ngược lại, không phải mọi sản phẩm của factory đều phải đóng. Nếu factory chỉ tạo record bất biến hoặc một đối tượng tính toán không giữ tài nguyên, việc dùng `AutoCloseable` có thể không cần thiết. Hãy phân tích **hợp đồng thực tế của sản phẩm**, thay vì áp dụng máy móc.
+Conversely, not every product of a factory needs closing. If a factory only creates an immutable record or a computation object holding no resources, using `AutoCloseable` may be unnecessary. Analyze **the actual contract of the product**, rather than applying rules mechanically.
 
-## 2. Ai tạo, ai dùng, ai sở hữu?
+## 2. Who Creates, Who Uses, Who Owns?
 
-Ba vai trò cần được tách bạch:
+Three roles must be kept distinct:
 
-1. **Creator:** nơi gọi constructor/factory để tạo một đối tượng.
-2. **Consumer:** nơi sử dụng phương thức của đối tượng đó.
-3. **Owner:** nơi chịu trách nhiệm bảo đảm đối tượng được kết thúc vòng đời đúng thời điểm, kể cả khi có ngoại lệ.
+1. **Creator:** where a constructor/factory is called to instantiate an object.
+2. **Consumer:** where that object's methods are used.
+3. **Owner:** where responsibility lies for ensuring the object's lifecycle ends at the right time, including when exceptions occur.
 
-Một đối tượng có thể **được cung cấp từ ngoài nhưng consumer được chuyển quyền sở hữu**; cũng có thể consumer chỉ **mượn** đối tượng mà composition root đang sở hữu.
+An object may be **supplied externally while ownership is transferred to the consumer**; or the consumer may only **borrow** an object owned by the composition root.
 
-| Trường hợp | Bên thường chịu trách nhiệm đóng | Vì sao |
+| Case | Party Usually Responsible for Closing | Why |
 | --- | --- | --- |
-| Consumer gọi `factory.open()`, hợp đồng trả một session mới **caller-owned** | Consumer, sau mỗi thao tác | Caller nhận resource mới và phải hoàn trả |
-| Composition root tạo một connection pool rồi inject cho nhiều service | Composition root/lifecycle manager | Pool được dùng chung suốt vòng đời ứng dụng |
-| Caller mở `OutputStream` rồi truyền cho một phương thức ghi | Caller, nếu không có chuyển giao ownership | Phương thức chỉ mượn stream |
-| Factory xây dựng facade sở hữu client nội bộ | Facade hoặc component nhận chuyển giao ownership | Vòng đời client gắn với facade |
-| Provider lấy một bean đang nằm trong scope do container quản lý | Tùy lifecycle contract của framework | Container có thể chịu trách nhiệm theo đăng ký cụ thể |
+| Consumer calls `factory.open()`, contract returns a new **caller-owned** session | Consumer, after each operation | Caller receives a new resource and must release it |
+| Composition root creates a connection pool and injects it into multiple services | Composition root/lifecycle manager | Pool is shared across the application's lifetime |
+| Caller opens an `OutputStream` and passes it to a writing method | Caller, unless ownership is transferred | Method only borrows the stream |
+| Factory constructs a facade owning internal clients | Facade or component receiving ownership transfer | Client lifecycle is tied to the facade |
+| Provider retrieves a bean living in a container-managed scope | Depends on the framework's lifecycle contract | Container may take responsibility per concrete registration |
 
-**Quy tắc quan trọng:** không suy trách nhiệm đóng từ vị trí đặt lệnh `new`, tên `Provider` hoặc sự hiện diện của annotation DI. Cần một **hợp đồng ownership tường minh**.
+**Important rule:** do not infer closing responsibility from where `new` appears, the name `Provider`, or the presence of DI annotations. You need an **explicit ownership contract**.
 
-Trong một codebase lớn, nên ghi ngay trong JavaDoc hoặc API: phương thức trả về **instance mới thuộc caller**, **tham chiếu mượn không được đóng**, hay **đối tượng được container quản lý**. Nếu caller phải suy đoán, rất dễ xuất hiện cả lỗi rò rỉ lẫn lỗi đóng nhầm.
+In a large codebase, document directly in Javadoc or the API whether a method returns a **new instance owned by the caller**, a **borrowed reference not to be closed**, or a **container-managed object**. If callers have to guess, both leaks and accidental closes become likely.
 
-## 3. Vì sao quản lý factory không đồng nghĩa quản lý sản phẩm?
+## 3. Why Managing the Factory Does Not Mean Managing Its Products
 
-Một API tối giản:
+A minimal API:
 
 ~~~java
 interface StorageSession extends AutoCloseable {
@@ -78,34 +78,34 @@ interface StorageSession extends AutoCloseable {
 
 @FunctionalInterface
 interface SessionFactory {
-    // Ví dụ hợp đồng: mỗi lần mở là một session mới, caller sở hữu.
+    // Contract example: each open returns a new session, owned by caller.
     StorageSession open();
 }
 ~~~
 
-Composition root có thể tạo một `SessionFactory` dùng chung rồi tiêm vào nhiều service. Nhưng từng `StorageSession` do `open()` tạo có **vòng đời riêng**. Nếu session nằm ngoài hệ thống đăng ký/khởi tạo của DI container, container có thể không biết nó tồn tại.
+The composition root can create a shared `SessionFactory` and inject it into multiple services. Yet each `StorageSession` created by `open()` has its **own lifecycle**. If the session lies outside the DI container's registration/creation system, the container may not even know it exists.
 
 ~~~mermaid
 flowchart TD
-    Root["Composition root / DI container"] -->|"tạo, tiêm"| Factory["SessionFactory dùng chung"]
-    Root -->|"tiêm factory"| Service["DocumentService"]
-    Service -->|"open lần 1"| A["StorageSession A"]
-    Service -->|"open lần 2"| B["StorageSession B"]
-    Service -->|"đóng khi hoàn tất A"| A
-    Service -->|"đóng khi hoàn tất B"| B
+    Root["Composition root / DI container"] -->|"creates, injects"| Factory["Shared SessionFactory"]
+    Root -->|"injects factory"| Service["DocumentService"]
+    Service -->|"open call 1"| A["StorageSession A"]
+    Service -->|"open call 2"| B["StorageSession B"]
+    Service -->|"closes when A finishes"| A
+    Service -->|"closes when B finishes"| B
 ~~~
 
-Đây là điểm khác nhau giữa **vòng đời factory** và **vòng đời sản phẩm**:
+This is the difference between **factory lifetime** and **product lifetime**:
 
-- Factory có thể sống suốt ứng dụng vì giữ cấu hình hoặc connection pool.
-- Session có thể chỉ sống trong một thao tác, request hoặc transaction.
-- Service được tiêm factory không vì thế trở thành owner của **pool dùng chung**, dù nó có thể sở hữu **session mới vừa nhận**.
+- The factory may live for the entire application because it holds configuration or a connection pool.
+- The session may live only for one operation, request, or transaction.
+- A service injected with a factory does not thereby become owner of the **shared pool**, even though it may own the **newly received session**.
 
-Với `Supplier<T>`, `Provider<T>` và `Factory<T>` cũng vậy. Một provider có thể tạo mới, dùng cache, trả về bean theo request scope hoặc cung cấp object container đã quản lý. **Tên API không xác định chính sách này**. Một số container tự quản lý sản phẩm được tạo qua registration của chính nó; một số cơ chế prototype/transient lại yêu cầu consumer tự thực hiện cleanup. Phải kiểm tra semantics của framework và từng binding, không đưa ra kết luận chung cho mọi container.
+The same holds for `Supplier<T>`, `Provider<T>`, and `Factory<T>`. A provider might create fresh instances, use a cache, return a request-scoped bean, or supply a container-managed object. **The API name does not define this policy.** Some containers manage products created through their own registrations; some prototype/transient mechanisms leave cleanup to the consumer. Check the semantics of the framework and each binding rather than drawing blanket conclusions for all containers.
 
-## 4. Đóng resource caller-owned bằng try-with-resources
+## 4. Closing Caller-Owned Resources with try-with-resources
 
-Khi hợp đồng của `SessionFactory.open()` nói rõ caller sở hữu session mới và session triển khai `AutoCloseable`, cách viết đơn giản là:
+When `SessionFactory.open()`'s contract states the caller owns the new session and the session implements `AutoCloseable`, the straightforward way to write it is:
 
 ~~~java
 final class DocumentService {
@@ -125,21 +125,21 @@ final class DocumentService {
 }
 ~~~
 
-`try-with-resources` tự gọi `close()` khi kết thúc khối, kể cả nếu `save()` ném ngoại lệ. Lúc này **service sở hữu session trong phạm vi một lời gọi**, nhưng **không sở hữu factory** nên không được tùy tiện đóng factory sau lời gọi.
+`try-with-resources` automatically calls `close()` when the block finishes, even if `save()` throws an exception. Here **the service owns the session for the duration of one call**, yet **does not own the factory** and must not close the factory after the call.
 
-Có ba đường lỗi cần phân biệt:
+There are three failure paths to distinguish:
 
-- **`open()` thành công, `save()` thất bại:** `close()` vẫn được gọi.
-- **`open()` thất bại trước khi trả object:** consumer chưa nhận được session nên không thể đóng thứ chưa được trả. **Factory** phải cleanup những resource nó đã tạo một phần.
-- **`close()` cũng thất bại:** nếu thân `try` đã ném ngoại lệ khác, Java giữ ngoại lệ chính và bổ sung ngoại lệ cleanup vào danh sách **suppressed exceptions**. Nếu thân `try` thành công nhưng `close()` lỗi, lỗi đóng sẽ được truyền ra theo quy tắc Java.
+- **`open()` succeeds, `save()` fails:** `close()` is still called.
+- **`open()` fails before returning an object:** the consumer never received a session and cannot close something unreturned. **The factory** must clean up resources it partially created.
+- **`close()` also fails:** if the `try` body already threw another exception, Java keeps the primary exception and adds the cleanup exception to the **suppressed exceptions** list. If the `try` body succeeds yet `close()` fails, the close error propagates per Java rules.
 
-Không nên dùng `try-with-resources` cho một object **đang được mượn** nếu API không cho phép caller đóng nó. Với resource được caller mở sẵn rồi truyền vào, trách nhiệm đóng thường thuộc caller trừ khi hợp đồng đã chuyển giao.
+Do not use `try-with-resources` on a **borrowed** object if the API does not allow the caller to close it. For a resource opened by the caller and passed in, closing responsibility usually stays with the caller unless the contract transfers it.
 
-## 5. Ví dụ Java 17 chạy độc lập: mỗi lần tạo phải đóng đúng một lần
+## 5. Standalone Java 17 Example: Each Creation Must Close Exactly Once
 
-Ví dụ sau kiểm tra rằng service mở session cho mỗi lần lưu, và đóng **từng instance** khi thành công hoặc thất bại. Toàn bộ ví dụ dùng Java thuần, không cần database thật hay thư viện mock.
+The following example verifies that the service opens a session per save and closes **each instance** on both success and failure. The whole example uses plain Java, needing no real database or mocking library.
 
-Lưu mã vào tệp `Main.java`:
+Save the code to `Main.java`:
 
 ~~~java
 import java.util.ArrayList;
@@ -155,7 +155,7 @@ interface StorageSession extends AutoCloseable {
 
 @FunctionalInterface
 interface SessionFactory {
-    // Mỗi lần open tạo session mới, caller chịu trách nhiệm close.
+    // Each open creates a new session; caller is responsible for close.
     StorageSession open();
 }
 
@@ -240,7 +240,7 @@ final class TrackingSessionFactory implements SessionFactory {
 
 public class Main {
     public static void main(String[] args) {
-        // Composition root tạo factory và tiêm qua constructor.
+        // Composition root creates the factory and injects via constructor.
         TrackingSessionFactory successFactory =
                 new TrackingSessionFactory(false);
         DocumentService service = new DocumentService(successFactory);
@@ -250,19 +250,19 @@ public class Main {
 
         List<TrackingSession> successSessions = successFactory.opened();
         check(successSessions.size() == 2,
-                "Mỗi thao tác phải mở một session");
+                "Each operation must open a session");
         check(successSessions.get(0) != successSessions.get(1),
-                "Hai session phải là hai instance riêng");
+                "Two sessions must be distinct instances");
         check(successSessions.get(0).saved().equals(List.of("A")),
-                "Session đầu phải ghi A");
+                "First session must save A");
         check(successSessions.get(1).saved().equals(List.of("B")),
-                "Session thứ hai phải ghi B");
+                "Second session must save B");
         for (TrackingSession session : successSessions) {
             check(session.isClosed() && session.closeCalls() == 1,
-                    "Session thành công phải đóng đúng một lần");
+                    "Successful session must close exactly once");
         }
 
-        // Đường lỗi: save ném ngoại lệ, try vẫn đóng session.
+        // Failure path: save throws an exception, try still closes session.
         TrackingSessionFactory failureFactory =
                 new TrackingSessionFactory(true);
         DocumentService failingService = new DocumentService(failureFactory);
@@ -273,14 +273,14 @@ public class Main {
         } catch (IllegalStateException expected) {
             failed = true;
         }
-        check(failed, "Phải quan sát được lỗi save");
+        check(failed, "Save failure must be observable");
 
         List<TrackingSession> failureSessions = failureFactory.opened();
         check(failureSessions.size() == 1,
-                "Đường lỗi phải tạo đúng một session");
+                "Failure path must create exactly one session");
         check(failureSessions.get(0).isClosed()
                         && failureSessions.get(0).closeCalls() == 1,
-                "Session lỗi vẫn phải đóng đúng một lần");
+                "Failed session must still close exactly once");
 
         System.out.println("PASS");
     }
@@ -293,70 +293,70 @@ public class Main {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên:
+Compile and run with JDK 17 or higher:
 
 ~~~bash
 javac -encoding UTF-8 Main.java
 java Main
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 PASS
 ~~~
 
-Ví dụ minh họa **một factory dùng chung** vẫn có thể cấp **hai session riêng**, và từng session cần được đóng theo vòng đời của thao tác. Test kiểm tra rõ **số instance đã tạo, số lần đóng, dữ liệu đã ghi và cleanup trên đường lỗi**.
+The example illustrates how **one shared factory** can still issue **two distinct sessions**, and each session must be closed according to the operation's lifecycle. The test explicitly checks **created instance count, close counts, persisted data, and cleanup on the failure path**.
 
-**Giới hạn của test double:** `TrackingSessionFactory` giữ danh sách session để test quan sát. Đó là cơ chế kiểm thử; trong production, factory không nên vô hạn giữ mọi session đã tạo vì chính collection đó có thể giữ tham chiếu và gây tăng bộ nhớ không cần thiết.
+**Limitation of the test double:** `TrackingSessionFactory` retains the list of sessions for test observation. That is a testing mechanism; in production, a factory must not retain every created session unboundedly because that collection itself would hold references and cause unnecessary memory growth.
 
-## 6. Factory có resource dùng chung: hai cấp quyền sở hữu
+## 6. Factories with Shared Resources: Two Levels of Ownership
 
-Một factory thật có thể giữ connection pool hoặc một client dùng chung. Khi đó có hai vòng đời cần phân biệt:
+A real factory may hold a connection pool or a shared client. In that case, there are two lifecycles to keep distinct:
 
-| Thành phần | Phạm vi điển hình | Owner |
+| Component | Typical Scope | Owner |
 | --- | --- | --- |
-| Pool/factory dùng chung | Vòng đời ứng dụng/context | Composition root hoặc lifecycle manager |
-| Connection/session mượn từ pool | Transaction/request/tác vụ | Caller hoặc transaction manager theo hợp đồng |
-| Stream do caller đưa vào một API | Phạm vi caller | Caller, trừ khi chuyển giao ownership |
-| Factory tạo một facade gồm nhiều tài nguyên nội bộ | Vòng đời facade | Facade hoặc owner được chỉ định |
-| Instance do container quản lý trực tiếp | Theo scope/binding | Theo lifecycle contract của container |
+| Shared pool/factory | Application/context lifecycle | Composition root or lifecycle manager |
+| Connection/session borrowed from pool | Transaction/request/task | Caller or transaction manager per contract |
+| Stream passed into an API by the caller | Caller scope | Caller, unless ownership is transferred |
+| Factory creating a facade of multiple internal resources | Facade lifecycle | Facade or designated owner |
+| Instance directly managed by the container | Per scope/binding | Per the container's lifecycle contract |
 
 ~~~mermaid
 flowchart TD
-    Root["Composition root"] -->|"tạo và sở hữu"| Factory["Factory / pool dùng chung"]
+    Root["Composition root"] -->|"creates and owns"| Factory["Shared factory / pool"]
     Root --> ServiceA["Service A"]
     Root --> ServiceB["Service B"]
-    ServiceA -->|"dùng factory"| Factory
-    ServiceB -->|"dùng factory"| Factory
-    Factory -->|"cấp"| SessionA["Session A"]
-    Factory -->|"cấp"| SessionB["Session B"]
-    ServiceA -->|"close khi xong A"| SessionA
-    ServiceB -->|"close khi xong B"| SessionB
-    Root -->|"đóng pool lúc ứng dụng kết thúc"| Factory
+    ServiceA -->|"uses factory"| Factory
+    ServiceB -->|"uses factory"| Factory
+    Factory -->|"issues"| SessionA["Session A"]
+    Factory -->|"issues"| SessionB["Session B"]
+    ServiceA -->|"close when A finishes"| SessionA
+    ServiceB -->|"close when B finishes"| SessionB
+    Root -->|"closes pool when application stops"| Factory
 ~~~
 
-Nếu service đóng **pool** sau một request thì service khác có thể bị ngắt. Nếu root chỉ đóng pool khi ứng dụng tắt, nhưng các **session** không được trả về sau từng request, pool vẫn có thể cạn từ rất sớm. Cần cả hai mức cleanup.
+If a service closes **the pool** after one request, the other service can be disrupted. If the root only closes the pool when the application shuts down, yet **sessions** are not returned after each request, the pool can still be exhausted very quickly. Both levels of cleanup are required.
 
-Khi một class bình thường nhận qua constructor một factory có `close()`, cũng không vì thế mà class ấy đương nhiên được phép gọi `factory.close()`. Việc **được tiêm** một tham chiếu thể hiện quyền sử dụng theo hợp đồng; quyền sở hữu tài nguyên cần được xác định riêng.
+When an ordinary class receives a closeable factory via its constructor, that alone does not grant the class permission to call `factory.close()`. **Being injected** with a reference expresses usage rights by contract; resource ownership must be defined separately.
 
-## 7. Factory khởi tạo dở dang: cleanup trước khi chuyển giao
+## 7. Factory Partially Initializing: Cleanup Before Handoff
 
-`try-with-resources` ở consumer chỉ thấy các resource **được trả về thành công**. Nếu factory mở file, sau đó khởi tạo codec bị lỗi, consumer chưa nhận được file handle và không thể dọn thay factory.
+`try-with-resources` in the consumer only sees resources **that were returned successfully**. If a factory opens a file and then fails to initialize a codec, the consumer never received the file handle and cannot clean it up on the factory's behalf.
 
-Một factory cần tuân nguyên tắc:
+A factory must follow these principles:
 
-1. Khi đang tạo, **factory sở hữu** các tài nguyên tạm đã mở.
-2. Nếu bước tiếp theo thất bại, factory phải **cleanup** tài nguyên đã tạo.
-3. Khi object hoàn chỉnh được trả về và hợp đồng chuyển ownership, **caller/aggregate nhận quyền sở hữu** và chịu trách nhiệm đóng về sau.
+1. While constructing, **the factory owns** the temporary resources it has opened.
+2. If a subsequent step fails, the factory must **clean up** already-created resources.
+3. Once the complete object is returned and the contract transfers ownership, **the caller/aggregate assumes ownership** and bears closing responsibility afterward.
 
-Ví dụ cấu trúc (các kiểu `Resource`, `Client`, `openResource` và `configureClient` là giả định):
+Structural example (`Resource`, `Client`, `openResource`, and `configureClient` are hypothetical):
 
 ~~~java
 Resource resource = openResource();
 try {
     Client client = configureClient(resource);
-    // configure thành công: client nhận ownership của resource.
+    // configure succeeded: client assumes ownership of resource.
     return client;
 } catch (RuntimeException | Error original) {
     try {
@@ -368,29 +368,29 @@ try {
 }
 ~~~
 
-Đây là đoạn minh họa trong một factory method, không phải tệp Java biên dịch độc lập. Nó giả định **Client** được tạo thành công sẽ đóng `resource` sau này. Nếu dùng `try-with-resources` bao quanh `return client` mà không có cơ chế chuyển giao, resource sẽ bị đóng **ngay lúc factory trả về**, trước khi caller sử dụng.
+This is an illustrative snippet inside a factory method, not a standalone compilable Java file. It assumes a successfully created **Client** will close `resource` later. If you wrapped `return client` in `try-with-resources` without a transfer mechanism, the resource would close **the moment the factory returned**, before the caller ever used it.
 
-Trong thực tế, code xây dựng nhiều tài nguyên có thể cần cơ chế cleanup theo thứ tự ngược và giữ nguyên nguyên nhân lỗi. Khi việc đóng có thể ném lỗi, sử dụng suppressed exceptions hoặc cơ chế tương đương để không vô tình che mất ngoại lệ khởi tạo chính.
+In practice, code constructing multiple resources may need reverse-order cleanup while preserving the root failure cause. When closing can throw errors, use suppressed exceptions or an equivalent mechanism so you do not accidentally mask the primary initialization exception.
 
-## 8. New instance, cached instance và borrowed instance không tương đương
+## 8. New Instance, Cached Instance, and Borrowed Instance Are Not Equivalent
 
-Hai implementation có thể dùng cùng interface `Supplier<StorageSession>` nhưng mang ngữ nghĩa ownership khác nhau:
+Two implementations may share the `Supplier<StorageSession>` interface while carrying different ownership semantics:
 
 ~~~java
-// Minh họa, openNewSession() là phương thức giả định.
+// Illustration; openNewSession() is a hypothetical method.
 java.util.function.Supplier<StorageSession> perCall =
-        () -> openNewSession(); // Mỗi lần gọi tạo mới.
+        () -> openNewSession(); // Creates fresh on every call.
 
-// sharedSession đã được tạo và thuộc owner khác.
+// sharedSession was already created and belongs to another owner.
 java.util.function.Supplier<StorageSession> shared =
-        () -> sharedSession; // Luôn trả cùng một reference.
+        () -> sharedSession; // Always returns the same reference.
 ~~~
 
-Với `perCall`, nếu mỗi lần trả session mới thuộc caller thì caller phải đóng **mỗi instance**. Với `shared`, nếu session được **mượn** thì đóng sau từng lời gọi sẽ phá vỡ các consumer khác. Vì vậy, **chỉ nhìn kiểu `Supplier<T>` không đủ để quyết định có nên dùng try-with-resources hay không**.
+With `perCall`, if each call returns a new caller-owned session, the caller must close **each instance**. With `shared`, if the session is **borrowed**, closing after each call breaks other consumers. Therefore, **looking at the `Supplier<T>` type alone is not enough to decide whether to use `try-with-resources`**.
 
-Nên làm hợp đồng đủ rõ bằng tên hoặc tài liệu như `openOwnedSession()`, `borrowSession()`, `withSession(action)` và các quy tắc đóng tương ứng. Với API mượn/trả, đặc biệt là connection pool, thao tác `close()` trên wrapper có thể mang nghĩa **trả về pool** chứ không đóng socket vật lý. Đây vẫn là một cleanup bắt buộc ở scope của caller.
+Make the contract explicit through naming or documentation such as `openOwnedSession()`, `borrowSession()`, `withSession(action)`, and their corresponding closing rules. For borrow/return APIs, especially connection pools, calling `close()` on a wrapper may mean **returning to the pool** rather than closing the physical socket. That is still mandatory cleanup within the caller's scope.
 
-Một API chọn cách sở hữu hoàn toàn vòng đời trong callback:
+An API that owns the entire lifecycle inside a callback:
 
 ~~~java
 interface SessionRunner {
@@ -414,14 +414,14 @@ final class DefaultSessionRunner implements SessionRunner {
 }
 ~~~
 
-Trong ví dụ này, `withSession` **tự đóng session sau khi callback đồng bộ hoàn tất**. Caller không được giữ tham chiếu session để dùng sau khi callback kết thúc. Nếu muốn công việc bất đồng bộ, hợp đồng cần được thiết kế khác.
+In this example, `withSession` **closes the session itself once the synchronous callback completes**. The caller must not retain the session reference to use after the callback ends. For asynchronous work, the contract must be designed differently.
 
-## 9. Bất đồng bộ: đóng quá sớm cũng là lỗi vòng đời
+## 9. Asynchronous Work: Closing Too Early Is Also a Lifecycle Bug
 
-Đoạn sau có vấn đề dù đã có `try-with-resources`:
+The following snippet is flawed despite using `try-with-resources`:
 
 ~~~java
-// Minh họa một phương thức có trường factory.
+// Illustration of a method with a factory field.
 java.util.concurrent.CompletableFuture<Void> submit(String content) {
     try (StorageSession session = factory.open()) {
         return java.util.concurrent.CompletableFuture.runAsync(
@@ -430,9 +430,9 @@ java.util.concurrent.CompletableFuture<Void> submit(String content) {
 }
 ~~~
 
-Khối `try` kết thúc ngay sau khi lên lịch tác vụ, trong khi công việc bất đồng bộ có thể **chưa bắt đầu**. Session bị đóng quá sớm.
+The `try` block exits right after scheduling the task, while the asynchronous work may **not even have started yet**. The session is closed too early.
 
-Nếu mỗi tác vụ tự sở hữu session, hãy **mở và đóng trong chính tác vụ**:
+If each task owns its own session, **open and close it inside the task itself**:
 
 ~~~java
 java.util.concurrent.CompletableFuture<Void> submit(
@@ -445,96 +445,96 @@ java.util.concurrent.CompletableFuture<Void> submit(
 }
 ~~~
 
-Các đoạn trên chỉ minh họa cách tổ chức phương thức, chưa phải lớp chạy độc lập. Chúng giả định `factory` có sẵn trong lớp, và `executor` là dependency do bên ngoài quản lý; phương thức không tự `shutdown()` executor dùng chung.
+These snippets only illustrate method structure, not standalone runnable classes. They assume `factory` is available in the class and `executor` is externally managed; the method does not call `shutdown()` on a shared executor itself.
 
-Nếu workflow có nhiều bước async, resource có thể cần sống đến khi mọi bước hoàn thành hoặc bị hủy. Phải xác định owner của **toàn bộ pipeline**, xử lý timeout/cancel và tránh vừa rò rỉ vừa đóng trước khi consumer cuối cùng hoàn tất.
+If a workflow has multiple async steps, the resource may need to live until all steps complete or are canceled. You must identify the owner of **the entire pipeline**, handle timeouts/cancellation, and avoid both leaking and closing before the final consumer completes.
 
-## 10. Phát hiện rò rỉ và kiểm chứng hợp đồng ownership
+## 10. Detecting Leaks and Verifying Ownership Contracts
 
-Một số tín hiệu đáng kiểm tra:
+Signals worth checking:
 
-| Dấu hiệu | Điều cần điều tra |
+| Symptom | What to Investigate |
 | --- | --- |
-| Connection pool còn rất ít phần tử khả dụng dù tải đã giảm | Session/connection chưa được trả hoặc giữ quá lâu |
-| Số file descriptor/socket tăng dần | Stream/response/client không được đóng đúng scope |
-| Request chờ pool ngày càng lâu | Rò rỉ hoặc transaction giữ tài nguyên vượt thời gian dự kiến |
-| Số object/callback được giữ tăng dù tác vụ đã kết thúc | Cache hoặc registry trong provider giữ tham chiếu |
-| Chạy test song song mới lỗi | Đóng nhầm tài nguyên chung, dùng sai scope hoặc tranh chấp state |
+| Connection pool has very few available entries even after load drops | Sessions/connections not returned or held too long |
+| File descriptor/socket count grows steadily | Streams/responses/clients not closed in proper scope |
+| Requests wait longer and longer for the pool | Leaks or transactions holding resources beyond expected duration |
+| Retained object/callback count rises even after tasks end | Caches or registries in providers holding references |
+| Failures appear only when running tests in parallel | Closing shared resources prematurely, wrong scope, or state contention |
 
-Cách kiểm tra hiệu quả gồm việc **vẽ đường đi ownership** từ tạo → chuyển giao → sử dụng → cleanup, đo số lượng resource đang active, và mô phỏng lỗi đúng tại các điểm dễ bị bỏ sót như mở resource, ghi dữ liệu, đóng resource hoặc hủy async.
+Effective verification includes **tracing the ownership path** from creation → transfer → usage → cleanup, measuring active resource counts, and simulating failures right at easy-to-miss points such as opening, writing, closing, or async cancellation.
 
-Với bài kiểm thử, nên xác minh cả hai khía cạnh: hành vi nghiệp vụ và **đúng một cleanup khi owner kết thúc sử dụng**. Test lắp ghép cũng cần kiểm tra rằng pool/client dùng chung được đóng tại application root và không bị từng consumer đóng sớm.
+In tests, verify both aspects: business behavior and **exactly one cleanup when the owner finishes using the resource**. Assembly tests should also check that shared pools/clients are closed at the application root and not closed early by individual consumers.
 
-Một cảnh báo “connection leak” từ công cụ giám sát chưa đủ chứng minh có rò rỉ vĩnh viễn: đôi khi transaction hợp lệ giữ connection quá lâu. Cần phân biệt **rò rỉ**, **giữ resource lâu bất thường** và **đóng quá sớm**.
+A "connection leak" warning from a monitoring tool does not by itself prove a permanent leak: sometimes a legitimate transaction holds a connection too long. Distinguish **leaks**, **abnormally long holds**, and **premature closes**.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### 11.1. Cho rằng provider được inject nên container tự cleanup mọi product
+### 11.1. Assuming That Because a Provider Is Injected, the Container Cleans Up Every Product
 
 ~~~java
 StorageSession session = factory.open();
 session.save(content);
-// Factory đã được inject; không có nghĩa session được tự đóng.
+// Factory was injected; that does not mean session is automatically closed.
 ~~~
 
-Container có thể quản lý factory nhưng không biết từng instance do một factory thủ công tạo ngoài registration. Cần đọc lifecycle contract thực tế.
+The container may manage the factory yet know nothing about individual instances created by a manual factory outside registration. Read the actual lifecycle contract.
 
-### 11.2. Đóng pool trong từng consumer
+### 11.2. Closing the Pool in Each Consumer
 
-Một service có thể cần trả session về pool nhưng không có quyền đóng **pool dùng chung**. Quyền đóng pool thuộc owner toàn ứng dụng hoặc lifecycle manager theo thỏa thuận.
+A service may need to return a session to the pool, yet has no authority to close **the shared pool**. Closing authority for the pool belongs to the application-wide owner or lifecycle manager by agreement.
 
-### 11.3. Đóng resource chỉ ở cuối đường thành công
+### 11.3. Closing Resources Only at the End of the Happy Path
 
 ~~~java
 StorageSession session = factory.open();
-session.save(content); // Nếu lỗi, dòng bên dưới không chạy.
+session.save(content); // If this fails, the line below never runs.
 session.close();
 ~~~
 
-Dùng `try-with-resources` cho resource caller-owned trong thao tác đồng bộ.
+Use `try-with-resources` for caller-owned resources in synchronous operations.
 
-### 11.4. Tạo resource rồi ném lỗi trước khi trả mà không dọn
+### 11.4. Creating a Resource and Throwing Before Returning Without Cleaning Up
 
-Nếu factory đã mở handle mà bước cấu hình sau đó thất bại, factory còn là owner và phải thu hồi ngay; consumer chưa thể đóng.
+If the factory has already opened a handle and a later configuration step fails, the factory is still the owner and must reclaim it immediately; the consumer cannot close it yet.
 
-### 11.5. Cache mọi sản phẩm của provider để “dễ quản lý”
+### 11.5. Caching Every Provider Product for "Easy Management"
 
-Collection giữ mọi session/response có thể giữ cả heap lẫn resource ngoài heap vô thời hạn. Cache cần có chính sách eviction, giới hạn, scope và cleanup phù hợp.
+A collection retaining every session/response can hold both heap memory and off-heap resources indefinitely. Caches need appropriate eviction policies, bounds, scopes, and cleanup.
 
-### 11.6. Dùng chung transaction/session cho mọi request
+### 11.6. Sharing a Single Transaction/Session Across All Requests
 
-Vòng đời một session có trạng thái theo request khác với pool hoặc factory dùng chung. DI nên cho phép chia sẻ **factory/pool**, còn cấp instance ngắn hạn theo request/transaction khi phù hợp.
+The lifetime of a per-request stateful session differs from a shared pool or factory. DI should allow sharing **the factory/pool**, while issuing short-lived instances per request/transaction where appropriate.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài 1 — Sửa đường rò rỉ.** Một `ExportService` nhận `Supplier<OutputStream>`, gọi `get()` để lấy stream mới rồi ghi dữ liệu nhưng không đóng. Hãy thêm cleanup cho hợp đồng stream **caller-owned**. Sau đó giải thích tại sao cách đó sai nếu supplier chỉ trả một stream **borrowed**.
+**Exercise 1 — Fix the leak path.** An `ExportService` receives a `Supplier<OutputStream>`, calls `get()` to obtain a new stream, writes data, and never closes it. Add cleanup for a **caller-owned** stream contract. Then explain why that approach is wrong if the supplier only returns a **borrowed** stream.
 
-**Bài 2 — Kiểm thử lỗi.** Sửa test double ở mục 5 để lần lưu thứ hai thất bại. Xác minh rằng cả session của lần thành công và session của lần thất bại đều đóng đúng một lần.
+**Exercise 2 — Test failure cleanup.** Modify the test double in section 5 so the second save fails. Verify that both the successful session and the failed session close exactly once.
 
-**Bài 3 — Hai cấp ownership.** Composition root tạo pool dùng chung, factory mượn connection từ pool cho từng transaction. Ai đóng pool? Ai trả connection? Điều gì xảy ra nếu consumer đóng pool sau request đầu tiên?
+**Exercise 3 — Two levels of ownership.** The composition root creates a shared pool, and a factory borrows a connection from the pool for each transaction. Who closes the pool? Who returns the connection? What happens if a consumer closes the pool after the first request?
 
-**Bài 4 — Lỗi khi tạo.** Factory mở một file rồi tạo encoder nhưng encoder ném lỗi. Hãy thiết kế cleanup trước khi trả; khi trả về một object hoàn chỉnh thì ownership cần chuyển cho ai?
+**Exercise 4 — Creation failure.** A factory opens a file and then creates an encoder, yet the encoder throws an error. Design the cleanup before returning; when returning a complete object, to whom should ownership transfer?
 
-**Bài 5 — Async.** Giải thích vì sao mở resource ngoài callback rồi trả `CompletableFuture` có thể đóng quá sớm. Đề xuất thời điểm mở/đóng đúng khi task hoàn tất, thất bại hoặc bị hủy.
+**Exercise 5 — Async.** Explain why opening a resource outside a callback and returning a `CompletableFuture` can close too early. Propose the right open/close timing when a task completes, fails, or is canceled.
 
-## 13. Tự kiểm tra mức độ hiểu
+## 13. Self-Check Comprehension Questions
 
-**Câu 1.** Inject một singleton factory có làm mọi session do factory trả về thành singleton không? **Không.** Scope factory và scope product là hai hợp đồng riêng.
+**Question 1.** Does injecting a singleton factory make every session returned by the factory a singleton? **No.** Factory scope and product scope are two separate contracts.
 
-**Câu 2.** Nếu `save()` ném ngoại lệ trong `try-with-resources`, `close()` có được gọi không? **Có**, nếu session đã được khởi tạo thành công cho khối `try`.
+**Question 2.** If `save()` throws an exception inside `try-with-resources`, is `close()` called? **Yes**, provided the session was initialized successfully for the `try` block.
 
-**Câu 3.** Factory mở socket rồi lỗi trước khi trả session. Ai phải đóng socket? **Factory**, vì chưa chuyển giao ownership cho caller.
+**Question 3.** A factory opens a socket and then fails before returning a session. Who must close the socket? **The factory**, because ownership has not yet transferred to the caller.
 
-**Câu 4.** Nếu một stream được caller mở sẵn rồi tiêm vào service, service có được tự đóng không? **Chỉ khi hợp đồng chuyển ownership**. Nếu service chỉ mượn, caller còn trách nhiệm đóng.
+**Question 4.** If a stream is opened by the caller and injected into a service, may the service close it itself? **Only if the contract transfers ownership.** If the service only borrows it, closing responsibility remains with the caller.
 
-**Câu 5.** Provider được DI container cấp có bảo đảm container sẽ đóng mọi object trả về không? **Không thể kết luận chung.** Phải xem cách container đăng ký/tạo sản phẩm, scope và lifecycle contract.
+**Question 5.** Does a provider supplied by a DI container guarantee the container will close every returned object? **You cannot draw a general conclusion.** You must check how the container registers/creates products, scopes, and lifecycle contracts.
 
-**Câu 6.** `try-with-resources` bao quanh đoạn chỉ lên lịch task async có luôn đúng không? **Không.** Resource có thể bị đóng trước khi task chạy xong.
+**Question 6.** Is wrapping code that merely schedules an async task in `try-with-resources` always correct? **No.** The resource may be closed before the task finishes running.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Inject factory/provider bằng DI không đồng nghĩa container tự quản lý mọi instance do nó trả về.**
-- Phân biệt **creator, consumer, owner** và thỏa thuận rõ **caller-owned, borrowed hoặc container-managed** cho từng resource.
-- Dùng **try-with-resources** cho resource `AutoCloseable` thuộc caller trong thao tác đồng bộ, bảo đảm cleanup ở cả đường thành công và ngoại lệ.
-- **Factory phải dọn tài nguyên chưa chuyển giao thành công**; composition root thường sở hữu pool/client dùng chung, còn từng consumer trả session theo scope của thao tác.
-- Với **bất đồng bộ, scope khác nhau và dependency chia sẻ**, thời điểm đóng phải gắn với **lần sử dụng cuối cùng**. Kiểm thử các đường tạo, dùng, lỗi và đóng trước khi mở rộng sang DI container.
+- **Injecting a factory/provider via DI does not mean the container automatically manages every instance it returns.**
+- Distinguish **creator, consumer, owner** and agree explicitly on **caller-owned, borrowed, or container-managed** for each resource.
+- Use **try-with-resources** for caller-owned `AutoCloseable` resources in synchronous operations, ensuring cleanup on both success and exception paths.
+- **Factories must clean up resources not yet handed over successfully**; the composition root usually owns shared pools/clients, while individual consumers return sessions per operation scope.
+- With **async work, differing scopes, and shared dependencies**, closing timing must align with **the last usage**. Test creation, usage, failure, and closing paths before scaling up to a DI container.

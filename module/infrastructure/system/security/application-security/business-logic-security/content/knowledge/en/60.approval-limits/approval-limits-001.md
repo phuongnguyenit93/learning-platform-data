@@ -1,121 +1,121 @@
-# Amount approval threshold — Ngưỡng phê duyệt theo số tiền
+# Amount approval threshold
 
-## 1. Ngưỡng phê duyệt bảo vệ điều gì?
+## 1. What does an amount approval threshold protect?
 
-Trong chương **Approval Limits**, ngưỡng phê duyệt theo số tiền quyết định một yêu cầu cần đi qua cấp xét duyệt nào trước khi tạo ra tác động nghiệp vụ. Ví dụ: lệnh chi nhỏ được tiếp nhận theo chính sách tự động, lệnh lớn cần người quản lý, còn lệnh lớn hơn nữa cần hai người có thẩm quyền độc lập.
+In the **Approval Limits** chapter, an amount approval threshold determines which review tier a request must pass through before producing a business effect. For example, small payout orders are accepted under an automatic policy, larger orders require a manager, and even larger orders require two independent authorized approvers.
 
-Một ngưỡng có ích khi server bảo đảm rằng **đúng số tiền, đúng đối tượng và đúng nội dung đã được phê duyệt mới được thực thi**. Chỉ kiểm tra một biểu thức như `amount <= limit` chưa đủ.
+A threshold is effective only when the server ensures that **the exact amount, exact target object, and exact content that were approved are what actually get executed**. Checking a single expression such as `amount <= limit` is not enough.
 
-Các tình huống lạm dụng thường gặp:
+Common abuse scenarios include:
 
-- Gửi số tiền nhỏ để được duyệt rồi sửa thành số tiền lớn trước khi thực thi.
-- Tự gửi `approvalRequired=false` hoặc `status=APPROVED` trong request.
-- Chia một nghĩa vụ chi thành nhiều yêu cầu dưới ngưỡng để tránh cấp duyệt cao hơn.
-- Bỏ phí, thuế hoặc một phần dòng hàng khỏi số tiền dùng để phân loại.
-- Đổi tiền tệ, tỷ giá hoặc đơn vị để làm số tiền trông nhỏ hơn.
-- Dùng người duyệt có đúng vai trò nhưng sai tenant, sai phạm vi hoặc không đủ thẩm quyền tiền.
-- Gửi đồng thời nhiều yêu cầu để vượt hạn mức tổng hoặc thực thi trùng.
+- Submitting a small amount to get approved, then modifying it to a large amount before execution.
+- Sending `approvalRequired=false` or `status=APPROVED` directly in the request.
+- Splitting a single disbursement obligation into multiple requests below the threshold to avoid a higher approval tier.
+- Excluding fees, taxes, or some line items from the amount used for classification.
+- Changing currency, exchange rate, or unit to make the amount appear smaller.
+- Using an approver with the right role but the wrong tenant, wrong scope, or insufficient monetary authority.
+- Sending multiple concurrent requests to exceed a cumulative limit or execute multiple times.
 
-Bài học tập trung vào thiết kế bất biến, biểu diễn tiền, state machine và ranh giới transaction để ngưỡng phê duyệt có hiệu lực trước các tình huống này.
+This lesson focuses on invariant design, money representation, state machines, and transaction boundaries so that amount approval thresholds remain effective against these scenarios.
 
-## 2. Phân biệt các loại giới hạn
+## 2. Distinguishing types of limits
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ minh họa |
+| Concept | Question answered | Illustrative example |
 |---|---|---|
-| Ngưỡng định tuyến phê duyệt | Yêu cầu cần quy trình duyệt nào? | Trên 100 triệu cần hai người duyệt cấp cao |
-| Thẩm quyền của một người duyệt | Người này được duyệt yêu cầu có giá trị đến đâu? | Có thể duyệt tối đa 80 triệu cho chi nhánh A |
-| Hạn mức cộng dồn | Trong một phạm vi và khoảng thời gian, được cam kết thêm bao nhiêu? | Tổng tiền đã cam kết và đang giữ không vượt ngân sách ngày |
-| Ngân sách khả dụng | Có đủ nguồn lực thực hiện không? | Tài khoản chi còn đủ số dư hoặc ngân sách được cấp |
-| Bất biến nghiệp vụ | Điều gì luôn phải đúng dù ai đã duyệt? | Tiền hoàn không vượt phần tiền còn được hoàn |
+| Approval routing threshold | Which approval workflow does the request require? | Above 100 million requires two senior approvers |
+| Single-approver authority | Up to what value can this person approve requests? | Can approve up to 80 million for branch A |
+| Cumulative limit | Within a scope and time window, how much more can be committed? | Total committed and reserved amounts do not exceed the daily budget |
+| Available budget | Are there sufficient resources to execute? | Disbursement account still has enough balance or allocated budget |
+| Business invariant | What must always hold regardless of who approved? | Refunded amount does not exceed the remaining refundable amount |
 
-Một yêu cầu đi qua đúng cấp duyệt vẫn có thể bị từ chối vì người duyệt không có quyền trên đối tượng, thiếu ngân sách hoặc trái quy tắc nghiệp vụ.
+A request that passes the right approval tier can still be rejected because the approver lacks permission on the object, budget is insufficient, or a business rule is violated.
 
-Ngược lại, có tiền trong tài khoản không chứng minh đã có phê duyệt. Một phiên đăng nhập mạnh hoặc một lần xác thực bổ sung cũng không tự nâng thẩm quyền số tiền của người dùng.
+Conversely, having funds in the account does not prove approval has been granted. A strong login session or an additional authentication step also does not automatically raise a user's monetary authority.
 
-Không cộng thẩm quyền một cách tùy ý: hai người mỗi người có quyền tối đa 50 triệu không mặc nhiên được cùng duyệt một lệnh 100 triệu. Điều này chỉ được phép nếu chính sách thực sự định nghĩa một cơ chế phân bổ trách nhiệm như vậy.
+Do not sum authority arbitrarily: two people who each have authority up to 50 million cannot implicitly approve a 100 million order together. This is only allowed if the policy explicitly defines such a split-responsibility mechanism.
 
-## 3. Định nghĩa số tiền phải xét duyệt
+## 3. Defining the amount to be reviewed
 
-### 3.1. Chọn một đại lượng có ý nghĩa nghiệp vụ
+### 3.1. Choosing a business-meaningful quantity
 
-Gọi `approvalExposure` là giá trị dùng để so sánh ngưỡng. Nó không nhất thiết trùng một trường `amount` trong body.
+Let `approvalExposure` be the value used for threshold comparison. It does not necessarily match a single `amount` field in the request body.
 
-| Nghiệp vụ | Đại lượng có thể cần xét | Nguồn phải kiểm tra |
+| Business flow | Quantity that may need evaluation | Authoritative sources to check |
 |---|---|---|
-| Chi trả nhà cung cấp | Tổng nghĩa vụ chi, có thể gồm phí do bên chi chịu | Hóa đơn, hợp đồng, bảng phí và dữ liệu tính phía server |
-| Mua hàng | Giá trị cam kết của đơn hoặc nhóm nghĩa vụ liên quan | Dòng hàng, số lượng, giá được phép áp dụng, thuế và chiết khấu |
-| Hoàn tiền | Số tiền hoàn yêu cầu, đồng thời kiểm tra phần còn được hoàn | Giao dịch gốc, tiền đã hoàn và tiền đang giữ cho lệnh chờ |
-| Điều chỉnh tín dụng | Mức tăng rủi ro hoặc hạn mức được cấp thêm | Hạn mức trước/sau và quy tắc sản phẩm |
-| Lệnh ngoại tệ | Giá trị theo đồng tiền chính sách, kèm tiền gốc | Báo giá quy đổi được server tin cậy và quy tắc định giá |
+| Supplier disbursement | Total disbursement obligation, potentially including payer-borne fees | Invoices, contracts, fee schedules, and server-computed data |
+| Purchasing | Committed value of the order or related obligation group | Line items, quantities, applicable prices, taxes, and discounts |
+| Refund | Requested refund amount, while checking remaining refundable amount | Original transaction, already refunded amounts, and amounts reserved for pending requests |
+| Credit adjustment | Increase in risk or additional credit limit granted | Before/after limits and product rules |
+| Foreign-currency order | Value in the policy currency, alongside the original amount | Server-trusted FX quote and pricing rules |
 
-Cần chỉ rõ phí và thuế đã nằm trong số tiền xét chưa, chiết khấu nào được chấp nhận và xử lý các khoản tăng thêm sau duyệt thế nào. Không có một công thức tổng tiền đúng cho mọi nghiệp vụ.
+It must be specified explicitly whether fees and taxes are already included in the evaluated amount, which discounts are accepted, and how post-approval increases are handled. There is no single total-amount formula that fits every business domain.
 
-Ví dụ trong bài chọn **tổng nghĩa vụ chi đã tính hợp lệ ở server**. Nếu một lệnh có tiền gốc 99 triệu và phí bên chi phải chịu 2 triệu, `approvalExposure` là 101 triệu theo chính sách này, nên không được xử lý như lệnh 99 triệu.
+The example in this lesson chooses **the total disbursement obligation validly computed on the server**. If an order has a principal amount of 99 million and a payer-borne fee of 2 million, `approvalExposure` is 101 million under this policy, so it must not be treated as a 99 million order.
 
-Người dùng vẫn có thể nhập số tiền họ muốn hoàn hoặc số lượng họ muốn mua. Đây là **ý định cần xác minh**, không phải kết quả định giá có thẩm quyền. Server phải kiểm tra ý định đó với dữ liệu gốc và quy tắc áp dụng.
+Users may still enter the amount they want refunded or the quantity they want to buy. That is an **intent to be verified**, not an authoritative valuation result. The server must verify that intent against source records and applicable rules.
 
-### 3.2. Không cho số âm che phần nghĩa vụ cần duyệt
+### 3.2. Do not let negative numbers mask the obligation requiring approval
 
-Giả sử một batch gồm khoản chi 150 triệu và khoản điều chỉnh âm 140 triệu. Tổng ròng là 10 triệu, nhưng nghĩa vụ chi 150 triệu vẫn có thể cần cấp duyệt cao.
+Suppose a batch contains a 150 million disbursement item and a -140 million adjustment item. The net total is 10 million, yet the 150 million disbursement obligation may still require a high approval tier.
 
-Chính sách phải xác định xét giá trị ròng, tổng chi dương, từng lệnh con hay một đại lượng rủi ro khác. Không dùng phép cộng ròng chỉ vì nó tiện triển khai.
+The policy must define whether evaluation uses the net value, gross positive disbursements, individual sub-orders, or another risk metric. Do not use net summation simply because it is convenient to implement.
 
-Các khoản âm cần loại nghiệp vụ riêng, nguồn gốc và quyền hợp lệ. Không cho client thêm dòng âm tùy ý để kéo tổng xuống dưới ngưỡng.
+Negative items require their own business type, provenance, and valid authorization. Do not let clients add arbitrary negative line items to drag the total below the threshold.
 
-### 3.3. Tiền tệ và đơn vị là một phần của giá trị
+### 3.3. Currency and unit are part of the value
 
-Hai con số `1000 VND` và `1000 USD` không thể so sánh trực tiếp. Cũng không được lẫn đơn vị tiền chính với đơn vị nhỏ nhất của hợp đồng API.
+The two numbers `1000 VND` and `1000 USD` cannot be compared directly. Nor should major currency units be mixed up with the smallest minor units of an API contract.
 
-Với mỗi loại tiền được hỗ trợ, quy định:
+For each supported currency, specify:
 
-- Mã tiền tệ được phép sử dụng.
-- Đơn vị truyền qua API và lưu trong database.
-- Số chữ số thập phân chấp nhận.
-- Giá trị tối thiểu, tối đa và quy tắc làm tròn.
-- Cách cộng, quy đổi và so sánh với chính sách.
+- Allowed currency code.
+- Unit transmitted over the API and stored in the database.
+- Accepted number of decimal places.
+- Minimum value, maximum value, and rounding rules.
+- How amounts are summed, converted, and compared against policy.
 
-Nếu dùng số nguyên đơn vị nhỏ nhất, phải chặn tràn số khi cộng hoặc nhân. Nếu dùng số thập phân, không đi qua `float` hoặc `double` rồi mới chuyển về kiểu tiền.
+If using integer minor units, prevent integer overflow during addition or multiplication. If using decimal numbers, do not pass through `float` or `double` before converting to a monetary type.
 
-Trong Java, `BigDecimal` hỗ trợ số thập phân và quy tắc làm tròn tường minh. `compareTo` so sánh giá trị số; `equals` còn xét cách biểu diễn theo scale, nên không thay hai phép này cho nhau khi kiểm tra biên tiền. [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html)
+In Java, `BigDecimal` supports decimal numbers and explicit rounding modes. `compareTo` compares numerical values; `equals` also checks scale representation, so do not substitute one for the other when checking monetary boundaries. [Java BigDecimal](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/math/BigDecimal.html)
 
-## 4. Chính sách ngưỡng phải không có khoảng trống
+## 4. Threshold policies must have no gaps
 
-### 4.1. Ma trận minh họa
+### 4.1. Illustrative matrix
 
-Giả sử hệ thống chỉ xét VND, số tiền nguyên dương, và cấu hình sau đã được phê duyệt. Các con số là giả định để học thiết kế, không phải chuẩn áp dụng chung:
+Suppose the system evaluates only VND, positive integer amounts, and the following configuration has been approved. The numbers are hypothetical for learning design, not a universal standard:
 
-| Giá trị A dùng để xét duyệt | Quy trình yêu cầu |
+| Value `A` used for review | Required workflow |
 |---|---|
-| `0 < A <= 10.000.000 VND` | Chính sách tự động, nếu mọi điều kiện đủ khác đều thỏa |
-| `10.000.000 < A <= 100.000.000 VND` | Một người có quyền MANAGER và thẩm quyền tiền đủ cho toàn bộ A |
-| `100.000.000 < A <= 1.000.000.000 VND` | Hai người SENIOR_APPROVER độc lập, mỗi người có thẩm quyền đủ cho toàn bộ A |
-| `A > 1.000.000.000 VND` | Chuyển quy trình ngoại lệ; không tự động thực thi |
+| `0 < A <= 10.000.000 VND` | Automatic policy, if all other eligibility conditions are satisfied |
+| `10.000.000 < A <= 100.000.000 VND` | One user with role `MANAGER` and monetary authority covering all of `A` |
+| `100.000.000 < A <= 1.000.000.000 VND` | Two independent `SENIOR_APPROVER` principals, each with authority covering all of `A` |
+| `A > 1.000.000.000 VND` | Route to exception workflow; do not execute automatically |
 
-Trong ví dụ, người tạo yêu cầu không được tính làm người duyệt ở hai hàng cần con người. Hai người cấp cao phải là hai chủ thể độc lập theo mô hình danh tính của tổ chức, không chỉ hai tài khoản khác nhau.
+In this example, the requester must not be counted as an approver in the two rows requiring humans. The two senior approvers must be two independent principals under the organization's identity model, not merely two separate accounts.
 
-“Chính sách tự động” vẫn là một quyết định phía server. Nó có thể yêu cầu nhà cung cấp đã được xác minh, loại giao dịch được cho phép, dữ liệu đầy đủ, đủ ngân sách và không có điều kiện bắt buộc duyệt thủ công.
+"Automatic policy" is still a server-side decision. It may require a verified supplier, an allowed transaction type, complete data, sufficient budget, and the absence of conditions mandating manual review.
 
-### 4.2. Kiểm tra biên tường minh
+### 4.2. Explicit boundary verification
 
-| A | Tuyến theo ma trận |
+| `A` | Route under the matrix |
 |---|---|
-| 10.000.000 | Chính sách tự động |
-| 10.000.001 | Một MANAGER |
-| 100.000.000 | Một MANAGER |
-| 100.000.001 | Hai SENIOR_APPROVER |
-| 1.000.000.000 | Hai SENIOR_APPROVER |
-| 1.000.000.001 | Ngoại lệ |
-| 0, số âm, sai tiền tệ hoặc vượt miền giá trị hỗ trợ | Đầu vào hoặc cấu hình không hợp lệ |
+| 10.000.000 | Automatic policy |
+| 10.000.001 | One `MANAGER` |
+| 100.000.000 | One `MANAGER` |
+| 100.000.001 | Two `SENIOR_APPROVER`s |
+| 1.000.000.000 | Two `SENIOR_APPROVER`s |
+| 1.000.000.001 | Exception |
+| 0, negative number, wrong currency, or outside supported value domain | Invalid input or configuration |
 
-Dùng các khoảng không chồng lấn và không bỏ sót. Khi nạp cấu hình, kiểm tra các mốc tăng dần, đơn vị và tiền tệ thống nhất, không có tuyến mặc định làm giảm cấp duyệt khi gặp lỗi.
+Use non-overlapping, gap-free intervals. When loading configuration, validate that thresholds are strictly increasing, units and currencies are consistent, and there is no default route that downgrades the approval tier on error.
 
-Nếu không tìm được chính sách, không xác định được số tiền hoặc không có người đủ quyền, yêu cầu phải chờ xử lý phù hợp. Không biến lỗi cấu hình thành “không cần duyệt”.
+If no policy can be found, the amount cannot be determined, or no authorized approver exists, the request must enter an appropriate pending/blocked state. Never turn a configuration error into "no approval required".
 
-## 5. Minh họa Java: phân loại số tiền chính xác
+## 5. Java illustration: exact amount classification
 
-Đoạn mã Java 17+ chỉ minh họa phần phân tuyến cho ma trận trên. Nó không thay thế kiểm tra quyền, dữ liệu gốc hoặc transaction.
+The Java 17+ snippet below illustrates only the routing classification for the matrix above. It does not replace authorization checks, source-data verification, or transaction control.
 
-Quy ước đầu vào chuỗi trong ví dụ là số nguyên VND không có dấu phân cách hoặc ký pháp số mũ. Giới hạn kích thước được đặt trước khi dựng số, để tránh chấp nhận các biểu diễn số quá lớn không cần thiết.
+The string input convention in this example is an integer VND amount without separators or exponent notation. A length limit is enforced before constructing the number to avoid accepting unnecessarily huge numeric representations.
 
 ~~~java
 import java.math.BigDecimal;
@@ -175,339 +175,339 @@ final class AmountApprovalPolicy {
 }
 ~~~
 
-`serverExposure` phải là số tiền đã được tính và xác minh phía server. Không lấy tổng client gửi rồi chỉ chạy qua hàm `route` là coi như đủ kiểm soát.
+`serverExposure` must be an amount computed and verified on the server. Taking a client-submitted total and merely passing it through `route` is not sufficient control.
 
-Giới hạn miền giá trị của dữ liệu lưu trữ phải áp dụng cả cho phép cộng dòng hàng, phí và quy đổi, không chỉ cho từng số đầu vào. Lỗi vượt miền phải được xử lý rõ ràng, không cắt bớt hoặc đổi dấu.
+Storage value-domain limits must apply to summed line items, fees, and conversions as well, not only to individual input numbers. Range-overflow errors must be handled explicitly, without truncation or sign wraparound.
 
-Chính sách thực tế có thể lưu các mốc trong cấu hình có phiên bản thay vì hằng số. Khi đó cần kiểm tra tính hợp lệ và quyền thay cấu hình trước khi dùng để ra quyết định.
+Real-world policies may store thresholds in versioned configuration rather than constants. In that case, validity and authority to modify configuration must be checked before using it to make decisions.
 
-## 6. Xét đúng người duyệt trên đúng đối tượng
+## 6. Checking the right approver on the right object
 
-### 6.1. Vai trò là một phần của quyết định
+### 6.1. Role is only part of the decision
 
-Một quyết định duyệt hợp lệ trong ví dụ cần thỏa đồng thời:
+A valid approval decision in this example must simultaneously satisfy:
 
 ~~~text
-Người duyệt được xác thực
-AND được phép xem và duyệt đối tượng cụ thể
-AND đúng tenant, đơn vị, loại nghiệp vụ và phạm vi được giao
-AND có vai trò phù hợp với tuyến yêu cầu
-AND thẩm quyền tiền >= toàn bộ số tiền cần xét
-AND không vi phạm tách biệt trách nhiệm
-AND đang duyệt đúng phiên bản yêu cầu
-AND việc ủy quyền, nếu có, còn hiệu lực và đúng phạm vi
+Approver is authenticated
+AND permitted to view and approve the specific object
+AND matches the tenant, business unit, operation type, and assigned scope
+AND holds a role matching the required route
+AND monetary authority >= entire amount under review
+AND does not violate separation of duties
+AND is approving the exact request version
+AND delegation, if any, is active and within scope
 ~~~
 
-OWASP khuyến nghị kiểm tra quyền trên mỗi yêu cầu và mặc định từ chối khi chưa có quyền cho phép. Chỉ có vai trò trong token không đủ để kết luận người đó được duyệt mọi đối tượng. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
+OWASP recommends enforcing authorization checks on every request and denying by default when no explicit permission exists. Having a role in a token is not enough to conclude that the user may approve every object. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 
-Một MANAGER có trần 80 triệu không được duyệt lệnh 90 triệu, dù lệnh 90 triệu nằm trong tuyến “một MANAGER”. Tuyến quy định loại bằng chứng cần có; hồ sơ thẩm quyền quyết định cá nhân nào đủ điều kiện cung cấp bằng chứng đó.
+A `MANAGER` with an 80 million ceiling cannot approve a 90 million order, even though a 90 million order falls under the "one `MANAGER`" route. The route specifies the type of evidence required; the authority profile determines which individual is eligible to provide that evidence.
 
-### 6.2. Tách biệt người lập và người duyệt
+### 6.2. Separation between maker and approver
 
-Cần xác định “cùng một người” trong mô hình nghiệp vụ:
+"The same person" must be defined in the business model:
 
-- Hai tài khoản thuộc cùng một nhân sự có được coi là độc lập không?
-- Người được ủy quyền có đại diện cho chính người lập không?
-- Tài khoản dịch vụ có đang hành động thay người tạo yêu cầu không?
-- Một người có đồng thời nhiều vai trò có được tính nhiều chữ ký không?
+- Are two accounts belonging to the same employee considered independent?
+- Is a delegate acting on behalf of the maker themselves?
+- Is a service account acting on behalf of the requester?
+- Can one person holding multiple roles be counted as multiple signatures?
 
-Trong ví dụ, một chủ thể chỉ được tính một lần cho cùng yêu cầu và phiên bản. Hai tài khoản của cùng một chủ thể không tạo ra hai phê duyệt độc lập.
+In this example, one principal may be counted at most once for the same request and version. Two accounts belonging to the same principal do not produce two independent approvals.
 
-Tách biệt trách nhiệm giúp giảm rủi ro lạm dụng đơn lẻ nhưng không loại bỏ mọi khả năng thông đồng. Các giao dịch rủi ro còn cần giám sát và quy trình kiểm soát phù hợp.
+Separation of duties reduces single-actor abuse risk but does not eliminate all collusion possibilities. High-risk transactions still require monitoring and appropriate controls.
 
-### 6.3. Ủy quyền và thay đổi quyền
+### 6.3. Delegation and authority changes
 
-Ủy quyền cần có người cấp, người nhận, phạm vi, trần tiền, thời hạn và lịch sử thu hồi. Không cho người được ủy quyền tự mở rộng trần hoặc tạo chuỗi ủy quyền làm vượt quyền ban đầu.
+Delegation requires a grantor, grantee, scope, monetary ceiling, validity period, and revocation history. Do not allow a delegate to raise their own ceiling or build delegation chains that exceed the original authority.
 
-Phải định nghĩa tác động khi người duyệt bị thu hồi quyền trước khi thực thi. Ví dụ trong bài yêu cầu cổng tạo lệnh thực thi kiểm tra người duyệt còn đáp ứng quy tắc hiện hành về hiệu lực quyền; bằng chứng cũ không tự vượt qua một quyết định thu hồi có hiệu lực.
+The impact when an approver's authority is revoked before execution must be defined. The example in this lesson requires the execution-order creation gate to verify that approvers still satisfy current authority-validity rules; stale evidence does not automatically override an effective revocation decision.
 
-Nếu tổ chức chọn chính sách khác cho các giao dịch đã cam kết, cần mô tả rõ ranh giới cam kết và cách hủy. Không để hành vi phụ thuộc việc service đọc cache quyền mới hay cũ.
+If the organization chooses a different policy for already-committed transactions, it must clearly document the commitment boundary and cancellation procedure. Behavior must not depend on whether a service happened to read a stale or fresh permission cache.
 
-## 7. Chống chia nhỏ giao dịch để né ngưỡng
+## 7. Preventing transaction splitting to evade thresholds
 
-### 7.1. Ngưỡng từng lệnh không tự chống chia nhỏ
+### 7.1. Per-order thresholds do not automatically prevent splitting
 
-Với ngưỡng 100 triệu, một nghĩa vụ 180 triệu có thể bị chia thành hai yêu cầu 90 triệu. Nếu chính sách chỉ xét từng lệnh riêng lẻ, cả hai đều đi tuyến thấp hơn.
+With a 100 million threshold, a 180 million obligation can be split into two 90 million requests. If the policy only evaluates each order in isolation, both enter the lower route.
 
-Muốn coi việc này là vượt chính sách, phải định nghĩa **phạm vi cộng gộp** trong nghiệp vụ. Không thể chỉ ghi “cấm chia nhỏ” mà thiếu quan hệ dữ liệu để thực thi.
+To treat this as a policy breach, a **business aggregation scope** must be defined. You cannot simply write "splitting is prohibited" without the data relationships needed to enforce it.
 
-Các phạm vi có thể có:
+Possible scopes include:
 
-| Phạm vi | Ví dụ sử dụng |
+| Scope | Usage example |
 |---|---|
-| Cùng hợp đồng hoặc purchase order | Nhiều đợt chi của cùng nghĩa vụ mua hàng |
-| Cùng giao dịch gốc | Nhiều yêu cầu hoàn tiền liên quan |
-| Cùng đợt thanh toán | Nhiều lệnh con trong một batch |
-| Cùng nhóm nghĩa vụ được xác định | Tách dòng hóa đơn hoặc phiếu đề nghị |
-| Cửa sổ cộng dồn được chính sách định nghĩa | Phát hiện hoặc xét duyệt nhiều khoản liên quan trong kỳ |
+| Same contract or purchase order | Multiple payout installments of the same purchasing obligation |
+| Same original transaction | Multiple related refund requests |
+| Same payment batch | Multiple sub-orders within one batch |
+| Same defined obligation group | Splitting invoice lines or requisition forms |
+| Policy-defined aggregation window | Detecting or reviewing multiple related items within a period |
 
-Không tự cộng mọi giao dịch trong ngày nếu hợp đồng chỉ quy định ngưỡng từng lệnh. Ngưỡng cộng gộp và ngưỡng từng lệnh phải là các điều kiện được định nghĩa riêng.
+Do not automatically sum all transactions in a day if the policy only defines a per-order threshold. Cumulative thresholds and per-order thresholds must be explicitly defined as separate conditions.
 
-### 7.2. Server quản lý quan hệ nhóm
+### 7.2. Server manages group relationships
 
-Client không được tự chọn một `approvalGroupId` mới để lấy lại ngưỡng thấp. Server cần xác minh hoặc xác lập liên kết với hợp đồng, giao dịch gốc hoặc nhóm nghĩa vụ có thẩm quyền.
+Clients must not be allowed to choose a new `approvalGroupId` to reset into a lower threshold. The server must verify or establish the link to the contract, original transaction, or authoritative obligation group.
 
-Trong ví dụ chống chia nhỏ theo một purchase order:
+In the anti-splitting example by purchase order:
 
 ~~~text
-Giá trị dùng phân loại nhóm
-    = nghĩa vụ liên quan đã được chấp nhận
-    + nghĩa vụ đang được giữ
-    + phần tăng thêm của yêu cầu mới
+Value used for group classification
+    = accepted related obligations
+    + currently reserved obligations
+    + incremental amount of the new request
 ~~~
 
-Công thức cụ thể phải tránh đếm hai lần một lệnh vừa chuyển từ “đang giữ” sang “đã chấp nhận”. Khi tổng nhóm vượt ngưỡng, chính sách phải xác định phần nào cần duyệt lại hoặc phần còn lại phải được cấp trên duyệt trước khi thực thi.
+The specific formula must avoid double-counting an order that transitions from "reserved" to "accepted". When the group total exceeds the threshold, policy must specify which portion requires re-approval or that the remaining portion must be approved by a higher tier before execution.
 
-Nếu các khoản trước đã thực thi, không thể làm chúng trở thành “chưa từng chi” bằng một phê duyệt mới. Cần chặn hoặc nâng cấp phần nghĩa vụ tiếp theo theo quy tắc đã định.
+If earlier installments have already been executed, a new approval cannot retroactively make them "unspent". The next portion of the obligation must be blocked or escalated according to the defined rules.
 
-Nhóm dữ liệu không luôn phát hiện được mọi hành vi cố ý lập nhiều hồ sơ khác nhau cho cùng mục đích. Vì vậy, có thể cần đối chiếu nhà cung cấp, người hưởng, chứng từ và dấu hiệu lặp để chuyển kiểm tra thủ công. Không giả định một khóa nhóm là giải pháp đầy đủ cho thông đồng hoặc khai sai quan hệ nghiệp vụ.
+Data grouping does not always catch deliberate creation of multiple distinct records for the same purpose. Therefore, reconciliation across suppliers, beneficiaries, supporting documents, and repetition signals may be needed to route for manual review. Do not assume a single group key solves collusion or misdeclared business relationships.
 
-### 7.3. Cộng gộp phải an toàn khi đồng thời
+### 7.3. Aggregation must be concurrency-safe
 
-Hai request 60 triệu có thể cùng đọc tổng nhóm bằng 0 rồi đều đi tuyến dưới 100 triệu. Bọc phép đọc tổng và ghi mới trong transaction chưa tự ngăn được lỗi này.
+Two 60 million requests can both read a group total of 0 and both take the sub-100-million route. Wrapping the total read and new write in a transaction does not automatically prevent this race.
 
-Một cách thiết kế là khóa bản ghi đại diện cho nhóm nghĩa vụ, tính lại tổng liên quan rồi cập nhật phần giữ trước khi thả khóa. Các cách khác có thể dùng cập nhật có điều kiện hoặc mức cô lập phù hợp, kèm xử lý retry.
+One design approach is to lock a record representing the obligation group, recompute the relevant total, and update the reserved amount before releasing the lock. Other approaches include conditional updates or an appropriate isolation level with retry handling.
 
-Trong PostgreSQL, Read Committed sử dụng snapshot theo câu lệnh và không tự loại bỏ mọi bất thường khi các transaction cùng ra quyết định. Phải chọn cơ chế điều phối phù hợp với bất biến cần giữ. [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
+In PostgreSQL, Read Committed uses statement-level snapshots and does not automatically eliminate all anomalies when concurrent transactions make decisions together. An orchestration mechanism matching the invariant to be preserved must be chosen. [PostgreSQL Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html)
 
-Nếu phải tạo nhóm mới, cần xử lý cả tranh chấp khởi tạo; khóa một bản ghi chưa tồn tại không tự bảo vệ mọi lần tạo cạnh tranh.
+If a new group must be created, initialization races must also be handled; locking a non-existent row does not automatically protect concurrent creations.
 
-## 8. Ràng buộc phê duyệt với nội dung bất biến
+## 8. Binding approvals to immutable content
 
-### 8.1. Người duyệt đang duyệt cái gì?
+### 8.1. What is the approver approving?
 
-Một phê duyệt cần gắn với snapshot có thể giải thích, chẳng hạn:
+An approval should bind to an explainable snapshot, for example:
 
 ~~~text
 requestId + requestVersion
-tenant và chủ thể chịu nghĩa vụ
-amount, currency và approvalExposure
-người hưởng, tài khoản nhận và nguồn chi
-dòng hàng, phí, thuế hoặc căn cứ tính tiền có ảnh hưởng
-nhóm nghĩa vụ dùng để cộng gộp
-policyVersion và tuyến phê duyệt
-thông tin quy đổi nếu có
-thời điểm duyệt và hạn hiệu lực của bằng chứng
+tenant and obligated entity
+amount, currency, and approvalExposure
+beneficiary, receiving account, and funding source
+line items, fees, taxes, or pricing basis that affect the amount
+obligation group used for aggregation
+policyVersion and approval route
+FX conversion details if applicable
+approval timestamp and evidence expiration
 ~~~
 
-OWASP khuyến nghị để người dùng nhận biết dữ liệu giao dịch quan trọng, thực thi xác nhận ở server và có bước kiểm tra trước khi giao dịch được thực hiện. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
+OWASP recommends making critical transaction data visible to the user, enforcing confirmation on the server, and verifying before the transaction is executed. [OWASP Transaction Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Transaction_Authorization_Cheat_Sheet.html)
 
-Không dùng một cờ `approved=true` không gắn với nội dung. Một approval ID hợp lệ cũng không được đem áp cho một yêu cầu khác.
+Do not use an unbound `approved=true` flag. Nor may a valid approval ID be applied to a different request.
 
-### 8.2. Sửa dữ liệu phải làm mất hiệu lực bằng chứng liên quan
+### 8.2. Modifying data must invalidate related evidence
 
-Kịch bản:
+Scenario:
 
 ~~~text
-Phiên bản 7: 9 triệu, người hưởng A -> được chính sách tự động chấp nhận.
-Sau đó: sửa thành 90 triệu hoặc đổi người hưởng B.
-Lỗi: vẫn giữ trạng thái đã duyệt của phiên bản 7.
+Version 7: 9 million, beneficiary A -> accepted under automatic policy.
+Later: modified to 90 million or beneficiary changed to B.
+Bug: keeps the approved status of version 7.
 ~~~
 
-Trong ví dụ của bài, thay đổi dữ liệu quan trọng tạo phiên bản mới và yêu cầu xét duyệt lại. Điều này áp dụng cả khi giảm số tiền nhưng đổi người hưởng hoặc thay đổi ý nghĩa giao dịch.
+In this lesson's example, modifying significant data creates a new version and requires re-evaluation. This applies even when decreasing the amount while changing the beneficiary or altering the transaction's meaning.
 
-Nếu nghiệp vụ cho phép một mức dung sai hoặc một số trường được sửa mà không duyệt lại, danh sách đó phải tường minh và không làm tăng rủi ro ngoài phạm vi đã chấp thuận.
+If the business allows a tolerance margin or certain fields to be edited without re-approval, that list must be explicit and must not increase risk beyond what was consented to.
 
-Có thể dùng hash của biểu diễn chuẩn hóa để phát hiện khác biệt snapshot. Hash không thay thế kiểm tra quyền, chữ ký hoặc bảo vệ tính toàn vẹn của kho dữ liệu. Nếu kẻ xấu có thể sửa cả dữ liệu lẫn hash, việc lưu hash bên cạnh không tự tạo bằng chứng chống sửa.
+A hash of a canonical representation can be used to detect snapshot mismatches. A hash does not replace authorization checks, signatures, or data-store integrity protection. If an attacker can modify both the data and the hash, storing the hash alongside the data does not provide tamper-evident proof.
 
-### 8.3. State machine tham chiếu
+### 8.3. Reference state machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> Draft
-    Draft --> PendingApproval: submit và chốt snapshot
-    PendingApproval --> Approved: đủ bằng chứng đúng phiên bản
-    PendingApproval --> Rejected: từ chối
-    PendingApproval --> Draft: sửa nội dung và tăng phiên bản
-    Approved --> Draft: sửa nội dung quan trọng
-    Approved --> ExecutionQueued: kiểm tra cuối và ghi lệnh thực thi
-    Approved --> Expired: bằng chứng hết hiệu lực
-    ExecutionQueued --> Executed: xác nhận kết quả
-    ExecutionQueued --> ReconciliationRequired: kết quả bên ngoài chưa rõ
+    Draft --> PendingApproval: submit and lock snapshot
+    PendingApproval --> Approved: sufficient valid evidence for version
+    PendingApproval --> Rejected: rejected
+    PendingApproval --> Draft: edit content and increment version
+    Approved --> Draft: edit significant content
+    Approved --> ExecutionQueued: final check and record execution order
+    Approved --> Expired: evidence expired
+    ExecutionQueued --> Executed: confirm result
+    ExecutionQueued --> ReconciliationRequired: external outcome unclear
 ~~~
 
-Với tuyến tự động, server có thể ghi bằng chứng quyết định chính sách để đạt `Approved`, thay vì ghi một phê duyệt của người dùng giả.
+For the automatic route, the server can record policy-decision evidence to reach `Approved`, rather than recording a fake user approval.
 
-Các nhánh lỗi và hủy được lược bỏ để làm rõ đường đi chính. Client không được tự chuyển trạng thái bằng cách gửi `status` tùy ý; server cung cấp lệnh nghiệp vụ và kiểm tra điều kiện chuyển trạng thái.
+Error and cancellation branches are omitted to clarify the main path. Clients must not transition states by sending an arbitrary `status` value; the server provides business commands and enforces transition guards.
 
-## 9. Giao dịch ngoại tệ và thay đổi giá trị
+## 9. Foreign currency transactions and value changes
 
-### 9.1. Quy đổi có nguồn và phiên bản
+### 9.1. Sourced and versioned conversion
 
-Nếu ngưỡng tính bằng một tiền tệ cơ sở, cần giữ cả:
+If thresholds are denominated in a base currency, store both:
 
-- Số tiền gốc và tiền tệ gốc.
-- Nguồn và định danh báo giá hoặc tỷ giá phía server.
-- Thời điểm hiệu lực và thời hạn được dùng.
-- Chiều quy đổi, độ chính xác và quy tắc làm tròn.
-- Giá trị quy đổi dùng xét duyệt và phiên bản chính sách.
+- Original amount and original currency.
+- Server-side source and identifier of the FX quote or rate.
+- Effective time and validity window.
+- Conversion direction, precision, and rounding rules.
+- Converted value used for review and policy version.
 
-Không nhận `exchangeRate` từ client như dữ liệu có thẩm quyền. Không cho client chọn một nguồn tỷ giá thuận lợi hơn chỉ để giảm cấp duyệt.
+Do not accept `exchangeRate` from the client as authoritative data. Do not allow clients to pick a more favorable rate source merely to lower the approval tier.
 
-Cần quy định dùng tỷ giá chốt khi tiếp nhận hay đánh giá lại trước khi thực thi. Nếu đánh giá lại làm nghĩa vụ vượt thẩm quyền đã được duyệt, phải giữ lệnh để duyệt bổ sung hoặc thực hiện quy tắc dung sai đã phê duyệt. Không âm thầm tiếp tục với cờ duyệt cũ.
+It must be specified whether the rate is locked at submission or re-evaluated prior to execution. If re-evaluation pushes the obligation above the approved authority, the order must be held for additional approval or follow an approved tolerance rule. Do not silently proceed using the old approval flag.
 
-### 9.2. Không làm tròn để lọt ngưỡng
+### 9.2. Do not round down to slip under a threshold
 
-Nếu giá trị quy đổi thực tế vượt ngưỡng một phần nhỏ nhưng bị làm tròn xuống dưới ngưỡng, tuyến duyệt có thể bị hạ sai.
+If the true converted value exceeds the threshold slightly but is rounded down below the threshold, the approval route may be wrongly downgraded.
 
-Có thể so sánh ở độ chính xác được chính sách chọn hoặc dùng cách làm tròn bảo thủ cho giá trị xét duyệt. Không mặc định quy tắc làm tròn tiền thanh toán cũng luôn phù hợp với giá trị đánh giá thẩm quyền.
+Comparison can be done at a policy-selected precision or using conservative rounding for the review value. Do not assume that settlement rounding rules are always suitable for authority evaluation.
 
-Thiếu báo giá hợp lệ, sai tiền tệ hoặc không giải quyết được độ chính xác phải tạo trạng thái chờ/lỗi rõ ràng. Không thay bằng tỷ giá 1 hoặc giá trị 0.
+Missing valid quotes, mismatched currencies, or unresolvable precision must result in a clear pending/error state. Never substitute a rate of 1 or a value of 0.
 
-## 10. Transaction, hạn mức tổng và cổng thực thi cuối
+## 10. Transactions, cumulative limits, and the final execution gate
 
-### 10.1. Một luồng phê duyệt tham chiếu
+### 10.1. Reference approval flow
 
 ~~~text
 BEGIN
-  1. Xác định người thao tác từ ngữ cảnh xác thực.
-  2. Đọc và điều phối truy cập vào yêu cầu, phiên bản và phạm vi liên quan.
-  3. Kiểm tra quyền trên đối tượng và trạng thái PendingApproval.
-  4. Đọc snapshot, tuyến chính sách và hiệu lực quyền người duyệt.
-  5. Kiểm tra thẩm quyền tiền, tách biệt trách nhiệm và ủy quyền.
-  6. Ghi một bằng chứng duyệt cho chủ thể và phiên bản.
-  7. Tính lại tập bằng chứng hợp lệ.
-  8. Nếu đủ điều kiện, chuyển đúng phiên bản sang Approved.
-  9. Ghi kết quả idempotency và audit phù hợp.
+  1. Identify the actor from the authenticated context.
+  2. Read and coordinate access to the request, version, and relevant scope.
+  3. Check object-level permissions and PendingApproval state.
+  4. Read the snapshot, policy route, and approver authority validity.
+  5. Check monetary authority, separation of duties, and delegation.
+  6. Record one piece of approval evidence for the principal and version.
+  7. Recompute the set of valid evidence.
+  8. If conditions are met, transition that exact version to Approved.
+  9. Record idempotency result and appropriate audit data.
 COMMIT
 ~~~
 
-Một ràng buộc như `UNIQUE(requestId, requestVersion, approverPrincipalId)` giúp tránh đếm cùng chủ thể nhiều lần. Nó không thay thế kiểm tra các chủ thể có thực sự độc lập và đủ quyền hay không.
+A constraint such as `UNIQUE(requestId, requestVersion, approverPrincipalId)` helps prevent counting the same principal multiple times. It does not replace checking whether the principals are genuinely independent and authorized.
 
-Nếu endpoint nhận `expectedVersion`, phải so sánh với phiên bản thật. Phiên bản khác hoặc dữ liệu đã đổi cần phản hồi xung đột, không ghi phê duyệt lên bản mới mà người dùng chưa xem.
+If the endpoint accepts `expectedVersion`, compare it against the actual version. A mismatched version or changed data must return a conflict error rather than recording an approval against a newer version the user has not seen.
 
-### 10.2. Approved chưa phải giấy phép thực thi mọi nội dung
+### 10.2. Approved is not a blank check to execute anything
 
-Trước khi ghi lệnh thực thi, server cần kiểm tra lại:
+Before recording an execution order, the server must re-verify:
 
-1. Yêu cầu ở trạng thái cho phép và chưa tạo lệnh thực thi trước đó.
-2. Nội dung hiện tại trùng snapshot đã được phê duyệt.
-3. Đủ bằng chứng còn hợp lệ cho đúng tuyến và số tiền.
-4. Chính sách đã chốt vẫn được phép dùng theo quy tắc quản trị thay đổi.
-5. Không có lệnh đình chỉ, hủy hoặc thu hồi có hiệu lực trước cổng này.
-6. Các bất biến về số dư, tiền còn được hoàn, nhóm nghĩa vụ và ngân sách vẫn thỏa.
-7. Phần ngân sách hoặc nghĩa vụ cần giữ được ghi nhận an toàn.
+1. The request is in an allowed state and no execution order has been created previously.
+2. The current content matches the approved snapshot.
+3. Sufficient still-valid evidence exists for the exact route and amount.
+4. The locked policy is still permitted to be used under change-management rules.
+5. No effective hold, cancellation, or revocation exists prior to this gate.
+6. Invariants on balance, remaining refundable amount, obligation group, and budget still hold.
+7. Required budget or obligation reservations are safely recorded.
 
-Trong ví dụ, bước này tạo một lệnh thực thi bất biến và outbox trong cùng transaction. Tác vụ bên ngoài dùng nội dung đã chốt của lệnh, không đọc lại một body có thể sửa rồi gửi số tiền khác.
+In this example, this step creates an immutable execution order and an outbox record in the same transaction. External workers use the locked content of the order rather than re-reading a mutable body and sending a different amount.
 
-Nếu chính sách yêu cầu quyền còn hợp lệ đến đúng lúc gửi cho đối tác, worker phải có kiểm tra tương ứng. Cần nêu ranh giới hủy đối với lệnh đã cam kết; không thể giả định transaction nội bộ bao trùm cả tác dụng phụ ở hệ thống thanh toán.
+If policy requires authority to remain valid up to the exact moment of dispatch to a partner, the worker must perform a corresponding check. Cancellation boundaries for committed orders must be stated; an internal transaction cannot be assumed to encompass side effects in external payment systems.
 
-### 10.3. Giữ ngân sách và hạn mức tổng
+### 10.3. Budget and cumulative limit reservations
 
-Một điều kiện ví dụ:
+An example condition:
 
 ~~~text
 consumed + reserved + newExposure <= cumulativeLimit
 ~~~
 
-Trong đó `reserved` là nghĩa vụ đã được giữ cho lệnh chưa xác nhận hoàn tất. Chỉ đếm `consumed` có thể cho nhiều lệnh chờ cùng vượt hạn mức sau đó.
+Where `reserved` is the obligation already held for orders not yet confirmed as completed. Counting only `consumed` allows multiple pending orders to exceed the limit later.
 
-Việc kiểm tra và tăng phần giữ phải an toàn trước xử lý đồng thời. Có thể dùng một bản ghi hạn mức được khóa hoặc cập nhật có điều kiện với số tiền chính xác. Nếu phải cập nhật nhiều phạm vi, quy định thứ tự khóa và xử lý xung đột.
+Checking and incrementing the reservation must be concurrency-safe. A locked limit record or a conditional update with the exact amount can be used. If multiple scopes must be updated, define lock ordering and conflict handling.
 
-Định nghĩa rõ tiền tệ, phạm vi, chu kỳ thời gian và thời điểm tính. Hạn mức cá nhân, ngân sách tenant và tổng nghĩa vụ của một hợp đồng là các sổ khác nhau; không dùng một bộ đếm để thay cho mọi quy tắc.
+Clearly define currency, scope, time cycle, and evaluation point. Personal limits, tenant budgets, and a contract's total obligation are separate ledgers; do not use a single counter to substitute for all rules.
 
-Với nghiệp vụ hoàn tiền, bất biến còn có thể là:
+For refunds, an additional invariant may be:
 
 ~~~text
-tiền đã hoàn + tiền đang giữ cho hoàn mới <= tổng tiền đủ điều kiện hoàn của giao dịch gốc
+already refunded + currently reserved for new refunds <= total eligible refundable amount of original transaction
 ~~~
 
-Phê duyệt của cấp cao không tự cho phép phá bất biến này.
+A senior approver's approval does not automatically permit breaking this invariant.
 
-## 11. Idempotency và tác dụng phụ bên ngoài
+## 11. Idempotency and external side effects
 
-Một lần retry phê duyệt không được thêm một phiếu duyệt thứ hai. Một lần retry thực thi không được tạo thêm khoản chi.
+Retrying an approval must not add a second approval vote. Retrying an execution must not create an additional disbursement.
 
-Thiết kế cần phân biệt:
+Design should distinguish layers:
 
-| Lớp | Cách bảo vệ |
+| Layer | Protection mechanism |
 |---|---|
-| Cùng ý định gọi API | Idempotency key theo chủ thể và thao tác, kèm kiểm tra payload |
-| Cùng người duyệt và phiên bản | Ràng buộc duy nhất trên bằng chứng duyệt |
-| Cùng yêu cầu tạo lệnh thực thi | Ràng buộc duy nhất hoặc chuyển trạng thái có điều kiện |
-| Gửi lại lệnh cho bên thanh toán | Định danh nghiệp vụ ổn định, cơ chế idempotency của đối tác nếu có |
-| Kết quả không rõ sau timeout | Tra cứu, đối soát hoặc chờ xác nhận thay vì tạo ý định mới |
+| Same API call intent | Idempotency key scoped by principal and operation, with payload verification |
+| Same approver and version | Unique constraint on approval evidence |
+| Same request creating an execution order | Unique constraint or conditional state transition |
+| Resending order to payment provider | Stable business identifier and partner idempotency mechanism if available |
+| Unknown outcome after timeout | Query, reconcile, or wait for confirmation instead of creating a new intent |
 
-Khi trả kết quả đã lưu, vẫn kiểm tra quyền đọc của người gọi. Cùng key nhưng payload khác phải tạo lỗi xung đột theo hợp đồng.
+When returning a stored result, still verify the caller's read permission. The same key with a different payload must produce a conflict error per the contract.
 
-Outbox giúp gắn bản ghi lệnh với việc chuyển sự kiện, nhưng bản thân nó không bảo đảm tác dụng phụ bên ngoài chỉ xảy ra một lần. Worker cần xử lý sự kiện lặp và phối hợp với cơ chế của đối tác.
+An outbox binds the order record to event delivery, but by itself does not guarantee an external side effect happens only once. Workers must handle duplicate events and coordinate with the partner's mechanism.
 
-Không giải phóng phần tiền đang giữ chỉ vì một lần gọi bị timeout. Giao dịch bên ngoài có thể đã xảy ra. Chỉ giải phóng theo kết quả cuối cùng được xác nhận hoặc quy trình đối soát cho phép.
+Do not release a reserved amount solely because a call timed out. The external transaction may already have occurred. Release only upon a confirmed final outcome or an authorized reconciliation workflow.
 
-## 12. Hợp đồng API và bằng chứng audit
+## 12. API contract and audit evidence
 
-### 12.1. Client gửi ý định duyệt
+### 12.1. Client submits approval intent
 
-Một request minh họa:
+An illustrative request:
 
 ~~~json
 {
   "requestId": "payment-request-example",
   "expectedVersion": 7,
   "decision": "APPROVE",
-  "comment": "Đã đối chiếu chứng từ."
+  "comment": "Supporting documents verified."
 }
 ~~~
 
-Danh tính người duyệt lấy từ ngữ cảnh xác thực. Các trường `approverId`, `role`, `approvalLimit`, `requiredApprovalCount`, `approvedAmount` hoặc `status` do client gửi không được tự quyết định thẩm quyền.
+Approver identity comes from the authenticated context. Client-sent fields such as `approverId`, `role`, `approvalLimit`, `requiredApprovalCount`, `approvedAmount`, or `status` must never determine authority.
 
-Giao diện nên hiển thị số tiền, tiền tệ, người hưởng và nội dung quan trọng của đúng phiên bản đang được duyệt. Bảo vệ phiên, chống request giả mạo khi dùng cơ chế xác thực liên quan và xác thực bổ sung theo rủi ro vẫn cần thiết, nhưng không thay kiểm tra số tiền và quyền ở server.
+The UI should display the amount, currency, beneficiary, and critical content of the exact version being approved. Session protection, CSRF protection where applicable for the authentication mechanism, and risk-based step-up authentication remain necessary, but do not replace server-side amount and authorization checks.
 
-### 12.2. Audit đủ để giải thích
+### 12.2. Explainable audit trail
 
-Bằng chứng nên giúp trả lời:
+Evidence should make it possible to answer:
 
-- Ai hành động, có đại diện hoặc ủy quyền cho ai không?
-- Đã duyệt yêu cầu và phiên bản nào?
-- Số tiền gốc, số tiền xét duyệt và tiền tệ là gì?
-- Chính sách, tuyến và hồ sơ thẩm quyền nào được dùng?
-- Tập bằng chứng độc lập nào làm yêu cầu đủ điều kiện?
-- Có thay đổi, từ chối, thu hồi hoặc override nào sau đó không?
-- Lệnh thực thi nào được tạo và kết quả được xác nhận ra sao?
+- Who acted, and whether they acted on behalf of or under delegation from someone else?
+- Which request and version were approved?
+- What were the original amount, evaluation amount, and currency?
+- Which policy, route, and authority profile were used?
+- Which set of independent evidence made the request eligible?
+- Were there any subsequent edits, rejections, revocations, or overrides?
+- Which execution order was created and how was its outcome confirmed?
 
-Bảo vệ quyền đọc và sửa audit. Không ghi token bí mật hoặc toàn bộ thông tin tài khoản nhạy cảm vào log không được kiểm soát.
+Protect read and write access to audit records. Do not write secret tokens or full sensitive account details into uncontrolled logs.
 
-Không cung cấp endpoint “override mọi ngưỡng” chỉ dựa trên một vai trò quản trị rộng. Nếu có ngoại lệ, cần phạm vi riêng, người chịu trách nhiệm, lý do, bằng chứng và giới hạn hiệu lực được thiết kế tường minh.
+Do not expose an "override all thresholds" endpoint based solely on a broad admin role. If exceptions exist, they require an explicit scope, accountable owner, reason, evidence, and validity limits.
 
-## 13. Kiểm thử tình huống tấn công logic
+## 13. Testing logic attack scenarios
 
-Bảng dưới đây là các kịch bản cần kiểm tra khi có triển khai; không phải kết quả đã chạy kiểm thử một hệ thống cụ thể.
+The table below lists scenarios to verify when implementing a system; it is not test results from a specific system.
 
-| Tình huống | Kết quả cần giữ |
+| Scenario | Required invariant/outcome |
 |---|---|
-| Số tiền đúng tại ngưỡng và ngay trên ngưỡng | Tuyến khớp với các khoảng đã công bố |
-| Dùng số âm, 0, số quá lớn, thập phân không được phép | Không lọt vào tuyến thấp hoặc gây tràn số |
-| Đổi VND thành tiền tệ khác nhưng giữ cùng con số | Không so sánh bằng chính sách sai tiền |
-| Bỏ phí hoặc thêm dòng âm tùy ý | Không làm giảm exposure trái quy tắc |
-| Client sửa `approvalRequired`, `role` hoặc `status` | Không thay quyết định có thẩm quyền |
-| Người có vai trò đúng nhưng sai tenant/chi nhánh | Không được duyệt ngoài phạm vi |
-| MANAGER có trần 80 triệu duyệt lệnh 90 triệu | Bị chặn dù tuyến chỉ cần một MANAGER |
-| Hai người mỗi người có trần thấp hơn toàn bộ lệnh | Không cộng thẩm quyền ngoài chính sách |
-| Người lập dùng tài khoản phụ hoặc tài khoản được ủy quyền | Không được tính làm người duyệt độc lập |
-| Sửa số tiền hoặc người hưởng sau khi duyệt | Bằng chứng cũ không áp dụng cho bản mới |
-| Phê duyệt lại bản cũ sau khi yêu cầu đã tăng phiên bản | Lỗi xung đột, không duyệt nhầm phiên bản |
-| Chia một nghĩa vụ thành nhiều khoản dưới ngưỡng | Được cộng gộp hoặc chuyển kiểm tra theo đúng chính sách nhóm |
-| Hai khoản đồng thời làm tổng nhóm vượt ngưỡng | Không cùng được tiếp nhận theo quyết định tổng cũ |
-| Đổi tỷ giá hoặc báo giá hết hiệu lực | Không hạ cấp duyệt bằng dữ liệu không hợp lệ |
-| Thu hồi quyền hoặc đình chỉ trước cổng thực thi | Không dùng bằng chứng cũ để vượt quyết định có hiệu lực |
-| Retry phê duyệt cùng ý định | Không tăng số người duyệt |
-| Retry lệnh chi hoặc nhận sự kiện lặp | Không tạo tác dụng phụ trùng |
-| Timeout bên thanh toán | Không giải phóng tiền hoặc tạo lệnh mới khi kết quả chưa rõ |
-| Thiếu chính sách hoặc cấu hình ngưỡng sai | Không tự chuyển sang không cần phê duyệt |
-| Nhánh quản trị, batch, import hoặc worker | Không có đường thực thi bỏ qua các bất biến chung |
+| Amount exactly at threshold and one unit above threshold | Route matches the published intervals |
+| Negative value, zero, huge number, disallowed decimals | Does not slip into a lower route or cause overflow |
+| Change VND to another currency while keeping the same digits | Not compared against the wrong currency's policy |
+| Omit fees or add arbitrary negative lines | Does not unlawfully reduce exposure |
+| Client modifies `approvalRequired`, `role`, or `status` | Does not alter authoritative decision |
+| User has the right role but wrong tenant/branch | Cannot approve outside scope |
+| `MANAGER` with 80M ceiling approves a 90M order | Blocked even though the route requires only one `MANAGER` |
+| Two people each have ceilings lower than the full order | Authority is not summed outside policy |
+| Maker uses a secondary account or delegated account | Not counted as an independent approver |
+| Amount or beneficiary edited after approval | Stale evidence does not apply to the new version |
+| Approving an old version after the request incremented version | Conflict error; does not approve the wrong version |
+| Splitting one obligation into multiple sub-threshold items | Aggregated or routed for review per group policy |
+| Two concurrent items push group total over threshold | Not both admitted under the stale total decision |
+| Stale FX rate or expired quote | Cannot downgrade approval tier with invalid data |
+| Authority revoked or hold placed before execution gate | Old evidence cannot bypass an effective decision |
+| Retrying approval with the same intent | Does not increase approver count |
+| Retrying payout order or receiving duplicate events | Does not create duplicate side effects |
+| Payment provider timeout | Does not release funds or create a new order while outcome is unclear |
+| Missing policy or invalid threshold configuration | Does not fall back to "no approval required" |
+| Admin, batch, import, or worker paths | No execution path bypasses common invariants |
 
-Kiểm thử đồng thời cần quan sát bản ghi đã commit, phần tiền giữ, bằng chứng duyệt và tác dụng phụ. Chỉ thấy một response bị từ chối chưa chứng minh hệ thống chưa tạo thêm nghĩa vụ.
+Concurrency tests must inspect committed records, reserved funds, approval evidence, and side effects. Seeing one rejected HTTP response alone does not prove the system did not create additional obligations.
 
-## 14. Các bất biến cốt lõi
+## 14. Core invariants
 
-Một thiết kế ngưỡng phê duyệt có hiệu lực cần giữ được:
+An effective amount approval threshold design must preserve:
 
-- Số tiền xét duyệt được tính từ dữ liệu được xác minh, có tiền tệ và đơn vị rõ ràng.
-- Mỗi số tiền hợp lệ đi vào đúng một tuyến chính sách.
-- Người duyệt đủ quyền trên đối tượng, đủ thẩm quyền tiền và đáp ứng tách biệt trách nhiệm.
-- Phê duyệt gắn với nội dung và phiên bản cụ thể.
-- Chia nhỏ, gửi đồng thời hoặc đổi kênh không làm mất quy tắc cộng gộp đã định.
-- Việc thực thi kiểm tra bằng chứng và bất biến trước khi tạo tác động không thể rút lại dễ dàng.
-- Retry không tăng số phê duyệt hoặc tạo thêm giao dịch.
+- Evaluation amount is computed from verified data, with explicit currency and unit.
+- Every valid amount enters exactly one policy route.
+- Approvers have object-level permission, sufficient monetary authority, and satisfy separation of duties.
+- Approvals are bound to specific content and version.
+- Splitting, concurrent submission, or channel switching does not bypass defined aggregation rules.
+- Execution verifies evidence and invariants before creating impacts that cannot easily be undone.
+- Retries neither increase approval counts nor create extra transactions.
 
-Ngưỡng tiền là cách phân cấp quyết định. Tính an toàn đến từ việc giữ toàn bộ mối liên hệ giữa số tiền, chính sách, người duyệt, đối tượng và nội dung thực sự được thực thi.
+Monetary thresholds are a way to tier decisions. Safety comes from maintaining the full link among amount, policy, approver, target object, and the content actually executed.

@@ -1,57 +1,57 @@
-# Rủi ro từ SNAPSHOT, khoảng phiên bản và nguồn tải thay đổi trong Maven
+# Risks from SNAPSHOTs, Version Ranges, and Changing Download Sources in Maven
 
-> **Build Tool Maven · Build tái lập**  
-> Đối tượng: người học Maven 3.9.x, Java 17 và nhóm vận hành CI/CD. Mục tiêu là hiểu vì sao **cùng một Git commit, cùng `pom.xml` nhưng hai lần build có thể tải khác dependencies, khác plugin hoặc cho JAR khác bytes**, sau đó thiết kế quy trình phát hiện, ngăn chặn và đối chiếu. Bài có POM runnable, Java 17, JUnit 5, Maven Enforcer, lệnh đọc dependency graph/repositories, mô phỏng tình huống rủi ro và checklist release.
+> **Build Tool Maven · Reproducible Builds**  
+> Audience: Maven 3.9.x, Java 17 learners and CI/CD operations teams. The goal is to understand why **the same Git commit and same `pom.xml` across two builds can download different dependencies, use different plugins, or produce JARs with different bytes**, and then design workflows to detect, prevent, and verify them. Includes a runnable POM, Java 17, JUnit 5, Maven Enforcer, dependency graph/repository inspection commands, risk scenario simulations, and a release checklist.
 
-## 1. “Build tái lập” đòi hỏi điều gì?
+## 1. What Does a "Reproducible Build" Require?
 
-Theo hướng dẫn Apache Maven về *reproducible builds*, hai lần xây dựng với **cùng source code, build environment và build instructions** cần tạo ra các artifacts được chỉ định giống nhau **tới từng byte**. Bản build phát hành phải có khả năng được bên khác dựng lại độc lập trong những điều kiện được ghi nhận.
+According to the Apache Maven guide on *reproducible builds*, two builds with **the same source code, build environment, and build instructions** must produce the specified artifacts **byte-for-byte identical**. A release build must be independently rebuildable by another party under documented conditions.
 
-Điều này mạnh hơn việc hai lần chạy đều in:
+This is stronger than both runs printing:
 
 ```text
 BUILD SUCCESS
 ```
 
-và mạnh hơn việc hai file đều mang tên:
+and stronger than both files being named:
 
 ```text
 repro-risk-demo-1.0.0.jar
 ```
 
-Tên artifact/Maven GAV chỉ mô tả tọa độ dự kiến; `BUILD SUCCESS` chỉ nói các goals đã hoàn tất trong điều kiện của lần chạy ấy. Để so sánh bytes, có thể dùng **SHA-256** trên file JAR/POM cuối; nếu bytes khác thì digest gần như chắc chắn khác. Digest giống nhau là dấu hiệu cùng bytes, nhưng **không tự chứng minh nguồn build đáng tin hay artifact đã ký**.
+The artifact name/Maven GAV only describes expected coordinates; `BUILD SUCCESS` only says goals completed under that run's conditions. To compare bytes, you can use **SHA-256** on the final JAR/POM; if bytes differ, the digest will almost certainly differ. Identical digests indicate identical bytes, but **do not automatically prove the build source is trustworthy or the artifact is signed**.
 
-Để build thật sự tái lập, phải kiểm soát đồng thời:
+For a build to truly be reproducible, you must simultaneously control:
 
-1. **Source:** Git commit, submodules, generated sources, tài nguyên tải thêm.
-2. **Dependencies:** trực tiếp, bắc cầu, test dependencies, BOM và parent POM.
+1. **Source:** Git commit, submodules, generated sources, additionally fetched resources.
+2. **Dependencies:** direct, transitive, test dependencies, BOMs, and parent POMs.
 3. **Plugins/extensions:** Maven plugin versions, plugin dependencies, build extensions.
-4. **Nguồn tải:** repository URLs, mirror, proxy, credentials, repository manager và metadata.
+4. **Download sources:** repository URLs, mirrors, proxies, credentials, repository managers, and metadata.
 5. **Toolchain:** Maven/JDK/OS, locale, timezone, environment variables.
 6. **Build instructions:** profiles, `-D` properties, goals, offline/update flags.
 7. **Output:** archive timestamps, file order, line endings, random/generated metadata.
-8. **Evidence:** dependency graph đã resolve, hashes, CI run ID và artifact đã xuất bản.
+8. **Evidence:** resolved dependency graph, hashes, CI run ID, and published artifacts.
 
-Bài này tập trung sâu vào ba rủi ro liên quan đến **dependency resolution**:
+This lesson dives into three risks related to **dependency resolution**:
 
-- **`-SNAPSHOT`:** cùng một version khai báo có thể trỏ tới **binary mới được publish**.
-- **Version range:** một yêu cầu cho phép **nhiều version** có thể chọn version khác sau khi metadata thay đổi.
-- **Nguồn tải thay đổi:** Maven có thể nhận metadata/POM/JAR khác từ mirror, repository manager hoặc cache dù tọa độ giữ nguyên.
+- **`-SNAPSHOT`:** the same declared version can point to a **newly published binary**.
+- **Version ranges:** a requirement allowing **multiple versions** can pick a different version after metadata changes.
+- **Changing download sources:** Maven can receive different metadata/POMs/JARs from a mirror, repository manager, or cache even when coordinates stay the same.
 
-### 1.1. Sơ đồ nguyên nhân
+### 1.1. Cause Diagram
 
 ```text
-                 Git commit X + pom.xml giống nhau
+                 Same Git commit X + pom.xml
                                |
                 +--------------+--------------+
                 |                             |
-           Máy A / CI A                   Máy B / CI B
+          Machine A / CI A              Machine B / CI B
                 |                             |
         settings/mirror A              settings/mirror B
         metadata cache A               metadata cache B
                 |                             |
         SNAPSHOT build #5               SNAPSHOT build #6
-        range chọn 3.14.0              range chọn 3.20.0
+        range picks 3.14.0              range picks 3.20.0
                 |                             |
         dependency graph A             dependency graph B
                 |                             |
@@ -60,11 +60,11 @@ Bài này tập trung sâu vào ba rủi ro liên quan đến **dependency resol
            SHA-256 A                      SHA-256 B
 ```
 
-**Cùng POM không đồng nghĩa cùng resolved dependency graph.** Dependency graph cần được resolve và lưu bằng chứng của **chính lần build**.
+**Same POM does not mean same resolved dependency graph.** The dependency graph must be resolved and saved as evidence for **that specific build**.
 
-## 2. SNAPSHOT: version không đổi nhưng binary có thể thay đổi
+## 2. SNAPSHOT: Unchanged Version Yet Changing Binary
 
-Trong Maven, một version như:
+In Maven, a version like:
 
 ```xml
 <dependency>
@@ -74,40 +74,40 @@ Trong Maven, một version như:
 </dependency>
 ```
 
-là ví dụ **rủi ro** (không phải dependency có thật để copy chạy). Hậu tố `-SNAPSHOT` biểu thị một phiên bản đang phát triển, có thể được publish nhiều lần.
+is a **risk example** (not a real dependency to copy and run). The `-SNAPSHOT` suffix denotes an in-development version that can be published multiple times.
 
-### 2.1. Base SNAPSHOT và timestamped snapshot
+### 2.1. Base SNAPSHOT and Timestamped Snapshot
 
-Với remote Maven repository, một SNAPSHOT theo mô hình phổ biến có thể được publish thành các artifacts được phân biệt bởi timestamp và build number. Ví dụ minh họa:
+With a remote Maven repository, a SNAPSHOT under the common model can be published as artifacts distinguished by timestamp and build number. Illustrative example:
 
 ```text
 pricing-api-1.2.0-20261109.083000-5.jar
 pricing-api-1.2.0-20261110.090000-6.jar
 ```
 
-Cả hai đều tương ứng với yêu cầu logic:
+Both correspond to the logical requirement:
 
 ```text
 org.example.shared:pricing-api:1.2.0-SNAPSHOT
 ```
 
-Thông tin trong `maven-metadata.xml` giúp Resolver biết phiên bản timestamped snapshot nào nên dùng theo metadata hiện có.
+Information inside `maven-metadata.xml` tells the Resolver which timestamped snapshot version to use according to current metadata.
 
-**Không ghi tên timestamped file thành kết quả luôn cố định cho mọi repository.** Local repository layout, caching, snapshot metadata và quy tắc server có thể khác nhau.
+**Do not treat timestamped filename conventions as fixed across all repositories.** Local repository layout, caching, snapshot metadata, and server rules can vary.
 
-### 2.2. Hai lần build khác thời điểm
+### 2.2. Two Builds at Different Times
 
-| Mốc | Source/POM | Metadata remote | Dependency được tải |
+| Point in Time | Source/POM | Remote Metadata | Downloaded Dependency |
 | --- | --- | --- | --- |
-| Sáng thứ Hai | Git commit X; `1.2.0-SNAPSHOT` | Trỏ build #5 | Snapshot JAR #5 |
-| Thứ Ba | Git commit X; cùng POM | Trỏ build #6 | Snapshot JAR #6 |
-| Sau đó, máy offline | Git commit X; cùng POM | Không truy cập remote | Dùng snapshot trong local cache (nếu có) |
+| Monday morning | Git commit X; `1.2.0-SNAPSHOT` | Points to build #5 | Snapshot JAR #5 |
+| Tuesday | Git commit X; same POM | Points to build #6 | Snapshot JAR #6 |
+| Later, offline machine | Git commit X; same POM | Remote not accessed | Uses snapshot in local cache (if present) |
 
-Ngay cả khi code ứng dụng không thay đổi, hành vi compile/test/runtime có thể thay đổi nếu API hoặc implementation của snapshot dependency thay đổi.
+Even when application code does not change, compile/test/runtime behavior can change if the snapshot dependency's API or implementation changes.
 
-### 2.3. `updatePolicy` quyết định khi nào thử cập nhật, không khóa bytes
+### 2.3. `updatePolicy` Controls When to Check for Updates, Not Byte Locking
 
-Maven hỗ trợ repository policy:
+Maven supports repository policies:
 
 ```xml
 <snapshots>
@@ -116,48 +116,48 @@ Maven hỗ trợ repository policy:
 </snapshots>
 ```
 
-Các giá trị được tài liệu Maven liệt kê:
+Values listed in Maven documentation:
 
-| `updatePolicy` | Ý nghĩa |
+| `updatePolicy` | Meaning |
 | --- | --- |
-| `always` | Thử kiểm tra cập nhật mỗi khi thích hợp |
-| `daily` | Theo nhịp ngày; thường là mặc định |
-| `interval:X` | Kiểm tra lại sau X phút, ví dụ `interval:60` |
-| `never` | Không tự kiểm tra cập nhật thường xuyên theo policy |
+| `always` | Attempts to check for updates whenever appropriate |
+| `daily` | Once per day; typically the default |
+| `interval:X` | Rechecks after X minutes, e.g. `interval:60` |
+| `never` | Does not automatically check for updates periodically per policy |
 
-**Đừng hiểu `never` là một dependency lockfile**. Nó chỉ giảm kiểm tra cập nhật, có thể làm máy A tiếp tục dùng cache cũ trong khi máy B có một snapshot khác ngay từ lần tải đầu. Nó cũng có thể khiến máy đã cache không thấy bản vá mới, gây rủi ro vận hành.
+**Do not mistake `never` for a dependency lockfile.** It only reduces update checks, which can leave machine A using an old cache while machine B gets a different snapshot on its initial download. It can also prevent a cached machine from seeing new fixes, creating operational risk.
 
-### 2.4. `-U`, `-o` và cache không giải quyết vấn đề gốc
+### 2.4. `-U`, `-o`, and Caching Do Not Solve the Root Problem
 
-Các lệnh:
+The commands:
 
 ```bash
 mvn -U clean verify
 mvn -o clean verify
 ```
 
-có mục đích khác nhau:
+serve different purposes:
 
-- `-U` yêu cầu Maven kiểm tra lại những cập nhật liên quan SNAPSHOT/metadata theo semantics của phiên bản Maven, giúp lấy snapshot mới hoặc phát hiện metadata mới.
-- `-o` dùng **offline mode**, không cố tải từ remote; build chỉ thành công nếu những dependencies/plugins/metadata cần thiết đã có đủ trong cache.
+- `-U` instructs Maven to recheck SNAPSHOT/metadata updates per the Maven version's semantics, helping fetch newer snapshots or detect updated metadata.
+- `-o` enables **offline mode**, making no attempt to download from remote; the build succeeds only if required dependencies/plugins/metadata are already in the cache.
 
-**`-U` không pin một snapshot**; nó có thể làm kết quả đổi. **`-o` không tự đảm bảo reproducible**; nó chỉ phụ thuộc những thứ máy đang có. Hai máy offline khác local cache vẫn có thể có inputs khác nhau.
+**`-U` does not pin a snapshot**; it can cause results to change. **`-o` does not automatically guarantee reproducibility**; it only relies on whatever the machine happens to hold. Two offline machines with different local caches can still have different inputs.
 
-### 2.5. Vì sao snapshot có ích trong phát triển nhưng nguy hiểm cho release?
+### 2.5. Why Are Snapshots Useful in Development Yet Dangerous for Releases?
 
-Trong vòng lặp phát triển, `-SNAPSHOT` thuận tiện để thử phiên bản API sắp ra mắt. Trong build release hoặc build cần kiểm toán, nó gây ra vấn đề:
+In the development loop, `-SNAPSHOT` is convenient for testing upcoming APIs. In release builds or builds requiring auditability, it creates problems:
 
-- Khó tái tạo chính xác một build cũ từ GAV.
-- Cùng version nhìn thấy trên POM nhưng bytes có thể đổi.
-- CI và máy developer có thể giải quyết snapshot metadata khác nhau.
-- SBOM hoặc hồ sơ kiểm toán chỉ ghi base `1.2.0-SNAPSHOT` có thể thiếu bản snapshot thực tế.
-- Rebuild hoặc rollback có thể tải một artifact khác với artifact đã kiểm thử.
+- Hard to accurately reproduce an old build from its GAV.
+- Same visible version in the POM yet bytes can change.
+- CI and developer machines can resolve different snapshot metadata.
+- An SBOM or audit record listing only base `1.2.0-SNAPSHOT` may omit the actual snapshot build.
+- Rebuilds or rollbacks may download a different artifact than the one tested.
 
-**Chính sách thực tế:** có thể cho phép snapshot ở nhánh development có kiểm soát; **chặn snapshot dependencies trong release pipeline**, hoặc nếu tổ chức có ngoại lệ, phải khóa/ghi được **timestamped artifact + digest và repository origin**, lưu bytes không thể thay đổi và công bố rõ rủi ro.
+**Practical policy:** snapshots may be permitted on controlled development branches; **ban snapshot dependencies in release pipelines**, or if an organization grants an exception, lock/record the **timestamped artifact + digest and repository origin**, store immutable bytes, and explicitly disclose the risk.
 
-## 3. Version range: cùng yêu cầu, phiên bản được chọn có thể khác
+## 3. Version Ranges: Same Requirement, Different Selected Version
 
-Maven cho phép dependency version requirements. Ví dụ:
+Maven allows dependency version requirements. Example:
 
 ```xml
 <dependency>
@@ -167,119 +167,119 @@ Maven cho phép dependency version requirements. Ví dụ:
 </dependency>
 ```
 
-Đây là **anti-pattern khi mục tiêu là reproducible release**, không phải cấu hình của POM runnable bên dưới.
+This is an **anti-pattern when the goal is a reproducible release**, not the configuration of the runnable POM below.
 
-Ý nghĩa của `[3.10,4.0)` là **tối thiểu 3.10 (kể cả), nhỏ hơn 4.0 (không kể)**. Resolver có thể chọn phiên bản cao nhất thỏa các ràng buộc cứng và metadata đang biết; version mới được publish có thể làm lựa chọn khác lần trước.
+`[3.10,4.0)` means **at least 3.10 (inclusive), less than 4.0 (exclusive)**. The resolver can pick the highest version satisfying hard constraints and known metadata; newly published versions can change the selection compared to before.
 
-### 3.1. Cú pháp version requirements
+### 3.1. Version Requirement Syntax
 
-| Cú pháp | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `3.14.0` | Yêu cầu phiên bản thường, nhưng Maven dependency mediation vẫn có thể ảnh hưởng một graph nhiều nhánh |
-| `[3.14.0]` | Ràng buộc cứng chỉ cho phép `3.14.0` |
-| `[3.10,4.0)` | Từ 3.10 inclusive tới dưới 4.0 |
-| `(,2.0]` | Các phiên bản tới 2.0 inclusive |
-| `[1.5,)` | Từ 1.5 trở lên, không giới hạn trên |
-| `(,1.0],[1.2,)` | Cho phép trước/tới 1.0 hoặc từ 1.2 trở lên; không cho vùng giữa |
+| `3.14.0` | Soft version requirement, though Maven dependency mediation can still affect a multi-branch graph |
+| `[3.14.0]` | Hard constraint allowing only `3.14.0` |
+| `[3.10,4.0)` | From 3.10 inclusive up to below 4.0 |
+| `(,2.0]` | Versions up to 2.0 inclusive |
+| `[1.5,)` | From 1.5 upward, no upper bound |
+| `(,1.0],[1.2,)` | Allows up to 1.0 or 1.2 and above; excludes the gap between |
 
-Apache Maven POM Reference phân biệt **soft requirement** (ví dụ `1.0`) và **hard requirement** (ví dụ range). Một tập hard requirements không có giao nhau sẽ khiến resolution lỗi, thay vì chọn đại một version.
+The Apache Maven POM Reference distinguishes **soft requirements** (e.g. `1.0`) and **hard requirements** (e.g. ranges). A set of hard requirements with an empty intersection causes resolution to fail rather than arbitrarily picking a version.
 
-### 3.2. Dữ liệu ví dụ để hiểu tính bất ổn
+### 3.2. Example Data Illustrating Instability
 
-Đây là các **giả định minh họa**, không phải lịch sử phát hành của commons-lang3:
+These are **illustrative assumptions**, not the actual release history of `commons-lang3`:
 
 ```text
 POM: dependency version = [3.10,4.0)
 
-Repository metadata tại T1:
+Repository metadata at T1:
   3.12.0
   3.14.0
-=> Maven có thể chọn 3.14.0
+=> Maven may select 3.14.0
 
-Repository metadata tại T2:
+Repository metadata at T2:
   3.12.0
   3.14.0
   3.20.0
-=> Maven có thể chọn 3.20.0
+=> Maven may select 3.20.0
 ```
 
-Cùng Git commit, cùng POM và lệnh:
+Same Git commit, same POM, and command:
 
 ```bash
 mvn clean verify
 ```
 
-không đảm bảo dependency graph giống nhau nếu kết quả range resolution đã thay đổi. Một local cache cũ có thể che sự thay đổi này trên máy developer.
+do not guarantee the same dependency graph if range resolution results have changed. An old local cache can hide this shift on a developer's machine.
 
-### 3.3. Cảnh báo quan trọng: range `< 2.0` không đồng nghĩa chỉ lấy bản ổn định `1.x`
+### 3.3. Important Warning: Range `< 2.0` Does Not Mean Only Stable `1.x` Releases
 
-Tài liệu Maven POM Reference lưu ý một biểu thức như:
+The Maven POM Reference notes that an expression like:
 
 ```text
 [1.0,2.0)
 ```
 
-có thể bao gồm pre-release kiểu `2.0-rc1`, vì `2.0-rc1` được so sánh nhỏ hơn `2.0`. Tức là range **không tự hiểu semantic versioning policy của nhóm bạn**.
+can include pre-releases like `2.0-rc1`, because `2.0-rc1` compares less than `2.0`. In other words, ranges **do not automatically understand your team's semantic versioning policy**.
 
-Khi xây quy tắc phát hành an toàn, đừng lấy một range mở làm cách “chỉ nhận những bản vá ổn định”. Hãy chốt version cụ thể sau khi xem changelog, compatibility và dependency graph.
+When building safe release rules, do not treat an open range as a way to "automatically receive only stable patches". Pin an explicit version after reviewing changelogs, compatibility, and the dependency graph.
 
-### 3.4. `LATEST`, `RELEASE` cũng là dynamic versions
+### 3.4. `LATEST` and `RELEASE` Are Also Dynamic Versions
 
-Ví dụ di sản:
+Legacy examples:
 
 ```xml
 <version>LATEST</version>
 ```
 
-hoặc:
+or:
 
 ```xml
 <version>RELEASE</version>
 ```
 
-phụ thuộc metadata repository và không nên dùng trong reproducible release POM. Các token này không phải cách đáng tin cậy để “luôn tự nhận bản an toàn mới”. Enforcer rule `banDynamicVersions` có thể cấm chúng cùng SNAPSHOT và ranges.
+depend on repository metadata and should not be used in reproducible release POMs. These tokens are not a reliable way to "always automatically get the newest safe version". The Enforcer rule `banDynamicVersions` can forbid them alongside SNAPSHOTs and ranges.
 
-### 3.5. Chốt version chính xác có phải đủ chưa?
+### 3.5. Is Pinning an Exact Version Enough?
 
-Không. Đổi:
+No. Changing:
 
 ```xml
 <version>[3.10,4.0)</version>
 ```
 
-thành:
+to:
 
 ```xml
 <version>3.14.0</version>
 ```
 
-loại bỏ **một nguồn dynamic selection**. Nhưng build vẫn có thể khác nếu:
+eliminates **one source of dynamic selection**. However, builds can still differ if:
 
-- Dependency bắc cầu có policy khác.
-- Parent/BOM/plugin versions không ổn định.
-- Repository manager cho phép thay bytes của release `3.14.0`.
-- Profiles/settings kích hoạt repositories khác.
-- JDK/plugin/toolchain/output timestamps khác nhau.
+- Transitive dependencies have different policies.
+- Parent/BOM/plugin versions are unstable.
+- The repository manager permits overwriting bytes of release `3.14.0`.
+- Profiles/settings activate different repositories.
+- JDK/plugin/toolchain/output timestamps differ.
 
-Vì vậy **pin trực tiếp + lưu resolved dependency graph + kiểm soát repository + so hash** phải đi cùng nhau.
+Therefore, **direct pinning + saving resolved dependency graph + repository control + hash comparison** must work together.
 
-## 4. Nguồn tải thay đổi: cùng GAV nhưng có thể nhận dữ liệu khác
+## 4. Changing Download Sources: Same GAV Yet Different Data Received
 
-Maven biết những nơi tải artifacts từ nhiều nguồn:
+Maven determines where to fetch artifacts from multiple sources:
 
-- **Repositories** dưới `<repositories>` trong POM hoặc các POM được kế thừa/liên quan.
-- **Plugin repositories** dưới `<pluginRepositories>`; plugins và dependencies của plugins có cơ chế resolution riêng với application dependencies.
-- **Profiles** của POM và `settings.xml`, tùy điều kiện kích hoạt.
-- **Super POM**, thường cung cấp Maven Central.
-- **Mirrors** ở `settings.xml` có thể định tuyến các repositories sang repository manager khác.
-- **Local repository** (`~/.m2/repository` theo mặc định, có thể cấu hình khác).
-- **Parent POM, BOM imports và plugin/build extensions** cũng có thể dẫn đến tải metadata/artifacts.
+- **Repositories** under `<repositories>` in the POM or inherited/related POMs.
+- **Plugin repositories** under `<pluginRepositories>`; plugins and plugin dependencies use separate resolution mechanisms from application dependencies.
+- **Profiles** in POMs and `settings.xml`, depending on activation conditions.
+- **Super POM**, which typically supplies Maven Central.
+- **Mirrors** in `settings.xml` that can route repositories to another repository manager.
+- **Local repository** (`~/.m2/repository` by default, configurable otherwise).
+- **Parent POMs, BOM imports, and plugin/build extensions** can also trigger metadata/artifact downloads.
 
-Một POM không ghi repository URL không có nghĩa Maven không tải từ mạng: nó có thể dùng Central từ Super POM, cấu hình người dùng hoặc mirror do CI cung cấp.
+A POM without explicit repository URLs does not mean Maven skips network downloads: it can use Central from the Super POM, user configuration, or mirrors provided by CI.
 
-### 4.1. Ví dụ repository policy ở POM
+### 4.1. Example Repository Policy in a POM
 
-Một cấu hình **minh họa**, không phải phần của POM runnable:
+An **illustrative** configuration, not part of the runnable POM:
 
 ```xml
 <repositories>
@@ -298,26 +298,26 @@ Một cấu hình **minh họa**, không phải phần của POM runnable:
 </repositories>
 ```
 
-`repo.example.invalid` là URL **cố ý không hoạt động**, dùng để minh họa nơi thay bằng repository manager của tổ chức. Với Maven Central, **không cần** thêm repository giả để chạy bài lab.
+`repo.example.invalid` is an **intentionally non-functional URL**, illustrating where to substitute an organization's repository manager. With Maven Central, there is **no need** to add a dummy repository to run the lab.
 
-Cấu hình trên yêu cầu repository được khai báo **không phục vụ SNAPSHOT**. Nó **không tự cấm snapshot từ tất cả nguồn khác** nếu active profiles hoặc repositories khác còn được phép phục vụ snapshots.
+The configuration above specifies that the declared repository **does not serve SNAPSHOTs**. It **does not automatically forbid snapshots from all other sources** if active profiles or other repositories are still allowed to serve snapshots.
 
-`checksumPolicy=fail` yêu cầu phản ứng nghiêm khi checksum thiếu/sai trong quá trình tải theo cơ chế Maven. Nó **không thay thế chữ ký/nguồn gốc đáng tin cậy** nếu kẻ tấn công kiểm soát cả artifact lẫn checksum bên cạnh.
+`checksumPolicy=fail` enforces strict reaction when checksums are missing/mismatched during download under Maven's mechanism. It **does not replace signatures/trusted provenance** if an attacker controls both the artifact and its adjacent checksum.
 
-### 4.2. `pluginRepositories` phải được xem riêng
+### 4.2. `pluginRepositories` Must Be Examined Separately
 
-Một build có thể pin `commons-lang3:3.14.0`, nhưng Maven cần tải Compiler/Surefire/JAR/Enforcer plugins. Nếu plugin version bỏ trống hoặc plugin repository/mirror thay đổi:
+A build may pin `commons-lang3:3.14.0`, yet Maven needs to download Compiler/Surefire/JAR/Enforcer plugins. If plugin versions are omitted or plugin repositories/mirrors change:
 
-- Plugin được chọn có thể khác.
-- Dependencies riêng của plugin có thể khác hoặc không tải được.
-- Output có thể khác dù application dependency graph không đổi.
-- Maven build có thể fail trước cả bước compile.
+- The selected plugin may differ.
+- The plugin's own dependencies may differ or fail to download.
+- Output may differ even if the application dependency graph is unchanged.
+- The Maven build may fail before compilation even starts.
 
-Đừng chỉ kiểm tra `dependency:tree` rồi kết luận **toàn bộ** build inputs đã được khóa. `dependency:tree` thông thường mô tả **project dependency graph**, không phải danh sách đủ của mọi plugin binary/extension đang chạy.
+Do not inspect only `dependency:tree` and conclude that **all** build inputs are locked. Standard `dependency:tree` describes the **project dependency graph**, not a complete list of every executing plugin binary/extension.
 
-### 4.3. Mirror trong `settings.xml`
+### 4.3. Mirrors in `settings.xml`
 
-Ví dụ **chỉ để hiểu cấu hình**, phải thay URL bằng nguồn đã được duyệt trước khi sử dụng:
+Example **for configuration understanding only**; replace the URL with an approved source before use:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -331,128 +331,128 @@ Ví dụ **chỉ để hiểu cấu hình**, phải thay URL bằng nguồn đã
 </settings>
 ```
 
-`mirrorOf=*` định tuyến các repository matching đến mirror, với ngoại lệ/behavior theo quy tắc Maven. Đây là **chính sách định tuyến**, không phải version lock.
+`mirrorOf=*` routes matching repositories to the mirror, subject to exceptions/behavior under Maven rules. This is a **routing policy**, not a version lock.
 
-Tại sao build có thể khác giữa hai ngày dù mirror URL không đổi? Repository manager có thể thay cấu hình nhóm upstream, quyền truy cập, artifact cache, retention, rewrite policy hoặc metadata của remote. URL endpoint giữ nguyên **không bảo đảm bytes giữ nguyên**.
+Why can a build differ between two days even if the mirror URL is unchanged? The repository manager may change upstream group configurations, access permissions, artifact caches, retention, rewrite policies, or remote metadata. Keeping the endpoint URL identical **does not guarantee identical bytes**.
 
-### 4.4. Repository manager giải quyết được gì?
+### 4.4. What Does a Repository Manager Solve?
 
-Một repository manager được kiểm soát có thể:
+A controlled repository manager can:
 
-- Cho phép chỉ những upstream repositories đã duyệt.
-- Cache metadata/artifacts, áp access control.
-- Chặn overwrite release versions.
-- Giới hạn SNAPSHOT cho các môi trường phát triển.
-- Kiểm tra checksum/signature theo chính sách.
-- Ghi audit logs và nguồn artifact.
+- Permit only approved upstream repositories.
+- Cache metadata/artifacts and enforce access control.
+- Block overwriting release versions.
+- Restrict SNAPSHOTs to development environments.
+- Enforce checksum/signature policies.
+- Record audit logs and artifact origins.
 
-**Nhưng:** mirror/cache manager không tự thay thế việc pin version hoặc lưu digest. Nếu manager thay đổi upstream hoặc bị xóa cache, một rebuild vẫn có thể tải dữ liệu khác. Đối với release quan trọng, cần có **bản sao immutable của artifact inputs** hoặc cơ chế verify digest/attestation.
+**However:** a mirror/cache manager does not by itself replace pinning versions or storing digests. If the manager changes upstreams or clears its cache, a rebuild can still fetch different data. For critical releases, maintain **immutable copies of artifact inputs** or verify digests/attestations.
 
-### 4.5. Thứ tự và lựa chọn repository không đơn giản là URL đầu tiên
+### 4.5. Repository Ordering and Selection Is Not Simply the First URL
 
-Maven Resolver xem repositories từ effective model/settings, mirror mapping, policy về releases/snapshots, local cache và metadata. Không suy đơn giản rằng thứ tự các dòng `<repository>` trong một POM nguồn **đủ** xác định file nào được tải.
+Maven Resolver considers repositories from the effective model/settings, mirror mappings, release/snapshot policies, local cache, and metadata. Do not naively assume the order of `<repository>` lines in a source POM is **sufficient** to determine which file is downloaded.
 
-Cần xác minh **effective settings**, **effective POM**, debug logs có kiểm soát và artifact origins/repository manager audit khi điều tra.
+Verify **effective settings**, **effective POM**, controlled debug logs, and artifact origins/repository manager audits during investigations.
 
-## 5. Cache local: nguồn nhiễu phổ biến khi thử build tái lập
+## 5. Local Cache: A Common Source of Noise in Reproducible Build Tests
 
-Thư mục mặc định trên Linux/macOS:
+Default directory on Linux/macOS:
 
 ```text
 ~/.m2/repository/
 ```
 
-Trên Windows thường:
+On Windows typically:
 
 ```text
 %USERPROFILE%\.m2\repository\
 ```
 
-Nhưng đường dẫn thật có thể khác theo `settings.xml` hoặc `-Dmaven.repo.local=...`.
+However, the actual path can differ based on `settings.xml` or `-Dmaven.repo.local=...`.
 
-Cache có thể chứa:
+The cache may contain:
 
-- Artifacts JAR/POM từ lần tải trước.
-- `maven-metadata-*.xml` cho ranges/snapshots.
-- Thông tin `_remote.repositories`.
-- `.lastUpdated` cho các lần tải lỗi hoặc metadata update state.
-- Các phiên bản plugin và transitive dependencies.
+- JAR/POM artifacts from previous downloads.
+- `maven-metadata-*.xml` for ranges/snapshots.
+- `_remote.repositories` tracking info.
+- `.lastUpdated` for failed downloads or metadata update state.
+- Plugin versions and transitive dependencies.
 
-**Hai cache khác nhau là hai bộ inputs có khả năng khác nhau.** Cùng POM chạy offline trên hai máy không mặc nhiên là reproducible.
+**Two different caches represent two potentially different input sets.** Running the same POM offline on two machines is not inherently reproducible.
 
-### 5.1. `mvn -o` không phải lockfile
+### 5.1. `mvn -o` Is Not a Lockfile
 
 ```bash
 mvn -o clean verify
 ```
 
-có thể thành công ở máy A vì cache đủ, thất bại ở máy B vì thiếu plugin hoặc sử dụng một SNAPSHOT cũ ở máy C. Offline là **không truy cập mạng**, không phải **đã xác thực toàn bộ bytes của cache theo release manifest**.
+may succeed on machine A because its cache is complete, fail on machine B due to a missing plugin, or use an older SNAPSHOT on machine C. Offline means **no network access**, not **all cached bytes validated against a release manifest**.
 
-### 5.2. `mvn -U` không phải cách “bảo đảm mới nhất và ổn định”
+### 5.2. `mvn -U` Is Not a Way to "Guarantee Latest and Stable"
 
 ```bash
 mvn -U clean verify
 ```
 
-có thể giúp refresh metadata/snapshots, nhưng cũng làm build khác lần trước. Nếu artifact nguồn bị thay/metadata lỗi, `-U` có thể làm vấn đề lộ rõ, không tự sửa nguyên nhân.
+can refresh metadata/snapshots, which can also make the build differ from the previous run. If the upstream artifact was modified or metadata is broken, `-U` may expose the problem rather than fix the root cause.
 
-`-U` **không biến release artifact mutable thành immutable**, không kiểm chứng cryptographic provenance và không khóa range selection.
+`-U` **does not turn a mutable release artifact into an immutable one**, does not verify cryptographic provenance, and does not lock range selection.
 
-### 5.3. Không xóa toàn bộ cache của người khác để debug
+### 5.3. Do Not Delete Everyone Else's Cache to Debug
 
-Khi cần so hai build, **dùng local repository riêng cho từng build**, ví dụ:
+When comparing two builds, **use a separate local repository per build**, for example:
 
 ```bash
 mvn -B -Dmaven.repo.local=/tmp/m2-repro-a clean verify
 ```
 
-Trên CI nên cấp một local repo ở workspace riêng, cô lập và dùng repository manager có policy. Không dùng `rm -rf ~/.m2/repository` như bước mặc định, vì có thể phá nhiều workflows không liên quan.
+In CI, allocate an isolated workspace-local repo and use a policy-enforced repository manager. Do not run `rm -rf ~/.m2/repository` as a default step, as it can disrupt unrelated workflows.
 
-### 5.4. Checksum cache và xác thực nguồn tải
+### 5.4. Cache Checksums and Source Verification
 
-Nếu nhận báo lỗi checksum, **không** tắt kiểm tra bằng cấu hình `ignore` chỉ để build xanh. Hãy kiểm tra:
+If you receive a checksum error, **do not** disable verification with an `ignore` setting just to turn the build green. Check:
 
-1. Artifact thực được tải từ nguồn nào.
-2. Checksum kỳ vọng có đến từ nguồn đáng tin cậy không.
-3. Repository manager/mirror có trả artifact và checksum không đồng bộ không.
-4. Có cache cũ hoặc partial download không.
-5. Có dấu hiệu upstream artifact bị overwrite/tamper không.
+1. Which source actually served the artifact.
+2. Whether the expected checksum came from a trusted source.
+3. Whether the repository manager/mirror served an out-of-sync artifact and checksum.
+4. Whether there is a stale cache or partial download.
+5. Whether there are signs of upstream artifact overwrite/tampering.
 
-Trong Maven, tùy phiên bản, `-C` yêu cầu strict checksums khi download, còn `-c` cho lax behavior; **không dùng lax để hợp thức hóa artifact có integrity mismatch**.
+In Maven, depending on version, `-C` enforces strict checksums on download while `-c` allows lax behavior; **do not use lax mode to legitimize artifacts with integrity mismatches**.
 
-## 6. Anti-pattern so với cấu hình ổn định
+## 6. Anti-Patterns vs. Stable Configurations
 
-| Mục | Có rủi ro | Phương án ổn định hơn |
+| Item | Risky Approach | More Stable Approach |
 | --- | --- | --- |
-| Dependency version | `1.2.0-SNAPSHOT` | Release `1.2.0` đã kiểm soát và verify bytes |
-| Version range | `[3.10,4.0)` | Chọn chính xác `3.14.0` |
-| Version lookup | `LATEST`, `RELEASE` | Pin version cụ thể |
-| Maven plugin version | Bỏ `<version>` | Ghim plugin version |
-| Parent POM | `2.0-SNAPSHOT` | Parent version phát hành có immutable coordinates |
-| BOM import | Khoảng version | BOM release version rõ và test consumer |
-| Mirror | URL mirror khác nhau trên mỗi runner | Cấu hình repository manager chuẩn hóa |
-| Snapshots policy | `always` cho release | Cấm/loại snapshots trong release; phát triển tùy nhu cầu |
-| Release artifact overwrite | Cho sửa JAR/POM cùng GAV | Immutable release repository |
-| Local repository | Cache cá nhân không xác minh | CI repo cô lập, resolved deps được ghi nhận |
-| Archive timestamps | Giờ hiện tại mỗi lần build | `project.build.outputTimestamp` và compatible plugins |
-| Source/JDK | Build từ branch/JDK tùy máy | Git commit chính xác, toolchain/policy rõ |
-| Evidence | Chỉ ghi “BUILD SUCCESS” | Tree, toolchain, inputs, digest và run record |
+| Dependency version | `1.2.0-SNAPSHOT` | Controlled, byte-verified release `1.2.0` |
+| Version range | `[3.10,4.0)` | Explicitly choose `3.14.0` |
+| Version lookup | `LATEST`, `RELEASE` | Pin exact version |
+| Maven plugin version | Omit `<version>` | Pin plugin version |
+| Parent POM | `2.0-SNAPSHOT` | Released parent version with immutable coordinates |
+| BOM import | Version range | Explicit release BOM version and test consumer |
+| Mirror | Different mirror URL per runner | Standardized repository manager configuration |
+| Snapshots policy | `always` for releases | Ban/exclude snapshots in releases; development as needed |
+| Release artifact overwrite | Allow replacing JAR/POM at same GAV | Immutable release repository |
+| Local repository | Unverified personal cache | Isolated CI repo, resolved deps recorded |
+| Archive timestamps | Current time per build | `project.build.outputTimestamp` and compatible plugins |
+| Source/JDK | Build from arbitrary branch/JDK per machine | Exact Git commit, clear toolchain/policy |
+| Evidence | Only record "BUILD SUCCESS" | Tree, toolchain, inputs, digest, and run record |
 
-**Không có một công tắc đơn lẻ nào biến mọi project thành reproducible.** Cần nhiều lớp kiểm soát.
+**No single switch turns every project reproducible.** Multiple layers of control are required.
 
-## 7. Demo Java 17 an toàn: Maven POM ghim versions và từ chối dynamic deps
+## 7. Safe Java 17 Demo: Maven POM Pinning Versions and Rejecting Dynamic Deps
 
-Demo dùng:
+The demo uses:
 
 - **Java 17**, Maven **3.9.x**.
-- `commons-lang3:3.14.0` ở **compile scope**, version cố định.
-- JUnit Jupiter `5.11.4` ở **test scope**, version cố định.
-- Compiler, Surefire, JAR, Resources và Clean plugins đều được ghim.
-- **Maven Enforcer Plugin 3.6.3** với `banDynamicVersions`, `requireReleaseDeps`, `requireReleaseVersion`.
-- `project.build.outputTimestamp` đặt giá trị cố định.
-- Không khai báo thêm remote repository vì Maven Central hoặc repository manager hợp lệ được xử lý theo cấu hình môi trường.
+- `commons-lang3:3.14.0` in **compile scope**, fixed version.
+- JUnit Jupiter `5.11.4` in **test scope**, fixed version.
+- Compiler, Surefire, JAR, Resources, and Clean plugins all pinned.
+- **Maven Enforcer Plugin 3.6.3** with `banDynamicVersions`, `requireReleaseDeps`, `requireReleaseVersion`.
+- `project.build.outputTimestamp` set to a fixed value.
+- No extra remote repositories declared, as Maven Central or a valid repository manager is handled by the environment configuration.
 
-### 7.1. Cấu trúc file
+### 7.1. File Structure
 
 ```text
 repro-risk-demo/
@@ -464,9 +464,9 @@ repro-risk-demo/
         └── java/org/example/repro/ReproMainTest.java
 ```
 
-Các thư mục viết rút gọn theo path; khi tạo thực tế, tên package `org.example.repro` phải đúng với vị trí `org/example/repro`.
+Directories are written in abbreviated path form; when creating them in practice, package `org.example.repro` must match directory `org/example/repro`.
 
-### 7.2. `pom.xml` đầy đủ
+### 7.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -567,17 +567,17 @@ Các thư mục viết rút gọn theo path; khi tạo thực tế, tên package
 </project>
 ```
 
-**Giải thích chính xác:**
+**Exact explanation:**
 
-1. `commons-lang3` dùng **version cố định** và là compile dependency.
-2. `junit-jupiter` chỉ phục vụ tests; dependency graph của test cũng là input cần kiểm soát.
-3. Các plugin versions trong build được ghim; không dựa vào default implicit plugin versions.
-4. Enforcer chạy goal `enforce` ở **`validate`**, bắt lỗi chính sách trước compile/package.
-5. `banDynamicVersions` nhận diện ranges, `LATEST`/`RELEASE` và `-SNAPSHOT` trong dependency inputs theo semantics của rule.
-6. `requireReleaseDeps` cấm SNAPSHOT dependencies theo phạm vi rule; `requireReleaseVersion` cấm chính project ở version SNAPSHOT. Những rules này có mục tiêu khác nhau.
-7. `requireMavenVersion` và `requireJavaVersion` đặt **ngưỡng/major compatibility**, **không pin chính xác Maven patch/JDK vendor**. CI cần cấu hình toolchain cụ thể riêng nếu muốn lặp lại chặt hơn.
-8. `project.build.outputTimestamp` định hướng reproducible archive timestamp cho các plugin hỗ trợ; **không bảo đảm dependency inputs luôn ổn định**.
-9. Enforcer rule **không kiểm tra cryptographic trust của repository**, không bảo đảm release artifact cùng GAV không bị overwrite, và không thay việc so resolved digests.
+1. `commons-lang3` uses a **fixed version** and is a compile dependency.
+2. `junit-jupiter` serves tests only; the test dependency graph is also an input that needs control.
+3. Build plugin versions are pinned; it does not rely on implicit default plugin versions.
+4. Enforcer runs the `enforce` goal at **`validate`**, catching policy violations before compile/package.
+5. `banDynamicVersions` detects ranges, `LATEST`/`RELEASE`, and `-SNAPSHOT` in dependency inputs per the rule's semantics.
+6. `requireReleaseDeps` forbids SNAPSHOT dependencies within the rule's scope; `requireReleaseVersion` forbids the project itself being a SNAPSHOT version. These rules have distinct targets.
+7. `requireMavenVersion` and `requireJavaVersion` enforce **thresholds/major compatibility**, **not exact Maven patch/JDK vendor pins**. CI must separately configure a specific toolchain for stricter repeatability.
+8. `project.build.outputTimestamp` guides reproducible archive timestamps for supporting plugins; **it does not guarantee dependency inputs stay stable**.
+9. Enforcer rules **do not verify cryptographic trust of the repository**, do not guarantee release artifacts at the same GAV are never overwritten, and do not replace comparing resolved digests.
 
 ### 7.3. `src/main/java/org/example/repro/ReproMain.java`
 
@@ -603,7 +603,7 @@ public final class ReproMain {
 }
 ```
 
-Ứng dụng dùng **Apache Commons Lang** thực sự ở runtime. `Locale.ROOT` giúp hành vi uppercase không phụ thuộc locale hiện hành của người chạy trong ví dụ.
+The application actually uses **Apache Commons Lang** at runtime. `Locale.ROOT` keeps uppercase behavior independent of the runner's current locale in the example.
 
 ### 7.4. `src/test/java/org/example/repro/ReproMainTest.java`
 
@@ -626,11 +626,11 @@ class ReproMainTest {
 }
 ```
 
-Hai tests có assertions rõ và dùng chính implementation chứa third-party dependency. Surefire 3.6.1 + JUnit Jupiter 5.11.4 có thể discover test class theo convention `*Test`.
+Two tests have clear assertions and exercise the actual implementation containing the third-party dependency. Surefire 3.6.1 + JUnit Jupiter 5.11.4 discover the test class via the `*Test` convention.
 
-### 7.5. Build
+### 7.5. Building
 
-Tại thư mục `repro-risk-demo/`:
+In the `repro-risk-demo/` directory:
 
 ```bash
 java -version
@@ -638,7 +638,7 @@ mvn -version
 mvn -B -ntp clean verify
 ```
 
-Khi repository và plugins được resolve thành công, file output thông thường:
+When the repository and plugins resolve successfully, typical output files are:
 
 ```text
 target/classes/org/example/repro/ReproMain.class
@@ -647,57 +647,57 @@ target/surefire-reports/TEST-org.example.repro.ReproMainTest.xml
 target/repro-risk-demo-1.0.0.jar
 ```
 
-Dòng kết quả kiểm thử **kỳ vọng**:
+**Expected** test result line:
 
 ```text
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ```
 
-Nội dung ấy không phải toàn bộ Maven stdout, vốn có thể khác theo phiên bản Maven/OS.
+That content is not the entire Maven stdout, which can vary by Maven/OS version.
 
-### 7.6. Chạy ứng dụng bằng Exec Maven Plugin
+### 7.6. Running the Application with Exec Maven Plugin
 
-Main JAR thông thường là một **thin JAR** và POM chưa cấu hình `Main-Class`. Nó còn phụ thuộc `commons-lang3` ở runtime. Vì vậy **không** chạy `java -jar target/repro-risk-demo-1.0.0.jar` mà thiếu classpath và manifest.
+The main JAR is a normal **thin JAR** and the POM has not configured `Main-Class`. It also depends on `commons-lang3` at runtime. Therefore **do not** run `java -jar target/repro-risk-demo-1.0.0.jar` without a classpath and manifest.
 
-Cách thuận tiện cho lab là gọi explicit Exec Maven Plugin với **version ghim**:
+A convenient way for the lab is invoking Exec Maven Plugin explicitly with a **pinned version**:
 
 ```bash
 mvn -B -q org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=org.example.repro.ReproMain
 ```
 
-Exec Plugin sẽ tạo project classpath phù hợp cho goal `java` và gọi main class. **Stdout của chính Java main** là:
+Exec Plugin constructs the appropriate project classpath for the `java` goal and calls the main class. The **stdout of Java main itself** is:
 
 ```text
 REPRO DEMO: STABLE
 ```
 
-`-q` làm Maven ít in log hơn; bất kỳ cảnh báo plugin/repository từ stderr hoặc môi trường CI vẫn phải được xem xét riêng. Không gọi output “bit-for-bit reproducible” chỉ vì chuỗi stdout đúng.
+`-q` reduces Maven logging; any plugin/repository warnings on stderr or in CI must still be reviewed separately. Do not call the output "bit-for-bit reproducible" merely because the stdout string is correct.
 
-### 7.7. Nếu muốn tự chạy bằng `java -cp`
+### 7.7. If Running Manually with `java -cp`
 
-Cần đưa **compiled classes và commons-lang3 JAR** vào classpath:
+Include both **compiled classes and the `commons-lang3` JAR** on the classpath:
 
-**Linux/macOS với default local repo:**
+**Linux/macOS with default local repo:**
 
 ```bash
 java -cp "target/classes:$HOME/.m2/repository/org/apache/commons/commons-lang3/3.14.0/commons-lang3-3.14.0.jar" org.example.repro.ReproMain
 ```
 
-**Windows PowerShell với default local repo:**
+**Windows PowerShell with default local repo:**
 
 ```powershell
 java -cp "target/classes;$HOME\.m2\repository\org\apache\commons\commons-lang3\3.14.0\commons-lang3-3.14.0.jar" org.example.repro.ReproMain
 ```
 
-Cả hai chỉ áp dụng khi JAR đã tải vào **default local repository**. Nếu dùng `-Dmaven.repo.local=...`, phải thay path tương ứng. Classpath separator là `:` trên Unix và `;` trên Windows.
+Both apply only when the JAR is already downloaded into the **default local repository**. If using `-Dmaven.repo.local=...`, substitute that path accordingly. The classpath separator is `:` on Unix and `;` on Windows.
 
-## 8. Tự tạo ba tình huống rủi ro để quan sát
+## 8. Creating Three Risk Scenarios to Observe
 
-**Không sửa POM runnable ở mục 7 rồi cho rằng nó vẫn an toàn.** Những đoạn dưới đây là **cấu hình minh họa cố tình rủi ro** để học cơ chế, cần thay về pinned versions khi hoàn tất.
+**Do not modify the runnable POM in Section 7 and assume it remains safe.** The snippets below are **intentionally risky illustrative configurations** for learning the mechanism; revert to pinned versions when done.
 
-### 8.1. Tình huống A — SNAPSHOT dependency
+### 8.1. Scenario A — SNAPSHOT Dependency
 
-Thay version compile dependency bằng ví dụ giả định:
+Replace the compile dependency version with a hypothetical example:
 
 ```xml
 <dependency>
@@ -707,13 +707,13 @@ Thay version compile dependency bằng ví dụ giả định:
 </dependency>
 ```
 
-Đây **không phải artifact được khẳng định tồn tại** trên Maven Central. Nếu team có repository SNAPSHOT thực, có thể thử trên **nhánh development** và ghi lại snapshot resolved artifact, checksum.
+This **is not an artifact claimed to exist** on Maven Central. If your team has a real SNAPSHOT repository, you can try it on a **development branch** and record the resolved snapshot artifact and checksum.
 
-Enforcer rule `banDynamicVersions`/`requireReleaseDeps` trong POM lab sẽ từ chối SNAPSHOT theo release policy khi cấu hình được áp dụng. Đó chính là **kết quả mong muốn cho release**.
+Enforcer rules `banDynamicVersions`/`requireReleaseDeps` in the lab POM will reject SNAPSHOTs per release policy when the configuration is applied. That is the **desired outcome for releases**.
 
-### 8.2. Tình huống B — Version range
+### 8.2. Scenario B — Version Range
 
-Thay version:
+Change the version:
 
 ```xml
 <dependency>
@@ -723,70 +723,70 @@ Thay version:
 </dependency>
 ```
 
-Nếu Enforcer đang bật, build được thiết kế để **fail ở kiểm soát policy**, không phải mặc nhiên chọn một version rồi tiếp tục release. Để hiểu hành vi resolver trong môi trường thử nghiệm, có thể dùng một project sandbox riêng không bật release policy, chạy dependency tree và ghi exact resolved version ở từng mốc.
+With Enforcer active, the build is designed to **fail at policy enforcement**, rather than silently picking a version and proceeding to release. To observe resolver behavior in a test environment, you can use a separate sandbox project without release policies enabled, run the dependency tree, and record the exact resolved version at different times.
 
-**Không** khuyên tắt Enforcer trên release pipeline để minh họa rủi ro; một sandbox tách biệt với production là cách kiểm soát tốt hơn.
+**It is not recommended** to turn off Enforcer on a release pipeline to demonstrate risks; an isolated sandbox separate from production is a better-controlled approach.
 
-### 8.3. Tình huống C — Mirror trả artifacts khác
+### 8.3. Scenario C — Mirror Returning Different Artifacts
 
-Giữ exact `commons-lang3:3.14.0` nhưng thay `settings.xml` để định tuyến qua hai mirrors khác nhau (ở hai môi trường sandbox). Nếu một mirror trả bytes khác hoặc thiếu checksum, cùng GAV vẫn không chứng minh input được giữ nguyên.
+Keep exact `commons-lang3:3.14.0` but change `settings.xml` to route through two different mirrors (in two sandbox environments). If one mirror returns different bytes or lacks checksums, the same GAV still does not prove the input was preserved.
 
-Cách học an toàn là **so digests do môi trường cung cấp**, không tự tạo một JAR giả rồi upload lại vào repository dùng chung. Với public Central repository, dùng nguồn hợp lệ; nếu cần thử intentional corruption, làm trong **repository local riêng biệt** hoặc test fixture, không can thiệp repository production.
+The safe way to learn is **comparing digests provided by the environment**, rather than fabricating a fake JAR and uploading it to a shared repository. With the public Central repository, use legitimate sources; if you need to test intentional corruption, do so in an **isolated local repository** or test fixture without touching production repositories.
 
-## 9. Kiểm tra dependency graph thực tế, không chỉ đọc POM
+## 9. Inspecting the Actual Dependency Graph, Not Just Reading the POM
 
-Maven Dependency Plugin có goal:
+Maven Dependency Plugin provides the goal:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Nó báo graph **đã resolve**, gồm transitive dependencies và effective versions. Với plugin version 3.7.0 trở lên, `tree` có thể xuất JSON:
+It reports the **resolved** graph, including transitive dependencies and effective versions. With plugin version 3.7.0 or newer, `tree` can output JSON:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -DoutputType=json -DoutputFile=target/dependency-tree.json
 ```
 
-**Ý nghĩa:** tạo bản chụp graph tại thời điểm build, hỗ trợ diff giữa các CI runs hoặc tái dựng quyết định version mediation. Nó **không** là lockfile được Maven tự dùng để ép future builds chọn y hệt.
+**Purpose:** captures a point-in-time snapshot of the graph during the build, assisting diffs between CI runs or reconstructing version mediation decisions. It is **not** a lockfile that Maven automatically reads to force future builds to choose identically.
 
-### 9.1. `dependency:tree` cho biết gì và chưa cho biết gì?
+### 9.1. What `dependency:tree` Tells You vs. What It Does Not
 
-| Có ích để xem | Không thể kết luận chỉ từ tree |
+| Useful for Seeing | Cannot Conclude from the Tree Alone |
 | --- | --- |
-| GAV, scopes và transitive dependencies đã resolve | SHA-256 của từng JAR |
-| Version cuối sau mediation | Chính xác URL/origin đã cung cấp bytes |
-| Xung đột/omissions theo tham số | Mọi plugin dependencies và extension binaries |
-| Quan hệ module/library | Build output byte-for-byte identical |
-| Version đã chọn bởi range ở run hiện tại | Version nào sẽ được chọn ở run tương lai |
+| Resolved GAVs, scopes, and transitive dependencies | SHA-256 of each JAR |
+| Final version after mediation | Exact URL/origin that supplied the bytes |
+| Conflicts/omissions based on parameters | All plugin dependencies and extension binaries |
+| Module/library relationships | Byte-for-byte identical build output |
+| Version chosen by a range in the current run | Which version will be chosen in a future run |
 
-Để có release input inventory mạnh hơn, lưu thêm artifact digests, POM digests, repository origin và plugin versions. Những dữ liệu ấy cần bước CI/tooling bổ sung, không tự xuất hiện trong `dependency:tree`.
+For a stronger release input inventory, also store artifact digests, POM digests, repository origins, and plugin versions. That data requires additional CI/tooling steps and does not appear automatically in `dependency:tree`.
 
 ### 9.2. `dependency:list-repositories`
 
-Maven Dependency Plugin có goal liệt kê repositories liên quan tới dependency resolution:
+Maven Dependency Plugin has a goal listing repositories involved in dependency resolution:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:list-repositories
 ```
 
-Lệnh hữu ích để điều tra project dependencies đã nhìn thấy những repository nào. Nhưng **danh sách repositories không thay thế việc kiểm tra mirror mapping/proxy hoặc log artifact được phục vụ từ đâu**.
+This command helps investigate which repositories project dependencies saw. However, **the repository list does not replace checking mirror mappings/proxies or logs showing where artifacts were actually served from**.
 
-### 9.3. `help:effective-pom` và `help:effective-settings`
+### 9.3. `help:effective-pom` and `help:effective-settings`
 
-Để kiểm tra nguồn cấu hình:
+To inspect configuration sources:
 
 ```bash
 mvn -B help:effective-pom -Doutput=effective-pom.xml
 mvn -B help:effective-settings -Doutput=effective-settings.xml
 ```
 
-Hai lệnh cho thấy **model/configuration hiệu lực** sau inheritance/profiles/settings theo phiên bản plugin đã resolve. Chúng không trực tiếp cung cấp hash của mỗi artifact binary.
+Both commands reveal the **effective model/configuration** after inheritance/profiles/settings per the resolved plugin version. They do not directly provide hashes of individual binary artifacts.
 
-**Bảo mật:** effective settings và debug logs có thể chứa cấu hình nội bộ, proxy/repository URLs hoặc giá trị bí mật tùy plugin/log masking. Không upload công khai toàn bộ file mà chưa rà soát. CI nên lưu bản đã redact trong kênh được bảo vệ.
+**Security:** effective settings and debug logs can contain internal configuration, proxy/repository URLs, or sensitive values depending on plugin/log masking. Do not upload full files publicly without review. CI should store redacted versions in protected channels.
 
-### 9.4. Cách tìm SNAPSHOT hoặc range qua source POM và graph
+### 9.4. Searching for SNAPSHOTs or Ranges Across Source POMs and Graphs
 
-Search POMs cho:
+Searching POMs for:
 
 ```text
 -SNAPSHOT
@@ -796,44 +796,44 @@ LATEST
 RELEASE
 ```
 
-chỉ là **kiểm tra tĩnh sơ bộ**. DependencyManagement, properties, parent POM, BOM imports và active profiles có thể ảnh hưởng cuối cùng. Vì thế phải kết hợp **POM source**, **effective POM** và **resolved graph**, cùng Enforcer ở lifecycle.
+is only a **preliminary static check**. `dependencyManagement`, properties, parent POMs, BOM imports, and active profiles can affect the final result. Therefore, combine **POM source**, **effective POM**, and **resolved graph**, together with Enforcer in the lifecycle.
 
-Không đánh dấu một project an toàn chỉ vì `pom.xml` chính không có chuỗi `-SNAPSHOT`.
+Not marking a project safe simply because the main `pom.xml` lacks the `-SNAPSHOT` string.
 
-## 10. Enforcer để chặn dynamic versions trước khi phát hành
+## 10. Enforcer to Block Dynamic Versions Before Release
 
-Maven Enforcer Plugin hỗ trợ các **built-in rules**:
+Maven Enforcer Plugin supports **built-in rules**:
 
-| Rule | Mục tiêu |
+| Rule | Purpose |
 | --- | --- |
-| `banDynamicVersions` | Cấm range, `LATEST`, `RELEASE`, SNAPSHOT theo policy |
-| `requireReleaseDeps` | Cấm SNAPSHOT dependencies |
-| `requireReleaseVersion` | Cấm project artifact đang là SNAPSHOT |
-| `requirePluginVersions` | Cảnh báo/fail nếu plugins thiếu version theo phạm vi kiểm tra |
-| `dependencyConvergence` | Kiểm tra graph không có các version không hội tụ theo rule |
-| `requireUpperBoundDeps` | Kiểm tra resolved version không thấp hơn mức đã yêu cầu bởi những đường phụ thuộc |
+| `banDynamicVersions` | Forbids ranges, `LATEST`, `RELEASE`, SNAPSHOT per policy |
+| `requireReleaseDeps` | Forbids SNAPSHOT dependencies |
+| `requireReleaseVersion` | Forbids the project artifact itself from being a SNAPSHOT |
+| `requirePluginVersions` | Warns/fails if plugins lack versions within the checked scope |
+| `dependencyConvergence` | Checks that the graph has no non-convergent versions per rule |
+| `requireUpperBoundDeps` | Checks that resolved versions are not lower than requested by any dependency path |
 
-Trong POM lab, ba rules đầu được bật. Nếu team muốn bật thêm `requirePluginVersions` hoặc `dependencyConvergence`, cần kiểm tra default lifecycle bindings/plugins, parent POM và transitive graph của dự án; không tự xem mọi kết quả fail là bug của Maven.
+In the lab POM, the first three rules are enabled. If a team wants to enable `requirePluginVersions` or `dependencyConvergence`, it must check default lifecycle bindings/plugins, parent POMs, and the project's transitive graph; do not assume every failure is a Maven bug.
 
-### 10.1. `banDynamicVersions` có giải quyết mọi nondeterminism?
+### 10.1. Does `banDynamicVersions` Solve All Nondeterminism?
 
-Không. Rule này giúp **phát hiện dynamic dependency version declarations**. Nó không ngăn repository phục vụ lại những bytes khác tại **cùng release GAV**, không xác thực upstream mirror và không đóng băng JDK.
+No. This rule helps **detect dynamic dependency version declarations**. It does not prevent a repository from serving different bytes at the **same release GAV**, does not validate upstream mirrors, and does not freeze the JDK.
 
-Vì vậy hãy dùng nó làm **quality gate một lớp**, song song với repository immutability, approved mirrors và digest verification.
+Use it as a **one-layer quality gate**, alongside repository immutability, approved mirrors, and digest verification.
 
-### 10.2. `requireReleaseDeps` có tương đương `banDynamicVersions`?
+### 10.2. Is `requireReleaseDeps` Equivalent to `banDynamicVersions`?
 
-Không. `requireReleaseDeps` nhắm tới SNAPSHOT dependencies. `banDynamicVersions` có phạm vi rộng hơn: ranges, `LATEST`, `RELEASE` và snapshots. Chạy cả hai có thể hơi trùng trách nhiệm, nhưng giúp policy đọc rõ ràng: release không dùng snapshot và cũng không dùng những dynamic version schemes khác.
+No. `requireReleaseDeps` targets SNAPSHOT dependencies. `banDynamicVersions` has broader scope: ranges, `LATEST`, `RELEASE`, and snapshots. Running both has some overlap, yet makes the policy read clearly: releases use neither snapshots nor other dynamic version schemes.
 
-### 10.3. `requirePluginVersions` và thiếu plugin version mặc định
+### 10.3. `requirePluginVersions` and Missing Default Plugin Versions
 
-Ngay cả khi `<build>` đã ghim compiler/surefire/jar, các lifecycle phases khác có thể dùng plugin không được liệt kê tường minh (install/deploy/resources/clean tùy cấu hình). Nếu bật `requirePluginVersions`, phải **pin các plugin tương ứng** trước khi đặt fail policy, đặc biệt trong parent POM dùng chung.
+Even when `<build>` pins compiler/surefire/jar, other lifecycle phases may invoke plugins not explicitly listed (install/deploy/resources/clean depending on config). If enabling `requirePluginVersions`, **pin the corresponding plugins** before setting a fail policy, especially in shared parent POMs.
 
-Không đơn giản thêm rule rồi coi một build fail là "phát hiện dependency version range" nếu lý do thật là plugin version thiếu.
+Do not simply add the rule and assume a build failure means "a dependency version range was found" when the real cause is a missing plugin version.
 
-### 10.4. BOM và dependencyManagement không phải lockfile
+### 10.4. BOMs and `dependencyManagement` Are Not Lockfiles
 
-Dùng BOM có thể gom version definitions:
+A BOM can centralize version definitions:
 
 ```xml
 <dependencyManagement>
@@ -849,22 +849,22 @@ Dùng BOM có thể gom version definitions:
 </dependencyManagement>
 ```
 
-Đây là fragment minh họa, BOM artifact không được khẳng định tồn tại. Nếu BOM version `1.0.0` là **immutable** và nội dung được bảo vệ, đó là cách giúp nhiều modules áp phiên bản nhất quán.
+This is an illustrative fragment; the BOM artifact is not claimed to exist. If BOM version `1.0.0` is **immutable** and its contents are protected, it helps multiple modules apply consistent versions.
 
-Tuy nhiên:
+However:
 
-- BOM vẫn có thể chứa dependency versions động.
-- Repository có thể bị overwrite cùng GAV.
-- Plugin versions không tự được BOM quản lý.
-- Không có cơ chế lock từ BOM tự đóng băng toàn bộ transitive graph/digests.
+- A BOM can still contain dynamic dependency versions.
+- A repository could allow overwriting at the same GAV.
+- Plugin versions are not automatically managed by a BOM.
+- There is no BOM locking mechanism that freezes the entire transitive graph/digests.
 
-**BOM giúp quản lý versions; lock/preservation của binary inputs còn cần quy trình riêng.**
+**A BOM helps manage versions; locking/preserving binary inputs still requires separate processes.**
 
-## 11. Chính sách repository và mirror cho CI release
+## 11. Repository and Mirror Policy for Release CI
 
-CI release nên có một cấu hình chung về repository manager, quyền truy cập và upstreams.
+Release CI should share a common configuration for the repository manager, permissions, and upstreams.
 
-Một `settings.xml` minh họa để tất cả repository lookups đi qua một manager:
+An illustrative `settings.xml` routing all repository lookups through a single manager:
 
 ```xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
@@ -878,24 +878,24 @@ Một `settings.xml` minh họa để tất cả repository lookups đi qua mộ
 </settings>
 ```
 
-URL `.invalid` **không thể chạy thật**. Mục đích là chỉ vị trí cấu hình, cần thay bằng mirror tin cậy của tổ chức và đặt credentials qua secure CI settings (nếu cần).
+The `.invalid` URL **cannot actually run**. Its purpose is to show configuration placement; replace it with the organization's trusted mirror and supply credentials via secure CI settings (if needed).
 
-### 11.1. Định tuyến thống nhất chưa phải policy bất biến
+### 11.1. Unified Routing Is Not an Immutability Policy
 
-Một manager chuẩn có thể:
+A proper manager can:
 
-- Cho phép upstream whitelist.
-- Không cache từ repository ngẫu nhiên.
-- Chặn overwrite release coordinates.
-- Tách snapshot repository và release repository.
-- Bảo vệ metadata và checksum.
-- Ghi audit log phục vụ truy xuất nguồn tải.
+- Enforce an upstream whitelist.
+- Avoid caching from arbitrary repositories.
+- Block overwriting release coordinates.
+- Separate snapshot repositories from release repositories.
+- Protect metadata and checksums.
+- Record audit logs for tracing download origins.
 
-Nhưng nếu người vận hành thay upstream/cấu hình manager hoặc mirror chưa khóa release artifacts, việc `mirrorOf=*` không tự đóng băng bytes.
+However, if operators change upstreams/manager settings or the mirror does not lock release artifacts, `mirrorOf=*` alone does not freeze bytes.
 
-### 11.2. Releases và snapshots policy trong POM/settings
+### 11.2. Release and Snapshot Policy in POM/Settings
 
-Fragment phù hợp release-only repository:
+Fragment suitable for a release-only repository:
 
 ```xml
 <repository>
@@ -912,52 +912,52 @@ Fragment phù hợp release-only repository:
 </repository>
 ```
 
-Một `pluginRepository` tương tự có thể cần thiết nếu manager áp policy riêng cho plugin resolution. Cấu hình `snapshots=false` trong **một repository** không phải bằng chứng tất cả repositories đều tắt snapshot.
+A similar `pluginRepository` may be necessary if the manager enforces separate policies for plugin resolution. Setting `snapshots=false` on **one repository** is not proof that all repositories have snapshots disabled.
 
-**Không hardcode credentials trong POM.** Repo IDs của `settings.xml` server credentials cần khớp mirror/repo IDs thực tế theo Maven authentication model.
+**Do not hardcode credentials in the POM.** Server credential repo IDs in `settings.xml` must match actual mirror/repo IDs under Maven's authentication model.
 
-### 11.3. Test environment phải dùng cùng nguồn như release
+### 11.3. Test Environments Must Use the Same Sources as Release
 
-Rủi ro điển hình:
+Typical risk:
 
 ```text
-Developer: Central trực tiếp
+Developer: Central directly
 Pull request CI: proxy mirror A
 Release CI: repository manager B
 Production rebuild: local cache C
 ```
 
-Cùng POM có thể tải khác metadata hoặc artifact. Tổ chức nên thống nhất repo manager/snapshot policy, lưu resolved graph/hash và kiểm tra giữa các environments.
+The same POM may download different metadata or artifacts. Organizations should standardize repo manager/snapshot policies, save resolved graphs/hashes, and verify across environments.
 
-Nếu release cần dựng lại nhiều năm sau, một mirror sống phụ thuộc Internet hiện tại chưa chắc tái tạo được; cần artifact retention/archives đủ lâu.
+If a release must be rebuildable years later, a live mirror dependent on the current Internet may not suffice; adequate artifact retention/archives are needed.
 
-## 12. So sánh hai build độc lập đúng cách
+## 12. Properly Comparing Two Independent Builds
 
-Không nên dùng hai lần chạy nối tiếp trong cùng workspace/cache rồi nói “đã chứng minh reproducible”; cả hai có thể dùng cùng cache và bỏ qua remote resolution.
+Do not run twice sequentially in the same workspace/cache and claim "reproducibility proven"; both may use the same cache and skip remote resolution.
 
-Một thử nghiệm nghiêm ngặt hơn:
+A stricter test:
 
-1. Checkout **cùng commit/tag** vào hai workspace sạch tách biệt.
-2. Dùng **cùng Maven/JDK versions** hoặc ghi rõ sự khác biệt chủ đích.
-3. Áp **cùng `settings.xml`/active profiles** và approved mirrors.
-4. Cấp **hai local repositories** tách biệt.
-5. Chạy cùng command build, không skip tests/quality gates.
-6. Lưu resolved dependency trees và toolchain metadata.
-7. Tính SHA-256 của **artifact cuối** sau `package/verify`.
-8. Đối chiếu JAR byte digests và test results.
-9. Nếu hashes khác, xem archive entries, timestamps, compiler/toolchain/plugins/dependencies.
-10. Nếu digests giống, ghi rõ phạm vi artifact/env đã so, không tuyên bố source integrity được chứng thực chỉ từ hash.
+1. Check out the **exact same commit/tag** into two separate clean workspaces.
+2. Use the **same Maven/JDK versions** or document any intentional difference.
+3. Apply the **same `settings.xml`/active profiles** and approved mirrors.
+4. Provide **two separate local repositories**.
+5. Run the same build command without skipping tests/quality gates.
+6. Save resolved dependency trees and toolchain metadata.
+7. Compute the SHA-256 of the **final artifact** after `package/verify`.
+8. Compare JAR byte digests and test results.
+9. If hashes differ, inspect archive entries, timestamps, compiler/toolchain/plugins/dependencies.
+10. If digests match, clearly state the compared artifact/env scope—do not claim source integrity is proven by hash alone.
 
-### 12.1. Ví dụ Linux/macOS
+### 12.1. Linux/macOS Example
 
-Giả sử đã chuẩn bị hai checkout độc lập:
+Suppose two independent checkouts are prepared:
 
 ```text
 workspace/repro-a/
 workspace/repro-b/
 ```
 
-Có thể chạy mỗi workspace với repo cache riêng:
+Each workspace can run with its own repo cache:
 
 ```bash
 cd workspace/repro-a
@@ -969,96 +969,96 @@ mvn -B -ntp -Dmaven.repo.local=/tmp/m2-repro-b clean verify
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -DoutputType=json -DoutputFile=target/tree-b.json
 ```
 
-**Lưu ý:** command `dependency:tree` cũng cần dùng `-Dmaven.repo.local` tương ứng nếu muốn đọc đúng cache tách biệt; ví dụ tách command ở trên là demo về graph, nhưng trong CI thật phải thêm chính property ấy cho lần gọi dependency plugin. Không để diagnostic command bí mật dùng lại cache thường.
+**Note:** the `dependency:tree` command also needs the corresponding `-Dmaven.repo.local` if it should read from that isolated cache; the separated commands above demonstrate the graph check, whereas real CI must include that property on the dependency plugin call too. Do not let a diagnostic command silently reuse the standard cache.
 
-So SHA-256 các outputs:
+Compare output SHA-256 hashes:
 
 ```bash
 sha256sum workspace/repro-a/target/repro-risk-demo-1.0.0.jar
 sha256sum workspace/repro-b/target/repro-risk-demo-1.0.0.jar
 ```
 
-Nếu đang ở một thư mục con sau các lệnh `cd`, phải dùng **đường dẫn thực tế tương ứng**. Đây là câu lệnh minh họa khi chạy từ **thư mục cha** có `workspace/repro-a` và `workspace/repro-b`; không chạy nguyên văn từ `workspace/repro-b` mà không sửa path.
+If currently inside a subdirectory after the `cd` commands, use the **appropriate actual paths**. These commands illustrate running from the **parent directory** containing `workspace/repro-a` and `workspace/repro-b`; do not run them verbatim from `workspace/repro-b` without adjusting paths.
 
-### 12.2. Ví dụ Windows PowerShell
+### 12.2. Windows PowerShell Example
 
-Khi có hai workspaces `repro-a` và `repro-b` ở cùng thư mục:
+When two workspaces `repro-a` and `repro-b` are in the same directory:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 .\repro-a\target\repro-risk-demo-1.0.0.jar
 Get-FileHash -Algorithm SHA256 .\repro-b\target\repro-risk-demo-1.0.0.jar
 ```
 
-Kết quả có thể in SHA-256 ở chữ hoa, Bash có thể là chữ thường. Hãy chuẩn hóa case khi so digest hex.
+Output may print SHA-256 in uppercase while Bash prints lowercase. Normalize case when comparing hex digests.
 
-### 12.3. So sánh dependency graphs
+### 12.3. Comparing Dependency Graphs
 
-`tree-a.json` và `tree-b.json` cho bạn biết effective/resolved versions. Có thể khác format chi tiết theo Dependency Plugin version; đã pin `3.11.0` để giảm thay đổi ngoài ý muốn.
+`tree-a.json` and `tree-b.json` show effective/resolved versions. Detailed formatting can vary across Dependency Plugin versions; `3.11.0` was pinned to reduce unexpected changes.
 
-**Lưu ý:** tree giống nhau **không chứng minh bytes của mỗi dependency giống**. Nếu manager cho overwrite, cùng `groupId:artifactId:version` vẫn có thể trả artifact bytes khác. Khi cần audit sâu, lưu checksums thực tế cho project dependencies và plugin artifacts.
+**Note:** matching trees **do not prove that each dependency's bytes match**. If a manager allows overwrites, the same `groupId:artifactId:version` can still return different artifact bytes. For deep audits, store actual checksums for project dependencies and plugin artifacts.
 
-### 12.4. Nếu chưa có artifact reproducible từ đầu
+### 12.4. When Artifacts Are Not Reproducible from the Start
 
-Có thể phân tích nguyên nhân theo tầng:
+Analyze causes layer by layer:
 
 ```text
-Khác source commit?          -> Sửa checkout/tag
-Khác Maven/JDK?              -> Ghim toolchain
-Khác dependency graph?       -> Pin versions/Enforcer/mirror
-Graph giống nhưng bytes khác?-> So dependency JAR/POM digests
-Inputs giống nhưng JAR khác? -> Archive timestamps, file order, compiler,
-                               generated files, locale, OS line endings
+Different source commit?          -> Fix checkout/tag
+Different Maven/JDK?              -> Pin toolchain
+Different dependency graph?       -> Pin versions/Enforcer/mirror
+Same graph yet different bytes?   -> Compare dependency JAR/POM digests
+Same inputs yet different JAR?    -> Archive timestamps, file order, compiler,
+                                     generated files, locale, OS line endings
 ```
 
-Đừng ngay lập tức thêm `-o` hoặc xóa cache để “chữa” hash mismatch; cần xác định nguyên nhân trước.
+Do not immediately add `-o` or delete caches to "fix" a hash mismatch; determine the root cause first.
 
-## 13. “Lockfile” trong Maven: điều gì có và chưa có?
+## 13. "Lockfiles" in Maven: What Exists and What Doesn't?
 
-Các hệ sinh thái npm/pnpm/Cargo/Gradle có những cơ chế lock/verification riêng. Với Maven 3.x tiêu chuẩn, **`pom.xml` cùng `dependencyManagement` không tự cung cấp một lockfile đầy đủ chứa exact transitive versions và SHA-256 của mọi artifact** theo cách có thể bật một flag là bảo đảm mọi nguồn tải.
+Ecosystems like npm/pnpm/Cargo/Gradle have their own locking/verification mechanisms. In standard Maven 3.x, **`pom.xml` plus `dependencyManagement` does not provide a complete lockfile containing exact transitive versions and SHA-256s of every artifact** in a way that flipping one flag guarantees all download sources.
 
-Một số lựa chọn tăng kiểm soát:
+Options to increase control:
 
-- Pin direct dependency versions và plugin versions.
-- Dùng BOM/parent POM version đã publish immutable.
-- Chạy Maven Enforcer để cấm dynamic versions.
-- Lưu JSON `dependency:tree` của release.
-- Lưu checksums của resolved input JAR/POM/plugin artifacts qua CI tooling phù hợp.
-- Dùng repository manager approved/immutable và artifact retention.
-- Dùng Maven Wrapper để chọn Maven distribution/version nhất quán (cũng cần verify wrapper/distribution provenance).
-- Ghim JDK toolchain và môi trường build image.
-- Tạo SBOM/build provenance và ký attestations nếu tổ chức yêu cầu.
+- Pin direct dependency versions and plugin versions.
+- Use BOMs/parent POMs published as immutable versions.
+- Run Maven Enforcer to forbid dynamic versions.
+- Save JSON `dependency:tree` of releases.
+- Save checksums of resolved input JAR/POM/plugin artifacts via appropriate CI tooling.
+- Use an approved/immutable repository manager and artifact retention.
+- Use Maven Wrapper to select a consistent Maven distribution/version (also verify wrapper/distribution provenance).
+- Pin the JDK toolchain and build environment image.
+- Generate SBOMs/build provenance and sign attestations if required by the organization.
 
-### 13.1. Vì sao không chỉ dùng `dependency:go-offline`?
+### 13.1. Why Not Just Use `dependency:go-offline`?
 
-Dependency Plugin có goal tải dependencies/plugins để giúp build offline:
+Dependency Plugin has a goal that downloads dependencies/plugins to assist offline builds:
 
 ```bash
 mvn -B org.apache.maven.plugins:maven-dependency-plugin:3.11.0:go-offline
 ```
 
-Nó hữu ích để **prefetch/cache**, nhưng không tự khóa versions, không bảo đảm mọi dynamic plugin trong tương lai đều đã cached, và không chứng thực artifact inputs bằng chữ ký.
+It helps **prefetch/cache**, yet does not lock versions, does not guarantee all future dynamic plugins are cached, and does not cryptographically authenticate artifact inputs.
 
-Một build offline có thể không hoạt động nếu cần plugin/report goal chưa prefetch hoặc configuration phụ thuộc profile khác. Nếu goal hoàn tất, vẫn cần kiểm tra snapshot/versions/bytes.
+An offline build can still fail if it needs an unprefetched plugin/report goal or profile-dependent config. Even if the goal succeeds, snapshots/versions/bytes still need inspection.
 
-### 13.2. Vì sao `dependency:tree` không đủ để rollback?
+### 13.2. Why Is `dependency:tree` Insufficient for Rollbacks?
 
-Nếu hôm nay `tree.json` ghi `org.example:api:1.2.0-SNAPSHOT`, ngày mai same base SNAPSHOT có binary khác, tree text **có thể trông giống nhau**. Cần ghi timestamped snapshot identity/digest và giữ bytes. Release rollback phải chọn **đúng binary đã deploy trước**, không chỉ dependency text.
+If `tree.json` records `org.example:api:1.2.0-SNAPSHOT` today and tomorrow the same base SNAPSHOT holds a different binary, the tree text **can look identical**. You need the timestamped snapshot identity/digest and preserved bytes. Release rollbacks must select the **exact previously deployed binary**, not just dependency text.
 
-## 14. Snapshot, range và repository risk trong các build quan trọng
+## 14. Snapshot, Range, and Repository Risks in Critical Builds
 
-### 14.1. Release artifact có project version là SNAPSHOT
+### 14.1. Release Artifact Has a SNAPSHOT Project Version
 
-Ngay cả khi tất cả dependencies là releases, nếu chính project có:
+Even if all dependencies are releases, if the project itself has:
 
 ```xml
 <version>1.0.0-SNAPSHOT</version>
 ```
 
-nó không phải một release coordinate cố định. Maven Enforcer `requireReleaseVersion` giúp chặn kiểu project version này trong policy release.
+it is not a fixed release coordinate. Maven Enforcer `requireReleaseVersion` helps block this project version style in release policies.
 
-### 14.2. Parent POM hoặc BOM là SNAPSHOT
+### 14.2. Parent POM or BOM Is a SNAPSHOT
 
-Một child project có thể có mọi direct dependencies pinned nhưng dùng parent:
+A child project may have every direct dependency pinned while using parent:
 
 ```xml
 <parent>
@@ -1068,13 +1068,13 @@ Một child project có thể có mọi direct dependencies pinned nhưng dùng 
 </parent>
 ```
 
-Parent có thể thay build plugin config, compiler options, profiles hoặc properties, làm artifact đổi mà child POM không đổi. Đây là fragment minh họa, không phải parent artifact có thật.
+The parent can alter build plugin configs, compiler options, profiles, or properties, changing the artifact without modifying the child POM. This is an illustrative fragment, not a real parent artifact.
 
-**Không chỉ scan `<dependencies>`.** Kiểm tra parent, imported BOM, build plugins, pluginManagement và extensions. Enforcer rules có scope cụ thể; khi cần policy toàn bộ input graph, kiểm tra thêm bên ngoài Maven.
+**Do not scan only `<dependencies>`.** Check parents, imported BOMs, build plugins, `pluginManagement`, and extensions. Enforcer rules have specific scopes; when policy must cover the entire input graph, check outside Maven as well.
 
-### 14.3. Plugin version không ghim
+### 14.3. Unpinned Plugin Version
 
-Một project để:
+A project leaving:
 
 ```xml
 <plugin>
@@ -1082,194 +1082,194 @@ Một project để:
 </plugin>
 ```
 
-có thể dùng phiên bản bị quyết định bởi effective parent/pluginManagement/default mechanism, và khi môi trường nâng cấp, behavior thay đổi. Hãy pin effective plugin versions và lưu `mvn -version`; không nhầm plugin dependency với application dependency.
+can pick a version determined by effective parent/`pluginManagement`/default mechanisms, and when the environment upgrades, behavior changes. Pin effective plugin versions and record `mvn -version`; do not confuse plugin dependencies with application dependencies.
 
-### 14.4. Repository overwrite một bản release
+### 14.4. Repository Overwriting a Release
 
-Một repository misconfiguration có thể cho phép upload file khác cùng GAV `org.example:api:1.2.0`. Cả POM lẫn `dependency:tree` vẫn có thể ghi version `1.2.0`.
+A repository misconfiguration might allow uploading a different file under the same GAV `org.example:api:1.2.0`. Both the POM and `dependency:tree` will still show version `1.2.0`.
 
-Kiểm tra bằng **artifact digest** và repository immutability/audit log. Snapshot updatePolicy không có tác dụng phòng ngừa overwrite release bytes.
+Verify via **artifact digests** and repository immutability/audit logs. Snapshot `updatePolicy` does nothing to prevent overwriting release bytes.
 
-### 14.5. Proxy/Mirror trả stale metadata
+### 14.5. Proxy/Mirror Serving Stale Metadata
 
-Một mirror chưa refresh `maven-metadata.xml` có thể chọn range version cũ hoặc snapshot cũ. `-U` có thể không giải quyết nếu mirror upstream chưa đồng bộ; cần điều tra cache TTL, remote sync và proxy rules.
+A mirror that has not refreshed `maven-metadata.xml` may choose an old range version or old snapshot. `-U` may not resolve it if the upstream mirror has not synced; investigate cache TTLs, remote sync, and proxy rules.
 
-### 14.6. Repository bị gỡ hoặc chuyển domain
+### 14.6. Repository Removed or Domain Changed
 
-Rebuild lịch sử có thể fail vì artifact không còn tải được. Đây cũng là vi phạm khả năng tái lập theo thời gian, dù không tạo ra binary mới. Cần lưu artifact inputs/repository retention theo SLA và kiểm tra phương án phục hồi.
+Historical rebuilds can fail because artifacts are no longer downloadable. This also violates reproducibility over time, even if no new binary is produced. Maintain artifact input/repository retention per SLA and test recovery plans.
 
-### 14.7. Dependency cùng version nhưng loại/classifier khác
+### 14.7. Same Dependency Version Yet Different Type/Classifier
 
-Maven coordinates còn có `type`/`classifier` khi cần. Nếu một build dùng `tests` classifier, native artifact khác hoặc platform-specific classifier, **chỉ so groupId/artifactId/version là chưa đầy đủ**. Ghi đúng resolved artifact coordinates và checksum.
+Maven coordinates also include `type`/`classifier` when applicable. If a build uses the `tests` classifier, a different native artifact, or a platform-specific classifier, **comparing only `groupId`/`artifactId`/`version` is incomplete**. Record exact resolved artifact coordinates and checksums.
 
-### 14.8. Version range của plugin không phải dependency range
+### 14.8. Plugin Version Ranges Are Not Dependency Ranges
 
-Với plugin declarations, Maven có plugin resolution model và pluginManagement riêng; Enforcer `banDynamicVersions` nhắm dependency versions theo rule, **không thay việc rà plugin versions**. Dùng `requirePluginVersions` và kiểm soát plugin repositories nếu muốn chính sách nghiêm hơn.
+For plugin declarations, Maven has a separate plugin resolution model and `pluginManagement`; Enforcer `banDynamicVersions` targets dependency versions per rule, **not replacing plugin version auditing**. Use `requirePluginVersions` and control plugin repositories for stricter policy.
 
-### 14.9. Annotation processor tải từ remote
+### 14.9. Annotation Processors Fetching from Remote
 
-Java annotation processors, code generators hoặc Maven plugins có thể tải external binaries, gọi network APIs hoặc sinh timestamps. Giữ direct library versions cố định **không đủ** nếu generated output hoặc plugin inputs động.
+Java annotation processors, code generators, or Maven plugins may download external binaries, call network APIs, or emit timestamps. Keeping direct library versions fixed **is not enough** if generated outputs or plugin inputs are dynamic.
 
-### 14.10. Build trong container cũng có rủi ro
+### 14.10. Building Inside Containers Also Carries Risks
 
-Docker image tag `latest` có thể trỏ image khác vào thời điểm sau. `JAVA_HOME` và Maven Wrapper có thể thay JDK/plugin versions nếu container hay distribution bị đổi. Khi yêu cầu reproducibility mạnh, nên pin image by digest, JDK version và Maven distribution checksum theo policy.
+A Docker image tag like `latest` can point to a different image at a later time. `JAVA_HOME` and Maven Wrapper can change JDK/plugin versions if the container or distribution changes. When strong reproducibility is required, pin images by digest, JDK versions, and Maven distribution checksums per policy.
 
-## 15. Troubleshooting theo hiện tượng
+## 15. Troubleshooting by Symptom
 
-| Hiện tượng | Có thể do | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Hôm qua PASS, hôm nay FAIL mà không sửa code | SNAPSHOT/range chọn version mới | So dependency trees và metadata |
-| Máy A PASS, máy B FAIL | Cache/mirror/JDK khác | Ghi effective settings, toolchain, artifact hashes |
-| `mvn -U` làm test khác kết quả | Snapshot/metadata refresh | Pin release versions; điều tra changed artifacts |
-| `mvn -o` PASS chỉ ở một máy | Cache máy kia thiếu hoặc khác | Dùng prefetch/isolated repository, không coi offline là lock |
-| Enforcer báo `banDynamicVersions` | SNAPSHOT/range/LATEST/RELEASE | Sửa dependency version cố định |
-| Enforcer báo `requireReleaseVersion` | Project version là SNAPSHOT | Dùng release POM version đúng |
-| Dependency tree dùng version khác POM | Version mediation/management/profile/range | Xem effective POM và full tree |
-| Tree giống nhưng JAR khác hash | Input bytes/generator/plugin/OS khác | So checksums, buildinfo và archive entries |
-| Plugin behavior thay dù deps pinned | Plugin/default version hoặc repo khác | Ghim plugins, pluginRepositories |
-| Mirror trả 404 | Artifact chưa được proxy/retained | Kiểm tra manager/upstream, không tắt policy |
-| `checksumPolicy=fail` báo mismatch | Mirror/cache/corrupt/modified artifact | Điều tra checksum source, không bypass bằng ignore |
-| Parent POM không resolve | Repo/parent SNAPSHOT/profile khác | Pin parent, kiểm tra relativePath và repository |
-| Ranges chọn prerelease ngoài ý muốn | Version ordering/qualifiers | Pin version hoặc áp explicit policy |
-| BOM nâng version làm graph đổi | Imported BOM version/nội dung mới | Pin BOM, lưu graph/approval |
-| Release repo có cùng GAV nhưng khác bytes | Overwrite hoặc source không tin cậy | Dừng release, so digests và audit logs |
-| `mvn dependency:tree` lỗi plugin | Plugin chưa cached hoặc repo blocked | Kiểm tra plugin repository, mirror, offline flags |
-| `go-offline` PASS nhưng offline build FAIL | Goal chưa prefetch input/profile-specific plugin | Ghi dependency/plugin inventory theo invocation thực |
-| `project.build.outputTimestamp` có nhưng JAR khác | Timestamp chỉ một điều kiện | So tools, archive entries, line endings, codegen |
-| `target` JAR bị thay sau QA | Build lại giữa jobs | Promote file đã kiểm tra, verify deployed digest |
-| Tests 0 nhưng BUILD SUCCESS | Test discovery/skip misconfiguration | Fail CI theo expected test count |
-| Maven Central trực tiếp vs mirror group khác | settings/mirror mapping | Dùng cấu hình chuẩn và lưu origins |
+| Passed yesterday, failed today without code edits | SNAPSHOT/range picked a new version | Compare dependency trees and metadata |
+| Machine A passed, Machine B failed | Different cache/mirror/JDK | Record effective settings, toolchain, artifact hashes |
+| `mvn -U` changed test results | Snapshot/metadata refresh | Pin release versions; investigate changed artifacts |
+| `mvn -o` passed on one machine only | Other machine's cache missing or different | Use prefetch/isolated repository, do not treat offline as a lock |
+| Enforcer reported `banDynamicVersions` | SNAPSHOT/range/LATEST/RELEASE | Fix to an explicit dependency version |
+| Enforcer reported `requireReleaseVersion` | Project version is SNAPSHOT | Use proper release POM version |
+| Dependency tree shows version different from POM | Version mediation/management/profile/range | Inspect effective POM and full tree |
+| Same tree yet different JAR hash | Different input bytes/generator/plugin/OS | Compare checksums, buildinfo, and archive entries |
+| Plugin behavior changed despite pinned deps | Different plugin/default version or repo | Pin plugins and `pluginRepositories` |
+| Mirror returned 404 | Artifact not proxied/retained | Check manager/upstream, do not disable policy |
+| `checksumPolicy=fail` reported mismatch | Mirror/cache/corrupt/modified artifact | Investigate checksum source, do not bypass with `ignore` |
+| Parent POM failed to resolve | Repo/parent SNAPSHOT/different profile | Pin parent, check `relativePath` and repository |
+| Ranges picked unexpected prerelease | Version ordering/qualifiers | Pin version or apply explicit policy |
+| BOM bump changed graph | New imported BOM version/content | Pin BOM, save graph/approvals |
+| Release repo holds different bytes for same GAV | Overwrite or untrusted source | Halt release, compare digests and audit logs |
+| `mvn dependency:tree` plugin error | Plugin not cached or repo blocked | Check plugin repository, mirror, offline flags |
+| `go-offline` passed yet offline build failed | Goal did not prefetch profile-specific input/plugin | Record dependency/plugin inventory per actual invocation |
+| `project.build.outputTimestamp` set yet JAR differs | Timestamp is only one condition | Compare tools, archive entries, line endings, codegen |
+| `target` JAR changed after QA | Rebuilt between jobs | Promote tested file, verify deployed digest |
+| 0 tests yet `BUILD SUCCESS` | Test discovery/skip misconfiguration | Fail CI based on expected test count |
+| Maven Central direct vs. different mirror group | settings/mirror mapping | Use standard configuration and record origins |
 
-### 15.1. Runbook xử lý incident
+### 15.1. Incident Runbook
 
-Khi thấy build khác kết quả:
+When a build yields different results:
 
-1. **Không deploy** artifact mới nếu checksum khác bản đã được phê duyệt.
-2. Xác nhận cùng Git commit/tag, POM và active profiles.
-3. Ghi Maven/JDK versions, OS/build image và `mvn -version`.
-4. So effective POM/settings; lưu bản đã redact.
-5. So resolved dependency graph, plugin versions và repository origins.
-6. Với SNAPSHOT, ghi timestamped version, metadata và hash artifact.
-7. Với ranges, ghi version cụ thể được chọn ở từng run.
-8. Kiểm tra local repo/mirror cache, không xóa bừa.
-9. So JAR/POM SHA-256, rồi so archive entries nếu cần.
-10. Khắc phục nguồn thay đổi bằng pinning/policy hoặc environment; rerun ở workspace sạch.
-11. Lưu nguyên nhân và cập nhật CI gates để ngăn lặp.
+1. **Do not deploy** the new artifact if its checksum differs from the approved version.
+2. Verify identical Git commit/tag, POM, and active profiles.
+3. Record Maven/JDK versions, OS/build image, and `mvn -version`.
+4. Compare effective POM/settings; store redacted copies.
+5. Compare resolved dependency graphs, plugin versions, and repository origins.
+6. For SNAPSHOTs, record the timestamped version, metadata, and artifact hash.
+7. For ranges, record the exact version selected on each run.
+8. Inspect local repo/mirror caches; do not delete blindly.
+9. Compare JAR/POM SHA-256s, then inspect archive entries if needed.
+10. Eliminate the source of change via pinning/policy or environment; rerun in a clean workspace.
+11. Document root cause and update CI gates to prevent recurrence.
 
-## 16. Checklist trước khi đánh dấu build là tái lập
+## 16. Checklist Before Marking a Build Reproducible
 
-- [ ] Git commit/tag và source inputs đã được xác định.
-- [ ] Maven/JDK versions và build image/toolchain đã ghi rõ.
-- [ ] Direct dependency versions được ghim.
-- [ ] Không có SNAPSHOT trong release dependency graph nếu policy cấm.
-- [ ] Không có version ranges/LATEST/RELEASE trong release POM.
-- [ ] Parent POM và imported BOM có versions ổn định.
-- [ ] Plugin và build extension versions được kiểm soát.
-- [ ] Enforcer rules hoạt động trong CI release.
-- [ ] Effective POM/profiles/settings được ghi và kiểm tra.
-- [ ] Repositories và pluginRepositories dùng nguồn đã duyệt.
-- [ ] Mirror/repository manager không cho overwrite release.
-- [ ] Update policies và snapshot permissions phù hợp môi trường.
-- [ ] Dependency tree được lưu cho đúng CI run.
-- [ ] Artifact JAR/POM input digests và origins được ghi khi cần.
-- [ ] Local repository cho CI test được cô lập đúng mục tiêu.
-- [ ] Test results có test count thực, không chỉ BUILD SUCCESS.
-- [ ] `project.build.outputTimestamp` và plugin reproducible modes phù hợp.
-- [ ] Không nhúng giờ/run ID/random/path máy cá nhân vào artifacts.
-- [ ] So output SHA-256 từ hai build độc lập có kiểm soát.
-- [ ] Deployed artifact digest khớp tested/approved digest.
-- [ ] Logs, configs và artifacts được lưu đủ lâu để điều tra.
-- [ ] Không chia sẻ credentials/token trong outputs hoặc logs.
+- [ ] Git commit/tag and source inputs are identified.
+- [ ] Maven/JDK versions and build image/toolchain are clearly recorded.
+- [ ] Direct dependency versions are pinned.
+- [ ] No SNAPSHOTs in the release dependency graph if forbidden by policy.
+- [ ] No version ranges/`LATEST`/`RELEASE` in the release POM.
+- [ ] Parent POM and imported BOMs have stable versions.
+- [ ] Plugin and build extension versions are controlled.
+- [ ] Enforcer rules are active in release CI.
+- [ ] Effective POM/profiles/settings are recorded and verified.
+- [ ] `repositories` and `pluginRepositories` use approved sources.
+- [ ] Mirror/repository manager forbids release overwrites.
+- [ ] Update policies and snapshot permissions match the environment.
+- [ ] Dependency tree is saved for that exact CI run.
+- [ ] Input JAR/POM artifact digests and origins are recorded where needed.
+- [ ] Local repository for CI tests is properly isolated.
+- [ ] Test results report actual test counts, not just `BUILD SUCCESS`.
+- [ ] `project.build.outputTimestamp` and plugin reproducible modes are appropriate.
+- [ ] No time/run ID/random/personal machine paths are embedded in artifacts.
+- [ ] Output SHA-256s are compared across two controlled independent builds.
+- [ ] Deployed artifact digest matches tested/approved digest.
+- [ ] Logs, configs, and artifacts are retained long enough for investigation.
+- [ ] No credentials/tokens are exposed in outputs or logs.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**1.** SNAPSHOT dùng cùng version có bảo đảm JAR bytes giống nhau không?  
-**Đáp án:** Không. Snapshot metadata có thể chọn timestamped artifact mới.
+**1.** Does a SNAPSHOT using the same version guarantee identical JAR bytes?  
+**Answer:** No. Snapshot metadata can select a newer timestamped artifact.
 
-**2.** `updatePolicy=never` có khóa version không?  
-**Đáp án:** Không; nó chỉ ảnh hưởng việc thử cập nhật metadata, có thể giữ cache cũ.
+**2.** Does `updatePolicy=never` lock a version?  
+**Answer:** No; it only affects metadata update checks and can retain a stale cache.
 
-**3.** `mvn -U` có làm build reproducible hơn không?  
-**Đáp án:** Không mặc định; nó có thể cập nhật SNAPSHOT/metadata làm inputs đổi.
+**3.** Does `mvn -U` make a build more reproducible?  
+**Answer:** Not by default; it can refresh SNAPSHOTs/metadata and cause inputs to change.
 
-**4.** `mvn -o` có tương đương một lockfile không?  
-**Đáp án:** Không; nó dùng local cache hiện có.
+**4.** Is `mvn -o` equivalent to a lockfile?  
+**Answer:** No; it uses whatever is currently in the local cache.
 
-**5.** `[3.10,4.0)` nghĩa là gì?  
-**Đáp án:** Version ít nhất 3.10 và nhỏ hơn 4.0; có thể thay đổi khi repository có phiên bản mới.
+**5.** What does `[3.10,4.0)` mean?  
+**Answer:** Version at least 3.10 and less than 4.0; it can change when new versions appear in the repository.
 
-**6.** Vì sao range `[1.0,2.0)` có thể chọn `2.0-rc1`?  
-**Đáp án:** Vì qualifier/pre-release `2.0-rc1` được Maven so nhỏ hơn `2.0`.
+**6.** Why can range `[1.0,2.0)` select `2.0-rc1`?  
+**Answer:** Because qualifier/pre-release `2.0-rc1` compares less than `2.0` in Maven.
 
-**7.** `LATEST`/`RELEASE` nên dùng trong release POM không?  
-**Đáp án:** Không; chúng là dynamic requirements phụ thuộc metadata.
+**7.** Should `LATEST`/`RELEASE` be used in a release POM?  
+**Answer:** No; they are dynamic requirements dependent on metadata.
 
-**8.** Pin direct dependency có tự pin plugin dependencies không?  
-**Đáp án:** Không; plugin versions và plugin repositories cần kiểm soát riêng.
+**8.** Does pinning direct dependencies automatically pin plugin dependencies?  
+**Answer:** No; plugin versions and plugin repositories require separate control.
 
-**9.** `dependency:tree` có chứa SHA-256 của mỗi JAR không?  
-**Đáp án:** Không theo output mặc định; phải thêm inventory/digest tooling.
+**9.** Does `dependency:tree` contain the SHA-256 of each JAR?  
+**Answer:** Not in its default output; extra inventory/digest tooling is needed.
 
-**10.** `dependency:tree` là lockfile Maven tự đọc lại để ép future build không?  
-**Đáp án:** Không.
+**10.** Is `dependency:tree` a lockfile that Maven automatically reads to force future builds?  
+**Answer:** No.
 
-**11.** Tại sao BOM chưa đủ để bảo đảm reproducible build?  
-**Đáp án:** BOM quản lý dependency versions, không tự khóa bytes hoặc plugin inputs.
+**11.** Why is a BOM alone insufficient to guarantee a reproducible build?  
+**Answer:** A BOM manages dependency versions, not byte locks or plugin inputs.
 
-**12.** MirrorOf `*` có tự bảo đảm repository immutable không?  
-**Đáp án:** Không; nó định tuyến requests, policy của manager vẫn phải được kiểm soát.
+**12.** Does `mirrorOf=*` automatically guarantee an immutable repository?  
+**Answer:** No; it routes requests, while the manager's policies must still be enforced.
 
-**13.** Tại sao hai machines có cache khác có thể cho kết quả khác?  
-**Đáp án:** Chúng có thể giữ snapshot/metadata/artifact version khác nhau.
+**13.** Why can two machines with different caches produce different results?  
+**Answer:** They may hold different snapshots/metadata/artifact versions.
 
-**14.** `checksumPolicy=fail` có tự chứng minh nguồn phát hành đáng tin cậy không?  
-**Đáp án:** Không; cần expected checksum/chữ ký/provenance từ nguồn tin cậy.
+**14.** Does `checksumPolicy=fail` automatically prove a release source is trustworthy?  
+**Answer:** No; expected checksums/signatures/provenance from a trusted source are needed.
 
-**15.** `banDynamicVersions` có chặn version range không?  
-**Đáp án:** Có, theo chính sách rule khi không allow ranges.
+**15.** Does `banDynamicVersions` block version ranges?  
+**Answer:** Yes, per rule policy when ranges are disallowed.
 
-**16.** `requireReleaseDeps` và `requireReleaseVersion` khác nhau thế nào?  
-**Đáp án:** Một rule xét SNAPSHOT dependencies; một rule xét chính project artifact version.
+**16.** How do `requireReleaseDeps` and `requireReleaseVersion` differ?  
+**Answer:** One checks for SNAPSHOT dependencies; the other checks the project artifact's own version.
 
-**17.** `project.build.outputTimestamp` có pin dependencies không?  
-**Đáp án:** Không; nó hỗ trợ ổn định archive timestamps, không điều khiển resolver.
+**17.** Does `project.build.outputTimestamp` pin dependencies?  
+**Answer:** No; it helps stabilize archive timestamps, not control the resolver.
 
-**18.** Vì sao hai build cùng dependency tree vẫn khác JAR?  
-**Đáp án:** Binary inputs cùng tọa độ có thể khác, hoặc JDK/plugins/OS/codegen/timestamps khác.
+**18.** Why can two builds with the same dependency tree still produce different JARs?  
+**Answer:** Binary inputs at the same coordinates may differ, or JDK/plugins/OS/codegen/timestamps may differ.
 
-**19.** Tại sao cần so POM và JAR hashes?  
-**Đáp án:** POM có thể ảnh hưởng transitive dependencies và JAR là binary được dùng; cả hai đều là artifact inputs/outputs quan trọng.
+**19.** Why compare both POM and JAR hashes?  
+**Answer:** POMs can affect transitive dependencies and the JAR is the consumed binary; both are important artifact inputs/outputs.
 
-**20.** Có nên xóa `~/.m2` khi gặp mismatch không?  
-**Đáp án:** Không như mặc định; dùng repo cache cô lập và chẩn đoán origins.
+**20.** Should you delete `~/.m2` whenever encountering a mismatch?  
+**Answer:** Not as a default; use an isolated repo cache and diagnose origins.
 
-**21.** Khi release `mvn deploy`, có nên rebuild JAR ở job khác?  
-**Đáp án:** Tốt nhất promote đúng file đã QA; nếu rebuild, phải so SHA-256 equality.
+**21.** When releasing with `mvn deploy`, should you rebuild the JAR in another job?  
+**Answer:** Ideally promote the exact QA-tested file; if rebuilding, verify SHA-256 equality.
 
-**22.** Kết quả `BUILD SUCCESS` có chứng minh tests đã chạy?  
-**Đáp án:** Không; phải đọc test runner logs và số tests executed.
+**22.** Does `BUILD SUCCESS` prove tests actually ran?  
+**Answer:** No; inspect test runner logs and executed test counts.
 
-**23.** Khi repository bỏ artifact lịch sử, điều gì xảy ra?  
-**Đáp án:** Rebuild cũ có thể không hoàn thành; cần artifact retention/archives.
+**23.** What happens when a repository removes historical artifacts?  
+**Answer:** Old rebuilds may fail to complete; artifact retention/archives are necessary.
 
-**24.** Tại sao một repository manager chuẩn vẫn cần hash verification?  
-**Đáp án:** Vì manager/upstream/cache có thể đổi; URL ổn định không bảo đảm bytes.
+**24.** Why does even a proper repository manager still require hash verification?  
+**Answer:** Because the manager/upstream/cache can change; a stable URL does not guarantee bytes.
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-1. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — định nghĩa, `outputTimestamp`, plugin support, version ranges.
+1. [Apache Maven — Configuring for Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html) — definition, `outputTimestamp`, plugin support, version ranges.
 2. [Apache Maven — POM Reference, Dependency Version Requirements](https://maven.apache.org/pom.html) — soft/hard versions, ranges, prerelease ordering, repositories.
-3. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — mediation, transitive dependencies, dependencyManagement.
+3. [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — mediation, transitive dependencies, `dependencyManagement`.
 4. [Apache Maven — Settings Reference](https://maven.apache.org/settings.html) — repositories, release/snapshot policy, `updatePolicy`, `checksumPolicy`, mirrors.
-5. [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings) — `mirrorOf` và repository manager.
-6. [Apache Maven Enforcer — banDynamicVersions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html) — range, LATEST/RELEASE, SNAPSHOT.
-7. [Apache Maven Enforcer — requireReleaseDeps](https://maven.apache.org/enforcer/enforcer-rules/requireReleaseDeps.html) — chặn snapshot dependencies.
-8. [Apache Maven Enforcer — Built-in Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html) — requireReleaseVersion, requirePluginVersions, dependencyConvergence.
+5. [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings) — `mirrorOf` and repository managers.
+6. [Apache Maven Enforcer — banDynamicVersions](https://maven.apache.org/enforcer/enforcer-rules/banDynamicVersions.html) — ranges, `LATEST`/`RELEASE`, `SNAPSHOT`.
+7. [Apache Maven Enforcer — requireReleaseDeps](https://maven.apache.org/enforcer/enforcer-rules/requireReleaseDeps.html) — banning snapshot dependencies.
+8. [Apache Maven Enforcer — Built-in Rules](https://maven.apache.org/enforcer/enforcer-rules/index.html) — `requireReleaseVersion`, `requirePluginVersions`, `dependencyConvergence`.
 9. [Maven Dependency Plugin 3.11.0 — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — resolved graph, JSON output.
-10. [Maven Dependency Plugin — dependency:go-offline](https://maven.apache.org/plugins/maven-dependency-plugin/go-offline-mojo.html) — prefetch dependencies/plugins.
-11. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `validate`, `verify`, `install`, `deploy`.
+10. [Maven Dependency Plugin — dependency:go-offline](https://maven.apache.org/plugins/maven-dependency-plugin/go-offline-mojo.html) — prefetching dependencies/plugins.
+11. [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-lifecycle.html) — `validate`, `verify`, `install`, `deploy`.
 12. [Maven Wrapper Plugin / Maven Wrapper](https://maven.apache.org/wrapper/) — Maven distribution/version management.
-13. [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html) — quản lý plugin versions.
-14. [Apache Maven — Maven 3.10.0 Release Notes](https://maven.apache.org/docs/3.10.0/release-notes.html) — điểm mới về resolver, reproducible default; cần đọc theo Maven version đang dùng.
+13. [Apache Maven — Guide to Configuring Plugins](https://maven.apache.org/guides/mini/guide-configuring-plugins.html) — managing plugin versions.
+14. [Apache Maven — Maven 3.10.0 Release Notes](https://maven.apache.org/docs/3.10.0/release-notes.html) — resolver updates, reproducible defaults; read according to the Maven version in use.
 
-**Kết luận:** **SNAPSHOT** làm artifact có thể thay bytes với cùng version khai báo; **version range** làm resolved version phụ thuộc repository metadata; **nguồn tải/mirror/cache** có thể đưa vào những POM/JAR khác dù GAV không đổi. Để build tái lập, cần **pin versions, kiểm soát repositories, chặn dynamic inputs, lưu resolved graph/digests và so bytes artifact cuối ở các môi trường độc lập**. `-U`, `-o`, `updatePolicy=never` hay chỉ `BUILD SUCCESS` đều không thay thế những kiểm soát đó.
+**Conclusion:** **SNAPSHOTs** allow artifacts to change bytes under the same declared version; **version ranges** make resolved versions depend on repository metadata; **changing download sources/mirrors/caches** can supply different POMs/JARs despite identical GAVs. To make builds reproducible, you must **pin versions, control repositories, block dynamic inputs, save resolved graphs/digests, and compare final artifact bytes across independent environments**. `-U`, `-o`, `updatePolicy=never`, or `BUILD SUCCESS` alone do not replace these controls.

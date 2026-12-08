@@ -1,80 +1,80 @@
-# Giữ tương thích API trong quá trình chuyển đổi
+# Maintaining API Compatibility During Transition
 
-> **Chương:** Refactor sang DI  
-> **Phạm vi:** Dependency Injection (DI), Inversion of Control (IoC), constructor injection, composition root, scope và vòng đời trong Java thuần. Trọng tâm là **chuyển dần cách tạo dependency mà không vô tình phá vỡ mã đang sử dụng API cũ**, trước khi cân nhắc DI container.
+> **Chapter:** Refactoring to DI  
+> **Scope:** Dependency Injection (DI), Inversion of Control (IoC), constructor injection, composition root, scope, and lifecycle in plain Java. The focus is on **gradually shifting how dependencies are created without accidentally breaking code relying on legacy APIs**, before considering a DI container.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tương thích mã nguồn**, **tương thích nhị phân** và **tương thích hành vi** khi refactor một API Java sang DI.
-2. Nhận ra thay constructor không tham số bằng constructor nhận dependency có thể gây lỗi biên dịch cho caller cũ và `NoSuchMethodError` cho caller đã biên dịch từ trước.
-3. Tạo **đường chuyển tiếp** bằng constructor overload hoặc adapter để caller cũ vẫn chạy, trong khi caller mới dùng constructor injection.
-4. Đưa lựa chọn implementation cụ thể về **composition root**, tránh biến đường tương thích thành Service Locator hoặc phụ thuộc toàn cục mới.
-5. Kiểm thử cả **API cũ** lẫn **đường DI mới** bằng Java thuần, bao gồm một phép thử dùng binary client cũ mà không biên dịch lại.
-6. Đánh giá giới hạn của tương thích trong các tình huống có tài nguyên cần đóng, scope, lỗi, đồng thời và DI container.
-7. Xây dựng một lộ trình chuyển đổi có thể triển khai từng bước, đo được và có khả năng quay lại khi cần.
+1. Distinguish **source compatibility**, **binary compatibility**, and **behavioral compatibility** when refactoring a Java API to DI.
+2. Recognize why replacing a no-arg constructor with a dependency-accepting constructor breaks compilation for old callers and triggers `NoSuchMethodError` for precompiled callers.
+3. Build a **transition path** using constructor overloading or an adapter so old callers keep running while new callers use constructor injection.
+4. Move concrete implementation selection to the **composition root**, avoiding turning the compatibility path into a Service Locator or new global dependency.
+5. Test both the **legacy API** and the **new DI path** in plain Java, including running a precompiled legacy binary client without recompiling it.
+6. Assess compatibility limits when closeable resources, scope, errors, concurrency, and DI containers are involved.
+7. Design an incremental migration plan that is measurable and reversible when needed.
 
-## 2. Vì sao refactor sang DI có thể phá hợp đồng với caller?
+## 2. Why can refactoring to DI break caller contracts?
 
-Giả sử một lớp `OrderNotifier` đang được nhiều ứng dụng sử dụng. Trước đây người dùng chỉ cần:
+Suppose an `OrderNotifier` class is used across many applications. Previously, callers only wrote:
 
 ```java
 OrderNotifier notifier = new OrderNotifier();
 String result = notifier.confirm("ORD-101");
 ```
 
-Sau khi học DI, lập trình viên thay lớp bằng phiên bản chỉ có constructor:
+After learning DI, a developer replaces the class with a version having only this constructor:
 
 ```java
-// PHẢN VÍ DỤ: thay thẳng constructor cũ bằng constructor mới.
+// COUNTEREXAMPLE: directly replacing the old constructor with the new one.
 public OrderNotifier(NotificationGateway gateway) {
     this.gateway = gateway;
 }
 ```
 
-Thiết kế mới **có lợi** vì phụ thuộc `NotificationGateway` được công bố rõ. Nhưng caller cũ đang gọi `new OrderNotifier()` không còn biên dịch được, trong khi binary đã biên dịch với constructor cũ có thể không chạy được với class mới.
+The new design is **beneficial** because the `NotificationGateway` dependency is explicitly declared. Yet existing callers invoking `new OrderNotifier()` fail to compile, while binaries compiled against the old constructor fail to run against the new class.
 
-Vấn đề không nằm ở DI. Vấn đề là ta đã thay đổi **API công khai** cùng lúc với thay đổi **cách lắp ghép bên trong**.
+The issue is not DI itself. The issue is changing the **public API** at the exact same time as changing **internal wiring**.
 
-**Mục tiêu hợp lý khi chuyển đổi từng bước:** Giữ nguyên các cam kết đã có đối với caller cũ trong một giai đoạn, đồng thời mở thêm một đường sử dụng API rõ ràng theo DI. Sau đó di chuyển caller dần về đường mới và chỉ xóa đường cũ theo chính sách phiên bản đã thông báo.
+**A sensible incremental migration goal:** Keep existing commitments to legacy callers during a transition period while opening a clean DI-based API path. Then migrate callers gradually to the new path and remove the old path only per an announced versioning policy.
 
-## 3. Ba lớp tương thích cần đánh giá riêng
+## 3. Three levels of compatibility to evaluate separately
 
-| Dạng tương thích | Câu hỏi chính | Một lỗi có thể gặp |
+| Compatibility form | Core question | Typical failure |
 | --- | --- | --- |
-| **Source compatibility** (mã nguồn) | Mã Java của caller cũ có thể biên dịch lại với API mới không? | `new OrderNotifier()` không còn constructor phù hợp. |
-| **Binary compatibility** (nhị phân) | Class/JAR caller đã biên dịch trước đó có liên kết và chạy với library mới không, **không cần biên dịch lại**? | JVM không tìm thấy constructor `OrderNotifier.<init>()` và ném `NoSuchMethodError`. |
-| **Behavioral compatibility** (hành vi) | Cùng lời gọi hợp lệ có giữ ý nghĩa kết quả, tác dụng phụ và quy tắc lỗi đã cam kết không? | Caller vẫn chạy nhưng thông báo bị gửi hai lần hoặc validation thay đổi. |
+| **Source compatibility** | Can legacy Java caller source code still recompile against the new API? | `new OrderNotifier()` no longer has a matching constructor. |
+| **Binary compatibility** | Do previously compiled caller classes/JARs link and run against the new library **without recompilation**? | The JVM cannot find constructor `OrderNotifier.<init>()` and throws `NoSuchMethodError`. |
+| **Behavioral compatibility** | Do identical valid calls preserve promised outputs, side effects, and error rules? | Callers still run, yet notifications fire twice or validation rules shift. |
 
-Một thay đổi có thể đạt **source compatibility** mà không duy trì hành vi, hoặc chạy được trên JVM nhưng phá giả định của caller. Vì vậy, chỉ nhìn vào chữ ký hoặc chỉ chạy unit test mới là chưa đủ.
+A change can preserve **source compatibility** without preserving behavior, or run on the JVM while violating caller assumptions. Checking signatures alone or running only new unit tests is therefore insufficient.
 
-### 3.1. Tương thích nhị phân trong Java không chỉ là tên class
+### 3.1. Binary compatibility in Java is more than class names
 
-Ở mức JVM, constructor và method được liên kết bằng **tên, kiểu tham số và các thông tin chữ ký nhị phân tương ứng**. Một constructor không tham số `OrderNotifier()` khác với `OrderNotifier(NotificationGateway)`. Constructor mới không thể thay thế constructor cũ cho bytecode đã biên dịch.
+At the JVM level, constructors and methods are linked by **name, parameter types, and corresponding binary descriptor details**. A no-arg constructor `OrderNotifier()` differs from `OrderNotifier(NotificationGateway)`. The new constructor cannot satisfy precompiled bytecode expecting the old one.
 
-Với method, việc thay đổi kiểu tham số, kiểu trả về, tính `static`/instance hoặc mức truy cập có thể làm caller cũ không liên kết hoặc không gọi theo cách mong muốn. Không nên xem việc lớp mới “trông giống” lớp cũ là bằng chứng nhị phân tương thích.
+For methods, changing parameter types, return types, `static`/instance modifiers, or access levels can prevent old callers from linking or executing as intended. Never treat "the new class looks similar" as proof of binary compatibility.
 
-### 3.2. Tương thích hành vi bao gồm nhiều hơn giá trị trả về
+### 3.2. Behavioral compatibility covers more than return values
 
-Ví dụ một `confirm(orderId)` đã cam kết:
+Suppose `confirm(orderId)` promised to:
 
-- Từ chối `null` và chuỗi rỗng bằng `IllegalArgumentException`.
-- Với mã đơn hợp lệ, gửi **một** thông báo chứa đúng mã đơn.
-- Trả về chuỗi xác nhận có định dạng đã công bố.
+- Reject `null` and blank strings with `IllegalArgumentException`.
+- For a valid order ID, send **one** notification containing that exact order ID.
+- Return a confirmation string in a documented format.
 
-Sau refactor, nếu constructor cũ tự động chuyển qua adapter thật có retry hoặc gửi nhiều thông báo, kết quả `String` có thể giống trước nhưng **hành vi vẫn thay đổi**. Cần kiểm luôn side effect, exception, thứ tự tương đối khi contract yêu cầu và quyền sở hữu tài nguyên.
+After refactoring, if the legacy constructor delegates to a real adapter that retries or sends duplicate notices, the returned `String` may look identical while **behavior has changed**. Always check side effects, exceptions, relative ordering when required by contract, and resource ownership.
 
-> **Nguyên tắc:** Tách hai câu hỏi: “**API cũ còn tồn tại không?**” và “**API cũ còn mang đúng ý nghĩa không?**”. Chúng cần các phép thử khác nhau.
+> **Principle:** Separate two questions: "**Does the old API still exist?**" and "**Does the old API still mean the same thing?**" They require different tests.
 
-## 4. Ví dụ trước refactor: lớp tự thực hiện lựa chọn hạ tầng
+## 4. Before refactoring: a class selecting its own infrastructure
 
-Đây là API cũ, đơn giản để minh họa. Tạo file `legacy/OrderNotifier.java`:
+Here is a simple legacy API for illustration. Create `legacy/OrderNotifier.java`:
 
 ```java
 public final class OrderNotifier {
     public OrderNotifier() {
-        // Caller không cần cung cấp dependency.
+        // Callers do not provide dependencies.
     }
 
     public String confirm(String orderId) {
@@ -87,7 +87,7 @@ public final class OrderNotifier {
 }
 ```
 
-Tạo caller cũ ở `legacy-client/LegacyClient.java`:
+Create a legacy caller in `legacy-client/LegacyClient.java`:
 
 ```java
 public class LegacyClient {
@@ -98,30 +98,30 @@ public class LegacyClient {
 }
 ```
 
-Ví dụ sử dụng **default package** để tập trung vào tương thích chữ ký. Trong dự án thực, cần giữ nguyên tên package, quyền truy cập của class và method, cách đóng gói JAR và các hợp đồng mà caller đang phụ thuộc.
+The example uses the **default package** to keep focus on signature compatibility. In real projects, preserve package names, class and method visibility, JAR packaging, and any contracts callers rely on.
 
-API cũ hoạt động nhưng khó thay thế cách gửi thông báo trong test vì `System.out.println(...)` nằm ngay trong nghiệp vụ. Nếu sau này cần gửi qua HTTP client, gắn hẳn một adapter cụ thể vào service sẽ tăng coupling. Ta muốn tách trách nhiệm gửi qua interface mà **không buộc caller cũ sửa ngay**.
+The legacy API works, yet swapping how notifications are sent in tests is difficult because `System.out.println(...)` sits directly inside business logic. If sending later needs an HTTP client, hardcoding a concrete adapter inside the service increases coupling. We want to separate notification sending behind an interface **without forcing legacy callers to change immediately**.
 
-## 5. Refactor an toàn hơn: thêm đường DI, giữ đường cũ
+## 5. Safer refactoring: add the DI path while keeping the old path
 
-Một bước chuyển tiếp thông dụng là:
+A standard transition pattern:
 
-1. Giới thiệu một **hợp đồng** `NotificationGateway` để service chỉ cần khả năng gửi.
-2. Thêm constructor `OrderNotifier(NotificationGateway)` cho caller mới và unit test.
-3. **Giữ lại** constructor `OrderNotifier()` đang công khai; để nó gọi lại constructor mới với adapter mặc định mô phỏng **đúng hành vi trước đây**.
-4. Đánh dấu đường cũ `@Deprecated` và hướng dẫn caller chuyển sang composition root.
-5. Không dùng một registry toàn cục chỉ để giải quyết bài toán tương thích.
+1. Introduce a `NotificationGateway` **contract** so the service only needs the sending capability.
+2. Add constructor `OrderNotifier(NotificationGateway)` for new callers and unit tests.
+3. **Retain** the public `OrderNotifier()` constructor, delegating to the new constructor with a default adapter matching **exact prior behavior**.
+4. Annotate the legacy path `@Deprecated` and guide callers toward the composition root.
+5. Never introduce a global registry just to solve compatibility.
 
-### 5.1. File `NotificationGateway.java`
+### 5.1. `NotificationGateway.java`
 
 ```java
-// Hợp đồng dùng bởi service và test.
+// Contract used by the service and tests.
 public interface NotificationGateway {
     void send(String orderId, String message);
 }
 
-// Adapter mặc định cho giai đoạn tương thích.
-// Không phải client mạng; không có tài nguyên cần đóng.
+// Default adapter for the compatibility phase.
+// Not a network client; holds no closeable resources.
 final class ConsoleNotificationGateway implements NotificationGateway {
     @Override
     public void send(String orderId, String message) {
@@ -130,7 +130,7 @@ final class ConsoleNotificationGateway implements NotificationGateway {
 }
 ```
 
-### 5.2. File `OrderNotifier.java` phiên bản mới
+### 5.2. Updated `OrderNotifier.java`
 
 ```java
 import java.util.Objects;
@@ -139,12 +139,12 @@ public final class OrderNotifier {
     private final NotificationGateway gateway;
 
     /**
-     * @deprecated Caller mới nên truyền NotificationGateway bằng
-     * constructor injection ở composition root.
+     * @deprecated New callers should pass NotificationGateway via
+     * constructor injection at the composition root.
      */
     @Deprecated
     public OrderNotifier() {
-        // Bridge tương thích: tạo đúng adapter mặc định trước đây.
+        // Compatibility bridge: creates the exact prior default adapter.
         this(new ConsoleNotificationGateway());
     }
 
@@ -162,37 +162,37 @@ public final class OrderNotifier {
 }
 ```
 
-Đường mới dùng **constructor injection**: `OrderNotifier(NotificationGateway)` yêu cầu caller cung cấp dependency. `OrderNotifier` giữ tham chiếu `final` và không phụ thuộc vào API của một DI container.
+The new path uses **constructor injection**: `OrderNotifier(NotificationGateway)` requires callers to provide the dependency. `OrderNotifier` keeps a `final` reference and depends on no DI container API.
 
-Đường cũ `OrderNotifier()` vẫn tồn tại và gọi `this(new ConsoleNotificationGateway())`. Kỹ thuật này thường được gọi là **delegating constructor** hoặc **compatibility bridge**. Nó bảo đảm mọi lời gọi cuối cùng đều dùng **cùng logic nghiệp vụ** ở `confirm(...)`; tránh có hai bản sao thuật toán dễ lệch nhau.
+The old path `OrderNotifier()` remains and calls `this(new ConsoleNotificationGateway())`. This technique is commonly called a **delegating constructor** or **compatibility bridge**. It ensures every call ultimately executes **the same business logic** inside `confirm(...)`, avoiding two duplicate algorithm copies that can drift apart.
 
-**Tại sao vẫn có `new` bên trong lớp này?** Trong giai đoạn chuyển tiếp, đó là một **ngoại lệ có chủ đích để giữ API cũ**, không phải chuẩn thiết kế mà caller mới nên làm theo. Khi tất cả caller đã chuyển sang DI và chính sách phiên bản cho phép, có thể loại bỏ đường legacy. Không nên lấy constructor cũ làm nơi bổ sung thêm nhiều dependency hạ tầng mới.
+**Why does `new` still appear inside this class?** During transition, it is an **intentional exception to preserve the old API**, not a pattern new callers should emulate. Once all callers migrate to DI and versioning policy permits, the legacy path can be deleted. Never use the legacy constructor as a dumping ground for additional infrastructure dependencies.
 
-### 5.3. File `Main.java`: đường sử dụng mới tại composition root
+### 5.3. `Main.java`: new usage path at the composition root
 
 ```java
 public class Main {
     public static void main(String[] args) {
-        // Đường mới: root chọn implementation cụ thể.
+        // New path: root selects the concrete implementation.
         NotificationGateway gateway = new ConsoleNotificationGateway();
         OrderNotifier modern = new OrderNotifier(gateway);
         System.out.println(modern.confirm("ORD-NEW"));
 
-        // Đường cũ: còn hoạt động trong giai đoạn chuyển tiếp.
+        // Legacy path: still functional during transition.
         OrderNotifier legacy = new OrderNotifier();
         System.out.println(legacy.confirm("ORD-OLD"));
     }
 }
 ```
 
-Biên dịch và chạy **phiên bản mới** bằng JDK:
+Compile and run the **new version** with JDK:
 
 ```bash
 javac -encoding UTF-8 NotificationGateway.java OrderNotifier.java Main.java
 java Main
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 SEND ORD-NEW: confirmed
@@ -201,24 +201,24 @@ SEND ORD-OLD: confirmed
 CONFIRMED:ORD-OLD
 ```
 
-Hai đường gọi dùng chung `confirm(...)` và cùng quy tắc validation. Với caller mới, `Main` (composition root) có thể thay gateway bằng fake, adapter HTTP hoặc lớp decorator phù hợp, mà không sửa code nghiệp vụ.
+Both call paths share `confirm(...)` and identical validation rules. For new callers, `Main` (the composition root) can swap the gateway for a fake, an HTTP adapter, or a decorator without editing business code.
 
 ```mermaid
 flowchart TD
-    NewCaller["Caller mới / composition root"] -->|"new OrderNotifier(gateway)"| Service["OrderNotifier"]
-    OldCaller["Caller cũ"] -->|"new OrderNotifier()"| Bridge["Legacy constructor<br/>@Deprecated"]
+    NewCaller["New caller / composition root"] -->|"new OrderNotifier(gateway)"| Service["OrderNotifier"]
+    OldCaller["Legacy caller"] -->|"new OrderNotifier()"| Bridge["Legacy constructor<br/>@Deprecated"]
     Bridge -->|"this(new ConsoleNotificationGateway())"| Service
-    RootGateway["NotificationGateway cụ thể"] -->|"inject"| Service
+    RootGateway["Concrete NotificationGateway"] -->|"injects"| Service
     Service -->|"send()"| Contract["NotificationGateway"]
 ```
 
-Sơ đồ nhấn mạnh **hai đường tạo** nhưng chỉ **một phần thực thi nghiệp vụ**. Một bridge tốt nên nhỏ, đơn giản và có kế hoạch loại bỏ, không phát triển thành bộ tra cứu dependency tổng quát.
+The diagram highlights **two creation paths** feeding **one business execution path**. A good bridge should stay small, simple, and scheduled for removal rather than growing into a general dependency lookup facility.
 
-## 6. Kiểm thử bằng Java thuần: caller cũ và caller mới
+## 6. Testing in plain Java: legacy callers and new callers
 
-Không cần Spring, Guice hoặc mock framework để kiểm logic của `OrderNotifier`. Ta tạo fake triển khai đúng interface và kiểm các lời gọi quan sát được.
+We need neither Spring, Guice, nor mocking frameworks to test `OrderNotifier`'s logic. Create a fake implementing the interface and inspect observed calls.
 
-Giữ ba file phiên bản mới ở mục 5, rồi tạo file `OrderNotifierTest.java`:
+Keep the three updated files from section 5, then create `OrderNotifierTest.java`:
 
 ```java
 import java.util.ArrayList;
@@ -235,7 +235,7 @@ final class RecordingGateway implements NotificationGateway {
 
 public class OrderNotifierTest {
     public static void main(String[] args) {
-        // Đường constructor injection: test hoàn toàn không gọi hạ tầng.
+        // Constructor injection path: tests touch no infrastructure at all.
         RecordingGateway fake = new RecordingGateway();
         OrderNotifier modern = new OrderNotifier(fake);
 
@@ -264,7 +264,7 @@ public class OrderNotifierTest {
         check(nullDependencyRejected,
                 "DI constructor must reject missing dependency");
 
-        // Đường API cũ: constructor không tham số vẫn tồn tại.
+        // Legacy API path: no-arg constructor still exists.
         OrderNotifier legacy = new OrderNotifier();
         check("CONFIRMED:ORD-LEGACY".equals(
                 legacy.confirm("ORD-LEGACY")),
@@ -286,82 +286,82 @@ javac -encoding UTF-8 NotificationGateway.java OrderNotifier.java OrderNotifierT
 java OrderNotifierTest
 ```
 
-Kết quả có một dòng demo từ constructor legacy, tiếp theo là `PASS`:
+Output includes one demo line from the legacy constructor followed by `PASS`:
 
 ```text
 SEND ORD-LEGACY: confirmed
 PASS
 ```
 
-Test này phát hiện lỗi hành vi của **đường DI mới** và lỗi cơ bản nếu **constructor cũ bị xóa** khi biên dịch mã nguồn test. Nhưng **nó chưa đủ để kết luận tương thích nhị phân**, vì chúng ta vừa biên dịch test cùng API mới.
+This test catches behavioral bugs on the **new DI path** and basic compilation failures if the **legacy constructor is deleted**. However, **it does not prove binary compatibility**, because we just compiled the test alongside the new API.
 
-### 6.1. Kiểm tra đúng sự khác biệt giữa source và binary compatibility
+### 6.1. Properly testing the difference between source and binary compatibility
 
-Để xác minh binary compatibility, phải giữ một **caller đã biên dịch với API cũ** rồi chạy caller đó với **phiên bản library mới**, không biên dịch lại caller.
+To verify binary compatibility, keep a **caller compiled against the old API** and run that caller against the **new library version** without recompiling the caller.
 
-Giả sử cấu trúc bài tập có `legacy/OrderNotifier.java`, `legacy-client/LegacyClient.java` ở mục 4, và `NotificationGateway.java`, `OrderNotifier.java` mới ở thư mục làm việc hiện tại.
+Assume your workspace has `legacy/OrderNotifier.java` and `legacy-client/LegacyClient.java` from section 4, plus the new `NotificationGateway.java` and `OrderNotifier.java` in the current working directory.
 
-Trên Linux/macOS hoặc shell hỗ trợ cú pháp tương đương:
+On Linux/macOS or shells supporting equivalent syntax:
 
 ```bash
 mkdir -p build/old-api build/client build/new-api
 
-# 1. Biên dịch phiên bản API cũ.
+# 1. Compile the old API version.
 javac -encoding UTF-8 -d build/old-api legacy/OrderNotifier.java
 
-# 2. Biên dịch caller theo API cũ; giữ nguyên class đã sinh.
+# 2. Compile the caller against the old API; keep the generated class.
 javac -encoding UTF-8 -cp build/old-api -d build/client \
   legacy-client/LegacyClient.java
 
-# 3. Biên dịch library mới, KHÔNG biên dịch lại LegacyClient.
+# 3. Compile the new library WITHOUT recompiling LegacyClient.
 javac -encoding UTF-8 -d build/new-api \
   NotificationGateway.java OrderNotifier.java
 
-# 4. Dùng OrderNotifier mới để chạy LegacyClient cũ.
+# 4. Run the old LegacyClient against the new OrderNotifier.
 java -cp build/new-api:build/client LegacyClient
 ```
 
-Trên Windows, dấu phân cách classpath là `;` thay vì `:`. Khi dùng PowerShell, có thể viết lệnh cuối:
+On Windows, the classpath separator is `;` instead of `:`. In PowerShell, run the final command as:
 
 ```powershell
 java -cp "build/new-api;build/client" LegacyClient
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 SEND ORD-LEGACY: confirmed
 CONFIRMED:ORD-LEGACY
 ```
 
-Phép thử này quan trọng vì giữ nguyên **bytecode của `LegacyClient`**, qua đó kiểm khả năng liên kết của constructor và method đã công bố. Nếu xóa constructor cũ khỏi `OrderNotifier` mới, caller nhị phân sẽ không còn tìm được `<init>()` và có thể gặp `NoSuchMethodError`.
+This test matters because it preserves **`LegacyClient`'s bytecode**, directly testing linking of published constructors and methods. If the old constructor were deleted from the new `OrderNotifier`, the binary caller would fail to find `<init>()` and throw `NoSuchMethodError`.
 
-Để đánh giá **source compatibility**, hãy biên dịch lại `LegacyClient.java` với API mới. Để đánh giá **behavioral compatibility**, bổ sung assertion hoặc golden tests cho output, ngoại lệ, tác dụng phụ và các trường hợp biên mà API đã cam kết.
+To check **source compatibility**, recompile `LegacyClient.java` against the new API. To check **behavioral compatibility**, add assertions or golden tests for outputs, exceptions, side effects, and edge cases promised by the API.
 
-> **Giới hạn của ví dụ:** Đây là ví dụ không package và không dùng dependency ngoài. Với JAR thật, cần kiểm cả package name, classloader, dependency transitives, module boundary và môi trường runtime mà ứng dụng thực tế sử dụng.
+> **Example limitation:** This example uses no packages and no external dependencies. For real JARs, check package names, classloaders, transitive dependencies, module boundaries, and the actual runtime environment.
 
-## 7. Bản đồ những thay đổi API dễ gây đứt gãy
+## 7. Map of API changes likely to cause breakage
 
-| Thay đổi khi refactor sang DI | Nguy cơ đối với caller cũ | Hướng chuyển tiếp |
+| Change during DI refactoring | Risk to existing callers | Transition approach |
 | --- | --- | --- |
-| Xóa constructor `public Service()` và chỉ giữ `Service(Dependency)` | Source fail; binary có thể `NoSuchMethodError` | **Giữ constructor cũ**, delegate đến đường mới, đánh dấu deprecated. |
-| Đổi `public void process(...)` thành method có tham số dependency bắt buộc | Caller phải đổi code; descriptor thay đổi | Giữ overload cũ và chuyển tiếp sang method mới, nếu có thể bảo toàn hành vi. |
-| Đổi kiểu trả về hoặc tên method | Có thể phá source/binary compatibility và hành vi | Thêm API mới; giữ API cũ làm adapter trong giai đoạn chuyển tiếp. |
-| Đổi method `static` thành instance method hoặc ngược lại | Bytecode cũ không gọi cùng cơ chế | Giữ đường gọi cũ qua facade tạm thời hoặc lên kế hoạch thay đổi lớn. |
-| Đổi mức truy cập từ `public` sang package-private/private | Caller ngoài package không còn dùng được | Duy trì mức truy cập cũ trong giai đoạn tương thích. |
-| Thay exception được báo ra | Caller có thể xử lý sai; thay checked exception cũng ảnh hưởng source | Giữ hợp đồng lỗi cũ hoặc chuyển đổi lỗi ở adapter. |
-| Thay adapter mặc định trong constructor cũ | Có thể thay side effect, độ trễ, retry hoặc tài nguyên | Duy trì default cũ và đo hành vi ở test; thay default chỉ theo kế hoạch rõ. |
-| Thêm các constructor overload có cùng số tham số | Có thể khiến lời gọi truyền `null` hoặc method reference trở nên mơ hồ | Xem xét signature/đặt tên factory method rõ, thử biên dịch caller thực tế. |
-| Biến một service stateless thành singleton giữ state request | Lỗi concurrency/tenant isolation dù API không đổi | Giữ dependency dùng chung an toàn; dữ liệu request truyền theo lời gọi. |
-| Biến `new` nội bộ thành resource cần `close()` | Không rõ owner; có thể rò rỉ hoặc đóng sớm | Thiết kế ownership/lifecycle trước, tránh bridge tạo resource không có nơi giải phóng. |
+| Removing `public Service()` and leaving only `Service(Dependency)` | Source fails; binary may throw `NoSuchMethodError` | **Keep old constructor**, delegate to new path, mark deprecated. |
+| Changing `public void process(...)` to require a dependency parameter | Callers must edit code; binary descriptor changes | Keep old overload forwarding to new method if behavior stays intact. |
+| Changing return type or method name | Can break source/binary compatibility and behavior | Add new API; keep old API as an adapter during transition. |
+| Changing a `static` method to instance or vice versa | Old bytecode uses a different invocation instruction | Keep old call path via temporary facade or plan a major change. |
+| Narrowing visibility from `public` to package-private/private | Callers outside package lose access | Maintain original visibility during compatibility period. |
+| Changing thrown exceptions | Callers may mishandle errors; changing checked exceptions breaks source | Keep old error contract or translate errors in an adapter. |
+| Changing default adapter in legacy constructor | Can alter side effects, latency, retries, or resources | Preserve old default and test behavior; swap default only per plan. |
+| Adding constructor overloads with the same arity | Calls passing `null` or method references can become ambiguous | Review signatures/add clearly named factories; compile real callers. |
+| Turning a stateless service into a stateful per-request singleton | Concurrency/tenant isolation bugs despite unchanged API | Keep shared dependencies thread-safe; pass request data per call. |
+| Turning internal `new` into a resource needing `close()` | Unclear owner; risk of leaks or premature close | Design ownership/lifecycle first; avoid bridges creating unowned resources. |
 
-**Không phải mọi thay đổi đều phá cả ba loại tương thích.** Ví dụ thêm một overload mới thường giúp giữ caller cũ, nhưng có thể làm mã nguồn với `null`/method reference bị mơ hồ ở một số tình huống. Cần thử trên nhóm caller thực tế, không kết luận chỉ từ một ví dụ đơn giản.
+**Not every change breaks all three compatibility types.** Adding a new overload typically preserves old callers, yet can introduce ambiguity for `null` arguments or method references in certain cases. Test against real caller codebases rather than guessing from a toy example.
 
-## 8. Ba chiến lược chuyển đổi API thường dùng
+## 8. Three common API migration strategies
 
-### 8.1. Thêm constructor DI và giữ constructor tương thích
+### 8.1. Add DI constructor and keep compatibility constructor
 
-Đây là cách đã dùng:
+This is the approach used above:
 
 ```java
 @Deprecated
@@ -374,216 +374,216 @@ public OrderNotifier(NotificationGateway gateway) {
 }
 ```
 
-Phù hợp khi:
+Fits well when:
 
-- API cũ có hành vi mặc định rõ ràng.
-- Adapter mặc định có thể được tạo an toàn, không cần bí mật, kết nối hoặc resource chưa có owner.
-- Cần caller cũ tiếp tục hoạt động mà không phụ thuộc vào container.
+- The old API has a clear default behavior.
+- The default adapter can be instantiated safely without secrets, connections, or unowned resources.
+- Legacy callers need to keep working without depending on a container.
 
-Điểm yếu: lớp vẫn giữ hiểu biết về adapter mặc định trong thời gian chuyển đổi. Đừng để bridge này trở thành chỗ phát triển logic hạ tầng mới.
+Weakness: the class retains knowledge of the default adapter during transition. Never let this bridge become a place where new infrastructure logic grows.
 
-### 8.2. Giữ facade công khai, chuyển xử lý sang core được inject
+### 8.2. Keep public facade, delegate processing to injected core
 
-Nếu API cũ có nhiều constructor, nhiều method hoặc định dạng dữ liệu phải duy trì, có thể giữ một **facade/adapter** với chữ ký cũ; facade ủy quyền cho thành phần core đã được tách dependency.
+When an old API has many constructors, many methods, or legacy data formats to maintain, keep a **facade/adapter** with the old signatures; the facade delegates to a dependency-injected core component.
 
 ```text
-Caller cũ
+Legacy caller
     |
     v
-LegacyOrderFacade --(delegate)--> OrderUseCase --> NotificationGateway
-                                           ^
-                                           |
-                           Composition root/DI wiring
+LegacyOrderFacade --(delegates)--> OrderUseCase --> NotificationGateway
+                                       ^
+                                       |
+                       Composition root/DI wiring
 ```
 
-Facade giữ trách nhiệm **tương thích API**; core thực hiện nghiệp vụ. Đây có thể là lựa chọn tốt hơn việc nhồi quá nhiều đường legacy vào class mới.
+The facade owns **API compatibility**; the core executes business logic. This is often cleaner than stuffing legacy paths directly into the new class.
 
-Hạn chế là facade cần một cách xây delegate hợp lệ, có vòng đời rõ. Nếu facade do caller ngoài hệ thống tự `new`, nó không thể mặc nhiên được container tiêm dependency. Phải thiết kế đường tạo hoặc hỗ trợ caller dần chuyển sang factory do application cung cấp.
+Limitation: the facade needs a way to construct a valid delegate with a clear lifecycle. If external callers `new` the facade themselves, a container cannot automatically inject it. Design its creation path or help callers migrate gradually to an application-provided factory.
 
-### 8.3. Giữ API cũ, cung cấp thêm static factory có tên rõ
+### 8.3. Keep old API, offer clearly named static factories
 
-Khi một overload dễ gây nhập nhằng hoặc cần mô tả cách tạo:
+When overloading causes ambiguity or needs clearer intent:
 
 ```java
-// Ví dụ ý tưởng bên trong class OrderNotifier.
+// Conceptual example inside class OrderNotifier.
 public static OrderNotifier withGateway(NotificationGateway gateway) {
     return new OrderNotifier(gateway);
 }
 ```
 
-Static factory `withGateway(...)` có thể tạo API diễn đạt rõ, không xung đột với tên constructor khác. Tuy nhiên, nó **không thay thế** khả năng giữ constructor cũ cho caller đã biên dịch. Nếu thêm factory, vẫn cần giữ các entry point legacy trong thời gian cam kết tương thích.
+A static factory like `withGateway(...)` reads expressively without colliding with other constructor signatures. However, it **does not replace** retaining the legacy constructor for precompiled callers. Adding a factory still requires keeping legacy entry points throughout your compatibility commitment.
 
-## 9. Khi đường tương thích bắt đầu gây hại
+## 9. When a compatibility path begins causing harm
 
-Constructor bridge có vẻ đơn giản khi adapter chỉ in console. Nhưng nếu default cũ phải tạo HTTP client, executor hoặc connection pool thì câu hỏi **ai đóng** trở nên quan trọng:
+A constructor bridge looks harmless when the default adapter only prints to the console. Once the legacy default must instantiate an HTTP client, executor, or connection pool, **who closes it** becomes critical:
 
 ```java
-// PHẢN VÍ DỤ về ownership: client giả định cần shutdown.
+// COUNTEREXAMPLE on ownership: hypothetical client requiring shutdown.
 @Deprecated
 public OrderService() {
     this(new HttpGateway(new PooledHttpClient()));
 }
 ```
 
-Nếu caller cũ không có phương thức đóng hay lifecycle hook, tài nguyên mới có thể bị mở mà không ai giải phóng. Ngược lại, nếu service tự đóng client sau mỗi lời gọi, nó có thể làm hỏng thiết kế khi client được inject và **dùng chung**.
+If legacy callers have no close method or lifecycle hook, the new resource may open and never be released. Conversely, if the service closes the client after every call, it breaks designs where a shared client is injected.
 
-Trước khi duy trì một bridge kiểu này, hãy quyết định:
+Before maintaining a bridge like this, decide:
 
-1. **Default cũ có thực sự cần resource cần đóng không?** Nếu không, giữ adapter mặc định nhẹ hơn.
-2. **Ai sở hữu tài nguyên của đường legacy?** Một facade `AutoCloseable` có thể cần thiết, nhưng thêm cơ chế đóng mới không đảm bảo caller cũ sẽ gọi.
-3. **Đường DI mới có được inject resource dùng chung không?** Nếu có, service thường chỉ là borrower và không tự đóng.
-4. **Có nên di chuyển caller cũ qua factory/entry point ở cấp ứng dụng sớm hơn?** Điều này thường tốt hơn tạo một pool riêng mỗi lần `new`.
-5. **Nếu không thể giữ ngữ nghĩa cũ an toàn, thay đổi có cần coi là breaking change có kế hoạch không?** Không nên hứa tương thích tuyệt đối rồi lén thay đổi ownership.
+1. **Does the legacy default truly require a closeable resource?** If not, keeping a lightweight default adapter is safer.
+2. **Who owns the legacy path's resource?** An `AutoCloseable` facade might be needed, though adding a new close method does not guarantee old callers will invoke it.
+3. **Will the new DI path inject a shared resource?** If yes, the service is normally a borrower and must not close it.
+4. **Should old callers migrate earlier to an application-level factory/entry point?** That is usually far better than spawning a fresh pool on every `new`.
+5. **If legacy semantics cannot be preserved safely, should this be a planned breaking change?** Never promise full compatibility while silently altering ownership.
 
-### 9.1. Scope và concurrency là một phần của hành vi cần giữ
+### 9.1. Scope and concurrency are part of behavior to preserve
 
-Một refactor có thể đổi từ “mỗi caller giữ instance riêng” sang “một singleton do container inject”. Nếu lớp chứa `currentUser`, bộ đếm không đồng bộ hoặc session mutable, chuyển đổi này có thể gây lẫn dữ liệu giữa request dù tất cả chữ ký API đều giữ nguyên.
+A refactoring might change "each caller owns a dedicated instance" into "one singleton injected by the container." If the class stores `currentUser`, an unsynchronized counter, or a mutable session, that shift causes cross-request data corruption even though every API signature stays identical.
 
-Giải pháp không phải chỉ thêm `synchronized` vào mọi method. Hãy phân tách:
+The fix is not slapping `synchronized` onto every method. Separate cleanly:
 
-- **Collaborator được dùng chung** có contract thread-safe phù hợp.
-- **Dữ liệu request/user** đi qua tham số hoặc context đúng scope.
-- **Resource theo thao tác** được mở và đóng trong đơn vị công việc.
-- **Tài nguyên application scope** có một owner chịu trách nhiệm shutdown sau khi mọi consumer dừng.
+- **Shared collaborators** have suitable thread-safe contracts.
+- **Request/user data** flows via parameters or properly scoped contexts.
+- **Per-operation resources** open and close within the unit of work.
+- **Application-scoped resources** have one owner responsible for shutdown after all consumers stop.
 
-### 9.2. Gắn API cũ vào Service Locator toàn cục là một ngõ cụt
+### 9.2. Tying the legacy API to a global Service Locator is a dead end
 
-Để làm constructor không tham số “thông minh”, đôi khi có mã:
+To keep a no-arg constructor "smart," code sometimes does:
 
 ```java
-// PHẢN VÍ DỤ: dấu hiệu Service Locator toàn cục.
+// COUNTEREXAMPLE: global Service Locator smell.
 public OrderNotifier() {
     this(GlobalContainer.resolve(NotificationGateway.class));
 }
 ```
 
-Nó giữ chữ ký nhưng tạo **dependency ẩn** vào việc container toàn cục đã được khởi tạo, thứ tự startup và trạng thái test. Test có thể chạy đơn lẻ nhưng lỗi khi chạy song song hoặc khi class được dùng ngoài ứng dụng chính.
+It preserves the signature yet creates a **hidden dependency** on whether the global container has initialized, startup ordering, and test state. Tests may pass individually while failing in parallel or when the class is used outside the main application.
 
-Nếu phải làm cầu nối với framework, hãy giữ nó tại **boundary/facade riêng**, mô tả contract và thời điểm cấu hình. Với caller mới, ưu tiên truyền gateway tường minh hoặc dùng một factory có kiểu kết quả hẹp, thay vì buộc mọi service tra cứu toàn container.
+If you must bridge to a framework, place it at a **dedicated boundary/facade**, documenting the contract and configuration timing. For new callers, prefer explicit gateway injection or a narrowly typed factory over forcing services to look up globals.
 
-## 10. DI container có giúp giữ tương thích API tự động không?
+## 10. Does a DI container maintain API compatibility automatically?
 
-**Không.** Container có thể tạo `OrderNotifier` bằng constructor được chọn và inject `NotificationGateway`, nhưng không tự biến một constructor đã bị xóa thành constructor còn tồn tại trong JAR. Caller gọi `new OrderNotifier()` không đi qua container; nếu constructor đó không còn, source/binary compatibility vẫn bị phá.
+**No.** A container can instantiate `OrderNotifier` via a chosen constructor and inject `NotificationGateway`, yet it cannot magically restore a deleted constructor inside a JAR. Callers running `new OrderNotifier()` bypass the container; if that constructor is gone, source and binary compatibility still break.
 
-Trong Spring, có thể định nghĩa một bean `OrderNotifier` bằng Java configuration:
+In Spring, you can define an `OrderNotifier` bean using Java configuration:
 
 ```java
-// Minh họa, cần Spring và các class đã định nghĩa trong ví dụ.
+// Illustrative; requires Spring and the classes defined in the example.
 @Bean
 OrderNotifier orderNotifier(NotificationGateway gateway) {
     return new OrderNotifier(gateway);
 }
 ```
 
-Điều đó có ích cho **caller do container quản lý**. Nhưng nó không tự sửa mã của thư viện ngoài đang gọi `new OrderNotifier()`, không tự đăng ký mọi instance tạo bằng `new` và không tự giải quyết ownership của những resource nằm ngoài container.
+That helps **container-managed callers**. It does not rewrite external library code calling `new OrderNotifier()`, automatically register manually `new`ed instances, or resolve ownership of resources outside the container.
 
-**Thứ tự an toàn:** Làm cho lớp hỗ trợ constructor injection và có test Java thuần trước; sau đó thay **composition root/wiring** bằng cấu hình container nếu hệ thống thật sự cần. Hợp đồng công khai và quy tắc vòng đời vẫn là quyết định của ứng dụng.
+**Safe sequence:** Make the class support constructor injection and pass plain Java tests first; afterward replace **composition root/wiring** with container configuration if the system truly needs one. Public contracts and lifecycle rules remain application decisions.
 
-## 11. Một kế hoạch chuyển đổi tăng dần
+## 11. An incremental migration plan
 
-Một kế hoạch thực tế nên có các mốc kiểm chứng, thay vì đổi toàn bộ module trong một commit:
+A realistic plan has verifiable milestones instead of changing an entire module in one commit:
 
-| Giai đoạn | Thay đổi | Điều kiện để đi tiếp |
+| Phase | Change | Gate to proceed |
 | --- | --- | --- |
-| **0. Ghi nhận baseline** | Thống kê các caller dùng constructor/method cũ và hành vi đã cam kết. | Có test cho API cũ và kết quả quan sát được. |
-| **1. Tách hợp đồng** | Giới thiệu interface nhỏ cho dependency; chưa xóa public API. | Code cũ vẫn biên dịch/chạy, hành vi giữ nguyên. |
-| **2. Thêm đường DI** | Thêm constructor nhận dependency; logic nghiệp vụ dùng một đường chung. | Unit test với fake và validation đều đạt. |
-| **3. Giữ bridge cũ** | Constructor/method cũ delegate, có `@Deprecated` và tài liệu di chuyển. | Source test và binary test với caller cũ đạt. |
-| **4. Chuyển wiring** | Composition root chọn implementation, scope và owner. | Smoke/integration test về wiring/lifecycle đạt. |
-| **5. Di chuyển caller** | Chuyển dần caller nội bộ, nâng cấp caller ngoài qua release. | Có thống kê hoặc xác nhận mức sử dụng API deprecated. |
-| **6. Quyết định loại bỏ** | Chỉ xóa API cũ khi chính sách phiên bản/tương thích cho phép. | Release notes, kế hoạch migration và test phù hợp. |
+| **0. Record baseline** | Inventory callers using old constructors/methods and promised behaviors. | Tests cover old API and observable outcomes. |
+| **1. Extract contract** | Introduce a small interface for the dependency without deleting public API. | Old code compiles/runs; behavior preserved. |
+| **2. Add DI path** | Add dependency-accepting constructor; business logic uses one shared implementation. | Unit tests with fakes and validation pass. |
+| **3. Keep legacy bridge** | Old constructor/methods delegate, marked `@Deprecated` with migration docs. | Source tests and binary tests against old callers pass. |
+| **4. Shift wiring** | Composition root chooses implementation, scope, and owner. | Wiring/lifecycle smoke/integration tests pass. |
+| **5. Migrate callers** | Migrate internal callers gradually; upgrade external callers across releases. | Usage telemetry or code audits confirm deprecated API status. |
+| **6. Decide removal** | Delete old API only when version/compatibility policy allows. | Release notes, migration guide, and relevant tests ready. |
 
-Với ứng dụng chỉ có caller nội bộ và triển khai đồng bộ một lần, có thể chuyển nhanh hơn. Với thư viện công khai hoặc nhiều phiên bản service cùng tồn tại, **giai đoạn bridge và binary test** quan trọng hơn.
+For applications with strictly internal callers deployed atomically, migration can move faster. For public libraries or multi-version coexisting services, **the bridge phase and binary tests** are much more important.
 
-### 11.1. Theo dõi đường legacy có còn được dùng không
+### 11.1. Tracking whether legacy paths are still used
 
-`@Deprecated` chỉ phát cảnh báo và cung cấp tín hiệu cho người đọc/tool; nó không đo việc một constructor được gọi trong production. Muốn biết mức sử dụng, có thể dùng phân tích mã nguồn, tìm references, kiểm thử caller hoặc telemetry **phù hợp chính sách riêng tư và hiệu năng**.
+`@Deprecated` only emits compiler warnings and signals to readers/tools; it does not measure production calls to a constructor. To gauge usage, rely on source analysis, reference searches, caller testing, or telemetry **consistent with privacy and performance policies**.
 
-Không nên log dữ liệu nhạy cảm hoặc tạo side effect mới trong constructor chỉ để theo dõi migration. Nếu API thư viện được sử dụng từ môi trường không kiểm soát, có thể không biết chắc mọi caller đã rời đường cũ; khi đó quyết định loại bỏ cần tuân theo chính sách phiên bản.
+Never log sensitive data or introduce new side effects inside constructors merely to track migration. If a library API is consumed in uncontrolled environments, you may never know for sure whether every caller left the old path; deletion decisions must then follow versioning policy.
 
-### 11.2. Giữ rollback đủ đơn giản
+### 11.2. Keeping rollbacks simple
 
-Một refactor an toàn có thể được triển khai theo bước nhỏ, tách riêng:
+Safe refactoring rolls out in small, separate steps:
 
-- Thay đổi **cấu trúc dependency** (interface, constructor overload).
-- Thay đổi **composition root**.
-- Thay đổi **hành vi adapter** (HTTP, retry, cache).
+- Changes to **dependency structure** (interfaces, constructor overloads).
+- Changes to **the composition root**.
+- Changes to **adapter behavior** (HTTP, retries, caching).
 
-Nếu gộp cả ba cùng lúc, một lỗi xảy ra sẽ khó biết do API, do wiring hay do adapter mới. Giữ adapter mặc định đúng hành vi cũ ở giai đoạn đầu giúp khoanh vùng rủi ro.
+Bundling all three together makes it hard to tell whether a failure came from the API, wiring, or the new adapter. Keeping the default adapter faithful to legacy behavior early on isolates risk.
 
-## 12. Checklist kiểm thử trước khi phát hành
+## 12. Pre-release testing checklist
 
-### 12.1. API và bytecode
+### 12.1. API and bytecode
 
-- Constructor/method công khai cũ còn nguyên chữ ký, quyền truy cập và package theo cam kết không?
-- Caller cũ có biên dịch lại được với library mới không?
-- Caller binary cũ có chạy với library mới **mà không được biên dịch lại** không?
-- Có xung đột overload, `null` ambiguity, thay đổi generic erasure hoặc thay đổi kiểu trả về không?
-- Nếu dùng reflection, ServiceLoader, serialization hoặc framework integration, các ranh giới đó đã được kiểm thử thích hợp chưa?
+- Do old public constructors/methods retain promised signatures, visibility, and packages?
+- Do legacy callers recompile against the new library?
+- Do precompiled legacy binary callers run against the new library **without recompilation**?
+- Are there overload conflicts, `null` ambiguities, generic erasure changes, or return-type changes?
+- If reflection, `ServiceLoader`, serialization, or framework integration is used, were those boundaries tested appropriately?
 
-### 12.2. Hành vi và contract
+### 12.2. Behavior and contract
 
-- Đầu vào hợp lệ/không hợp lệ giữ đúng ý nghĩa?
-- Số lần gọi dependency, kết quả trả về, side effect và exception có đúng như trước?
-- Adapter mặc định của đường legacy có hành vi tương đương?
-- Các triển khai mới có tuân thủ cùng hợp đồng nghiệp vụ không, không chỉ cùng kiểu Java?
+- Do valid/invalid inputs preserve exact semantics?
+- Are dependency call counts, return values, side effects, and exceptions identical to before?
+- Does the legacy path's default adapter behave equivalently?
+- Do new implementations honor the same business contract, not merely the same Java type?
 
-### 12.3. DI, scope và tài nguyên
+### 12.3. DI, scope, and resources
 
-- Dependency bắt buộc được kiểm tra khi xây đối tượng, không phụ thuộc một registry ẩn?
-- Composition root có quyết định concrete implementation và cấu hình?
-- Singleton dùng chung có giữ dữ liệu request không; dependency có thread-safe không?
-- Ai sở hữu resource cần đóng; ai đóng sau cùng; có đường lỗi hoặc async chưa dọn không?
-- Test có tách **unit test Java thuần** khỏi **integration/wiring test với container** không?
+- Are required dependencies validated at construction without relying on hidden registries?
+- Does the composition root select concrete implementations and configuration?
+- Do shared singletons avoid holding request data; are dependencies thread-safe?
+- Who owns closeable resources; who closes them last; are error paths and async work cleaned up?
+- Do tests separate **plain Java unit tests** from **container wiring/integration tests**?
 
-## 13. Sai lầm thường gặp khi giữ tương thích
+## 13. Common mistakes when maintaining compatibility
 
-**Sai lầm 1 — Xóa constructor cũ vì “đã dùng DI”.** DI không tự bù cho API bị xóa. Nếu đã cam kết tương thích, giữ constructor cũ trong giai đoạn bridge.
+**Mistake 1 — Deleting old constructors because "we use DI now."** DI does not compensate for deleted APIs. If compatibility is promised, keep old constructors during a bridge period.
 
-**Sai lầm 2 — Giữ constructor nhưng đổi ngữ nghĩa.** Caller cũ vẫn tạo được object, nhưng adapter mặc định hoặc ngoại lệ thay đổi. Phải kiểm tra behavioral compatibility.
+**Mistake 2 — Keeping the constructor while changing semantics.** Old callers still instantiate the object, yet the default adapter or exceptions changed. Always verify behavioral compatibility.
 
-**Sai lầm 3 — Có hai nhánh nghiệp vụ song song.** Constructor cũ dùng thuật toán A, constructor DI dùng thuật toán B. Sau vài lần sửa, chúng lệch nhau. Hãy delegate về cùng implementation.
+**Mistake 3 — Maintaining two parallel business branches.** The old constructor runs algorithm A while the DI constructor runs algorithm B. Over a few edits, they diverge. Delegate to one shared implementation.
 
-**Sai lầm 4 — Bridge thành container locator.** Constructor cũ `resolve` từ global container; test và caller ngoài framework phụ thuộc trạng thái toàn cục. Ưu tiên bridge nhỏ và explicit wiring.
+**Mistake 4 — Turning the bridge into a container locator.** The old constructor resolves from a global container; tests and callers outside the framework become tied to global state. Prefer small bridges and explicit wiring.
 
-**Sai lầm 5 — Đổi scope mà không kiểm tra state.** Tạo singleton từ một lớp cũ chứa mutable per-user state có thể gây race và rò dữ liệu.
+**Mistake 5 — Changing scope without auditing state.** Making a singleton out of an old class holding mutable per-user state triggers races and data leaks.
 
-**Sai lầm 6 — Quên ai đóng dependency.** Constructor DI có thể nhận client dùng chung, nhưng code vẫn tự `close()` sau mỗi lời gọi như khi tự sở hữu client. Cần phân biệt owner/borrower.
+**Mistake 6 — Forgetting who closes dependencies.** A DI constructor receives a shared client yet still calls `close()` after every call as if it owned the client. Distinguish owner from borrower.
 
-**Sai lầm 7 — Tin test mới chứng minh binary compatibility.** Biên dịch mọi thứ từ đầu chỉ chứng minh một phần source compatibility. Phải chạy bytecode caller cũ với binary library mới.
+**Mistake 7 — Believing fresh test compiles prove binary compatibility.** Recompiling everything from scratch checks only part of source compatibility. Run old caller bytecode against the new library binary.
 
-**Sai lầm 8 — Bỏ `@Deprecated` mà không có kế hoạch.** API cũ tồn tại mãi, người dùng mới tiếp tục gọi, không có lịch di chuyển. Cần tài liệu và chính sách phiên bản rõ.
+**Mistake 8 — Skipping `@Deprecated` without a retirement plan.** Old APIs linger indefinitely, new callers keep adopting them, and no migration schedule exists. Provide clear documentation and versioning policy.
 
-**Sai lầm 9 — Dùng thêm provider để giấu quá nhiều dependency.** Truyền `ServiceProvider.get(Class<T>)` vào service chỉ chuyển coupling sang một Service Locator ẩn, không giải quyết thiết kế.
+**Mistake 9 — Passing a generic provider to hide too many dependencies.** Injecting `ServiceProvider.get(Class<T>)` just moves coupling to a hidden Service Locator instead of fixing the design.
 
-## 14. Bài tập tự luyện
+## 14. Practice exercises
 
-**Bài 1 — Tương thích nhị phân:** Một thư viện trước đây có `public ReportService()`. Phiên bản mới chỉ còn `public ReportService(ReportRepository)`. Caller đã biên dịch theo bản cũ có thể gặp lỗi gì khi chạy với library mới? Vì sao biên dịch lại test mới không phát hiện được đầy đủ?
+**Exercise 1 — Binary compatibility:** A library previously exposed `public ReportService()`. The new version only has `public ReportService(ReportRepository)`. What error can callers compiled against the old version hit when running against the new library? Why doesn't recompiling new tests catch this completely?
 
-**Bài 2 — Thiết kế bridge:** Viết phác thảo `@Deprecated public ReportService()` delegate đến constructor `ReportService(ReportRepository repo)`. Nêu điều kiện để bridge không tạo ra resource leak hoặc dependency toàn cục.
+**Exercise 2 — Designing a bridge:** Sketch `@Deprecated public ReportService()` delegating to `ReportService(ReportRepository repo)`. State the conditions required so the bridge causes neither resource leaks nor global dependencies.
 
-**Bài 3 — Behavioral compatibility:** API cũ gửi một email và trả `"OK"`. Sau refactor, gateway mới tự retry tối đa ba lần khi timeout. Chỉ kiểm kết quả `"OK"` đã đủ chưa? Cần xác minh điều gì về việc gửi trùng, ngoại lệ và side effect?
+**Exercise 3 — Behavioral compatibility:** The legacy API sent one email and returned `"OK"`. After refactoring, the new gateway automatically retries up to three times on timeout. Is checking the `"OK"` return value sufficient? What must you verify regarding duplicate sends, exceptions, and side effects?
 
-**Bài 4 — Source và binary test:** Giải thích tại sao phải có **hai build output riêng** cho caller cũ và library mới trong quy trình mục 6.1. Điều gì xảy ra nếu vô tình biên dịch lại caller trước khi chạy test?
+**Exercise 4 — Source vs. binary tests:** Explain why **two separate build outputs** are required for the old caller and the new library in section 6.1's procedure. What happens if you accidentally recompile the caller before running the test?
 
-**Bài 5 — Scope:** Một service trước đây được mỗi request `new` riêng, nay chuyển thành singleton của container. Service giữ `currentUserId` trong field. API vẫn giống cũ; vấn đề nào có thể xuất hiện và giải pháp nào phù hợp?
+**Exercise 5 — Scope:** A service previously constructed fresh per request becomes a container singleton. The service stores `currentUserId` in a field. The API stays identical; what bug can appear and what is the right fix?
 
-**Bài 6 — Có nên bỏ API legacy ngay?** Một team đã di chuyển hết caller trong một repository nhưng có hai ứng dụng ngoài sử dụng JAR cũ. Nên kiểm tra điều gì trước khi xóa constructor deprecated?
+**Exercise 6 — Should we drop the legacy API now?** A team migrated all callers inside one repository, while two external apps still use an older JAR. What should be checked before deleting the deprecated constructor?
 
-**Bài 7 — Đường DI:** Trong `OrderNotifierTest`, tại sao test với `RecordingGateway` nhanh và cô lập hơn test phụ thuộc adapter thực? Nó chứng minh điều gì và không chứng minh điều gì?
+**Exercise 7 — The DI path:** In `OrderNotifierTest`, why is testing with `RecordingGateway` faster and more isolated than depending on a real adapter? What does it prove, and what does it fail to prove?
 
-**Gợi ý đối chiếu:**
+**Self-check hints:**
 
-1. Có thể gặp `NoSuchMethodError` khi JVM tìm constructor không tham số đã bị loại bỏ; compile test mới không dùng bytecode của caller cũ.
-2. Constructor cũ gọi `this(new LegacyRepository())` nếu adapter mặc định an toàn và giữ hành vi; không tạo connection/pool mà không có owner, không lấy dependency từ global locator.
-3. Chưa đủ: cần kiểm số lần gửi, idempotency/deduplication, cách báo lỗi và các tác dụng phụ đã hứa.
-4. Caller phải được biên dịch với **API cũ**; runtime dùng **library mới**. Biên dịch lại caller làm mất giá trị phép thử liên kết nhị phân.
-5. Shared mutable state gây lẫn dữ liệu/race; service stateless theo request, truyền user context qua tham số hoặc scope phù hợp.
-6. Xem cam kết tương thích, mức sử dụng của hai ứng dụng, lịch nâng cấp, phiên bản phát hành và cơ chế thông báo migration.
-7. Fake ghi nhận lời gọi mà không cần mạng, container hay credential; unit test chứng minh logic consumer, còn adapter thật và wiring cần integration test.
+1. `NoSuchMethodError` when the JVM searches for the removed no-arg constructor; compiling fresh tests does not exercise precompiled caller bytecode.
+2. Old constructor calls `this(new LegacyRepository())` if the default adapter is safe and preserves behavior; never create unowned connections/pools or resolve from a global locator.
+3. Not sufficient: verify send counts, idempotency/deduplication, error propagation, and promised side effects.
+4. The caller must be compiled against the **old API** while runtime uses the **new library**. Recompiling the caller invalidates the binary linking check.
+5. Shared mutable state causes data mixing/races; make the service stateless per request, passing user context via parameters or an appropriate scope.
+6. Check compatibility commitments, usage by those two apps, upgrade schedules, release versioning, and migration notices.
+7. Fakes record calls without network, containers, or credentials; unit tests verify consumer logic, while real adapters and wiring require integration tests.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**Chuyển sang Dependency Injection không bắt buộc phá API công khai ngay lập tức.** Thay vì xóa constructor cũ, có thể **thêm constructor injection** cho caller mới, giữ **compatibility bridge** nhỏ cho caller cũ và dồn nghiệp vụ về một implementation. Composition root dần tiếp quản việc chọn, tạo và lắp ghép dependency.
+**Migrating to Dependency Injection does not require breaking public APIs immediately.** Instead of deleting legacy constructors, you can **add constructor injection** for new callers, retain a small **compatibility bridge** for old callers, and consolidate business logic into one implementation. The composition root gradually takes over selecting, instantiating, and wiring dependencies.
 
-Muốn nói “giữ tương thích”, hãy kiểm **cả mã nguồn, bytecode đã biên dịch và hành vi**; đồng thời rà soát scope, owner/borrower và lifecycle. Java thuần đủ để xác minh những nguyên tắc nền tảng này trước khi dùng DI container. Khi đã di chuyển caller và có quyết định phiên bản rõ ràng, mới cân nhắc loại bỏ đường legacy.
+To claim "compatibility preserved," verify **source code, compiled bytecode, and behavior**; simultaneously audit scopes, owner/borrower roles, and lifecycles. Plain Java suffices to prove these foundational principles before adopting a DI container. Only once callers migrate and versioning policy allows should you remove the legacy path.

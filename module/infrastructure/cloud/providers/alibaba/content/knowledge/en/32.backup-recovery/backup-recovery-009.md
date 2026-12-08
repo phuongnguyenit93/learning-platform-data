@@ -1,87 +1,87 @@
-# Kiểm tra tính toàn vẹn và diễn tập phục hồi định kỳ trên Alibaba Cloud
+# Backup Integrity Verification and Periodic Recovery Drills on Alibaba Cloud
 
-## 1. Mục tiêu học tập và bối cảnh
+## 1. Learning Objectives and Context
 
-Một hệ thống có lịch backup hằng ngày không nhất thiết phục hồi được khi xảy ra sự cố. Backup có thể báo `Succeeded` nhưng tệp bị thiếu, bản sao lưu không chứa transaction log cần thiết, mật khẩu hoặc KMS key giải mã không còn sử dụng được, cơ sở dữ liệu khôi phục không nhất quán với object trên OSS, hay ứng dụng Java/Spring Boot không khởi động được vì thiếu cấu hình. Đến lúc cần khôi phục, những vấn đề này mới lộ ra thì **RTO** và **RPO** đã có nguy cơ bị vi phạm.
+Having a daily backup schedule does not guarantee a system can recover during an incident. Backups may report `Succeeded` while missing files, lacking required transaction logs, holding unusable passwords or KMS keys, restoring a database inconsistent with OSS objects, or leaving a Java/Spring Boot app unable to boot due to missing config. If these gaps surface only when recovery is urgent, **RTO** and **RPO** are already at risk.
 
-**Kiểm tra tính toàn vẹn backup** là xác minh dữ liệu được lưu đủ, không bị hỏng, có thể đọc/giải mã, có tính nhất quán cần thiết và phù hợp với nghiệp vụ. **Diễn tập phục hồi định kỳ** là chủ động dựng lại hệ thống hoặc dữ liệu từ bản backup trong môi trường có kiểm soát, đo thời gian, xác thực kết quả và cải tiến runbook.
+**Backup integrity verification** means confirming stored data is complete, uncorrupted, readable/decryptable, sufficiently consistent, and business-valid. **Periodic recovery drills** mean proactively rebuilding the system or data from backups in a controlled environment, measuring elapsed time, validating results, and improving runbooks.
 
-Bài thuộc chương **Sao lưu và khôi phục** của module `CLOUD_PROVIDERS_ALIBABA`. Mô-đun này hướng tới xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, IAM, VPC, ECS, OSS, database đến container, serverless, giám sát, bảo mật và kiểm soát chi phí. Bài học kết nối các năng lực đó trong một **quy trình kiểm chứng khả năng phục hồi**, thay vì chỉ hướng dẫn bật một lịch sao lưu.
+This lesson belongs to the **Backup and Recovery** chapter of the `CLOUD_PROVIDERS_ALIBABA` module. The module builds toward designing and operating Alibaba Cloud applications from accounts, IAM, VPC, ECS, OSS, and databases through containers, serverless, monitoring, security, and cost control. This lesson integrates those capabilities into an end-to-end **recoverability verification workflow**, rather than merely turning on a backup schedule.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt backup, snapshot, replication, high availability và disaster recovery; chỉ ra vì sao chúng không thay thế hoàn toàn cho nhau.
-2. Xác định RPO/RTO, phạm vi dữ liệu, consistency boundary và mức ưu tiên khôi phục theo nghiệp vụ.
-3. Thiết kế kiểm tra đa lớp: backup job/metadata → checksum → khả năng restore → database consistency → đối soát nghiệp vụ → phục hồi ứng dụng.
-4. Chọn phương án kiểm thử phù hợp cho ECS, Cloud Backup, ApsaraDB RDS, OSS và các workload chạy trong ACK.
-5. Lập runbook diễn tập restore vào **môi trường cô lập**, thu thập bằng chứng, đo thời gian và kiểm tra access controls.
-6. Tổ chức lịch diễn tập định kỳ, xử lý lỗi, quản lý chi phí và cải tiến sau diễn tập hoặc incident.
+1. Distinguish backup, snapshot, replication, high availability, and disaster recovery; explain why they cannot fully substitute for one another.
+2. Define RPO/RTO, data scope, consistency boundaries, and business recovery priorities.
+3. Design multi-layer verification: backup job/metadata → checksums → restore capability → database consistency → business reconciliation → application recovery.
+4. Select appropriate verification methods for ECS, Cloud Backup, ApsaraDB RDS, OSS, and workloads running in ACK.
+5. Build a restore drill runbook targeting an **isolated environment**, capturing evidence, measuring timings, and verifying access controls.
+6. Establish recurring drill schedules, troubleshoot failures, manage costs, and drive continuous improvement after drills or incidents.
 
-**Tình huống xuyên suốt:** `order-api` là Spring Boot service chạy trong Alibaba Cloud Container Service for Kubernetes (ACK), sử dụng ApsaraDB RDS for MySQL, object trong OSS và một số dữ liệu/configuration trên ECS. Nhóm phải chứng minh có thể phục hồi giao dịch đặt hàng mà không làm ảnh hưởng production. Các số liệu và mục tiêu trong bài là **ví dụ minh họa**, không phải cam kết SLA của Alibaba Cloud.
+**Running scenario:** `order-api` is a Spring Boot service running in Alibaba Cloud Container Service for Kubernetes (ACK), using ApsaraDB RDS for MySQL, objects in OSS, and select data/configurations on ECS. The team must prove order transactions recover without affecting production. Numbers and targets in this lesson are **illustrative examples**, not Alibaba Cloud SLA commitments.
 
-## 2. Backup tồn tại không đồng nghĩa phục hồi thành công
+## 2. Having Backups Does Not Equal Successful Recovery
 
-| Khái niệm | Mục đích | Vì sao chưa đủ nếu đứng một mình? |
+| Concept | Purpose | Why Insufficient Alone? |
 | --- | --- | --- |
-| **Backup** | Lưu dữ liệu ở một hoặc nhiều thời điểm để có thể phục hồi | Có thể hết hạn, bị hỏng, mất key, thiếu dependency |
-| **Snapshot** | Ghi lại trạng thái một volume/disk tại một thời điểm | Có thể chỉ crash-consistent và không gồm dữ liệu trên dịch vụ khác |
-| **Replication** | Tạo bản sao dữ liệu gần thời gian thực sang bản sao/region khác | Lỗi xóa, ransomware hoặc ghi sai có thể được nhân bản |
-| **High availability (HA)** | Giữ dịch vụ tiếp tục chạy khi một thành phần lỗi | HA không đưa dữ liệu đã xóa/sửa sai trở về thời điểm trước |
-| **Disaster recovery (DR)** | Khôi phục năng lực phục vụ theo RTO/RPO khi hệ thống gặp thảm họa | Cần dữ liệu, compute, identity, network, DNS và diễn tập |
-| **Restore test** | Kiểm chứng backup có thể dùng để phục hồi | Một bài test đơn lẻ không chứng minh mọi thời điểm và kịch bản đều an toàn |
+| **Backup** | Stores data at one or more timestamps for recovery | May expire, corrupt, lose keys, or miss dependencies |
+| **Snapshot** | Captures a volume/disk state at a moment in time | Often crash-consistent only and excludes data on other services |
+| **Replication** | Creates near-real-time copies on another instance/region | Accidental deletes, ransomware, or bad writes also replicate |
+| **High availability (HA)** | Keeps service running when a component fails | HA cannot rewind deleted or corrupted data to an earlier timestamp |
+| **Disaster recovery (DR)** | Restores service per RTO/RPO during major disasters | Needs data, compute, identity, networking, DNS, and drills |
+| **Restore test** | Proves a backup can actually restore | One isolated test does not prove every timestamp and scenario safe |
 
-Ví dụ RDS chạy HA có thể tự chuyển primary khi node lỗi, nhưng nếu một lệnh ứng dụng xóa nhầm 10.000 đơn hàng thì thao tác xóa có thể được sao chép tới node còn lại. Để quay về một thời điểm trước thao tác, cần **backup và khả năng phục hồi theo thời điểm** phù hợp, sau đó đối soát các giao dịch cần giữ lại.
+For example, RDS running HA automatically fails over the primary on node failure, yet if an application command accidentally deletes 10,000 orders, that deletion replicates to the standby node too. Rewinding prior to the operation requires suitable **backups and point-in-time recovery**, followed by reconciling transactions that must be preserved.
 
-Tương tự, OSS versioning giúp giữ phiên bản object trước khi bị ghi đè hoặc đánh dấu xóa, nhưng không tự bảo đảm toàn bộ nghiệp vụ có thể chạy lại nếu metadata đơn hàng trong RDS bị mất. Khả năng khôi phục cuối cùng là thuộc tính của **cả hệ thống**, không chỉ của một dịch vụ.
+Similarly, OSS versioning retains prior object versions before overwrites or delete markers, yet cannot guarantee the whole business runs if order metadata in RDS is lost. Ultimate recoverability is a property of the **entire system**, not a single service.
 
-## 3. Ba mục tiêu: RPO, RTO và tính đúng sau phục hồi
+## 3. Three Targets: RPO, RTO, and Post-Restore Correctness
 
-### 3.1. RPO: cho phép mất tối đa bao nhiêu dữ liệu?
+### 3.1. RPO: How Much Data Loss Is Tolerable?
 
-**Recovery Point Objective (RPO)** là mức mất dữ liệu tối đa chấp nhận được, thường biểu diễn bằng thời gian. Nếu RPO là 15 phút, doanh nghiệp đặt mục tiêu sau thảm họa có thể phục hồi dữ liệu gần sự cố với mức mất không quá 15 phút theo phạm vi đã định nghĩa.
+**Recovery Point Objective (RPO)** is the maximum permissible data loss, usually expressed in time. A 15-minute RPO means the business aims after a disaster to recover data close enough to the incident that losses stay within 15 minutes inside the defined scope.
 
-Ví dụ:
-
-```text
-Sự cố bắt đầu:                14:00 UTC
-Giao dịch cuối được ghi:      13:59 UTC
-Điểm khôi phục khả dụng:      13:55 UTC
-Khoảng dữ liệu có nguy cơ mất: 4 phút (13:55 → 13:59)
-RPO mục tiêu:                 15 phút
-```
-
-Trong ví dụ, mức mất được ước 4 phút nên đạt RPO mục tiêu 15 phút **nếu xác minh dữ liệu thực tế phù hợp**. Không chỉ lấy timestamp snapshot rồi mặc định tất cả transaction trước đó có trong bản backup; cần kiểm tra transaction log/consistency và dữ liệu cuối cùng.
-
-### 3.2. RTO: phục hồi trong bao lâu?
-
-**Recovery Time Objective (RTO)** là giới hạn thời gian từ khi bắt đầu mất khả năng phục vụ đến khi dịch vụ trở lại mức hoạt động đã thỏa thuận. Nếu RTO là 60 phút, không chỉ tính thời gian restore database: phải tính cả chuẩn bị môi trường, khôi phục network/identity, cấu hình ứng dụng, DNS/traffic cutover và kiểm chứng.
+Example:
 
 ```text
-Ảnh hưởng khách hàng bắt đầu:  14:00 UTC
-Restore job chạy:              14:07 → 14:30 UTC
-Ứng dụng + kiểm thử xong:       14:48 UTC
-RTO quan sát:                  48 phút
-RTO mục tiêu:                  60 phút
+Incident starts:             14:00 UTC
+Last transaction written:    13:59 UTC
+Usable recovery point:       13:55 UTC
+Window of data at risk:      4 minutes (13:55 → 13:59)
+Target RPO:                  15 minutes
 ```
 
-Ví dụ trên đạt RTO mục tiêu 60 phút nếu dịch vụ thực sự phục vụ được tại 14:48Z. Không lấy `restore job completed at 14:30` làm mốc recovered khi database đã phục hồi nhưng API vẫn không thể xử lý đơn hàng.
+Here, estimated loss is 4 minutes, meeting the 15-minute RPO target **if actual data checks confirm completeness**. Never check a snapshot timestamp and assume all prior transactions landed safely inside it; verify transaction logs, consistency, and ending records.
 
-### 3.3. Mục tiêu về tính đúng
+### 3.2. RTO: How Fast Must Recovery Complete?
 
-Khôi phục đúng không chỉ là đạt RPO và RTO. Cần thêm những tiêu chí như:
+**Recovery Time Objective (RTO)** is the time limit from service disruption until the service returns to an agreed operating level. With a 60-minute RTO, do not measure only database restore duration: include environment prep, network/identity restoration, app configuration, DNS/traffic cutover, and verification.
 
-- Không thiếu cấu trúc bảng, index, constraint hoặc dữ liệu tham chiếu quan trọng.
-- Tổng số đơn hàng, tổng tiền, trạng thái thanh toán và luồng hoàn tiền **nhất quán theo mốc phục hồi**.
-- File đính kèm và metadata tham chiếu trên OSS tương ứng với dữ liệu RDS.
-- Credential, certificate và KMS key dùng được nhưng **không mở quyền quá rộng**.
-- Ứng dụng đúng version tương thích schema, ghi log và export metrics bình thường.
-- Khôi phục không làm rò rỉ dữ liệu thật sang môi trường diễn tập ít bảo mật hơn.
+```text
+Customer impact begins:      14:00 UTC
+Restore job runs:            14:07 → 14:30 UTC
+App + verification complete: 14:48 UTC
+Observed RTO:                48 minutes
+Target RTO:                  60 minutes
+```
 
-## 4. Tổ chức backup theo failure domain và consistency boundary
+This meets the 60-minute RTO target provided the service actually serves valid traffic at 14:48Z. Never cite `restore job completed at 14:30` as the recovery point if the database came up while the API still cannot process orders.
+
+### 3.3. Correctness Targets
+
+Proper recovery goes beyond hitting RPO and RTO. Additional criteria include:
+
+- No missing tables, indexes, constraints, or critical referential data.
+- Order counts, total amounts, payment statuses, and refund flows are **consistent with the recovery point**.
+- Attachments and referenced metadata in OSS match RDS records.
+- Credentials, certificates, and KMS keys work without **granting overly broad permissions**.
+- Application runs a schema-compatible version, emitting logs and metrics normally.
+- Recovery never leaks real data into less-secure drill environments.
+
+## 4. Structuring Backups Around Failure Domains and Consistency Boundaries
 
 ```mermaid
 flowchart TB
-    A[Client / ALB] --> B[Spring Boot trên ACK]
+    A[Client / ALB] --> B[Spring Boot on ACK]
     B --> C[(RDS MySQL: orders)]
     B --> D[(OSS: attachments)]
     B --> E[(Cache / Queue)]
@@ -89,8 +89,8 @@ flowchart TB
     G[RAM / KMS / Secrets] --> B
     C --> H[Data backup + log backup / PITR]
     D --> I[Versioning / backup / replication]
-    E --> J[Recovery plan theo nghiệp vụ]
-    F --> K[Manifest, image, config được version hóa]
+    E --> J[Business recovery plan]
+    F --> K[Versioned manifests, images, configs]
     G --> L[Role, secret, key recovery process]
     H --> M[Isolated restore environment]
     I --> M
@@ -100,474 +100,474 @@ flowchart TB
     M --> N[Integrity + business tests + RPO/RTO]
 ```
 
-Một hệ thống phải xác định **consistency boundary**: tập dữ liệu nào cần nhất quán với nhau ở cùng một mốc. Snapshot volume ECS lúc 13:55 và PITR RDS lúc 14:00 có thể không cùng trạng thái nghiệp vụ. Nếu API đã ghi metadata vào RDS nhưng object OSS chưa hoàn tất, bản restore có thể chứa record trỏ tới object không tồn tại.
+Every system must define its **consistency boundary**: which datasets must align at the same point in time. An ECS volume snapshot at 13:55 and RDS PITR at 14:00 may reflect inconsistent business states. If the API committed metadata in RDS before the OSS object finished uploading, restored rows may point to nonexistent objects.
 
-Thiết kế theo ưu tiên:
+Design by priority:
 
-1. Liệt kê **system of record** cho từng nghiệp vụ: orders trong RDS, hóa đơn trong OSS, event outbox hoặc queue, trạng thái thanh toán ở hệ thống bên ngoài.
-2. Xác định **khung thời gian nhất quán**: có cần cùng một thời điểm, có thể chấp nhận eventual consistency hay có khả năng replay event?
-3. Mô tả phương án kết hợp backup giữa các dịch vụ; khi không thể đồng bộ snapshot chính xác, cần **reconciliation và idempotency**.
-4. Tách các failure domain: cùng AZ, nhiều AZ, cùng region, nhiều region, cùng account và khác account; sao chép cùng account không phải bảo vệ tối ưu trước mất quyền quản trị account.
-5. Tạo phương án cho trường hợp backup mới nhất không sử dụng được: điểm backup trước đó, bản sao ngoài vùng/tài khoản hoặc quy trình phục hồi thay thế.
+1. List the **system of record** for each domain: orders in RDS, invoices in OSS, event outboxes or queues, payment statuses externally.
+2. Define **consistency windows**: is strict point alignment required, eventual consistency tolerable, or event replay feasible?
+3. Document how cross-service backups combine; when exact simultaneous snapshots are impossible, build **reconciliation and idempotency**.
+4. Separate failure domains: same AZ, multi-AZ, same region, multi-region, same account, and cross-account; copies in the same account poorly defend against compromised admin credentials.
+5. Plan fallbacks when the newest backup is unusable: older recovery points, off-region/off-account copies, or alternate rebuild workflows.
 
-**Quy tắc 3-2-1** (ba bản sao, hai dạng môi trường lưu trữ, một bản ngoài địa điểm) là nguyên tắc lập kế hoạch phổ biến, không phải yêu cầu mặc định do Alibaba Cloud tự áp. Trên cloud, có thể điều chỉnh thành **bản sao độc lập, quyền quản trị tách biệt và vùng lưu ngoài failure domain chính** theo RPO/RTO và ngân sách của tổ chức.
+The **3-2-1 rule** (three copies, two media types, one off-site) is a common planning guideline, not an automatic Alibaba Cloud mandate. In the cloud, adapt it into **independent copies, separate admin privileges, and storage outside the primary failure domain** per RPO/RTO and budget.
 
-## 5. Các lớp kiểm tra tính toàn vẹn backup
+## 5. Multi-Layer Backup Integrity Verification
 
-Kiểm tra nên được xây thành nhiều tầng. Mỗi tầng trả lời một câu hỏi; không nên dừng khi tầng đầu thành công.
+Build verification across multiple layers. Each layer answers one distinct question—never stop just because layer 1 passes.
 
-| Tầng | Câu hỏi | Bằng chứng |
+| Layer | Question | Evidence |
 | --- | --- | --- |
-| **L1 — Job metadata** | Backup job có chạy đúng lịch và hoàn thành không? | Job ID, start/end time, trạng thái, log lỗi, điểm backup |
-| **L2 — Completeness** | Những resource/file/database cần bảo vệ có mặt không? | Inventory, backup catalog, object count, disk list |
-| **L3 — Bit integrity** | Bytes khi đọc lại có khớp với bản gốc đáng tin không? | SHA-256/checksum, size, object/version ID |
-| **L4 — Restorability** | Có tạo được disk, file, database hoặc instance mới từ bản backup không? | Restore job, mounted filesystem, DB kết nối được |
-| **L5 — Data consistency** | Database table/constraint/transaction, file tham chiếu có nhất quán không? | Query kiểm chứng, consistency checks, đối soát |
-| **L6 — Application correctness** | Ứng dụng khởi động và giao dịch nghiệp vụ chạy được không? | Smoke tests, integration tests, synthetic transactions |
-| **L7 — Recoverability objective** | Hệ thống đạt RPO, RTO và chính sách truy cập không? | Timeline, last known transaction, metrics, sign-off |
+| **L1 — Job metadata** | Did the backup job run on schedule and finish? | Job ID, start/end time, status, error logs, backup point |
+| **L2 — Completeness** | Are all mandatory resources/files/databases included? | Inventory, backup catalog, object counts, disk list |
+| **L3 — Bit integrity** | Do read-back bytes match a trusted original? | SHA-256/checksums, sizes, object/version IDs |
+| **L4 — Restorability** | Can a new disk, file, DB, or instance actually be created from it? | Restore job, mounted filesystem, connectable DB |
+| **L5 — Data consistency** | Are DB tables/constraints/transactions and file links consistent? | Verification queries, consistency checks, reconciliation |
+| **L6 — Application correctness** | Does the app boot and execute business transactions? | Smoke tests, integration tests, synthetic transactions |
+| **L7 — Recoverability objective** | Does the system meet RPO, RTO, and access policies? | Timeline, last known transaction, metrics, sign-off |
 
-Một backup job `Success` chỉ cho thấy bước **L1** đã đạt theo cơ chế của dịch vụ. Restore test đúng nghĩa phải ít nhất kiểm tra L4–L6. Đối với hệ thống thanh toán hoặc dữ liệu có yêu cầu kiểm toán, cần cả đối soát nghiệp vụ và kiểm tra nguồn sự thật bên ngoài hệ thống.
+A `Success` backup job only confirms **L1** per the service's reporting. Genuine restore tests must verify at least L4–L6. For payment systems or audited data, include business reconciliation and checks against external sources of truth.
 
-### 5.1. Kiểm tra checksum và những giới hạn
+### 5.1. Checksums and Their Limitations
 
-Checksum giúp phát hiện truyền/tải/lưu dữ liệu bị lỗi. Với tệp có **manifest được tạo từ nguồn tin cậy trước khi xảy ra sự cố**, có thể so SHA-256 tệp sau khôi phục:
+Checksums detect transfer/download/storage corruption. For files with a **trusted manifest generated before the incident**, compare SHA-256 hashes after recovery:
 
 ```bash
-# Ví dụ trên máy Linux trong môi trường kiểm thử.
+# Example on a Linux host in a test environment.
 sha256sum ./source/inventory.json
 sha256sum ./restored/inventory.json
 
-# Nếu đã lưu trusted manifest đúng thời điểm backup:
+# If a trusted manifest was recorded at backup time:
 cd ./restored
 sha256sum -c ../trusted-manifest.sha256
 ```
 
-Để lệnh `sha256sum -c` hữu ích, manifest phải chứa checksum và **đường dẫn tương ứng** với file khôi phục, được tạo ở thời điểm chuẩn và lưu/bảo vệ riêng. Không tạo lại cả manifest lẫn hash từ tệp vừa khôi phục rồi coi hai giá trị khớp là bằng chứng bản sao phản ánh dữ liệu gốc.
+For `sha256sum -c` to be meaningful, the manifest must record checksums and **matching relative paths**, generated from an authoritative state and stored/protected separately. Never compute a new manifest and hashes from the restored files and cite the match as proof against original data.
 
-Với OSS, dịch vụ hỗ trợ kiểm tra CRC-64 theo ECMA-182 thông qua header `x-oss-hash-crc64ecma` khi metadata phù hợp. CRC-64 hữu ích để kiểm tra **tính toàn vẹn truyền dữ liệu**, nhưng **không phải cơ chế xác thực mật mã chống kẻ tấn công cố ý sửa nội dung**. Nếu cần phát hiện giả mạo, sử dụng checksum mật mã, chữ ký/manifest đáng tin và quyền truy cập/audit theo yêu cầu. Một số object cũ hoặc multipart upload trong điều kiện cụ thể có thể không có CRC64 như mong đợi; phải kiểm tra metadata thực tế.
+On OSS, the service supports ECMA-182 CRC-64 checks via the `x-oss-hash-crc64ecma` header when metadata applies. CRC-64 verifies **data transmission integrity**, yet **is not a cryptographic authenticator against intentional tampering**. Where tamper detection matters, use cryptographic hashes, trusted signatures/manifests, and strict access/auditing. Certain older objects or specific multipart uploads may lack expected CRC64 headers; inspect real object metadata.
 
-### 5.2. Tính nhất quán ứng dụng khác tính toàn vẹn byte
+### 5.2. Application Consistency vs. Byte Integrity
 
-Một backup có hash đúng vẫn có thể chứa database đang ở trạng thái logic không phù hợp. Ví dụ:
+A backup with valid hashes can still contain a database in an invalid logical state. For example:
 
-- Tệp metadata được lưu sau khi transaction DB hoàn tất, nhưng bản backup OSS là trước transaction.
-- Snapshot disk xảy ra trong khi database buffer chưa flush, khiến restore phải chạy crash recovery hoặc không thể phục hồi ở trạng thái yêu cầu.
-- Cơ sở dữ liệu và queue bị phục hồi tại hai thời điểm khác nhau, làm event được xử lý trùng hoặc bỏ sót.
-- Key/certificate bị xoay sau backup khiến dữ liệu được restore không giải mã/kết nối được.
+- Metadata files were saved after a DB transaction committed, whereas the OSS backup ran before it.
+- A disk snapshot occurred with unflushed DB buffers, forcing crash recovery or failing required state on restore.
+- Database and queue restored to different points in time, causing duplicate or dropped events.
+- Keys/certificates rotated post-backup, preventing restored data from decrypting or connecting.
 
-Vì vậy phải xác định từng nguồn cần **crash-consistent** hay **application-consistent**. Đối với workload DB, dùng cơ chế backup chuyên dụng, quiesce/freeze theo hướng dẫn engine hoặc snapshot group/ứng dụng nhất quán nơi được hỗ trợ; không mặc định snapshot của một disk đơn lẻ đã tạo transaction-consistent backup cho cả hệ thống.
+Therefore, classify each source as needing **crash-consistent** or **application-consistent** backups. For DB workloads, use engine-specific backup features, quiesce/freeze hooks per engine docs, or supported consistent snapshot groups/app-consistent modes—never assume a single-disk snapshot creates a system-wide transaction-consistent backup.
 
-## 6. Lập inventory và chọn điểm khôi phục
+## 6. Inventory and Recovery Point Selection
 
-Mỗi hệ thống quan trọng cần một danh sách có thể kiểm toán:
+Every critical system needs an auditable inventory:
 
-| Hạng mục | Ví dụ `order-api` | Nội dung cần ghi |
+| Item | `order-api` Example | Details to Record |
 | --- | --- | --- |
-| Database | RDS MySQL orders | Instance ID, engine/version, backup set, log backup/PITR, TTL |
-| Compute | ECS helper hoặc ACK node/workload | Disk/snapshot ID, image, manifests, config/volume |
-| Object storage | OSS invoice-attachments | Bucket, prefix, versioning, replication và quyền KMS |
-| Runtime state | ACK PV, cache, queue | Loại dữ liệu bền vững/khôi phục bằng replay, owner |
-| IaC/config | Git, Terraform/ROS, Argo CD | Revision, state backend, secrets, image digests |
-| IAM/secrets | RAM/KMS/Secrets Manager | Role trust, key, secret reference, recovery delegation |
-| Network | VPC/vSwitch/SG/ALB/DNS | Khả năng dựng lại trong môi trường DR |
-| Observability | SLS/ARMS/CloudMonitor/ActionTrail | Alert, audit, bằng chứng và thời hạn lưu |
+| Database | RDS MySQL orders | Instance ID, engine/version, backup sets, log backup/PITR, TTL |
+| Compute | ECS helper or ACK nodes/workloads | Disk/snapshot IDs, images, manifests, configs/volumes |
+| Object storage | OSS invoice-attachments | Bucket, prefix, versioning, replication, KMS rights |
+| Runtime state | ACK PVs, caches, queues | Durable vs. replayable data types, owners |
+| IaC/config | Git, Terraform/ROS, Argo CD | Revisions, state backends, secrets, image digests |
+| IAM/secrets | RAM/KMS/Secrets Manager | Role trusts, keys, secret references, recovery delegation |
+| Network | VPC/vSwitch/SG/ALB/DNS | Rebuildability inside DR environment |
+| Observability | SLS/ARMS/CloudMonitor/ActionTrail | Alerts, audits, evidence, retention limits |
 
-Khi chọn điểm restore:
+When choosing a restore point:
 
-1. Xác nhận backup point thật sự nằm trong **retention còn hiệu lực**, job completed và không có cảnh báo lỗi.
-2. Với database, xác nhận log backup/PITR hỗ trợ thời điểm mong muốn; không suy luận chỉ từ một bản full backup.
-3. Chọn **mốc sạch** trước dữ liệu hỏng/ransomware/sai thao tác; backup mới nhất có thể đã chứa lỗi.
-4. Xác định những transaction phát sinh sau mốc sạch có thể cần replay hoặc xử lý thủ công.
-5. Nếu khôi phục nhiều dịch vụ, lập kế hoạch consistency và đối soát các mốc.
-6. Kiểm tra có đủ key, quyền, network, quota, dung lượng và ngân sách để restore ở region/zone đích.
+1. Confirm the backup point lies inside **active retention**, the job completed, and no error alerts exist.
+2. For databases, verify log backups/PITR cover the target timestamp—never extrapolate from a standalone full backup.
+3. Choose a **clean timestamp** predating corruption/ransomware/human error; the newest backup may already be tainted.
+4. Identify post-clean-point transactions that will need replay or manual reconciliation.
+5. When restoring multiple services, plan consistency and timestamp reconciliation.
+6. Confirm sufficient keys, permissions, networking, quotas, capacity, and budget in the target region/zone.
 
-### 6.1. Lịch định kỳ minh họa
+### 6.1. Illustrative Periodic Schedule
 
-| Hoạt động | Cadence gợi ý | Phạm vi |
+| Activity | Suggested Cadence | Scope |
 | --- | --- | --- |
-| Kiểm tra job và cảnh báo thất bại | Hằng ngày hoặc sau mỗi lịch backup | Backup job, điểm gần nhất, thời gian hoàn thành, dung lượng |
-| Kiểm tra catalog/retention | Hằng tuần | Các resource bắt buộc, backup bị thiếu/hết hạn, quyền key |
-| File restore + checksum | Hằng tháng với mẫu đại diện | OSS, ECS file backup, manifest đã ký |
-| RDS PITR restore vào môi trường cô lập | Hằng quý hoặc theo mức quan trọng | Chọn thời điểm, query business invariant, đo thời gian |
-| Diễn tập ứng dụng end-to-end | Ít nhất theo chu kỳ rủi ro của hệ thống | RDS + OSS + app + network/identity + smoke tests |
-| Diễn tập region/account failure | Theo DR plan của nghiệp vụ | Cross-region backup, quotas, key, DNS/cutover |
-| Sau thay đổi lớn | Theo change risk, ví dụ engine upgrade hoặc đổi KMS | Kiểm tra khả năng phục hồi bị ảnh hưởng |
+| Job and failure alert checks | Daily or after each scheduled backup | Backup jobs, newest point, completion time, size |
+| Catalog/retention audit | Weekly | Mandatory resources, missing/expired backups, key rights |
+| File restore + checksum | Monthly on representative sample | OSS, ECS file backup, signed manifests |
+| RDS PITR restore to isolation | Quarterly or by criticality | Time-point selection, business invariant queries, timing |
+| End-to-end app drill | At least per system risk cycle | RDS + OSS + app + network/identity + smoke tests |
+| Region/account failure drill | Per business DR plan | Cross-region backups, quotas, keys, DNS/cutover |
+| Post-major-change test | Per change risk (e.g., engine upgrade or KMS change) | Verify impacted recovery paths |
 
-Cadence trên **không phải SLA hoặc chuẩn Alibaba Cloud**. Tổ chức phải định nghĩa tần suất theo giá trị dữ liệu, tần suất thay đổi, RPO/RTO, nghĩa vụ tuân thủ và mức rủi ro chấp nhận.
+Cadences above are **not Alibaba Cloud SLAs or standards**. Organizations must set frequencies based on data value, change rate, RPO/RTO, compliance, and risk appetite.
 
-## 7. Kiểm tra và phục hồi ECS/cloud disk an toàn
+## 7. Safely Verifying and Restoring ECS/Cloud Disks
 
-Alibaba Cloud ECS hỗ trợ snapshot cho disk; Cloud Backup cũng cung cấp quy trình bảo vệ và phục hồi các loại dữ liệu/workload liên quan. Trong hướng dẫn Alibaba Cloud năm 2026:
+Alibaba Cloud ECS supports disk snapshots, and Cloud Backup provides protection and recovery workflows for related workloads. Per 2026 Alibaba Cloud guidance:
 
-- Snapshot disk thông thường là **crash-consistent**: phản ánh dữ liệu đã được ghi xuống disk, không bao gồm dữ liệu chỉ còn trong RAM; workload cần nhất quán cao phải dùng cách tạo snapshot phù hợp.
-- Với nhiều disk liên quan, **snapshot-consistent group** có thể bảo vệ tính nhất quán cùng thời điểm theo yêu cầu/tính năng hỗ trợ.
-- Cloud Backup có thể tạo backup ECS và cho phép **restore original disk/instance** hoặc **clone new disk/instance** theo loại và trạng thái backup; tên menu/tính năng cụ thể có thể thay đổi theo phiên bản.
-- **Rollback disk gốc là thao tác phá hủy trạng thái sau điểm backup** và có các điều kiện như dừng instance khi cần. Để kiểm thử nên ưu tiên **clone/new disk** thay vì rollback production disk.
+- Standard disk snapshots are **crash-consistent**: capturing writes flushed to disk while excluding data still in RAM; workloads needing stronger consistency require appropriate snapshot modes.
+- Across multiple related disks, **snapshot-consistent groups** preserve point-in-time alignment as supported by requirements/features.
+- Cloud Backup creates ECS backups supporting **restore original disk/instance** or **clone new disk/instance** per backup type and state; exact UI labels may vary by version.
+- **Rolling back an original disk destroys all state after the backup point** and imposes prerequisites like stopping the instance. For testing, always prefer **cloning a new disk** rather than rolling back production disks.
 
-### 7.1. Runbook test phục hồi cloud disk
+### 7.1. Cloud Disk Restore Test Runbook
 
-1. Chọn snapshot/backup point của **ECS lab**, ghi ID, region, thời điểm, loại disk, encryption và retention.
-2. Tạo **disk mới từ snapshot** hoặc dùng Cloud Backup `Clone` vào một ECS test cô lập. Không chọn `Roll Back Disk` cho disk production.
-3. Kiểm tra VPC/security group, OS version, filesystem format và quyền mount. Với Linux, nhận dạng disk mới bằng `lsblk`/`blkid`, không đoán tên device sẽ luôn là `/dev/vdb`.
-4. Mount ở chế độ read-only nếu mục tiêu là kiểm tra; cẩn thận với filesystem journal replay và volume chứa dữ liệu nhạy cảm.
-5. So danh sách file, kích thước, checksum, quyền sở hữu và dữ liệu ứng dụng quan trọng với manifest đã tin cậy.
-6. Nếu volume chứa database hoặc nhiều disk phụ thuộc nhau, dùng quy trình engine/database recovery phù hợp, không chỉ mount rồi coi dữ liệu nhất quán.
-7. Lưu log test và kết quả, tháo disk an toàn, hủy tài nguyên test sau khi có phê duyệt.
+1. Pick a **lab ECS** snapshot/backup point; record ID, region, timestamp, disk type, encryption, and retention.
+2. Create a **new disk from the snapshot** or use Cloud Backup `Clone` onto an isolated test ECS. Never click `Roll Back Disk` on a production disk.
+3. Verify VPC/security groups, OS version, filesystem format, and mount permissions. On Linux, identify the new disk via `lsblk`/`blkid`—never assume it will always be `/dev/vdb`.
+4. Mount read-only when inspecting; watch for filesystem journal replay and sensitive volumes.
+5. Compare file listings, sizes, checksums, ownership, and key app data against trusted manifests.
+6. If the volume holds a database or multi-disk dependencies, follow official engine/DB recovery workflows rather than just mounting and declaring consistency.
+7. Save test logs and results, unmount cleanly, and delete test resources after sign-off.
 
-Một ví dụ **đọc-only trên máy test Linux**, chỉ chạy sau khi nhận dạng đúng disk/partition:
+A **read-only example on a Linux test host**, run only after verifying the exact disk/partition:
 
 ```bash
 lsblk -f
-# Ví dụ duy nhất: /dev/vdb1 đã được xác minh là volume clone.
+# Example only: /dev/vdb1 verified as the cloned volume.
 sudo mkdir -p /mnt/recovery-check
 sudo mount -o ro,noload /dev/vdb1 /mnt/recovery-check
 find /mnt/recovery-check -maxdepth 2 -type f | head -n 30
 sudo umount /mnt/recovery-check
 ```
 
-Tùy loại filesystem, tùy chọn `noload` không phải lúc nào cũng được hỗ trợ; cần chọn mount flags theo filesystem và phương án tránh journal replay. Không tự động chạy `fsck -y` trên bản sao duy nhất mà chưa có snapshot/clone khác và kế hoạch bảo toàn bằng chứng.
+Depending on filesystem type, `noload` is not universally supported; pick mount flags suited to your filesystem to avoid unintended journal replay. Never run `fsck -y` automatically on the sole copy without first taking a snapshot/clone and preserving forensic evidence.
 
-## 8. Kiểm tra PITR cho ApsaraDB RDS for MySQL
+## 8. Testing PITR on ApsaraDB RDS for MySQL
 
-**Point-in-time recovery (PITR)** đưa database về một thời điểm đủ điều kiện dựa trên **full/data backup** cộng log backup (ví dụ MySQL binlog). Tài liệu Alibaba Cloud RDS for MySQL xác nhận có thể khôi phục full instance sang **instance mới** từ backup set hoặc thời điểm nằm trong cửa sổ khả dụng. PITR yêu cầu log backup và các điều kiện theo edition/version/storage cụ thể.
+**Point-in-time recovery (PITR)** restores a database to an eligible timestamp using a **full/data backup** plus log backups (e.g., MySQL binlogs). Alibaba Cloud RDS for MySQL docs confirm restoring a full instance to a **new instance** from a backup set or a timestamp inside the usable window. PITR requires log backups and meets specific edition/version/storage conditions.
 
-> **Quan trọng:** không lấy câu “RDS tự backup” làm bằng chứng PITR được bật và còn giữ dữ liệu đủ xa. Kiểm tra lịch data backup, log backup, retention, thời điểm khôi phục có sẵn và quyền tạo instance mới trên đúng engine/edition.
+> **Important:** never treat "RDS backs up automatically" as proof PITR is enabled and retaining logs far enough back. Inspect data backup schedules, log backups, retention, available recovery time ranges, and permissions to provision new instances for your exact engine/edition.
 
-### 8.1. Diễn tập RDS restore vào instance mới
+### 8.1. Rehearsing RDS Restore to a New Instance
 
-1. Trên Console RDS chọn đúng region và instance thử nghiệm, vào **Backup and Restoration**.
-2. Xác nhận có bản data backup hoàn tất và log backup phù hợp. Kiểm tra **available recovery time range**, không mặc định luôn khôi phục được đúng giờ mong muốn.
-3. Ghi `target_time` trong UTC, đã được chọn trước lỗi giả lập; tránh khôi phục sang điểm dữ liệu đã bị hỏng.
-4. Chọn restore full data vào **new instance** thay vì tác động source production; đặt VPC/vSwitch, security whitelist, engine/storage/instance type, quyền và các cấu hình cần thiết.
-5. Đợi restore job hoàn tất; ghi start/end, kích thước DB, version, instance ID mới và chi phí phát sinh.
-6. Kết nối bằng **test credential** trong VPC được cho phép, không mở database public để tiện kiểm thử.
-7. Chạy kiểm tra schema, bảng/index, constraint, record count, transaction, foreign keys và business invariants.
-8. Khởi động bản `order-api` thử nghiệm có tương thích schema, chạy smoke/integration tests trong môi trường chỉ chứa dữ liệu được cấp quyền.
-9. Xác minh mốc giao dịch cuối có thể đọc được, tính RPO thực đo; ghi thời gian đưa API chạy trở lại để đánh giá RTO.
-10. Sau khi ký xác nhận, dọn clone RDS, VPC/SG và secret test theo quy trình; không xóa/đổi backup production.
+1. In the RDS Console, choose the right region and test instance, then open **Backup and Restoration**.
+2. Confirm a completed data backup and valid log backups exist. Inspect the **available recovery time range** rather than assuming any timestamp works.
+3. Record `target_time` in UTC selected prior to the simulated fault; avoid restoring to an already corrupted time.
+4. Choose full-data restore to a **new instance** instead of touching production; configure VPC/vSwitch, security whitelist, engine/storage/instance type, permissions, and required settings.
+5. Wait for the restore job to finish; log start/end times, DB size, version, new instance ID, and incurred cost.
+6. Connect with **test credentials** inside an authorized VPC; never open public DB endpoints just for test convenience.
+7. Run checks on schema, tables/indexes, constraints, record counts, transactions, foreign keys, and business invariants.
+8. Boot a schema-compatible test `order-api`, running smoke/integration tests in an environment holding only authorized data.
+9. Verify the latest readable transaction timestamp, calculate measured RPO, and log when the API became ready to evaluate RTO.
+10. After sign-off, clean up the RDS clone, VPC/SGs, and test secrets per process; leave production backups untouched.
 
-Không giả định việc tạo instance mới miễn phí: clone/restore instance có chi phí compute/storage/network riêng ngay khi được tạo theo cấu hình.
+Never assume creating a new instance is free: cloned/restored instances immediately incur compute/storage/network charges per configuration.
 
-### 8.2. Đối soát bằng SQL
+### 8.2. SQL Reconciliation
 
-Giả sử có bảng `orders`, `order_items` và `payments` trong một cơ sở dữ liệu thử nghiệm, sử dụng truy vấn **chỉ đọc**:
+Assume tables `orders`, `order_items`, and `payments` in a test DB, using **read-only** queries:
 
 ```sql
--- Kiểm tra số dòng và cửa sổ thời gian theo mốc phục hồi.
+-- Check row count and timestamp span against recovery point.
 SELECT COUNT(*) AS orders_count,
        MIN(created_at) AS first_order,
        MAX(created_at) AS last_order
 FROM orders;
 
--- Số lượng bản ghi theo trạng thái.
+-- Counts grouped by status.
 SELECT status, COUNT(*) AS order_count
 FROM orders
 GROUP BY status
 ORDER BY status;
 
--- Tìm item không có đơn hàng tương ứng (nếu không bị ràng buộc FK).
+-- Find orphan items lacking a matching order (if no FK enforced).
 SELECT COUNT(*) AS orphan_items
 FROM order_items i
 LEFT JOIN orders o ON o.id = i.order_id
 WHERE o.id IS NULL;
 
--- So sánh tổng tiền và số giao dịch chỉ khi định nghĩa trạng thái phù hợp.
+-- Compare amount sums and transaction counts where statuses align.
 SELECT COUNT(*) AS payments_count,
        SUM(amount) AS amount_sum
 FROM payments
 WHERE status = 'COMPLETED';
 ```
 
-Các tên bảng/cột là **ví dụ schema của bài lab**, không phải cấu trúc mặc định của RDS. `COUNT(*)` đơn giản không chứng minh dữ liệu đúng: bản backup thiếu 200 đơn hàng vẫn có thể trả COUNT thành công. Cần so với **baseline đã ghi trước đó**, ledger/event ID, dữ liệu từ cổng thanh toán hoặc các bất biến nghiệp vụ đã định nghĩa.
+Table and column names are **lab schema examples**, not default RDS structures. A bare `COUNT(*)` proves little: a backup missing 200 orders still returns a valid count. Compare against **previously recorded baselines**, ledger/event IDs, payment gateway records, or defined business invariants.
 
-Nếu snapshot được tạo từ dữ liệu đang chạy, chỉ so các bản ghi mà về mặt thời gian phải tồn tại **trước điểm backup an toàn**; không so trực tiếp với số bản ghi ở production hiện tại rồi coi chênh lệch là corruption.
+If snapshots came from live traffic, compare only records expected to exist **prior to the safe backup timestamp**—never diff directly against live production counts and call the delta corruption.
 
-### 8.3. Quy tắc khi chạy MySQL CHECK TABLE
+### 8.3. Rules for Running MySQL CHECK TABLE
 
-Nếu dùng `CHECK TABLE` hoặc kiểm tra tính nhất quán chuyên sâu, phải xét engine, tính năng, dung lượng và tải vì thao tác có thể tạo I/O đáng kể. Chỉ chạy các kiểm tra nặng trên **restored instance cô lập** hoặc trong window được phê duyệt, không tự ý quét toàn bộ DB production. Kiểm tra kết quả cùng log của engine và phương pháp phục hồi chính thức.
+When using `CHECK TABLE` or deep integrity checks, account for engine, features, DB size, and load, as scans can generate heavy I/O. Run heavy checks only on an **isolated restored instance** or inside approved maintenance windows—never scan all of production arbitrarily. Cross-check results with engine logs and official recovery procedures.
 
-## 9. OSS: versioning, CRC64, replication và khôi phục object
+## 9. OSS: Versioning, CRC64, Replication, and Object Recovery
 
-OSS có các cơ chế bảo vệ dữ liệu như versioning, server-side encryption, cross-region replication và những chính sách retention/WORM khi được hỗ trợ và bật đúng cách. Chúng giải quyết những mối đe dọa khác nhau.
+OSS offers protections such as versioning, server-side encryption, cross-region replication, and retention/WORM policies when supported and properly enabled. Each addresses different threats.
 
-| Biện pháp | Tác dụng | Không thay thế được |
+| Measure | Effect | Cannot Replace |
 | --- | --- | --- |
-| Versioning | Giữ object version cũ để khôi phục khi ghi đè/xóa nhầm | Backup độc lập khi tài khoản/role bị chiếm và version bị xóa |
-| Cross-region replication (CRR) | Có bản sao object ở region khác theo chính sách replication | Bảo vệ tuyệt đối trước delete/corruption được nhân bản |
-| Server-side encryption (SSE/KMS) | Bảo vệ dữ liệu at rest | Quyền object hoặc quyền giải mã của kẻ tấn công đã được cấp sai |
-| CRC64 | Kiểm tra truyền dữ liệu | Xác thực chống giả mạo có chủ đích |
-| Object Lock / WORM | Hạn chế sửa/xóa object trong retention khi cấu hình hỗ trợ | Kiểm tra consistency/khả năng chạy lại của toàn ứng dụng |
-| Backup/export sang kho độc lập | Tạo bản sao tách biệt về chính sách/quyền/failure domain | Diễn tập restore, giữ key và kiểm soát lifecycle |
+| Versioning | Keeps old object versions for accidental overwrite/delete recovery | Independent backup when account/role is compromised and versions deleted |
+| Cross-region replication (CRR) | Places object copies in another region per replication policy | Complete protection against replicated deletes/corruption |
+| Server-side encryption (SSE/KMS) | Protects data at rest | Misgranted object permissions or attacker decrypt rights |
+| CRC64 | Verifies data transmission integrity | Cryptographic proof against deliberate tampering |
+| Object Lock / WORM | Blocks object edits/deletes during retention when supported | System-wide consistency and app recovery verification |
+| Backup/export to isolated store | Creates copies separated by policy/permissions/failure domain | Restore drills, key preservation, and lifecycle control |
 
-**Lưu ý khả năng hỗ trợ:** chính sách ObjectWorm cấp object đã được Alibaba Cloud mô tả là tính năng **invitation-only** ở tài liệu năm 2026; không coi là mặc định có trên mọi tài khoản. Bucket-level WORM và object-level policy có điều kiện/tính bất biến riêng. Trước khi bật retention không thể đảo ngược, cần xem xét pháp lý, chi phí và cơ chế xóa dữ liệu hết hạn.
+**Support caveat:** object-level ObjectWorm policies were described by Alibaba Cloud as an **invitation-only** feature in 2026 documentation; do not assume default availability across every account. Bucket-level WORM and object-level policies carry distinct constraints/immutability rules. Review legal, cost, and expiration mechanics before enabling irreversible retention.
 
-### 9.1. Kiểm thử OSS object restoration
+### 9.1. Testing OSS Object Restoration
 
-1. Tạo object thử có nội dung không nhạy cảm, ghi `bucket`, `key`, `versionId` nếu versioning bật, `Content-Length`, checksum được tạo ở nguồn và thời điểm.
-2. Tải bản đã lưu về môi trường test; so size, checksum/manifest đáng tin, metadata, MIME type và quyền truy cập.
-3. Thử mô phỏng ghi đè/xóa với **object lab**; chọn version trước đó để khôi phục, không thử trên object production.
-4. Nếu có CRR, kiểm tra trạng thái replication và khả năng đọc dữ liệu ở destination region; đo replication lag nếu cần.
-5. Với object được mã hóa KMS, thử đọc bằng role test được cấp quyền hợp lệ; xác minh role ngoài phạm vi bị từ chối.
-6. Kiểm tra URL/kết nối ứng dụng tới bucket restore và đối soát với record `orders/attachments` trong RDS.
+1. Create a non-sensitive test object; record `bucket`, `key`, `versionId` (if versioning is enabled), `Content-Length`, source-computed checksum, and timestamp.
+2. Download the saved copy to a test host; compare size, checksum/trusted manifest, metadata, MIME type, and access rights.
+3. Simulate overwrite/deletion on the **lab object**; pick an older version to restore—never test on production objects.
+4. If using CRR, inspect replication status and readability in the destination region; measure replication lag if needed.
+5. For KMS-encrypted objects, verify reading with an authorized test role and confirm out-of-scope roles receive AccessDenied.
+6. Verify application URLs/access to the restored bucket and reconcile with `orders/attachments` rows in RDS.
 
-**Không coi ETag là MD5 của object trong mọi trường hợp**: multipart upload và một số cách mã hóa/xử lý làm ETag có ý nghĩa khác. Ưu tiên checksum/manifest riêng cùng CRC64 khi metadata có sẵn và yêu cầu bảo mật phù hợp.
+**Never treat ETag as an object's MD5 in all cases**: multipart uploads and certain encryption/processing modes alter ETag semantics. Prefer dedicated checksums/manifests alongside CRC64 where metadata applies and security requires.
 
-## 10. Phục hồi ứng dụng trên ACK: dữ liệu là chưa đủ
+## 10. Recovering Applications on ACK: Data Alone Is Not Enough
 
-ACK application có thể không tự lưu trạng thái quan trọng ở container image/pod; dữ liệu thường ở RDS/OSS/PersistentVolume, còn cấu hình nằm trong Git/Helm/Kustomize/IaC và secret trong KMS/Secret Manager. Khôi phục chỉ DB mà không dựng lại identity và network vẫn chưa tạo ra hệ thống chạy được.
+An ACK application usually holds no critical state inside container images/Pods; data lives in RDS/OSS/PersistentVolumes, configs in Git/Helm/Kustomize/IaC, and secrets in KMS/Secret Manager. Restoring the DB alone without rebuilding identity and networking yields no working system.
 
-**Inventory cần có** cho `order-api`:
+**Required inventory** for `order-api`:
 
-- Source revision hoặc image digest đã lưu trong Container Registry (ACR) và artifact registry.
-- Manifest/Helm chart/Kustomize overlay, ConfigMap, môi trường triển khai, namespace và Service/Ingress/ALB.
-- RAM workload identity, secret reference, KMS key/policy, TLS certificates.
-- VPC/vSwitch, security group, network policy, private endpoint tới RDS/OSS.
-- PersistentVolume/PersistentVolumeClaim nào chứa dữ liệu bắt buộc; backup/restore tương ứng với loại volume.
-- Queue/cache state nào có thể rebuild hoặc phải replay từ nguồn bền vững.
-- SLS/ARMS/CloudMonitor alert, logs và danh tính người vận hành dùng trong DR.
+- Source revisions or image digests stored in Container Registry (ACR) and artifact registries.
+- Manifests/Helm charts/Kustomize overlays, ConfigMaps, environment settings, namespaces, and Services/Ingresses/ALBs.
+- RAM workload identities, secret references, KMS keys/policies, TLS certificates.
+- VPC/vSwitches, security groups, network policies, private endpoints to RDS/OSS.
+- Which PersistentVolumes/PersistentVolumeClaims hold critical data, and backups/restores matching each volume type.
+- Which queue/cache states are rebuildable versus replayed from durable stores.
+- SLS/ARMS/CloudMonitor alerts, logs, and operator identities used during DR.
 
-### 10.1. Khôi phục trong namespace hoặc cluster DR
+### 10.1. Recovering in a DR Namespace or Cluster
 
-1. Chuẩn bị cluster/namespace riêng hoặc môi trường DR được phép, cô lập khỏi traffic và tài nguyên production theo chính sách mạng.
-2. Provision network/IAM bằng IaC có review; tránh gán cùng credential toàn quyền production cho môi trường drill.
-3. Khôi phục RDS mới và object/file/PV cần thiết, xác minh dữ liệu.
-4. Deploy đúng application image/config version tương thích, trỏ dependency vào **đích test**.
-5. Không cho worker/event consumer chạy nhiệm vụ có side effect thật: khóa email, payment charge, webhook, scheduled jobs hoặc queue production.
-6. Chạy health check, smoke tests, contract tests, query/invariant và test tải nhẹ; kiểm tra log/trace.
-7. Nếu mục tiêu là DR end-to-end, mô phỏng traffic cutover trong môi trường lab và đo thời điểm có thể chuyển thật khi được phép.
-8. Ghi lại thành phần còn thủ công (DNS, secret rotation, route, certificate) và tác động tới RTO.
+1. Prepare a dedicated cluster/namespace or authorized DR environment isolated from production traffic and resources per network policy.
+2. Provision networking/IAM via reviewed IaC; avoid assigning full production admin credentials to drill environments.
+3. Restore fresh RDS and needed objects/files/PVs; verify data.
+4. Deploy the compatible app image/config version pointing dependencies to **test targets**.
+5. Prevent workers/event consumers from triggering real side effects: block emails, payment charges, webhooks, cron jobs, or production queues.
+6. Run health checks, smoke tests, contract tests, invariant queries, and light load tests; inspect logs/traces.
+7. If targeting end-to-end DR, simulate traffic cutover in the lab and time when live switchover becomes viable.
+8. Document remaining manual steps (DNS, secret rotation, routes, certificates) and their impact on RTO.
 
-**Không tự động mang nguyên dữ liệu production nhạy cảm vào môi trường ít quyền.** Nếu cần dữ liệu thật để kiểm chứng, phải có cơ sở sử dụng, masking, phân quyền và retention được phê duyệt. Tốt hơn là dùng dataset lab có checkpoint nghiệp vụ đã biết hoặc restore cô lập với mạng không có egress ngoài ý muốn.
+**Never copy sensitive production data casually into lower-privilege environments.** If real data is required for validation, enforce approved justification, masking, access controls, and retention. Better yet, use lab datasets with known business checkpoints or isolated restores lacking unintended egress.
 
-## 11. Runbook diễn tập phục hồi định kỳ
+## 11. Periodic Recovery Drill Runbook
 
-Một runbook phải giúp người trực **không cần tác giả ban đầu vẫn thực hiện được**, không phụ thuộc trí nhớ cá nhân, và có kế hoạch quay lại nếu restore thất bại.
+A runbook must let on-call staff **execute it without the original author present**, without relying on tribal memory, and include a fallback plan if restore fails.
 
-### 11.1. Trước diễn tập (Prepare)
+### 11.1. Before the Drill (Prepare)
 
-1. Chọn **kịch bản**: xóa nhầm bảng RDS, hỏng ECS disk, mất OSS object, mất zone hoặc mất region.
-2. Xác nhận scope, danh sách backup, RPO/RTO, dữ liệu được dùng và tiêu chí thành công.
-3. Chỉ định **Drill Lead**, Backup Owner, Restore Operator, Validator, Security Reviewer và Scribe (có thể kiêm nhiệm trong lab nhỏ).
-4. Mở change ticket, chuẩn bị bảo vệ dữ liệu và giới hạn chi phí, thời gian/region, tài nguyên lab được phép.
-5. Kiểm tra quota, role STS/RAM, cross-account/cross-region permissions, KMS key/secret, storage capacity và network.
-6. Chuẩn bị health/business test, trusted checksum manifest và baseline đã ghi trước thời điểm backup.
-7. Kiểm tra đồng hồ UTC; xác nhận nguồn log/audit và kế hoạch dọn sau diễn tập.
+1. Choose a **scenario**: dropped RDS table, corrupted ECS disk, lost OSS object, zone outage, or region loss.
+2. Confirm scope, backup inventory, RPO/RTO, authorized datasets, and success criteria.
+3. Assign **Drill Lead**, Backup Owner, Restore Operator, Validator, Security Reviewer, and Scribe (roles can combine in small labs).
+4. Open a change ticket, configure data safeguards, cost caps, time/region limits, and authorized lab resources.
+5. Check quotas, STS/RAM roles, cross-account/cross-region permissions, KMS keys/secrets, storage capacity, and networking.
+6. Prepare health/business tests, trusted checksum manifests, and pre-backup baselines.
+7. Synchronize UTC clocks; confirm log/audit destinations and post-drill cleanup plans.
 
-### 11.2. Trong diễn tập (Execute)
+### 11.2. During the Drill (Execute)
 
 ```mermaid
 flowchart TD
-    A[Chọn kịch bản + mốc sạch] --> B[Kiểm tra backup catalog và quyền]
-    B --> C[Tạo môi trường restore cô lập]
-    C --> D[Khôi phục RDS/ECS/OSS/PV]
-    D --> E{Jobs hoàn tất?}
-    E -->|Không| F[Ghi lỗi, phân loại, thử phương án thay thế có duyệt]
+    A[Pick scenario + clean point] --> B[Check backup catalog and permissions]
+    B --> C[Provision isolated restore environment]
+    C --> D[Restore RDS/ECS/OSS/PVs]
+    D --> E{Jobs complete?}
+    E -->|No| F[Log error, triage, try approved fallback]
     F --> B
-    E -->|Có| G[Kiểm tra checksum và DB consistency]
-    G --> H{Dữ liệu hợp lệ?}
-    H -->|Không| I[Đánh dấu drill thất bại, lưu bằng chứng]
-    H -->|Có| J[Dựng app/network/identity]
-    J --> K[Smoke + business test + SLO]
-    K --> L[Tính RPO/RTO, báo cáo]
+    E -->|Yes| G[Verify checksums and DB consistency]
+    G --> H{Data valid?}
+    H -->|No| I[Mark drill failed, preserve evidence]
+    H -->|Yes| J[Deploy app/network/identity]
+    J --> K[Smoke + business tests + SLO]
+    K --> L[Calculate RPO/RTO, report]
 ```
 
-Nên lưu các mốc `T0...Tn` theo UTC:
+Log UTC milestones `T0...Tn`:
 
-| Mốc | Nội dung | Vai trò |
+| Milestone | Description | Role |
 | --- | --- | --- |
-| `T0` | Giả lập thời điểm tác động tới khách hàng/ứng dụng | Drill Lead |
-| `T1` | Người trực nhận incident/drill, bắt đầu hành động | Scribe |
-| `T2` | Chọn điểm backup và xác nhận quyền/consistency | Backup Owner |
-| `T3` | Bắt đầu restore RDS/disk/OSS | Restore Operator |
-| `T4` | Restore jobs hoàn tất | Restore Operator |
-| `T5` | Kiểm tra dữ liệu/manifest và business invariants PASS | Validator |
-| `T6` | Ứng dụng sẵn sàng nhận traffic test, synthetic transactions PASS | App Owner |
-| `T7` | DR cutover (nếu có trong phạm vi), phục hồi đã xác minh | Drill Lead |
+| `T0` | Simulated time customer/application impact starts | Drill Lead |
+| `T1` | On-call receives incident/drill and begins action | Scribe |
+| `T2` | Backup point selected and permissions/consistency verified | Backup Owner |
+| `T3` | RDS/disk/OSS restore begins | Restore Operator |
+| `T4` | Restore jobs finish | Restore Operator |
+| `T5` | Data/manifest checks and business invariants PASS | Validator |
+| `T6` | App ready for test traffic; synthetic transactions PASS | App Owner |
+| `T7` | DR cutover (if in scope), recovery verified | Drill Lead |
 
-Nếu chỉ kiểm thử data restore chứ không chạy application, **không báo RTO toàn hệ thống**. Ghi rõ `Data Restore Duration` và những bước chưa được diễn tập.
+If only data restore is tested without running the application, **never report system-wide RTO**. Report `Data Restore Duration` and note which steps were not rehearsed.
 
-### 11.3. Sau diễn tập (Review)
+### 11.3. After the Drill (Review)
 
-- Đối chiếu RPO/RTO mục tiêu với số đo, nêu những bước chưa kiểm chứng và mức độ không chắc chắn.
-- Tạo danh sách lỗi theo mức ưu tiên: thiếu quyền RAM, key hết hạn, job fail, quota thấp, checksum mismatch, data invariant fail, runbook thiếu bước...
-- Chốt action items có owner, deadline, acceptance criteria và bài kiểm thử xác nhận sửa lỗi.
-- Lưu evidence, update inventory/manifest và đổi cấu hình IaC/runbook theo quy trình review.
-- Dọn clone RDS/ECS, disk, OSS object lab, network, log và role/secret tạm; kiểm tra hóa đơn sau đó.
-- Đặt lịch kiểm thử lại những điểm đã thất bại thay vì chờ chu kỳ tiếp theo.
+- Compare target RPO/RTO against measurements, stating untested steps and uncertainty.
+- Prioritize findings: missing RAM rights, expired keys, failed jobs, low quotas, checksum mismatches, failed invariants, missing runbook steps, etc.
+- Assign action items with owners, deadlines, acceptance criteria, and verification tests.
+- Archive evidence, update inventories/manifests, and revise IaC/runbooks through code review.
+- Clean up cloned RDS/ECS instances, disks, lab OSS objects, networks, logs, and temporary roles/secrets; inspect billing afterward.
+- Schedule immediate retests for failed checks instead of waiting for the next cycle.
 
-## 12. Mẫu checklist kiểm tra và evidence
+## 12. Sample Verification Checklist and Evidence
 
-### 12.1. Checklist trước khi tuyên bố PASS
+### 12.1. Pre-PASS Checklist
 
-- [ ] Backup point đủ mới và nằm trong retention hợp lệ.
-- [ ] Không có resource/dataset bắt buộc bị bỏ sót khỏi phạm vi backup.
-- [ ] Credential/RAM/KMS còn sử dụng được và đủ quyền tối thiểu.
-- [ ] Restore được thực hiện vào môi trường cô lập, không overwrite production.
-- [ ] Job complete và dữ liệu restore đọc được.
-- [ ] Hash/size/metadata khớp manifest đã tin cậy (nếu áp dụng).
-- [ ] Database schema, foreign keys, counts và business invariants đạt.
-- [ ] Object OSS và bản ghi RDS tương ứng khớp nhau.
-- [ ] Spring Boot/ACK API và dependency có thể khởi động, xử lý test transaction.
-- [ ] Queue, batch job, webhook và side effect thật được cô lập.
-- [ ] RPO/RTO được tính đúng từ mốc nghiệp vụ, không chỉ từ thời gian job.
-- [ ] Kết quả test, lỗi, owner và action items được lưu để review.
-- [ ] Các tài nguyên phát sinh phí được dọn sau diễn tập.
+- [ ] Backup point is fresh enough and within active retention.
+- [ ] Zero mandatory resources/datasets excluded from backup scope.
+- [ ] Credentials/RAM/KMS remain usable with least-privilege rights.
+- [ ] Restore ran in an isolated environment without overwriting production.
+- [ ] Jobs completed and restored data is readable.
+- [ ] Hashes/sizes/metadata match a trusted manifest (where applicable).
+- [ ] Database schema, foreign keys, row counts, and business invariants pass.
+- [ ] OSS objects and corresponding RDS rows match.
+- [ ] Spring Boot/ACK API and dependencies boot and process test transactions.
+- [ ] Queues, batch jobs, webhooks, and live side effects are isolated.
+- [ ] RPO/RTO calculated accurately from business milestones, not job duration alone.
+- [ ] Test results, issues, owners, and action items recorded for review.
+- [ ] Cost-incurring drill resources cleaned up afterward.
 
-### 12.2. Mẫu báo cáo
+### 12.2. Report Template
 
 ```text
 Drill ID:                DRILL-2026-11-29-01
 SERVICE_NAME:            CLOUD_PROVIDERS_ALIBABA
 Scenario:                <RDS PITR / ECS disk / OSS object / region loss>
 Business service:        order-api
-Data owner / Drill lead: <role hoặc nhóm>
+Data owner / Drill lead: <role or team>
 Region/source:           <region/account>
 Restore destination:     <isolated region/account/VPC>
-Backup point IDs:        <IDs, version IDs không nhạy cảm>
+Backup point IDs:        <non-sensitive IDs, version IDs>
 Backup start/end (UTC):  <...>
 Target clean point (UTC):<...>
-RPO objective:           <phút>
-RTO objective:           <phút>
+RPO objective:           <minutes>
+RTO objective:           <minutes>
 Business incident T0:    <UTC>
 Restore job T3/T4:       <UTC>
 Verified recovery T6/T7:<UTC>
-Observed RPO:            <phút, dữ liệu nào thiếu>
-Observed RTO:            <phút, gồm bước nào>
-Integrity results:       <hash/size/counts/invariants>
-Application tests:       <PASS/FAIL và evidence>
+Observed RPO:            <minutes, what data missing>
+Observed RTO:            <minutes, steps included>
+Integrity results:       <hashes/sizes/counts/invariants>
+Application tests:       <PASS/FAIL and evidence>
 Security checks:         <network, RAM, KMS, masking>
-Gaps and failures:       <mô tả + bằng chứng>
+Gaps and failures:       <description + evidence>
 Action items:            <owner, deadline, acceptance criteria>
 Costs and cleanup:       <clone instances, disks, OSS, network>
 Overall outcome:         PASS / PARTIAL / FAIL
 ```
 
-Kết quả `PARTIAL` phù hợp khi file restore PASS nhưng application recovery chưa thực hiện hoặc thiếu bài test cross-region; không tô xanh toàn bộ chỉ vì backup job chạy thành công.
+`PARTIAL` fits when file restore passes yet app recovery was omitted or cross-region testing was skipped; never paint everything green just because backup jobs succeeded.
 
-## 13. Bài thực hành tích hợp: RDS + OSS + Spring Boot
+## 13. Integrated Exercise: RDS + OSS + Spring Boot
 
-**Mục tiêu lab:** chứng minh bản backup tại mốc chọn trước có thể dựng lại dữ liệu đơn hàng và file đính kèm, khởi động ứng dụng test, đồng thời đo RPO/RTO và kiểm tra bảo mật.
+**Lab goal:** prove a backup at a pre-selected point can reconstruct order data and attachments, boot the test app, measure RPO/RTO, and verify security.
 
-### Phần A — Tạo baseline có thể kiểm chứng
+### Part A — Establish a Verifiable Baseline
 
-1. Trong RDS test tạo một tập `orders`/`order_items` và tài liệu OSS đính kèm **không chứa dữ liệu cá nhân thật**.
-2. Sinh một danh sách các order ID và object key, checksum cho một số file đại diện; lưu manifest ở nơi tin cậy **khác** vị trí backup đang kiểm thử.
-3. Tạo một mốc business checkpoint (ví dụ order ID cuối được xác nhận, số đơn hàng/total amount).
-4. Đảm bảo data backup/log backup RDS và các phiên bản OSS phù hợp đã tồn tại; kiểm tra retention.
+1. In test RDS, create a set of `orders`/`order_items` and attached OSS documents containing **zero real personal data**.
+2. Generate a list of order IDs, object keys, and checksums for representative files; store the manifest in a trusted location **separate** from the backup under test.
+3. Record a business checkpoint (e.g., last confirmed order ID, order count/total amount).
+4. Confirm RDS data/log backups and matching OSS versions exist; verify retention.
 
-### Phần B — Mô phỏng sự cố không phá production
+### Part B — Simulate an Incident Without Harming Production
 
-Chọn một trong hai hướng:
+Choose one approach:
 
-- **Tabletop:** giả lập xóa nhầm dữ liệu lúc 14:00Z, chọn điểm PITR 13:55Z, không thực sự xóa gì.
-- **Lab cô lập:** tạo dữ liệu thử, chủ động sửa/xóa một object hoặc record chỉ trong môi trường test rồi restore từ mốc đã tạo.
+- **Tabletop:** simulate an accidental deletion at 14:00Z, select PITR point 13:55Z, without actually deleting anything.
+- **Isolated lab:** seed test data, intentionally alter/delete one object or row strictly inside the test environment, then restore from the recorded point.
 
-Không chạy `DELETE`/`DROP` trên RDS production để thử phục hồi.
+Never execute `DELETE`/`DROP` on production RDS to test recovery.
 
-### Phần C — Restore vào môi trường độc lập
+### Part C — Restore into an Independent Environment
 
-1. Restore RDS tới instance test mới từ backup/PITR.
-2. Khôi phục OSS objects từ version hoặc backup tương ứng mốc sạch.
-3. Xác minh số bản ghi, checksum và tính nhất quán giữa bản ghi metadata với object tồn tại.
-4. Triển khai bản `order-api` tương thích trong ACK namespace test; trỏ tới RDS/OSS test.
-5. Chặn mọi consumer/webhook/payments production; bật audit/logging không chứa secret.
+1. Restore RDS to a new test instance via backup/PITR.
+2. Recover OSS objects from versions or backups matching the clean timestamp.
+3. Verify record counts, checksums, and consistency between metadata records and existing objects.
+4. Deploy a compatible `order-api` build in a test ACK namespace pointed at test RDS/OSS.
+5. Block all production consumers/webhooks/payments; enable secret-free auditing/logging.
 
-### Phần D — Kiểm chứng nghiệp vụ
+### Part D — Business Validation
 
-Chạy các phép thử:
+Run checks:
 
-- Lấy chi tiết đơn hàng trước mốc restore, trả về đúng thông tin.
-- Kiểm tra tất cả object attachment thuộc mẫu kiểm thử có thể tải, size và checksum đúng.
-- Đảm bảo các bản ghi/item không mồ côi, số tổng tiền phù hợp.
-- Kiểm tra credential ứng dụng được phép đọc RDS/OSS test, principal trái quyền bị từ chối.
-- Xác minh `/actuator/health/readiness` hoặc endpoint health tương ứng báo Ready và API nghiệp vụ xử lý được request test.
-- Ghi thời gian phục hồi **sau khi** business tests PASS.
+- Fetch order details prior to the restore point and confirm accurate fields.
+- Verify all sample attachments download with matching sizes and checksums.
+- Confirm zero orphan items/records and accurate totals.
+- Verify app credentials can read test RDS/OSS while unauthorized principals are denied.
+- Verify `/actuator/health/readiness` or health endpoint reports Ready and business APIs handle test requests.
+- Record recovery time **after** business tests PASS.
 
-### Phần E — Kết luận và dọn tài nguyên
+### Part E — Conclusion and Resource Cleanup
 
-Tính RPO thực đo từ transaction cuối đã bảo toàn tới điểm tổn thất, tính RTO từ `T0` tới `T6/T7` theo scope. Nếu fail, không sửa metadata để hợp thức hóa kết quả; ghi lỗi, chọn phương án khắc phục có review và lên lịch test lại. Dọn clone RDS, ECS/disk, OSS objects, pod và secret test, sau đó xác nhận chi phí đã dừng phát sinh từ compute thử nghiệm.
+Compute measured RPO from the last preserved transaction to the loss point, and RTO from `T0` to `T6/T7` per scope. On failure, never alter metadata to force a pass; log defects, plan reviewed fixes, and schedule a retest. Delete cloned RDS, ECS/disks, lab OSS objects, pods, and test secrets, then confirm billing for test compute stopped.
 
-## 14. Tối ưu chi phí và bảo mật khi diễn tập
+## 14. Cost and Security Optimization During Drills
 
-| Vấn đề | Biện pháp |
+| Issue | Mitigation |
 | --- | --- |
-| Restore RDS tốn compute/storage | Chọn pay-as-you-go/lab instance phù hợp, giới hạn thời gian sống và dọn sau sign-off |
-| Cloud disk/snapshot tăng chi phí | Theo dõi snapshot retention, clone disk và image; không để disk test không dùng |
-| OSS versioning/CRR tăng dữ liệu lưu | Quản lý lifecycle/retention có review, tính phí từng version và traffic replication |
-| Backup/log được giữ quá lâu | Tách dữ liệu audit bắt buộc với logs vận hành, chọn retention theo chính sách |
-| IAM quá rộng để “restore cho nhanh” | Dùng RAM role riêng cho drill, quyền tạm/thời hạn rõ, audit mọi thay đổi |
-| KMS key không sẵn ở DR site | Xác minh khả năng giải mã/khả năng dùng key tại đích trước khi xảy ra sự cố |
-| Dữ liệu thật lọt sang lab | Masking, network isolation, deny public endpoints, kiểm soát người có quyền truy cập |
-| Bài diễn tập làm gián đoạn production | Chọn **restore sang tài nguyên mới**, tách VPC/account nếu phù hợp và có guardrail |
+| RDS restores incur compute/storage | Choose pay-as-you-go/lab sizing, limit lifespan, clean up after sign-off |
+| Cloud disks/snapshots inflate costs | Monitor snapshot retention, cloned disks, and images; delete unused test disks |
+| OSS versioning/CRR adds storage | Manage lifecycle/retention with review; budget per-version and replication traffic costs |
+| Backups/logs retained too long | Separate mandatory audit records from operational logs; tune retention per policy |
+| Overly broad IAM "for fast restores" | Use dedicated drill RAM roles, explicit short TTLs, audit all changes |
+| KMS keys unavailable at DR site | Verify key availability/decrypt rights at target before incidents occur |
+| Real data leaks into lab | Enforce masking, network isolation, deny public endpoints, restrict human access |
+| Drills disrupt production | Always **restore to new resources**; separate VPCs/accounts where suitable with guardrails |
 
-**Giá/khả năng hỗ trợ thay đổi theo region, edition, loại disk và billing mode**. Không mặc định rằng restore job miễn phí đồng nghĩa **instance RDS mới, ECS disk, network egress, snapshot hay OSS clone** miễn phí. Cần lập ngân sách và tự động nhắc owner dọn tài nguyên.
+**Pricing and feature availability vary by region, edition, disk type, and billing mode.** Never assume a free restore job means **new RDS instances, ECS disks, network egress, snapshots, or OSS clones** are free. Set budgets and automate cleanup reminders for owners.
 
-## 15. Các lỗi thường gặp và cách xử lý
+## 15. Common Issues and Troubleshooting
 
-| Triệu chứng | Khả năng nguyên nhân | Bước điều tra |
+| Symptom | Likely Cause | Investigation Step |
 | --- | --- | --- |
-| Backup báo Success nhưng file thiếu | Scope backup không gồm path/volume mới | So inventory và danh sách backup |
-| Không restore được RDS đúng thời điểm | Thiếu full backup phù hợp, log backup tắt/hết retention | Xem recovery time range và backup logs |
-| Hash mismatch sau restore | Bản backup khác mốc, truyền lỗi, manifest sai, dữ liệu bị sửa | Kiểm tra source/target version và trusted manifest |
-| ECS disk restore mount không được | Filesystem/partition/RAID không phù hợp hoặc snapshot chỉ crash-consistent | Clone lại, kiểm tra group/app-consistency, đọc-only forensic |
-| RDS table mở được nhưng dữ liệu nghiệp vụ sai | Snapshot/DB và OSS ở mốc khác, event thiếu/trùng | Đối soát transaction, object/version, outbox/queue |
-| Không đọc được OSS restore | RAM/OSS policy, KMS Decrypt, bucket/prefix sai | Kiểm tra role, key access, endpoint và version ID |
-| App không chạy dù DB đã restore | Config/secret/DNS/ACR/namespace thiếu hoặc image không tương thích | Kiểm tra IaC revision, GitOps, readiness và logs |
-| RTO thực tế vượt mục tiêu | Chờ quota, tạo network, restore chậm, hành động thủ công | Timeline từng pha, chuẩn bị DR foundation/capacity |
-| Region backup đích không dùng được | Cross-region backup chưa bật hoặc bản sao chưa sẵn | Kiểm tra bản sao tại đích và thử cross-region riêng |
-| Drill gây side effect thật | Worker/webhook/payment endpoint production chưa cô lập | Dừng ngay luồng test, audit tác động, sửa runbook |
-| Hết tiền sau khi drill xong | Clone RDS/ECS/OSS và snapshot vẫn tồn tại | Kiểm kê theo tag/ID và dọn với approval |
-| Restore một bản backup đã nhiễm lỗi | Chọn bản mới nhất chứ không phải mốc sạch | Xác định thời điểm bắt đầu lỗi, chọn backup cũ hơn và kiểm chứng |
+| Backup says Success, files missing | Scope excludes newly added paths/volumes | Reconcile inventory vs. backup scope |
+| Cannot restore RDS to exact time | Missing matching full backup, log backup off/expired | Check recovery time range and backup logs |
+| Hash mismatch after restore | Wrong backup timestamp, transfer corruption, stale manifest, tampered data | Check source/target versions and trusted manifest |
+| Restored ECS disk fails to mount | Incompatible filesystem/partition/RAID or crash-consistent snapshot | Clone again, check group/app-consistency, read-only forensics |
+| RDS table opens, business data wrong | DB/OSS at mismatched points, missing/replayed events | Reconcile transactions, objects/versions, outbox/queues |
+| Cannot read restored OSS | Wrong RAM/OSS policy, KMS Decrypt, or bucket/prefix | Check roles, key access, endpoints, version IDs |
+| App fails despite restored DB | Missing config/secrets/DNS/ACR/namespace or incompatible image | Inspect IaC revision, GitOps, readiness, logs |
+| Actual RTO misses target | Quota waits, network build, slow restore, manual steps | Time each phase; pre-build DR foundations/capacity |
+| Target DR region backups unusable | Cross-region backup off or copies not ready | Inspect destination copies and run separate cross-region tests |
+| Drill causes live side effects | Production workers/webhooks/payments unisolated | Halt test flow immediately, audit impact, fix runbook |
+| Ongoing charges post-drill | Uncleaned RDS/ECS/OSS clones and snapshots | Inventory by tags/IDs and clean up with approval |
+| Restored infected backup | Picked latest backup instead of clean point | Pinpoint fault onset, choose older backup, verify |
 
-## 16. Sai lầm thiết kế cần tránh
+## 16. Design Mistakes to Avoid
 
-1. **Thấy backup job xanh là tuyên bố có thể phục hồi:** thiếu xác minh restore và tính đúng nghiệp vụ.
-2. **Không diễn tập vì sợ chạm production:** có thể restore/clone vào môi trường độc lập với dữ liệu lab và guardrail.
-3. **Nhầm HA/replication với backup:** delete/corruption có thể lan sang replica.
-4. **Snapshot disk là nhất quán với database mặc định:** snapshot thường crash-consistent, có thể thiếu dữ liệu chỉ trong RAM.
-5. **Rollback disk production để thử:** có thể làm mất dữ liệu mới và gián đoạn hệ thống.
-6. **RPO = lịch backup:** RPO thực tế phụ thuộc lần backup/log cuối còn phục hồi được và checkpoint nghiệp vụ.
-7. **RTO = thời gian restore job:** còn network, application, permissions, cutover và verification.
-8. **So checksum với manifest vừa tạo từ bản restore:** không chứng minh bản restore khớp dữ liệu gốc.
-9. **Dùng ETag OSS như MD5 tuyệt đối:** multipart và các trường hợp khác làm giá trị không tương đương.
-10. **Không backup đường đi tới hệ thống:** thiếu IaC, ACR image, secret, RAM role hoặc KMS key.
-11. **Khôi phục DB nhưng không đối soát OSS/queue:** giao dịch có thể thiếu file hoặc xử lý trùng.
-12. **Mở access public cho RDS restore để test nhanh:** vi phạm isolation và gia tăng nguy cơ rò rỉ.
-13. **Giữ tất cả bản sao trong cùng một failure domain:** thiếu phương án account/region disaster.
-14. **Không dọn tài nguyên diễn tập:** compute/storage và network tiếp tục tính phí.
-15. **Không chuyển lỗi thành action item có owner:** lần diễn tập sau vẫn lặp lại sự cố.
+1. **Seeing green backup jobs and claiming recoverability:** lacks restore verification and business correctness checks.
+2. **Skipping drills out of fear of production impact:** restore/clone into isolated environments using lab data and guardrails.
+3. **Confusing HA/replication with backups:** deletes/corruption propagate to replicas.
+4. **Assuming disk snapshots are DB-consistent by default:** snapshots are typically crash-consistent and miss memory buffers.
+5. **Rolling back production disks just to test:** risks losing live data and causing outages.
+6. **Equating RPO with backup schedule:** actual RPO depends on the last restorable backup/log and business checkpoints.
+7. **Equating RTO with restore job duration:** omits networking, apps, permissions, cutover, and verification.
+8. **Comparing checksums against a manifest generated from the restored copy:** proves nothing against original data.
+9. **Treating OSS ETag as absolute MD5:** multipart uploads and other behaviors break that equivalence.
+10. **Failing to back up the path to the system:** missing IaC, ACR images, secrets, RAM roles, or KMS keys.
+11. **Restoring DB without reconciling OSS/queues:** transactions lack files or duplicate side effects.
+12. **Exposing restored RDS publicly for test convenience:** breaks isolation and risks leaks.
+13. **Keeping all copies in one failure domain:** leaves no plan for account/region disasters.
+14. **Leaving drill resources uncleaned:** compute, storage, and networking keep billing.
+15. **Not turning failures into owned action items:** future drills repeat the same breaks.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. Vì sao một backup job báo `Succeeded` vẫn không bảo đảm ứng dụng phục hồi được?
-2. Điểm khác nhau giữa snapshot, replication, HA và backup trong trường hợp xóa nhầm dữ liệu là gì?
-3. Với incident 14:00Z, bản phục hồi giữ được tới 13:55Z và giao dịch cuối 13:59Z, tổn thất theo thời gian ước bao nhiêu? Điều gì cần kiểm chứng thêm?
-4. Tại sao RTO phải đo tới khi business API phục vụ được, không chỉ tới khi RDS restore job hoàn tất?
-5. Một ECS snapshot chỉ crash-consistent ảnh hưởng gì đến ứng dụng database có nhiều volume?
-6. Khi nào nên dùng snapshot-consistent group hoặc application-consistent backup?
-7. Làm sao xác nhận checksum của object restore thực sự khớp bản gốc đáng tin?
-8. Vì sao CRC64 có thể phát hiện lỗi truyền mà không bảo đảm chống giả mạo chủ đích?
-9. RDS MySQL muốn PITR cần những loại backup nào? Nếu log backup hết retention thì sao?
-10. Làm thế nào tránh DB khôi phục trỏ tới OSS object không tồn tại hoặc object đã bị ghi đè?
-11. Vì sao restore cả RDS và ứng dụng ACK nhưng thiếu KMS key/role vẫn có thể khiến DR thất bại?
-12. Nên thiết kế drill xuyên region/account như thế nào để không ảnh hưởng production và vẫn chứng minh được khả năng phục hồi?
-13. Khi một lần diễn tập chỉ kiểm tra file restore mà chưa chạy application, báo cáo có nên ghi “RTO toàn hệ thống PASS” không?
-14. Những khoản chi phí nào phát sinh trong restore drill dù không phục vụ traffic khách hàng?
-15. Sau khi một drill phát hiện thiếu quyền đọc backup, action item như thế nào mới có thể nghiệm thu?
+1. Why does a backup job reporting `Succeeded` not guarantee an application can recover?
+2. How do snapshots, replication, HA, and backups differ under accidental data deletion?
+3. Incident at 14:00Z, restored backup preserves up to 13:55Z, last transaction at 13:59Z: what is the estimated time loss, and what else needs checking?
+4. Why must RTO measure until business APIs serve requests, not merely when the RDS restore job finishes?
+5. How does a crash-consistent-only ECS snapshot affect a multi-volume database app?
+6. When should you use snapshot-consistent groups or application-consistent backups?
+7. How do you prove a restored object's checksum genuinely matches the trusted original?
+8. Why does CRC64 detect transmission corruption without stopping intentional tampering?
+9. Which backup types does RDS MySQL need for PITR? What happens if log backups expire?
+10. How do you prevent a restored DB from pointing to missing or overwritten OSS objects?
+11. Why can restoring both RDS and ACK apps still fail DR if KMS keys/roles are missing?
+12. How should cross-region/cross-account drills be structured to prove recoverability without touching production?
+13. If a drill tested only file restoration without starting the app, should the report state "System-wide RTO PASS"?
+14. What costs accrue during a restore drill even when serving zero customer traffic?
+15. After a drill exposes missing backup read permissions, what makes an action item acceptable to close?
 
-## 18. Tài liệu tham khảo chính thức
+## 18. Official References
 
-- [Alibaba Cloud ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview): snapshot, retention và cách dùng trong phục hồi.
-- [Alibaba Cloud ECS — Manually create a single snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot): crash-consistency và tình huống cần application-consistency.
-- [Alibaba Cloud ECS — Roll back a disk with a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/roll-back-a-disk-by-using-a-snapshot): điều kiện rollback và rủi ro mất dữ liệu sau thời điểm snapshot.
-- [Alibaba Cloud Cloud Backup — Restore a disk](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/restore-a-disk): phân biệt clone disk và rollback original disk.
-- [Alibaba Cloud Cloud Backup — Back up an ECS instance](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances): điều kiện backup và mô hình snapshot của ECS.
-- [Alibaba Cloud RDS for MySQL — Restore full data](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance): restore sang instance mới, backup set và PITR.
-- [Alibaba Cloud RDS for MySQL — Log backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-log-backup-feature): binlog, retention và điều kiện phục hồi theo thời gian.
-- [Alibaba Cloud OSS — Check CRC-64 data transmission integrity](https://www.alibabacloud.com/help/en/oss/user-guide/check-data-transmission-integrity-by-using-crc-64): CRC64 và giới hạn sử dụng.
-- [Alibaba Cloud OSS — Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview): versioning và replication.
-- [Alibaba Cloud OSS — Object-level retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/object-level-retention-policy-object-worm): điều kiện và giới hạn của ObjectWorm.
-- [Alibaba Cloud ACK](https://www.alibabacloud.com/help/en/ack/): quản trị workload, state và môi trường Kubernetes.
-- [Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/): quyền truy cập và credential phục vụ khôi phục.
+- [Alibaba Cloud ECS — Snapshot overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-overview): snapshots, retention, and recovery usage.
+- [Alibaba Cloud ECS — Manually create a single snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/create-a-snapshot): crash consistency and cases requiring application consistency.
+- [Alibaba Cloud ECS — Roll back a disk with a snapshot](https://www.alibabacloud.com/help/en/ecs/user-guide/roll-back-a-disk-by-using-a-snapshot): rollback conditions and risk of losing post-snapshot data.
+- [Alibaba Cloud Cloud Backup — Restore a disk](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/restore-a-disk): cloning a disk vs. rolling back the original disk.
+- [Alibaba Cloud Cloud Backup — Back up an ECS instance](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances): backup prerequisites and ECS snapshot model.
+- [Alibaba Cloud RDS for MySQL — Restore full data](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/restore-full-data-of-an-apsaradb-rds-for-mysql-instance): restoring to a new instance, backup sets, and PITR.
+- [Alibaba Cloud RDS for MySQL — Log backup](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-log-backup-feature): binlogs, retention, and point-in-time recovery conditions.
+- [Alibaba Cloud OSS — Check CRC-64 data transmission integrity](https://www.alibabacloud.com/help/en/oss/user-guide/check-data-transmission-integrity-by-using-crc-64): CRC64 and usage limits.
+- [Alibaba Cloud OSS — Data protection overview](https://www.alibabacloud.com/help/en/oss/user-guide/data-protection-overview): versioning and replication.
+- [Alibaba Cloud OSS — Object-level retention policy](https://www.alibabacloud.com/help/en/oss/user-guide/object-level-retention-policy-object-worm): ObjectWorm prerequisites and constraints.
+- [Alibaba Cloud ACK](https://www.alibabacloud.com/help/en/ack/): Kubernetes workloads, state, and environment management.
+- [Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/): recovery access permissions and credentials.
 
-**Điểm cần ghi nhớ:** mục tiêu của backup không phải tạo ra nhiều bản sao mà là **khôi phục đúng dữ liệu và đúng dịch vụ trong giới hạn RPO/RTO**. Trên Alibaba Cloud, phải xác minh job và backup catalog, checksum/consistency, khả năng restore ECS/RDS/OSS, quyền RAM/KMS và ứng dụng ACK; diễn tập trong môi trường cô lập, ghi bằng chứng khách quan, đo thời gian từ góc nhìn nghiệp vụ và khắc phục ngay những điểm thất bại được phát hiện.
+**Key takeaway:** the goal of backups is not stockpiling copies, but **restoring accurate data and services within RPO/RTO bounds**. On Alibaba Cloud, verify jobs and catalogs, checksums/consistency, ECS/RDS/OSS restores, RAM/KMS rights, and ACK apps; rehearse in isolated environments, capture objective evidence, time from the business perspective, and fix every discovered failure immediately.

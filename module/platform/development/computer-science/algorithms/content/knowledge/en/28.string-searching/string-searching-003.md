@@ -1,112 +1,112 @@
-# Hàm tiền tố và thuật toán KMP
+# Prefix Function and the KMP Algorithm
 
-## 1. Bài toán tìm kiếm chuỗi và ý tưởng cốt lõi
+## 1. The String-Searching Problem and Core Idea
 
-Cho một **chuỗi văn bản** `T` dài `n` và một **chuỗi mẫu** (*pattern*) `P` dài `m`. Ta cần tìm mọi vị trí `s` sao cho:
+Given a **text string** `T` of length `n` and a **pattern string** `P` of length `m`, we need to find every position `s` such that:
 
 \[
 T[s..s+m-1]=P[0..m-1].
 \]
 
-Ví dụ:
+Example:
 
 ```text
 T = "bananana"
 P = "ana"
 
-Các vị trí xuất hiện theo chỉ số bắt đầu từ 0: 1, 3, 5.
+Occurrence positions (0-based): 1, 3, 5.
 ```
 
-Những lần xuất hiện **có thể chồng lấn** nhau. Trong ví dụ trên, hai lần xuất hiện `ana` tại `1` và `3` cùng dùng một số ký tự của văn bản.
+Occurrences **can overlap** one another. In the example above, the two occurrences of `ana` at `1` and `3` share characters of the text.
 
-Cách trực tiếp thử mọi điểm bắt đầu rồi so từng ký tự có thời gian **`O(nm)` trong trường hợp xấu**. Đặc biệt với văn bản và mẫu có rất nhiều ký tự giống nhau, phép so sánh có thể lặp lại nhiều lần sau khi vừa gần khớp hết mẫu.
+The direct approach of trying every start position and comparing character by character takes **`O(nm)` time in the worst case**. Especially when the text and pattern contain many identical characters, comparisons can repeat many times right after nearly matching the entire pattern.
 
-**KMP (Knuth–Morris–Pratt)** cải thiện điều này bằng một kiến thức quan trọng về **chính chuỗi mẫu**: phần đầu nào của mẫu cũng đồng thời là phần cuối của đoạn đã khớp. Kiến thức đó được lưu trong **hàm tiền tố `pi[]` (prefix function)**.
+**KMP (Knuth–Morris–Pratt)** improves this using an important piece of knowledge about the **pattern itself**: which beginning part of the pattern is also the ending part of the segment already matched. That knowledge is stored in the **prefix function `pi[]`**.
 
-Nhờ hàm tiền tố, khi so sánh không khớp, KMP **không cần lùi chỉ số của văn bản**. Nó chỉ đổi độ dài phần tiền tố của mẫu đang khớp, giữ lại thông tin chắc chắn vẫn đúng. Kết quả:
+Thanks to the prefix function, when a comparison fails, KMP **never moves the text index backward**. It only changes the length of the currently matched pattern prefix, retaining information guaranteed to still hold. Result:
 
 \[
-\boxed{\text{Tiền xử lý mẫu }O(m),\quad
-\text{tìm kiếm }O(n),\quad
-\text{tổng }O(n+m).}
+\boxed{\text{Pattern preprocessing }O(m),\quad
+\text{searching }O(n),\quad
+\text{total }O(n+m).}
 \]
 
-Bài học giải thích định nghĩa border và hàm tiền tố, công thức `pi[j-1]`, chứng minh thời gian tuyến tính, cách dùng KMP để tìm tất cả lần xuất hiện kể cả chồng lấn, các trường hợp mẫu rỗng và Unicode, tìm kiếm theo luồng nhiều khối (*streaming*), chương trình **Java 17+ chạy độc lập**, các lỗi thường gặp và kiểm thử bằng phương pháp độc lập.
+This lesson explains the definition of borders and the prefix function, the `pi[j-1]` formula, the linear-time proof, how KMP finds all occurrences including overlaps, empty-pattern and Unicode cases, multi-chunk **streaming** search, a **standalone Java 17+ program**, common mistakes, and testing via independent oracles.
 
-## 2. Tiền tố, hậu tố và border
+## 2. Prefixes, Suffixes, and Borders
 
-Với chuỗi `S` dài `L`:
+For a string `S` of length `L`:
 
-- **Tiền tố (prefix)** độ dài `k` là `S[0..k-1]`.
-- **Hậu tố (suffix)** độ dài `k` là `S[L-k..L-1]`.
-- **Tiền tố thực sự (proper prefix)** có độ dài **nhỏ hơn `L`**; tức không phải cả chuỗi.
-- **Hậu tố thực sự (proper suffix)** tương tự, không được là cả chuỗi.
-- **Border** là một chuỗi vừa là **tiền tố thực sự**, vừa là **hậu tố thực sự** của `S`.
+- A **prefix** of length `k` is `S[0..k-1]`.
+- A **suffix** of length `k` is `S[L-k..L-1]`.
+- A **proper prefix** has length **strictly less than `L`**; that is, not the whole string.
+- A **proper suffix** is defined analogously; it cannot be the whole string.
+- A **border** is a string that is both a **proper prefix** and a **proper suffix** of `S`.
 
-Border có thể dài `0` (chuỗi rỗng), nhưng **không** được dài bằng toàn bộ `S`.
+A border can have length `0` (the empty string), but **cannot** be as long as the whole string `S`.
 
-### 2.1. Ví dụ border
+### 2.1. Border Example
 
 ```text
 S = "ababa"
 
-Prefix dài 1: "a"
-Prefix dài 2: "ab"
-Prefix dài 3: "aba"
-Prefix dài 4: "abab"
+Prefix of length 1: "a"
+Prefix of length 2: "ab"
+Prefix of length 3: "aba"
+Prefix of length 4: "abab"
 
-Suffix dài 1: "a"
-Suffix dài 2: "ba"
-Suffix dài 3: "aba"
-Suffix dài 4: "baba"
+Suffix of length 1: "a"
+Suffix of length 2: "ba"
+Suffix of length 3: "aba"
+Suffix of length 4: "baba"
 
-Các border không rỗng: "a", "aba".
-Border dài nhất: "aba", độ dài 3.
+Non-empty borders: "a", "aba".
+Longest border: "aba", length 3.
 ```
 
-Do đó, nếu xét toàn bộ `ababa`, border dài nhất có độ dài `3`, không phải `5`.
+Hence, considering the whole `ababa`, the longest border has length `3`, not `5`.
 
-### 2.2. Vì sao border giúp khi so sánh thất bại?
+### 2.2. Why Does a Border Help When a Comparison Fails?
 
-Giả sử khi tìm kiếm, ta đã khớp `j` ký tự đầu tiên của `P` với hậu tố vừa đọc của văn bản:
+Suppose during search we have matched the first `j` characters of `P` with the just-read suffix of the text:
 
 \[
 T[i-j..i-1]=P[0..j-1].
 \]
 
-Khi ký tự tiếp theo `T[i]` không bằng `P[j]`, phần dài `j` vừa khớp không thể tiếp tục. Nhưng một **hậu tố** của đoạn vừa khớp có thể đồng thời là một **tiền tố ngắn hơn** của `P`.
+When the next character `T[i]` does not equal `P[j]`, the matched segment of length `j` cannot be extended. However, a **suffix** of the just-matched segment can simultaneously be a **shorter prefix** of `P`.
 
-Nếu `k` là độ dài border dài nhất của `P[0..j-1]`, ta có:
+If `k` is the length of the longest border of `P[0..j-1]`, we have:
 
 \[
 P[0..k-1]=P[j-k..j-1].
 \]
 
-Vì đoạn dài `j` vừa khớp với văn bản, hậu tố dài `k` của nó cũng khớp với tiền tố dài `k` của mẫu. Vậy ta có thể đặt:
+Because the segment of length `j` matched the text, its suffix of length `k` also matches the pattern's prefix of length `k`. Thus we can set:
 
 \[
 j\gets k
 \]
 
-mà không cần đọc lại các ký tự đã duyệt trong văn bản.
+without re-reading already scanned text characters.
 
-Hàm tiền tố cho chính giá trị `k` này bằng:
+The prefix function gives this exact value `k` as:
 
 \[
 \boxed{k=pi[j-1].}
 \]
 
-**Cần nhớ:** `j` là **số ký tự mẫu đang khớp**, không phải chỉ số ký tự cuối. Do đó phải truy cập `pi[j-1]`, không phải `pi[j]`.
+**Remember:** `j` is the **number of matched pattern characters**, not the index of the last character. Therefore we must access `pi[j-1]`, not `pi[j]`.
 
-## 3. Định nghĩa hàm tiền tố pi[]
+## 3. Definition of the Prefix Function `pi[]`
 
-Cho mẫu `P` dài `m`. Với mỗi vị trí `i`, `pi[i]` là **độ dài border dài nhất** của đoạn:
+Given pattern `P` of length `m`. For each position `i`, `pi[i]` is the **length of the longest border** of the prefix:
 
 \[
 P[0..i].
 \]
 
-Nói chính xác:
+Formally:
 
 \[
 \boxed{
@@ -117,31 +117,31 @@ P[0..k-1]=P[i-k+1..i]
 }
 \]
 
-Nếu không tồn tại border không rỗng, `pi[i]=0`.
+If no non-empty border exists, `pi[i]=0`.
 
-Các tính chất cơ bản:
+Basic properties:
 
-1. `pi[0]=0`: đoạn dài `1` không có border không rỗng.
-2. `0\le pi[i]\le i`: border luôn **ngắn hơn** đoạn dài `i+1`.
-3. `pi[i]` chỉ phụ thuộc vào ký tự `P[0..i]`.
-4. Các border có độ dài dương của `P[0..i]` có thể được truy theo một chuỗi **failure links**:
-   `pi[i]`, `pi[pi[i]-1]`, ... cho tới `0`.
+1. `pi[0]=0`: a length-`1` segment has no non-empty border.
+2. `0\le pi[i]\le i`: a border is always **strictly shorter** than the segment of length `i+1`.
+3. `pi[i]` depends only on characters `P[0..i]`.
+4. All positive-length borders of `P[0..i]` can be traversed via a chain of **failure links**:
+   `pi[i]`, `pi[pi[i]-1]`, ... down to `0`.
 
-### 3.1. Ví dụ kinh điển: P = "ababaca"
+### 3.1. Classic Example: P = "ababaca"
 
-Chỉ số mẫu bắt đầu từ `0`:
+Pattern indices start at `0`:
 
-| `i` | `P[i]` | `P[0..i]` | Border dài nhất | `pi[i]` |
+| `i` | `P[i]` | `P[0..i]` | Longest border | `pi[i]` |
 |---:|:---:|---|---|---:|
-| 0 | a | a | rỗng | 0 |
-| 1 | b | ab | rỗng | 0 |
+| 0 | a | a | empty | 0 |
+| 1 | b | ab | empty | 0 |
 | 2 | a | aba | a | 1 |
 | 3 | b | abab | ab | 2 |
 | 4 | a | ababa | aba | 3 |
-| 5 | c | ababac | rỗng | 0 |
+| 5 | c | ababac | empty | 0 |
 | 6 | a | ababaca | a | 1 |
 
-Kết quả:
+Result:
 
 ```text
 P  = a b a b a c a
@@ -149,13 +149,13 @@ i  = 0 1 2 3 4 5 6
 pi = 0 0 1 2 3 0 1
 ```
 
-Hoặc ở dạng mảng:
+Or in array form:
 
 \[
 \boxed{pi=[0,0,1,2,3,0,1].}
 \]
 
-### 3.2. Ví dụ ký tự lặp
+### 3.2. Repeated-Character Example
 
 ```text
 P = "aaaa"
@@ -164,50 +164,50 @@ i  = 0 1 2 3
 pi = 0 1 2 3
 ```
 
-Với đoạn `aaaa`, tiền tố và hậu tố dài nhất đều là `aaa`, nên `pi[3]=3`.
+For `aaaa`, the longest prefix and suffix are both `aaa`, so `pi[3]=3`.
 
-Trường hợp lặp ký tự quan trọng vì nó tạo nhiều border và là một trong những mẫu có thể khiến tìm kiếm trực tiếp lặp lại rất nhiều phép so sánh.
+Repeated-character patterns are important because they produce long borders and are among the inputs that make direct search repeat many comparisons.
 
-### 3.3. Ví dụ có nhiều lần lùi
+### 3.3. Multi-Fallback Example
 
 ```text
 P  = "aabaaab"
 pi = [0, 1, 0, 1, 2, 2, 3]
 ```
 
-Đoạn đầu `aa` có border `a`. Ở một số vị trí, border dài nhất thất bại nhưng border ngắn hơn vẫn còn khả năng; vì thế **không được luôn đưa j về 0 ngay khi có một lần so sánh không bằng nhau**.
+The leading `aa` has border `a`. At some positions, the longest border fails to extend while a shorter border still can; thus **you must not jump `j` straight to `0` on a single mismatch**.
 
-## 4. Cách tính pi[] trong thời gian tuyến tính
+## 4. Computing `pi[]` in Linear Time
 
-Ý tưởng: đã biết `pi[0..i-1]`, muốn tính `pi[i]`.
+Idea: given `pi[0..i-1]`, we want to compute `pi[i]`.
 
-Đặt:
+Set:
 
 \[
 j=pi[i-1].
 \]
 
-`j` là độ dài border dài nhất của đoạn kết thúc ở `i-1`. Ta thử mở rộng border đó bằng ký tự mới `P[i]`.
+`j` is the longest border length of the segment ending at `i-1`. Try extending that border with the new character `P[i]`.
 
-Nếu:
+If:
 
 \[
 P[i]=P[j],
 \]
 
-thì border dài thêm một ký tự:
+the border grows by one character:
 
 \[
 j\gets j+1.
 \]
 
-Nếu không bằng nhau, border dài `j` không thể mở rộng. Ta thử border thực sự ngắn hơn tiếp theo:
+If they are unequal, the border of length `j` cannot be extended. Try the next shorter valid border:
 
 \[
 j\gets pi[j-1],
 \]
 
-và lặp cho đến khi có thể mở rộng hoặc `j=0`.
+and repeat until extension succeeds or `j=0`.
 
 Pseudocode:
 
@@ -226,43 +226,43 @@ for i = 1 .. m-1:
     pi[i] = j
 ```
 
-Với mẫu rỗng `m=0`, hàm tiền tố trả mảng rỗng, vòng lặp không chạy; code mẫu xử lý riêng trường hợp này một cách tự nhiên.
+For an empty pattern `m=0`, the prefix function returns an empty array and the loop does not run; the sample code handles this case naturally.
 
-### 4.1. Tại sao bắt đầu từ pi[i-1]?
+### 4.1. Why Start from `pi[i-1]`?
 
-Giả sử đoạn `P[0..i-1]` có border dài nhất `j`. Muốn có border của đoạn mới `P[0..i]` dài `k>0`, hai phần dài `k-1` trước ký tự cuối phải là border của đoạn cũ.
+Suppose `P[0..i-1]` has longest border `j`. For the new segment `P[0..i]` to have a border of length `k>0`, the two length-`k-1` parts before the last character must form a border of the previous segment.
 
-Vì vậy, các ứng viên `k` chỉ có thể đến từ những border của đoạn cũ rồi **tăng thêm một ký tự**. Độ dài border dài nhất cũ `pi[i-1]` là ứng viên lớn nhất hợp lý để thử trước.
+Therefore, candidate lengths `k` can only come from borders of the previous segment **extended by one character**. The previous longest border length `pi[i-1]` is the largest valid candidate to try first.
 
-### 4.2. Tại sao khi thất bại lại về pi[j-1]?
+### 4.2. Why Fall Back to `pi[j-1]` on Failure?
 
-Ta đang thử border độ dài `j` của đoạn cũ. Nếu ký tự mới không thể mở rộng border này, một border ngắn hơn `k<j` vẫn có thể mở rộng.
+We are testing the border of length `j` of the previous segment. If the new character cannot extend this border, a shorter border `k<j` might still extend.
 
-Vì bản thân đoạn dài `j` đang là **tiền tố của mẫu**, mọi border ngắn hơn phù hợp với đoạn cũ phải nằm trong chuỗi border của `P[0..j-1]`. Border dài nhất ngắn hơn `j` chính là:
+Because the length-`j` segment itself is a **prefix of the pattern**, any shorter border matching the previous segment must lie in the border chain of `P[0..j-1]`. The longest border strictly shorter than `j` is:
 
 \[
 pi[j-1].
 \]
 
-Đó là **lựa chọn ngắn hơn lớn nhất chưa loại**. Nếu nó cũng thất bại, tiếp tục:
+That is the **largest shorter option not yet ruled out**. If it also fails, continue:
 
 \[
 j\gets pi[j-1]
 \]
 
-trên giá trị `j` mới.
+on the new value of `j`.
 
-Không cần so từ đầu mọi độ dài `j-1,j-2,\ldots`: rất nhiều độ dài chưa từng là border và chắc chắn không thể là ứng viên.
+We do not need to check every length `j-1,j-2,\ldots` from scratch: most lengths were never borders and cannot possibly be candidates.
 
-### 4.3. Truy vết vị trí i=5 của "ababaca"
+### 4.3. Tracing Position `i=5` of `"ababaca"`
 
-Trước khi đọc ký tự `c` tại `i=5`:
+Before reading character `c` at `i=5`:
 
 \[
 j=pi[4]=3.
 \]
 
-Thử:
+Try:
 
 ```text
 P[5] = 'c'
@@ -279,96 +279,96 @@ P[0] = 'a'     mismatch
 pi[5] = 0
 ```
 
-Đến `i=6`, `P[6]='a'` và `P[0]='a'`, nên `pi[6]=1`.
+At `i=6`, `P[6]='a'` and `P[0]='a'`, so `pi[6]=1`.
 
-### 4.4. Hai lỗi chỉ số đặc biệt nguy hiểm
+### 4.4. Two Particularly Dangerous Indexing Bugs
 
-Sai:
-
-```java
-j = pi[j];     // sai: j là độ dài, không phải vị trí cuối
-```
-
-Đúng:
+Wrong:
 
 ```java
-j = pi[j - 1]; // chỉ khi j > 0
+j = pi[j];     // wrong: j is a length, not the last index
 ```
 
-Sai khác:
+Right:
+
+```java
+j = pi[j - 1]; // only when j > 0
+```
+
+Another bug:
 
 ```java
 while (P.charAt(i) != P.charAt(j)) {
-    j = pi[j - 1]; // có thể truy cập pi[-1] nếu j==0
+    j = pi[j - 1]; // can access pi[-1] if j==0
 }
 ```
 
-Đúng: vòng `while` phải có điều kiện `j>0`. Sau khi thoát, mới so `P[i]` với `P[j]` để có thể tăng `j` lên `1` nếu ký tự đầu mẫu phù hợp.
+Correct: the `while` loop must include `j>0`. After exiting, compare `P[i]` with `P[j]` so `j` can increment to `1` if the pattern's first character matches.
 
-## 5. Chứng minh công thức pi[] và độ phức tạp O(m)
+## 5. Correctness Proof for `pi[]` and `O(m)` Complexity
 
-### 5.1. Tính đúng
+### 5.1. Correctness
 
-Giả sử các giá trị `pi[0..i-1]` đã đúng. Ta cần tìm border dài nhất của `P[0..i]`.
+Assume `pi[0..i-1]` are already correct. We need the longest border of `P[0..i]`.
 
-Một border dương độ dài `k` của đoạn mới phải thỏa:
+Any positive border of length `k` of the new segment must satisfy:
 
 \[
 P[0..k-2]=P[i-k+1..i-1],
 \]
 
-và:
+and:
 
 \[
 P[k-1]=P[i].
 \]
 
-Phần đầu là điều kiện `k-1` là border của đoạn cũ `P[0..i-1]`. Ta xem các border của đoạn cũ theo thứ tự giảm dần, bắt đầu `j=pi[i-1]` rồi đi qua các failure links `j=pi[j-1]`.
+The first condition means `k-1` is a border of the previous segment `P[0..i-1]`. We inspect the borders of the previous segment in descending order, starting at `j=pi[i-1]` and stepping along failure links `j=pi[j-1]`.
 
-Ứng viên đầu tiên có `P[i]=P[j]` cho border mới dài `j+1`, và do đang xét từ lớn xuống nhỏ, đó là border **dài nhất**. Nếu mọi ứng viên đều không mở rộng được, đáp án bằng `0`.
+The first candidate with `P[i]=P[j]` yields a new border of length `j+1`, and because we search from largest to smallest, it is the **longest** border. If no candidate can be extended, the answer is `0`.
 
-Điều này chứng minh phép tính `pi[i]` đúng theo quy nạp.
+This proves the `pi[i]` computation is correct by induction.
 
-### 5.2. Vì sao while lồng trong for vẫn O(m)?
+### 5.2. Why Is `while` Nested Inside `for` Still `O(m)`?
 
-Nhìn vào mã có `for` bên ngoài và `while` bên trong, có thể nhầm là `O(m^2)`. Nhưng biến `j` có hai kiểu thay đổi:
+Looking at a `for` loop with a nested `while`, one might mistake it for `O(m^2)`. However, variable `j` changes in only two ways:
 
-- Khi mở rộng thành công, `j` **tăng đúng 1**.
-- Khi thất bại, `j` được gán `pi[j-1]<j`, nên **giảm ít nhất 1**.
+- On a successful extension, `j` **increases by exactly 1**.
+- On a failure, `j` is assigned `pi[j-1]<j`, so it **decreases by at least 1**.
 
-Qua toàn bộ quá trình, số lần tăng đơn vị tối đa `m-1`. Giá trị `j` không âm, nên tổng lượng giảm không thể vượt tổng lượng đã tăng cộng một lượng hằng. Mỗi vòng while giảm `j` ít nhất `1`; do đó tổng số lần thực hiện while trên **mọi `i` cộng lại** là `O(m)`.
+Over the entire run, unit increments happen at most `m-1` times. Since `j` is non-negative, the total decrease cannot exceed the total increase plus a constant. Each `while` iteration decreases `j` by at least `1`; hence the total number of `while` iterations summed over **all `i`** is `O(m)`.
 
-Các phép còn lại mỗi vòng for là hằng số. Suy ra:
+The remaining operations per `for` iteration are constant time. Therefore:
 
 \[
-\boxed{\text{Tính prefix function: }O(m)\text{ thời gian và }O(m)\text{ bộ nhớ}.}
+\boxed{\text{Computing prefix function: }O(m)\text{ time and }O(m)\text{ space}.}
 \]
 
-Đây là phân tích **khấu hao (amortized analysis)**. Một lần tính `pi[i]` riêng lẻ có thể lùi qua nhiều border, nhưng toàn bộ dãy không lùi quá nhiều lần.
+This is **amortized analysis**. A single `pi[i]` computation may step back through multiple borders, but across the entire sequence it cannot step back too many times.
 
-## 6. KMP: dùng pi[] để tìm tất cả lần xuất hiện
+## 6. KMP: Using `pi[]` to Find All Occurrences
 
-Sau khi đã có `pi[]` của mẫu `P`, duyệt văn bản `T` từ trái sang phải **chỉ một lượt**.
+Once `pi[]` is built for pattern `P`, scan text `T` from left to right in **a single pass**.
 
-Đặt `j` là số ký tự đầu mẫu đã khớp với **hậu tố của phần văn bản vừa duyệt**. Với ký tự mới `c=T[i]`:
+Let `j` be the number of leading pattern characters currently matching a **suffix of the scanned portion of the text**. For the new character `c=T[i]`:
 
-1. Trong khi `j>0` và `c\ne P[j]`, đặt `j=pi[j-1]`.
-2. Nếu `c=P[j]`, tăng `j` thêm `1`.
-3. Nếu `j=m`, vừa phát hiện một lần xuất hiện của mẫu kết thúc tại `i`. Vị trí bắt đầu:
+1. While `j>0` and `c\ne P[j]`, set `j=pi[j-1]`.
+2. If `c=P[j]`, increment `j` by `1`.
+3. If `j=m`, an occurrence of the pattern ending at `i` has been found. Start position:
 
 \[
 \boxed{start=i-m+1.}
 \]
 
-4. Sau khi báo một lần khớp, **không đưa `j` về 0 một cách mù quáng**. Đặt:
+4. After reporting a match, **do not blindly reset `j` to 0**. Set:
 
 \[
 \boxed{j=pi[m-1]}
 \]
 
-để tiếp tục nhận ra những lần xuất hiện **chồng lấn**.
+to continue detecting **overlapping** occurrences.
 
-Pseudocode với `m>0`:
+Pseudocode for `m>0`:
 
 ```text
 pi = prefixFunction(P)
@@ -386,127 +386,127 @@ for i = 0 .. n-1:
         j = pi[m-1]
 ```
 
-**Tại sao không truy cập ngoài mảng khi `j==m`?** Vì sau khi phát hiện đủ `m` ký tự, mã đặt `j=pi[m-1]` **ngay trong cùng vòng lặp**, trước lần đọc ký tự văn bản tiếp theo. Do đó khi bước sang `i+1`, luôn có `0\le j<m`.
+**Why is there no out-of-bounds access when `j==m`?** Because after detecting all `m` characters, the code sets `j=pi[m-1]` **immediately inside the same iteration**, before reading the next text character. Thus entering `i+1`, `0\le j<m` always holds.
 
-### 6.1. Ví dụ T="ababa", P="aba"
+### 6.1. Example `T="ababa"`, `P="aba"`
 
-`P="aba"` có:
+`P="aba"` has:
 
 \[
 pi=[0,0,1].
 \]
 
-Duyệt:
+Scan:
 
-| `i` | `T[i]` | `j` sau xử lý | Sự kiện |
+| `i` | `T[i]` | `j` after step | Event |
 |---:|:---:|---:|---|
-| 0 | a | 1 | Khớp `a` |
-| 1 | b | 2 | Khớp `ab` |
-| 2 | a | 3 ⇒ 1 | Tìm tại `0`, quay về `pi[2]=1` |
-| 3 | b | 2 | Mở rộng hậu tố `ab` |
-| 4 | a | 3 ⇒ 1 | Tìm tại `2` |
+| 0 | a | 1 | Matched `a` |
+| 1 | b | 2 | Matched `ab` |
+| 2 | a | 3 ⇒ 1 | Found at `0`, fall back to `pi[2]=1` |
+| 3 | b | 2 | Extended suffix `ab` |
+| 4 | a | 3 ⇒ 1 | Found at `2` |
 
-Đáp án:
+Answer:
 
 ```text
 T = a b a b a
 P = a b a
-    a b a      (bắt đầu tại 2)
+    a b a      (starts at 2)
 
-Vị trí: [0, 2]
+Positions: [0, 2]
 ```
 
-Nếu sau lần khớp tại `0` ta gán `j=0`, có thể bỏ qua lần khớp tại `2` vì hai mẫu **chồng lấn một ký tự**.
+If after matching at `0` we set `j=0`, we would miss the match at `2` because the two occurrences **overlap by one character**.
 
-### 6.2. Ví dụ mẫu lặp
+### 6.2. Repeated-Pattern Example
 
 ```text
 T = "aaaaa"
 P = "aaa"
 pi = [0,1,2]
 
-Khớp tại: [0,1,2].
+Matches at: [0,1,2].
 ```
 
-Mỗi lần khớp đủ `m=3`, KMP đặt `j=pi[2]=2`, tức giữ lại hai ký tự `aa` làm tiền tố của lần khớp kế tiếp. Vì vậy tìm được ba vị trí liên tiếp.
+Each time all `m=3` characters match, KMP sets `j=pi[2]=2`, retaining two `aa` characters as the prefix of the next occurrence. Thus it finds all three consecutive positions.
 
-### 6.3. Ví dụ nhiều lần xuất hiện
+### 6.3. Multi-Occurrence Example
 
 ```text
 T = "bananana"
 P = "ana"
 
-Các vị trí: [1,3,5].
+Positions: [1,3,5].
 ```
 
-Không dùng `indexOf` với bước tăng `m` sau một lần khớp nếu yêu cầu **tất cả** vị trí, vì có thể bỏ những lần khớp chồng lấn.
+Do not use `indexOf` advancing by `m` after a match when **all** positions are required, because that can skip overlapping matches.
 
-### 6.4. Ví dụ gây nhiều lặp cho cách tìm trực tiếp
+### 6.4. Example Causing Heavy Repetition in Direct Search
 
 ```text
-T = "aaaaaaaaab"   (9 chữ 'a' rồi 'b')
-P = "aaaaab"       (5 chữ 'a' rồi 'b')
+T = "aaaaaaaaab"   (9 'a's then 'b')
+P = "aaaaab"       (5 'a's then 'b')
 
-Khớp tại vị trí: [4].
+Match at position: [4].
 ```
 
-Ở nhiều điểm bắt đầu trước `4`, cách tìm trực tiếp sẽ khớp hàng loạt chữ `a` rồi thất bại tại chữ `b` của mẫu. KMP dùng failure links để giữ lại lượng tiền tố vẫn hợp lệ, không phải đọc lại những chữ `a` trước đó trong văn bản.
+At several start positions before `4`, direct search matches runs of `a`s and then fails on the pattern's `b`. KMP uses failure links to retain the valid prefix length, never re-reading earlier `a`s in the text.
 
-## 7. Chứng minh KMP tìm đúng và chạy O(n+m)
+## 7. Proof of KMP Correctness and `O(n+m)` Runtime
 
-### 7.1. Bất biến khi duyệt T
+### 7.1. Invariant While Scanning `T`
 
-Trước khi xử lý `T[i]` (với `m>0`), biến `j` biểu diễn độ dài **tiền tố dài nhất của `P`** đồng thời là **hậu tố của phần văn bản `T[0..i-1]`**, sau khi đã phát hiện/ghi nhận các lần khớp hoàn chỉnh.
+Before processing `T[i]` (with `m>0`), `j` represents the length of the **longest prefix of `P`** that is also a **suffix of `T[0..i-1]`**, after any completed matches have been recorded.
 
-Khi `T[i]\ne P[j]`, tiền tố dài `j+1` không thể tiếp tục. Ta lần theo các border ngắn hơn của đoạn mẫu đã khớp bằng `j=pi[j-1]`. Mỗi lần lùi vẫn giữ hậu tố văn bản phù hợp với một tiền tố mẫu, không bỏ qua ứng viên có thể tạo khớp dài hơn.
+When `T[i]\ne P[j]`, the prefix of length `j+1` cannot continue. We step through shorter borders of the matched pattern prefix via `j=pi[j-1]`. Each fallback keeps a text suffix matching a pattern prefix, skipping no candidate that could produce a longer match.
 
-Khi gặp `T[i]=P[j]`, tăng `j` lên `1` tạo một tiền tố mới dài thêm một ký tự khớp với hậu tố văn bản.
+When `T[i]=P[j]`, incrementing `j` by `1` forms a new prefix one character longer matching the text suffix.
 
-Khi `j=m`, đúng `m` ký tự cuối của phần văn bản vừa duyệt khớp toàn bộ mẫu, nên vị trí bắt đầu là `i-m+1`. Gán `j=pi[m-1]` giữ border dài nhất, không bỏ qua những lần khớp tương lai có phần đầu nằm trong lần khớp vừa tìm được.
+When `j=m`, the last `m` characters just scanned match the whole pattern, so the start position is `i-m+1`. Assigning `j=pi[m-1]` preserves the longest border, missing no future matches whose beginning lies inside the just-found match.
 
-Vì mọi lựa chọn border có thể tiếp tục đều được xét theo thứ tự giảm dần và không bỏ qua ứng viên hợp lệ, thuật toán tìm **mọi lần xuất hiện** và không báo vị trí sai.
+Because every viable border choice is checked in descending order and no valid candidate is skipped, the algorithm finds **every occurrence** and reports no false positions.
 
-### 7.2. Tại sao chỉ số văn bản không lùi?
+### 7.2. Why Doesn't the Text Index Move Backward?
 
-KMP không cần bắt đầu lại tại `i-j+1` mỗi khi có mismatch. Thay vì lùi `i`, nó thay đổi `j` đến một border đã biết của mẫu; các ký tự văn bản đã đọc được mô tả đầy đủ bởi độ dài tiền tố đang khớp.
+KMP does not restart at `i-j+1` on a mismatch. Instead of moving `i` back, it shifts `j` to a known border of the pattern; the already-read text characters are fully summarized by the currently matched prefix length.
 
-Do đó vòng ngoài tăng `i` từ `0` tới `n-1` đúng một lần.
+Therefore, the outer loop increments `i` from `0` to `n-1` exactly once.
 
-### 7.3. Số lần lùi trong vòng while bị chặn
+### 7.3. Bounding the `while` Loop Fallbacks
 
-Trong khi duyệt văn bản:
+During text scanning:
 
-- Mỗi ký tự mới có thể làm `j` tăng tối đa `1`.
-- Mỗi lần thực hiện vòng while làm `j` giảm ít nhất `1`.
-- Sau một lần khớp đầy đủ, phép gán `j=pi[m-1]<m` cũng là phép **giảm**, không phải tăng.
+- Each new character can increase `j` by at most `1`.
+- Each `while` iteration decreases `j` by at least `1`.
+- After a full match, assigning `j=pi[m-1]<m` is also a **decrease**, never an increase.
 
-Vì `j\ge0` trong toàn bộ quá trình, tổng số lần giảm trong while và sau full match không thể vượt tổng số lần tăng cộng số hằng. Tổng lần tăng không vượt `n`, nên tổng bước lùi `O(n)`.
+Since `j\ge0` throughout, total decreases in `while` and after full matches cannot exceed total increases plus a constant. Total increases are at most `n`, so total fallback steps are `O(n)`.
 
-Kết hợp với tiền xử lý `pi[]` trong `O(m)`:
+Combined with `pi[]` preprocessing in `O(m)`:
 
 \[
-\boxed{\text{Tổng thời gian KMP: }O(m+n).}
+\boxed{\text{Total KMP time: }O(m+n).}
 \]
 
-Cần thêm `O(m)` để lưu `pi[]` và `O(occ)` để lưu `occ` vị trí tìm được nếu trả toàn bộ kết quả. Nếu chỉ cần biết **có khớp hay không** hoặc tìm **lần đầu**, có thể dừng sớm mà không lưu danh sách tất cả vị trí.
+An additional `O(m)` space stores `pi[]`, and `O(occ)` stores the `occ` found positions when returning all results. If only checking **existence** or finding the **first occurrence**, it can stop early without storing a full position list.
 
-## 8. Chuỗi rỗng, chỉ số, Unicode và quy ước API
+## 8. Empty Strings, Indexing, Unicode, and API Conventions
 
-### 8.1. Mẫu rỗng khớp ở đâu?
+### 8.1. Where Does an Empty Pattern Match?
 
-Một mẫu rỗng có độ dài `m=0`. Nếu chạy công thức KMP thông thường rồi đọc `P.charAt(j)`, chương trình sẽ truy cập ngoài chuỗi. **Phải xử lý riêng**.
+An empty pattern has length `m=0`. Running the standard KMP loop and reading `P.charAt(j)` would access out of bounds. **It must be handled separately**.
 
-Trong bài này, chọn quy ước rõ ràng:
+This lesson adopts an explicit convention:
 
-> **Mẫu rỗng xuất hiện tại mọi ranh giới ký tự của văn bản, gồm cả trước ký tự đầu và sau ký tự cuối.**
+> **An empty pattern occurs at every character boundary of the text, including before the first character and after the last character.**
 
-Vì vậy với văn bản dài `n` (đếm theo đơn vị chỉ số của API), kết quả là:
+Thus for a text of length `n` (measured in the API's index units), the result is:
 
 \[
 \boxed{[0,1,\ldots,n].}
 \]
 
-Ví dụ:
+Examples:
 
 ```text
 findAll("abc", "") -> [0,1,2,3]
@@ -514,126 +514,126 @@ findAll("", "")    -> [0]
 findAll("", "a")   -> []
 ```
 
-Hàm `firstIndex` chọn `0` khi mẫu rỗng. API streaming của ví dụ **không nhận mẫu rỗng** để tránh phải quy ước ranh giới giữa những khối dữ liệu và việc trả lặp lại ranh giới cùng một vị trí; dùng `findAll` khi cần trường hợp này.
+`firstIndex` returns `0` for an empty pattern. The demo's streaming API **rejects empty patterns** to avoid defining boundaries across chunk splits and repeated empty-chunk boundary reports; use `findAll` when that case is needed.
 
-Cách định nghĩa mẫu rỗng không giống nhau ở tất cả bài thi và thư viện. **Luôn đọc hợp đồng đề bài** trước khi áp dụng.
+Empty-pattern conventions vary across exams and libraries. **Always read the problem specification** before applying one.
 
-### 8.2. Chỉ số bắt đầu từ 0
+### 8.2. 0-Based Indexing
 
-Trong Java, `charAt(i)` và `substring(start,end)` sử dụng chỉ số **bắt đầu từ 0**; `end` là mốc **không bao gồm**. Với khớp kết thúc tại `i` và độ dài mẫu `m`:
+In Java, `charAt(i)` and `substring(start,end)` use **0-based** indices; `end` is **exclusive**. For a match ending at `i` with pattern length `m`:
 
 \[
 start=i-m+1.
 \]
 
-Không được dùng `i-m` (thiếu 1) hoặc `i` (đó là vị trí kết thúc).
+Do not use `i-m` (off by 1) or `i` (the end position).
 
-### 8.3. Java String sử dụng UTF-16 code units
+### 8.3. Java `String` Uses UTF-16 Code Units
 
-Trong Java:
+In Java:
 
-- `String.length()` là số **đơn vị UTF-16**, không nhất thiết là số ký tự Unicode người đọc nhìn thấy.
-- `charAt(i)` trả một `char` UTF-16.
-- Một emoji như `🙂` thường gồm **hai đơn vị UTF-16** (surrogate pair).
+- `String.length()` is the number of **UTF-16 code units**, not necessarily visible Unicode characters.
+- `charAt(i)` returns a UTF-16 `char`.
+- An emoji like `🙂` typically occupies **two UTF-16 code units** (a surrogate pair).
 
-Ví dụ:
+Example:
 
 ```text
 Text    = "🙂🙂"
 Pattern = "🙂"
 
-Chỉ số khớp theo String/UTF-16: [0,2].
+Match indices in String/UTF-16: [0,2].
 ```
 
-Hai emoji nằm ở **vị trí code point `0` và `1`**, nhưng theo chỉ số `String` Java, emoji thứ hai bắt đầu tại `2`. Thuật toán KMP trong bài dùng `charAt` nên trả **UTF-16 offsets**, tương thích với `String.substring` và các phép tìm kiếm Java theo đơn vị UTF-16.
+The two emoji are at **code-point positions `0` and `1`**, yet in Java `String` indices the second emoji starts at `2`. The KMP implementation here uses `charAt`, so it returns **UTF-16 offsets**, compatible with `String.substring` and Java's UTF-16-based searches.
 
-Nếu đề yêu cầu vị trí theo **Unicode code point** hoặc **grapheme cluster**, cần chuyển dữ liệu thành dãy code point hoặc phân đoạn ký tự mở rộng, sau đó quản lý ánh xạ chỉ số. Không được tự coi `String.length()` là số emoji/chữ nhìn thấy.
+If a problem requires positions in **Unicode code points** or **grapheme clusters**, convert data to code-point sequences or extended character segments and manage index mapping explicitly. Do not assume `String.length()` equals the count of emoji or visible letters.
 
-### 8.4. Phân biệt hoa/thường và Unicode normalization
+### 8.4. Case Sensitivity and Unicode Normalization
 
-KMP cơ bản so bằng **bằng nhau chính xác** giữa các `char`:
+Basic KMP compares using **exact equality** between `char`s:
 
 ```text
 "Hello" != "hello"
 ```
 
-Chuỗi `é` dạng một code point và chuỗi biểu diễn bằng `e` + dấu kết hợp có thể trông giống nhau nhưng có các đơn vị mã khác nhau. Nếu cần tìm kiếm không phân biệt kiểu chuẩn hóa, phải **chuẩn hóa cả văn bản và mẫu bằng cùng một chính sách**.
+A single-code-point `é` and a sequence of `e` plus combining mark can look identical while having different code units. If normalization-insensitive search is needed, **normalize both text and pattern under the same policy**.
 
-Cần lưu ý phép chuẩn hóa hoặc biến đổi hoa/thường có thể làm thay đổi độ dài, nên chỉ số trong chuỗi đã biến đổi **không mặc nhiên** là vị trí trong chuỗi đầu vào. Nếu cần vị trí gốc, phải thiết kế ánh xạ offset riêng.
+Keep in mind that normalization or case transformations can alter length, so indices in the transformed string are **not by default** positions in the original input. If original positions are required, a separate offset mapping must be maintained.
 
-## 9. KMP streaming: tìm mẫu qua nhiều khối văn bản
+## 9. Streaming KMP: Searching Patterns Across Multiple Text Chunks
 
-KMP đặc biệt hữu ích khi văn bản không có sẵn thành một `String` lớn. Ví dụ nhận dữ liệu từ tệp hoặc mạng theo từng khối:
+KMP is especially useful when the text is not available as one large `String`. For example, reading data from a file or network in chunks:
 
 ```text
-Các khối nhận được:
+Received chunks:
 "ab"
 "ab"
 "aba"
 
-Ghép lại: "abababa"
-Mẫu:    "aba"
+Logical concatenation: "abababa"
+Pattern:               "aba"
 
-Các vị trí xuất hiện: [0,2,4].
+Occurrence positions: [0,2,4].
 ```
 
-Nếu tìm riêng trong từng khối:
+If you searched each chunk separately:
 
 ```text
-"ab"  -> không có "aba"
-"ab"  -> không có "aba"
-"aba" -> có "aba" tại offset cục bộ 0
+"ab"  -> no "aba"
+"ab"  -> no "aba"
+"aba" -> "aba" at local offset 0
 ```
 
-ta sẽ bỏ hai lần xuất hiện **băng qua ranh giới khối**.
+you would miss two occurrences **spanning chunk boundaries**.
 
-### 9.1. Giữ lại trạng thái KMP giữa các khối
+### 9.1. Carrying KMP State Across Chunks
 
-Chỉ cần lưu:
+We only need to retain:
 
-- Mẫu `P` và mảng `pi[]`.
-- `j`: số ký tự mẫu đang khớp sau khối trước.
-- `processed`: tổng số đơn vị ký tự văn bản đã đọc.
+- Pattern `P` and array `pi[]`.
+- `j`: number of pattern characters matched after the previous chunk.
+- `processed`: total number of text character units read so far.
 
-Khi nhận khối mới, xử lý lần lượt từng ký tự giống KMP bình thường, **không reset `j`**. Khi khớp đủ mẫu:
+When a new chunk arrives, process its characters sequentially just like normal KMP, **without resetting `j`**. When a full match occurs:
 
 \[
 start=processed-m.
 \]
 
-Ở đây `processed` được tăng sau khi tiêu thụ ký tự hoàn tất lần khớp.
+Here `processed` is incremented upon consuming the character that completes the match.
 
-### 9.2. Độ phức tạp streaming
+### 9.2. Streaming Complexity
 
-Nếu tổng dữ liệu qua mọi khối có `N` đơn vị UTF-16:
+If total data across all chunks has `N` UTF-16 units:
 
-- Tính `pi[]` một lần `O(m)`.
-- Xử lý tổng cộng `N` ký tự `O(N)`.
-- Trạng thái KMP lưu `O(m)` bộ nhớ, chưa kể danh sách kết quả đã trả.
-- Một lần khớp có thể trải qua nhiều khối mà vẫn được nhận ra chính xác.
+- Compute `pi[]` once: `O(m)`.
+- Process `N` characters total: `O(N)`.
+- KMP state stores `O(m)` memory, excluding returned match lists.
+- A single match can span multiple chunks and still be detected accurately.
 
-Gọi `feed("")` với một khối rỗng không thay đổi trạng thái và không tạo thêm kết quả. Điều này quan trọng khi dữ liệu đầu vào có những lần nhận khối độ dài `0`.
+Calling `feed("")` with an empty chunk leaves state unchanged and produces no results. This matters when inputs include zero-length chunk deliveries.
 
-### 9.3. Cảnh báo với ranh giới UTF-16
+### 9.3. Warning on UTF-16 Boundaries
 
-Mẫu Java streaming nhận `String` theo đơn vị UTF-16. Nếu một surrogate pair bị chia làm hai khối, mã vẫn so khớp từng code unit xuyên ranh giới, phù hợp với hợp đồng **UTF-16 literal matching**.
+The Java streaming example accepts `String` chunks in UTF-16 units. If a surrogate pair is split across two chunks, the code still matches code unit by code unit across the boundary, matching the **UTF-16 literal matching** contract.
 
-Nếu mục tiêu là diễn giải/chuẩn hóa Unicode ở mức code point hoặc grapheme, việc phân đoạn và ghép dữ liệu đầu vào phải thực hiện đúng trước khi tìm mẫu; không được coi mọi `char` Java là một code point hoàn chỉnh.
+If the goal is interpreting/normalizing Unicode at the code-point or grapheme level, input segmentation and surrogate reassembly must be performed properly before pattern matching; do not treat every Java `char` as a complete code point.
 
-## 10. Java 17+ hoàn chỉnh: prefix function, KMP và streaming
+## 10. Complete Java 17+: Prefix Function, KMP, and Streaming
 
-Chương trình độc lập bên dưới cung cấp:
+The standalone program below provides:
 
-1. `prefixFunction(String p)` tính toàn bộ mảng `pi[]`.
-2. `findAll(String text,String pattern)` trả **mọi vị trí khớp**, gồm chồng lấn; quy ước mẫu rỗng khớp ở tất cả ranh giới.
-3. `firstIndex(String text,String pattern)` trả vị trí đầu tiên, hoặc `-1` nếu không có; trả `0` cho mẫu rỗng.
-4. `StreamMatcher.feed(String chunk)` nhận nhiều khối văn bản liên tiếp, giữ trạng thái `j` và trả vị trí **tuyệt đối** dưới dạng `long`; mẫu streaming bắt buộc không rỗng.
-5. `brutePrefix` và `bruteFindAll` là hai **oracle kiểm thử độc lập** bằng so sánh từng vị trí, không dùng recurrence KMP.
-6. Kiểm thử có seed gồm **3.000 cặp chuỗi ngẫu nhiên**, đối chiếu mảng tiền tố, danh sách vị trí, lần khớp đầu và kết quả streaming theo các khối bị cắt ngẫu nhiên.
+1. `prefixFunction(String p)` computes the full `pi[]` array.
+2. `findAll(String text,String pattern)` returns **all matching positions**, including overlaps; convention matches empty patterns at all boundaries.
+3. `firstIndex(String text,String pattern)` returns the first position, or `-1` if absent; returns `0` for an empty pattern.
+4. `StreamMatcher.feed(String chunk)` accepts consecutive text chunks, keeps state `j`, and returns **absolute** positions as `long`; streaming patterns must be non-empty.
+5. `brutePrefix` and `bruteFindAll` are two **independent testing oracles** using per-position comparison without KMP's recurrence.
+6. Seeded tests over **3,000 random string pairs**, cross-checking prefix arrays, position lists, first matches, and streaming results across randomly sliced chunks.
 
-**Hợp đồng:** các phương thức từ chối `null` bằng `NullPointerException`; chúng **phân biệt hoa/thường** và trả chỉ số **UTF-16**, giống `String.charAt`. Mã không thực hiện normalization, không biến đổi dữ liệu đầu vào, không yêu cầu bộ thư viện ngoài Java 17.
+**Contract:** methods reject `null` with `NullPointerException`; they are **case-sensitive** and return **UTF-16** indices, matching `String.charAt`. The code performs no normalization, does not mutate inputs, and requires no libraries beyond Java 17.
 
-Tạo tệp **`KmpPrefixFunctionDemo.java`**:
+Create **`KmpPrefixFunctionDemo.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -646,7 +646,7 @@ public final class KmpPrefixFunctionDemo {
     private KmpPrefixFunctionDemo() {
     }
 
-    // pi[i] = do dai border dai nhat cua p[0..i].
+    // pi[i] = length of the longest border of p[0..i].
     public static int[] prefixFunction(String p) {
         Objects.requireNonNull(p, "pattern");
 
@@ -667,8 +667,8 @@ public final class KmpPrefixFunctionDemo {
         return pi;
     }
 
-    // Moi lan xuat hien, bao gom cac lan chong lan.
-    // Mau rong khop o n+1 ranh gioi: 0..n.
+    // All occurrences, including overlapping ones.
+    // Empty pattern matches at n+1 boundaries: 0..n.
     public static List<Integer> findAll(
             String text, String pattern) {
         Objects.requireNonNull(text, "text");
@@ -706,7 +706,7 @@ public final class KmpPrefixFunctionDemo {
         return hits;
     }
 
-    // Tim lan dau; khong can thu thap moi ket qua.
+    // First occurrence only; no need to collect all results.
     public static int firstIndex(
             String text, String pattern) {
         Objects.requireNonNull(text, "text");
@@ -736,8 +736,8 @@ public final class KmpPrefixFunctionDemo {
         return -1;
     }
 
-    // Goi feed nhieu lan tren cac chunk lien tiep
-    // cua CUNG MOT luong van ban. Chi nhan mau khac rong.
+    // Call feed repeatedly on consecutive chunks
+    // of the SAME text stream. Accepts non-empty patterns only.
     public static final class StreamMatcher {
         private final String pattern;
         private final int[] pi;
@@ -760,7 +760,7 @@ public final class KmpPrefixFunctionDemo {
             this.processed = 0L;
         }
 
-        // Vi tri tra ve la UTF-16 offset tinh tu dau stream.
+        // Returned positions are UTF-16 offsets from the start of the stream.
         public List<Long> feed(String chunk) {
             Objects.requireNonNull(chunk, "chunk");
             List<Long> hits = new ArrayList<>();
@@ -791,14 +791,14 @@ public final class KmpPrefixFunctionDemo {
         }
     }
 
-    // Oracle KHONG dung KMP: duyet moi border proper.
+    // Oracle WITHOUT KMP: checks every proper border.
     private static int[] brutePrefix(String p) {
         int m = p.length();
         int[] result = new int[m];
 
         for (int i = 0; i < m; i++) {
-            // Prefix p[0..i] co do dai i+1.
-            // Border proper dai toi da i.
+            // Prefix p[0..i] has length i+1.
+            // Proper border has length at most i.
             for (int k = i; k >= 1; k--) {
                 boolean same = true;
 
@@ -818,7 +818,7 @@ public final class KmpPrefixFunctionDemo {
         return result;
     }
 
-    // Oracle KHONG dung KMP: so sanh tung vi tri.
+    // Oracle WITHOUT KMP: compares every position.
     private static List<Integer> bruteFindAll(
             String text, String p) {
         List<Integer> hits = new ArrayList<>();
@@ -960,7 +960,7 @@ public final class KmpPrefixFunctionDemo {
             );
             ordinaryChecks++;
 
-            // Streaming can giu mau khac rong.
+            // Streaming requires a non-empty pattern.
             String streamPattern = pattern.isEmpty()
                 ? "a" : pattern;
             StreamMatcher matcher =
@@ -1011,14 +1011,14 @@ public final class KmpPrefixFunctionDemo {
 }
 ```
 
-Biên dịch và chạy trên **JDK 17 trở lên**:
+Compile and run on **JDK 17 or later**:
 
 ```bash
 javac -encoding UTF-8 KmpPrefixFunctionDemo.java
 java KmpPrefixFunctionDemo
 ```
 
-**Đầu ra chuẩn**:
+**Expected stdout:**
 
 ```text
 pi(ababaca): [0, 0, 1, 2, 3, 0, 1]
@@ -1040,90 +1040,90 @@ Random prefix/search checks: 3000
 Random streaming checks: 3000
 ```
 
-### 10.1. Tại sao Java charAt an toàn trong vòng while?
+### 10.1. Why Is Java `charAt` Safe Inside the `while` Loop?
 
-Trong `prefixFunction`, trước khi so `p.charAt(j)`, ta có `j=pi[i-1]\le i-1<m`. Khi lùi, `j` càng nhỏ. Khi so ký tự thành công và tăng `j`, giá trị tối đa ở vòng `i` là `i<m`.
+In `prefixFunction`, before comparing `p.charAt(j)`, we have `j=pi[i-1]\le i-1<m`. On fallback, `j` only gets smaller. On a successful match incrementing `j`, the maximum value in iteration `i` is `i<m`.
 
-Trong `findAll` và `firstIndex`, trường hợp `m=0` đã được xử lý riêng. Với `m>0`, sau khi `j` tăng đến `m`, chương trình ngay lập tức báo khớp và hạ `j=pi[m-1]<m` trước khi xử lý ký tự văn bản kế tiếp.
+In `findAll` and `firstIndex`, the `m=0` case is handled separately. For `m>0`, once `j` reaches `m`, the code immediately reports the match and lowers `j=pi[m-1]<m` before moving to the next text character.
 
-Trong `StreamMatcher`, constructor từ chối mẫu rỗng và `feed` cũng reset `matched` ngay sau lần khớp đủ. Không có lần đọc `pattern.charAt(m)`.
+In `StreamMatcher`, the constructor rejects empty patterns and `feed` likewise resets `matched` immediately upon a full match. `pattern.charAt(m)` is never accessed.
 
-### 10.2. Vì sao streaming tìm được hai lần khớp xuyên ranh giới?
+### 10.2. Why Does Streaming Find Two Cross-Boundary Matches?
 
-`StreamMatcher` duy trì `matched` sau mỗi khối. Với ba khối `"ab"`, `"ab"`, `"aba"`:
+`StreamMatcher` retains `matched` across chunks. For the three chunks `"ab"`, `"ab"`, `"aba"`:
 
-- Khối 1: đã khớp hai ký tự `"ab"`, chưa đủ mẫu ⇒ `[]`.
-- Khối 2: đọc ký tự `a` đầu khối, hoàn tất mẫu bắt đầu `0` ⇒ `[0]`; trạng thái border còn `1` nên tiếp tục.
-- Khối 3: lần lượt hoàn tất hai mẫu bắt đầu tại `2` và `4` ⇒ `[2,4]`.
+- Chunk 1: two characters `"ab"` matched, not yet a full pattern ⇒ `[]`.
+- Chunk 2: reading the leading `a` completes the pattern starting at `0` ⇒ `[0]`; border state remains `1` to continue.
+- Chunk 3: sequentially completes two matches starting at `2` and `4` ⇒ `[2,4]`.
 
-Tổng cộng đã đọc `7` code units và có các vị trí `[0,2,4]`, đúng như tìm trên toàn bộ `"abababa"` một lần.
+A total of `7` code units were read and positions `[0,2,4]` were found, identical to searching `"abababa"` in one pass.
 
-### 10.3. Phân biệt oracle và KMP
+### 10.3. Distinguishing the Oracle from KMP
 
-`brutePrefix` thử tất cả border proper bằng so từng ký tự. `bruteFindAll` thử mọi điểm bắt đầu bằng `String.regionMatches`. **Cả hai không sử dụng bảng failure links** của KMP.
+`brutePrefix` checks every proper border by character-by-character comparison. `bruteFindAll` tests every start position via `String.regionMatches`. **Neither uses KMP's failure-link table**.
 
-Nếu KMP tính sai `pi[]` hoặc sai bước lùi và bỏ sót một vị trí chồng lấn, kết quả nhiều khả năng không khớp oracle trên tập ngẫu nhiên. Kiểm thử như vậy có ý nghĩa hơn việc chạy **hai bản KMP giống hệt nhau** rồi so kết quả.
+If KMP computes `pi[]` incorrectly or mishandles a fallback and skips an overlapping position, results are very likely to disagree with the oracle on random inputs. Testing this way is far more meaningful than running **two identical KMP copies** against each other.
 
-### 10.4. Trường hợp Java source và console encoding
+### 10.4. Java Source and Console Encoding
 
-Mã Java dùng Unicode literal trong dữ liệu kiểm thử, gồm dấu `à` và emoji. Lệnh `javac -encoding UTF-8` bảo đảm trình biên dịch đọc tệp đúng mã hóa UTF-8.
+The Java code uses Unicode literals in test data, including `à` and emoji. Running `javac -encoding UTF-8` ensures the compiler reads the source file in UTF-8.
 
-Kết quả trong chương trình chủ yếu là số và ký hiệu ASCII; việc hiển thị dấu tiếng Việt khi in chuỗi còn phụ thuộc cấu hình terminal. **Chỉ số trả về vẫn là UTF-16 offsets**, không thay đổi theo cách terminal hiển thị.
+The program outputs mostly numbers and ASCII symbols; how Vietnamese accents display when printed depends on terminal settings. **The returned indices remain UTF-16 offsets**, unaffected by terminal display settings.
 
-## 11. Độ phức tạp và chi phí thực tế
+## 11. Complexity and Practical Cost
 
-Đặt `n=|T|`, `m=|P|` và `occ` là số lần xuất hiện của mẫu.
+Let `n=|T|`, `m=|P|`, and `occ` be the number of occurrences of the pattern.
 
-| Công việc | Thời gian | Bộ nhớ phụ |
+| Task | Time | Auxiliary Space |
 |---|---|---|
-| Tính `pi[]` | `O(m)` | `O(m)` |
-| Tìm lần đầu bằng KMP | `O(m+n)` trường hợp xấu | `O(m)` |
-| Tìm tất cả bằng KMP | `O(m+n+occ)` bao gồm ghi kết quả | `O(m+occ)` |
-| Streaming trên tổng `N` ký tự | `O(m+N+occ)` | `O(m)` trạng thái, cộng kết quả từng khối |
-| Brute force khớp từng vị trí | `O(nm)` trường hợp xấu | `O(1)` nếu chỉ báo có/không |
-| Brute force prefix như mã oracle | `O(m^3)` trường hợp xấu | `O(m)` |
-| KMP với mẫu rỗng theo hợp đồng này | `O(n)` để liệt kê `n+1` vị trí | `O(n)` cho kết quả |
+| Compute `pi[]` | `O(m)` | `O(m)` |
+| Find first with KMP | `O(m+n)` worst-case | `O(m)` |
+| Find all with KMP | `O(m+n+occ)` including output recording | `O(m+occ)` |
+| Streaming over `N` total characters | `O(m+N+occ)` | `O(m)` state, plus per-chunk outputs |
+| Brute-force matching at every position | `O(nm)` worst-case | `O(1)` if only boolean existence |
+| Brute-force prefix oracle | `O(m^3)` worst-case | `O(m)` |
+| KMP with empty pattern under this contract | `O(n)` to list `n+1` positions | `O(n)` for result |
 
-Khi mẫu rỗng, số vị trí khớp là `n+1`, nên nếu API buộc **trả toàn bộ danh sách**, riêng việc cấp phát danh sách đó đã tốn `O(n)` bộ nhớ và thời gian. Muốn kiểm tra **có tồn tại mẫu rỗng** chỉ cần trả `true` ngay.
+For an empty pattern, there are `n+1` matching positions, so if an API must **return the full list**, merely allocating that list costs `O(n)` space and time. To check **whether an empty pattern exists**, you can immediately return `true`.
 
-### 11.1. Vì sao KMP không luôn nhanh nhất trên mọi văn bản thực tế?
+### 11.1. Why Isn't KMP Always Fastest on Real-World Text?
 
-Độ phức tạp `O(n+m)` là một bảo đảm **trường hợp xấu** rất mạnh. Nhưng thực tế còn có:
+The `O(n+m)` complexity is a strong **worst-case** guarantee. In practice, there are also:
 
-- Overhead xây `pi[]`, cấp phát mảng và danh sách vị trí.
-- Các tối ưu bộ nhớ, vector hóa và thuật toán nội bộ của `String.indexOf`.
-- Mẫu cực ngắn, văn bản nhỏ hoặc chỉ tìm một lần.
+- Overhead of building `pi[]`, allocating the array and the position list.
+- Memory optimizations, vectorization, and internal heuristics inside `String.indexOf`.
+- Very short patterns, small texts, or one-off searches.
 
-Vì vậy, với code ứng dụng Java bình thường chỉ tìm chuỗi con, `String.indexOf` thường đơn giản và đáng cân nhắc. KMP đặc biệt có giá trị khi cần **hiểu cơ chế tuyến tính**, làm việc với dữ liệu streaming, xử lý nhiều dữ liệu dưới một mẫu, hoặc giải bài thuật toán có yêu cầu rõ về độ phức tạp.
+Therefore, in ordinary Java application code simply locating a substring, `String.indexOf` is often simpler and worth considering. KMP shines when you need **linear worst-case understanding**, streaming data, searching many texts with one pattern, or solving algorithmic problems with explicit complexity bounds.
 
-Không cần tự khẳng định KMP nhanh hơn mọi implementation thư viện trên mọi đầu vào.
+Never claim KMP outperforms every library implementation on all inputs.
 
-### 11.2. Một mẫu, nhiều văn bản
+### 11.2. One Pattern, Multiple Texts
 
-Nếu có một mẫu `P` và nhiều văn bản `T_1,\ldots,T_q`, có thể tính `pi[]` **một lần**, rồi tìm lần lượt trên mỗi văn bản:
+Given one pattern `P` and multiple texts `T_1,\ldots,T_q`, you can compute `pi[]` **once**, then search each text in turn:
 
 \[
 O\left(m+\sum_{i=1}^{q}|T_i|+
-\text{tổng số lần xuất hiện}\right).
+\text{total occurrences}\right).
 \]
 
-Code `findAll` ở trên tính lại `pi[]` ở mỗi lần gọi cho dễ dùng độc lập. Nếu cần tối ưu nhiều văn bản dùng chung mẫu, có thể đóng gói `P` và `pi[]` trong một đối tượng matcher bất biến, rồi tạo riêng biến `j` cho mỗi lượt tìm/stream.
+`findAll` above recomputes `pi[]` on each call for standalone clarity. To optimize searching many texts sharing a pattern, encapsulate `P` and `pi[]` in an immutable matcher object, and allocate a fresh `j` variable per search/stream.
 
-**Không dùng chung một biến `j` mutable giữa hai văn bản độc lập** nếu không muốn coi văn bản thứ hai là phần tiếp nối của văn bản thứ nhất.
+**Never share a single mutable `j` across two independent texts** unless you intend the second text to be treated as a continuation of the first.
 
-## 12. Hàm tiền tố ngoài tìm kiếm: border, chu kỳ và cấu trúc chuỗi
+## 12. Prefix Function Beyond Searching: Borders, Periods, and String Structure
 
-Hàm `pi[]` có thể giải nhiều bài toán khác ngoài KMP.
+The `pi[]` function solves several other string problems beyond KMP.
 
-### 12.1. Liệt kê tất cả border của cả chuỗi
+### 12.1. Listing All Borders of the Whole String
 
-Nếu `m>0`, border dương dài nhất của toàn chuỗi là:
+If `m>0`, the longest positive border of the entire string is:
 
 \[
 k=pi[m-1].
 \]
 
-Để liệt kê các border tiếp theo, lặp:
+To list all remaining borders, iterate:
 
 ```text
 while k > 0:
@@ -1131,7 +1131,7 @@ while k > 0:
     k = pi[k-1]
 ```
 
-Ví dụ với `S="ababa"`:
+Example for `S="ababa"`:
 
 ```text
 pi = [0,0,1,2,3]
@@ -1140,28 +1140,28 @@ k=3 -> border "aba"
 k=1 -> border "a"
 k=0 -> stop
 
-Độ dài border dương: [3,1].
+Positive border lengths: [3,1].
 ```
 
-Chuỗi failure links giúp liệt kê các border thực sự của cả chuỗi, không phải mọi độ dài từ `1` đến `m-1`.
+The failure-link chain lists the actual borders of the whole string, not every length from `1` to `m-1`.
 
-### 12.2. Chu kỳ và lặp chuỗi
+### 12.2. Periods and String Repetition
 
-Với chuỗi `S` dài `m>0`, đặt:
+For string `S` of length `m>0`, set:
 
 \[
 p=m-pi[m-1].
 \]
 
-Đây là một **độ dài chu kỳ ứng viên**. Nếu:
+This is a **candidate period length**. If:
 
 \[
 m\bmod p=0
 \]
 
-và `p<m`, chuỗi `S` được tạo bằng cách lặp lại một khối độ dài `p` ít nhất hai lần.
+and `p<m`, then string `S` is formed by repeating a block of length `p` at least twice.
 
-Ví dụ:
+Example:
 
 ```text
 S="ababab"
@@ -1169,295 +1169,295 @@ m=6
 pi[m-1]=4
 p=6-4=2
 
-6 % 2 == 0, S="ab" lặp 3 lần.
+6 % 2 == 0, S="ab" repeated 3 times.
 ```
 
-Với `S="ababa"`, `p=5-3=2` nhưng `5\bmod2\ne0`, nên không thể biểu diễn toàn chuỗi bằng cách lặp **một khối nguyên vẹn** độ dài `2`. Dù vậy `2` vẫn là một chu kỳ theo khái niệm so khớp tại các vị trí mà cả hai ký tự tồn tại. Phải phân biệt **có chu kỳ** và **là lũy thừa nguyên lần của một chuỗi con**.
+For `S="ababa"`, `p=5-3=2` but `5\bmod2\ne0`, so the whole string cannot be written as an **exact integer repetition** of a block of length `2`. Still, `2` is a period in the sense that characters match wherever both indices exist. Distinguish **having a period** from **being an integer power of a substring**.
 
-### 12.3. Đếm số lần tiền tố xuất hiện như hậu tố của prefix
+### 12.3. Counting Prefix Occurrences as Suffixes of Prefixes
 
-Trong những bài nâng cao, thông tin `pi[]` có thể dùng để đếm số lần mỗi độ dài tiền tố đóng vai trò hậu tố của các đoạn `S[0..i]`. Người giải có thể cộng số lần `pi[i]` xuất hiện và lan truyền số đếm ngược theo failure links, sau đó cộng lần xuất hiện của chính tiền tố.
+In advanced problems, `pi[]` can count how many times each prefix length appears as a suffix of segments `S[0..i]`. One can tally occurrences of `pi[i]` and propagate counts backward along failure links, then add one for the prefix itself.
 
-Cần phân biệt bài **đếm vị trí xuất hiện của mọi tiền tố** với bài **liệt kê border của toàn chuỗi**; chúng liên quan nhưng không đồng nhất.
+Distinguish **counting occurrences of every prefix** from **listing borders of the whole string**; they are related but not identical.
 
-## 13. KMP không làm gì?
+## 13. What Does KMP Not Do?
 
-KMP giải chính xác một bài: **tìm một mẫu cố định trong văn bản theo phép so sánh ký tự bằng nhau**, với thời gian tuyến tính.
+KMP solves one exact problem: **finding a fixed pattern in a text under character equality**, in linear time.
 
-Nó không tự giải:
+It does not by itself solve:
 
-- **Tìm một trong rất nhiều mẫu** với thời gian tiền xử lý tối ưu cho tổng tập mẫu: có thể cân nhắc **Aho–Corasick**.
-- **Tìm gần đúng** cho phép thay/xóa/chèn ký tự: cần edit distance hoặc thuật toán approximate matching.
-- **So khớp wildcard/regex đầy đủ** như `a.*b`: cần mô hình khác.
-- **Tìm chuỗi con chung dài nhất** giữa hai chuỗi theo nghĩa tổng quát.
-- **Tìm không phân biệt hoa/thường hoặc Unicode normalization** khi không có bước tiền xử lý được định nghĩa rõ.
+- **Finding any of many patterns** with preprocessing optimal in total pattern length: consider **Aho–Corasick**.
+- **Approximate matching** allowing substitutions, deletions, or insertions: needs edit distance or approximate matching algorithms.
+- **Full wildcard/regex matching** like `a.*b`: needs a different model.
+- **Longest common substring** between two strings in the general sense.
+- **Case-insensitive search or Unicode normalization** without an explicitly defined preprocessing step.
 
-**Không dùng KMP như hộp đen cho mọi bài có chữ “chuỗi”**. Hãy xác định xem đề cần khớp literal một mẫu, nhiều mẫu, so khớp xấp xỉ, đếm chu kỳ hay điều kiện cấu trúc khác.
+**Do not treat KMP as a black box for every problem mentioning “strings”.** Determine whether the problem requires single-pattern literal matching, multi-pattern matching, approximate matching, period counting, or another structural property.
 
-## 14. Kiểm thử: so với phương pháp trực tiếp trên nhiều loại dữ liệu
+## 14. Testing: Comparing Against Direct Methods Across Diverse Inputs
 
-Một bộ kiểm thử tốt cho KMP nên so cả **bảng pi** và **vị trí xuất hiện**; chỉ so vị trí cuối không đủ vì bảng pi có thể sai mà vô tình vẫn qua vài mẫu dễ.
+A strong test suite for KMP should verify both the **`pi` table** and **match positions**; checking final positions alone is insufficient because a buggy `pi` table can still pass easy patterns by luck.
 
-### 14.1. Kiểm thử pi[] độc lập
+### 14.1. Independent `pi[]` Testing
 
-Với mẫu nhỏ `P`, oracle làm:
+For a small pattern `P`, the oracle does:
 
-1. Ở mỗi `i`, xét các độ dài `k=i,i-1,\ldots,1`.
-2. So trực tiếp `P[0..k-1]` với hậu tố dài `k` của `P[0..i]`.
-3. Dừng ở `k` đầu tiên bằng nhau, hoặc trả `0`.
+1. At each `i`, test lengths `k=i,i-1,\ldots,1`.
+2. Directly compare `P[0..k-1]` with the length-`k` suffix of `P[0..i]`.
+3. Stop at the first matching `k`, or return `0`.
 
-Đây là cách triển khai chậm nhưng **không cần failure link**, nên hữu ích để đối chiếu thuật toán `pi[]` tuyến tính.
+This is slow, yet uses **no failure links**, making it ideal for validating the linear `pi[]` algorithm.
 
-### 14.2. Kiểm thử vị trí khớp độc lập
+### 14.2. Independent Match-Position Testing
 
-Với mọi điểm bắt đầu `s=0..n-m`, so trực tiếp `T[s..s+m-1]` với `P`. Nếu khớp, thêm `s` vào danh sách.
+For every start position `s=0..n-m`, directly compare `T[s..s+m-1]` with `P`. If equal, add `s` to the list.
 
-Với mẫu rỗng, vòng lặp sẽ xét `s=0..n`, phù hợp chính sách liệt kê mọi ranh giới.
+For an empty pattern, the loop inspects `s=0..n`, matching the all-boundaries policy.
 
-Sau đó so **toàn bộ danh sách có thứ tự** với kết quả KMP, không chỉ so số lượng. Như vậy có thể phát hiện lỗi bỏ vị trí chồng lấn hoặc lỗi lệch một đơn vị.
+Then compare the **entire ordered list** against KMP's output, not just the count. That catches missed overlaps or off-by-one shifts.
 
-### 14.3. Kiểm thử streaming bằng cách cắt khối ngẫu nhiên
+### 14.3. Testing Streaming by Random Chunk Splitting
 
-Với mỗi văn bản, tạo nhiều cách cắt thành các khối liên tiếp kích thước khác nhau, trong đó có thể xen khối rỗng. Gọi `feed` lần lượt, nối **danh sách kết quả**, rồi so với cách tìm trực tiếp trên toàn văn bản.
+For each text, generate multiple partitions into consecutive chunks of varying sizes, possibly including empty chunks. Call `feed` sequentially, concatenate the **result lists**, and compare against direct search on the whole text.
 
-Cách này kiểm tra hai bất biến:
+This verifies two invariants:
 
-- `matched` được giữ đúng qua ranh giới khối.
-- `processed` tăng đúng tổng độ dài đã đọc; vị trí báo phải là **offset toàn cục**, không phải offset trong khối.
+- `matched` is preserved accurately across chunk boundaries.
+- `processed` tracks total units read accurately; reported positions must be **global offsets**, not chunk-local offsets.
 
-### 14.4. Các ca biên nên có
+### 14.4. Essential Edge Cases
 
 ```text
-Pattern rỗng:
+Empty pattern:
   text="abc", p="" -> [0,1,2,3]
   text="",    p="" -> [0]
 
-Văn bản rỗng, mẫu không rỗng:
+Empty text, non-empty pattern:
   text="", p="a" -> []
 
-Mẫu dài hơn văn bản:
+Pattern longer than text:
   text="ab", p="aba" -> []
 
-Mẫu dài đúng bằng văn bản:
+Pattern equal in length to text:
   text="abc", p="abc" -> [0]
 
-Không có lần xuất hiện:
+No occurrence:
   text="xyxy", p="xyz" -> []
 
-Nhiều lần chồng lấn:
+Multiple overlaps:
   text="ababa", p="aba" -> [0,2]
   text="aaaaa", p="aaa" -> [0,1,2]
 
-Ký tự lặp:
+Repeated characters:
   p="aaaa" -> pi=[0,1,2,3]
 
-Border nhiều cấp:
+Multi-level borders:
   p="ababaca" -> pi=[0,0,1,2,3,0,1]
 
-Mismatch sau gần hết mẫu:
+Mismatch after almost the entire pattern:
   text="aaaaaaaaab", p="aaaaab" -> [4]
 
-Chỉ số Unicode UTF-16:
+Unicode UTF-16 indices:
   text="🙂🙂", p="🙂" -> [0,2]
 
-Streaming qua ranh giới:
+Streaming across boundaries:
   chunks="ab","ab","aba", p="aba" -> [0,2,4]
 
-Streaming khối rỗng:
-  feed("") không đổi processed hoặc matched
+Streaming empty chunk:
+  feed("") leaves processed and matched unchanged
 
-Pattern streaming rỗng:
-  từ chối bằng IllegalArgumentException
+Empty streaming pattern:
+  rejected with IllegalArgumentException
 ```
 
-Với dữ liệu ngẫu nhiên, nên dùng alphabet nhỏ như `a,b,c` để tạo **nhiều đoạn trùng lặp và border sâu**, không chỉ các ký tự ngẫu nhiên ít bao giờ khớp nhau. Thêm ký tự tiếng Việt như `à` giúp kiểm tra việc xử lý UTF-16 đơn vị ký tự cơ bản.
+For random data, use a small alphabet like `a,b,c` to generate **frequent repeats and deep borders**, rather than large random character sets that rarely match. Adding a Vietnamese accented letter like `à` helps check handling of basic UTF-16 character units.
 
-### 14.5. Kết quả kiểm thử mẫu Java
+### 14.5. Sample Java Test Results
 
-Chương trình tạo 3.000 cặp văn bản/mẫu bằng `Random(368L)`. Với mỗi cặp:
+The program generates 3,000 text/pattern pairs using `Random(368L)`. For each pair:
 
-- `prefixFunction` đối chiếu với `brutePrefix`.
-- `findAll` đối chiếu với `bruteFindAll`.
-- `firstIndex` đối chiếu vị trí đầu tiên từ oracle.
-- Một mẫu không rỗng được đưa vào `StreamMatcher`; văn bản được cắt thành các khối ngẫu nhiên, đôi khi thêm khối rỗng, rồi so các vị trí tuyệt đối với oracle.
+- `prefixFunction` is compared with `brutePrefix`.
+- `findAll` is compared with `bruteFindAll`.
+- `firstIndex` is compared with the oracle's first position.
+- A non-empty pattern is fed to `StreamMatcher`; the text is sliced into random chunks with occasional empty chunks, and absolute positions are compared with the oracle.
 
-Vì vậy kết quả cuối in:
+Hence the final lines print:
 
 ```text
 Random prefix/search checks: 3000
 Random streaming checks: 3000
 ```
 
-Các phép đối chứng giúp phát hiện nhiều lỗi lập trình, **không thay thế chứng minh toán học** về công thức và tính tuyến tính.
+Cross-checks uncover implementation bugs, though they **do not replace mathematical proofs** of the recurrence and linear runtime.
 
-## 15. Các lỗi KMP phổ biến và cách sửa
+## 15. Common KMP Bugs and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Định nghĩa `pi[i]` là border dài bằng toàn đoạn | `pi[i]=i+1` sai, có thể tạo vòng failure không giảm | Chỉ xét **border proper** |
-| Nhầm `pi[i]` là vị trí ký tự thay vì độ dài border | Sai các bước fallback | Nhớ `pi[i]` là **độ dài** |
-| Khi mismatch viết `j=pi[j]` | Sai chỉ số, có thể không giảm hoặc vượt miền | Dùng **`j=pi[j-1]`** |
-| Đọc `pi[j-1]` khi `j=0` | Truy cập chỉ số âm | Điều kiện `while(j>0 && ...)` |
-| Mismatch thì luôn đặt `j=0` | Bỏ những border ngắn hơn vẫn hợp lệ | Lần qua chuỗi failure links |
-| Tăng `i` của văn bản lùi lại sau mismatch | Mất ưu thế tuyến tính, dễ sai | Chỉ đổi `j`; `i` tăng một lượt |
-| Quên tăng `j` khi ký tự trùng | Không tiến tới full match | So `P[j]` và tăng khi bằng nhau |
-| Sau khi khớp đủ mẫu không reset `j` | Lần tới đọc `P[m]` ngoài chuỗi | Đặt `j=pi[m-1]` ngay |
-| Sau full match đặt `j=0` | Bỏ các lần xuất hiện chồng lấn | Giữ border `pi[m-1]` |
-| Vị trí bắt đầu ghi `i-m` | Lệch chỉ số | Dùng **`i-m+1`** |
-| Không xử lý mẫu rỗng | `charAt(0)` lỗi hoặc semantics sai | Định nghĩa và xử lý riêng |
-| Dùng vòng `i<=n` khi đọc văn bản | Truy cập ngoài chỉ số cuối | Với ký tự: `0<=i<n` |
-| Đếm ký tự Java String như code point | Sai offset với emoji/surrogate pairs | Nêu rõ UTF-16 index hoặc chuyển đổi |
-| Chuẩn hóa chuỗi rồi trả offset gốc không đổi | Có thể báo vị trí sai | Quản lý ánh xạ offset |
-| Streaming reset `matched=0` ở mỗi chunk | Bỏ match băng qua ranh giới | Giữ trạng thái KMP |
-| Streaming dùng chỉ số trong chunk làm vị trí toàn cục | Các lần khớp sau bị sai offset | Lưu `processed` tích lũy |
-| Chỉ kiểm tra một ví dụ không chồng lấn | Không phát hiện lỗi full-match fallback | Test `ababa/aba` và `aaaaa/aaa` |
-| Kiểm tra KMP bằng một bản KMP giống hệt | Hai bản có thể mắc cùng lỗi | Dùng oracle so từng vị trí |
-| Dùng KMP cho so khớp xấp xỉ/regex | Giải sai loại bài toán | Chọn thuật toán đúng mô hình |
-| Không xét chi phí tạo danh sách tất cả match | Tốn `O(n)` khi có nhiều kết quả | Trả iterator/callback nếu cần streaming |
-| Tuyên bố luôn nhanh hơn `String.indexOf` | Không có bảo đảm về hằng số | Phân biệt worst-case và performance thực tế |
+| Defining `pi[i]` as a border equal to the whole slice | Wrong `pi[i]=i+1`, can cause non-decreasing failure loops | Consider **proper borders** only |
+| Confusing `pi[i]` as a character index instead of a border length | Wrong fallback steps | Remember `pi[i]` is a **length** |
+| Writing `j=pi[j]` on mismatch | Off-by-one index, may fail to decrease or go out of bounds | Use **`j=pi[j-1]`** |
+| Reading `pi[j-1]` when `j=0` | Negative array index | Guard with `while(j>0 && ...)` |
+| Resetting `j=0` on every mismatch | Skips shorter valid borders | Traverse the failure-link chain |
+| Stepping text index `i` backward on mismatch | Loses linear time, error-prone | Only update `j`; `i` advances once |
+| Forgetting to increment `j` when characters match | Never reaches a full match | Compare `P[j]` and increment on match |
+| Not resetting `j` after a full match | Next step reads `P[m]` out of bounds | Set `j=pi[m-1]` immediately |
+| Setting `j=0` after a full match | Misses overlapping occurrences | Retain border `pi[m-1]` |
+| Recording start position as `i-m` | Off by one | Use **`i-m+1`** |
+| Not handling empty patterns | `charAt(0)` crash or wrong semantics | Define and handle separately |
+| Looping `i<=n` when scanning text | Out-of-bounds read past the end | For characters: `0<=i<n` |
+| Counting Java `String` chars as code points | Wrong offsets for emoji/surrogate pairs | Specify UTF-16 index or convert |
+| Normalizing strings and returning original offsets unchanged | May report wrong positions | Maintain an offset map |
+| Streaming resets `matched=0` per chunk | Misses matches spanning boundaries | Preserve KMP state |
+| Streaming uses chunk-local indices as global positions | Later matches have wrong offsets | Track cumulative `processed` |
+| Testing only one non-overlapping example | Misses full-match fallback bugs | Test `ababa/aba` and `aaaaa/aaa` |
+| Testing KMP against an identical KMP copy | Both copies can share the same bug | Use a position-by-position oracle |
+| Using KMP for approximate or regex matching | Solves the wrong problem | Pick an algorithm for the right model |
+| Ignoring the cost of building a full match list | Uses `O(n)` space when matches are dense | Return an iterator/callback if streaming |
+| Claiming always faster than `String.indexOf` | No guarantee on constant factors | Distinguish worst-case from practical speed |
 
-## 16. Bài tập tự luyện có đáp án
+## 16. Practice Exercises with Answers
 
-**Bài 1.** Border là gì? Toàn bộ chuỗi có được tính là border của chính nó không?
+**Exercise 1.** What is a border? Does the entire string count as a border of itself?
 
-*Đáp án:* Border là chuỗi vừa là tiền tố thực sự vừa là hậu tố thực sự. **Không** tính toàn bộ chuỗi; border phải ngắn hơn chuỗi gốc.
+*Answer:* A border is a string that is both a proper prefix and a proper suffix. **No**, the entire string does not count; a border must be strictly shorter than the string.
 
-**Bài 2.** Tính `pi[]` của `P="aaaa"`.
+**Exercise 2.** Compute `pi[]` for `P="aaaa"`.
 
-*Đáp án:* `[0,1,2,3]`.
+*Answer:* `[0,1,2,3]`.
 
-**Bài 3.** Tính `pi[]` của `P="ababaca"`.
+**Exercise 3.** Compute `pi[]` for `P="ababaca"`.
 
-*Đáp án:* `[0,0,1,2,3,0,1]`.
+*Answer:* `[0,0,1,2,3,0,1]`.
 
-**Bài 4.** Tại sao ở `i=5` của `ababaca`, `j` giảm từ `3` về `1` rồi `0`?
+**Exercise 4.** Why does `j` drop from `3` to `1` and then `0` at `i=5` of `ababaca`?
 
-*Đáp án:* `P[5]='c'` không khớp `P[3]='b'`, chuyển `j=pi[2]=1`; vẫn không khớp `P[1]='b'`, chuyển `j=pi[0]=0`. `c` không bằng `P[0]='a'` nên `pi[5]=0`.
+*Answer:* `P[5]='c'` mismatches `P[3]='b'`, so `j=pi[2]=1`; still mismatches `P[1]='b'`, so `j=pi[0]=0`. `c` does not equal `P[0]='a'`, giving `pi[5]=0`.
 
-**Bài 5.** Khi đã khớp `j=5` ký tự đầu mẫu nhưng ký tự văn bản mới không khớp, chỉ số nào của `pi` được đọc đầu tiên?
+**Exercise 5.** When `j=5` leading pattern characters have matched and the next text character mismatches, which entry of `pi` is read first?
 
-*Đáp án:* `pi[4]`, tức `pi[j-1]`.
+*Answer:* `pi[4]`, i.e., `pi[j-1]`.
 
-**Bài 6.** `T="ababa"`, `P="aba"`. Có bao nhiêu khớp và tại đâu?
+**Exercise 6.** `T="ababa"`, `P="aba"`. How many matches and where?
 
-*Đáp án:* 2 lần tại `[0,2]`; hai lần chồng lấn nhau.
+*Answer:* 2 matches at `[0,2]`; they overlap.
 
-**Bài 7.** `T="aaaaa"`, `P="aaa"`. Vị trí khớp?
+**Exercise 7.** `T="aaaaa"`, `P="aaa"`. Match positions?
 
-*Đáp án:* `[0,1,2]`.
+*Answer:* `[0,1,2]`.
 
-**Bài 8.** Khi KMP tìm một lần khớp đầy đủ ở `i=12` và mẫu dài `m=5`, vị trí bắt đầu là gì?
+**Exercise 8.** When KMP finds a complete match at `i=12` for a pattern of length `m=5`, what is the start position?
 
-*Đáp án:* `12-5+1=8`.
+*Answer:* `12-5+1=8`.
 
-**Bài 9.** Vì sao sau full match không nên đặt `j=0`?
+**Exercise 9.** Why shouldn't `j=0` be set after a full match?
 
-*Đáp án:* có thể bỏ mất lần khớp chồng lấn; border dài nhất của mẫu có thể tiếp tục khớp với văn bản. Đặt `j=pi[m-1]`.
+*Answer:* It can miss overlapping matches; the pattern's longest border can continue matching the text. Set `j=pi[m-1]`.
 
-**Bài 10.** Mẫu `P="aba"` có `pi=[0,0,1]`. Sau khi khớp đủ mẫu, `j` trở về bao nhiêu?
+**Exercise 10.** Pattern `P="aba"` has `pi=[0,0,1]`. After a full match, what does `j` become?
 
-*Đáp án:* `pi[2]=1`.
+*Answer:* `pi[2]=1`.
 
-**Bài 11.** Vì sao xây `pi[]` bằng vòng while lồng trong for vẫn `O(m)`?
+**Exercise 11.** Why is building `pi[]` with `while` inside `for` still `O(m)`?
 
-*Đáp án:* tổng lần `j` tăng tối đa `m-1`; mỗi lần while giảm `j` ít nhất `1`, và `j` không âm. Vì vậy tổng số lần giảm trên tất cả vòng lặp là `O(m)`.
+*Answer:* Total increments of `j` are at most `m-1`; each `while` step decreases `j` by at least `1`, and `j` stays non-negative. Thus total decreases across all iterations are `O(m)`.
 
-**Bài 12.** KMP tìm kiếm văn bản dài `n` với mẫu dài `m` có độ phức tạp nào?
+**Exercise 12.** What is KMP's complexity for searching a text of length `n` and pattern of length `m`?
 
-*Đáp án:* `O(n+m)` thời gian để xử lý, cộng chi phí ghi kết quả `O(occ)` khi trả toàn bộ; bộ nhớ phụ `O(m+occ)` khi lưu mảng pi và danh sách vị trí.
+*Answer:* `O(n+m)` processing time, plus `O(occ)` to record all results when returning all matches; auxiliary space `O(m+occ)` for the `pi` array and position list.
 
-**Bài 13.** `findAll("abc","")` theo hợp đồng bài là gì?
+**Exercise 13.** What is `findAll("abc","")` under this lesson's contract?
 
-*Đáp án:* `[0,1,2,3]`.
+*Answer:* `[0,1,2,3]`.
 
-**Bài 14.** `findAll("","")` là gì?
+**Exercise 14.** What is `findAll("","")`?
 
-*Đáp án:* `[0]`.
+*Answer:* `[0]`.
 
-**Bài 15.** Chuỗi `🙂🙂` có hai emoji. Tại sao tìm `🙂` bằng `charAt` trả vị trí `[0,2]`, không phải `[0,1]`?
+**Exercise 15.** The string `🙂🙂` has two emoji. Why does searching `🙂` with `charAt` return `[0,2]` instead of `[0,1]`?
 
-*Đáp án:* chỉ số Java `String` đếm **đơn vị UTF-16**; mỗi emoji này gồm hai code units.
+*Answer:* Java `String` indices count **UTF-16 units**; each of these emoji consists of two code units.
 
-**Bài 16.** Vì sao `StreamMatcher` phải giữ `matched` qua các lần `feed`?
+**Exercise 16.** Why must `StreamMatcher` preserve `matched` across `feed` calls?
 
-*Đáp án:* một lần xuất hiện của mẫu có thể bắt đầu ở cuối khối trước và kết thúc ở khối sau. Reset sẽ bỏ các lần khớp xuyên ranh giới.
+*Answer:* An occurrence of the pattern can start at the end of a previous chunk and finish in a later chunk. Resetting would drop cross-boundary matches.
 
-**Bài 17.** Với các chunk `"ab","ab","aba"` và mẫu `"aba"`, vị trí khớp tuyệt đối?
+**Exercise 17.** Given chunks `"ab","ab","aba"` and pattern `"aba"`, what are the absolute match positions?
 
-*Đáp án:* `[0,2,4]`.
+*Answer:* `[0,2,4]`.
 
-**Bài 18.** `P="ababa"` có các border dương nào?
+**Exercise 18.** What positive borders does `P="ababa"` have?
 
-*Đáp án:* `"aba"` (dài 3) và `"a"` (dài 1). Truy `pi[4]=3` rồi `pi[2]=1`.
+*Answer:* `"aba"` (length 3) and `"a"` (length 1). Follow `pi[4]=3` then `pi[2]=1`.
 
-**Bài 19.** `S="ababab"` có thể biểu diễn bằng một chuỗi con lặp nguyên lần không?
+**Exercise 19.** Can `S="ababab"` be written as an integer repetition of a substring?
 
-*Đáp án:* có; `m=6`, `pi[5]=4`, `p=m-pi[5]=2`, `6\bmod2=0`, nên `"ab"` lặp 3 lần.
+*Answer:* Yes; `m=6`, `pi[5]=4`, `p=m-pi[5]=2`, `6\bmod2=0`, so `"ab"` repeated 3 times.
 
-**Bài 20.** Tại sao `"ababa"` không được coi là `"ab"` lặp nguyên lần, dù có chu kỳ `2`?
+**Exercise 20.** Why is `"ababa"` not considered an integer repetition of `"ab"`, even though it has period `2`?
 
-*Đáp án:* độ dài `5` không chia hết cho `2`. Nó có tính chất chu kỳ với các vị trí so sánh được, nhưng không là phép lặp một khối `"ab"` số nguyên lần.
+*Answer:* Length `5` is not divisible by `2`. It has periodicity at comparable positions, but is not an integer number of full `"ab"` blocks.
 
-**Bài 21.** Với mẫu rỗng và văn bản dài `n`, vì sao trả toàn bộ kết quả phải tốn `O(n)` bộ nhớ?
+**Exercise 21.** With an empty pattern and text of length `n`, why does returning all results take `O(n)` space?
 
-*Đáp án:* theo quy ước bài có `n+1` vị trí khớp; riêng danh sách kết quả đã chứa `n+1` phần tử.
+*Answer:* Under this lesson's convention there are `n+1` matching positions; the output list itself holds `n+1` elements.
 
-**Bài 22.** Muốn tìm **nhiều mẫu** trong một văn bản lớn, có nên chạy KMP riêng từng mẫu hay xét cấu trúc khác?
+**Exercise 22.** To find **many patterns** in one large text, should you run KMP separately for each pattern or consider another structure?
 
-*Đáp án:* chạy KMP từng mẫu luôn là cách đúng cho từng mẫu, nhưng khi số mẫu lớn có thể xét **Aho–Corasick** để chia sẻ công việc; phải dựa vào ràng buộc cụ thể.
+*Answer:* Running KMP per pattern is always valid for each pattern individually, but when the pattern count is large consider **Aho–Corasick** to share work; base the choice on specific constraints.
 
-## 17. Checklist khi giải bài KMP
+## 17. Checklist When Solving KMP Problems
 
-1. Đề yêu cầu một mẫu literal, hay nhiều mẫu/regex/so khớp gần đúng?
-2. Độ dài `n,m` đã được hiểu đúng, chỉ số bắt đầu từ `0`?
-3. Có phân biệt **proper prefix/suffix** và border, không lấy toàn chuỗi?
-4. `pi[i]` có được hiểu là **độ dài border dài nhất** của `P[0..i]`?
-5. `pi[0]=0` và `0\le pi[i]\le i`?
-6. Tính pi: khởi đầu `j=pi[i-1]`, fallback `j=pi[j-1]` khi `j>0`?
-7. Khi ký tự khớp có tăng `j` lên đúng `1`?
-8. Trong tìm kiếm, chỉ số văn bản `i` có chạy tuyến tính, không lùi sau mismatch?
-9. Khi `j=m` có thêm `i-m+1` vào kết quả?
-10. Sau full match có reset `j=pi[m-1]` để phát hiện **overlap**?
-11. Đã xử lý trường hợp mẫu rỗng theo đúng hợp đồng?
-12. Đã thử văn bản rỗng, mẫu dài hơn văn bản, không có match và match tại vị trí `0`?
-13. Đã thử các mẫu tự lặp như `aaaa` và border nhiều cấp như `ababaca`?
-14. Nếu streaming, có giữ `matched` và `processed` xuyên qua chunk boundaries?
-15. Nếu dùng Java, vị trí trả về là **UTF-16 code-unit offset**, không nhầm với Unicode code point?
-16. Nếu cần ignore-case/normalization, đã xác định chính sách biến đổi và ánh xạ offset?
-17. Có phân biệt `O(n+m)` xử lý và `O(occ)` bộ nhớ/ghi kết quả?
-18. Có kiểm chứng bằng oracle so từng border và từng vị trí trên chuỗi nhỏ?
-19. Có trình bày rõ một đường diễn tiến failure link khi mismatch, không chỉ chép mã?
-20. Có giữ nguyên thứ tự vị trí khớp tăng dần và không bỏ kết quả chồng lấn?
+1. Does the problem ask for one literal pattern, or multiple patterns / regex / approximate matching?
+2. Are lengths `n,m` understood properly, with 0-based indexing?
+3. Are **proper prefix/suffix** and border distinguished without taking the whole string?
+4. Is `pi[i]` understood as the **length of the longest border** of `P[0..i]`?
+5. Do `pi[0]=0` and `0\le pi[i]\le i` hold?
+6. Computing `pi`: start at `j=pi[i-1]`, fallback `j=pi[j-1]` while `j>0`?
+7. When characters match, does `j` increment by exactly `1`?
+8. During search, does text index `i` move linearly forward without stepping back on mismatch?
+9. When `j=m`, is `i-m+1` added to results?
+10. After a full match, is `j=pi[m-1]` restored to detect **overlaps**?
+11. Is the empty-pattern case handled per the exact contract?
+12. Have you tested empty text, pattern longer than text, no matches, and match at position `0`?
+13. Have you tested self-repeating patterns like `aaaa` and multi-level borders like `ababaca`?
+14. If streaming, are `matched` and `processed` preserved across chunk boundaries?
+15. In Java, are returned positions **UTF-16 code-unit offsets**, not confused with Unicode code points?
+16. If case-insensitivity/normalization is needed, are the transformation policy and offset mapping defined?
+17. Are `O(n+m)` processing and `O(occ)` output storage/reporting distinguished?
+18. Have you verified against a brute-force oracle checking every border and position on small strings?
+19. Can you trace a failure-link chain on a mismatch rather than merely copying code?
+20. Are match positions kept in ascending order without dropping overlapping results?
 
-## Ghi nhớ
+## Takeaway
 
-Hàm tiền tố:
+Prefix function:
 
 \[
 \boxed{
-pi[i]=\text{độ dài border proper dài nhất của }P[0..i].
+pi[i]=\text{length of the longest proper border of }P[0..i].
 }
 \]
 
-Khi muốn mở rộng border và ký tự không khớp, **không thử lại từ đầu**:
+When trying to extend a border and characters mismatch, **do not restart from scratch**:
 
 \[
-\boxed{j\gets pi[j-1]\quad\text{(chỉ khi }j>0\text{)}.}
+\boxed{j\gets pi[j-1]\quad\text{(only when }j>0\text{)}.}
 \]
 
-Khi tìm kiếm, giữ `i` của văn bản tăng từ trái sang phải và đổi `j` theo failure links. Khi đã khớp đủ `m` ký tự mẫu tại vị trí kết thúc `i`:
+During search, advance text index `i` from left to right and update `j` via failure links. Upon matching all `m` pattern characters ending at position `i`:
 
 \[
 \boxed{start=i-m+1,\qquad j\gets pi[m-1].}
 \]
 
-Bước reset về `pi[m-1]` giúp tìm đầy đủ các lần xuất hiện **chồng lấn**.
+Resetting to `pi[m-1]` captures all **overlapping** occurrences.
 
 \[
 \boxed{
-\text{KMP: thời gian }O(n+m),\
-\text{bộ nhớ tiền xử lý }O(m).
+\text{KMP: time }O(n+m),\
+\text{preprocessing space }O(m).
 }
 \]
 
-Với Java `String`, nhớ chỉ số là **UTF-16 offsets**, phải xử lý mẫu rỗng riêng và nêu chính sách rõ. **KMP nhanh không phải vì bỏ qua việc so ký tự, mà vì tận dụng các border đã biết để không làm lại những so sánh không cần thiết.**
+For Java `String`, remember indices are **UTF-16 offsets**, handle empty patterns separately, and state the policy clearly. **KMP is fast not because it skips checking characters, but because it exploits known borders to avoid redundant comparisons.**

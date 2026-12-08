@@ -1,79 +1,79 @@
 # Browser privacy
 
-> **Chương:** Privacy  
-> **Chủ đề:** Browser privacy  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Privacy  
+> **Topic:** Browser privacy  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze the security boundaries between the browser, origin, cookie, and web application to understand the Same-Origin Policy, CORS, and isolation mechanisms. Practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xác định những loại dữ liệu browser và website có thể thu thập trong một phiên truy cập.
-2. Giải thích tracking bằng cookie, storage, URL decoration, referrer và browser fingerprinting.
-3. Phân biệt first-party context, third-party context, origin, site và storage partition.
-4. Đánh giá tác động riêng tư của cookie, localStorage, IndexedDB, Cache Storage và Service Worker.
-5. Hiểu giới hạn của private browsing, VPN, tracking protection và các tín hiệu opt-out.
-6. Cấu hình privacy headers, cookie attributes và Permissions Policy phù hợp.
-7. Thiết kế trải nghiệm xin quyền, lưu trữ và phân tích dữ liệu theo nguyên tắc data minimization.
-8. Kiểm tra bề mặt thông tin browser mà một trang có thể quan sát mà không gửi dữ liệu ra ngoài.
+1. Identify the types of data a browser and website can collect during a browsing session.
+2. Explain tracking via cookies, storage, URL decoration, referrer, and browser fingerprinting.
+3. Distinguish first-party context, third-party context, origin, site, and storage partition.
+4. Assess the privacy impact of cookies, `localStorage`, IndexedDB, Cache Storage, and Service Workers.
+5. Understand the limitations of private browsing, VPNs, tracking protection, and opt-out signals.
+6. Configure appropriate privacy headers, cookie attributes, and Permissions Policy.
+7. Design permission prompts, storage, and analytics following the principle of data minimization.
+8. Inspect the browser information surface that a page can observe without sending data externally.
 
-## 1. Browser privacy là gì?
+## 1. What is browser privacy?
 
-Browser privacy là khả năng kiểm soát dữ liệu được tạo ra, lưu trữ, chia sẻ và quan sát trong quá trình người dùng truy cập website. Dữ liệu này có thể giúp website duy trì đăng nhập, ghi nhớ lựa chọn hoặc cung cấp chức năng; đồng thời có thể được dùng để theo dõi hành vi, liên kết nhiều phiên truy cập hoặc suy đoán đặc điểm thiết bị.
+Browser privacy is the ability to control data that is generated, stored, shared, and observed while a user visits websites. This data can help a website maintain login state, remember preferences, or provide functionality; at the same time, it can be used to track behavior, link multiple browsing sessions, or infer device characteristics.
 
-Một website thường nhìn thấy nhiều tín hiệu hơn nội dung người dùng chủ động nhập. Ví dụ: địa chỉ IP ở phía server, thời điểm request, URL và referrer, cookie được browser gửi, kích thước màn hình, ngôn ngữ, múi giờ, khả năng API và trạng thái permission. Một số tín hiệu chỉ xuất hiện khi người dùng cấp quyền hoặc khi trang gọi API tương ứng.
+A website typically sees many more signals than the content a user actively inputs. For example: IP address on the server side, request timing, URL and referrer, cookies sent by the browser, screen dimensions, language, timezone, API capabilities, and permission states. Some signals only appear when the user grants permission or when the page invokes the corresponding API.
 
-Privacy không chỉ là ẩn danh. Người dùng có thể muốn giữ tài khoản đăng nhập nhưng không muốn bị theo dõi qua website khác; muốn cho phép camera trong một cuộc gọi nhưng không muốn website dùng microphone; hoặc muốn xóa lịch sử và dữ liệu của một site mà không xóa dữ liệu các site khác.
+Privacy is not merely anonymity. Users may want to stay signed in to an account without being tracked across other websites; want to allow the camera during a call without allowing the website to use the microphone; or want to clear the history and data of one site without deleting data for other sites.
 
-### 1.1. Các bên tham gia
+### 1.1. Participating parties
 
-| Bên | Dữ liệu có thể quan sát hoặc xử lý |
+| Party | Data that can be observed or processed |
 |---|---|
-| Website first-party | Request, cookie của site, dữ liệu người dùng nhập, tương tác trong trang và storage được phép truy cập |
-| Third-party script | Những dữ liệu mà script chạy trong trang được phép đọc, cùng các request mà nó tạo ra |
-| Third-party embedded service | Request từ iframe, pixel, font, video hoặc widget; cookie và storage phụ thuộc browser policy |
-| Browser | Cookie, storage, permission, lịch sử, cache, site isolation và các cơ chế tracking protection |
-| Network/ISP | Metadata kết nối như IP đích, thời điểm và lượng dữ liệu; nội dung HTTPS được mã hóa trên đường truyền |
-| Website server/CDN | IP nguồn nhìn thấy ở đầu kết nối, headers, URL, request timing và dữ liệu được gửi tới server |
-| Extension hoặc phần mềm trên thiết bị | Có thể quan sát hoặc thay đổi nội dung tùy quyền được cấp và mức kiểm soát thiết bị |
+| First-party website | Requests, site cookies, user-entered data, in-page interactions, and permitted storage |
+| Third-party script | Data that scripts running in the page are allowed to read, along with requests they initiate |
+| Third-party embedded service | Requests from iframes, pixels, fonts, videos, or widgets; cookies and storage depend on browser policy |
+| Browser | Cookies, storage, permissions, history, cache, site isolation, and tracking protection mechanisms |
+| Network/ISP | Connection metadata such as destination IP, timing, and data volume; HTTPS content is encrypted in transit |
+| Website server/CDN | Source IP seen at the connection endpoint, headers, URLs, request timing, and data sent to the server |
+| Extensions or software on the device | Can observe or modify content depending on granted permissions and device-level control |
 
-Không phải mọi bên đều nhìn thấy cùng một dữ liệu. Same-Origin Policy giới hạn việc script đọc dữ liệu giữa các origin; cookie policy và storage partitioning giới hạn một số trạng thái cross-site; HTTPS bảo vệ nội dung trên đường truyền nhưng không che toàn bộ metadata mạng.
+Not every party sees the same data. The Same-Origin Policy restricts scripts from reading data across origins; cookie policies and storage partitioning restrict certain cross-site state; HTTPS protects content in transit but does not conceal all network metadata.
 
-### 1.2. Origin, site và third-party context
+### 1.2. Origin, site, and third-party context
 
-Origin được xác định bởi scheme, hostname và port. Site là khái niệm rộng hơn được dùng trong các cơ chế như SameSite cookie; browser hiện đại thường xác định schemeful site dựa trên scheme và registrable domain. Vì vậy, hai subdomain có thể khác origin nhưng cùng site.
+An origin is defined by scheme, hostname, and port. Site is a broader concept used in mechanisms such as `SameSite` cookies; modern browsers typically determine a schemeful site based on scheme and registrable domain. Therefore, two subdomains can have different origins yet belong to the same site.
 
-Ví dụ:
+Examples:
 
-| URL A | URL B | Cùng origin? | Cùng site? |
+| URL A | URL B | Same origin? | Same site? |
 |---|---|---:|---:|
-| https://shop.example.test | https://shop.example.test/cart | Có | Có |
-| https://shop.example.test | https://api.example.test | Không | Thường có |
-| https://shop.example.test | https://shop.example.net | Không | Không |
-| https://shop.example.test | http://shop.example.test | Không | Không trong schemeful-site model |
+| https://shop.example.test | https://shop.example.test/cart | Yes | Yes |
+| https://shop.example.test | https://api.example.test | No | Usually yes |
+| https://shop.example.test | https://shop.example.net | No | No |
+| https://shop.example.test | http://shop.example.test | No | No in the schemeful-site model |
 
-First-party và third-party phụ thuộc ngữ cảnh top-level site. Một dịch vụ analytics được nhúng trong nhiều website có thể hoạt động ở third-party context; khi người dùng truy cập trực tiếp domain của dịch vụ đó, nó trở thành top-level/first-party context.
+First-party and third-party depend on the top-level site context. An analytics service embedded across multiple websites may operate in a third-party context; when the user visits that service's domain directly, it becomes a top-level/first-party context.
 
-Không suy ra rằng hai URL cùng site có thể đọc storage của nhau. Same-Origin Policy vẫn dựa trên origin, còn cookie và một số chính sách privacy dùng khái niệm site.
+Do not infer that two URLs on the same site can read each other's storage. The Same-Origin Policy is still based on origin, whereas cookies and certain privacy policies use the site concept.
 
-## 2. Dữ liệu browser có thể để lộ
+## 2. Data a browser can expose
 
 ### 2.1. Request metadata
 
-Mỗi request tới server có thể mang theo:
+Each request to a server can carry:
 
-- IP nguồn mà server hoặc reverse proxy nhìn thấy.
-- Thời điểm, tần suất, kích thước và thứ tự request.
-- Method, path, query string và một số request headers.
-- Cookie phù hợp với domain, path, SameSite, Secure và các điều kiện browser.
-- User-Agent hoặc User-Agent Client Hints nếu browser gửi.
-- Referrer theo chính sách Referrer-Policy.
+- Source IP seen by the server or reverse proxy.
+- Request timing, frequency, size, and ordering.
+- Method, path, query string, and certain request headers.
+- Cookies matching the domain, path, `SameSite`, `Secure`, and browser conditions.
+- `User-Agent` or User-Agent Client Hints if sent by the browser.
+- Referrer according to the `Referrer-Policy`.
 
-HTTPS mã hóa path, query, headers và body giữa browser với điểm kết thúc TLS; tuy nhiên DNS lookup, địa chỉ IP đích, thời điểm và kích thước kết nối vẫn có thể lộ một phần metadata tùy hạ tầng và giao thức. CDN hoặc reverse proxy kết thúc TLS có thể nhìn thấy request đầy đủ.
+HTTPS encrypts the path, query, headers, and body between the browser and the TLS termination point; however, DNS lookups, destination IP address, connection timing, and connection size can still leak partial metadata depending on infrastructure and protocol. A CDN or reverse proxy terminating TLS can inspect the full request.
 
 ### 2.2. JavaScript-observable surface
 
-Script trong trang có thể quan sát một số thuộc tính như:
+Scripts inside a page can observe attributes such as:
 
 ```js
 const browserSurface = {
@@ -94,138 +94,138 @@ const browserSurface = {
 console.table(browserSurface);
 ```
 
-Đây là ví dụ về bề mặt có thể quan sát, không phải danh sách thuộc tính luôn tồn tại hoặc luôn chính xác. Browser có thể giảm độ chi tiết, trả giá trị chuẩn hóa, bỏ qua thuộc tính hoặc thay đổi theo privacy mode. Không nên dùng các giá trị này làm định danh duy nhất hoặc quyết định quyền truy cập.
+This is an example of the observable surface, not a list of properties that always exist or are always accurate. Browsers may reduce granularity, return standardized values, omit properties, or alter them based on privacy mode. Do not use these values as unique identifiers or for access-control decisions.
 
-Một số API như geolocation, camera, microphone, clipboard hoặc notifications cần permission, user activation hay điều kiện secure context. Việc một API xuất hiện trong object navigator không có nghĩa website đã được cấp quyền sử dụng.
+Some APIs such as geolocation, camera, microphone, clipboard, or notifications require permissions, user activation, or secure context conditions. The presence of an API on the `navigator` object does not mean the website has been granted permission to use it.
 
-## 3. Tracking bằng cookie và request bên thứ ba
+## 3. Tracking via cookies and third-party requests
 
-Cookie được thiết kế để website duy trì trạng thái như session, tùy chọn và xác thực. Tracking có thể tận dụng cookie first-party hoặc third-party để liên kết request qua nhiều lần truy cập.
+Cookies are designed to help websites maintain state such as sessions, preferences, and authentication. Tracking can leverage first-party or third-party cookies to link requests across multiple visits.
 
-### 3.1. First-party cookie
+### 3.1. First-party cookies
 
-Cookie first-party được đặt trong ngữ cảnh website người dùng đang truy cập. Nó có thể dùng cho session đăng nhập, giỏ hàng hoặc lựa chọn ngôn ngữ. Cookie vẫn có thể theo dõi hành vi trong chính site đó qua nhiều trang và nhiều phiên.
+First-party cookies are set in the context of the website the user is currently visiting. They can be used for login sessions, shopping carts, or language preferences. Cookies can still track behavior within that same site across multiple pages and multiple sessions.
 
-Các thuộc tính quan trọng:
+Important attributes:
 
-| Thuộc tính | Tác dụng |
+| Attribute | Effect |
 |---|---|
-| Secure | Chỉ gửi cookie qua kênh bảo mật phù hợp như HTTPS |
-| HttpOnly | Không cho JavaScript đọc cookie qua document.cookie |
-| SameSite=Strict/Lax/None | Kiểm soát điều kiện gửi cookie trong ngữ cảnh same-site/cross-site |
-| Domain | Xác định host hoặc domain được nhận cookie; tránh mở rộng nếu không cần |
-| Path | Giới hạn path mà browser gửi cookie; không phải ranh giới bảo mật mạnh |
-| Max-Age / Expires | Giới hạn thời gian tồn tại |
-| Partitioned | Yêu cầu cookie được phân vùng theo top-level site trong browser hỗ trợ CHIPS |
+| Secure | Only sends the cookie over an appropriate secure channel such as HTTPS |
+| HttpOnly | Prevents JavaScript from reading the cookie via `document.cookie` |
+| SameSite=Strict/Lax/None | Controls when the cookie is sent in same-site/cross-site contexts |
+| Domain | Specifies the host or domain receiving the cookie; avoid broadening unless necessary |
+| Path | Limits the path for which the browser sends the cookie; not a strong security boundary |
+| Max-Age / Expires | Limits the lifetime |
+| Partitioned | Requests that the cookie be partitioned by top-level site in browsers supporting CHIPS |
 
-Với session cookie nhạy cảm, thường ưu tiên host-only cookie, Secure, HttpOnly và SameSite phù hợp. Prefix __Host- yêu cầu Secure, Path=/ và không có Domain trong browser hỗ trợ; nó giúp giảm rủi ro cookie bị đặt từ subdomain.
+For sensitive session cookies, host-only cookies with `Secure`, `HttpOnly`, and an appropriate `SameSite` attribute are generally preferred. The `__Host-` prefix requires `Secure`, `Path=/`, and no `Domain` in supporting browsers; it helps mitigate the risk of cookies being set from a subdomain.
 
-### 3.2. Third-party cookie
+### 3.2. Third-party cookies
 
-Third-party cookie được gửi trong request khi domain cookie khác với top-level site đang mở. Tracking service có thể dùng cùng một định danh trên nhiều website nếu browser cho phép và cookie policy đáp ứng điều kiện.
+Third-party cookies are sent in requests when the cookie domain differs from the open top-level site. A tracking service can use the same identifier across multiple websites if the browser permits it and the cookie policy conditions are satisfied.
 
-Browser hiện đại có nhiều biện pháp hạn chế third-party tracking: chặn cookie bên thứ ba, phân vùng storage/cookie, giới hạn lifetime hoặc yêu cầu user interaction. Hành vi cụ thể khác nhau theo browser, phiên bản, cài đặt, chế độ riêng tư và các ngoại lệ tương thích. Không giả định third-party cookie luôn hoạt động hoặc đã bị chặn hoàn toàn trên mọi thiết bị.
+Modern browsers deploy multiple measures to restrict third-party tracking: blocking third-party cookies, partitioning storage/cookies, limiting lifetimes, or requiring user interaction. Exact behavior varies by browser, version, settings, privacy mode, and compatibility exceptions. Do not assume third-party cookies always work or are completely blocked on every device.
 
-Nếu một tích hợp phụ thuộc third-party cookie, hãy kiểm tra trên browser mục tiêu và chuẩn bị luồng thay thế có chủ đích. Không khắc phục việc cookie bị chặn bằng cách âm thầm chuyển sang fingerprinting.
+If an integration depends on third-party cookies, test it on target browsers and prepare an intentional fallback flow. Do not work around blocked cookies by silently switching to fingerprinting.
 
-### 3.3. Partitioned cookies và CHIPS
+### 3.3. Partitioned cookies and CHIPS
 
-CHIPS (Cookies Having Independent Partitioned State) cho phép cookie được đánh dấu Partitioned để browser lưu trạng thái riêng theo top-level site. Một embedded service có thể duy trì trạng thái trong từng website nhúng nó mà không dùng chung một cookie cross-site toàn cục.
+CHIPS (Cookies Having Independent Partitioned State) allows cookies marked `Partitioned` to be stored separately by top-level site. An embedded service can maintain state within each website embedding it without sharing a single global cross-site cookie.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```http
 Set-Cookie: widget_session=opaque-value; Secure; HttpOnly; SameSite=None; Partitioned; Path=/
 ```
 
-Partitioned cookie cần Secure và thường dùng SameSite=None để được gửi trong embedded cross-site context. Browser support và các chi tiết triển khai cần được kiểm tra. Partitioning giảm khả năng liên kết người dùng giữa nhiều top-level site, nhưng không tự biến widget thành đáng tin cậy hoặc thay thế authorization.
+Partitioned cookies require `Secure` and typically use `SameSite=None` to be sent in an embedded cross-site context. Browser support and implementation details must be verified. Partitioning reduces the ability to link users across multiple top-level sites, but does not by itself make a widget trustworthy or replace authorization.
 
-### 3.4. Redirect tracking và link decoration
+### 3.4. Redirect tracking and link decoration
 
-Website có thể gắn mã chiến dịch hoặc click identifier vào URL, ví dụ tham số quảng cáo, mã referral hoặc ID liên kết. Khi người dùng đi qua nhiều redirect, các tham số có thể được truyền tiếp và xuất hiện trong log, analytics hoặc referrer.
+Websites may attach campaign codes or click identifiers to URLs, such as ad parameters, referral codes, or link IDs. When a user passes through multiple redirects, those parameters can be forwarded and appear in logs, analytics, or referrers.
 
-Biện pháp giảm rủi ro:
+Risk mitigation measures:
 
-- Chỉ giữ tham số cần thiết và xóa chúng sau khi attribution hoàn tất.
-- Không đặt email, số điện thoại, session ID hoặc dữ liệu nhạy cảm trong URL.
-- Không chuyển tiếp toàn bộ query string sang domain khác.
-- Dùng allowlist cho redirect destination.
-- Redact identifier khỏi log và analytics khi không cần lưu.
+- Keep only necessary parameters and strip them once attribution is complete.
+- Do not place email addresses, phone numbers, session IDs, or sensitive data in URLs.
+- Do not forward the entire query string to external domains.
+- Use an allowlist for redirect destinations.
+- Redact identifiers from logs and analytics when retention is unnecessary.
 
 ## 4. Browser fingerprinting
 
-Fingerprinting là kỹ thuật kết hợp nhiều thuộc tính thiết bị và browser để tạo tín hiệu có thể phân biệt một browser với nhiều browser khác. Nó có thể hoạt động mà không cần lưu cookie lâu dài.
+Fingerprinting is a technique that combines multiple device and browser attributes to generate a signal capable of distinguishing one browser from many others. It can operate without storing long-lived cookies.
 
-Các tín hiệu có thể được kết hợp:
+Signals that may be combined:
 
-- User-Agent, platform và browser feature support.
-- Ngôn ngữ, locale và timezone.
-- Kích thước màn hình, color depth và device scale.
-- Hardware concurrency và memory hints.
-- Canvas, WebGL, audio rendering và danh sách font.
-- Các khác biệt về API, timing và cách browser render nội dung.
+- User-Agent, platform, and browser feature support.
+- Language, locale, and timezone.
+- Screen size, color depth, and device scale.
+- Hardware concurrency and memory hints.
+- Canvas, WebGL, audio rendering, and font lists.
+- Differences in APIs, timing, and how the browser renders content.
 
-Một thuộc tính riêng lẻ thường không định danh tốt. Sự kết hợp của nhiều thuộc tính có thể làm fingerprint phân biệt hơn; giá trị đó có thể thay đổi sau update, cài font, đổi màn hình, dùng remote desktop hoặc bật privacy protection.
+A single attribute rarely identifies a user well on its own. Combining multiple attributes can make the fingerprint more distinctive; those values can change after updates, installing fonts, changing monitors, using remote desktop, or enabling privacy protections.
 
-### 4.1. Fingerprint không phải định danh ổn định tuyệt đối
+### 4.1. A fingerprint is not an immutable identifier
 
-Fingerprint có thể thay đổi giữa các phiên bản browser hoặc thiết bị. Browser có thể giảm entropy bằng cách chuẩn hóa User-Agent, giới hạn Client Hints, giảm độ chính xác của API, thêm noise hoặc yêu cầu permission. Một số biện pháp bảo vệ làm nhiều người dùng có fingerprint giống nhau hơn, giảm khả năng phân biệt.
+Fingerprints can change across browser versions or devices. Browsers may reduce entropy by standardizing User-Agent strings, restricting Client Hints, reducing API precision, adding noise, or requiring permissions. Some defenses make many users share more similar fingerprints, reducing distinguishability.
 
-Không dùng fingerprint để thay thế authentication, session cookie hoặc risk signal có kiểm soát. Nếu dùng để chống gian lận, cần đánh giá độ chính xác, false positive, thời hạn lưu, mục đích xử lý và tác động tới người dùng.
+Do not use fingerprints to replace authentication, session cookies, or controlled risk signals. If used for fraud prevention, evaluate accuracy, false positives, retention periods, processing purposes, and user impact.
 
-### 4.2. Canvas, WebGL và font enumeration
+### 4.2. Canvas, WebGL, and font enumeration
 
-Canvas hoặc WebGL có thể tạo ra output khác nhau do hệ điều hành, GPU, driver, font và browser. Font enumeration hoặc đo kích thước text cũng có thể góp phần tạo fingerprint. Browser có thể giới hạn một số API, chuẩn hóa output hoặc làm giảm khả năng truy cập trực tiếp.
+Canvas or WebGL can produce different outputs depending on the OS, GPU, driver, fonts, and browser. Font enumeration or text measurement can also contribute to a fingerprint. Browsers may restrict certain APIs, standardize output, or reduce direct access.
 
-Website không nên chạy fingerprinting ngầm chỉ vì API có sẵn. Nếu có nhu cầu chống gian lận, hãy dùng tín hiệu tối thiểu, minh bạch về mục đích, giới hạn thời gian giữ và cung cấp cơ chế review khi quyết định ảnh hưởng tới tài khoản.
+Websites should not run covert fingerprinting simply because APIs are available. If there is a fraud-prevention requirement, use minimal signals, be transparent about the purpose, limit retention time, and provide a review mechanism when decisions affect user accounts.
 
-### 4.3. User-Agent và Client Hints
+### 4.3. User-Agent and Client Hints
 
-User-Agent truyền thống có thể chứa thông tin browser và platform nhưng ngày càng được giảm chi tiết để hạn chế fingerprinting. User-Agent Client Hints cung cấp một số thông tin theo cơ chế có cấu trúc; high-entropy hints có thể cần server request và browser policy cho phép.
+Traditional User-Agent strings can expose browser and platform information, but are increasingly reduced in granularity to limit fingerprinting. User-Agent Client Hints provide certain information through a structured mechanism; high-entropy hints may require a server request and browser policy permission.
 
-Không parse User-Agent để suy đoán danh tính hoặc đưa ra quyết định bảo mật. Dùng feature detection và kiểm tra khả năng API trực tiếp; nếu cần Client Hints cho tương thích, chỉ yêu cầu các trường thực sự cần.
+Do not parse the User-Agent string to infer identity or make security decisions. Use feature detection and check API capabilities directly; if Client Hints are needed for compatibility, request only the fields genuinely required.
 
-## 5. Storage, partitioning và dữ liệu tồn tại trên browser
+## 5. Storage, partitioning, and persistent browser data
 
-Website có thể lưu dữ liệu ở nhiều nơi. Xóa cookie không nhất thiết xóa localStorage, IndexedDB, Cache Storage hoặc Service Worker registration. Privacy review phải kiểm kê tất cả nơi lưu trữ và vòng đời của chúng.
+Websites can store data in multiple locations. Deleting cookies does not necessarily delete `localStorage`, IndexedDB, Cache Storage, or Service Worker registrations. A privacy review must inventory all storage locations and their lifecycles.
 
-| Cơ chế | Dữ liệu thường lưu | Phạm vi và lưu ý |
+| Mechanism | Typically stored data | Scope and notes |
 |---|---|---|
-| Cookie | Session ID, preference, feature flag | Browser tự gửi theo domain/path/SameSite; có thể bị giới hạn hoặc partition |
-| localStorage | Preference, trạng thái ứng dụng, dữ liệu client | Theo origin; JavaScript cùng origin đọc được; thường tồn tại qua phiên |
-| sessionStorage | Trạng thái tạm theo tab | Theo origin và browsing context; thường mất khi tab đóng |
-| IndexedDB | Dữ liệu có cấu trúc, offline data | Theo origin; có thể tồn tại lâu và chiếm dung lượng lớn |
-| Cache Storage | Request/response do ứng dụng hoặc Service Worker lưu | Theo origin/storage bucket và policy browser; có thể giữ nội dung cũ |
-| Service Worker registration | Script và scope worker | Có thể tiếp tục điều khiển client trong scope cho tới khi unregister/clients rời đi |
-| HTTP cache | Response cacheable | Được browser quản lý theo HTTP caching rules; không giống Cache Storage |
+| Cookie | Session ID, preferences, feature flags | Automatically sent by the browser per domain/path/SameSite; may be restricted or partitioned |
+| localStorage | Preferences, application state, client data | Per origin; readable by same-origin JavaScript; typically persists across sessions |
+| sessionStorage | Temporary per-tab state | Per origin and browsing context; typically cleared when the tab closes |
+| IndexedDB | Structured data, offline data | Per origin; can persist long-term and occupy large storage |
+| Cache Storage | Requests/responses stored by app or Service Worker | Per origin/storage bucket and browser policy; may retain stale content |
+| Service Worker registration | Worker script and scope | Can continue controlling clients in scope until unregistered or clients leave |
+| HTTP cache | Cacheable responses | Managed by the browser per HTTP caching rules; distinct from Cache Storage |
 
 ### 5.1. Storage partitioning
 
-Browser có thể phân vùng storage của embedded third-party theo top-level site. Cùng một widget được nhúng ở hai website khác nhau có thể nhận hai vùng storage riêng, giảm khả năng dùng một ID chung để theo dõi người dùng qua nhiều site.
+Browsers can partition storage for embedded third parties by top-level site. The same widget embedded in two different websites may receive two separate storage areas, reducing the ability to use a shared ID to track users across sites.
 
-Partition key và phạm vi partition khác nhau giữa API và browser. Không giả định mọi loại storage có cùng mô hình partitioning. Hãy kiểm tra behavior thực tế với browser, phiên bản và embed context mà sản phẩm hỗ trợ.
+Partition keys and partition scope vary across APIs and browsers. Do not assume all storage types share the same partitioning model. Test actual behavior across the browsers, versions, and embed contexts your product supports.
 
 ### 5.2. Storage Access API
 
-Một số dịch vụ nhúng cần truy cập trạng thái first-party cũ trong third-party context, ví dụ một widget đăng nhập. Storage Access API cung cấp cơ chế để embedded document yêu cầu quyền truy cập cookie/storage không partition trong những điều kiện browser cho phép.
+Some embedded services need access to existing first-party state in a third-party context, such as a login widget. The Storage Access API provides a mechanism for an embedded document to request access to unpartitioned cookies/storage under browser-permitted conditions.
 
-API này không phải cách bỏ qua tracking protection. Browser có thể yêu cầu user gesture, tương tác trước đó hoặc user permission; request có thể bị từ chối. Hãy cung cấp trải nghiệm giải thích rõ ràng và một luồng thay thế nếu người dùng không cấp quyền.
+This API is not a way to bypass tracking protection. Browsers may require a user gesture, prior interaction, or user permission; the request may be denied. Provide a clear explanatory experience and a fallback flow if the user does not grant access.
 
-### 5.3. Dữ liệu offline và Service Worker
+### 5.3. Offline data and Service Workers
 
-Service Worker cùng Cache Storage hữu ích cho offline experience, nhưng có thể giữ dữ liệu sau khi người dùng đăng xuất hoặc chuyển tài khoản. Cần xác định:
+Service Workers along with Cache Storage are useful for offline experiences, but can retain data after a user logs out or switches accounts. Determine:
 
-- Response nào được cache và vì sao.
-- Cache có chứa dữ liệu cá nhân, response phụ thuộc session hoặc nội dung tài khoản không.
-- Cache được namespace theo ứng dụng/phiên ra sao.
-- Logout và account switch có xóa đúng cache nhạy cảm không.
-- Worker cũ có tiếp tục trả nội dung đã cache sau khi deploy hay không.
+- Which responses are cached and why.
+- Whether the cache contains personal data, session-dependent responses, or account content.
+- How the cache is namespaced per application/session.
+- Whether logout and account switching delete the right sensitive caches.
+- Whether an old worker continues serving cached content after a deployment.
 
-Không cache access token, refresh token hoặc response nhạy cảm dùng chung cho nhiều tài khoản. Nếu cần offline data cá nhân, thiết kế partition theo user/session, mã hóa và xóa có kiểm soát; nhớ rằng dữ liệu phía client vẫn có thể bị đọc bởi script cùng origin.
+Do not cache access tokens, refresh tokens, or sensitive responses shared across multiple accounts. If personal offline data is required, design per-user/session partitioning, encrypt where appropriate, and delete under strict control; remember that client-side data can still be read by same-origin scripts.
 
-### 5.4. Clear site data và quyền xóa
+### 5.4. Clearing site data and deletion control
 
-Ứng dụng có thể chủ động xóa dữ liệu do mình sở hữu:
+Applications can proactively delete data they own:
 
 ```js
 localStorage.removeItem('ui-preference');
@@ -246,29 +246,29 @@ await Promise.all(
 );
 ```
 
-Ví dụ chỉ xóa các database/cache có prefix thuộc ứng dụng; không xóa toàn bộ dữ liệu origin nếu origin dùng chung nhiều ứng dụng. API indexedDB.databases() chưa được hỗ trợ đồng nhất ở mọi browser; cần xử lý fallback bằng danh sách database do ứng dụng quản lý.
+This example deletes only databases/caches with the application's prefix; do not wipe all origin data if the origin is shared by multiple applications. The `indexedDB.databases()` API is not uniformly supported across all browsers; implement a fallback using an application-managed list of database names.
 
-Xóa dữ liệu client không thay thế revoke session/token ở server. Nếu credential đã bị sao chép, xóa localStorage chỉ xóa bản lưu tại browser hiện tại.
+Clearing client data does not replace revoking sessions/tokens on the server. If a credential has been copied, clearing `localStorage` only removes the copy stored in the current browser.
 
-## 6. Permission và các API nhạy cảm
+## 6. Permissions and sensitive APIs
 
-Browser dùng permission để kiểm soát một số khả năng truy cập dữ liệu hoặc phần cứng. Permission thường gắn với origin, loại API và quyết định của người dùng; một số API còn yêu cầu user activation hoặc secure context.
+Browsers use permissions to control access to certain data or hardware capabilities. Permissions are typically tied to origin, API type, and user decision; some APIs also require user activation or a secure context.
 
-Ví dụ API nhạy cảm:
+Examples of sensitive APIs:
 
-- Geolocation: vị trí thiết bị.
-- Camera và microphone: hình ảnh/âm thanh.
-- Notifications: hiển thị thông báo.
-- Clipboard: đọc hoặc ghi clipboard.
-- Screen capture: chia sẻ màn hình.
-- Bluetooth, USB, Serial và HID: truy cập thiết bị ngoại vi trong browser hỗ trợ.
-- Sensor APIs: chuyển động, hướng hoặc tín hiệu thiết bị.
+- Geolocation: device location.
+- Camera and microphone: video/audio.
+- Notifications: displaying notifications.
+- Clipboard: reading or writing the clipboard.
+- Screen capture: screen sharing.
+- Bluetooth, USB, Serial, and HID: accessing peripheral devices in supporting browsers.
+- Sensor APIs: motion, orientation, or device signals.
 
-### 6.1. Permission không phải lúc nào cũng có cùng trạng thái
+### 6.1. Permissions do not always have the same state
 
-Permissions API có thể trả granted, denied hoặc prompt, nhưng hỗ trợ từng permission name khác nhau theo browser. Query permission không nhất thiết kích hoạt prompt; API thực tế có thể yêu cầu user gesture và điều kiện riêng.
+The Permissions API can return `granted`, `denied`, or `prompt`, though support for individual permission names varies by browser. Querying a permission does not necessarily trigger a prompt; invoking the actual API may require a user gesture and separate conditions.
 
-Ví dụ:
+Example:
 
 ```js
 async function inspectGeolocationPermission() {
@@ -287,18 +287,18 @@ async function inspectGeolocationPermission() {
 }
 ```
 
-Không coi unsupported hoặc unknown là denied. Hãy phân biệt browser không hỗ trợ query, API bị policy chặn, quyền bị từ chối và người dùng chưa quyết định.
+Do not treat `unsupported` or `unknown` as `denied`. Distinguish between a browser not supporting the query, an API blocked by policy, permission being denied, and the user not having decided yet.
 
-### 6.2. Xin quyền đúng thời điểm
+### 6.2. Requesting permissions at the right time
 
-- Giải thích chức năng cần quyền gì và dùng dữ liệu vào mục đích nào.
-- Chỉ gọi API khi người dùng chủ động bắt đầu chức năng tương ứng.
-- Không yêu cầu một nhóm quyền rộng ngay khi trang vừa tải.
-- Nếu người dùng từ chối, cung cấp cách tiếp tục không cần quyền khi có thể.
-- Dừng camera/microphone track và ngừng theo dõi vị trí khi chức năng kết thúc.
-- Không tiếp tục thu thập sau khi người dùng đóng dialog hoặc rời màn hình.
+- Explain which permission the feature needs and what the data will be used for.
+- Only invoke the API when the user actively initiates the corresponding feature.
+- Do not request a broad bundle of permissions immediately on page load.
+- If the user declines, provide a way to continue without the permission whenever possible.
+- Stop camera/microphone tracks and stop location tracking when the feature finishes.
+- Do not continue collecting after the user closes the dialog or leaves the screen.
 
-Ví dụ dừng camera:
+Example of stopping the camera:
 
 ```js
 let cameraStream;
@@ -316,51 +316,51 @@ function stopCamera() {
 }
 ```
 
-Permission granted không có nghĩa người dùng đồng ý cho thu thập vô thời hạn. Consent cho chức năng và permission của browser là hai khái niệm cần được xử lý rõ ràng.
+A granted permission does not mean the user consented to indefinite collection. Feature-level consent and browser permissions are two concepts that must be handled explicitly.
 
 ### 6.3. Permissions Policy
 
-Website có thể giới hạn một số API bằng Permissions Policy response header. Ví dụ một trang không cần camera, microphone hoặc geolocation:
+A website can restrict certain APIs using the `Permissions-Policy` response header. For example, for a page that does not need camera, microphone, or geolocation:
 
 ```http
 Permissions-Policy: camera=(), microphone=(), geolocation=()
 ```
 
-Với iframe, top-level document có thể cấp quyền cho một origin cụ thể bằng header và thuộc tính allow khi thật sự cần. Không dùng allowlist rộng như * nếu chỉ có một dịch vụ được tin cậy.
+For iframes, the top-level document can delegate permission to a specific origin using the header and the `allow` attribute when truly needed. Do not use broad allowlists such as `*` when only one service is trusted.
 
-Permissions Policy giới hạn khả năng sử dụng API trong document/iframe; nó không thay thế việc xin permission của người dùng và không phải cơ chế authorization cho dữ liệu backend.
+Permissions Policy limits API usage inside a document/iframe; it does not replace obtaining user permission and is not a backend data authorization mechanism.
 
-## 7. Referrer, URL và privacy headers
+## 7. Referrer, URLs, and privacy headers
 
-### 7.1. Referrer có thể tiết lộ thông tin
+### 7.1. Referrers can leak information
 
-Khi người dùng điều hướng hoặc tải tài nguyên từ một trang khác, browser có thể gửi header Referer cho destination. Tùy Referrer-Policy, header có thể chứa full URL, chỉ origin hoặc không được gửi.
+When a user navigates or loads resources from another page, the browser may send a `Referer` header to the destination. Depending on `Referrer-Policy`, the header may contain the full URL, only the origin, or be omitted.
 
-Query string có thể chứa search term, mã chiến dịch, email hoặc identifier. Nếu full URL bị chuyển qua Referer tới third-party image, analytics hoặc link ngoài, dữ liệu đó có thể rời khỏi site ban đầu.
+Query strings may contain search terms, campaign codes, email addresses, or identifiers. If a full URL is sent via `Referer` to third-party images, analytics, or external links, that data can leave the originating site.
 
-### 7.2. Chọn Referrer-Policy
+### 7.2. Choosing a Referrer-Policy
 
-Một số giá trị thường dùng:
+Common values:
 
-| Policy | Hành vi |
+| Policy | Behavior |
 |---|---|
-| no-referrer | Không gửi Referer |
-| same-origin | Chỉ gửi Referer cho request cùng origin |
-| strict-origin | Chỉ gửi origin; bỏ khi downgrade HTTPS xuống HTTP |
-| strict-origin-when-cross-origin | Gửi full URL cho same-origin, chỉ origin cho cross-origin an toàn; bỏ khi downgrade |
-| origin | Chỉ gửi origin |
+| no-referrer | Never send `Referer` |
+| same-origin | Only send `Referer` for same-origin requests |
+| strict-origin | Only send origin; omit when downgrading from HTTPS to HTTP |
+| strict-origin-when-cross-origin | Send full URL for same-origin, only origin for secure cross-origin; omit on downgrade |
+| origin | Send only origin |
 
-Ví dụ:
+Example:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Với callback xác thực, trang chứa dữ liệu nhạy cảm hoặc luồng thanh toán, có thể dùng no-referrer để giảm rò rỉ URL. Policy cần được chọn theo yêu cầu sản phẩm và kiểm tra ảnh hưởng tới analytics hoặc tích hợp hợp lệ.
+For authentication callbacks, pages containing sensitive data, or payment flows, `no-referrer` can be used to reduce URL leakage. Select the policy based on product requirements and test its impact on analytics or legitimate integrations.
 
-### 7.3. Privacy và security headers phối hợp
+### 7.3. Coordinating privacy and security headers
 
-Một cấu hình cơ bản có thể gồm:
+A baseline configuration can include:
 
 ```http
 Cache-Control: no-store
@@ -370,145 +370,145 @@ X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
 ```
 
-Đây là điểm xuất phát, không phải policy dùng nguyên trạng cho mọi ứng dụng. CSP cần được điều chỉnh theo script, style, image, font, connect và frame origin thực tế. Cache-Control: no-store phù hợp với response nhạy cảm; không nên áp dụng mù quáng cho mọi asset tĩnh vì có thể làm giảm hiệu năng.
+This is a starting point, not a policy to copy verbatim for every application. CSP must be tailored to the actual script, style, image, font, connect, and frame origins. `Cache-Control: no-store` suits sensitive responses; avoid applying it blindly to all static assets, as that can degrade performance.
 
-Các header có vai trò khác nhau:
+These headers serve different roles:
 
-- CSP giảm khả năng nạp/chạy nội dung không được phép và giúp phòng XSS.
-- Referrer-Policy giới hạn URL được tiết lộ cho destination.
-- Permissions-Policy giới hạn một số API nhạy cảm.
-- Cache-Control điều khiển việc lưu response.
-- X-Content-Type-Options giảm nguy cơ MIME sniffing.
+- CSP reduces the ability to load/execute unauthorized content and helps mitigate XSS.
+- `Referrer-Policy` limits the URL exposed to destinations.
+- `Permissions-Policy` restricts certain sensitive APIs.
+- `Cache-Control` controls response caching.
+- `X-Content-Type-Options` reduces MIME sniffing risks.
 
-## 8. Tín hiệu privacy và lựa chọn của người dùng
+## 8. Privacy signals and user choices
 
 ### 8.1. Global Privacy Control
 
-Global Privacy Control (GPC) là tín hiệu opt-out được browser hoặc extension có thể gửi, thường qua HTTP request header Sec-GPC: 1; một số môi trường cũng cung cấp thuộc tính JavaScript tương ứng. Tín hiệu này được thiết kế để biểu đạt lựa chọn không bán/chia sẻ dữ liệu cá nhân trong các khuôn khổ pháp lý có công nhận.
+Global Privacy Control (GPC) is an opt-out signal that browsers or extensions can send, typically via the `Sec-GPC: 1` HTTP request header; some environments also expose a corresponding JavaScript property. This signal is designed to express a preference not to sell or share personal data under applicable legal frameworks.
 
-Server cần biết nghĩa vụ pháp lý và chính sách áp dụng cho người dùng, rồi xử lý tín hiệu phù hợp. Không coi GPC là bằng chứng người dùng đã từ chối mọi loại cookie hoặc mọi xử lý dữ liệu; phạm vi pháp lý và cách triển khai có thể khác nhau.
+The server must understand the legal obligations and policies applicable to the user and handle the signal accordingly. Do not treat GPC as proof that the user declined every type of cookie or all data processing; legal scope and implementation details vary.
 
 ### 8.2. Do Not Track
 
-Do Not Track (DNT) từng được dùng để biểu đạt lựa chọn không bị theo dõi qua header DNT: 1 hoặc thuộc tính JavaScript. DNT không có mức hỗ trợ và hiệu lực thống nhất; nhiều dịch vụ không xử lý nó như một yêu cầu bắt buộc.
+Do Not Track (DNT) was historically used to express a preference against tracking via the `DNT: 1` header or JavaScript property. DNT lacks uniform support and enforcement; many services do not treat it as a binding requirement.
 
-Không dùng DNT thay cho consent management hoặc GPC. Nếu sản phẩm hỗ trợ DNT, hãy mô tả rõ hệ thống làm gì khi nhận tín hiệu.
+Do not use DNT as a substitute for consent management or GPC. If the product supports DNT, document clearly what the system does upon receiving the signal.
 
-### 8.3. Consent và preference center
+### 8.3. Consent and preference centers
 
-Một banner cookie không tự động làm cho việc thu thập dữ liệu trở nên hợp lệ. Thiết kế consent cần:
+A cookie banner does not automatically make data collection valid. Consent design should:
 
-- Phân loại mục đích: cần thiết, phân tích, quảng cáo, cá nhân hóa hoặc chức năng tùy chọn.
-- Không bật tracking không cần thiết trước khi có lựa chọn hợp lệ nếu quy định yêu cầu consent trước.
-- Cho phép từ chối dễ như chấp nhận.
-- Lưu lại phiên bản notice, thời điểm, mục đích và lựa chọn ở mức cần thiết.
-- Cho phép thay đổi hoặc rút lại lựa chọn.
-- Không dùng dark pattern để ép người dùng chấp thuận.
-- Tách consent cho chức năng nhạy cảm khỏi permission của browser.
+- Categorize purposes: strictly necessary, analytics, advertising, personalization, or optional functionality.
+- Not enable non-essential tracking before a valid choice is made if regulations require prior consent.
+- Make declining as easy as accepting.
+- Record the notice version, timestamp, purposes, and choices at the necessary level.
+- Allow users to change or withdraw their choices.
+- Avoid dark patterns that pressure users into consenting.
+- Separate consent for sensitive features from browser permissions.
 
-## 9. Private browsing, tracking protection và giới hạn ẩn danh
+## 9. Private browsing, tracking protection, and anonymity limits
 
 ### 9.1. Private/Incognito mode
 
-Private browsing thường tách phiên khỏi dữ liệu duyệt thông thường và xóa một phần dữ liệu phiên khi cửa sổ private cuối cùng đóng. Hành vi cụ thể tùy browser. Trong phiên private, website vẫn có thể nhìn thấy request, IP ở server, dữ liệu mà người dùng chủ động gửi và một số tín hiệu fingerprint.
+Private browsing typically isolates the session from regular browsing data and clears part of the session data when the last private window closes. Exact behavior depends on the browser. During a private session, websites can still see requests, the IP at the server, data actively submitted by the user, and certain fingerprint signals.
 
-Private browsing không đồng nghĩa:
+Private browsing does not mean:
 
-- Ẩn IP khỏi website hoặc network operator.
-- Ẩn hoạt động khỏi employer/school quản lý thiết bị hoặc mạng.
-- Chặn mọi fingerprinting.
-- Ngăn malware hoặc extension được cấp quyền quan sát.
-- Tự động mã hóa dữ liệu đầu cuối ngoài HTTPS.
+- Hiding your IP from the website or network operator.
+- Hiding activity from an employer/school managing the device or network.
+- Blocking all fingerprinting.
+- Preventing malware or permitted extensions from observing.
+- Automatically adding end-to-end encryption beyond HTTPS.
 
-### 9.2. VPN và proxy
+### 9.2. VPNs and proxies
 
-VPN có thể thay IP nguồn mà website nhìn thấy bằng IP của VPN endpoint, nhưng nhà cung cấp VPN có thể quan sát metadata kết nối và browser fingerprint vẫn có thể liên kết phiên. VPN không xóa cookie, localStorage hoặc tài khoản đã đăng nhập.
+A VPN can replace the source IP seen by the website with the VPN endpoint's IP, but the VPN provider can observe connection metadata and browser fingerprints can still link sessions. A VPN does not clear cookies, `localStorage`, or signed-in accounts.
 
-Proxy privacy của browser có thể giảm thông tin mạng mà website nhìn thấy, nhưng hiệu quả phụ thuộc kiến trúc và cấu hình. Không quảng bá VPN như giải pháp ẩn danh tuyệt đối.
+Browser privacy proxies can reduce network information visible to websites, though effectiveness depends on architecture and configuration. Do not advertise VPNs as absolute anonymity solutions.
 
-### 9.3. Tracking protection và extension
+### 9.3. Tracking protection and extensions
 
-Browser có thể chặn tracker đã biết, giới hạn third-party cookie, partition storage hoặc giảm fingerprint surface. Extension privacy có thể chặn request hoặc thay đổi nội dung, nhưng bản thân extension có thể có quyền đọc dữ liệu trang. Chỉ cài extension từ nguồn đáng tin cậy và kiểm tra permission mà extension yêu cầu.
+Browsers may block known trackers, restrict third-party cookies, partition storage, or reduce the fingerprinting surface. Privacy extensions can block requests or modify content, though extensions themselves may have permission to read page data. Only install extensions from trusted sources and review the permissions they request.
 
-Tracking protection có thể làm hỏng một số luồng đăng nhập, thanh toán hoặc embedded widget vốn phụ thuộc third-party state. Ứng dụng nên ưu tiên top-level redirect, BFF/session ở first-party context hoặc API partitioned phù hợp; không yêu cầu người dùng tắt toàn bộ protection như giải pháp mặc định.
+Tracking protection can break certain login, payment, or embedded widget flows that rely on third-party state. Applications should favor top-level redirects, first-party BFF/sessions, or appropriate partitioned APIs; do not tell users to disable all protections as the default solution.
 
-## 10. Thiết kế browser privacy cho ứng dụng
+## 10. Designing browser privacy into applications
 
-Privacy cần được đưa vào kiến trúc từ đầu thay vì chỉ thêm banner sau khi sản phẩm đã thu thập dữ liệu.
+Privacy must be built into the architecture from the start rather than bolting on a banner after the product already collects data.
 
 ### 10.1. Data minimization
 
-- Chỉ thu thập trường dữ liệu cần cho chức năng hoặc mục đích đã công bố.
-- Tránh fingerprinting nếu feature detection hoặc dữ liệu tài khoản đã đủ.
-- Giới hạn thời gian lưu và tự động xóa dữ liệu không còn cần.
-- Không gửi dữ liệu nhạy cảm qua URL, referrer hoặc analytics event.
-- Không đưa token/session identifier vào log, crash report hoặc third-party telemetry.
-- Tách dữ liệu định danh khỏi event analytics khi có thể.
-- Dùng dữ liệu tổng hợp hoặc pseudonymous identifier với retention giới hạn.
+- Collect only the data fields needed for the feature or stated purpose.
+- Avoid fingerprinting when feature detection or account data is sufficient.
+- Limit retention periods and automatically purge data no longer needed.
+- Do not send sensitive data in URLs, referrers, or analytics events.
+- Do not include tokens/session identifiers in logs, crash reports, or third-party telemetry.
+- Separate identifying data from analytics events whenever possible.
+- Use aggregated data or pseudonymous identifiers with bounded retention.
 
-Pseudonymization giảm khả năng nhận diện trực tiếp nhưng không đồng nghĩa anonymization. Nếu dữ liệu có thể liên kết lại với người dùng bằng bảng mapping hoặc tín hiệu phụ, vẫn phải xử lý như dữ liệu cá nhân theo chính sách và pháp luật liên quan.
+Pseudonymization reduces direct identifiability but does not equal anonymization. If data can be re-linked to a user via a mapping table or auxiliary signals, it must still be handled as personal data under relevant policies and laws.
 
 ### 10.2. Third-party scripts
 
-Script bên thứ ba chạy trong document thường có quyền tương đương JavaScript first-party của trang đối với DOM và dữ liệu mà trang có thể đọc. Một analytics tag hoặc chat widget bị chiếm có thể đọc form, URL, storage mà script cùng origin truy cập được.
+Third-party scripts running in a document generally have the same privileges as the page's first-party JavaScript regarding the DOM and readable page data. A compromised analytics tag or chat widget can read forms, URLs, and storage accessible to same-origin scripts.
 
-Kiểm soát:
+Controls:
 
-- Giảm số script bên thứ ba và chỉ giữ integration cần thiết.
-- Dùng CSP để giới hạn nguồn script/connect/frame.
-- Dùng Subresource Integrity cho tài nguyên static cross-origin khi phù hợp.
-- Không đưa secret hoặc token vào DOM và global JavaScript object.
-- Tránh tải tag manager không kiểm soát từ nguồn có quyền thay script tùy ý.
-- Review permission, data flow và retention của từng vendor.
+- Minimize the number of third-party scripts and keep only essential integrations.
+- Use CSP to restrict script/connect/frame sources.
+- Use Subresource Integrity for cross-origin static resources where appropriate.
+- Do not place secrets or tokens in the DOM or global JavaScript objects.
+- Avoid loading uncontrolled tag managers from sources allowed to swap scripts arbitrarily.
+- Review each vendor's permissions, data flows, and retention.
 
-### 10.3. Cookie và session
+### 10.3. Cookies and sessions
 
-- Dùng cookie host-only nếu không cần chia sẻ subdomain.
-- Đặt Secure, HttpOnly và SameSite theo threat model.
-- Tránh cookie lifetime dài nếu không cần remember me.
-- Không lưu dữ liệu cá nhân dư thừa trong cookie.
-- Cấp session ID mới sau đăng nhập hoặc thay đổi mức xác thực.
-- Revoke session phía server khi logout, đổi mật khẩu hoặc phát hiện compromise.
-- Không dựa vào cookie flag thay cho CSRF token, authorization hoặc XSS defense.
+- Use host-only cookies when subdomain sharing is unnecessary.
+- Set `Secure`, `HttpOnly`, and `SameSite` according to the threat model.
+- Avoid long cookie lifetimes unless "remember me" is required.
+- Do not store unnecessary personal data in cookies.
+- Issue a new session ID after login or authentication-level changes.
+- Revoke sessions server-side on logout, password change, or suspected compromise.
+- Do not rely on cookie flags instead of CSRF tokens, authorization, or XSS defenses.
 
-### 10.4. Logging và analytics
+### 10.4. Logging and analytics
 
-Log nên phục vụ vận hành và bảo mật mà không thu thập quá mức:
+Logs should support operations and security without over-collection:
 
-- Redact query parameters có token, email hoặc identifier.
-- Không ghi request body chứa mật khẩu, payment data hoặc nội dung nhạy cảm.
-- Giới hạn quyền truy cập log và thời gian retention.
-- Tách audit log bắt buộc khỏi analytics marketing.
-- Ghi event theo schema ổn định, không gửi toàn bộ DOM hoặc form.
-- Cho phép người dùng từ chối analytics tùy chọn theo policy áp dụng.
+- Redact query parameters containing tokens, email addresses, or identifiers.
+- Do not log request bodies containing passwords, payment data, or sensitive content.
+- Restrict log access and retention periods.
+- Separate mandatory audit logs from marketing analytics.
+- Log events with a stable schema rather than sending the entire DOM or form.
+- Allow users to opt out of optional analytics under applicable policies.
 
-### 10.5. Privacy review theo data flow
+### 10.5. Data-flow privacy review
 
-Với mỗi tính năng, trả lời:
+For each feature, answer:
 
-1. Dữ liệu nào được tạo hoặc thu thập?
-2. API hoặc script nào đọc dữ liệu đó?
-3. Dữ liệu đi tới server, vendor hoặc origin nào?
-4. Có cần permission hoặc consent không?
-5. Dữ liệu lưu ở cookie, storage, cache hay log nào?
-6. Ai có thể đọc dữ liệu trong browser và phía server?
-7. Khi logout, revoke consent hoặc xóa tài khoản, dữ liệu nào được xóa?
-8. Có thể thực hiện chức năng với ít dữ liệu hơn không?
+1. What data is generated or collected?
+2. Which APIs or scripts read that data?
+3. Which servers, vendors, or origins receive the data?
+4. Are permissions or consent required?
+5. Where is the data stored across cookies, storage, cache, or logs?
+6. Who can read the data in the browser and on the server?
+7. Upon logout, consent revocation, or account deletion, what data is removed?
+8. Can the feature function with less data?
 
-## 11. Thực hành: browser privacy audit bằng Node.js
+## 11. Lab: Browser privacy audit with Node.js
 
-Lab tạo một trang local để quan sát một phần browser surface, kiểm tra storage và permission state mà không mở prompt, đồng thời xem tác dụng của các privacy headers. Lab không dùng third-party script, không gọi tracker và không gửi browser fingerprint tới server.
+This lab creates a local page to observe part of the browser surface, inspect storage and permission states without triggering prompts, and observe the effect of privacy headers. The lab uses no third-party scripts, calls no trackers, and does not send browser fingerprints to the server.
 
-Bạn sẽ kiểm tra:
+You will inspect:
 
-- Một số thuộc tính navigator, screen, timezone và browser privacy signals.
-- Giá trị document.referrer và document.cookie.
-- Sự khác nhau giữa cookie HttpOnly và cookie JavaScript có thể đọc.
-- Khả năng ghi/xóa dữ liệu thử nghiệm trong localStorage và sessionStorage.
-- Permission state bằng Permissions API nếu browser hỗ trợ; query không gọi API phần cứng và không chủ động xin quyền.
-- CSP, Referrer-Policy, Permissions-Policy và Cache-Control trên response.
+- Several `navigator`, `screen`, timezone, and browser privacy signal properties.
+- `document.referrer` and `document.cookie` values.
+- The difference between `HttpOnly` cookies and JavaScript-readable cookies.
+- Writing and clearing test data in `localStorage` and `sessionStorage`.
+- Permission states via the Permissions API if supported by the browser; querying does not invoke hardware APIs or actively prompt for permission.
+- `CSP`, `Referrer-Policy`, `Permissions-Policy`, and `Cache-Control` on responses.
 
-### Bước 1 — Tạo file browser-privacy-lab.cjs
+### Step 1 — Create `browser-privacy-lab.cjs`
 
 ```js
 const http = require('node:http');
@@ -642,106 +642,106 @@ server.listen(3000, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the lab
 
 ```sh
 node browser-privacy-lab.cjs
 ```
 
-Mở http://localhost:3000 trong browser. Nếu cổng 3000 đang được sử dụng, đổi cổng trong server và URL base truyền vào new URL().
+Open `http://localhost:3000` in your browser. If port 3000 is already in use, change the port in the server and in the base URL passed to `new URL()`.
 
-Cookie privacy_lab_session dùng HttpOnly; SameSite=Lax để minh họa cookie session không thể đọc qua document.cookie. Vì lab chạy HTTP trên localhost, cookie demo bỏ Secure; production phải dùng HTTPS và đặt Secure.
+The `privacy_lab_session` cookie uses `HttpOnly; SameSite=Lax` to demonstrate that a session cookie cannot be read via `document.cookie`. Because the lab runs over HTTP on localhost, the demo cookie omits `Secure`; production must use HTTPS and set `Secure`.
 
-### Bước 3 — Quan sát browser surface
+### Step 3 — Observe the browser surface
 
-1. Nhấn **Inspect browser surface**.
-2. Quan sát language, platform, User-Agent, kích thước màn hình, timezone và các privacy signal nếu browser cung cấp.
-3. Xem document.referrer; trang mở trực tiếp thường không có referrer.
-4. Xem document.cookie; cookie session HttpOnly không xuất hiện trong JavaScript.
-5. So sánh kết quả giữa profile thông thường và private browsing nếu muốn; các giá trị có thể khác theo browser policy.
+1. Click **Inspect browser surface**.
+2. Observe `language`, `platform`, `User-Agent`, screen dimensions, timezone, and privacy signals if provided by the browser.
+3. Inspect `document.referrer`; a directly opened page normally has no referrer.
+4. Inspect `document.cookie`; the `HttpOnly` session cookie does not appear in JavaScript.
+5. Compare results between a standard profile and private browsing if desired; values may differ depending on browser policy.
 
-Các trường hiển thị là dữ liệu quan sát trong browser hiện tại, không phải fingerprint hoàn chỉnh và không được gửi lên server.
+The displayed fields are data observed within the current browser, not a complete fingerprint, and are not sent to the server.
 
-### Bước 4 — Thử storage
+### Step 4 — Test storage
 
-1. Nhấn **Write test storage** để ghi hai giá trị synthetic.
-2. Nhấn **Read test storage** để đọc lại.
-3. Mở DevTools → Application/Storage để xem key có prefix browser-privacy-lab.
-4. Nhấn **Clear test storage** để xóa đúng key của lab.
+1. Click **Write test storage** to write two synthetic values.
+2. Click **Read test storage** to read them back.
+3. Open DevTools → Application/Storage to inspect keys prefixed with `browser-privacy-lab`.
+4. Click **Clear test storage** to remove only the lab's keys.
 
-Lab không xóa storage của ứng dụng khác. Hãy nhớ localStorage và sessionStorage có thể bị JavaScript cùng origin đọc; không đặt token hoặc dữ liệu cá nhân vào các key thử nghiệm.
+The lab does not delete storage from other applications. Remember that `localStorage` and `sessionStorage` can be read by same-origin JavaScript; do not put tokens or personal data into test keys.
 
-### Bước 5 — Kiểm tra permission mà không xin quyền
+### Step 5 — Check permissions without prompting
 
-Nhấn **Inspect permission state**. Lab chỉ gọi Permissions API query; nó không gọi geolocation, camera hoặc microphone và không chủ động mở prompt. Browser có thể trả granted, denied, prompt hoặc báo unsupported/unknown tùy API và policy.
+Click **Inspect permission state**. The lab only calls Permissions API `query`; it does not call geolocation, camera, or microphone and does not actively trigger a prompt. The browser may return `granted`, `denied`, `prompt`, or report `unsupported`/`unknown` depending on the API and policy.
 
-### Bước 6 — Xem privacy headers
+### Step 6 — Inspect privacy headers
 
-Mở DevTools → Network, chọn document và script app.js. Kiểm tra:
+Open DevTools → Network and select the document and the `app.js` script. Verify:
 
-- Referrer-Policy là no-referrer.
-- Permissions-Policy giới hạn camera, microphone và geolocation.
-- Content-Security-Policy chỉ cho script cùng origin và chặn object/frame.
-- Cache-Control là no-store.
-- Set-Cookie có HttpOnly và SameSite=Lax.
+- `Referrer-Policy` is `no-referrer`.
+- `Permissions-Policy` restricts camera, microphone, and geolocation.
+- `Content-Security-Policy` allows scripts only from same-origin and blocks objects/frames.
+- `Cache-Control` is `no-store`.
+- `Set-Cookie` has `HttpOnly` and `SameSite=Lax`.
 
-Lab cố ý không có analytics, third-party resource, beacon hoặc endpoint thu thập fingerprint.
+The lab intentionally contains no analytics, third-party resources, beacons, or fingerprint-collection endpoints.
 
-## 12. Checklist browser privacy
+## 12. Browser privacy checklist
 
-- [ ] Đã lập bản đồ dữ liệu browser, server, CDN và third-party vendor có thể quan sát.
-- [ ] Đã phân biệt origin với site và first-party với third-party context.
-- [ ] Cookie nhạy cảm dùng Secure, HttpOnly, SameSite và scope tối thiểu.
-- [ ] Không đặt session ID, email hoặc dữ liệu cá nhân trong URL.
-- [ ] Third-party cookie behavior đã được kiểm tra trên browser mục tiêu.
-- [ ] Embedded state dùng partitioning/CHIPS hoặc Storage Access API đúng mục đích khi cần.
-- [ ] localStorage, sessionStorage, IndexedDB, Cache Storage và Service Worker có retention/cleanup rõ ràng.
-- [ ] Không cache token hoặc response cá nhân dùng chung giữa tài khoản.
-- [ ] Không fingerprinting ngầm; chỉ dùng tín hiệu tối thiểu có mục đích rõ.
-- [ ] API nhạy cảm chỉ được gọi khi cần và sau tương tác phù hợp.
-- [ ] Permission được giải thích, có đường lui khi từ chối và được dừng khi chức năng kết thúc.
-- [ ] Permissions Policy chặn API không cần và iframe allowlist theo origin cụ thể.
-- [ ] Referrer-Policy giảm rò rỉ URL và query nhạy cảm.
-- [ ] CSP, Cache-Control và X-Content-Type-Options được cấu hình theo loại response.
-- [ ] GPC/DNT được diễn giải theo policy và nghĩa vụ pháp lý áp dụng.
-- [ ] Consent có thể từ chối, thay đổi và rút lại dễ dàng.
-- [ ] Third-party scripts được kiểm kê, giới hạn bằng CSP và review quyền.
-- [ ] Log/analytics redact token, query identifier và dữ liệu nhạy cảm.
-- [ ] Có quy trình xóa dữ liệu client và revoke session phía server.
-- [ ] Private browsing/VPN không được quảng bá như giải pháp ẩn danh tuyệt đối.
+- [ ] Mapped the data observable by the browser, server, CDN, and third-party vendors.
+- [ ] Distinguished origin from site and first-party from third-party context.
+- [ ] Sensitive cookies use `Secure`, `HttpOnly`, `SameSite`, and minimal scope.
+- [ ] No session IDs, emails, or personal data are placed in URLs.
+- [ ] Third-party cookie behavior has been tested on target browsers.
+- [ ] Embedded state uses partitioning/CHIPS or the Storage Access API appropriately when needed.
+- [ ] `localStorage`, `sessionStorage`, IndexedDB, Cache Storage, and Service Workers have clear retention/cleanup rules.
+- [ ] No tokens or personal responses are cached and shared across accounts.
+- [ ] No covert fingerprinting; only minimal signals with a clear purpose are used.
+- [ ] Sensitive APIs are invoked only when needed and after appropriate user interaction.
+- [ ] Permissions are explained, provide a fallback when declined, and are stopped when the feature finishes.
+- [ ] `Permissions-Policy` blocks unnecessary APIs and iframe allowlists target specific origins.
+- [ ] `Referrer-Policy` reduces leakage of URLs and sensitive query parameters.
+- [ ] `CSP`, `Cache-Control`, and `X-Content-Type-Options` are configured per response type.
+- [ ] GPC/DNT are interpreted per applicable policy and legal obligations.
+- [ ] Consent can be easily declined, changed, and withdrawn.
+- [ ] Third-party scripts are inventoried, restricted via CSP, and reviewed for privileges.
+- [ ] Logs/analytics redact tokens, query identifiers, and sensitive data.
+- [ ] Processes exist to clear client data and revoke server-side sessions.
+- [ ] Private browsing/VPNs are not advertised as absolute anonymity solutions.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-check questions
 
-**1.** Browser privacy bảo vệ điều gì?  
-**Trả lời:** Khả năng kiểm soát dữ liệu được tạo, lưu, chia sẻ và quan sát khi người dùng truy cập website; nó bao gồm cả storage, network metadata, permission và tracking.
+**1.** What does browser privacy protect?  
+**Answer:** The ability to control data generated, stored, shared, and observed when a user visits websites; this encompasses storage, network metadata, permissions, and tracking.
 
-**2.** Origin khác site thế nào?  
-**Trả lời:** Origin gồm scheme, host và port; site là khái niệm rộng hơn được dùng trong các cơ chế như SameSite cookie và thường dựa trên scheme cùng registrable domain.
+**2.** How does an origin differ from a site?  
+**Answer:** An origin consists of scheme, host, and port; site is a broader concept used in mechanisms like `SameSite` cookies and is typically based on scheme and registrable domain.
 
-**3.** Third-party cookie có luôn bị chặn không?  
-**Trả lời:** Không thể khẳng định chung cho mọi browser. Chính sách phụ thuộc browser, phiên bản, cài đặt, context và ngoại lệ tương thích.
+**3.** Are third-party cookies always blocked?  
+**Answer:** No general claim can be made across all browsers. Policy depends on browser, version, settings, context, and compatibility exceptions.
 
-**4.** Storage partitioning giúp giảm rủi ro nào?  
-**Trả lời:** Nó tách trạng thái embedded third-party theo top-level site, giảm khả năng dùng chung một định danh qua nhiều website.
+**4.** What risk does storage partitioning reduce?  
+**Answer:** It separates embedded third-party state by top-level site, reducing the ability to share a single identifier across multiple websites.
 
-**5.** Fingerprinting khác cookie tracking thế nào?  
-**Trả lời:** Fingerprinting kết hợp thuộc tính browser/thiết bị để phân biệt client và có thể không cần lưu cookie lâu dài.
+**5.** How does fingerprinting differ from cookie tracking?  
+**Answer:** Fingerprinting combines browser/device attributes to distinguish clients and can operate without storing long-lived cookies.
 
-**6.** Private browsing có ẩn IP khỏi website không?  
-**Trả lời:** Không. Website vẫn nhìn thấy IP ở đầu kết nối và có thể quan sát dữ liệu người dùng gửi cùng một số tín hiệu browser.
+**6.** Does private browsing hide your IP from websites?  
+**Answer:** No. The website still sees the IP at the connection endpoint and can observe user-submitted data as well as certain browser signals.
 
-**7.** HttpOnly bảo vệ cookie như thế nào?  
-**Trả lời:** JavaScript không đọc trực tiếp được cookie qua document.cookie, nhưng browser vẫn có thể gửi cookie trong request phù hợp.
+**7.** How does `HttpOnly` protect a cookie?  
+**Answer:** JavaScript cannot directly read the cookie via `document.cookie`, though the browser can still send the cookie in matching requests.
 
-**8.** Query Permissions API có tự mở prompt không?  
-**Trả lời:** Thông thường không; query đọc trạng thái nếu browser hỗ trợ. Gọi API phần cứng thực tế có thể có điều kiện và prompt riêng.
+**8.** Does querying the Permissions API automatically open a prompt?  
+**Answer:** Usually not; `query` reads the state if supported by the browser. Calling the actual hardware API may have separate conditions and prompts.
 
-**9.** Referrer-Policy giúp gì?  
-**Trả lời:** Giới hạn phần URL nguồn browser gửi tới destination, giảm rò rỉ path và query string.
+**9.** What does `Referrer-Policy` help with?  
+**Answer:** It limits which parts of the source URL the browser sends to the destination, reducing leakage of paths and query strings.
 
-**10.** Vì sao xóa localStorage không đủ để logout an toàn?  
-**Trả lời:** Token đã bị sao chép vẫn có thể dùng được; cần revoke session/token ở server và dọn các storage/cache liên quan.
+**10.** Why is clearing `localStorage` insufficient for a secure logout?  
+**Answer:** Copied tokens can still be used; sessions/tokens must be revoked on the server and related storage/caches cleaned up.
 
-## Tổng kết
+## Summary
 
-Browser privacy là tập hợp kiểm soát trên dữ liệu request, cookie, storage, permission, referrer và các tín hiệu có thể tạo fingerprint. Hãy hiểu rõ khác biệt giữa origin và site, kiểm tra third-party cookie/partitioning theo browser mục tiêu, giới hạn API nhạy cảm và giảm dữ liệu được lưu hoặc gửi ra ngoài. Private browsing, VPN và tracking protection có thể giảm một số rủi ro nhưng không tạo ẩn danh tuyệt đối. Thiết kế tốt bắt đầu từ data minimization, retention có giới hạn, consent minh bạch, headers phù hợp và khả năng xóa dữ liệu/revoke session ở cả browser lẫn server.
+Browser privacy is a set of controls over request data, cookies, storage, permissions, referrers, and signals that can create fingerprints. Understand the difference between origin and site, test third-party cookie/partitioning behavior on target browsers, restrict sensitive APIs, and minimize data stored or sent externally. Private browsing, VPNs, and tracking protection can reduce certain risks but do not guarantee absolute anonymity. Good design starts with data minimization, bounded retention, transparent consent, appropriate headers, and the ability to delete data and revoke sessions in both the browser and on the server.

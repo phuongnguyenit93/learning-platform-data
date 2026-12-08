@@ -1,82 +1,82 @@
-# Kiểm tra hợp đồng dữ liệu và ranh giới nghiệp vụ
+# Reviewing Data Contracts and Business Boundaries
 
-Một thiết kế MVC có thể chạy đúng trong trường hợp thông thường nhưng vẫn có lỗi ở ranh giới giữa HTTP, application service, domain model và database. Controller có thể nhận thêm trường mà client không được phép sửa; response có thể vô tình công bố thuộc tính nội bộ; một quy tắc nghiệp vụ có thể chỉ được kiểm tra ở giao diện; hoặc transaction có thể kết thúc trước khi các thay đổi liên quan được lưu đầy đủ.
+An MVC design can work properly in happy paths and still harbor defects at the boundaries between HTTP, application services, domain models, and the database. A Controller might accept extra fields the client should not modify; a response might inadvertently expose internal properties; a business rule might be enforced only in the UI; or a transaction might commit before related updates are fully persisted.
 
-Review thiết kế cần kiểm tra đồng thời hai điều:
+A design review needs to check two things simultaneously:
 
-1. **Hợp đồng dữ liệu:** client gửi gì, server chấp nhận gì, server trả gì và những cam kết nào cần giữ ổn định?
-2. **Ranh giới nghiệp vụ:** thành phần nào có quyền quyết định một hành động hợp lệ, trạng thái nào được phép thay đổi và những thay đổi nào phải nhất quán với nhau?
+1. **Data contracts:** What does the client send, what does the server accept, what does the server return, and what guarantees must remain stable?
+2. **Business boundaries:** Which component has authority to decide an action is valid, which state may change, and which changes must remain consistent together?
 
-Hai câu hỏi này liên kết chặt chẽ. Hợp đồng HTTP là bề mặt giao tiếp; nó không được trở thành nơi quyết định quy tắc nghiệp vụ. Controller chuyển dữ liệu qua ranh giới, application service điều phối use case, domain model bảo vệ bất biến, còn repository và adapter thực hiện lưu trữ. Review tốt giúp mỗi phần có trách nhiệm rõ, tránh việc cùng một quy tắc được kiểm tra ở nhiều nơi theo cách không nhất quán.
+These two questions are tightly linked. The HTTP contract is the communication surface; it must not become the place that decides business rules. The Controller transfers data across the boundary, the application service orchestrates the use case, the domain model protects invariants, and repositories and adapters perform persistence. A good review ensures each part has clear responsibilities, avoiding checking the same rule inconsistently across multiple places.
 
-Bài học sử dụng ví dụ đăng ký mượn sách trong ứng dụng quản lý thư viện. Người dùng gửi yêu cầu mượn một cuốn sách; hệ thống xác minh người mượn, kiểm tra sách còn khả dụng, tạo phiếu mượn và trả kết quả. Ví dụ này đủ cụ thể để xem xét DTO, quyền truy cập, domain invariant, transaction, cạnh tranh đồng thời và response contract.
+This lesson uses a book-borrowing registration example in a library management application. A user submits a request to borrow a book; the system verifies the borrower, checks book availability, creates a loan record, and returns the result. This example is concrete enough to examine DTOs, access control, domain invariants, transactions, concurrency, and response contracts.
 
-## 1. Phân biệt hợp đồng dữ liệu và ranh giới nghiệp vụ
+## 1. Distinguishing data contracts from business boundaries
 
-Hợp đồng dữ liệu mô tả cách hai thành phần trao đổi thông tin. Trong ứng dụng MVC, có nhiều hợp đồng:
+A data contract describes how two components exchange information. In an MVC application, there are multiple contracts:
 
-- Form HTML gửi dữ liệu đến Controller.
-- REST request gửi JSON đến API Controller.
-- Controller chuyển dữ liệu thành command cho use case.
-- Use case gọi repository hoặc gateway qua interface.
-- Use case trả application result.
-- Presenter chuyển result thành ViewModel hoặc response DTO.
-- Adapter persistence ánh xạ domain object sang cấu trúc lưu trữ.
+- HTML forms send data to a Controller.
+- REST requests send JSON to an API Controller.
+- The Controller converts data into a command for a use case.
+- The use case calls a repository or gateway through an interface.
+- The use case returns an application result.
+- A presenter transforms the result into a ViewModel or response DTO.
+- A persistence adapter maps domain objects to storage structures.
 
-Ranh giới nghiệp vụ xác định nơi một quy tắc có thẩm quyền được thực thi. Ví dụ:
+Business boundaries define where an authoritative rule is enforced. Examples:
 
-- Người dùng không thể mượn sách nếu tài khoản bị khóa.
-- Một cuốn sách không thể được cho hai người mượn cùng lúc khi chỉ có một bản sao.
-- Ngày trả dự kiến phải sau ngày mượn và nằm trong giới hạn chính sách.
-- Số sách đang mượn không vượt hạn mức của thành viên.
-- Một phiếu mượn đã đóng không thể được đóng lần nữa.
+- A user cannot borrow a book if their account is suspended.
+- A single copy of a book cannot be loaned to two people simultaneously.
+- The due date must be after the borrow date and within policy limits.
+- Active loans must not exceed the member's borrowing limit.
+- A closed loan cannot be closed again.
 
-| Câu hỏi review | Hợp đồng dữ liệu | Ranh giới nghiệp vụ |
+| Review question | Data contract | Business boundary |
 |---|---|---|
-| Ai quyết định? | API/adapter công bố schema và quy tắc giao tiếp | Domain policy/use case có thẩm quyền |
-| Dữ liệu nào liên quan? | Request, response, field, type, nullability | Trạng thái aggregate, actor, resource và điều kiện |
-| Thay đổi ảnh hưởng ai? | Client, form, API consumer, tích hợp | Người dùng, nghiệp vụ, dữ liệu và hệ thống phụ thuộc |
-| Test ở đâu? | Contract/MVC test, serialization test | Domain/application test, integration test |
-| Lỗi thường gặp | DTO lộ nội bộ hoặc đổi schema không tương thích | Bỏ qua invariant, kiểm tra quyền ở UI hoặc cập nhật không nguyên tử |
+| Who decides? | API/adapter publishing schema and communication rules | Authoritative domain policy/use case |
+| What data is involved? | Requests, responses, fields, types, nullability | Aggregate state, actor, resource, and conditions |
+| Who is affected by changes? | Clients, forms, API consumers, integrations | Users, business operations, data, and dependent systems |
+| Where to test? | Contract/MVC tests, serialization tests | Domain/application tests, integration tests |
+| Common pitfalls | DTO leaks internal details or breaks schema compatibility | Skipped invariants, UI-only permission checks, or non-atomic updates |
 
-Không nên dùng một object cho mọi hợp đồng chỉ để giảm số class. Request DTO, command, domain entity, persistence entity và response DTO có thể có field giống nhau nhưng vòng đời và quyền sở hữu khác nhau.
+Do not reuse one object for every contract just to reduce class count. Request DTOs, commands, domain entities, persistence entities, and response DTOs may share similar fields, yet have different lifecycles and ownership.
 
-## 2. Bản đồ một request trước khi review
+## 2. Mapping a request before reviewing
 
-Trước khi đọc từng class, hãy chọn một use case cụ thể và vẽ đường đi từ request đến dữ liệu được lưu và response được trả về.
+Before reading individual classes, pick a concrete use case and trace the path from request to persisted data and returned response.
 
 ~~~mermaid
 flowchart TD
-    A[HTTP Request] --> B[Controller: bind và kiểm tra cấu trúc]
+    A[HTTP Request] --> B[Controller: bind and validate structure]
     B --> C[Request DTO]
-    C --> D[Mapping thành Command]
+    C --> D[Map to Command]
     D --> E[Application Use Case]
-    E --> F[Authorization và Business Policy]
-    F --> G[Domain Model: bảo vệ invariant]
+    E --> F[Authorization and Business Policy]
+    F --> G[Domain Model: enforce invariants]
     G --> H[Repository/Gateway Port]
-    H --> I[Persistence Adapter và Database]
+    H --> I[Persistence Adapter and Database]
     I --> J[Application Result]
     J --> K[Presenter/Response Mapper]
-    K --> L[Response DTO hoặc ViewModel]
-    L --> M[HTTP Response hoặc View]
+    K --> L[Response DTO or ViewModel]
+    L --> M[HTTP Response or View]
 ~~~
 
-Review từng bước bằng các câu hỏi:
+Review each step with these questions:
 
-1. Dữ liệu nào đến từ client và dữ liệu nào đến từ ngữ cảnh tin cậy của server?
-2. Có field nào được bind nhưng không nên cho client kiểm soát không?
-3. Validation cấu trúc và quy tắc nghiệp vụ có được phân chia rõ không?
-4. Use case có nhận kiểu dữ liệu độc lập framework không?
-5. Quy tắc có được thực thi ở nơi có đủ thông tin và thẩm quyền không?
-6. Những thay đổi nào phải nằm trong cùng transaction?
-7. Response có chỉ công bố dữ liệu được phép và ổn định không?
-8. Có test ở từng ranh giới quan trọng không?
+1. Which data comes from the client and which comes from trusted server context?
+2. Are any fields bound that the client should not control?
+3. Are structural validation and business rules clearly separated?
+4. Does the use case accept framework-independent data types?
+5. Are rules enforced where sufficient information and authority exist?
+6. Which changes must sit within the same transaction?
+7. Does the response expose only authorized, stable data?
+8. Are there tests at each critical boundary?
 
-Đừng bắt đầu review bằng việc đếm số lớp hoặc yêu cầu thêm interface. Trước hết hãy xác định luồng dữ liệu và quyền quyết định.
+Do not start a review by counting classes or demanding extra interfaces. First establish the data flow and decision authority.
 
-## 3. Ví dụ hợp đồng tạo phiếu mượn
+## 3. Example contract for creating a loan
 
-API tạo phiếu mượn có thể nhận:
+A loan creation API might receive:
 
 ~~~http
 POST /api/loans
@@ -89,15 +89,15 @@ Authorization: Bearer <token>
 }
 ~~~
 
-Request chỉ chứa dữ liệu người dùng được phép đề xuất: sách cần mượn và ngày trả dự kiến. Những trường sau không nên do client quyết định:
+The request contains only the data the user is allowed to propose: the book to borrow and the desired due date. The following fields should not be decided by the client:
 
-- `memberId`: danh tính người mượn lấy từ principal đã xác thực.
-- `status`: trạng thái phiếu mượn do use case/domain quyết định.
-- `approvedBy`: người phê duyệt lấy từ quy trình và danh tính server.
-- `borrowedAt`: thời điểm được xác định bằng clock của hệ thống.
-- `fineAmount`: khoản phạt được tính từ quy tắc và dữ liệu có thẩm quyền.
+- `memberId`: borrower identity taken from the authenticated principal.
+- `status`: loan status decided by the use case/domain.
+- `approvedBy`: approver taken from the workflow and server identity.
+- `borrowedAt`: timestamp determined by the system clock.
+- `fineAmount`: fine calculated from authoritative rules and data.
 
-Response có thể là:
+The response might be:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -112,9 +112,9 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là một hợp đồng minh họa. Trong dự án thật, status, field, kiểu dữ liệu và mã lỗi phải được xác định từ yêu cầu sản phẩm và các client đang sử dụng. Không lấy ví dụ này làm mặc định cho mọi thư viện.
+This is an illustrative contract. In a real project, statuses, fields, types, and error codes must be determined from product requirements and active clients. Do not take this example as a default for every library.
 
-### 3.1. Request DTO là biên giao tiếp
+### 3.1. Request DTO as the communication boundary
 
 ~~~java
 public record CreateLoanRequest(
@@ -124,11 +124,11 @@ public record CreateLoanRequest(
 }
 ~~~
 
-DTO này phản ánh schema HTTP. Nó có thể dùng Bean Validation để kiểm tra `bookId` có giá trị dương và `dueDate` có mặt. Tuy nhiên, annotation không chứng minh ngày trả nằm trong chính sách cho mượn; đó là quy tắc cần được kiểm tra ở application/domain.
+This DTO reflects the HTTP schema. It can use Bean Validation to check that `bookId` is positive and `dueDate` is present. However, annotations do not prove the due date falls within borrowing policy; that is a rule that must be checked in application/domain logic.
 
-Không thêm `memberId`, `status`, `borrowedAt` hoặc `fineAmount` vào request rồi hy vọng Controller bỏ qua chúng. Việc không định nghĩa các field đó trong DTO làm rõ ngay hợp đồng client được phép gửi gì.
+Do not add `memberId`, `status`, `borrowedAt`, or `fineAmount` to the request and hope the Controller ignores them. Omitting those fields from the DTO immediately clarifies the contract of what the client is permitted to send.
 
-### 3.2. Controller chuyển request thành command
+### 3.2. Controller converting request to command
 
 ~~~java
 @RestController
@@ -165,27 +165,27 @@ public class LoanController {
 }
 ~~~
 
-Controller chỉ làm nhiệm vụ adapter: nhận HTTP, lấy actor từ principal, chuyển thành command, gọi use case và tạo response. Nó không tự truy vấn entity rồi sửa trạng thái mượn.
+The Controller acts strictly as an adapter: it receives HTTP, reads the actor from the principal, converts to a command, calls the use case, and builds the response. It does not query entities directly and mutate loan state.
 
-Trong ứng dụng dùng Spring Security, cần cấu hình principal đúng kiểu `CurrentUser`. Nếu endpoint dùng cookie/session, cần áp dụng CSRF protection theo cấu hình bảo mật. Không tin `memberId` gửi trong body hoặc query string để thay thế danh tính đã xác thực.
+In an application using Spring Security, configure the principal to the proper `CurrentUser` type. If the endpoint uses cookies/sessions, apply CSRF protection per security configuration. Never trust a `memberId` sent in the body or query string to replace the authenticated identity.
 
-## 4. Review sự khác nhau giữa Request, Command, Domain và Response
+## 4. Reviewing differences between Request, Command, Domain, and Response
 
-Một luồng thường có các kiểu dữ liệu riêng:
+A flow typically has distinct data types:
 
-| Kiểu | Chủ sở hữu | Mục đích | Có nên phụ thuộc Spring/HTTP? |
+| Type | Owner | Purpose | Should it depend on Spring/HTTP? |
 |---|---|---|---|
-| `CreateLoanRequest` | Web/API adapter | Schema client gửi | Có thể dùng Bean Validation |
-| `CreateLoanCommand` | Application layer | Yêu cầu use case thực hiện | Không |
-| `Loan` | Domain | Trạng thái và quy tắc phiếu mượn | Không |
-| `LoanJpaEntity` | Persistence adapter | Ánh xạ database | Có thể dùng JPA |
-| `CreateLoanResult` | Application layer | Kết quả use case | Không |
-| `LoanResponse` | API adapter | Schema công bố cho client | Có thể dùng serialization metadata |
-| `LoanViewModel` | HTML adapter | Dữ liệu cho màn hình | Có thể chứa nhãn đã dịch |
+| `CreateLoanRequest` | Web/API adapter | Client-submitted schema | May use Bean Validation |
+| `CreateLoanCommand` | Application layer | Request for use case execution | No |
+| `Loan` | Domain | Loan state and rules | No |
+| `LoanJpaEntity` | Persistence adapter | Database mapping | May use JPA |
+| `CreateLoanResult` | Application layer | Use case result | No |
+| `LoanResponse` | API adapter | Schema published to clients | May use serialization metadata |
+| `LoanViewModel` | HTML adapter | Data for the screen | May contain localized labels |
 
-Các kiểu có thể trùng nhau trong ứng dụng nhỏ, nhưng review cần xác nhận việc dùng chung không làm lộ field, kéo framework vào domain hoặc khiến một thay đổi UI phá hợp đồng API.
+Types may overlap in small applications, but a review must confirm that sharing does not expose fields, pull frameworks into the domain, or cause a UI change to break API contracts.
 
-Ví dụ command:
+Example command:
 
 ~~~java
 public record CreateLoanCommand(
@@ -196,9 +196,9 @@ public record CreateLoanCommand(
 }
 ~~~
 
-Command thể hiện ý định nghiệp vụ. Nó không chứa `HttpServletRequest`, `BindingResult`, `Model`, `ResponseEntity` hoặc entity JPA.
+A command expresses business intent. It does not contain `HttpServletRequest`, `BindingResult`, `Model`, `ResponseEntity`, or JPA entities.
 
-Input port và kết quả use case:
+Input port and use case result:
 
 ~~~java
 public interface CreateLoanUseCase {
@@ -226,33 +226,33 @@ public record LoanResponse(
 }
 ~~~
 
-Response chỉ chứa field đã được duyệt công bố. Không serialize trực tiếp `LoanJpaEntity` vì entity có thể chứa quan hệ lazy, field audit, dữ liệu nội bộ hoặc vòng tham chiếu.
+The response includes only approved public fields. Never serialize `LoanJpaEntity` directly because entities can contain lazy relations, audit fields, internal data, or circular references.
 
-## 5. Review validation theo đúng lớp
+## 5. Reviewing validation at the right layer
 
-Validation không phải một thao tác duy nhất. Hãy phân loại theo câu hỏi mà nó trả lời:
+Validation is not a single operation. Classify it by the question it answers:
 
-| Loại | Ví dụ | Nơi phù hợp |
+| Kind | Example | Appropriate location |
 |---|---|---|
-| Binding/conversion | JSON hợp lệ, `bookId` chuyển được thành số | HTTP adapter/framework |
-| Structural validation | `bookId` bắt buộc và dương | Request DTO/Bean Validation |
-| Use case validation | Thành viên còn quyền mượn không? | Application service/policy |
-| Domain invariant | Ngày trả phải sau ngày mượn; phiếu mới ở trạng thái ACTIVE | Domain model/value object |
-| Persistence constraint | Không thể tạo hai phiếu đang hoạt động cho cùng bản sao sách | Database và persistence adapter |
+| Binding/conversion | Valid JSON, `bookId` parses as a number | HTTP adapter/framework |
+| Structural validation | `bookId` required and positive | Request DTO/Bean Validation |
+| Use case validation | Does the member still have borrowing privileges? | Application service/policy |
+| Domain invariant | Due date must be after borrow date; new loan starts ACTIVE | Domain model/value object |
+| Persistence constraint | Cannot create two active loans for the same book copy | Database and persistence adapter |
 
-### 5.1. Validation ở Controller không thay thế domain rule
+### 5.1. Controller validation does not replace domain rules
 
-`@NotNull` và `@Positive` bảo vệ cấu trúc request. Nhưng use case có thể được gọi từ REST, HTML, message consumer, batch job hoặc test. Vì vậy, quy tắc nghiệp vụ phải được bảo vệ bên trong ranh giới application/domain.
+`@NotNull` and `@Positive` protect request structure. However, the use case can be invoked from REST, HTML, message consumers, batch jobs, or tests. Therefore, business rules must be protected inside application/domain boundaries.
 
-Ví dụ, không nên chỉ kiểm tra ngày trả trong Controller:
+For example, do not check the due date only inside the Controller:
 
 ~~~java
 if (request.dueDate().isAfter(LocalDate.now())) {
-    // Cho phép
+    // Allow
 }
 ~~~
 
-Đoạn này phụ thuộc đồng hồ hệ thống, có thể không thống nhất múi giờ và không kiểm tra chính sách thời hạn tối đa. Hãy đưa clock và policy vào use case/domain:
+This snippet relies on the system clock, may be inconsistent across time zones, and does not check maximum loan duration policy. Bring the clock and policy into the use case/domain:
 
 ~~~java
 public record LoanPeriod(LocalDate borrowedAt, LocalDate dueDate) {
@@ -265,11 +265,11 @@ public record LoanPeriod(LocalDate borrowedAt, LocalDate dueDate) {
 }
 ~~~
 
-Với chính sách ngày mượn, ngày nghỉ và thời hạn tối đa, có thể dùng `LoanPolicy` nhận `Clock` hoặc ngày nghiệp vụ làm đầu vào. Test có thể cố định thời gian mà không phụ thuộc đồng hồ máy.
+For borrowing dates, holidays, and maximum duration policies, a `LoanPolicy` can accept a `Clock` or business date as input. Tests can fix time deterministically without depending on the machine clock.
 
-### 5.2. Kiểm tra binding error trước khi gọi use case
+### 5.2. Checking binding errors before calling the use case
 
-Với Spring MVC, nếu dùng `BindingResult`, nó phải đứng ngay sau tham số được validate:
+With Spring MVC, when using `BindingResult`, it must immediately follow the validated parameter:
 
 ~~~java
 @PostMapping
@@ -283,28 +283,28 @@ public ResponseEntity<?> create(
         );
     }
 
-    // Gọi use case sau khi request hợp lệ
+    // Call use case after request is valid
     ...
 }
 ~~~
 
-Đây là phác thảo về vị trí xử lý; với `@RequestBody`, nhiều ứng dụng để `MethodArgumentNotValidException` được xử lý tập trung qua `@RestControllerAdvice`. Dù chọn cách nào, review cần xác nhận request không hợp lệ không đi vào use case và lỗi trả về có schema ổn định.
+This sketches the handling boundary; with `@RequestBody`, many applications let `MethodArgumentNotValidException` be handled centrally via `@RestControllerAdvice`. Whichever approach is chosen, the review must confirm invalid requests do not enter the use case and error responses follow a stable schema.
 
-## 6. Review ranh giới nghiệp vụ và quyền quyết định
+## 6. Reviewing business boundaries and decision authority
 
-Một quy tắc cần có một nơi chịu trách nhiệm chính. Nếu Controller kiểm tra số sách đang mượn, service khác kiểm tra lại bằng một cách khác và database chỉ lưu mà không có bảo vệ đồng thời, hệ thống có thể tạo kết quả không nhất quán.
+A rule needs one primary owner. If a Controller checks active loan count, another service checks it differently, and the database saves without concurrency protection, the system can produce inconsistent results.
 
-Với use case mượn sách, review các điều kiện:
+For the loan creation use case, review these conditions:
 
-- Thành viên tồn tại và đang hoạt động.
-- Thành viên không bị khóa quyền mượn.
-- Sách tồn tại và bản sao được phép lưu hành.
-- Sách chưa được người khác mượn hoặc giữ chỗ.
-- Thành viên chưa vượt hạn mức.
-- Ngày trả nằm trong khoảng chính sách.
-- Phiếu mượn được tạo ở trạng thái ban đầu hợp lệ.
+- The member exists and is active.
+- The member is not suspended from borrowing.
+- The book exists and the copy is available for circulation.
+- The book copy is not already borrowed or reserved by someone else.
+- The member has not exceeded their borrowing limit.
+- The due date falls within policy range.
+- The loan is created in a valid initial state.
 
-Một policy có thể phối hợp các quy tắc phụ thuộc nhiều đối tượng:
+A policy can coordinate rules spanning multiple objects:
 
 ~~~java
 public class BorrowingPolicy {
@@ -329,18 +329,18 @@ public class BorrowingPolicy {
 }
 ~~~
 
-Ví dụ policy cho thấy quyết định không nằm ở View. Trong hệ thống thực tế, một số quy tắc có thể thuộc aggregate `Member`, `BookCopy` hoặc `Loan`; policy chỉ điều phối điều kiện cần xem xét nhiều đối tượng. Tránh tạo service trung tâm biết mọi dữ liệu và chứa tất cả quy tắc.
+The policy example shows decisions do not live in the View. In a real system, some rules may belong to the `Member`, `BookCopy`, or `Loan` aggregate; the policy merely coordinates conditions across multiple objects. Avoid creating a central service that knows all data and contains every rule.
 
-### 6.1. Aggregate và bất biến
+### 6.1. Aggregates and invariants
 
-Aggregate là ranh giới nhất quán mà domain model bảo vệ khi thay đổi trạng thái. Review cần hỏi:
+An aggregate is the consistency boundary a domain model protects during state changes. A review should ask:
 
-- Aggregate root nào được phép thay đổi trạng thái?
-- Có thể sửa entity con trực tiếp từ bên ngoài không?
-- Invariant nào phải đúng sau mỗi command?
-- Có cần transaction hoặc khóa để bảo vệ invariant khi nhiều request đồng thời?
+- Which aggregate root is permitted to change state?
+- Can child entities be modified directly from outside?
+- Which invariants must hold after every command?
+- Are transactions or locks needed to protect invariants under concurrent requests?
 
-Ví dụ, `Loan` có thể bảo vệ chuyển trạng thái:
+For example, `Loan` can protect state transitions:
 
 ~~~java
 public class Loan {
@@ -375,22 +375,22 @@ public class Loan {
 }
 ~~~
 
-Đoạn mã minh họa invariant của phiếu mượn. Nếu quy tắc khả dụng của bản sao sách phải nhất quán cùng lúc với tạo phiếu, use case cần phối hợp aggregate liên quan và persistence transaction phù hợp.
+This snippet illustrates loan invariants. If book-copy availability must stay consistent simultaneously with loan creation, the use case needs to coordinate the related aggregates and an appropriate persistence transaction.
 
-## 7. Review authorization: ai được làm gì với tài nguyên nào?
+## 7. Reviewing authorization: who can do what to which resource?
 
-Authentication xác định người gọi; authorization quyết định người đó có quyền thực hiện hành động trên tài nguyên cụ thể hay không.
+Authentication establishes who the caller is; authorization decides whether that caller has permission to perform an action on a specific resource.
 
-Review cần phân biệt:
+The review needs to distinguish:
 
-- **Function-level authorization:** người dùng có quyền gọi chức năng tạo phiếu mượn không?
-- **Resource-level authorization:** người dùng có quyền xem hoặc sửa phiếu mượn cụ thể không?
-- **Tenant/organization scope:** dữ liệu thuộc thư viện hoặc đơn vị nào?
-- **Field-level authorization:** người dùng có được xem thông tin nội bộ như ghi chú quản trị hoặc khoản phạt không?
+- **Function-level authorization:** Is the user allowed to invoke the loan-creation feature?
+- **Resource-level authorization:** Is the user allowed to view or modify a specific loan?
+- **Tenant/organization scope:** Which library or organization does the data belong to?
+- **Field-level authorization:** Is the user allowed to see internal information such as admin notes or fines?
 
-Không chỉ kiểm tra role ở route. Một người có role `LIBRARIAN` vẫn có thể bị giới hạn theo chi nhánh; một thành viên chỉ được xem phiếu của chính mình.
+Do not check only roles at the route level. Someone with the `LIBRARIAN` role may still be scoped by branch; a member may only view their own loans.
 
-Ví dụ:
+Example:
 
 ~~~java
 public LoanDetails getLoanForMember(long memberId, long loanId) {
@@ -405,29 +405,29 @@ public LoanDetails getLoanForMember(long memberId, long loanId) {
 }
 ~~~
 
-Policy trả 403 hay 404 phụ thuộc hợp đồng và yêu cầu tránh tiết lộ sự tồn tại của tài nguyên. Điều quan trọng là kiểm tra ở server với danh tính đã xác thực. Ẩn liên kết trong View không phải cơ chế bảo vệ.
+Whether the policy returns 403 or 404 depends on the contract and requirements around hiding resource existence. What matters is checking on the server using the authenticated identity. Hiding links in the View is not a security mechanism.
 
-### 7.1. Không tin dữ liệu phân quyền do client gửi
+### 7.1. Do not trust authorization data sent by clients
 
-Các field sau cần được xem xét đặc biệt:
+These fields require special scrutiny:
 
 - `memberId`, `ownerId`, `tenantId`.
 - `role`, `isAdmin`, `approved`.
 - `status`, `createdBy`, `updatedBy`.
 - `price`, `fineAmount`, `discount`.
 
-Nếu client có thể gửi các field này và mapper tự động bind vào entity, ứng dụng có nguy cơ mass assignment. Hãy dùng DTO allowlist và gán các giá trị có thẩm quyền từ server.
+If the client can send these fields and a mapper automatically binds them onto an entity, the application risks mass assignment. Use allowlist DTOs and assign authoritative values on the server.
 
-## 8. Review transaction và tính nhất quán dữ liệu
+## 8. Reviewing transactions and data consistency
 
-Một use case có thể cần cập nhật nhiều dữ liệu:
+A use case may need to update multiple pieces of data:
 
-1. Đánh dấu bản sao sách là đang được mượn.
-2. Tạo phiếu mượn.
-3. Tăng số phiếu đang hoạt động của thành viên hoặc cập nhật projection tương ứng.
-4. Ghi audit/outbox event.
+1. Mark the book copy as on loan.
+2. Create the loan record.
+3. Increment the member's active loan count or update the corresponding projection.
+4. Write an audit/outbox event.
 
-Nếu các thay đổi trong cùng database phải cùng thành công hoặc thất bại, transaction cần bao phủ toàn bộ đơn vị công việc phù hợp. Không để Controller gọi từng repository trong nhiều transaction tách rời mà không có thiết kế nhất quán.
+If changes in the same database must succeed or fail together, the transaction needs to encompass the proper unit of work. Do not let a Controller call separate repositories across separate transactions without a consistency design.
 
 ~~~mermaid
 sequenceDiagram
@@ -447,40 +447,40 @@ sequenceDiagram
     Note over O: Publisher sends event after commit
 ~~~
 
-Outbox event được ghi trong cùng transaction với thay đổi nghiệp vụ; publisher bên ngoài đọc và gửi sau commit. Cách này giảm nguy cơ database đã commit nhưng event bị mất do tiến trình dừng trước khi gửi. Consumer cần idempotency vì message có thể được gửi lại.
+The outbox event is recorded inside the same transaction as the business changes; an external publisher reads and sends it after commit. This reduces the risk of the database committing while the event is lost due to a process crash before sending. Consumers still need idempotency because messages may be redelivered.
 
-### 8.1. Không gửi side effect không thể rollback trước commit
+### 8.1. Do not execute non-rollbackable side effects before commit
 
-Nếu gửi email hoặc gọi dịch vụ bên ngoài trước khi database commit, transaction có thể rollback sau khi email đã được gửi. Người nhận sẽ thấy thông tin về một phiếu mượn không tồn tại.
+If an email is sent or an external service is called before the database commits, the transaction may roll back after the email has already been sent. The recipient will see information about a loan that does not exist.
 
-Các lựa chọn:
+Options:
 
-- Ghi outbox trong transaction rồi gửi sau commit.
-- Dùng transaction event `AFTER_COMMIT` cho trường hợp đơn giản trong cùng ứng dụng, có nhận thức về độ bền của event.
-- Dùng saga hoặc quy trình bù trừ khi phối hợp nhiều dịch vụ.
-- Thiết kế command idempotent để retry không tạo nhiều phiếu.
+- Write to an outbox inside the transaction and send after commit.
+- Use `AFTER_COMMIT` transaction events for simple in-application cases, keeping event durability in mind.
+- Use a saga or compensating workflow when coordinating multiple services.
+- Design idempotent commands so retries do not create duplicate loans.
 
-Không giữ transaction database mở trong khi chờ người dùng hoặc chờ một cuộc gọi mạng dài.
+Never keep a database transaction open while waiting for user input or a long network call.
 
-## 9. Review cạnh tranh đồng thời và idempotency
+## 9. Reviewing concurrency and idempotency
 
-Hai request có thể đến gần như đồng thời:
+Two requests can arrive almost simultaneously:
 
-1. Request A đọc bản sao sách là AVAILABLE.
-2. Request B cũng đọc cùng trạng thái AVAILABLE.
-3. Cả hai cùng tạo phiếu mượn.
-4. Hệ thống có hai phiếu ACTIVE cho một bản sao.
+1. Request A reads the book copy as AVAILABLE.
+2. Request B also reads the same AVAILABLE state.
+3. Both create a loan.
+4. The system ends up with two ACTIVE loans for one copy.
 
-Kiểm tra trong Java trước khi ghi không đủ bảo vệ trường hợp này. Cần cơ chế ở database hoặc concurrency boundary:
+Checking in Java before writing is not enough to prevent this case. A database or concurrency boundary mechanism is required:
 
-- Pessimistic lock khi đọc bản sao để cập nhật.
-- Optimistic locking bằng version và retry/conflict handling.
-- Conditional update chỉ thành công khi trạng thái hiện tại còn AVAILABLE.
-- Unique constraint phù hợp để chặn nhiều phiếu active cho cùng bản sao, nếu mô hình dữ liệu hỗ trợ.
+- Pessimistic locking when reading the copy for update.
+- Optimistic locking using a version field and retry/conflict handling.
+- Conditional update succeeding only while current status is still AVAILABLE.
+- Appropriate unique constraint preventing multiple active loans for the same copy, if the data model supports it.
 
-Hạn mức của thành viên cũng có thể gặp race condition: hai request mượn hai cuốn khác nhau cùng đọc số phiếu đang hoạt động là 4 trong khi giới hạn là 5, rồi cả hai cùng tạo phiếu. Nếu invariant này phải được bảo đảm tuyệt đối, cần khóa hoặc cập nhật có điều kiện trên phạm vi thành viên, isolation phù hợp hoặc một mô hình reservation/constraint có thể thực thi ở database. Chỉ khóa từng bản sao sách không bảo vệ được hạn mức tổng của thành viên.
+Member borrowing limits can also suffer race conditions: two requests to borrow two different books simultaneously read an active loan count of 4 when the limit is 5, and both create loans. If this invariant must hold strictly, lock or conditionally update at the member scope, use appropriate isolation, or use a database-enforceable reservation/constraint model. Locking only individual book copies does not protect a member's overall borrowing limit.
 
-Ví dụ optimistic lock với JPA:
+Example optimistic lock with JPA:
 
 ~~~java
 @Entity
@@ -496,38 +496,38 @@ public class BookCopyEntity {
 }
 ~~~
 
-`@Version` cho phép phát hiện cập nhật cạnh tranh khi transaction ghi một version đã cũ. Application layer cần chuyển lỗi optimistic locking thành kết quả xung đột phù hợp, ví dụ HTTP 409, và không tự retry vô hạn.
+`@Version` detects concurrent updates when a transaction tries to write against a stale version. The application layer should translate optimistic locking failures into an appropriate conflict result, such as HTTP 409, and avoid infinite automatic retries.
 
-Idempotency key có thể giúp request retry sau timeout không tạo phiếu trùng. Key cần được lưu cùng kết quả hoặc liên kết với command đã xử lý trong phạm vi actor phù hợp. Không dùng idempotency key thay thế authorization hoặc kiểm soát tồn kho.
+An idempotency key can prevent a retried request after a timeout from creating duplicate loans. The key should be stored alongside the result or linked to the processed command within the appropriate actor scope. Do not use idempotency keys in place of authorization or inventory control.
 
-## 10. Review hợp đồng response và error
+## 10. Reviewing response and error contracts
 
-Response là điều client dựa vào. Review nên kiểm tra:
+The response is what the client relies upon. A review should check:
 
-- Status code có phù hợp với hành động và trạng thái không?
-- Field có ý nghĩa rõ và kiểu dữ liệu ổn định không?
-- Có trả field nội bộ hoặc dữ liệu nhạy cảm không?
-- Null, omitted và empty có ý nghĩa nhất quán không?
-- Error code có ổn định để client xử lý không?
-- Có trả thông tin debug, SQL, stack trace hoặc dữ liệu nội bộ không?
+- Do status codes match the action and outcome?
+- Are field meanings clear and data types stable?
+- Are any internal fields or sensitive data exposed?
+- Do null, omitted, and empty values have consistent semantics?
+- Are error codes stable for client handling?
+- Are debug details, SQL, stack traces, or internal data returned?
 
-Một response lỗi có cấu trúc:
+A structured error response:
 
 ~~~json
 {
   "type": "https://api.example.test/problems/book-unavailable",
-  "title": "Không thể tạo phiếu mượn",
+  "title": "Cannot create loan",
   "status": 409,
   "code": "BOOK_COPY_UNAVAILABLE",
-  "detail": "Bản sao sách hiện không khả dụng."
+  "detail": "The book copy is currently unavailable."
 }
 ~~~
 
-Đây là ví dụ theo Problem Details; URL, status và code cần khớp hợp đồng thật. Client nên dựa vào `code` hoặc `type` ổn định, không parse câu `detail` để quyết định logic.
+This follows the Problem Details pattern; URL, status, and code must match the real contract. Clients should rely on a stable `code` or `type`, not parse the `detail` sentence for control logic.
 
-### 10.1. Ánh xạ lỗi nghiệp vụ ở adapter
+### 10.1. Mapping business errors in the adapter
 
-Domain/application có thể ném exception có ý nghĩa nghiệp vụ:
+The domain/application can throw exceptions with business meaning:
 
 - `BookCopyUnavailableException`
 - `BorrowingLimitExceededException`
@@ -535,7 +535,7 @@ Domain/application có thể ném exception có ý nghĩa nghiệp vụ:
 - `LoanNotAccessibleException`
 - `ConcurrentLoanUpdateException`
 
-Adapter web chuyển các lỗi đó thành HTTP response:
+The web adapter translates those exceptions into HTTP responses:
 
 ~~~java
 @RestControllerAdvice
@@ -546,8 +546,8 @@ public class ApiExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatus(
                 HttpStatus.CONFLICT
         );
-        problem.setTitle("Không thể tạo phiếu mượn");
-        problem.setDetail("Bản sao sách hiện không khả dụng.");
+        problem.setTitle("Cannot create loan");
+        problem.setDetail("The book copy is currently unavailable.");
         problem.setProperty("code", "BOOK_COPY_UNAVAILABLE");
         return problem;
     }
@@ -557,61 +557,61 @@ public class ApiExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatus(
                 HttpStatus.UNPROCESSABLE_ENTITY
         );
-        problem.setTitle("Vượt hạn mức mượn");
+        problem.setTitle("Borrowing limit exceeded");
         problem.setProperty("code", "BORROWING_LIMIT_EXCEEDED");
         return problem;
     }
 }
 ~~~
 
-Status code cụ thể là quyết định API design. Có thể chọn 409 cho xung đột trạng thái và 422 cho điều kiện nghiệp vụ không thể xử lý; điều quan trọng là dùng nhất quán, có tài liệu và có test. Không trả exception message nội bộ nguyên văn nếu nó có thể chứa dữ liệu hoặc chi tiết triển khai.
+Specific status codes are an API design decision. Choosing 409 for state conflicts and 422 for unprocessable business conditions is common; what matters is consistency, documentation, and tests. Do not return raw internal exception messages if they may contain sensitive data or implementation details.
 
-## 11. Review tương thích và tiến hóa hợp đồng dữ liệu
+## 11. Reviewing data contract compatibility and evolution
 
-Hợp đồng API có thể được nhiều client sử dụng độc lập. Một thay đổi tưởng nhỏ trong DTO có thể phá client cũ.
+An API contract may be consumed independently by multiple clients. A seemingly minor change in a DTO can break older clients.
 
-| Thay đổi | Rủi ro tương thích | Cách review |
+| Change | Compatibility risk | How to review |
 |---|---|---|
-| Thêm field response tùy chọn | Thường ít rủi ro nhưng client strict parser có thể lỗi | Kiểm tra consumer và serializer |
-| Xóa hoặc đổi tên field | Cao | Versioning/deprecation và migration |
-| Đổi kiểu số thành chuỗi | Cao | Giữ schema hoặc version contract |
-| Thêm enum value | Có thể làm client cũ không parse được | Quy định cách client xử lý giá trị chưa biết |
-| Thay null bằng omitted | Có thể đổi ý nghĩa | Định nghĩa semantics rõ |
-| Đổi status code | Có thể làm thay đổi nhánh xử lý client | Contract test và release note |
-| Siết validation | Có thể từ chối request trước đây hợp lệ | Phân tích dữ liệu/client đang gửi |
-| Đổi timezone hoặc format ngày | Cao nếu client diễn giải khác | Chuẩn hóa ISO-8601 và timezone |
+| Add optional response field | Usually low risk, though strict-parser clients may fail | Check consumers and serializers |
+| Remove or rename field | High | Versioning/deprecation and migration |
+| Change numeric type to string | High | Keep schema or version contract |
+| Add enum value | May break older clients unable to parse it | Define how clients handle unknown values |
+| Replace null with omitted | Can change meaning | Define clear semantics |
+| Change status code | Can break client handling branches | Contract tests and release notes |
+| Tighten validation | May reject previously valid requests | Analyze active client payloads |
+| Change timezone or date format | High if clients interpret differently | Standardize ISO-8601 and timezones |
 
-### 11.1. Null, omitted và empty
+### 11.1. Null, omitted, and empty
 
-Ba trạng thái có thể khác nhau:
+Three states can differ:
 
-- Field không xuất hiện: client không gửi hoặc server không công bố giá trị.
-- Field có `null`: giá trị được xác định là không có.
-- Field có chuỗi rỗng hoặc danh sách rỗng: có giá trị nhưng không chứa phần tử.
+- Omitted field: client did not send it or server does not expose a value.
+- Field with `null`: value is explicitly absent.
+- Field with empty string or empty list: value exists but contains zero elements.
 
-Với PATCH, cần xác định `null` có nghĩa xóa field hay bỏ qua cập nhật. Không để mapper tự quyết định ngầm.
+For PATCH, specify whether `null` clears a field or skips updating it. Do not leave this to implicit mapper behavior.
 
-### 11.2. Ngày giờ, tiền và enum
+### 11.2. Dates, times, money, and enums
 
-- Dùng `LocalDate` cho ngày lịch không gắn thời điểm, ví dụ dueDate.
-- Dùng `Instant` hoặc offset-aware timestamp cho thời điểm tuyệt đối.
-- Quy định timezone khi hiển thị cho người dùng.
-- Với tiền, giữ amount và currency riêng; không dùng floating-point cho tính toán tiền.
-- Dùng mã enum ổn định trong API; tránh đổi tên enum nội bộ làm đổi response ngoài ý muốn.
+- Use `LocalDate` for calendar dates without time-of-day, such as dueDate.
+- Use `Instant` or an offset-aware timestamp for absolute points in time.
+- Specify the timezone when displaying to users.
+- For money, keep amount and currency separate; never use floating-point types for monetary calculations.
+- Use stable enum codes in APIs; avoid renaming internal enums if it unintentionally alters responses.
 
-## 12. Review mapping và nguy cơ mass assignment
+## 12. Reviewing mappings and mass assignment risks
 
-Mapper là nơi chuyển đổi dữ liệu giữa các hợp đồng. Review cần kiểm tra mapping tường minh, đặc biệt với field nhạy cảm hoặc field chỉ server được phép đặt.
+Mappers convert data between contracts. A review must check explicit mappings, especially for sensitive or server-only fields.
 
-Ví dụ rủi ro:
+Risky example:
 
 ~~~java
 BeanUtils.copyProperties(request, loanEntity);
 ~~~
 
-Nếu request object có thêm field `status`, `memberId` hoặc `fineAmount`, việc copy tự động có thể ghi đè dữ liệu mà client không được phép kiểm soát.
+If the request object contains extra fields like `status`, `memberId`, or `fineAmount`, automatic copying can overwrite data the client is not allowed to control.
 
-Mapping tường minh:
+Explicit mapping:
 
 ~~~java
 CreateLoanCommand toCommand(
@@ -626,22 +626,22 @@ CreateLoanCommand toCommand(
 }
 ~~~
 
-Review mapping theo nguyên tắc allowlist:
+Review mappings on an allowlist basis:
 
-- Field nào client được gửi?
-- Field nào lấy từ principal hoặc tenant context?
-- Field nào do domain tính?
-- Field nào do database tạo?
-- Field nào chỉ được trả cho role cụ thể?
-- Field nào phải được loại bỏ khỏi response?
+- Which fields may the client send?
+- Which fields come from the principal or tenant context?
+- Which fields are computed by the domain?
+- Which fields are generated by the database?
+- Which fields may only be returned to specific roles?
+- Which fields must be stripped from responses?
 
-Không xem mapper là lớp kỹ thuật vô hại. Một mapping sai có thể trở thành lỗi phân quyền hoặc phá vỡ invariant.
+Never treat a mapper as harmless boilerplate. A faulty mapping can become an authorization bypass or break invariants.
 
-## 13. Review repository và truy vấn theo phạm vi
+## 13. Reviewing repositories and scoped queries
 
-Repository không chỉ lưu và đọc dữ liệu; nó còn phải bảo vệ phạm vi truy vấn theo thiết kế.
+A repository does more than save and read data; it must enforce query scoping per the design.
 
-Ví dụ, truy vấn phiếu mượn của một thành viên nên ràng buộc cả loan ID và member ID:
+For instance, querying a member's loan should constrain both loan ID and member ID:
 
 ~~~java
 Optional<LoanEntity> findByIdAndMemberId(
@@ -650,24 +650,24 @@ Optional<LoanEntity> findByIdAndMemberId(
 );
 ~~~
 
-Điều này giảm nguy cơ IDOR khi endpoint nhận ID tài nguyên từ URL. Với hệ thống đa tenant, điều kiện tenant cũng cần được áp dụng từ context tin cậy.
+This lowers the risk of IDOR when an endpoint accepts resource IDs from the URL. In multi-tenant systems, tenant predicates must also be applied from trusted context.
 
-Review thêm:
+Review further:
 
-- Có truy vấn nào tải toàn bộ dữ liệu rồi lọc ở Java không?
-- Có N+1 query khi mapper hoặc View truy cập quan hệ lazy không?
-- Có phân trang/giới hạn khi dữ liệu lớn không?
-- Có unique constraint hoặc index hỗ trợ invariant không?
-- Có lộ field nội bộ qua projection không?
-- Transaction isolation có phù hợp với cập nhật cạnh tranh không?
+- Do any queries load all data and filter in Java?
+- Are there N+1 queries when mappers or Views access lazy relations?
+- Is there pagination/limits for large datasets?
+- Are unique constraints or indexes backing invariants?
+- Do projections expose internal fields?
+- Does transaction isolation match concurrent updates?
 
-Không chuyển mọi quy tắc nghiệp vụ thành điều kiện SQL. Repository thực hiện truy vấn và persistence constraint; domain/application vẫn là nơi mô tả ý nghĩa nghiệp vụ. Tuy nhiên, database constraint có thể là lớp bảo vệ cuối cùng cho invariant quan trọng dưới tải đồng thời.
+Do not turn every business rule into a SQL condition. Repositories handle queries and persistence constraints; the domain/application layer remains where business meaning is expressed. Still, database constraints serve as the final safeguard for critical invariants under concurrent load.
 
-## 14. Review sự kiện và hợp đồng giữa các module
+## 14. Reviewing events and cross-module contracts
 
-Nếu use case phát event như `LoanCreated`, đó cũng là một hợp đồng dữ liệu. Consumer có thể chạy ở service khác hoặc được triển khai độc lập.
+If a use case emits an event such as `LoanCreated`, that is also a data contract. Consumers may run in other services or deploy independently.
 
-Event nên chứa thông tin cần thiết để consumer xử lý, không nhất thiết sao chép toàn bộ domain entity:
+The event should carry what consumers need to process it, without necessarily copying the entire domain entity:
 
 ~~~java
 public record LoanCreatedEvent(
@@ -681,37 +681,37 @@ public record LoanCreatedEvent(
 }
 ~~~
 
-Review event contract:
+Review the event contract:
 
-- Event biểu diễn sự kiện đã xảy ra hay command yêu cầu hành động?
-- Field nào bắt buộc và field nào có thể bổ sung?
-- Consumer có thể nhận event trùng không?
-- Có event ordering requirement không?
-- Schema có version hoặc chính sách tương thích không?
-- Có chứa PII hoặc dữ liệu nhạy cảm không cần thiết không?
-- Retry và dead-letter được xử lý thế nào?
+- Does the event represent a fact that occurred or a command requesting an action?
+- Which fields are required and which can be added later?
+- Can consumers receive duplicate events?
+- Is there an event ordering requirement?
+- Does the schema have versioning or a compatibility policy?
+- Does it contain unnecessary PII or sensitive data?
+- How are retries and dead-letter queues handled?
 
-Tên event nên mô tả sự kiện đã xảy ra (`LoanCreated`) thay vì mệnh lệnh (`CreateLoan`). Không công bố object domain mutable trực tiếp làm message payload.
+Event names should describe what happened (`LoanCreated`) rather than imperatives (`CreateLoan`). Never publish mutable domain objects directly as message payloads.
 
-## 15. Bộ kiểm thử cần có để bảo vệ hợp đồng và ranh giới
+## 15. Required test suite to protect contracts and boundaries
 
-Một review không kết thúc ở việc đọc code. Hãy kiểm tra xem các ranh giới quan trọng đã có test chứng minh chưa.
+A review does not end with reading code. Check whether critical boundaries have tests proving them.
 
-| Loại test | Nội dung cần xác nhận |
+| Test type | What to verify |
 |---|---|
-| Request/contract test | Field bắt buộc, kiểu dữ liệu, status, response schema |
+| Request/contract test | Required fields, types, statuses, response schema |
 | MVC slice test | Binding, validation, authentication, error mapping |
-| Use case test | Actor, policy, command, kết quả và port interaction |
-| Domain unit test | Invariant, trạng thái và phép tính |
-| Repository integration test | Query scope, unique constraint, optimistic lock |
-| Transaction test | Rollback, commit và outbox |
-| Security test | Không đọc/sửa tài nguyên ngoài phạm vi |
-| Concurrency test | Hai request cạnh tranh không phá invariant |
-| Consumer contract test | Event schema và hành vi consumer |
+| Use case test | Actor, policy, command, result, and port interactions |
+| Domain unit test | Invariants, state transitions, and calculations |
+| Repository integration test | Query scope, unique constraints, optimistic locks |
+| Transaction test | Rollback, commit, and outbox |
+| Security test | Cannot read/modify resources outside scope |
+| Concurrency test | Concurrent requests do not break invariants |
+| Consumer contract test | Event schema and consumer behavior |
 
-### 15.1. Test request không thể tự gán memberId
+### 15.1. Testing that requests cannot spoof memberId
 
-Một test nên xác nhận danh tính đến từ principal:
+A test should verify identity comes from the principal:
 
 ~~~java
 @Test
@@ -742,9 +742,9 @@ void createLoanUsesAuthenticatedMember() throws Exception {
 }
 ~~~
 
-Ví dụ giả định DTO không có field `memberId`; JSON field dư được bỏ qua hoặc xử lý theo cấu hình deserializer. Nếu API được cấu hình từ chối unknown property, test có thể mong đợi 400 thay vì tiếp tục. Trong cả hai chính sách, client không thể chọn memberId của command.
+This example assumes the DTO lacks a `memberId` field; extra JSON fields are ignored or handled per deserializer configuration. If the API is configured to reject unknown properties, the test can expect 400 instead of proceeding. Under either policy, the client cannot choose the command's memberId.
 
-### 15.2. Test domain invariant
+### 15.2. Testing domain invariants
 
 ~~~java
 @Test
@@ -758,116 +758,116 @@ void cannotCloseAlreadyClosedLoan() {
 }
 ~~~
 
-Test này bảo vệ quy tắc miền mà không cần Spring MVC hoặc database.
+This test protects a domain rule without needing Spring MVC or a database.
 
-### 15.3. Test xung đột cập nhật
+### 15.3. Testing update conflicts
 
-Integration test nên tạo hai transaction cạnh tranh trên cùng bản sao sách và xác nhận chỉ một thao tác thành công. Cách đồng bộ test cần dùng barrier/latch hoặc transaction riêng để tạo tình huống xác định; không dùng `Thread.sleep()` để hy vọng race xuất hiện.
+An integration test should create two concurrent transactions on the same book copy and verify only one operation succeeds. Test synchronization should use a barrier/latch or separate transactions to create a deterministic scenario; do not use `Thread.sleep()` hoping a race condition appears.
 
-## 16. Quy trình review thiết kế trong một buổi
+## 16. Single-session design review workflow
 
-Một buổi review hiệu quả có thể đi theo thứ tự:
+An effective review session can follow this order:
 
-1. **Xác định use case:** mục tiêu người dùng, actor và resource.
-2. **Đọc hợp đồng đầu vào:** route, method, request schema, validation và nguồn danh tính.
-3. **Đọc mapping:** request DTO thành command; kiểm tra field nào bị bỏ qua hoặc được server bổ sung.
-4. **Theo dõi nghiệp vụ:** policy, aggregate, invariant và trạng thái trước/sau.
-5. **Theo dõi persistence:** repository query, transaction, constraint và concurrency.
-6. **Đọc hợp đồng đầu ra:** response DTO, status, error code, header và field nhạy cảm.
-7. **Đánh giá tương thích:** client cũ, event consumer, nullability, enum và versioning.
-8. **Kiểm tra test:** xác nhận test ở đúng ranh giới và có trường hợp thất bại.
-9. **Ghi finding:** nêu bằng chứng, tác động, mức độ và đề xuất sửa.
+1. **Identify the use case:** user goal, actor, and resource.
+2. **Read the input contract:** route, method, request schema, validation, and identity source.
+3. **Read the mapping:** request DTO to command; check which fields are ignored or server-populated.
+4. **Trace business rules:** policies, aggregates, invariants, and before/after states.
+5. **Trace persistence:** repository queries, transactions, constraints, and concurrency.
+6. **Read the output contract:** response DTO, status, error codes, headers, and sensitive fields.
+7. **Assess compatibility:** legacy clients, event consumers, nullability, enums, and versioning.
+8. **Inspect tests:** confirm tests sit at the right boundaries and cover failure cases.
+9. **Record findings:** state evidence, impact, severity, and recommended fixes.
 
-Đừng review tất cả file theo thứ tự folder. Bắt đầu từ một request cụ thể và theo dõi đường đi của nó; cách này dễ phát hiện ranh giới bị bỏ qua hơn.
+Do not review all files in folder order. Start from a concrete request and follow its path; this catches skipped boundaries much more easily.
 
-## 17. Mẫu ghi nhận finding
+## 17. Finding template
 
-Một finding tốt cần giúp người sửa hiểu vấn đề và kiểm chứng được:
+A good finding helps the author understand the issue and verify the fix:
 
 ~~~text
 ID: API-LOAN-01
-Vị trí: LoanController.create / CreateLoanRequest
-Mức độ: High
-Quan sát: Request có thể cung cấp memberId và mapper copy field này vào command.
-Rủi ro: Người dùng có thể tạo phiếu mượn dưới danh tính thành viên khác.
-Bằng chứng: DTO/mapper nhận memberId từ JSON; không thay bằng principal.
-Đề xuất: Bỏ memberId khỏi request DTO; lấy actor từ authenticated principal.
-Kiểm thử: Gửi memberId giả trong request và xác nhận command dùng memberId từ principal.
+Location: LoanController.create / CreateLoanRequest
+Severity: High
+Observation: The request can supply memberId and the mapper copies this field into the command.
+Risk: Users can create loans under another member's identity.
+Evidence: DTO/mapper accepts memberId from JSON without overriding from the principal.
+Recommendation: Remove memberId from the request DTO; obtain the actor from the authenticated principal.
+Verification: Send a spoofed memberId in the request and verify the command uses the principal's memberId.
 ~~~
 
-Phân loại mức độ có thể dựa trên tác động:
+Severity classification can be based on impact:
 
-| Mức độ | Ví dụ |
+| Severity | Example |
 |---|---|
-| Critical | Có thể truy cập dữ liệu nhạy cảm xuyên tenant hoặc bỏ qua quyền nghiêm trọng |
-| High | Có thể tạo/cập nhật dữ liệu dưới danh tính khác hoặc phá invariant quan trọng |
-| Medium | Response sai hợp đồng, transaction thiếu nhất quán trong trường hợp có thể xảy ra |
-| Low | Tên field khó hiểu, mapping lặp hoặc thiếu test cho trường hợp ít rủi ro |
+| Critical | Cross-tenant access to sensitive data or severe authorization bypass |
+| High | Can create/update data under another identity or break critical invariants |
+| Medium | Response violates contract or transaction lacks consistency in plausible cases |
+| Low | Confusing field names, duplicate mapping, or missing tests for low-risk cases |
 
-Mức độ phải dựa trên khả năng khai thác, phạm vi ảnh hưởng và hậu quả nghiệp vụ; không chỉ dựa vào số dòng code.
+Severity must be based on exploitability, blast radius, and business consequences—not line count alone.
 
-## 18. Các dấu hiệu thiết kế cần xem xét
+## 18. Design signs to scrutinize
 
-| Dấu hiệu | Rủi ro | Hướng review |
+| Sign | Risk | Review direction |
 |---|---|---|
-| Controller nhận thẳng JPA entity | Mass assignment, lộ field nội bộ | Dùng request DTO và mapping allowlist |
-| Client gửi owner/member/tenant ID | Giả mạo actor hoặc truy cập chéo phạm vi | Lấy từ principal/context tin cậy |
-| Controller chứa toàn bộ quy tắc | Khó tái sử dụng và test không nhất quán | Chuyển vào use case/domain policy |
-| View ẩn nút để “bảo vệ” thao tác | Endpoint vẫn có thể bị gọi trực tiếp | Authorization ở server |
-| Response serialize entity | Lộ dữ liệu, lazy loading, vòng tham chiếu | Response DTO riêng |
-| Một field status được cập nhật từ request | Bỏ qua state transition | Command mô tả hành động, domain quyết định trạng thái |
-| Validation chỉ ở form | API hoặc batch có thể bỏ qua | Bảo vệ invariant ở lớp trong |
-| Ghi nhiều bảng qua nhiều transaction không rõ | Trạng thái một phần | Xác định transaction boundary |
-| Kiểm tra tồn kho trước rồi ghi không khóa | Race condition | Lock, version, conditional update hoặc constraint |
-| Gửi email trước commit | Side effect không thể rollback | Outbox hoặc gửi sau commit |
-| Mapper copy tất cả field | Ghi đè dữ liệu server quản lý | Mapping tường minh |
-| Error trả stack trace/SQL | Lộ chi tiết nội bộ | Error contract ổn định |
-| Đổi enum hoặc nullability không review client | Breaking change | Contract/version compatibility test |
-| Không có test ở repository/transaction | Chỉ kiểm thử mock, bỏ sót lỗi thật | Integration/concurrency test |
+| Controller accepts JPA entity directly | Mass assignment, exposing internal fields | Use request DTO and allowlist mapping |
+| Client sends owner/member/tenant ID | Actor spoofing or cross-scope access | Obtain from trusted principal/context |
+| Controller contains all rules | Poor reusability and inconsistent testing | Move to use case/domain policy |
+| View hides button to "protect" action | Endpoint can still be called directly | Server-side authorization |
+| Response serializes entity | Data leak, lazy loading, circular references | Dedicated response DTO |
+| Request updates a raw status field | Bypasses state transitions | Command describes action; domain decides state |
+| Validation only in form | API or batch can bypass it | Enforce invariants in inner layers |
+| Multi-table writes across unclear transactions | Partial state | Define transaction boundaries |
+| Check stock then write without locking | Race condition | Lock, version, conditional update, or constraint |
+| Send email before commit | Non-rollbackable side effect | Outbox or send after commit |
+| Mapper copies all fields | Overwrites server-managed data | Explicit mapping |
+| Error returns stack trace/SQL | Exposes internal details | Stable error contract |
+| Change enum or nullability without client review | Breaking change | Contract/version compatibility tests |
+| No repository/transaction tests | Mocks only, misses real failures | Integration/concurrency tests |
 
-## 19. Checklist review hợp đồng dữ liệu
+## 19. Data contract review checklist
 
 **Request**
 
-- Route, method và content type có rõ không?
-- Field bắt buộc, tùy chọn, null và default có được định nghĩa không?
-- Kiểu ngày giờ, số tiền, enum và ID có ổn định không?
-- Request DTO có chỉ chứa field client được phép gửi không?
-- Unknown field được bỏ qua hay từ chối theo chính sách nào?
-- Giới hạn kích thước, độ dài và số lượng có được áp dụng không?
+- Are route, method, and content type clear?
+- Are required, optional, null, and default fields defined?
+- Are date/time, currency, enum, and ID types stable?
+- Does the request DTO include only fields the client is allowed to send?
+- Are unknown fields ignored or rejected per policy?
+- Are size, length, and count limits enforced?
 
-**Command và mapping**
+**Command and mapping**
 
-- Command có thể hiện ý định nghiệp vụ rõ không?
-- Actor/tenant có đến từ nguồn tin cậy không?
-- Mapper có allowlist và không copy field nhạy cảm không?
-- Request DTO có bị dùng nhầm làm domain entity không?
+- Does the command express clear business intent?
+- Do actor/tenant come from a trusted source?
+- Does the mapper use an allowlist and avoid copying sensitive fields?
+- Is the request DTO prevented from being misused as a domain entity?
 
 **Response**
 
-- Status, header và body có khớp hợp đồng không?
-- Response có lộ field nội bộ hoặc dữ liệu nhạy cảm không?
-- Null, omitted, empty và enum có semantics rõ không?
-- Error code có ổn định và không lộ chi tiết nội bộ không?
-- Thay đổi có tương thích client cũ không?
+- Do status, headers, and body match the contract?
+- Does the response avoid leaking internal fields or sensitive data?
+- Do null, omitted, empty, and enums have clear semantics?
+- Are error codes stable and free of internal details?
+- Is the change backward compatible with existing clients?
 
-## 20. Checklist review ranh giới nghiệp vụ
+## 20. Business boundary review checklist
 
-- Actor và resource được xác định từ nguồn đáng tin cậy chưa?
-- Authorization được kiểm tra ở server cho đúng resource/tenant chưa?
-- Quy tắc nghiệp vụ có một nơi chịu trách nhiệm chính chưa?
-- Aggregate root có bảo vệ invariant không?
-- Command có mô tả hành động thay vì cho client sửa trạng thái tùy ý không?
-- Use case có điều phối các bước cần thiết không?
-- Repository có áp dụng phạm vi truy vấn và constraint phù hợp không?
-- Transaction có bao phủ các thay đổi cần nguyên tử không?
-- Side effect có được phát ở thời điểm phù hợp không?
-- Cạnh tranh đồng thời và retry có được xử lý không?
-- Idempotency có cần thiết cho thao tác có thể retry không?
-- Có test chứng minh cả happy path và trường hợp bị từ chối không?
+- Are actor and resource identified from a trusted source?
+- Is authorization verified on the server for the specific resource/tenant?
+- Does each business rule have a primary owner?
+- Does the aggregate root protect invariants?
+- Do commands describe actions rather than letting clients set arbitrary state?
+- Does the use case coordinate the necessary steps?
+- Do repositories apply appropriate query scoping and constraints?
+- Do transactions encompass operations requiring atomicity?
+- Are side effects emitted at the right time?
+- Are concurrency and retries handled?
+- Is idempotency addressed for retryable operations?
+- Are there tests proving both happy paths and rejected cases?
 
-## 21. Kết luận
+## 21. Conclusion
 
-Review hợp đồng dữ liệu và ranh giới nghiệp vụ là cách kiểm tra xem một request MVC có đi qua đúng trách nhiệm hay không. Request DTO mô tả dữ liệu client được phép gửi; Controller lấy danh tính từ ngữ cảnh xác thực và chuyển request thành command; use case điều phối hành động; domain model bảo vệ invariant; repository và database duy trì trạng thái; presenter tạo response đúng hợp đồng.
+Reviewing data contracts and business boundaries is how you check whether an MVC request passes through the right responsibilities. Request DTOs describe what the client may send; the Controller takes identity from the authenticated context and converts the request into a command; the use case orchestrates the action; the domain model protects invariants; the repository and database maintain state; and the presenter creates a contract-compliant response.
 
-Một thiết kế đáng tin cậy không dựa vào việc người dùng gửi dữ liệu “đúng như giao diện”, cũng không dựa vào việc các bước kiểm tra trong Controller luôn được gọi. Nó bảo vệ quyền và quy tắc ở phía server, giữ các thay đổi liên quan trong transaction phù hợp, xử lý cạnh tranh đồng thời và công bố schema có thể tiến hóa có kiểm soát. Khi review theo luồng end-to-end và có test cho từng ranh giới, nhóm có thể phát hiện sớm mass assignment, rò dữ liệu, invariant bị phá vỡ và breaking change trước khi chúng trở thành lỗi production.
+A reliable design does not assume users only send data "the way the UI shows it," nor does it assume Controller-level checks are always invoked. It enforces permissions and rules on the server, wraps related changes in appropriate transactions, handles concurrent contention, and publishes schemas that evolve under control. By reviewing end-to-end flows and testing each boundary, the team catches mass assignment, data leaks, broken invariants, and breaking changes early before they become production incidents.

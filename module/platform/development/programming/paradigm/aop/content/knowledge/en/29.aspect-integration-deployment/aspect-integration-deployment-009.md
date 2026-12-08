@@ -1,52 +1,52 @@
-# Bật Aspect theo giai đoạn, giám sát và chuẩn bị phương án quay lui trong AOP
+# Phased Aspect Rollout, Monitoring, and Rollback Readiness in AOP
 
-## 1. Tại sao AOP cần kế hoạch triển khai riêng?
+## 1. Why Does AOP Require a Dedicated Rollout Plan?
 
-Aspect-Oriented Programming (AOP) đưa các hành vi cắt ngang vào nhiều điểm của ứng dụng: ghi log, đo thời gian, kiểm soát truy cập, audit, giới hạn tần suất, retry hoặc xử lý lỗi. Một thay đổi rất nhỏ trong **pointcut** có thể tác động đến hàng trăm phương thức, kể cả những nhánh ít được kiểm thử. Với advice kiểu `around`, thay đổi còn có thể quyết định có gọi `proceed()`, gọi bao nhiêu lần hoặc có ném ngoại lệ, nên rủi ro không chỉ là tăng độ trễ mà còn ảnh hưởng trực tiếp kết quả nghiệp vụ.
+Aspect-Oriented Programming (AOP) injects cross-cutting behavior across many application points: logging, timing, access control, auditing, rate limiting, retries, or error handling. A tiny change in a **pointcut** can affect hundreds of methods, including rarely tested branches. With `around` advice, changes can also decide whether to call `proceed()`, how many times to call it, or whether to throw exceptions, so risks go beyond latency to directly impacting business outcomes.
 
-Vì vậy, một đợt triển khai AOP an toàn cần giải quyết đồng thời ba câu hỏi:
+Consequently, a safe AOP rollout must solve three questions simultaneously:
 
-1. **Bật ở đâu, cho ai và theo mức độ nào?** Chọn đơn vị canary, vùng phạm vi pointcut, nhóm máy/phiên bản và mức thực thi advice.
-2. **Quan sát điều gì để biết nên tiếp tục hay dừng?** Đo cả hành vi advice và kết quả nghiệp vụ, so sánh với đường cơ sở, có correlation ID và kiểm tra tác động ngoài ý muốn.
-3. **Nếu cần quay lui thì tắt bằng cách nào và mất bao lâu?** Việc tắt một nhánh advice ở runtime khác với loại bỏ proxy, hoàn nguyên bytecode đã dệt hoặc xử lý lớp đã được JVM nạp.
+1. **Where, for whom, and at what level should it be enabled?** Choose canary units, pointcut scope, host/version cohorts, and advice execution mode.
+2. **What should be monitored to decide whether to advance or halt?** Measure both advice behavior and business outcomes, compare against baselines, track correlation IDs, and watch for unintended side effects.
+3. **If rollback is needed, how is it turned off and how long does it take?** Disabling an advice branch at runtime differs from removing proxies, reverting woven bytecode, or handling classes already loaded by the JVM.
 
-**Nguyên tắc:** chỉ tăng phạm vi khi đã có bằng chứng từ giai đoạn trước và phương án quay lui đã được kiểm chứng; không xem “ứng dụng vẫn khởi động” hoặc “không xuất hiện exception trong log” là đủ để xác nhận AOP an toàn.
+**Principle:** expand scope only with evidence from the previous stage and a verified rollback path; never treat "the app still boots" or "no exceptions in logs" as sufficient proof that AOP is safe.
 
-## 2. Hiểu đúng những thứ có thể bật hoặc tắt
+## 2. Understanding What Can Actually Be Toggled On or Off
 
-Trong AOP, **aspect** chứa các mối quan tâm cắt ngang; **pointcut** mô tả tập join point; **advice** thực thi tại các join point phù hợp. Tuy nhiên, “bật aspect” có thể mang nhiều nghĩa khác nhau:
+In AOP, an **aspect** holds cross-cutting concerns; a **pointcut** describes the join point set; **advice** executes at matching join points. However, "enabling an aspect" can mean very different things:
 
-| Cấp điều khiển | Có thể thay đổi | Điều chưa chắc được thay đổi |
+| Control level | What can be changed | What is not guaranteed to change |
 | --- | --- | --- |
-| Feature flag ngay trong advice | Bỏ qua hoặc áp dụng **logic do advice kiểm soát** ở lần gọi sau | Không tháo bytecode đã weave; không xóa overhead vào advice; không đảm bảo vô hiệu hóa hành vi khác |
-| Predicate/pointcut động nếu engine hỗ trợ | Bật/tắt match theo ngữ cảnh, đối tượng hoặc đối số | Có thể vẫn có chi phí matcher/interceptor; không bảo đảm mọi join point có thể đổi lúc chạy |
-| Cấu hình lắp chuỗi interceptor/proxy | Có thể thay interceptor cho các lời gọi mới theo vòng đời cấu hình | Các tham chiếu proxy/target đã phát tán hoặc tác vụ đang chạy có thể giữ trạng thái cũ |
-| Compile-time weaving (CTW) | Phát hành artifact chứa class đã dệt hoặc artifact gốc | Một flag runtime không tự loại bỏ mã đã dệt |
-| Post-compile/binary weaving (PCW) | Triển khai lại artifact trước/sau khi weave | Các instance cũ vẫn chạy bytecode cũ đến khi thay thế |
-| Load-time weaving (LTW) | Điều chỉnh agent, cấu hình weave và khởi động tiến trình mới | Lớp **đã được định nghĩa** không tự “unweave” khi tắt cấu hình agent; phụ thuộc công nghệ nạp lại class |
-| Proxy/interception AOP | Điều chỉnh đường gọi qua proxy hoặc chế độ interceptor | Lời gọi bỏ qua proxy vẫn không được advice xử lý; thay đổi reference không tự lan đến mọi caller |
+| Feature flag directly inside advice | Skip or apply **advice-controlled logic** on subsequent calls | Does not remove woven bytecode; does not eliminate advice-entry overhead; does not guarantee disabling other behaviors |
+| Dynamic predicate/pointcut (if engine supports it) | Toggle matching by context, target, or arguments | Matcher/interceptor cost may remain; not all join points are dynamically toggleable |
+| Interceptor/proxy chain configuration | Swap interceptors for new calls per config lifecycle | Already-distributed proxy/target references or in-flight tasks may retain old state |
+| Compile-time weaving (CTW) | Release an artifact with woven classes vs. plain artifact | A runtime flag does not strip already-woven code |
+| Post-compile/binary weaving (PCW) | Redeploy pre- or post-weaving artifacts | Old instances keep running old bytecode until replaced |
+| Load-time weaving (LTW) | Update agent, weave config, and start new processes | **Already-defined** classes do not automatically "unweave" when agent config is disabled; depends on class-reloading tech |
+| Proxy/interception AOP | Adjust proxy call paths or interceptor modes | Calls bypassing proxies remain unintercepted; reference updates do not auto-propagate to every caller |
 
-Từ đó phải có **hai bản đồ** riêng: (a) nhóm phương thức sẽ chịu tác động của pointcut; (b) nhóm máy, tiến trình, classloader và artifact thực sự đang mang cơ chế AOP ấy. Một flag tắt logic advice chỉ tác động đúng nơi nó được kiểm tra; không phải nút hoàn nguyên chung cho tất cả công nghệ AOP.
+Therefore, maintain **two separate maps**: (a) methods affected by the pointcut; (b) hosts, processes, classloaders, and artifacts actually carrying that AOP mechanism. A flag disabling advice logic only acts where that flag is checked; it is not a universal undo button across all AOP technologies.
 
-## 3. Phân loại mức độ rủi ro trước khi rollout
+## 3. Classifying Risk Levels Before Rollout
 
-Không nên triển khai mọi loại advice theo cùng chiến thuật.
+Never roll out all advice types with the same strategy.
 
-| Loại advice | Tác động thường gặp | Điều kiện triển khai cần quan tâm |
+| Advice category | Typical impact | Deployment conditions to watch |
 | --- | --- | --- |
-| Tracing và metrics chỉ quan sát | CPU, memory allocation, cardinality, I/O của exporter | Tỷ lệ sampling, ngân sách overhead, mất dữ liệu có chấp nhận được không |
-| Audit/ghi log nhạy cảm | I/O, dữ liệu cá nhân, độ trễ, nhân đôi bản ghi | Lọc dữ liệu, retry/idempotency, khả năng audit bắt buộc |
-| Cache/circuit breaker/rate limiter | Thay đổi đường trả kết quả, timeout, từ chối request | Hành vi khi dependency lỗi, giới hạn phạm vi, fallback |
-| Authorization/security | Cho phép hoặc chặn hành vi nghiệp vụ | Chính sách **fail-open hay fail-closed** phải được phê duyệt từ yêu cầu bảo mật |
-| Retry/transaction advice | Gọi `proceed()` nhiều lần, thay đổi số lần side effect hoặc ranh giới giao dịch | Idempotency key, khả năng khôi phục dữ liệu và xử lý partial completion |
+| Observability-only tracing and metrics | CPU, memory allocation, cardinality, exporter I/O | Sampling rates, overhead budget, whether dropped telemetry is acceptable |
+| Audit / sensitive logging | I/O, personal data, latency, duplicate records | Data scrubbing, retry/idempotency, mandatory audit requirements |
+| Cache / circuit breaker / rate limiter | Alters return paths, timeouts, request rejections | Behavior on dependency failure, scope bounds, fallback |
+| Authorization / security | Permits or blocks business actions | **Fail-open vs. fail-closed** policy must be approved by security requirements |
+| Retry / transaction advice | Calls `proceed()` multiple times, alters side-effect counts or transaction boundaries | Idempotency keys, data recovery, and partial-completion handling |
 
-Đối với cơ chế quan sát thuần túy, có thể triển khai **shadow/observe-only**: vẫn tính predicate và ghi đo lường ở mức tối thiểu nhưng không thay đổi kết quả nghiệp vụ. Đối với kiểm soát quyền, shadow chỉ giúp so sánh chính sách mới và cũ; **không dùng nó làm biện pháp thay thế việc bắt buộc kiểm tra quyền**. Không được tắt logic bảo vệ có yêu cầu fail-closed chỉ để giảm báo lỗi.
+For pure observability, you can deploy **shadow/observe-only** mode: still evaluate predicates and record lightweight measurements without altering business outcomes. For access control, shadow mode only compares new vs. old policies; **never use shadow mode as a substitute for mandatory access enforcement**. Never turn off fail-closed security logic solely to reduce error alerts.
 
-Phải ghi rõ **bất biến (invariant)** trước khi rollout, ví dụ: một giao dịch thành công chỉ được tạo một bản ghi thanh toán; advice không được nuốt exception nghiệp vụ; audit không lưu credential; việc bật/tắt không làm sai thứ tự các advice bắt buộc.
+Write down explicit **invariants** before rollout—for example: a successful transaction creates at most one payment record; advice never swallows business exceptions; audits never store credentials; toggling flags never breaks the ordering of mandatory advice.
 
-## 4. Các giai đoạn triển khai đề xuất
+## 4. Recommended Rollout Stages
 
-Một tiến trình thực tế có thể dùng các trạng thái sau (tên trạng thái là thiết kế minh họa, không phải API chuẩn của AOP):
+A practical progression can use these states (state names illustrate design, not a standard AOP API):
 
 ```text
 DESIGNED
@@ -55,98 +55,98 @@ DESIGNED
 OFF / instrument-ready
    |
    v
-SHADOW (đọc, quan sát, không đổi quyết định nghiệp vụ)
+SHADOW (read, observe, do not alter business decisions)
    |
    v
-CANARY (một nhóm nhỏ, có tiêu chí dừng)
+CANARY (small cohort, explicit stop criteria)
    |
    v
-EXPAND (mở rộng từng nấc theo metric)
+EXPAND (stepwise expansion driven by metrics)
    |
    v
-FULL (mọi đối tượng trong phạm vi đã phê duyệt)
+FULL (all targets within approved scope)
    |
-   +------> HOLD (dừng mở rộng, điều tra)
+   +------> HOLD (pause expansion, investigate)
    |
-   +------> ROLLBACK (quay về trạng thái an toàn đã biết)
+   +------> ROLLBACK (return to known-safe state)
 ```
 
-### 4.1. OFF — đặt nền giám sát và xác định phạm vi
+### 4.1. OFF — Establishing Monitoring Baselines and Scope
 
-Trước khi bật logic mới:
+Before enabling new logic:
 
-- Khoanh **pointcut** theo lớp/gói/method cần thiết. Kiểm tra cả overload, implementation, annotation, interface, kiểu join point (`call`, `execution`, v.v.) và lời gọi nội bộ nếu cơ chế dệt hỗ trợ.
-- Xác nhận số join point có thể bị ảnh hưởng từ báo cáo weaving, danh sách matched methods hoặc phép thử instrumentation. Không để một biểu thức wildcard vô tình bắt logging helper, serializer hoặc chính advice.
-- Tạo số liệu baseline: p50/p95/p99 latency, error/timeout rate, request throughput, CPU, heap/GC, queue depth, số lần gọi nghiệp vụ, tỉ lệ side effect không mong muốn.
-- Xác nhận có đường **rollback riêng** cho artifact, config, agent và data. Lưu version/hash của artifact hiện tại và câu lệnh triển khai ngược.
-- Chuẩn bị quyền vận hành, dashboard, cảnh báo, trách nhiệm quyết định mở rộng/dừng và thời gian theo dõi.
+- Scope the **pointcut** to exact classes/packages/methods. Verify overloads, implementations, annotations, interfaces, join point kinds (`call`, `execution`, etc.), and self-calls if supported by the weaver.
+- Confirm affected join point counts from weave reports, matched-method lists, or instrumentation dry runs. Never let a wildcard accidentally match logging helpers, serializers, or the advice itself.
+- Capture baseline metrics: p50/p95/p99 latency, error/timeout rates, request throughput, CPU, heap/GC, queue depth, business call counts, and unintended side-effect rates.
+- Verify independent **rollback paths** for artifacts, configs, agents, and data. Record current artifact versions/hashes and reverse deployment commands.
+- Prepare operational permissions, dashboards, alerts, go/no-go decision owners, and observation windows.
 
-Với CTW/PCW, ngay cả khi một flag đặt OFF, bytecode đã dệt vẫn khác bản trước. Cần đo baseline riêng giữa **artifact gốc** và **artifact woven ở chế độ OFF**, vì overhead hoặc lỗi weaving có thể tồn tại khi nhánh advice chính chưa bật.
+With CTW/PCW, even when a flag is OFF, woven bytecode differs from the prior build. Measure separate baselines comparing the **original artifact** vs. the **woven artifact in OFF mode**, since weaving overhead or bugs can exist even when the main advice branch is inactive.
 
-### 4.2. SHADOW — quan sát nhưng không thay đổi kết quả
+### 4.2. SHADOW — Observe Without Altering Outcomes
 
-Trong shadow mode, advice có thể đánh giá điều kiện hoặc tính toán quyết định dự kiến mà không chặn lời gọi, không retry, không sửa tham số/return value, không tạo side effect nghiệp vụ và không thay thế exception. Ví dụ một policy guard có thể ghi số sự kiện “would deny”, nhưng vẫn để logic hiện hữu quyết định.
+In shadow mode, advice can evaluate conditions or compute intended decisions without blocking calls, retrying, mutating parameters/return values, creating business side effects, or replacing exceptions. For example, a policy guard can count "would deny" events while letting existing logic decide.
 
-Kiểm tra trong shadow:
+Verify during shadow:
 
-- Số lần match theo join point kind và chữ ký; so sánh với số invocation nghiệp vụ.
-- Chênh lệch kết quả dự kiến giữa chính sách mới và hành vi thực tế; lưu **thống kê tổng hợp**, tránh dữ liệu nhạy cảm.
-- Overhead do match, capture arguments, instrumentation, log và exporter gây ra.
-- Có phát sinh recursion, advice lặp, thay đổi thứ tự hoặc context propagation lỗi không.
-- Exception path có giữ nguyên stack, type và thứ tự cleanup như trước không.
+- Match counts by join point kind and signature, compared against business invocation counts.
+- Decision divergence between the new policy and live behavior; log **aggregate stats**, avoiding sensitive data.
+- Overhead from matching, argument capture, instrumentation, logging, and exporters.
+- Any recursion, repeated advice firing, ordering shifts, or broken context propagation.
+- Whether exception paths preserve stack traces, types, and cleanup ordering.
 
-Shadow **vẫn có thể gây hại** nếu advice tự gửi network request, tạo object lớn, gọi `toString()` trên tham số có side effect, hoặc gây quá tải hệ thống log. “Không sửa business result” không có nghĩa “không có rủi ro”.
+Shadow mode **can still cause harm** if advice sends network requests, allocates large objects, calls side-effecting `toString()` on arguments, or overwhelms logging pipelines. "Does not alter business results" does not mean "zero risk."
 
-### 4.3. CANARY — kích hoạt trên nhóm xác định
+### 4.3. CANARY — Activating for a Defined Cohort
 
-Chọn một phân vùng ổn định, chẳng hạn nhóm máy/instance, tenant thử nghiệm hoặc tập request được ánh xạ nhất quán. Nếu AOP được weave vào artifact, phát hành **canary artifact** cho một số instance; nếu advice hỗ trợ feature flag runtime, có thể bật logic cho nhóm được phê duyệt.
+Select a stable partition, such as specific hosts/instances, test tenants, or consistently mapped requests. If AOP is woven into artifacts, deploy the **canary artifact** to a subset of instances; if advice supports runtime feature flags, enable logic for the approved cohort.
 
-Các lưu ý:
+Notes:
 
-- Cùng một tác vụ liên quan nhiều request hoặc nhiều service nên có **quy tắc phân nhóm nhất quán**; nếu bật ngẫu nhiên lại ở từng join point, workflow có thể nửa bật nửa tắt.
-- Căn cứ tỷ lệ trên **đơn vị nghiệp vụ phù hợp** (ví dụ tenant hoặc session), không chỉ số lượng request.
-- Nếu nhóm canary khác về tải, tính năng hoặc vùng mạng so với control group, không suy ra chênh lệch do aspect mà chưa kiểm soát khác biệt đó.
-- Khởi động ở phạm vi có rủi ro được chấp nhận và mở rộng theo kế hoạch phê duyệt. Các tỷ lệ như 1% → 5% → 25% → 100% chỉ là **ví dụ**, không phải ngưỡng mặc định an toàn cho mọi hệ thống.
+- Multi-request or multi-service workflows should use **consistent cohort assignment**; re-rolling randomness at each join point leaves workflows half-enabled, half-disabled.
+- Base percentages on an **appropriate business unit** (e.g., tenant or session), not solely raw request counts.
+- If the canary cohort differs from the control group in load, features, or network zone, do not attribute differences to the aspect without controlling for those variables.
+- Start at an acceptable risk slice and expand per approved plan. Numbers like 1% → 5% → 25% → 100% are **examples**, not universally safe defaults.
 
-### 4.4. EXPAND — tăng dần sau khi vượt tiêu chí
+### 4.4. EXPAND — Stepping Up After Passing Criteria
 
-Tại mỗi nấc, đợi đủ lưu lượng và khoảng quan sát để số liệu có ý nghĩa; không nhất thiết dùng một thời lượng cố định. So với baseline và control group trên cùng khoảng thời gian, xét cả giai đoạn cao tải, lỗi dependency và đường exception quan trọng.
+At each step, wait for sufficient traffic and observation duration for statistically meaningful data—not necessarily a fixed wall-clock timer. Compare against baselines and control groups over identical time windows, covering peak loads, dependency faults, and key exception paths.
 
-Các điều kiện “go/no-go” cần được định nghĩa **trước** rollout: ngưỡng tăng latency, error, side effect, tài nguyên, queue depth, số lần advice/proceed và cảnh báo bảo mật. Nếu thiếu dữ liệu hoặc số mẫu chưa đủ, giữ nguyên nấc (**HOLD**) thay vì coi “chưa có lỗi” là bằng chứng thành công.
+Define "go/no-go" thresholds **before** rollout: budgets for latency, errors, side effects, resources, queue depth, advice/`proceed` counts, and security alerts. When data is missing or sample sizes are insufficient, **HOLD** rather than treating "no errors yet" as proof of success.
 
-### 4.5. FULL — hoàn thành nhưng vẫn có cơ chế dừng
+### 4.5. FULL — Complete Yet Still Stoppable
 
-Khi rollout full, ghi lại phạm vi pointcut, version của advice, artifact hash, classloader/agent config, trạng thái flag và ngày giờ chuyển trạng thái. Duy trì giám sát sau triển khai để phát hiện trường hợp lưu lượng thấp, theo chu kỳ hoặc theo lô không xuất hiện trong canary.
+Upon full rollout, record pointcut scope, advice version, artifact hash, classloader/agent config, flag state, and transition timestamps. Keep post-rollout monitoring active to catch low-traffic, periodic, or batch workloads absent during canary.
 
-## 5. Thiết kế feature flag đúng với AOP
+## 5. Designing Feature Flags Properly for AOP
 
-Một advice có thể sử dụng **một snapshot cấu hình bất biến cho mỗi invocation**:
+An advice can capture an **immutable configuration snapshot per invocation**:
 
 ```text
 join point entered
-  -> capture rollout version/mode một lần
+  -> capture rollout version/mode once
   -> determine target cohort
-  -> OFF? proceed bình thường
-  -> SHADOW? observe rồi proceed
-  -> ON? áp dụng advice theo hợp đồng rồi proceed/return/throw
+  -> OFF? proceed normally
+  -> SHADOW? observe then proceed
+  -> ON? apply advice per contract then proceed/return/throw
 ```
 
-Các quy tắc quan trọng:
+Key rules:
 
-1. **Tính nhất quán theo invocation:** nếu mode thay đổi ngay giữa một `around`, nên dùng snapshot đã đọc lúc vào để việc cleanup và xử lý kết quả không bị nửa logic cũ, nửa logic mới.
-2. **Tính nhất quán theo workflow:** một thao tác nhiều bước có thể cần cohort quyết định từ đầu và được truyền qua các lời gọi sau, không tính ngẫu nhiên lại.
-3. **Chính sách lỗi cấu hình:** nếu hệ thống flags không truy cập được, fallback phải dựa trên yêu cầu nghiệp vụ/bảo mật. Quan sát metrics có thể chấp nhận OFF; authorization bắt buộc thường phải giữ chính sách bảo vệ, không tự động bỏ qua.
-4. **Tránh gọi dịch vụ cấu hình trên từng join point:** dùng cache/snapshot theo phiên bản và cơ chế cập nhật không gây vòng advice trên đường truy xuất cấu hình.
-5. **Giảm side effect trong SHADOW:** không nhân bản ghi dữ liệu, giao dịch, email, request thanh toán hay lệnh `proceed()`; so sánh quyết định bằng hàm thuần hoặc bản sao trạng thái an toàn.
-6. **Tách flag của chức năng với kill switch:** flag rollout tăng/giảm cohort; kill switch nhằm vô hiệu hóa nhanh hành vi không bắt buộc khi vượt ngưỡng, với người chịu trách nhiệm và quyền truy cập rõ ràng.
+1. **Per-invocation consistency:** if mode changes mid-`around`, use the snapshot read at entry so cleanup and result handling do not mix old and new logic.
+2. **Per-workflow consistency:** a multi-step operation may need the cohort decided up front and propagated to downstream calls instead of re-randomizing.
+3. **Config failure policy:** if the flag service is unreachable, fallback must reflect business/security requirements. Observability metrics may accept OFF; mandatory authorization must retain protective enforcement rather than bypassing automatically.
+4. **Never call config services on every join point:** use versioned caches/snapshots and update paths that cannot trigger recursive advice.
+5. **Minimize side effects in SHADOW:** never duplicate DB writes, transactions, emails, payment requests, or `proceed()` calls; compute comparisons via pure functions or safe state copies.
+6. **Separate rollout flags from kill switches:** rollout flags adjust cohorts; kill switches rapidly disable non-mandatory behavior on threshold breaches, with explicit ownership and access controls.
 
-Bật/tắt flag từ xa chỉ có ý nghĩa nếu **mọi tiến trình liên quan đều thực sự đọc được thay đổi**. Cần đo thời gian truyền cấu hình, trạng thái hiện tại của từng instance, khả năng tiến trình mất kết nối tiếp tục dùng bản cũ, và cách xử lý invocation đang chạy khi flag chuyển OFF.
+Remote flag toggles only matter if **every relevant process actually receives the update**. Measure config propagation latency, per-instance effective state, behavior when disconnected instances keep stale configs, and how in-flight invocations behave when a flag flips OFF.
 
-## 6. Ví dụ Java 17 chạy độc lập: OFF → SHADOW → ON → ROLLBACK
+## 6. Standalone Java 17 Example: OFF → SHADOW → ON → ROLLBACK
 
-Ví dụ sau dùng **JDK dynamic proxy** để minh họa một interceptor đóng vai trò advice có chế độ runtime. Đây là mô hình AOP qua delegation proxy, **không phải chương trình weaving** và không yêu cầu thư viện ngoài JDK. Tất cả trạng thái lưu trong một tiến trình để output có thể kiểm chứng.
+This example uses a **JDK dynamic proxy** to illustrate an interceptor acting as runtime-mode-controlled advice. It models delegation-proxy AOP, **not bytecode weaving**, and needs no libraries outside the JDK. All state stays inside one process so output is deterministic.
 
-Tạo file **`AopRolloutDemo.java`**:
+Create **`AopRolloutDemo.java`**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -192,12 +192,12 @@ public final class AopRolloutDemo {
             PaymentService.class.getClassLoader(),
             new Class<?>[] { PaymentService.class },
             (ignoredProxy, method, methodArgs) -> {
-                // Pointcut minh họa: chỉ các lời gọi pay đi qua proxy.
+                // Illustrative pointcut: only pay calls through the proxy.
                 if (!method.getName().equals("pay")) {
                     return invokeTarget(target, method, methodArgs);
                 }
 
-                // Một snapshot trên mỗi invocation.
+                // Single snapshot per invocation.
                 Mode snapshot = MODE.get();
                 if (snapshot != Mode.OFF) {
                     System.out.println(
@@ -221,7 +221,7 @@ public final class AopRolloutDemo {
         System.out.println("phase ON");
         proxy.pay("P3");
 
-        MODE.set(Mode.OFF); // Kill switch minh họa.
+        MODE.set(Mode.OFF); // Illustrative kill switch.
         System.out.println("phase ROLLBACK");
         proxy.pay("P4");
         proxy.health();
@@ -229,14 +229,14 @@ public final class AopRolloutDemo {
 }
 ```
 
-Biên dịch/chạy:
+Compile and run:
 
 ```bash
 javac AopRolloutDemo.java
 java AopRolloutDemo
 ```
 
-**Standard output chính xác:**
+**Exact standard output:**
 
 ```text
 phase OFF
@@ -253,42 +253,42 @@ target pay P4
 target health
 ```
 
-Diễn giải:
+Interpretation:
 
-- Với **OFF**, gọi `pay` vẫn đi qua proxy/interceptor nhưng không in phần quan sát/advice; target luôn được gọi đúng một lần.
-- Với **SHADOW**, có marker quan sát và target chạy bình thường; không thay đổi hành vi nghiệp vụ.
-- Với **ON**, chạy thêm phần advice minh họa rồi gọi target đúng một lần.
-- Sau khi chuyển về **OFF**, lời gọi tiếp theo không còn chạy phần logic advice; proxy vẫn tồn tại.
-- Method `health()` không khớp pointcut minh họa và được ủy quyền thẳng tới target.
+- In **OFF**, calling `pay` still passes through the proxy/interceptor without printing observation/advice lines; the target always runs once.
+- In **SHADOW**, an observation marker prints and the target runs normally without altering business behavior.
+- In **ON**, the illustrative advice runs before invoking the target once.
+- After reverting to **OFF**, subsequent calls skip advice logic while the proxy remains in place.
+- `health()` does not match the illustrative pointcut and delegates straight to the target.
 
-Đây là **ví dụ kiểm thử điều khiển**, không đại diện cho một hệ thống config phân tán hay code bảo mật production. Trong thực tế, không đưa ID nhạy cảm vào log; dùng histogram/counter với nhãn cardinality thấp và correlation ID bảo vệ phù hợp. `AtomicReference` ở đây chỉ quản lý snapshot của **một JVM**. Nó không tự đồng bộ cờ giữa instance, không loại bỏ weaving và không chặn các caller đang giữ tham chiếu target gốc.
+This is a **controlled demonstration**, not a distributed config system or production security code. In production, never log sensitive IDs; use low-cardinality labels on histograms/counters and protected correlation IDs. `AtomicReference` here manages a snapshot for **a single JVM**—it does not sync flags across instances, strip weaving, or intercept callers holding raw target references.
 
-Một phiên bản production của `around` còn phải giữ nguyên exception, return value và số lần `proceed()` theo hợp đồng, đồng thời đặt ghi nhận thời gian/cleanup trong `finally` khi cần. Tắt một flag không cho phép bỏ qua advice bảo vệ bắt buộc.
+A production `around` implementation must also preserve exceptions, return values, and `proceed()` counts per contract, placing timing/cleanup in `finally` where needed. Toggling a flag must never disable mandatory protective advice.
 
-## 7. Giám sát: quan sát cả advice lẫn kết quả nghiệp vụ
+## 7. Monitoring: Track Both Advice and Business Outcomes
 
-Chỉ theo dõi số log của advice là không đủ. Ít nhất cần bốn lớp đo lường:
+Counting advice logs alone is insufficient. Measure across at least four layers:
 
-| Lớp | Metric/sự kiện | Câu hỏi trả lời |
+| Layer | Metrics/events | Question answered |
 | --- | --- | --- |
-| **Rollout/config** | `aspect_version`, `rollout_mode`, config revision, số instance theo cohort | Có bao nhiêu process thực sự nhận cấu hình mới? |
-| **AOP engine** | Số join point match, advice enter/exit, exceptions, `proceed()` count, depth | Advice được chọn đúng nơi, đúng lần và đúng thứ tự chưa? |
-| **Hiệu năng** | p50/p95/p99 latency, CPU, allocations, GC, queue, I/O, exporter backlog | Weaving và advice làm hệ thống chậm hoặc quá tải không? |
-| **Nghiệp vụ và an toàn** | Tỉ lệ lỗi, timeout, từ chối hợp lệ, kết quả giao dịch, duplicate side effects | Có thay đổi quyết định hoặc tính đúng đắn không? |
+| **Rollout/config** | `aspect_version`, `rollout_mode`, config revision, instance counts per cohort | How many processes actually received the new config? |
+| **AOP engine** | Matched join points, advice enter/exit, exceptions, `proceed()` counts, depth | Is advice hitting the right places, counts, and order? |
+| **Performance** | p50/p95/p99 latency, CPU, allocations, GC, queues, I/O, exporter backlog | Are weaving and advice slowing or overloading the system? |
+| **Business and safety** | Error rates, timeouts, valid denials, transaction outcomes, duplicate side effects | Did decisions or correctness shift? |
 
-Dữ liệu nên chia theo **phiên bản artifact**, **cohort**, **vùng triển khai**, **aspect/pointcut ID**, **nhóm join point**, **mode**, nhưng hạn chế gắn nhãn số lượng lớn như user ID, email, payment ID hoặc stack trace vào metric. Những thông tin chi tiết có thể nằm trong trace/log có phân quyền và retention thích hợp.
+Break down metrics by **artifact version**, **cohort**, **deployment region**, **aspect/pointcut ID**, **join point group**, and **mode**, while avoiding high-cardinality labels like user IDs, emails, payment IDs, or stack traces in metrics. Keep detailed records inside access-controlled, retention-bounded traces/logs.
 
-**Đừng lấy số lần advice làm mẫu số cố định bằng request count.** Một request có thể đi qua nhiều join point hoặc nhiều attempt; một `around` có thể gọi `proceed()` nhiều lần; async callback có thể thuộc invocation khác. Nên định nghĩa tỷ lệ riêng:
+**Never assume advice count equals request count.** One request can hit multiple join points or retries; an `around` advice can invoke `proceed()` multiple times; async callbacks can belong to separate invocations. Define explicit ratios:
 
-- `advice_invocations / eligible_join_point_invocations` để ước lượng coverage.
-- `business_errors / business_attempts` để theo dõi tỷ lệ lỗi nghiệp vụ.
-- `duplicated_side_effects / confirmed_business_operations` khi có dữ liệu xác nhận.
-- Overhead tương đối từ canary so với control group, với workload tương đồng.
-- `config_applied_instances / expected_instances` để theo dõi mức lan truyền flag.
+- `advice_invocations / eligible_join_point_invocations` to estimate coverage.
+- `business_errors / business_attempts` to track business failure rates.
+- `duplicated_side_effects / confirmed_business_operations` where confirmation data exists.
+- Relative overhead of canary vs. control under comparable workloads.
+- `config_applied_instances / expected_instances` to track flag propagation.
 
-Các phép đo ở trên là **công thức ý nghĩa**, không phải quy tắc xác định mẫu số cho mọi hệ thống. Khi lọc nhóm canary, phải dùng cùng cửa sổ thời gian, đơn vị đo và các điều kiện loại trừ trên hai nhóm so sánh.
+These metrics are **meaningful formulas**, not rigid universal denominators. When filtering canary cohorts, use identical time windows, units, and exclusion filters across both groups.
 
-### 7.1. Trace mẫu
+### 7.1. Sample Trace
 
 ```text
 seq=01 req=R8 inv=I1 app=v17 cohort=canary mode=SHADOW advice=AuditCheck phase=enter
@@ -296,48 +296,48 @@ seq=02 req=R8 inv=I1 app=v17 cohort=canary mode=SHADOW advice=AuditCheck phase=d
 seq=03 req=R8 inv=I1 app=v17 cohort=canary mode=SHADOW advice=AuditCheck phase=exit outcome=success
 ```
 
-Đây là **định dạng log minh họa**, không phải output của chương trình Java. Nó cho phép so sánh cùng một `invocationId` qua nhiều pha và xác định mode tại thời điểm bắt đầu. Trong log thật, không ghi dữ liệu người dùng nhạy cảm ở trường `decision` hay `args`; gộp theo loại quyết định, lưu tham chiếu truy vết với cơ chế bảo vệ phù hợp.
+This is an **illustrative log format**, not output from the Java demo. It lets you correlate one `invocationId` across phases and inspect the active mode at entry. In production logs, omit sensitive user data from `decision` or `args`; aggregate by decision category and store trace references under proper access controls.
 
-### 7.2. Cảnh báo và tiêu chí dừng
+### 7.2. Alerts and Stop Criteria
 
-Định nghĩa sẵn **ngưỡng cảnh báo và điều kiện rollback** từ mức chịu đựng lỗi và baseline cụ thể, chẳng hạn:
+Predefine **alert thresholds and rollback triggers** from error budgets and concrete baselines—for example:
 
-- Lỗi/timeout, p99 latency hoặc CPU tăng vượt ngân sách đã phê duyệt trong một khoảng đủ mẫu.
-- Phát hiện side effect trùng, mismatch quyền truy cập, vi phạm invariant, advice gọi `proceed()` sai số lần, hoặc vòng recursion.
-- Mất sự kiện audit bắt buộc hay xuất hiện dữ liệu nhạy cảm trong log.
-- Weaving có dấu hiệu không nhất quán: một số instance thiếu aspect, khác checksum artifact, agent không bật, hoặc config lag lâu hơn giới hạn.
-- Không đủ số liệu xác thực canary do telemetry mất dữ liệu.
+- Error/timeout rates, p99 latency, or CPU exceeding approved budgets over a sufficient sample window.
+- Detected duplicate side effects, access-control mismatches, invariant violations, wrong `proceed()` counts, or recursion loops.
+- Missing mandatory audit events or sensitive data appearing in logs.
+- Inconsistent weaving signals: some instances missing aspects, mismatched artifact checksums, disabled agents, or config lag exceeding limits.
+- Insufficient canary validation data due to dropped telemetry.
 
-Với vi phạm bảo mật hoặc dữ liệu, **có thể cần dừng ngay** theo quy tắc nghiêm ngặt hơn ngưỡng thống kê hiệu năng. Quyền gọi kill switch và trách nhiệm xử lý incident phải được xác định trước; không buộc người vận hành tự suy đoán lúc sự cố xảy ra.
+For security or data-integrity violations, **immediate stop rules** may be stricter than statistical performance thresholds. Define kill-switch authority and incident ownership beforehand; never leave operators guessing during an outage.
 
-## 8. Giám sát và điều khiển trong hệ thống nhiều thread
+## 8. Monitoring and Control in Multithreaded Systems
 
-Với Java concurrent/async code, lời gọi advice trên thread khác có thể được tính vào cùng một nghiệp vụ nhưng xảy ra sau khi mode được chuyển. Vì vậy:
+In concurrent/async Java code, advice invoked on another thread may belong to the same business operation yet execute after a mode transition. Therefore:
 
-- Truyền `requestId`, `rollout cohort` và cấu hình snapshot qua các ranh giới async khi contract yêu cầu một workflow dùng một chế độ thống nhất.
-- Không giả định `ThreadLocal` được tự động sao chép sang thread của executor khác. Nếu dùng `ThreadLocal` để chống reentrancy, dọn trong `finally`.
-- Đảm bảo telemetry vẫn ghi khi advice ném exception hoặc code bị hủy sớm.
-- Phân biệt thời điểm **cập nhật flag**, **tiếp nhận invocation mới**, và **kết thúc các invocation đang chạy**.
-- Đo số workflow đang ở mode cũ trước khi tiến hành bước phụ thuộc vào việc toàn bộ hệ thống đã chuyển sang mode mới.
+- Propagate `requestId`, `rollout cohort`, and config snapshots across async boundaries when contracts require one consistent mode per workflow.
+- Never assume `ThreadLocal` copies automatically to executor threads. If using `ThreadLocal` for reentrancy guards, clean up in `finally`.
+- Ensure telemetry still flushes if advice throws an exception or tasks cancel early.
+- Distinguish **flag update time**, **new invocation start time**, and **in-flight invocation completion time**.
+- Measure workflows still running on the old mode before taking actions that assume the whole fleet has switched.
 
-Ngay cả khi một flag runtime được đồng bộ ngay giữa các JVM, những invocation đã đọc snapshot ON có thể hoàn tất logic advice sau thời điểm operator bấm OFF. Kill switch có thể **ngăn việc bắt đầu tác động mới**, nhưng không tự động đảo ngược side effect đã xảy ra.
+Even when a runtime flag syncs instantly across JVMs, invocations that read an ON snapshot before the toggle can finish advice logic after an operator hits OFF. A kill switch **prevents new activations**, but does not automatically undo already-executed side effects.
 
-## 9. Chiến lược rollback theo cơ chế AOP
+## 9. Rollback Strategies by AOP Mechanism
 
-### 9.1. Runtime flag hoặc proxy/interceptor
+### 9.1. Runtime Flags or Proxy/Interceptor
 
-Nếu điểm chặn còn hoạt động và logic advice tự kiểm tra flag:
+When interception remains active and advice checks flags:
 
-1. Chuyển mode về cấu hình an toàn đã định trước, thường là OFF cho instrumentation không thiết yếu, hoặc chính sách bảo vệ cũ/được phê duyệt đối với security advice.
-2. Kiểm tra số instance nhận được config revision mới; yêu cầu xác nhận từ hệ thống config/telemetry.
-3. Theo dõi sự suy giảm của số invocation chạy nhánh ON và chờ các workflow đang chạy hoàn tất nếu business contract đòi hỏi.
-4. Nếu sự cố vẫn tiếp diễn do overhead proxy hoặc weaving, dùng rollback artifact thay vì lặp đi lặp lại thao tác flag.
+1. Switch mode to a predefined safe state—typically OFF for non-essential instrumentation, or the approved prior protective policy for security advice.
+2. Confirm how many instances applied the new config revision; require confirmation from config/telemetry systems.
+3. Monitor ON-branch invocation counts dropping and allow in-flight workflows to complete where business contracts require.
+4. If failures persist due to proxy or weaving overhead, roll back the artifact instead of repeatedly toggling flags.
 
-**Giới hạn:** OFF trong advice không loại bỏ hoàn toàn interceptor, các điểm đã weave hoặc chi phí đi vào advice; nếu lỗi nằm ở class verification, initialization, classloader hay bytecode dệt, runtime flag có thể không cứu được.
+**Limitation:** OFF inside advice does not remove interceptors, woven hooks, or advice-entry cost; if faults lie in class verification, initialization, classloaders, or woven bytecode, runtime flags cannot fix them.
 
-### 9.2. Compile-time và post-compile weaving
+### 9.2. Compile-Time and Post-Compile Weaving
 
-Rollback thường là **phát hành lại artifact đã xác thực trước đó**:
+Rollback normally means **redeploying the previously verified artifact**:
 
 ```text
 known-good artifact A  -- rollout -->  woven artifact B
@@ -350,112 +350,112 @@ known-good artifact A  -- rollout -->  woven artifact B
                          + verify business invariants
 ```
 
-Giữ file JAR/class artifact theo hash và dependency lock, không chỉ source tag. Đặc biệt tránh dựng lại “bản cũ” bằng một toolchain khác mà chưa kiểm chứng: bytecode, dependency hoặc kết quả weaving có thể khác. Khi rollback trong hệ thống phân tán, các instance B có thể còn xử lý tác vụ trong lúc A được triển khai lại; contract dữ liệu và giao thức phải tương thích trong cửa sổ chuyển đổi.
+Pin JAR/class artifacts by hash and dependency lock, not source tags alone. Especially avoid rebuilding the "old version" with a different unverified toolchain: bytecode, dependencies, or weaving results may differ. During distributed rollbacks, B instances may still process tasks while A redeploys; data contracts and protocols must stay compatible during the transition window.
 
-Nếu deployment có database migration hay external side effects, rollback code **không tự hoàn tác** thay đổi schema, trạng thái transaction hoặc thông điệp đã gửi. Chuẩn bị migration theo hướng tương thích tiến/lùi và quy trình bù trừ khi nghiệp vụ cho phép; không suy luận rollback bytecode đồng nghĩa rollback dữ liệu.
+If a deployment includes database migrations or external side effects, rolling back code **does not auto-revert** schema changes, transaction states, or emitted messages. Design forward/backward-compatible migrations and compensation procedures where permitted; never equate bytecode rollback with data rollback.
 
-### 9.3. Load-time weaving
+### 9.3. Load-Time Weaving
 
-Với LTW bằng Java agent, rollback có thể đòi hỏi:
+With LTW via Java agents, rollback may require:
 
-- Sửa startup flags để dùng lại bộ agent/aspect/config đã biết tốt hoặc chạy không agent nếu kiến trúc cho phép.
-- Khởi động tiến trình mới từ artifact/config đã được xác nhận.
-- Drain traffic khỏi các tiến trình cũ và thay thế chúng; **lớp đã load thường không tự mất weaving khi chỉ xóa agent flag ở hệ thống cấu hình**.
-- Xác nhận agent, classloader, `META-INF/aop.xml`, include/exclude pattern và class version được áp dụng đúng tại thời điểm load.
+- Updating startup flags to revert to a known-good agent/aspect/config bundle, or launching without the agent if architecture allows.
+- Starting fresh processes from verified artifacts and configurations.
+- Draining traffic off old processes and replacing them; **already-loaded classes do not automatically unweave just because agent config changed**.
+- Verifying agent, classloaders, `META-INF/aop.xml`, include/exclude patterns, and class versions apply cleanly at load time.
 
-Một số nền tảng có khả năng retransformation/redefinition nhưng giới hạn riêng; **không mặc định** có thể unweave mọi lớp đang chạy. Nên thiết kế rollback LTW theo nguyên tắc thay tiến trình/lớp từ trạng thái sạch, trừ khi công cụ có cam kết cụ thể đã được thử nghiệm.
+Some platforms support retransformation/redefinition with strict constraints; **never assume** arbitrary running classes can be unwoven live. Plan LTW rollbacks around replacing processes/classes from a clean state unless your exact tool guarantees tested live unweaving.
 
-### 9.4. Quay lui theo nhóm máy hoặc phân vùng
+### 9.4. Rolling Back by Machine Group or Partition
 
-Dùng rolling/canary rollback khi rủi ro đã được cô lập; chuyển toàn bộ hệ thống về known-good version khi phát hiện lỗi nghiêm trọng ảnh hưởng dữ liệu hoặc bảo mật. Ưu tiên cách ly các instance lỗi, giữ đủ năng lực tải trên nhóm còn lại, không để canary “đã tắt” nhưng vẫn nhận traffic từ một scheduler hoặc hàng đợi chưa được drain.
+Use rolling/canary rollback when risk is isolated; revert the entire fleet to the known-good version upon severe bugs affecting data integrity or security. Isolate failing instances while preserving capacity on healthy nodes, and ensure a "disabled" canary no longer pulls work from undrained schedulers or queues.
 
-## 10. Runbook khi có sự cố AOP
+## 10. Incident Runbook for AOP Issues
 
-Một runbook tối thiểu nên có các bước tác nghiệp cụ thể và điều kiện ra quyết định.
+A minimal runbook needs concrete operational steps and decision gates.
 
-| Bước | Hành động | Bằng chứng cần lưu |
+| Step | Action | Evidence to capture |
 | --- | --- | --- |
-| 1. Nhận diện | Xác nhận symptom, giai đoạn rollout, version, cohort và phạm vi ảnh hưởng | Dashboard snapshot, error examples, timestamp |
-| 2. Khoanh vùng | So với control/previous version; đối chiếu pointcut và method chịu tác động | Trace đã ẩn dữ liệu nhạy cảm, match summary |
-| 3. Quyết định | HOLD, tắt advice runtime, giảm cohort, hoặc rollback artifact/agent | Tiêu chí dừng đã định, người quyết định |
-| 4. Thực thi | Áp dụng kill switch hoặc redeploy known-good; giữ đường config/ops khả dụng | Change ID, checksum, config revision |
-| 5. Xác nhận | Kiểm tra instance đã cập nhật, telemetry và invariant nghiệp vụ | Phần trăm rollout thực, kết quả smoke test |
-| 6. Khôi phục | Xử lý giao dịch lỗi/duplicate side effect nếu có; theo dõi dài hơn | Danh sách vụ việc, đối soát và tác vụ bù |
-| 7. Rút kinh nghiệm | Cập nhật pointcut test, threshold, detection và playbook | Regression test, kế hoạch rollout mới |
+| 1. Identify | Confirm symptom, rollout stage, version, cohort, and blast radius | Dashboard snapshot, sample errors, timestamps |
+| 2. Isolate | Compare against control/previous version; check pointcuts and affected methods | Redacted traces, match summary |
+| 3. Decide | HOLD, disable runtime advice, shrink cohort, or roll back artifact/agent | Predefined stop criteria, decision owner |
+| 4. Execute | Trigger kill switch or redeploy known-good; keep config/ops paths available | Change ID, checksums, config revision |
+| 5. Verify | Check updated instance counts, telemetry, and business invariants | Actual rollout percentage, smoke test results |
+| 6. Recover | Remediate failed transactions/duplicate side effects if any; extend monitoring | Incident list, reconciliation, compensation tasks |
+| 7. Postmortem | Update pointcut tests, thresholds, detection, and playbook | Regression tests, revised rollout plan |
 
-Runbook cần trả lời cả câu hỏi **“Ai có quyền rollback?”**, **“Tắt tại đâu?”**, **“Làm sao biết đã tắt ở mọi nơi?”** và **“Các tác vụ đang chạy được xử lý thế nào?”**. Chỉ viết “tắt flag khi lỗi” không đủ khi một số lớp đã được weave, một số instance chưa nhận config hoặc security guard không được phép fail-open.
+Runbooks must answer **"Who is authorized to roll back?"**, **"Where is it disabled?"**, **"How do we verify it disabled everywhere?"**, and **"How are in-flight tasks handled?"** Writing "turn off the flag on error" is inadequate when classes are already woven, some instances missed config updates, or security guards cannot fail open.
 
-## 11. Kiểm thử bắt buộc trước khi phát hành
+## 11. Mandatory Pre-Release Testing
 
-### 11.1. Kiểm thử đúng phạm vi pointcut
+### 11.1. Testing Exact Pointcut Scope
 
-- **Positive:** phương thức cần advice nhận đúng advice, đúng số lần, đúng kiểu join point.
-- **Negative:** phương thức không thuộc phạm vi không có side effect từ advice.
-- **Boundary:** overload, generic bridge method, interface/implementation, self-invocation, method modifiers và classloader khi cơ chế AOP liên quan.
-- **Recursion:** helper được advice gọi không tạo vòng lặp advice vô hạn; các trường hợp `proceed()` nhiều lần phải có contract và idempotency rõ.
-- **Ordering:** trước/sau với nhiều `around` và `before`/`after` theo precedence cụ thể; kiểm tra cả đường exception.
+- **Positive:** target methods receive exact expected advice, count, and join point kind.
+- **Negative:** out-of-scope methods incur zero advice side effects.
+- **Boundary:** overloads, generic bridge methods, interfaces/implementations, self-invocation, method modifiers, and classloaders where applicable.
+- **Recursion:** helpers called by advice never trigger infinite advice loops; repeated `proceed()` cases have explicit contracts and idempotency.
+- **Ordering:** precedence across multiple `around` and `before`/`after` advice, including exception paths.
 
-### 11.2. Kiểm thử chức năng các mode
+### 11.2. Testing Functional Modes
 
-Test một invocation đại diện trong `OFF`, `SHADOW`, `ON` và sau rollback, so:
+Test a representative invocation in `OFF`, `SHADOW`, `ON`, and post-rollback, checking:
 
-- Số lần target được gọi, return value và loại exception.
-- Side effect thực tế trong từng mode.
-- Việc shadow có giữ nguyên quyết định nghiệp vụ.
-- Thời điểm chuyển flag và hành vi của invocation đã bắt đầu.
-- Log/metric có đúng version, mode, cohort, advice ID.
+- Target invocation counts, return values, and exception types.
+- Actual side effects in each mode.
+- That shadow mode preserves identical business decisions.
+- Flag-flip timing and behavior of already-started invocations.
+- Accurate version, mode, cohort, and advice IDs in logs/metrics.
 
-Không viết test “OFF không có advice” bằng cách chỉ kiểm tra **không xuất hiện log**; cần quan sát được cả việc đường nghiệp vụ diễn ra đúng và các thao tác có side effect không được thực thi.
+Never test "OFF has no advice" solely by checking **for absent logs**; verify both that the business path succeeds cleanly and that advice side effects do not execute.
 
-### 11.3. Kiểm thử vận hành
+### 11.3. Operational Testing
 
-- Triển khai canary nhỏ rồi quay lui trên môi trường tương đương production.
-- Ngắt tạm dịch vụ cấp flag để kiểm tra fallback đã định.
-- Tạo concurrency/async load để kiểm tra context, overhead, queue, latency, CPU và GC.
-- Nếu CTW/PCW: xác nhận JAR/bytecode artifact đúng version; test chính artifact sẽ phát hành.
-- Nếu LTW: test command line/agent/classloader y như khi deploy; reboot/restart để xác nhận điểm weave xuất hiện đúng.
-- Đối với transaction/security advice: mô phỏng exception giữa chuỗi, dependency timeout và partial completion; kiểm tra không làm mất audit/quyền hoặc nhân bản side effect.
+- Run a small canary deploy followed by rollback in a production-like environment.
+- Temporarily sever the flag service to test defined fallback behavior.
+- Generate concurrent/async load to test context propagation, overhead, queues, latency, CPU, and GC.
+- For CTW/PCW: verify JAR/bytecode artifact versions; test the exact artifact scheduled for release.
+- For LTW: test the exact launch command/agent/classloaders used in deployment; restart processes to verify weave points initialize properly.
+- For transaction/security advice: simulate mid-chain exceptions, dependency timeouts, and partial completion; verify audits/access checks are never dropped and side effects never duplicate.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-1. **Bật trên 100% instance ngay sau unit test.** Unit test hiếm khi phản ánh số join point thực tế, contention và chi phí exporter dưới tải.
-2. **Cho rằng flag OFF tháo bỏ weaving.** Nó chỉ bỏ hành vi có nhánh được kiểm tra; bytecode và interception boundary vẫn có thể tồn tại.
-3. **Tính rollout 5% trên mỗi invocation độc lập.** Một workflow nhiều bước có thể chạy hai mode khác nhau, gây trạng thái không nhất quán.
-4. **Chỉ nhìn metric của aspect.** Advice vẫn in log đúng nhưng có thể nhân đôi giao dịch, thay đổi exception hoặc tăng latency nghiệp vụ.
-5. **Dùng user ID làm nhãn metric.** Cardinality cao và nguy cơ lộ dữ liệu; phân nhóm theo cohort và type, giữ định danh chi tiết trong trace có bảo vệ.
-6. **Dùng shadow nhưng vẫn gọi `proceed()` hai lần để so sánh.** Có thể nhân đôi cập nhật dữ liệu; shadow phải tính toán không tạo side effect nghiệp vụ.
-7. **Rollback code mà quên dữ liệu.** Side effect đã thực hiện, tin nhắn đã gửi và migration không tự đảo ngược.
-8. **Không kiểm tra lớp đã load trong LTW.** Đổi file cấu hình không có nghĩa class hiện tại được unweave.
-9. **Fail-open với authorization để giảm lỗi.** Phải tuân thủ chính sách an toàn đã định; việc rollback không được làm mất kiểm soát bắt buộc.
-10. **Không truyền version/mode vào telemetry.** Không thể phân biệt cohort, instance hoặc advice cũ/mới khi xem trace.
-11. **Lấy thiếu lỗi trong vài phút làm bằng chứng thành công.** Cần đủ mẫu và bao phủ các nhánh nghiệp vụ có ý nghĩa.
-12. **Cho rằng mọi proxy đều giống nhau.** Giới hạn của delegation proxy, subclass interception và bytecode weaving khác nhau, nên thủ tục rollback cũng khác.
+1. **Enabling on 100% of instances straight after unit tests.** Unit tests rarely reflect production join point counts, contention, or exporter load.
+2. **Assuming OFF flags remove weaving.** They only skip conditional advice bodies; bytecode and interception boundaries may remain.
+3. **Evaluating a 5% rollout independently per invocation.** Multi-step workflows can run under mixed modes, causing inconsistent state.
+4. **Watching only aspect metrics.** Advice logs may look normal while duplicating transactions, altering exceptions, or adding business latency.
+5. **Using user IDs as metric labels.** Explodes cardinality and risks data leaks; group by cohort and type, keeping fine-grained IDs in protected traces.
+6. **Running `proceed()` twice in shadow mode to compare.** Can double data mutations; shadow checks must compute without business side effects.
+7. **Rolling back code while forgetting data.** Committed side effects, sent messages, and migrations do not auto-revert.
+8. **Ignoring already-loaded classes in LTW.** Editing config files does not unweave loaded classes.
+9. **Failing open on authorization to cut error counts.** Must obey defined security policies; rollbacks must never bypass mandatory controls.
+10. **Omitting version/mode from telemetry.** Makes it impossible to distinguish cohorts, instances, or old vs. new advice in traces.
+11. **Treating a few error-free minutes as proof of success.** Require adequate sample sizes covering meaningful business branches.
+12. **Assuming all proxies behave identically.** Delegation proxies, subclass interception, and bytecode weaving have different constraints and rollback steps.
 
-## 13. Checklist triển khai và quay lui
+## 13. Rollout and Rollback Checklist
 
-### Trước rollout
+### Before Rollout
 
-- [ ] Xác định rõ pointcut, loại join point, advice type và tập class/method dự kiến bị tác động.
-- [ ] Phân loại advice là quan sát, thay đổi luồng điều khiển, ghi side effect hay bảo vệ bắt buộc.
-- [ ] Khóa artifact version, cấu hình weaving, agent và policy; biết chính xác output production đang chạy.
-- [ ] Thiết lập baseline và control group hợp lý, dashboard theo cohort/version, tiêu chí dừng đã thống nhất.
-- [ ] Đã thử OFF → SHADOW → ON → OFF và smoke test dương/âm, exception, concurrency nếu có.
-- [ ] Đã diễn tập rollback thực tế cho đúng cơ chế: flag, proxy config, CTW/PCW artifact hoặc LTW restart.
-- [ ] Đã xác minh log/metric không tiết lộ dữ liệu nhạy cảm và không tạo recursion.
+- [ ] Defined pointcut, join point kinds, advice types, and expected target classes/methods.
+- [ ] Classified advice as observability, control-flow altering, side-effecting, or mandatory protection.
+- [ ] Locked artifact versions, weaving config, agents, and policies; know exact production outputs.
+- [ ] Established baselines, proper control groups, cohort/version dashboards, and agreed stop criteria.
+- [ ] Tested OFF → SHADOW → ON → OFF plus positive/negative, exception, and concurrency smoke tests where relevant.
+- [ ] Rehearsed real rollback for your exact mechanism: flags, proxy config, CTW/PCW artifacts, or LTW restarts.
+- [ ] Verified logs/metrics never leak sensitive data or cause recursion.
 
-### Trong rollout
+### During Rollout
 
-- [ ] Tăng tỷ lệ theo giai đoạn, cố định cohort cho workflow cần tính nhất quán.
-- [ ] So sánh latency/error/side effects, số match, `proceed()` và mức lan truyền config trên từng nấc.
-- [ ] HOLD khi thiếu telemetry/đủ mẫu hoặc khi vi phạm ngưỡng; không tự mở rộng ngoài tiêu chí.
-- [ ] Có operator/owner trực và đã chuẩn bị sẵn lệnh rollback, artifact known-good.
+- [ ] Ramp percentages in stages with pinned cohorts for workflows needing consistency.
+- [ ] Compare latency/errors/side effects, match counts, `proceed()` counts, and config propagation at every step.
+- [ ] HOLD when telemetry/samples are insufficient or thresholds breach; never advance outside criteria.
+- [ ] Maintain on-call operator/owner coverage with rollback commands and known-good artifacts ready.
 
-### Sau rollback hoặc hoàn tất
+### After Rollback or Completion
 
-- [ ] Xác nhận thực trạng từng instance, JVM/classloader và config revision; không dựa riêng vào “flag đã chuyển”.
-- [ ] Kiểm tra hệ thống quay về chỉ số ổn định và business invariants được bảo toàn.
-- [ ] Đối soát dữ liệu/tác vụ đã ảnh hưởng; xử lý bù trừ nếu nghiệp vụ yêu cầu.
-- [ ] Lưu evidence: trace, log đã ẩn dữ liệu, artifact hash, các bước đã chạy và thời điểm.
-- [ ] Bổ sung regression test và điều chỉnh phạm vi pointcut/giới hạn rollout trước lần bật tiếp theo.
+- [ ] Verify per-instance status, JVM/classloaders, and config revisions; do not rely solely on "flag flipped."
+- [ ] Confirm metrics return to stable baselines and business invariants hold.
+- [ ] Reconcile impacted data/tasks; run compensation if required by business rules.
+- [ ] Archive evidence: redacted traces, logs, artifact hashes, executed steps, and timestamps.
+- [ ] Add regression tests and refine pointcut scope/rollout limits before the next attempt.
 
-**Ghi nhớ:** bật AOP theo giai đoạn là kiểm soát **phạm vi tác động của advice** và **phân bố phiên bản thực tế đang chạy**. Giám sát phải chứng minh nghiệp vụ đúng, còn rollback phải phù hợp với cách aspect được gắn vào luồng thực thi. Một nút OFF chỉ hiệu quả trong phạm vi mà cơ chế AOP và hợp đồng an toàn thực sự cho phép.
+**Remember:** phased AOP rollout means controlling **advice blast radius** and **the distribution of live versions**. Monitoring must prove business correctness, while rollbacks must match how aspects are wired into execution. An OFF switch is effective only within the boundaries permitted by your AOP mechanism and safety contracts.

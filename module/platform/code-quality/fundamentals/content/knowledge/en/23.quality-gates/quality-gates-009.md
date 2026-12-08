@@ -1,81 +1,81 @@
-# Chẩn đoán, xử lý và theo dõi kiểm tra không ổn định
+# Diagnosing, Handling, and Tracking Flaky Checks
 
-Một pipeline có thể chạy cùng một commit ba lần và cho ba kết quả khác nhau: lần đầu test thất bại, lần hai thành công, lần ba lại đỏ ở một test khác. Khi điều đó xảy ra thường xuyên, nhóm mất niềm tin vào cổng chất lượng. Người phát triển bắt đầu chạy lại cho đến khi xanh, reviewer khó biết lỗi mới có thật hay không, còn lỗi sản phẩm có thể bị chìm giữa những cảnh báo nhiễu.
+A pipeline can run the exact same commit three times and yield three different results: the first run fails a test, the second passes, and the third turns red on a different test. When this happens often, the team loses trust in quality gates. Developers start re-running until green, reviewers struggle to tell whether new failures are real, and real product bugs can get buried in noisy warnings.
 
-**Kiểm tra không ổn định (flaky check)** là kiểm tra có kết quả thay đổi giữa những lần chạy trong điều kiện được kỳ vọng là tương đương, dù mã nguồn và đầu vào liên quan không thay đổi. Hiện tượng này có thể xuất phát từ test, build, môi trường chạy hoặc phụ thuộc bên ngoài. Việc một lần chạy lại thành công chưa chứng minh vấn đề đã được giải quyết.
+A **flaky check** is a check whose outcome changes across runs under conditions expected to be equivalent, even though relevant source code and inputs have not changed. This behavior can originate from tests, builds, execution environments, or external dependencies. One successful re-run does not prove the problem is solved.
 
-Bài học thuộc chương **Cổng chất lượng** của **CODE_QUALITY_FUNDAMENTALS**. Theo mục tiêu module — hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi hay không** — bài này trình bày cách nhận diện, chẩn đoán, xử lý và theo dõi kiểm tra không ổn định. Trọng tâm là khôi phục độ tin cậy của bằng chứng CI, giữ khả năng phát hiện lỗi thật và quản lý ngoại lệ có thời hạn.
+This lesson belongs to the **Quality Gates** chapter of **CODE_QUALITY_FUNDAMENTALS**. Aligned with the module goal—understanding the attributes that determine whether source code is **reliable, understandable, and changeable**—this lesson covers how to detect, diagnose, fix, and track flaky checks. The focus is restoring trustworthiness to CI evidence, preserving real defect detection, and managing time-bound exceptions.
 
-## 1. Kiểm tra không ổn định là gì?
+## 1. What Is a Flaky Check?
 
-Một kiểm tra được xem là không ổn định khi **cùng một thay đổi, cùng điều kiện đầu vào và cùng môi trường được kiểm soát**, kết quả có lúc đạt, có lúc thất bại mà không có thay đổi liên quan giải thích được.
+A check is considered flaky when, **given the same change, same input conditions, and same controlled environment**, results sometimes pass and sometimes fail without a relevant change explaining the shift.
 
-Ví dụ:
+Examples:
 
-- Một unit test đôi khi thất bại vì hai test cùng sửa một biến static.
-- Một integration test đôi khi timeout khi database khởi động chậm.
-- Một test dựa vào thời gian hiện tại thất bại gần thời điểm nửa đêm.
-- Một kiểm tra giao diện đôi khi không tìm thấy phần tử vì phụ thuộc thời điểm render.
-- Một bước build đôi khi tải dependency thất bại do registry hoặc mạng không ổn định.
-- Một kiểm tra chất lượng dùng dữ liệu từ API bên ngoài cho kết quả khác nhau giữa các lần chạy.
+- A unit test occasionally fails because two tests mutate the same static variable.
+- An integration test occasionally times out when a database starts slowly.
+- A test relying on the current time fails near midnight.
+- A UI check occasionally fails to locate an element depending on render timing.
+- A build step occasionally fails to download a dependency due to an unstable registry or network.
+- A quality check consuming external API data yields different outputs across runs.
 
-Không phải mọi lần CI thất bại rồi chạy lại thành công đều là flaky. Có thể lần chạy đầu dùng commit khác, cache cũ, dependency mới được phát hành, dịch vụ đã phục hồi hoặc dữ liệu test đã thay đổi. Cần xác định **điều kiện nào thực sự được giữ cố định** trước khi kết luận.
+Not every CI failure followed by a passing re-run is flaky. The first run might have used a different commit, stale cache, newly published dependency, recovered service, or changed test data. Determine **which conditions were truly held constant** before concluding flakiness.
 
-### 1.1. Phân biệt flaky check với những loại thất bại khác
+### 1.1. Distinguishing Flaky Checks from Other Failure Types
 
-| Hiện tượng | Đặc điểm | Cách tiếp cận |
+| Phenomenon | Characteristics | Approach |
 | --- | --- | --- |
-| **Lỗi sản phẩm có thể tái hiện** | Cùng điều kiện dẫn đến cùng lỗi | Sửa nguyên nhân trong mã hoặc cấu hình sản phẩm |
-| **Flaky test** | Test có lúc qua, lúc fail trong điều kiện tương đương | Điều tra tính không xác định, trạng thái dùng chung, timing và dữ liệu |
-| **Lỗi môi trường CI** | Runner, mạng, dung lượng, registry hoặc dịch vụ hạ tầng có vấn đề | Thu thập log môi trường và xử lý hạ tầng |
-| **Thay đổi đầu vào ngoài dự kiến** | Fixture, API hoặc dữ liệu phụ thuộc đã thay đổi | Cố định hợp đồng/dữ liệu hoặc cập nhật test theo yêu cầu |
-| **Lỗi cấu hình build** | Phiên bản JDK, biến môi trường, profile hoặc dependency khác nhau | Chuẩn hóa và ghi nhận cấu hình |
-| **Test không có oracle rõ** | Kết quả mong đợi phụ thuộc giả định chưa xác nhận | Làm rõ đặc tả và expected trước khi đánh giá tính ổn định |
-| **Lỗi chỉ xảy ra dưới tải hoặc thứ tự nhất định** | Có điều kiện kích hoạt cụ thể, đôi khi khó tái hiện | Kiểm tra concurrency, tài nguyên và trạng thái hệ thống |
+| **Reproducible product bug** | Same conditions consistently yield the same failure | Fix root cause in product code or config |
+| **Flaky test** | Test passes sometimes and fails sometimes under equivalent conditions | Investigate non-determinism, shared state, timing, and data |
+| **CI environment error** | Runner, network, disk, registry, or infra service has issues | Collect environment logs and fix infrastructure |
+| **Unexpected input shift** | Fixture, API, or dependent data changed | Pin contracts/data or update tests per requirements |
+| **Build configuration error** | Differing JDK versions, env vars, profiles, or dependencies | Standardize and record configuration |
+| **Test without clear oracle** | Expected result relies on unverified assumptions | Clarify spec and expectations before judging stability |
+| **Load- or order-sensitive bug** | Has a specific trigger condition, sometimes hard to reproduce | Inspect concurrency, resources, and system state |
 
-Một lỗi chỉ xuất hiện khi hai request chạy đồng thời có thể là **bug thật phụ thuộc timing**, không nên gắn nhãn flaky rồi bỏ qua. Nếu production cũng có thể gặp điều kiện đó, test đã phát hiện một rủi ro cần sửa.
+A failure appearing only when two requests run concurrently may be a **real timing-dependent bug**, not something to label flaky and ignore. If production can hit the same condition, the test caught a risk that needs fixing.
 
-### 1.2. “Không tái hiện được” chưa đồng nghĩa “flaky”
+### 1.2. "Could Not Reproduce" Does Not Mean "Flaky"
 
-Một bug có thể hiếm, cần trạng thái dữ liệu đặc biệt hoặc phụ thuộc lịch chạy. Một lần thử không tái hiện chỉ cho biết **lần thử đó chưa kích hoạt điều kiện**.
+A bug might be rare, require special data state, or depend on scheduling. One failed reproduction attempt only tells you **that attempt did not trigger the condition**.
 
-Cần ghi:
+Record:
 
-- Commit và artifact đã chạy.
-- Test hoặc bước CI nào thất bại.
-- Runner, JDK, OS, cấu hình và thời điểm.
-- Seed, thứ tự test, mức song song nếu có.
-- Log, stack trace, screenshot hoặc artifact liên quan.
-- Những thay đổi môi trường giữa lần fail và lần pass.
+- Commit and artifact executed.
+- Which test or CI step failed.
+- Runner, JDK, OS, config, and timestamp.
+- Seeds, test ordering, concurrency level if applicable.
+- Logs, stack traces, screenshots, or relevant artifacts.
+- Environmental differences between the failing and passing runs.
 
-Sau đó mới xác định có đủ bằng chứng để phân loại là flaky hay cần điều tra tiếp.
+Only then evaluate whether enough evidence exists to classify as flaky or investigate further.
 
-## 2. Vì sao flaky check làm suy yếu cổng chất lượng?
+## 2. Why Do Flaky Checks Weaken Quality Gates?
 
-Cổng chất lượng (quality gate) dùng kết quả kiểm tra để quyết định thay đổi có đủ điều kiện merge, phát hành hoặc triển khai hay không. Nếu kết quả không đáng tin, cổng có thể gây hai loại sai lầm:
+Quality gates use check results to decide whether a change qualifies to merge, release, or deploy. If results are untrustworthy, the gate can make two kinds of errors:
 
-- **Chặn nhầm:** thay đổi tốt bị giữ lại vì test fail ngẫu nhiên hoặc runner gặp sự cố.
-- **Cho qua nhầm:** người phát triển chạy lại đến khi xanh, bỏ qua lỗi thật hoặc cấu hình retry che khuất tín hiệu.
+- **False blocks:** good changes held back by random test failures or runner glitches.
+- **False passes:** developers re-run until green, ignoring real bugs, or retry configs mask signals.
 
-Một cổng liên tục đỏ vì nhiễu khiến người dùng quen với việc bỏ qua cảnh báo. Khi đó, một lỗi bảo mật, regression hoặc test thực sự có giá trị cũng dễ bị xem như “lại là CI”.
+A gate constantly red from noise trains users to ignore alerts. Eventually, a real security flaw, regression, or valuable test gets dismissed as "just CI again."
 
-### 2.1. Tác động tới từng nhóm
+### 2.1. Impact on Each Group
 
-| Nhóm | Tác động |
+| Group | Impact |
 | --- | --- |
-| Người viết mã | Mất thời gian chạy lại, khó biết thay đổi của mình có gây lỗi không |
-| Reviewer | Không phân biệt được lỗi mới, lỗi nền và lỗi môi trường |
-| Người bảo trì CI | Phải xử lý cảnh báo lặp, rerun và build bị kẹt |
-| Release manager | Không biết một lần pass sau retry có đủ tin cậy để phát hành |
-| Người dùng sản phẩm | Lỗi thật có thể lọt qua khi nhóm đã quen bỏ qua tín hiệu đỏ |
+| Code authors | Waste time re-running, unsure whether their change caused the failure |
+| Reviewers | Cannot tell new failures apart from background noise and environment errors |
+| CI maintainers | Deal with repeated alerts, re-runs, and backed-up builds |
+| Release managers | Unsure whether a pass after retry is trustworthy enough to release |
+| Product users | Real bugs slip through once the team gets used to ignoring red signals |
 
-Vì vậy, xử lý flaky check không chỉ là làm cho CI ít đỏ. Mục tiêu là **mỗi kết quả xanh hoặc đỏ đều có ý nghĩa đủ rõ để hỗ trợ quyết định**.
+Fixing flaky checks is therefore not merely about making CI less red. The goal is ensuring **every green or red outcome carries clear enough meaning to support decisions**.
 
-## 3. Những nguồn gây mất ổn định thường gặp
+## 3. Common Sources of Instability
 
-### 3.1. Phụ thuộc thời gian và tốc độ thực thi
+### 3.1. Dependence on Time and Execution Speed
 
-Các test dùng `Thread.sleep` để chờ một việc “chắc đã xong” rất dễ phụ thuộc tải máy và lịch scheduler.
+Tests using `Thread.sleep` to wait for something "likely done" depend heavily on machine load and scheduler timing.
 
 ~~~java
 @Test
@@ -86,137 +86,137 @@ void waitsForBackgroundWork() throws InterruptedException {
 }
 ~~~
 
-Nếu worker hoàn tất trong 20 ms, test qua; nếu runner đang bận và worker cần 150 ms, test fail. Tăng sleep lên 2 giây có thể giảm xác suất fail nhưng làm suite chậm và **không loại bỏ nguyên nhân race**.
+If the worker finishes in 20 ms, the test passes; if the runner is busy and takes 150 ms, it fails. Raising sleep to 2 seconds reduces failure odds yet slows the suite and **fails to eliminate the underlying race**.
 
-Những dấu hiệu khác:
+Other signs:
 
-- Chờ một khoảng thời gian cố định thay vì chờ điều kiện.
-- Dùng `Instant.now()` hoặc `LocalDate.now()` trong test biên ngày/giờ.
-- So sánh timestamp với độ chính xác không phù hợp.
-- Giả định tác vụ nền hoàn tất ngay sau khi gọi.
-- Timeout quá ngắn so với môi trường CI được hỗ trợ.
+- Waiting a fixed duration instead of waiting for a condition.
+- Calling `Instant.now()` or `LocalDate.now()` in date/time boundary tests.
+- Comparing timestamps at inappropriate precision.
+- Assuming background tasks complete immediately after invocation.
+- Timeouts too tight for supported CI environments.
 
-### 3.2. Trạng thái dùng chung giữa các test
+### 3.2. Shared State Across Tests
 
-Test có thể độc lập khi chạy riêng nhưng can thiệp nhau khi chạy cả suite:
+Tests can be independent when run alone yet collide when run across the full suite:
 
-- Biến static hoặc singleton mutable.
-- System properties hoặc environment được thay đổi mà không khôi phục.
-- Locale, timezone hoặc default charset bị đổi.
-- Một test xóa dữ liệu mà test khác đang sử dụng.
-- Cache toàn cục không được reset.
-- Cùng dùng một thư mục, port hoặc tên tài nguyên cố định.
+- Static variables or mutable singletons.
+- Mutated system properties or environment variables left unrestored.
+- Changed default locale, timezone, or charset.
+- One test deleting data another test still uses.
+- Unreset global caches.
+- Sharing a fixed directory, port, or resource name.
 
-Đặc biệt, bật chạy song song có thể làm lỗi lộ ra. **Tắt parallel execution chỉ che điều kiện kích hoạt** nếu production cũng dùng nhiều thread hoặc test thực sự cần chạy độc lập.
+Enabling parallel execution often exposes these bugs. **Disabling parallel execution only hides the trigger** if production runs multithreaded or tests truly need isolation.
 
-### 3.3. Phụ thuộc thứ tự chạy
+### 3.3. Execution Order Dependency
 
-Một test có thể vô tình dựa vào test trước đã tạo dữ liệu, khởi tạo singleton hoặc cấu hình hệ thống. Khi runner đổi thứ tự, chạy riêng hoặc chia test thành shard, kết quả thay đổi.
+A test may accidentally rely on an earlier test creating data, initializing a singleton, or configuring the system. When runners reorder tests, run one in isolation, or shard suites, results change.
 
-Một suite tốt nên bảo đảm mỗi test:
+A healthy suite ensures each test:
 
-- Tự tạo dữ liệu cần thiết.
-- Thiết lập trạng thái rõ ràng.
-- Dọn tài nguyên do chính nó sở hữu.
-- Không phụ thuộc test khác chạy trước.
-- Có thể chạy riêng và trong suite mà cho cùng kết quả.
+- Creates the data it needs.
+- Sets up explicit state.
+- Cleans up resources it owns.
+- Depends on no preceding test.
+- Yields the same result alone or in the full suite.
 
-### 3.4. Dữ liệu không cố định hoặc không cô lập
+### 3.4. Non-Deterministic or Unisolated Data
 
-Các nguồn thường gặp:
+Common culprits:
 
-- API ngoài trả dữ liệu thay đổi.
-- Database dùng chung với người khác hoặc test khác.
-- Fixture phụ thuộc ngày hiện tại.
-- ID sinh ngẫu nhiên nhưng không ghi seed.
-- Dữ liệu sản phẩm được cập nhật song song.
-- Thứ tự truy vấn không có `ORDER BY` nhưng test lại so sánh một danh sách theo thứ tự cố định.
+- External APIs returning shifting data.
+- Databases shared with other users or other tests.
+- Fixtures tied to the current date.
+- Randomly generated IDs without logging seeds.
+- Product data updated concurrently.
+- Queries lacking `ORDER BY` while tests assert a fixed list order.
 
-Nếu thứ tự không thuộc hợp đồng, test nên so sánh theo tập hợp hoặc sắp xếp bằng tiêu chí rõ. Nếu thứ tự là yêu cầu, cần bảo đảm nguồn dữ liệu thực sự định nghĩa nó.
+If order is not part of the contract, compare as sets or sort explicitly. If order is required, ensure the data source actually guarantees it.
 
-### 3.5. Tài nguyên và môi trường CI
+### 3.5. CI Resources and Environment
 
-Một test có thể thất bại vì:
+A test can fail due to:
 
-- Hết dung lượng đĩa hoặc inode.
-- Thiếu RAM, CPU bị tranh chấp hoặc GC kéo dài.
-- Port cố định đang được tiến trình khác sử dụng.
-- File handle hoặc connection không được đóng.
-- Container/database chưa sẵn sàng.
-- Registry hoặc dependency proxy tạm thời không truy cập được.
-- Khác biệt JDK, OS, timezone, locale hoặc charset.
-- Cache build hỏng hoặc artifact cũ được tái sử dụng sai.
+- Running out of disk space or inodes.
+- Insufficient RAM, CPU contention, or long GC pauses.
+- Fixed ports already held by another process.
+- Leaked file handles or connections.
+- Unready containers or databases.
+- Temporarily unreachable registries or dependency proxies.
+- Differing JDKs, OSes, timezones, locales, or charsets.
+- Corrupted build caches or wrongly reused stale artifacts.
 
-Không nên tự động sửa mã sản phẩm khi bằng chứng chỉ ra runner thiếu tài nguyên. Ngược lại, không nên gán lỗi vào “hạ tầng” nếu test đang giữ kết nối hoặc tạo tài nguyên không được dọn dẹp.
+Do not alter product code when evidence clearly points to runner resource exhaustion. Equally, do not blame "infrastructure" if tests leak connections or fail to clean up created resources.
 
-### 3.6. Hệ thống bất đồng bộ và giao diện
+### 3.6. Asynchronous Systems and UIs
 
-Test UI, message queue và background worker dễ không ổn định nếu giả định một thời điểm hoàn tất cụ thể.
+UI tests, message queues, and background workers easily flake when assuming a fixed completion moment.
 
-Ví dụ:
+Examples:
 
-- Click xong lập tức tìm phần tử mà không đợi trạng thái render.
-- Gửi message rồi kiểm tra consumer ngay khi chưa có xác nhận xử lý.
-- Gọi API rồi giả định cache hoặc read replica đã cập nhật tức thì.
-- Dùng retry không có deadline rõ ràng nên test đôi khi chờ quá lâu.
+- Clicking and immediately querying an element before rendering finishes.
+- Sending a message and immediately checking the consumer without completion confirmation.
+- Calling an API and assuming caches or read replicas updated instantaneously.
+- Retrying without clear deadlines, causing occasional hangs.
 
-Cách giải quyết là chờ **điều kiện có ý nghĩa**, có timeout hợp lý và log trạng thái khi hết hạn; không dùng sleep cố định làm đồng bộ.
+The fix is awaiting **meaningful conditions**, with reasonable timeouts and state logging on expiration—never fixed sleeps as synchronization.
 
-## 4. Quy trình chẩn đoán có kiểm soát
+## 4. Controlled Diagnostic Process
 
-Khi nhận một cảnh báo không ổn định, nên theo một quy trình để giữ bằng chứng.
+When encountering an unstable alert, follow a process that preserves evidence.
 
-### Bước 1 — Ghi nhận chính xác lần thất bại
+### Step 1 — Record the Exact Failure
 
-Lưu commit SHA, job, test name, runner, thời điểm, command, cấu hình và log. Nếu có seed hoặc thứ tự chạy, giữ lại. Không chỉ ghi “CI đỏ”.
+Save commit SHA, job, test name, runner, timestamp, command, configuration, and logs. Preserve seeds or execution order if available. Never log just "CI was red."
 
-### Bước 2 — Xác nhận cùng một đầu vào
+### Step 2 — Confirm Identical Inputs
 
-Đảm bảo các lần chạy so sánh cùng commit, cùng dependency lock, cùng fixture, cùng profile và cùng loại runner. Nếu đầu vào khác nhau, kết quả khác nhau chưa chứng minh flaky.
+Ensure compared runs share the same commit, dependency lock, fixtures, profiles, and runner class. If inputs differed, differing outputs do not prove flakiness.
 
-### Bước 3 — Chạy lại có giới hạn
+### Step 3 — Re-Run with Bounded Repetition
 
-Thực hiện một số lần lặp có kiểm soát để ước lượng tần suất, giữ kết quả từng lần và không dừng ngay khi có một lần pass. Việc lặp cần giới hạn để không gây tải vô ích hoặc che một lỗi đang có tác động.
+Run a controlled number of repetitions to estimate frequency, preserving every attempt's result rather than stopping at the first pass. Keep repetitions bounded to avoid wasted load or masking active failures.
 
-### Bước 4 — Cô lập test và chạy trong suite
+### Step 4 — Isolate the Test and Compare with Full Suite
 
-So sánh:
-- Test chạy riêng.
-- Test chạy cùng class/package.
-- Test chạy toàn suite.
-- Test chạy song song và tuần tự.
-- Test chạy trên runner khác nhưng cùng cấu hình phần mềm.
+Compare:
+- Running the test alone.
+- Running within its class/package.
+- Running the full suite.
+- Running in parallel vs. sequentially.
+- Running on another runner with matching software config.
 
-Nếu chỉ fail trong suite, ưu tiên tìm state hoặc thứ tự dùng chung. Nếu chỉ fail ở runner cụ thể, so sánh môi trường và tài nguyên.
+If it fails only in the suite, hunt for shared state or ordering dependencies. If it fails only on a specific runner, compare environment and resources.
 
-### Bước 5 — Thu hẹp điều kiện kích hoạt
+### Step 5 — Narrow the Trigger Condition
 
-Dùng seed cố định, giữ thứ tự, giảm số test, bật log chi tiết, kiểm tra timing, hoặc tạo dữ liệu tối thiểu. Mỗi lần chỉ thay đổi một yếu tố để biết yếu tố nào làm kết quả đổi.
+Fix seeds, lock execution order, shrink test sets, enable verbose logging, check timings, or minimize data. Change one factor at a time to identify what alters outcomes.
 
-### Bước 6 — Xác định nguyên nhân gốc hoặc ghi rõ điều chưa biết
+### Step 6 — Identify Root Cause or Document Unknowns
 
-Phân loại thành lỗi test, lỗi sản phẩm, môi trường, dependency, dữ liệu hoặc chưa đủ bằng chứng. Nếu chưa biết, giữ trạng thái điều tra; không đánh dấu FP hoặc “đã xử lý” chỉ vì rerun xanh.
+Classify as test bug, product bug, environment, dependency, data, or insufficient evidence. If unknown, keep investigation open; never mark false positive or "resolved" solely because a re-run passed.
 
-### Bước 7 — Sửa và xác minh trong điều kiện từng gây lỗi
+### Step 7 — Fix and Verify Under Failing Conditions
 
-Sau khi sửa, chạy lại:
-- Test riêng.
-- Test trong suite và thứ tự liên quan.
-- Chế độ song song nếu đó là điều kiện được hỗ trợ.
-- Các lần lặp có kiểm soát.
-- Integration/CI job trên runner đại diện.
+After fixing, re-run:
+- Test in isolation.
+- Test within suite and relevant orderings.
+- Parallel mode if supported.
+- Controlled repetitions.
+- Integration/CI job on a representative runner.
 
-### Bước 8 — Theo dõi sau khi đóng
+### Step 8 — Monitor After Closing
 
-Ghi commit sửa, bằng chứng và người sở hữu. Theo dõi cùng test/job trong một khoảng thời gian hoặc số lần chạy đủ đại diện; nếu lỗi tái xuất hiện, mở lại điều tra.
+Record the fixing commit, evidence, and owner. Watch the same test/job across a representative window or run count; reopen investigation if it recurs.
 
-## 5. Dùng dữ liệu để tái hiện, không chỉ “rerun until green”
+## 5. Use Data to Reproduce, Not Just "Rerun Until Green"
 
-Một lần rerun thành công không cho biết xác suất lỗi đã giảm. Khi cần đo, hãy lưu chuỗi kết quả của cùng một test ở điều kiện được kiểm soát.
+One passing re-run does not show failure probability dropped. When measuring, log the sequence of outcomes under controlled conditions.
 
-Ví dụ một báo cáo:
+Example report:
 
-| Lần chạy | Commit | Runner | Test | Kết quả |
+| Run | Commit | Runner | Test | Result |
 | ---: | --- | --- | --- | --- |
 | 1 | `abc123` | `linux-jdk17-a` | `OrderRaceTest` | Fail |
 | 2 | `abc123` | `linux-jdk17-a` | `OrderRaceTest` | Pass |
@@ -224,25 +224,25 @@ Ví dụ một báo cáo:
 | 4 | `abc123` | `linux-jdk17-a` | `OrderRaceTest` | Pass |
 | 5 | `abc123` | `linux-jdk17-a` | `OrderRaceTest` | Fail |
 
-Đây là dữ liệu **giả định** để minh họa. Nếu cùng commit, môi trường và test mà kết quả luân phiên, đó là tín hiệu mạnh cần điều tra trạng thái hoặc timing.
+This is **hypothetical data** for illustration. Alternating results across identical commits, environments, and tests strongly signal state or timing issues to investigate.
 
-### 5.1. Ghi seed và thứ tự
+### 5.1. Record Seeds and Order
 
-Với test sinh dữ liệu ngẫu nhiên, lưu seed để có thể tái tạo cùng dữ liệu. Nếu framework randomize thứ tự test, lưu thứ tự thực tế khi fail. Không chỉ lưu một seed chung nếu test có nhiều nguồn random độc lập.
+For randomized tests, save the seed to recreate the exact inputs. If a framework randomizes test order, save the actual order on failure. Do not save just one master seed if a test uses multiple independent random sources.
 
-### 5.2. Tái hiện trên runner tương đương
+### 5.2. Reproduce on Equivalent Runners
 
-“Máy local qua” không phủ định lỗi CI. Máy local có thể nhanh hơn, timezone khác, có database khác, hoặc không chạy song song. Cố gắng tái hiện trong container/runner cùng image, JDK, biến môi trường và giới hạn tài nguyên.
+"Passes locally" does not refute a CI failure. Local machines may be faster, use different timezones, run a different database, or run sequentially. Reproduce inside containers/runners matching the image, JDK, env vars, and resource limits.
 
-### 5.3. Không diễn giải quá mức một chuỗi pass ngắn
+### 5.3. Do Not Over-Interpret a Short Passing Streak
 
-Nếu test chạy 10 lần không fail, điều đó không chứng minh xác suất flaky bằng 0. Một lỗi chỉ xuất hiện khi tải cao, một thứ tự hiếm hoặc tại thời điểm cụ thể có thể chưa được kích hoạt.
+Passing 10 times does not prove zero flakiness. A bug triggered only under heavy load, rare ordering, or specific wall-clock times may simply not have fired yet.
 
-Khi báo cáo, nói rõ **đã chạy bao nhiêu lần, trong điều kiện nào và chưa kiểm tra điều gì**. Không chuyển “chưa tái hiện” thành “đã chứng minh ổn định”.
+When reporting, state **how many times it ran, under what conditions, and what remains untested**. Never turn "did not reproduce" into "proven stable."
 
-## 6. Ví dụ Java/JUnit 5: sửa phụ thuộc vào thời gian
+## 6. Java/JUnit 5 Example: Fixing Time Dependencies
 
-Một test kiểm tra thời hạn khuyến mãi có thể gọi trực tiếp đồng hồ hệ thống:
+A test checking promotion expiration might call the system clock directly:
 
 ~~~java
 import java.time.LocalDate;
@@ -254,9 +254,9 @@ final class Promotion {
 }
 ~~~
 
-Test dùng ngày cố định nhưng gọi `LocalDate.now()`. Khi test chạy sát nửa đêm, timezone hoặc thời điểm thực thi có thể làm kết quả thay đổi.
+The test uses a fixed date yet calls `LocalDate.now()`. Running near midnight, timezones or execution timing can flip the outcome.
 
-### 6.1. Đưa Clock vào như một phụ thuộc có ý nghĩa
+### 6.1. Inject Clock as a Meaningful Dependency
 
 ~~~java
 import java.time.Clock;
@@ -272,7 +272,7 @@ final class Promotion {
 }
 ~~~
 
-Test dùng clock cố định:
+Testing with a fixed clock:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -307,11 +307,11 @@ class PromotionTest {
 }
 ~~~
 
-Điểm cải thiện là **thời gian trở thành đầu vào có thể kiểm soát**, không phải test phải chạy đúng vào một thời điểm. Ở ứng dụng thật, cần thống nhất timezone nghiệp vụ (UTC hay timezone địa phương) và cách xác định ngày hết hạn. Test cố định clock không tự quyết định chính sách timezone đúng.
+The improvement is that **time becomes a controllable input**, removing the need for tests to run at a lucky moment. In real applications, agree on the business timezone (UTC vs. local zone) and expiration semantics. A fixed clock test does not decide the right timezone policy on its own.
 
-## 7. Ví dụ Java/JUnit 5: loại bỏ trạng thái dùng chung giữa test
+## 7. Java/JUnit 5 Example: Eliminating Shared State Between Tests
 
-Một lớp test có biến static mutable:
+A test class holding a mutable static variable:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -343,9 +343,9 @@ class SharedEventsFlakyTest {
 }
 ~~~
 
-Khi chạy tuần tự, mỗi test có thể qua vì `reset` chạy trước từng test. Khi chạy song song, một test có thể `clear` hoặc `add` trong lúc test kia đang kiểm tra, gây kết quả không xác định và thậm chí lỗi đồng thời của `ArrayList`.
+Sequentially, each test passes because `reset` runs before each method. In parallel, one test can `clear` or `add` while the other asserts, yielding non-deterministic results and even `ArrayList` concurrency errors.
 
-### 7.1. Giải pháp: sở hữu trạng thái theo test
+### 7.1. Solution: Per-Test State Ownership
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -375,17 +375,17 @@ class IsolatedEventsTest {
 }
 ~~~
 
-Ví dụ thứ hai dùng danh sách riêng cho mỗi test. Trong ứng dụng thật, nếu state thuộc một service, cần xác định scope và quyền sở hữu state; chỉ thay biến test chưa sửa được một singleton mutable trong mã sản phẩm.
+The second version gives each test its own list. In real applications, if state belongs to a service, define state scope and ownership; changing only the test variable will not fix a mutable singleton inside production code.
 
-### 7.2. Nếu cần chia sẻ fixture bất biến
+### 7.2. When Sharing Immutable Fixtures
 
-Fixture bất biến có thể dùng chung an toàn hơn, miễn các test không sửa đối tượng hoặc tham chiếu mutable bên trong. Nếu cần cache, database hoặc server dùng chung, phải có cơ chế namespace, transaction, reset và đồng bộ được định nghĩa rõ.
+Immutable fixtures can be shared safely provided tests do not mutate the object or any internal mutable references. When sharing caches, databases, or servers, establish explicit namespaces, transactions, resets, and synchronization.
 
-**Đừng chọn cách tắt chạy song song như bản sửa mặc định.** Chỉ tắt song song nếu framework hoặc tài nguyên thật sự không thể cô lập và quyết định đó có giới hạn, chủ sở hữu cùng kế hoạch xem lại.
+**Do not disable parallel execution as a default fix.** Disable parallelism only when a framework or resource genuinely cannot be isolated, and attach limits, an owner, and a review plan.
 
-## 8. Ví dụ đồng bộ bất đồng bộ bằng điều kiện thay vì sleep
+## 8. Example: Condition-Based Async Synchronization Instead of Sleep
 
-Giả sử một worker xử lý tác vụ nền và test cần chờ tín hiệu hoàn tất. Có thể dùng `CountDownLatch` trong ví dụ nhỏ:
+Suppose a worker processes a background task and the test must wait for completion. `CountDownLatch` can be used in a small example:
 
 ~~~java
 import java.util.concurrent.CountDownLatch;
@@ -397,7 +397,7 @@ final class TaskRunner {
     void runAsync() {
         Thread worker = new Thread(() -> {
             try {
-                // Thực hiện công việc.
+                // Perform work.
             } finally {
                 finished.countDown();
             }
@@ -412,7 +412,7 @@ final class TaskRunner {
 }
 ~~~
 
-Test có thể chờ điều kiện với timeout:
+The test can wait on the condition with a timeout:
 
 ~~~java
 @Test
@@ -425,282 +425,282 @@ void completesWithinAllowedTime() throws InterruptedException {
 }
 ~~~
 
-Đây chỉ là **minh họa cơ chế đồng bộ**. Nếu worker có kết quả hoặc exception, nên truyền kết quả qua `Future`, `CompletableFuture` hoặc một abstraction phù hợp để test kiểm tra cả thành công lẫn lỗi. Timeout là giới hạn để test không treo vô hạn; nó không nên được dùng để che một worker có thể không bao giờ hoàn tất.
+This is merely a **synchronization illustration**. If the worker produces results or exceptions, propagate them via `Future`, `CompletableFuture`, or a suitable abstraction so tests inspect both success and failure. The timeout keeps tests from hanging forever; it must not mask a worker that might never finish.
 
-## 9. Những kỹ thuật ổn định test thường hữu ích
+## 9. Common Techniques for Stabilizing Tests
 
-| Nguyên nhân | Hướng xử lý |
+| Cause | Remediation Direction |
 | --- | --- |
-| Phụ thuộc thời gian thực | Tiêm `Clock`, dùng thời điểm cố định và timezone rõ |
-| Sleep để đợi | Chờ condition/event/future với timeout có giới hạn |
-| Random không kiểm soát | Ghi seed, cho phép phát lại seed, giữ dữ liệu test nhỏ |
-| Thứ tự test | Tạo fixture riêng, không phụ thuộc test trước |
-| State static/singleton | Cô lập state, reset đúng cách hoặc thiết kế đối tượng không giữ state |
-| Tệp/port dùng chung | Tạo thư mục tạm và port động, dọn tài nguyên sau test |
-| Database chia sẻ | Schema/namespace riêng, transaction hoặc fixture độc lập |
-| API bên ngoài | Dùng fake/stub cho unit test; contract/integration test riêng có kiểm soát |
-| Truy vấn không xác định thứ tự | Thêm `ORDER BY` khi thứ tự thuộc hợp đồng hoặc so sánh không thứ tự khi không thuộc hợp đồng |
-| Container chưa sẵn sàng | Health check hoặc wait strategy theo trạng thái thật |
-| Timeout quá ngắn | Xác định SLO và điều kiện runner; timeout đủ dư nhưng không vô hạn |
-| Resource leak | `try-with-resources`, teardown và kiểm tra tài nguyên sau lỗi |
-| Cache build sai | Phân biệt cache key, kiểm tra invalidation và có cách chạy clean build |
+| Real-time dependency | Inject `Clock`, use fixed instants and explicit timezones |
+| Sleep for waiting | Await conditions/events/futures with bounded timeouts |
+| Uncontrolled randomness | Log seeds, allow seed replay, keep test data small |
+| Test ordering | Build isolated fixtures, depend on no prior tests |
+| Static/singleton state | Isolate state, reset cleanly, or design stateless objects |
+| Shared files/ports | Use temp directories and dynamic ports, clean up post-test |
+| Shared database | Separate schemas/namespaces, transactions, or independent fixtures |
+| External APIs | Use fakes/stubs in unit tests; separate controlled contract/integration tests |
+| Non-deterministic queries | Add `ORDER BY` when order is contracted, or assert unordered when not |
+| Unready containers | Health checks or readiness wait strategies |
+| Overly tight timeouts | Base on SLOs and runner conditions; generous enough without infinite wait |
+| Resource leaks | `try-with-resources`, teardown, and post-failure resource checks |
+| Broken build cache | Separate cache keys, verify invalidation, support clean builds |
 
-### 9.1. Dùng test double đúng phạm vi
+### 9.1. Use Test Doubles Within the Right Scope
 
-Unit test nên cô lập hệ thống ngoài để kiểm tra logic một cách lặp lại. Nhưng nếu mọi integration test đều được thay bằng mock, nhóm có thể không phát hiện hợp đồng database hoặc API đã đổi.
+Unit tests should isolate external systems to test logic repeatably. Yet replacing every integration test with mocks blinds the team to database or API contract drift.
 
-Một bộ kiểm tra cân bằng có thể gồm:
+A balanced suite may include:
 
-- **Unit tests:** nhanh, dữ liệu thuần, ít phụ thuộc môi trường.
-- **Integration tests:** xác minh adapter, database, filesystem và framework.
-- **Contract tests:** kiểm tra tương thích giữa consumer và provider.
-- **End-to-end tests:** một số luồng quan trọng chạy qua hệ thống gần thực tế.
+- **Unit tests:** fast, pure data, minimal environment dependencies.
+- **Integration tests:** verify adapters, databases, filesystems, and frameworks.
+- **Contract tests:** verify compatibility between consumers and providers.
+- **End-to-end tests:** a few critical flows through a near-real system.
 
-Không cần biến tất cả test thành end-to-end. Mỗi loại cần một mục tiêu rõ, để khi fail nhóm biết nên điều tra lớp nào.
+Do not make every test end-to-end. Give each tier a clear purpose so failures point directly to the right layer.
 
-## 10. Phân biệt lỗi test, lỗi sản phẩm và lỗi môi trường
+## 10. Distinguishing Test Bugs, Product Bugs, and Environment Errors
 
-Khi CI thất bại, hãy dùng bằng chứng để phân loại. Một bảng ghi nhận có thể gồm:
+When CI fails, use evidence to classify. A tracking table can list:
 
-| Nhóm | Dấu hiệu | Bằng chứng cần tìm |
+| Category | Signals | Evidence to Gather |
 | --- | --- | --- |
-| **Test defect** | Fixture dùng chung, assertion yếu, sleep, cleanup thiếu | Test source, thứ tự chạy, seed, stack trace |
-| **Product defect** | Hành vi sai dưới điều kiện hợp lệ hoặc đồng thời thực tế | Reproducer, log ứng dụng, test tái hiện |
-| **Environment failure** | Runner thiếu tài nguyên, DNS/registry lỗi, service không sẵn sàng | Runner metrics, network log, container health |
-| **Dependency failure** | Provider bên ngoài đổi hành vi hoặc dependency tải không ổn định | Version lock, changelog, contract và response |
-| **Configuration drift** | JDK/profile/locale khác giữa job | Environment variables, build config, image digest |
-| **Unknown** | Chưa đủ dữ liệu để kết luận | Tiếp tục thu thập bằng chứng, giữ trạng thái điều tra |
+| **Test defect** | Shared fixtures, weak assertions, sleeps, missing cleanup | Test source, run order, seeds, stack traces |
+| **Product defect** | Wrong behavior under valid inputs or real concurrency | Reproducer, app logs, reproduction test |
+| **Environment failure** | Runner resource exhaustion, DNS/registry errors, service unavailable | Runner metrics, network logs, container health |
+| **Dependency failure** | External provider shifts behavior or flaky downloads | Version locks, changelogs, contracts, responses |
+| **Configuration drift** | JDK/profile/locale differs across jobs | Environment variables, build config, image digests |
+| **Unknown** | Insufficient data to conclude | Keep gathering evidence, keep status under investigation |
 
-Một lần timeout không tự chứng minh test flaky. Có thể hệ thống thực sự vượt SLA hoặc deadlock. Nếu cùng điều kiện gây timeout cho người dùng production, đó là **tín hiệu chất lượng sản phẩm**.
+A timeout does not automatically prove a test is flaky. The system might truly breach SLAs or deadlock. If the same condition times out for production users, it is a **product quality signal**.
 
-### 10.1. Không đổ lỗi cho runner quá sớm
+### 10.1. Do Not Blame the Runner Too Quickly
 
-Runner chậm hơn có thể làm lộ một race condition đã tồn tại. Tăng timeout có thể giúp CI qua, nhưng nếu logic vẫn phụ thuộc timing, test chưa chắc ổn định. Cần hỏi:
+Slower runners can expose pre-existing race conditions. Raising timeouts might get CI past, yet timing-dependent logic remains unstable. Ask:
 
-- Hệ thống có hợp đồng hoàn tất trong khoảng thời gian đó không?
-- Timeout là giới hạn test hay SLO sản phẩm?
-- Runner có thiếu tài nguyên bất thường?
-- Có tác vụ bị block hoặc lock không được giải phóng?
-- Lỗi có tái hiện khi tải tăng trong môi trường thật không?
+- Does the system contract promise completion within that window?
+- Is the timeout a test limit or a product SLO?
+- Was the runner abnormally resource-starved?
+- Was a task blocked or a lock never released?
+- Does the bug reproduce under higher load in real environments?
 
-## 11. Retry: biện pháp chẩn đoán hay cách che lỗi?
+## 11. Retries: Diagnostic Aid or Bug Mask?
 
-Retry có thể hữu ích để thu thập bằng chứng hoặc vượt qua lỗi hạ tầng tạm thời. Nhưng **retry không phải bản sửa flaky test**.
+Retries help collect evidence or ride out transient infrastructure glitches. However, **retries are not a fix for flaky tests**.
 
-Nếu test fail lần đầu rồi pass lần hai, pipeline chỉ nên ghi nhận **đã có một lần thất bại**. Nếu báo cáo cuối chỉ hiện xanh mà không lưu lần fail, nhóm mất dữ liệu quan trọng.
+If a test fails first and passes second, the pipeline should record **a failure occurred**. Reporting only green without preserving the failure strips vital data.
 
-### 11.1. Khi retry có thể hợp lý
+### 11.1. When Retries Can Be Reasonable
 
-- Registry dependency có lỗi tạm thời và job đã có chính sách retry giới hạn.
-- Một dịch vụ kiểm thử ngoài có SLA/response transient được ghi nhận.
-- Nhóm đang chẩn đoán mức độ không ổn định bằng cách lặp có kiểm soát.
-- Hệ thống có cơ chế retry chính thức với deadline, backoff và idempotency.
+- Dependency registry suffers transient errors and the job has bounded retry policy.
+- External test service has documented transient responses/SLAs.
+- Team is measuring instability frequency via controlled repetitions.
+- System implements formal retries with deadlines, backoff, and idempotency.
 
-### 11.2. Khi retry che khuất vấn đề
+### 11.2. When Retries Mask Problems
 
-- Test có race condition.
-- Assertion sai do state dùng chung.
-- Một lần fail có thể làm dữ liệu bị ghi dở hoặc side effect trùng.
-- Retry khiến build qua mà không lưu lịch sử.
-- Người phát triển chạy lặp đến khi xanh rồi merge.
-- Retry không có giới hạn làm job kéo dài hoặc tăng tải hệ thống.
+- Tests have race conditions.
+- Assertions fail due to shared state.
+- A failed attempt leaves partial writes or duplicate side effects.
+- Retries pass builds without keeping failure history.
+- Developers click rerun until green and merge.
+- Unbounded retries bloat job times and overload systems.
 
-### 11.3. Nếu cổng cho phép retry, hãy lưu cả kết quả ban đầu
+### 11.3. When Gates Permit Retries, Preserve Initial Results
 
-Ví dụ trạng thái báo cáo:
+Example status reporting:
 
-| Kết quả lần đầu | Kết quả retry | Trạng thái nên thể hiện |
+| First Run | Retry Run | Status to Display |
 | --- | --- | --- |
-| Pass | Không cần | Pass |
+| Pass | Not needed | Pass |
 | Fail | Pass | **Recovered after retry / flaky signal** |
 | Fail | Fail | Failed |
-| Timeout | Không retry được | Infrastructure/unknown theo bằng chứng |
-| Fail do regression tái hiện | Pass do dữ liệu khác | Không được coi là đã giải quyết |
+| Timeout | Unable to retry | Infrastructure/unknown per evidence |
+| Failed on reproducible regression | Passed due to shifted data | Must not count as resolved |
 
-Chính sách cuối cùng tùy mức rủi ro. Với test bảo mật, migration, integrity hoặc release-critical, một lần fail có thể cần **chặn phát hành cho đến khi có kết luận**, ngay cả khi retry xanh. Với một bước hạ tầng transient có bằng chứng và retry an toàn, hệ thống có thể tiếp tục nhưng phải giữ cảnh báo và số liệu.
+Final policy depends on risk level. For security, migration, integrity, or release-critical tests, a single failure may need to **block release until investigated**, even if retry passed. For evidenced transient infra steps with safe retries, execution can continue while keeping warnings and metrics.
 
-## 12. Quarantine: cách ly tạm thời có kiểm soát
+## 12. Quarantine: Controlled Temporary Isolation
 
-Khi một test không ổn định và đang chặn cả nhóm, có thể cần **quarantine** — tạm chuyển test khỏi cổng chặn chính để tiếp tục thu thập bằng chứng. Đây là biện pháp containment, không phải trạng thái hoàn thành.
+When an unstable test blocks the whole team, **quarantine** may be needed—temporarily moving the test out of the primary blocking gate while continuing to gather evidence. This is containment, not completion.
 
-Một test được quarantine cần có:
+A quarantined test needs:
 
-- Tên test và module cụ thể.
-- Lý do dựa trên lần fail có log.
-- Người hoặc nhóm sở hữu.
-- Ticket điều tra và tiêu chí đóng.
-- Ngày bắt đầu và thời hạn xem lại.
-- Cách test vẫn được chạy và báo cáo ngoài gate.
-- Rủi ro còn lại khi gate không dùng kết quả đó.
+- Specific test and module name.
+- Rationale backed by failure logs.
+- Owning person or team.
+- Investigation ticket and exit criteria.
+- Start date and review deadline.
+- How the test keeps running and reporting outside the gate.
+- Residual risk while the gate ignores its result.
 
-### 12.1. Không quarantine rộng hơn cần thiết
+### 12.1. Do Not Quarantine Wider Than Necessary
 
-Không tắt cả package hoặc toàn bộ integration suite nếu chỉ một test bị flaky. Quarantine **đúng test hoặc đúng bước**, giữ các test liên quan khác chạy bình thường.
+Do not disable an entire package or integration suite if only one test flakes. Quarantine **only the specific test or step**, keeping neighboring tests active.
 
-Không nên quarantine:
-- Một nhóm test bảo mật quan trọng chỉ vì có false alarm chưa điều tra.
-- Một migration test có thể phát hiện mất dữ liệu.
-- Toàn bộ suite sau một lỗi không xác định.
-- Test mới thất bại do regression vừa xuất hiện.
+Avoid quarantining:
+- Critical security test groups merely over uninvestigated false alarms.
+- Migration tests capable of catching data loss.
+- Whole suites after an unidentified failure.
+- New tests failing from a newly introduced regression.
 
-Nếu test bị cách ly, nó vẫn cần được chạy ở một job riêng hoặc chế độ quan sát để không mất tín hiệu.
+Quarantined tests must still run in a separate job or observation mode so signals are not lost.
 
-### 12.2. Quarantine phải có ngày hết hạn
+### 12.2. Quarantines Must Expire
 
-Một ngoại lệ không có thời hạn dễ trở thành cấu hình vĩnh viễn. Cần định kỳ xem lại:
-- Test đã được sửa chưa?
-- Ticket còn người phụ trách không?
-- Mức ảnh hưởng có thay đổi?
-- Có thể đưa lại vào required gate không?
-- Có test thay thế đủ bằng chứng chưa?
+Undated exceptions quickly become permanent config. Review periodically:
+- Has the test been fixed?
+- Does the ticket still have an owner?
+- Has impact level shifted?
+- Can it return to the required gate?
+- Does a replacement test provide equivalent evidence?
 
-Nếu hết hạn mà chưa xử lý, cần escalation hoặc quyết định có thẩm quyền; không tự động xóa quarantine mà không xem tác động, cũng không tự gia hạn vô hạn.
+Upon expiration without resolution, escalate or get an authorized decision; never auto-delete quarantines without checking impact, nor auto-renew indefinitely.
 
-## 13. Thiết kế quality gate có khả năng phân biệt tín hiệu
+## 13. Designing Quality Gates Able to Distinguish Signals
 
-Một cổng chất lượng đáng tin cần quy định **check nào bắt buộc, check nào cảnh báo, cách xử lý transient failure và ai quyết định ngoại lệ**.
+A trustworthy gate defines **which checks are mandatory, which warn, how transient failures are handled, and who decides exceptions**.
 
-Ví dụ mô hình:
+Example model:
 
 ~~~mermaid
 flowchart TD
-    A[Pull request / commit] --> B[Build và static checks]
+    A[Pull request / commit] --> B[Build and static checks]
     B --> C[Unit tests]
     C --> D[Integration / contract tests]
-    D --> E[Security và policy checks]
-    E --> F{Tất cả required checks đạt?}
-    F -- Có --> G[Đủ điều kiện theo gate]
-    F -- Không --> H[Phân loại failure]
-    H --> I{Transient có bằng chứng?}
-    I -- Có --> J[Retry giới hạn, giữ lịch sử]
-    I -- Không --> K[Chặn và điều tra]
-    J --> L{Kết quả sau retry}
-    L -- Pass --> M[Pass có cảnh báo / theo policy]
+    D --> E[Security and policy checks]
+    E --> F{All required checks pass?}
+    F -- Yes --> G[Qualified per gate]
+    F -- No --> H[Classify failure]
+    H --> I{Evidenced transient failure?}
+    I -- Yes --> J[Bounded retry, preserve history]
+    I -- No --> K[Block and investigate]
+    J --> L{Outcome after retry}
+    L -- Pass --> M[Pass with warning / per policy]
     L -- Fail --> K
-    M --> N[Theo dõi flaky signal]
+    M --> N[Track flaky signal]
 ~~~
 
-Sơ đồ minh họa luồng quyết định, không quy định mọi tổ chức phải có đúng các job hoặc nhãn trạng thái này.
+This diagram illustrates decision flow, without prescribing identical job names or labels for every organization.
 
-### 13.1. Required check và informational check
+### 13.1. Required Checks vs. Informational Checks
 
-- **Required:** kết quả phải đạt hoặc có quyết định ngoại lệ rõ ràng trước merge/release.
-- **Informational:** cung cấp tín hiệu hữu ích nhưng chưa trực tiếp chặn.
-- **Quarantined:** vẫn được chạy và theo dõi, nhưng không tham gia quyết định chặn chính theo phạm vi đã ghi.
-- **Skipped / not applicable:** phải có lý do; không được hiểu như pass nếu check đáng lẽ phải chạy.
+- **Required:** must pass or have an explicit exception decision before merge/release.
+- **Informational:** provides useful signal without directly blocking.
+- **Quarantined:** continues running and tracked, excluded from main blocking within documented scope.
+- **Skipped / not applicable:** must state reason; never read as pass if the check should have run.
 
-Cần phân biệt **pass**, **skipped**, **not run**, **failed** và **recovered after retry**. Gộp tất cả thành xanh khiến dashboard mất ý nghĩa.
+Distinguish **pass**, **skipped**, **not run**, **failed**, and **recovered after retry**. Collapsing all into green strips the dashboard of meaning.
 
-### 13.2. Không cho qua khi check bắt buộc chưa chạy
+### 13.2. Never Pass When Mandatory Checks Did Not Run
 
-Nếu build bị lỗi trước khi test khởi chạy, trạng thái “test không có failure” không có nghĩa test pass. Cổng phải biết job có thực sự thực thi đủ hay không.
+If a build fails before tests launch, "zero test failures" does not mean tests passed. Gates must verify jobs truly executed completely.
 
-Một gate nên xác định:
-- Các job bắt buộc và điều kiện kích hoạt.
-- Khi nào check được phép skip.
-- Thời gian chờ và timeout.
-- Retry giới hạn và lưu kết quả từng lần.
-- Quyền phê duyệt ngoại lệ.
-- Cách xử lý khi CI provider hoặc runner outage.
-- Bằng chứng phải có trước khi cho merge hoặc phát hành.
+A gate should specify:
+- Mandatory jobs and trigger conditions.
+- When skipping is permitted.
+- Wait bounds and timeouts.
+- Bounded retries preserving per-attempt outcomes.
+- Exception approval authority.
+- Handling during CI provider or runner outages.
+- Required evidence prior to merge or release.
 
-### 13.3. Không hạ chuẩn bảo mật chỉ vì CI không ổn định
+### 13.3. Never Lower Security Standards Due to Unstable CI
 
-Nếu security scanner không chạy do lỗi mạng hoặc cấu hình, đó là **thiếu bằng chứng kiểm tra**, không phải “không phát hiện vấn đề”. Quy trình release cần xác định ai có thể quyết định tiếp tục, kiểm soát thay thế nào và trong phạm vi nào.
+If a security scanner fails to run due to network or config issues, that is **missing verification evidence**, not "no issues found." Release processes must define who decides whether to proceed, what compensating controls apply, and within what scope.
 
-## 14. Theo dõi độ ổn định bằng chỉ số có định nghĩa
+## 14. Tracking Stability with Well-Defined Metrics
 
-Không thể cải thiện điều chưa quan sát được. Nhưng metric cần có định nghĩa rõ và mẫu số phù hợp.
+You cannot improve what you do not observe. Yet metrics need precise definitions and proper denominators.
 
-| Chỉ số | Cách hiểu | Điều cần tránh |
+| Metric | Interpretation | What to Avoid |
 | --- | --- | --- |
-| **Flaky test rate** | Tỷ lệ test có ít nhất một lần kết quả không ổn định trong cửa sổ đo | Chia số test flaky cho tổng số lần chạy mà không nêu định nghĩa |
-| **Failure rate** | Tỷ lệ lần chạy thất bại của một test/job | Gộp lỗi sản phẩm, test và môi trường thành một nhóm |
-| **Retry recovery rate** | Tỷ lệ lần fail ban đầu chuyển pass sau retry | Coi recovered là bằng chứng đã sửa |
-| **Time to diagnose** | Thời gian từ lần phát hiện đến phân loại nguyên nhân có căn cứ | Đếm cả thời gian chờ không được ghi rõ |
-| **Quarantine age** | Thời gian test ở trạng thái cách ly | Để ngoại lệ tồn tại mà không có owner |
-| **Gate false-block rate** | Tỷ lệ lần gate chặn vì lỗi được xác nhận là không liên quan đến thay đổi | Gán nhãn false block khi chưa điều tra |
-| **Missed regression** | Lỗi lọt qua gate và được phát hiện sau đó | Quy kết toàn bộ lỗi production cho CI |
-| **Rerun volume** | Số lần chạy lại và thời gian runner tiêu tốn | Khuyến khích rerun nhiều để làm đẹp tỷ lệ pass |
+| **Flaky test rate** | Share of tests showing at least one inconsistent result in a window | Dividing flaky tests by total runs without stating definition |
+| **Failure rate** | Share of runs failing for a test/job | Lumping product, test, and environment failures together |
+| **Retry recovery rate** | Share of initial failures passing on retry | Treating recovered as proof of fix |
+| **Time to diagnose** | Time from detection to evidence-backed root cause | Counting undocumented wait times |
+| **Quarantine age** | Time a test remains isolated | Leaving exceptions open without owners |
+| **Gate false-block rate** | Share of gate blocks confirmed unrelated to the change | Labeling false block before investigating |
+| **Missed regressions** | Bugs escaping past the gate and caught later | Blaming every production defect on CI |
+| **Rerun volume** | Count of re-runs and consumed runner time | Encouraging frequent re-runs to inflate pass rates |
 
-### 14.1. Định nghĩa flaky test rate
+### 14.1. Defining Flaky Test Rate
 
-Một cách định nghĩa ở cấp test trong một cửa sổ:
+A test-level definition over a window:
 
-`Flaky test rate = số test có cả pass và fail / số test được chạy đủ số lần quan sát`
+`Flaky test rate = tests with both pass and fail / tests run enough observations`
 
-Một cách khác ở cấp lần chạy:
+A run-level alternative:
 
-`Flaky run rate = số lần chạy được xác định là flaky / tổng số lần chạy`
+`Flaky run rate = runs classified as flaky / total runs`
 
-Hai metric trả lời câu hỏi khác nhau. Khi báo cáo, phải ghi **đơn vị đếm, cửa sổ, số lần lặp tối thiểu và cách phân loại**. Test chỉ chạy một lần không đủ dữ liệu để đánh giá tính ổn định theo cách này.
+The two metrics answer different questions. When reporting, state **counting unit, window, minimum repetitions, and classification rules**. A test run once lacks data to evaluate stability this way.
 
-### 14.2. Theo dõi theo nhóm nguyên nhân
+### 14.2. Track by Root-Cause Category
 
-Có thể phân loại failure:
+Failures can be categorized as:
 - Test state/concurrency.
-- Timing/timeout.
-- Dữ liệu/fixture.
-- Dependency/network.
-- Runner/resource.
+- Timing/timeouts.
+- Data/fixtures.
+- Dependencies/network.
+- Runner/resources.
 - Configuration/build.
-- Product regression.
+- Product regressions.
 - Unknown.
 
-Theo dõi nhóm nào tăng giúp nhóm đầu tư đúng chỗ. Nếu phần lớn failure đến từ runner hết dung lượng, refactor unit test sẽ không giải quyết vấn đề chính.
+Tracking rising categories directs investment wisely. If most failures stem from runners running out of disk, refactoring unit tests will not fix the main problem.
 
-### 14.3. Metric không phải KPI đánh giá cá nhân
+### 14.3. Metrics Are Not Individual Performance KPIs
 
-Không dùng số flaky test để xếp hạng người viết test hoặc người sửa nhiều nhất. Nguồn gây lỗi có thể đến từ thiết kế hệ thống, hạ tầng và hợp đồng ngoài. Mục tiêu là **giảm chi phí và rủi ro cho toàn đội**, không tạo động cơ che giấu failure hoặc né test quan trọng.
+Never use flaky test counts to rank who writes or fixes the most tests. Instability stems from system design, infrastructure, and external contracts. The goal is **reducing cost and risk for the whole team**, not incentivizing hiding failures or dodging critical tests.
 
-## 15. Ghi nhận một sự cố flaky check
+## 15. Logging a Flaky Check Incident
 
-Một ticket hữu ích có thể theo cấu trúc:
+A useful ticket follows a structure like:
 
 ~~~markdown
-### FLAKY-009 — <tên test hoặc check>
+### FLAKY-009 — <test or check name>
 
-Trạng thái: Detected / Investigating / Contained / Fixed / Monitoring / Closed
+Status: Detected / Investigating / Contained / Fixed / Monitoring / Closed
 Owner:
-Ngày phát hiện và thời điểm xem lại:
+Detected date and review date:
 
-Phạm vi:
+Scope:
 - Repository, commit, job, test name:
-- Runner, image, JDK/OS, cấu hình:
-- Số lần chạy, số pass/fail, thứ tự và seed:
+- Runner, image, JDK/OS, configuration:
+- Run count, pass/fail counts, order, and seeds:
 
-Bằng chứng:
-- Log/stack trace/artifact:
-- Điều kiện tái hiện:
-- Khác biệt giữa lần pass và fail:
-- Test riêng, suite, parallel và runner khác:
+Evidence:
+- Logs/stack trace/artifacts:
+- Reproduction conditions:
+- Differences between passing and failing runs:
+- Isolated, suite, parallel, and alternate runner behavior:
 
-Phân loại:
+Classification:
 - Test / product / environment / dependency / config / unknown:
-- Nguyên nhân gốc đã xác nhận hay giả thuyết:
+- Confirmed root cause or hypothesis:
 
-Tác động:
-- Gate bị chặn bao nhiêu lần:
-- Thời gian runner/review bị tiêu tốn:
-- Rủi ro nếu tạm quarantine:
+Impact:
+- How many times the gate was blocked:
+- Runner/review time consumed:
+- Risk if temporarily quarantined:
 
-Xử lý:
-- Thay đổi cụ thể:
-- Test hoặc kiểm tra dùng để xác minh:
-- Retry/quarantine có giới hạn và lý do:
+Remediation:
+- Specific change:
+- Tests or checks used to verify:
+- Bounded retry/quarantine and rationale:
 
-Theo dõi:
-- Metric và cửa sổ quan sát:
-- Điều kiện đưa lại vào required gate:
-- Ngày hết hạn quarantine:
-- Owner xác nhận đóng:
+Monitoring:
+- Metric and observation window:
+- Criteria to restore to required gate:
+- Quarantine expiration date:
+- Owner sign-off to close:
 ~~~
 
-Không cần tạo ticket dài cho mọi lỗi runner đơn lẻ. Nhưng một test liên tục được rerun hoặc quarantine cần có **lịch sử và người chịu trách nhiệm** để tránh bị quên.
+Not every isolated runner blip needs a lengthy ticket. However, any test repeatedly re-run or quarantined needs **history and an accountable owner** so it is not forgotten.
 
-## 16. Ví dụ chính sách retry và quarantine
+## 16. Example Retry and Quarantine Policy
 
-Đoạn YAML sau chỉ minh họa cách diễn đạt chính sách ở mức khái niệm, không phải cấu hình của CI provider cụ thể:
+The YAML below illustrates policy concepts only, not syntax for a specific CI provider:
 
 ~~~yaml
 qualityGate:
@@ -726,150 +726,150 @@ qualityGate:
     securityScanUnavailable: "manual-risk-decision"
 ~~~
 
-Các giá trị `2` và `14` là ví dụ, không phải ngưỡng chuẩn. Nhóm cần quyết định theo độ quan trọng của test, chi phí chạy và rủi ro release. Với kiểm tra an toàn hoặc dữ liệu quan trọng, policy có thể nghiêm ngặt hơn.
+The values `2` and `14` are examples, not standard thresholds. Teams decide based on test criticality, run cost, and release risk. Safety- or data-critical checks may require stricter policies.
 
-Một cấu hình có giá trị phải có **cơ chế thực thi thực tế**. Viết YAML tài liệu mà CI không đọc hoặc không kiểm tra trạng thái không tạo ra quality gate.
+A configuration has value only when backed by **actual enforcement**. Writing YAML docs that CI neither reads nor enforces creates no quality gate.
 
-## 17. Quy trình đưa test trở lại required gate
+## 17. Process for Restoring a Test to the Required Gate
 
-Quarantine không kết thúc khi test “đã sửa trên máy local”. Cần có bằng chứng:
+Quarantine does not end when a test is "fixed locally." Require evidence:
 
-1. **Nguyên nhân đã xác định:** ví dụ state static dùng chung hoặc phụ thuộc thời gian thực.
-2. **Bản sửa xử lý gốc:** không chỉ tăng sleep hoặc retry.
-3. **Test độc lập:** chạy riêng cho kết quả ổn định.
-4. **Test trong suite:** không phụ thuộc thứ tự.
-5. **Chạy song song:** nếu hệ thống và CI hỗ trợ parallel, xác nhận hành vi.
-6. **Lặp có kiểm soát:** nhiều lần trên commit và môi trường đại diện; lưu kết quả.
-7. **Tích hợp:** job, fixture, container và cleanup hoạt động như dự kiến.
-8. **Theo dõi:** không xuất hiện failure cùng nguyên nhân trong cửa sổ đã chọn.
-9. **Review gate:** owner đồng ý đưa lại vào required checks và xóa quarantine.
+1. **Identified cause:** e.g., shared static state or wall-clock dependency.
+2. **Root-cause fix:** not just raising sleeps or retries.
+3. **Isolated test:** passes stably when run alone.
+4. **In-suite test:** order-independent.
+5. **Parallel execution:** verified if system and CI support parallelism.
+6. **Controlled repetition:** multiple runs across representative commits and environments; results saved.
+7. **Integration:** jobs, fixtures, containers, and cleanup behave as expected.
+8. **Monitoring:** zero failures from the same cause over the chosen window.
+9. **Gate review:** owner approves restoring to required checks and removing quarantine.
 
-Không có số lần lặp nào bảo đảm tuyệt đối test không bao giờ flaky. Hãy chọn số lần và điều kiện dựa trên **mức rủi ro và tần suất lỗi trước đó**, đồng thời ghi rõ giới hạn bằng chứng.
+No repetition count guarantees zero future flakiness absolutely. Choose counts and criteria by **risk level and prior failure frequency**, while stating evidence limits.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Pitfalls
 
-**“CI fail rồi pass khi rerun, vậy có thể merge.”** Không tự động. Cần giữ lần fail, phân loại và áp dụng policy của gate; một regression thật có thể bị che bởi dữ liệu hoặc timing khác.
+**"CI failed then passed on rerun, so we can merge."** Not automatically. Preserve the failure, classify it, and follow gate policy; shifted data or timing could be hiding a real regression.
 
-**“Tăng sleep là sửa flaky test.”** Thường chỉ kéo dài thời gian và giảm xác suất lỗi. Nên đồng bộ theo điều kiện hoặc event có ý nghĩa.
+**"Increasing sleep fixes flaky tests."** Usually only lengthens runtime and lowers failure probability. Synchronize on meaningful conditions or events.
 
-**“Tắt parallel là giải pháp lâu dài.”** Nó có thể che state dùng chung và giảm năng lực phát hiện race. Chỉ dùng khi có lý do, phạm vi và kế hoạch xem lại.
+**"Disabling parallel execution is a permanent fix."** It hides shared state and weakens race detection. Use only with rationale, scope, and a review plan.
 
-**“Quarantine nghĩa là bỏ test.”** Không. Test vẫn phải được chạy và theo dõi ngoài gate, có owner, issue và hạn hết hiệu lực.
+**"Quarantine means deleting the test."** No. Tests keep running and tracked outside the gate with owners, issues, and expirations.
 
-**“Test flaky thì chắc chắn test sai.”** Không. Test có thể phát hiện một bug sản phẩm phụ thuộc concurrency hoặc timing thực tế.
+**"A flaky test must mean the test is wrong."** No. Tests often reveal real concurrency or timing bugs in product code.
 
-**“Runner chậm nên tăng mọi timeout.”** Timeout lớn có thể che deadlock, resource leak và vi phạm SLO. Cần tìm nguyên nhân và chọn deadline có căn cứ.
+**"Runners are slow so raise every timeout."** Large timeouts can mask deadlocks, resource leaks, and SLO breaches. Find causes and set grounded deadlines.
 
-**“Không có log lỗi là không có vấn đề.”** Thiếu log chỉ làm giảm khả năng chẩn đoán. Cần cải thiện observability và lưu artifact đủ dùng.
+**"No error log means no problem."** Missing logs just hinder diagnosis. Improve observability and retain adequate artifacts.
 
-**“Một lần chạy 100 lần đều pass chứng minh ổn định tuyệt đối.”** Không. Chỉ có thể báo đã quan sát 100 lần trong điều kiện đã mô tả.
+**"100 straight passes proves absolute stability."** No. You can only report 100 observed passes under documented conditions.
 
-**“Test unit nào cũng phải mock mọi thứ.”** Không. Mock quá nhiều có thể khiến test không xác minh integration contract; cần chọn đúng cấp kiểm thử.
+**"Every unit test must mock everything."** No. Over-mocking prevents testing integration contracts; pick the right test tier.
 
-**“Retry recovered là pass bình thường.”** Không nên xóa lịch sử fail. Cần giữ trạng thái recovered và metric flaky.
+**"Retry recovered equals a normal pass."** Never erase failure history. Keep recovered status and flaky metrics.
 
-**“Quarantine security scan khi dịch vụ ngoài lỗi là an toàn.”** Không. Khi required check chưa chạy, gate đang thiếu bằng chứng; cần quyết định rủi ro có thẩm quyền và biện pháp thay thế.
+**"Quarantining security scans when external services fail is safe."** No. Unexecuted required checks mean missing evidence; apply authorized risk decisions and compensating controls.
 
-**“Flaky rate thấp thì có thể bỏ qua.”** Một test hiếm fail nhưng bảo vệ migration hoặc phân quyền có thể có hậu quả rất lớn. Ưu tiên cần xét tác động, không chỉ tần suất.
+**"Low flaky rates can be ignored."** A rarely failing test guarding migrations or authorization can carry massive consequences. Prioritize by impact, not just frequency.
 
-## 19. Bài tập vận dụng
+## 19. Practice Exercises
 
-### Tình huống A — Test chỉ fail khi chạy cả suite
+### Scenario A — Test Fails Only in Full Suite
 
-Một unit test chạy riêng 50 lần đều pass, nhưng thỉnh thoảng fail khi chạy toàn bộ suite. Test dùng một biến static để giữ danh sách sự kiện.
+A unit test passes 50 times alone, yet occasionally fails in the full suite. It stores an event list in a static variable.
 
-**Câu hỏi:** nên kiểm tra điều gì trước?
+**Question:** what should you check first?
 
-**Gợi ý:** xem thứ tự và chế độ parallel, test nào cùng truy cập static state, lifecycle của fixture và cleanup. Cô lập state theo test; không chỉ tắt parallel rồi đóng issue.
+**Hint:** check execution order and parallel mode, which tests access static state, fixture lifecycles, and cleanup. Isolate state per test; do not merely disable parallelism and close the issue.
 
-### Tình huống B — Test timeout trên runner CI
+### Scenario B — Test Times Out on CI Runners
 
-Một integration test chờ database trong 5 giây. Local luôn qua, CI đôi khi timeout; log cho thấy container còn đang khởi động.
+An integration test waits 5 seconds for the database. Local always passes; CI sometimes times out; logs show the container is still starting.
 
-**Câu hỏi:** sửa test hay hạ tầng?
+**Question:** fix the test or infrastructure?
 
-**Gợi ý:** kiểm tra health/readiness của container, tài nguyên runner và thời gian khởi động. Dùng wait strategy dựa trên trạng thái DB sẵn sàng với deadline hợp lý; không chỉ tăng sleep cố định. Nếu runner quá tải, cần bằng chứng hạ tầng riêng.
+**Hint:** check container health/readiness, runner resources, and startup time. Use a readiness-based wait strategy with a sensible deadline, not fixed sleeps. If runners are overloaded, collect separate infra evidence.
 
-### Tình huống C — Rerun che regression
+### Scenario C — Rerun Masks Regression
 
-Một test thanh toán fail lần đầu do duplicate transaction, nhưng pass ở lần retry vì dữ liệu đầu vào đã được xử lý và trạng thái thay đổi.
+A payment test fails first due to a duplicate transaction, then passes on retry because input data was already processed and state changed.
 
-**Câu hỏi:** có nên cho gate pass sau retry?
+**Question:** should the gate pass after retry?
 
-**Gợi ý:** không coi lần pass là bằng chứng lỗi đã hết. Kiểm tra tính idempotent, fixture isolation và trạng thái sau lần fail; test cần tạo dữ liệu mới hoặc reset đúng cách. Duplicate transaction có thể là bug sản phẩm nghiêm trọng.
+**Hint:** never treat the pass as proof the bug vanished. Inspect idempotency, fixture isolation, and post-failure state; tests must create fresh data or reset properly. Duplicate transactions can be severe product bugs.
 
-### Tình huống D — Test dựa vào ngày hiện tại
+### Scenario D — Test Relies on Current Date
 
-Một test kiểm tra khuyến mãi hết hạn hôm nay. Test đôi khi fail khi chạy ở runner UTC và đôi khi pass ở máy developer timezone địa phương.
+A test checks whether a promotion expires today. It sometimes fails on UTC runners and sometimes passes on local developer timezones.
 
-**Câu hỏi:** nên làm gì?
+**Question:** what should be done?
 
-**Gợi ý:** đưa `Clock` và timezone nghiệp vụ thành đầu vào rõ ràng, dùng thời gian cố định trong test và kiểm tra ranh giới ngày. Không chỉnh ngày hệ thống toàn runner để làm test xanh.
+**Hint:** pass `Clock` and business timezone as explicit inputs, use fixed instants in tests, and test day boundaries. Never change runner system dates to turn tests green.
 
-### Tình huống E — Security scan không khởi chạy
+### Scenario E — Security Scan Fails to Launch
 
-Job security scan bị bỏ qua do token dịch vụ hết hạn. Pipeline hiển thị tổng thể xanh vì job được đánh dấu skipped.
+The security scan job is skipped because a service token expired. The overall pipeline shows green because the job was marked skipped.
 
-**Câu hỏi:** cổng chất lượng có thể xem là đạt không?
+**Question:** can the quality gate count as passed?
 
-**Gợi ý:** không nếu scan là required. Phân biệt skipped với pass, khôi phục credential và chạy lại; nếu cần ngoại lệ phát hành, phải có quyết định rủi ro và kiểm soát thay thế được phê duyệt.
+**Hint:** not if the scan is required. Distinguish skipped from pass, restore credentials, and re-run; if a release exception is needed, require an approved risk decision and compensating controls.
 
-### Tình huống F — Test bị quarantine ba tháng
+### Scenario F — Test Quarantined for Three Months
 
-Một test UI bị quarantine với ticket cũ nhưng không còn owner. Mỗi lần release, test vẫn chạy ở job không chặn và thỉnh thoảng fail.
+A UI test sits quarantined on an old ticket with no owner left. Every release, it still runs in a non-blocking job and fails occasionally.
 
-**Câu hỏi:** cần làm gì?
+**Question:** what needs to happen?
 
-**Gợi ý:** chỉ định owner, xác định test còn bảo vệ luồng quan trọng không, tìm nguyên nhân, đặt hạn xem lại. Nếu test không còn giá trị, thay bằng test ổn định có bằng chứng tương đương rồi mới loại bỏ; không để ngoại lệ vô thời hạn.
+**Hint:** assign an owner, confirm whether it still guards a critical flow, find root cause, and set a review deadline. If no longer valuable, replace with a stable test providing equivalent evidence before retiring; never leave exceptions indefinite.
 
-### Tình huống G — Tăng timeout làm test ổn định hơn
+### Scenario G — Raising Timeout Made Tests More Stable
 
-Sau khi tăng timeout từ 2 giây lên 60 giây, tỷ lệ fail giảm nhưng pipeline kéo dài và có một số test treo gần một phút.
+After raising timeout from 2 to 60 seconds, failure rates dropped, yet the pipeline lengthened and several tests hang near a minute.
 
-**Câu hỏi:** có thể coi đây là bản sửa hoàn tất không?
+**Question:** can this be considered a complete fix?
 
-**Gợi ý:** chưa. Tìm xem điều kiện hoàn tất nào bị chậm, có deadlock hoặc resource leak không, runner có bị quá tải không. Dùng wait theo điều kiện và deadline theo hợp đồng; theo dõi cả thời gian và failure rate.
+**Hint:** not yet. Find which completion condition slowed down, whether deadlocks or resource leaks exist, or whether runners are overloaded. Use condition waits and contract-aligned deadlines; monitor both duration and failure rate.
 
-## 20. Checklist vận hành kiểm tra không ổn định
+## 20. Operational Checklist for Flaky Checks
 
-### Khi một check thất bại
+### When a Check Fails
 
-- **Đầu vào:** commit, artifact, dependency và fixture có giống lần so sánh không?
-- **Môi trường:** runner, image, JDK, OS, timezone, locale và tài nguyên là gì?
-- **Bằng chứng:** có log, stack trace, screenshot, seed, thứ tự và thời điểm?
-- **Phạm vi:** test chạy riêng, trong suite, song song và trên runner tương đương ra sao?
-- **Phân loại:** test defect, product defect, environment, dependency, config hay unknown?
-- **Tái hiện:** có giới hạn số lần lặp và giữ kết quả từng lần không?
+- **Inputs:** are commit, artifact, dependencies, and fixtures identical to the comparison run?
+- **Environment:** what are runner, image, JDK, OS, timezone, locale, and resources?
+- **Evidence:** do logs, stack traces, screenshots, seeds, order, and timestamps exist?
+- **Scope:** how does the test behave alone, in suite, in parallel, and on equivalent runners?
+- **Classification:** test defect, product defect, environment, dependency, config, or unknown?
+- **Reproduction:** are repetitions bounded and per-run outcomes preserved?
 
-### Khi sửa
+### When Fixing
 
-- **Nguyên nhân:** bản sửa xử lý gốc hay chỉ tăng sleep/timeout/retry?
-- **Cô lập:** state, fixture, file, port, database và cache có được quản lý?
-- **Đồng bộ:** test chờ condition/event/future với timeout có giới hạn?
-- **Tính đúng:** expected dựa trên đặc tả và có kiểm tra lỗi/biên?
-- **Phạm vi:** các test liên quan và điều kiện từng gây fail đã được chạy lại?
+- **Root cause:** does the fix address root causes rather than merely raising sleep/timeout/retry?
+- **Isolation:** are state, fixtures, files, ports, databases, and caches managed?
+- **Synchronization:** does the test wait on conditions/events/futures with bounded timeouts?
+- **Correctness:** are expectations derived from specs, testing errors and boundaries?
+- **Scope:** have related tests and formerly failing conditions been re-run?
 
-### Khi dùng quarantine hoặc retry
+### When Using Quarantine or Retry
 
-- **Phạm vi:** chỉ cách ly đúng test/check cần thiết?
-- **Owner:** có nhóm hoặc người chịu trách nhiệm?
-- **Hạn:** có ngày hết hạn và mốc review?
-- **Quan sát:** test vẫn chạy và kết quả được lưu?
-- **Retry:** có giới hạn, giữ lần fail ban đầu và không che side effect?
-- **Gate:** skipped, recovered, quarantined và pass được phân biệt?
+- **Scope:** is only the necessary test/check isolated?
+- **Owner:** is a team or person accountable?
+- **Deadline:** are there an expiration date and review milestone?
+- **Observation:** does the test continue running with saved results?
+- **Retry:** bounded, preserving initial failure, and hiding no side effects?
+- **Gate:** are skipped, recovered, quarantined, and pass distinct?
 
-### Khi đóng sự cố
+### When Closing the Incident
 
-- **Bằng chứng:** có commit sửa, kết quả lặp, test suite và môi trường đại diện?
-- **Theo dõi:** metric có cho thấy vấn đề giảm trong cửa sổ đủ phù hợp?
-- **Khôi phục gate:** test đã được đưa lại vào required checks khi đủ căn cứ?
-- **Tài liệu:** nguyên nhân, giới hạn và bài học có thể tra cứu?
-- **Ngăn tái phát:** có thay đổi cấu hình hoặc hướng dẫn chung cần cập nhật?
+- **Evidence:** fixing commit, repetition outcomes, full suite, and representative environments exist?
+- **Monitoring:** do metrics confirm decline over a suitable window?
+- **Gate restoration:** has the test returned to required checks once justified?
+- **Documentation:** are root cause, limits, and lessons searchable?
+- **Recurrence prevention:** are shared configs or guidelines updated if needed?
 
-## 21. Kết luận
+## 21. Conclusion
 
-**Một kiểm tra chỉ có giá trị khi nhóm có thể tin vào ý nghĩa của kết quả.** Khi test lúc qua lúc fail, không nên dừng ở thao tác rerun; cần xác định điều kiện, thu thập bằng chứng, phân biệt lỗi test với lỗi sản phẩm và môi trường, rồi sửa nguyên nhân gốc.
+**A check is valuable only when the team can trust what its result means.** When a test alternates between pass and fail, do not stop at re-running; capture conditions, collect evidence, distinguish test bugs from product bugs and environment errors, and fix root causes.
 
-Retry có giới hạn và quarantine có thể giúp duy trì luồng làm việc trong thời gian điều tra, nhưng phải giữ lịch sử, có owner và ngày xem lại. Cổng chất lượng cần phân biệt rõ pass, fail, skipped và recovered để không biến thiếu bằng chứng thành tín hiệu xanh.
+Bounded retries and quarantine can keep workflows moving during investigation, provided history, owners, and review dates remain intact. Quality gates must clearly distinguish pass, fail, skipped, and recovered so missing evidence never turns into a green signal.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, chẩn đoán, xử lý và theo dõi kiểm tra không ổn định giúp quy trình phát triển **đáng tin cậy hơn nhờ phát hiện lỗi thật, dễ hiểu hơn nhờ trạng thái và nguyên nhân rõ ràng, và dễ thay đổi hơn nhờ mỗi ngoại lệ có phạm vi, trách nhiệm cùng điều kiện kết thúc**.
+In **CODE_QUALITY_FUNDAMENTALS**, diagnosing, handling, and tracking flaky checks makes development **more reliable by catching real bugs, more understandable through clear statuses and root causes, and more changeable because every exception has scope, ownership, and exit criteria**.

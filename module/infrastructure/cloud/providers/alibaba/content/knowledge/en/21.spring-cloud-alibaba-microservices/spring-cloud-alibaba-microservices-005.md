@@ -1,219 +1,219 @@
-# Nacos Config, namespace, group và quản lý thay đổi cấu hình trên Alibaba Cloud
+# Nacos Config, Namespace, Group, and Configuration Change Management on Alibaba Cloud
 
-## 1. Bối cảnh, mục tiêu và vị trí của chủ đề
+## 1. Context, Objectives, and Topic Scope
 
-Trong chương **Microservices với Spring Cloud Alibaba** thuộc module **CLOUD_PROVIDERS_ALIBABA**, ứng dụng Spring Boot có thể chạy trên **ECS, ACK hoặc SAE**, sử dụng **RDS/PolarDB**, OSS, ApsaraMQ và nhiều API nội bộ. Khi hệ thống gồm hàng chục dịch vụ, mỗi môi trường dev, staging, production có thể cần các tham số khác nhau:
+In the **Microservices with Spring Cloud Alibaba** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, Spring Boot applications may run on **ECS, ACK, or SAE**, using **RDS/PolarDB**, OSS, ApsaraMQ, and internal APIs. When a system comprises dozens of services, dev, staging, and production environments often need different parameters:
 
-- URL/timeout của order-service gọi payment-service.
-- Giới hạn số items trong giỏ hàng.
-- Feature flags, mức rate limiting và retry budget.
-- Batching của consumer RocketMQ.
-- Endpoint, namespace và credentials cho hạ tầng.
-- Quy tắc cache TTL, logging sampling và worker concurrency.
+- URL/timeouts for `order-service` calling `payment-service`.
+- Cart item count limits.
+- Feature flags, rate-limiting levels, and retry budgets.
+- RocketMQ consumer batching.
+- Infrastructure endpoints, namespaces, and credentials.
+- Cache TTL rules, logging sampling, and worker concurrency.
 
-Nếu mọi thay đổi đều sửa **application.yml nằm trong JAR**, build lại và triển khai tất cả Pods, nguy cơ **configuration drift**, downtime và thiếu dấu vết người thay đổi rất cao. Nếu đưa mọi tham số vào một kho chia sẻ không phân quyền, một thay đổi sai có thể làm hỏng toàn bộ cụm dịch vụ.
+If every change edits **`application.yml` packaged inside the JAR**, rebuilds, and redeploys all Pods, risks of **configuration drift**, downtime, and missing change accountability rise sharply. Putting all parameters into a shared store without access control means one bad edit can break the entire service cluster.
 
-**Nacos Config** giúp ứng dụng **tải, theo dõi và nhận cập nhật cấu hình tập trung**. Còn **namespace, group, Data ID** là mô hình tổ chức và định danh cấu hình; **MSE Nacos** là dịch vụ Alibaba Cloud managed hỗ trợ phát hành, so sánh phiên bản, canary, rollback, quyền truy cập và giám sát theo phiên bản/gói hỗ trợ.
+**Nacos Config** helps applications **load, watch, and receive centralized configuration updates**. Meanwhile **namespace, group, and Data ID** form the model for organizing and identifying configs; **MSE Nacos** is Alibaba Cloud's managed service supporting publishing, version diffing, canary releases, rollbacks, access control, and monitoring per supported version/tier.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **Nacos Config** và **Nacos Naming/Discovery**, tự host Nacos và **MSE managed Nacos**.
-2. Xác định chính xác một cấu hình bằng bộ **Namespace ID + Group + Data ID**.
-3. Thiết kế tên namespace/group/dataId tránh xung đột và phát tán cấu hình giữa dev–test–prod.
-4. Hiểu quan hệ giữa **Spring Boot application.yml, Spring ConfigData, Nacos remote config, profile, env và command-line**.
-5. Tích hợp **Spring Cloud Alibaba 2025.x** với Nacos bằng **spring.config.import**, bao gồm required/optional, nhóm riêng và refreshEnabled.
-6. Phân biệt **cấu hình có thể làm mới động** và **cấu hình cần restart/rollout**.
-7. Tổ chức thay đổi theo chu trình **PR/review → thử nghiệm → canary → đối chiếu listeners → full release → theo dõi → rollback**.
-8. Phân biệt **Nacos Group** (nhóm logic) với **namespace** (phân vùng logic), **Kubernetes Namespace** và **Alibaba Cloud account/VPC**.
-9. Thiết kế **RAM least privilege, ConfigAuthEnabled, KMS/Secrets Manager, VPC/TLS** để bảo vệ cấu hình và bí mật.
-10. Lập runbook cho lỗi Data ID/Group/Namespace, startup fail, config drift và thay đổi ảnh hưởng toàn cụm.
-11. Thực hành trên Nacos/MSE sandbox mà không tác động production.
-12. Đánh giá chi phí, giám sát và rủi ro khi dùng MSE thay self-hosted Nacos.
+1. Distinguish **Nacos Config** from **Nacos Naming/Discovery**, and self-hosted Nacos from **MSE managed Nacos**.
+2. Identify a configuration precisely using the tuple **Namespace ID + Group + Data ID**.
+3. Design namespace/group/dataId naming to avoid collisions and config leakage across dev–test–prod.
+4. Understand relationships among **Spring Boot `application.yml`, Spring ConfigData, Nacos remote config, profiles, env vars, and CLI args**.
+5. Integrate **Spring Cloud Alibaba 2025.x** with Nacos using **`spring.config.import`**, including required/optional, custom groups, and `refreshEnabled`.
+6. Distinguish **dynamically refreshable configs** from **configs requiring restarts/rollouts**.
+7. Organize changes along **PR/review → testing → canary → listener reconciliation → full release → monitoring → rollback**.
+8. Distinguish **Nacos Group** (logical grouping) from **namespace** (logical partition), **Kubernetes Namespace**, and **Alibaba Cloud account/VPC**.
+9. Design **least-privilege RAM, `ConfigAuthEnabled`, KMS/Secrets Manager, and VPC/TLS** to protect configurations and secrets.
+10. Write runbooks for Data ID/Group/Namespace errors, startup failures, config drift, and cluster-wide bad changes.
+11. Practice on a Nacos/MSE sandbox without affecting production.
+12. Evaluate cost, monitoring, and risks when choosing MSE over self-hosted Nacos.
 
-**Giới hạn:** Nội dung đối chiếu tài liệu tới **29/11/2026**. Mã ví dụ dùng **Spring Cloud Alibaba 2025.0.x + Spring Boot 3.5.x** để giữ một release train nhất quán. Nếu chọn nhánh **2025.1.x**, dùng Spring Boot 4.x và Spring Cloud 2025.1.x theo bảng tương thích, và kiểm tra SDK/agents, engine version, region trước khi chạy. Các tên, IP, dữ liệu và secrets trong ví dụ đều **giả lập**.
+**Scope:** Content cross-referenced against documentation as of **2026-11-29**. Code examples use **Spring Cloud Alibaba 2025.0.x + Spring Boot 3.5.x** for a consistent release train. If choosing the **2025.1.x** branch, use Spring Boot 4.x and Spring Cloud 2025.1.x per the compatibility matrix, and check SDKs/agents, engine versions, and regions before running. Names, IPs, data, and secrets in examples are **synthetic**.
 
-## 2. Nacos Config là gì? Không phải là gì?
+## 2. What Is Nacos Config? What Is It Not?
 
-Nacos có hai nhóm chức năng rất dễ nhầm:
+Nacos has two frequently confused capability groups:
 
 | Nacos Config | Nacos Naming / Discovery |
 | --- | --- |
-| Quản lý **configuration content** có định danh | Quản lý **service instances**, health, metadata |
-| Khóa: **namespaceId, group, dataId** | Khóa logic: namespace, group, service name |
-| Client gọi getConfig và subscribe/listen | Client register/discover/subscribe service |
-| Ví dụ: timeout-ms = 2500 | Ví dụ: payment-service có 3 IP/ports |
-| Thay đổi: publish/update config | Thay đổi: Pod khởi động, mất health, scale |
-| Cần phân quyền **Query/Update Config** | Cần phân quyền **Register/Discover service** |
+| Manages named **configuration content** | Manages **service instances**, health, metadata |
+| Key: **namespaceId, group, dataId** | Logical key: namespace, group, service name |
+| Client calls getConfig and subscribes/listens | Client registers/discovers/subscribes to services |
+| Example: `timeout-ms = 2500` | Example: `payment-service` has 3 IPs/ports |
+| Change: publish/update config | Change: Pod starts, loses health, scales |
+| Requires **Query/Update Config** permissions | Requires **Register/Discover service** permissions |
 
-**Nacos không phải:** cơ sở dữ liệu giao dịch, secret vault đầy đủ vòng đời, service mesh bắt buộc, broker nhắn tin, API gateway hay công cụ quản lý tất cả cloud resources. Một remote config có thể chứa endpoint cho RDS, nhưng không tự tạo RDS instance hoặc database user.
+**Nacos is not:** a transactional database, a full-lifecycle secret vault, a mandatory service mesh, a message broker, an API gateway, or a provisioning tool for all cloud resources. A remote config can hold an RDS endpoint, yet never creates an RDS instance or database user.
 
-### 2.1. Spring Cloud Alibaba đóng vai trò gì?
+### 2.1. What Role Does Spring Cloud Alibaba Play?
 
-- Spring Boot đọc cấu hình thông qua **Environment/PropertySources/ConfigData**.
-- Spring Cloud Alibaba Nacos Config starter kết nối **Nacos client** và đưa dữ liệu từ Nacos vào hệ cấu hình Spring.
-- MSE Nacos là **server/control plane managed** nếu ứng dụng chọn dùng Alibaba Cloud managed registry/configuration.
-- Alibaba Cloud RAM, KMS, VPC, ActionTrail và SLS hỗ trợ **quyền, bí mật, network, audit** ngoài chức năng cơ bản của Nacos.
+- Spring Boot loads configurations via **Environment/PropertySources/ConfigData**.
+- The Spring Cloud Alibaba Nacos Config starter connects the **Nacos client** and feeds Nacos data into Spring's configuration system.
+- MSE Nacos is the **managed server/control plane** if the application uses Alibaba Cloud's managed registry/configuration.
+- Alibaba Cloud RAM, KMS, VPC, ActionTrail, and SLS provide **permissions, secrets, networking, and auditing** beyond Nacos's core functions.
 
-**Thêm starter Maven không tự bật Nacos Server, tạo namespace, Data ID hoặc quyền RAM.** Người học phải cấp phát/chuẩn bị server và tài nguyên cấu hình riêng.
+**Adding the Maven starter does not automatically start a Nacos Server or create namespaces, Data IDs, or RAM permissions.** Learners must provision/prepare servers and config resources separately.
 
-### 2.2. Vì sao config cũng là một phần của production release?
+### 2.2. Why Is Config Also Part of a Production Release?
 
-Thay một dòng cấu hình có thể:
-- Tăng số retries từ 1 lên 10 gây **retry storm**.
-- Giảm timeout từ 2 giây xuống 10 ms khiến API 503 hàng loạt.
-- Bật feature promo sai đối tượng khách hàng.
-- Cho phép truy cập endpoint chưa được bảo vệ.
-- Thay cache TTL, khiến RDS nhận nhiều reads hơn gấp nhiều lần.
-- Đổi broker consumer concurrency tạo tải đột biến.
+Changing one configuration line can:
+- Raise retries from 1 to 10, causing a **retry storm**.
+- Cut timeout from 2 seconds to 10 ms, causing mass API 503s.
+- Enable a promo feature for the wrong customer cohort.
+- Expose access to an unprotected endpoint.
+- Alter cache TTL, multiplying read load against RDS.
+- Change broker consumer concurrency, creating sudden load spikes.
 
-Vì vậy một **configuration change** nên được quản trị tương tự **code release**: có owner, review, phạm vi, canary, SLO và rollback.
+Therefore, a **configuration change** should be governed like a **code release**: with owners, reviews, scope, canary, SLOs, and rollbacks.
 
-## 3. Mô hình dữ liệu Nacos: Namespace + Group + Data ID
+## 3. Nacos Data Model: Namespace + Group + Data ID
 
-Theo mô hình Nacos, một config resource được xác định bởi **ba thành phần**:
+In the Nacos model, a config resource is identified by **three components**:
 
 \[
 ConfigKey = (\text{Namespace ID},\ \text{Group},\ \text{Data ID})
 \]
 
-Ba thành phần phải được xét **cùng nhau**, không chỉ Data ID.
+All three components must be evaluated **together**, not Data ID alone.
 
 ### 3.1. Namespace
 
-**Namespace** là vùng logic để phân tách các tập cấu hình và service metadata. Mẫu phổ biến:
+**Namespace** is a logical partition isolating config sets and service metadata. Common layout:
 - dev.
 - test/qa.
 - staging.
 - prod.
-- Cũng có thể phân vùng theo tenant/business domain khi có cơ sở quản trị phù hợp.
+- May also partition by tenant/business domain when justified by governance.
 
-Nacos mặc định có namespace **public** khi không chỉ định namespace. **Custom namespace dùng Namespace ID thực tế**, không phải tùy tiện nhập display name. Trên MSE, lấy namespace ID từ Console/API, không đoán theo nhãn hiển thị.
+Nacos defaults to the **public** namespace if none is specified. **Custom namespaces use the actual Namespace ID**, not an arbitrary display name. On MSE, copy the namespace ID from Console/API rather than guessing from the display label.
 
 ### 3.2. Group
 
-**Group** là lớp nhóm thứ hai trong một namespace, ví dụ:
+**Group** is the second-level grouping inside a namespace, e.g.:
 - ORDER_PLATFORM
 - PAYMENT_PLATFORM
 - SHARED_BASE
 - SEARCH_PLATFORM
 
-Nếu không chỉ định, Nacos thường dùng **DEFAULT_GROUP**. Group giúp phân loại cấu hình theo **sản phẩm, module, team hoặc functional domain**, nhưng không tự tạo network isolation.
+When unspecified, Nacos defaults to **DEFAULT_GROUP**. Groups organize configs by **product, module, team, or functional domain**, without creating network isolation on their own.
 
 ### 3.3. Data ID
 
-**Data ID** là tên định danh cấu hình cụ thể, ví dụ:
+**Data ID** is the identifier of a specific configuration item, e.g.:
 - order-service.yaml
 - payment-service.yaml
 - shared-observability.yaml
 - checkout-rate-limits.yaml
 
-Nó có thể chứa YAML, Properties, JSON, XML hoặc plain text theo định dạng hỗ trợ. **Phần đuôi .yaml chỉ là convention tên và/hoặc dấu hiệu format cho client; phải đặt Content Format đúng ở Nacos và kiểm tra parser**.
+It can store YAML, Properties, JSON, XML, or plain text per supported formats. **The `.yaml` suffix is merely a naming convention and/or format hint for clients; set the exact Content Format in Nacos and verify the parser.**
 
-### 3.4. Ví dụ một bộ khóa cụ thể
+### 3.4. Example of a Concrete Key Tuple
 
-| Namespace | Group | Data ID | Ý nghĩa |
+| Namespace | Group | Data ID | Meaning |
 | --- | --- | --- | --- |
 | dev-id | ORDER_PLATFORM | order-service.yaml | Order dev |
 | staging-id | ORDER_PLATFORM | order-service.yaml | Order staging |
 | prod-id | ORDER_PLATFORM | order-service.yaml | Order production |
 | prod-id | PAYMENT_PLATFORM | payment-service.yaml | Payment production |
-| prod-id | SHARED_BASE | observability.yaml | Cấu hình chia sẻ được review |
-| prod-id | ORDER_PLATFORM | checkout-policy.yaml | Chính sách checkout riêng |
+| prod-id | SHARED_BASE | observability.yaml | Reviewed shared configuration |
+| prod-id | ORDER_PLATFORM | checkout-policy.yaml | Dedicated checkout policy |
 
-Các namespace **dev-id, staging-id, prod-id** chỉ là tên giả minh họa; ID do Nacos/MSE cấp mới là giá trị cần dùng.
+`dev-id`, `staging-id`, and `prod-id` are illustrative placeholder names; the actual ID issued by Nacos/MSE must be used.
 
-### 3.5. Khác biệt quan trọng
+### 3.5. Critical Distinctions
 
-Nếu hai config items có **cùng Data ID nhưng khác Namespace**, đó là **hai tài nguyên logic khác nhau**.
+Two config items with the **same Data ID in different Namespaces** are **two distinct logical resources**.
 
-Nếu hai config items có **cùng Namespace + Data ID nhưng Group khác**, chúng cũng là **hai tài nguyên khác nhau**.
+Two config items with the **same Namespace + Data ID in different Groups** are also **two distinct resources**.
 
-Nếu ứng dụng đang subscribe **(prod-id, ORDER_PLATFORM, order-service.yaml)**, một bản ở **(prod-id, DEFAULT_GROUP, order-service.yaml)** không tự thay thế bản đó.
+If an app subscribes to **(prod-id, ORDER_PLATFORM, order-service.yaml)**, an entry at **(prod-id, DEFAULT_GROUP, order-service.yaml)** will not substitute for it.
 
-## 4. Namespace khác Group, profile và Kubernetes namespace thế nào?
+## 4. How Namespace Differs from Group, Profile, and Kubernetes Namespace
 
-| Khái niệm | Cấp | Ví dụ | Tác dụng | Không phải |
+| Concept | Level | Example | Effect | What It Is Not |
 | --- | --- | --- | --- | --- |
-| **Nacos Namespace** | Server config/discovery | prod-id | Logical isolation, lựa chọn miền cấu hình | VPC firewall/K8s namespace |
-| **Nacos Group** | Bên trong namespace | ORDER_PLATFORM | Nhóm cấu hình/định danh | Tài khoản RAM |
-| **Nacos Data ID** | Item trong namespace+group | order-service.yaml | Tên của một config content | File local tự đồng bộ |
-| **Spring profile** | App runtime | prod | Chọn Profile-specific beans/properties | Namespace Nacos |
+| **Nacos Namespace** | Config/discovery server | prod-id | Logical isolation, selecting config domain | VPC firewall/K8s namespace |
+| **Nacos Group** | Inside namespace | ORDER_PLATFORM | Grouping configs/identifiers | RAM account |
+| **Nacos Data ID** | Item inside namespace+group | order-service.yaml | Name of one config entry | Auto-synced local file |
+| **Spring profile** | App runtime | prod | Activates profile-specific beans/properties | Nacos Namespace |
 | **Kubernetes Namespace** | K8s API | commerce-prod | Logical organization/RBAC/resource quotas | Nacos Namespace |
-| **Alibaba Cloud account/VPC** | Hạ tầng/security | production account/VPC | Identity/network boundary | Nacos Group |
+| **Alibaba Cloud account/VPC** | Infra/security | production account/VPC | Identity/network boundary | Nacos Group |
 
-### 4.1. Anti-pattern: dùng một Group làm biên prod/dev
+### 4.1. Anti-Pattern: Using a Group as a Prod/Dev Boundary
 
-Nếu chỉ dùng chung public namespace, hai Groups DEV/PROD không tự ngăn developer truy cập production config. Group chỉ tạo khác biệt định danh; **phải bật client authentication và RAM policy cụ thể** hoặc tốt hơn tách instance/account theo yêu cầu.
+When sharing the `public` namespace, separate `DEV`/`PROD` Groups do not stop developers from accessing production config. Groups only distinguish identifiers; **enable client authentication and explicit RAM policies**, or better yet isolate instances/accounts per requirements.
 
-### 4.2. Anti-pattern: phụ thuộc spring.profiles.active để tự chọn namespace
+### 4.2. Anti-Pattern: Relying on `spring.profiles.active` to Pick Namespace Automatically
 
-Có Spring profile **prod** không có nghĩa Nacos tự suy ra **Namespace prod**. Ứng dụng phải được cấu hình **spring.cloud.nacos.config.namespace** và Nacos import cho đúng environment. Một profile có thể tồn tại độc lập với Namespace; nếu sai mapping, client dễ đọc nhầm config.
+Having Spring profile `prod` does not make Nacos infer `Namespace prod`. The app must explicitly configure `spring.cloud.nacos.config.namespace` and Nacos imports for each environment. Profiles exist independently of Namespaces; mis-mapping easily reads the wrong config.
 
-### 4.3. Namespace của Nacos Config khác Nacos Discovery
+### 4.3. Nacos Config Namespace vs. Nacos Discovery Namespace
 
-Nacos Config và Nacos Discovery có **property namespaces riêng** trong SCA:
+Nacos Config and Nacos Discovery have **separate namespace properties** in SCA:
 - **spring.cloud.nacos.config.namespace**
 - **spring.cloud.nacos.discovery.namespace**
 
-Hai namespace có thể được đặt bằng cùng ID theo kiến trúc, nhưng **không tự đồng bộ** nếu đặt một property mà bỏ property còn lại. Cần xác minh cả hai khi ứng dụng dùng chung Nacos cho registry/config.
+Both can be set to the same ID per architecture, yet **they do not sync automatically** if you set one and omit the other. Verify both whenever an app uses Nacos for both registry and config.
 
-## 5. Thiết kế naming convention lâu dài
+## 5. Designing Long-Lived Naming Conventions
 
-Một convention dễ quản trị:
+A maintainable convention:
 
 ~~~text
 Nacos Instance: commerce-prod-mse-nacos
-Namespace ID:   <id-được-MSE-cấp-cho-prod>
+Namespace ID:   <MSE-issued-ID-for-prod>
 Group:          ORDER_PLATFORM
 Data ID:        order-service.yaml
 
 Nacos Instance: commerce-staging-mse-nacos
-Namespace ID:   <id-được-MSE-cấp-cho-staging>
+Namespace ID:   <MSE-issued-ID-for-staging>
 Group:          ORDER_PLATFORM
 Data ID:        order-service.yaml
 ~~~
 
-Đây là **quy ước nội bộ**, không phải danh sách tên chính thức của Nacos.
+This is an **internal convention**, not an official Nacos naming standard.
 
-### 5.1. Tiêu chí đặt tên
+### 5.1. Naming Criteria
 
-- **Dễ đoán nghĩa nghiệp vụ:** order-service.yaml thay vì config1.
-- **Không nhúng secret/user ID vào Data ID**.
-- **Ổn định qua môi trường:** giữ Group/Data ID, thay namespace/instance/giá trị bằng quy trình promote.
-- **Không bị collision:** tránh hai teams cùng dùng DEFAULT_GROUP với tên config chung.
-- **Đủ tách quyền:** team payment không tự release config của order trong prod.
-- **Thể hiện owner/criticality** bằng metadata/tags/audit manifest nếu sản phẩm hỗ trợ.
-- **Không tạo quá nhiều namespaces** không có owner/cleanup, làm audit khó và tăng khả năng nhầm.
+- **Clear business meaning:** `order-service.yaml` instead of `config1`.
+- **Never embed secrets/user IDs in Data IDs**.
+- **Consistent across environments:** keep Group/Data ID fixed while changing namespace/instance/values via promotion workflows.
+- **Collision-free:** prevent two teams from sharing `DEFAULT_GROUP` with generic config names.
+- **Fine-grained permissions:** payment team cannot release order configs in prod.
+- **Reflect owner/criticality** via metadata/tags/audit manifests where supported.
+- **Avoid namespace sprawl** without owners/cleanup, which complicates audits and mistakes.
 
-### 5.2. Chọn nhóm shared config có kiểm soát
+### 5.2. Choosing Shared Config Groups Carefully
 
-Các thuộc tính có thể dùng chung:
-- Log sampling baseline.
+Suitable for sharing:
+- Baseline log sampling.
 - HTTP client standards.
 - Non-secret feature defaults.
 
-Không đặt chung:
+Never share:
 - Payment credentials.
 - Tenant-specific authorization.
-- Endpoint nhạy cảm theo môi trường.
-- Business rules có rollout cadence riêng.
+- Environment-sensitive endpoints.
+- Business rules with independent rollout cadences.
 
-**Shared config** có ưu điểm giảm lặp nhưng tăng **blast radius**: một thay đổi có thể ảnh hưởng tất cả apps đang import. Cần versioning, change approval và scoped rollout.
+**Shared configs** reduce duplication while widening the **blast radius**: one change can impact every importing app. Enforce versioning, change approvals, and scoped rollouts.
 
-### 5.3. Chọn granularity Data ID
+### 5.3. Choosing Data ID Granularity
 
-| Cách | Ưu | Nhược |
+| Approach | Pros | Cons |
 | --- | --- | --- |
-| Một Data ID/service | Đơn giản, dễ tìm | Mỗi thay đổi tác động cả file |
-| Nhiều Data IDs/service theo domain | Dễ chia ownership, canary | Khó theo dõi precedence và số subscriptions |
-| Một shared Data ID cho tất cả | Ít files | Blast radius lớn, khó phân quyền |
-| Data ID per property | Granularity cao | Explosion keys, latency/audit overhead |
+| One Data ID per service | Simple, easy to locate | Every edit touches the whole file |
+| Multiple Data IDs per service by domain | Easy ownership split, canary | Harder to track precedence and subscription counts |
+| One shared Data ID for all | Few files | Huge blast radius, hard access control |
+| Data ID per property | High granularity | Key explosion, latency/audit overhead |
 
-**Gợi ý:** Thường bắt đầu **một Data ID chính mỗi service** và một số Data IDs chung nếu thực sự có nhu cầu. Tách nhóm cấu hình theo quyền và vòng đời thay đổi, không nhất thiết theo từng biến.
+**Recommendation:** Usually start with **one primary Data ID per service** plus a few shared Data IDs if genuinely needed. Split configs by ownership and change lifecycle, not per individual variable.
 
-## 6. Kiến trúc Spring Boot ↔ Nacos Config ↔ MSE
+## 6. Architecture: Spring Boot ↔ Nacos Config ↔ MSE
 
 ~~~mermaid
 flowchart LR
@@ -229,72 +229,72 @@ flowchart LR
     AUDIT -. "SLO & logs" .-> P
 ~~~
 
-**Quan trọng:** Nacos config được đọc lúc startup và có thể được cập nhật qua listener/refresh khi được bật. **Không có remote HTTP call đến Nacos cho từng business request** trong mô hình thông thường; app có giá trị trong Spring Environment/runtime.
+**Important:** Nacos configs are loaded at startup and updated via listeners/refresh when enabled. **There is no remote HTTP call to Nacos per business request** in normal operation; the app holds values in Spring Environment/runtime.
 
-### 6.1. Control plane và application plane
+### 6.1. Control Plane and Application Plane
 
-- **Control plane:** nơi phát hành, lưu/đọc/subscribe config, thay đổi chính sách.
-- **Application plane:** dùng timeout, rate limit, feature flag để xử lý HTTP/messages.
-- **Operations plane:** audit thay đổi, alerts, lịch sử, rollbacks và incident response.
+- **Control plane:** publishing, storing/reading/subscribing to configs, changing policies.
+- **Application plane:** using timeouts, rate limits, feature flags to serve HTTP/messages.
+- **Operations plane:** change audits, alerts, history, rollbacks, and incident response.
 
-Một lỗi control plane có thể làm **startup/refresh thất bại**; không nên mặc định kill mọi Pod đang phục vụ khi một kết nối Nacos chập chờn.
+A control-plane outage can break **startup/refresh**; never kill healthy serving Pods by default when a Nacos connection flickers.
 
-### 6.2. Network và credentials
+### 6.2. Networking and Credentials
 
-- Spring Boot app trong **ACK/ECS/SAE** kết nối MSE Nacos qua endpoint do Console cấp.
-- Network phải thông qua VPC/routing/Security Group tương ứng; không tự ghép public host/port.
-- Nếu client auth bật, identity phải có **read config** đúng Namespace/Group/Data ID.
-- Pipeline release có quyền **update config** riêng; app thông thường **không cần update**.
-- Nacos endpoints, TLS/auth và protocol có khác biệt theo engine/version, nên kiểm tra bảng hỗ trợ.
+- Spring Boot apps in **ACK/ECS/SAE** connect to MSE Nacos via Console-provided endpoints.
+- Traffic must flow through matching VPC/routing/Security Groups; never invent public hosts/ports.
+- When client auth is enabled, app identities must hold **read config** permissions for the exact Namespace/Group/Data ID.
+- Release pipelines hold dedicated **update config** rights; ordinary apps **do not need update rights**.
+- Nacos endpoints, TLS/auth, and protocols vary by engine/version, so inspect the support matrix.
 
-## 7. MSE managed Nacos và Nacos mã nguồn mở
+## 7. MSE Managed Nacos vs. Open-Source Nacos
 
-| Khía cạnh | Self-hosted Nacos | MSE managed Nacos |
+| Aspect | Self-hosted Nacos | MSE managed Nacos |
 | --- | --- | --- |
-| Server deployment | Tự quản lý ECS/ACK storage và upgrades | Alibaba Cloud managed engine |
-| Console và config | Nacos Console/API | MSE Console + Nacos functionality |
-| HA/backup | Tự thiết kế | Theo edition/service level |
-| Config history/rollback | Theo Nacos version/config | MSE hỗ trợ trong phạm vi tài liệu |
-| Canary release | Theo Nacos version/features | MSE có IP/tag canary với yêu cầu engine/client |
-| Authentication/authorization | Cấu hình Nacos server/RBAC | MSE + RAM + client authentication |
-| Configuration encryption | Plugin/key integration nếu tự quản | MSE + KMS theo edition/version |
-| Monitoring/audit | Tự tích hợp | MSE/ActionTrail/SLS theo tài nguyên |
-| Chi phí | Compute/storage/O&M | MSE instance + KMS/SLS/traffic/cost khác |
+| Server deployment | Self-managed ECS/ACK storage and upgrades | Alibaba Cloud managed engine |
+| Console and configs | Nacos Console/API | MSE Console + Nacos capabilities |
+| HA/backup | Self-designed | Per edition/service level |
+| Config history/rollback | Per Nacos version/config | Supported by MSE within documentation limits |
+| Canary release | Per Nacos version/features | MSE offers IP/tag canary with engine/client prerequisites |
+| Authentication/authorization | Nacos server/RBAC config | MSE + RAM + client authentication |
+| Configuration encryption | Self-managed plugins/keys | MSE + KMS per edition/version |
+| Monitoring/audit | Self-integrated | MSE/ActionTrail/SLS per provisioned resources |
+| Cost | Compute/storage/O&M | MSE instance + KMS/SLS/traffic/other fees |
 
-**Managed không đồng nghĩa miễn phí, mặc định bảo mật hoàn chỉnh hoặc tự động sync các môi trường.** Cần kiểm tra edition, region, VPC và chính sách vận hành.
+**Managed does not mean free, secure by default, or auto-syncing environments.** Verify edition, region, VPC, and operational policies.
 
-## 8. Spring Cloud Alibaba: chọn đúng release train
+## 8. Spring Cloud Alibaba: Picking the Right Release Train
 
-Theo **SCA Release Notes 2025.x**:
+According to **SCA Release Notes 2025.x**:
 
-| SCA | Spring Cloud | Spring Boot | Nacos client theo BOM |
+| SCA | Spring Cloud | Spring Boot | Nacos client in BOM |
 | --- | --- | --- | --- |
 | **2025.0.0.0** | **2025.0.0** | **3.5.0** | **3.0.3** |
 | **2025.1.0.0** | **2025.1.0** | **4.0.0** | **3.1.1** |
 
-Đây là **baseline published mapping**, không đảm bảo tùy tiện trộn Spring Boot patch/minor bất kỳ. Nacos client version khác **MSE Nacos server engine version**; kiểm tra tương thích server-client, nhất là namespace public, auth và encryption.
+This is a **baseline published mapping**, not a guarantee for arbitrary Spring Boot patch/minor combinations. Nacos client version differs from **MSE Nacos server engine version**; check client-server compatibility, especially for the `public` namespace, auth, and encryption.
 
-### 8.1. Thay đổi quan trọng giữa các nhánh
+### 8.1. Key Changes Across Branches
 
-- **2025.0.x:** có đường tương thích Bootstrap cũ nhưng tài liệu khuyên dùng **spring.config.import**.
-- **2025.1.x:** **không còn hỗ trợ bootstrap.yml/bootstrap.properties** cho Nacos Config.
-- Với starter Nacos Config, nếu thiếu Nacos entry trong **spring.config.import**, app có thể báo: **The spring.config.import property is missing a nacos: entry**.
-- Có thể tắt import check, nhưng điều này dễ che phụ thuộc/thiếu config; không nên là giải pháp mặc định.
-- Tài liệu quick start 2025.0.x còn lưu ý nếu dùng **public namespace** hoặc namespace ID rỗng cần kiểm tra server Nacos 3.x theo hướng dẫn.
+- **2025.0.x:** retains a legacy Bootstrap compatibility path, yet docs recommend **`spring.config.import`**.
+- **2025.1.x:** **no longer supports `bootstrap.yml`/`bootstrap.properties`** for Nacos Config.
+- With the Nacos Config starter, missing a Nacos entry in **`spring.config.import`** can raise: **`The spring.config.import property is missing a nacos: entry`**.
+- You can disable the import check, though it masks missing config dependencies and should not be the default fix.
+- 2025.0.x quick-start docs also note that using the **`public` namespace** or empty namespace ID requires checking Nacos 3.x server guidance.
 
-### 8.2. Tránh hướng dẫn lỗi thời
+### 8.2. Avoid Outdated Tutorials
 
-Một tutorial cũ có thể viết:
+An old tutorial might show:
 - Spring Boot 2.x.
 - Spring Cloud Greenwich/Hoxton.
-- Nacos configs ở **bootstrap.yml**.
-- Trường shared-configs/extension-configs với precedence riêng của 2021.x.
+- Nacos configs in **`bootstrap.yml`**.
+- `shared-configs`/`extension-configs` fields with 2021.x precedence rules.
 
-Không áp thẳng vào Spring Boot 3.5/4.0 với SCA 2025.x. Đọc **release notes + SCA Nacos Advanced Guide của đúng nhánh** trước khi migrate.
+Do not paste these straight into Spring Boot 3.5/4.0 with SCA 2025.x. Read **release notes + SCA Nacos Advanced Guide for your exact branch** before migrating.
 
-## 9. Maven BOM cho Spring Boot 3.5 và SCA 2025.0
+## 9. Maven BOM for Spring Boot 3.5 and SCA 2025.0
 
-Ví dụ dùng Spring Boot 3.5.0, Spring Cloud 2025.0.0 và SCA 2025.0.0.0 theo published compatibility table. **Chưa được build/test runtime** trong bài học.
+This example uses Spring Boot 3.5.0, Spring Cloud 2025.0.0, and SCA 2025.0.0.0 per the published compatibility table. **Not built/runtime-tested** inside this lesson.
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -350,22 +350,22 @@ Ví dụ dùng Spring Boot 3.5.0, Spring Cloud 2025.0.0 và SCA 2025.0.0.0 theo 
 </project>
 ~~~
 
-### 9.1. Starter cần đúng phạm vi
+### 9.1. Scope Starters Appropriately
 
-Nếu chỉ dùng **Nacos Config**, không bắt buộc thêm **Nacos Discovery**. Nếu service cần đăng ký và khám phá, thêm **spring-cloud-starter-alibaba-nacos-discovery**. Ít starters giảm auto-configuration conflicts và security surface.
+If using only **Nacos Config**, **Nacos Discovery** is not mandatory. If the service needs registration and discovery, add **`spring-cloud-starter-alibaba-nacos-discovery`**. Fewer starters reduce auto-configuration conflicts and security surface.
 
-### 9.2. BOM không thay engine compatibility test
+### 9.2. BOM Does Not Replace Engine Compatibility Tests
 
-Trước khi đưa production:
-- Xác minh SCA release và Nacos server engine version.
-- Kiểm tra Spring Boot Actuator, Jackson và Java runtime.
-- Kiểm tra MSE client auth/KMS extension tương thích.
-- Xem Spring dependency tree, vulnerability advisories.
-- Thử startup khi Nacos đang sẵn sàng và khi tạm thời không liên lạc được.
+Before production:
+- Verify SCA release and Nacos server engine version.
+- Check Spring Boot Actuator, Jackson, and Java runtime.
+- Verify MSE client auth/KMS extension compatibility.
+- Inspect Spring dependency trees and vulnerability advisories.
+- Test startup both when Nacos is reachable and temporarily unreachable.
 
-## 10. application.yml: kết nối Nacos Config bằng spring.config.import
+## 10. `application.yml`: Connecting Nacos Config via `spring.config.import`
 
-Đây là mẫu **không chứa credential thật** cho SCA 2025.0.x:
+This is a **credential-free** template for SCA 2025.0.x:
 
 ~~~yaml
 spring:
@@ -389,18 +389,18 @@ management:
         enabled: true
 ~~~
 
-**Chỉ là cấu hình khung.** Địa chỉ/port **8848** thường gặp trong tài liệu Nacos, nhưng MSE có endpoint/port thực và protocol/client restrictions riêng: sao chép từ **MSE Console**. Nếu client auth bật, cấu hình credential provider/RAM role theo bản engine và SCA được hỗ trợ; không viết AK/SK trực tiếp vào Git.
+**Skeleton configuration only.** Address/port **8848** is common in Nacos docs, while MSE has its own exact endpoints/ports and protocol/client restrictions: copy from **MSE Console**. When client auth is enabled, configure credential providers/RAM roles supported by your engine and SCA version; never write AK/SK directly into Git.
 
-### 10.1. Ý nghĩa từng phần
+### 10.1. Meaning of Each Part
 
-- **spring.application.name:** tên app Spring, không tự quyết Data ID theo nhánh mới.
-- **spring.config.import:** khai báo config remote cụ thể ứng dụng phải tải.
-- **nacos:order-service.yaml?group=ORDER_PLATFORM:** Data ID order-service.yaml, Group ORDER_PLATFORM.
-- **spring.cloud.nacos.config.namespace:** **ID** namespace mục tiêu.
-- **server-addr:** endpoint Nacos/MSE.
-- **server.port:** local application HTTP port, **không** phải port Nacos.
+- **`spring.application.name`:** Spring app name; does not automatically determine Data ID on newer branches.
+- **`spring.config.import`:** declares exact remote configs the application must load.
+- **`nacos:order-service.yaml?group=ORDER_PLATFORM`:** Data ID `order-service.yaml`, Group `ORDER_PLATFORM`.
+- **`spring.cloud.nacos.config.namespace`:** target namespace **ID**.
+- **`server-addr`:** Nacos/MSE endpoint.
+- **`server.port`:** local application HTTP port, **not** Nacos port.
 
-### 10.2. Required so với optional
+### 10.2. Required vs. Optional
 
 ~~~yaml
 spring:
@@ -410,18 +410,18 @@ spring:
       - "optional:nacos:noncritical-ui.yaml?group=SHARED_BASE"
 ~~~
 
-- **nacos:** dành cho cấu hình **bắt buộc**, khi thiếu/không tải được nên fail fast theo ConfigData.
-- **optional:nacos:** dành cho nội dung **có thể thiếu**, phải có local defaults hợp lệ.
-- Không dùng optional để “sửa” quyền truy cập prod hoặc sai namespace.
-- Khi ứng dụng có cả required và optional items, hãy test chính xác behavior của nhánh/SDK khi **Nacos server unavailable vs Data ID not found**.
+- **`nacos:`** for **required** configs—when missing or unloadable, startup fails fast per ConfigData.
+- **`optional:nacos:`** for **optional** content—valid local defaults must exist.
+- Never use `optional` to "work around" missing prod permissions or a wrong namespace.
+- When an app mixes required and optional items, test exact behavior on your branch/SDK for **Nacos server unavailable vs. Data ID not found**.
 
-### 10.3. Lựa chọn Group cho từng import
+### 10.3. Specifying Group per Import
 
-SCA Advanced Guide 2025.x cho phép **?group=...** để override Group mặc định. Điều này hữu ích khi app đọc một config riêng và một config chung được phê duyệt. Nhưng **tổ hợp keys phải được ghi thành hợp đồng**, tránh team A bất ngờ sửa Group và ảnh hưởng team B.
+The SCA Advanced Guide 2025.x allows **`?group=...`** to override the default Group. This helps when an app loads a service-specific config alongside an approved shared config. Still, **key sets must be documented as a contract** so Team A does not accidentally alter the Group and impact Team B.
 
-### 10.4. Tắt refresh trên một import
+### 10.4. Disabling Refresh on an Import
 
-Ví dụ chính thức mô tả tham số:
+Official docs describe the parameter:
 
 ~~~yaml
 spring:
@@ -431,28 +431,28 @@ spring:
       - "optional:nacos:static-runtime.yaml?group=SHARED_BASE&refreshEnabled=false"
 ~~~
 
-Dòng thứ hai **không lắng nghe refresh động** theo cấu hình import. Điều này phù hợp với config cần **rollout/restart có kế hoạch** thay vì thay đổi giữa lúc app phục vụ request.
+The second entry **does not subscribe to dynamic refreshes** per the import config. This suits configs requiring **planned rollouts/restarts** rather than changing mid-traffic.
 
-## 11. Tạo cấu hình trên MSE Console
+## 11. Creating Configurations in the MSE Console
 
-Theo **MSE Create Configuration** cập nhật 03/2026, luồng chính:
+Per **MSE Create Configuration** (updated 03/2026), main steps:
 
-1. Đăng nhập MSE Console bằng **RAM identity được cấp quyền**.
-2. Chọn đúng **region** (ví dụ region có ACK/ECS app).
-3. Vào **Microservices Registry → Instances**.
-4. Chọn Nacos engine instance đã tạo.
-5. Mở **Configuration Management → Configurations**.
-6. Chọn **Namespace** từ danh sách.
-7. Chọn **Add Configuration**.
-8. Nhập **Data ID = order-service.yaml**, **Group = ORDER_PLATFORM**.
-9. Chọn **Configuration Format = YAML**.
-10. Nhập nội dung config minh họa, không secrets.
-11. Xem **Diff/Review** nếu workflow có hỗ trợ, ghi mô tả owner/ticket.
-12. Chọn **Release** để publish, xác minh xuất hiện đúng Namespace/Group.
-13. Khởi động sandbox consumer và kiểm tra property được tải.
-14. Kiểm tra listeners/metrics và ghi config version.
+1. Log in to the MSE Console with an **authorized RAM identity**.
+2. Select the exact **region** (e.g., where the ACK/ECS app resides).
+3. Go to **Microservices Registry → Instances**.
+4. Select the provisioned Nacos engine instance.
+5. Open **Configuration Management → Configurations**.
+6. Select **Namespace** from the dropdown.
+7. Click **Add Configuration**.
+8. Enter **Data ID = order-service.yaml**, **Group = ORDER_PLATFORM**.
+9. Select **Configuration Format = YAML**.
+10. Enter illustrative config content, without secrets.
+11. Review **Diff/Review** if supported by workflow, recording owner/ticket details.
+12. Click **Release** to publish and verify it appears under the right Namespace/Group.
+13. Start the sandbox consumer and verify properties load.
+14. Inspect listeners/metrics and record the config version.
 
-### 11.1. Nội dung Data ID mẫu
+### 11.1. Sample Data ID Content
 
 ~~~yaml
 checkout:
@@ -468,13 +468,13 @@ observability:
   sampling-rate: 0.1
 ~~~
 
-Dữ liệu không chứa secrets và chỉ có các con số giả lập. Nên có **schema validation** vì publish YAML parse hợp lệ chưa bảo đảm các giá trị business hợp lệ.
+This sample holds zero secrets and only synthetic numbers. Add **schema validation** because valid YAML syntax alone does not guarantee valid business values.
 
-### 11.2. Data ID content được quản lý theo một phiên bản
+### 11.2. Data ID Content Is Versioned as a Whole
 
-Với một Data ID chứa nhiều properties, **publish là cập nhật nội dung item**, không nên coi như atomic update trên mọi services đang subscribe. Clients có thể áp dụng không cùng thời điểm. Nếu nhiều Data IDs cần đổi đồng bộ, phải thiết kế **versioned rollout** hoặc app-side compatibility logic.
+When one Data ID contains multiple properties, **publishing updates the entire item**, not an atomic multi-service update across all subscribers. Clients may apply changes at slightly different times. If multiple Data IDs must switch together, design **versioned rollouts** or app-side compatibility logic.
 
-## 12. Mô hình publish, listen và refresh
+## 12. Publish, Listen, and Refresh Model
 
 ~~~mermaid
 sequenceDiagram
@@ -487,53 +487,53 @@ sequenceDiagram
     N-->>B: Notify/Deliver update to listener
     A->>A: Update Spring config / refresh supported beans
     B->>B: Update Spring config / refresh supported beans
-    Note over A,B: Hai Pods có thể áp dụng tại thời điểm khác nhau
+    Note over A,B: Two Pods may apply updates at different instants
     A-->>DEV: Metrics/report config revision
     B-->>DEV: Metrics/report config revision
 ~~~
 
-### 12.1. Publish đã thành công chưa chắc toàn bộ app đã áp dụng
+### 12.1. Publish Success Does Not Guarantee Full App Application
 
-Phân biệt:
-1. **Publisher thành công:** Nacos đã lưu revision.
-2. **Config listener nhận update:** client nhận được nội dung mới.
-3. **Application property được refresh:** Spring Environment/bean chuyển sang giá trị mới.
-4. **Business behavior mới hoạt động đúng:** các requests/threads/connection pools phản ánh cấu hình.
-5. **SLO và business invariants vẫn đạt:** change được chấp nhận vận hành.
+Distinguish:
+1. **Publisher succeeded:** Nacos saved the revision.
+2. **Config listener received update:** client SDK received new content.
+3. **Application property refreshed:** Spring Environment/beans switched to new values.
+4. **New business behavior works properly:** requests/threads/connection pools reflect the config.
+5. **SLOs and business invariants still hold:** the change is operationally accepted.
 
-Chỉ nhìn **Release succeeded** trong Console là chưa đủ cho một thay đổi rủi ro cao.
+Seeing **Release succeeded** in the Console alone is insufficient for high-risk changes.
 
-### 12.2. Listener không nhất thiết đồng nghĩa refresh mọi bean
+### 12.2. Listener Delivery Does Not Refresh Every Bean
 
-Một bean lấy property qua constructor hoặc cache value lúc startup có thể không thay khi Nacos update. Cần:
-- Sử dụng **@RefreshScope** tại bean phù hợp khi Spring Cloud refresh hỗ trợ.
-- Hoặc đọc giá trị từ **Environment** trong thời điểm sử dụng (nếu cần), nhưng phải đánh giá performance/consistency.
-- Với **@ConfigurationProperties**, kiểm tra cơ chế binding/refresh của phiên bản thực.
-- Với HttpClient/DB connection pool, có thể cần **reconfigure/restart** để thay config an toàn.
-- Kiểm tra các requests đang chạy lúc refresh; tránh một workflow dùng một nửa config cũ, nửa mới.
+A bean reading a property via constructor injection or caching it at startup may not update on Nacos changes. You must:
+- Use **`@RefreshScope`** on appropriate beans when Spring Cloud refresh supports it.
+- Or read from **`Environment`** at point of use (if suitable), evaluating performance/consistency trade-offs.
+- For **`@ConfigurationProperties`**, check binding/refresh behavior on your exact Spring version.
+- For HttpClients/DB connection pools, you may need **reconfiguration/restarts** to apply safely.
+- Guard in-flight requests during refreshes so one workflow does not mix half-old and half-new configs.
 
-### 12.3. Config không phải transaction toàn cụm
+### 12.3. Config Is Not a Cluster-Wide Transaction
 
-Nếu có 100 Pods:
-- 90 Pods nhận revision mới trong vài giây.
-- 10 Pods bị mất mạng tới Nacos.
-- Trong thời gian lệch, hai behavior có thể đồng tồn tại.
+Across 100 Pods:
+- 90 Pods receive the new revision within seconds.
+- 10 Pods experience transient network drops to Nacos.
+- During the skew window, two behaviors coexist.
 
-Cần thiết kế **backward compatibility**, phased rollout, config revision observability và rollback. Với policy thanh toán, không yêu cầu “mọi Pod thay ngay tức thì” nếu không có cơ chế bảo đảm mạnh hơn ở application/business data layer.
+Design for **backward compatibility**, phased rollouts, config revision observability, and rollbacks. For payment policies, never assume "all Pods switch instantaneously" without stronger safeguards at the application/business data layer.
 
-## 13. Thứ tự ưu tiên cấu hình trong Spring Boot và nhiều Data IDs
+## 13. Configuration Precedence in Spring Boot and Multiple Data IDs
 
-Ứng dụng Spring Boot thường có nhiều nguồn cấu hình:
-- Giá trị mặc định trong code.
-- application.yml/application-prod.yml đóng gói cùng JAR.
-- Spring profiles và externalized config files.
-- Nacos remote Data IDs qua **spring.config.import**.
-- Environment variables, system properties và command-line arguments.
-- Các PropertySources do thư viện/agent thêm.
+A Spring Boot app typically draws from multiple config sources:
+- Code defaults.
+- `application.yml`/`application-prod.yml` packaged in the JAR.
+- Spring profiles and externalized config files.
+- Nacos remote Data IDs via **`spring.config.import`**.
+- Environment variables, system properties, and command-line arguments.
+- PropertySources added by libraries/agents.
 
-### 13.1. Vì sao dễ nhầm precedence?
+### 13.1. Why Precedence Is Easy to Misunderstand
 
-Giả sử application.yml có:
+Suppose `application.yml` contains:
 
 ~~~yaml
 checkout:
@@ -544,28 +544,28 @@ spring:
       - "nacos:order-service.yaml?group=ORDER_PLATFORM"
 ~~~
 
-Còn Nacos order-service.yaml có:
+While Nacos `order-service.yaml` contains:
 
 ~~~yaml
 checkout:
   max-items: 20
 ~~~
 
-Theo **Spring ConfigData** cơ chế import, config nhập từ Nacos được đưa vào PropertySources/ConfigData theo thứ tự xác định của framework. Trong cấu hình thông thường, property imported có thể override property cùng tên ở tài liệu khai báo import; **nhưng không suy ra một bảng ưu tiên tuyệt đối** cho mọi profile, system property, env và nhiều imports nếu chưa kiểm tra trên phiên bản thực.
+Under **Spring ConfigData** import rules, configs imported from Nacos enter PropertySources/ConfigData in a framework-defined order. Typically, imported properties override same-named properties in the document declaring the import; **however, never deduce an absolute precedence table** across all profiles, system properties, env vars, and multiple imports without testing on your actual version.
 
-### 13.2. Test precedence bằng runtime thay vì đoán
+### 13.2. Test Precedence at Runtime Instead of Guessing
 
-Trong sandbox:
-1. Đặt checkout.max-items ở application.yml = 10.
-2. Đặt checkout.max-items ở Nacos = 20.
-3. Khởi động app và đọc property thực tế.
-4. Thêm một **environment variable** được Spring Boot map tới checkout.max-items = 30 theo convention phù hợp.
-5. Đọc lại property và ghi nguyên nhân nguồn nào thắng.
-6. Thử profile-specific application-prod.yml và nhiều Nacos Data IDs.
-7. Xem **Spring Environment**/Actuator env ở sandbox với **sanitization**; không expose secrets.
-8. Pin release train/test lại sau nâng Spring Boot/SCA.
+In a sandbox:
+1. Set `checkout.max-items` in `application.yml` = 10.
+2. Set `checkout.max-items` in Nacos = 20.
+3. Boot the app and read the effective property.
+4. Set an **environment variable** mapped by Spring Boot to `checkout.max-items = 30` per standard conventions.
+5. Re-read the property and record which source won and why.
+6. Test profile-specific `application-prod.yml` and multiple Nacos Data IDs.
+7. Inspect **Spring Environment**/Actuator env in sandbox with **sanitization**; never expose secrets.
+8. Pin the release train and re-test after any Spring Boot/SCA upgrade.
 
-### 13.3. Nhiều imports: tránh key collision
+### 13.3. Multiple Imports: Avoiding Key Collisions
 
 ~~~yaml
 spring:
@@ -575,35 +575,35 @@ spring:
       - "nacos:order-service.yaml?group=ORDER_PLATFORM"
 ~~~
 
-Một convention nên quy định:
-- Shared logging chỉ chứa **observability.***.
-- Order-service chứa **checkout.*** và **resilience.***.
-- Không đặt cùng key **checkout.max-items** ở cả hai files rồi phụ thuộc vào thứ tự mơ hồ.
-- Nếu cần override, viết integration test chứng minh **thứ tự, profile và precedence** trên version đang chạy.
+A clean convention dictates:
+- Shared logging only holds **`observability.*`**.
+- Order-service holds **`checkout.*`** and **`resilience.*`**.
+- Never put the same key `checkout.max-items` in both files and rely on ambiguous import order.
+- If overrides are intentional, write integration tests proving **order, profile, and precedence** on the running version.
 
-**Nhiều Data IDs không tạo transaction cross-item**. Nếu sửa Data ID A rồi B, consumer có thể nhìn thấy cấu hình A mới và B cũ trong giai đoạn chuyển tiếp.
+**Multiple Data IDs do not form cross-item transactions.** If you edit Data ID A then B, consumers may see new A with old B during the transition.
 
-### 13.4. Spring profile không quyết định Group trừ khi khai báo
+### 13.4. Spring Profiles Do Not Select Groups Unless Declared
 
-Nếu app bật profile **prod**, Nacos vẫn đọc đúng **Data ID và Group** trong import, chứ không tự động chuyển từ ORDER_PLATFORM sang ORDER_PLATFORM_PROD nếu chưa định nghĩa convention/import tương ứng. Tài liệu SCA 2025.x mới nhấn mạnh explicit ConfigData import; không dựa vào những hành vi auto-load implicit từ nhánh cũ.
+If the app activates profile **`prod`**, Nacos still reads the exact **Data ID and Group** specified in the import—it will not automatically switch from `ORDER_PLATFORM` to `ORDER_PLATFORM_PROD` without explicit conventions/imports. SCA 2025.x emphasizes explicit ConfigData imports rather than implicit auto-loading behaviors from legacy branches.
 
-## 14. Spring Boot code: đọc và làm mới thuộc tính
+## 14. Spring Boot Code: Reading and Refreshing Properties
 
-Có nhiều cách tiêu thụ Nacos properties trong Spring:
+There are several ways to consume Nacos properties in Spring:
 
-| Cách | Sử dụng | Rủi ro |
+| Approach | Usage | Risk |
 | --- | --- | --- |
-| **@Value** vào field startup | Ít thuộc tính đơn giản | Giá trị có thể không refresh nếu bean không được tái tạo |
-| **@RefreshScope** + @Value | Làm mới bean khi config refresh | Bean lifecycle, scoped proxy và in-flight requests |
-| **@ConfigurationProperties** | Nhóm cấu hình typed + validation | Cần xác minh binding/refresh trên Spring version |
-| **Environment.getProperty** | Đọc property tại thời điểm cần dùng | Read overhead/không snapshot consistency của nhiều properties |
-| **Nacos Java SDK Listener** | Callback trực tiếp khi Nacos config thay đổi | Phải tự parse, validate và bảo vệ thread-safety |
-| **Spring Cloud Bus/Actuator refresh** | Refresh nhiều instances qua event/endpoint theo cấu hình | Không thay policy canary/approval; cần secure endpoint |
+| **`@Value`** into startup fields | Few simple properties | Values may not refresh if bean is not recreated |
+| **`@RefreshScope`** + `@Value` | Recreates bean on config refresh | Bean lifecycle, scoped proxies, and in-flight requests |
+| **`@ConfigurationProperties`** | Typed config groups + validation | Verify binding/refresh on your Spring version |
+| **`Environment.getProperty`** | Reads property at call time | Read overhead/lacks multi-property snapshot consistency |
+| **Nacos Java SDK Listener** | Direct callback on Nacos config changes | Must handle parsing, validation, and thread safety yourself |
+| **Spring Cloud Bus/Actuator refresh** | Refreshes multiple instances via events/endpoints per config | Does not replace canary/approval policies; secure endpoints |
 
-### 14.1. Ví dụ @ConfigurationProperties
+### 14.1. `@ConfigurationProperties` Example
 
 ~~~java
-// Imports của Spring Boot rút gọn cho mục đích học tập.
+// Spring Boot imports abbreviated for learning clarity.
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.validation.annotation.Validated;
 import jakarta.validation.constraints.Max;
@@ -631,12 +631,12 @@ public class CheckoutSettings {
 }
 ~~~
 
-Đây là **POJO mẫu**, cần đăng ký **@EnableConfigurationProperties(CheckoutSettings.class)** hoặc quét **@ConfigurationPropertiesScan**, bổ sung Jakarta Validation implementation nếu muốn runtime validation. Nội dung Nacos đang minh họa dùng tiền tố **checkout** để khớp class này.
+This is a **sample POJO** requiring `@EnableConfigurationProperties(CheckoutSettings.class)` or `@ConfigurationPropertiesScan`, plus a Jakarta Validation implementation for runtime validation. The Nacos content illustrated earlier uses prefix **`checkout`** to match this class.
 
-### 14.2. Endpoint minh họa đọc giá trị
+### 14.2. Illustrative Endpoint Reading Values
 
 ~~~java
-// Demo sandbox, không expose thông tin nội bộ nhạy cảm trên public API.
+// Sandbox demo—never expose sensitive internal info on public APIs.
 @RestController
 @RequestMapping("/internal/demo")
 public class CheckoutDebugController {
@@ -653,12 +653,12 @@ public class CheckoutDebugController {
 }
 ~~~
 
-Nếu property source đổi nhưng bean chưa refresh/rebind theo cơ chế phiên bản, endpoint có thể vẫn trả giá trị cũ. Đây là **một phép thử**, không phải khẳng định cứ publish Nacos là bean tự đổi.
+If the property source updates yet the bean has not refreshed/rebound per version mechanics, the endpoint may still return the old value. This serves as **a verification probe**, not a promise that publishing to Nacos updates every bean automatically.
 
-### 14.3. Dùng @RefreshScope khi có cơ sở
+### 14.3. Using `@RefreshScope` Deliberately
 
 ~~~java
-// Minh họa @RefreshScope, cần spring-cloud-context và refresh event đúng.
+// Illustrates @RefreshScope; requires spring-cloud-context and valid refresh events.
 @RefreshScope
 @Component
 public class CheckoutPolicy {
@@ -675,34 +675,34 @@ public class CheckoutPolicy {
 }
 ~~~
 
-Cần xác minh với SCA 2025.x rằng Nacos listener/refreshEnabled tạo đúng refresh event và bean scoped được tái tạo. **Không đặt @RefreshScope tùy tiện lên DataSource, TransactionManager hoặc đối tượng critical state** nếu chưa test. Connection pools/socket clients có lifecycle và in-flight operations, có thể cần rolling restart an toàn.
+Verify on SCA 2025.x that Nacos listener/`refreshEnabled` triggers refresh events and recreates scoped beans properly. **Never slap `@RefreshScope` indiscriminately onto `DataSource`, `TransactionManager`, or critical stateful beans** without testing. Connection pools/socket clients have active operations and lifecycles better handled by safe rolling restarts.
 
-### 14.4. Mẫu giữ snapshot cấu hình nhất quán cho một request
+### 14.4. Pattern: Holding a Consistent Config Snapshot per Request
 
-Nếu nghiệp vụ cần nhiều properties phải thay cùng lúc (ví dụ checkout max amount, discount rate, retry mode):
-- Đóng gói thành **một immutable policy object**.
-- Parse/validate toàn bộ config mới ở thời điểm nhận.
-- Atomically replace reference nếu validate pass.
-- Một request đọc **một snapshot** trong thời gian xử lý.
-- Trường hợp rollout nhiều services, dùng explicit **policyVersion** trong event/API và backward compatibility.
+When business logic requires multiple properties to change together (e.g., checkout max amount, discount rate, retry mode):
+- Bundle them into **one immutable policy object**.
+- Parse/validate the entire new config upon receipt.
+- Atomically swap the reference only if validation passes.
+- Each request reads **one snapshot** for its entire execution.
+- When rolling out across multiple services, use an explicit **`policyVersion`** in events/APIs with backward compatibility.
 
-Nacos chỉ giao **content**; tính atomic của nhiều business fields và requests là phần triển khai ứng dụng.
+Nacos only delivers **content**; atomicity across multiple business fields and requests is the application's responsibility.
 
-## 15. Nacos Java SDK: get, listen và publish
+## 15. Nacos Java SDK: Get, Listen, and Publish
 
-Không phải mọi ứng dụng đều dùng SCA. Nacos Java SDK tự có **ConfigService**:
-- **getConfig(dataId, group, timeoutMs)**.
-- **addListener(dataId, group, listener)**.
-- **removeListener(dataId, group, listener)**.
-- **publishConfig(dataId, group, content)** theo phân quyền.
+Not every application uses SCA. The Nacos Java SDK provides **`ConfigService`**:
+- `getConfig(dataId, group, timeoutMs)`.
+- `addListener(dataId, group, listener)`.
+- `removeListener(dataId, group, listener)`.
+- `publishConfig(dataId, group, content)` per permissions.
 
-Theo tài liệu Nacos SDK, **namespace được chọn lúc khởi tạo ConfigService**, còn get/listen sử dụng **Data ID + Group**.
+Per Nacos SDK docs, **namespace is chosen when initializing `ConfigService`**, while get/listen operate on **Data ID + Group**.
 
-### 15.1. Ví dụ listener đơn giản
+### 15.1. Simple Listener Example
 
 ~~~java
-// Nacos Java SDK pseudocode; cần import và khởi tạo ConfigService
-// bằng endpoint + namespace + credential provider đúng môi trường.
+// Nacos Java SDK pseudocode; import and initialize ConfigService
+// with environment-appropriate endpoint + namespace + credential provider.
 ConfigService configService = createSandboxConfigService();
 
 String dataId = "order-service.yaml";
@@ -711,12 +711,12 @@ String group = "ORDER_PLATFORM";
 Listener listener = new Listener() {
     @Override
     public Executor getExecutor() {
-        return null; // SDK xử lý default executor theo version.
+        return null; // SDK handles default executor per version.
     }
 
     @Override
     public void receiveConfigInfo(String content) {
-        // Không log toàn bộ content vì có thể chứa secret.
+        // Never log full content as it could contain secrets.
         validateSchemaThenUpdateNonSensitiveState(content);
     }
 };
@@ -726,114 +726,114 @@ validateSchemaThenUpdateNonSensitiveState(initial);
 configService.addListener(dataId, group, listener);
 ~~~
 
-**Ví dụ mang tính khái niệm**. Trong ứng dụng production, việc đăng ký listener cần tránh mất event giữa getConfig và addListener; tài liệu Nacos có **getConfigAndSignListener** để thực hiện lấy giá trị hiện tại và đăng ký listener đồng bộ hơn. Quản lý exception/callback thread, validation, memory visibility và tắt listener khi shutdown.
+**Conceptual example.** In production, listener registration must avoid missing events between `getConfig` and `addListener`; Nacos docs provide **`getConfigAndSignListener`** to fetch initial values and attach listeners atomically. Handle exceptions/callback threads, validation, memory visibility, and listener removal on shutdown.
 
-### 15.2. Không publish config từ every application instance
+### 15.2. Do Not Let Every App Instance Publish Config
 
-Một service chỉ **đọc cấu hình** nên không có quyền **UpdateNacosConfig**. Đặt quyền publish ở CI/CD role hoặc nhóm operators được ủy quyền. Nếu app Pod bị xâm nhập nhưng chỉ có quyền read Data ID được phép, kẻ tấn công khó sửa rules của cả cụm.
+A service that only **reads configuration** should not hold **`UpdateNacosConfig`** permissions. Restrict publish rights to CI/CD roles or authorized operators. If an app Pod is compromised while holding read-only access to its own Data ID, attackers cannot tamper with cluster-wide rules.
 
-### 15.3. CAS giúp giảm ghi đè cấu hình song song
+### 15.3. CAS Helps Prevent Concurrent Overwrites
 
-Nacos SDK mới có publish config dạng **Compare-And-Swap (CAS)** dựa trên version/hash metadata theo API. Nó giúp tránh operator A vô tình ghi đè thay đổi của B khi thực hiện automation.
+Newer Nacos SDKs support **Compare-And-Swap (CAS)** config publishing based on version/hash metadata per API. This stops Operator A from silently overwriting Operator B's changes during automation runs.
 
-Với MSE Console, dùng **Diff/History** và approver, nhưng không giả định tất cả đường API hoặc mọi engine version đều cung cấp optimistic locking mạnh. Nếu tự viết publisher, cần kiểm tra API/CAS thực tế trước khi nói rằng update đã được bảo vệ khỏi lost update.
+In the MSE Console, use **Diff/History** and approvers, yet do not assume every API path or engine version guarantees strong optimistic locking. If building custom publishers, verify actual API/CAS behavior before claiming updates are safe from lost updates.
 
-## 16. Quản lý thay đổi cấu hình là một quy trình
+## 16. Configuration Change Management Is a Workflow
 
-Một cấu hình production phải có **người sở hữu, nguồn chân lý và phạm vi**.
+A production configuration must have **an owner, source of truth, and scope**.
 
 ~~~mermaid
 flowchart TD
-    NEED["Business/Incident yêu cầu đổi config"] --> PROPOSE["PR: before/after + reason + risk"]
+    NEED["Business/Incident requires config change"] --> PROPOSE["PR: before/after + reason + risk"]
     PROPOSE --> CHECK["Schema, security, integration validation"]
-    CHECK --> APPROVE{"Owner/Reviewer duyệt?"}
-    APPROVE -->|Không| REJECT["Không publish"]
-    APPROVE -->|Có| STAGING["Publish staging + smoke/load tests"]
-    STAGING --> CANARY["Canary config trên nhóm Pods"]
+    CHECK --> APPROVE{"Owner/Reviewer approved?"}
+    APPROVE -->|No| REJECT["Do not publish"]
+    APPROVE -->|Yes| STAGING["Publish staging + smoke/load tests"]
+    STAGING --> CANARY["Canary config on Pod subset"]
     CANARY --> METRICS["Listener, applied version, SLO, business invariants"]
     METRICS --> PASS{"Pass acceptance gates?"}
-    PASS -->|Không| ROLLBACK["Stop canary / Rollback config"]
-    PASS -->|Có| RELEASE["Full release hoặc mở dần scope"]
+    PASS -->|No| ROLLBACK["Stop canary / Rollback config"]
+    PASS -->|Yes| RELEASE["Full release or expand scope gradually"]
     RELEASE --> AUDIT["Audit event + version + owner"]
     AUDIT --> REVIEW["Post-change review + cleanup"]
 ~~~
 
-### 16.1. Nội dung Change Request
+### 16.1. Change Request Contents
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Change ID | CFG-2026-TEST-014 |
 | Service | order-service |
-| Namespace | prod-namespace-ID do MSE cấp |
+| Namespace | MSE-issued `prod-namespace-ID` |
 | Group | ORDER_PLATFORM |
 | Data ID | order-service.yaml |
-| Chủ sở hữu | Order team |
-| Người phê duyệt | Team lead + SRE cho change rủi ro |
-| Khác biệt | max-items 20 → 25 |
-| Mục tiêu | Cho phép giỏ hàng lớn hơn trong campaign |
-| Rủi ro | Tăng checkout DB writes / request size |
+| Owner | Order team |
+| Approver | Team lead + SRE for risky changes |
+| Diff | max-items 20 → 25 |
+| Objective | Allow larger carts during campaign |
+| Risk | Higher checkout DB writes / request size |
 | Sandbox tests | YAML/schema/performance smoke |
-| Canary scope | 1–2 instances hoặc tag canary |
-| Cửa sổ triển khai | Theo lịch release được duyệt |
-| Rollback | Quay về revision trước, kiểm tra listeners |
-| Bằng chứng | Audit event, metrics, dashboard snapshots |
+| Canary scope | 1–2 instances or canary tag |
+| Deployment window | Approved release schedule |
+| Rollback | Revert to prior revision, verify listeners |
+| Evidence | Audit events, metrics, dashboard snapshots |
 
-**Không ghi** secret plaintext hoặc config content nhạy cảm trong ticket/chat/CI logs.
+**Never paste** plaintext secrets or sensitive config content into tickets, chats, or CI logs.
 
-### 16.2. Thay config phải có owner, không chỉ có editor
+### 16.2. Config Changes Require an Owner, Not Just an Editor
 
-Một người được cấp quyền Console không có nghĩa họ **có thẩm quyền nghiệp vụ** để sửa payment retry, tax rate hoặc permission switches. Quy trình **separation of duties** nên phân vai:
+Having Console access does not mean someone holds **business authority** to alter payment retries, tax rates, or permission switches. Apply **separation of duties**:
 - Requester.
 - Data/config owner.
-- Security reviewer khi có auth/secret/data exposure.
+- Security reviewer for auth/secret/data-exposure changes.
 - Publisher/operator (CI/CD).
 - Observer/auditor.
 
-Các vai trò có thể được kiêm nhiệm ở nhóm nhỏ, nhưng quyền root/full-access không nên là đường publish mặc định.
+Roles can overlap in small teams, yet root/full-access must never be the default publishing path.
 
-### 16.3. Tiêu chí “thay đổi không thành công”
+### 16.3. Criteria for an "Unsuccessful Change"
 
-Change được coi thất bại nếu:
-- Một tỷ lệ Pods không nhận config mới.
-- SLO p95/p99 hoặc error rate vượt ngưỡng.
-- Bất kỳ business invariant quan trọng bị vi phạm.
-- Có lỗi parse/bind của một ứng dụng.
-- App chạy version không thống nhất mà không nằm trong giai đoạn canary.
-- Quyền client bị từ chối sau khi bật auth.
-- Không thể chứng minh đã dọn/rút config thử nghiệm.
+A change is considered failed if:
+- A subset of Pods fails to receive the new config.
+- SLO p95/p99 or error rate breaches thresholds.
+- Any key business invariant is violated.
+- Any application reports parse/bind errors.
+- Apps run inconsistent versions outside an active canary window.
+- Client permissions are denied after auth changes.
+- Test/canary configs cannot be proven cleaned up.
 
-Publish thành công chỉ là **một điều kiện kỹ thuật**, không phải **thành công vận hành**.
+Publish success is only **a technical prerequisite**, not **operational success**.
 
-## 17. Canary release Nacos Config trên MSE
+## 17. Canary Release for Nacos Config on MSE
 
-Theo tài liệu **MSE Configure a Canary Release, 20/06/2026**, MSE hỗ trợ đẩy config cho **một phần instances** trước khi full release.
+Per **MSE Configure a Canary Release, 2026-06-20**, MSE supports pushing config to **a subset of instances** prior to full release.
 
-### 17.1. IP-based canary
+### 17.1. IP-Based Canary
 
-Thích hợp cho số lượng instances nhỏ và IP ổn định:
+Suitable for small instance counts with stable IPs:
 
-1. Mở **Configuration Management → Configurations** ở đúng Nacos instance/Namespace.
-2. Chọn Data ID/Group và **Edit**.
-3. Chọn **IP-based Canary Release**.
-4. Chọn IP của **application nodes đang subscribe**.
-5. Xem so sánh cấu hình chính thức và bản canary.
-6. Chọn **Canary Release**.
-7. Xác nhận đúng listeners và giá trị tại các nodes.
-8. Theo dõi SLO và business invariants.
-9. Nếu ổn, **Full Release**; nếu lỗi, **Stop Canary Release**.
+1. Open **Configuration Management → Configurations** in the right Nacos instance/Namespace.
+2. Select Data ID/Group and click **Edit**.
+3. Choose **IP-based Canary Release**.
+4. Pick the IPs of **subscribed application nodes**.
+5. Inspect the diff between official and canary configurations.
+6. Click **Canary Release**.
+7. Confirm target listeners and values on those nodes.
+8. Monitor SLOs and business invariants.
+9. If healthy, **Full Release**; if failing, **Stop Canary Release**.
 
-**Giới hạn:** Với Nacos Client 1.x đi qua SLB, IP client có thể không được nhận diện chính xác. Trong ACK/Kubernetes, Pod IP thay đổi khi reschedule; canary theo IP dễ hết hiệu lực hoặc lệch scope.
+**Limitation:** With Nacos Client 1.x behind an SLB, client IPs may not be detected accurately. In ACK/Kubernetes, Pod IPs change upon rescheduling; IP-based canary easily goes stale or misses scope.
 
-### 17.2. Tag-based canary
+### 17.2. Tag-Based Canary
 
-MSE tài liệu 2026 nêu các ngưỡng hỗ trợ:
+2026 MSE docs list support thresholds:
 - **MSE Nacos engine ≥ 2.2.3.3**.
-- **Nacos open-source Client ≥ 2.3.2** để dùng custom application tags.
-- **Nacos Client ≥ 2.4.2** khi inject tag qua environment variables theo hướng dẫn.
+- **Nacos open-source Client ≥ 2.3.2** for custom application tags.
+- **Nacos Client ≥ 2.4.2** when injecting tags via environment variables per docs.
 
-Tag tích hợp thường dùng: **nacos.config.gray.label**.
+Commonly used built-in tag: **`nacos.config.gray.label`**.
 
-Ví dụ một nhãn canary logic:
+Example logical canary label:
 
 ~~~text
 Application: order-service
@@ -842,208 +842,208 @@ Group:      ORDER_PLATFORM
 Data ID:    order-service.yaml
 Tag key:    nacos.config.gray.label
 Tag value:  checkout-canary
-Scope:      tập Pods có nhãn checkout-canary theo Nacos client config
+Scope:      Pod subset labeled checkout-canary per Nacos client config
 ~~~
 
-Các field chỉ là mô tả logical configuration. Tag được đưa vào client bằng **properties/JVM args/env** theo version hỗ trợ; không mặc định một nhãn Kubernetes Pod bất kỳ sẽ tự được truyền tới Nacos SDK. Phải xác minh trong **MSE listener query**.
+These fields illustrate logical configuration. Tags are passed into clients via **properties/JVM args/env** per supported version; never assume an arbitrary Kubernetes Pod label is forwarded to the Nacos SDK automatically. Verify in **MSE listener query**.
 
-### 17.3. Lưu ý với Nacos Client 2025.x
+### 17.3. Note on Nacos Client 2025.x
 
-SCA 2025.0.0.0 dùng Nacos client 3.0.3 và 2025.1.0.0 dùng 3.1.1 theo release notes, nhưng **điều đó chưa tự xác nhận mọi MSE engine version và tag-injection method có hoạt động giống nhau**. Cần test end-to-end với MSE/Nacos/SCA combination cụ thể, không chỉ so sánh số phiên bản.
+SCA 2025.0.0.0 ships Nacos client 3.0.3 and 2025.1.0.0 ships 3.1.1 per release notes, yet **that does not automatically confirm every MSE engine version and tag-injection method behaves identically**. Run end-to-end tests with your exact MSE/Nacos/SCA combination rather than comparing version numbers alone.
 
-### 17.4. Config canary khác traffic canary
+### 17.4. Config Canary vs. Traffic Canary
 
-- **Config canary:** một số application instances nhận **config revision khác**.
-- **Traffic canary:** gateway/governance định tuyến một phần requests tới version/instances.
+- **Config canary:** a subset of application instances receives a **different config revision**.
+- **Traffic canary:** gateway/governance routes a subset of requests to specific versions/instances.
 
-Hai cơ chế có thể kết hợp nhưng **không phải cùng tính năng**. Nếu chỉ config-canary trên Pod A mà traffic không tới Pod A, bạn có thể không quan sát được tác động. Cần phối hợp labels/routing, đảm bảo business cohorts hợp lệ và có rollback.
+The two mechanisms can be combined, yet **they are not the same feature**. Applying config canary only to Pod A while no traffic reaches Pod A hides any real impact. Coordinate labels/routing, validate business cohorts, and maintain rollbacks.
 
-### 17.5. Kiểm tra đúng đối tượng canary
+### 17.5. Verifying the Exact Canary Targets
 
-- Đếm số listeners phù hợp tag.
-- Query listener version và push status.
-- Đọc applied config revision qua một endpoint nội bộ **không lộ secret** hoặc metrics label.
-- Kiểm tra traffic thật có đi qua instances canary.
-- Đảm bảo không có Pod ngoài scope nhận config canary.
-- Sau Full Release, không còn stale version kéo dài ngoài ngưỡng cho phép.
+- Count listeners matching the tag.
+- Query listener versions and push status.
+- Read applied config revision via an internal endpoint **exposing no secrets** or a metric label.
+- Confirm real traffic hits the canary instances.
+- Ensure no out-of-scope Pod received the canary config.
+- After Full Release, confirm no stale versions linger past acceptable windows.
 
-## 18. Lịch sử phiên bản, diff và rollback trong MSE
+## 18. Version History, Diff, and Rollback in MSE
 
-Theo tài liệu **MSE View Historical Versions, cập nhật 13/08/2026**, MSE lưu **lịch sử thay đổi cấu hình trong 30 ngày** cho tính năng được mô tả. Tại Console:
+Per **MSE View Historical Versions, updated 2026-08-13**, MSE retains **configuration change history for 30 days** for the described feature. In Console:
 
-1. Chọn region → MSE Registry instance.
-2. Vào **Configuration Management → Versions**.
-3. Chọn Namespace.
-4. Nhập cả **Data ID và Group**; chúng là trường bắt buộc khi tìm lịch sử.
-5. Xem từng revision, timestamp, operator metadata.
-6. Chọn bản trước, xem nội dung/diff.
-7. Nếu cần **Roll Back** để phục hồi giá trị.
-8. Kiểm tra listeners/apply và SLO sau rollback.
+1. Select region → MSE Registry instance.
+2. Go to **Configuration Management → Versions**.
+3. Select Namespace.
+4. Enter both **Data ID and Group**; both are required when searching history.
+5. Inspect each revision, timestamp, and operator metadata.
+6. Select a previous revision and inspect content/diff.
+7. If needed, click **Roll Back** to restore values.
+8. Verify listeners/application and SLOs after rollback.
 
-### 18.1. 30 ngày không phải audit retention vĩnh viễn
+### 18.1. 30 Days Is Not Permanent Audit Retention
 
-**MSE Console lịch sử 30 ngày không thể tự mở rộng bằng tùy chọn trong tính năng này.** Để giữ chứng cứ lâu hơn:
-- GitOps repo giữ approved non-secret desired config.
-- ActionTrail events/SLS có retention riêng.
-- Artifact manifest phiên bản config được ký/bảo vệ.
-- Ticket/change management có approver và rationale.
-- Không lưu secret plaintext trong Git/audit log.
+**MSE Console's 30-day history cannot be extended via an option in this feature.** For longer evidence retention:
+- Store approved non-secret desired configs in a GitOps repo.
+- Configure ActionTrail events/SLS with dedicated retention.
+- Keep signed/protected config version artifact manifests.
+- Maintain change tickets with approvers and rationale.
+- Never store plaintext secrets in Git or audit logs.
 
-Nếu luật/hợp đồng yêu cầu lưu lâu hơn 30 ngày, phải thiết kế audit pipeline độc lập theo policy.
+If legal/contract rules require >30 days retention, build an independent audit pipeline per policy.
 
-### 18.2. Khôi phục config không tự rollback side effects
+### 18.2. Restoring Config Does Not Roll Back Side Effects
 
-Nếu config mới cho phép 100% khách dùng coupon và tạo hàng nghìn đơn, quay về config cũ **không xóa đơn** hoặc hoàn tiền đã phát sinh. Phải có:
+If a bad config allowed 100% of customers to apply a coupon and generated thousands of orders, reverting the config **does not delete orders** or refund charges already issued. You need:
 - Incident response.
-- Reconciliation và business compensation.
+- Reconciliation and business compensation.
 - Config rollback.
-- Data corrections có approval riêng.
-- Kiểm tra event processing tiếp diễn khi configs bị đảo.
+- Separately approved data corrections.
+- Verification of ongoing event processing when configs flip back.
 
-**Config rollback ≠ database rollback**.
+**Config rollback ≠ database rollback.**
 
-### 18.3. Khi hai người cùng sửa một Data ID
+### 18.3. When Two People Edit the Same Data ID Concurrently
 
-Tình huống:
-- A mở bản v1 lúc 09:00.
-- B sửa và publish v2 lúc 09:05.
-- A vẫn mở v1 và publish thay đổi lúc 09:10.
+Scenario:
+- Person A opens revision v1 at 09:00.
+- Person B edits and publishes v2 at 09:05.
+- Person A still has v1 open and publishes edits at 09:10.
 
-Nếu không so version/diff/CAS, A có thể ghi đè B. Cần:
-- Trước publish xác nhận revision hiện tại.
-- Diff so với base revision đã review.
-- CAS/optimistic update nếu API hỗ trợ.
-- Quy định một pipeline owner hoặc merge queue cho cùng namespace/group/dataId.
-- Audit operator và rollback nhanh nếu lost update.
+Without version/diff/CAS checks, A overwrites B. Safeguards:
+- Verify the current revision before publishing.
+- Diff against the reviewed base revision.
+- Use CAS/optimistic updates where the API supports it.
+- Enforce a single pipeline owner or merge queue per `namespace/group/dataId`.
+- Audit operators and roll back quickly if a lost update occurs.
 
-## 19. Listener query: làm sao biết các Pods đã nhận thay đổi?
+## 19. Listener Query: How to Know Pods Received the Update?
 
-MSE có **Configuration Listening Query**, cho phép kiểm tra các ứng dụng đang subscribe Data ID/Group và tình trạng push.
+MSE provides **Configuration Listening Query** to inspect apps subscribed to a Data ID/Group and their push status.
 
-### 19.1. Quy trình xác minh sau publish
+### 19.1. Post-Publish Verification Workflow
 
-1. Chọn đúng MSE Nacos instance và namespace.
-2. Tìm Data ID/Group.
-3. Mở **Listening Query**.
-4. Kiểm tra số listeners và node identity/IP/tags.
-5. Với canary, xác minh nodes thuộc scope và revision/push status.
-6. Đối chiếu số Pods expected trên ACK với listeners thực.
-7. Kiểm tra startup/application logs, parse/bind errors.
-8. Dùng metrics nội bộ báo **config_applied_revision** hoặc hash an toàn.
-9. Kiểm tra business behavior ở canary và stable nodes.
-10. Nếu thiếu listeners/áp dụng lỗi, dừng full release và điều tra.
+1. Select the exact MSE Nacos instance and namespace.
+2. Locate the Data ID/Group.
+3. Open **Listening Query**.
+4. Inspect listener count and node identity/IP/tags.
+5. For canary, confirm target nodes match scope and show expected revision/push status.
+6. Reconcile expected Pod count on ACK against actual listeners.
+7. Check startup/application logs for parse/bind errors.
+8. Check internal metrics reporting **`config_applied_revision`** or a safe hash.
+9. Verify business behavior on both canary and stable nodes.
+10. If listeners are missing or application fails, halt full release and investigate.
 
-### 19.2. Listener push success chưa chắc behavior success
+### 19.2. Listener Push Success Does Not Guarantee Behavioral Success
 
-Một listener báo “Push succeeded” có thể chỉ biết SDK nhận config, trong khi:
-- Bean đã cache giá trị lúc startup.
-- Parser reject nội dung.
-- Connection pool không resize.
-- Business method chỉ đọc config cũ.
-- Có exception trong callback.
-- App bị routing traffic đến version khác.
+A listener showing "Push succeeded" may only confirm the SDK received the payload, while:
+- A bean cached the value at startup.
+- The parser rejected the content.
+- A connection pool did not resize.
+- A business method still reads an old config reference.
+- An exception occurred inside a callback.
+- Traffic is routing to a different version.
 
-Cần **cả listener evidence lẫn app-level metrics/assertions**.
+Collect **both listener evidence and app-level metrics/assertions**.
 
-### 19.3. Khi không thấy listener
+### 19.3. When Listeners Are Missing
 
-Kiểm tra theo thứ tự:
-- Application thực sự có Nacos Config starter?
-- Có spring.config.import tới Data ID đó?
-- Namespace **ID**, Group và server-addr trùng không?
-- Required import có startup errors?
-- Client auth/RAM policy có read permission?
-- Network/VPC/DNS/port/protocol mở đúng?
-- Listener bị tắt bởi refreshEnabled=false?
-- App đang chạy config version nào?
-- Có profile/env override khiến app không dùng giá trị?
+Check in order:
+- Does the application actually include the Nacos Config starter?
+- Is there a `spring.config.import` entry for that Data ID?
+- Do Namespace **ID**, Group, and `server-addr` match?
+- Did a required import throw startup errors?
+- Does client auth/RAM policy grant read permission?
+- Are network/VPC/DNS/ports/protocols open properly?
+- Was listening disabled by `refreshEnabled=false`?
+- Which config version is the app actually running?
+- Is a profile/env override masking the Nacos value?
 
-Không bắt đầu bằng cách cấp **AliyunMSEFullAccess** cho service account để “thử xem được không”.
+Never start troubleshooting by granting **`AliyunMSEFullAccess`** to a service account "just to see if it works."
 
-## 20. Đồng bộ cấu hình giữa các namespaces và regions
+## 20. Synchronizing Configurations Across Namespaces and Regions
 
-MSE Configuration Management có thể **clone cấu hình** giữa namespaces trong cùng region và **export/import** giữa regions/instances theo phạm vi tài liệu.
+MSE Configuration Management can **clone configurations** between namespaces in the same region and **export/import** across regions/instances within documented scopes.
 
-### 20.1. Clone cùng region
+### 20.1. Same-Region Clone
 
-1. Chọn source Namespace và items.
-2. Chọn **Clone**.
-3. Chọn destination Namespace.
-4. Nếu có cùng Data ID+Group, xem **Configuration Conflicts**.
-5. Dùng **View Diff** trước khi cho overwrite.
-6. Chọn skip/overwrite theo change approval, không nhấn overwrite mặc định.
-7. Kiểm tra destination config và listeners sau clone.
-8. Chỉ publish/release prod sau staging acceptance.
+1. Select source Namespace and items.
+2. Click **Clone**.
+3. Choose destination Namespace.
+4. If Data ID+Group collide, inspect **Configuration Conflicts**.
+5. Use **View Diff** before permitting overwrite.
+6. Choose skip/overwrite per change approval—never click overwrite blindly.
+7. Verify destination configs and listeners after cloning.
+8. Release to prod only after staging acceptance.
 
-### 20.2. Export/import khác region
+### 20.2. Cross-Region Export/Import
 
-Theo MSE docs 20/06/2026:
-- Export items ra tệp ZIP.
-- Nhập ZIP ở destination region/namespace.
-- Xác định conflict policy: **Stop Import**, **Skip** hoặc **Overwrite**.
-- Không chỉnh sửa trực tiếp ZIP export vì có thể gây lỗi import; nhập rồi sửa qua Console/pipeline theo quy định.
-- Kiểm tra khả năng tương thích old/new Nacos export/import.
-- Review nội dung có secrets trước khi đưa ZIP xuống máy/lưu artifact.
+Per MSE docs (2026-06-20):
+- Export items to a ZIP file.
+- Import the ZIP into the destination region/namespace.
+- Select a conflict policy: **Stop Import**, **Skip**, or **Overwrite**.
+- Never manually edit the exported ZIP as it can corrupt imports; import first and edit via Console/pipeline per policy.
+- Check export/import compatibility between older and newer Nacos versions.
+- Review contents for secrets before downloading ZIPs or archiving artifacts.
 
-### 20.3. Đồng bộ không nên copy y nguyên secrets/endpoints
+### 20.3. Syncing Must Not Copy Secrets/Endpoints Verbatim
 
-Thường có:
-- **Cấu hình chung giữa môi trường:** thresholds ban đầu, feature definitions, standard timeouts.
-- **Cấu hình riêng môi trường:** RDS/OSS endpoints, credentials, PSP mode, broker topic, tenant policies.
+Typically there are:
+- **Shared cross-environment configs:** initial thresholds, feature definitions, standard timeouts.
+- **Environment-specific configs:** RDS/OSS endpoints, credentials, PSP mode, broker topics, tenant policies.
 
-Nếu clone dev→prod toàn bộ mà không lọc:
-- Prod có thể dùng mock payment provider.
-- Dev có thể nhận prod RDS endpoint.
-- Secrets bị xuất sang environment không được phép.
-- Feature flags bị bật cho sai nhóm users.
+Blindly cloning dev → prod without filtering can cause:
+- Prod to hit a mock payment provider.
+- Dev to hit the prod RDS endpoint.
+- Secrets to leak into unauthorized environments.
+- Feature flags to turn on for the wrong users.
 
-Cần **template + environment overlays + approvals**, thay vì coi clone là publish an toàn.
+Use **templates + environment overlays + approvals**, rather than treating cloning as safe publishing.
 
-### 20.4. Cross-region DR
+### 20.4. Cross-Region DR
 
-Nacos config giữa hai regions không tự có strong global consistency. Khi disaster recovery:
-- Giữ snapshot/desired configs theo quy trình.
-- Xác minh namespace IDs khác nhau giữa engines.
-- Chạy sync/diff theo RPO/RTO đã đề ra.
-- Kiểm tra client auth và KMS region/key permissions.
-- Thử startup ở DR region trước.
-- Không tự định nghĩa failover chỉ bằng đổi server-addr nếu databases, MQ và OSS endpoints chưa chuyển.
+Nacos configs across two regions do not automatically maintain strong global consistency. For disaster recovery:
+- Keep approved snapshots/desired configs per runbook.
+- Track differing namespace IDs across engines.
+- Run sync/diffs matching RPO/RTO targets.
+- Verify client auth and KMS region/key permissions.
+- Test startup in the DR region beforehand.
+- Never define failover as merely changing `server-addr` if databases, MQ, and OSS endpoints have not failed over.
 
-## 21. MSE Nacos authentication và RAM authorization
+## 21. MSE Nacos Authentication and RAM Authorization
 
-Tài liệu MSE Nacos **2026** mô tả hai đường quyền:
+MSE Nacos **2026** docs describe two permission paths:
 
-1. **Console access:** RAM identity có thể quản trị MSE instance/config.
-2. **Client authentication:** Nacos SDK/SCA client đọc/ghi qua engine connection với credential provider và instance-level switches.
+1. **Console access:** RAM identity administering MSE instances/configs.
+2. **Client authentication:** Nacos SDK/SCA clients reading/writing via engine connections with credential providers and instance-level switches.
 
-Một số engine/edition có client auth **mặc định chưa bật**. Nên kiểm tra và bật theo **ConfigAuthEnabled**, **NamingAuthEnabled** khi dùng discovery, rồi phân quyền ít nhất.
+Some engines/editions have client auth **disabled by default**. Check and enable **`ConfigAuthEnabled`** (and **`NamingAuthEnabled`** if using discovery), then grant least privilege.
 
-### 21.1. Nguyên tắc least privilege
+### 21.1. Least-Privilege Principles
 
-| Identity | Quyền đề xuất | Không cần |
+| Identity | Recommended Permission | What It Must Not Have |
 | --- | --- | --- |
-| order-service runtime | Query đúng ORDER_PLATFORM/order-service.yaml và shared nonsecret | Update config hoặc đọc payment secrets |
-| payment-service runtime | Query payment Data IDs theo namespace prod | Đọc mọi namespaces |
-| config publisher CI | Update đúng approved Group/Data IDs | Full-access trên mọi Nacos instances |
-| SRE on-call | Read/audit/history, break-glass có hạn | Permanent root AccessKey |
-| Security reviewer | Xem policy/change metadata theo scope | Xem secrets plaintext nếu không cần |
-| Dev sandbox | Full sandbox scopes có giới hạn | Quyền write production |
+| `order-service` runtime | Query only `ORDER_PLATFORM/order-service.yaml` and non-secret shared configs | Update configs or read payment secrets |
+| `payment-service` runtime | Query payment Data IDs in prod namespace | Read access across all namespaces |
+| CI config publisher | Update approved Group/Data IDs only | Full-access across all Nacos instances |
+| On-call SRE | Read/audit/history, time-boxed break-glass | Permanent root AccessKeys |
+| Security reviewer | View policies/change metadata in scope | Plaintext secrets unless required |
+| Dev sandbox | Full scoped sandbox permissions | Write access to production |
 
-### 21.2. Fine-grained RAM actions của MSE
+### 21.2. Fine-Grained MSE RAM Actions
 
-Theo tài liệu **Fine-grained authentication for the configuration center, 08/09/2026**:
+Per **Fine-grained authentication for the configuration center, 2026-09-08**:
 
-- **mse:QueryNacosConfig:** quyền đọc/get/listen config qua SDK.
-- **mse:UpdateNacosConfig:** quyền publish/update config.
-- Resource ARN có thể đi tới instance, namespace, group và dataId, với mẫu dạng:
+- **`mse:QueryNacosConfig`:** permission to read/get/listen to configs via SDK.
+- **`mse:UpdateNacosConfig`:** permission to publish/update configs.
+- Resource ARNs can scope down to instance, namespace, group, and dataId in the form:
 
 ~~~text
 acs:mse:*:*:instance/<instance-id>/<namespace-id>/<group>/config/<data-id>
 ~~~
 
-Đây là **định dạng giải thích**, thay placeholders theo đúng tài liệu MSE/RAM. Hãy dùng **RAM JSON Script Editor** khi các MSE custom actions không xuất hiện trong visual policy editor.
+This is an **illustrative format**; verify exact placeholders against MSE/RAM documentation. Use the **RAM JSON Script Editor** when fine-grained MSE custom actions do not appear in the visual policy editor.
 
-### 21.3. Minh họa RAM policy read-only
+### 21.3. Read-Only RAM Policy Illustration
 
 ~~~json
 {
@@ -1058,57 +1058,57 @@ acs:mse:*:*:instance/<instance-id>/<namespace-id>/<group>/config/<data-id>
 }
 ~~~
 
-**Đây là ví dụ policy minh họa**, cần thay instance ID/namespace ID, kiểm tra ARN syntax/region/account/wildcard scope và thử bằng một identity sandbox. Không dùng wildcard toàn account nếu chỉ cần một Data ID.
+**Illustrative policy example only**—substitute real instance ID/namespace ID, verify ARN syntax/region/account/wildcard scopes, and test with a sandbox identity. Never use account-wide wildcards when only one Data ID is needed.
 
-### 21.4. Bật authentication an toàn
+### 21.4. Enabling Authentication Safely
 
-1. Inventory clients đang kết nối tới engine.
-2. Cấp read permissions theo Group/Data IDs.
-3. Cấu hình client credential providers/roles được hỗ trợ.
-4. Thử trên staging engine.
-5. Bật **ConfigAuthEnabled** và nếu dùng Naming thì **NamingAuthEnabled** theo supported version.
-6. Phát hiện unauthorized clients qua logs/metrics.
-7. Migrate tất cả services và verify listener/registration.
-8. Thu hồi AccessKeys cũ không còn sử dụng.
-9. Theo dõi outage/permission errors sau cutover.
+1. Inventory all clients connecting to the engine.
+2. Grant read permissions by Group/Data ID.
+3. Configure supported client credential providers/roles.
+4. Test on a staging engine.
+5. Enable **`ConfigAuthEnabled`** (and **`NamingAuthEnabled`** if using Naming) per supported version.
+6. Detect unauthorized clients via logs/metrics.
+7. Migrate all services and verify listeners/registrations.
+8. Revoke unused legacy AccessKeys.
+9. Monitor for outages/permission errors after cutover.
 
-**Không bật auth đột ngột** trên production engine nếu ứng dụng chưa được chuẩn bị credentials: có thể khiến tất cả instances fail đọc/refresh config hoặc fail startup.
+**Never flip authentication on abruptly** on a production engine before apps have credentials ready: all instances can fail config reads/refreshes or fail startup.
 
-## 22. Secrets và KMS: không đặt mọi thứ vào YAML plaintext
+## 22. Secrets and KMS: Do Not Put Everything in Plaintext YAML
 
-Nacos Config rất hữu ích để phân phối **nonsecret runtime parameters**. Nhưng nó không nên trở thành nơi phát tán plaintext:
-- Password database.
-- AccessKey/SecretKey.
-- Payment provider API token.
-- OAuth client secret.
+Nacos Config is great for distributing **non-secret runtime parameters**. It should never become a plaintext broadcast mechanism for:
+- Database passwords.
+- AccessKey/SecretKey pairs.
+- Payment provider API tokens.
+- OAuth client secrets.
 - Private signing keys.
 - Customer personal data.
 
-### 22.1. MSE configuration encryption
+### 22.1. MSE Configuration Encryption
 
-Tài liệu MSE **Configuration Encryption, 01/09/2026**:
-- MSE Nacos config thông thường lưu dưới dạng **plaintext** nếu không bật encryption.
-- MSE tích hợp **KMS** để encrypt/decrypt configs.
-- Tính năng hỗ trợ theo edition, tài liệu đề cập **Developer, Professional và Serverless** editions với KMS requirements.
-- Khi bật **Data Encryption** cho config, Data ID có thể được tự thêm tiền tố **cipher-** theo cơ chế UI.
-- Client decryption có yêu cầu **version/SDK/KMS endpoint/role** và authorization phù hợp.
+MSE **Configuration Encryption, 2026-09-01** docs state:
+- MSE Nacos configs are stored in **plaintext** by default unless encryption is enabled.
+- MSE integrates with **KMS** to encrypt/decrypt configs.
+- Support depends on edition; docs mention **Developer, Professional, and Serverless** editions with KMS prerequisites.
+- Enabling **Data Encryption** on a config may automatically prepend **`cipher-`** to the Data ID via UI mechanics.
+- Client decryption requires compatible **versions/SDKs/KMS endpoints/roles** and authorization.
 
-**Cẩn thận:** Nếu bạn đã tạo Data ID **cipher-order-service.yaml**, import phải trỏ đúng Data ID thực theo cách hỗ trợ; không tự coi Nacos tự giải mã với tên order-service.yaml ban đầu trong mọi trường hợp.
+**Caution:** If you create Data ID **`cipher-order-service.yaml`**, imports must reference the actual Data ID as supported; do not assume Nacos automatically decrypts under the original `order-service.yaml` name in every scenario.
 
-### 22.2. Encrypt at rest không giải quyết toàn bộ secret lifecycle
+### 22.2. Encryption at Rest Does Not Solve the Entire Secret Lifecycle
 
-Ngay cả khi MSE lưu ciphertext:
-- Client có quyền decrypt có thể nhận plaintext.
-- Logs, heap dumps, debug endpoints vẫn có thể rò rỉ.
-- AccessKey dài hạn vẫn có vòng đời rotation.
-- Một config shared nhiều apps có thể mở rộng phạm vi đọc secret.
+Even when MSE stores ciphertext:
+- Any client authorized to decrypt receives plaintext.
+- Logs, heap dumps, and debug endpoints can still leak it.
+- Long-lived AccessKeys still require rotation lifecycles.
+- A config shared across apps widens secret exposure.
 
-Với secrets quan trọng nên dùng **KMS/Secrets Manager** hoặc cơ chế credential provider thích hợp, phân quyền theo app/role, rotation và audit. Đừng đưa secret vào public Git repo hoặc in ra logs/Actuator.
+For sensitive secrets, use **KMS/Secrets Manager** or proper credential providers with per-app/role permissions, rotation, and auditing. Never put secrets into public Git repos or print them in logs/Actuator.
 
-### 22.3. Nguyên tắc config và secret riêng biệt
+### 22.3. Principle: Separate Config and Secrets
 
 ~~~yaml
-# Nacos Config (không chứa secrets)
+# Nacos Config (contains no secrets)
 payment:
   provider:
     mode: "sandbox"
@@ -1119,98 +1119,98 @@ payment:
     enabled: true
 ~~~
 
-API credentials của provider lấy từ **Secret Manager/runtime identity** được cấp quyền; không đưa key vào Nacos YAML trên chỉ vì tiện.
+Provider API credentials come from **Secret Manager/authorized runtime identity**; never paste keys into the Nacos YAML above for convenience.
 
-### 22.4. Quyền xem config không phải quyền xem mọi hệ thống
+### 22.4. Config Read Permission Is Not Universal System Access
 
-Runtime identity được cấp **QueryNacosConfig** không tự có quyền SELECT RDS hoặc OSS GetObject. Ngược lại nếu cả client đọc config có credentials với quyền RDS quá rộng, kẻ tấn công có thể lợi dụng credentials trong config để truy cập tài nguyên khác. Dùng **scoped service roles** và hạn chế secrets được chia sẻ.
+A runtime identity granted **`QueryNacosConfig`** does not automatically receive `SELECT` on RDS or `GetObject` on OSS. Conversely, if a config-reading client holds overly broad RDS credentials stored inside a shared config, a compromise can pivot to other resources. Use **scoped service roles** and minimize shared secrets.
 
-## 23. Network, TLS và giảm bề mặt tấn công
+## 23. Networking, TLS, and Attack Surface Reduction
 
-- Sử dụng **private VPC endpoint** cho MSE Nacos khi app chạy trên ACK/ECS/SAE trong cùng network hoặc tuyến được phép.
-- Kiểm tra Security Groups, ACL, DNS, vSwitch và endpoint/port đúng theo engine.
-- Dùng TLS/transport encryption theo supported protocol/client version; không giả định mọi Nacos endpoint tự TLS.
-- Không mở Nacos Console/public port cho Internet nếu không cần.
-- Tách app runtime credentials (read) và pipeline publish credentials (write).
-- Giới hạn management APIs và đăng nhập Console theo RAM/MFA/organization policy.
-- Đánh giá cross-region traffic, egress costs và data residency.
-- Không expose **/actuator/env, /actuator/configprops** hoặc endpoint debug chứa config ra Internet.
-- Audit các máy dev/CI có thể export config ZIP vì ZIP có thể chứa secrets.
+- Use **private VPC endpoints** for MSE Nacos when apps run on ACK/ECS/SAE in the same network or permitted routes.
+- Verify Security Groups, ACLs, DNS, vSwitches, and exact engine endpoints/ports.
+- Use TLS/transport encryption per supported protocol/client version; do not assume every Nacos endpoint enables TLS automatically.
+- Never expose Nacos Console/public ports to the Internet unnecessarily.
+- Separate app runtime credentials (read) from pipeline publish credentials (write).
+- Restrict management APIs and Console logins via RAM/MFA/organization policies.
+- Evaluate cross-region traffic, egress fees, and data residency.
+- Never expose **`/actuator/env`**, **`/actuator/configprops`**, or config-dumping debug endpoints to the Internet.
+- Audit dev/CI workstations allowed to export config ZIPs, as ZIPs could carry sensitive values.
 
-### 23.1. Configuration isolation khác network isolation
+### 23.1. Configuration Isolation Differs from Network Isolation
 
-Chỉ tạo Namespace prod và dev trên cùng Nacos engine **không thay**:
+Merely creating prod and dev Namespaces on the same Nacos engine **does not replace**:
 - VPC network segmentation.
 - RAM authentication/authorization.
-- Database access policy.
-- Kubernetes NetworkPolicy.
+- Database access policies.
+- Kubernetes NetworkPolicies.
 - Tenant-level auth.
 - Secret encryption.
 
-Nếu yêu cầu compliance/criticality cao, cân nhắc **riêng instance, account, region** thay vì dựa hoàn toàn vào Namespace logic.
+Under strict compliance or high criticality, consider **separate instances, accounts, or regions** rather than relying solely on logical Namespaces.
 
-## 24. Quan sát thay đổi và audit dài hạn
+## 24. Change Observability and Long-Term Auditing
 
-MSE Console cung cấp lịch sử và listener query; để ghi lại sự kiện xuyên services có thể kết hợp **ActionTrail + SLS + alerts**.
+MSE Console provides history and listener queries; to record events across services, combine **ActionTrail + SLS + alerts**.
 
-### 24.1. ActionTrail cho configuration change
+### 24.1. ActionTrail for Configuration Changes
 
-Tài liệu MSE use case **11/03/2026** minh họa:
-- MSE config update phát sinh management event, ví dụ **UpdateNacosConfig**.
-- ActionTrail thu sự kiện.
-- SLS truy vấn theo event.serviceName/eventName/region.
-- SLS alert gửi thông báo qua integration như DingTalk webhook.
+MSE use case docs (**2026-03-11**) illustrate:
+- MSE config updates emit management events, e.g., **`UpdateNacosConfig`**.
+- ActionTrail captures the event.
+- SLS queries by `event.serviceName`/`eventName`/`region`.
+- SLS alerts send notifications via integrations such as DingTalk webhooks.
 
-**Không mặc định đã bật đủ pipeline này** chỉ vì MSE instance tồn tại. Phải tạo trail, delivery/retention, filters và alert rules.
+**Do not assume this pipeline is active automatically** just because an MSE instance exists. Create the trail, delivery/retention, filters, and alert rules.
 
-### 24.2. Nên lưu metadata gì?
+### 24.2. What Metadata Should Be Logged?
 
-- Timestamp UTC và region.
-- Instance ID, namespaceId, group, dataId.
+- UTC timestamp and region.
+- Instance ID, `namespaceId`, `group`, `dataId`.
 - Operator principal / CI job ID.
-- Old/new revision identifier hoặc hash không tiết lộ nội dung.
-- Change request ID, approver và risk classification.
-- Canary scope và listener reachability.
-- Results của schema validation/SLO gates.
-- Rollback event nếu có.
+- Old/new revision identifier or non-leaking content hash.
+- Change request ID, approver, and risk classification.
+- Canary scope and listener reachability.
+- Schema validation/SLO gate results.
+- Rollback event if triggered.
 
-**Không lưu plaintext config hoặc Secrets vào audit thông thường.** Khi cần chứng cứ về nội dung đã thay, dùng encrypted evidence store có quyền truy cập riêng và retention theo policy.
+**Never write plaintext configs or secrets into ordinary audit logs.** When proof of exact changed content is required, use an encrypted evidence store with separate access control and retention policy.
 
-### 24.3. Metrics cho config delivery
+### 24.3. Config Delivery Metrics
 
-| Metric gợi ý | Ý nghĩa | Cảnh báo |
+| Suggested Metric | Meaning | Alert Trigger |
 | --- | --- | --- |
-| expected_listeners | Số instances dự kiến subscribe | Không thấy listener ở 1 Pod |
-| active_listeners | Số listeners hiện hành | Giảm bất thường |
-| config_publish_total | Số changes theo scope | Release ngoài change window |
-| config_delivery_errors | SDK push/pull failures | Tăng sau auth/network change |
-| config_parse_errors | YAML/binding validation fail | Bất kỳ ở prod critical config |
-| applied_revision | Revision app thực sự dùng | Lệch với planned version |
-| change_to_applied_latency | Thời gian từ publish đến applied | Vượt rollout SLO |
-| config_rollback_total | Số lần rollback | Tăng sau rollout |
-| service_error_rate | 5xx/functional errors | Vượt threshold |
-| p95_latency | User-facing latency | Tăng sau config change |
+| `expected_listeners` | Expected subscribed instances | Missing listener on 1 Pod |
+| `active_listeners` | Current active listeners | Sudden drop |
+| `config_publish_total` | Change count by scope | Release outside change window |
+| `config_delivery_errors` | SDK push/pull failures | Spike after auth/network change |
+| `config_parse_errors` | YAML/binding validation failures | Any in prod critical config |
+| `applied_revision` | Revision actually active in app | Skew from planned version |
+| `change_to_applied_latency` | Time from publish to applied | Exceeds rollout SLO |
+| `config_rollback_total` | Rollback count | Spike after rollout |
+| `service_error_rate` | 5xx/functional errors | Exceeds threshold |
+| `p95_latency` | User-facing latency | Rises after config change |
 
-**Tên metrics là quy ước triển khai**, không mặc định mọi tên này đã có trong MSE/ARMS. Nên instrument application, exporter và dashboards tương ứng.
+**Metric names are implementation conventions**, not guaranteed built-in names in MSE/ARMS. Instrument applications, exporters, and dashboards accordingly.
 
-### 24.4. Kiểm tra SLO trước/giữa/sau publish
+### 24.4. Checking SLOs Before, During, and After Publish
 
-- Baseline 15–30 phút hoặc cửa sổ phù hợp.
-- Canary cohort latency/errors/business metrics.
-- So với stable cohort và biến động traffic.
-- Nếu vượt ngưỡng, Stop Canary hoặc Rollback.
-- Sau full release, kiểm tra drift theo Pod.
-- Ghi kết luận/owner; không tuyên bố an toàn chỉ vì listener reported success.
+- Capture a 15–30 minute baseline (or appropriate window).
+- Watch canary cohort latency/errors/business metrics.
+- Compare against the stable cohort and traffic shifts.
+- If thresholds breach, Stop Canary or Rollback.
+- After full release, verify zero drift across Pods.
+- Record conclusion/owner; never declare safety based solely on listener push success.
 
-## 25. GitOps và Configuration as Code
+## 25. GitOps and Configuration as Code
 
-MSE Console tiện cho thao tác, nhưng dùng hoàn toàn click-ops dễ tạo **desired-state drift**:
-- Config trong Git khác Console.
-- Người trực chỉnh mà không review.
-- Không biết Data ID nào đang được deploy.
-- Rollback vượt 30-day history trở nên khó.
+MSE Console is convenient, yet pure click-ops causes **desired-state drift**:
+- Config in Git diverges from Console.
+- On-call edits without review.
+- Unclear which Data IDs are actually deployed.
+- Rollbacks beyond the 30-day history window become difficult.
 
-### 25.1. Mô hình quản trị đề xuất
+### 25.1. Recommended Governance Structure
 
 ~~~text
 config-repository/
@@ -1232,27 +1232,27 @@ config-repository/
     allowed-changes.md
 ~~~
 
-**Đây là cấu trúc minh họa**, không yêu cầu tạo các file này trong module hiện tại. Với credentials/PII, **không lưu plaintext** trong repo; dùng secret references hoặc encrypted secret workflow được phê duyệt.
+**Illustrative structure only**—no need to create these files in the current module. For credentials/PII, **never store plaintext** in the repo; use secret references or an approved encrypted secrets workflow.
 
-### 25.2. Pipeline GitOps an toàn
+### 25.2. Safe GitOps Pipeline
 
-1. Developer tạo PR thay đổi config.
-2. Schema lint và semantic constraints chạy trên bản nháp.
-3. Security scan chặn AK/SK/API tokens và unsafe endpoints.
-4. Review bởi owner + SRE/Security theo mức rủi ro.
-5. CI publish vào MSE Nacos staging qua **scoped UpdateNacosConfig**.
-6. Integration tests kiểm tra Nacos import/refresh.
-7. Canary production qua IP/tag theo supported feature.
-8. Monitor listeners, app revision, p95/error/business invariants.
-9. Promote full release hoặc stop/rollback.
-10. Ghi changed revision/hash, ticket và audit event.
-11. Đối chiếu desired Git vs actual MSE config định kỳ.
-12. Khi drift xuất hiện, không auto-overwrite tùy tiện; xác minh có hotfix hợp lệ không.
+1. Developer opens a PR modifying config.
+2. Schema linting and semantic constraints run on the draft.
+3. Security scan blocks AK/SK/API tokens and unsafe endpoints.
+4. Review by owner + SRE/Security per risk tier.
+5. CI publishes to MSE Nacos staging using **scoped `UpdateNacosConfig`**.
+6. Integration tests verify Nacos import/refresh.
+7. Production canary via IP/tag per supported feature.
+8. Monitor listeners, app revisions, p95/errors/business invariants.
+9. Promote to full release or stop/rollback.
+10. Record changed revision/hash, ticket, and audit event.
+11. Reconcile Git desired state vs. actual MSE config periodically.
+12. When drift is detected, never auto-overwrite blindly; check whether an emergency hotfix is valid.
 
-### 25.3. Một policy gate mẫu
+### 25.3. Sample Policy Gate
 
 ~~~yaml
-# Policy manifest nội bộ minh họa, KHÔNG phải MSE API chính thức.
+# Illustrative internal policy manifest, NOT an official MSE API.
 change:
   id: "CFG-TEST-014"
   owner: "order-team"
@@ -1275,13 +1275,13 @@ rollback:
   restore_previous_revision: true
 ~~~
 
-Tất cả ngưỡng là **ví dụ nội bộ**, không phải giới hạn mặc định của Alibaba Cloud. Manifest không chứa namespace ID/credential thật khi đưa vào public documentation.
+All thresholds are **internal examples**, not default Alibaba Cloud limits. Never include real namespace IDs/credentials in manifests placed in public documentation.
 
-## 26. Kiểm thử nội dung cấu hình trước khi publish
+## 26. Validating Configuration Content Before Publishing
 
-Nacos bảo đảm cơ chế lưu/tra/phân phối cấu hình theo phạm vi tính năng, nhưng **không bảo đảm giá trị YAML hợp lệ về nghiệp vụ**. Một tài liệu parse được vẫn có thể gây outage.
+Nacos handles storing, querying, and distributing configs within feature scope, yet **does not guarantee YAML values are valid for business logic**. A syntactically valid document can still cause an outage.
 
-### 26.1. Những giá trị sai dù YAML hợp lệ
+### 26.1. Invalid Values Inside Valid YAML
 
 ~~~yaml
 checkout:
@@ -1294,316 +1294,316 @@ cache:
   ttl-seconds: 0
 ~~~
 
-Đây là ví dụ **không an toàn**. Trước khi publish cần validation:
+This is an **unsafe** example. Validate before publishing:
 
-| Thuộc tính | Ràng buộc minh họa | Tại sao |
+| Property | Illustrative Constraint | Why |
 | --- | --- | --- |
-| checkout.max-items | 1..100 | Ngăn giá trị âm/quá cao |
-| checkout.payment-timeout-ms | 100..30000 | Ngăn timeout gần 0 |
-| payment-retry.max-attempts | 0..3 | Chặn retry storm |
-| cache.ttl-seconds | 10..86400 | Hạn chế load DB không cần |
-| payment.provider.mode | Phù hợp môi trường | Không gọi PSP thật từ staging |
-| logging.root-level | Không DEBUG nếu có PII trong prod | Chống lộ dữ liệu/chi phí |
-| gateway.allowed-origins | Domain allowlist | Không mở CORS tùy tiện |
+| `checkout.max-items` | 1..100 | Reject negative/excessive values |
+| `checkout.payment-timeout-ms` | 100..30000 | Prevent near-zero timeouts |
+| `payment-retry.max-attempts` | 0..3 | Block retry storms |
+| `cache.ttl-seconds` | 10..86400 | Avoid unnecessary DB load |
+| `payment.provider.mode` | Match environment | Never hit real PSP from staging |
+| `logging.root-level` | No DEBUG with PII in prod | Prevent data leaks/cost spikes |
+| `gateway.allowed-origins` | Domain allowlist | Never open CORS arbitrarily |
 
-Ngưỡng là **mục tiêu giả định của bài thực hành**, không phải hạn mức dịch vụ Alibaba Cloud.
+Thresholds are **hypothetical lab targets**, not Alibaba Cloud service limits.
 
-### 26.2. Chuỗi validation
+### 26.2. Validation Chain
 
-1. Parse YAML/JSON và kiểm định cấu trúc.
-2. Chặn duplicate keys/unknown properties theo chính sách.
-3. Dùng JSON Schema hoặc Spring Boot typed properties validation.
-4. Quét AccessKey/password/token và nhầm lẫn endpoint dev/prod.
-5. Kiểm tra constraints liên thuộc nhiều fields.
-6. So diff với revision được duyệt.
-7. Chạy integration test bằng Spring Boot/SCA đúng release train.
-8. Canary trong sandbox hoặc một cohort nhỏ.
-9. Kiểm tra applied revision, SLO và business effect.
-10. Chỉ full release nếu tất cả gates PASS.
+1. Parse YAML/JSON and validate syntax.
+2. Reject duplicate keys/unknown properties per policy.
+3. Enforce JSON Schema or Spring Boot typed properties validation.
+4. Scan for AccessKeys/passwords/tokens and dev/prod endpoint mix-ups.
+5. Check cross-field invariants.
+6. Diff against the approved revision.
+7. Run integration tests with Spring Boot/SCA on the exact release train.
+8. Canary in a sandbox or small cohort.
+9. Verify applied revision, SLOs, and business effects.
+10. Proceed to full release only if all gates PASS.
 
-### 26.3. Schema drift giữa hai phiên bản ứng dụng
+### 26.3. Schema Drift Between Two App Versions
 
-Một ứng dụng v2 thêm **inventory.reserve-timeout-ms** còn v1 chưa hiểu. Khi v1/v2 tồn tại cùng lúc:
-- Property mới có default an toàn không?
-- Config mới có được v1 bỏ qua hoặc từ chối không?
-- Config cũ có làm v2 fail startup không?
-- Có rollback v2 mà không phải rollback Data ID mới không?
-- Nên tách Data ID hay dùng **policyVersion** tương thích ngược?
-- Có test start/refresh trên cả v1 và v2 không?
+A v2 app adds **`inventory.reserve-timeout-ms`** that v1 does not recognize. When v1/v2 coexist:
+- Does the new property have a safe default?
+- Will v1 ignore or reject the new config?
+- Does the old config break v2 startup?
+- Can v2 roll back without rolling back the new Data ID?
+- Should Data IDs be split or use a backward-compatible **`policyVersion`**?
+- Were startup/refresh tested on both v1 and v2?
 
-**Nacos không tự giải quyết tương thích phiên bản của code và config.**
+**Nacos does not automatically solve compatibility between code versions and config versions.**
 
-## 27. Refresh runtime hay rolling restart?
+## 27. Runtime Refresh or Rolling Restart?
 
-Câu hỏi đúng không phải “Nacos có refresh không?” mà là **component này có hỗ trợ áp thay đổi khi đang chạy không?**
+The right question is not "Does Nacos support refresh?"—it is **"Can this component safely apply changes while running?"**
 
-| Nhóm | Hướng chọn | Cần test |
+| Category | Preferred Approach | What to Test |
 | --- | --- | --- |
-| Feature flag đơn giản | Dynamic canary | Logic request đang chạy, cache |
-| Text hiển thị, một vài threshold | Dynamic nếu consumer code hỗ trợ | Binding và consistency |
-| Client retries/timeouts | Dynamic cẩn trọng | Retry storm, old connections |
+| Simple feature flag | Dynamic canary | In-flight requests, caching |
+| Display text, simple thresholds | Dynamic if consumer code supports | Binding and consistency |
+| Client retries/timeouts | Careful dynamic | Retry storms, existing connections |
 | Thread pool/connection pool | Reconfigure/rolling restart | Active work, thread safety |
-| JDBC URL/credentials | Secret rotation/rolling restart | Transaction, pooled connections |
-| Consumer group/topic | Planned redeploy | Rebalance, offsets, at-least-once |
+| JDBC URL/credentials | Secret rotation/rolling restart | Transactions, pooled connections |
+| Consumer group/topic | Planned redeploy | Rebalancing, offsets, at-least-once |
 | Nacos Namespace/endpoint | Planned cutover | Config client lifecycle |
-| Tenant auth/security policy | Review cao, often coordinated rollout | Bypass khi mixed versions |
-| Schema của RDS | Database migration | Không phải Nacos refresh |
+| Tenant auth/security policy | High review, often coordinated rollout | Bypasses across mixed versions |
+| RDS schema | Database migration | Not a Nacos refresh |
 
-### 27.1. Một policy snapshot cho một request
+### 27.1. One Policy Snapshot per Request
 
-Khi đổi cùng lúc các giá trị về discount rate, max order amount và payment retry:
-- Parse **cả nội dung mới** và validate trước.
-- Tạo **immutable policy snapshot** có version.
-- Atomically swap reference cho code mới.
-- Một request chỉ dùng một snapshot trong toàn workflow.
-- Lưu **business policyVersion** ở event/transaction record nếu cần replay.
+When updating discount rate, max order amount, and payment retries simultaneously:
+- Parse **the full new payload** and validate first.
+- Build an **immutable versioned policy snapshot**.
+- Atomically swap the reference for incoming code.
+- Each request uses one snapshot throughout its entire workflow.
+- Record **`business policyVersion`** on event/transaction rows if replay is needed.
 
-Nacos publish một document; **không tự bảo đảm sự nhất quán xuyên nhiều requests, Data IDs hoặc services**.
+Nacos publishes a single document; **it does not guarantee consistency across multiple requests, Data IDs, or services**.
 
-### 27.2. Thay nhiều flags phụ thuộc nhau
+### 27.2. Changing Interdependent Flags
 
-Thứ tự an toàn:
-1. Deploy code hiểu cả config cũ và mới.
-2. Publish các trường mới ở trạng thái disabled.
+Safe sequence:
+1. Deploy code that understands both old and new configs.
+2. Publish new fields in disabled state.
 3. Canary service v2.
-4. Bật feature mới cho cohort nhỏ.
-5. Đo SLO/business metrics.
-6. Mở rộng traffic rồi mới bỏ config cũ.
+4. Enable the new feature for a small cohort.
+5. Measure SLOs/business metrics.
+6. Expand traffic, then remove old config fields afterward.
 
-Không đổi nhiều Data IDs rồi mặc định tất cả Pods sẽ nhận trong cùng một transaction toàn hệ thống.
+Never edit multiple Data IDs assuming all Pods pick them up in one system-wide transaction.
 
-## 28. Capacity, cache và sự cố kết nối Nacos
+## 28. Capacity, Caching, and Nacos Connectivity Outages
 
-Nacos có quota/capacity và cơ chế **server local dump/client snapshots** phụ thuộc version. **Không dùng Nacos Config như database/OSS** để lưu CSV lớn, PII hoặc hàng triệu business records.
+Nacos has quotas/capacities and **server local dump/client snapshot** mechanisms depending on version. **Never use Nacos Config like a database or OSS** to store large CSVs, PII, or millions of business records.
 
-### 28.1. Cache không là nguồn chân lý mới
+### 28.1. Cache Is Not a New Source of Truth
 
-- Source of truth là trạng thái cấu hình chính thức trên Nacos persistence/control plane.
-- Server local dumps/cache giúp phục vụ reads/recovery.
-- Client có khả năng cache/failover theo SDK/version.
-- Cập nhật cache giữa nodes có thể không tức thì.
-- Không sửa dump files trực tiếp để “ép config mới” trên Nacos managed.
+- Source of truth is the authoritative config state on Nacos persistence/control plane.
+- Server local dumps/caches assist reads/recovery.
+- Clients provide caching/failover per SDK/version.
+- Cache updates across nodes may not be instantaneous.
+- Never hand-edit dump files to "force new config" on managed Nacos.
 
-### 28.2. Lỗi Nacos khi application đang chạy
+### 28.2. Nacos Failure While Applications Are Running
 
-- Pod đã tải config **có thể** tiếp tục chạy bằng giá trị cache.
-- Config update mới có thể không được nhận cho tới khi kết nối phục hồi.
-- Pod cold-start với **required nacos:** có thể fail startup.
-- Pod dùng **optional:nacos:** có thể khởi động với default nhưng sai business/safety.
-- Nacos outage không nên tự kéo theo restart tất cả Pods qua liveness probe.
+- Pods that already loaded config **may** keep running on cached values.
+- New config updates will not arrive until connectivity recovers.
+- Cold-starting Pods with **required `nacos:`** may fail startup.
+- Pods using **`optional:nacos:`** may boot with defaults yet risk wrong business/safety behavior.
+- A Nacos outage should never cascade into mass Pod restarts via liveness probes.
 
-### 28.3. Kubernetes health probes
+### 28.3. Kubernetes Health Probes
 
-SCA docs 2025.x cảnh báo: Nacos HealthIndicator mặc định tắt; nếu bật rồi dùng toàn bộ /actuator/health cho **liveness**, một network glitch tới Nacos có thể khiến hàng loạt Pods restart dù business code vẫn khỏe.
+SCA 2025.x docs warn: Nacos HealthIndicator is off by default; if enabled and the entire `/actuator/health` is wired to **liveness**, a brief Nacos network glitch can restart Pods en masse even though business logic is healthy.
 
-- **Liveness:** process có bị kẹt không?
-- **Readiness:** Pod hiện có thể xử lý requests theo contract không?
-- **Nacos health:** diagnostic/alert độc lập theo scope.
-- Kiểm tra cold/warm startup và fallback thực trên version đang dùng.
+- **Liveness:** is the process wedged?
+- **Readiness:** can this Pod handle requests per contract right now?
+- **Nacos health:** independent diagnostic/alert signal within scope.
+- Test cold/warm startups and real fallback behavior on your exact version.
 
-## 29. Troubleshooting theo các lớp
+## 29. Layered Troubleshooting
 
-| Lỗi | Nguyên nhân điển hình | Kiểm tra |
+| Error | Typical Cause | What to Check |
 | --- | --- | --- |
-| Missing nacos import error | Có starter nhưng thiếu spring.config.import | application.yml, SCA version |
-| Không tải Data ID | Sai namespace/group/Data ID | Tra exact triple |
-| Đọc staging khi chạy prod | Namespace ID sai hoặc endpoint sai | Runtime config/env |
-| App dùng fallback nguy hiểm | optional import/default không an toàn | Startup policy |
-| 403 unauthorized | ConfigAuthEnabled, RAM policy, role/token | QueryNacosConfig scope |
-| Console được, SDK không được | Console permission khác client auth | Engine-level credential |
-| Nacos connection refused | VPC/DNS/SG/port/protocol | Endpoint MSE Console |
-| Publish xong app vẫn cũ | Listener, bean cache/refresh | Listening Query, applied revision |
-| Chỉ vài Pods đổi giá trị | Tag canary, network/cached state | Listener status/labels |
-| IP canary không ổn định | IP Pods đổi khi reschedule | Tag canary nếu version hỗ trợ |
-| Tag canary không match | Inject tag sai hoặc SDK cũ | Engine/client matrix |
-| Concurrent overwrite | Hai người cùng sửa Data ID | Revision/diff/CAS |
-| KMS Data ID sai | cipher- prefix/SDK decrypt config | Encryption setup |
-| New content parse fail | Schema/charset/YAML invalid | Config validator |
-| Runtime field không đổi | Env/JVM ưu tiên, bean cache | Spring Environment |
-| History quá 30 ngày | MSE retention policy | ActionTrail/SLS archive |
-| Clone sai môi trường | Conflict policy overwrite | Diff/source/destination |
-| Bật auth gây outage | Chưa chuẩn bị app credentials | Phased auth rollout |
-| Nacos lỗi làm Pods restart | Health indicator đưa vào liveness | Probe split |
-| Nội dung quá lớn | Quota/maxSize/content overhead | Product limits và instance metrics |
+| Missing nacos import error | Starter present without `spring.config.import` | `application.yml`, SCA version |
+| Data ID not loaded | Wrong namespace/group/Data ID | Verify exact triple |
+| Prod reads staging config | Wrong Namespace ID or endpoint | Runtime config/env |
+| App uses dangerous fallback | `optional:` import/unsafe defaults | Startup policy |
+| 403 unauthorized | `ConfigAuthEnabled`, RAM policy, role/token | `QueryNacosConfig` scope |
+| Console works, SDK fails | Console permission differs from client auth | Engine-level credentials |
+| Nacos connection refused | VPC/DNS/SG/port/protocol | MSE Console endpoint |
+| Published yet app keeps old value | Listener, bean cache/refresh | Listening Query, applied revision |
+| Only some Pods update | Tag canary, network/cached state | Listener status/labels |
+| IP canary unstable | Pod IPs change on reschedule | Tag canary if version supports |
+| Tag canary does not match | Wrong tag injection or old SDK | Engine/client matrix |
+| Concurrent overwrite | Two users edited the same Data ID | Revision/diff/CAS |
+| Wrong KMS Data ID | `cipher-` prefix/SDK decrypt config | Encryption setup |
+| New content fails to parse | Invalid schema/charset/YAML | Config validator |
+| Runtime field unchanged | Env/JVM precedence, bean cache | Spring Environment |
+| History older than 30 days | MSE retention policy | ActionTrail/SLS archive |
+| Cloned wrong environment | Overwrite conflict policy | Diff/source/destination |
+| Enabling auth causes outage | App credentials unprepared | Phased auth rollout |
+| Nacos error restarts Pods | Health indicator inside liveness | Split probes |
+| Content too large | Quota/maxSize/content overhead | Product limits and instance metrics |
 
-### 29.1. Quy trình kiểm tra khi app không tải cấu hình
+### 29.1. Checklist When App Fails to Load Config
 
-1. Xác minh **region/MSE instance** và VPC endpoint.
-2. Kiểm tra **Namespace ID** thực, không phải display name.
-3. Kiểm tra **Group** và Data ID đúng chữ hoa/thường.
-4. Kiểm tra file import trong **application.yml** theo release SCA.
-5. Kiểm tra Nacos config item có tồn tại và đúng content format.
-6. Kiểm tra RAM principal có **mse:QueryNacosConfig** theo scope.
-7. Kiểm tra network/DNS/port/auth handshake.
-8. Kiểm tra listener subscription và refreshEnabled.
-9. Kiểm tra property precedence (env/CLI/profile).
-10. Kiểm tra bean actual value/applied config revision.
-11. Đối chiếu Logs/ARMS/SLS và time of last successful update.
-12. Nếu lỗi production, áp runbook rollback và escalation.
+1. Verify **region/MSE instance** and VPC endpoint.
+2. Verify the actual **Namespace ID**, not display name.
+3. Verify exact case-sensitive **Group** and **Data ID**.
+4. Check imports in **`application.yml`** per SCA release.
+5. Confirm the Nacos config item exists with the right content format.
+6. Confirm RAM principal has **`mse:QueryNacosConfig`** in scope.
+7. Check network/DNS/port/auth handshake.
+8. Check listener subscription and `refreshEnabled`.
+9. Check property precedence (env/CLI/profile).
+10. Check actual bean values/applied config revision.
+11. Cross-check Logs/ARMS/SLS and timestamp of last successful update.
+12. On production failure, execute the rollback and escalation runbook.
 
-**Không cấp AliyunMSEFullAccess cho Pod** để thử quyền vì rủi ro có thể sửa toàn bộ cấu hình khi Pod bị xâm nhập.
+**Never grant `AliyunMSEFullAccess` to a Pod** to test permissions, as a compromised Pod could rewrite all configurations.
 
-## 30. Runbook: thay cấu hình sai trên production
+## 30. Runbook: Bad Config Pushed to Production
 
-### 30.1. Kịch bản
+### 30.1. Scenario
 
-Operator thay **checkout.payment-timeout-ms 2500 → 100** khiến 40% checkout requests timeout. Nacos release báo thành công nhưng một số Pods vẫn đang dùng giá trị cũ.
+An operator changes **`checkout.payment-timeout-ms` from 2500 → 100**, causing 40% of checkout requests to time out. Nacos reports release succeeded, yet a few Pods still hold the old value.
 
-### 30.2. Trình tự ứng phó
+### 30.2. Response Sequence
 
-1. **Freeze changes** tới Namespace/Group/Data ID liên quan.
-2. Kiểm tra revision/operator/timestamp và diff.
-3. Kiểm tra p95/p99, 5xx, retry rate và business metrics.
-4. Ngăn retry storm/circuit breaker theo runbook.
-5. Nếu đang canary, **Stop Canary Release**.
-6. Nếu đã Full Release, vào **MSE Config Versions** chọn bản trước và Roll Back theo approval.
-7. Query **Listening information** để xác minh applied revision trên Pods.
-8. Nếu đã có payment unknown states, reconcile provider/ledger; không tự đánh dấu thành công.
-9. Theo dõi SLO cho đến khi ổn định và đảm bảo không còn drift.
-10. Lưu ticket/audit metadata; thêm schema lower bound để ngăn lặp sự cố.
+1. **Freeze changes** on the affected Namespace/Group/Data ID.
+2. Inspect revision/operator/timestamp and diff.
+3. Check p95/p99, 5xx, retry rates, and business metrics.
+4. Contain retry storms/circuit breakers per runbook.
+5. If in canary, click **Stop Canary Release**.
+6. If already Full Release, open **MSE Config Versions**, select the prior revision, and Roll Back with approval.
+7. Query **Listening information** to verify applied revisions across Pods.
+8. If payments entered unknown states, reconcile with provider/ledger; never mark success automatically.
+9. Monitor SLOs until stable and confirm zero drift remains.
+10. Save ticket/audit metadata; add schema lower bounds to prevent recurrence.
 
-### 30.3. Khi không thể rollback bằng Console
+### 30.3. When Console Rollback Is Unavailable
 
-Có thể vì history quá 30 ngày, không có quyền, control plane đang lỗi hoặc batch changes có conflict. Sử dụng Git desired configuration hoặc encrypted backups đã được duyệt thông qua pipeline có scoped permissions. **Không sửa database/local dump của managed Nacos** hoặc cấp quyền root bừa bãi.
+This can happen if history exceeds 30 days, permissions are lacking, the control plane is impaired, or batch changes conflict. Use desired configuration from Git or approved encrypted backups via a scoped pipeline. **Never modify managed Nacos databases/local dumps** or hand out root permissions recklessly.
 
-**Rollback config chỉ sửa hành vi từ thời điểm áp dụng trở đi**, không đảo ngược các payment, email hoặc DB mutations đã xảy ra.
+**Config rollback only fixes behavior from the moment it applies onward**—it does not undo payments, emails, or DB mutations that already happened.
 
-## 31. Thực hành A: Namespace và Group isolation
+## 31. Lab A: Namespace and Group Isolation
 
-**Điều kiện:** Nacos/MSE sandbox và Spring Boot sample đã cấu hình, không dùng production.
+**Prerequisites:** Configured Nacos/MSE sandbox and Spring Boot sample; never use production.
 
-### 31.1. Tạo ba config resources
+### 31.1. Create Three Config Resources
 
-| Namespace | Group | Data ID | checkout.max-items |
+| Namespace | Group | Data ID | `checkout.max-items` |
 | --- | --- | --- | ---: |
 | dev-id | ORDER_PLATFORM | order-service.yaml | 10 |
 | staging-id | ORDER_PLATFORM | order-service.yaml | 20 |
 | staging-id | PAYMENT_PLATFORM | order-service.yaml | 5 |
 
-Các Namespace IDs ở đây chỉ là **ký hiệu**, phải dùng ID do engine cấp.
+Namespace IDs here are **placeholders**; use the IDs issued by your engine.
 
-### 31.2. Các bước
+### 31.2. Steps
 
-1. Tạo namespaces dev/staging.
-2. Tạo Groups/Data IDs đúng bộ triple.
-3. Publish ba bản với values như bảng.
-4. Chạy order-service với dev Namespace ID/Group ORDER_PLATFORM; kỳ vọng 10.
-5. Đổi sang staging Namespace ID, cùng Group; kỳ vọng 20.
-6. Đổi sang PAYMENT_PLATFORM cùng staging namespace; kỳ vọng 5.
-7. Kiểm tra Config Listening Query theo đúng triple.
-8. Cấp RAM read-only principal chỉ được đọc staging/ORDER_PLATFORM.
-9. Dùng tài khoản đó thử update Data ID; expected **AccessDenied** khi client auth/policy đúng.
-10. Thử đọc config nằm ngoài scope; expected denied, không lộ nội dung.
-11. Ghi kết quả, xóa test configs và revoke credentials.
+1. Create dev/staging namespaces.
+2. Create Groups/Data IDs matching the exact triples.
+3. Publish the three configs with the values in the table.
+4. Run `order-service` with dev Namespace ID/Group `ORDER_PLATFORM`; expect `10`.
+5. Switch to staging Namespace ID, same Group; expect `20`.
+6. Switch to `PAYMENT_PLATFORM` in staging namespace; expect `5`.
+7. Inspect Config Listening Query for each triple.
+8. Grant a read-only RAM principal access to `staging/ORDER_PLATFORM` only.
+9. Using that account, try updating the Data ID; expect **AccessDenied** with proper client auth/policy.
+10. Try reading a config outside scope; expect denied without content leakage.
+11. Record results, delete test configs, and revoke credentials.
 
-### 31.3. Mẫu phiếu kiểm
+### 31.3. Verification Sheet Template
 
-| Kiểm tra | Expected | Actual | Pass? |
+| Check | Expected | Actual | Pass? |
 | --- | --- | --- | --- |
 | dev / ORDER_PLATFORM | max-items=10 | ... | ... |
 | staging / ORDER_PLATFORM | max-items=20 | ... | ... |
 | staging / PAYMENT_PLATFORM | max-items=5 | ... | ... |
-| Wrong namespace/group | Không đọc nhầm item | ... | ... |
+| Wrong namespace/group | Does not read wrong item | ... | ... |
 | Read-only role publish | Denied | ... | ... |
 | QA role read prod | Denied | ... | ... |
 
-Không điền số đo thực nghiệm khi chưa chạy dịch vụ.
+Do not fill in empirical measurements without actually running the service.
 
-## 32. Thực hành B: spring.config.import và refresh
+## 32. Lab B: `spring.config.import` and Refresh
 
-### 32.1. Mục tiêu
+### 32.1. Objectives
 
-Đọc cấu hình qua SCA 2025.x, kiểm tra **publish → listener → bean applied**, phân biệt required/optional import.
+Load configuration via SCA 2025.x, verify **publish → listener → bean applied**, and distinguish required vs. optional imports.
 
-### 32.2. Quy trình
+### 32.2. Procedure
 
-1. Dùng Maven BOM SCA 2025.0.0.0/Spring Boot 3.5.0 và Nacos Config starter.
-2. Tạo sandbox Data ID order-service.yaml với max-items=20.
-3. Cấu hình **spring.config.import** theo mục 10; điền endpoint/Namespace ID thật.
-4. Chạy ứng dụng, đọc max-items qua endpoint nội bộ.
-5. Publish max-items=25.
-6. Dùng MSE **Listening Query** xác nhận client nhận version mới.
-7. Đọc lại endpoint, ghi giá trị/thời gian áp dụng.
-8. Nếu vẫn 20, kiểm tra bean refresh/Environment/config precedence.
-9. Thử một non-critical Data ID với **refreshEnabled=false**.
-10. Thử missing optional Data ID ở sandbox và quan sát fallback.
-11. Thử missing required Data ID, ghi startup behavior.
-12. Rollback revision và xác minh applied config.
-13. Dọn Data IDs/test app, ghi logs không chứa secrets.
+1. Use Maven BOM SCA 2025.0.0.0/Spring Boot 3.5.0 and the Nacos Config starter.
+2. Create sandbox Data ID `order-service.yaml` with `max-items=20`.
+3. Configure **`spring.config.import`** per Section 10 using real endpoint/Namespace ID.
+4. Start the app and read `max-items` via the internal endpoint.
+5. Publish `max-items=25`.
+6. Use MSE **Listening Query** to confirm the client received the new revision.
+7. Re-query the endpoint and record value/propagation time.
+8. If still `20`, inspect bean refresh/Environment/config precedence.
+9. Test a non-critical Data ID with **`refreshEnabled=false`**.
+10. Test a missing optional Data ID in sandbox and observe fallback.
+11. Test a missing required Data ID and record startup behavior.
+12. Roll back the revision and confirm applied config.
+13. Clean up test Data IDs/app, verifying logs hold no secrets.
 
-### 32.3. Câu hỏi sau lab
+### 32.3. Post-Lab Questions
 
-- Vì sao Group/Namespace phải đúng đồng thời?
-- Publish success khác listener success và application behavior success ra sao?
-- Khi nào cần @RefreshScope, khi nào phải restart?
-- Vì sao optional:nacos có thể nguy hiểm cho payment/security policy?
-- Vì sao không nên đặt Nacos health vào Kubernetes liveness?
+- Why must Group and Namespace both match?
+- How does publish success differ from listener success and application behavioral success?
+- When is `@RefreshScope` needed vs. a restart?
+- Why can `optional:nacos` be dangerous for payment/security policies?
+- Why should Nacos health not be placed in Kubernetes liveness?
 
-## 33. Thực hành C: Canary MSE theo IP/tag và rollback
+## 33. Lab C: MSE IP/Tag Canary and Rollback
 
-**Mục tiêu:** Phát hành thay đổi max-items chỉ tới một nhóm Pods rồi mở rộng hoặc rollback.
+**Objective:** Release a `max-items` change to a subset of Pods first, then expand or roll back.
 
-### 33.1. Điều kiện
+### 33.1. Prerequisites
 
-- MSE Nacos sandbox engine và edition hỗ trợ canary.
-- Có từ hai ứng dụng/Pods đang subscribe cùng Data ID.
-- Nếu dùng tag canary, xác minh **MSE engine ≥ 2.2.3.3**, Nacos client hỗ trợ tag và phương thức inject tags tương ứng.
-- Có endpoint nội bộ/metric thể hiện applied revision mà không lộ secrets.
-- Có SLO/owner và rollback plan.
+- MSE Nacos sandbox engine and edition supporting canary.
+- At least two apps/Pods subscribed to the same Data ID.
+- If using tag canary, confirm **MSE engine ≥ 2.2.3.3**, tag-capable Nacos client, and matching tag injection method.
+- An internal endpoint/metric showing applied revision without leaking secrets.
+- Defined SLO/owner and rollback plan.
 
-### 33.2. Các bước
+### 33.2. Steps
 
-1. Tạo Data ID order-service.yaml, Group ORDER_PLATFORM, Namespace sandbox.
-2. Publish checkout.max-items = 20 làm baseline.
-3. Dùng MSE **Edit Configuration** chọn IP-based hoặc Tag-based Canary Release.
-4. Nếu là tag, inject **nacos.config.gray.label=checkout-canary** vào Nacos client theo đúng SDK/version.
-5. Mở **Listening Query** để kiểm tra tag thực đã xuất hiện trên subscriber.
-6. So sánh current official content với canary revision max-items=25.
-7. Publish canary, ghi ID/time/reviewer.
-8. Query listeners xem **chỉ cohort canary** nhận revision mới.
-9. Gửi request kiểm thử tới đúng cohort; quan sát p95/errors và business constraints.
-10. Nếu lỗi, **Stop Canary Release**, xác minh app quay về baseline.
-11. Nếu pass, chọn **Full Release**, theo dõi tất cả subscribers.
-12. Ghi new revision, config diff và quyết định trong change ticket.
-13. Dọn sandbox, thu hồi quyền tạm.
+1. Create Data ID `order-service.yaml`, Group `ORDER_PLATFORM`, sandbox Namespace.
+2. Publish `checkout.max-items = 20` as baseline.
+3. In MSE **Edit Configuration**, pick IP-based or Tag-based Canary Release.
+4. For tags, inject **`nacos.config.gray.label=checkout-canary`** into the Nacos client per SDK/version.
+5. Open **Listening Query** to verify the tag actually appears on the subscriber.
+6. Diff current official content against canary revision `max-items=25`.
+7. Publish canary, recording ID/time/reviewer.
+8. Query listeners to confirm **only the canary cohort** received the new revision.
+9. Send test requests to that cohort; watch p95/errors and business constraints.
+10. If errors occur, click **Stop Canary Release** and confirm the app reverts to baseline.
+11. If passing, click **Full Release** and monitor all subscribers.
+12. Record the new revision, config diff, and decision in the change ticket.
+13. Clean up sandbox and revoke temporary permissions.
 
-### 33.3. Negative tests
+### 33.3. Negative Tests
 
-- Pod ngoài cohort nhận bản canary → **FAIL**.
-- Listener nhận update nhưng bean vẫn giữ giá trị cũ → **FAIL ứng dụng áp dụng**.
-- Applied version giống nhau nhưng business error tăng → **FAIL nghiệp vụ**.
-- Pod biến mất và được tạo lại với IP khác khiến canary theo IP sai → đánh giá chuyển sang tag-based canary.
-- User không có quyền update vẫn publish được → **FAIL bảo mật**.
+- Pod outside cohort receives canary revision → **FAIL**.
+- Listener receives update yet bean keeps old value → **Application application FAIL**.
+- Applied version matches yet business errors rise → **Business FAIL**.
+- Pod disappears and recreates with a new IP breaking IP canary → evaluate switching to tag-based canary.
+- Unauthorized user still able to publish → **Security FAIL**.
 
-### 33.4. Mẫu bảng đo
+### 33.4. Measurement Sheet Template
 
-| Giai đoạn | Expected listeners | Applied revision | p95 | Error rate | Kết luận |
+| Phase | Expected listeners | Applied revision | p95 | Error rate | Conclusion |
 | --- | --- | --- | --- | --- | --- |
 | Baseline | ... | ... | ... | ... | ... |
 | Canary | ... | ... | ... | ... | ... |
 | Full release | ... | ... | ... | ... | ... |
-| Rollback (nếu có) | ... | ... | ... | ... | ... |
+| Rollback (if any) | ... | ... | ... | ... | ... |
 
-## 34. Case study: cấu hình checkout trên ACK và MSE
+## 34. Case Study: Checkout Configuration on ACK and MSE
 
-### 34.1. Bối cảnh
+### 34.1. Context
 
-Một nền tảng bán hàng giả lập có:
-- **order-service** Spring Boot/SCA trên 8 ACK Pods.
-- **payment-service** trên 4 Pods, gọi PSP bằng idempotency key.
-- **MSE Nacos** làm configuration center.
-- **RDS/PolarDB** lưu đơn hàng/payment attempts.
-- **ApsaraMQ for RocketMQ** gửi order events.
-- **ARMS/SLS/ActionTrail** ghi metrics, traces và config change events.
-- Trong flash sale, Order team muốn đổi **max-items 20→25** và payment timeout **2500→3500 ms**.
+A simulated e-commerce platform runs:
+- **`order-service`** Spring Boot/SCA across 8 ACK Pods.
+- **`payment-service`** across 4 Pods, calling PSP with idempotency keys.
+- **MSE Nacos** as configuration center.
+- **RDS/PolarDB** storing orders/payment attempts.
+- **ApsaraMQ for RocketMQ** sending order events.
+- **ARMS/SLS/ActionTrail** recording metrics, traces, and config change events.
+- During a flash sale, the Order team wants to raise **`max-items` 20→25** and payment timeout **2500→3500 ms**.
 
-Các thông số là **ví dụ**, không phải giới hạn của Alibaba Cloud.
+Numbers are **illustrative**, not Alibaba Cloud limits.
 
-### 34.2. Kiến trúc
+### 34.2. Architecture
 
 ~~~mermaid
 flowchart TD
-    PR["Pull request thay đổi config"] --> VALID["YAML/schema/secret scan"]
+    PR["Pull request changing config"] --> VALID["YAML/schema/secret scan"]
     VALID --> APPROVE["Owner + SRE/Security approve"]
     APPROVE --> MSE["MSE Nacos Namespace/Group/Data ID"]
     MSE -. "Canary config revision" .-> CANARY["ACK order Pods tagged checkout-canary"]
@@ -1616,68 +1616,68 @@ flowchart TD
     AT["ActionTrail config audit"] -. "Update events" .-> MSE
 ~~~
 
-### 34.3. Lựa chọn cấu hình và quyền
+### 34.3. Configuration and Permission Choices
 
-| Thành phần | Ví dụ | Policy |
+| Component | Example | Policy |
 | --- | --- | --- |
-| Namespace | ID do MSE cấp cho prod | Logical isolation |
-| Group | ORDER_PLATFORM | Nhóm owner Order |
-| Data ID | order-service.yaml | Một config item có version |
-| Canary tag | checkout-canary | Subset nhận revision mới |
-| App principal | order-config-reader | mse:QueryNacosConfig scoped |
-| CI principal | order-config-publisher | mse:UpdateNacosConfig scoped |
-| Secrets | KMS/Secret Manager | Không lưu plaintext vào YAML |
-| Audit | ActionTrail/SLS | Có retention theo policy |
+| Namespace | MSE-issued ID for prod | Logical isolation |
+| Group | ORDER_PLATFORM | Order owner group |
+| Data ID | order-service.yaml | Versioned config item |
+| Canary tag | checkout-canary | Subset receiving new revision |
+| App principal | order-config-reader | Scoped `mse:QueryNacosConfig` |
+| CI principal | order-config-publisher | Scoped `mse:UpdateNacosConfig` |
+| Secrets | KMS/Secret Manager | No plaintext in YAML |
+| Audit | ActionTrail/SLS | Retention per policy |
 
-### 34.4. Vì sao chia hai thay đổi?
+### 34.4. Why Split Into Two Changes?
 
-Nếu cùng lúc sửa max-items và payment timeout, checkout latency tăng thì rất khó xác định thay đổi nào gây regression. Chia thành hai change requests có:
-- PR/approval riêng.
-- Canary scope riêng.
-- SLO và rollback rõ.
-- Thứ tự triển khai giảm phụ thuộc.
-- Bằng chứng rằng từng thay đổi đều được kiểm thử.
+Changing `max-items` and payment timeout simultaneously makes it hard to identify which change caused a checkout latency regression. Splitting into two change requests gives:
+- Separate PRs/approvals.
+- Separate canary scopes.
+- Clear SLOs and rollbacks.
+- Deployment ordering reducing coupling.
+- Evidence that each change was verified independently.
 
-### 34.5. Trình tự thực hiện
+### 34.5. Execution Sequence
 
-1. Xác minh file cũ và version hiện hành.
-2. Validate max-items=25 theo contract, test API/load ở staging.
-3. Canary max-items tới một số Pods; kiểm tra listeners.
-4. So p95/errors với stable cohort.
-5. Full release max-items nếu đạt SLO.
-6. Mở PR payment timeout riêng, có reviewer Payment/SRE.
-7. Test payment fallback và idempotency khi timeout tăng.
-8. Canary payment config, theo dõi duplicate charge/retry rate.
-9. Nếu lỗi, rollback theo Data ID/revision.
-10. Reconcile các trạng thái payment **UNKNOWN/PENDING** bị ảnh hưởng.
-11. Ghi ActionTrail/change ticket và tổng kết.
+1. Verify old file and active version.
+2. Validate `max-items=25` against contracts and run staging API/load tests.
+3. Canary `max-items` to a few Pods; inspect listeners.
+4. Compare p95/errors with the stable cohort.
+5. Full release `max-items` if SLOs hold.
+6. Open a separate PR for payment timeout with Payment/SRE reviewers.
+7. Test payment fallbacks and idempotency under longer timeouts.
+8. Canary payment config, monitoring duplicate charge/retry rates.
+9. On errors, roll back by Data ID/revision.
+10. Reconcile any affected **`UNKNOWN/PENDING`** payment states.
+11. Archive ActionTrail/change tickets and summarize findings.
 
-### 34.6. Điều kiện nghiệm thu
+### 34.6. Acceptance Criteria
 
-- Không Pod nào nhận nhầm cấu hình môi trường khác.
-- App có applied revision đúng và chứng cứ listeners.
-- Không lộ secrets trong Console exports/logs.
-- Không có business effects sai như duplicate charges.
-- Không vượt SLO error/latency và DB load.
-- Có rollback test thành công.
-- MSE actual state khớp Git desired state sau release.
+- Zero Pods received configs from another environment.
+- Apps reflect exact applied revisions backed by listener evidence.
+- Zero secrets leaked in Console exports/logs.
+- Zero broken business effects like duplicate charges.
+- Error/latency SLOs and DB load remain within thresholds.
+- Rollback tested and proven working.
+- MSE actual state matches Git desired state post-release.
 
-## 35. Chi phí và lựa chọn vận hành
+## 35. Costs and Operational Choices
 
-Nacos open source không có nghĩa toàn bộ microservice config platform trên Alibaba Cloud miễn phí.
+Open-source Nacos does not mean a cloud microservice config platform is free.
 
-| Chi phí | Ví dụ |
+| Cost | Example |
 | --- | --- |
 | MSE Nacos instance | Edition/SKU/capacity/HA |
 | Compute hosting | ECS/ACK/SAE resources |
-| Networking | VPC, transfer và kết nối chéo vùng nếu có |
-| Audit | ActionTrail trail, SLS ingestion/retention |
-| Observability | ARMS/CloudMonitor và metrics storage |
+| Networking | VPC, transfer, and cross-region links if any |
+| Audit | ActionTrail trails, SLS ingestion/retention |
+| Observability | ARMS/CloudMonitor and metrics storage |
 | Encryption | KMS keys/requests, Secrets Manager |
-| DR | Region dự phòng, export/import/sync và test |
-| Operations | Security patch, release workflow, on-call |
+| DR | Standby region, export/import/sync, and drills |
+| Operations | Security patches, release workflows, on-call |
 
-### 35.1. Mô hình ước lượng
+### 35.1. Estimation Model
 
 \[
 C_{\text{TCO}}\approx C_{\text{MSE}}+
@@ -1686,135 +1686,135 @@ C_{\text{audit}}+C_{\text{KMS}}+
 C_{\text{DR}}+C_{\text{operations}}
 \]
 
-Đây chỉ là cách phân nhóm chi phí, không phải bảng giá hay công thức billing chính thức. Kiểm tra Pricing/Billing Console theo region/SKU thật.
+This is solely a cost-grouping framework, not an official price list or billing formula. Check the Pricing/Billing Console for real region/SKU rates.
 
-### 35.2. Cách tiết kiệm
+### 35.2. Ways to Save
 
-- Không tạo quá nhiều Data IDs nhỏ lẻ hoặc namespaces không có owner.
-- Không dùng Nacos làm kho chứa dữ liệu lớn.
-- Không triển khai hai configuration centers cùng nhiệm vụ nếu không có lý do.
-- Giới hạn logs/traces retention theo compliance.
-- Dọn namespaces, canary revisions và sandbox configs hết hạn.
-- Chọn managed Nacos nếu tổng chi phí vận hành self-hosted cao hơn.
-- Không hạ security/HA để tiết kiệm chi phí mà không đánh giá rủi ro.
-- Gắn owner/tag và billing alerts vào instance/compute/KMS/SLS.
+- Avoid creating excessive tiny Data IDs or ownerless namespaces.
+- Never use Nacos as a large data store.
+- Do not run two configuration centers doing the same job without justification.
+- Cap logs/traces retention per compliance needs.
+- Clean up expired namespaces, canary revisions, and sandbox configs.
+- Choose managed Nacos when self-hosted operational TCO is higher.
+- Never weaken security/HA to save cost without evaluating risk.
+- Attach owners/tags and billing alarms to instances/compute/KMS/SLS.
 
-## 36. Các ngộ nhận phổ biến
+## 36. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu chính xác |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “Nacos Config và Naming giống nhau” | Config phân phối nội dung, Naming lưu service instance info |
-| “Data ID là duy nhất” | Phải xét Namespace + Group + Data ID |
-| “Group là firewall” | Chỉ là logical grouping; vẫn cần RAM/VPC/auth |
-| “Spring profile prod tự chọn Nacos prod” | Namespace ID phải cấu hình rõ |
-| “Custom Namespace dùng display name” | Phải dùng **Namespace ID** |
-| “MSE auth luôn bật sẵn” | Cần kiểm tra ConfigAuthEnabled theo engine/edition |
-| “App Pod cần quyền publish” | Runtime thông thường chỉ cần QueryNacosConfig |
-| “Nacos Config tự mã hóa mọi giá trị” | Thông thường plaintext nếu không bật encryption |
-| “spring.config.import có ở mọi SCA cũ” | Hành vi khác theo release train; 2025.1 bỏ Bootstrap Nacos |
-| “optional:nacos luôn an toàn” | Có thể khiến prod chạy thiếu policy bắt buộc |
-| “Publish thành công = app applied” | Cần listener và app-level validation |
-| “Refresh cập nhật tất cả beans” | Lifecycle/binding/config consumer có điều kiện |
-| “Nhiều Data IDs cập nhật atomic toàn cụm” | Không có bảo đảm như vậy |
-| “IP canary luôn đúng trên ACK” | Pod IP có thể đổi, nên cân nhắc tag |
-| “Kubernetes Pod label là Nacos tag” | Phải inject tag theo Nacos client |
-| “Full release không cần kiểm tra nữa” | Phải xem applied revision và SLO toàn cohort |
-| “Config rollback là database rollback” | Side effects đã xảy ra phải reconcile |
-| “MSE giữ history mãi mãi” | Tài liệu nêu 30 ngày; cần audit store độc lập |
-| “Nacos client local dump là nguồn sự thật” | Là cache/failover, không nên chỉnh tay |
-| “Bật HealthIndicator trong liveness là tốt” | Có thể gây cascade restart |
-| “Clone staging→prod an toàn” | Có thể copy mock endpoints/secrets/conflicting values |
-| “Self-hosted luôn rẻ hơn managed” | Phải so total cost of ownership |
+| "Nacos Config and Naming are the same" | Config distributes content; Naming stores service instance info |
+| "Data ID alone is unique" | Must consider Namespace + Group + Data ID |
+| "Group is a firewall" | Logical grouping only; RAM/VPC/auth are still required |
+| "Spring profile `prod` auto-selects Nacos `prod`" | Namespace ID must be configured explicitly |
+| "Custom Namespace uses display name" | Must use the **Namespace ID** |
+| "MSE auth is always enabled out of the box" | Check `ConfigAuthEnabled` per engine/edition |
+| "App Pods need publish permissions" | Runtime normally needs only `QueryNacosConfig` |
+| "Nacos Config encrypts every value automatically" | Stored in plaintext unless encryption is enabled |
+| "`spring.config.import` works the same in every old SCA" | Differs by train; 2025.1 drops Nacos Bootstrap |
+| "`optional:nacos` is always safe" | Can leave prod running without mandatory policies |
+| "Publish succeeded = app applied" | Requires listeners and app-level validation |
+| "Refresh updates all beans" | Lifecycle/binding/consumers have conditions |
+| "Multiple Data IDs update atomically cluster-wide" | No such guarantee exists |
+| "IP canary always works on ACK" | Pod IPs change on reschedule; consider tag canary |
+| "Kubernetes Pod label equals Nacos tag" | Tags must be injected per Nacos client |
+| "Full release needs no further checks" | Verify applied revisions and SLOs across the entire cohort |
+| "Config rollback is database rollback" | Past side effects still require reconciliation |
+| "MSE keeps history forever" | Docs state 30 days; use an independent audit store |
+| "Nacos client local dump is source of truth" | It is a cache/failover artifact; do not hand-edit |
+| "Putting HealthIndicator in liveness is helpful" | Can trigger cascading restarts |
+| "Cloning staging→prod is safe" | Can copy mock endpoints/secrets/conflicting values |
+| "Self-hosted is always cheaper than managed" | Compare total cost of ownership |
 
-## 37. Checklist vận hành production
+## 37. Production Operations Checklist
 
-- [ ] Có sơ đồ Namespace/Group/Data ID và owner cho từng resource.
-- [ ] Mỗi ứng dụng được cấu hình **Namespace ID thực**, không dựa profile auto-mapping.
-- [ ] Nacos Config và Discovery namespaces được kiểm tra riêng nếu cùng dùng.
-- [ ] SCA/Boot/Cloud release train và Nacos engine/client versions đã xác minh.
-- [ ] Với SCA 2025.1 dùng **spring.config.import**, không dựa bootstrap.yml cũ.
-- [ ] Phân biệt required và optional imports theo business criticality.
-- [ ] ConfigData precedence, profile/env overrides đã được test.
-- [ ] Có schema/type/range validation và secret scanning trước publish.
-- [ ] Có test với runtime code và bean refresh trên đúng version.
-- [ ] Không tự giả định multi-Data-ID hoặc multi-Pod atomic refresh.
-- [ ] Config critical có policyVersion và khả năng rollback/reconcile.
-- [ ] Client auth bật phù hợp và runtime chỉ có **mse:QueryNacosConfig**.
-- [ ] CI publisher có **mse:UpdateNacosConfig** theo scope và approval.
-- [ ] Không cấp root/FullAccess cho runtime Pods.
-- [ ] MSE Nacos sử dụng private VPC connectivity và TLS theo hỗ trợ.
-- [ ] Secrets quản lý qua KMS/Secrets Manager, không đưa vào logs/Git.
-- [ ] Đã kiểm tra encryption edition và tên Data ID cipher- nếu sử dụng.
-- [ ] Có change request, PR, reviewer, owner, diff và audit.
-- [ ] High-risk changes bắt buộc canary và SLO gates.
-- [ ] MSE IP/tag canary đã kiểm tra engine/client support.
-- [ ] Có listener query và app-level applied revision metrics.
-- [ ] Rollback được thử trên sandbox, không nhầm với business compensation.
-- [ ] Có lịch sử và audit pipeline vượt retention 30 ngày nếu policy cần.
-- [ ] Có cơ chế kiểm Git desired state vs MSE actual state.
-- [ ] Có runbook cho Nacos outage, refresh fail, permission errors, bad config.
-- [ ] Không đưa Nacos transient failure vào Kubernetes liveness tùy tiện.
-- [ ] Có kế hoạch DR/region và cross-region config synchronization.
-- [ ] Config storage size/quotas và MSE billing được theo dõi.
-- [ ] Sandbox namespaces/revisions/tags được cleanup khi kết thúc.
+- [ ] Documented Namespace/Group/Data ID map and owners per resource.
+- [ ] Every app configures the **actual Namespace ID**, not profile auto-mapping.
+- [ ] Nacos Config and Discovery namespaces checked separately if both are used.
+- [ ] Verified SCA/Boot/Cloud release train and Nacos engine/client versions.
+- [ ] On SCA 2025.1, using **`spring.config.import`**, not legacy `bootstrap.yml`.
+- [ ] Separated required vs. optional imports by business criticality.
+- [ ] Tested ConfigData precedence and profile/env overrides.
+- [ ] Added schema/type/range validation and secret scanning pre-publish.
+- [ ] Tested runtime code and bean refresh on the exact target version.
+- [ ] Avoided assuming multi-Data-ID or multi-Pod atomic refreshes.
+- [ ] Critical configs carry `policyVersion` and rollback/reconciliation plans.
+- [ ] Client auth enabled properly; runtime holds only **`mse:QueryNacosConfig`**.
+- [ ] CI publisher holds scoped **`mse:UpdateNacosConfig`** with approvals.
+- [ ] Zero root/FullAccess grants given to runtime Pods.
+- [ ] MSE Nacos uses private VPC connectivity and TLS where supported.
+- [ ] Secrets managed via KMS/Secrets Manager, absent from logs/Git.
+- [ ] Verified encryption edition and `cipher-` Data ID naming if enabled.
+- [ ] Change requests, PRs, reviewers, owners, diffs, and audits enforced.
+- [ ] High-risk changes require canary and SLO gates.
+- [ ] MSE IP/tag canary verified against engine/client compatibility.
+- [ ] Listener queries and app-level applied revision metrics active.
+- [ ] Rollback tested in sandbox, distinct from business compensation.
+- [ ] History and audit pipeline exceed 30-day retention if policy requires.
+- [ ] Drift checks compare Git desired state vs. MSE actual state.
+- [ ] Runbooks ready for Nacos outages, refresh failures, permission errors, bad configs.
+- [ ] Transient Nacos failures excluded from Kubernetes liveness probes.
+- [ ] DR/region plans and cross-region config synchronization tested.
+- [ ] Config storage sizes/quotas and MSE billing monitored.
+- [ ] Sandbox namespaces/revisions/tags cleaned up on completion.
 
-## 38. Câu hỏi ôn tập
+## 38. Review Questions
 
-1. Nacos Config khác Nacos Naming như thế nào?
-2. Vì sao Data ID không đủ để xác định một cấu hình?
-3. Khi nào nên tách MSE instance thay vì dùng chung Namespace?
-4. Namespace ID khác display name và Spring profile như thế nào?
-5. Nếu Group sai nhưng Data ID đúng, ứng dụng có thể đọc nhầm config không?
-6. Vì sao SCA 2025.1 không dùng bootstrap.yml để kết nối Nacos Config?
-7. Required import và optional import khác nhau ở failure policy thế nào?
-8. Vì sao Listener push success không bảo đảm business config applied?
-9. Thay DB URL có nên dùng refresh như một feature flag không?
-10. IP canary trên ACK khác tag canary ở điểm gì?
-11. Tag canary có yêu cầu engine/client version gì?
-12. Tại sao canary configuration khác canary traffic routing?
-13. Lịch sử cấu hình 30 ngày có đủ cho audit một năm không?
-14. Rollback config có đảo ngược thanh toán đã xảy ra không?
-15. Runtime Pod nên có Query hay UpdateNacosConfig?
-16. Tại sao encryption at rest không thay thế secret rotation/least privilege?
-17. MSE Console publish success và applied revision khác nhau thế nào?
-18. Hãy mô tả một quy trình GitOps + canary + rollback cho Data ID prod.
-19. Cần kiểm tra điều gì nếu một số Pods giữ config cũ?
-20. Tại sao không dùng Nacos HealthIndicator trong liveness mặc định?
+1. How does Nacos Config differ from Nacos Naming?
+2. Why is Data ID insufficient to identify a configuration uniquely?
+3. When should you separate MSE instances instead of sharing Namespaces?
+4. How does Namespace ID differ from display name and Spring profile?
+5. If Group is wrong while Data ID is right, can an app read the wrong config?
+6. Why does SCA 2025.1 not use `bootstrap.yml` to connect to Nacos Config?
+7. How do required imports and optional imports differ in failure policy?
+8. Why does listener push success not guarantee business config application?
+9. Should changing a DB URL use dynamic refresh like a feature flag?
+10. How does IP canary on ACK differ from tag canary?
+11. What engine/client versions does tag canary require?
+12. Why is configuration canary different from traffic-routing canary?
+13. Is 30-day config history sufficient for a one-year audit requirement?
+14. Does rolling back config reverse payments that already executed?
+15. Should runtime Pods hold `QueryNacosConfig` or `UpdateNacosConfig`?
+16. Why does encryption at rest not replace secret rotation and least privilege?
+17. How do MSE Console publish success and applied revision differ?
+18. Describe a GitOps + canary + rollback workflow for a prod Data ID.
+19. What should you inspect if some Pods retain an old config?
+20. Why avoid placing Nacos HealthIndicator inside default liveness probes?
 
-## 39. Tài liệu chính thức và kết luận
+## 39. Official Documentation and Conclusion
 
-### 39.1. Spring Cloud Alibaba và Nacos
+### 39.1. Spring Cloud Alibaba and Nacos
 
-1. [Spring Cloud Alibaba — Nacos Advanced Guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/advanced-guide/) — Namespace/Group, spring.config.import và health checks.
-2. [Spring Cloud Alibaba — Nacos Quick Start](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/quick-start/) — Nacos starter và breaking changes.
+1. [Spring Cloud Alibaba — Nacos Advanced Guide](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/advanced-guide/) — Namespace/Group, `spring.config.import`, and health checks.
+2. [Spring Cloud Alibaba — Nacos Quick Start](https://sca.aliyun.com/en/docs/2025.x/user-guide/nacos/quick-start/) — Nacos starter and breaking changes.
 3. [Spring Cloud Alibaba — Release Notes](https://sca.aliyun.com/en/docs/2025.x/overview/version-explain/) — Boot/Cloud/SCA compatibility.
 4. [Nacos — Configuration Overview](https://nacos.io/en/docs/next/manual/user/config/overview/) — Namespace/Group/Data ID.
-5. [Nacos — Publish, Query and Listen](https://nacos.io/en/docs/next/manual/user/config/publish-query-listen/) — lifecycle của config.
+5. [Nacos — Publish, Query and Listen](https://nacos.io/en/docs/next/manual/user/config/publish-query-listen/) — configuration lifecycle.
 6. [Nacos — Java SDK Usage](https://nacos.io/en/docs/next/manual/user/java-sdk/usage/) — get, subscribe, CAS.
-7. [Nacos — Operations and Troubleshooting](https://nacos.io/en/docs/next/manual/user/config/ops-and-troubleshooting/) — capacity, cache, history, rollback.
+7. [Nacos — Operations and Troubleshooting](https://nacos.io/en/docs/next/manual/user/config/ops-and-troubleshooting/) — capacity, caching, history, rollback.
 
-### 39.2. MSE Nacos, security và audit
+### 39.2. MSE Nacos, Security, and Auditing
 
 8. [MSE — Configuration management](https://www.alibabacloud.com/help/en/mse/user-guide/manage-configurations/) — overview, canary, history.
 9. [MSE — Create a configuration](https://www.alibabacloud.com/help/en/mse/user-guide/create-a-configuration) — Data ID/Group/Namespace.
 10. [MSE — Manage configurations](https://www.alibabacloud.com/help/en/mse/user-guide/manage-configurations-3) — edit/delete/listening.
 11. [MSE — Synchronize configurations](https://www.alibabacloud.com/help/en/mse/user-guide/synchronize-configurations) — clone/export/import.
 12. [MSE — Configure a canary release](https://www.alibabacloud.com/help/en/mse/user-guide/configure-canary-release) — IP/tag canary.
-13. [MSE — View historical versions](https://www.alibabacloud.com/help/en/mse/user-guide/view-historical-configurations) — history 30 ngày/rollback.
-14. [MSE — Compare configuration content](https://www.alibabacloud.com/help/en/mse/user-guide/comparison-of-configuration-contents) — diff/current/historical versions.
-15. [MSE — Nacos authentication](https://www.alibabacloud.com/help/en/mse/user-guide/mse-nacos-authentication-authentication) — console và client auth.
+13. [MSE — View historical versions](https://www.alibabacloud.com/help/en/mse/user-guide/view-historical-configurations) — 30-day history/rollback.
+14. [MSE — Compare configuration content](https://www.alibabacloud.com/help/en/mse/user-guide/comparison-of-configuration-contents) — diff current/historical versions.
+15. [MSE — Nacos authentication](https://www.alibabacloud.com/help/en/mse/user-guide/mse-nacos-authentication-authentication) — console and client auth.
 16. [MSE — Nacos client authentication](https://www.alibabacloud.com/help/en/mse/user-guide/access-authentication-by-nacos) — credentials.
 17. [MSE — Fine-grained config authorization](https://www.alibabacloud.com/help/en/mse/user-guide/fine-grained-authorization-in-configuration-centers) — Query/Update actions.
 18. [MSE — Nacos permission management](https://www.alibabacloud.com/help/en/mse/user-guide/nacos-permission-management/) — auth/encryption support.
-19. [MSE — Configuration encryption/KMS](https://www.alibabacloud.com/help/en/mse/user-guide/create-and-use-encrypted-configurations) — KMS, cipher- Data ID, supported editions.
+19. [MSE — Configuration encryption/KMS](https://www.alibabacloud.com/help/en/mse/user-guide/create-and-use-encrypted-configurations) — KMS, `cipher-` Data ID, supported editions.
 20. [MSE — ActionTrail for config change notifications](https://www.alibabacloud.com/help/en/mse/use-cases/implementation-of-nacos-configuration-change-notification-based-on-actiontrail) — ActionTrail→SLS alerts.
-21. [MSE — Feature release record](https://www.alibabacloud.com/help/en/mse/product-overview/feature-release-record) — tính năng theo version.
+21. [MSE — Feature release record](https://www.alibabacloud.com/help/en/mse/product-overview/feature-release-record) — features by version.
 22. [Nacos — Console Manual](https://nacos.io/en/docs/next/manual/admin/console/) — publish/compare/rollback in Console.
 
-**Lưu ý về phiên bản:** Các giới hạn, SDK và tính năng canary/auth/encryption có thể khác theo MSE region, edition, Nacos engine/client và SCA release train. Không áp ngưỡng từ tài liệu Nacos 3.3 open-source vào mọi MSE managed instance mà không kiểm tra product-specific limits.
+**Version Note:** Limits, SDKs, and canary/auth/encryption capabilities vary by MSE region, edition, Nacos engine/client, and SCA release train. Never apply thresholds from Nacos 3.3 open-source docs to every MSE managed instance without checking product-specific limits.
 
-### 39.3. Kết luận
+### 39.3. Conclusion
 
-**Nacos Config là nơi quản lý và phân phối cấu hình tập trung, không phải cơ chế tự động bảo đảm mọi thay đổi đều an toàn.** Trong Spring Cloud Alibaba, ứng dụng dùng **spring.config.import** để nhận Data IDs được xác định bởi **Namespace ID + Group + Data ID**; các lớp logic đó không thay **RAM/ConfigAuthEnabled, VPC/TLS hoặc KMS/Secrets Manager**. Trên Alibaba Cloud, **MSE managed Nacos** bổ sung Console, listener queries, diff, canary theo IP/tag, lịch sử và rollback.
+**Nacos Config is a place to manage and distribute centralized configuration, not a mechanism that guarantees every change is safe automatically.** In Spring Cloud Alibaba, applications use **`spring.config.import`** to fetch Data IDs keyed by **Namespace ID + Group + Data ID**; those logical boundaries do not replace **RAM/`ConfigAuthEnabled`, VPC/TLS, or KMS/Secrets Manager**. On Alibaba Cloud, **MSE managed Nacos** adds Console management, listener queries, diffs, IP/tag canarying, history, and rollbacks.
 
-Một thay đổi production cần được xem như **một bản phát hành**: có owner, review/validation, staging, canary có thể đo, kiểm chứng **applied revision** trên ứng dụng, SLO gates và kế hoạch rollback. Nếu cấu hình sai đã làm phát sinh payments, emails hoặc thay đổi database, chỉ rollback config **không phục hồi side effects**; vẫn cần reconciliation. Khi kết hợp đúng mô hình Namespace–Group–Data ID, refresh có kiểm soát và quản trị vòng đời thay đổi, Spring Boot trên ECS/ACK/SAE mới vận hành an toàn, có khả năng mở rộng, quan sát được và kiểm soát chi phí.
+Every production change must be treated like **a software release**: with an owner, review/validation, staging, measurable canary, verified **applied revision** on apps, SLO gates, and a rollback plan. If a bad config already triggered payments, emails, or database edits, rolling back the config alone **does not undo side effects**—reconciliation is still needed. When pairing a disciplined Namespace–Group–Data ID model with controlled refreshes and lifecycle governance, Spring Boot on ECS/ACK/SAE operates safely, scalably, observably, and cost-effectively.

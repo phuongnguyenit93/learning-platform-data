@@ -1,19 +1,19 @@
-# Tạo nguồn
+# Source Creation
 
-## Trì hoãn việc tạo nguồn cho đến khi có đăng ký
+## Deferring Source Creation Until Subscription
 
-Trong lập trình reactive, việc khai báo một pipeline và việc thực sự tạo dữ liệu cho pipeline là hai thời điểm khác nhau. Nếu lời gọi truy vấn, đọc cấu hình hoặc tạo giá trị xảy ra ngay khi lắp ghép pipeline, ứng dụng có thể thực hiện công việc dù chưa có subscriber nào cần kết quả. Ta cũng có thể vô tình dùng lại một giá trị cũ cho nhiều lần đăng ký.
+In reactive programming, declaring a pipeline and actually producing data for that pipeline happen at two different points in time. If querying, reading configuration, or computing a value occurs immediately when assembling the pipeline, the application may perform work even when no subscriber needs the result. You can also accidentally reuse a stale value across multiple subscriptions.
 
-Trì hoãn việc tạo nguồn (deferred source creation) nghĩa là chỉ gọi hàm tạo dữ liệu khi có subscription đi đến nguồn. Với Project Reactor, **Mono.defer** và **Flux.defer** nhận một factory để tạo Publisher trong thời điểm đăng ký. Các API như **Mono.fromSupplier** và **Mono.fromCallable** cũng trì hoãn việc gọi supplier hoặc callable, phù hợp khi bản thân thao tác tạo ra một giá trị thay vì một Publisher khác.
+Deferred source creation means invoking the data-producing function only when a subscription reaches the source. In Project Reactor, **Mono.defer** and **Flux.defer** accept a factory to create a Publisher at subscription time. APIs such as **Mono.fromSupplier** and **Mono.fromCallable** also defer invoking the supplier or callable, which fits when the operation itself produces a value rather than another Publisher.
 
-### 1. Assembly time và subscription time
+### 1. Assembly time vs. subscription time
 
-Reactor phân biệt hai thời điểm:
+Reactor distinguishes two points in time:
 
-- **Assembly time:** chương trình gọi các toán tử để lắp ghép Publisher. Ta mô tả các bước cần thực hiện.
-- **Subscription time:** một Subscriber đăng ký. Publisher bắt đầu quá trình tiêu thụ theo ngữ nghĩa của nguồn và các factory được trì hoãn mới được gọi.
+- **Assembly time:** the program calls operators to assemble a Publisher. We describe the steps to be performed.
+- **Subscription time:** a Subscriber subscribes. The Publisher starts consumption according to the source's semantics, and deferred factories are invoked.
 
-Ví dụ:
+Example:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -25,9 +25,9 @@ Mono<String> greeting =
 greeting.subscribe(System.out::println);
 ~~~
 
-Ở đây, giá trị truyền vào **Mono.just** đã được tạo trước khi pipeline được subscribe. Bản thân các toán tử vẫn được lắp ghép trước subscription, nhưng nguồn **just** giữ sẵn giá trị đã có.
+Here, the value passed to **Mono.just** has already been created before the pipeline is subscribed to. The operators themselves are assembled prior to subscription, and the **just** source holds the already-computed value.
 
-Nếu cần tạo giá trị tại thời điểm mỗi subscriber đăng ký, hãy dùng factory trì hoãn:
+If you need to create the value at the moment each subscriber subscribes, use a deferred factory:
 
 ~~~java
 import java.time.Instant;
@@ -41,11 +41,11 @@ greeting.subscribe(System.out::println);
 greeting.subscribe(System.out::println);
 ~~~
 
-Mỗi subscription gọi lại supplier trong **defer**, vì vậy thời điểm được đọc tại từng lần đăng ký. Hai subscriber có thể nhận hai giá trị khác nhau. Đây là cách biểu diễn rõ ràng khi dữ liệu cần phụ thuộc vào thời điểm thực thi, cấu hình hiện tại hoặc trạng thái tại lúc consumer bắt đầu.
+Each subscription invokes the supplier inside **defer**, so the timestamp is read at each subscription. Two subscribers can receive two different values. This is a clear way to express data that depends on execution time, current configuration, or state when the consumer starts.
 
-### 2. Vấn đề khi tạo dữ liệu quá sớm
+### 2. Problems with creating data too early
 
-Xét một dịch vụ đọc thông tin khách hàng:
+Consider a service that reads customer information:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -54,11 +54,11 @@ Mono<Customer> customer =
     Mono.just(repository.findById(customerId));
 ~~~
 
-Lệnh **repository.findById** được gọi ngay khi biểu thức tạo Publisher được thực thi. Nếu chưa có subscriber, truy vấn vẫn đã chạy. Nếu nhiều thành phần cùng giữ biến **customer**, tất cả có thể nhận cùng một đối tượng đã được tải trước đó, kể cả khi dữ liệu trong cơ sở dữ liệu đã thay đổi.
+The **repository.findById** call executes immediately when the expression creating the Publisher is evaluated. Even if there is no subscriber yet, the query has already run. If multiple components hold the **customer** variable, all of them may receive the same previously loaded object, even if the database data has changed.
 
-Một vấn đề khác là ngoại lệ đồng bộ. Nếu **findById** ném lỗi ngay lúc gọi, ngoại lệ có thể thoát ra trước khi một Mono được tạo. Khi đó, subscriber không nhận được tín hiệu **onError** từ pipeline vì lỗi xảy ra bên ngoài pipeline.
+Another problem is synchronous exceptions. If **findById** throws an error when called, the exception can escape before a Mono is even created. In that case, the subscriber does not receive an **onError** signal from the pipeline because the error occurred outside the pipeline.
 
-Có thể trì hoãn lời gọi bằng **Mono.defer**:
+You can defer the call with **Mono.defer**:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -67,11 +67,11 @@ Mono<Customer> customer =
     Mono.defer(() -> Mono.just(repository.findById(customerId)));
 ~~~
 
-Bây giờ lời gọi repository chỉ xảy ra khi có subscription. Nếu factory ném ngoại lệ trong lúc tạo Publisher, Reactor chuyển ngoại lệ đó thành tín hiệu lỗi cho subscriber. Tuy nhiên, nếu phương thức repository có thể trả về **null**, việc truyền giá trị null vào **Mono.just** vẫn tạo lỗi. Với một lời gọi đồng bộ có thể trả về null, **Mono.fromCallable** thường diễn đạt ý định tốt hơn.
+Now the repository call happens only when there is a subscription. If the factory throws an exception while creating the Publisher, Reactor converts that exception into an error signal for the subscriber. However, if the repository method can return **null**, passing null into **Mono.just** will still produce an error. For a synchronous call that may return null, **Mono.fromCallable** usually expresses the intent better.
 
-### 3. Mono.defer và Flux.defer
+### 3. Mono.defer and Flux.defer
 
-**Mono.defer** nhận một supplier tạo ra một Mono mới cho mỗi subscription:
+**Mono.defer** takes a supplier that creates a new Mono for each subscription:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -80,9 +80,9 @@ Mono<Order> order =
     Mono.defer(() -> orderClient.findOrder(currentOrderId()));
 ~~~
 
-Mỗi subscriber gọi factory để lấy Publisher tương ứng. Điều này hữu ích khi phương thức **findOrder** trả về Mono và việc gọi phương thức đó cần được trì hoãn đến subscription time.
+Each subscriber invokes the factory to obtain its corresponding Publisher. This is useful when **findOrder** returns a Mono and calling that method needs to be deferred until subscription time.
 
-**Flux.defer** hoạt động tương tự với luồng nhiều phần tử:
+**Flux.defer** works similarly for multi-element streams:
 
 ~~~java
 import java.util.Set;
@@ -96,23 +96,23 @@ Flux<String> enabledFeatures =
     });
 ~~~
 
-Mỗi subscription tải lại danh sách feature và tạo một Flux từ kết quả mới. Nếu nguồn dữ liệu thay đổi giữa hai lần đăng ký, subscriber thứ hai có thể nhận danh sách mới. Nếu **loadEnabledFeatures** là lời gọi blocking, cần bọc và điều phối nó trên scheduler phù hợp; **defer** chỉ trì hoãn thời điểm gọi, không tự biến thao tác blocking thành non-blocking.
+Each subscription reloads the feature list and creates a Flux from the new result. If the data source changes between two subscriptions, the second subscriber can receive the updated list. If **loadEnabledFeatures** is a blocking call, it must be wrapped and dispatched on an appropriate scheduler; **defer** only defers invocation timing and does not turn a blocking operation into a non-blocking one.
 
-Factory phải trả về một Publisher hợp lệ. **defer** không tự biến một publisher nóng thành publisher lạnh. Nếu factory luôn trả về cùng một nguồn nóng được chia sẻ, các subscriber vẫn tham gia nguồn nóng đó và có thể bỏ lỡ những tín hiệu đã phát trước khi đăng ký.
+The factory must return a valid Publisher. **defer** does not automatically turn a hot publisher into a cold publisher. If the factory always returns the same shared hot source, subscribers still join that hot source and may miss signals emitted before they subscribed.
 
-### 4. Chọn giữa just, defer, fromSupplier và fromCallable
+### 4. Choosing between just, defer, fromSupplier, and fromCallable
 
-Các API này khác nhau ở loại đầu vào và thời điểm đánh giá:
+These APIs differ in input type and evaluation timing:
 
-| API | Đầu vào | Thời điểm gọi công việc | Cách biểu diễn kết quả |
+| API | Input | When work is invoked | How the result is represented |
 | --- | --- | --- | --- |
-| **Mono.just(value)** | Một giá trị đã có | Giá trị được tạo trước khi gọi just | Phát đúng giá trị đó cho mỗi subscriber |
-| **Mono.defer(factory)** | Factory trả về Mono | Factory chạy khi mỗi subscriber đăng ký | Dùng Publisher được factory tạo ra |
-| **Flux.defer(factory)** | Factory trả về Publisher/Flux | Factory chạy khi mỗi subscriber đăng ký | Dùng luồng được factory tạo ra |
-| **Mono.fromSupplier(supplier)** | Supplier trả về một giá trị | Supplier chạy khi có subscription | Phát một giá trị; nếu trả null thì hoàn tất rỗng |
-| **Mono.fromCallable(callable)** | Callable trả về một giá trị và có thể ném checked exception | Callable chạy khi có subscription | Phát giá trị, hoàn tất rỗng nếu null, hoặc phát onError nếu ném lỗi |
+| **Mono.just(value)** | An existing value | Value is created before calling just | Emits that exact value for each subscriber |
+| **Mono.defer(factory)** | Factory returning a Mono | Factory runs when each subscriber subscribes | Uses the Publisher created by the factory |
+| **Flux.defer(factory)** | Factory returning a Publisher/Flux | Factory runs when each subscriber subscribes | Uses the stream created by the factory |
+| **Mono.fromSupplier(supplier)** | Supplier returning a value | Supplier runs on subscription | Emits one value; completes empty if null |
+| **Mono.fromCallable(callable)** | Callable returning a value and able to throw a checked exception | Callable runs on subscription | Emits value, completes empty if null, or emits onError if it throws |
 
-Ví dụ với một giá trị được tạo lười:
+Example with a lazily generated value:
 
 ~~~java
 import java.util.UUID;
@@ -123,7 +123,7 @@ Mono<String> requestId =
     Mono.fromSupplier(() -> UUID.randomUUID().toString());
 ~~~
 
-Supplier được gọi cho từng subscription, vì vậy mỗi subscriber nhận một request ID mới. Nếu muốn factory trả về một Mono phức tạp hơn, chẳng hạn gọi một client reactive, dùng **Mono.defer**:
+The supplier is invoked per subscription, so each subscriber receives a new request ID. If you want the factory to return a more complex Mono, such as calling a reactive client, use **Mono.defer**:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -132,7 +132,7 @@ Mono<Response> response =
     Mono.defer(() -> apiClient.fetch(buildRequest()));
 ~~~
 
-Nếu cần bọc một lời gọi đồng bộ có thể ném lỗi:
+If you need to wrap a synchronous call that may throw an error:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -141,7 +141,7 @@ Mono<Customer> customer =
     Mono.fromCallable(() -> legacyRepository.findCustomer(customerId));
 ~~~
 
-**fromCallable** chuyển ngoại lệ được ném trong callable thành **onError**. Nếu callable trả về null, Mono hoàn tất mà không phát phần tử. Với thao tác blocking, cần thêm scheduler phù hợp, như **subscribeOn(Schedulers.boundedElastic())**, để không chặn thread xử lý sự kiện:
+**fromCallable** converts exceptions thrown inside the callable into **onError**. If the callable returns null, the Mono completes without emitting an element. For blocking operations, add an appropriate scheduler, such as **subscribeOn(Schedulers.boundedElastic())**, so event-processing threads are not blocked:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -152,13 +152,13 @@ Mono<Customer> customer =
         .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Scheduler xử lý vị trí thực thi; **fromCallable** xử lý việc trì hoãn và chuyển ngoại lệ thành tín hiệu. Hai trách nhiệm này bổ trợ nhau.
+The scheduler handles where execution occurs; **fromCallable** handles deferral and converting exceptions into signals. These two responsibilities complement each other.
 
-### 5. Factory chạy một lần cho mỗi subscription, không phải mỗi request
+### 5. The factory runs once per subscription, not per request
 
-Một factory của **defer** được gọi khi subscription đi đến nguồn. Nó không được gọi lại mỗi khi Subscriber gọi **request(n)**. Demand điều khiển số phần tử Publisher được phép phát; subscription điều khiển một lần tiêu thụ; factory tạo nguồn cho lần tiêu thụ đó.
+A **defer** factory is invoked when a subscription reaches the source. It is not invoked again each time a Subscriber calls **request(n)**. Demand controls how many elements the Publisher is allowed to emit; subscription controls a single consumption pass; the factory creates the source for that pass.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -174,11 +174,11 @@ Flux<Integer> numbers =
     });
 ~~~
 
-Nếu một subscriber yêu cầu hai phần tử rồi yêu cầu thêm ba phần tử, factory vẫn chỉ chạy một lần trong subscription đó. Nếu một subscriber thứ hai đăng ký, factory chạy thêm một lần. Phân biệt này rất quan trọng khi factory mở kết nối, tạo cursor hoặc khởi tạo một tác vụ tốn kém.
+If a subscriber requests two elements and then requests three more, the factory still runs only once during that subscription. If a second subscriber subscribes, the factory runs one more time. This distinction is important when the factory opens a connection, creates a cursor, or initializes an expensive task.
 
-### 6. Mỗi subscription có thể nhận một nguồn độc lập
+### 6. Each subscription can receive an independent source
 
-Một ứng dụng có thể giữ một biến Publisher rồi dùng ở nhiều nơi:
+An application may store a Publisher variable and reuse it in multiple places:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -197,9 +197,9 @@ configuration.subscribe(this::configureDashboard);
 configuration.subscribe(this::configureWorker);
 ~~~
 
-Với nguồn cold được tạo lại trong factory, mỗi subscription gọi **fetchCurrent** riêng. Điều này phù hợp nếu mỗi consumer cần đọc trạng thái mới nhất tại thời điểm nó bắt đầu. Tuy nhiên, nếu hai consumer phải dùng cùng một kết quả hoặc truy vấn nguồn tốn kém, việc thực thi hai lần có thể không mong muốn.
+With a cold source recreated in the factory, each subscription calls **fetchCurrent** separately. This is suitable if each consumer needs to read the latest state when it starts. However, if two consumers must share the same result or querying the source is expensive, executing twice may be undesirable.
 
-Trong trường hợp cần chia sẻ một kết quả, có thể cache Publisher:
+When a single result needs to be shared, you can cache the Publisher:
 
 ~~~java
 import java.time.Duration;
@@ -211,11 +211,11 @@ Mono<Configuration> cachedConfiguration =
         .cache(Duration.ofMinutes(1));
 ~~~
 
-Subscriber đầu tiên kích hoạt factory và nguồn; subscriber tiếp theo trong thời gian cache hợp lệ nhận lại tín hiệu đã lưu. Chính sách này thay đổi ngữ nghĩa từ một lần đọc mới cho mỗi subscriber sang dùng chung kết quả được lưu. Cần chọn TTL theo yêu cầu độ mới và hiểu rằng cache có thể lưu cả tín hiệu lỗi hoặc hoàn tất.
+The first subscriber triggers the factory and the source; subsequent subscribers within the cache validity window receive the cached signal. This policy changes the semantics from a fresh read per subscriber to sharing a cached result. Choose the TTL according to freshness requirements and understand that caching may also store error or completion signals.
 
-### 7. Defer và retry: mỗi lần thử lại có thể tạo nguồn mới
+### 7. Defer and retry: each retry attempt can create a new source
 
-Retry thực hiện subscription lại upstream khi có lỗi. Nếu nguồn được tạo bằng **defer**, factory được gọi lại ở mỗi lần subscription mới:
+Retry re-subscribes to upstream when an error occurs. If the source is created with **defer**, the factory is called again on each new subscription:
 
 ~~~java
 import java.util.UUID;
@@ -230,7 +230,7 @@ Mono<String> result =
     .retry(2);
 ~~~
 
-Trong ví dụ, mỗi lần thử có thể tạo một attempt ID mới. Điều đó hữu ích khi ID dùng để theo dõi từng lần thử. Nhưng nếu ID là khóa idempotency phải giữ nguyên cho cùng một yêu cầu nghiệp vụ, hãy tạo ID bên ngoài **defer** rồi dùng lại trong factory:
+In the example, each attempt can generate a new attempt ID. That is useful when the ID tracks individual attempts. However, if the ID is an idempotency key that must remain the same for the same business request, generate the ID outside **defer** and reuse it inside the factory:
 
 ~~~java
 import java.util.UUID;
@@ -244,11 +244,11 @@ Mono<Receipt> receipt =
         .retry(2);
 ~~~
 
-Retry có thể lặp lại tác dụng phụ. Chỉ dùng khi thao tác an toàn để lặp, có khóa idempotency hoặc có cơ chế đối soát. **defer** giúp tạo lại Publisher ở mỗi lần thử, nhưng không tự bảo đảm yêu cầu được thực thi an toàn nhiều lần.
+Retry can repeat side effects. Use it only when the operation is safe to repeat, has an idempotency key, or has a reconciliation mechanism. **defer** helps recreate the Publisher on each attempt, but does not by itself guarantee that the request is safe to execute multiple times.
 
-### 8. Đọc dữ liệu theo ngữ cảnh của từng subscriber
+### 8. Reading per-subscriber context data
 
-Trong một dịch vụ đa tenant, cùng một pipeline có thể được đăng ký trong những ngữ cảnh khác nhau. **deferContextual** cho phép đọc Reactor Context tại thời điểm subscription và tạo Publisher dựa trên ngữ cảnh đó:
+In a multi-tenant service, the same pipeline can be subscribed to in different contexts. **deferContextual** allows reading the Reactor Context at subscription time and creating a Publisher based on that context:
 
 ~~~java
 import reactor.util.context.Context;
@@ -264,15 +264,15 @@ tenantName
     .subscribe(System.out::println);
 ~~~
 
-Factory đọc **tenantId** từ Context của subscription hiện tại. Subscriber khác có thể cung cấp tenant khác mà không cần lưu tenant ID vào một biến mutable dùng chung. Cách này phù hợp với metadata như tenant, correlation ID hoặc thông tin định tuyến được quản lý trong Reactor Context.
+The factory reads **tenantId** from the current subscription's Context. Another subscriber can supply a different tenant without storing the tenant ID in a shared mutable variable. This fits metadata such as tenant, correlation ID, or routing information managed in Reactor Context.
 
-Context không phải một kho lưu trữ toàn cục và không tự truyền sang mọi API callback bên ngoài Reactor. Khi rời pipeline reactive để gọi thư viện không tích hợp Context, cần truyền metadata theo cơ chế mà thư viện đó hỗ trợ.
+Context is not a global store and does not automatically propagate to callback APIs outside Reactor. When leaving a reactive pipeline to call a library that does not integrate with Context, pass metadata using the mechanism supported by that library.
 
-### 9. Trì hoãn tạo nguồn và quản lý tài nguyên
+### 9. Deferred source creation and resource management
 
-Factory trì hoãn có thể tạo tài nguyên như kết nối, cursor hoặc listener. Nếu nguồn giữ tài nguyên, cần gắn việc giải phóng với vòng đời subscription để xử lý cả hoàn tất, lỗi và cancellation.
+A deferred factory may create resources such as connections, cursors, or listeners. If a source holds a resource, tie its release to the subscription lifecycle to handle completion, errors, and cancellation.
 
-Với tài nguyên đồng bộ, Reactor có **using**; với việc mở hoặc đóng tài nguyên bất đồng bộ, có **usingWhen**. Ví dụ khái quát:
+For synchronous resources, Reactor provides **using**; for opening or closing resources asynchronously, it provides **usingWhen**. Conceptual example:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -285,13 +285,13 @@ Mono<Result> result =
     );
 ~~~
 
-Factory của tài nguyên chỉ được kích hoạt khi có subscription. Reactor điều phối việc đóng tài nguyên theo các nhánh hoàn tất, lỗi và hủy. Tên và kiểu trả về trong ví dụ đại diện cho API kết nối của ứng dụng; khi triển khai cần dùng đúng kiểu Publisher mà connection factory và phương thức close cung cấp.
+The resource factory is activated only when there is a subscription. Reactor orchestrates closing the resource across completion, error, and cancellation branches. The names and return types in the example represent an application's connection API; when implementing, use the exact Publisher types provided by your connection factory and close method.
 
-Không nên mở kết nối ngay ở assembly time rồi chỉ trì hoãn việc sử dụng nó. Nếu subscriber không bao giờ đăng ký, tài nguyên đã mở có thể không được dùng nhưng vẫn bị giữ. Cũng không nên dùng một đối tượng tài nguyên mutable chung cho nhiều subscription nếu nó không được thiết kế để chia sẻ đồng thời.
+Do not open a connection at assembly time and only defer using it. If no subscriber ever subscribes, the opened resource may remain unused while still held. Nor should you share a mutable resource object across multiple subscriptions if it is not designed for concurrent sharing.
 
-### 10. Kiểm thử thời điểm tạo nguồn
+### 10. Testing source creation timing
 
-Có thể dùng **AtomicInteger** để xác minh factory chưa chạy ở assembly time và chỉ chạy khi subscribe:
+You can use **AtomicInteger** to verify that a factory has not run at assembly time and only runs upon subscription:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -318,9 +318,9 @@ StepVerifier.create(deferred)
 assertEquals(1, factoryCalls.get());
 ~~~
 
-Kiểm thử này xác nhận việc khai báo deferred chưa gọi factory; subscription mới kích hoạt nó. Nếu subscribe lần thứ hai, số lần gọi sẽ tăng lên hai đối với nguồn cold được tạo mới cho từng subscriber.
+This test verifies that declaring the deferred source has not yet invoked the factory; subscription triggers it. If subscribed to a second time, the call count increments to two for a cold source created anew for each subscriber.
 
-Có thể kiểm tra hành vi nhiều subscription:
+You can test multi-subscription behavior:
 
 ~~~java
 StepVerifier.create(deferred)
@@ -330,31 +330,31 @@ StepVerifier.create(deferred)
 assertEquals(2, factoryCalls.get());
 ~~~
 
-Trong một bài kiểm thử đầy đủ, hãy đặt phần kiểm tra này sau lần verify đầu tiên và bảo đảm không có subscription nào khác dùng chung biến đếm. Với nguồn có thời gian hoặc scheduler, có thể dùng virtual time khi cần xác minh thời điểm phát mà không phải chờ thật.
+In a complete test, place this check after the first verification and ensure no other subscription shares the counter. For sources involving time or schedulers, you can use virtual time when you need to verify emission timing without real waiting.
 
-### 11. Các lỗi thiết kế thường gặp
+### 11. Common design mistakes
 
-| Cách viết hoặc giả định | Hệ quả | Cách xử lý |
+| Writing pattern or assumption | Consequence | How to handle |
 | --- | --- | --- |
-| Gọi truy vấn trong đối số của **Mono.just** | Truy vấn chạy ở assembly time | Dùng **fromCallable** hoặc **defer** |
-| Dùng **defer** nhưng factory trả về cùng một hot publisher | Không tạo nguồn cold mới; subscriber vẫn tham gia nguồn nóng chung | Xác định rõ có cần chia sẻ hay cần nguồn riêng |
-| Nghĩ factory chạy mỗi lần **request(n)** | Hiểu sai vòng đời subscription | Factory chạy khi subscription đến nguồn; demand chỉ điều khiển số phần tử |
-| Dùng **fromCallable** cho I/O blocking trên event loop | Thread xử lý sự kiện vẫn có thể bị chặn | Dùng **subscribeOn(Schedulers.boundedElastic())** hoặc API non-blocking |
-| Dùng retry mà tạo lại khóa idempotency | Một nghiệp vụ có thể bị xem như nhiều yêu cầu khác nhau | Tạo khóa ổn định ngoài factory nếu nghiệp vụ yêu cầu |
-| Trì hoãn tạo tài nguyên nhưng không quản lý cleanup | Có thể rò rỉ tài nguyên khi lỗi hoặc cancellation | Dùng **using** hoặc **usingWhen** phù hợp |
+| Calling a query in the argument to **Mono.just** | Query runs at assembly time | Use **fromCallable** or **defer** |
+| Using **defer** where the factory returns the same hot publisher | Does not create a new cold source; subscribers still join the shared hot source | Clarify whether sharing or a separate source is needed |
+| Thinking the factory runs on every **request(n)** | Misunderstands the subscription lifecycle | The factory runs when subscription reaches the source; demand only controls element count |
+| Using **fromCallable** for blocking I/O on an event loop | Event-processing threads can still be blocked | Use **subscribeOn(Schedulers.boundedElastic())** or a non-blocking API |
+| Using retry while regenerating the idempotency key | One business operation may be treated as multiple distinct requests | Create a stable key outside the factory if business logic requires it |
+| Deferring resource creation without managing cleanup | Can leak resources on error or cancellation | Use **using** or **usingWhen** appropriately |
 
-### 12. Nguyên tắc lựa chọn
+### 12. Selection principles
 
-Khi thiết kế nguồn, hãy xác định:
+When designing a source, determine:
 
-- Giá trị đã có sẵn ở assembly time hay phải đọc tại subscription time?
-- Mỗi subscriber cần nguồn độc lập hay cần chia sẻ cùng một lần thực thi?
-- Factory tạo ra một giá trị hay một Publisher khác?
-- Lời gọi đồng bộ có thể ném lỗi hoặc trả null không?
-- Thao tác có blocking và cần scheduler nào?
-- Retry có tạo lại dữ liệu định danh hoặc lặp tác dụng phụ không?
-- Nguồn có mở tài nguyên cần đóng khi hoàn tất, lỗi hoặc bị hủy không?
+- Is the value already available at assembly time or must it be read at subscription time?
+- Does each subscriber need an independent source or should they share a single execution?
+- Does the factory produce a value or another Publisher?
+- Can a synchronous call throw an error or return null?
+- Is the operation blocking and which scheduler does it require?
+- Does retry regenerate identifying data or repeat side effects?
+- Does the source open a resource that must be closed on completion, error, or cancellation?
 
-Với một giá trị đã có, **Mono.just** là lựa chọn đơn giản. Với một giá trị cần tạo lười, cân nhắc **fromSupplier** hoặc **fromCallable**. Khi cần factory trả về Publisher, dùng **Mono.defer** hoặc **Flux.defer**. Nếu nguồn phụ thuộc Context của từng subscriber, dùng **deferContextual**. Sau đó xác định rõ chính sách chia sẻ, retry, scheduler và cleanup.
+For a value already available, **Mono.just** is the simple choice. For a value that needs lazy generation, consider **fromSupplier** or **fromCallable**. When a factory must return a Publisher, use **Mono.defer** or **Flux.defer**. If the source depends on each subscriber's Context, use **deferContextual**. Then clearly determine sharing, retry, scheduler, and cleanup policies.
 
-Trong module REACTIVE_PROGRAMMING, trì hoãn tạo nguồn là nền tảng để hiểu cold publisher và subscription. Nó giúp pipeline chỉ tạo dữ liệu khi có consumer, tạo lại nguồn theo từng lần đăng ký khi cần, chuyển lỗi vào đúng kênh tín hiệu và gắn vòng đời tài nguyên với subscription. Kết hợp đúng các cơ chế này giúp những pipeline **Mono**/**Flux** dễ dự đoán và kiểm soát hơn.
+In the REACTIVE_PROGRAMMING module, deferred source creation is foundational to understanding cold publishers and subscriptions. It ensures a pipeline produces data only when a consumer exists, recreates the source per subscription when needed, routes errors into the proper signal channel, and binds resource lifecycles to subscriptions. Combining these mechanisms properly makes **Mono**/**Flux** pipelines more predictable and controllable.

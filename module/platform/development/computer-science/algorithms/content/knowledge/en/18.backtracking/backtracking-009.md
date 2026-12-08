@@ -1,26 +1,26 @@
-# Điền bảng theo ràng buộc và bài toán Sudoku
+# Constraint-Based Grid Filling and the Sudoku Problem
 
-**Điền bảng theo ràng buộc** là một lớp bài toán mà mỗi ô, vị trí hoặc biến phải nhận một giá trị sao cho **mọi điều kiện** đều đúng. Với bảng nhỏ và tập lựa chọn hữu hạn, **quay lui (backtracking)** là hướng giải tự nhiên: chọn một ô chưa điền, thử giá trị hợp lệ, đi sâu vào trạng thái mới, và nếu không thể hoàn thành thì **hoàn tác** để thử khả năng khác.
+**Constraint-based grid filling** is a class of problems where each cell, position, or variable must receive a value such that **all conditions** hold. For small grids with finite choice sets, **backtracking** is a natural solving approach: pick an unfilled cell, try a valid value, recurse into the new state, and if unable to finish then **undo** to try another possibility.
 
-**Sudoku chuẩn 9×9** là ví dụ điển hình. Điền các chữ số 1–9 vào ô trống, sao cho **mỗi hàng, mỗi cột và mỗi hộp 3×3** chứa từng chữ số đúng một lần; mọi số gợi ý có sẵn phải giữ nguyên. Một chương trình đúng còn phải phân biệt **đề sai ngay từ đầu**, **đề không có nghiệm**, **đề có đúng một nghiệm** và **đề có nhiều nghiệm**.
+**Standard 9×9 Sudoku** is the quintessential example. Fill empty cells with digits 1–9 so that **each row, each column, and each 3×3 box** contains every digit exactly once; all pre-filled clues must remain unchanged. A correct program must also distinguish **initially invalid puzzles**, **unsolvable puzzles**, **uniquely solvable puzzles**, and **multi-solution puzzles**.
 
-Bài học thuộc nhóm **Quay lui**. Nội dung đi từ mô hình CSP (*Constraint Satisfaction Problem*), kiểm tra ràng buộc, quay lui cơ bản, bitmask hàng/cột/hộp, heuristic **MRV – Minimum Remaining Values**, kiểm tra tính duy nhất bằng đếm có giới hạn, đến chương trình Java 17+ chạy độc lập và kiểm thử với một solver tham chiếu không dùng bitmask.
+This lesson belongs to the **Backtracking** module. It covers CSP (*Constraint Satisfaction Problem*) modeling, constraint checking, basic backtracking, row/column/box bitmasks, the **MRV – Minimum Remaining Values** heuristic, uniqueness checking via bounded counting, a standalone Java 17+ program, and testing against a non-bitmask reference solver.
 
-## 1. Mô hình bảng Sudoku chuẩn
+## 1. Standard Sudoku Board Model
 
-Bảng có **81 ô**, được đánh chỉ số hàng `r=0..8` và cột `c=0..8`. Có 9 hộp 3×3, mỗi hộp là một vùng liên tiếp gồm ba hàng và ba cột.
+The board has **81 cells**, indexed by row `r=0..8` and column `c=0..8`. There are 9 3×3 boxes, each a contiguous region of three rows and three columns.
 
-Các luật:
+Rules:
 
-1. Mỗi ô được điền phải chứa một chữ số từ `1` đến `9`.
-2. Trong một **hàng**, không được có hai ô chứa cùng chữ số.
-3. Trong một **cột**, không được có hai ô chứa cùng chữ số.
-4. Trong một **hộp 3×3**, không được có hai ô chứa cùng chữ số.
-5. Các chữ số gợi ý (*givens/clues*) là **cố định**, không được thay thế nhằm tạo ra nghiệm.
+1. Every filled cell must hold a digit from `1` to `9`.
+2. Within a **row**, no two cells may hold the same digit.
+3. Within a **column**, no two cells may hold the same digit.
+4. Within a **3×3 box**, no two cells may hold the same digit.
+5. Given digits (*givens/clues*) are **fixed** and must not be altered to produce a solution.
 
-Ở bảng **chưa hoàn thành**, điều kiện là các số đã điền **không xung đột**. Khi bảng **đã hoàn thành**, do có 9 ô và chỉ có 9 giá trị cho phép, điều kiện không trùng tương đương với **mỗi số từ 1 đến 9 xuất hiện đúng một lần**.
+On an **incomplete** board, the condition is that filled digits **do not conflict**. Once a board is **complete**, because there are 9 cells and 9 allowed values, no duplicates is equivalent to **every digit from 1 to 9 appearing exactly once**.
 
-Ví dụ câu đố:
+Example puzzle:
 
 ```text
 5 3 . | . 7 . | . . .
@@ -36,7 +36,7 @@ Ví dụ câu đố:
 . . . | . 8 . | . 7 9
 ```
 
-Một nghiệm:
+A solution:
 
 ```text
 534678912
@@ -50,127 +50,127 @@ Một nghiệm:
 345286179
 ```
 
-Trong mã Java, một câu đố được biểu diễn bằng `String[9]`, mỗi chuỗi đúng **9 ký tự**, chấp nhận `'.'` hoặc `'0'` để chỉ ô trống. Chữ số **0 không phải giá trị Sudoku**; nó chỉ là một cách ký hiệu ô chưa điền.
+In Java code, a puzzle is represented by `String[9]`, each string exactly **9 characters**, accepting `'.'` or `'0'` for empty cells. Digit **0 is not a Sudoku value**; it is merely a notation for an unfilled cell.
 
-**Định nghĩa nghiệm:** một bảng đầy đủ hợp lệ, trùng mọi chữ số gợi ý ở đúng vị trí ban đầu.
+**Solution definition:** a valid complete grid matching every given digit at its original position.
 
-## 2. Sudoku là bài toán thỏa mãn ràng buộc (CSP)
+## 2. Sudoku as a Constraint Satisfaction Problem (CSP)
 
-Mô hình CSP gồm:
+The CSP model comprises:
 
-| Thành phần | Trong Sudoku |
+| Component | In Sudoku |
 | --- | --- |
-| **Biến** | Mỗi ô `X[r][c]` |
-| **Miền giá trị** | Các chữ số `{1,2,...,9}`, có thể bị thu hẹp khi ô khác được điền |
-| **Ràng buộc** | Các ô cùng hàng, cột hoặc hộp phải nhận những số khác nhau |
-| **Dữ liệu cố định** | Các ô gợi ý được cho sẵn |
-| **Mục tiêu** | Tìm một bảng hoàn chỉnh hoặc xác định số nghiệm theo yêu cầu |
+| **Variables** | Each cell `X[r][c]` |
+| **Value domains** | Digits `{1,2,...,9}`, narrowed as other cells are filled |
+| **Constraints** | Cells sharing a row, column, or box must receive distinct digits |
+| **Fixed data** | Pre-filled given cells |
+| **Goal** | Find a complete grid or determine solution count as required |
 
-Với `r,c∈{0,...,8}`:
+For `r,c∈{0,...,8}`:
 
 ```text
 X[r][c] ∈ {1,2,...,9}
 
-allDifferent(X[r][0], ..., X[r][8])          // từng hàng
-allDifferent(X[0][c], ..., X[8][c])          // từng cột
+allDifferent(X[r][0], ..., X[r][8])          // each row
+allDifferent(X[0][c], ..., X[8][c])          // each column
 
 allDifferent(X[3*br+dr][3*bc+dc])
-với dr,dc∈{0,1,2}, br,bc∈{0,1,2}         // từng hộp 3×3
+with dr,dc∈{0,1,2}, br,bc∈{0,1,2}            // each 3×3 box
 ```
 
-Những bài **Latin square**, **N-Queens**, tô màu đồ thị, xếp lịch/phân công, điền chữ vào ô chữ đều có cấu trúc tương tự: biến, miền giá trị và ràng buộc. **Tuy nhiên mỗi bài có hàm kiểm tra hợp lệ riêng**; không thể bê nguyên mask Sudoku sang một bảng có luật khác.
+**Latin square**, **N-Queens**, graph coloring, scheduling/assignment, and crossword filling share similar structure: variables, value domains, and constraints. **However, each problem has its own validity checks**; one cannot copy Sudoku masks verbatim to a grid with different rules.
 
-### Hợp lệ cục bộ không đồng nghĩa giải được
+### Local Validity Does Not Imply Solvability
 
-Một bảng không có chữ số trùng trong hàng/cột/hộp **vẫn có thể vô nghiệm**. Có thể tồn tại ô trống không còn chữ số hợp lệ, hoặc một sự kết hợp ràng buộc chỉ gây mâu thuẫn sau vài bước chọn.
+A board with no duplicate digits in any row/column/box **can still be unsolvable**. An empty cell may have zero legal digits left, or a combination of constraints may force a contradiction several steps later.
 
-Cần phân biệt:
+Distinguish:
 
-- **Đầu vào sai định dạng:** số hàng/cột khác 9, ký tự bất hợp lệ;
-- **Gợi ý mâu thuẫn:** hai chữ số giống nhau trong cùng hàng/cột/hộp;
-- **Đầu vào hợp lệ cục bộ nhưng vô nghiệm:** không có gợi ý xung đột, nhưng không có cách hoàn thành;
-- **Có nghiệm:** tồn tại ít nhất một cách hoàn thành;
-- **Nghiệm duy nhất:** tồn tại đúng một bảng hoàn thành hợp lệ.
+- **Malformed input:** row/column count other than 9, illegal characters;
+- **Contradictory clues:** two equal digits in the same row/column/box;
+- **Locally valid yet unsolvable input:** no conflicting clues, yet no valid completion exists;
+- **Solvable:** at least one valid completion exists;
+- **Unique solution:** exactly one valid complete grid exists.
 
-Chương trình ví dụ **ném `IllegalArgumentException`** cho hai trường hợp đầu, nhưng **trả kết quả 0 nghiệm** cho trường hợp thứ ba.
+The example program **throws `IllegalArgumentException`** for the first two cases, yet **returns 0 solutions** for the third.
 
-## 3. Quay lui cơ bản: đặt, thử, đi sâu và hoàn tác
+## 3. Basic Backtracking: Place, Try, Recurse, and Undo
 
-Một cách triển khai dễ hiểu:
+A straightforward implementation:
 
 ```text
 search(board):
-    (r,c) = ô trống đầu tiên theo thứ tự hàng/cột
+    (r,c) = first empty cell in row/column order
 
-    nếu không còn ô trống:
-        ghi nhận một nghiệm
+    if no empty cells remain:
+        record a solution
         return
 
     for digit = 1..9:
-        nếu digit không nằm trong hàng r, cột c, hộp của (r,c):
-            đặt digit vào (r,c)
+        if digit is absent from row r, column c, box of (r,c):
+            place digit at (r,c)
             search(board)
-            xóa digit vừa đặt khỏi (r,c)     // rollback/undo
+            remove placed digit from (r,c)     // rollback/undo
 ```
 
-Ví dụ một ô có miền `{2,7}`. Nếu đặt 2 rồi sau đó gặp ô không thể điền, ta **không kết luận đề vô nghiệm ngay**: phải quay lại thử 7. Chỉ khi mọi nhánh thử tại ô đều thất bại mới có thể kết luận **trạng thái cha** không dẫn đến nghiệm.
+Suppose a cell has domain `{2,7}`. If placing 2 leads to a cell with no valid digits, we **do not immediately conclude unsolvability**: we backtrack and try 7. Only when every trial branch at the cell fails can we conclude the **parent state** leads to no solution.
 
-**Bất biến:** Trước và sau mỗi lần thử một digit tại ô đang trống, trạng thái của bảng và mọi cấu trúc hỗ trợ phải **giống hệt** khi quay lui trở về. Nếu bỏ quên bước hoàn tác, một chữ số của nhánh thất bại sẽ “rò rỉ” sang nhánh kế tiếp, làm kết quả sai.
+**Invariant:** before and after trying each digit at an empty cell, the board state and all auxiliary structures must be **identical** upon backtracking. Forgetting the undo step lets a digit from a failed branch "leak" into the next branch, corrupting results.
 
-### Đếm nghiệm khác tìm nghiệm đầu tiên
+### Counting Solutions Differs from Finding the First Solution
 
-Nếu chỉ cần tìm một nghiệm, có thể dừng ngay sau khi thấy bảng hoàn chỉnh. Nhưng khi yêu cầu **đề có duy nhất một nghiệm**, phải kiểm tra xem còn nghiệm khác hay không.
+If only one solution is needed, stop immediately upon seeing a complete board. However, when checking whether a **puzzle has a unique solution**, we must verify whether another solution exists.
 
-Một giải pháp hiệu quả là **đếm tối đa hai nghiệm**:
+An efficient approach is **counting up to two solutions**:
 
 ```text
 maxSolutions = 2
 
-0: không có nghiệm
-1: đúng một nghiệm, vì DFS đã duyệt xong mà không thấy nghiệm thứ hai
-2: ít nhất hai nghiệm, có thể dừng ngay
+0: no solution
+1: exactly one solution, since DFS finished without finding a second
+2: at least two solutions, can stop immediately
 ```
 
-Giá trị 2 khi dừng sớm **không có nghĩa chính xác hai nghiệm**. Trong báo cáo người dùng nên ghi **2+**.
+A value of 2 upon early stopping **does not mean exactly two solutions**. Report **2+** to the user.
 
-Nếu chỉ dừng ở nghiệm đầu tiên, việc tìm được một nghiệm chứng minh **tồn tại**, không chứng minh **duy nhất**.
+Stopping at the first solution proves **existence**, not **uniqueness**.
 
-## 4. Kiểm tra hợp lệ: hàng, cột, hộp
+## 4. Validity Checking: Row, Column, Box
 
-Muốn đặt chữ số `d` vào ô trống `(r,c)`, kiểm tra rằng không có `d` trong:
+To place digit `d` in empty cell `(r,c)`, check that `d` does not appear in:
 
-- Hàng `r`;
-- Cột `c`;
-- Hộp 3×3 chứa ô đó.
+- Row `r`;
+- Column `c`;
+- The 3×3 box containing that cell.
 
-Với chỉ số 0-based, hộp là:
+With 0-based indices, the box is:
 
 ```text
 boxIndex(r,c) = (r/3)*3 + (c/3)
 ```
 
-Vì `r,c` thuộc 0..8 nên các phép chia nguyên cho 3 nhận giá trị 0,1,2; kết quả hộp thuộc `0..8`.
+Since `r,c` lie in 0..8, integer division by 3 yields 0,1,2; box index lies in `0..8`.
 
-Ví dụ:
+Examples:
 
-| Ô `(r,c)` | Hộp |
+| Cell `(r,c)` | Box |
 | --- | ---: |
 | `(0,0)` | 0 |
 | `(1,7)` | 2 |
 | `(4,5)` | 4 |
 | `(8,8)` | 8 |
 
-Một hàm kiểm tra đơn giản quét 9 ô hàng, 9 ô cột và 9 ô hộp. Đó là phương pháp đáng tin để làm **oracle độc lập** trong kiểm thử.
+A simple check scans 9 row cells, 9 column cells, and 9 box cells. That serves reliably as an **independent oracle** in testing.
 
-### Không được bỏ qua kiểm tra gợi ý ban đầu
+### Never Skip Validating Initial Clues
 
-Hai số 5 trong cùng một hàng gợi ý đã khiến đề sai ngay cả khi chưa thử gì. Nếu bộ giải chỉ kiểm tra những số nó **tự đặt**, bảng đã điền kín nhưng sai có thể bị coi là nghiệm.
+Two `5`s in the same given row already make the puzzle invalid before trying anything. If a solver checks only digits it **places itself**, a full yet invalid board could be accepted as a solution.
 
-Khi đọc gợi ý, kiểm tra xung đột **ngay tại thời điểm ghi mỗi digit**. Cũng cần kiểm tra định dạng đủ 9 hàng và 9 ký tự/hàng. Không thay đổi số gợi ý để làm một bảng sai trở thành giải được.
+When reading clues, check for conflicts **at the moment each digit is recorded**. Also verify 9 rows and 9 characters per row. Never alter clues to turn an invalid board into a solvable one.
 
-## 5. Bitmask cho các chữ số đã xuất hiện
+## 5. Bitmasks for Used Digits
 
-Có 9 chữ số nên mỗi tập chữ số có thể chứa trong một `int`. Quy ước **bit thứ `d` đại diện chữ số `d`**, với `d∈{1,...,9}`. Bit 0 bỏ trống.
+With 9 digits, any subset of digits fits in one `int`. Adopt the convention that **bit `d` represents digit `d`**, for `d∈{1,...,9}`. Bit 0 is unused.
 
 ```text
 bit(d) = 1 << d
@@ -183,7 +183,7 @@ FULL = 0b11_1111_1110 = 1022
      = (1 << 10) - 2
 ```
 
-Duy trì:
+Maintain:
 
 ```java
 int[] rowMask = new int[9];
@@ -191,7 +191,7 @@ int[] colMask = new int[9];
 int[] boxMask = new int[9];
 ```
 
-Với mỗi chữ số `d` đã xuất hiện trong hàng `r`, bit `d` của `rowMask[r]` là 1. Tương tự cho cột và hộp. Một ô `(r,c)` có các chữ số bị cấm:
+Whenever digit `d` is present in row `r`, bit `d` of `rowMask[r]` is 1. Similarly for column and box. Cell `(r,c)` has forbidden digits:
 
 ```java
 int used = rowMask[r] | colMask[c] | boxMask[boxIndex(r, c)];
@@ -199,27 +199,27 @@ int allowed = FULL & ~used;
 int count = Integer.bitCount(allowed);
 ```
 
-Vì toán tử `~` lật **mọi bit trong `int`**, phép AND với `FULL` là bắt buộc để loại các bit ngoài miền chữ số 1..9.
+Because `~` flips **all bits in `int`**, ANDing with `FULL` is mandatory to clear bits outside digits 1..9.
 
-Ví dụ nếu hàng đã có `{1,3,5}`, cột có `{2,7}` và hộp có `{4,8}`, hợp những số cấm là `{1,2,3,4,5,7,8}`. Ô đang xét chỉ còn **`{6,9}`**.
+For example, if row has `{1,3,5}`, column has `{2,7}`, and box has `{4,8}`, the union of forbidden digits is `{1,2,3,4,5,7,8}`. The cell has only **`{6,9}`** left.
 
-### Duyệt các bit ứng viên, không phải luôn thử 1..9
+### Iterating Candidate Bits Instead of Always Testing 1..9
 
 ```java
 for (int rest = allowed; rest != 0; rest &= rest - 1) {
     int bit = rest & -rest;
     int digit = Integer.numberOfTrailingZeros(bit);
-    // Duyệt digit hợp lệ, tăng dần từ 1 đến 9.
+    // Visits valid digits in ascending order from 1 to 9.
 }
 ```
 
-- `rest & -rest` lấy bit 1 thấp nhất;
-- `rest & (rest-1)` xóa bit 1 thấp nhất;
-- `Integer.numberOfTrailingZeros(bit)` trả chính số `d` nhờ quy ước bit thứ `d`.
+- `rest & -rest` isolates the lowest set bit;
+- `rest & (rest-1)` clears the lowest set bit;
+- `Integer.numberOfTrailingZeros(bit)` returns exact `d` thanks to the bit-`d` convention.
 
-Không gọi `numberOfTrailingZeros(0)` rồi dùng kết quả như một chữ số Sudoku. Vòng lặp yêu cầu `rest!=0`.
+Never call `numberOfTrailingZeros(0)` and use the result as a Sudoku digit. The loop requires `rest!=0`.
 
-### Đặt và rollback đồng bộ
+### Synchronized Place and Rollback
 
 ```text
 board[r][c] = digit
@@ -227,7 +227,7 @@ rowMask[r] |= bit
 colMask[c] |= bit
 boxMask[b] |= bit
 
-đệ quy...
+recurse...
 
 board[r][c] = 0
 rowMask[r] &= ~bit
@@ -235,79 +235,79 @@ colMask[c] &= ~bit
 boxMask[b] &= ~bit
 ```
 
-Hoàn tác bằng `& ~bit` an toàn vì ta chỉ được đặt một chữ số **chưa có** trong các đơn vị đó. Dùng XOR khi không biết chắc bit đã có có thể khiến bit từ 0 bị **bật lên** ngoài ý muốn.
+Undoing with `& ~bit` is safe because we only place a digit **not yet present** in those units. Using XOR without certainty that the bit was set could accidentally **turn a 0 bit on**.
 
-## 6. MRV: ưu tiên ô có ít ứng viên nhất
+## 6. MRV: Prioritizing the Cell with Fewest Candidates
 
-**Minimum Remaining Values (MRV)** là heuristic chọn biến của CSP: trong tất cả ô trống, chọn ô có **ít giá trị hợp lệ nhất** ở trạng thái hiện tại.
+**Minimum Remaining Values (MRV)** is a CSP variable-selection heuristic: among all empty cells, select the cell with the **fewest valid values** in the current state.
 
-Ví dụ:
+Example:
 
 ```text
-Ô A: {1,3,6,9}   -> 4 ứng viên
-Ô B: {2}         -> 1 ứng viên
-Ô C: {4,5}       -> 2 ứng viên
+Cell A: {1,3,6,9}   -> 4 candidates
+Cell B: {2}         -> 1 candidate
+Cell C: {4,5}       -> 2 candidates
 
-Chọn B trước: chỉ có một nhánh cần thử.
+Choose B first: only one branch to try.
 ```
 
-Nếu một ô trống có **0 ứng viên**, state hiện tại **không thể** mở rộng thành nghiệm, dù các ô khác còn nhiều khả năng. Trở lại ngay, không cần đợi điền hết bảng mới phát hiện mâu thuẫn.
+If an empty cell has **0 candidates**, the current state **cannot** extend to a solution, even if other cells still have many options. Backtrack immediately rather than filling the rest of the grid before noticing the contradiction.
 
-Nếu nhiều ô trống cùng có số ứng viên ít nhất, có thể chọn ô xuất hiện trước theo thứ tự **hàng tăng, cột tăng**. Điều đó khiến thứ tự tìm kiếm ổn định và dễ kiểm thử.
+If multiple empty cells tie on fewest candidates, pick the first in **ascending row, ascending column** order. This keeps search order deterministic and easy to test.
 
-MRV **không đổi tập nghiệm**, chỉ giảm số nhánh thường phải mở. Nó không phải toàn bộ kỹ thuật suy luận Sudoku: solver đơn giản này chưa có hidden singles, naked pairs, X-Wing hoặc arc consistency đầy đủ.
+MRV **does not alter the solution set**, only typically reducing branches opened. It is not the entirety of Sudoku deduction: this simple solver lacks hidden singles, naked pairs, X-Wing, or full arc consistency.
 
-**Chi phí chọn ô:** Ở mỗi lời gọi DFS, bản đơn giản quét tối đa 81 ô và tính `Integer.bitCount`. Điều này có overhead so với chọn ô đầu tiên, nhưng nhiều bảng khó được lợi vì phát hiện ngõ cụt sớm. Không khẳng định MRV luôn nhanh hơn trên mọi input; nên đo cả số nút và thời gian thực tế.
+**Cell-selection cost:** at each DFS call, the simple version scans up to 81 cells and computes `Integer.bitCount`. This adds overhead compared to picking the first empty cell, though hard grids benefit by catching dead ends sooner. Do not claim MRV is always faster on every input; measure both node counts and real runtime.
 
-## 7. Hoàn tác khi đếm nhiều nghiệm và lưu nghiệm đầu tiên
+## 7. Undoing When Counting Multiple Solutions and Saving the First
 
-Khi bộ giải cần kiểm tra tính duy nhất, DFS sẽ tiếp tục chạy sau nghiệm đầu tiên. Nếu lưu **tham chiếu** đến bảng làm việc, các lệnh hoàn tác sẽ sửa mất nghiệm vừa thấy.
+When checking uniqueness, DFS continues after finding the first solution. Storing a **reference** to the working board lets undo commands overwrite the found solution.
 
-Giải pháp:
+Solution:
 
-1. Khi bảng không còn ô trống, tăng `found`.
-2. Nếu `found==1`, tạo **bản chụp** hoàn chỉnh của 9 hàng.
-3. Trở về nhánh cha và **hoàn tác** bước vừa thử.
-4. Nếu `found` đã đạt `maxSolutions`, dừng thử các nhánh tiếp theo.
+1. When no empty cells remain, increment `found`.
+2. If `found==1`, create a **snapshot copy** of all 9 rows.
+3. Return to the parent branch and **undo** the tried move.
+4. If `found` has reached `maxSolutions`, stop trying further branches.
 
-Mẫu logic an toàn:
+Safe logic pattern:
 
 ```text
-đặt lựa chọn
+place choice
 DFS()
-hoàn tác lựa chọn
+undo choice
 
-nếu found >= maxSolutions:
+if found >= maxSolutions:
     break
 ```
 
-Chú ý **hoàn tác xảy ra trước khi break**. Nếu đảo thứ tự và thoát thẳng, state của board hoặc mask có thể bị bẩn. Chương trình ở mục 10 làm đúng thứ tự này.
+Notice **undo happens before break**. Reversing them and exiting immediately leaves the board or masks dirty. The program in Section 10 follows this exact order.
 
-API trả một cấu trúc kết quả:
+The API returns a result structure:
 
 ```text
 Result(
-    foundUpToLimit,   // 0,1,2 nếu limit=2
-    first,            // snapshot nghiệm đầu tiên; rỗng nếu vô nghiệm
-    nodes             // số lần đi vào DFS
+    foundUpToLimit,   // 0,1,2 when limit=2
+    first,            // snapshot of first solution; empty if unsolvable
+    nodes             // DFS entry count
 )
 ```
 
-Số lần đi vào DFS là một thước đo khối lượng tìm kiếm, **không phải số nghiệm** và không phải số phép toán CPU chính xác.
+DFS entry count measures search effort, **not solution count** and not exact CPU operation count.
 
-## 8. Phân loại bốn tình huống quan trọng
+## 8. Classifying Four Important Scenarios
 
-### Đề unique
+### Unique Puzzle
 
-Câu đố ở mục 1 có nghiệm duy nhất như bảng 9 hàng đã minh họa. Với giới hạn đếm `2`, bộ giải trả `1` **sau khi xét các nhánh cần thiết để loại khả năng nghiệm khác**.
+The puzzle in Section 1 has the unique solution shown in the 9-row grid. With counting cap `2`, the solver returns `1` **after checking the necessary branches to rule out any second solution**.
 
-### Bảng đã điền kín
+### Already-Filled Board
 
-Một bảng đầy đủ hợp lệ có đúng một cách hoàn thành: chính bảng đó. Solver cần xử lý ngay base case **không còn ô trống**. Ngược lại, bảng đầy đủ nhưng **sai gợi ý** phải bị từ chối khi xây state, không được nhận là nghiệm chỉ vì không có dấu `.`.
+A valid complete board has exactly one completion: itself. The solver must immediately handle the base case **no empty cells remain**. Conversely, a full board with **conflicting clues** must be rejected at state construction, never accepted as a solution merely for lacking `.`.
 
-### Đề sai ngay từ gợi ý
+### Invalid Clues from the Start
 
-Thay hai ký tự đầu hàng đầu của một bảng hoàn chỉnh bằng hai số 5:
+Replace the first two characters of the first row of a complete board with two `5`s:
 
 ```text
 554678912
@@ -315,11 +315,11 @@ Thay hai ký tự đầu hàng đầu của một bảng hoàn chỉnh bằng ha
 ...
 ```
 
-Có hai chữ số 5 cùng hàng, constructor phải báo `IllegalArgumentException`. Không “sửa đại” một ô gợi ý rồi mới giải.
+Two `5`s in the same row cause the constructor to throw `IllegalArgumentException`. Never "silently fix" a given clue before solving.
 
-### Đề hợp lệ cục bộ nhưng vô nghiệm
+### Locally Valid Yet Unsolvable Puzzle
 
-Từ bảng hoàn chỉnh ở mục 1, đổi `(0,0)` từ 5 thành 1; xóa `(0,7)` (trước đó là 1) và `(2,0)` (trước đó là 1):
+From the complete board in Section 1, change `(0,0)` from 5 to 1; clear `(0,7)` (previously 1) and `(2,0)` (previously 1):
 
 ```text
 1346789.2
@@ -333,42 +333,42 @@ Từ bảng hoàn chỉnh ở mục 1, đổi `(0,0)` từ 5 thành 1; xóa `(0,
 345286179
 ```
 
-Các gợi ý còn lại **không trùng** trong từng hàng/cột/hộp. Tuy nhiên hàng 2 chỉ thiếu chữ số 1, và ô trống duy nhất là `(2,0)`; cột 0 đã có số 1 ở `(0,0)`. Vậy ô `(2,0)` **không có ứng viên**, toàn bảng **0 nghiệm**.
+Remaining clues have **no duplicates** in any row/column/box. Yet row 2 lacks only digit 1, and its sole empty cell is `(2,0)`; column 0 already has 1 at `(0,0)`. Hence cell `(2,0)` has **no candidates**, and the board has **0 solutions**.
 
-### Đề có nhiều nghiệm
+### Multi-Solution Puzzle
 
-Lấy bảng hoàn chỉnh, **xóa toàn bộ số 1 và 2**, giữ tất cả các số 3..9. Có ít nhất hai cách hoàn thành: bảng ban đầu và bảng hoán đổi toàn bộ chữ số 1↔2.
+Take a complete board, **erase all `1`s and `2`s**, keeping all digits 3..9. There are at least two completions: the original board and the board with all `1`s and `2`s swapped globally.
 
-Phép hoán đổi toàn cục bảo toàn mỗi hàng/cột/hộp vì mọi chữ số vẫn xuất hiện đúng một lần; gợi ý từ 3 đến 9 không thay đổi. Đó là **chứng minh độc lập rằng đề không duy nhất**, không phải suy đoán từ thời gian chạy. Bộ giải với `limit=2` báo **2+**.
+Global swapping preserves every row/column/box since every digit still appears once; clues 3 through 9 stay intact. That is an **independent proof of non-uniqueness**, not a guess from runtime. With `limit=2`, the solver reports **2+**.
 
-## 9. Chứng minh tính đúng bằng bất biến
+## 9. Proving Correctness via Invariants
 
-**Bất biến trạng thái:** Mọi gợi ý ban đầu hợp lệ; trong một nhánh DFS, `board` và ba mảng mask luôn mô tả **cùng các số đã đặt**, không có chữ số trùng trong hàng/cột/hộp.
+**State invariant:** initial clues are valid; within any DFS branch, `board` and the three mask arrays always describe **the exact same placed digits**, with no duplicates in any row/column/box.
 
-**Cơ sở:** Constructor đọc từng gợi ý và từ chối nếu số đó đã nằm trong bất kỳ đơn vị nào liên quan. Vì vậy bất biến đúng trước lần gọi DFS đầu tiên.
+**Base case:** constructor reads each clue and rejects if that digit is already in any relevant unit. Hence the invariant holds before the first DFS call.
 
-**Bước quy nạp:** Chữ số được thử chỉ lấy từ mask ứng viên `FULL & ~(row|col|box)`, nên không trùng các số đang có. Đặt digit và bật đúng ba bit giữ nguyên bất biến. Sau khi DFS con kết thúc, xóa digit và tắt đúng ba bit mới bật khiến state trở về như trước.
+**Inductive step:** tried digits come strictly from candidate mask `FULL & ~(row|col|box)`, so they cannot duplicate existing digits. Setting `digit` and turning on the exact three bits preserves the invariant. After child DFS finishes, clearing `digit` and turning off those exact three bits restores prior state.
 
-**Tính đúng của một nghiệm:** DFS chỉ ghi nhận nghiệm khi không còn ô trống. Bởi bất biến, bảng 81 số không trùng ở mỗi hàng/cột/hộp; mỗi đơn vị gồm 9 số trong 1..9, nên phải có đủ 1..9. Gợi ý không được ghi đè vì chỉ ô có giá trị 0 được chọn.
+**Soundness of a solution:** DFS records a solution only when no empty cells remain. By the invariant, the 81-cell board has no duplicates per row/column/box; each unit has 9 numbers in 1..9, so all 1..9 must appear. Clues are never overwritten because only cells equal to 0 are selected.
 
-**Tính đầy đủ khi không dừng giới hạn:** Với bất kỳ nghiệm đích `T` mở rộng trạng thái hiện tại, chữ số `T[r][c]` tại ô MRV được chọn chắc chắn thuộc tập ứng viên; vòng lặp sẽ thử nó. Lặp suy luận với số ô trống giảm cho thấy tồn tại một nhánh dẫn đến `T`. Mỗi nghiệm được tìm theo đúng một chuỗi lựa chọn của thuật toán chọn ô, nên không có việc đếm cùng một bảng hai lần vì thay đổi thứ tự gán.
+**Completeness without early limit stop:** for any target solution `T` extending the current state, digit `T[r][c]` at the chosen MRV cell must belong to the candidate set; the loop will try it. Repeating the argument with decreasing empty-cell count shows a branch leads to `T`. Each solution is found via a unique choice sequence of the cell-selection algorithm, so the same board is never counted twice by reordering assignments.
 
-**Tính kết thúc:** Mỗi bước đi sâu điền đúng một ô trống; có tối đa `E≤81` mức đệ quy thêm. Mỗi ô có tối đa 9 chữ số để thử. Các nhánh không có ứng viên bị cắt; cây tìm kiếm hữu hạn.
+**Termination:** each recursive step fills one empty cell; at most `E≤81` further recursion levels exist. Each cell has at most 9 digits to try. Branches with zero candidates are pruned; the search tree is finite.
 
-Khi đặt giới hạn 2, tính đầy đủ **chỉ được dùng tới lúc tìm nghiệm thứ hai**. Kết luận “ít nhất hai nghiệm” vẫn đúng, nhưng không thể suy ra tổng số nghiệm chính xác nếu đã dừng sớm.
+When capping at 2, completeness **applies only up to finding the second solution**. The conclusion "at least two solutions" remains valid, yet exact total solution count cannot be inferred after stopping early.
 
-## 10. Java 17+ — bộ giải và kiểm thử độc lập
+## 10. Java 17+ — Solver and Independent Verification
 
-Chương trình đầy đủ **SudokuBacktrackingDemo.java** bao gồm:
+The complete program **SudokuBacktrackingDemo.java** includes:
 
-- Đọc 9 chuỗi, kiểm tra định dạng và xung đột gợi ý;
-- DFS với **MRV và bitmask**, giữ một snapshot bất biến của nghiệm đầu tiên;
-- Đếm tối đa `maxSolutions` nghiệm, hoàn tác cả khi dừng sớm;
-- Một **oracle** sử dụng cách chọn ô trống đầu tiên và kiểm tra hàng/cột/hộp bằng vòng quét, **không dùng bitmask/MRV**;
-- Đối chiếu **243 câu đố gần hoàn chỉnh** với oracle, xác minh nghiệm giữ nguyên toàn bộ gợi ý;
-- Demo các trường hợp **unique, complete, ambiguous, locally legal but impossible, invalid givens**.
+- Parsing 9 strings, validating format and clue conflicts;
+- DFS with **MRV and bitmasks**, keeping an immutable snapshot of the first solution;
+- Counting up to `maxSolutions` solutions, undoing even on early stop;
+- An **oracle** picking the first empty cell and scanning row/column/box directly, **without bitmasks/MRV**;
+- Cross-checking **243 near-complete puzzles** against the oracle, verifying solutions preserve all clues;
+- Demonstrating **unique, complete, ambiguous, locally legal but impossible, invalid givens**.
 
-### Mã nguồn: SudokuBacktrackingDemo.java
+### Source Code: SudokuBacktrackingDemo.java
 
 ```java
 import java.util.ArrayList;
@@ -468,7 +468,7 @@ public class SudokuBacktrackingDemo {
                     int count = Integer.bitCount(allowed);
 
                     if (count == 0) {
-                        return;           // Nhánh bất khả thi.
+                        return;           // Infeasible branch.
                     }
                     if (count < bestCount) {
                         bestCount = count;
@@ -499,7 +499,7 @@ public class SudokuBacktrackingDemo {
 
                 dfs();
 
-                // Hoàn tác TRƯỚC khi kiểm tra dừng sớm.
+                // Undo BEFORE checking early stop.
                 board[bestR][bestC] = 0;
                 rowMask[bestR] &= ~bit;
                 colMask[bestC] &= ~bit;
@@ -516,7 +516,7 @@ public class SudokuBacktrackingDemo {
         return new Search(rows).run(maxSolutions);
     }
 
-    // Oracle: quét thủ công hàng/cột/hộp, không dùng mask.
+    // Oracle: manual row/col/box scan, no masks.
     static boolean referenceAllowed(
             char[][] grid, int row, int col, char digit) {
         for (int k = 0; k < 9; k++) {
@@ -728,14 +728,14 @@ public class SudokuBacktrackingDemo {
 }
 ```
 
-Biên dịch bằng **JDK 17+**, lưu đúng tên tệp/class:
+Compile with **JDK 17+**, saving under exact file/class name:
 
 ```bash
 javac -encoding UTF-8 SudokuBacktrackingDemo.java
 java SudokuBacktrackingDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 Unique puzzle (cap=2): 1
@@ -759,127 +759,127 @@ Near-solved cross-checks: 243 cases OK
 Input unchanged: true
 ```
 
-### Kết quả có ý nghĩa gì?
+### What Do These Results Show?
 
-- Câu đố chuẩn được giải ra **bảng hoàn chỉnh đúng**, và khi tìm tiếp đến giới hạn 2, DFS chỉ thấy **1** nghiệm.
-- Bảng đã hoàn chỉnh hợp lệ có đúng 1 nghiệm là chính nó.
-- Xóa mọi chữ số 1/2 tạo câu đố có **ít nhất hai** lời giải; solver dừng sau hai, nên hiển thị **2+**.
-- Bảng mâu thuẫn từ suy luận sâu hơn nhưng không trùng gợi ý ban đầu trả **0 nghiệm**.
-- Bảng có hai gợi ý trùng bị ném ngoại lệ trước khi giải.
-- Phần kiểm thử độc lập xóa 1, 2 hoặc 3 ô ở mỗi trong 81 vị trí xuất phát, tạo **243 ca**. Solver MRV được đối chiếu với oracle **chọn ô đầu tiên và quét trực tiếp hàng/cột/hộp**; cả hai nhất trí và mỗi snapshot được kiểm tra đầy đủ.
-- Dữ liệu `String[]` của caller không bị thay đổi, vì solver tạo board riêng.
+- The standard puzzle solves to a **valid complete grid**, and continuing up to cap 2 finds only **1** solution.
+- A valid complete board has 1 solution: itself.
+- Erasing all 1s and 2s creates a puzzle with **at least two** solutions; the solver stops after two, displaying **2+**.
+- A board with deeper deductive contradiction yet no duplicate initial clues returns **0 solutions**.
+- A board with duplicate clues throws an exception before solving.
+- Independent testing removes 1, 2, or 3 cells at each of the 81 starting positions, generating **243 cases**. The MRV solver is cross-checked against an oracle **picking the first cell and directly scanning row/column/box**; both agree and every snapshot is fully verified.
+- Caller's `String[]` input remains untouched because the solver builds its own board.
 
-**Giới hạn của bộ kiểm thử:** 243 ca gần hoàn chỉnh cùng một số ví dụ khó/đặc biệt chưa đại diện toàn bộ không gian Sudoku. Chứng minh bất biến, tính đầy đủ và tính kết thúc ở mục 9 là cơ sở tổng quát của thuật toán. Muốn đánh giá hiệu năng cần tập đề nhiều độ khó và công cụ đo thời gian/nút thực tế.
+**Test suite limits:** 243 near-complete cases plus a few hard/special examples do not represent the entire Sudoku space. The invariant, completeness, and termination proofs in Section 9 provide the general basis of the algorithm. Performance benchmarking requires datasets spanning varied difficulties and real node/time measurements.
 
-## 11. Độ phức tạp và tài nguyên
+## 11. Complexity and Resources
 
-Nếu `E` là số ô trống, mỗi ô có tối đa 9 khả năng. Một cận rất thô cho số phép gán có thể thử là `9^E`. Cắt nhánh theo ràng buộc và MRV làm giảm rất nhiều nhánh trong nhiều đề, nhưng thời gian xấu nhất vẫn **hàm mũ** theo số biến, không phải `O(81)` chỉ vì mỗi phép kiểm tra mask nhanh.
+If `E` is the number of empty cells, each has at most 9 possibilities. A very crude upper bound on trial assignments is `9^E`. Constraint pruning and MRV drastically cut branches on many puzzles, yet worst-case time remains **exponential** in the number of variables, never `O(81)` merely because individual mask checks are fast.
 
-Trong bản Java:
+In the Java implementation:
 
-- Mỗi nút DFS quét tối đa 81 ô, tính mask ứng viên và chọn ô MRV.
-- Sau khi chọn ô, thử tối đa 9 digit ứng viên bằng duyệt bit 1.
-- Thời gian tổng có thể chặn thô bởi `O(81·9^E)` trên bài 9×9, không tính hằng số chi tiết.
-- Bộ nhớ bảng `9×9`, ba mảng mask độ dài 9, snapshot nghiệm đầu tiên `9×9` và stack sâu tối đa `E≤81`. Không lưu tất cả nghiệm khi chỉ cần đếm đến 2.
-- Đếm tới 2 có thể dừng nhanh khi đề nhiều nghiệm, nhưng để **chứng minh unique**, phải loại trừ những nhánh có khả năng mang nghiệm thứ hai.
+- Each DFS node scans up to 81 cells, computes candidate masks, and picks the MRV cell.
+- After picking a cell, it tries up to 9 candidate digits by iterating set bits.
+- Total time on 9×9 can be coarsely bounded by `O(81·9^E)`, ignoring constant factors.
+- Memory includes a `9×9` board, three length-9 mask arrays, a `9×9` first-solution snapshot, and stack depth at most `E≤81`. Not all solutions are stored when counting only up to 2.
+- Counting up to 2 stops fast on multi-solution puzzles, yet to **prove uniqueness**, all branches capable of holding a second solution must be ruled out.
 
-Nếu mở rộng bài toán Latin/Sudoku lên bảng `N×N` với luật phù hợp, có `N²` biến, mỗi biến tối đa `N` giá trị. Cây thử thô có thể đạt bậc `N^(N²)`; phải đánh giá riêng bộ nhớ, tốc độ và cấu trúc vùng.
+Extending Latin/Sudoku puzzles to an `N×N` board with matching rules gives `N²` variables with up to `N` values each. The raw search tree reaches `N^(N²)`; memory, speed, and region structures must be evaluated separately.
 
-**Bitmask không làm cây tìm kiếm tự biến thành thời gian đa thức.** Nó cải thiện chi phí kiểm tra hợp lệ và biểu diễn miền; heuristic MRV cải thiện thứ tự khám phá. Chúng thường hữu ích, nhưng không làm biến mất bản chất tổ hợp của bài toán.
+**Bitmasks do not automatically make the search tree polynomial.** They speed up validity checking and domain representation; MRV improves exploration order. Both help practically without eliminating the combinatorial nature of the problem.
 
-## 12. Nâng cấp thuật toán và những giới hạn
+## 12. Algorithm Enhancements and Limitations
 
-**Forward checking:** Sau khi đặt một chữ số, kiểm tra miền của các ô cùng hàng/cột/hộp; nếu ô khác mất mọi ứng viên, quay lui ngay. Khi duy trì miền ứng viên như state riêng, phải hoàn tác mọi thay đổi miền.
+**Forward checking:** after placing a digit, check domains of peer cells in the same row/column/box; if any peer loses all candidates, backtrack immediately. When maintaining candidate domains as explicit state, undo all domain changes.
 
-**Hidden singles:** Trong một đơn vị (hàng/cột/hộp), nếu một chữ số chỉ có đúng một ô có thể đặt, ô đó bị ép, dù ô có thể còn nhiều ứng viên từ góc nhìn riêng lẻ. Đây là suy luận bổ sung ngoài MRV đơn thuần.
+**Hidden singles:** within a unit (row/column/box), if a digit has only one cell where it can go, that cell is forced even if it individually has multiple candidates. This adds deduction beyond pure MRV.
 
-**Least Constraining Value (LCV):** Khi ô có nhiều ứng viên, thử giá trị khiến các ô liên quan mất ít lựa chọn nhất trước. Đây là heuristic **chọn giá trị**, khác MRV là **chọn ô/biến**.
+**Least Constraining Value (LCV):** when a cell has multiple candidates, try the value that eliminates the fewest options from related cells first. This is a **value-selection** heuristic, distinct from MRV's **cell/variable selection**.
 
-**Algorithm X / Dancing Links:** Sudoku có thể mã hóa thành bài toán **exact cover**: mỗi lựa chọn `(row,col,digit)` phải phủ chính xác các ràng buộc vị trí, hàng–số, cột–số, hộp–số. Khi cần solver hiệu quả hoặc nhiều biến thể, đây là hướng đáng tìm hiểu; nó phức tạp hơn ví dụ backtracking cơ bản.
+**Algorithm X / Dancing Links:** Sudoku can be encoded as **exact cover**: each choice `(row,col,digit)` covers cell-position, row–digit, column–digit, and box–digit constraints. For high-performance solvers or varied constraints, this is worth exploring; it is more complex than basic backtracking.
 
-**SAT/SMT/CP:** Với ràng buộc nhiều loại, solver thỏa mãn chuyên dụng có thể rất hữu ích. Tuy nhiên phải mã hóa đúng bài toán, nhất là các ô gợi ý và luật vùng bổ sung.
+**SAT/SMT/CP:** for rich constraint mixes, specialized constraint solvers can be very effective. However, the problem must be encoded faithfully, especially given clues and extra region rules.
 
-**Biến thể Sudoku đường chéo:** Nếu hai đường chéo chính cũng phải chứa 1..9 không lặp, cần bổ sung hai mask đường chéo, kiểm tra ứng viên ở các ô thuộc đường chéo, và thêm/xóa bit khi đặt/undo. Không chỉ kiểm tra đường chéo **sau khi tìm xong** nếu muốn cắt nhánh sớm.
+**Diagonal Sudoku variant:** if both main diagonals must also contain 1..9 without repeats, add two diagonal masks, check candidates on diagonal cells, and set/clear diagonal bits during placement/undo. Do not check diagonals only **after finishing** if wanting early pruning.
 
-**Bài toán N-Queens:** Dùng ràng buộc cột và hai hướng đường chéo; mỗi hàng đặt một hậu. Đây cũng là backtracking theo CSP, nhưng bitmask và công thức tương tác giữa hàng/cột khác Sudoku.
+**N-Queens problem:** uses column and two diagonal constraints; one queen per row. This is also CSP backtracking, though bitmasks and row/column interaction formulas differ from Sudoku.
 
-## 13. Lỗi phổ biến khi giải Sudoku bằng quay lui
+## 13. Common Mistakes in Backtracking Sudoku Solvers
 
-**1. Không xác minh gợi ý ban đầu.** Bảng đã đầy nhưng có số trùng không được tính là nghiệm.
+**1. Failing to validate initial clues.** A full grid containing duplicates must never count as a solution.
 
-**2. Nhầm số 0 với digit Sudoku.** Zero chỉ là ký hiệu trống, phải được thay bằng 1..9.
+**2. Confusing 0 with a Sudoku digit.** Zero is only an empty marker and must be replaced by 1..9.
 
-**3. Sai công thức hộp.** Với chỉ số 0-based, phải là `(r/3)*3+c/3`, không bỏ nhân 3.
+**3. Wrong box index formula.** With 0-based indices, it must be `(r/3)*3+c/3`; do not omit multiplying by 3.
 
-**4. Bỏ qua `FULL & ~used`.** `~used` chứa các bit không phải chữ số Sudoku.
+**4. Omitting `FULL & ~used`.** `~used` sets bits outside valid Sudoku digits.
 
-**5. Chỉ sửa board mà quên mask.** Nhánh sau có thể đặt hai digit giống nhau trong cùng đơn vị.
+**5. Updating `board` while forgetting masks.** Later branches can place duplicate digits in the same unit.
 
-**6. Chỉ sửa mask mà quên board.** Ô vẫn bị coi là trống, dẫn tới thử lại.
+**6. Updating masks while forgetting `board`.** The cell still looks empty and gets retried.
 
-**7. Hoàn tác thiếu một mask.** Nhánh sau bị cấm digit không tồn tại hoặc thấy digit đang tồn tại là hợp lệ.
+**7. Forgetting to undo one mask.** Later branches either block absent digits or treat existing digits as legal.
 
-**8. Dùng XOR để xóa bit không chắc đang bật.** XOR có thể biến 0 thành 1, làm sai state. Dùng AND với phủ định bit.
+**8. Using XOR to clear a bit that might not be set.** XOR can flip 0 to 1, corrupting state. Use AND with bitwise complement.
 
-**9. Đếm nghiệm mà không snapshot nghiệm đầu tiên.** Sau DFS, bảng làm việc đã bị hoàn tác.
+**9. Counting solutions without snapshotting the first solution.** After DFS finishes, the working board has been undone.
 
-**10. Dừng sau nghiệm đầu rồi kết luận đề có nghiệm duy nhất.** Một nghiệm chỉ xác nhận sự tồn tại.
+**10. Stopping after the first solution and claiming uniqueness.** One solution proves existence only.
 
-**11. Dừng khi đạt 2 nhưng ghi “chính xác 2”.** Chỉ chứng minh **ít nhất hai**; còn bao nhiêu nghiệm chưa biết.
+**11. Stopping at 2 yet reporting "exact 2".** Only **at least two** is proven; true total remains unknown.
 
-**12. Chọn ô không có ứng viên rồi cố thử tiếp.** Đó là dấu hiệu nhánh đã thất bại; quay lui ngay.
+**12. Picking a cell with zero candidates and continuing anyway.** That signals branch failure; backtrack immediately.
 
-**13. Nhầm MRV với solver suy luận hoàn chỉnh.** MRV không triển khai mọi chiến thuật Sudoku nâng cao.
+**13. Confusing MRV with a full deductive solver.** MRV does not implement advanced Sudoku strategies.
 
-**14. Không phân biệt input không hợp lệ và input vô nghiệm.** Một bảng có gợi ý trùng khác với bảng hợp lệ cục bộ nhưng không thể hoàn thành.
+**14. Conflating invalid input with unsolvable input.** A board with duplicate clues differs from a locally valid grid that cannot be completed.
 
-**15. Tự sửa gợi ý khi gặp ngõ cụt.** Điều đó thay đổi đề bài, không còn là lời giải hợp lệ.
+**15. Modifying given clues when hitting a dead end.** That alters the puzzle rather than solving it.
 
-**16. Nghĩ thứ tự thử số tăng dần cùng MRV tạo bảng nghiệm nhỏ nhất theo thứ tự từ điển.** MRV có thể chọn ô sâu hơn trước; muốn đảm bảo thứ tự từ điển toàn bảng cần chính sách riêng.
+**16. Assuming ascending digit order with MRV yields the lexicographically smallest board.** MRV may fill deeper cells first; guaranteeing global lexicographical order requires a dedicated policy.
 
-**17. Tái sử dụng đối tượng solver với state chưa reset.** Mã mẫu tạo một `Search` mới cho mỗi lần gọi `solve` để tránh tồn dư masks/counter.
+**17. Reusing a solver object with un-reset state.** The sample creates a fresh `Search` per `solve` call to avoid leftover masks/counters.
 
-**18. Không kiểm tra toàn bộ nghiệm trả về.** 81 chữ số chưa đủ; phải kiểm chứng từng hàng/cột/hộp và mọi gợi ý.
+**18. Not validating the full returned solution.** Having 81 digits is insufficient; check every row/column/box and every given clue.
 
-## 14. Bài tập và checklist
+## 14. Exercises and Checklist
 
-**Bài 1 — Bài toán CSP:** Với Sudoku, chỉ rõ biến, miền giá trị, ràng buộc và trường hợp kết thúc. So sánh với bảng Latin và bài tô màu đồ thị.
+**Exercise 1 — CSP Modeling:** for Sudoku, specify variables, value domains, constraints, and termination conditions. Compare with Latin squares and graph coloring.
 
-**Bài 2 — Bitmask:** Hàng chứa 1,3,5; cột chứa 2,7; hộp chứa 4,8. Tính mask ứng viên. Đáp án là **6 và 9**.
+**Exercise 2 — Bitmask:** row has 1,3,5; column has 2,7; box has 4,8. Compute the candidate mask. Answer is **6 and 9**.
 
-**Bài 3 — Chỉ số hộp:** Tự tính hộp của `(0,0)`, `(2,8)`, `(3,3)`, `(8,8)`; kiểm tra ranh giới các vùng.
+**Exercise 3 — Box Index:** manually compute boxes for `(0,0)`, `(2,8)`, `(3,3)`, `(8,8)`; check region boundaries.
 
-**Bài 4 — Hoàn tác:** Chứng minh rằng đặt một digit hợp lệ, chạy nhánh, rồi undo cả board và 3 mask sẽ khôi phục state ban đầu.
+**Exercise 4 — Undo:** prove that placing a valid digit, running the branch, and undoing both board and all 3 masks restores initial state.
 
-**Bài 5 — MRV:** Một ô có 0 ứng viên, một ô khác có 1 ứng viên. Nhánh hiện tại có thể dẫn đến nghiệm không? Vì sao phải phát hiện 0 trước khi tiếp tục?
+**Exercise 5 — MRV:** one cell has 0 candidates, another has 1 candidate. Can the current branch lead to a solution? Why must 0 be detected before continuing?
 
-**Bài 6 — Đề vô nghiệm:** Dùng bảng ở mục 8 có hai dấu chấm; chỉ ra một ô không có ứng viên dù gợi ý không trùng.
+**Exercise 6 — Unsolvable Puzzle:** using the board in Section 8 with two dots, point out a cell with zero candidates despite non-duplicate clues.
 
-**Bài 7 — Nhiều nghiệm:** Xóa mọi số 1 và 2 từ bảng hoàn chỉnh hợp lệ. Chứng minh có ít nhất hai nghiệm bằng phép hoán đổi toàn cục.
+**Exercise 7 — Multiple Solutions:** erase all 1s and 2s from a valid complete grid. Prove there are at least two solutions via global swapping.
 
-**Bài 8 — Đếm có giới hạn:** Viết `countUpToTwo`; giải thích khi nào kết quả 1 đủ chứng minh unique và khi nào 2 phải được diễn giải 2+.
+**Exercise 8 — Bounded Counting:** implement `countUpToTwo`; explain when result 1 suffices to prove uniqueness and when 2 must be interpreted as 2+.
 
-**Bài 9 — Kiểm thử:** Sinh bảng từ lời giải chuẩn rồi xóa 1–3 ô. So bộ giải MRV với solver chọn ô đầu tiên, xác minh cả đầu ra và gợi ý giữ nguyên.
+**Exercise 9 — Testing:** start from a valid solution and erase 1–3 cells. Compare the MRV solver against a first-empty-cell solver, verifying outputs and preservation of clues.
 
-**Bài 10 — Hiệu năng:** Đo số nút DFS của solver chọn ô đầu tiên và MRV trên các đề khó khác nhau. Vì sao một phép đo riêng không chứng minh MRV luôn tốt hơn?
+**Exercise 10 — Performance:** measure DFS node counts of first-empty-cell vs. MRV across varied puzzle difficulties. Why doesn't a single benchmark prove MRV is always faster?
 
-**Bài 11 — Luật đường chéo:** Bổ sung hai mask cho Sudoku X, cập nhật hàm ứng viên và rollback, đối chiếu với oracle kiểm tra thêm đường chéo.
+**Exercise 11 — Diagonal Rules:** add two masks for Sudoku X, update candidate checks and rollback, and cross-check against an oracle verifying diagonals too.
 
-**Bài 12 — Backtracking tổng quát:** Xây bộ giải cho N-Queens, chỉ ra điểm giống và khác về trạng thái, miền giá trị và ràng buộc.
+**Exercise 12 — General Backtracking:** build a solver for N-Queens, pointing out similarities and differences in state, domains, and constraints.
 
-**Checklist trước khi nộp:**
+**Pre-submission checklist:**
 
-1. Có đúng **9×9** ô và quy ước trống rõ ràng?
-2. Mọi gợi ý có hợp lệ, không trùng hàng/cột/hộp?
-3. Board, rowMask, colMask, boxMask luôn nhất quán?
-4. Candidate mask chỉ gồm digit chưa bị cấm?
-5. Khi một ô không có ứng viên, có quay lui ngay?
-6. Chọn ô MRV có không làm bỏ sót bất kỳ giá trị hợp lệ nào?
-7. Mỗi lần đặt có đúng thao tác hoàn tác tương ứng?
-8. Có snapshot kết quả trước khi quay lui tiếp?
-9. Đếm tối đa hai có phân biệt đúng **0 / 1 / 2+**?
-10. Nếu cần không sửa input, API đã giữ nguyên mọi dữ liệu caller chưa?
-11. Có chứng minh đúng bằng bất biến và quy nạp số ô trống?
-12. Có đối chiếu với một oracle độc lập và thử các trường hợp unique, invalid, impossible, ambiguous?
+1. Are dimensions **9×9** with clear empty markers?
+2. Are all initial clues valid with no row/column/box duplicates?
+3. Are `board`, `rowMask`, `colMask`, and `boxMask` always consistent?
+4. Does the candidate mask include only unforbidden digits?
+5. When a cell has zero candidates, does it backtrack immediately?
+6. Does MRV cell selection never omit any legal values?
+7. Does every placement have a matching exact undo?
+8. Is a snapshot captured before further backtracking?
+9. Does counting up to two distinguish **0 / 1 / 2+** accurately?
+10. If input must remain untouched, does the API preserve all caller data?
+11. Is correctness proven via invariants and induction on empty cells?
+12. Cross-checked against an independent oracle on unique, invalid, impossible, and ambiguous cases?
 
-**Tiêu chí hoàn thành:** Bạn có thể mô hình hóa một bài điền bảng thành CSP, viết quay lui **đặt–đệ quy–hoàn tác**, biểu diễn các ràng buộc Sudoku bằng mask, chọn ô MRV, phân biệt một nghiệm với nghiệm duy nhất, và chạy thử bộ giải Java 17+ với một cách kiểm tra độc lập.
+**Completion criterion:** you can model a grid-filling problem as a CSP, write **place–recurse–undo** backtracking, encode Sudoku constraints via bitmasks, select cells with MRV, distinguish existence from uniqueness, and test a Java 17+ solver against an independent verifier.

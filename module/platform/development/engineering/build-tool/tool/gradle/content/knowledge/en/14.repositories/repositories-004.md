@@ -1,19 +1,19 @@
-# Vai trò của Maven Central, Google Maven, kho nội bộ và mavenLocal trong Gradle
+# Roles of Maven Central, Google Maven, Internal Repositories, and `mavenLocal` in Gradle
 
-## 1. Vì sao một dự án cần nhiều kho thư viện?
+## 1. Why Does a Project Need Multiple Library Repositories?
 
-Một dự án Java hiếm khi chỉ dùng mã do nhóm tự viết. Nó có thể phụ thuộc thư viện logging, JSON, testing, HTTP, Spring, AndroidX hoặc những module riêng của công ty. Gradle phải tìm đúng **tọa độ thư viện**, lấy metadata để biết quan hệ phụ thuộc, tải artifact tương ứng và đặt chúng vào classpath của task cần sử dụng.
+A Java project rarely uses only code written by its own team. It may depend on logging, JSON, testing, HTTP, Spring, AndroidX libraries, or a company's private modules. Gradle must locate the exact **library coordinates**, fetch metadata to learn dependency relationships, download the corresponding artifacts, and place them onto the classpath of tasks that need them.
 
-Nơi Gradle tìm các thành phần đó được gọi là **repository** (kho thư viện). Với các thư viện phát hành theo định dạng Maven, bốn nguồn thường gặp là:
+The places where Gradle looks for those components are called **repositories**. For libraries published in Maven format, four common sources are:
 
-- **Maven Central:** kho công khai lớn cho thư viện Java/JVM và nhiều hệ sinh thái liên quan.
-- **Google Maven:** kho Maven của Google, đặc biệt quan trọng đối với Android/AndroidX và một số thành phần của hệ sinh thái Google.
-- **Kho Maven nội bộ:** kho do tổ chức quản lý, chứa thư viện riêng hoặc hoạt động như proxy/cache có chính sách truy cập.
-- **`mavenLocal()`:** tham chiếu tới kho Maven trên máy người phát triển, thường nằm dưới `~/.m2/repository`, hữu ích khi thử một artifact vừa build/publish cục bộ.
+- **Maven Central:** the major public repository for Java/JVM libraries and related ecosystems.
+- **Google Maven:** Google's Maven repository, especially important for Android/AndroidX and certain Google ecosystem components.
+- **Internal Maven repository:** an organization-managed repository holding private libraries or acting as a policy-controlled proxy/cache.
+- **`mavenLocal()`:** references the Maven repository on the developer's machine, usually under `~/.m2/repository`, useful when testing an artifact just built/published locally.
 
-Đừng hiểu một kho như một **dependency**. Một kho là **nơi tìm**, còn một dependency là **thứ cần tìm**. Ví dụ `org.apache.commons:commons-lang3:3.14.0` là tọa độ của một thư viện; `mavenCentral()` là chỉ dẫn cho Gradle biết một nguồn có thể chứa artifact theo tọa độ đó.
+Do not think of a repository as a **dependency**. A repository is **where to look**, while a dependency is **what to look for**. For example, `org.apache.commons:commons-lang3:3.14.0` is a library's coordinates; `mavenCentral()` instructs Gradle about a source that may hold artifacts matching those coordinates.
 
-Mô hình:
+Model:
 
 ```text
 build.gradle / build.gradle.kts
@@ -23,10 +23,10 @@ build.gradle / build.gradle.kts
    v
 Gradle dependency resolution
    |
-   +--> Maven Central         (thư viện công khai)
+   +--> Maven Central         (public libraries)
    +--> Google Maven          (Android/Google artifacts)
-   +--> Maven nội bộ          (module riêng hoặc proxy)
-   +--> Maven Local           (artifact đã cài ở máy này)
+   +--> Internal Maven        (private modules or proxy)
+   +--> Maven Local           (artifacts installed on this machine)
    |
    v
 Metadata + artifact + dependency graph
@@ -35,20 +35,20 @@ Metadata + artifact + dependency graph
 compileClasspath / runtimeClasspath / testRuntimeClasspath ...
    |
    v
-compileJava, test, run, jar và những task tiêu thụ dependency
+compileJava, test, run, jar, and tasks consuming dependencies
 ```
 
-Bài này phân biệt nhiệm vụ của bốn loại kho, cách cấu hình bằng Groovy/Kotlin DSL, thứ tự tìm kiếm, cache, xác thực, khả năng tái lập build và quy trình chẩn đoán khi không tải được một dependency.
+This lesson distinguishes the roles of the four repository types, how to configure them in Groovy/Kotlin DSL, lookup order, caching, authentication, build reproducibility, and a diagnostic workflow when a dependency fails to download.
 
-## 2. Kho Maven chứa những gì? Tọa độ và metadata
+## 2. What Does a Maven Repository Contain? Coordinates and Metadata
 
-Một dependency Maven thường được nhận diện bởi ba thành phần chính:
+A Maven dependency is typically identified by three main components:
 
 ```text
 group : artifact : version
 ```
 
-Ví dụ:
+For example:
 
 ```groovy
 dependencies {
@@ -56,11 +56,11 @@ dependencies {
 }
 ```
 
-- `group`: nhóm định danh nhà phát hành hoặc tổ chức, ví dụ `org.apache.commons`.
-- `artifact`: tên module, ví dụ `commons-lang3`.
-- `version`: phiên bản cụ thể, ví dụ `3.14.0`.
+- `group`: identifier for the publisher or organization, e.g., `org.apache.commons`.
+- `artifact`: module name, e.g., `commons-lang3`.
+- `version`: specific version, e.g., `3.14.0`.
 
-Kho Maven thường sắp xếp artifact theo đường dẫn suy ra từ tọa độ:
+Maven repositories typically organize artifacts along a path derived from the coordinates:
 
 ```text
 org/apache/commons/commons-lang3/3.14.0/
@@ -68,11 +68,11 @@ org/apache/commons/commons-lang3/3.14.0/
 └── commons-lang3-3.14.0.jar
 ```
 
-Đây là sơ đồ mô tả cách tổ chức thông thường; một phiên bản có thể có thêm tài liệu, source JAR, checksum hoặc metadata khác. File `.pom` chứa thông tin dự án và có thể khai báo các dependency đi kèm. Gradle cũng có thể dùng Gradle Module Metadata (`.module`) khi repository và module cung cấp, để biểu diễn biến thể/thuộc tính phong phú hơn POM.
+This diagram shows the typical layout; a version may also include documentation, source JARs, checksums, or other metadata. The `.pom` file contains project information and can declare accompanying dependencies. Gradle can also use Gradle Module Metadata (`.module`) when provided by the repository and module to express richer variants/attributes than a POM.
 
-**Không phải mọi tọa độ đều đi kèm một JAR chính.** Một module có thể là BOM, POM-only hoặc sản phẩm đóng gói theo định dạng khác. Gradle giải quyết dependency dựa trên metadata, yêu cầu biến thể và cấu hình, chứ không chỉ ghép URL tới `.jar`.
+**Not every coordinate comes with a primary JAR.** A module may be a BOM, POM-only, or packaged in another format. Gradle resolves dependencies based on metadata, variant requests, and configuration, rather than merely assembling a URL to a `.jar`.
 
-Ví dụ một thư viện có dependency gián tiếp:
+Example of a library with a transitive dependency:
 
 ```text
 application
@@ -82,21 +82,21 @@ application
           +--> library-B:2.1
 ```
 
-Gradle cần metadata của `library-A` để biết nó phụ thuộc `library-B`, rồi tìm artifact cần thiết. Vì vậy repository không chỉ là nơi tải file nhị phân; nó còn là **nguồn thông tin về cấu trúc dependency graph**.
+Gradle needs `library-A`'s metadata to learn it depends on `library-B`, and then locates the required artifact. Thus, a repository is not just a place to download binaries; it is also a **source of information about the dependency graph structure**.
 
-### 2.1. Tọa độ không nói kho nào đang dùng
+### 2.1. Coordinates Do Not Specify Which Repository Is Used
 
-`implementation("group:name:version")` không tự chứa URL Maven Central hay kho nội bộ. Việc chọn kho dựa trên cấu hình repository của build và các chính sách khác.
+`implementation("group:name:version")` does not itself contain the URL of Maven Central or an internal repository. Repository selection relies on the build's repository configuration and other policies.
 
-Hai module có tọa độ cùng kiểu có thể nằm ở hai kho khác nhau: `commons-lang3` ở Maven Central, còn `com.example.internal:pricing-api:1.2.0` có thể chỉ tồn tại trong kho công ty. Nếu quên khai báo kho phù hợp, Gradle không thể tự đoán URL nội bộ.
+Two modules with identical coordinate syntax can live in two different repositories: `commons-lang3` on Maven Central, while `com.example.internal:pricing-api:1.2.0` may exist only in a company repository. If you forget to declare the appropriate repository, Gradle cannot guess internal URLs on its own.
 
-### 2.2. Maven repository khác flat directory hoặc Ivy repository
+### 2.2. Maven Repositories Differ from Flat Directory or Ivy Repositories
 
-Gradle cũng hỗ trợ các loại repository khác như Ivy và flat-directory. Bài này tập trung các **kho theo định dạng Maven**. Đừng đồng nhất thuật ngữ “Gradle có repository” với “mọi repository đều có POM và cấu trúc Maven giống nhau”.
+Gradle also supports other repository types such as Ivy and flat-directory. This lesson focuses on **Maven-format repositories**. Do not equate the term "Gradle has a repository" with "every repository has POMs and the exact same Maven layout".
 
-## 3. Maven Central: nguồn phổ biến của thư viện Java/JVM công khai
+## 3. Maven Central: Common Source of Public Java/JVM Libraries
 
-Cách khai báo thường thấy trong `build.gradle` bằng Groovy DSL:
+Typical declaration in `build.gradle` using Groovy DSL:
 
 ```groovy
 repositories {
@@ -120,21 +120,21 @@ dependencies {
 }
 ```
 
-Maven Central là lựa chọn hợp lý cho nhiều thư viện mã nguồn mở của Java, Kotlin/JVM, kiểm thử và công cụ. Gradle có thể sử dụng nó để tải cả module trực tiếp lẫn các dependency bắc cầu được khai báo trong metadata.
+Maven Central is a sensible choice for many open-source Java, Kotlin/JVM, testing, and tooling libraries. Gradle can use it to download both direct modules and transitive dependencies declared in metadata.
 
-**Những điều không nên hiểu sai:**
+**Common misconceptions to avoid:**
 
-1. **Java plugin không tự biến Maven Central thành kho dependency cho mọi dự án.** Repository cần được khai báo trong project hoặc trong chính sách repository ở mức settings, hoặc được cung cấp bởi cấu hình khác.
-2. Maven Central không nhất thiết chứa thư viện nội bộ của công ty.
-3. Một thư viện có tên group bắt đầu bằng `com.google` không có nghĩa bắt buộc nằm ở Google Maven; hãy kiểm tra nơi nhà phát hành thực sự công bố artifact.
-4. Chỉ thêm `mavenCentral()` không chứng minh dependency tải thành công. Tên/phiên bản có thể sai, mạng không hoạt động hoặc metadata yêu cầu biến thể không phù hợp.
-5. Maven Central là một **nguồn phân phối**, không thay thế quy trình đánh giá giấy phép, rủi ro bảo mật và chính sách cho phép sử dụng thư viện của tổ chức.
+1. **The Java plugin does not automatically make Maven Central a dependency repository for every project.** A repository must be declared in the project or in settings-level repository policy, or supplied by another configuration.
+2. Maven Central does not necessarily contain a company's internal libraries.
+3. A library whose group name starts with `com.google` does not automatically mean it resides on Google Maven; verify where the publisher actually releases the artifact.
+4. Simply adding `mavenCentral()` does not guarantee a dependency downloads successfully. The name/version might be wrong, network access might be down, or metadata might request an incompatible variant.
+5. Maven Central is a **distribution source**, not a substitute for your organization's license review, security risk assessment, and library approval policies.
 
-Với thư viện Java chung, cách cấu hình tối thiểu thường là `mavenCentral()` + khai báo dependency bằng tọa độ cố định. Sau khi giải quyết thành công, Gradle lưu thông tin/artefact trong cache dependency cục bộ để những lần chạy sau không nhất thiết cần tải lại mọi file.
+For general Java libraries, the minimal setup is usually `mavenCentral()` plus declaring dependencies with fixed coordinates. Once resolved successfully, Gradle stores info/artifacts in the local dependency cache so subsequent runs do not necessarily have to re-download every file.
 
-## 4. Google Maven: nguồn quan trọng đối với hệ sinh thái Android
+## 4. Google Maven: An Important Source for the Android Ecosystem
 
-Gradle cung cấp cách khai báo ngắn:
+Gradle provides a shorthand declaration:
 
 ```groovy
 repositories {
@@ -143,7 +143,7 @@ repositories {
 }
 ```
 
-Hoặc bằng Kotlin DSL:
+Or in Kotlin DSL:
 
 ```kotlin
 repositories {
@@ -152,9 +152,9 @@ repositories {
 }
 ```
 
-`google()` thêm repository Maven do Google cung cấp. Nó đặc biệt quan trọng khi build Android, vì nhiều artifact AndroidX và thành phần liên quan Android được xuất bản tại đó.
+`google()` adds the Maven repository hosted by Google. It is especially important for Android builds because many AndroidX artifacts and Android-related components are published there.
 
-Ví dụ dependency AndroidX trong **một module Android đã áp dụng plugin Android phù hợp**:
+Example AndroidX dependency in **an Android module that has applied an appropriate Android plugin**:
 
 ```kotlin
 dependencies {
@@ -162,21 +162,21 @@ dependencies {
 }
 ```
 
-Đoạn trên là **minh họa dependency**, không phải `build.gradle.kts` độc lập có thể chạy bằng Java plugin thuần. Để biên dịch ứng dụng Android, cần Android Gradle Plugin (AGP), Android SDK, thiết lập Android và môi trường tương thích. **Chỉ thêm `google()` vào một dự án Java không biến nó thành dự án Android.**
+The snippet above is a **dependency illustration**, not a standalone `build.gradle.kts` runnable with the plain Java plugin. To compile an Android app, you need the Android Gradle Plugin (AGP), Android SDK, Android configuration, and a compatible environment. **Simply adding `google()` to a Java project does not turn it into an Android project.**
 
-### 4.1. Google Maven và Maven Central bổ sung cho nhau
+### 4.1. Google Maven and Maven Central Complement Each Other
 
-Trong một build Android, có thể cần:
+In an Android build, you may need:
 
-- Thành phần AndroidX/Google được công bố ở Google Maven.
-- Thư viện Java/JVM chung từ Maven Central.
-- Module riêng của công ty từ kho nội bộ.
+- AndroidX/Google components published on Google Maven.
+- General Java/JVM libraries from Maven Central.
+- Private company modules from an internal repository.
 
-Vì vậy, nhiều Android build dùng đồng thời `google()` và `mavenCentral()`. Thứ tự và chính sách lọc nên phản ánh các nhóm module thực sự thuộc kho nào, chứ không phải suy luận chỉ từ tên group.
+Therefore, many Android builds use both `google()` and `mavenCentral()`. Ordering and filtering policies should reflect which repositories actually host which module groups, rather than guessing solely from group names.
 
-### 4.2. Còn plugin Android thì sao?
+### 4.2. What About Android Plugins?
 
-**Kho dùng để tải plugin không nhất thiết trùng với kho dùng để tải thư viện của ứng dụng.** Android Gradle Plugin có cơ chế resolution ở khu vực cấu hình plugin. Ví dụ `settings.gradle.kts` của một build Android có thể khai báo:
+**The repository used to download plugins does not necessarily match the repository used to download application libraries.** The Android Gradle Plugin has its resolution mechanism in the plugin configuration area. For example, `settings.gradle.kts` in an Android build might declare:
 
 ```kotlin
 pluginManagement {
@@ -195,28 +195,28 @@ dependencyResolutionManagement {
 }
 ```
 
-- `pluginManagement.repositories` phục vụ việc tìm plugin được yêu cầu qua DSL `plugins`.
-- `dependencyResolutionManagement.repositories` phục vụ dependency thông thường của các project theo chính sách settings.
-- `gradlePluginPortal()` là kho phổ biến cho các plugin Gradle được phát hành qua Plugin Portal; nó **không phải** tên khác của `mavenCentral()`.
-- Không nên cho rằng `mavenCentral()` trong `dependencyResolutionManagement` sẽ tự giải quyết một plugin Gradle chưa tìm thấy ở plugin repositories.
+- `pluginManagement.repositories` serves looking up plugins requested via the `plugins` DSL.
+- `dependencyResolutionManagement.repositories` serves regular project dependencies under settings policy.
+- `gradlePluginPortal()` is the common repository for Gradle plugins released via the Plugin Portal; it is **not** an alias for `mavenCentral()`.
+- Do not assume `mavenCentral()` in `dependencyResolutionManagement` will automatically resolve a Gradle plugin not found in plugin repositories.
 
-Với project dùng chỉ các plugin lõi tích hợp sẵn như `java` hoặc `application`, Gradle không cần tải plugin lõi đó như một plugin bên ngoài từ Maven Central.
+For projects using only built-in core plugins such as `java` or `application`, Gradle does not need to download those core plugins as external plugins from Maven Central.
 
-## 5. Kho Maven nội bộ: thư viện riêng và điểm kiểm soát của tổ chức
+## 5. Internal Maven Repositories: Private Libraries and Organizational Control Points
 
-Tổ chức có thể duy trì repository Maven bằng các hệ thống quản lý artifact, ví dụ Artifactory, Nexus hoặc một dịch vụ repository tương thích Maven. Vai trò phổ biến:
+An organization may maintain a Maven repository using artifact management systems such as Artifactory, Nexus, or a Maven-compatible repository service. Common roles:
 
-1. **Phân phối thư viện riêng:** `com.example.internal:auth-client:2.4.0` hoặc các module không được công khai.
-2. **Proxy/cache upstream:** giảm số lần truy cập trực tiếp nguồn bên ngoài, hỗ trợ quy định mạng, hạn chế phụ thuộc vào tình trạng một dịch vụ công khai.
-3. **Kiểm soát bảo mật và giấy phép:** áp dụng chính sách phê duyệt thư viện, truy xuất nguồn gốc artifact và hạn chế version.
-4. **Phân tách môi trường:** repository snapshot cho bản thử nghiệm, repository release cho artifact đã phát hành.
-5. **Tập trung quyền truy cập:** dùng token, tài khoản service hoặc SSO tùy hệ thống.
+1. **Distributing private libraries:** `com.example.internal:auth-client:2.4.0` or non-public modules.
+2. **Upstream proxy/cache:** reduces direct hits to external sources, supports network regulations, and limits reliance on public service availability.
+3. **Security and license governance:** enforces library approval policies, artifact provenance, and version restrictions.
+4. **Environment separation:** snapshot repositories for test builds, release repositories for published artifacts.
+5. **Centralized access control:** uses tokens, service accounts, or SSO depending on the system.
 
-Một kho nội bộ có thể chỉ lưu artifact riêng, hoặc vừa lưu artifact riêng vừa làm proxy cho Maven Central. Vì vậy **“kho nội bộ” không nhất thiết đồng nghĩa “không có thư viện công khai”**; điều đó phụ thuộc cách hệ thống repository được cấu hình.
+An internal repository may store only private artifacts, or store private artifacts while also proxying Maven Central. Hence **"internal repository" does not necessarily mean "no public libraries"**; that depends on how the repository system is configured.
 
-### 5.1. Ví dụ khai báo Maven repository có xác thực
+### 5.1. Example of Declaring an Authenticated Maven Repository
 
-Đoạn này là **minh họa cấu hình Groovy DSL**, dùng URL và group giả định. Không sao chép URL giả để build thực tế nếu chưa có kho tương ứng:
+This snippet is a **Groovy DSL configuration illustration**, using a hypothetical URL and group. Do not copy a fake URL into a real build without a corresponding repository:
 
 ```groovy
 repositories {
@@ -238,38 +238,38 @@ repositories {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `url` là URL repository Maven nội bộ do nhóm vận hành cung cấp.
-- `credentials` lấy thông tin xác thực từ biến môi trường, thay vì đặt trực tiếp tên đăng nhập/token bí mật trong repository Git.
-- `content { includeGroup ... }` giúp Gradle chỉ tìm group riêng của tổ chức tại repository này.
-- `mavenCentral()` tiếp tục phục vụ các module công khai.
+- `url` is the internal Maven repository URL provided by the operations team.
+- `credentials` reads authentication info from environment variables instead of placing secret usernames/tokens directly inside the Git repository.
+- `content { includeGroup ... }` tells Gradle to look up only the organization's private group in this repository.
+- `mavenCentral()` continues to serve public modules.
 
-Nếu kho cần xác thực nhưng `REPO_USER` hoặc `REPO_TOKEN` vắng, resolution có thể thất bại với lỗi xác thực. Với hệ thống thực, tên biến môi trường, phương thức HTTP authentication và quyền truy cập phải theo tài liệu vận hành. **Không in token vào log để chẩn đoán**.
+If the repository requires authentication and `REPO_USER` or `REPO_TOKEN` is missing, resolution may fail with an authentication error. On real systems, environment variable names, HTTP authentication methods, and access rights must follow operational documentation. **Never print tokens to logs for diagnosis**.
 
-Một số repository dùng token trong header thay vì username/password, hoặc cần credential theo tên repository. Gradle có API riêng cho HTTP header credentials. Không nên giả định mọi kho nội bộ dùng Basic Authentication. Chọn cơ chế mà server hỗ trợ và tổ chức cho phép.
+Some repositories use header tokens instead of username/password, or require credentials keyed by repository name. Gradle has dedicated APIs for HTTP header credentials. Do not assume every internal repository uses Basic Authentication. Choose the mechanism supported by the server and permitted by your organization.
 
-### 5.2. Snapshot và release
+### 5.2. Snapshots and Releases
 
-Kho Maven nội bộ thường có chính sách khác nhau cho hai kiểu artifact:
+Internal Maven repositories often enforce different policies for two artifact types:
 
-- **Release:** phiên bản ổn định được công bố, ví dụ `2.4.0`. Nên giữ nguyên nội dung một tọa độ đã phát hành.
-- **Snapshot:** phiên bản đang phát triển, ví dụ `2.5.0-SNAPSHOT`, có thể được cập nhật nhiều lần và vì vậy kém tái lập hơn release.
+- **Release:** published stable version, e.g., `2.4.0`. The contents of published coordinates should remain immutable.
+- **Snapshot:** in-development version, e.g., `2.5.0-SNAPSHOT`, which can be updated repeatedly and is therefore less reproducible than releases.
 
-Nếu dùng snapshot, hãy hiểu chính sách cập nhật metadata và thời hạn cache của changing modules. Không nên xây hệ thống phát hành sản phẩm yêu cầu tái lập hoàn toàn dựa trên artifact có cùng phiên bản nhưng nội dung thay đổi âm thầm.
+If using snapshots, understand metadata update policies and cache TTLs for changing modules. Do not build a product release system requiring strict reproducibility on top of artifacts whose contents silently change under the same version.
 
-### 5.3. Content filtering không thay thế xác thực
+### 5.3. Content Filtering Does Not Replace Authentication
 
-Lọc group giúp Gradle biết kho nào nên được hỏi, nhưng không trao quyền truy cập nếu server không cho phép. Ngược lại, có token hợp lệ cũng không có nghĩa Gradle nên tìm **mọi** group trong kho riêng. Hai cơ chế phục vụ hai mục đích:
+Group filtering tells Gradle which repository should be queried, but does not grant access if the server forbids it. Conversely, having a valid token does not mean Gradle should look up **every** group in the private repository. The two mechanisms serve two purposes:
 
-- Authentication/authorization: ai được đọc artifact.
-- Content filtering/routing: artifact thuộc nhóm nào nên được tìm ở kho nào.
+- Authentication/authorization: who is allowed to read artifacts.
+- Content filtering/routing: which group's artifacts should be looked up in which repository.
 
-Chúng nên được thiết kế kết hợp khi công ty quản lý cả kho nội bộ lẫn nguồn công khai.
+They should be designed together when a company manages both internal repositories and public sources.
 
-## 6. `mavenLocal()`: kho Maven trên máy, không phải cache của Gradle
+## 6. `mavenLocal()`: Local Machine Maven Repository, Not Gradle's Cache
 
-Ví dụ:
+Example:
 
 ```groovy
 repositories {
@@ -278,50 +278,50 @@ repositories {
 }
 ```
 
-`mavenLocal()` cho phép Gradle tìm artifact trong **kho Maven cục bộ của người dùng**, thường ở `~/.m2/repository`. Đây là nơi Maven có thể cài artifact bằng `mvn install` và Gradle cũng có thể publish một artifact bằng `publishToMavenLocal` nếu project dùng plugin `maven-publish`.
+`mavenLocal()` allows Gradle to search for artifacts in the **user's local Maven repository**, typically at `~/.m2/repository`. This is where Maven installs artifacts via `mvn install` and where Gradle can also publish an artifact via `publishToMavenLocal` if the project uses the `maven-publish` plugin.
 
-Đừng nhầm ba vị trí:
+Do not confuse three locations:
 
-| Vị trí/cơ chế | Vai trò |
+| Location / Mechanism | Role |
 | --- | --- |
-| `~/.m2/repository` / `mavenLocal()` | Kho Maven cục bộ chứa artifact đã được cài/publish |
-| `~/.gradle/caches` | Cache của Gradle chứa dependency, metadata và dữ liệu phục vụ build |
-| `build/libs` | Artifact sinh bởi một project sau task như `jar` |
+| `~/.m2/repository` / `mavenLocal()` | Local Maven repository containing installed/published artifacts |
+| `~/.gradle/caches` | Gradle's cache holding dependencies, metadata, and build data |
+| `build/libs` | Artifacts produced by a project after tasks such as `jar` |
 
-Chỉ có một file JAR nằm trong `build/libs` **không đồng nghĩa** thư viện đó đã có trong `mavenLocal()`. Muốn project khác giải quyết bằng tọa độ Maven qua `mavenLocal()`, cần publish/install artifact cùng metadata/tọa độ tương ứng vào kho Maven cục bộ.
+Simply having a JAR file inside `build/libs` **does not mean** the library is in `mavenLocal()`. For another project to resolve it by Maven coordinates via `mavenLocal()`, the artifact and its corresponding metadata/coordinates must be published/installed into the local Maven repository.
 
-### 6.1. Khi nào `mavenLocal()` có ích?
+### 6.1. When Is `mavenLocal()` Useful?
 
-Ví dụ bạn phát triển hai repository riêng:
+Suppose you are developing two separate repositories:
 
-- Project `library` đang xây thư viện `com.example.training:math-utils:1.0.0`.
-- Project `application` cần thử phiên bản này ngay trước khi thư viện được phát hành lên kho nội bộ.
+- Project `library` is building `com.example.training:math-utils:1.0.0`.
+- Project `application` needs to test this version immediately before the library is published to the internal repository.
 
-Quy trình có thể là:
+A workflow might be:
 
-1. Build `library` bằng Gradle.
-2. Dùng `maven-publish` và `publishToMavenLocal` để cài artifact có tọa độ Maven vào kho máy.
-3. Trong `application`, bật `mavenLocal()` và khai báo `implementation 'com.example.training:math-utils:1.0.0'`.
-4. Chạy build ứng dụng để thử thư viện mới.
-5. Khi hoàn tất, phát hành thư viện chính thức và bỏ phụ thuộc vào kho cục bộ để CI cũng build được.
+1. Build `library` with Gradle.
+2. Use `maven-publish` and `publishToMavenLocal` to install the artifact with Maven coordinates into the machine's local repo.
+3. In `application`, enable `mavenLocal()` and declare `implementation 'com.example.training:math-utils:1.0.0'`.
+4. Run the application build to test the new library.
+5. Once finished, publish the library officially and remove reliance on the local repository so CI can build too.
 
-`mavenLocal()` là **cơ chế phát triển cục bộ thuận tiện**, không phải repository mặc định nên có trong tất cả build. Các artifact cục bộ có thể khác giữa máy A và máy B, gây ra lỗi “chạy trên máy tôi nhưng CI không chạy”.
+`mavenLocal()` is a **convenient local development mechanism**, not a default repository that should appear in every build. Local artifacts can differ between machine A and machine B, causing "works on my machine, fails on CI" errors.
 
-### 6.2. Rủi ro tái lập build
+### 6.2. Build Reproducibility Risks
 
-Nếu máy lập trình viên có một artifact `com.example.training:math-utils:1.0.0` tự sửa, còn CI tìm phiên bản cùng tọa độ trên kho nội bộ, hai build có thể dùng **hai nội dung khác nhau**. Điều này đặc biệt khó phát hiện vì cả hai vẫn ghi cùng `group:artifact:version`.
+If a developer's machine has a modified `com.example.training:math-utils:1.0.0` artifact while CI fetches the version with the same coordinates from the internal repository, the two builds can end up using **different contents**. This is particularly hard to detect because both report the exact same `group:artifact:version`.
 
-Vì vậy nên:
+Therefore:
 
-- Không bật `mavenLocal()` vô điều kiện trong build phục vụ CI/release.
-- Bật rõ ràng bằng một project property chỉ khi cần phát triển cục bộ.
-- Hạn chế group mà Maven Local được phép phục vụ.
-- Dùng release version và dependency verification/locking nếu phù hợp.
-- Không coi “artifact lấy từ máy” là bằng chứng artifact đã được tổ chức phê duyệt.
+- Do not enable `mavenLocal()` unconditionally in builds meant for CI/releases.
+- Enable it explicitly via a project property only when needed for local development.
+- Restrict which groups Maven Local is allowed to serve.
+- Use release versions and dependency verification/locking where appropriate.
+- Do not treat "artifact found locally" as proof that the artifact is approved by the organization.
 
-### 6.3. Cấu hình Maven Local theo nhu cầu
+### 6.3. Configuring Maven Local on Demand
 
-Ví dụ trong `settings.gradle`:
+Example in `settings.gradle`:
 
 ```groovy
 dependencyResolutionManagement {
@@ -339,61 +339,61 @@ dependencyResolutionManagement {
 }
 ```
 
-Chạy bình thường:
+Normal run:
 
 ```bash
 ./gradlew build
 ```
 
-Chạy khi chủ động muốn dùng artifact cục bộ cho group đã cho phép:
+Run when intentionally wanting to use local artifacts for the allowed group:
 
 ```bash
 ./gradlew build -PuseMavenLocal=true
 ```
 
-Đặt `mavenLocal()` trước `mavenCentral()` ở ví dụ vì người dùng **chủ ý ưu tiên thử bản cục bộ** của group đã lọc. Đừng vô tình đặt nó đầu tiên cho mọi group và mọi môi trường. Khi dùng settings tập trung, tránh khai báo một danh sách repository trái ngược tại từng project con.
+`mavenLocal()` is placed before `mavenCentral()` in this example because the user **intentionally wants to test the local build first** for the filtered group. Do not accidentally place it first for all groups and all environments. When using centralized settings, avoid declaring a conflicting repository list in subprojects.
 
-## 7. Thứ tự repository: Gradle tìm trong danh sách ra sao?
+## 7. Repository Order: How Does Gradle Search the List?
 
-Khi nhiều Maven repository cùng được khai báo, **thứ tự và bộ lọc nội dung có ý nghĩa**. Gradle không ghép bừa mọi file từ tất cả các kho để tạo ra một module hoàn chỉnh.
+When multiple Maven repositories are declared, **order and content filters matter**. Gradle does not arbitrarily stitch together files from all repositories to assemble a single complete module.
 
-Mô hình đơn giản:
+Simplified model:
 
 ```text
-Yêu cầu: com.example.internal:billing-client:2.0.0
+Request: com.example.internal:billing-client:2.0.0
         |
         v
-Kho 1 có được phép phục vụ group này?
-        | Không -> bỏ qua
-        | Có
+Is Repo 1 allowed to serve this group?
+        | No -> skip
+        | Yes
         v
-Tìm metadata / module version
-        | Không tìm thấy -> thử kho tiếp theo nếu phù hợp
-        | Tìm thấy
+Look up metadata / module version
+        | Not found -> try next repository if eligible
+        | Found
         v
-Dùng repository phù hợp đã cung cấp metadata để lấy artifact
+Use the matching repository that supplied metadata to fetch artifacts
         |
         v
-Tạo graph dependency và classpath
+Build dependency graph and classpath
 ```
 
-Một điểm rất quan trọng là **Gradle thường gắn artifact với repository mà nó đã tìm thấy metadata của module**. Nếu metadata được tìm ở kho A nhưng artifact yêu cầu bị thiếu trong kho A, không nên giả định Gradle sẽ tự lấy phần còn thiếu từ kho B như một cơ chế fallback hoàn hảo.
+A very important point is that **Gradle generally binds artifacts to the repository where it found the module's metadata**. If metadata is found in repo A but the required artifact is missing in repo A, do not assume Gradle will automatically fetch the missing piece from repo B as a seamless fallback.
 
-Những trường hợp nên cảnh giác:
+Situations to watch out for:
 
-- Hai kho công bố **cùng tọa độ** nhưng nội dung khác nhau.
-- Một kho proxy có metadata stale hoặc artifact chưa được đồng bộ đầy đủ.
-- Kho nội bộ trả lỗi `401 Unauthorized`/`403 Forbidden` chứ không phải “module không tồn tại”.
-- Repository có bộ lọc `includeGroup` nên một group không hề được tìm ở đó.
-- Cùng một group riêng có thể bị công bố ở kho công khai, tạo nguy cơ dependency confusion nếu định tuyến lỏng lẻo.
+- Two repositories publish **the same coordinates** with different contents.
+- A proxy repository has stale metadata or partially synced artifacts.
+- An internal repository returns `401 Unauthorized`/`403 Forbidden` rather than "module does not exist".
+- A repository has an `includeGroup` filter so a group is never queried there.
+- A private group name is also published on a public repository, creating a dependency confusion risk if routing is loose.
 
-Với module nội bộ, đừng chỉ đặt kho riêng lên trước rồi tin rằng như vậy đã đủ bảo vệ. Nên dùng **exclusive content** hoặc chính sách repository tập trung để một nhóm tọa độ được định tuyến **chỉ đến nguồn được tin cậy**.
+For internal modules, do not merely place the private repository first and trust that is enough protection. Use **exclusive content** or centralized repository policies so a group of coordinates is routed **only to the trusted source**.
 
-### 7.1. Phân biệt `content` và `exclusiveContent`
+### 7.1. Distinguishing `content` and `exclusiveContent`
 
-`content { includeGroup(...) }` gắn với một repository: “Repository này chỉ được tra cứu với group phù hợp”. Nhưng điều đó **không tự cấm** những repository khác phục vụ cùng group.
+`content { includeGroup(...) }` on a repository says: "This repository should only be queried for matching groups." However, that **does not automatically forbid** other repositories from serving the same group.
 
-`exclusiveContent` mô tả quan hệ chặt chẽ hơn: một tập module chỉ được tìm trong repository được chỉ định. Ví dụ Groovy DSL, trong một khối `repositories` hợp lệ:
+`exclusiveContent` expresses a stricter relationship: a set of modules may only be looked up in the designated repository. Groovy DSL example inside a valid `repositories` block:
 
 ```groovy
 repositories {
@@ -419,31 +419,31 @@ repositories {
 }
 ```
 
-Đây là cấu hình **minh họa**: URL, credential và group cần thay theo tổ chức. Với chính sách này, nhóm `com.example.internal` được định tuyến độc quyền đến kho công ty, thay vì có thể rơi sang Maven Central khi kho riêng không tìm thấy.
+This is an **illustrative** configuration: URL, credentials, and group must be replaced for your organization. With this policy, `com.example.internal` is routed exclusively to the company repository instead of falling back to Maven Central if the private repo misses it.
 
-Sự đánh đổi là có chủ đích: nếu kho riêng không hoạt động, build của group nội bộ sẽ thất bại, **không âm thầm chuyển sang một kho không được tin cậy**. Trong môi trường doanh nghiệp, đó thường là hành vi mong muốn.
+The trade-off is intentional: if the private repo is unavailable, builds using the internal group will fail rather than **silently switching to an untrusted repository**. In enterprise environments, that is usually the desired behavior.
 
-### 7.2. “Thứ tự” không phải cách kiểm soát tất cả phiên bản
+### 7.2. "Order" Does Not Control All Versions
 
-Nếu nhiều dependency yêu cầu các phiên bản khác nhau của cùng module, Gradle còn phải áp dụng quy tắc giải quyết xung đột phiên bản, variant matching và constraint. Repository order quyết định nơi tìm module; nó không có nghĩa “phiên bản nào nằm ở kho đầu tiên thì luôn thắng mọi dependency constraint”.
+If multiple dependencies request different versions of the same module, Gradle must still apply version conflict resolution rules, variant matching, and constraints. Repository order determines where modules are looked up; it does not mean "whichever version sits in the first repository always overrides every dependency constraint".
 
-Chẳng hạn khi `library-A` yêu cầu `commons-lang3:3.12.0` và `library-B` yêu cầu `commons-lang3:3.14.0`, Gradle cần giải quyết phiên bản theo dependency graph, không đơn thuần chọn kho đầu tiên.
+For instance, when `library-A` requests `commons-lang3:3.12.0` and `library-B` requests `commons-lang3:3.14.0`, Gradle resolves the version across the dependency graph, rather than naively picking the first repository.
 
-## 8. Nên khai báo repository ở đâu trong Gradle?
+## 8. Where Should Repositories Be Declared in Gradle?
 
-Ba vị trí thường gây nhầm lẫn nhất là:
+The three most commonly confused locations are:
 
-| Khối cấu hình | Phục vụ việc gì? | Vị trí thường gặp |
+| Configuration Block | What It Serves | Typical Location |
 | --- | --- | --- |
-| `repositories { ... }` trong project | Dependency của project như `implementation` và `testImplementation` | `build.gradle` hoặc `build.gradle.kts` |
-| `dependencyResolutionManagement { repositories { ... } }` | Chính sách dependency repositories tập trung cho project | `settings.gradle` hoặc `settings.gradle.kts` |
-| `pluginManagement { repositories { ... } }` | Kho để giải quyết plugin được khai báo qua `plugins` | `settings.gradle` hoặc `settings.gradle.kts` |
+| Project `repositories { ... }` | Project dependencies such as `implementation` and `testImplementation` | `build.gradle` or `build.gradle.kts` |
+| `dependencyResolutionManagement { repositories { ... } }` | Centralized dependency repository policy for projects | `settings.gradle` or `settings.gradle.kts` |
+| `pluginManagement { repositories { ... } }` | Repositories for resolving plugins declared via `plugins` | `settings.gradle` or `settings.gradle.kts` |
 
-Một vùng nữa là **`buildscript.repositories`**, dành cho những dependency đưa vào classpath của build script theo cơ chế `buildscript` truyền thống. Nó khác với repository của mã ứng dụng. Khi dùng DSL `plugins` hiện đại, ưu tiên cấu hình plugin resolution trong `pluginManagement` thay vì trộn lẫn các loại repository.
+Another area is **`buildscript.repositories`**, meant for dependencies placed on the build script's classpath via the traditional `buildscript` mechanism. It differs from application code repositories. When using the modern `plugins` DSL, prefer configuring plugin resolution in `pluginManagement` rather than mixing repository types.
 
-### 8.1. Centralize dependency repositories trong settings
+### 8.1. Centralizing Dependency Repositories in Settings
 
-Ví dụ `settings.gradle` của project Java:
+Example `settings.gradle` for a Java project:
 
 ```groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -459,15 +459,15 @@ dependencyResolutionManagement {
 }
 ```
 
-`RepositoriesMode.FAIL_ON_PROJECT_REPOS` giúp dự án **từ chối khai báo repository dependency riêng ở các project** khi chính sách tập trung đang quản lý. Điều này làm thứ tự/nguồn thư viện nhất quán hơn và tránh plugin hoặc project con âm thầm thêm kho ngoài danh sách được phê duyệt.
+`RepositoriesMode.FAIL_ON_PROJECT_REPOS` lets the project **reject separate dependency repository declarations in subprojects** when a centralized policy is active. This makes library ordering/sources more consistent and prevents plugins or subprojects from silently adding repositories outside the approved list.
 
-Khi đã chọn chính sách này, **đừng tiếp tục thêm `repositories { mavenCentral() }` vào `build.gradle`** của project. Nó có thể bị xem là vi phạm chính sách và làm build thất bại.
+Once this policy is chosen, **do not keep adding `repositories { mavenCentral() }` to project `build.gradle` files**. It can be treated as a policy violation and fail the build.
 
-Các chế độ khác cho phép mức độ linh hoạt khác nhau. Với dự án nhỏ, một `repositories` trong `build.gradle` có thể đủ; với multi-project hoặc tổ chức có quy định bảo mật, cấu hình tập trung ở settings thường dễ kiểm soát hơn.
+Other modes allow varying flexibility. For small projects, a single `repositories` block in `build.gradle` can suffice; for multi-project builds or organizations with security policies, centralizing in settings is usually easier to govern.
 
-### 8.2. Plugin repository không tự áp dụng cho runtime dependency
+### 8.2. Plugin Repositories Do Not Automatically Apply to Runtime Dependencies
 
-Ví dụ một settings dùng plugin bên ngoài:
+Example settings using external plugins:
 
 ```groovy
 pluginManagement {
@@ -479,17 +479,17 @@ pluginManagement {
 }
 ```
 
-Nó **không** tự bảo đảm `implementation 'org.apache.commons:commons-lang3:3.14.0'` tìm được. Bạn vẫn cần dependency repositories thông thường ở project hoặc `dependencyResolutionManagement`.
+It does **not** guarantee `implementation 'org.apache.commons:commons-lang3:3.14.0'` will be found. You still need regular dependency repositories in the project or `dependencyResolutionManagement`.
 
-Ngược lại, chỉ có `dependencyResolutionManagement { repositories { mavenCentral() } }` không có nghĩa Gradle biết tìm mọi plugin bên ngoài trong Maven Central. Đó là hai luồng giải quyết khác nhau.
+Conversely, having only `dependencyResolutionManagement { repositories { mavenCentral() } }` does not mean Gradle knows to look up all external plugins on Maven Central. Those are two separate resolution pipelines.
 
-Một plugin có thể tự tạo dependency và task sau khi được áp dụng, nhưng điều đó cũng không biến các repository cấu hình plugin thành repository cho mọi dependency của ứng dụng.
+A plugin can create dependencies and tasks after being applied, but that still does not turn plugin repositories into repositories for all application dependencies.
 
-## 9. Bài thực hành có thể chạy: Java 17 dùng thư viện từ Maven Central
+## 9. Runnable Hands-On Lab: Java 17 Using a Library from Maven Central
 
-Bài này dùng **Gradle Groovy DSL**, Java 17 và `commons-lang3` từ Maven Central. Mục tiêu là quan sát repository resolution bằng một ứng dụng rất nhỏ, không cần Android SDK hoặc kho nội bộ.
+This exercise uses **Gradle Groovy DSL**, Java 17, and `commons-lang3` from Maven Central. The goal is to observe repository resolution with a tiny application, without needing an Android SDK or an internal repository.
 
-### 9.1. Cây file
+### 9.1. File Tree
 
 ```text
 repository-demo/
@@ -502,7 +502,7 @@ repository-demo/
                 └── Main.java
 ```
 
-**File `settings.gradle`:**
+**`settings.gradle`:**
 
 ```groovy
 import org.gradle.api.initialization.resolve.RepositoriesMode
@@ -518,7 +518,7 @@ dependencyResolutionManagement {
 }
 ```
 
-**File `build.gradle`:**
+**`build.gradle`:**
 
 ```groovy
 plugins {
@@ -540,7 +540,7 @@ dependencies {
 }
 ```
 
-**File `src/main/java/demo/Main.java`:**
+**`src/main/java/demo/Main.java`:**
 
 ```java
 package demo;
@@ -558,82 +558,82 @@ public final class Main {
 }
 ```
 
-### 9.2. Chạy chương trình
+### 9.2. Running the Program
 
-Cần có JDK 17 phù hợp hoặc đã cấu hình cơ chế cung cấp toolchain. Gradle cần Internet khi `commons-lang3:3.14.0` chưa có trong cache và không có repository proxy phù hợp.
+A compatible JDK 17 or configured toolchain provisioning is required. Gradle needs Internet access when `commons-lang3:3.14.0` is not yet cached and no suitable repository proxy is present.
 
-Nếu project chưa có Gradle Wrapper, dùng một bản Gradle đã cài và tương thích để tạo Wrapper một lần:
+If the project does not yet have a Gradle Wrapper, use an installed compatible Gradle version to generate the Wrapper once:
 
 ```bash
 gradle wrapper
 ```
 
-Sau đó trên Linux/macOS:
+Then on Linux/macOS:
 
 ```bash
 ./gradlew -q run
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat -q run
 ```
 
-Stdout **do `Main.main` in ra** khi dependency được giải quyết và build thành công:
+Stdout **printed by `Main.main`** when the dependency resolves and the build succeeds:
 
 ```text
 Gradle repositories
 ```
 
-`-q` giảm log Gradle; thông báo môi trường nếu có không phải output của ứng dụng. Lưu ý `StringUtils.capitalize` chỉ viết hoa chữ cái đầu của chuỗi, không biến mọi từ thành Title Case; vì vậy `gradle repositories` thành `Gradle repositories`.
+`-q` reduces Gradle logs; environment notices, if any, are not application output. Note that `StringUtils.capitalize` only capitalizes the first character of the string rather than converting every word to Title Case; therefore `gradle repositories` becomes `Gradle repositories`.
 
-Nếu không có `mavenCentral()` trong settings/project phù hợp và dependency chưa được cung cấp qua cơ chế khác, task biên dịch hoặc chạy cần dependency này sẽ không giải quyết được `commons-lang3`.
+Without `mavenCentral()` in the appropriate settings/project block and without the dependency supplied via another mechanism, compile or run tasks requiring this dependency will fail to resolve `commons-lang3`.
 
-### 9.3. Quan sát dependency graph
+### 9.3. Inspecting the Dependency Graph
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ./gradlew dependencyInsight --dependency commons-lang3 --configuration runtimeClasspath
 ```
 
-- `dependencies` hiển thị đồ thị dependency của cấu hình được chọn.
-- `dependencyInsight` giúp xem vì sao module được đưa vào cấu hình và có lựa chọn phiên bản/variant nào liên quan.
-- Những lệnh này **không thay thế** việc chạy ứng dụng hoặc kiểm tra output biên dịch.
+- `dependencies` displays the dependency graph for the selected configuration.
+- `dependencyInsight` shows why the module was pulled into the configuration and any relevant version/variant selection.
+- These commands **do not replace** running the application or checking compilation output.
 
-Muốn biết chi tiết Gradle thử giải quyết dependency như thế nào:
+To see details on how Gradle attempts to resolve dependencies:
 
 ```bash
 ./gradlew --info compileJava
 ```
 
-Log `--info` có thể chứa chi tiết hữu ích về resolution, tải artifact hoặc lý do task được bỏ qua. Nội dung và độ chi tiết khác nhau tùy phiên bản Gradle và tình trạng cache; không nên giả định log luôn in một URL tải cụ thể.
+`--info` logs can contain useful details about resolution, artifact downloads, or why tasks were skipped. Content and verbosity vary by Gradle version and cache state; do not assume logs always print a specific download URL.
 
-### 9.4. Kiểm tra cache và offline
+### 9.4. Testing Cache and Offline Mode
 
-Sau một lần giải quyết thành công, thử:
+After one successful resolution, try:
 
 ```bash
 ./gradlew --offline -q run
 ```
 
-Nếu tất cả dependency cần thiết và dữ liệu Gradle liên quan đã có trong cache địa phương, lệnh có thể chạy mà không truy cập repository từ xa. Nếu chưa có artifact, metadata hoặc plugin cần thiết, `--offline` có thể thất bại.
+If all required dependencies and related Gradle data are already in the local cache, the command can run without contacting remote repositories. If required artifacts, metadata, or plugins are missing, `--offline` may fail.
 
-**`--offline` không có nghĩa Gradle chuyển sang dùng `mavenLocal()`.** Nó chỉ yêu cầu không truy cập các nguồn mạng khi giải quyết dependency. Maven Local có được xét hay không vẫn phụ thuộc vào cấu hình repository.
+**`--offline` does not mean Gradle switches to `mavenLocal()`.** It only instructs Gradle not to access network sources during dependency resolution. Whether Maven Local is checked still depends on the repository configuration.
 
-Nếu nghi metadata cũ, `--refresh-dependencies` yêu cầu Gradle kiểm tra lại trạng thái dependency theo cơ chế của nó:
+If you suspect stale metadata, `--refresh-dependencies` asks Gradle to re-verify dependency status according to its mechanisms:
 
 ```bash
 ./gradlew --refresh-dependencies compileJava
 ```
 
-Tùy chọn này **không bảo đảm tải lại mọi byte JAR** khi Gradle có thể xác nhận artifact cache vẫn hợp lệ. Nó cũng không sửa lỗi URL, quyền xác thực hoặc tọa độ dependency sai.
+This option **does not guarantee re-downloading every byte of every JAR** when Gradle can verify the cached artifact is still valid. It also cannot fix wrong URLs, authentication permissions, or incorrect dependency coordinates.
 
-## 10. Ví dụ Kotlin DSL tương đương cho repository tập trung
+## 10. Equivalent Kotlin DSL Example for Centralized Repositories
 
-Một dự án mới dùng Kotlin DSL có thể chọn:
+A new project using Kotlin DSL can choose:
 
 **`settings.gradle.kts`:**
 
@@ -673,30 +673,30 @@ dependencies {
 }
 ```
 
-Cùng file `src/main/java/demo/Main.java` ở mục 9 sẽ chạy qua `./gradlew -q run` với output `Gradle repositories`. Sự khác biệt chính:
+The same `src/main/java/demo/Main.java` from Section 9 will run via `./gradlew -q run` and print `Gradle repositories`. Key differences:
 
-- Groovy DSL dùng `id 'application'` và `implementation 'group:name:version'`.
-- Kotlin DSL dùng `application` trong `plugins` (accessor plugin lõi) và `implementation("group:name:version")`.
-- Kotlin DSL thường dùng `.set(...)` cho property như `mainClass` và `languageVersion`.
+- Groovy DSL uses `id 'application'` and `implementation 'group:name:version'`.
+- Kotlin DSL uses `application` inside `plugins` (core plugin accessor) and `implementation("group:name:version")`.
+- Kotlin DSL typically uses `.set(...)` for properties like `mainClass` and `languageVersion`.
 
-Cả hai đều dùng cùng mô hình Gradle repository, dependency configuration và task. **Không tạo đồng thời `settings.gradle` và `settings.gradle.kts` với các cấu hình mâu thuẫn rồi giả định Gradle sẽ gộp chúng.** Hãy chọn một DSL nhất quán cho từng file settings/build theo dự án.
+Both share the exact same Gradle repository, dependency configuration, and task model. **Do not create both `settings.gradle` and `settings.gradle.kts` with conflicting configurations and expect Gradle to merge them.** Choose one consistent DSL per settings/build file across the project.
 
-## 11. Thử kho nội bộ và Maven Local mà không làm hỏng build chuẩn
+## 11. Testing Internal Repositories and Maven Local Without Breaking Standard Builds
 
-Bài Java mục 9 chỉ dùng Maven Central, nên là baseline thích hợp. Khi mở rộng để dùng thư viện riêng, thực hiện theo thứ tự:
+The Java exercise in Section 9 uses only Maven Central, making it an appropriate baseline. When extending it to use private libraries, proceed in order:
 
-1. Xác định tọa độ `group:artifact:version` và repository chính thức của thư viện.
-2. Kiểm tra kho nội bộ có metadata/artifact tương ứng không, người chạy build có quyền đọc không.
-3. Thêm repository nội bộ trong settings chính sách tập trung, không nhét bí mật vào source code.
-4. Giới hạn group nội bộ bằng content filter hoặc exclusive routing khi cần.
-5. Khai báo dependency của project con.
-6. Chạy `dependencyInsight` hoặc `dependencies` rồi build thật.
-7. Chỉ khi đang thử artifact chưa phát hành, mới bật `mavenLocal()` có điều kiện.
-8. Trước khi merge/CI/release, chạy lại với cấu hình **không dùng Maven Local**.
+1. Identify the library's `group:artifact:version` coordinates and official repository.
+2. Verify the internal repository has the corresponding metadata/artifacts and that the build user has read access.
+3. Add the internal repository in centralized settings policy, without putting secrets into source code.
+4. Restrict the internal group using content filters or exclusive routing where needed.
+5. Declare the dependency in the subproject.
+6. Run `dependencyInsight` or `dependencies` and then run a real build.
+7. Only when testing an unpublished artifact, enable `mavenLocal()` conditionally.
+8. Before merging/CI/releasing, re-run with a configuration **without Maven Local**.
 
-### 11.1. Một cách publish artifact sang Maven Local
+### 11.1. A Way to Publish an Artifact to Maven Local
 
-Trong **project thư viện riêng**, sử dụng plugin `maven-publish`:
+In a **separate library project**, use the `maven-publish` plugin:
 
 ```groovy
 plugins {
@@ -716,27 +716,27 @@ publishing {
 }
 ```
 
-Đây là **file build minh họa cho một project thư viện riêng**, không phải phần cần chép vào project ứng dụng mục 9. `MavenPublication` cần kiểu xuất hiện trong DSL plugin; nếu IDE/build script không có import ngầm phù hợp, thêm `import org.gradle.api.publish.maven.MavenPublication` ở đầu file.
+This is an **illustrative build file for a separate library project**, not something to copy into the application project in Section 9. `MavenPublication` must be in scope in the plugin DSL; if your IDE/build script lacks the implicit import, add `import org.gradle.api.publish.maven.MavenPublication` at the top of the file.
 
-Sau khi project thư viện có mã Java và cấu hình hoàn chỉnh:
+Once the library project has Java code and complete configuration:
 
 ```bash
 ./gradlew publishToMavenLocal
 ```
 
-Gradle tạo publication Maven (bao gồm metadata cần thiết) trong kho Maven Local của người dùng. Tên artifact mặc định thường dựa trên project name và có thể cấu hình. Ví dụ nếu tên module được đặt là `math-utils`, group `com.example.training` và version `1.0.0`, tọa độ tiêu thụ là:
+Gradle creates the Maven publication (including required metadata) in the user's Maven Local repository. The default artifact name is usually derived from the project name and can be configured. For example, if the module name is set to `math-utils`, group `com.example.training`, and version `1.0.0`, the consuming coordinates are:
 
 ```text
 com.example.training:math-utils:1.0.0
 ```
 
-Project ứng dụng cần khai báo `mavenLocal()` và dependency tương ứng trong phạm vi phù hợp. Nếu artifact version/tên khác với những gì đã publish, resolution vẫn thất bại dù thư mục Maven Local có một số file.
+The application project must declare `mavenLocal()` and the corresponding dependency in the appropriate scope. If the artifact version/name differs from what was published, resolution will still fail even though the Maven Local directory contains some files.
 
-**Không nhầm `publishToMavenLocal` với `publish` lên repository từ xa**. Việc publish tới kho nội bộ là luồng riêng cần khai báo `publishing.repositories` và credential phù hợp.
+**Do not confuse `publishToMavenLocal` with `publish` to a remote repository.** Publishing to an internal repository is a separate workflow requiring `publishing.repositories` and appropriate credentials.
 
-## 12. Kho để tiêu thụ dependency khác kho để publish artifact
+## 12. Repositories for Consuming Dependencies Differ from Repositories for Publishing Artifacts
 
-Khi một build cần **tải** thư viện, ta cấu hình repositories phục vụ dependency resolution:
+When a build needs to **download** libraries, configure repositories for dependency resolution:
 
 ```groovy
 repositories {
@@ -744,7 +744,7 @@ repositories {
 }
 ```
 
-Khi một project cần **phát hành** artifact tới kho riêng, plugin `maven-publish` sử dụng một cấu hình khác:
+When a project needs to **publish** artifacts to a private repository, the `maven-publish` plugin uses a different configuration:
 
 ```groovy
 publishing {
@@ -762,132 +762,132 @@ publishing {
 }
 ```
 
-Đoạn này minh họa **phần cấu hình publishing** của một project đã áp dụng `maven-publish`; URL và biến môi trường là ví dụ, cần thay bằng thông tin thật phù hợp. Nó không đồng nghĩa ứng dụng đã được cấu hình **đọc** dependency từ URL đó.
+This snippet illustrates the **publishing configuration** of a project that applies `maven-publish`; the URL and environment variables are examples and must be replaced with valid details. It does not mean the application is configured to **read** dependencies from that URL.
 
-Bốn khái niệm dễ nhầm:
+Four easily confused concepts:
 
-| Mục đích | Cấu hình/command |
+| Purpose | Configuration / Command |
 | --- | --- |
-| Tải dependency cho code Java | `repositories` hoặc `dependencyResolutionManagement.repositories` |
-| Tải plugin bên ngoài | `pluginManagement.repositories` |
-| Publish artifact tới remote Maven | `publishing.repositories` + task publish |
-| Publish artifact vào Maven Local | `publishToMavenLocal` của `maven-publish` |
+| Download dependencies for Java code | `repositories` or `dependencyResolutionManagement.repositories` |
+| Download external plugins | `pluginManagement.repositories` |
+| Publish artifacts to remote Maven | `publishing.repositories` + publish task |
+| Publish artifacts to Maven Local | `publishToMavenLocal` from `maven-publish` |
 
-Nếu một nhóm có repository “releases” chỉ cho đọc, lệnh publish tới đó vẫn có thể bị từ chối; quyền ghi và quyền đọc là hai chính sách độc lập.
+If a team has a read-only "releases" repository, publishing to it will still be rejected; write and read permissions are two independent policies.
 
-## 13. Bảo mật, độ tin cậy và khả năng tái lập
+## 13. Security, Reliability, and Reproducibility
 
-Dùng nhiều repository không chỉ là vấn đề hiệu năng. Nó cũng ảnh hưởng **nguồn gốc dependency**, bảo mật và khả năng xây lại đúng artifact.
+Using multiple repositories is not just a performance concern. It also affects **dependency provenance**, security, and the ability to rebuild the exact same artifacts.
 
-### 13.1. Dependency confusion
+### 13.1. Dependency Confusion
 
-Một nguy cơ là attacker công bố một module công khai có cùng group/artifact với thư viện nội bộ hoặc một tên mà tổ chức tưởng chỉ dùng trong mạng riêng. Nếu build được phép tìm nhóm nội bộ ở cả kho công khai, nó có thể chọn nguồn không mong muốn trong những tình huống nhất định.
+One risk is an attacker publishing a public module with the same group/artifact as an internal library or a name an organization assumed was private-only. If a build is allowed to search public repositories for internal groups, it may pick the unwanted source under certain conditions.
 
-Các biện pháp:
+Countermeasures:
 
-- Dùng group nội bộ được quản lý chặt.
-- Dùng `exclusiveContent` hoặc chính sách routing tương đương cho module riêng.
-- Không xem thứ tự repository là biện pháp bảo vệ duy nhất.
-- Xác thực và phân quyền kho nội bộ đúng cách.
-- Dùng dependency verification, kiểm tra checksum/chữ ký khi phù hợp và kiểm soát artifact được phát hành.
+- Use tightly governed internal groups.
+- Use `exclusiveContent` or equivalent routing policies for private modules.
+- Do not treat repository order as the sole defense.
+- Authenticate and authorize internal repositories properly.
+- Use dependency verification, verify checksums/signatures where appropriate, and control published artifacts.
 
-### 13.2. Không để lộ credential
+### 13.2. Never Expose Credentials
 
-Tránh:
+Avoid:
 
 ```groovy
-// Không an toàn: minh họa hành vi cần tránh.
+// Insecure: illustrates behavior to avoid.
 credentials {
     username = 'real-account'
     password = 'secret-in-git'
 }
 ```
 
-Thay vào đó, dùng biến môi trường, Gradle properties an toàn hoặc credential management theo nền tảng CI. Không in giá trị bí mật trong log, issue hoặc báo cáo build. Cũng đừng nghĩ việc đưa token vào `gradle.properties` của repository và commit file là “an toàn” chỉ vì Gradle đọc được.
+Instead, use environment variables, secure Gradle properties, or CI platform credential management. Never print secret values in logs, issues, or build reports. Also do not assume putting a token into the repository's committed `gradle.properties` is "safe" just because Gradle can read it.
 
-Đối với CI, token nên có phạm vi quyền tối thiểu và vòng đời luân chuyển phù hợp. Nếu lệnh chỉ cần đọc dependency, không cấp quyền publish artifact.
+For CI, tokens should have least-privilege scopes and an appropriate rotation lifecycle. If a command only needs to read dependencies, do not grant artifact publishing permissions.
 
-### 13.3. Cố định dependency và kiểm soát nguồn
+### 13.3. Pinning Dependencies and Controlling Sources
 
-- Ưu tiên version cụ thể, ví dụ `3.14.0`, khi cần tái lập và đã đánh giá thư viện.
-- Với dynamic version như `1.+` hoặc changing module/snapshot, hiểu rõ TTL và tác động của metadata đổi theo thời gian.
-- Dùng dependency locking khi muốn kiểm soát phiên bản được chọn cho configuration.
-- Dùng dependency verification/checksum nếu tổ chức cần xác minh tính toàn vẹn artifact.
-- Không publish đè cùng một release version bằng nội dung khác: tọa độ không đổi nhưng hash khác sẽ khiến cache và build khác nhau.
-- Giới hạn các nhóm repository được phép cung cấp nội dung và quản lý việc thay đổi danh sách repository qua review.
+- Prefer specific versions, e.g., `3.14.0`, when reproducibility is needed and the library has been vetted.
+- For dynamic versions like `1.+` or changing modules/snapshots, understand TTLs and the impact of metadata changing over time.
+- Use dependency locking when you want to control the exact versions selected for configurations.
+- Use dependency verification/checksums if the organization needs to verify artifact integrity.
+- Never overwrite the same release version with different contents: unchanged coordinates with different hashes cause caches and builds to diverge.
+- Restrict which repository sets are allowed to supply content and govern repository list changes via code review.
 
-**Version pinning là cần nhưng chưa đủ**. Nếu cùng tọa độ lấy được từ nhiều nguồn khác nhau với nội dung không đồng nhất, chỉ cố định version vẫn có nguy cơ dùng artifact khác nhau. Vì thế chính sách repository và xác thực nguồn gốc rất quan trọng.
+**Version pinning is necessary but not sufficient.** If the same coordinates can be fetched from multiple sources with inconsistent contents, pinning versions alone still risks using different artifacts. Hence repository policies and origin verification are critical.
 
-## 14. Cache, offline và sự khác biệt giữa các máy
+## 14. Caching, Offline Mode, and Differences Between Machines
 
-Gradle có nhiều cache:
+Gradle has multiple caches:
 
-| Cơ chế | Chứa gì? | Có thay thế repository declaration không? |
+| Mechanism | What It Holds | Does It Replace Repository Declarations? |
 | --- | --- | --- |
-| Dependency cache trong `~/.gradle/caches` | Metadata/artifact đã giải quyết, dữ liệu cần để tránh tải lại | Không phải cấu hình nguồn chính thức của project |
-| Build cache | Output của task có thể cache | Không phải kho Maven |
-| Configuration cache | Trạng thái cấu hình/graph tương thích | Không phải kho Maven |
-| Maven Local `~/.m2/repository` | Artifact được cài/publish cục bộ theo layout Maven | Chỉ được sử dụng khi `mavenLocal()` được khai báo |
-| Remote Maven repository | Artifact/metadata do kho công bố | Là nguồn resolution khi được cấu hình và có thể truy cập |
+| Dependency cache in `~/.gradle/caches` | Resolved metadata/artifacts, data needed to avoid re-downloading | Not the project's official source configuration |
+| Build cache | Cacheable task outputs | Not a Maven repository |
+| Configuration cache | Compatible configuration/graph state | Not a Maven repository |
+| Maven Local `~/.m2/repository` | Locally installed/published artifacts in Maven layout | Only used when `mavenLocal()` is declared |
+| Remote Maven repository | Artifacts/metadata published by the repository | Resolution source when configured and reachable |
 
-Một dependency đã được tải vào cache Gradle có thể dùng lại mà không cần tải từ mạng trong những tình huống phù hợp. Điều này **không chứng minh kho gốc hiện vẫn hoạt động**. Nếu cần kiểm tra build sạch, CI hoặc môi trường không có cache sẽ cung cấp bằng chứng khác với laptop đã build nhiều lần.
+A dependency already downloaded into Gradle's cache can be reused without hitting the network under appropriate conditions. This **does not prove the origin repository is currently operational**. When testing a clean build, CI or a cache-free environment provides different evidence than a laptop that has built the project many times.
 
-`--refresh-dependencies` không phải lệnh “xóa sạch tất cả cache”. `--offline` không buộc Gradle dùng Maven Local. `clean` thường xóa output của project, **không xóa toàn bộ Gradle dependency cache**. Đọc đúng cơ chế trước khi dùng một tùy chọn để chẩn đoán.
+`--refresh-dependencies` is not a command to "wipe all caches". `--offline` does not force Gradle to use Maven Local. `clean` generally deletes project outputs, **not the entire Gradle dependency cache**. Understand each mechanism before using an option for diagnosis.
 
-### 14.1. Vì sao build chạy trên laptop nhưng thất bại ở CI?
+### 14.1. Why Does a Build Work on a Laptop but Fail on CI?
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-1. Laptop có `mavenLocal()` với artifact chưa phát hành, CI không có.
-2. Laptop đã cache dependency; CI cần truy cập kho từ xa nhưng bị chặn mạng.
-3. Credential chỉ tồn tại trên máy cá nhân, chưa cấu hình secret của CI.
-4. URL nội bộ chỉ truy cập được trong VPN hoặc mạng doanh nghiệp.
-5. Build script khai báo repository ở project con nhưng settings trên CI dùng `FAIL_ON_PROJECT_REPOS`.
-6. Version snapshot/changing đã thay đổi và máy có cache khác nhau.
-7. Repository hoặc filter chỉ cho phép một số group, còn dependency yêu cầu group khác.
+1. The laptop has `mavenLocal()` with an unpublished artifact that CI lacks.
+2. The laptop already cached the dependency; CI needs to access the remote repository but is blocked by the network.
+3. Credentials exist only on the personal machine and have not been configured as CI secrets.
+4. Internal URLs are reachable only over VPN or inside the corporate network.
+5. The build script declares repositories in a subproject while CI settings use `FAIL_ON_PROJECT_REPOS`.
+6. Snapshot/changing versions changed and the machines have different caches.
+7. A repository or filter only permits certain groups, while the dependency requests a different group.
 
-Đừng vội “sửa” bằng cách bật `mavenLocal()` khắp nơi. Cần xác định lỗi thuộc **tọa độ, repository, quyền, mạng, metadata, cache hay Java/Gradle version**.
+Do not rush to "fix" this by enabling `mavenLocal()` everywhere. Determine whether the fault lies in **coordinates, repository, permissions, network, metadata, cache, or Java/Gradle version**.
 
-## 15. Chẩn đoán lỗi resolve dependency có hệ thống
+## 15. Systematic Dependency Resolution Troubleshooting
 
-Khi Gradle báo `Could not resolve ...` hoặc `Could not find ...`:
+When Gradle reports `Could not resolve ...` or `Could not find ...`:
 
-### Bước 1 — đọc đúng tọa độ
+### Step 1 — Read the Coordinates Carefully
 
-Kiểm tra `group:artifact:version` và configuration dùng nó. Gõ sai `commons-lang3` hoặc một version không được công bố sẽ thất bại dù Maven Central hoạt động.
+Verify `group:artifact:version` and the configuration using it. A typo in `commons-lang3` or an unpublished version will fail even when Maven Central is working.
 
-### Bước 2 — tìm nơi khai báo repository
+### Step 2 — Locate Where Repositories Are Declared
 
-Kiểm tra dự án đang dùng:
+Check whether the project uses:
 
-- `settings.gradle` với `dependencyResolutionManagement` hay không.
-- `build.gradle` của đúng project con, nếu chính sách cho phép.
-- `pluginManagement` nếu lỗi thực sự liên quan plugin.
-- `publishing.repositories` chỉ nếu lỗi xuất hiện trong lúc publish.
+- `settings.gradle` with `dependencyResolutionManagement`.
+- `build.gradle` of the specific subproject, if policy allows.
+- `pluginManagement` if the error actually involves a plugin.
+- `publishing.repositories` only if the error occurs during publishing.
 
-Đừng sửa `pluginManagement.repositories` để xử lý lỗi của `runtimeClasspath` khi vấn đề nằm ở dependency repositories.
+Do not edit `pluginManagement.repositories` to fix a `runtimeClasspath` error when the issue is in dependency repositories.
 
-### Bước 3 — kiểm tra filter và thứ tự
+### Step 3 — Inspect Filters and Order
 
-Nếu group riêng được lọc bởi `exclusiveContent`, nó sẽ không được hỏi ở Maven Central. Đảm bảo kho nội bộ có module đó. Nếu nhiều repository có module giống nhau, kiểm tra chính sách định tuyến và metadata.
+If a private group is filtered by `exclusiveContent`, it will not be queried on Maven Central. Ensure the internal repository has that module. If multiple repositories share similar modules, inspect routing policies and metadata.
 
-### Bước 4 — phân biệt lỗi xác thực và không tìm thấy
+### Step 4 — Distinguish Authentication Errors from Not-Found Errors
 
-| Dấu hiệu | Hướng kiểm tra |
+| Indicator | What to Inspect |
 | --- | --- |
-| `401 Unauthorized` | Credential thiếu, sai hoặc hết hạn |
-| `403 Forbidden` | Tài khoản có thể không được cấp quyền, policy server |
-| `404 Not Found` | URL, tọa độ hoặc module/version chưa có ở nơi được hỏi |
-| Timeout/DNS/TLS error | Mạng, proxy, chứng chỉ hoặc server |
-| `Could not find group:module:version` | Có thể chưa khai báo đúng kho, metadata, group/version, filter |
-| Artifact/POM bị thiếu | Kho publish chưa đầy đủ hoặc metadata chỉ tới file không còn tồn tại |
-| Plugin not found | Kiểm tra `pluginManagement.repositories` và plugin id/version, không chỉ dependency repositories |
+| `401 Unauthorized` | Missing, wrong, or expired credentials |
+| `403 Forbidden` | Account lacks granted permissions, server policy |
+| `404 Not Found` | URL, coordinates, or module/version missing at queried source |
+| Timeout/DNS/TLS error | Network, proxy, certificates, or server |
+| `Could not find group:module:version` | Missing/wrong repository, metadata, group/version, or filter |
+| Missing artifact/POM | Incomplete repository publication or metadata pointing to missing file |
+| Plugin not found | Check `pluginManagement.repositories` and plugin ID/version, not just dependency repositories |
 
-HTTP code là tín hiệu quan trọng, nhưng cần đọc thông báo đầy đủ và URL thực tế. Không phải mọi lỗi 403 đều được giải bằng đổi mật khẩu; có thể là quyền repository, firewall hoặc chính sách server.
+HTTP codes are important signals, yet you must read the full message and actual URL. Not every 403 is fixed by changing a password; it could be repository permissions, a firewall, or server policy.
 
-### Bước 5 — dùng các lệnh chẩn đoán
+### Step 5 — Use Diagnostic Commands
 
-Trong project `repository-demo` ở mục 9:
+In the `repository-demo` project from Section 9:
 
 ```bash
 ./gradlew dependencies --configuration compileClasspath
@@ -896,66 +896,66 @@ Trong project `repository-demo` ở mục 9:
 ./gradlew --refresh-dependencies compileJava
 ```
 
-`--info` thường có dữ liệu hữu ích nhưng có thể rất dài; tập trung vào dependency/module bị lỗi. Nếu cần dấu vết lỗi chi tiết, thử `--stacktrace` sau khi đã xác định vấn đề.
+`--info` often has useful data though it can be verbose; focus on the failing dependency/module. If a detailed error trace is needed, try `--stacktrace` after narrowing down the issue.
 
-### Bước 6 — kiểm chứng không phụ thuộc vào Maven Local
+### Step 6 — Verify Without Relying on Maven Local
 
-Nếu một build chỉ chạy khi thêm `mavenLocal()`, hãy kiểm tra thư viện đã được phát hành đến repository mà CI/release sử dụng chưa. Chạy lại với `mavenLocal()` tắt để tránh chỉ xác nhận môi trường máy cá nhân.
+If a build only passes when `mavenLocal()` is added, check whether the library has been published to the repository used by CI/releases. Re-run with `mavenLocal()` disabled to avoid validating only the personal machine's environment.
 
-## 16. Các lỗi cấu hình hay gặp
+## 16. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách khắc phục |
+| Symptom | Common Cause | Fix |
 | --- | --- | --- |
-| `implementation(...)` không tìm thấy thư viện Java | Chưa có repository phù hợp hoặc tọa độ sai | Kiểm tra Maven Central/URL phù hợp, group/artifact/version |
-| AndroidX không tìm thấy | Thiếu `google()` trong dependency repository phù hợp | Thêm Google Maven ở settings/project theo chính sách |
-| AGP/plugin bên ngoài không resolve được | Plugin repository chưa được cấu hình đúng | Kiểm tra `pluginManagement.repositories` |
-| Build báo project repository bị cấm | Settings dùng `FAIL_ON_PROJECT_REPOS` nhưng project vẫn khai báo `repositories` | Chuyển repo về settings, bỏ khai báo trùng |
-| Lỗi `401` với kho riêng | Biến môi trường credential thiếu/sai | Kiểm tra secret và quyền truy cập, không in token |
-| Group nội bộ bị tìm ở kho công khai | Chưa có routing/filter độc quyền | Dùng `exclusiveContent`/repository policy |
-| Laptop resolve được nhưng CI không | Dùng Maven Local hoặc cache cá nhân | Publish chính thức, tắt Maven Local trong CI |
-| Dependency snapshot bỗng đổi hành vi | Cùng tọa độ có thể đổi artifact theo chính sách snapshot | Pin release, kiểm soát changing module/TTL |
-| Dùng `--offline` rồi lỗi | Artifact/metadata cần thiết chưa cache | Build online trước hoặc cung cấp nguồn được phê duyệt |
-| `clean` không khiến dependency tải lại | `clean` xóa output project, không phải cache dependency | Hiểu cache; chỉ refresh khi có lý do |
-| Repository đầu tiên có POM nhưng thiếu JAR | Nội dung kho không đầy đủ | Sửa bản publish/proxy; đừng trông chờ ghép artifact từ kho khác |
-| `publishToMavenLocal` xong nhưng app không thấy module | Thiếu `mavenLocal()`, sai tọa độ hoặc chưa publish đúng publication | Kiểm tra group/artifact/version và cấu hình tiêu thụ |
-| Thêm Maven Central vào `pluginManagement` nhưng `implementation` vẫn lỗi | Khai báo nhầm loại repository | Dùng dependency repositories |
-| Tải một JAR rồi đặt dưới `build/libs` nhưng dependency không resolve | JAR output chưa được publish theo tọa độ Maven | Publish/install hoặc khai báo dependency file tường minh phù hợp |
-| Kho công ty trả 403 | Không đủ quyền, chưa được cấp đọc repository | Xin quyền theo quy trình, không sửa bằng token hard-code |
+| `implementation(...)` cannot find a Java library | Missing suitable repository or wrong coordinates | Check Maven Central/proper URL, group/artifact/version |
+| AndroidX not found | Missing `google()` in the right dependency repository | Add Google Maven in settings/project per policy |
+| AGP/external plugin fails to resolve | Plugin repository not properly configured | Check `pluginManagement.repositories` |
+| Build reports project repositories are forbidden | Settings uses `FAIL_ON_PROJECT_REPOS` while project still declares `repositories` | Move repos to settings, remove duplicate declarations |
+| `401` on private repository | Missing/wrong credential environment variables | Check secrets and access rights; do not print tokens |
+| Internal group queried on public repository | Missing exclusive routing/filter | Use `exclusiveContent`/repository policy |
+| Laptop resolves, CI fails | Using Maven Local or personal cache | Publish officially; disable Maven Local in CI |
+| Snapshot dependency suddenly changes behavior | Same coordinates can swap artifacts per snapshot policy | Pin releases; control changing module/TTL |
+| `--offline` fails | Required artifacts/metadata not yet cached | Build online first or supply approved sources |
+| `clean` does not re-download dependencies | `clean` deletes project outputs, not the dependency cache | Understand caches; refresh only when justified |
+| First repository has POM but lacks JAR | Incomplete repository contents | Fix publication/proxy; do not expect stitching JARs from another repo |
+| `publishToMavenLocal` finished, yet app cannot see module | Missing `mavenLocal()`, wrong coordinates, or wrong publication | Check group/artifact/version and consumer config |
+| Added Maven Central to `pluginManagement`, yet `implementation` still fails | Wrong repository type declared | Use dependency repositories |
+| Placed a JAR under `build/libs`, yet dependency fails to resolve | Output JAR was not published under Maven coordinates | Publish/install or declare explicit file dependency if appropriate |
+| Company repo returns 403 | Insufficient permissions, read access not granted | Request access per process; do not fix with hardcoded tokens |
 
-## 17. Bài tập áp dụng
+## 17. Practice Exercises
 
-**Bài tập A — phân biệt vai trò kho.** Với bốn module giả định: thư viện logging Java công khai, AndroidX, thư viện `com.example.internal:auth-sdk` và artifact tự build chưa phát hành, hãy nêu kho nên dùng cho từng loại. Giải thích vì sao Maven Central và Google Maven có thể xuất hiện cùng nhau trong một build Android.
+**Exercise A — Distinguishing repository roles.** Given four hypothetical modules: a public Java logging library, AndroidX, `com.example.internal:auth-sdk`, and an unpublished locally built artifact, state which repository should be used for each. Explain why Maven Central and Google Maven often appear together in an Android build.
 
-**Bài tập B — chạy ứng dụng dùng Maven Central.** Tạo project mục 9, chạy `./gradlew -q run` và kiểm tra stdout `Gradle repositories`. Sau đó chạy `dependencies --configuration runtimeClasspath` và chỉ ra tọa độ `commons-lang3` trong graph.
+**Exercise B — Running an app using Maven Central.** Create the project from Section 9, run `./gradlew -q run`, and verify stdout `Gradle repositories`. Then run `dependencies --configuration runtimeClasspath` and locate the `commons-lang3` coordinates in the graph.
 
-**Bài tập C — thử offline.** Sau khi build thành công online, chạy `./gradlew --offline -q run`. Nếu chạy được, giải thích vai trò cache. Nếu không chạy, đọc dependency/plugin nào chưa có. Không suy luận offline tự dùng Maven Local.
+**Exercise C — Testing offline.** After a successful online build, run `./gradlew --offline -q run`. If it succeeds, explain the cache's role. If it fails, identify which dependency/plugin is missing. Do not infer that offline automatically uses Maven Local.
 
-**Bài tập D — tập trung repository.** Thử thêm `repositories { mavenCentral() }` vào `build.gradle` của ví dụ khi `settings.gradle` đang dùng `FAIL_ON_PROJECT_REPOS`. Quan sát thông báo lỗi và sửa bằng cách xóa khai báo không đúng chỗ.
+**Exercise D — Centralizing repositories.** Try adding `repositories { mavenCentral() }` to the example's `build.gradle` while `settings.gradle` uses `FAIL_ON_PROJECT_REPOS`. Observe the error message and fix it by removing the misplaced declaration.
 
-**Bài tập E — chuẩn bị kho nội bộ.** Viết một khối repository có URL giả, credential từ biến môi trường và `content { includeGroup 'com.example.internal' }`. Giải thích vì sao không nên đưa token thật vào Git. Chỉ chạy với repository thực mà bạn có quyền dùng.
+**Exercise E — Preparing an internal repository.** Write a repository block with a fake URL, credentials from environment variables, and `content { includeGroup 'com.example.internal' }`. Explain why real tokens must never go into Git. Only run against real repositories you are authorized to use.
 
-**Bài tập F — Maven Local có điều kiện.** Tạo một thư viện `math-utils`, publish vào Maven Local bằng `maven-publish` và thử tiêu thụ bằng tọa độ tương ứng. Chạy ứng dụng với/không có `-PuseMavenLocal=true` để phân biệt sự khác nhau.
+**Exercise F — Conditional Maven Local.** Create a `math-utils` library, publish it to Maven Local using `maven-publish`, and try consuming it via its coordinates. Run the app with and without `-PuseMavenLocal=true` to see the difference.
 
-**Bài tập G — repository order và nguồn gốc.** Giả sử kho A và B đều công bố tọa độ `com.example.internal:core:1.0.0` với nội dung khác nhau. Vì sao chỉ đổi thứ tự repository là một biện pháp yếu? Hãy đề xuất routing độc quyền và quản lý release version.
+**Exercise G — Repository order and provenance.** Suppose repos A and B both publish `com.example.internal:core:1.0.0` with different contents. Why is simply changing repository order a weak safeguard? Propose exclusive routing and release version governance.
 
-**Bài tập H — giải quyết lỗi.** Một build trả `401 Unauthorized` khi tải `com.example.internal:client:2.0.0`. Hãy phân biệt vấn đề này với `Could not find` do version chưa công bố; nêu những kiểm tra có thể làm mà không lộ token.
+**Exercise H — Troubleshooting.** A build returns `401 Unauthorized` when downloading `com.example.internal:client:2.0.0`. Distinguish this issue from `Could not find` caused by an unpublished version; list checks you can perform without exposing tokens.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Repository và dependency khác nhau ở điểm nào?
-2. `group:artifact:version` giúp Gradle xác định thứ cần tìm như thế nào?
-3. Maven Central phù hợp cho loại thư viện nào? Có tự được Java plugin bật không?
-4. Khi nào `google()` thường cần thiết và vì sao Java plugin đơn lẻ không đủ để build Android?
-5. Kho nội bộ có thể đóng vai trò proxy cho Maven Central không?
-6. `mavenLocal()` trỏ vào cơ chế nào? Nó có phải `~/.gradle/caches` không?
-7. `publishToMavenLocal` khác với task `jar` như thế nào?
-8. Nếu hai kho có cùng tọa độ nhưng artifact khác nhau, vì sao build có thể kém tái lập?
-9. `exclusiveContent` bổ sung điều gì so với `content { includeGroup ... }`?
-10. Tại sao cần tách `pluginManagement.repositories` và `dependencyResolutionManagement.repositories`?
-11. `FAIL_ON_PROJECT_REPOS` giúp duy trì chính sách như thế nào?
-12. `--offline`, `--refresh-dependencies` và `clean` xử lý ba vấn đề khác nhau ra sao?
-13. Làm sao nhận diện lỗi 401/403 so với lỗi version không tồn tại?
-14. Tại sao CI không nên phụ thuộc vào artifact chỉ có trong Maven Local của một lập trình viên?
-15. Khi nào nên dùng dependency locking và dependency verification?
+1. How do repositories and dependencies differ?
+2. How does `group:artifact:version` help Gradle identify what to look up?
+3. What kinds of libraries is Maven Central suited for? Is it automatically enabled by the Java plugin?
+4. When is `google()` typically needed, and why is the Java plugin alone insufficient to build Android?
+5. Can an internal repository act as a proxy for Maven Central?
+6. What mechanism does `mavenLocal()` point to? Is it `~/.gradle/caches`?
+7. How does `publishToMavenLocal` differ from the `jar` task?
+8. If two repositories hold the same coordinates with different artifacts, why can builds become non-reproducible?
+9. What does `exclusiveContent` add beyond `content { includeGroup ... }`?
+10. Why should `pluginManagement.repositories` and `dependencyResolutionManagement.repositories` be kept separate?
+11. How does `FAIL_ON_PROJECT_REPOS` help enforce policy?
+12. How do `--offline`, `--refresh-dependencies`, and `clean` address three different problems?
+13. How do you distinguish a 401/403 error from a non-existent version error?
+14. Why should CI never depend on an artifact that only exists in a developer's Maven Local?
+15. When should dependency locking and dependency verification be used?
 
-**Ghi nhớ:** **Maven Central** phục vụ phần lớn thư viện Java/JVM công khai; **Google Maven** bổ sung những artifact Android/Google cần thiết; **kho nội bộ** quản lý thư viện riêng, proxy và chính sách tổ chức; **`mavenLocal()`** dành chủ yếu cho thử nghiệm artifact đã cài trên máy. Hãy phân biệt repository tải dependency, repository tải plugin và repository publish artifact; quản lý thứ tự và group filtering chặt chẽ, tránh lộ credential, cố định phiên bản và kiểm chứng build không phụ thuộc vào cache hoặc Maven Local cá nhân.
+**Key takeaway:** **Maven Central** serves most public Java/JVM libraries; **Google Maven** adds required Android/Google artifacts; **internal repositories** govern private libraries, proxies, and organizational policies; and **`mavenLocal()`** is mainly for testing locally installed artifacts. Always distinguish dependency download repositories, plugin download repositories, and artifact publishing repositories; tightly manage ordering and group filtering, keep credentials out of source, pin versions, and verify builds without relying on caches or personal Maven Local state.

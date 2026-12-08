@@ -1,29 +1,29 @@
-# WebRTC threat — nhận diện và giảm thiểu các mối đe dọa
+# WebRTC threats — identifying and mitigating threats
 
-> **Chương:** WebRTC  
-> **Mục tiêu:** Xây dựng threat model cho ứng dụng WebRTC; phân biệt signaling plane với media/data plane; hiểu vai trò của ICE, STUN, TURN, DTLS-SRTP và DataChannel; nhận diện rủi ro giả mạo signaling, chiếm phòng, rò rỉ IP, lạm dụng camera/microphone, dữ liệu peer không tin cậy và từ chối dịch vụ; triển khai kiểm soát xác thực, quyền truy cập, quyền thiết bị, privacy và kiểm thử bằng DevTools.
+> **Chapter:** WebRTC  
+> **Objective:** Build a threat model for WebRTC applications; distinguish the signaling plane from the media/data plane; understand the roles of ICE, STUN, TURN, DTLS-SRTP, and DataChannel; identify risks of signaling spoofing, room hijacking, IP leakage, camera/microphone abuse, untrusted peer data, and denial of service; implement authentication, access control, device permission, and privacy controls, and verify with DevTools.
 
-## 1. Vì sao WebRTC cần threat model riêng?
+## 1. Why does WebRTC need its own threat model?
 
-WebRTC cho phép browser thiết lập giao tiếp thời gian thực bằng audio, video và dữ liệu. Một phiên có thể gồm nhiều thành phần: trang web, signaling server, STUN/TURN server, peer khác hoặc một máy chủ trung gian như SFU/MCU.
+WebRTC enables browsers to establish real-time communication with audio, video, and data. A session can involve multiple components: web pages, signaling servers, STUN/TURN servers, remote peers, or intermediary servers like SFUs/MCUs.
 
-Mỗi thành phần tạo ra một ranh giới tin cậy khác nhau. Mã hóa media không tự bảo vệ signaling; người dùng cấp quyền camera không đồng nghĩa họ đã cho phép mọi người trong phòng nhận media; một DataChannel được mã hóa vẫn có thể nhận message độc hại từ peer đã kết nối.
+Each component introduces a distinct trust boundary. Media encryption does not protect signaling; granting camera permission does not mean the user authorized everyone in the room to receive media; an encrypted DataChannel can still deliver malicious messages from a connected peer.
 
-Threat model cần trả lời:
+A threat model must answer:
 
-- Ai có thể tạo phòng, tham gia phòng hoặc mời peer?
-- Ai được phép xem/nghe từng track?
-- Ai có thể thay đổi SDP, ICE candidate hoặc thông tin định tuyến?
-- Địa chỉ IP và metadata mạng được tiết lộ cho những bên nào?
-- Điều gì xảy ra khi peer gửi message sai định dạng hoặc gửi quá nhiều dữ liệu?
-- Ai có thể cấp TURN credential và ai chịu chi phí relay?
-- Khi người dùng logout, thu hồi quyền hoặc rời phòng, kết nối được dừng ra sao?
+- Who can create rooms, join rooms, or invite peers?
+- Who is allowed to view/hear each track?
+- Who can alter SDP, ICE candidates, or routing details?
+- Which parties receive IP addresses and network metadata?
+- What happens when a peer sends malformed payloads or floods data?
+- Who can mint TURN credentials and who bears relay costs?
+- When a user logs out, loses permissions, or leaves a room, how are connections torn down?
 
-WebRTC bảo vệ một số lớp transport, nhưng bảo mật tổng thể phụ thuộc vào thiết kế ứng dụng, signaling, server và cách xử lý dữ liệu.
+WebRTC protects certain transport layers, but overall security depends on application design, signaling, servers, and data handling.
 
-## 2. Kiến trúc và các trust boundary
+## 2. Architecture and trust boundaries
 
-Một ứng dụng WebRTC thường có các thành phần:
+A WebRTC application typically includes these components:
 
 ```mermaid
 flowchart LR
@@ -36,170 +36,170 @@ flowchart LR
   B <-->|"HTTPS API / auth"| API
 ```
 
-Các trust boundary chính:
+Key trust boundaries:
 
-| Thành phần | Vai trò | Rủi ro cần kiểm soát |
+| Component | Role | Risks to control |
 | --- | --- | --- |
-| Web page/browser | Xin quyền thiết bị, tạo PeerConnection, hiển thị media | XSS, clickjacking, lạm dụng permission, xử lý dữ liệu peer |
-| Signaling server | Chuyển tiếp SDP, ICE candidate và event phòng | Chiếm phòng, giả mạo peer, replay, sửa signaling, CSWSH |
-| STUN server | Hỗ trợ phát hiện địa chỉ/mapping phục vụ ICE | Lộ metadata địa chỉ mạng, abuse hạ tầng |
-| TURN server | Relay packet khi peer không kết nối trực tiếp | Lộ metadata cho relay, lạm dụng băng thông và chi phí |
-| Peer khác | Gửi media, DataChannel message và signaling đã được chuyển tiếp | Payload độc hại, spam, giả mạo danh tính ở tầng ứng dụng |
-| SFU/MCU | Chuyển tiếp hoặc xử lý luồng media | Trust vào media server, quyền truy cập recording/transcoding |
-| Backend | Xác thực, authorization, quản lý phòng và cấp credential | IDOR, token leak, sai quyền, session abuse |
+| Web page/browser | Requests device permissions, creates PeerConnection, renders media | XSS, clickjacking, permission abuse, handling peer data |
+| Signaling server | Relays SDP, ICE candidates, and room events | Room hijacking, peer spoofing, replay, signaling tampering, CSWSH |
+| STUN server | Assists discovering address/mappings for ICE | Network address metadata exposure, infrastructure abuse |
+| TURN server | Relays packets when direct peer connections fail | Metadata exposure to relay, bandwidth abuse, and cost |
+| Other peer | Sends media, DataChannel messages, and relayed signaling | Malicious payloads, spam, application-level identity spoofing |
+| SFU/MCU | Forwards or processes media streams | Trust in media server, recording/transcoding access |
+| Backend | Authentication, authorization, room management, and credential issuance | IDOR, token leakage, broken access control, session abuse |
 
-Không coi signaling server, TURN server và peer là cùng một miền tin cậy. Mỗi bên nhìn thấy dữ liệu khác nhau và cần quyền tối thiểu.
+Never treat the signaling server, TURN server, and peer as a single trust domain. Each party sees different data and requires least privilege.
 
-## 3. Signaling plane và media plane khác nhau
+## 3. Signaling plane vs. media plane
 
-WebRTC không định nghĩa một giao thức signaling ứng dụng duy nhất. Ứng dụng tự chọn WebSocket, HTTP, SSE hoặc một cơ chế khác để trao đổi thông tin cần thiết cho việc thiết lập kết nối.
+WebRTC does not define a single application signaling protocol. Applications choose WebSocket, HTTP, SSE, or another mechanism to exchange connection setup information.
 
-**Signaling plane** thường trao đổi:
+The **signaling plane** typically exchanges:
 
-- SDP offer/answer.
-- ICE candidate và thông tin ICE gathering.
-- Room ID, participant ID và trạng thái phiên.
-- Thông tin thương lượng application protocol.
-- Event join, leave, renegotiation hoặc restart ICE.
+- SDP offers/answers.
+- ICE candidates and ICE gathering metadata.
+- Room ID, participant ID, and session state.
+- Application protocol negotiation details.
+- Join, leave, renegotiation, or ICE restart events.
 
-**Media/data plane** truyền:
+The **media/data plane** carries:
 
-- Audio/video thường qua SRTP.
-- DataChannel thường qua SCTP được bảo vệ bởi DTLS.
-- Packet có thể đi trực tiếp giữa peer hoặc qua TURN relay/SFU tùy kiến trúc.
+- Audio/video typically over SRTP.
+- DataChannel typically over SCTP protected by DTLS.
+- Packets traveling directly between peers or through TURN relays/SFUs depending on architecture.
 
-Hai plane có mục tiêu bảo vệ khác nhau. TLS của WebSocket/HTTPS bảo vệ signaling trên đường truyền; DTLS-SRTP bảo vệ media transport; authorization của ứng dụng quyết định ai được phép tham gia phòng và gửi/nhận track.
+Both planes have distinct protection goals. WebSocket/HTTPS TLS secures signaling in transit; DTLS-SRTP secures media transport; application authorization decides who can join rooms and send/receive tracks.
 
-Không dùng mã hóa transport để thay xác thực người dùng hoặc phân quyền phòng.
+Never use transport encryption as a substitute for user authentication or room authorization.
 
-## 4. Các lớp bảo vệ của WebRTC
+## 4. WebRTC protective layers
 
-Một kết nối WebRTC thông thường dùng các cơ chế sau:
+A standard WebRTC connection relies on the following mechanisms:
 
-| Cơ chế | Vai trò | Giới hạn |
+| Mechanism | Role | Limitation |
 | --- | --- | --- |
-| HTTPS/WSS | Bảo vệ trang và signaling trên đường truyền | Không tự xác minh quyền tham gia phòng |
-| ICE | Tìm đường kết nối khả dụng qua các loại candidate | Có thể tiết lộ metadata địa chỉ mạng |
-| STUN | Hỗ trợ phát hiện địa chỉ/mapping bên ngoài NAT | Không phải relay và không mã hóa media |
-| TURN | Relay packet khi đường trực tiếp không khả dụng | Relay thấy metadata kết nối; tiêu tốn tài nguyên |
-| DTLS | Thiết lập khóa và bảo vệ transport liên quan | Tính xác thực phụ thuộc signaling bảo vệ fingerprint |
-| SRTP | Bảo vệ media packet về bí mật/toàn vẹn | Không thay quyền xem/nghe ở tầng ứng dụng |
-| SCTP over DTLS | Chở DataChannel với bảo vệ transport | Payload vẫn cần validation và authorization |
-| Browser permission | Kiểm soát truy cập camera/microphone theo browser/OS | Không cấp quyền nghiệp vụ cho peer |
+| HTTPS/WSS | Protects pages and signaling in transit | Does not automatically verify room authorization |
+| ICE | Finds viable paths across candidate types | Can expose network address metadata |
+| STUN | Assists discovering external NAT addresses/mappings | Not a relay and does not encrypt media |
+| TURN | Relays packets when direct paths fail | Relay observes connection metadata; consumes resources |
+| DTLS | Establishes keys and protects associated transport | Authenticity depends on signaling protecting the fingerprint |
+| SRTP | Protects media packets for confidentiality/integrity | Does not replace application-level watch/listen permissions |
+| SCTP over DTLS | Carries DataChannel with transport protection | Payloads still require validation and authorization |
+| Browser permission | Controls camera/microphone access per browser/OS | Does not grant business rights to peers |
 
-WebRTC media transport thường dùng DTLS để thương lượng khóa SRTP. Browser xác minh certificate fingerprint được trao đổi qua signaling; vì vậy, nếu signaling bị sửa hoặc bị chiếm, attacker có thể cố thay fingerprint hoặc peer identity. Bảo vệ signaling và xác minh danh tính peer là điều kiện quan trọng.
+WebRTC media transport commonly uses DTLS to negotiate SRTP keys. Browsers verify certificate fingerprints exchanged over signaling; therefore, if signaling is tampered with or hijacked, an attacker may attempt to swap fingerprints or peer identities. Securing signaling and verifying peer identity are vital prerequisites.
 
-## 5. Threat: signaling bị nghe lén hoặc sửa đổi
+## 5. Threat: signaling eavesdropping or tampering
 
-Nếu signaling chạy qua HTTP hoặc WebSocket không bảo vệ, attacker có thể có cơ hội đọc hoặc sửa SDP, ICE candidate, room event và thông tin xác thực.
+If signaling runs over unprotected HTTP or WebSockets, attackers can read or alter SDP, ICE candidates, room events, and authentication details.
 
-Hậu quả có thể gồm:
+Consequences can include:
 
-- Thay địa chỉ hoặc thông tin candidate để chuyển kết nối.
-- Thay SDP fingerprint để can thiệp quá trình xác thực DTLS.
-- Giả mạo participant hoặc thay đổi mapping giữa user và peer connection.
-- Replay offer/answer cũ trong một flow không có session binding.
-- Đọc room metadata hoặc token được gửi qua signaling.
+- Replacing addresses or candidate info to redirect connections.
+- Swapping SDP fingerprints to interfere with DTLS verification.
+- Spoofing participants or altering user-to-peer-connection mappings.
+- Replaying old offers/answers in flows lacking session binding.
+- Reading room metadata or tokens sent over signaling.
 
-Biện pháp phòng vệ:
+Mitigations:
 
-- Dùng HTTPS/WSS và certificate hợp lệ.
-- Xác thực mọi kết nối signaling.
-- Ràng buộc message với user, room, session và participant đã được server xác minh.
-- Không tin room ID hoặc participant ID chỉ vì client gửi lên.
-- Chống replay bằng session ID, nonce, sequence hoặc trạng thái thương lượng phù hợp.
-- Không cho client tùy ý sửa fingerprint hoặc thông tin định tuyến nhạy cảm.
-- Log event cần thiết nhưng che token, SDP và candidate nhạy cảm.
+- Use HTTPS/WSS with valid certificates.
+- Authenticate every signaling connection.
+- Bind messages to server-verified users, rooms, sessions, and participants.
+- Never trust room IDs or participant IDs just because the client sent them.
+- Prevent replay using session IDs, nonces, sequences, or negotiation state tracking.
+- Do not allow clients to arbitrarily tamper with fingerprints or sensitive routing info.
+- Log necessary events while redacting tokens, SDP, and sensitive candidates.
 
-TLS bảo vệ signaling khi truyền, nhưng server vẫn cần xác minh người gửi được phép thực hiện event cụ thể.
+TLS protects signaling in transit, yet the server must still verify the sender is authorized to emit specific events.
 
-## 6. Threat: chiếm phòng và giả mạo participant
+## 6. Threat: room hijacking and participant spoofing
 
-Một lỗi phổ biến là dùng room ID khó đoán như thể đó là quyền truy cập. Room ID thường chỉ là định danh; nó không phải bằng chứng người dùng được phép tham gia.
+A common mistake is treating an unguessable room ID as access control. A room ID is usually just an identifier; it is not proof the user is permitted to join.
 
-Các tình huống:
+Scenarios:
 
-- Attacker đoán hoặc lấy room ID từ URL/log.
-- Người dùng đã logout nhưng signaling connection vẫn còn.
-- Client giả participant ID của người khác.
-- Một user hợp lệ trong hệ thống cố tham gia room không thuộc tenant của họ.
-- Server chuyển tiếp SDP/candidate tới peer không có trong danh sách participant hợp lệ.
+- An attacker guesses or obtains a room ID from URLs/logs.
+- A user has logged out, yet the signaling connection stays open.
+- A client spoofs another user's participant ID.
+- A valid system user attempts to join a room outside their tenant.
+- The server forwards SDP/candidates to a peer absent from the valid participant list.
 
-Server cần kiểm tra:
+The server must verify:
 
-1. Session/token còn hợp lệ.
-2. User có quyền tham gia room theo nghiệp vụ.
-3. Room thuộc tenant hoặc tổ chức đúng.
-4. Participant ID được tạo/gắn ở server, không tin giá trị client tự khai.
-5. Event join, leave, publish, subscribe và renegotiate có authorization riêng.
-6. Khi user bị thu hồi quyền, server xóa membership và đóng các kết nối liên quan.
+1. Session/token is still valid.
+2. User is authorized by business logic to join the room.
+3. Room belongs to the right tenant or organization.
+4. Participant ID is generated/bound server-side, never trusting client-declared values.
+5. Join, leave, publish, subscribe, and renegotiate events enforce separate authorization.
+6. When user access is revoked, the server removes membership and closes associated connections.
 
-Không dùng một lần kiểm tra ở thời điểm join để cấp quyền vô hạn cho mọi hành động về sau.
+Never use a single check at join time to grant indefinite authorization for all future actions.
 
-## 7. Threat: Cross-Site WebSocket Hijacking với signaling
+## 7. Threat: Cross-Site WebSocket Hijacking on signaling
 
-Nếu signaling dùng WebSocket và xác thực bằng cookie, browser có thể gửi cookie tới signaling host trong một số ngữ cảnh cross-site. Website độc hại có thể thử mở WebSocket tới server của ứng dụng khi người dùng đang đăng nhập.
+If signaling uses WebSockets with cookie authentication, browsers may attach cookies to the signaling host in certain cross-site contexts. Malicious websites can try opening WebSockets to the application's server while the user is logged in.
 
-Đây là rủi ro Cross-Site WebSocket Hijacking (CSWSH). WebSocket handshake không dùng CORS response-sharing như Fetch, vì vậy chỉ cấu hình CORS header không đủ để bảo vệ signaling.
+This is Cross-Site WebSocket Hijacking (CSWSH). WebSocket handshakes do not use Fetch-style CORS response sharing, so setting CORS headers alone is not enough to secure signaling.
 
-Phòng vệ:
+Defenses:
 
-- Kiểm tra header `Origin` tại server bằng allowlist chính xác.
-- Dùng cookie SameSite phù hợp và hiểu browser third-party cookie behavior.
-- Xác thực session tại handshake.
-- Ràng buộc socket với user và session đã xác minh.
-- Có thể dùng CSRF-style token ngắn hạn cho bước mở kết nối nếu kiến trúc cần.
-- Authorization cho từng room event và message.
-- Đóng socket khi session hết hạn hoặc logout.
+- Validate the `Origin` header on the server against a strict allowlist.
+- Use appropriate SameSite cookie attributes and understand browser third-party cookie behavior.
+- Authenticate sessions during the handshake.
+- Bind the socket to a verified user and session.
+- Use short-lived CSRF-style tokens for opening connections if needed by architecture.
+- Authorize every room event and message.
+- Close sockets upon session expiration or logout.
 
-Origin check là tín hiệu quan trọng cho browser client, nhưng client không phải browser có thể tự tạo header Origin. Do đó, Origin validation không thay authentication.
+Origin checks are a useful signal for browser clients, though non-browser clients can forge Origin headers. Therefore, Origin validation does not replace authentication.
 
-## 8. Threat: SDP injection và thương lượng ngoài ý muốn
+## 8. Threat: SDP injection and unintended negotiation
 
-SDP là dữ liệu mô tả session media: media section, codec, ICE credential, candidate, DTLS fingerprint và các thuộc tính thương lượng khác.
+SDP describes media sessions: media sections, codecs, ICE credentials, candidates, DTLS fingerprints, and negotiation attributes.
 
-Nếu ứng dụng nhận SDP từ client rồi chuyển tiếp hoặc chỉnh sửa mà không có kiểm soát, có thể xuất hiện:
+If an application accepts SDP from clients and forwards or modifies it without controls, risks arise:
 
-- SDP bị giả mạo hoặc gắn với sai room/participant.
-- Candidate không thuộc phiên hiện tại.
-- Fingerprint bị thay đổi.
-- Message cũ bị replay vào một phiên mới.
-- Parser hoặc logic thương lượng bị khai thác qua input bất thường.
+- Spoofed SDP or SDP bound to the wrong room/participant.
+- Candidates not belonging to the active session.
+- Altered fingerprints.
+- Old messages replayed into a new session.
+- Parsers or negotiation logic exploited via malformed input.
 
-Nguyên tắc:
+Principles:
 
-- Xem SDP là input không tin cậy khi đi qua signaling.
-- Giới hạn kích thước message và số lần renegotiation.
-- Ràng buộc offer/answer với đúng peer connection và trạng thái phiên.
-- Không tự ghép chuỗi SDP từ input không tin cậy.
-- Nếu cần kiểm tra nội dung SDP, dùng parser/logic có cấu trúc và chỉ cho phép thay đổi đã được thiết kế.
-- Bảo vệ DTLS fingerprint trong signaling và không chấp nhận fingerprint từ nguồn không được xác thực.
-- Xử lý lỗi thương lượng và đóng phiên bất thường có kiểm soát.
+- Treat SDP passing through signaling as untrusted input.
+- Cap message sizes and renegotiation counts.
+- Bind offers/answers to the right peer connection and session state.
+- Never construct SDP via raw string concatenation with untrusted input.
+- If inspecting SDP contents, use structured parsers/logic and permit only explicitly designed changes.
+- Protect DTLS fingerprints in signaling and reject fingerprints from unauthenticated sources.
+- Handle negotiation failures and cleanly tear down abnormal sessions.
 
-Không coi SDP hợp lệ về cú pháp là bằng chứng peer được phép tham gia.
+Never treat syntactically valid SDP as proof a peer is authorized to participate.
 
-## 9. Threat: ICE candidate và rò rỉ địa chỉ IP
+## 9. Threat: ICE candidates and IP address leakage
 
-ICE thu thập các candidate để tìm đường kết nối. Tùy browser, network và cấu hình, candidate có thể chứa:
+ICE gathers candidates to find paths. Depending on browser, network, and configuration, candidates may contain:
 
-- Host candidate: địa chỉ giao diện mạng nội bộ hoặc tên host được browser cung cấp.
-- Server-reflexive candidate: địa chỉ/mapping công khai quan sát qua STUN.
-- Relay candidate: địa chỉ relay do TURN cấp.
+- Host candidates: local network interface addresses or browser-supplied hostnames.
+- Server-reflexive candidates: public addresses/mappings observed via STUN.
+- Relay candidates: relay addresses allocated by TURN.
 
-ICE candidate được gửi qua signaling tới peer hoặc hạ tầng xử lý phiên. Vì vậy, bên nhận candidate có thể suy ra một số thông tin về mạng của người dùng.
+ICE candidates travel over signaling to peers or session infrastructure. Recipients can therefore infer details about the user's network.
 
-Rủi ro privacy:
+Privacy risks:
 
-- Peer có thể thấy địa chỉ IP công khai trong một số cấu hình.
-- Metadata candidate có thể tiết lộ loại mạng hoặc topology.
-- Kết hợp nhiều candidate có thể hỗ trợ tương quan phiên hoặc người dùng.
-- Signaling log có thể lưu địa chỉ IP và thông tin mạng lâu hơn cần thiết.
+- Peers may observe public IP addresses under certain configurations.
+- Candidate metadata can reveal network types or topologies.
+- Combining candidates can aid cross-session or user correlation.
+- Signaling logs may retain IP addresses and network details longer than needed.
 
-Browser hiện đại có thể dùng mDNS host candidate để giảm việc lộ địa chỉ IP nội bộ cho trang/peer trong một số trường hợp. Hành vi phụ thuộc browser, chính sách privacy và cấu hình; không giả định mọi IP đều được ẩn.
+Modern browsers may use mDNS host candidates to curb local IP leakage to pages/peers in some cases. Behavior depends on browser, privacy policies, and configuration; never assume all IPs are hidden.
 
-## 10. Giảm lộ IP bằng ICE policy và TURN relay
+## 10. Reducing IP exposure with ICE policies and TURN relays
 
-Nếu sản phẩm cần hạn chế peer nhìn thấy địa chỉ mạng trực tiếp, có thể cân nhắc chỉ dùng relay candidate:
+If the product must prevent peers from seeing direct network addresses, consider restricting to relay candidates:
 
 ```js
 const pc = new RTCPeerConnection({
@@ -214,37 +214,37 @@ const pc = new RTCPeerConnection({
 });
 ```
 
-`iceTransportPolicy: "relay"` yêu cầu ICE chỉ dùng relay candidate trong cấu hình tương ứng. Điều này có thể làm giảm việc peer nhận địa chỉ candidate trực tiếp, nhưng có trade-off:
+`iceTransportPolicy: "relay"` instructs ICE to use only relay candidates under that configuration. This reduces peers receiving direct candidate addresses, with trade-offs:
 
-- Tăng latency do media đi qua relay.
-- Tăng chi phí băng thông và vận hành TURN.
-- TURN server nhìn thấy metadata kết nối và địa chỉ nguồn.
-- Nếu TURN credential bị lộ, attacker có thể lạm dụng relay.
-- Kết nối có thể thất bại nếu TURN không khả dụng.
+- Higher latency as media traverses the relay.
+- Higher TURN bandwidth and operational costs.
+- The TURN server sees connection metadata and source addresses.
+- If TURN credentials leak, attackers can abuse relay resources.
+- Connections may fail if TURN becomes unavailable.
 
-Relay-only không phải giải pháp ẩn danh tuyệt đối. Nó thay đổi bên nào nhìn thấy địa chỉ và đường đi của packet. Hãy kiểm tra candidate thực tế trong môi trường mục tiêu.
+Relay-only is not complete anonymity. It alters who sees addresses and how packets route. Inspect actual candidates in target environments.
 
-## 11. STUN và TURN không thay thế mã hóa media
+## 11. STUN and TURN do not replace media encryption
 
-STUN giúp client khám phá địa chỉ/mapping phục vụ ICE. STUN không phải nơi relay toàn bộ media và không mã hóa media.
+STUN helps clients discover addresses/mappings for ICE. STUN does not relay all media and does not encrypt media.
 
-TURN relay packet khi kết nối trực tiếp không khả dụng hoặc policy yêu cầu. TURN không tự biến media thành end-to-end encrypted; bảo vệ media vẫn dựa trên DTLS-SRTP và kiến trúc endpoint.
+TURN relays packets when direct connections fail or policy mandates it. TURN does not automatically make media end-to-end encrypted; media protection still relies on DTLS-SRTP and endpoint architecture.
 
-Các biện pháp vận hành:
+Operational controls:
 
-- Dùng TURN server được quản lý và cập nhật.
-- Cấp credential ngắn hạn, có giới hạn thời gian và scope phù hợp.
-- Không nhúng TURN secret tĩnh vào JavaScript frontend.
-- Áp quota theo user/session/IP và giới hạn allocation.
-- Theo dõi lưu lượng bất thường, số allocation và chi phí.
-- Không vận hành TURN open relay cho người dùng không xác thực.
-- Giới hạn relay protocol/port theo nhu cầu triển khai.
+- Run managed and patched TURN servers.
+- Issue short-lived credentials with bounded duration and scope.
+- Never embed static TURN secrets in frontend JavaScript.
+- Enforce quotas per user/session/IP and cap allocations.
+- Monitor anomalous traffic, allocation counts, and costs.
+- Never run an open TURN relay for unauthenticated users.
+- Restrict relay protocols/ports per deployment requirements.
 
-TURN credential nên được cấp từ backend sau khi xác thực user. Nếu credential hết hạn, client cần xin credential mới qua API được bảo vệ.
+TURN credentials should be issued by the backend after user authentication. When credentials expire, clients must request fresh ones via a protected API.
 
-## 12. Threat: lạm dụng camera và microphone
+## 12. Threat: camera and microphone abuse
 
-WebRTC có thể lấy media từ thiết bị:
+WebRTC can capture media from devices:
 
 ```js
 const stream = await navigator.mediaDevices.getUserMedia({
@@ -253,30 +253,30 @@ const stream = await navigator.mediaDevices.getUserMedia({
 });
 ```
 
-Rủi ro xuất hiện khi ứng dụng:
+Risks arise when applications:
 
-- Xin quyền mà không giải thích mục đích.
-- Mở camera/microphone ngay khi trang tải.
-- Giữ track chạy sau khi người dùng rời phòng.
-- Gửi track tới peer hoặc room sai.
-- Không thể hiện trạng thái đang capture.
-- Dùng quyền đã cấp trước đó cho một mục đích khác mà người dùng không mong đợi.
+- Prompt without explaining the purpose.
+- Open the camera/microphone immediately on page load.
+- Keep tracks running after the user leaves the room.
+- Send tracks to the wrong peer or room.
+- Fail to display active capture indicators.
+- Reuse previously granted permissions for an unexpected purpose.
 
-Phòng vệ:
+Defenses:
 
-- Chỉ xin quyền sau hành động rõ ràng của người dùng.
-- Chỉ yêu cầu loại thiết bị cần thiết.
-- Hiển thị trạng thái camera/microphone đang bật.
-- Có nút mute, stop camera và rời phòng dễ tìm.
-- Dừng track khi kết thúc phiên hoặc khi component bị hủy.
-- Không tự bật lại thiết bị sau khi người dùng đã tắt.
-- Kiểm tra browser permission và OS permission; xử lý việc thu hồi quyền.
+- Request permissions only after explicit user actions.
+- Request only required device types.
+- Display active camera/microphone status clearly.
+- Provide easily accessible mute, camera-off, and leave-room buttons.
+- Stop tracks when sessions end or components unmount.
+- Never re-enable hardware automatically after the user turned it off.
+- Check browser and OS permissions; handle revocation gracefully.
 
-Browser permission chỉ cho phép trang sử dụng thiết bị trong phạm vi browser policy. Server vẫn phải xác minh user được phép publish media vào room.
+Browser permission only allows the page to use devices within browser policy. The server must still verify the user is permitted to publish media into the room.
 
-## 13. Threat: lạm dụng screen sharing
+## 13. Threat: screen sharing abuse
 
-Screen sharing thường dùng:
+Screen sharing commonly uses:
 
 ```js
 const displayStream = await navigator.mediaDevices.getDisplayMedia({
@@ -285,27 +285,27 @@ const displayStream = await navigator.mediaDevices.getDisplayMedia({
 });
 ```
 
-Người dùng chọn màn hình, cửa sổ hoặc tab theo prompt của browser. Không được coi việc user đã cho phép camera là đã cho phép chia sẻ màn hình; đây là quyền và thao tác riêng.
+The user selects a screen, window, or tab in the browser prompt. Never assume camera permission implies screen sharing permission; they are separate permissions and actions.
 
-`getDisplayMedia()` yêu cầu secure context trong browser hiện đại và thường phải được gọi trong một thao tác có user activation, chẳng hạn click nút “Chia sẻ màn hình”. Browser vẫn hiển thị picker do người dùng kiểm soát; ứng dụng không được tự chọn màn hình hoặc âm thầm bắt đầu capture.
+`getDisplayMedia()` requires a secure context in modern browsers and typically must be invoked from user activation, such as clicking a "Share screen" button. The browser displays a user-controlled picker; applications must not silently pick screens or start capture unnoticed.
 
-Rủi ro:
+Risks:
 
-- Người dùng vô tình chia sẻ toàn bộ màn hình thay vì một tab.
-- Nội dung nhạy cảm hoặc notification xuất hiện trong lúc chia sẻ.
-- Track vẫn tiếp tục sau khi user nghĩ rằng đã dừng.
-- Ứng dụng không thông báo rõ ai đang nhận màn hình.
+- Users accidentally share an entire screen instead of one tab.
+- Sensitive content or notifications appear during sharing.
+- Tracks stay active after the user believes sharing stopped.
+- The app fails to clearly indicate who is receiving the screen.
 
-Phòng vệ:
+Defenses:
 
-- Giải thích phạm vi chia sẻ trước khi gọi API.
-- Dùng UI rõ ràng để hiển thị đang chia sẻ.
-- Theo dõi event `ended` trên track để cập nhật giao diện.
-- Có nút dừng chia sẻ trong ứng dụng.
-- Dừng track khi rời room.
-- Không ghi hoặc lưu screen capture nếu chưa có mục đích, thông báo và quyền phù hợp.
+- Explain sharing scope before calling the API.
+- Use clear UI showing active sharing state.
+- Listen for the `ended` event on tracks to update the UI.
+- Provide an in-app stop-sharing button.
+- Stop tracks when leaving the room.
+- Do not record or store screen captures without clear purpose, notice, and authorization.
 
-Ví dụ cleanup:
+Cleanup example:
 
 ```js
 function stopStream(stream) {
@@ -320,33 +320,33 @@ displayStream.getVideoTracks()[0]?.addEventListener("ended", () => {
 });
 ```
 
-## 14. Threat: peer độc hại và media không tin cậy
+## 14. Threat: malicious peers and untrusted media
 
-Peer có thể là người dùng hợp lệ nhưng vẫn gửi nội dung hoặc hành vi gây hại:
+A peer may be a valid user yet still exhibit harmful content or behavior:
 
-- Audio/video có nội dung quấy rối hoặc lừa đảo.
-- Media stream liên tục bật/tắt hoặc renegotiate bất thường.
-- Codec, frame rate hoặc bitrate gây áp lực tài nguyên.
-- DataChannel gửi payload lớn hoặc tần suất cao.
-- Tên hiển thị, avatar hoặc metadata chứa chuỗi tấn công.
+- Audio/video containing harassment or phishing.
+- Media streams rapidly toggling or triggering abnormal renegotiations.
+- Codecs, frame rates, or bitrates stressing client resources.
+- DataChannels sending huge payloads or high-frequency floods.
+- Display names, avatars, or metadata containing attack payloads.
 
-Không coi media nhận từ peer là nội dung an toàn chỉ vì transport đã mã hóa. Mã hóa bảo vệ packet trên đường truyền; nó không kiểm tra tính đúng đắn hay an toàn của nội dung.
+Never treat peer media as safe content merely because the transport is encrypted. Encryption protects packets in transit; it does not verify content appropriateness or safety.
 
-Biện pháp:
+Mitigations:
 
-- Giới hạn participant và quyền publish/subscribe.
-- Cho phép mute, block, remove participant và report.
-- Giới hạn bitrate, resolution, frame rate và số track theo nhu cầu.
-- Validate metadata hiển thị trước khi đưa vào DOM.
-- Giới hạn renegotiation và số lượng peer connection.
-- Cập nhật browser/OS để nhận bản vá codec và media stack.
-- Dùng SFU moderation/recording policy nếu kiến trúc có media server.
+- Restrict participants and publish/subscribe rights.
+- Provide mute, block, remove participant, and report controls.
+- Cap bitrates, resolutions, frame rates, and track counts per need.
+- Validate display metadata before inserting into the DOM.
+- Rate-limit renegotiations and peer connection counts.
+- Keep browsers/OS updated for codec and media-stack patches.
+- Apply SFU moderation/recording policies where a media server exists.
 
-Không render tên peer hoặc metadata bằng HTML không an toàn. Dùng text node/framework escaping và validation theo schema.
+Never render peer names or metadata via unsafe HTML. Use text nodes/framework escaping and schema validation.
 
 ## 15. Threat: DataChannel message injection
 
-DataChannel có thể mang text hoặc binary:
+DataChannels can carry text or binary:
 
 ```js
 const channel = peerConnection.createDataChannel("app-events");
@@ -357,20 +357,20 @@ channel.addEventListener("message", (event) => {
 });
 ```
 
-Đoạn code trên chưa đủ an toàn nếu không kiểm tra input. Peer có thể gửi JSON sai schema, object có field ngoài dự kiến, payload quá lớn hoặc message với action mà user không được phép thực hiện.
+This snippet is unsafe without input validation. A peer can send schema-invalid JSON, objects with unexpected fields, oversized payloads, or unauthorized actions.
 
-Thiết kế an toàn:
+Safe design:
 
-1. Kiểm tra loại dữ liệu nhận: string hay Blob/ArrayBuffer.
-2. Giới hạn kích thước trước khi parse hoặc decode.
-3. Parse theo schema rõ ràng và từ chối field không hợp lệ.
-4. Allowlist message type.
-5. Xác minh quyền cho từng action ở server hoặc endpoint có thẩm quyền.
-6. Rate limit theo peer/session.
-7. Không đưa nội dung vào `innerHTML` hoặc eval.
-8. Đóng channel hoặc áp backpressure khi peer lạm dụng.
+1. Check incoming data type: string vs. Blob/ArrayBuffer.
+2. Cap sizes before parsing or decoding.
+3. Parse against a strict schema and reject invalid fields.
+4. Allowlist message types.
+5. Authorize each action on the server or authoritative endpoint.
+6. Rate-limit per peer/session.
+7. Never pass contents to `innerHTML` or eval.
+8. Close channels or apply backpressure on peer abuse.
 
-Ví dụ:
+Example:
 
 ```js
 const MAX_MESSAGE_CHARS = 16 * 1024;
@@ -404,191 +404,191 @@ function handleDataChannelMessage(data) {
 }
 ```
 
-Giới hạn kích thước ở JavaScript cần tính đến binary payload và chi phí decode/parse. Server authoritative vẫn phải kiểm tra mọi hành động ảnh hưởng dữ liệu dùng chung.
+JavaScript size limits must also account for binary payloads and decode/parse costs. An authoritative server must still validate any actions affecting shared state.
 
-## 16. Mã hóa DataChannel không đồng nghĩa tin cậy peer
+## 16. DataChannel encryption does not mean trusting the peer
 
-DataChannel WebRTC được bảo vệ bởi DTLS transport trong kiến trúc chuẩn. Điều này giúp bảo vệ dữ liệu trên đường truyền giữa hai endpoint của DataChannel.
+WebRTC DataChannels are protected by DTLS transport in standard architectures. This protects data in transit between the two DataChannel endpoints.
 
-Tuy nhiên, encryption không trả lời:
+However, encryption does not answer:
 
-- Peer có phải user mà ứng dụng tuyên bố không?
-- User có quyền gửi action này không?
-- Message có hợp lệ về nghiệp vụ không?
-- Payload có chứa nội dung lừa đảo hoặc XSS không?
-- Peer có đang spam hoặc gửi dữ liệu quá lớn không?
+- Is the peer actually the user claimed by the app?
+- Is the user authorized to send this action?
+- Is the message valid under business rules?
+- Does the payload contain phishing or XSS?
+- Is the peer spamming or sending oversized data?
 
-Ứng dụng phải xác thực danh tính peer qua signaling/backend, ràng buộc peer với room và authorization, rồi validate message độc lập.
+The application must authenticate peer identity via signaling/backend, bind peers to rooms and authorizations, and validate messages independently.
 
-## 17. Threat: denial of service và resource exhaustion
+## 17. Threat: denial of service and resource exhaustion
 
-WebRTC có thể tiêu tốn CPU, memory, socket, codec, GPU, network bandwidth và TURN allocation.
+WebRTC can consume CPU, memory, sockets, codecs, GPU, network bandwidth, and TURN allocations.
 
-Các vector thường gặp:
+Common vectors:
 
-- Tạo nhiều PeerConnection hoặc join room liên tục.
-- Gửi SDP/ICE candidate với tần suất cao.
-- Gửi DataChannel message lớn hoặc liên tục.
-- Yêu cầu nhiều video track hoặc bitrate cao.
-- Mở nhiều TURN allocation để tiêu thụ relay bandwidth.
-- Gửi renegotiation hoặc restart ICE liên tục.
-- Giả mạo event signaling để buộc server broadcast rộng.
+- Creating excessive PeerConnections or joining rooms repeatedly.
+- Flooding SDP/ICE candidates at high frequency.
+- Sending oversized or rapid DataChannel messages.
+- Requesting numerous video tracks or excessive bitrates.
+- Opening many TURN allocations to drain relay bandwidth.
+- Repeatedly triggering renegotiation or ICE restarts.
+- Spoofing signaling events to trigger broad server broadcasts.
 
-Kiểm soát:
+Controls:
 
-- Rate limit create/join/leave/renegotiate và message.
-- Giới hạn số room, peer connection và track trên mỗi user.
-- Giới hạn SDP size, DataChannel message size và candidate count.
-- Giới hạn bitrate/resolution/frame rate.
-- Quota TURN allocation và băng thông.
-- Timeout cho phiên không hoạt động.
-- Giám sát error rate, connection churn, relay usage và chi phí.
-- Có circuit breaker và khả năng chặn user/session lạm dụng.
+- Rate-limit create/join/leave/renegotiate and messages.
+- Cap rooms, peer connections, and tracks per user.
+- Cap SDP size, DataChannel message size, and candidate count.
+- Cap bitrate/resolution/frame rate.
+- Enforce TURN allocation and bandwidth quotas.
+- Set timeouts on idle sessions.
+- Monitor error rates, connection churn, relay usage, and costs.
+- Implement circuit breakers and the ability to block abusive users/sessions.
 
-Không dựa vào client-side limit như biện pháp duy nhất. Attacker có thể sửa JavaScript hoặc dùng client tùy biến; enforce quota ở server và TURN infrastructure.
+Never rely on client-side caps as the sole defense. Attackers can modify JavaScript or run custom clients; enforce quotas on the server and TURN infrastructure.
 
-## 18. Threat: SFU/MCU và ranh giới end-to-end encryption
+## 18. Threat: SFU/MCU and end-to-end encryption boundaries
 
-Trong kết nối peer-to-peer, DTLS-SRTP bảo vệ media transport giữa các endpoint WebRTC. Khi dùng SFU/MCU, mỗi client thường thiết lập transport bảo vệ tới media server; server nằm giữa và có thể xử lý hoặc truy cập media tùy kiến trúc.
+In peer-to-peer connections, DTLS-SRTP secures media transport between the WebRTC endpoints. With an SFU/MCU, each client typically establishes a protected transport to the media server; the server sits in the middle and may process or access media depending on architecture.
 
-Phân biệt:
+Distinction:
 
-| Mô hình | Ranh giới bảo vệ |
+| Model | Protection boundary |
 | --- | --- |
-| Peer-to-peer | Media transport được bảo vệ giữa hai endpoint |
-| SFU | Mỗi client có transport bảo vệ tới SFU; SFU định tuyến media và thường là một trust boundary |
-| MCU | Media có thể được giải mã/xử lý để trộn rồi mã hóa lại cho client |
-| Application-level E2EE | Nội dung media được mã hóa ở tầng ứng dụng giữa người gửi và người nhận, kể cả khi đi qua SFU, nếu key management và triển khai đúng |
+| Peer-to-peer | Media transport is secured between the two endpoints |
+| SFU | Each client has a secured transport to the SFU; the SFU routes media and is typically a trust boundary |
+| MCU | Media may be decrypted/processed for mixing and re-encrypted for clients |
+| Application-level E2EE | Media content is encrypted at the application layer between sender and receiver, even across an SFU, when key management and implementation are sound |
 
-Không tuyên bố “WebRTC luôn end-to-end encrypted” mà không mô tả endpoint nào nắm khóa. DTLS-SRTP bảo vệ transport hop; application-level E2EE cần cơ chế mã hóa encoded frame và quản lý khóa riêng.
+Never claim "WebRTC is always end-to-end encrypted" without specifying which endpoints hold the keys. DTLS-SRTP protects transport hops; application-level E2EE requires encoded-frame encryption and separate key management.
 
-Khi yêu cầu E2EE:
+When E2EE is required:
 
-- Xác định ai có thể tạo, phân phối và thu hồi khóa.
-- Ràng buộc khóa với danh tính participant đã xác thực.
-- Xử lý thêm/bớt participant và thiết bị.
-- Xem xét recording, transcription, moderation và server-side processing.
-- Có quy trình xác minh key/fingerprint nếu threat model cần chống server trung gian độc hại.
+- Define who can generate, distribute, and revoke keys.
+- Bind keys to authenticated participant identities.
+- Handle adding/removing participants and devices.
+- Account for recording, transcription, moderation, and server-side processing.
+- Provide key/fingerprint verification flows if the threat model protects against a malicious intermediary server.
 
-E2EE có thể hạn chế khả năng server xử lý nội dung media, vì vậy phải thiết kế rõ trade-off sản phẩm.
+E2EE can limit server-side media processing, so product trade-offs must be explicitly designed.
 
-## 19. Threat: TURN abuse và credential leakage
+## 19. Threat: TURN abuse and credential leakage
 
-TURN server có thể relay lưu lượng cho client. Nếu cấp credential tĩnh trong frontend hoặc mở TURN relay không kiểm soát, attacker có thể dùng hạ tầng để chuyển tiếp traffic ngoài mục đích.
+TURN servers relay traffic for clients. If static credentials are shipped in frontend code or TURN relays run unchecked, attackers can abuse the infrastructure to proxy unintended traffic.
 
-Biện pháp:
+Controls:
 
-- Cấp TURN credential ngắn hạn sau khi xác thực user.
-- Không commit shared secret vào frontend bundle.
-- Hạn chế lifetime và quota theo user/room.
-- Theo dõi allocation, băng thông, destination và bất thường.
-- Giới hạn loại transport/port theo chính sách vận hành.
-- Thu hồi hoặc rotate secret khi nghi ngờ lộ.
-- Không coi STUN/TURN URL là bí mật; credential mới là dữ liệu cần bảo vệ.
+- Issue short-lived TURN credentials after user authentication.
+- Never commit shared secrets into frontend bundles.
+- Cap lifetime and quotas per user/room.
+- Monitor allocations, bandwidth, destinations, and anomalies.
+- Restrict transport types/ports per operational policy.
+- Revoke or rotate secrets if exposure is suspected.
+- Do not treat STUN/TURN URLs as secrets; credentials are the sensitive data to protect.
 
-Không ghi username/credential hoặc URL chứa secret vào client log, analytics hay error report.
+Never log usernames/credentials or URLs containing secrets into client logs, analytics, or error reports.
 
-## 20. Threat: clickjacking và lạm dụng quyền từ iframe
+## 20. Threat: clickjacking and permission abuse from iframes
 
-Trang WebRTC có thể bị nhúng trong iframe của website khác. Attacker có thể tìm cách phủ giao diện giả lên nút Join, bật camera, chia sẻ màn hình hoặc chấp nhận cuộc gọi.
+WebRTC pages may be embedded in iframes on other websites. Attackers may try overlaying fake UI over Join, enable camera, share screen, or accept-call buttons.
 
-Biện pháp:
+Defenses:
 
-- Dùng CSP `frame-ancestors` để giới hạn site được phép nhúng.
-- Dùng `X-Frame-Options` như lớp tương thích khi cần, hiểu rằng CSP frame-ancestors là cơ chế hiện đại.
-- Dùng Permissions Policy để giới hạn camera/microphone ở document và iframe.
-- Chỉ delegate feature cho origin đối tác thực sự cần.
-- Hiển thị rõ trạng thái capture và người nhận media.
-- Không dùng UI ẩn hoặc click target chồng lấp để xin quyền.
+- Use CSP `frame-ancestors` to restrict which sites can embed the page.
+- Use `X-Frame-Options` as a compatibility layer if needed, understanding CSP frame-ancestors is the modern standard.
+- Use Permissions Policy to restrict camera/microphone on documents and iframes.
+- Delegate features only to partner origins that strictly need them.
+- Clearly display capture state and media recipients.
+- Never use hidden UI or overlapping click targets to obtain permissions.
 
-Ví dụ:
+Example:
 
 ```http
 Content-Security-Policy: frame-ancestors 'self' https://portal.example.com
 Permissions-Policy: camera=(self), microphone=(self), geolocation=()
 ```
 
-Nếu sản phẩm không cần embed, cân nhắc `frame-ancestors 'none'`. Nếu cần embed, allowlist origin cụ thể.
+If the product does not need embedding, consider `frame-ancestors 'none'`. If embedding is needed, allowlist specific origins.
 
-## 21. Threat: XSS trong ứng dụng WebRTC
+## 21. Threat: XSS in WebRTC applications
 
-XSS có thể gây hậu quả nghiêm trọng trong ứng dụng WebRTC:
+XSS can have severe consequences in WebRTC applications:
 
-- Đọc room metadata và token có thể truy cập từ JavaScript.
-- Gửi signaling message dưới danh nghĩa user.
-- Tham gia room hoặc subscribe track nếu session cho phép.
-- Thay đổi UI để lừa người dùng bật camera/microphone.
-- Đọc nội dung message DataChannel được chuyển tới trang.
-- Lấy quyền thao tác mà người dùng đã cấp cho origin.
+- Reading room metadata and tokens accessible to JavaScript.
+- Sending signaling messages on behalf of the user.
+- Joining rooms or subscribing to tracks permitted by the session.
+- Modifying UI to trick users into enabling cameras/microphones.
+- Reading DataChannel messages delivered to the page.
+- Exploiting permissions previously granted by the user to the origin.
 
-Biện pháp:
+Defenses:
 
-- Encode output theo context và tránh `innerHTML` với dữ liệu peer.
-- Dùng CSP nghiêm ngặt, nonce/hash và Trusted Types khi phù hợp.
-- Không lưu bearer token dài hạn ở nơi XSS đọc được.
-- Kiểm tra schema của signaling và DataChannel.
-- Giới hạn quyền theo room và action.
-- Tách origin cho nội dung không tin cậy khi cần.
-- Cập nhật dependency và bảo vệ build pipeline.
+- Encode output per context and avoid `innerHTML` with peer data.
+- Enforce strict CSP, nonces/hashes, and Trusted Types where appropriate.
+- Never store long-lived bearer tokens where XSS can read them.
+- Validate schemas for signaling and DataChannel messages.
+- Restrict permissions by room and action.
+- Isolate untrusted content onto a separate origin when needed.
+- Patch dependencies and secure the build pipeline.
 
-Browser permission không bảo vệ khỏi XSS cùng origin. Một script độc hại chạy trong origin đã được cấp quyền có thể cố sử dụng API theo các điều kiện browser áp dụng.
+Browser permissions do not defend against same-origin XSS. A malicious script running inside a permitted origin can invoke APIs under the browser's active conditions.
 
-## 22. Threat: metadata, logs và privacy
+## 22. Threat: metadata, logs, and privacy
 
-WebRTC tạo nhiều metadata ngoài nội dung audio/video:
+WebRTC generates substantial metadata beyond audio/video content:
 
-- ICE candidate và địa chỉ mạng.
-- Room ID, participant ID và thời điểm tham gia.
-- SDP, codec, media capability và fingerprint.
-- IP của peer/TURN endpoint.
-- Connection state, bitrate, packet loss và thống kê.
-- Notification hoặc thông tin thiết bị theo thiết kế ứng dụng.
+- ICE candidates and network addresses.
+- Room IDs, participant IDs, and join timestamps.
+- SDP, codecs, media capabilities, and fingerprints.
+- Peer/TURN endpoint IPs.
+- Connection states, bitrates, packet loss, and statistics.
+- Notifications or device info per application design.
 
-Log quá chi tiết có thể trở thành nơi rò rỉ dữ liệu. Đặc biệt, SDP và ICE candidate có thể chứa địa chỉ IP, port, username fragment hoặc credential ICE.
+Overly verbose logs can become data leaks. In particular, SDP and ICE candidates can contain IP addresses, ports, username fragments, or ICE credentials.
 
-Nguyên tắc logging:
+Logging principles:
 
-- Không log access token, TURN credential hoặc session secret.
-- Hạn chế log raw SDP và candidate; ưu tiên event/code đã redact.
-- Giới hạn retention và quyền truy cập log.
-- Pseudonymize participant ID khi phân tích.
-- Chỉ thu thập telemetry cần cho reliability/security.
-- Không ghi nội dung audio/video nếu không có mục đích và cơ chế consent phù hợp.
+- Never log access tokens, TURN credentials, or session secrets.
+- Avoid logging raw SDP and candidates; prefer redacted events/codes.
+- Enforce log retention and access controls.
+- Pseudonymize participant IDs for analytics.
+- Collect only telemetry necessary for reliability/security.
+- Never record audio/video without proper purpose and consent mechanisms.
 
-## 23. Threat: signaling và media bị nhầm lẫn với CORS
+## 23. Threat: confusing signaling and media with CORS
 
-CORS áp dụng cho một số request HTTP do browser thực hiện, ví dụ Fetch API gọi endpoint signaling. Nó không phải cơ chế kiểm soát trực tiếp kết nối media peer-to-peer và không bảo vệ WebSocket handshake theo cách Fetch CORS hoạt động.
+CORS applies to certain browser-initiated HTTP requests, such as Fetch calls to a signaling REST API. It is not a direct control over peer-to-peer media connections and does not protect WebSocket handshakes the way Fetch CORS works.
 
-| Luồng | Cơ chế cần xem xét |
+| Flow | Controls to examine |
 | --- | --- |
-| Fetch tới signaling REST API | CORS, CSRF, authentication, authorization |
+| Fetch to signaling REST API | CORS, CSRF, authentication, authorization |
 | WebSocket signaling | WSS, Origin validation, authentication, CSWSH defense, authorization |
 | ICE connectivity | ICE policy, STUN/TURN config, candidate privacy |
-| Media transport | DTLS-SRTP, certificate fingerprint qua signaling, endpoint trust |
+| Media transport | DTLS-SRTP, certificate fingerprint via signaling, endpoint trust |
 | DataChannel | DTLS transport, schema validation, authorization, rate/size limits |
 
-Không thêm ACAO wildcard rồi cho rằng WebRTC đã an toàn. Hãy bảo vệ từng luồng theo protocol thực tế.
+Never add a wildcard ACAO header and assume WebRTC is secure. Secure each flow according to its actual protocol.
 
-## 24. Quy trình tạo phiên an toàn
+## 24. Secure session creation workflow
 
-Một flow điển hình:
+A typical flow:
 
-1. Người dùng đăng nhập qua HTTPS.
-2. Client yêu cầu backend tạo hoặc tham gia room.
-3. Backend xác minh session, tenant, room membership và quyền publish/subscribe.
-4. Backend cấp signaling authorization và TURN credential ngắn hạn nếu cần.
-5. Client mở WSS và gửi room/session identifier đã được cấp.
-6. Signaling server xác minh Origin, session, participant và room.
-7. SDP offer/answer và ICE candidate được chuyển tiếp đúng peer được phép.
-8. Browser thiết lập ICE và DTLS-SRTP; DataChannel nếu được thương lượng.
-9. Server tiếp tục kiểm tra authorization cho renegotiation, publish, subscribe và các action.
-10. Khi logout, session expiry hoặc remove participant, backend thu hồi quyền và signaling server đóng connection liên quan.
+1. The user logs in over HTTPS.
+2. The client requests the backend to create or join a room.
+3. The backend verifies session, tenant, room membership, and publish/subscribe rights.
+4. The backend issues signaling authorization and short-lived TURN credentials if needed.
+5. The client opens WSS and sends the issued room/session identifier.
+6. The signaling server verifies Origin, session, participant, and room.
+7. SDP offers/answers and ICE candidates are forwarded strictly to authorized peers.
+8. Browsers establish ICE and DTLS-SRTP; DataChannel if negotiated.
+9. The server continuously checks authorization for renegotiation, publish, subscribe, and actions.
+10. Upon logout, session expiry, or participant removal, the backend revokes access and the signaling server closes affected connections.
 
-Không cho client tự khai một room ID hoặc participant ID rồi tin đó là quyền hợp lệ. Backend là nguồn có thẩm quyền cho membership và quyền.
+Never let clients self-declare a room ID or participant ID and treat it as authorization. The backend is the source of truth for membership and permissions.
 
-## 25. Ví dụ: kiểm tra quyền tham gia room ở signaling server
+## 25. Example: verifying room membership on the signaling server
 
-Pseudo-code server:
+Server pseudo-code:
 
 ```js
 async function handleJoinRoom(socket, message, session) {
@@ -613,110 +613,110 @@ async function handleJoinRoom(socket, message, session) {
 }
 ```
 
-Đây là pseudo-code minh họa. Cần bổ sung schema validation, rate limiting, race handling, audit event và quản lý close code theo protocol của hệ thống.
+This is illustrative pseudo-code. Add schema validation, rate limiting, race handling, audit events, and protocol-aligned close codes.
 
-## 26. Kiểm thử threat WebRTC trong môi trường lab
+## 26. Testing WebRTC threats in a lab environment
 
-Thực hiện trên staging với tài khoản và thiết bị thử nghiệm. Không ghi hình, ghi âm hoặc thu thập IP của người không tham gia kiểm thử.
+Run tests in staging using test accounts and devices. Never record video, audio, or harvest IPs of non-participating users.
 
-### Bước 1 — Kiểm tra secure context và permission
+### Step 1 — Check secure context and permissions
 
-Mở trang qua HTTPS hoặc localhost. Kiểm tra:
+Open the page over HTTPS or localhost. Check:
 
 ```js
 console.log(window.isSecureContext);
 console.log("mediaDevices" in navigator);
 ```
 
-Thử cấp và thu hồi camera/microphone permission. Xác minh UI phản ánh đúng trạng thái và track được dừng khi rời phòng.
+Test granting and revoking camera/microphone permissions. Verify the UI reflects true state and tracks stop when leaving the room.
 
-### Bước 2 — Quan sát signaling
+### Step 2 — Observe signaling
 
-Mở DevTools → Network, lọc Fetch/XHR hoặc WS. Kiểm tra:
+Open DevTools → Network, filter Fetch/XHR or WS. Check:
 
-- Signaling dùng HTTPS/WSS.
-- Origin được gửi trong WebSocket handshake.
-- Server từ chối origin ngoài allowlist.
-- Join room và participant mapping được xác minh.
-- Không có token hoặc credential trong URL/log.
+- Signaling uses HTTPS/WSS.
+- Origin is sent in the WebSocket handshake.
+- Server rejects origins outside the allowlist.
+- Room join and participant mapping are verified.
+- No tokens or credentials appear in URLs/logs.
 
-### Bước 3 — Kiểm tra ICE candidate
+### Step 3 — Check ICE candidates
 
-Trong lab, quan sát candidate qua API hoặc WebRTC internals của browser. Ghi nhận loại host, srflx, relay và xác định địa chỉ nào được lộ tới peer/signaling. So sánh cấu hình mặc định với relay-only.
+In the lab, inspect candidates via APIs or the browser's WebRTC internals. Record host, srflx, and relay types and identify which addresses leak to peers/signaling. Compare the default configuration with relay-only.
 
-### Bước 4 — Kiểm tra TURN credential
+### Step 4 — Check TURN credentials
 
-Xác minh credential có thời hạn, được cấp sau authentication và không nằm trong frontend bundle như shared secret tĩnh. Thử hết hạn credential và quan sát ICE failure/recovery.
+Confirm credentials have expiration, are issued post-authentication, and do not sit in frontend bundles as static shared secrets. Test credential expiration and observe ICE failure/recovery.
 
-### Bước 5 — Kiểm tra DataChannel
+### Step 5 — Check DataChannel
 
-Gửi message đúng schema, sai schema, vượt giới hạn kích thước và message lặp nhanh. Xác minh ứng dụng từ chối input không hợp lệ, rate limit và không render dữ liệu bằng HTML không an toàn.
+Send schema-valid messages, malformed messages, oversized payloads, and rapid bursts. Verify the app rejects invalid input, enforces rate limits, and never renders payloads with unsafe HTML.
 
-### Bước 6 — Kiểm tra authorization
+### Step 6 — Check authorization
 
-Thử tham gia room bằng user không có quyền, thay room ID và gửi action publish/subscribe ngoài quyền. Server phải từ chối dù client có thể tạo PeerConnection.
+Attempt to join a room using an unauthorized user, tamper with room IDs, and send unauthorized publish/subscribe actions. The server must reject them even if the client can instantiate a PeerConnection.
 
-### Bước 7 — Kiểm tra clickjacking và iframe policy
+### Step 7 — Check clickjacking and iframe policies
 
-Nhúng trang lab vào iframe ở origin không được phép. Xác minh CSP frame-ancestors chặn việc nhúng và Permissions Policy không delegate camera/microphone ngoài allowlist.
+Embed the lab page inside an iframe on an unauthorized origin. Verify CSP frame-ancestors blocks framing and Permissions Policy does not delegate camera/microphone outside the allowlist.
 
-### Bước 8 — Kiểm tra session revocation
+### Step 8 — Check session revocation
 
-Thu hồi session ở backend khi WebRTC đang hoạt động. Xác minh signaling socket bị đóng, quyền publish/subscribe bị thu hồi và client không thể reconnect bằng credential cũ.
+Revoke the session on the backend during an active WebRTC call. Verify the signaling socket closes, publish/subscribe permissions are revoked, and the client cannot reconnect using old credentials.
 
-## 27. Chẩn đoán lỗi và dấu hiệu tấn công
+## 27. Troubleshooting and attack indicators
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Indicator | Possible cause | Remediation |
 | --- | --- | --- |
-| Join room từ origin lạ | Origin validation thiếu hoặc allowlist quá rộng | Kiểm tra Origin tại handshake và authentication |
-| Participant ID trùng/giả | Server tin ID client gửi | Tạo participant ID phía server và bind với session |
-| ICE candidate lộ IP ngoài dự kiến | Candidate policy hoặc browser privacy behavior | Đánh giá relay-only, mDNS và logging |
-| TURN bandwidth tăng đột biến | Credential bị lộ hoặc relay abuse | Rotate credential, quota và kiểm tra allocation |
-| Renegotiation tăng bất thường | Client spam SDP/ICE event | Rate limit và giới hạn trạng thái thương lượng |
-| DataChannel memory tăng | Payload lớn hoặc producer nhanh | Giới hạn size, bufferedAmount và rate |
-| Camera vẫn chạy sau khi rời phòng | MediaStream track chưa dừng | Stop mọi track và cleanup |
-| User đã logout nhưng còn nhận media | Session revocation không truyền tới signaling/media plane | Thu hồi membership, đóng connection và unsubscribe |
-| CORS header đúng nhưng WS vẫn bị chiếm | Nhầm CORS với WebSocket Origin validation | Kiểm tra Origin và CSWSH defense |
-| SFU có thể truy cập media | Transport encryption kết thúc ở SFU | Đánh giá trust model hoặc application-level E2EE |
-| Trang bị nhúng và lừa bật capture | Clickjacking/iframe policy thiếu | CSP frame-ancestors và Permissions Policy |
+| Room join from unknown origin | Missing Origin validation or overly broad allowlist | Enforce Origin validation at handshake plus authentication |
+| Duplicate/spoofed participant ID | Server trusted client-sent ID | Mint participant IDs server-side and bind to session |
+| ICE candidates leaking unexpected IPs | Candidate policy or browser privacy behavior | Evaluate relay-only, mDNS, and logging |
+| TURN bandwidth spikes | Leaked credentials or relay abuse | Rotate credentials, enforce quotas, and audit allocations |
+| Unusual renegotiation spikes | Client spamming SDP/ICE events | Rate-limit and constrain negotiation states |
+| DataChannel memory climbing | Oversized payloads or fast producer | Cap sizes, bufferedAmount, and rate |
+| Camera stays active after leaving room | MediaStream tracks not stopped | Stop all tracks and clean up |
+| Logged-out user still receives media | Session revocation not propagated to signaling/media plane | Revoke membership, close connections, and unsubscribe |
+| CORS headers correct yet WS hijacked | Confused CORS with WebSocket Origin validation | Enforce Origin checks and CSWSH defenses |
+| SFU can access media | Transport encryption terminates at SFU | Re-evaluate trust model or add application-level E2EE |
+| Page framed and users tricked into capture | Missing clickjacking/iframe policy | CSP frame-ancestors and Permissions Policy |
 
-## 28. Checklist bảo mật WebRTC
+## 28. WebRTC security checklist
 
-- Dùng HTTPS/WSS và xác minh certificate.
-- Xác thực signaling handshake và kiểm tra Origin bằng allowlist.
-- Không coi CORS là biện pháp bảo vệ WebSocket handshake.
-- Xác minh room membership và quyền publish/subscribe ở server.
-- Ràng buộc SDP, ICE candidate và event với đúng session/participant.
-- Chống replay, renegotiation spam và signaling message quá lớn.
-- Bảo vệ SDP fingerprint qua signaling; không tin fingerprint từ nguồn không xác thực.
-- Đánh giá IP exposure, mDNS candidate và relay-only policy theo privacy requirement.
-- Dùng TURN credential ngắn hạn, quota và không vận hành open relay.
-- Chỉ xin camera/microphone/screen permission khi có hành động rõ ràng.
-- Hiển thị capture state và dừng mọi track khi kết thúc.
-- Validate DataChannel schema, type, size, rate và authorization.
-- Giới hạn peer, track, bitrate, connection count và TURN bandwidth.
-- Hiểu trust boundary của SFU/MCU; không tuyên bố E2EE nếu transport kết thúc ở server.
-- Dùng CSP frame-ancestors và Permissions Policy cho iframe.
-- Không log token, raw SDP, ICE credential hoặc media content không cần thiết.
-- Thu hồi session và đóng signaling/media connection khi user logout hoặc bị remove.
-- Kiểm thử negative cases, browser privacy behavior và failure/reconnect paths.
+- Use HTTPS/WSS and validate certificates.
+- Authenticate signaling handshakes and check Origin against an allowlist.
+- Never treat CORS as protection for WebSocket handshakes.
+- Verify room membership and publish/subscribe permissions on the server.
+- Bind SDP, ICE candidates, and events to the right session/participant.
+- Defend against replay, renegotiation spam, and oversized signaling messages.
+- Protect SDP fingerprints via signaling; distrust fingerprints from unauthenticated sources.
+- Evaluate IP exposure, mDNS candidates, and relay-only policy per privacy needs.
+- Use short-lived TURN credentials, quotas, and never run an open relay.
+- Request camera/microphone/screen permissions only on explicit actions.
+- Display capture state and stop all tracks when finished.
+- Validate DataChannel schemas, types, sizes, rates, and authorization.
+- Cap peers, tracks, bitrates, connection counts, and TURN bandwidth.
+- Understand SFU/MCU trust boundaries; never claim E2EE if transport terminates at the server.
+- Enforce CSP frame-ancestors and Permissions Policy for iframes.
+- Never log tokens, raw SDP, ICE credentials, or media content unnecessarily.
+- Revoke sessions and close signaling/media connections upon logout or removal.
+- Test negative cases, browser privacy behavior, and failure/reconnect paths.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-check questions
 
-1. Signaling plane và media/data plane khác nhau ở điểm nào?
-2. Vì sao TLS signaling không thay DTLS-SRTP và ngược lại?
-3. Vì sao SDP fingerprint cần được bảo vệ qua signaling?
-4. Room ID có phải authorization token không?
-5. CSWSH có thể xảy ra với signaling WebSocket như thế nào?
-6. ICE candidate có thể tiết lộ metadata nào?
-7. mDNS host candidate và TURN relay giúp giảm rủi ro privacy ra sao?
-8. Vì sao relay-only không tạo anonymity tuyệt đối?
-9. STUN và TURN khác nhau như thế nào?
-10. Vì sao TURN credential cần ngắn hạn và có quota?
-11. Browser permission có đảm bảo user được publish vào room không?
-12. DataChannel được mã hóa có đồng nghĩa message đáng tin không?
-13. Vì sao SFU là một trust boundary đối với media?
-14. DTLS-SRTP khác application-level E2EE ở điểm nào?
-15. Cần làm gì khi session bị thu hồi trong lúc media đang truyền?
+1. How do the signaling plane and media/data plane differ?
+2. Why doesn't signaling TLS replace DTLS-SRTP, and vice versa?
+3. Why must SDP fingerprints be protected over signaling?
+4. Is a room ID an authorization token?
+5. How can CSWSH happen against WebSocket signaling?
+6. What metadata can ICE candidates expose?
+7. How do mDNS host candidates and TURN relays mitigate privacy risks?
+8. Why doesn't relay-only provide absolute anonymity?
+9. How do STUN and TURN differ?
+10. Why do TURN credentials need short lifetimes and quotas?
+11. Does browser permission guarantee a user is authorized to publish into a room?
+12. Does an encrypted DataChannel mean incoming messages are trustworthy?
+13. Why is an SFU a trust boundary for media?
+14. How does DTLS-SRTP differ from application-level E2EE?
+15. What must happen when a session is revoked while media is streaming?
 
-**Ghi nhớ:** WebRTC an toàn khi signaling, media, data channel và quyền ứng dụng được bảo vệ như các lớp riêng. HTTPS/WSS bảo vệ signaling; DTLS-SRTP bảo vệ media transport; ICE/STUN/TURN quyết định đường đi và ảnh hưởng privacy; browser permission kiểm soát thiết bị; backend quyết định ai được tham gia và thực hiện hành động nào. Hãy xác thực Origin và session, giới hạn room/track/message, quản lý TURN credential, giảm IP/log exposure và thu hồi kết nối khi quyền thay đổi.
+**Key takeaway:** WebRTC is secure when signaling, media, data channels, and application permissions are protected as separate layers. HTTPS/WSS secures signaling; DTLS-SRTP secures media transport; ICE/STUN/TURN determine paths and affect privacy; browser permissions guard hardware; the backend decides who can join and perform actions. Validate Origin and sessions, cap rooms/tracks/messages, manage TURN credentials, minimize IP/log exposure, and tear down connections whenever permissions change.

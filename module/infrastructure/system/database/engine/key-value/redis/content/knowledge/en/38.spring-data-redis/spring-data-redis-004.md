@@ -1,11 +1,11 @@
-# ValueOperations, HashOperations và các cấu trúc dữ liệu
+# ValueOperations, HashOperations, and Data Structures
 
-## 1. Operation view là cách gọi một cấu trúc Redis
+## 1. Operation Views as Entry Points to Redis Structures
 
-Spring Data Redis cung cấp `RedisTemplate` và các operation view để thao tác theo kiểu dữ liệu. Ví dụ, `opsForValue()` phục vụ Redis String, còn `opsForHash()` phục vụ Redis Hash. Chúng giúp ánh xạ lệnh và quản lý kết nối/serialization, không biến mọi cấu trúc Redis thành cùng một mô hình object Java.
+Spring Data Redis provides `RedisTemplate` and operation views to work with specific Redis data types. For example, `opsForValue()` targets Redis Strings, while `opsForHash()` targets Redis Hashes. They map commands and manage connections and serialization, without turning every Redis structure into the same Java object model.
 
 ```text
-Mã ứng dụng
+Application code
     ↓
 RedisTemplate / StringRedisTemplate
     ├── opsForValue()  → String
@@ -18,35 +18,35 @@ RedisTemplate / StringRedisTemplate
 Redis
 ```
 
-Một operation view không tự tạo một khóa mới chỉ vì được lấy ra từ template. Khóa thường được tạo khi lệnh ghi tương ứng chạy. Một key đang chứa Hash cũng không được chuyển thành String chỉ vì gọi `opsForValue()`; lệnh có thể báo sai kiểu, hoặc một lệnh ghi đè như `SET` có thể thay hẳn dữ liệu cũ.
+Obtaining an operation view from a template does not create a key in Redis. Keys are normally created when a write command executes. Calling `opsForValue()` on a key holding a Hash also does not convert it into a String; commands may fail with a type error, or an overwriting command like `SET` may replace the old data altogether.
 
-Spring mô tả các operation view và vai trò template tại [Working with Objects through RedisTemplate](https://docs.spring.io/spring-data/redis/reference/redis/template.html).
+Spring describes operation views and the role of templates in [Working with Objects through RedisTemplate](https://docs.spring.io/spring-data/redis/reference/redis/template.html).
 
-Sau bài này, người học có thể chọn cấu trúc phù hợp, dùng ValueOperations/HashOperations đúng semantics, phối hợp TTL và serializer, nhận ra giới hạn nguyên tử và tránh các thao tác đọc toàn bộ dữ liệu ngoài ý muốn.
+After this lesson, you will be able to select suitable structures, use `ValueOperations` and `HashOperations` with accurate semantics, coordinate TTLs and serializers, recognize atomicity limits, and avoid unintended full-collection reads.
 
-## 2. Chọn cấu trúc từ phép toán cần thực hiện
+## 2. Selecting Structures by Required Operations
 
-| Nhu cầu | Cấu trúc phù hợp để đánh giá | Operation view |
-| --- | --- | --- |
-| Cache một nội dung hoàn chỉnh | String | `ValueOperations` |
-| Bộ đếm nguyên hoặc số thực theo quy tắc Redis | String | `ValueOperations` |
-| Đọc/cập nhật một vài thuộc tính của một đối tượng | Hash | `HashOperations` |
-| Danh sách có thứ tự và cho phép phần tử lặp | List | `ListOperations` |
-| Thành viên duy nhất, kiểm tra thuộc tập | Set | `SetOperations` |
-| Thành viên duy nhất đi kèm score và truy vấn thứ hạng | Sorted Set | `ZSetOperations` |
-| Nhật ký sự kiện, đọc theo ID, consumer group | Streams | `StreamOperations` |
-| Đếm số phần tử phân biệt theo xác suất | HyperLogLog | `HyperLogLogOperations` |
-| Tìm kiếm theo tọa độ địa lý | Cấu trúc GEO của Redis | `GeoOperations` |
+| Requirement | Structure to Evaluate | Operation View |
+|---|---|---|
+| Cache a complete payload | String | `ValueOperations` |
+| Integer or float counters using Redis arithmetic | String | `ValueOperations` |
+| Read/update individual attributes of an object | Hash | `HashOperations` |
+| Ordered list allowing duplicate elements | List | `ListOperations` |
+| Unique members, membership checks | Set | `SetOperations` |
+| Unique members with scores and rank queries | Sorted Set | `ZSetOperations` |
+| Event log, ID-based reads, consumer groups | Streams | `StreamOperations` |
+| Probabilistic distinct element counting | HyperLogLog | `HyperLogLogOperations` |
+| Geospatial coordinate queries | Redis GEO structure | `GeoOperations` |
 
-Ví dụ, một danh sách tag duy nhất không nên bị biến thành một String JSON chỉ để ứng dụng đọc toàn bộ rồi tự thêm/bớt. Nếu cần kiểm tra thành viên thường xuyên, Set có phép toán phù hợp hơn. Ngược lại, một response cache luôn được đọc/ghi trọn có thể đơn giản hơn khi lưu String chứa JSON.
+For instance, a collection of unique tags should not be stuffed into a JSON String just so the application reads the whole string to add or remove items. When frequent membership checks are needed, a Set provides matching operations directly. Conversely, a response cache always read and written as a whole may be simpler as a String containing JSON.
 
-Cấu trúc dữ liệu và cách serialize là hai quyết định khác nhau. Một String có JSON vẫn là String phía Redis; một Hash có field String vẫn là một tập field riêng mà server có thể thao tác trực tiếp.
+The Redis data structure and serialization format are two separate decisions. A String holding JSON is still a String on the Redis side; a Hash with String fields remains a collection of independent fields that the server can manipulate directly.
 
-## 3. Chuẩn bị template và hợp đồng dữ liệu
+## 3. Preparing Templates and Data Contracts
 
-Các ví dụ dùng Java 17 và `StringRedisTemplate` với lối gọi imperative thông thường. Giả sử ứng dụng đã cấu hình `RedisConnectionFactory` và inject template. Nếu dùng Spring Boot, sử dụng dependency/configuration do bộ phiên bản của dự án quản lý; không cần khởi tạo một client Redis mới cho từng operation.
+Examples use Java 17 and `StringRedisTemplate` with standard imperative calls. Assume the application has configured a `RedisConnectionFactory` and injected the template. In Spring Boot, use the dependencies and configuration managed by the project's version alignment; never instantiate a new Redis client per operation.
 
-Ví dụ constructor injection:
+Constructor injection example:
 
 ```java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -60,11 +60,11 @@ public final class RedisExamples {
         this.redis = redis;
     }
 
-    // Các ví dụ ở dưới có thể đặt trong những phương thức của lớp này.
+    // The examples below can be placed in methods of this class.
 }
 ```
 
-Nếu tự tạo bean trong một cấu hình không có bean tương ứng:
+When defining a bean manually in a configuration lacking one:
 
 ```java
 @Bean
@@ -73,13 +73,13 @@ StringRedisTemplate stringRedisTemplate(RedisConnectionFactory factory) {
 }
 ```
 
-Các import cho đoạn cấu hình thuộc Spring context và Spring Data Redis. Không khai báo trùng bean một cách vô ý khi framework đã cung cấp bean theo cấu hình ứng dụng.
+Imports for this configuration come from Spring context and Spring Data Redis. Avoid accidentally declaring duplicate beans when the framework already provides one under application configuration.
 
-`StringRedisTemplate` dùng biểu diễn String cho key/value và hash field/value theo serializer của nó, giúp ví dụ số và văn bản có thể kiểm tra bằng CLI. Với một `RedisTemplate` tổng quát, cần xem riêng `keySerializer`, `valueSerializer`, `hashKeySerializer`, `hashValueSerializer`; generic Java không tự chọn định dạng byte.
+`StringRedisTemplate` uses String representation for keys, values, and hash fields/values via its serializers, making text and numeric examples easy to inspect via CLI. For a general `RedisTemplate`, check `keySerializer`, `valueSerializer`, `hashKeySerializer`, and `hashValueSerializer` individually; Java generics do not select the byte format.
 
-Template đã cấu hình có thể được tái sử dụng. Không đổi serializer trên một singleton template theo từng request vì các request khác đang dùng cùng cấu hình.
+A configured template can be reused across calls. Never mutate serializers on a singleton template per request because concurrent requests share that configuration.
 
-## 4. ValueOperations: đọc và ghi một giá trị hoàn chỉnh
+## 4. ValueOperations: Reading and Writing a Complete Value
 
 ```java
 import org.springframework.data.redis.core.ValueOperations;
@@ -92,34 +92,34 @@ values.set(key, "Xin chào Redis", Duration.ofSeconds(60));
 String message = values.get(key);
 ```
 
-`set` có TTL gắn giá trị và thời hạn trong một thao tác Redis phù hợp, tránh khoảng trống giữa ghi value rồi mới đặt hạn sống. `get` ở đường gọi thông thường trả `null` nếu không có giá trị; lỗi mạng hoặc lỗi kiểu không được coi là cache miss tự động.
+`set` with a TTL stores the value and expiration in one Redis operation, avoiding a gap between writing the value and applying its expiry. In regular synchronous calls, `get` returns `null` when no value exists; network errors or type errors must not be automatically treated as cache misses.
 
-Những phương thức thường dùng:
+Commonly used methods:
 
-| API | Ý nghĩa cơ bản |
-| --- | --- |
-| `get(key)` | Đọc value |
-| `set(key, value)` | Ghi/ghi đè value, không cung cấp TTL mới |
-| `set(key, value, duration)` | Ghi value cùng TTL |
-| `setIfAbsent(key, value, duration)` | Ghi có điều kiện khóa chưa tồn tại, kèm TTL |
-| `increment(key, delta)` | Tăng một số ở phía Redis |
-| `multiGet(keys)` | Đọc nhiều key |
-| `multiSet(map)` | Ghi nhiều key, không mang TTL riêng cho từng key trong API này |
+| API | Basic Semantics |
+|---|---|
+| `get(key)` | Reads the value |
+| `set(key, value)` | Writes/overwrites the value without setting a new TTL |
+| `set(key, value, duration)` | Writes the value along with a TTL |
+| `setIfAbsent(key, value, duration)` | Writes conditionally if the key does not exist, with TTL |
+| `increment(key, delta)` | Increments a number on the Redis server |
+| `multiGet(keys)` | Reads multiple keys |
+| `multiSet(map)` | Writes multiple keys without per-key TTLs in this API |
 
-Đối chiếu overload và yêu cầu phiên bản tại [ValueOperations Javadoc](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/ValueOperations.html). Các ví dụ ở bài không sử dụng các overload mới nhất chỉ vì chúng có mặt trong Javadoc hiện hành; khi triển khai cần khớp phiên bản Spring, driver và Redis.
+Verify overloads and version requirements against the [ValueOperations Javadoc](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/ValueOperations.html). Examples here do not use the newest overloads solely because they appear in current Javadocs; always match your Spring, driver, and Redis versions.
 
-### 4.1. TTL có thể bị thay đổi khi ghi đè
+### 4.1. Overwriting May Alter or Clear TTL
 
-Một khóa đã có TTL không có nghĩa các lần ghi sau luôn giữ TTL đó. `SET` thông thường thay giá trị và có thể làm mất hạn sống hiện tại. Nếu mọi lần ghi cache phải sống 60 giây, đường ghi cần dùng overload có thời hạn theo chính sách đó.
+A key already having a TTL does not guarantee subsequent writes preserve that TTL. A plain `SET` replaces the value and can strip the existing expiration. If every cache write must live for 60 seconds, the write path must use an overload that applies the expiration per that policy.
 
-Phân biệt hai chính sách:
+Distinguish two policies:
 
-- **Thời hạn từ lần ghi cuối:** mỗi lần ghi hợp lệ cấp lại TTL.
-- **Giữ deadline ban đầu:** cập nhật nội dung không được kéo dài thời hạn.
+- **Expiration from last write:** every valid write resets the TTL.
+- **Preserve initial deadline:** content updates must not extend the lifetime.
 
-Không thay thế chính sách thứ hai bằng cách gọi lại `set(..., Duration)` mỗi lần rồi coi như tương đương. Các tùy chọn giữ TTL/đặt deadline cần được chọn theo API và phiên bản được hỗ trợ.
+Do not substitute `set(..., Duration)` on every write and treat it as equivalent to the second policy. Options to retain existing TTLs or set fixed deadlines must be selected based on supported APIs and versions.
 
-### 4.2. Ghi khi chưa có là một điều kiện nguyên tử
+### 4.2. Write-If-Absent Is an Atomic Condition
 
 ```java
 Boolean created = values.setIfAbsent(
@@ -129,17 +129,17 @@ Boolean created = values.setIfAbsent(
 );
 
 if (Boolean.TRUE.equals(created)) {
-    // Khóa được tạo trong lần gọi thông thường này.
+    // Key was created by this normal invocation.
 }
 ```
 
-Trong ngữ cảnh đồng bộ bình thường, `true` cho biết ghi thành công theo điều kiện, `false` cho biết điều kiện chưa tồn tại không thỏa. Không thay bằng `hasKey()` rồi `set()` vì một request khác có thể ghi xen giữa hai lệnh.
+In a normal synchronous call, `true` indicates the conditional write succeeded, and `false` indicates the absent condition was not met. Do not replace this with `hasKey()` followed by `set()`, because another request could write between those two commands.
 
-Đây chỉ là thao tác ghi có điều kiện. Nếu dùng làm dấu chống lặp cho một nghiệp vụ, còn phải xác định điều gì xảy ra khi nghiệp vụ thất bại sau khi dấu đã được tạo, khi hết TTL hoặc khi kết quả ghi chưa biết do timeout. Một dòng `setIfAbsent` không tự tạo giao dịch với database/API khác.
+This is only a conditional write. If used as a deduplication marker for a business operation, you must still define what happens when business logic fails after creating the marker, when the TTL expires, or when the write result is unknown due to a timeout. A single `setIfAbsent` call does not create a transaction across databases or external APIs.
 
-## 5. Bộ đếm: dùng phép toán ở server
+## 5. Counters: Perform Arithmetic on the Server
 
-Cách dễ mất cập nhật:
+An approach prone to lost updates:
 
 ```java
 String before = values.get("demo:spring:counter:views");
@@ -147,19 +147,19 @@ long next = before == null ? 1 : Long.parseLong(before) + 1;
 values.set("demo:spring:counter:views", Long.toString(next));
 ```
 
-Hai request có thể cùng đọc 10 rồi cùng ghi 11. Hãy dùng phép tăng nguyên tử:
+Two requests can read 10 simultaneously and both write 11. Use an atomic increment instead:
 
 ```java
 Long views = values.increment("demo:spring:counter:views", 1L);
 ```
 
-Value phía Redis cần là biểu diễn số hợp lệ theo lệnh; `StringRedisTemplate` phù hợp cho chuỗi số thập phân. Nếu một serializer đã ghi JSON object hoặc Java binary vào key đó, `increment` không tự biết giải mã object rồi sửa thuộc tính bên trong.
+The Redis-side value must be a valid numeric representation for the command; `StringRedisTemplate` is suitable for decimal string integers. If a serializer wrote a JSON object or Java binary payload under that key, `increment` cannot decode the object and edit an inner property.
 
-Kết quả `Long` là kiểu response của phép tăng; điều đó không mâu thuẫn với việc value lưu dưới dạng chuỗi số. Cũng cần quản lý tràn giới hạn số nguyên của Redis và miền nghiệp vụ.
+Returning `Long` reflects the command's response type; it does not conflict with storing the value as a numeric string. Also guard against Redis integer overflow and business range limits.
 
-Một phép tăng nguyên tử không tự bảo vệ mọi điều kiện. Ví dụ giảm tồn kho bằng `increment(key, -quantity)` có thể tạo số âm nếu không có kiểm tra và cập nhật trong cùng phạm vi nguyên tử. Không ghép `GET`, kiểm tra Java rồi `increment` và gọi đó là một phép “kiểm tra rồi trừ” nguyên tử.
+An atomic increment alone does not enforce arbitrary invariants. For instance, deducting inventory with `increment(key, -quantity)` can produce negative numbers unless checking and deducting occur within the same atomic boundary. Never chain `GET`, a Java check, and `increment` and call it an atomic "check-and-deduct."
 
-## 6. Đọc nhiều key và hiểu vị trí kết quả
+## 6. Reading Multiple Keys and Positional Alignment
 
 ```java
 List<String> keys = List.of(
@@ -170,13 +170,13 @@ List<String> keys = List.of(
 List<String> result = values.multiGet(keys);
 ```
 
-Ở lối gọi thông thường, kết quả tương ứng thứ tự key yêu cầu và có thể chứa phần tử `null` khi giá trị tương ứng thiếu. Không loại bỏ các phần tử null trước rồi tiếp tục ghép theo index vì sẽ làm lệch quan hệ key–value.
+In regular calls, results match the order of the requested keys and may contain `null` elements where values are missing. Do not filter out nulls before pairing by index, as that shifts the key–value correspondence.
 
-Giới hạn kích thước batch theo số key và byte response. Một `multiGet` có hàng trăm nghìn key có thể gây áp lực RAM phía server, đường truyền và heap JVM.
+Bound batch sizes by both key count and response bytes. A `multiGet` across hundreds of thousands of keys can strain server memory, network bandwidth, and JVM heap.
 
-Các key trong ví dụ dùng chung tag `{42}`. Với Cluster, nhiều API/lệnh nhiều key có ràng buộc slot; một số client có thể phân tán một số phép đọc thành nhiều lời gọi. Cần kiểm tra semantics thực tế, không tự suy một lời gọi Java luôn là một thao tác nguyên tử toàn cụm.
+The keys in this example share the `{42}` hash tag. Under Redis Cluster, many multi-key commands/APIs have slot restrictions; some clients may fan out certain multi-key reads across multiple calls. Verify actual semantics rather than assuming every Java call executes as one cluster-wide atomic command.
 
-## 7. HashOperations: field riêng, cập nhật riêng
+## 7. HashOperations: Separate Fields, Targeted Updates
 
 ```java
 import org.springframework.data.redis.core.HashOperations;
@@ -196,51 +196,51 @@ hashes.put(profileKey, "locale", "en-US");
 Long visits = hashes.increment(profileKey, "visits", 1L);
 ```
 
-Ba generic có ý nghĩa khác nhau:
+The three generic type parameters have distinct meanings:
 
 ```text
 HashOperations<H, HK, HV>
-               │   │   └── kiểu value của field
-               │   └────── kiểu tên field
-               └────────── kiểu key Redis chứa Hash
+               │   │   └── field value type
+               │   └────── field name type
+               └────────── Redis key type holding the Hash
 ```
 
-Trong ví dụ cả ba là String. Việc khai báo `HV` là một class Java khác không tự thay `hashValueSerializer` tương ứng; cần giữ kiểu API và định dạng byte đồng nhất.
+In this example all three are `String`. Declaring `HV` as another Java class does not automatically reconfigure `hashValueSerializer`; keep API types and byte formats aligned.
 
-Một Hash có thể được dùng như bản đồ field, nhưng nó không phải Java `Map` được tải sẵn trong bộ nhớ. Mỗi lời gọi thường dẫn tới một tương tác Redis hoặc một nhóm lệnh theo API.
+A Hash works like a map of fields, but it is not an in-memory Java `Map`. Each call typically triggers a Redis interaction or a corresponding command batch.
 
-### 7.1. Những thao tác Hash thường dùng
+### 7.1. Common Hash Operations
 
-| API | Ý nghĩa | Điểm cần nhớ |
-| --- | --- | --- |
-| `put(key, field, value)` | Ghi một field | Không thay toàn bộ Hash |
-| `putAll(key, map)` | Ghi/ghi đè các field có trong map | Các field cũ không được nhắc tới vẫn còn |
-| `get(key, field)` | Đọc một field | Field thiếu có thể trả null ở đường gọi thường |
-| `multiGet(key, fields)` | Đọc một nhóm field | Giữ quan hệ theo thứ tự yêu cầu |
-| `entries(key)` | Đọc toàn bộ Hash | Cẩn thận Hash lớn |
-| `hasKey(key, field)` | Kiểm tra field | Khác `redis.hasKey(key)` kiểm tra key Redis |
-| `putIfAbsent(key, field, value)` | Ghi nếu field chưa có | Điều kiện ở cấp field |
-| `increment(key, field, delta)` | Tăng số trong field | Value field phải là số hợp lệ |
-| `delete(key, fields...)` | Xóa field | Khác `redis.delete(key)` xóa toàn bộ key |
-| `size(key)` | Số field | Không phải byte hoặc số object nghiệp vụ |
+| API | Meaning | Key Notes |
+|---|---|---|
+| `put(key, field, value)` | Writes one field | Does not replace the entire Hash |
+| `putAll(key, map)` | Writes/overwrites fields present in the map | Existing unmentioned fields remain |
+| `get(key, field)` | Reads one field | Missing field returns null in normal calls |
+| `multiGet(key, fields)` | Reads a group of fields | Preserves requested order |
+| `entries(key)` | Reads the entire Hash | Beware of large Hashes |
+| `hasKey(key, field)` | Checks if a field exists | Distinct from `redis.hasKey(key)` which checks the Redis key |
+| `putIfAbsent(key, field, value)` | Writes if the field does not exist | Condition is at field level |
+| `increment(key, field, delta)` | Increments a numeric field | Field value must be a valid number |
+| `delete(key, fields...)` | Removes fields | Distinct from `redis.delete(key)` which deletes the whole key |
+| `size(key)` | Number of fields | Not byte size or business object count |
 
-Các phương thức và yêu cầu API có tại [HashOperations Javadoc](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/HashOperations.html).
+Method details and API contracts are in the [HashOperations Javadoc](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/HashOperations.html).
 
-### 7.2. `putAll` là merge, không phải thay object trọn vẹn
+### 7.2. `putAll` Is a Merge, Not a Full Object Replacement
 
-Giả sử Hash có ba field `name`, `locale`, `phone`. Gọi `putAll` với chỉ `name` và `locale` không xóa `phone`.
+Suppose a Hash contains three fields: `name`, `locale`, and `phone`. Calling `putAll` with only `name` and `locale` does not remove `phone`.
 
-Điều này phù hợp với cập nhật một phần, nhưng dễ gây field cũ còn sót khi ứng dụng nghĩ đang thay toàn bộ object. Nếu cần thay trọn, phải có quy tắc xóa field thừa hoặc một thao tác thay thế có kiểm soát. `DEL` rồi `putAll` là hai lệnh và có khoảng trống/cửa sổ lỗi; không tự coi đó là một lần thay nguyên tử.
+This fits partial updates well, yet easily leaves stale fields behind when code expects a full replacement. To replace an object completely, you need explicit rules to delete extra fields or a controlled replacement mechanism. `DEL` followed by `putAll` is two commands with an error/race window in between; do not treat it as an atomic replacement.
 
-### 7.3. Hash không tự ánh xạ mọi quan hệ object
+### 7.3. Hashes Do Not Automatically Map Arbitrary Object Graphs
 
-Một DTO có collection lồng nhau không tự biến thành nhiều Hash liên kết chỉ vì dùng `HashOperations`. Có thể lưu field lồng nhau bằng JSON, tách cấu trúc riêng hoặc dùng cơ chế mapping phù hợp; cần định nghĩa schema và vòng đời các key/field.
+A DTO with nested collections does not automatically become linked Hashes simply by using `HashOperations`. You can store nested fields as JSON, split them into separate structures, or use a dedicated mapping layer; define the schema and lifecycle of keys and fields explicitly.
 
-Không trộn một field số cần `HINCRBY` với một serializer tạo ra chuỗi JSON có dấu nháy hoặc object wrapper mà không kiểm tra byte thực tế.
+Do not mix a numeric field requiring `HINCRBY` with a serializer that emits quoted JSON strings or wrapper objects without checking the actual stored bytes.
 
-## 8. TTL cho Hash và các cấu trúc khác
+## 8. TTLs for Hashes and Other Structures
 
-Các thao tác cấp key thuộc template, không chỉ một operation view:
+Key-level operations live on the template rather than a single operation view:
 
 ```java
 import java.time.Duration;
@@ -250,24 +250,24 @@ Boolean expiryApplied = redis.expire(profileKey, Duration.ofMinutes(30));
 Long ttlSeconds = redis.getExpire(profileKey, TimeUnit.SECONDS);
 ```
 
-Thao tác này đặt TTL cho toàn bộ `profileKey`. Khi key hết hạn, cả Hash ở key đó hết hiệu lực. Field đang được cập nhật không có nghĩa TTL của cả key tự động được cấp lại theo chính sách ứng dụng.
+This sets the TTL for the entire `profileKey`. When the key expires, the whole Hash disappears. Updating an individual field does not automatically reset the key's TTL unless application logic does so per policy.
 
-Trong lối gọi thông thường, TTL có các giá trị đặc biệt như `-1` cho key không có hạn sống và `-2` cho key không tồn tại. Với key đã mất giữa hai bước, `expire` có thể không áp dụng được.
+In normal calls, `getExpire` returns special values such as `-1` for a key with no expiration and `-2` for a missing key. If the key vanished between steps, `expire` may fail to apply.
 
-Các Redis/API mới có hỗ trợ TTL cấp field cho Hash; đó là nhóm lệnh và API riêng, có yêu cầu phiên bản server, Spring Data và driver. Không khẳng định “Hash không bao giờ có TTL field”, cũng không giả định `redis.expire(key, ...)` đang đặt TTL cho từng field.
+Newer Redis versions and APIs support field-level TTLs for Hashes; those rely on distinct commands and APIs with specific server, Spring Data, and driver requirements. Never claim "Hashes can never have field TTLs," and never assume `redis.expire(key, ...)` sets per-field expirations.
 
-Hai bước sau không phải một thao tác nguyên tử:
+These two steps are not atomic:
 
 ```java
 hashes.put(profileKey, "locale", "vi-VN");
 redis.expire(profileKey, Duration.ofMinutes(30));
 ```
 
-Nếu tiến trình chết sau bước ghi, key mới có thể chưa có TTL. Nếu yêu cầu bắt buộc ghi và TTL đi cùng nhau, dùng cơ chế nguyên tử phù hợp, chẳng hạn script ngắn. Cũng xác định rõ TTL là từ lúc tạo, lúc cập nhật hay thời điểm nghiệp vụ cố định.
+If the process crashes after the write, the new key may exist without a TTL. When writing and setting a TTL must happen together, use an appropriate atomic mechanism such as a short script. Also define clearly whether TTL is measured from creation, last update, or a fixed business deadline.
 
-TTL cũng áp dụng ở cấp key cho List, Set, Sorted Set và Stream theo cách tương ứng. Không đặt TTL cả Stream quan trọng mà quên rằng nó có thể xóa luôn thông điệp chưa xử lý và trạng thái gắn với key đó.
+Key-level TTLs likewise apply to Lists, Sets, Sorted Sets, and Streams. Never put a TTL on a critical Stream without accounting for the fact that it can discard unprocessed messages and state tied to that key.
 
-## 9. ListOperations: thứ tự và phần tử lặp
+## 9. ListOperations: Ordering and Duplicate Elements
 
 ```java
 import org.springframework.data.redis.core.ListOperations;
@@ -277,24 +277,24 @@ String queueKey = "demo:spring:list:jobs";
 
 lists.rightPush(queueKey, "job-A");
 lists.rightPush(queueKey, "job-B");
-String first = lists.leftPop(queueKey); // job-A nếu chưa có client khác can thiệp.
+String first = lists.leftPop(queueKey); // job-A unless another client intervened.
 ```
 
-Đẩy bên phải và lấy bên trái tạo thứ tự FIFO trong mô hình này. Đẩy/lấy cùng một đầu tạo hành vi giống stack. List cho phép phần tử trùng nhau; mỗi lần thêm là một vị trí riêng.
+Pushing on the right and popping on the left produces FIFO order in this model. Pushing and popping on the same end produces stack-like behavior. Lists allow duplicate elements; each insertion occupies a separate position.
 
-Các lệnh range dùng chỉ số và đầu/cuối có semantics Redis:
+Range commands use Redis index and inclusive-bound semantics:
 
 ```java
 List<String> firstTen = lists.range(queueKey, 0, 9);
 ```
 
-Chỉ số kết thúc là bao gồm, nên `0..9` tối đa 10 phần tử. Không dùng `0..-1` để đọc cả một List có thể tăng vô hạn trong request thông thường.
+The end index is inclusive, so `0..9` returns at most 10 elements. Do not use `0..-1` to read an unbounded List inside normal request paths.
 
-Một thao tác pop loại phần tử khỏi List ngay. Nếu worker chết sau pop nhưng trước khi xử lý xong, List đơn giản không có cơ chế ACK/PEL để tự phục hồi công việc. Có thể cần thiết kế chuyển sang vùng processing hoặc dùng Streams với consumer group, tùy yêu cầu độ tin cậy.
+Popping removes the element from the List immediately. If a worker crashes after popping and before finishing, a plain List provides no ACK/PEL mechanism to recover the work automatically. You may need a processing-list design or Streams with consumer groups depending on reliability requirements.
 
-Nếu dùng thao tác blocking, phải tính ngân sách kết nối và timeout; không dùng một kết nối chia sẻ cho lệnh chờ dài rồi kỳ vọng mọi lệnh khác không bị ảnh hưởng. Tham khảo [ListOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/ListOperations.html).
+If using blocking operations, account for connection budgets and timeouts; never share one general connection for long-blocking reads and expect unrelated low-latency commands to remain unaffected. See [ListOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/ListOperations.html).
 
-## 10. SetOperations: thành viên duy nhất
+## 10. SetOperations: Unique Members
 
 ```java
 import org.springframework.data.redis.core.SetOperations;
@@ -307,15 +307,15 @@ Boolean containsJava = sets.isMember(tagsKey, "java");
 Long size = sets.size(tagsKey);
 ```
 
-Nếu key ban đầu chưa có, chỉ hai member khác nhau được thêm. `added` là số member mới, không phải tổng số member sau lệnh.
+If the key did not exist initially, only two distinct members are added. `added` is the count of newly inserted members, not the total size of the Set afterward.
 
-Set không có thứ tự chèn để ứng dụng dựa vào. Tính duy nhất dựa trên biểu diễn byte của member đã serialize. Hai JSON object có cùng ý nghĩa nhưng khác byte có thể trở thành hai member.
+Sets do not guarantee insertion order for applications to depend on. Uniqueness is evaluated on the serialized byte representation of each member. Two semantically identical JSON objects with different byte layouts become two separate members.
 
-Giao, hợp và hiệu phù hợp với các bài toán tập hợp, nhưng cần tính kích thước dữ liệu và ràng buộc slot khi nhiều key ở Cluster. Không tải mọi member vào JVM rồi mới xử lý nếu server đã có phép toán cần thiết.
+Intersection, union, and difference fit set-algebra problems well, provided you account for data sizes and Cluster hash-slot constraints across multiple keys. Do not load all members into the JVM to compute operations that Redis can perform directly.
 
-`members(key)` đọc toàn bộ Set. Với tập lớn, cân nhắc scan hoặc truy vấn/thiết kế khác có giới hạn. Các API có tại [SetOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/SetOperations.html).
+`members(key)` fetches the entire Set. For large sets, consider scanning or alternative bounded designs. APIs are documented in [SetOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/SetOperations.html).
 
-## 11. ZSetOperations: member đi kèm score
+## 11. ZSetOperations: Members with Scores
 
 ```java
 import org.springframework.data.redis.core.ZSetOperations;
@@ -332,21 +332,21 @@ Set<ZSetOperations.TypedTuple<String>> top =
     rankings.reverseRangeWithScores(boardKey, 0, 9);
 ```
 
-Member là duy nhất; thêm lại cùng member cập nhật score thay vì tạo một bản thứ hai. `reverseRangeWithScores` phục vụ đoạn thứ hạng theo score giảm dần; muốn tìm theo ngưỡng score dùng nhóm API range-by-score.
+Members are unique; re-adding an existing member updates its score instead of creating a duplicate entry. `reverseRangeWithScores` retrieves rank slices by descending score; to query by score bounds, use range-by-score APIs.
 
-Phân biệt:
+Distinguish:
 
-- **Rank:** vị trí trong thứ tự, thường bắt đầu từ 0 theo API Redis tương ứng.
-- **Score:** giá trị số gắn với member.
-- **Member:** định danh dữ liệu, đi qua value serializer.
+- **Rank:** positional index in the ordering, usually 0-based per corresponding Redis API.
+- **Score:** numeric value attached to the member.
+- **Member:** data identifier, processed by the value serializer.
 
-Khi score bằng nhau, thứ tự không được hiểu là thứ tự chèn; Redis có quy tắc theo byte của member. Score dùng số thực double, nên không dùng tùy tiện như một định dạng số nguyên có độ chính xác vô hạn hoặc tiền tệ yêu cầu biểu diễn chính xác.
+When scores tie, ordering is not insertion order; Redis orders tied scores lexicographically by member bytes. Scores use double-precision floating-point values, so do not casually treat them as arbitrary-precision integers or exact currency representations.
 
-Lưu timestamp làm score có thể phục vụ lịch/chỉ mục thời gian, nhưng score quá hạn không làm member tự bị xóa trong mô hình chỉ mục thông thường. Ứng dụng vẫn phải lọc/dọn theo score và hợp đồng retention. Tham khảo [ZSetOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/ZSetOperations.html).
+Using timestamps as scores works well for schedules or time indexes, yet expired scores do not cause members to self-delete in a plain index. The application must still prune by score according to its retention contract. See [ZSetOperations](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/ZSetOperations.html).
 
-## 12. Streams và các operation view chuyên biệt
+## 12. Streams and Specialized Operation Views
 
-Với một sự kiện có field riêng:
+For an event containing structured fields:
 
 ```java
 import org.springframework.data.redis.core.StreamOperations;
@@ -360,13 +360,13 @@ RecordId id = streams.add(
 );
 ```
 
-Streams thêm ID và semantics đọc sự kiện khác với Hash thông thường. Append một record không tự tạo consumer group, không tự ACK và không tự thiết lập retry/retention. Khi dùng như hàng đợi công việc, phải quản lý các phần đó theo hợp đồng xử lý thông điệp.
+Streams add entry IDs and event-reading semantics that differ from ordinary Hashes. Appending a record does not create consumer groups, acknowledge messages, or configure retries and retention. When used for work queues, those mechanisms must be managed according to the messaging contract.
 
-GEO và HyperLogLog cũng có operation view riêng cho phép toán đặc thù. HyperLogLog ước lượng số phần tử phân biệt và không thay thế Set khi cần liệt kê hoặc kiểm tra membership chính xác. Không chọn cấu trúc chỉ vì API có tên gần giống collection Java.
+GEO and HyperLogLog also expose dedicated views for specialized operations. HyperLogLog estimates distinct cardinality and cannot replace a Set when you need to enumerate members or check exact membership. Never choose a structure merely because an API resembles a Java collection name.
 
-## 13. Bound operations giảm lặp key, không tạo giao dịch
+## 13. Bound Operations Reduce Key Repetition, Not Transaction Boundaries
 
-Khi thao tác nhiều lần trên cùng key, có thể dùng bound view:
+When performing multiple operations on the same key, a bound view can help:
 
 ```java
 import org.springframework.data.redis.core.BoundHashOperations;
@@ -379,29 +379,29 @@ profile.increment("visits", 1L);
 String name = profile.get("displayName");
 ```
 
-Bound view gắn sẵn key, giúp mã rõ và tránh truyền nhầm key lặp lại. Nó không tải toàn bộ Hash vào local cache, không khóa key và không tự gom ba dòng trên thành một transaction nguyên tử.
+Bound views pre-bind the key, keeping code concise and avoiding mismatched key typos. They do not load the Hash into a local cache, do not lock the key, and do not merge those three lines into an atomic transaction.
 
-Cùng nguyên tắc đó áp dụng cho việc giữ `ValueOperations` hoặc `HashOperations` trong field của service: tái sử dụng view không có nghĩa giữ độc quyền một kết nối hoặc một snapshot của dữ liệu.
+The same holds for storing `ValueOperations` or `HashOperations` in a service field: reusing a view does not mean holding an exclusive connection or a consistent snapshot of the data.
 
-## 14. Null, rỗng và ngữ cảnh thực thi
+## 14. Nulls, Emptiness, and Execution Context
 
-Các ví dụ trên giả định gọi trực tiếp, không đang ở `MULTI` hoặc callback pipeline. Trong transaction/pipeline, nhiều phương thức không có response ngay và trả `null` ở thời điểm gọi; kết quả thực được thu ở lúc exec/đóng pipeline qua API tương ứng.
+The examples above assume direct calls outside `MULTI` or pipeline callbacks. Inside transactions or pipelines, many methods lack immediate responses and return `null` at call time; actual results are collected when executing or closing the pipeline via the corresponding API.
 
-Spring nêu rõ điều này trong [RedisOperations Javadoc](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/RedisOperations.html).
+Spring documents this in the [RedisOperations Javadoc](https://docs.spring.io/spring-data/redis/docs/current/api/org/springframework/data/redis/core/RedisOperations.html).
 
-| Giá trị nhìn thấy | Diễn giải cần kiểm tra |
-| --- | --- |
-| `get(key) == null` ở lối gọi thường | Không có value theo phép đọc đó |
-| `hashes.get(key, field) == null` ở lối gọi thường | Không có field/key tương ứng |
-| Map/Set/List rỗng | Kết quả không có phần tử theo semantics phương thức |
-| `null` trong pipeline/transaction | Có thể chưa có kết quả, không phải cache miss |
-| Exception timeout/kết nối | Không có kết quả đáng tin, không chuyển thành rỗng tự động |
+| Observed Value | Interpretation to Verify |
+|---|---|
+| `get(key) == null` in regular calls | No value found for that read |
+| `hashes.get(key, field) == null` in regular calls | Missing field or key |
+| Empty Map/Set/List | Result contains zero elements per method semantics |
+| `null` inside pipeline/transaction | Response is deferred, not necessarily a cache miss |
+| Timeout/connection exception | Result unknown/unreliable; do not convert into empty automatically |
 
-Không unbox `Boolean`/`Long` ngay ở nơi có thể chạy dưới ngữ cảnh deferred response. `Boolean.TRUE.equals(result)` tránh lỗi unboxing nhưng cũng không biến `null` thành một kết quả nghiệp vụ đã biết; muốn rẽ nhánh theo kết quả phải đọc tại thời điểm kết quả đã có.
+Do not immediately unbox `Boolean` or `Long` where deferred execution may occur. `Boolean.TRUE.equals(result)` avoids `NullPointerException` on unboxing, yet still does not turn `null` into a known business result; branch on results only after they have materialized.
 
-## 15. Ghép cập nhật và TTL bằng một script ngắn
+## 15. Combining an Update and TTL with a Short Script
 
-Giả sử yêu cầu là tăng một field thống kê rồi làm mới TTL của cả Hash. Hai lời gọi độc lập không đủ loại bỏ cửa sổ crash. Có thể dùng script với `StringRedisTemplate`:
+Suppose a requirement is to increment a statistics field and refresh the Hash's TTL. Two independent calls leave a crash window. You can use a script with `StringRedisTemplate`:
 
 ```java
 import org.springframework.data.redis.core.script.DefaultRedisScript;
@@ -433,19 +433,19 @@ String current = redis.execute(
 );
 ```
 
-Script dùng một key và các argument String để khớp serializer của `StringRedisTemplate`. Kết quả là chuỗi số đọc lại từ field; không cần chuyển một số nguyên lớn qua phép tính double của Lua để tạo kết quả đếm.
+The script passes one key and String arguments to match `StringRedisTemplate`'s serializers. Returning the field's value as a string avoids passing large integers through Lua's double-precision number representation when returning the counter.
 
-Spring xử lý serialize key/argument và dùng script cache theo cơ chế `EVALSHA`/fallback `EVAL`. Tái sử dụng một `DefaultRedisScript` thay vì tạo lại mỗi lần; xem [Spring Data Redis Scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html).
+Spring handles key/argument serialization and script caching via `EVALSHA` with `EVAL` fallback. Reuse a single `DefaultRedisScript` instance instead of recreating it each time; see [Spring Data Redis Scripting](https://docs.spring.io/spring-data/redis/reference/redis/scripting.html).
 
-Script này có chính sách cụ thể: mỗi lần tăng thành công làm mới TTL một giờ trong ví dụ. Nó không phải chính sách giữ deadline ban đầu. Nếu `HINCRBY` báo sai kiểu hoặc value không hợp lệ, không coi thao tác đã thành công.
+This script encodes a specific policy: each successful increment refreshes the TTL to one hour in the example. It is not a preserve-initial-deadline policy. If `HINCRBY` fails with a wrong-type or non-integer error, do not treat the operation as successful.
 
-Tính nguyên tử của script là không có lệnh client khác chen giữa các bước khi nó chạy. Không có bảo đảm rollback tổng quát nếu một lệnh sau đó lỗi, và không có giao dịch tự động với database hoặc API ngoài Redis. Script phải ngắn, kiểm tra đầu vào trước khi ghi và giữ giới hạn tài nguyên.
+A script's atomicity means no other client command interleaves while it runs. It provides no general rollback if a later command inside the script fails, and no automatic transaction with external databases or APIs. Keep scripts short, validate inputs before writing, and bound resource usage.
 
-## 16. Tránh đọc toàn bộ và thiết kế key quá lớn
+## 16. Avoiding Unbounded Reads and Oversized Keys
 
-Những phương thức dễ dùng nhưng cần giới hạn gồm `entries`, `members`, `range(0,-1)` và các biến thể lấy toàn bộ kết quả. Một lời gọi Java có thể tạo response rất lớn và tốn cả CPU Redis, băng thông, allocation JVM.
+Convenient methods that require caution include `entries`, `members`, `range(0,-1)`, and other full-collection variants. One Java call can trigger a huge response that stresses Redis CPU, network bandwidth, and JVM heap allocations.
 
-Với Hash lớn có thể dùng cursor:
+For large Hashes, use a cursor:
 
 ```java
 import org.springframework.data.redis.core.Cursor;
@@ -458,19 +458,19 @@ try (Cursor<Map.Entry<String, String>> cursor =
     int processed = 0;
     while (cursor.hasNext() && processed < 1000) {
         Map.Entry<String, String> field = cursor.next();
-        // Xử lý theo lô với ngân sách thời gian và bộ nhớ phù hợp.
+        // Process in batches within time and memory budgets.
         processed++;
     }
 }
 ```
 
-`count(100)` là gợi ý quét, không phải một cam kết mỗi response đúng 100 field. Cursor cần được đóng khi kết thúc hoặc khi dừng sớm. Scan khi dữ liệu đang thay đổi không tạo snapshot giao dịch; nếu tác vụ yêu cầu đúng một lần trên từng field, cần cơ chế riêng để xử lý thay đổi/trùng.
+`count(100)` is a scan hint, not a guarantee of returning exactly 100 fields per response. Cursors must be closed upon completion or early exit. Scanning while data changes does not provide a transactional snapshot; if a task requires exactly-once field processing, add explicit handling for mutations and duplicates.
 
-Đặt mọi người dùng trong một Hash toàn cục có thể tạo hot key, khó chia slot và gộp vòng đời không phù hợp. Cân nhắc ranh giới key theo đối tượng, nhóm truy cập và TTL, đồng thời đo overhead thực tế thay vì chỉ tối thiểu hóa số key.
+Putting all users into a single global Hash creates hot keys, hinders slot distribution, and couples unrelated lifecycles. Design key boundaries around entities, access patterns, and TTLs, and measure real overhead rather than blindly minimizing key count.
 
-## 17. Chẩn đoán theo kiểu dữ liệu và byte thực tế
+## 17. Diagnosing by Actual Data Type and Bytes
 
-Khi code không trả kết quả như mong đợi, bắt đầu từ đúng key trong môi trường thử nghiệm:
+When code behaves unexpectedly, start by inspecting the target keys in a test environment:
 
 ```redis
 TYPE demo:spring:value:welcome
@@ -480,46 +480,46 @@ TYPE demo:spring:hash:{42}:profile
 HGETALL demo:spring:hash:{42}:profile
 ```
 
-Với cấu trúc lớn, dùng lệnh giới hạn/scan thay vì đọc toàn bộ. Nếu dữ liệu dùng serializer nhị phân, CLI không hiển thị như văn bản không có nghĩa Redis làm hỏng byte; phải kiểm tra hợp đồng serializer.
+For large structures, use bounded or scan commands rather than dumping everything. If data uses a binary serializer, unprintable CLI output does not mean Redis corrupted bytes; check the serializer contract.
 
-| Hiện tượng | Hướng kiểm tra |
-| --- | --- |
-| `WRONGTYPE` | Cùng key bị dùng cho nhiều cấu trúc, writer cũ hoặc namespace sai |
-| Counter không tăng được | Value/field không phải số thuần hoặc đã vượt miền số |
-| Ghi lại cache rồi key không hết hạn | Đường ghi không giữ/đặt TTL theo chính sách |
-| Hash còn field cũ | `putAll` merge, không thay trọn object |
-| Đọc CLI có key nhưng template trả thiếu | Byte key, database, serializer, endpoint/replica khác |
-| Null khi pipeline | Response chưa có tại thời điểm gọi |
-| Heap tăng khi đọc dữ liệu | Dùng API lấy toàn bộ, batch quá lớn hoặc deserialize nặng |
+| Symptom | What to Investigate |
+|---|---|
+| `WRONGTYPE` | Same key used for multiple structures, legacy writer, or wrong namespace |
+| Counter fails to increment | Value/field is not a plain integer or exceeded numeric limits |
+| Cache write stops expiring | Write path failed to preserve/set TTL per policy |
+| Hash retains old fields | `putAll` merges fields instead of replacing the whole object |
+| CLI sees the key, template misses it | Key bytes, logical database, serializer, or different endpoint/replica |
+| `null` during pipeline | Response not yet available at invocation time |
+| Heap spikes during reads | Unbounded read APIs, oversized batches, or heavy deserialization |
 
-Không bắt mọi exception rồi trả collection rỗng. Làm vậy che lỗi hạ tầng, lỗi schema và lỗi chọn cấu trúc thành một kết quả “không có dữ liệu”.
+Do not catch all exceptions and return empty collections. Doing so masks infrastructure failures, schema mismatches, and structure errors as "no data."
 
-## 18. Thực hành và điều cần kiểm chứng
+## 18. Hands-On Practice and Verification
 
-Trong một môi trường Redis thử nghiệm tương thích phiên bản ứng dụng:
+In a test Redis environment compatible with your application version:
 
-1. Ghi String có TTL, đọc lại và xác nhận key hết hạn theo một vòng chờ có giới hạn.
-2. Ghi String có TTL rồi ghi lại không TTL, quan sát chính sách thực tế của đường ghi.
-3. Chạy nhiều cập nhật counter đồng thời, so sánh `get → set` với `increment`.
-4. Tạo Hash ba field rồi `putAll` hai field để xác nhận field thứ ba vẫn còn.
-5. Tăng một Hash field số và thử với field không phải số để hiểu lỗi.
-6. Thử List FIFO, Set loại trùng và Sorted Set cập nhật score của member cũ.
-7. Đổi nhầm kiểu trên một key riêng của bài thử, quan sát `WRONGTYPE` hoặc hành vi ghi đè.
-8. Đọc nhóm key/field có phần tử thiếu, kiểm tra thứ tự và null.
-9. Thử script tăng field kèm TTL; kiểm tra cả kết quả số và thời hạn.
-10. Kiểm tra cursor được đóng khi kết thúc sớm và workload không tải toàn bộ cấu trúc lớn.
+1. Write a String with a TTL, read it back, and verify expiration within a bounded wait loop.
+2. Write a String with a TTL and overwrite it without a TTL; observe the actual write policy behavior.
+3. Run concurrent counter updates comparing `get → set` against `increment`.
+4. Create a three-field Hash and call `putAll` with two fields to confirm the third field remains.
+5. Increment a numeric Hash field and test with a non-numeric field to observe the error.
+6. Exercise a FIFO List, deduplicating Set, and Sorted Set score updates on existing members.
+7. Intentionally misuse types on a dedicated test key to observe `WRONGTYPE` or overwrite behavior.
+8. Read a batch of keys/fields containing missing items; check positional ordering and nulls.
+9. Test the field-increment-with-TTL script; verify both the numeric result and TTL.
+10. Verify cursor closing on early exit and ensure workloads avoid loading entire large structures.
 
-Mock operation view có thể kiểm tra luồng gọi ở lớp nghiệp vụ, nhưng không chứng minh serialization, semantics TTL, kiểu Redis hoặc atomicity thực sự. Những phần đó cần kiểm chứng với Redis và phiên bản driver/framework tương ứng.
+Mocking operation views tests service call flow, but it does not prove serialization, TTL semantics, Redis data types, or true atomicity. Verify those against real Redis and the matching driver/framework versions.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao `opsForValue()` dùng cho Redis String dù generic value có thể là một object Java?
-2. Tại sao khai báo `HashOperations<String,String,Long>` chưa đủ bảo đảm field lưu thành số có thể `HINCRBY`?
-3. `putAll` khác thay toàn bộ một Hash như thế nào?
-4. `redis.expire(hashKey, ...)` tác động đến key hay từng field?
-5. Bound operations có làm nhiều lời gọi thành một transaction không?
-6. Vì sao `null` trong pipeline không được luôn coi là cache miss?
-7. List pop đơn giản thiếu phần nào nếu muốn xử lý công việc có phục hồi sau crash?
-8. Một script tăng đếm kèm TTL có tự tạo giao dịch với database quan hệ không?
+1. Why is `opsForValue()` used for Redis Strings even when the Java generic value is an object?
+2. Why is declaring `HashOperations<String,String,Long>` insufficient to guarantee a field is stored in a format `HINCRBY` accepts?
+3. How does `putAll` differ from replacing an entire Hash?
+4. Does `redis.expire(hashKey, ...)` apply to the key or to individual fields?
+5. Do bound operations turn multiple calls into a transaction?
+6. Why must `null` inside a pipeline not always be treated as a cache miss?
+7. What capability does simple List popping lack for crash-recoverable job processing?
+8. Does a Lua script incrementing a counter with TTL automatically form a transaction with a relational database?
 
-Các operation view phát huy giá trị khi cấu trúc Redis được chọn theo phép toán thật, serializer giữ đúng hợp đồng byte và mỗi chuỗi cập nhật có phạm vi nguyên tử rõ ràng. Khi đó API Spring giúp mã Java dễ đọc mà vẫn giữ được semantics dữ liệu, thời hạn và tài nguyên của Redis.
+Operation views deliver their full value when Redis structures match actual access operations, serializers uphold clear byte contracts, and every update sequence has an explicit atomicity scope. Under those conditions, Spring's APIs keep Java code readable while preserving Redis's data, expiration, and resource semantics.

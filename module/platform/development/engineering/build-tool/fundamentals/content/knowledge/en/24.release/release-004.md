@@ -1,16 +1,16 @@
-# Artifact nguồn, tài liệu, checksum và chữ ký đi kèm
+# Source Artifacts, Documentation, Checksums, and Accompanying Signatures
 
-Khi phát hành một thư viện hoặc ứng dụng Java, file JAR chính thường chưa phải toàn bộ những gì người dùng và hệ thống phân phối cần. Người dùng có thể cần mã nguồn để đọc hoặc debug, tài liệu API để tích hợp, checksum để phát hiện file bị thay đổi và chữ ký số để xác minh ai đã phát hành artifact.
+When releasing a Java library or application, the main JAR file is rarely everything users and distribution systems need. Users may need source code for reading or debugging, API documentation for integration, checksums to detect altered files, and digital signatures to verify who released the artifact.
 
-Một bộ phát hành tốt phải bảo đảm các file đi kèm thuộc đúng phiên bản, được tạo từ cùng revision và có thể kiểm tra độc lập. Nếu source JAR lệch phiên bản so với binary JAR, Javadoc được tạo từ mã nguồn khác hoặc checksum được tạo trước khi artifact cuối cùng hoàn tất, người nhận có thể tải đủ file nhưng vẫn không có một bộ phát hành đáng tin cậy.
+A well-formed release bundle must ensure accompanying files belong to the exact same version, are built from the same revision, and can be independently verified. If the source JAR is out of sync with the binary JAR, Javadoc is built from different source code, or checksums are generated before the final artifact is complete, recipients may download every file and still lack a trustworthy release bundle.
 
-Bài học này giải thích các loại artifact đi kèm, cách tạo chúng bằng Maven và Gradle, sự khác nhau giữa checksum và chữ ký số, cách xác minh trước khi sử dụng và quy trình đóng gói, ký, phân phối một bản phát hành Java.
+This lesson explains the types of accompanying artifacts, how to generate them with Maven and Gradle, the difference between checksums and digital signatures, how to verify before use, and the workflow for packaging, signing, and distributing a Java release.
 
-## 1. Một bản phát hành Java gồm những gì?
+## 1. What Makes Up a Java Release?
 
-Một thư viện Java thường có artifact chính và một số file hỗ trợ.
+A Java library typically consists of a main artifact and several supporting files.
 
-Ví dụ bộ phát hành cho thư viện sample-library phiên bản 1.4.0:
+Example release bundle for the library `sample-library` version `1.4.0`:
 
 ```text
 sample-library-1.4.0.jar
@@ -31,98 +31,98 @@ CHANGELOG.md
 sbom.json
 ```
 
-Không phải dự án nào cũng tạo tất cả các file trên. Loại file cần phát hành phụ thuộc vào cách phân phối, người sử dụng và chính sách của tổ chức.
+Not every project generates all of the files above. Which files need to be released depends on the distribution method, consumers, and organizational policies.
 
-| Thành phần | Mục đích |
+| Component | Purpose |
 |---|---|
-| Binary artifact | File thực thi hoặc thư viện đã biên dịch, thường là JAR/WAR |
-| Source artifact | Mã nguồn tương ứng với binary, thường là source JAR |
-| API documentation | Tài liệu API, thường là Javadoc JAR hoặc HTML |
-| POM/module metadata | Metadata để build tool resolve dependency và variant |
-| Checksum | Kiểm tra nội dung file có bị thay đổi hay hỏng khi truyền |
-| Detached signature | Xác minh artifact hoặc manifest được ký bởi khóa tương ứng |
-| License/NOTICE | Thông tin quyền sử dụng và thông báo bản quyền |
-| SBOM | Danh sách thành phần phần mềm có trong sản phẩm |
-| Provenance/build metadata | Thông tin về source, môi trường và quy trình tạo artifact |
+| Binary artifact | Compiled executable or library file, usually JAR/WAR |
+| Source artifact | Source code corresponding to the binary, usually a source JAR |
+| API documentation | API docs, usually a Javadoc JAR or HTML |
+| POM/module metadata | Metadata for build tools to resolve dependencies and variants |
+| Checksum | Verify whether file contents were altered or corrupted in transit |
+| Detached signature | Verify an artifact or manifest was signed by the corresponding key |
+| License/NOTICE | Usage rights and copyright notices |
+| SBOM | List of software components contained in the product |
+| Provenance/build metadata | Information about source, environment, and artifact build process |
 
-Artifact chính, source, tài liệu và metadata phải được gắn với cùng một version. Không nên lấy file nguồn từ nhánh mới nhất rồi ghép với binary của một tag cũ.
+The main artifact, sources, documentation, and metadata must all be tied to the same version. Do not take source files from the latest branch and pair them with a binary from an old tag.
 
-## 2. Binary artifact
+## 2. Binary Artifacts
 
-Binary artifact là sản phẩm đã được biên dịch và đóng gói. Với Java, định dạng phổ biến là JAR; ứng dụng web có thể phát hành WAR; một số dự án tạo ZIP hoặc TAR chứa ứng dụng, thư viện và script khởi chạy.
+A binary artifact is the compiled and packaged product. For Java, the common format is JAR; web applications may release a WAR; some projects produce a ZIP or TAR containing the application, libraries, and launch scripts.
 
-Ví dụ:
+Example:
 
 ```text
 sample-library-1.4.0.jar
 ```
 
-Binary JAR thường chứa:
+A binary JAR typically contains:
 
-- Các file .class.
-- Resource được đóng gói.
+- `.class` files.
+- Packaged resources.
 - Manifest.
-- Metadata cần thiết cho ứng dụng hoặc thư viện.
-- Có thể có module descriptor hoặc service provider configuration.
+- Metadata required by the application or library.
+- Possibly a module descriptor or service provider configuration.
 
-Binary là file người dùng thêm vào classpath hoặc build dependency. Người nhận cần biết artifact được biên dịch cho Java release nào, có dependency nào và dùng version nào.
+The binary is the file users add to their classpath or build dependencies. Recipients need to know which Java release the artifact was compiled for, which dependencies it has, and which version it uses.
 
-Không nên chỉnh sửa binary sau khi đã tạo checksum hoặc chữ ký. Nếu thay đổi manifest, thêm file hoặc repack JAR, checksum và chữ ký cũ không còn đại diện cho file mới.
+Do not edit the binary after checksums or signatures have been created. Modifying the manifest, adding files, or repackaging the JAR invalidates old checksums and signatures for the new file.
 
-## 3. Source artifact: mã nguồn đi kèm binary
+## 3. Source Artifacts: Source Code Accompanying the Binary
 
-Source artifact chứa mã nguồn tương ứng với bản binary được phát hành. Trong hệ sinh thái Maven, tên file thường có classifier sources:
+A source artifact contains source code corresponding to the released binary. In the Maven ecosystem, the filename typically carries the `sources` classifier:
 
 ```text
 sample-library-1.4.0-sources.jar
 ```
 
-Source JAR thường chứa các file .java và resource nguồn cần thiết để IDE hiển thị source, hỗ trợ debug hoặc người dùng đọc cách triển khai.
+A source JAR typically contains `.java` files and source resources needed for IDEs to display source, assist debugging, or let users read the implementation.
 
-### 3.1. Vì sao cần source JAR?
+### 3.1. Why Are Source JARs Needed?
 
-Source artifact hữu ích trong nhiều tình huống:
+Source artifacts are useful in many scenarios:
 
-- IDE hiển thị mã nguồn khi người dùng điều hướng vào class của dependency.
-- Debugger có thể gắn breakpoint và hiển thị dòng mã tương ứng.
-- Người tích hợp hiểu rõ cách API hoạt động.
-- Người duy trì thư viện có thể kiểm tra source được phát hành.
-- Công cụ phân tích hoặc kiểm tra license có thêm dữ liệu.
+- IDEs display source code when users navigate into a dependency's classes.
+- Debuggers can set breakpoints and display matching source lines.
+- Integrators understand how the API behaves.
+- Library maintainers can inspect the released source.
+- Analysis or license-checking tools gain additional input.
 
-Source JAR không thay thế binary JAR. Người dùng vẫn chạy binary; source JAR chủ yếu phục vụ đọc, debug và phân tích.
+A source JAR does not replace the binary JAR. Users still run the binary; the source JAR primarily serves reading, debugging, and analysis.
 
-### 3.2. Source phải khớp đúng phiên bản binary
+### 3.2. Sources Must Match the Exact Binary Version
 
-Source JAR cần được tạo từ cùng commit hoặc tag đã tạo binary. Nếu source được lấy từ branch mới hơn, dòng code và line number có thể không khớp với bytecode đang chạy.
+The source JAR must be built from the exact commit or tag that produced the binary. If sources come from a newer branch, code lines and line numbers may not match the running bytecode.
 
-Một số vấn đề có thể phát sinh:
+Several issues can arise:
 
-- Breakpoint đặt sai dòng.
-- Stack trace không tương ứng với source hiển thị.
-- API trong source khác API binary.
-- File source có thay đổi chưa được phát hành.
-- Source archive vô tình chứa test fixture hoặc file nội bộ.
+- Breakpoints land on the wrong line.
+- Stack traces do not correspond to displayed source.
+- APIs in source differ from binary APIs.
+- Source files include unreleased changes.
+- Source archive accidentally includes test fixtures or internal files.
 
-Nên build binary và source artifact trong cùng một pipeline, từ cùng checkout và cùng version.
+Build binary and source artifacts in the same pipeline, from the same checkout and the same version.
 
-### 3.3. Không đưa bí mật vào source artifact
+### 3.3. Do Not Put Secrets into Source Artifacts
 
-Source JAR thường được phân phối công khai hoặc cho nhiều người dùng hơn binary nội bộ. Trước khi phát hành, cần bảo đảm source không chứa:
+Source JARs are often distributed publicly or to a broader audience than internal binaries. Before releasing, ensure the sources do not contain:
 
-- Mật khẩu hoặc API token.
-- Private key.
-- File cấu hình riêng của máy.
-- Dump dữ liệu hoặc log.
-- Test credentials còn hiệu lực.
-- File nội bộ không được phép phân phối.
+- Passwords or API tokens.
+- Private keys.
+- Machine-specific configuration files.
+- Data dumps or logs.
+- Still-valid test credentials.
+- Internal files not authorized for distribution.
 
-Không nên nghĩ rằng chỉ binary mới cần kiểm tra bảo mật. Source JAR có thể làm lộ thông tin mà binary không chứa dưới dạng dễ đọc.
+Do not assume only binaries require security review. A source JAR can expose sensitive data in plain readable text that a binary might not contain.
 
-## 4. Tạo source JAR bằng Maven
+## 4. Generating Source JARs with Maven
 
-Maven Source Plugin có thể tạo source JAR và gắn nó vào quá trình đóng gói hoặc phát hành.
+The Maven Source Plugin can create a source JAR and attach it to the packaging or release process.
 
-Ví dụ trong pom.xml:
+Example in `pom.xml`:
 
 ```xml
 <build>
@@ -144,33 +144,33 @@ Ví dụ trong pom.xml:
 </build>
 ```
 
-Khi chạy lifecycle phù hợp, plugin tạo file source JAR và attach vào project artifact.
+When running the appropriate lifecycle, the plugin creates the source JAR and attaches it to the project artifacts.
 
-Ví dụ:
+Example:
 
 ```bash
 ./mvnw clean package
 ```
 
-Đối với quy trình publish, goal deploy sẽ triển khai các artifact đã attach cùng artifact chính theo cấu hình của dự án:
+For publishing workflows, the `deploy` goal deploys attached artifacts alongside the main artifact according to project configuration:
 
 ```bash
 ./mvnw clean deploy
 ```
 
-Tên goal, phiên bản plugin và cách triển khai cần được quản lý rõ trong dự án. Hãy kiểm tra thư mục target và log để xác nhận source JAR thực sự được tạo.
+Goal names, plugin versions, and deployment settings must be clearly managed in the project. Check the `target` directory and logs to confirm the source JAR was actually created.
 
-### 4.1. Source JAR trong dự án multi-module
+### 4.1. Source JARs in Multi-Module Projects
 
-Với Maven multi-module, mỗi module có thể tạo source JAR riêng. Module parent kiểu pom thường không có source code nên không nhất thiết có source JAR.
+In Maven multi-module builds, each module can produce its own source JAR. Parent modules of packaging `pom` typically have no source code and thus do not necessarily have a source JAR.
 
-Cần xác định module nào được phát hành và module nào chỉ dùng nội bộ. Tránh publish source JAR rỗng hoặc file source của module không có binary tương ứng.
+Determine which modules are released and which are internal only. Avoid publishing empty source JARs or source files for modules without corresponding binaries.
 
-## 5. Tạo source JAR bằng Gradle
+## 5. Generating Source JARs with Gradle
 
-Gradle Java Plugin có thể tạo source JAR bằng cấu hình withSourcesJar.
+The Gradle Java Plugin can generate a source JAR via `withSourcesJar`.
 
-Ví dụ build.gradle:
+Example `build.gradle`:
 
 ```groovy
 plugins {
@@ -186,20 +186,20 @@ java {
 }
 ```
 
-Gradle tạo task sourcesJar và gắn source artifact vào component Java. Có thể kiểm tra:
+Gradle creates the `sourcesJar` task and attaches the source artifact to the Java component. You can verify with:
 
 ```bash
 ./gradlew tasks --all
 ./gradlew sourcesJar
 ```
 
-Source JAR thường nằm trong build/libs:
+The source JAR typically resides in `build/libs`:
 
 ```text
 build/libs/sample-library-1.4.0-sources.jar
 ```
 
-Với Maven Publish Plugin, component Java có thể đưa source JAR vào publication:
+With the Maven Publish Plugin, the Java component can include the source JAR in the publication:
 
 ```groovy
 publishing {
@@ -211,64 +211,64 @@ publishing {
 }
 ```
 
-Khi publication lấy từ components.java và withSourcesJar đã được bật, source artifact được attach vào publication theo cơ chế Java component.
+When the publication draws from `components.java` and `withSourcesJar` is enabled, the source artifact is attached to the publication via the Java component mechanism.
 
-Không cần tự tạo task ZIP source nếu plugin đã cung cấp artifact chuẩn. Nếu dự án có source set riêng hoặc nhiều module, hãy xác định rõ source nào thuộc publication.
+There is no need to hand-craft a source ZIP task if the plugin already supplies the standard artifact. If the project has custom source sets or multiple modules, specify clearly which sources belong to the publication.
 
-## 6. Tài liệu API và Javadoc
+## 6. API Documentation and Javadoc
 
-Javadoc mô tả API công khai của thư viện Java. Tài liệu tốt giúp người dùng biết class, interface, method, tham số, giá trị trả về, exception và cách sử dụng.
+Javadoc describes the public API of a Java library. Good documentation tells users about classes, interfaces, methods, parameters, return values, exceptions, and usage.
 
-Một bộ tài liệu API thường bao gồm:
+An API documentation set typically includes:
 
-- Package summary.
-- Class và interface documentation.
-- Constructor và method documentation.
-- Tham số và giá trị trả về.
-- Exception có thể được ném.
-- Ví dụ sử dụng.
-- Module/package overview.
-- Link tới tài liệu liên quan.
+- Package summaries.
+- Class and interface documentation.
+- Constructor and method documentation.
+- Parameters and return values.
+- Exceptions that may be thrown.
+- Usage examples.
+- Module/package overviews.
+- Links to related documentation.
 
-Tài liệu API thường được phát hành dưới dạng Javadoc HTML và có thể đóng gói thành Javadoc JAR:
+API documentation is commonly released as Javadoc HTML and can be packaged into a Javadoc JAR:
 
 ```text
 sample-library-1.4.0-javadoc.jar
 ```
 
-### 6.1. Javadoc phải khớp API đã phát hành
+### 6.1. Javadoc Must Match the Released API
 
-Javadoc cần được tạo từ đúng source revision và cấu hình compile tương ứng binary. Nếu Javadoc thuộc commit khác, người dùng có thể đọc một method chưa tồn tại trong JAR hoặc bỏ lỡ một thay đổi API.
+Javadoc must be generated from the exact source revision and compile configuration corresponding to the binary. If Javadoc comes from a different commit, users might read about a method that does not exist in the JAR or miss an API change.
 
-Cần bảo đảm:
+Ensure:
 
-- Cùng release version.
-- Cùng source set được phát hành.
-- Cùng public API.
-- Cùng cấu hình module/package.
-- Link tới dependency documentation phù hợp.
-- Không tạo tài liệu từ file generated sai thời điểm.
+- Same release version.
+- Same released source set.
+- Same public API.
+- Same module/package configuration.
+- Links to appropriate dependency documentation.
+- Documentation is not generated from stale generated files.
 
-### 6.2. Tài liệu Javadoc khác README
+### 6.2. Javadoc Differs from README
 
-README thường giới thiệu dự án, cách cài đặt, ví dụ nhanh và hướng dẫn bắt đầu. Javadoc tập trung vào API cụ thể.
+A README typically introduces the project, installation steps, quick examples, and getting-started instructions. Javadoc focuses on specific APIs.
 
-Một bộ phát hành có thể có:
+A release bundle may include:
 
-- README: cách dùng tổng quan.
-- Javadoc: chi tiết API.
-- User guide: quy trình tích hợp và cấu hình.
-- Migration guide: thay đổi giữa các phiên bản.
-- Changelog: lịch sử thay đổi.
-- Reference documentation: kiến trúc và hành vi chi tiết.
+- README: general usage overview.
+- Javadoc: API details.
+- User guide: integration and configuration workflows.
+- Migration guide: changes between versions.
+- Changelog: change history.
+- Reference documentation: architecture and detailed behavior.
 
-Không nhất thiết tất cả tài liệu đều nằm trong Javadoc JAR. Có thể phát hành website docs hoặc file ZIP riêng, nhưng phải chỉ rõ version của tài liệu.
+Not all documentation must live inside the Javadoc JAR. Documentation websites or separate ZIP files may be released, provided the documentation version is clearly stated.
 
-## 7. Tạo Javadoc JAR bằng Maven
+## 7. Generating Javadoc JARs with Maven
 
-Maven Javadoc Plugin có thể tạo Javadoc JAR và attach vào artifact.
+The Maven Javadoc Plugin can generate a Javadoc JAR and attach it to the artifacts.
 
-Ví dụ:
+Example:
 
 ```xml
 <build>
@@ -290,23 +290,23 @@ Ví dụ:
 </build>
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw clean package
 ```
 
-Plugin tạo Javadoc JAR trong target nếu cấu hình và nguồn hợp lệ. Một số lỗi Javadoc có thể làm build thất bại, ví dụ tham chiếu sai class, link không hợp lệ hoặc tài liệu không tương thích với JDK đang dùng.
+The plugin creates the Javadoc JAR in `target` if configuration and sources are valid. Certain Javadoc errors can fail the build, such as broken class references, invalid links, or documentation incompatible with the active JDK.
 
-Không nên tắt toàn bộ kiểm tra chỉ để tạo được file. Hãy phân biệt lỗi tài liệu thật với warning của toolchain và chọn chính sách phù hợp.
+Do not disable all checks merely to produce a file. Distinguish real documentation errors from toolchain warnings and select an appropriate policy.
 
-### 7.1. Javadoc cho multi-module
+### 7.1. Javadoc for Multi-Module Projects
 
-Với nhiều module, có thể tạo tài liệu riêng cho từng module hoặc tài liệu aggregate tùy cấu trúc dự án. Tài liệu aggregate có ích khi người dùng cần một điểm vào thống nhất, nhưng phải bảo đảm chỉ đưa module API được phát hành vào tài liệu.
+With multiple modules, you can generate per-module documentation or aggregate documentation depending on project structure. Aggregate documentation is helpful when users need a unified entry point, provided only released API modules are included.
 
-## 8. Tạo Javadoc JAR bằng Gradle
+## 8. Generating Javadoc JARs with Gradle
 
-Gradle Java Plugin hỗ trợ withJavadocJar:
+The Gradle Java Plugin supports `withJavadocJar`:
 
 ```groovy
 plugins {
@@ -323,14 +323,14 @@ java {
 }
 ```
 
-Cấu hình này tạo hai task:
+This configuration creates two tasks:
 
-- sourcesJar.
-- javadocJar.
+- `sourcesJar`.
+- `javadocJar`.
 
-Javadoc JAR được gắn vào Java component và có thể đi cùng publication.
+The Javadoc JAR is attached to the Java component and can accompany the publication.
 
-Ví dụ:
+Example:
 
 ```groovy
 publishing {
@@ -342,56 +342,56 @@ publishing {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew clean javadocJar sourcesJar
 ```
 
-Hoặc chạy publish task phù hợp với repository đích.
+Or run the publish task appropriate for the target repository.
 
-Nếu Javadoc generation thất bại, hãy kiểm tra source, JDK, doclint, external links và module configuration. Không nên tự tạo một Javadoc JAR rỗng chỉ để thỏa mãn tên file.
+If Javadoc generation fails, check sources, JDK, doclint, external links, and module configuration. Do not manually craft an empty Javadoc JAR just to satisfy a filename requirement.
 
-## 9. Metadata đi kèm artifact
+## 9. Metadata Accompanying Artifacts
 
-Ngoài source và tài liệu, người dùng cần metadata để build tool resolve đúng dependency.
+Besides sources and documentation, users need metadata so build tools resolve dependencies accurately.
 
 ### 9.1. Maven POM
 
-POM mô tả:
+A POM describes:
 
-- Group ID, artifact ID và version.
+- Group ID, artifact ID, and version.
 - Packaging.
-- Dependency.
-- Scope và optional dependency.
+- Dependencies.
+- Scopes and optional dependencies.
 - Dependency management.
 - Exclusions.
-- License và SCM metadata nếu được khai báo.
-- Thông tin project và publication.
+- License and SCM metadata if declared.
+- Project and publication details.
 
-Ví dụ tọa độ Maven:
+Example Maven coordinates:
 
 ```text
 com.example:sample-library:1.4.0
 ```
 
-POM thường được phát hành cùng JAR trong Maven repository.
+The POM is normally published alongside the JAR in a Maven repository.
 
 ### 9.2. Gradle Module Metadata
 
-Gradle có thể phát hành file .module chứa thông tin variant và dependency metadata chi tiết hơn POM trong một số trường hợp.
+Gradle can publish a `.module` file containing more detailed variant and dependency metadata than a POM in several scenarios.
 
-Ví dụ:
+Example:
 
 ```text
 sample-library-1.4.0.module
 ```
 
-Metadata này giúp Gradle lựa chọn variant phù hợp theo attributes, capabilities và dependency constraints. Không nên sửa tay file module metadata sau khi Gradle tạo publication.
+This metadata helps Gradle choose matching variants based on attributes, capabilities, and dependency constraints. Do not hand-edit the module metadata file after Gradle generates the publication.
 
-### 9.3. License, NOTICE và changelog
+### 9.3. License, NOTICE, and Changelog
 
-Bộ phát hành có thể kèm:
+A release bundle may include:
 
 - LICENSE.
 - NOTICE.
@@ -400,75 +400,75 @@ Bộ phát hành có thể kèm:
 - Migration guide.
 - Third-party notices.
 
-Các file này giúp người dùng hiểu quyền sử dụng, thay đổi và những điều cần lưu ý khi nâng phiên bản.
+These files help users understand usage rights, changes, and upgrade considerations.
 
-Cần bảo đảm license và notice phản ánh đúng dependency và nội dung thực sự được phân phối. Nếu sản phẩm bundling nhiều thư viện, có thể cần tổng hợp third-party notices theo chính sách pháp lý của tổ chức.
+Ensure licenses and notices accurately reflect the dependencies and contents actually distributed. If a product bundles multiple libraries, third-party notices may need to be aggregated per the organization's legal policy.
 
-### 9.4. SBOM và provenance
+### 9.4. SBOM and Provenance
 
-SBOM (Software Bill of Materials) liệt kê thành phần phần mềm trong artifact hoặc sản phẩm. Nó hỗ trợ kiểm kê dependency và phản ứng khi có lỗ hổng.
+An SBOM (Software Bill of Materials) lists the software components inside an artifact or product. It supports dependency inventory and vulnerability response.
 
-Provenance mô tả artifact được tạo từ source nào, bởi quy trình nào và trong môi trường nào. Provenance không giống checksum hoặc chữ ký artifact, dù có thể được ký để xác minh nguồn gốc.
+Provenance describes which source, which workflow, and which environment produced the artifact. Provenance is not the same as a checksum or artifact signature, though it may be signed to verify origin.
 
-Những file này hữu ích trong chuỗi cung ứng phần mềm, đặc biệt khi phát hành cho khách hàng hoặc hệ thống có yêu cầu truy xuất.
+These files are valuable in the software supply chain, especially when releasing to customers or systems with traceability requirements.
 
-## 10. Checksum là gì?
+## 10. What Is a Checksum?
 
-Checksum là giá trị được tính từ nội dung file bằng một hàm băm. Người nhận tính lại hash trên file tải về và so sánh với giá trị do nhà phát hành cung cấp.
+A checksum is a value computed from a file's contents using a hash function. Recipients recompute the hash on the downloaded file and compare it with the value provided by the publisher.
 
-Ví dụ SHA-256:
+SHA-256 example:
 
 ```text
 sample-library-1.4.0.jar
-SHA256: 9f... (giá trị minh họa)
+SHA256: 9f... (illustrative value)
 ```
 
-Nếu chỉ một byte của file thay đổi, hash SHA-256 gần như chắc chắn thay đổi.
+If even a single byte of the file changes, the SHA-256 hash almost certainly changes.
 
-Checksum thường được dùng để phát hiện:
+Checksums are commonly used to detect:
 
-- File tải về bị lỗi.
-- File bị thay đổi khi truyền.
-- Artifact bị hỏng trong lưu trữ hoặc sao chép.
-- File tải về không trùng với file đã được công bố.
+- Corrupted downloads.
+- Files altered during transit.
+- Artifacts corrupted in storage or copying.
+- Downloaded files that do not match the published file.
 
-### 10.1. Checksum không chứng minh ai phát hành file
+### 10.1. Checksums Do Not Prove Who Released the File
 
-Checksum tự nó không xác minh danh tính nhà phát hành. Nếu kẻ tấn công thay được cả JAR lẫn file checksum trên cùng một máy chủ, người nhận có thể tính lại hash và vẫn thấy hai file khớp nhau.
+A checksum alone does not authenticate the publisher's identity. If an attacker can replace both the JAR and the checksum file on the same server, recipients can recompute the hash and still see both files match.
 
-Do đó:
+Therefore:
 
-- Checksum giúp kiểm tra tính toàn vẹn so với một giá trị tham chiếu.
-- Chữ ký số giúp xác minh giá trị hoặc artifact được ký bởi người nắm giữ private key tương ứng.
-- Người nhận vẫn phải xác minh public key hoặc danh tính ký qua một kênh đáng tin cậy.
+- Checksums verify integrity against a reference value.
+- Digital signatures verify that a value or artifact was signed by the holder of the corresponding private key.
+- Recipients must still verify the public key or signing identity through a trusted channel.
 
-Không nên coi một file .sha256 được tải cùng máy chủ với JAR là bằng chứng độc lập về nguồn gốc.
+Do not treat a `.sha256` file downloaded from the same server as the JAR as independent proof of origin.
 
-## 11. Tạo checksum bằng SHA-256
+## 11. Generating Checksums with SHA-256
 
-### 11.1. Linux và macOS
+### 11.1. Linux and macOS
 
-Tạo checksum:
+Compute checksum:
 
 ```bash
 sha256sum sample-library-1.4.0.jar
 ```
 
-Lưu ra file:
+Save to a file:
 
 ```bash
 sha256sum sample-library-1.4.0.jar > sample-library-1.4.0.jar.sha256
 ```
 
-Kiểm tra:
+Verify:
 
 ```bash
 sha256sum -c sample-library-1.4.0.jar.sha256
 ```
 
-Kết quả thành công thường hiển thị tên file cùng trạng thái OK. Nếu hash không khớp, lệnh báo FAILED.
+A successful result typically prints the filename with status `OK`. If hashes do not match, the command reports `FAILED`.
 
-Trên macOS, có thể dùng shasum:
+On macOS, `shasum` can be used:
 
 ```bash
 shasum -a 256 sample-library-1.4.0.jar
@@ -476,15 +476,15 @@ shasum -a 256 sample-library-1.4.0.jar
 
 ### 11.2. Windows PowerShell
 
-Tính hash:
+Compute hash:
 
 ```powershell
 Get-FileHash .\sample-library-1.4.0.jar -Algorithm SHA256
 ```
 
-Có thể lưu giá trị vào file văn bản theo định dạng do quy trình phát hành quy định. Khi xác minh, tính lại hash và so sánh chính xác với giá trị công bố.
+You can save the value to a text file in the format specified by the release process. When verifying, recompute the hash and compare it exactly with the published value.
 
-Ví dụ:
+Example:
 
 ```powershell
 $expected = (Get-Content .\sample-library-1.4.0.jar.sha256).Split(' ')[0]
@@ -494,187 +494,187 @@ if ($actual -ne $expected.ToLower()) {
 }
 ```
 
-Đoạn lệnh giả định file sidecar có hash ở trường đầu tiên. Nếu định dạng manifest khác, cần parse theo đúng định dạng đó.
+This snippet assumes the sidecar file puts the hash in the first field. If the manifest format differs, parse according to that format.
 
-### 11.3. Chọn thuật toán hash
+### 11.3. Choosing a Hash Algorithm
 
-SHA-256 là lựa chọn phổ biến cho checksum phát hành. Không nên dùng MD5 hoặc SHA-1 cho mục đích chống giả mạo vì chúng không còn phù hợp với yêu cầu chống va chạm hiện đại.
+SHA-256 is a common choice for release checksums. Do not use MD5 or SHA-1 for tamper detection because they no longer meet modern collision-resistance requirements.
 
-Checksum không phải mã hóa. Người dùng không cần secret để tính SHA-256; bất kỳ ai có file đều có thể tính cùng hash.
+Checksums are not encryption. Users need no secret to compute SHA-256; anyone possessing the file can compute the same hash.
 
-## 12. Checksum cho toàn bộ bộ phát hành
+## 12. Checksums for the Entire Release Bundle
 
-Nếu release có nhiều file, có thể tạo một manifest chứa checksum của tất cả artifact:
+If a release contains multiple files, you can generate a manifest listing checksums for all artifacts:
 
 ```bash
 sha256sum sample-library-1.4.0.jar sample-library-1.4.0-sources.jar sample-library-1.4.0-javadoc.jar sample-library-1.4.0.pom > SHA256SUMS
 ```
 
-Người nhận tải các file và manifest rồi chạy:
+Recipients download the files and manifest, then run:
 
 ```bash
 sha256sum -c SHA256SUMS
 ```
 
-Cách này giúp kiểm tra đồng bộ nhiều file. Tuy nhiên, nếu manifest không được ký hoặc lấy từ một nguồn tin cậy, người nhận vẫn chưa xác minh được ai tạo manifest.
+This verifies multiple files together consistently. However, if the manifest is unsigned or not fetched from a trusted source, recipients still have not verified who created the manifest.
 
-Một quy trình tốt là ký manifest checksum. Khi chữ ký manifest hợp lệ, người nhận xác minh checksum từng file theo danh sách đã được ký.
+A good practice is to sign the checksum manifest. Once the manifest's signature is valid, recipients verify each file's checksum against the signed list.
 
-Cần tạo manifest sau khi tất cả file cuối cùng đã được đóng gói. Không sửa file sau khi checksum được tính.
+Generate the manifest only after all final files have been packaged. Do not modify files after checksums have been computed.
 
-## 13. Chữ ký số và detached signature
+## 13. Digital Signatures and Detached Signatures
 
-Chữ ký số sử dụng một cặp khóa:
+Digital signatures use a key pair:
 
-- Private key: người phát hành giữ bí mật và dùng để ký.
-- Public key: người nhận dùng để xác minh chữ ký.
+- Private key: kept secret by the publisher and used for signing.
+- Public key: used by recipients to verify the signature.
 
-Với chữ ký bất đối xứng, chữ ký được tạo bằng private key và có thể được xác minh bằng public key tương ứng.
+With asymmetric signatures, the signature is created using the private key and can be verified with the corresponding public key.
 
-Detached signature là file chữ ký riêng, thường có hậu tố .asc trong quy trình OpenPGP:
+A detached signature is a separate signature file, usually carrying the `.asc` suffix in OpenPGP workflows:
 
 ```text
 sample-library-1.4.0.jar
 sample-library-1.4.0.jar.asc
 ```
 
-File .asc không chứa bản sao của JAR. Nó chứa chữ ký gắn với nội dung file được ký. Nếu nội dung JAR thay đổi, xác minh chữ ký sẽ thất bại.
+The `.asc` file does not contain a copy of the JAR. It holds the signature bound to the signed file's contents. If the JAR contents change, signature verification fails.
 
-### 13.1. Chữ ký xác minh điều gì?
+### 13.1. What Does a Signature Verify?
 
-Chữ ký hợp lệ cho biết:
+A valid signature indicates:
 
-- Nội dung được xác minh khớp với nội dung đã ký.
-- Chữ ký được tạo bởi private key tương ứng với public key dùng để xác minh.
-- File chưa bị thay đổi kể từ lúc ký, trong phạm vi thuật toán và giả định mật mã được sử dụng.
+- The verified contents match the signed contents.
+- The signature was created by the private key corresponding to the public key used for verification.
+- The file has not changed since signing, within the cryptographic assumptions and algorithms used.
 
-Chữ ký hợp lệ không tự chứng minh phần mềm an toàn, không có lỗi hoặc không chứa mã độc. Nó xác minh nguồn ký và tính toàn vẹn của dữ liệu đã ký.
+A valid signature does not by itself prove the software is safe, bug-free, or free of malware. It verifies the signing source and the integrity of the signed data.
 
-### 13.2. Xác minh public key
+### 13.2. Verifying the Public Key
 
-Người nhận cần biết public key thuộc về ai. Không nên chỉ tải key từ cùng một địa chỉ với artifact rồi tin ngay.
+Recipients must know who owns the public key. Do not simply download a key from the same location as the artifact and trust it immediately.
 
-Có thể xác minh fingerprint qua kênh độc lập như:
+Fingerprints can be verified via an independent channel such as:
 
-- Website chính thức của nhà phát hành.
-- Tài liệu release đã được xác thực.
-- Key directory hoặc hệ thống quản lý khóa của tổ chức.
-- Kênh liên lạc nội bộ được xác nhận.
-- Chính sách trust của repository hoặc nền tảng phân phối.
+- The publisher's official website.
+- Authenticated release documentation.
+- An organization's key directory or key management system.
+- Confirmed internal communication channels.
+- Trust policies of the repository or distribution platform.
 
-Nếu không xác minh danh tính key, chữ ký chỉ cho biết file được ký bởi một key nào đó, không đủ để khẳng định đúng nhà phát hành mong muốn.
+Without verifying key identity, a signature only proves the file was signed by some key, which is insufficient to confirm the intended publisher.
 
-## 14. Ký và xác minh bằng GPG/OpenPGP
+## 14. Signing and Verifying with GPG/OpenPGP
 
-GPG là công cụ thường được dùng để tạo và xác minh detached signature.
+GPG is a commonly used tool to generate and verify detached signatures.
 
-### 14.1. Tạo chữ ký
+### 14.1. Creating a Signature
 
-Với private key đã được thiết lập trong keyring:
+With the private key configured in the keyring:
 
 ```bash
 gpg --armor --detach-sign sample-library-1.4.0.jar
 ```
 
-Lệnh tạo file:
+The command produces the file:
 
 ```text
 sample-library-1.4.0.jar.asc
 ```
 
-Có thể ký manifest checksum:
+You can sign the checksum manifest:
 
 ```bash
 gpg --armor --detach-sign SHA256SUMS
 ```
 
-File tạo ra:
+Generated file:
 
 ```text
 SHA256SUMS.asc
 ```
 
-Private key cần được bảo vệ bằng passphrase và hệ thống lưu trữ phù hợp. Không commit private key vào Git, không đưa vào source JAR và không ghi key material ra log.
+Private keys must be protected with a passphrase and appropriate storage. Do not commit private keys to Git, include them in source JARs, or log key material.
 
-### 14.2. Xác minh chữ ký
+### 14.2. Verifying a Signature
 
-Sau khi có public key của nhà phát hành và đã xác minh fingerprint:
+Once you have the publisher's public key and have verified its fingerprint:
 
 ```bash
 gpg --verify sample-library-1.4.0.jar.asc sample-library-1.4.0.jar
 ```
 
-Hoặc kiểm tra manifest:
+Or verify the manifest:
 
 ```bash
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum -c SHA256SUMS
 ```
 
-Thứ tự có ý nghĩa:
+Order matters:
 
-1. Xác minh chữ ký của manifest checksum.
-2. Xác minh checksum của từng file theo manifest đã xác thực.
+1. Verify the signature on the checksum manifest.
+2. Verify each file's checksum against the authenticated manifest.
 
-Nếu chữ ký không hợp lệ hoặc checksum không khớp, không nên sử dụng artifact cho đến khi xác định nguyên nhân.
+If the signature is invalid or a checksum mismatches, do not use the artifact until the cause is identified.
 
-### 14.3. Chữ ký và key rotation
+### 14.3. Signatures and Key Rotation
 
-Khóa ký có thể hết hạn, bị thu hồi hoặc cần thay đổi khi người giữ khóa rời tổ chức. Quy trình phát hành cần có chính sách:
+Signing keys can expire, be revoked, or need replacement when a key holder leaves the organization. The release process requires policies covering:
 
-- Ai được phép giữ hoặc sử dụng private key.
-- Khóa được lưu ở đâu.
-- Cách backup và khôi phục an toàn.
-- Cách xoay vòng key.
-- Cách công bố fingerprint key mới.
-- Cách xử lý key bị mất hoặc bị lộ.
-- Cách xác minh chữ ký cũ sau khi key hết hạn hoặc bị thu hồi.
+- Who is permitted to hold or use the private key.
+- Where keys are stored.
+- Secure backup and recovery procedures.
+- How keys are rotated.
+- How new key fingerprints are announced.
+- How compromised or lost keys are handled.
+- How to verify historical signatures after a key expires or is revoked.
 
-Nếu private key bị lộ, cần thu hồi hoặc thay thế key theo quy trình, đánh giá các release đã ký trong khoảng thời gian có rủi ro và công bố thông tin cần thiết cho người dùng.
+If a private key is compromised, revoke or replace the key per procedure, evaluate releases signed during the window of exposure, and communicate necessary details to users.
 
-## 15. Chữ ký bên trong JAR bằng jarsigner
+## 15. Signing Inside JARs with `jarsigner`
 
-Java cung cấp công cụ jarsigner để ký nội dung JAR. Đây là cơ chế khác với detached OpenPGP signature.
+Java provides the `jarsigner` tool to sign JAR contents. This is a different mechanism from detached OpenPGP signatures.
 
-Ký JAR:
+Sign a JAR:
 
 ```bash
 jarsigner -keystore release-keystore.p12 -storetype PKCS12 sample-library-1.4.0.jar release-key-alias
 ```
 
-Xác minh:
+Verify:
 
 ```bash
 jarsigner -verify -verbose -certs sample-library-1.4.0.jar
 ```
 
-JAR signing ghi metadata chữ ký vào bên trong archive, thường dưới META-INF. JVM hoặc công cụ có thể xác minh chữ ký của các entry được ký.
+JAR signing writes signature metadata inside the archive, typically under `META-INF`. The JVM or tooling can verify signatures of the signed entries.
 
-### 15.1. JAR signing khác detached signature
+### 15.1. JAR Signing vs. Detached Signatures
 
-| Đặc điểm | Detached signature | JAR signing |
+| Aspect | Detached signature | JAR signing |
 |---|---|---|
-| Vị trí chữ ký | File riêng như .asc | Metadata trong JAR |
-| Phạm vi | File được ký theo quy trình | Các entry trong JAR được ký |
-| Công cụ ví dụ | GPG/OpenPGP | jarsigner |
-| Cách phân phối | Artifact và file chữ ký | JAR đã ký |
-| Trust | Xác minh public key và fingerprint | Xác minh certificate chain/trust theo chính sách |
+| Signature location | Separate file such as `.asc` | Metadata inside the JAR |
+| Scope | File signed per workflow | Signed entries inside the JAR |
+| Example tool | GPG/OpenPGP | `jarsigner` |
+| Distribution | Artifact and signature file | Signed JAR |
+| Trust | Verify public key and fingerprint | Verify certificate chain/trust per policy |
 
-JAR signing có thể phù hợp với ứng dụng hoặc hệ thống cần kiểm tra chữ ký ở cấp Java archive. Detached signature phù hợp để xác minh file phát hành hoặc checksum manifest qua hệ thống phân phối.
+JAR signing suits applications or systems that verify signatures at the Java archive level. Detached signatures suit verifying release files or checksum manifests across distribution platforms.
 
-Hai cơ chế có thể cùng được dùng nếu chính sách yêu cầu. Chữ ký trong JAR không tự thay thế checksum hoặc detached signature của bộ phát hành.
+Both mechanisms can be used together if policy demands. A signature inside a JAR does not automatically replace checksums or detached signatures of the release bundle.
 
-### 15.2. Chứng chỉ và trust
+### 15.2. Certificates and Trust
 
-Với jarsigner, người nhận cần kiểm tra certificate chain, thời hạn, trạng thái thu hồi và danh tính chủ thể ký theo chính sách trust. Thông báo rằng JAR có chữ ký không đồng nghĩa certificate được tin cậy.
+With `jarsigner`, recipients must check the certificate chain, validity period, revocation status, and signer subject identity according to trust policy. Being told a JAR is signed does not mean the certificate is trusted.
 
-Nếu chỉ dùng self-signed certificate mà người nhận không có cách xác minh fingerprint, chữ ký có thể kiểm tra tính toàn vẹn nhưng chưa xác lập danh tính đáng tin cậy.
+If only a self-signed certificate is used without a way for recipients to verify its fingerprint, the signature may check integrity without establishing trusted identity.
 
-## 16. Ký publication bằng Gradle
+## 16. Signing Publications with Gradle
 
-Gradle Signing Plugin có thể ký artifact được khai báo trong publication.
+The Gradle Signing Plugin can sign artifacts declared in a publication.
 
-Ví dụ với Maven Publish:
+Example with Maven Publish:
 
 ```groovy
 plugins {
@@ -704,30 +704,30 @@ signing {
 }
 ```
 
-Signing Plugin tạo chữ ký cho artifact của publication theo cấu hình ký. Trong môi trường thật, cần cấu hình private key an toàn và tuân theo cơ chế key management của tổ chức.
+The Signing Plugin generates signatures for publication artifacts according to signing configuration. In real environments, configure the private key securely and follow the organization's key management scheme.
 
-Không nên ghi private key hoặc passphrase trực tiếp vào build.gradle. Có thể lấy chúng từ secret store của CI hoặc cấu hình môi trường bảo mật. Cần tránh in giá trị secret ra log.
+Do not hardcode private keys or passphrases directly in `build.gradle`. Retrieve them from the CI secret store or secure environment configuration. Avoid printing secret values to logs.
 
-### 16.1. Ký publication sau khi artifact đã hoàn chỉnh
+### 16.1. Signing Publications After Artifacts Are Finalized
 
-Chữ ký phải ứng với đúng byte của artifact được publish. Nếu task khác chỉnh sửa JAR sau khi ký, chữ ký không còn hợp lệ.
+Signatures must match the exact bytes of the published artifact. If another task modifies the JAR after signing, the signature becomes invalid.
 
-Pipeline nên có thứ tự:
+The pipeline should follow this order:
 
-1. Compile và package.
-2. Tạo source JAR và Javadoc JAR.
-3. Tạo POM/module metadata.
-4. Ký các artifact publication theo cấu hình.
-5. Tạo hoặc ký checksum manifest theo quy trình.
-6. Publish toàn bộ bộ phát hành.
+1. Compile and package.
+2. Generate source JAR and Javadoc JAR.
+3. Generate POM/module metadata.
+4. Sign publication artifacts per configuration.
+5. Generate or sign the checksum manifest per workflow.
+6. Publish the entire release bundle.
 
-Thứ tự task cụ thể do Gradle task graph và plugin quản lý. Hãy xác nhận publication thực tế chứa những file nào và chữ ký được tạo cho đúng tập file cần phát hành.
+Exact task ordering is managed by Gradle's task graph and plugins. Confirm which files the publication actually contains and that signatures are created for the exact set of files being released.
 
-## 17. Ký artifact bằng Maven
+## 17. Signing Artifacts with Maven
 
-Maven GPG Plugin có thể tạo chữ ký OpenPGP cho các artifact trong quá trình build hoặc deploy.
+The Maven GPG Plugin can generate OpenPGP signatures for artifacts during build or deployment.
 
-Ví dụ cấu hình plugin:
+Example plugin configuration:
 
 ```xml
 <build>
@@ -750,74 +750,74 @@ Ví dụ cấu hình plugin:
 </build>
 ```
 
-Ví dụ trên minh họa việc gắn goal ký vào lifecycle. Cấu hình thực tế cần phù hợp với phiên bản plugin, GPG executable, keyring và cách tổ chức quản lý private key.
+The example above illustrates binding the sign goal to the lifecycle. Real configurations must match the plugin version, GPG executable, keyring, and the organization's private key management.
 
-Có thể dùng batch mode trong CI:
+Batch mode can be used in CI:
 
 ```bash
 ./mvnw --batch-mode clean verify
 ```
 
-Không nên đặt passphrase trực tiếp trong POM được commit. Dùng secret store và cấu hình an toàn cho runner.
+Do not put passphrases directly into a committed POM. Use a secret store and secure runner configuration.
 
-### 17.1. Ký các artifact đã attach
+### 17.1. Signing Attached Artifacts
 
-Nếu source JAR và Javadoc JAR được attach trước khi ký, plugin cần được cấu hình và thực thi ở giai đoạn mà các artifact đó đã tồn tại. Hãy xem log và thư mục target để xác nhận file chữ ký tương ứng được tạo.
+If source JAR and Javadoc JAR are attached prior to signing, the plugin must be configured to run at a stage where those artifacts already exist. Inspect logs and the `target` directory to verify that corresponding signature files were generated.
 
-Không nên chỉ kiểm tra chữ ký của binary JAR rồi mặc định source, Javadoc và POM đều đã được ký.
+Do not check only the binary JAR signature and assume sources, Javadoc, and POM were signed as well.
 
-## 18. Thứ tự tạo checksum và chữ ký
+## 18. Order of Checksum and Signature Generation
 
-Thứ tự xử lý quan trọng vì mọi thay đổi sau khi ký đều làm chữ ký hoặc checksum cũ mất hiệu lực.
+Processing order matters because any modification after signing invalidates prior signatures or checksums.
 
-Một chuỗi tham chiếu:
+A reference sequence:
 
 ```mermaid
 flowchart TD
-    A["Checkout đúng release tag"] --> B["Build binary"]
-    B --> C["Tạo source artifact"]
-    C --> D["Tạo Javadoc và metadata"]
-    D --> E["Kiểm tra nội dung release"]
-    E --> F["Tạo checksum manifest"]
-    F --> G["Ký artifact hoặc manifest"]
-    G --> H["Upload toàn bộ file"]
-    H --> I["Tải lại và xác minh"]
+    A["Check out exact release tag"] --> B["Build binary"]
+    B --> C["Generate source artifact"]
+    C --> D["Generate Javadoc and metadata"]
+    D --> E["Inspect release contents"]
+    E --> F["Generate checksum manifest"]
+    F --> G["Sign artifacts or manifest"]
+    G --> H["Upload all files"]
+    H --> I["Re-download and verify"]
 ```
 
-Có hai cách thường dùng:
+Two common approaches:
 
-- Tạo checksum và chữ ký riêng cho từng artifact.
-- Tạo một manifest checksum bao gồm mọi file cần bảo vệ rồi ký manifest đó.
+- Generate individual checksums and signatures for each artifact.
+- Generate one checksum manifest covering all protected files, then sign that manifest.
 
-Cách thứ hai giảm số chữ ký cần quản lý và cho phép xác minh cả bộ phát hành, nhưng phải bảo đảm manifest liệt kê đầy đủ file. Một số hệ thống phân phối yêu cầu chữ ký riêng theo từng artifact; hãy tuân theo yêu cầu của repository.
+The second approach reduces the number of signatures to manage and allows verifying the entire release bundle, provided the manifest lists all files. Some distribution platforms require per-artifact signatures; follow repository requirements.
 
-Không sửa artifact sau bước checksum/signing. Nếu cần thay đổi bất kỳ byte nào, hãy tạo lại checksum và chữ ký liên quan.
+Do not modify artifacts after the checksum/signing step. If even a single byte needs changing, regenerate the related checksums and signatures.
 
-## 19. Xác minh bộ phát hành sau khi upload
+## 19. Verifying the Release Bundle After Upload
 
-Không chỉ xác minh file trong workspace trước upload. Hãy kiểm tra lại bản tải từ nơi phân phối vì quá trình upload, proxy, mirror hoặc storage có thể gây lỗi.
+Do not verify files solely in the workspace before upload. Re-check files downloaded from the distribution location because uploads, proxies, mirrors, or storage can introduce errors.
 
-Quy trình:
+Workflow:
 
-1. Tải binary JAR.
-2. Tải source JAR và Javadoc JAR.
-3. Tải POM/module metadata.
-4. Tải checksum manifest và chữ ký.
-5. Xác minh public key/fingerprint.
-6. Xác minh chữ ký.
-7. Xác minh checksum.
-8. Mở archive và kiểm tra file cần thiết.
-9. Xác nhận version và classifier.
-10. Thử resolve dependency từ repository như một consumer thực tế.
+1. Download binary JAR.
+2. Download source JAR and Javadoc JAR.
+3. Download POM/module metadata.
+4. Download checksum manifest and signatures.
+5. Verify public key/fingerprint.
+6. Verify signatures.
+7. Verify checksums.
+8. Open archives and inspect required files.
+9. Confirm version and classifiers.
+10. Attempt to resolve dependencies from the repository like a real consumer.
 
-Ví dụ:
+Example:
 
 ```bash
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum -c SHA256SUMS
 ```
 
-Sau khi checksum đạt, kiểm tra nội dung:
+After checksums pass, inspect contents:
 
 ```bash
 jar --list --file sample-library-1.4.0.jar
@@ -825,11 +825,11 @@ jar --list --file sample-library-1.4.0-sources.jar
 jar --list --file sample-library-1.4.0-javadoc.jar
 ```
 
-Nếu người dùng tải artifact từ Maven repository, có thể tạo một project thử nghiệm nhỏ và khai báo dependency theo tọa độ để xác nhận repository metadata và classifier hoạt động đúng.
+If users download artifacts from a Maven repository, create a small test project declaring dependencies by coordinates to confirm repository metadata and classifiers work properly.
 
-## 20. Cấu trúc một thư mục release hoàn chỉnh
+## 20. Structure of a Complete Release Directory
 
-Một thư mục release có thể được tổ chức như sau:
+A release directory can be organized as follows:
 
 ```text
 release/
@@ -851,119 +851,118 @@ release/
 └── provenance.json
 ```
 
-Tên và số lượng file tùy hệ thống phân phối. Nếu repository tự sinh metadata hoặc checksum, cần tránh upload file trùng lặp hoặc định dạng không tương thích.
+File names and counts depend on the distribution system. If the repository generates metadata or checksums automatically, avoid uploading duplicate files or incompatible formats.
 
-Với Maven repository, artifact chính, classifier và POM cần tuân thủ layout tọa độ. Không nên đổi tên tùy tiện sau khi deploy vì build tool dùng groupId, artifactId, version và classifier để resolve.
+For Maven repositories, the main artifact, classifiers, and POM must follow the coordinate layout. Do not rename them arbitrarily after deployment because build tools rely on `groupId`, `artifactId`, `version`, and `classifier` to resolve them.
 
-## 21. Quyền quản lý khóa ký
+## 21. Signing Key Management Governance
 
-Private key là tài sản nhạy cảm. Nếu private key bị lộ, kẻ khác có thể tạo chữ ký trông như đến từ nhà phát hành.
+Private keys are sensitive assets. If a private key is exposed, someone else can create signatures appearing to come from the publisher.
 
-Một chính sách quản lý khóa nên xác định:
+A key management policy should specify:
 
-- Ai được phép ký release.
-- Key nằm trong hardware security module, signing service hoặc secret store nào.
-- Có yêu cầu phê duyệt release trước khi ký không.
-- Cách backup và phục hồi.
-- Cách rotate hoặc revoke key.
-- Cách công bố public key và fingerprint.
-- Cách kiểm tra key expiration.
-- Cách audit hoạt động ký.
+- Who is authorized to sign releases.
+- Which hardware security module, signing service, or secret store holds the key.
+- Whether release approval is required prior to signing.
+- Backup and recovery procedures.
+- How keys are rotated or revoked.
+- How public keys and fingerprints are published.
+- How key expiration is monitored.
+- How signing operations are audited.
 
-Trong CI, ưu tiên cơ chế ký được quản lý tập trung thay vì đưa private key dạng file vào repository. Nếu cần dùng file key tạm, hãy tạo trong vùng bảo vệ của job, giới hạn quyền truy cập và xóa theo quy trình sau khi ký.
+In CI, prefer centrally managed signing mechanisms over placing private key files in repositories. If a temporary key file is needed, create it in a protected job area, restrict permissions, and delete it per procedure right after signing.
 
-Không nên chia sẻ private key qua email, chat hoặc file artifact.
+Do not share private keys via email, chat, or artifact files.
 
-## 22. Chữ ký không thay thế provenance và SBOM
+## 22. Signatures Do Not Replace Provenance and SBOM
 
-Các cơ chế này trả lời những câu hỏi khác nhau:
+These mechanisms answer different questions:
 
-| Cơ chế | Câu hỏi |
+| Mechanism | Question |
 |---|---|
-| Checksum | File có khớp với nội dung tham chiếu không? |
-| Chữ ký | Nội dung được ký bởi khóa nào và có bị thay đổi không? |
-| Provenance | Artifact được tạo từ source, workflow và môi trường nào? |
-| SBOM | Artifact chứa những thành phần phần mềm nào? |
-| Test report | Những kiểm tra nào đã chạy và kết quả ra sao? |
+| Checksum | Does the file match the reference content? |
+| Signature | Which key signed the content, and has it been modified? |
+| Provenance | From which source, workflow, and environment was the artifact built? |
+| SBOM | Which software components are inside the artifact? |
+| Test report | Which checks ran, and what were the results? |
 
-Một artifact được ký hợp lệ vẫn có thể chứa dependency dễ tổn thương. SBOM có thể giúp kiểm kê dependency nhưng không chứng minh artifact được build từ source nào. Provenance có thể liên kết artifact với workflow, nhưng cần xác minh chữ ký hoặc trust policy để tin vào provenance.
+A validly signed artifact can still contain vulnerable dependencies. An SBOM helps inventory dependencies, yet does not prove which source built the artifact. Provenance can link an artifact to a workflow, yet signatures or trust policies must be verified to trust the provenance.
 
-Một quy trình phát hành trưởng thành thường kết hợp các cơ chế phù hợp thay vì dùng một file để thay thế tất cả.
+A mature release process combines the appropriate mechanisms rather than using one file to substitute for all others.
 
-## 23. Các lỗi thường gặp
+## 23. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Repository chỉ có binary JAR | Chưa bật tạo source JAR | Cấu hình Maven Source Plugin hoặc Gradle withSourcesJar |
-| Thiếu Javadoc JAR | Chưa attach Javadoc hoặc task tạo tài liệu thất bại | Cấu hình Javadoc Plugin/withJavadocJar và kiểm tra task |
-| Source hiển thị không khớp khi debug | Source JAR đến từ revision khác | Tạo binary và source từ cùng commit/tag |
-| Checksum không khớp | File bị thay đổi, hỏng hoặc checksum cũ | Tải lại từ nguồn tin cậy và kiểm tra manifest |
-| Checksum đúng nhưng không rõ ai phát hành | Chỉ có hash, không có chữ ký hoặc nguồn tham chiếu tin cậy | Xác minh chữ ký và fingerprint nhà phát hành |
-| GPG báo BAD signature | Artifact thay đổi hoặc chữ ký không ứng với file | Kiểm tra đúng cặp file và tải lại bộ phát hành |
-| GPG báo public key không có | Chưa import public key của người ký | Lấy key từ nguồn tin cậy và xác minh fingerprint |
-| Chữ ký hợp lệ nhưng key không được tin cậy | Chưa xác minh danh tính key | Kiểm tra fingerprint và trust policy |
-| JAR signing báo certificate không tin cậy | Certificate chain hoặc trust store chưa được thiết lập | Xác minh certificate theo chính sách tổ chức |
-| File thay đổi sau khi ký | Có bước repack hoặc chỉnh metadata sau signing | Hoàn tất artifact trước, sau đó tạo lại chữ ký |
-| Source JAR chứa secret | Resource hoặc file local bị đóng gói | Loại file nhạy cảm và tạo lại source archive |
-| Javadoc JAR thuộc version khác | Build hoặc upload nhầm output cũ | Clean, build cùng revision và kiểm tra tên/version |
-| Manifest checksum thiếu file | Chỉ liệt kê một phần bộ phát hành | Tạo manifest từ danh sách artifact cuối cùng |
-| Release có POM nhưng thiếu classifier | Publication không attach source/Javadoc đúng cách | Kiểm tra publication component và artifact attachments |
+| Repository has only binary JAR | Source JAR generation not enabled | Configure Maven Source Plugin or Gradle `withSourcesJar` |
+| Missing Javadoc JAR | Javadoc not attached or doc generation task failed | Configure Javadoc Plugin/`withJavadocJar` and check task |
+| Displayed source mismatches during debugging | Source JAR came from a different revision | Build binary and sources from the same commit/tag |
+| Checksum mismatch | File altered, corrupted, or stale checksum | Re-download from trusted source and inspect manifest |
+| Checksum valid but publisher unknown | Only hash present, no signature or trusted reference | Verify publisher signature and fingerprint |
+| GPG reports BAD signature | Artifact changed or signature does not match file | Check file pairs and re-download the release bundle |
+| GPG reports missing public key | Signer's public key not imported | Fetch key from a trusted source and verify fingerprint |
+| Valid signature but untrusted key | Key identity not yet verified | Check fingerprint and trust policy |
+| JAR signing reports untrusted certificate | Certificate chain or trust store not configured | Verify certificate according to organizational policy |
+| File changed after signing | Repackaging or metadata edit happened after signing | Finalize artifacts first, then regenerate signatures |
+| Source JAR contains secrets | Local files or resources got packaged | Exclude sensitive files and rebuild source archive |
+| Javadoc JAR belongs to another version | Built or uploaded stale output by mistake | Clean, build from same revision, and verify name/version |
+| Checksum manifest missing files | Only listed part of the release bundle | Generate manifest from final artifact list |
+| Release has POM but missing classifiers | Publication failed to attach sources/Javadoc properly | Inspect publication component and artifact attachments |
 
-## 24. Quy trình phát hành đề xuất
+## 24. Recommended Release Workflow
 
-Một quy trình có thể áp dụng cho thư viện Java:
+A workflow suitable for a Java library:
 
-1. Checkout đúng release tag hoặc commit đã được phê duyệt.
-2. Xác nhận version trong build configuration.
-3. Chuẩn bị JDK và Maven/Gradle Wrapper đúng phiên bản.
-4. Compile, test và chạy các kiểm tra bắt buộc.
-5. Tạo binary JAR/WAR.
-6. Tạo source JAR từ cùng revision.
-7. Tạo Javadoc JAR và tài liệu hướng dẫn.
-8. Tạo POM hoặc Gradle module metadata.
-9. Đính kèm license, notice, changelog và SBOM nếu cần.
-10. Kiểm tra nội dung archive, classifier và version.
-11. Tạo checksum cho artifact cuối cùng.
-12. Ký artifact hoặc checksum manifest bằng khóa phát hành.
-13. Upload toàn bộ bộ phát hành vào repository/registry.
-14. Tải lại từ nơi phân phối và xác minh chữ ký, checksum.
-15. Ghi nhận metadata, provenance và kết quả phát hành.
+1. Check out the exact release tag or approved commit.
+2. Confirm version in build configuration.
+3. Set up the correct JDK and Maven/Gradle Wrapper versions.
+4. Compile, test, and run required checks.
+5. Build binary JAR/WAR.
+6. Build source JAR from the same revision.
+7. Build Javadoc JAR and user documentation.
+8. Generate POM or Gradle module metadata.
+9. Attach license, notice, changelog, and SBOM if needed.
+10. Inspect archive contents, classifiers, and version.
+11. Generate checksums for final artifacts.
+12. Sign artifacts or the checksum manifest with the release key.
+13. Upload the complete release bundle to the repository/registry.
+14. Re-download from the distribution site and verify signatures and checksums.
+15. Record metadata, provenance, and release results.
 
-Nếu bất kỳ artifact nào thay đổi sau khi ký, cần tạo lại checksum và chữ ký liên quan. Nếu source hoặc tài liệu không được tạo thành công, không nên âm thầm thay bằng file của release trước.
+If any artifact changes after signing, regenerate the associated checksums and signatures. If sources or documentation fail to build, do not silently substitute files from a prior release.
 
-## 25. Ghi nhớ
+## 25. Key Takeaways
 
-- Một bộ phát hành Java có thể gồm binary, source, Javadoc, POM/module metadata, checksum, chữ ký và tài liệu hỗ trợ.
-- Source JAR giúp đọc mã nguồn và debug; nó phải khớp đúng commit và version của binary.
-- Javadoc JAR mô tả API; README, user guide, migration guide và changelog có mục đích riêng.
-- Maven Source Plugin và Javadoc Plugin có thể attach source/Javadoc artifacts.
-- Gradle Java Plugin hỗ trợ withSourcesJar và withJavadocJar.
-- Checksum SHA-256 phát hiện nội dung file không khớp, nhưng không tự xác minh danh tính người phát hành.
-- Chữ ký số xác minh nội dung đã ký và khóa ký; người nhận cần xác minh public key/fingerprint.
-- Detached OpenPGP signature khác chữ ký bên trong JAR được tạo bằng jarsigner.
-- Không để private key trong Git, source JAR, log hoặc artifact.
-- Tạo checksum và chữ ký sau khi artifact đã hoàn chỉnh; không sửa file sau signing.
-- Ký manifest checksum có thể bảo vệ danh sách nhiều artifact trong một bộ phát hành.
-- Xác minh lại file sau khi tải từ repository, không chỉ kiểm tra trong workspace.
-- Provenance, SBOM, checksum, signature và test report cung cấp những loại bằng chứng khác nhau.
+- A Java release bundle can include binary, source, Javadoc, POM/module metadata, checksums, signatures, and supporting docs.
+- Source JARs help with reading code and debugging; they must match the exact commit and version of the binary.
+- Javadoc JARs describe APIs; READMEs, user guides, migration guides, and changelogs serve separate purposes.
+- Maven Source Plugin and Javadoc Plugin can attach source/Javadoc artifacts.
+- Gradle Java Plugin supports `withSourcesJar` and `withJavadocJar`.
+- SHA-256 checksums detect mismatched file contents, but do not by themselves authenticate publisher identity.
+- Digital signatures verify signed contents and the signing key; recipients must verify public keys/fingerprints.
+- Detached OpenPGP signatures differ from signatures embedded inside JARs created by `jarsigner`.
+- Never put private keys into Git, source JARs, logs, or artifacts.
+- Generate checksums and signatures after artifacts are finalized; do not edit files post-signing.
+- Signing a checksum manifest can protect a list of multiple artifacts in a single release bundle.
+- Re-verify files after downloading from the repository, not solely inside the workspace.
+- Provenance, SBOM, checksums, signatures, and test reports provide distinct kinds of evidence.
 
-## 26. Tự kiểm tra
+## 26. Self-Check
 
-1. Một thư viện Java thường phát hành những artifact đi kèm nào ngoài binary JAR?
-2. Source JAR khác binary JAR ở mục đích nào?
-3. Vì sao source JAR phải được tạo từ cùng commit với binary?
-4. Maven Source Plugin và Gradle withSourcesJar dùng để làm gì?
-5. Javadoc JAR khác README và migration guide như thế nào?
-6. Checksum SHA-256 giúp phát hiện điều gì?
-7. Vì sao checksum tải từ cùng máy chủ không tự chứng minh nguồn phát hành?
-8. Detached signature là gì?
-9. GPG xác minh file chữ ký .asc như thế nào?
-10. JAR signing bằng jarsigner khác detached OpenPGP signature ở điểm nào?
-11. Vì sao cần xác minh fingerprint của public key?
-12. Vì sao không được chỉnh sửa artifact sau khi tạo checksum và chữ ký?
-13. Có thể bảo vệ toàn bộ bộ phát hành bằng cách ký SHA256SUMS như thế nào?
-14. SBOM và provenance khác checksum/chữ ký ở mục đích nào?
-15. Những file nào nên được kiểm tra lại sau khi upload release?
+1. Which accompanying artifacts besides the binary JAR does a Java library commonly release?
+2. How does a source JAR differ in purpose from a binary JAR?
+3. Why must a source JAR be generated from the same commit as the binary?
+4. What are Maven Source Plugin and Gradle `withSourcesJar` used for?
+5. How does a Javadoc JAR differ from a README and a migration guide?
+6. What does an SHA-256 checksum help detect?
+7. Why does a checksum downloaded from the same server not independently prove origin?
+8. What is a detached signature?
+9. How does GPG verify an `.asc` signature file?
+10. How does JAR signing with `jarsigner` differ from a detached OpenPGP signature?
+11. Why must a public key's fingerprint be verified?
+12. Why must an artifact never be modified after generating checksums and signatures?
+13. How can an entire release bundle be protected by signing `SHA256SUMS`?
+14. How do SBOM and provenance differ in purpose from checksums/signatures?
+15. Which files should be re-verified after uploading a release?
 
-Khi có thể tạo source và tài liệu đúng revision, tạo checksum cho artifact cuối cùng, ký bằng khóa được bảo vệ và xác minh bộ phát hành sau khi tải xuống, bạn đã nắm được cách chuẩn bị các thành phần hỗ trợ cho một bản phát hành Java đáng tin cậy.
-
+Once you can generate sources and documentation from the right revision, compute checksums for finalized artifacts, sign with protected keys, and verify the bundle after downloading, you have mastered preparing supporting components for a trustworthy Java release.

@@ -1,89 +1,89 @@
-# Kiểm thử số lần tạo, danh tính và vòng đời của đối tượng trả về
+# Testing Creation Count, Identity, and Lifecycle of Returned Objects
 
-Trong chương **Factory và Provider** của module **Dependency Injection (DI)**, việc gọi `factory.open()` hoặc `provider.get()` chưa đủ để kết luận có bao nhiêu đối tượng được tạo, những lần gọi nào dùng chung một instance, và ai phải đóng tài nguyên khi không còn sử dụng.
+In the **Factory and Provider** chapter of the **Dependency Injection (DI)** module, calling `factory.open()` or `provider.get()` is not enough to conclude how many objects were created, which calls share the same instance, and who must close resources when they are no longer used.
 
-Hai đoạn mã trông tương tự có thể tạo ra đồ thị đối tượng khác hẳn nhau:
+Two similar-looking code snippets can build completely different object graphs:
 
 ```java
-// Mỗi lần open() được kỳ vọng tạo một phiên độc lập:
+// Each open() is expected to create an independent session:
 ReportSession first = factory.open();
 ReportSession second = factory.open();
 
-// Mỗi lần get() trong cùng scope được kỳ vọng trả một đối tượng dùng chung:
+// Each get() within the same scope is expected to return a shared object:
 ReportWriter a = provider.get();
 ReportWriter b = provider.get();
 ```
 
-Nếu hợp đồng là “mỗi lần tạo mới”, ta cần kiểm chứng `first != second`. Nếu hợp đồng là “dùng chung trong một scope”, ta cần kiểm chứng `a == b`. Khi các phiên nắm giữ file, kết nối hoặc buffer, còn phải xác minh **đóng đúng lần, đúng thời điểm và đúng nơi sở hữu**.
+If the contract is "new every time", we must verify `first != second`. If the contract is "shared within a scope", we must verify `a == b`. When sessions hold files, connections, or buffers, we must also verify **closing the exact number of times, at the right time, and by the right owner**.
 
-Bài học này hướng dẫn cách viết phép thử **Java thuần**, không cần JUnit, mock framework hay DI container. Những kiến thức này giúp kiểm soát **constructor injection**, **composition root**, **scope** và **lifecycle**, trước khi giao việc lắp ghép cho container.
+This lesson explains how to write **plain Java** checks, without needing JUnit, mocking frameworks, or a DI container. These skills help control **constructor injection**, the **composition root**, **scope**, and **lifecycle**, before handing wiring over to a container.
 
-## 1. Ba thuộc tính cần kiểm thử là ba câu hỏi khác nhau
+## 1. Three Properties to Test Are Three Separate Questions
 
-| Thuộc tính | Câu hỏi | Phép đo chính |
+| Property | Question | Primary measurement |
 | --- | --- | --- |
-| **Số lần tạo** (*creation count*) | Thực sự đã có bao nhiêu instance mới được tạo? | Bộ đếm ở factory hoặc constructor tạo đối tượng |
-| **Danh tính** (*identity*) | Hai lần nhận dependency có trỏ tới cùng một instance không? | So sánh tham chiếu bằng `==` và `!=` |
-| **Vòng đời** (*lifecycle*) | Đối tượng được tạo, sử dụng và đóng ở thời điểm nào; do ai đóng? | Ghi nhận sự kiện `create`, `use`, `close` và kiểm tra thứ tự |
+| **Creation count** | How many new instances were actually constructed? | Counter at the factory or object constructor |
+| **Identity** | Do two dependency retrievals point to the exact same instance? | Reference comparison using `==` and `!=` |
+| **Lifecycle** | When is the object created, used, and closed; who closes it? | Recording `create`, `use`, `close` events and checking order |
 
-Ba thuộc tính cần được xem độc lập. Một factory có thể được **gọi hai lần** mà chỉ tạo **một instance** nếu nó có cache. Hai object khác nhau có thể chứa **giá trị giống hệt nhau**. Một đối tượng vẫn được tham chiếu sau khi `close()` nhưng tài nguyên bên trong đã hết hiệu lực.
+These three properties must be examined independently. A factory can be **called twice** while creating **only one instance** if it caches. Two distinct objects can hold **identical values**. An object may still be referenced after `close()` even though its internal resource has expired.
 
-### 1.1. Phân biệt số lần gọi với số lần tạo
+### 1.1. Distinguishing Call Count from Creation Count
 
-Xét:
+Consider:
 
 ```java
 ReportWriter first = provider.get();
 ReportWriter second = provider.get();
 ```
 
-Có **hai lần gọi `get()`**. Nhưng có thể:
+There are **two `get()` calls**. Yet it could:
 
-- Hai lần tạo ra hai instance khác nhau;
-- Lần đầu tạo một instance, lần sau trả lại instance đã cache;
-- Cả hai lần trả về một instance đã được tạo từ trước;
-- Chỉ trả về một proxy và tạo đối tượng đích khi gọi một phương thức sau đó.
+- Create two distinct instances on the two calls;
+- Create one instance on the first call and return the cached instance on the next;
+- Return a pre-created instance on both calls;
+- Return only a proxy and construct the target object later when a method is invoked.
 
-Vì vậy, bộ đếm chỉ đặt tại `get()` không chứng minh số instance đã được tạo. Khi kiểm thử, nên ghi nhận **sự kiện tạo tại nơi thực sự gọi constructor hoặc xây dựng resource**, đồng thời ghi riêng số lần gọi phương thức cung cấp.
+Therefore, placing a counter only inside `get()` does not prove how many instances were constructed. When testing, record **creation events at the exact place where the constructor is invoked or the resource is built**, while separately tracking how often the provisioning method is called.
 
-### 1.2. Danh tính không phải bằng nhau theo giá trị
+### 1.2. Identity Is Not Value Equality
 
-Trong Java:
+In Java:
 
 ```java
 String first = new String("A");
 String second = new String("A");
 
-System.out.println(first.equals(second)); // true: nội dung bằng nhau
-System.out.println(first == second);      // false: khác instance
+System.out.println(first.equals(second)); // true: equal content
+System.out.println(first == second);      // false: different instances
 ```
 
-Với các dependency dạng service, session hoặc client, câu hỏi “có chia sẻ cùng đối tượng không?” cần so sánh bằng **`==`**. `equals()` có thể được override theo dữ liệu và không biểu diễn cùng một tham chiếu. `System.identityHashCode` cũng không phải một ID duy nhất tuyệt đối: hai object khác nhau có thể có cùng hash code. Không dùng hash code làm bằng chứng duy nhất cho việc dùng chung.
+For dependencies like services, sessions, or clients, the question "do they share the same object?" requires comparing with **`==`**. `equals()` can be overridden by value and does not represent reference identity. `System.identityHashCode` is also not a strictly unique ID: two distinct objects can share the same hash code. Do not use hash codes as sole proof of sharing.
 
-### 1.3. Trách nhiệm đóng tài nguyên không chuyển theo tham chiếu
+### 1.3. Closing Responsibility Does Not Transfer with a Reference
 
-Truyền một đối tượng qua constructor hoặc trả về từ `get()` chỉ chuyển **giá trị tham chiếu**. Java không tự chuyển ownership. Hợp đồng phải nói rõ bên nhận đang:
+Passing an object via constructor or returning it from `get()` only transfers **a reference value**. Java does not automatically transfer ownership. The contract must state clearly whether the recipient is:
 
-- **Sở hữu** tài nguyên vừa nhận và phải đóng khi dùng xong;
-- **Mượn** đối tượng dùng chung trong một scope, không được đóng nó;
-- Hay được cấp **factory** để tự tạo những resource ngắn hạn và tự quản lý từng resource mới.
+- **Owning** the received resource and obligated to close it after use;
+- **Borrowing** a shared object within a scope and forbidden from closing it;
+- Or receiving a **factory** to create short-lived resources itself and manage each new resource.
 
-Điều này quyết định cách viết test vòng đời và cách tổ chức composition root.
+This determines how lifecycle tests are written and how the composition root is structured.
 
-## 2. Factory và provider phải có hợp đồng rõ ràng
+## 2. Factories and Providers Must Have Explicit Contracts
 
-Các tên `Factory`, `Provider`, `Supplier`, `get`, `create` và `open` không áp đặt sẵn scope theo quy tắc của Java. Một API có tên “factory” vẫn có thể cache, còn một provider vẫn có thể tạo mới mỗi lần gọi. **Tính chất cần kiểm thử phải đến từ hợp đồng được thiết kế**, không suy luận chỉ từ tên.
+Names like `Factory`, `Provider`, `Supplier`, `get`, `create`, and `open` do not enforce scopes by Java rules. An API named "factory" can still cache, and a provider can still create fresh instances on every call. **The properties to test must come from the designed contract**, not guesswork from names alone.
 
-Trong bài này, ta chủ động chọn **hai hợp đồng khác nhau**:
+In this lesson, we deliberately choose **two distinct contracts**:
 
-| Hợp đồng trong ví dụ | Cách trả đối tượng | Ai sở hữu đối tượng trả về? | Khi nào đóng? |
+| Contract in the example | How objects are returned | Who owns the returned object? | When is it closed? |
 | --- | --- | --- | --- |
-| `ReportSessionFactory.open()` | Tạo **phiên mới** ở mỗi lần gọi thành công | Bên gọi `open()` | Sau từng thao tác, dùng `try-with-resources` |
-| `ReportWriterProvider.get()` | Trả **cùng một writer** trong suốt vòng đời provider | Chính provider | Khi provider/scope được đóng |
+| `ReportSessionFactory.open()` | Creates a **new session** on each successful call | Caller of `open()` | After each operation, using `try-with-resources` |
+| `ReportWriterProvider.get()` | Returns **the same writer** throughout the provider's lifetime | The provider itself | When the provider/scope is closed |
 
-Đây là các quy ước của ví dụ, không phải luật chung của mọi framework.
+These are conventions of the example, not universal rules of every framework.
 
-Để phân tách khả năng **sử dụng** khỏi khả năng **đóng**, ta định nghĩa:
+To separate **usage** capability from **closing** capability, we define:
 
 ```java
 interface ReportWriter {
@@ -96,13 +96,13 @@ interface ReportSession extends ReportWriter, AutoCloseable {
 }
 ```
 
-Bên gọi factory nhận `ReportSession`, nên có API `close()` và trách nhiệm đóng. Bên gọi provider chỉ nhận `ReportWriter`, là bề mặt API dùng để ghi dữ liệu; phương thức `close()` không được đưa vào hợp đồng sử dụng đó. Provider giữ resource thật và tự đóng khi kết thúc scope.
+Callers of the factory receive `ReportSession`, so they have the `close()` API and closing responsibility. Callers of the provider receive only `ReportWriter`, the API surface for writing data; `close()` is excluded from that usage contract. The provider holds the real resource and closes it itself when the scope ends.
 
-**Lưu ý:** giới hạn interface giúp thể hiện ý định ownership, nhưng Java vẫn không có hệ thống kiểm tra ownership tĩnh. Nếu caller cố ép kiểu về implementation cụ thể, nó có thể phá quy ước. Tài liệu hợp đồng và test vẫn cần thiết.
+**Note:** narrowing the interface helps express ownership intent, yet Java has no static ownership checker. If a caller casts down to a concrete implementation, it can break the convention. Contract documentation and tests remain necessary.
 
-## 3. Ví dụ hoàn chỉnh: đo số lần tạo, identity và sự kiện đóng
+## 3. Complete Example: Measuring Creation Count, Identity, and Closing Events
 
-Tạo file `FactoryProviderLifecycleDemo.java`. Đây là một chương trình Java thuần vừa mô phỏng các dependency vừa chứa các phép kiểm chứng, để người học quan sát được mọi sự kiện.
+Create `FactoryProviderLifecycleDemo.java`. This is a plain Java program that both simulates dependencies and contains verification checks, allowing learners to observe every event.
 
 ```java
 import java.util.ArrayList;
@@ -111,23 +111,23 @@ import java.util.Objects;
 
 public class FactoryProviderLifecycleDemo {
 
-    // Chỉ cấp khả năng sử dụng.
+    // Exposes usage capability only.
     interface ReportWriter {
         void write(String value);
     }
 
-    // Tài nguyên có thể đóng sau khi dùng.
+    // Resource that can be closed after use.
     interface ReportSession extends ReportWriter, AutoCloseable {
         @Override
         void close();
     }
 
-    // Hợp đồng của bài: mỗi open() thành công tạo một session MỚI.
+    // Lesson contract: each successful open() creates a NEW session.
     interface ReportSessionFactory {
         ReportSession open();
     }
 
-    // Hợp đồng của bài: cùng provider trả cùng writer trong scope.
+    // Lesson contract: the same provider returns the same writer within scope.
     interface ReportWriterProvider extends AutoCloseable {
         ReportWriter get();
 
@@ -135,7 +135,7 @@ public class FactoryProviderLifecycleDemo {
         void close();
     }
 
-    // Session giả lập, chỉ ghi sự kiện vào List để có thể kiểm tra.
+    // Simulated session, recording events to a List for inspection.
     static final class RecordingSession implements ReportSession {
         final int id;
         private final List<String> events;
@@ -154,7 +154,7 @@ public class FactoryProviderLifecycleDemo {
             }
             events.add("write:" + id + ":" + value);
 
-            // Tình huống lỗi giả lập để kiểm tra finally/close.
+            // Simulated error case to test finally/close.
             if ("FAIL".equals(value)) {
                 throw new IllegalStateException("Simulated write failure");
             }
@@ -168,7 +168,7 @@ public class FactoryProviderLifecycleDemo {
         }
     }
 
-    // Đếm SỐ INSTANCE được tạo tại điểm tạo, không đếm get().
+    // Counts INSTANCES CREATED at the creation point, not get() calls.
     static final class CountingSessionFactory
             implements ReportSessionFactory {
 
@@ -197,7 +197,7 @@ public class FactoryProviderLifecycleDemo {
         }
     }
 
-    // Provider có cache; nó SỞ HỮU session được tạo lần đầu.
+    // Caching provider; it OWNS the session created on first use.
     static final class CachedWriterProvider implements ReportWriterProvider {
         private final ReportSessionFactory factory;
         private ReportSession cached;
@@ -239,7 +239,7 @@ public class FactoryProviderLifecycleDemo {
         }
     }
 
-    // Consumer A được inject FACTORY, tạo resource theo từng thao tác.
+    // Consumer A receives a FACTORY, creating resources per operation.
     static final class ReportJob {
         private final ReportSessionFactory factory;
 
@@ -248,14 +248,14 @@ public class FactoryProviderLifecycleDemo {
         }
 
         void run(String value) {
-            // Theo hợp đồng factory, job sở hữu session trả về.
+            // Per factory contract, job owns the returned session.
             try (ReportSession session = factory.open()) {
                 session.write(value);
             }
         }
     }
 
-    // Consumer B được inject WRITER đã tạo sẵn; không tự đóng.
+    // Consumer B receives a pre-created WRITER; does not close it.
     static final class SummaryService {
         private final ReportWriter writer;
 
@@ -274,7 +274,7 @@ public class FactoryProviderLifecycleDemo {
         }
     }
 
-    // Kiểm thử trường hợp factory tạo mới mỗi lần.
+    // Tests the fresh-per-call factory case.
     static void testNewPerCall() {
         List<String> events = new ArrayList<>();
         CountingSessionFactory factory = new CountingSessionFactory(events);
@@ -303,7 +303,7 @@ public class FactoryProviderLifecycleDemo {
                 "Wrong lifecycle order: " + events);
     }
 
-    // Kiểm thử resource vẫn được đóng khi thao tác bị lỗi.
+    // Tests that the resource is still closed when the operation fails.
     static void testCloseOnFailure() {
         List<String> events = new ArrayList<>();
         CountingSessionFactory factory = new CountingSessionFactory(events);
@@ -326,7 +326,7 @@ public class FactoryProviderLifecycleDemo {
                 "Unexpected failure lifecycle: " + events);
     }
 
-    // Kiểm thử provider lazy, cache và ownership.
+    // Tests lazy, cached provider and ownership.
     static void testCachedProvider() {
         List<String> events = new ArrayList<>();
         CountingSessionFactory factory = new CountingSessionFactory(events);
@@ -352,7 +352,7 @@ public class FactoryProviderLifecycleDemo {
                 "Borrowing consumer must not close shared writer");
 
         provider.close();
-        provider.close(); // Đóng provider lặp phải an toàn theo hợp đồng này.
+        provider.close(); // Repeated provider closing must be safe per contract.
 
         require(factory.createdAt(0).closeCalls == 1,
                 "Provider must close its session exactly once");
@@ -372,7 +372,7 @@ public class FactoryProviderLifecycleDemo {
                 "Unexpected cached provider lifecycle: " + events);
     }
 
-    // Provider chưa dùng thì đóng mà không cần mở resource.
+    // Unused provider closes without opening any resource.
     static void testCloseBeforeFirstGet() {
         CountingSessionFactory factory =
                 new CountingSessionFactory(new ArrayList<>());
@@ -387,8 +387,8 @@ public class FactoryProviderLifecycleDemo {
                 "Closing unused provider must not create session");
     }
 
-    // Mỗi provider đại diện một scope: trong scope thì dùng chung,
-    // giữa hai scope thì không dùng chung.
+    // Each provider represents a scope: shared within scope,
+    // not shared across two scopes.
     static void testTwoScopes() {
         CountingSessionFactory factory =
                 new CountingSessionFactory(new ArrayList<>());
@@ -424,59 +424,59 @@ public class FactoryProviderLifecycleDemo {
 }
 ```
 
-Chạy với **JDK 11 trở lên**:
+Run with **JDK 11 or later**:
 
 ```bash
 javac FactoryProviderLifecycleDemo.java
 java FactoryProviderLifecycleDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: creation, identity, lifecycle, scopes
 ```
 
-Nếu bất kỳ điều kiện nào không đúng, chương trình ném `AssertionError` kèm thông điệp chỉ rõ thuộc tính bị vi phạm.
+If any condition fails, the program throws an `AssertionError` with a message indicating the violated property.
 
-### 3.1. Vì sao bộ kiểm thử này đo đúng sự kiện tạo?
+### 3.1. Why Does This Test Suite Measure Creation Events Accurately?
 
-`CountingSessionFactory.creationCount()` phản ánh kích thước danh sách `created`, được bổ sung **ngay khi một `RecordingSession` mới được khởi tạo trong `open()`**. Trong khi đó, `CachedWriterProvider.getCallCount()` tăng theo số lần `get()` được gọi.
+`CountingSessionFactory.creationCount()` reflects the size of the `created` list, which grows **right when a new `RecordingSession` is instantiated in `open()`**. Meanwhile, `CachedWriterProvider.getCallCount()` increments by the number of `get()` calls.
 
-Vì vậy:
+Thus:
 
 ```text
-provider.get() lần 1 -> factory.open() -> create session#1
-provider.get() lần 2 -> trả lại session#1
-provider.get() lần 3 -> trả lại session#1
+provider.get() call 1 -> factory.open() -> create session#1
+provider.get() call 2 -> return session#1
+provider.get() call 3 -> return session#1
 
 getCallCount = 3
 creationCount = 1
 ```
 
-Nếu chỉ đặt counter ở `get()`, test sẽ ghi 3 và có thể kết luận sai rằng ba session đã được tạo. Với factory thực có cache hoặc lớp proxy, nên đặt bộ đếm tại **đúng ranh giới tạo instance cần đo**, không chỉ tại phương thức public được gọi.
+If a counter were placed only in `get()`, the test would record 3 and might falsely conclude three sessions were constructed. With real caching factories or proxy layers, place the counter at **the exact instance creation boundary being measured**, not just on the public method called.
 
-### 3.2. Vì sao dùng `==` và `!=`?
+### 3.2. Why Use `==` and `!=`?
 
-`testNewPerCall` kiểm tra:
+`testNewPerCall` asserts:
 
 ```java
 factory.createdAt(0) != factory.createdAt(1)
 ```
 
-Hai phần tử là tham chiếu tới hai `RecordingSession` mà factory đã tạo. Phép `!=` chứng minh đó là **hai instance khác nhau**, bất kể các giá trị bên trong có thể giống nhau hay không.
+Both elements are references to the two `RecordingSession` objects created by the factory. The `!=` check proves they are **two distinct instances**, regardless of whether their internal values happen to match.
 
-`testCachedProvider` kiểm tra:
+`testCachedProvider` asserts:
 
 ```java
 first == second
 ```
 
-Điều này xác nhận hai lần gọi cùng provider trả đúng **một object**. Nếu cần xem trạng thái nhiều object trong bộ ghi trace, có thể dùng `IdentityHashMap<Object, String>` để đặt nhãn không dựa trên `equals()`.
+This confirms two calls to the same provider return the exact **same object**. If you need to track states of multiple objects in a tracer, you can use `IdentityHashMap<Object, String>` to label objects without relying on `equals()`.
 
-### 3.3. Vì sao kiểm tra cả số lần đóng và thứ tự?
+### 3.3. Why Check Both Close Count and Order?
 
-`closeCalls == 1` xác minh resource đã được đóng **đúng một lần**. Nhưng nó không tự chứng minh việc đóng xảy ra **sau lần sử dụng cuối cùng**. Do đó test còn so chuỗi sự kiện:
+`closeCalls == 1` verifies the resource was closed **exactly once**. Yet it does not by itself prove closing happened **after the last use**. Therefore the test also checks the event sequence:
 
 ```text
 create:1
@@ -484,13 +484,13 @@ write:1:A
 close:1
 ```
 
-Một trình tự như `create → close → write` là lỗi vòng đời dù số lần tạo và đóng đều bằng một. Một resource đã đóng vẫn có thể còn được một service giữ tham chiếu; phép kiểm tra `dependency != null` không phát hiện được vấn đề ấy.
+A sequence like `create → close → write` is a lifecycle bug even though both creation count and close count equal one. A closed resource can still be referenced by a service; a `dependency != null` check fails to detect that problem.
 
-Với provider dùng chung, test xác nhận service chỉ **mượn** writer, resource chưa đóng khi service đang sử dụng, và provider đóng nó khi kết thúc scope.
+For the shared provider, the test confirms the service only **borrows** the writer, the resource remains open while the service uses it, and the provider closes it when the scope ends.
 
-## 4. Mô hình đồ thị và quyền sở hữu qua hai cách lắp ghép
+## 4. Object Graph and Ownership Across Two Wiring Styles
 
-### 4.1. Factory theo từng thao tác
+### 4.1. Per-Operation Factory
 
 ```mermaid
 flowchart TB
@@ -500,17 +500,17 @@ flowchart TB
     S1["session#1"]
     S2["session#2"]
 
-    Root -->|"inject factory"| Job
+    Root -->|"injects factory"| Job
     Job -->|"field factory"| Factory
-    Factory -.->|"open lần 1: tạo"| S1
-    Factory -.->|"open lần 2: tạo"| S2
-    Job -->|"sở hữu trong thao tác, rồi đóng"| S1
-    Job -->|"sở hữu trong thao tác, rồi đóng"| S2
+    Factory -.->|"open 1st time: creates"| S1
+    Factory -.->|"open 2nd time: creates"| S2
+    Job -->|"owns during operation, then closes"| S1
+    Job -->|"owns during operation, then closes"| S2
 ```
 
-Ở sơ đồ này, `ReportJob` **sở hữu từng session được trả về theo hợp đồng `open()`** và đóng khi thao tác kết thúc. Mũi tên tới session ở đây thể hiện **quan hệ sử dụng tạm thời trong lời gọi**, không có nghĩa job lưu hai session trong field đồng thời. Factory là dependency dài hơn, được inject qua constructor và có thể dùng lại giữa nhiều thao tác.
+In this diagram, `ReportJob` **owns each session returned under the `open()` contract** and closes it when the operation finishes. The arrows to the sessions here indicate **temporary per-call usage**, not that the job holds two sessions simultaneously in fields. The factory is a longer-lived dependency, injected via constructor and reusable across multiple operations.
 
-### 4.2. Provider dùng chung trong một scope
+### 4.2. Shared Provider Within a Scope
 
 ```mermaid
 flowchart TB
@@ -521,43 +521,43 @@ flowchart TB
     A["SummaryService A"]
     B["SummaryService B"]
 
-    Root -->|"tạo và đóng"| Provider
+    Root -->|"creates and closes"| Provider
     Provider -->|"field factory"| Factory
     Provider -->|"lazy create + cache + close"| Shared
-    A -->|"ReportWriter (mượn)"| Shared
-    B -->|"ReportWriter (mượn)"| Shared
+    A -->|"ReportWriter (borrowed)"| Shared
+    B -->|"ReportWriter (borrowed)"| Shared
 ```
 
-`SummaryService` chỉ nhận `ReportWriter` và không tự gọi `close()`. Provider giữ resource và chịu trách nhiệm kết thúc vòng đời. Nếu có hai provider được tạo độc lập từ cùng factory, mỗi provider có cache riêng và có thể tạo một session riêng khi lần đầu được gọi. Đó là điều `testTwoScopes` kiểm chứng.
+`SummaryService` receives only `ReportWriter` and never calls `close()` itself. The provider holds the resource and is responsible for ending its lifecycle. If two providers are created independently from the same factory, each provider has its own cache and can create a separate session when first called. That is what `testTwoScopes` verifies.
 
-**Đồ thị lúc chạy khác nhau theo thời điểm:** trước lần `get()` đầu tiên, provider tồn tại nhưng session chưa được tạo. Sau `get()`, có thêm nút session và cạnh cache. Sau `close()`, tham chiếu cached có thể vẫn tồn tại, nhưng resource không còn hợp lệ để sử dụng.
+**The runtime graph varies over time:** before the first `get()`, the provider exists yet no session has been created. After `get()`, a session node and cache edge appear. After `close()`, the cached reference may still exist, yet the resource is no longer valid to use.
 
-## 5. Kiểm thử các biến thể lỗi của factory và provider
+## 5. Testing Failure Variants of Factories and Providers
 
-Bộ test nên nhận diện **đúng lỗi cụ thể** nếu triển khai bị sửa nhầm.
+A test suite should pinpoint **the exact bug** if an implementation is mistakenly altered.
 
-| Lỗi vô tình trong implementation | Phép thử phát hiện | Biểu hiện |
+| Accidental implementation bug | Catching test | Symptom |
 | --- | --- | --- |
-| Factory cache một session thay vì tạo mới | `testNewPerCall` | `creationCount != 2` hoặc hai tham chiếu bằng nhau |
-| Provider tạo mới ở mỗi `get()` | `testCachedProvider` | `creationCount != 1` và `first != second` |
-| Provider tạo eager ngay trong constructor | `testCachedProvider`, `testCloseBeforeFirstGet` | Số tạo lớn hơn 0 trước `get()` |
-| Consumer đóng session dùng chung | `testCachedProvider` | `closeCalls` khác 0 trước khi provider đóng |
-| Provider quên đóng cached session | `testCachedProvider` | `closeCalls == 0` khi kết thúc scope |
-| Provider đóng hai lần khi `close()` được gọi lặp | `testCachedProvider` | `closeCalls == 2` |
-| Factory/session không được đóng khi `write` ném lỗi | `testCloseOnFailure` | Thiếu `close:1` trong trace |
-| Hai scope vô tình chia sẻ chung một cache toàn cục | `testTwoScopes` | `oneA == twoA` hoặc số tạo sai |
-| Provider vẫn tạo/cấp resource sau khi đóng | `testCachedProvider` | `get()` không báo lỗi sau `close()` |
+| Factory caches a session instead of creating new | `testNewPerCall` | `creationCount != 2` or two references equal |
+| Provider creates a new one on every `get()` | `testCachedProvider` | `creationCount != 1` and `first != second` |
+| Provider creates eagerly inside its constructor | `testCachedProvider`, `testCloseBeforeFirstGet` | Creation count > 0 before `get()` |
+| Consumer closes the shared session | `testCachedProvider` | `closeCalls` non-zero before provider closes |
+| Provider forgets to close cached session | `testCachedProvider` | `closeCalls == 0` when scope ends |
+| Provider closes twice on repeated `close()` | `testCachedProvider` | `closeCalls == 2` |
+| Factory/session not closed when `write` throws | `testCloseOnFailure` | Missing `close:1` in trace |
+| Two scopes accidentally share a global cache | `testTwoScopes` | `oneA == twoA` or wrong creation count |
+| Provider still creates/issues resources after close | `testCachedProvider` | `get()` fails to throw after `close()` |
 
-**Giới hạn của test:** `RecordingSession` chỉ là resource giả. Các phép đo xác minh logic tạo/cache/đóng của code đang thử, chưa chứng minh rằng JDBC connection, HTTP client hoặc file thật sẽ ứng xử như nhau. Với adapter thật, cần thêm integration test cho hợp đồng của resource và cách xử lý lỗi nền tảng.
+**Test limitation:** `RecordingSession` is only a fake resource. These measurements verify the creation/caching/closing logic of the code under test, not that real JDBC connections, HTTP clients, or files will behave identically. For real adapters, add integration tests covering the resource contract and underlying error handling.
 
-### 5.1. Test với lỗi xuất hiện ngay trong `open()`
+### 5.1. Testing Errors Occurring Right Inside `open()`
 
-`try-with-resources` chỉ có thể đóng object **nếu biểu thức tạo resource đã trả về thành công**. Nếu `factory.open()` ném ngoại lệ trước khi trả ra session, caller chưa nhận một `ReportSession` nào để đóng.
+`try-with-resources` can only close an object **if the resource-creation expression returned successfully**. If `factory.open()` throws an exception before returning a session, the caller never received a `ReportSession` to close.
 
-Khi factory đang tạo nhiều tài nguyên nền, **chính factory phải dọn các tài nguyên đã mở một phần** nếu bước khởi tạo tiếp theo thất bại.
+When a factory creates multiple underlying resources, **the factory itself must clean up partially opened resources** if a subsequent initialization step fails.
 
 ```java
-// Mã phác họa trong factory: giả sử mở nguồn dữ liệu và writer.
+// Sketch inside a factory: suppose opening a data source and a writer.
 Connection connection = openConnection();
 try {
     Writer writer = openWriter(connection);
@@ -572,49 +572,49 @@ try {
 }
 ```
 
-Đoạn này minh họa chính sách cleanup, **không thuộc file Java chạy độc lập ở mục 3**; `Connection`, `Writer`, `CombinedSession` và `openConnection/openWriter` tượng trưng cho tài nguyên thực, cần được định nghĩa và điều chỉnh chữ ký `throws` theo API thật. Ý nghĩa cần kiểm thử là: **khởi tạo thất bại ở bước thứ hai thì tài nguyên của bước thứ nhất được đóng**, và nguyên nhân gốc không bị che khuất.
+This snippet illustrates the cleanup policy and **is not part of the standalone runnable Java file in section 3**; `Connection`, `Writer`, `CombinedSession`, and `openConnection/openWriter` represent real resources that must be defined and have `throws` signatures adjusted to real APIs. What needs to be tested is: **when step two of initialization fails, step one's resource is closed**, and the root cause is not masked.
 
-Nếu một factory trả resource đã được tạo xong rồi về sau code sử dụng thất bại, trách nhiệm đóng chuyển theo **hợp đồng ownership của giá trị được trả về**. Hai thời điểm thất bại này cần các phép thử khác nhau.
+If a factory returns a fully created resource and later usage code fails, closing responsibility follows **the ownership contract of the returned value**. Those two failure points require separate tests.
 
-### 5.2. Test provider khi chưa từng tạo resource
+### 5.2. Testing a Provider When No Resource Was Ever Created
 
-Với lazy provider, thứ tự sau là hợp lệ:
+For a lazy provider, the following sequence is valid:
 
 ```text
 create provider
 close provider
 ```
 
-Không có session nào được tạo, nên cũng không có session để đóng. `testCloseBeforeFirstGet` bảo vệ điều này. Nếu provider tự gọi `factory.open()` trong `close()` chỉ để có resource mà đóng, implementation đã thay đổi ngữ nghĩa lazy và tạo công việc không cần thiết.
+No session was created, so there is no session to close. `testCloseBeforeFirstGet` guards this behavior. If a provider called `factory.open()` inside `close()` just to have something to close, the implementation would break lazy semantics and perform unnecessary work.
 
-### 5.3. Test trường hợp cache thất bại
+### 5.3. Testing Failed Cache Initialization
 
-Giả sử `get()` gọi factory nhưng factory ném ngoại lệ. Cần xác định **hợp đồng retry**:
+Suppose `get()` calls the factory and the factory throws an exception. You must define the **retry contract**:
 
-- Provider có cho gọi `get()` lần nữa để thử lại không?
-- Nó có nhớ trạng thái lỗi và luôn ném cùng lỗi không?
-- Nếu tạo tài nguyên một phần, ai dọn dẹp?
-- Có được biến lỗi khởi tạo thành `null` để tiếp tục không?
+- Does the provider allow calling `get()` again to retry?
+- Does it remember the failed state and always rethrow the same error?
+- If resources were partially created, who cleans them up?
+- Is turning an initialization error into `null` allowed to proceed?
 
-Trong `CachedWriterProvider` của ví dụ, nếu `factory.open()` ném ngoại lệ thì `cached` vẫn là `null`, provider vẫn chưa bị đóng và một lần gọi `get()` sau **có thể thử lại**. Đây là kết quả của cách viết cụ thể; nếu sản phẩm cần chính sách khác, phải ghi rõ và bổ sung test. Không nên mặc nhiên coi mọi lỗi là tình huống có thể retry.
+In the example's `CachedWriterProvider`, if `factory.open()` throws an exception, `cached` remains `null`, the provider is not closed yet, and a subsequent `get()` call **can retry**. That is an outcome of how it is written; if the product requires another policy, document it explicitly and add tests. Never assume every error is retryable.
 
-## 6. Số instance mong muốn phụ thuộc vào scope
+## 6. Desired Instance Count Depends on Scope
 
-Cùng một factory có thể phục vụ nhiều phạm vi:
+The same factory can serve multiple scopes:
 
-| Scope dự kiến | Quan hệ identity cần có | Ownership/vòng đời |
+| Intended scope | Required identity relationship | Ownership/lifecycle |
 | --- | --- | --- |
-| **Mỗi thao tác** | Mỗi lần `open()` trả một instance mới | Operation đóng sau khi dùng |
-| **Một request** | Các consumer cùng request nhận một instance; request khác nhận instance khác | Request scope đóng khi kết thúc request |
-| **Một phiên làm việc** | Dùng chung trong một session, tách giữa các session | Session owner chịu trách nhiệm |
-| **Toàn ứng dụng** | Các consumer trong root/container tương ứng dùng chung một instance | Root/container đóng lúc shutdown |
-| **Transient helper không giữ tài nguyên** | Tạo mới khi được yêu cầu; có thể không cần `close()` | Tập trung kiểm tra identity và hành vi |
+| **Per operation** | Each `open()` returns a new instance | Operation closes after use |
+| **One request** | Consumers in the same request receive one instance; different requests receive different instances | Request scope closes when request ends |
+| **One working session** | Shared within one session, isolated across sessions | Session owner is responsible |
+| **Application-wide** | Consumers in the corresponding root/container share one instance | Root/container closes at shutdown |
+| **Stateless/non-resource transient helper** | Created fresh on request; may not need `close()` | Focus on testing identity and behavior |
 
-Các tên scope là mô hình thiết kế. Một DI container có thể hỗ trợ `singleton`, `request`, `prototype` hay `transient` với quy ước riêng. Không được tự suy rằng “provider” luôn singleton hoặc “factory” luôn transient. Test cần xuất phát từ scope cụ thể của ứng dụng.
+Scope names are design models. A DI container may support `singleton`, `request`, `prototype`, or `transient` with its own conventions. Never assume "provider" always means singleton or "factory" always means transient. Tests must derive from the application's concrete scope.
 
-### 6.1. Kiểm tra cùng scope và khác scope
+### 6.1. Testing Same Scope vs. Different Scope
 
-Trong `testTwoScopes`:
+In `testTwoScopes`:
 
 ```java
 ReportWriter oneA = scopeOne.get();
@@ -625,128 +625,128 @@ require(oneA == oneB, "Same scope should reuse instance");
 require(oneA != twoA, "Different scopes need different instances");
 ```
 
-Đó là hai bất biến riêng:
+Those are two distinct invariants:
 
-1. **Tái sử dụng trong cùng scope**.
-2. **Cách ly instance giữa các scope**.
+1. **Reuse within the same scope**.
+2. **Instance isolation across scopes**.
 
-Một test chỉ xác minh điều thứ nhất sẽ không phát hiện cache toàn cục bị chia sẻ giữa các request. Ngược lại, một test chỉ xác minh các request khác instance có thể bỏ sót việc cùng request tạo nhiều tài nguyên dư thừa.
+A test checking only the first invariant would miss a global cache shared across requests. Conversely, a test checking only that different requests get different instances could miss creating redundant resources within the same request.
 
-### 6.2. Captive dependency: dùng object ngoài vòng đời của nó
+### 6.2. Captive Dependency: Using an Object Outside Its Lifecycle
 
-Giả sử một service sống suốt ứng dụng giữ tham chiếu tới writer chỉ được cấp trong một request. Khi request kết thúc, provider đóng writer, nhưng service vẫn giữ reference. `writer != null` lúc ấy vẫn đúng, trong khi gọi `write` có thể thất bại.
+Suppose an application-lived service holds a reference to a writer provisioned only for one request. When the request ends, the provider closes the writer, yet the service keeps the reference. `writer != null` is still true then, while calling `write` can fail.
 
-Bất biến cần kiểm chứng: **mọi lần sử dụng dependency phải nằm trong thời gian dependency còn hợp lệ**. Nếu dependency sống theo request, truyền nó vào đúng request hoặc inject factory/provider có thể tạo đúng scope. Tránh để singleton giữ trực tiếp đối tượng request-scoped.
+Invariant to verify: **every usage of a dependency must stay within the window where that dependency is valid**. If a dependency lives per request, pass it per request or inject a factory/provider able to resolve the right scope. Avoid letting singletons directly hold request-scoped objects.
 
-Trong môi trường có container và proxy, so sánh `==` trên proxy không nhất thiết cho biết identity của target thực ở mỗi request. Cần xác định rõ **đối tượng đang đo là proxy được inject hay instance mục tiêu được provider tạo**; khi kiểm tra scope, ưu tiên API giám sát và các hành vi có thể kiểm chứng theo hợp đồng của container.
+In an environment with containers and proxies, comparing `==` on a proxy does not necessarily reveal the identity of the real target per request. Be clear about **whether the object being measured is the injected proxy or the target instance created by the provider**; when testing scopes, prefer container inspection APIs and verifiable behaviors under the container's contract.
 
-## 7. Composition root chịu trách nhiệm tạo và hủy những gì?
+## 7. What Is the Composition Root Responsible for Creating and Destroying?
 
-Trong Java thuần, root có thể quyết định chọn factory, tạo provider và truyền writer cho service:
+In plain Java, the root can pick the factory, create the provider, and pass the writer to the service:
 
 ```java
-// Mô hình wiring minh họa: realFactory do bootstrap cung cấp.
+// Illustrative wiring model: realFactory is supplied by bootstrap.
 try (CachedWriterProvider provider = new CachedWriterProvider(realFactory)) {
     ReportWriter writer = provider.get();
     SummaryService service = new SummaryService(writer);
-    service.publish("Da hoan thanh bao cao");
-} // Root/scope đóng provider, provider đóng session đã cache.
+    service.publish("Report completed");
+} // Root/scope closes provider; provider closes cached session.
 ```
 
-*Đoạn này là minh họa, biến `realFactory` chưa được định nghĩa trong chương trình độc lập.*
+*This snippet is illustrative; `realFactory` is not defined in a standalone program.*
 
-Ở nhánh thao tác:
+On the operation branch:
 
 ```java
 ReportJob job = new ReportJob(realFactory);
-job.run("Bao cao 1");
-job.run("Bao cao 2");
+job.run("Report 1");
+job.run("Report 2");
 ```
 
-Root sở hữu **factory** hoặc các tài nguyên của factory theo hợp đồng; mỗi lần `ReportJob.run` gọi `open`, job sở hữu **session trả về** và đóng nó. Factory và sản phẩm do factory tạo **không nhất thiết có cùng owner**.
+The root owns the **factory** or the factory's resources by contract; each time `ReportJob.run` calls `open`, the job owns the **returned session** and closes it. A factory and the products it creates **do not necessarily share the same owner**.
 
-Sơ đồ trách nhiệm:
+Responsibility map:
 
 ```text
 Composition root
-  ├─ tạo/cấp factory
-  ├─ tạo/cấp provider; đóng provider ở cuối scope
-  │    └─ provider tạo/cache session và đóng session của chính nó
-  └─ tạo ReportJob, inject factory
-       └─ mỗi run() tạo session riêng và đóng sau khi run kết thúc
+  ├─ creates/supplies factory
+  ├─ creates/supplies provider; closes provider at end of scope
+  │    └─ provider creates/caches session and closes its own session
+  └─ creates ReportJob, injects factory
+       └─ each run() creates a separate session and closes it after run finishes
 ```
 
-Nhờ constructor injection, consumer nhận rõ dependency cần sử dụng: `ReportJob` nhận factory, `SummaryService` nhận writer. Hai consumer không tự quyết định implementation hạ tầng hoặc lấy dependency từ một registry toàn cục.
+Thanks to constructor injection, consumers receive the exact dependencies they need: `ReportJob` receives a factory, `SummaryService` receives a writer. Neither consumer chooses infrastructure implementations or fetches dependencies from a global registry.
 
-### 7.1. Vì sao không inject session ngắn hạn vào service dài hạn?
+### 7.1. Why Not Inject a Short-Lived Session Into a Long-Lived Service?
 
-Nếu `ReportJob` tồn tại lâu nhưng chỉ xử lý từng báo cáo trong thời gian ngắn, inject một `ReportSession` dùng một lần vào constructor rồi giữ mãi thường không phù hợp. Inject `ReportSessionFactory` giúp mỗi lần chạy tạo đúng resource thuộc về thao tác và đóng ngay khi xong.
+If `ReportJob` is long-lived yet processes individual reports briefly, injecting a one-time `ReportSession` into its constructor and holding it forever is usually inappropriate. Injecting `ReportSessionFactory` ensures each run creates the right resource for that operation and closes it right when done.
 
-Ngược lại, nếu nhiều service cần cùng một writer đã được thiết lập cho một phạm vi, tạo provider có cache trong scope rồi cấp `ReportWriter` cho consumer phù hợp hơn. Sự khác biệt nằm ở **vòng đời và hợp đồng sử dụng**, không chỉ ở việc mã dùng từ `get` hay `open`.
+Conversely, if multiple services need the same writer set up for a scope, creating a caching provider for that scope and passing `ReportWriter` to consumers makes more sense. The difference lies in **lifecycle and usage contract**, not merely whether code uses the word `get` or `open`.
 
-## 8. Kiểm thử an toàn khi có nhiều luồng
+## 8. Testing Thread Safety Under Concurrency
 
-Ví dụ `CachedWriterProvider.get()` dùng `synchronized` để tránh hai thread cùng vượt qua điều kiện `cached == null` rồi tạo hai session. Nhưng cần phân biệt:
+The `CachedWriterProvider.get()` example uses `synchronized` to stop two threads from both passing `cached == null` and creating two sessions. Yet distinguish:
 
-- **An toàn khởi tạo/cache:** các thread gọi `get()` sẽ không cùng tạo nhiều instance trong điều kiện bình thường.
-- **An toàn sử dụng:** `RecordingSession.write` dùng `ArrayList`, không được thiết kế cho ghi đồng thời. Provider trả cùng writer không biến writer thành thread-safe.
-- **An toàn đóng:** thread gọi `close()` trong lúc thread khác đang `write` vẫn có thể tạo xung đột về vòng đời. Khóa trong `get()/close()` không tự đồng bộ với `write()` bên ngoài provider.
+- **Initialization/cache safety:** threads calling `get()` will not simultaneously construct multiple instances under normal conditions.
+- **Usage safety:** `RecordingSession.write` uses `ArrayList`, which is not designed for concurrent writes. A provider returning the same writer does not make the writer thread-safe.
+- **Closing safety:** a thread calling `close()` while another thread is calling `write` can still cause a lifecycle conflict. The lock on `get()/close()` does not synchronize external `write()` calls outside the provider.
 
-Nếu yêu cầu nhiều luồng, cần định nghĩa rõ thời điểm cho phép đóng, số lượng người đang sử dụng và chính sách đồng bộ của resource. Kiểm thử cạnh tranh có thể dùng `CountDownLatch` hoặc `CyclicBarrier` để đồng bộ điểm bắt đầu, thay vì dựa vào `Thread.sleep` và hy vọng xảy ra race. Dù vậy, kiểm thử concurrent chỉ tăng độ tin cậy; không thay thế việc lập luận về đồng bộ và quyền sở hữu.
+If multi-threading is required, explicitly define when closing is allowed, active user tracking, and resource synchronization policies. Concurrency tests can use `CountDownLatch` or `CyclicBarrier` to align start times, rather than relying on `Thread.sleep` and hoping a race occurs. Even so, concurrency tests only increase confidence; they do not replace reasoning about synchronization and ownership.
 
-Trong bài này, tất cả phép thử đều **tuần tự và xác định** để làm rõ count, identity và lifecycle trước khi thêm yếu tố concurrency.
+In this lesson, all checks are **sequential and deterministic** to clarify count, identity, and lifecycle before adding concurrency.
 
-## 9. Cách thiết kế test để ít phụ thuộc implementation
+## 9. Designing Tests to Depend Less on Implementation Details
 
-Một test tốt phải ràng buộc vào **hợp đồng quan trọng**, đồng thời tránh kiểm tra những chi tiết không được hứa.
+A good test binds to **important contracts**, while avoiding asserting unpromised internal details.
 
-Ví dụ:
+For example:
 
-- Nếu port hứa “mỗi `open` tạo một phiên mới”, kiểm tra `!=` là phù hợp.
-- Nếu port hứa “cùng scope dùng chung”, kiểm tra `==` trong scope là phù hợp.
-- Nếu port chỉ hứa “trả một writer hoạt động”, kiểm tra bắt buộc `==` ở mọi lần `get` có thể là **đặt thêm ràng buộc ngoài hợp đồng**.
-- Nếu adapter hứa đóng resource khi scope kết thúc, kiểm tra `closeCalls == 1` và thứ tự là hữu ích.
-- Nếu `close()` được thiết kế idempotent, kiểm tra gọi lặp không làm đóng resource lần hai.
+- If a port promises "each `open` creates a new session", checking `!=` is appropriate.
+- If a port promises "shared within the same scope", checking `==` within the scope is appropriate.
+- If a port only promises "returns a working writer", mandating `==` across every `get` may **impose an extra constraint outside the contract**.
+- If an adapter promises to close resources at scope end, checking `closeCalls == 1` and ordering is helpful.
+- If `close()` is designed to be idempotent, checking that repeated calls do not close the resource twice is valuable.
 
-**Không cần suy đoán toàn bộ heap** để biết graph đúng. Trong bài học, factory giữ danh sách sản phẩm được tạo chỉ để đo. Ở ứng dụng thật, có thể dùng fake factory/spy, metric tại điểm tạo, API quan sát của container hoặc hook lifecycle để kiểm chứng mà không mở các field private của service.
+**You do not need to inspect the entire heap** to verify the graph is right. In this lesson, the factory keeps a list of created products solely for measurement. In a real application, you can use fake factories/spies, creation-point metrics, container inspection APIs, or lifecycle hooks without exposing private fields of services.
 
-Một rủi ro khi chỉ dùng counter: nếu code tăng counter nhưng không thật sự tạo resource, số liệu vẫn có thể “đúng” một cách giả tạo. Vì vậy, test cùng lúc nên giữ **tham chiếu object đã tạo**, dùng identity để xác nhận, và quan sát **hành vi hoặc sự kiện đóng**.
+One risk of relying solely on a counter: if code increments the counter without actually creating the resource, numbers can look "right" artificially. Therefore, tests should simultaneously retain **references to created objects**, confirm via identity, and observe **behavior or close events**.
 
-## 10. Checklist kiểm chứng khi thay đổi factory/provider
+## 10. Verification Checklist When Changing a Factory/Provider
 
-Khi thay một phần wiring, hãy tự hỏi:
+When modifying wiring, ask:
 
-| Câu hỏi | Cách kiểm tra |
+| Question | How to verify |
 | --- | --- |
-| Có thực sự tạo mới theo hợp đồng? | Ghi count ngay tại điểm tạo và so identity của các sản phẩm |
-| Có cache không, cache nằm ở scope nào? | Gọi `get` nhiều lần trong cùng scope và giữa hai scope |
-| Provider lazy hay eager? | Đo count trước lần `get` đầu tiên |
-| Bên nhận có quyền đóng không? | Kiểm tra kiểu API, ownership contract và số lần `close` |
-| Lỗi sử dụng có làm rò rỉ resource? | Cho `write` ném lỗi rồi kiểm tra `close` |
-| Đóng provider chưa từng dùng có tạo resource không? | `close` trước `get`, count vẫn bằng 0 |
-| Có thể lấy resource sau khi scope đóng không? | Gọi `get` sau `close` và xác minh bị từ chối |
-| Hai consumer dùng chung đúng instance chưa? | So `==` hoặc fake ghi nhận target nhận lời gọi |
-| Có tạo và đóng đúng thứ tự không? | Event trace `create → use → close` |
-| Thao tác đa luồng có đảm bảo không? | Kiểm tra thiết kế đồng bộ, sau đó test concurrency phù hợp |
+| Does it genuinely create fresh instances per contract? | Record counts right at the creation point and compare product identities |
+| Does it cache, and in which scope? | Call `get` multiple times within one scope and across two scopes |
+| Is the provider lazy or eager? | Measure creation count before the first `get` |
+| Does the recipient have closing rights? | Check API surface, ownership contract, and close count |
+| Do usage errors leak resources? | Make `write` throw an error and verify `close` |
+| Does closing an unused provider create a resource? | `close` before `get`, creation count stays 0 |
+| Can resources be fetched after the scope closes? | Call `get` after `close` and verify rejection |
+| Do two consumers share the right instance? | Compare with `==` or use a fake recording which target received calls |
+| Are creation and closing in the right order? | Event trace `create → use → close` |
+| Are multi-threaded operations safe? | Review synchronization design, then write suitable concurrency tests |
 
-Không nên gắn kiểm thử identity vào kiểu hạ tầng cụ thể nếu chỉ cần biết hai caller có chung resource. Constructor injection làm cho việc cấp fake dễ dàng: composition root của bài test tạo `CountingSessionFactory`, truyền vào `ReportJob` hoặc `CachedWriterProvider`, rồi quan sát kết quả mà không cần kết nối dịch vụ thật.
+Do not tie identity checks to concrete infrastructure types when all you need to know is whether two callers share a resource. Constructor injection makes supplying fakes easy: the test's composition root constructs `CountingSessionFactory`, passes it to `ReportJob` or `CachedWriterProvider`, and observes outcomes without connecting to real services.
 
-## 11. Bài tập thực hành
+## 11. Practical Exercises
 
-**Bài 1 — Tạo lỗi cache trong factory.** Sửa `CountingSessionFactory.open()` để luôn trả lại phiên đầu tiên khi đã có. Dự đoán điều kiện nào trong `testNewPerCall` thất bại và vì sao phép `==` bổ sung thông tin cho creation count.
+**Exercise 1 — Introduce a caching bug in the factory.** Modify `CountingSessionFactory.open()` to always return the first session once one exists. Predict which assertion in `testNewPerCall` fails and why `==` adds information beyond creation count.
 
-**Bài 2 — Tạo lỗi transient trong provider.** Sửa `CachedWriterProvider.get()` để luôn gọi `factory.open()` và trả về session mới. Chạy lại `testCachedProvider`; phân tích rủi ro resource bị rò rỉ nếu provider chỉ đóng session cuối cùng.
+**Exercise 2 — Introduce a transient bug in the provider.** Modify `CachedWriterProvider.get()` to always call `factory.open()` and return a new session. Re-run `testCachedProvider`; analyze the resource leak risk if the provider closes only the last session.
 
-**Bài 3 — Xem lỗi trong thao tác.** Bỏ `try-with-resources` trong `ReportJob.run`, giữ nguyên hành vi ghi. Giải thích vì sao hai lần chạy bình thường có thể vẫn ghi được nội dung, nhưng `testCloseOnFailure` và kiểm tra lifecycle phát hiện lỗi.
+**Exercise 3 — Observe an error during an operation.** Remove `try-with-resources` in `ReportJob.run` while keeping write behavior. Explain why two normal runs might still write content, yet `testCloseOnFailure` and lifecycle checks detect the bug.
 
-**Bài 4 — Scope theo request.** Giả sử mỗi request tạo một `CachedWriterProvider`, và mỗi request có hai service nhận writer qua `get()`. Vẽ đồ thị cho hai request đồng thời, đánh dấu các cạnh dùng chung trong một request và sự tách biệt giữa request. Viết test `==`/`!=` tương ứng.
+**Exercise 4 — Per-request scope.** Suppose each request creates a `CachedWriterProvider`, and each request has two services receiving a writer via `get()`. Draw the graph for two concurrent requests, marking shared edges within a request and isolation between requests. Write matching `==`/`!=` tests.
 
-**Bài 5 — Đóng sau khi consumer kết thúc.** Thêm một fake consumer ghi sự kiện `read` hoặc `write`. Sắp xếp root gọi consumer rồi đóng provider. Kiểm tra trace rằng sự kiện cuối của consumer nằm trước `close`; sau khi đóng, gọi lại phải có lỗi theo hợp đồng.
+**Exercise 5 — Close after consumers finish.** Add a fake consumer recording `read` or `write` events. Arrange for the root to call the consumer and then close the provider. Verify in the trace that the consumer's last event precedes `close`; after closing, calling again must error per contract.
 
-**Bài 6 — Khởi tạo thất bại giữa chừng.** Viết factory mô phỏng mở hai resource: resource A mở được, resource B ném lỗi. Ghi lại sự kiện và kiểm tra A được đóng dù `open()` không trả về object; giữ nguyên exception nguyên nhân hoặc thêm suppressed exception khi cleanup cũng lỗi.
+**Exercise 6 — Mid-creation failure.** Write a factory simulating opening two resources: resource A succeeds, resource B throws an error. Record events and verify A is closed even though `open()` did not return an object; preserve the causal exception or add suppressed exceptions when cleanup also fails.
 
-## 12. Ghi nhớ
+## 12. Remember
 
-**Kiểm thử factory/provider cần đo ba điều riêng biệt:** *bao nhiêu object thực sự được tạo*, *các caller có nhận cùng instance hay không*, và *đối tượng được sử dụng, đóng đúng nơi và đúng thời điểm hay không*. Số lần gọi `get()` không tự nói lên số lần tạo; `equals()` không thay thế phép kiểm tra identity `==`; giữ reference không chứng minh resource còn mở.
+**Testing factories/providers requires measuring three separate things:** *how many objects are actually created*, *whether callers receive the same instance*, and *whether objects are used and closed in the right place and at the right time*. The number of `get()` calls does not dictate creation count; `equals()` does not replace identity checks with `==`; holding a reference does not prove a resource is still open.
 
-Trong **DI và IoC**, composition root quyết định cách tạo và chia sẻ dependency, còn **constructor injection** giúp consumer nhận factory/provider hoặc đối tượng cần dùng một cách tường minh. Khi kiểm thử bằng Java thuần với factory đếm số lần tạo, object ghi sự kiện và các bất biến vòng đời, ta xác nhận được những cam kết quan trọng trước khi áp dụng DI container và hệ thống scope tự động.
+In **DI and IoC**, the composition root decides how dependencies are created and shared, while **constructor injection** lets consumers declare required factories/providers or objects explicitly. By testing in plain Java with counting factories, event-recording objects, and lifecycle invariants, you validate critical commitments before adopting a DI container and automatic scoping systems.

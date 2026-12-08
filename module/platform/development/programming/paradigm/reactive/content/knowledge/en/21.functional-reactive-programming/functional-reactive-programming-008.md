@@ -1,39 +1,39 @@
-# Quan hệ và khác biệt giữa FRP cổ điển với thư viện luồng sự kiện
+# Relationships and Differences Between Classical FRP and Event Stream Libraries
 
-Trong chương **Phản ứng hàm** của module `REACTIVE_PROGRAMMING`, ta học cách mô hình hóa các luồng sự kiện bất đồng bộ theo hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams, đồng thời thực hành `Mono`, `Flux`, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Các thư viện như Reactor và RxJava giúp xây dựng ứng dụng phản ứng bằng những chuỗi dữ liệu bất đồng bộ. Tuy nhiên, chúng không đồng nghĩa với mọi mô hình **Functional Reactive Programming (FRP)** cổ điển.
+In the **Functional Reactive** chapter of the `REACTIVE_PROGRAMMING` module, we learn how to model asynchronous event streams according to the Publisher–Subscriber contract and Reactive Streams backpressure, while practicing `Mono`, `Flux`, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. Libraries such as Reactor and RxJava help build reactive applications using asynchronous data sequences. However, they are not synonymous with every classical **Functional Reactive Programming (FRP)** model.
 
-FRP cổ điển tập trung vào cách biểu diễn giá trị thay đổi theo thời gian và các sự kiện xảy ra tại những thời điểm cụ thể. Các thư viện luồng sự kiện hiện đại tập trung nhiều hơn vào việc vận chuyển, biến đổi và tiêu thụ các phần tử bất đồng bộ qua một pipeline. Hai hướng tiếp cận có chung tư tưởng khai báo phép biến đổi và kết hợp các luồng, nhưng khác nhau về mô hình thời gian, ngữ nghĩa trạng thái, đồng bộ hóa, điều phối và kiểm soát tốc độ tiêu thụ.
+Classical FRP focuses on representing time-varying values and events occurring at specific points in time. Modern event stream libraries focus more on transporting, transforming, and consuming asynchronous elements through a pipeline. Both approaches share the idea of declaratively expressing transformations and combining streams, yet differ in their time models, state semantics, synchronization, scheduling, and consumption-rate control.
 
-Hiểu ranh giới này giúp chọn đúng công cụ: dùng stream khi cần xử lý chuỗi sự kiện, dùng mô hình trạng thái khi cần giá trị hiện tại nhất quán, và kết hợp cả hai khi ứng dụng cần vừa phản ứng với sự kiện vừa duy trì trạng thái dẫn xuất.
+Understanding this boundary helps choose the right tool: use streams when processing event sequences, use state models when consistent current values are needed, and combine both when an application must both react to events and maintain derived state.
 
-## 1. FRP cổ điển mô hình hóa giá trị theo thời gian
+## 1. Classical FRP Models Values Over Time
 
-Trong các cách trình bày FRP cổ điển, hai khái niệm trung tâm thường là **Behavior** và **Event**:
+In classical FRP literature, two central concepts are typically **Behavior** and **Event**:
 
-- **Behavior** biểu diễn một giá trị thay đổi theo thời gian. Có thể mô hình hóa khái niệm này như một hàm từ thời gian đến giá trị: `B(t)`. Ví dụ: nhiệt độ hiện tại, vị trí con trỏ hoặc âm lượng hiện tại.
-- **Event** biểu diễn những lần xảy ra rời rạc tại các thời điểm cụ thể. Ví dụ: nhấn nút, nhận một thông điệp hoặc cảm biến báo một thay đổi.
+- **Behavior** represents a value that changes over time. It can be modeled conceptually as a function from time to value: `B(t)`. Examples: current temperature, cursor position, or current volume.
+- **Event** represents discrete occurrences at specific points in time. Examples: a button click, receiving a message, or a sensor reporting a change.
 
-Giả sử nhiệt độ phòng thay đổi theo thời gian. Behavior `temperature` cho biết nhiệt độ tại một thời điểm bất kỳ. Event `temperatureAlert` chỉ xuất hiện khi nhiệt độ vượt một ngưỡng. Behavior có thể tồn tại và được lấy mẫu ngay cả khi không có sự kiện mới; Event chỉ có giá trị tại những lần xảy ra.
+Suppose room temperature changes over time. The Behavior `temperature` gives the temperature at any moment. The Event `temperatureAlert` only appears when temperature crosses a threshold. A Behavior exists and can be sampled even when no new event occurs; an Event has a value only at its occurrences.
 
 ```text
-Thời gian:       t0       t1       t2       t3       t4
-Event:                    báo 27             báo 31
-Behavior:       25       27       27       31       31
+Time:            t0       t1       t2       t3       t4
+Event:                    report 27          report 31
+Behavior:        25       27       27       31       31
 ```
 
-Sơ đồ này minh họa một Behavior dạng giữ giá trị gần nhất: giữa hai lần cập nhật, giá trị vẫn được xem là hiện hành. Nó không có nghĩa mọi implementation FRP đều lưu dữ liệu theo cách này. Một số hệ thống biểu diễn Behavior bằng hàm lấy mẫu; một số hệ thống dùng graph phụ thuộc và cơ chế cập nhật theo thời gian.
+This diagram illustrates a hold-latest Behavior: between two updates, the value remains current. It does not mean every FRP implementation stores data this way. Some systems represent Behaviors as sampling functions; others use dependency graphs and time-driven update mechanisms.
 
-Trong FRP, phép kết hợp có thể được mô tả trên chính giá trị theo thời gian. Nếu `temperature` và `humidity` là hai Behavior, một Behavior dẫn xuất `comfort` có thể được định nghĩa từ hai giá trị tại cùng thời điểm:
+In FRP, combinations can be described directly over time-varying values. If `temperature` and `humidity` are two Behaviors, a derived Behavior `comfort` can be defined from both values at the same point in time:
 
 \[
 comfort(t) = f(temperature(t), humidity(t))
 \]
 
-Ý tưởng quan trọng là biểu thức mô tả quan hệ giữa các giá trị, còn hệ thống FRP chịu trách nhiệm duy trì quan hệ đó khi đầu vào thay đổi.
+The key idea is that the expression describes the relationship between values, while the FRP system is responsible for maintaining that relationship when inputs change.
 
-## 2. Thư viện luồng sự kiện hiện đại mô hình hóa chuỗi tín hiệu
+## 2. Modern Event Stream Libraries Model Signal Sequences
 
-Trong Reactor và RxJava, dữ liệu thường được biểu diễn bằng Publisher như `Flux<T>` hoặc `Mono<T>`. Publisher phát các tín hiệu `onNext`, rồi kết thúc bằng `onComplete` hoặc `onError`. Một `Flux<T>` có thể phát không, một hoặc nhiều phần tử; `Mono<T>` phát tối đa một phần tử.
+In Reactor and RxJava, data is typically represented by Publishers such as `Flux<T>` or `Mono<T>`. A Publisher emits `onNext` signals and terminates with `onComplete` or `onError`. A `Flux<T>` can emit zero, one, or many elements; `Mono<T>` emits at most one element.
 
 ```java
 Flux<TemperatureReading> readings = sensor.readings();
@@ -42,27 +42,27 @@ Flux<TemperatureReading> alerts = readings
     .filter(reading -> reading.celsius() >= 30);
 ```
 
-`readings` là một chuỗi phần tử. `filter` tạo một Publisher khác chỉ phát những phần tử thỏa điều kiện. Pipeline mô tả cách biến đổi sự kiện được phát, không mặc nhiên tạo một Behavior có thể được lấy mẫu tại mọi thời điểm.
+`readings` is a sequence of elements. `filter` creates another Publisher that emits only elements satisfying the predicate. The pipeline describes how emitted events are transformed; it does not implicitly create a Behavior that can be sampled at any point in time.
 
-Một thư viện stream có thể cung cấp các toán tử như `map`, `filter`, `scan`, `combineLatest`, `sample`, `window` hoặc `buffer`. Những toán tử này hỗ trợ nhiều cách xây dựng trạng thái và xử lý theo thời gian, nhưng ngữ nghĩa cụ thể vẫn dựa trên tín hiệu, subscription, scheduler và chính sách của thư viện.
+A stream library can provide operators such as `map`, `filter`, `scan`, `combineLatest`, `sample`, `window`, or `buffer`. These operators support many ways of building state and handling time, yet their exact semantics remain grounded in signals, subscriptions, schedulers, and library policies.
 
-| Khía cạnh | FRP cổ điển | Thư viện luồng sự kiện hiện đại |
+| Aspect | Classical FRP | Modern Event Stream Libraries |
 |---|---|---|
-| Đối tượng mô hình hóa | Behavior và Event | Publisher/Observable, phần tử và tín hiệu |
-| Thời gian | Giá trị được hiểu theo thời gian; Event xảy ra tại thời điểm | Chuỗi tín hiệu được phát theo thứ tự và lịch thực thi |
-| Trạng thái hiện tại | Behavior là khái niệm cốt lõi trong nhiều mô hình | Thường được xây dựng từ `scan`, replay, cache hoặc state holder |
-| Kết hợp dữ liệu | Quan hệ giữa các giá trị theo thời gian | Toán tử kết hợp các chuỗi tín hiệu theo quy tắc phát |
-| Đồng bộ hóa | Một số hệ thống có ngữ nghĩa cập nhật nhất quán, tránh trạng thái trung gian | Phụ thuộc operator, scheduler, queue và subscription |
-| Điều tiết tốc độ | Tùy mô hình và implementation | Reactive Streams có demand/backpressure; Observable không có demand |
-| Kết thúc | Behavior có thể được xem là tồn tại theo miền thời gian của ứng dụng | Subscription có thể hoàn tất hoặc lỗi rõ ràng |
+| Modeling primitives | Behavior and Event | Publisher/Observable, elements, and signals |
+| Time | Values are understood as functions of time; Events occur at points in time | Signal sequences emitted in order and execution schedule |
+| Current state | Behavior is a core concept in many models | Typically built from `scan`, replay, cache, or a state holder |
+| Data combination | Relationships among values over time | Operators combining signal sequences by emission rules |
+| Synchronization | Some systems offer consistent update semantics avoiding intermediate states | Depends on operators, schedulers, queues, and subscriptions |
+| Rate control | Depends on model and implementation | Reactive Streams has demand/backpressure; Observable has no demand |
+| Termination | Behavior may be viewed as existing over the application's time domain | Subscriptions can complete or error explicitly |
 
-Không nên xem bảng này là ranh giới tuyệt đối. FRP có nhiều dòng nghiên cứu và implementation; thư viện stream cũng có thể cung cấp abstraction trạng thái. Bảng nêu khác biệt thường gặp giữa mô hình Behavior/Event và pipeline Publisher/Subscriber.
+Do not treat this table as an absolute boundary. FRP encompasses diverse lines of research and implementations; stream libraries can also offer state abstractions. The table highlights common differences between the Behavior/Event model and Publisher/Subscriber pipelines.
 
-## 3. Tư tưởng chung: khai báo quan hệ thay vì điều khiển từng bước
+## 3. Shared Principle: Declare Relationships Instead of Stepping Imperatively
 
-FRP và thư viện stream đều khuyến khích mô tả phép biến đổi bằng hàm và toán tử. Thay vì viết vòng lặp, biến tạm và callback lồng nhau, ta mô tả dữ liệu đầu vào được biến đổi như thế nào.
+Both FRP and stream libraries encourage describing transformations with functions and operators. Rather than writing loops, temporary variables, and nested callbacks, we describe how input data is transformed.
 
-Ví dụ với stream:
+Stream example:
 
 ```java
 Flux<OrderTotal> totals = orders
@@ -70,7 +70,7 @@ Flux<OrderTotal> totals = orders
     .map(order -> new OrderTotal(order.id(), order.amount()));
 ```
 
-Ví dụ với trạng thái tích lũy:
+Accumulated state example:
 
 ```java
 record CartState(List<CartItem> items, BigDecimal total) {
@@ -92,39 +92,39 @@ Flux<CartState> cartStates = cartEvents
     );
 ```
 
-Trong ví dụ thứ hai, `scan` biến chuỗi event thành chuỗi snapshot trạng thái. Mỗi event tạo một phiên bản trạng thái mới. Đây là cách dùng stream để mô phỏng một phần ý tưởng Behavior, nhưng `Flux<CartState>` vẫn là chuỗi snapshot phát theo subscription; nó không tự trở thành một kiểu Behavior cổ điển có ngữ nghĩa thời gian độc lập.
+In the second example, `scan` turns an event sequence into a sequence of state snapshots. Each event produces a new state version. This uses a stream to approximate part of the Behavior idea, yet `Flux<CartState>` remains a sequence of snapshots emitted per subscription; it does not automatically become a classical Behavior with independent continuous-time semantics.
 
-Hàm cập nhật trạng thái nên thuần khi có thể: cùng trạng thái và cùng event tạo cùng trạng thái mới. Side effect như ghi database, gửi thông báo hoặc gọi API nên được đặt ở bước có chủ đích để có thể kiểm soát retry, lỗi và tính lũy đẳng.
+State update functions should be pure whenever possible: the same state and the same event produce the same new state. Side effects such as database writes, sending notifications, or API calls should be placed in deliberate steps where retries, errors, and idempotency can be controlled.
 
-## 4. Khác biệt về thời gian: liên tục, rời rạc và thời điểm xử lý
+## 4. Differences in Time: Continuous, Discrete, and Processing Time
 
-Một Behavior trong mô hình FRP thường được hiểu là giá trị theo thời gian, không chỉ là danh sách các giá trị được phát khi có cập nhật. Trong một pipeline Reactor, phần tử có thời điểm được phát và được xử lý trên scheduler. Hai thời điểm đó có thể khác với thời điểm sự kiện thực sự xảy ra ở nguồn.
+A Behavior in an FRP model is usually understood as a value over time, not just a list of values emitted on update. In a Reactor pipeline, elements have emission times and processing times on schedulers. Those two timestamps can differ from when the event actually occurred at the source.
 
-Khi xử lý event từ mạng hoặc message broker, nên phân biệt:
+When processing events from a network or message broker, distinguish:
 
-- **Event time**: thời điểm sự kiện xảy ra ở nguồn và được ghi trong payload.
-- **Processing time**: thời điểm ứng dụng nhận hoặc xử lý sự kiện.
-- **Emission time**: thời điểm Publisher phát tín hiệu downstream; thời điểm này có thể bị ảnh hưởng bởi queue và scheduler.
+- **Event time**: when the event occurred at the source and was recorded in the payload.
+- **Processing time**: when the application receives or processes the event.
+- **Emission time**: when the Publisher emits the signal downstream; this time can be affected by queues and schedulers.
 
-Ví dụ, cảm biến ghi nhận nhiệt độ lúc 10:00:00 nhưng mạng chỉ chuyển bản tin đến ứng dụng lúc 10:00:03. Nếu pipeline cập nhật trạng thái theo thứ tự nhận, một bản tin cũ có thể ghi đè trạng thái mới hơn. Nếu nghiệp vụ cần trạng thái theo event time, cần kiểm tra timestamp hoặc sequence number, xử lý sự kiện đến muộn và xác định giới hạn trễ chấp nhận được.
+For example, a sensor records a temperature at 10:00:00, but the network delivers the message to the application at 10:00:03. If the pipeline updates state in arrival order, an older message can overwrite a newer state. If business rules require state by event time, check timestamps or sequence numbers, handle late-arriving events, and define an acceptable lateness bound.
 
-Các toán tử `window(Duration)` hoặc `buffer(Duration)` nhóm theo thời gian xử lý của scheduler mà operator sử dụng, trừ khi thư viện hoặc API được cấu hình rõ ràng để dựa trên event time. Không nên mặc định một cửa sổ thời gian trong Reactor tương đương với cửa sổ event-time trong hệ thống xử lý stream phân tán.
+Operators such as `window(Duration)` or `buffer(Duration)` group by the processing time of the scheduler used by the operator, unless the library or API is explicitly configured to use event time. Do not assume a time window in Reactor is equivalent to an event-time window in a distributed stream-processing system.
 
-## 5. Glitch và tính nhất quán khi kết hợp nhiều giá trị
+## 5. Glitches and Consistency When Combining Multiple Values
 
-Một vấn đề được quan tâm trong nhiều mô hình FRP là **glitch**: thành phần quan sát trạng thái kết hợp có thể tạm thời nhìn thấy một tổ hợp giá trị trung gian không nhất quán trong lúc nhiều nguồn phụ thuộc đang cập nhật.
+A concern addressed in many FRP models is the **glitch**: an observer of combined state may temporarily see an inconsistent intermediate combination of values while multiple dependent sources are updating.
 
-Giả sử `total` được tính từ `price` và `quantity`:
+Suppose `total` is computed from `price` and `quantity`:
 
 \[
 total = price \times quantity
 \]
 
-Khi cả `price` và `quantity` cùng thay đổi trong một thao tác nghiệp vụ, hệ thống có thể cần bảo đảm observer chỉ thấy cặp giá trị mới hoàn chỉnh. Nếu observer nhận cập nhật `price` mới trước nhưng `quantity` vẫn cũ, nó có thể tạm tính ra một `total` không thuộc trạng thái nghiệp vụ nào.
+When both `price` and `quantity` change in a single business operation, the system may need to ensure observers only see the complete new pair of values. If an observer receives the new `price` update first while `quantity` is still old, it may temporarily compute a `total` that belongs to no valid business state.
 
-Một số implementation FRP dùng graph phụ thuộc và cơ chế cập nhật theo transaction/tick để tránh phát trạng thái trung gian như vậy. Không phải mọi thư viện được gọi là FRP đều có cùng bảo đảm; cần đọc ngữ nghĩa cập nhật của implementation.
+Some FRP implementations use dependency graphs and transaction/tick-based update mechanisms to avoid emitting such intermediate states. Not every library labeled FRP offers the same guarantees; always inspect the update semantics of the implementation.
 
-Trong Reactor, `combineLatest` kết hợp giá trị mới nhất đã nhận từ mỗi Publisher:
+In Reactor, `combineLatest` combines the latest value received from each Publisher:
 
 ```java
 Flux<Price> prices = priceUpdates;
@@ -139,9 +139,9 @@ Flux<Total> totals = Flux.combineLatest(
 );
 ```
 
-`combineLatest` phát sau khi mỗi nguồn đã phát ít nhất một giá trị, rồi phát kết quả mỗi khi một nguồn cập nhật. Nếu `price` và `quantity` được phát riêng biệt, downstream có thể nhận kết quả trung gian giữa hai lần phát. `combineLatest` không tự hiểu rằng hai tín hiệu thuộc cùng một giao dịch logic.
+`combineLatest` emits after each source has emitted at least one value, and then emits a result whenever any source updates. If `price` and `quantity` are emitted separately, downstream can receive an intermediate result between the two emissions. `combineLatest` does not automatically know that two signals belong to the same logical transaction.
 
-Nếu hai giá trị phải được quan sát như một đơn vị nhất quán, hãy phát chúng trong cùng một object snapshot hoặc dùng một event tổng hợp:
+If two values must be observed as a single consistent unit, emit them in the same snapshot object or use a composite event:
 
 ```java
 record PriceQuantity(BigDecimal price, int quantity) {}
@@ -152,13 +152,13 @@ Flux<Total> totals = priceQuantityUpdates
     ));
 ```
 
-Trong cách này, mỗi phần tử đầu vào đã chứa một cặp giá trị nhất quán. Việc thiết kế ranh giới cập nhật thường quan trọng hơn việc chỉ chọn một toán tử kết hợp.
+In this approach, each input element already holds a consistent pair of values. Designing update boundaries is often more important than merely picking a combination operator.
 
-## 6. State switching và thay đổi nguồn theo thời gian
+## 6. State Switching and Changing Sources Over Time
 
-FRP thường cần mô tả quan hệ động: một Behavior có thể chuyển sang phụ thuộc vào nguồn khác khi một sự kiện xảy ra. Các thư viện stream hỗ trợ một phần hành vi này bằng các toán tử như `switchMap` hoặc `switchOnNext`.
+FRP often needs to express dynamic relationships: a Behavior can switch to depending on a different source when an event occurs. Stream libraries support part of this behavior through operators such as `switchMap` or `switchOnNext`.
 
-Ví dụ giao diện tìm kiếm: mỗi truy vấn mới tạo một request; kết quả của truy vấn cũ không còn cần thiết sau khi người dùng nhập nội dung mới.
+Search UI example: each new query triggers a request; results of the old query are no longer needed once the user types new input.
 
 ```java
 Flux<SearchResult> results = searchTerms
@@ -167,28 +167,28 @@ Flux<SearchResult> results = searchTerms
     .switchMap(term -> searchClient.search(term));
 ```
 
-`switchMap` chuyển sang Publisher con mới khi có truy vấn mới và hủy subscription của Publisher con trước đó. Đây là một cách biểu diễn việc thay đổi nguồn hoạt động theo sự kiện. Nó không đồng nghĩa với mọi phép chuyển đổi Behavior trong FRP cổ điển; cancellation của request cũ cũng chỉ có hiệu lực đến mức API bên dưới hỗ trợ hủy.
+`switchMap` switches to a new inner Publisher when a new query arrives and cancels the subscription of the previous inner Publisher. This is one way to express changing the active source in response to events. It is not synonymous with every Behavior-switching construct in classical FRP; cancellation of old requests is also only effective to the extent the underlying API supports cancellation.
 
-Nếu mỗi request cũ vẫn cần hoàn tất và xử lý kết quả, `switchMap` không phù hợp. Khi đó có thể cân nhắc `flatMap` hoặc `concatMap` tùy yêu cầu concurrency và thứ tự.
+If every old request must still finish and have its result processed, `switchMap` is unsuitable. In that case, consider `flatMap` or `concatMap` depending on concurrency and ordering requirements.
 
-## 7. Backpressure là điểm mạnh riêng của Reactive Streams
+## 7. Backpressure as a Distinct Strength of Reactive Streams
 
-Một khác biệt quan trọng của Reactive Streams là demand được biểu diễn tường minh qua `Subscription.request(n)`. Subscriber có thể yêu cầu số phần tử muốn nhận, và Publisher tuân thủ hợp đồng không phát `onNext` vượt quá demand đã cấp.
+A major distinction of Reactive Streams is that demand is explicitly expressed via `Subscription.request(n)`. A Subscriber can request how many elements it wants to receive, and a Publisher honors the contract by not emitting `onNext` beyond the granted demand.
 
-Reactor `Flux` và RxJava `Flowable` triển khai mô hình này. Khi downstream xử lý chậm, demand có thể truyền ngược về upstream; các operator có thể dùng prefetch, buffer hoặc chính sách overflow để phối hợp tốc độ.
+Reactor `Flux` and RxJava `Flowable` implement this model. When downstream processes slowly, demand propagates back upstream; operators can use prefetching, buffering, or overflow policies to coordinate rates.
 
 ```java
 Flux<Integer> values = Flux.range(1, 5)
     .limitRate(2);
 ```
 
-`limitRate` điều tiết các request được gửi ngược upstream thành những đợt nhỏ hơn. Nó hữu ích khi nguồn tuân thủ backpressure. Một nguồn nóng không tuân thủ demand cần chính sách buffer/drop hoặc adapter riêng.
+`limitRate` throttles requests sent upstream into smaller batches. It is helpful when the source honors backpressure. A hot source that does not honor demand requires a buffer/drop policy or a dedicated adapter.
 
-Không nên kết luận rằng FRP cổ điển không có điều tiết tốc độ. Các implementation FRP có thể dùng pull, sampling, transaction hoặc cơ chế riêng để kiểm soát tính toán. Điểm khác là backpressure của Reactive Streams có một giao thức demand chuẩn hóa giữa Publisher và Subscriber, còn đây không phải thuộc tính bắt buộc của mọi mô hình FRP.
+One should not conclude that classical FRP lacks rate control. FRP implementations may use pull, sampling, transactions, or custom mechanisms to control computation. The difference is that Reactive Streams backpressure has a standardized demand protocol between Publisher and Subscriber, which is not a mandatory property of every FRP model.
 
-## 8. Scheduler và thời điểm tính toán
+## 8. Schedulers and Evaluation Timing
 
-Trong thư viện stream, scheduler là một phần rõ ràng của mô hình thực thi. Reactor dùng `subscribeOn` để điều khiển nơi subscription vào upstream bắt đầu và `publishOn` để chuyển tín hiệu downstream sang scheduler khác.
+In stream libraries, schedulers are an explicit part of the execution model. Reactor uses `subscribeOn` to control where upstream subscription begins and `publishOn` to switch downstream signals onto another scheduler.
 
 ```java
 Mono<Report> report = Mono.fromCallable(
@@ -199,13 +199,13 @@ Mono<Report> report = Mono.fromCallable(
     .map(this::calculateSummary);
 ```
 
-Tác vụ repository blocking chạy trên `boundedElastic`; phép tính sau `publishOn` chạy trên worker của `parallel`. Các ranh giới này ảnh hưởng thời điểm callback được thực thi và thứ tự quan sát tín hiệu. Chúng không thay đổi bản chất dữ liệu thành Behavior hay bảo đảm đồng bộ cập nhật nhiều nguồn.
+The blocking repository task runs on `boundedElastic`; computations after `publishOn` run on a `parallel` worker. These boundaries affect when callbacks execute and the observed ordering of signals. They do not turn data into a Behavior or guarantee synchronized updates across multiple sources.
 
-Một số hệ thống FRP cổ điển cung cấp ngữ nghĩa cập nhật theo thời điểm logic hoặc transaction. Vì vậy, khi chuyển một mô hình từ FRP sang Reactor, cần chủ động quyết định nơi đặt ranh giới scheduler, cách ghép snapshot và cách xử lý cập nhật đồng thời.
+Some classical FRP systems provide update semantics tied to logical time or transactions. Therefore, when translating an FRP model into Reactor, proactively decide where scheduler boundaries belong, how snapshots are assembled, and how concurrent updates are handled.
 
-## 9. Dùng Reactor để xây dựng một projection trạng thái
+## 9. Using Reactor to Build a State Projection
 
-Một cách thực tế để kết hợp hai tư tưởng là lưu event dưới dạng `Flux<DomainEvent>` rồi tạo projection trạng thái bằng `scan`. Ví dụ trạng thái đơn hàng:
+A practical way to combine both ideas is to store events as a `Flux<DomainEvent>` and create a state projection using `scan`. Order status example:
 
 ```java
 sealed interface OrderEvent permits OrderCreated, OrderPaid, OrderCancelled {}
@@ -227,19 +227,19 @@ record OrderState(String orderId, OrderStatus status) {
         if (event instanceof OrderCancelled cancelled) {
             return new OrderState(cancelled.orderId(), OrderStatus.CANCELLED);
         }
-        throw new IllegalArgumentException("Loại event không được hỗ trợ: " + event);
+        throw new IllegalArgumentException("Unsupported event type: " + event);
     }
 }
 ```
 
-Có thể tạo chuỗi trạng thái:
+The state sequence can be created as:
 
 ```java
 Flux<OrderState> states = orderEvents
     .scan(initialState, OrderState::apply);
 ```
 
-`scan` phát trạng thái ban đầu và từng trạng thái sau khi áp dụng event. Nếu nhiều subscriber cần cùng trạng thái mới nhất, có thể chia sẻ projection và phát lại phần tử gần nhất:
+`scan` emits the initial state and each subsequent state after applying an event. If multiple subscribers need the same latest state, the projection can be shared and the latest element replayed:
 
 ```java
 Flux<OrderState> sharedCurrentState = states
@@ -247,26 +247,26 @@ Flux<OrderState> sharedCurrentState = states
     .refCount(1);
 ```
 
-`replay(1)` giữ lại một trạng thái gần nhất; `refCount(1)` tự kết nối khi có subscriber và ngắt khi subscriber cuối cùng rời đi. Với nguồn lạnh, subscription mới sau khi ngắt có thể chạy lại nguồn và reducer. Nếu trạng thái cần tồn tại lâu dài, cần chọn lifecycle hoặc state store rõ ràng thay vì dựa vào `refCount` một cách mặc định.
+`replay(1)` retains the single most recent state; `refCount(1)` connects automatically when a subscriber arrives and disconnects when the last subscriber leaves. With a cold source, a new subscription after disconnection may re-run the source and reducer. If state must persist long-term, choose an explicit lifecycle or state store rather than relying on `refCount` by default.
 
-Đây là một projection trạng thái dựa trên event stream. Nó có nét tương đồng với Behavior vì cung cấp giá trị hiện tại và các cập nhật, nhưng vẫn giữ ngữ nghĩa Publisher/Subscriber của Reactor: mỗi subscriber có subscription, demand và cancellation riêng.
+This is a state projection built from an event stream. It resembles a Behavior in that it provides a current value and updates, yet it retains Reactor's Publisher/Subscriber semantics: each subscriber has its own subscription, demand, and cancellation.
 
-## 10. Khi nào nên dùng FRP, khi nào nên dùng thư viện stream?
+## 10. When to Use FRP vs. When to Use a Stream Library?
 
-| Bài toán | Hướng tiếp cận phù hợp | Lý do |
+| Problem | Suitable Approach | Reason |
 |---|---|---|
-| Tính giá trị giao diện từ nhiều giá trị hiện tại | Mô hình Behavior hoặc state holder reactive | Quan tâm trạng thái hiện tại và quan hệ giữa các giá trị |
-| Xử lý message từ broker theo từng phần tử | `Flux`/`Flowable` | Cần pipeline, lỗi, concurrency và backpressure |
-| Xây dựng trạng thái từ event log | Stream + reducer (`scan`) + state store | Cần lịch sử sự kiện và projection hiện tại |
-| Cập nhật UI theo giá trị mới nhất | State holder/replay latest kết hợp stream | Subscriber mới cần snapshot hiện tại |
-| Tính toán tín hiệu âm thanh hoặc dữ liệu theo thời gian | FRP hoặc thư viện signal chuyên dụng | Có thể cần mô hình thời gian và sampling chính xác hơn |
-| Gọi dịch vụ bất đồng bộ và kết hợp kết quả | `Mono`/`Flux` | Cần composition, cancellation, timeout và xử lý lỗi |
+| Computing UI values from multiple current values | Behavior model or reactive state holder | Focuses on current state and relationships among values |
+| Processing broker messages element by element | `Flux`/`Flowable` | Needs pipelines, error handling, concurrency, and backpressure |
+| Building state from an event log | Stream + reducer (`scan`) + state store | Needs event history and current projection |
+| Updating UI with the latest value | State holder/replay latest combined with streams | New subscribers need the current snapshot |
+| Audio signal processing or continuous time-series math | FRP or specialized signal library | May need a more exact time and sampling model |
+| Calling async services and combining results | `Mono`/`Flux` | Needs composition, cancellation, timeouts, and error handling |
 
-Không cần ép toàn bộ ứng dụng vào một mô hình duy nhất. Một hệ thống có thể dùng Reactor để nhận và xử lý sự kiện, lưu event bền vững, rồi cập nhật state holder cho UI hoặc các thành phần cần snapshot hiện tại.
+There is no need to force an entire application into a single model. A system can use Reactor to receive and process events, durably persist events, and update a state holder for the UI or components needing the current snapshot.
 
-## 11. Kiểm thử khác biệt giữa chuỗi sự kiện và trạng thái
+## 11. Testing the Difference Between Event Sequences and State
 
-`StepVerifier` có thể xác nhận cách `scan` chuyển các event thành snapshot trạng thái:
+`StepVerifier` can verify how `scan` turns events into state snapshots:
 
 ```java
 OrderState initial = new OrderState("order-1", OrderStatus.NEW);
@@ -286,33 +286,33 @@ StepVerifier.create(states)
     .verifyComplete();
 ```
 
-Bài kiểm thử xác nhận mỗi event tạo một snapshot trạng thái tiếp theo. Nên bổ sung các trường hợp event đến sai thứ tự, event trùng, nguồn lỗi và subscriber hủy. Nếu trạng thái dẫn xuất phụ thuộc nhiều nguồn, hãy kiểm thử trường hợp các nguồn cập nhật riêng biệt để xác định liệu có phát snapshot trung gian hay không.
+The test verifies that each event produces the next state snapshot. Additional tests should cover out-of-order events, duplicate events, source errors, and subscriber cancellation. If derived state depends on multiple sources, test cases where sources update separately to verify whether intermediate snapshots are emitted.
 
-Với Behavior hoặc state holder được chia sẻ, kiểm thử subscriber đến muộn để xác nhận nó nhận snapshot gần nhất trước các cập nhật tiếp theo. Với event stream cần bảo toàn lịch sử, kiểm thử rằng không có event nào bị bỏ do buffer, drop hoặc cancellation ngoài chính sách.
+For shared Behaviors or state holders, test late subscribers to verify they receive the most recent snapshot before subsequent updates. For event streams requiring history preservation, verify that no events are lost due to buffering, dropping, or unexpected cancellation.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Vì sao không chính xác | Cách hiểu đúng |
+| Misconception | Why It Is Incorrect | Correct Understanding |
 |---|---|---|
-| Mọi `Flux` đều là Behavior | `Flux` là Publisher phát chuỗi tín hiệu, không nhất thiết giữ trạng thái hiện tại | Dùng reducer/state holder nếu cần trạng thái |
-| `combineLatest` luôn tránh glitch | Nó kết hợp giá trị mới nhất theo từng lần phát | Phát snapshot tổng hợp nếu nhiều giá trị phải cập nhật nguyên tử |
-| `scan` tạo Behavior cổ điển | `scan` phát chuỗi trạng thái theo subscription | Nó là cách xây dựng projection trạng thái từ event stream |
-| FRP cổ điển và Reactive Streams là cùng một chuẩn | Hai khái niệm có mục tiêu và hợp đồng khác nhau | FRP là họ mô hình phản ứng theo thời gian; Reactive Streams là giao thức Publisher–Subscriber có demand |
-| Scheduler quyết định ngữ nghĩa thời gian nghiệp vụ | Scheduler quyết định nơi callback chạy | Dùng event time/sequence number cho thứ tự nghiệp vụ |
-| Backpressure có trong mọi Observable | Observable không có giao thức request | Dùng `Flux`/`Flowable` khi cần backpressure |
-| Replay latest giữ toàn bộ lịch sử | Replay giới hạn chỉ giữ số phần tử đã cấu hình | Dùng event store riêng nếu cần lịch sử đầy đủ |
+| Every `Flux` is a Behavior | `Flux` is a Publisher emitting signal sequences and does not necessarily retain current state | Use a reducer/state holder when state is needed |
+| `combineLatest` always avoids glitches | It combines the latest values on each emission | Emit a composite snapshot when multiple values must update atomically |
+| `scan` creates a classical Behavior | `scan` emits a state sequence per subscription | It is a way to build a state projection from an event stream |
+| Classical FRP and Reactive Streams are the same standard | The two concepts have different goals and contracts | FRP is a family of time-based reactive models; Reactive Streams is a Publisher–Subscriber protocol with demand |
+| Schedulers define business time semantics | Schedulers determine where callbacks run | Use event time/sequence numbers for business ordering |
+| Backpressure exists in every Observable | Observable has no request protocol | Use `Flux`/`Flowable` when backpressure is needed |
+| Replay latest retains full history | Bounded replay retains only the configured number of elements | Use a separate event store if full history is required |
 
-## 13. Quy trình thiết kế hệ thống kết hợp
+## 13. Design Workflow for Hybrid Systems
 
-Khi ứng dụng vừa xử lý sự kiện vừa duy trì trạng thái, hãy xác định:
+When an application both processes events and maintains state, determine:
 
-1. **Điều gì là event?** Định nghĩa signal miền nghiệp vụ có ID, timestamp và payload rõ ràng.
-2. **Điều gì là trạng thái hiện tại?** Xác định snapshot hoặc Behavior cần cung cấp cho consumer.
-3. **Reducer có thuần không?** Cùng state và event nên tạo cùng state tiếp theo; side effect đặt ở bước riêng.
-4. **Thứ tự sự kiện dựa trên mốc nào?** Phân biệt event time với processing time và xử lý event đến muộn.
-5. **Nhiều nguồn có cần cập nhật nguyên tử không?** Nếu có, phát snapshot tổng hợp hoặc dùng cơ chế transaction thay vì giả định `combineLatest` tự gom các lần phát thành một giao dịch.
-6. **Downstream có cần backpressure không?** Dùng Publisher tuân thủ Reactive Streams và đặt chính sách buffer/overflow phù hợp.
-7. **Trạng thái được chia sẻ trong bao lâu?** Chọn replay, cache hoặc state store theo vòng đời và số subscriber.
-8. **Cần kiểm thử điều gì?** Kiểm tra chuỗi event, snapshot, subscriber đến muộn, event trùng, lỗi, cancellation và cập nhật đồng thời.
+1. **What is an event?** Define domain signals with clear IDs, timestamps, and payloads.
+2. **What is the current state?** Identify the snapshot or Behavior that consumers need.
+3. **Is the reducer pure?** Same state and event should produce the same next state; place side effects in a separate step.
+4. **What clock defines event order?** Distinguish event time from processing time and handle late events.
+5. **Do multiple sources need atomic updates?** If yes, emit a composite snapshot or use a transaction mechanism rather than assuming `combineLatest` groups emissions into one transaction.
+6. **Does downstream need backpressure?** Use Reactive Streams-compliant Publishers and configure appropriate buffer/overflow policies.
+7. **How long is state shared?** Choose replay, cache, or a state store based on lifecycle and subscriber count.
+8. **What needs testing?** Verify event sequences, snapshots, late subscribers, duplicate events, errors, cancellation, and concurrent updates.
 
-FRP cổ điển cung cấp cách tư duy về Behavior và Event như các giá trị và lần xảy ra gắn với thời gian. Reactor và RxJava cung cấp công cụ thực thi pipeline sự kiện bất đồng bộ với các hợp đồng rõ ràng về subscription, tín hiệu, demand, cancellation và scheduler. Hai hướng tiếp cận có thể bổ trợ nhau: dùng stream để tiếp nhận và biến đổi sự kiện, reducer để tạo trạng thái, rồi công bố snapshot hiện tại cho những thành phần cần quan sát Behavior. Điều quan trọng là không đồng nhất chuỗi tín hiệu với giá trị hiện tại, cũng không giả định một toán tử stream tự cung cấp mọi ngữ nghĩa thời gian và nhất quán của FRP cổ điển.
+Classical FRP offers a way to think about Behaviors and Events as values and occurrences tied to time. Reactor and RxJava provide tools for executing asynchronous event pipelines with clear contracts for subscriptions, signals, demand, cancellation, and schedulers. The two approaches complement each other: use streams to ingest and transform events, reducers to build state, and publish current snapshots to components that observe Behavior. The key is not to equate a signal sequence with a current value, nor assume a stream operator automatically provides all the time and consistency semantics of classical FRP.

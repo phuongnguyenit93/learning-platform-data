@@ -1,338 +1,339 @@
-# Container là tiến trình được cách ly trên nhân dùng chung
+# Containers Are Isolated Processes on a Shared Kernel
 
-Một máy chủ có thể cần chạy nhiều ứng dụng với phiên bản thư viện, cấu hình và yêu cầu tài nguyên khác nhau. Nếu cài tất cả ứng dụng trực tiếp lên cùng một hệ điều hành, các phụ thuộc có thể xung đột và việc triển khai trở nên khó lặp lại. **Container** giải quyết một phần vấn đề đó bằng cách đóng gói môi trường chạy của ứng dụng và dùng các cơ chế của hệ điều hành để cách ly những tiến trình bên trong.
+A single server may need to run multiple applications with different library versions, configurations, and resource requirements. If all applications are installed directly onto the same operating system, dependencies can conflict and deployments become hard to reproduce. **Containers** partially solve that problem by packaging the application's runtime environment and using operating system mechanisms to isolate the processes inside.
 
-Container thường được mô tả như một môi trường thực thi nhẹ. Điểm cốt lõi của mô hình này là các container trên cùng một máy Linux **dùng chung nhân hệ điều hành (kernel)**, trong khi mỗi container có thể nhìn thấy một tập tiến trình, cây thư mục, tên máy, giao diện mạng và giới hạn tài nguyên riêng. Vì không phải khởi động một kernel khách cho từng container, container thường khởi động nhanh và dùng ít tài nguyên hơn máy ảo đầy đủ.
+Containers are often described as a lightweight execution environment. The core point of this model is that containers on the same Linux machine **share the operating system kernel**, while each container can see its own set of processes, directory tree, hostname, network interfaces, and resource limits. Because there is no need to boot a guest kernel for each container, containers typically start fast and use fewer resources than full virtual machines.
 
-Trong phạm vi hệ thống máy tính, container kết nối trực tiếp kiến thức về tiến trình, không gian địa chỉ, hệ thống tệp, mạng, quyền truy cập và lập lịch. Hiểu container đòi hỏi phân biệt phần nào do kernel cung cấp, phần nào do runtime thiết lập và phần nào được đóng gói trong image.
+Within computer systems, containers directly connect knowledge of processes, address spaces, filesystems, networking, access permissions, and scheduling. Understanding containers requires distinguishing what the kernel provides, what the runtime sets up, and what is packaged inside the image.
 
-## 1. Container là gì?
+## 1. What Is a Container?
 
-Container là một môi trường thực thi trong đó một hoặc nhiều tiến trình được chạy với các góc nhìn tài nguyên và quyền truy cập được giới hạn bằng cơ chế của hệ điều hành. Trên Linux, các cơ chế nền tảng quan trọng gồm **namespaces**, **cgroups**, cùng các cơ chế kiểm soát bảo mật như Linux capabilities, seccomp và Linux Security Modules.
+A container is an execution environment in which one or more processes run with resource views and access permissions restricted by operating system mechanisms. On Linux, the key foundational mechanisms include **namespaces**, **cgroups**, along with security control mechanisms such as Linux capabilities, seccomp, and Linux Security Modules.
 
-Một container đang chạy thường có:
+A running container typically has:
 
-- Một tiến trình khởi đầu, thường được gọi là tiến trình chính hoặc tiến trình PID 1 bên trong PID namespace của container.
-- Một hệ thống tệp gốc (*root filesystem*) chứa chương trình, thư viện và tệp cấu hình mà ứng dụng cần.
-- Một tập namespace tạo góc nhìn riêng về một số tài nguyên hệ thống.
-- Các thiết lập tài nguyên và quyền truy cập do runtime hoặc nền tảng triển khai cấu hình.
-- Có thể có mạng, volume, thiết bị hoặc các tài nguyên được gắn từ máy chủ.
+- An initial process, commonly called the main process or PID 1 process inside the container's PID namespace.
+- A root filesystem (*root filesystem*) containing the programs, libraries, and configuration files the application needs.
+- A set of namespaces creating an isolated view of certain system resources.
+- Resource and access settings configured by the runtime or deployment platform.
+- Possibly networking, volumes, devices, or resources mounted from the host.
 
-Container không phải là một loại tiến trình hoàn toàn mới mà kernel phải mô phỏng như một máy tính riêng. Trên Linux, runtime cấu hình các cơ chế kernel rồi khởi chạy tiến trình trong môi trường đó. Kernel vẫn lập lịch các tiến trình container như những tiến trình thông thường, nhưng áp dụng namespace, cgroup và các chính sách bảo vệ đã cấu hình.
+A container is not a completely new type of process that the kernel must emulate as a separate computer. On Linux, the runtime configures the kernel mechanisms and then launches the process in that environment. The kernel still schedules container processes like ordinary processes, while applying the configured namespaces, cgroups, and protection policies.
 
-Trong thực tế, từ “container” có thể chỉ môi trường thực thi, nhóm tiến trình liên quan, hoặc đơn vị được một công cụ như Docker quản lý. Một container có thể chứa nhiều tiến trình, dù cách dùng phổ biến là đóng gói một dịch vụ hoặc một thành phần ứng dụng và để tiến trình chính điều phối công việc.
+In practice, the word "container" can refer to the execution environment, the group of related processes, or the unit managed by a tool such as Docker. A container can hold multiple processes, although the common practice is to package a single service or application component and let the main process coordinate the work.
 
-## 2. Container dùng chung kernel với máy chủ
+## 2. Containers Share the Kernel with the Host
 
-Kernel chịu trách nhiệm quản lý CPU, bộ nhớ, tiến trình, thiết bị, hệ thống tệp và mạng. Khi một ứng dụng chạy trong container Linux, các lệnh hệ thống (*system calls*) của nó vẫn được xử lý bởi kernel Linux của máy chủ.
+The kernel is responsible for managing CPU, memory, processes, devices, filesystems, and networking. When an application runs inside a Linux container, its system calls (*system calls*) are still handled by the host's Linux kernel.
 
-    Máy vật lý hoặc máy ảo Linux
+    Physical machine or Linux virtual machine
     ┌─────────────────────────────────────────────────────────────┐
-    │  Kernel Linux dùng chung                                     │
-    │  Tiến trình, bộ nhớ, hệ thống tệp, mạng, namespaces, cgroups │
+    │  Shared Linux Kernel                                        │
+    │  Processes, memory, filesystems, networking, namespaces,    │
+    │  cgroups                                                    │
     ├──────────────────────┬──────────────────────┬───────────────┤
-    │ Container A          │ Container B          │ Tiến trình host│
-    │ Ứng dụng A           │ Ứng dụng B           │ Dịch vụ hệ thống│
-    │ Thư viện A           │ Thư viện B           │               │
+    │ Container A          │ Container B          │ Host process  │
+    │ Application A        │ Application B        │ System service│
+    │ Libraries A          │ Libraries B          │               │
     │ Root filesystem A    │ Root filesystem B    │               │
     │ Namespace A          │ Namespace B          │               │
     └──────────────────────┴──────────────────────┴───────────────┘
 
-Sơ đồ thể hiện các môi trường người dùng khác nhau cùng dựa trên một kernel. Root filesystem và namespace riêng giúp tiến trình trong container có góc nhìn khác nhau, nhưng không tạo ra kernel độc lập cho mỗi container.
+The diagram shows different user environments built on the same kernel. Separate root filesystems and namespaces give processes inside containers different views, but do not create an independent kernel for each container.
 
-Điều này giải thích một số đặc điểm:
+This explains several characteristics:
 
-- Container Linux thường khởi động nhanh vì không cần khởi động hệ điều hành khách.
-- Các container trên cùng máy phải tương thích với kernel đang chạy. Image có thể chứa thư viện và chương trình của một bản phân phối Linux khác, nhưng không mang theo một kernel Linux riêng để tự khởi động.
-- Lỗi hoặc lỗ hổng nghiêm trọng trong kernel có thể ảnh hưởng đến nhiều container cùng máy.
-- Container có thể đóng gói không gian người dùng (*user space*) khác nhau, nhưng vẫn dựa vào giao diện system call của kernel máy chủ.
+- Linux containers usually start quickly because there is no need to boot a guest operating system.
+- Containers on the same machine must be compatible with the running kernel. An image may contain libraries and programs from a different Linux distribution, but it does not carry its own Linux kernel to boot.
+- A severe bug or vulnerability in the kernel can affect multiple containers on the same machine.
+- Containers can package different user spaces (*user space*), yet still rely on the host kernel's system call interface.
 
-Trên Linux, container thường chạy trực tiếp trên kernel của máy Linux. Trên Windows hoặc macOS, công cụ chạy Linux container phổ biến thường sử dụng một máy ảo Linux hoặc môi trường Linux tương thích làm nơi cung cấp kernel. Vì vậy, khi dùng Docker Desktop trên máy Windows, kernel phục vụ Linux container có thể thuộc máy ảo nền chứ không phải kernel Windows của máy chủ.
+On Linux, containers typically run directly on the Linux machine's kernel. On Windows or macOS, popular tools for running Linux containers typically use a Linux virtual machine or compatible Linux environment to provide the kernel. Therefore, when using Docker Desktop on a Windows machine, the kernel serving Linux containers may belong to the underlying virtual machine rather than the host's Windows kernel.
 
-## 3. Namespace: tạo góc nhìn riêng về tài nguyên
+## 3. Namespaces: Creating Separate Views of Resources
 
-**Namespace** là cơ chế kernel Linux giúp một nhóm tiến trình nhìn thấy một tập tài nguyên hoặc định danh riêng. Hai nhóm tiến trình có thể sử dụng cùng kernel nhưng nhìn thấy các đối tượng hệ thống khác nhau.
+A **namespace** is a Linux kernel mechanism that allows a group of processes to see a separate set of resources or identifiers. Two groups of processes can use the same kernel while seeing different system objects.
 
-Các loại namespace thường gặp:
+Common namespace types:
 
-| Namespace | Tài nguyên hoặc góc nhìn được cách ly | Ví dụ trong container |
+| Namespace | Isolated resource or view | Example in a container |
 |---|---|---|
-| PID | Định danh và cây tiến trình | Tiến trình chính có PID 1 bên trong container |
-| Mount | Các điểm gắn kết và cây hệ thống tệp | Container có root filesystem riêng |
-| Network | Giao diện mạng, địa chỉ, bảng định tuyến, socket và một số cấu hình mạng | Container có giao diện mạng và địa chỉ IP riêng |
-| UTS | Tên máy và tên miền NIS | Container có hostname riêng |
-| IPC | Một số cơ chế giao tiếp liên tiến trình System V và POSIX | Không gian IPC được phân tách |
-| User | Ánh xạ UID/GID và quyền người dùng | UID 0 bên trong container có thể ánh xạ sang UID không đặc quyền trên host |
-| Cgroup | Góc nhìn về cây cgroup | Tiến trình nhìn thấy phạm vi cgroup được giới hạn |
+| PID | Process identifiers and process tree | The main process has PID 1 inside the container |
+| Mount | Mount points and filesystem tree | The container has its own root filesystem |
+| Network | Network interfaces, addresses, routing tables, sockets, and certain network configurations | The container has its own network interface and IP address |
+| UTS | Hostname and NIS domain name | The container has its own hostname |
+| IPC | Certain System V and POSIX inter-process communication mechanisms | IPC space is separated |
+| User | UID/GID mapping and user privileges | UID 0 inside the container can map to an unprivileged UID on the host |
+| Cgroup | View of the cgroup tree | Processes see a restricted cgroup scope |
 
-Không phải mọi container đều phải sử dụng tất cả loại namespace theo cùng một cấu hình. Runtime và nền tảng triển khai quyết định namespace nào được tạo, namespace nào được chia sẻ và namespace nào được dùng chung với host hoặc container khác.
+Not every container has to use all namespace types with the same configuration. The runtime and deployment platform decide which namespaces are created, which are shared, and which are kept in common with the host or another container.
 
-### 3.1. PID namespace
+### 3.1. PID Namespace
 
-PID namespace tạo không gian định danh tiến trình riêng. Một tiến trình có thể có PID 1 bên trong container nhưng có PID khác khi nhìn từ host. Tiến trình trong namespace thông thường chỉ nhìn thấy các tiến trình thuộc namespace đó và các namespace con phù hợp.
+The PID namespace creates an isolated process identifier space. A process can have PID 1 inside the container while having a different PID when viewed from the host. Processes in a namespace normally only see processes belonging to that namespace and appropriate child namespaces.
 
-Ví dụ, khi chạy lệnh ps bên trong container, danh sách có thể chỉ gồm tiến trình ứng dụng và các tiến trình mà nó tạo ra. Trên host, quản trị viên có thể nhìn thấy tiến trình đó cùng nhiều tiến trình khác của toàn máy.
+For example, when running `ps` inside a container, the list may only include the application process and the processes it spawns. On the host, an administrator can see that process alongside many other processes across the entire machine.
 
-Tiến trình đầu tiên trong PID namespace thường nhận PID 1. Nó có trách nhiệm đặc biệt trong việc nhận tín hiệu và thu gom các tiến trình con mồ côi (*orphaned processes*) được chuyển giao cho nó. Nếu ứng dụng không xử lý tín hiệu kết thúc hoặc không thu gom tiến trình con đúng cách, container có thể dừng không sạch hoặc để lại tiến trình zombie trong phạm vi của nó. Với ứng dụng phức tạp, có thể dùng một chương trình init nhỏ làm tiến trình PID 1 để xử lý các trách nhiệm này.
+The first process in a PID namespace typically receives PID 1. It has special responsibilities for receiving signals and reaping orphaned child processes (*orphaned processes*) reparented to it. If the application does not handle termination signals or reap child processes properly, the container may not stop cleanly or may leave zombie processes within its scope. For complex applications, a small init program can be used as the PID 1 process to handle these responsibilities.
 
-### 3.2. Mount namespace và root filesystem
+### 3.2. Mount Namespace and Root Filesystem
 
-Mount namespace cho phép mỗi nhóm tiến trình có bảng gắn kết riêng. Runtime có thể chuẩn bị một cây thư mục cho container, gắn root filesystem vào đó, rồi chuyển tiến trình vào góc nhìn mới.
+The mount namespace gives each group of processes its own mount table. The runtime can prepare a directory tree for the container, mount the root filesystem there, and then switch the process into the new view.
 
-Từ bên trong container, ứng dụng có thể thấy /etc, /usr, /app hoặc /var như một hệ thống tệp của riêng nó. Các đường dẫn đó được phân giải theo mount namespace của container. Một thư mục trên host có thể được gắn vào một vị trí trong container, nhưng đường dẫn host và đường dẫn container không nhất thiết giống nhau.
+From inside the container, the application may see `/etc`, `/usr`, `/app`, or `/var` as its own filesystem. Those paths are resolved according to the container's mount namespace. A directory on the host can be mounted at a location inside the container, and the host path and container path do not have to be identical.
 
-Ví dụ, thư mục /srv/site trên host có thể được bind mount vào /usr/share/nginx/html trong container. Ứng dụng bên trong container đọc dữ liệu ở đường dẫn thứ hai, còn quản trị viên trên host quản lý dữ liệu tại đường dẫn thứ nhất.
+For example, `/srv/site` on the host can be bind-mounted to `/usr/share/nginx/html` in the container. The application inside the container reads data at the second path, while the administrator on the host manages the data at the first path.
 
-### 3.3. Network namespace
+### 3.3. Network Namespace
 
-Network namespace tạo góc nhìn mạng riêng, bao gồm giao diện mạng, địa chỉ IP, bảng định tuyến, bảng neighbor và các cấu hình mạng liên quan. Container có thể có một cặp giao diện mạng ảo nối với bridge trên host.
+The network namespace creates an isolated network view, including network interfaces, IP addresses, routing tables, neighbor tables, and related network configurations. A container can have a virtual network interface pair connected to a bridge on the host.
 
-Trong cấu hình bridge phổ biến, tiến trình trong container sử dụng địa chỉ IP nội bộ. Runtime có thể thiết lập NAT hoặc ánh xạ cổng để lưu lượng từ bên ngoài đến được dịch vụ trong container. Ví dụ, ánh xạ cổng host 8080 đến cổng 80 của container cho phép người dùng truy cập dịch vụ qua host:8080.
+In a typical bridge configuration, processes in the container use an internal IP address. The runtime can set up NAT or port mapping so external traffic reaches the service in the container. For example, mapping host port 8080 to container port 80 lets users reach the service via `host:8080`.
 
-Network namespace không tự động bảo đảm mọi container có mạng riêng biệt hoàn toàn. Các container có thể được cấu hình dùng chung network namespace, kết nối cùng một mạng ảo hoặc dùng chế độ mạng host tùy công cụ và mục đích.
+A network namespace does not automatically guarantee that every container has completely isolated networking. Containers can be configured to share a network namespace, connect to the same virtual network, or use host networking mode depending on the tool and purpose.
 
-## 4. Cgroups: theo dõi và giới hạn tài nguyên
+## 4. Cgroups: Tracking and Limiting Resources
 
-**Control groups (cgroups)** là cơ chế của kernel Linux để tổ chức tiến trình thành nhóm, theo dõi mức sử dụng và áp dụng giới hạn cho một số tài nguyên. Namespace tạo góc nhìn riêng; cgroups tập trung vào việc quản lý và kiểm soát mức tiêu thụ tài nguyên.
+**Control groups (cgroups)** are a Linux kernel mechanism for organizing processes into groups, tracking usage, and enforcing limits on certain resources. Namespaces create isolated views; cgroups focus on managing and controlling resource consumption.
 
-Các loại tài nguyên thường được quản lý gồm:
+Commonly managed resource types include:
 
-- **CPU:** giới hạn tỷ lệ hoặc ngân sách thời gian CPU, đồng thời theo dõi mức sử dụng.
-- **Bộ nhớ:** đặt giới hạn bộ nhớ và ghi nhận mức sử dụng; nếu vượt giới hạn, kernel có thể thực hiện hành động như kích hoạt OOM handling trong phạm vi liên quan.
-- **Số tiến trình:** giới hạn số lượng tiến trình hoặc luồng được tạo trong nhóm.
-- **Vào/ra khối:** theo dõi hoặc giới hạn lưu lượng đọc/ghi trên thiết bị được hỗ trợ.
+- **CPU:** limiting the share or CPU time budget, while tracking usage.
+- **Memory:** setting memory limits and accounting usage; if the limit is exceeded, the kernel can take actions such as triggering OOM handling within the relevant scope.
+- **Number of processes:** limiting the number of processes or threads created in the group.
+- **Block I/O:** tracking or limiting read/write throughput on supported devices.
 
-Ví dụ, quản trị viên có thể cấu hình container có giới hạn bộ nhớ 512 MiB và tối đa 1,5 CPU. Khi ứng dụng tăng mức sử dụng tài nguyên, kernel áp dụng chính sách cgroup tương ứng.
+For example, an administrator can configure a container with a 512 MiB memory limit and at most 1.5 CPUs. As the application increases resource usage, the kernel enforces the corresponding cgroup policy.
 
-Nếu không đặt giới hạn, không nên giả định container tự động có một phần CPU hoặc RAM cố định. Container vẫn có thể cạnh tranh tài nguyên với tiến trình khác trên host. Cgroups giúp nền tảng triển khai đặt giới hạn, phân bổ tương đối và quan sát mức sử dụng một cách có hệ thống.
+If no limits are set, you should not assume a container automatically receives a fixed share of CPU or RAM. The container can still compete for resources with other processes on the host. Cgroups help the deployment platform set limits, relative allocations, and observe usage systematically.
 
-Linux có cgroups v1 và cgroups v2. Cgroups v2 cung cấp mô hình phân cấp thống nhất hơn; chi tiết controller và cách cấu hình phụ thuộc phiên bản kernel, bản phân phối và runtime.
+Linux has cgroups v1 and cgroups v2. Cgroups v2 provides a more unified hierarchical model; specific controllers and configuration details depend on the kernel version, distribution, and runtime.
 
-## 5. Các lớp tạo nên một container
+## 5. Layers That Make Up a Container
 
-Để hiểu container được tạo ra như thế nào, cần phân biệt image, container đang chạy, runtime và công cụ quản lý container.
+To understand how a container is created, it is necessary to distinguish an image, a running container, a runtime, and a container management tool.
 
-### 5.1. Container image
+### 5.1. Container Image
 
-**Image** là gói bất biến theo phiên bản hoặc digest, chứa hệ thống tệp gốc và metadata cần thiết để tạo môi trường chạy. Image thường gồm nhiều lớp (*layers*), chẳng hạn:
+An **image** is an immutable package identified by tag or digest containing the root filesystem and metadata needed to create a runtime environment. An image typically consists of multiple layers (*layers*), such as:
 
-- Lớp nền của hệ điều hành người dùng, ví dụ một bộ thư viện tối thiểu.
-- Các thư viện phụ thuộc của ứng dụng.
-- Mã nguồn đã biên dịch hoặc tệp ứng dụng.
-- Cấu hình mặc định như lệnh khởi chạy, biến môi trường và thư mục làm việc.
+- A user-space base OS layer, for example a minimal set of libraries.
+- Application dependency libraries.
+- Compiled source code or application files.
+- Default configuration such as the startup command, environment variables, and working directory.
 
-Image không phải là máy ảo hoàn chỉnh và không mang theo kernel để khởi động. Image cũng không nhất thiết chứa mọi dữ liệu mà ứng dụng cần trong suốt vòng đời; dữ liệu bền vững thường được đặt trên volume hoặc dịch vụ lưu trữ bên ngoài.
+An image is not a complete virtual machine and does not carry a kernel to boot. Nor does an image necessarily contain all the data an application needs throughout its lifecycle; persistent data is usually placed on volumes or external storage services.
 
-### 5.2. Container được tạo từ image
+### 5.2. Creating a Container from an Image
 
-Khi tạo container từ image, runtime chuẩn bị một môi trường thực thi với root filesystem, cấu hình namespace, cgroup, quyền và các kết nối tài nguyên. Một cách triển khai phổ biến là kết hợp các lớp image chỉ đọc với một lớp ghi riêng của container.
+When creating a container from an image, the runtime prepares an execution environment with a root filesystem, namespace configuration, cgroups, permissions, and resource attachments. A common implementation combines the read-only image layers with a container-specific writable layer.
 
-Nếu dùng hệ thống tệp dạng union như OverlayFS, các lớp chỉ đọc được ghép với một lớp ghi để tạo góc nhìn thống nhất. Khi ứng dụng sửa hoặc tạo tệp trong container, thay đổi thường được ghi vào lớp ghi của container. Xóa container có thể làm mất lớp ghi này; do đó không nên dùng lớp ghi tạm của container làm nơi duy nhất lưu dữ liệu quan trọng.
+When using a union filesystem such as OverlayFS, the read-only layers are merged with a writable layer to present a unified view. When the application modifies or creates files in the container, changes are usually written to the container's writable layer. Removing the container can delete this writable layer; therefore, the temporary container writable layer should not be used as the sole storage location for important data.
 
-### 5.3. Runtime và engine
+### 5.3. Runtime and Engine
 
-Các thành phần thường gặp trong hệ sinh thái container:
+Common components in the container ecosystem:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Công cụ hoặc engine | Cung cấp giao diện tạo, chạy, dừng, xem log và quản lý container, image, network, volume |
-| Runtime cấp cao | Quản lý vòng đời container, chuẩn bị cấu hình và phối hợp các thành phần khác |
-| Runtime cấp thấp | Thiết lập môi trường kernel cần thiết và khởi chạy tiến trình container |
-| Kernel | Cung cấp namespaces, cgroups, hệ thống tệp, mạng và các cơ chế bảo mật |
+| Tool or engine | Provides an interface to create, run, stop, view logs, and manage containers, images, networks, and volumes |
+| High-level runtime | Manages container lifecycle, prepares configuration, and coordinates other components |
+| Low-level runtime | Sets up the required kernel environment and launches the container process |
+| Kernel | Provides namespaces, cgroups, filesystems, networking, and security mechanisms |
 
-Trong hệ sinh thái OCI, đặc tả image mô tả định dạng image, đặc tả runtime mô tả cấu hình và môi trường thực thi, còn đặc tả phân phối mô tả cách trao đổi image. Các runtime như runc hoặc crun có thể thực hiện việc tạo môi trường container ở tầng thấp. Docker Engine và các công cụ tương tự cung cấp trải nghiệm quản lý ở tầng cao hơn. Cách phối hợp cụ thể thay đổi theo sản phẩm và cấu hình.
+In the OCI ecosystem, the image specification describes the image format, the runtime specification describes the configuration and execution environment, and the distribution specification describes how images are exchanged. Runtimes such as `runc` or `crun` can handle creating the container environment at the lower layer. Docker Engine and similar tools provide a higher-level management experience. Exact coordination varies by product and configuration.
 
-## 6. Vòng đời container
+## 6. Container Lifecycle
 
-Một container thường trải qua các giai đoạn sau:
+A container typically goes through the following stages:
 
-1. **Chuẩn bị image:** công cụ tìm image cục bộ hoặc tải image từ registry.
-2. **Tạo container:** thiết lập metadata, root filesystem, mount, namespace, cgroup, biến môi trường và cấu hình mạng.
-3. **Khởi chạy:** runtime tạo tiến trình chính trong môi trường đã chuẩn bị.
-4. **Đang chạy:** kernel lập lịch các tiến trình container, xử lý system call và áp dụng chính sách tài nguyên.
-5. **Dừng:** công cụ gửi tín hiệu kết thúc cho tiến trình chính; nếu tiến trình không dừng trong thời gian cho phép, công cụ có thể gửi tín hiệu cưỡng bức.
-6. **Xóa:** metadata và lớp ghi tạm được giải phóng theo chính sách của công cụ; volume hoặc dữ liệu bên ngoài có thể vẫn tồn tại.
+1. **Image preparation:** the tool locates the image locally or pulls it from a registry.
+2. **Container creation:** sets up metadata, root filesystem, mounts, namespaces, cgroups, environment variables, and network configuration.
+3. **Startup:** the runtime spawns the main process in the prepared environment.
+4. **Running:** the kernel schedules container processes, handles system calls, and enforces resource policies.
+5. **Stopping:** the tool sends a termination signal to the main process; if the process does not exit within the allowed grace period, the tool may send a forced termination signal.
+6. **Removal:** metadata and the temporary writable layer are freed according to the tool's policy; volumes or external data may remain.
 
-Container dừng không có nghĩa image bị xóa. Image có thể được dùng để tạo container mới. Tương tự, xóa container không nhất thiết xóa volume đã gắn vào container.
+Stopping a container does not mean the image is deleted. The image can be used to create new containers. Similarly, deleting a container does not necessarily delete volumes attached to the container.
 
-### Container và tiến trình chính
+### Container and Main Process
 
-Trong cách dùng phổ biến, vòng đời container gắn với tiến trình chính. Khi tiến trình chính kết thúc, runtime thường coi container đã dừng, ngay cả khi mục đích ban đầu của ứng dụng chưa hoàn tất. Vì vậy, lệnh khởi chạy container cần chạy tiến trình foreground phù hợp.
+In common usage, a container's lifecycle is tied to its main process. When the main process exits, the runtime generally considers the container stopped, even if the application's original purpose was not completed. Therefore, the container startup command needs to run an appropriate foreground process.
 
-Một mô hình dễ vận hành là để một dịch vụ chính chạy ở foreground trong container. Nếu cần nhiều thành phần độc lập, thường nên quản lý chúng bằng các container riêng và để hệ thống điều phối kết nối chúng. Tuy nhiên, một container vẫn có thể chạy nhiều tiến trình nếu ứng dụng cần, miễn là có cơ chế quản lý tiến trình và tín hiệu rõ ràng.
+An easy-to-operate pattern is to run a single primary service in the foreground inside the container. If multiple independent components are needed, it is usually better to manage them in separate containers and let an orchestration system connect them. However, a single container can still run multiple processes if the application requires it, provided there is a clear process and signal management mechanism.
 
-## 7. Mạng và lưu trữ của container
+## 7. Container Networking and Storage
 
-### Mạng
+### Networking
 
-Container có thể giao tiếp qua loopback bên trong network namespace, qua mạng ảo giữa các container hoặc qua giao diện kết nối với host. Cấu hình phổ biến trên máy Linux là:
+A container can communicate via loopback inside its network namespace, via virtual networks between containers, or via interfaces connected to the host. A common setup on a Linux host is:
 
-    Client bên ngoài
+    External client
           |
           v
       Host:8080
           |
-          | ánh xạ cổng / NAT
+          | port mapping / NAT
           v
-      Bridge mạng ảo
+      Virtual network bridge
           |
           v
       Container:80
           |
           v
-      Tiến trình web server
+      Web server process
 
-Ánh xạ cổng là cơ chế chuyển lưu lượng giữa cổng host và cổng trong container. Nó không đồng nghĩa dịch vụ tự động an toàn trước Internet; firewall, địa chỉ bind, xác thực và chính sách mạng vẫn cần được cấu hình.
+Port mapping is the mechanism that forwards traffic between a host port and a container port. It does not mean the service is automatically safe from the Internet; firewalls, bind addresses, authentication, and network policies still need to be configured.
 
-### Lưu trữ
+### Storage
 
-Có ba kiểu dữ liệu cần phân biệt:
+There are three data locations to distinguish:
 
-- **Lớp ghi của container:** thay đổi trong root filesystem của container; thường gắn với vòng đời container và có thể mất khi xóa container.
-- **Bind mount:** gắn một đường dẫn có sẵn trên host vào một đường dẫn trong container.
-- **Volume do nền tảng quản lý:** vùng lưu trữ được công cụ quản lý độc lập với lớp ghi của container, phù hợp cho dữ liệu cần tồn tại qua các lần tạo container.
+- **Container writable layer:** changes in the container's root filesystem; typically tied to the container's lifecycle and may be lost when the container is removed.
+- **Bind mount:** mounts an existing path on the host to a path inside the container.
+- **Platform-managed volume:** a storage area managed by the tool independently of the container's writable layer, suitable for data that must persist across container recreations.
 
-Ví dụ, một cơ sở dữ liệu có thể chạy trong container nhưng lưu thư mục dữ liệu trên volume. Khi cập nhật image hoặc thay container, dữ liệu vẫn có thể được giữ lại nếu volume không bị xóa và ứng dụng ghi đúng vào vị trí đã gắn.
+For example, a database can run in a container while storing its data directory on a volume. When updating the image or replacing the container, the data can still be preserved if the volume is not deleted and the application writes to the mounted path.
 
-Không nên gắn tùy tiện các thư mục nhạy cảm của host vào container. Bind mount có thể cấp cho ứng dụng quyền đọc hoặc sửa dữ liệu trên máy chủ tùy quyền và tùy chọn mount. Gắn Docker socket vào container cũng có thể trao quyền kiểm soát rất lớn đối với daemon và host.
+Do not arbitrarily mount sensitive host directories into a container. A bind mount can grant the application read or write access to host data depending on permissions and mount options. Mounting the Docker socket into a container can also grant broad control over the daemon and host.
 
-## 8. Container khác máy ảo như thế nào?
+## 8. How Do Containers Differ from Virtual Machines?
 
-Container và máy ảo đều giúp tách môi trường thực thi, nhưng ranh giới cách ly được tạo ở những lớp khác nhau.
+Both containers and virtual machines separate execution environments, but the isolation boundary is created at different layers.
 
-| Tiêu chí | Container | Máy ảo (VM) |
+| Criterion | Container | Virtual Machine (VM) |
 |---|---|---|
-| Kernel | Dùng chung kernel của hệ điều hành host hoặc kernel của máy ảo nền | Mỗi VM chạy kernel của hệ điều hành khách |
-| Đơn vị cách ly chính | Tiến trình và tài nguyên được cấu hình qua cơ chế kernel | Máy tính ảo với CPU, bộ nhớ, thiết bị ảo và hệ điều hành khách |
-| Khởi động | Thường nhanh, vì khởi chạy tiến trình | Thường lâu hơn, vì phải khởi động hệ điều hành khách |
-| Tài nguyên cơ sở | Thường ít hơn, chia sẻ kernel và nhiều dịch vụ nền | Thường cần tài nguyên cho kernel và hệ điều hành khách |
-| Khác hệ điều hành kernel | Container Linux không tự mang kernel Linux riêng | VM có thể chạy kernel và hệ điều hành khách khác host nếu hypervisor hỗ trợ |
-| Cách ly | Dựa nhiều vào cấu hình và bảo mật kernel | Có ranh giới hypervisor và phần cứng ảo hóa |
+| Kernel | Shares the host OS kernel or an underlying VM's kernel | Each VM runs its own guest OS kernel |
+| Primary unit of isolation | Processes and resources configured via kernel mechanisms | Virtual machine with virtual CPU, memory, virtual devices, and guest OS |
+| Startup | Usually fast, since it starts processes | Usually slower, since it must boot a guest OS |
+| Base resource overhead | Usually lower, sharing the kernel and many background services | Usually requires resources for the guest kernel and OS |
+| Different OS kernel | Linux containers do not carry their own Linux kernel | VMs can run a different kernel and guest OS than the host if supported by the hypervisor |
+| Isolation | Relies heavily on kernel configuration and security | Has hypervisor and hardware virtualization boundaries |
 
-Container phù hợp khi cần đóng gói ứng dụng, triển khai nhanh và chạy nhiều dịch vụ trên cùng nền kernel tương thích. VM phù hợp khi cần kernel riêng, hệ điều hành khách khác biệt hoặc ranh giới ảo hóa ở cấp máy. Hai cách tiếp cận có thể kết hợp: nhiều container Linux có thể chạy bên trong một VM Linux.
+Containers are well suited for packaging applications, fast deployment, and running many services on the same compatible kernel platform. VMs are well suited when a dedicated kernel, a different guest OS, or machine-level virtualization boundaries are required. The two approaches can be combined: many Linux containers can run inside a Linux VM.
 
-Không nên hiểu container luôn kém an toàn hoặc VM luôn an toàn tuyệt đối. Mức độ bảo vệ phụ thuộc cấu hình, lỗ hổng, quyền được cấp và cách vận hành. Tuy nhiên, việc dùng chung kernel khiến container có một bề mặt rủi ro chung mà VM không có theo cùng cách.
+You should not assume containers are always less secure or that VMs are always completely secure. The level of protection depends on configuration, vulnerabilities, granted privileges, and operations. However, sharing the kernel gives containers a shared risk surface that VMs do not share in the same way.
 
-## 9. Bảo mật và giới hạn cách ly
+## 9. Security and Isolation Boundaries
 
-Container tạo ra các ranh giới hữu ích, nhưng cấu hình sai có thể làm suy yếu chúng. Vì kernel được chia sẻ, việc kiểm soát quyền của tiến trình và giảm bề mặt tấn công là rất quan trọng.
+Containers provide useful boundaries, but misconfiguration can weaken them. Because the kernel is shared, controlling process privileges and reducing the attack surface are critical.
 
-Các cơ chế bảo vệ thường được kết hợp:
+Protection mechanisms commonly combined include:
 
-- **Linux capabilities:** chia quyền đặc quyền của root thành các quyền nhỏ hơn. Có thể loại bỏ capability không cần thiết thay vì chạy ứng dụng với toàn bộ quyền.
-- **Seccomp:** lọc các system call mà tiến trình được phép thực hiện.
-- **Linux Security Modules:** các cơ chế như SELinux hoặc AppArmor áp dụng chính sách kiểm soát truy cập bổ sung.
-- **User namespace:** ánh xạ UID/GID bên trong container sang định danh khác trên host, giúp hỗ trợ chạy rootless hoặc giảm đặc quyền.
-- **Cgroups:** giới hạn tài nguyên để một container khó chiếm toàn bộ CPU, RAM hoặc số tiến trình của máy.
-- **Filesystem và mount options:** dùng root filesystem chỉ đọc khi phù hợp, giới hạn thiết bị, tránh gắn các đường dẫn nhạy cảm và cấu hình quyền tối thiểu.
+- **Linux capabilities:** split root privileges into smaller permissions. Unnecessary capabilities can be dropped instead of running the application with full privileges.
+- **Seccomp:** filters the system calls a process is allowed to invoke.
+- **Linux Security Modules:** mechanisms such as SELinux or AppArmor enforce additional access control policies.
+- **User namespaces:** map UIDs/GIDs inside the container to different identifiers on the host, enabling rootless execution or privilege reduction.
+- **Cgroups:** limit resources so a single container cannot easily consume all CPU, RAM, or process slots on the machine.
+- **Filesystem and mount options:** use a read-only root filesystem when appropriate, restrict devices, avoid mounting sensitive paths, and configure least-privilege permissions.
 
-Một số nguyên tắc vận hành:
+Operational principles:
 
-1. Chạy ứng dụng bằng người dùng không đặc quyền khi có thể.
-2. Chỉ cấp capability và quyền truy cập thật sự cần thiết.
-3. Dùng image có nguồn gốc rõ ràng, cập nhật bản vá và kiểm tra các thành phần phụ thuộc.
-4. Đặt giới hạn CPU, bộ nhớ và số tiến trình phù hợp với tải dự kiến.
-5. Không dùng chế độ privileged nếu không có lý do rõ ràng; chế độ này có thể cấp nhiều quyền host cho container.
-6. Tránh gắn socket quản lý container hoặc thư mục nhạy cảm của host vào ứng dụng không đáng tin cậy.
-7. Theo dõi log, lỗ hổng image và hành vi bất thường khi container chạy.
+1. Run applications as an unprivileged user whenever possible.
+2. Grant only the capabilities and access permissions strictly needed.
+3. Use images from verified sources, apply patches, and scan dependencies.
+4. Set CPU, memory, and process limits appropriate for expected load.
+5. Do not use privileged mode without clear justification; this mode can grant extensive host privileges to the container.
+6. Avoid mounting container management sockets or sensitive host directories into untrusted applications.
+7. Monitor logs, image vulnerabilities, and anomalous runtime behavior.
 
-Container có thể giúp giảm ảnh hưởng giữa các ứng dụng, nhưng không phải ranh giới bảo mật tuyệt đối. Lỗ hổng kernel, runtime cấu hình sai, quyền đặc quyền quá rộng hoặc mount không an toàn có thể cho phép tiến trình container ảnh hưởng đến host hay container khác.
+Containers help limit blast radius between applications, but they are not an absolute security boundary. Kernel vulnerabilities, misconfigured runtimes, overly broad privileges, or unsafe mounts can allow a container process to affect the host or other containers.
 
-## 10. Thực hành với Docker
+## 10. Hands-On with Docker
 
-Các lệnh dưới đây minh họa vòng đời container bằng Docker CLI. Cần có Docker Engine hoặc môi trường tương thích đã được cài đặt và đang hoạt động.
+The commands below illustrate the container lifecycle using the Docker CLI. Docker Engine or a compatible environment must be installed and running.
 
-    # Tải image nginx từ registry nếu máy chưa có
+    # Pull the nginx image from the registry if not present locally
     docker pull nginx:stable
 
-    # Tạo và chạy container, ánh xạ cổng host 8080 đến cổng 80 trong container
+    # Create and run a container, mapping host port 8080 to container port 80
     docker run -d --name web-demo -p 8080:80 nginx:stable
 
-    # Liệt kê container đang chạy
+    # List running containers
     docker ps
 
-    # Xem log của tiến trình chính
+    # View logs of the main process
     docker logs web-demo
 
-    # Mở một shell tương tác bên trong container nếu image có shell
+    # Open an interactive shell inside the container if the image has a shell
     docker exec -it web-demo sh
 
-    # Dừng container
+    # Stop the container
     docker stop web-demo
 
-    # Xóa container đã dừng
+    # Remove the stopped container
     docker rm web-demo
 
-Trong ví dụ này, image nginx:stable cung cấp chương trình và các tệp cần thiết. Lệnh -p 8080:80 yêu cầu công cụ ánh xạ cổng 8080 trên host đến cổng 80 trong container. Tên web-demo là tên quản lý do người dùng đặt; nó không phải PID.
+In this example, the `nginx:stable` image provides the program and required files. The `-p 8080:80` option instructs the tool to map port 8080 on the host to port 80 in the container. The name `web-demo` is a user-assigned management name; it is not a PID.
 
-Có thể cấu hình giới hạn tài nguyên và mount dữ liệu khi chạy:
+Resource limits and data mounts can be configured at runtime:
 
-    # Giới hạn bộ nhớ và CPU; gắn thư mục site vào document root ở chế độ chỉ đọc
+    # Limit memory and CPU; mount the site directory to the document root as read-only
     docker run -d --name web-limited --memory=512m --cpus=1.5 \
       -p 8081:80 \
       --mount type=bind,src="$PWD/site",dst=/usr/share/nginx/html,readonly \
       nginx:stable
 
-Lệnh trên dùng cú pháp shell kiểu Unix. Trên PowerShell, cách biểu diễn đường dẫn hiện tại và cách xuống dòng khác nhau; cần điều chỉnh lệnh theo shell đang sử dụng. Đường dẫn nguồn của bind mount phải tồn tại và được Docker daemon truy cập được.
+The command above uses Unix-style shell syntax. On PowerShell, representing the current directory and line continuations differs; adjust the command for your shell. The bind mount source path must exist and be accessible by the Docker daemon.
 
-Một số lệnh quan sát:
+Inspection commands:
 
-    # Xem cấu hình và trạng thái container
+    # View container configuration and state
     docker inspect web-limited
 
-    # Xem mức sử dụng tài nguyên hiện tại
+    # View current resource usage
     docker stats web-limited
 
-    # Xem tiến trình bên trong container
+    # View processes inside the container
     docker top web-limited
 
-Các lệnh Docker là giao diện của công cụ quản lý. Chúng không phải system call trực tiếp của ứng dụng; engine/runtime chuyển yêu cầu thành cấu hình và thao tác phù hợp với kernel.
+Docker commands are the management tool's interface. They are not direct application system calls; the engine/runtime translates requests into appropriate configurations and kernel operations.
 
-## 11. Container trong hệ thống nhiều dịch vụ
+## 11. Containers in Multi-Service Systems
 
-Một ứng dụng hiện đại có thể được chia thành nhiều dịch vụ: giao diện web, API, cơ sở dữ liệu, hàng đợi và tác vụ nền. Mỗi dịch vụ có thể được đóng gói thành image riêng, triển khai thành container riêng và giao tiếp qua mạng.
+A modern application may be split into multiple services: web frontend, API, database, queue, and background workers. Each service can be packaged as its own image, deployed as its own container, and communicate over the network.
 
-    Người dùng
+    Users
         |
         v
-    Container Web
+    Web Container
         |
         v
-    Container API
+    API Container
        / \
       v   v
-    Container Database    Container Queue
+    Database Container    Queue Container
                                 |
                                 v
-                          Container Worker
+                          Worker Container
                                 |
                                 v
-                          Container Database
+                          Database Container
 
-Việc chia dịch vụ thành các container giúp cập nhật, mở rộng và giới hạn tài nguyên từng thành phần. Tuy nhiên, nó cũng làm tăng yêu cầu vận hành: cấu hình mạng, lưu trữ bền vững, bí mật, giám sát, sao lưu và xử lý lỗi giữa các dịch vụ.
+Splitting services into containers helps update, scale, and limit resources per component. However, it also increases operational requirements: network configuration, persistent storage, secrets, monitoring, backups, and handling inter-service failures.
 
-Khi số lượng container lớn hoặc cần chạy trên nhiều máy, nền tảng điều phối như Kubernetes có thể quản lý lịch chạy, khôi phục container, phân phối dịch vụ và mở rộng số bản sao. Nền tảng điều phối không thay thế kernel; nó ra quyết định và gọi các runtime trên từng node để tạo môi trường thực thi.
+When the number of containers grows or needs to span multiple machines, an orchestration platform such as Kubernetes can manage scheduling, container recovery, service routing, and replica scaling. An orchestration platform does not replace the kernel; it makes decisions and calls runtimes on each node to create execution environments.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Container không có kernel riêng trong mô hình Linux container thông thường.** Nó dùng kernel của host hoặc kernel Linux do môi trường máy ảo nền cung cấp.
-- **Image và container khác nhau.** Image là mẫu hệ thống tệp và metadata; container là một môi trường được tạo từ image và có trạng thái vòng đời riêng.
-- **Namespace và cgroups có vai trò khác nhau.** Namespace tạo góc nhìn riêng về tài nguyên; cgroups theo dõi và giới hạn mức sử dụng tài nguyên.
-- **Container không tự động có giới hạn CPU/RAM.** Cần cấu hình cgroup hoặc chính sách của nền tảng.
-- **Dữ liệu trong lớp ghi container có thể không bền vững.** Dữ liệu quan trọng nên đặt trên volume hoặc hệ thống lưu trữ phù hợp.
-- **PID 1 bên trong container có trách nhiệm đặc biệt.** Tiến trình chính cần xử lý tín hiệu và tiến trình con đúng cách.
-- **Container không phải ranh giới bảo mật tuyệt đối.** Quyền đặc quyền, mount nhạy cảm và lỗ hổng kernel có thể làm suy yếu cách ly.
-- **Đường dẫn trong container không nhất thiết là đường dẫn trên host.** Mount namespace có thể trình bày cùng dữ liệu dưới một đường dẫn khác.
+- **Containers do not have their own kernel in the standard Linux container model.** They use the host kernel or a Linux kernel provided by an underlying virtual machine environment.
+- **Images and containers are different.** An image is a filesystem template and metadata; a container is an environment created from an image with its own lifecycle state.
+- **Namespaces and cgroups serve different roles.** Namespaces create isolated views of resources; cgroups track and limit resource usage.
+- **Containers do not automatically have CPU/RAM limits.** Cgroup or platform policies must be configured.
+- **Data in a container's writable layer may not be persistent.** Important data should be stored on volumes or an appropriate storage system.
+- **PID 1 inside a container has special responsibilities.** The main process must handle signals and child processes properly.
+- **Containers are not an absolute security boundary.** Excessive privileges, sensitive mounts, and kernel vulnerabilities can weaken isolation.
+- **A path inside a container is not necessarily the path on the host.** Mount namespaces can present the same data under a different path.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao có thể nói container là tiến trình được cách ly trên kernel dùng chung?
-2. PID namespace và network namespace tạo ra những góc nhìn riêng nào?
-3. Cgroups khác namespaces ở mục tiêu quản lý ra sao?
-4. Vì sao image có thể chứa thư viện của một bản phân phối Linux nhưng không cần mang theo kernel của bản phân phối đó?
-5. Điều gì có thể xảy ra với dữ liệu chỉ được ghi vào lớp ghi của container khi container bị xóa?
-6. Vì sao một container chạy với quyền root hoặc chế độ privileged cần được xem xét cẩn thận?
-7. Nếu một container lắng nghe cổng 80 nhưng người dùng truy cập host qua cổng 8080, cơ chế nào có thể nối hai cổng đó?
-8. Trên Windows, vì sao Docker Desktop có thể cần một máy ảo Linux để chạy Linux container?
+1. Why can containers be described as isolated processes on a shared kernel?
+2. What separate views do PID namespaces and network namespaces create?
+3. How do cgroups differ from namespaces in their management goal?
+4. Why can an image contain libraries from a Linux distribution without needing to carry that distribution's kernel?
+5. What can happen to data written only to a container's writable layer when the container is removed?
+6. Why should a container running as root or in privileged mode be reviewed carefully?
+7. If a container listens on port 80 but users access the host on port 8080, what mechanism connects those two ports?
+8. On Windows, why might Docker Desktop need a Linux virtual machine to run Linux containers?
 
-Khi trả lời được các câu hỏi này, người học có thể giải thích container bằng các cơ chế hệ điều hành cụ thể: kernel dùng chung xử lý tiến trình, namespaces tạo góc nhìn riêng, cgroups kiểm soát tài nguyên, runtime thiết lập môi trường và image cung cấp hệ thống tệp cùng cấu hình cho ứng dụng.
+Once you can answer these questions, you can explain containers in terms of concrete operating system mechanisms: a shared kernel handles processes, namespaces create isolated views, cgroups control resources, the runtime sets up the environment, and the image provides the filesystem and configuration for the application.

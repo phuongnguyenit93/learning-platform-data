@@ -1,20 +1,20 @@
-# Tách logic nghiệp vụ khỏi quản lý socket
+# Separating Business Logic from Socket Management
 
-> **Chương: TCP server**  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu `EventLoop`, `Channel`, pipeline handler, codec và TCP/UDP; quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop.  
-> **Mục tiêu:** Sau bài học, bạn có thể thiết kế một TCP server trong đó **Netty chịu trách nhiệm kết nối, byte stream, codec và I/O**, còn **business service chịu trách nhiệm quy tắc nghiệp vụ**. Hai bên giao tiếp qua đối tượng Java bất biến và hợp đồng rõ ràng; business logic có thể được kiểm thử mà không cần mở socket.
+> **Chapter: TCP server**  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — build asynchronous network clients/servers with Netty, understand `EventLoop`, `Channel`, pipeline handlers, codecs, and TCP/UDP transports; manage `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoid blocking the event loop.  
+> **Objective:** After this lesson, you can design a TCP server where **Netty handles connections, byte streams, codecs, and I/O**, while the **business service handles business rules**. Both sides communicate via immutable Java objects and clear contracts; business logic can be tested without opening a socket.
 
-## 1. Vì sao cần tách hai loại trách nhiệm?
+## 1. Why Separate These Two Responsibilities?
 
-Một ví dụ TCP server ban đầu thường đưa mọi thứ vào `channelRead0`:
+An initial TCP server example often puts everything into `channelRead0`:
 
 ~~~java
 @Override
 protected void channelRead0(
         ChannelHandlerContext ctx, ByteBuf input) {
 
-    // Sai về tổ chức: parsing, database, nghiệp vụ và response
-    // đều nằm trong một handler phụ thuộc Netty.
+    // Poor organization: parsing, database, business logic, and response
+    // all sit inside one Netty-dependent handler.
     int length = input.readInt();
     String operation = readOperation(input, length);
 
@@ -27,30 +27,30 @@ protected void channelRead0(
 }
 ~~~
 
-Đây là **ví dụ phản diện**, không phải chương trình đầy đủ: `readOperation`, `User` và `jdbcRepository` chỉ mô tả các phần bị trộn với nhau. Nó có một số vấn đề:
+This is an **anti-pattern example**, not a complete program: `readOperation`, `User`, and `jdbcRepository` merely illustrate parts mixed together. It has several problems:
 
-- Business rule gắn chặt với `ByteBuf` và `ChannelHandlerContext`.
-- Mỗi unit test nghiệp vụ cần dựng pipeline/Channel hoặc mock Netty.
-- Thay TCP bằng HTTP, gRPC hay job queue buộc sao chép logic.
-- JDBC/HTTP blocking chạy trên EventLoop có thể làm chậm nhiều kết nối.
-- Parser, domain error, transport error và cleanup buffer chen vào cùng hàm.
-- Khó áp giới hạn kích thước, correlation ID, timeout và bảo mật theo đúng lớp.
-- Handler có state dễ bị tái sử dụng sai giữa nhiều Channel.
+- Business rules are tightly coupled to `ByteBuf` and `ChannelHandlerContext`.
+- Every business unit test must spin up a pipeline/Channel or mock Netty.
+- Replacing TCP with HTTP, gRPC, or a job queue forces duplicating logic.
+- Blocking JDBC/HTTP on the EventLoop can stall multiple connections.
+- Parser, domain errors, transport errors, and buffer cleanup tangle in the same function.
+- Hard to enforce size caps, correlation IDs, timeouts, and security at the right layers.
+- Stateful handlers can easily be mis-reused across multiple Channels.
 
-**Nguyên tắc:** Chỉ transport adapter được biết về socket/Channel/ByteBuf. Business service xử lý những dữ liệu mà ứng dụng hiểu, không cần biết dữ liệu đến từ TCP hay từ test.
+**Principle:** Only the transport adapter knows about sockets/Channels/ByteBufs. The business service processes data the application understands, without needing to know whether data came from TCP or a test.
 
-### 1.1. Mục tiêu không phải tạo thật nhiều lớp
+### 1.1. The Goal Is Not Creating Many Classes
 
-Tách trách nhiệm có ích khi ranh giới phản ánh những thứ có thể thay đổi **độc lập**. Một server nhỏ vẫn có thể chỉ cần:
+Separating responsibilities helps when boundaries reflect things that can change **independently**. A small server may still only need:
 
-- `BusinessService`: quy tắc nghiệp vụ Java thuần;
-- `WireProtocol`: đổi text theo giao thức thành request/response;
-- `NettyHandler`: nhận request đã decode, gọi service, gửi response;
-- `ServerBootstrap`: bind socket, dựng pipeline và shutdown.
+- `BusinessService`: pure Java business rules;
+- `WireProtocol`: converts protocol text into requests/responses;
+- `NettyHandler`: receives decoded requests, invokes the service, sends responses;
+- `ServerBootstrap`: binds the socket, builds the pipeline, and handles shutdown.
 
-Không cần đưa Spring, cơ sở dữ liệu hay microservices vào một bài Netty để chứng minh tính phân lớp.
+You do not need to bring Spring, databases, or microservices into a Netty lesson to prove layering.
 
-## 2. Mô hình phụ thuộc đúng hướng
+## 2. Dependency Model Pointing the Right Way
 
 ~~~mermaid
 flowchart LR
@@ -66,7 +66,7 @@ flowchart LR
     T --> C
 ~~~
 
-Sơ đồ mô tả **luồng thực thi**. Về **phụ thuộc mã nguồn**, domain và service contract không import Netty:
+The diagram depicts **execution flow**. In terms of **source code dependencies**, the domain and service contract do not import Netty:
 
 ~~~text
 transport.netty  ----> application.contract
@@ -88,37 +88,37 @@ transport.netty:
     ServerBootstrap, ChannelInitializer, codecs, handler
 ~~~
 
-Có thể dùng tổ chức thư mục như trên; ví dụ không bắt buộc phải có từng module build riêng.
+You can organize packages like this; separate build modules are not strictly required.
 
-| Tầng | Được biết | Không nên biết |
+| Layer | Allowed to know | Should not know |
 |---|---|---|
-| TCP transport | Socket, Channel, EventLoop, Future, TLS, writeability | Cách tính quy tắc nghiệp vụ |
-| Framing/codec | Header length, charset, message boundary, `ByteBuf` ownership | Repository hay chính sách kinh doanh |
-| Protocol adapter | Cấu trúc wire: `id|command|payload`, lỗi malformed | EventLoop, socket lifecycle |
-| Application handler | Gọi service, giới hạn in-flight, gửi response, ánh xạ lỗi | Chi tiết tính toán nghiệp vụ |
-| Business service | DTO, business rules, dependency nghiệp vụ | Netty `ChannelHandlerContext`, `ByteBuf`, IP/port, flush |
+| TCP transport | Socket, Channel, EventLoop, Future, TLS, writability | How business rules are computed |
+| Framing/codec | Header length, charset, message boundaries, `ByteBuf` ownership | Repositories or business policies |
+| Protocol adapter | Wire layout: `id|command|payload`, malformed errors | EventLoop, socket lifecycle |
+| Application handler | Calling service, bounding in-flight, sending responses, mapping errors | Business computation details |
+| Business service | DTOs, business rules, business dependencies | Netty `ChannelHandlerContext`, `ByteBuf`, IP/port, flush |
 
-**Định hướng then chốt:** Domain có thể chạy và được test trong JVM mà không tạo một `EventLoopGroup` nào.
+**Key direction:** The domain can run and be tested inside the JVM without creating a single `EventLoopGroup`.
 
-## 3. Định nghĩa contract của ứng dụng trước
+## 3. Define the Application Contract First
 
-Ta dùng giao thức mẫu để dễ nối các tầng.
+We use a sample protocol to connect the layers cleanly.
 
-### 3.1. Wire format
+### 3.1. Wire Format
 
-Mỗi TCP frame được mã hóa:
+Each TCP frame is encoded as:
 
 ~~~text
 [4-byte unsigned payload length, big-endian][UTF-8 payload]
 ~~~
 
-Payload request là một chuỗi:
+The request payload is a string:
 
 ~~~text
 requestId|COMMAND|body
 ~~~
 
-Ví dụ:
+Examples:
 
 ~~~text
 17|UPPER|Xin chào Netty
@@ -126,20 +126,20 @@ Ví dụ:
 19|ECHO|xin|chao
 ~~~
 
-Trong đó:
+Where:
 
-- `requestId` là số nguyên dương dạng ASCII decimal để correlation;
-- `COMMAND` là token chữ hoa ASCII với độ dài giới hạn;
-- `body` là phần còn lại của payload, **có thể chứa dấu `|`**;
-- Response dùng `requestId|STATUS|body`;
-- `STATUS` là `OK`, `BAD_COMMAND`, `OVERLOADED` hoặc `FAILED` trong ví dụ;
-- Payload UTF-8 tối đa 8192 bytes; server kiểm tra trước khi decode thành String.
+- `requestId` is an ASCII decimal positive integer for correlation;
+- `COMMAND` is an uppercase ASCII token with bounded length;
+- `body` is the remainder of the payload, **which may contain `|` characters**;
+- Responses use `requestId|STATUS|body`;
+- `STATUS` is `OK`, `BAD_COMMAND`, `OVERLOADED`, or `FAILED` in the example;
+- UTF-8 payload is at most 8192 bytes; the server checks before decoding into a String.
 
-**Lưu ý:** Protocol mẫu không có authentication và không dùng requestId làm bằng chứng danh tính. Trong production, authorization phải dựa trên session/identity đã xác thực, không tin requestId do client tự điền.
+**Note:** The sample protocol has no authentication and does not treat `requestId` as proof of identity. In production, authorization must rely on an authenticated session/identity, never trusting a client-supplied `requestId`.
 
-### 3.2. DTO Java bất biến, không chứa Netty
+### 3.2. Immutable Java DTOs Without Netty
 
-Java 11 chưa có record chính thức; dùng class immutable để ví dụ chạy với Java 11:
+Java 11 does not have official records; we use immutable classes so examples run on Java 11:
 
 ~~~java
 // BusinessRequest.java
@@ -209,9 +209,9 @@ public final class BusinessReply {
 }
 ~~~
 
-DTO chỉ chứa primitive và String immutable; chúng không cần `retain()/release()`, không có `Channel` và không phụ thuộc IO thread. Có thể kiểm thử constructors/validation bằng JUnit thuần.
+DTOs hold only primitives and immutable Strings; they require no `retain()/release()`, hold no `Channel`, and have no I/O thread dependencies. Constructors and validation can be tested with plain JUnit.
 
-### 3.3. BusinessService độc lập transport
+### 3.3. Transport-Independent BusinessService
 
 ~~~java
 // BusinessService.java
@@ -222,24 +222,24 @@ public interface BusinessService {
 }
 ~~~
 
-Trả về `CompletionStage` thay vì `ChannelFuture` là một lựa chọn có chủ đích:
+Returning `CompletionStage` instead of `ChannelFuture` is intentional:
 
-- Service không import Netty;
-- Adapter không cần biết nội bộ service tính toán thế nào;
-- Service có thể trả kết quả tức thì, qua database async, hoặc qua executor;
-- Caller (Netty adapter) quyết định ở đâu gửi response;
-- Có thể dùng fake service trong `EmbeddedChannel` test.
+- The service does not import Netty;
+- The adapter does not need to know how the service computes internally;
+- The service can return immediately, via an async database, or via an executor;
+- The caller (Netty adapter) decides where and how to send the response;
+- A fake service can be plugged into `EmbeddedChannel` tests.
 
-Đây không phải yêu cầu mọi service phải bất đồng bộ. Với nghiệp vụ ngắn, service có thể trả `CompletableFuture.completedFuture(...)`.
+This does not force every service to be asynchronous. For short business logic, a service can return `CompletableFuture.completedFuture(...)`.
 
-## 4. Business logic thuần Java
+## 4. Pure Java Business Logic
 
-Một service tối giản thực hiện ba lệnh:
+A minimal service implements three commands:
 
-- `ECHO`: trả nguyên body;
-- `UPPER`: viết hoa theo `Locale.ROOT`;
-- `COUNT`: đếm số Unicode code points của body (không đếm bytes);
-- Lệnh khác: trả `BAD_COMMAND`.
+- `ECHO`: returns the body unchanged;
+- `UPPER`: uppercases using `Locale.ROOT`;
+- `COUNT`: counts Unicode code points of the body (not bytes);
+- Other commands: returns `BAD_COMMAND`.
 
 ~~~java
 // DefaultBusinessService.java
@@ -284,34 +284,34 @@ public final class DefaultBusinessService implements BusinessService {
 }
 ~~~
 
-Service này không import `io.netty.*`, không biết request đến từ TCP hay HTTP. Cùng một service có thể được gọi từ unit test, command-line app hoặc một adapter khác.
+This service does not import `io.netty.*`, and does not know whether the request came from TCP or HTTP. The same service can be called from unit tests, a command-line app, or another adapter.
 
-### 4.1. Vì sao không dùng ctx.writeAndFlush trong service?
+### 4.1. Why Not Call ctx.writeAndFlush Inside the Service?
 
-Nếu service gọi `ctx.writeAndFlush`:
+If the service calls `ctx.writeAndFlush`:
 
-- Service phải nhận `ChannelHandlerContext`;
-- Unit test phải dựng Netty;
-- Timeout/channel disconnect có thể bị xử lý ở nhiều chỗ;
-- Thay wire format hoặc transport có thể kéo theo sửa business code.
+- The service must accept `ChannelHandlerContext`;
+- Unit tests must spin up Netty;
+- Timeouts/channel disconnects get scattered across multiple places;
+- Changing wire format or transport forces modifying business code.
 
-Service chỉ nên trả `BusinessReply` hoặc ném/trả lỗi nghiệp vụ qua contract. **Chính adapter** chịu trách nhiệm encode/gửi response.
+The service should only return `BusinessReply` or signal business errors via the contract. **The adapter itself** is responsible for encoding/sending the response.
 
-### 4.2. Lỗi nghiệp vụ và lỗi giao thức không giống nhau
+### 4.2. Business Errors and Protocol Errors Are Not the Same
 
-| Loại lỗi | Ví dụ | Tầng phát hiện | Phản ứng |
+| Error type | Example | Detection layer | Reaction |
 |---|---|---|---|
-| Wire malformed | Không có hai dấu `|` hoặc id không hợp lệ | Protocol decoder | Đóng kết nối hoặc báo bad-request theo protocol |
-| Request hợp lệ, command không hỗ trợ | `NO_SUCH_COMMAND` | BusinessService | Reply `BAD_COMMAND` |
-| Business dependency thất bại | Database timeout | BusinessService/adapter | Reply `FAILED` an toàn hoặc đóng kết nối |
-| Frame quá lớn | Header length > max | Framing codec | Reject trước business |
-| Write outbound thất bại | Peer đóng socket | Netty transport | Close/cleanup theo Channel lifecycle |
+| Malformed wire | Missing two `|` delimiters or invalid id | Protocol decoder | Close connection or report bad-request per protocol |
+| Valid request, unsupported command | `NO_SUCH_COMMAND` | BusinessService | Reply `BAD_COMMAND` |
+| Business dependency failure | Database timeout | BusinessService/adapter | Reply safe `FAILED` or close connection |
+| Oversized frame | Header length > max | Framing codec | Reject before business logic |
+| Outbound write failure | Peer closed socket | Netty transport | Close/cleanup per Channel lifecycle |
 
-Không đưa `IOException` hoặc `ChannelFuture` vào business domain chỉ để báo “không gửi được bytes”.
+Do not bring `IOException` or `ChannelFuture` into the business domain merely to report "could not send bytes."
 
-## 5. Protocol adapter: parse và format không chạm socket
+## 5. Protocol Adapter: Parse and Format Without Touching Sockets
 
-`WireProtocol` chuyển **String wire đã framing** thành DTO và ngược lại. Nó không biết Netty, socket hay bộ đếm in-flight.
+`WireProtocol` converts a **framed wire String** into a DTO and vice versa. It knows nothing about Netty, sockets, or in-flight counters.
 
 ~~~java
 // WireProtocol.java
@@ -333,7 +333,7 @@ public final class WireProtocol {
 
         String idText = wire.substring(0, first);
 
-        // Chỉ chấp nhận decimal ASCII và tránh dấu +/-.
+        // Accept only ASCII digits and reject +/- signs.
         for (int i = 0; i < idText.length(); i++) {
             char c = idText.charAt(i);
             if (c < '0' || c > '9') {
@@ -356,7 +356,7 @@ public final class WireProtocol {
             throw new IllegalArgumentException("bad command token");
         }
 
-        // Dấu | trong body hợp lệ: chỉ hai dấu đầu là separator.
+        // | inside body is valid: only the first two are separators.
         String body = wire.substring(second + 1);
         return new BusinessRequest(id, command, body);
     }
@@ -368,40 +368,40 @@ public final class WireProtocol {
 }
 ~~~
 
-### 5.1. Vì sao parse chỉ hai dấu phân cách?
+### 5.1. Why Parse Only Two Delimiters?
 
-Giả sử request là:
+Suppose the request is:
 
 ~~~text
 12|ECHO|hello|netty
 ~~~
 
-Nếu dùng `String.split("\\|")` không kiểm soát số phần, có thể tách body thành hai trường. Parser trên tìm hai dấu đầu; phần body được giữ nguyên `"hello|netty"`. Protocol này không yêu cầu escape dấu `|` trong body.
+Using `String.split("\\|")` without a limit would split the body into two fields. The parser above locates the first two delimiters; the body remains intact as `"hello|netty"`. This protocol requires no escaping of `|` inside the body.
 
-### 5.2. Parser không làm I/O
+### 5.2. Parser Performs No I/O
 
-`WireProtocol` không:
+`WireProtocol` does not:
 
-- Đọc socket hoặc gọi `readBytes`;
-- Tự tạo/release `ByteBuf`;
-- Gọi database hoặc business service;
-- Gọi `ctx.fireChannelRead`;
-- Chờ thread, EventLoop hay Future.
+- Read sockets or call `readBytes`;
+- Allocate/release `ByteBuf`s;
+- Call databases or business services;
+- Call `ctx.fireChannelRead`;
+- Wait on threads, EventLoops, or Futures.
 
-Nó là một hàm chuyển đổi có thể unit test trực tiếp, gồm cả dữ liệu malformed và boundary length.
+It is a pure conversion function that can be unit-tested directly, including malformed inputs and boundary lengths.
 
-### 5.3. UTF-8 strict và Unicode normalization là các quyết định riêng
+### 5.3. Strict UTF-8 and Unicode Normalization Are Separate Decisions
 
-`StringDecoder(StandardCharsets.UTF_8)` là tiện lợi nhưng chính sách xử lý malformed input phụ thuộc codec. Nếu giao thức yêu cầu từ chối mọi byte UTF-8 không hợp lệ, cần một `CharsetDecoder` dùng `CodingErrorAction.REPORT` hoặc decoder tương đương trước bước parse.
+`StringDecoder(StandardCharsets.UTF_8)` is convenient, though its handling of malformed input depends on the codec policy. If the protocol requires rejecting invalid UTF-8 bytes, use a `CharsetDecoder` configured with `CodingErrorAction.REPORT` or an equivalent decoder before parsing.
 
-Không tự động trim/lowercase/normalize body trong transport adapter nếu giao thức/ứng dụng chưa quy định: chuỗi chuẩn hóa có thể ảnh hưởng chữ ký, định danh hoặc dữ liệu người dùng.
+Do not automatically trim/lowercase/normalize the body inside the transport adapter unless specified by the protocol/application: normalized strings can break signatures, identifiers, or user data.
 
-## 6. Netty adapters: chuyển ByteBuf và String thành DTO
+## 6. Netty Adapters: Converting ByteBuf and String to DTOs
 
-Ta chia phần giao thức khỏi business thành hai handler:
+We split the protocol part from business logic into two handlers:
 
-- `RequestDecoder`: nhận `String` từ `StringDecoder`, gọi `WireProtocol.parseRequest` và phát `BusinessRequest`;
-- `ReplyEncoder`: nhận `BusinessReply`, gọi `WireProtocol.formatReply`, giới hạn bytes UTF-8 rồi phát `String`.
+- `RequestDecoder`: receives `String` from `StringDecoder`, calls `WireProtocol.parseRequest`, and emits `BusinessRequest`;
+- `ReplyEncoder`: receives `BusinessReply`, calls `WireProtocol.formatReply`, bounds UTF-8 bytes, and emits `String`.
 
 ~~~java
 // RequestDecoder.java
@@ -459,44 +459,44 @@ public final class ReplyEncoder
 
         String wire = WireProtocol.formatReply(reply);
 
-        // Length-prefix đếm bytes sau UTF-8, không phải String.length().
+        // Length-prefix counts UTF-8 bytes, not String.length().
         if (ByteBufUtil.utf8Bytes(wire) > maxPayloadBytes) {
             throw new TooLongFrameException(
                 "Outbound reply exceeds max payload");
         }
 
-        out.add(wire); // StringEncoder tiếp tục đổi String thành ByteBuf.
+        out.add(wire); // StringEncoder then turns String into ByteBuf.
     }
 }
 ~~~
 
-### 6.1. Vì sao vẫn dùng StringEncoder/StringDecoder?
+### 6.1. Why Still Use StringEncoder/StringDecoder?
 
-Đây là phân công trách nhiệm:
+This is division of responsibility:
 
-| Thành phần | Input | Output |
+| Component | Input | Output |
 |---|---|---|
-| `LengthFieldBasedFrameDecoder` | TCP ByteBuf stream | Một `ByteBuf` payload hợp lệ |
+| `LengthFieldBasedFrameDecoder` | TCP ByteBuf stream | One valid payload `ByteBuf` |
 | `StringDecoder(UTF_8)` | Payload ByteBuf | String |
 | `RequestDecoder` | String | BusinessRequest |
 | `BusinessService` | BusinessRequest | CompletionStage BusinessReply |
-| `ReplyEncoder` | BusinessReply | String wire |
-| `StringEncoder(UTF_8)` | String wire | ByteBuf |
+| `ReplyEncoder` | BusinessReply | Wire String |
+| `StringEncoder(UTF_8)` | Wire String | ByteBuf |
 | `LengthFieldPrepender(4)` | ByteBuf | Length-prefixed outbound bytes |
 
-Tầng nào cũng có hợp đồng rõ. Đổi từ text sang protobuf có thể thay codec/protocol adapters mà không phải sửa business service, miễn DTO và contract nghiệp vụ không đổi.
+Every layer has an explicit contract. Switching from text to protobuf swaps out codecs/protocol adapters without modifying the business service, provided DTOs and the business contract stay unchanged.
 
-### 6.2. Không vô tình tạo auto-release kép
+### 6.2. Avoid Accidental Double Auto-Release
 
-`MessageToMessageDecoder` và `MessageToMessageEncoder` quản lý reference-counted input thuộc các kiểu mà chúng xử lý. Ở đây input của `RequestDecoder` là String, của `ReplyEncoder` là `BusinessReply`, đều không phải reference-counted objects. ByteBuf inbound được `StringDecoder` xử lý theo contract của lớp codec; ByteBuf outbound thuộc pipeline sau `write`.
+`MessageToMessageDecoder` and `MessageToMessageEncoder` manage reference-counted inputs of the types they handle. Here the input to `RequestDecoder` is `String`, and to `ReplyEncoder` is `BusinessReply`, neither of which is reference-counted. Inbound ByteBufs are handled by `StringDecoder` per codec contract; outbound ByteBufs belong to the pipeline after `write`.
 
-Nếu viết decoder tự forward chính `ByteBuf` input, phải kiểm tra auto-release/`retain()`. Đừng đưa `ByteBuf` vào DTO business rồi quên release khi async task bị cancel.
+If writing a decoder that forwards the `ByteBuf` input itself, check auto-release/`retain()`. Never put a `ByteBuf` into a business DTO and forget to release it if an async task is canceled.
 
-## 7. Application handler mỏng: chỉ điều phối, không tính nghiệp vụ
+## 7. Thin Application Handler: Coordinate Only, No Business Computation
 
-`ApplicationHandler` chỉ nhận `BusinessRequest`, gọi `BusinessService` và gửi `BusinessReply`. Nó nắm **state của một kết nối**: số request đang xử lý (`inFlight`). Không chia sẻ cùng instance handler cho nhiều child Channel.
+`ApplicationHandler` only receives `BusinessRequest`, calls `BusinessService`, and sends `BusinessReply`. It holds **per-connection state**: the count of currently processing requests (`inFlight`). Never share the same handler instance across multiple child Channels.
 
-### 7.1. Bản minh họa bất đồng bộ với CompletionStage
+### 7.1. Asynchronous Illustration with CompletionStage
 
 ~~~java
 // ApplicationHandler.java
@@ -514,7 +514,7 @@ public final class ApplicationHandler
     private final BusinessService service;
     private final int maxInFlight;
 
-    // Chỉ callback trên owner EventLoop mới sửa biến này.
+    // Only callbacks on the owner EventLoop modify this field.
     private int inFlight;
 
     public ApplicationHandler(BusinessService service, int maxInFlight) {
@@ -531,8 +531,8 @@ public final class ApplicationHandler
             BusinessRequest request) {
 
         if (inFlight >= maxInFlight) {
-            // Không đưa thêm request vào service.
-            // Trả lỗi nhỏ rồi đóng để tránh spam OVERLOADED vô hạn.
+            // Do not submit more requests to the service.
+            // Return a small error and close to avoid endless OVERLOADED spam.
             ctx.writeAndFlush(BusinessReply.of(
                 request.id(), "OVERLOADED", "too-many-requests"))
                .addListener(ChannelFutureListener.CLOSE);
@@ -551,16 +551,16 @@ public final class ApplicationHandler
             return;
         }
 
-        // Completion có thể đến từ bất kỳ worker thread nào.
+        // Completion can arrive from any worker thread.
         work.whenComplete((reply, failure) -> {
             try {
-                // Luôn quay về EventLoop của Channel để sửa state
-                // và gửi response. Kể cả khi future đã complete ngay.
+                // Always return to the Channel's EventLoop to update state
+                // and send the response, even if the future completed immediately.
                 ctx.executor().execute(() -> {
                     inFlight--;
 
                     if (!ctx.channel().isActive()) {
-                        // Peer đã ngắt; không gửi response vào Channel cũ.
+                        // Peer disconnected; do not write response to stale Channel.
                         return;
                     }
 
@@ -579,9 +579,9 @@ public final class ApplicationHandler
                            ChannelFutureListener.CLOSE_ON_FAILURE);
                 });
             } catch (RejectedExecutionException shuttingDown) {
-                // EventLoop đã ngừng nhận task: Channel đang shutdown.
-                // Không có ByteBuf nào được giữ trong closure này.
-                // Production còn phải dọn/cancel resource của service.
+                // EventLoop stopped accepting tasks: Channel is shutting down.
+                // No ByteBuf is captured in this closure.
+                // Production must still clean up/cancel service resources.
             }
         });
     }
@@ -596,42 +596,42 @@ public final class ApplicationHandler
     @Override
     public void exceptionCaught(
             ChannelHandlerContext ctx, Throwable cause) {
-        // Wire/framing error: không nên để domain sửa socket.
-        // Production: ghi metric/log có kiểm soát, không log payload.
+        // Wire/framing error: domain should not manipulate sockets.
+        // Production: record bounded metrics/logs, do not log payloads.
         ctx.close();
     }
 }
 ~~~
 
-**Tách lớp được bảo toàn:** business service không hề biết `ctx` hay socket. Chỉ adapter chuyển domain reply thành outbound write và quyết định đóng Channel khi protocol/transport lỗi.
+**Layering preserved:** the business service knows nothing about `ctx` or sockets. Only the adapter translates domain replies into outbound writes and decides to close the Channel on protocol/transport errors.
 
-### 7.2. Vì sao quay lại ctx.executor()?
+### 7.2. Why Return to ctx.executor()?
 
-`CompletionStage.whenComplete` có thể chạy ngay trong caller thread khi Future đã completed, hoặc trong thread xử lý database/worker khi Future hoàn tất. Đừng mặc định callback luôn ở EventLoop.
+`CompletionStage.whenComplete` can run immediately on the caller thread if the Future is already completed, or on a database/worker thread when the Future completes. Never assume the callback always runs on the EventLoop.
 
-Khi cần cập nhật `inFlight` (state per Channel) và gọi outbound write có thứ tự nhất quán với các Channel events, hãy đưa tác vụ về `ctx.executor()`. Việc gọi `execute` không phải chờ đồng bộ, nên không block EventLoop.
+When updating `inFlight` (per-Channel state) and issuing outbound writes ordered consistently with Channel events, dispatch the task back to `ctx.executor()`. Calling `execute` does not wait synchronously, so it does not block the EventLoop.
 
-### 7.3. Phân biệt adapter state và business state
+### 7.3. Distinguish Adapter State from Business State
 
-`inFlight` là **trạng thái điều phối transport/application admission**, không phải business rule “tài khoản có quyền mua hay không”. Giới hạn pending request thuộc server adapter/config. Còn quy tắc tính UPPER/ECHO/COUNT nằm trong `BusinessService`.
+`inFlight` is **transport/application admission coordination state**, not a business rule like "whether an account has purchase permissions." Limiting pending requests belongs to the server adapter/configuration. Computing UPPER/ECHO/COUNT belongs in `BusinessService`.
 
-### 7.4. Correlation ID và thứ tự response
+### 7.4. Correlation IDs and Response Ordering
 
-Nếu hai request `7|...` và `8|...` được xử lý bất đồng bộ, response `8` có thể hoàn thành trước `7`. Demo dùng request ID trong reply để client đối chiếu. Nếu protocol bắt buộc response theo thứ tự nhận, cần một per-Channel ordered-response queue hoặc serialize xử lý; không được giả định `CompletionStage` hoàn thành theo thứ tự submit.
+If two requests `7|...` and `8|...` run asynchronously, response `8` can finish before `7`. The demo puts the request ID in the reply so the client can correlate them. If the protocol mandates responses in receive order, implement a per-Channel ordered-response queue or serialize execution; never assume `CompletionStage` completes in submission order.
 
-### 7.5. Giới hạn và trường hợp cần bổ sung
+### 7.5. Limitations and Missing Pieces
 
-Đây là code học tập, không phải lifecycle manager production. `inFlight` được giảm khi Future hoàn thành trên EventLoop; nếu Channel đóng trước khi Future hoàn thành, task có thể vẫn chạy và giữ tài nguyên ứng dụng. Hệ thống thật cần cancellation/deadline, theo dõi các request đang chạy và cleanup khi `channelInactive`. Khi EventLoop ngừng nhận task, không còn an toàn để chỉnh `inFlight` từ worker thread; Channel/handler đã được đóng và state sẽ bị loại bỏ.
+This is educational code, not a production lifecycle manager. `inFlight` decrements when the Future completes on the EventLoop; if the Channel closes before completion, the task may continue running and holding application resources. Real systems need cancellation/deadlines, tracking active requests, and cleanup in `channelInactive`. Once the EventLoop stops accepting tasks, mutating `inFlight` from a worker thread is unsafe; the Channel/handler is already closed and its state discarded.
 
-Đặc biệt, `maxInFlight` bảo vệ số request đang xử lý trên **một** Channel, nhưng không giới hạn tổng queue của service dùng chung. Tầng thực hiện business async phải có queue/budget toàn server.
+Specifically, `maxInFlight` bounds requests per **single** Channel, but does not cap total queues of a shared service. The async business layer needs server-wide queues/budgets.
 
-## 8. ServerBootstrap chỉ dựng và quản lý transport
+## 8. ServerBootstrap Only Assembles and Manages Transport
 
-`ServerBootstrap` không tự hiểu nghiệp vụ. Nó bind địa chỉ, cấu hình boss/worker, child options và pipeline; injection một instance `BusinessService` qua constructor của handler.
+`ServerBootstrap` does not understand business logic. It binds addresses, configures boss/worker, child options, and the pipeline, injecting a `BusinessService` instance via the handler constructor.
 
-### 8.1. Server hoàn chỉnh cho ví dụ
+### 8.1. Complete Server for the Example
 
-Mỗi đoạn Java được lưu thành file cùng package (hoặc mặc định cùng package trong ví dụ). Mã sau giả định đã có các lớp `BusinessRequest`, `BusinessReply`, `WireProtocol`, `BusinessService`, `DefaultBusinessService`, `RequestDecoder`, `ReplyEncoder` và `ApplicationHandler` ở các mục trước.
+Save each Java snippet as a file in the same package (or default package as in the examples). The code below assumes `BusinessRequest`, `BusinessReply`, `WireProtocol`, `BusinessService`, `DefaultBusinessService`, `RequestDecoder`, `ReplyEncoder`, and `ApplicationHandler` from earlier sections exist.
 
 ~~~java
 // TcpServerMain.java
@@ -664,7 +664,7 @@ public final class TcpServerMain {
         new DefaultChannelGroup(GlobalEventExecutor.INSTANCE);
 
     public static void main(String[] args) throws InterruptedException {
-        // Business được tạo/inject độc lập với Netty.
+        // Business service is created/injected independently of Netty.
         final BusinessService service = new DefaultBusinessService();
 
         EventLoopGroup boss = new NioEventLoopGroup(1);
@@ -705,8 +705,8 @@ public final class TcpServerMain {
                                 new ReplyEncoder(MAX_PAYLOAD_BYTES))
                             // Inbound: String -> BusinessRequest.
                             .addLast("requestIn", new RequestDecoder())
-                            // Handler per Channel, service có thể dùng chung
-                            // nếu implementation thread-safe.
+                            // Handler per Channel; service can be shared
+                            // if the implementation is thread-safe.
                             .addLast("application",
                                 new ApplicationHandler(
                                     service, MAX_IN_FLIGHT));
@@ -716,7 +716,7 @@ public final class TcpServerMain {
             listener = bootstrap.bind(HOST, PORT).sync().channel();
             System.out.println("Listening: " + listener.localAddress());
 
-            // Main thread được phép chờ; EventLoop callback không được sync().
+            // Main thread may wait; EventLoop callbacks must never sync().
             listener.closeFuture().sync();
         } finally {
             if (listener != null) {
@@ -727,72 +727,72 @@ public final class TcpServerMain {
             boss.shutdownGracefully().syncUninterruptibly();
             workers.shutdownGracefully().syncUninterruptibly();
 
-            // Nếu service có executor/connection pool riêng:
-            // phải drain và đóng chúng theo lifecycle của application.
+            // If service has its own executor/connection pool:
+            // drain and close them according to application lifecycle.
         }
     }
 }
 ~~~
 
-### 8.2. Đường inbound chính xác
+### 8.2. Exact Inbound Path
 
 ~~~text
 Client TCP bytes
   → frameIn: LengthFieldBasedFrameDecoder
-      kiểm tra max 8192+4, tích lũy bytes chưa đủ
+      enforces max 8192+4, accumulates incomplete bytes
   → stringIn: StringDecoder(UTF-8)
       ByteBuf payload -> String
   → requestIn: RequestDecoder
-      String wire -> BusinessRequest
+      wire String -> BusinessRequest
   → application: ApplicationHandler
-      gọi BusinessService.handle(request)
+      calls BusinessService.handle(request)
 ~~~
 
-`LengthFieldBasedFrameDecoder` sẽ phát **0..N frames** từ một input chunk. Business service không phải biết TCP fragmentation/coalescing.
+`LengthFieldBasedFrameDecoder` emits **0..N frames** from one input chunk. The business service never sees TCP fragmentation/coalescing.
 
-### 8.3. Đường outbound chính xác
+### 8.3. Exact Outbound Path
 
 ~~~text
 ApplicationHandler.ctx.writeAndFlush(BusinessReply)
   → replyOut: ReplyEncoder
-      BusinessReply -> wire String, kiểm tra max byte length
+      BusinessReply -> wire String, checks max byte length
   → stringOut: StringEncoder(UTF-8)
       String -> ByteBuf
   → frameOut: LengthFieldPrepender(4)
-      thêm 4 byte length header
+      prepends 4-byte length header
   → Netty transport -> TCP socket
 ~~~
 
-Vì outbound đi **từ tail về head**, thứ tự đăng ký `frameOut`, `stringOut`, `replyOut`, `requestIn`, `application` là có chủ đích. `requestIn` là inbound handler nên outbound event đi qua nó mà không bị nó xử lý.
+Because outbound flows **from tail to head**, registering `frameOut`, `stringOut`, `replyOut`, `requestIn`, `application` in that order is deliberate. `requestIn` is an inbound handler, so outbound events pass right through it untouched.
 
-Đừng đảo `stringOut` và `frameOut`: prepender phải nhận ByteBuf sau StringEncoder, không phải String thô.
+Do not swap `stringOut` and `frameOut`: the prepender must receive a `ByteBuf` from `StringEncoder`, not a raw `String`.
 
-### 8.4. Parent Channel khác child Channel
+### 8.4. Parent Channel Differs from Child Channels
 
-- Listening `NioServerSocketChannel` dùng để accept.
-- Mỗi `SocketChannel` child có pipeline riêng và được gắn với worker EventLoop.
-- `CHILDREN` quản lý kết nối đã accept để shutdown; nó không chứa business logic.
-- Đóng listener ngăn nhận kết nối mới nhưng không tự giải quyết mọi child Channel.
-- Demo chờ listener đóng ở main; ứng dụng production cần tín hiệu shutdown, drain deadline và đóng service executor.
+- Listening `NioServerSocketChannel` handles accepts.
+- Each child `SocketChannel` has its own pipeline and is bound to a worker EventLoop.
+- `CHILDREN` tracks accepted connections for shutdown; it holds no business logic.
+- Closing the listener stops new connections without closing existing child Channels automatically.
+- The demo waits on listener close on main; production apps need shutdown signals, drain deadlines, and closing service executors.
 
-## 9. Tách I/O và business vẫn phải xử lý ownership
+## 9. Separating I/O and Business Still Requires Handling Ownership
 
-Nguyên tắc quan trọng: **BusinessService không nhận ByteBuf**. Lớp adapter chịu trách nhiệm chuyển dữ liệu thành immutable DTO trước khi request thoát khỏi Netty callback.
+Important principle: **BusinessService never receives a ByteBuf**. The adapter layer converts data into immutable DTOs before the request leaves the Netty callback.
 
-### 9.1. Boundary đúng
+### 9.1. Correct Boundary
 
 ~~~text
 ByteBuf network input
   → LengthFieldBasedFrameDecoder
   → StringDecoder
   → RequestDecoder
-  → BusinessRequest (không reference-counted)
+  → BusinessRequest (not reference-counted)
   → BusinessService
 ~~~
 
-`StringDecoder` xử lý input ByteBuf theo contract của codec, không đưa ByteBuf vào object business. Service xử lý String/primitive nên không cần `retain/release`.
+`StringDecoder` handles input ByteBufs per codec contract, passing no ByteBuf into business objects. The service handles Strings/primitives so it needs no `retain/release`.
 
-### 9.2. Boundary sai
+### 9.2. Wrong Boundary
 
 ~~~java
 public CompletionStage<BusinessReply> handle(
@@ -800,40 +800,40 @@ public CompletionStage<BusinessReply> handle(
         ChannelHandlerContext ctx) {
 
     return CompletableFuture.supplyAsync(() -> {
-        // SAI: inbound có thể auto-release trước khi worker chạy.
+        // WRONG: inbound may auto-release before the worker runs.
         int command = inbound.readInt();
-        // Domain bị phụ thuộc Netty/transport.
+        // Domain becomes coupled to Netty/transport.
         ...
     });
 }
 ~~~
 
-Đây là ví dụ phản diện. Nếu giữ ByteBuf qua callback, phải copy/retain với ownership và cleanup; nhưng tốt hơn cho loại bài toán này là parse thành DTO bất biến ngay trong pipeline.
+This is an anti-pattern. If keeping a ByteBuf across callbacks, you must copy/retain with explicit ownership and cleanup; however, for this problem class it is better to parse into immutable DTOs right in the pipeline.
 
-### 9.3. Outbound Future thất bại không trả buffer về caller
+### 9.3. Failed Outbound Futures Do Not Return Buffers to Caller
 
-Gọi `ctx.writeAndFlush(reply)` chuyển message vào outbound pipeline; encoder tạo ByteBuf và pipeline/transport quản lý lifecycle của nó. Listener ở handler chỉ xử lý `ChannelFuture`, không tự release buffer mà encoder đã phát.
+Calling `ctx.writeAndFlush(reply)` hands the message to the outbound pipeline; the encoder allocates a `ByteBuf` and the pipeline/transport manages its lifecycle. Handler listeners only inspect `ChannelFuture`, never releasing buffers produced by the encoder.
 
-Nếu một encoder custom loại bỏ message thay vì forward, nó phải thực hiện cleanup/promise failure theo hợp đồng codec. Không giải phóng hai lần từ business layer.
+If a custom encoder drops a message instead of forwarding it, that encoder must handle cleanup/promise failure per codec contract. Never double-free from the business layer.
 
-## 10. Async business, bounded queue và EventLoop
+## 10. Async Business, Bounded Queues, and EventLoop
 
-Tách service khỏi Netty **không tự động** làm service non-blocking. Nếu implement `handle` bằng lời gọi JDBC đồng bộ rồi trả `completedFuture`, lời gọi JDBC vẫn đã chạy **ngay trên EventLoop** trước khi Future được trả về.
+Separating the service from Netty **does not automatically** make it non-blocking. Implementing `handle` with a synchronous JDBC call before returning `completedFuture` still runs the JDBC call **directly on the EventLoop** before the Future is returned.
 
-### 10.1. Mẫu sai: completedFuture sau công việc blocking
+### 10.1. Wrong Pattern: completedFuture After Blocking Work
 
 ~~~java
 @Override
 public CompletionStage<BusinessReply> handle(BusinessRequest req) {
-    Row row = blockingJdbcQuery(req.body()); // Chạy tại thread gọi!
+    Row row = blockingJdbcQuery(req.body()); // Runs on calling thread!
     return CompletableFuture.completedFuture(
         BusinessReply.of(req.id(), "OK", row.value()));
 }
 ~~~
 
-`CompletableFuture.completedFuture` không biến công việc xảy ra trước nó thành bất đồng bộ.
+`CompletableFuture.completedFuture` does not turn work that happened before it into asynchronous work.
 
-### 10.2. Mẫu offload với queue có giới hạn
+### 10.2. Offload Pattern with a Bounded Queue
 
 ~~~java
 // ExampleBlockingBusinessService.java
@@ -859,7 +859,7 @@ public final class ExampleBlockingBusinessService
     public CompletionStage<BusinessReply> handle(
             BusinessRequest request) {
 
-        // supplyAsync trả ngay; code blocking ở worker pool.
+        // supplyAsync returns immediately; blocking code runs on worker pool.
         return CompletableFuture.supplyAsync(() -> {
             String value = repository.load(request.body());
             return BusinessReply.of(request.id(), "OK", value);
@@ -868,7 +868,7 @@ public final class ExampleBlockingBusinessService
 }
 ~~~
 
-`BlockingRepository` đại diện interface nghiệp vụ do ứng dụng định nghĩa:
+`BlockingRepository` represents an application-defined business interface:
 
 ~~~java
 public interface BlockingRepository {
@@ -876,7 +876,7 @@ public interface BlockingRepository {
 }
 ~~~
 
-### 10.3. Tạo pool bounded thay vì queue vô hạn
+### 10.3. Creating a Bounded Pool Instead of an Unbounded Queue
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -893,127 +893,127 @@ ThreadPoolExecutor pool = new ThreadPoolExecutor(
 );
 ~~~
 
-`AbortPolicy` làm task submission bị từ chối khi pool quá tải. Application handler bắt synchronous exception khi gọi service và trả `FAILED` trong demo; production có thể dùng một error contract riêng cho overload.
+`AbortPolicy` rejects task submissions when the pool is overloaded. The application handler catches synchronous exceptions from invoking the service and returns `FAILED` in the demo; production can define a dedicated overload error contract.
 
-**Tránh `CallerRunsPolicy` với công việc blocking trong đường EventLoop**: khi queue đầy, policy đó có thể chạy task ngay trên thread gọi, tức EventLoop, làm mất mục tiêu offload.
+**Avoid `CallerRunsPolicy` for blocking work on the EventLoop path**: when the queue is full, that policy executes the task on the calling thread—the EventLoop—defeating the offload.
 
-### 10.4. CompletableFuture không là cơ chế cancellation toàn diện
+### 10.4. CompletableFuture Is Not a Comprehensive Cancellation Mechanism
 
-Nếu request timeout hoặc Channel inactive, hủy Future không bảo đảm database call/HTTP blocking đang chạy bị ngắt. Repository/driver cần timeout riêng; service cần biết khi nào task được phép tiếp tục; executor cần cleanup queue khi shutdown.
+If a request times out or the Channel becomes inactive, canceling the Future does not guarantee an ongoing blocking database/HTTP call is interrupted. Repositories/drivers need their own timeouts; the service must know when a task is allowed to proceed; the executor must clean up queues on shutdown.
 
-Tầng transport quyết định request còn liên quan tới Channel nào, còn service quản lý cleanup tài nguyên nghiệp vụ. Đừng gửi `ChannelHandlerContext` sâu vào repository chỉ để hủy.
+The transport layer decides which Channel a request still belongs to, while the service manages cleaning up business resources. Do not pass `ChannelHandlerContext` deep into repositories just to cancel work.
 
-## 11. Backpressure đặt ở adapter, không phải business rule
+## 11. Backpressure Lives in the Adapter, Not Business Rules
 
-Business service có thể trả dữ liệu nhanh hơn client nhận. Transport adapter biết:
+The business service can produce data faster than clients consume it. The transport adapter knows about:
 
 - `Channel.isWritable()`;
 - `channelWritabilityChanged()`;
 - `WRITE_BUFFER_WATER_MARK`;
 - `AUTO_READ`;
-- Số pending writes và in-flight requests trên kết nối.
+- Pending writes and in-flight requests on the connection.
 
-Business service **không nên** phải kiểm tra `isWritable()`: đó là trạng thái socket.
+The business service **should not** check `isWritable()`: that is socket state.
 
-### 11.1. Các tầng phải có giới hạn độc lập
+### 11.1. Layers Must Have Independent Limits
 
-| Tầng | Giới hạn mẫu | Ai chịu trách nhiệm |
+| Layer | Sample limit | Responsible owner |
 |---|---|---|
-| Frame inbound | 8192 bytes | Framing codec |
-| Request syntax | id và command hợp lệ | Protocol adapter |
+| Inbound frame | 8192 bytes | Framing codec |
+| Request syntax | Valid id and command | Protocol adapter |
 | In-flight per Channel | 32 requests | ApplicationHandler |
 | Worker queue | 256 tasks | Business executor |
 | Response frame | 8192 bytes | ReplyEncoder |
 | Pending outbound bytes | Watermarks | Netty transport |
-| Global concurrency | Theo capacity server | Admission controller ứng dụng |
-| Business deadline | Theo SLA | Service/use-case orchestration |
+| Global concurrency | Per server capacity | Application admission controller |
+| Business deadline | Per SLA | Service/use-case orchestration |
 
-Một `maxInFlight` per Channel không đủ nếu có hàng nghìn Channel và mỗi Channel đều đạt giới hạn. Cần thêm global/tenant quota và monitoring, nhưng các hạn mức này nên được cấu hình rõ theo owner.
+A per-Channel `maxInFlight` is not enough when thousands of Channels all hit their limits. Global/tenant quotas and monitoring are also required, configured clearly by owner.
 
-### 11.2. Dừng đọc khi quá tải
+### 11.2. Pausing Reads Under Overload
 
-Một triển khai production có thể tắt `AUTO_READ` khi application backlog đạt ngưỡng và bật lại khi đã giảm:
+A production implementation can disable `AUTO_READ` when application backlogs hit a threshold and re-enable it once drained:
 
 ~~~java
 ctx.channel().config().setAutoRead(false);
-// Sau khi backlog giảm trên chính EventLoop:
+// Once backlog subsides on the same EventLoop:
 ctx.channel().config().setAutoRead(true);
 ~~~
 
-Hai dòng là mẫu ý tưởng, **không đặt liên tiếp vô điều kiện**. Các thành phần kiểm soát đọc phải thống nhất một owner và watermark, tránh handler A tắt nhưng handler B bật đọc quá sớm.
+Those two lines are a conceptual illustration—**never put them back-to-back unconditionally**. Read-controlling components must share a single owner and watermarks, preventing handler A from pausing while handler B resumes prematurely.
 
-Demo sử dụng phản hồi `OVERLOADED` rồi đóng kết nối khi vượt `maxInFlight`, tránh một peer gửi vô hạn request tiếp tục đẩy error responses vào outbound queue.
+The demo sends an `OVERLOADED` reply and closes the connection when `maxInFlight` is exceeded, stopping a peer flooding requests from pushing endless error responses onto the outbound queue.
 
-### 11.3. Lỗi outbound không biến thành lỗi nghiệp vụ
+### 11.3. Outbound Errors Do Not Turn Into Business Failures
 
-Nếu write Future thất bại do client disconnect, không sửa kết quả của `BusinessService` thành “nghiệp vụ thất bại” hay retry lại side effect kinh doanh. Một request có thể đã được xử lý thành công nhưng response không tới client.
+If a write Future fails due to client disconnect, do not change the `BusinessService` outcome to "business failed" or retry business side effects. A request may have succeeded while its response failed to reach the client.
 
-Nếu cần xử lý exactly-once/idempotency, hãy dùng request ID, idempotency key và transaction semantics ở tầng nghiệp vụ, không suy ra từ `writeAndFlush` thành công.
+For exactly-once/idempotency semantics, use request IDs, idempotency keys, and transaction semantics at the business layer, rather than inferring them from `writeAndFlush` succeeding.
 
-## 12. Error mapping theo ranh giới
+## 12. Error Mapping Along Boundaries
 
-| Sự kiện | Nơi xử lý | Hành vi gợi ý |
+| Event | Where handled | Suggested behavior |
 |---|---|---|
-| Header length vượt max | Frame decoder / exceptionCaught | Đóng child Channel |
-| UTF-8 malformed (strict protocol) | Text decoder | Báo protocol violation |
-| String không đúng `id|command|body` | RequestDecoder | `CorruptedFrameException`, đóng child |
-| Command không hỗ trợ | BusinessService | `BusinessReply(BAD_COMMAND)` |
-| Business operation thất bại | Service/ApplicationHandler | `FAILED` với nội dung an toàn |
-| Quá in-flight | ApplicationHandler | `OVERLOADED` và close sau flush |
-| Không thể encode response | ReplyEncoder / write Future | Fail write, close hoặc policy |
-| Client disconnect | Channel lifecycle | Bỏ write, cancel request nếu có thể |
-| Server shutdown | Bootstrap/lifecycle owner | Drain, close child và executor |
+| Header length exceeds max | Frame decoder / `exceptionCaught` | Close child Channel |
+| Malformed UTF-8 (strict protocol) | Text decoder | Report protocol violation |
+| String fails `id|command|body` | RequestDecoder | `CorruptedFrameException`, close child |
+| Unsupported command | BusinessService | `BusinessReply(BAD_COMMAND)` |
+| Business operation failed | Service/ApplicationHandler | `FAILED` with safe message |
+| Exceeded in-flight | ApplicationHandler | `OVERLOADED` and close after flush |
+| Cannot encode response | ReplyEncoder / write Future | Fail write, close or policy |
+| Client disconnect | Channel lifecycle | Drop write, cancel request if possible |
+| Server shutdown | Bootstrap/lifecycle owner | Drain, close children and executor |
 
-### 12.1. Không trả stack trace cho client
+### 12.1. Do Not Return Stack Traces to Clients
 
-Một lỗi nội bộ có thể chứa SQL, secret hoặc thông tin triển khai. Wire response chỉ nên trả mã an toàn như `FAILED|internal-error`. Chi tiết nguyên nhân được ghi vào log/trace theo chính sách, không nhúng trực tiếp vào payload client.
+Internal errors can expose SQL, secrets, or deployment internals. Wire responses should only return safe codes like `FAILED|internal-error`. Detailed causes belong in logs/traces per policy, never embedded in client payloads.
 
-### 12.2. Không đóng listener vì một request malformed
+### 12.2. Do Not Close the Listener Because of One Malformed Request
 
-Trường hợp input xấu của một client thường chỉ cần đóng **child Channel** đó. Listening Channel tiếp tục accept các client khác. Những lỗi hạ tầng toàn server mới cần cân nhắc dừng listener.
+Bad input from one client normally only requires closing that **child Channel**. The listening Channel continues accepting other clients. Only server-wide infrastructure failures warrant stopping the listener.
 
-## 13. Lifecycle: transport đóng không có nghĩa task đã dừng
+## 13. Lifecycle: Transport Closure Does Not Mean Tasks Have Stopped
 
-Một kết nối có các sự kiện:
+A connection goes through events:
 
 ~~~text
 REGISTERED → ACTIVE → READ/WRITE → INACTIVE → UNREGISTERED
 ~~~
 
-`ChannelPipeline` có thể nhận `channelInactive`, `exceptionCaught` và Future completion. Business service không nên trực tiếp override các callback này.
+`ChannelPipeline` can receive `channelInactive`, `exceptionCaught`, and Future completions. The business service should not directly override these callbacks.
 
-### 13.1. Điều gì xảy ra khi client đóng giữa request?
+### 13.1. What Happens When a Client Closes Mid-Request?
 
-- Netty đóng hoặc chuyển child Channel sang inactive;
-- Frame decoder xử lý/release cumulation theo lifecycle;
-- Handler per Channel không được gửi response mới;
-- Business task đã submit có thể vẫn đang chạy;
-- Service và admission controller phải kết thúc/cancel theo contract;
-- Metrics ghi nhận disconnect độc lập với kết quả nghiệp vụ.
+- Netty closes or transitions the child Channel to inactive;
+- The frame decoder handles/releases cumulation per lifecycle;
+- The per-Channel handler must not send new responses;
+- Already-submitted business tasks may still be running;
+- The service and admission controller must finish/cancel per contract;
+- Metrics record the disconnect independently from business outcomes.
 
-Nếu ứng dụng có request cancellation, thiết kế một handle/application token có thể cancel, truyền **giá trị cancellation** qua interface; đừng truyền cả `Channel` vào domain.
+If the application supports request cancellation, design a cancelable handle/application token and pass that **cancellation token** across the interface; never pass the `Channel` into the domain.
 
-### 13.2. Graceful shutdown cần hai nhóm tài nguyên
+### 13.2. Graceful Shutdown Needs Two Groups of Resources
 
 **Transport resources:** listener, child Channels, boss/worker EventLoopGroups, pipeline state.
 
-**Application resources:** business executor, database pool, request leases, timers, các external connections.
+**Application resources:** business executor, database pools, request leases, timers, external connections.
 
-Một trình tự hợp lý:
+A sensible sequence:
 
-1. Đặt trạng thái server draining, không nhận request mới;
-2. Đóng listening Channel;
-3. Chờ in-flight work trong thời hạn hữu hạn;
-4. Đóng child Channels còn lại;
-5. Cancel/cleanup task chưa hoàn tất hoặc bị loại khỏi queue;
-6. Shutdown business executor/repository;
-7. Shutdown EventLoopGroups và kiểm tra lỗi.
+1. Put the server into draining state, stop accepting new requests;
+2. Close the listening Channel;
+3. Wait for in-flight work up to a finite deadline;
+4. Close remaining child Channels;
+5. Cancel/clean up unfinished or queue-evicted tasks;
+6. Shut down the business executor/repositories;
+7. Shut down EventLoopGroups and check for errors.
 
-Đoạn `TcpServerMain` ở trên minh họa đóng listener/child/EventLoop; service demo không sở hữu pool nên không cần bước shutdown riêng. Nếu đổi sang blocking service, chính application lifecycle phải bổ sung việc drain/đóng pool đúng lúc.
+`TcpServerMain` above illustrates closing listener/children/EventLoops; the demo service owns no pool so no extra shutdown step was needed. If switching to a blocking service, the application lifecycle itself must drain/close the pool at the right time.
 
-## 14. Kiểm thử business không cần socket
+## 14. Testing Business Logic Without Sockets
 
-Lợi ích lớn nhất của separation là **unit test business rule độc lập**. Không cần `EmbeddedChannel`, port TCP, EventLoop hay `ByteBuf`.
+The biggest benefit of separation is **testing business rules independently**. No `EmbeddedChannel`, TCP port, EventLoop, or `ByteBuf` is needed.
 
 ~~~java
 // DefaultBusinessServiceTest.java
@@ -1061,9 +1061,9 @@ final class DefaultBusinessServiceTest {
 }
 ~~~
 
-Đây là test nhanh, ổn định, dễ chạy hàng nghìn case vì không cần I/O. Nó kiểm tra business semantics, không kiểm tra wire framing.
+These tests are fast, deterministic, and easy to run by the thousands since no I/O is involved. They verify business semantics, not wire framing.
 
-### 14.1. Test protocol parser độc lập
+### 14.1. Testing the Protocol Parser Independently
 
 ~~~java
 // WireProtocolTest.java
@@ -1106,13 +1106,13 @@ final class WireProtocolTest {
 }
 ~~~
 
-**Ranh giới test:** parser xử lý String wire, không cần kiểm tra TCP fragmentation ở đây. Fragmentation thuộc frame decoder và phải kiểm tra ở adapter/pipeline test.
+**Test boundary:** the parser processes wire Strings and need not test TCP fragmentation here. Fragmentation belongs to the frame decoder and must be tested in adapter/pipeline tests.
 
-## 15. EmbeddedChannel kiểm thử toàn đường chuyển đổi
+## 15. EmbeddedChannel Testing the Full Conversion Path
 
-`EmbeddedChannel` cho phép dựng pipeline giống server thật nhưng không mở socket. Fake `BusinessService` trả reply lập tức để test các adapter cùng nhau.
+`EmbeddedChannel` lets you assemble a server-like pipeline without opening sockets. A fake `BusinessService` returns replies immediately to test all adapters together.
 
-### 15.1. Test hai request trong một input chunk
+### 15.1. Testing Two Requests in One Input Chunk
 
 ~~~java
 // SeparatedTcpPipelineTest.java
@@ -1180,15 +1180,15 @@ final class SeparatedTcpPipelineTest {
             assertEquals(11, seen.get(0).id());
             assertEquals(12, seen.get(1).id());
 
-            // LengthFieldPrepender có thể phát header và body
-            // thành nhiều ByteBuf, không phải một buffer/response.
+            // LengthFieldPrepender may emit header and body
+            // as separate ByteBufs, not one buffer per response.
             ByteBuf part;
             while ((part = ch.readOutbound()) != null) {
                 try {
                     output.writeBytes(
                         part, part.readerIndex(), part.readableBytes());
                 } finally {
-                    part.release(); // Test nhận ownership qua readOutbound.
+                    part.release(); // Test receives ownership via readOutbound.
                 }
             }
 
@@ -1215,23 +1215,23 @@ final class SeparatedTcpPipelineTest {
 }
 ~~~
 
-### 15.2. Cái gì đã được test?
+### 15.2. What Was Tested?
 
-Test này dùng **một** inbound `ByteBuf` chứa hai frame:
+This test uses **one** inbound `ByteBuf` holding two frames:
 
-- `LengthFieldBasedFrameDecoder` tách hai payload;
-- `StringDecoder` tạo hai String;
-- `RequestDecoder` tạo hai `BusinessRequest`;
-- Fake service nhận hai request;
-- `ApplicationHandler` gửi hai `BusinessReply`;
-- `ReplyEncoder`, `StringEncoder`, `LengthFieldPrepender` tạo đúng wire responses;
-- Test release các ByteBuf outbound do `readOutbound` bàn giao.
+- `LengthFieldBasedFrameDecoder` separates two payloads;
+- `StringDecoder` produces two Strings;
+- `RequestDecoder` produces two `BusinessRequest`s;
+- The fake service receives two requests;
+- `ApplicationHandler` sends two `BusinessReply` objects;
+- `ReplyEncoder`, `StringEncoder`, and `LengthFieldPrepender` build valid wire responses;
+- The test releases outbound ByteBufs handed out by `readOutbound`.
 
-Đây là integration test ở cấp pipeline nhưng không kiểm tra kernel/socket thật.
+This is pipeline-level integration testing, though it does not test real kernel/socket behavior.
 
-### 15.3. Test CompletionStage chưa hoàn tất
+### 15.3. Testing an Incomplete CompletionStage
 
-Muốn chứng minh adapter không block và chỉ gửi response sau khi service hoàn tất:
+To prove the adapter does not block and sends responses only after the service completes:
 
 ~~~java
 @Test
@@ -1254,7 +1254,7 @@ void sendsResponseOnlyAfterAsyncServiceCompletes() {
             BusinessReply.of(21, "OK", "later"));
         ch.runPendingTasks();
 
-        // Response có thể gồm header và payload ByteBuf riêng.
+        // Response may consist of separate header and payload ByteBufs.
         ByteBuf first = ch.readOutbound();
         assertNotNull(first);
         try {
@@ -1263,18 +1263,18 @@ void sendsResponseOnlyAfterAsyncServiceCompletes() {
             first.release();
         }
 
-        // finishAndReleaseAll sẽ dọn các outbound buffers còn lại.
+        // finishAndReleaseAll cleans up any remaining outbound buffers.
     } finally {
         ch.finishAndReleaseAll();
     }
 }
 ~~~
 
-Kết quả quan trọng: khi Future chưa complete, handler không block để chờ. Sau khi complete, event được đưa về executor của Channel rồi outbound mới xuất hiện.
+Key takeaway: while the Future is incomplete, the handler never blocks waiting. Once completed, the event is dispatched to the Channel's executor and outbound data appears.
 
-### 15.4. Test protocol violation
+### 15.4. Testing Protocol Violations
 
-Dùng `EmbeddedChannel` gửi frame có length > max và xác minh framing decoder từ chối trước business; gửi String thiếu separator để xác minh `RequestDecoder` phát `CorruptedFrameException` và business không được gọi. Trong pipeline demo, `ApplicationHandler.exceptionCaught(ctx,cause)` xử lý exception bằng cách **đóng child Channel**, nên test đúng là xác minh Channel inactive, không bắt buộc `writeInbound` phải ném exception ra ngoài:
+Use `EmbeddedChannel` to send a frame with length > max and verify the framing decoder rejects before business logic; send a String missing separators to verify `RequestDecoder` throws `CorruptedFrameException` and the business service is not invoked. In the demo pipeline, `ApplicationHandler.exceptionCaught(ctx, cause)` handles exceptions by **closing the child Channel**, so the right test asserts the Channel is inactive rather than requiring `writeInbound` to throw outward:
 
 ~~~java
 @Test
@@ -1303,11 +1303,11 @@ void malformedRequestClosesChannelWithoutCallingService() {
 }
 ~~~
 
-Khi kiểm thử lỗi, hãy lựa chọn *một* contract đúng với error handler thực tế: throw, fail Future, close Channel hoặc response báo lỗi. Không bắt mọi tầng phải làm cả bốn.
+When testing errors, pick *one* contract matching the actual error handler: throw, fail Future, close Channel, or error reply. Do not force every layer to do all four.
 
-## 16. Client TCP probe để kiểm tra ranh giới thật
+## 16. TCP Probe Client to Verify Real Boundaries
 
-Để kiểm tra wire format qua TCP loopback, dùng Java Socket:
+To test wire format over TCP loopback, use a Java Socket:
 
 ~~~java
 // TcpProbe.java
@@ -1356,31 +1356,31 @@ public final class TcpProbe {
 }
 ~~~
 
-Kết quả kỳ vọng về ngữ nghĩa là:
+Expected semantic output:
 
 ~~~text
 1|OK|XIN CHÀO
 2|OK|hello|netty
 ~~~
 
-Client đọc theo length-prefix; không giả định một `InputStream.read` tương đương một response. `DataOutputStream.writeUTF` dùng modified UTF-8 và length format riêng, **không** tương đương giao thức đã định nghĩa.
+The client reads by length-prefix; do not assume one `InputStream.read` equals one response. `DataOutputStream.writeUTF` uses modified UTF-8 and its own length format, which is **not** equivalent to the defined protocol.
 
-### 16.1. Unit test và integration test kiểm tra khác nhau
+### 16.1. Unit Tests and Integration Tests Verify Different Things
 
-| Loại test | Không cần socket? | Kiểm tra |
+| Test type | Socket-free? | Verifies |
 |---|---|---|
-| BusinessService test | Có | Quy tắc nghiệp vụ, output, errors |
-| WireProtocol test | Có | Parse/format, malformed/overflow |
-| EmbeddedChannel test | Có | Codec, Channel handler, framing, Future và ownership |
-| TCP loopback integration | Không | Bind/accept, kernel TCP, byte stream, client disconnect |
-| TLS integration | Không | `SslHandler`, cert/trust, handshake và framing sau decrypt |
-| Load/fault test | Không | Backpressure, slow client, timeout, graceful shutdown |
+| BusinessService test | Yes | Business rules, outputs, errors |
+| WireProtocol test | Yes | Parsing/formatting, malformed/overflow |
+| EmbeddedChannel test | Yes | Codecs, Channel handlers, framing, Futures, and ownership |
+| TCP loopback integration | No | Bind/accept, kernel TCP, byte stream, client disconnect |
+| TLS integration | No | `SslHandler`, certs/trust, handshake, and post-decrypt framing |
+| Load/fault test | No | Backpressure, slow clients, timeouts, graceful shutdown |
 
-Một test chỉ kiểm tra service không bảo đảm TCP framing đúng. Ngược lại, một test socket thành công không chứng minh mọi business rule đúng.
+A test covering only the service does not guarantee TCP framing works. Conversely, a passing socket test does not prove all business rules are right.
 
-## 17. Khi nào tách thêm repository, authorization và use case?
+## 17. When to Extract Repositories, Authorization, and Use Cases?
 
-Khi chương trình lớn hơn, service có thể dùng các interface:
+As the program grows, the service can use interfaces:
 
 ~~~java
 public interface UserRepository {
@@ -1392,121 +1392,121 @@ public interface PermissionChecker {
 }
 ~~~
 
-Các kiểu `User` và `Resource` là domain model. Repository implementation có thể dùng JDBC hoặc async database client, nhưng **BusinessService** chỉ phụ thuộc vào contract, không nhận `ChannelHandlerContext`.
+`User` and `Resource` are domain models. Repository implementations may use JDBC or async database clients, yet **BusinessService** depends only on the contracts, never receiving `ChannelHandlerContext`.
 
-### 17.1. Đừng để transport identity trở thành domain identity
+### 17.1. Do Not Turn Transport Identity into Domain Identity
 
-`ctx.channel().remoteAddress()` mô tả endpoint TCP, không chứng minh danh tính người dùng. NAT, proxy, load balancer hoặc reconnect khiến IP/port không phải một principal đáng tin. Nếu business cần quyền truy cập, adapter nên lấy identity từ TLS client authentication hoặc application authentication đã xác minh và chuyển thành một đối tượng `AuthenticatedPrincipal` theo contract, không tự lấy remote IP làm user ID.
+`ctx.channel().remoteAddress()` describes a TCP endpoint, not proof of user identity. NAT, proxies, load balancers, or reconnects mean IP/port is not a trustworthy principal. When business logic needs authorization, the adapter should take identity from verified TLS client auth or application auth and pass a contract-defined `AuthenticatedPrincipal` object—never treating remote IP as a user ID.
 
-### 17.2. Không đưa ChannelId vào transaction nghiệp vụ
+### 17.2. Do Not Put ChannelId into Business Transactions
 
-`ChannelId` tốt cho log/tracing và quản lý connection lifecycle. Nó không phải business transaction ID và không thay idempotency key. Correlation ID trên wire dùng để ghép response với request; việc tránh side-effect trùng phải do business contract/transaction xử lý.
+`ChannelId` is great for logging/tracing and connection lifecycle management. It is not a business transaction ID and does not replace an idempotency key. Wire correlation IDs match responses to requests; deduplicating repeated side effects must be handled by business contracts/transactions.
 
-### 17.3. Tách để thay transport chứ không phải bỏ quan tâm Netty
+### 17.3. Separating to Swap Transport Does Not Mean Neglecting Netty
 
-Giữ business độc lập không có nghĩa quên bảo mật network. TLS handshake, framing max size, read timeout, write failure, backpressure và buffer lifecycle vẫn là trách nhiệm bắt buộc của Netty adapter.
+Keeping business logic independent does not mean forgetting network security. TLS handshakes, max frame caps, read timeouts, write failures, backpressure, and buffer lifecycles remain mandatory responsibilities of the Netty adapter.
 
-## 18. Code review: dấu hiệu đang trộn socket vào nghiệp vụ
+## 18. Code Review: Signs Sockets Are Leaking into Business Logic
 
-| Mùi thiết kế | Rủi ro | Hướng cải thiện |
+| Design smell | Risk | Improvement |
 |---|---|---|
-| Service method nhận `ChannelHandlerContext` | Domain phụ thuộc Netty | Thay bằng immutable request/context cần thiết |
-| Repository trả `ByteBuf` | Lộ ownership ra khỏi transport | Đổi sang domain DTO/bytes độc lập có contract |
-| Handler chứa nhiều `if/else` tính nghiệp vụ | Khó unit test, tái sử dụng | Đưa vào `BusinessService` |
-| Handler gọi JDBC blocking | Chặn EventLoop | Async driver hoặc bounded worker pool |
-| Service gọi `ctx.writeAndFlush` | Transport side-effect chen vào use case | Trả `BusinessReply` |
-| Business tự đọc length field | Lặp parser, thiếu max size | Framing decoder trước service |
-| Domain ném `TooLongFrameException` | Domain phụ thuộc codec | Domain validation exception/response riêng |
-| `@Sharable` cho handler có `inFlight` | Trộn state giữa Channel | Handler per child hoặc state được đồng bộ |
-| Service dùng `ChannelId` làm user identity | Authentication sai | Truyền principal đã xác thực |
-| Future callback sửa field per Channel từ pool thread | Race | Dispatch về `ctx.executor()` |
-| Async task không cancel khi channelInactive | Work tồn tại quá lâu | Deadline, cancellation token, cleanup |
-| Queue không giới hạn | OOM khi client burst | Per-Channel/global budgets, reject/backpressure |
-| Test business bắt buộc mở port TCP | Kết dính quá chặt | Pure service tests, protocol tests |
+| Service method takes `ChannelHandlerContext` | Domain coupled to Netty | Replace with immutable request/context needed |
+| Repository returns `ByteBuf` | Leaks ownership outside transport | Switch to transport-independent domain DTO/bytes with contract |
+| Handler contains deep business `if/else` trees | Hard to unit-test and reuse | Move into `BusinessService` |
+| Handler calls blocking JDBC | Blocks EventLoop | Async driver or bounded worker pool |
+| Service calls `ctx.writeAndFlush` | Transport side effects leak into use cases | Return `BusinessReply` |
+| Business logic reads length fields directly | Duplicated parsers, missing size caps | Framing decoder before service |
+| Domain throws `TooLongFrameException` | Domain coupled to codec | Dedicated domain validation exceptions/responses |
+| `@Sharable` on handler holding `inFlight` | Mixed state across Channels | Per-child handler or synchronized state |
+| Service uses `ChannelId` as user identity | Broken authentication | Pass verified authenticated principal |
+| Future callback mutates per-Channel fields from pool thread | Race condition | Dispatch back to `ctx.executor()` |
+| Async tasks not canceled on `channelInactive` | Work lingers too long | Deadlines, cancellation tokens, cleanup |
+| Unbounded queues | OOM on client bursts | Per-Channel/global budgets, reject/backpressure |
+| Business tests require opening TCP ports | Overly tight coupling | Pure service tests, protocol tests |
 
-### 18.1. Những câu hỏi kiểm tra từng lời gọi
+### 18.1. Call-Site Review Checklist
 
-Khi thấy `ctx.fireChannelRead`, hỏi: message đã qua decoder nào, ai sẽ release nó?
+When seeing `ctx.fireChannelRead`, ask: which decoders ran on the message, and who will release it?
 
-Khi thấy `ctx.writeAndFlush`, hỏi: message có đúng kiểu outbound encoder nhận không, write failure được xử lý thế nào?
+When seeing `ctx.writeAndFlush`, ask: does the message match what outbound encoders expect, and how are write failures handled?
 
-Khi thấy `CompletionStage.whenComplete`, hỏi: callback ở thread nào và có chạm state Channel không?
+When seeing `CompletionStage.whenComplete`, ask: which thread runs the callback, and does it touch Channel state?
 
-Khi thấy business code gọi JDBC, hỏi: có đang chạy trong EventLoop không và queue có giới hạn không?
+When seeing business code call JDBC, ask: is it running on an EventLoop, and is the queue bounded?
 
-Khi thấy parser đọc một trường length, hỏi: có validate trước cast/cấp phát và giới hạn toàn frame không?
+When seeing a parser read a length field, ask: is it validated before casting/allocating, and is the whole frame bounded?
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-### Bài tập 1 — Vẽ boundary
+### Exercise 1 — Draw Boundaries
 
-Cho một handler vừa parse ByteBuf vừa gọi database và viết response. Chia thành transport, codec, protocol, application handler và service. Chỉ rõ phụ thuộc Java nào được phép đi qua boundary.
+Take a handler that parses ByteBufs, calls a database, and writes responses. Split it into transport, codec, protocol, application handler, and service. Specify which Java dependencies are allowed across each boundary.
 
-### Bài tập 2 — Dùng Service trong hai adapter
+### Exercise 2 — Reuse the Service Across Two Adapters
 
-Viết một `BusinessService` cho lệnh `UPPER`, sử dụng nó từ Netty TCP adapter và một command-line adapter. Chứng minh không cần import Netty trong service.
+Write a `BusinessService` for the `UPPER` command and invoke it from both a Netty TCP adapter and a command-line adapter. Prove no Netty imports exist in the service.
 
-### Bài tập 3 — Parse request an toàn
+### Exercise 3 — Safe Request Parsing
 
-Viết parser cho `id|command|body`. Thử id bằng 0, id quá `Long.MAX_VALUE`, command có ký tự lạ và body chứa nhiều dấu `|`. Đảm bảo lỗi syntax không vào service.
+Write a parser for `id|command|body`. Test id `0`, id above `Long.MAX_VALUE`, commands with invalid characters, and bodies containing multiple `|` characters. Ensure syntax errors never reach the service.
 
-### Bài tập 4 — Truy vết outbound order
+### Exercise 4 — Trace Outbound Order
 
-Với `ReplyEncoder`, `StringEncoder` và `LengthFieldPrepender`, nêu thứ tự addLast và thứ tự chạy thực tế từ `ctx.writeAndFlush(BusinessReply)` đến socket.
+Given `ReplyEncoder`, `StringEncoder`, and `LengthFieldPrepender`, state the `addLast` order and actual execution order from `ctx.writeAndFlush(BusinessReply)` down to the socket.
 
-### Bài tập 5 — Hoàn tất Future từ thread khác
+### Exercise 5 — Completing Futures from Another Thread
 
-Một service hoàn tất `CompletionStage` trong thread của database driver. Vì sao không sửa `inFlight` trực tiếp ở đó? Dùng `ctx.executor().execute(...)` và mô tả đường shutdown khi executor đã bị reject.
+A service completes a `CompletionStage` on a database driver thread. Why not decrement `inFlight` directly there? Use `ctx.executor().execute(...)` and describe the shutdown path when the executor rejects the task.
 
-### Bài tập 6 — Thứ tự response
+### Exercise 6 — Response Ordering
 
-Hai request `id=10` và `id=11` cùng Channel. Service xử lý id 11 nhanh hơn. Thiết kế client dùng correlation ID; nếu giao thức yêu cầu đúng thứ tự, nêu cách làm per-Channel serial queue hoặc ordered completion.
+Two requests `id=10` and `id=11` arrive on the same Channel. The service finishes `id=11` faster. Design a client using correlation IDs; if the protocol requires strict ordering, describe how to implement a per-Channel serial queue or ordered completion.
 
-### Bài tập 7 — Backpressure nhiều tầng
+### Exercise 7 — Multi-Tier Backpressure
 
-Per-Channel giới hạn 32 requests, server có 1.000 connections, executor queue 256. Vì sao vẫn cần global admission control? Đề xuất phản ứng khi `Channel.isWritable()==false`.
+Per-Channel cap is 32 requests, the server has 1,000 connections, and the executor queue is 256. Why is global admission control still needed? Propose how to react when `Channel.isWritable()==false`.
 
-### Bài tập 8 — ByteBuf ownership
+### Exercise 8 — ByteBuf Ownership
 
-Chỉ ra owner của ByteBuf inbound qua framing/StringDecoder và ByteBuf outbound sau StringEncoder/LengthFieldPrepender. Vì sao không truyền inbound ByteBuf thẳng vào business service?
+Identify the owner of inbound ByteBufs through framing/`StringDecoder` and outbound ByteBufs after `StringEncoder`/`LengthFieldPrepender`. Why should inbound ByteBufs not be passed straight into the business service?
 
-### Bài tập 9 — Thử malformed và channelInactive
+### Exercise 9 — Testing Malformed Input and channelInactive
 
-Viết `EmbeddedChannel` test cho syntax lỗi, frame quá lớn và Channel đóng trước khi service Future hoàn tất. Khẳng định service không được gọi với malformed request, và không write sau khi Channel inactive.
+Write `EmbeddedChannel` tests for malformed syntax, oversized frames, and Channel closing before the service Future completes. Assert the service is never called on malformed requests, and no writes occur after the Channel becomes inactive.
 
-### Bài tập 10 — Graceful shutdown
+### Exercise 10 — Graceful Shutdown
 
-Thiết kế trình tự đóng listener, drain request in-flight, đóng child Channels, cancel task/lease và shutdown EventLoopGroup. Phân biệt trách nhiệm transport lifecycle và business resources.
+Design the sequence to close the listener, drain in-flight requests, close child Channels, cancel tasks/leases, and shut down EventLoopGroups. Distinguish transport lifecycle duties from business resource duties.
 
-### Bài tập 11 — Authentication boundary
+### Exercise 11 — Authentication Boundary
 
-Bổ sung một đối tượng `AuthenticatedPrincipal` được adapter tạo sau xác thực. Đưa principal vào application request context, không sử dụng `remoteAddress` làm identity. Test một request không được xác thực không tới service bảo vệ.
+Add an `AuthenticatedPrincipal` object created by the adapter post-authentication. Pass the principal into the application request context, never using `remoteAddress` as identity. Test that unauthenticated requests never reach protected services.
 
-### Bài tập 12 — Đổi transport
+### Exercise 12 — Swapping Transport
 
-Giữ `BusinessService` nguyên vẹn nhưng đổi wire protocol text sang protobuf (hoặc HTTP) ở adapter. Xác định các file phải đổi và các test business không cần đổi.
+Keep `BusinessService` untouched while swapping the text wire protocol for protobuf (or HTTP) in the adapter. Identify which files must change and which business tests remain untouched.
 
-## 20. Checklist trước khi giao TCP server
+## 20. Pre-Delivery TCP Server Checklist
 
-- [ ] Business service không import `io.netty.*`.
-- [ ] DTO business là object Java có ownership rõ, ưu tiên immutable.
-- [ ] Protocol parse/format độc lập socket và được unit test.
-- [ ] Netty adapter chỉ xử lý I/O, pipeline, admission, error mapping và lifecycle.
-- [ ] Framing đặt trước String/JSON/protobuf decoder.
-- [ ] Inbound frame size/charset/malformed policy có giới hạn.
-- [ ] Outbound ReplyEncoder/StringEncoder/LengthFieldPrepender đúng chiều.
-- [ ] Không dùng `String.length()` làm số byte UTF-8.
-- [ ] Business không gọi `ctx.writeAndFlush` trực tiếp.
-- [ ] Không giữ `ByteBuf` vào business Future/queue nếu không có ownership/cleanup rõ.
-- [ ] Handler per Channel không bị `@Sharable` khi có mutable state.
-- [ ] `CompletionStage` có thể complete ở thread khác; state Channel được truy cập trên owner EventLoop.
-- [ ] Không chạy blocking I/O trong `channelRead0`; worker pool có queue giới hạn.
-- [ ] Có per-Channel/global limit, backpressure và write failure handling.
-- [ ] Có deadline/cancellation/cleanup khi peer disconnect.
-- [ ] Correlation ID khác authentication và idempotency key.
-- [ ] Lỗi business được chuyển thành response an toàn; lỗi protocol không rò payload.
-- [ ] Unit test business, parser và EmbeddedChannel pipeline riêng biệt.
-- [ ] Integration test TCP/TLS thật cho accept, fragmentation, disconnect và shutdown.
-- [ ] Shutdown giải phóng cả Netty resources và application resources.
+- [ ] Business service imports no `io.netty.*` classes.
+- [ ] Business DTOs are Java objects with clear ownership, preferably immutable.
+- [ ] Protocol parsing/formatting is socket-independent and unit-tested.
+- [ ] Netty adapter handles only I/O, pipeline, admission, error mapping, and lifecycle.
+- [ ] Framing sits before String/JSON/protobuf decoders.
+- [ ] Inbound frame size/charset/malformed policies are bounded.
+- [ ] Outbound ReplyEncoder/StringEncoder/LengthFieldPrepender are in the right direction.
+- [ ] Never use `String.length()` as UTF-8 byte count.
+- [ ] Business code never calls `ctx.writeAndFlush` directly.
+- [ ] Never hold `ByteBuf` inside business Futures/queues without explicit ownership/cleanup.
+- [ ] Per-Channel handlers are never `@Sharable` when holding mutable state.
+- [ ] `CompletionStage` may complete on another thread; Channel state is accessed on the owner EventLoop.
+- [ ] No blocking I/O inside `channelRead0`; worker pools use bounded queues.
+- [ ] Per-Channel/global limits, backpressure, and write failure handling are present.
+- [ ] Deadlines/cancellation/cleanup exist when peers disconnect.
+- [ ] Correlation IDs are separate from authentication and idempotency keys.
+- [ ] Business errors map to safe responses; protocol errors never leak payloads.
+- [ ] Separate unit tests cover business logic, parsers, and EmbeddedChannel pipelines.
+- [ ] Real TCP/TLS integration tests verify accept, fragmentation, disconnects, and shutdown.
+- [ ] Shutdown releases both Netty resources and application resources.
 
-**Kết luận:** Tách logic nghiệp vụ khỏi quản lý socket không chỉ là chuyển vài dòng từ `channelRead0` sang một class khác. Đó là thiết kế một **ranh giới có dữ liệu và ownership rõ ràng**: Netty quản lý accept/read/write, framing, codec, backpressure và Channel lifecycle; protocol adapter chuyển wire format thành DTO; business service xử lý quy tắc ứng dụng không phụ thuộc Netty. Nhờ vậy, cùng một service có thể được kiểm thử trực tiếp, tái sử dụng qua transport khác và vận hành an toàn với request bất đồng bộ, lỗi mạng và tải cao.
+**Conclusion:** Separating business logic from socket management is more than moving a few lines out of `channelRead0` into another class. It means designing a **boundary with explicit data and ownership**: Netty manages accept/read/write, framing, codecs, backpressure, and Channel lifecycle; protocol adapters turn wire formats into DTOs; business services execute application rules without depending on Netty. Consequently, the same service can be directly tested, reused across transports, and safely operated under asynchronous requests, network errors, and heavy load.

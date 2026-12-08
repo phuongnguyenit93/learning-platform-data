@@ -1,42 +1,42 @@
-# Abort request
+# Abort Request
 
-> **Chương:** Fetch và XMLHttpRequest  
-> **Chủ đề:** Abort request  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Fetch and XMLHttpRequest  
+> **Topic:** Abort request  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms. Practicing defense against XSS, CSRF, and clickjacking with CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao ứng dụng cần hủy request khi người dùng đổi ý, rời màn hình hoặc request vượt thời gian chờ.
-2. Dùng AbortController và AbortSignal để hủy một hoặc nhiều request Fetch.
-3. Phân biệt hủy request trước khi nhận response với hủy trong lúc đọc response body.
-4. Kết hợp hủy thủ công, timeout và nhiều điều kiện hủy bằng AbortSignal.timeout() và AbortSignal.any().
-5. Dùng XMLHttpRequest.abort() và tích hợp XHR với AbortSignal.
-6. Quản lý race condition, request cũ và cleanup khi component hoặc trang kết thúc.
-7. Hiểu giới hạn của client-side cancellation đối với xử lý đang chạy ở server.
-8. Kiểm thử abort behavior bằng DevTools và một lab Node.js local.
+1. Explain why applications need to abort requests when users change their mind, leave a screen, or requests exceed wait times.
+2. Use `AbortController` and `AbortSignal` to cancel one or multiple Fetch requests.
+3. Distinguish aborting a request before receiving the response from aborting while reading the response body.
+4. Combine manual cancellation, timeouts, and multiple abort conditions using `AbortSignal.timeout()` and `AbortSignal.any()`.
+5. Use `XMLHttpRequest.abort()` and integrate XHR with `AbortSignal`.
+6. Manage race conditions, stale requests, and cleanup when a component or page unmounts.
+7. Understand the limitations of client-side cancellation regarding work already running on the server.
+8. Test abort behavior using DevTools and a local Node.js lab.
 
-## 1. Abort request là gì?
+## 1. What is aborting a request?
 
-Một request bất đồng bộ có thể mất thời gian do mạng chậm, server bận, response lớn hoặc người dùng rời khỏi chức năng đang tải. Nếu kết quả không còn cần thiết, ứng dụng nên dừng việc chờ và xử lý response đó.
+An asynchronous request can take time due to slow networks, busy servers, large responses, or a user leaving the loading feature. If the result is no longer needed, the application should stop waiting for and processing that response.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Người dùng nhập từ khóa mới khi request tìm kiếm trước vẫn đang chạy.
-- Người dùng đổi trang hoặc đóng dialog trong khi dữ liệu đang tải.
-- Một màn hình có nhiều request con; chỉ cần một thao tác hủy để kết thúc cả nhóm.
-- Request vượt quá thời gian chờ mà giao diện chấp nhận.
-- Một request cũ trả về sau request mới và có nguy cơ ghi đè dữ liệu mới hơn.
-- Ứng dụng đang đọc response body dạng stream nhưng người dùng không cần phần dữ liệu còn lại.
+- A user enters a new search keyword while the previous search request is still running.
+- A user navigates to another page or closes a dialog while data is loading.
+- A screen issues multiple child requests; a single cancellation action should terminate the whole group.
+- A request exceeds the wait time acceptable to the UI.
+- An older request returns after a newer request and risks overwriting newer data.
+- The application is reading a streaming response body, but the user no longer needs the remaining data.
 
-Browser cung cấp AbortController và AbortSignal để truyền tín hiệu hủy tới các API hỗ trợ. fetch() nhận signal trong options. Khi controller abort, Fetch dừng việc chờ response hoặc đọc body và Promise liên quan bị reject.
+Browsers provide `AbortController` and `AbortSignal` to pass cancellation signals to supporting APIs. `fetch()` accepts `signal` in its options. When the controller aborts, Fetch stops waiting for the response or reading the body, and the associated Promise rejects.
 
-Hủy request là một phần của quản lý vòng đời tác vụ. Nó giúp giảm công việc không cần thiết ở client, giải phóng tài nguyên và tránh cập nhật giao diện bằng dữ liệu đã lỗi thời.
+Request cancellation is part of task lifecycle management. It reduces unnecessary work on the client, frees resources, and avoids updating the UI with stale data.
 
-## 2. AbortController và AbortSignal
+## 2. `AbortController` and `AbortSignal`
 
-AbortController là đối tượng ứng dụng dùng để phát tín hiệu hủy. controller.signal là đối tượng AbortSignal được truyền tới API cần hỗ trợ hủy.
+`AbortController` is the object the application uses to emit a cancellation signal. `controller.signal` is the `AbortSignal` object passed to APIs that support cancellation.
 
 ```js
 const controller = new AbortController();
@@ -44,21 +44,21 @@ const signal = controller.signal;
 
 fetch('/api/products', { signal });
 
-// Khi không còn cần request:
+// When the request is no longer needed:
 controller.abort();
 ```
 
-Vai trò của từng đối tượng:
+Roles of each component:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| AbortController | Nơi ứng dụng gọi abort() để phát tín hiệu |
-| AbortSignal | Tín hiệu chỉ đọc được API nhận; có aborted, reason và sự kiện abort |
-| controller.abort() | Đánh dấu signal đã bị abort và thông báo cho các consumer |
-| signal.aborted | Cho biết signal đã bị hủy hay chưa |
-| signal.reason | Lý do hủy; mặc định thường là DOMException tên AbortError |
+| `AbortController` | Object on which the application calls `abort()` to trigger the signal |
+| `AbortSignal` | Read-only signal received by the API; exposes `aborted`, `reason`, and the `abort` event |
+| `controller.abort()` | Marks the signal as aborted and notifies consumers |
+| `signal.aborted` | Indicates whether the signal has been aborted |
+| `signal.reason` | Cancellation reason; default is typically a `DOMException` named `AbortError` |
 
-### 2.1. Hủy một Fetch cơ bản
+### 2.1. Aborting a basic Fetch
 
 ```js
 const controller = new AbortController();
@@ -80,9 +80,9 @@ try {
   renderReport(report);
 } catch (error) {
   if (controller.signal.aborted) {
-    console.log('Request đã bị hủy.');
+    console.log('Request was aborted.');
   } else {
-    console.error('Không tải được report:', error);
+    console.error('Failed to load report:', error);
   }
 } finally {
   cancelButton.removeEventListener('click', cancelRequest);
@@ -90,11 +90,11 @@ try {
 
 ```
 
-Khi người dùng nhấn nút Cancel, callback gọi abort() và Fetch reject. Có thể gọi cùng hàm cancelRequest từ cleanup khi người dùng đổi route hoặc component bị tháo khỏi giao diện.
+When the user clicks the Cancel button, the callback calls `abort()` and Fetch rejects. The same `cancelRequest` function can be invoked from cleanup when the user changes routes or a component unmounts from the UI.
 
-### 2.2. Signal chỉ dùng một lần
+### 2.2. A signal can only be used once
 
-Một signal đã abort sẽ giữ trạng thái aborted === true. Không thể reset signal để dùng cho request tiếp theo. Khi bắt đầu một tác vụ mới, tạo controller mới:
+Once aborted, a signal retains `aborted === true`. It cannot be reset for reuse on the next request. When starting a new task, create a new controller:
 
 ```js
 let activeController = null;
@@ -123,17 +123,17 @@ function cancelResults() {
 }
 ```
 
-Mẫu này hủy request trước đó khi một lần tải mới bắt đầu. So sánh controller theo identity trong finally để một request cũ không xóa nhầm controller của request mới.
+This pattern aborts the previous request when a new load starts. Compare controllers by identity in `finally` so an older request does not accidentally clear a newer request's controller.
 
-### 2.3. Lý do hủy tùy chỉnh
+### 2.3. Custom abort reasons
 
-Có thể truyền reason cho abort():
+You can pass a `reason` to `abort()`:
 
 ```js
 const controller = new AbortController();
 
 controller.abort(new DOMException(
-  'Người dùng rời màn hình',
+  'User left screen',
   'AbortError'
 ));
 
@@ -141,23 +141,23 @@ console.log(controller.signal.aborted);
 console.log(controller.signal.reason);
 ```
 
-Nếu không truyền reason, browser dùng AbortError mặc định. Nếu truyền một object hoặc Error tùy chỉnh, API nhận signal có thể reject bằng reason đó. Vì vậy, không phải mọi lỗi do abort đều có name === 'AbortError'; hãy kiểm tra signal hoặc reason theo cách phù hợp với ứng dụng.
+If no `reason` is passed, the browser uses the default `AbortError`. If a custom object or `Error` is passed, the API consuming the signal can reject with that reason. Therefore, not every abort-induced error has `name === 'AbortError'`; check `signal` or `reason` in a way appropriate to your application.
 
-Có thể kiểm tra trước khi làm thêm việc:
+You can check before doing further work:
 
 ```js
 signal.throwIfAborted();
 ```
 
-throwIfAborted() ném signal.reason nếu signal đã abort. Đây là cách tiện để dừng một chuỗi xử lý bất đồng bộ trước khi thực hiện bước tiếp theo.
+`throwIfAborted()` throws `signal.reason` if the signal is already aborted. This is a convenient way to halt an async processing chain before taking the next step.
 
-## 3. Abort trong các giai đoạn của Fetch
+## 3. Aborting across Fetch phases
 
-Fetch có nhiều giai đoạn: gửi request, chờ response headers, nhận response và đọc body. Abort có thể xảy ra ở các thời điểm khác nhau.
+Fetch has multiple phases: sending the request, waiting for response headers, receiving the response, and reading the body. Aborts can occur at different points.
 
-### 3.1. Abort trước khi response headers tới
+### 3.1. Aborting before response headers arrive
 
-Nếu request bị hủy khi browser còn đang chờ server, Promise từ fetch() reject. Không có response để ứng dụng xử lý:
+If the request is aborted while the browser is still waiting on the server, the Promise returned by `fetch()` rejects. There is no response for the application to handle:
 
 ```js
 const controller = new AbortController();
@@ -174,11 +174,11 @@ try {
 }
 ```
 
-Trong thực tế, abort() có thể được gọi sau một khoảng thời gian hoặc từ một tương tác khác. Đoạn code trên chỉ minh họa trường hợp hủy ngay.
+In practice, `abort()` may be called after a delay or from another interaction. The snippet above only illustrates immediate cancellation.
 
-### 3.2. Abort sau khi nhận headers nhưng đang đọc body
+### 3.2. Aborting after receiving headers while reading the body
 
-fetch() thường resolve khi response headers đã sẵn sàng, ngay cả khi body còn đang truyền. Nếu signal bị abort sau thời điểm đó, việc đọc body vẫn có thể reject:
+`fetch()` typically resolves once response headers are ready, even while the body is still streaming. If the signal aborts after that point, reading the body can still reject:
 
 ```js
 const controller = new AbortController();
@@ -187,7 +187,7 @@ const response = await fetch('/api/large-export', {
   signal: controller.signal,
 });
 
-// Headers đã nhận; body có thể vẫn đang tải.
+// Headers received; body may still be downloading.
 const bodyPromise = response.text();
 
 controller.abort();
@@ -195,15 +195,15 @@ controller.abort();
 try {
   await bodyPromise;
 } catch (error) {
-  console.log('Đọc body bị dừng:', error.name);
+  console.log('Body read stopped:', error.name);
 }
 ```
 
-Điều này quan trọng với response lớn hoặc streaming. Việc fetch() đã resolve không có nghĩa toàn bộ dữ liệu đã được tải.
+This matters for large or streaming responses. The fact that `fetch()` resolved does not mean all data has been downloaded.
 
-### 3.3. Hủy khi đọc ReadableStream
+### 3.3. Cancelling while reading a `ReadableStream`
 
-Với response body dạng stream, ứng dụng có thể đọc từng chunk:
+With a streaming response body, the application can read chunk by chunk:
 
 ```js
 const controller = new AbortController();
@@ -222,7 +222,7 @@ try {
   }
 } catch (error) {
   if (controller.signal.aborted) {
-    console.log('Stream bị hủy:', controller.signal.reason);
+    console.log('Stream aborted:', controller.signal.reason);
   } else {
     throw error;
   }
@@ -231,11 +231,11 @@ try {
 }
 ```
 
-Khi signal abort, thao tác đọc body sẽ bị ảnh hưởng. Nếu ứng dụng chủ động dừng reader mà không hủy toàn bộ Fetch, có thể gọi reader.cancel(reason); cần hiểu rõ API và luồng dữ liệu để không giữ lock hoặc tiếp tục xử lý chunk sau khi tác vụ kết thúc.
+When the signal aborts, reading the body is affected. If the application wants to stop the reader proactively without aborting the entire Fetch, it can call `reader.cancel(reason)`; understand the API and data flow well so locks are not held and chunks are not processed after the task ends.
 
-## 4. Timeout và kết hợp nhiều tín hiệu hủy
+## 4. Timeouts and combining multiple abort signals
 
-Nhiều request cần giới hạn thời gian chờ. Có thể dùng AbortSignal.timeout():
+Many requests need a wait-time limit. You can use `AbortSignal.timeout()`:
 
 ```js
 try {
@@ -248,20 +248,20 @@ try {
   renderSummary(summary);
 } catch (error) {
   if (error.name === 'TimeoutError') {
-    showMessage('Request vượt quá thời gian chờ.');
+    showMessage('Request timed out.');
   } else if (error.name === 'AbortError') {
-    showMessage('Request đã bị hủy.');
+    showMessage('Request was cancelled.');
   } else {
-    showMessage('Không thể tải dữ liệu.');
+    showMessage('Unable to load data.');
   }
 }
 ```
 
-AbortSignal.timeout(ms) tạo một signal tự abort sau thời gian được chỉ định. Trên browser hiện đại, reason thường là TimeoutError. Timeout của API này đo active time; nó có thể tạm dừng khi document ở back-forward cache hoặc worker bị suspend, vì vậy không nhất thiết tương đương một deadline theo đồng hồ thực.
+`AbortSignal.timeout(ms)` creates a signal that automatically aborts after the specified duration. On modern browsers, the `reason` is typically `TimeoutError`. This API's timeout measures active time; it can pause when a document is in the back-forward cache or a worker is suspended, so it is not necessarily equivalent to a wall-clock deadline.
 
-### 4.1. Kết hợp người dùng hủy và timeout
+### 4.1. Combining user cancellation and timeout
 
-Một request có thể bị hủy vì người dùng nhấn Cancel hoặc vì hết thời gian chờ. AbortSignal.any() tạo signal mới abort khi bất kỳ signal đầu vào nào abort:
+A request can be aborted either because the user clicked Cancel or because the timeout expired. `AbortSignal.any()` creates a new signal that aborts when any input signal aborts:
 
 ```js
 const userController = new AbortController();
@@ -278,11 +278,11 @@ try {
   renderReport(await response.json());
 } catch (error) {
   if (signal.aborted && signal.reason?.name === 'TimeoutError') {
-    showMessage('Server phản hồi quá chậm.');
+    showMessage('Server took too long to respond.');
   } else if (signal.aborted) {
-    showMessage('Bạn đã hủy thao tác.');
+    showMessage('You cancelled the operation.');
   } else {
-    showMessage('Có lỗi khi tải báo cáo.');
+    showMessage('Error loading report.');
   }
 }
 
@@ -291,18 +291,18 @@ function cancelByUser() {
 }
 ```
 
-Reason của signal kết hợp phản ánh lý do từ signal đầu tiên làm nó abort. Kiểm tra signal.aborted cùng signal.reason giúp phân biệt timeout với thao tác hủy chủ động.
+The combined signal's `reason` reflects the reason from the first signal that aborted it. Checking `signal.aborted` together with `signal.reason` helps distinguish timeouts from deliberate cancellation.
 
-AbortSignal.any() và AbortSignal.timeout() có thể không có trên browser cũ. Kiểm tra hỗ trợ trước khi dùng nếu sản phẩm cần hỗ trợ các browser đó:
+`AbortSignal.any()` and `AbortSignal.timeout()` may not be available in older browsers. Check for support before using them if your product must support those browsers:
 
 ```js
 const supportsTimeout = typeof AbortSignal.timeout === 'function';
 const supportsAny = typeof AbortSignal.any === 'function';
 ```
 
-Nếu cần tương thích rộng, có thể tự tạo controller, dùng setTimeout() để gọi abort() và nối sự kiện abort từ các signal nguồn. Khi request hoàn tất, phải clear timer và gỡ các listener đã đăng ký.
+If broad compatibility is needed, create a controller manually, use `setTimeout()` to call `abort()`, and wire `abort` event listeners from source signals. When the request finishes, clear the timer and remove registered listeners.
 
-### 4.2. Timeout thủ công
+### 4.2. Manual timeout
 
 ```js
 const controller = new AbortController();
@@ -321,13 +321,13 @@ try {
 }
 ```
 
-Không quên clearTimeout() trong finally; nếu request kết thúc sớm mà timer vẫn tồn tại, callback có thể abort một tác vụ đã hoàn tất hoặc giữ tài nguyên không cần thiết.
+Do not forget `clearTimeout()` in `finally`; if the request finishes early while the timer remains active, the callback could abort an already completed task or retain unnecessary resources.
 
-## 5. Hủy XMLHttpRequest
+## 5. Aborting XMLHttpRequest
 
-XMLHttpRequest có phương thức abort() riêng. Khác với Fetch, XHR không nhận AbortSignal trong open() hoặc send().
+XMLHttpRequest has its own `abort()` method. Unlike Fetch, XHR does not accept an `AbortSignal` in `open()` or `send()`.
 
-Ví dụ:
+Example:
 
 ```js
 const xhr = new XMLHttpRequest();
@@ -355,11 +355,11 @@ xhr.send();
 
 ```
 
-Khi người dùng nhấn nút Cancel, xhr.abort() dừng request và phát sự kiện abort; loadend cũng được phát khi quá trình kết thúc. Handler load không phải nơi xử lý nhánh abort. Kiểm tra status và sự kiện phù hợp để phân biệt hoàn tất, lỗi mạng, timeout và hủy.
+When the user clicks the Cancel button, `xhr.abort()` stops the request and fires the `abort` event; `loadend` also fires when the process ends. The `load` handler is not where the abort branch is handled. Check `status` and appropriate events to distinguish completion, network error, timeout, and cancellation.
 
-### 5.1. Kết nối AbortSignal với XHR
+### 5.1. Bridging `AbortSignal` with XHR
 
-Có thể tạo adapter để code dùng một kiểu hủy chung:
+You can build an adapter so code uses a unified cancellation style:
 
 ```js
 function xhrRequest(url, { signal, timeout = 0 } = {}) {
@@ -416,21 +416,21 @@ xhrRequest('/api/slow', {
   timeout: 10000,
 }).then(renderResult).catch(handleRequestError);
 
-// Khi cần hủy:
+// When cancellation is needed:
 controller.abort();
 ```
 
-Adapter kiểm tra signal.aborted trước khi gửi, lắng nghe sự kiện abort và gỡ listener khi Promise kết thúc. Đây là ví dụ cơ bản; ứng dụng có thể mở rộng method, headers, body, responseType và status handling theo nhu cầu.
+The adapter checks `signal.aborted` before sending, listens for the `abort` event, and removes the listener when the Promise settles. This is a basic example; applications can extend it with method, headers, body, `responseType`, and status handling as needed.
 
-xhr.timeout là timeout riêng của XHR. Nếu vừa dùng timeout của XHR vừa dùng signal timeout, cần quy định rõ lớp nào sở hữu thông báo lỗi để tránh xử lý trùng.
+`xhr.timeout` is XHR's built-in timeout. If using both XHR's timeout and a signal timeout, define clearly which layer owns the error message to avoid duplicate handling.
 
-## 6. Quản lý vòng đời và cleanup
+## 6. Lifecycle management and cleanup
 
-Controller nên thuộc về đúng tác vụ hoặc nhóm tác vụ. Tránh một controller global dùng cho mọi request của ứng dụng; một thao tác hủy khi đó có thể dừng cả request không liên quan.
+A controller should belong to the specific task or task group. Avoid a single global controller for every request in the application; one cancellation action would then halt unrelated requests too.
 
-### 6.1. Hủy khi component rời màn hình
+### 6.1. Aborting when a component leaves the screen
 
-Trong framework UI, tạo controller khi bắt đầu effect/tác vụ và abort trong cleanup:
+In UI frameworks, create the controller when starting an effect/task and abort in cleanup:
 
 ```js
 useEffect(() => {
@@ -452,11 +452,11 @@ useEffect(() => {
 }, []);
 ```
 
-Đây là ví dụ theo phong cách React. Với framework khác, dùng lifecycle cleanup tương ứng. Nếu signal có thể abort bằng custom reason, đừng chỉ kiểm tra error.name; kiểm tra controller.signal.aborted để bỏ qua lỗi do hủy.
+This is a React-style example. For other frameworks, use the corresponding lifecycle cleanup. If a signal can abort with a custom reason, do not check only `error.name`; check `controller.signal.aborted` to ignore abort-triggered errors.
 
-### 6.2. Hủy listener DOM bằng signal
+### 6.2. Removing DOM listeners with a signal
 
-AbortSignal còn có thể quản lý listener:
+`AbortSignal` can also manage event listeners:
 
 ```js
 const controller = new AbortController();
@@ -469,15 +469,15 @@ document.addEventListener('visibilitychange', handleVisibility, {
   signal: controller.signal,
 });
 
-// Gỡ cả hai listener cùng lúc:
+// Remove both listeners at once:
 controller.abort();
 ```
 
-Khi signal abort, browser tự gỡ listener được đăng ký với signal đó. Cách này hữu ích cho listener gắn với một màn hình hoặc một tác vụ có vòng đời rõ ràng.
+When the signal aborts, the browser automatically removes listeners registered with that signal. This is useful for listeners tied to a screen or a task with a clear lifecycle.
 
-### 6.3. Một controller cho nhiều request liên quan
+### 6.3. One controller for multiple related requests
 
-Một signal có thể được truyền cho nhiều Fetch. Khi controller abort, tất cả operation hỗ trợ signal đó đều nhận tín hiệu hủy:
+One signal can be passed to multiple Fetch calls. When the controller aborts, all operations supporting that signal receive the cancellation signal:
 
 ```js
 const controller = new AbortController();
@@ -490,7 +490,7 @@ const requests = [
 
 const resultsPromise = Promise.all(requests);
 
-// Gắn hàm này vào nút Cancel hoặc cleanup của màn hình.
+// Attach this function to the Cancel button or screen cleanup.
 function cancelScreenRequests() {
   controller.abort();
 }
@@ -503,13 +503,13 @@ try {
 }
 ```
 
-Trong ứng dụng thực tế, cần bắt lỗi Promise và gọi abort từ callback phù hợp. Nếu dùng Promise.all(), một request reject sẽ làm Promise.all reject, nhưng các request còn lại không tự động bị hủy; controller chung giúp hủy chúng khi nhóm không còn cần.
+In real applications, catch Promise errors and call `abort` from the appropriate callback. With `Promise.all()`, one request rejecting makes `Promise.all` reject, yet the remaining requests are not automatically aborted; a shared controller helps cancel them when the group is no longer needed.
 
-## 7. Abort không giải quyết mọi race condition
+## 7. Abort does not solve every race condition
 
-Hủy request giúp tiết kiệm công việc, nhưng không phải cách duy nhất để ngăn dữ liệu cũ ghi đè dữ liệu mới. Một response có thể đã hoàn tất ngay trước lúc abort hoặc code xử lý có thể đã bắt đầu chạy.
+Cancelling requests saves work, but it is not the only way to prevent stale data from overwriting newer data. A response may have completed right before `abort` was called, or processing code may already have started running.
 
-Với chức năng tìm kiếm, có thể kết hợp abort và sequence number:
+For search features, you can combine abort and sequence numbers:
 
 ```js
 let activeSearchController = null;
@@ -548,39 +548,39 @@ async function search(query) {
 }
 ```
 
-Sequence number bảo vệ giao diện trước kết quả cũ, còn abort dừng request cũ nếu có thể. Dùng cả hai giúp xử lý trường hợp response vừa hoàn tất hoặc tác vụ hậu xử lý không còn nằm dưới quyền điều khiển trực tiếp của Fetch.
+The sequence number protects the UI against stale results, while abort stops the older request when possible. Using both handles cases where a response has just finished or post-processing is no longer directly controlled by Fetch.
 
-### 7.1. Abort không phải transaction rollback
+### 7.1. Abort is not transaction rollback
 
-Khi browser abort một POST request, server có thể đã nhận và xử lý dữ liệu. Việc đóng kết nối không đảm bảo server hoàn tác thay đổi đã thực hiện.
+When the browser aborts a `POST` request, the server may already have received and processed the data. Closing the connection does not guarantee the server reverts changes already made.
 
-Ví dụ người dùng nhấn “Tạo đơn hàng”, sau đó đóng dialog và client abort request. Server có thể đã tạo đơn trước khi kết nối bị đóng. Nếu người dùng nhấn lại, có nguy cơ tạo đơn trùng.
+For example, a user clicks "Create order", then closes the dialog and the client aborts the request. The server may have created the order before the connection closed. If the user clicks again, there is a risk of creating a duplicate order.
 
-Với thao tác có side effect:
+For operations with side effects:
 
-- Dùng idempotency key hoặc request identifier do client tạo và server kiểm tra.
-- Server thực hiện transaction và kiểm tra quyền trước khi commit.
-- Có API tra cứu trạng thái tác vụ nếu kết quả có thể không rõ sau khi client mất kết nối.
-- Không thông báo “thao tác đã bị rollback” chỉ vì Fetch reject do abort.
-- Thiết kế endpoint để retry an toàn hoặc yêu cầu client xác nhận trạng thái trước khi gửi lại.
+- Use an idempotency key or request identifier generated by the client and checked by the server.
+- Have the server execute inside a transaction and verify permissions before committing.
+- Provide a status-lookup API when the outcome may be uncertain after the client disconnects.
+- Do not display "the operation was rolled back" merely because Fetch rejected due to abort.
+- Design endpoints for safe retries or require the client to confirm state before resending.
 
-Abort là cơ chế điều khiển phía client. Muốn hủy công việc server đang chạy, backend phải có giao thức hủy riêng và hợp tác dừng tác vụ.
+Abort is a client-side control mechanism. To cancel work running on the server, the backend needs its own cancellation protocol and cooperative task termination.
 
-## 8. Phân biệt abort, timeout, lỗi mạng và HTTP error
+## 8. Distinguishing abort, timeout, network error, and HTTP error
 
-Fetch chỉ reject với các lỗi như network failure, CORS failure hoặc abort. HTTP status 404, 401, 429 hay 500 vẫn tạo một Response và Promise Fetch resolve bình thường.
+Fetch only rejects on errors such as network failure, CORS failure, or abort. HTTP statuses 404, 401, 429, or 500 still produce a `Response` and the `fetch` Promise resolves normally.
 
-| Tình huống | Hành vi thường gặp | Cách xử lý |
+| Scenario | Typical behavior | Handling |
 |---|---|---|
-| User abort | Promise reject do signal abort | Kiểm tra signal.aborted/reason và bỏ qua thông báo lỗi mạng chung |
-| Timeout qua AbortSignal.timeout() | Signal abort với reason tên TimeoutError | Hiển thị thông báo hết thời gian chờ |
-| Network failure | Fetch reject, signal có thể chưa abort | Báo lỗi kết nối và quyết định retry |
-| CORS failure | Fetch reject, chi tiết thường bị browser giới hạn | Kiểm tra response/header CORS ở server |
-| HTTP 4xx/5xx | Fetch resolve với response.ok === false | Đọc status và xử lý theo API contract |
-| XHR abort | Phát sự kiện abort, sau đó loadend | Xử lý trong onabort, cleanup listener |
-| XHR timeout | Phát sự kiện timeout, sau đó loadend | Xử lý trong ontimeout |
+| User abort | Promise rejects due to signal abort | Check `signal.aborted`/`reason` and suppress generic network error messages |
+| Timeout via `AbortSignal.timeout()` | Signal aborts with reason named `TimeoutError` | Display timeout message |
+| Network failure | Fetch rejects, signal may not be aborted | Report connection error and decide on retry |
+| CORS failure | Fetch rejects, details typically hidden by browser | Inspect CORS response/headers on server |
+| HTTP 4xx/5xx | Fetch resolves with `response.ok === false` | Read status and handle per API contract |
+| XHR abort | Fires `abort` event, then `loadend` | Handle in `onabort`, clean up listeners |
+| XHR timeout | Fires `timeout` event, then `loadend` | Handle in `ontimeout` |
 
-Mẫu xử lý Fetch:
+Fetch handling pattern:
 
 ```js
 try {
@@ -600,56 +600,56 @@ try {
 }
 ```
 
-Không dùng catch để biến mọi lỗi thành dữ liệu rỗng. Làm vậy có thể che giấu lỗi server, lỗi mạng hoặc lỗi parse JSON và khiến giao diện hiển thị trạng thái sai.
+Do not use `catch` to turn every error into empty data. Doing so hides server errors, network errors, or JSON parse failures and causes the UI to display incorrect state.
 
-## 9. Chẩn đoán và kiểm thử bằng DevTools
+## 9. Diagnosis and testing with DevTools
 
-Khi kiểm tra abort:
+When testing abort behavior:
 
-1. Mở DevTools → Network và bật Preserve log.
-2. Gửi một request có độ trễ đủ dài.
-3. Hủy request từ giao diện hoặc từ Console bằng controller đang hoạt động.
-4. Quan sát request bị đánh dấu canceled/aborted tùy browser.
-5. Kiểm tra thời điểm abort: trước response headers, sau headers hay trong lúc body đang tải.
-6. So sánh thời gian request, transferred bytes và event log phía server.
-7. Với XHR, xem Initiator và các event abort, timeout, loadend.
+1. Open DevTools → Network and enable Preserve log.
+2. Send a request with sufficient latency.
+3. Cancel the request from the UI or from Console via the active controller.
+4. Observe the request marked as `canceled`/`aborted` depending on the browser.
+5. Check the abort timing: before response headers, after headers, or while the body is downloading.
+6. Compare request timing, transferred bytes, and server-side event logs.
+7. For XHR, inspect Initiator and the `abort`, `timeout`, and `loadend` events.
 
-Tên trạng thái hiển thị trong Network khác nhau giữa browser. Một request có thể đã được server xử lý dù DevTools báo canceled. Network panel chỉ mô tả quan sát từ phía browser.
+The status label shown in Network varies across browsers. A request may already have been processed by the server even if DevTools reports `canceled`. The Network panel only describes what was observed from the browser side.
 
-Các lỗi triển khai thường gặp:
+Common implementation mistakes:
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Abort không có tác dụng | Fetch không nhận đúng signal hoặc controller đã bị thay | Kiểm tra signal truyền vào đúng request |
-| Request mới bị hủy ngay | Dùng lại controller đã abort | Tạo controller mới cho mỗi lần tác vụ |
-| Lỗi abort hiện như lỗi server | catch không phân biệt signal aborted | Kiểm tra signal.aborted và signal.reason |
-| Request cũ ghi đè kết quả mới | Chỉ abort mà không kiểm tra thứ tự kết quả | Dùng sequence/request ID trước khi cập nhật UI |
-| XHR không vào onabort | Handler gắn sau khi request đã kết thúc hoặc abort nhầm instance | Gắn event handler trước send() và giữ đúng XHR reference |
-| Timeout và user cancel bị nhập làm một | Không phân biệt reason | Dùng reason riêng hoặc AbortSignal.any() |
-| Server vẫn thực hiện thao tác | Abort phía client không rollback server | Dùng idempotency và cơ chế cancel server-side nếu cần |
-| Listener vẫn chạy sau khi rời màn hình | Không gỡ event listener | Dùng signal trong addEventListener hoặc cleanup thủ công |
+| Abort has no effect | Fetch did not receive the right signal or controller was replaced | Verify the signal passed to the right request |
+| New request aborts immediately | Reused an already-aborted controller | Create a fresh controller for each task |
+| Abort error displays like a server error | `catch` does not distinguish aborted signal | Check `signal.aborted` and `signal.reason` |
+| Stale request overwrites newer results | Only aborted without checking result ordering | Use sequence/request ID before updating UI |
+| XHR does not trigger `onabort` | Handler attached after request ended or aborted wrong instance | Attach event handlers before `send()` and keep the right XHR reference |
+| Timeout and user cancel conflated | Reasons not distinguished | Use distinct reasons or `AbortSignal.any()` |
+| Server still executes the action | Client-side abort does not roll back the server | Use idempotency and server-side cancellation if needed |
+| Listeners keep running after leaving screen | Event listeners not removed | Pass `signal` to `addEventListener` or clean up manually |
 
-## 10. Thực hành: lab Abort request với Node.js
+## 10. Practice: Abort request lab with Node.js
 
-Lab tạo hai loại endpoint có độ trễ:
+The lab creates two types of delayed endpoints:
 
-- /api/slow trả JSON sau 8 giây để thử hủy trước response.
-- /api/stream gửi nhiều chunk để thử hủy sau khi headers đã tới và trong lúc đọc body.
+- `/api/slow` returns JSON after 8 seconds to test aborting before the response.
+- `/api/stream` sends multiple chunks to test aborting after headers arrive and while reading the body.
 
-Trang lab có Fetch, Fetch stream, XMLHttpRequest và timeout. Server ghi log khi client đóng kết nối trước khi response hoàn tất. Dữ liệu trong lab chỉ là chuỗi thử nghiệm, không có credential hoặc dữ liệu người dùng.
+The lab page includes Fetch, Fetch stream, XMLHttpRequest, and timeout. The server logs when the client closes the connection before the response finishes. Data in the lab consists only of test strings, with no credentials or user data.
 
-### Bước 1 — Tạo file abort-request-lab.cjs
+### Step 1 — Create `abort-request-lab.cjs`
 
 ```js
 const http = require('node:http');
 
 const page = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>Abort request lab</title></head><body>',
   '<h1>Abort request lab</h1>',
-  '<p>Server dùng localhost và chỉ trả dữ liệu giả.</p>',
+  '<p>Server runs on localhost and returns mock data only.</p>',
   '<button id="fetch-start" type="button">Start slow Fetch</button>',
   '<button id="fetch-abort" type="button">Abort Fetch</button>',
   '<button id="stream-start" type="button">Start stream</button>',
@@ -827,89 +827,89 @@ server.listen(3000, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the lab
 
 ```sh
 node abort-request-lab.cjs
 ```
 
-Mở http://localhost:3000 trong browser. Nếu cổng 3000 đang được sử dụng, đổi cổng trong server và URL trong phần tạo URL của server.
+Open `http://localhost:3000` in your browser. If port 3000 is already in use, change the port in `server` and in the server URL construction.
 
-### Bước 3 — Hủy Fetch trước response
+### Step 3 — Abort Fetch before response
 
-1. Nhấn **Start slow Fetch**.
-2. Trong vòng 8 giây, nhấn **Abort Fetch**.
-3. Giao diện ghi nhận Fetch bị abort; terminal ghi kết nối đóng trước khi response hoàn tất.
-4. Thử lại và đợi đủ 8 giây để thấy response hoàn tất bình thường.
+1. Click **Start slow Fetch**.
+2. Within 8 seconds, click **Abort Fetch**.
+3. The UI records that Fetch was aborted; the terminal logs that the connection closed before response completion.
+4. Try again and wait the full 8 seconds to see the response complete normally.
 
-### Bước 4 — Hủy trong lúc đọc stream
+### Step 4 — Abort while reading a stream
 
-1. Nhấn **Start stream**.
-2. Chờ log Stream headers received.
-3. Chờ một vài chunk rồi nhấn **Abort stream**.
-4. Quan sát các chunk dừng lại, Fetch/reader báo lỗi do signal abort và terminal ghi kết nối đóng sớm.
+1. Click **Start stream**.
+2. Wait for the `Stream headers received` log.
+3. Wait for a few chunks, then click **Abort stream**.
+4. Observe chunks stopping, Fetch/reader throwing due to the aborted signal, and the terminal logging early connection closure.
 
-Đây là trường hợp response headers đã tới nhưng body chưa tải xong.
+This demonstrates the case where response headers have arrived, yet the body has not finished downloading.
 
-### Bước 5 — Hủy XMLHttpRequest
+### Step 5 — Abort XMLHttpRequest
 
-1. Nhấn **Start XHR**.
-2. Nhấn **Abort XHR** trước khi server trả response.
-3. Quan sát sự kiện abort và loadend.
-4. Chạy lại và không hủy để quan sát load.
+1. Click **Start XHR**.
+2. Click **Abort XHR** before the server returns a response.
+3. Observe the `abort` and `loadend` events.
+4. Run again without aborting to observe `load`.
 
-### Bước 6 — Thử timeout
+### Step 6 — Test timeout
 
-Nhấn **Fetch with 2s timeout**. Endpoint phản hồi sau 8 giây nên request sẽ bị timeout trước khi hoàn tất trên browser hỗ trợ AbortSignal.timeout(). Nếu browser không hỗ trợ, lab báo rõ thay vì giả định timeout đã chạy.
+Click **Fetch with 2s timeout**. The endpoint responds after 8 seconds, so the request times out before completion on browsers supporting `AbortSignal.timeout()`. If the browser does not support it, the lab reports so explicitly rather than assuming the timeout ran.
 
-## 11. Checklist triển khai abort request
+## 11. Abort request implementation checklist
 
-- [ ] Mỗi tác vụ hoặc nhóm tác vụ có controller riêng.
-- [ ] Tạo controller mới cho mỗi lần request; không tái sử dụng signal đã abort.
-- [ ] Truyền đúng signal vào Fetch hoặc nối signal với XHR.
-- [ ] Hủy request khi người dùng rời màn hình, đổi query hoặc hủy thao tác.
-- [ ] Dùng timeout phù hợp với UX và loại API.
-- [ ] Phân biệt AbortError, TimeoutError, network failure và HTTP status.
-- [ ] Xử lý trường hợp abort trước headers và trong lúc đọc body.
-- [ ] Gỡ event listener, timer và reference khi tác vụ hoàn tất.
-- [ ] Kiểm tra request ID/sequence trước khi cập nhật UI để tránh stale response.
-- [ ] Không coi abort phía client là rollback của thao tác server.
-- [ ] Dùng idempotency key cho thao tác có side effect có thể được retry.
-- [ ] Không log token, cookie hoặc dữ liệu nhạy cảm trong quá trình debug.
-- [ ] Kiểm thử hành vi trên browser và loại mạng mà sản phẩm hỗ trợ.
+- [ ] Each task or task group has its own controller.
+- [ ] Create a new controller for each request; do not reuse an aborted signal.
+- [ ] Pass the right signal to Fetch or bridge the signal to XHR.
+- [ ] Cancel requests when the user leaves the screen, changes query, or cancels the operation.
+- [ ] Use timeouts suited to the UX and API type.
+- [ ] Distinguish `AbortError`, `TimeoutError`, network failures, and HTTP statuses.
+- [ ] Handle both aborting before headers and aborting while reading the body.
+- [ ] Remove event listeners, timers, and references when tasks complete.
+- [ ] Verify request ID/sequence before updating the UI to avoid stale responses.
+- [ ] Do not treat client-side abort as rollback of server-side operations.
+- [ ] Use idempotency keys for side-effect operations that may be retried.
+- [ ] Do not log tokens, cookies, or sensitive data during debugging.
+- [ ] Test behavior across browsers and network types supported by the product.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**1.** AbortController và AbortSignal khác nhau thế nào?  
-**Trả lời:** Controller phát tín hiệu qua abort(); signal là đối tượng được truyền cho API để API biết khi nào cần dừng.
+**1.** How do `AbortController` and `AbortSignal` differ?  
+**Answer:** The controller emits a signal via `abort()`; the signal is the object passed to the API so the API knows when to stop.
 
-**2.** Có thể tái sử dụng signal sau khi abort không?  
-**Trả lời:** Không. Signal đã abort giữ trạng thái đó; tạo controller mới cho tác vụ tiếp theo.
+**2.** Can a signal be reused after aborting?  
+**Answer:** No. An aborted signal keeps that state; create a new controller for the next task.
 
-**3.** Fetch bị abort trước response headers thì điều gì xảy ra?  
-**Trả lời:** Promise từ Fetch reject theo reason của signal và không có response để xử lý.
+**3.** What happens if Fetch is aborted before response headers arrive?  
+**Answer:** The Promise from Fetch rejects with the signal's reason and there is no response to handle.
 
-**4.** Fetch đã resolve có còn bị abort ảnh hưởng không?  
-**Trả lời:** Có. Nếu body vẫn đang tải hoặc đang được đọc, việc tiêu thụ body có thể reject khi signal abort.
+**4.** Can a Fetch that has already resolved still be affected by abort?  
+**Answer:** Yes. If the body is still downloading or being read, consuming the body can reject when the signal aborts.
 
-**5.** AbortSignal.timeout() thường dùng reason nào?  
-**Trả lời:** TimeoutError; cần kiểm tra hỗ trợ browser và phân biệt với abort do người dùng.
+**5.** Which reason does `AbortSignal.timeout()` typically use?  
+**Answer:** `TimeoutError`; check browser support and distinguish it from user-initiated aborts.
 
-**6.** AbortSignal.any() dùng để làm gì?  
-**Trả lời:** Kết hợp nhiều signal; signal kết quả abort khi một signal đầu vào abort và giữ reason tương ứng.
+**6.** What is `AbortSignal.any()` used for?  
+**Answer:** Combining multiple signals; the resulting signal aborts when any input signal aborts and preserves the corresponding reason.
 
-**7.** XMLHttpRequest hủy request bằng API nào?  
-**Trả lời:** Gọi xhr.abort() và xử lý sự kiện abort/loadend.
+**7.** Which API cancels an XMLHttpRequest?  
+**Answer:** Call `xhr.abort()` and handle the `abort`/`loadend` events.
 
-**8.** Vì sao cần sequence number dù đã gọi abort request cũ?  
-**Trả lời:** Response cũ có thể đã hoàn tất hoặc xử lý đã bắt đầu; sequence number ngăn kết quả cũ ghi đè dữ liệu mới.
+**8.** Why is a sequence number still needed even after aborting the old request?  
+**Answer:** The old response may have already completed or started processing; a sequence number prevents stale results from overwriting newer data.
 
-**9.** Abort POST có bảo đảm server rollback không?  
-**Trả lời:** Không. Server có thể đã commit thay đổi; cần idempotency hoặc giao thức hủy phía server.
+**9.** Does aborting a `POST` guarantee server rollback?  
+**Answer:** No. The server may already have committed changes; idempotency or a server-side cancellation protocol is needed.
 
-**10.** HTTP 404 có làm Fetch reject như abort không?  
-**Trả lời:** Không. Fetch resolve với Response có status 404; ứng dụng phải kiểm tra response.ok hoặc response.status.
+**10.** Does HTTP 404 cause Fetch to reject like abort?  
+**Answer:** No. Fetch resolves with a `Response` having status 404; the application must check `response.ok` or `response.status`.
 
-## Tổng kết
+## Summary
 
-Abort request giúp ứng dụng dừng các tác vụ mạng không còn cần thiết. Với Fetch, tạo AbortController, truyền signal và gọi abort từ tương tác hoặc cleanup; dùng timeout và signal kết hợp khi có nhiều điều kiện hủy. Với XMLHttpRequest, gọi xhr.abort() hoặc nối sự kiện abort của signal vào XHR. Hãy xử lý cả giai đoạn chờ headers và đọc body, phân biệt hủy với lỗi mạng/HTTP, quản lý controller theo vòng đời tác vụ và bảo vệ giao diện khỏi stale response. Abort phía client không đảm bảo server dừng hoặc rollback công việc đã nhận; thao tác có side effect vẫn cần idempotency và kiểm soát ở backend.
+Aborting requests lets applications stop network tasks that are no longer needed. With Fetch, create an `AbortController`, pass `signal`, and call `abort` from interactions or cleanup; use timeouts and combined signals when multiple cancellation conditions exist. With XMLHttpRequest, call `xhr.abort()` or bridge a signal's `abort` event to XHR. Handle both header-waiting and body-reading phases, distinguish cancellation from network/HTTP errors, scope controllers to task lifecycles, and protect the UI from stale responses. Client-side aborts do not guarantee the server stops or rolls back received work; operations with side effects still require idempotency and backend controls.

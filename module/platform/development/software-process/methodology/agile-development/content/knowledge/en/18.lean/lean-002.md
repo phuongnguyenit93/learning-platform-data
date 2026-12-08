@@ -1,933 +1,933 @@
-# Nhận diện giá trị từ góc nhìn người sử dụng
+# Identifying Value from the User's Perspective
 
-Một nhóm phát triển nền tảng học trực tuyến được yêu cầu bổ sung **bảng điều khiển tiến độ học với 12 biểu đồ**. Sau ba Sprint, toàn bộ biểu đồ đã có, giao diện đẹp và mọi user story đều được đánh dấu Done. Nhưng người học vẫn mất vài phút tìm lại bài đang học dở mỗi lần quay lại khóa. Trong phỏng vấn, họ nói: “Tôi không cần xem nhiều thống kê như thế. Tôi chỉ muốn mở lại và học tiếp ngay”.
+An online learning platform development team was asked to add a **learning progress dashboard with 12 charts**. After three Sprints, all charts were built, the interface looked great, and every user story was marked Done. Yet learners still spent several minutes finding the lesson they had paused each time they returned to a course. In interviews, they said: "I don't need to see that many statistics. I just want to reopen and continue learning right away."
 
-Đội đã giao đúng danh sách tính năng được yêu cầu, nhưng **chưa chắc tạo ra giá trị mà người sử dụng thật sự cần**.
+The team delivered the exact list of requested features, yet **did not necessarily create the value users actually needed**.
 
-Tư duy **Lean** bắt đầu từ việc xác định điều gì là **giá trị (*value*) dưới góc nhìn người nhận giá trị**, rồi xem toàn bộ hoạt động tạo ra giá trị đó. Trong phát triển phần mềm, một tính năng, bản thiết kế hay dòng mã không có giá trị chỉ vì đội đã dành nhiều công sức để tạo ra nó. Giá trị xuất hiện khi sản phẩm giúp một người hoặc nhóm người **hoàn thành mục tiêu quan trọng, giảm trở ngại, giảm rủi ro hoặc đạt kết quả đáng mong đợi** trong điều kiện phù hợp.
+**Lean** thinking begins with identifying what **value** means from the **value recipient's perspective**, and then examining all activities that produce that value. In software development, a feature, design, or line of code does not have value just because the team spent great effort creating it. Value emerges when the product helps a person or group **accomplish an important goal, reduce an obstacle, lower risk, or achieve a desirable outcome** under appropriate conditions.
 
-Bài học thuộc chương **Lean** của mô-đun **AGILE_DEVELOPMENT**. Nội dung kết nối việc nhận diện giá trị với phát triển sản phẩm thích ứng: tìm hiểu nhu cầu, viết user story, ưu tiên backlog, giao phần mềm tăng dần bằng Scrum hoặc Kanban, áp dụng thực hành kỹ thuật XP, nhận phản hồi sớm và đo lường dòng công việc để cải tiến liên tục.
+This lesson belongs to the **Lean** chapter of the **AGILE_DEVELOPMENT** module. Its content connects value identification with adaptive product development: understanding needs, writing user stories, prioritizing backlogs, delivering software incrementally with Scrum or Kanban, applying XP engineering practices, receiving early feedback, and measuring work flow for continuous improvement.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao **giá trị trong Lean phải được xem từ người nhận giá trị**, thay vì chỉ từ hoạt động hoặc sản lượng nội bộ.
-- Phân biệt **người sử dụng trực tiếp, người mua, người trả tiền, người ra quyết định và người chịu tác động**.
-- Nhận diện **mục tiêu, bối cảnh, trở ngại, lợi ích và rủi ro** của người sử dụng bằng quan sát và phỏng vấn.
-- Phân biệt **tính năng được giao (*output*)**, **kết quả sử dụng (*outcome*)** và **tác động rộng hơn (*impact*)**.
-- Diễn đạt một **giả thuyết giá trị có thể kiểm chứng** và chọn chỉ số phù hợp với vấn đề.
-- Liên hệ **giá trị người dùng** với **dòng tạo giá trị (*value stream*)**, lãng phí (*waste*) và các hoạt động bảo đảm chất lượng.
-- Sử dụng nhu cầu thực để cải thiện **user story, backlog, lựa chọn lát cắt sản phẩm và quyết định ưu tiên**.
-- Tránh những sai lầm phổ biến như hỏi người dùng “bạn thích tính năng nào?” rồi coi ý kiến đó là bằng chứng chắc chắn, chạy theo số lượt nhấp hoặc chỉ tối ưu tỷ lệ chuyển đổi ngắn hạn.
-- Thực hành phân tích hai tình huống sản phẩm và xây một kế hoạch khám phá, kiểm chứng giá trị khả thi.
+- Explain why **value in Lean must be viewed from the value recipient's perspective**, rather than solely from internal activities or output volume.
+- Distinguish **end users, buyers, payers, decision-makers, and indirectly affected people**.
+- Identify user **goals, context, pain points, gains, and constraints** through observation and interviews.
+- Distinguish **delivered features (*output*)**, **usage results (*outcome*)**, and **broader effects (*impact*)**.
+- Express a **testable value hypothesis** and select metrics suited to the problem.
+- Connect **user value** with the **value stream**, waste, and quality assurance activities.
+- Use real needs to improve **user stories, backlogs, product slicing choices, and prioritization decisions**.
+- Avoid common mistakes such as asking users "which feature do you like?" and treating that opinion as solid proof, chasing click counts, or optimizing only short-term conversion rates.
+- Practice analyzing two product scenarios and building a feasible value-discovery and validation plan.
 
-## 2. Lean bắt đầu bằng giá trị, không bắt đầu bằng giải pháp
+## 2. Lean starts with value, not with solutions
 
-### 2.1. “Giá trị” trong Lean là gì?
+### 2.1. What is "value" in Lean?
 
-Trong cách tiếp cận **Lean Thinking** của James P. Womack và Daniel T. Jones, bước mở đầu là **xác định giá trị dưới góc nhìn khách hàng cuối cùng**, đối với một sản phẩm hoặc dịch vụ trong bối cảnh cụ thể. Từ giá trị đã nhận diện, tổ chức mới tiếp tục nhìn dòng tạo giá trị, tạo dòng chảy, vận hành theo nhu cầu kéo và cải tiến liên tục.
+In the **Lean Thinking** approach of James P. Womack and Daniel T. Jones, the opening step is **specifying value from the end customer's perspective** for a specific product or service in a concrete context. From the identified value, the organization then proceeds to examine the value stream, create flow, operate on pull demand, and pursue continuous improvement.
 
-Năm ý tưởng thường được trình bày trong Lean Thinking:
+Five ideas commonly presented in Lean Thinking:
 
-1. **Specify Value — Xác định giá trị:** người nhận giá trị thật sự cần kết quả nào?
-2. **Identify the Value Stream — Nhận diện dòng tạo giá trị:** những bước nào góp phần tạo ra kết quả đó và bước nào gây lãng phí?
-3. **Create Flow — Tạo dòng chảy:** giảm chờ đợi, bàn giao và tắc nghẽn.
-4. **Establish Pull — Đáp ứng nhu cầu kéo:** làm việc phù hợp nhu cầu thực và năng lực của hệ thống, tránh sản xuất trước quá nhiều.
-5. **Pursue Perfection — Cải tiến liên tục:** quan sát kết quả, học hỏi và tiếp tục giảm lãng phí.
+1. **Specify Value:** what result does the value recipient actually need?
+2. **Identify the Value Stream:** which steps contribute to creating that result and which steps cause waste?
+3. **Create Flow:** reduce waiting, handoffs, and bottlenecks.
+4. **Establish Pull:** work in alignment with real demand and system capacity, avoiding overproducing ahead of time.
+5. **Pursue Perfection:** observe results, learn, and keep reducing waste.
 
-Trong phần mềm, “khách hàng cuối cùng” cần được diễn giải cẩn thận: **người sử dụng trực tiếp có thể khác người mua hoặc người trả tiền**. Vì vậy, câu hỏi cốt lõi nên là: **Ai đang cố làm điều gì, vì sao kết quả đó quan trọng đối với họ, và sản phẩm có thật sự giúp họ không?**
+In software, "end customer" needs careful interpretation: **the direct user may differ from the buyer or payer**. Therefore, the core question should be: **Who is trying to do what, why does that outcome matter to them, and does the product actually help them?**
 
-### 2.2. Ví dụ: người dùng muốn nhanh hơn chứ không muốn thêm nhiều màn hình
+### 2.2. Example: users want to be faster, not have more screens
 
-Một bên liên quan yêu cầu:
+A stakeholder requests:
 
-> “Cần làm một dashboard gồm 12 biểu đồ cho người quản lý cửa hàng.”
+> "We need to build a dashboard with 12 charts for store managers."
 
-Nhóm có thể đặt các câu hỏi khác:
+The team can ask different questions:
 
-- Người quản lý đang phải **ra quyết định gì** mỗi sáng?
-- Họ dùng những dữ kiện nào khi quyết định đặt thêm hàng?
-- Điều gì khiến họ mất thời gian hoặc quyết định sai?
-- Có loại thông tin nào tuy ít nhưng phải **được nhìn thấy ngay**?
-- Một bảng danh sách “5 mặt hàng sắp hết” có giúp hơn 12 biểu đồ không?
-- Làm sao biết quyết định nhập hàng được đưa ra nhanh và chính xác hơn?
+- What **decisions** does the manager have to make each morning?
+- What facts do they use when deciding to reorder stock?
+- What causes them to lose time or make wrong decisions?
+- Is there a small piece of information that must **be seen immediately**?
+- Would a list of "5 items about to run out" help more than 12 charts?
+- How will we know reordering decisions are being made faster and more accurately?
 
-Giả sử sau khi quan sát, vấn đề chính là **người quản lý không biết mặt hàng nào có nguy cơ hết trong 48 giờ tới**. Một danh sách cảnh báo đáng tin, có thể xem tồn kho và thời gian nhận hàng, có thể tạo giá trị sớm hơn một dashboard lớn.
+Suppose after observation, the main problem is that **managers do not know which items risk running out within the next 48 hours**. A reliable alert list showing current stock and lead time to restock may create value earlier than a large dashboard.
 
-Điều này không khẳng định dashboard luôn vô ích. Nó cho thấy **giải pháp phải được đánh giá từ công việc và kết quả cần đạt**, thay vì coi yêu cầu ban đầu là bằng chứng đầy đủ về giá trị.
+This does not claim dashboards are always useless. It shows that **a solution must be evaluated by the job to be done and the outcome required**, rather than treating the initial request as sufficient proof of value.
 
-### 2.3. Giá trị phụ thuộc vào bối cảnh
+### 2.3. Value depends on context
 
-Cùng một chức năng có thể mang giá trị khác nhau:
+The same functionality can carry different value:
 
-| Bối cảnh | Điều người sử dụng coi trọng | Giải pháp có khả năng hữu ích |
+| Context | What the user values | Potentially useful solution |
 | --- | --- | --- |
-| Học viên quay lại bài học đang dở | Tiếp tục nhanh, không mất vị trí, đúng quyền truy cập | Nút “Tiếp tục học” rõ ràng và lưu tiến độ tin cậy |
-| Nhân viên chăm sóc khách hàng xử lý yêu cầu khẩn | Tìm được thông tin đủ đúng để trả lời ngay | Tìm kiếm theo mã yêu cầu và lịch sử liên hệ |
-| Người mua đang ở bước thanh toán | Biết chính xác số tiền và nơi nhận trước khi xác nhận | Tổng tiền cập nhật kịp thời, địa chỉ dễ kiểm tra |
-| Người quản trị hệ thống trong sự cố | Phát hiện đúng dịch vụ lỗi và giảm thời gian khôi phục | Cảnh báo có ngữ cảnh, log liên kết và thao tác rollback an toàn |
-| Người dùng có hạn chế thị lực | Hoàn thành tác vụ độc lập, không bị cản bởi giao diện | Luồng truy cập bàn phím, nhãn rõ, hỗ trợ công nghệ trợ giúp |
+| Learner returning to an in-progress lesson | Resume quickly, keep position, accurate access rights | Clear "Continue learning" button and reliable progress saving |
+| Customer support agent handling an urgent ticket | Find accurate enough information to answer right away | Search by ticket ID and contact history |
+| Buyer at the checkout step | Know the exact total and delivery address before confirming | Timely updated total, easy-to-verify address |
+| System administrator during an incident | Pinpoint the failing service and cut recovery time | Contextual alerts, linked logs, and safe rollback actions |
+| User with visual impairment | Complete tasks independently without UI barriers | Keyboard navigation flow, clear labels, assistive technology support |
 
-Không thể rút ra một bảng xếp hạng giá trị chung cho mọi người dùng và mọi tình huống. **Xác định đúng nhóm người, thời điểm sử dụng và điều kiện thực tế** là điều kiện để nhận diện giá trị.
+A single universal value ranking cannot be drawn for all users and all situations. **Identifying the right group of people, usage moment, and real conditions** is a prerequisite for identifying value.
 
-## 3. Người sử dụng, khách hàng và bên liên quan không phải lúc nào cũng là một
+## 3. Users, customers, and stakeholders are not always the same
 
-### 3.1. Những vai trò thường khác nhau
+### 3.1. Roles that frequently differ
 
-Trong một sản phẩm B2B hoặc nền tảng nhiều bên, người trả tiền, người ký hợp đồng và người sử dụng mỗi ngày thường không trùng nhau.
+In a B2B product or multi-sided platform, the payer, contract signer, and daily user often do not overlap.
 
-| Vai trò | Họ quan tâm điều gì? | Ví dụ với nền tảng học tập |
+| Role | What do they care about? | Example with a learning platform |
 | --- | --- | --- |
-| **Người sử dụng trực tiếp (*end user*)** | Hoàn thành tác vụ với ít trở ngại, đáng tin cậy | Học viên tìm bài, học tiếp, làm bài tập |
-| **Người mua/khách hàng (*buyer/customer*)** | Giải pháp có đáng chi trả và mang lại kết quả không? | Doanh nghiệp mua gói đào tạo nhân viên |
-| **Người trả tiền (*payer*)** | Chi phí, điều kiện thanh toán và kiểm soát ngân sách | Bộ phận tài chính của doanh nghiệp |
-| **Người ra quyết định (*decision-maker*)** | Rủi ro, kết quả, chiến lược và sự phù hợp | Giám đốc đào tạo chọn nhà cung cấp |
-| **Người quản trị/vận hành** | Khả năng cấu hình, theo dõi, hỗ trợ và khôi phục | Admin theo dõi tài khoản học viên |
-| **Người chịu tác động gián tiếp** | Quyền riêng tư, công bằng, gánh nặng hoặc lợi ích phát sinh | Người được báo cáo tiến độ học, nhân viên hỗ trợ |
+| **End user** | Complete tasks with minimal friction, reliably | Learner finds lessons, continues learning, does exercises |
+| **Buyer/customer** | Is the solution worth paying for and does it deliver results? | Enterprise buying an employee training package |
+| **Payer** | Cost, payment terms, and budget control | The enterprise's finance department |
+| **Decision-maker** | Risk, outcomes, strategy, and fit | Training director selecting a vendor |
+| **Administrator/operator** | Configurability, monitoring, support, and recovery | Admin managing learner accounts |
+| **Indirectly affected party** | Privacy, fairness, added burden, or side benefits | People whose learning progress is reported, support staff |
 
-Trong tư duy Lean, **bắt đầu từ người sử dụng** không đồng nghĩa **bỏ qua người trả tiền và ràng buộc kinh doanh**. Một giải pháp chỉ làm học viên vui nhưng khiến dữ liệu bị lộ, chi phí không bền vững hoặc nhà trường không thể vận hành thì chưa phải hệ thống tạo giá trị tốt.
+In Lean thinking, **starting from the user** does not mean **ignoring the payer and business constraints**. A solution that only pleases learners while leaking data, incurring unsustainable costs, or preventing the school from operating is not yet a good value-creating system.
 
-### 3.2. Giá trị của ai đang được tối ưu?
+### 3.2. Whose value is being optimized?
 
-Ví dụ một doanh nghiệp muốn tính năng **tự động đăng ký nhân viên vào khóa học bắt buộc**:
+For example, a company wants a feature to **auto-enroll employees into mandatory courses**:
 
-- Nhân sự cần báo cáo số người hoàn thành.
-- Nhân viên học cần hiểu nội dung và thực hiện khóa học trong thời gian hợp lý.
-- Quản trị viên cần kiểm soát quyền truy cập.
-- Doanh nghiệp cần đáp ứng nghĩa vụ đào tạo và bảo vệ dữ liệu.
+- HR needs completion count reports.
+- Employees taking the course need to understand the content and complete it in reasonable time.
+- Administrators need access control.
+- The company needs to meet training obligations and protect data.
 
-Nếu chỉ tối ưu “số tài khoản được đăng ký”, hệ thống có thể làm đẹp báo cáo mà không tăng **khả năng học được hoặc hoàn tất khóa học**. Cần xác định **giá trị cho nhiều nhóm có liên quan**, xử lý đánh đổi minh bạch và không gán lợi ích của một vai trò cho tất cả vai trò.
+If only optimizing "number of enrolled accounts," the system might make reports look good without increasing **the ability to learn or complete the course**. It is necessary to identify **value across multiple relevant groups**, handle trade-offs transparently, and not project one role's benefit onto all roles.
 
-### 3.3. Người sử dụng không phải một nhóm đồng nhất
+### 3.3. Users are not a homogeneous group
 
-Nên phân nhóm dựa trên **bối cảnh và hành vi có ảnh hưởng đến vấn đề**, chẳng hạn:
+Segmentation should be based on **context and behaviors affecting the problem**, for instance:
 
-- Học viên lần đầu khác học viên quay lại.
-- Người học trên điện thoại với mạng chập chờn khác người học trên máy tính có mạng ổn định.
-- Người dùng bàn phím/công nghệ trợ giúp khác người dùng chuột.
-- Học viên có một khóa đang học khác người theo nhiều khóa.
-- Người học trả phí cá nhân khác nhân viên tham gia chương trình của doanh nghiệp.
+- First-time learners differ from returning learners.
+- Mobile learners on spotty networks differ from desktop learners on stable networks.
+- Keyboard/assistive-tech users differ from mouse users.
+- A learner with one active course differs from one taking many courses.
+- Self-paying individual learners differ from employees in a corporate program.
 
-Không nên tự suy diễn hành vi chỉ từ tuổi tác, giới tính hoặc những đặc điểm cá nhân. **Phân nhóm phải giúp hiểu nhu cầu và đảm bảo tiếp cận công bằng**, không tạo định kiến.
+Behaviors should not be assumed solely from age, gender, or personal traits. **Segmentation must help understand needs and ensure fair access**, not create stereotypes.
 
-## 4. Phân biệt công việc cần làm, nỗi đau và giá trị mong đợi
+## 4. Distinguishing jobs to be done, pains, and expected gains
 
-### 4.1. Người dùng muốn đạt kết quả, không nhất thiết muốn đúng giải pháp đề xuất
+### 4.1. Users want outcomes, not necessarily the proposed solution
 
-Cách tiếp cận *Jobs to Be Done (JTBD)* đặt câu hỏi: **Trong hoàn cảnh cụ thể, người ta đang cố hoàn thành “công việc” nào và tiến bộ họ mong muốn là gì?**
+The *Jobs to Be Done (JTBD)* approach asks: **In a specific situation, what "job" is a person trying to get done and what progress do they desire?**
 
-Ví dụ:
+Example:
 
-> “Khi tôi quay lại khóa học sau một ngày bận rộn, tôi muốn tìm đúng nơi đã dừng mà không phải nhớ tên bài, để có thể bắt đầu học ngay trong quãng thời gian rảnh ngắn.”
+> "When I return to my course after a busy day, I want to find the exact spot where I stopped without having to remember the lesson name, so I can start learning right away in my short spare time."
 
-“Công việc” ở đây không chỉ là “nhấp nút Tiếp tục”. Nó gồm:
+The "job" here is not just "click the Continue button." It includes:
 
-- **Hoàn cảnh:** quay lại sau một khoảng gián đoạn.
-- **Mục tiêu:** tiếp tục đúng nội dung.
-- **Trở ngại:** phải tìm lại vị trí, có nguy cơ mở sai bài.
-- **Kết quả mong đợi:** bắt đầu học nhanh và tự tin.
-- **Ràng buộc:** đúng quyền truy cập, không mất tiến độ, hoạt động trên thiết bị phù hợp.
+- **Context:** returning after an interruption.
+- **Goal:** resuming the exact content.
+- **Obstacle:** having to relocate position, risking opening the wrong lesson.
+- **Expected outcome:** starting to learn quickly and confidently.
+- **Constraints:** valid access permissions, no lost progress, working on the appropriate device.
 
-Lúc này đội có thể cân nhắc nút Tiếp tục, danh sách “Đang học”, liên kết từ email hay khả năng tìm kiếm tốt hơn. **Giải pháp nào tốt cần được kiểm chứng**, không quyết định chỉ bằng khuôn mẫu JTBD.
+At this point the team can consider a Continue button, an "In Progress" list, an email link, or better search. **Which solution works best needs to be verified**, not decided by the JTBD template alone.
 
-### 4.2. Phân biệt năm thành tố
+### 4.2. Distinguishing five elements
 
-| Thành tố | Câu hỏi | Ví dụ |
+| Element | Question | Example |
 | --- | --- | --- |
-| **Bối cảnh** | Khi nào và trong điều kiện nào? | Mở lại khóa học vào cuối ngày trên điện thoại |
-| **Việc muốn hoàn thành** | Người dùng đang cố làm gì? | Tiếp tục từ phần học gần nhất |
-| **Trở ngại (*pain*)** | Điều gì đang làm chậm, gây lỗi hoặc tăng rủi ro? | Không nhớ tên bài; danh sách khóa quá dài |
-| **Lợi ích (*gain*)** | Trạng thái tốt hơn nào đáng đạt? | Bắt đầu học trong vài giây, không sợ mất vị trí |
-| **Ràng buộc** | Điều kiện nào bắt buộc phải giữ? | Không truy cập nội dung đã mất quyền; tiến độ chính xác |
+| **Context** | When and under what conditions? | Reopening a course at the end of the day on a phone |
+| **Job to be done** | What is the user trying to do? | Resume from the most recent learning section |
+| **Obstacle (*pain*)** | What slows down, causes errors, or raises risk? | Not remembering lesson name; course list too long |
+| **Benefit (*gain*)** | What better state is worth reaching? | Start learning in seconds without fear of losing position |
+| **Constraints** | What conditions must hold? | Cannot access revoked content; accurate progress |
 
-Nếu chỉ ghi “người dùng muốn tính năng lưu tiến độ”, đội đã trộn **giải pháp dự kiến** với **nhu cầu gốc**.
+If you only write "users want a progress-saving feature," the team has mixed **the proposed solution** with **the underlying need**.
 
-### 4.3. Phân biệt điều người dùng nói với điều họ làm
+### 4.3. Distinguishing what users say from what they do
 
-Trong phỏng vấn, một người có thể nói “tôi muốn thêm biểu đồ nâng cao”, nhưng trong thực tế họ chỉ xem danh sách “đơn hàng trễ” mỗi sáng. Hai thông tin đều đáng chú ý nhưng khác bản chất:
+In an interview, someone might say "I want more advanced charts," yet in practice they only check the "late orders" list each morning. Both pieces of information matter, yet differ in nature:
 
-- **Phát biểu về mong muốn:** cho biết nhận thức và ngôn ngữ của người nói.
-- **Hành vi quan sát:** cho biết cách họ đang hoàn thành công việc trong bối cảnh hiện tại.
-- **Dữ liệu sử dụng:** cho biết mức độ phổ biến hoặc tần suất của một hành vi nếu được đo đúng.
-- **Kết quả khi thử giải pháp mới:** cho biết mức độ phù hợp và tác dụng phụ, nhưng vẫn cần xem bối cảnh.
+- **Statements of desire:** reveal the speaker's perception and language.
+- **Observed behavior:** reveals how they currently get the job done in today's context.
+- **Usage data:** shows the prevalence or frequency of a behavior if measured properly.
+- **Results when trying a new solution:** show fit and side effects, though context still matters.
 
-Không nên kết luận người dùng “không biết mình cần gì”. Họ **hiểu trải nghiệm của mình**, còn đội có trách nhiệm cùng họ khám phá vấn đề và đánh giá những phương án có thể giải quyết.
+Do not conclude that users "don't know what they need." They **understand their own experience**, while the team is responsible for exploring the problem with them and evaluating viable solutions.
 
-## 5. Từ ý tưởng tính năng đến phát biểu vấn đề
+## 5. From feature idea to problem statement
 
-Một yêu cầu ban đầu thường là **đề xuất giải pháp**:
+An initial request is often a **solution proposal**:
 
-> “Cần thêm tính năng gửi email nhắc học hằng ngày.”
+> "We need to add daily learning reminder emails."
 
-Trước khi ưu tiên, hãy làm rõ:
+Before prioritizing, clarify:
 
-1. **Ai** đang gặp vấn đề?
-2. **Khi nào** vấn đề xuất hiện?
-3. **Họ đang cố đạt kết quả gì**?
-4. **Trở ngại** hiện tại là gì?
-5. **Bằng chứng** đến từ đâu?
-6. **Hệ quả** của việc không giải quyết là gì?
-7. **Giới hạn** về quyền riêng tư, sự đồng ý, thông báo và khả năng tiếp cận là gì?
+1. **Who** is facing the problem?
+2. **When** does the problem appear?
+3. **What outcome** are they trying to reach?
+4. What is the current **obstacle**?
+5. Where does the **evidence** come from?
+6. What is the **consequence** of not solving it?
+7. What are the **limits** regarding privacy, consent, notifications, and accessibility?
 
-Một phát biểu vấn đề tốt hơn:
+A better problem statement:
 
-> “Một nhóm học viên có ý định học đều đặn nhưng khó quay lại sau các ngày gián đoạn vì không nhớ phần đang học và không có điểm bắt đầu rõ ràng. Chúng ta cần kiểm chứng phần nào của trải nghiệm quay lại gây ma sát lớn nhất trước khi chọn cách hỗ trợ.”
+> "A group of learners intend to study regularly but struggle to return after breaks because they forget which part they were on and lack a clear starting point. We need to verify which part of the returning experience causes the biggest friction before choosing a support mechanism."
 
-Phát biểu này **không khóa giải pháp email**. Đội có thể thử nút Tiếp tục, mục “Đang học”, gợi ý tại trang chủ hoặc một cơ chế nhắc học tùy chọn nếu có bằng chứng.
+This statement **does not lock in the email solution**. The team can test a Continue button, an "In Progress" section, a homepage prompt, or an opt-in reminder mechanism if evidence supports it.
 
-### 5.1. Mẫu mô tả cơ hội
+### 5.1. Opportunity description template
 
 ```text
-Người sử dụng/nhóm: [Ai đang gặp vấn đề?]
-Bối cảnh: [Khi nào và ở đâu trong hành trình?]
-Công việc muốn hoàn thành: [Kết quả mong muốn]
-Trở ngại hiện tại: [Điều đang cản trở]
-Bằng chứng đã có: [Quan sát, phỏng vấn, sự kiện sản phẩm, hỗ trợ]
-Giá trị kỳ vọng: [Điều người dùng sẽ làm tốt hơn]
-Giả định còn mở: [Điều chưa xác minh]
-Rủi ro/ràng buộc: [Bảo mật, dữ liệu, khả năng tiếp cận, chi phí]
-Cách kiểm chứng tiếp: [Thử nghiệm nhỏ hoặc quan sát]
+User/segment: [Who has the problem?]
+Context: [When and where in the journey?]
+Job to be done: [Desired outcome]
+Current obstacle: [What is getting in the way]
+Existing evidence: [Observation, interviews, product events, support]
+Expected value: [What users will do better]
+Open assumptions: [What is unverified]
+Risks/constraints: [Security, data, accessibility, cost]
+Next validation step: [Small experiment or observation]
 ```
 
-Đây là **khung trao đổi**, không phải biểu mẫu bắt buộc cho mọi Product Backlog Item. Với việc nhỏ và rõ, một vài dòng có thể đủ; với thay đổi rủi ro cao, cần nghiên cứu và kiểm chứng chi tiết hơn.
+This is a **conversation framework**, not a mandatory form for every Product Backlog Item. For small, clear items, a few lines may suffice; for high-risk changes, deeper research and validation are needed.
 
-## 6. Khám phá giá trị bằng cách hỏi và quan sát
+## 6. Discovering value by asking and observing
 
-### 6.1. Phỏng vấn: hỏi về trường hợp gần đây
+### 6.1. Interviews: ask about recent real cases
 
-Một cuộc phỏng vấn giá trị nên khuyến khích người dùng kể **việc họ đã làm và trở ngại thật**.
+A value interview should encourage users to recount **what they actually did and real obstacles**.
 
-Câu hỏi hữu ích:
+Useful questions:
 
-- “Lần gần nhất bạn quay lại một khóa đang học dở là khi nào?”
-- “Bạn đã làm gì từ lúc mở ứng dụng tới khi bắt đầu học?”
-- “Bạn bị kẹt ở bước nào? Bạn giải quyết tạm ra sao?”
-- “Điều gì khiến bạn quyết định dừng hoặc tiếp tục?”
-- “Khi nào bạn cần làm điều này nhanh nhất?”
-- “Nếu bước ấy không thành công, điều gì xảy ra tiếp theo?”
-- “Bạn từng thử cách nào khác chưa? Vì sao chưa phù hợp?”
-- “Bạn có thể cho xem quy trình thực tế bằng dữ liệu không nhạy cảm không?”
+- "When was the last time you returned to an unfinished course?"
+- "What did you do from opening the app until you started studying?"
+- "Which step did you get stuck on? How did you work around it?"
+- "What made you decide to stop or continue?"
+- "When do you need to do this fastest?"
+- "If that step failed, what happened next?"
+- "Have you tried another way? Why didn't it fit?"
+- "Could you show the actual workflow using non-sensitive data?"
 
-Câu hỏi dễ dẫn dắt:
+Leading questions:
 
-- “Bạn sẽ thích nút Tiếp tục mới này đúng không?”
-- “Nếu có AI nhắc học, bạn có chắc sẽ học mỗi ngày không?”
-- “Tính năng này tiện như vậy, bạn có muốn không?”
+- "You'd like this new Continue button, right?"
+- "If an AI reminded you to study, would you definitely study every day?"
+- "Since this feature is so convenient, do you want it?"
 
-Câu dẫn dắt khiến câu trả lời phản ánh **mong muốn làm hài lòng người hỏi hoặc tưởng tượng về tương lai**, chứ chưa đủ làm bằng chứng về hành vi thật.
+Leading questions make answers reflect **a desire to please the interviewer or imagine the future**, which is insufficient as evidence of real behavior.
 
-### 6.2. Quan sát người dùng thực hiện tác vụ
+### 6.2. Observing users performing tasks
 
-Nếu có điều kiện và được đồng ý phù hợp, quan sát một người học quay lại khóa:
+If feasible and with appropriate consent, observe a learner returning to a course:
 
-1. Họ mở từ đâu: ứng dụng, dấu trang hay đường dẫn trong email?
-2. Họ tìm tên khóa bằng bộ lọc hay cuộn danh sách?
-3. Khi thấy nhiều bài, họ dựa vào dấu hiệu nào để chọn?
-4. Họ mất bao lâu để bắt đầu lại?
-5. Họ có bỏ cuộc, tìm kiếm hỗ trợ hoặc chọn nhầm bài không?
-6. Điều gì họ nói là khó, điều gì hành vi cho thấy khó?
+1. Where do they open from: app, bookmark, or an email link?
+2. Do they find the course name via filter or by scrolling the list?
+3. When seeing many lessons, what cues do they rely on to choose?
+4. How long does it take them to start again?
+5. Do they give up, seek support, or pick the wrong lesson?
+6. What do they say is hard, versus what does behavior show is hard?
 
-Không nên can thiệp quá nhiều khiến hành vi trở thành “thực hiện theo hướng dẫn của người nghiên cứu”. Nếu dùng bản ghi màn hình hoặc log, cần bảo vệ dữ liệu riêng tư và công bố mục đích thu thập.
+Do not intervene too much so behavior does not become "following the researcher's instructions." If using screen recordings or logs, protect private data and disclose the purpose of collection.
 
-### 6.3. Phản hồi hỗ trợ và công việc vòng ngoài
+### 6.3. Support feedback and workarounds
 
-Các yêu cầu hỗ trợ, bình luận, lỗi tìm kiếm hoặc thao tác thủ công bên ngoài sản phẩm có thể tiết lộ giá trị chưa được đáp ứng.
+Support tickets, comments, search failures, or manual actions outside the product can reveal unmet value.
 
-Ví dụ:
+Examples:
 
-- Học viên gửi email “không tìm thấy bài đang học”.
-- Nhân viên hỗ trợ phải tự tra tiến độ rồi gửi link lại.
-- Quản trị viên dùng bảng tính để đối chiếu kết quả khóa học.
-- Người quản lý cửa hàng chụp màn hình nhiều báo cáo rồi ghép bằng tay để biết hàng nào cần nhập.
+- Learners emailing "cannot find my current lesson."
+- Support agents manually looking up progress and sending back links.
+- Administrators using spreadsheets to reconcile course results.
+- Store managers screenshotting several reports and stitching them manually to know what to reorder.
 
-Các giải pháp tạm (*workaround*) cho thấy công việc có tồn tại. **Nhưng tần suất yêu cầu hỗ trợ không phản ánh đầy đủ toàn bộ người dùng**: nhiều người gặp khó vẫn không gửi yêu cầu.
+Workarounds show that the job exists. **However, support ticket frequency does not fully reflect all users**: many who struggle never submit a ticket.
 
-### 6.4. Phân tích dữ liệu sản phẩm
+### 6.4. Product data analysis
 
-Có thể theo dõi những sự kiện có ý nghĩa:
+Meaningful events can be tracked:
 
-- Người học mở khóa đang học.
-- Người học chọn một bài và bắt đầu học.
-- Người học quay lại sau một khoảng gián đoạn.
-- Người học thử tiếp tục nhưng gặp lỗi.
-- Người dùng sửa địa chỉ sau khi hệ thống tự chọn.
-- Người quản lý hoàn tất quyết định nhập hàng sau khi xem báo cáo.
+- Learner opens an in-progress course.
+- Learner selects a lesson and starts studying.
+- Learner returns after a gap.
+- Learner tries to continue but hits an error.
+- User edits address after system auto-selection.
+- Manager completes a reorder decision after viewing a report.
 
-Dữ liệu cần được định nghĩa cẩn thận:
+Data must be carefully defined:
 
-| Câu hỏi | Điều cần xác định |
+| Question | What must be defined |
 | --- | --- |
-| “Tỷ lệ sử dụng” | Người nào đủ điều kiện dùng tính năng? Mẫu số là tất cả người dùng hay chỉ người đã từng học? |
-| “Hoàn tất tác vụ” | Mốc bắt đầu và mốc kết thúc có ý nghĩa gì? |
-| “Thời gian thực hiện” | Có khoảng người dùng rời màn hình, mạng chậm hay tác vụ chạy nền không? |
-| “Lỗi” | Lỗi được ghi từ server, client hay phản hồi người dùng? Có lỗi bị bỏ sót không? |
-| “Giá trị cải thiện” | Có mốc so sánh và điều kiện nào khác thay đổi đồng thời? |
+| "Usage rate" | Who is eligible to use the feature? Is the denominator all users or only those who have studied? |
+| "Task completion" | What do the start and end milestones mean? |
+| "Execution time" | Are there intervals where users leave the screen, hit slow networks, or wait on background jobs? |
+| "Errors" | Are errors logged from server, client, or user feedback? Are any errors missed? |
+| "Value improvement" | Is there a baseline comparison, and did other conditions change at the same time? |
 
-Dữ liệu sự kiện có thể rất lớn nhưng vẫn không trả lời câu hỏi **vì sao**. Phỏng vấn và quan sát bổ sung ngữ cảnh, còn dữ liệu định lượng giúp đánh giá phạm vi.
+Event data can be huge yet still fail to answer **why**. Interviews and observation add context, while quantitative data helps assess scale.
 
-### 6.5. Kết hợp nhiều nguồn bằng chứng
+### 6.5. Combining multiple sources of evidence
 
 ```mermaid
 flowchart TD
-    A["Câu hỏi: Người dùng đang muốn hoàn thành điều gì?"] --> B["Phỏng vấn tình huống thật"]
-    A --> C["Quan sát tác vụ"]
-    A --> D["Dữ liệu hành vi và lỗi"]
-    A --> E["Phản hồi hỗ trợ và stakeholder"]
-    B --> F["Tổng hợp vấn đề, ràng buộc và giả định"]
+    A["Question: What is the user trying to accomplish?"] --> B["Real-situation interviews"]
+    A --> C["Task observation"]
+    A --> D["Behavioral and error data"]
+    A --> E["Support and stakeholder feedback"]
+    B --> F["Synthesize problem, constraints, and assumptions"]
     C --> F
     D --> F
     E --> F
-    F --> G["Giả thuyết giá trị và phép thử nhỏ"]
-    G --> H["Đo outcome và tác dụng phụ"]
-    H --> I["Cập nhật backlog/giải pháp"]
+    F --> G["Value hypothesis and small test"]
+    G --> H["Measure outcomes and side effects"]
+    H --> I["Update backlog/solution"]
     I --> A
 ```
 
-Không cần thu thập đủ bốn nguồn với mọi thay đổi. **Chọn mức bằng chứng tương xứng với rủi ro và chi phí quyết định**. Ví dụ một lỗi phân quyền đã được tái hiện cần xử lý ngay; không cần phỏng vấn hàng chục người để chứng minh có giá trị.
+Not all four sources are needed for every change. **Choose an evidence level proportional to decision risk and cost**. For example, a reproduced authorization bug needs fixing immediately; you do not need dozens of interviews to prove it has value.
 
-## 7. Bản đồ hành trình: giá trị nằm ở trải nghiệm đầu-cuối
+## 7. Journey mapping: value lies in the end-to-end experience
 
-### 7.1. Người dùng không nhìn sản phẩm theo cấu trúc phòng ban
+### 7.1. Users do not see the product by department structure
 
-Trong một hành trình học tập, học viên không quan tâm “backend API đã hoàn tất chưa”. Họ quan tâm:
+In a learning journey, learners do not care whether "the backend API is finished." They care about:
 
-> “Tôi mở ứng dụng, tìm khóa mình đã học, tiếp tục đúng bài, hiểu nội dung và không mất tiến độ.”
+> "I open the app, find the course I was taking, resume the right lesson, understand the content, and don't lose progress."
 
-Một bản đồ hành trình (*user journey map*) có thể giúp nhìn rõ:
+A *user journey map* helps make this clear:
 
-| Bước của người học | Mục tiêu | Trở ngại có thể có | Bằng chứng cần tìm |
+| Learner step | Goal | Possible obstacles | Evidence to look for |
 | --- | --- | --- | --- |
-| **Mở lại ứng dụng** | Trở lại hoạt động học | Không nhớ khóa đã học, màn hình chính quá nhiều mục | Quan sát đường đi, tác vụ bắt đầu từ đâu |
-| **Tìm khóa** | Chọn đúng khóa đang học | Danh sách dài, sắp xếp không phù hợp | Thời gian tìm, số lần cuộn/tìm kiếm |
-| **Tìm bài** | Tiếp tục đúng nơi dừng | Tiến độ không rõ, tên bài giống nhau | Tỷ lệ chọn sai, thời gian tìm bài |
-| **Bắt đầu học** | Học được nội dung ngay | Load chậm, lỗi quyền truy cập | Tỷ lệ mở thành công, thời gian chờ, lỗi |
-| **Ghi nhận tiến độ** | Không phải làm lại phần đã học | Lưu sai, mất kết nối, đồng bộ xung đột | Lỗi lưu, phản hồi của người học |
-| **Quay lại lần sau** | Tiếp tục dễ dàng hơn | Không biết điểm bắt đầu phù hợp | Tỷ lệ hoàn tất tác vụ quay lại và trải nghiệm định tính |
+| **Reopen app** | Return to learning activity | Forgot which course, home screen too cluttered | Observe navigation paths and where tasks start |
+| **Find course** | Pick the right active course | Long list, unsuitable sorting | Search time, number of scrolls/searches |
+| **Find lesson** | Resume exact stopping point | Unclear progress, similar lesson names | Mis-selection rate, time to find lesson |
+| **Start studying** | Study content immediately | Slow load, access permission errors | Open success rate, waiting time, errors |
+| **Record progress** | Not repeat completed parts | Wrong save, lost connection, sync conflict | Save errors, learner feedback |
+| **Return next time** | Continue even more easily | Unclear starting point | Returning task completion rate and qualitative experience |
 
-Bảng là công cụ **gợi ý điều cần kiểm chứng**, không phải kết luận tất cả vấn đề đều tồn tại trong một sản phẩm.
+The table is a tool to **suggest what to verify**, not a conclusion that all problems exist in a product.
 
-### 7.2. Tìm “khoảnh khắc giá trị”
+### 7.2. Finding the "moment of value"
 
-Trong mỗi hành trình, nên hỏi: **lúc nào người sử dụng thật sự nhận được kết quả họ cần?**
+In every journey, ask: **when does the user actually receive the result they need?**
 
-Với tính năng “Tiếp tục”, không phải lúc đội merge mã, không phải lúc API lưu dữ liệu trả HTTP 200, cũng không phải lúc người dùng nhìn thấy nút. Giá trị dự kiến xuất hiện khi **người học quay lại và bắt đầu đúng nội dung nhanh hơn, với sự tin cậy vào tiến độ của mình**.
+For the "Continue" feature, it is not when the team merges code, not when the save API returns HTTP 200, and not when the user sees the button. Expected value occurs when **the learner returns and starts the right content faster, with confidence in their progress**.
 
-Điều này giúp chọn nơi kiểm chứng:
+This helps choose where to verify:
 
-- Bắt đầu đo từ lúc người dùng quay lại khóa.
-- Kết thúc khi họ vào đúng bài và có thể học.
-- Xem trường hợp thất bại hoặc chọn nhầm.
-- Giữ chỉ số bảo vệ quyền truy cập và dữ liệu.
-- Quan sát xem việc học có tiếp diễn tốt hơn, thay vì chỉ đếm số lần bấm.
+- Start measuring when the user returns to the course.
+- End when they enter the right lesson and can study.
+- Check failures or mis-selections.
+- Maintain guardrails protecting access permissions and data.
+- Observe whether learning actually continues better, rather than just counting clicks.
 
-### 7.3. Giá trị có thể là loại bỏ một bước
+### 7.3. Value can mean removing a step
 
-Lean thường tìm cơ hội bằng cách **loại bỏ trở ngại hoặc hoạt động không cần thiết**, không nhất thiết thêm tính năng:
+Lean often finds opportunities by **removing obstacles or unnecessary activities**, not necessarily adding features:
 
-- Tự điền thông tin đã có quyền sử dụng thay vì bắt người dùng nhập lại.
-- Hiển thị tổng tiền minh bạch thay vì thêm màn hình giải thích.
-- Loại bỏ hai lần xác nhận không cần thiết trong một quy trình ít rủi ro.
-- Cho phép tìm lại yêu cầu hỗ trợ bằng mã thay vì gọi điện cho nhân viên.
-- Rút ngắn thời gian chờ khi một thao tác hoàn toàn có thể tự phục vụ an toàn.
+- Auto-fill information already authorized for use instead of making users re-enter it.
+- Display a transparent total price instead of adding an explanation screen.
+- Remove unnecessary double confirmations in a low-risk flow.
+- Allow looking up a support ticket by ID instead of calling an agent.
+- Cut waiting time when an action can be safely self-served.
 
-**Đơn giản hóa phải bảo vệ yêu cầu bắt buộc.** Không được bỏ xác thực giao dịch, consent dữ liệu hoặc kiểm tra phân quyền chỉ vì chúng khiến hành trình có nhiều bước hơn.
+**Simplification must protect mandatory requirements.** Do not remove transaction authentication, data consent, or authorization checks just because they add steps to the journey.
 
-## 8. Giá trị người dùng và dòng tạo giá trị: hai góc nhìn bổ sung
+## 8. User value and value stream: two complementary perspectives
 
-### 8.1. User journey khác value stream
+### 8.1. User journey differs from value stream
 
-**User journey** cho thấy các bước và cảm nhận của người sử dụng khi muốn đạt kết quả. **Value stream** nhìn toàn bộ hoạt động của tổ chức cần để tạo và chuyển giao giá trị đó, gồm nhiều bước nội bộ mà người dùng không thấy.
+**User journey** shows the steps and feelings of the user when trying to achieve a result. **Value stream** looks at all organizational activities needed to create and deliver that value, including many internal steps users do not see.
 
-Ví dụ với “Tiếp tục bài đang dở”:
+Example with "Resume unfinished lesson":
 
 ```mermaid
 flowchart LR
-    A["Phát hiện nhu cầu"] --> B["Làm rõ hành vi và rủi ro"]
-    B --> C["Chia lát cắt"]
-    C --> D["Phát triển + test + tích hợp"]
-    D --> E["Kiểm chứng DoD"]
-    E --> F["Đưa phần mềm đến người dùng"]
-    F --> G["Quan sát kết quả"]
+    A["Discover need"] --> B["Clarify behavior and risks"]
+    B --> C["Slice work"]
+    C --> D["Develop + test + integrate"]
+    D --> E["Verify DoD"]
+    E --> F["Deliver software to users"]
+    F --> G["Observe results"]
     G --> A
 ```
 
-Người học chỉ trực tiếp trải nghiệm **phần mềm và kết quả**, nhưng các bước bên trong ảnh hưởng khả năng giao đúng và nhanh. Nếu ý tưởng quan trọng mất nhiều tuần chờ phê duyệt, đội có thể rất bận mà người dùng vẫn chưa nhận được giá trị.
+Learners directly experience only **the software and the outcome**, yet internal steps affect the ability to deliver rightly and quickly. If an important idea spends weeks waiting for approval, the team can be very busy while users still receive no value.
 
-### 8.2. Phân loại hoạt động trong dòng giá trị
+### 8.2. Classifying activities in the value stream
 
-Một cách tư duy thực hành:
+A practical way to think:
 
-| Loại hoạt động | Đặc điểm | Ví dụ |
+| Activity type | Characteristics | Example |
 | --- | --- | --- |
-| **Trực tiếp tạo giá trị** | Góp phần thay đổi trải nghiệm hoặc kết quả mà người sử dụng cần | Làm luồng tiếp tục bài hoạt động đúng và dễ dùng |
-| **Cần thiết để bảo đảm giá trị/giảm rủi ro** | Người dùng có thể không thấy trực tiếp nhưng không thể bỏ nếu muốn sản phẩm an toàn và bền vững | Kiểm tra phân quyền, kiểm thử tích hợp, tuân thủ lưu trữ dữ liệu |
-| **Có khả năng là lãng phí** | Tốn nguồn lực mà không giúp kết quả hoặc kiểm soát rủi ro tương xứng | Chờ bàn giao không cần thiết, nhập cùng dữ liệu nhiều lần, xây chức năng không ai cần |
-| **Hoạt động học hỏi** | Giảm bất định để tránh đầu tư lớn sai hướng | Phỏng vấn, prototype, spike giới hạn thời gian |
+| **Directly value-adding** | Contributes to changing the experience or result the user needs | Making the resume-lesson flow work accurately and easily |
+| **Necessary to assure value / reduce risk** | Users may not see it directly, yet cannot be dropped if the product is to be safe and sustainable | Authorization checks, integration tests, data retention compliance |
+| **Potentially waste** | Consumes resources without commensurate outcome improvement or risk control | Waiting for unnecessary handoffs, entering same data multiple times, building unneeded features |
+| **Learning activities** | Reduce uncertainty to avoid large misguided investments | Interviews, prototypes, timeboxed spikes |
 
-Đừng dùng phân loại này một cách máy móc để gọi **mọi kiểm thử, bảo mật hoặc tài liệu là lãng phí** vì “người dùng không trực tiếp trả tiền cho chúng”. Chất lượng, khả năng vận hành và tuân thủ là điều kiện giúp giá trị được tạo **an toàn, ổn định và có thể duy trì**.
+Do not mechanically use this classification to call **all testing, security, or documentation waste** because "users don't directly pay for them." Quality, operability, and compliance are conditions that let value be created **safely, reliably, and sustainably**.
 
-### 8.3. Lãng phí thường gặp trong phát triển phần mềm
+### 8.3. Common waste in software development
 
-Tinh thần Lean Software Development thường khuyến khích nhận diện:
+Lean Software Development typically encourages identifying:
 
-- **Tính năng thừa:** xây nhiều thứ chưa có bằng chứng về giá trị.
-- **Chờ đợi:** công việc bị chặn bởi review, quyết định, môi trường hoặc đối tác.
-- **Bàn giao và mất ngữ cảnh:** thông tin truyền qua nhiều nhóm nhưng không giữ hiểu biết chung.
-- **Chuyển ngữ cảnh liên tục:** quá nhiều việc đang mở, tiến độ bị phân mảnh.
-- **Làm lại:** hiểu sai yêu cầu, lỗi tích hợp hoặc quy tắc không được trao đổi sớm.
-- **Lỗi và sự cố:** phần mềm sai hoặc không an toàn làm người dùng mất thời gian và tin cậy.
-- **Công việc dở dang:** nhiều thay đổi chưa đạt chất lượng, chưa đến tay người dùng.
-- **Kiến thức chưa được tận dụng:** người có thông tin không được tham gia lúc quyết định.
+- **Extra features:** building many things without evidence of value.
+- **Waiting:** work blocked by reviews, decisions, environments, or partners.
+- **Handoffs and lost context:** information passed across teams without preserving shared understanding.
+- **Constant context switching:** too much open work, fragmented progress.
+- **Rework:** misunderstood requirements, integration defects, or rules not discussed early.
+- **Defects and incidents:** buggy or unsafe software costing users time and trust.
+- **Partially done work:** many changes below quality standards, not yet in users' hands.
+- **Unused knowledge:** people with information are not involved when decisions are made.
 
-Một bước trông như “không trực tiếp tạo giá trị” vẫn có thể bắt buộc. Hãy hỏi: **Nó phục vụ kiểm soát rủi ro nào? Có thể làm đơn giản hoặc tự động hơn mà vẫn an toàn không?**
+A step that looks "not directly value-adding" may still be mandatory. Ask: **Which risk control does it serve? Can it be made simpler or more automated while remaining safe?**
 
-## 9. Output, outcome và impact: đừng nhầm giao việc với tạo giá trị
+## 9. Output, outcome, and impact: do not confuse delivering work with creating value
 
-### 9.1. Ba tầng kết quả
+### 9.1. Three levels of results
 
-| Tầng | Câu hỏi | Ví dụ |
+| Level | Question | Example |
 | --- | --- | --- |
-| **Output — đầu ra** | Đội đã tạo/giao gì? | Nút “Tiếp tục”, API lưu tiến độ, log, bài kiểm thử |
-| **Outcome — thay đổi với người dùng** | Người dùng có làm được việc tốt hơn không? | Quay lại đúng bài nhanh hơn, ít lần tìm nhầm, ít mất tiến độ |
-| **Impact — tác động rộng hơn** | Kết quả lâu dài cho người dùng và tổ chức là gì? | Người học duy trì thói quen học tốt hơn, tỷ lệ hoàn thành khóa tăng, hỗ trợ ít tốn công hơn |
+| **Output** | What did the team build/deliver? | "Continue" button, progress-saving API, logs, tests |
+| **Outcome** | Can users do the job better? | Return to the right lesson faster, fewer wrong picks, less lost progress |
+| **Impact** | What is the broader long-term result for users and the organization? | Learners sustain study habits better, course completion rises, support spends less effort |
 
-Các tầng liên hệ với nhau nhưng **không tự động suy ra nhau**. Một output có thể hoạt động đúng nhưng người dùng không dùng; một outcome có thể cải thiện mà chưa đủ chứng minh impact lâu dài.
+These levels connect, yet **do not automatically imply one another**. An output may work correctly while users ignore it; an outcome may improve without yet proving long-term impact.
 
-### 9.2. Ví dụ những chỉ số dễ đánh lừa
+### 9.2. Examples of misleading metrics
 
-- **Số user story Done:** cho biết công việc đã hoàn tất theo quy ước, không đo giá trị.
-- **Số biểu đồ trong dashboard:** đo output, không cho thấy quyết định nhập hàng tốt hơn.
-- **Số lượt nhấp “Tiếp tục”:** thể hiện hoạt động nhưng có thể người dùng phải bấm nhiều lần vì lỗi.
-- **Thời gian trên trang tăng:** có thể do nội dung hấp dẫn hoặc do người dùng bị kẹt.
-- **Số email nhắc học đã gửi:** không chứng minh người học được giúp đỡ; có thể là sự làm phiền.
-- **Velocity tăng:** có thể do cách chia story đổi, không phải outcome tăng.
-- **Throughput tăng:** có thể do hạng mục nhỏ hơn hoặc chất lượng bị hạ.
+- **Number of Done user stories:** shows work was completed per conventions, does not measure value.
+- **Number of charts in a dashboard:** measures output, does not show better inventory decisions.
+- **Number of "Continue" clicks:** shows activity, though users might be clicking repeatedly due to bugs.
+- **Increased time on page:** could be engaging content or users being stuck.
+- **Number of reminder emails sent:** does not prove learners were helped; may be an annoyance.
+- **Velocity increase:** may be due to story-splitting changes, not increased outcomes.
+- **Throughput increase:** may be due to smaller items or lowered quality.
 
-Để nhận diện giá trị, hãy liên hệ chỉ số với **việc người dùng muốn hoàn thành**, đi kèm tín hiệu về chất lượng và tác dụng phụ.
+To identify value, link metrics to **the job the user wants to accomplish**, paired with quality signals and side effects.
 
-### 9.3. Sản phẩm không phải lúc nào cũng cần tăng tần suất sử dụng
+### 9.3. Products do not always need to increase usage frequency
 
-Một tính năng “tìm hóa đơn” tốt có thể khiến người dùng tìm được hóa đơn trong một lần và **không cần liên hệ hỗ trợ**. Một hệ thống cảnh báo tốt có thể giảm số lần người vận hành phải mở dashboard vì mọi thứ ổn định.
+A good "find invoice" feature may let a user find an invoice in one try and **not need to contact support**. A good alerting system may reduce how often operators open a dashboard because things are stable.
 
-Giá trị không đồng nghĩa **giữ người dùng ở lại ứng dụng càng lâu càng tốt**. Đôi khi kết quả tốt là người dùng **hoàn tất việc nhanh rồi rời đi**.
+Value does not mean **keeping users in the app as long as possible**. Sometimes a great outcome is that the user **finishes the task quickly and leaves**.
 
-## 10. Tạo giả thuyết giá trị có thể kiểm chứng
+## 10. Creating a testable value hypothesis
 
-### 10.1. Tách điều đã biết và điều đang tin
+### 10.1. Separating what is known from what is believed
 
-Một phát biểu như “nút Tiếp tục sẽ tăng tỷ lệ hoàn thành khóa học 20%” chỉ là giả định nếu chưa có dữ liệu hỗ trợ.
+A statement like "the Continue button will increase course completion by 20%" is just an assumption without supporting data.
 
-Hãy trình bày rõ:
+Express it clearly:
 
-> **Chúng tôi tin rằng** học viên quay lại khóa sau gián đoạn gặp khó khi tìm đúng bài. **Nếu** cung cấp cách tiếp tục từ vị trí đã lưu, **thì** họ có thể bắt đầu học nhanh hơn và ít bỏ cuộc ở bước tìm bài. **Chúng tôi sẽ kiểm chứng bằng** quan sát tác vụ, thời gian từ mở khóa đến bắt đầu bài và tỷ lệ truy cập đúng nội dung, đồng thời theo dõi lỗi phân quyền và mất tiến độ.
+> **We believe that** learners returning to a course after a break struggle to find the right lesson. **If** we provide a way to resume from the saved position, **then** they can start studying faster and drop off less at the lesson-finding step. **We will verify this through** task observation, time from opening the course to starting the lesson, and rate of opening the right content, while monitoring authorization errors and progress loss.
 
-Cách này làm rõ **người dùng, cơ chế, thay đổi mong đợi và bằng chứng kiểm tra**.
+This clarifies **the user, mechanism, expected change, and verification evidence**.
 
-### 10.2. Viết giả thuyết theo các thành phần
+### 10.2. Writing hypotheses by component
 
-| Thành phần | Ví dụ |
+| Component | Example |
 | --- | --- |
-| **Nhóm người dùng** | Học viên đã học ít nhất một bài và quay lại sau một khoảng gián đoạn |
-| **Vấn đề** | Khó tìm lại đúng bài, mất thời gian và có thể bỏ dở |
-| **Giải pháp dự kiến** | Một nút “Tiếp tục” rõ ràng dùng vị trí đã lưu đúng tài khoản |
-| **Outcome chính** | Rút ngắn thời gian bắt đầu đúng bài khi quay lại |
-| **Chỉ số bảo vệ (*guardrail*)** | Không tăng lỗi mở nhầm bài, mất tiến độ, truy cập sai quyền |
-| **Giới hạn thử nghiệm** | Bản đầu hỗ trợ một thiết bị; không giả định đã giải quyết đồng bộ ngoại tuyến |
-| **Điều khiến đội đổi hướng** | Người học không dùng vì vấn đề thực nằm ở tìm khóa hoặc nội dung bài |
+| **User segment** | Learners who finished at least one lesson and return after a gap |
+| **Problem** | Difficulty locating the right lesson, losing time and risking drop-off |
+| **Proposed solution** | A clear "Continue" button using the saved position for the right account |
+| **Primary outcome** | Shorten time to start the right lesson upon return |
+| **Guardrail metrics** | No increase in opening wrong lesson, lost progress, or unauthorized access errors |
+| **Experiment scope** | First version supports one device; does not assume offline sync is solved |
+| **Pivot trigger** | Learners don't use it because the real issue is finding the course or lesson content |
 
-**Một giả thuyết giá trị tốt phải có khả năng bị bác bỏ bởi bằng chứng.** Nếu mọi kết quả đều được coi là thành công, đội không thật sự đang học.
+**A good value hypothesis must be falsifiable by evidence.** If every outcome is treated as a success, the team is not truly learning.
 
-### 10.3. Phép thử nhỏ giúp giảm lãng phí
+### 10.3. Small tests reduce waste
 
-Tùy rủi ro và phạm vi, đội có thể:
+Depending on risk and scope, the team can:
 
-1. **Quan sát tác vụ hiện tại** trước khi xây.
-2. **Prototype có thể thử** để xem người dùng nhận ra vị trí tiếp tục không.
-3. **Lát cắt phần mềm nhỏ** đáp ứng chất lượng, phát hành có kiểm soát.
-4. **So sánh nhóm sử dụng** khi thiết kế và điều kiện cho phép, để giảm nhầm lẫn do yếu tố ngoài.
-5. **Phỏng vấn sau trải nghiệm** để hiểu trường hợp thành công và thất bại.
-6. **Đo và điều chỉnh backlog** theo kết quả.
+1. **Observe the current task** before building.
+2. **Testable prototype** to see if users recognize where to continue.
+3. **Small software slice** meeting quality standards, released in a controlled way.
+4. **Compare user groups** when design and conditions allow, to reduce confounding from external factors.
+5. **Post-experience interviews** to understand successes and failures.
+6. **Measure and adjust the backlog** based on results.
 
-Không nên thử nghiệm theo cách làm tổn hại người dùng hoặc bỏ qua nghĩa vụ pháp lý, quyền riêng tư và yêu cầu chất lượng. “MVP” không đồng nghĩa sản phẩm lỗi hoặc không an toàn.
+Do not experiment in ways that harm users or bypass legal obligations, privacy, or quality requirements. "MVP" does not mean a buggy or unsafe product.
 
-## 11. Chọn thước đo giá trị từ hành vi thật
+## 11. Selecting value metrics from real behavior
 
-### 11.1. Bắt đầu từ câu hỏi thay vì chọn KPI có sẵn
+### 11.1. Start from questions instead of pre-made KPIs
 
-Với nhu cầu “tiếp tục bài đang dở”, nên hỏi:
+For the need to "resume an unfinished lesson," ask:
 
-- Người học có thể **bắt đầu đúng bài** không?
-- Họ mất bao lâu để đạt điều đó?
-- Họ có phải thử đi thử lại hay tìm hỗ trợ?
-- Những người có điều kiện mạng hoặc khả năng tiếp cận khác nhau có đạt kết quả không?
-- Tính năng có gây lỗi tiến độ hoặc truy cập sai nội dung không?
-- Kết quả này có giúp người học **tiếp tục học** chứ không chỉ bấm nút?
+- Can learners **start the right lesson**?
+- How long does it take them to do so?
+- Do they have to retry repeatedly or seek support?
+- Do people under different network or accessibility conditions succeed?
+- Does the feature cause progress errors or access to wrong content?
+- Does this result help learners **keep studying** rather than just clicking a button?
 
-### 11.2. Ghép một chỉ số outcome với guardrail
+### 11.2. Pairing an outcome metric with guardrails
 
-| Giả thuyết giá trị | Chỉ số outcome khả dĩ | Chỉ số bảo vệ |
+| Value hypothesis | Possible outcome metric | Guardrail metrics |
 | --- | --- | --- |
-| Tiếp tục học nhanh hơn | Thời gian từ mở khóa đến bắt đầu đúng bài | Lỗi mất tiến độ, mở sai quyền, tỷ lệ không bắt đầu được |
-| Thanh toán minh bạch hơn | Tỷ lệ người mua hoàn tất với tổng tiền được hiểu rõ | Khiếu nại phí sai, hoàn tiền bất thường, thanh toán lặp |
-| Quản lý tồn kho ra quyết định nhanh hơn | Thời gian nhận diện và xử lý mặt hàng cần đặt | Tỷ lệ đặt dư/thiếu, sai dữ liệu tồn kho |
-| Nhân viên hỗ trợ giải quyết nhanh hơn | Thời gian xử lý yêu cầu phù hợp, tỷ lệ giải quyết đúng | Trả lời sai, lộ dữ liệu, yêu cầu phải mở lại |
-| Người dùng truy cập được với công nghệ trợ giúp | Tỷ lệ hoàn thành tác vụ và số bước bị kẹt | Lỗi bàn phím, lỗi đọc nhãn, phản hồi về khả năng tiếp cận |
+| Resume learning faster | Time from opening course to starting the right lesson | Progress loss errors, wrong-permission opens, failure-to-start rate |
+| More transparent checkout | Rate of buyers completing with a clear understanding of total cost | Wrong-fee complaints, unusual refunds, duplicate payments |
+| Inventory managers decide faster | Time to identify and process items needing reorder | Over/under-ordering rate, inaccurate stock data |
+| Support agents resolve faster | Handling time for eligible tickets, accurate resolution rate | Wrong answers, data leaks, reopened tickets |
+| Assistive-tech users gain access | Task completion rate and steps stuck | Keyboard errors, label-reading errors, accessibility feedback |
 
-Chỉ số trên là **gợi ý**, không tự động phù hợp với mọi sản phẩm. Cần xác định cách thu thập và xem tác dụng phụ trước khi dùng làm mục tiêu.
+The metrics above are **suggestions**, not automatically right for every product. Collection methods and side effects must be defined before using them as targets.
 
-### 11.3. Có baseline trước khi kết luận cải thiện
+### 11.3. Have a baseline before concluding improvement
 
-Giả sử một phép quan sát có kiểm soát trong bài tập ghi:
+Suppose a controlled observation exercise records:
 
-- Trước cải tiến, 20 người thử hoàn thành tác vụ “quay lại đúng bài”; có **12 người** hoàn tất không cần hỗ trợ.
-- Sau cải tiến trên một nhóm so sánh phù hợp, 20 người thử; có **17 người** hoàn tất không cần hỗ trợ.
+- Before improvement, 20 people tried completing the task "return to the right lesson"; **12 completed** without assistance.
+- After improvement on a comparable group, 20 people tried; **17 completed** without assistance.
 
-Tỷ lệ hoàn tất quan sát được lần lượt là **60%** và **85%**. Chênh lệch là **25 điểm phần trăm** trong **hai mẫu minh họa**.
+Observed completion rates are **60%** and **85%**. The difference is **25 percentage points** across **two illustrative samples**.
 
-Không thể kết luận chắc chắn tính năng tạo hiệu quả 25 điểm phần trăm cho toàn bộ người dùng, bởi:
+One cannot conclude with certainty that the feature produces a 25-percentage-point effect for all users, because:
 
-- Cỡ mẫu nhỏ và có thể khác về kỹ năng, thiết bị, khóa học.
-- Người dùng có thể đã quen với tác vụ sau lần thử đầu.
-- Điều kiện mạng, giao diện hoặc nội dung có thể đổi cùng lúc.
-- Thành công trong thử nghiệm ngắn chưa chứng minh tác động lâu dài.
+- Sample sizes are small and may differ in skill, device, or course.
+- Users may have become familiar with the task after the first attempt.
+- Network conditions, UI, or content may have changed concurrently.
+- Success in a short trial does not prove long-term impact.
 
-Hãy dùng kết quả như **tín hiệu để kiểm tra tiếp**, kết hợp quan sát, phỏng vấn và đo ở quy mô phù hợp. Không được công bố tỷ lệ như số liệu sản phẩm thật khi đây chỉ là ví dụ giả định.
+Use the result as a **signal for further testing**, combining observation, interviews, and appropriately scaled measurement. Never publish illustrative percentages as real product metrics when they are only hypothetical examples.
 
-### 11.4. Cẩn trọng với dữ liệu nhạy cảm và tác dụng phụ
+### 11.4. Be careful with sensitive data and side effects
 
-Để biết người học tiếp tục đúng bài, đội **không nhất thiết phải lưu toàn bộ nội dung họ đã đọc hoặc mọi hành vi cá nhân**. Cần xác định mục đích đo, mức dữ liệu tối thiểu, quyền truy cập, thời gian lưu giữ và lựa chọn phù hợp với chính sách/pháp luật liên quan.
+To know whether learners resume the right lesson, the team **does not necessarily need to store all content they read or every personal behavior**. Measurement purpose, data minimization, access rights, retention duration, and compliance with relevant policies/laws must be defined.
 
-Một cải tiến trải nghiệm không có giá trị bền vững nếu nó đạt tỷ lệ nhấp cao bằng thông báo gây áp lực, nút đánh lừa hoặc khai thác dữ liệu người dùng ngoài kỳ vọng hợp lý. **Giá trị phải được cân bằng với quyền tự chủ, sự tin cậy và an toàn**.
+An experience improvement has no sustainable value if it achieves high click rates through pressuring notifications, deceptive buttons, or exploiting user data beyond reasonable expectations. **Value must be balanced with autonomy, trust, and safety**.
 
-## 12. Tình huống xuyên suốt: nền tảng học trực tuyến
+## 12. End-to-end case study: online learning platform
 
-Phần này xây một ví dụ **giả định hoàn toàn** từ ý tưởng ban đầu đến kiểm chứng. Mục tiêu là cho thấy sự khác nhau giữa **làm tính năng** và **giải quyết công việc của người học**.
+This section builds a **completely hypothetical example** from initial idea to validation. The goal is to show the difference between **building features** and **solving the learner's job**.
 
-### 12.1. Bối cảnh ban đầu
+### 12.1. Initial context
 
-Một Product Owner nhận được yêu cầu:
+A Product Owner receives a request:
 
-> “Cần thêm dashboard tiến độ gồm 12 biểu đồ, lịch hoạt động và bảng xếp hạng.”
+> "Add a progress dashboard with 12 charts, an activity calendar, and a leaderboard."
 
-Đội phát triển có thể chọn bắt đầu lập user story cho các biểu đồ. Nhưng họ đề xuất xác minh trước liệu **vấn đề nào quan trọng nhất** đang ảnh hưởng trải nghiệm học.
+The development team could start writing user stories for the charts. Instead, they propose verifying first **which problem most affects** the learning experience.
 
-Nguồn thông tin ban đầu:
+Initial signals:
 
-- Một số học viên nói khó tìm lại bài gần nhất.
-- Nhân viên hỗ trợ nhận yêu cầu “không biết tôi học đến đâu”.
-- Có tín hiệu người học quay lại khóa nhưng chưa bắt đầu xem bài.
-- Chưa có bằng chứng rằng người học muốn xem 12 biểu đồ mỗi ngày.
+- Some learners say it is hard to find their latest lesson.
+- Support agents receive tickets saying "I don't know where I left off."
+- Signals show learners return to a course without starting to watch a lesson.
+- There is no evidence that learners want to view 12 charts every day.
 
-Đây là giả định bài tập, **không phải kết quả nghiên cứu thực tế**.
+These are exercise assumptions, **not real research findings**.
 
-### 12.2. Xác định nhóm người và công việc
+### 12.2. Identifying the group and job
 
-**Người dùng mục tiêu:** học viên đã bắt đầu một khóa và có ý định tiếp tục sau ít nhất một lần gián đoạn.
+**Target user:** learners who have started a course and intend to continue after at least one interruption.
 
-**Công việc muốn hoàn thành:** quay lại đúng bài để học tiếp nhanh và không mất tiến độ.
+**Job to be done:** return to the exact lesson to resume quickly without losing progress.
 
-**Ràng buộc:** quyền truy cập theo tài khoản, thiết bị, tình trạng hoàn thành bài và dữ liệu tiến độ.
+**Constraints:** account-based access permissions, devices, lesson completion status, and progress data.
 
-Nhóm mô tả vấn đề:
+The team states the problem:
 
-> “Học viên quay lại khóa sau gián đoạn nhưng phải tìm thủ công vị trí học, gây chậm bắt đầu buổi học và dễ nhầm bài. Chúng ta cần giúp họ tiếp tục đúng nội dung với ít thao tác hơn, không làm tăng lỗi tiến độ hoặc quyền truy cập.”
+> "Learners returning to a course after a break must manually search for their learning position, delaying study start and easily picking the wrong lesson. We need to help them resume the right content with fewer actions, without increasing progress or access-permission errors."
 
-### 12.3. Khám phá bằng phỏng vấn và quan sát
+### 12.3. Discovering via interviews and observation
 
-Một phiên quan sát có thể cho thấy:
+An observation session might reveal:
 
-| Quan sát minh họa | Điều cần kiểm tra tiếp |
+| Illustrative observation | What to check next |
 | --- | --- |
-| Người học thường mở từ trang danh sách tất cả khóa | Có nên ưu tiên khóa đang học? |
-| Có người chọn nhầm bài do tên bài giống nhau | Dấu tiến độ và bối cảnh khóa có đủ rõ? |
-| Người dùng trên điện thoại cuộn khá lâu | Có cần đưa hành động tiếp tục lên vị trí đầu? |
-| Người học mất mạng rồi mở lại ứng dụng | Tiến độ được lưu và xử lý ngoại tuyến ra sao? |
-| Một người chia sẻ máy với thành viên gia đình | Tiến độ có được tách đúng tài khoản? |
+| Learners often start from the all-courses list page | Should active courses be prioritized? |
+| Some pick the wrong lesson because names are similar | Are progress indicators and course context clear enough? |
+| Mobile users scroll for quite a while | Should the continue action be placed at the top? |
+| Learners lose connection then reopen the app | How is progress saved and handled offline? |
+| Someone shares a computer with family members | Is progress properly isolated by account? |
 
-Đội kiểm tra thêm dữ liệu sản phẩm nếu được thu thập hợp lệ. Họ không kết luận ngay **mọi người dùng** đều gặp những vấn đề trên.
+The team also inspects product data if legitimately collected. They do not immediately conclude **all users** encounter every problem above.
 
-### 12.4. Xây giả thuyết giá trị
+### 12.4. Building the value hypothesis
 
-> **Giả thuyết:** Với người học quay lại một khóa đang dở, một cách mở đúng bài gần nhất sẽ giảm thời gian tìm nội dung và tăng tỷ lệ bắt đầu buổi học thành công.
+> **Hypothesis:** For learners returning to an unfinished course, a way to open the exact most recent lesson will reduce time to find content and increase the rate of successfully starting a study session.
 >
-> **Kiểm chứng:** So sánh khả năng tìm đúng bài, thời gian thực hiện tác vụ và phản hồi sử dụng; theo dõi lỗi quyền truy cập và sai tiến độ.
+> **Validation:** Compare ability to find the right lesson, task execution time, and usage feedback; monitor access-permission errors and inaccurate progress.
 
-Giả thuyết này **tập trung outcome**, không lấy số biểu đồ làm thước đo thành công.
+This hypothesis **focuses on outcomes**, not using chart counts as a success measure.
 
-### 12.5. Chọn lát cắt dọc đầu tiên
+### 12.5. Choosing the first vertical slice
 
-Một user story:
+A user story:
 
-> Là học viên đã bắt đầu khóa học, tôi muốn tiếp tục từ bài gần nhất còn quyền truy cập để có thể học tiếp nhanh mà không phải tìm thủ công.
+> As a learner who has started a course, I want to continue from the most recent lesson I still have access to so I can resume quickly without manual searching.
 
-Lát cắt đầu có thể gồm:
+The first slice may include:
 
-1. Hiển thị rõ hành động “Tiếp tục” trong khóa đang học.
-2. Lưu/đọc tiến độ gắn với đúng tài khoản.
-3. Chọn bài phù hợp theo quy tắc khi bài cũ đã hoàn thành.
-4. Ngăn dùng URL cũ để truy cập khóa đã mất quyền.
-5. Kiểm chứng trải nghiệm trên thiết bị mục tiêu, các trạng thái lỗi và yêu cầu chất lượng.
+1. Clearly display the "Continue" action in an active course.
+2. Save/read progress tied to the right account.
+3. Choose the appropriate lesson by rule when the previous lesson is already completed.
+4. Prevent using an old URL to access a course after losing access.
+5. Verify the experience on target devices, error states, and quality requirements.
 
-Những khả năng như **phân tích sâu tiến độ, bảng xếp hạng, nhắc học hoặc đồng bộ ngoại tuyến** có thể được xem xét sau nếu bằng chứng cho thấy chúng giải quyết nhu cầu thật.
+Capabilities such as **deep progress analytics, leaderboards, study reminders, or offline sync** can be considered later if evidence shows they address a real need.
 
-### 12.6. Acceptance criteria là bằng chứng hành vi, chưa phải bằng chứng giá trị
+### 12.6. Acceptance criteria are behavioral proof, not yet value proof
 
-Các ví dụ kiểu Given–When–Then:
+Given–When–Then style examples:
 
 ```gherkin
-Feature: Tiếp tục bài học đang dở
+Feature: Resume unfinished lesson
 
-  Scenario: Học viên quay lại khóa còn quyền truy cập
-    Given học viên A đã đăng nhập và còn quyền truy cập khóa K
-    And bài B là bài gần nhất còn phù hợp với tiến độ của A
-    When A mở khóa K và chọn "Tiếp tục"
-    Then hệ thống mở đúng bài B
-    And A có thể bắt đầu học tiếp
+  Scenario: Learner returns to course with valid access
+    Given learner A is logged in and has access to course K
+    And lesson B is the most recent eligible lesson for A's progress
+    When A opens course K and selects "Continue"
+    Then the system opens lesson B
+    And A can start studying right away
 
-  Scenario: Học viên đã mất quyền truy cập
-    Given học viên A không còn quyền truy cập khóa K
-    When A mở đường dẫn tiếp tục cũ của khóa K
-    Then hệ thống không cho truy cập nội dung khóa K
-    And hiển thị hướng xử lý phù hợp
+  Scenario: Learner has lost access
+    Given learner A no longer has access to course K
+    When A opens an old continue link for course K
+    Then the system denies access to course K content
+    And displays appropriate guidance
 
-  Scenario: Chưa có tiến độ
-    Given học viên A còn quyền truy cập khóa K
-    And A chưa bắt đầu bài nào trong K
-    When A chọn hành động bắt đầu học
-    Then hệ thống mở bài bắt đầu theo quy tắc của khóa K
+  Scenario: No progress yet
+    Given learner A has access to course K
+    And A has not started any lesson in K
+    When A selects the start learning action
+    Then the system opens the starting lesson per course K's rules
 ```
 
-Những kịch bản này giúp đội **xác nhận giải pháp hoạt động đúng theo quy tắc**, nhưng chưa chứng minh người dùng đã bắt đầu học nhanh hơn. Cần đo outcome sau khi có Increment đủ chất lượng.
+These scenarios help the team **confirm the solution works per the rules**, yet do not prove users started learning faster. Outcomes must be measured once there is a quality-compliant Increment.
 
-### 12.7. Đưa vào Sprint hoặc luồng Kanban
+### 12.7. Bringing into Sprint or Kanban flow
 
-Nếu nhóm dùng **Scrum**:
+If the team uses **Scrum**:
 
-- Product Owner cân nhắc PBI theo Product Goal và bằng chứng.
-- Developers làm rõ các ví dụ, quy mô và rủi ro để chọn lát cắt có thể hoàn tất.
-- Scrum Team xác định Sprint Goal, ví dụ: “Học viên quay lại khóa và bắt đầu đúng bài đang dở”.
-- Increment phải đáp ứng **Definition of Done**, không được bỏ qua kiểm thử quyền truy cập để demo đúng hạn.
-- Sprint Review kiểm tra Increment và phản hồi, từ đó cập nhật Product Backlog.
-- Sprint Retrospective cải thiện cách đội làm việc nếu kiểm thử hoặc tích hợp dồn muộn.
+- The Product Owner considers PBIs against the Product Goal and evidence.
+- Developers clarify examples, size, and risks to pick a completable slice.
+- The Scrum Team establishes a Sprint Goal, e.g.: "Learners return to a course and start the exact in-progress lesson."
+- The Increment must meet **Definition of Done**; access-control testing cannot be skipped to demo on time.
+- Sprint Review inspects the Increment and feedback, updating the Product Backlog accordingly.
+- Sprint Retrospective improves how the team works if testing or integration piled up late.
 
-Nếu nhóm dùng **Kanban**, họ có thể công khai các bước công việc, giới hạn WIP và xem hạng mục đang chờ ở đâu. Giá trị vẫn được kiểm chứng qua trải nghiệm học viên, **không chỉ qua số ticket chuyển vào Done**.
+If the team uses **Kanban**, they can make workflow steps explicit, limit WIP, and see where items are waiting. Value is still verified via learner experience, **not solely by tickets moved to Done**.
 
-### 12.8. Xem kết quả và quyết định tiếp
+### 12.8. Reviewing results and deciding next steps
 
-Có vài kết quả khả dĩ:
+Several possible outcomes:
 
-| Kết quả quan sát | Điều nên cân nhắc |
+| Observed result | What to consider |
 | --- | --- |
-| Người học bắt đầu đúng bài nhanh hơn, không tăng lỗi | Tiếp tục triển khai phù hợp và kiểm tra tác động lâu hơn |
-| Nút được bấm nhiều nhưng nhiều người mở sai bài | Xem lại logic tiến độ và chất lượng, không công bố thành công chỉ từ lượt nhấp |
-| Ít người dùng nút vì họ tìm khóa bằng kênh khác | Xem lại nơi đặt hành động, nhóm người dùng hoặc giả thuyết vấn đề |
-| Người học vẫn bỏ dở vì nội dung khó hiểu | Chuyển ưu tiên sang trợ giúp nội dung hoặc cấu trúc bài, thay vì thêm dashboard |
-| Lỗi quyền truy cập hoặc mất tiến độ tăng | Ưu tiên bảo vệ người dùng, sửa lỗi và xem lại điều kiện phát hành |
-| Nhóm doanh nghiệp cần báo cáo tuân thủ riêng | Tách nhu cầu báo cáo của quản trị viên thành cơ hội giá trị khác |
+| Learners start the right lesson faster, no error spike | Continue appropriate rollout and check longer-term impact |
+| Button is clicked often, yet many open the wrong lesson | Re-examine progress logic and quality; do not declare success from clicks alone |
+| Few use the button because they find courses via another channel | Re-examine placement, user group, or problem hypothesis |
+| Learners still drop off because content is hard to understand | Shift priority toward content help or lesson structure rather than adding dashboards |
+| Access-permission or progress-loss errors rise | Prioritize protecting users, fix bugs, and review release conditions |
+| Corporate teams need separate compliance reporting | Split administrator reporting needs into a separate value opportunity |
 
-**Lean không yêu cầu tiếp tục xây mọi tính năng trong kế hoạch cũ.** Nếu bằng chứng mới cho thấy điều khác quan trọng hơn, nhóm nên điều chỉnh backlog để dùng nguồn lực vào giá trị thực.
+**Lean does not require continuing to build every feature in the old plan.** If new evidence shows something else matters more, the team should adjust the backlog to spend resources on real value.
 
-## 13. Tình huống thứ hai: báo cáo tồn kho cho người quản lý cửa hàng
+## 13. Second scenario: inventory reporting for store managers
 
-Để tránh hiểu nhầm giá trị chỉ liên quan giao diện cho người tiêu dùng, hãy xem một công việc B2B.
+To avoid misunderstanding value as applying only to consumer UI, let's look at a B2B case.
 
-### 13.1. Yêu cầu ban đầu
+### 13.1. Initial request
 
-> “Tạo dashboard tồn kho có thật nhiều biểu đồ cho quản lý.”
+> "Create an inventory dashboard with lots of charts for managers."
 
-Người quản lý cửa hàng thực ra cần **quyết định mặt hàng nào phải đặt bổ sung trước khi thiếu**, nhưng đang phải xuất ba báo cáo rồi kết hợp trong bảng tính.
+Store managers actually need to **decide which items must be reordered before running out**, yet currently have to export three reports and combine them in a spreadsheet.
 
-Từ góc nhìn người sử dụng:
+From the user's perspective:
 
-- **Công việc:** quyết định nhập hàng đúng lúc.
-- **Trở ngại:** dữ liệu phân tán, khó nhìn thời gian nhập hàng và tồn kho thực.
-- **Outcome:** nhận diện đúng mặt hàng rủi ro nhanh hơn, đặt hàng với ít sai sót hơn.
-- **Ràng buộc:** dữ liệu tồn phải đủ mới, đơn đặt không được trùng, quyền truy cập phù hợp.
+- **Job:** decide to reorder on time.
+- **Obstacle:** scattered data, hard to see restock lead times and actual stock.
+- **Outcome:** identify risky items faster and place orders with fewer mistakes.
+- **Constraints:** stock data must be sufficiently fresh, purchase orders must not duplicate, appropriate access permissions.
 
-### 13.2. Phương án thử nhỏ
+### 13.2. Small test option
 
-Thay vì xây 12 biểu đồ, đội thử **danh sách mặt hàng cần chú ý** gồm số lượng tồn, mức tiêu thụ gần đây, thời gian dự kiến nhận bổ sung và lý do cảnh báo.
+Instead of building 12 charts, the team tests an **attention-needed items list** showing stock on hand, recent consumption rate, expected restock time, and alert reason.
 
-Lựa chọn này vẫn là giả thuyết. Đội cần kiểm chứng xem người quản lý:
+This choice is still a hypothesis. The team needs to verify whether managers:
 
-- Có phát hiện đúng mặt hàng cần xử lý không?
-- Mất bao lâu để ra quyết định?
-- Có đưa ra hành động nhập hàng phù hợp không?
-- Có tăng đơn nhập thừa hoặc bỏ sót mặt hàng không?
-- Có hiểu vì sao hệ thống đưa cảnh báo không?
+- Spot the right items needing action?
+- How long does it take to make a decision?
+- Take appropriate reorder actions?
+- Increase over-ordering or miss items?
+- Understand why the system triggered an alert?
 
-Một danh sách cảnh báo nếu dựa trên dữ liệu sai có thể **gây hại hơn việc không có cảnh báo**. Tính chính xác và khả năng giải thích thuộc giá trị của sản phẩm, không chỉ là chi tiết kỹ thuật hậu trường.
+An alert list based on inaccurate data can **cause more harm than no alert at all**. Accuracy and explainability belong to product value, not merely behind-the-scenes technical details.
 
-### 13.3. Nhiều nhóm giá trị cùng tồn tại
+### 13.3. Multiple value groups coexist
 
-Người quản lý muốn quyết định nhanh; nhân viên kho muốn dữ liệu đáng tin; doanh nghiệp muốn giảm thiếu hàng và chi phí; khách mua muốn nhận được sản phẩm. Vì vậy, cần xem cả **kết quả người dùng trực tiếp và tác động hệ thống**. Chỉ tối ưu tốc độ bấm nút nhập hàng có thể tạo đơn nhập sai.
+Managers want fast decisions; warehouse staff want reliable data; the business wants fewer stockouts and lower costs; shoppers want products available. Therefore, both **direct user results and system effects** must be examined. Optimizing only the speed of clicking a reorder button can create bad purchase orders.
 
-## 14. Từ giá trị đến Product Backlog và thứ tự ưu tiên
+## 14. From value to Product Backlog and ordering
 
-### 14.1. Một backlog tốt là danh sách những lựa chọn có lý do
+### 14.1. A good backlog is an ordered list of justified options
 
-Trong Scrum, **Product Backlog** là danh sách có thứ tự, phát triển dần về những gì cần để cải thiện sản phẩm; **Product Owner** chịu trách nhiệm quản lý backlog hiệu quả và tối đa hóa giá trị. Trong những môi trường khác, backlog vẫn có thể dùng để quản lý ý tưởng, cơ hội, công việc giảm rủi ro và thay đổi cần làm.
+In Scrum, the **Product Backlog** is an emergent, ordered list of what is needed to improve the product; the **Product Owner** is accountable for effective backlog management and maximizing value. In other environments, a backlog can still manage ideas, opportunities, risk-reduction work, and needed changes.
 
-Một PBI nên trả lời đủ để trao đổi:
+A PBI should provide enough to discuss:
 
-- **Ai nhận giá trị?**
-- **Vấn đề hoặc công việc là gì?**
-- **Kết quả mong đợi là gì?**
-- **Bằng chứng và giả định ra sao?**
-- **Rủi ro hoặc yêu cầu bắt buộc nào đi kèm?**
-- **Lát cắt nhỏ nhất đáng thử là gì?**
-- **Cách nhận biết thành công hoặc cần đổi hướng là gì?**
+- **Who receives value?**
+- **What is the problem or job?**
+- **What is the expected outcome?**
+- **What are the evidence and assumptions?**
+- **What risks or mandatory requirements apply?**
+- **What is the smallest slice worth testing?**
+- **How will we recognize success or the need to pivot?**
 
-Không phải mọi PBI đều phải dùng mẫu user story. Sửa lỗi bảo mật, nâng cấp nền tảng hay giảm nợ kỹ thuật có thể được mô tả trực tiếp, gắn với **rủi ro hoặc khả năng tạo giá trị trong tương lai**.
+Not every PBI must use the user story template. Security fixes, platform upgrades, or technical debt reduction can be described directly, linked to **risk or future value-creation capability**.
 
-### 14.2. Ưu tiên không chỉ theo số người yêu cầu
+### 14.2. Prioritization is not just by requester count
 
-Một ý tưởng được nhiều người nhắc có thể quan trọng, nhưng cần xem thêm:
+An idea mentioned by many people may matter, yet more dimensions need examination:
 
-| Chiều xem xét | Câu hỏi |
+| Consideration dimension | Question |
 | --- | --- |
-| **Giá trị người dùng** | Kết quả nào cải thiện và cho nhóm nào? |
-| **Mức độ vấn đề** | Vấn đề xuất hiện thường xuyên, nghiêm trọng hay ảnh hưởng một nhóm nhỏ nhưng dễ tổn thương? |
-| **Bằng chứng** | Quan sát, dữ liệu và phản hồi có đáng tin không? |
-| **Tính khẩn cấp/chi phí chậm trễ** | Trì hoãn có làm mất cơ hội hoặc tăng rủi ro không? |
-| **Phụ thuộc và khả thi** | Có thể giao một phần an toàn và nhận phản hồi sớm không? |
-| **Nỗ lực và bất định** | Độ lớn có đang che giấu công việc nghiên cứu cần làm trước? |
-| **Ràng buộc bắt buộc** | Bảo mật, an toàn, pháp lý, khả năng tiếp cận có làm thay đổi thứ tự không? |
-| **Tác động phụ** | Giải pháp có gây phiền nhiễu, sai lệch quyết định hoặc giảm tin cậy không? |
+| **User value** | Which outcome improves and for which group? |
+| **Problem severity** | Is it frequent, severe, or affecting a small but vulnerable group? |
+| **Evidence** | Are observations, data, and feedback reliable? |
+| **Urgency / cost of delay** | Does delaying lose opportunities or raise risk? |
+| **Dependencies and feasibility** | Can a safe part be delivered for early feedback? |
+| **Effort and uncertainty** | Is size hiding research work needed upfront? |
+| **Mandatory constraints** | Do security, safety, legal, or accessibility requirements change the order? |
+| **Side effects** | Could the solution annoy, mislead decisions, or erode trust? |
 
-Không nên mặc định một tính năng có “giá trị trên story point” cao nhất luôn phải làm trước. **Điểm và giá trị thường là đánh giá tương đối hoặc giả định**, còn các yêu cầu an toàn không thể bị bỏ qua chỉ vì không mang doanh thu trực tiếp.
+Do not assume a feature with the highest "value per story point" must always go first. **Points and value are often relative estimates or assumptions**, while safety requirements cannot be skipped just because they bring no direct revenue.
 
-### 14.3. Chia nhỏ theo giá trị đầu-cuối
+### 14.3. Slicing by end-to-end value
 
-Một yêu cầu “làm hệ thống học tập cá nhân hóa đầy đủ” có thể được chia thành:
+A request to "build a full personalized learning system" can be split into:
 
-| Lát cắt | Giá trị có thể kiểm chứng | Phần có thể hoãn |
+| Slice | Verifiable value | Deferrable parts |
 | --- | --- | --- |
-| **A — Tiếp tục bài gần nhất** | Quay lại học không phải tìm thủ công | Phân tích chuyên sâu và nhắc học |
-| **B — Xem tiến độ cơ bản** | Biết bài nào đã hoàn thành | Biểu đồ phức tạp |
-| **C — Đồng bộ giữa thiết bị** | Chuyển thiết bị mà không mất vị trí | Hỗ trợ ngoại tuyến phức tạp |
-| **D — Nhắc học tùy chọn** | Giúp người muốn nhắc quay lại có chủ đích | Cá nhân hóa tự động chưa kiểm chứng |
+| **A — Resume most recent lesson** | Return to study without manual search | Deep analytics and reminders |
+| **B — View basic progress** | Know which lessons are completed | Complex charts |
+| **C — Cross-device sync** | Switch devices without losing spot | Complex offline support |
+| **D — Optional study reminders** | Help users who want reminders return intentionally | Unverified automated personalization |
 
-Mỗi lát cắt được chọn phải có hành vi sử dụng được, dữ liệu, kiểm thử và chất lượng phù hợp. **Không hoãn kiểm tra quyền truy cập** của lát cắt A sang D với lý do tối ưu thời gian giao.
+Each selected slice must have usable behavior, data, testing, and appropriate quality. **Do not defer access-control checks** from slice A to D under the excuse of optimizing delivery time.
 
-### 14.4. Khi giá trị chưa rõ, học trước khi xây lớn
+### 14.4. When value is unclear, learn before building big
 
-Nếu không biết người học có cần nhắc học hay không, một cuộc phỏng vấn có cấu trúc hoặc prototype nhỏ có thể hữu ích hơn triển khai cả hệ thống thông báo. Một **spike** kỹ thuật có thể giảm bất định về tích hợp, nhưng **không thay thế nghiên cứu người dùng** khi câu hỏi chính là nhu cầu.
+If it is unknown whether learners need study reminders, a structured interview or small prototype may be more useful than deploying a whole notification system. A technical **spike** can reduce integration uncertainty, yet **does not replace user research** when the main question is need.
 
-## 15. Lean và Scrum, Kanban, XP: những cách phối hợp bổ trợ
+## 15. Lean with Scrum, Kanban, and XP: complementary ways of working
 
-### 15.1. Scrum giúp kiểm tra giá trị theo nhịp
+### 15.1. Scrum helps inspect value at a cadence
 
-Trong Scrum:
+In Scrum:
 
-- **Product Goal** giúp đội tập trung giá trị dài hạn.
-- **Product Backlog** minh bạch những lựa chọn đang được ưu tiên.
-- **Sprint Planning** làm rõ vì sao Sprint có giá trị, những gì có thể hoàn tất và cách thực hiện.
-- **Increment** phải có thể sử dụng và đạt **Definition of Done**.
-- **Sprint Review** là cơ hội kiểm tra Increment và phản hồi cùng stakeholder để điều chỉnh Product Backlog.
-- **Sprint Retrospective** giúp cải thiện chất lượng và hiệu quả của cách làm.
+- **Product Goal** helps the team focus on long-term value.
+- **Product Backlog** makes prioritized options transparent.
+- **Sprint Planning** clarifies why the Sprint is valuable, what can be done, and how work will get done.
+- **Increment** must be usable and meet the **Definition of Done**.
+- **Sprint Review** is an opportunity to inspect the Increment and feedback with stakeholders to adapt the Product Backlog.
+- **Sprint Retrospective** helps improve quality and effectiveness.
 
-**Scrum không đồng nghĩa mọi sản phẩm đều đã xác định đúng giá trị**. Đội vẫn cần quan sát người dùng, đo outcome và đặt lại câu hỏi khi giả thuyết không đúng.
+**Scrum does not mean every product has already identified the right value**. The team still needs to observe users, measure outcomes, and revisit questions when hypotheses fail.
 
-### 15.2. Kanban giúp thấy dòng giá trị bị chặn ở đâu
+### 15.2. Kanban helps reveal where the value stream is blocked
 
-Một bảng Kanban có thể làm lộ những bước chờ:
+A Kanban board can expose waiting steps:
 
 ```text
 Options -> Ready -> In Progress -> Review -> Verify -> Done
                        WIP 2       WIP 2
 ```
 
-Các cột và WIP limit chỉ là **ví dụ**, không phải cấu trúc bắt buộc. Đội có thể theo dõi:
+Columns and WIP limits are only **examples**, not a mandatory structure. The team can track:
 
-- **WIP:** lượng hạng mục đang xử lý.
-- **Work item age:** thời gian một hạng mục hiện chưa hoàn tất đã nằm trong luồng.
-- **Cycle time:** thời gian một hạng mục từ mốc bắt đầu tới hoàn tất đã định.
-- **Throughput:** số hạng mục hoàn tất theo kỳ.
+- **WIP:** amount of items in progress.
+- **Work item age:** how long an unfinished item has been in the flow.
+- **Cycle time:** time an item takes from a defined start to finish.
+- **Throughput:** number of completed items per period.
 
-Các chỉ số này giúp **cải thiện tốc độ dòng công việc** chứ không tự đo giá trị người dùng. Nếu đội làm nhiều tính năng sai nhu cầu nhanh hơn, Lean vẫn xem đó là vấn đề nghiêm trọng.
+These metrics help **improve workflow speed**, not directly measure user value. If a team builds more features for the wrong need faster, Lean still considers that a serious problem.
 
-### 15.3. XP hỗ trợ giá trị bằng chất lượng kỹ thuật
+### 15.3. XP supports value through technical quality
 
-Các thực hành **Extreme Programming (XP)** như TDD/test-first, pair programming, continuous integration, refactoring, simple design và phát hành nhỏ giúp đội:
+**Extreme Programming (XP)** practices such as TDD/test-first, pair programming, continuous integration, refactoring, simple design, and small releases help teams:
 
-- Kiểm chứng hành vi sớm, giảm hồi quy.
-- Thay đổi giải pháp an toàn khi học thêm từ người dùng.
-- Giảm chi phí tích hợp và thời gian chờ phản hồi kỹ thuật.
-- Chia sẻ kiến thức, tránh một người thành điểm nghẽn.
-- Duy trì Increment có thể sử dụng để thử nghiệm giá trị.
+- Verify behavior early and reduce regressions.
+- Change solutions safely as more is learned from users.
+- Reduce integration cost and technical feedback wait time.
+- Share knowledge, avoiding a single person becoming a bottleneck.
+- Maintain a usable Increment to test value.
 
-**Chất lượng kỹ thuật là điều kiện bảo vệ giá trị**. Một nút Tiếp tục giúp người học nhanh hơn nhưng làm lộ nội dung khóa học không được phép truy cập không phải kết quả Lean tốt.
+**Technical quality is a condition that protects value**. A Continue button that gets learners there faster while exposing unauthorized course content is not a good Lean outcome.
 
-### 15.4. Liên hệ ba vòng phản hồi
+### 15.4. Connecting three feedback loops
 
 ```mermaid
 flowchart TD
-    A["Vòng sản phẩm: vấn đề người dùng"] --> B["Giả thuyết giá trị"]
-    B --> C["Lát cắt nhỏ, có thể sử dụng"]
-    C --> D["Outcome và phản hồi người dùng"]
+    A["Product loop: user problem"] --> B["Value hypothesis"]
+    B --> C["Small, usable slice"]
+    C --> D["User outcomes and feedback"]
     D --> A
-    E["Vòng thực hiện: backlog và mục tiêu"] --> F["Tạo Increment chất lượng"]
-    F --> G["Dòng công việc, lỗi và thời gian chờ"]
+    E["Execution loop: backlog and goals"] --> F["Create quality Increment"]
+    F --> G["Workflow, defects, and waiting time"]
     G --> E
     C --- F
     D --- G
 ```
 
-**Vòng học về sản phẩm** hỏi “chúng ta xây đúng điều có giá trị chưa?”. **Vòng học về cách làm** hỏi “chúng ta tạo và giao giá trị hiệu quả, bền vững chưa?”. Hai vòng cần nhau.
+**The product learning loop** asks "are we building the right valuable thing?". **The ways-of-working loop** asks "are we creating and delivering value effectively and sustainably?". Both loops need each other.
 
-## 16. Khi nào nên nói “không” với một tính năng?
+## 16. When should you say "no" to a feature?
 
-Đánh giá giá trị không chỉ giúp chọn việc làm, mà còn giúp **tránh xây việc chưa cần**.
+Evaluating value not only helps pick what to build, but also helps **avoid building what is not yet needed**.
 
-Nên cân nhắc hoãn, giảm phạm vi hoặc bỏ một ý tưởng khi:
+Consider deferring, reducing scope, or dropping an idea when:
 
-- Không xác định được nhóm người dùng và công việc cụ thể.
-- Bằng chứng hiện có không hỗ trợ vấn đề được nêu.
-- Giải pháp dự kiến phức tạp nhưng có lựa chọn đơn giản hơn tạo cùng kết quả.
-- Chi phí duy trì vượt lợi ích kỳ vọng, hoặc tạo tác dụng phụ nghiêm trọng.
-- Hạng mục đã mất liên hệ với Product Goal và ưu tiên mới.
-- Có một rủi ro bảo mật/tuân thủ chưa xử lý khiến việc phát hành không hợp lý.
-- Một thử nghiệm nhỏ cho thấy giả thuyết ban đầu không đúng.
+- No specific user group and job to be done can be identified.
+- Existing evidence does not support the stated problem.
+- The proposed solution is complex while a simpler option yields the same result.
+- Maintenance cost exceeds expected benefit, or causes severe side effects.
+- The item has lost connection to the Product Goal and new priorities.
+- An unresolved security/compliance risk makes release unreasonable.
+- A small experiment shows the initial hypothesis is wrong.
 
-**Không làm một tính năng** có thể là quyết định tạo giá trị nếu nhờ đó đội tập trung vào nhu cầu quan trọng hơn. Nhưng cũng không nên dùng “chưa đo được giá trị” để tự ý bỏ những ràng buộc pháp lý, an toàn, vận hành hoặc nhiệm vụ bảo vệ người dùng.
+**Not building a feature** can be a value-creating decision if it lets the team focus on a more important need. Yet one should also not use "value not yet measured" as an excuse to drop legal, safety, operational, or user-protection obligations.
 
-### 16.1. Phản hồi từ người dùng không phải cuộc bỏ phiếu tuyệt đối
+### 16.1. User feedback is not an absolute vote
 
-Nếu 60% người tham gia khảo sát muốn thêm thông báo, điều đó cần được xem trong bối cảnh:
+If 60% of survey respondents want more notifications, that must be viewed in context:
 
-- Họ là người dùng nào? Mẫu có đại diện không?
-- Câu hỏi có dẫn dắt không?
-- Họ có thực sự sử dụng nếu có quyền tắt thông báo?
-- Những người không muốn nhận có bị làm phiền?
-- Có cách nào đáp ứng công việc cơ bản mà không gửi thông báo?
+- Who are those users? Is the sample representative?
+- Was the question leading?
+- Will they actually use it if given an option to turn off notifications?
+- Will those who do not want them be annoyed?
+- Is there a way to fulfill the core job without sending notifications?
 
-Đội cần **lắng nghe người dùng và sử dụng phán đoán nghề nghiệp có trách nhiệm** để cân bằng các nhóm nhu cầu và giới hạn sản phẩm. Không chỉ lấy số phiếu làm lệnh triển khai.
+The team needs to **listen to users and apply responsible professional judgment** to balance segment needs and product limits. Do not treat poll counts alone as a command to build.
 
-## 17. Sai lầm thường gặp khi nhận diện giá trị
+## 17. Common mistakes when identifying value
 
-| Ngộ nhận hoặc anti-pattern | Vì sao chưa đúng | Cách làm tốt hơn |
+| Misconception or anti-pattern | Why it falls short | Better approach |
 | --- | --- | --- |
-| “Giá trị là số tính năng đã giao.” | Output không cho biết outcome. | Quan sát người dùng hoàn thành công việc nào tốt hơn. |
-| “Người có chức vụ cao yêu cầu thì chắc chắn có giá trị.” | Quyền quyết định và bằng chứng về nhu cầu là hai chuyện khác nhau. | Hỏi mục tiêu, người dùng, kết quả và rủi ro của quyết định. |
-| “Phỏng vấn một người là đủ chứng minh mọi khách hàng đều giống nhau.” | Mẫu nhỏ, bối cảnh không đại diện. | Kết hợp nhiều nguồn và phân nhóm phù hợp. |
-| “Hỏi người dùng thích giải pháp nào là nghiên cứu giá trị.” | Mong muốn giả định khác hành vi thật. | Hỏi lần gần nhất họ gặp vấn đề; quan sát tác vụ. |
-| “Tăng thời gian dùng ứng dụng là tốt.” | Có thể phản ánh khó khăn, gây nghiện hoặc bị kẹt. | Đo mức hoàn thành công việc và sự hài lòng thực. |
-| “Nhiều lượt nhấp chứng minh tính năng thành công.” | Người dùng có thể bấm nhiều lần vì không hiểu hoặc lỗi. | Đo kết quả sau khi nhấp và guardrail. |
-| “Chỉ có tính năng người dùng thấy mới tạo giá trị.” | Bảo mật, tính tin cậy và khả năng vận hành bảo vệ giá trị. | Đánh giá cả hoạt động tạo, bảo vệ và duy trì giá trị. |
-| “Lean nghĩa là bỏ hết tài liệu và kiểm thử.” | Loại bỏ rào chắn chất lượng làm tăng lỗi, làm lại và rủi ro. | Giữ kiểm soát cần thiết, đơn giản hóa phần thừa. |
-| “Cứ làm MVP dù chưa an toàn.” | Sản phẩm nhỏ không được phép vi phạm dữ liệu hoặc tiêu chuẩn thiết yếu. | Giảm **phạm vi**, không giảm **chất lượng bắt buộc**. |
-| “Giá trị cho doanh nghiệp luôn bằng giá trị cho người sử dụng.” | Người trả tiền, người dùng và người chịu tác động có thể khác nhau. | Bản đồ các nhóm liên quan và những đánh đổi. |
-| “Tất cả người dùng đều cần cùng một chức năng.” | Bối cảnh, thiết bị và khả năng tiếp cận khác nhau. | Phân nhóm theo hành vi, nhu cầu và hoàn cảnh thực. |
-| “Tỷ lệ chuyển đổi tăng thì chắc không có tác dụng phụ.” | Có thể dùng dark pattern hoặc làm tăng hoàn tiền/khiếu nại. | Có guardrail về sự tin cậy, tính đúng và quyền tự chủ. |
-| “Bảng Kanban xanh nghĩa là giá trị cao.” | Luồng tốt không bảo đảm làm đúng việc. | Kết hợp flow metrics với outcome. |
-| “User story có chữ 'để' nghĩa là đã hiểu giá trị.” | Một câu mẫu vẫn có thể chứa lợi ích bịa hoặc chưa kiểm chứng. | Dùng story để mở đối thoại và thu thập bằng chứng. |
-| “Đã xây nhiều nên phải tiếp tục dù người dùng không cần.” | Chi phí chìm không chứng minh lựa chọn đúng. | Ưu tiên theo bằng chứng hiện tại, có thể dừng việc. |
+| "Value is the number of delivered features." | Output does not tell us outcome. | Observe which jobs users complete better. |
+| "If a senior leader asks for it, it must have value." | Decision authority and evidence of need are two different things. | Ask about goals, users, outcomes, and risks of the decision. |
+| "Interviewing one person proves all customers are the same." | Small sample, unrepresentative context. | Combine multiple sources and segment appropriately. |
+| "Asking users which solution they prefer is value research." | Hypothetical desires differ from real behavior. | Ask about the last time they faced the problem; observe tasks. |
+| "Increasing time spent in the app is good." | May reflect difficulty, addiction, or getting stuck. | Measure task completion and genuine satisfaction. |
+| "Many clicks prove a feature succeeded." | Users may click repeatedly from confusion or bugs. | Measure post-click outcomes and guardrails. |
+| "Only user-visible features create value." | Security, reliability, and operability protect value. | Evaluate activities that create, protect, and sustain value. |
+| "Lean means dropping all documentation and testing." | Removing quality barriers raises bugs, rework, and risk. | Keep necessary controls, simplify redundant parts. |
+| "Just ship an MVP even if unsafe." | A small product must never violate data or essential standards. | Reduce **scope**, not **mandatory quality**. |
+| "Business value always equals end-user value." | Payers, users, and affected parties can differ. | Map stakeholder groups and trade-offs. |
+| "All users need the exact same feature." | Contexts, devices, and accessibility differ. | Segment by behavior, needs, and real circumstances. |
+| "If conversion rises, there are no side effects." | Could use dark patterns or raise refunds/complaints. | Maintain guardrails on trust, accuracy, and autonomy. |
+| "A smooth green Kanban board means high value." | Good flow does not guarantee doing the right work. | Pair flow metrics with outcomes. |
+| "A user story containing 'so that' means value is understood." | A template sentence can still contain invented or unverified benefits. | Use stories to open conversation and gather evidence. |
+| "We already built a lot so we must keep going even if users don't need it." | Sunk cost does not prove a choice is right. | Prioritize on current evidence; stopping is valid. |
 
-## 18. Quy trình thực hành nhận diện giá trị trong một tuần khám phá
+## 18. A practical process for identifying value in a discovery week
 
-Đây là **một ví dụ nhịp khám phá**, không phải quy định Agile/Lean bắt buộc.
+This is **one example discovery cadence**, not a mandatory Agile/Lean rule.
 
-| Ngày/hoạt động | Câu hỏi | Kết quả cần đạt |
+| Day/activity | Question | Desired output |
 | --- | --- | --- |
-| **1 — Xác định vấn đề** | Ai đang gặp trở ngại nào, trong hành trình nào? | Phát biểu vấn đề chưa khóa giải pháp |
-| **2 — Thu thập bằng chứng hiện có** | Có dữ liệu hành vi, hỗ trợ hoặc sự cố nào? | Danh sách điều đã biết và giả định còn mở |
-| **3 — Quan sát/phỏng vấn ngắn** | Người dùng thực sự làm gì, phải xử lý vòng ngoài ra sao? | Ví dụ thực tế và các ngoại lệ đáng chú ý |
-| **4 — Thiết kế phép thử nhỏ** | Cách ít tốn kém nhất để giảm bất định trọng yếu? | Prototype, phép thử tác vụ hoặc PBI lát cắt đầu |
-| **5 — Thảo luận quyết định** | Bằng chứng đủ để xây, thử thêm, hoãn hay bỏ? | Giả thuyết giá trị, tiêu chí đo, ưu tiên backlog |
+| **1 — Frame the problem** | Who faces what obstacle, in which journey? | Problem statement without locking a solution |
+| **2 — Gather existing evidence** | What behavioral, support, or incident data exists? | List of knowns and open assumptions |
+| **3 — Short observation/interviews** | What do users really do, and what workarounds exist? | Real examples and notable edge cases |
+| **4 — Design a small test** | Least costly way to reduce critical uncertainty? | Prototype, task test, or first-slice PBI |
+| **5 — Discuss the decision** | Is evidence enough to build, test further, defer, or drop? | Value hypothesis, metrics, backlog ordering |
 
-Nếu thay đổi thuộc lĩnh vực an toàn, tài chính, dữ liệu nhạy cảm hoặc có rủi ro cao, một tuần có thể **không đủ**; cần nghiên cứu, rà soát và thử nghiệm theo yêu cầu. Không nên lấy tốc độ khám phá làm lý do bỏ kiểm soát bắt buộc.
+If the change touches safety, finance, sensitive data, or high risk, one week may **not be enough**; research, reviews, and testing must match requirements. Discovery speed must never be used to skip mandatory controls.
 
-### 18.1. Checklist trước khi ưu tiên một tính năng
+### 18.1. Checklist before prioritizing a feature
 
-- [ ] Đã biết **người sử dụng hoặc bên thụ hưởng** là ai?
-- [ ] Đã xác định **công việc họ muốn hoàn thành**?
-- [ ] Có mô tả **bối cảnh** và **trở ngại thực**?
-- [ ] Đã phân biệt **yêu cầu giải pháp** với **vấn đề cần giải quyết**?
-- [ ] Có **bằng chứng** và đã ghi rõ điều còn giả định?
-- [ ] Có một **outcome quan sát được** thay vì chỉ danh sách tính năng?
-- [ ] Có **chỉ số bảo vệ** về chất lượng, quyền riêng tư, an toàn và tính đúng?
-- [ ] Đã xét các nhóm người dùng dễ bị bỏ sót và yêu cầu tiếp cận?
-- [ ] Có thể chia thành **lát cắt nhỏ nhưng dùng được**?
-- [ ] Đã nghĩ đến **cách đo sau phát hành** và điều kiện xem lại quyết định?
-- [ ] Có rủi ro/hoạt động bắt buộc dù người dùng không trực tiếp thấy không?
-- [ ] Nếu giả thuyết sai, đội có thể **đổi hướng hoặc dừng đầu tư** không?
+- [ ] Is it clear who the **users or beneficiaries** are?
+- [ ] Is the **job they want to get done** identified?
+- [ ] Are **context** and **real obstacles** described?
+- [ ] Is a **solution request** distinguished from the **problem to solve**?
+- [ ] Is there **evidence**, with remaining assumptions explicitly noted?
+- [ ] Is there an **observable outcome** rather than just a feature list?
+- [ ] Are there **guardrail metrics** for quality, privacy, safety, and correctness?
+- [ ] Have easily overlooked user groups and accessibility needs been considered?
+- [ ] Can it be split into a **small yet usable slice**?
+- [ ] Have **post-release measurement** and conditions to revisit the decision been considered?
+- [ ] Are there mandatory risks/activities even if users do not see them directly?
+- [ ] If the hypothesis is wrong, can the team **pivot or stop investing**?
 
-Một checklist tốt là **lời nhắc trao đổi**, không phải cổng hành chính yêu cầu mọi ô phải được điền với cùng mức chi tiết.
+A good checklist is a **conversation prompt**, not a bureaucratic gate requiring every box to be filled to the same level of detail.
 
-## 19. Bài tập thực hành
+## 19. Practice exercises
 
-### Bài tập 1 — Tìm công việc người dùng
+### Exercise 1 — Finding the user's job
 
-Một bên liên quan yêu cầu: “Tạo 20 biểu đồ phân tích cho quản lý bán hàng”.
+A stakeholder requests: "Build 20 analytics charts for sales managers."
 
-Hãy viết:
+Write:
 
-1. Ba câu hỏi về **quyết định người quản lý cần đưa ra**.
-2. Hai cách tìm bằng chứng về thao tác hiện tại.
-3. Một phát biểu vấn đề không nhắc tới “20 biểu đồ”.
-4. Một lát cắt đầu có thể kiểm chứng giá trị trong công việc thật.
+1. Three questions about **decisions managers need to make**.
+2. Two ways to gather evidence about current workflows.
+3. One problem statement that does not mention "20 charts."
+4. One initial slice that can verify value in real work.
 
-### Bài tập 2 — Phân biệt người dùng và khách hàng
+### Exercise 2 — Distinguishing users and customers
 
-Một doanh nghiệp trả tiền mua nền tảng đào tạo cho nhân viên. Nhân viên bắt buộc hoàn thành khóa, quản lý cần báo cáo và phòng nhân sự cần bằng chứng tuân thủ.
+An enterprise pays for an employee training platform. Employees must complete courses, managers need reports, and HR needs compliance proof.
 
-Hãy lập bảng gồm **người sử dụng trực tiếp, người mua, người quyết định và người chịu tác động**. Với mỗi nhóm, nêu kết quả họ cần và rủi ro nếu tối ưu riêng nhu cầu của nhóm ấy.
+Create a table listing **end users, buyers, decision-makers, and indirectly affected parties**. For each group, state the result they need and the risk if optimizing solely for that group's need.
 
-### Bài tập 3 — Outcome khác output
+### Exercise 3 — Outcome differs from output
 
-Team hoàn tất ba user story: nút Tiếp tục, thông báo nhắc học và trang thống kê tiến độ. Hãy nêu:
+A team completes three user stories: Continue button, study reminder notifications, and a progress statistics page. State:
 
-- Ba chỉ số **output** có thể có.
-- Hai chỉ số **outcome** gắn với công việc học viên.
-- Hai **guardrail** về quyền riêng tư và tính đúng tiến độ.
-- Vì sao hoàn tất cả ba story không đủ chứng minh giá trị?
+- Three possible **output** metrics.
+- Two **outcome** metrics tied to the learner's job.
+- Two **guardrails** on privacy and progress accuracy.
+- Why finishing all three stories does not suffice to prove value?
 
-### Bài tập 4 — Thiết kế phỏng vấn không dẫn dắt
+### Exercise 4 — Designing non-leading interviews
 
-Đội muốn biết người dùng có thật sự cần email nhắc học hằng ngày không. Hãy viết **năm câu hỏi mở về hành vi đã xảy ra**, tránh hỏi “bạn có muốn nhận email không?” như bằng chứng duy nhất.
+The team wants to know if users really need daily study reminder emails. Write **five open questions about past behavior**, avoiding asking "do you want to receive emails?" as the sole evidence.
 
-### Bài tập 5 — Nhận diện lãng phí trong dòng giá trị
+### Exercise 5 — Identifying waste in the value stream
 
-Một PBI trải qua: 2 ngày làm rõ yêu cầu, 4 ngày chờ phê duyệt, 1 ngày lập trình, 3 ngày chờ review và 1 ngày kiểm thử tích hợp. Hãy nêu:
+A PBI goes through: 2 days clarifying requirements, 4 days waiting for approval, 1 day coding, 3 days waiting for review, and 1 day integration testing. State:
 
-1. Những bước nào có thể là **thời gian chờ cần xem lại**?
-2. Bước nào tuy người dùng không nhìn thấy nhưng có thể là **bảo đảm chất lượng bắt buộc**?
-3. Hai thử nghiệm cải thiện luồng mà không bỏ rủi ro?
-4. Vì sao giảm thời gian luồng vẫn cần kết hợp đo outcome?
+1. Which steps might be **waiting time to examine**?
+2. Which step, though invisible to users, may be **mandatory quality assurance**?
+3. Two experiments to improve flow without dropping risk controls?
+4. Why reducing flow time still must be paired with measuring outcomes?
 
-### Bài tập 6 — Đánh giá giả thuyết bằng dữ liệu nhỏ
+### Exercise 6 — Evaluating a hypothesis with small data
 
-Trong hai nhóm thử minh họa, mỗi nhóm có 20 người; nhóm A có 12 người hoàn tất tác vụ, nhóm B có 17 người.
+In two illustrative test groups of 20 people each, group A has 12 people completing the task and group B has 17.
 
-Hãy tính tỷ lệ và chênh lệch điểm phần trăm. Sau đó giải thích **vì sao không thể khẳng định quan hệ nhân quả hoặc hiệu quả cho toàn bộ người dùng**, và cần thu thập thêm thông tin gì.
+Calculate the rates and percentage-point difference. Then explain **why you cannot claim causality or effectiveness for all users**, and what additional information is needed.
 
-### Bài tập 7 — Chia nhỏ chức năng nhưng giữ giá trị
+### Exercise 7 — Slicing functionality while keeping value
 
-Ý tưởng lớn gồm: lưu tiến độ, bảng xếp hạng, nhắc học, đồng bộ nhiều thiết bị và phân tích nâng cao. Hãy đề xuất **ba lát cắt theo hành vi người học**, nêu phần nào có thể hoãn và phần bảo mật/chất lượng không được hoãn.
+A large idea includes: progress saving, leaderboards, study reminders, multi-device sync, and advanced analytics. Propose **three slices based on learner behavior**, noting what can be deferred and which security/quality aspects must not be deferred.
 
-### Bài tập 8 — Chọn điều không làm
+### Exercise 8 — Choosing what not to build
 
-Người dùng được phỏng vấn ít quan tâm bảng xếp hạng, nhưng quản lý muốn đưa tính năng vào kế hoạch vì “đối thủ có rồi”. Hãy đề xuất cách trao đổi dựa trên **mục tiêu sản phẩm, bằng chứng, thử nghiệm nhỏ, chi phí cơ hội và rủi ro** mà không biến cuộc họp thành tranh luận quan điểm cá nhân.
+Interviewed users show little interest in leaderboards, yet management wants it in the plan because "competitors already have it." Propose a way to discuss based on **product goals, evidence, small experiments, opportunity cost, and risk** without turning the meeting into an argument over personal opinions.
 
-## 20. Tóm tắt kiến thức cốt lõi
+## 20. Summary of core knowledge
 
-**Lean bắt đầu từ câu hỏi giá trị dành cho người nhận giá trị.** Trong phát triển phần mềm, đó là hiểu **ai đang cố hoàn thành việc gì, trong bối cảnh nào, gặp trở ngại gì và kết quả nào thật sự quan trọng**. Người sử dụng trực tiếp có thể khác người mua, người trả tiền và những nhóm chịu tác động; sản phẩm cần cân bằng các nhu cầu cùng ràng buộc an toàn, vận hành và tính bền vững.
+**Lean starts by asking about value for the value recipient.** In software development, that means understanding **who is trying to finish what job, in what context, facing what obstacle, and which outcome truly matters**. Direct users may differ from buyers, payers, and affected groups; the product must balance needs alongside safety, operational, and sustainability constraints.
 
-**Output không tự động là outcome.** Số biểu đồ, user story, lượt nhấp hoặc tốc độ đóng ticket không chứng minh người dùng đã được giúp. Đội cần sử dụng phỏng vấn, quan sát, dữ liệu hành vi và phản hồi hỗ trợ để nêu **giả thuyết giá trị có thể kiểm chứng**, giao một lát cắt nhỏ nhưng đầy đủ chất lượng và quan sát kết quả, gồm cả **tác dụng phụ**.
+**Output is not automatically outcome.** Numbers of charts, user stories, clicks, or ticket-closing speed do not prove users were helped. Teams need interviews, observation, behavioral data, and support feedback to state a **testable value hypothesis**, deliver a small yet quality-complete slice, and observe results including **side effects**.
 
-Việc nhận diện giá trị giúp **ưu tiên Product Backlog đúng hơn**, tránh xây quá nhiều điều chưa cần. **Value stream, flow metrics và các thực hành Scrum/Kanban/XP** giúp chuyển giá trị đó tới người dùng hiệu quả, đáng tin và có khả năng thay đổi. Lean không phải chỉ làm nhanh hơn; đó là **học đúng vấn đề, tạo đúng giá trị, giảm lãng phí và cải tiến liên tục**.
+Identifying value helps **prioritize the Product Backlog better**, avoiding overbuilding what is not yet needed. **Value streams, flow metrics, and Scrum/Kanban/XP practices** help move that value to users efficiently, reliably, and adaptively. Lean is not just going faster; it is **learning the right problem, creating the right value, reducing waste, and continuously improving**.
 
-## Tài liệu tham khảo
+## References
 
-1. James P. Womack & Daniel T. Jones, *Lean Thinking: Banish Waste and Create Wealth in Your Corporation* (1996; bản sửa đổi 2003) — xác định giá trị theo khách hàng, dòng giá trị, flow, pull và cải tiến liên tục.
-2. Mary & Tom Poppendieck, *Lean Software Development: An Agile Toolkit* (2003) — vận dụng tư duy Lean vào phát triển phần mềm, loại bỏ lãng phí và tăng học hỏi.
-3. [Lean Enterprise Institute — Lean Lexicon](https://www.lean.org/lexicon-terms/) — thuật ngữ Lean về giá trị, value stream và dòng chảy.
-4. Clayton M. Christensen, Taddy Hall, Karen Dillon & David S. Duncan, *Competing Against Luck: The Story of Innovation and Customer Choice* (2016) — tư duy Jobs to Be Done và hoàn cảnh sử dụng.
-5. Jeff Patton & Peter Economy, *User Story Mapping: Discover the Whole Story, Build the Right Product* (2014) — bản đồ công việc người dùng và chia lát cắt sản phẩm theo giá trị.
-6. Alexander Osterwalder, Yves Pigneur, Greg Bernarda & Alan Smith, *Value Proposition Design* (2014) — suy nghĩ về công việc, trở ngại, lợi ích và giả thuyết giá trị.
-7. [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — cộng tác khách hàng, giao giá trị thường xuyên và thích ứng qua phản hồi.
-8. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), bản tháng 11/2020 — Product Goal, Product Backlog, Sprint Review, Increment và Definition of Done.
-9. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — quản lý dòng công việc, WIP, chính sách, phản hồi và cải tiến.
-10. [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — các thực hành kỹ thuật hỗ trợ giao phần mềm nhỏ, kiểm chứng và cải tiến an toàn.
+1. James P. Womack & Daniel T. Jones, *Lean Thinking: Banish Waste and Create Wealth in Your Corporation* (1996; revised 2003) — specifying value from the customer, value streams, flow, pull, and continuous improvement.
+2. Mary & Tom Poppendieck, *Lean Software Development: An Agile Toolkit* (2003) — applying Lean thinking to software development, eliminating waste, and amplifying learning.
+3. [Lean Enterprise Institute — Lean Lexicon](https://www.lean.org/lexicon-terms/) — Lean terminology on value, value streams, and flow.
+4. Clayton M. Christensen, Taddy Hall, Karen Dillon & David S. Duncan, *Competing Against Luck: The Story of Innovation and Customer Choice* (2016) — Jobs to Be Done thinking and circumstances of use.
+5. Jeff Patton & Peter Economy, *User Story Mapping: Discover the Whole Story, Build the Right Product* (2014) — mapping user tasks and slicing products by value.
+6. Alexander Osterwalder, Yves Pigneur, Greg Bernarda & Alan Smith, *Value Proposition Design* (2014) — thinking about jobs, pains, gains, and value hypotheses.
+7. [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — customer collaboration, frequent value delivery, and adapting via feedback.
+8. [The Scrum Guide](https://scrumguides.org/scrum-guide.html), November 2020 edition — Product Goal, Product Backlog, Sprint Review, Increment, and Definition of Done.
+9. [Kanban University — The Official Guide to the Kanban Method](https://kanban.university/kanban-guide/) — managing workflow, WIP, policies, feedback, and improvement.
+10. [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — technical practices supporting small, verified software delivery and safe improvement.

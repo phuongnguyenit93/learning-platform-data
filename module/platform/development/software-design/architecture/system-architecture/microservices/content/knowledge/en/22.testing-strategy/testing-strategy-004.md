@@ -1,16 +1,16 @@
-# Kiểm thử schema và khả năng tương thích thông điệp
+# Schema and Message Compatibility Testing
 
-**Chủ đề:** Chiến lược kiểm thử trong kiến trúc hệ thống và microservices.
+**Topic:** Testing strategy in system architecture and microservices.
 
-Trong kiến trúc microservices, các dịch vụ có thể giao tiếp qua Kafka, RabbitMQ, hệ thống hàng đợi đám mây hoặc các luồng sự kiện khác. Một producer xuất bản thông điệp, còn một hay nhiều consumer đọc và xử lý. Hai phía thường được triển khai độc lập: producer có thể lên phiên bản mới trong khi consumer vẫn chạy bản cũ, hoặc consumer mới phải đọc những thông điệp đã lưu từ nhiều tháng trước.
+In a microservices architecture, services may communicate over Kafka, RabbitMQ, cloud queue services, or other event streams. One producer publishes messages, while one or more consumers read and process them. Both sides are typically deployed independently: a producer may upgrade to a new version while a consumer remains on an older version, or a new consumer must read messages stored months earlier.
 
-Ví dụ, Order Service đang phát sự kiện OrderCreated có hai trường orderId và totalAmount. Phiên bản mới thêm currency, đổi tên totalAmount thành amount, rồi thay biểu diễn số tiền từ số thập phân sang số nguyên tính bằng đơn vị nhỏ nhất. Mỗi thay đổi có vẻ nhỏ ở phía producer, nhưng consumer có thể đọc sai, bỏ sự kiện, tính tiền sai hoặc ngừng xử lý cả partition. **Kiểm thử schema và khả năng tương thích thông điệp** giúp phát hiện loại rủi ro này trước khi phát hành và trong suốt vòng đời triển khai.
+For example, Order Service emits an OrderCreated event with two fields: orderId and totalAmount. A new version adds currency, renames totalAmount to amount, and changes the monetary representation from decimal to integer in the smallest currency unit. Each change may seem minor on the producer side, yet consumers might misread values, drop events, miscalculate totals, or stall processing across an entire partition. **Schema and message compatibility testing** catches this class of risk prior to release and throughout the deployment lifecycle.
 
-Bài học đi từ khái niệm đến ví dụ, thiết kế bộ test có chủ đích, tự động hóa trong CI/CD, phương pháp nâng phiên bản an toàn và kiểm chứng sự cố. Các ví dụ minh họa dùng JSON, Avro, Protocol Buffers và Java; nguyên tắc cốt lõi áp dụng cho cả hệ thống truyền sự kiện và hệ thống truyền lệnh bất đồng bộ.
+This lesson moves from concepts to examples, purposeful test suite design, CI/CD automation, safe version upgrades, and failure verification. Examples illustrate JSON, Avro, Protocol Buffers, and Java; core principles apply to both event-driven and asynchronous command-messaging systems.
 
-## 1. Mô hình tư duy: thông điệp là hợp đồng giữa các phiên bản phần mềm
+## 1. Mental Model: Messages Are Contracts Between Software Versions
 
-Một sự kiện không chỉ là một chuỗi byte trên broker. Nó mang hợp đồng giữa bên tạo và bên sử dụng:
+An event is not merely a sequence of bytes on a broker. It carries a contract between creator and consumer:
 
 ~~~mermaid
 flowchart LR
@@ -18,74 +18,74 @@ flowchart LR
     P2["Producer v2"] --> B
     B --> C1["Consumer v1"]
     B --> C2["Consumer v2"]
-    B --> R["Consumer phát lại dữ liệu cũ"]
+    B --> R["Consumer replaying old data"]
 ~~~
 
-Tại cùng một thời điểm, hệ thống có thể tồn tại **nhiều phiên bản writer và reader**. Broker thường chỉ lưu hoặc chuyển tiếp byte; broker không tự bảo đảm rằng ứng dụng nhận hiểu đúng nội dung nghiệp vụ.
+At any given moment, the system may have **multiple writer and reader versions** live. Brokers typically only store or forward bytes; brokers do not automatically guarantee that receiving applications interpret business content accurately.
 
-Hợp đồng thông điệp thường có bốn lớp:
+A message contract typically has four layers:
 
-1. **Hình dạng dữ liệu (schema):** những trường nào xuất hiện, kiểu dữ liệu, bắt buộc/tùy chọn, cấu trúc lồng nhau, enum, số hiệu trường và định dạng tuần tự hóa.
-2. **Ngữ nghĩa (semantics):** mỗi trường có nghĩa gì, đơn vị đo, trạng thái hợp lệ, quy tắc diễn giải và thời điểm sự kiện được phát.
-3. **Giao thức phân phối:** topic/queue, key, routing, consumer group, thứ tự, số lần giao, deadline, retry, DLQ và retention.
-4. **Hợp đồng tiến hóa:** phiên bản nào đọc được thông điệp của phiên bản nào, khi nào được bỏ trường cũ, ứng dụng cần triển khai theo thứ tự nào.
+1. **Data shape (schema):** which fields appear, data types, required/optional, nested structures, enums, field numbers, and serialization format.
+2. **Semantics:** what each field means, units of measure, valid states, interpretation rules, and when the event is emitted.
+3. **Delivery protocol:** topic/queue, keys, routing, consumer groups, ordering, delivery counts, deadlines, retries, DLQ, and retention.
+4. **Evolution contract:** which version can read messages from which version, when old fields may be retired, and in what order applications must deploy.
 
-Kiểm thử schema chỉ bao phủ tốt lớp thứ nhất. **Tương thích thực tế** còn cần kiểm tra ba lớp còn lại. Schema registry trả kết quả hợp lệ chưa chứng minh business behavior không đổi.
+Schema testing covers only the first layer well. **Practical compatibility** requires testing the remaining three layers too. A schema registry returning valid does not prove business behavior is unchanged.
 
-## 2. Phân biệt schema validation, compatibility và contract testing
+## 2. Distinguishing Schema Validation, Compatibility, and Contract Testing
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| **Schema validation** | Payload này có khớp định dạng đang khai báo không? | amountMinor phải là số nguyên, orderId phải có |
-| **Schema compatibility** | Reader mới/cũ có thể giải mã writer mới/cũ không? | Consumer mới đọc được bản ghi cũ thiếu trường tùy chọn |
-| **Contract testing** | Producer có xuất bản đúng điều consumer cần, với ý nghĩa đã thống nhất không? | Sự kiện PaymentCompleted chỉ phát sau khi thanh toán đã xác nhận |
-| **Integration testing** | Khi đi qua thư viện, serializer, broker và handler thật, luồng có hoạt động không? | Producer phát Avro; consumer deserialize và commit offset |
-| **End-to-end testing** | Một kịch bản nghiệp vụ xuyên các dịch vụ vẫn đúng không? | Tạo đơn → thanh toán → cập nhật trạng thái đơn |
+| **Schema validation** | Does this payload match the declared format? | amountMinor must be integer, orderId must exist |
+| **Schema compatibility** | Can new/old readers decode new/old writers? | New consumer reads old record missing an optional field |
+| **Contract testing** | Does the producer publish what consumers need, with the agreed meaning? | PaymentCompleted event only emitted after payment confirmed |
+| **Integration testing** | Going through real libraries, serializers, broker, and handlers, does the flow work? | Producer emits Avro; consumer deserializes and commits offset |
+| **End-to-end testing** | Does a cross-service business scenario remain right? | Create order → pay → update order status |
 
-Các mức kiểm thử bổ trợ nhau. Schema test rẻ, nên chạy thường xuyên. Integration test ít trường hợp hơn nhưng bắt được lỗi cấu hình serializer, subject naming, registry và quyền broker. End-to-end test kiểm tra luồng tổng thể nhưng thường không chỉ rõ vị trí lỗi tương thích.
+These test levels complement one another. Schema checks are cheap and should run frequently. Integration tests have fewer cases but catch bugs in serializer configs, subject naming, registries, and broker permissions. End-to-end tests verify overall flows yet rarely pinpoint the exact compatibility break.
 
-**Đầu ra của bài học:** một ma trận phiên bản có thể chạy tự động, bộ fixture mô tả dữ liệu cũ/mới, kiểm tra ngữ nghĩa nghiệp vụ và phương án triển khai/rollback gắn với loại thay đổi.
+**Outcome of this lesson:** an automatable version matrix, fixtures describing old/new data, business semantic checks, and deployment/rollback plans tied to change types.
 
-## 3. Writer schema và reader schema
+## 3. Writer Schema and Reader Schema
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Writer schema:** cách producer tạo byte trên đường truyền hoặc trong bản ghi đã lưu.
-- **Reader schema:** cách consumer giải mã và diễn giải những byte đó.
+- **Writer schema:** how the producer creates bytes on the wire or in stored records.
+- **Reader schema:** how the consumer decodes and interprets those bytes.
 
-Đối với Avro, quá trình giải mã có thể dùng **schema resolution** giữa writer schema và reader schema. Đối với JSON, parser và validator thường dựa trên schema hoặc DTO do ứng dụng lựa chọn; không có một cơ chế reader/writer resolution phổ quát áp dụng tự động cho mọi thư viện JSON. Đối với Protobuf, việc hiểu trường chủ yếu dựa vào **field number + wire type**, chứ không chỉ dựa vào tên trường trong source code.
+For Avro, decoding can use **schema resolution** between writer schema and reader schema. For JSON, parsers and validators typically rely on schemas or DTOs chosen by the application; there is no universal automatic reader/writer resolution mechanism across all JSON libraries. For Protobuf, field interpretation relies primarily on **field number + wire type**, not merely field names in source code.
 
-Tình huống cần bảo vệ không chỉ là producer v2 gặp consumer v2. Cần xét:
+Scenarios to protect go beyond producer v2 meeting consumer v2. Consider:
 
 ~~~text
                 Reader v1        Reader v2
-Writer v1       cơ sở            nâng consumer trước
-Writer v2       nâng producer    trạng thái mục tiêu
-                 trước
+Writer v1       baseline         upgrade consumer first
+Writer v2       upgrade producer target state
+                 first
 ~~~
 
-Nếu broker còn giữ dữ liệu do writer v1 tạo, reader v2 cần xử lý được dữ liệu cũ ngay cả khi tất cả producer hiện tại đã nâng lên v2. Nếu triển khai rolling, writer v2 có thể gửi dữ liệu cho reader v1 trong thời gian chuyển đổi.
+If the broker retains data produced by writer v1, reader v2 must handle old data even after all current producers upgrade to v2. During rolling deployments, writer v2 may send data to reader v1 throughout the transition window.
 
-## 4. Backward, forward, full và khả năng tương thích bắc cầu
+## 4. Backward, Forward, Full, and Transitive Compatibility
 
-Đây là các thuật ngữ dễ bị dùng ngược. Luôn ghi rõ **ai đọc dữ liệu của ai**.
+These terms are easily reversed. Always state explicitly **who reads whose data**.
 
-| Chế độ | Ý nghĩa trực tiếp giữa phiên bản mới và trước đó | Tình huống triển khai thường thuận lợi |
+| Mode | Direct Meaning Between New and Previous Version | Typically Favorable Deployment Scenario |
 |---|---|---|
-| **Backward compatible** | **Reader mới** đọc được dữ liệu từ **writer cũ** | Nâng consumer trước, rồi producer |
-| **Forward compatible** | **Reader cũ** đọc được dữ liệu từ **writer mới** | Nâng producer trước, nhưng phải xét consumer chưa nâng |
-| **Full compatible** | Cả reader mới ↔ writer cũ và reader cũ ↔ writer mới đều hoạt động | Triển khai lệch phiên bản theo nhiều hướng |
-| **None** | Không kiểm tra điều kiện tương thích tương ứng | Chỉ dùng khi có kiểm soát thay đổi và phạm vi rủi ro rõ |
+| **Backward compatible** | **New reader** reads data from **old writer** | Upgrade consumers first, then producers |
+| **Forward compatible** | **Old reader** reads data from **new writer** | Upgrade producers first, accounting for un-upgraded consumers |
+| **Full compatible** | Both new reader ↔ old writer and old reader ↔ new writer work | Multi-directional version skew during deployments |
+| **None** | No corresponding compatibility checks enforced | Only with controlled change management and clear risk scope |
 
-Ở nhiều schema registry, tên chế độ không có hậu tố **TRANSITIVE** thường so với phiên bản gần nhất theo quy tắc của công cụ; các chế độ **BACKWARD_TRANSITIVE**, **FORWARD_TRANSITIVE** hoặc **FULL_TRANSITIVE** kiểm tra với nhiều phiên bản trước đó. Cơ chế và tên chế độ thực tế phụ thuộc sản phẩm.
+In many schema registries, mode names without a **TRANSITIVE** suffix compare only against the latest prior version per tool rules; **BACKWARD_TRANSITIVE**, **FORWARD_TRANSITIVE**, or **FULL_TRANSITIVE** check against multiple earlier versions. Exact mechanisms and mode names depend on the product.
 
-Ví dụ, chuỗi v1 → v2 → v3 có thể vượt qua những lần kiểm tra với phiên bản gần nhất nhưng v3 lại không giải mã được dữ liệu v1 còn trong retention. Vì vậy, quyết định có cần kiểm tra bắc cầu phải dựa trên **thời gian lưu dữ liệu, replay, consumer lâu không nâng cấp và việc tái xử lý từ đầu**.
+For example, a chain v1 → v2 → v3 might pass consecutive single-version checks yet v3 cannot decode v1 data still within retention. Thus, deciding whether transitive checks are needed depends on **data retention periods, replays, long-lived un-upgraded consumers, and full reprocessing**.
 
-**Không diễn giải “backward” là rollback code luôn an toàn.** Backward chỉ bảo đảm reader **mới** xử lý writer **cũ** theo phép kiểm tra tương ứng. Nếu rollback consumer về reader cũ sau khi producer mới đã phát dữ liệu, điều kiện cần thường là **forward** hoặc một kế hoạch chuyển đổi khác.
+**Do not interpret "backward" as meaning code rollback is always safe.** Backward only ensures the **new** reader handles **old** writers under the corresponding check. Rolling back a consumer to an old reader after a new producer has emitted data generally requires **forward** compatibility or another migration plan.
 
-## 5. Ví dụ sự kiện OrderCreated phiên bản đầu
+## 5. Initial Version Example of the OrderCreated Event
 
-Giả sử nghiệp vụ ban đầu dùng JSON:
+Suppose the initial business flow uses JSON:
 
 ~~~json
 {
@@ -98,42 +98,42 @@ Giả sử nghiệp vụ ban đầu dùng JSON:
 }
 ~~~
 
-Consumer đọc orderId để tìm đơn và amountMinor để tính tổng tiền. amountMinor dùng **đơn vị nhỏ nhất của tiền tệ theo hợp đồng ứng dụng**; ví dụ này biểu diễn giá trị tiền bằng một số nguyên, tránh giả định floating point phù hợp cho mọi phép tính tiền.
+Consumers read orderId to look up the order and amountMinor to sum totals. amountMinor uses **the smallest currency unit per application contract**; this example represents money as an integer, avoiding assuming floating point suits monetary calculations.
 
-Một mô tả hợp đồng phải làm rõ:
+A contract description must clarify:
 
-- Tên sự kiện **OrderCreated** có nghĩa đơn đã được ghi bền vững ở trạng thái nào?
-- eventId duy nhất trong phạm vi nào, dùng để chống xử lý trùng thế nào?
-- orderId có được phép null/rỗng không, có giới hạn độ dài không?
-- amountMinor có được âm không, có trường hợp hoàn tiền không?
-- currency dùng mã tiền tệ nào và có phải luôn là VND không?
-- occurredAt là thời điểm nghiệp vụ xảy ra hay thời điểm gửi qua broker?
-- Khi hai sự kiện về cùng orderId đến sai thứ tự, consumer xử lý thế nào?
+- What durable state of the order does the **OrderCreated** event name signify?
+- Across what scope is eventId unique, and how is it used to deduplicate?
+- Can orderId be null/empty, and are there length limits?
+- Can amountMinor be negative, or are there refund cases?
+- Which currency codes are used, and is it always VND?
+- Is occurredAt when the business event occurred or when it was sent to the broker?
+- If two events for the same orderId arrive out of order, how does the consumer handle them?
 
-Kiểu dữ liệu hợp lệ là điều kiện cần; một thông điệp có amountMinor = -999999 có thể là JSON đúng kiểu nhưng sai hợp đồng nghiệp vụ.
+Valid data types are a necessary condition; a message with amountMinor = -999999 may be type-valid JSON yet violate the business contract.
 
-## 6. Thay đổi schema nào thường an toàn, thay đổi nào có rủi ro?
+## 6. Which Schema Changes Are Usually Safe vs. Risky?
 
-Bảng dưới đây chỉ là **định hướng ban đầu**. Mức an toàn thực tế phụ thuộc format, serializer, chế độ registry, cách consumer đọc trường lạ và ý nghĩa nghiệp vụ.
+The table below is only **initial guidance**. Actual safety depends on format, serializer, registry mode, how consumers handle unknown fields, and business meaning.
 
-| Thay đổi | Rủi ro điển hình | Điều kiện kiểm thử |
+| Change | Typical Risk | Testing Conditions |
 |---|---|---|
-| Thêm trường tùy chọn có default rõ ràng | Reader cũ từ chối trường lạ; reader mới không có giá trị khi replay cũ | Test cả v1 → v2 và v2 → v1 |
-| Thêm trường bắt buộc | Dữ liệu cũ thiếu giá trị; producer cũ không phát được | Cần transition hoặc adapter |
-| Xóa trường | Consumer cũ còn sử dụng | Kiểm tra mọi consumer, retention và replay |
-| Đổi tên trường | Reader cũ thấy trường biến mất | Alias hoặc giai đoạn dual field nếu format hỗ trợ |
-| Đổi kiểu dữ liệu | Deserializer lỗi hoặc mất độ chính xác | Test serializer thực tế và ranh giới giá trị |
-| Đổi đơn vị tiền/tốc độ/thời gian | Có thể đọc được nhưng xử lý sai | Kiểm thử ngữ nghĩa và dữ liệu biên |
-| Thêm enum value | Consumer cũ không nhận ra trạng thái | Test unknown enum, default và nhánh xử lý |
-| Đổi eventType / topic | Consumer không tìm thấy sự kiện | Kiểm tra định tuyến, migration và versioning |
-| Đổi key/partition | Thứ tự theo aggregate hoặc độ phân phối bị ảnh hưởng | Integration test về ordering và consumer behavior |
-| Đổi thời điểm phát event | Schema không đổi nhưng ý nghĩa khác | Contract test theo trạng thái nghiệp vụ |
+| Add optional field with clear default | Old reader rejects unknown field; new reader lacks value on old replay | Test both v1 → v2 and v2 → v1 |
+| Add required field | Old data lacks value; old producer cannot emit it | Needs transition or adapter |
+| Remove field | Old consumer still uses it | Check all consumers, retention, and replays |
+| Rename field | Old reader sees field vanish | Aliases or dual-field phase if format supports |
+| Change data type | Deserializer fails or loses precision | Test real serializers and value boundaries |
+| Change unit of money/speed/time | Parses cleanly yet computes wrongly | Semantic tests and boundary values |
+| Add enum value | Old consumer does not recognize state | Test unknown enums, defaults, and branches |
+| Change eventType / topic | Consumers fail to find events | Test routing, migration, and versioning |
+| Change key/partition | Ordering per aggregate or distribution impacted | Integration tests for ordering and consumer behavior |
+| Change emission timing | Schema unchanged yet meaning differs | Contract tests tied to business state |
 
-**Ví dụ lỗi ngầm:** giữ tên **amount** và kiểu number, nhưng producer thay giá trị từ “đồng” sang “xu”. Schema checker có thể không phát hiện gì. Consumer vẫn parse được nhưng tính phí sai 100 lần. Đó là thay đổi **ngữ nghĩa phá vỡ hợp đồng**, phải được kiểm tra bằng fixture có giá trị cụ thể và một bước đổi tên/phiên bản rõ ràng.
+**Subtle bug example:** keep the name **amount** and type number, but the producer changes values from "VND" to "cents" (or major to minor units). A schema checker catches nothing. Consumers still parse it yet miscalculate charges by 100x. That is a **contract-breaking semantic change**, which must be caught by concrete-value fixtures and an explicit rename/version step.
 
-## 7. Avro: ví dụ thêm trường có default và kiểm tra thực tế
+## 7. Avro: Adding a Field with Default and Practical Testing
 
-Avro mô tả record với schema có kiểu. Phiên bản v1:
+Avro describes records using typed schemas. Version v1:
 
 ~~~json
 {
@@ -147,7 +147,7 @@ Avro mô tả record với schema có kiểu. Phiên bản v1:
 }
 ~~~
 
-Phiên bản v2 bổ sung nguồn bán hàng:
+Version v2 adds sales channel:
 
 ~~~json
 {
@@ -162,25 +162,25 @@ Phiên bản v2 bổ sung nguồn bán hàng:
 }
 ~~~
 
-Ở ví dụ này:
+In this example:
 
-- **Reader v2 + writer v1:** writer cũ không có salesChannel; reader mới có thể dùng default null theo quy tắc schema resolution của Avro. Đây là phép kiểm thử backward quan trọng.
-- **Reader v1 + writer v2:** reader cũ có thể bỏ qua trường mới nếu serializer/deserializer thực hiện resolution chuẩn và các trường còn lại tương thích. Đây là hướng forward cần kiểm thử.
-- Nếu **salesChannel** mới được thêm mà reader v2 không có default phù hợp, việc giải mã dữ liệu v1 có thể thất bại.
-- Với union như **["null","string"]**, default phải tuân thủ quy tắc Avro và khớp nhánh tương ứng; đừng mặc định một null trong JSON đồng nghĩa schema hợp lệ.
-- Thay **amountMinor** từ long sang string không phải điều nên coi là tương thích chỉ vì cả hai có thể biểu diễn con số dưới dạng chữ.
+- **Reader v2 + writer v1:** old writer lacks salesChannel; new reader can apply default null per Avro schema resolution rules. This is a key backward check.
+- **Reader v1 + writer v2:** old reader can skip the new field if serializer/deserializer perform standard resolution and remaining fields match. This is the forward direction to test.
+- If a new **salesChannel** is added without an appropriate default on reader v2, decoding v1 data can fail.
+- For unions like **["null","string"]**, defaults must obey Avro rules and match the corresponding branch; never assume a null in JSON automatically equals a valid schema.
+- Changing **amountMinor** from long to string should not be assumed compatible merely because both can represent digits as text.
 
-**Điểm thường bị hiểu nhầm:** default trong reader schema giúp lấp trường thiếu khi đọc dữ liệu cũ; nó không nhất thiết là “giá trị producer tự gửi” khi producer dùng schema mới. Bằng chứng phải đến từ phép serialize/deserialize bằng thư viện đang chạy, không chỉ nhìn JSON mô tả.
+**Common misconception:** a default in the reader schema fills missing fields when reading old data; it is not necessarily "a value the producer auto-sends" when using the new schema. Evidence must come from serializing/deserializing with the running libraries, not just eyeballing JSON definitions.
 
-### 7.1. Đổi tên trường trong Avro
+### 7.1. Renaming Fields in Avro
 
-Avro hỗ trợ cơ chế alias khi resolution trong những trường hợp phù hợp. Tuy nhiên, khả năng tên cũ được map sang tên mới phụ thuộc vào cách schema reader/writer được cung cấp và thư viện sử dụng. Ngoài ra, đổi tên có thể ảnh hưởng consumer không dùng Avro resolution, hệ thống kiểm toán hoặc pipeline chuyển đổi sang JSON. Vì vậy, đừng xem alias là cách thay thế kiểm thử xuyên phiên bản.
+Avro supports alias mechanisms during resolution in appropriate cases. However, whether old names map to new names depends on how reader/writer schemas are supplied and which library is used. Moreover, renaming can affect consumers not using Avro resolution, audit systems, or JSON conversion pipelines. Do not treat aliases as a substitute for cross-version testing.
 
-Với dữ liệu quan trọng, có thể dùng giai đoạn trung gian giữ cả trường cũ và mới, rồi từng bước chuyển consumer. Khi hai trường cùng tồn tại, phải kiểm thử chúng luôn phản ánh cùng giá trị và xác định trường nào là nguồn chuẩn trong mỗi giai đoạn.
+For critical data, use an intermediate phase carrying both old and new fields, then migrate consumers step by step. While both fields coexist, test that they always carry identical values and define which field is the source of truth in each phase.
 
-## 8. Protobuf: field number quan trọng hơn tên
+## 8. Protobuf: Field Numbers Matter More Than Names
 
-Trong Protocol Buffers, số hiệu trường là một phần cốt lõi của định dạng nhị phân. Ví dụ:
+In Protocol Buffers, field numbers are a core part of the binary format. Example:
 
 ~~~proto
 syntax = "proto3";
@@ -192,7 +192,7 @@ message OrderCreated {
 }
 ~~~
 
-Phiên bản sau thêm trường:
+A later version adds a field:
 
 ~~~proto
 syntax = "proto3";
@@ -205,17 +205,17 @@ message OrderCreated {
 }
 ~~~
 
-Các nguyên tắc cần ghi nhớ:
+Principles to remember:
 
-1. **Không tái sử dụng field number** cho một ý nghĩa khác. Nếu xóa trường, có thể dùng **reserved** để tránh tái sử dụng số hiệu và tên không phù hợp.
-2. **Thêm field number mới** thường cho phép reader cũ bỏ qua trường không biết ở cấp binary wire, nhưng ứng dụng và tuyến chuyển đổi vẫn cần kiểm thử.
-3. **Đổi tên nhưng giữ số hiệu** có thể không làm thay đổi wire format nhị phân, song JSON mapping, reflection, code generated và ngữ nghĩa có thể bị ảnh hưởng.
-4. **Đổi kiểu** không nhất thiết an toàn; hai kiểu có thể cùng wire type nhưng diễn giải khác, ví dụ signedness, encoding hoặc giới hạn giá trị.
-5. **Default và presence trong proto3** cần hiểu rõ: chuỗi rỗng, số 0 và trường không xuất hiện có thể khó phân biệt nếu không dùng cơ chế presence phù hợp.
-6. **oneof, enum và repeated field** cần test cụ thể; không giả định đổi cardinality hoặc thêm giá trị enum luôn an toàn với nhánh nghiệp vụ của consumer.
-7. **Unknown fields** có thể được giữ qua một số luồng giải mã/serialize nhị phân, nhưng có thể mất khi chuyển sang JSON hoặc khi code chủ động dựng lại message. Hãy thử pipeline thực tế.
+1. **Never reuse a field number** for a different meaning. When removing a field, use **reserved** to prevent inappropriate reuse of numbers and names.
+2. **Adding a new field number** typically allows old readers to skip unknown fields on the binary wire, though application logic and conversion paths still need testing.
+3. **Renaming while keeping the field number** may leave binary wire format unchanged, yet JSON mappings, reflection, generated code, and semantics can be affected.
+4. **Changing types** is not necessarily safe; two types can share a wire type yet differ in interpretation, such as signedness, encoding, or value bounds.
+5. **Defaults and presence in proto3** must be understood: empty strings, zero numbers, and absent fields can be hard to distinguish without proper presence tracking.
+6. **oneof, enums, and repeated fields** need specific tests; never assume changing cardinality or adding enum values is always safe for consumer business branches.
+7. **Unknown fields** may be preserved through some binary decode/serialize flows, yet lost when converting to JSON or when code manually rebuilds messages. Test the actual pipeline.
 
-Ví dụ khi xóa trường number 3:
+Example when removing field number 3:
 
 ~~~proto
 message OrderCreated {
@@ -226,11 +226,11 @@ message OrderCreated {
 }
 ~~~
 
-Với Protobuf, một thay đổi kiểm thử thành công qua binary serializer chưa chắc đúng khi message còn đi qua HTTP JSON transcoding hoặc một data warehouse chỉ đọc tên trường. Phải vẽ rõ tất cả dạng biểu diễn trung gian.
+With Protobuf, a change passing binary serializer tests may still break when messages pass through HTTP JSON transcoding or a data warehouse reading only field names. Map out all intermediate representations explicitly.
 
-## 9. JSON Schema: required, optional và chính sách trường lạ
+## 9. JSON Schema: Required, Optional, and Unknown Field Policies
 
-Với JSON, có thể khai báo schema:
+For JSON, schemas can be declared as:
 
 ~~~json
 {
@@ -249,17 +249,17 @@ Với JSON, có thể khai báo schema:
 }
 ~~~
 
-Trong schema trên, salesChannel không có trong **required**, nên payload cũ có thể bỏ qua trường này. **additionalProperties: true** cho phép trường lạ qua lớp schema validator, nhưng DTO của consumer vẫn có thể từ chối trường lạ nếu cấu hình deserializer nghiêm ngặt.
+In the schema above, salesChannel is omitted from **required**, so older payloads can skip it. **additionalProperties: true** allows unknown fields past the schema validator, yet the consumer's DTO may still reject unknown fields if the deserializer is configured strictly.
 
-Nếu chuyển **additionalProperties** từ true sang false, một consumer có thể bắt đầu từ chối thông điệp có trường ngoài danh sách. Đây là thay đổi cần kiểm tra với dữ liệu thực và các phiên bản producer còn hoạt động.
+Switching **additionalProperties** from true to false can cause a consumer to begin rejecting messages with unlisted fields. This change must be tested against real data and active producer versions.
 
-Lưu ý: quy tắc **default** trong JSON Schema chủ yếu mô tả giá trị mặc định theo đặc tả, không phải cam kết mọi validator sẽ tự thêm trường vào payload. Nếu nghiệp vụ cần lấp mặc định, consumer phải triển khai hành vi đó hoặc dùng công cụ cụ thể có hỗ trợ và kiểm thử nó.
+Note: the **default** keyword in JSON Schema primarily documents a default value per spec, not a guarantee that every validator automatically injects the field into payloads. If business logic needs default filling, the consumer must implement that behavior or use specific tooling that supports and is tested for it.
 
-JSON Schema có nhiều draft, quy tắc về nullable, format, unevaluatedProperties và cách xử lý $ref; schema, validator và công cụ registry phải dùng các phiên bản hỗ trợ tương ứng. Đừng trộn cú pháp giữa các draft rồi coi kết quả một validator là chuẩn cho mọi consumer.
+JSON Schema has multiple drafts with differing rules for nullable, format, unevaluatedProperties, and `$ref` resolution; schemas, validators, and registry tools must use compatible versions. Avoid mixing syntax across drafts and treating one validator's result as valid for every consumer.
 
-## 10. Event envelope: phân biệt metadata của sự kiện và dữ liệu nghiệp vụ
+## 10. Event Envelope: Separating Event Metadata from Business Data
 
-Một envelope nhất quán giúp consumer xác định loại thông điệp, phiên bản và nguồn xử lý:
+A consistent envelope helps consumers determine message type, version, and processing origin:
 
 ~~~json
 {
@@ -279,90 +279,90 @@ Một envelope nhất quán giúp consumer xác định loại thông điệp, p
 }
 ~~~
 
-Cần định nghĩa rõ:
+Clarify clearly:
 
-- **eventVersion** là phiên bản hợp đồng nghiệp vụ hay chỉ phiên bản schema?
-- **schema ID** nếu serializer/registry dùng ID nằm trong wire format thì lưu ở đâu?
-- **eventId** có ổn định qua retry, redelivery và replay không?
-- **aggregateId** có dùng làm partition key để giữ thứ tự theo đơn hàng không?
-- **occurredAt** là thời điểm transaction commit, phát sự kiện hay broker nhận?
-- **producer** do bên phát tự khai báo hay được ràng buộc bằng danh tính đã xác thực?
-- **correlationId/traceId** dùng để nối luồng quan sát, có giới hạn dữ liệu nhạy cảm không?
+- Is **eventVersion** a business contract version or merely a schema version?
+- Where is **schema ID** stored if serializers/registries embed IDs in the wire format?
+- Is **eventId** stable across retries, redeliveries, and replays?
+- Is **aggregateId** used as the partition key to preserve per-order ordering?
+- Is **occurredAt** the transaction commit time, event emission time, or broker receipt time?
+- Is **producer** self-declared by the sender or bound to an authenticated identity?
+- Are **correlationId/traceId** used for observability linking, and restricted from sensitive data?
 
-Không nên tự điền eventVersion=2 rồi bỏ qua việc đăng ký/kiểm tra schema; cũng không nên coi text **producer: order-service** là bằng chứng xác thực. Metadata trợ giúp diễn giải, còn quyền nguồn phát thuộc lớp bảo mật broker và ứng dụng.
+Do not merely set eventVersion=2 and skip registering/validating schemas; nor treat text **producer: order-service** as authentication proof. Metadata aids interpretation, while sender authorization belongs to broker and application security layers.
 
-Nếu dùng schema ID trong header hoặc payload, consumer phải có cách lấy schema phù hợp ngay cả khi registry gặp sự cố; có thể dùng cache có quản lý, nhưng cần chính sách khi cache thiếu hoặc quá cũ.
+If schema IDs are carried in headers or payloads, consumers must be able to fetch matching schemas even when the registry has incidents; managed caching can help, provided there is a policy for cache misses or stale entries.
 
-## 11. Schema registry: kiểm tra ở cổng công bố, không dừng ở cổng công bố
+## 11. Schema Registry: Check at the Publication Gate, Don't Stop There
 
-Schema Registry hoặc một kho contract có phiên bản giúp:
+A Schema Registry or versioned contract repository helps:
 
-- Lưu schema bất biến hoặc có lịch sử thay đổi theo subject/resource.
-- Liên hệ một schema với schema ID, version hoặc nội dung chuẩn hóa.
-- Chạy compatibility check khi đăng ký bản mới.
-- Giới hạn ai được đăng ký, sửa cấu hình kiểm tra hay xóa schema.
-- Cung cấp schema cho serializer/deserializer hoặc công cụ phát lại.
+- Store immutable schemas or change histories per subject/resource.
+- Associate a schema with a schema ID, version, or normalized content.
+- Run compatibility checks when registering new versions.
+- Restrict who may register, alter check settings, or delete schemas.
+- Supply schemas to serializers/deserializers or replay tools.
 
-Một luồng thường gặp:
+A typical flow:
 
 ~~~text
-Developer thay schema
+Developer modifies schema
     |
     v
-Kiểm tra cú pháp + generate code
+Syntax check + code generation
     |
     v
-Compatibility check với lịch sử đăng ký
+Compatibility check against registration history
     |
-    +-- Bị từ chối -> sửa schema / lên kế hoạch migration
-    |
-    v
-Chạy contract test với fixture producer/consumer
+    +-- Rejected -> fix schema / plan migration
     |
     v
-Đăng ký schema theo quy trình có quyền
+Run contract tests with producer/consumer fixtures
     |
     v
-Canary/rollout producer-consumer + quan sát
+Register schema via authorized workflow
+    |
+    v
+Canary/rollout producer-consumer + observe
 ~~~
 
-**Điểm cần xác định rõ:** subject naming strategy. Một subject có thể gắn với topic, bản ghi hoặc tổ hợp topic + record, tùy hệ sinh thái và serializer. Nếu đổi chiến lược đặt tên mà không kiểm soát, ứng dụng có thể đăng ký schema mới dưới subject khác và “vượt” kiểm tra lịch sử cũ.
+**Clarify explicitly:** subject naming strategy. A subject can bind to a topic, a record, or a topic+record pair depending on ecosystem and serializer. Changing naming strategies without control lets applications register new schemas under a different subject and "bypass" historical compatibility checks.
 
-Bộ kiểm tra compatibility ở registry thường xem **cấu trúc schema theo quy tắc của format**; nó không biết producer có đổi đơn vị tiền, bỏ phát một event bắt buộc, đổi thời điểm publish hoặc sửa partition key. Vì vậy phải kết hợp với test ở code.
+Registry compatibility checkers typically inspect **schema structure per format rules**; they do not know whether the producer changed currency units, stopped emitting a required event, altered publish timing, or changed partition keys. Combine them with code-level tests.
 
-Bảo vệ API registry giống một phần của hạ tầng quan trọng: TLS, xác thực, RBAC, audit, hạn quyền xóa hoặc thay compatibility mode. Không để mọi ứng dụng tự đổi policy sang NONE chỉ để build qua.
+Protect registry APIs like critical infrastructure: TLS, authentication, RBAC, auditing, restricted delete or compatibility-mode changes. Never let every application flip its policy to NONE just to pass a build.
 
-## 12. Ma trận tương thích: biến chữ “compatible” thành bộ ca kiểm thử
+## 12. Compatibility Matrix: Turning "Compatible" into Executable Test Cases
 
-Giả sử có writer **W1, W2** và reader **R1, R2**. Tạo ma trận có dữ liệu đầu vào, đường giải mã và kết quả nghiệp vụ.
+Suppose you have writers **W1, W2** and readers **R1, R2**. Build a matrix specifying input data, decoding paths, and business outcomes.
 
-| Writer | Reader | Ca tối thiểu | Kết quả mong đợi |
+| Writer | Reader | Minimum Cases | Expected Outcome |
 |---|---|---|---|
-| W1 | R1 | Dữ liệu nền | Đọc và xử lý đúng |
-| W1 | R2 | Replay dữ liệu cũ | Reader mới dùng default/adapter đúng |
-| W2 | R1 | Consumer chưa nâng | Đọc được hoặc được cô lập theo kế hoạch |
-| W2 | R2 | Cùng phiên bản mới | Đọc và xử lý đúng |
-| W0 rất cũ | R2 | Retention dài/khôi phục backup | Đọc được khi hợp đồng yêu cầu |
-| W2 với dữ liệu không hợp lệ | R2 | Thiếu trường, sai kiểu, sai miền giá trị | Bị từ chối có lý do, không làm kẹt pipeline |
+| W1 | R1 | Baseline data | Reads and processes correctly |
+| W1 | R2 | Replaying old data | New reader applies default/adapter properly |
+| W2 | R1 | Un-upgraded consumer | Reads cleanly or isolated per plan |
+| W2 | R2 | Both new versions | Reads and processes correctly |
+| Very old W0 | R2 | Long retention / backup restore | Readable when required by contract |
+| W2 with invalid data | R2 | Missing field, wrong type, out-of-range | Rejected with reason, does not stall pipeline |
 
-Khi hệ thống còn reader R0 hoặc writer W0, mở rộng ma trận. Không cần lấy tích Descartes của mọi phiên bản đã từng tồn tại nếu chính sách retention và migration chứng minh một số cặp không bao giờ gặp nhau; nhưng điều kiện bỏ một cặp phải được ghi rõ.
+When R0 readers or W0 writers still exist, expand the matrix. You do not need the Cartesian product of every historical version if retention and migration policies prove certain pairs can never meet; document the conditions for omitting pairs explicitly.
 
-Mỗi ô ma trận cần kiểm tra ít nhất:
+Each matrix cell must verify at least:
 
-1. Producer tạo được byte với schema/serializer thực tế.
-2. Consumer giải mã và validate được hoặc từ chối đúng theo hợp đồng.
-3. Những trường quan trọng giữ đúng giá trị, đơn vị và ý nghĩa.
-4. Không có tác dụng phụ lặp khi test redelivery.
-5. Lỗi không làm hàng đợi hoặc partition dừng vô thời hạn.
-6. Có log/metric đủ nhận biết trường hợp tương thích thất bại.
+1. Producer builds bytes using the real schema/serializer.
+2. Consumer decodes and validates—or rejects properly—per contract.
+3. Critical fields retain exact values, units, and meaning.
+4. No duplicate side effects during redelivery tests.
+5. Errors do not block queues or partitions indefinitely.
+6. Logs/metrics suffice to identify compatibility failures.
 
-Khi thêm trường, test đủ ba giá trị: **vắng mặt**, **null nếu được phép**, **giá trị cụ thể**. Một field nullable chưa chắc đồng nghĩa optional trong mọi thư viện hoặc mọi schema.
+When adding fields, test all three states: **absent**, **null if allowed**, and **concrete value**. Nullable does not automatically mean optional in every library or schema.
 
-## 13. Fixture chuẩn: dữ liệu cũ, mới, biên và sai hợp đồng
+## 13. Standard Fixtures: Old, New, Boundary, and Contract-Violating Data
 
-Các fixture nên là thông điệp thực tế đã serialize bằng writer tương ứng, có thể bổ sung JSON dễ đọc cho người xem. Không chỉ xây fixture bằng object của phiên bản mới rồi giả làm “dữ liệu cũ”, vì serializer mới có thể tự phát những trường mà bản cũ không biết.
+Fixtures should be real messages serialized by the corresponding writers, optionally accompanied by human-readable JSON. Do not build fixtures using new-version objects pretending to be "old data," because newer serializers may emit fields old writers never knew about.
 
-Một bộ fixture tối thiểu:
+A minimal fixture layout:
 
 ~~~text
 fixtures/
@@ -385,15 +385,15 @@ fixtures/
       malformed-payload.json
 ~~~
 
-Fixture nên ghi **writer version, schema ID, thời điểm tạo, ý nghĩa nghiệp vụ**. Với Avro/Protobuf, giữ bản binary đã tạo bằng schema cũ để tránh việc thư viện mới vô tình sửa test data.
+Fixtures should record **writer version, schema ID, creation timestamp, and business meaning**. For Avro/Protobuf, preserve binary outputs generated by older schemas so newer libraries do not accidentally alter test data.
 
-Test dữ liệu biên ngoài schema: số nguyên lớn, null, chuỗi Unicode, object lồng nhau, danh sách rỗng, giá trị enum chưa biết, payload quá lớn, timestamp lệch múi giờ, duplicate eventId và message được giao sai thứ tự. Các ranh giới này thường là nơi dữ liệu tương thích về kiểu nhưng hành vi không tương thích.
+Test boundary cases beyond the schema: large integers, nulls, Unicode strings, nested objects, empty lists, unknown enum values, oversized payloads, timezone-shifted timestamps, duplicate eventIds, and out-of-order delivered messages. These boundaries are where data is type-compatible yet behaviorally incompatible.
 
-Với dữ liệu sản xuất được đưa vào fixture, phải khử nhận dạng và loại bí mật. Fixture cần có tính quyết định, có thể chạy offline và phù hợp lưu cùng mã nguồn/test artifact.
+For production data used in fixtures, de-identify and strip secrets. Fixtures must be deterministic, runnable offline, and suitable for storing alongside source/test artifacts.
 
-## 14. Ví dụ Java: một consumer hiểu cả payload cũ và mới
+## 14. Java Example: A Consumer Understanding Both Old and New Payloads
 
-Một consumer mới cần đọc được event v1 thiếu **salesChannel**, nhưng vẫn từ chối các vi phạm hợp đồng khác. Ví dụ sau dùng Jackson và Java 21; đây là lớp kiểm tra/ánh xạ đơn giản, không phải JSON Schema validator đầy đủ:
+A new consumer needs to read v1 events missing **salesChannel**, while still rejecting other contract violations. The example below uses Jackson and Java 21; this is a simple validator/mapper, not a full JSON Schema validator:
 
 ~~~java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -438,7 +438,7 @@ final class OrderEventReader {
             throw new IllegalArgumentException("Invalid currency");
         }
 
-        // Trường mới không có ở v1: gán giá trị nghiệp vụ đã quy định.
+        // New field absent in v1: assign agreed business default.
         String salesChannel = root.hasNonNull("salesChannel")
                 ? requiredText(root, "salesChannel")
                 : "UNKNOWN";
@@ -462,11 +462,11 @@ final class OrderEventReader {
 }
 ~~~
 
-Lớp đọc này **chấp nhận trường lạ** vì chỉ lấy các trường đã biết, phù hợp chiến lược mở rộng cấu trúc trong ví dụ. Tuy nhiên, một hệ thống khác có thể chọn từ chối trường lạ vì lý do bảo mật hoặc hợp đồng nghiêm ngặt. Quyết định phải nhất quán với chính sách forward compatibility.
+This reader **accepts unknown fields** because it extracts only known fields, fitting the structural expansion strategy in the example. However, another system might reject unknown fields for security or strict contract reasons. The decision must stay consistent with forward compatibility policy.
 
-Khi dùng DTO/record và Jackson tự deserialize, cấu hình xử lý trường lạ, constructor và annotation ảnh hưởng kết quả. Do đó, **test lớp đọc thực tế đang sử dụng trong production**, không chỉ test một helper mô phỏng.
+When using DTOs/records with automatic Jackson deserialization, unknown-field handling, constructor settings, and annotations affect behavior. Therefore, **test the real reader class used in production**, not merely a simulated helper.
 
-### 14.1. Unit test cho dữ liệu v1 và v2
+### 14.1. Unit Tests for v1 and v2 Data
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -549,77 +549,77 @@ final class OrderEventReaderTest {
 }
 ~~~
 
-Đây là các test đi qua đường đọc JSON và quy tắc nghiệp vụ của consumer. Để chứng minh **hai chiều** tương thích, cần chạy reader v1 thật với payload v2; test chỉ sử dụng lớp reader mới không thể chứng minh reader cũ xử lý bản mới.
+These tests exercise the consumer's real JSON reading path and business rules. To prove **bidirectional** compatibility, run real reader v1 against payload v2; testing only the new reader class cannot prove the old reader handles the new format.
 
-Nếu dùng Avro hoặc Protobuf, hãy tạo payload binary bằng phiên bản schema writer tương ứng và giải mã bằng version reader được kiểm tra. Không thay phép thử này bằng việc so sánh text của hai schema.
+With Avro or Protobuf, generate binary payloads using the corresponding writer schema version and decode with the tested reader version. Never substitute text comparisons of two schemas for this check.
 
-## 15. Contract test giữa producer và consumer độc lập
+## 15. Contract Testing Between Independent Producers and Consumers
 
-Một producer có thể thay đổi contract mà vẫn pass unit test của chính nó. Consumer lại sở hữu những kỳ vọng không được ghi trong schema, như:
+A producer can change its contract while still passing its own unit tests. Consumers hold expectations not written in the schema, such as:
 
-- **OrderCreated** phải có sau commit đơn hàng, không phát trước khi transaction thành công.
-- Một event cùng eventId được redeliver thì không làm trừ tiền hoặc giữ hàng hai lần.
-- eventType phải ổn định; amountMinor dùng đơn vị nhỏ nhất và không âm.
-- Trường paymentStatus chỉ nhận các trạng thái có hợp đồng xử lý rõ.
-- Producer không được tự ý ngừng phát sự kiện mà một consumer vẫn phụ thuộc.
+- **OrderCreated** must appear after order commit, never before the transaction succeeds.
+- Redelivering an event with the same eventId must not deduct payment or reserve stock twice.
+- eventType must stay stable; amountMinor uses smallest units and is non-negative.
+- paymentStatus only takes states with explicit handling contracts.
+- The producer must not unilaterally stop emitting an event a consumer still depends on.
 
-**Consumer-driven contract testing** cho phép consumer công bố những tình huống nó cần: định dạng sự kiện, ví dụ payload và các điều kiện diễn giải. Pipeline producer chạy các kiểm thử để xác minh những kỳ vọng đã được công bố trước khi phát hành.
+**Consumer-driven contract testing** lets consumers publish scenarios they need: event format, payload examples, and interpretation conditions. Producer pipelines run verification checks against published expectations before releasing.
 
 ~~~mermaid
 flowchart LR
-    C["Consumer định nghĩa kỳ vọng"] --> K[("Kho contract / fixtures")]
-    K --> PT["CI của producer"]
-    PT --> V{"Producer còn đáp ứng?"}
-    V -->|Có| D["Cho phép tiến hành rollout"]
-    V -->|Không| F["Sửa contract hoặc phối hợp nâng phiên bản"]
+    C["Consumer defines expectations"] --> K[("Contract / fixture store")]
+    K --> PT["Producer CI"]
+    PT --> V{"Does producer still comply?"}
+    V -->|Yes| D["Allow rollout to proceed"]
+    V -->|No| F["Fix contract or coordinate version upgrade"]
 ~~~
 
-Một contract test đáng giá cần có cả **cấu trúc** và **hành vi**. Ví dụ consumer hợp đồng rằng amountMinor là số nguyên không âm và OrderCreated chỉ phát một lần theo eventId logic; nếu producer đổi sang amountDecimal dạng string, sự thay đổi phải làm test thất bại trước khi deploy.
+A valuable contract test covers both **structure** and **behavior**. For example, a consumer contracts that amountMinor is a non-negative integer and OrderCreated fires once per logical eventId; if the producer switches to a string amountDecimal, the change must fail tests before deployment.
 
-Công cụ như Pact hoặc một bộ test fixture tự xây có thể hỗ trợ kiểm thử hợp đồng bất đồng bộ. Tên API của từng công cụ thay đổi theo bản phát hành; mục tiêu không phụ thuộc sản phẩm là **kỳ vọng của consumer được kiểm tra trên output do producer thực sự tạo**.
+Tools like Pact or a custom fixture suite can support async contract testing. Specific APIs vary across releases; the tool-agnostic goal is that **consumer expectations are verified against outputs genuinely produced by the producer**.
 
-## 16. Integration test: thử cả serializer, registry, broker và handler
+## 16. Integration Tests: Testing Serializer, Registry, Broker, and Handler Together
 
-Một test chỉ gọi trực tiếp hàm **handle(orderCreated)** không mô phỏng đầy đủ môi trường. Trong hệ thống chạy thực, lỗi có thể nằm ở định dạng wire, schema ID, subject naming, authentication, routing, offset hoặc cơ chế retry.
+A test calling **handle(orderCreated)** directly does not adequately simulate the environment. In live systems, bugs can sit in wire formatting, schema IDs, subject naming, authentication, routing, offsets, or retry mechanics.
 
-Một integration test điển hình:
+A typical integration test:
 
 ~~~text
-1. Khởi tạo broker thử nghiệm và schema registry nếu sản phẩm cần.
-2. Tạo topic/queue, ACL/config cần thiết bằng fixture kiểm thử.
-3. Khởi động producer dùng serializer/version thật.
-4. Phát dữ liệu fixture của writer cũ và writer mới.
-5. Khởi động consumer dùng deserializer và group thật.
-6. Chờ bằng điều kiện có giới hạn, không ngủ cứng theo thời gian.
-7. Xác minh side effect, metric và offset/ack sau xử lý.
-8. Thử payload sai, registry unreachable, duplicate delivery, retry và DLQ.
-9. Dọn tài nguyên test đã tạo và cô lập giữa các lần chạy.
+1. Start test broker and schema registry if needed by the product.
+2. Create required topics/queues and ACLs/configs using test fixtures.
+3. Start producer using real serializer/version.
+4. Emit fixtures of both old writer and new writer.
+5. Start consumer using real deserializer and consumer group.
+6. Wait via bounded condition polling, never fixed sleep intervals.
+7. Verify side effects, metrics, and post-processing offset/ack.
+8. Test bad payloads, unreachable registry, duplicate delivery, retry, and DLQ.
+9. Clean up created test resources and isolate between runs.
 ~~~
 
-Có thể dùng Testcontainers hoặc môi trường thử nghiệm có vòng đời riêng. Với Kafka, kiểm tra cả consumer group, partition và offset; với RabbitMQ, kiểm tra exchange/binding/routing key và ACK/NACK; với dịch vụ hàng đợi quản lý, kiểm tra IAM và các giới hạn cụ thể của sản phẩm.
+You can use Testcontainers or dedicated lifecycle test environments. For Kafka, test consumer groups, partitions, and offsets; for RabbitMQ, test exchanges/bindings/routing keys and ACK/NACK; for managed queue services, test IAM and product-specific limits.
 
-Ví dụ kế hoạch kiểm thử:
+Example test plan:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Producer v2 phát message với schema đã đăng ký | Consumer v2 giải mã và xử lý đúng |
-| Consumer v2 đọc binary từ writer v1 | Tương thích backward hoặc từ chối có lý do theo chính sách |
-| Consumer v1 đọc binary từ writer v2 | Phát hiện đúng mức forward compatibility |
-| Consumer nhận schema ID chưa có trong cache | Tải schema hợp lệ hoặc xử lý lỗi có chính sách |
-| Registry tạm không truy cập được | Không tạo vòng retry vô tận; cache/failure policy rõ |
-| Message sai schema hoặc sai nghiệp vụ | Không tạo side effect, chuyển luồng lỗi đúng |
-| Consumer restart trước ACK/commit | Event có thể redeliver nhưng side effect không nhân đôi |
-| Message v1 được replay sau khi rollout xong | Reader hiện tại vẫn hiểu theo hợp đồng retention |
+| Producer v2 emits message with registered schema | Consumer v2 decodes and handles properly |
+| Consumer v2 reads binary from writer v1 | Backward compatible or rejected with reason per policy |
+| Consumer v1 reads binary from writer v2 | Properly detects level of forward compatibility |
+| Consumer receives uncached schema ID | Fetches valid schema or handles error per policy |
+| Registry temporarily unreachable | No infinite retry loop; clear cache/failure policy |
+| Schema-invalid or business-invalid message | Creates no side effect, routes to error flow properly |
+| Consumer restarts before ACK/commit | Event may redeliver without duplicating side effects |
+| v1 message replayed after rollout | Current reader still understands it per retention contract |
 
-Dùng test data nằm trong môi trường thử riêng; không phát fixture có tác dụng phụ sang queue/topic production.
+Keep test data inside dedicated test environments; never send fixtures with side effects to production queues/topics.
 
-## 17. Định nghĩa chiến lược thay đổi: expand → migrate → contract
+## 17. Defining Change Strategy: Expand → Migrate → Contract
 
-Khi phải thêm trường hoặc đổi định dạng, ưu tiên chuyển đổi nhiều bước thay vì cập nhật đồng loạt producer và consumer.
+When adding fields or changing formats, prefer multi-step transitions over simultaneous big-bang upgrades of producers and consumers.
 
-### 17.1. Ví dụ đổi amount từ số thập phân sang amountMinor
+### 17.1. Example: Changing amount from Decimal to amountMinor
 
-Ban đầu producer gửi:
+Initially the producer sends:
 
 ~~~json
 {
@@ -629,111 +629,111 @@ Ban đầu producer gửi:
 }
 ~~~
 
-Nhóm muốn chuyển sang số nguyên trong đơn vị nhỏ nhất. Nếu thay trực tiếp **amount** bằng **amountMinor** trong một lần deploy, consumer cũ có thể không đọc được hoặc âm thầm tính sai.
+The team wants to move to integers in smallest units. Replacing **amount** directly with **amountMinor** in one deploy can leave old consumers unable to read or silently miscalculating.
 
-**Giai đoạn 1 — Expand consumer:**
+**Phase 1 — Expand consumer:**
 
-- Phát hành consumer hiểu cả amount cũ và amountMinor mới.
-- Kiểm tra rõ cách làm tròn, đơn vị và các loại tiền tệ.
-- Đảm bảo consumer đọc được dữ liệu cũ trong retention và có định nghĩa ưu tiên khi cả hai trường xuất hiện.
+- Release consumers understanding both old amount and new amountMinor.
+- Explicitly test rounding, units, and currencies.
+- Ensure consumers read older retained data and define precedence when both fields appear.
 
-**Giai đoạn 2 — Expand producer:**
+**Phase 2 — Expand producer:**
 
-- Producer tạm phát cả hai trường nếu hợp đồng và định dạng cho phép.
-- Nếu hai trường cùng tồn tại, test ràng buộc **amountMinor phản ánh amount theo quy tắc chuyển đổi đã duyệt**.
-- Theo dõi lượng consumer còn phụ thuộc trường cũ.
+- Producer temporarily emits both fields if the contract and format permit.
+- When both coexist, test the invariant **amountMinor matches amount under the approved conversion rule**.
+- Monitor how many consumers still rely on the old field.
 
-**Giai đoạn 3 — Migrate:**
+**Phase 3 — Migrate:**
 
-- Nâng những consumer còn lại, job batch, dashboard và công cụ replay.
-- Chạy compatibility matrix, consumer contract tests và thử phát lại dữ liệu cũ.
+- Upgrade remaining consumers, batch jobs, dashboards, and replay tools.
+- Run the compatibility matrix, consumer contract tests, and replay tests on historical data.
 
-**Giai đoạn 4 — Contract:**
+**Phase 4 — Contract:**
 
-- Khi không còn consumer cần trường cũ và các điều kiện retention/replay đã được xử lý, loại trường cũ bằng bản schema/phát hành có kiểm soát.
-- Đánh giá lại khả năng rollback về consumer cũ: nếu không thể đọc sự kiện mới, rollback code cũ cần được ngăn hoặc có adapter.
+- Once no consumers need the old field and retention/replay conditions are addressed, drop the old field in a controlled schema/release.
+- Re-evaluate consumer rollback feasibility: if old code cannot read new events, block old-code rollback or provide an adapter.
 
-Tên trường mới giúp ngăn diễn giải nhầm đơn vị. Nếu việc đổi không thể diễn đạt tương thích qua cùng message, cân nhắc loại sự kiện hoặc topic version mới cùng kế hoạch chuyển đổi.
+New field names prevent misinterpreting units. If a change cannot be expressed compatibly within the same message, consider a new event type or topic version with a migration plan.
 
-### 17.2. Thay đổi không tương thích phải xử lý thế nào?
+### 17.2. How to Handle Incompatible Changes?
 
-Khi cần thay đổi cấu trúc lớn hoặc ý nghĩa event:
+When major structural or semantic event changes are needed:
 
-- Tạo event type mới như OrderCreatedV2 hoặc định danh schema/contract version mới theo quy ước.
-- Tạm chạy producer hai dạng nếu dữ liệu và chi phí cho phép, hoặc có bridge chuyển đổi.
-- Chạy consumer phiên bản mới song song; xác định ranh giới cắt chuyển và cách chống xử lý trùng.
-- Xác định lúc nào có thể ngừng version cũ dựa trên consumer thực tế, retention và backlog.
-- Thử đường rollback trước khi bật gửi version mới.
-- Có thể cần migration dữ liệu hoặc công cụ upcaster để replay lịch sử.
+- Create a new event type like OrderCreatedV2 or a new schema/contract version identifier per convention.
+- Temporarily run dual-emitting producers if data and cost allow, or provide a translation bridge.
+- Run new-version consumers in parallel; define cutover boundaries and deduplication strategies.
+- Determine when the old version can retire based on live consumers, retention, and backlogs.
+- Test the rollback path before enabling emission of the new version.
+- Data migrations or upcaster tools may be required for historical replays.
 
-**Đừng tự động version topic cho mọi thay đổi nhỏ.** Topic mới mang chi phí vận hành, quyền, consumer group, monitoring và migration. Chọn cách version dựa trên mức tương thích và yêu cầu phân tách ngữ nghĩa.
+**Do not automatically version topics for every tiny change.** New topics carry operational, permission, consumer group, monitoring, and migration costs. Choose versioning based on compatibility impact and semantic isolation needs.
 
-## 18. Replay: dữ liệu cũ là một phần của hợp đồng còn sống
+## 18. Replay: Old Data Is Part of the Living Contract
 
-Kafka hoặc event store có thể giữ dữ liệu lâu; RabbitMQ, DLQ hay lưu trữ ngoài có thể chứa thông điệp chờ xử lý từ nhiều phiên bản. Một consumer mới khởi động lại từ offset đầu phải gặp **writer schema cũ**, không chỉ schema hiện tại.
+Kafka or event stores can retain data long-term; RabbitMQ, DLQs, or external archives may hold pending messages across versions. A new consumer starting from the earliest offset encounters **old writer schemas**, not just the current schema.
 
-Test replay cần xét:
+Replay testing must evaluate:
 
-1. **Dải phiên bản:** tất cả writer version còn khả năng gặp trong retention, backup hoặc DLQ.
-2. **Định dạng:** binary từ serializer cũ, header/schema ID cũ và trường bị xóa.
-3. **Ngữ nghĩa thời gian:** trạng thái nghiệp vụ cũ có còn được chấp nhận không?
-4. **Thứ tự:** liệu event cũ được xử lý sau event mới có làm trạng thái lùi lại không?
-5. **Idempotency:** replay một event đã xử lý không gây side effect lần hai.
-6. **Thông lượng:** replay lượng dữ liệu lớn không làm nghẽn DB/API downstream.
-7. **Quan sát:** phân biệt replay với traffic mới, biết tỉ lệ lỗi theo schema version.
+1. **Version range:** all writer versions still possible to encounter in retention, backups, or DLQs.
+2. **Formats:** binaries from old serializers, old headers/schema IDs, and removed fields.
+3. **Temporal semantics:** are older business states still acceptable?
+4. **Ordering:** could processing an older event after a newer event regress state?
+5. **Idempotency:** replaying an already processed event creates no second side effect.
+6. **Throughput:** replaying large volumes does not overwhelm downstream DBs/APIs.
+7. **Observability:** distinguish replay traffic from live traffic, track error rates by schema version.
 
-**Ví dụ:** Consumer mới hiểu schema v3 và v2 nhưng không hiểu v1. Nếu topic retention chỉ 7 ngày và không có snapshot, DLQ hay backup cũ, nhóm có thể chấp nhận giới hạn đó sau khi đánh giá. Nếu doanh nghiệp cần phát lại 2 năm dữ liệu, phải giữ khả năng đọc v1, xây upcaster hoặc chuẩn bị migration lịch sử. Điều kiện phải được ghi trong hợp đồng hệ thống.
+**Example:** A new consumer understands schemas v3 and v2 but not v1. If topic retention is only 7 days with no older snapshots, DLQs, or backups, the team may accept that limit after evaluation. If the business requires replaying 2 years of history, v1 readability, an upcaster, or historical migration must be maintained. Conditions must be documented in the system contract.
 
-**Upcaster** là bộ chuyển đổi sự kiện cũ sang mô hình hiện tại ở thời điểm đọc. Nó không nên tùy tiện bịa ra dữ liệu lịch sử chưa từng tồn tại; với trường mới không suy ra được, cần default có ý nghĩa, biểu diễn unknown hoặc quy tắc loại/đánh dấu rõ.
+An **upcaster** is a converter that transforms old events to the current model at read time. It should not arbitrarily invent historical data that never existed; for new fields that cannot be inferred, it needs meaningful defaults, an unknown representation, or explicit exclusion/marking rules.
 
-## 19. Tương thích schema không bảo đảm xử lý sự kiện đúng một lần
+## 19. Schema Compatibility Does Not Guarantee Exactly-Once Event Processing
 
-Broker có thể giao lại cùng message sau consumer restart, timeout hoặc lỗi ACK/commit. Nếu eventId không ổn định qua retry, consumer khó phát hiện bản lặp. Nếu schema mới thêm trường nhưng consumer kiểm tra sai idempotency key, tác dụng phụ có thể nhân đôi.
+The broker may redeliver the same message after a consumer restart, timeout, or ACK/commit failure. If eventId is not stable across retries, the consumer cannot easily detect duplicates. If a new schema adds a field yet the consumer checks the wrong idempotency key, side effects can be duplicated.
 
-Các test cần bổ sung:
+Tests to add:
 
-- Một eventId được xử lý hai lần: chỉ tạo một tác dụng phụ nghiệp vụ theo hợp đồng.
-- Hai event khác eventId nhưng cùng business command: xem có cần khóa idempotency nghiệp vụ hay không.
-- Consumer crash sau khi ghi DB nhưng trước commit offset: redelivery không ghi trùng.
-- Event đến lệch thứ tự: aggregateVersion/sequence bảo vệ trạng thái không bị lùi.
-- Event bị poison: retry hữu hạn rồi DLQ, không làm dừng toàn bộ topic hoặc queue.
-- Consumer schema mới vẫn hiểu trường idempotency cũ; không vô tình đổi ý nghĩa eventId khi nâng phiên bản.
+- One eventId processed twice: creates only one business side effect per contract.
+- Two events with different eventIds but the same business command: check whether a business idempotency key is required.
+- Consumer crashes after writing to the DB but before committing the offset: redelivery does not write duplicates.
+- Out-of-order event arrival: aggregateVersion/sequence protects state from regressing.
+- Poison event: bounded retries then DLQ, without halting the entire topic or queue.
+- New-schema consumer still understands the old idempotency field; do not accidentally change the meaning of eventId when upgrading versions.
 
-“Exactly-once” do một nền tảng cung cấp chỉ có hiệu lực trong phạm vi giao dịch/cơ chế được mô tả. Nó không tự bảo đảm mọi side effect bên ngoài như HTTP gọi cổng thanh toán hoặc một DB độc lập chỉ xảy ra một lần.
+"Exactly-once" provided by a platform applies only within the scope of the described transaction/mechanism. It does not automatically guarantee that every external side effect, such as an HTTP call to a payment gateway or an independent DB, occurs only once.
 
-## 20. Kịch bản lỗi và cách kiểm thử phản ứng
+## 20. Failure Scenarios and How to Test Reactions
 
-### 20.1. Thiếu trường bắt buộc
+### 20.1. Missing Required Field
 
-Payload thiếu orderId. Schema validator hoặc reader phải từ chối trước khi gọi DB hoặc publish sự kiện tiếp. Ghi mã lỗi phân loại như **MISSING_REQUIRED_FIELD** và route vào luồng xử lý lỗi theo chính sách.
+The payload is missing orderId. The schema validator or reader must reject it before calling the DB or publishing downstream events. Record a categorized error code such as **MISSING_REQUIRED_FIELD** and route it into the error-handling flow per policy.
 
-### 20.2. Có giá trị enum chưa biết
+### 20.2. Unknown Enum Value
 
-Producer thêm trạng thái ORDER_ON_HOLD. Consumer cũ parse được chuỗi nhưng switch-case không có nhánh. Test cần xác định **unknown state** được ghi nhận, bỏ qua có kiểm soát hay đưa DLQ; không mặc định “unknown = completed”.
+The producer adds the state ORDER_ON_HOLD. The old consumer parses the string, yet its switch-case has no matching branch. Tests must define whether the **unknown state** is logged, ignored in a controlled manner, or sent to the DLQ; never default to "unknown = completed".
 
-### 20.3. Thay đổi đơn vị hoặc miền giá trị
+### 20.3. Change in Unit or Value Domain
 
-Trường amount chuyển từ đồng sang đơn vị nhỏ nhất nhưng vẫn là integer. Schema test có thể pass. Contract test với đơn hàng 12.500 đơn vị tiền và kết quả mong đợi phải phát hiện sai khác.
+The amount field switches from major currency units to smallest units while remaining an integer. Schema tests may pass. A contract test with an order of 12,500 currency units and the expected result must detect the discrepancy.
 
-### 20.4. Registry không sẵn sàng
+### 20.4. Registry Unavailable
 
-Deserializer gặp schema ID chưa có cache và registry timeout. Consumer nên có chính sách retry có ngân sách, quan sát và xử lý lỗi tránh vòng lặp vô hạn. Nếu chỉ thiếu schema tạm thời, đưa ngay vào DLQ có thể gây lượng lỗi không cần thiết; cần phân loại lỗi schema thực sự không hợp lệ và lỗi hạ tầng tạm thời.
+The deserializer encounters an uncached schema ID and the registry times out. The consumer should have a budgeted retry policy, observability, and error handling that avoids infinite loops. If the schema is only temporarily missing, routing straight to the DLQ can cause unnecessary error volume; distinguish genuinely invalid schema errors from transient infrastructure failures.
 
-### 20.5. Thông điệp độc hại hoặc quá lớn
+### 20.5. Malicious or Oversized Messages
 
-Payload được nén với tỷ lệ bất thường, mảng quá lớn hoặc cấu trúc lồng nhau sâu có thể tiêu thụ CPU/RAM. Đặt giới hạn kích thước và độ sâu ở nơi phù hợp; kiểm thử với dữ liệu gần ngưỡng chấp nhận. Schema hợp lệ không đồng nghĩa payload an toàn về tài nguyên.
+A payload compressed with an abnormal ratio, oversized arrays, or deeply nested structures can consume CPU/RAM. Set size and depth limits at appropriate places; test with data near the acceptance thresholds. A valid schema does not mean the payload is resource-safe.
 
-### 20.6. Producer đổi cách định tuyến
+### 20.6. Producer Changes Routing
 
-Event vẫn đúng schema nhưng publish sang topic khác hoặc đổi partition key. Consumer có thể không thấy dữ liệu hoặc mất thứ tự theo orderId. Integration test phải xác minh tên topic, routing key, partition và consumer group thực tế.
+The event still matches the schema, yet is published to a different topic or with a changed partition key. Consumers may fail to see data or lose per-orderId ordering. Integration tests must verify the actual topic name, routing key, partition, and consumer group.
 
-### 20.7. Dữ liệu hợp lệ nhưng xảy ra sai tác dụng phụ
+### 20.7. Valid Data but Wrong Side Effects Occur
 
-Event PaymentCompleted được phát trước khi commit DB. Payload đúng schema, nhưng consumer cập nhật đơn hàng thành PAID khi giao dịch thật thất bại. Contract test cần kiểm tra **điều kiện phát sự kiện**, dùng outbox hoặc cơ chế tin cậy phù hợp.
+The PaymentCompleted event is emitted before the DB commit. The payload matches the schema, yet the consumer updates the order to PAID when the actual transaction fails. Contract tests must verify **event emission preconditions**, using an outbox or an appropriate reliable mechanism.
 
-## 21. DLQ và quan sát lỗi schema
+## 21. DLQ and Schema Error Observability
 
-DLQ là nơi cách ly thông điệp không thể xử lý sau chính sách retry, không phải thùng chứa để bỏ quên lỗi. Một message khi vào DLQ nên có dữ liệu chẩn đoán **không tiết lộ bí mật**:
+A DLQ is a quarantine for messages that cannot be processed after the retry policy, not a bin to forget errors. A message entering the DLQ should carry diagnostic metadata **without leaking secrets**:
 
 ~~~json
 {
@@ -750,151 +750,151 @@ DLQ là nơi cách ly thông điệp không thể xử lý sau chính sách retr
 }
 ~~~
 
-Ví dụ metadata này cần điều chỉnh theo broker thực tế: RabbitMQ không có offset kiểu Kafka; thông tin route sẽ là queue/exchange/routing key và delivery metadata. Thông điệp gốc chỉ nên lưu kèm khi chính sách dữ liệu và quyền cho phép, với mã hóa và retention phù hợp.
+This metadata example must be adjusted to the actual broker: RabbitMQ does not have Kafka-style offsets; routing information will be queue/exchange/routing key and delivery metadata. The original message should only be stored alongside when data policies and permissions permit, with appropriate encryption and retention.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Nhóm | Chỉ số gợi ý | Ý nghĩa |
+| Category | Suggested Metric | Meaning |
 |---|---|---|
-| Phân loại phiên bản | events_received_total theo eventType/schemaVersion | Đang thấy những phiên bản writer nào? |
-| Lỗi giải mã | deserialization_failures_total | Lỗi serializer, schema ID hay wire format? |
-| Lỗi validate | contract_rejections_total theo reasonCode | Trường nào/luật nghiệp vụ nào sai? |
-| Độ trễ xử lý | consumer_processing_duration | Thay đổi schema có làm xử lý chậm đi? |
-| Tồn đọng | consumer_lag / queue_age | Message lỗi có làm ùn tắc? |
-| Retry và DLQ | retries_total, dlq_messages_total | Lỗi lặp lại và lượng bị cách ly |
-| Tác dụng phụ | duplicate_suppressed_total | Idempotency có hoạt động? |
-| Triển khai | producer_version, consumer_version | Có tổ hợp phiên bản chưa kiểm thử không? |
+| Version classification | events_received_total by eventType/schemaVersion | Which writer versions are being seen? |
+| Decoding errors | deserialization_failures_total | Serializer, schema ID, or wire format error? |
+| Validation errors | contract_rejections_total by reasonCode | Which field or business rule failed? |
+| Processing latency | consumer_processing_duration | Did a schema change slow down processing? |
+| Backlog | consumer_lag / queue_age | Are failing messages causing a backlog? |
+| Retries and DLQ | retries_total, dlq_messages_total | Repeated failures and quarantined volume |
+| Side effects | duplicate_suppressed_total | Is idempotency working? |
+| Deployment | producer_version, consumer_version | Are there any untested version combinations? |
 
-Metric labels không nên chứa eventId, orderId hoặc payload tùy ý vì làm tăng cardinality và có thể lộ dữ liệu. Dùng reasonCode có tập giá trị kiểm soát.
+Metric labels should not contain eventId, orderId, or arbitrary payloads because they increase cardinality and may leak data. Use a reasonCode with a controlled set of values.
 
-Cảnh báo cần phân biệt một lỗi fixture đơn lẻ với tỷ lệ lỗi schema tăng sau deployment. Khi số sự kiện bị lỗi tăng, rollback không được thực hiện mù nếu producer mới đã phát dữ liệu mà consumer cũ không hiểu.
+Alerts must distinguish a single fixture error from a rising schema error rate after deployment. When the count of failing events rises, rollback must not be executed blindly if the new producer has already emitted data that the old consumer cannot understand.
 
-## 22. CI/CD: đặt kiểm tra tại những điểm thay đổi hợp đồng
+## 22. CI/CD: Placing Checks at Contract Change Points
 
-Một pipeline có thể tổ chức theo lớp:
+A pipeline can be organized in layers:
 
 ~~~mermaid
 flowchart TD
-    S["Thay schema, producer hoặc consumer"] --> V["Syntax + schema validation"]
-    V --> G["Compatibility check với registry/lịch sử"]
-    G --> F["Fixture matrix và semantic contract tests"]
+    S["Change schema, producer, or consumer"] --> V["Syntax + schema validation"]
+    V --> G["Compatibility check against registry/history"]
+    G --> F["Fixture matrix and semantic contract tests"]
     F --> I["Integration test broker + serializer + handler"]
-    I --> R{"Đạt điều kiện phát hành?"}
-    R -->|Không| B["Chặn phát hành và nêu cặp version lỗi"]
-    R -->|Có| C["Canary / rolling deploy"]
-    C --> M["Quan sát lỗi schema + DLQ + nghiệp vụ"]
-    M --> O["Mở rộng rollout hoặc phục hồi có kiểm soát"]
+    I --> R{"Meets release criteria?"}
+    R -->|No| B["Block release and report failing version pair"]
+    R -->|Yes| C["Canary / rolling deploy"]
+    C --> M["Observe schema errors + DLQ + business metrics"]
+    M --> O["Expand rollout or perform controlled recovery"]
 ~~~
 
-**Ở pull request của schema:**
-- Parse và lint schema; generate code đúng plugin/version.
-- Kiểm tra compatibility với schema đã phát hành trong registry.
-- Chạy fixture reader/writer matrix cho những phiên bản còn hỗ trợ.
-- Chạy semantic assertions về miền giá trị, đơn vị và business meaning.
+**On a schema pull request:**
+- Parse and lint the schema; generate code with the right plugin/version.
+- Check compatibility against schemas published in the registry.
+- Run the reader/writer fixture matrix for still-supported versions.
+- Run semantic assertions on value domains, units, and business meaning.
 
-**Ở pull request producer:**
-- Xuất bản một sự kiện thực bằng serializer đang dùng, đối chiếu contract consumers.
-- Kiểm tra event được phát đúng thời điểm và không mất event khi giao dịch DB thành công.
-- Kiểm tra message key, topic, header, schema ID và định tuyến.
+**On a producer pull request:**
+- Publish a real event using the active serializer and verify against consumer contracts.
+- Check that the event is emitted at the right timing and no event is lost when the DB transaction succeeds.
+- Check message key, topic, headers, schema ID, and routing.
 
-**Ở pull request consumer:**
-- Đọc fixture cũ/mới, malformed và dữ liệu biên.
-- Kiểm tra handler, side effect, retry, idempotency, DLQ và đo lỗi.
-- Thử version skew tối thiểu giữa bản hiện tại và bản đang phát trong production.
+**On a consumer pull request:**
+- Read old/new, malformed, and boundary fixtures.
+- Verify the handler, side effects, retries, idempotency, DLQ, and error metrics.
+- Test at least the version skew between the current build and the version running in production.
 
-**Trước rollout production:**
-- Xác định thứ tự deploy thích hợp với backward/forward/full.
-- Đọc số lượng producer/consumer thực đang chạy và cửa sổ compatibility.
-- Chọn canary, metric guardrail và điều kiện dừng.
-- Chuẩn bị đường khôi phục nếu đã gửi thông điệp mới.
+**Before production rollout:**
+- Determine the deploy order suited to backward/forward/full compatibility.
+- Check actual running producer/consumer counts and the compatibility window.
+- Choose canary settings, metric guardrails, and stop conditions.
+- Prepare a recovery path in case new messages have already been sent.
 
-Pipeline nên báo lỗi theo ngữ cảnh như **Writer v3 → Reader v1, field salesChannel, enum unsupported**, thay vì chỉ thông báo chung “contract failed”. Không tự đổi compatibility mode sang NONE trong CI để giải quyết lỗi khó.
+Pipelines should report contextual errors like **Writer v3 → Reader v1, field salesChannel, enum unsupported**, rather than a generic "contract failed." Never switch compatibility mode to NONE in CI just to force through a difficult error.
 
-## 23. Rollout và rollback khi đã có thông điệp mới trong broker
+## 23. Rollout and Rollback When New Messages Are Already in the Broker
 
-Một khác biệt lớn với thay đổi HTTP đồng bộ là: **thông điệp đã phát có thể còn nằm trong broker sau khi producer được rollback**. Vì vậy, rollback ứng dụng không luôn đủ.
+A major difference from synchronous HTTP changes is: **emitted messages may remain in the broker after the producer is rolled back**. Thus, rolling back an application is not always sufficient.
 
-Tình huống:
+Scenario:
 
 ~~~text
 T0: Writer v1 + Reader v1
-T1: Reader v2 được triển khai, đọc được cả v1 và v2
-T2: Writer v2 phát dữ liệu mới
-T3: Phát hiện lỗi nghiệp vụ, muốn rollback
-T4: Broker còn thông điệp v2 chưa được xử lý
+T1: Reader v2 deployed, reads both v1 and v2
+T2: Writer v2 emits new data
+T3: Business bug found, want to rollback
+T4: Broker still holds unprocessed v2 messages
 ~~~
 
-Nếu rollback reader về v1 trong khi v1 không hiểu v2, consumer sẽ lỗi ngay sau khi khởi động. Hướng xử lý:
+If rolling back the reader to v1 when v1 does not understand v2, the consumer will fail immediately upon startup. Remediation approach:
 
-1. **Dừng mở rộng rollout**, xác định phiên bản message đã phát và thời gian/offset.
-2. **Giữ một reader tương thích** hoặc adapter/upcaster đủ khả năng đọc dữ liệu đã tồn tại.
-3. **Rollback producer** nếu hành vi phát mới là nguyên nhân, đồng thời không phá đường đọc của message đang tồn tại.
-4. Xử lý backlog, DLQ và các tác dụng phụ đã xảy ra theo chính sách nghiệp vụ.
-5. Chỉ rollback consumer về bản cũ khi đã chứng minh nó xử lý được dữ liệu còn lại hoặc cô lập dữ liệu không tương thích bằng phương án được duyệt.
-6. Xác nhận consumer lag/queue age, tỷ lệ lỗi và business state trở về mức bình thường.
+1. **Halt rollout expansion**, identify emitted message versions and timestamps/offsets.
+2. **Keep a compatible reader** or adapter/upcaster capable of reading already-existing data.
+3. **Roll back the producer** if new emission behavior is the cause, without breaking the read path for in-flight messages.
+4. Process backlogs, DLQs, and already-triggered side effects per business policy.
+5. Roll back the consumer to an old version only after proving it handles remaining data or isolating incompatible data via an approved plan.
+6. Confirm consumer lag/queue age, error rates, and business state return to normal.
 
-Với schema thay đổi phá vỡ hợp đồng, có thể cần **forward-compatible reader**, một topic khác, hoặc kế hoạch nâng cấp lại thay vì cố lùi tất cả service cùng lúc.
+For breaking schema changes, you may need a **forward-compatible reader**, a separate topic, or a roll-forward fix plan rather than trying to roll all services back simultaneously.
 
-Quyết định rollback phải xét **code, schema, dữ liệu trên broker và side effect**, không chỉ ảnh container.
+Rollback decisions must evaluate **code, schemas, in-broker data, and side effects**, not just container images.
 
-## 24. Tình huống tổng hợp: thêm mã kênh bán vào sự kiện đơn hàng
+## 24. Comprehensive Case Study: Adding Sales Channel to Order Events
 
-**Bối cảnh:** Order Service hiện gửi OrderCreated v1. Billing và Inventory đọc; Analytics muốn bổ sung salesChannel để phân tích web/mobile. Các nhóm deploy độc lập, topic giữ sự kiện 30 ngày và một job định kỳ có thể replay từ đầu.
+**Context:** Order Service currently sends OrderCreated v1. Billing and Inventory read it; Analytics wants to add salesChannel to analyze web/mobile. Teams deploy independently, the topic retains events for 30 days, and a periodic job can replay from the beginning.
 
-**Kế hoạch:**
+**Plan:**
 
-1. Định nghĩa schema v2 thêm salesChannel với cách biểu diễn optional/default phù hợp format.
-2. Kiểm tra Reader v2 đọc được Writer v1 trong 30 ngày lịch sử. Tạo fixture nhị phân từ schema v1.
-3. Kiểm tra Reader v1 đọc được Writer v2 nếu producer dự định deploy trước khi tất cả consumer nâng; đặc biệt kiểm tra xử lý unknown fields.
-4. Ghi rõ ngữ nghĩa UNKNOWN hoặc null: đó là dữ liệu lịch sử thiếu thông tin hay lỗi producer mới? Không trộn lẫn hai trường hợp.
-5. Đăng ký schema trong subject đúng, dùng compatibility mode phù hợp khoảng phiên bản cần hỗ trợ.
-6. Nâng và chạy canary Billing/Inventory/Analytics theo thứ tự tương thích đã xác định.
-7. Nâng producer Order Service, phát v2; đo error rate, deserialize failure, consumer lag và thống kê salesChannel.
-8. Thử replay dữ liệu v1 bằng reader hiện tại, xác nhận không phá logic thống kê.
-9. Khi cần rollback producer, tiếp tục giữ reader hiểu v2 vì broker vẫn còn message v2.
-10. Chỉ khi retention, replay và inventory consumer chứng minh đủ điều kiện mới xem xét bỏ hỗ trợ v1.
+1. Define schema v2 adding salesChannel with an optional/default representation suited to the format.
+2. Verify Reader v2 reads Writer v1 across 30 days of history. Generate binary fixtures from schema v1.
+3. Verify Reader v1 reads Writer v2 if the producer plans to deploy before all consumers upgrade; specifically test unknown-field handling.
+4. Document the semantics of UNKNOWN or null: does it mean historical data lacking info or a new producer bug? Do not conflate the two cases.
+5. Register the schema under the right subject, using a compatibility mode covering the required version span.
+6. Upgrade and canary Billing/Inventory/Analytics in the determined compatibility order.
+7. Upgrade the Order Service producer, emitting v2; monitor error rate, deserialize failures, consumer lag, and salesChannel stats.
+8. Test replaying v1 data with current readers, confirming analytics logic is unbroken.
+9. If producer rollback is needed, keep v2-capable readers running because v2 messages remain in the broker.
+10. Only consider dropping v1 support once retention, replays, and consumer inventories prove conditions are met.
 
-**Điểm đặc biệt:** trường thêm có thể được chấp nhận về schema nhưng làm sai báo cáo nếu Analytics xem UNKNOWN là WEB. Contract test cần kiểm tra giá trị lịch sử được phân nhóm UNKNOWN rõ ràng, không tự đoán thành một kênh bán.
+**Subtlety:** the added field may pass schema checks yet skew reports if Analytics treats UNKNOWN as WEB. Contract tests must verify historical values are distinctly grouped as UNKNOWN rather than guessed into a sales channel.
 
-## 25. Các sai lầm thường gặp
+## 25. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách tránh |
+| Mistake | Consequence | How to Avoid |
 |---|---|---|
-| Chỉ kiểm tra JSON/Avro có parse được | Bỏ sót thay đổi ngữ nghĩa | Test giá trị và side effect nghiệp vụ |
-| Hiểu nhầm backward với forward | Chọn sai thứ tự deploy | Viết rõ Reader mới ← Writer cũ và Reader cũ ← Writer mới |
-| Chỉ so với schema gần nhất | Replay dữ liệu rất cũ thất bại | Kiểm tra transitive khi cần |
-| Thêm optional mà không test missing/null | Consumer v1/v2 xử lý khác nhau | Fixture vắng, null, có giá trị |
-| Đổi đơn vị nhưng giữ tên/kiểu | Tính toán sai âm thầm | Đổi tên/phiên bản và assert chuyển đổi |
-| Protobuf tái sử dụng field number | Đọc byte cũ thành ý nghĩa khác | reserved number/name, review schema |
-| Nhầm default JSON Schema là tự điền field | Runtime thiếu trường | Test validator và deserializer thực tế |
-| Để producer tự phát schema mới không qua registry check | Vượt quy trình compatibility | Kiểm tra trước khi đăng ký/phát |
-| Consumer chỉ test object trong memory | Không bắt lỗi wire format và header | Integration test serializer + broker |
-| Rollback cả producer lẫn reader về cũ | Reader cũ không hiểu message mới còn trong broker | Giữ reader tương thích và xử lý backlog |
-| DLQ không có owner và replay policy | Message lỗi tích lũy hoặc bị phát lại nguy hiểm | Phân quyền, retention, audit và replay có giới hạn |
-| Dùng fixtures tạo bằng serializer mới cho v1 | Không đại diện dữ liệu lịch sử | Giữ binary fixture của writer cũ |
-| Chỉ test happy path | Poison message làm kẹt partition/queue | Test malformed, retry, DLQ, idempotency |
-| Bỏ qua đối tác ngoài hệ thống | Consumer thứ ba vỡ contract | Inventory consumer và công bố vòng đời hỗ trợ |
-| Cho schema registry là nguồn duy nhất của sự thật | Không thấy thay đổi thời điểm phát event, partition key | Kết hợp contract/integration/semantic tests |
+| Checking only whether JSON/Avro parses | Misses semantic changes | Test values and business side effects |
+| Confusing backward with forward | Wrong deploy order | Explicitly write New reader ← Old writer and Old reader ← New writer |
+| Comparing only against the immediate previous schema | Very old data replay fails | Check transitive modes when needed |
+| Adding optional fields without testing missing/null | v1/v2 consumers behave differently | Fixtures for absent, null, concrete values |
+| Changing units while keeping name/type | Silent miscalculations | Rename/re-version and assert conversions |
+| Reusing Protobuf field numbers | Old bytes misread with new meaning | reserved numbers/names, schema reviews |
+| Mistaking JSON Schema default for auto-filling fields | Runtime missing fields | Test real validators and deserializers |
+| Letting producers emit new schemas bypassing registry checks | Bypasses compatibility workflow | Check prior to registration/emission |
+| Testing consumers only with in-memory objects | Misses wire format and header bugs | Serializer + broker integration tests |
+| Rolling back both producer and reader to old versions | Old reader fails on new messages left in broker | Keep compatible reader and drain backlog |
+| DLQ with no owner or replay policy | Failed messages pile up or replay dangerously | Ownership, retention, auditing, bounded replays |
+| Generating v1 fixtures with new serializers | Fails to represent historical data | Preserve binary fixtures from old writers |
+| Testing only happy paths | Poison messages stall partitions/queues | Test malformed, retry, DLQ, idempotency |
+| Ignoring external partners | Third-party consumers break contracts | Consumer inventory and published support lifecycles |
+| Treating schema registry as sole source of truth | Misses event timing, partition key changes | Combine contract/integration/semantic tests |
 
-## 26. Bài tập thực hành
+## 26. Practice Exercises
 
-**Bài A — ma trận phiên bản:** Một topic có Writer v1/v2/v3, Consumer v2/v3 và dữ liệu v1 vẫn trong retention. Hãy lập ma trận reader/writer cần chạy trong CI. Chọn backward hay backward transitive, giải thích bằng điều kiện replay thực tế.
+**Exercise A — Version Matrix:** A topic has Writers v1/v2/v3, Consumers v2/v3, and v1 data remains within retention. Build the reader/writer matrix to run in CI. Choose backward or backward transitive, explaining via real replay conditions.
 
-**Bài B — Avro:** Một schema v1 có orderId và amountMinor. Phiên bản v2 thêm salesChannel. Thiết kế schema và các fixture cho trường thiếu, null và có giá trị. Viết điều kiện kỳ vọng cho Reader v2 đọc Writer v1 và Reader v1 đọc Writer v2.
+**Exercise B — Avro:** Schema v1 has orderId and amountMinor. Version v2 adds salesChannel. Design the schema and fixtures for missing, null, and concrete values. Write expectations for Reader v2 reading Writer v1 and Reader v1 reading Writer v2.
 
-**Bài C — Protobuf:** Một message có field number 1=order_id, 2=amount_minor. Nhóm muốn đổi tên amount_minor thành total và thêm trường status. Hãy chỉ ra điều gì giữ tương thích binary, điều gì có thể phá semantic/JSON contract; xây phương án không tái sử dụng field number và bộ test cho enum chưa biết.
+**Exercise C — Protobuf:** A message has field numbers 1=order_id, 2=amount_minor. The team wants to rename amount_minor to total and add a status field. Identify what preserves binary compatibility vs. what can break semantic/JSON contracts; design a plan avoiding field-number reuse plus a test suite for unknown enums.
 
-**Bài D — ngữ nghĩa:** Producer giữ kiểu số nguyên nhưng đổi amount từ đồng sang đơn vị nhỏ nhất. Tại sao schema registry có thể chấp nhận? Hãy viết fixture có số tiền cụ thể để test consumer tính đúng, đồng thời lên kế hoạch chuyển hai giai đoạn.
+**Exercise D — Semantics:** Producer keeps integer type yet changes amount from whole currency units to smallest minor units. Why might the schema registry accept this? Write concrete-amount fixtures verifying consumer calculation accuracy, and plan a two-phase transition.
 
-**Bài E — rollback:** Writer v2 đã phát 100.000 thông điệp; Reader v2 lỗi hiệu năng, Reader v1 không hiểu v2. Bạn sẽ dừng rollout, giữ reader nào, xử lý backlog và rollback producer ra sao? Liệt kê điều kiện để khẳng định hệ thống phục hồi.
+**Exercise E — Rollback:** Writer v2 emitted 100,000 messages; Reader v2 has a performance bug, and Reader v1 does not understand v2. How will you halt rollout, keep which reader, handle the backlog, and roll back the producer? List conditions to declare the system recovered.
 
-**Bài F — integration test:** Dùng broker thử nghiệm, producer Avro v2 và consumer Java. Viết kịch bản kiểm tra schema ID, subject, serialization, routing, consumer group, retry, DLQ và idempotency. Nêu cách cô lập test data khỏi production.
+**Exercise F — Integration Test:** Using a test broker, Avro v2 producer, and Java consumer, write scenarios testing schema IDs, subjects, serialization, routing, consumer groups, retries, DLQs, and idempotency. Explain how to isolate test data from production.
 
-**Bài G — hợp đồng nghiệp vụ:** PaymentCompleted có schema hoàn toàn hợp lệ nhưng được publish trước khi DB xác nhận thanh toán. Hãy thiết kế producer-side test phát hiện, thay đổi cơ chế ghi event cho đáng tin và consumer-side test chống xử lý trùng.
+**Exercise G — Business Contract:** PaymentCompleted has a completely valid schema yet is published before DB payment confirmation. Design a producer-side test catching this, change the event-recording mechanism for reliability, and write a consumer-side duplicate-prevention test.
 
-## 27. Cách ghi lại một hợp đồng để nhóm khác có thể kiểm thử
+## 27. Documenting a Contract So Other Teams Can Test It
 
-Một tài liệu contract mẫu nên có:
+A sample contract document should include:
 
 ~~~yaml
 contract:
@@ -909,16 +909,16 @@ contract:
     orderId:
       type: string
       required: true
-      meaning: "Mã đơn đã được tạo và ghi nhận bền vững"
+      meaning: "ID of order created and durably recorded"
     amountMinor:
       type: long
       required: true
-      meaning: "Giá trị đơn theo đơn vị nhỏ nhất"
+      meaning: "Order amount in smallest currency unit"
       constraints: ">= 0"
     salesChannel:
       type: "nullable string"
       required: false
-      meaning: "Nguồn tạo đơn, UNKNOWN khi dữ liệu lịch sử thiếu"
+      meaning: "Order origin channel, UNKNOWN when historical data lacks it"
   delivery:
     orderingKey: orderId
     duplicateHandling: "consumer idempotent by eventId"
@@ -930,19 +930,19 @@ contract:
     - "duplicate eventId -> no duplicate side effect"
 ~~~
 
-Đây là mẫu mô tả bằng YAML, không phải file cấu hình Schema Registry có thể chạy trực tiếp. Tên subject và compatibilityRequirement phải khớp cách triển khai thực tế; đặc biệt nếu retention/replay yêu cầu các phiên bản xa hơn, danh sách test cũng phải được mở rộng.
+This is an illustrative YAML template, not a directly executable Schema Registry config file. Subject names and compatibilityRequirement must match real implementation; notably, if retention/replay requires older versions, the test list must expand accordingly.
 
-Người sở hữu contract cần biết những consumer nào phụ thuộc nó, ai được quyền duyệt phá vỡ tương thích, lịch trình ngừng hỗ trợ phiên bản và cách thông báo trước cho các nhóm liên quan.
+The contract owner must know which consumers depend on it, who is authorized to approve breaking changes, version deprecation schedules, and how to notify affected teams in advance.
 
-## 28. Ghi nhớ
+## 28. Key Takeaways
 
-- **Schema validation** hỏi payload có hợp lệ theo schema; **compatibility** hỏi phiên bản reader/writer nào đọc được nhau; **contract testing** hỏi ý nghĩa nghiệp vụ và kỳ vọng consumer có còn đúng không.
-- **Backward:** reader mới đọc writer cũ. **Forward:** reader cũ đọc writer mới. **Full:** cả hai. **Transitive:** phải xét thêm các phiên bản lịch sử theo cấu hình và hợp đồng.
-- Các format có luật riêng: **Avro** dựa vào writer/reader resolution; **Protobuf** cần giữ field number và wire semantics; **JSON Schema** cần kiểm tra required/unknown fields và hành vi validator thực tế.
-- Schema đúng kiểu không ngăn lỗi **đơn vị tiền, enum mới, thời điểm phát sự kiện, thứ tự, routing hoặc side effect**.
-- Kiểm thử phải gồm **fixture do writer cũ tạo, ma trận reader/writer, contract của consumer, integration test broker/serializer và replay**.
-- Thay đổi lớn nên theo lộ trình **expand → migrate → contract**, có thứ tự triển khai và thời gian hỗ trợ phiên bản được công bố.
-- **Rollback producer không xóa message mới đã có trong broker**; phải giữ reader tương thích hoặc đường chuyển đổi/khôi phục phù hợp.
-- Retry, DLQ, idempotency, quan sát theo schema version và bảo mật registry giúp sự cố tương thích không lan thành lỗi hệ thống.
+- **Schema validation** asks if a payload obeys a schema; **compatibility** asks which reader/writer versions can read each other; **contract testing** asks if business semantics and consumer expectations still hold.
+- **Backward:** new reader reads old writer. **Forward:** old reader reads new writer. **Full:** both. **Transitive:** must account for historical versions per config and contract.
+- Formats have distinct rules: **Avro** relies on writer/reader resolution; **Protobuf** requires preserving field numbers and wire semantics; **JSON Schema** requires checking required/unknown fields and real validator behavior.
+- Type-valid schemas do not prevent bugs in **currency units, new enums, emission timing, ordering, routing, or side effects**.
+- Testing must include **old-writer fixtures, reader/writer matrices, consumer contracts, broker/serializer integration tests, and replays**.
+- Major changes should follow **expand → migrate → contract**, with an explicit deployment order and published version support windows.
+- **Rolling back a producer does not delete new messages already in the broker**; maintain compatible readers or appropriate conversion/recovery paths.
+- Retries, DLQs, idempotency, observability by schema version, and registry security keep compatibility issues from cascading into system-wide outages.
 
-Một hợp đồng thông điệp đáng tin là hợp đồng được **kiểm thử qua nhiều phiên bản và kiểm chứng bằng hành vi thực tế**. Khi producer, consumer và pipeline triển khai cùng chia sẻ ma trận tương thích và lịch sử dữ liệu, hệ thống microservices có thể phát triển độc lập mà không vô tình làm mất hoặc hiểu sai thông điệp của nhau.
+A trustworthy message contract is one **tested across multiple versions and verified through real behavior**. When producers, consumers, and deployment pipelines share a compatibility matrix and data history, a microservices system can evolve independently without accidentally dropping or misinterpreting each other's messages.

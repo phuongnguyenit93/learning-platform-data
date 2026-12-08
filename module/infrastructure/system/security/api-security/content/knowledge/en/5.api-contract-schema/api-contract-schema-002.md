@@ -1,91 +1,91 @@
-# Validate request theo kiểu, bắt buộc và giới hạn
+# Validate requests by type, requiredness, and limits
 
-Trong chương **API contract và schema** của module `SECURITY_API_SECURITY`, validation request là lớp kiểm tra đầu vào giúp API chỉ tiếp nhận dữ liệu đúng cấu trúc, đúng kiểu, nằm trong giới hạn đã công bố và phù hợp với quy tắc nghiệp vụ. Một request có JSON hợp lệ vẫn có thể chứa giá trị sai, trường không được phép, dữ liệu quá lớn hoặc thông tin mà người gọi không có quyền cung cấp. Vì vậy, contract cần định nghĩa cụ thể kiểu dữ liệu, trường bắt buộc, miền giá trị, độ dài, số lượng phần tử, cấu trúc lồng nhau và cách xử lý trường không biết.
+In the **API contract and schema** chapter of the `SECURITY_API_SECURITY` module, request validation is the input verification layer that ensures an API only accepts data with the right structure, right types, within published bounds, and compliant with business rules. A request with valid JSON can still contain wrong values, disallowed fields, oversized data, or information the caller is not permitted to provide. Therefore, the contract needs to specifically define data types, required fields, value ranges, lengths, item counts, nested structures, and how unknown fields are handled.
 
-Validation là một phần của thiết kế bảo mật API theo từng endpoint, đối tượng dữ liệu và luồng nghiệp vụ. Nó hỗ trợ chống injection, mass assignment và lạm dụng tài nguyên, đồng thời giúp client nhận lỗi nhất quán. Tuy nhiên, validation không thay thế xác thực, phân quyền đối tượng, kiểm tra quyền thuộc tính hay kiểm tra trạng thái nghiệp vụ. Một `orderId` đúng định dạng vẫn có thể thuộc về người khác; một URL đúng cú pháp vẫn có thể trỏ tới mạng nội bộ.
+Validation is part of API security design per endpoint, data object, and business flow. It helps defend against injection, mass assignment, and resource abuse, while giving clients consistent errors. However, validation does not replace authentication, object authorization, property-level permission checks, or business state checks. A properly formatted `orderId` can still belong to someone else; a syntactically valid URL can still point to an internal network.
 
-## 1. Xác định validation nằm ở đâu trong xử lý request
+## 1. Determining where validation sits in request processing
 
-Một request thường đi qua nhiều bước trước khi tạo ra thay đổi dữ liệu:
+A request typically passes through several steps before producing a data change:
 
 ```mermaid
 flowchart TD
-    A[Nhận request] --> B[Giới hạn kích thước và loại nội dung]
-    B --> C[Parse path, query, header và body]
-    C --> D[Kiểm tra schema và kiểu dữ liệu]
-    D --> E[Kiểm tra ràng buộc và quan hệ giữa trường]
-    E --> F[Xác thực danh tính]
-    F --> G[Phân quyền chức năng, đối tượng và thuộc tính]
-    G --> H[Kiểm tra trạng thái và quy tắc nghiệp vụ]
-    H --> I[Thực hiện thao tác trong transaction phù hợp]
-    I --> J[Trả response theo contract]
-    D -->|Không hợp lệ| X[Trả lỗi validation]
-    E -->|Không hợp lệ| X
-    F -->|Không hợp lệ| Y[Trả lỗi xác thực]
-    G -->|Không được phép| Z[Trả lỗi phân quyền]
-    H -->|Xung đột nghiệp vụ| Q[Trả lỗi nghiệp vụ]
+    A[Receive request] --> B[Enforce size and content type limits]
+    B --> C[Parse path, query, headers, and body]
+    C --> D[Validate schema and data types]
+    D --> E[Validate constraints and cross-field relationships]
+    E --> F[Authenticate identity]
+    F --> G[Authorize function, object, and property]
+    G --> H[Validate state and business rules]
+    H --> I[Execute operation in an appropriate transaction]
+    I --> J[Return response per contract]
+    D -->|Invalid| X[Return validation error]
+    E -->|Invalid| X
+    F -->|Invalid| Y[Return authentication error]
+    G -->|Not permitted| Z[Return authorization error]
+    H -->|Business conflict| Q[Return business error]
 ```
 
-Thứ tự chi tiết có thể thay đổi theo framework và chính sách hệ thống. Ví dụ, một số API xác thực token trước khi parse toàn bộ body để tránh tiêu tốn tài nguyên cho request không có danh tính. Điều cần giữ nhất quán là không thực hiện tác động nghiệp vụ trước khi các kiểm tra cần thiết hoàn tất, và không để lỗi validation làm lộ dữ liệu nội bộ.
+The exact order may vary depending on the framework and system policy. For example, some APIs authenticate tokens before parsing the entire body to avoid consuming resources for unauthenticated requests. What must remain consistent is never performing business side effects before required checks complete, and never allowing validation errors to leak internal data.
 
-Có thể chia validation thành các lớp:
+Validation can be divided into layers:
 
-| Lớp | Mục đích | Ví dụ |
+| Layer | Purpose | Example |
 |---|---|---|
-| Giới hạn ở tầng nhận request | Bảo vệ parser và tài nguyên | Giới hạn body, header, số phần multipart và thời gian đọc |
-| Validation cú pháp | Kiểm tra dữ liệu có parse được không | JSON hợp lệ, encoding hợp lệ, content type được hỗ trợ |
-| Validation schema | Kiểm tra cấu trúc, kiểu và constraint | `quantity` là số nguyên dương; `email` không vượt độ dài tối đa |
-| Validation liên trường | Kiểm tra quan hệ giữa nhiều trường | `endDate` không trước `startDate` |
-| Validation nghiệp vụ | Kiểm tra điều kiện của use case | Chỉ hủy đơn khi đơn chưa được giao |
-| Phân quyền | Kiểm tra người gọi có quyền trên dữ liệu hay không | Đơn hàng thuộc đúng tài khoản hoặc tenant |
+| Request-ingestion limits | Protect parsers and resources | Limit body size, headers, multipart count, and read timeout |
+| Syntax validation | Verify data can be parsed | Valid JSON, valid encoding, supported content type |
+| Schema validation | Verify structure, types, and constraints | `quantity` is a positive integer; `email` does not exceed max length |
+| Cross-field validation | Verify relationships across multiple fields | `endDate` is not before `startDate` |
+| Business validation | Verify use-case conditions | Allow order cancellation only if not yet shipped |
+| Authorization | Verify the caller has permission on the data | Order belongs to the right account or tenant |
 
-Không nên gộp tất cả vào một hàm `validate()` không có phân biệt. Việc tách lớp giúp xác định lỗi ở đâu, lựa chọn mã HTTP phù hợp và viết kiểm thử chính xác.
+Do not lump everything into a single undifferentiated `validate()` function. Separating layers clarifies where an error occurred, helps select the appropriate HTTP status code, and makes tests more precise.
 
-## 2. Thiết kế contract cho mọi vị trí nhận dữ liệu
+## 2. Designing contracts for every input location
 
-Request không chỉ có JSON body. Mỗi endpoint có thể nhận dữ liệu từ nhiều vị trí và mỗi vị trí cần quy tắc rõ ràng.
+A request does not consist only of a JSON body. Each endpoint may receive data from multiple locations, and each location needs clear rules.
 
-| Vị trí | Ví dụ | Điều cần định nghĩa |
+| Location | Example | What must be defined |
 |---|---|---|
-| Path parameter | `/orders/{orderId}` | Kiểu, định dạng, độ dài và cách xử lý ID không hợp lệ |
-| Query parameter | `?page=2&pageSize=50` | Kiểu, giá trị mặc định, min/max, số lần xuất hiện và cách xử lý tham số lặp |
-| Header | `Idempotency-Key`, `If-Match` | Định dạng, độ dài, tính bắt buộc và phạm vi áp dụng |
-| Body | JSON tạo đơn hàng | Schema, trường bắt buộc, trường tùy chọn, kiểu và giới hạn |
-| Cookie | Cookie phiên | Tên, định dạng, chữ ký và thuộc tính cookie; không coi dữ liệu cookie là đáng tin chỉ vì trình duyệt gửi |
-| Multipart | File và metadata | Số file, kích thước từng file, tổng kích thước, loại nội dung và tên file |
-| Webhook | Payload từ đối tác | Chữ ký, timestamp, chống replay, schema và giới hạn payload |
+| Path parameter | `/orders/{orderId}` | Type, format, length, and handling of invalid IDs |
+| Query parameter | `?page=2&pageSize=50` | Type, default value, min/max, occurrence count, and repeated parameter handling |
+| Header | `Idempotency-Key`, `If-Match` | Format, length, requiredness, and scope of applicability |
+| Body | Order creation JSON | Schema, required fields, optional fields, types, and limits |
+| Cookie | Session cookie | Name, format, signature, and cookie attributes; do not trust cookie data just because a browser sent it |
+| Multipart | Files and metadata | File count, per-file size, total size, content type, and filename |
+| Webhook | Partner payload | Signature, timestamp, replay protection, schema, and payload limits |
 
-Hãy chỉ rõ endpoint chấp nhận `Content-Type` nào. Nếu endpoint chỉ hỗ trợ `application/json`, request gửi XML hoặc form data cần bị từ chối theo một cách ổn định. Không nên để parser tự đoán định dạng khi contract không cho phép. Với dữ liệu JSON, quy định encoding được chấp nhận và từ chối nội dung sai encoding.
+Specify which `Content-Type` values the endpoint accepts. If an endpoint only supports `application/json`, requests sending XML or form data must be rejected consistently. Do not let parsers guess the format when the contract does not allow it. For JSON data, specify accepted encodings and reject content with invalid encoding.
 
-Các tham số lặp cần có quy tắc rõ. Chẳng hạn `?role=user&role=admin` có thể được parser diễn giải thành giá trị đầu, giá trị cuối hoặc danh sách tùy framework. Sự khác biệt giữa gateway, framework và ứng dụng có thể dẫn đến kiểm tra một giá trị nhưng xử lý một giá trị khác. Nếu tham số không phải danh sách, nên từ chối khi xuất hiện nhiều lần.
+Repeated parameters need clear rules. For example, `?role=user&role=admin` might be interpreted by a parser as the first value, the last value, or a list depending on the framework. Discrepancies between a gateway, framework, and application can lead to checking one value while processing another. If a parameter is not a list, reject requests when it appears multiple times.
 
-## 3. Định nghĩa kiểu dữ liệu chặt chẽ
+## 3. Defining strict data types
 
-Kiểu dữ liệu trong contract cần mô tả cả biểu diễn trên wire và miền giá trị hợp lệ. Không dựa vào việc ngôn ngữ lập trình có thể ép kiểu để tự động chấp nhận dữ liệu.
+Data types in the contract should describe both the wire representation and the valid value domain. Do not rely on programming language type coercion to implicitly accept data.
 
-### 3.1. Chuỗi (string)
+### 3.1. Strings
 
-Với chuỗi, định nghĩa:
+For strings, define:
 
-- Độ dài tối thiểu và tối đa, tính theo quy tắc thống nhất.
-- Có cho phép chuỗi rỗng, chỉ chứa khoảng trắng hoặc ký tự xuống dòng không.
-- Bộ ký tự hoặc định dạng cần thiết nếu có.
-- Quy tắc chuẩn hóa Unicode, khoảng trắng và chữ hoa/chữ thường.
-- Chuỗi có được dùng làm định danh, đường dẫn, tên file hay giá trị truy vấn không.
+- Minimum and maximum length, measured using a consistent rule.
+- Whether empty strings, whitespace-only strings, or newline characters are allowed.
+- Required character set or format, if any.
+- Normalization rules for Unicode, whitespace, and case sensitivity.
+- Whether the string is used as an identifier, path, filename, or query value.
 
-Ví dụ, tên hiển thị có thể chấp nhận Unicode và khoảng trắng, còn mã tiền tệ cần theo danh sách mã được hỗ trợ. Không áp dụng một regex ASCII chung cho mọi trường vì có thể loại bỏ tên hợp lệ hoặc tạo ra các quy tắc khó hiểu.
+For example, a display name may accept Unicode and spaces, whereas a currency code must match a list of supported codes. Do not apply a single ASCII regex across all fields, as it may reject valid names or create confusing rules.
 
-`trim()` cũng là một quyết định nghiệp vụ. Với trường tên hiển thị, có thể loại bỏ khoảng trắng ở hai đầu. Với mật khẩu hoặc chữ ký, tự ý trim hoặc đổi encoding có thể làm thay đổi dữ liệu người dùng gửi. Chỉ chuẩn hóa khi contract quy định rõ.
+Calling `trim()` is also a business decision. For a display name field, trimming leading and trailing whitespace may make sense. For passwords or signatures, silently trimming or changing encoding can alter the data the user sent. Normalize only when the contract specifies it clearly.
 
-Không dùng regex để thay thế mọi validation. Regex phù hợp với định dạng đơn giản và giới hạn độ dài; biểu thức phức tạp có thể gây tiêu tốn CPU theo cấp số nhân nếu có backtracking. Cần giới hạn độ dài trước khi áp dụng regex và ưu tiên parser chuyên dụng cho định dạng phức tạp.
+Do not use regex as a substitute for all validation. Regex is suited for simple formats with length limits; complex expressions can consume exponential CPU if backtracking occurs. Enforce length limits before applying regex and prefer dedicated parsers for complex formats.
 
-### 3.2. Số nguyên và số thập phân
+### 3.2. Integers and decimals
 
-Với số, quy định miền giá trị, dấu, độ chính xác và cách biểu diễn. Nếu `quantity` phải là số nguyên dương, đừng nhận `2.5`, chuỗi `"2"` hoặc giá trị quá lớn chỉ vì thư viện có thể ép kiểu.
+For numbers, specify the value range, sign, precision, and representation. If `quantity` must be a positive integer, do not accept `2.5`, the string `"2"`, or oversized values just because a library can coerce types.
 
-Với tiền tệ, dùng kiểu decimal có độ chính xác xác định hoặc biểu diễn số tiền bằng đơn vị nhỏ nhất dưới dạng số nguyên nếu nghiệp vụ phù hợp. Tránh dùng floating point nhị phân cho phép tính tiền vì một số số thập phân không thể biểu diễn chính xác. Contract cần quy định currency, scale, giới hạn và cách làm tròn.
+For currency, use a decimal type with defined precision or represent amounts in the smallest currency unit as an integer if appropriate for the business logic. Avoid binary floating point for monetary calculations because certain decimal numbers cannot be represented accurately. The contract should specify currency, scale, limits, and rounding rules.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -95,15 +95,15 @@ Ví dụ:
 }
 ```
 
-Trong ví dụ này, `quantity` là integer; `unitPrice` được biểu diễn dưới dạng chuỗi decimal để tránh phụ thuộc cách client serialize số thực. Nếu chọn kiểu JSON number cho tiền, contract phải nêu độ chính xác và cách xử lý ở mọi client/server.
+In this example, `quantity` is an integer; `unitPrice` is represented as a decimal string to avoid depending on how clients serialize floating-point numbers. If choosing JSON number for money, the contract must state precision and handling across all clients and servers.
 
-Luôn kiểm tra overflow khi chuyển kiểu. Một giá trị lớn hơn phạm vi `int` hoặc `long` không được âm thầm wrap, truncate hay chuyển thành giá trị mặc định.
+Always check for overflow during type conversion. A value exceeding the `int` or `long` range must not silently wrap around, truncate, or fall back to a default value.
 
-### 3.3. Boolean, enum và giá trị lựa chọn
+### 3.3. Booleans, enums, and choice values
 
-Boolean nên có đúng hai giá trị `true` và `false` theo kiểu JSON. Không mặc định nhận các chuỗi `"yes"`, `"1"`, `"on"` hoặc số `1` nếu contract không cho phép. Với query parameter vốn là chuỗi, quy định cách chuyển đổi một cách tường minh.
+Booleans should have strictly two JSON values: `true` and `false`. Do not implicitly accept strings like `"yes"`, `"1"`, `"on"`, or the number `1` unless allowed by the contract. For query parameters, which are inherently strings, define conversion rules explicitly.
 
-Enum nên dùng allowlist giá trị đã công bố:
+Enums should use an allowlist of published values:
 
 ```json
 {
@@ -111,52 +111,52 @@ Enum nên dùng allowlist giá trị đã công bố:
 }
 ```
 
-Nếu chỉ hỗ trợ `PENDING`, `CONFIRMED` và `CANCELLED`, các giá trị khác phải bị từ chối. Không map giá trị lạ thành quyền cao hơn, trạng thái mặc định hoặc nhánh xử lý không xác định. Khi mở rộng enum, cần đánh giá khả năng tương thích với client cũ.
+If only `PENDING`, `CONFIRMED`, and `CANCELLED` are supported, other values must be rejected. Do not map unknown values to higher privileges, default states, or undefined execution branches. When extending an enum, evaluate compatibility with older clients.
 
-### 3.4. Ngày, giờ và múi giờ
+### 3.4. Dates, times, and timezones
 
-Định nghĩa rõ định dạng ngày và thời điểm. Một ngày lịch như ngày sinh có thể dùng `YYYY-MM-DD`. Một thời điểm diễn ra trên toàn hệ thống nên có offset hoặc được quy định theo UTC, ví dụ `2026-11-18T10:30:00Z`.
+Clearly define date and timestamp formats. A calendar date such as a birth date can use `YYYY-MM-DD`. A system-wide point in time should include an offset or be standardized in UTC, such as `2026-11-18T10:30:00Z`.
 
-Không diễn giải thời điểm không có múi giờ theo timezone mặc định của máy chủ nếu contract chưa nói rõ. Điều đó có thể làm kết quả khác nhau giữa môi trường. Kiểm tra cả giá trị lịch không tồn tại, như ngày 30 tháng 2, và khoảng thời gian nghiệp vụ hợp lệ.
+Do not interpret timestamps lacking a timezone using the server's default timezone unless explicitly stated in the contract. Doing so can cause different results across environments. Also validate against nonexistent calendar values, such as February 30, and valid business date ranges.
 
-### 3.5. UUID, ID và định danh bên ngoài
+### 3.5. UUIDs, IDs, and external identifiers
 
-Nếu ID có định dạng UUID, contract có thể yêu cầu đúng cú pháp UUID. Nếu ID là chuỗi opaque do hệ thống phát hành, chỉ kiểm tra theo định dạng thực tế đã công bố. Không suy luận quyền từ việc ID khó đoán. UUID ngẫu nhiên vẫn không thay thế kiểm tra quyền đối tượng.
+If an ID uses UUID format, the contract can require valid UUID syntax. If an ID is an opaque string issued by the system, validate only against the published format. Do not infer authorization from an ID being hard to guess. Random UUIDs still do not replace object-level permission checks.
 
-Định danh từ đối tác nên có namespace hoặc nguồn phát hành rõ ràng để tránh nhầm lẫn với ID nội bộ. Không cho phép client gửi ID nội bộ của chủ sở hữu, tenant hoặc người tạo nếu những giá trị này phải được xác định từ danh tính đã xác thực.
+Identifiers from partners should have a clear namespace or issuer to avoid confusion with internal IDs. Do not allow clients to pass internal owner, tenant, or creator IDs if those values must be derived from the authenticated identity.
 
-## 4. Phân biệt bắt buộc, tùy chọn, null và giá trị mặc định
+## 4. Distinguishing required, optional, null, and default values
 
-Đây là một trong những phần dễ gây lỗi nhất của API contract. Bốn trạng thái sau không giống nhau:
+This is one of the most error-prone areas of an API contract. These four states are not the same:
 
-| Trạng thái | Ý nghĩa thường dùng | Ví dụ |
+| State | Common meaning | Example |
 |---|---|---|
-| Thiếu trường | Client không gửi thuộc tính | `{}` |
-| Có `null` | Client gửi giá trị null tường minh | `{"nickname": null}` |
-| Chuỗi rỗng | Client gửi chuỗi có độ dài 0 | `{"nickname": ""}` |
-| Có giá trị | Client gửi một giá trị cụ thể | `{"nickname": "An"}` |
+| Missing field | Client did not send the property | `{}` |
+| Explicit `null` | Client explicitly sent a null value | `{"nickname": null}` |
+| Empty string | Client sent a zero-length string | `{"nickname": ""}` |
+| Has value | Client sent a specific value | `{"nickname": "An"}` |
 
-Contract phải chỉ rõ trường nào bắt buộc, trường nào được phép null và trường nào được phép rỗng. Một trường tùy chọn không đồng nghĩa với trường cho phép null. Ví dụ, `nickname` có thể được phép bỏ qua nhưng nếu có mặt thì phải là chuỗi không rỗng.
+The contract must specify which fields are required, which allow `null`, and which allow empty strings. An optional field does not automatically mean a nullable field. For example, `nickname` may be omitted, but if present it must be a non-empty string.
 
-Giá trị mặc định cũng cần quy định rõ: mặc định do client gửi hay server áp dụng khi trường vắng mặt? Với trường ảnh hưởng bảo mật hoặc quyền, không lấy giá trị mặc định từ client. Ví dụ, `role`, `ownerId`, `tenantId`, `approved` và `isAdmin` phải do server hoặc quy trình được ủy quyền quản lý.
+Default values also need clear rules: is the default sent by the client or applied by the server when the field is absent? For security- or permission-sensitive fields, never take defaults from the client. For example, `role`, `ownerId`, `tenantId`, `approved`, and `isAdmin` must be managed by the server or an authorized workflow.
 
-### 4.1. Quy tắc cho PATCH
+### 4.1. Rules for PATCH
 
-Với `PATCH`, cần định nghĩa ngữ nghĩa của trường bị bỏ qua, trường `null` và trường có giá trị. Ví dụ:
+For `PATCH`, define the semantics of omitted fields, `null` fields, and valued fields. For example:
 
-- Không gửi `phone`: giữ nguyên số điện thoại.
-- Gửi `phone: null`: xóa số điện thoại nếu nghiệp vụ cho phép.
-- Gửi `phone: "..."`: thay đổi số điện thoại sau khi validation và xác minh cần thiết.
+- Omitting `phone`: keep the existing phone number.
+- Sending `phone: null`: clear the phone number if business rules allow.
+- Sending `phone: "..."`: update the phone number after required validation and verification.
 
-Nếu API dùng JSON Merge Patch hoặc JSON Patch, hãy tuân theo semantics của định dạng đó và công bố media type tương ứng. Không trộn semantics giữa các endpoint mà không giải thích. Với cập nhật một phần, kiểm tra quyền thuộc tính trên từng trường được thay đổi.
+If the API uses JSON Merge Patch or JSON Patch, follow the semantics of that format and publish the corresponding media type. Do not mix semantics across endpoints without explanation. For partial updates, check property-level permissions on each modified field.
 
-## 5. Kiểm tra cấu trúc object và collection
+## 5. Validating object and collection structures
 
-### 5.1. Object lồng nhau
+### 5.1. Nested objects
 
-Schema cần xác định object con có bắt buộc hay không, trường nào được phép và độ sâu lồng tối đa. Không nhận object tùy ý rồi chuyển thẳng thành map để xử lý nếu nghiệp vụ chỉ cần một số trường cố định.
+The schema must specify whether child objects are required, which fields are allowed, and the maximum nesting depth. Do not accept an arbitrary object and convert it straight into a map for processing if the business logic only needs fixed fields.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -171,54 +171,54 @@ Ví dụ:
 }
 ```
 
-Contract phải nêu rõ các trường hợp lệ của `customer` và `shippingAddress`, độ dài của từng trường và việc có chấp nhận thuộc tính bổ sung hay không.
+The contract must clearly specify the valid fields for `customer` and `shippingAddress`, field length bounds, and whether additional properties are accepted.
 
-### 5.2. Array
+### 5.2. Arrays
 
-Với array, định nghĩa:
+For arrays, define:
 
-- Số phần tử tối thiểu và tối đa.
-- Kiểu và schema của từng phần tử.
-- Có cho phép phần tử trùng lặp không.
-- Có yêu cầu thứ tự không.
-- Giới hạn tổng kích thước hoặc tổng chi phí xử lý.
+- Minimum and maximum item counts.
+- Type and schema of each element.
+- Whether duplicate elements are permitted.
+- Whether ordering is required.
+- Total size or total processing cost limits.
 
-Ví dụ, API tạo đơn có thể giới hạn tối đa 50 dòng hàng. Mỗi dòng cần `productId` hợp lệ và `quantity` nằm trong khoảng cho phép. Chỉ giới hạn số phần tử mà không giới hạn chi phí tra cứu từng sản phẩm vẫn có thể tạo ra tải lớn; cần xem xét cả số truy vấn và tổng khối lượng xử lý.
+For example, an order creation API may limit requests to at most 50 line items. Each line needs a valid `productId` and a `quantity` within the allowed range. Limiting only the item count without bounding the lookup cost per product can still generate heavy load; consider both query count and total processing volume.
 
-Nếu array biểu diễn tập giá trị, cân nhắc loại bỏ phần tử trùng lặp hoặc từ chối request có phần tử trùng theo contract. Nếu array biểu diễn thứ tự xử lý, không được tự ý sắp xếp lại.
+If an array represents a set of values, consider deduplicating or rejecting requests with duplicate elements per the contract. If an array represents a processing order, do not silently reorder it.
 
-### 5.3. Từ chối thuộc tính không biết
+### 5.3. Rejecting unknown properties
 
-Với request object, lựa chọn chính sách cho thuộc tính không được khai báo:
+For request objects, choose a policy for undeclared properties:
 
-- **Reject:** từ chối request nếu xuất hiện thuộc tính lạ.
-- **Ignore:** bỏ qua thuộc tính lạ.
-- **Preserve:** giữ lại thuộc tính lạ để chuyển tiếp hoặc lưu trữ.
+- **Reject:** reject the request if an unknown property appears.
+- **Ignore:** ignore the unknown property.
+- **Preserve:** retain the unknown property for forwarding or storage.
 
-Đối với endpoint nhận lệnh thay đổi dữ liệu nhạy cảm, `Reject` thường dễ phát hiện lỗi client và giảm nguy cơ mass assignment. `Ignore` có thể hữu ích cho tương thích trong một số API, nhưng cần đảm bảo các thành phần không diễn giải khác nhau. `Preserve` chỉ phù hợp khi có nhu cầu rõ ràng, có giới hạn và kiểm soát quyền; không nên dùng mặc định.
+For endpoints receiving commands that modify sensitive data, `Reject` typically catches client bugs easily and reduces mass assignment risk. `Ignore` can aid compatibility in some APIs, provided components do not interpret the payload differently. `Preserve` is only appropriate when there is a clear requirement, bounded scope, and permission control; it should not be the default.
 
-Nếu gateway từ chối trường lạ nhưng service lại chấp nhận, hoặc ngược lại, hành vi hệ thống có thể khó dự đoán. Quy tắc cần nhất quán ở nơi kiểm tra contract và nơi thực thi nghiệp vụ.
+If the gateway rejects unknown fields while the service accepts them, or vice versa, system behavior becomes unpredictable. Rules must be consistent across contract checks and business execution.
 
-## 6. Ràng buộc liên trường và quy tắc nghiệp vụ
+## 6. Cross-field constraints and business rules
 
-Schema có thể kiểm tra từng trường riêng, nhưng nhiều điều kiện cần so sánh giữa các trường hoặc với trạng thái hiện tại của tài nguyên.
+Schemas can validate individual fields, but many conditions require comparing across fields or checking the current state of a resource.
 
-Ví dụ:
+Examples:
 
-- `startDate` phải nhỏ hơn hoặc bằng `endDate`.
-- `discount` không vượt quá tổng giá trị đơn hàng.
-- `currency` phải được hỗ trợ bởi phương thức thanh toán đã chọn.
-- `shippingAddress` bắt buộc khi phương thức giao hàng là chuyển phát.
-- `quantity` không vượt số lượng có thể đặt.
-- Chỉ cho phép chuyển trạng thái từ `PENDING` sang `CONFIRMED` nếu điều kiện nghiệp vụ thỏa mãn.
+- `startDate` must be less than or equal to `endDate`.
+- `discount` must not exceed the total order value.
+- `currency` must be supported by the selected payment method.
+- `shippingAddress` is required when the delivery method is courier shipping.
+- `quantity` must not exceed available stock.
+- State transitions from `PENDING` to `CONFIRMED` are only allowed if business conditions are satisfied.
 
-Phân biệt constraint thuần dữ liệu với constraint phụ thuộc trạng thái. Kiểm tra `endDate` sau `startDate` có thể thực hiện trên request. Kiểm tra số lượng tồn kho cần đọc trạng thái hệ thống và phải xử lý đồng thời để tránh hai request cùng vượt qua validation rồi đặt vượt tồn kho.
+Distinguish pure data constraints from state-dependent constraints. Checking that `endDate` is after `startDate` can be done on the request alone. Checking inventory stock requires reading system state and handling concurrency so two requests do not both pass validation and oversell inventory.
 
-Không dựa vào validation ở tầng API để bảo đảm invariant trong môi trường có nhiều service hoặc nhiều luồng ghi. Các invariant quan trọng cần được bảo vệ ở transaction, database constraint hoặc cơ chế đồng bộ phù hợp. Validation sớm giúp trả lỗi thân thiện; kiểm soát ở tầng lưu trữ bảo vệ tính toàn vẹn khi có cạnh tranh.
+Do not rely on API-layer validation to guarantee invariants in environments with multiple services or concurrent writes. Critical invariants must be protected by transactions, database constraints, or appropriate synchronization mechanisms. Early validation gives friendly errors; storage-layer controls protect integrity under contention.
 
-## 7. Ví dụ JSON Schema và OpenAPI
+## 7. JSON Schema and OpenAPI examples
 
-JSON Schema giúp diễn đạt kiểu, thuộc tính bắt buộc, giới hạn và cấu trúc lồng nhau. Ví dụ dưới đây mô tả request tạo địa chỉ giao hàng:
+JSON Schema helps express types, required properties, limits, and nested structures. The example below describes a request to create a shipping address:
 
 ```json
 {
@@ -263,9 +263,9 @@ JSON Schema giúp diễn đạt kiểu, thuộc tính bắt buộc, giới hạn
 }
 ```
 
-Schema trên yêu cầu năm trường, từ chối thuộc tính không được khai báo và đặt giới hạn độ dài cho các chuỗi. `postalCode` và `deliveryNote` là tùy chọn; do schema không khai báo `null` trong type, nếu client gửi `null` thì request không hợp lệ. `minLength: 1` không tự loại bỏ chuỗi chỉ chứa khoảng trắng; nếu contract yêu cầu semantics như `@NotBlank` trong ví dụ Java, schema validator cũng cần quy tắc tương đương hoặc một custom validation. Pattern của `countryCode` chỉ kiểm tra hình thức hai chữ in hoa; việc quốc gia đó có được hệ thống hỗ trợ hay không là kiểm tra nghiệp vụ bổ sung.
+The schema above requires five fields, rejects undeclared properties, and sets length bounds on strings. `postalCode` and `deliveryNote` are optional; because the schema does not declare `null` in the type, sending `null` makes the request invalid. `minLength: 1` does not automatically exclude whitespace-only strings; if the contract requires semantics like `@NotBlank` in the Java example, the schema validator also needs an equivalent rule or custom validation. The `countryCode` pattern only checks for two uppercase letters; whether that country is supported by the system is an additional business check.
 
-Có thể tham chiếu schema trong OpenAPI 3.1 để công bố request body:
+This schema can be referenced in OpenAPI 3.1 to publish the request body:
 
 ```yaml
 openapi: 3.1.0
@@ -327,11 +327,11 @@ components:
           maxLength: 500
 ```
 
-Schema mô tả cấu trúc và một phần constraint; nó không tự thực thi trong service nếu ứng dụng không dùng validator tương ứng. Cũng không thể chỉ dựa vào OpenAPI để thể hiện đầy đủ quyền đối tượng, quyền thuộc tính, giới hạn tài nguyên ở gateway hay trạng thái nghiệp vụ. Những điều kiện đó cần được ghi ở phần mô tả hoặc chính sách liên kết với operation.
+A schema describes structure and part of the constraints; it does not enforce itself inside the service unless the application runs a matching validator. Nor can OpenAPI alone express full object permissions, property permissions, gateway resource limits, or business state. Those conditions must be recorded in descriptions or policies linked to the operation.
 
-## 8. Minh họa validation trong Java
+## 8. Illustrating validation in Java
 
-Với Java và Jakarta Bean Validation, có thể đặt constraint trên request DTO để framework kiểm tra trước khi gọi logic nghiệp vụ. Ví dụ sau minh họa request tạo địa chỉ:
+In Java with Jakarta Bean Validation, constraints can be placed on request DTOs so the framework checks them before calling business logic. The following example illustrates a shipping address creation request:
 
 ```java
 import jakarta.validation.Valid;
@@ -368,7 +368,7 @@ public record CreateShippingAddressRequest(
 ) {}
 ```
 
-Controller có thể kích hoạt validation cho body bằng `@Valid`:
+The controller can trigger body validation using `@Valid`:
 
 ```java
 @RestController
@@ -392,9 +392,9 @@ class ShippingAddressController {
 }
 ```
 
-Đoạn code giả định ứng dụng đã cấu hình Spring MVC và Jakarta Bean Validation provider. Các import của Spring và kiểu response/service được lược bớt để tập trung vào request validation. `@NotBlank` từ chối `null`, chuỗi rỗng và chuỗi chỉ có khoảng trắng; `@Size` giới hạn kích thước; `@Pattern` kiểm tra hình thức mã quốc gia.
+The snippet assumes the application has Spring MVC and a Jakarta Bean Validation provider configured. Spring imports and response/service types are omitted to focus on request validation. `@NotBlank` rejects `null`, empty strings, and whitespace-only strings; `@Size` bounds length; `@Pattern` checks the country code format.
 
-Nếu DTO có object lồng nhau, dùng `@Valid` ở thuộc tính lồng để kích hoạt kiểm tra các constraint bên trong:
+If a DTO contains nested objects, place `@Valid` on the nested property to trigger recursive validation of inner constraints:
 
 ```java
 import java.util.List;
@@ -425,23 +425,23 @@ public record OrderLineRequest(
 ) {}
 ```
 
-Constraint `@Valid` trên phần tử yêu cầu validation đệ quy từng `OrderLineRequest`. Ngoài ra, service vẫn cần kiểm tra sản phẩm có tồn tại, có được phép bán cho tenant hiện tại và số lượng còn đáp ứng hay không.
+The `@Valid` constraint on the element requires recursive validation of each `OrderLineRequest`. In addition, the service must still check whether the product exists, whether it is allowed to be sold to the current tenant, and whether stock is sufficient.
 
-### 8.1. Không bind trực tiếp request vào entity
+### 8.1. Do not bind requests directly to entities
 
-Tránh nhận entity persistence làm `@RequestBody`:
+Avoid accepting persistence entities as `@RequestBody`:
 
 ```java
-// Không nên dùng entity làm request DTO cho thao tác cập nhật công khai.
+// Do not use an entity as the request DTO for public update operations.
 @PutMapping("/{id}")
 void update(@PathVariable Long id, @RequestBody UserEntity entity) {
     repository.save(entity);
 }
 ```
 
-Entity có thể chứa `role`, `tenantId`, `ownerId`, `createdAt`, trạng thái nội bộ hoặc các trường không dành cho client. Bind trực tiếp làm tăng nguy cơ mass assignment và có thể ghi đè dữ liệu mà người gọi không được phép thay đổi.
+Entities may contain `role`, `tenantId`, `ownerId`, `createdAt`, internal state, or fields not meant for clients. Direct binding increases mass assignment risk and can overwrite data the caller is not authorized to modify.
 
-Thay vào đó, định nghĩa DTO chỉ gồm trường được phép cập nhật, sau đó service lấy đối tượng hiện tại trong phạm vi quyền của người gọi và áp dụng các thay đổi được phép:
+Instead, define a DTO containing only the updatable fields, then have the service fetch the existing object within the caller's scope and apply permitted changes:
 
 ```java
 public record UpdateProfileRequest(
@@ -450,53 +450,53 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-Service cần phân biệt trường không gửi và trường gửi `null` nếu endpoint hỗ trợ PATCH. Với record hoặc DTO thông thường, kiểu dữ liệu có thể cần wrapper riêng để biểu diễn ba trạng thái: absent, explicit null và value. Không giả định mọi framework tự giữ được sự khác biệt đó.
+The service must distinguish omitted fields from `null` fields if the endpoint supports PATCH. With regular records or DTOs, field types may need a dedicated wrapper to represent three states: absent, explicit null, and value. Do not assume every framework preserves that distinction automatically.
 
-## 9. Giới hạn request để chống lạm dụng tài nguyên
+## 9. Request limits to prevent resource abuse
 
-Validation schema phải đi cùng giới hạn ở tầng nhận request. Nếu ứng dụng đọc toàn bộ body vào bộ nhớ trước khi kiểm tra `maxLength`, kẻ tấn công vẫn có thể tiêu tốn tài nguyên bằng payload lớn.
+Schema validation must be paired with request-ingestion limits. If the application reads the entire body into memory before checking `maxLength`, an attacker can still exhaust resources with a large payload.
 
-Xác định giới hạn ở nhiều cấp:
+Define limits across multiple levels:
 
-| Tài nguyên | Giới hạn cần cân nhắc |
+| Resource | Limits to consider |
 |---|---|
-| Request line và URL | Độ dài path, query string và số lượng parameter |
-| Header | Tổng kích thước, số header, kích thước từng giá trị |
-| Body | Kích thước tối đa theo endpoint và content type |
-| JSON | Độ sâu object, số thuộc tính, số phần tử và độ dài chuỗi |
-| Multipart | Số file, kích thước từng file, tổng kích thước và metadata |
-| Parser | Thời gian parse, nesting depth và số token |
-| Xử lý nghiệp vụ | Số truy vấn, concurrency, timeout, quota và rate limit |
+| Request line and URL | Path length, query string length, and parameter count |
+| Headers | Total size, header count, size of each value |
+| Body | Maximum size per endpoint and content type |
+| JSON | Object depth, property count, item count, and string length |
+| Multipart | File count, per-file size, total size, and metadata |
+| Parser | Parse time, nesting depth, and token count |
+| Business processing | Query count, concurrency, timeouts, quotas, and rate limits |
 
-Với file upload, không tin `Content-Type` hay phần mở rộng do client gửi. Kiểm tra nội dung thực tế bằng thư viện phù hợp, giới hạn kích thước, lưu file ngoài web root và dùng tên lưu trữ do server sinh. Nếu file sẽ được phân tích hoặc chuyển đổi, cần giới hạn tài nguyên cho bước đó.
+For file uploads, do not trust the client-supplied `Content-Type` or file extension. Inspect actual content with an appropriate library, limit sizes, store files outside the web root, and use server-generated storage names. If uploaded files are parsed or transformed, enforce resource limits on that step as well.
 
-Nếu hỗ trợ nén request, phải giới hạn cả kích thước dữ liệu sau giải nén. Payload nén nhỏ có thể mở rộng thành dữ liệu rất lớn. Cân nhắc từ chối content encoding không được hỗ trợ và đặt giới hạn cho tỷ lệ hoặc tổng kích thước giải nén.
+If compressed requests are supported, limit the decompressed size as well. A small compressed payload can expand into huge data. Consider rejecting unsupported content encodings and setting limits on decompression ratio or total decompressed size.
 
-Giới hạn `pageSize` cần được áp dụng ở server dù client đã gửi giá trị hợp lệ theo UI. Giá trị âm, bằng không, vượt tối đa hoặc quá lớn phải được xử lý theo contract. Không cho phép client tùy ý chọn tên cột, biểu thức lọc hoặc sort expression; dùng allowlist cho các trường truy vấn có thể lựa chọn.
+`pageSize` limits must be enforced on the server even if the client sends UI-valid values. Negative, zero, above-max, or oversized values must be handled per the contract. Do not let clients supply arbitrary column names, filter expressions, or sort expressions; use an allowlist for selectable query fields.
 
-## 10. Validation không thay thế các kiểm soát bảo mật khác
+## 10. Validation does not replace other security controls
 
-Một số nhầm lẫn thường gặp cần tránh:
+Avoid these common misconceptions:
 
-| Nhầm lẫn | Vì sao chưa đủ | Kiểm soát cần bổ sung |
+| Misconception | Why it is insufficient | Additional control needed |
 |---|---|---|
-| ID đúng UUID nghĩa là được phép truy cập | Định dạng không chứng minh quyền sở hữu | Authorization trên từng đối tượng và tenant |
-| Token hợp lệ nghĩa là request hợp lệ | Token chỉ liên quan đến danh tính và claims | Schema, quyền chức năng, quyền đối tượng và quyền thuộc tính |
-| Chuỗi không có ký tự đặc biệt là an toàn | Injection phụ thuộc ngữ cảnh sử dụng | Truy vấn tham số hóa, encode theo ngữ cảnh và allowlist |
-| URL đúng format là an toàn để fetch | URL có thể phân giải đến IP nội bộ hoặc redirect sang đích khác | SSRF defense, kiểm tra DNS/IP, redirect và egress policy |
-| JSON schema giới hạn số phần tử là đủ | Chi phí xử lý từng phần tử có thể rất lớn | Giới hạn truy vấn, concurrency, timeout và quota |
-| Ẩn trường trên giao diện là đủ | Client có thể tự tạo request | DTO và response filtering ở server |
-| Bỏ qua trường lạ luôn an toàn | Thành phần khác có thể diễn giải trường đó | Chính sách unknown field thống nhất, ưu tiên reject với lệnh nhạy cảm |
+| A valid UUID ID means access is allowed | Format does not prove ownership | Per-object and per-tenant authorization |
+| A valid token means the request is valid | A token only covers identity and claims | Schema, function, object, and property permissions |
+| A string without special characters is safe | Injection depends on usage context | Parameterized queries, context-aware encoding, and allowlists |
+| A well-formatted URL is safe to fetch | A URL can resolve to internal IPs or redirect elsewhere | SSRF defense, DNS/IP checks, redirect handling, and egress policy |
+| A JSON schema item limit is enough | Processing cost per item can still be huge | Query limits, concurrency, timeouts, and quotas |
+| Hiding fields in the UI is enough | Clients can craft raw requests | Server-side DTOs and response filtering |
+| Ignoring unknown fields is always safe | Another component may interpret the field | Consistent unknown field policy, preferring reject for sensitive commands |
 
-Với SQL, dùng parameterized query thay vì ghép chuỗi. Với tên cột hoặc hướng sort vốn không thể bind như value, dùng allowlist cố định. Với HTML hoặc JavaScript, encode theo đúng ngữ cảnh khi hiển thị. Với đường dẫn file, dùng API path an toàn, chuẩn hóa và xác minh đường dẫn nằm trong thư mục cho phép. Validation là lớp giảm đầu vào bất thường; nó không thay thế cách sử dụng dữ liệu an toàn.
+For SQL, use parameterized queries instead of string concatenation. For column names or sort directions that cannot be bound as values, use a fixed allowlist. For HTML or JavaScript, encode according to output context when rendering. For file paths, use safe path APIs, canonicalize, and verify the path stays within the allowed directory. Validation reduces anomalous inputs; it does not replace safe data handling.
 
-Đối với SSRF, một chuỗi URL vượt qua regex vẫn cần kiểm tra scheme, hostname, DNS, IP thực tế, redirect và giới hạn kết nối. Không dùng validation định dạng làm căn cứ duy nhất cho phép service truy cập mạng.
+For SSRF, a URL string passing a regex still needs scheme, hostname, DNS, resolved IP, redirect, and connection restriction checks. Do not use format validation as the sole basis for allowing a service to make network requests.
 
-## 11. Chuẩn hóa lỗi validation
+## 11. Standardizing validation errors
 
-Client cần biết request thất bại ở trường nào và phải sửa ra sao, nhưng response không được làm lộ dữ liệu nội bộ hoặc giá trị nhạy cảm. Có thể dùng cấu trúc lỗi thống nhất theo Problem Details (RFC 9457) hoặc định dạng tương đương đã công bố.
+Clients need to know which field failed and how to fix it, without the response leaking internal data or sensitive values. A consistent error structure such as Problem Details (RFC 9457) or an equivalent published format can be used.
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -519,70 +519,70 @@ Content-Type: application/problem+json
 }
 ```
 
-Contract nên thống nhất:
+The contract should standardize:
 
-- Mã HTTP cho lỗi cú pháp, schema, xác thực, phân quyền và xung đột nghiệp vụ.
-- Mã lỗi ổn định để client xử lý mà không phải phân tích nội dung message.
-- Cách biểu diễn lỗi theo path của trường, bao gồm object và array lồng nhau.
-- Số lượng lỗi tối đa được trả về để tránh response quá lớn.
-- Ngôn ngữ và mức chi tiết của message.
-- Correlation ID hoặc trace ID để hỗ trợ điều tra.
+- HTTP status codes for syntax, schema, authentication, authorization, and business conflict errors.
+- Stable error codes so clients can handle errors without parsing message text.
+- Representation of field paths, including nested objects and arrays.
+- Maximum number of errors returned to avoid oversized responses.
+- Language and detail level of messages.
+- Correlation ID or trace ID to assist investigation.
 
-Không phản hồi giá trị bí mật hoặc toàn bộ payload trong thông báo lỗi. Không trả stack trace, tên class nội bộ, câu SQL, đường dẫn file trên server, token hay thông tin cấu hình. Log nội bộ có thể lưu thêm ngữ cảnh đã được lọc và phân quyền; không sao chép nguyên request nhạy cảm vào log.
+Do not echo secret values or entire payloads in error messages. Do not return stack traces, internal class names, SQL statements, server file paths, tokens, or configuration details. Internal logs may record filtered, access-controlled context; do not copy entire sensitive requests into logs.
 
-Lựa chọn giữa `400` và `422` tùy contract và semantics của API. Điều quan trọng là cùng một loại lỗi được xử lý nhất quán. `401` dành cho vấn đề xác thực; `403` dành cho trường hợp đã xác thực nhưng không có quyền; `409` phù hợp với xung đột trạng thái. Không biến mọi lỗi thành `400` vì sẽ khiến client khó xử lý và làm mờ ranh giới bảo mật.
+Choosing between `400` and `422` depends on the contract and API semantics. What matters is that the same error category is handled consistently. `401` is for authentication issues; `403` is for authenticated callers lacking permission; `409` fits state conflicts. Do not turn every error into `400`, as that makes client handling harder and blurs security boundaries.
 
-## 12. Kiểm thử validation theo ranh giới
+## 12. Boundary testing for validation
 
-Với mỗi field, hãy kiểm thử giá trị hợp lệ, giá trị biên và giá trị không hợp lệ. Không chỉ kiểm tra một trường hợp sai chung chung.
+For each field, test valid values, boundary values, and invalid values. Do not test only a single generic failure case.
 
-Ví dụ cho `quantity` có miền từ 1 đến 100:
+Example for `quantity` with a range of 1 to 100:
 
-| Giá trị | Kết quả mong đợi |
+| Value | Expected outcome |
 |---|---|
-| `1` | Chấp nhận |
-| `100` | Chấp nhận |
-| `0` | Từ chối vì nhỏ hơn min |
-| `101` | Từ chối vì lớn hơn max |
-| `-1` | Từ chối |
-| `1.5` | Từ chối vì không phải integer |
-| `"1"` | Từ chối nếu contract yêu cầu JSON number |
-| `null` | Từ chối nếu trường bắt buộc và không nullable |
-| Thiếu trường | Từ chối nếu trường bắt buộc |
-| Số vượt phạm vi kiểu | Từ chối, không overflow hoặc truncate |
+| `1` | Accept |
+| `100` | Accept |
+| `0` | Reject because below min |
+| `101` | Reject because above max |
+| `-1` | Reject |
+| `1.5` | Reject because not an integer |
+| `"1"` | Reject if contract requires JSON number |
+| `null` | Reject if required and non-nullable |
+| Missing field | Reject if required |
+| Type-overflow number | Reject; do not overflow or truncate |
 
-Với object, kiểm tra trường thiếu, trường thừa, `null`, object lồng sai kiểu, độ sâu vượt giới hạn và tên thuộc tính trùng lặp trong JSON. Với array, kiểm tra rỗng, đúng min/max, vượt max, phần tử sai kiểu, phần tử trùng và tổng chi phí xử lý. Với chuỗi, kiểm tra Unicode, ký tự điều khiển, khoảng trắng, chuỗi dài sát biên và regex đầu vào bất thường.
+For objects, test missing fields, extra fields, `null`, wrong-type nested objects, depth exceeding limits, and duplicate property keys in JSON. For arrays, test empty, exact min/max, above max, wrong-type items, duplicate items, and total processing cost. For strings, test Unicode, control characters, whitespace, boundary-length strings, and pathological regex inputs.
 
-Một bộ kiểm thử tốt bao gồm:
+A solid test suite includes:
 
-1. **Unit test cho DTO/schema:** xác minh từng constraint và lỗi liên trường.
-2. **Integration test:** gửi request qua HTTP stack thực tế để xác minh parser, binding, validation và error mapping.
-3. **Contract test:** đối chiếu implementation với OpenAPI hoặc schema được công bố.
-4. **Negative security test:** gửi trường `role`, `ownerId`, `tenantId`, tham số lặp và payload vượt giới hạn; xác minh không có thay đổi dữ liệu trái phép.
-5. **Fuzz/property-based test:** sinh nhiều đầu vào biên, Unicode, cấu trúc lồng và chuỗi bất thường để phát hiện parser hoặc validator có hành vi ngoài dự kiến.
-6. **Load test có giới hạn:** xác minh request hợp lệ ở sát ngưỡng không gây suy giảm bất thường và request vượt ngưỡng bị chặn sớm.
+1. **DTO/schema unit tests:** verify individual constraints and cross-field errors.
+2. **Integration tests:** send requests through the real HTTP stack to verify parsers, binding, validation, and error mapping.
+3. **Contract tests:** compare the implementation against the published OpenAPI document or schemas.
+4. **Negative security tests:** send `role`, `ownerId`, `tenantId`, repeated parameters, and oversized payloads; verify no unauthorized data changes occur.
+5. **Fuzz/property-based tests:** generate boundary inputs, Unicode, nested structures, and unusual strings to uncover unexpected parser or validator behavior.
+6. **Bounded load tests:** verify valid requests near thresholds do not cause abnormal degradation and over-limit requests are blocked early.
 
-Với mỗi request bị từ chối, kiểm tra cả tác động phụ: không ghi dữ liệu, không phát message, không gọi dịch vụ ngoài và không tiêu thụ tài nguyên vượt mức thiết kế. Kiểm tra response code một mình không chứng minh request đã bị chặn đúng cách.
+For every rejected request, also verify side effects: no data written, no messages emitted, no external services called, and no excessive resource consumption. Checking the response status code alone does not prove the request was properly blocked.
 
-## 13. Checklist review contract validation
+## 13. Contract validation review checklist
 
-Trước khi implementation hoặc phát hành endpoint, reviewer có thể dùng checklist sau:
+Before implementing or releasing an endpoint, reviewers can use the following checklist:
 
-- [ ] Đã liệt kê mọi vị trí nhận dữ liệu: path, query, header, body, cookie, file và webhook.
-- [ ] Đã công bố content type và encoding được chấp nhận.
-- [ ] Mỗi trường có kiểu dữ liệu, định dạng, miền giá trị và giới hạn rõ ràng.
-- [ ] Đã phân biệt trường bắt buộc, tùy chọn, nullable, rỗng và giá trị mặc định.
-- [ ] Đã quy định semantics cho PATCH và cập nhật từng phần.
-- [ ] Đã định nghĩa cấu trúc object/array, độ sâu và số lượng phần tử tối đa.
-- [ ] Đã chọn chính sách đối với thuộc tính không biết và áp dụng nhất quán.
-- [ ] Đã loại bỏ các trường nhạy cảm do server quản lý khỏi request DTO.
-- [ ] Đã kiểm tra ràng buộc liên trường và điều kiện nghiệp vụ.
-- [ ] Đã giới hạn body, header, URL, file, parser, thời gian và concurrency.
-- [ ] Đã xác định mã lỗi và cấu trúc lỗi ổn định, không làm lộ dữ liệu nhạy cảm.
-- [ ] Đã có ca kiểm thử giá trị hợp lệ, biên, sai kiểu, thiếu trường và vượt giới hạn.
-- [ ] Đã kiểm thử mass assignment, tham số lặp, truy cập chéo đối tượng và tác động phụ.
-- [ ] Đã bảo đảm validation không bị dùng thay cho authentication, authorization hoặc SSRF defense.
+- [ ] Listed all input locations: path, query, header, body, cookie, files, and webhooks.
+- [ ] Published accepted content types and encodings.
+- [ ] Every field has a clear data type, format, value range, and limits.
+- [ ] Distinguished required, optional, nullable, empty, and default values.
+- [ ] Defined semantics for PATCH and partial updates.
+- [ ] Defined object/array structures, depth limits, and maximum item counts.
+- [ ] Selected a policy for unknown properties and applied it consistently.
+- [ ] Removed server-managed sensitive fields from request DTOs.
+- [ ] Checked cross-field constraints and business conditions.
+- [ ] Limited body, headers, URL, files, parser, execution time, and concurrency.
+- [ ] Defined stable error codes and error structure without leaking sensitive data.
+- [ ] Added test cases for valid, boundary, wrong-type, missing, and over-limit values.
+- [ ] Tested mass assignment, repeated parameters, cross-object access, and side effects.
+- [ ] Ensured validation is not used as a substitute for authentication, authorization, or SSRF defense.
 
-## Kết luận
+## Conclusion
 
-Một API contract tốt phải nói chính xác request được phép chứa gì, từng trường có kiểu và giới hạn nào, khi nào trường là bắt buộc hoặc nullable, và hệ thống phản hồi ra sao khi dữ liệu không hợp lệ. Validation cần được áp dụng cho mọi vị trí nhận dữ liệu, kết hợp giới hạn tài nguyên ở tầng parser và kiểm tra nghiệp vụ ở tầng service. Khi schema, DTO, chính sách quyền và bộ kiểm thử cùng phản ánh một contract, API sẽ dễ tích hợp, dễ kiểm tra và giảm đáng kể nguy cơ xử lý đầu vào ngoài dự kiến.
+A good API contract states precisely what a request may contain, what type and limits each field has, when a field is required or nullable, and how the system responds when data is invalid. Validation must be applied across all input locations, combined with resource limits at the parser layer and business checks at the service layer. When schemas, DTOs, authorization policies, and test suites all reflect the same contract, the API becomes easier to integrate, easier to verify, and significantly less exposed to unexpected input processing risks.

@@ -1,47 +1,47 @@
-# connectionTimeout và thời gian chờ dữ liệu
+# connectionTimeout and Data Wait Durations
 
-Trong Tomcat, một kết nối HTTP có thể trải qua nhiều khoảng chờ khác nhau: chờ client gửi request đầu tiên, chờ phần thân request được tải lên, chờ request tiếp theo trên kết nối keep-alive, hoặc chờ một xử lý bất đồng bộ hoàn tất. Các khoảng chờ này có mục đích và cơ chế riêng.
+In Tomcat, an HTTP connection can pass through several distinct waiting periods: waiting for the client to send the initial request, waiting for the request body to upload, waiting for the next request on a keep-alive connection, or waiting for asynchronous processing to complete. Each of these wait periods has its own purpose and mechanism.
 
-Thuộc tính **connectionTimeout** của Connector thường bị hiểu nhầm là thời gian tối đa để xử lý một request. Thực tế, nó chủ yếu điều khiển thời gian Tomcat chờ dữ liệu ban đầu từ client sau khi chấp nhận kết nối. Thời gian upload, thời gian chờ request tiếp theo và thời gian xử lý ứng dụng có thể chịu ảnh hưởng bởi các thiết lập khác.
+The Connector's **`connectionTimeout`** attribute is often misunderstood as the maximum time allowed to process an entire request. In reality, it primarily governs how long Tomcat waits for initial data from the client after accepting a connection. Upload duration, waiting for the next request, and application processing time can be governed by other settings.
 
-Bài này tập trung vào cách đọc và cấu hình các timeout liên quan đến việc chờ dữ liệu ở Connector, cách chúng tương tác với keep-alive và asynchronous processing, cùng cách khoanh vùng sự cố trong production.
+This article focuses on how to read and configure timeouts related to waiting for data in the Connector, how they interact with keep-alive and asynchronous processing, and how to isolate timeout issues in production.
 
-## 1. Phân biệt các giai đoạn chờ trong một kết nối
+## 1. Distinguishing waiting stages in a connection
 
-Một request HTTP không chỉ có một khoảng thời gian chờ duy nhất. Với HTTP/1.1, có thể chia vòng đời một kết nối thành các giai đoạn:
+An HTTP request does not have just one single wait duration. With HTTP/1.1, a connection lifecycle can be divided into stages:
 
-1. Hệ điều hành chấp nhận kết nối TCP và Connector nhận socket.
-2. Tomcat chờ request line và dữ liệu header từ client.
-3. Tomcat đọc request body nếu request có body và ứng dụng/container cần đọc dữ liệu đó.
-4. Servlet xử lý nghiệp vụ và tạo response.
-5. Nếu kết nối được giữ lại, Tomcat chờ request tiếp theo.
-6. Kết nối được tái sử dụng hoặc đóng.
+1. The operating system accepts the TCP connection and the Connector receives the socket.
+2. Tomcat waits for the request line and header data from the client.
+3. Tomcat reads the request body if the request has a body and the application/container needs to read it.
+4. The Servlet processes business logic and generates the response.
+5. If the connection is kept open, Tomcat waits for the next request.
+6. The connection is reused or closed.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~mermaid
 flowchart TD
-    Accept["TCP connection accepted"] --> Initial["Chờ request line / headers<br/>connectionTimeout"]
-    Initial --> Body{"Có request body cần đọc?"}
-    Body -->|"Có"| Upload["Đọc body / upload<br/>connectionTimeout hoặc<br/>connectionUploadTimeout"]
-    Body -->|"Không"| App["Servlet / application processing"]
+    Accept["TCP connection accepted"] --> Initial["Wait for request line / headers<br/>connectionTimeout"]
+    Initial --> Body{"Request body to read?"}
+    Body -->|"Yes"| Upload["Read body / upload<br/>connectionTimeout or<br/>connectionUploadTimeout"]
+    Body -->|"No"| App["Servlet / application processing"]
     Upload --> App
-    App --> Response["Gửi HTTP response"]
-    Response --> Keep{"Có giữ kết nối?"}
-    Keep -->|"Có"| Idle["Chờ request tiếp theo<br/>keepAliveTimeout"]
-    Idle --> Next{"Request mới đến kịp?"}
-    Next -->|"Có"| Initial
-    Next -->|"Không"| Close["Đóng kết nối"]
-    Keep -->|"Không"| Close
+    App --> Response["Send HTTP response"]
+    Response --> Keep{"Keep connection open?"}
+    Keep -->|"Yes"| Idle["Wait for next request<br/>keepAliveTimeout"]
+    Idle --> Next{"New request arrives in time?"}
+    Next -->|"Yes"| Initial
+    Next -->|"No"| Close["Close connection"]
+    Keep -->|"No"| Close
 ~~~
 
-Các timeout ở sơ đồ là thời gian chờ ở những ranh giới khác nhau. Chúng không cộng lại thành một giới hạn tổng cho toàn bộ request. Một request có thể mất nhiều phút do xử lý nghiệp vụ dù thời gian chờ dữ liệu trên socket chỉ được đặt ở mức vài giây.
+The timeouts in the diagram apply at different boundaries. They do not sum into a single total budget for the entire request. A request can take several minutes in business processing even if the socket data wait timeout is set to only a few seconds.
 
-## 2. connectionTimeout là gì?
+## 2. What is connectionTimeout?
 
-**connectionTimeout** là thuộc tính của Connector, tính bằng mili giây. Nó xác định thời gian Tomcat chờ dữ liệu request ban đầu sau khi chấp nhận kết nối, đặc biệt là request line. Trong giai đoạn đọc request, timeout cũng liên quan đến việc chờ dữ liệu tiếp theo từ socket theo cơ chế của Connector.
+**`connectionTimeout`** is a Connector attribute, measured in milliseconds. It defines how long Tomcat waits for initial request data after accepting a connection, especially the request line. During request reading, the timeout is also involved in waiting for subsequent data from the socket per the Connector's mechanism.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -50,50 +50,50 @@ Ví dụ:
     connectionTimeout="20000" />
 ~~~
 
-Giá trị **20000** tương đương 20 giây.
+A value of **20000** equals 20 seconds.
 
-Nếu client mở kết nối TCP nhưng không gửi request line trong khoảng thời gian được phép, Tomcat có thể đóng kết nối. Cơ chế này ngăn các socket bị giữ quá lâu bởi client không gửi dữ liệu.
+If a client opens a TCP connection without sending a request line within the allowed interval, Tomcat can close the connection. This mechanism prevents sockets from being held open too long by clients sending no data.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- Đơn vị là mili giây.
-- Giá trị mặc định của thuộc tính Connector thường là 60.000 ms (60 giây), trong khi file server.xml mẫu đi kèm Tomcat thường cấu hình 20.000 ms (20 giây). Cần kiểm tra cấu hình hiệu lực của instance đang chạy và tài liệu đúng phiên bản.
-- Thuộc tính này áp dụng ở phía server sau khi kết nối đã được chấp nhận.
-- Nó không phải thời gian client được phép dùng để hoàn tất bắt tay TCP.
-- Nó không phải giới hạn tổng thời gian thực thi servlet hoặc thời gian tạo response.
-- Nếu client gửi dữ liệu nhỏ giọt, cần hiểu timeout như khoảng thời gian chờ đọc dữ liệu trên socket; nó không nhất thiết là một deadline tổng cho toàn bộ request.
+- The unit is milliseconds.
+- The Connector attribute's default is typically 60,000 ms (60 seconds), while the sample `server.xml` shipped with Tomcat commonly configures 20,000 ms (20 seconds). Check the active configuration of your running instance and the documentation for your exact version.
+- This attribute applies on the server side after the connection has been accepted.
+- It is not the time the client is given to complete the TCP handshake.
+- It is not a cap on total servlet execution time or response generation time.
+- If a client trickles data slowly, understand the timeout as a socket read wait duration; it is not necessarily an overall deadline for the entire request.
 
-### 2.1. connectionTimeout không phải TCP connect timeout
+### 2.1. connectionTimeout is not TCP connect timeout
 
-Có hai phía có thể cấu hình thời gian chờ kết nối:
+Two sides can configure connection wait durations:
 
-| Timeout | Nơi cấu hình | Điều gì được giới hạn? |
+| Timeout | Where configured | What is limited? |
 |---|---|---|
-| TCP connect timeout | HTTP client, SDK hoặc hệ điều hành client | Thời gian client chờ thiết lập kết nối TCP đến server |
-| Connector connectionTimeout | Tomcat server.xml | Thời gian Tomcat chờ dữ liệu request ban đầu sau khi accept socket |
+| TCP connect timeout | HTTP client, SDK, or client OS | How long the client waits to establish a TCP connection to the server |
+| Connector connectionTimeout | Tomcat `server.xml` | How long Tomcat waits for initial request data after accepting the socket |
 
-Ví dụ, client có thể timeout khi cố kết nối đến cổng 8080 vì firewall chặn hoặc server không phản hồi SYN. Khi đó request chưa đến giai đoạn mà connectionTimeout của Tomcat có thể xử lý.
+For instance, a client may time out trying to connect to port 8080 because a firewall blocks traffic or the server does not respond to SYN. In that case, the request never reaches the stage where Tomcat's `connectionTimeout` applies.
 
-Ngược lại, TCP đã kết nối thành công nhưng client không gửi HTTP request line. Đây mới là tình huống mà connectionTimeout ở phía Tomcat có ý nghĩa trực tiếp.
+Conversely, TCP connects successfully, yet the client sends no HTTP request line. That is the scenario where Tomcat's `connectionTimeout` applies directly.
 
-### 2.2. Timeout đọc dữ liệu và slow client
+### 2.2. Data read timeouts and slow clients
 
-Một client có thể kết nối thành công nhưng gửi request line hoặc header rất chậm. Nếu thời gian giữa các lần gửi dữ liệu vượt quá giới hạn đọc, Tomcat có thể kết thúc kết nối.
+A client may connect successfully and send the request line or headers very slowly. If the gap between data chunks exceeds the read timeout, Tomcat can terminate the connection.
 
-Tình huống này liên quan đến các kiểu tấn công giữ kết nối bằng cách gửi header chậm, thường được gọi là slow HTTP request hoặc Slowloris. Một connectionTimeout hữu hạn giúp giới hạn thời gian chờ dữ liệu ban đầu. Tuy nhiên, bảo vệ đầy đủ còn cần giới hạn số kết nối, kích thước/số lượng header, reverse proxy và cơ chế rate limiting phù hợp.
+This scenario relates to connection-holding attacks via slow header transmission, commonly known as slow HTTP requests or Slowloris. A finite `connectionTimeout` helps cap initial data wait time. However, full protection also requires connection limits, header size/count limits, a reverse proxy, and appropriate rate limiting.
 
-## 3. Thời gian chờ khi đọc request body và upload
+## 3. Wait durations when reading request bodies and uploads
 
-Sau request line và headers, request có thể chứa body. Ví dụ:
+After the request line and headers, a request may contain a body. Examples:
 
-- POST JSON gửi dữ liệu nghiệp vụ.
-- PUT gửi nội dung tài nguyên.
-- multipart/form-data tải file lên.
-- Request có body lớn được truyền theo từng phần qua mạng.
+- POST JSON sending business payloads.
+- PUT sending resource content.
+- `multipart/form-data` file uploads.
+- Large request bodies transmitted in chunks over the network.
 
-Khi Tomcat đọc request body, khoảng chờ đọc dữ liệu có thể tiếp tục chịu ảnh hưởng của connectionTimeout. Nếu cần cho phép upload chậm hơn giai đoạn đọc request line/header, Connector có thể cấu hình **connectionUploadTimeout** cùng với **disableUploadTimeout**.
+When Tomcat reads the request body, the data read wait can continue to be affected by `connectionTimeout`. If you need to allow uploads to be slower than the request-line/header stage, the Connector can configure **`connectionUploadTimeout`** together with **`disableUploadTimeout`**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -104,52 +104,52 @@ Ví dụ:
     connectionUploadTimeout="300000" />
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **connectionTimeout="20000"** đặt khoảng chờ đọc dữ liệu ban đầu ở mức 20 giây.
-- **disableUploadTimeout="false"** cho phép dùng timeout riêng trong lúc upload.
-- **connectionUploadTimeout="300000"** đặt timeout đọc dữ liệu upload ở mức 5 phút.
+- **`connectionTimeout="20000"`** sets the initial data read wait to 20 seconds.
+- **`disableUploadTimeout="false"`** enables using a separate timeout during uploads.
+- **`connectionUploadTimeout="300000"`** sets the upload data read timeout to 5 minutes.
 
-Thuộc tính **disableUploadTimeout** mặc định là **true**, nên cấu hình riêng cho upload chỉ có hiệu lực khi đặt nó thành **false**. Giá trị mặc định được tài liệu Tomcat mô tả cho **connectionUploadTimeout** là 300.000 ms; khi cần áp dụng trong production, vẫn phải kiểm tra tài liệu của đúng phiên bản và protocol handler đang sử dụng.
+The **`disableUploadTimeout`** attribute defaults to **`true`**, so a dedicated upload timeout only takes effect when set to **`false`**. The default described in Tomcat documentation for **`connectionUploadTimeout`** is 300,000 ms; before applying in production, still verify the documentation for your exact version and active protocol handler.
 
-### 3.1. Vì sao upload cần timeout riêng?
+### 3.1. Why do uploads need a separate timeout?
 
-Một request JSON nhỏ thường được gửi trong thời gian rất ngắn. Upload file dung lượng lớn có thể kéo dài hơn vì:
+A small JSON request is usually transmitted very quickly. Large file uploads can take longer because:
 
-- Băng thông client thấp.
-- Client gửi dữ liệu qua mạng di động hoặc VPN.
-- File có dung lượng lớn.
-- Reverse proxy phải nhận và chuyển tiếp body.
-- Ứng dụng đọc body theo từng phần thay vì nạp toàn bộ ngay lập tức.
+- Client bandwidth is low.
+- Clients upload over mobile networks or VPNs.
+- File sizes are large.
+- A reverse proxy must receive and forward the body.
+- The application reads the body incrementally rather than buffering everything immediately.
 
-Nếu dùng cùng một timeout ngắn cho cả request line và upload, client hợp lệ có thể bị ngắt giữa chừng. Một timeout upload dài hơn cho phép điều chỉnh hai tình huống độc lập.
+Using a single short timeout for both the request line and uploads can disconnect valid clients mid-transfer. A longer upload timeout lets you tune the two scenarios independently.
 
-### 3.2. connectionUploadTimeout không phải giới hạn dung lượng file
+### 3.2. connectionUploadTimeout is not a file size limit
 
-Timeout kiểm soát thời gian chờ dữ liệu. Nó không quy định số byte tối đa mà ứng dụng được phép nhận.
+A timeout controls how long to wait for data. It does not specify the maximum bytes the application is permitted to receive.
 
-Giới hạn dung lượng cần được kiểm tra ở các lớp khác, chẳng hạn:
+Size limits must be enforced at other layers, such as:
 
-- Giới hạn request body hoặc multipart của ứng dụng.
-- Cấu hình multipart trong Servlet, ví dụ max-file-size và max-request-size.
-- Giới hạn body tại reverse proxy hoặc API gateway.
-- Các thuộc tính Connector liên quan đến việc phân tích form hoặc xử lý body, theo đúng mục đích của từng thuộc tính.
+- Application-level request body or multipart limits.
+- Servlet multipart configuration, such as `max-file-size` and `max-request-size`.
+- Body limits at the reverse proxy or API gateway.
+- Connector attributes related to form parsing or body handling, each used according to its intended purpose.
 
-Không nên dùng timeout để thay thế giới hạn dung lượng. Một upload nhỏ nhưng rất chậm và một upload lớn nhưng truyền nhanh là hai tình huống khác nhau.
+Do not use a timeout as a substitute for a size limit. A tiny but very slow upload and a huge but fast upload are two distinct cases.
 
-### 3.3. Đọc body có thể xảy ra trong lúc Servlet đang chạy
+### 3.3. Body reading can happen while the Servlet is running
 
-Ứng dụng có thể đọc request body khi Servlet đang thực thi, ví dụ gọi getInputStream() hoặc getReader(). Vì vậy, về mặt quan sát, thread xử lý request có thể đang bận chờ client gửi phần body còn lại.
+An application can read the request body during Servlet execution, such as by calling `getInputStream()` or `getReader()`. From an observability standpoint, the request-processing thread may therefore appear busy waiting for the client to send the rest of the body.
 
-Nếu upload bị chậm, cần xem cả thời gian đọc body và mức sử dụng worker thread. Một lượng lớn request upload chậm có thể làm cạn thread xử lý, ngay cả khi CPU không cao.
+If uploads are slow, watch both body-read duration and worker thread usage. A large volume of slow upload requests can exhaust processing threads even when CPU utilization is low.
 
-## 4. keepAliveTimeout: chờ request tiếp theo
+## 4. keepAliveTimeout: waiting for the next request
 
-HTTP/1.1 thường sử dụng persistent connection (keep-alive) để client gửi nhiều request trên cùng một kết nối TCP. Sau khi Tomcat gửi xong response, kết nối có thể vẫn mở để chờ request tiếp theo.
+HTTP/1.1 commonly uses persistent connections (keep-alive) so a client can send multiple requests over one TCP connection. After Tomcat finishes sending a response, the connection can remain open waiting for the next request.
 
-**keepAliveTimeout** xác định thời gian Tomcat chờ request tiếp theo trên kết nối đã xử lý xong response trước đó.
+**`keepAliveTimeout`** determines how long Tomcat waits for the next request on a connection whose previous response has completed.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -160,26 +160,26 @@ Ví dụ:
     maxKeepAliveRequests="100" />
 ~~~
 
-Trong ví dụ này, Tomcat chờ tối đa 15 giây cho request tiếp theo trên kết nối keep-alive. Nếu không có request mới trong khoảng thời gian đó, kết nối có thể bị đóng.
+In this example, Tomcat waits up to 15 seconds for the next request on the keep-alive connection. If no new request arrives within that window, the connection may be closed.
 
-Nếu không khai báo keepAliveTimeout, giá trị mặc định thường lấy theo connectionTimeout. Hãy kiểm tra tài liệu của phiên bản Tomcat đang chạy để xác nhận mặc định cụ thể.
+If `keepAliveTimeout` is omitted, its default typically inherits from `connectionTimeout`. Check the documentation for your running Tomcat version to confirm the exact default.
 
-### 4.1. keepAliveTimeout khác connectionTimeout
+### 4.1. keepAliveTimeout differs from connectionTimeout
 
-| Thuộc tính | Thời điểm áp dụng | Mục tiêu |
+| Attribute | When it applies | Goal |
 |---|---|---|
-| connectionTimeout | Sau khi accept kết nối, chờ request ban đầu | Không giữ socket mở quá lâu khi client chưa bắt đầu gửi request |
-| keepAliveTimeout | Sau khi response hoàn tất, chờ request tiếp theo | Cân bằng tái sử dụng kết nối và giải phóng socket nhàn rỗi |
-| connectionUploadTimeout | Trong giai đoạn đọc dữ liệu upload khi được bật | Cho phép upload có khoảng chờ dài hơn |
-| asyncTimeout | Khi request đang ở chế độ Servlet async | Giới hạn thời gian xử lý bất đồng bộ |
+| `connectionTimeout` | After accepting a connection, waiting for the initial request | Avoid holding sockets open too long when a client has not started sending a request |
+| `keepAliveTimeout` | After a response completes, waiting for the next request | Balance connection reuse against freeing idle sockets |
+| `connectionUploadTimeout` | During upload data reading when enabled | Allow uploads a longer wait window |
+| `asyncTimeout` | When a request is in Servlet async mode | Cap asynchronous processing duration |
 
-Không nên đặt tất cả các giá trị bằng nhau chỉ vì chúng đều có đơn vị mili giây. Mỗi thuộc tính bảo vệ một giai đoạn khác nhau.
+Do not set all values equal merely because they share millisecond units. Each attribute protects a different stage.
 
 ### 4.2. maxKeepAliveRequests
 
-**maxKeepAliveRequests** giới hạn số request được phục vụ trên một kết nối persistent. Khi đạt giới hạn, Tomcat đóng kết nối sau response tương ứng.
+**`maxKeepAliveRequests`** limits how many requests are served over a single persistent connection. Once the limit is reached, Tomcat closes the connection after the corresponding response.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -189,17 +189,17 @@ Ví dụ:
     maxKeepAliveRequests="100" />
 ~~~
 
-Giá trị giới hạn giúp tái sử dụng kết nối trong một khoảng hợp lý. Giá trị quá thấp làm tăng số lần TCP/TLS handshake; giá trị quá cao hoặc không giới hạn cần được cân nhắc cùng tải, proxy, tài nguyên socket và chính sách vận hành.
+A finite cap enables connection reuse within a reasonable boundary. Too low a value increases TCP/TLS handshakes; too high or unlimited values should be evaluated alongside load, proxies, socket resources, and operational policy.
 
-HTTP/2 có mô hình multiplexing theo stream trên một kết nối, vì vậy không nên suy luận toàn bộ hành vi HTTP/2 chỉ từ ví dụ keep-alive HTTP/1.1 này.
+HTTP/2 uses stream multiplexing over a single connection, so do not extrapolate all HTTP/2 behavior solely from this HTTP/1.1 keep-alive example.
 
-## 5. asyncTimeout và thời gian xử lý bất đồng bộ
+## 5. asyncTimeout and asynchronous processing duration
 
-Servlet asynchronous processing cho phép ứng dụng tạm rời khỏi thread xử lý ban đầu trong khi công việc chờ một tác vụ hoặc sự kiện khác hoàn tất. Ví dụ, ứng dụng gọi dịch vụ bên ngoài, chờ callback hoặc thực hiện long polling.
+Servlet asynchronous processing allows an application to temporarily release the initial processing thread while waiting for another task or event to finish. Examples include calling an external service, awaiting a callback, or performing long polling.
 
-Tomcat cung cấp thuộc tính **asyncTimeout** trên Connector để đặt timeout mặc định cho asynchronous request.
+Tomcat provides the **`asyncTimeout`** attribute on the Connector to set the default timeout for asynchronous requests.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -209,32 +209,32 @@ Ví dụ:
     asyncTimeout="60000" />
 ~~~
 
-Giá trị 60.000 ms tương đương 60 giây.
+A value of 60,000 ms equals 60 seconds.
 
-Giá trị mặc định của asyncTimeout trong Tomcat thường là 30.000 ms (30 giây). Timeout thực tế của một AsyncContext có thể được ứng dụng điều chỉnh riêng.
+The default `asyncTimeout` in Tomcat is typically 30,000 ms (30 seconds). An application can adjust the effective timeout of a specific `AsyncContext` individually.
 
-Trong Servlet API, ứng dụng cũng có thể điều chỉnh timeout cho một AsyncContext cụ thể:
+In the Servlet API, an application can also set the timeout for a specific `AsyncContext`:
 
 ~~~java
 AsyncContext asyncContext = request.startAsync();
 asyncContext.setTimeout(60000);
 ~~~
 
-Để sử dụng async, Servlet và các Filter tham gia chuỗi xử lý phải cho phép asynchronous processing. Điều này có thể được khai báo qua web.xml hoặc annotation phù hợp.
+To use async, the Servlet and any Filters in the processing chain must support asynchronous processing. This can be declared via `web.xml` or the appropriate annotation.
 
-Điểm quan trọng:
+Key points:
 
-- asyncTimeout áp dụng cho vòng đời request asynchronous.
-- Nó không thay thế connectionTimeout.
-- Nó không phải thời gian chờ client thiết lập TCP.
-- Nó không tự động giới hạn thời gian của mọi lời gọi database hoặc HTTP client mà ứng dụng thực hiện.
-- Ứng dụng vẫn cần đặt timeout riêng cho các dependency như JDBC, HTTP client, message broker và tác vụ nền.
+- `asyncTimeout` applies to the lifecycle of an asynchronous request.
+- It does not replace `connectionTimeout`.
+- It is not the time waited for a client to establish TCP.
+- It does not automatically bound the duration of every database or HTTP client call made by the application.
+- The application still needs explicit timeouts for dependencies such as JDBC, HTTP clients, message brokers, and background tasks.
 
-Nếu request đồng bộ bị treo trong một Servlet, asyncTimeout không tự động cắt bỏ đoạn code đang chạy đó.
+If a synchronous request hangs inside a Servlet, `asyncTimeout` does not automatically abort that running code.
 
-## 6. Các timeout thuộc những lớp khác nhau
+## 6. Timeouts belong to different layers
 
-Một request đi qua nhiều thành phần, mỗi thành phần có thể có timeout riêng:
+A request passes through multiple components, each of which can have its own timeouts:
 
 ~~~mermaid
 flowchart LR
@@ -250,27 +250,27 @@ flowchart LR
     DB -. "query / socket timeout" .-> DB
 ~~~
 
-| Lớp | Ví dụ timeout | Phạm vi |
+| Layer | Timeout examples | Scope |
 |---|---|---|
-| Client | Connect timeout, response/read timeout, overall call deadline | Thời gian client chờ kết nối hoặc kết quả |
-| Load balancer / reverse proxy | Idle timeout, upstream read timeout, request body timeout | Kết nối và trao đổi giữa proxy với client/Tomcat |
-| Tomcat Connector | connectionTimeout, keepAliveTimeout, connectionUploadTimeout | Chờ dữ liệu trên kết nối và tái sử dụng socket |
-| Servlet async | asyncTimeout hoặc AsyncContext.setTimeout | Vòng đời request asynchronous |
-| Application | Deadline nghiệp vụ, timeout xử lý | Logic trong Servlet/controller/service |
-| Database | Query timeout, socket timeout, pool acquisition timeout | Truy vấn và lấy kết nối database |
-| Downstream HTTP client | Connect/read/response timeout | Gọi dịch vụ bên ngoài |
+| Client | Connect timeout, response/read timeout, overall call deadline | How long the client waits for connection or result |
+| Load balancer / reverse proxy | Idle timeout, upstream read timeout, request body timeout | Connections and traffic between proxy and client/Tomcat |
+| Tomcat Connector | `connectionTimeout`, `keepAliveTimeout`, `connectionUploadTimeout` | Waiting for data on connections and socket reuse |
+| Servlet async | `asyncTimeout` or `AsyncContext.setTimeout` | Asynchronous request lifecycle |
+| Application | Business deadline, processing timeout | Logic in Servlet/controller/service |
+| Database | Query timeout, socket timeout, pool acquisition timeout | Database queries and connection acquisition |
+| Downstream HTTP client | Connect/read/response timeout | Calling external services |
 
-Một tầng có thể đóng kết nối trước khi tầng khác hết timeout. Ví dụ, proxy có upstream read timeout 30 giây nhưng ứng dụng mất 45 giây mới trả response. Proxy có thể đóng kết nối trước khi Tomcat hoặc ứng dụng hoàn tất.
+One layer can close a connection before another layer times out. For example, a proxy has a 30-second upstream read timeout while the application takes 45 seconds to return a response. The proxy can close the connection before Tomcat or the application finishes.
 
-Do đó, cần thống nhất timeout giữa client, proxy, Tomcat và dependency. Timeout ở lớp ngoài thường phải đủ dài để cho phép lớp trong hoàn thành công việc dự kiến, nhưng vẫn phải có giới hạn để tránh giữ tài nguyên vô thời hạn.
+Therefore, align timeouts across clients, proxies, Tomcat, and dependencies. Outer-layer timeouts usually must be long enough to let inner layers finish expected work, while still remaining bounded to avoid holding resources indefinitely.
 
-## 7. Cấu hình mẫu theo từng tình huống
+## 7. Sample configurations by scenario
 
-Các giá trị dưới đây là ví dụ để hiểu cách phối hợp, không phải cấu hình mặc định phù hợp cho mọi hệ thống.
+The values below are illustrative examples showing how settings work together, not universal defaults suitable for every system.
 
-### 7.1. API thông thường
+### 7.1. Typical API
 
-Với API nhận request nhỏ và phản hồi nhanh:
+For an API receiving small requests and responding quickly:
 
 ~~~xml
 <Connector
@@ -281,11 +281,11 @@ Với API nhận request nhỏ và phản hồi nhanh:
     maxKeepAliveRequests="100" />
 ~~~
 
-Mục tiêu là giới hạn thời gian chờ request ban đầu và giải phóng kết nối keep-alive nhàn rỗi sau một khoảng hợp lý.
+The goal is to bound initial request waiting and release idle keep-alive connections after a reasonable period.
 
-### 7.2. API nhận file upload
+### 7.2. File upload API
 
-Với endpoint nhận file lớn từ client có băng thông không ổn định:
+For an endpoint receiving large files from clients with unstable bandwidth:
 
 ~~~xml
 <Connector
@@ -297,11 +297,11 @@ Với endpoint nhận file lớn từ client có băng thông không ổn địn
     keepAliveTimeout="15000" />
 ~~~
 
-Cần phối hợp thêm giới hạn multipart ở ứng dụng và giới hạn body ở proxy. Không nên chỉ tăng timeout mà bỏ qua dung lượng tối đa, quyền ghi file tạm, dung lượng đĩa và chính sách dọn file.
+Pair this with application multipart limits and proxy body limits. Do not just raise the timeout while ignoring maximum sizes, temp directory write permissions, disk space, and cleanup policies.
 
-### 7.3. Endpoint asynchronous hoặc long polling
+### 7.3. Asynchronous or long-polling endpoint
 
-Với endpoint có xử lý asynchronous:
+For an endpoint with asynchronous processing:
 
 ~~~xml
 <Connector
@@ -312,13 +312,13 @@ Với endpoint có xử lý asynchronous:
     asyncTimeout="60000" />
 ~~~
 
-Ứng dụng cần xác định deadline nghiệp vụ, xử lý callback hoàn tất và xử lý trường hợp timeout/cancel. Proxy phía trước cũng cần timeout tương thích với thời gian chờ mà endpoint công bố.
+The application must define business deadlines, handle completion callbacks, and handle timeout/cancel paths. Upstream proxies must also have timeouts compatible with the wait time advertised by the endpoint.
 
-### 7.4. Lưu ý khi cấu hình HTTPS
+### 7.4. Notes when configuring HTTPS
 
-HTTPS Connector có thể dùng cùng các thuộc tính timeout liên quan đến HTTP, nhưng còn có các giai đoạn TLS handshake và chính sách timeout ở tầng TLS/socket tùy protocol handler.
+An HTTPS Connector can use the same HTTP-related timeout attributes, while also involving TLS handshake stages and TLS/socket-layer timeout policies depending on the protocol handler.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <Connector
@@ -327,111 +327,110 @@ Ví dụ:
     SSLEnabled="true"
     connectionTimeout="20000"
     keepAliveTimeout="15000">
-    <!-- Cấu hình SSLHostConfig và certificate phù hợp -->
+    <!-- Configure SSLHostConfig and appropriate certificate -->
 </Connector>
 ~~~
 
-Không nên xem connectionTimeout là cấu hình đầy đủ cho mọi timeout TLS. Khi gặp lỗi handshake, cần kiểm tra cấu hình SSL, chứng thư, SNI, proxy và các thuộc tính TLS liên quan của đúng phiên bản Tomcat.
+Do not treat `connectionTimeout` as a complete configuration for all TLS timeouts. When encountering handshake errors, inspect SSL configuration, certificates, SNI, proxies, and relevant TLS attributes for your exact Tomcat version.
 
-## 8. Chọn timeout dựa trên hành vi tải
+## 8. Choosing timeouts based on traffic behavior
 
-Không có một giá trị duy nhất phù hợp với mọi Connector. Hãy dựa vào loại request và đặc tính client:
+No single value fits every Connector. Base settings on request types and client characteristics:
 
-| Loại lưu lượng | Đặc điểm | Cách tiếp cận |
+| Traffic type | Characteristics | Approach |
 |---|---|---|
-| API JSON nhỏ | Body nhỏ, xử lý nhanh | connectionTimeout hữu hạn; keepAliveTimeout vừa phải |
-| Trình duyệt tải trang | Nhiều request nhỏ, tái sử dụng kết nối | keepAliveTimeout cân bằng với proxy và client |
-| Upload file | Body lớn, tốc độ truyền biến động | connectionUploadTimeout dài hơn; giới hạn kích thước riêng |
-| Streaming response | Response được ghi theo thời gian | Xem timeout proxy/client và cơ chế flush; không nhầm với upload timeout |
-| Long polling | Request async chờ sự kiện | asyncTimeout và proxy timeout phải tương thích |
-| WebSocket | Kết nối sống lâu, dữ liệu hai chiều | Xem cấu hình WebSocket idle timeout và proxy; không dùng keepAliveTimeout HTTP để thay thế |
-| Client nội bộ ổn định | Độ trễ thấp, kiểm soát được | Có thể dùng timeout ngắn hơn, nhưng vẫn cần xét retry và đỉnh tải |
+| Small JSON API | Small bodies, fast processing | Finite `connectionTimeout`; moderate `keepAliveTimeout` |
+| Browser page loads | Many small requests, connection reuse | Balance `keepAliveTimeout` with proxy and client |
+| File uploads | Large bodies, variable transfer speeds | Longer `connectionUploadTimeout`; separate size limits |
+| Streaming responses | Response written over time | Check proxy/client timeouts and flush behavior; do not confuse with upload timeout |
+| Long polling | Async request awaiting events | Align `asyncTimeout` and proxy timeouts |
+| WebSocket | Long-lived connections, bidirectional data | Check WebSocket idle timeout and proxy config; do not use HTTP `keepAliveTimeout` as a substitute |
+| Stable internal clients | Low latency, controlled environment | Shorter timeouts possible, while still accounting for retries and traffic peaks |
 
-Timeout quá ngắn có thể cắt request hợp lệ. Timeout quá dài có thể giữ socket, thread hoặc trạng thái request lâu hơn cần thiết. Cần quan sát phân vị độ trễ, thời gian upload thực tế và số lượng kết nối đồng thời trước khi thay đổi.
+Timeouts that are too short can cut off valid requests. Timeouts that are too long can hold sockets, threads, or request state longer than necessary. Observe latency percentiles, actual upload durations, and concurrent connection counts before tuning.
 
-## 9. Ảnh hưởng đến tài nguyên và bảo vệ Connector
+## 9. Impact on resources and Connector protection
 
-Timeout không chỉ ảnh hưởng trải nghiệm client mà còn tác động đến tài nguyên server.
+Timeouts affect not only client experience but also server resource consumption.
 
-### 9.1. Kết nối nhàn rỗi
+### 9.1. Idle connections
 
-Nếu keepAliveTimeout quá dài, nhiều kết nối không gửi request vẫn chiếm socket và cấu trúc quản lý kết nối. Nếu quá ngắn, client phải mở lại kết nối thường xuyên, làm tăng chi phí TCP/TLS handshake.
+If `keepAliveTimeout` is too long, many idle connections continue occupying sockets and connection-tracking structures. If too short, clients reopen connections frequently, raising TCP/TLS handshake overhead.
 
-### 9.2. Client gửi chậm
+### 9.2. Slow-sending clients
 
-Nếu connectionTimeout quá dài và server cho phép quá nhiều kết nối, client có thể giữ tài nguyên bằng cách gửi request line/header rất chậm. Cần kết hợp:
+If `connectionTimeout` is too long and the server permits too many connections, clients can tie up resources by sending request lines/headers very slowly. Combine:
 
-- connectionTimeout hữu hạn.
-- maxConnections phù hợp với năng lực máy chủ.
-- Giới hạn kích thước và số lượng header.
-- Reverse proxy có cơ chế bảo vệ slow client.
-- Rate limiting hoặc giới hạn kết nối ở lớp biên nếu phù hợp.
+- Finite `connectionTimeout`.
+- `maxConnections` aligned with server capacity.
+- Header size and count limits.
+- Reverse proxy protections against slow clients.
+- Rate limiting or connection caps at the edge where appropriate.
 
-### 9.3. Upload chậm
+### 9.3. Slow uploads
 
-Upload timeout quá dài có thể khiến kết nối upload chậm tồn tại lâu. Khi tải cao, cần theo dõi số request đang đọc body, dung lượng file tạm, disk I/O và số worker thread đang bận.
+An overly long upload timeout lets slow upload connections persist for a long time. Under high load, monitor requests actively reading bodies, temporary file sizes, disk I/O, and busy worker threads.
 
-### 9.4. Không tăng timeout để che lỗi dependency
+### 9.4. Do not raise timeouts to mask dependency errors
 
-Nếu request bị chậm vì database pool cạn hoặc downstream service treo, tăng connectionTimeout thường không giải quyết nguyên nhân. Cần tìm đúng timeout ở lớp database, HTTP client, queue hoặc logic ứng dụng.
+If requests slow down because the database pool is exhausted or a downstream service hangs, raising `connectionTimeout` usually does not address the cause. Locate the true timeout at the database, HTTP client, queue, or application logic layer.
 
-## 10. Đọc log và metrics để tìm timeout
+## 10. Reading logs and metrics to locate timeouts
 
-Khi Tomcat đóng kết nối, client có thể chỉ nhìn thấy lỗi reset, EOF hoặc timeout. Hãy đối chiếu log và metrics ở nhiều lớp:
+When Tomcat closes a connection, the client may only observe a reset, EOF, or timeout. Correlate logs and metrics across multiple layers:
 
-- Access log: request có đến Tomcat không, status code là gì, thời gian xử lý được ghi nhận ra sao.
-- Catalina log: có thông báo lỗi parse request, socket, connector hoặc deploy hay không.
-- Application log: request đã vào Filter/Servlet chưa, có request ID hay không, đang chờ dependency nào.
-- Connector metrics/JMX: số kết nối hiện tại, số thread đang bận, số request, thời gian xử lý, bytes received/sent.
-- Reverse proxy log: upstream connect time, header time, response time và lý do đóng kết nối.
-- Client telemetry: connect time, time to first byte và overall request duration.
+- Access log: did the request reach Tomcat, what was the status code, and how was processing duration recorded?
+- Catalina log: are there request parsing, socket, connector, or deployment errors?
+- Application log: did the request enter Filters/Servlets, is there a request ID, and which dependency is it waiting on?
+- Connector metrics/JMX: current connections, busy threads, request count, processing time, bytes received/sent.
+- Reverse proxy log: upstream connect time, header time, response time, and connection close reason.
+- Client telemetry: connect time, time to first byte, and overall request duration.
 
-Một số thuộc tính của GlobalRequestProcessor thường hữu ích khi quan sát qua JMX gồm requestCount, errorCount, processingTime, maxTime, bytesReceived, bytesSent, currentThreadCount và currentThreadsBusy. Tên MBean và thuộc tính có thể khác theo phiên bản, connector hoặc cách bật JMX.
+Several `GlobalRequestProcessor` attributes useful when inspecting via JMX include `requestCount`, `errorCount`, `processingTime`, `maxTime`, `bytesReceived`, `bytesSent`, `currentThreadCount`, and `currentThreadsBusy`. MBean and attribute names can differ by version, connector, or JMX configuration.
 
-Khi phân tích, hãy dùng cùng một request ID xuyên qua proxy và ứng dụng nếu có thể. Điều đó giúp xác định request dừng trước Connector, trong lúc đọc body, trong Servlet hay khi trả response.
+When analyzing, propagate the same request ID across the proxy and application if possible. That helps pinpoint whether a request stalled before the Connector, while reading the body, inside the Servlet, or while returning the response.
 
-## 11. Bảng khoanh vùng lỗi theo triệu chứng
+## 11. Symptom-based isolation table
 
-| Triệu chứng | Giai đoạn có thể liên quan | Hướng kiểm tra |
+| Symptom | Potentially involved stage | What to check |
 |---|---|---|
-| Client không thiết lập được TCP | Trước khi Tomcat accept socket | DNS, firewall, listener, route và client connect timeout |
-| TCP đã kết nối nhưng client không gửi request | Chờ request ban đầu | connectionTimeout, client và proxy |
-| Request header bị gửi chậm | Đọc request line/header | connectionTimeout, giới hạn header, proxy chống slow client |
-| Upload bị ngắt giữa chừng | Đọc request body | connectionUploadTimeout, disableUploadTimeout, proxy body timeout và giới hạn upload |
-| Client gửi nhiều request trên một kết nối rồi bị đóng | Keep-alive | keepAliveTimeout, maxKeepAliveRequests và timeout proxy |
-| API async kết thúc quá sớm | Async request | asyncTimeout, AsyncContext timeout và proxy read timeout |
-| Servlet chạy lâu rồi client timeout | Xử lý ứng dụng | Application deadline, DB/downstream timeout và proxy response timeout |
-| CPU thấp nhưng nhiều request bị treo | Thread hoặc I/O chờ | currentThreadsBusy, thread dump, upload chậm và dependency |
-| Upload trả 413 hoặc bị từ chối do kích thước | Giới hạn body | Proxy body limit, multipart max-file-size/max-request-size và cấu hình ứng dụng |
-| WebSocket bị đóng khi idle | Kết nối WebSocket | WebSocket idle timeout, ping/pong và proxy idle timeout |
+| Client fails to establish TCP | Before Tomcat accepts the socket | DNS, firewall, listener, routing, and client connect timeout |
+| TCP connected but client sends no request | Waiting for initial request | `connectionTimeout`, client, and proxy |
+| Request headers sent slowly | Reading request line/headers | `connectionTimeout`, header limits, proxy slow-client protection |
+| Upload interrupted mid-transfer | Reading request body | `connectionUploadTimeout`, `disableUploadTimeout`, proxy body timeout, and upload limits |
+| Client sends several requests on one connection then closes | Keep-alive | `keepAliveTimeout`, `maxKeepAliveRequests`, and proxy timeouts |
+| Async API finishes prematurely | Async request | `asyncTimeout`, `AsyncContext` timeout, and proxy read timeout |
+| Servlet runs long and client times out | Application processing | Application deadline, DB/downstream timeouts, and proxy response timeout |
+| Low CPU yet many requests hang | Waiting threads or I/O | `currentThreadsBusy`, thread dumps, slow uploads, and dependencies |
+| Upload returns 413 or is rejected for size | Body limits | Proxy body limit, multipart `max-file-size`/`max-request-size`, and app config |
+| WebSocket closes when idle | WebSocket connection | WebSocket idle timeout, ping/pong, and proxy idle timeout |
 
-## 12. Quy trình kiểm tra sau khi thay đổi
+## 12. Post-change verification process
 
-Khi thay đổi timeout trên Connector, nên thực hiện theo thứ tự:
+When changing Connector timeouts, proceed in order:
 
-1. Xác định chính xác Connector và protocol handler đang phục vụ traffic.
-2. Ghi lại giá trị hiện tại và xác định timeout đang tác động đến giai đoạn nào.
-3. Kiểm tra timeout ở client, reverse proxy, load balancer và dependency.
-4. Thay đổi một nhóm giá trị có quan hệ trực tiếp, chẳng hạn connectionTimeout và connectionUploadTimeout.
-5. Kiểm tra cấu hình XML hợp lệ và khởi động/reload theo quy trình vận hành của instance.
-6. Gửi request bình thường để xác nhận không phát sinh lỗi mới.
-7. Thử client không gửi request line, upload chậm, upload lớn và keep-alive idle trong môi trường kiểm thử.
-8. Theo dõi access log, connector metrics, thread usage và proxy log.
-9. So sánh tỷ lệ timeout, số kết nối, latency và lỗi trước/sau thay đổi.
-10. Ghi lại giá trị mới cùng lý do, phạm vi ảnh hưởng và cách rollback.
+1. Identify the exact Connector and protocol handler serving traffic.
+2. Record current values and determine which stage the timeout affects.
+3. Check timeouts at clients, reverse proxies, load balancers, and dependencies.
+4. Change one directly related group of values, such as `connectionTimeout` and `connectionUploadTimeout`.
+5. Validate XML configuration syntax and start/reload per the instance's operational procedure.
+6. Send normal requests to verify no new errors appear.
+7. Test clients sending no request line, slow uploads, large uploads, and idle keep-alive in a test environment.
+8. Monitor access logs, connector metrics, thread usage, and proxy logs.
+9. Compare timeout rates, connection counts, latency, and errors before/after the change.
+10. Document the new values along with rationale, scope of impact, and rollback steps.
 
-Không nên thử nghiệm slow client hoặc tải lớn trên production nếu chưa có kế hoạch kiểm soát lưu lượng và ảnh hưởng tài nguyên.
+Do not test slow clients or heavy loads in production without a plan to control traffic and resource impact.
 
-## 13. Ghi nhớ
+## 13. Summary
 
-Hãy gắn mỗi timeout với đúng giai đoạn:
+Tie each timeout to its exact stage:
 
-- **connectionTimeout:** chờ dữ liệu request ban đầu sau khi Tomcat accept kết nối.
-- **connectionUploadTimeout:** khoảng chờ đọc dữ liệu upload khi cấu hình cho phép dùng timeout riêng.
-- **keepAliveTimeout:** chờ request tiếp theo sau khi response trước đã hoàn tất.
-- **maxKeepAliveRequests:** giới hạn số request trên một kết nối persistent.
-- **asyncTimeout:** thời gian chờ mặc định cho request Servlet asynchronous.
-- **Application, proxy và client timeout:** giới hạn ở những lớp khác của đường đi.
+- **`connectionTimeout`:** waiting for initial request data after Tomcat accepts the connection.
+- **`connectionUploadTimeout`:** upload data read wait window when configuration enables a separate upload timeout.
+- **`keepAliveTimeout`:** waiting for the next request after the previous response finishes.
+- **`maxKeepAliveRequests`:** limit on requests over a single persistent connection.
+- **`asyncTimeout`:** default wait time for Servlet asynchronous requests.
+- **Application, proxy, and client timeouts:** limits at other layers along the path.
 
-connectionTimeout không phải deadline tổng của request và cũng không phải TCP connect timeout ở phía client. Khi phân biệt được thời gian chờ dữ liệu với thời gian xử lý ứng dụng, người vận hành có thể chọn giá trị phù hợp cho API, upload, keep-alive và asynchronous request, đồng thời khoanh vùng lỗi timeout theo đúng thành phần gây ra.
-
+`connectionTimeout` is neither an overall request deadline nor a client-side TCP connect timeout. By distinguishing data wait times from application processing times, operators can pick suitable values for APIs, uploads, keep-alive, and asynchronous requests while isolating timeout errors to the exact component responsible.

@@ -1,99 +1,99 @@
-# RAM role cho ECS và danh tính workload trên ACK
+# RAM roles for ECS and workload identity on ACK
 
-Một ứng dụng chạy trên Alibaba Cloud thường cần gọi API của dịch vụ khác: backend trên **Elastic Compute Service (ECS)** đọc tệp cấu hình từ **Object Storage Service (OSS)**, tác vụ nền truy vấn thông tin tài nguyên, hoặc một **Pod trong Container Service for Kubernetes (ACK)** ghi kết quả vào bucket riêng. Nếu đặt AccessKey lâu dài trong mã nguồn, biến môi trường hay Kubernetes Secret, việc rò rỉ khóa có thể khiến kẻ khác sử dụng quyền của ứng dụng cho đến khi khóa bị thu hồi.
+An application running on Alibaba Cloud often needs to call APIs of other services: a backend on **Elastic Compute Service (ECS)** reads config files from **Object Storage Service (OSS)**, a background job queries resource information, or a **Pod in Container Service for Kubernetes (ACK)** writes results to a dedicated bucket. If long-term AccessKeys are placed in source code, environment variables, or Kubernetes Secrets, a leaked key allows unauthorized parties to exercise the application's permissions until the key is revoked.
 
-**RAM role** và **Security Token Service (STS)** giải quyết nhu cầu danh tính của workload bằng cách cấp thông tin xác thực **tạm thời, có phạm vi quyền được kiểm soát**. Trên ECS, workload thường kế thừa danh tính từ *instance RAM role* gắn với máy. Trên ACK, **RAM Roles for Service Accounts (RRSA)** cho phép một Pod dùng **Kubernetes ServiceAccount** và **OIDC** để nhận RAM role riêng, tách quyền của Pod khỏi quyền của node.
+**RAM roles** and **Security Token Service (STS)** solve workload identity needs by issuing **temporary, permission-scoped** credentials. On ECS, workloads typically inherit identity from an *instance RAM role* attached to the machine. On ACK, **RAM Roles for Service Accounts (RRSA)** allows a Pod to use a **Kubernetes ServiceAccount** and **OIDC** to obtain a dedicated RAM role, isolating Pod permissions from node permissions.
 
-Bài học thuộc chương **Danh tính và phân quyền RAM** của module **CLOUD_PROVIDERS_ALIBABA**, nơi người học xây dựng và vận hành ứng dụng Alibaba Cloud từ account/RAM, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless, giám sát và kiểm soát chi phí. Trọng tâm thực hành là thiết kế danh tính cho hai workload đọc một vùng dữ liệu OSS với **quyền tối thiểu**, có thể kiểm tra và truy vết.
+This lesson belongs to the **RAM Identity and Access Management** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, where learners build and operate Alibaba Cloud applications from accounts/RAM, VPC, ECS, OSS, and databases to containers, serverless, monitoring, and cost control. The practical focus is designing identities for two workloads reading an OSS data area with **least privilege**, verifiable and traceable.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **RAM user**, **RAM role**, **trust policy**, **permission policy**, **STS session** và **Kubernetes ServiceAccount**.
-2. Tạo RAM role mà ECS được tin cậy để sử dụng, gắn role vào instance và cấu hình SDK/CLI dùng thông tin xác thực tạm thời.
-3. Giải thích vì sao role của ECS node không đáp ứng yêu cầu cách ly danh tính giữa nhiều Pod trên ACK.
-4. Thiết kế **RRSA** bằng OIDC provider của cluster, RAM role, điều kiện `oidc:sub`, ServiceAccount và webhook (hoặc token projection thủ công).
-5. Xác minh danh tính thực đang gọi API, kiểm thử cả quyền được phép và quyền bị từ chối; chẩn đoán lỗi IAM/RRSA phổ biến.
-6. Vận dụng nguyên tắc least privilege, giảm nguy cơ lộ metadata/STS token, kiểm toán bằng ActionTrail và đánh giá ảnh hưởng vận hành.
+1. Distinguish **RAM user**, **RAM role**, **trust policy**, **permission policy**, **STS session**, and **Kubernetes ServiceAccount**.
+2. Create a RAM role trusted by ECS, attach the role to an instance, and configure SDK/CLI to use temporary credentials.
+3. Explain why an ECS node's role does not meet identity isolation requirements across multiple Pods on ACK.
+4. Design **RRSA** with the cluster's OIDC provider, RAM role, `oidc:sub` condition, ServiceAccount, and webhook (or manual token projection).
+5. Verify the actual identity calling APIs, test both allowed and denied permissions, and diagnose common IAM/RRSA errors.
+6. Apply least privilege, mitigate metadata/STS token exposure risks, audit with ActionTrail, and assess operational impacts.
 
-## 2. RAM role, STS và các ranh giới quyền
+## 2. RAM roles, STS, and permission boundaries
 
-### 2.1. RAM user khác RAM role
+### 2.1. RAM users vs. RAM roles
 
-**Resource Access Management (RAM)** quản lý danh tính và quyền truy cập tài nguyên trên Alibaba Cloud. Một RAM user có thể có thông tin đăng nhập lâu dài hoặc AccessKey để truy cập API theo quyền được cấp. Một **RAM role** không có mật khẩu hoặc AccessKey lâu dài gắn cố định; khi một chủ thể **được tin cậy** đảm nhận role, STS cấp thông tin xác thực tạm thời.
+**Resource Access Management (RAM)** manages identities and resource access permissions on Alibaba Cloud. A RAM user can hold long-term login credentials or AccessKeys to call APIs per granted permissions. A **RAM role** has no fixed password or long-term AccessKey; when a **trusted** principal assumes the role, STS issues temporary credentials.
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| **RAM user** | Danh tính người dùng/chương trình, có thể sở hữu credentials lâu dài | Người vận hành tài nguyên lab |
-| **RAM role** | Danh tính quyền hạn được chủ thể đáng tin cậy đảm nhận | `ecs-oss-read-role`, `ack-orders-oss-role` |
-| **Trust policy** | Quyết định *ai hoặc thực thể nào được assume role*, kèm điều kiện | Chỉ ECS service, hoặc OIDC token của ServiceAccount xác định |
-| **Permission policy** | Quyết định *role được phép thực hiện hành động nào lên tài nguyên nào* | `oss:GetObject` trong một tiền tố object |
-| **STS temporary credentials** | AccessKey ID, AccessKey Secret và SecurityToken tạm thời, có hạn sử dụng | Phiên API của ứng dụng |
-| **ARN** | Định danh tài nguyên Alibaba Cloud | `acs:ram::1234567890123456:role/ack-orders-oss-role` |
+| **RAM user** | User/program identity, can hold long-term credentials | Lab resource operator |
+| **RAM role** | Permission-bearing identity assumed by trusted principals | `ecs-oss-read-role`, `ack-orders-oss-role` |
+| **Trust policy** | Determines *who or what entity can assume the role*, with conditions | Only the ECS service, or OIDC token of a specific ServiceAccount |
+| **Permission policy** | Determines *which actions the role can perform on which resources* | `oss:GetObject` within an object prefix |
+| **STS temporary credentials** | Temporary AccessKey ID, AccessKey Secret, and SecurityToken with expiration | Application API session |
+| **ARN** | Alibaba Cloud resource identifier | `acs:ram::1234567890123456:role/ack-orders-oss-role` |
 
-Một request thành công cần **cả hai tầng điều kiện**: workload thực sự được phép assume role, **và** role có quyền gọi API trên tài nguyên đích (cộng với mọi giới hạn hiệu lực khác như bucket policy, explicit deny và điều kiện truy cập).
+A successful request requires **both control layers**: the workload is genuinely permitted to assume the role, **and** the role has permission to call the API on the target resource (plus any other effective constraints like bucket policies, explicit denies, and access conditions).
 
-**Hai policy phục vụ hai câu hỏi khác nhau:**
+**Two policies answer two different questions:**
 
-- **Trust policy:** “ECS service hoặc ServiceAccount nào được nhận role này?”
-- **Permission policy:** “Sau khi nhận role, ứng dụng được phép làm gì?”
+- **Trust policy:** "Which ECS service or ServiceAccount can receive this role?"
+- **Permission policy:** "After receiving the role, what is the application allowed to do?"
 
-Không sửa trust policy thành quyền wildcard để “chữa” lỗi gọi OSS, và cũng không tăng quyền OSS để giải quyết lỗi `AssumeRoleWithOIDC`. Hai lỗi nằm ở các lớp khác nhau.
+Never change a trust policy to wildcard permissions to "fix" an OSS call error, and never expand OSS permissions to solve an `AssumeRoleWithOIDC` error. The two errors occur at different layers.
 
-### 2.2. Luồng thông tin xác thực tạm thời
+### 2.2. Temporary credential flow
 
 ~~~mermaid
 flowchart LR
-    A["Workload trên ECS / ACK"] --> B["Cơ chế nhận danh tính của môi trường"]
+    A["Workload on ECS / ACK"] --> B["Environment identity mechanism"]
     B --> C["RAM trust policy / STS"]
-    C --> D["Credentials STS tạm thời"]
-    D --> E["SDK / CLI ký yêu cầu OpenAPI"]
-    E --> F{"Kiểm tra permission"}
-    F -->|Được phép| G["OSS / ECS / RDS ..."]
-    F -->|Bị từ chối| H["AccessDenied"]
+    C --> D["Temporary STS credentials"]
+    D --> E["SDK / CLI signs OpenAPI request"]
+    E --> F{"Permission check"}
+    F -->|Allowed| G["OSS / ECS / RDS ..."]
+    F -->|Denied| H["AccessDenied"]
 ~~~
 
-Thông tin xác thực tạm thời vẫn là **bí mật** trong thời hạn còn hiệu lực. Không được đưa chúng vào log, mã nguồn, báo lỗi trả cho client, chat hay repository. Điểm an toàn quan trọng là **workload có thể tự lấy và làm mới credentials**, thay vì con người phải lưu trữ hoặc xoay vòng một AccessKey lâu dài.
+Temporary credentials remain **secrets** while valid. Never put them in logs, source code, error responses returned to clients, chat, or repositories. A key security advantage is that **workloads can automatically obtain and refresh credentials**, rather than humans storing or rotating a long-term AccessKey.
 
-### 2.3. Workload identity khác quyền vào Kubernetes API
+### 2.3. Workload identity differs from Kubernetes API permissions
 
-Một Kubernetes ServiceAccount đại diện cho danh tính của tiến trình Pod **bên trong cluster**. Quyền đọc/ghi Pod, Secret hoặc Deployment trên Kubernetes API được kiểm soát qua **Kubernetes RBAC**. RRSA dùng token của ServiceAccount làm bằng chứng để **federate sang RAM role**, nơi quyền truy cập API Alibaba Cloud được RAM quyết định.
+A Kubernetes ServiceAccount represents the identity of Pod processes **inside the cluster**. Permissions to read/write Pods, Secrets, or Deployments on the Kubernetes API are controlled via **Kubernetes RBAC**. RRSA uses the ServiceAccount's token as proof to **federate to a RAM role**, where Alibaba Cloud API access permissions are decided by RAM.
 
-| Câu hỏi | Lớp quyết định |
+| Question | Decision layer |
 |---|---|
-| Pod có được gọi Kubernetes API để liệt kê Secret không? | Kubernetes RBAC |
-| Pod có được assume một RAM role không? | OIDC provider + RAM trust policy |
-| Sau khi assume role, Pod có đọc được `oss://app-data/readonly/report.json` không? | RAM permission policy và chính sách OSS liên quan |
-| Kỹ sư có được tạo hoặc cập nhật cluster ACK không? | RAM cho API quản lý ACK, cùng các quyền Kubernetes cần thiết |
+| Can a Pod call the Kubernetes API to list Secrets? | Kubernetes RBAC |
+| Can a Pod assume a RAM role? | OIDC provider + RAM trust policy |
+| After assuming the role, can the Pod read `oss://app-data/readonly/report.json`? | RAM permission policy and related OSS policies |
+| Can an engineer create or update an ACK cluster? | RAM for ACK management APIs, plus required Kubernetes permissions |
 
-Không đồng nhất “ServiceAccount có ClusterRole” với “ServiceAccount có quyền OSS”. Hai loại quyền thuộc các hệ thống khác nhau và cần được cấp riêng.
+Do not equate "ServiceAccount has a ClusterRole" with "ServiceAccount has OSS permissions." Those two permission types belong to different systems and must be granted separately.
 
-## 3. ECS instance RAM role: danh tính của ứng dụng trên máy chủ
+## 3. ECS instance RAM role: identity for applications on servers
 
-### 3.1. Cơ chế vận hành
+### 3.1. How it works
 
-Một **instance RAM role** là role mà **dịch vụ ECS** được trust để cấp cho một instance. Khi ứng dụng trên ECS cần gọi API Alibaba Cloud, thư viện Credentials có thể truy cập **Instance Metadata Service (IMDS)** của máy để lấy credentials STS cho role được gắn, rồi dùng chúng ký yêu cầu API.
+An **instance RAM role** is a role that the **ECS service** is trusted to provide to an instance. When an application on ECS needs to call Alibaba Cloud APIs, the Credentials library can access the machine's **Instance Metadata Service (IMDS)** to retrieve STS credentials for the attached role, then use them to sign API requests.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng trên ECS
+    participant App as Application on ECS
     participant SDK as SDK/Credentials
     participant IMDS as ECS IMDS
     participant API as OSS OpenAPI
-    App->>SDK: Đọc object
-    SDK->>IMDS: Yêu cầu credentials cho instance role
-    IMDS-->>SDK: STS credentials tạm thời
-    SDK->>API: GetObject (yêu cầu đã ký)
-    API-->>App: Dữ liệu hoặc lỗi quyền
-    Note over SDK,IMDS: SDK có thể tự làm mới khi credentials gần hết hạn
+    App->>SDK: Read object
+    SDK->>IMDS: Request credentials for instance role
+    IMDS-->>SDK: Temporary STS credentials
+    SDK->>API: GetObject (signed request)
+    API-->>App: Data or permission error
+    Note over SDK,IMDS: SDK can auto-refresh when credentials near expiry
 ~~~
 
-**Giới hạn cần thiết kế trước:** một ECS instance chỉ gắn được **một instance RAM role** tại một thời điểm. Nếu nhiều tiến trình trên cùng máy cần quyền khác nhau, chúng có thể vô tình dùng chung phạm vi quyền của instance. Vì vậy nên tách ứng dụng có ranh giới tin cậy khác nhau thành các instance hoặc môi trường thực thi phù hợp, và tránh gộp quyền quá rộng chỉ để “chạy được”.
+**Design limitation to plan ahead for:** an ECS instance can have only **one instance RAM role** attached at a time. If multiple processes on the same machine need different permissions, they may inadvertently share the instance's permission scope. Therefore, separate applications with differing trust boundaries onto suitable instances or execution environments, and avoid bundling overly broad permissions just to "make it work."
 
-### 3.2. Thiết kế trust policy dành cho ECS
+### 3.2. Designing a trust policy for ECS
 
-Trong RAM Console, tạo role với **Trusted Entity / Principal Type = Cloud Service** và chọn **ECS**. Trust policy tương đương có cấu trúc:
+In the RAM Console, create a role with **Trusted Entity / Principal Type = Cloud Service** and select **ECS**. The equivalent trust policy has the structure:
 
 ~~~json
 {
@@ -110,11 +110,11 @@ Trong RAM Console, tạo role với **Trusted Entity / Principal Type = Cloud Se
 }
 ~~~
 
-Điều này **cho phép dịch vụ ECS assume role**. Nó **không tự cấp quyền truy cập OSS**. Một permission policy riêng cần được gắn với role, ví dụ chính sách chỉ đọc object cụ thể ở mục kế tiếp.
+This **allows the ECS service to assume the role**. It **does not grant OSS access permissions by itself**. A separate permission policy must be attached to the role, such as the specific object read-only policy in the next section.
 
-### 3.3. Permission policy tối thiểu cho ví dụ OSS
+### 3.3. Minimal permission policy for the OSS example
 
-Giả sử workload chỉ được tải tệp từ prefix `readonly/` của bucket `app-data-example`; chính sách minh họa là:
+Suppose the workload may only download files from the `readonly/` prefix of bucket `app-data-example`; the illustrative policy is:
 
 ~~~json
 {
@@ -131,43 +131,43 @@ Giả sử workload chỉ được tải tệp từ prefix `readonly/` của buc
 }
 ~~~
 
-Chính sách này không cho phép ứng dụng xóa object, ghi object mới hoặc tự liệt kê toàn bộ bucket. Nếu ứng dụng cần gọi API khác như liệt kê object, phải đánh giá và cấp quyền chính xác cho API đó. `app-data-example` là **tên giả lập**; cần thay bằng bucket thật do môi trường lab quản lý và đối chiếu mẫu Resource ARN trong tài liệu quyền OSS hiện hành.
+This policy does not allow the application to delete objects, write new objects, or automatically list the entire bucket. If the application needs to call another API such as listing objects, evaluate and grant exact permissions for that API. `app-data-example` is a **fictional name**; replace it with a real bucket managed by the lab environment and check the Resource ARN pattern in current OSS authorization documentation.
 
-**Đọc theo prefix** có thể giúp giảm phạm vi rủi ro: ứng dụng xử lý báo cáo chỉ nhận quyền vào `readonly/*`, không truy cập `private/*`. Với các dịch vụ khác như RDS, quyền IAM dành cho **OpenAPI quản trị** không tự động thay thế tài khoản người dùng và quyền SQL của cơ sở dữ liệu.
+**Prefix-based reads** help shrink risk scope: a report-processing application receives access only to `readonly/*`, never accessing `private/*`. For other services such as RDS, IAM permissions for **management OpenAPIs** do not automatically replace database user accounts and SQL privileges.
 
-### 3.4. Các bước thực hiện bằng Console
+### 3.4. Console setup steps
 
-1. Chuẩn bị một ECS instance trong account/region lab đã được cấp phép, ví dụ Singapore (`ap-southeast-1`). Dùng tài nguyên hiện có nếu có thể để tránh tạo phí mới.
-2. Trong **RAM → Identities → Roles**, tạo role có principal là ECS và đặt tên dễ hiểu: `ecs-oss-read-role`.
-3. Tạo hoặc sử dụng permission policy giới hạn đúng hành động `oss:GetObject` và bucket/prefix yêu cầu.
-4. Gắn **permission policy** vào role; kiểm tra role đang trust `ecs.aliyuncs.com`.
-5. Mở **ECS → Instances**, chọn đúng region, chọn instance và dùng **Instance Settings → Attach/Detach RAM Role** (tên menu có thể thay đổi theo Console).
-6. Chọn `ecs-oss-read-role`; xác nhận. Đảm bảo người thao tác có quyền quản lý/attach role và **`ram:PassRole`** theo tài liệu.
-7. Kiểm tra ứng dụng có thể lấy credentials và gọi một API **chỉ đọc**. Kiểm tra đồng thời một thao tác nằm **ngoài** quyền cho phép phải bị từ chối.
+1. Prepare an ECS instance in an authorized lab account/region, e.g., Singapore (`ap-southeast-1`). Reuse existing resources if possible to avoid incurring new charges.
+2. In **RAM → Identities → Roles**, create a role with ECS as principal and give it a clear name: `ecs-oss-read-role`.
+3. Create or use a permission policy restricting exact `oss:GetObject` actions and the required bucket/prefix.
+4. Attach the **permission policy** to the role; verify the role trusts `ecs.aliyuncs.com`.
+5. Open **ECS → Instances**, select the right region, select the instance, and use **Instance Settings → Attach/Detach RAM Role** (menu names may vary across Console versions).
+6. Select `ecs-oss-read-role` and confirm. Ensure the operator has permissions to manage/attach roles and **`ram:PassRole`** per documentation.
+7. Verify the application can retrieve credentials and invoke a **read-only** API. Simultaneously verify an operation **outside** allowed permissions is denied.
 
-**Lưu ý:** quyền của người **gắn role vào ECS** và quyền mà **workload nhận được sau khi gắn role** là hai tập quyền khác nhau. Không gán `ram:PassRole` hoặc quyền tạo role tràn lan cho ứng dụng chỉ cần đọc OSS.
+**Note:** the permissions of the person **attaching a role to ECS** and the permissions the **workload receives after the role is attached** are two distinct permission sets. Do not broadly grant `ram:PassRole` or role-creation permissions to an application that only needs to read OSS.
 
-### 3.5. Dùng Alibaba Cloud CLI ngay trên ECS
+### 3.5. Using Alibaba Cloud CLI directly on ECS
 
-Với Alibaba Cloud CLI **3.3.0 trở lên** chạy trên ECS có gắn role, có thể cấu hình profile dùng cơ chế `EcsRamRole`:
+With Alibaba Cloud CLI **3.3.0 or later** running on an ECS instance with an attached role, configure a profile using the `EcsRamRole` mechanism:
 
 ~~~bash
-# Chạy trên ECS, không phải laptop ở ngoài ECS
+# Run on ECS, not on a laptop outside ECS
 aliyun version
 aliyun configure --mode EcsRamRole --profile EcsOssRead
 
-# Nhập tên role đã gắn và region theo lời nhắc.
-# Kiểm tra danh tính đang được sử dụng
+# Enter the attached role name and region at prompts.
+# Verify the identity currently in use
 aliyun sts get-caller-identity
 ~~~
 
-Kết quả dự kiến có `IdentityType` biểu thị assumed role và `Arn` chứa phần `assumed-role/ecs-oss-read-role/...`. Tên role, region và profile phải khớp với môi trường. `sts get-caller-identity` là thao tác hữu ích để xác nhận **danh tính**, nhưng không chứng minh role có toàn bộ quyền cần thiết: vẫn phải kiểm thử API OSS tương ứng.
+Expected output includes `IdentityType` indicating assumed role and `Arn` containing `assumed-role/ecs-oss-read-role/...`. Role name, region, and profile must match the environment. `sts get-caller-identity` is useful to confirm **identity**, though it does not prove the role has all required permissions: the corresponding OSS API must still be tested.
 
-**Không dùng `EcsRamRole` trên máy cá nhân** rồi kỳ vọng tìm được metadata của ECS. Cơ chế này phải chạy trong môi trường instance hỗ trợ IMDS.
+**Do not use `EcsRamRole` on a personal laptop** and expect to find ECS metadata. This mechanism must run in an instance environment supporting IMDS.
 
-### 3.6. Tích hợp SDK để tự động làm mới credentials
+### 3.6. Integrating the SDK for automatic credential refresh
 
-Ví dụ Python dùng thư viện Credentials chính thức, cấu hình **tường minh** loại credentials của ECS. Đây là đoạn minh họa tạo credential client; để gọi OSS, sử dụng client OSS tương ứng với cùng credential provider.
+Python example using the official Credentials library, **explicitly** configuring the ECS credential type. This snippet demonstrates creating a credential client; to call OSS, use the corresponding OSS client with the same credential provider.
 
 ~~~bash
 python -m pip install alibabacloud_credentials
@@ -185,57 +185,57 @@ credentials = CredentialsClient(
     )
 )
 
-# Truyền "credentials" vào cấu hình client OpenAPI của dịch vụ.
-# Không in credentials.get_credential() ra console/log.
+# Pass "credentials" into the service's OpenAPI client config.
+# Do not print credentials.get_credential() to console/logs.
 ~~~
 
-`disable_imds_v1=True` yêu cầu thư viện sử dụng chế độ metadata có token (security hardening) thay vì hạ cấp về IMDS không token. Cần dùng phiên bản thư viện hỗ trợ chế độ này, và kiểm tra tương thích với cấu hình metadata hiện tại của ECS.
+`disable_imds_v1=True` requires the library to use the token-based metadata mode (security hardening) rather than falling back to tokenless IMDS. Use a library version supporting this mode, and check compatibility with the ECS instance's current metadata settings.
 
-SDK phù hợp thường tự làm mới phiên credentials. Ứng dụng lâu dài cần kiểm thử behavior khi hết hạn token, có độ trễ STS/IMDS, khởi động lại hoặc khi role/policy thay đổi.
+Appropriate SDKs typically auto-refresh credential sessions. Long-running applications should test behavior upon token expiration, STS/IMDS latency, restarts, or when roles/policies change.
 
-## 4. Bảo vệ ECS metadata và giới hạn của instance identity
+## 4. Protecting ECS metadata and limits of instance identity
 
-Metadata endpoint của ECS có địa chỉ nội bộ `100.100.100.200`. Endpoint cung cấp thông tin instance và, với role được gắn, có thể cấp STS credentials. Nó chỉ dành cho tiến trình trong môi trường instance có quyền truy cập. Không mở endpoint này cho người dùng ứng dụng hoặc proxy qua một API công khai.
+The ECS metadata endpoint resides at internal address `100.100.100.200`. The endpoint provides instance information and, when a role is attached, can issue STS credentials. It is intended solely for authorized processes inside the instance environment. Never expose this endpoint to application users or proxy it through a public API.
 
-**SSRF (Server-Side Request Forgery)** là một rủi ro nổi bật: nếu ứng dụng nhận URL do khách gửi rồi tự truy vấn URL đó, kẻ tấn công có thể tìm cách hướng ứng dụng tới metadata endpoint, từ đó làm lộ thông tin xác thực.
+**SSRF (Server-Side Request Forgery)** is a prominent risk: if an application accepts user-submitted URLs and fetches them itself, an attacker may attempt to direct the application to the metadata endpoint, exposing credentials.
 
-Alibaba Cloud hỗ trợ **security hardening mode của IMDS**: client trước tiên nhận một token metadata bằng yêu cầu PUT, sau đó dùng token đó trong các yêu cầu GET. Khi cấu hình phù hợp, chỉ hỗ trợ phương thức này nhằm giảm rủi ro truy cập metadata trái phép.
+Alibaba Cloud supports **IMDS security hardening mode**: clients first obtain a metadata token via a PUT request, then pass that token in subsequent GET requests. When configured properly, only this method is supported, mitigating unauthorized metadata access risks.
 
-Các kiểm soát cần phối hợp:
+Coordinated controls needed:
 
-- Bật chế độ metadata **security hardening** và yêu cầu client/SDK không fallback về IMDS kiểu cũ, sau khi đã xác minh tương thích.
-- Không cho ứng dụng tự do gọi URL nội bộ do người dùng bên ngoài đưa vào; giới hạn HTTP egress và kiểm tra đầu vào.
-- Không log hoặc dump response chứa `AccessKeySecret` hay `SecurityToken`. Ngay cả STS credentials tạm thời cũng có thể bị lạm dụng trước khi hết hạn.
-- Giới hạn quyền của instance role; cân nhắc tách ứng dụng quan trọng sang instance/Pod có danh tính riêng.
-- Dùng ActionTrail kiểm tra API gọi bằng assumed role và định kỳ rà soát quyền, nguồn truy cập và thay đổi role.
+- Enable metadata **security hardening** mode and require clients/SDKs not to fall back to legacy IMDS, after verifying compatibility.
+- Do not let applications freely call internal URLs supplied by external users; restrict HTTP egress and validate inputs.
+- Never log or dump responses containing `AccessKeySecret` or `SecurityToken`. Even temporary STS credentials can be abused before expiration.
+- Restrict the instance role's permissions; consider isolating critical applications onto separate instances/Pods with dedicated identities.
+- Use ActionTrail to inspect APIs invoked by assumed roles and periodically review permissions, access sources, and role changes.
 
-Có thể kiểm tra metadata bằng các lệnh từ tài liệu ECS, nhưng **không in STS credential response ra log bài tập, màn hình chia sẻ hoặc pipeline**. Trong thực hành, ưu tiên kiểm tra danh tính qua `GetCallerIdentity` và kết quả API read-only.
+Metadata can be tested using commands from ECS documentation, but **never print STS credential responses in assignment logs, shared screens, or pipelines**. In practice, prefer checking identity via `GetCallerIdentity` and read-only API results.
 
-## 5. Vì sao ACK cần danh tính ở cấp Pod?
+## 5. Why does ACK need Pod-level identity?
 
-Một node ACK triển khai bằng ECS cũng có thể có instance RAM role. Nếu các Pod chỉ dựa vào credentials metadata của node, nhiều Pod chia sẻ cùng quyền của node: một dịch vụ đọc dữ liệu public có thể nhận quyền quản lý OSS hoặc ECS vốn được cấp cho tiến trình khác.
+An ACK node deployed on ECS can also have an instance RAM role. If Pods rely solely on the node's metadata credentials, multiple Pods share the node's permissions: a service reading public data could inherit OSS or ECS management permissions intended for another process.
 
-Ví dụ cluster có ba workload:
+Suppose a cluster runs three workloads:
 
-| Workload | Nhu cầu | Quyền cloud hợp lý |
+| Workload | Need | Reasonable cloud permissions |
 |---|---|---|
-| `orders-api` | Đọc cấu hình cho đơn hàng | `oss:GetObject` trên `app-config/orders/*` |
-| `invoice-worker` | Ghi hóa đơn | `oss:PutObject` trên `billing/invoices/*` |
-| `metrics-agent` | Gửi/đọc dữ liệu giám sát | Quyền chuyên biệt cho dịch vụ quan sát được dùng |
+| `orders-api` | Read order configurations | `oss:GetObject` on `app-config/orders/*` |
+| `invoice-worker` | Write invoices | `oss:PutObject` on `billing/invoices/*` |
+| `metrics-agent` | Send/read monitoring data | Dedicated permissions for the observability service used |
 
-Gắn mọi quyền trên vào một **node role** rồi để cả ba Pod sử dụng khiến phạm vi lộ quyền tăng lên. Cách phù hợp trong ACK là **RRSA**: dùng ServiceAccount gắn riêng với workload, liên kết đến RAM role có permission policy tương ứng.
+Attaching all of the above to a single **node role** and letting all three Pods use it widens exposure. The proper approach in ACK is **RRSA**: using a workload-specific ServiceAccount linked to a RAM role carrying the corresponding permission policy.
 
-### Ba khái niệm dễ lẫn
+### Three easily confused concepts
 
-1. **ECS instance RAM role**: danh tính của **máy/node** qua IMDS.
-2. **Kubernetes ServiceAccount**: danh tính của **Pod đối với cluster Kubernetes**.
-3. **RRSA-linked RAM role**: danh tính **Alibaba Cloud OpenAPI của Pod**, được cấp thông qua OIDC federation và STS.
+1. **ECS instance RAM role**: identity of the **machine/node** via IMDS.
+2. **Kubernetes ServiceAccount**: identity of the **Pod toward the Kubernetes cluster**.
+3. **RRSA-linked RAM role**: **Alibaba Cloud OpenAPI identity of the Pod**, granted via OIDC federation and STS.
 
-Một Pod có thể có cả token Kubernetes dành cho API server và OIDC token riêng để gọi STS. **Audience**, **issuer** và **subject** của token OIDC phải phù hợp trust policy. Token dùng cho Kubernetes API không mặc nhiên là token phù hợp cho STS.
+A Pod can hold both a Kubernetes token for the API server and a separate OIDC token for calling STS. The OIDC token's **audience**, **issuer**, and **subject** must match the trust policy. A token intended for the Kubernetes API is not automatically suitable for STS.
 
-## 6. RRSA trên ACK: luồng OIDC federation
+## 6. RRSA on ACK: OIDC federation flow
 
-**RAM Roles for Service Accounts (RRSA)** hỗ trợ mô hình Workload Identity trên ACK. Theo hướng dẫn ACK cập nhật tháng 10/2026, RRSA dành cho các dòng cluster ACK được hỗ trợ và yêu cầu phiên bản Kubernetes phù hợp (tài liệu hiện nêu **1.22+** cho các loại cluster liệt kê). Khi bật RRSA, ACK cấu hình OIDC issuer cho cluster và RAM OIDC identity provider tương ứng, thường có tên `ack-rrsa-<cluster-id>`.
+**RAM Roles for Service Accounts (RRSA)** supports the Workload Identity model on ACK. According to ACK guidance updated in October 2026, RRSA is available for supported ACK cluster editions and requires a compatible Kubernetes version (documentation currently states **1.22+** for listed cluster types). When RRSA is enabled, ACK configures an OIDC issuer for the cluster and a corresponding RAM OIDC identity provider, typically named `ack-rrsa-<cluster-id>`.
 
 ~~~mermaid
 sequenceDiagram
@@ -245,36 +245,36 @@ sequenceDiagram
     participant STS as Alibaba Cloud STS
     participant RAM as RAM role / trust policy
     participant OSS as OSS API
-    Pod->>SA: Chạy với serviceAccountName
+    Pod->>SA: Runs with serviceAccountName
     SA->>OIDC: Projected OIDC token
     OIDC-->>Pod: Token (iss, aud, sub)
     Pod->>STS: AssumeRoleWithOIDC + token
-    STS->>RAM: Kiểm tra OIDC trust conditions
-    RAM-->>STS: Cho phép nếu subject/audience khớp
-    STS-->>Pod: STS credentials của RAM role
-    Pod->>OSS: GetObject bằng STS credentials
-    OSS-->>Pod: Data hoặc AccessDenied
+    STS->>RAM: Verify OIDC trust conditions
+    RAM-->>STS: Allow if subject/audience match
+    STS-->>Pod: STS credentials of RAM role
+    Pod->>OSS: GetObject with STS credentials
+    OSS-->>Pod: Data or AccessDenied
 ~~~
 
-Điểm khác biệt với ECS: Pod **không cần dùng metadata credentials của node** để truy cập OSS. SDK trong Pod có thể dùng OIDC provider và token được mount vào container để thực hiện `AssumeRoleWithOIDC`. RAM role được liên kết với **namespace + ServiceAccount cụ thể** nên tách quyền giữa các nhóm ứng dụng.
+Difference from ECS: the Pod **does not need to use the node's metadata credentials** to access OSS. The SDK inside the Pod can use the OIDC provider and token mounted into the container to execute `AssumeRoleWithOIDC`. The RAM role is bound to a **specific namespace + ServiceAccount**, separating permissions across application teams.
 
-Với RRSA, **trust policy của RAM role dành cho OIDC**, không phải trust principal `ecs.aliyuncs.com`. Việc chuyển workload từ ECS sang ACK thường yêu cầu thay đổi cơ chế nhận credentials cho phù hợp môi trường.
+With RRSA, **the RAM role's trust policy targets OIDC**, not the `ecs.aliyuncs.com` service principal. Migrating a workload from ECS to ACK typically requires updating the credential retrieval mechanism to fit the environment.
 
-## 7. Cấu hình RRSA cho một ứng dụng trên ACK
+## 7. Configuring RRSA for an application on ACK
 
-**Kịch bản xuyên suốt:** trong ACK cluster hiện có, Pod `orders-api` thuộc namespace `app-prod` cần đọc object từ prefix `readonly/orders/` trên OSS. Nhóm quản trị có quyền phù hợp với ACK, RAM và quyền quản lý bucket. Các tên dưới đây chỉ là ví dụ; thay bằng account/cluster/bucket thật của lab.
+**Running scenario:** in an existing ACK cluster, Pod `orders-api` in namespace `app-prod` needs to read objects from prefix `readonly/orders/` on OSS. The admin team has appropriate permissions for ACK, RAM, and bucket management. Names below are examples only; substitute real lab account/cluster/bucket values.
 
-### Bước 1 — Bật RRSA ở cluster
+### Step 1 — Enable RRSA on the cluster
 
-Từ **ACK Console → Clusters → cluster cần sử dụng → Cluster Information → Security and Auditing**, bật **RRSA OIDC** nếu chưa bật. Tên menu có thể khác theo phiên bản Console. Ghi lại **OIDC issuer URL** và **ARN của OIDC provider** đã được ACK thiết lập trong RAM.
+From **ACK Console → Clusters → target cluster → Cluster Information → Security and Auditing**, enable **RRSA OIDC** if not yet enabled. Menu names may vary across Console versions. Record the **OIDC issuer URL** and the **OIDC provider ARN** configured by ACK in RAM.
 
-Bật trên cluster đang chạy là một **thay đổi cấu hình cluster**; kiểm tra tương thích và thực hiện theo quy trình thay đổi của tổ chức. Các cluster mới được tạo có thể cung cấp lựa chọn RRSA trong bước cấu hình nâng cao.
+Enabling this on a running cluster is a **cluster configuration change**; verify compatibility and follow your organization's change workflow. Newly created clusters may offer the RRSA option during advanced configuration steps.
 
-### Bước 2 — Tạo RAM role cho OIDC provider
+### Step 2 — Create a RAM role for the OIDC provider
 
-Tạo role ví dụ `ack-orders-oss-role` trong RAM với loại chủ thể tin cậy **Identity Provider → OIDC** và chọn provider gắn với cluster ACK.
+Create a role e.g. `ack-orders-oss-role` in RAM with trusted entity type **Identity Provider → OIDC** and select the provider linked to the ACK cluster.
 
-Role cần trust chính xác **ServiceAccount trong namespace được chỉ định**. Một mẫu **trust policy** có cấu trúc sau:
+The role must trust the exact **ServiceAccount in the designated namespace**. A sample **trust policy** has the following structure:
 
 ~~~json
 {
@@ -300,22 +300,22 @@ Role cần trust chính xác **ServiceAccount trong namespace được chỉ đ�
 }
 ~~~
 
-Thay `<oidc-provider-arn>` và `<oidc-issuer-url>` bằng giá trị đúng từ ACK/RAM Console, giữ nguyên định dạng được tài liệu dịch vụ yêu cầu.
+Replace `<oidc-provider-arn>` and `<oidc-issuer-url>` with exact values from the ACK/RAM Console, keeping the format required by service documentation.
 
-Trong biểu thức `system:serviceaccount:app-prod:orders-sa`:
+In the expression `system:serviceaccount:app-prod:orders-sa`:
 
-- `app-prod` là namespace Kubernetes.
-- `orders-sa` là ServiceAccount được Pod sử dụng.
-- `oidc:aud` chỉ audience `sts.aliyuncs.com`.
-- `oidc:iss` phải khớp issuer của cluster.
+- `app-prod` is the Kubernetes namespace.
+- `orders-sa` is the ServiceAccount used by the Pod.
+- `oidc:aud` specifies audience `sts.aliyuncs.com`.
+- `oidc:iss` must match the cluster's issuer.
 
-Mặc dù Pod gọi API **`AssumeRoleWithOIDC`**, ví dụ trust statement do Alibaba Cloud hướng dẫn dùng action **`sts:AssumeRole`**. Không tự đổi tên action theo suy đoán; cần bám đúng mẫu trust policy của dịch vụ.
+Although the Pod calls API **`AssumeRoleWithOIDC`**, Alibaba Cloud's trust statement examples use action **`sts:AssumeRole`**. Do not rename actions by guessing; adhere strictly to the service's trust policy template.
 
-Nếu trust policy thiếu điều kiện `oidc:sub` hoặc dùng điều kiện quá rộng, các ServiceAccount không mong muốn trong cluster có thể có cơ hội assume role. Vì vậy cần ràng buộc subject theo từng namespace và ServiceAccount thật sự dùng role.
+If the trust policy omits the `oidc:sub` condition or uses an overly broad condition, unintended ServiceAccounts in the cluster may be able to assume the role. Therefore, constrain the subject by each exact namespace and ServiceAccount actually using the role.
 
-### Bước 3 — Gắn permission policy tối thiểu vào role
+### Step 3 — Attach a minimal permission policy to the role
 
-Gắn policy giới hạn `oss:GetObject` cho prefix OSS của ứng dụng:
+Attach a policy restricting `oss:GetObject` for the application's OSS prefix:
 
 ~~~json
 {
@@ -332,13 +332,13 @@ Gắn policy giới hạn `oss:GetObject` cho prefix OSS của ứng dụng:
 }
 ~~~
 
-**Trust policy** vừa cho `orders-sa` nhận role; **permission policy** cho role quyền đọc một nhóm object. Khi kiểm thử, nên có ít nhất một object **được phép** và một object **ngoài phạm vi**. Nếu bucket có policy explicit deny hoặc yêu cầu điều kiện bổ sung, lời gọi vẫn có thể bị từ chối dù RAM permission policy chứa Allow.
+The **trust policy** lets `orders-sa` assume the role; the **permission policy** grants the role permission to read a group of objects. When testing, include at least one **permitted** object and one **out-of-scope** object. If the bucket has an explicit deny policy or requires additional conditions, calls can still be denied even though the RAM permission policy contains Allow.
 
-### Bước 4 — Tạo ServiceAccount và Pod dùng cùng danh tính
+### Step 4 — Create ServiceAccount and Pod using the same identity
 
-Để dùng cơ chế tiêm cấu hình tự động, cài add-on **`ack-pod-identity-webhook`** trong ACK theo hướng dẫn chính thức. Webhook dựa trên label ở namespace và annotation trên ServiceAccount để tiêm các biến môi trường/mount cần thiết vào Pod.
+To use automatic configuration injection, install the **`ack-pod-identity-webhook`** add-on in ACK per official instructions. The webhook uses labels on the namespace and annotations on the ServiceAccount to inject required environment variables/mounts into Pods.
 
-Ví dụ manifest **dùng để kiểm tra cấu hình injection**, không cần gọi dịch vụ OSS hay in credentials:
+Example manifest **for testing injection configuration**, without needing to call OSS or print credentials:
 
 ~~~yaml
 apiVersion: v1
@@ -370,27 +370,27 @@ spec:
   restartPolicy: Never
 ~~~
 
-Với môi trường ACK được quản lý và quyền lab phù hợp, lưu manifest thành `rrsa-demo.yaml` và chạy:
+In a managed ACK environment with proper lab permissions, save the manifest as `rrsa-demo.yaml` and run:
 
 ~~~bash
 kubectl apply -f rrsa-demo.yaml
 
-# Xem Pod có được gắn đúng ServiceAccount không
+# Check whether the Pod is bound to the right ServiceAccount
 kubectl -n app-prod get pod orders-identity-demo -o yaml
 
-# Kiểm tra ServiceAccount annotation
+# Inspect ServiceAccount annotations
 kubectl -n app-prod get serviceaccount orders-sa -o yaml
 ~~~
 
-Sau khi webhook hoạt động, Pod spec thường có các biến như `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN` và `ALIBABA_CLOUD_OIDC_TOKEN_FILE`, cùng một **projected OIDC token volume** tương ứng. ACK có thể thêm các biến cấu hình STS endpoint/region khác theo phiên bản.
+Once the webhook is active, the Pod spec typically contains variables such as `ALIBABA_CLOUD_ROLE_ARN`, `ALIBABA_CLOUD_OIDC_PROVIDER_ARN`, and `ALIBABA_CLOUD_OIDC_TOKEN_FILE`, along with a corresponding **projected OIDC token volume**. ACK may add other STS endpoint/region config variables depending on version.
 
-**Không dùng thao tác `kubectl describe` hoặc `kubectl exec` để đọc và in nội dung token ra chat/log.** Chỉ kiểm tra sự hiện diện của mount/biến (không in giá trị bí mật), trạng thái Pod và kết quả API đọc.
+**Do not use `kubectl describe` or `kubectl exec` to read and print token contents to chat/logs.** Only verify the presence of mounts/variables (without printing secret values), Pod status, and read API results.
 
-Trong thực tế, `serviceAccountName` cần được gắn trên **Deployment/Job/CronJob template** của workload, thay vì sử dụng `default` ServiceAccount cho mọi ứng dụng. Nếu không dùng webhook, có thể cấu hình **serviceAccountToken projection** và các biến OIDC theo hướng dẫn thủ công của ACK; thao tác đó yêu cầu kiểm tra đúng audience, mount path và quyền truy cập file trong container.
+In practice, `serviceAccountName` should be set on the workload's **Deployment/Job/CronJob template**, rather than using the `default` ServiceAccount for all applications. Without the webhook, you can configure **serviceAccountToken projection** and OIDC variables manually per ACK instructions; that requires verifying the exact audience, mount path, and file permissions inside the container.
 
-### Bước 5 — SDK trong Pod dùng OIDC role thay cho AccessKey
+### Step 5 — SDK inside the Pod uses the OIDC role instead of AccessKey
 
-Thư viện Alibaba Cloud Credentials hỗ trợ loại `oidc_role_arn`, có thể lấy cấu hình từ các biến môi trường mà webhook đưa vào Pod. Ví dụ Python tạo provider:
+The Alibaba Cloud Credentials library supports the `oidc_role_arn` type, taking configuration from environment variables injected into the Pod by the webhook. Python example creating the provider:
 
 ~~~python
 import os
@@ -407,184 +407,184 @@ credentials = CredentialsClient(
     )
 )
 
-# Cấp "credentials" cho Alibaba Cloud SDK/OSS client của ứng dụng.
-# SDK dùng token được mount để AssumeRoleWithOIDC và tự làm mới STS token.
+# Pass "credentials" to the application's Alibaba Cloud SDK/OSS client.
+# SDK uses the mounted token for AssumeRoleWithOIDC and auto-refreshes the STS token.
 ~~~
 
-Trong image ứng dụng cần cài đúng phiên bản SDK/credentials tương ứng. Không nhúng AccessKey vào container image, ConfigMap, Secret hoặc manifest để “dự phòng” nếu RRSA bị lỗi; hãy sửa luồng OIDC thực tế.
+The application image must include compatible versions of the SDK/credentials libraries. Never embed AccessKeys in container images, ConfigMaps, Secrets, or manifests as a "fallback" if RRSA fails; fix the actual OIDC flow instead.
 
-**Vòng đời token:** OIDC ServiceAccount token có hạn và được kubelet/ACK quản lý việc làm mới. Credentials provider cần đọc token từ file khi thực hiện xác thực mới và tự quản lý làm mới STS credentials. Không đọc token một lần rồi cache vĩnh viễn trong ứng dụng.
+**Token lifecycle:** OIDC ServiceAccount tokens have an expiration and are refreshed by kubelet/ACK. The credentials provider must read the token from the file when performing new authentication and manage STS credential refreshing itself. Do not read the token once and cache it forever in the application.
 
-## 8. Đối chiếu ECS role và ACK RRSA
+## 8. Comparing ECS roles and ACK RRSA
 
-| Tiêu chí | ECS instance RAM role | ACK RRSA |
+| Criterion | ECS instance RAM role | ACK RRSA |
 |---|---|---|
-| Đơn vị gắn danh tính | ECS instance | Kubernetes ServiceAccount được Pod sử dụng |
-| Chủ thể được trust | Cloud Service `ecs.aliyuncs.com` | RAM OIDC provider của cluster, với điều kiện `iss/aud/sub` |
-| Đường lấy credentials | ECS IMDS, sau đó STS credentials của role | Projected OIDC token → `AssumeRoleWithOIDC` → STS credentials |
-| Tầng phân quyền cloud | RAM permission policy của role | RAM permission policy của role |
-| Phạm vi dùng chung | Các tiến trình có thể tiếp cận metadata trên cùng instance | Các Pod cùng ServiceAccount có thể dùng cùng role |
-| Số role gắn | Mỗi ECS instance một instance RAM role | Nhiều ServiceAccount/role theo nhu cầu của cluster |
-| Công cụ cấu hình | RAM + ECS Console/API + SDK credentials | ACK RRSA + RAM OIDC + Kubernetes manifest + SDK |
-| Nguy cơ nổi bật | SSRF/lộ metadata, nhiều ứng dụng chia sẻ instance role | Trust `sub` rộng, token mount sai, Pod dùng nhầm SA hoặc fallback sang node credentials |
-| Phù hợp | Một hoặc một nhóm workload cùng ranh giới tin cậy trên ECS | Nhiều workload độc lập cần quyền cloud khác nhau trên ACK |
+| Identity attachment unit | ECS instance | Kubernetes ServiceAccount used by Pod |
+| Trusted principal | Cloud Service `ecs.aliyuncs.com` | Cluster's RAM OIDC provider, with `iss/aud/sub` conditions |
+| Credential retrieval path | ECS IMDS, then role STS credentials | Projected OIDC token → `AssumeRoleWithOIDC` → STS credentials |
+| Cloud authorization layer | Role's RAM permission policy | Role's RAM permission policy |
+| Sharing scope | Processes able to reach metadata on the same instance | Pods sharing the same ServiceAccount can use the same role |
+| Number of attached roles | One instance RAM role per ECS instance | Multiple ServiceAccounts/roles per cluster needs |
+| Configuration tools | RAM + ECS Console/API + SDK credentials | ACK RRSA + RAM OIDC + Kubernetes manifests + SDK |
+| Notable risks | SSRF/metadata exposure, multiple apps sharing instance role | Broad `sub` trust, wrong token mount, Pod using wrong SA or falling back to node credentials |
+| Best fit | One workload or group of workloads sharing a trust boundary on ECS | Multiple independent workloads requiring distinct cloud permissions on ACK |
 
-**RRSA không tự động bảo đảm Pod được cô lập hoàn toàn.** Nếu container có quyền truy cập metadata node, có quyền nâng đặc quyền, mount không an toàn hoặc chạy với chính sách egress quá rộng, rủi ro vẫn tồn tại. Kết hợp RRSA với Pod Security, network policies, tách namespace/workload và quản trị RBAC.
+**RRSA does not automatically guarantee complete Pod isolation.** If a container can access node metadata, has privilege escalation permissions, insecure mounts, or overly broad egress policies, risks persist. Combine RRSA with Pod Security, network policies, namespace/workload separation, and RBAC governance.
 
-ACK **node role** vẫn cần phục vụ các thành phần hạ tầng của node/cluster theo hướng dẫn ACK, nhưng không nên dùng node role làm một “siêu vai trò” cho mọi ứng dụng. Quyền quản trị cluster và quyền truy cập dữ liệu ứng dụng cần được kiểm soát riêng.
+ACK **node roles** remain necessary for node/cluster infrastructure components per ACK guidance, but should never serve as a "super role" for all applications. Cluster management permissions and application data access permissions must be governed separately.
 
-## 9. Kiểm thử quyền theo hướng tích cực và tiêu cực
+## 9. Positive and negative permission testing
 
-Việc Pod khởi chạy thành công **không** chứng minh nó có danh tính cloud đúng. Cần kiểm thử theo từng lớp:
+A Pod starting up successfully **does not** prove it has the right cloud identity. Test layer by layer:
 
-| Lớp | Cách xác minh | Kết quả mong đợi |
+| Layer | How to verify | Expected result |
 |---|---|---|
-| Cấu hình ECS | Instance có role đúng tên, trust ECS và permission phù hợp | Role xuất hiện tại instance |
-| Danh tính ECS | `aliyun sts get-caller-identity` trên instance với profile `EcsRamRole` | ARN assumed role đúng |
-| Cấu hình ACK | Pod dùng `serviceAccountName: orders-sa` | Pod spec phù hợp |
-| Token/injection | Biến OIDC và projected volume hiện diện | SDK tìm được token file |
-| STS trên ACK | SDK gọi `AssumeRoleWithOIDC` | Nhận STS credentials (không xuất ra log) |
-| **Cho phép** | SDK gọi `GetObject` trên `readonly/orders/sample.json` | Thành công nếu object tồn tại |
-| **Từ chối** | SDK thử `PutObject` hoặc `GetObject` ngoài prefix | Bị từ chối do thiếu quyền |
-| Giới hạn sau đổi policy | Thu hẹp quyền rồi thực thi lại sau độ trễ phù hợp | Tác động theo policy/session thực tế |
+| ECS setup | Instance has role with right name, ECS trust, and fitting permissions | Role appears on instance |
+| ECS identity | `aliyun sts get-caller-identity` on instance with `EcsRamRole` profile | Assumed role ARN matches |
+| ACK setup | Pod uses `serviceAccountName: orders-sa` | Pod spec matches |
+| Token/injection | OIDC variables and projected volume present | SDK locates token file |
+| STS on ACK | SDK calls `AssumeRoleWithOIDC` | Receives STS credentials (do not print to logs) |
+| **Allow** | SDK calls `GetObject` on `readonly/orders/sample.json` | Succeeds if object exists |
+| **Deny** | SDK attempts `PutObject` or `GetObject` outside prefix | Denied due to missing permissions |
+| Restriction after policy change | Narrow permissions then re-run after appropriate delay | Effects match current policy/session |
 
-**Kiểm thử âm tính** là điều bắt buộc để phát hiện role rộng hơn yêu cầu. Ví dụ, chỉ chạy một lệnh `GetObject` thành công không chứng minh ứng dụng không có quyền `DeleteObject`.
+**Negative testing** is mandatory to catch roles broader than required. For example, running a successful `GetObject` call alone does not prove the application lacks `DeleteObject` permission.
 
-Có thể gắn **ActionTrail** để truy vết hành động quản trị, request ID, role/session khi gọi API; đối chiếu cùng log ứng dụng (đã loại bỏ secrets) và dashboard theo dõi. Với các thao tác trên dữ liệu OSS, muốn kiểm toán chi tiết data plane cần kiểm tra cơ chế ghi **data events** tương ứng, vì sự kiện quản trị mặc định không bao phủ toàn bộ hoạt động đọc object.
+Attach **ActionTrail** to trace management actions, request IDs, and role/sessions during API calls; correlate with application logs (with secrets stripped) and monitoring dashboards. For OSS data-plane operations, auditing detailed data access requires checking corresponding **data events** recording mechanisms, since default management events do not cover all object reads.
 
-## 10. Chẩn đoán sự cố theo lớp nguyên nhân
+## 10. Troubleshooting by failure layer
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| ECS không nhận được credential | Chưa attach role, sai role name hoặc không truy cập IMDS được | Kiểm tra cấu hình role trên ECS, metadata mode và đường mạng nội bộ |
-| SDK trên ECS dùng nhầm AccessKey | Provider chain ưu tiên credentials từ biến môi trường/cấu hình khác | Kiểm tra cơ chế credential provider; cấu hình `ecs_ram_role` tường minh khi phù hợp |
-| ECS API trả `AccessDenied` | Role đã được assume nhưng thiếu quyền thao tác hoặc phạm vi resource | Đối chiếu permission policy, bucket policy, API Action/Resource ARN |
-| ACK Pod không có biến OIDC | Chưa bật RRSA, thiếu webhook, namespace label/SA annotation hoặc Pod tạo trước thay đổi | Kiểm tra cluster RRSA, add-on, SA và Pod spec; tạo lại Pod đúng quy trình |
-| ACK STS từ chối `AssumeRoleWithOIDC` | OIDC provider/issuer, `aud`, `sub` hoặc trust policy không khớp | Đối chiếu ARN provider, URL issuer, namespace/SA name và projected token audience |
-| Pod nhận role ngoài dự định | Pod dùng nhầm ServiceAccount, annotation sai hoặc OIDC trust condition quá rộng | Kiểm tra `serviceAccountName`, annotation, trust `oidc:sub` và ranh giới namespace |
-| Pod gọi OSS bị 403 | Role assume được nhưng action/resource bị giới hạn, có explicit deny hoặc sai bucket | Kiểm tra policy thật, resource ARN và lỗi OSS/requestId |
-| Hoạt động ban đầu tốt, sau đó lỗi | Token OIDC/STS hết hạn, SDK cache không làm mới hoặc mất kết nối STS | Dùng credentials client có refresh; kiểm tra time, STS endpoint, lỗi timeout |
-| App “được quyền hơn dự kiến” | Có AccessKey môi trường hoặc truy cập node metadata thay vì RRSA | Rà nguồn credentials, cấm dùng khóa tĩnh và giới hạn truy cập node IMDS |
+| ECS cannot get credentials | Role not attached, wrong role name, or cannot reach IMDS | Check ECS role config, metadata mode, and internal network path |
+| SDK on ECS uses wrong AccessKey | Provider chain prioritizes credentials from env vars/other config | Check credential provider mechanism; configure `ecs_ram_role` explicitly when appropriate |
+| ECS API returns `AccessDenied` | Role was assumed yet lacks operation permission or resource scope | Check permission policy, bucket policy, API Action/Resource ARN |
+| ACK Pod lacks OIDC variables | RRSA not enabled, missing webhook, namespace label/SA annotation, or Pod created before changes | Check cluster RRSA, add-on, SA, and Pod spec; recreate Pod properly |
+| ACK STS rejects `AssumeRoleWithOIDC` | OIDC provider/issuer, `aud`, `sub`, or trust policy mismatch | Verify provider ARN, issuer URL, namespace/SA name, and projected token audience |
+| Pod gets unintended role | Pod uses wrong ServiceAccount, wrong annotation, or overly broad OIDC trust condition | Check `serviceAccountName`, annotation, `oidc:sub` trust, and namespace boundary |
+| Pod calling OSS gets 403 | Role assumed yet action/resource restricted, explicit deny exists, or wrong bucket | Check actual policy, resource ARN, and OSS error/requestId |
+| Works initially, then fails | OIDC/STS token expired, SDK cache does not refresh, or lost STS connectivity | Use refreshing credentials client; check time, STS endpoint, timeout errors |
+| App is "more privileged than expected" | Env AccessKey present or accessing node metadata instead of RRSA | Audit credential sources, ban static keys, and restrict node IMDS access |
 
-**Quy trình chẩn đoán ngắn gọn:**
+**Concise diagnostic workflow:**
 
-1. Xác nhận môi trường thật: ECS instance hay ACK Pod; account, region và workload.
-2. Xác nhận **đang dùng cơ chế credentials nào** (EcsRamRole, OIDC hay nguồn khác).
-3. Xác nhận **assume role thành công**; ghi tên role/ARN nhưng không ghi STS secret.
-4. Kiểm tra **permission policy và resource ARN**, cùng explicit deny hoặc chính sách phía dịch vụ đích.
-5. Xem request ID, mã lỗi, khoảng thời gian token, đường kết nối endpoint và dấu vết ActionTrail.
+1. Confirm actual environment: ECS instance or ACK Pod; account, region, and workload.
+2. Confirm **which credential mechanism is actually used** (`EcsRamRole`, OIDC, or another source).
+3. Confirm **role assumption succeeded**; log role name/ARN without logging STS secrets.
+4. Inspect **permission policy and resource ARNs**, along with explicit denies or target-service policies.
+5. Check request ID, error code, token lifetime, endpoint connectivity path, and ActionTrail traces.
 
-Đừng khắc phục bằng cách cấp `*:*` hoặc quyền admin rộng cho workload. Việc này có thể che giấu lỗi trust, endpoint hoặc credentials provider và tạo rủi ro lâu dài.
+Never fix issues by granting `*:*` or broad admin permissions to workloads. Doing so masks trust, endpoint, or credentials provider errors and creates long-term risk.
 
-## 11. Thiết kế cho môi trường production
+## 11. Designing for production environments
 
-### 11.1. Ranh giới cấp quyền và quản trị vòng đời
+### 11.1. Authorization boundaries and lifecycle governance
 
-Một tổ chức có account development, staging và production nên xây dựng quy tắc đặt tên role nhất quán, ví dụ:
+An organization with development, staging, and production accounts should establish a consistent role naming convention, for example:
 
 - `dev-ecs-orders-read-oss`
 - `prod-ack-orders-read-config`
 - `prod-ack-billing-write-invoices`
 
-Dùng role tách biệt theo **workload, môi trường và phạm vi dữ liệu**. Tránh chia sẻ cùng một role giữa ứng dụng không liên quan chỉ để giảm số lượng cấu hình.
+Separate roles by **workload, environment, and data scope**. Avoid sharing the same role across unrelated applications merely to reduce configuration count.
 
-Khi ứng dụng đổi quyền, cập nhật permission policy theo quy trình review; khi workload đổi môi trường, điều chỉnh trust principal và cơ chế credentials cho đúng. Tự động hóa có thể quản lý RAM role, policy, ServiceAccount, namespace label và add-on bằng phương thức Infrastructure as Code đã được kiểm soát.
+When application permissions change, update permission policies through review workflows; when workloads change environments, adjust trust principals and credential mechanisms properly. Automation can manage RAM roles, policies, ServiceAccounts, namespace labels, and add-ons via controlled Infrastructure as Code.
 
-### 11.2. Giám sát danh tính và kiểm toán
+### 11.2. Identity monitoring and auditing
 
-Để truy vết một hành động như Pod đọc hoặc thay đổi cấu hình cloud, nên thu thập:
+To trace an action such as a Pod reading or changing cloud configuration, collect:
 
-- Tên account, region, role ARN, tên phiên STS và tài nguyên đích.
-- Thời gian UTC, request ID, mã lỗi, API action và ngữ cảnh triển khai.
-- Lịch sử đổi trust/permission policy và gắn/detach role cho ECS.
-- Sự kiện quản trị từ **ActionTrail**, cùng log ứng dụng/CI-CD; bật data events được hỗ trợ nếu cần điều tra data plane.
-- Cảnh báo khi role đột ngột được mở rộng quyền, OIDC trust trở nên quá rộng hoặc nhiều yêu cầu bị từ chối bất thường.
+- Account name, region, role ARN, STS session name, and target resource.
+- UTC timestamp, request ID, error code, API action, and deployment context.
+- History of trust/permission policy changes and ECS role attach/detach events.
+- Management events from **ActionTrail**, alongside application/CI-CD logs; enable supported data events if data-plane investigation is needed.
+- Alerts when a role's permissions suddenly expand, OIDC trust becomes overly broad, or denied requests spike anomalously.
 
-Không log token OIDC, STS AccessKey Secret, SecurityToken hoặc toàn bộ metadata response. Trong biên bản điều tra, **ARN và request ID** thường hữu ích hơn việc chụp thông tin xác thực.
+Never log OIDC tokens, STS AccessKey Secrets, SecurityTokens, or full metadata responses. In incident reports, **ARNs and request IDs** are far more useful than capturing credentials.
 
-### 11.3. Hiệu năng, khả dụng và chi phí
+### 11.3. Performance, availability, and cost
 
-Gọi STS mỗi lần truy cập OSS sẽ làm tăng độ trễ, số yêu cầu và nguy cơ bị giới hạn tốc độ. **Credentials provider có cache và tự làm mới** giúp giảm tải, nhưng cần xử lý gián đoạn mạng, STS endpoint, quota và clock skew. Đối với ACK trong VPC, kiểm tra cấu hình **STS VPC endpoint** nếu dùng đường nội bộ theo kiến trúc đã thiết kế.
+Calling STS on every OSS access increases latency, request volume, and rate-limiting risk. **Caching and auto-refreshing credentials providers** reduce load, but network disruptions, STS endpoints, quotas, and clock skew must be handled. For ACK inside a VPC, verify **STS VPC endpoint** configurations if using internal paths per architectural design.
 
-Việc gắn role vào ECS hoặc dùng RRSA không đương nhiên làm phát sinh một ECS hay cluster mới; tuy nhiên **ECS, ACK, OSS, lưu lượng mạng, giám sát, log và một số dịch vụ hỗ trợ** vẫn có chi phí riêng. Lab nên dùng tài nguyên đã có, thu hồi Pod thử nghiệm, và kiểm tra bảng giá/giới hạn tại thời điểm triển khai.
+Attaching roles to ECS or using RRSA does not inherently spawn new ECS instances or clusters; however **ECS, ACK, OSS, network traffic, monitoring, logs, and supporting services** still carry separate costs. Labs should reuse existing resources, clean up test Pods, and check pricing/limits at deployment time.
 
-### 11.4. Ma trận trách nhiệm
+### 11.4. Responsibility matrix
 
-| Công việc | Nhóm thực hiện chính | Điều cần bàn giao |
+| Task | Primary owner | Deliverable |
 |---|---|---|
-| Tạo trust/permission policy RAM | Cloud security / platform | Role ARN, phạm vi quyền, owner, ngày review |
-| Gắn role cho ECS | Hạ tầng vận hành | Instance ID, region, role name, thay đổi đã duyệt |
-| Bật RRSA, OIDC và webhook | Quản trị ACK | Cluster ID, provider ARN/issuer, version/add-on |
-| Gắn ServiceAccount cho workload | Chủ ứng dụng / DevOps | Namespace, tên SA, manifest và role liên kết |
-| Tích hợp SDK | Nhóm ứng dụng | Cơ chế provider, refresh, xử lý lỗi và không log secret |
-| Giám sát và kiểm toán | SRE / security | Alert, ActionTrail, request ID, runbook |
+| Create RAM trust/permission policies | Cloud security / platform | Role ARN, permission scope, owner, review date |
+| Attach role to ECS | Infrastructure ops | Instance ID, region, role name, approved change |
+| Enable RRSA, OIDC, and webhook | ACK administration | Cluster ID, provider ARN/issuer, version/add-on |
+| Bind ServiceAccount to workload | Application owner / DevOps | Namespace, SA name, manifest, and linked role |
+| Integrate SDK | Application team | Provider mechanism, refresh, error handling, no secret logging |
+| Monitoring and auditing | SRE / security | Alerts, ActionTrail, request ID, runbook |
 
-## 12. Bài thực hành tổng hợp
+## 12. Comprehensive hands-on exercise
 
-**Bối cảnh:** một ứng dụng quản lý đơn hàng chạy trên ECS, sau đó chuyển một thành phần sang ACK. Cả hai chỉ cần đọc một object thuộc `readonly/orders/` trong OSS. Mục tiêu là hoàn thành mô hình danh tính **không chứa AccessKey cố định**, có kiểm thử quyền thành công và quyền bị từ chối.
+**Context:** an order management application runs on ECS, then migrates one component to ACK. Both only need to read an object under `readonly/orders/` in OSS. The goal is completing an identity model **containing no fixed AccessKeys**, tested for both successful and denied permissions.
 
-**Chuẩn bị:** account lab; một ECS đã tạo và/hoặc ACK cluster được phép sử dụng; RAM privileges được quản trị cấp; bucket lab do nhóm sở hữu. Nếu chưa có tài nguyên, có thể hoàn thành phần thiết kế trên giấy mà không cần tạo máy/cluster phát sinh phí.
+**Preparation:** lab account; an existing ECS instance and/or authorized ACK cluster; admin-granted RAM privileges; team-owned lab bucket. If no resources exist yet, complete the design on paper without provisioning billable machines/clusters.
 
-### Phần A — ECS
+### Part A — ECS
 
-1. Tạo role trust ECS và cấp policy `oss:GetObject` trên prefix đã định.
-2. Gắn role vào ECS; xác nhận đúng instance/region, và chỉ một role được attach.
-3. Cấu hình CLI `EcsRamRole` hoặc SDK `ecs_ram_role` trong instance.
-4. Kiểm tra danh tính assumed role rồi thử đọc object được phép; ghi request ID của lỗi nếu thao tác ngoài quyền thất bại.
-5. Xác nhận không có AccessKey lâu dài trong ứng dụng hoặc môi trường chạy.
+1. Create a role trusting ECS and grant `oss:GetObject` on the defined prefix.
+2. Attach the role to ECS; confirm exact instance/region, and that only one role is attached.
+3. Configure CLI `EcsRamRole` or SDK `ecs_ram_role` inside the instance.
+4. Check assumed role identity, then attempt to read a permitted object; capture the error request ID when an out-of-scope operation fails.
+5. Confirm no long-term AccessKey exists in the application or runtime environment.
 
-### Phần B — ACK RRSA
+### Part B — ACK RRSA
 
-1. Xác nhận cluster hỗ trợ RRSA; bật OIDC và cài webhook theo quy trình lab.
-2. Tạo OIDC RAM role có trust `system:serviceaccount:app-prod:orders-sa`, giới hạn `aud` và `iss`.
-3. Gắn cùng policy OSS chỉ đọc (hoặc policy tách riêng theo account/môi trường) vào role.
-4. Deploy ServiceAccount và Pod dùng `serviceAccountName: orders-sa`; kiểm tra OIDC injection.
-5. Trong phiên bản ứng dụng có SDK, dùng `oidc_role_arn` để gọi OSS API, thử cả hành động trong và ngoài quyền.
+1. Confirm the cluster supports RRSA; enable OIDC and install the webhook per lab procedure.
+2. Create an OIDC RAM role trusting `system:serviceaccount:app-prod:orders-sa`, constraining `aud` and `iss`.
+3. Attach the same read-only OSS policy (or a separate policy per account/environment) to the role.
+4. Deploy the ServiceAccount and Pod using `serviceAccountName: orders-sa`; verify OIDC injection.
+5. In the SDK-enabled application version, use `oidc_role_arn` to call the OSS API, testing both in-scope and out-of-scope actions.
 
-### Phần C — Đối chiếu
+### Part C — Comparison
 
-| Tiêu chí | ECS role | ACK RRSA |
+| Criterion | ECS role | ACK RRSA |
 |---|---|---|
-| Danh tính nguồn | Instance ECS | Namespace + ServiceAccount |
-| Trust principal thực | `ecs.aliyuncs.com` | OIDC provider của ACK |
+| Source identity | ECS instance | Namespace + ServiceAccount |
+| Actual trust principal | `ecs.aliyuncs.com` | ACK's OIDC provider |
 | STS credential provider | `ecs_ram_role` | `oidc_role_arn` |
-| API OSS được phép | `GetObject` trên prefix | `GetObject` trên prefix |
-| API OSS bị chặn | `PutObject` hoặc ngoài prefix | `PutObject` hoặc ngoài prefix |
-| Kiểm chứng role | `GetCallerIdentity`/SDK | OIDC injection, STS role và SDK |
-| Đối chiếu ActionTrail | Account, role, RequestId | Account, role, RequestId |
+| Permitted OSS API | `GetObject` on prefix | `GetObject` on prefix |
+| Blocked OSS API | `PutObject` or outside prefix | `PutObject` or outside prefix |
+| Role verification | `GetCallerIdentity`/SDK | OIDC injection, STS role, and SDK |
+| ActionTrail correlation | Account, role, RequestId | Account, role, RequestId |
 
-**Tiêu chí hoàn thành:** người học giải thích được tại sao thay cơ chế cấp danh tính khi chuyển từ ECS sang ACK; có trust policy và permission policy tách biệt; chứng minh quyền chỉ đọc đúng phạm vi; biết cách xử lý token hết hạn, Pod dùng sai ServiceAccount và truy cập metadata không mong muốn.
+**Completion criteria:** learners can explain why the identity delivery mechanism changes when migrating from ECS to ACK; maintain separate trust policies and permission policies; demonstrate exact read-only scope; and know how to handle token expiration, Pods using the wrong ServiceAccount, and unwanted metadata access.
 
-## 13. Câu hỏi tự đánh giá và lỗi nhận thức phổ biến
+## 13. Self-assessment questions and common misconceptions
 
-1. Tại sao trust policy `ecs.aliyuncs.com` không đủ để cho ECS đọc OSS object?
-2. Một instance ECS chạy ba ứng dụng có yêu cầu quyền khác nhau: tại sao một instance RAM role có thể tạo rủi ro?
-3. Nếu `orders-api` và `invoice-worker` đều dùng ServiceAccount `default` trong cùng namespace, điều gì có thể xảy ra khi bind RRSA?
-4. Trong RRSA, sự khác nhau giữa `oidc:iss`, `oidc:aud` và `oidc:sub` là gì?
-5. Vì sao `AssumeRoleWithOIDC` thành công nhưng `oss:GetObject` vẫn có thể bị 403?
-6. Làm thế nào xác định SDK đang lấy credentials từ OIDC thay vì một AccessKey môi trường?
-7. Vì sao phải kiểm tra cả quyền bị **từ chối**, thay vì chỉ kiểm tra một API call thành công?
-8. Tại sao không nên lưu nội dung phản hồi metadata/STS để “debug cho nhanh”?
+1. Why is a trust policy for `ecs.aliyuncs.com` insufficient to let ECS read OSS objects?
+2. An ECS instance runs three applications with different permission requirements: why can a single instance RAM role create risk?
+3. If `orders-api` and `invoice-worker` both use the `default` ServiceAccount in the same namespace, what can happen when binding RRSA?
+4. In RRSA, what are the differences between `oidc:iss`, `oidc:aud`, and `oidc:sub`?
+5. Why can `AssumeRoleWithOIDC` succeed yet `oss:GetObject` still return 403?
+6. How do you verify the SDK is retrieving credentials from OIDC rather than an environment AccessKey?
+7. Why must **denied** permissions be tested instead of testing only one successful API call?
+8. Why should metadata/STS response contents not be saved to "debug faster"?
 
-**Những điều cần nhớ:**
+**Key takeaways:**
 
-- RAM role là danh tính được **assume**, không phải nhóm thành viên kiểu RAM user group.
-- Kubernetes ServiceAccount **không tự nhận** RAM permissions nếu thiếu cấu hình RRSA/OIDC và role phù hợp.
-- Quyền RAM của node ACK **không tương đương** quyền của từng Pod.
-- Quyền assume role và quyền dùng API dịch vụ đích là **hai bước kiểm tra riêng**.
-- Credentials STS **ngắn hạn** vẫn là thông tin bí mật, cần bảo vệ đến hết vòng đời.
-- Cấu hình quyền tối thiểu giúp bảo vệ dữ liệu và làm rõ audit, không có nghĩa ngừng cần giám sát hoặc rotation/refresh.
+- A RAM role is an **assumed** identity, not a membership group like a RAM user group.
+- A Kubernetes ServiceAccount **does not automatically gain** RAM permissions without proper RRSA/OIDC and role configuration.
+- An ACK node's RAM permissions **do not equal** the permissions of individual Pods.
+- Permission to assume a role and permission to call target service APIs are **two separate checks**.
+- **Short-lived** STS credentials remain secrets and must be protected throughout their lifecycle.
+- Least-privilege configuration protects data and clarifies audits; it does not eliminate the need for monitoring or rotation/refresh.
 
-## 14. Tài liệu chính thức tham khảo
+## 14. Official reference documentation
 
-Các ví dụ sử dụng tên account/role/cluster/bucket giả lập. Khi triển khai thực tế cần đọc tài liệu phiên bản tương ứng và xác nhận tình trạng hỗ trợ của cluster, SDK, endpoint và action RAM:
+Examples use fictional account/role/cluster/bucket names. During real deployment, read the corresponding version documentation and verify support status of the cluster, SDK, endpoints, and RAM actions:
 
-1. [RAM role overview — Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview): role, trust policy, STS và mô hình assume role.
-2. [Instance RAM roles — Alibaba Cloud ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance): tạo và gắn role, giới hạn một role trên instance, nhận credentials từ IMDS.
-3. [Instance metadata — Alibaba Cloud ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/): metadata, security hardening mode và SSRF.
-4. [Configure ECS instance RAM role credentials — Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/ecs-ram-role): profile EcsRamRole, xác minh caller identity.
-5. [Use RRSA for pod-level access control — ACK](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services): bật OIDC, cấu hình trust, webhook, manifest và kiểm thử.
-6. [Secure OpenAPI calls with Python credentials — Alibaba Cloud SDK](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-python-access-credentials): credential types `ecs_ram_role` và `oidc_role_arn`, token refresh.
-7. [Alibaba Cloud ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): truy vết sự kiện quản trị và hỗ trợ điều tra.
+1. [RAM role overview — Alibaba Cloud RAM](https://www.alibabacloud.com/help/en/ram/user-guide/ram-role-overview): roles, trust policies, STS, and the assume-role model.
+2. [Instance RAM roles — Alibaba Cloud ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/attach-an-instance-ram-role-to-an-ecs-instance): creating and attaching roles, one-role-per-instance limit, getting credentials from IMDS.
+3. [Instance metadata — Alibaba Cloud ECS](https://www.alibabacloud.com/help/en/ecs/user-guide/view-instance-metadata/): metadata, security hardening mode, and SSRF.
+4. [Configure ECS instance RAM role credentials — Alibaba Cloud CLI](https://www.alibabacloud.com/help/en/cli/ecs-ram-role): `EcsRamRole` profile, verifying caller identity.
+5. [Use RRSA for pod-level access control — ACK](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/use-rrsa-to-authorize-pods-to-access-different-cloud-services): enabling OIDC, configuring trust, webhook, manifests, and testing.
+6. [Secure OpenAPI calls with Python credentials — Alibaba Cloud SDK](https://www.alibabacloud.com/help/en/sdk/developer-reference/v2-manage-python-access-credentials): credential types `ecs_ram_role` and `oidc_role_arn`, token refresh.
+7. [Alibaba Cloud ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): tracing management events and supporting investigations.
 
-**Tư duy thiết kế cốt lõi:** cấp một **danh tính được tin cậy đúng phạm vi** cho mỗi workload, để workload lấy **STS credentials tạm thời**, dùng chúng gọi đúng **API được RAM cho phép**, và để lại dấu vết có thể kiểm tra. Trên ECS, ranh giới thường là **instance**; trên ACK với RRSA, ranh giới có thể xuống đến **ServiceAccount của Pod**.
+**Core design mindset:** grant a **properly scoped trusted identity** to each workload, so the workload retrieves **temporary STS credentials**, uses them to call only **RAM-permitted APIs**, and leaves a verifiable audit trail. On ECS, the boundary is typically the **instance**; on ACK with RRSA, the boundary can narrow down to the **Pod's ServiceAccount**.

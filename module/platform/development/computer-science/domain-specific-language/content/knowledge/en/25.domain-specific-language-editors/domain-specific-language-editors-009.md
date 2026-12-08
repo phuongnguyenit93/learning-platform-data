@@ -1,30 +1,30 @@
-# Định dạng tự động trong trình soạn thảo DSL
+# Automatic Formatting in DSL Editors
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích định dạng tự động (automatic formatting) và vai trò của nó trong trình soạn thảo DSL.
-- Phân biệt formatter với lexer, parser, validator, linter và refactoring tool.
-- Mô tả cách formatter dùng cú pháp hoặc AST để in lại mã nguồn nhất quán.
-- Thiết kế quy tắc cho thụt lề, khoảng trắng, xuống dòng, dấu ngoặc, danh sách và biểu thức.
-- Giữ đúng ngữ nghĩa, comment, chuỗi, chú thích định dạng và vị trí nguồn khi định dạng.
-- Hiểu các chế độ format toàn tệp, format vùng chọn và format khi lưu.
-- Xử lý mã chưa hoàn chỉnh trong lúc người dùng đang gõ.
-- Tích hợp formatter với editor, language server và cấu hình dự án.
-- Kiểm thử tính ổn định, idempotence và khả năng bảo toàn hành vi của formatter.
+- Explain automatic formatting and its role in a DSL editor.
+- Distinguish a formatter from a lexer, parser, validator, linter, and refactoring tool.
+- Describe how a formatter uses syntax or an AST to reprint source code consistently.
+- Design rules for indentation, whitespace, line breaks, brackets, lists, and expressions.
+- Preserve semantics, comments, strings, formatting directives, and source positions during formatting.
+- Understand format document, format selection, and format on save modes.
+- Handle incomplete code while the user is actively typing.
+- Integrate a formatter with an editor, language server, and project configuration.
+- Test stability, idempotence, and behavior preservation of a formatter.
 
-## 1. Định dạng tự động là gì?
+## 1. What Is Automatic Formatting?
 
-Định dạng tự động (automatic formatting) là quá trình trình bày lại mã nguồn theo một bộ quy tắc thống nhất. Formatter có thể điều chỉnh khoảng trắng, thụt lề, xuống dòng, vị trí dấu ngoặc, cách đặt dấu phẩy và cách trình bày biểu thức để mã dễ đọc và nhất quán hơn.
+Automatic formatting is the process of re-laying out source code according to a uniform set of style rules. A formatter can adjust whitespace, indentation, line breaks, brace placement, comma placement, and expression layout so code becomes cleaner and more consistent.
 
-Ví dụ, người dùng có thể viết:
+For example, a user might write:
 
 ~~~text
 rule "bulk_discount"{when order.quantity>=10 then order.discount=5%}
 ~~~
 
-Formatter có thể trình bày lại:
+The formatter can reformat this to:
 
 ~~~text
 rule "bulk_discount" {
@@ -33,27 +33,27 @@ rule "bulk_discount" {
 }
 ~~~
 
-Cấu trúc và ý nghĩa của rule được giữ nguyên; thay đổi chủ yếu nằm ở cách trình bày.
+The structure and meaning of the rule stay identical; the changes lie strictly in presentation.
 
-Trong trình soạn thảo DSL, formatter giúp người viết tập trung vào nội dung quy tắc, đồng thời giữ mã nguồn theo phong cách chung của dự án. Nó cũng giúp review thay đổi, so sánh phiên bản và nhận biết cấu trúc lồng nhau dễ dàng hơn.
+In a DSL editor, a formatter lets authors focus on rule logic while keeping source aligned with project conventions. It also simplifies change reviews, diff comparisons, and reading nested structures.
 
-Formatter thường được gọi bằng các tên như pretty printer, code formatter hoặc source formatter. Các tên này có thể nhấn mạnh những khía cạnh khác nhau, nhưng đều hướng đến việc tạo ra cách trình bày nhất quán từ một chương trình đã được phân tích.
+Formatters are variously called pretty printers, code formatters, or source formatters. Those terms emphasize slightly different angles, yet all aim to produce consistent layout from an analyzed program.
 
-## 2. Vì sao trình soạn thảo DSL cần formatter?
+## 2. Why Does a DSL Editor Need a Formatter?
 
-DSL thường được thiết kế để người dùng nghiệp vụ, nhà phân tích hoặc lập trình viên mô tả quy tắc trong một cú pháp gần với miền công việc. Khi chương trình lớn dần, cách trình bày có ảnh hưởng đáng kể đến khả năng đọc và bảo trì.
+DSLs are often designed so business users, analysts, or developers express rules in domain-oriented syntax. As programs grow, layout strongly influences readability and maintainability.
 
-Formatter đem lại một số lợi ích:
+Key benefits of a formatter:
 
-- **Nhất quán:** mọi tệp có cùng quy tắc thụt lề và khoảng trắng.
-- **Dễ đọc:** khối lệnh và biểu thức lồng nhau có cấu trúc trực quan.
-- **Review dễ hơn:** diff tập trung vào thay đổi nội dung thay vì phong cách cá nhân.
-- **Giảm tranh luận về style:** nhóm dùng một cấu hình chung.
-- **Hỗ trợ học DSL:** mã được trình bày theo một hình thức dễ nhận biết.
-- **Giảm lỗi thao tác:** dấu ngoặc, dấu phẩy và xuống dòng được đặt theo quy tắc rõ ràng.
-- **Tích hợp công cụ:** formatter có thể được chạy khi lưu, trong CI hoặc trước khi xuất bản cấu hình.
+- **Consistency:** every file follows identical indentation and whitespace rules.
+- **Readability:** blocks and nested expressions display clear visual structure.
+- **Cleaner reviews:** diffs focus on substantive logic changes rather than personal style preferences.
+- **Fewer style debates:** teams adopt one shared configuration.
+- **Easier DSL onboarding:** code appears in a predictable, recognizable form.
+- **Fewer formatting slips:** brackets, commas, and line breaks follow explicit rules.
+- **Tooling integration:** formatters can run on save, in CI, or prior to publishing configs.
 
-Ví dụ, hai người viết cùng một rule theo hai phong cách:
+For instance, two authors might write the same rule in different styles:
 
 ~~~text
 rule "eligible" {
@@ -69,54 +69,54 @@ rule "eligible"
 }
 ~~~
 
-Cả hai có thể hợp lệ, nhưng formatter của dự án có thể đưa về một phong cách chuẩn để mã nguồn không bị phân mảnh.
+Both may parse cleanly, yet a project formatter unifies them into one canonical style so the codebase stays cohesive.
 
-### 2.1. Formatter không sửa ý nghĩa chương trình
+### 2.1. A Formatter Never Alters Program Meaning
 
-Mục tiêu cơ bản của formatter là bảo toàn cấu trúc và ngữ nghĩa của chương trình. Nó không tự ý đổi điều kiện nghiệp vụ, thay tên biến, thêm bước xử lý hoặc tối ưu thuật toán.
+A formatter's primary invariant is preserving program structure and semantics. It must never rewrite business conditions, rename variables, insert processing steps, or optimize logic.
 
-Nếu một biểu thức có lỗi cú pháp, formatter có thể không thể xác định cách trình bày đầy đủ. Khi đó, nó cần một chiến lược xử lý mã chưa hoàn chỉnh thay vì đoán cấu trúc rồi viết lại tùy tiện.
+If an expression contains a syntax error, the formatter might lack enough info to lay it out completely. It needs a safe strategy for incomplete code rather than guessing missing syntax.
 
-### 2.2. Formatter không thay thế người viết
+### 2.2. A Formatter Does Not Replace Authors
 
-Formatter giúp chuẩn hóa hình thức. Người viết vẫn quyết định nội dung rule, tên biến, cấu trúc nghiệp vụ và cách chia chương trình thành các phần hợp lý.
+A formatter standardizes layout. Authors still decide rule logic, naming, business structure, and modular decomposition.
 
-## 3. Phân biệt formatter với các công cụ khác
+## 3. Distinguishing a Formatter from Other Tools
 
-Nhiều công cụ làm việc trên cùng mã nguồn nhưng có trách nhiệm khác nhau.
+Several tools process the same source code with distinct responsibilities.
 
-| Công cụ | Trách nhiệm | Ví dụ |
+| Tool | Responsibility | Example |
 |---|---|---|
-| Lexer | Chia ký tự thành token | Nhận diện từ khóa, định danh và toán tử |
-| Parser | Tạo cấu trúc cú pháp | Phân tích rule có điều kiện và action |
-| Formatter | Trình bày lại mã | Thụt lề block, thêm khoảng trắng |
-| Validator | Kiểm tra ràng buộc | Rule phải có ít nhất một action |
-| Linter | Phát hiện vấn đề về style hoặc chất lượng | Cảnh báo tên biến quá ngắn |
-| Refactoring tool | Thay đổi cấu trúc có chủ đích | Đổi tên symbol trên toàn dự án |
-| Optimizer | Thay đổi biểu diễn thực thi để tăng hiệu năng | Constant folding |
+| Lexer | Split characters into tokens | Recognize keywords, identifiers, and operators |
+| Parser | Build syntactic structure | Parse a rule with conditions and actions |
+| Formatter | Re-layout source text | Indent blocks, insert whitespace |
+| Validator | Enforce semantic constraints | Require every rule to have at least one action |
+| Linter | Detect style or code-quality issues | Warn on overly short variable names |
+| Refactoring tool | Perform intentional structural edits | Rename a symbol across the project |
+| Optimizer | Transform execution IR for speed | Constant folding |
 
-Một formatter có thể gọi parser để hiểu cấu trúc, nhưng nó không phải parser. Một linter có thể đề xuất format, nhưng cảnh báo lint không đồng nghĩa với việc formatter tự sửa nội dung.
+A formatter may invoke a parser to understand structure, yet it is not a parser. A linter may flag style violations, yet linting warnings are distinct from automatic reformatting.
 
-### 3.1. Formatting và refactoring
+### 3.1. Formatting vs. Refactoring
 
-Formatting thường thay đổi whitespace và cách trình bày. Refactoring có thể đổi tên, di chuyển hoặc tái cấu trúc node trong chương trình. Hai thao tác có thể cùng xuất hiện trong editor nhưng cần được phân biệt để người dùng biết loại thay đổi nào sẽ được áp dụng.
+Formatting alters whitespace and layout. Refactoring renames, moves, or restructures program nodes. Both actions coexist in an editor but must be clearly separated so users know which kind of edit is occurring.
 
-### 3.2. Formatting và normalization
+### 3.2. Formatting vs. Normalization
 
-Normalization đưa mô hình về một biểu diễn chuẩn phục vụ compiler. Formatting tạo ra văn bản có cách trình bày nhất quán. Formatter có thể dựa vào canonical AST, nhưng không nhất thiết phải thay đổi mô hình ngữ nghĩa.
+Normalization transforms models into a canonical representation for the compiler. Formatting outputs human-readable source with uniform layout. A formatter may consult a canonical AST without modifying underlying semantic models.
 
-### 3.3. Formatting và validation
+### 3.3. Formatting vs. Validation
 
-Mã hợp lệ vẫn có thể được trình bày kém. Ngược lại, formatter có thể trình bày một phần mã sai cú pháp mà không thể xác nhận chương trình hợp lệ. Validation cần được thực hiện bởi các bước tương ứng.
+Valid code can still be poorly formatted. Conversely, a formatter might format partially invalid code without certifying the program passes validation. Validation remains a separate step.
 
-## 4. Formatter hoạt động như thế nào?
+## 4. How Does a Formatter Work?
 
-Có nhiều cách triển khai formatter. Với DSL có grammar rõ ràng, cách phổ biến là phân tích mã nguồn rồi in lại từ cấu trúc cú pháp.
+There are multiple ways to build a formatter. For DSLs with clean grammars, the standard approach parses source and reprints it from the syntax tree.
 
-Một pipeline khái niệm:
+Conceptual pipeline:
 
 ~~~text
-Mã nguồn
+Source code
    |
    v
 Lexer
@@ -125,24 +125,24 @@ Lexer
 Parser
    |
    v
-AST hoặc Syntax Tree
+AST or Syntax Tree
    |
    v
 Formatter / Pretty Printer
    |
    v
-Văn bản đã định dạng
+Formatted text
 ~~~
 
-### 4.1. Đọc token và khoảng trắng
+### 4.1. Token-Stream Formatting
 
-Formatter có thể dùng token stream để nhận diện dấu ngoặc, dấu phẩy và từ khóa. Cách này đơn giản hơn parser nhưng khó xử lý các cấu trúc lồng phức tạp và những trường hợp cùng token có vai trò khác nhau theo ngữ cảnh.
+A formatter can operate on tokens directly to align brackets, commas, and keywords. While simpler than full parsing, token-stream formatting struggles with deep nesting and context-dependent tokens.
 
-### 4.2. Dựa trên AST
+### 4.2. AST-Based Formatting
 
-AST mô tả cấu trúc chương trình. Formatter duyệt node và quyết định cách trình bày mỗi loại node.
+An AST captures program structure. The formatter traverses nodes and applies layout rules per node kind.
 
-Ví dụ:
+For example:
 
 ~~~text
 Rule
@@ -157,29 +157,29 @@ Rule
       Percentage(5)
 ~~~
 
-Formatter biết đâu là tên rule, đâu là điều kiện và đâu là action. Nó có thể đặt mỗi phần ở dòng riêng, thụt lề theo cấu trúc và chèn khoảng trắng quanh toán tử.
+The formatter knows the rule name, condition, and action. It places each clause on its own line, indents nested parts, and spaces operators cleanly.
 
-### 4.3. Concrete Syntax Tree
+### 4.3. Concrete Syntax Trees (CST)
 
-AST thường bỏ qua một số chi tiết cú pháp như dấu ngoặc dư, comment hoặc token gốc. Concrete Syntax Tree (CST) có thể giữ lại nhiều chi tiết nguồn hơn. Formatter phục vụ editor thường hưởng lợi từ CST vì nó cần bảo toàn comment, dấu phân cách và các phần cú pháp mà AST có thể đã loại bỏ.
+ASTs often discard syntactic details like redundant parentheses, comments, or exact raw tokens. A Concrete Syntax Tree (CST) preserves source details. Editor formatters benefit from CSTs because preserving comments, separators, and user-chosen syntax details is crucial.
 
-### 4.4. Token và trivia
+### 4.4. Tokens and Trivia
 
-Một số parser lưu whitespace và comment như trivia gắn với token. Formatter có thể dùng thông tin đó để giữ comment gần vị trí ban đầu hoặc giữ cách viết đặc biệt được người dùng chủ động chọn.
+Some parsers attach whitespace and comments as trivia on tokens. Formatters use trivia to keep comments near their original anchors or preserve intentional blank lines.
 
-### 4.5. Pretty printing qua document model
+### 4.5. Pretty Printing via a Document Model
 
-Một cách thiết kế formatter là tạo ra một mô hình tài liệu trung gian (document model) thay vì nối chuỗi trực tiếp. Mô hình có thể chứa:
+A clean design constructs an intermediate document model rather than concatenating raw strings directly. Typical primitives include:
 
-- Text: đoạn văn bản cố định.
-- Line: điểm có thể hoặc phải xuống dòng.
-- Soft line: có thể là khoảng trắng hoặc xuống dòng tùy độ rộng.
-- Indent: tăng mức thụt lề cho vùng con.
-- Group: nhóm nội dung được thử trình bày trên một dòng nếu đủ chỗ.
+- Text: fixed string slices.
+- Line: mandatory or conditional line break.
+- Soft line: renders as a space if fitting on one line, or breaks if wrapping.
+- Indent: increases indentation for enclosed children.
+- Group: attempts to fit contents on a single line if line width permits.
 
-Sau đó, pretty printer chọn cách bố trí phù hợp với chiều rộng dòng.
+A layout engine then resolves breaks against target print width.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 Group(
@@ -193,39 +193,39 @@ Group(
 )
 ~~~
 
-Nếu lời gọi ngắn, formatter có thể in trên một dòng. Nếu dài, nó có thể xuống dòng và thụt lề các đối số.
+Short calls stay single-line; long calls wrap and indent arguments cleanly.
 
-## 5. Quy tắc khoảng trắng
+## 5. Whitespace Rules
 
-Khoảng trắng là phần dễ nhận thấy nhất của định dạng tự động. Mỗi DSL cần quy định vị trí có khoảng trắng, vị trí không có khoảng trắng và nơi khoảng trắng có thể thay đổi theo độ dài dòng.
+Whitespace is the most visible part of automatic formatting. Every DSL must define where spaces are required, forbidden, or responsive to line length.
 
-### 5.1. Khoảng trắng quanh toán tử
+### 5.1. Spacing Around Operators
 
-Một style phổ biến đặt một dấu cách quanh toán tử nhị phân:
+A common style puts a single space around binary operators:
 
 ~~~text
 total = quantity * unitPrice + shippingFee
 active = order.status == "PAID"
 ~~~
 
-Toán tử một ngôi thường không có khoảng trắng giữa nó và toán hạng:
+Unary operators typically attach directly to their operand:
 
 ~~~text
 isInvalid = !valid
 negative = -amount
 ~~~
 
-Đây chỉ là quy ước. DSL có thể chọn style khác, nhưng cần nhất quán và không làm thay đổi cách lexer nhận diện token.
+These are conventions; a DSL can pick alternatives provided they stay consistent and never alter tokenization.
 
-### 5.2. Dấu phẩy
+### 5.2. Commas
 
-Có thể đặt dấu phẩy sát phần tử trước và một dấu cách sau:
+Commas typically attach to the preceding item followed by one space:
 
 ~~~text
 sendEmail(customer, subject, body)
 ~~~
 
-Trong danh sách nhiều dòng:
+In multiline lists:
 
 ~~~text
 permissions = [
@@ -235,18 +235,18 @@ permissions = [
 ]
 ~~~
 
-Trailing comma có thể được cho phép để diff dễ đọc, nhưng formatter cần theo grammar của DSL.
+Trailing commas make diffs cleaner, provided the DSL grammar permits them.
 
-### 5.3. Dấu hai chấm
+### 5.3. Colons
 
-Trong DSL dùng dấu hai chấm để mở block hoặc khai báo trường, quy tắc khoảng trắng cần được xác định rõ:
+In DSLs using colons to open blocks or declare fields, define spacing unambiguously:
 
 ~~~text
 if order.total > 100:
     approve(order)
 ~~~
 
-Với map hoặc object:
+For maps or objects:
 
 ~~~text
 customer = {
@@ -255,9 +255,9 @@ customer = {
 }
 ~~~
 
-### 5.4. Dấu ngoặc
+### 5.4. Brackets and Braces
 
-Formatter cần quy định khoảng trắng quanh dấu ngoặc tròn, vuông và nhọn:
+Define spacing around parentheses, square brackets, and curly braces:
 
 ~~~text
 calculate(order.total)
@@ -267,33 +267,33 @@ rule "discount" {
 }
 ~~~
 
-Không nên thêm khoảng trắng tùy tiện bên trong dấu ngoặc nếu style không yêu cầu.
+Avoid adding arbitrary padding inside parentheses unless required by project style.
 
-### 5.5. Dấu chấm truy cập thuộc tính
+### 5.5. Dots for Member Access
 
-Thông thường không đặt khoảng trắng quanh dấu chấm:
+Usually no spaces surround dots:
 
 ~~~text
 order.customer.address
 ~~~
 
-Nếu DSL dùng dấu chấm cho một cú pháp đặc biệt khác, formatter phải dựa vào cấu trúc cú pháp thay vì xử lý mọi dấu chấm giống nhau.
+If a DSL uses dots for other special syntax, inspect AST context instead of formatting every dot identically.
 
-### 5.6. Khoảng trắng trong chuỗi
+### 5.6. Whitespace Inside Strings
 
-Formatter không được thay đổi khoảng trắng bên trong string literal theo cách làm thay đổi giá trị chuỗi.
+Formatters must never modify whitespace inside string literals in ways that alter runtime values.
 
 ~~~text
 message = "  Please keep this spacing.  "
 ~~~
 
-Khoảng trắng đầu và cuối có thể là dữ liệu. Formatter phải giữ nguyên nội dung literal trừ khi DSL có một quy tắc riêng cho việc chuẩn hóa chuỗi.
+Leading and trailing spaces inside quotes are literal data and must remain untouched unless the DSL explicitly defines string normalization.
 
-## 6. Thụt lề và cấu trúc block
+## 6. Indentation and Block Structure
 
-Thụt lề cho thấy quan hệ cha-con giữa các khối. DSL có thể dùng dấu ngoặc nhọn, dấu hai chấm hoặc thụt lề làm thành phần cú pháp.
+Indentation visually encodes parent–child nesting. DSLs may define blocks using braces, colons, or significant whitespace.
 
-### 6.1. Block dùng dấu ngoặc
+### 6.1. Brace-Delimited Blocks
 
 ~~~text
 rule "free_shipping" {
@@ -302,9 +302,9 @@ rule "free_shipping" {
 }
 ~~~
 
-Formatter cần tăng indent sau dấu mở block và giảm indent trước dấu đóng block.
+Increase indent after opening braces and decrease before closing braces.
 
-### 6.2. Block lồng nhau
+### 6.2. Nested Blocks
 
 ~~~text
 workflow "approval" {
@@ -318,11 +318,11 @@ workflow "approval" {
 }
 ~~~
 
-Mỗi cấp lồng thường tăng một đơn vị indent. Khi rời block, indent trở về mức của block cha.
+Each nesting level adds one indent unit and unwinds back to the parent level upon closing.
 
-### 6.3. DSL dùng thụt lề làm cú pháp
+### 6.3. Indentation-Sensitive DSLs
 
-Một số DSL dùng indentation-sensitive syntax:
+Some DSLs use indentation as syntax:
 
 ~~~text
 rule "discount":
@@ -332,17 +332,17 @@ rule "discount":
         notify(order.owner)
 ~~~
 
-Trong loại ngôn ngữ này, thụt lề có thể ảnh hưởng trực tiếp đến parse. Formatter phải tuân thủ grammar và không được đổi indent theo cách thay đổi block.
+Here indentation directly governs parsing. The formatter must obey grammar rules strictly and never change indent levels in ways that re-parent statements.
 
-### 6.4. Tabs và spaces
+### 6.4. Tabs vs. Spaces
 
-Dự án cần chọn tab hoặc spaces, cũng như độ rộng indent. Nếu dùng spaces, formatter thường chèn một số lượng dấu cách cố định cho mỗi cấp. Nếu dùng tab, editor và terminal có thể hiển thị độ rộng khác nhau.
+Projects must choose tabs or spaces and configure indent width. Spaces insert a fixed number of space characters per level; tabs render according to editor/terminal tab stops.
 
-Cần quy định rõ kiểu indent, độ rộng indent, có chuyển tab hiện có thành spaces không và cách xử lý tab trong chuỗi hoặc nội dung nguyên văn.
+Specify indent kind, indent width, whether existing tabs convert to spaces, and how tabs inside strings or verbatim blocks are preserved.
 
-### 6.5. Continuation line
+### 6.5. Continuation Lines
 
-Biểu thức dài có thể được xuống dòng sau toán tử hoặc dấu phẩy:
+Long expressions can wrap after operators or commas:
 
 ~~~text
 let eligible =
@@ -351,21 +351,21 @@ let eligible =
     and order.items.count > 0
 ~~~
 
-Formatter cần có quy tắc continuation indent để người đọc nhận ra các dòng thuộc cùng một biểu thức.
+Use a clear continuation indent rule so readers recognize wrapped lines belong to the same expression.
 
-## 7. Xuống dòng và giới hạn chiều rộng
+## 7. Line Wrapping and Print Width
 
-Formatter thường có một cấu hình độ rộng dòng (print width), ví dụ 80, 100 hoặc 120 ký tự. Đây là mục tiêu trình bày, không nhất thiết là giới hạn cứng.
+Formatters usually configure a target print width, such as 80, 100, or 120 characters. This acts as a layout target rather than an absolute hard limit.
 
-### 7.1. Nhóm biểu thức ngắn
+### 7.1. Short Expression Groups
 
 ~~~text
 let total = quantity * unitPrice + shippingFee
 ~~~
 
-Nếu đủ độ rộng, formatter có thể giữ trên một dòng.
+If an expression fits within print width, keep it on a single line.
 
-### 7.2. Biểu thức dài
+### 7.2. Long Expressions
 
 ~~~text
 let eligible =
@@ -374,9 +374,9 @@ let eligible =
     and order.shippingAddress.country == "VN"
 ~~~
 
-Nếu một biểu thức vượt độ rộng, formatter có thể chọn điểm ngắt hợp lý.
+When exceeding print width, break at clean syntactic boundaries.
 
-### 7.3. Lời gọi hàm nhiều đối số
+### 7.3. Multi-Argument Function Calls
 
 ~~~text
 sendNotification(
@@ -386,25 +386,25 @@ sendNotification(
 )
 ~~~
 
-Một lời gọi ngắn có thể ở một dòng; lời gọi dài có thể chuyển sang dạng nhiều dòng.
+Short calls stay inline; long calls expand to one argument per line.
 
-### 7.4. Không cắt chuỗi tùy tiện
+### 7.4. Never Split String Literals Arbitrarily
 
-Nếu một string literal dài, formatter không thể tự ý chèn newline vào giữa giá trị. Nếu DSL hỗ trợ nối chuỗi hoặc multiline string, formatter có thể dùng cú pháp đó khi chắc chắn bảo toàn giá trị. Nếu không, nó nên để nguyên dòng dài hoặc áp dụng quy tắc đã được ngôn ngữ định nghĩa.
+If a string literal exceeds line width, never inject newlines inside quotes, as that changes its value. If the DSL supports concatenation or multiline strings, transform only when guaranteed semantically identical; otherwise leave long lines intact.
 
-### 7.5. Blank line
+### 7.5. Blank Lines
 
-Blank line giúp phân tách các nhóm khai báo hoặc logic. Formatter có thể giữ một dòng trống giữa các nhóm khai báo, không tạo nhiều dòng trống liên tiếp, giữ dòng trống có ý nghĩa trong multiline text và không tự tách một biểu thức chỉ vì nó dài.
+Blank lines visually separate declaration groups or logical sections. Collapse excessive consecutive blank lines to a configured maximum, preserve meaningful blank lines in multiline text, and never insert blank lines inside single expressions.
 
-### 7.6. End-of-file newline
+### 7.6. Final Newline at End of File
 
-Nhiều công cụ yêu cầu một newline ở cuối tệp. Formatter có thể thêm newline cuối cùng nếu cấu hình dự án yêu cầu. Đây là quy tắc trình bày phổ biến, nhưng cần được áp dụng nhất quán.
+Many tools expect a trailing newline at EOF. Add one when configured by project settings and enforce consistently across CLI and editor.
 
-## 8. Quy tắc trình bày theo loại cấu trúc
+## 8. Formatting Rules by Construct Type
 
-Một formatter tốt cần biết từng node trong DSL có cách trình bày phù hợp.
+A good formatter tailors layout rules to each DSL construct.
 
-### 8.1. Khai báo
+### 8.1. Declarations
 
 ~~~text
 let minimumTotal = 500000
@@ -412,9 +412,9 @@ constant DEFAULT_TIMEOUT = 30 seconds
 type CustomerId = String
 ~~~
 
-Có thể quy định cách đặt dấu cách quanh dấu gán, kiểu và từ khóa.
+Standardize spacing around assignment operators, type colons, and declaration keywords.
 
-### 8.2. Rule
+### 8.2. Rules
 
 ~~~text
 rule "high_value_order" {
@@ -425,9 +425,9 @@ rule "high_value_order" {
 }
 ~~~
 
-Các phần name, condition và action nên có cách trình bày nhất quán.
+Keep rule headers, conditions, and actions aligned consistently.
 
-### 8.3. Danh sách
+### 8.3. Lists
 
 ~~~text
 allowedRegions = [
@@ -437,9 +437,9 @@ allowedRegions = [
 ]
 ~~~
 
-Danh sách có thể trình bày trên một dòng nếu ngắn hoặc nhiều dòng nếu dài.
+Render short lists inline and wrap long lists element-by-element.
 
-### 8.4. Object và map
+### 8.4. Objects and Maps
 
 ~~~text
 customer = {
@@ -449,9 +449,9 @@ customer = {
 }
 ~~~
 
-Formatter cần giữ đúng thứ tự trường nếu thứ tự là một phần của semantics hoặc được người dùng quan tâm. Nếu map không có thứ tự, formatter có thể giữ thứ tự nguồn hoặc dùng thứ tự ổn định theo cấu hình; không nên tự thay đổi semantics.
+Preserve field order whenever order carries semantic meaning or author intent. Even for unordered maps, preserve source order by default unless sorting is explicitly configured.
 
-### 8.5. Match hoặc switch
+### 8.5. Match or Switch
 
 ~~~text
 match order.status {
@@ -464,9 +464,9 @@ match order.status {
 }
 ~~~
 
-Mỗi case có indent và break/arrow theo grammar của DSL.
+Indent each case body consistently with DSL syntax.
 
-### 8.6. Pipeline
+### 8.6. Pipelines
 
 ~~~text
 orders
@@ -475,9 +475,9 @@ orders
     .sum()
 ~~~
 
-Formatter cần quy định cách xuống dòng quanh dấu chấm, toán tử pipeline và lambda.
+Define clear breaking rules around chained dots, pipeline operators, and lambdas.
 
-### 8.7. Query DSL
+### 8.7. Query DSLs
 
 ~~~text
 from orders
@@ -486,9 +486,9 @@ select customerId, total
 order by total descending
 ~~~
 
-Các mệnh đề thường được đặt trên các dòng riêng để người đọc nhận ra cấu trúc truy vấn.
+Clauses typically sit on separate lines to highlight query flow.
 
-### 8.8. Workflow
+### 8.8. Workflows
 
 ~~~text
 workflow "purchase" {
@@ -503,51 +503,51 @@ workflow "purchase" {
 }
 ~~~
 
-Formatter nên nhất quán với cách trình bày block và step của DSL.
+Maintain uniform spacing between blocks and workflow steps.
 
-## 9. Comment và tài liệu nhúng
+## 9. Comments and Embedded Documentation
 
-Comment là một phần quan trọng của mã nguồn. Formatter cần giữ chúng ở vị trí hợp lý.
+Comments are a vital part of source code. Formatters must keep them anchored sensibly.
 
-### 9.1. Comment một dòng
+### 9.1. Single-Line Comments
 
 ~~~text
-# Chỉ áp dụng cho đơn hàng đã thanh toán
+# Applies only to paid orders
 when order.status == "PAID":
     ship(order)
 ~~~
 
-Formatter có thể căn comment theo block hoặc giữ comment trước node tương ứng.
+Align standalone comments with the indentation of the following block or node.
 
-### 9.2. Comment cuối dòng
+### 9.2. Trailing End-of-Line Comments
 
 ~~~text
-timeout = 30 seconds  # Giới hạn thời gian xử lý
+timeout = 30 seconds  # Processing timeout limit
 ~~~
 
-Formatter có thể căn comment cuối dòng theo quy tắc. Tuy nhiên, căn tất cả comment vào cùng một cột có thể tạo ra nhiều khoảng trắng và diff lớn. Cần chọn style rõ ràng.
+Keep trailing comments on the same line with consistent spacing. Avoid aligning all trailing comments across unrelated lines to a fixed column, as editing one line causes noisy diffs elsewhere.
 
-### 9.3. Comment nhiều dòng
+### 9.3. Block Comments
 
 ~~~text
 /*
- * Quy tắc ưu tiên khách hàng thành viên.
- * Cần được rà soát trước khi thay đổi.
+ * Priority policy for member customers.
+ * Must be reviewed before modifying.
  */
 rule "member_priority" {
     ...
 }
 ~~~
 
-Formatter nên giữ nội dung và cấu trúc comment, chỉ điều chỉnh indent nếu quy tắc cho phép.
+Preserve comment text and internal structure, adjusting only outer block indentation if permitted.
 
-### 9.4. Comment gắn với node
+### 9.4. Comments Attached to Nodes
 
-Comment ngay trước một node thường giải thích node đó. Khi formatter trình bày lại node, comment cần đi cùng node liên quan. Formatter thuần túy không nên tự sắp xếp lại khai báo nếu không có yêu cầu khác.
+A comment immediately preceding a declaration usually documents that node. When reformatting the node, keep its leading comments attached. Pure formatters should not reorder declarations.
 
-### 9.5. Comment định dạng đặc biệt
+### 9.5. Formatting Control Directives
 
-Một số hệ thống dùng directive trong comment để điều khiển formatter:
+Some formatters recognize comment directives to skip sections:
 
 ~~~text
 # format: off
@@ -555,48 +555,48 @@ legacyBlock =   {   keepOriginalSpacing( )   }
 # format: on
 ~~~
 
-Formatter cần nhận diện directive và bỏ qua vùng được đánh dấu. Directive phải có quy tắc đóng/mở rõ ràng, kể cả khi vùng đó chứa comment hoặc block lồng.
+Detect directives cleanly and leave enclosed regions verbatim, handling nested blocks or comments properly.
 
-### 9.6. Documentation comment
+### 9.6. Documentation Comments
 
-Comment tài liệu có thể dùng Markdown hoặc cú pháp đặc biệt. Formatter nên giữ nội dung, tránh reflow nếu việc xuống dòng có thể ảnh hưởng ví dụ code, bảng hoặc danh sách.
+Doc comments often embed Markdown or structured tags. Preserve contents and avoid reflowing prose blindly if line wrapping could break code snippets, tables, or lists.
 
-### 9.7. Nội dung nhúng
+### 9.7. Embedded Languages
 
-Một DSL có thể nhúng SQL, JSON, regex hoặc template. Formatter cần biết vùng nào thuộc ngôn ngữ chủ và vùng nào thuộc ngôn ngữ nhúng. Có thể giữ nguyên vùng nhúng, gọi formatter chuyên dụng, chỉ format delimiter bên ngoài hoặc dùng chế độ format riêng được cấu hình.
+A DSL may embed SQL, JSON, regex, or templates. Separate host syntax from embedded regions: leave embedded text intact, delegate to a specialized formatter, format only outer delimiters, or follow explicit configuration.
 
-Không nên áp dụng quy tắc khoảng trắng của DSL chủ vào SQL string hoặc regex literal.
+Never apply host DSL spacing rules inside SQL strings or regex literals.
 
-## 10. Bảo toàn chuỗi, literal và nội dung nguyên văn
+## 10. Preserving Strings, Literals, and Verbatim Content
 
-Formatter không được làm thay đổi giá trị của literal chỉ vì muốn mã đẹp hơn.
+Never alter literal runtime values for aesthetics.
 
-### 10.1. Chuỗi thường
+### 10.1. Standard Strings
 
 ~~~text
 message = "  Keep both leading and trailing spaces.  "
 ~~~
 
-Hai khoảng trắng đầu và cuối có thể là dữ liệu. Formatter phải giữ nguyên.
+Leading and trailing spaces are data and must be preserved verbatim.
 
-### 10.2. Escape sequence
+### 10.2. Escape Sequences
 
 ~~~text
 message = "Line one\nLine two"
 path = "C:\\temp\\orders"
 ~~~
 
-Formatter có thể chuẩn hóa cách viết escape nếu DSL quy định các dạng tương đương, nhưng việc đó cần được xác định rõ. Không nên đổi escape chỉ dựa trên phỏng đoán.
+Normalize escapes only if the DSL defines equivalent representations and style rules require it; never rewrite escapes by guesswork.
 
-### 10.3. Raw string
+### 10.3. Raw Strings
 
 ~~~text
 pattern = r"\d+\s+items"
 ~~~
 
-Nội dung raw string thường không diễn giải escape. Formatter cần giữ chính xác các ký tự trong literal.
+Raw strings do not process escapes. Keep every character verbatim.
 
-### 10.4. Multiline string
+### 10.4. Multiline Strings
 
 ~~~text
 message = """
@@ -605,135 +605,135 @@ message = """
 """
 ~~~
 
-Indent bên trong multiline string có thể là một phần của giá trị. Formatter cần biết DSL có loại bỏ common indentation hay không. Nếu không, dịch chuyển các dòng bên trong có thể đổi nội dung.
+Indentation inside multiline strings may be literal data. Know whether the DSL strips common leading indentation; if not, shifting lines alters the string value.
 
-### 10.5. Heredoc
+### 10.5. Heredocs
 
-Với heredoc, delimiter kết thúc và quy tắc thụt lề có thể ảnh hưởng giá trị literal. Formatter chỉ được thay đổi indent khi semantics của heredoc bảo đảm giá trị không đổi.
+Heredoc closing delimiters and indentation rules can affect literal values. Adjust indentation only when heredoc semantics guarantee identical values.
 
-### 10.6. Number literal
+### 10.6. Numeric Literals
 
-Một số literal có thể có nhiều cách viết như 1000, 1_000 hoặc 1e3. Formatter có thể chuẩn hóa nếu DSL xác định chúng tương đương, nhưng nên giữ kiểu, độ chính xác và đơn vị. Nếu style yêu cầu giữ cách viết gốc, lưu raw lexeme trong syntax tree.
+Numbers may support forms like `1000`, `1_000`, or `1e3`. Normalize only when the DSL treats them equivalently while preserving type, precision, and units. Store raw lexemes in the CST if original formatting should be retained.
 
-## 11. Format toàn tệp và format vùng chọn
+## 11. Format Document and Format Selection
 
-Trình soạn thảo thường cung cấp nhiều cách gọi formatter.
+Editors expose formatting through multiple entry points.
 
-### 11.1. Format document
+### 11.1. Format Document
 
-Format document định dạng toàn bộ tệp. Đây là thao tác phổ biến khi người dùng chọn Format Document hoặc lưu tệp với tùy chọn format on save.
+Formats the entire file, commonly via an explicit command or on save.
 
-Quy trình:
-1. Lấy văn bản hiện tại.
-2. Phân tích cú pháp hoặc tạo syntax tree.
-3. Tạo document model.
-4. Chọn line break và indent.
-5. Tạo văn bản mới.
-6. So sánh với văn bản cũ.
-7. Áp dụng thay đổi vào editor và cập nhật selection/cursor phù hợp.
+Flow:
+1. Read current text.
+2. Parse into a syntax tree.
+3. Build document layout model.
+4. Compute line breaks and indentation.
+5. Render formatted text.
+6. Diff against original text.
+7. Apply minimal edits and map cursor/selection.
 
-### 11.2. Format selection
+### 11.2. Format Selection
 
-Format selection chỉ định dạng vùng được chọn. Đây là thao tác hữu ích khi người dùng chỉ muốn chuẩn hóa một block.
+Formats only the user's selected span—useful when cleaning up a single block without touching legacy code elsewhere.
 
-Khó khăn:
-- Selection có thể bắt đầu hoặc kết thúc giữa một node.
-- Vùng chọn có thể thiếu dấu mở/đóng block.
-- Comment ở ranh giới có thể thuộc node trước hoặc node sau.
-- Formatter cần xác định phạm vi cú pháp lớn nhất phù hợp.
+Challenges:
+- Selection boundaries may start or end mid-node.
+- Selection may omit opening/closing braces.
+- Boundary comments may attach to neighboring nodes.
+- Formatter must identify the enclosing syntactic scope.
 
-Một cách làm là mở rộng selection đến các node cú pháp hoàn chỉnh, định dạng chúng rồi chỉ áp dụng edit trong vùng tương ứng. Editor cần giữ selection hợp lý sau khi format.
+A clean technique expands the selection to complete enclosing syntax nodes, formats them, and emits edits restricted to the requested span while keeping selection coherent.
 
-### 11.3. Format range
+### 11.3. Format Range
 
-Một số editor gửi một range cụ thể. Formatter cần trả về các text edit trong range đó. Nếu formatter phải xem ngữ cảnh bên ngoài để xác định indent, nó vẫn có thể đọc AST lớn hơn nhưng chỉ sửa phần được phép.
+Some editors supply an exact range. Return edits strictly within that range, while reading surrounding AST context to compute correct base indentation.
 
-### 11.4. Format on save
+### 11.4. Format on Save
 
-Khi lưu tệp, editor có thể tự gọi formatter. Người dùng thường mong muốn:
-- Không có thay đổi nếu mã đã đúng style.
-- Không làm mất nội dung.
-- Lưu không bị treo vì formatter chạy quá lâu.
-- Lỗi format được báo rõ.
-- File được lưu với encoding và line ending theo cấu hình.
+When saving, editors can run formatting automatically. Users expect:
+- Zero edits if already formatted.
+- No lost content.
+- Fast execution so saves never hang.
+- Clear reporting if formatting fails.
+- Preserved encoding and line endings per config.
 
-### 11.5. Format on type
+### 11.5. Format on Type
 
-Editor có thể format một phần khi người dùng gõ ký tự như dấu đóng block, dấu chấm phẩy hoặc newline. Đây thường là formatting cục bộ, cần độ trễ thấp và không nên viết lại toàn bộ tệp sau mỗi phím bấm.
+Editors can reformat locally when typing trigger characters like closing braces, semicolons, or Enter. This must be low-latency and strictly local rather than reprinting the whole file per keystroke.
 
-### 11.6. Format paste
+### 11.6. Format on Paste
 
-Khi người dùng dán một đoạn code, editor có thể tự điều chỉnh indent của đoạn dán theo vị trí mới. Cần phân biệt paste formatting với format document để không thay đổi các đoạn văn bản không liên quan.
+When pasting snippets, adjust pasted indentation to fit the destination scope. Keep paste formatting scoped to pasted lines so unrelated sections stay untouched.
 
-## 12. Mã chưa hoàn chỉnh khi người dùng đang gõ
+## 12. Incomplete Code While Typing
 
-Trong editor, mã nguồn thường không hợp lệ tạm thời. Người dùng có thể đang nhập một block chưa đóng hoặc một biểu thức chưa hoàn chỉnh.
+Inside an editor, source code is frequently temporarily invalid—half-typed blocks or missing operands.
 
-Ví dụ:
+For example:
 
 ~~~text
 rule "discount" {
     when order.total >
 ~~~
 
-Parser đầy đủ có thể báo lỗi vì biểu thức chưa xong. Nếu formatter từ chối mọi mã lỗi, trải nghiệm gõ sẽ kém.
+A strict parser rejects this. Refusing to format anything whenever syntax errors exist hurts typing flow.
 
-### 12.1. Tolerant parsing
+### 12.1. Error-Tolerant Parsing
 
-Formatter cho editor có thể dùng parser chịu lỗi (error-tolerant parser) để tạo syntax tree một phần. Nó giữ các node hợp lệ và đánh dấu vùng chưa hoàn chỉnh.
+An error-tolerant parser emits error nodes while preserving valid subtrees and raw tokens, letting the formatter clean up intact sections and skip broken spans.
 
-### 12.2. Bảo toàn vùng lỗi
+### 12.2. Preserving Error Regions
 
-Nếu không thể xác định cấu trúc, formatter có thể giữ nguyên vùng đó và chỉ format các vùng chắc chắn. Cần tránh đoán dấu đóng hoặc tự thêm token làm thay đổi ý định người dùng.
+Leave unparseable spans verbatim while formatting recognized regions. Never synthesize closing braces or guess missing tokens that distort author intent.
 
-### 12.3. Format đến điểm an toàn
+### 12.3. Formatting Up to Safe Boundaries
 
-Formatter có thể chỉ format các block hoàn chỉnh trước vị trí lỗi. Ví dụ, các khai báo ở đầu tệp có thể được format dù người dùng đang gõ một biểu thức ở cuối.
+Format complete declarations or blocks ahead of the error while leaving the active incomplete tail untouched.
 
-### 12.4. Không sửa nội dung đang nhập một cách bất ngờ
+### 12.4. Avoiding Disruptive Edits Mid-Typing
 
-Format on type cần thay đổi nhỏ, dễ dự đoán. Nếu mỗi lần gõ một ký tự mà formatter di chuyển nhiều dòng, cursor có thể nhảy và làm gián đoạn người dùng.
+Format on type must produce small, predictable edits. Shifting multiple lines on every keystroke makes the cursor jump unpredictably.
 
-### 12.5. Cursor và selection mapping
+### 12.5. Cursor and Selection Mapping
 
-Sau khi formatter thay đổi văn bản, editor cần ánh xạ cursor và selection từ vị trí cũ sang vị trí mới. Có thể dùng text edits có offset hoặc mapping theo token/node. Nếu chỉ thay toàn bộ document bằng một chuỗi mới, cursor dễ bị đặt sai vị trí.
+After applying format edits, map the cursor and selection from old positions to new positions using minimal diff edits or token/node anchors. Replacing the entire file with one giant text replacement often drops the cursor at line 1.
 
-## 13. Formatter và Language Server Protocol
+## 13. Formatters and the Language Server Protocol
 
-Một DSL editor có thể dùng Language Server Protocol (LSP) để giao tiếp với language server. LSP định nghĩa các yêu cầu formatting phổ biến.
+DSL editors often communicate with formatters through LSP.
 
-Các thao tác thường gặp:
-- textDocument/formatting: format toàn document.
-- textDocument/rangeFormatting: format một vùng.
-- textDocument/onTypeFormatting: format khi gõ một ký tự nhất định.
+Standard LSP formatting requests:
+- `textDocument/formatting`: format full document.
+- `textDocument/rangeFormatting`: format a range.
+- `textDocument/onTypeFormatting`: format after typing specific trigger characters.
 
-Language server trả về danh sách text edit. Editor áp dụng các edit đó vào document.
+The server returns an array of `TextEdit` objects, which the editor applies.
 
-### 13.1. Text edit
+### 13.1. Text Edits
 
-Một text edit gồm range cần thay và nội dung thay thế. Formatter nên trả về các edit không xung đột, có thứ tự và dùng đúng encoding/position convention mà giao thức yêu cầu.
+Each `TextEdit` carries a target range and replacement string. Emit non-overlapping, properly ordered edits adhering strictly to the negotiated position encoding.
 
-### 13.2. Document version
+### 13.2. Document Versions
 
-Nếu văn bản thay đổi trong lúc formatter đang chạy, edit cũ có thể không còn áp dụng đúng. Client/server cần dùng document version hoặc cơ chế đồng bộ để tránh áp dụng edit lên phiên bản khác.
+If text changes while formatting runs, stale edits must not land on newer text. Track document versions and reject or discard stale responses.
 
 ### 13.3. Cancellation
 
-Với tài liệu lớn, người dùng có thể tiếp tục gõ hoặc đóng tệp trong khi formatter đang chạy. Server nên hỗ trợ hủy tác vụ khi có thể và không áp dụng kết quả lỗi thời.
+On large files, typing or closing tabs can invalidate in-flight formatting. Support request cancellation and discard obsolete work.
 
-### 13.4. Capability negotiation
+### 13.4. Capability Negotiation
 
-Client có thể hỗ trợ document formatting, range formatting hoặc on-type formatting. Server chỉ nên quảng bá các khả năng mà nó thực sự triển khai.
+Advertise only the formatting capabilities (document, range, on-type) actually implemented by the server.
 
-### 13.5. Lỗi giao tiếp
+### 13.5. Protocol Errors
 
-Nếu server không thể format vì parser lỗi hoặc cấu hình không hợp lệ, nó nên trả lỗi phù hợp hoặc không tạo edit. Không nên trả về văn bản rỗng khiến editor xóa toàn bộ tệp.
+If formatting fails due to syntax errors or bad configuration, return an error or an empty edit list. Never return an empty replacement covering the entire document, which would wipe out the user's file.
 
-## 14. Cấu hình phong cách định dạng
+## 14. Style Configuration
 
-Formatter cần có bộ cấu hình để nhóm dự án kiểm soát style. Cấu hình có thể nằm trong file dự án, workspace settings hoặc user settings.
+Teams need shared configuration to control formatting style via project files, workspace settings, or user settings.
 
-Ví dụ:
+For example:
 
 ~~~text
 format {
@@ -747,312 +747,308 @@ format {
 }
 ~~~
 
-Đây là cú pháp minh họa; định dạng cấu hình thực tế phụ thuộc công cụ.
+Syntax above is illustrative; actual file formats depend on the tool.
 
-### 14.1. Project configuration và user configuration
+### 14.1. Project Configuration vs. User Configuration
 
-Project configuration xác định style chung cho repository. User configuration có thể điều chỉnh cách editor hiển thị nhưng không nên âm thầm ghi đè style dự án khi format on save, nếu mục tiêu là tạo kết quả thống nhất cho cả nhóm.
+Project configuration sets the repository standard. User settings can customize editor preferences but should not silently override project rules on save when team consistency is desired.
 
-### 14.2. Thứ tự ưu tiên
+### 14.2. Precedence Order
 
-Một thứ tự có thể là:
-1. Cấu hình dự án.
-2. Cấu hình workspace.
-3. Cấu hình người dùng.
-4. Giá trị mặc định của formatter.
+A typical precedence chain:
+1. Project configuration.
+2. Workspace configuration.
+3. User configuration.
+4. Formatter defaults.
 
-Cần công bố rõ để người dùng biết setting nào đang có hiệu lực.
+Document precedence clearly so users know which settings win.
 
-### 14.3. Cấu hình không hợp lệ
+### 14.3. Invalid Configuration
 
-Nếu indentSize âm hoặc lineWidth bằng 0, formatter cần báo cấu hình không hợp lệ và dùng fallback xác định hoặc dừng format. Không nên âm thầm chọn giá trị khác mà không thông báo.
+If `indentSize` is negative or `lineWidth` is `0`, report the invalid config clearly and either fall back explicitly or abort formatting. Never silently invent undocumented defaults.
 
-### 14.4. Phiên bản cấu hình
+### 14.4. Configuration Versioning
 
-Khi formatter thay đổi quy tắc mặc định, dự án có thể cần version hoặc pin formatter version để kết quả không đổi ngoài ý muốn giữa các máy.
+When formatter defaults evolve across releases, pin formatter versions or version config schemas so formatting does not shift unexpectedly across developer machines.
 
-### 14.5. Cấu hình theo file hoặc vùng
+### 14.5. Per-File or Region Overrides
 
-Một dự án có thể có file DSL sinh tự động, file legacy hoặc vùng cần giữ nguyên. Có thể dùng pattern theo đường dẫn hoặc directive trong file để chọn cấu hình riêng. Cần tránh tạo quá nhiều biến thể style khiến repository thiếu nhất quán.
+Projects may exclude generated files, legacy files, or special sections via path globs or file directives. Keep exceptions minimal to avoid fragmented repository styles.
 
-## 15. Line ending, encoding và ký tự đặc biệt
+## 15. Line Endings, Encoding, and Special Characters
 
-Formatter thay đổi văn bản nên cần xử lý đúng quy ước tệp.
+Because formatters rewrite text, they must respect file conventions.
 
-### 15.1. LF và CRLF
+### 15.1. LF and CRLF
 
-LF dùng một ký tự newline; CRLF dùng cặp ký tự. Nếu formatter đổi line ending toàn bộ tệp, diff có thể lớn dù nội dung logic không đổi.
-
-Có thể giữ line ending hiện tại, dùng cấu hình dự án, dùng EditorConfig hoặc cơ chế tương đương, hoặc chuẩn hóa toàn bộ file theo chính sách repository.
+LF uses `\n`; CRLF uses `\r\n`. Flipping line endings across an entire file creates huge noisy diffs. Preserve existing line endings, follow project config / EditorConfig, or normalize per repository policy.
 
 ### 15.2. Encoding
 
-Formatter nên giữ encoding nguồn hoặc dùng encoding dự án đã quy định. Không nên chuyển một file sang encoding khác một cách bất ngờ, đặc biệt nếu file chứa ký tự Unicode.
+Preserve source encoding or enforce the project's declared encoding. Never silently convert files containing Unicode text to incompatible encodings.
 
-### 15.3. BOM
+### 15.3. BOM (Byte Order Mark)
 
-Nếu file có BOM, formatter cần giữ hoặc loại bỏ theo cấu hình. Việc xử lý BOM cần nhất quán giữa editor và công cụ dòng lệnh.
+Preserve or strip BOM consistently according to configuration across both editor and CLI tools.
 
-### 15.4. Tab trong nội dung
+### 15.4. Tabs in Content
 
-Tab dùng để indent code có thể được chuyển đổi theo style. Tab bên trong string hoặc heredoc có thể là dữ liệu và phải được giữ nguyên.
+Tabs used for code indentation convert per style rules, whereas tabs inside strings or heredocs are literal data and must be preserved.
 
-### 15.5. Unicode và độ rộng hiển thị
+### 15.5. Unicode and Display Width
 
-Độ dài một dòng theo code point có thể khác độ rộng hiển thị. Ký tự tiếng Việt có dấu, ký tự kết hợp hoặc ký tự Đông Á có thể khiến tính toán print width không giống số code unit. Formatter cần dùng một quy ước nhất quán và tránh cắt literal dựa trên phép đếm ký tự đơn giản.
+Code point counts can differ from visual column widths. Accented Vietnamese characters, combining marks, and East Asian wide characters affect print-width calculation. Apply a consistent width metric and never split literals based on naive byte or character counts.
 
-## 16. Bảo toàn comment, directive và thứ tự nguồn
+## 16. Preserving Comments, Directives, and Source Order
 
-Formatter thường không nên thay đổi thứ tự khai báo nếu thứ tự đó có ý nghĩa hoặc người dùng mong muốn giữ nguyên.
+Formatters should not reorder declarations when order affects semantics or author organization.
 
-### 16.1. Comment thuộc về node nào?
+### 16.1. Which Node Owns a Comment?
 
-Comment trước một node có thể là leading comment. Comment sau node có thể là trailing comment. Comment giữa các token có thể thuộc một cấu trúc hoặc vùng trivia riêng.
+Comments before a node act as leading comments; comments on the same line after a node act as trailing comments; inner comments live inside block trivia. The parser/CST must retain trivia positions accurately so the formatter re-attaches them cleanly.
 
-Parser/CST cần giữ đủ thông tin để formatter đặt comment đúng vị trí.
-
-### 16.2. Comment ở ranh giới
+### 16.2. Boundary Comments
 
 ~~~text
-let total = order.total  # tổng đơn hàng
-# Chỉ xử lý đơn đã thanh toán
+let total = order.total  # order total
+# Process only paid orders
 if order.status == "PAID":
     ship(order)
 ~~~
 
-Formatter cần giữ comment cuối dòng với khai báo total và comment phía trên if với điều kiện.
+Keep the trailing comment attached to `total` and the standalone comment attached to the `if` condition.
 
-### 16.3. Comment trong block
+### 16.3. Comments Inside Blocks
 
-Comment có thể nằm giữa các action và giải thích nhóm hành động. Không nên tự di chuyển comment sang đầu hoặc cuối block chỉ để căn lề.
+Comments between actions explain step groups. Never hoist them arbitrarily to the top or bottom of a block.
 
-### 16.4. Directive
+### 16.4. Directives
 
-Một số comment điều khiển formatter, linter hoặc compiler. Formatter cần phân biệt comment tài liệu và directive, giữ đúng phạm vi ảnh hưởng.
+Distinguish documentation comments from directives controlling formatters, linters, or compilers, preserving exact directive scope.
 
-### 16.5. Thứ tự khai báo
+### 16.5. Declaration Order
 
-Một số DSL coi rule là tập hợp không thứ tự, nhưng nhiều DSL thực thi theo thứ tự nguồn. Formatter nên giữ thứ tự trừ khi có một thao tác sắp xếp riêng và semantics cho phép.
+Some DSLs treat rules as unordered sets, while many execute in source order. Always preserve source order unless running a dedicated, semantics-aware sorting command.
 
-## 17. Format ổn định và idempotence
+## 17. Stability and Idempotence
 
-Một formatter tốt nên idempotent: chạy nhiều lần không tiếp tục thay đổi kết quả.
+A well-behaved formatter is **idempotent**: running it repeatedly produces no further edits.
 
 ~~~text
 format(format(source)) = format(source)
 ~~~
 
-### 17.1. Vì sao idempotence quan trọng?
+### 17.1. Why Idempotence Matters
 
-- Format on save không tạo thay đổi lặp.
-- CI không báo diff mới sau mỗi lần chạy.
-- Nhiều editor cho cùng kết quả.
-- Người dùng không phải chạy formatter nhiều lần để đạt style ổn định.
+- Format on save never oscillates or creates repeated edits.
+- CI checks never report fresh diffs after formatting once.
+- Different editors yield identical outputs.
+- Users never need to run formatting twice to converge.
 
-### 17.2. Nguyên nhân không idempotent
+### 17.2. Causes of Non-Idempotence
 
-- Hai quy tắc xuống dòng mâu thuẫn.
-- Một pass thêm dấu phẩy nhưng pass khác xóa nó.
-- Comment bị gắn vào node khác sau mỗi lần parse.
-- Line ending bị đổi qua lại.
-- Cấu hình độ rộng dòng được áp dụng không nhất quán.
-- Formatter và parser hiểu khác nhau về cấu trúc.
+- Conflicting line-breaking rules.
+- One pass inserting trailing commas while another strips them.
+- Comments re-attaching to different AST nodes after re-parsing.
+- Line endings flipping back and forth.
+- Inconsistent print-width calculation.
+- Formatter and parser disagreeing on syntax structure.
 
-### 17.3. Quy tắc ưu tiên
+### 17.3. Precedence Rules
 
-Nếu nhiều quy tắc có thể áp dụng, cần có thứ tự ưu tiên. Ví dụ, formatter có thể ưu tiên giữ nhóm biểu thức logic, sau đó mới chọn điểm xuống dòng theo print width.
+When multiple layout rules compete, establish explicit precedence—for example, keeping logical expression grouping intact before breaking to fit print width.
 
-### 17.4. Deterministic output
+### 17.4. Deterministic Output
 
-Cùng một nguồn, cùng cấu hình và cùng phiên bản formatter nên tạo cùng đầu ra. Không để kết quả phụ thuộc thứ tự duyệt map không ổn định, locale máy hoặc thời điểm chạy.
+Identical source, config, and formatter version must always produce byte-for-byte identical output. Never depend on hash-map iteration order, machine locale, or timestamps.
 
-## 18. Format khi mã có lỗi cú pháp
+## 18. Formatting Code with Syntax Errors
 
-Mã đang viết dở hoặc có lỗi là tình huống bình thường trong editor.
+Mid-edit or malformed files are everyday occurrences in editors.
 
-### 18.1. Formatter yêu cầu AST hoàn chỉnh
+### 18.1. Formatters Requiring a Complete AST
 
-Cách này đơn giản và phù hợp với formatter chạy trong CI hoặc format document khi mã đã hoàn chỉnh. Nếu parser thất bại, formatter có thể trả diagnostic và không tạo edit.
+Simple and suitable for CI or clean-code checks; if parsing fails, emit a diagnostic and return no edits.
 
-### 18.2. Formatter dùng syntax tree chịu lỗi
+### 18.2. Formatters Using Error-Tolerant Syntax Trees
 
-Parser có thể tạo error node và giữ token chưa phân tích. Formatter định dạng các vùng đã hiểu và bảo toàn vùng lỗi.
+The parser wraps broken spans in error nodes while retaining unparsed tokens. The formatter formats valid subtrees and leaves error spans verbatim.
 
-### 18.3. Giới hạn vùng format
+### 18.3. Bounding the Format Scope
 
-Nếu lỗi nằm trong một block, formatter có thể chỉ format các block khác. Đây là lựa chọn tốt cho trải nghiệm editor nếu có thể xác định ranh giới an toàn.
+If an error sits inside one block, format all valid sibling blocks safely.
 
-### 18.4. Không tự sửa lỗi cú pháp
+### 18.4. Never Auto-Fix Syntax Errors
 
-Formatter không nên tự thêm toán tử, đổi tên biến hoặc đoán dấu đóng để làm parser thành công, trừ khi đó là hành vi riêng được người dùng yêu cầu như auto-completion hoặc code action.
+Do not insert missing operators, rename identifiers, or invent closing braces just to make parsing pass unless the user invokes an explicit quick fix or completion.
 
-### 18.5. Diagnostic rõ ràng
+### 18.5. Clear Diagnostics
 
-Nếu formatter không thể chạy, editor nên cho biết lý do và vị trí lỗi. Tránh thông báo chung chung nếu parser có thể cung cấp nguyên nhân cụ thể.
+When formatting cannot proceed, report why and where parsing failed instead of failing silently or showing vague errors.
 
-## 19. Tích hợp với editor
+## 19. Editor Integration
 
-Formatter là một phần của trải nghiệm chỉnh sửa, vì vậy cần xem xét cursor, selection, undo, save và hiệu năng.
+Formatting touches cursors, selections, undo stacks, saves, and performance.
 
-### 19.1. Lệnh Format Document
+### 19.1. Format Document Command
 
-Editor có thể cung cấp menu hoặc phím tắt để format toàn tệp. Lệnh nên dễ tìm và có phản hồi khi formatter không thể xử lý.
+Expose a clear menu item and shortcut, giving visible feedback if formatting cannot run.
 
-### 19.2. Lệnh Format Selection
+### 19.2. Format Selection Command
 
-Khi có vùng chọn, editor gửi range. Sau khi format, selection nên vẫn bao phủ vùng logic tương ứng.
+Send the selected range and keep the resulting selection covering the formatted logical constructs.
 
-### 19.3. Format on save
+### 19.3. Format on Save
 
-Người dùng có thể bật hoặc tắt format on save. Nếu dự án bắt buộc style, CI có thể chạy formatter check để phát hiện file chưa được format.
+Allow toggling format on save per workspace/user, paired with CI check mode when teams enforce style.
 
-### 19.4. Undo/redo
+### 19.4. Undo/Redo
 
-Một lần format document thường nên được xem như một thao tác undo có ý nghĩa. Người dùng có thể hoàn tác toàn bộ kết quả format, thay vì phải undo từng ký tự.
+Treat an entire format pass as a single undoable transaction so users can revert formatting in one step rather than keystroke by keystroke.
 
-### 19.5. Cursor preservation
+### 19.5. Cursor Preservation
 
-Formatter cần trả về edits hoặc mapping để editor giữ cursor gần vị trí ban đầu. Nếu cursor đang ở trong biểu thức, nó không nên nhảy về đầu tệp sau khi format.
+Emit minimal `TextEdit` diffs or cursor mappings so the caret stays near its logical token instead of jumping to the top of the file.
 
-### 19.6. Không giành quyền điều khiển khi người dùng đang gõ
+### 19.6. Avoiding Interrupting Active Typing
 
-Format on type cần nhanh và cục bộ. Nếu formatter toàn tệp mất nhiều thời gian, nên chạy bất đồng bộ hoặc chỉ kích hoạt theo lệnh rõ ràng.
+Keep format on type fast and local; defer expensive whole-file formatting to background tasks or explicit commands.
 
-### 19.7. Preview hoặc diff
+### 19.7. Previews and Diffs
 
-Với một lần format lớn, editor có thể cho xem diff trước khi áp dụng. Điều này hữu ích khi thay đổi formatter version hoặc style config làm nhiều dòng thay đổi.
+For large reformatting runs (such as formatter upgrades), offer a diff preview before committing edits.
 
-## 20. Hiệu năng và xử lý tài liệu lớn
+## 20. Performance and Large Documents
 
-Một formatter có thể chạy trên file lớn hoặc được gọi nhiều lần trong quá trình gõ.
+Formatters run on large files and repeatedly during interactive editing.
 
-### 20.1. Parse một lần, dùng lại syntax tree
+### 20.1. Parse Once, Reuse the Syntax Tree
 
-Nếu editor đã có syntax tree cập nhật tăng dần, formatter có thể dùng lại thay vì parse toàn bộ tệp mỗi lần. Cần đảm bảo tree tương ứng đúng document version.
+If the editor maintains an incremental syntax tree, reuse it rather than re-parsing from scratch—ensuring the tree matches the active document version.
 
-### 20.2. Incremental formatting
+### 20.2. Incremental Formatting
 
-Khi chỉ một vùng thay đổi, formatter có thể format vùng đó hoặc các node phụ thuộc. Tuy nhiên, thay đổi một dấu ngoặc có thể ảnh hưởng indent của cả block lớn.
+When only a localized edit occurs, format only affected subtrees—keeping in mind that editing one outer brace can shift indentation across an entire block.
 
-### 20.3. Giới hạn thời gian
+### 20.3. Timeouts and Cancellation
 
-Formatter trong editor cần có timeout hoặc cancellation để không làm giao diện bị treo. Với file lớn, có thể ưu tiên format document theo lệnh rõ ràng.
+Enforce timeouts and cancellation so large documents never hang the UI.
 
-### 20.4. Tránh tạo diff quá lớn
+### 20.4. Minimizing Diff Size
 
-Một thay đổi nhỏ không nên khiến formatter viết lại toàn bộ tệp nếu không cần. Stable formatting và text edits tối thiểu giúp review dễ hơn.
+Emit targeted minimal edits for changed regions rather than rewriting unchanged lines unnecessarily.
 
-### 20.5. Cache
+### 20.5. Caching
 
-Formatter có thể cache kết quả phân tích hoặc document model theo document version và config hash. Khi nguồn hoặc cấu hình thay đổi, cache cần được invalidated.
+Cache parsed models or formatted blocks keyed by document version and configuration hash, invalidating whenever text or settings change.
 
-## 21. Cấu hình dự án và công cụ dòng lệnh
+## 21. Project Configuration and Command-Line Tooling
 
-Một formatter nên có thể chạy ngoài editor để bảo đảm kết quả thống nhất trong CI và quy trình review.
+Formatters should also run outside the editor to guarantee identical formatting in CI and code review.
 
-### 21.1. Format command
+### 21.1. Format Command
 
-Ví dụ lệnh minh họa:
+Illustrative CLI usage:
 
 ~~~text
 dsl format src/rules.dsl
 ~~~
 
-Có thể hỗ trợ format một file, nhiều file, toàn thư mục, chỉ các file thay đổi và check mode không ghi file.
+Support single files, multiple files, directories, modified files, and dry-run check mode.
 
-### 21.2. Check mode
+### 21.2. Check Mode
 
-Check mode kiểm tra file đã theo style chưa. Nó có thể trả mã thoát khác 0 nếu formatter sẽ tạo thay đổi, nhưng không tự ghi file.
+Check mode verifies whether files match configured style, exiting non-zero if changes would be made without modifying files on disk:
 
 ~~~text
 dsl format --check src/rules.dsl
 ~~~
 
-### 21.3. CI
+### 21.3. CI Integration
 
-CI có thể chạy check mode để ngăn mã chưa được format đi vào nhánh chính. Nên pin phiên bản formatter và cấu hình dự án để kết quả ổn định.
+Run `--check` in CI pipelines to prevent unformatted code from merging. Pin formatter versions and commit project configs.
 
-### 21.4. EditorConfig hoặc cấu hình tương đương
+### 21.4. EditorConfig and Shared Settings
 
-Các thuộc tính chung như indent, line ending và final newline có thể lấy từ cấu hình repository. Quy tắc riêng của DSL như brace style, trailing comma hoặc cách xuống dòng biểu thức cần cấu hình formatter riêng.
+Read shared settings like indent style, line endings, and final newline from EditorConfig or repository settings, alongside DSL-specific formatting rules for braces, trailing commas, and expression wrapping.
 
-### 21.5. Formatter version
+### 21.5. Formatter Versions
 
-Khi nâng cấp formatter, kết quả có thể thay đổi. Dự án nên ghi rõ phiên bản hoặc chấp nhận một lần format toàn bộ có review để tránh diff rải rác trong các PR sau.
+Upgrading a formatter can alter layout. Pin versions in build configs or run a dedicated reviewed formatting pass upon upgrades to avoid unrelated diffs in feature PRs.
 
-## 22. Thiết kế formatter cho DSL có nhiều ngôn ngữ nhúng
+## 22. Designing Formatters for Embedded Languages
 
-Một DSL có thể chứa nhiều vùng cú pháp khác nhau: DSL chủ, SQL, JSON, regex, template text hoặc script language.
+A single DSL file can mix host DSL code, SQL, JSON, regex, templates, or scripts.
 
-### 22.1. Nhận diện vùng nhúng
+### 22.1. Identifying Embedded Regions
 
-Parser hoặc lexer cần đánh dấu ranh giới và loại ngôn ngữ của vùng nhúng. Formatter dùng metadata đó để chọn quy tắc phù hợp.
+The lexer or parser tags boundaries and language IDs for embedded spans so the formatter selects the right rules.
 
-### 22.2. Gọi formatter chuyên dụng
+### 22.2. Delegating to Sub-Formatters
 
-Nếu vùng nhúng là SQL và có formatter SQL, DSL formatter có thể gửi nội dung vùng đó cho formatter chuyên dụng rồi ghép kết quả trở lại.
+For embedded SQL with an available SQL formatter, pass the inner region to that formatter and splice the result back in.
 
-### 22.3. Giữ nguyên vùng không hỗ trợ
+### 22.3. Preserving Unsupported Regions
 
-Nếu không có formatter phù hợp, giữ nguyên vùng nhúng an toàn hơn việc áp dụng style của DSL chủ.
+When no specialized formatter exists, leave embedded content verbatim rather than mangling it with host DSL rules.
 
-### 22.4. Indent ở ranh giới
+### 22.4. Boundary Indentation
 
-Có thể cần điều chỉnh indent bên ngoài vùng nhúng mà không thay đổi nội dung bên trong. Ví dụ, một SQL block được lùi vào theo block DSL nhưng các dòng SQL giữ tương quan indent nội bộ.
+Adjust outer indentation of an embedded block to fit the surrounding DSL block while preserving relative internal indentation inside the embedded block.
 
-### 22.5. Lỗi từ formatter con
+### 22.5. Sub-Formatter Failures
 
-Nếu formatter SQL thất bại, formatter DSL có thể giữ nguyên vùng SQL và vẫn format phần DSL còn lại. Cần thông báo rõ vùng nào không được format.
+If an embedded formatter fails, leave that embedded region intact while still formatting the rest of the DSL file, reporting clearly which region was skipped.
 
-## 23. Những lỗi triển khai thường gặp
+## 23. Common Implementation Mistakes
 
-### 23.1. Format bằng thay thế chuỗi đơn giản
+### 23.1. Formatting via Naive String Replacement
 
-Dùng regex hoặc thay thế whitespace toàn cục có thể làm hỏng string literal, comment, regex và nội dung nhúng. Formatter nên hiểu token hoặc cấu trúc cú pháp.
+Regex or global whitespace replacement corrupts string literals, comments, regexes, and embedded blocks. Always format via tokens or syntax trees.
 
-### 23.2. Không phân biệt khoảng trắng cú pháp và khoảng trắng dữ liệu
+### 23.2. Confusing Syntactic and Data Whitespace
 
-Khoảng trắng trong code có thể thay đổi mà không ảnh hưởng semantics; khoảng trắng trong chuỗi có thể là dữ liệu. Cần biết lexer mode và loại node trước khi sửa.
+Whitespace between tokens is layout; whitespace inside strings is data. Check lexer modes and node types before altering whitespace.
 
-### 23.3. Thay đổi thứ tự khai báo
+### 23.3. Reordering Declarations
 
-Sắp xếp rule theo tên có thể thay đổi thứ tự thực thi nếu DSL có semantics tuần tự. Formatter thông thường nên giữ thứ tự nguồn.
+Alphabetizing rules changes execution order in sequential DSLs. Preserve source order by default.
 
-### 23.4. Làm mất comment
+### 23.4. Dropping Comments
 
-AST có thể bỏ comment. Nếu formatter chỉ in AST, comment có thể biến mất. Cần giữ trivia hoặc CST.
+ASTs often discard comments; printing directly from an AST loses them. Preserve trivia or use a CST.
 
-### 23.5. Không giữ newline và encoding
+### 23.5. Ignoring Line Endings and Encoding
 
-Đổi CRLF sang LF hoặc làm mất BOM có thể tạo diff lớn và ảnh hưởng công cụ khác. Cần có chính sách rõ.
+Converting CRLF to LF or dropping BOMs creates noisy diffs and breaks tools. Follow explicit policies.
 
-### 23.6. Không idempotent
+### 23.6. Failing Idempotence
 
-Nếu format lần thứ hai lại tạo thay đổi, formatter hoặc quy tắc của nó chưa ổn định.
+If a second format pass changes output, rules conflict or comment attachment is unstable.
 
-### 23.7. Format mã chưa hoàn chỉnh quá mạnh
+### 23.7. Over-Formatting Incomplete Code
 
-Tự thêm dấu đóng hoặc di chuyển nhiều dòng trong khi người dùng đang gõ có thể làm editor khó sử dụng. Nên giới hạn phạm vi và bảo toàn vùng lỗi.
+Inserting closing braces or shuffling lines mid-typing disorients authors. Bound formatting and preserve error spans.
 
-### 23.8. Làm cursor nhảy
+### 23.8. Jumping Cursors
 
-Thay toàn bộ document mà không map vị trí khiến cursor hoặc selection bị mất. Dùng text edits hoặc position mapping.
+Replacing whole-document strings without edit mapping resets cursor and selection state.
 
-### 23.9. Cấu hình khác nhau giữa máy
+### 23.9. Divergent Machine Configurations
 
-Nếu editor và CI dùng formatter version hoặc config khác nhau, file có thể liên tục bị đổi format. Pin phiên bản và dùng cấu hình repository.
+Mismatched formatter versions or configs between IDE and CI cause constant style churn. Pin versions and share repo configs.
 
-### 23.10. Trả văn bản rỗng khi formatter lỗi
+### 23.10. Returning Empty Text on Failure
 
-Nếu editor hiểu kết quả rỗng là nội dung mới, toàn bộ file có thể bị xóa. Khi lỗi, formatter phải trả lỗi hoặc không có edit, không được giả vờ format thành công.
+Returning `""` as formatted output wipes out files if applied blindly. Return errors or zero edits on failure.
 
-## 24. Kiểm thử formatter
+## 24. Testing a Formatter
 
-Formatter cần được kiểm thử về cấu trúc, nội dung và tích hợp editor.
+Test formatters across layout, semantics, and editor integration.
 
-### 24.1. Golden tests
+### 24.1. Golden Tests
 
-Mỗi test có input và output mong đợi:
+Pair inputs with expected formatted outputs:
 
 ~~~text
 Input:
@@ -1065,9 +1061,9 @@ rule "r" {
 }
 ~~~
 
-Golden test giúp phát hiện thay đổi đầu ra khi quy tắc formatter được sửa.
+Golden tests catch unintended regressions whenever formatting rules change.
 
-### 24.2. Idempotence tests
+### 24.2. Idempotence Tests
 
 ~~~text
 once = format(source)
@@ -1075,78 +1071,78 @@ twice = format(once)
 assert once == twice
 ~~~
 
-Đây là kiểm thử quan trọng cho formatter.
+This is an essential invariant test for every formatter.
 
-### 24.3. Parse-format-parse
+### 24.3. Parse-Format-Parse Tests
 
-Một phép kiểm tra hữu ích:
-1. Parse nguồn ban đầu.
-2. Format.
-3. Parse kết quả.
-4. So sánh cấu trúc hoặc semantics.
+A vital round-trip check:
+1. Parse original source.
+2. Format source.
+3. Parse formatted output.
+4. Compare AST/semantic structures.
 
-Nếu formatter tạo văn bản không parse được, đó là lỗi.
+If formatted output fails to parse or changes structure, the formatter has a bug.
 
-### 24.4. Semantic preservation
+### 24.4. Semantic Preservation
 
-Chạy chương trình trước và sau format trong interpreter tham chiếu, rồi so sánh kết quả và tác dụng phụ quan sát được. Formatter không nên làm thay đổi hành vi.
+Execute programs before and after formatting in a reference interpreter and verify identical results and observable side effects.
 
-### 24.5. Comment và literal tests
+### 24.5. Comment and Literal Tests
 
-Kiểm tra comment đầu file, cuối dòng và trong block; documentation comment; directive format off/on; string có khoảng trắng đầu/cuối; escape sequence; raw string; multiline string và heredoc; SQL hoặc JSON nhúng.
+Test leading comments, trailing comments, inline block comments, doc comments, `format: off`/`on` directives, padded strings, escape sequences, raw strings, multiline strings, heredocs, and embedded SQL/JSON.
 
-### 24.6. Range formatting tests
+### 24.6. Range Formatting Tests
 
-Kiểm tra selection ở đầu file, cuối file, giữa block, một phần biểu thức và vùng lỗi cú pháp. Xác nhận edit không vượt phạm vi cho phép.
+Test selections at file start, file end, mid-block, partial expressions, and error spans. Confirm edits stay strictly within allowed bounds.
 
-### 24.7. Error-tolerant tests
+### 24.7. Error-Tolerant Tests
 
-Cung cấp mã thiếu dấu ngoặc, thiếu toán hạng hoặc đang gõ dở. Xác nhận formatter giữ vùng chưa hoàn chỉnh và không xóa nội dung.
+Supply missing brackets, missing operands, and half-typed lines. Confirm the formatter keeps incomplete code intact without deleting user work.
 
-### 24.8. Cross-platform tests
+### 24.8. Cross-Platform Tests
 
-Chạy formatter với LF và CRLF, nhiều encoding được hỗ trợ, tab, Unicode và đường dẫn khác nhau. Đảm bảo kết quả tuân thủ config.
+Run across LF and CRLF, supported encodings, tabs, Unicode, and varied path formats to verify strict config adherence.
 
-### 24.9. Performance tests
+### 24.9. Performance Tests
 
-Đo thời gian format với file nhỏ, file lớn, block lồng sâu và nhiều comment. Theo dõi bộ nhớ và khả năng hủy tác vụ.
+Measure timing on small files, huge files, deeply nested blocks, and comment-heavy files, monitoring memory and cancellation.
 
-### 24.10. Fuzz testing
+### 24.10. Fuzz Testing
 
-Sinh nguồn ngẫu nhiên hoặc gần hợp lệ với dấu ngoặc, comment, string và delimiter lồng nhau. Formatter không được crash, treo hoặc làm mất dữ liệu tùy tiện. Khi parse thất bại, hành vi fallback phải có giới hạn và xác định.
+Generate random or near-valid inputs with nested brackets, comments, strings, and delimiters. Ensure the formatter never crashes, hangs, or drops content, falling back cleanly when parsing fails.
 
-## 25. Quy trình thiết kế và triển khai formatter
+## 25. Design and Implementation Workflow
 
-Một quy trình có thể gồm:
+A practical workflow:
 
-1. Đọc grammar và xác định các node cú pháp cần trình bày.
-2. Quy định style: indent, whitespace, brace, line width, comma, blank line và final newline.
-3. Xác định comment, trivia, literal và vùng nhúng cần bảo toàn.
-4. Chọn representation: token stream, AST, CST hoặc document model.
-5. Xây quy tắc pretty-print cho từng node.
-6. Thiết kế chiến lược cho mã chưa hoàn chỉnh và lỗi cú pháp.
-7. Triển khai format document, range và on-type theo nhu cầu editor.
-8. Tích hợp text edits, document version, cancellation và cursor mapping.
-9. Đọc cấu hình dự án và pin formatter version.
-10. Viết golden, idempotence, parse-format-parse và semantic tests.
-11. Đo hiệu năng trên tài liệu đại diện.
-12. Cung cấp CLI/check mode để editor và CI dùng cùng formatter.
+1. Review the grammar and catalog syntax nodes to format.
+2. Define style rules: indent, whitespace, braces, line width, commas, blank lines, and EOF newline.
+3. Identify comments, trivia, literals, and embedded blocks to preserve.
+4. Choose representation: token stream, AST, CST, or document model.
+5. Implement pretty-printing rules per node kind.
+6. Design safe handling for incomplete code and syntax errors.
+7. Add document, range, and on-type formatting modes as needed.
+8. Integrate minimal text edits, document versions, cancellation, and cursor mapping.
+9. Load project configs and pin formatter versions.
+10. Write golden, idempotence, parse-format-parse, and semantic tests.
+11. Benchmark on representative documents.
+12. Ship CLI/check mode so editors and CI run the exact same formatter.
 
-## 26. Ví dụ tổng hợp: format một rule DSL
+## 26. Comprehensive Example: Formatting a DSL Rule
 
-Nguồn ban đầu:
+Original source:
 
 ~~~text
 rule "free_shipping"{when order.status=="PAID" and order.total>=500000 then:set order.shippingFee=0;notify(order.owner,"Free shipping")}
 ~~~
 
-Sau khi parse, formatter nhận biết:
-- Rule tên free_shipping.
-- Một biểu thức điều kiện gồm hai phép so sánh kết hợp bằng and.
-- Một block action có phép gán và lời gọi notify.
-- Các literal chuỗi và số.
+After parsing, the formatter identifies:
+- Rule named `free_shipping`.
+- Condition combining two comparisons with `and`.
+- Action block containing an assignment and a `notify` call.
+- String and numeric literals.
 
-Đầu ra có thể là:
+Formatted output might be:
 
 ~~~text
 rule "free_shipping" {
@@ -1162,66 +1158,66 @@ rule "free_shipping" {
 }
 ~~~
 
-### 26.1. Vì sao formatter chọn cách trình bày này?
+### 26.1. Why the Formatter Chose This Layout
 
-- Dấu ngoặc mở và đóng block nằm ở vị trí nhất quán.
-- Nội dung bên trong block được thụt lề.
-- Toán tử có khoảng trắng hai bên.
-- Điều kiện dài được tách dòng tại toán tử logic.
-- Các action nằm trên dòng riêng.
-- Lời gọi dài được trình bày theo từng đối số.
-- String literal được giữ nguyên giá trị.
+- Opening and closing block braces sit consistently.
+- Block bodies are indented uniformly.
+- Operators have surrounding spaces.
+- Long conditions break cleanly at logical operators.
+- Actions sit on separate lines.
+- Multi-argument calls wrap one argument per line.
+- String literals retain exact values.
 
-### 26.2. Điều cần giữ
+### 26.2. What Must Be Preserved
 
-Formatter phải giữ tên rule, thứ tự điều kiện, thứ tự action, giá trị literal, cấu trúc kết hợp điều kiện, comment và source mapping nếu có.
+The formatter must preserve rule names, condition order, action order, literal values, condition grouping structure, comments, and source mappings if present.
 
-### 26.3. Kết quả ổn định
+### 26.3. Stable Output
 
-Khi chạy formatter lần thứ hai trên đầu ra, văn bản không thay đổi. Đây là một đặc tính quan trọng để format on save và CI hoạt động ổn định.
+Running the formatter a second time on the output yields zero changes—essential for reliable format on save and CI checks.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-Study Exercises
 
-### Bài 1: Xác định trách nhiệm
+### Exercise 1: Separating Responsibilities
 
-Hãy giải thích sự khác nhau giữa lexer, parser, formatter, validator và linter trong một DSL editor. Cho ví dụ một thao tác mà formatter không nên tự thực hiện.
+Explain the differences between a lexer, parser, formatter, validator, and linter in a DSL editor. Give an example of an edit a formatter should never make on its own.
 
-### Bài 2: Quy tắc khoảng trắng
+### Exercise 2: Whitespace Rules
 
-Thiết kế quy tắc khoảng trắng cho phép gán, toán tử so sánh, lời gọi hàm, danh sách và truy cập thuộc tính. Viết một ví dụ trước và sau khi format.
+Design whitespace rules for assignments, comparison operators, function calls, lists, and property access. Write a before-and-after example.
 
-### Bài 3: Thụt lề block
+### Exercise 3: Block Indentation
 
-Cho một rule có hai block lồng nhau và một danh sách action. Hãy viết kết quả format theo indent 4 spaces và giải thích cách xử lý dấu mở/đóng.
+Take a rule containing two nested blocks and a list of actions. Write the formatted result using 4-space indentation and explain how opening and closing delimiters are handled.
 
-### Bài 4: Độ rộng dòng
+### Exercise 4: Print Width
 
-Một lời gọi hàm có sáu đối số và vượt line width 100. Hãy đề xuất cách xuống dòng, indent và trailing comma.
+A function call has six arguments and exceeds a line width of 100. Propose rules for wrapping, indentation, and trailing commas.
 
-### Bài 5: Bảo toàn literal
+### Exercise 5: Preserving Literals
 
-Một string có hai khoảng trắng đầu, một tab và một escape newline. Hãy giải thích vì sao formatter không được thay đổi nội dung đó chỉ để đạt line width.
+A string contains two leading spaces, a tab, and an escaped newline. Explain why a formatter must never alter that content just to satisfy print width.
 
-### Bài 6: Comment và directive
+### Exercise 6: Comments and Directives
 
-Một tệp có comment đầu block, comment cuối dòng và vùng format off. Hãy mô tả cách formatter giữ vị trí và phạm vi của từng loại.
+A file contains a block-leading comment, a trailing comment, and a `format: off` region. Describe how the formatter preserves positions and boundaries for each.
 
-### Bài 7: Mã chưa hoàn chỉnh
+### Exercise 7: Incomplete Code
 
-Người dùng đang gõ một biểu thức còn thiếu toán hạng. Hãy so sánh cách xử lý của formatter yêu cầu AST hoàn chỉnh và formatter dùng tolerant parser.
+A user is typing an expression missing its right operand. Compare how an AST-strict formatter and an error-tolerant formatter handle it.
 
-### Bài 8: Range formatting
+### Exercise 8: Range Formatting
 
-Selection bắt đầu giữa một block và kết thúc giữa biểu thức. Hãy đề xuất cách xác định node phù hợp để format mà không sửa ngoài phạm vi người dùng yêu cầu.
+A selection begins mid-block and ends mid-expression. Propose how to expand to appropriate syntax nodes without altering text outside the user's intended scope.
 
-### Bài 9: Idempotence
+### Exercise 9: Idempotence
 
-Một formatter đổi một lời gọi ngắn thành nhiều dòng ở lần đầu, rồi gộp lại thành một dòng ở lần hai. Hãy nêu nguyên nhân có thể có và cách thiết kế quy tắc ưu tiên để kết quả ổn định.
+A formatter wraps a short call across multiple lines on the first pass, then collapses it back onto one line on the second pass. Explain likely causes and how precedence rules fix stability.
 
-### Bài 10: Kiểm thử
+### Exercise 10: Testing
 
-Hãy lập bộ test cho formatter gồm golden tests, parse-format-parse, comment, string, range formatting, mã lỗi cú pháp, LF/CRLF và performance. Nêu kết quả mong đợi của từng nhóm.
+Design a formatter test suite covering golden tests, parse-format-parse, comments, strings, range formatting, syntax errors, LF/CRLF, and performance, stating expected outcomes for each group.
 
-## Kết luận
+## Conclusion
 
-Định dạng tự động giúp trình soạn thảo DSL trình bày mã nguồn nhất quán, dễ đọc và dễ review. Formatter có thể dựa trên token, AST, CST hoặc document model để quyết định khoảng trắng, thụt lề, xuống dòng và cách trình bày từng cấu trúc. Một formatter đáng tin cậy phải bảo toàn ngữ nghĩa, comment, literal và thứ tự nguồn; hỗ trợ format toàn tệp, vùng chọn và mã chưa hoàn chỉnh theo phạm vi đã xác định; đồng thời tích hợp đúng với editor, LSP, cấu hình dự án và quy trình CI. Tính idempotent, đầu ra xác định và kiểm thử parse-format-parse là những nền tảng để formatter hoạt động ổn định trên nhiều máy và trong suốt vòng đời phát triển DSL.
+Automatic formatting lets DSL editors present source code cleanly, consistently, and in a review-friendly form. Formatters can operate over tokens, ASTs, CSTs, or document layout models to govern whitespace, indentation, line breaks, and per-construct layout. A dependable formatter preserves semantics, comments, literals, and source order; supports document, range, and incomplete-code formatting within explicit boundaries; and integrates cleanly with editors, LSP, project configs, and CI pipelines. Idempotence, deterministic output, and parse-format-parse testing keep formatting rock-solid across machines throughout a DSL's lifecycle.

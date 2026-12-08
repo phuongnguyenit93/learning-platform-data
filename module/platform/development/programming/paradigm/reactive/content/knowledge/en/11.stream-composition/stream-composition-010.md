@@ -1,83 +1,83 @@
-# Giới hạn đồng thời, nạp trước và ảnh hưởng của nguồn con chậm
+# Concurrency Limits, Prefetch, and the Impact of Slow Inner Sources
 
-Trong **REACTIVE_PROGRAMMING**, ta thường ghép nhiều Publisher bất đồng bộ thành một pipeline bằng các toán tử như `flatMap`, `flatMapSequential` và `concatMap`. Mỗi phần tử đầu vào có thể tạo ra một Publisher con (inner Publisher), chẳng hạn một lời gọi HTTP hoặc truy vấn cơ sở dữ liệu. Khi có nhiều Publisher con cùng hoạt động, hai tham số cần quan tâm là **giới hạn đồng thời (concurrency)** và **số phần tử nạp trước (prefetch)**.
+In **REACTIVE_PROGRAMMING**, we often compose multiple asynchronous Publishers into a pipeline using operators like `flatMap`, `flatMapSequential`, and `concatMap`. Each input element can produce an inner Publisher, such as an HTTP call or database query. When multiple inner Publishers are active together, two parameters to pay attention to are **concurrency limit (concurrency)** and **prefetch count (prefetch)**.
 
-Hai tham số này ảnh hưởng đến số tác vụ đang chạy, lượng dữ liệu được yêu cầu và số phần tử có thể phải chờ trong bộ đệm. Một Publisher con chậm có thể chiếm một vị trí đồng thời, làm các phần tử đầu vào tiếp theo phải chờ; với toán tử giữ thứ tự, kết quả hoàn tất sớm cũng có thể phải nằm trong buffer để đợi kết quả trước đó. Hiểu các tương tác này giúp chọn toán tử phù hợp và tránh tạo tải quá lớn lên dịch vụ downstream.
+These two parameters influence the number of running tasks, the amount of data requested, and the number of elements that may have to wait in buffers. A slow inner Publisher can occupy a concurrency slot, forcing subsequent input elements to wait; with order-preserving operators, early-completing results may also sit in a buffer waiting for earlier results. Understanding these interactions helps choose the right operator and avoid putting excessive load on downstream services.
 
-## 1. Ghép luồng bất đồng bộ tạo ra nhiều công việc đang hoạt động
+## 1. Composing asynchronous streams creates multiple active tasks
 
-Giả sử ứng dụng đọc một luồng gồm nhiều đơn hàng. Với mỗi đơn, ứng dụng gọi một dịch vụ từ xa để lấy thông tin giao hàng:
+Suppose an application reads a stream containing many orders. For each order, the application calls a remote service to fetch delivery information:
 
 ```java
 Flux<DeliveryInfo> deliveries = orderIds
     .flatMap(id -> deliveryClient.findByOrderId(id));
 ```
 
-`flatMap` nhận từng `id`, gọi hàm ánh xạ để tạo một Publisher con, rồi hợp nhất các phần tử phát ra từ những Publisher con đó vào một luồng kết quả. Vì các lời gọi có thể chạy đồng thời, kết quả có thể đến theo thứ tự hoàn tất thay vì thứ tự đầu vào.
+`flatMap` receives each `id`, invokes the mapper function to create an inner Publisher, and merges the elements emitted from those inner Publishers into a single result stream. Because calls can run concurrently, results may arrive in completion order rather than input order.
 
-Nếu upstream phát nhiều `id` nhanh hơn các lời gọi từ xa hoàn tất, toán tử cần kiểm soát số Publisher con được subscribe cùng lúc và cách yêu cầu dữ liệu từ chúng. Nếu không giới hạn concurrency, một đợt đầu vào lớn có thể tạo quá nhiều lời gọi đồng thời, chiếm connection pool hoặc vượt quota của dịch vụ.
+If upstream emits many `id`s faster than remote calls complete, the operator must control how many inner Publishers are subscribed at once and how data is requested from them. Without a concurrency bound, a large burst of inputs can spawn too many concurrent calls, exhausting connection pools or exceeding service quotas.
 
-## 2. Concurrency giới hạn số Publisher con đang được subscribe
+## 2. Concurrency limits the number of subscribed inner Publishers
 
-Reactor cung cấp overload của `flatMap` nhận tham số concurrency:
+Reactor provides overloads of `flatMap` accepting a concurrency parameter:
 
 ```java
 Flux<DeliveryInfo> deliveries = orderIds
     .flatMap(id -> deliveryClient.findByOrderId(id), 8);
 ```
 
-Tham số `8` đặt giới hạn tối đa tám inner Publisher đang được xử lý đồng thời tại toán tử này. Khi một inner Publisher kết thúc, vị trí đó được giải phóng và toán tử có thể subscribe vào Publisher con tiếp theo.
+The parameter `8` sets a maximum of eight inner Publishers being processed concurrently at this operator. When an inner Publisher finishes, that slot is freed and the operator can subscribe to the next inner Publisher.
 
-Concurrency có tác dụng như một van điều tiết số công việc đang hoạt động:
+Concurrency acts like a valve regulating active tasks:
 
 ```text
-Nguồn ID đơn hàng
+Order ID source
        |
        v
     flatMap (concurrency = 3)
        |
-       +---- Inner A: đang chậm -----------+
-       +---- Inner B: hoàn tất nhanh ------+----> Kết quả hợp nhất
-       +---- Inner C: đang xử lý ----------+
+       +---- Inner A: slow -----------------+
+       +---- Inner B: completes fast -------+----> Merged results
+       +---- Inner C: processing -----------+
        |
-       +---- Inner D: chờ một vị trí trống
+       +---- Inner D: waiting for a free slot
 ```
 
-Khi A, B, C chiếm đủ ba vị trí, D chưa được bắt đầu tại toán tử đó. Khi B hoàn tất, một vị trí được giải phóng và toán tử có thể tiếp tục với D.
+While A, B, and C occupy all three slots, D has not yet been started at that operator. When B finishes, a slot is freed and the operator can proceed with D.
 
-Concurrency không nhất thiết bằng số request mạng đang chạy trong mọi implementation. Một inner Publisher có thể trì hoãn việc tạo request, phát nhiều phần tử hoặc đại diện cho một quy trình nhiều bước. Tuy vậy, với mẫu phổ biến mỗi inner Publisher thực hiện một request bất đồng bộ, concurrency là cách trực tiếp để giới hạn số request đang hoạt động.
+Concurrency does not necessarily equal the number of in-flight network requests in every implementation. An inner Publisher may defer creating a request, emit multiple elements, or represent a multi-step workflow. Still, in the common pattern where each inner Publisher executes one asynchronous request, concurrency is a direct way to bound in-flight requests.
 
-## 3. Prefetch điều khiển lượng dữ liệu được yêu cầu trước
+## 3. Prefetch controls the amount of data requested in advance
 
-`prefetch` là số phần tử mà một toán tử yêu cầu trước từ một Publisher liên quan đến nó. Nó giúp toán tử có dữ liệu sẵn để xử lý, giảm thời gian chờ giữa các phần tử. Đổi lại, prefetch lớn có thể làm tăng lượng dữ liệu đang được giữ trong buffer.
+`prefetch` is the number of elements an operator requests ahead from a Publisher associated with it. It helps keep data ready for the operator to process, reducing idle gaps between elements. In exchange, a large prefetch can increase the amount of data held in buffers.
 
-Với `flatMap`, có thể cấu hình cả concurrency và prefetch:
+With `flatMap`, both concurrency and prefetch can be configured:
 
 ```java
 Flux<DeliveryInfo> deliveries = orderIds
     .flatMap(
         id -> deliveryClient.findByOrderId(id),
-        8,   // maxConcurrency: số inner Publisher hoạt động đồng thời
-        16   // prefetch: lượng phần tử yêu cầu trước từ mỗi inner Publisher
+        8,   // maxConcurrency: number of concurrently active inner Publishers
+        16   // prefetch: number of elements requested ahead from each inner Publisher
     );
 ```
 
-Hai tham số giải quyết hai vấn đề khác nhau:
+The two parameters solve two different problems:
 
-- `maxConcurrency` giới hạn số inner Publisher được subscribe đồng thời.
-- `prefetch` điều chỉnh lượng phần tử được yêu cầu trước từ mỗi inner Publisher để toán tử có thể tiêu thụ chúng.
+- `maxConcurrency` limits the number of inner Publishers subscribed concurrently.
+- `prefetch` tunes the number of elements requested in advance from each inner Publisher so the operator can consume them.
 
-Trong trường hợp mỗi inner Publisher là `Mono` chỉ phát tối đa một phần tử, prefetch lớn hơn một thường không tạo thêm nhiều lợi ích cho chính inner Publisher đó. Với inner `Flux` phát nhiều phần tử, prefetch có thể ảnh hưởng rõ đến lượng dữ liệu được lấy trước và buffer.
+When each inner Publisher is a `Mono` emitting at most one element, a prefetch greater than one usually adds little benefit for that inner Publisher itself. With an inner `Flux` emitting multiple elements, prefetch can noticeably affect how much data is pre-fetched and buffered.
 
-Với `concatMap`, prefetch có ý nghĩa khác ở vị trí ghép luồng: nó điều khiển số phần tử outer được yêu cầu trước để chờ được ánh xạ tuần tự. `concatMap` chỉ subscribe một inner Publisher tại một thời điểm, nhưng vẫn có thể lấy trước các phần tử outer trong giới hạn prefetch.
+With `concatMap`, prefetch has a different meaning at the stream composition boundary: it controls how many outer elements are requested in advance to wait for sequential mapping. `concatMap` subscribes to only one inner Publisher at a time, yet can still pre-request outer elements within the prefetch limit.
 
-## 4. Nguồn con chậm chiếm vị trí đồng thời
+## 4. A slow inner source occupies a concurrency slot
 
-Giả sử `flatMap` có concurrency bằng 4. Ba inner Publisher hoàn tất nhanh, nhưng inner Publisher thứ tư mất 10 giây mới phát kết quả. Vị trí của inner chậm vẫn bị chiếm trong suốt thời gian đó. Nếu các vị trí còn lại tiếp tục được giải phóng, toán tử vẫn có thể xử lý các phần tử mới; một inner chậm không tự động chặn tất cả các inner khác trong `flatMap`.
+Suppose `flatMap` has concurrency 4. Three inner Publishers complete fast, yet the fourth inner Publisher takes 10 seconds to emit its result. The slow inner's slot remains occupied throughout that time. As long as the remaining slots continue freeing up, the operator can still process new elements; one slow inner does not automatically block all other inners in `flatMap`.
 
-Tuy nhiên, nếu tất cả vị trí đồng thời đều bị chiếm bởi các Publisher con chậm, các phần tử outer mới phải chờ. Khi outer source tiếp tục phát hoặc có buffer ở các tầng trước, dữ liệu có thể tích tụ ở đó. Giới hạn concurrency bảo vệ downstream khỏi quá nhiều tác vụ đồng thời, nhưng không loại bỏ độ trễ của các tác vụ đang chạy.
+However, if all concurrency slots become occupied by slow inner Publishers, new outer elements must wait. While the outer source keeps emitting or earlier stages have buffers, data can accumulate there. A concurrency limit protects downstream from too many concurrent tasks, yet does not eliminate the latency of already-running tasks.
 
-Một ví dụ với hai lời gọi có thời gian hoàn tất khác nhau:
+An example with two calls having different completion times:
 
 ```java
 Flux<Integer> results = Flux.just(1, 2, 3)
@@ -90,73 +90,73 @@ Flux<Integer> results = Flux.just(1, 2, 3)
     }, 2);
 ```
 
-Hai inner Publisher đầu tiên được bắt đầu. Publisher cho `2` hoàn tất sau 100 ms, giải phóng một vị trí để Publisher cho `3` bắt đầu. Publisher cho `3` có thể hoàn tất trước Publisher cho `1`. Vì vậy, `flatMap` có thể phát kết quả theo thứ tự `2`, `3`, `1`.
+The first two inner Publishers start. The Publisher for `2` completes after 100 ms, freeing a slot so the Publisher for `3` can start. The Publisher for `3` can complete before the Publisher for `1`. Therefore, `flatMap` can emit results in the order `2`, `3`, `1`.
 
-Đây là hành vi phù hợp khi throughput quan trọng hơn thứ tự đầu vào. Nếu kết quả cần giữ thứ tự, phải chọn toán tử khác và chấp nhận chi phí buffer hoặc xử lý tuần tự.
+This behavior fits when throughput matters more than input order. If results must preserve order, another operator must be chosen, accepting buffering costs or sequential processing.
 
-## 5. So sánh flatMap, flatMapSequential và concatMap
+## 5. Comparing flatMap, flatMapSequential, and concatMap
 
-Ba toán tử thường gặp có cách phối hợp inner Publisher khác nhau:
+The three common operators coordinate inner Publishers differently:
 
-| Toán tử | Số inner Publisher đồng thời | Thứ tự phát kết quả | Ảnh hưởng của inner Publisher chậm |
+| Operator | Concurrent inner Publishers | Result emission order | Impact of a slow inner Publisher |
 |---|---:|---|---|
-| `flatMap` | Có thể nhiều, giới hạn bởi concurrency | Theo thời điểm kết quả sẵn sàng; có thể xen kẽ | Inner chậm giữ một slot; inner khác vẫn có thể phát kết quả |
-| `flatMapSequential` | Có thể nhiều, giới hạn bởi concurrency | Giữ thứ tự theo phần tử outer | Kết quả inner sau nếu hoàn tất sớm có thể phải chờ trong buffer phía sau inner chậm |
-| `concatMap` | Một inner Publisher tại một thời điểm | Giữ thứ tự | Inner hiện tại chậm sẽ trì hoãn việc subscribe và xử lý inner tiếp theo |
+| `flatMap` | Can be many, bounded by concurrency | In order results become ready; can interleave | Slow inner holds one slot; other inners can still emit results |
+| `flatMapSequential` | Can be many, bounded by concurrency | Preserves order by outer element | Later inner results completing early may wait in buffer behind slow inner |
+| `concatMap` | One inner Publisher at a time | Preserves order | Slow current inner delays subscribing to and processing the next inner |
 
-### `flatMap`: ưu tiên tiến độ hoàn tất
+### `flatMap`: prioritizing completion progress
 
-Chọn `flatMap` khi các kết quả độc lập và downstream chấp nhận thứ tự hoàn tất. Một inner Publisher chậm không ngăn các inner khác đang hoạt động phát dữ liệu.
+Choose `flatMap` when results are independent and downstream accepts completion order. A slow inner Publisher does not stop other active inners from emitting data.
 
-### `flatMapSequential`: đồng thời nhưng giữ thứ tự
+### `flatMapSequential`: concurrent while preserving order
 
-`flatMapSequential` subscribe nhiều inner Publisher cùng lúc nhưng phát kết quả theo thứ tự tương ứng với đầu vào. Nếu inner đầu tiên chậm, kết quả từ inner thứ hai hoặc thứ ba có thể đã sẵn sàng nhưng phải đợi. Chúng được giữ trong buffer cho đến khi các kết quả trước đó được phát.
+`flatMapSequential` subscribes to multiple inner Publishers simultaneously yet emits results in order corresponding to input. If the first inner is slow, results from the second or third inner may already be ready but must wait. They are held in a buffer until preceding results are emitted.
 
-Hiện tượng này được gọi là head-of-line blocking: một phần tử ở đầu hàng chờ làm chậm việc phát các phần tử phía sau, dù những phần tử đó đã hoàn tất.
+This phenomenon is called head-of-line blocking: an element at the head of the queue delays emitting elements behind it, even though those elements have already completed.
 
-### `concatMap`: tuần tự hóa công việc
+### `concatMap`: serializing work
 
-`concatMap` chỉ subscribe inner Publisher tiếp theo sau khi inner hiện tại kết thúc. Nó giữ thứ tự và tránh nhiều inner Publisher chạy cùng lúc, nhưng một inner chậm sẽ trực tiếp kéo dài thời gian chờ của tất cả phần tử sau nó.
+`concatMap` subscribes to the next inner Publisher only after the current inner finishes. It preserves order and avoids running multiple inner Publishers simultaneously, though a slow inner directly extends the wait time for all elements behind it.
 
-## 6. Buffer và head-of-line blocking trong flatMapSequential
+## 6. Buffering and head-of-line blocking in flatMapSequential
 
-Giả sử có ba inner Publisher theo thứ tự đầu vào:
+Suppose there are three inner Publishers in input order:
 
 ```text
-Inner 1: ----------------------> kết quả 1
-Inner 2: ----> kết quả 2
-Inner 3: ------> kết quả 3
+Inner 1: ----------------------> result 1
+Inner 2: ----> result 2
+Inner 3: ------> result 3
 
-Thời điểm kết quả sẵn sàng: 2, 3, 1
-Thứ tự downstream cần nhận: 1, 2, 3
+Times results are ready: 2, 3, 1
+Order downstream needs: 1, 2, 3
 ```
 
-Với `flatMap`, downstream có thể nhận `2`, `3`, `1`. Với `flatMapSequential`, kết quả `2` và `3` phải chờ kết quả `1`; buffer chứa các kết quả đã hoàn tất nhưng chưa đến lượt phát.
+With `flatMap`, downstream can receive `2`, `3`, `1`. With `flatMapSequential`, results `2` and `3` must wait for result `1`; the buffer holds completed results whose turn to emit has not yet arrived.
 
-Nếu inner đầu tiên chậm kéo dài và nhiều inner phía sau hoàn tất, buffer có thể tăng. Concurrency và prefetch đặt giới hạn cho các phần của quá trình, nhưng vẫn cần cân nhắc số phần tử đã được lấy trước và kích thước của chúng. Giữ thứ tự có chi phí tài nguyên khi thời gian hoàn tất giữa các inner Publisher chênh lệch lớn.
+If the first inner remains slow for a long time and many subsequent inners complete, the buffer can grow. Concurrency and prefetch bound parts of the process, yet you still must consider the number of pre-fetched elements and their size. Preserving order carries a resource cost when completion times across inner Publishers vary widely.
 
-## 7. Ước lượng lượng dữ liệu có thể được giữ
+## 7. Estimating the amount of data that may be held
 
-Một cách ước lượng sơ bộ cho phần dữ liệu được nạp trước từ các inner Publisher của `flatMap` là:
+A rough initial estimate for the data pre-fetched from inner Publishers in `flatMap` is:
 
 \[
-\text{Số phần tử inner được prefetch} \approx C \times P
+\text{Prefetched inner elements} \approx C \times P
 \]
 
-Trong đó:
+Where:
 
-- \(C\) là concurrency tối đa.
-- \(P\) là prefetch cho mỗi inner Publisher.
+- \(C\) is maximum concurrency.
+- \(P\) is prefetch per inner Publisher.
 
-Ví dụ, concurrency bằng 8 và prefetch bằng 16 có thể cho phép toán tử yêu cầu trước lượng dữ liệu cỡ 128 phần tử từ các inner Publisher, tùy ngữ nghĩa nguồn và cách toán tử tiêu thụ/phát dữ liệu.
+For example, concurrency 8 and prefetch 16 can allow the operator to pre-request on the order of 128 elements from inner Publishers, depending on source semantics and how the operator consumes/emits data.
 
-Đây chỉ là ước lượng cho một phần buffer, không phải giới hạn bộ nhớ tổng thể. Còn có dữ liệu outer đã được yêu cầu, queue của các toán tử khác, phần tử đang được xử lý, object phụ trợ và buffer trong client hoặc driver. Nếu phần tử có kích thước lớn, cùng một số lượng phần tử có thể tiêu thụ bộ nhớ rất khác nhau.
+This only estimates part of the buffering, not a total memory bound. There are also requested outer data, queues of other operators, in-flight elements, auxiliary objects, and buffers in clients or drivers. If elements are large, the same element count can consume vastly different amounts of memory.
 
-Vì vậy, hãy xem concurrency và prefetch là các nút điều chỉnh demand và hoạt động của pipeline, sau đó đo heap, queue, latency và throughput trong môi trường gần thực tế.
+Therefore, treat concurrency and prefetch as knobs for tuning pipeline demand and operation, then measure heap, queues, latency, and throughput in a realistic environment.
 
-## 8. Cấu hình concurrency và prefetch trong Reactor
+## 8. Configuring concurrency and prefetch in Reactor
 
-Một ví dụ lấy thông tin khách hàng từ dịch vụ bên ngoài:
+An example fetching customer information from an external service:
 
 ```java
 Flux<CustomerView> customerViews = orderIds
@@ -168,9 +168,9 @@ Flux<CustomerView> customerViews = orderIds
     );
 ```
 
-Ở đây, tối đa 12 inner Publisher được subscribe đồng thời; mỗi inner Publisher có thể được yêu cầu trước tối đa bốn phần tử theo chính sách prefetch của toán tử. Nếu API chỉ trả về `Mono<Customer>`, mỗi inner chỉ có tối đa một phần tử, nên prefetch 4 không đồng nghĩa mỗi request tạo ra bốn khách hàng.
+Here, up to 12 inner Publishers are subscribed concurrently; each inner Publisher can be pre-requested up to four elements per the operator's prefetch policy. If the API only returns `Mono<Customer>`, each inner has at most one element, so prefetch 4 does not mean each request produces four customers.
 
-Với tác vụ tuần tự cần giữ thứ tự:
+For sequential tasks requiring ordering:
 
 ```java
 Flux<Receipt> receipts = orderIds
@@ -180,11 +180,11 @@ Flux<Receipt> receipts = orderIds
     );
 ```
 
-Chỉ một inner Publisher được subscribe tại một thời điểm. Prefetch 8 cho phép toán tử lấy trước một số `id` từ nguồn outer để giảm khoảng chờ giữa các lần ánh xạ. Nó không làm tăng số thao tác `createReceipt` đang chạy đồng thời.
+Only one inner Publisher is subscribed at a time. Prefetch 8 allows the operator to pre-fetch a batch of `id`s from the outer source to reduce gaps between mappings. It does not increase the number of concurrently running `createReceipt` operations.
 
-## 9. Kiểm thử ảnh hưởng của nguồn con chậm bằng virtual time
+## 9. Testing the impact of slow inner sources with virtual time
 
-`StepVerifier.withVirtualTime` giúp kiểm tra thứ tự phát mà không phải chờ đồng hồ thực. Ví dụ sau mô phỏng inner đầu tiên mất 300 ms, hai inner sau mất 100 ms:
+`StepVerifier.withVirtualTime` helps test emission order without waiting on a real clock. The example below simulates the first inner taking 300 ms and the next two inners taking 100 ms:
 
 ```java
 StepVerifier.withVirtualTime(() ->
@@ -203,50 +203,50 @@ StepVerifier.withVirtualTime(() ->
     .verifyComplete();
 ```
 
-Với `flatMap`, kết quả hoàn tất sớm được phát trước. Nếu đổi sang `flatMapSequential` với cùng concurrency và độ trễ, downstream vẫn nhận `1`, `2`, `3`, dù `2` và `3` sẵn sàng sớm hơn. Nếu đổi sang `concatMap`, các inner được chạy lần lượt nên tổng thời gian ảo xấp xỉ 500 ms và kết quả cũng là `1`, `2`, `3`.
+With `flatMap`, early-completing results are emitted first. If changed to `flatMapSequential` with the same concurrency and delays, downstream still receives `1`, `2`, `3`, even though `2` and `3` are ready earlier. If changed to `concatMap`, inners run one by one, so total virtual time is roughly 500 ms and the result is also `1`, `2`, `3`.
 
-Khi dùng virtual time, hãy tạo pipeline bên trong supplier truyền cho `withVirtualTime`, để các nguồn thời gian như `Mono.delay` sử dụng scheduler ảo được cài đặt cho bài test. Virtual time không tăng tốc lời gọi blocking tùy ý.
+When using virtual time, construct the pipeline inside the supplier passed to `withVirtualTime` so that time sources like `Mono.delay` use the virtual scheduler installed for the test. Virtual time does not speed up arbitrary blocking calls.
 
-## 10. Chọn concurrency và prefetch theo đặc tính công việc
+## 10. Choosing concurrency and prefetch by workload characteristics
 
-Không nên chọn concurrency lớn chỉ để tối đa hóa số tác vụ đang chạy. Nếu downstream như database hoặc HTTP service đã gần chạm giới hạn, tăng concurrency có thể làm latency và lỗi tăng thay vì cải thiện throughput.
+Do not choose a high concurrency merely to maximize running tasks. If downstream dependencies such as databases or HTTP services are already near their limits, raising concurrency can increase latency and errors instead of improving throughput.
 
-Một số nguyên tắc lựa chọn:
+Some selection guidelines:
 
-- **I/O bất đồng bộ độc lập:** có thể dùng `flatMap` với concurrency vừa phải để tận dụng thời gian chờ I/O.
-- **Cần giữ thứ tự nhưng vẫn muốn chạy song song:** cân nhắc `flatMapSequential`, đồng thời theo dõi buffer và độ chênh thời gian hoàn tất giữa các inner Publisher.
-- **Cần xử lý tuần tự hoặc bảo toàn thứ tự tác dụng phụ:** dùng `concatMap`; chọn prefetch vừa đủ để tránh yêu cầu quá nhiều phần tử outer.
-- **Inner Publisher phát nhiều phần tử:** điều chỉnh prefetch dựa trên kích thước phần tử, tốc độ downstream và khả năng buffer.
-- **Inner Publisher chỉ phát một phần tử:** tăng prefetch của inner thường không đem lại lợi ích tương ứng; hãy tập trung vào concurrency và giới hạn của dịch vụ ngoài.
-- **Có quota theo thời gian:** concurrency không thay thế rate limiter. Cần thêm cơ chế giới hạn request theo giây hoặc theo cửa sổ thời gian.
+- **Independent asynchronous I/O:** can use `flatMap` with moderate concurrency to overlap I/O wait times.
+- **Need ordering while still running concurrently:** consider `flatMapSequential`, while monitoring buffers and completion-time spread across inner Publishers.
+- **Need sequential processing or preserving side-effect order:** use `concatMap`; pick just enough prefetch to avoid over-requesting outer elements.
+- **Inner Publisher emits multiple elements:** tune prefetch based on element size, downstream speed, and buffering capacity.
+- **Inner Publisher emits only one element:** raising inner prefetch typically brings no corresponding benefit; focus on concurrency and external service limits.
+- **Time-based quotas exist:** concurrency does not replace a rate limiter. Add a mechanism to limit requests per second or per time window.
 
-Nên bắt đầu với giới hạn nhỏ, đo throughput, latency, số inner đang hoạt động và queue, sau đó điều chỉnh dần. Đặt giới hạn phù hợp với năng lực của dependency phía sau thay vì chỉ dựa vào số lõi CPU của ứng dụng.
+Start with small limits, measure throughput, latency, active inner count, and queues, then adjust gradually. Base limits on the capacity of downstream dependencies rather than just the application's CPU core count.
 
-## 11. Theo dõi dấu hiệu inner Publisher chậm
+## 11. Monitoring signs of slow inner Publishers
 
-Trong vận hành, có thể quan sát các chỉ số sau:
+In operations, the following metrics can be observed:
 
-1. Số inner Publisher đang hoạt động và thời gian hoạt động của từng inner.
-2. Thời gian chờ từ lúc phần tử outer đến đến lúc inner được subscribe.
-3. Thời gian hoàn tất của inner Publisher và tỷ lệ timeout.
-4. Số phần tử đang chờ trong buffer hoặc queue ở các toán tử giữ thứ tự.
-5. Demand được yêu cầu upstream, prefetch và số phần tử thực tế được phát.
-6. Throughput đầu vào, throughput đầu ra và độ trễ đầu cuối.
-7. Tình trạng connection pool, quota và latency của dịch vụ được gọi.
+1. Number of active inner Publishers and active duration of each inner.
+2. Wait time from when an outer element arrives until its inner is subscribed.
+3. Completion time of inner Publishers and timeout rate.
+4. Number of elements waiting in buffers or queues in order-preserving operators.
+5. Demand requested upstream, prefetch, and actual number of elements emitted.
+6. Input throughput, output throughput, and end-to-end latency.
+7. Connection pool status, quotas, and latency of called services.
 
-Nếu concurrency luôn đạt ngưỡng và thời gian inner tăng, các phần tử outer sẽ chờ lâu hơn. Nếu dùng `flatMapSequential` và inner đầu tiên thường xuyên chậm, kết quả phía sau có thể tích tụ trong buffer. Nếu dùng `concatMap`, một inner chậm làm toàn bộ chuỗi phía sau chờ theo thứ tự.
+If concurrency consistently hits the cap and inner duration rises, outer elements will wait longer. If using `flatMapSequential` and the first inner is frequently slow, subsequent results can accumulate in buffers. If using `concatMap`, a slow inner causes the whole chain behind it to wait in sequence.
 
-## 12. Checklist trước khi ghép nhiều Publisher con
+## 12. Checklist before composing multiple inner Publishers
 
-Trước khi chọn toán tử, hãy xác định:
+Before choosing an operator, determine:
 
-1. Kết quả có bắt buộc giữ thứ tự đầu vào không?
-2. Có bao nhiêu inner Publisher được phép hoạt động đồng thời?
-3. Mỗi inner Publisher phát một phần tử hay nhiều phần tử?
-4. Prefetch được áp dụng ở ranh giới nào và buffer có thể chứa dữ liệu gì?
-5. Nếu một inner Publisher chậm hoặc không bao giờ kết thúc, slot concurrency được giải phóng bằng cách nào? Có cần `timeout` hoặc cancellation không?
-6. Nếu giữ thứ tự, kết quả hoàn tất sớm có thể phải chờ bao lâu và chiếm bao nhiêu bộ nhớ?
-7. Dependency phía sau chịu được concurrency đã chọn không?
-8. Có cần rate limit theo thời gian ngoài backpressure không?
+1. Must results strictly preserve input order?
+2. How many inner Publishers are allowed to be active concurrently?
+3. Does each inner Publisher emit one element or multiple elements?
+4. At which boundary is prefetch applied and what data could buffers hold?
+5. If an inner Publisher is slow or never finishes, how is its concurrency slot released? Are `timeout` or cancellation needed?
+6. If preserving order, how long might early-completing results wait and how much memory could they occupy?
+7. Can downstream dependencies tolerate the chosen concurrency?
+8. Is time-based rate limiting needed in addition to backpressure?
 
-Concurrency kiểm soát số inner Publisher được xử lý đồng thời; prefetch điều chỉnh lượng phần tử được yêu cầu trước. `flatMap` ưu tiên phát kết quả khi sẵn sàng, `flatMapSequential` giữ thứ tự bằng cách có thể buffer kết quả đến sớm, còn `concatMap` tuần tự hóa các inner Publisher. Khi có nguồn con chậm, lựa chọn này quyết định liệu các công việc khác vẫn tiến triển, kết quả có phải chờ theo thứ tự hay toàn bộ chuỗi bị kéo dài. Đặt giới hạn phù hợp và quan sát buffer giúp pipeline cân bằng throughput, thứ tự và tài nguyên.
+Concurrency controls how many inner Publishers are processed concurrently; prefetch tunes how many elements are requested ahead. `flatMap` prioritizes emitting results when ready, `flatMapSequential` preserves order by potentially buffering early results, and `concatMap` serializes inner Publishers. When slow inner sources exist, this choice determines whether other work keeps progressing, results wait in order, or the entire chain stretches out. Setting sensible bounds and observing buffers helps pipelines balance throughput, ordering, and resources.

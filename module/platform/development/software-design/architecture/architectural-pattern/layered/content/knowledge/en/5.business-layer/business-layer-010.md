@@ -1,39 +1,39 @@
-# Giữ nghiệp vụ độc lập với HTTP, ORM và cấu trúc bảng; không ép áp dụng DDD
+# Keeping Business Logic Independent of HTTP, ORM, and Table Structure; Not Forcing DDD
 
-Bài học này thuộc module **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED**, trong chương **Tầng nghiệp vụ**. Module hướng tới cách tổ chức phần mềm theo kiến trúc phân tầng, trong đó mỗi phần có trách nhiệm rõ ràng và cộng tác qua những ranh giới có chủ đích. Trọng tâm ở đây là giữ các quy tắc nghiệp vụ có thể hiểu và kiểm tra được mà không bị chi phối bởi giao thức HTTP, thư viện ORM hay cách dữ liệu được chia thành bảng.
+This lesson belongs to the **SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED** module, in the **Business Layer** chapter. The module teaches how to organize software using layered architecture, where each part has clear responsibilities and collaborates across intentional boundaries. The focus here is keeping business rules understandable and testable without being dictated by HTTP protocols, ORM libraries, or how data is split into tables.
 
-Giữ nghiệp vụ độc lập không có nghĩa là phải xây dựng một mô hình miền lớn, áp dụng đầy đủ Domain-Driven Design (DDD), hoặc loại bỏ mọi thư viện khỏi dự án. Mục tiêu thực tế là đặt quyết định nghiệp vụ ở nơi phù hợp, để thay đổi ở API hoặc cơ sở dữ liệu không tự động buộc phải thay đổi quy tắc của doanh nghiệp.
+Keeping business logic independent does not mean building a massive domain model, adopting full Domain-Driven Design (DDD), or stripping every library from the project. The practical goal is placing business decisions in the right spot so changes to APIs or databases do not automatically force changes to business rules.
 
-## 1. Tầng nghiệp vụ chịu trách nhiệm về điều gì?
+## 1. What is the business layer responsible for?
 
-Tầng nghiệp vụ biểu diễn những quy tắc và khái niệm quyết định phần mềm phải làm gì trong lĩnh vực đang giải quyết. Ví dụ trong hệ thống bán hàng:
+The business layer expresses the rules and concepts that decide what the software must do in the problem domain. Examples in a sales system:
 
-- Một đơn hàng không được xác nhận nếu không có dòng hàng hợp lệ.
-- Số lượng đặt phải lớn hơn không và không vượt quá giới hạn được phép.
-- Khách hàng thuộc một hạng nhất định có thể được hưởng chính sách chiết khấu.
-- Đơn hàng đã giao không được quay lại trạng thái chờ xác nhận.
-- Tổng tiền phải được tính theo quy tắc làm tròn và tiền tệ đã thống nhất.
+- An order cannot be confirmed without valid order lines.
+- Ordered quantity must be greater than zero and not exceed allowed limits.
+- Customers in a certain tier may qualify for a discount policy.
+- A shipped order must not revert to awaiting confirmation.
+- Total amount must be calculated using agreed rounding and currency rules.
 
-Các quy tắc này vẫn đúng dù người dùng gửi yêu cầu qua REST, giao diện dòng lệnh, tác vụ chạy theo lịch hay một message consumer. Chúng cũng không thay đổi chỉ vì nhóm phát triển chuyển từ PostgreSQL sang một hệ quản trị khác, đổi tên bảng hoặc thay Hibernate bằng một cách truy cập dữ liệu khác.
+These rules remain true whether users submit requests via REST, a command-line interface, a scheduled job, or a message consumer. They also do not change just because the development team migrates from PostgreSQL to another DBMS, renames tables, or replaces Hibernate with another data access approach.
 
-Trong kiến trúc phân tầng, có thể phân biệt các trách nhiệm như sau:
+In a layered architecture, responsibilities can be distinguished as follows:
 
-| Phần | Trách nhiệm chính | Ví dụ |
+| Part | Primary Responsibility | Example |
 |---|---|---|
-| Presentation | Tiếp nhận và trả dữ liệu theo giao thức bên ngoài | Spring MVC controller, HTTP request/response |
-| Application | Điều phối một ca sử dụng và xác định ranh giới giao dịch | Xử lý yêu cầu đặt hàng, gọi nghiệp vụ và lưu kết quả |
-| Business/domain | Quy tắc, chính sách và trạng thái nghiệp vụ | Tính chiết khấu, xác nhận đơn hàng |
-| Data access/infrastructure | Đọc ghi dữ liệu và tích hợp kỹ thuật | Spring Data JPA, JDBC, HTTP client |
+| Presentation | Receive and return data per external protocol | Spring MVC controller, HTTP request/response |
+| Application | Orchestrate a use case and define transaction boundaries | Handle order placement request, invoke business logic, save outcome |
+| Business/domain | Business rules, policies, and states | Calculate discounts, confirm orders |
+| Data access/infrastructure | Read/write data and technical integrations | Spring Data JPA, JDBC, HTTP client |
 
-Trong một ứng dụng nhỏ, application và business có thể nằm trong cùng một package hoặc một vài lớp service. Bảng trên mô tả trách nhiệm logic, không quy định số package, số module hay số tiến trình phải có.
+In a small application, application and business may sit in the same package or a few service classes. The table above describes logical responsibilities; it does not prescribe how many packages, modules, or processes must exist.
 
-Một cách kiểm tra hữu ích là hỏi: “Nếu ngày mai thay giao diện HTTP hoặc cách lưu dữ liệu, quy tắc này có còn giữ nguyên không?” Nếu câu trả lời là có, quy tắc đó thường thuộc phần nghiệp vụ.
+A useful test is to ask: "If tomorrow we change the HTTP interface or storage mechanism, would this rule stay the same?" If the answer is yes, that rule usually belongs in the business part.
 
-## 2. Độc lập với HTTP: giao thức không quyết định quy tắc
+## 2. Independence from HTTP: protocols do not dictate rules
 
-HTTP là chi tiết của cách hệ thống giao tiếp với client. Controller nên biết về URL, method, header, mã trạng thái, định dạng JSON và cách chuyển lỗi thành phản hồi. Tầng nghiệp vụ nên biết về đơn hàng, khách hàng, số tiền, trạng thái và chính sách.
+HTTP is a detail of how the system communicates with clients. Controllers should know about URLs, methods, headers, status codes, JSON formats, and translating errors into responses. The business layer should know about orders, customers, amounts, states, and policies.
 
-Ví dụ, một request có thể có cấu trúc:
+For example, a request might have this structure:
 
 ```java
 public record CreateOrderRequest(
@@ -47,9 +47,9 @@ public record OrderLineRequest(
 ) {}
 ```
 
-Đây là DTO dành cho hợp đồng HTTP. Nó có thể thay đổi vì API cần đổi tên trường, hỗ trợ một phiên bản mới hoặc bổ sung thông tin chỉ phục vụ giao diện. Không nên để quy tắc nghiệp vụ phụ thuộc trực tiếp vào lớp request này.
+This is a DTO for the HTTP contract. It can change because the API needs to rename fields, support a new version, or add UI-only info. Business rules should not depend directly on this request class.
 
-Controller chuyển dữ liệu giao thức thành đầu vào mà ca sử dụng hiểu được:
+The controller converts protocol data into inputs the use case understands:
 
 ```java
 @RestController
@@ -80,24 +80,24 @@ class OrderController {
 }
 ```
 
-Ví dụ rút gọn này cho thấy controller chuyển đổi dữ liệu và chọn phản hồi HTTP. Phần quyết định có được đặt hàng hay không nằm trong ca sử dụng và nghiệp vụ. Nếu cùng hành động được gọi từ tác vụ nền, tác vụ đó có thể tạo cùng loại command và gọi cùng ca sử dụng mà không cần giả lập một HTTP request.
+This abbreviated example shows the controller converting data and choosing the HTTP response. The decision of whether the order can be placed resides in the use case and business logic. If the same action is invoked from a background job, that job can construct the same command type and call the same use case without simulating an HTTP request.
 
-Một số dấu hiệu nghiệp vụ đang bị gắn vào HTTP:
+Signs that business logic is coupled to HTTP:
 
-- Lớp nghiệp vụ nhận `HttpServletRequest`, trả về `ResponseEntity` hoặc dùng mã trạng thái HTTP để quyết định kết quả.
-- Quy tắc đặt hàng chỉ được kiểm tra bằng annotation hoặc validation trong controller, nên một luồng gọi khác có thể bỏ qua quy tắc.
-- Ngoại lệ nghiệp vụ trực tiếp kế thừa hoặc phụ thuộc vào kiểu ngoại lệ của Spring MVC.
-- Mô hình nghiệp vụ chứa tên trường được chọn chỉ vì cách client gửi JSON.
+- Business classes accept `HttpServletRequest`, return `ResponseEntity`, or use HTTP status codes to decide outcomes.
+- Order-placement rules are checked only via controller annotations or validation, allowing another call flow to bypass rules.
+- Business exceptions directly extend or depend on Spring MVC exception types.
+- Business models contain field names chosen solely for how clients send JSON.
 
-Validation ở biên HTTP vẫn cần thiết. Chẳng hạn, kiểm tra JSON có đúng kiểu, trường bắt buộc có được gửi hay không, hoặc chuỗi có đúng định dạng. Nhưng những bất biến quan trọng như số lượng phải dương, đơn hàng phải có ít nhất một dòng hoặc trạng thái hiện tại có cho phép xác nhận hay không cần được bảo vệ ở nơi thực thi nghiệp vụ. Kiểm tra ở biên giúp phản hồi sớm và thân thiện; kiểm tra trong nghiệp vụ bảo vệ quy tắc cho mọi đường gọi.
+Validation at the HTTP boundary is still necessary—for example, checking JSON types, required field presence, or string formats. Yet critical invariants such as positive quantity, requiring at least one order line, or whether current state allows confirmation must be protected where business rules execute. Boundary checks provide early, friendly feedback; business checks protect rules across all call paths.
 
-Lỗi cũng cần được chuyển đổi tại ranh giới. Nghiệp vụ có thể biểu diễn tình huống `OrderCannotBeConfirmed` hoặc `InsufficientInventory`. Controller hoặc một exception handler quyết định tình huống đó tương ứng với HTTP 409, 422 hay phản hồi khác theo hợp đồng API. Không nên để domain quyết định mã HTTP.
+Errors also need translation at the boundary. Business logic may represent situations like `OrderCannotBeConfirmed` or `InsufficientInventory`. The controller or an exception handler decides whether that maps to HTTP 409, 422, or another response per the API contract. Do not let the domain choose HTTP status codes.
 
-## 3. Độc lập với ORM: mô hình nghiệp vụ không phải bản sao của entity lưu trữ
+## 3. Independence from ORM: business model is not a copy of persistence entity
 
-ORM như Hibernate/JPA giúp ánh xạ đối tượng Java với dữ liệu quan hệ. Nó cung cấp annotation, quan hệ, cơ chế tải dữ liệu, lifecycle callback và theo dõi thay đổi. Những khả năng đó phục vụ việc lưu trữ; chúng không nhất thiết là cách tốt nhất để biểu diễn quy tắc nghiệp vụ.
+An ORM like Hibernate/JPA maps Java objects to relational data. It provides annotations, relationships, fetch strategies, lifecycle callbacks, and change tracking. Those capabilities serve persistence; they are not necessarily the best way to express business rules.
 
-Một entity JPA có thể trông như sau:
+A JPA entity might look like this:
 
 ```java
 @Entity
@@ -117,14 +117,14 @@ class OrderJpaEntity {
     private List<OrderLineJpaEntity> lines = new ArrayList<>();
 
     protected OrderJpaEntity() {
-        // Constructor dành cho JPA
+        // Constructor for JPA
     }
 }
 ```
 
-Entity trên có những chi tiết cần cho ORM: tên bảng, tên cột, quan hệ và constructor phù hợp với cách framework khởi tạo đối tượng. Những chi tiết ấy có thể thay đổi khi schema hoặc cách lưu trữ thay đổi.
+This entity carries details needed for the ORM: table name, column names, relationships, and a constructor matching how the framework instantiates objects. Those details may change when the schema or storage strategy changes.
 
-Mô hình nghiệp vụ có thể biểu diễn cùng khái niệm bằng kiểu Java thông thường:
+The business model can express the same concept using plain Java types:
 
 ```java
 public final class Order {
@@ -135,7 +135,7 @@ public final class Order {
     public Order(UUID id, List<OrderLine> lines) {
         if (lines == null || lines.isEmpty()) {
             throw new IllegalArgumentException(
-                    "Đơn hàng phải có ít nhất một dòng");
+                    "Order must have at least one line");
         }
         this.id = id;
         this.lines = new ArrayList<>(lines);
@@ -145,7 +145,7 @@ public final class Order {
     public void confirm() {
         if (status != OrderStatus.DRAFT) {
             throw new IllegalStateException(
-                    "Chỉ đơn hàng nháp mới được xác nhận");
+                    "Only draft orders can be confirmed");
         }
         status = OrderStatus.CONFIRMED;
     }
@@ -160,9 +160,9 @@ public final class Order {
 }
 ```
 
-Lớp `Order` tập trung vào trạng thái và hành vi có ý nghĩa nghiệp vụ. Nó không cần biết bảng tên gì, cột nào là khóa ngoại, Hibernate tải collection theo chiến lược nào hay dữ liệu được lưu bằng SQL ra sao.
+The `Order` class focuses on states and behaviors with business meaning. It does not need to know the table name, which column is a foreign key, which strategy Hibernate uses to load collections, or how data is saved via SQL.
 
-Khi hai mô hình có mục đích khác nhau, một adapter hoặc mapper ở ranh giới lưu trữ chuyển đổi giữa chúng. Ví dụ:
+When the two models serve different purposes, an adapter or mapper at the persistence boundary converts between them. Example:
 
 ```java
 @Repository
@@ -189,69 +189,69 @@ class JpaOrderStore implements OrderStore {
 }
 ```
 
-`OrderStore` là hợp đồng mà phần gọi cần dùng; `JpaOrderStore` là một cách triển khai hợp đồng bằng Spring Data JPA. Vị trí đặt interface phụ thuộc cách tổ chức module và hướng phụ thuộc của ứng dụng. Trong cấu trúc cần cô lập nghiệp vụ, interface thường được đặt ở phía application hoặc business, còn adapter JPA nằm ở infrastructure. Với một ứng dụng đơn giản hơn, có thể dùng repository của tầng dữ liệu trực tiếp ở application service mà vẫn giữ quy tắc nghiệp vụ khỏi phụ thuộc entity JPA.
+`OrderStore` is the contract callers use; `JpaOrderStore` is one implementation using Spring Data JPA. Where the interface sits depends on module organization and the application's dependency direction. In structures isolating business logic, interfaces usually live on the application or business side, while JPA adapters sit in infrastructure. In a simpler application, data-layer repositories can be used directly in application services while still keeping business rules free of JPA entity dependencies.
 
-Không phải dự án nào cũng cần tạo hai lớp mô hình cho mọi bảng. Nếu đối tượng chỉ là dữ liệu CRUD đơn giản, không có hành vi hoặc quy tắc đáng kể và vòng đời của API với schema gần như giống nhau, dùng JPA entity trong application service có thể là lựa chọn chấp nhận được. Khi làm vậy, cần nhận thức rằng thay đổi ORM hoặc schema có thể lan rộng hơn.
+Not every project needs two model classes for every table. If an object is simple CRUD data without significant behavior or rules, and the API lifecycle closely mirrors the schema, using JPA entities in application services can be an acceptable choice. When doing so, recognize that ORM or schema changes may ripple more broadly.
 
-Các dấu hiệu cần cân nhắc tách mô hình:
+Signs to consider separating models:
 
-- Entity có nhiều annotation và quan hệ ORM khiến việc đọc quy tắc nghiệp vụ khó khăn.
-- Một thay đổi tên cột hoặc cấu trúc bảng buộc phải sửa nhiều nơi không liên quan đến quy tắc.
-- API vô tình trả trực tiếp entity, làm lộ trường nội bộ hoặc quan hệ lazy.
-- Việc tạo đối tượng nghiệp vụ đòi hỏi trạng thái hợp lệ nhưng entity có thể được khởi tạo ở trạng thái thiếu dữ liệu.
-- Cùng một nghiệp vụ được dùng bởi nhiều adapter, ví dụ REST API và message consumer.
+- Entities have so many ORM annotations and relationships that reading business rules becomes difficult.
+- Renaming a column or changing table structure forces edits in places unrelated to rules.
+- APIs accidentally return entities directly, exposing internal fields or lazy relationships.
+- Creating a valid business object requires valid state, whereas the entity can be instantiated in an incomplete state.
+- The same business logic is used by multiple adapters, such as a REST API and a message consumer.
 
-Cần chú ý rằng gọi getter của quan hệ lazy trong lúc chuyển đổi có thể phát sinh truy vấn bổ sung hoặc lỗi khi session đã đóng. Mapper nên làm việc với dữ liệu đã được tải phù hợp với ca sử dụng; không nên vô tình biến việc ánh xạ thành một chuỗi truy vấn không kiểm soát.
+Be mindful that calling getters on lazy relationships during conversion can trigger extra queries or fail when the session is closed. Mappers should operate on data already loaded appropriately for the use case; do not accidentally turn mapping into an uncontrolled chain of queries.
 
-## 4. Độc lập với cấu trúc bảng: lưu trữ là cách biểu diễn dữ liệu
+## 4. Independence from table structure: storage is a data representation
 
-Mô hình quan hệ được thiết kế theo các yêu cầu lưu trữ như khóa chính, khóa ngoại, chỉ mục, chuẩn hóa, hiệu năng truy vấn và tính toàn vẹn dữ liệu. Mô hình nghiệp vụ được thiết kế theo khái niệm và quy tắc của lĩnh vực. Hai mô hình có thể tương đồng, nhưng không có nghĩa phải giống nhau.
+Relational models are designed around storage requirements such as primary keys, foreign keys, indexes, normalization, query performance, and data integrity. Business models are designed around domain concepts and rules. The two models may resemble each other, yet they do not have to be identical.
 
-Ví dụ, nghiệp vụ có thể xem một địa chỉ giao hàng là một giá trị gồm đường, phường, thành phố và mã bưu chính. Cơ sở dữ liệu có thể lưu địa chỉ trong một bảng riêng, trong các cột của bảng đơn hàng hoặc trong một cấu trúc JSON. Việc chọn cách lưu là quyết định kỹ thuật. Quy tắc “địa chỉ giao hàng phải có đủ thông tin để vận chuyển” thuộc nghiệp vụ.
+For example, the business may view a shipping address as a single value comprising street, ward, city, and postal code. The database might store the address in a separate table, as columns on the orders table, or inside a JSON structure. Choosing how to store it is a technical decision. The rule "a shipping address must have enough details for delivery" belongs to the business.
 
-Một số thay đổi lưu trữ không nên làm thay đổi quy tắc:
+Storage changes that should not alter rules:
 
-- Đổi tên bảng hoặc tên cột để thống nhất quy ước.
-- Tách một bảng lớn thành nhiều bảng hoặc gộp một số bảng.
-- Thêm chỉ mục, khóa ngoại hoặc cột phục vụ truy vấn.
-- Chuyển một trường từ kiểu chuỗi sang kiểu số hoặc kiểu ngày trong schema, sau khi có chuyển đổi phù hợp ở adapter.
-- Chuyển từ một cơ sở dữ liệu quan hệ sang một hệ lưu trữ khác.
+- Renaming tables or columns to align conventions.
+- Splitting one large table into multiple tables or merging several tables.
+- Adding indexes, foreign keys, or query-support columns.
+- Changing a column from string to numeric or date type in the schema once adapted properly.
+- Migrating from one relational database to another storage engine.
 
-Trong thực tế, thay đổi schema vẫn có thể ảnh hưởng đến cách dữ liệu được truy vấn, transaction hoặc đồng bộ. Độc lập không có nghĩa là không cần sửa adapter, migration hay kiểm thử tích hợp. Ý nghĩa là thay đổi kỹ thuật được xử lý ở phần chịu trách nhiệm lưu trữ, trong khi quy tắc nghiệp vụ chỉ thay đổi khi yêu cầu kinh doanh thay đổi.
+In practice, schema changes can still affect how data is queried, transactions, or synchronization. Independence does not mean avoiding updates to adapters, migrations, or integration tests. It means technical changes are handled in the persistence-owning layer, while business rules change only when business requirements change.
 
-Cũng không nên biến domain thành một bản sao máy móc của lược đồ quan hệ. Một bảng có thể được chia thành nhiều đối tượng phục vụ các quy tắc khác nhau; ngược lại, một khái niệm nghiệp vụ có thể được lưu qua nhiều bảng. Mối quan hệ giữa mô hình và schema là một quyết định ánh xạ, không phải quan hệ một-một bắt buộc.
+Likewise, do not turn the domain into a mechanical mirror of the relational schema. One table can be split into multiple objects serving different rules; conversely, one business concept can be persisted across multiple tables. The relationship between model and schema is a mapping decision, not a mandatory one-to-one correspondence.
 
-## 5. DDD có thể hữu ích, nhưng không phải điều kiện để có tầng nghiệp vụ
+## 5. DDD can be helpful, yet it is not a prerequisite for a business layer
 
-Domain-Driven Design là một tập hợp tư duy và kỹ thuật giúp nhóm hiểu sâu lĩnh vực, thống nhất ngôn ngữ và mô hình hóa các quy tắc phức tạp. Một số khái niệm thường gặp gồm:
+Domain-Driven Design is a set of concepts and techniques helping teams understand a domain deeply, align language, and model complex rules. Common concepts include:
 
-- **Ubiquitous language:** ngôn ngữ chung mà chuyên gia nghiệp vụ và nhóm phát triển cùng sử dụng.
-- **Entity:** đối tượng có danh tính và vòng đời.
-- **Value object:** đối tượng được xác định bởi giá trị, thường bất biến.
-- **Aggregate:** ranh giới nhất quán cho một nhóm đối tượng và các thay đổi của chúng.
-- **Domain service:** nơi đặt quy tắc nghiệp vụ không tự nhiên thuộc về một entity hoặc value object cụ thể.
-- **Repository:** hợp đồng truy cập và khôi phục đối tượng nghiệp vụ.
+- **Ubiquitous language:** a shared language used by both domain experts and developers.
+- **Entity:** an object with identity and lifecycle.
+- **Value object:** an object defined by its values, usually immutable.
+- **Aggregate:** a consistency boundary for a group of objects and their changes.
+- **Domain service:** a place for business rules that do not naturally belong to a specific entity or value object.
+- **Repository:** a contract for accessing and reconstituting business objects.
 
-Những kỹ thuật này có thể giúp khi lĩnh vực có nhiều quy tắc, trạng thái và ngoại lệ; nhiều nhóm cần thống nhất ý nghĩa; hoặc các quy trình thay đổi thường xuyên nhưng phải giữ bất biến chặt chẽ. DDD không đồng nghĩa với việc tạo thật nhiều class, interface hay repository cho mọi bảng.
+These techniques help when a domain has many rules, states, and exceptions; when multiple teams must share exact meanings; or when workflows change often while strict invariants must hold. DDD does not mean creating lots of classes, interfaces, and repositories for every table.
 
-Một ứng dụng vẫn có tầng nghiệp vụ hữu ích mà không cần áp dụng đầy đủ DDD. Có thể chọn mức độ phù hợp:
+An application can still have an effective business layer without adopting full DDD. Choose an appropriate level:
 
-| Tình huống | Cách tổ chức có thể phù hợp |
+| Situation | Potentially Suitable Organization |
 |---|---|
-| CRUD nhỏ, quy tắc ít, dữ liệu đơn giản | Service điều phối cùng DTO/entity; kiểm tra các quy tắc cần thiết |
-| Nghiệp vụ vừa phải, có chính sách dùng chung | Application service điều phối và các lớp nghiệp vụ thuần Java cho chính sách |
-| Nghiệp vụ phức tạp, nhiều trạng thái và bất biến | Mô hình domain giàu hành vi; chọn lọc entity, value object, aggregate và domain service |
-| Nhiều miền nghiệp vụ hoặc nhiều nhóm độc lập | Có thể xem xét bounded context và ranh giới module rõ ràng |
+| Small CRUD, few rules, simple data | Coordinating service with DTO/entity; check necessary rules |
+| Moderate business logic, shared policies | Coordinating application service and plain Java business classes for policies |
+| Complex business logic, many states and invariants | Behavior-rich domain model; selective entities, value objects, aggregates, and domain services |
+| Multiple business domains or independent teams | Consider bounded contexts and clear module boundaries |
 
-Không nên áp dụng aggregate, domain event hay repository abstraction chỉ vì một tài liệu kiến trúc đề cập đến chúng. Mỗi khái niệm thêm vào đều có chi phí: cần hiểu, triển khai, kiểm thử và duy trì. Chỉ sử dụng khi nó giải quyết một vấn đề thực tế.
+Do not introduce aggregates, domain events, or repository abstractions simply because an architecture book mentions them. Every added concept carries a cost: it must be understood, implemented, tested, and maintained. Use them only when they solve a real problem.
 
-Ngược lại, không cần DDD không có nghĩa là để nghiệp vụ trôi vào controller hoặc repository. Một lớp service thông thường vẫn có thể chứa quy tắc nghiệp vụ rõ ràng, có tên dễ hiểu và được kiểm thử độc lập. Điều quan trọng là tách quyết định kinh doanh khỏi chi tiết giao thức và lưu trữ ở mức phù hợp.
+Conversely, not needing DDD does not mean letting business logic leak into controllers or repositories. An ordinary service class can still hold clear, well-named, independently testable business rules. What matters is separating business decisions from protocol and storage details to the appropriate degree.
 
-## 6. Ví dụ: chính sách chiết khấu không phụ thuộc Spring hay JPA
+## 6. Example: discount policy independent of Spring or JPA
 
-Giả sử cửa hàng áp dụng quy tắc: khách hàng thành viên được giảm 5%; đơn có giá trị từ 500.000 đồng được giảm thêm 2%. Đây là ví dụ minh họa, không phải chính sách chung cho mọi hệ thống.
+Suppose a store applies the rule: member customers receive a 5% discount; orders totaling 500,000 VND or more receive an additional 2% discount. This is an illustrative example, not a universal policy for every system.
 
-Có thể viết chính sách bằng Java thuần:
+The policy can be written in plain Java:
 
 ```java
 public enum CustomerType {
@@ -276,7 +276,7 @@ public final class DiscountPolicy {
 
         if (subtotal.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Giá trị đơn hàng không được âm");
+                    "Order subtotal cannot be negative");
         }
 
         BigDecimal rate = BigDecimal.ZERO;
@@ -296,9 +296,9 @@ public final class DiscountPolicy {
 }
 ```
 
-Lớp này không nhận request, không trả response, không gọi repository và không có annotation JPA. Nó nhận dữ liệu có ý nghĩa nghiệp vụ và trả kết quả theo chính sách. Nhóm có thể kiểm thử nó bằng JUnit mà không cần khởi động Spring hoặc kết nối cơ sở dữ liệu.
+This class accepts no HTTP requests, returns no HTTP responses, calls no repositories, and carries no JPA annotations. It takes business-meaningful inputs and returns a result per policy. The team can test it with JUnit without booting Spring or connecting to a database.
 
-Một application service có thể điều phối việc dùng chính sách:
+An application service can orchestrate using the policy:
 
 ```java
 public final class CalculateQuoteService {
@@ -324,24 +324,24 @@ public final class CalculateQuoteService {
         return new QuoteResult(subtotal, payable);
     }
 
-    // Phần tính subtotal được rút gọn để tập trung vào ranh giới.
+    // Subtotal calculation omitted to focus on boundaries.
 }
 ```
 
-Ở đây application service phối hợp dữ liệu cần thiết và gọi chính sách. `ProductCatalog` có thể là một abstraction mà adapter dữ liệu triển khai. Nếu ứng dụng chỉ có một quy trình đơn giản, chính sách và điều phối có thể được đặt trong một lớp service duy nhất; không cần tách class chỉ để tạo thêm tầng.
+Here the application service gathers required data and invokes the policy. `ProductCatalog` can be an abstraction implemented by a data adapter. If the application has only one simple workflow, the policy and orchestration can live in a single service class; there is no need to split classes just to add extra layers.
 
-HTTP controller chuyển request thành `QuoteCommand`. Adapter lưu trữ có thể lấy giá sản phẩm từ JPA. Nếu ngày mai giá được lấy từ một dịch vụ khác, phần tính chiết khấu vẫn giữ nguyên miễn là dữ liệu đầu vào mang cùng ý nghĩa.
+An HTTP controller converts requests into `QuoteCommand`. A persistence adapter may load product prices via JPA. If tomorrow prices come from another service, the discount calculation stays intact as long as inputs retain the same meaning.
 
-## 7. Kiểm thử ranh giới và quy tắc
+## 7. Testing boundaries and rules
 
-Giữ nghiệp vụ độc lập làm cho nhiều kiểm thử có thể chạy nhanh mà không cần hạ tầng:
+Keeping business logic independent allows many tests to run quickly without infrastructure:
 
-- **Unit test nghiệp vụ:** kiểm tra quy tắc, bất biến, biên giá trị và các trạng thái hợp lệ.
-- **Test application service:** kiểm tra việc điều phối, xử lý kết quả từ abstraction và thứ tự các bước cần thiết.
-- **Web-layer/contract test:** kiểm tra JSON, validation, mã HTTP và cách chuyển lỗi nghiệp vụ thành phản hồi.
-- **Integration test cho adapter:** kiểm tra mapping ORM, truy vấn, transaction và migration với cơ sở dữ liệu phù hợp.
+- **Business unit tests:** verify rules, invariants, boundary values, and valid states.
+- **Application service tests:** verify orchestration, handling results from abstractions, and required step ordering.
+- **Web-layer/contract tests:** verify JSON, validation, HTTP status codes, and how business errors translate into responses.
+- **Adapter integration tests:** verify ORM mapping, queries, transactions, and migrations against an appropriate database.
 
-Ví dụ unit test cho chính sách:
+Example unit test for the policy:
 
 ```java
 class DiscountPolicyTest {
@@ -367,46 +367,45 @@ class DiscountPolicyTest {
 }
 ```
 
-Test thứ nhất xác minh mức giảm cộng dồn theo ví dụ: 7% của 600.000 đồng. Test thứ hai kiểm tra trường hợp không đủ điều kiện nhận giảm giá. Những test này không phụ thuộc vào HTTP hoặc database, nên giúp phát hiện thay đổi quy tắc nhanh chóng.
+The first test verifies stacked discounts in the example: 7% off 600,000 VND. The second checks a case ineligible for discounts. These tests do not depend on HTTP or databases, so they quickly catch rule regressions.
 
-Tuy nhiên, unit test không thay thế integration test. Mapper có thể ánh xạ sai loại khách hàng; repository có thể truy vấn thiếu dữ liệu; transaction có thể không rollback như mong đợi. Cần kiểm thử riêng các chi tiết đó ở đúng ranh giới của chúng.
+However, unit tests do not replace integration tests. A mapper might map customer types incorrectly; a repository might miss data in a query; a transaction might fail to roll back as expected. Those details must be tested separately at their proper boundaries.
 
-## 8. Những cách làm dễ khiến tầng nghiệp vụ bị phụ thuộc
+## 8. Practices that easily make the business layer dependent
 
-| Cách làm | Hệ quả | Điều chỉnh phù hợp |
+| Practice | Consequence | Appropriate Adjustment |
 |---|---|---|
-| Trả JPA entity trực tiếp từ controller | API bị gắn với schema và quan hệ ORM | Dùng response DTO khi hợp đồng API cần độc lập |
-| Đặt quy tắc chỉ trong controller | Luồng gọi khác có thể bỏ qua quy tắc | Bảo vệ bất biến ở nghiệp vụ; controller vẫn kiểm tra đầu vào giao thức |
-| Domain trả `ResponseEntity` hoặc ném lỗi HTTP | Nghiệp vụ phụ thuộc Spring MVC | Dùng kết quả/lỗi nghiệp vụ và chuyển đổi ở adapter HTTP |
-| Domain chứa annotation `@Entity`, `@Column` cho mọi trường | Mô hình nghiệp vụ bị chi phối bởi ORM | Tách persistence model khi lợi ích cô lập đáng kể |
-| Tạo interface cho mọi class dù không có ranh giới cần bảo vệ | Tăng số kiểu và chi phí điều hướng | Chỉ tạo abstraction khi có nhu cầu thay thế, kiểm thử hoặc phân định phụ thuộc |
-| Tách DTO, command, domain object và entity dù chúng giống hệt nhau | Tăng mapper và nguy cơ mất đồng bộ | Dùng chung mô hình khi ngữ nghĩa và vòng đời thực sự giống nhau |
-| Đưa mọi logic vào một service khổng lồ | Khó hiểu trách nhiệm và kiểm thử | Chia theo chính sách hoặc hành vi nghiệp vụ có ý nghĩa |
+| Returning JPA entities directly from controllers | API becomes tied to schema and ORM relationships | Use response DTOs when API contract needs independence |
+| Placing rules only in controllers | Other call flows can bypass rules | Protect invariants in business logic; controllers still check protocol input |
+| Domain returning `ResponseEntity` or throwing HTTP errors | Business logic depends on Spring MVC | Use business outcomes/errors and translate in HTTP adapter |
+| Domain carrying `@Entity`, `@Column` annotations on every field | Business model gets dominated by ORM | Separate persistence model when isolation benefits outweigh cost |
+| Creating interfaces for every class even with no boundary to protect | Increases type count and navigation overhead | Create abstractions only when replacement, testing, or dependency direction requires it |
+| Separating DTO, command, domain object, and entity even when identical | Increases mappers and risk of drift | Share models when semantics and lifecycles truly match |
+| Putting all logic in one giant service | Hard to understand responsibilities and test | Split by meaningful policies or business behaviors |
 
-Một số phụ thuộc framework ở tầng application có thể là lựa chọn thực dụng. Ví dụ, dùng `@Transactional` trên application service trong ứng dụng Spring giúp xác định ranh giới giao dịch của ca sử dụng. Điều đó không buộc quy tắc nghiệp vụ bên trong phải phụ thuộc Spring. Nếu cần khả năng chạy application logic trên nhiều runtime, có thể đặt transaction management ở adapter riêng; quyết định này cần dựa trên nhu cầu thực tế.
+Some framework dependencies in the application layer can be pragmatic choices. For example, using `@Transactional` on an application service in a Spring app defines the use case's transaction boundary. That does not force business rules inside to depend on Spring. If you need application logic to run across multiple runtimes, transaction management can be placed in a separate adapter; that decision should rest on real needs.
 
-Tương tự, dùng Jakarta Validation ở DTO hoặc dùng thư viện tiền tệ không tự động làm kiến trúc sai. Cần phân biệt thư viện tiện ích ổn định với chi tiết của giao thức hoặc lưu trữ đang rò rỉ vào quyết định nghiệp vụ.
+Similarly, using Jakarta Validation on DTOs or using a currency library does not automatically break architecture. Distinguish stable utility libraries from protocol or storage details leaking into business decisions.
 
-## 9. Cách quyết định mức độ tách biệt
+## 9. How to decide the degree of separation
 
-Trước khi tách một mô hình hoặc thêm abstraction, hãy xem xét:
+Before splitting a model or adding an abstraction, consider:
 
-1. Quy tắc này có còn đúng nếu đổi HTTP thành message hoặc tác vụ nền không?
-2. Quy tắc này có còn đúng nếu đổi tên bảng, đổi cột hoặc thay ORM không?
-3. Có nhiều đường gọi cần dùng cùng một quy tắc không?
-4. Mô hình lưu trữ có yêu cầu khác với cách nghiệp vụ diễn đạt khái niệm không?
-5. Việc tách ra có giảm phụ thuộc hoặc giới hạn phạm vi thay đổi đủ để bù chi phí mapper và kiểm thử không?
-6. Mức độ phức tạp hiện tại có cần các kỹ thuật DDD cụ thể không, hay một lớp service và vài đối tượng Java rõ ràng đã đủ?
+1. Would this rule still hold if HTTP were replaced by messages or background jobs?
+2. Would this rule still hold if tables/columns were renamed or the ORM changed?
+3. Do multiple call paths need to share the same rule?
+4. Does the storage model require a different shape from how the business expresses concepts?
+5. Does separation reduce coupling or contain change scope enough to justify mapper and test costs?
+6. Does current complexity call for specific DDD techniques, or are a service class and a few plain Java objects sufficient?
 
-Nếu ứng dụng chủ yếu CRUD, hãy bắt đầu đơn giản và bổ sung ranh giới khi có vấn đề thực tế. Nếu có quy tắc phức tạp, nhiều luồng gọi hoặc nhiều nguồn dữ liệu, hãy bảo vệ phần nghiệp vụ bằng mô hình và hợp đồng phù hợp. Không có một số lượng tầng, loại mô hình hay bộ kỹ thuật DDD bắt buộc cho mọi hệ thống.
+If the application is mostly CRUD, start simple and add boundaries when real problems emerge. If there are complex rules, multiple call paths, or multiple data sources, protect business logic with appropriate models and contracts. There is no fixed number of layers, model types, or DDD techniques mandatory for every system.
 
-## 10. Ghi nhớ
+## 10. Takeaways
 
-- Tầng nghiệp vụ chứa quy tắc và quyết định của lĩnh vực; HTTP, ORM và cấu trúc bảng là những cách giao tiếp hoặc lưu trữ.
-- Controller xử lý giao thức và chuyển đổi request/response. Quy tắc quan trọng phải được bảo vệ ở nghiệp vụ để mọi đường gọi đều tuân thủ.
-- JPA entity có thể phản ánh schema và nhu cầu ORM; mô hình nghiệp vụ nên phản ánh khái niệm, hành vi và trạng thái cần thiết.
-- Đổi schema có thể cần sửa migration và adapter, nhưng không nên tự động làm thay đổi chính sách kinh doanh.
-- DDD là bộ công cụ hữu ích cho miền phức tạp, không phải điều kiện bắt buộc để tổ chức tầng nghiệp vụ.
-- Tách mô hình và abstraction khi chúng bảo vệ được một hợp đồng hoặc quyết định có khả năng thay đổi độc lập; giữ cấu trúc đơn giản khi chi phí thêm lớn hơn lợi ích.
-- Kiểm thử quy tắc nghiệp vụ độc lập, đồng thời kiểm thử tích hợp ở các ranh giới HTTP và lưu trữ.
-
+- The business layer holds domain rules and decisions; HTTP, ORM, and table structures are communication or storage mechanisms.
+- Controllers handle protocol details and request/response conversion. Critical rules must be protected in business logic so every call path obeys them.
+- JPA entities can reflect schema and ORM needs; business models should reflect required concepts, behaviors, and states.
+- Schema changes may require updating migrations and adapters, but should not automatically alter business policies.
+- DDD is a useful toolkit for complex domains, not a requirement for organizing a business layer.
+- Separate models and abstractions when they protect an independently changing contract or decision; keep structures simple when added overhead exceeds benefits.
+- Test business rules independently, alongside integration tests at HTTP and storage boundaries.

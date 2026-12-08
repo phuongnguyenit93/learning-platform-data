@@ -1,99 +1,99 @@
-# Tài nguyên dùng chung và tài nguyên thuộc một yêu cầu
+# Shared Resources vs. Per-Request Resources
 
-Trong một ứng dụng Java, không phải mọi đối tượng đều nên được tạo mới hoặc đóng ở cùng một thời điểm. Một **connection pool** có thể phục vụ nhiều yêu cầu trong suốt thời gian ứng dụng chạy, nhưng một **kết nối mượn từ pool** thường chỉ được sử dụng trong phạm vi một thao tác hoặc giao dịch rồi trả lại. Một application service có thể được chia sẻ, trong khi dữ liệu người dùng, transaction và trạng thái xử lý phải thuộc từng yêu cầu.
+In a Java application, not every object should be created fresh or closed at the same time. A **connection pool** can serve many requests throughout the application's runtime, whereas a **connection borrowed from the pool** is usually only used within the scope of one operation or transaction and then returned. An application service can be shared, whereas user data, transactions, and processing state must belong to each individual request.
 
-Khi áp dụng **Dependency Injection (DI)**, câu hỏi “tiêm đối tượng nào?” phải đi cùng ba câu hỏi khác: **ai tạo, ai được sử dụng và ai chịu trách nhiệm giải phóng?** Nếu một service đóng tài nguyên mà nó chỉ mượn, service khác có thể hỏng. Nếu một singleton giữ tài nguyên của request đầu tiên, những request sau có thể đọc nhầm dữ liệu hoặc dùng một tài nguyên đã đóng.
+When applying **Dependency Injection (DI)**, the question "which object to inject?" must go together with three other questions: **who creates it, who may use it, and who is responsible for releasing it?** If one service closes a resource it only borrowed, another service can break. If a singleton retains a resource from the first request, subsequent requests may read the wrong data or use an already-closed resource.
 
-Bài học nằm trong chương **Sở hữu tài nguyên** của module **DEPENDENCY_INJECTION**. Chúng ta sẽ tách việc sử dụng dependency khỏi việc tạo và lắp ghép, sử dụng **constructor injection** và **composition root**, rồi thực hành bằng Java thuần trước khi đối chiếu với scope và vòng đời của DI container.
+This lesson sits in the **Resource Ownership** chapter of the **DEPENDENCY_INJECTION** module. We will separate using dependencies from creating and wiring them, use **constructor injection** and a **composition root**, and practice in plain Java before comparing with DI container scopes and lifecycles.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **tài nguyên dùng chung** với **tài nguyên thuộc một yêu cầu** dựa trên phạm vi sử dụng và hợp đồng vòng đời.
-- Phân biệt **sở hữu tài nguyên** (chịu trách nhiệm đóng) với **được phép sử dụng** (mượn tham chiếu trong một khoảng thời gian).
-- Thiết kế object graph trong đó composition root quản lý tài nguyên sống lâu, còn request handler quản lý tài nguyên của mỗi lượt xử lý.
-- Sử dụng factory và `try-with-resources` để tạo, dùng, giải phóng tài nguyên ngắn hạn đúng lúc.
-- Giải thích vì sao `close()` của một kết nối mượn từ pool có ý nghĩa khác với đóng chính pool, tùy theo hợp đồng thư viện.
-- Nhận diện lỗi chia sẻ trạng thái request, dùng resource sau khi đóng, đóng nhầm tài nguyên dùng chung và rò rỉ resource.
-- Kiểm thử các ranh giới vòng đời trong Java thuần mà không cần container hoặc kết nối mạng.
+- Distinguish **shared resources** from **per-request resources** based on usage scope and lifecycle contracts.
+- Distinguish **owning a resource** (bearing closing responsibility) from **being permitted to use it** (borrowing a reference for a bounded duration).
+- Design an object graph in which the composition root manages long-lived resources while the request handler manages per-invocation resources.
+- Use factories and `try-with-resources` to create, use, and release short-lived resources at the right time.
+- Explain why `close()` on a connection borrowed from a pool means something different from closing the pool itself, depending on the library contract.
+- Recognize bugs involving shared request state, use-after-close, mistakenly closing shared resources, and resource leaks.
+- Test lifecycle boundaries in plain Java without needing a container or network connections.
 
-## 2. Chia sẻ, vòng đời và quyền sở hữu là ba chiều khác nhau
+## 2. Sharing, Lifetime, and Ownership Are Three Distinct Dimensions
 
-Một dependency có thể là object thuần không cần đóng, hoặc đại diện cho tài nguyên ngoài JVM cần được giải phóng. Để chọn vòng đời đúng, cần đặt riêng ba câu hỏi:
+A dependency may be a plain object needing no closing, or represent an external-to-JVM resource that must be released. To choose the right lifecycle, ask three separate questions:
 
-| Chiều cần xem | Câu hỏi thực tế | Ví dụ |
+| Dimension to Examine | Practical Question | Example |
 | --- | --- | --- |
-| **Sharing / chia sẻ** | Những nơi nào được nhận cùng một instance? | Hai service dùng chung một repository adapter không trạng thái |
-| **Lifetime / vòng đời hợp lệ** | Instance hoặc tài nguyên còn được phép sử dụng đến lúc nào? | Unit of work hợp lệ đến cuối giao dịch |
-| **Ownership / quyền sở hữu** | Ai phải đóng hoặc trả lại tài nguyên, kể cả khi lỗi? | Handler mở session thì phải đóng session; host tạo pool thì đóng pool |
+| **Sharing** | Which places receive the same instance? | Two services share one stateless repository adapter |
+| **Lifetime** | Until when is the instance or resource permitted to be used? | Unit of work is valid until the end of the transaction |
+| **Ownership** | Who must close or return the resource, even on error? | Handler opening a session must close it; host creating a pool closes the pool |
 
-**Một đối tượng có thể được nhiều nơi sử dụng mà chỉ có một chủ sở hữu.** Ví dụ composition root tạo một pool, tiêm pool hoặc một factory dựa trên pool vào nhiều thành phần. Các thành phần đó dùng khả năng của pool theo hợp đồng, còn root/host chịu trách nhiệm đóng pool khi ứng dụng dừng.
+**One object can be used by many places while having only a single owner.** For example, the composition root creates a pool and injects the pool or a pool-backed factory into multiple components. Those components use the pool's capabilities per contract, while the root/host is responsible for closing the pool when the application stops.
 
-Ngược lại, handler có thể nhận một tài nguyên chỉ có hiệu lực trong request từ factory. Dù factory là đối tượng dùng chung, **tài nguyên được factory trả về không vì thế trở thành dùng chung**. Quyền sở hữu tài nguyên được chuyển cho handler nếu hợp đồng `open()` quy định handler phải đóng kết quả.
+Conversely, a handler may obtain a resource valid only during a request from a factory. Even though the factory is a shared object, **the resource returned by the factory does not thereby become shared**. Resource ownership transfers to the handler if the `open()` contract stipulates the handler must close the result.
 
-### 2.1. “Sống lâu” không đồng nghĩa với “thread-safe”
+### 2.1. "Long-Lived" Does Not Mean "Thread-Safe"
 
-Một đối tượng application-scoped có thể được nhiều thread gọi cùng lúc. Nếu nó chứa `ArrayList` mutable hoặc trạng thái `currentUserId` được cập nhật theo request, việc dùng chung có thể tạo race condition hoặc lẫn dữ liệu. Không thể suy ra tính an toàn đồng thời chỉ từ scope.
+An application-scoped object can be invoked by multiple threads simultaneously. If it holds a mutable `ArrayList` or a `currentUserId` state updated per request, sharing it can cause race conditions or data corruption. Concurrency safety cannot be inferred from scope alone.
 
-Tương tự, một đối tượng request-scoped không tự động thread-safe: request có thể phát sinh nhiều task chạy song song. Cần xét **thực tế đồng thời**, không chỉ tên annotation.
+Likewise, a request-scoped object is not automatically thread-safe: a single request may spawn multiple parallel tasks. You must evaluate **actual concurrency**, not just annotation names.
 
-### 2.2. “Đã close” không đồng nghĩa với “không còn tham chiếu”
+### 2.2. "Closed" Does Not Mean "No Longer Referenced"
 
-Trong Java, một object vẫn có thể còn trong heap sau khi `close()` được gọi. Điều thay đổi là **hợp đồng sử dụng**: stream, session hoặc connection có thể không còn hợp lệ. Giữ tham chiếu đến object đã đóng là khả năng gây **use-after-close**; đừng đợi garbage collector để giải phóng các tài nguyên ngoài JVM.
+In Java, an object can still remain on the heap after `close()` is called. What changes is the **usage contract**: the stream, session, or connection may no longer be valid. Keeping a reference to a closed object risks **use-after-close**; do not wait for the garbage collector to free external-to-JVM resources.
 
-`AutoCloseable` cho phép biểu diễn thao tác đóng nhưng **không quy định chung** rằng `close()` luôn trả kết nối về pool, đóng socket vật lý hoặc rollback transaction. Điều này phụ thuộc loại tài nguyên và thư viện cụ thể.
+`AutoCloseable` lets you express a closing operation, yet **does not prescribe globally** that `close()` always returns a connection to a pool, closes a physical socket, or rolls back a transaction. That depends on the specific resource type and library.
 
-## 3. Những tài nguyên nào thường được chia sẻ, những tài nguyên nào nên theo yêu cầu?
+## 3. Which Resources Are Typically Shared, and Which Should Be Per-Request?
 
-| Thành phần | Phạm vi điển hình | Chủ sở hữu thường gặp | Điều phải kiểm tra |
+| Component | Typical Scope | Common Owner | What Must Be Checked |
 | --- | --- | --- | --- |
-| Connection pool / datasource pool | Ứng dụng hoặc một module lâu sống | Composition root, application host hoặc container | Có hỗ trợ truy cập đồng thời, ai đóng pool khi shutdown |
-| Client HTTP được thiết kế để tái sử dụng | Có thể dùng chung lâu dài | Root/host theo tài liệu thư viện | Thread-safety, timeout, cơ chế shutdown nếu có |
-| Cache dùng chung | Ứng dụng, theo tenant hoặc theo module | Thành phần chịu trách nhiệm cache | Khóa phân vùng, TTL, đồng thời, invalidation |
-| Cấu hình bất biến / `Clock` | Thường dùng chung | Root hoặc framework | Có dữ liệu request/secret không nên giữ không |
-| Connection mượn từ pool | Một thao tác/giao dịch, tùy chính sách | Code mượn connection hoặc transaction manager | Thời điểm trả về pool, transaction, không lưu vào singleton |
-| Transaction / unit of work | Một đơn vị công việc | Request/task handler hoặc transaction manager | Commit, rollback, close khi có lỗi |
-| Request context / danh tính người dùng | Một request/task hợp lệ | Request boundary hoặc framework | Không giữ qua request khác, không trộn tenant |
-| Stream đọc file tạm | Một thao tác tiêu thụ dữ liệu | Code mở stream, trừ khi chuyển ownership rõ | Close khi hoàn thành hoặc lỗi |
-| Bộ đệm tạm phục vụ một yêu cầu | Một lượt xử lý | Handler hoặc operation scope | Không lộ dữ liệu sang request khác |
+| Connection pool / datasource pool | Application or long-lived module | Composition root, application host, or container | Concurrent access support, who closes the pool at shutdown |
+| Reusable HTTP client | Can be shared long-term | Root/host per library documentation | Thread safety, timeouts, shutdown mechanism if present |
+| Shared cache | Application, per tenant, or per module | Component responsible for the cache | Partition keys, TTL, concurrency, invalidation |
+| Immutable configuration / `Clock` | Usually shared | Root or framework | Whether it holds request data/secrets it shouldn't retain |
+| Connection borrowed from pool | One operation/transaction, per policy | Code borrowing the connection or transaction manager | Return-to-pool timing, transaction, never store in a singleton |
+| Transaction / unit of work | One unit of work | Request/task handler or transaction manager | Commit, rollback, close on error |
+| Request context / user identity | One valid request/task | Request boundary or framework | Never retain across requests, never mix tenants |
+| Temporary file-reading stream | One data-consuming operation | Code opening the stream, unless ownership is explicitly transferred | Close on completion or error |
+| Temporary buffer serving one request | One processing run | Handler or operation scope | Do not leak data to another request |
 
-Đây là **các lựa chọn thường gặp**, không phải luật tuyệt đối. Một client chỉ sử dụng được trong một thread thì không thể chia sẻ tùy tiện; một connection có thể được giữ trong suốt transaction gồm nhiều lời gọi chứ không chỉ trong một phương thức. Quyết định đúng xuất phát từ hợp đồng của dependency và ranh giới nghiệp vụ.
+These are **common choices**, not absolute laws. A client usable only on one thread cannot be shared arbitrarily; a connection may be held across a transaction spanning multiple calls rather than just a single method. The right decision comes from the dependency's contract and business boundaries.
 
-### 3.1. Ví dụ connection pool và connection mượn
+### 3.1. Example: Connection Pool and Borrowed Connections
 
-Sơ đồ sau minh họa hai mức sở hữu:
+The following diagram illustrates two levels of ownership:
 
 ```mermaid
 flowchart TD
     Root["Composition root / Application host"]
-    Pool["ConnectionPool: sống lâu"]
-    Service["OrderService: có thể dùng chung"]
+    Pool["ConnectionPool: long-lived"]
+    Service["OrderService: shareable"]
     Req1["Request A / Unit of work A"]
     Req2["Request B / Unit of work B"]
-    Conn1["Connection A: mượn"]
-    Conn2["Connection B: mượn"]
+    Conn1["Connection A: borrowed"]
+    Conn2["Connection B: borrowed"]
 
-    Root -->|"tạo và đóng khi shutdown"| Pool
-    Root -->|"lắp ghép"| Service
-    Req1 -->|"mượn từ pool"| Conn1
-    Req2 -->|"mượn từ pool"| Conn2
-    Conn1 -.->|"được cấp bởi"| Pool
-    Conn2 -.->|"được cấp bởi"| Pool
-    Req1 -->|"gọi nghiệp vụ"| Service
-    Req2 -->|"gọi nghiệp vụ"| Service
+    Root -->|"creates and closes on shutdown"| Pool
+    Root -->|"wires"| Service
+    Req1 -->|"borrows from pool"| Conn1
+    Req2 -->|"borrows from pool"| Conn2
+    Conn1 -.->|"issued by"| Pool
+    Conn2 -.->|"issued by"| Pool
+    Req1 -->|"calls business logic"| Service
+    Req2 -->|"calls business logic"| Service
 ```
 
-Tùy loại pool, gọi `close()` trên **connection wrapper được mượn** thường trả connection về pool, còn đóng **pool** giải phóng tài nguyên quản lý của pool. Không nên tự suy đoán: một `java.sql.Connection` trực tiếp có thể đóng kết nối vật lý, trong khi connection lấy từ pool có thể là proxy với ngữ nghĩa trả lại. Nhiều `DataSource` không khai báo `AutoCloseable` trong interface chung; API đóng pool thuộc triển khai cụ thể.
+Depending on the pool type, calling `close()` on a **borrowed connection wrapper** usually returns the connection to the pool, whereas closing **the pool** releases the pool's management resources. Do not guess: a direct `java.sql.Connection` may close the physical connection, whereas a connection obtained from a pool may be a proxy with return-to-pool semantics. Many `DataSource`s do not declare `AutoCloseable` on the general interface; the pool closing API belongs to the concrete implementation.
 
-Vì vậy, **người mượn hoàn thành nghĩa vụ trả resource**, còn **chủ pool quản lý vòng đời của pool**. Hai hành động đều có thể dùng tên `close` nhưng khác mức sở hữu.
+Therefore, **the borrower fulfills its obligation to return the resource**, while **the pool owner manages the pool's lifecycle**. Both actions may share the name `close`, yet sit at different levels of ownership.
 
-## 4. Hai lỗi đối xứng: giữ quá lâu và đóng quá sớm
+## 4. Two Symmetric Bugs: Holding Too Long and Closing Too Early
 
-### 4.1. Singleton giữ một đối tượng request-scoped
+### 4.1. Singleton Holding a Request-Scoped Object
 
 ```java
-// Mã khái niệm minh họa lỗi scope.
+// Conceptual code illustrating a scope error.
 final class CheckoutService {
     private final RequestSession session;
 
@@ -107,14 +107,14 @@ final class CheckoutService {
 }
 ```
 
-Nếu `CheckoutService` dùng chung cả ứng dụng nhưng `RequestSession` chỉ hợp lệ trong request đầu tiên, service sẽ giữ dependency đã hết hiệu lực. Đây là **captive dependency**. Lỗi có thể là session đã đóng, dùng nhầm tenant hoặc trạng thái từ request cũ.
+If `CheckoutService` is shared across the whole application while `RequestSession` is only valid during the first request, the service holds onto an expired dependency. This is a **captive dependency**. The failure may be a closed session, wrong tenant, or stale state from an old request.
 
-Giải pháp phụ thuộc nhu cầu: đưa `RequestSession` vào tham số của lượt xử lý; tạo service riêng theo request; hoặc tiêm factory/provider và giải quyết session trong scope hợp lệ. **Không nên sửa bằng cách giữ session mở vô thời hạn**.
+The fix depends on needs: pass `RequestSession` as a parameter for each processing run; create a separate service per request; or inject a factory/provider and resolve the session within the valid scope. **Do not fix it by keeping the session open indefinitely.**
 
-### 4.2. Service đóng tài nguyên dùng chung mà nó chỉ mượn
+### 4.2. Service Closing a Shared Resource It Only Borrowed
 
 ```java
-// Mã khái niệm minh họa lỗi ownership.
+// Conceptual code illustrating an ownership error.
 final class OrderService {
     private final SharedClient client;
 
@@ -124,34 +124,34 @@ final class OrderService {
 
     void process(Order order) {
         client.send(order);
-        client.close(); // Sai nếu root/host sở hữu client dùng chung.
+        client.close(); // Wrong if the root/host owns the shared client.
     }
 }
 ```
 
-Đóng `SharedClient` sau một yêu cầu có thể làm những yêu cầu khác thất bại. Trong thiết kế này service **được cấp quyền sử dụng**, chứ **không nhận quyền sở hữu để đóng**. Chỉ root/host đang quản lý vòng đời chung được quyết định khi nào client phải dừng, sau khi ngừng nhận yêu cầu mới và hoàn tất những công việc đang sử dụng nó.
+Closing `SharedClient` after one request can break other requests. In this design, the service **was granted usage rights**, not **ownership to close**. Only the root/host managing the overall lifecycle gets to decide when the client must stop, after stopping new requests and finishing in-flight work that uses it.
 
-### 4.3. Tạo tài nguyên mỗi request nhưng không đóng
+### 4.3. Creating a Per-Request Resource Without Closing It
 
 ```java
-// Mã khái niệm: transactionFactory là dependency được tiêm.
+// Conceptual code: transactionFactory is an injected dependency.
 void handle(Command command) {
     UnitOfWork unit = transactionFactory.open();
     unit.process(command);
     unit.commit();
-    // Thiếu close khi thành công và khi có exception.
+    // Missing close on success and on exception.
 }
 ```
 
-Tài nguyên có thể bị giữ đến hết thời gian GC, timeout hoặc container cleanup; những sự kiện đó **không thay cho cleanup theo hợp đồng**. Với `AutoCloseable`, hãy dùng `try-with-resources` hoặc một cơ chế lifecycle có bảo đảm tương đương. Nếu `UnitOfWork.close()` cần rollback khi chưa commit, phải ghi rõ điều này trong contract thay vì mặc định mọi triển khai đều làm thế.
+The resource may be held until GC, timeout, or container cleanup; those events **do not substitute for cleanup by contract**. With `AutoCloseable`, use `try-with-resources` or a lifecycle mechanism with equivalent guarantees. If `UnitOfWork.close()` should roll back when uncommitted, document this explicitly in the contract rather than assuming every implementation does so.
 
-## 5. Ranh giới ownership trong một ứng dụng DI thủ công
+## 5. Ownership Boundaries in a Manual DI Application
 
-Mô hình dễ kiểm soát là phân thành **object graph sống lâu** và **phần graph theo yêu cầu**.
+An easy-to-control model splits into a **long-lived object graph** and a **per-request graph portion**.
 
 ```mermaid
 flowchart TB
-    Root["Composition root<br/>khởi tạo ứng dụng"]
+    Root["Composition root<br/>initializes application"]
     Store["SharedOrderStore<br/>application lifetime"]
     Policy["OrderPolicy<br/>stateless"]
     Service["PlaceOrderService<br/>application lifetime"]
@@ -160,28 +160,28 @@ flowchart TB
     LeaseA["UnitOfWork A<br/>owned by request A"]
     LeaseB["UnitOfWork B<br/>owned by request B"]
 
-    Root -->|"tạo và sở hữu"| Store
-    Root -->|"tạo"| Policy
-    Root -->|"tạo"| Service
-    Root -->|"tạo"| Factory
-    Root -->|"tạo"| Handler
+    Root -->|"creates and owns"| Store
+    Root -->|"creates"| Policy
+    Root -->|"creates"| Service
+    Root -->|"creates"| Factory
+    Root -->|"creates"| Handler
     Service --> Policy
     Handler --> Service
     Handler --> Factory
-    Factory -->|"sử dụng, không đóng store"| Store
-    Factory -.->|"mở khi có A"| LeaseA
-    Factory -.->|"mở khi có B"| LeaseB
+    Factory -->|"uses, does not close store"| Store
+    Factory -.->|"opens when A arrives"| LeaseA
+    Factory -.->|"opens when B arrives"| LeaseB
 ```
 
-**Composition root** chịu trách nhiệm tạo và đóng `SharedOrderStore` khi ứng dụng kết thúc. `PlaceOrderHandler` giữ các dependency có thể dùng chung và **mỗi lần `handle(...)`** mượn/tạo một `UnitOfWork` mới. Handler đóng chính unit of work ấy khi hoàn thành; nó không đóng shared store.
+**The composition root** is responsible for creating and closing `SharedOrderStore` when the application stops. `PlaceOrderHandler` holds the shareable dependencies and **on each `handle(...)` call** borrows/creates a new `UnitOfWork`. The handler closes that unit of work upon completion; it does not close the shared store.
 
-Phân biệt việc **tạo** và **sở hữu**: factory có thể tạo resource rồi **chuyển quyền chịu trách nhiệm đóng** cho caller theo hợp đồng. Vì vậy, không thể chỉ nhìn nơi xuất hiện `new` để kết luận ai phải gọi `close()`.
+Distinguish **creating** from **owning**: a factory can create a resource and then **transfer closing responsibility** to the caller by contract. Thus, you cannot look solely at where `new` appears to conclude who must call `close()`.
 
-## 6. Ví dụ Java thuần: resource dùng chung và resource theo yêu cầu
+## 6. Plain Java Example: Shared Resource and Per-Request Resource
 
-Ví dụ này xây dựng một kho đơn hàng dùng chung trong bộ nhớ và một `UnitOfWork` theo yêu cầu. Unit of work tạm giữ một đơn hàng; khi gọi `commit()`, nó ghi vào shared store; khi `close()`, nó giải phóng trạng thái tạm. **Đây là mô hình giảng dạy, không phải transaction database thực sự**: không có JDBC, pool, mạng, nhiều thread hoặc rollback một commit đã thực hiện.
+This example builds an in-memory shared order store and a per-request `UnitOfWork`. The unit of work temporarily stages an order; when `commit()` is called, it writes to the shared store; when `close()` is called, it releases temporary state. **This is a teaching model, not a real database transaction**: there is no JDBC, pooling, networking, multithreading, or rollback of an already-executed commit.
 
-Lưu toàn bộ mã vào **`Main.java`**; chạy với JDK 11 trở lên.
+Save all code into **`Main.java`**; run with JDK 11 or higher.
 
 ```java
 import java.util.ArrayList;
@@ -189,7 +189,7 @@ import java.util.List;
 import java.util.Objects;
 
 public class Main {
-    // Hợp đồng cho chính sách nghiệp vụ, có thể dùng chung.
+    // Contract for business policy, shareable.
     interface OrderPolicy {
         void validate(String orderId);
     }
@@ -204,7 +204,7 @@ public class Main {
         }
     }
 
-    // Hợp đồng resource theo một đơn vị công việc.
+    // Resource contract scoped to a single unit of work.
     interface OrderUnitOfWork extends AutoCloseable {
         void stage(String orderId);
         void commit();
@@ -214,11 +214,11 @@ public class Main {
     }
 
     interface UnitOfWorkFactory {
-        // Caller nhận quyền sở hữu và phải close kết quả.
+        // Caller receives ownership and must close the result.
         OrderUnitOfWork open(String requestId);
     }
 
-    // Tài nguyên dùng chung do application root sở hữu.
+    // Shared resource owned by the application root.
     static final class SharedOrderStore implements AutoCloseable {
         private final List<String> committed = new ArrayList<>();
         private boolean closed;
@@ -252,7 +252,7 @@ public class Main {
         }
     }
 
-    // Resource của đúng một request: không được giữ sang request sau.
+    // Resource belonging to exactly one request: must not be kept across requests.
     static final class InMemoryOrderUnitOfWork implements OrderUnitOfWork {
         private final SharedOrderStore store;
         private final String requestId;
@@ -304,7 +304,7 @@ public class Main {
         }
     }
 
-    // Factory sống lâu, nhưng mỗi lần open() trả một resource mới.
+    // Long-lived factory, yet each open() returns a new resource.
     static final class InMemoryUnitOfWorkFactory implements UnitOfWorkFactory {
         private final SharedOrderStore sharedStore;
 
@@ -322,7 +322,7 @@ public class Main {
         }
     }
 
-    // Service nghiệp vụ được chia sẻ, không giữ UnitOfWork theo request.
+    // Shared business service; does not hold per-request UnitOfWork.
     static final class PlaceOrderService {
         private final OrderPolicy policy;
 
@@ -336,7 +336,7 @@ public class Main {
         }
     }
 
-    // Handler sở hữu resource ngắn hạn trong đúng một lời gọi.
+    // Handler owns the short-lived resource for exactly one invocation.
     static final class PlaceOrderHandler {
         private final PlaceOrderService service;
         private final UnitOfWorkFactory units;
@@ -352,11 +352,11 @@ public class Main {
             try (OrderUnitOfWork unit = units.open(requestId)) {
                 service.place(orderId, unit);
                 unit.commit();
-            } // Đóng cả khi validate/commit ném lỗi.
+            } // Closes even when validate/commit throws an error.
         }
     }
 
-    // Root giữ handle của resource dùng chung để đóng khi shutdown.
+    // Root keeps handle to shared resource to close on shutdown.
     static final class Application implements AutoCloseable {
         final SharedOrderStore store;
         final PlaceOrderHandler handler;
@@ -372,7 +372,7 @@ public class Main {
         }
     }
 
-    // Composition root: tạo graph sống lâu, chưa mở UnitOfWork nào.
+    // Composition root: creates long-lived graph without opening any UnitOfWork.
     static Application compose() {
         SharedOrderStore store = new SharedOrderStore();
         OrderPolicy policy = new RequiredOrderIdPolicy();
@@ -388,7 +388,7 @@ public class Main {
             app.handler.handle("REQ-1", "O-1");
             app.handler.handle("REQ-2", "O-2");
 
-            // Thử đường lỗi: resource vẫn được đóng khi validate thất bại.
+            // Failure path test: resource is still closed when validation fails.
             boolean rejected = false;
             try {
                 app.handler.handle("REQ-BAD", " ");
@@ -405,7 +405,7 @@ public class Main {
                 throw new AssertionError("unexpected shared store content");
             }
             System.out.println("Committed: " + app.store.snapshot());
-        } // Application đóng shared store sau các request.
+        } // Application closes the shared store after the requests.
 
         if (!app.store.isClosed()) {
             throw new AssertionError("shared store was not closed");
@@ -415,14 +415,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Request resource opened: REQ-1
@@ -437,33 +437,33 @@ Shared store closed
 Plain Java verification: PASS
 ```
 
-### 6.1. Đọc ranh giới sở hữu qua mã
+### 6.1. Reading Ownership Boundaries Through the Code
 
-1. `compose()` tạo **một** `SharedOrderStore`, policy, service, factory và handler. Nó chưa mở bất kỳ `OrderUnitOfWork` nào.
-2. `PlaceOrderHandler.handle(...)` gọi `units.open(requestId)` để nhận resource riêng cho request hiện tại. Hợp đồng factory quy định **caller phải đóng** kết quả.
-3. `PlaceOrderService` chỉ cần `OrderPolicy` ở constructor. Resource theo request được truyền vào phương thức `place(...)` và không được lưu vào trường của service.
-4. Khối `try-with-resources` đảm bảo `unit.close()` được gọi cả khi validate hoặc commit ném exception.
-5. `unit.close()` giải phóng trạng thái tạm của request; **không gọi `SharedOrderStore.close()`**.
-6. Sau khi các request kết thúc, `Application.close()` mới đóng shared store. Nếu shutdown diễn ra khi còn request đang chạy, host thực tế phải ngừng nhận việc và phối hợp hoàn thành/hủy các request trước khi đóng store.
+1. `compose()` creates **one** `SharedOrderStore`, policy, service, factory, and handler. It has not opened any `OrderUnitOfWork`.
+2. `PlaceOrderHandler.handle(...)` calls `units.open(requestId)` to obtain a dedicated resource for the current request. The factory contract stipulates **the caller must close** the result.
+3. `PlaceOrderService` only needs `OrderPolicy` in its constructor. The per-request resource is passed into the `place(...)` method and is not stored in a service field.
+4. The `try-with-resources` block guarantees `unit.close()` is called even when validate or commit throws an exception.
+5. `unit.close()` clears temporary request state; **it does not call `SharedOrderStore.close()`**.
+6. Only after the requests complete does `Application.close()` close the shared store. If shutdown happens while requests are still running, a real host must stop accepting work and coordinate completing/canceling in-flight requests before closing the store.
 
-Trong ví dụ, `stage` chỉ giữ **một** ID, `commit` ghi **một** record; vì thế không cần mô hình transaction phức tạp. Một transaction thật có thể có nhiều thao tác và tính nguyên tử/rollback riêng. Đừng suy ra rằng chỉ cần `try-with-resources` là mọi thay đổi được tự động rollback hoặc commit đúng.
+In the example, `stage` only holds **one** ID, and `commit` writes **one** record; therefore no complex transaction model is needed. A real transaction may involve multiple operations and its own atomicity/rollback semantics. Do not assume that `try-with-resources` alone automatically rolls back or commits all changes properly.
 
-### 6.2. Giới hạn về đồng thời
+### 6.2. Concurrency Limitations
 
-`SharedOrderStore` dùng `ArrayList` và các biến `boolean` **không được đồng bộ**. Ví dụ cố ý chạy tuần tự để trình bày ownership; không dùng implementation này trực tiếp cho nhiều HTTP request đồng thời. Trong ứng dụng thực tế, shared store hoặc adapter phải hỗ trợ truy cập đồng thời theo hợp đồng, hoặc được bảo vệ bằng cơ chế phù hợp. Việc tạo `OrderUnitOfWork` riêng cho mỗi request không tự làm shared store thread-safe.
+`SharedOrderStore` uses an unsynchronized `ArrayList` and `boolean` fields. The example deliberately runs sequentially to illustrate ownership; do not use this implementation directly for concurrent HTTP requests. In real applications, the shared store or adapter must support concurrent access per contract or be protected by an appropriate mechanism. Creating a separate `OrderUnitOfWork` per request does not automatically make the shared store thread-safe.
 
-### 6.3. Một chủ sở hữu, nhiều consumer
+### 6.3. One Owner, Multiple Consumers
 
-Trong graph này, factory được phép dùng shared store, nhưng **không có quyền đóng shared store**. `Application` giữ quyền sở hữu ở tầng root. Ngược lại, handler không tạo `InMemoryOrderUnitOfWork` bằng `new` trực tiếp, nhưng khi `open()` trả về, handler **nhận trách nhiệm đóng** resource.
+In this graph, the factory is permitted to use the shared store, yet **has no authority to close the shared store**. `Application` keeps ownership at the root level. Conversely, the handler does not instantiate `InMemoryOrderUnitOfWork` directly with `new`, yet once `open()` returns, the handler **receives closing responsibility** for the resource.
 
-Quyền sở hữu là **hợp đồng**, không phải thuộc tính tự động của interface hay từ khóa `final`. Nếu muốn thay implementation sang database, chỉ cần adapter/factory mới tôn trọng hợp đồng tương ứng; lớp nghiệp vụ vẫn dùng `OrderUnitOfWork` và không cần biết nơi lưu dữ liệu.
+Ownership is a **contract**, not an automatic property of an interface or the `final` keyword. If you want to swap the implementation to a database, the new adapter/factory simply honors the corresponding contract; the business class still uses `OrderUnitOfWork` and needs no knowledge of where data is stored.
 
-## 7. Dùng shared resource trong thành phần sống lâu: cần chú ý điều gì?
+## 7. Using Shared Resources in Long-Lived Components: What to Watch For?
 
-Một service có constructor injection của shared resource thường hợp lý:
+A service with constructor injection of a shared resource is often appropriate:
 
 ```java
-// Mã khái niệm, giả định SharedClient an toàn để dùng lâu và dùng chung.
+// Conceptual code, assuming SharedClient is safe for long-lived, shared use.
 final class CatalogService {
     private final SharedClient client;
 
@@ -477,75 +477,75 @@ final class CatalogService {
 }
 ```
 
-Điều này phù hợp **nếu** `SharedClient` được thiết kế để tái sử dụng và root/host còn giữ nó hoạt động trong suốt lifetime của `CatalogService`. Cần kiểm tra tài liệu của client để biết thread-safety, timeout, retry và shutdown. Một instance được đăng ký singleton trong DI container không tự trở thành an toàn đồng thời.
+This works **if** `SharedClient` is designed for reuse and the root/host keeps it active throughout `CatalogService`'s lifetime. Check the client's documentation for thread safety, timeouts, retries, and shutdown. An instance registered as a singleton in a DI container does not automatically become concurrency-safe.
 
-Ngược lại, khi `CatalogService` nhận một `RequestConnection` rồi lưu ở trường trong lúc bản thân service sống lâu, có thể sinh **captive dependency**. Hãy dùng factory/provider hoặc truyền connection/unit of work theo phạm vi thao tác, trừ khi service cũng được tạo riêng trong phạm vi cùng lifetime.
+Conversely, when `CatalogService` receives a `RequestConnection` and stores it in a field while the service itself is long-lived, a **captive dependency** can arise. Use a factory/provider or pass the connection/unit of work per operation scope, unless the service is also created separately within the same lifetime scope.
 
-### 7.1. Chia sẻ object không nhất thiết chia sẻ dữ liệu nghiệp vụ giữa tenant
+### 7.1. Sharing Objects Does Not Mean Sharing Business Data Across Tenants
 
-Một cache hoặc repository dùng chung thường phải có khóa phân vùng tenant, chính sách authorization và ranh giới transaction. **Dùng chung hạ tầng** không có nghĩa mọi request được phép thấy cùng dữ liệu. Việc tách resource theo request cũng không thay thế kiểm tra quyền truy cập.
+A shared cache or repository usually requires tenant partitioning keys, authorization policies, and transaction boundaries. **Sharing infrastructure** does not mean every request may see the same data. Separating per-request resources does not replace access-control checks either.
 
-Nếu chia sẻ một cache mà chỉ đánh khóa theo `orderId`, hai tenant có cùng ID có thể đụng nhau. Điều này không nhất thiết là lỗi vòng đời; nó là lỗi về **khóa, cách ly và hợp đồng dữ liệu** cần được thiết kế riêng.
+If a shared cache is keyed only by `orderId`, two tenants with the same ID can collide. That is not necessarily a lifecycle bug; it is a bug in **keys, isolation, and data contracts** that must be designed separately.
 
-### 7.2. Lệnh `close()` gọi ở tầng nào?
+### 7.2. At Which Layer Is `close()` Called?
 
-Phân biệt:
+Distinguish:
 
-- **Đóng lease theo request:** trả lại connection, kết thúc session hoặc giải phóng buffer tạm; thường do handler/task boundary làm.
-- **Đóng shared client/pool:** dừng sử dụng instance chung sau khi các consumer kết thúc; thường do application root hoặc container lifecycle làm.
-- **Đóng một stream do service trực tiếp mở:** service có thể là owner nếu contract factory giao ownership và stream chỉ dùng trong một phương thức.
+- **Closing a per-request lease:** returning a connection, ending a session, or freeing a temporary buffer; usually done by the handler/task boundary.
+- **Closing a shared client/pool:** stopping use of a shared instance after consumers finish; usually done by the application root or container lifecycle.
+- **Closing a stream opened directly by a service:** the service may be the owner if the factory contract grants ownership and the stream is only used within a single method.
 
-Không nên tạo một quy tắc như “tất cả `close()` phải nằm trong `Main`”. Root quản lý **tài nguyên dùng lâu**, nhưng operation/request owner cần đóng tài nguyên **ngắn hạn tại đúng điểm kết thúc công việc**.
+Do not invent a rule like "all `close()` calls must live in `Main`." The root manages **long-lived resources**, whereas operation/request owners must close **short-lived resources right when work finishes**.
 
-## 8. Exception, cancellation và thứ tự shutdown
+## 8. Exceptions, Cancellation, and Shutdown Order
 
-### 8.1. Khi request thất bại
+### 8.1. When a Request Fails
 
-`try-with-resources` gọi `close()` khi thoát khối, kể cả khi code bên trong ném exception. Nếu cả thao tác chính và `close()` cùng ném lỗi, Java giữ lỗi chính và gắn lỗi đóng như **suppressed exception**. Khi chẩn đoán, cần kiểm tra cả hai thay vì chỉ nhìn thông báo ngoài cùng.
+`try-with-resources` calls `close()` upon exiting the block, even if code inside throws an exception. If both the main operation and `close()` throw errors, Java keeps the primary error and attaches the close error as a **suppressed exception**. When diagnosing, inspect both rather than looking only at the outermost message.
 
 ```java
-// Mẫu cấu trúc: unitFactory được tiêm, UnitOfWork implements AutoCloseable.
+// Structural pattern: unitFactory is injected, UnitOfWork implements AutoCloseable.
 try (UnitOfWork unit = unitFactory.open()) {
     unit.execute(command);
     unit.commit();
-} // Nếu execute/commit ném exception, close vẫn được gọi.
+} // If execute/commit throws an exception, close is still called.
 ```
 
-Tuy nhiên, `close()` có rollback hay không phụ thuộc hợp đồng của `UnitOfWork`. Một implementation có thể tự rollback transaction chưa commit, implementation khác đòi gọi `rollback()` rõ ràng. Cần định nghĩa logic rollback/cleanup có ý nghĩa nghiệp vụ và kiểm thử nó.
+However, whether `close()` rolls back depends on `UnitOfWork`'s contract. One implementation may automatically roll back an uncommitted transaction, while another requires an explicit `rollback()` call. Define rollback/cleanup logic that is meaningful to the business and test it.
 
-### 8.2. Khi ứng dụng dừng
+### 8.2. When the Application Stops
 
-Thứ tự shutdown tổng quát thường là:
+The general shutdown order is usually:
 
-1. **Ngừng nhận yêu cầu hoặc công việc mới.**
-2. **Đợi hoặc hủy công việc đang chạy** theo timeout và chính sách đã định.
-3. **Đóng tài nguyên theo request/task** còn thuộc quyền sở hữu của các công việc ấy.
-4. **Đóng các shared resource** như pool, client hoặc broker connection do root sở hữu.
-5. **Ghi nhận lỗi đóng** và tiếp tục cố gắng giải phóng những tài nguyên còn lại.
+1. **Stop accepting new requests or work.**
+2. **Wait for or cancel running work** per defined timeouts and policies.
+3. **Close per-request/task resources** still owned by those tasks.
+4. **Close shared resources** such as pools, clients, or broker connections owned by the root.
+5. **Record close failures** and continue attempting to release remaining resources.
 
-Nếu root đóng pool ngay khi một request đang giữ connection, request đó có thể lỗi. Nếu root không bao giờ đóng pool, ứng dụng có thể rò socket/thread hoặc gây lỗi khi khởi động lại. Thứ tự đóng nên **đảo theo quan hệ sử dụng thực tế**, không chỉ theo thứ tự tên class.
+If the root closes the pool while a request holds a connection, that request may fail. If the root never closes the pool, the application may leak sockets/threads or fail on restart. Closing order should **reverse the actual runtime usage relationships**, not merely class-name order.
 
-### 8.3. Khi factory tạo tài nguyên thất bại giữa chừng
+### 8.3. When a Factory Fails Mid-Way While Creating a Resource
 
-Nếu factory mở một socket, sau đó tạo session thất bại, factory phải có chiến lược dọn dẹp **những phần đã tạo nhưng chưa chuyển ownership** cho caller. Caller chỉ có thể đóng resource nếu nó đã nhận được handle hợp lệ. Đây là lý do trách nhiệm cleanup cần được thiết kế ngay trong tầng tạo adapter.
+If a factory opens a socket and then fails to create a session, the factory must have a strategy to clean up **parts already created whose ownership has not yet been transferred** to the caller. The caller can only close a resource if it has received a valid handle. That is why cleanup responsibility must be designed right inside the adapter creation layer.
 
-## 9. Ranh giới bất đồng bộ và background task
+## 9. Asynchronous Boundaries and Background Tasks
 
-Một lỗi thường gặp là tạo resource theo request rồi đưa nó cho một callback chạy **sau khi request kết thúc**:
+A common mistake is creating a per-request resource and handing it to a callback that runs **after the request ends**:
 
 ```java
-// Mã phác họa anti-pattern, không phải ví dụ Java độc lập.
+// Sketch of an anti-pattern, not a standalone Java example.
 void handle(RequestSession session, Executor executor) {
     executor.execute(() -> generateReport(session));
-} // Request có thể đóng session trước khi task chạy.
+} // Request may close session before the task runs.
 ```
 
-Lambda giữ tham chiếu đến `session`, dù owner của request đã đóng nó. Khi task chạy, nó có thể gặp use-after-close hoặc dùng dữ liệu context không còn hợp lệ.
+The lambda holds a reference to `session`, even though the request owner has closed it. When the task runs, it can encounter use-after-close or stale context data.
 
-Hướng thiết kế an toàn hơn là chuyển **dữ liệu bất biến tối thiểu** cần cho task, còn task mở resource riêng cho lifetime của mình:
+A safer design is passing the **minimal immutable data** needed for the task, while the task opens its own resource for its own lifetime:
 
 ```java
-// Mã khái niệm, không phải một chương trình hoàn chỉnh.
+// Conceptual code, not a complete program.
 void handle(String reportId, Executor executor) {
     String idForTask = reportId;
     executor.execute(() -> {
@@ -557,108 +557,108 @@ void handle(String reportId, Executor executor) {
 }
 ```
 
-Ngay cả khi thay bằng factory, cần xử lý **lỗi bất đồng bộ, queue bị từ chối, cancellation, timeout, task vẫn chạy khi shutdown** và việc chuyển dữ liệu có quyền truy cập phù hợp. Tránh dùng thông tin xác thực request một cách ngầm định trong background task; nếu task cần quyền, phải có mô hình ủy quyền và thời hạn rõ ràng.
+Even when replaced with a factory, you must handle **async errors, queue rejections, cancellation, timeouts, tasks still running at shutdown**, and transferring data with appropriate permissions. Avoid implicitly using request authentication credentials inside background tasks; if a task needs authorization, establish an explicit delegation model and expiration.
 
-## 10. Khi dùng DI container và scope
+## 10. Using a DI Container and Scopes
 
-DI container có thể tạo singleton, request bean, transient/prototype và các scoped proxy, nhưng nó không tự biết **quyền sở hữu tài nguyên nghiệp vụ** của từng adapter. Cần xác định rõ:
+A DI container can instantiate singletons, request beans, transients/prototypes, and scoped proxies, yet it does not automatically know the **business resource ownership** of each adapter. Clarify:
 
-- Bean nào được tạo một lần trong container; bean nào được tạo cho mỗi request, session hoặc job?
-- Nếu singleton nhận dependency request-scoped, container dùng proxy/provider hay tạo target thật rồi giữ lại? Lời gọi có diễn ra trong scope hoạt động không?
-- Nếu tiêm một đối tượng transient/prototype, ai chịu trách nhiệm đóng nó? Container có tự hủy các instance đó không?
-- Nếu component đã được inject, nó có thực sự sẵn sàng (đã start, kết nối hợp lệ) chưa?
-- Ai dừng listener, chờ request hoàn tất và đóng shared resources khi shutdown?
+- Which beans are created once in the container; which are created per request, session, or job?
+- If a singleton receives a request-scoped dependency, does the container use a proxy/provider or create and hold the real target? Do calls happen inside an active scope?
+- If injecting a transient/prototype object, who is responsible for closing it? Does the container automatically destroy those instances?
+- Once a component is injected, is it truly ready (started, valid connection)?
+- Who stops listeners, awaits request completion, and closes shared resources on shutdown?
 
-Hành vi **khác nhau theo framework**. Một số container tự quản lý lifecycle cho bean singleton; một số không tự đóng mọi object được tạo qua provider hoặc scope ngắn; có framework sử dụng proxy để tra cứu target theo ngữ cảnh. Đừng suy diễn từ tên annotation. Hãy kiểm tra tài liệu framework và kiểm thử cấu hình thực.
+Behavior **varies by framework**. Some containers manage lifecycles for singleton beans; some do not automatically close every object created through providers or short scopes; some frameworks use proxies to look up targets by context. Do not infer from annotation names. Check the framework documentation and test the actual configuration.
 
-### 10.1. Scoped proxy không thay thế ownership
+### 10.1. Scoped Proxies Do Not Replace Ownership
 
-Một proxy có thể giúp singleton gọi đúng resource request-scoped tại thời điểm request đang hoạt động. Nhưng nếu code **trích target thật rồi lưu lại** hoặc chạy ngoài request scope, lỗi vẫn xảy ra. Proxy cũng không thay người phát triển quyết định **commit/rollback** hoặc trách nhiệm **đóng resource đã mượn**.
+A proxy can help a singleton invoke the right request-scoped resource while a request is active. Yet if code **extracts and stores the real target** or runs outside a request scope, bugs still happen. A proxy also does not replace developer decisions about **commit/rollback** or responsibility for **closing borrowed resources**.
 
-### 10.2. Transient không nhất thiết được tạo lại ở mỗi lời gọi
+### 10.2. Transient Does Not Necessarily Mean Recreated on Every Call
 
-Nếu container tạo service dùng chung và **resolve một transient** ở constructor, service có thể giữ instance transient đó suốt đời của nó. Khi cần resource mới theo mỗi request, nên tiêm **factory/provider phù hợp** hoặc tạo phần graph request riêng. Kiểm tra xem provider trả instance mới, instance theo scope hay proxy; mỗi cơ chế có quy tắc khác nhau.
+If the container creates a shared service and **resolves a transient** at its constructor, the service may keep that transient instance for its entire lifetime. When a fresh resource is needed per request, inject an **appropriate factory/provider** or construct the per-request graph separately. Check whether a provider returns a fresh instance, a scoped instance, or a proxy; each mechanism has different rules.
 
-## 11. Checklist thiết kế và review ownership
+## 11. Ownership Design and Review Checklist
 
-Khi thêm hoặc sửa dependency, có thể đánh giá theo trình tự:
+When adding or modifying a dependency, evaluate in sequence:
 
-1. **Mô tả tài nguyên thật.** Đây là service/stateless object, connection, pool, transaction, stream, request context hay dữ liệu bất biến?
-2. **Xác định phạm vi sử dụng hợp lệ.** Resource được dùng cho một lời gọi, một request, một transaction, một task hay toàn ứng dụng?
-3. **Ghi hợp đồng tạo và chuyển ownership.** Factory mở một lease thì ai nhận trách nhiệm đóng? Một dependency được inject có được phép đóng bởi consumer không?
-4. **Xác định cấu trúc object graph.** Component sống lâu có giữ field trỏ đến resource sống ngắn không? Có đường tham chiếu gián tiếp qua facade, callback hoặc cache không?
-5. **Kiểm tra an toàn đồng thời.** Có nhiều request hoặc thread dùng chung instance không? Data structure hoặc client có hỗ trợ không?
-6. **Chỉ rõ đường thành công và lỗi.** Khi công việc thành công thì commit/close thế nào; khi validate, I/O, transaction hoặc shutdown ném lỗi thì cleanup thế nào?
-7. **Kiểm tra thứ tự kết thúc.** Stop nguồn nhận việc trước, chờ/hủy request, đóng lease rồi mới đóng shared resource khi phù hợp.
-8. **Kiểm tra async boundaries.** Callback/task có giữ resource sau thời hạn, chạy khi shutdown hoặc cần factory/scope riêng không?
-9. **Thử bằng Java thuần trước.** Tiêm dependency qua constructor và dùng test double để khẳng định thời điểm tạo, số lần close, không chia sẻ state request và không đóng shared resource sớm.
-10. **Kiểm thử tích hợp adapter thật khi cần.** Hành vi pool, transaction rollback, thread-safety và lifecycle hook phải được xác nhận bằng môi trường tương ứng.
+1. **Describe the real resource.** Is this a service/stateless object, connection, pool, transaction, stream, request context, or immutable data?
+2. **Determine the valid usage scope.** Is the resource used for a single call, a request, a transaction, a task, or the whole application?
+3. **Document creation and ownership transfer contracts.** When a factory opens a lease, who receives closing responsibility? Is a consumer allowed to close an injected dependency?
+4. **Inspect the object graph structure.** Does a long-lived component hold a field pointing to a short-lived resource? Are there indirect references via facades, callbacks, or caches?
+5. **Check concurrency safety.** Do multiple requests or threads share the instance? Do the data structures or client support it?
+6. **Specify success and failure paths.** When work succeeds, how are commit/close performed; when validation, I/O, transaction, or shutdown throws, how does cleanup run?
+7. **Verify termination order.** Stop work-accepting sources first, await/cancel requests, close leases, and only then close shared resources where appropriate.
+8. **Inspect async boundaries.** Can callbacks/tasks hold resources past expiration, run during shutdown, or need their own factory/scope?
+9. **Test in plain Java first.** Inject dependencies via constructor and use test doubles to assert creation timing, close counts, no shared request state, and no premature closing of shared resources.
+10. **Run integration tests with real adapters when needed.** Pool behavior, transaction rollback, thread safety, and lifecycle hooks must be verified in the corresponding environment.
 
-Không cần đặt `AutoCloseable` lên mọi đối tượng Java. Một value object bất biến hay service chỉ chứa logic thuần thường không có tài nguyên cần đóng. Thêm lifecycle giả tạo vào những đối tượng đó làm thiết kế phức tạp mà không giải quyết được vấn đề thực.
+Do not put `AutoCloseable` on every Java object. An immutable value object or a service containing pure logic usually has no resources to close. Adding artificial lifecycles to such objects complicates design without solving real problems.
 
-## 12. Bài tập phân tích object graph
+## 12. Object Graph Analysis Exercise
 
-Giả sử ứng dụng có cấu trúc:
+Suppose an application has this structure:
 
 ```text
-Application (sống đến shutdown)
-  -> PaymentService (dùng chung)
-      -> PaymentGatewayClient (dùng chung, kết nối tới nhà cung cấp)
-  -> RequestHandler (dùng chung)
-      -> UnitOfWorkFactory (dùng chung)
-          -> DatabasePool (dùng chung)
+Application (lives until shutdown)
+  -> PaymentService (shared)
+      -> PaymentGatewayClient (shared, connects to provider)
+  -> RequestHandler (shared)
+      -> UnitOfWorkFactory (shared)
+          -> DatabasePool (shared)
 
-Mỗi request:
+Each request:
   RequestHandler.handle(...)
-    -> UnitOfWork (mượn một connection)
-       -> gọi PaymentService và lưu dữ liệu
+    -> UnitOfWork (borrows a connection)
+       -> calls PaymentService and persists data
     -> commit/rollback
     -> close UnitOfWork
 ```
 
-Hãy trả lời:
+Answer:
 
-1. Ai nên đóng `PaymentGatewayClient` và `DatabasePool`? Khi nào?
-2. Ai chịu trách nhiệm đóng `UnitOfWork` được factory trả về?
-3. Nếu `PaymentService` lưu `UnitOfWork` vào field để tái sử dụng, hệ quả là gì?
-4. Nếu handler gọi `DatabasePool.close()` sau khi xử lý một request thành công thì chuyện gì xảy ra với request tiếp theo?
-5. Nếu request gửi payment thành công nhưng transaction database rollback, DI có giải quyết được tính nhất quán không?
+1. Who should close `PaymentGatewayClient` and `DatabasePool`? When?
+2. Who is responsible for closing the `UnitOfWork` returned by the factory?
+3. If `PaymentService` stores `UnitOfWork` in a field for reuse, what is the consequence?
+4. If the handler calls `DatabasePool.close()` after handling one successful request, what happens to the next request?
+5. If a request sends payment successfully yet the database transaction rolls back, does DI solve consistency?
 
-**Gợi ý:** Root/host sở hữu shared resources và đóng khi shutdown; handler/transaction boundary sở hữu lease; service không được giữ `UnitOfWork` sống ngắn. Lỗi thanh toán thành công nhưng ghi dữ liệu thất bại cần chiến lược nghiệp vụ như idempotency, outbox/saga hoặc bù trừ tùy bài toán; DI không cung cấp transaction phân tán.
+**Hint:** The root/host owns shared resources and closes them at shutdown; the handler/transaction boundary owns the lease; services must not hold short-lived `UnitOfWork` instances. Succeeding in payment while failing to write data requires business strategies such as idempotency, outbox/saga, or compensation depending on the problem; DI does not provide distributed transactions.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-**Tình huống A.** Root tạo một client mạng dùng chung và truyền vào hai service. Service A gọi `client.close()` sau mỗi lượt xử lý. Có vấn đề gì?
+**Scenario A.** The root creates a shared network client and passes it into two services. Service A calls `client.close()` after each processing run. What is the problem?
 
-**Gợi ý:** Service A chỉ được cấp quyền dùng, không có ownership để đóng client chia sẻ. Nó có thể khiến service B và các request sau dùng client đã đóng. Root/host nên quản lý thời điểm shutdown.
+**Hint:** Service A was only granted usage rights, not ownership to close the shared client. It can leave Service B and subsequent requests using a closed client. The root/host should manage shutdown timing.
 
-**Tình huống B.** Một factory được đăng ký singleton, nhưng mỗi `open()` trả một `UnitOfWork` mới. Các unit of work có tự động trở thành singleton không?
+**Scenario B.** A factory is registered as a singleton, yet each `open()` returns a new `UnitOfWork`. Do the units of work automatically become singletons?
 
-**Gợi ý:** Không. Lifetime của factory và lifetime của **object mà factory tạo** là hai quyết định khác nhau. Cần giữ hợp đồng tạo mới và quy định caller phải đóng.
+**Hint:** No. The factory's lifetime and the lifetime of **objects the factory creates** are two separate decisions. Keep the fresh-creation contract and specify that the caller must close.
 
-**Tình huống C.** `OrderService` sống lâu nhận `RequestSession` trong constructor. Session đóng khi request kết thúc. Điều gì có thể xảy ra?
+**Scenario C.** A long-lived `OrderService` receives `RequestSession` in its constructor. The session closes when the request finishes. What can happen?
 
-**Gợi ý:** Service giữ session quá lifetime, có thể gặp captive dependency, dữ liệu request cũ hoặc use-after-close. Hãy truyền session theo lượt xử lý hoặc tạo service cùng scope request.
+**Hint:** The service holds the session past its lifetime, risking a captive dependency, stale request data, or use-after-close. Pass the session per processing run or create the service at request scope.
 
-**Tình huống D.** Một service stateless được dùng chung và nhận một `Clock` bất biến qua constructor. Có bắt buộc tạo `Clock` mới cho từng request để tránh captive dependency không?
+**Scenario D.** A stateless shared service receives an immutable `Clock` via constructor. Is it mandatory to create a new `Clock` per request to avoid a captive dependency?
 
-**Gợi ý:** Không. `Clock` được thiết kế để chia sẻ phù hợp có thể sống cùng ứng dụng. Xác định theo hợp đồng resource, không theo việc có bao nhiêu request.
+**Hint:** No. A `Clock` designed to be shared properly can live alongside the application. Decide by the resource's contract, not by how many requests occur.
 
-**Tình huống E.** Request handler sử dụng `try-with-resources` cho connection mượn từ pool. Có thể mặc định `connection.close()` sẽ đóng pool không?
+**Scenario E.** The request handler uses `try-with-resources` for a connection borrowed from a pool. Can you assume `connection.close()` will close the pool?
 
-**Gợi ý:** Không. Với proxy của pool, close thường trả connection về pool; pool có lifecycle riêng. Với connection không qua pool, close có thể đóng kết nối vật lý. Phải dựa trên API/hợp đồng triển khai.
+**Hint:** No. With a pool proxy, close typically returns the connection to the pool; the pool has a separate lifecycle. With an unpooled connection, close may close the physical connection. Rely on the API/implementation contract.
 
-**Tình huống F.** Một callback chạy sau request, giữ tham chiếu đến `UnitOfWork` đã đóng. Có nên kéo dài vòng đời unit of work để callback sử dụng được không?
+**Scenario F.** A callback running after the request holds a reference to an already-closed `UnitOfWork`. Should you extend the unit of work's lifetime so the callback can use it?
 
-**Gợi ý:** Thường không nên. Task cần dữ liệu được phép chuyển qua ranh giới và resource mới theo lifetime của task; phải thiết kế lỗi, cancellation và quyền truy cập rõ ràng.
+**Hint:** Usually no. The task needs allowed data passed across the boundary and a fresh resource matching the task's lifetime; errors, cancellation, and access permissions must be designed explicitly.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- **Tài nguyên dùng chung** có lifetime do root/host quản lý; **tài nguyên theo yêu cầu** được mở, dùng và giải phóng trong ranh giới yêu cầu hoặc đơn vị công việc thích hợp.
-- **Chia sẻ không đồng nghĩa sở hữu.** Service có thể mượn shared dependency mà không được đóng nó; caller có thể nhận ownership của resource do factory tạo.
-- **Constructor injection** làm các dependency sống lâu hiện rõ; **factory/tham số phương thức** giúp sử dụng resource sống ngắn đúng thời điểm.
-- **Close lease không nhất thiết là close pool.** Ý nghĩa của `close` tùy hợp đồng của resource cụ thể.
-- **Cấp phát đúng scope vẫn chưa đủ.** Cần kiểm tra thread-safety, dữ liệu theo tenant, commit/rollback, xử lý lỗi và thứ tự shutdown.
-- **DI container hỗ trợ scope và lifecycle nhưng không thay thế quyết định ownership.** Java thuần là nơi tốt để làm rõ các ranh giới trước khi chuyển vào framework.
+- **Shared resources** have lifetimes managed by the root/host; **per-request resources** are opened, used, and released within the appropriate request or unit-of-work boundary.
+- **Sharing does not mean owning.** Services can borrow a shared dependency without closing it; callers can receive ownership of a resource created by a factory.
+- **Constructor injection** makes long-lived dependencies explicit; **factories/method parameters** enable using short-lived resources at the right time.
+- **Closing a lease is not necessarily closing the pool.** The meaning of `close` depends on the specific resource contract.
+- **Assigning the right scope is not enough.** You must verify thread safety, per-tenant data isolation, commit/rollback, error handling, and shutdown order.
+- **DI containers assist with scopes and lifecycles, yet do not replace ownership decisions.** Plain Java is a good place to clarify boundaries before moving into a framework.
 
-Khi lắp một dependency vào object graph, hãy hỏi: **“Nó được dùng chung với ai, còn hợp lệ đến khi nào, ai được phép đóng nó, và nếu request thất bại thì ai vẫn phải cleanup?”** Bốn câu hỏi đó thường chỉ ra ranh giới tài nguyên đúng hơn một quy tắc “singleton hay request” áp dụng máy móc.
+When wiring a dependency into an object graph, ask: **"Who shares it, until when is it valid, who is allowed to close it, and if a request fails, who still must clean it up?"** Those four questions usually point to the right resource boundary better than a mechanically applied "singleton or request" rule.

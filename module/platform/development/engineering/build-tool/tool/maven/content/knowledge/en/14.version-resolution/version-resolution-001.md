@@ -1,10 +1,10 @@
-# Dependency mediation và lựa chọn phiên bản trong đồ thị Maven
+# Dependency Mediation and Version Selection in the Maven Graph
 
-## 1. Vì sao Maven cần dependency mediation?
+## 1. Why Does Maven Need Dependency Mediation?
 
-Trong một ứng dụng Java, ít khi tất cả thư viện đều được khai báo trực tiếp trong `pom.xml`. Một thư viện mà ứng dụng dùng lại có thể kéo theo các thư viện khác, tạo thành **transitive dependencies** (phụ thuộc bắc cầu). Khi nhiều đường trong đồ thị dẫn đến **cùng một artifact nhưng yêu cầu các version khác nhau**, Maven phải chọn phiên bản phù hợp cho dependency graph của project.
+In a Java application, it is rare for all libraries to be declared directly in `pom.xml`. A library used by the application can in turn pull in other libraries, forming **transitive dependencies**. When multiple paths in the graph lead to **the same artifact but require different versions**, Maven must select an appropriate version for the project's dependency graph.
 
-Ví dụ:
+For example:
 
 ```text
 app
@@ -14,64 +14,64 @@ app
     └── common-lib:2.0
 ```
 
-Chẳng lẽ classpath của `app` luôn có hai phiên bản `common-lib`? Với một artifact thông thường có cùng định danh xung đột (như cùng `groupId:artifactId` và loại `jar`), Maven thực hiện **dependency mediation** (điều giải xung đột phiên bản) để chọn **một phiên bản thắng** trong tập dependency được phân giải.
+Can `app`'s classpath simply always contain two versions of `common-lib`? For an ordinary artifact with the same conflicting identity (such as the same `groupId:artifactId` and `jar` type), Maven performs **dependency mediation** to select **one winning version** in the resolved dependency set.
 
-Quy tắc quan trọng trong Maven 3 là:
+The key rules in Maven 3 are:
 
-1. **Nearest definition wins**: phiên bản được định nghĩa qua **đường gần project gốc hơn** trong dependency graph thường thắng.
-2. **Cùng độ sâu, khai báo trước thắng**: khi hai ứng viên ở khoảng cách bằng nhau, **đường từ dependency được khai báo trước** có thể quyết định kết quả.
-3. **Direct dependency**: khi project khai báo trực tiếp version của artifact, nó có đường dài một cạnh và là cách rõ ràng để chủ động chọn phiên bản.
-4. **`dependencyManagement`**: có thể quản lý version transitive dependency mà không cần thêm artifact thành direct dependency; nó thường được áp dụng **trước quy tắc mediation thông thường** trong phạm vi project dependencies.
+1. **Nearest definition wins**: the version defined via the **path closer to the root project** in the dependency graph usually wins.
+2. **At equal depth, first declaration wins**: when two candidates are at equal distance, **the path from the dependency declared first** can determine the result.
+3. **Direct dependency**: when the project directly declares an artifact's version, it has a one-edge path and is an explicit way to intentionally select a version.
+4. **`dependencyManagement`**: can manage transitive dependency versions without adding the artifact as a direct dependency; it is generally applied **before normal mediation rules** within the scope of project dependencies.
 
-Đây không phải thuật toán “luôn lấy version mới nhất”, cũng không phải “đường được khai báo ở module sâu nhất thắng”. Nếu không hiểu cơ chế, bạn có thể gặp `NoSuchMethodError`, `ClassNotFoundException`, kết quả test khác CI, hoặc vô tình đóng gói một phiên bản có lỗ hổng.
+This is not an algorithm that "always takes the newest version", nor does "the path declared in the deepest module win". Without understanding this mechanism, you may encounter `NoSuchMethodError`, `ClassNotFoundException`, test results that differ from CI, or inadvertently package a version with a vulnerability.
 
-Mục tiêu bài học là: đọc đồ thị, dự đoán đúng phiên bản, kiểm chứng bằng Maven Dependency Plugin, phân biệt mediation với quản lý phiên bản, và biết cách khóa version có chủ ý.
+The goal of this lesson is to: read the graph, accurately predict the version, verify with the Maven Dependency Plugin, distinguish mediation from version management, and know how to lock versions intentionally.
 
-## 2. Phân biệt artifact, dependency graph và classpath
+## 2. Distinguishing Artifacts, the Dependency Graph, and the Classpath
 
-### 2.1. Artifact được xác định như thế nào?
+### 2.1. How Is an Artifact Identified?
 
-Tọa độ Maven thông dụng gồm:
+Common Maven coordinates consist of:
 
 ```text
 groupId:artifactId:version
 ```
 
-Ví dụ `org.apache.commons:commons-lang3:3.12.0`. Trong ngữ cảnh phân giải đầy đủ còn có `type`, `classifier`, `scope` và các thông tin khác. Khi nói “hai phiên bản của cùng một artifact đang xung đột”, hãy chắc chắn chúng thuộc **cùng khóa artifact tương ứng**; hai biến thể có classifier/type khác nhau không nhất thiết là một xung đột version giống như hai JAR mặc định.
+For example, `org.apache.commons:commons-lang3:3.12.0`. In the full resolution context, there are also `type`, `classifier`, `scope`, and other information. When saying "two versions of the same artifact are conflicting", make sure they belong to **the corresponding same artifact key**; two variants with different classifiers/types do not necessarily constitute a version conflict like two default JARs do.
 
-`groupId` và `artifactId` xác định thư viện về mặt tên, `version` cho biết phiên bản cụ thể. Trong bản dependency graph đã chọn, Maven xác định artifact/version cần có ở mỗi classpath theo quy tắc phân giải. Không suy luận rằng chỉ vì hai file JAR khác version tồn tại trong `~/.m2/repository` thì cả hai sẽ cùng được dùng khi compile hoặc chạy.
+`groupId` and `artifactId` identify the library by name, and `version` specifies the concrete version. In the selected dependency graph, Maven determines the artifact/version required on each classpath according to resolution rules. Do not infer that simply because two JAR files with different versions exist in `~/.m2/repository`, both will be used together at compile time or runtime.
 
-### 2.2. Đồ thị nguồn và cây hiển thị không hoàn toàn giống nhau
+### 2.2. The Source Graph and the Displayed Tree Are Not Entirely Identical
 
-Maven thu thập các dependency được mô tả bởi POM, xét scope, optional/exclusion, dependency management, version requirements và chọn nhánh/phiên bản. **`dependency:tree` thường hiển thị cây kết quả đã phân giải**. Những nhánh bị loại do xung đột hoặc trùng lặp có thể không xuất hiện trong output mặc định, dù POM gốc của thư viện vẫn khai báo chúng.
+Maven collects the dependencies described by POMs, evaluates scopes, optional/exclusions, dependency management, version requirements, and selects branches/versions. **`dependency:tree` typically displays the resolved result tree**. Branches eliminated due to conflicts or duplicates may not appear in the default output, even though the library's original POM still declares them.
 
-Sơ đồ ý tưởng:
+Conceptual diagram:
 
 ```text
-Đồ thị thu thập:
+Collected graph:
   app -> alpha -> X:1.0
   app -> beta  -> X:2.0
 
-Sau mediation (ví dụ alpha được ưu tiên):
-  app -> alpha -> X:1.0  [được chọn]
-  app -> beta  -> X:2.0  [không phải version thắng]
+After mediation (e.g., alpha takes precedence):
+  app -> alpha -> X:1.0  [selected]
+  app -> beta  -> X:2.0  [not the winning version]
 
-Classpath được phân giải: X:1.0
+Resolved classpath: X:1.0
 ```
 
-**Một module có dependency bị “omitted for conflict” không đồng nghĩa cả module bị bỏ.** Nếu `beta` cũng có class riêng cần cho app, module beta vẫn có thể nằm trong classpath; chỉ ứng viên version `X:2.0` không được chọn.
+**Having a dependency on a module marked "omitted for conflict" does not mean the entire module is dropped.** If `beta` also has its own classes needed by the app, the beta module can still be on the classpath; only the version candidate `X:2.0` is not selected.
 
-### 2.3. Kho local và repository không quyết định version thắng theo kiểu “có sẵn thì dùng”
+### 2.3. The Local Repository Does Not Decide the Winning Version on a "Use What's Available" Basis
 
-Kho `~/.m2/repository` là **cache artifact** Maven từng tải/cài. Nó có thể chứa nhiều version. Việc chọn version dựa chủ yếu vào mô hình dependency và quy tắc giải quyết; Maven sau đó tìm/tải artifact tương ứng từ local/remote repositories. Artifact có sẵn trong cache không tự đánh bại version đã được chọn vì mediation.
+The `~/.m2/repository` directory is an **artifact cache** that Maven has downloaded/installed. It can contain multiple versions. Version selection is based primarily on the dependency model and resolution rules; Maven then locates/downloads the corresponding artifact from local/remote repositories. An artifact already present in the cache does not automatically defeat a version selected by mediation.
 
-Nếu version được chọn không thể tải xuống, Maven có thể **fail resolution**; không nên mặc định rằng Maven sẽ tùy ý đổi sang version cũ hơn đang có trong cache.
+If the selected version cannot be downloaded, Maven can **fail resolution**; you should not assume Maven will arbitrarily fall back to an older version sitting in the cache.
 
-## 3. Quy tắc “nearest definition”: ưu tiên đường gần project gốc
+## 3. The "Nearest Definition" Rule: Preferring Paths Closer to the Root Project
 
-### 3.1. Độ sâu của đường phụ thuộc
+### 3.1. Depth of the Dependency Path
 
-Xét:
+Consider:
 
 ```text
 app
@@ -82,18 +82,18 @@ app
     └── parser:1.0
 ```
 
-Tính số cạnh từ `app` tới `parser`:
+Count the number of edges from `app` to `parser`:
 
-- `app → facade → adapter → parser:2.0`: **3 cạnh**.
-- `app → api-client → parser:1.0`: **2 cạnh**.
+- `app → facade → adapter → parser:2.0`: **3 edges**.
+- `app → api-client → parser:1.0`: **2 edges**.
 
-Theo **nearest definition**, `parser:1.0` qua đường ngắn hơn thắng trong tình huống Maven 3 thông thường (giả sử không có dependency management, version range hoặc ràng buộc khác làm thay đổi quy tắc). Dù 2.0 “mới” hơn, Maven **không mặc định chọn 2.0**.
+According to **nearest definition**, `parser:1.0` via the shorter path wins in a typical Maven 3 scenario (assuming no dependency management, version ranges, or other constraints alter the rules). Even though 2.0 is "newer", Maven **does not select 2.0 by default**.
 
-Maven không tính “module nào đã build gần đây hơn”, “ai ghi version cao hơn” hoặc “ai khai báo dependency trên dòng cuối”. Tiêu chí đang bàn là **khoảng cách từ project gốc đến node candidate**.
+Maven does not evaluate "which module was built more recently", "who wrote a higher version", or "who declared the dependency on the last line". The criterion in question is **the distance from the root project to the candidate node**.
 
-### 3.2. Direct dependency chỉ cách project gốc một cạnh
+### 3.2. A Direct Dependency Is Only One Edge Away from the Root Project
 
-Nếu `app` khai báo trực tiếp:
+If `app` directly declares:
 
 ```xml
 <dependencies>
@@ -105,26 +105,26 @@ Nếu `app` khai báo trực tiếp:
 </dependencies>
 ```
 
-thì đường `app → parser:2.0` chỉ có **1 cạnh**, gần hơn các đường bắc cầu. Vì vậy phiên bản trực tiếp thường là ứng viên thắng. Đây là một cách chủ động chọn version, đồng thời làm rõ thư viện mà source code của app phụ thuộc trực tiếp.
+then the path `app → parser:2.0` has only **1 edge**, which is closer than transitive paths. Therefore, the direct version is usually the winning candidate. This is an explicit way to choose a version while also making clear which libraries the app's source code directly depends on.
 
-**Tuy nhiên, đừng thêm direct dependency chỉ để “đánh bại” graph nếu app không dùng thư viện đó.** Nếu chỉ muốn kiểm soát version bắc cầu, `dependencyManagement` có thể rõ ràng hơn; và dù chọn version nào, vẫn cần test compatibility với các thư viện upstream.
+**However, do not add a direct dependency just to "win" the graph if the app does not use that library.** If you only want to control a transitive version, `dependencyManagement` may be clearer; and regardless of which version is chosen, you still need to test compatibility with upstream libraries.
 
-### 3.3. Khi “nearest” không giải thích được mọi trường hợp
+### 3.3. When "Nearest" Cannot Explain Every Case
 
-Nearest-definition là quy tắc nền tảng nhưng **không đứng tách biệt** khỏi toàn bộ Maven resolver:
+Nearest-definition is the foundational rule, but it **does not operate in isolation** from the rest of the Maven resolver:
 
-- `dependencyManagement` có thể áp version cho transitive dependency.
-- Một dependency có `scope` hoặc `optional` phù hợp có thể không đi vào classpath đang xét.
-- `<exclusions>` có thể cắt một đường tới artifact, làm thay đổi tập ứng viên.
-- Version requirement/range cứng có thể giới hạn phiên bản hợp lệ.
-- Profile và parent POM có thể thay đổi effective dependencies.
-- Các plugin có dependency graph khác với project runtime dependencies.
+- `dependencyManagement` can apply a version to a transitive dependency.
+- A dependency with an applicable `scope` or `optional` flag may not enter the classpath under consideration.
+- `<exclusions>` can cut off a path to an artifact, changing the candidate set.
+- Hard version requirements/ranges can restrict valid versions.
+- Profiles and parent POMs can alter effective dependencies.
+- Plugins have a different dependency graph from project runtime dependencies.
 
-Khi có các yếu tố đó, hãy xem **effective POM và dependency tree đã phân giải**, không dự đoán chỉ bằng một ảnh cây vẽ tay.
+When those factors are present, inspect the **effective POM and the resolved dependency tree**, rather than predicting from a hand-drawn tree diagram alone.
 
-## 4. Cùng độ sâu: dependency được khai báo trước có thể thắng
+## 4. At Equal Depth: The Earlier-Declared Dependency Can Win
 
-### 4.1. Trường hợp tie đơn giản
+### 4.1. A Simple Tie Case
 
 ```text
 app
@@ -134,9 +134,9 @@ app
     └── common:2.0
 ```
 
-Cả hai đường `app → alpha → common` và `app → beta → common` đều dài **2 cạnh**. Khi không có yếu tố quản lý version khác, Maven áp dụng quy tắc **“first declaration wins”**: thứ tự các direct dependencies trong `app/pom.xml` là điều có thể quyết định version thắng.
+Both paths `app → alpha → common` and `app → beta → common` have a length of **2 edges**. When no other version management factor is present, Maven applies the **"first declaration wins"** rule: the order of direct dependencies in `app/pom.xml` can decide the winning version.
 
-Với:
+With:
 
 ```xml
 <dependencies>
@@ -153,13 +153,13 @@ Với:
 </dependencies>
 ```
 
-thì `common:1.0` ở nhánh alpha thường được chọn. **Đảo thứ tự alpha và beta có thể khiến `common:2.0` được chọn**, dù không sửa POM của alpha hoặc beta.
+`common:1.0` on the alpha branch is typically selected. **Swapping the order of alpha and beta can cause `common:2.0` to be selected**, even without modifying the POMs of alpha or beta.
 
-Vì vậy thứ tự dependency ở POM không phải lúc nào cũng chỉ là trình bày. Tuy nhiên, **đảo thứ tự để ép version** là giải pháp mong manh: khi một dependency khác xuất hiện, graph có thể có đường ngắn hơn hoặc dependencyManagement khác. Hãy ghi rõ ý định qua direct dependency hoặc dependencyManagement nếu version là quyết định quan trọng.
+Therefore, dependency order in a POM is not always merely presentational. However, **reordering dependencies to force a version** is a fragile solution: when another dependency is introduced, the graph might gain a shorter path or a different dependencyManagement entry. State your intent explicitly via a direct dependency or dependencyManagement if the version is an important decision.
 
-### 4.2. Thứ tự của `<modules>` không thay cho mediation
+### 4.2. The Order of `<modules>` Does Not Replace Mediation
 
-Một aggregator nhiều module có:
+A multi-module aggregator has:
 
 ```xml
 <modules>
@@ -169,15 +169,15 @@ Một aggregator nhiều module có:
 </modules>
 ```
 
-Danh sách module là để Maven **gom project vào reactor**, không phải cơ chế chọn version trong `app`. Reactor sắp xếp thứ tự build dựa trên các quan hệ phụ thuộc thực tế. **Thứ tự `<modules>` không phải là thứ tự ưu tiên version transitive**. Khi phân tích tie, hãy xem **thứ tự các `<dependency>` được khai báo ở consumer effective POM**, cùng các quy tắc mediation khác.
+The module list is for Maven to **collect projects into the reactor**, not a version selection mechanism inside `app`. The reactor sorts the build order based on actual dependency relationships. **The order of `<modules>` is not the priority order for transitive versions.** When analyzing a tie, look at **the order of `<dependency>` declarations in the consumer's effective POM**, along with the other mediation rules.
 
-## 5. `dependencyManagement`: quản lý version chủ động
+## 5. `dependencyManagement`: Intentional Version Management
 
-### 5.1. Khác biệt giữa “quản lý” và “thêm” dependency
+### 5.1. The Difference Between "Managing" and "Adding" a Dependency
 
-`<dependencies>` cho biết **project có phụ thuộc** vào artifact nào. `<dependencyManagement>` cho biết **nếu artifact đó tham gia graph thì các thông tin được quản lý như version/scope có thể áp dụng thế nào**.
+`<dependencies>` specifies **which artifacts the project depends on**. `<dependencyManagement>` specifies **how managed information such as version/scope may be applied if that artifact participates in the graph**.
 
-Ví dụ POM của `app`:
+Example `app` POM:
 
 ```xml
 <dependencyManagement>
@@ -191,13 +191,13 @@ Ví dụ POM của `app`:
 </dependencyManagement>
 ```
 
-Đoạn XML này **không tự kéo commons-lang3 vào app**. Nhưng nếu app phụ thuộc alpha/beta và những module ấy mang `commons-lang3` vào graph, version được quản lý có thể được áp cho transitive dependency mà không cần thêm direct dependency tương ứng.
+This XML snippet **does not automatically pull commons-lang3 into app**. However, if app depends on alpha/beta and those modules bring `commons-lang3` into the graph, the managed version can be applied to the transitive dependency without needing to add a corresponding direct dependency.
 
-Theo hướng dẫn Maven chính thức, **dependency management của project có ưu tiên so với mediation thông thường đối với transitive dependencies**. Vì vậy, dù alpha xuất hiện trước beta, consumer có thể chủ động quản lý `commons-lang3` về version được duyệt.
+According to official Maven documentation, **a project's dependency management takes precedence over normal mediation for transitive dependencies**. Thus, even if alpha appears before beta, the consumer can intentionally manage `commons-lang3` to the approved version.
 
-### 5.2. Version ở dependency trực tiếp và version được quản lý
+### 5.2. Direct Dependency Version vs. Managed Version
 
-Nếu `app` khai báo direct dependency:
+If `app` declares a direct dependency:
 
 ```xml
 <dependency>
@@ -207,13 +207,13 @@ Nếu `app` khai báo direct dependency:
 </dependency>
 ```
 
-và một cấu hình quản lý có version khác, đừng tự kết luận rằng management sẽ thay **version explicit của direct dependency**. Trong mô hình Maven thông dụng, version được khai báo trực tiếp trong dependency của consumer thể hiện lựa chọn cụ thể; management thường cấp version cho dependency thiếu version và/hoặc can thiệp vào transitive graph. **Hãy kiểm chứng bằng effective POM và dependency tree**, nhất là với parent/BOM nhập nhiều tầng.
+and a management configuration specifies a different version, do not automatically conclude that management will replace **the explicit version of a direct dependency**. In the standard Maven model, a version declared directly on a consumer's dependency expresses a specific choice; management typically supplies the version for dependencies lacking a version and/or intervenes in the transitive graph. **Verify with the effective POM and dependency tree**, especially with multi-layered parent/BOM imports.
 
-Để tránh khó hiểu, chỉ định version chủ đạo ở **một nơi có chủ đích**: dùng `dependencyManagement` rồi để direct dependencies của module con bỏ `<version>`, hoặc dùng direct version tại consumer khi cần override riêng.
+To avoid confusion, specify the primary version in **one intentional place**: use `dependencyManagement` and omit `<version>` in child module direct dependencies, or use a direct version in the consumer when a specific override is needed.
 
-### 5.3. Parent POM và BOM import
+### 5.3. Parent POM and BOM Import
 
-Một parent POM có thể định nghĩa:
+A parent POM can define:
 
 ```xml
 <dependencyManagement>
@@ -227,7 +227,7 @@ Một parent POM có thể định nghĩa:
 </dependencyManagement>
 ```
 
-Module con kế thừa cấu hình management theo Maven model. Một BOM `packaging=pom` có thể chứa danh sách managed versions; consumer import BOM bằng dependency `<type>pom</type>` và `<scope>import</scope>` **bên trong dependencyManagement**, không phải trong `<dependencies>` thông thường.
+Child modules inherit the management configuration according to the Maven model. A BOM with `packaging=pom` can contain a list of managed versions; a consumer imports the BOM using a dependency with `<type>pom</type>` and `<scope>import</scope>` **inside dependencyManagement**, not in regular `<dependencies>`.
 
 ```xml
 <dependencyManagement>
@@ -243,22 +243,22 @@ Module con kế thừa cấu hình management theo Maven model. Một BOM `packa
 </dependencyManagement>
 ```
 
-Đây là **đoạn minh họa**, chỉ chạy được nếu `platform-bom` tồn tại. Import BOM giúp dùng bảng phiên bản đã quản lý, **không tự làm mọi thư viện trong BOM thành dependencies**. Trong tình huống cùng artifact được quản lý ở nhiều nơi, cần xét thứ tự import, mức độ ưu tiên khai báo trong current POM/parent và effective POM, không quy hết về nearest-definition.
+This is an **illustrative snippet**, which only runs if `platform-bom` exists. Importing a BOM lets you use a managed version table, **without turning every library in the BOM into dependencies**. In situations where the same artifact is managed in multiple places, you must consider import order, declaration precedence in the current POM/parent, and the effective POM, rather than reducing everything to nearest-definition.
 
-**Cảnh báo:** `dependencyManagement` của project không quản lý các **dependencies riêng của Maven plugins** như thể plugin là project runtime dependency. Plugin graph có cơ chế khai báo/giải quyết riêng. Maven Compiler/Surefire chạy được với dependency riêng không có nghĩa JAR đó xuất hiện trên classpath của ứng dụng.
+**Warning:** A project's `dependencyManagement` does not manage **the internal dependencies of Maven plugins** as though a plugin were a project runtime dependency. Plugin graphs have their own declaration/resolution mechanism. The fact that Maven Compiler/Surefire runs with its own dependency does not mean that JAR appears on the application's classpath.
 
-## 6. Thực hành Java 17: hai đường có cùng độ sâu và hai version commons-lang3
+## 6. Java 17 Practice: Two Equal-Depth Paths and Two Versions of commons-lang3
 
-Ví dụ này tạo một reactor gồm **parent + 3 module**: `alpha`, `beta`, `app`.
+This example creates a reactor consisting of **a parent + 3 modules**: `alpha`, `beta`, `app`.
 
-- `alpha` khai báo `org.apache.commons:commons-lang3:3.12.0`.
-- `beta` khai báo `org.apache.commons:commons-lang3:3.14.0`.
-- `app` khai báo dependency vào alpha **trước**, beta **sau**.
-- Cả hai thư viện `alpha` và `beta` gọi `StringUtils.upperCase` — API có ở cả 3.12.0 và 3.14.0 — để chương trình có thể chạy với version được chọn.
+- `alpha` declares `org.apache.commons:commons-lang3:3.12.0`.
+- `beta` declares `org.apache.commons:commons-lang3:3.14.0`.
+- `app` declares a dependency on alpha **before** beta.
+- Both libraries `alpha` and `beta` call `StringUtils.upperCase` — an API present in both 3.12.0 and 3.14.0 — so the program can run with whichever version is selected.
 
-Bài thực hành cố ý dùng hai version có sẵn ở Maven Central. Cần Maven 3.9.x, JDK 17+, khả năng tải artifacts/plugins, và thao tác trong thư mục gốc `mediation-lab`.
+The lab intentionally uses two versions available on Maven Central. You need Maven 3.9.x, JDK 17+, the ability to download artifacts/plugins, and to work inside the root directory `mediation-lab`.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ```text
 mediation-lab/
@@ -274,9 +274,9 @@ mediation-lab/
     └── src/main/java/com/example/mediation/app/App.java
 ```
 
-Các module kế thừa `groupId=com.example.mediation` và `version=1.0.0` từ parent. Không có vòng phụ thuộc nội bộ: `app → alpha` và `app → beta`; alpha/beta đều kéo JAR commons-lang3 từ repository.
+The modules inherit `groupId=com.example.mediation` and `version=1.0.0` from the parent. There are no internal dependency cycles: `app → alpha` and `app → beta`; both alpha and beta pull the commons-lang3 JAR from the repository.
 
-### 6.2. `mediation-lab/pom.xml` — parent và aggregator
+### 6.2. `mediation-lab/pom.xml` — Parent and Aggregator
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -323,7 +323,7 @@ Các module kế thừa `groupId=com.example.mediation` và `version=1.0.0` từ
 </project>
 ```
 
-Parent này cố ý **chưa định nghĩa dependencyManagement cho commons-lang3**, để trong thí nghiệm đầu Maven phải dùng mediation. `<pluginManagement>` ghim version các lifecycle plugins phổ biến; nó không quản lý version của `commons-lang3` trong app.
+This parent intentionally **does not define dependencyManagement for commons-lang3**, so that in the first experiment Maven must use mediation. `<pluginManagement>` pins the versions of common lifecycle plugins; it does not manage the version of `commons-lang3` in app.
 
 ### 6.3. `mediation-lab/alpha/pom.xml`
 
@@ -350,7 +350,7 @@ Parent này cố ý **chưa định nghĩa dependencyManagement cho commons-lang
 </project>
 ```
 
-POM này khai báo commons-lang3 **trực tiếp đối với module alpha**. Không có cơ chế version mediation giữa hai phiên bản **khi build riêng alpha**; alpha chỉ yêu cầu 3.12.0. Khi alpha trở thành transitive dependency của app, yêu cầu phiên bản này có thể cạnh tranh với yêu cầu của beta.
+This POM declares commons-lang3 **directly for module alpha**. There is no version mediation between two versions **when building alpha alone**; alpha simply requires 3.12.0. When alpha becomes a transitive dependency of app, this version requirement can compete with beta's requirement.
 
 ### 6.4. `mediation-lab/alpha/src/main/java/com/example/mediation/alpha/Alpha.java`
 
@@ -369,7 +369,7 @@ public final class Alpha {
 }
 ```
 
-`StringUtils.upperCase` có mặt trong các version commons-lang3 đang dùng. Đây là class thư viện, không có `main()` riêng.
+`StringUtils.upperCase` is present in the commons-lang3 versions used. This is a library class without its own `main()`.
 
 ### 6.5. `mediation-lab/beta/pom.xml`
 
@@ -396,7 +396,7 @@ public final class Alpha {
 </project>
 ```
 
-Beta khai báo direct dependency của **chính beta** với commons-lang3 version 3.14.0. Đừng nhầm “direct của beta” thành “direct của app”: đối với app, commons-lang3 được kéo qua beta nên là transitive dependency.
+Beta declares a direct dependency of **beta itself** on commons-lang3 version 3.14.0. Do not confuse "direct of beta" with "direct of app": for app, commons-lang3 is pulled in through beta, so it is a transitive dependency.
 
 ### 6.6. `mediation-lab/beta/src/main/java/com/example/mediation/beta/Beta.java`
 
@@ -415,11 +415,11 @@ public final class Beta {
 }
 ```
 
-Khi được build riêng, beta dùng version 3.14.0 để compile. Nhưng lúc app chạy và Maven đã mediation, version commons-lang3 trên runtime classpath của app có thể khác với version beta dùng để compile. **Đây chính là nguy cơ binary compatibility** nếu beta dựa vào API chỉ có ở version mới hơn.
+When built separately, beta uses version 3.14.0 to compile. However, when app runs and Maven has performed mediation, the commons-lang3 version on app's runtime classpath may differ from the version beta used to compile. **This is precisely the binary compatibility risk** if beta relies on an API available only in the newer version.
 
-Trong ví dụ, `StringUtils.upperCase` tồn tại ở cả hai version nên mã chạy được trong cả hai trường hợp; không nên dùng ví dụ đơn giản này để kết luận tất cả cặp version đều tương thích.
+In this example, `StringUtils.upperCase` exists in both versions, so the code runs in both cases; do not use this simple example to conclude that all version pairs are compatible.
 
-### 6.7. `mediation-lab/app/pom.xml` — alpha đứng trước beta
+### 6.7. `mediation-lab/app/pom.xml` — alpha Before beta
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -449,7 +449,7 @@ Trong ví dụ, `StringUtils.upperCase` tồn tại ở cả hai version nên m�
 </project>
 ```
 
-Đây là POM quan trọng nhất: app không khai báo trực tiếp `commons-lang3`, cũng chưa có `dependencyManagement`. Hai version của commons-lang3 nằm ở **cùng độ sâu 2**. Vì dependency alpha được liệt kê trước beta, **dự kiến Maven 3 chọn commons-lang3:3.12.0 cho app**.
+This is the most important POM: app neither declares `commons-lang3` directly nor has `dependencyManagement` yet. The two versions of commons-lang3 sit at **equal depth 2**. Because the alpha dependency is listed before beta, **Maven 3 is expected to select commons-lang3:3.12.0 for app**.
 
 ### 6.8. `mediation-lab/app/src/main/java/com/example/mediation/app/App.java`
 
@@ -469,26 +469,26 @@ public final class App {
 }
 ```
 
-Java 17 biên dịch app vì app dùng public class Alpha và Beta, không import trực tiếp commons-lang3. Khi chạy app, Alpha và Beta đều dùng commons-lang3 từ classpath mà Maven đã giải quyết cho app.
+Java 17 compiles app because app uses the public classes Alpha and Beta without importing commons-lang3 directly. When app runs, both Alpha and Beta use commons-lang3 from the classpath that Maven resolved for app.
 
-### 6.9. Build toàn bộ reactor và xem version thắng
+### 6.9. Build the Entire Reactor and Inspect the Winning Version
 
-Mở terminal tại thư mục `mediation-lab` (chứa parent `pom.xml`):
+Open a terminal in the `mediation-lab` directory (containing the parent `pom.xml`):
 
 ```bash
 mvn -version
 mvn clean install
 ```
 
-Maven sẽ build parent, alpha, beta và app theo reactor. `install` cũng cài POM/JAR các module vào local repository để bạn có thể gọi dependency plugin trên riêng `app/pom.xml` sau đó. Mặc dù alpha và beta có thể dùng các version commons-lang3 khác nhau khi tự compile, **maven-dependency-plugin chạy ở app** mới trả lời chính xác câu hỏi “version nào được chọn cho graph của app?”.
+Maven will build parent, alpha, beta, and app in the reactor. `install` also installs the modules' POMs/JARs into the local repository so you can invoke the dependency plugin on `app/pom.xml` individually afterward. Although alpha and beta can use different commons-lang3 versions when compiling on their own, **running maven-dependency-plugin on app** is what accurately answers the question "which version was selected for app's graph?".
 
-Chạy:
+Run:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Phần cấu trúc dependency **dự kiến** (đã bỏ log, nhánh parent và các thông tin trình bày không cố định):
+The **expected** dependency structure (omitting logs, parent branches, and non-fixed formatting details):
 
 ```text
 com.example.mediation:mediation-app:jar:1.0.0
@@ -497,57 +497,57 @@ com.example.mediation:mediation-app:jar:1.0.0
 \- com.example.mediation:mediation-beta:jar:1.0.0:compile
 ```
 
-Cây mặc định có thể không hiển thị ứng viên beta → commons-lang3:3.14.0 vì ứng viên này bị hòa giải xung đột. **Điểm kiểm chứng chính là commons-lang3:3.12.0 được chọn trong graph app**, không phải số lượng dòng log hoặc ký tự gạch nối của cây.
+The default tree may not display the candidate beta → commons-lang3:3.14.0 because it was resolved out during conflict mediation. **The main verification point is that commons-lang3:3.12.0 is selected in app's graph**, not the number of log lines or the tree's hyphen characters.
 
-Để xem thông tin omitted/conflict trong những phiên bản plugin hỗ trợ:
+To view omitted/conflict details in plugin versions that support it:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ```
 
-Bạn có thể thấy một node ghi tương tự `omitted for conflict with 3.12.0`, thể hiện version 3.14.0 đã được khai báo ở một nhánh nhưng không thắng. Nếu output khác cách trình bày, hãy tập trung vào **effective resolved version** thay vì giả định mọi plugin build in cùng một thông điệp.
+You may see a node labeled something like `omitted for conflict with 3.12.0`, showing that version 3.14.0 was declared on a branch but did not win. If the output formatting differs, focus on the **effective resolved version** rather than assuming every plugin build prints the exact same message.
 
-### 6.10. Chạy Java và kiểm chứng chức năng
+### 6.10. Run Java and Verify Functionality
 
-Vì `mvn clean install` đã cài artifacts của các module, tại thư mục root chạy:
+Because `mvn clean install` has already installed the modules' artifacts, run from the root directory:
 
 ```bash
 mvn -f app/pom.xml org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=com.example.mediation.app.App
 ```
 
-Goal `exec:java` chạy `main` của app với dependency classpath Maven giải quyết cho app. **Hai module đều gọi được API StringUtils**. Dòng do code Java in ra chính xác:
+The `exec:java` goal runs app's `main` with the dependency classpath Maven resolved for app. **Both modules can call the StringUtils API**. The exact line printed by the Java code is:
 
 ```text
 ALPHA | BETA
 ```
 
-Maven còn có log plugin và BUILD SUCCESS; những dòng ấy **không thuộc output cố định do code Java in**.
+Maven also prints plugin logs and BUILD SUCCESS; those lines **are not part of the fixed output printed by the Java code**.
 
-**Chú ý quan trọng:** stdout này chứng minh code chạy, **không chứng minh version nào thắng**, vì `StringUtils.upperCase` có ở cả 3.12.0 và 3.14.0. Dùng `dependency:tree` để xác định version thắng thay vì suy luận từ dòng `ALPHA | BETA`.
+**Important note:** This stdout proves the code runs; **it does not prove which version won**, because `StringUtils.upperCase` exists in both 3.12.0 and 3.14.0. Use `dependency:tree` to determine the winning version instead of inferring it from the `ALPHA | BETA` line.
 
-### 6.11. Thí nghiệm A: đảo thứ tự direct dependencies của app
+### 6.11. Experiment A: Swap the Order of Direct Dependencies in app
 
-Trong **`app/pom.xml`**, chuyển dependency `mediation-beta` lên trước `mediation-alpha`, giữ mọi nội dung khác. Chỉ đổi thứ tự hai khối `<dependency>`; không sửa `<modules>` ở parent.
+In **`app/pom.xml`**, move the `mediation-beta` dependency before `mediation-alpha`, keeping everything else unchanged. Only swap the order of the two `<dependency>` blocks; do not modify `<modules>` in the parent.
 
-Lệnh kiểm tra lại:
+Re-run the check command:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Dự kiến phiên bản được chọn là `commons-lang3:3.14.0`, vì hai đường vẫn cùng độ sâu, nhưng beta giờ đứng trước alpha. Java vẫn có thể in:
+The expected selected version is `commons-lang3:3.14.0`, because both paths still have the same depth, but beta now comes before alpha. Java can still print:
 
 ```text
 ALPHA | BETA
 ```
 
-vì cả hai API call đều tương thích. **Đổi thứ tự POM có thể đổi một JAR trên classpath mà không đổi mã nguồn hoặc stdout**, nên đây là yếu tố cần kiểm soát khi review thay đổi dependency.
+because both API calls are compatible. **Changing POM order can change a JAR on the classpath without changing source code or stdout**, so this is a factor to watch during dependency change reviews.
 
-Sau thí nghiệm, **khôi phục alpha đứng trước beta** như POM gốc trước khi làm mục tiếp theo.
+After the experiment, **restore alpha before beta** as in the original POM before proceeding to the next section.
 
-### 6.12. Thí nghiệm B: dùng dependencyManagement, không cần đảo thứ tự
+### 6.12. Experiment B: Use dependencyManagement Without Changing Order
 
-Trong **`app/pom.xml`**, giữ alpha trước beta, rồi chèn đoạn sau **ở cấp `<project>`, đứng cạnh `<dependencies>`**, không đặt vào bên trong một `<dependency>`:
+In **`app/pom.xml`**, keep alpha before beta, and insert the following snippet **at the `<project>` level, alongside `<dependencies>`**, not inside a `<dependency>`:
 
 ```xml
 <dependencyManagement>
@@ -561,209 +561,209 @@ Trong **`app/pom.xml`**, giữ alpha trước beta, rồi chèn đoạn sau **�
 </dependencyManagement>
 ```
 
-Đây là **đoạn bổ sung**, không phải POM hoàn chỉnh. Chạy:
+This is an **additive snippet**, not a complete POM. Run:
 
 ```bash
 mvn -f app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Dự kiến commons-lang3 version `3.14.0` được chọn, dù alpha vẫn là dependency đầu tiên. Điều này minh họa **consumer chủ động quản lý version transitive dependency**. Không có yêu cầu app phải import trực tiếp class commons-lang3 trong source.
+commons-lang3 version `3.14.0` is expected to be selected, even though alpha is still the first dependency. This illustrates **a consumer intentionally managing a transitive dependency version**. There is no requirement for app to directly import a commons-lang3 class in source code.
 
-Maven có thể hiển thị một số node `omitted for conflict` hoặc `version managed from...` khi bật verbose. Thông điệp cụ thể phụ thuộc plugin/resolver; giá trị cần xác minh là version ở resolved project dependency graph.
+Maven may display some nodes with `omitted for conflict` or `version managed from...` when verbose is enabled. The exact message depends on the plugin/resolver; the value to verify is the version in the resolved project dependency graph.
 
-Để dọn ví dụ về trạng thái mặc định, xóa đoạn `dependencyManagement` mới thêm. Nếu muốn thử bản direct dependency, thay bằng một `<dependency>` rõ ràng cho `commons-lang3:3.14.0` trong `app/pom.xml`; lúc đó artifact là direct dependency của app, chỉ cách root một cạnh.
+To reset the example to its default state, remove the newly added `dependencyManagement` section. If you want to try the direct dependency approach, replace it with an explicit `<dependency>` for `commons-lang3:3.14.0` in `app/pom.xml`; in that case the artifact is a direct dependency of app, only one edge from the root.
 
-### 6.13. Thí nghiệm C: version nằm ở đường ngắn hơn
+### 6.13. Experiment C: A Version on a Shorter Path
 
-Giả sử graph chuyển từ hai đường cùng độ sâu sang:
+Suppose the graph changes from two equal-depth paths to:
 
 ```text
 app
 ├── alpha
 │   └── helper
-│       └── commons-lang3:3.14.0  (3 cạnh)
+│       └── commons-lang3:3.14.0  (3 edges)
 └── beta
-    └── commons-lang3:3.12.0      (2 cạnh)
+    └── commons-lang3:3.12.0      (2 edges)
 ```
 
-Khi không có dependencyManagement hay yêu cầu version cứng can thiệp, **3.12.0 thắng vì đường qua beta ngắn hơn**, ngay cả khi alpha nằm trước trong `<dependencies>` của app. Sơ đồ ở đây là **mô hình minh họa**; không yêu cầu tạo thêm module helper vào bộ mã runnable.
+When no dependencyManagement or hard version requirement intervenes, **3.12.0 wins because the path through beta is shorter**, even if alpha appears earlier in app's `<dependencies>`. The diagram here is an **illustrative model**; you are not required to create an additional helper module in the runnable codebase.
 
-Đó là lý do “dependency đầu tiên thắng” **chỉ áp dụng trong tình huống đồng độ sâu**, không thay thế nguyên tắc nearest-definition.
+That is why "first dependency wins" **only applies in equal-depth tie situations**, and does not replace the nearest-definition principle.
 
-## 7. Những yếu tố làm thay đổi kết quả ngoài quy tắc nearest
+## 7. Factors That Alter Results Beyond the Nearest Rule
 
-### 7.1. `scope` và đường được phép tham gia classpath
+### 7.1. `scope` and Paths Permitted onto the Classpath
 
-Một dependency `test` có thể được sử dụng ở test classpath nhưng không nằm trong production runtime classpath theo cùng cách. Dependency `provided` thường cần ở compile/test nhưng không được Maven đóng vào runtime classpath theo scope thông thường. Scope của transitive dependencies còn được tính theo ma trận scope mediation/derivation.
+A `test` dependency can be used on the test classpath but is not on the production runtime classpath in the same way. A `provided` dependency is usually needed at compile/test time but is not packaged by Maven onto the runtime classpath under normal scoping rules. Transitive dependency scopes are also computed according to the scope mediation/derivation matrix.
 
-Vì vậy, khi so sánh kết quả `dependency:tree`, phải nói rõ **đang nhìn graph cho phạm vi nào**. Chọn `-Dscope=runtime` hoặc kiểm tra graph của build thực tế khi cần hiểu runtime. Đừng so một cây bị lọc chỉ `test` với output toàn bộ scopes rồi kết luận version selection bất ổn.
+Therefore, when comparing `dependency:tree` results, you must specify **which scope's graph you are viewing**. Choose `-Dscope=runtime` or inspect the actual build's graph when you need to understand runtime. Do not compare a tree filtered to `test` only against output with all scopes and conclude that version selection is unstable.
 
-### 7.2. `optional` và `<exclusions>` thay đổi các đường ứng viên
+### 7.2. `optional` and `<exclusions>` Change the Candidate Paths
 
-- Dependency được đánh dấu `optional=true` trong POM upstream có thể không được chuyển tiếp tự động cho consumer.
-- `<exclusions>` cắt một artifact trong nhánh đi qua dependency đã gắn exclusion. Nó **không cấm artifact xuất hiện qua nhánh khác**.
+- A dependency marked `optional=true` in an upstream POM is not automatically propagated transitively to the consumer.
+- `<exclusions>` cuts off an artifact on the branch passing through the dependency where the exclusion is attached. It **does not forbid the artifact from appearing via another branch**.
 
-Nếu app exclude commons-lang3 từ alpha nhưng không exclude ở beta trong ví dụ trên, đường alpha → commons-lang3 không còn cạnh tranh, và beta có thể là nguồn còn lại. Đó là **thay đổi tập đường đi**, không phải “Maven chọn phiên bản cao hơn”.
+If app excludes commons-lang3 from alpha but does not exclude it from beta in the example above, the alpha → commons-lang3 path no longer competes, and beta can become the remaining source. That is **changing the set of paths**, not "Maven choosing a higher version".
 
-Trước khi dùng exclusion để ép version, hãy kiểm tra alpha có thực sự cần commons-lang3 ở runtime hay không. Một thư viện upstream đã compile với API phiên bản mới có thể hỏng nếu bị buộc dùng bản cũ/khác. `dependencyManagement` hoặc nâng cấp upstream thường là lựa chọn minh bạch hơn.
+Before using an exclusion to force a version, check whether alpha actually needs commons-lang3 at runtime. An upstream library compiled against a newer version's API can break if forced to run with an older/different version. `dependencyManagement` or upgrading upstream is usually a more transparent choice.
 
-### 7.3. Version ranges và version requirements
+### 7.3. Version Ranges and Version Requirements
 
-Ngoài version tường minh như `3.14.0`, Maven POM còn cho phép version requirements:
+In addition to explicit versions like `3.14.0`, a Maven POM also allows version requirements:
 
-| Khai báo | Ý nghĩa khái quát |
+| Declaration | General Meaning |
 | --- | --- |
-| `1.2` | Yêu cầu mềm/khuyến nghị version theo Maven version requirement semantics |
-| `[1.2]` | Ràng buộc cứng vào đúng 1.2 |
-| `[1.2,2.0)` | Từ 1.2 (gồm) tới trước 2.0 |
-| `[1.5,)` | Tối thiểu 1.5 |
-| `(,1.0],[1.2,)` | Các khoảng được phép kết hợp |
+| `1.2` | Soft/recommended version requirement per Maven version requirement semantics |
+| `[1.2]` | Hard constraint to exactly 1.2 |
+| `[1.2,2.0)` | From 1.2 (inclusive) up to before 2.0 |
+| `[1.5,)` | Minimum 1.5 |
+| `(,1.0],[1.2,)` | Permitted combined ranges |
 
-Dấu ngoặc vuông `[ ]` biểu thị đầu mút được gồm; ngoặc tròn `( )` biểu thị đầu mút không được gồm. Việc phiên bản có đáp ứng **hard requirements** hay không được xét trong resolver; nếu không có version nào đáp ứng tất cả ràng buộc cứng, build có thể thất bại.
+Square brackets `[ ]` indicate an inclusive bound; parentheses `( )` indicate an exclusive bound. Whether a version satisfies **hard requirements** is evaluated in the resolver; if no version satisfies all hard constraints, the build can fail.
 
-**Đừng đơn giản hóa thành “nearest luôn thắng bất chấp hard range” hoặc “Maven luôn lấy version cao nhất”.** Các version requirements có bước lựa chọn riêng trong quá trình giải quyết; những lời giải thích về nearest-definition trong bài chủ yếu áp dụng cho các dependency với version thông thường và không có ràng buộc cứng mâu thuẫn.
+**Do not oversimplify to "nearest always wins regardless of hard ranges" or "Maven always picks the highest version".** Version requirements have their own selection step during resolution; the nearest-definition explanations in this lesson primarily apply to dependencies with standard versions and no conflicting hard constraints.
 
-Trong dự án cần reproducible builds, tránh dùng version ranges quá rộng cho artifact nền tảng nếu không có quy trình lock/kiểm soát thay đổi; kiểm thử trên một tập artifact cụ thể đã phê duyệt.
+In projects requiring reproducible builds, avoid overly broad version ranges for foundational artifacts unless there is a lock/change-control process; test against a specific approved set of artifacts.
 
-### 7.4. SNAPSHOT, release và cờ `-U`
+### 7.4. SNAPSHOTs, Releases, and the `-U` Flag
 
-Một artifact version `1.0-SNAPSHOT` có thể được phát hành lại dưới cùng phiên bản SNAPSHOT. Cờ `mvn -U` yêu cầu kiểm tra lại SNAPSHOT cập nhật và những release chưa phân giải được từ remote repository; nó **không tự nâng mọi dependency lên version cao nhất** và **không đổi quy tắc mediation**.
+An artifact with version `1.0-SNAPSHOT` can be republished under the same SNAPSHOT version. The `mvn -U` flag forces rechecking for updated SNAPSHOTs and unresolved releases from remote repositories; it **does not automatically upgrade every dependency to the highest version** and **does not change mediation rules**.
 
-Nếu effective POM vẫn yêu cầu `commons-lang3:3.12.0`, chạy `mvn -U` không có nghĩa Maven sẽ tự chọn `commons-lang3:3.14.0`. Muốn thay version cần sửa POM/management/BOM hoặc điều kiện version phù hợp.
+If the effective POM still requests `commons-lang3:3.12.0`, running `mvn -U` does not mean Maven will automatically pick `commons-lang3:3.14.0`. To change the version, you must update the POM/management/BOM or applicable version conditions.
 
-### 7.5. Profiles và parent POM
+### 7.5. Profiles and Parent POMs
 
-Một POM profile active có thể thêm dependency hoặc quản lý version; parent POM có thể truyền `dependencyManagement` xuống child. Hai máy chạy cùng source nhưng bật profile khác nhau sẽ có **effective POM khác nhau**, kéo theo dependency graph và version selection khác nhau.
+An active POM profile can add dependencies or manage versions; a parent POM can pass `dependencyManagement` down to children. Two machines running the same source code with different active profiles will have **different effective POMs**, leading to different dependency graphs and version selections.
 
-Trước khi điều tra lỗi “máy tôi chọn version X, CI chọn Y”, so sánh lệnh Maven thực tế, profile active, effective POM và settings repository, không chỉ so một dòng `pom.xml` trong Git.
+Before investigating a "my machine picks version X, CI picks Y" bug, compare the actual Maven command, active profiles, effective POM, and repository settings, not just a single line of `pom.xml` in Git.
 
-### 7.6. BOM không có nghĩa tất cả versions trong graph đều tự thay
+### 7.6. A BOM Does Not Mean Every Version in the Graph Changes Automatically
 
-Import BOM mang **managed versions** của BOM vào dependencyManagement. Nhưng:
-- nó không tự thêm JAR được BOM liệt kê vào project;
-- direct dependency có version explicit có ngữ nghĩa cần xét riêng;
-- nhiều BOM cùng quản lý một artifact có quy tắc ưu tiên/merge, không thể mặc định “BOM cuối luôn thắng”;
-- BOM chỉ quản lý những artifact matching đúng tọa độ quản lý.
+Importing a BOM brings the BOM's **managed versions** into dependencyManagement. However:
+- it does not automatically add the JARs listed by the BOM to the project;
+- a direct dependency with an explicit version has semantics that must be considered separately;
+- multiple BOMs managing the same artifact follow precedence/merge rules, so you cannot assume "the last BOM always wins";
+- a BOM only manages artifacts matching the exact managed coordinates.
 
-Vì vậy khi BOM đổi version nhưng `dependency:tree` vẫn hiển thị version khác, cần mở **effective POM**, kiểm tra direct dependency, parent management, import order và các khai báo ghi đè tại consumer.
+Therefore, when a BOM changes a version but `dependency:tree` still shows a different version, open the **effective POM** and check direct dependencies, parent management, import order, and consumer overrides.
 
-## 8. Công cụ kiểm chứng: dependency:tree, effective-pom và lệnh liên quan
+## 8. Verification Tools: dependency:tree, effective-pom, and Related Commands
 
-### 8.1. Xem phiên bản đã chọn
+### 8.1. Viewing the Selected Version
 
-Tại một project:
+In a project:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ```
 
-Để lọc **chỉ phần hiển thị** theo một artifact:
+To filter **only the displayed output** for a single artifact:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-`-Dincludes` không thay dependency graph/classpath, nó chỉ lọc những dòng được in. `-Dexcludes` của **goal tree** cũng là bộ lọc output; **không đồng nghĩa** `<exclusions>` trong POM.
+`-Dincludes` does not alter the dependency graph/classpath; it only filters the printed lines. `-Dexcludes` on the **tree goal** is also an output filter; **it is not synonymous with `<exclusions>` in a POM**.
 
-### 8.2. Xem những ứng viên bị bỏ qua
+### 8.2. Viewing Omitted Candidates
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ```
 
-Verbose tree có thể in thêm những node bị bỏ qua vì conflict hoặc duplicate. **Nó phục vụ chẩn đoán**, không nhất thiết là một cây có thể dùng trực tiếp làm runtime classpath vì có cả những ứng viên không được chọn. Trong output thường, Maven đã áp dụng mediation và loại các xung đột trước khi hiển thị.
+The verbose tree can additionally print nodes omitted due to conflict or duplicate. **It is for diagnostics**, not necessarily a tree that can be used directly as a runtime classpath because it includes unselected candidates. In normal output, Maven has already applied mediation and removed conflicts before displaying.
 
-### 8.3. Xuất graph và theo dõi thay đổi
+### 8.3. Exporting the Graph and Tracking Changes
 
-Các định dạng hỗ trợ của dependency plugin bao gồm text, DOT, GraphML, TGF và JSON ở các version mới:
+Formats supported by the dependency plugin include text, DOT, GraphML, TGF, and JSON in recent versions:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -DoutputType=dot -DoutputFile=dependency-tree.dot
 ```
 
-File DOT có thể dùng để trực quan hóa graph. Đây là **output do plugin tạo**, không phải cách sửa mediation. Khi so sánh hai revision, dùng cùng plugin version, cùng Maven/JDK, cùng active profiles và cùng scope để kết quả có thể đối chiếu.
+A DOT file can be used to visualize the graph. This is **plugin-generated output**, not a way to fix mediation. When comparing two revisions, use the same plugin version, same Maven/JDK, same active profiles, and same scope so the results are comparable.
 
-### 8.4. Đọc effective POM và profile đang active
+### 8.4. Reading the Effective POM and Active Profiles
 
 ```bash
 mvn help:active-profiles
 mvn help:effective-pom
 ```
 
-`help:active-profiles` cho biết profile đang active. `help:effective-pom` cho biết dependencies/management sau khi áp dụng parent/profile. Nếu đang dùng settings profile/BOM, đọc thêm settings tương ứng. **Effective POM là dữ liệu để giải thích cấu hình; dependency:tree là dữ liệu để quan sát graph đã phân giải.** Hai công cụ bổ sung cho nhau.
+`help:active-profiles` shows which profiles are active. `help:effective-pom` shows dependencies/management after applying parents/profiles. If using settings profiles/BOMs, inspect the corresponding settings as well. **The effective POM is the data for explaining configuration; `dependency:tree` is the data for observing the resolved graph.** The two tools complement each other.
 
-### 8.5. Không dùng `dependency:tree` để thay thế kiểm thử
+### 8.5. Do Not Use `dependency:tree` as a Substitute for Testing
 
-Tree xác nhận artifact/version được Maven chọn, nhưng không thể chứng minh API tương thích ở runtime. Trường hợp:
+The tree confirms which artifact/version Maven selected, but it cannot prove API compatibility at runtime. Case:
 
 ```text
-alpha compile với commons-lang3:3.12.0
-beta  compile với commons-lang3:3.14.0
-app   chạy với commons-lang3:3.12.0
+alpha compiles with commons-lang3:3.12.0
+beta  compiles with commons-lang3:3.14.0
+app   runs with commons-lang3:3.12.0
 ```
 
-thì một lệnh gọi API **chỉ có trong 3.14.0** từ beta có thể dẫn tới `NoSuchMethodError` khi app thực sự đi vào đoạn code đó, dù tree hoàn toàn hợp lệ về mặt cấu trúc. Unit test, integration test và thử nghiệm ứng dụng đóng gói thực tế là bắt buộc khi quản lý version có khả năng không tương thích.
+then an API call **only present in 3.14.0** from beta can lead to `NoSuchMethodError` when app actually enters that code path, even though the tree is completely valid structurally. Unit tests, integration tests, and testing the actual packaged application are mandatory when managing potentially incompatible versions.
 
-## 9. Những lỗi rất phổ biến và cách xử lý
+## 9. Very Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể và cách kiểm tra |
+| Symptom | Possible Cause and How to Check |
 | --- | --- |
-| Có hai version trong POM upstream nhưng tree app chỉ in một | Đúng: Maven đã mediation, phiên bản khác bị bỏ qua/ẩn; dùng verbose để điều tra |
-| Maven chọn bản cũ dù có bản mới ở một nhánh khác | Đường tới bản cũ có thể gần hơn hoặc thắng tie; xem graph và dependencyManagement |
-| Đảo thứ tự dependency làm version thay đổi | Hai ứng viên có cùng độ sâu; first-declaration tie-break; khóa version qua management |
-| Thêm version trong dependencyManagement nhưng app không thấy JAR | Management không tự thêm dependency; artifact chỉ xuất hiện khi có đường dependency thật |
-| Đã thêm management nhưng version vẫn bất ngờ | Xem direct dependency có version explicit không, effective POM, parent/BOM/profile và version requirements |
-| Lỗi `NoSuchMethodError` sau nâng thư viện khác | Có thể runtime chọn version chưa có API mà upstream compile cần; kiểm tra tree và compatibility |
-| `mvn -U` không đổi version được chọn | `-U` không thay quy tắc mediation hay tự nâng version được khai báo |
-| Xóa cache `.m2` vẫn chọn cùng bản cũ | Cache không phải tiêu chí chọn version; phải sửa cấu hình graph khi cần |
-| App tự import class từ thư viện chỉ đến qua transitive path | Hãy khai báo direct dependency để không bị thay đổi tình cờ khi upstream đổi graph |
-| Chạy tree tại module alpha thấy 3.12.0, tại app thấy 3.14.0 | Bình thường: mediation thực hiện theo **từng project gốc** khác nhau |
-| Plugin vẫn sử dụng version khác với project graph | Plugin dependencies có graph riêng; dependencyManagement của app không tự quản lý chúng |
-| Cờ `-Dincludes` khiến JAR “biến mất” khỏi output | Chỉ lọc tree serialization; không xóa khỏi resolved classpath |
-| CI chọn khác local | So Maven version, profile, effective POM, settings, repository metadata và cách build |
-| Thêm `<exclusions>` để né conflict rồi app lỗi runtime | Có thể loại artifact mà upstream thực sự cần; thử dependencyManagement và test lại |
+| Upstream POMs have two versions, but the app tree only prints one | Normal: Maven performed mediation and the other version was omitted/hidden; use verbose to investigate |
+| Maven picks an old version even though a newer version exists on another branch | The path to the old version may be shorter or win a tie; check the graph and dependencyManagement |
+| Swapping dependency order changes the version | Two candidates are at equal depth; first-declaration tie-break; lock the version via management |
+| Added a version in dependencyManagement, but app does not have the JAR | Management does not add a dependency on its own; the artifact only appears when there is an actual dependency path |
+| Added management, yet the version is still unexpected | Check whether a direct dependency has an explicit version, effective POM, parent/BOM/profile, and version requirements |
+| `NoSuchMethodError` after upgrading another library | Runtime may select a version lacking an API that an upstream compiled against; check the tree and compatibility |
+| `mvn -U` does not change the selected version | `-U` does not alter mediation rules or automatically upgrade declared versions |
+| Clearing the `.m2` cache still selects the same old version | The cache is not a version selection criterion; you must fix the graph configuration when needed |
+| App directly imports a class from a library only reached via a transitive path | Declare a direct dependency so it is not accidentally changed when upstream changes its graph |
+| Running tree in module alpha shows 3.12.0, while in app it shows 3.14.0 | Normal: mediation runs per **distinct root project** |
+| A plugin still uses a different version from the project graph | Plugin dependencies have their own graph; app's dependencyManagement does not automatically manage them |
+| The `-Dincludes` flag makes a JAR "disappear" from output | Only filters tree serialization; does not remove it from the resolved classpath |
+| CI picks a different version than local | Compare Maven version, profiles, effective POM, settings, repository metadata, and build command |
+| Added `<exclusions>` to dodge a conflict and app fails at runtime | May have excluded an artifact upstream actually needs; try dependencyManagement and re-test |
 
-### Quy trình xử lý đề xuất
+### Recommended Troubleshooting Workflow
 
-1. **Tái hiện:** xác định chính xác command đang lỗi (ví dụ `mvn clean verify`), Maven/JDK version và các profiles/parameters.
-2. **Xem kết quả:** chạy `dependency:tree` tại **module đang có vấn đề**, không chỉ ở aggregator root.
-3. **Tìm nguyên nhân:** bật `-Dverbose=true` để xem các version bị bỏ; xác định chiều dài đường, thứ tự khai báo và management.
-4. **Xem mô hình:** dùng `help:effective-pom` để xác định version managed, direct explicit version, parent/BOM/profile.
-5. **Chọn cách kiểm soát:** dùng direct dependency nếu source thực sự dùng artifact, dependencyManagement/BOM để khóa version chung; dùng exclusion khi muốn cắt một đường không mong muốn.
-6. **Xác minh compatibility:** chạy `clean verify` và test runtime trong điều kiện đại diện; xem `NoSuchMethodError`/`ClassNotFoundException` nếu có.
-7. **Giữ quyết định rõ ràng:** ghi chú tại sao một version được ghim và điều kiện nâng cấp, để tương lai không ai đảo thứ tự dependency vô tình đổi classpath.
+1. **Reproduce:** identify the exact failing command (e.g., `mvn clean verify`), Maven/JDK versions, and profiles/parameters.
+2. **Inspect the result:** run `dependency:tree` on **the affected module**, not just at the aggregator root.
+3. **Find the cause:** enable `-Dverbose=true` to see omitted versions; determine path lengths, declaration order, and management.
+4. **Inspect the model:** use `help:effective-pom` to identify managed versions, direct explicit versions, parents/BOMs/profiles.
+5. **Choose the control mechanism:** use a direct dependency if source actually uses the artifact, dependencyManagement/BOM to lock shared versions, or exclusions when you want to cut off an unwanted path.
+6. **Verify compatibility:** run `clean verify` and test runtime under representative conditions; check for `NoSuchMethodError`/`ClassNotFoundException` if any occur.
+7. **Keep the decision explicit:** document why a version is pinned and the conditions for upgrading, so no one accidentally swaps dependency order in the future and alters the classpath.
 
-## 10. Bài tập tự đánh giá
+## 10. Self-Assessment Exercises
 
-**Bài tập 1 — nearest.** Với graph:
+**Exercise 1 — nearest.** Given the graph:
 
 ```text
 app -> A -> B -> Z:2.0
 app -> C -> Z:1.0
 ```
 
-Phiên bản nào thường thắng nếu không có yếu tố khác? **Z:1.0**, vì đường ngắn hơn.
+Which version normally wins if no other factors apply? **Z:1.0**, because the path is shorter.
 
-**Bài tập 2 — tie.** `app` khai báo direct dependencies `alpha` trước `beta`; alpha → X:1.0 và beta → X:2.0 đều cách app hai cạnh. Nếu không có management/range khác, version nào thắng? **X:1.0**. Nếu đảo thứ tự alpha và beta? **Có thể là X:2.0**.
+**Exercise 2 — tie.** `app` declares direct dependencies `alpha` before `beta`; alpha → X:1.0 and beta → X:2.0 are both two edges away from app. Without other management/ranges, which version wins? **X:1.0**. What if the order of alpha and beta is swapped? **Possibly X:2.0**.
 
-**Bài tập 3 — direct dependency.** Nếu app thêm một direct dependency `X:2.0`, khoảng cách app → X còn mấy cạnh? **Một**, và đây là cách bộc lộ chủ ý version của consumer.
+**Exercise 3 — direct dependency.** If app adds a direct dependency `X:2.0`, how many edges is the distance app → X? **One**, and this is a way to make the consumer's version intent explicit.
 
-**Bài tập 4 — management.** App quản lý `X:2.0` bằng dependencyManagement nhưng không có bất kỳ dependency path nào tới X. X có tự được tải thành runtime dependency không? **Không**.
+**Exercise 4 — management.** App manages `X:2.0` via dependencyManagement, but there is no dependency path to X at all. Will X be automatically downloaded as a runtime dependency? **No**.
 
-**Bài tập 5 — compatibility.** Một module được compile với thư viện 3.14.0, nhưng app mediation chọn 3.12.0. Tree có thể PASS nhưng runtime có thể lỗi kiểu gì? **NoSuchMethodError** nếu gọi API chỉ có ở bản mới.
+**Exercise 5 — compatibility.** A module was compiled against library 3.14.0, but app mediation selected 3.12.0. The tree can PASS, yet what kind of runtime error might occur? **`NoSuchMethodError`** if an API present only in the newer version is called.
 
-**Bài tập 6 — tool.** `mvn dependency:tree -Dincludes=group:artifact` có làm mediation khác đi không? **Không**, chỉ lọc output.
+**Exercise 6 — tool.** Does `mvn dependency:tree -Dincludes=group:artifact` change mediation? **No**, it only filters the output.
 
-**Bài tập 7 — bonus.** Vì sao parent POM có `dependencyManagement` với version mới nhưng plugin `surefire` vẫn dùng dependency version riêng? **Vì project dependencies và plugin dependencies không cùng một graph.**
+**Exercise 7 — bonus.** Why does a parent POM have `dependencyManagement` with a new version, yet the `surefire` plugin still uses its own dependency version? **Because project dependencies and plugin dependencies do not share the same graph.**
 
-### Ghi nhớ
+### Key Takeaways
 
-**Nearest definition chọn đường gần nhất; cùng độ sâu thì đường khai báo trước có thể thắng; dependencyManagement cho phép consumer kiểm soát version transitive một cách chủ động.** Dự đoán bằng graph, xác nhận bằng `dependency:tree`, kiểm tra cấu hình bằng `help:effective-pom` và xác nhận tương thích bằng build/test thực tế.
+**Nearest definition picks the closest path; at equal depth, the earlier-declared path can win; dependencyManagement lets the consumer actively control transitive versions.** Predict using the graph, confirm with `dependency:tree`, verify configuration with `help:effective-pom`, and verify compatibility with actual build/test runs.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
-- [Apache Maven — POM Reference: dependencies, management và version requirements](https://maven.apache.org/pom.html)
+- [Apache Maven — POM Reference: dependencies, management and version requirements](https://maven.apache.org/pom.html)
 - [Maven Dependency Plugin — dependency:tree goal](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
 - [Maven Resolver — How Resolver Works](https://maven.apache.org/resolver/how-resolver-works.html)
 - [Maven — Common Misconceptions About Dependency Resolution](https://maven.apache.org/repositories/dependency-resolution-misconceptions.html)

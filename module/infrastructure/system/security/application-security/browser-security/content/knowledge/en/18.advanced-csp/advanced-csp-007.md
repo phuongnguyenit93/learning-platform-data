@@ -1,33 +1,33 @@
-# Unsafe-inline: vì sao cho phép mã inline làm suy yếu CSP?
+# Unsafe-inline: why allowing inline code weakens CSP?
 
-> **Chương:** CSP nâng cao  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Advanced CSP  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practicing XSS, CSRF, and clickjacking defenses using CSP, Trusted Types, security headers, and verifying actual behavior.
 
-Trong Content Security Policy (CSP), source expression `'unsafe-inline'` cho phép browser thực thi hoặc áp dụng một số nội dung inline nằm ngay trong tài liệu HTML, thay vì chỉ chấp nhận tài nguyên được cấp quyền bằng nonce, hash hoặc nguồn đã khai báo. Với `script-src`, nó có thể mở quyền cho inline `<script>`, event handler như `onclick` và URL dạng `javascript:`. Với `style-src`, nó cho phép inline CSS như phần tử `<style>` và thuộc tính `style`.
+In Content Security Policy (CSP), the `'unsafe-inline'` source expression allows the browser to execute or apply certain inline content embedded directly in the HTML document, rather than accepting only resources authorized by a nonce, hash, or declared source. For `script-src`, it can open permissions for inline `<script>`, event handlers such as `onclick`, and `javascript:` URLs. For `style-src`, it allows inline CSS such as `<style>` elements and `style` attributes.
 
-Tên gọi “unsafe” phản ánh đúng rủi ro: khi ứng dụng cho phép inline script rộng rãi, một lỗi chèn HTML có thể dễ dàng trở thành lỗi thực thi JavaScript. CSP khi đó mất đi một trong những lớp bảo vệ quan trọng nhất trước XSS. Với inline style, tác động khác: nó không trực tiếp bật thực thi JavaScript, nhưng có thể cho phép CSS không tin cậy thay đổi giao diện, che nút, tạo lớp phủ hoặc làm sai lệch nội dung người dùng nhìn thấy.
+The word "unsafe" accurately reflects the risk: when an application broadly permits inline scripts, an HTML injection flaw can easily turn into JavaScript execution. CSP then loses one of its most important defensive layers against XSS. For inline styles, the impact differs: it does not directly enable JavaScript execution, but can allow untrusted CSS to alter UI appearance, obscure buttons, create overlays, or distort what users see.
 
-Bài này phân tích chính xác `'unsafe-inline'` tác động tới script và style, cách nonce/hash tương tác với nó trong CSP2/CSP3, cách thay inline handler/style bằng API an toàn và cách loại bỏ ngoại lệ trong một ứng dụng đang chạy.
+This lesson examines precisely how `'unsafe-inline'` affects scripts and styles, how nonces/hashes interact with it in CSP2/CSP3, how to replace inline handlers/styles with safe APIs, and how to eliminate the exception in a live application.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `'unsafe-inline'` cho phép những dạng nội dung inline nào trong `script-src` và `style-src`.
-2. Phân biệt inline script element, event handler attribute, `javascript:` URL, style element và style attribute.
-3. Phân biệt `'unsafe-inline'` với `'unsafe-eval'` và hiểu vì sao hai directive giải quyết hai nhóm rủi ro khác nhau.
-4. Hiểu nonce/hash có thể khiến `'unsafe-inline'` bị bỏ qua trong browser hỗ trợ CSP2+, nhưng không dựa vào điều đó để giữ policy khó hiểu.
-5. Dùng `script-src-elem`, `script-src-attr`, `style-src-elem` và `style-src-attr` để kiểm soát từng loại inline.
-6. Thay inline event handler bằng `addEventListener()` và thay inline style bằng class/CSS có kiểm soát.
-7. Dùng `'unsafe-hashes'` trong trường hợp legacy rất hẹp và đánh giá giới hạn của nó.
-8. Lập kế hoạch migration từ policy đang có `'unsafe-inline'` sang nonce/hash hoặc external resource.
-9. Kiểm chứng enforcement, Report-Only và hành vi nonce bằng Node.js cùng DevTools.
+1. Explain which forms of inline content `'unsafe-inline'` permits in `script-src` and `style-src`.
+2. Distinguish inline script elements, event handler attributes, `javascript:` URLs, style elements, and style attributes.
+3. Distinguish `'unsafe-inline'` from `'unsafe-eval'` and understand why the two address different risk classes.
+4. Understand that nonces/hashes can cause `'unsafe-inline'` to be ignored in CSP2+ browsers, without relying on that to keep confusing policies.
+5. Use `script-src-elem`, `script-src-attr`, `style-src-elem`, and `style-src-attr` to control each inline category.
+6. Replace inline event handlers with `addEventListener()` and inline styles with controlled classes/CSS.
+7. Apply `'unsafe-hashes'` in very narrow legacy scenarios and evaluate its limitations.
+8. Plan a migration from a policy with `'unsafe-inline'` to nonces/hashes or external resources.
+9. Verify enforcement, Report-Only, and nonce behavior with Node.js and DevTools.
 
-## 1. Inline content là gì?
+## 1. What is inline content?
 
-### 1.1 Inline script element
+### 1.1 Inline script elements
 
-Một script inline được viết trực tiếp trong tài liệu:
+An inline script is written directly inside the document:
 
 ~~~html
 <script>
@@ -35,25 +35,25 @@ Một script inline được viết trực tiếp trong tài liệu:
 </script>
 ~~~
 
-Nội dung JavaScript nằm trong HTML response. Nếu CSP không cấp quyền cho inline script bằng nonce, hash hoặc source expression phù hợp, browser sẽ chặn thực thi.
+The JavaScript content sits inside the HTML response. If CSP does not authorize inline scripts via a nonce, hash, or suitable source expression, the browser blocks execution.
 
-Với `script-src 'unsafe-inline'`, browser cho phép loại inline script này mà không cần nonce/hash. Khi ứng dụng có XSS khiến attacker chèn được một script element, policy rộng này có thể cho phép script chạy.
+With `script-src 'unsafe-inline'`, the browser allows this kind of inline script without a nonce or hash. When an application has an XSS flaw letting an attacker inject a script element, this broad policy can allow the script to run.
 
-### 1.2 Inline event handler attribute
+### 1.2 Inline event handler attributes
 
-Event handler được viết trực tiếp trong HTML attribute:
+Event handlers are written directly in HTML attributes:
 
 ~~~html
-<button onclick="saveProfile()">Lưu</button>
+<button onclick="saveProfile()">Save</button>
 <img src="/avatar" onerror="showFallback()">
 ~~~
 
-Đây cũng là inline JavaScript. `'unsafe-inline'` trong script policy có thể cho phép những handler này chạy.
+This is also inline JavaScript. `'unsafe-inline'` in the script policy can permit these handlers to run.
 
-Cách viết này gắn logic với markup, làm khó việc kiểm soát nguồn code và khiến việc loại bỏ inline script phức tạp hơn. Hãy dùng event listener:
+This style couples logic with markup, complicates code-source control, and makes removing inline scripts harder. Use event listeners instead:
 
 ~~~html
-<button id="save-profile" type="button">Lưu</button>
+<button id="save-profile" type="button">Save</button>
 ~~~
 
 ~~~js
@@ -62,33 +62,33 @@ document
   .addEventListener('click', saveProfile);
 ~~~
 
-Khi đó markup không chứa JavaScript và có thể chạy dưới một CSP không cho phép inline handler.
+Markup then contains no JavaScript and can run under a CSP that forbids inline handlers.
 
-### 1.3 URL dạng javascript:
+### 1.3 javascript: URLs
 
-Ví dụ:
+Example:
 
 ~~~html
-<a href="javascript:showHelp()">Trợ giúp</a>
+<a href="javascript:showHelp()">Help</a>
 ~~~
 
-URL scheme `javascript:` có thể thực thi code khi điều hướng/kích hoạt trong những ngữ cảnh browser hỗ trợ. Đây là một dạng inline script cần tránh.
+The `javascript:` URL scheme can execute code upon navigation/activation in browser-supported contexts. This is a form of inline script to avoid.
 
-Thay bằng link điều hướng thực sự hoặc button:
+Replace with a genuine navigation link or button:
 
 ~~~html
-<button id="help" type="button">Trợ giúp</button>
+<button id="help" type="button">Help</button>
 ~~~
 
 ~~~js
 document.querySelector('#help').addEventListener('click', showHelp);
 ~~~
 
-Không tạo `javascript:` URL từ dữ liệu người dùng và không coi việc HTML-encode attribute là biện pháp thay thế kiểm soát scheme.
+Never construct `javascript:` URLs from user data and never treat HTML-encoding attributes as a substitute for scheme validation.
 
-### 1.4 Inline style element
+### 1.4 Inline style elements
 
-CSS có thể được viết ngay trong tài liệu:
+CSS can be written directly in the document:
 
 ~~~html
 <style>
@@ -96,65 +96,65 @@ CSS có thể được viết ngay trong tài liệu:
 </style>
 ~~~
 
-`'unsafe-inline'` trong style policy cho phép inline stylesheet này. Nếu không có quyền tương ứng, browser có thể chặn style element không có nonce/hash phù hợp.
+`'unsafe-inline'` in the style policy allows this inline stylesheet. Without matching permission, the browser can block style elements lacking an appropriate nonce/hash.
 
-### 1.5 Style attribute
+### 1.5 Style attributes
 
-CSS cũng có thể nằm trực tiếp trong attribute:
+CSS can also sit directly in an attribute:
 
 ~~~html
-<p style="color: darkblue; margin: 1rem">Thông báo</p>
+<p style="color: darkblue; margin: 1rem">Notice</p>
 ~~~
 
-`style-src 'unsafe-inline'` có thể cho phép style attribute. Đây là một phạm vi riêng với script inline: nó cho phép CSS, không cho phép JavaScript.
+`style-src 'unsafe-inline'` can permit style attributes. This is a separate scope from inline scripts: it permits CSS, not JavaScript.
 
-CSS injection không đồng nghĩa với script execution, nhưng có thể gây tác động bảo mật hoặc giao diện tùy dữ liệu và DOM. Ví dụ CSS không tin cậy có thể che cảnh báo, làm nổi bật nút giả, thay đổi thứ tự/khả năng nhìn thấy nội dung hoặc khai thác các side channel trong những ứng dụng đặc thù. Không nên xem inline style là vô hại chỉ vì CSS không phải JavaScript.
+CSS injection does not equate to script execution, yet it can cause security or UI impacts depending on the data and DOM. For instance, untrusted CSS can hide warnings, highlight fake buttons, alter content order/visibility, or exploit side channels in specialized applications. Inline styles should not be dismissed as harmless simply because CSS is not JavaScript.
 
-## 2. unsafe-inline trong script-src
+## 2. unsafe-inline in script-src
 
-### 2.1 Những gì được cho phép?
+### 2.1 What is allowed?
 
-Khi policy có:
+When a policy contains:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'unsafe-inline'
 ~~~
 
-browser cho phép script từ nguồn cùng origin và các dạng inline script thuộc phạm vi directive, bao gồm:
+the browser permits scripts from the same origin and inline script forms within the directive's scope, including:
 
-- Inline `<script>` không có nonce/hash.
-- Inline event handler attributes như `onclick`, `onload`, `onerror`.
-- URL dạng `javascript:` trong các ngữ cảnh thực thi được hỗ trợ.
+- Inline `<script>` without a nonce/hash.
+- Inline event handler attributes like `onclick`, `onload`, `onerror`.
+- `javascript:` URLs in supported execution contexts.
 
-Phạm vi cụ thể chịu ảnh hưởng của CSP version và directive chuyên biệt. CSP3 cho phép tách phần tử script và event handler thành `script-src-elem` và `script-src-attr`. Nếu không khai báo directive chuyên biệt, browser dùng fallback tương ứng.
+The exact scope is affected by CSP version and specialized directives. CSP3 separates script elements and event handlers into `script-src-elem` and `script-src-attr`. If specialized directives are not declared, the browser uses the corresponding fallback.
 
-### 2.2 Vì sao rủi ro XSS tăng mạnh?
+### 2.2 Why does XSS risk increase sharply?
 
-Giả sử ứng dụng có một lỗi reflected XSS và attacker có thể đưa markup vào trang. Nếu policy chặn inline script, một payload dạng script element hoặc event handler có thể bị browser chặn. Nếu policy cho `'unsafe-inline'`, browser có thể thực thi inline code được chèn.
+Suppose an application has a reflected XSS flaw and an attacker can inject markup into the page. If the policy blocks inline scripts, a script element or event handler payload can be blocked by the browser. If the policy grants `'unsafe-inline'`, the browser can execute the injected inline code.
 
-Điều đó không có nghĩa mọi XSS đều bị ngăn khi bỏ `'unsafe-inline'`: attacker có thể khai thác script gadget, nguồn script được allowlist, DOM sink hoặc các đường thực thi khác. Nhưng loại bỏ quyền inline rộng là một bước quan trọng để strict CSP có ý nghĩa.
+That does not mean removing `'unsafe-inline'` stops every XSS: attackers can still exploit script gadgets, allowlisted script sources, DOM sinks, or other execution paths. However, eliminating broad inline permissions is an essential step for a strict CSP to be meaningful.
 
-### 2.3 unsafe-inline không tương đương unsafe-eval
+### 2.3 unsafe-inline is not equivalent to unsafe-eval
 
-Hai keyword thường bị nhầm:
+Two frequently confused keywords:
 
-| Keyword | Cho phép | Ví dụ rủi ro |
+| Keyword | Allows | Risk example |
 |---|---|---|
-| `'unsafe-inline'` | Inline script và event handler theo directive script; hoặc inline CSS theo directive style | Markup injection có thể tạo script/handler inline |
-| `'unsafe-eval'` | Các API đánh giá code từ chuỗi như `eval()`, `new Function()` và một số dạng dynamic compilation | Dữ liệu đi vào chuỗi code có thể bị thực thi |
-| Cả hai | Hai nhóm hành vi khác nhau | Bật cả hai làm policy yếu hơn đáng kể |
+| `'unsafe-inline'` | Inline scripts and event handlers under script directives; or inline CSS under style directives | Markup injection can create inline scripts/handlers |
+| `'unsafe-eval'` | APIs evaluating code from strings such as `eval()`, `new Function()`, and certain forms of dynamic compilation | Data flowing into code strings may be executed |
+| Both | Two distinct behavior groups | Enabling both weakens the policy substantially |
 
-Bỏ `'unsafe-inline'` không tự động cho phép `eval()`. Thêm `'unsafe-eval'` cũng không phải cách thay thế cho inline script. Chỉ bật đúng ngoại lệ nếu có bằng chứng kỹ thuật và đánh giá rủi ro.
+Removing `'unsafe-inline'` does not automatically allow `eval()`. Adding `'unsafe-eval'` is also not a replacement for inline scripts. Enable an exception only with technical proof and a risk assessment.
 
-### 2.4 unsafe-inline không cho phép mọi script
+### 2.4 unsafe-inline does not allow every script
 
-Policy `script-src 'unsafe-inline'` vẫn chịu các giới hạn CSP khác. Ví dụ, nó không tự động cho phép script tải từ một CDN không được cho phép, cũng không cấp quyền cho mọi loại worker/resource. Các directive như `connect-src`, `worker-src` và `object-src` có nhiệm vụ riêng.
+A `script-src 'unsafe-inline'` policy remains subject to other CSP restrictions. For instance, it does not automatically allow scripts loaded from an unpermitted CDN, nor does it grant permission for all worker/resource types. Directives like `connect-src`, `worker-src`, and `object-src` serve their own roles.
 
-Tuy nhiên, nếu XSS có thể chèn inline script, attacker không cần tải một file script từ host ngoài. Đây là lý do keyword này nguy hiểm.
+Still, if XSS can inject an inline script, an attacker does not need to load a script file from an external host. This is why the keyword is dangerous.
 
-## 3. unsafe-inline trong style-src
+## 3. unsafe-inline in style-src
 
-### 3.1 Phạm vi của inline CSS
+### 3.1 Scope of inline CSS
 
 Policy:
 
@@ -162,54 +162,54 @@ Policy:
 Content-Security-Policy: style-src 'self' 'unsafe-inline'
 ~~~
 
-cho phép stylesheet cùng origin và inline style trong phạm vi style directive. Tùy browser/CSP version, inline style có thể gồm:
+allows same-origin stylesheets and inline styles within the style directive's scope. Depending on the browser/CSP version, inline styles may cover:
 
-- Phần tử `<style>`.
-- Thuộc tính `style="..."`.
-- Một số thao tác tạo/chèn style qua DOM/CSSOM chịu kiểm soát của CSP.
+- `<style>` elements.
+- `style="..."` attributes.
+- Certain DOM/CSSOM style creation/insertion operations subject to CSP checks.
 
-Để biết chính xác một API CSSOM có bị policy chặn hay không, kiểm tra browser mục tiêu và CSP violation thực tế. Không suy ra rằng mọi phép gán qua JavaScript đều có cùng semantics với markup style attribute.
+To know precisely whether a CSSOM API is blocked by a policy, test target browsers and real CSP violations. Do not infer that every JavaScript property assignment shares identical semantics with markup style attributes.
 
-### 3.2 Rủi ro giao diện và CSS injection
+### 3.2 UI and CSS injection risks
 
-Inline CSS không tự bật JavaScript, nhưng CSS do attacker kiểm soát có thể:
+Inline CSS does not turn on JavaScript itself, yet attacker-controlled CSS can:
 
-- Ẩn thông báo bảo mật hoặc trạng thái giao dịch.
-- Che phủ control thật và làm người dùng bấm nhầm.
-- Tạo giao diện giả hoặc thay đổi thứ tự hiển thị.
-- Làm lộ một số trạng thái thông qua selector/side channel trong những cấu trúc đặc thù.
-- Làm sai lệch nội dung hoặc khả năng truy cập.
+- Hide security notices or transaction status messages.
+- Overlay real controls and cause users to click the wrong target.
+- Spoof interfaces or alter display order.
+- Leak certain state via selectors/side channels in specific structures.
+- Corrupt content or accessibility.
 
-CSP style policy là một lớp giảm rủi ro. Ứng dụng vẫn phải tránh đưa dữ liệu không tin cậy vào CSS parser, validate giá trị động và dùng class được định nghĩa sẵn.
+A CSP style policy is a risk-reduction layer. Applications must still avoid feeding untrusted data into CSS parsers, validate dynamic values, and use predefined classes.
 
-### 3.3 Phân biệt style element và style attribute
+### 3.3 Distinguishing style elements and style attributes
 
-CSP3 có các directive chuyên biệt:
+CSP3 provides specialized directives:
 
-- `style-src-elem` kiểm soát stylesheet element như `<style>` và `<link rel="stylesheet">`.
-- `style-src-attr` kiểm soát inline style attribute.
+- `style-src-elem` controls stylesheet elements such as `<style>` and `<link rel="stylesheet">`.
+- `style-src-attr` controls inline style attributes.
 
-Nếu không có directive chuyên biệt, browser fallback về `style-src` rồi `default-src`. Nhờ vậy, ứng dụng có thể cho phép stylesheet element bằng nonce/hash nhưng vẫn chặn mọi style attribute.
+If specialized directives are absent, the browser falls back to `style-src` and then `default-src`. Thus, an application can allow stylesheet elements via nonce/hash while still blocking all style attributes.
 
-## 4. Nonce/hash và quy tắc bỏ qua unsafe-inline
+## 4. Nonce/hash and the rule ignoring unsafe-inline
 
-### 4.1 Nonce hoặc hash có thể làm unsafe-inline bị bỏ qua
+### 4.1 Nonces or hashes can cause unsafe-inline to be ignored
 
-Trong browser hỗ trợ CSP2 trở lên, nếu source list của một directive có nonce-source hoặc hash-source hợp lệ, `'unsafe-inline'` trong cùng source list bị bỏ qua theo quy tắc CSP. Điều này cho phép một số policy chuyển tiếp có cả keyword cũ và nonce/hash mới, nhưng cần hiểu rõ mức hỗ trợ của browser.
+In browsers supporting CSP2 or newer, if a directive's source list includes a valid nonce-source or hash-source, `'unsafe-inline'` in the same source list is ignored per CSP rules. This allows some transitional policies to carry both the legacy keyword and newer nonces/hashes, though browser support levels must be clearly understood.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'unsafe-inline' 'nonce-RANDOM_VALUE'
 ~~~
 
-Trong browser hỗ trợ nonce CSP, inline script cần nonce khớp; keyword `'unsafe-inline'` không còn mở toàn bộ inline script như trước. Browser cũ không hiểu nonce có thể bỏ qua nonce source và vẫn áp dụng `'unsafe-inline'`.
+In browsers supporting CSP nonces, inline scripts need a matching nonce; the `'unsafe-inline'` keyword no longer opens all inline scripts as before. Older browsers that do not understand nonces may ignore the nonce source and still apply `'unsafe-inline'`.
 
-Đây có thể là chiến lược tương thích trong giai đoạn chuyển đổi, nhưng **không phải strict CSP cho mọi browser**. Nếu mục tiêu là chặn inline script trên mọi browser được hỗ trợ, cần loại bỏ keyword và xác định rõ browser support policy.
+This can serve as a compatibility strategy during migration, but **it is not a strict CSP for all browsers**. If the goal is to block inline scripts across all supported browsers, remove the keyword and clearly define the browser support policy.
 
-### 4.2 Nonce chỉ áp dụng cho script/style element
+### 4.2 Nonces apply only to script/style elements
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: script-src 'nonce-ABC123'; script-src-attr 'none'
@@ -222,45 +222,45 @@ Content-Security-Policy: script-src 'nonce-ABC123'; script-src-attr 'none'
 <button onclick="initializeApp()">Run</button>
 ~~~
 
-Script element có nonce hợp lệ được phép. Event handler attribute không được cấp quyền bởi nonce của script element; `script-src-attr 'none'` chặn handler.
+The script element with a valid nonce is allowed. The event handler attribute is not authorized by the script element's nonce; `script-src-attr 'none'` blocks the handler.
 
-Nonce là thuộc tính trên phần tử `<script>` hoặc `<style>`. Không có cơ chế gắn nonce cho attribute `onclick` hoặc `style` để cấp quyền tương đương.
+A nonce is an attribute on a `<script>` or `<style>` element. There is no equivalent mechanism to attach a nonce to an `onclick` or `style` attribute to authorize it.
 
-### 4.3 Hash cho inline script cố định
+### 4.3 Hashes for fixed inline scripts
 
-Có thể cho phép một script element inline cố định bằng hash:
+A fixed inline script element can be allowed by hash:
 
 ~~~http
 Content-Security-Policy: script-src 'sha256-BASE64_HASH'; script-src-attr 'none'
 ~~~
 
-Hash phải khớp chính xác nội dung script theo thuật toán CSP. Thay một ký tự hoặc khoảng trắng có thể làm hash không còn khớp.
+The hash must match the exact script content per the CSP algorithm. Changing one character or whitespace can cause a hash mismatch.
 
-Hash của script element không tự động cho phép inline event handler. Với handler legacy, cần xử lý riêng; ưu tiên chuyển sang event listener.
+A script element's hash does not automatically permit inline event handlers. Legacy handlers must be handled separately; migrating to event listeners is preferred.
 
-### 4.4 unsafe-hashes là ngoại lệ hẹp cho handler legacy
+### 4.4 unsafe-hashes as a narrow exception for legacy handlers
 
-CSP có source expression `'unsafe-hashes'` cho phép hash khớp với một số inline event handler hoặc style attribute khi kết hợp hash source tương ứng.
+CSP includes the `'unsafe-hashes'` source expression allowing hashes matching certain inline event handlers or style attributes when paired with the corresponding hash source.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~http
 Content-Security-Policy: script-src 'unsafe-hashes' 'sha256-HASH_OF_HANDLER'; script-src-attr 'unsafe-hashes' 'sha256-HASH_OF_HANDLER'
 ~~~
 
-Cách này chỉ cho phép đoạn handler có nội dung khớp hash; nó không mở toàn bộ inline handler như `'unsafe-inline'`. Nhưng handler vẫn nằm trong markup và có thể khó bảo trì. Chỉ dùng như biện pháp chuyển tiếp khi chưa thể sửa code, sau đó thay bằng `addEventListener()`.
+This approach only permits handler snippets whose content matches the hash; it does not open all inline handlers like `'unsafe-inline'`. Yet the handler remains in markup and can be harder to maintain. Use it only as a transitional measure when code cannot yet be refactored, then replace with `addEventListener()`.
 
-Không sao chép hash giả trong ví dụ. Hash production phải được tính từ đúng bytes/chuỗi handler theo quy tắc CSP và kiểm tra trên browser mục tiêu.
+Do not copy fake hashes from examples. Production hashes must be computed from the exact bytes/strings of the handler per CSP rules and verified on target browsers.
 
-### 4.5 Directive chuyên biệt có thể mở lại inline
+### 4.5 Specialized directives can reopen inline access
 
-Một policy có thể chặn inline script element nhưng vô tình cho phép event handler:
+A policy can block inline script elements while accidentally allowing event handlers:
 
 ~~~http
 Content-Security-Policy: script-src-elem 'nonce-ABC123'; script-src-attr 'unsafe-inline'
 ~~~
 
-Script element cần nonce, nhưng event handler attribute vẫn được cho phép do directive riêng. Khi rà soát CSP3, kiểm tra cả:
+Script elements require a nonce, yet event handler attributes remain permitted due to the separate directive. When reviewing CSP3, check all of:
 
 - `script-src`
 - `script-src-elem`
@@ -269,22 +269,22 @@ Script element cần nonce, nhưng event handler attribute vẫn được cho ph
 - `style-src-elem`
 - `style-src-attr`
 
-Không kết luận policy an toàn chỉ vì `script-src` không chứa `'unsafe-inline'`. Một directive chuyên biệt có thể mở quyền riêng cho loại inline khác.
+Do not conclude a policy is safe merely because `script-src` lacks `'unsafe-inline'`. A specialized directive can separately open permission for another inline category.
 
-## 5. Loại bỏ inline JavaScript
+## 5. Eliminating inline JavaScript
 
-### 5.1 Chuyển event handler sang addEventListener
+### 5.1 Moving event handlers to addEventListener
 
-Trước:
+Before:
 
 ~~~html
-<button onclick="submitOrder()">Đặt hàng</button>
+<button onclick="submitOrder()">Place Order</button>
 ~~~
 
-Sau:
+After:
 
 ~~~html
-<button id="submit-order" type="button">Đặt hàng</button>
+<button id="submit-order" type="button">Place Order</button>
 <script src="/assets/order.js" defer></script>
 ~~~
 
@@ -296,11 +296,11 @@ document
   .addEventListener('click', submitOrder);
 ~~~
 
-Logic nằm trong file script được quản lý, review và cấp quyền bởi CSP. Không đưa dữ liệu người dùng vào source code handler.
+Logic resides in managed, reviewed script files authorized by CSP. Do not inject user data into handler source code.
 
-### 5.2 Gắn listener cho phần tử được tạo động
+### 5.2 Attaching listeners to dynamically created elements
 
-Nếu UI tạo button động, vẫn có thể dùng event delegation:
+If the UI creates buttons dynamically, event delegation can still be used:
 
 ~~~js
 document.querySelector('#orders').addEventListener('click', event => {
@@ -311,20 +311,20 @@ document.querySelector('#orders').addEventListener('click', event => {
 });
 ~~~
 
-Markup chỉ mang data attribute; logic được giữ trong JavaScript tin cậy. Giá trị data attribute vẫn phải được kiểm tra theo nghiệp vụ và authorization phía server.
+Markup only holds data attributes; logic stays in trusted JavaScript. Data attribute values must still undergo server-side business validation and authorization checks.
 
-### 5.3 Thay javascript: URL
+### 5.3 Replacing javascript: URLs
 
-Trước:
+Before:
 
 ~~~html
-<a href="javascript:openDialog()">Mở hộp thoại</a>
+<a href="javascript:openDialog()">Open dialog</a>
 ~~~
 
-Sau:
+After:
 
 ~~~html
-<button id="open-dialog" type="button">Mở hộp thoại</button>
+<button id="open-dialog" type="button">Open dialog</button>
 ~~~
 
 ~~~js
@@ -333,11 +333,11 @@ document
   .addEventListener('click', openDialog);
 ~~~
 
-Nếu control thực sự điều hướng, dùng URL HTTPS đã được kiểm tra thay vì javascript URL.
+If the control genuinely navigates, use a validated HTTPS URL instead of a javascript URL.
 
-### 5.4 Inline script khởi tạo dữ liệu
+### 5.4 Inline data-initialization scripts
 
-Ứng dụng server-rendered đôi khi nhúng biến trực tiếp:
+Server-rendered applications sometimes embed variables directly:
 
 ~~~html
 <script>
@@ -345,28 +345,28 @@ Nếu control thực sự điều hướng, dùng URL HTTPS đã được kiểm
 </script>
 ~~~
 
-Không nối dữ liệu không tin cậy vào JavaScript string. Các lựa chọn tốt hơn:
+Never concatenate untrusted data into JavaScript strings. Better options:
 
-- Tải JSON từ endpoint same-origin sau khi trang khởi tạo.
-- Đặt dữ liệu vào các thuộc tính/data node với encoding đúng context rồi đọc bằng DOM API.
-- Nếu buộc phải nhúng JSON, dùng serializer an toàn cho HTML script context, escape ký tự `<` thành `\u003c` để ngăn chuỗi `</script>` kết thúc script element, và cấp nonce/hash phù hợp.
+- Fetch JSON from a same-origin endpoint after page initialization.
+- Place data into attributes/data nodes with context-appropriate encoding and read them via DOM APIs.
+- If JSON embedding is unavoidable, use a serializer safe for HTML script contexts, escape `<` as `\u003c` so `</script>` cannot close the script element, and attach an appropriate nonce/hash.
 
-Nonce cho phép script element được thực thi; nó không làm dữ liệu nhúng trong script trở nên an toàn.
+A nonce authorizes the script element to execute; it does not make data embedded inside the script safe.
 
-## 6. Loại bỏ inline CSS
+## 6. Eliminating inline CSS
 
-### 6.1 Chuyển style attribute sang class
+### 6.1 Moving style attributes to classes
 
-Trước:
+Before:
 
 ~~~html
-<p style="color: red; font-weight: bold">Thanh toán thất bại</p>
+<p style="color: red; font-weight: bold">Payment failed</p>
 ~~~
 
-Sau:
+After:
 
 ~~~html
-<p class="payment-error">Thanh toán thất bại</p>
+<p class="payment-error">Payment failed</p>
 ~~~
 
 CSS:
@@ -378,11 +378,11 @@ CSS:
 }
 ~~~
 
-Class CSS được định nghĩa trong stylesheet cùng origin hoặc nguồn được CSP cho phép. Dữ liệu người dùng không còn được parse như CSS.
+The CSS class is defined in a same-origin stylesheet or a CSP-permitted source. User data is no longer parsed as CSS.
 
-### 6.2 Chuyển style element sang stylesheet
+### 6.2 Moving style elements to stylesheets
 
-Trước:
+Before:
 
 ~~~html
 <style>
@@ -390,17 +390,17 @@ Trước:
 </style>
 ~~~
 
-Sau:
+After:
 
 ~~~html
 <link rel="stylesheet" href="/assets/app.css">
 ~~~
 
-Nếu ứng dụng server-rendered cần style block động, có thể dùng nonce cho style element; không bật `'unsafe-inline'` chỉ để tránh cấp nonce.
+If a server-rendered application needs a dynamic style block, a nonce can be used for the style element; do not enable `'unsafe-inline'` merely to avoid issuing nonces.
 
-### 6.3 Giá trị CSS động có kiểm soát
+### 6.3 Controlled dynamic CSS values
 
-Một số giao diện cần giá trị động như chiều rộng thanh tiến trình hoặc màu theo trạng thái. Ưu tiên ánh xạ giá trị sang class có sẵn:
+Some UI elements require dynamic values such as progress bar width or state-based color. Prefer mapping values to predefined classes:
 
 ~~~js
 const stateClass = {
@@ -413,143 +413,143 @@ const className = stateClass[status] || 'status-neutral';
 statusElement.className = className;
 ~~~
 
-Nếu thực sự cần giá trị số động, kiểm tra kiểu, khoảng và đơn vị trước khi gán qua CSS property. Không lấy chuỗi CSS tùy ý từ người dùng rồi đưa vào style attribute.
+If a dynamic numeric value is truly required, validate type, range, and unit before assigning via a CSS property. Never take arbitrary CSS strings from users and put them into style attributes.
 
-## 7. Cách viết policy không cần unsafe-inline
+## 7. Writing policies without unsafe-inline
 
-### 7.1 Tách script element và event handler
+### 7.1 Separating script elements and event handlers
 
-Một policy CSP3 có thể tách rõ hai loại:
+A CSP3 policy can explicitly separate both categories:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src-elem 'self' 'nonce-RANDOM_VALUE'; script-src-attr 'none'; object-src 'none'; base-uri 'none'; connect-src 'self'; img-src 'self'; style-src-elem 'self' 'nonce-RANDOM_VALUE'; style-src-attr 'none'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Script element được tải từ cùng origin hoặc inline script có nonce hợp lệ.
-- Inline event handler bị chặn.
-- Stylesheet element được tải từ cùng origin hoặc style element có nonce.
-- Style attribute bị chặn.
-- Các nguồn khác bị giới hạn rõ ràng.
+- Script elements are loaded from same-origin or inline scripts with a valid nonce.
+- Inline event handlers are blocked.
+- Stylesheet elements are loaded from same-origin or style elements with a nonce.
+- Style attributes are blocked.
+- Other sources are explicitly constrained.
 
-Nếu cần hỗ trợ browser cũ không hiểu directive chuyên biệt, hãy khai báo fallback `script-src`/`style-src` phù hợp và kiểm tra behavior theo từng CSP version. Đừng đưa `unsafe-inline` vào fallback mà không hiểu browser cũ sẽ thực thi nó.
+If older browsers that do not understand specialized directives must be supported, declare suitable `script-src`/`style-src` fallbacks and verify behavior across CSP versions. Do not place `unsafe-inline` into fallbacks without understanding that older browsers will execute it.
 
-### 7.2 Dùng nonce-based strict policy
+### 7.2 Using a nonce-based strict policy
 
-Ví dụ policy gọn hơn:
+A cleaner policy example:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'nonce-RANDOM_VALUE' 'strict-dynamic'; style-src 'self' 'nonce-RANDOM_VALUE'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Policy này không cho phép inline event handler. Script element tin cậy phải có nonce; `strict-dynamic` có thể truyền trust tới script được script có nonce tải động trong browser hỗ trợ CSP3.
+This policy does not permit inline event handlers. Trusted script elements must carry a nonce; `strict-dynamic` can propagate trust to scripts dynamically loaded by a nonce-bearing script in CSP3-supporting browsers.
 
-Không tự động thêm `unsafe-inline` để sửa lỗi tương thích. Kiểm kê browser và script loader trước khi quyết định fallback.
+Do not automatically add `unsafe-inline` to fix compatibility issues. Inventory browsers and script loaders before deciding on fallbacks.
 
 ### 7.3 Hash-based policy
 
-Nếu ứng dụng có inline script nhỏ và cố định:
+If the application has small, fixed inline scripts:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'sha256-BASE64_HASH'; script-src-attr 'none'; style-src 'self'; object-src 'none'; base-uri 'none'
 ~~~
 
-Build pipeline cần tính hash và cập nhật header cùng lúc với HTML. Không dùng hash cố định cho nội dung có dữ liệu thay đổi theo request.
+The build pipeline must compute hashes and update headers simultaneously with the HTML. Do not use fixed hashes for content that varies per request.
 
-### 7.4 Chỉ cho phép style inline trong trường hợp cần thiết
+### 7.4 Allowing inline styles only where necessary
 
-Nếu chưa thể loại bỏ toàn bộ inline style, có thể đánh giá nonce cho style element hoặc hash/`'unsafe-hashes'` cho một số style attribute cố định theo CSP support. Tránh mở `style-src 'unsafe-inline'` trên toàn ứng dụng nếu chỉ một component legacy cần ngoại lệ.
+If all inline styles cannot be removed yet, evaluate nonces for style elements or hashes/`'unsafe-hashes'` for a few fixed style attributes per CSP support. Avoid opening `style-src 'unsafe-inline'` across the entire application if only one legacy component needs an exception.
 
-Một phương án tốt hơn là tách component legacy ra route/ứng dụng riêng với policy giới hạn và kế hoạch loại bỏ rõ ràng. Không để ngoại lệ của một trang làm yếu policy của mọi trang nhạy cảm.
+A better option is isolating the legacy component onto a separate route/application with a scoped policy and a clear removal plan. Never let one page's exception weaken the policy for all sensitive pages.
 
-## 8. Report-Only và migration khỏi unsafe-inline
+## 8. Report-Only and migrating away from unsafe-inline
 
-### 8.1 Đo trước khi chặn
+### 8.1 Measuring before blocking
 
-Bắt đầu bằng policy Report-Only không có `'unsafe-inline'`:
+Start with a Report-Only policy without `'unsafe-inline'`:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self' 'nonce-RANDOM_VALUE'; script-src-attr 'none'; style-src 'self' 'nonce-RANDOM_VALUE'; style-src-attr 'none'; object-src 'none'; base-uri 'none'
 ~~~
 
-Browser sẽ ghi nhận các inline script/style bị policy thử nghiệm vi phạm mà không chặn chỉ vì Report-Only. Quan sát Console hoặc report endpoint để biết thành phần nào còn phụ thuộc inline.
+The browser will log inline scripts/styles that violate the trial policy without blocking them solely due to Report-Only. Watch Console or the report endpoint to see which components still depend on inline code.
 
-Report-Only không chứng minh policy enforcement sẽ hoạt động hoàn hảo; nó chỉ cung cấp dữ liệu về những hành vi bị policy thử nghiệm coi là vi phạm trong các luồng đã chạy.
+Report-Only does not prove an enforcing policy will work flawlessly; it only provides data about behaviors flagged as violations by the trial policy during exercised flows.
 
-### 8.2 Phân loại từng violation
+### 8.2 Classifying each violation
 
-Với mỗi violation, xác định:
+For each violation, determine:
 
-- Inline script element do ứng dụng viết hay do bên thứ ba chèn?
-- Event handler có thể chuyển sang listener không?
-- Script block cố định có thể dùng hash không?
-- Script thay đổi theo response có thể dùng nonce không?
-- Style attribute có thể thay bằng class không?
-- Thư viện cũ có cần cập nhật hoặc thay thế không?
-- Violation có đến từ browser extension hoặc công cụ kiểm thử không?
+- Was the inline script element written by the application or injected by a third party?
+- Can the event handler be migrated to a listener?
+- Can a fixed script block use a hash?
+- Can a per-response varying script use a nonce?
+- Can the style attribute be replaced by a class?
+- Does an old library need updating or replacing?
+- Did the violation come from a browser extension or testing tool?
 
-Không tự động thêm nguồn hoặc `unsafe-inline` dựa trên report. Mỗi ngoại lệ cần có lý do, owner và thời hạn loại bỏ.
+Do not automatically add sources or `unsafe-inline` based on reports. Each exception needs a justification, owner, and sunset deadline.
 
-### 8.3 Chuyển theo từng nhóm route
+### 8.3 Migrating by route group
 
-Một lộ trình migration:
+A migration roadmap:
 
-1. Kiểm kê tất cả `onclick`, `onload`, `onerror`, `javascript:` URL, `<script>` inline, `<style>` và `style=`.
-2. Chuyển event handler sang `addEventListener`.
-3. Chuyển CSS sang file/class; thay dynamic string bằng giá trị được validate.
-4. Chọn nonce cho script động theo response hoặc hash cho script cố định.
-5. Gửi policy Report-Only và chạy các luồng login, thanh toán, upload, SSO, dashboard.
-6. Sửa violation hợp lệ, không allowlist theo thói quen.
-7. Bật enforcement cho một nhóm route hoặc staging.
-8. Theo dõi lỗi và rollback có kiểm soát nếu chức năng quan trọng bị chặn.
-9. Loại bỏ `unsafe-inline` khỏi mọi directive và subdirective.
-10. Kiểm tra lại response header cuối cùng ở browser thật.
+1. Inventory all `onclick`, `onload`, `onerror`, `javascript:` URLs, inline `<script>`, `<style>`, and `style=`.
+2. Refactor event handlers to `addEventListener`.
+3. Move CSS to files/classes; replace dynamic strings with validated values.
+4. Choose nonces for per-response dynamic scripts or hashes for fixed scripts.
+5. Send the Report-Only policy and exercise login, checkout, uploads, SSO, and dashboards.
+6. Fix legitimate violations rather than habitually allowlisting.
+7. Enable enforcement for a subset of routes or staging.
+8. Monitor errors and maintain a controlled rollback if critical features are blocked.
+9. Remove `unsafe-inline` from all directives and subdirectives.
+10. Re-verify final response headers in real browsers.
 
-### 8.4 Tìm inline code trong repository
+### 8.4 Searching for inline code in the repository
 
-Có thể tìm dấu hiệu trong source/template:
+Indicators can be searched in source/templates:
 
 ~~~bash
 rg -n -i 'on(click|load|error|change|submit)\s*=|javascript:|style\s*=' src templates public
 rg -n '<script|<style' src templates
 ~~~
 
-Các kết quả cần được review thủ công. Regex không thể xác định đầy đủ HTML parsing context hoặc loại bỏ mọi inline code; template có thể tạo attribute qua helper hoặc framework.
+Results require manual review. Regex cannot fully determine HTML parsing context or find every inline snippet; templates may emit attributes via helpers or frameworks.
 
-## 9. Tương tác với các lớp bảo vệ khác
+## 9. Interaction with other defense layers
 
-### 9.1 Output encoding vẫn bắt buộc
+### 9.1 Output encoding remains mandatory
 
-Bỏ `'unsafe-inline'` giúp browser chặn nhiều dạng inline script, nhưng không thay thế output encoding. Dữ liệu không tin cậy vẫn phải được encode theo HTML text/attribute context, validate URL và sanitize nếu cho phép rich HTML.
+Removing `'unsafe-inline'` helps browsers block many forms of inline scripts, yet does not replace output encoding. Untrusted data must still be encoded for HTML text/attribute contexts, URLs validated, and rich HTML sanitized when allowed.
 
-Không dựa vào CSP để làm sạch dữ liệu trước khi lưu hoặc gửi sang hệ thống khác.
+Never rely on CSP to clean data before storing or forwarding it to other systems.
 
-### 9.2 Trusted Types kiểm soát DOM sink
+### 9.2 Trusted Types controls DOM sinks
 
-Trusted Types có thể yêu cầu các DOM XSS sink nhận giá trị được tạo qua policy đáng tin cậy:
+Trusted Types can require dangerous DOM XSS sinks to accept values created through a trusted policy:
 
 ~~~http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app-html
 ~~~
 
-Cơ chế này giảm việc đưa string tùy ý vào sink như `innerHTML`. Nó không loại bỏ inline handler trong markup bằng cách tự động chuyển chúng thành listener, và không thay việc bỏ `unsafe-inline`.
+This mechanism reduces passing arbitrary strings into sinks like `innerHTML`. It does not eliminate inline handlers in markup by automatically turning them into listeners, and it does not replace removing `unsafe-inline`.
 
-### 9.3 CSP không chống mọi XSS
+### 9.3 CSP does not stop all XSS
 
-Ngay cả policy không có `'unsafe-inline'` vẫn có thể bị khai thác qua script gadget, script nguồn được allowlist nhưng không an toàn, nonce bị lộ/gắn nhầm, hoặc logic tải script động không kiểm soát.
+Even a policy without `'unsafe-inline'` can still be bypassed via script gadgets, unsafe allowlisted script sources, leaked/misattached nonces, or uncontrolled dynamic script-loading logic.
 
-Hãy coi CSP là một lớp giảm khả năng thực thi. Sửa root cause XSS, dùng safe DOM API và review các script có quyền.
+Treat CSP as a layer that reduces execution likelihood. Fix XSS root causes, use safe DOM APIs, and review privileged scripts.
 
-### 9.4 Không nhầm CSP nonce với CSRF token
+### 9.4 Do not confuse CSP nonces with CSRF tokens
 
-CSP nonce cấp quyền cho script element trong một tài liệu. CSRF token bảo vệ request thay đổi trạng thái. Hai giá trị có mục đích, vòng đời và nơi kiểm tra khác nhau; không tái sử dụng cùng token.
+A CSP nonce authorizes script elements in a document. A CSRF token protects state-changing requests. Both values have different purposes, lifecycles, and validation points; never reuse the same token.
 
-## 10. Thực hành: so sánh unsafe-inline, nonce và strict mode
+## 10. Hands-on: comparing unsafe-inline, nonce, and strict mode
 
-Bài lab dùng Node.js tích hợp, không cần package ngoài. Nó chạy trên localhost, dùng script/style demo và không gửi request tới website bên ngoài.
+This lab uses built-in Node.js with no external packages. It runs on localhost, uses demo scripts/styles, and makes no requests to external websites.
 
-### 10.1 Tạo file `unsafe-inline-lab.mjs`
+### 10.1 Create `unsafe-inline-lab.mjs`
 
 ~~~js
 import { createServer } from 'node:http';
@@ -595,7 +595,7 @@ const nonceAttr = mode === 'nonce' ? ' nonce="' + nonce + '"' : '';
 
 const html = [
   '<!doctype html>',
-  '<html lang="vi">',
+  '<html lang="en">',
   '<head>',
   '<meta charset="utf-8">',
   '<title>unsafe-inline CSP lab</title>',
@@ -606,13 +606,13 @@ const html = [
   '</head>',
   '<body>',
   '<h1>unsafe-inline lab</h1>',
-  '<p id="status" class="notice">Inline script chưa chạy.</p>',
-  '<p style="color: purple">Đoạn này dùng style attribute.</p>',
-  '<button id="demo" type="button" onclick="document.getElementById(\'status\').textContent=\'Handler chạy\'">',
+  '<p id="status" class="notice">Inline script has not run yet.</p>',
+  '<p style="color: purple">This paragraph uses a style attribute.</p>',
+  '<button id="demo" type="button" onclick="document.getElementById(\'status\').textContent=\'Handler ran\'">',
   'Inline event handler',
   '</button>',
   '<script' + nonceAttr + '>',
-  'document.getElementById("status").textContent = "Inline script element chạy.";',
+  'document.getElementById("status").textContent = "Inline script element ran.";',
   '</script>',
   '<p>Mode: ' + mode + '</p>',
   '</body>',
@@ -636,146 +636,146 @@ createServer((req, res) => {
 });
 ~~~
 
-### 10.2 Chạy strict mode
+### 10.2 Running strict mode
 
 ~~~bash
 node unsafe-inline-lab.mjs
 ~~~
 
-Mặc định mode là `strict`:
+The default mode is `strict`:
 
-- Inline script element không nonce bị chặn.
-- Inline event handler bị chặn.
-- Style element không nonce và style attribute bị chặn.
-- Console hiển thị các CSP violation tương ứng.
+- Inline script elements without a nonce are blocked.
+- Inline event handlers are blocked.
+- Style elements without a nonce and style attributes are blocked.
+- Console displays the corresponding CSP violations.
 
-### 10.3 Chạy unsafe mode
+### 10.3 Running unsafe mode
 
-Dừng server rồi chạy:
+Stop the server and run:
 
 ~~~bash
 CSP_MODE=unsafe node unsafe-inline-lab.mjs
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:CSP_MODE = "unsafe"
 node unsafe-inline-lab.mjs
 ~~~
 
-Trong mode này, policy có `unsafe-inline` cho script và style. Quan sát script element, event handler và style attribute hoạt động. Các directive khác như `object-src`, `base-uri` và `frame-ancestors` vẫn có hiệu lực.
+In this mode, the policy includes `unsafe-inline` for script and style. Observe that the script element, event handler, and style attribute work. Other directives like `object-src`, `base-uri`, and `frame-ancestors` remain in effect.
 
-### 10.4 Chạy nonce mode
+### 10.4 Running nonce mode
 
 ~~~bash
 CSP_MODE=nonce node unsafe-inline-lab.mjs
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:CSP_MODE = "nonce"
 node unsafe-inline-lab.mjs
 ~~~
 
-Trong browser hỗ trợ CSP2+, inline script/style element có nonce khớp được phép; event handler và style attribute vẫn bị chặn do directive `*-src-attr 'none'`. `unsafe-inline` trong source list có nonce/hash bị bỏ qua theo quy tắc CSP2+; đây là minh họa cho khả năng tương thích, không phải policy khuyến nghị để giữ lâu dài.
+In CSP2+ browsers, inline script/style elements with a matching nonce are allowed; event handlers and style attributes remain blocked due to `*-src-attr 'none'`. `unsafe-inline` in a source list with a nonce/hash is ignored under CSP2+ rules; this illustrates compatibility behavior, not a policy recommended to retain long-term.
 
-### 10.5 Chạy Report-Only mode
+### 10.5 Running Report-Only mode
 
 ~~~bash
 CSP_MODE=report node unsafe-inline-lab.mjs
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:CSP_MODE = "report"
 node unsafe-inline-lab.mjs
 ~~~
 
-Browser ghi nhận violation nhưng không chặn chỉ vì policy Report-Only. Vì mode này không cấp nonce cho inline script, inline script có thể chạy trong khi console vẫn ghi nhận vi phạm.
+The browser logs violations without blocking solely for the Report-Only policy. Because this mode does not attach a nonce to inline scripts, the inline script can run while Console still records violations.
 
-Sau lab, dừng server và đóng trang localhost.
+After the lab, stop the server and close the localhost tab.
 
-## 11. Chẩn đoán
+## 11. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Inline script vẫn chạy dù có CSP | Policy chứa `unsafe-inline`, hoặc browser không áp dụng policy dự kiến | Kiểm tra response header và các CSP policy khác |
-| Inline handler chạy dù script element bị chặn | `script-src-attr` mở `unsafe-inline` hoặc policy fallback cho phép | Đặt `script-src-attr 'none'`, thay handler bằng listener |
-| Style attribute vẫn được áp dụng | `style-src-attr` hoặc fallback cho phép inline style | Chuyển sang class hoặc đặt `style-src-attr 'none'` |
-| Nonce script bị chặn | Nonce không khớp header/body hoặc response cache sai | Tạo nonce per-response và gắn đồng bộ |
-| Nonce script chạy nhưng onclick bị chặn | Hành vi mong đợi: nonce không cấp quyền cho event handler | Dùng `addEventListener` |
-| `unsafe-inline` vẫn có trong header nhưng inline bị chặn | Nonce/hash trong cùng directive khiến keyword bị bỏ qua ở browser CSP2+ | Kiểm tra browser support và directive chuyên biệt |
-| Browser cũ cho inline script chạy | Browser không hiểu nonce/hash và áp dụng unsafe-inline fallback | Đánh giá support policy; bỏ fallback nếu cần bảo vệ browser đó |
-| Thêm nonce nhưng CSS attribute vẫn chạy | Style attribute được mở bởi directive riêng hoặc fallback | Kiểm tra `style-src-attr` và `style-src` |
-| Xóa unsafe-inline nhưng framework lỗi | Framework tạo inline handler/style hoặc script block | Cập nhật cấu hình/build, chuyển sang external resource hoặc nonce |
-| Report-Only vẫn cho inline code chạy | Đây là hành vi mong đợi | Sửa violation rồi chuyển policy sang enforcement |
-| CSP không ngăn được XSS | Script gadget/allowlisted source/nonce misuse hoặc sink khác | Sửa root cause, thu hẹp source và dùng safe DOM API |
+| Inline script still runs despite CSP | Policy contains `unsafe-inline`, or browser is not applying expected policy | Check response headers and other CSP policies |
+| Inline handler runs while script element is blocked | `script-src-attr` opens `unsafe-inline` or fallback policy permits it | Set `script-src-attr 'none'`, replace handler with listener |
+| Style attribute is still applied | `style-src-attr` or fallback allows inline styles | Migrate to classes or set `style-src-attr 'none'` |
+| Nonce script is blocked | Nonce mismatches between header/body or response cached wrongly | Generate per-response nonce and attach synchronously |
+| Nonce script runs but onclick is blocked | Expected behavior: nonces do not authorize event handlers | Use `addEventListener` |
+| `unsafe-inline` is in header yet inline is blocked | Nonce/hash in same directive causes keyword to be ignored in CSP2+ browsers | Check browser support and specialized directives |
+| Older browser lets inline script run | Browser lacks nonce/hash support and applies unsafe-inline fallback | Review support policy; drop fallback if protecting that browser |
+| Nonce added yet CSS attributes still apply | Style attributes opened by separate directive or fallback | Inspect `style-src-attr` and `style-src` |
+| Removing unsafe-inline breaks framework | Framework emits inline handlers/styles or script blocks | Update config/build, migrate to external resources or nonces |
+| Report-Only still lets inline code run | Expected behavior | Fix violations then switch policy to enforcement |
+| CSP did not prevent XSS | Script gadget/allowlisted source/nonce misuse or another sink | Fix root cause, narrow sources, and use safe DOM APIs |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-check questions
 
-**Câu 1.** `script-src 'unsafe-inline'` cho phép những dạng nội dung nào?
+**Question 1.** Which content forms does `script-src 'unsafe-inline'` allow?
 
-**Đáp án:** Nó cho phép inline script element, inline event handler và URL `javascript:` trong những ngữ cảnh browser hỗ trợ; nguồn script bên ngoài vẫn phải thỏa các nguồn được phép khác.
+**Answer:** It permits inline script elements, inline event handlers, and `javascript:` URLs in browser-supported contexts; external script sources must still satisfy other allowed sources.
 
-**Câu 2.** `style-src 'unsafe-inline'` có cho phép JavaScript chạy không?
+**Question 2.** Does `style-src 'unsafe-inline'` allow JavaScript to run?
 
-**Đáp án:** Không. Nó cho phép inline CSS như style element/attribute theo policy, không phải quyền thực thi JavaScript. Tuy nhiên CSS injection vẫn có thể làm sai lệch giao diện hoặc trạng thái người dùng nhìn thấy.
+**Answer:** No. It allows inline CSS such as style elements/attributes per policy, not JavaScript execution. However, CSS injection can still distort the UI or user-visible state.
 
-**Câu 3.** `unsafe-inline` khác `unsafe-eval` như thế nào?
+**Question 3.** How does `unsafe-inline` differ from `unsafe-eval`?
 
-**Đáp án:** `unsafe-inline` mở quyền inline script/style theo directive; `unsafe-eval` mở các API đánh giá/biên dịch code từ chuỗi như eval hoặc new Function. Chúng là hai ngoại lệ khác nhau.
+**Answer:** `unsafe-inline` opens inline script/style permissions per directive; `unsafe-eval` opens APIs that evaluate/compile code from strings like eval or new Function. They are two separate exceptions.
 
-**Câu 4.** Nếu `script-src` có cả `unsafe-inline` và nonce hợp lệ, browser CSP2+ xử lý ra sao?
+**Question 4.** If `script-src` has both `unsafe-inline` and a valid nonce, how do CSP2+ browsers handle it?
 
-**Đáp án:** Nonce/hash source khiến `unsafe-inline` trong cùng source list bị bỏ qua theo quy tắc CSP2+. Browser cũ không hỗ trợ nonce có thể vẫn áp dụng `unsafe-inline`.
+**Answer:** The nonce/hash source causes `unsafe-inline` in the same source list to be ignored per CSP2+ rules. Older browsers lacking nonce support may still apply `unsafe-inline`.
 
-**Câu 5.** Nonce trên thẻ `<script>` có cho phép `onclick` không?
+**Question 5.** Does a nonce on a `<script>` tag allow `onclick`?
 
-**Đáp án:** Không. Nonce cấp quyền cho script element, không cấp quyền cho event handler attribute. Dùng `script-src-attr 'none'` và `addEventListener`.
+**Answer:** No. Nonces authorize script elements, not event handler attributes. Use `script-src-attr 'none'` and `addEventListener`.
 
-**Câu 6.** Hash của inline script element có tự cho phép event handler không?
+**Question 6.** Does the hash of an inline script element automatically allow event handlers?
 
-**Đáp án:** Không. Handler là một ngữ cảnh riêng. `unsafe-hashes` có thể cho phép hash khớp handler trong trường hợp legacy hẹp, nhưng nên chuyển handler sang listener.
+**Answer:** No. Handlers are a separate context. `unsafe-hashes` can allow matching handler hashes in narrow legacy scenarios, but handlers should be migrated to listeners.
 
-**Câu 7.** Vì sao nên bỏ `style-src 'unsafe-inline'` dù nó không trực tiếp bật JavaScript?
+**Question 7.** Why remove `style-src 'unsafe-inline'` even though it does not directly enable JavaScript?
 
-**Đáp án:** CSS không tin cậy có thể thay đổi giao diện, che nội dung hoặc control, tạo UI redress và làm người dùng hiểu sai trạng thái. Hãy dùng class/stylesheet và kiểm soát CSS động.
+**Answer:** Untrusted CSS can alter appearance, hide content or controls, create UI redressing, and mislead users about state. Use classes/stylesheets and constrain dynamic CSS.
 
-**Câu 8.** `script-src-attr 'none'` có vai trò gì?
+**Question 8.** What role does `script-src-attr 'none'` play?
 
-**Đáp án:** Chặn inline event handler attributes như onclick, kể cả khi script element được cấp quyền riêng bằng nonce/hash.
+**Answer:** It blocks inline event handler attributes like onclick, even when script elements are separately authorized by nonce/hash.
 
-**Câu 9.** Report-Only có chặn inline script vi phạm không?
+**Question 9.** Does Report-Only block violating inline scripts?
 
-**Đáp án:** Không. Nó ghi nhận violation để đánh giá policy; enforcement header mới thực sự chặn.
+**Answer:** No. It logs violations to evaluate the policy; an enforcing header performs actual blocking.
 
-**Câu 10.** Bỏ `unsafe-inline` có đủ để tuyên bố ứng dụng không còn XSS không?
+**Question 10.** Is removing `unsafe-inline` sufficient to declare an application free of XSS?
 
-**Đáp án:** Không. CSP có thể giảm khả năng thực thi nhưng vẫn có script gadget, nguồn được allowlist không an toàn, nonce misuse hoặc DOM sink khác. Cần output encoding, sanitizer, safe DOM API và sửa root cause.
+**Answer:** No. CSP reduces execution likelihood, yet script gadgets, unsafe allowlisted sources, nonce misuse, or other DOM sinks can still exist. Output encoding, sanitizers, safe DOM APIs, and root-cause fixes are required.
 
-## 13. Checklist loại bỏ unsafe-inline
+## 13. Checklist for removing unsafe-inline
 
-Trước khi gỡ ngoại lệ khỏi CSP, hãy kiểm tra:
+Before removing the exception from CSP, check:
 
-1. **Inventory script:** đã tìm inline `<script>`, event handler `on*` và URL `javascript:` chưa?
-2. **Inventory style:** đã tìm `<style>`, `style=` và thư viện sinh inline CSS chưa?
-3. **Directive chuyên biệt:** đã kiểm tra `script-src-elem`, `script-src-attr`, `style-src-elem`, `style-src-attr` chưa?
-4. **Externalize:** chuyển event handler sang `addEventListener` và stylesheet sang file/class.
-5. **Nonce/hash:** chọn nonce cho nội dung theo response, hash cho nội dung cố định.
-6. **Legacy:** nếu dùng `unsafe-hashes`, giới hạn hash, ghi rõ lý do và thời hạn loại bỏ.
-7. **CSP2/CSP3:** hiểu cách browser hỗ trợ nonce/hash và fallback; không coi policy lai là strict cho mọi browser.
-8. **Report-Only:** thu thập violation trên các luồng thực tế trước enforcement.
-9. **Enforcement:** bật theo route/staging, theo dõi lỗi và có rollback.
-10. **No accidental reopening:** không để directive `*-src-attr` mở lại inline sau khi `script-src` đã được siết.
-11. **Other defenses:** vẫn dùng output encoding, URL validation, sanitizer, Trusted Types và CSRF protection.
-12. **Review:** xác minh response header cuối cùng trên browser mục tiêu và loại bỏ ngoại lệ không còn cần.
+1. **Script inventory:** have you located all inline `<script>`, `on*` event handlers, and `javascript:` URLs?
+2. **Style inventory:** have you located all `<style>`, `style=`, and libraries generating inline CSS?
+3. **Specialized directives:** have you checked `script-src-elem`, `script-src-attr`, `style-src-elem`, and `style-src-attr`?
+4. **Externalize:** move event handlers to `addEventListener` and stylesheets to files/classes.
+5. **Nonce/hash:** choose nonces for per-response content and hashes for fixed content.
+6. **Legacy:** if using `unsafe-hashes`, restrict hashes, document rationale, and set a removal deadline.
+7. **CSP2/CSP3:** understand how browsers support nonces/hashes and fallbacks; do not treat hybrid policies as strict across all browsers.
+8. **Report-Only:** gather violations on real flows prior to enforcement.
+9. **Enforcement:** roll out by route/staging, monitor errors, and have a rollback.
+10. **No accidental reopening:** ensure `*-src-attr` directives do not reopen inline access after `script-src` is tightened.
+11. **Other defenses:** continue using output encoding, URL validation, sanitizers, Trusted Types, and CSRF protection.
+12. **Review:** verify final response headers in target browsers and remove unneeded exceptions.
 
-**Ghi nhớ:** `unsafe-inline` làm browser tin mọi inline script/style thuộc directive tương ứng. Với script, điều đó làm yếu trực tiếp khả năng CSP ngăn XSS; với style, nó mở đường cho CSS injection và thao túng giao diện. Hãy thay inline handler bằng listener, thay style attribute bằng class, dùng nonce/hash cho phần tử thực sự cần inline và kiểm tra cả các directive CSP3 chuyên biệt.
+**Key takeaway:** `unsafe-inline` makes the browser trust all inline scripts/styles under the corresponding directive. For scripts, this directly weakens CSP's ability to prevent XSS; for styles, it opens the door to CSS injection and UI manipulation. Replace inline handlers with listeners, replace style attributes with classes, use nonces/hashes for elements that genuinely must be inline, and inspect all specialized CSP3 directives.
 
-## Tài liệu tham khảo
+## References
 
 - [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/)
 - [W3C — Content Security Policy Level 2](https://www.w3.org/TR/CSP2/)
@@ -784,4 +784,3 @@ Trước khi gỡ ngoại lệ khỏi CSP, hãy kiểm tra:
 - [MDN — CSP: script-src-attr](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src-attr)
 - [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html)
 - [Google web.dev — Strict CSP](https://web.dev/articles/strict-csp)
-

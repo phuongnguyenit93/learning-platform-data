@@ -1,43 +1,43 @@
-# Tránh `antcall` hoặc sub-build không cần thiết để cải thiện hiệu năng Apache Ant
+# Avoiding Unnecessary `antcall` or Sub-Builds to Improve Apache Ant Performance
 
-> **Chủ đề:** Build Tool Ant  
-> **Nhóm kiến thức:** Hiệu năng  
-> **Trọng tâm:** Nhận diện những lần gọi lại target/buildfile gây tốn chi phí, chuyển sang đồ thị phụ thuộc hoặc cơ chế tái sử dụng tác vụ khi thích hợp, và giữ sub-build ở những ranh giới thực sự cần thiết.
+> **Topic:** Build Tool Ant  
+> **Knowledge Area:** Performance  
+> **Focus:** Identifying costly repeated target/buildfile invocations, switching to dependency graphs or task reuse mechanisms where appropriate, and keeping sub-builds only at boundaries where they are genuinely needed.
 
-Trong một dự án Apache Ant, chậm build không phải lúc nào cũng bắt nguồn từ `javac`, chạy kiểm thử hay đóng gói JAR. Một nguồn chi phí dễ bỏ qua là cách các target gọi lẫn nhau. Việc dùng `<antcall>` để “gọi hàm” trong cùng buildfile hoặc liên tục chạy lại buildfile con có thể khiến Ant **tạo nhiều đối tượng Project, nạp lại cấu hình và chạy lại các nhánh phụ thuộc**.
+In an Apache Ant project, slow builds do not always stem from `javac`, test execution, or JAR packaging. An easily overlooked source of overhead is how targets invoke one another. Using `<antcall>` to "call functions" within the same buildfile or repeatedly invoking child buildfiles can cause Ant to **instantiate multiple Project objects, reload configuration, and re-execute dependency chains**.
 
-Bài này giải thích chính xác cơ chế, các dấu hiệu cần nhận diện và cách tái cấu trúc build để loại bỏ công việc không cần thiết mà vẫn giữ đúng kết quả.
+This lesson explains the exact mechanism, the warning signs to spot, and how to restructure builds to eliminate redundant work while preserving exact outputs.
 
-## 1. Ba khái niệm cần phân biệt
+## 1. Three Concepts to Distinguish
 
-Ant tổ chức công việc bằng **task**, **target** và **Project**:
+Ant organizes work using **tasks**, **targets**, and **Projects**:
 
-- **Task** là thao tác cụ thể, chẳng hạn `<javac>`, `<copy>`, `<jar>` hoặc custom task.
-- **Target** là nhóm task có tên, có thể phụ thuộc target khác qua thuộc tính `depends`.
-- **Project** là ngữ cảnh thực thi chứa các target, property, reference, listener và trạng thái target đã chạy. Thông thường, chạy một buildfile tạo một Project chính.
+- **Task:** a concrete operation, such as `<javac>`, `<copy>`, `<jar>`, or a custom task.
+- **Target:** a named group of tasks that can depend on other targets via the `depends` attribute.
+- **Project:** the execution context holding targets, properties, references, listeners, and the record of targets already executed. Typically, running one buildfile creates one main Project.
 
-Các cơ chế nhìn giống nhau nhưng có chi phí khác nhau:
+Several mechanisms look similar but carry very different costs:
 
-| Cơ chế | Ant làm gì? | Trường hợp phù hợp |
+| Mechanism | What does Ant do? | Appropriate use case |
 |---|---|---|
-| `depends="prepare,compile"` | Lập thứ tự thực thi trên **cùng Project**; target chung chỉ chạy một lần trong lần thực thi đó | Điều phối công việc thuộc cùng buildfile |
-| `<antcall target="compile"/>` | Gọi target thông qua một **Project mới** từ buildfile hiện tại; cần khởi tạo/ngữ cảnh mới | Trường hợp hiếm cần chạy target với property khác hoặc cần Project riêng |
-| `<ant antfile="child/build.xml" .../>` | Thực thi một buildfile với **Project riêng** | Dự án con thật sự có buildfile và cấu hình độc lập |
-| `<subant>` | Điều phối nhiều Ant sub-build, thường là nhiều buildfile/module | Các module độc lập cần được gọi như các build riêng |
-| `<macrodef>` | Định nghĩa một task có tham số, dùng lại logic **trong Project hiện tại** | Lặp lại nhóm task với bộ tham số khác nhau |
-| `<import>` / `<include>` | Ghép định nghĩa target từ XML khác vào cùng Project | Tách file cấu hình nhưng vẫn có chung vòng đời build |
+| `depends="prepare,compile"` | Orders execution within the **same Project**; shared targets run only once per execution | Coordinating work within the same buildfile |
+| `<antcall target="compile"/>` | Invokes a target via a **new Project** created from the current buildfile; requires new initialization/context | Rare cases needing a target run with different properties or an isolated Project |
+| `<ant antfile="child/build.xml" .../>` | Executes a buildfile in a **separate Project** | True sub-projects with independent buildfiles and configurations |
+| `<subant>` | Coordinates multiple Ant sub-builds, typically across multiple buildfiles/modules | Independent modules that need to be invoked as separate builds |
+| `<macrodef>` | Defines a parameterized task, reusing logic **within the current Project** | Repeating a sequence of tasks with different parameters |
+| `<import>` / `<include>` | Merges target definitions from another XML file into the same Project | Splitting configuration files while sharing a single build lifecycle |
 
-**Phân biệt quan trọng:** `antcall`, `ant` và `subant` không mặc nhiên khởi động một JVM mới ở mỗi lần gọi. Thông thường chúng tạo Ant Project mới **bên trong JVM đang chạy**. Dù vậy, việc xử lý buildfile, dựng ngữ cảnh và chạy lại dependency vẫn tiêu tốn thời gian. Trường hợp gọi chương trình `ant` qua `<exec>` mới có thêm chi phí khởi động tiến trình/JVM bên ngoài.
+**Important distinction:** `antcall`, `ant`, and `subant` do not by default launch a new JVM for each call. Typically, they create a new Ant Project **inside the running JVM**. Even so, parsing/processing the buildfile, building the context, and re-running dependencies still consume time. Invoking `ant` via `<exec>` is what adds external process/JVM startup overhead.
 
-## 2. Vì sao `antcall` có thể làm build chậm?
+## 2. Why `antcall` Can Slow Down a Build
 
-Ant thực hiện `depends` như một đồ thị phụ thuộc: nếu `test` và `package` đều phụ thuộc `compile` thì trong **một Project**, Ant chỉ thực thi `compile` một lần trước các target cần nó.
+Ant executes `depends` as a dependency graph: if both `test` and `package` depend on `compile`, then within **one Project**, Ant executes `compile` only once before the targets that require it.
 
-Ngược lại, mỗi `<antcall>` có project riêng và lịch sử target riêng. Ant **không chia sẻ** thông tin “target `compile` đã chạy” giữa những Project đó.
+By contrast, each `<antcall>` gets its own Project and its own target-execution history. Ant **does not share** the knowledge that "target `compile` has already run" across those Projects.
 
-### Ví dụ đồ thị
+### Graph Example
 
-Giả sử:
+Suppose:
 
 ```xml
 <target name="prepare">...</target>
@@ -51,23 +51,23 @@ Giả sử:
 </target>
 ```
 
-Trong project mới cho `test`, Ant đi qua `prepare → compile → test`. Ở project mới cho `package`, Ant lại đi qua `prepare → compile → package`.
+In the new Project for `test`, Ant walks `prepare → compile → test`. In the new Project for `package`, Ant walks `prepare → compile → package` all over again.
 
 ```mermaid
 flowchart TD
-    R["release (Project chính)"] --> C1["antcall test → Project A"]
+    R["release (Main Project)"] --> C1["antcall test → Project A"]
     R --> C2["antcall package → Project B"]
     C1 --> P1["prepare"]
     P1 --> J1["compile"]
     J1 --> T["test"]
-    C2 --> P2["prepare lần nữa"]
-    P2 --> J2["compile lần nữa"]
+    C2 --> P2["prepare again"]
+    P2 --> J2["compile again"]
     J2 --> G["package"]
 ```
 
-Bước `<javac>` thứ hai có thể nhận ra class đã cập nhật và bỏ qua biên dịch lại. Tuy nhiên, target `compile` vẫn được *thực thi*: Ant phải xử lý thêm Project, target và các task kiểm tra tính mới. Nếu có generator không kiểm tra input, task xóa/thay file, mạng hoặc xử lý tài nguyên thì lượng công việc lặp lại còn lớn hơn.
+The second `<javac>` step may detect that class files are up to date and skip recompilation. However, the `compile` target still *executes*: Ant must initialize another Project, process targets, and run up-to-date checks. If there are generators that do not check inputs, tasks that delete or overwrite files, network calls, or resource processing, the duplicated work becomes much larger.
 
-Khi chuyển sang `depends`, mọi đường đi dùng chung một Project, nên dependency chung được thực thi đúng một lần:
+When refactored to `depends`, all paths share a single Project, so shared dependencies execute exactly once:
 
 ```xml
 <target name="release" depends="test,package"/>
@@ -75,22 +75,22 @@ Khi chuyển sang `depends`, mọi đường đi dùng chung một Project, nên
 
 ```mermaid
 flowchart TD
-    R["release (một Project)"] --> T["test"]
+    R["release (single Project)"] --> T["test"]
     R --> G["package"]
-    P["prepare"] --> J["compile chỉ một lần"]
+    P["prepare"] --> J["compile only once"]
     J --> T
     J --> G
 ```
 
-Sơ đồ biểu diễn quan hệ phụ thuộc. Ant thực thi các target theo thứ tự hợp lệ của đồ thị, **không chạy song song mặc định**.
+The diagram illustrates dependency relationships. Ant executes targets in a valid topological order, **not in parallel by default**.
 
-## 3. Tái cấu trúc từ `antcall` sang `depends`
+## 3. Refactoring from `antcall` to `depends`
 
-Đây là thay đổi thường đem lại lợi ích rõ ràng nhất khi các target thuộc **cùng một buildfile**, không cần tham số riêng cho mỗi lượt gọi.
+This change usually delivers the clearest benefit when targets reside in **the same buildfile** and do not require distinct parameters per invocation.
 
-### 3.1. Thiết kế ban đầu: các target con được gọi bằng `antcall`
+### 3.1. Initial Design: Child Targets Invoked via `antcall`
 
-Giả sử dự án có mã Java ở `src/main/java`:
+Suppose a project has Java source code in `src/main/java`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -109,7 +109,7 @@ Giả sử dự án có mã Java ở `src/main/java`:
     </target>
 
     <target name="test" depends="compile">
-        <!-- Thay bằng bộ kiểm thử thật của dự án. -->
+        <!-- Replace with the project's actual test suite. -->
         <echo message="Run unit tests"/>
     </target>
 
@@ -125,11 +125,11 @@ Giả sử dự án có mã Java ở `src/main/java`:
 </project>
 ```
 
-Với `ant release`, có hai lượt khởi tạo Project con. Các target `prepare` và `compile` được gọi qua cả hai nhánh.
+Running `ant release` initializes two child Projects. Both `prepare` and `compile` are invoked through both branches.
 
-### 3.2. Thiết kế tối ưu: mô tả quan hệ phụ thuộc
+### 3.2. Optimized Design: Declaring Dependency Relationships
 
-Giữ nguyên `prepare`, `compile`, `test` và `package`; chỉ đổi target điều phối:
+Keep `prepare`, `compile`, `test`, and `package` unchanged; update only the orchestrating target:
 
 ```xml
 <target name="release" depends="test,package">
@@ -137,18 +137,18 @@ Giữ nguyên `prepare`, `compile`, `test` và `package`; chỉ đổi target đ
 </target>
 ```
 
-Lúc này:
+Now:
 
-1. Ant vào `test`, thực hiện `prepare` và `compile` trước khi chạy test.
-2. Ant vào `package`, nhận thấy `compile` đã chạy trong Project hiện tại nên không chạy lại nó.
-3. Target `release` chạy phần thân sau khi các dependency đã hoàn thành.
-4. Nếu một dependency thất bại, quá trình thực thi thông thường sẽ dừng và không coi `release` là thành công.
+1. Ant enters `test`, executing `prepare` and `compile` before running tests.
+2. Ant enters `package`, sees that `compile` has already run in the current Project, and does not run it again.
+3. The `release` target executes its body after its dependencies complete.
+4. If a dependency fails, normal execution stops and `release` does not succeed.
 
-Dùng cách này khi các target cùng tham gia một quy trình build và có thể chia sẻ property/reference của Project.
+Use this pattern when targets participate in a single build pipeline and can share Project properties and references.
 
-### 3.3. Không tạo “target gọi lại target” chỉ để tổ chức code
+### 3.3. Avoid "Wrapper Targets Calling Other Targets" Just for Organization
 
-Ví dụ sau cũng thường dư thừa:
+The following pattern is also often redundant:
 
 ```xml
 <target name="compile-wrapper">
@@ -158,27 +158,27 @@ Ví dụ sau cũng thường dư thừa:
 <target name="run" depends="compile-wrapper"/>
 ```
 
-Nếu wrapper không có hành vi riêng, có thể chuyển thành:
+If the wrapper adds no behavior of its own, simplify it to:
 
 ```xml
 <target name="run" depends="compile"/>
 ```
 
-Nếu có tác vụ cần chạy sau `compile`, đặt chúng trực tiếp trong target phụ thuộc `compile`:
+If additional steps must run after `compile`, place them directly in a target that depends on `compile`:
 
 ```xml
 <target name="instrument" depends="compile">
-    <!-- Chạy instrumentation khi compile đã xong. -->
+    <!-- Run instrumentation once compile has finished. -->
 </target>
 ```
 
-**Nguyên tắc:** dependency mô tả “cần hoàn thành công việc gì trước”, còn thân target mô tả “làm gì tại bước này”. Không cần `antcall` để thực hiện lời gọi tuần tự giữa các target cùng ngữ cảnh.
+**Guiding rule:** dependencies express "what must finish beforehand", while the target body expresses "what to do at this step". You do not need `antcall` for sequential chaining between targets in the same context.
 
-## 4. Tái sử dụng logic có tham số: dùng `macrodef` thay vì `antcall`
+## 4. Reusing Parameterized Logic: Use `macrodef` Instead of `antcall`
 
-Một lý do phổ biến dùng `antcall` là muốn tái sử dụng “target như một hàm” và truyền giá trị bằng `<param>`.
+A common reason people reach for `antcall` is to reuse a "target like a function" and pass values via `<param>`.
 
-### 4.1. Cách dùng `antcall` cho từng tệp
+### 4.1. Using `antcall` Per File
 
 ```xml
 <target name="copy-one">
@@ -198,9 +198,9 @@ Một lý do phổ biến dùng `antcall` là muốn tái sử dụng “target 
 </target>
 ```
 
-Hai bản sao file tạo ra hai Project con. Nếu lặp lại hàng chục lần, số lần dựng Project tăng theo số thao tác, trong khi hành vi thực sự chỉ là copy file.
+Two file copies create two child Projects. Repeated dozens of times, the number of Project initializations scales with the number of operations, even though the real work is simply copying files.
 
-### 4.2. Dùng một `macrodef` trong Project hiện tại
+### 4.2. Using a `macrodef` in the Current Project
 
 ```xml
 <project name="assets" default="assemble">
@@ -223,20 +223,20 @@ Hai bản sao file tạo ra hai Project con. Nếu lặp lại hàng chục lầ
 </project>
 ```
 
-`<macrodef>` tạo một task tái sử dụng được. Cú pháp `@{source}` là **attribute của macro**, khác với `${source}` là **property của Ant**.
+`<macrodef>` defines a reusable task. The `@{source}` syntax refers to a **macro attribute**, distinct from `${source}`, which refers to an **Ant property**.
 
-Lợi ích:
+Benefits:
 
-- Không có Project mới cho mỗi lần gọi macro.
-- Không dùng property toàn cục để biểu diễn các tham số thay đổi giữa các lần gọi.
-- Có thể đặt logic xử lý chung trong một định nghĩa dễ bảo trì.
-- Các task được thực hiện ngay trong ngữ cảnh hiện tại, sử dụng cùng properties và references.
+- No new Project is created per macro invocation.
+- No global properties are used to represent parameters that vary between calls.
+- Shared logic lives in a single maintainable definition.
+- Tasks run directly in the current context, sharing the same properties and references.
 
-**Lưu ý về chức năng:** `macrodef` phù hợp khi cần lặp **chuỗi task có tham số**. Nó không tự thay thế cơ chế điều phối phụ thuộc giữa những target cấp cao; vai trò đó thuộc `depends`.
+**Functional note:** `macrodef` fits when repeating a **parameterized sequence of tasks**. It does not replace dependency orchestration across high-level targets; that role belongs to `depends`.
 
-### 4.3. Với nhiều file, ưu tiên một task xử lý cả tập dữ liệu
+### 4.3. For Many Files, Prefer One Task Operating on the Full Collection
 
-Nếu mục tiêu chỉ là copy toàn bộ thư mục, thậm chí hai lượt gọi `copy-config` còn không cần thiết:
+If the goal is simply copying a whole directory, even two `copy-config` calls are unnecessary:
 
 ```xml
 <target name="copy-configs">
@@ -246,17 +246,17 @@ Nếu mục tiêu chỉ là copy toàn bộ thư mục, thậm chí hai lượt 
 </target>
 ```
 
-`<copy>` cùng `<fileset>` có thể xử lý nhiều file trong một task, tận dụng cơ chế kiểm tra timestamp/độ mới của Ant. Điều này thường đơn giản và hiệu quả hơn lặp qua từng file rồi gọi build/target mới.
+`<copy>` paired with `<fileset>` processes multiple files in a single task, taking advantage of Ant's timestamp/up-to-date checks. This is usually simpler and more efficient than looping over individual files and spawning new builds or targets.
 
-Cùng tư duy áp dụng cho `<javac>`, `<jar>`, `<zip>` và các task nhận resource collection: ưu tiên gom các tài nguyên cùng loại vào một bước khi không có lý do chia nhỏ.
+The same mindset applies to `<javac>`, `<jar>`, `<zip>`, and other tasks accepting resource collections: prefer batching resources of the same kind into one step whenever there is no reason to split them.
 
-## 5. Phân biệt sub-build thật sự với lần tự gọi lại vô ích
+## 5. Distinguishing Genuine Sub-Builds from Wasteful Self-Invocations
 
-`<ant>` và `<subant>` có ích khi cần điều phối **những buildfile độc lập**. Vấn đề nằm ở cách dùng và số lần gọi, không nằm ở bản thân task.
+`<ant>` and `<subant>` are useful for coordinating **independent buildfiles**. The issue lies in how and how often they are invoked, not in the tasks themselves.
 
-### 5.1. Dấu hiệu sub-build không cần thiết
+### 5.1. Signs of Unnecessary Sub-Builds
 
-Xét cấu trúc:
+Consider this structure:
 
 ```text
 repo/
@@ -269,7 +269,7 @@ repo/
         └── build.xml
 ```
 
-Nếu `repo/build.xml` tự gọi lại chính nó bằng `<ant>` chỉ để thực hiện một target khác:
+If `repo/build.xml` invokes itself with `<ant>` just to execute another target:
 
 ```xml
 <target name="all">
@@ -278,25 +278,25 @@ Nếu `repo/build.xml` tự gọi lại chính nó bằng `<ant>` chỉ để th
 </target>
 ```
 
-thì hai lần chạy đang dựng lại Project từ cùng buildfile. Thông thường nên chuyển:
+then both invocations rebuild a Project from the exact same buildfile. Usually, this should become:
 
 ```xml
 <target name="all" depends="compile,package"/>
 ```
 
-Một dấu hiệu tương tự là các target `build-service-a`, `test-service-a`, `package-service-a` đều gọi đi gọi lại `modules/service-a/build.xml` theo những target mà bản thân buildfile con đã có thể điều phối.
+A similar warning sign is having `build-service-a`, `test-service-a`, and `package-service-a` targets repeatedly invoke `modules/service-a/build.xml` for targets that the child buildfile could coordinate itself.
 
-### 5.2. Khi nào nên giữ `<ant>`?
+### 5.2. When Should You Keep `<ant>`?
 
-Giữ sub-build nếu module:
+Keep a sub-build when a module:
 
-- Có buildfile riêng, vòng đời và default target riêng.
-- Cần tách property/reference và tên target khỏi Project điều phối.
-- Phải được build hoặc kiểm thử độc lập từ dòng lệnh.
-- Có cấu hình riêng khó hoặc không an toàn khi ép vào cùng một Project.
-- Được tổ chức theo nhiều kho mã, thư mục hoặc sản phẩm có ranh giới rõ ràng.
+- Has its own buildfile, lifecycle, and default target.
+- Needs its properties, references, and target names isolated from the orchestrating Project.
+- Must be buildable or testable standalone from the command line.
+- Has specific configuration that is difficult or unsafe to merge into a single Project.
+- Is organized across repositories, directories, or products with clear boundaries.
 
-Ví dụ một lời gọi hợp lý:
+Example of a reasonable invocation:
 
 ```xml
 <target name="package-service-a">
@@ -306,12 +306,12 @@ Ví dụ một lời gọi hợp lý:
 </target>
 ```
 
-Ở đây, chi phí Project mới phục vụ ranh giới module. Nhưng hãy tránh gọi đi gọi lại cùng một module nếu có thể để buildfile con tự xử lý đầy đủ quy trình một lần.
+Here, the cost of a new Project serves a real module boundary. Still, avoid calling the same module repeatedly when the child buildfile can execute the full sequence in a single call.
 
-Một cách giảm số lần gọi:
+One way to reduce calls:
 
 ```xml
-<!-- Parent chỉ gọi pipeline tổng hợp một lần. -->
+<!-- Parent calls the combined pipeline only once. -->
 <target name="verify-service-a">
     <ant antfile="modules/service-a/build.xml"
          target="verify"
@@ -319,7 +319,7 @@ Một cách giảm số lần gọi:
 </target>
 ```
 
-Trong `modules/service-a/build.xml`:
+In `modules/service-a/build.xml`:
 
 ```xml
 <target name="compile">...</target>
@@ -328,11 +328,11 @@ Trong `modules/service-a/build.xml`:
 <target name="verify" depends="test,package"/>
 ```
 
-Khi đó một Project con xử lý toàn bộ chuỗi `verify`, chia sẻ trạng thái dependency trong nội bộ nó.
+Here, a single child Project handles the entire `verify` chain and shares dependency state internally.
 
-### 5.3. `<subant>` không phải công cụ loại bỏ chi phí Project
+### 5.3. `<subant>` Does Not Eliminate Project Overhead
 
-Đối với các module độc lập cùng có buildfile, `<subant>` giúp điều phối có hệ thống:
+For independent modules that each have a buildfile, `<subant>` provides systematic orchestration:
 
 ```xml
 <target name="build-modules">
@@ -342,15 +342,15 @@ Khi đó một Project con xử lý toàn bộ chuỗi `verify`, chia sẻ trạ
 </target>
 ```
 
-Ví dụ này giảm XML lặp lại ở parent nhưng **không biến các sub-build thành một Project duy nhất**: mỗi buildfile vẫn được xử lý như sub-build. Hãy dùng `subant` vì cần quản lý nhiều build độc lập, không coi nó là cách tối ưu hiệu năng tự động.
+This reduces repetitive XML in the parent, **but does not merge sub-builds into one Project**: each buildfile is still executed as a sub-build. Use `subant` because you need to manage multiple independent builds, not as an automatic performance optimization.
 
-Với dự án có vài module lớn, ranh giới tách biệt có thể đáng giá hơn một ít thời gian khởi tạo. Với hàng trăm module nhỏ, cân nhắc kiến trúc điều phối để không lặp những tác vụ chuẩn bị chung ở từng sub-build.
+With a few large modules, isolation boundaries may outweigh slight startup costs. With hundreds of small modules, reconsider the orchestration architecture so common setup work is not repeated in every sub-build.
 
-## 6. Dùng `import` hoặc `include` khi chỉ muốn chia nhỏ file cấu hình
+## 6. Using `import` or `include` When You Only Want to Split Configuration Files
 
-Không phải cứ có nhiều file XML là cần sub-build. Nếu mục tiêu là tách file cho dễ đọc nhưng tất cả target thuộc cùng một ứng dụng, `<import>` hoặc `<include>` giúp tải các định nghĩa vào cùng Project.
+Having multiple XML files does not automatically require sub-builds. If the goal is splitting files for readability while all targets belong to the same application, `<import>` or `<include>` loads definitions into the same Project.
 
-Ví dụ:
+Example:
 
 ```text
 project/
@@ -387,24 +387,24 @@ File `build.xml`:
 </project>
 ```
 
-Target trong file được import hoạt động trong **cùng Project** với target ở file chính, nên không cần `<ant antfile="build/common.xml".../>` chỉ để gọi `compile`.
+Targets in the imported file run in the **same Project** as targets in the main file, so there is no need for `<ant antfile="build/common.xml".../>` just to call `compile`.
 
-Điểm cần cân nhắc trước khi đổi:
+Points to evaluate before switching:
 
-- `import` và `include` có quy tắc riêng về tên target/khả năng ghi đè hoặc tiền tố tên; cần giải quyết xung đột tên.
-- Property của Ant dùng chung và gần như bất biến sau khi được đặt. Những module từng cần property khác nhau có thể xung đột khi nhập chung.
-- Đường dẫn tương đối và `basedir` cần được xem xét, nhất là khi imported file từng được chạy độc lập. Khi cần đường dẫn bên cạnh file imported, có thể dùng property `ant.file.<tên-project-imported>` theo cơ chế Ant.
-- Nếu module cần chạy độc lập, thay bằng `import` có thể thay đổi hợp đồng build. Không nhất thiết phải áp dụng chỉ vì muốn giảm thời gian.
+- `import` and `include` have distinct rules around target names, overriding, and name prefixes; resolve naming collisions carefully.
+- Ant properties are shared and largely immutable once set. Modules that previously relied on different values for the same property name may collide when merged.
+- Relative paths and `basedir` must be reviewed, especially if the imported file was previously invoked standalone. When referencing paths beside an imported file, Ant provides properties like `ant.file.<imported-project-name>`.
+- If a module must run standalone, replacing sub-builds with `import` can alter its build contract. Do not apply it blindly solely to shave off time.
 
-**Quy tắc chọn:** tách cấu hình XML nhưng cùng vòng đời thì xem xét `import`/`include`; tách build độc lập thì giữ `ant`/`subant`.
+**Selection rule:** split XML configuration sharing one lifecycle → consider `import`/`include`; independent builds → keep `ant`/`subant`.
 
-## 7. Property và reference: lý do tránh refactor máy móc
+## 7. Properties and References: Why Mechanical Refactoring Fails
 
-Khi bỏ `antcall` hoặc `ant`, thay đổi lớn nhất không chỉ là tốc độ, mà là **ngữ cảnh thực thi**.
+When removing `antcall` or `ant`, the biggest change is not speed—it is **execution context**.
 
-### 7.1. Property trong Ant không phải biến có thể gán lại tùy ý
+### 7.1. Ant Properties Are Not Freely Reassignable Variables
 
-Thông thường một property được đặt một lần trong Project và những lần đặt tiếp theo không ghi đè giá trị đã có. Với `antcall`, mỗi Project con có bộ property riêng nên ta có thể truyền tham số bằng `<param>`:
+Normally, a property is set once in a Project and subsequent attempts do not overwrite the existing value. With `antcall`, each child Project gets its own property set, allowing parameters to be passed via `<param>`:
 
 ```xml
 <antcall target="render">
@@ -415,16 +415,16 @@ Thông thường một property được đặt một lần trong Project và nh
 </antcall>
 ```
 
-Đổi trực tiếp thành hai target `depends="render,render"` là **sai mục tiêu**: `render` chỉ chạy một lần trong cùng Project và không nhận hai giá trị `format` khác nhau.
+Directly converting this into `depends="render,render"` **fails the intended behavior**: `render` runs only once in the same Project and cannot receive two different `format` values.
 
-Nếu `render` thực chất chỉ là chuỗi task cần chạy hai lần với tham số khác, hãy chuyển logic đó thành `macrodef`:
+If `render` is actually a task sequence that needs to run twice with different parameters, move that logic into a `macrodef`:
 
 ```xml
 <macrodef name="render-one">
     <attribute name="format"/>
     <sequential>
         <echo message="Render output as @{format}"/>
-        <!-- Đặt task render thật ở đây. -->
+        <!-- Place actual render tasks here. -->
     </sequential>
 </macrodef>
 
@@ -434,19 +434,19 @@ Nếu `render` thực chất chỉ là chuỗi task cần chạy hai lần với
 </target>
 ```
 
-Nếu hai lượt thực sự phải có cấu hình Project khác nhau, `antcall` có thể vẫn là lựa chọn hợp lý.
+If both runs genuinely require separate Project configurations, `antcall` may still be the right tool.
 
-### 7.2. Thay đổi bên trong Project con không tự trở về Project cha
+### 7.2. Changes Inside a Child Project Do Not Propagate Back to the Parent
 
-Property được thiết lập trong một Project con **không trở thành property mới của Project cha** sau khi `antcall` hoặc `ant` kết thúc. Vì vậy, không dùng sub-build như một “hàm trả về property” theo cách thông thường.
+Properties set inside a child Project **do not become new properties in the parent Project** after `antcall` or `ant` finishes. Therefore, do not use sub-builds like a "function returning a property."
 
-Với `antcall`, `inheritAll` mặc định cho phép truyền các property hiện có sang Project con. `inheritRefs` kiểm soát việc truyền references và mặc định không bật; các reference có thể được truyền tường minh khi cần. Những property do người dùng truyền từ dòng lệnh thường có độ ưu tiên riêng và không thể tùy tiện bị `param` ghi đè.
+With `antcall`, `inheritAll` defaults to forwarding existing properties into the child Project. `inheritRefs` controls forwarding of references and is off by default; references can be passed explicitly when needed. User properties passed on the command line generally carry higher precedence and cannot simply be overridden by `param`.
 
-Sau khi đổi sang `depends` hoặc `macrodef`, các task chia sẻ cùng property/reference của Project chính. Điều này giảm việc tạo ngữ cảnh nhưng cũng đòi hỏi tránh phụ thuộc vào hành vi cô lập trước kia.
+After switching to `depends` or `macrodef`, tasks share the main Project's properties and references. This eliminates context-creation overhead, but requires avoiding reliance on the previous isolation behavior.
 
-### 7.3. `if` / `unless` không bỏ qua dependency của target
+### 7.3. `if` / `unless` Do Not Skip Target Dependencies
 
-Giả sử:
+Suppose:
 
 ```xml
 <target name="compile">
@@ -460,24 +460,24 @@ Giả sử:
 </target>
 ```
 
-Trong Ant, dependency được xử lý **trước khi** đánh giá `if`/`unless` trên thân target. Vì vậy, khi gọi `optional-test` mà không đặt `run.tests`, `compile` vẫn có thể chạy.
+In Ant, dependencies are evaluated **before** checking `if`/`unless` on the target body. Thus, calling `optional-test` when `run.tests` is unset can still run `compile`.
 
-Nếu chuyển từ điều kiện trong `antcall` sang một target phụ thuộc, cần thiết kế lại ranh giới kiểm tra điều kiện cho đúng. Không đặt điều kiện trên target cha rồi mặc định rằng toàn bộ dependency sẽ bị bỏ qua.
+If migrating conditional logic out of `antcall` into a dependent target, redesign the condition boundaries properly. Do not put a condition on the parent target assuming all its dependencies will be skipped.
 
-## 8. Giảm chi phí lặp ở mức task và artifact
+## 8. Reducing Repeated Work at the Task and Artifact Level
 
-Dù đã bỏ `antcall` không cần thiết, build vẫn có thể chậm nếu những target còn lại luôn làm lại công việc.
+Even after eliminating unnecessary `antcall` calls, a build can remain slow if the remaining targets always redo their work.
 
-### 8.1. Dùng các task có khả năng xử lý incremental
+### 8.1. Using Incremental-Capable Tasks
 
-Ant có nhiều cơ chế kiểm tra tính mới:
+Ant provides several freshness-checking mechanisms:
 
-- `<javac>` thường kiểm tra thời điểm cập nhật của source và class tương ứng, chỉ biên dịch source bị coi là cũ hơn hoặc chưa có class.
-- `<copy>` có thể bỏ qua file đích đã cập nhật.
-- `<jar>`/`<zip>` có cơ chế cập nhật archive tùy cấu hình.
-- `<uptodate>` có thể dùng để đặt property khi một tập output còn mới so với input.
+- `<javac>` typically compares modification timestamps of sources and corresponding class files, compiling only sources that are older or missing class files.
+- `<copy>` can skip destination files that are already up to date.
+- `<jar>`/`<zip>` support archive update behaviors depending on configuration.
+- `<uptodate>` sets a property when a target output set is newer than its inputs.
 
-Một ví dụ dùng `uptodate` để bỏ qua tác vụ đắt tiền:
+Example using `uptodate` to skip an expensive step:
 
 ```xml
 <target name="check-generated">
@@ -491,15 +491,15 @@ Một ví dụ dùng `uptodate` để bỏ qua tác vụ đắt tiền:
         depends="check-generated"
         unless="generated.current">
     <mkdir dir="build/generated"/>
-    <!-- Gọi generator thật và tạo schema.java ở đây. -->
+    <!-- Invoke the actual generator and produce schema.java here. -->
 </target>
 ```
 
-Ở ví dụ minh họa này, output phải do generator thật tạo ra; khi chỉ kiểm tra timestamp, có rủi ro một thay đổi logic generator hoặc cấu hình không được nhận ra. Trong dự án thực tế, cần coi file cấu hình, template và phiên bản generator là input khi chúng ảnh hưởng kết quả.
+In this illustrative example, the output must be produced by an actual generator; relying solely on timestamps risks missing changes to generator logic or configuration. In real projects, treat configuration files, templates, and the generator version as inputs whenever they affect output.
 
-### 8.2. Tránh target luôn xóa output trước khi build
+### 8.2. Avoiding Targets That Always Delete Outputs Before Building
 
-Ví dụ kém hiệu quả:
+Inefficient example:
 
 ```xml
 <target name="compile">
@@ -511,9 +511,9 @@ Ví dụ kém hiệu quả:
 </target>
 ```
 
-Nếu mỗi lần chạy `compile` đều xóa class, `javac` bắt buộc biên dịch lại. Trong luồng có nhiều `antcall`, vấn đề càng nghiêm trọng.
+If every `compile` execution deletes classes, `javac` is forced to recompile everything. In flows with multiple `antcall`s, the penalty compounds.
 
-Tốt hơn là tách `clean` thành target chủ động:
+Instead, separate `clean` into an explicit target:
 
 ```xml
 <target name="clean">
@@ -531,11 +531,11 @@ Tốt hơn là tách `clean` thành target chủ động:
 </target>
 ```
 
-Chạy `ant clean compile` khi cần build sạch; chạy `ant compile` hằng ngày để tận dụng incremental build.
+Run `ant clean compile` when a clean build is needed; run `ant compile` during daily development to leverage incremental builds.
 
-### 8.3. Đưa việc chuẩn bị dùng chung lên dependency chung
+### 8.3. Lifting Shared Preparation into a Common Dependency
 
-Nếu các target `lint`, `test` và `package` đều cần cùng một bước sinh metadata hoặc chuẩn bị thư mục, hãy cho chúng phụ thuộc một target `prepare` dùng chung:
+If `lint`, `test`, and `package` all require the same metadata generation or directory setup, make them all depend on a shared `prepare` target:
 
 ```xml
 <target name="prepare">...</target>
@@ -545,47 +545,47 @@ Nếu các target `lint`, `test` và `package` đều cần cùng một bước 
 <target name="verify" depends="lint,test,package"/>
 ```
 
-Trong cùng Project, `prepare` chỉ thực thi một lần. Đây là lợi ích trực tiếp của thiết kế đồ thị target đúng đắn.
+Within the same Project, `prepare` executes only once. This is a direct benefit of designing the target graph cleanly.
 
-## 9. Nhận diện nơi lãng phí trong một buildfile thực tế
+## 9. Spotting Waste in a Real Buildfile
 
-Khi đọc `build.xml` và các file được nhập, tìm trước các mẫu sau:
+When auditing `build.xml` and imported files, look for these patterns first:
 
-| Mẫu nhận diện | Câu hỏi cần trả lời | Hướng xử lý có thể phù hợp |
+| Pattern spotted | Question to answer | Likely appropriate fix |
 |---|---|---|
-| Nhiều `<antcall target="X"/>` trong target điều phối | Các target X có cần Project riêng không? | Dùng `depends` nếu cùng Project |
-| `<antcall>` với `<param>` lặp nhiều lần | Đây có phải các thao tác có tham số không? | Dùng `macrodef` |
-| `<ant antfile="build.xml".../>` gọi lại chính buildfile | Có tạo vòng đời build mới không cần thiết không? | Dùng dependency nội bộ |
-| Nhiều `<ant>` tới cùng buildfile con | Có thể tạo target `verify` hoặc `all` ở buildfile con không? | Gọi sub-build một lần |
-| Một `<antcall>` cho mỗi file | Task hiện có nhận `fileset`/resource collection không? | Xử lý hàng loạt |
-| `clean` là dependency của `compile` | Có đang xóa mọi output khi build thường ngày không? | Chỉ chạy `clean` theo yêu cầu |
-| `compile`, `generate` hoặc `archive` bị gọi lại | Output đã tồn tại nhưng task vẫn làm việc nặng? | Tối ưu incremental, khai báo input/output |
-| Sub-build mang nhiều property/reference từ cha | Có thực sự cần truyền hết môi trường này? | Xem xét `inheritAll="false"` và truyền cấu hình tường minh |
+| Multiple `<antcall target="X"/>` in an orchestrator target | Do targets X genuinely need separate Projects? | Use `depends` if in the same Project |
+| Repeated `<antcall>` with `<param>` | Are these parameterized task sequences? | Use `macrodef` |
+| `<ant antfile="build.xml".../>` calling the same buildfile | Is it creating unnecessary build lifecycles? | Use internal target dependencies |
+| Multiple `<ant>` calls to the same child buildfile | Can the child buildfile expose a `verify` or `all` target? | Invoke the sub-build once |
+| One `<antcall>` per file | Does the underlying task accept a `fileset`/resource collection? | Process in batch |
+| `clean` listed as a dependency of `compile` | Are routine builds wiping all outputs every time? | Run `clean` only when requested |
+| `compile`, `generate`, or `archive` re-running unnecessarily | Do outputs already exist while tasks still do heavy work? | Enable incremental checks, declare inputs/outputs |
+| Sub-builds inheriting many parent properties/references | Does the child genuinely need the whole parent environment? | Consider `inheritAll="false"` and explicit configuration |
 
-Không phải tất cả lần gọi `antcall` đều sai. Mỗi thay đổi cần dựa trên hợp đồng chức năng thực sự của target và kết quả đầu ra.
+Not every `antcall` is wrong. Every refactor should be grounded in each target's actual functional contract and expected outputs.
 
-## 10. Đo hiệu năng trước và sau thay đổi
+## 10. Measuring Performance Before and After Changes
 
-Không nên khẳng định một con số tăng tốc cố định, vì thời gian phụ thuộc số lượng target, kích thước buildfile, tính incremental của task, tốc độ đĩa, phiên bản Ant/JDK và dữ liệu cache.
+Never claim a fixed speedup percentage, because actual timings depend on target count, buildfile size, task incremental behavior, disk speed, Ant/JDK versions, and cache state.
 
-### 10.1. Đo đúng hai tình huống
+### 10.1. Measuring Both Scenarios Properly
 
-**Build sạch (cold build)**: xóa output qua `clean` trước khi chạy. Kiểm tra xem thay đổi có giảm overhead điều phối hay tác động bất lợi đến biên dịch/đóng gói.
+**Cold/clean build:** delete outputs via `clean` before running. Verify whether the change reduces orchestration overhead or negatively affects compilation/packaging.
 
-**Build lặp (warm build)**: chạy cùng lệnh khi source không đổi. Trường hợp này thường phơi bày thời gian bị lãng phí do tạo Project, parse cấu hình hoặc kiểm tra lặp.
+**Warm/repeated build:** run the same command with unchanged sources. This scenario often exposes time wasted on Project creation, configuration parsing, or repeated checks.
 
-Trong Bash:
+In Bash:
 
 ```bash
-# Cold run: clean rồi build.
+# Cold run: clean then build.
 ant -f build.xml clean
 time ant -f build.xml release
 
-# Warm run: không thay đổi source.
+# Warm run: no source changes.
 time ant -f build.xml release
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 ant -f build.xml clean
@@ -593,108 +593,108 @@ Measure-Command { ant -f build.xml release }
 Measure-Command { ant -f build.xml release }
 ```
 
-Khi so sánh hai cách tổ chức target, dùng cùng JDK/Ant, máy, bộ source, phụ thuộc và điều kiện cache tương đương. Chạy vài lần rồi so sánh trung vị/độ phân tán thay vì chỉ một phép đo.
+When comparing two target organizations, keep the JDK/Ant version, machine, source tree, dependencies, and cache conditions comparable. Run multiple iterations and compare median/spread instead of a single measurement.
 
-### 10.2. Quan sát target bị thực thi lại
+### 10.2. Observing Re-Executed Targets
 
-Lệnh `-verbose` giúp thấy thứ tự chạy và hoạt động của task:
+Running with `-verbose` reveals execution order and task activity:
 
 ```bash
 ant -f build.xml -verbose release
 ```
 
-Tìm số lần xuất hiện của các target như `prepare`, `compile` hoặc việc gọi lồng nhau đến buildfile. Khi build có nhiều module, ghi cả đường dẫn buildfile để tránh nhầm các target trùng tên.
+Count occurrences of targets such as `prepare`, `compile`, or nested buildfile calls. In multi-module builds, also record buildfile paths to avoid confusing identically named targets.
 
-Ant có khả năng dùng custom logger/listener để đo chi tiết. Tùy bản phân phối, có thể dùng `org.apache.tools.ant.listener.ProfileLogger` thông qua tham số `-logger`:
+Ant supports custom loggers/listeners for finer timing. Depending on your distribution, you can use `org.apache.tools.ant.listener.ProfileLogger` via `-logger`:
 
 ```bash
 ant -f build.xml \
   -logger org.apache.tools.ant.listener.ProfileLogger release
 ```
 
-Nếu bản Ant của bạn không cung cấp logger đó, có thể dùng log verbose kết hợp phép đo toàn tiến trình hoặc listener profiler tương thích. Thời gian logger chỉ là phần hỗ trợ: kết quả chính vẫn là thời gian thực thi và artifact đúng.
+If your Ant distribution does not provide that logger, combine verbose logs with process-level timing or a compatible profiling listener. Logger timings are supporting evidence; the primary proof remains actual execution time and valid artifacts.
 
-### 10.3. Bảng ghi nhận kết quả
+### 10.3. Results Recording Table
 
-| Chỉ số | Trước refactor | Sau refactor |
+| Metric | Before refactor | After refactor |
 |---|---|---|
-| Tổng số lần gọi `antcall` / sub-build | Đếm từ luồng chạy | Đếm lại |
-| Số lượt `compile` trong một lần `release` | Quan sát log | Kỳ vọng giảm nếu trùng |
-| Thời gian cold build | Đo thực tế | Đo thực tế |
-| Thời gian warm build | Đo thực tế | Đo thực tế |
-| Tập artifact cuối cùng | Ghi danh sách và checksum | So sánh với baseline |
-| Kết quả kiểm thử, exit code | Ghi nhận | Phải giữ hợp đồng |
+| Total `antcall` / sub-build invocations | Count from execution flow | Re-count |
+| `compile` executions during one `release` | Observe in log | Expect reduction if duplicated |
+| Cold build time | Measure directly | Measure directly |
+| Warm build time | Measure directly | Measure directly |
+| Final artifact set | Record file list and checksums | Compare against baseline |
+| Test results, exit code | Record | Must preserve contract |
 
-Đặc biệt, **số lần gọi `compile` giảm không đồng nghĩa chắc chắn với số lần biên dịch class giảm**: một số lượt trước đó có thể chỉ là kiểm tra up-to-date. Cần phân biệt số target chạy, số task chạy và số nguồn thực sự được biên dịch.
+In particular, **fewer `compile` target executions does not automatically mean fewer class compilations**: some prior calls may only have run up-to-date checks. Distinguish target executions, task executions, and files actually compiled.
 
-## 11. Các lỗi có thể xảy ra khi tối ưu
+## 11. Potential Pitfalls During Optimization
 
-### 11.1. Phụ thuộc thứ tự sai
+### 11.1. Incorrect Ordering Dependencies
 
-Nếu target `package` cần đầu ra của `test` nhưng chỉ phụ thuộc `compile`, việc chuyển sang `depends="package,test"` có thể làm thay đổi thứ tự trước đây.
+If `package` requires outputs from `test` but only declared a dependency on `compile`, switching to `depends="package,test"` can break the previous order.
 
-**Cách xử lý:** khai báo quan hệ nghiệp vụ thực, chẳng hạn `package depends="test"` nếu đóng gói phải đợi test. Không dùng thứ tự lời gọi `antcall` như một cách ngầm định để che giấu dependency thiếu.
+**How to handle:** declare the true domain relationship, such as `package` having `depends="test"` if packaging must wait for tests. Do not use `antcall` call order to implicitly mask missing dependencies.
 
-### 11.2. Muốn chạy target hai lần nhưng `depends` chỉ chạy một lần
+### 11.2. Needing a Target to Run Twice When `depends` Runs It Once
 
-Một target chạy hai lần với tham số khác nhau là hành vi **khác** target được yêu cầu bởi hai dependency. Nếu logic cần lặp, dùng `macrodef` hoặc chia thành các target riêng có output riêng; nếu cần Project cô lập theo lượt, giữ `antcall` có chủ đích.
+Running a target twice with different parameters is **different** from a target being required by two dependencies. If logic must repeat, use `macrodef` or split into separate targets with separate outputs; if per-call Project isolation is genuinely required, keep `antcall` intentionally.
 
-### 11.3. Property bị “đóng băng”
+### 11.3. "Frozen" Properties
 
-Khi nhập hai buildfile độc lập vào một Project, cả hai có thể dùng cùng property `build.dir` nhưng kỳ vọng giá trị khác nhau. Vì property không tùy ý ghi đè, output có thể bị ghi vào nhầm thư mục.
+When importing two standalone buildfiles into one Project, both might use `build.dir` while expecting different values. Because properties are immutable by default, outputs could be written to the wrong directory.
 
-**Cách xử lý:** đặt namespace property rõ ràng, ví dụ `module.a.build.dir` và `module.b.build.dir`, hoặc giữ build độc lập.
+**How to handle:** namespace properties clearly, such as `module.a.build.dir` and `module.b.build.dir`, or keep the builds separate.
 
-### 11.4. Không còn classpath/reference ở Project con
+### 11.4. Missing Classpaths/References in Child Projects
 
-Chuyển từ `<ant>` sang `<import>` có thể khiến cách tạo/đăng ký `path`, `taskdef`, classloader hoặc reference đổi ngữ cảnh. Ngược lại, giữ `antcall` mà quên `inheritRefs` có thể làm Project con không nhìn thấy reference cần dùng.
+Migrating from `<ant>` to `<import>` can alter the context in which `path`, `taskdef`, classloaders, or references are created and registered. Conversely, keeping `antcall` while forgetting `inheritRefs` can prevent a child Project from seeing required references.
 
-**Cách xử lý:** khai báo rõ classpath/reference và kiểm thử đúng các target chính của mỗi cấu hình, không chỉ nhìn thời gian chạy.
+**How to handle:** declare classpaths/references explicitly and test the main targets of each configuration, rather than checking runtime alone.
 
-### 11.5. Vòng phụ thuộc
+### 11.5. Circular Dependencies
 
-Khi thay lời gọi target bằng `depends`, đừng tạo vòng như:
+When replacing target calls with `depends`, avoid creating cycles such as:
 
 ```xml
 <target name="compile" depends="package"/>
 <target name="package" depends="compile"/>
 ```
 
-Ant phát hiện dependency vòng và dừng build. Cần thiết kế đồ thị một chiều theo các giai đoạn: `prepare → compile → test/package → release`.
+Ant detects circular dependencies and aborts the build. Design a directed acyclic graph across stages: `prepare → compile → test/package → release`.
 
-### 11.6. Dùng `<parallel>` để bù cho thiết kế chưa tốt
+### 11.6. Using `<parallel>` to Compensate for Poor Structure
 
-`<parallel>` có thể chạy nhiều task đồng thời, nhưng không tự giải quyết việc các Project con lặp dependency, tranh chấp thư mục output hoặc file log. Chỉ xét song song hóa sau khi ranh giới dữ liệu và công việc độc lập đã rõ; nếu không dễ phát sinh race condition, kết quả không ổn định và lỗi khó tái hiện.
+`<parallel>` can run multiple tasks concurrently, but it does not fix child Projects repeating dependencies, competing over output directories, or interleaving log files. Consider parallelization only after data boundaries and task independence are clear; otherwise, race conditions, non-deterministic results, and hard-to-reproduce failures are likely.
 
-## 12. Quy trình refactor từng bước
+## 12. Step-by-Step Refactoring Workflow
 
-Có thể áp dụng trình tự sau cho một build lớn:
+Apply the following sequence to a large build:
 
-1. **Xác định entry point thực tế**: các lệnh mà người phát triển và CI đang chạy, chẳng hạn `ant test`, `ant package`, `ant release`.
-2. **Vẽ luồng target và các sub-build**: ghi lại tên target, file build, property/param được truyền và những target dùng chung.
-3. **Phân loại lời gọi**: target cùng Project, logic có tham số, hoặc buildfile con thực sự độc lập.
-4. **Thay đúng cơ chế**: `depends` cho quan hệ tiên quyết, `macrodef` cho thao tác có tham số, `fileset` cho tác vụ theo lô, `import` cho cấu hình dùng chung; giữ `ant`/`subant` khi cần độc lập.
-5. **Giữ kết quả**: so sánh file đầu ra, cấu trúc archive, tham số test và mã thoát của luồng cũ/mới.
-6. **Đo lại**: kiểm tra cold/warm build, số target bị gọi lặp và report của CI.
-7. **Loại bỏ các đường gọi cũ**: sau khi luồng mới vận hành đúng, xóa wrapper/target dư thừa để tránh hai cách gọi song song.
+1. **Identify real entry points:** the commands developers and CI actually run, such as `ant test`, `ant package`, `ant release`.
+2. **Map the target and sub-build flow:** record target names, buildfiles, passed properties/params, and shared targets.
+3. **Classify invocations:** same-Project targets, parameterized logic, or genuinely independent child buildfiles.
+4. **Substitute the right mechanism:** `depends` for prerequisites, `macrodef` for parameterized steps, `fileset` for batch operations, `import` for shared configuration; retain `ant`/`subant` where independence is needed.
+5. **Preserve outputs:** compare generated files, archive structure, test arguments, and exit codes between old and new flows.
+6. **Re-measure:** check cold/warm builds, repeated target counts, and CI reports.
+7. **Remove legacy call paths:** once the new flow works reliably, remove obsolete wrapper/helper targets to avoid maintaining two parallel paths.
 
-Một bảng lựa chọn nhanh:
+Quick selection table:
 
-| Nhu cầu | Giải pháp ưu tiên |
+| Requirement | Preferred solution |
 |---|---|
-| “Trước khi `release`, phải chạy `test` và `package`” | `depends="test,package"` |
-| “Chạy cùng chuỗi task nhiều lần với tham số khác” | `macrodef` |
-| “Copy hoặc đóng gói hàng trăm file” | Một task với `fileset`/resource collection |
-| “Chia XML dài thành nhiều file nhưng dùng chung build” | `import` / `include` |
-| “Xây các module có buildfile và môi trường riêng” | `ant` hoặc `subant`, mỗi module được gọi tối thiểu cần thiết |
-| “Phải chạy cùng target với các property Project độc lập” | Có thể giữ `antcall` có chủ đích |
-| “Cần một JVM/process riêng cho một thao tác” | Cấu hình fork/tiến trình ngoài phù hợp; đừng giả định `antcall` tạo JVM riêng |
+| "Before `release`, `test` and `package` must run" | `depends="test,package"` |
+| "Run the same task sequence repeatedly with different parameters" | `macrodef` |
+| "Copy or package hundreds of files" | A single task with `fileset`/resource collection |
+| "Split a long XML into multiple files sharing one build" | `import` / `include` |
+| "Build modules with separate buildfiles and environments" | `ant` or `subant`, invoking each module as few times as needed |
+| "Must run the same target with independent Project properties" | Keep `antcall` intentionally |
+| "Need a separate JVM/process for an operation" | Configure appropriate fork/external process options; do not assume `antcall` spawns a new JVM |
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Nhận diện dependency bị lặp
+### Exercise 1 — Identifying Duplicated Dependencies
 
-Cho buildfile:
+Given the buildfile:
 
 ```xml
 <project default="all">
@@ -715,30 +715,30 @@ Cho buildfile:
 </project>
 ```
 
-Yêu cầu:
+Tasks:
 
-- Dự đoán số lượt `INIT` và `COMPILE` trong luồng gọi hiện tại.
-- Thay duy nhất target `all` bằng cấu trúc dependency phù hợp.
-- Chạy `ant -verbose all` cho từng phiên bản và quan sát khác biệt.
-- Giải thích tại sao hai thông báo lặp không có nghĩa Ant chạy hai JVM khác nhau.
+- Predict how many times `INIT` and `COMPILE` will print in the current flow.
+- Replace only the `all` target with an appropriate dependency structure.
+- Run `ant -verbose all` on each version and observe the difference.
+- Explain why two repeated messages do not mean Ant started two separate JVMs.
 
-### Bài 2 — Thay lời gọi theo tham số bằng macro
+### Exercise 2 — Replacing Parameterized Calls with a Macro
 
-Cho target copy cấu hình được gọi ba lần bằng `antcall` và `param`. Tạo `macrodef` nhận `source` và `destination`, gọi ba lần trong cùng một target. Sau đó thử thay ba lời gọi macro bằng một `<copy>` kèm `<fileset>` nếu cả ba nguồn cùng một thư mục.
+Given a config-copy target called three times using `antcall` and `param`, create a `macrodef` accepting `source` and `destination` and call it three times within a single target. Next, try replacing the three macro calls with one `<copy>` and `<fileset>` if all three sources live in the same directory.
 
-### Bài 3 — Giữ ranh giới module
+### Exercise 3 — Preserving Module Boundaries
 
-Có ba module, mỗi module có `build.xml` độc lập với target `compile`, `test` và `package`. Parent đang gọi từng target bằng ba `<ant>` riêng cho từng module.
+Suppose three modules each have an independent `build.xml` with `compile`, `test`, and `package` targets. The parent currently invokes each target using three separate `<ant>` calls per module.
 
-Thiết kế target `verify` bên trong mỗi module sử dụng `depends`; parent chỉ gọi `verify` một lần cho mỗi module. So sánh số Project con được tạo trước và sau mà vẫn giữ khả năng build từng module độc lập.
+Design a `verify` target inside each module using `depends`; have the parent invoke `verify` only once per module. Compare the number of child Projects created before and after while keeping each module independently buildable.
 
-### Bài 4 — Giữ đúng hợp đồng hành vi
+### Exercise 4 — Preserving Behavioral Contracts
 
-Một target `render` được `antcall` hai lần với `format=html` và `format=pdf`. Chứng minh tại sao `depends="render"` không thay thế được. Chọn `macrodef` hoặc giữ `antcall` theo nhu cầu cách ly, rồi xác nhận cả hai artifact đều xuất hiện.
+A `render` target is called twice via `antcall` with `format=html` and `format=pdf`. Prove why `depends="render"` cannot replace it. Choose either `macrodef` or keeping `antcall` depending on isolation needs, then confirm both artifacts are produced.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Apache Ant — Targets và `depends`](https://ant.apache.org/manual/targets.html)
+- [Apache Ant — Targets and `depends`](https://ant.apache.org/manual/targets.html)
 - [Apache Ant — `antcall` task](https://ant.apache.org/manual/Tasks/antcall.html)
 - [Apache Ant — `ant` task](https://ant.apache.org/manual/Tasks/ant.html)
 - [Apache Ant — `subant` task](https://ant.apache.org/manual/Tasks/subant.html)
@@ -747,4 +747,4 @@ Một target `render` được `antcall` hai lần với `format=html` và `form
 - [Apache Ant — `include` task](https://ant.apache.org/manual/Tasks/include.html)
 - [Apache Ant — `copy` task](https://ant.apache.org/manual/Tasks/copy.html)
 
-**Ghi nhớ:** hiệu năng Ant phụ thuộc rất nhiều vào ranh giới Project và thiết kế đồ thị target. Một Project với các dependency khai báo đúng sẽ tránh được việc khởi tạo lại và thực thi lặp các target dùng chung. `antcall` và sub-build vẫn hữu ích khi cần bộ property, reference hoặc vòng đời build độc lập; giá trị tối ưu nằm ở việc **chỉ dùng chúng khi sự độc lập đó thực sự cần thiết**.
+**Key takeaway:** Ant performance relies heavily on Project boundaries and target graph design. A single Project with properly declared dependencies avoids re-initialization and repeated execution of shared targets. `antcall` and sub-builds remain valuable whenever independent properties, references, or lifecycles are required; optimization value comes from **using them only when that independence is truly needed**.

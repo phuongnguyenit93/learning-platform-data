@@ -1,14 +1,14 @@
-# ICE candidate trong WebRTC
+# ICE candidates in WebRTC
 
-## 1. ICE candidate là gì?
+## 1. What is an ICE candidate?
 
-**ICE candidate** là một địa chỉ và thông tin truyền tải mà một thiết bị có thể dùng để thử thiết lập kết nối WebRTC với peer khác. Candidate mô tả một đường đi tiềm năng qua mạng: địa chỉ IP, port, transport protocol và loại candidate. Browser thu thập các candidate, trao đổi chúng qua signaling, kiểm tra các cặp candidate rồi chọn đường truyền hoạt động được.
+An **ICE candidate** is a network address and transport description that a device can use to attempt establishing a WebRTC connection with another peer. A candidate describes a potential network path: IP address, port, transport protocol, and candidate type. Browsers gather candidates, exchange them via signaling, test candidate pairs, and select a working path.
 
-ICE là viết tắt của **Interactive Connectivity Establishment**. Nó giải quyết bài toán hai thiết bị có thể nằm sau NAT, firewall hoặc nhiều lớp mạng khác nhau. Hai peer không thể chỉ đoán địa chỉ của nhau rồi kết nối trực tiếp; chúng cần thu thập các địa chỉ có thể sử dụng và kiểm tra đường truyền thực tế.
+ICE stands for **Interactive Connectivity Establishment**. It solves the problem where two devices may sit behind NAT, firewalls, or different network layers. Two peers cannot simply guess each other's addresses and connect directly; they must gather usable addresses and verify actual network reachability.
 
-Một candidate không bảo đảm kết nối sẽ thành công. Nó chỉ là một khả năng để ICE agent thử. Candidate pair phải vượt qua connectivity checks thì mới có thể được chọn làm đường truyền.
+A candidate does not guarantee a connection will succeed. It is merely an option for the ICE agent to try. A candidate pair must pass connectivity checks before it can be selected as the active path.
 
-Ví dụ cấu hình STUN và TURN cho một peer connection:
+Example STUN and TURN configuration for a peer connection:
 
 ```js
 const pc = new RTCPeerConnection({
@@ -23,39 +23,39 @@ const pc = new RTCPeerConnection({
 });
 ```
 
-STUN giúp peer khám phá địa chỉ được NAT ánh xạ ra bên ngoài và hỗ trợ connectivity checks. TURN cung cấp địa chỉ relay khi hai peer không thể truyền trực tiếp. ICE phối hợp các candidate đó để tìm đường truyền phù hợp.
+STUN helps a peer discover its externally mapped NAT address and supports connectivity checks. TURN provides a relay address when two peers cannot transmit directly. ICE coordinates these candidates to find a suitable path.
 
-**Nguyên tắc:** ICE candidate là dữ liệu mạng cần được trao đổi và kiểm tra trong một phiên WebRTC. Candidate không phải danh tính người dùng, không chứng minh peer đáng tin và không thay thế xác thực signaling, DTLS hoặc quyền truy cập ứng dụng.
+**Principle:** An ICE candidate is network data that must be exchanged and tested within a WebRTC session. A candidate is not user identity, does not prove a peer is trustworthy, and does not replace signaling authentication, DTLS, or application access control.
 
-Bài viết thuộc chương **WebRTC** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Nội dung kết nối ICE candidate với STUN, TURN, SDP, signaling, NAT, candidate pair, quyền riêng tư địa chỉ IP và bảo vệ kết nối WebRTC.
+This article belongs to the **WebRTC** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. It connects ICE candidates with STUN, TURN, SDP, signaling, NAT, candidate pairs, IP address privacy, and securing WebRTC connections.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ICE candidate và vai trò của ICE trong thiết lập kết nối WebRTC.
-- Phân biệt host, server-reflexive, peer-reflexive và relay candidate.
-- Hiểu STUN, TURN và vì sao STUN không phải media relay.
-- Theo dõi quá trình gathering và trạng thái ICE.
-- Phân biệt non-trickle ICE với trickle ICE.
-- Giải thích candidate pair, connectivity check, nomination và selected pair.
-- Xử lý candidate event và gửi candidate qua signaling an toàn.
-- Nhận diện tác động của NAT, firewall, VPN và TURN tới khả năng kết nối.
-- Đánh giá rủi ro lộ địa chỉ IP và lựa chọn relay-only khi cần.
-- Thực hành quan sát candidate và kết nối data channel trên localhost.
+- Explain ICE candidates and ICE's role in establishing WebRTC connections.
+- Distinguish host, server-reflexive, peer-reflexive, and relay candidates.
+- Understand STUN, TURN, and why STUN is not a media relay.
+- Track the gathering process and ICE states.
+- Distinguish non-trickle ICE from trickle ICE.
+- Explain candidate pairs, connectivity checks, nomination, and the selected pair.
+- Handle candidate events and exchange candidates safely over signaling.
+- Identify the impact of NAT, firewalls, VPNs, and TURN on connectivity.
+- Evaluate IP address leakage risks and choose relay-only when needed.
+- Practice observing candidates and data channel connections on localhost.
 
-## 2. ICE nằm ở đâu trong quá trình WebRTC?
+## 2. Where does ICE fit in WebRTC?
 
-WebRTC cần một kênh signaling để hai peer trao đổi thông tin ban đầu. Signaling thường do ứng dụng tự xây dựng bằng WebSocket, HTTP hoặc một cơ chế truyền tin khác. WebRTC không bắt buộc một giao thức signaling cụ thể.
+WebRTC requires a signaling channel for two peers to exchange initial setup information. Signaling is usually built by the application using WebSockets, HTTP, or another messaging mechanism. WebRTC does not mandate a specific signaling protocol.
 
-Một luồng thiết lập kết nối thường gồm:
+A typical connection setup flow includes:
 
-1. Ứng dụng tạo `RTCPeerConnection` với cấu hình ICE server.
-2. Một peer tạo offer SDP và gọi `setLocalDescription()`.
-3. Browser thu thập ICE candidate.
-4. Offer và candidate được gửi qua signaling tới peer còn lại.
-5. Peer kia gọi `setRemoteDescription()`, tạo answer và gửi lại.
-6. Hai bên trao đổi candidate theo signaling.
-7. ICE kiểm tra candidate pair và chọn đường truyền.
-8. Khi transport kết nối, media hoặc data channel có thể truyền qua kết nối đã thiết lập.
+1. The application creates an `RTCPeerConnection` with ICE server configuration.
+2. One peer creates an SDP offer and calls `setLocalDescription()`.
+3. The browser gathers ICE candidates.
+4. The offer and candidates are sent via signaling to the other peer.
+5. The other peer calls `setRemoteDescription()`, creates an answer, and sends it back.
+6. Both sides exchange candidates via signaling.
+7. ICE checks candidate pairs and selects a path.
+8. Once transport connects, media or data channels can flow over the established connection.
 
 ```mermaid
 sequenceDiagram
@@ -85,132 +85,132 @@ sequenceDiagram
     A->>B: Selected candidate pair carries data
 ```
 
-Sơ đồ minh họa signaling và ICE có thể diễn ra xen kẽ. Với trickle ICE, candidate được chuyển ngay khi phát hiện, không cần đợi toàn bộ quá trình gathering kết thúc.
+The diagram shows that signaling and ICE can occur interleaved. With trickle ICE, candidates are transferred as soon as they are discovered without waiting for the entire gathering process to finish.
 
-### 2.1. ICE, STUN và TURN khác nhau
+### 2.1. ICE, STUN, and TURN are different
 
-| Thành phần | Vai trò | Không làm gì |
+| Component | Role | What it does not do |
 |---|---|---|
-| ICE | Thu thập, kiểm tra và chọn đường truyền giữa hai peer | Không phải signaling server |
-| STUN | Giúp phát hiện địa chỉ reflexive qua NAT và hỗ trợ connectivity checks | Không chuyển tiếp media như TURN |
-| TURN | Cấp relay address và chuyển tiếp packet khi đường trực tiếp không hoạt động | Không phải nơi xác thực tài khoản ứng dụng |
-| SDP | Mô tả media/data channel, codec, transport và thông tin ICE cần trao đổi | Không phải giao thức signaling bắt buộc |
-| Signaling | Chuyển offer, answer và candidate giữa các peer | Không tự kiểm tra đường mạng có kết nối được hay không |
+| ICE | Gathers, tests, and selects the path between two peers | Not a signaling server |
+| STUN | Helps discover NAT-reflexive addresses and supports connectivity checks | Does not relay media like TURN |
+| TURN | Allocates relay addresses and forwards packets when direct paths fail | Does not authenticate application accounts |
+| SDP | Describes media/data channels, codecs, transports, and ICE info to exchange | Not a mandatory signaling protocol |
+| Signaling | Transfers offers, answers, and candidates between peers | Does not check whether the network path is reachable |
 
-STUN server có thể giúp một peer biết địa chỉ public mapping mà NAT đang sử dụng. Nhưng việc biết địa chỉ đó không bảo đảm peer còn lại có thể gửi packet tới được. Connectivity checks của ICE mới xác minh đường truyền.
+A STUN server can tell a peer what public mapping NAT is using. However, knowing that address does not guarantee the other peer can send packets to it. ICE connectivity checks verify the actual path.
 
-TURN relay nhận packet từ một peer rồi chuyển tiếp tới peer kia. Vì vậy, TURN tăng khả năng kết nối trong mạng bị hạn chế, đổi lại tiêu tốn băng thông và tài nguyên relay.
+A TURN relay receives packets from one peer and forwards them to the other. Therefore, TURN improves connectivity in restricted networks, at the cost of relay bandwidth and resources.
 
-### 2.2. Candidate không phải một kết nối đã thành công
+### 2.2. A candidate is not a successful connection
 
-Ví dụ browser thu được một host candidate và một server-reflexive candidate. Điều đó không có nghĩa cả hai địa chỉ đều có thể được peer kia truy cập.
+Suppose the browser obtains a host candidate and a server-reflexive candidate. That does not mean either address is reachable by the other peer.
 
-Một số nguyên nhân khiến candidate không hoạt động:
+Reasons a candidate may fail to work:
 
-- NAT không cho phép packet đi vào theo mapping đã tạo.
-- Firewall chặn UDP hoặc port cần thiết.
-- Mạng doanh nghiệp giới hạn traffic peer-to-peer.
-- Hai peer nằm sau symmetric NAT hoặc CGNAT.
-- VPN thay đổi interface và route.
-- Candidate đã cũ vì mạng thay đổi.
-- Peer nhận candidate sau khi ICE generation đã được restart.
+- NAT drops incoming packets for the created mapping.
+- A firewall blocks UDP or required ports.
+- A corporate network restricts peer-to-peer traffic.
+- Both peers sit behind symmetric NAT or CGNAT.
+- A VPN alters interfaces and routes.
+- The candidate is stale because the network changed.
+- The peer receives the candidate after the ICE generation restarted.
 
-ICE cần kiểm tra candidate pair và có thể chọn TURN relay nếu các đường trực tiếp thất bại.
+ICE must check candidate pairs and may choose a TURN relay if direct paths fail.
 
-## 3. Các loại ICE candidate
+## 3. Types of ICE candidates
 
-ICE định nghĩa một số loại candidate. Mỗi loại đại diện cho một cách peer có thể được định tuyến tới.
+ICE defines several candidate types. Each type represents a way a peer may be routed to.
 
 ### 3.1. Host candidate
 
-**Host candidate** đại diện cho địa chỉ trên một network interface của thiết bị, ví dụ interface Wi-Fi, Ethernet hoặc loopback.
+A **host candidate** represents an address on a local network interface of the device, such as Wi-Fi, Ethernet, or loopback.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 candidate:1 1 udp 2122260223 192.168.1.25 54000 typ host
 ```
 
-Địa chỉ ở đây chỉ là ví dụ. Browser hiện đại có thể che địa chỉ local bằng hostname mDNS dạng ngẫu nhiên kết thúc bằng `.local` để giảm việc website và peer khác quan sát trực tiếp địa chỉ IP nội bộ.
+The address shown here is just an example. Modern browsers may mask local addresses with randomized mDNS hostnames ending in `.local` to prevent websites and peers from directly observing internal IP addresses.
 
-Host candidate thường cho phép kết nối trực tiếp trong cùng LAN hoặc giữa các interface có route phù hợp. Tuy nhiên, firewall local hoặc policy của browser vẫn có thể ảnh hưởng.
+Host candidates often allow direct connections within the same LAN or between interfaces with valid routes. However, local firewalls or browser policies can still affect connectivity.
 
 ### 3.2. Server-reflexive candidate (srflx)
 
-**Server-reflexive candidate** là địa chỉ mapping mà peer quan sát được từ bên ngoài NAT, thường nhờ STUN.
+A **server-reflexive candidate** is the mapped address observed outside NAT, typically via STUN.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 candidate:2 1 udp 1686052607 203.0.113.20 62000 typ srflx raddr 192.168.1.25 rport 54000
 ```
 
-- Địa chỉ và port sau transport là mapping quan sát được từ bên ngoài.
-- `raddr` và `rport` có thể mô tả related address/port của base candidate.
-- Browser có thể ẩn hoặc làm mờ một số thông tin địa chỉ vì quyền riêng tư.
+- The address and port after the transport represent the externally observed mapping.
+- `raddr` and `rport` may describe the related address/port of the base candidate.
+- Browsers may hide or obfuscate some address info for privacy.
 
-Server-reflexive candidate hữu ích khi NAT tạo mapping có thể được peer khác sử dụng. Tuy nhiên, NAT mapping có thể phụ thuộc đích và chính sách firewall; candidate srflx không bảo đảm kết nối trực tiếp thành công.
+Server-reflexive candidates are useful when NAT creates a mapping usable by another peer. However, NAT mappings can be destination-dependent and subject to firewall policies; an srflx candidate does not guarantee direct connection success.
 
 ### 3.3. Peer-reflexive candidate (prflx)
 
-**Peer-reflexive candidate** có thể được phát hiện trong quá trình connectivity checks khi ICE agent nhận packet từ một địa chỉ được quan sát nhưng chưa có candidate tương ứng trong danh sách ban đầu.
+A **peer-reflexive candidate** can be discovered during connectivity checks when an ICE agent receives packets from an observed address that was not in the initial candidate list.
 
-Nó phản ánh địa chỉ mà peer thực sự quan sát được trong quá trình kiểm tra. Peer-reflexive candidate có thể giúp ICE thích nghi với hành vi NAT hoặc mapping khác với dự đoán ban đầu.
+It reflects the address a peer actually observed during checks. Peer-reflexive candidates help ICE adapt to NAT behavior or mappings that differ from initial expectations.
 
-Ứng dụng thường không tự tạo loại candidate này. ICE agent xử lý nó như một phần của quá trình connectivity checks.
+Applications normally do not construct this candidate type themselves. The ICE agent handles it as part of connectivity checks.
 
 ### 3.4. Relay candidate
 
-**Relay candidate** là địa chỉ được TURN server cấp sau khi peer tạo allocation. Peer gửi packet tới TURN server; TURN chuyển tiếp packet tới peer còn lại.
+A **relay candidate** is an address allocated by a TURN server after a peer creates an allocation. The peer sends packets to the TURN server; TURN forwards packets to the other peer.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 candidate:4 1 udp 16777215 198.51.100.40 50000 typ relay raddr 192.168.1.25 rport 54000
 ```
 
-Relay candidate có thể giúp kết nối khi NAT hoặc firewall ngăn đường trực tiếp. Đổi lại:
+Relay candidates enable connectivity when NAT or firewalls block direct paths. Trade-offs include:
 
-- Traffic phải đi qua TURN server.
-- TURN server tiêu thụ băng thông và chi phí.
-- Độ trễ có thể tăng do thêm một hop.
-- Server relay nhìn thấy metadata mạng cần thiết để chuyển tiếp packet.
-- TURN credential cần được bảo vệ và cấp theo thời hạn phù hợp.
+- Traffic passes through the TURN server.
+- The TURN server consumes bandwidth and incurs cost.
+- Latency may increase due to an extra hop.
+- The relay server observes network metadata required to forward packets.
+- TURN credentials must be protected and issued with appropriate lifetimes.
 
-### 3.5. Bảng so sánh
+### 3.5. Comparison table
 
-| Candidate type | Nguồn tạo | Đường truyền | Điểm cần lưu ý |
+| Candidate type | Source | Path | Key considerations |
 |---|---|---|---|
-| host | Interface local | Trực tiếp qua địa chỉ host | Có thể tiết lộ thông tin mạng nội bộ; browser có thể dùng mDNS |
-| srflx | STUN quan sát NAT mapping | Trực tiếp qua mapping NAT | Không bảo đảm mapping có thể truy cập từ peer |
-| prflx | Phát hiện trong connectivity checks | Đường trực tiếp được quan sát thực tế | ICE agent tự phát hiện |
-| relay | TURN allocation | Qua TURN server | Tăng độ tin cậy kết nối nhưng tốn relay bandwidth |
+| host | Local interface | Direct via host address | May reveal internal network info; browsers may use mDNS |
+| srflx | STUN observing NAT mapping | Direct via NAT mapping | Does not guarantee mapping is reachable from peer |
+| prflx | Discovered in connectivity checks | Actual observed direct path | Discovered automatically by ICE agent |
+| relay | TURN allocation | Through TURN server | Improves connection reliability but consumes relay bandwidth |
 
-Candidate type không phải thứ tự bảo đảm thành công. ICE sử dụng priority và connectivity checks để đánh giá nhiều candidate pair. Trong một số mạng, relay candidate là đường duy nhất hoạt động.
+Candidate type is not a fixed order of guaranteed success. ICE uses priority and connectivity checks to evaluate multiple candidate pairs. In some networks, relay candidates are the only working path.
 
-## 4. Cấu trúc một candidate
+## 4. Structure of a candidate
 
-Một candidate thường được biểu diễn dưới dạng dòng SDP bắt đầu bằng `a=candidate:`. Ví dụ rút gọn:
+A candidate is commonly represented as an SDP line starting with `a=candidate:`. Simplified example:
 
 ```text
 a=candidate:842163049 1 udp 1677729535 192.0.2.10 54400 typ host
 ```
 
-Các trường thường gặp:
+Common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Foundation | Nhóm candidate có đặc tính nền tảng tương tự để ICE tối ưu kiểm tra |
-| Component | Thành phần transport; với RTCP mux hiện đại thường chỉ còn component RTP |
-| Transport | Protocol như UDP hoặc TCP |
-| Priority | Giá trị ưu tiên candidate do ICE agent tính |
-| Address | IP hoặc hostname đại diện địa chỉ candidate |
-| Port | Port transport |
-| Type | host, srflx, prflx hoặc relay |
-| Related address/port | Địa chỉ và port liên quan, thường xuất hiện ở srflx/relay |
-| TCP type | Thông tin kiểu TCP candidate nếu transport là TCP |
+| Foundation | Groups candidates with similar base properties so ICE can optimize checks |
+| Component | Transport component; with modern RTCP mux, usually only the RTP component remains |
+| Transport | Protocol such as UDP or TCP |
+| Priority | Candidate priority value calculated by the ICE agent |
+| Address | IP or hostname representing the candidate address |
+| Port | Transport port |
+| Type | host, srflx, prflx, or relay |
+| Related address/port | Related address and port, commonly present on srflx/relay |
+| TCP type | TCP candidate type info when transport is TCP |
 
-Trong JavaScript, browser cung cấp thông tin candidate qua `RTCIceCandidate`:
+In JavaScript, the browser exposes candidate details through `RTCIceCandidate`:
 
 ```js
 pc.addEventListener('icecandidate', (event) => {
@@ -228,11 +228,11 @@ pc.addEventListener('icecandidate', (event) => {
 });
 ```
 
-Không cần log toàn bộ candidate string trong telemetry thông thường. Candidate có thể chứa IP, port và thông tin mạng riêng tư; chỉ ghi các trường cần thiết để chẩn đoán.
+Do not log full candidate strings in routine telemetry. Candidates can contain IPs, ports, and private network details; log only the fields needed for diagnostics.
 
 ### 4.1. Priority
 
-ICE candidate có priority để agent sắp xếp thứ tự ưu tiên kiểm tra. Công thức trong ICE dùng type preference, local preference và component ID:
+ICE candidates have a priority so the agent can order checks. The ICE formula uses type preference, local preference, and component ID:
 
 ```text
 priority =
@@ -241,21 +241,21 @@ priority =
   + (256 - component ID)
 ```
 
-Giá trị cụ thể do ICE agent và browser tính theo quy tắc ICE. Ứng dụng thường không cần tự tính hoặc sửa candidate priority.
+Specific values are calculated by the ICE agent and browser per ICE rules. Applications typically do not need to compute or modify candidate priorities.
 
-Priority của candidate pair là một phép tính khác, có liên quan tới vai trò controlling/controlled và priority của hai candidate. Candidate có priority cao hơn không có nghĩa chắc chắn sẽ là đường truyền cuối cùng; connectivity checks và nomination mới xác định pair được chọn.
+Candidate pair priority is a separate calculation involving controlling/controlled roles and the priorities of both candidates. A higher-priority candidate does not guarantee it will be the final path; connectivity checks and nomination determine the selected pair.
 
 ### 4.2. Foundation
 
-Foundation giúp ICE gom các candidate có đặc tính nền tảng tương tự để tránh lặp lại các connectivity checks không cần thiết. Nó không phải ID người dùng, session token hoặc định danh thiết bị.
+Foundation helps ICE group candidates with similar base characteristics to avoid redundant connectivity checks. It is not a user ID, session token, or device identifier.
 
-Không dùng foundation để xác thực peer hoặc liên kết candidate với tài khoản. Việc gắn candidate vào phiên phải dựa trên danh tính và quyền truy cập của signaling session.
+Do not use foundation to authenticate peers or link candidates to accounts. Binding candidates to a session must rely on the identity and permissions of the signaling session.
 
-## 5. STUN server và TURN server
+## 5. STUN servers and TURN servers
 
-### 5.1. Cấu hình iceServers
+### 5.1. Configuring iceServers
 
-Cấu hình server được truyền khi tạo `RTCPeerConnection`:
+Server configuration is passed when creating `RTCPeerConnection`:
 
 ```js
 const pc = new RTCPeerConnection({
@@ -275,52 +275,52 @@ const pc = new RTCPeerConnection({
 });
 ```
 
-`iceServers` có thể chứa nhiều STUN/TURN server và URL transport khác nhau. Browser sẽ sử dụng chúng trong quá trình gathering và connectivity checks theo khả năng hỗ trợ.
+`iceServers` can list multiple STUN/TURN servers and different transport URLs. The browser uses them during gathering and connectivity checks according to support.
 
-Tên miền trong ví dụ là placeholder. Ứng dụng thực tế cần triển khai hoặc thuê STUN/TURN service phù hợp, kiểm tra credential và khả năng kết nối từ các mạng mục tiêu.
+Domains in the example are placeholders. Real applications must deploy or provision appropriate STUN/TURN services, verify credentials, and test connectivity from target networks.
 
-### 5.2. STUN không phải relay
+### 5.2. STUN is not a relay
 
-STUN giúp peer khám phá địa chỉ mapping và thực hiện một số phép kiểm tra. Nó không chuyển tiếp media/data liên tục giữa hai peer như TURN.
+STUN helps a peer discover mapped addresses and perform certain checks. It does not continuously forward media/data between two peers like TURN.
 
-Nếu hai peer không thể gửi packet trực tiếp qua NAT/firewall, chỉ thêm STUN server có thể vẫn không đủ. TURN cung cấp đường relay để kết nối có thể thành công.
+If two peers cannot send packets directly across NAT/firewalls, adding only a STUN server may still fail. TURN provides the relay path so the connection can succeed.
 
-### 5.3. TURN credential
+### 5.3. TURN credentials
 
-Không nhúng credential TURN dài hạn hoặc secret quản trị vào JavaScript client. Người dùng có thể xem source, bundle và network traffic.
+Do not embed long-term TURN credentials or admin secrets in client JavaScript. Users can inspect source code, bundles, and network traffic.
 
-Mô hình thường dùng:
+Common pattern:
 
-1. Client xác thực với backend qua HTTPS.
-2. Backend xác minh user và quyền tham gia phiên.
-3. Backend cấp TURN credential ngắn hạn hoặc credential có thời hạn.
-4. Client dùng credential đó trong `iceServers`.
-5. TURN server giới hạn quota, thời gian và tài nguyên theo credential.
+1. Client authenticates with the backend over HTTPS.
+2. Backend verifies the user and session authorization.
+3. Backend issues short-lived or time-limited TURN credentials.
+4. Client passes those credentials into `iceServers`.
+5. TURN server enforces quotas, lifetimes, and resource limits per credential.
 
-Credential ngắn hạn giảm nguy cơ bị lạm dụng khi bị lộ. TURN server vẫn cần rate limit, monitoring và giới hạn bandwidth.
+Short-lived credentials limit abuse if leaked. The TURN server still needs rate limits, monitoring, and bandwidth caps.
 
-## 6. ICE gathering và icecandidate event
+## 6. ICE gathering and the icecandidate event
 
-### 6.1. Trạng thái gathering
+### 6.1. Gathering states
 
-`RTCPeerConnection.iceGatheringState` phản ánh quá trình thu thập candidate:
+`RTCPeerConnection.iceGatheringState` reflects candidate gathering progress:
 
-| State | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| `new` | Chưa bắt đầu gathering |
-| `gathering` | Đang thu thập candidate |
-| `complete` | Đã hoàn tất gathering cho ICE generation hiện tại |
+| `new` | Gathering has not started |
+| `gathering` | Currently gathering candidates |
+| `complete` | Gathering completed for the current ICE generation |
 
-Khi page gọi `setLocalDescription()` sau khi tạo offer hoặc answer, browser bắt đầu quá trình ICE gathering. Candidate có thể xuất hiện theo thời gian khi browser tìm được host, srflx hoặc relay address.
+When the page calls `setLocalDescription()` after creating an offer or answer, the browser starts ICE gathering. Candidates appear over time as the browser discovers host, srflx, or relay addresses.
 
-### 6.2. Lắng nghe candidate
+### 6.2. Listening for candidates
 
-Ví dụ:
+Example:
 
 ```js
 pc.addEventListener('icecandidate', (event) => {
   if (event.candidate === null) {
-    console.log('ICE gathering hoàn tất.');
+    console.log('ICE gathering completed.');
     return;
   }
 
@@ -329,13 +329,13 @@ pc.addEventListener('icecandidate', (event) => {
   console.log('Candidate type:', candidate.type);
   console.log('Transport:', candidate.protocol);
 
-  // Gửi candidate qua signaling tới đúng peer của phiên.
+  // Send candidate via signaling to the right session peer.
 });
 ```
 
-`event.candidate` có thể là một candidate object hoặc `null` khi gathering hoàn tất. Một số event còn chứa candidate object với trường `candidate` là chuỗi rỗng để biểu thị end-of-candidates cho một transport/generation. Khi dùng trickle ICE, ứng dụng cần giữ đúng marker này nếu browser phát ra nó.
+`event.candidate` can be a candidate object or `null` when gathering completes. Some events also deliver a candidate object whose `candidate` field is an empty string to indicate end-of-candidates for a transport/generation. When using trickle ICE, preserve this marker if the browser emits it.
 
-### 6.3. Theo dõi iceGatheringState
+### 6.3. Monitoring iceGatheringState
 
 ```js
 pc.addEventListener('icegatheringstatechange', () => {
@@ -343,32 +343,32 @@ pc.addEventListener('icegatheringstatechange', () => {
 });
 ```
 
-Sự kiện state change hữu ích để cập nhật giao diện chẩn đoán. Không cần chờ gathering complete nếu ứng dụng dùng trickle ICE và signaling đã sẵn sàng chuyển candidate từng phần.
+State change events are helpful for updating diagnostic UI. There is no need to wait for gathering completion if the app uses trickle ICE and signaling is ready to send candidates incrementally.
 
 ### 6.4. Candidate generation
 
-Khi ICE restart xảy ra, peer tạo ICE credentials mới và bắt đầu một generation mới. Candidate cũ thuộc generation trước không nên được áp dụng nhầm vào phiên ICE mới.
+When an ICE restart occurs, the peer generates new ICE credentials and begins a new generation. Stale candidates from the previous generation must not be applied to the new ICE session.
 
-Candidate object có thể cung cấp `usernameFragment` (ufrag). Khi signaling nhiều message bất đồng bộ, hãy gắn candidate với phiên và generation phù hợp để bỏ qua candidate đến muộn từ phiên cũ.
+Candidate objects can expose `usernameFragment` (ufrag). When signaling multiple asynchronous messages, bind candidates to the matching session and generation so late candidates from old sessions are discarded.
 
-## 7. Trickle ICE và non-trickle ICE
+## 7. Trickle ICE and non-trickle ICE
 
 ### 7.1. Non-trickle ICE
 
-Với non-trickle ICE, peer chờ tới khi gathering hoàn tất rồi mới gửi SDP đầy đủ cho peer còn lại.
+With non-trickle ICE, a peer waits until gathering completes before sending the full SDP to the other peer.
 
-Quy trình:
+Flow:
 
-1. Tạo offer.
-2. Gọi `setLocalDescription()`.
-3. Chờ `iceGatheringState` thành `complete`.
-4. Gửi `localDescription` qua signaling.
-5. Peer nhận gọi `setRemoteDescription()`.
-6. Peer tạo answer và cũng chờ gathering hoàn tất trước khi gửi.
+1. Create offer.
+2. Call `setLocalDescription()`.
+3. Wait for `iceGatheringState` to become `complete`.
+4. Send `localDescription` via signaling.
+5. Receiving peer calls `setRemoteDescription()`.
+6. Peer creates answer and also waits for gathering to complete before sending.
 
-Cách này dễ hiểu và phù hợp với lab, nhưng tăng thời gian thiết lập vì phải chờ tất cả candidate trước khi bắt đầu trao đổi.
+This approach is straightforward and suitable for labs, but increases setup time because it waits for all candidates before exchanging descriptions.
 
-Hàm chờ gathering:
+Helper to wait for gathering:
 
 ```js
 function waitForIceGatheringComplete(pc) {
@@ -392,20 +392,20 @@ function waitForIceGatheringComplete(pc) {
 
 ### 7.2. Trickle ICE
 
-Với trickle ICE, peer gửi offer/answer ngay khi local description đã được thiết lập, sau đó gửi từng candidate khi browser phát hiện.
+With trickle ICE, a peer sends the offer/answer as soon as the local description is set, then sends individual candidates as the browser discovers them.
 
-Lợi ích:
+Benefits:
 
-- Hai peer có thể bắt đầu connectivity checks sớm.
-- Không cần chờ toàn bộ gathering hoàn tất.
-- Có thể giảm thời gian thiết lập cuộc gọi.
-- Candidate tốt có thể được kiểm tra trong khi candidate khác vẫn đang được thu thập.
+- Both peers can start connectivity checks early.
+- No need to wait for all gathering to finish.
+- Can reduce call setup latency.
+- Good candidates can be checked while others are still being gathered.
 
-Trickle ICE yêu cầu signaling xử lý được nhiều message candidate và có thể nhận candidate trước hoặc sau SDP tùy thời điểm. Ứng dụng cần quản lý thứ tự, phiên và generation.
+Trickle ICE requires signaling to handle multiple candidate messages and potentially receive candidates before or after SDP depending on timing. The application must manage ordering, sessions, and generations.
 
-### 7.3. Gửi candidate qua signaling
+### 7.3. Sending candidates over signaling
 
-Ví dụ phía gửi:
+Sender example:
 
 ```js
 pc.addEventListener('icecandidate', ({ candidate }) => {
@@ -418,7 +418,7 @@ pc.addEventListener('icecandidate', ({ candidate }) => {
 });
 ```
 
-Ví dụ phía nhận:
+Receiver example:
 
 ```js
 async function handleRemoteCandidate(message) {
@@ -429,32 +429,32 @@ async function handleRemoteCandidate(message) {
 }
 ```
 
-Đây là pseudo-code minh họa; ứng dụng cần định nghĩa schema message và transport signaling của riêng mình. Chỉ nhận candidate từ peer đã được xác thực và gắn với đúng phòng/phiên.
+This is illustrative pseudo-code; applications must define their own message schemas and signaling transports. Accept candidates only from authenticated peers bound to the right room/session.
 
-Nếu candidate đến trước khi remote description được thiết lập, có thể đưa vào queue tạm. Sau khi `setRemoteDescription()` thành công, xử lý queue theo đúng thứ tự. Khi ICE generation thay đổi, loại bỏ candidate cũ không còn phù hợp.
+If candidates arrive before the remote description is set, buffer them in a temporary queue. After `setRemoteDescription()` succeeds, drain the queue in order. When the ICE generation changes, discard obsolete candidates.
 
 ### 7.4. End-of-candidates
 
-Khi gathering hoàn tất, browser có thể phát event với `candidate === null`. Với từng transport, end-of-candidates cũng có thể được biểu diễn bằng candidate object có chuỗi candidate rỗng.
+When gathering finishes, the browser may fire an event with `candidate === null`. Per transport, end-of-candidates can also be represented by a candidate object with an empty candidate string.
 
-Khi dùng trickle ICE, đừng bỏ marker này một cách tùy tiện. Remote ICE agent có thể cần biết không còn candidate nào nữa cho generation/transport tương ứng để hoàn tất checklist.
+When using trickle ICE, do not drop this marker arbitrarily. The remote ICE agent may need to know no more candidates will arrive for that generation/transport to finalize its checklist.
 
-### 7.5. Khi nào chọn loại nào?
+### 7.5. When to choose which
 
-| Tiêu chí | Non-trickle ICE | Trickle ICE |
+| Criterion | Non-trickle ICE | Trickle ICE |
 |---|---|---|
-| Độ phức tạp signaling | Đơn giản hơn | Cần xử lý candidate message riêng |
-| Thời gian thiết lập | Có thể chậm hơn vì chờ gathering | Thường nhanh hơn vì kiểm tra sớm |
-| Phù hợp | Lab, hệ thống signaling đơn giản | Ứng dụng gọi thoại/video thời gian thực |
-| Candidate đến muộn | Thường đã có trong SDP đầy đủ | Phải quản lý queue, session và generation |
+| Signaling complexity | Simpler | Must handle separate candidate messages |
+| Setup time | Can be slower waiting for gathering | Often faster due to early checks |
+| Best suited for | Labs, simple signaling systems | Real-time voice/video applications |
+| Late candidates | Usually already inside full SDP | Must manage queues, sessions, and generations |
 
-## 8. Candidate pair và connectivity checks
+## 8. Candidate pairs and connectivity checks
 
-### 8.1. Candidate pair là gì?
+### 8.1. What is a candidate pair?
 
-Một **candidate pair** gồm một local candidate và một remote candidate. ICE tạo các cặp phù hợp rồi kiểm tra xem hai địa chỉ có thể trao đổi packet hay không.
+A **candidate pair** consists of one local candidate and one remote candidate. ICE forms compatible pairs and tests whether the two addresses can exchange packets.
 
-Ví dụ:
+Example:
 
 ```text
 Local candidate:  host  192.168.1.25:54000
@@ -462,33 +462,33 @@ Remote candidate: srflx 203.0.113.20:62000
 Pair:             local host ↔ remote srflx
 ```
 
-Đây chỉ là ví dụ minh họa. Một peer có thể có nhiều candidate, nên số candidate pair ban đầu có thể lớn. ICE dùng foundation, priority và checklist để tổ chức việc kiểm tra.
+This is illustrative only. A peer can have many candidates, so the initial number of candidate pairs can be large. ICE uses foundation, priority, and checklists to organize checks.
 
 ### 8.2. Connectivity checks
 
-ICE agent gửi STUN Binding request qua candidate pair và chờ phản hồi. Khi phản hồi hợp lệ, pair có thể được đánh dấu succeeded. Nếu timeout hoặc lỗi, pair có thể failed.
+The ICE agent sends STUN Binding requests across a candidate pair and waits for a response. On a valid response, the pair can be marked succeeded. On timeout or error, the pair can be marked failed.
 
-Một số trạng thái pair thường thấy trong thống kê:
+Pair states commonly observed in statistics:
 
-- `frozen`: chưa được đưa vào kiểm tra.
-- `waiting`: sẵn sàng kiểm tra.
-- `in-progress`: connectivity check đang diễn ra.
-- `succeeded`: check thành công.
-- `failed`: check thất bại.
+- `frozen`: not yet scheduled for checking.
+- `waiting`: ready to be checked.
+- `in-progress`: connectivity check is underway.
+- `succeeded`: check succeeded.
+- `failed`: check failed.
 
-Candidate pair thành công vẫn chưa nhất thiết được chọn cuối cùng. ICE còn thực hiện nomination theo vai trò controlling/controlled.
+A succeeded candidate pair is not automatically the final chosen path. ICE also performs nomination according to controlling/controlled roles.
 
-### 8.3. Controlling và controlled
+### 8.3. Controlling and controlled
 
-Trong một phiên ICE, hai agent có vai trò controlling hoặc controlled. Controlling agent quyết định candidate pair nào được nominate làm đường truyền sử dụng; controlled agent phối hợp chấp nhận nomination.
+In an ICE session, the two agents hold either the controlling or controlled role. The controlling agent decides which candidate pair is nominated as the active path; the controlled agent coordinates to accept the nomination.
 
-Vai trò được xác định trong ICE protocol bằng tie-breaker và thông tin trao đổi giữa hai agent. Ứng dụng không nên tự gán vai trò dựa vào việc ai gọi trước hoặc ai là caller trong UI.
+Roles are determined in the ICE protocol via tie-breakers and information exchanged between the two agents. Applications should not manually force roles based on who initiated the call or who is the caller in the UI.
 
 ### 8.4. Selected candidate pair
 
-Khi pair được nominate và chọn, ICE sử dụng đường truyền đó cho transport tương ứng. Pair được chọn có thể thay đổi nếu mạng đổi, kết nối mất hoặc ICE restart.
+Once a pair is nominated and selected, ICE uses that path for the corresponding transport. The selected pair can change if the network changes, connectivity drops, or ICE restarts.
 
-Có thể kiểm tra thống kê qua `getStats()`. Cách đọc selected pair nên dựa trên transport report và `selectedCandidatePairId` khi browser cung cấp:
+Statistics can be inspected via `getStats()`. Reading the selected pair should rely on the transport report and `selectedCandidatePairId` when provided by the browser:
 
 ```js
 async function inspectSelectedPair(pc) {
@@ -506,7 +506,7 @@ async function inspectSelectedPair(pc) {
   }
 
   if (!selectedPair) {
-    console.log('Chưa có selected candidate pair.');
+    console.log('No selected candidate pair yet.');
     return;
   }
 
@@ -523,27 +523,27 @@ async function inspectSelectedPair(pc) {
 }
 ```
 
-Các field của WebRTC stats có thể khác theo browser/version. Không log địa chỉ IP/port ra telemetry công khai nếu không cần; thông tin đó có thể nhận diện mạng hoặc thiết bị.
+WebRTC stats fields may vary by browser/version. Do not log IP addresses/ports to public telemetry unnecessarily; that info can identify networks or devices.
 
-## 9. ICE connection state và xử lý mạng thay đổi
+## 9. ICE connection state and handling network changes
 
 ### 9.1. iceConnectionState
 
-`pc.iceConnectionState` phản ánh trạng thái ICE transport:
+`pc.iceConnectionState` reflects the ICE transport state:
 
-| State | Ý nghĩa khái quát |
+| State | High-level meaning |
 |---|---|
-| `new` | ICE chưa bắt đầu kiểm tra |
-| `checking` | Đang kiểm tra candidate pair |
-| `connected` | Đã có pair hoạt động |
-| `completed` | Gathering và kiểm tra cần thiết đã hoàn tất |
-| `disconnected` | Kết nối tạm thời bị gián đoạn hoặc mất connectivity |
-| `failed` | ICE không tìm được đường truyền hoạt động |
-| `closed` | Peer connection đã đóng |
+| `new` | ICE has not started checks |
+| `checking` | Checking candidate pairs |
+| `connected` | A working pair has been found |
+| `completed` | Required gathering and checks have finished |
+| `disconnected` | Connectivity temporarily interrupted or lost |
+| `failed` | ICE could not find a working path |
+| `closed` | Peer connection closed |
 
-`connectionState` là trạng thái tổng hợp của các transport trong peer connection; nó không hoàn toàn đồng nghĩa với `iceConnectionState`.
+`connectionState` is the aggregate state across transports in the peer connection; it is not strictly identical to `iceConnectionState`.
 
-Lắng nghe thay đổi:
+Listening for changes:
 
 ```js
 pc.addEventListener('iceconnectionstatechange', () => {
@@ -555,15 +555,15 @@ pc.addEventListener('connectionstatechange', () => {
 });
 ```
 
-### 9.2. disconnected không luôn là failed
+### 9.2. disconnected is not always failed
 
-Trạng thái disconnected có thể tạm thời xuất hiện khi chuyển Wi-Fi, đổi interface hoặc mạng bị gián đoạn. Ứng dụng có thể chờ một khoảng ngắn và quan sát trạng thái trước khi kết thúc phiên.
+The `disconnected` state can appear temporarily when switching Wi-Fi, changing interfaces, or during brief network interruptions. Applications can wait briefly and monitor the state before ending the session.
 
-Nếu ICE chuyển sang failed, ứng dụng có thể cần thực hiện ICE restart hoặc yêu cầu người dùng kết nối lại. Không hiển thị lỗi cuối cùng chỉ vì một lần chuyển disconnected ngắn.
+If ICE transitions to `failed`, the application may need to perform an ICE restart or prompt the user to reconnect. Do not display a fatal error solely due to a brief `disconnected` transition.
 
 ### 9.3. ICE restart
 
-ICE restart tạo ICE credentials mới và bắt đầu gathering/checks cho generation mới. API thường dùng:
+An ICE restart generates new ICE credentials and initiates gathering/checks for a new generation. Common API:
 
 ```js
 async function restartIce(pc) {
@@ -572,80 +572,80 @@ async function restartIce(pc) {
   const offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
 
-  // Gửi offer mới qua signaling.
-  // Peer từ xa cần setRemoteDescription và trả answer.
+  // Send the new offer via signaling.
+  // The remote peer needs to setRemoteDescription and return an answer.
 }
 ```
 
-ICE restart cần signaling để trao đổi offer/answer mới. Chỉ gọi `restartIce()` không tự hoàn thành thương lượng với peer còn lại.
+An ICE restart requires signaling to exchange the new offer/answer. Calling `restartIce()` alone does not complete negotiation with the other peer.
 
-Khi restart, candidate cũ có thể vẫn đến muộn qua signaling. Gắn candidate với ICE username fragment/generation và session để không thêm nhầm candidate cũ vào trạng thái mới.
+During a restart, old candidates may still arrive late over signaling. Bind candidates to the ICE username fragment/generation and session to avoid adding stale candidates to the new state.
 
-## 10. NAT, firewall và lý do cần TURN
+## 10. NAT, firewalls, and why TURN is needed
 
-### 10.1. NAT và mapping
+### 10.1. NAT and mapping
 
-NAT cho phép nhiều thiết bị trong mạng riêng chia sẻ địa chỉ public. Khi một thiết bị gửi packet ra ngoài, NAT tạo mapping giữa địa chỉ/port nội bộ và địa chỉ/port bên ngoài.
+NAT allows multiple devices in a private network to share a public address. When a device sends an outbound packet, NAT creates a mapping between the internal address/port and an external address/port.
 
-ICE cần tìm candidate mà peer khác có thể sử dụng. STUN giúp quan sát mapping, nhưng mapping có thể phụ thuộc destination và chính sách NAT.
+ICE needs candidates the other peer can use. STUN helps observe the mapping, but mappings can depend on destination and NAT policy.
 
-### 10.2. Symmetric NAT và CGNAT
+### 10.2. Symmetric NAT and CGNAT
 
-Với một số loại NAT, mapping quan sát từ STUN server có thể không dùng được khi peer khác gửi packet tới. CGNAT còn đặt thiết bị sau nhiều lớp NAT do ISP quản lý.
+With some NAT types, the mapping observed from a STUN server cannot be used when another peer sends packets to it. CGNAT further places devices behind multiple ISP-managed NAT layers.
 
-Khi direct connectivity thất bại, TURN relay thường là phương án đáng tin cậy hơn. Không có một chiến lược STUN duy nhất bảo đảm kết nối trực tiếp trên mọi mạng.
+When direct connectivity fails, a TURN relay is usually the more reliable option. No single STUN strategy guarantees direct connectivity on every network.
 
-### 10.3. Firewall và transport
+### 10.3. Firewalls and transports
 
-Một số mạng chặn UDP hoặc chỉ cho phép traffic qua proxy/TCP/TLS. TURN có thể được cấu hình với nhiều transport/port để tăng khả năng kết nối, tùy dịch vụ và browser.
+Some networks block UDP or permit traffic only over proxies/TCP/TLS. TURN can be configured with multiple transports/ports to improve reachability, depending on the service and browser.
 
-Ví dụ URL TURN qua TCP/TLS:
+Example TURN URLs over TCP/TLS:
 
 ```text
 turn:turn.example.net:3478?transport=tcp
 turns:turn.example.net:5349?transport=tcp
 ```
 
-Hãy kiểm tra khả năng kết nối từ mạng doanh nghiệp, mạng di động, VPN và Wi-Fi công cộng. Không giả định UDP luôn được phép.
+Test connectivity across corporate networks, cellular networks, VPNs, and public Wi-Fi. Never assume UDP is always permitted.
 
-### 10.4. Chi phí của relay
+### 10.4. Cost of relaying
 
-Relay làm tăng khả năng kết nối nhưng mọi packet đi qua TURN server. Khi có nhiều cuộc gọi đồng thời, bandwidth TURN có thể là phần chi phí lớn.
+Relaying improves connectivity, but every packet passes through the TURN server. At high call concurrency, TURN bandwidth can become a major cost driver.
 
-Theo dõi:
+Monitor:
 
-- Số phiên cần relay.
-- Băng thông vào/ra của TURN.
-- Thời gian thiết lập kết nối.
-- Tỷ lệ connectivity check thất bại.
-- Vị trí địa lý và độ trễ relay.
-- TURN allocation và credential bất thường.
+- Number of sessions requiring relay.
+- TURN ingress/egress bandwidth.
+- Connection setup time.
+- Connectivity check failure rates.
+- Relay geographic location and latency.
+- Anomalous TURN allocations and credential usage.
 
-## 11. Quyền riêng tư địa chỉ IP và candidate filtering
+## 11. IP address privacy and candidate filtering
 
-### 11.1. Candidate có thể tiết lộ thông tin mạng
+### 11.1. Candidates can reveal network information
 
-Candidate có thể chứa địa chỉ host hoặc public mapping. Tùy browser và chính sách privacy, peer hoặc ứng dụng có thể quan sát một số thông tin mạng của thiết bị.
+Candidates can contain host addresses or public mappings. Depending on the browser and privacy settings, peers or applications may observe some device network information.
 
-Các loại thông tin có thể lộ:
+Information that may be exposed:
 
-- IP private của interface local nếu không được che.
-- Public IP mapping từ NAT qua srflx candidate.
-- IP của TURN server khi dùng relay.
-- Port và transport protocol.
-- Thông tin về nhiều interface hoặc network path.
+- Private IP of local interfaces if unmasked.
+- Public IP mapping from NAT via srflx candidates.
+- TURN server IP when relaying.
+- Ports and transport protocols.
+- Info about multiple interfaces or network paths.
 
-Browser hiện đại thường áp dụng các biện pháp như mDNS host candidate obfuscation và giới hạn truy cập theo permission/policy. Hành vi khác nhau theo browser, phiên bản và môi trường.
+Modern browsers often apply mitigations such as mDNS host candidate obfuscation and permission/policy restrictions. Behavior varies by browser, version, and environment.
 
-### 11.2. mDNS host candidate
+### 11.2. mDNS host candidates
 
-Thay vì gửi địa chỉ IP nội bộ trực tiếp, browser có thể công bố hostname mDNS ngẫu nhiên dạng `random-name.local` trong candidate host. Peer trên mạng có thể phân giải hostname theo cơ chế phù hợp nếu được phép, trong khi ứng dụng không nhận được IP local theo cách trực tiếp như trước.
+Instead of sending a direct local IP address, the browser may advertise a random mDNS hostname formatted like `random-name.local` in host candidates. On-network peers can resolve the hostname via appropriate mechanisms if allowed, while the application does not directly receive the local IP as before.
 
-mDNS obfuscation giảm lộ địa chỉ nội bộ, nhưng không che mọi loại địa chỉ candidate và không làm WebRTC trở thành ẩn danh.
+mDNS obfuscation reduces local address leakage, but it does not mask all candidate types and does not make WebRTC anonymous.
 
 ### 11.3. Relay-only policy
 
-Nếu ứng dụng cần hạn chế việc peer nhìn thấy candidate trực tiếp, có thể đặt:
+If an application needs to restrict peers from seeing direct candidates, it can set:
 
 ```js
 const pc = new RTCPeerConnection({
@@ -660,48 +660,48 @@ const pc = new RTCPeerConnection({
 });
 ```
 
-Với policy relay, ICE chỉ sử dụng relay candidate theo cấu hình. Điều này có thể giảm việc lộ địa chỉ mạng của client cho peer, nhưng:
+With the relay policy, ICE uses only configured relay candidates. This can reduce exposing client network addresses to peers, though:
 
-- TURN server vẫn nhìn thấy địa chỉ nguồn cần thiết để relay.
-- Kết nối phụ thuộc TURN server và credential hợp lệ.
-- Chi phí và độ trễ có thể tăng.
-- Nếu TURN không khả dụng, kết nối có thể thất bại.
-- Relay-only không thay thế bảo vệ signaling hoặc xác thực người dùng.
+- The TURN server still sees the source address required to relay.
+- Connectivity depends on the TURN server and valid credentials.
+- Cost and latency may increase.
+- If TURN is unavailable, connections may fail.
+- Relay-only does not replace signaling protection or user authentication.
 
-Chọn policy theo threat model và yêu cầu sản phẩm. Không tuyên bố relay-only làm người dùng ẩn danh tuyệt đối.
+Choose policies based on the threat model and product requirements. Never claim relay-only makes users completely anonymous.
 
-### 11.4. Không lọc candidate bằng chuỗi tùy tiện
+### 11.4. Do not filter candidates with arbitrary string manipulation
 
-Không nên viết logic xóa candidate chỉ bằng cách parse chuỗi SDP theo regex đơn giản. Candidate có thể có nhiều transport, IPv4/IPv6, mDNS, extension attribute và generation khác nhau. Việc sửa SDP không đúng có thể làm hỏng connectivity checks hoặc tạo lỗi khó chẩn đoán.
+Avoid writing logic that strips candidates by parsing SDP strings with simple regexes. Candidates can span multiple transports, IPv4/IPv6, mDNS, extension attributes, and different generations. Incorrectly modifying SDP can break connectivity checks or cause hard-to-diagnose failures.
 
-Ưu tiên dùng API và policy của browser như `iceTransportPolicy`, cấu hình TURN và signaling authorization. Nếu cần lọc ở tầng ứng dụng, phải hiểu chuẩn candidate và kiểm thử với browser/network mục tiêu.
+Prefer browser APIs and policies like `iceTransportPolicy`, TURN configuration, and signaling authorization. If application-layer filtering is required, adhere to candidate specifications and test across target browsers/networks.
 
-## 12. Bảo mật signaling và candidate
+## 12. Signaling and candidate security
 
-### 12.1. Candidate không phải bằng chứng danh tính
+### 12.1. A candidate is not proof of identity
 
-Một candidate chỉ mô tả đường truyền. Nó không chứng minh người gửi là user đã đăng nhập hoặc là peer được phép tham gia cuộc gọi.
+A candidate only describes a network path. It does not prove the sender is an authenticated user or an authorized call peer.
 
-Signaling server cần:
+The signaling server must:
 
-- Xác thực user trước khi tham gia room/session.
-- Kiểm tra user có quyền gửi message tới peer đích.
-- Gắn candidate với session ID và peer ID đã xác thực phía server.
-- Chỉ chuyển tiếp tới thành viên của đúng phiên.
-- Kiểm tra kích thước, schema và tốc độ message.
-- Từ chối candidate đến từ user đã rời phiên hoặc generation cũ.
+- Authenticate the user before joining a room/session.
+- Check whether the user is authorized to message the target peer.
+- Bind candidates to server-verified session IDs and peer IDs.
+- Forward only to members of the matching session.
+- Enforce message size, schema, and rate limits.
+- Reject candidates from users who left the session or from stale generations.
 
-Không tin `fromPeerId` do client tự khai báo nếu server chưa xác minh quan hệ đó.
+Never trust a client-supplied `fromPeerId` unless the server has verified that relationship.
 
-### 12.2. Dùng signaling qua kênh bảo mật
+### 12.2. Use a secure signaling channel
 
-Dùng HTTPS/WSS để bảo vệ signaling message trên đường truyền. Nếu signaling bị sửa, attacker có thể thay offer/answer, candidate hoặc thông tin phiên và gây kết nối tới endpoint không mong muốn.
+Use HTTPS/WSS to protect signaling messages in transit. If signaling is tampered with, attackers can swap offers/answers, candidates, or session data and cause connections to unintended endpoints.
 
-TLS bảo vệ kênh truyền tới signaling server; server vẫn phải xác thực session, kiểm tra quyền và tránh phát tán message sang sai room.
+TLS protects the transport to the signaling server; the server must still authenticate sessions, check permissions, and avoid broadcasting messages to the wrong room.
 
-### 12.3. Validate candidate message
+### 12.3. Validate candidate messages
 
-Ví dụ kiểm tra envelope message trước khi gọi addIceCandidate:
+Example checking a message envelope before calling addIceCandidate:
 
 ```js
 async function receiveCandidate(message, context) {
@@ -719,7 +719,7 @@ async function receiveCandidate(message, context) {
       typeof candidate.candidate !== 'string' ||
       candidate.candidate.length > 4096
     ) {
-      throw new TypeError('ICE candidate không hợp lệ');
+      throw new TypeError('Invalid ICE candidate');
     }
   }
 
@@ -727,30 +727,30 @@ async function receiveCandidate(message, context) {
 }
 ```
 
-Đây chỉ là kiểm tra envelope và kiểu dữ liệu tối thiểu; không thay thế xác thực signaling server hoặc kiểm tra đầy đủ của browser. Candidate có thể là marker end-of-candidates với chuỗi rỗng; không loại bỏ marker đó nếu giao thức signaling sử dụng nó.
+This is only minimal envelope and type validation; it does not replace signaling server authentication or full browser checks. A candidate can be an end-of-candidates marker with an empty string; do not drop that marker if the signaling protocol uses it.
 
-### 12.4. Chống injection và lạm dụng
+### 12.4. Preventing injection and abuse
 
-Candidate string là input không tin cậy. Không đưa trực tiếp candidate vào HTML, log viewer hoặc câu lệnh shell. Khi hiển thị thông tin chẩn đoán, dùng text node và chỉ hiển thị trường cần thiết.
+Candidate strings are untrusted input. Never pass candidates directly into HTML, log viewers, or shell commands. When displaying diagnostic info, use text nodes and display only necessary fields.
 
-Signaling server nên giới hạn:
+Signaling servers should enforce limits on:
 
-- Số candidate mỗi phiên.
-- Kích thước mỗi message.
-- Tần suất message theo user/session.
-- Số peer và số session đồng thời.
-- Thời gian tồn tại của room và candidate queue.
-- Quyền gửi message sau khi phiên đã đóng.
+- Candidates per session.
+- Message size.
+- Message rate per user/session.
+- Concurrent peers and sessions.
+- Room and candidate queue lifetime.
+- Ability to send messages after a session has closed.
 
-### 12.5. ICE không thay thế DTLS và xác thực ứng dụng
+### 12.5. ICE does not replace DTLS and application authentication
 
-ICE tìm đường truyền. DTLS thiết lập transport bảo mật cho WebRTC; media thường được bảo vệ bằng SRTP, còn data channel chạy trên SCTP over DTLS.
+ICE finds a path. DTLS establishes secure transport for WebRTC; media is typically protected with SRTP, while data channels run on SCTP over DTLS.
 
-SDP chứa DTLS fingerprint dùng để liên kết transport với certificate của peer. Ứng dụng phải bảo vệ signaling để fingerprint và mô tả phiên không bị thay thế bởi attacker. Xác thực người dùng và quyền tham gia cuộc gọi vẫn là trách nhiệm của ứng dụng.
+SDP contains the DTLS fingerprint used to bind transport to the peer's certificate. Applications must protect signaling so fingerprints and session descriptions cannot be replaced by an attacker. User authentication and call participation rights remain the application's responsibility.
 
-## 13. Chẩn đoán ICE bằng getStats và DevTools
+## 13. Diagnosing ICE with getStats and DevTools
 
-### 13.1. Xem gathering state và connection state
+### 13.1. Viewing gathering state and connection state
 
 ```js
 console.log({
@@ -760,11 +760,11 @@ console.log({
 });
 ```
 
-Nếu gathering vẫn là `gathering` quá lâu, kiểm tra STUN/TURN server, DNS, firewall và network route. Nếu gathering complete nhưng ICE failed, candidate đã thu thập có thể không tạo được pair hoạt động.
+If gathering stays in `gathering` too long, check STUN/TURN servers, DNS, firewalls, and network routes. If gathering completes but ICE fails, the gathered candidates could not form a working pair.
 
-### 13.2. Xem candidate pair
+### 13.2. Viewing candidate pairs
 
-`getStats()` có thể cung cấp candidate-pair, local-candidate, remote-candidate và transport reports. Tìm selected pair qua `selectedCandidatePairId` khi có:
+`getStats()` can provide candidate-pair, local-candidate, remote-candidate, and transport reports. Look up the selected pair via `selectedCandidatePairId` when available:
 
 ```js
 const stats = await pc.getStats();
@@ -782,42 +782,42 @@ for (const report of stats.values()) {
 }
 ```
 
-Stats có thể chứa địa chỉ IP, port và metadata mạng. Không gửi toàn bộ stats tới analytics hoặc log công khai nếu không có nhu cầu và kiểm soát quyền riêng tư phù hợp.
+Stats can contain IP addresses, ports, and network metadata. Do not send full stats to analytics or public logs without valid need and privacy controls.
 
-### 13.3. Phân biệt lỗi signaling và lỗi ICE
+### 13.3. Distinguishing signaling errors from ICE errors
 
-| Hiện tượng | Nguyên nhân có thể | Kiểm tra |
+| Symptom | Possible cause | Check |
 |---|---|---|
-| Không nhận offer/answer | Signaling server, room membership hoặc message routing lỗi | WebSocket/HTTP, session ID, peer ID |
-| setRemoteDescription reject | SDP không hợp lệ, thứ tự signaling sai hoặc session không khớp | SDP, signaling state và Console |
-| Gathering không có candidate | Secure context/API config, ICE server DNS hoặc network issue | iceGatheringState, iceServers, browser logs |
-| Có candidate nhưng không có pair thành công | NAT/firewall chặn đường truyền | Candidate types, TURN reachability, connectivity checks |
-| ICE failed chỉ trên một số mạng | UDP bị chặn, symmetric NAT hoặc CGNAT | Thử TURN TCP/TLS và mạng khác |
-| Pair connected rồi disconnected | Mạng đổi, Wi-Fi/VPN chuyển, packet loss | iceConnectionState và stats |
-| Relay candidate không xuất hiện | TURN URL/credential/DNS/firewall sai | TURN server logs và credential expiry |
-| Chỉ relay mới kết nối | Direct path bị NAT/firewall ngăn | Giữ TURN làm fallback hoặc relay-only theo threat model |
+| Offer/answer not received | Signaling server, room membership, or message routing error | WebSocket/HTTP, session ID, peer ID |
+| setRemoteDescription rejects | Invalid SDP, wrong signaling order, or session mismatch | SDP, signaling state, and Console |
+| Gathering yields no candidates | Secure context/API config, ICE server DNS, or network issue | iceGatheringState, iceServers, browser logs |
+| Candidates exist but no pair succeeds | NAT/firewall blocking path | Candidate types, TURN reachability, connectivity checks |
+| ICE fails only on certain networks | UDP blocked, symmetric NAT, or CGNAT | Try TURN TCP/TLS and other networks |
+| Pair connects then disconnects | Network change, Wi-Fi/VPN switch, packet loss | iceConnectionState and stats |
+| Relay candidate does not appear | Wrong TURN URL/credential/DNS/firewall | TURN server logs and credential expiry |
+| Only relay connects | Direct path blocked by NAT/firewall | Keep TURN as fallback or relay-only per threat model |
 
-### 13.4. Dùng công cụ chẩn đoán browser
+### 13.4. Using browser diagnostic tools
 
-Trong Chromium-based browser, trang nội bộ WebRTC diagnostics có thể cung cấp event log và thống kê peer connection. Tên và vị trí công cụ khác theo browser/version. Kết hợp:
+In Chromium-based browsers, the internal WebRTC diagnostics page provides event logs and peer connection statistics. Tool names and locations vary by browser/version. Combine:
 
 - DevTools Console.
-- Network tab để kiểm tra signaling.
-- WebRTC internals/diagnostics để xem ICE state và candidate pair.
-- Log STUN/TURN server.
-- Kiểm thử từ nhiều loại mạng.
+- Network tab to inspect signaling.
+- WebRTC internals/diagnostics to view ICE states and candidate pairs.
+- STUN/TURN server logs.
+- Testing across multiple network types.
 
-Không công khai dump SDP hoặc candidate đầy đủ trong bug report vì có thể chứa địa chỉ mạng và fingerprint transport. Hãy redaction thông tin nhạy cảm trước khi chia sẻ.
+Do not publish full SDP or candidate dumps in bug reports since they may expose network addresses and transport fingerprints. Redact sensitive information before sharing.
 
-## 14. Lab local: quan sát ICE candidate và data channel
+## 14. Local lab: observing ICE candidates and data channels
 
-Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng bằng SDP trao đổi trực tiếp trong JavaScript. Không cần signaling server hoặc STUN/TURN bên ngoài. Cấu hình không dùng ICE server nên lab chủ yếu quan sát host candidate và connectivity trên máy local.
+This lab creates two RTCPeerConnections in the same page and connects them by exchanging SDP directly in JavaScript. No signaling server or external STUN/TURN is needed. Configured without ICE servers, the lab mainly observes host candidates and local connectivity.
 
-### 14.1. Tạo file ice-lab.html
+### 14.1. Create ice-lab.html
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -825,10 +825,10 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
 </head>
 <body>
   <h1>ICE candidate lab</h1>
-  <p id="status" aria-live="polite">Chưa bắt đầu.</p>
-  <button id="start">Tạo kết nối local</button>
-  <button id="send" disabled>Gửi message</button>
-  <button id="close" disabled>Đóng peer connection</button>
+  <p id="status" aria-live="polite">Not started.</p>
+  <button id="start">Create local connection</button>
+  <button id="send" disabled>Send message</button>
+  <button id="close" disabled>Close peer connection</button>
   <pre id="log"></pre>
 
   <script>
@@ -855,7 +855,7 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
           return;
         }
 
-        // Chỉ hiển thị type/protocol; không in địa chỉ IP hoặc candidate string.
+        // Show only type/protocol; do not print IP addresses or candidate strings.
         log(label + ": candidate", {
           type: candidate.type,
           protocol: candidate.protocol
@@ -906,14 +906,14 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
         channel = pc1.createDataChannel("demo");
 
         channel.addEventListener("open", () => {
-          status.textContent = "Data channel đã mở.";
+          status.textContent = "Data channel is open.";
           sendButton.disabled = false;
           closeButton.disabled = false;
           log("Data channel open");
         });
 
         channel.addEventListener("message", (event) => {
-          log("Peer A nhận:", event.data);
+          log("Peer A received:", event.data);
         });
 
         pc2.addEventListener("datachannel", (event) => {
@@ -924,7 +924,7 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
           });
 
           remoteChannel.addEventListener("message", (messageEvent) => {
-            log("Peer B nhận:", messageEvent.data);
+            log("Peer B received:", messageEvent.data);
           });
         });
 
@@ -941,10 +941,10 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
         await pc1.setRemoteDescription(pc2.localDescription);
 
         status.textContent =
-          "SDP đã trao đổi. Đang chờ ICE connectivity và data channel.";
+          "SDP exchanged. Waiting for ICE connectivity and data channel.";
         closeButton.disabled = false;
       } catch (error) {
-        status.textContent = "Lab thất bại: " + error.name;
+        status.textContent = "Lab failed: " + error.name;
         log("Error:", error.message);
         document.getElementById("start").disabled = false;
       }
@@ -952,8 +952,8 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
 
     sendButton.addEventListener("click", () => {
       if (channel && channel.readyState === "open") {
-        channel.send("Xin chào từ Peer A");
-        log("Đã gửi message.");
+        channel.send("Hello from Peer A");
+        log("Message sent.");
       }
     });
 
@@ -965,7 +965,7 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
       sendButton.disabled = true;
       closeButton.disabled = true;
       document.getElementById("start").disabled = false;
-      status.textContent = "Đã đóng peer connection.";
+      status.textContent = "Peer connections closed.";
       log("Connections closed");
     });
   </script>
@@ -973,9 +973,9 @@ Lab tạo hai RTCPeerConnection trong cùng một trang và kết nối chúng b
 </html>
 ```
 
-### 14.2. Phục vụ trang trên localhost
+### 14.2. Serve the page on localhost
 
-Có thể dùng static server bất kỳ. Ví dụ tạo `server.mjs`:
+Any static server can be used. For example, create `server.mjs`:
 
 ```js
 import { createServer } from "node:http";
@@ -1001,31 +1001,31 @@ createServer((req, res) => {
 });
 ```
 
-Chạy:
+Run:
 
 ```bash
 node server.mjs
 ```
 
-Mở `http://127.0.0.1:8080` trong browser. Loopback thường được xem là potentially trustworthy để thử WebRTC API trong môi trường phát triển.
+Open `http://127.0.0.1:8080` in a browser. Loopback is usually considered potentially trustworthy for testing WebRTC APIs in development.
 
-### 14.3. Quan sát kết quả
+### 14.3. Observe the results
 
-1. Mở DevTools Console và Network.
-2. Bấm **Tạo kết nối local**.
-3. Quan sát candidate type và protocol được log; lab không in IP/port.
-4. Quan sát gathering chuyển từ new sang gathering rồi complete.
-5. Quan sát ICE state chuyển qua checking và connected/completed nếu browser thiết lập được đường local.
-6. Khi data channel mở, bấm **Gửi message**.
-7. Xác nhận message được nhận qua peer còn lại.
-8. Bấm **Đóng peer connection** để đóng channel và hai connection.
-9. Chạy lại để quan sát quá trình gathering mới.
+1. Open DevTools Console and Network.
+2. Click **Create local connection**.
+3. Observe candidate type and protocol logged; the lab does not print IPs/ports.
+4. Observe gathering transitioning from new to gathering and then complete.
+5. Observe ICE state transitioning through checking and connected/completed if the browser establishes a local path.
+6. Once the data channel opens, click **Send message**.
+7. Confirm the message is received by the other peer.
+8. Click **Close peer connection** to close the channel and both connections.
+9. Run again to observe a fresh gathering cycle.
 
-Lab dùng hai peer connection trong cùng browser và không cấu hình STUN/TURN. Vì vậy, nó không mô phỏng đầy đủ NAT traversal giữa hai mạng Internet. Để thử srflx/relay, cần STUN/TURN server do bạn quản lý hoặc được cấp quyền sử dụng, rồi thử từ hai mạng khác nhau.
+The lab uses two peer connections in the same browser with no STUN/TURN configured. Therefore, it does not fully simulate NAT traversal across two Internet networks. To test srflx/relay, you need a STUN/TURN server you manage or are authorized to use, tested across two different networks.
 
-### 14.4. Thử relay policy trong môi trường được phép
+### 14.4. Testing relay policy in an authorized environment
 
-Khi có TURN server riêng và credential ngắn hạn, có thể thay cấu hình peer connection bằng:
+When using your own TURN server and short-lived credentials, you can update the peer connection configuration with:
 
 ```js
 const pc = new RTCPeerConnection({
@@ -1040,83 +1040,83 @@ const pc = new RTCPeerConnection({
 });
 ```
 
-Khi relay policy được bật, browser chỉ sử dụng relay candidate. Nếu TURN không truy cập được hoặc credential hết hạn, kết nối có thể thất bại. Không đưa credential thật vào source control hoặc bài lab công khai.
+When relay policy is enabled, the browser uses only relay candidates. If TURN is unreachable or credentials expire, the connection may fail. Never commit real credentials to source control or public labs.
 
-## 15. Những hiểu lầm phổ biến
+## 15. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| "Có candidate nghĩa là đã kết nối." | Candidate chỉ là đường đi tiềm năng; ICE phải kiểm tra candidate pair. |
-| "STUN chuyển tiếp media." | STUN hỗ trợ discovery/checks; TURN mới relay traffic. |
-| "Chỉ cần STUN là WebRTC luôn kết nối được." | NAT/firewall có thể ngăn direct path; cần TURN fallback. |
-| "Host candidate luôn lộ IP LAN." | Browser có thể che host address bằng mDNS và policy privacy. |
-| "srflx candidate bảo đảm peer truy cập được." | NAT mapping có thể không tương thích với đường packet từ peer. |
-| "relay candidate nghĩa là client ẩn danh." | Peer có thể chỉ thấy relay address, nhưng TURN server vẫn thấy metadata kết nối. |
-| "Candidate priority cao nhất luôn thắng." | Connectivity checks và nomination quyết định pair thực sự được chọn. |
-| "ICE gathering complete nghĩa là kết nối thành công." | Gathering chỉ hoàn tất việc thu thập candidate; connectivity state là bước khác. |
-| "ICE restart chỉ cần gọi restartIce." | Cần tạo offer mới và trao đổi SDP qua signaling với peer còn lại. |
-| "Signaling là một phần bắt buộc của WebRTC protocol." | WebRTC không quy định một giao thức signaling cụ thể; ứng dụng tự xây dựng. |
-| "Candidate là danh tính peer." | Candidate chỉ mô tả endpoint; xác thực peer cần signaling và DTLS fingerprint/session security. |
-| "Có HTTPS là candidate không thể bị sửa." | HTTPS bảo vệ kênh tới signaling server; server vẫn cần auth, authorization và validation. |
-| "Unregister hoặc đóng page tự dọn mọi TURN allocation ngay lập tức." | Transport teardown và timeout phụ thuộc browser/TURN server; cần theo dõi allocation và timeout. |
-| "Relay-only loại bỏ mọi rủi ro IP privacy." | Relay-only giảm lộ địa chỉ trực tiếp cho peer nhưng TURN server vẫn xử lý địa chỉ nguồn. |
+| "Having candidates means connected." | Candidates are only potential paths; ICE must verify candidate pairs. |
+| "STUN relays media." | STUN supports discovery/checks; TURN relays traffic. |
+| "STUN alone always lets WebRTC connect." | NAT/firewalls can block direct paths; TURN fallback is required. |
+| "Host candidates always leak LAN IPs." | Browsers may mask host addresses with mDNS and privacy policies. |
+| "srflx candidates guarantee peer reachability." | NAT mappings may be incompatible with inbound packets from peers. |
+| "relay candidates mean the client is anonymous." | Peers may see only the relay address, but the TURN server still sees connection metadata. |
+| "Highest candidate priority always wins." | Connectivity checks and nomination determine which pair is actually chosen. |
+| "ICE gathering complete means connection succeeded." | Gathering only finishes candidate collection; connectivity state is a separate step. |
+| "ICE restart only requires calling restartIce." | Must create a new offer and exchange SDP via signaling with the other peer. |
+| "Signaling is a mandatory part of the WebRTC protocol." | WebRTC does not specify a signaling protocol; applications build their own. |
+| "A candidate is peer identity." | Candidates only describe endpoints; peer authentication requires signaling and DTLS fingerprint/session security. |
+| "HTTPS makes candidates untamperable." | HTTPS protects the channel to the signaling server; the server still needs auth, authorization, and validation. |
+| "Unregistering or closing a page cleans up all TURN allocations immediately." | Transport teardown and timeouts depend on browser/TURN server; monitor allocations and timeouts. |
+| "Relay-only eliminates all IP privacy risks." | Relay-only reduces direct IP exposure to peers, but the TURN server still processes source addresses. |
 
-## 16. Checklist review ICE candidate
+## 16. ICE candidate review checklist
 
-Trước khi phát hành tính năng WebRTC:
+Before shipping a WebRTC feature:
 
-1. **ICE servers:** Có STUN/TURN server phù hợp với mạng mục tiêu không?
-2. **TURN fallback:** Kết nối có hoạt động khi direct candidate thất bại không?
-3. **Credential:** TURN credential có thời hạn ngắn, scope/quota phù hợp và không hardcode secret dài hạn không?
-4. **Signaling:** Offer, answer và candidate có đi qua HTTPS/WSS không?
-5. **Authentication:** Server có xác minh peer, room và quyền tham gia trước khi chuyển candidate không?
-6. **Session binding:** Candidate có gắn với session ID, peer ID và ICE generation/ufrag không?
-7. **Ordering:** Có queue candidate đến trước remote description không?
-8. **End-of-candidates:** Có xử lý marker end-of-candidates đúng không?
-9. **Restart:** Có xử lý candidate cũ sau ICE restart không?
-10. **Privacy:** Candidate/IP có bị log hoặc gửi analytics không cần thiết không?
-11. **Relay policy:** Có yêu cầu relay-only cho threat model cụ thể không, và đã tính chi phí/độ trễ chưa?
-12. **Candidate parsing:** Có tránh sửa SDP/candidate bằng regex tùy tiện không?
-13. **Network coverage:** Đã thử Wi-Fi, mạng di động, VPN, mạng doanh nghiệp và CGNAT chưa?
-14. **Diagnostics:** Có theo dõi gathering state, ICE state, selected pair và lỗi TURN không?
-15. **Transport security:** Có dựa vào DTLS-SRTP/DTLS và signaling integrity đúng cách không?
-16. **Rate limiting:** Có giới hạn candidate message, kích thước và tốc độ gửi không?
-17. **Cleanup:** Có đóng peer connection, channel và dọn session/room khi kết thúc không?
+1. **ICE servers:** Are STUN/TURN servers appropriate for target networks?
+2. **TURN fallback:** Does the connection work when direct candidates fail?
+3. **Credentials:** Are TURN credentials short-lived, properly scoped/quota-limited, and free of hardcoded long-term secrets?
+4. **Signaling:** Do offers, answers, and candidates travel over HTTPS/WSS?
+5. **Authentication:** Does the server verify peers, rooms, and participation rights before forwarding candidates?
+6. **Session binding:** Are candidates bound to session ID, peer ID, and ICE generation/ufrag?
+7. **Ordering:** Are candidates arriving before the remote description queued?
+8. **End-of-candidates:** Is the end-of-candidates marker handled properly?
+9. **Restart:** Are stale candidates handled after an ICE restart?
+10. **Privacy:** Are candidates/IPs kept out of unnecessary logs or analytics?
+11. **Relay policy:** Is relay-only required for a specific threat model, with cost/latency evaluated?
+12. **Candidate parsing:** Is arbitrary regex editing of SDP/candidates avoided?
+13. **Network coverage:** Have Wi-Fi, cellular, VPN, corporate networks, and CGNAT been tested?
+14. **Diagnostics:** Are gathering state, ICE state, selected pairs, and TURN errors monitored?
+15. **Transport security:** Are DTLS-SRTP/DTLS and signaling integrity properly relied upon?
+16. **Rate limiting:** Are candidate messages, sizes, and send rates capped?
+17. **Cleanup:** Are peer connections, channels, and sessions/rooms cleaned up upon termination?
 
-## 17. Câu hỏi ôn tập
+## 17. Review questions
 
-1. ICE candidate là gì và tại sao candidate chưa đồng nghĩa kết nối thành công?
-2. Bốn loại candidate host, srflx, prflx và relay khác nhau ra sao?
-3. STUN và TURN có vai trò gì trong ICE?
-4. Vì sao STUN không thể thay thế TURN trong mọi mạng?
-5. Candidate line thường chứa những trường nào?
-6. Foundation và priority được dùng để làm gì?
-7. iceGatheringState có những trạng thái nào?
-8. Trickle ICE khác non-trickle ICE ở cách trao đổi candidate ra sao?
-9. Vì sao candidate có thể đến trước remote description?
-10. Candidate pair là gì và connectivity check hoạt động như thế nào?
-11. Controlling agent và controlled agent khác nhau ở điểm nào?
-12. Selected candidate pair được xác định ra sao?
-13. Vì sao disconnected chưa chắc phải kết thúc phiên ngay?
-14. ICE restart cần trao đổi thông tin gì qua signaling?
-15. mDNS host candidate giúp giảm rủi ro quyền riêng tư nào?
-16. iceTransportPolicy relay có ưu điểm và giới hạn gì?
-17. Vì sao candidate message phải được gắn với session và peer đã xác thực?
-18. ICE khác DTLS-SRTP và xác thực ứng dụng như thế nào?
+1. What is an ICE candidate, and why doesn't having a candidate mean a connection succeeded?
+2. How do the four candidate types—host, srflx, prflx, and relay—differ?
+3. What roles do STUN and TURN play in ICE?
+4. Why can't STUN replace TURN on all networks?
+5. What fields does a candidate line typically contain?
+6. What are foundation and priority used for?
+7. What states does iceGatheringState have?
+8. How does trickle ICE differ from non-trickle ICE in exchanging candidates?
+9. Why can a candidate arrive before the remote description?
+10. What is a candidate pair, and how do connectivity checks work?
+11. How do a controlling agent and a controlled agent differ?
+12. How is the selected candidate pair determined?
+13. Why doesn't disconnected always mean ending the session immediately?
+14. What must be exchanged over signaling during an ICE restart?
+15. What privacy risk does an mDNS host candidate mitigate?
+16. What are the advantages and limitations of iceTransportPolicy relay?
+17. Why must candidate messages be bound to an authenticated session and peer?
+18. How does ICE differ from DTLS-SRTP and application authentication?
 
-**Đáp án định hướng:** (1) Candidate là endpoint tiềm năng; pair phải vượt qua connectivity checks. (2) Host từ interface local; srflx từ NAT mapping qua STUN; prflx được phát hiện trong checks; relay do TURN cấp. (3) STUN hỗ trợ discovery/checks; TURN relay packet. (4) NAT/firewall có thể chặn đường trực tiếp dù đã biết mapping. (5) Foundation, component, transport, priority, address, port, type và extension tùy trường hợp. (6) Foundation nhóm candidate tương tự; priority hỗ trợ sắp xếp kiểm tra. (7) new, gathering, complete. (8) Non-trickle đợi gathering hoàn tất; trickle gửi candidate khi phát hiện. (9) Message bất đồng bộ có thể tới trước SDP do timing của signaling. (10) Pair gồm local và remote candidate; ICE gửi STUN connectivity checks. (11) Controlling agent quyết định nomination; controlled agent phối hợp chấp nhận. (12) ICE checks, nomination và role quyết định pair được chọn. (13) Có thể là gián đoạn mạng tạm thời. (14) Offer/answer mới với ICE credentials/generation mới và candidate mới. (15) Giảm việc lộ IP private trực tiếp qua host candidate. (16) Chỉ dùng relay candidate, giảm lộ địa chỉ trực tiếp cho peer nhưng tăng latency/chi phí và phụ thuộc TURN. (17) Tránh candidate injection, nhầm phiên hoặc gửi candidate sang peer không được phép. (18) ICE tìm đường; DTLS-SRTP bảo vệ transport/media; ứng dụng xác thực user và quyền tham gia.
+**Guiding answers:** (1) A candidate is a potential endpoint; a pair must pass connectivity checks. (2) Host is from local interfaces; srflx is from NAT mapping via STUN; prflx is discovered during checks; relay is allocated by TURN. (3) STUN supports discovery/checks; TURN relays packets. (4) NAT/firewalls can block direct paths even if the mapping is known. (5) Foundation, component, transport, priority, address, port, type, and optional extensions. (6) Foundation groups similar candidates; priority orders checks. (7) new, gathering, complete. (8) Non-trickle waits for gathering to finish; trickle sends candidates as they are discovered. (9) Asynchronous messages may arrive before SDP due to signaling timing. (10) A pair consists of local and remote candidates; ICE sends STUN connectivity checks. (11) The controlling agent decides nomination; the controlled agent coordinates acceptance. (12) ICE checks, nomination, and roles determine the selected pair. (13) It can be a temporary network interruption. (14) New offer/answer with new ICE credentials/generation and new candidates. (15) Reduces direct leakage of private IPs via host candidates. (16) Uses only relay candidates, reducing direct IP exposure to peers, at the cost of higher latency/fees and TURN dependency. (17) Prevents candidate injection, session confusion, or leaking candidates to unauthorized peers. (18) ICE finds the path; DTLS-SRTP protects transport/media; the application authenticates users and authorization.
 
-## 18. Tài liệu tham khảo
+## 18. References
 
-- [RFC 8445 — Interactive Connectivity Establishment (ICE)](https://www.rfc-editor.org/rfc/rfc8445): Quy trình ICE, candidate, checklist, roles và nomination.
-- [RFC 8838 — Trickle ICE](https://www.rfc-editor.org/rfc/rfc8838): Trao đổi candidate trong khi gathering.
-- [RFC 8489 — Session Traversal Utilities for NAT (STUN)](https://www.rfc-editor.org/rfc/rfc8489): STUN message và NAT discovery.
-- [RFC 8656 — Traversal Using Relays around NAT (TURN)](https://www.rfc-editor.org/rfc/rfc8656): TURN allocation và relay transport.
-- [W3C — WebRTC 1.0](https://www.w3.org/TR/webrtc/): RTCPeerConnection, candidate event, ICE state và getStats.
-- [MDN — RTCPeerConnection.icecandidate event](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/icecandidate_event): Nhận candidate và end-of-candidates.
-- [MDN — RTCIceCandidate](https://developer.mozilla.org/en-US/docs/Web/API/RTCIceCandidate): Các thuộc tính candidate.
-- [MDN — WebRTC connectivity](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Connectivity): ICE, STUN và TURN trong kết nối WebRTC.
-- [MDN — RTCPeerConnection.restartIce()](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/restartIce): Khởi động lại ICE khi mạng thay đổi.
-- [OWASP — WebRTC Security considerations](https://cheatsheetseries.owasp.org/): Tham khảo nguyên tắc bảo vệ signaling, quyền truy cập và dữ liệu phía client.
+- [RFC 8445 — Interactive Connectivity Establishment (ICE)](https://www.rfc-editor.org/rfc/rfc8445): ICE procedures, candidates, checklists, roles, and nomination.
+- [RFC 8838 — Trickle ICE](https://www.rfc-editor.org/rfc/rfc8838): Exchanging candidates during gathering.
+- [RFC 8489 — Session Traversal Utilities for NAT (STUN)](https://www.rfc-editor.org/rfc/rfc8489): STUN messages and NAT discovery.
+- [RFC 8656 — Traversal Using Relays around NAT (TURN)](https://www.rfc-editor.org/rfc/rfc8656): TURN allocations and relay transport.
+- [W3C — WebRTC 1.0](https://www.w3.org/TR/webrtc/): RTCPeerConnection, candidate events, ICE states, and getStats.
+- [MDN — RTCPeerConnection.icecandidate event](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/icecandidate_event): Receiving candidates and end-of-candidates.
+- [MDN — RTCIceCandidate](https://developer.mozilla.org/en-US/docs/Web/API/RTCIceCandidate): Candidate properties.
+- [MDN — WebRTC connectivity](https://developer.mozilla.org/en-US/docs/Web/API/WebRTC_API/Connectivity): ICE, STUN, and TURN in WebRTC connections.
+- [MDN — RTCPeerConnection.restartIce()](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/restartIce): Restarting ICE when networks change.
+- [OWASP — WebRTC Security considerations](https://cheatsheetseries.owasp.org/): Principles for protecting signaling, access control, and client-side data.
 
-**Kết nối với mô hình bảo mật web:** ICE candidate mô tả những đường mạng mà WebRTC có thể thử; STUN giúp khám phá mapping, TURN cung cấp relay và ICE kiểm tra candidate pair để chọn transport. Candidate có thể tiết lộ metadata mạng, vì vậy signaling cần xác thực peer, ràng buộc candidate với đúng session/generation và bảo vệ bằng HTTPS/WSS. ICE chỉ thiết lập đường truyền; DTLS-SRTP bảo vệ transport/media còn authentication và authorization vẫn thuộc ứng dụng.
+**Connection to the web security model:** ICE candidates describe network paths WebRTC can try; STUN helps discover mappings, TURN provides relays, and ICE tests candidate pairs to select transport. Candidates can reveal network metadata, so signaling must authenticate peers, bind candidates to the correct session/generation, and be protected by HTTPS/WSS. ICE only establishes the path; DTLS-SRTP secures transport/media, while authentication and authorization remain the application's responsibility.

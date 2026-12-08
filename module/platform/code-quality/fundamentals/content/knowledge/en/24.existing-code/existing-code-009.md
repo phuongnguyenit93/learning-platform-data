@@ -1,142 +1,142 @@
-# Cải thiện cục bộ trong quá trình thực hiện thay đổi cần thiết
+# Making Local Improvements While Performing Necessary Changes
 
-Một nhóm được giao thêm phụ phí giao hàng vùng xa vào một lớp tính phí đã tồn tại nhiều năm. Trong lúc sửa, developer nhận thấy các mức phí đang được viết trực tiếp trong biểu thức và tên biến chưa thể hiện rõ ý nghĩa. Có thể dành thêm vài phút để đặt tên hằng số và tách phép tính phí tiêu chuẩn thành một bước có tên rõ ràng. Nhưng cũng có thể nhân dịp đó viết lại toàn bộ checkout, đổi cấu trúc package, thay framework và di chuyển mọi lớp liên quan.
+A team is tasked with adding a remote-area delivery surcharge to a fee-calculation class that has existed for many years. While making the edit, the developer notices the fee rates are hardcoded directly in expressions and variable names do not clearly express intent. They could spend a few extra minutes naming constants and extracting the standard fee calculation into a clearly named step. Or they could use the occasion to rewrite all of checkout, reorganize packages, swap frameworks, and move every related class.
 
-Hai lựa chọn đều bắt đầu từ cùng một yêu cầu, nhưng phạm vi và rủi ro rất khác nhau. **Cải thiện cục bộ trong quá trình thực hiện thay đổi cần thiết** là cách nâng chất lượng ngay tại vùng mã đang chạm tới, với phạm vi đủ nhỏ để hiểu, kiểm chứng và review.
+Both choices start from the same request, yet their scopes and risks differ vastly. **Making local improvements while performing necessary changes** means raising quality right in the code area being touched, within a scope small enough to understand, verify, and review.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Ở chương **Mã hiện hữu**, kỹ năng quan trọng là làm việc an toàn với codebase đã có lịch sử, caller, dữ liệu và quy ước. Không phải lúc nào cũng có thể thiết kế lại từ đầu; thường ta phải cải thiện từng phần khi nhu cầu sản phẩm buộc phải chạm vào chúng.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we study the properties that determine whether source code is **reliable, understandable, and easy to change**. In the **Existing Code** chapter, a key skill is working safely with a codebase that already has history, callers, data, and conventions. Redesigning from scratch is rarely an option; we usually have to improve incrementally as product needs require touching the code.
 
-Bài học giải thích cách chọn cải thiện phù hợp, giữ hành vi ngoài yêu cầu, dùng kiểm thử làm điểm tựa và tránh biến một thay đổi nhỏ thành dự án tái cấu trúc không kiểm soát.
+This lesson explains how to select worthwhile improvements, preserve out-of-scope behavior, use tests as an anchor, and avoid turning a small change into an uncontrolled refactoring project.
 
-## 1. Cải thiện cục bộ là gì?
+## 1. What Is a Local Improvement?
 
-**Cải thiện cục bộ (local improvement)** là một thay đổi có chủ đích nhằm làm phần mã đang được sửa trở nên dễ hiểu, đáng tin cậy hoặc dễ thay đổi hơn, đồng thời giữ phạm vi và tác động ở mức có thể kiểm chứng.
+A **local improvement** is an intentional change aimed at making the code currently being modified easier to understand, more reliable, or easier to change, while keeping scope and impact verifiable.
 
-Ví dụ:
+Examples:
 
-- Đặt tên cho các giá trị nghiệp vụ đang viết trực tiếp trong biểu thức.
-- Tách một đoạn điều kiện khó hiểu thành phương thức có tên thể hiện ý định.
-- Bổ sung test cho trường hợp biên ngay tại vùng đang thay đổi.
-- Loại bỏ một bản sao logic khi đã xác nhận các luồng thực sự dùng cùng hợp đồng.
-- Làm rõ xử lý tài nguyên ở đúng phương thức đang được sửa.
-- Cập nhật comment hoặc Javadoc đã lỗi thời vì thay đổi hiện tại.
-- Đưa một phụ thuộc trực tiếp ra sau interface nhỏ khi điều đó giải quyết đúng khó khăn của thay đổi.
+- Naming business values currently written inline inside expressions.
+- Extracting a hard-to-read conditional block into an intention-revealing method.
+- Adding tests for boundary cases right in the area under change.
+- Removing a duplicated piece of logic after confirming the flows truly share the same contract.
+- Clarifying resource handling inside the exact method being edited.
+- Updating comments or Javadoc rendered obsolete by the current change.
+- Placing a direct dependency behind a small interface when doing so directly solves a difficulty of the change.
 
-Một cải thiện cục bộ không cần thay đổi lớn mới có giá trị. Đôi khi một tên biến rõ ràng hoặc một test tại ngưỡng đã giúp lần sửa tiếp theo an toàn hơn.
+A local improvement does not have to be big to be valuable. Sometimes a clear variable name or a single boundary test makes the next edit noticeably safer.
 
-### Nguyên tắc “để phần mã tốt hơn khi rời đi”
+### The Principle of "Leaving Code Better Than You Found It"
 
-Một cách diễn đạt quen thuộc là **Boy Scout Rule**: khi chạm vào một vùng mã, hãy cố gắng để vùng đó tốt hơn một chút so với lúc bắt đầu. Nguyên tắc này khuyến khích cải thiện liên tục thay vì chờ một dự án dọn dẹp lớn.
+A familiar phrasing is the **Boy Scout Rule**: when touching an area of code, try to leave it slightly cleaner than when you started. This rule encourages continuous improvement instead of waiting for a massive cleanup project.
 
-Tuy nhiên, áp dụng tốt cần ba giới hạn:
+However, applying it well requires three constraints:
 
-1. **Có liên quan:** cải thiện gắn với vùng đang thay đổi hoặc trực tiếp giảm rủi ro của yêu cầu hiện tại.
-2. **Có thể kiểm chứng:** biết hành vi nào phải giữ, test nào bảo vệ và diff nào thể hiện thay đổi.
-3. **Có quy mô phù hợp:** lợi ích rõ ràng hơn chi phí review, kiểm thử và phối hợp phát sinh.
+1. **Relevant:** the improvement ties to the area under change or directly lowers the risk of the current request.
+2. **Verifiable:** you know which behaviors must stay unchanged, which tests protect them, and which diff lines express the change.
+3. **Right-sized:** the benefit clearly outweighs added review, testing, and coordination costs.
 
-Boy Scout Rule không phải lời mời sửa mọi thứ nhìn thấy trong repository. Nếu mỗi PR đều mở rộng sang nhiều module không liên quan, nhóm sẽ khó review và khó xác định nguyên nhân khi có lỗi.
+The Boy Scout Rule is not an invitation to fix everything visible across the repository. If every PR spills into unrelated modules, reviewing becomes hard and pinpointing failure causes gets difficult.
 
-## 2. Vì sao nên cải thiện khi đang chạm vào mã?
+## 2. Why Improve While Touching the Code?
 
-Một vùng mã đang được sửa đã nằm trong ngữ cảnh làm việc của developer và reviewer. Họ đang đọc caller, hiểu quy tắc, chạy test và xem dữ liệu liên quan. Đây là thời điểm thuận lợi để thực hiện một cải thiện nhỏ có liên quan.
+Code currently being modified is already loaded into the developer's and reviewer's working context. They are reading callers, understanding rules, running tests, and inspecting related data. This is a favorable moment for a small, related improvement.
 
-Lợi ích có thể gồm:
+Benefits can include:
 
-- **Giảm chi phí lần sửa sau:** tên biến, hằng số và ranh giới trách nhiệm rõ hơn.
-- **Giảm lỗi lặp lại:** test mới bảo vệ đúng nhánh vừa được chạm tới.
-- **Giảm trùng lặp:** một quy tắc dùng chung được đặt tại nơi sở hữu phù hợp.
-- **Giữ kiến thức trong codebase:** comment và tài liệu được cập nhật cùng hành vi.
-- **Giảm rủi ro khi mở rộng:** phụ thuộc hoặc tác dụng phụ được làm rõ trước khi thêm tính năng.
-- **Tạo tiến bộ liên tục:** những cải thiện nhỏ tích lũy mà không cần dừng phát triển để viết lại toàn bộ hệ thống.
+- **Lower cost for future edits:** clearer variable names, constants, and responsibility boundaries.
+- **Fewer recurring defects:** new tests protect the exact branches just touched.
+- **Less duplication:** a shared rule lives with its proper owner.
+- **Preserved codebase knowledge:** comments and docs stay updated alongside behavior.
+- **Lower expansion risk:** dependencies or side effects are clarified before adding features.
+- **Continuous progress:** small improvements accumulate without halting delivery to rewrite the entire system.
 
-Tuy nhiên, cải thiện chỉ có giá trị khi không làm mờ mục tiêu chính. Một PR thêm phụ phí vùng xa nhưng thay đổi đồng thời hệ thống xác thực, cấu trúc database và formatter toàn repository sẽ tạo thêm nhiều điểm cần xác minh.
+However, an improvement only adds value when it does not obscure the primary goal. A PR adding a remote-area surcharge that simultaneously alters authentication, database structure, and repository-wide formatting creates too many things to verify.
 
-**Cải thiện cục bộ giúp giảm chi phí thay đổi trong tương lai; nó không phải lý do để tăng phạm vi của mọi PR.**
+**Local improvements lower future change costs; they are not a reason to inflate the scope of every PR.**
 
-## 3. Phân biệt yêu cầu chính và cải thiện đi kèm
+## 3. Separate Primary Requirements from Accompanying Improvements
 
-Khi bắt đầu một công việc trên code hiện hữu, hãy phân loại những thay đổi dự định:
+When starting work on existing code, classify planned edits:
 
-| Loại thay đổi | Mục tiêu | Ví dụ | Cách quản lý |
+| Change Type | Goal | Example | How to Manage |
 | --- | --- | --- | --- |
-| **Thay đổi bắt buộc** | Đáp ứng yêu cầu sản phẩm hoặc sửa lỗi hiện tại. | Thêm phụ phí vùng xa 15.000 VND. | Phải hoàn thành và kiểm thử theo đặc tả. |
-| **Refactor hỗ trợ** | Làm cấu trúc vùng đang sửa rõ hơn để triển khai yêu cầu an toàn. | Tách phép tính phí tiêu chuẩn thành helper. | Giữ hành vi cũ ngoài phần tính năng mới; review cùng yêu cầu nếu phạm vi nhỏ. |
-| **Cải thiện tùy chọn gần kề** | Giảm một khó khăn cụ thể phát hiện trong vùng đang chạm. | Đổi tên biến local từ fee thành standardFee. | Chỉ làm nếu diff vẫn nhỏ và lợi ích rõ. |
-| **Công việc độc lập** | Giải quyết vấn đề ở vùng khác hoặc cần quyết định rộng. | Thay framework checkout, di chuyển package toàn hệ thống. | Tách issue/PR hoặc lập kế hoạch riêng. |
-| **Bug phát hiện thêm** | Sửa hành vi đang sai so với hợp đồng. | Đơn đúng ngưỡng miễn phí vẫn bị thu phí. | Ghi rõ là bug fix; cân nhắc tách nếu làm thay đổi phạm vi hoặc rủi ro. |
+| **Required change** | Fulfill product requirement or fix current defect. | Add 15,000 VND remote-area surcharge. | Must be completed and tested per spec. |
+| **Enabling refactor** | Clarify structure in target area to implement the request safely. | Extract standard fee calculation into a helper. | Preserve old behavior outside the new feature; review together if scope is small. |
+| **Adjacent optional improvement** | Reduce a concrete friction found in the touched area. | Rename local variable from `fee` to `standardFee`. | Only do if diff stays small and benefit is clear. |
+| **Independent work** | Fix issues elsewhere or require broad decisions. | Swap checkout framework, reorganize packages system-wide. | Split into a separate issue/PR or plan independently. |
+| **Newly discovered bug** | Fix behavior violating a contract. | Orders right at the free threshold still get charged. | Explicitly label as a bug fix; consider splitting if it changes scope or risk. |
 
-Không phải cứ có nhiều loại thay đổi là bắt buộc tách thành nhiều PR. Một refactor nhỏ, trực tiếp hỗ trợ tính năng và có test rõ có thể nằm cùng PR. Nhưng một thay đổi độc lập, lớn hoặc có hợp đồng khác cần được xem xét riêng.
+Having multiple change types does not automatically force multiple PRs. A small refactor directly enabling a feature with clear tests can live in the same PR. Yet independent, large, or contract-changing work needs separate consideration.
 
-### Một câu hỏi để giữ phạm vi
+### One Question to Keep Scope Bounded
 
-Trước khi thêm một chỉnh sửa, hãy tự hỏi:
+Before adding an edit, ask yourself:
 
-> Nếu không có yêu cầu hiện tại, mình có định làm thay đổi này ngay bây giờ không? Và nếu làm, nó có trực tiếp giúp vùng đang sửa an toàn hơn hoặc dễ thay đổi hơn không?
+> Without the current request, would I make this change right now? And if I do it, does it directly make the area under edit safer or easier to change?
 
-Nếu câu trả lời là “không liên quan, chỉ tiện tay”, nhiều khả năng nên ghi nhận cho một công việc riêng hoặc bỏ qua.
+If the answer is "unrelated, just while I'm here," it is likely better logged as separate work or skipped.
 
-## 4. Đọc code hiện hữu trước khi chỉnh
+## 4. Read Existing Code Before Editing
 
-Mã cũ thường có lý do tồn tại mà một đoạn code riêng lẻ không thể hiện hết. Trước khi sửa, hãy tìm hiểu đủ ngữ cảnh:
+Legacy code often has reasons for existing that an isolated snippet cannot fully show. Before modifying, gather enough context:
 
-- **Caller:** Ai gọi phương thức, gọi với dữ liệu nào và có bao nhiêu đường sử dụng?
-- **Hợp đồng:** API, schema, exception, trạng thái và kết quả nào đã được caller dựa vào?
-- **Test hiện tại:** Test nào bảo vệ quy tắc, test nào chỉ kiểm tra implementation?
-- **Quy ước:** Formatter, naming, package và cách xử lý lỗi của module là gì?
-- **Phụ thuộc:** Có database, SDK, message broker, filesystem hoặc dịch vụ ngoài không?
-- **Lịch sử thay đổi liên quan:** Vùng này thường thay đổi vì lý do gì? Có bug lặp lại không?
-- **Owner:** Ai hiểu nghiệp vụ hoặc quyết định hợp đồng của thành phần?
+- **Callers:** Who calls the method, with what data, and across how many paths?
+- **Contracts:** Which APIs, schemas, exceptions, states, and outcomes do callers rely on?
+- **Existing tests:** Which tests guard rules vs merely test implementation details?
+- **Conventions:** What are the module's formatting, naming, packaging, and error-handling conventions?
+- **Dependencies:** Are there databases, SDKs, message brokers, filesystems, or external services?
+- **Relevant change history:** Why does this area usually change? Are there recurring bugs?
+- **Owners:** Who understands the business rules or owns the component's contract?
 
-Không cần đọc toàn bộ repository trước mọi thay đổi. Hãy mở rộng phạm vi tìm hiểu theo **đường phụ thuộc và mức rủi ro thực tế**.
+You do not need to read the entire repository before every edit. Expand investigation scope according to **dependency paths and actual risk level**.
 
-Một phương thức private nhỏ có thể chỉ cần đọc lớp chứa nó và test. Một method public được nhiều service dùng cần tìm caller, contract và compatibility trước khi đổi.
+A small private method may only require reading its enclosing class and tests. A public method used by multiple services requires checking callers, contracts, and compatibility before changing.
 
-## 5. Thiết lập điểm tựa trước khi cải thiện
+## 5. Establish an Anchor Before Improving
 
-Nếu vùng mã có test tốt, chạy các test liên quan trước khi sửa để biết baseline. Nếu chưa có test, cần tạo bằng chứng phù hợp trước hoặc trong quá trình thay đổi.
+If the code area has good tests, run relevant tests before editing to establish a baseline. If tests are missing, build appropriate evidence before or during the change.
 
-Một baseline hữu ích có thể gồm:
+A useful baseline can include:
 
-- Kết quả test hiện tại.
-- Các input đại diện và output mong đợi theo hợp đồng.
-- Hành vi của đường lỗi.
-- Trạng thái dữ liệu hoặc tác dụng phụ có ý nghĩa.
-- Các ràng buộc hiệu năng/tài nguyên nếu vùng đó nhạy cảm.
-- Những test đang fail trước khi bắt đầu.
+- Current test results.
+- Representative inputs and contracted expected outputs.
+- Error-path behavior.
+- Meaningful data states or side effects.
+- Performance/resource constraints if the area is sensitive.
+- Any tests already failing before starting.
 
-**Đừng giả định mọi hành vi của code cũ đều đúng.** Nếu phát hiện bug đã tồn tại, phân loại nó là bug và quyết định sửa có chủ đích. Test ghi nhận hành vi cũ chỉ nên trở thành hợp đồng lâu dài sau khi đã xác nhận hành vi đó được yêu cầu.
+**Do not assume all legacy code behavior is right.** If an existing bug is found, classify it as a bug and decide intentionally to fix it. Tests recording legacy behavior should only become long-term contracts after confirming that behavior is required.
 
-### Characterization test khi chưa hiểu hết code cũ
+### Characterization Tests When Legacy Code Is Not Fully Understood
 
-Nếu không có tài liệu rõ, có thể dùng **characterization test** để ghi nhận hành vi đang quan sát được:
+Without clear docs, use **characterization tests** to record observed behavior:
 
-1. Chọn đầu vào đại diện từ cách sử dụng thật.
-2. Chạy phiên bản hiện tại và ghi output, exception, trạng thái hoặc tác dụng phụ.
-3. Đối chiếu kết quả với yêu cầu và owner nghiệp vụ.
-4. Phân loại điều cần giữ, điều là bug và điều chưa rõ.
-5. Tạo assertion cho các hành vi đã xác nhận cần bảo vệ.
+1. Select representative inputs from actual usage.
+2. Run the current version and record outputs, exceptions, states, or side effects.
+3. Cross-check results with requirements and business owners.
+4. Classify what to keep, what is a bug, and what is unclear.
+5. Add assertions for behaviors confirmed to need protection.
 
-Đừng sao chép mọi output cũ thành expected rồi gọi đó là đặc tả. Làm vậy có thể đóng băng bug hoặc dữ liệu sai vào test suite.
+Do not copy all old outputs into expected values and call that a specification. Doing so can freeze bugs or bad data into the test suite.
 
-## 6. Ví dụ xuyên suốt: thêm phụ phí vùng xa vào mã tính phí cũ
+## 6. Running Example: Adding a Remote-Area Surcharge to Legacy Fee Code
 
-Giả sử codebase có một lớp tính phí đã được dùng bởi nhiều caller. Hợp đồng hiện tại:
+Suppose the codebase has a fee-calculation class used by multiple callers. Current contract:
 
-- Tổng tiền hàng **subtotalVnd** được cung cấp bằng VND nguyên.
-- Đơn từ **500.000 VND** trở lên được miễn phí giao tiêu chuẩn.
-- Đơn dưới ngưỡng trả phí tiêu chuẩn **30.000 VND**.
-- Giao nhanh cộng **20.000 VND**.
-- Các caller hiện tại chưa có khái niệm vùng xa.
+- Item subtotal **subtotalVnd** is supplied in whole VND.
+- Orders of **500,000 VND** or more get free standard shipping.
+- Orders below the threshold pay standard fee **30,000 VND**.
+- Express delivery adds **20,000 VND**.
+- Existing callers do not yet have a remote-area concept.
 
-Yêu cầu mới:
+New requirement:
 
-- Nếu đơn thuộc vùng xa, cộng phụ phí **15.000 VND**.
-- Phụ phí vùng xa áp dụng độc lập với phí tiêu chuẩn và giao nhanh.
-- Những caller không chọn vùng xa phải giữ nguyên kết quả trước đây.
+- If an order is in a remote area, add a **15,000 VND** surcharge.
+- The remote-area surcharge applies independently of standard and express fees.
+- Callers not selecting remote area must retain previous results.
 
-Đây là **quy tắc giả định cho ví dụ học tập**, không phải chính sách của một sản phẩm thực tế.
+These are **hypothetical rules for a learning example**, not an actual product's policy.
 
-### Phiên bản hiện tại
+### Current Version
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -155,15 +155,15 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-Code này ngắn, có thể chạy đúng theo hợp đồng hiện tại. Nhưng các con số chưa có tên và phương thức chỉ thể hiện tổng phí, chưa phân biệt các thành phần.
+This code is short and likely works per the current contract. Yet the numbers are unnamed and the method expresses only total fee without distinguishing components.
 
-Yêu cầu mới cần thêm một điều kiện. Ta có thể **chỉ thêm một nhánh**, hoặc kết hợp một refactor nhỏ để tên và các bước tính phí rõ ràng hơn.
+The new requirement needs one more condition. We could **simply add one branch**, or combine a small refactor so names and calculation steps become clearer.
 
-Điều cần bảo vệ trước tiên: với remoteArea = false, kết quả của API cũ phải giữ nguyên ở mọi trường hợp đã được xác nhận.
+First thing to protect: with `remoteArea = false`, outcomes of the old API must remain unchanged across all confirmed cases.
 
-## 7. Cải thiện cục bộ hỗ trợ thay đổi
+## 7. Local Improvements Supporting the Change
 
-Một phiên bản sau có thể là:
+A revised version could be:
 
 ~~~java
 public final class ShippingFeeCalculator {
@@ -196,17 +196,17 @@ public final class ShippingFeeCalculator {
 }
 ~~~
 
-Những cải thiện cục bộ:
+Local improvements made:
 
-- **Đặt tên hằng số:** người đọc hiểu các con số đại diện cho chính sách nào.
-- **Tách phép tính phí tiêu chuẩn:** phương thức chính thể hiện từng thành phần phí.
-- **Đặt tên biến theo ý nghĩa:** standardFee, expressFee và remoteAreaFee dễ kiểm tra hơn fee.
-- **Không tạo tầng trừu tượng thừa:** chỉ có một helper thực sự làm rõ trách nhiệm.
-- **Giữ quy tắc cũ:** khi remoteArea = false, phụ phí vùng xa bằng 0.
+- **Named constants:** readers understand which policy each number represents.
+- **Extracted standard-fee calculation:** the main method shows each fee component.
+- **Meaningful variable names:** `standardFee`, `expressFee`, and `remoteAreaFee` are easier to check than `fee`.
+- **No unnecessary abstraction layers:** only one helper that genuinely clarifies responsibility.
+- **Preserved old rule:** when `remoteArea = false`, remote surcharge is 0.
 
-Phần thay đổi hành vi mới là **remoteArea = true** làm tổng phí tăng 15.000 VND. Refactor và tính năng có thể được review trong cùng PR vì chúng gắn trực tiếp với cùng phép tính và vẫn có thể phân biệt bằng test.
+The behavioral change is **remoteArea = true** increasing the total fee by 15,000 VND. Refactor and feature can be reviewed in the same PR because they belong directly to the same calculation and remain separable via tests.
 
-Nếu phương thức hai tham số là API công khai mà caller cũ cần tiếp tục sử dụng, có thể giữ overload:
+If the two-parameter method is a public API that existing callers must keep using, retain an overload:
 
 ~~~java
 public static long calculate(long subtotalVnd, boolean express) {
@@ -214,11 +214,11 @@ public static long calculate(long subtotalVnd, boolean express) {
 }
 ~~~
 
-Nếu API chỉ được dùng nội bộ và tất cả caller có thể được cập nhật cùng lúc, thay chữ ký và sửa caller có thể đơn giản hơn. Quyết định phụ thuộc **hợp đồng và phạm vi tương thích**, không phải sở thích về overload.
+If the API is strictly internal and all callers can be updated together, changing the signature and updating callers may be simpler. The decision depends on **contract and compatibility scope**, not personal preference for overloads.
 
-## 8. Kiểm thử phần cũ và phần mới
+## 8. Testing Both Old and New Parts
 
-Một bộ JUnit 5 có thể bảo vệ các trường hợp:
+A JUnit 5 suite can protect these cases:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -264,444 +264,444 @@ class ShippingFeeCalculatorTest {
 }
 ~~~
 
-Các kết quả kỳ vọng:
+Expected results:
 
-| subtotalVnd | express | remoteArea | Phí tiêu chuẩn | Phụ phí giao nhanh | Phụ phí vùng xa | Tổng |
+| subtotalVnd | express | remoteArea | Standard Fee | Express Surcharge | Remote Surcharge | Total |
 | ---: | :---: | :---: | ---: | ---: | ---: | ---: |
-| 499.999 | false | false | 30.000 | 0 | 0 | **30.000** |
-| 500.000 | false | false | 0 | 0 | 0 | **0** |
-| 500.000 | true | false | 0 | 20.000 | 0 | **20.000** |
-| 499.999 | false | true | 30.000 | 0 | 15.000 | **45.000** |
-| 500.000 | false | true | 0 | 0 | 15.000 | **15.000** |
-| 500.000 | true | true | 0 | 20.000 | 15.000 | **35.000** |
+| 499,999 | false | false | 30,000 | 0 | 0 | **30,000** |
+| 500,000 | false | false | 0 | 0 | 0 | **0** |
+| 500,000 | true | false | 0 | 20,000 | 0 | **20,000** |
+| 499,999 | false | true | 30,000 | 0 | 15,000 | **45,000** |
+| 500,000 | false | true | 0 | 0 | 15,000 | **15,000** |
+| 500,000 | true | true | 0 | 20,000 | 15,000 | **35,000** |
 
-Bộ test tách hai mục tiêu:
+The suite separates two goals:
 
-- Với remoteArea = false, **hành vi cũ phải giữ nguyên**.
-- Với remoteArea = true, **tính năng mới phải áp dụng đúng**.
+- With `remoteArea = false`, **old behavior must remain unchanged**.
+- With `remoteArea = true`, **the new feature must apply accurately**.
 
-Nếu chỉ test ca remoteArea = true, một refactor vô tình thay ngưỡng phí tiêu chuẩn có thể bị bỏ sót. Nếu chỉ test ca cũ, tính năng mới có thể chưa được kiểm chứng.
+Testing only `remoteArea = true` could miss an accidental threshold change during refactoring. Testing only old cases leaves the new feature unverified.
 
-Đây là ví dụ minh họa cách viết test, không phải kết quả chạy test của repository.
+This illustrates how to write tests, not actual repository test execution output.
 
-## 9. Chọn cải thiện nào đáng làm ngay?
+## 9. Choose Which Improvements Are Worth Doing Now
 
-Không phải vấn đề nào nhìn thấy trong vùng mã cũng cần sửa. Dùng các tiêu chí:
+Not every issue spotted in the code area needs immediate fixing. Use these criteria:
 
-| Tiêu chí | Câu hỏi |
+| Criterion | Question |
 | --- | --- |
-| **Liên quan** | Cải thiện có gắn trực tiếp với yêu cầu hoặc vùng code đang chạm không? |
-| **Lợi ích cụ thể** | Nó làm giảm nguy cơ nào hoặc giúp lần sửa sau dễ hơn ra sao? |
-| **Phạm vi** | Có thể làm trong một vài thay đổi nhỏ, dễ hiểu không? |
-| **Bằng chứng** | Có test, hợp đồng hoặc tiêu chí review để chứng minh không? |
-| **Tương thích** | Có ảnh hưởng caller, dữ liệu, API, serialization hoặc vận hành không? |
-| **Chi phí review** | Có làm reviewer phải hiểu thêm nhiều module không liên quan không? |
-| **Khả năng tách** | Nếu không làm bây giờ, có thể ghi thành issue/PR riêng mà không làm tăng rủi ro hiện tại không? |
+| **Relevance** | Does the improvement tie directly to the request or code area being touched? |
+| **Concrete benefit** | Which risk does it reduce or how does it make the next edit easier? |
+| **Scope** | Can it be done in a few small, easy-to-follow edits? |
+| **Evidence** | Are there tests, contracts, or review criteria to prove it? |
+| **Compatibility** | Does it affect callers, data, APIs, serialization, or operations? |
+| **Review cost** | Does it force reviewers to understand unrelated modules? |
+| **Splittability** | If deferred, can it be filed as a separate issue/PR without increasing current risk? |
 
-Một ma trận quyết định đơn giản:
+A simple decision matrix:
 
-| Tình huống | Hành động phù hợp |
+| Situation | Appropriate Action |
 | --- | --- |
-| Đặt tên hằng số cho ba giá trị đang dùng trong phép tính vừa sửa | Thường làm ngay nếu giúp làm rõ chính sách. |
-| Thêm test tại ngưỡng mà feature mới chạm tới | Làm ngay; đây là bằng chứng cần thiết. |
-| Tách helper nhỏ để phép tính mới dễ đọc | Làm ngay nếu giữ hành vi cũ và không tạo abstraction thừa. |
-| Phát hiện bug bảo mật trong đường gọi liên quan | Xử lý theo mức rủi ro; không trì hoãn chỉ vì ngoài yêu cầu ban đầu. |
-| Muốn đổi formatter toàn repository | Tách kế hoạch/PR riêng nếu không cần cho yêu cầu hiện tại. |
-| Muốn thay framework persistence | Phân tích và lập công việc riêng, trừ khi đây là điều kiện bắt buộc của yêu cầu. |
-| Muốn đổi tên API được nhiều consumer sử dụng | Đánh giá compatibility và migration; không xem là cleanup nhỏ. |
-| Thấy một class khác dài nhưng không liên quan | Ghi nhận nếu có bằng chứng và owner; không tự tiện mở rộng diff. |
+| Naming constants for three values used in the calculation just edited | Usually do now if it clarifies policy. |
+| Adding threshold tests touched by the new feature | Do now; this is required evidence. |
+| Extracting a small helper to keep new calculation readable | Do now if old behavior stays intact and no extra abstraction is added. |
+| Spotting a security bug on the related call path | Address according to risk; do not delay merely because it was outside the original ask. |
+| Wanting to reformat the whole repository | Split into a separate plan/PR unless required by the current task. |
+| Wanting to swap the persistence framework | Analyze and schedule separate work, unless mandatory for the request. |
+| Wanting to rename an API used by many consumers | Evaluate compatibility and migration; do not treat as a minor cleanup. |
+| Seeing another long unrelated class | Log with evidence and owner; do not arbitrarily expand the diff. |
 
-## 10. Cải thiện nhỏ không được làm thay đổi ngầm hợp đồng
+## 10. Small Improvements Must Not Silently Alter Contracts
 
-Một số chỉnh sửa nhìn có vẻ nội bộ nhưng có thể thay hành vi:
+Some seemingly internal edits can alter behavior:
 
-- Đổi thứ tự kiểm tra đầu vào và gọi phụ thuộc.
-- Chuyển lazy evaluation sang eager evaluation.
-- Đổi HashMap sang cấu trúc có thứ tự hoặc ngược lại khi caller quan sát iteration order.
-- Thay exception cụ thể bằng exception chung.
-- Đổi null thành empty collection hoặc ngược lại.
-- Đưa lời gọi bên ngoài vào vòng lặp hoặc ra khỏi transaction.
-- Đổi thời điểm gửi event.
-- Thêm cache làm dữ liệu cũ tồn tại lâu hơn.
-- Đổi kiểu số nguyên sang số thực cho phép tính tiền.
-- Thêm validation mới khiến caller trước đây hợp lệ bị từ chối.
+- Changing the order of input validation and dependency calls.
+- Switching lazy evaluation to eager evaluation.
+- Switching a `HashMap` to an ordered structure or vice versa when callers observe iteration order.
+- Replacing a specific exception with a generic one.
+- Changing null to an empty collection or vice versa.
+- Moving an external call into a loop or outside a transaction.
+- Changing when events are published.
+- Adding a cache that keeps stale data alive longer.
+- Switching integer math to floating point for monetary calculations.
+- Adding new validation that rejects previously accepted callers.
 
-Nếu một cải thiện làm thay đổi hợp đồng, hãy gọi đúng tên là **bug fix, behavior change hoặc contract change**. Có thể nó vẫn là một quyết định tốt, nhưng cần test và phê duyệt phù hợp.
+If an improvement changes a contract, name it accurately as a **bug fix, behavior change, or contract change**. It may still be a good decision, yet requires appropriate tests and approval.
 
-### Ví dụ: thêm validation có thể là thay đổi hành vi
+### Example: Adding Validation Can Be a Behavioral Change
 
-Giả sử code cũ nhận subtotal âm và trả một kết quả không có ý nghĩa. Thêm kiểm tra subtotal âm có thể là sửa bug cần thiết, nhưng nó cũng thay đổi cách API phản hồi với input đó.
+Suppose legacy code accepted a negative subtotal and returned a meaningless result. Adding a negative-subtotal check may be a needed bug fix, yet it also changes how the API responds to that input.
 
-Trước khi thêm, cần biết:
+Before adding it, know:
 
-- Hợp đồng có yêu cầu subtotal không âm không?
-- Caller đã validate ở đâu?
-- Có client nào đang gửi giá trị sentinel âm không?
-- Loại exception hoặc mã lỗi nào được mong đợi?
-- Có cần cập nhật API docs và test contract không?
+- Does the contract require a non-negative subtotal?
+- Where do callers already validate?
+- Do any clients send negative sentinel values?
+- Which exception type or error code is expected?
+- Do API docs and contract tests need updating?
 
-Không nên gọi thay đổi này là “chỉ refactor” để né review hợp đồng.
+Never call this change "just a refactor" to bypass contract review.
 
-## 11. Đừng hợp nhất những quy tắc chỉ tình cờ giống nhau
+## 11. Do Not Merge Rules That Merely Look Alike by Coincidence
 
-Loại bỏ duplicate code là một cải thiện phổ biến, nhưng **hai đoạn giống nhau về cú pháp không nhất thiết cùng một khái niệm**.
+Removing duplicate code is a common improvement, yet **two syntactically identical blocks do not necessarily represent the same concept**.
 
-Ví dụ hai thị trường đều đang có:
+For instance, two markets currently share:
 
-- Ngưỡng miễn phí 500.000 VND.
-- Phí tiêu chuẩn 30.000 VND.
+- Free-shipping threshold: 500,000 VND.
+- Standard fee: 30,000 VND.
 
-Nhưng hai thị trường có owner, quy định và thời điểm hiệu lực độc lập. Nếu gộp thành một chính sách duy nhất, lần thay đổi ở thị trường A có thể vô tình ảnh hưởng B.
+Yet the two markets have independent owners, regulations, and effective schedules. Merging them into a single policy means a future change for market A could unintentionally affect market B.
 
-Trước khi hợp nhất, xác minh:
+Before merging, verify:
 
-1. Hai đoạn mã có cùng **ý nghĩa nghiệp vụ** không?
-2. Chúng có cùng owner và cùng lý do thay đổi không?
-3. Các khác biệt có phải chỉ là tham số của cùng một quy tắc không?
-4. Có cần version hoặc effective date không?
-5. Việc gom chung có tạo phụ thuộc mới không?
+1. Do the two blocks share the same **business meaning**?
+2. Do they share the same owner and reason to change?
+3. Are differences merely parameters of the same rule?
+4. Are versions or effective dates needed?
+5. Does combining them introduce unwanted new dependencies?
 
-Nếu câu trả lời chưa rõ, có thể chỉ cải thiện tên và test trong từng vùng trước, rồi lập quyết định thiết kế khi đã có đủ ngữ cảnh.
+If answers are unclear, improve naming and tests within each area first, then make the design decision once context is clear.
 
-**Tránh trùng lặp cú pháp có thể tạo lợi ích; hợp nhất sai khái niệm có thể tạo nợ mới.**
+**Avoiding syntactic duplication can help; merging the wrong concepts creates new debt.**
 
-## 12. Cải thiện cục bộ ở những dạng code hiện hữu thường gặp
+## 12. Local Improvements for Common Existing-Code Patterns
 
-| Dấu hiệu khi chạm mã | Cải thiện nhỏ có thể cân nhắc | Điều cần giữ |
+| Signal When Touching Code | Small Improvement to Consider | What to Preserve |
 | --- | --- | --- |
-| Giá trị nghiệp vụ viết trực tiếp nhiều lần | Đặt tên hằng số hoặc cấu hình có nguồn sở hữu rõ. | Giá trị và thời điểm áp dụng theo hợp đồng. |
-| Một biểu thức dài trộn nhiều quy tắc | Tách helper có tên theo ý nghĩa. | Thứ tự, kết quả và ngoại lệ. |
-| Một đoạn logic giống nhau trong cùng khái niệm | Gom về nơi sở hữu chung. | Khác biệt thực sự giữa các caller. |
-| Không có test cho nhánh đang sửa | Thêm test biên và đường lỗi liên quan. | Expected được suy từ yêu cầu độc lập. |
-| Comment mô tả code cũ | Cập nhật hoặc xóa comment lỗi thời. | Lý do nghiệp vụ vẫn cần được lưu nếu không thể suy ra từ code. |
-| Phương thức có nhiều tác dụng phụ | Làm rõ ranh giới và thứ tự thao tác. | Transaction, idempotency và event ordering. |
-| Tài nguyên mở thủ công | Dùng cấu trúc quản lý vòng đời phù hợp như try-with-resources. | Thời điểm đóng và xử lý lỗi. |
-| Phụ thuộc khó thay trong đúng vùng đang mở rộng | Cách ly bằng adapter/interface nhỏ. | Contract, timeout, retry và mapping lỗi. |
-| Tài liệu ví dụ đã sai do thay đổi hiện tại | Cập nhật cùng PR hoặc chuyển owner phù hợp. | Tài liệu phản ánh hợp đồng đã được phê duyệt. |
-| Logging thiếu ngữ cảnh tại điểm vừa sửa | Bổ sung thông tin vận hành cần thiết. | Không log secret, dữ liệu cá nhân hoặc payload nhạy cảm. |
+| Business values hardcoded multiple times | Name constants or clearly owned configuration. | Contracted values and effective timing. |
+| Long expression mixing multiple rules | Extract an intention-revealing helper. | Order, outputs, and exceptions. |
+| Duplicate logic sharing the same concept | Consolidate at a shared owner. | Real differences between callers. |
+| Missing tests for modified branch | Add relevant boundary and error tests. | Expectations derived from independent requirements. |
+| Comments describing outdated code | Update or delete stale comments. | Business rationale still worth keeping if not inferable from code. |
+| Method with multiple side effects | Clarify boundaries and operation ordering. | Transactions, idempotency, and event ordering. |
+| Manually opened resources | Use proper lifecycle constructs like try-with-resources. | Closing timing and error handling. |
+| Hard-to-swap dependency right where extending | Isolate behind a small adapter/interface. | Contracts, timeouts, retries, and error mapping. |
+| Example docs broken by current change | Update in the same PR or route to the right owner. | Docs reflecting approved contracts. |
+| Missing operational context in logs at edit site | Add needed operational details. | Never log secrets, personal data, or sensitive payloads. |
 
-Không có cải thiện nào trong bảng là lệnh phải áp dụng mọi nơi. **Chỉ thực hiện khi nó giải quyết một vấn đề có thật trong ngữ cảnh.**
+Nothing in the table is a mandate to apply everywhere. **Apply only when it solves a real problem in context.**
 
-## 13. Tách thay đổi theo mục tiêu khi diff bắt đầu lớn
+## 13. Split Changes by Goal When Diffs Begin Growing
 
-Một PR có thể bắt đầu nhỏ rồi mở rộng:
+A PR can start small and grow:
 
-- Thêm tính năng vùng xa.
-- Đổi tên các lớp liên quan.
-- Chuyển package.
-- Format toàn module.
-- Thay cách lưu dữ liệu.
-- Nâng framework.
+- Adding the remote-area feature.
+- Renaming related classes.
+- Moving packages.
+- Formatting the entire module.
+- Changing data persistence.
+- Upgrading frameworks.
 
-Khi đó, hãy xem lại ranh giới. Một quy tắc thực dụng:
+When that happens, re-evaluate boundaries. A practical rule:
 
-- **Cùng mục tiêu, cùng vùng, ít rủi ro:** có thể để trong một PR.
-- **Refactor nhỏ để hỗ trợ feature:** có thể ở cùng PR nếu diff rõ và test bảo vệ hành vi.
-- **Bug độc lập:** cân nhắc tách, trừ khi rủi ro hiện tại cần sửa ngay cùng thay đổi.
-- **Migration/hợp đồng rộng:** thường cần kế hoạch và review riêng.
-- **Format-only diện rộng:** thường tách để tránh nhiễu diff.
-- **Công việc không liên quan:** ghi issue hoặc bỏ khỏi PR.
+- **Same goal, same area, low risk:** can stay in one PR.
+- **Small refactor enabling a feature:** can share the PR if the diff is clear and tests protect behavior.
+- **Independent bug:** consider splitting, unless current risk demands fixing alongside the change.
+- **Broad migration/contract change:** usually requires a separate plan and review.
+- **Wide format-only edits:** usually split to prevent diff noise.
+- **Unrelated work:** file an issue or drop from the PR.
 
-Một thay đổi lớn không tự động sai, nhưng reviewer cần có khả năng xác định **điều gì đổi, vì sao đổi và bằng chứng nào xác nhận**. Nếu không thể giải thích toàn bộ diff một cách mạch lạc, hãy chia nhỏ.
+A large change is not automatically wrong, yet reviewers must be able to see **what changed, why it changed, and which evidence confirms it**. If you cannot explain the whole diff coherently, split it.
 
-## 14. Giữ thay đổi có thể rollback và dễ điều tra
+## 14. Keep Changes Rollback-Ready and Easy to Investigate
 
-Cải thiện cục bộ nên ưu tiên bước nhỏ, có thể kiểm chứng và rollback:
+Local improvements should favor small, verifiable, reversible steps:
 
-1. Thêm test bảo vệ hành vi hiện tại.
-2. Thực hiện một refactor cơ học nhỏ.
-3. Chạy lại test và review diff.
-4. Thêm phần hành vi mới.
-5. Bổ sung test cho hành vi mới.
-6. Kiểm tra caller và tích hợp.
-7. Ghi nhận kết quả và rủi ro còn lại.
+1. Add tests protecting existing behavior.
+2. Perform a small mechanical refactor.
+3. Re-run tests and inspect the diff.
+4. Add the new behavior.
+5. Add tests for the new behavior.
+6. Verify callers and integration.
+7. Record results and remaining risks.
 
-Không phải mọi thay đổi đều cần đúng thứ tự này. Với một feature đơn giản, có thể thêm test mới cùng implementation rồi refactor trong cùng commit. Nhưng nếu baseline yếu hoặc rủi ro cao, **tách bước để xác định nguyên nhân khi test fail** sẽ hữu ích hơn.
+Not every change needs this exact order. For a simple feature, you can add new tests with the implementation and refactor in the same commit. Yet when the baseline is weak or risk is high, **splitting steps to pinpoint why tests fail** pays off.
 
-Nếu một bước refactor gây lỗi, có thể quay lại bước gần nhất mà test còn xanh. Điều này giúp tránh tình trạng một commit chứa nhiều loại thay đổi khiến việc điều tra khó khăn.
+If one refactoring step introduces a failure, you can revert to the last step where tests were green. This avoids packing multiple change types into one commit that makes root-cause analysis hard.
 
-## 15. Khi nào nên dừng cải thiện và mở công việc riêng?
+## 15. When Should You Stop Improving and Open Separate Work?
 
-Một số dấu hiệu cho thấy việc cải thiện đã vượt khỏi phạm vi cục bộ:
+Signs an improvement has outgrown local scope:
 
-- Cần thay đổi hợp đồng của nhiều service hoặc consumer.
-- Cần migration database hoặc dữ liệu lớn.
-- Cần thay framework, thư viện lõi hoặc cách triển khai.
-- Cần phối hợp nhiều nhóm hoặc owner nghiệp vụ.
-- Cần thay đổi diện rộng ở bảo mật, quyền hoặc quy trình vận hành.
-- Chưa có test hoặc môi trường đủ để kiểm chứng rủi ro.
-- PR bắt đầu chứa nhiều quyết định kiến trúc không liên quan đến yêu cầu ban đầu.
+- Requires changing contracts across multiple services or consumers.
+- Requires major database or data migrations.
+- Requires swapping frameworks, core libraries, or deployment models.
+- Requires coordinating multiple teams or business owners.
+- Requires broad changes to security, permissions, or operational processes.
+- Lacks tests or environments sufficient to verify risk.
+- The PR starts containing architectural decisions unrelated to the initial request.
 
-Khi đó, hãy:
+When that happens:
 
-- Ghi rõ vấn đề và bằng chứng.
-- Chỉ ra tác động nếu tiếp tục trì hoãn.
-- Đề xuất phạm vi riêng và người sở hữu.
-- Nêu phụ thuộc và điều kiện cần trước khi bắt đầu.
-- Giữ phần sửa hiện tại ở mức an toàn nếu có thể.
+- Document the issue and evidence clearly.
+- Note the impact of continuing to defer it.
+- Propose a dedicated scope and owner.
+- List dependencies and prerequisites before starting.
+- Keep the current edit safely bounded if possible.
 
-Không cần tạo issue cho mọi ý tưởng. Chỉ theo dõi những vấn đề có **lợi ích, rủi ro hoặc chi phí bảo trì đủ rõ**.
+Do not file an issue for every passing idea. Track only issues with **clear value, risk, or maintenance cost**.
 
-## 16. Cải thiện cục bộ không đồng nghĩa sửa mọi code smell
+## 16. Local Improvement Does Not Mean Fixing Every Code Smell
 
-Code smell là tín hiệu để điều tra, không phải kết luận tự động. Một class dài, một method nhiều tham số hoặc một số dòng lặp có thể đáng xem xét, nhưng quyết định cần dựa vào bối cảnh.
+A code smell is a signal to investigate, not an automatic verdict. A long class, a method with many parameters, or minor duplication may warrant review, yet decisions depend on context.
 
-Ví dụ:
+Examples:
 
-- Một switch dài có thể là cách rõ nhất để ánh xạ một enum nhỏ.
-- Một phương thức dài có thể mô tả một quy trình tuần tự có thứ tự bắt buộc.
-- Hai đoạn code giống nhau có thể đại diện cho hai chính sách độc lập.
-- Một interface có một implementation có thể cần thiết ở ranh giới kiến trúc, hoặc chỉ tạo gián tiếp thừa.
-- Một class chứa nhiều field có thể là data transfer object, không nhất thiết là lớp có quá nhiều trách nhiệm.
+- A long switch may be the clearest way to map a small enum.
+- A long method may express a sequential workflow with mandatory ordering.
+- Two similar blocks may represent two independent policies.
+- A single-implementation interface may be essential at an architectural boundary, or mere indirection.
+- A class with many fields may be a data transfer object rather than having too many responsibilities.
 
-Hãy hỏi **code smell này đang gây chi phí gì ở yêu cầu hiện tại?** Nếu chưa có tác động cụ thể, có thể quan sát thay vì sửa ngay.
+Ask **what cost is this smell imposing on the current request?** Without concrete impact, observe rather than edit immediately.
 
-## 17. Cách review một cải thiện đi kèm
+## 17. How to Review an Accompanying Improvement
 
-Reviewer nên đánh giá cả mục tiêu chính và phần cải thiện:
+Reviewers should evaluate both the main goal and the accompanying improvement:
 
-| Câu hỏi | Bằng chứng cần xem |
+| Question | Evidence to Inspect |
 | --- | --- |
-| Tính năng chính có đúng không? | Test theo yêu cầu, giá trị biên và caller. |
-| Hành vi cũ ngoài phạm vi có được giữ không? | Test regression/characterization và diff. |
-| Cải thiện có liên quan không? | Lý do trực tiếp với vùng đang thay đổi. |
-| Cấu trúc sau sửa có rõ hơn không? | Trách nhiệm, tên, luồng dữ liệu và phụ thuộc. |
-| Có tạo abstraction thừa không? | Số tầng chuyển tiếp, khả năng tái sử dụng thực tế và nơi sở hữu. |
-| Có đổi hợp đồng ngoài ý muốn không? | API, schema, exception, trạng thái, tác dụng phụ. |
-| Phạm vi có quá rộng không? | Danh sách file, module, migration và quyết định độc lập. |
-| Test có đủ tin cậy không? | Expected độc lập, dữ liệu cô lập và mức test phù hợp. |
+| Is the primary feature right? | Tests per requirements, boundary values, and callers. |
+| Is out-of-scope old behavior preserved? | Regression/characterization tests and diff. |
+| Is the improvement relevant? | Direct tie to the area under change. |
+| Is the resulting structure clearer? | Responsibilities, names, data flow, and dependencies. |
+| Was unnecessary abstraction introduced? | Indirection layers, real reusability, and ownership. |
+| Were unintended contract changes introduced? | APIs, schemas, exceptions, states, side effects. |
+| Is the scope too wide? | List of files, modules, migrations, and independent decisions. |
+| Are tests reliable enough? | Independent expectations, isolated data, and right test level. |
 
-Nếu cải thiện là tùy chọn, comment nên nói rõ **không chặn merge** hoặc đề nghị tách công việc. Nếu cải thiện là điều kiện để tránh rủi ro quan trọng, reviewer cần nêu hợp đồng hoặc tác động khiến nó bắt buộc.
+If an improvement is optional, comments should state **non-blocking** or suggest follow-up work. If an improvement is required to avoid significant risk, the reviewer should cite the contract or impact making it mandatory.
 
-## 18. Mô tả PR để phân biệt feature và cải thiện cục bộ
+## 18. PR Description Template Distinguishing Feature from Local Improvement
 
-Một mô tả rõ ràng có thể viết:
+A clear description can state:
 
 ~~~markdown
-## Thay đổi cần thiết
-Thêm phụ phí vùng xa 15.000 VND vào cách tính phí giao hàng.
+## Required Change
+Add 15,000 VND remote-area surcharge to shipping fee calculation.
 
-## Cải thiện cục bộ đi kèm
-- Đặt tên hằng số cho ngưỡng và các mức phí.
-- Tách phép tính phí tiêu chuẩn thành helper có tên rõ.
-- Giữ cách gọi cũ bằng overload nếu caller hiện tại cần tương thích.
+## Accompanying Local Improvements
+- Name constants for thresholds and fee rates.
+- Extract standard fee calculation into a clearly named helper.
+- Keep legacy invocation via overload if existing callers need compatibility.
 
-## Hành vi được bảo vệ
-- Không chọn vùng xa: giữ kết quả cũ.
-- Miễn phí tiêu chuẩn từ 500.000 VND.
-- Giao nhanh vẫn cộng 20.000 VND.
-- Vùng xa cộng 15.000 VND độc lập với các khoản khác.
+## Protected Behavior
+- Without remote area: preserve previous outcomes.
+- Free standard shipping from 500,000 VND.
+- Express delivery still adds 20,000 VND.
+- Remote area adds 15,000 VND independently of other amounts.
 
-## Kiểm chứng
-- Test dưới, tại và trên ngưỡng.
-- Test các tổ hợp express/remoteArea.
-- Kiểm tra caller và contract liên quan.
-- Ghi kết quả test thực tế trên revision cuối.
+## Verification
+- Tests below, at, and above threshold.
+- Tests across express/remoteArea combinations.
+- Verify callers and related contracts.
+- Record actual test run results on the final revision.
 ~~~
 
-Mẫu này giúp reviewer biết **phần nào là yêu cầu, phần nào là refactor hỗ trợ và hành vi nào phải giữ**. Khi áp dụng thực tế, chỉ ghi những test đã chạy và kết quả thật.
+This template shows reviewers **which parts are requirements, which are enabling refactors, and which behaviors must be kept**. In practice, report only tests actually run and real results.
 
-## 19. Những anti-pattern cần tránh
+## 19. Anti-Patterns to Avoid
 
-| Anti-pattern | Hệ quả | Cách xử lý tốt hơn |
+| Anti-Pattern | Consequence | Better Approach |
 | --- | --- | --- |
-| **Tiện tay viết lại module** | Diff lớn, nhiều rủi ro và khó xác định nguyên nhân. | Chọn cải thiện trực tiếp và tách kế hoạch lớn. |
-| **Xóa code trùng mà chưa hiểu khái niệm** | Gộp nhầm hai chính sách độc lập. | Xác nhận cùng owner, cùng hợp đồng và cùng lý do thay đổi. |
-| **Đổi hành vi dưới nhãn refactor** | Bug fix hoặc feature bị che trong thay đổi cấu trúc. | Phân loại và test riêng. |
-| **Thêm abstraction vì có thể tái sử dụng** | Tăng số lớp và đường gián tiếp. | Chỉ tạo abstraction khi giải quyết phụ thuộc hoặc trách nhiệm cụ thể. |
-| **Sửa mọi code smell trong vùng nhìn thấy** | PR mất trọng tâm, reviewer quá tải. | Ưu tiên theo tác động và giới hạn phạm vi. |
-| **Không chạy baseline** | Không biết lỗi đã có trước hay do thay đổi mới. | Ghi trạng thái test trước khi sửa. |
-| **Expected lấy từ implementation cũ** | Đóng băng bug vào test. | Đối chiếu đặc tả và owner nghiệp vụ. |
-| **Chỉ kiểm tra happy path** | Bỏ sót biên, lỗi và tác dụng phụ. | Bổ sung test theo rủi ro. |
-| **Format toàn repository cùng feature nhỏ** | Nhiễu diff và tăng xung đột. | Tách format-only hoặc giới hạn file. |
-| **Không cập nhật caller** | Một số luồng dùng API cũ, luồng khác dùng logic mới. | Tìm caller và kiểm tra compatibility. |
-| **Tạo issue cho mọi nit** | Backlog đầy việc ít giá trị. | Theo dõi vấn đề có tác động rõ. |
-| **Không ghi lý do cải thiện** | Người review không biết vì sao phạm vi tăng. | Nêu lợi ích và tiêu chí hoàn tất trong PR. |
+| **Opportunistically rewriting the module** | Large diff, high risk, hard to isolate causes. | Pick direct improvements and split large plans. |
+| **Removing duplication without understanding concepts** | Accidentally merges two independent policies. | Confirm shared owner, contract, and reason to change. |
+| **Altering behavior under a "refactor" label** | Bug fixes or features hidden inside structural edits. | Classify and test separately. |
+| **Adding abstractions for speculative reuse** | Extra classes and indirection paths. | Abstract only when resolving a concrete dependency or responsibility. |
+| **Fixing every code smell in sight** | PR loses focus, reviewers overloaded. | Prioritize by impact and bound scope. |
+| **Skipping the baseline** | Cannot tell pre-existing failures from newly introduced ones. | Record test status before editing. |
+| **Deriving expected values from old implementation** | Freezes bugs into tests. | Cross-check specs and business owners. |
+| **Testing only the happy path** | Misses boundaries, errors, and side effects. | Add tests based on risk. |
+| **Formatting the whole repository with a small feature** | Diff noise and merge conflicts. | Split format-only edits or limit to touched files. |
+| **Forgetting to update callers** | Some flows use old APIs while others use new logic. | Find callers and verify compatibility. |
+| **Filing issues for every nit** | Backlog cluttered with low-value items. | Track issues with clear impact. |
+| **Omitting rationale for improvements** | Reviewers cannot tell why scope grew. | State benefit and completion criteria in the PR. |
 
-## 20. Quy trình thực hành cải thiện cục bộ
+## 20. Workflow for Practicing Local Improvements
 
 ~~~mermaid
 flowchart TD
-    A["Nhận yêu cầu thay đổi"] --> B["Đọc caller, hợp đồng và test liên quan"]
-    B --> C["Ghi baseline và xác định rủi ro"]
-    C --> D["Chọn cải thiện nhỏ gắn với vùng đang chạm"]
-    D --> E{"Có thể kiểm chứng trong phạm vi hợp lý?"}
-    E -- "Không" --> F["Tách thành issue/PR hoặc xin làm rõ"]
-    E -- "Có" --> G["Sửa từng bước nhỏ"]
-    G --> H["Chạy test và xem diff"]
-    H --> I{"Hành vi ngoài yêu cầu có giữ nguyên?"}
-    I -- "Không" --> J["Sửa lại hoặc phân loại thành bug/contract change"]
+    A["Receive change request"] --> B["Read callers, contracts, and related tests"]
+    B --> C["Record baseline and identify risks"]
+    C --> D["Pick small improvement tied to touched area"]
+    D --> E{"Verifiable within reasonable scope?"}
+    E -- "No" --> F["Split into issue/PR or request clarification"]
+    E -- "Yes" --> G["Edit in small steps"]
+    G --> H["Run tests and inspect diff"]
+    H --> I{"Out-of-scope behavior preserved?"}
+    I -- "No" --> J["Fix or reclassify as bug/contract change"]
     J --> G
-    I -- "Có" --> K["Review mục tiêu, cải thiện và rủi ro"]
-    K --> L["Merge khi gate bắt buộc đạt"]
+    I -- "Yes" --> K["Review goal, improvement, and risks"]
+    K --> L["Merge when mandatory gates pass"]
 ~~~
 
-Các bước áp dụng:
+Steps to apply:
 
-1. **Hiểu yêu cầu:** Viết rõ hành vi mới hoặc bug cần sửa.
-2. **Tìm vùng chịu ảnh hưởng:** Xem caller, hợp đồng, test và phụ thuộc liên quan.
-3. **Ghi baseline:** Biết test nào đang xanh/đỏ và hành vi nào đã được xác nhận.
-4. **Chọn một cải thiện gần kề:** Nêu lợi ích cụ thể, tránh danh sách cleanup chung chung.
-5. **Đánh giá phạm vi:** Nếu cần đổi nhiều module hoặc hợp đồng, tách công việc.
-6. **Thực hiện bước nhỏ:** Đặt tên, trích xuất, loại bỏ lặp hoặc bổ sung test có mục đích.
-7. **Kiểm chứng:** Chạy test liên quan, xem raw diff, kiểm tra caller và tác dụng phụ.
-8. **Review:** Phân biệt feature, bug fix và refactor; nêu lý do cho phần cải thiện.
-9. **Đóng công việc:** Cập nhật tài liệu và theo dõi vấn đề còn lại nếu thực sự cần.
+1. **Understand the request:** Clearly state the new behavior or bug to fix.
+2. **Find affected areas:** Check callers, contracts, tests, and related dependencies.
+3. **Record baseline:** Know which tests pass/fail and which behaviors are confirmed.
+4. **Pick one adjacent improvement:** State concrete benefit; avoid generic cleanup lists.
+5. **Assess scope:** If multiple modules or contracts must change, split the work.
+6. **Execute small steps:** Name constants, extract helpers, remove true duplication, or add targeted tests.
+7. **Verify:** Run relevant tests, inspect raw diff, check callers and side effects.
+8. **Review:** Separate features, bug fixes, and refactors; explain rationale for improvements.
+9. **Close out:** Update docs and track remaining issues only when truly needed.
 
-## 21. Đo giá trị của cải thiện
+## 21. Measuring the Value of Improvements
 
-Không nên đánh giá cải thiện cục bộ chỉ bằng số dòng giảm, số class mới hoặc số test tăng. Hãy xem kết quả theo mục tiêu:
+Do not measure local improvements solely by reduced line count, new class count, or test count. Judge outcomes against goals:
 
-| Mục tiêu | Tín hiệu phù hợp |
+| Goal | Appropriate Signal |
 | --- | --- |
-| Làm rõ ý nghĩa | Reviewer hiểu nhanh hơn nơi quy tắc nằm và các bước thực hiện. |
-| Giảm trùng lặp cùng khái niệm | Một thay đổi chính sách chỉ cần cập nhật nơi sở hữu chung. |
-| Giảm nguy cơ hồi quy | Có test cho các nhánh/biên trước đây chưa được bảo vệ. |
-| Giảm phụ thuộc | Thay đổi một adapter không lan sang logic nghiệp vụ. |
-| Tăng khả năng vận hành | Lỗi có ngữ cảnh, tài nguyên được giải phóng và trạng thái dễ quan sát. |
-| Giảm phạm vi review | Diff tập trung hơn, ít thay đổi không liên quan. |
+| Clarify intent | Reviewers locate rules and execution steps faster. |
+| Reduce same-concept duplication | A policy change updates one shared owner. |
+| Lower regression risk | Previously unprotected branches/boundaries now have tests. |
+| Reduce coupling | Swapping an adapter no longer spills into business logic. |
+| Improve operability | Errors carry context, resources close cleanly, states are observable. |
+| Shrink review scope | Diffs stay focused with minimal unrelated edits. |
 
-Một cải thiện có thể làm số dòng tăng nhưng giúp code rõ hơn. Một refactor có thể thêm interface và test, nhưng giảm rủi ro thay đổi. **Không có một metric đơn lẻ chứng minh phần mã đã tốt hơn.**
+An improvement may increase line count while making code clearer. A refactor may add an interface and tests while reducing change risk. **No single metric proves code got better.**
 
-## 22. Khi code hiện hữu thiếu test hoặc khó chạy
+## 22. When Existing Code Lacks Tests or Is Hard to Run
 
-Đây là tình huống phổ biến ở hệ thống lâu năm. Không phải lúc nào cũng có thể viết test đầy đủ ngay:
+This is common in long-lived systems. Writing full tests upfront is not always immediately possible:
 
-- Thành phần phụ thuộc trực tiếp vào database thật.
-- Cần môi trường ngoài hoặc credential để chạy.
-- Dữ liệu thử nghiệm khó tạo.
-- Test suite cũ flaky hoặc chạy quá lâu.
-- Hành vi phụ thuộc vào framework hoặc static state.
-- Không có owner nghiệp vụ để xác nhận expected.
+- Components directly depend on a real database.
+- Running requires external environments or credentials.
+- Test data is hard to construct.
+- Legacy test suites are flaky or overly slow.
+- Behavior depends on framework magic or static state.
+- No business owner is available to confirm expected behavior.
 
-Cách tiến hành thận trọng:
+A cautious path forward:
 
-1. **Tìm ranh giới có thể quan sát:** API, repository, adapter hoặc output.
-2. **Tạo fixture nhỏ:** dữ liệu giả đại diện cho trường hợp cần sửa.
-3. **Dùng characterization test:** ghi nhận hành vi cần giữ sau khi xác nhận.
-4. **Tách logic thuần nếu hợp lý:** chỉ khi việc tách không làm đổi hợp đồng hoặc tăng abstraction vô nghĩa.
-5. **Chạy kiểm chứng thủ công có ghi lại:** nếu chưa thể tự động hóa, ghi môi trường, bước và kết quả.
-6. **Nêu giới hạn bằng chứng:** không tuyên bố test đầy đủ khi một phần chưa chạy.
+1. **Find observable boundaries:** APIs, repositories, adapters, or outputs.
+2. **Build small fixtures:** synthetic data representing cases needing edits.
+3. **Use characterization tests:** record behaviors confirmed to preserve.
+4. **Extract pure logic if sensible:** only when doing so does not alter contracts or add pointless abstraction.
+5. **Run documented manual verification:** if automation is not yet feasible, record environment, steps, and outcomes.
+6. **State evidence limits:** never claim full test coverage when parts remain unexecuted.
 
-Nếu thiếu test khiến thay đổi có rủi ro cao không thể xác minh, có thể cần một bước chuẩn bị riêng trước khi tiếp tục. **Không dùng việc code đã sửa xong làm bằng chứng rằng nó an toàn.**
+If missing tests make a high-risk change unverifiable, a dedicated preparation step may be needed before proceeding. **Never treat "code edits finished" as proof of safety.**
 
-## 23. Xử lý bug phát hiện trong lúc cải thiện
+## 23. Handling Bugs Discovered During Improvement
 
-Trong lúc đọc code cũ, có thể thấy một lỗi không nằm trong yêu cầu ban đầu. Hãy phân loại:
+While reading old code, you may spot a defect outside the original request. Classify it:
 
-- **Bug nghiêm trọng hoặc đang gây hại:** ưu tiên xử lý theo mức rủi ro; có thể cần bản vá riêng hoặc phối hợp với yêu cầu hiện tại.
-- **Bug nhỏ, trực tiếp liên quan:** có thể sửa cùng PR nếu test và mô tả phân biệt rõ.
-- **Bug độc lập, ít rủi ro:** ghi nhận thành issue với điều kiện tái hiện và owner.
-- **Nghi vấn chưa xác minh:** hỏi owner hoặc tạo test/điều tra trước khi kết luận.
+- **Severe or actively harmful bug:** prioritize by risk; may require a separate patch or coordination with the current request.
+- **Small, directly related bug:** can be fixed in the same PR if tests and descriptions separate it clearly.
+- **Independent, low-risk bug:** log an issue with reproduction steps and owner.
+- **Unverified suspicion:** ask owners or write diagnostic tests before concluding.
 
-Ví dụ, khi thêm phụ phí vùng xa, phát hiện điều kiện miễn phí hiện dùng **>** trong khi hợp đồng yêu cầu **>=**. Đây là bug trực tiếp ở cùng phép tính và cần test tại ngưỡng. Có thể sửa cùng PR nếu mô tả rõ **thay đổi hành vi tại biên**.
+For example, while adding the remote-area surcharge, you notice the free-shipping threshold uses **`>`** when the contract requires **`>=`**. That is a direct bug in the same calculation and needs boundary tests. It can be fixed in the same PR if **boundary behavior change** is clearly noted.
 
-Ngược lại, phát hiện một endpoint báo cáo không liên quan đang thiếu pagination không nên tự động đưa vào PR tính phí.
+Conversely, spotting missing pagination on an unrelated reporting endpoint does not belong in the shipping-fee PR.
 
-## 24. Giữ tương thích khi thay đổi code được nhiều nơi sử dụng
+## 24. Maintaining Compatibility When Changing Widely Used Code
 
-Một cải thiện nhỏ ở method có thể ảnh hưởng nhiều caller:
+A small improvement in a method can affect many callers:
 
-- Đổi chữ ký public.
-- Đổi thứ tự tham số.
-- Đổi kiểu trả về.
-- Đổi exception.
-- Đổi JSON field hoặc message schema.
-- Đổi default config.
-- Đổi thứ tự event hoặc trạng thái.
+- Changing public signatures.
+- Reordering parameters.
+- Changing return types.
+- Changing exceptions.
+- Changing JSON fields or message schemas.
+- Changing default configs.
+- Changing event or state ordering.
 
-Trước khi làm, xác định:
+Before making such changes, determine:
 
-1. Ai đang gọi API?
-2. Caller nào có thể được cập nhật cùng lúc?
-3. Có consumer ngoài repository không?
-4. Có cần overload hoặc adapter tương thích không?
-5. Có versioning/deprecation cần áp dụng không?
-6. Có thể triển khai theo pha mà vẫn giữ hệ thống nhất quán không?
+1. Who calls the API?
+2. Which callers can be updated simultaneously?
+3. Are there consumers outside the repository?
+4. Is a compatibility overload or adapter needed?
+5. Do versioning/deprecation rules apply?
+6. Can it roll out in phases while keeping the system consistent?
 
-Nếu phải thay hợp đồng rộng, việc đó có thể không còn là cải thiện cục bộ. Hãy tách thành kế hoạch tương thích rõ ràng thay vì gắn nhãn cleanup.
+If a broad contract change is required, it may no longer be a local improvement. Separate it into an explicit compatibility plan rather than labeling it cleanup.
 
-## 25. Bài tập tự luyện
+## 25. Self-Practice Exercises
 
-### Tình huống A — Thêm tính năng và đặt tên hằng số
+### Scenario A — Adding a Feature and Naming Constants
 
-Bạn được giao thêm phụ phí vùng xa. Trong phương thức đang sửa có hai giá trị phí viết trực tiếp và một biến tên total.
+You are asked to add a remote-area surcharge. Inside the method under edit are two hardcoded fee amounts and a variable named `total`.
 
-**Câu hỏi:** Có thể đặt tên hằng số và đổi tên biến trong cùng PR không?
+**Question:** Can you name constants and rename the variable in the same PR?
 
-**Gợi ý:** Có, nếu thay đổi gắn trực tiếp với phép tính, không đổi hợp đồng và diff vẫn dễ review. Test phải bảo vệ kết quả cũ khi remoteArea không được chọn.
+**Hint:** Yes, if those edits tie directly to the calculation, preserve contracts, and keep the diff easy to review. Tests must protect old outcomes when `remoteArea` is not selected.
 
-### Tình huống B — Tiện tay thay framework
+### Scenario B — Opportunistically Swapping Frameworks
 
-Trong lúc sửa một controller, bạn thấy framework hiện tại không phải lựa chọn yêu thích và muốn chuyển toàn bộ module sang framework khác.
+While editing a controller, you dislike the current framework and want to migrate the entire module to a different framework.
 
-**Câu hỏi:** Đây có phải cải thiện cục bộ phù hợp?
+**Question:** Is this an appropriate local improvement?
 
-**Gợi ý:** Thường không. Cần đánh giá riêng về lợi ích, migration, compatibility và phạm vi nhiều thành phần. Ghi thành công việc riêng trừ khi framework là nguyên nhân trực tiếp khiến yêu cầu hiện tại không thể thực hiện an toàn.
+**Hint:** Usually no. Evaluate benefits, migration, compatibility, and multi-component scope separately. Track as separate work unless the framework directly prevents implementing the current requirement safely.
 
-### Tình huống C — Trùng cú pháp nhưng khác nghiệp vụ
+### Scenario C — Syntactic Match but Different Business Domains
 
-Hai thị trường có cùng mức phí hôm nay, nhưng owner và lịch thay đổi khác nhau.
+Two markets currently share identical fee levels, yet have separate owners and change schedules.
 
-**Câu hỏi:** Có nên gom thành một policy chung?
+**Question:** Should they be merged into one shared policy?
 
-**Gợi ý:** Chưa chắc. Xác nhận chúng có cùng khái niệm và cùng lý do thay đổi không. Nếu độc lập, gom có thể tạo ghép nối không mong muốn.
+**Hint:** Not necessarily. Confirm whether they represent the same concept and share reasons to change. If independent, merging creates unwanted coupling.
 
-### Tình huống D — Test cũ đang đỏ
+### Scenario D — Pre-Existing Red Tests
 
-Trước khi sửa một method, unit test đã thất bại trên nhánh chính vì một lỗi môi trường. Sau khi refactor, test vẫn đỏ.
+Before editing a method, unit tests were already failing on the main branch due to an environment issue. After refactoring, tests remain red.
 
-**Câu hỏi:** Có thể kết luận refactor gây lỗi không?
+**Question:** Can you conclude the refactor caused the failure?
 
-**Gợi ý:** Chưa. Cần phân biệt baseline, xác minh lỗi môi trường và chạy lại trong điều kiện phù hợp. Ghi rõ phần nào chưa có bằng chứng.
+**Hint:** Not yet. Separate the baseline, verify the environment failure, and re-run under proper conditions. State clearly which parts lack evidence.
 
-### Tình huống E — Thêm validation không được yêu cầu
+### Scenario E — Adding Unrequested Validation
 
-Một method cũ chấp nhận chuỗi rỗng. Khi chạm vào để thêm tính năng, bạn muốn thêm validation và ném exception.
+An old method accepts empty strings. While touching it to add a feature, you want to add validation and throw an exception.
 
-**Câu hỏi:** Đây có phải chỉ là cleanup?
+**Question:** Is this just cleanup?
 
-**Gợi ý:** Không mặc định. Nó đổi hành vi đối với input đó. Cần xác nhận hợp đồng, caller và loại lỗi; phân loại thành bug fix/contract change nếu cần.
+**Hint:** Do not assume so. It alters behavior for that input. Confirm the contract, callers, and error types; classify as a bug fix or contract change if needed.
 
-### Tình huống F — PR có 40 file đổi format
+### Scenario F — PR with 40 Reformatted Files
 
-Một thay đổi nhỏ bổ sung test cho lỗi thanh toán nhưng developer format toàn bộ module, tạo diff 40 file.
+A small change adds tests for a payment bug, yet the developer reformats the entire module, producing a 40-file diff.
 
-**Câu hỏi:** Có nên giữ tất cả trong cùng PR?
+**Question:** Should everything stay in the same PR?
 
-**Gợi ý:** Thường nên tách format-only để reviewer tập trung vào logic và test. Chỉ giữ chung nếu có lý do phụ thuộc rõ và mỗi mục tiêu vẫn review được riêng.
+**Hint:** Usually split format-only edits so reviewers can focus on logic and tests. Keep together only with clear dependency rationale where each objective remains separately reviewable.
 
-### Tình huống G — Không có test tự động
+### Scenario G — No Automated Tests
 
-Một lớp cũ phụ thuộc database thật và không có test. Thay đổi sắp tới liên quan đến số dư tài khoản.
+A legacy class depends directly on a real database and has no tests. An upcoming change touches account balances.
 
-**Câu hỏi:** Nên sửa trực tiếp rồi hy vọng kiểm thử thủ công ổn?
+**Question:** Should you edit directly and hope manual testing is fine?
 
-**Gợi ý:** Cần tạo điểm tựa kiểm chứng trước: xác định hợp đồng, dữ liệu đại diện, test ở ranh giới hoặc môi trường kiểm soát. Nếu chưa thể chứng minh an toàn, cần ghi rõ blocker và bước chuẩn bị.
+**Hint:** Build a verification anchor first: determine contracts, representative data, and boundary tests or controlled environments. If safety cannot be verified yet, document the blocker and preparatory steps.
 
-### Tình huống H — Một helper mới chỉ chuyển lời gọi
+### Scenario H — A New Helper Only Forwards Calls
 
-Bạn tạo ba lớp mới nhưng mỗi lớp chỉ gọi phương thức kế tiếp, không cách ly phụ thuộc hay làm rõ trách nhiệm.
+You create three new classes, each merely calling a method on the next without isolating dependencies or clarifying responsibilities.
 
-**Câu hỏi:** Có phải code đã được cải thiện vì tách nhỏ hơn?
+**Question:** Did the code improve just because it was split smaller?
 
-**Gợi ý:** Không nhất thiết. Số lớp tăng có thể làm đường đi khó hiểu hơn. Chỉ tạo abstraction khi nó giải quyết một ranh giới hoặc biến động thực tế.
+**Hint:** Not necessarily. More classes can make flows harder to trace. Only introduce abstractions when they resolve a real boundary or axis of variation.
 
-## 26. Checklist trước khi hoàn tất một cải thiện cục bộ
+## 26. Checklist Before Completing a Local Improvement
 
-- **Yêu cầu chính đã được thực hiện đúng chưa?**
-- **Phần cải thiện có liên quan trực tiếp đến vùng đang sửa không?**
-- **Có mô tả được lợi ích cụ thể không?**
-- **Baseline và hành vi cần giữ đã được xác định chưa?**
-- **Có phân biệt bug, feature và refactor không?**
-- **Caller, API, schema và tác dụng phụ có được xem xét không?**
-- **Test có bao gồm trường hợp cũ và hành vi mới không?**
-- **Diff có chứa cleanup không liên quan hoặc format diện rộng không?**
-- **Có tạo abstraction, interface hoặc tầng chuyển tiếp thừa không?**
-- **Các giới hạn kiểm thử hoặc rủi ro còn lại đã được ghi rõ chưa?**
-- **Nếu công việc vượt phạm vi, đã tách issue/PR và chỉ định owner chưa?**
-- **Reviewer có thể nhận ra điều gì đổi và bằng chứng nào xác nhận không?**
+- **Has the primary requirement been implemented accurately?**
+- **Does the improvement tie directly to the area under change?**
+- **Can a concrete benefit be stated?**
+- **Have the baseline and behaviors to preserve been identified?**
+- **Are bugs, features, and refactors clearly distinguished?**
+- **Have callers, APIs, schemas, and side effects been checked?**
+- **Do tests cover both legacy cases and new behavior?**
+- **Is the diff free of unrelated cleanup or wide formatting edits?**
+- **Were unnecessary abstractions, interfaces, or forwarding layers avoided?**
+- **Have testing limits or remaining risks been documented?**
+- **If work exceeded scope, was an issue/PR split out with an assigned owner?**
+- **Can reviewers easily see what changed and what evidence confirms it?**
 
 ---
 
-**Ghi nhớ:** Cải thiện cục bộ là cách làm code hiện hữu tốt hơn từng bước khi đang thực hiện thay đổi cần thiết. Hãy hiểu caller và hợp đồng trước, ghi baseline, chọn một cải thiện gắn với vùng đang chạm, giữ hành vi ngoài yêu cầu và kiểm chứng bằng test phù hợp. **Đừng biến Boy Scout Rule thành lý do viết lại mọi thứ**: khi phạm vi tăng, hợp đồng rộng hoặc rủi ro khó kiểm soát, hãy tách công việc riêng. Những thay đổi nhỏ, có mục tiêu và có bằng chứng sẽ giúp hệ thống dễ hiểu, đáng tin cậy và dễ thay đổi hơn theo thời gian.
+**Key Takeaway:** Local improvement is how you make existing code better step by step while carrying out necessary changes. Understand callers and contracts first, establish a baseline, choose an improvement tied to the area being touched, preserve out-of-scope behavior, and verify with appropriate tests. **Do not turn the Boy Scout Rule into an excuse to rewrite everything:** when scope grows, contracts widen, or risks become hard to control, split out separate work. Small, targeted, evidence-backed changes make a system easier to understand, more reliable, and easier to change over time.

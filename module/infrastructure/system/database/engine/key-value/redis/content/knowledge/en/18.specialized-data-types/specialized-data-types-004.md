@@ -1,19 +1,19 @@
-# TS.MRANGE, gộp mẫu và tổng hợp theo thời gian trong Redis
+# TS.MRANGE, Sample Merging, and Time-Based Aggregation in Redis
 
-Hệ thống giám sát có thể ghi liên tục các mẫu nhiệt độ, CPU, độ trễ API, điện năng, lượng truy cập hoặc tín hiệu từ thiết bị IoT. Khi số chuỗi đo lên tới hàng nghìn hoặc hàng triệu, ứng dụng cần truy vấn không chỉ một sensor mà còn những câu hỏi dạng: **nhiệt độ trung bình mỗi hai phút tại khu vực phía bắc là bao nhiêu**, **máy chủ nào có giá trị cao nhất trong mỗi cửa sổ**, hoặc **trong một giờ vừa qua có bao nhiêu mẫu hợp lệ?**
+Monitoring systems continuously record samples of temperature, CPU, API latency, power usage, traffic volume, or IoT device signals. When the number of series reaches thousands or millions, applications need to query not just a single sensor, but also answer questions such as: **what is the average temperature every two minutes in the north zone**, **which server had the highest value in each window**, or **how many valid samples were collected in the past hour?**
 
-Trong hệ sinh thái Redis, **RedisTimeSeries** cung cấp các lệnh chuyên dụng cho chuỗi thời gian. **TS.MRANGE** truy vấn đồng thời nhiều time series theo **labels**, **AGGREGATION** gộp các mẫu của từng chuỗi vào bucket thời gian, còn **GROUPBY ... REDUCE** tổng hợp các chuỗi thuộc cùng nhóm. Nếu không phân biệt ba tầng này, dashboard rất dễ hiển thị một phép tính đúng về kỹ thuật nhưng sai về nghiệp vụ.
+In the Redis ecosystem, **RedisTimeSeries** provides dedicated commands for time series. **TS.MRANGE** queries multiple time series simultaneously by **labels**, **AGGREGATION** collapses each series' samples into time buckets, and **GROUPBY ... REDUCE** aggregates across series sharing the same group. Without distinguishing these three layers, dashboards can easily display a calculation that is technically valid yet semantically wrong.
 
-Bài thuộc chương **Dữ liệu chuyên biệt** của module Redis, kết nối kiến thức về thiết kế key, TTL và retention, Java client, replication, Redis Cluster, giám sát hiệu năng và xử lý sự cố.
+This lesson belongs to the **Specialized Data Types** chapter of the Redis module, connecting knowledge of key design, TTL and retention, Java clients, replication, Redis Cluster, performance monitoring, and troubleshooting.
 
-## 1. RedisTimeSeries và mục tiêu của TS.MRANGE
+## 1. RedisTimeSeries and the Goal of TS.MRANGE
 
-Một time series được lưu dưới một Redis key với các mẫu **(timestamp, value)**:
+A time series is stored under one Redis key containing **(timestamp, value)** samples:
 
-- **Timestamp** là số nguyên tính theo **mili giây từ Unix epoch**.
-- **Value** là giá trị đo dạng số thực.
-- **Labels** là metadata dạng tên–giá trị của **toàn bộ chuỗi**, ví dụ metric=temp, site=lab, zone=north.
-- **Sample** khác với label: timestamp/value thuộc từng điểm đo, còn label dùng để nhận diện và lựa chọn chuỗi.
+- **Timestamp** is an integer in **milliseconds since Unix epoch**.
+- **Value** is a floating-point measurement.
+- **Labels** are name–value metadata for the **entire series**, such as metric=temp, site=lab, zone=north.
+- **Sample** differs from label: timestamp/value belong to each measurement point, whereas labels identify and select series.
 
 ~~~text
 ts:lab:temp:A
@@ -24,25 +24,25 @@ ts:lab:temp:A
   1710000180000 -> 26
 ~~~
 
-Các lệnh quan trọng:
+Important commands:
 
-| Lệnh | Mục đích |
+| Command | Purpose |
 | --- | --- |
-| **TS.CREATE** | Tạo time series, cấu hình labels và retention |
-| **TS.ADD** | Thêm một mẫu vào chuỗi |
-| **TS.MADD** | Thêm nhiều mẫu |
-| **TS.RANGE** | Đọc một chuỗi theo khoảng thời gian |
-| **TS.MRANGE** | Đọc nhiều chuỗi được chọn bằng labels |
-| **TS.MREVRANGE** | Đọc nhiều chuỗi theo chiều thời gian giảm |
-| **TS.GET / TS.MGET** | Đọc mẫu gần nhất của một hoặc nhiều chuỗi |
-| **TS.INFO** | Kiểm tra metadata, retention và compaction |
-| **TS.CREATERULE** | Tạo quy tắc tổng hợp dữ liệu sang chuỗi khác |
+| **TS.CREATE** | Create a time series, configure labels and retention |
+| **TS.ADD** | Add one sample to a series |
+| **TS.MADD** | Add multiple samples |
+| **TS.RANGE** | Read one series over a time range |
+| **TS.MRANGE** | Read multiple series selected by labels |
+| **TS.MREVRANGE** | Read multiple series in reverse time order |
+| **TS.GET / TS.MGET** | Read the latest sample of one or more series |
+| **TS.INFO** | Inspect metadata, retention, and compaction |
+| **TS.CREATERULE** | Create an aggregation rule into another series |
 
-RedisTimeSeries không mặc định có mặt trên mọi Redis server cơ bản. Các lệnh TS.* cần tính năng Time Series có trong bản Redis/phân phối đang dùng.
+RedisTimeSeries is not present by default on every minimal Redis server. `TS.*` commands require the Time Series capability in your Redis build/distribution.
 
-## 2. Kiểm tra môi trường và khởi tạo dữ liệu học tập
+## 2. Checking the Environment and Initializing Study Data
 
-Trên Redis local hoặc staging:
+On local or staging Redis:
 
 ~~~bash
 redis-cli COMMAND INFO TS.CREATE
@@ -51,11 +51,11 @@ redis-cli COMMAND INFO TS.MRANGE
 redis-cli MODULE LIST
 ~~~
 
-COMMAND INFO giúp biết command có được đăng ký hay không. MODULE LIST có thể hữu ích trên bản sử dụng module, nhưng không phải phép kiểm tra duy nhất ở những bản tích hợp Time Series. Cần đối chiếu thêm phiên bản, ACL và topology Redis Cluster.
+COMMAND INFO shows whether commands are registered. MODULE LIST can help on module-based builds, but is not the sole check on builds with built-in Time Series. Cross-check version, ACLs, and Redis Cluster topology as well.
 
-### 2.1. Ba cảm biến giả lập
+### 2.1. Three Simulated Sensors
 
-Chỉ dùng các key có prefix **ts:lab:** trên môi trường test:
+Use only keys prefixed with **ts:lab:** in a test environment:
 
 ~~~bash
 redis-cli DEL ts:lab:temp:A ts:lab:temp:B ts:lab:temp:C
@@ -70,7 +70,7 @@ redis-cli TS.CREATE ts:lab:temp:C \
   LABELS metric temp site lab zone south device C
 ~~~
 
-Ghi bốn mẫu cách nhau một phút cho mỗi cảm biến:
+Write four samples one minute apart for each sensor:
 
 ~~~bash
 redis-cli TS.ADD ts:lab:temp:A 1710000000000 20
@@ -89,20 +89,20 @@ redis-cli TS.ADD ts:lab:temp:C 1710000120000 34
 redis-cli TS.ADD ts:lab:temp:C 1710000180000 36
 ~~~
 
-Bảng dữ liệu chuẩn của bài:
+Reference dataset for this lesson:
 
-| Timestamp (ms) | Phút tương đối | A: north | B: north | C: south |
+| Timestamp (ms) | Relative minute | A: north | B: north | C: south |
 | --- | ---: | ---: | ---: | ---: |
 | 1710000000000 | 0 | 20 | 18 | 30 |
 | 1710000060000 | 1 | 22 | 20 | 32 |
 | 1710000120000 | 2 | 24 | 22 | 34 |
 | 1710000180000 | 3 | 26 | 24 | 36 |
 
-**1710000000000** là bội của **120000**, nên những ví dụ bucket 2 phút căn theo epoch có ranh giới dễ kiểm tra. Các giá trị chỉ là dữ liệu giả lập, thống nhất đơn vị độ C.
+**1710000000000** is a multiple of **120000**, so epoch-aligned 2-minute bucket examples have easy-to-verify boundaries. Values are simulated data, uniformly in degrees Celsius.
 
-## 3. Cú pháp TS.MRANGE
+## 3. TS.MRANGE Syntax
 
-Cú pháp rút gọn để nhận diện những nhóm tùy chọn chính:
+Abbreviated syntax to identify the main option groups:
 
 ~~~redis
 TS.MRANGE fromTimestamp toTimestamp
@@ -118,50 +118,50 @@ TS.MRANGE fromTimestamp toTimestamp
   [GROUPBY label REDUCE reducer]
 ~~~
 
-Chi tiết tùy chọn có thể thay đổi theo RedisTimeSeries version. Các nhóm cần hiểu:
+Option details can vary by RedisTimeSeries version. Key components to understand:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| **fromTimestamp / toTimestamp** | Giới hạn khoảng thời gian |
-| **FILTER** | Chọn những time series có labels phù hợp |
-| **FILTER_BY_TS** | Lọc mẫu theo timestamp cụ thể |
-| **FILTER_BY_VALUE** | Lọc mẫu theo khoảng giá trị |
-| **WITHLABELS** | Trả labels kèm dữ liệu |
-| **SELECTED_LABELS** | Chỉ trả labels được chỉ định |
-| **COUNT** | Giới hạn số mẫu/bucket kết quả |
-| **ALIGN** | Căn mốc bắt đầu bucket |
-| **AGGREGATION** | Gộp theo thời gian bên trong từng time series |
-| **GROUPBY ... REDUCE** | Gộp giữa các time series có cùng label |
+| **fromTimestamp / toTimestamp** | Bound the time range |
+| **FILTER** | Select time series matching labels |
+| **FILTER_BY_TS** | Filter samples by specific timestamps |
+| **FILTER_BY_VALUE** | Filter samples by value range |
+| **WITHLABELS** | Return labels alongside data |
+| **SELECTED_LABELS** | Return only specified labels |
+| **COUNT** | Limit number of result samples/buckets |
+| **ALIGN** | Align bucket start offset |
+| **AGGREGATION** | Roll up over time within each time series |
+| **GROUPBY ... REDUCE** | Roll up across time series sharing a label |
 
-### 3.1. Đọc tất cả cảm biến
+### 3.1. Reading All Sensors
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
   WITHLABELS FILTER metric=temp site=lab
 ~~~
 
-Truy vấn này chọn A, B, C vì cả ba cùng metric=temp và site=lab, đồng thời trả samples trong khoảng thời gian chỉ định. Không cần liệt kê ba key.
+This query selects A, B, and C because all three share metric=temp and site=lab, returning samples in the specified time range. No need to list all three keys.
 
-### 3.2. Đọc chỉ khu vực north
+### 3.2. Reading Only the North Zone
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab zone=north
 ~~~
 
-Kết quả chỉ gồm A và B. **FILTER zone=north chọn chuỗi có nhãn north**, không tự lọc từng sample theo vị trí lịch sử của sensor.
+Results include only A and B. **FILTER zone=north selects series labeled north**, rather than filtering individual samples by historical sensor location.
 
-### 3.3. Đừng nhầm TS.RANGE với TS.MRANGE
+### 3.3. Do Not Confuse TS.RANGE with TS.MRANGE
 
 ~~~bash
 redis-cli TS.RANGE ts:lab:temp:A 1710000000000 1710000180000
 ~~~
 
-TS.RANGE biết rõ một key đầu vào. TS.MRANGE lựa chọn nhiều key bằng index labels và có thể gộp theo nhóm; chi phí phụ thuộc vào số chuỗi được chọn, không tự động miễn phí khi số chuỗi tăng lớn.
+TS.RANGE takes a single known input key. TS.MRANGE selects multiple keys using the label index and can group them; its cost scales with the number of matched series and does not stay free as series count grows large.
 
-## 4. Thiết kế label để FILTER chính xác
+## 4. Designing Labels for Accurate FILTER Queries
 
-Các labels thường dùng trong dữ liệu telemetry:
+Common labels in telemetry data:
 
 ~~~text
 metric = temp
@@ -172,30 +172,30 @@ device = A
 tenant = tenant42
 ~~~
 
-Một chính sách labels hợp lý:
+A sound labeling policy:
 
-1. Giữ **metric và unit** nhất quán; không trộn nhiệt độ với độ ẩm.
-2. Giữ tên zone và site theo enum/casing thống nhất.
-3. Cung cấp tenant bắt buộc nếu chia sẻ hạ tầng nhiều tổ chức.
-4. Tránh ghi requestId làm label nếu không thực sự cần truy vấn theo requestId.
-5. Không đổi nhãn mô tả lịch sử thiết bị tùy tiện nếu việc đổi nhãn làm các mẫu trước bị hiểu là thuộc khu vực mới.
-6. Không lưu secret/password/token vào labels.
+1. Keep **metric and unit** consistent; do not mix temperature with humidity.
+2. Keep zone and site names in consistent enums/casing.
+3. Include a mandatory tenant label when sharing multi-tenant infrastructure.
+4. Avoid writing requestId as a label unless you genuinely need to query by requestId.
+5. Do not arbitrarily change historical device labels if relabeling makes past samples appear to belong to a new zone.
+6. Never store secrets/passwords/tokens in labels.
 
-### 4.1. Filter không phải kiểm tra phân quyền
+### 4.1. Filters Are Not Authorization Checks
 
-Nếu có label tenant=tenant42, Java API phải lấy tenant42 từ danh tính đã xác thực và bắt buộc giới hạn truy vấn. Nếu người dùng được phép gửi mọi bộ lọc tùy ý, họ có thể truy vấn dữ liệu tenant khác.
+If `tenant=tenant42` exists, the Java API must derive `tenant42` from the authenticated identity and enforce the query constraint. Allowing users to pass arbitrary filters lets them query another tenant's data.
 
-**Label index là công cụ tra cứu, không phải access-control boundary.** Redis ACL, phân tách key và phân quyền API vẫn cần được triển khai.
+**The label index is a lookup mechanism, not an access-control boundary.** Redis ACLs, key separation, and API authorization still must be enforced.
 
-### 4.2. Chi phí cardinality
+### 4.2. Cardinality Cost
 
-Hệ thống có 10.000 thiết bị × 5 metric có thể tạo 50.000 chuỗi. Nếu tạo riêng một time series cho mỗi request, số key và metadata nhãn có thể tăng rất nhanh.
+A system with 10,000 devices × 5 metrics can create 50,000 series. Creating a separate time series per request causes key counts and label metadata to grow rapidly.
 
-Nên dùng định danh ổn định theo thiết bị và loại metric, kết hợp retention/compaction, thay vì biến mọi sự kiện đơn lẻ thành một chuỗi mới.
+Use stable identifiers per device and metric type paired with retention/compaction, rather than turning every individual event into a new series.
 
-## 5. AGGREGATION gộp mẫu theo bucket thời gian
+## 5. AGGREGATION Merges Samples into Time Buckets
 
-Một phép tổng hợp chia timeline thành các bucket có cùng độ dài **bucketDuration** và áp dụng aggregator cho các sample của từng chuỗi trong bucket ấy.
+An aggregation divides the timeline into equal-length buckets of **bucketDuration** and applies an aggregator to each series' samples within that bucket.
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -203,7 +203,7 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab
 ~~~
 
-**120000** nghĩa là 120.000 ms = 2 phút. Với A:
+**120000** means 120,000 ms = 2 minutes. For A:
 
 ~~~text
 Bucket 0: [1710000000000, 1710000120000)
@@ -215,74 +215,74 @@ Bucket 1: [1710000120000, 1710000240000)
   avg = 25
 ~~~
 
-Bảng tổng hợp riêng từng chuỗi:
+Per-series aggregation table:
 
-| Series | Bucket bắt đầu 1710000000000 | Bucket bắt đầu 1710000120000 |
+| Series | Bucket starting 1710000000000 | Bucket starting 1710000120000 |
 | --- | ---: | ---: |
 | A | 21 | 25 |
 | B | 19 | 23 |
 | C | 31 | 35 |
 
-Ở bước này **A và B chưa được gộp thành north**. Mỗi chuỗi có kết quả riêng.
+At this step, **A and B have not been merged into north yet**. Each series has its own result.
 
-### 5.1. Bucket là khoảng nửa mở
+### 5.1. Buckets Are Half-Open Intervals
 
-Mỗi bucket được mô tả bằng:
+Each bucket is described as:
 
 \[
 [b,\;b+d)
 \]
 
-với b là timestamp đầu bucket và d là duration.
+where b is the bucket start timestamp and d is duration.
 
-Mẫu đúng timestamp b+d thuộc bucket kế tiếp, không thuộc bucket trước. Khoảng TS.MRANGE từ fromTimestamp đến toTimestamp và các bucket phải được phân biệt: một truy vấn chứa mốc cuối không làm bucket kết thúc tại mốc cuối ấy.
+A sample at exact timestamp b+d belongs to the next bucket, not the previous one. Distinguish the TS.MRANGE query range from `fromTimestamp` to `toTimestamp` from bucket boundaries: querying up to an endpoint does not force a bucket to end at that endpoint.
 
 ~~~mermaid
 flowchart LR
-    A["Phút 0: 20"] --> B["Bucket 0: phút [0,2)"]
-    C["Phút 1: 22"] --> B
-    D["Phút 2: 24"] --> E["Bucket 1: phút [2,4)"]
-    F["Phút 3: 26"] --> E
+    A["Minute 0: 20"] --> B["Bucket 0: minutes [0,2)"]
+    C["Minute 1: 22"] --> B
+    D["Minute 2: 24"] --> E["Bucket 1: minutes [2,4)"]
+    F["Minute 3: 26"] --> E
     B --> G["avg = 21"]
     E --> H["avg = 25"]
 ~~~
 
-Một bucket có ít sample hơn dự kiến vẫn tổng hợp từ những sample hiện có; Redis không tự thêm dữ liệu thiếu để đủ số lần đo.
+A bucket with fewer samples than expected still aggregates over the samples present; Redis does not fabricate missing measurements.
 
-## 6. Các aggregator và ý nghĩa đo lường
+## 6. Aggregators and Measurement Semantics
 
-| Aggregator | Phép tính | Tình huống phù hợp |
+| Aggregator | Computation | Suitable scenario |
 | --- | --- | --- |
-| **avg** | Trung bình cộng theo sample | Nhiệt độ/latency trung bình theo mẫu |
-| **sum** | Tổng giá trị trong bucket | Lượng sự kiện hoặc giá trị có thể cộng |
-| **min** | Mẫu nhỏ nhất | Giới hạn dưới, nhiệt độ thấp nhất |
-| **max** | Mẫu lớn nhất | Spike, nhiệt độ cao nhất |
-| **count** | Số sample | Tần suất ghi dữ liệu |
-| **first** | Giá trị đầu bucket theo thời gian | Trạng thái đầu kỳ |
-| **last** | Giá trị cuối bucket theo thời gian | Trạng thái cuối kỳ |
-| **range** | max - min | Biên độ dao động |
-| **std.p / std.s** | Độ lệch chuẩn tổng thể / mẫu | Mức phân tán |
-| **var.p / var.s** | Phương sai tổng thể / mẫu | Phân tích độ biến thiên |
+| **avg** | Arithmetic mean over samples | Average temperature/latency per sample |
+| **sum** | Sum of values in bucket | Event counts or addable measurements |
+| **min** | Minimum sample | Lower bound, lowest temperature |
+| **max** | Maximum sample | Spikes, peak temperature |
+| **count** | Sample count | Ingestion frequency |
+| **first** | Earliest value in bucket | Start-of-period state |
+| **last** | Latest value in bucket | End-of-period state |
+| **range** | max - min | Fluctuation span |
+| **std.p / std.s** | Population / sample standard deviation | Spread |
+| **var.p / var.s** | Population / sample variance | Variability analysis |
 
-Một số phiên bản có thể hỗ trợ thêm aggregator chuyên biệt. Khi dùng trong production, cần kiểm tra **tên aggregator và cách xử lý missing/NaN** trên RedisTimeSeries đã triển khai.
+Some versions support additional specialized aggregators. In production, verify **aggregator names and missing/NaN handling** on your deployed RedisTimeSeries build.
 
-### 6.1. AVG theo sample không nhất thiết là AVG theo thời gian
+### 6.1. Sample AVG Is Not Always Time AVG
 
-Nếu cảm biến gửi 10 mẫu trong phút đầu và một mẫu trong phút sau, avg sẽ đặt trọng số lớn hơn cho phút đầu. Nếu nghiệp vụ cần thời gian mỗi giá trị có hiệu lực, phải thiết kế một phương pháp tính **time-weighted average** thích hợp.
+If a sensor sends 10 samples during minute one and 1 sample during minute two, `avg` weights minute one much more heavily. If the domain needs weighting by how long each value held, design an appropriate **time-weighted average** method.
 
-### 6.2. SUM nhiệt độ thường không phải metric hữu ích
+### 6.2. SUM of Temperatures Is Rarely Useful
 
-Tổng 20°C + 22°C = 42 không đại diện “nhiệt độ của phòng” theo một nghĩa vật lý hữu ích. AVG, min hoặc max thường phù hợp hơn.
+Adding 20°C + 22°C = 42 does not represent "room temperature" in any useful physical sense. AVG, min, or max are usually more appropriate.
 
-Trái lại, nếu mỗi sample là số đơn phát sinh trong **một khoảng không trùng nhau**, SUM có thể đại diện tổng số đơn trong bucket.
+Conversely, if each sample is orders placed within **non-overlapping intervals**, SUM can represent total orders in the bucket.
 
-### 6.3. Count là số lần lấy mẫu, không phải số thiết bị
+### 6.3. Count Is Sample Count, Not Device Count
 
-Nếu một cảm biến ghi 100 lần trong bucket, AGGREGATION count trả 100. Nó không có nghĩa có 100 cảm biến hoặc 100 giây đã đo.
+If one sensor records 100 times in a bucket, `AGGREGATION count` returns 100. It does not mean 100 sensors or 100 seconds were measured.
 
-## 7. GROUPBY ... REDUCE gộp giữa nhiều chuỗi
+## 7. GROUPBY ... REDUCE Merges Across Multiple Series
 
-TS.MRANGE hỗ trợ kết quả nhóm theo label:
+TS.MRANGE supports grouping results by label:
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -292,12 +292,12 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   GROUPBY zone REDUCE avg
 ~~~
 
-Lệnh này gồm hai bước logic:
+This command has two logical steps:
 
-1. **AGGREGATION avg 120000**: lấy trung bình 2 phút của từng sensor.
-2. **GROUPBY zone REDUCE avg**: tại mỗi mốc bucket, lấy trung bình giữa các sensor cùng zone.
+1. **AGGREGATION avg 120000**: computes the 2-minute average for each sensor.
+2. **GROUPBY zone REDUCE avg**: at each bucket timestamp, averages across sensors in the same zone.
 
-Tính tay bucket đầu:
+Manual calculation for the first bucket:
 
 ~~~text
 A (north) = (20 + 22) / 2 = 21
@@ -308,7 +308,7 @@ north = (21 + 19) / 2 = 20
 south = 31
 ~~~
 
-Bucket sau:
+Next bucket:
 
 ~~~text
 A (north) = (24 + 26) / 2 = 25
@@ -319,7 +319,7 @@ north = (25 + 23) / 2 = 24
 south = 35
 ~~~
 
-Bảng kết quả kỳ vọng:
+Expected result table:
 
 | Group | Bucket start | REDUCE avg |
 | --- | --- | ---: |
@@ -328,23 +328,23 @@ Bảng kết quả kỳ vọng:
 | south | 1710000000000 | 31 |
 | south | 1710000120000 | 35 |
 
-Định dạng tên chuỗi nhóm và cấu trúc RESP có thể khác giữa các phiên bản/client. Khi kiểm tra, đối chiếu trước tiên **zone, timestamp và giá trị** chứ không hardcode toàn bộ văn bản CLI.
+Group key formatting and RESP structures can vary between versions/clients. When verifying, check **zone, timestamp, and values** first rather than hardcoding exact CLI formatting text.
 
-### 7.1. Khác nhau giữa FILTER và GROUPBY
+### 7.1. Difference Between FILTER and GROUPBY
 
-- **FILTER zone=north** chọn các chuỗi có nhãn north trước khi tính.
-- **GROUPBY zone** phân chia tập chuỗi đã được FILTER chọn thành các nhóm theo giá trị zone.
-- Nếu FILTER chỉ chọn north, GROUPBY không tự đưa south quay trở lại.
+- **FILTER zone=north** selects series labeled north before computation.
+- **GROUPBY zone** partitions the FILTER-selected series into groups by zone value.
+- If FILTER only selects north, GROUPBY does not bring south back.
 
-### 7.2. Đồng bộ timestamp trước khi REDUCE
+### 7.2. Aligning Timestamps Before REDUCE
 
-Reducer gộp những điểm có cùng timestamp đầu ra. Nếu raw series được ghi ở những thời điểm khác nhau, GROUPBY trên raw sample có thể không cho kết quả “trung bình cùng phút” theo ý muốn.
+Reducers combine points sharing identical output timestamps. If raw series are written at different timestamps, GROUPBY on raw samples may not yield the intended "same-minute average."
 
-**AGGREGATION với cùng bucketDuration và ALIGN** là cách đưa các chuỗi về các mốc thời gian có thể so sánh.
+**AGGREGATION with the same bucketDuration and ALIGN** brings series onto comparable timestamps.
 
-## 8. REDUCE sum, min, max, avg: chọn đúng tầng tính
+## 8. REDUCE sum, min, max, avg: Picking the Right Computation Layer
 
-Có thể thay đổi reducer:
+You can change the reducer:
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -353,7 +353,7 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   GROUPBY zone REDUCE min
 ~~~
 
-Với north, kết quả min của **các bucket averages** là **19** ở bucket 0 và **23** ở bucket 1.
+For north, the min of the **bucket averages** is **19** in bucket 0 and **23** in bucket 1.
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -362,11 +362,11 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   GROUPBY zone REDUCE max
 ~~~
 
-Với north, kết quả là **21** và **25**.
+For north, the results are **21** and **25**.
 
-Đừng hiểu REDUCE min trên các giá trị AVG tương đương “min của mọi raw sample trong khu vực”. Muốn min của raw samples, dùng phép tổng hợp/giảm phù hợp từ đầu.
+Do not treat REDUCE min over AVG values as equivalent to "min of all raw samples in the zone." To get the min of raw samples, use the appropriate aggregation/reduction from the start.
 
-### 8.1. Sum của count
+### 8.1. Sum of Counts
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -375,40 +375,40 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   GROUPBY zone REDUCE sum
 ~~~
 
-Trong dữ liệu demo, mỗi chuỗi có **hai mẫu trong bucket**. Nhóm north có hai cảm biến, nên **tổng sample count = 4** trong mỗi bucket; south có một cảm biến, tổng = 2.
+In the demo dataset, each series has **two samples per bucket**. North has two sensors, so **total sample count = 4** per bucket; south has one sensor, total = 2.
 
-### 8.2. Unit và metric phải nhất quán
+### 8.2. Unit and Metric Must Be Consistent
 
-Không nên gộp cùng một nhóm các series có value là **nhiệt độ °C**, **độ ẩm %** và **điện năng kWh**. Label filter phải chọn đúng metric/unit trước khi GROUPBY.
+Never group series whose values mix **temperature °C**, **humidity %**, and **energy kWh**. Label filters must narrow to the exact metric/unit before GROUPBY.
 
-## 9. Bẫy trung bình của các trung bình
+## 9. The Average-of-Averages Trap
 
-Đây là lỗi đặc biệt nguy hiểm khi các thiết bị gửi mẫu với tần suất khác nhau.
+This is an especially dangerous pitfall when devices report at different frequencies.
 
-Giả sử trong cùng bucket:
+Suppose in the same bucket:
 
 ~~~text
-Sensor A: 1 sample có value 20
-Sensor B: 3 samples có values 30, 30, 30
+Sensor A: 1 sample with value 20
+Sensor B: 3 samples with values 30, 30, 30
 ~~~
 
-Nếu dùng AGGREGATION avg rồi GROUPBY zone REDUCE avg:
+Using AGGREGATION avg followed by GROUPBY zone REDUCE avg gives:
 
 \[
 \frac{20+30}{2}=25
 \]
 
-Nhưng nếu muốn trung bình của **toàn bộ bốn sample**:
+Whereas the average across **all four samples** is:
 
 \[
 \frac{20+30+30+30}{4}=27.5
 \]
 
-**25** là trung bình mỗi cảm biến có trọng số như nhau. **27,5** là trung bình mỗi sample có trọng số như nhau. Không có giá trị nào luôn đúng nếu chưa nêu rõ câu hỏi.
+**25** weights each sensor equally. **27.5** weights each sample equally. Neither is universally right without stating the exact question.
 
-### 9.1. Cách tính trung bình theo sample
+### 9.1. How to Compute Sample-Weighted Average
 
-Tính tổng và số mẫu của từng bucket, rồi cộng giữa các sensor:
+Compute per-bucket sum and sample count, then sum across sensors:
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -422,26 +422,26 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   GROUPBY zone REDUCE sum
 ~~~
 
-Trong Java:
+In Java:
 
 ~~~text
 weightedAverage(zone, bucket) =
     totalSum(zone, bucket) / totalCount(zone, bucket)
 ~~~
 
-Chỉ chia nếu **totalCount > 0**. Ghép hai kết quả theo **(zone, timestamp)**, không dựa vào chỉ số trong hai danh sách vì bucket có thể thiếu.
+Divide only when **totalCount > 0**. Join the two results by **(zone, timestamp)** rather than by list index, because buckets may be missing.
 
-**Giới hạn nhất quán:** hai TS.MRANGE chạy tách biệt có thể thấy dữ liệu thay đổi giữa hai lần gọi. Nếu cần snapshot tuyệt đối, phải thiết kế cơ chế chốt dữ liệu hoặc preaggregation riêng.
+**Consistency limit:** two separate TS.MRANGE calls may observe data changing between calls. If an exact snapshot is needed, design a data cutoff or dedicated preaggregation mechanism.
 
-### 9.2. Trung bình theo sample khác trung bình theo thời lượng
+### 9.2. Sample Average Differs from Time-Weighted Average
 
-Một sensor ghi nhiều mẫu trong lúc giá trị tăng mạnh có thể khiến sample average cao hơn time-weighted average. Nếu muốn trung bình theo thời lượng, phải xác định cách nội suy, khoảng hợp lệ của giá trị và aggregator chuyên biệt phù hợp phiên bản.
+A sensor emitting many samples during a sharp spike skews sample average higher than time-weighted average. If duration weighting is needed, define interpolation, valid intervals, and version-appropriate specialized aggregators.
 
-Không mặc định avg trong RedisTimeSeries thực hiện mọi kiểu weighted average.
+Do not assume `avg` in RedisTimeSeries automatically performs every form of weighted averaging.
 
-## 10. ALIGN và ranh giới bucket
+## 10. ALIGN and Bucket Boundaries
 
-Với cùng độ dài bucket, những thời điểm căn khác nhau có thể chia sample vào các nhóm khác nhau.
+With the same bucket duration, different alignment anchors partition samples differently.
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -449,28 +449,28 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab
 ~~~
 
-**ALIGN 0** căn theo mốc epoch. Bộ dữ liệu bài học đã chọn timestamp đầu là bội của 120000, nên hai bucket 2 phút bắt đầu ở:
+**ALIGN 0** aligns to the Unix epoch. The lesson dataset chose a starting timestamp divisible by 120000, so two 2-minute buckets start at:
 
 ~~~text
 1710000000000
 1710000120000
 ~~~
 
-Một số phiên bản hỗ trợ cách căn theo timestamp cụ thể hoặc start/end của query. Cần kiểm tra tùy chọn được bản triển khai chấp nhận.
+Some versions support aligning by explicit timestamp or query start/end. Check the options accepted by your deployed version.
 
-### 10.1. Vì sao ALIGN ảnh hưởng kết quả?
+### 10.1. Why Does ALIGN Affect Results?
 
-Nếu query bắt đầu lệch 30 giây và dùng cách căn theo query start, ranh giới bucket có thể không còn khớp với các phút chẵn như khi ALIGN 0. Những sample gần biên có thể rơi vào nhóm khác, dẫn đến AVG khác.
+If a query starts 30 seconds offset and aligns to query start, bucket boundaries no longer match even minutes as with ALIGN 0. Boundary samples can fall into adjacent groups, changing AVG.
 
-Nên thống nhất **bucket duration**, **ALIGN**, **timezone của cách diễn giải** và **quy tắc timestamp hiển thị** cho toàn bộ dashboard.
+Standardize **bucket duration**, **ALIGN**, **time zone interpretation**, and **display timestamp rules** across every dashboard.
 
-### 10.2. ALIGN không sửa dữ liệu nguồn
+### 10.2. ALIGN Does Not Modify Source Data
 
-ALIGN chỉ tác động lên cách chia bucket trong lúc tổng hợp. TS.ADD vẫn giữ nguyên timestamp đã lưu.
+ALIGN affects only how buckets are partitioned during aggregation. TS.ADD keeps the stored timestamps untouched.
 
-## 11. BUCKETTIMESTAMP: biểu diễn kết quả ở đầu, giữa hoặc cuối bucket
+## 11. BUCKETTIMESTAMP: Representing Results at Start, Mid, or End of Bucket
 
-Tùy chọn của AGGREGATION có thể chọn timestamp đại diện:
+The AGGREGATION option can choose the representative timestamp:
 
 ~~~redis
 AGGREGATION avg 120000 BUCKETTIMESTAMP start
@@ -478,32 +478,32 @@ AGGREGATION avg 120000 BUCKETTIMESTAMP mid
 AGGREGATION avg 120000 BUCKETTIMESTAMP end
 ~~~
 
-- **start** biểu diễn bucket bằng mốc đầu.
-- **mid** biểu diễn bucket bằng mốc giữa.
-- **end** biểu diễn bucket bằng mốc cuối theo ngữ nghĩa của RedisTimeSeries.
+- **start** represents the bucket by its start timestamp.
+- **mid** represents the bucket by its midpoint timestamp.
+- **end** represents the bucket by its end timestamp per RedisTimeSeries semantics.
 
-Đổi BUCKETTIMESTAMP **không thay đổi sample nào thuộc bucket** và không khiến cảm biến có một mẫu mới ở timestamp đó.
+Changing BUCKETTIMESTAMP **does not change which samples belong to a bucket** and does not create a new sensor measurement at that timestamp.
 
-### 11.1. Đồng bộ biểu đồ
+### 11.1. Aligning Charts
 
-Nếu một dashboard đặt điểm ở đầu bucket và dashboard khác đặt ở cuối bucket, hai đường có thể nhìn lệch dù cùng dữ liệu. Điều này đặc biệt dễ gây hiểu sai khi kết hợp số liệu RedisTimeSeries với các hệ thống telemetry khác.
+If one dashboard plots points at bucket start and another plots at bucket end, two curves look shifted despite using identical data. This is particularly misleading when combining RedisTimeSeries metrics with other telemetry systems.
 
-Ghi rõ trong API: timestamp của kết quả aggregate là **bucket start/mid/end**, không nhất thiết là timestamp của phép đo thực.
+Document clearly in the API: aggregated timestamps represent **bucket start/mid/end**, not necessarily an actual measurement timestamp.
 
-## 12. COUNT, FILTER_BY_TS và FILTER_BY_VALUE
+## 12. COUNT, FILTER_BY_TS, and FILTER_BY_VALUE
 
-### 12.1. COUNT giới hạn số điểm trả về
+### 12.1. COUNT Caps Returned Points
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
   COUNT 2 FILTER metric=temp site=lab
 ~~~
 
-COUNT dùng để giới hạn số điểm trong kết quả của mỗi chuỗi tương ứng. Khi kết hợp AGGREGATION, hãy kiểm tra ngữ nghĩa ở phiên bản đang chạy để hiểu giới hạn tác động lên raw hay aggregated result.
+COUNT limits the number of returned points per matched series. When combined with AGGREGATION, check the running version's semantics to understand whether the limit applies to raw or aggregated results.
 
-Không nên mở endpoint cho phép người dùng yêu cầu COUNT vô hạn hoặc khoảng thời gian nhiều năm trên dữ liệu raw.
+Never expose endpoints allowing unbounded COUNT or multi-year raw queries.
 
-### 12.2. FILTER_BY_VALUE lọc mẫu theo value
+### 12.2. FILTER_BY_VALUE Filters Samples by Value
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -511,15 +511,15 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab
 ~~~
 
-Với tập demo:
+On the demo set:
 
-- A có các mẫu 22, 24, 26.
-- B có 22 và 24.
-- C có 30; các mẫu 32, 34, 36 nằm ngoài khoảng.
+- A returns samples 22, 24, 26.
+- B returns 22 and 24.
+- C returns 30; samples 32, 34, 36 fall outside the range.
 
-Nếu kết hợp FILTER_BY_VALUE với AVG, cần hiểu rằng bạn đang chọn **những raw sample đạt điều kiện**, không phải chọn bucket nào có trung bình đạt điều kiện. Muốn lọc theo **AVG của bucket**, có thể tính aggregate trước rồi lọc kết quả trong Java.
+When combining FILTER_BY_VALUE with AVG, remember you are selecting **raw samples meeting the condition**, not buckets whose average meets the condition. To filter by **bucket AVG**, compute the aggregate first and filter results in Java.
 
-### 12.3. FILTER_BY_TS chọn timestamp cụ thể
+### 12.3. FILTER_BY_TS Selects Specific Timestamps
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -527,18 +527,18 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab
 ~~~
 
-Lệnh lấy các mẫu có hai timestamp được yêu cầu trong phạm vi query. FILTER_BY_TS khác với điều kiện khoảng fromTimestamp/toTimestamp và khác label FILTER.
+This retrieves samples matching the two requested timestamps within the query bounds. FILTER_BY_TS differs from the `fromTimestamp/toTimestamp` range and from label FILTER.
 
-## 13. EMPTY và cách diễn giải bucket không có mẫu
+## 13. EMPTY and Interpreting Buckets Without Samples
 
-Một sensor offline có thể tạo khoảng trống:
+An offline sensor can leave gaps:
 
 ~~~text
-Phút:        0   1   2   3   4   5
+Minute:      0   1   2   3   4   5
 Sensor A:   20  21   -   -  24  25
 ~~~
 
-Nếu bucket 2 phút không có sample, kết quả mặc định có thể **bỏ qua bucket đó**. Tùy chọn **EMPTY** có thể đưa bucket rỗng vào kết quả theo semantics của aggregator và phiên bản RedisTimeSeries.
+If a 2-minute bucket has no samples, default output may **omit that bucket**. The **EMPTY** option can include empty buckets in results according to the aggregator and RedisTimeSeries version semantics.
 
 ~~~redis
 TS.MRANGE 1710000000000 1710000300000
@@ -546,25 +546,25 @@ TS.MRANGE 1710000000000 1710000300000
   FILTER metric=temp site=lab
 ~~~
 
-### 13.1. Missing không phải số 0
+### 13.1. Missing Is Not Zero
 
-- **0°C** là mẫu đo được có giá trị thật.
-- **Không có mẫu** nghĩa là thiết bị không gửi hoặc dữ liệu bị loại.
-- **Không tính được average** không được tự động coi là zero.
+- **0°C** is a real measured value.
+- **No sample** means the device did not send or data was discarded.
+- **Undefined average** must never automatically become zero.
 
-Tự fill 0 làm nhiệt độ trung bình giảm giả tạo. API có thể trả missing/null/gap, forward-fill trong khoảng tuổi hợp lệ, nội suy có điều kiện hoặc đánh dấu sensor offline.
+Filling zeros artificially pulls average temperature downward. APIs can return missing/null/gap, forward-fill within a valid staleness threshold, conditionally interpolate, or mark the sensor offline.
 
-### 13.2. Groupby trên dữ liệu thưa
+### 13.2. Groupby on Sparse Data
 
-Nếu nhóm north có A gửi mẫu nhưng B im lặng trong một bucket, REDUCE avg có thể chỉ tính trên chuỗi còn kết quả tại timestamp ấy. Như vậy group average thay đổi cả do **giá trị** lẫn **số cảm biến tham gia**.
+If north has A reporting while B is silent in a bucket, REDUCE avg may compute over only the series that still have results at that timestamp. Thus, the group average changes due to both **values** and **participating sensor count**.
 
-Nên theo dõi count/số thiết bị có dữ liệu và nêu rõ policy khi sensor mất dữ liệu, nhất là với cảnh báo an toàn.
+Track reporting device counts and define explicit policies for missing sensors, especially for safety alerts.
 
-## 14. LATEST và compaction rules
+## 14. LATEST and Compaction Rules
 
-RedisTimeSeries cho phép tạo chuỗi tổng hợp từ chuỗi gốc bằng **TS.CREATERULE**.
+RedisTimeSeries allows creating compacted series from source series with **TS.CREATERULE**.
 
-### 14.1. Tạo raw và aggregate series
+### 14.1. Creating Raw and Aggregate Series
 
 ~~~bash
 redis-cli DEL ts:lab:raw:cpu ts:lab:avg1m:cpu
@@ -579,28 +579,28 @@ redis-cli TS.CREATERULE ts:lab:raw:cpu ts:lab:avg1m:cpu \
   AGGREGATION avg 60000
 ~~~
 
-Ví dụ hai series có cùng metric nhưng **layer khác nhau**, giúp API chọn raw hoặc aggregate mà không tính đúp.
+Here two series share the same metric with **different layers**, enabling APIs to pick raw or aggregate without double counting.
 
-### 14.2. Bucket compaction chưa hoàn tất
+### 14.2. Unfinished Compaction Buckets
 
-Compaction rule thường materialize dữ liệu tổng hợp khi bucket đáp ứng quy tắc hoàn tất của RedisTimeSeries. Bucket hiện tại có thể còn đang nhận mẫu, nên chuỗi đích chưa có kết quả cuối như các bucket đã đóng.
+Compaction rules typically materialize aggregated data once a bucket meets RedisTimeSeries completion criteria. The current bucket may still be receiving samples, so the destination series does not yet contain finalized output like closed buckets.
 
-**LATEST** trong một số trường hợp hỗ trợ giúp xem giá trị mới của bucket compaction chưa hoàn tất:
+**LATEST** in supported scenarios exposes the latest value of an incomplete compaction bucket:
 
 ~~~bash
 redis-cli TS.MRANGE - + LATEST \
   FILTER metric=cpu layer=avg1m site=lab
 ~~~
 
-Không hiểu LATEST như một cách lấy tất cả mẫu mới nhất từ raw series. Ngữ nghĩa liên quan compaction và phải xác minh bằng bộ dữ liệu nhỏ trên đúng version.
+Do not treat LATEST as a way to fetch all newest samples from a raw series. Its semantics relate to compaction and should be verified with a small dataset on your exact version.
 
-### 14.3. Dữ liệu đến trễ
+### 14.3. Late Data
 
-Nếu một sensor gửi mẫu quá khứ sau khi bucket đã đóng, cần hiểu RedisTimeSeries xử lý sửa kết quả compaction như thế nào trong phiên bản đang dùng. Với số liệu quan trọng, có thể cần rebuild/recompute hoặc lưu raw data đủ lâu để đối soát.
+If a sensor sends historical samples after a bucket has closed, verify how your RedisTimeSeries version handles updating compaction results. For critical metrics, you may need rebuild/recomputation or sufficiently long raw retention for reconciliation.
 
-## 15. Retention, duplicate timestamp và lifecycle
+## 15. Retention, Duplicate Timestamps, and Lifecycle
 
-### 15.1. RETENTION khác Redis EXPIRE
+### 15.1. RETENTION Differs from Redis EXPIRE
 
 ~~~redis
 TS.CREATE ts:lab:short
@@ -608,106 +608,106 @@ TS.CREATE ts:lab:short
   LABELS metric temp site lab zone north
 ~~~
 
-**86400000 ms** tương đương một ngày. RETENTION xác định chính sách giữ **mẫu cũ** trong time series theo ngữ nghĩa server.
+**86400000 ms** equals one day. RETENTION defines the policy for keeping **old samples** inside the time series per server semantics.
 
-Ngược lại:
+By contrast:
 
 ~~~bash
 redis-cli EXPIRE ts:lab:short 3600
 ~~~
 
-đặt TTL cho **toàn bộ key Redis**. Sau một giờ, cả time series có thể bị xóa, không chỉ những sample quá cũ.
+sets a TTL on the **entire Redis key**. After one hour, the whole time series can be deleted, not just old samples.
 
-### 15.2. Timestamp trùng
+### 15.2. Duplicate Timestamps
 
-Mỗi timestamp thường tương ứng một mẫu trong một chuỗi. Nếu producer gửi lại cùng timestamp với value khác, RedisTimeSeries có thể xử lý theo **duplicate policy** cấu hình hoặc ON_DUPLICATE khi được hỗ trợ.
+Each timestamp normally maps to one sample in a series. If a producer resends the same timestamp with a different value, RedisTimeSeries handles it via the configured **duplicate policy** or `ON_DUPLICATE` when supported.
 
-Trường hợp cần xem xét:
+Cases to consider:
 
-- Thử lại cùng event do timeout.
-- Hai sensor/producer cùng ghi một series.
-- Muốn giữ first/last hay gộp min/max/sum tại timestamp trùng.
+- Retrying the same event after a timeout.
+- Two sensors/producers writing to one series.
+- Wanting first/last or min/max/sum on duplicate timestamps.
 
-Nếu phép sum được dùng khi dữ liệu thực chất là một sự kiện retry, giá trị sẽ **bị đếm hai lần**. Cần phân biệt duplicate do nghiệp vụ với các mẫu độc lập có cùng thời gian.
+If `sum` is used when data is actually a retried event, values will be **double-counted**. Distinguish domain duplicates from independent concurrent measurements.
 
-### 15.3. Ghi mẫu lịch sử
+### 15.3. Writing Historical Samples
 
-Dữ liệu có thể đến trễ sau khi kết nối mạng được khôi phục. Ứng dụng phải xử lý giới hạn retention và khả năng cập nhật compaction, không mặc định mọi mẫu quá khứ sẽ được chấp nhận và làm thay đổi mọi aggregate đã lưu.
+Data may arrive late after network recovery. Applications must account for retention bounds and compaction update behavior rather than assuming every historical sample will be accepted and retroactively update all stored aggregates.
 
-## 16. Gauge, counter tích lũy và số sự kiện mỗi khoảng
+## 16. Gauges, Cumulative Counters, and Per-Interval Event Counts
 
-Ba nhóm dữ liệu dễ bị gộp sai:
+Three data categories commonly aggregated incorrectly:
 
-| Loại metric | Ví dụ | Aggregator thường có ý nghĩa |
+| Metric type | Example | Usually meaningful aggregators |
 | --- | --- | --- |
-| **Gauge** | Nhiệt độ, RAM đang dùng | avg, min, max, last |
-| **Cumulative counter** | Tổng HTTP request từ lúc start | Delta/rate có xét reset, không phải sum raw counter |
-| **Delta per interval** | Số request phát sinh riêng trong mỗi phút | sum các khoảng không chồng nhau |
+| **Gauge** | Temperature, RAM in use | avg, min, max, last |
+| **Cumulative counter** | Total HTTP requests since startup | Delta/rate handling resets, not sum of raw counters |
+| **Delta per interval** | Requests generated within each minute | sum of non-overlapping intervals |
 
-### 16.1. Vì sao tổng cumulative counter sai?
+### 16.1. Why Summing Cumulative Counters Is Wrong
 
 ~~~text
-T0: 1000 requests kể từ khi app start
-T1: 1050 requests kể từ khi app start
-T2: 1090 requests kể từ khi app start
+T0: 1000 requests since app start
+T1: 1050 requests since app start
+T2: 1090 requests since app start
 ~~~
 
-SUM của các số đó là **3140**, không phải số request phát sinh trong thời kỳ. Số tăng từ T0 tới T2 là **90** nếu counter không reset và điều kiện đo phù hợp.
+The SUM of those numbers is **3140**, not requests served during the period. The increase from T0 to T2 is **90** assuming no counter reset and valid measurement conditions.
 
-Nếu container restart ở T1, counter có thể về 0; cần quy tắc nhận diện reset và tính rate/delta.
+If a container restarts at T1, the counter can reset to 0; rules are required to detect resets and compute rate/delta.
 
-### 16.2. SUM delta phù hợp khi mỗi delta không chồng nhau
+### 16.2. SUM of Deltas Works When Intervals Do Not Overlap
 
-Nếu T1 ghi 5 request của phút thứ nhất và T2 ghi 7 request của phút thứ hai, SUM hai delta cho **12 request trong 2 phút**, miễn là hai khoảng không trùng nhau và không có mẫu bị thiếu.
+If T1 records 5 requests for minute one and T2 records 7 requests for minute two, summing the two deltas gives **12 requests in 2 minutes**, provided intervals do not overlap and no samples are missing.
 
-**Unit của value phải là một phần của hợp đồng dữ liệu**, không chỉ được suy ra từ tên metric.
+**Value units must be part of the data contract**, not merely inferred from the metric name.
 
-## 17. Hiệu năng, memory và cardinality
+## 17. Performance, Memory, and Cardinality
 
-TS.MRANGE giúp đọc nhiều chuỗi trong một lệnh, nhưng vẫn phải xử lý dữ liệu tương ứng với tập series và các khoảng đã chọn.
+TS.MRANGE reads multiple series in one command, yet still processes data proportional to the matched series and selected ranges.
 
-Yếu tố ảnh hưởng chi phí:
+Cost factors:
 
-1. Số series match FILTER.
-2. Số sample trong from/to.
-3. Bucket duration và aggregator.
-4. Số nhóm và số series tham gia GROUPBY.
-5. Với WITHLABELS, lượng metadata trả thêm.
-6. COUNT và kích thước response.
-7. Dùng raw hay compaction series.
-8. Sự phân tán key trên Redis Cluster.
-9. Dữ liệu thiếu, loại sample và việc sinh bucket rỗng.
+1. Number of series matching FILTER.
+2. Number of samples in from/to.
+3. Bucket duration and aggregator.
+4. Number of groups and series entering GROUPBY.
+5. With WITHLABELS, extra metadata returned.
+6. COUNT and response payload size.
+7. Using raw vs. compacted series.
+8. Key distribution across Redis Cluster.
+9. Missing data, sample filtering, and generating empty buckets.
 
-### 17.1. Không tải toàn bộ lịch sử mỗi khi refresh
+### 17.1. Do Not Load Full History on Every Refresh
 
 ~~~redis
 TS.MRANGE - + FILTER metric=temp
 ~~~
 
-là truy vấn quá rộng nếu có hàng chục nghìn chuỗi và nhiều tháng telemetry.
+is far too broad when there are tens of thousands of series and months of telemetry.
 
-Tốt hơn:
+Better practices:
 
-- Chọn khung thời gian đang hiển thị.
-- Dùng AGGREGATION 1 phút, 5 phút hoặc 1 giờ theo độ phân giải biểu đồ.
-- Chọn metric/site/tenant chặt chẽ.
-- Dùng compaction cho lịch sử dài.
-- Giới hạn COUNT hoặc khoảng time window ở tầng API.
-- Theo dõi số chuỗi match và p95/p99 latency.
+- Select only the displayed time window.
+- Use 1-minute, 5-minute, or 1-hour AGGREGATION matching chart resolution.
+- Narrow metric/site/tenant tightly.
+- Use compaction for long history.
+- Cap COUNT or time windows at the API layer.
+- Monitor matched series counts and p95/p99 latency.
 
-### 17.2. Chi phí metadata labels
+### 17.2. Label Metadata Cost
 
-Nhiều series ngắn có thể tiêu thụ RAM đáng kể cho key/index labels. Đo cả **series cardinality**, số mẫu, thời gian lưu, compression, label index và overhead của Redis.
+Many short series can consume substantial RAM for keys/label indexes. Measure **series cardinality**, sample counts, retention duration, compression, label index, and Redis overhead.
 
-Không chỉ tính RAM bằng số sample × 16 byte, vì cần tính encoding, chunk, key và dữ liệu quản trị.
+Do not estimate RAM simply as sample count × 16 bytes, because encoding, chunks, keys, and management metadata must also be accounted for.
 
-## 18. Redis Cluster, replication và độ tin cậy
+## 18. Redis Cluster, Replication, and Reliability
 
-Một series key thuộc một hash slot. Label-based TS.MRANGE có thể cần tìm nhiều series trên những slot khác nhau.
+A series key belongs to a single hash slot. Label-based TS.MRANGE may need to locate multiple series across different slots.
 
-**Khả năng multi-range phân tán và GROUPBY xuyên shard phụ thuộc RedisTimeSeries version và bản phân phối/topology**. Không khẳng định một TS.MRANGE gửi tới node bất kỳ sẽ luôn tổng hợp đầy đủ mọi key trên mọi shard nếu chưa kiểm chứng.
+**Distributed multi-range and cross-shard GROUPBY capabilities depend on RedisTimeSeries version and distribution/topology.** Do not assume a TS.MRANGE sent to any node always aggregates every key across every shard without verifying.
 
-Ví dụ hash tag:
+Hash tag example:
 
 ~~~text
 ts:{site-lab}:temp:A
@@ -715,21 +715,21 @@ ts:{site-lab}:temp:B
 ts:{site-lab}:temp:C
 ~~~
 
-Các key cùng hash tag sẽ nằm trong cùng slot, nhưng nếu site có hàng triệu series, điều này có thể gây **hot slot**. Quyết định sharding cần cân bằng nhu cầu query nhóm và phân phối tải.
+Keys sharing the same hash tag land in the same slot, though if a site has millions of series this can cause a **hot slot**. Sharding decisions must balance grouped-query needs against load distribution.
 
-### 18.1. Snapshot và replica lag
+### 18.1. Snapshots and Replica Lag
 
-Nếu các thiết bị ghi vào nhiều shard, dữ liệu của một lần truy vấn có thể không tương ứng một snapshot toàn cụm tại cùng thời điểm. Redis replication thường bất đồng bộ; sau failover, những mẫu mới nhất chưa lưu bền hoặc replicate đủ có thể không còn như client vừa thấy.
+When devices write across multiple shards, a query's data may not represent an atomic cluster-wide snapshot at a single instant. Redis replication is normally asynchronous; after failover, recent samples not yet persisted or replicated may not match what clients just saw.
 
-Với dashboard gần thời gian thực, độ trễ nhỏ có thể chấp nhận; với dữ liệu tính phí, audit hoặc SLA pháp lý, cần nguồn sự thật và quy trình chốt/đối soát.
+For near-real-time dashboards, slight lag may be tolerable; for billing, auditing, or legal SLAs, maintain an authoritative source of truth and reconciliation procedures.
 
-### 18.2. Persistence và dữ liệu tổng hợp
+### 18.2. Persistence and Aggregated Data
 
-AOF/RDB, retention raw, compaction rules và backup đều ảnh hưởng khả năng phục hồi. Không coi một phản hồi TS.ADD thành công là cam kết mọi replica và mọi aggregate đã bền vững.
+AOF/RDB, raw retention, compaction rules, and backups all affect recoverability. Do not treat a successful TS.ADD response as proof that every replica and every aggregate is durable.
 
-## 19. Java/Spring Data Redis: gửi TS.MRANGE
+## 19. Java/Spring Data Redis: Sending TS.MRANGE
 
-Ứng dụng Java có thể dùng RedisTimeSeries client chuyên dụng, hoặc gửi raw command qua RedisConnection nếu driver hỗ trợ.
+Java applications can use a dedicated RedisTimeSeries client or send raw commands via `RedisConnection` if the driver supports it.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -768,9 +768,9 @@ public final class TimeSeriesQueryService {
 }
 ~~~
 
-**Object** là kết quả low-level, có thể chứa mảng/bytes lồng nhau tùy RESP và client version. Code production cần parse typed response, không trả Object trực tiếp cho frontend.
+**Object** is a low-level result that may contain nested arrays/bytes depending on RESP and client version. Production code must parse typed responses rather than returning raw `Object` directly to frontends.
 
-DTO gợi ý:
+Suggested DTOs:
 
 ~~~java
 import java.util.List;
@@ -783,9 +783,9 @@ public record GroupSeries(
 ) {}
 ~~~
 
-Những kiểu record là **mô hình ứng dụng**, không phải kiểu trả về RedisTimeSeries cố định.
+These record types are **application domain models**, not fixed RedisTimeSeries return types.
 
-### 19.1. Weighted average trong Java
+### 19.1. Weighted Average in Java
 
 ~~~java
 public final class MetricMath {
@@ -801,19 +801,19 @@ public final class MetricMath {
 }
 ~~~
 
-Với hai lần TS.MRANGE lấy **AGGREGATION sum REDUCE sum** và **AGGREGATION count REDUCE sum**, ghép kết quả theo **group và bucketTimestamp**, không ghép theo chỉ số vì có thể có bucket thiếu.
+With two TS.MRANGE calls fetching **AGGREGATION sum REDUCE sum** and **AGGREGATION count REDUCE sum**, join results by **group and bucketTimestamp**, never by index because buckets may be missing.
 
-### 19.2. Validate input
+### 19.2. Input Validation
 
-- **Instant.toEpochMilli()** dùng milliseconds; không gửi Unix seconds.
-- Bucket 2 phút là **120000**, không phải 120.
-- Kiểm tra from <= to và giới hạn độ dài khoảng truy vấn.
-- Allowlist labels từ người dùng và ép tenant filter.
-- Giới hạn số series/mẫu trả về.
-- Không retry vô hạn nếu một truy vấn nhiều năm làm Redis quá tải.
-- Kiểm tra kiểu numeric và giá trị non-finite.
+- **Instant.toEpochMilli()** produces milliseconds; never send Unix seconds.
+- A 2-minute bucket is **120000**, not 120.
+- Check `from <= to` and cap query window duration.
+- Allowlist user-supplied labels and enforce the tenant filter.
+- Cap maximum returned series/samples.
+- Do not retry endlessly if a multi-year query overloads Redis.
+- Validate numeric types and reject non-finite values.
 
-## 20. Chẩn đoán những kết quả không như kỳ vọng
+## 20. Diagnosing Unexpected Results
 
 ~~~bash
 redis-cli TS.INFO ts:lab:temp:A
@@ -832,31 +832,31 @@ redis-cli INFO stats
 redis-cli SLOWLOG GET 10
 ~~~
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| Unknown command TS.MRANGE | Thiếu Time Series hoặc ACL | Kiểm tra command/version |
-| Không thấy một series | FILTER label sai hoặc key đã mất | TS.INFO, kiểm tra labels và retention |
-| Chỉ thấy north, không thấy south | FILTER loại south | Xem lại điều kiện và GROUPBY |
-| AVG zone khác phép tính tay | AVG của AVG, số mẫu không đều | Tính weighted average bằng sum/count |
-| Bucket lệch nhau | ALIGN hoặc bucket duration khác | Chuẩn hóa căn chỉnh |
-| Timestamp tổng hợp không mong muốn | BUCKETTIMESTAMP start/mid/end | Kiểm tra quy ước kết quả |
-| Bucket thiếu | Sensor offline hoặc dữ liệu thưa | Phân biệt missing và 0, xem EMPTY |
-| COUNT làm mất điểm cuối | Giới hạn số kết quả | Thiết kế khoảng và giới hạn phù hợp |
-| LATEST khác raw | Bucket compaction chưa chốt | Kiểm tra rule và phiên bản |
-| Tổng cumulative counter quá lớn | SUM các giá trị tích lũy | Tính delta/rate có xét reset |
-| Latency cao | Match nhiều series/mẫu | FILTER chặt, bucket lớn, compaction |
-| Kết quả Cluster thiếu shard | Topology Time Series không hỗ trợ như giả định | Kiểm tra routing/khả năng cluster-wide |
-| Sau failover thiếu mẫu | Replication/persistence chưa đủ | Đối soát nguồn dữ liệu |
+| Unknown command TS.MRANGE | Missing Time Series or ACL | Check command/version |
+| One series missing | Wrong FILTER label or expired key | TS.INFO, verify labels and retention |
+| Only north visible, south missing | FILTER excludes south | Review conditions and GROUPBY |
+| Zone AVG differs from hand calculation | AVG of AVG, uneven sample counts | Compute weighted average via sum/count |
+| Misaligned buckets | Different ALIGN or bucket duration | Standardize alignment |
+| Unexpected aggregated timestamp | BUCKETTIMESTAMP start/mid/end | Verify result timestamp convention |
+| Missing bucket | Sensor offline or sparse data | Distinguish missing vs. 0, inspect EMPTY |
+| COUNT drops trailing points | Result count limit | Design appropriate range and limits |
+| LATEST differs from raw | Compaction bucket not finalized | Check rule and version |
+| Cumulative counter sum huge | Summing cumulative values | Compute delta/rate handling resets |
+| High latency | Too many matched series/samples | Tighter FILTER, larger buckets, compaction |
+| Cluster results missing shards | Time Series topology lacks assumed support | Check routing/cluster-wide capability |
+| Missing samples after failover | Insufficient replication/persistence | Reconcile against source data |
 
-**Nguyên tắc kiểm chứng:** tính tay trên 2–3 bucket, so với TS.RANGE raw, rồi đối chiếu TS.MRANGE AGGREGATION và GROUPBY. Một biểu đồ trông mượt không chứng minh phép tính đúng.
+**Verification principle:** calculate 2–3 buckets by hand, compare against raw TS.RANGE, then cross-check TS.MRANGE AGGREGATION and GROUPBY. A smooth-looking chart does not prove the math is right.
 
-## 21. Thực hành tổng hợp
+## 21. Comprehensive Practice
 
-Chỉ chạy trên Redis local hoặc staging, namespace **ts:lab:**.
+Run only on local or staging Redis in namespace **ts:lab:**.
 
-### Bài 1 — Tạo ba chuỗi và kiểm tra raw
+### Exercise 1 — Create Three Series and Inspect Raw Data
 
-Chạy các lệnh ở mục 2, sau đó:
+Run the commands from Section 2, then:
 
 ~~~bash
 redis-cli TS.INFO ts:lab:temp:A
@@ -865,18 +865,18 @@ redis-cli TS.RANGE ts:lab:temp:B 1710000000000 1710000180000
 redis-cli TS.RANGE ts:lab:temp:C 1710000000000 1710000180000
 ~~~
 
-Xác minh mỗi chuỗi có bốn sample.
+Verify each series contains four samples.
 
-### Bài 2 — Dùng label filter
+### Exercise 2 — Use Label Filters
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab zone=north
 ~~~
 
-Tại sao chỉ có A và B?
+Why are only A and B returned?
 
-### Bài 3 — AVG 2 phút theo từng cảm biến
+### Exercise 3 — 2-Minute AVG per Sensor
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -884,7 +884,7 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab
 ~~~
 
-Dự đoán:
+Prediction:
 
 ~~~text
 A = 21, 25
@@ -892,7 +892,7 @@ B = 19, 23
 C = 31, 35
 ~~~
 
-### Bài 4 — AVG theo zone
+### Exercise 4 — AVG by Zone
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -901,20 +901,20 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   GROUPBY zone REDUCE avg
 ~~~
 
-Kiểm tra north **20, 24**, south **31, 35**.
+Verify north **20, 24**, south **31, 35**.
 
-### Bài 5 — Min/Max của bucket averages
+### Exercise 5 — Min/Max of Bucket Averages
 
-Thay REDUCE avg bằng REDUCE min rồi max. Với north, giải thích vì sao:
+Replace REDUCE avg with REDUCE min and then max. For north, explain why:
 
 ~~~text
 Bucket 0: min=19, max=21
 Bucket 1: min=23, max=25
 ~~~
 
-Đây không phải min/max toàn bộ raw samples trong zone.
+These are not min/max across all raw samples in the zone.
 
-### Bài 6 — FILTER_BY_VALUE
+### Exercise 6 — FILTER_BY_VALUE
 
 ~~~bash
 redis-cli TS.MRANGE 1710000000000 1710000180000 \
@@ -922,47 +922,47 @@ redis-cli TS.MRANGE 1710000000000 1710000180000 \
   FILTER metric=temp site=lab
 ~~~
 
-Dự đoán các sample đạt điều kiện; sau đó thêm AGGREGATION avg và giải thích tại sao kết quả không còn là avg toàn kỳ.
+Predict qualifying samples; then add AGGREGATION avg and explain why the result is no longer the full-period average.
 
-### Bài 7 — Mô phỏng sample thiếu
+### Exercise 7 — Simulating Missing Samples
 
-Tạo cảm biến D zone=north chỉ ghi mẫu ở phút 0 và phút 3. So sánh query AVG theo bucket 1 phút và 2 phút, thử EMPTY nếu hỗ trợ, giải thích khác biệt giữa **missing**, **zero** và **bucket average**.
+Create sensor D with zone=north logging samples only at minute 0 and minute 3. Compare 1-minute and 2-minute bucket AVG queries, test EMPTY if supported, and explain the difference between **missing**, **zero**, and **bucket average**.
 
-### Bài 8 — Average of averages
+### Exercise 8 — Average of Averages
 
-Tạo một chuỗi chỉ có sample 20 và một chuỗi có ba sample 30 cùng bucket. Tính REDUCE avg sau AGGREGATION avg (**25**) và weighted average mọi sample (**27,5**). Nêu trường hợp nên dùng mỗi chỉ số.
+Create one series with a single sample 20 and one series with three samples 30 in the same bucket. Compute REDUCE avg after AGGREGATION avg (**25**) versus weighted average of all samples (**27.5**). State when each metric should be used.
 
-### Bài 9 — Compaction và LATEST
+### Exercise 9 — Compaction and LATEST
 
-Tạo raw/avg1m, TS.CREATERULE với avg 60000, ghi mẫu cho nhiều bucket và so sánh TS.RANGE nguồn/đích. Thử LATEST để quan sát bucket chưa hoàn tất theo khả năng RedisTimeSeries hiện tại.
+Create raw/avg1m, TS.CREATERULE with avg 60000, write samples across multiple buckets, and compare source/destination TS.RANGE. Try LATEST to observe incomplete buckets per your current RedisTimeSeries capability.
 
-### Bài 10 — Thiết kế dashboard 100.000 sensor
+### Exercise 10 — Designing a 100,000-Sensor Dashboard
 
-Giả sử có 100.000 cảm biến, mỗi cảm biến gửi một mẫu mỗi 10 giây, raw retention 7 ngày và aggregate cần giữ 1 năm. Đề xuất nhãn metric/site/zone/device/tenant, index labels, compaction, cách chọn GROUPBY và reducer, xử lý missing, weighted average, sharding và kế hoạch backup.
+Suppose there are 100,000 sensors, each emitting one sample every 10 seconds, 7-day raw retention, and 1-year aggregate retention. Propose metric/site/zone/device/tenant labels, label indexing, compaction, GROUPBY and reducer choices, missing-data handling, weighted averages, sharding, and a backup plan.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. TS.MRANGE khác TS.RANGE ở cách chọn series như thế nào?
-2. Label FILTER áp dụng cho từng sample hay toàn time series?
-3. Vì sao cần thống nhất metric, unit và zone trong labels?
-4. AGGREGATION avg 120000 thực hiện phép tính nào?
-5. Bucket thời gian thuộc khoảng nửa mở như thế nào?
-6. GROUPBY zone REDUCE avg tổng hợp giữa các series tại thời điểm nào?
-7. Vì sao north bucket đầu có AVG bằng 20?
-8. AVG của AVG khác average mọi sample khi sample count không đều ra sao?
-9. Cách tính weighted average bằng SUM/COUNT như thế nào?
-10. Vì sao sum của cumulative counters thường sai?
-11. ALIGN thay đổi nguồn hay cách chia bucket?
-12. BUCKETTIMESTAMP mid/end có sửa sample gốc không?
-13. FILTER_BY_VALUE khác FILTER label ở chỗ nào?
-14. COUNT nên được giới hạn ra sao khi xây API?
-15. Vì sao missing bucket không được tự chuyển thành 0?
-16. LATEST có liên quan gì đến compaction rules?
-17. RETENTION và EXPIRE khác nhau như thế nào?
-18. Trùng timestamp cần duplicate policy/idempotency ra sao?
-19. TS.MRANGE có tự động tổng hợp toàn bộ Redis Cluster trên mọi topology không?
-20. Java raw command cần parse kiểu RESP và đơn vị thời gian như thế nào?
-21. Replication/failover ảnh hưởng khả năng khôi phục các mẫu mới ra sao?
-22. Vì sao phép tính trên dataset nhỏ cần được kiểm tra bằng tay trước khi dùng ở production?
+1. How does TS.MRANGE differ from TS.RANGE in selecting series?
+2. Does label FILTER apply to each sample or the whole time series?
+3. Why must metric, unit, and zone be standardized in labels?
+4. What calculation does `AGGREGATION avg 120000` perform?
+5. How is a time bucket a half-open interval?
+6. At what timestamps does `GROUPBY zone REDUCE avg` aggregate across series?
+7. Why is the first bucket AVG for north equal to 20?
+8. How does AVG of AVGs differ from the overall sample average when sample counts are unequal?
+9. How do you compute a weighted average using SUM/COUNT?
+10. Why is summing cumulative counters usually wrong?
+11. Does ALIGN change the source data or bucket partitioning?
+12. Does `BUCKETTIMESTAMP mid/end` modify original samples?
+13. How does FILTER_BY_VALUE differ from label FILTER?
+14. How should COUNT be bounded when building an API?
+15. Why must missing buckets not automatically be converted to 0?
+16. How does LATEST relate to compaction rules?
+17. How do RETENTION and EXPIRE differ?
+18. What duplicate policy/idempotency considerations apply to duplicate timestamps?
+19. Does TS.MRANGE automatically aggregate across the entire Redis Cluster on every topology?
+20. How must raw Java commands parse RESP types and handle time units?
+21. How do replication/failover affect recoverability of recent samples?
+22. Why should calculations on small datasets be verified by hand before going to production?
 
-**Điểm cần nhớ:** **TS.MRANGE** dùng **FILTER labels** để lấy nhiều chuỗi, **AGGREGATION** gộp mẫu theo bucket trong từng chuỗi, còn **GROUPBY ... REDUCE** gộp kết quả giữa những chuỗi có cùng giá trị nhãn. Kết quả chỉ có ý nghĩa khi hệ thống xác định đúng đơn vị, căn chỉnh bucket, cách xử lý missing và chính sách trung bình theo thiết bị hay theo mẫu. Với dữ liệu lớn và Java production, cần thêm retention, compaction, giới hạn truy vấn, kiểm soát tenant, quan sát Redis Cluster và khả năng phục hồi sau sự cố.
+**Key points:** **TS.MRANGE** uses **FILTER labels** to fetch multiple series, **AGGREGATION** rolls up samples into buckets within each series, and **GROUPBY ... REDUCE** merges results across series sharing the same label value. Results are meaningful only when the system defines consistent units, bucket alignment, missing-data handling, and per-device vs. per-sample averaging policy. For large-scale data and Java production workloads, also add retention, compaction, query caps, tenant enforcement, Redis Cluster observability, and incident recovery.

@@ -1,6 +1,6 @@
-# configuration và ánh xạ phần tử XML sang tham số plugin trong Maven
+# configuration and Mapping XML Elements to Plugin Parameters in Maven
 
-Trong Maven, nhiều cấu hình build trông giống các thẻ XML tùy ý:
+In Maven, many build configurations look like arbitrary XML tags:
 
 ```xml
 <configuration>
@@ -9,29 +9,29 @@ Trong Maven, nhiều cấu hình build trông giống các thẻ XML tùy ý:
 </configuration>
 ```
 
-Chúng **không phải phần tử POM chuẩn có ý nghĩa toàn cục** như `<dependencies>` hay `<version>`. Bên trong `<configuration>`, mỗi tên thẻ thường ánh xạ đến **tham số mà một goal (Mojo) của plugin hỗ trợ**. Maven đọc cấu hình, nội suy những biểu thức hợp lệ, chuyển dữ liệu XML sang kiểu Java tương ứng và truyền chúng cho Mojo khi goal được thực thi.
+They are **not standard POM elements with global meaning** like `<dependencies>` or `<version>`. Inside `<configuration>`, each tag name usually maps to a **parameter supported by a plugin goal (Mojo)**. Maven reads the configuration, interpolates valid expressions, converts the XML data to the corresponding Java types, and passes them to the Mojo when the goal is executed.
 
-Hiểu cơ chế này giúp trả lời các câu hỏi thường gặp: vì sao tên thẻ phải là `<release>` chứ không phải `<javaVersion>`; vì sao `<includes>` có nhiều `<include>`; khi nào có thể dùng `-D...`; vì sao cấu hình plugin trong `pluginManagement` không tự kích hoạt goal; và làm sao xác minh plugin **thật sự nhận được giá trị mong muốn**.
+Understanding this mechanism answers common questions: why the tag name must be `<release>` rather than `<javaVersion>`; why `<includes>` contains multiple `<include>` elements; when `-D...` can be used; why plugin configuration in `pluginManagement` does not automatically trigger a goal; and how to verify that a plugin **actually received the intended value**.
 
-Bài dùng cú pháp Maven 3.9.x, Java 17 và phiên bản plugin được chỉ định tường minh. Một số nội dung có tính khái niệm áp dụng tương tự Maven 4, nhưng chi tiết thực thi/plugin có thể thay đổi theo phiên bản.
+This article uses Maven 3.9.x syntax, Java 17, and explicitly specified plugin versions. Some conceptual points apply similarly to Maven 4, though execution/plugin details may vary by version.
 
-## 1. Phân biệt POM, plugin, goal, Mojo và parameter
+## 1. Distinguishing POM, Plugin, Goal, Mojo, and Parameter
 
-Maven tổ chức build theo nhiều lớp:
+Maven organizes a build across several layers:
 
-| Lớp | Ví dụ | Vai trò |
+| Layer | Example | Role |
 | --- | --- | --- |
-| Project POM | `pom.xml`, `<build>` | Mô tả model dự án và cấu hình build |
-| Maven plugin | `maven-compiler-plugin` | Gói các chức năng/goal liên quan |
-| Goal | `compiler:compile` | Công việc được yêu cầu thực thi |
-| Mojo | Lớp Java hiện thực goal `compile` | Nhận tham số và thực hiện hành động |
-| Parameter | `release`, `showWarnings` | Giá trị điều chỉnh hành vi Mojo |
-| Configuration XML | `<release>17</release>` | Cách khai báo giá trị parameter trong POM |
-| CLI/user property | `-Dmaven.compiler.release=17` | Cách truyền giá trị qua property nếu plugin hỗ trợ hoặc cấu hình POM tham chiếu nó |
+| Project POM | `pom.xml`, `<build>` | Describes the project model and build configuration |
+| Maven plugin | `maven-compiler-plugin` | Packages related functionality/goals |
+| Goal | `compiler:compile` | A unit of work requested for execution |
+| Mojo | Java class implementing the `compile` goal | Receives parameters and performs the action |
+| Parameter | `release`, `showWarnings` | Values adjusting Mojo behavior |
+| Configuration XML | `<release>17</release>` | Way to declare parameter values in the POM |
+| CLI/user property | `-Dmaven.compiler.release=17` | Way to pass values via properties if supported by the plugin or referenced by POM config |
 
-**Một plugin có thể cung cấp nhiều goal**, và mỗi goal có bộ tham số riêng. Chẳng hạn Maven Compiler Plugin có goal `compile` cho main sources và `testCompile` cho test sources; Maven Resources Plugin có `resources` và `testResources`. Một thẻ có ý nghĩa với goal A không chắc có ý nghĩa với goal B.
+**A single plugin can provide multiple goals**, and each goal has its own set of parameters. For example, the Maven Compiler Plugin has the `compile` goal for main sources and `testCompile` for test sources; the Maven Resources Plugin has `resources` and `testResources`. A tag that makes sense for goal A is not guaranteed to make sense for goal B.
 
-Ví dụ khái niệm của plugin tự viết:
+Conceptual example of a custom plugin:
 
 ```java
 @Mojo(name = "announce")
@@ -47,12 +47,12 @@ public final class AnnounceMojo extends AbstractMojo {
 
     @Override
     public void execute() throws MojoExecutionException {
-        // Goal xử lý giá trị của các tham số đã được Maven inject.
+        // The goal processes the values of parameters injected by Maven.
     }
 }
 ```
 
-**Đây là đoạn Java mô tả cấu trúc Mojo, chưa phải file Java/plugin project độc lập**: nó cần import classes từ Maven Plugin API, Maven Plugin Annotations, cấu hình plugin descriptor và bộ build plugin riêng. Nó giúp nhìn thấy ánh xạ:
+**This is a Java snippet illustrating Mojo structure, not a standalone Java file/plugin project**: it requires importing classes from the Maven Plugin API, Maven Plugin Annotations, plugin descriptor configuration, and its own plugin build setup. It lets you see the mapping:
 
 ```xml
 <configuration>
@@ -65,25 +65,25 @@ public final class AnnounceMojo extends AbstractMojo {
 </configuration>
 ```
 
-- `<label>` ánh xạ tới field/parameter `label`.
-- `<repeatCount>` được chuyển từ text `2` sang `int`.
-- `<tags>` gồm hai mục chuyển vào `List<String>`.
-- `@Parameter(property = "announce.label")` cho biết tên property Maven/user property có thể cung cấp giá trị cho parameter; **nó không đổi tên XML thành `<announce.label>`**.
-- `defaultValue` là mặc định mà plugin metadata cung cấp nếu không có giá trị áp dụng khác.
+- `<label>` maps to the `label` field/parameter.
+- `<repeatCount>` is converted from the text `2` to `int`.
+- `<tags>` contains two entries converted into `List<String>`.
+- `@Parameter(property = "announce.label")` specifies the Maven/user property name that can supply a value for the parameter; **it does not change the XML tag name to `<announce.label>`**.
+- `defaultValue` is the fallback provided by plugin metadata if no other effective value applies.
 
-### 1.1. Cơ chế ánh xạ nằm ở đâu?
+### 1.1. Where does the mapping mechanism live?
 
-Plugin Maven thường được đóng gói dưới dạng JAR, chứa plugin descriptor (thường là `META-INF/maven/plugin.xml`). Plugin Tools sinh metadata từ khai báo Mojo và tham số, gồm tên goal, phase mặc định khi có, loại tham số, default values, yêu cầu/khả năng cấu hình.
+A Maven plugin is usually packaged as a JAR containing a plugin descriptor (typically `META-INF/maven/plugin.xml`). Plugin Tools generates metadata from Mojo and parameter declarations, including goal names, default phases when present, parameter types, default values, and requirements/configurability.
 
-Maven Core/Plugin Manager sử dụng metadata này và hệ thống Plexus/Sisu để cấu hình Mojo. Dữ liệu XML được ánh xạ tới field/setter/bean property và kiểu dữ liệu tương ứng. Vì vậy, **tài liệu tham số của đúng plugin và đúng goal/version là nguồn đáng tin nhất** khi chọn tên thẻ XML.
+Maven Core/Plugin Manager uses this metadata and the Plexus/Sisu system to configure the Mojo. XML data is mapped to the corresponding field/setter/bean property and data type. Therefore, **the parameter documentation for the exact plugin, goal, and version is the most reliable source** when choosing XML tag names.
 
-Không nên đoán từ tên Java class, tài liệu của phiên bản plugin khác hoặc một cấu hình lấy từ blog nhiều năm trước.
+You should not guess from Java class names, documentation of a different plugin version, or a configuration copied from an old blog post from years ago.
 
-## 2. Vị trí khai báo configuration trong POM
+## 2. Where Configuration Is Declared in the POM
 
 ### 2.1. Plugin-level configuration
 
-Cấu hình áp dụng chung cho plugin trong project:
+Configuration applied across the plugin in the project:
 
 ```xml
 <build>
@@ -101,13 +101,13 @@ Cấu hình áp dụng chung cho plugin trong project:
 </build>
 ```
 
-Đây là **đoạn XML phải được đặt bên trong `<project>` của POM**, không phải file POM độc lập. `release` và `showWarnings` là các tham số của Compiler Plugin; chúng không trở thành thẻ top-level thuộc POM model.
+This is an **XML snippet that must be placed inside `<project>` in the POM**, not a standalone POM file. `release` and `showWarnings` are Compiler Plugin parameters; they do not become top-level tags of the POM model.
 
-Plugin-level configuration thường là lựa chọn phù hợp khi các lần chạy của cùng plugin có cùng tùy chọn, hoặc khi goal được lifecycle mặc định gọi.
+Plugin-level configuration is usually the right choice when invocations of the same plugin share the same options, or when goals are invoked by the default lifecycle.
 
 ### 2.2. Execution-level configuration
 
-Một plugin có thể thực thi nhiều goal hoặc cùng goal nhiều lần với tham số khác nhau:
+A plugin can execute multiple goals, or the same goal multiple times with different parameters:
 
 ```xml
 <plugin>
@@ -135,16 +135,16 @@ Một plugin có thể thực thi nhiều goal hoặc cùng goal nhiều lần v
 </plugin>
 ```
 
-Đây là **đoạn plugin đặt trong `<build><plugins>`**. Nó liên kết goal `resources:copy-resources` với phase `prepare-package` và cấp tham số riêng cho execution `copy-generated-docs`.
+This is a **plugin snippet placed in `<build><plugins>`**. It binds the `resources:copy-resources` goal to the `prepare-package` phase and supplies dedicated parameters for the `copy-generated-docs` execution.
 
-- `<phase>` thuộc **Maven lifecycle binding**, không phải tùy chọn `copy-resources` nhận như một field.
-- `<goals><goal>` xác định goal nào được chạy.
-- `<id>` giúp phân biệt execution và tác động cách merge với parent POM.
-- `<configuration>` nằm **bên trong execution** cấu hình goal khi execution đó được chạy.
+- `<phase>` belongs to **Maven lifecycle binding**, not an option `copy-resources` receives as a field.
+- `<goals><goal>` specifies which goal is run.
+- `<id>` distinguishes the execution and affects how it merges with a parent POM.
+- `<configuration>` **inside an execution** configures the goal when that execution runs.
 
-Nếu POM có cả cấu hình cấp plugin và cấu hình cấp execution, Maven kết hợp chúng theo quy tắc merge; cấu hình cụ thể hơn có thể ghi đè hoặc bổ sung cấu hình chung. **Không phải cứ khai báo `<configuration>` là goal sẽ chạy**: cần lifecycle mapping, execution binding hoặc gọi goal trực tiếp.
+If a POM has both plugin-level and execution-level configuration, Maven combines them according to merge rules; the more specific configuration can override or supplement the shared configuration. **Declaring `<configuration>` does not mean the goal will run**: it requires a lifecycle mapping, an execution binding, or direct goal invocation.
 
-### 2.3. pluginManagement khác plugins
+### 2.3. `pluginManagement` vs. `plugins`
 
 ```xml
 <build>
@@ -163,21 +163,21 @@ Nếu POM có cả cấu hình cấp plugin và cấu hình cấp execution, Mav
 </build>
 ```
 
-`pluginManagement` là nơi **quản lý version/cấu hình được áp dụng khi plugin được sử dụng** bởi project/lifecycle/child. Nó **không tự buộc mọi goal của plugin chạy** chỉ vì có entry. Với packaging `jar`, Compiler Plugin vốn được lifecycle bind vào `compile` và `test-compile`, nên managed version/cấu hình có thể áp dụng ngay trong những phase đó.
+`pluginManagement` is where you **manage versions/configurations applied when a plugin is used** by the project/lifecycle/child. It **does not automatically force every goal of the plugin to run** merely by having an entry. With `jar` packaging, the Compiler Plugin is already lifecycle-bound to `compile` and `test-compile`, so the managed version/configuration can apply directly during those phases.
 
-Sử dụng parent POM để pin plugin versions là thực hành tốt, nhưng hãy nhìn cả `<build><plugins>`, `pluginManagement` và lifecycle binding khi giải thích nguồn tham số thực tế.
+Using a parent POM to pin plugin versions is good practice, but inspect `<build><plugins>`, `pluginManagement`, and lifecycle bindings together when explaining the actual source of parameters.
 
-### 2.4. Build plugins và reporting plugins
+### 2.4. Build plugins and reporting plugins
 
-Build plugin nằm trong `<build><plugins>`; reporting plugin thường được cấu hình trong `<reporting><plugins>` để tạo báo cáo/site. Cấu hình goal report và goal build có thể không hoàn toàn dùng cùng bộ tham số.
+Build plugins reside in `<build><plugins>`; reporting plugins are typically configured in `<reporting><plugins>` to generate reports/sites. Report goal configurations and build goal configurations may not use the exact same set of parameters.
 
-Không mang nguyên một đoạn `<reporting>` vào `<build>` mà không xem tài liệu plugin hỗ trợ cách gọi nào. Tương tự, parameter ở goal `report` không nhất thiết tồn tại ở `compile` dù cùng plugin.
+Do not copy a `<reporting>` snippet directly into `<build>` without checking which invocation style the plugin documentation supports. Likewise, a parameter on a `report` goal does not necessarily exist on `compile` even within the same plugin.
 
-## 3. Tên thẻ XML được chọn như thế nào?
+## 3. How Are XML Tag Names Chosen?
 
-### 3.1. Tên parameter, không phải tên plugin hoặc type
+### 3.1. Parameter names, not plugin names or types
 
-Với Maven Compiler Plugin, ví dụ:
+With the Maven Compiler Plugin, for example:
 
 ```xml
 <configuration>
@@ -186,38 +186,38 @@ Với Maven Compiler Plugin, ví dụ:
 </configuration>
 ```
 
-`release` là tên tham số mà plugin khai báo; Maven không tự hiểu `<javaTargetVersion>17</javaTargetVersion>` là tương đương. XML phân biệt chữ hoa và chữ thường.
+`release` is the parameter name declared by the plugin; Maven does not automatically treat `<javaTargetVersion>17</javaTargetVersion>` as equivalent. XML is case-sensitive.
 
-Tương tự:
+Similarly:
 
-- `<encoding>UTF-8</encoding>` có thể là parameter của Resources/Compiler Plugin khi tài liệu goal tương ứng cho biết.
-- `<includes>` có thể là một collection, bên trong có `<include>`.
-- `<archive>` có thể ánh xạ sang object cấu hình phức hợp chứa `<manifest>` và `<mainClass>`.
-- `<systemPropertyVariables>` của Surefire ánh xạ tới cấu hình system properties truyền cho test JVM.
+- `<encoding>UTF-8</encoding>` can be a parameter of the Resources/Compiler Plugin when the corresponding goal documentation indicates it.
+- `<includes>` can be a collection containing `<include>` elements.
+- `<archive>` can map to a composite configuration object containing `<manifest>` and `<mainClass>`.
+- Surefire's `<systemPropertyVariables>` maps to system properties configuration passed to the test JVM.
 
-**Không có một từ điển thẻ `<configuration>` toàn Maven.** Mỗi plugin/goal quyết định những tên và kiểu parameter được hỗ trợ. Một plugin có thể dùng alias lịch sử, tên property ngoài CLI khác tên field hoặc thay đổi tên tham số giữa các release.
+**There is no Maven-wide dictionary of `<configuration>` tags.** Each plugin/goal decides which parameter names and types are supported. A plugin may use historical aliases, CLI property names different from field names, or change parameter names between releases.
 
-### 3.2. @Parameter, property, alias, defaultValue
+### 3.2. `@Parameter`, `property`, `alias`, `defaultValue`
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Parameter(property = "demo.retry", defaultValue = "3")
 private int retryCount;
 ```
 
-Kết quả mong muốn:
+Intended behavior:
 
-- XML dùng tên parameter `<retryCount>5</retryCount>`, nếu plugin không có tên/alias khác.
-- `-Ddemo.retry=5` là cách truyền thông qua **user property** khi plugin hỗ trợ property đó và cấu hình áp dụng không ghi đè theo cách khác.
-- `defaultValue=3` được plugin dùng nếu không có giá trị ưu tiên áp dụng.
-- `@Parameter(alias = "retries")` (nếu plugin khai báo) có thể chấp nhận thêm tên `<retries>` theo metadata và cách triển khai phiên bản plugin.
+- XML uses the parameter name `<retryCount>5</retryCount>`, unless the plugin defines a different name/alias.
+- `-Ddemo.retry=5` is how to pass it via a **user property** when the plugin supports that property and the effective configuration does not override it differently.
+- `defaultValue=3` is used by the plugin if no higher-priority value applies.
+- `@Parameter(alias = "retries")` (if declared by the plugin) may additionally accept `<retries>` depending on metadata and the plugin version's implementation.
 
-**Không dùng `-DretryCount=5` chỉ vì field Java có tên retryCount**. Maven không tự công bố một user property cho mọi Mojo field. Xem goal documentation, thông thường có dòng **User Property: ...**.
+**Do not use `-DretryCount=5` just because the Java field is named `retryCount`.** Maven does not automatically expose a user property for every Mojo field. Check the goal documentation, which usually includes a **User Property: ...** line.
 
-### 3.3. Parameter và user property có thể khác tên
+### 3.3. Parameter and user property can have different names
 
-Maven Compiler Plugin là ví dụ:
+Maven Compiler Plugin is an example:
 
 ```xml
 <configuration>
@@ -225,7 +225,7 @@ Maven Compiler Plugin là ví dụ:
 </configuration>
 ```
 
-Trong POM:
+In the POM:
 
 ```xml
 <properties>
@@ -233,17 +233,17 @@ Trong POM:
 </properties>
 ```
 
-Ở đây:
+Here:
 
-- XML element nhận bởi Mojo: `release`.
-- Biểu thức nội suy từ POM/Maven session: `${maven.compiler.release}`.
+- XML element received by the Mojo: `release`.
+- Expression interpolated from the POM/Maven session: `${maven.compiler.release}`.
 - Property name: `maven.compiler.release`.
 
-CLI có thể cung cấp property thích hợp bằng `-Dmaven.compiler.release=21` trong môi trường tương thích. Tuy nhiên, **đừng suy rằng CLI `-D...` luôn ghi đè một giá trị XML cứng** như `<release>17</release>`; kết quả tùy cấu hình và parameter expression. Cách rõ nhất là khai báo một property và tham chiếu nó trong `<configuration>`, hoặc dùng parameter user property đã được tài liệu plugin hỗ trợ.
+The CLI can supply the appropriate property via `-Dmaven.compiler.release=21` in a compatible environment. However, **do not assume CLI `-D...` always overrides a hardcoded XML value** like `<release>17</release>`; the outcome depends on configuration and parameter expressions. The clearest approach is to declare a property and reference it inside `<configuration>`, or use a parameter user property supported by the plugin documentation.
 
-### 3.4. Không thể tùy tiện invent parameter
+### 3.4. You cannot arbitrarily invent parameters
 
-Ví dụ sai:
+Incorrect example:
 
 ```xml
 <configuration>
@@ -252,44 +252,44 @@ Ví dụ sai:
 </configuration>
 ```
 
-Nếu goal không khai báo những tham số trên, Maven/plugin có thể cảnh báo về parameter không được nhận, bỏ qua cấu hình hoặc báo lỗi tùy phiên bản/implementation; **không có cam kết nó sẽ hiểu ý định**. Một build thành công chưa chứng minh mọi thẻ XML đều có tác dụng.
+If the goal does not declare these parameters, Maven/the plugin may warn about unrecognized parameters, ignore the configuration, or fail with an error depending on version/implementation; **there is no guarantee it will understand your intent**. A successful build does not prove that every XML tag had an effect.
 
-Hãy dùng plugin help/documentation để kiểm tra tên parameter trước khi sửa.
+Use plugin help/documentation to verify parameter names before editing.
 
-## 4. Ánh xạ dữ liệu đơn giản: string, boolean, số, File, enum
+## 4. Mapping Simple Data: String, Boolean, Numbers, File, Enum
 
-Thông tin trong `<configuration>` ở dạng XML text, nhưng field Java có thể là kiểu khác. Maven/Plexus thực hiện chuyển đổi khi inject vào Mojo.
+Information inside `<configuration>` is XML text, while the Java field may have another type. Maven/Plexus performs conversion when injecting into the Mojo.
 
-| Kiểu tham số Java (ví dụ) | XML | Điều cần chú ý |
+| Java parameter type (example) | XML | Points to note |
 | --- | --- | --- |
-| `String` | `<encoding>UTF-8</encoding>` | Chuỗi được chuyển thành nội dung parameter |
-| `boolean/Boolean` | `<showWarnings>true</showWarnings>` | Giá trị `true`/`false`, tránh typo hoặc để trống |
-| `int/Integer` | `<retryCount>3</retryCount>` | Phải chuyển đổi được thành số phù hợp |
-| `long/Long` | `<timeoutMillis>5000</timeoutMillis>` | Tên thẻ chỉ minh họa; phải thuộc goal cụ thể |
-| `double/Double` | `<ratio>0.5</ratio>` | Chuyển từ string sang số |
-| `java.io.File` | `<outputDirectory>${project.build.directory}/docs</outputDirectory>` | Đường dẫn tương đối thường được resolve theo project basedir |
-| `java.net.URL/URI` | `<endpoint>https://example.org</endpoint>` | Đầu vào phải hợp lệ theo kiểu và plugin |
-| `enum` | `<strategy>FAST</strategy>` | Phải khớp giá trị enum Java (thường phân biệt hoa/thường) |
+| `String` | `<encoding>UTF-8</encoding>` | String is passed as parameter content |
+| `boolean`/`Boolean` | `<showWarnings>true</showWarnings>` | `true`/`false` values; avoid typos or leaving blank |
+| `int`/`Integer` | `<retryCount>3</retryCount>` | Must be convertible to a valid integer |
+| `long`/`Long` | `<timeoutMillis>5000</timeoutMillis>` | Tag name is illustrative only; must belong to a specific goal |
+| `double`/`Double` | `<ratio>0.5</ratio>` | Converted from string to number |
+| `java.io.File` | `<outputDirectory>${project.build.directory}/docs</outputDirectory>` | Relative paths are usually resolved against the project basedir |
+| `java.net.URL`/`URI` | `<endpoint>https://example.org</endpoint>` | Input must be valid per type and plugin |
+| `enum` | `<strategy>FAST</strategy>` | Must match Java enum value (usually case-sensitive) |
 
-**Lưu ý quan trọng:** các tên `retryCount`, `timeoutMillis`, `ratio`, `endpoint`, `strategy` là **minh họa cho kiểu dữ liệu**, không phải thông số được bảo đảm có trong Maven Compiler Plugin. Nếu dùng trên một goal thực, hãy kiểm tra goal docs.
+**Important note:** names like `retryCount`, `timeoutMillis`, `ratio`, `endpoint`, and `strategy` are **illustrative of data types**, not parameters guaranteed to exist in the Maven Compiler Plugin. When using them on a real goal, check the goal docs.
 
-Khi XML không chuyển được kiểu, có thể có thông báo kiểu `Cannot convert 'abc' to int`, lỗi cấu hình Mojo hoặc plugin failure. Không sửa lỗi này bằng cách đổi dependency version vô tội vạ; điều tra **parameter type và giá trị thực sau nội suy**.
+When XML fails type conversion, you may see messages like `Cannot convert 'abc' to int`, a Mojo configuration error, or plugin failure. Do not fix this error by blindly changing dependency versions; investigate the **parameter type and actual post-interpolation value**.
 
-### 4.1. File path và platform
+### 4.1. File paths and platforms
 
-Với parameter kiểu `File`, Maven/Plexus thường chuẩn hóa dấu phân tách và chuyển đường dẫn tương đối thành absolute dựa trên project directory. Nên dùng:
+For `File`-type parameters, Maven/Plexus typically normalizes separators and resolves relative paths to absolute ones based on the project directory. You should use:
 
 ```xml
 <outputDirectory>${project.build.directory}/generated</outputDirectory>
 ```
 
-thay vì đường dẫn tuyệt đối chỉ đúng trên một máy. Khi phải dùng Windows paths, XML text không đòi escape dấu `\` như Java String; nhưng shell/CI có quy tắc escape riêng.
+instead of an absolute path valid on only one machine. When Windows paths must be used, XML text does not require escaping `\` like a Java String; however, shells/CI have their own escaping rules.
 
-Maven có thể chạy trong multi-module build ở nhiều basedir khác nhau, do đó file relative path cần kiểm thử từ đúng module.
+Maven can run in a multi-module build across multiple basedirs, so relative file paths must be tested from the right module.
 
-## 5. Ánh xạ collection: List, Set và array
+## 5. Mapping Collections: List, Set, and Array
 
-Đây là lý do các tham số cấu hình thường có **thẻ cha số nhiều** và nhiều **thẻ con số ít**:
+This is why configuration parameters often have a **plural parent tag** and multiple **singular child tags**:
 
 ```xml
 <configuration>
@@ -300,9 +300,9 @@ Maven có thể chạy trong multi-module build ở nhiều basedir khác nhau, 
 </configuration>
 ```
 
-Giả sử goal hỗ trợ `List<String> includes` (ví dụ Surefire cho một số goal), Maven tạo collection chứa hai pattern. Tên child element trong collection thường dùng một tên mô tả; cơ chế mapping có thể dựa vào kiểu item, `implementation` hint và parameter metadata, không nhất thiết đòi mỗi thẻ phải có một Java field.
+Suppose a goal supports `List<String> includes` (e.g., Surefire for certain goals); Maven creates a collection containing two patterns. Child element names in a collection usually use a descriptive name; the mapping mechanism can rely on item type, `implementation` hint, and parameter metadata, without necessarily requiring each child tag to have its own Java field.
 
-Ví dụ tương ứng với một Mojo tự viết:
+Corresponding example with a custom Mojo:
 
 ```java
 @Parameter
@@ -318,27 +318,27 @@ private List<String> names;
 </configuration>
 ```
 
-Trong các Maven version hỗ trợ, với collection/array có phần tử đơn giản, một số cấu hình còn có dạng danh sách phân cách dấu phẩy như `<names>Alice,Bob</names>`. **Không áp dụng mặc định cho mọi plugin hoặc mọi kiểu collection**, đặc biệt khi item là object phức tạp; ưu tiên cấu trúc XML được minh họa trong plugin docs.
+In supporting Maven versions, for collections/arrays of simple elements, some configurations also accept a comma-separated list like `<names>Alice,Bob</names>`. **Do not assume this by default for every plugin or every collection type**, especially when items are complex objects; prefer the XML structure shown in the plugin docs.
 
-Những điều cần tránh:
+Things to avoid:
 
-- `<includes>**/*Test.java</includes>` có thể hợp lệ cho một số List, nhưng không bảo đảm các goal khác tự chia chuỗi.
-- `<include>` đặt ngang hàng với `<includes>` thường không đúng vì Mojo nhận parameter tên `includes` chứ không nhận một parameter `include`.
-- Thứ tự item quan trọng với nhiều plugin (filter, search path, compiler options); không tự sắp xếp lại khi tối ưu POM.
-- Đừng trộn `combine.children=append` với suy nghĩ rằng Maven sẽ loại duplicate items; append có thể giữ phần tử trùng.
+- `<includes>**/*Test.java</includes>` may work for some Lists, but there is no guarantee other goals split strings automatically.
+- Placing `<include>` as a sibling of `<includes>` is usually wrong because the Mojo accepts a parameter named `includes`, not a parameter named `include`.
+- Item order matters to many plugins (filters, search paths, compiler options); do not reorder them casually when tidying up a POM.
+- Do not mix up `combine.children=append` with thinking Maven deduplicates items; appending can retain duplicate elements.
 
-## 6. Ánh xạ Map và Properties: nhìn giống XML nhưng kiểu khác nhau
+## 6. Mapping Map and Properties: Similar XML, Different Types
 
-### 6.1. Map<String, String>
+### 6.1. `Map<String, String>`
 
-Một parameter Java:
+A Java parameter:
 
 ```java
 @Parameter
 private Map<String, String> labels;
 ```
 
-thường dùng XML:
+typically uses XML:
 
 ```xml
 <configuration>
@@ -349,9 +349,9 @@ thường dùng XML:
 </configuration>
 ```
 
-Hai thẻ `<service>`, `<owner>` là **keys của map**, còn nội dung là values. Trong mapping Maven thông dụng, Map key là String, và value type được rút từ generic parameter type (fallback có thể là String).
+The two tags `<service>` and `<owner>` are **map keys**, while their text contents are values. In standard Maven mapping, Map keys are Strings, and value types are derived from the generic parameter type (with String as a possible fallback).
 
-Ví dụ thực tế, Surefire Plugin cung cấp `systemPropertyVariables`:
+In real usage, Surefire Plugin provides `systemPropertyVariables`:
 
 ```xml
 <configuration>
@@ -362,11 +362,11 @@ Ví dụ thực tế, Surefire Plugin cung cấp `systemPropertyVariables`:
 </configuration>
 ```
 
-Đây là system properties được truyền vào test JVM **khi Surefire chạy goal test**. Cách đặt dấu chấm trong tên key là hợp lệ trong XML element name. Không được suy từ XML này rằng Maven tự đặt `System.setProperty(...)` cho **mọi Java process** hoặc ứng dụng production được gọi bằng `java -jar`; nó thuộc phạm vi Surefire test.
+These are system properties passed to the test JVM **when Surefire runs the test goal**. Dots in key names are valid in XML element names. Do not infer from this XML that Maven automatically calls `System.setProperty(...)` for **every Java process** or production application launched with `java -jar`; it is scoped to Surefire tests.
 
-### 6.2. java.util.Properties
+### 6.2. `java.util.Properties`
 
-Một parameter kiểu `Properties` có thể dùng cấu trúc khác với Map:
+A `Properties`-type parameter can use a different structure than `Map`:
 
 ```xml
 <configuration>
@@ -383,13 +383,13 @@ Một parameter kiểu `Properties` có thể dùng cấu trúc khác với Map:
 </configuration>
 ```
 
-Đây là cấu trúc minh họa mapping `java.util.Properties` của Maven Plugin Configuration Guide. **Không thay thế mọi cấu hình `systemPropertyVariables` của Surefire bằng mẫu `<property><name>...`**, vì mỗi plugin parameter có kiểu và schema thực tế riêng.
+This structure illustrates `java.util.Properties` mapping from the Maven Plugin Configuration Guide. **Do not replace every Surefire `systemPropertyVariables` configuration with the `<property><name>...` pattern**, because each plugin parameter has its own actual type and schema.
 
-Map và Properties thường không có cú pháp chuyển trực tiếp từ một string CLI `-DsomeMap=...` theo cơ chế mapping phổ quát. Nếu plugin hỗ trợ cách nhập khác, đó phải là hành vi cụ thể có tài liệu.
+`Map` and `Properties` generally do not have a universal CLI `-DsomeMap=...` string-conversion syntax. If a plugin supports another input method, it must be specific documented behavior.
 
-## 7. Ánh xạ object lồng nhau: nested beans và plugin-specific model
+## 7. Mapping Nested Objects: Nested Beans and Plugin-Specific Models
 
-Một số tham số là một object phức hợp thay vì một giá trị đơn giản. Maven dùng XML lồng nhau:
+Some parameters are composite objects rather than simple values. Maven uses nested XML:
 
 ```xml
 <configuration>
@@ -401,9 +401,9 @@ Một số tham số là một object phức hợp thay vì một giá trị đ�
 </configuration>
 ```
 
-Với Maven JAR Plugin, `archive` là tham số cấu hình Maven Archiver; `manifest` là object con và `mainClass` là thuộc tính của manifest configuration. XML này không có nghĩa Mojo class phải trực tiếp chứa field `mainClass` — nó có thể nằm **bên trong object được truyền vào parameter `archive`**.
+With the Maven JAR Plugin, `archive` is the Maven Archiver configuration parameter; `manifest` is a sub-object and `mainClass` is a property of the manifest configuration. This XML does not mean the Mojo class itself must directly contain a `mainClass` field — it can live **inside the object passed to the `archive` parameter**.
 
-Đây là khác biệt lớn giữa:
+This is a major difference between:
 
 ```xml
 <configuration>
@@ -411,13 +411,13 @@ Với Maven JAR Plugin, `archive` là tham số cấu hình Maven Archiver; `man
 </configuration>
 ```
 
-và cấu trúc đúng mà goal JAR Plugin yêu cầu (`archive/manifest/mainClass`). Nếu plugin chỉ nhận `archive`, việc đưa `mainClass` lên cấp ngoài có thể bị bỏ qua hoặc gây lỗi cấu hình.
+and the correct structure required by the JAR Plugin goal (`archive/manifest/mainClass`). If the plugin only accepts `archive`, hoisting `mainClass` to the outer level can be ignored or cause a configuration error.
 
-Một số plugin cho phép attribute `implementation` để chỉ định class Java của nested object khi cơ chế tự suy kiểu không đủ. **Chỉ sử dụng khi plugin docs nói rõ**, vì nó phụ thuộc class có mặt trong plugin realm và API internal; không phải cơ chế tiêm arbitrary class không giới hạn.
+Some plugins allow the `implementation` attribute to specify the Java class of a nested object when automatic type inference is insufficient. **Use it only when the plugin docs explicitly state so**, because it depends on classes present in the plugin realm and internal APIs; it is not an unrestricted arbitrary class-injection mechanism.
 
-## 8. Plugin-level, execution-level và CLI: cùng goal có thể nhận cấu hình khác nhau
+## 8. Plugin-Level, Execution-Level, and CLI: The Same Goal Can Receive Different Configurations
 
-Đặt:
+Given:
 
 ```xml
 <plugin>
@@ -447,32 +447,32 @@ Một số plugin cho phép attribute `implementation` để chỉ định class
 </plugin>
 ```
 
-Đoạn này dùng `UTF-8` làm cấu hình chung và cấu hình output cụ thể của execution `copy-extra-resources`.
+This snippet uses `UTF-8` as shared configuration and configures the specific output of execution `copy-extra-resources`.
 
-Nếu chạy `mvn package`, Maven đi qua phase `prepare-package` nên execution này có cơ hội chạy, miễn file structure và plugin resolution hợp lệ. Nếu chạy `mvn resources:copy-resources` trực tiếp, goal được gọi trong **ngữ cảnh command-line execution**; không nên giả định nó tự chọn execution `copy-extra-resources`.
+If you run `mvn package`, Maven passes through the `prepare-package` phase so this execution has the opportunity to run, provided the file structure and plugin resolution are valid. If you run `mvn resources:copy-resources` directly, the goal is invoked in a **command-line execution context**; do not assume it automatically selects the `copy-extra-resources` execution.
 
-Khi cần gọi một execution theo ID trên Maven 3.3.1+, cú pháp có thể là:
+When you need to invoke an execution by ID in Maven 3.3.1+, the syntax can be:
 
 ```bash
 mvn resources:copy-resources@copy-extra-resources
 ```
 
-Để tránh nhập nhằng về plugin prefix, có thể gọi plugin đầy đủ bằng `groupId:artifactId:version:goal@execution-id` khi được hỗ trợ bởi Maven version tương ứng.
+To avoid plugin prefix ambiguity, you can invoke the plugin fully with `groupId:artifactId:version:goal@execution-id` when supported by the corresponding Maven version.
 
-Một số execution IDs đặc biệt gắn với lifecycle/default command-line, như `default-compile` hoặc `default-cli`, có quy tắc ghép riêng. Tài liệu chính thức **Guide to Configuring Default Mojo Executions** trình bày rõ hai cấp cấu hình. Nguyên tắc học tập: **kiểm tra execution thực sự được gọi**, không chỉ đọc có `<configuration>` ở một vị trí nào đó.
+Certain execution IDs tied to lifecycle/default command-line invocations, such as `default-compile` or `default-cli`, have their own merging rules. The official **Guide to Configuring Default Mojo Executions** clearly explains these two configuration levels. Learning principle: **inspect the execution that actually gets invoked**, rather than merely seeing `<configuration>` somewhere.
 
-## 9. Một ví dụ Java 17 hoàn chỉnh kiểm chứng bốn kiểu mapping
+## 9. A Complete Java 17 Example Verifying Four Mapping Types
 
-Mục tiêu thực hành:
+Practice goals:
 
-- `maven-compiler-plugin` nhận **scalar** `release` (version Java) và `showWarnings` (boolean).
-- `maven-resources-plugin` nhận **String encoding**, collection `delimiters` và boolean `useDefaultDelimiters` để lọc file text.
-- `maven-surefire-plugin` nhận **List includes** và **Map systemPropertyVariables** để cấu hình test.
-- `maven-jar-plugin` nhận **nested object** `archive/manifest/mainClass` để tạo JAR có thể chạy bằng `java -jar`.
+- `maven-compiler-plugin` receives **scalars** `release` (Java version) and `showWarnings` (boolean).
+- `maven-resources-plugin` receives **String `encoding`**, collection `delimiters`, and boolean `useDefaultDelimiters` to filter text files.
+- `maven-surefire-plugin` receives **List `includes`** and **Map `systemPropertyVariables`** to configure tests.
+- `maven-jar-plugin` receives **nested object** `archive/manifest/mainClass` to create a JAR runnable via `java -jar`.
 
-Dự án chỉ cần **JDK 17+**, Maven 3.9.x, kết nối để resolve Maven plugins/JUnit lần đầu và các tệp bên dưới.
+The project only requires **JDK 17+**, Maven 3.9.x, connectivity to resolve Maven plugins/JUnit on the first run, and the files below.
 
-### 9.1. Cấu trúc file
+### 9.1. File structure
 
 ```text
 plugin-config-mapping/
@@ -485,7 +485,7 @@ plugin-config-mapping/
         └── java/vn/example/mapping/AppTest.java
 ```
 
-### 9.2. POM đầy đủ
+### 9.2. Complete POM
 
 File `plugin-config-mapping/pom.xml`:
 
@@ -582,16 +582,16 @@ File `plugin-config-mapping/pom.xml`:
 </project>
 ```
 
-**Những điều cần để ý khi đọc POM:**
+**Things to notice when reading the POM:**
 
-1. `<resources><resource><filtering>true</filtering>` ở cấp `<build>` là **POM build model** chỉ định nguồn resource cần lọc; còn `<delimiters>` trong `maven-resources-plugin/<configuration>` là **Mojo parameter** xác định ký hiệu nội suy.
-2. `<release>${maven.compiler.release}</release>` là **plugin parameter** nhận một string đã được nội suy từ POM property; không phải mọi thẻ dưới `<properties>` đều tự trở thành parameter của plugin.
-3. `<includes>` là List pattern; `systemPropertyVariables` là Map, tạo test JVM property `demo.test.mode`.
-4. `<archive><manifest><mainClass>...` tạo manifest có `Main-Class`, cho phép JAR chạy bằng `java -jar` với project không có runtime library ngoài JDK.
-5. Các plugin versions được pin, không phụ thuộc ngẫu nhiên vào phiên bản tìm được mới nhất từ repository.
-6. `junit-jupiter` ở scope `test` chỉ cần cho unit test; không phải runtime dependency cần đóng chung vào JAR.
+1. `<resources><resource><filtering>true</filtering>` at the `<build>` level is part of the **POM build model** specifying resource sources to filter; `<delimiters>` inside `maven-resources-plugin/<configuration>` is a **Mojo parameter** defining interpolation markers.
+2. `<release>${maven.compiler.release}</release>` is a **plugin parameter** receiving a string interpolated from a POM property; not every tag under `<properties>` automatically becomes a plugin parameter.
+3. `<includes>` is a List of patterns; `systemPropertyVariables` is a Map creating the test JVM property `demo.test.mode`.
+4. `<archive><manifest><mainClass>...` creates a manifest with `Main-Class`, allowing the JAR to run via `java -jar` for a project with no runtime libraries beyond the JDK.
+5. Plugin versions are pinned rather than randomly relying on whatever latest version is found in a repository.
+6. `junit-jupiter` in `test` scope is only needed for unit tests; it is not a runtime dependency to bundle into the JAR.
 
-### 9.3. Resource template có delimiter @
+### 9.3. Resource template with `@` delimiter
 
 File `src/main/resources/banner.properties`:
 
@@ -599,17 +599,17 @@ File `src/main/resources/banner.properties`:
 banner=@demo.banner@
 ```
 
-Giá trị `@demo.banner@` được Maven Resources Plugin thay thế khi chạy goal `resources:resources` trong phase `process-resources`. Vì `<filtering>true</filtering>` và `<delimiters><delimiter>@</delimiter></delimiters>`, kết quả tại `target/classes/banner.properties` là:
+`@demo.banner@` is replaced by the Maven Resources Plugin when running the `resources:resources` goal in the `process-resources` phase. Because of `<filtering>true</filtering>` and `<delimiters><delimiter>@</delimiter></delimiters>`, the result at `target/classes/banner.properties` is:
 
 ```properties
 banner=configuration-ok
 ```
 
-Đây là **file trong thư mục output**, không phải file nguồn bị chỉnh sửa. Plugin copy/filter resources vào target; `src/main/resources/banner.properties` vẫn giữ placeholder.
+This is a **file in the output directory**, not a modified source file. The plugin copies/filters resources into `target`; `src/main/resources/banner.properties` still keeps the placeholder.
 
-Không nên bật resource filtering tùy tiện cho ảnh, zip, PDF hoặc các file nhị phân: nội suy text có thể làm hỏng bytes. Trong project thực, tách thư mục resources cần filtering khỏi binary resources.
+Do not blindly enable resource filtering for images, zips, PDFs, or binary files: text interpolation can corrupt bytes. In real projects, separate resource directories needing filtering from binary resources.
 
-### 9.4. File Java chính
+### 9.4. Main Java file
 
 File `src/main/java/vn/example/mapping/App.java`:
 
@@ -641,9 +641,9 @@ public final class App {
 }
 ```
 
-Class dùng các API Java có sẵn. `getResourceAsStream("/banner.properties")` tìm resource ở root classpath trong JAR hoặc `target/classes`. `strip()` bỏ xuống dòng/whitespace ở đầu và cuối để stdout không phụ thuộc line ending của file resource. Nếu resource chưa được copy, chương trình báo lỗi rõ ràng thay vì im lặng.
+The class uses standard Java APIs. `getResourceAsStream("/banner.properties")` looks up the resource at the classpath root inside the JAR or `target/classes`. `strip()` removes leading/trailing newlines and whitespace so stdout does not depend on the resource file's line endings. If the resource has not been copied, the program fails clearly instead of staying silent.
 
-### 9.5. Unit test cho resource filtering và Surefire property
+### 9.5. Unit test for resource filtering and Surefire property
 
 File `src/test/java/vn/example/mapping/AppTest.java`:
 
@@ -667,13 +667,13 @@ class AppTest {
 }
 ```
 
-Test đầu xác nhận Resources Plugin đã chuyển placeholder thành giá trị đúng. Test thứ hai xác nhận **Map `systemPropertyVariables` trong Surefire** đã truyền property đến test runtime. Nếu bỏ cấu hình systemPropertyVariables mà không có nguồn property khác, test thứ hai sẽ không còn nhận `strict` như mong đợi.
+The first test confirms that the Resources Plugin replaced the placeholder with the right value. The second test confirms that **Surefire's `systemPropertyVariables` Map** passed the property to the test runtime. If `systemPropertyVariables` is removed without another property source, the second test will no longer receive `strict` as expected.
 
-Không đánh đồng Java system property ở test VM với property tài nguyên `demo.banner` trong Maven model; đó là hai nguồn và thời điểm sử dụng khác nhau.
+Do not equate a Java system property in the test VM with the `demo.banner` resource property in the Maven model; those are two different sources and usage times.
 
-### 9.6. Build và stdout kiểm chứng
+### 9.6. Build and verification stdout
 
-Đứng trong thư mục `plugin-config-mapping`:
+Standing in the `plugin-config-mapping` directory:
 
 ```bash
 java -version
@@ -682,60 +682,60 @@ mvn -B clean verify
 java -jar target/plugin-config-mapping-1.0.0.jar
 ```
 
-**Điều kiện:** Maven chạy bằng JDK 17+ (theo `mvn --version`) và có thể tải các plugin/JUnit từ repository cấu hình. `clean verify` đi qua resources, compile, test, jar và verify phase.
+**Conditions:** Maven runs on JDK 17+ (per `mvn --version`) and can download plugins/JUnit from configured repositories. `clean verify` proceeds through `resources`, `compile`, `test`, `jar`, and `verify` phases.
 
-Stdout **chính xác của lệnh `java -jar`** là:
+The **exact stdout of the `java -jar` command** is:
 
 ```text
 Resource: banner=configuration-ok
 ```
 
-Đây không phải toàn bộ log `mvn clean verify`. Maven/Surefire sẽ in test summary và plugin log khác nhau theo version, môi trường và flags. Thành công của build cùng stdout trên giúp kiểm chứng một số tham số đã hoạt động:
+This is not the entire `mvn clean verify` log. Maven/Surefire will print test summaries and plugin logs that vary by version, environment, and flags. Build success together with the stdout above verifies that several parameters took effect:
 
-- Resources Plugin lọc `@demo.banner@` ra `configuration-ok`.
-- Compiler Plugin biên dịch theo release 17.
-- Surefire chạy hai JUnit tests, trong đó test đọc property `demo.test.mode=strict`.
-- JAR Plugin ghi Main-Class vào manifest, cho phép `java -jar`.
+- Resources Plugin filtered `@demo.banner@` to `configuration-ok`.
+- Compiler Plugin compiled targeting release 17.
+- Surefire ran two JUnit tests, one of which reads `demo.test.mode=strict`.
+- JAR Plugin wrote `Main-Class` into the manifest, enabling `java -jar`.
 
-### 9.7. Kiểm tra artifact và cấu hình thực tế
+### 9.7. Inspecting the artifact and effective configuration
 
 ```bash
 mvn help:effective-pom -Doutput=target/effective-pom.xml
 jar tf target/plugin-config-mapping-1.0.0.jar
 ```
 
-Tìm hai entry trong output của `jar tf`:
+Look for two entries in the `jar tf` output:
 
 ```text
 vn/example/mapping/App.class
 banner.properties
 ```
 
-Đây là các entry cần tìm, **không phải toàn bộ stdout của `jar tf`**. File JAR còn có metadata `META-INF` và manifest.
+These are the entries to look for, **not the entire stdout of `jar tf`**. The JAR file also contains `META-INF` metadata and the manifest.
 
-Để xem manifest:
+To inspect the manifest:
 
 ```bash
 unzip -p target/plugin-config-mapping-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-`unzip` chỉ có sẵn khi máy đã cài utility này; Windows không mặc nhiên có `unzip`. Có thể dùng `jar xf` trong một thư mục kiểm thử riêng để trích manifest nếu không có unzip.
+`unzip` is only available if this utility is installed; Windows does not include `unzip` by default. You can use `jar xf` in a separate test directory to extract the manifest if `unzip` is unavailable.
 
-Trong `META-INF/MANIFEST.MF`, phải tìm một dòng tương ứng:
+Inside `META-INF/MANIFEST.MF`, look for a corresponding line:
 
 ```text
 Main-Class: vn.example.mapping.App
 ```
 
-Tương tự, kiểm tra `target/classes/banner.properties` sau resources phase để xác nhận filter; dùng trình đọc text, không phải sửa file output bằng tay.
+Similarly, inspect `target/classes/banner.properties` after the `resources` phase to confirm filtering; use a text reader rather than editing output files manually.
 
-**Giới hạn của effective POM:** nó hiển thị cấu hình đã merge và nội suy theo model, nhưng **không phải một bản dump chính xác mọi field Java sau khi Mojo được inject**. Đối với parameter runtime, kết hợp tài liệu goal, log Maven/plugin và kết quả chạy/test.
+**Limitation of the effective POM:** it shows the merged and interpolated configuration at the model level, but **it is not an exact dump of every Java field after Mojo injection**. For runtime parameters, combine goal docs, Maven/plugin logs, and run/test outcomes.
 
-## 10. Lệnh kiểm tra plugin parameter và tên XML chính xác
+## 10. Commands to Check Exact Plugin Parameters and XML Names
 
-### 10.1. Help goal của plugin
+### 10.1. Plugin `help` goal
 
-Nhiều plugin Maven chính thức có goal `help` hỗ trợ `-Ddetail` và `-Dgoal`. Ví dụ:
+Many official Maven plugins provide a `help` goal supporting `-Ddetail` and `-Dgoal`. Example:
 
 ```bash
 mvn org.apache.maven.plugins:maven-compiler-plugin:3.13.0:help -Ddetail -Dgoal=compile
@@ -744,43 +744,43 @@ mvn org.apache.maven.plugins:maven-surefire-plugin:3.5.2:help -Ddetail -Dgoal=te
 mvn org.apache.maven.plugins:maven-jar-plugin:3.4.2:help -Ddetail -Dgoal=jar
 ```
 
-Những lệnh này cần repository có plugin tương ứng. Tài liệu từng goal thường cung cấp:
+These commands require a repository containing the corresponding plugins. Each goal's documentation usually provides:
 
-- **Parameter name**: tên thẻ XML trong `<configuration>`.
-- **Type**: `String`, `boolean`, `List`, `File`, object...
-- **Required**: có bắt buộc hay không.
-- **Default Value**: giá trị mặc định của goal/version đó.
-- **User Property**: `-D...` tương ứng nếu được hỗ trợ.
-- **Since/Read-only**: tham số có từ phiên bản nào hoặc có được cấu hình hay không.
+- **Parameter name**: XML tag name inside `<configuration>`.
+- **Type**: `String`, `boolean`, `List`, `File`, object, etc.
+- **Required**: whether it is mandatory.
+- **Default Value**: default value for that goal/version.
+- **User Property**: corresponding `-D...` if supported.
+- **Since/Read-only**: which version introduced the parameter or whether it is user-configurable.
 
-Không nên lấy tài liệu `maven-compiler-plugin` mới nhất rồi áp dụng vô điều kiện cho bản `3.6.1` của dự án cũ. Tham số có thể được thêm, đổi default hoặc không tồn tại ở version cũ.
+Do not take the latest `maven-compiler-plugin` docs and apply them unconditionally to version `3.6.1` in an old project. Parameters may be added, have changed defaults, or not exist in older versions.
 
 ### 10.2. Maven Help Plugin
 
-Một cách khác:
+Another way:
 
 ```bash
 mvn help:describe -Dplugin=org.apache.maven.plugins:maven-compiler-plugin -Dgoal=compile -Ddetail
 ```
 
-Goal `help:describe` hiển thị mô tả plugin/goal dựa trên plugin descriptor. Nếu muốn khóa version, xem option mô tả plugin theo tọa độ đầy đủ được Help Plugin version tương ứng chấp nhận hoặc gọi help goal của plugin với version tường minh như mục 10.1.
+The `help:describe` goal displays plugin/goal descriptions based on the plugin descriptor. If you want to lock the version, check the full-coordinates option accepted by your Help Plugin version, or call the plugin's own `help` goal with an explicit version as in Section 10.1.
 
-### 10.3. Khi nào dùng -X?
+### 10.3. When to use `-X`?
 
 ```bash
 mvn -B -X compile
 ```
 
-Debug log có thể in phần **Mojo configuration** và các giá trị đã được resolve. Đây là cách hữu ích khi một XML parameter không có tác dụng. Tuy nhiên:
+The debug log can print the **Mojo configuration** section and resolved values. This is useful when an XML parameter has no effect. However:
 
-- Log debug có thể rất dài và phụ thuộc plugin/version/transport.
-- Có thể lộ đường dẫn, URL repository, token hoặc thông tin hạ tầng; **lọc secrets trước khi chia sẻ**.
-- Đừng coi mọi giá trị xuất hiện trong log đều đã được plugin sử dụng đúng ý nghĩa; vẫn cần test hành vi.
-- Khi goal không chạy, sẽ không có Mojo configuration tương ứng để quan sát; trước hết kiểm tra lifecycle/execution.
+- Debug logs can be very long and depend on plugin/version/transport.
+- They may expose paths, repository URLs, tokens, or infrastructure details; **scrub secrets before sharing**.
+- Do not assume every value appearing in the log was used by the plugin as intended; still test the behavior.
+- When a goal does not run, there will be no corresponding Mojo configuration to observe; check lifecycle/execution first.
 
-## 11. Interpolation: biểu thức Maven, profile và khả năng tái lập
+## 11. Interpolation: Maven Expressions, Profiles, and Reproducibility
 
-Các tham số có thể dùng giá trị nội suy:
+Parameters can use interpolated values:
 
 ```xml
 <configuration>
@@ -789,23 +789,23 @@ Các tham số có thể dùng giá trị nội suy:
 </configuration>
 ```
 
-Các biểu thức này chỉ có ý nghĩa **với những goal thực sự có parameter `release` hoặc `encoding`**. Maven không yêu cầu một plugin bất kỳ hiểu cả hai thẻ.
+These expressions are only meaningful **for goals that actually have a `release` or `encoding` parameter**. Maven does not require arbitrary plugins to understand both tags.
 
-Nguồn giá trị có thể gồm:
+Value sources can include:
 
-- POM `<properties>` và những properties được kế thừa từ parent.
-- Properties do profiles đang active cung cấp.
-- Maven session/user properties qua CLI `-Dname=value`.
-- Thông tin model như `${project.build.directory}`, `${project.basedir}`.
-- Những expressions đặc thù mà Plugin Parameter Expression Evaluator hỗ trợ.
+- POM `<properties>` and properties inherited from the parent.
+- Properties supplied by active profiles.
+- Maven session/user properties via CLI `-Dname=value`.
+- Model information such as `${project.build.directory}`, `${project.basedir}`.
+- Special expressions supported by the Plugin Parameter Expression Evaluator.
 
-**Không nên nhét secret vào POM plugin configuration**, kể cả thông qua `${env.SECRET}`, nếu nó có thể xuất hiện trong log/debug/build output. Dùng settings credentials, CI secret store và cơ chế plugin được thiết kế cho bí mật.
+**Never put secrets into POM plugin configuration**, even via `${env.SECRET}`, if it could appear in logs/debug/build output. Use settings credentials, CI secret stores, and plugin mechanisms designed for secrets.
 
-Với parent, profiles hoặc `-D`, cùng source POM có thể cho **effective configuration khác nhau**. Để build tái lập, pin versions, ghi nhận Maven/JDK/profile/CLI options, và tránh để parameter quan trọng phụ thuộc biến môi trường vô tình có mặt trên laptop.
+With parents, profiles, or `-D`, the same source POM can yield **different effective configurations**. For reproducible builds, pin versions, record Maven/JDK/profile/CLI options, and avoid letting critical parameters depend on environment variables accidentally present on a laptop.
 
-### 11.1. Hardcoded value và property được phép override
+### 11.1. Hardcoded values vs. overridable properties
 
-Nếu mục tiêu là cố định Java 17 cho toàn tổ chức, có thể để:
+If the goal is to fix Java 17 across the organization, you can write:
 
 ```xml
 <configuration>
@@ -813,7 +813,7 @@ Nếu mục tiêu là cố định Java 17 cho toàn tổ chức, có thể đ�
 </configuration>
 ```
 
-Nếu mục tiêu cho phép từng CI pipeline chọn target được duyệt:
+If the goal is to allow individual CI pipelines to choose an approved target:
 
 ```xml
 <configuration>
@@ -821,11 +821,11 @@ Nếu mục tiêu cho phép từng CI pipeline chọn target được duyệt:
 </configuration>
 ```
 
-và quản lý `maven.compiler.release` ở parent/child/CI. Cách sau linh hoạt nhưng làm tăng yêu cầu test và policy enforcement. Nhất là khi test trên JDK 17 mà truyền compiler release 21, compilation sẽ thất bại vì JDK 17 không có khả năng sinh target 21; property không tự cài JDK mới.
+and manage `maven.compiler.release` in parent/child/CI. The latter is flexible but increases testing and policy-enforcement requirements. Especially when testing on JDK 17 while passing compiler release 21, compilation will fail because JDK 17 cannot emit Java 21 targets; a property does not install a new JDK.
 
-### 11.2. Phân biệt property của Maven với system properties của test JVM
+### 11.2. Distinguishing Maven properties from test JVM system properties
 
-`${demo.banner}` được Maven Resources Plugin resolve khi copy/filter resource. Ngược lại, `systemPropertyVariables` của Surefire được chuyển cho JVM chạy test theo cấu hình Surefire. Không nên mong `System.getProperty("demo.banner")` luôn tồn tại chỉ vì POM có:
+`${demo.banner}` is resolved by the Maven Resources Plugin when copying/filtering resources. Conversely, Surefire's `systemPropertyVariables` are passed to the test-running JVM according to Surefire configuration. Do not expect `System.getProperty("demo.banner")` to exist merely because the POM has:
 
 ```xml
 <properties>
@@ -833,13 +833,13 @@ và quản lý `maven.compiler.release` ở parent/child/CI. Cách sau linh ho�
 </properties>
 ```
 
-Nếu muốn test JVM nhận nó, phải truyền theo cơ chế plugin phù hợp (ví dụ Surefire `systemPropertyVariables`), đồng thời kiểm tra cách properties được merge và precedence từ CLI.
+If you want the test JVM to receive it, pass it through the appropriate plugin mechanism (such as Surefire `systemPropertyVariables`), while checking how properties are merged and CLI precedence applies.
 
-## 12. Kế thừa và merge configuration giữa parent, child và profile
+## 12. Inheritance and Configuration Merging Across Parent, Child, and Profile
 
-Cấu hình plugin có thể đến từ parent POM, `pluginManagement`, child POM và profiles đang active. Maven merge XML configuration theo quy tắc cụ thể, **không phải một phép thay thế toàn bộ mọi node**.
+Plugin configuration can come from the parent POM, `pluginManagement`, child POM, and active profiles. Maven merges XML configuration according to specific rules, **not an all-or-nothing replacement of every node**.
 
-### 12.1. Giá trị child có thể override giá trị parent
+### 12.1. Child values can override parent values
 
 Parent:
 
@@ -850,7 +850,7 @@ Parent:
 </configuration>
 ```
 
-Child của cùng plugin:
+Child of the same plugin:
 
 ```xml
 <configuration>
@@ -858,13 +858,13 @@ Child của cùng plugin:
 </configuration>
 ```
 
-Sau merge, cấu hình hiệu lực của child có thể giữ `release=17` và ghi đè `showWarnings=false`. Điều này phù hợp khi tổ chức muốn chia sẻ mặc định nhưng cho project tùy chỉnh một số tham số.
+After merging, the child's effective configuration can retain `release=17` and override `showWarnings=false`. This fits when an organization wants shared defaults while letting projects customize specific parameters.
 
-Không nên khẳng định mọi node parent đều bị child ghi đè, vì cách merge phụ thuộc cấu trúc/ID và điều kiện inheritance. Xem effective POM của chính module.
+Do not assert that every parent node is always overridden by the child, because merging depends on structure/IDs and inheritance conditions. Check the module's own effective POM.
 
-### 12.2. combine.children="append" cho collection
+### 12.2. `combine.children="append"` for collections
 
-Ví dụ từ POM Reference: parent có:
+Example from the POM Reference: parent has:
 
 ```xml
 <configuration>
@@ -875,7 +875,7 @@ Ví dụ từ POM Reference: parent có:
 </configuration>
 ```
 
-Child định nghĩa:
+Child defines:
 
 ```xml
 <configuration>
@@ -885,9 +885,9 @@ Child định nghĩa:
 </configuration>
 ```
 
-Khi merge, collection có thể có ba item theo thứ tự parent-a, parent-b, child-c. `combine.children="append"` là **attribute điều khiển merge POM**, không phải parameter Java của plugin.
+When merged, the collection can have three items in order: `parent-a`, `parent-b`, `child-c`. `combine.children="append"` is a **POM merge-control attribute**, not a Java parameter of the plugin.
 
-Nếu child chỉ muốn **thay thế** parent list/section, dùng:
+If the child simply wants to **replace** the parent's list/section, use:
 
 ```xml
 <configuration>
@@ -897,97 +897,97 @@ Nếu child chỉ muốn **thay thế** parent list/section, dùng:
 </configuration>
 ```
 
-`combine.self="override"` yêu cầu node child thay node parent. Đừng đặt cả `combine.self="override"` và `combine.children="append"` trên cùng node rồi mong cả hai cùng có tác dụng; override sẽ ưu tiên.
+`combine.self="override"` instructs the child node to replace the parent node. Do not place both `combine.self="override"` and `combine.children="append"` on the same node expecting both to apply; override takes precedence.
 
-### 12.3. Cấu hình trong executions được merge theo ID
+### 12.3. Configurations in executions are merged by ID
 
-Hai POM ở chuỗi parent–child có execution cùng `<id>` có thể được merge với cấu hình child ưu tiên theo quy tắc; execution khác ID được giữ như những execution riêng biệt. Vì vậy:
+Two POMs in a parent–child chain with executions sharing the same `<id>` can be merged with child configuration taking precedence according to rules; executions with different IDs are kept as separate executions. Therefore:
 
-- Thay đổi `execution.id` có thể làm một goal bị chạy hai lần thay vì override execution cũ.
-- Cấu hình ở execution A không tự áp dụng cho execution B.
-- `inherited=false` có thể dùng để giới hạn kế thừa plugin/execution khi thích hợp.
-- Profile ở parent khi active có thể thêm execution vào model mà child kế thừa, nhưng profile definition bản thân không tự được inherited.
+- Changing `execution.id` can cause a goal to run twice instead of overriding the old execution.
+- Configuration in execution A does not automatically apply to execution B.
+- `inherited=false` can be used to restrict plugin/execution inheritance when appropriate.
+- An active profile in a parent can add an execution to the model that children inherit, even though the profile definition itself is not inherited as a whole.
 
-Trong hệ thống multi-module, một thay đổi nhỏ ở parent có thể ảnh hưởng toàn bộ children. Khi sửa plugin config, kiểm tra cả modules khác, đặc biệt khi parameter là List/Map hay execution có phase binding.
+In multi-module systems, a small change in the parent can affect all children. When editing plugin configs, verify other modules as well, especially when parameters are `List`/`Map` or executions have phase bindings.
 
-## 13. Lỗi phổ biến khi ánh xạ XML sang parameter
+## 13. Common Errors When Mapping XML to Parameters
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Plugin không nhận `<javaVersion>17</javaVersion>` | Tên parameter không tồn tại | Xem goal help: tên đúng có thể là `release` |
-| `-Dtimeout=10` không tác dụng | Property CLI khác tên parameter hoặc XML hardcode ghi đè | Xem **User Property** trong goal docs, effective configuration |
-| Sửa `pluginManagement` mà goal vẫn không chạy | Chỉ khai báo management, chưa có execution/lifecycle mapping | Xem `<build><plugins>`, phase, packaging |
-| List thiếu item parent hoặc bị nhân đôi | Quy tắc merge XML khác mong đợi | Xem `combine.children`, effective POM |
-| Map `systemPropertyVariables` không đến Java app production | Surefire truyền property cho test process, không phải mọi process | Kiểm tra phạm vi test JVM và launch command |
-| Nested `<mainClass>` không có tác dụng | Sai cấp XML so với plugin archiver model | Dùng `archive/manifest/mainClass` |
-| `Cannot convert ...` | Không đổi được từ string sang kiểu parameter | Sửa giá trị đúng kiểu, xem docs |
-| POM đọc được nhưng test không chạy | Surefire includes pattern sai, class không đúng tên hoặc JUnit provider | Xem Surefire report, goal config và test files |
-| `mvn compiler:compile` khác `mvn compile` | Khác execution/lifecycle context | So sánh plugin-level và execution-level config |
-| Chạy `mvn package` nhưng goal `verify` không chạy | `package` dừng trước phase `verify` | Gọi `mvn verify` khi cần |
-| XML chứa ký tự `&` thô | XML parsing yêu cầu `&amp;` | Escape XML entities đúng cách |
-| Resource giữ nguyên `@demo.banner@` | `filtering=false`, delimiter sai hoặc property thiếu | Kiểm tra target/classes và Resources Plugin config |
-| Maven build thành công nhưng option typo không có tác dụng | Unknown parameter có thể bị cảnh báo/bỏ qua | Đọc log và plugin docs, test output |
-| Hai plugin versions khác nhau giữa máy | Plugin version không pin hoặc parent/profiles khác | Pin versions; `help:effective-pom` |
-| Maven Debug log lộ nội bộ | `-X` in configuration/paths/repositories | Hạn chế log, lọc secrets và quyền truy cập |
+| Plugin does not recognize `<javaVersion>17</javaVersion>` | Parameter name does not exist | Check goal help: the right name may be `release` |
+| `-Dtimeout=10` has no effect | CLI property differs from parameter name or hardcoded XML overrides it | Check **User Property** in goal docs, effective configuration |
+| Edited `pluginManagement` yet goal still does not run | Only declared management; no execution/lifecycle mapping | Check `<build><plugins>`, phase, packaging |
+| List is missing parent items or has duplicates | XML merge rules differ from expectation | Check `combine.children`, effective POM |
+| `systemPropertyVariables` Map does not reach production Java app | Surefire passes properties to test process, not every process | Check test JVM scope and launch command |
+| Nested `<mainClass>` has no effect | Wrong XML level relative to plugin archiver model | Use `archive/manifest/mainClass` |
+| `Cannot convert ...` | Cannot convert from string to parameter type | Fix value to match type, check docs |
+| POM parses cleanly yet tests do not run | Wrong Surefire includes pattern, class naming, or JUnit provider | Check Surefire reports, goal config, and test files |
+| `mvn compiler:compile` behaves differently from `mvn compile` | Different execution/lifecycle context | Compare plugin-level and execution-level configs |
+| Ran `mvn package` yet `verify` goal did not run | `package` stops before `verify` phase | Invoke `mvn verify` when needed |
+| XML contains raw `&` character | XML parsing requires `&amp;` | Escape XML entities properly |
+| Resource keeps `@demo.banner@` | `filtering=false`, wrong delimiter, or missing property | Check `target/classes` and Resources Plugin config |
+| Maven build succeeds yet typo option has no effect | Unknown parameter may be warned/ignored | Read logs and plugin docs, test output |
+| Two plugin versions differ across machines | Unpinned plugin version or different parent/profiles | Pin versions; `help:effective-pom` |
+| Maven debug log leaks internal details | `-X` prints configs/paths/repositories | Restrict logs, scrub secrets and access permissions |
 
-### 13.1. Chẩn đoán theo thứ tự
+### 13.1. Diagnostic order
 
-1. **Đọc lỗi và xác định plugin + goal + version** thật sự chạy.
-2. **Xác minh phase/execution**: goal có được gọi không? Từ CLI hay từ lifecycle?
-3. **Mở tài liệu tham số của đúng goal/version**, đọc Type, Default, User Property.
-4. **Kiểm tra vị trí thẻ XML**: plugin-level, execution-level, build vs reporting, POM model vs Mojo parameter.
-5. **Kiểm tra effective POM** để thấy inheritance/merge/profile và interpolation.
-6. **Kiểm tra plugin log hoặc `-X`** trong môi trường được phép nếu nghi giá trị injected sai.
-7. **Thử hành vi quan sát được**: file output, manifest, JUnit assertion, Java stdout.
-8. **Chỉ sửa đúng một nguyên nhân**, build lại để chứng minh; không thay plugin version hoặc xóa cache theo phản xạ.
+1. **Read the error and identify the plugin + goal + version** actually running.
+2. **Verify phase/execution**: was the goal invoked? From CLI or lifecycle?
+3. **Open parameter docs for the exact goal/version**, checking Type, Default, and User Property.
+4. **Check XML tag placement**: plugin-level, execution-level, build vs. reporting, POM model vs. Mojo parameter.
+5. **Check the effective POM** to see inheritance/merge/profile and interpolation.
+6. **Check plugin log or `-X`** in a permitted environment if wrong injected values are suspected.
+7. **Test observable behavior**: output files, manifest, JUnit assertions, Java stdout.
+8. **Fix only one cause**, rebuild to prove it; do not reflexively change plugin versions or clear caches.
 
-## 14. Checklist thiết kế plugin configuration dễ bảo trì
+## 14. Checklist for Designing Maintainable Plugin Configurations
 
-- Pin `groupId/artifactId/version` của plugin; đừng phụ thuộc bản ngẫu nhiên.
-- Dùng tham số đúng tên và đúng XML nesting theo goal docs.
-- Đặt giá trị chung cấp plugin; giá trị khác theo lần chạy ở cấp execution.
-- Dùng `pluginManagement` cho policy/version chung, nhưng nhớ rằng nó không tự bật mọi goal.
-- Ghim Java compiler release phù hợp JDK chạy Maven và môi trường deploy.
-- Ưu tiên properties rõ ràng để quản lý giá trị cần override; không đặt nhiều nguồn cấu hình trùng tên không kiểm soát.
-- Giữ `List/Map/Properties` đúng format và kiểm tra merge khi có parent-child.
-- Tránh dùng `combine.children="append"` khi mục đích là thay thế một danh sách.
-- Test plugin output thực tế, không chỉ quan sát POM hợp lệ.
-- Tách credentials khỏi POM/CI logs; các tham số chứa secret cần quản lý bằng secret store và plugin mechanism phù hợp.
-- Khi plugin upgrade, xem changelog và help của **bản mới**, chạy test trên những module dùng goal đó.
-- Với multi-module builds, kiểm tra effective POM của **từng module bị ảnh hưởng**.
-- Phân biệt build configuration trong POM với cài đặt môi trường Maven trong `settings.xml`: mirror/servers/proxy không phải Mojo parameters.
+- Pin plugin `groupId/artifactId/version`; do not rely on random versions.
+- Use exact parameter names and XML nesting per goal docs.
+- Put shared values at plugin-level; per-run differences at execution-level.
+- Use `pluginManagement` for shared policy/versions, keeping in mind it does not enable every goal automatically.
+- Pin Java compiler release to match the JDK running Maven and the deployment environment.
+- Prefer explicit properties for values needing overrides; avoid multiple overlapping config sources without control.
+- Keep `List`/`Map`/`Properties` in proper format and verify merges when parent-child exists.
+- Avoid `combine.children="append"` when the goal is to replace a list.
+- Test actual plugin output, not merely a valid POM.
+- Separate credentials from POM/CI logs; parameters holding secrets must be managed via secret stores and suitable plugin mechanisms.
+- On plugin upgrades, review changelogs and help for the **new version**, and run tests on modules using that goal.
+- In multi-module builds, check the effective POM of **each affected module**.
+- Distinguish build configuration in the POM from Maven environment settings in `settings.xml`: mirrors/servers/proxies are not Mojo parameters.
 
-## 15. Câu hỏi tự luyện có đáp án
+## 15. Self-Practice Questions with Answers
 
-**Câu 1.** Trong Compiler Plugin, vì sao `<release>17</release>` có tác dụng còn `<javaVersion>17</javaVersion>` có thể không có tác dụng?
+**Question 1.** In the Compiler Plugin, why does `<release>17</release>` work while `<javaVersion>17</javaVersion>` may have no effect?
 
-**Đáp án:** Maven inject XML child theo tên parameter mà goal hỗ trợ; tên đúng là `release` cho compiler goal tương ứng. `javaVersion` không phải tên thay thế phổ quát. Kiểm tra help của đúng plugin version.
+**Answer:** Maven injects XML children by the parameter names supported by the goal; the valid name for the corresponding compiler goal is `release`. `javaVersion` is not a universal alias. Check help for the exact plugin version.
 
-**Câu 2.** Mojo có `@Parameter(property="demo.label") private String label`. XML và CLI đặt giá trị thế nào?
+**Question 2.** A Mojo has `@Parameter(property="demo.label") private String label`. How are values set via XML and CLI?
 
-**Đáp án:** XML dùng `<label>hello</label>` trong `<configuration>`; CLI có thể dùng `-Ddemo.label=hello` khi plugin hỗ trợ user property đó và precedence/cấu hình không cản trở. Không tự động dùng `-Dlabel` chỉ vì field tên `label`.
+**Answer:** XML uses `<label>hello</label>` inside `<configuration>`; CLI can use `-Ddemo.label=hello` when the plugin supports that user property and precedence/configuration does not prevent it. Do not automatically use `-Dlabel` just because the field is named `label`.
 
-**Câu 3.** Surefire khai báo `<systemPropertyVariables><feature.enabled>true</feature.enabled></systemPropertyVariables>`. Một lệnh `java -jar app.jar` có tự nhận property này không?
+**Question 3.** Surefire declares `<systemPropertyVariables><feature.enabled>true</feature.enabled></systemPropertyVariables>`. Does `java -jar app.jar` automatically receive this property?
 
-**Đáp án:** Không. Đây là cấu hình của Surefire khi chạy tests; JVM ứng dụng chạy độc lập không tự nhận system property chỉ vì POM đã cấu hình Surefire.
+**Answer:** No. This is a Surefire configuration when running tests; a standalone application JVM does not automatically receive system properties just because the POM configured Surefire.
 
-**Câu 4.** Parent plugin có `<includes>` hai phần tử; child muốn giữ chúng và thêm một phần tử. Cần xem gì?
+**Question 4.** A parent plugin has `<includes>` with two elements; the child wants to keep them and add one more element. What should you check?
 
-**Đáp án:** Xem cách Maven merge `<configuration>` và dùng `combine.children="append"` trên node collection khi phù hợp. Xác minh effective POM để chắc chắn danh sách đã được nối theo ý định.
+**Answer:** Check how Maven merges `<configuration>` and use `combine.children="append"` on the collection node when appropriate. Verify the effective POM to confirm the list was appended as intended.
 
-**Câu 5.** Muốn JAR chạy bằng `java -jar` nhờ Main-Class, nên đặt XML thế nào trong Maven JAR Plugin?
+**Question 5.** To make a JAR runnable via `java -jar` using `Main-Class`, how should the XML be placed in Maven JAR Plugin?
 
-**Đáp án:** Trong `<configuration>` dùng `<archive><manifest><mainClass>...</mainClass></manifest></archive>` theo Maven Archiver model. Đừng đoán `<mainClass>` là parameter root của Mojo.
+**Answer:** Inside `<configuration>`, use `<archive><manifest><mainClass>...</mainClass></manifest></archive>` per the Maven Archiver model. Do not guess `<mainClass>` as a root parameter of the Mojo.
 
-**Câu 6.** Một plugin có `<configuration>` nhưng không thực thi khi chạy `mvn package`. Vì sao?
+**Question 6.** A plugin has `<configuration>` yet does not execute when running `mvn package`. Why?
 
-**Đáp án:** Configuration chỉ cung cấp tham số; còn goal phải được bind vào phase đi qua hoặc gọi trực tiếp. Nếu execution bind ở `verify` thì `mvn package` chưa tới phase đó; nếu chỉ có `pluginManagement`, goal không tự chạy trừ khi lifecycle hoặc plugin declaration gọi nó.
+**Answer:** Configuration only supplies parameters; the goal must also be bound to a traversed phase or invoked directly. If the execution is bound to `verify`, `mvn package` has not reached that phase; if it is only in `pluginManagement`, the goal will not run automatically unless a lifecycle or plugin declaration invokes it.
 
-**Câu 7.** Có thể xác nhận tham số đã được dùng chỉ bằng `mvn help:effective-pom` không?
+**Question 7.** Can you confirm a parameter was used solely via `mvn help:effective-pom`?
 
-**Đáp án:** Chưa đủ. Effective POM cho cấu hình đã merge; cần thêm goal docs và kiểm tra output/test/plugin log để chứng minh Mojo sử dụng tham số đúng ý định.
+**Answer:** No, that is not enough. The effective POM shows merged configuration; you also need goal docs and output/test/plugin log verification to prove the Mojo used the parameter as intended.
 
-## Tài liệu chính thức
+## Official Documentation
 
 - [Apache Maven — Guide to Configuring Plug-ins: Generic Configuration, Mapping Value Objects, Collections, Maps, Properties, Executions](https://maven.apache.org/guides/mini/guide-configuring-plugins.html)
 - [Apache Maven — POM Reference: Plugin Configuration Inheritance, combine.children, combine.self](https://maven.apache.org/pom.html)
